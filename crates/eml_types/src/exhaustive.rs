@@ -40,7 +40,7 @@ pub(crate) fn check(program: &Program, typed: &TypedProgram) -> Vec<Diagnostic> 
     diagnostics
 }
 
-/// 検査に使うパターン。変数、`_`、`()` はどれも何にでも合うので区別しない。漏れの例もこの形で作る。`Or`は
+/// 検査に使うパターン。変数、`_`、`()`はどれも何にでも合うので区別しない。漏れの例もこの形で作る。`Or`は
 /// 選択肢とそのHIRのパターンを持ち、漏れの例には現れない。
 #[derive(Debug, Clone)]
 enum Pat {
@@ -299,7 +299,7 @@ impl<'a> Exhaustive<'a> {
         }
     }
 
-    /// 届かないorパターンの選択肢。`match`ではE4004、等式ではE4005である。
+    /// 届かないorパターンの選択肢。等式ではE4005、それ以外ではE4004である。
     fn unreachable_alternative(&mut self, code: ErrorCode, pat: PatId) {
         self.diagnostics.push(Diagnostic::warning(
             code,
@@ -431,13 +431,17 @@ impl<'a> Exhaustive<'a> {
         );
     }
 
+    /// 値を1つ受けるだけの束縛のパターン。届かないorの選択肢は、`match`の腕と同じくE4004にする。
     fn irrefutable(&mut self, pat: PatId, label: &str) {
         let Some(row) = self.pat(pat).map(|pat| vec![pat]) else {
             return;
         };
-        let Some((_, missing)) = self.analyze(vec![row], 1) else {
+        let Some((reached, missing)) = self.analyze(vec![row], 1) else {
             return;
         };
+        for pat in reached.unreachable_alternatives() {
+            self.unreachable_alternative(codes::UNREACHABLE_ARM, pat);
+        }
         if missing.is_empty() {
             return;
         }

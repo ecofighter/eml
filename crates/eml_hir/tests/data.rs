@@ -345,10 +345,31 @@ fn or_alternative_with_an_extra_variable_is_e1062() {
     let text =
         "data T = | A Int | B Int Int\n\nf : T -> Int\nf t = match t with\n  | A x | B x y -> x";
     insta::assert_snapshot!(module_report(text, &[]), @"
-    E1062 test.em 5:5 every alternative of an or-pattern must bind the same names
-      test.em 5:5 this alternative does not bind `y`
     E1062 test.em 5:11 every alternative of an or-pattern must bind the same names
-      test.em 5:11 this alternative binds `y`, which an earlier alternative does not
+      test.em 5:11 this alternative binds `y`, which the first alternative does not
+    ");
+}
+
+#[test]
+fn each_alternative_is_compared_with_the_first() {
+    // 1つの誤りに1つの診断を出す。最初の選択肢は比べる元なので、診断を受けない
+    // (docs/spec/expressions.md の「orパターンと`as`パターン」)
+    let text = "data T = | A Int | B Int Int | C Int\n\nf : T -> Int\nf t = match t with\n  | A x | B x y | C x -> x\n\ng : T -> Int\ng t = match t with\n  | A x | C y -> 0\n  | B _ _ -> 0";
+    insta::assert_snapshot!(module_report(text, &[]), @"
+    E1062 test.em 5:11 every alternative of an or-pattern must bind the same names
+      test.em 5:11 this alternative binds `y`, which the first alternative does not
+    E1062 test.em 9:11 every alternative of an or-pattern must bind the same names
+      test.em 9:11 this alternative does not bind `x` and binds `y`, which the first alternative does not
+    ");
+}
+
+#[test]
+fn an_alternative_with_a_missing_pattern_skips_the_check() {
+    // 誤りの跡のある選択肢の名前は分からないので、E1016から続くE1062を出さない
+    let text = "data T = | A Int | B Int\n\nf : T -> Int\nf t = match t with\n  | A x y | B x -> x";
+    insta::assert_snapshot!(module_report(text, &[]), @"
+    E1016 test.em 5:5 `A` takes 1 argument, but 2 were given
+      test.em 5:5 expected 1 argument
     ");
 }
 
@@ -364,14 +385,12 @@ fn duplicate_inside_one_alternative_is_e1017() {
 
 #[test]
 fn as_in_one_alternative_is_e1062_with_help() {
-    // `as` は左の選択肢だけに名前を付ける。`A x | B x as y` は `A x | (B x as y)` である
+    // `as`は左の選択肢だけに名前を付ける。`A x | B x as y`は`A x | (B x as y)`である
     let text =
         "data T = | A Int | B Int\n\nf : T -> Int\nf t = match t with\n  | A x | B x as y -> x";
     insta::assert_snapshot!(module_report(text, &[]), @"
-    E1062 test.em 5:5 every alternative of an or-pattern must bind the same names
-      test.em 5:5 this alternative does not bind `y`
     E1062 test.em 5:11 every alternative of an or-pattern must bind the same names
-      test.em 5:11 this alternative binds `y`, which an earlier alternative does not
+      test.em 5:11 this alternative binds `y`, which the first alternative does not
       help: to name the whole pattern, write `(… | …) as y`
     ");
 }

@@ -4366,8 +4366,8 @@ fn or_pattern_inside_a_constructor() {
 
 #[test]
 fn an_or_alternative_that_receives_a_con_is_not_opened() {
-    // 2つ目の選択肢も `q` の位置を `o` で受けるので、`q` の `con` は開かない。開くと、`o` の葉が `con` を使い、
-    // ほかの葉が引数を読むので、Perceus が `lin` の値を `dup` し、Verifier が正しいプログラムを断る
+    // 2つ目の選択肢も`q`の位置を`o`で受けるので、`q`の`con`は開かない。開くと、`o`の葉が`con`を使い、
+    // ほかの葉が引数を読むので、Perceusが`lin`の値を`dup`し、Verifierが正しいプログラムを断る
     // (docs/spec/core-ir.md の「translate が決める印」)
     let text = format!(
         "import FileIn\n{CLOSE_ALL}{CLOSE_OPT}{HIDE}go : List FileIn.FileIn -> Int -> <IO> Unit\ngo xs n =\n  let q = Some xs\n  println \"between\"\n  match (q, n) with\n    | (o, 0) | (o, 1) -> close_opt o\n    | (Some [], _) -> println \"empty\"\n    | (Some l, _) -> close_all l\n    | (None, _) -> println \"none\"\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Hide go = hide 0 go\n  go [] 0\n  go [FileIn.open \"input.txt\"] 2"
@@ -4409,7 +4409,7 @@ fn an_or_alternative_that_receives_a_con_is_not_opened() {
 
 #[test]
 fn an_or_pattern_of_variables_takes_the_parameter_as_is() {
-    // どの選択肢も値を調べないので、決定木を作らず、名前を引数そのものに対応させる。節の継続 `(k | k)` も同じ道で
+    // どの選択肢も値を調べないので、決定木を作らず、名前を引数そのものに対応させる。節の継続`(k | k)`も同じ道で
     // 包む (docs/spec/core-ir.md の「変換の規則」)
     let text = "f : Int -> <Panic> Int\nf (x | x) =\n  let (y | y) = x + 1\n  y\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 1))";
     let shown = function(&core_text(text, Pass::Translate), "f");

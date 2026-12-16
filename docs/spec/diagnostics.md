@@ -128,7 +128,7 @@ struct Fix {
 | E1059 | `INVALID_EXTERN_C` | `extern "C"` の宣言の誤り。`"C"` でない ABI の文字列、`as` の後の知らない C の整数の型の名前、空の `symbol` か `drop` の文字列、C の関数のシグネチャに続く等式 ([宣言](declarations.md) の「`extern "C"`」) |
 | E1060 | `INVALID_LINK` | `link` の item の誤り。知らない OS の名前、`macos` でない OS の `framework`、空のライブラリの名前 ([宣言](declarations.md) の「`extern "C"`」) |
 | E1061 | `INVALID_C_SYMBOL` | Cの名前の規則に反する`symbol`か`drop`の名前か、`symbol`を書かないCの関数の名前。`[A-Za-z0-9_$.]`の外のバイトを持つか、空か、数字で始まる名前 (`` `{name}` is not a C symbol name``)、`main`か、`eml_`、`eml$`、`rust_eh_`、`__rust_`で始まる名前か、実行系のライブラリの内部の名前 (``the C name `{name}` is reserved for the eml runtime``。内部の名前は、`anon.`、`DW.ref.`、`.weak.`、`_aarch64_`、`aws_lc_0_`、`mldsa_`、`sha3_keccak`、`aes_xts_`、`cxxbridge1$`で始まる名前、`_NULL_THUNK_DATA`で終わる名前、`rust_link_cplusplus`、`qt_version_tag_use`)。書いた名前は、書かなかったものとして読む ([宣言](declarations.md)の「Cの名前の規則」) |
-| E1062 | `OR_PATTERN_BINDINGS` | orパターンの選択肢が、ほかの選択肢と違う名前を束縛する。選択肢ごとに1つ出す ([式](expressions.md)の「orパターンと`as`パターン」) |
+| E1062 | `OR_PATTERN_BINDINGS` | orパターンの2つ目以降の選択肢が、最初の選択肢と違う名前を束縛する。違う選択肢ごとに1つ出す ([式](expressions.md)の「orパターンと`as`パターン」) |
 | E2001 | `TYPE_MISMATCH` | 型の不一致。呼び出しの row のエフェクトの型引数が今の row と一致しない場合を含む |
 | E2002 | `EFFECT_NOT_IN_ROW` | シグネチャの row に含まれないエフェクトを起こした。ラムダの本体の場合を含む |
 | E2003 | `MISSING_MAIN` | エントリのモジュールに `main` がない。import した `main` は数えない。`eml run` のときだけ出す |
@@ -161,7 +161,7 @@ struct Fix {
 | E4001 | `NON_EXHAUSTIVE_MATCH` | 網羅されていない `match` |
 | E4002 | `NON_EXHAUSTIVE_EQUATION` | 網羅されていない等式 |
 | E4003 | `REFUTABLE_PATTERN` | 反駁可能な `let` の左辺、ラムダの引数、ローカル関数の引数、handler の節の引数と `return` の節の引数のパターン |
-| E4004 | `UNREACHABLE_ARM` | 到達しない枝か、`match`の腕の到達しないorパターンの選択肢 (Warning) |
+| E4004 | `UNREACHABLE_ARM` | 到達しない枝か、`match`の腕、`let`、ラムダ、節の引数のパターンの到達しないorパターンの選択肢 (Warning) |
 | E4005 | `UNREACHABLE_EQUATION` | 到達しない等式か、等式の引数の到達しないorパターンの選択肢 (Warning) |
 
 E1057、E2007、E2008、E2020は欠番で、ほかの診断に使わない。

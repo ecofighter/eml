@@ -4,18 +4,11 @@ expression: rendered
 input_file: tests/ui/check-fail/names/or_pattern_as_in_one_alternative.em
 ---
 [E1062] Error: every alternative of an or-pattern must bind the same names
-   ╭─[ check-fail/names/or_pattern_as_in_one_alternative.em:6:5 ]
-   │
- 6 │   | Circle r | Rect r _ as whole -> r
-   │     ────┬───  
-   │         ╰───── this alternative does not bind `whole`
-───╯
-[E1062] Error: every alternative of an or-pattern must bind the same names
    ╭─[ check-fail/names/or_pattern_as_in_one_alternative.em:6:16 ]
    │
  6 │   | Circle r | Rect r _ as whole -> r
    │                ────────┬────────  
-   │                        ╰────────── this alternative binds `whole`, which an earlier alternative does not
+   │                        ╰────────── this alternative binds `whole`, which the first alternative does not
    │ 
    │ Help: to name the whole pattern, write `(… | …) as whole`
 ───╯

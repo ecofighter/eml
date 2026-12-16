@@ -983,7 +983,7 @@ impl<'a> BodyLowering<'a> {
         }
     }
 
-    /// 変数を今の組に束縛する。組の中で同じ名前を2回束縛したら E1017 にする。orパターンの2つ目以降の選択肢では、
+    /// 変数を今の組に束縛する。組の中で同じ名前を2回束縛したらE1017にする。orパターンの2つ目以降の選択肢では、
     /// 前の選択肢が結んだ名前に同じ局所変数を使う。
     pub(super) fn bind(&mut self, name: String, range: TextRange) -> PatKind {
         if let Some(local) = self.bind_shared(&name, range) {
@@ -1017,7 +1017,7 @@ impl<'a> BodyLowering<'a> {
     }
 
     /// orパターンの2つ目以降の選択肢の中なら、前の選択肢が結んだ同じ名前の局所変数を返す。この選択肢の中で2回目の
-    /// 名前は E1017 にし、前の選択肢にない名前と同じく新しい局所変数にする。選択肢の中は、いちばん内側の2つ目
+    /// 名前はE1017にし、前の選択肢にない名前と同じく新しい局所変数にする。選択肢の中は、いちばん内側の2つ目
     /// 以降の選択肢から下を見る。その外の名前は、最初の選択肢が結んで組のスコープに積んである。
     fn bind_shared(&mut self, name: &str, range: TextRange) -> Option<LocalId> {
         let depth = self
@@ -1045,15 +1045,16 @@ impl<'a> BodyLowering<'a> {
         Some(local)
     }
 
-    /// orパターン。選択肢を左から下ろし、最初の選択肢が結んだ名前を後の選択肢と共有する。前の選択肢にない名前は
-    /// 新しい局所変数にして、後の選択肢と共有する。最後に、結ぶ名前がほかの選択肢と違う選択肢を、選択肢ごとに1つの
-    /// E1062 にする。欠けた選択肢は parser が報告済みなので、`Missing` の選択肢として置き、それを含む選択肢は
-    /// 調べない (docs/spec/expressions.md の「orパターンと`as`パターン」)。
+    /// orパターン。選択肢を左から下ろし、最初の選択肢が結んだ名前を後の選択肢と共有する。前の選択肢にない名前は、
+    /// 回復のために新しい局所変数にして、後の選択肢と共有する。最後に、2つ目以降の選択肢をそれぞれ最初の選択肢とだけ
+    /// 比べ、結ぶ名前が違う選択肢ごとに1つのE1062にする。1つの誤りを1つの診断にするためである。欠けた選択肢は
+    /// parserが報告済みなので、`Missing`の選択肢として置く。どれかの選択肢が`Missing`を含めば、比べない
+    /// (docs/spec/expressions.md の「orパターンと`as`パターン」)。
     fn lower_or_pat(&mut self, or: &ast::OrPat, range: TextRange) -> PatKind {
         let mut table: Vec<(String, LocalId, TextRange)> = Vec::new();
         let mut alternatives = Vec::new();
-        // 選択肢ごとの、結んだ名前と、前の選択肢になかった名前
-        let mut names: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+        // 選択肢ごとの、結んだ名前
+        let mut names: Vec<Vec<String>> = Vec::new();
         for (index, alternative) in or.alternatives().enumerate() {
             let shared = (index > 0).then(|| std::mem::take(&mut table));
             self.or_frames.push(OrFrame {
@@ -1065,17 +1066,13 @@ impl<'a> BodyLowering<'a> {
             let frame = self.or_frames.pop().expect("pushed above");
             table = frame.shared.unwrap_or_default();
             let mut bound = Vec::new();
-            let mut extra = Vec::new();
             for (name, local, at) in frame.bound {
                 if !table.iter().any(|(known, _, _)| *known == name) {
-                    if index > 0 {
-                        extra.push(name.clone());
-                    }
                     table.push((name.clone(), local, at));
                 }
                 bound.push(name);
             }
-            names.push((bound, extra));
+            names.push(bound);
         }
         if !or.is_complete() {
             alternatives.push(self.pats.alloc(Pat {
@@ -1083,28 +1080,32 @@ impl<'a> BodyLowering<'a> {
                 range: TextRange::empty(range.end()),
             }));
         }
-        let last = names.len() - 1;
-        for (index, (bound, extra)) in names.iter().enumerate() {
-            let pat = alternatives[index];
-            if self.contains_missing(pat) {
-                continue;
-            }
-            let missing: Vec<&str> = table
-                .iter()
-                .map(|(name, _, _)| name.as_str())
-                .filter(|name| !bound.iter().any(|bound| bound == name))
-                .collect();
-            if missing.is_empty() && extra.is_empty() {
-                continue;
-            }
-            let whole = (index == last && missing.is_empty())
-                .then(|| match &self.pats[pat].kind {
-                    PatKind::As { local, .. } => Some(self.locals[*local].name.clone()),
+        // 誤りの跡のある選択肢では結ぶ名前が分からず、比べると先の誤りから続く診断になる
+        if !alternatives.iter().any(|&pat| self.contains_missing(pat)) {
+            let first = &names[0];
+            for (&pat, bound) in alternatives.iter().zip(&names).skip(1) {
+                let missing: Vec<&str> = first
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|name| !bound.iter().any(|bound| bound == name))
+                    .collect();
+                let extra: Vec<String> = bound
+                    .iter()
+                    .filter(|name| !first.contains(name))
+                    .cloned()
+                    .collect();
+                if missing.is_empty() && extra.is_empty() {
+                    continue;
+                }
+                let whole = match &self.pats[pat].kind {
+                    PatKind::As { local, .. } if missing.is_empty() => {
+                        Some(self.locals[*local].name.clone())
+                    }
                     _ => None,
-                })
-                .flatten()
+                }
                 .filter(|whole| extra.as_slice() == std::slice::from_ref(whole));
-            self.or_pattern_bindings(self.pats[pat].range, &missing, extra, whole);
+                self.or_pattern_bindings(self.pats[pat].range, &missing, &extra, whole);
+            }
         }
         // 外のorパターンの選択肢から見ると、この選択肢の名前はどれも、この選択肢が結んだ名前である
         if let Some(frame) = self.or_frames.last_mut() {
@@ -1146,7 +1147,7 @@ impl<'a> BodyLowering<'a> {
         }
         if !extra.is_empty() {
             parts.push(format!(
-                "binds {}, which an earlier alternative does not",
+                "binds {}, which the first alternative does not",
                 quoted(&mut extra.iter().map(String::as_str))
             ));
         }

@@ -14,3 +14,10 @@ True True False
 42
 60
 --- stderr ---
+[E4004] Warning: unreachable alternative of an or-pattern
+    ╭─[ run/patterns/or_patterns.em:61:26 ]
+    │
+ 61 │       | ctl many () (k | k) -> both k + k 3
+    │                          ┬  
+    │                          ╰── this alternative is never reached
+────╯

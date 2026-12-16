@@ -50,6 +50,14 @@ main () =
       | ctl many () (k as j) st -> k 1 st + both (fn v -> j v st) + (let p = j 5 in p 7)
       | return x st -> x + st
   println (show n)
+  -- `as`とorを組み合わせても、どの名前も同じ継続である。どちらも2つ目の選択肢は届かないので、E4004の警告に
+  -- なる
+  let p = handle many () + 1 with
+      | ctl many () (k as j | k as j) -> k 1 + both j
+  println (show p)
+  let q = handle many () + 1 with
+      | ctl many () ((k | k) as j) -> both k + j 2
+  println (show q)
   -- `once`の操作でも、`_ as j`は継続の持ち主が1つなので書ける
   let o = handle ask () + 1 with
       | ctl ask () (_ as j) -> j 1

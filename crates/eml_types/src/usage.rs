@@ -717,6 +717,7 @@ impl<'a> Usage<'a, '_> {
             // 選択肢は同じ局所変数を結ぶので、変数は最初の選択肢で1度だけ数える。`_`はどの選択肢でも値を捨てる
             PatKind::Or(alternatives) => {
                 self.check_pat_under(alternatives[0], uses, scope, whole);
+                let whole = whole.map(|whole| (whole, self.body.locals[whole].range));
                 for &alternative in &alternatives[1..] {
                     self.discards(alternative, whole);
                 }
@@ -725,22 +726,32 @@ impl<'a> Usage<'a, '_> {
         }
     }
 
-    /// orパターンの2つ目以降の選択肢。変数は数えず、`_`と書かないフィールドに`Unr`の制約を出す。
-    fn discards(&mut self, pat: PatId, whole: Option<LocalId>) {
-        match &self.body.pats[pat].kind {
+    /// orパターンの2つ目以降の選択肢。変数は数えない (最初の選択肢で数えた)。`_`と書かないフィールドに`Unr`の
+    /// 制約を出す。`as`の中の変数には、最初の選択肢と同じく`UnderAs`の制約を出す。選択肢ごとに`as`の位置が違って
+    /// も、同じ値を2つの名前で持たないためである (docs/spec/linearity.md の「orパターン」)。
+    /// `whole`は、囲むいちばん内側の`as`の名前とその範囲である。
+    fn discards(&mut self, pat: PatId, whole: Option<(LocalId, TextRange)>) {
+        match self.body.pats[pat].kind {
             PatKind::Wildcard if whole.is_none() => self.discard_wildcard(pat),
-            PatKind::As { pat, local } => self.discards(*pat, Some(*local)),
-            PatKind::Annot { pat, .. } => self.discards(*pat, whole),
-            PatKind::Con { args, .. } | PatKind::Tuple(args) | PatKind::Or(args) => {
+            PatKind::Bind(local) => {
+                if let Some((whole, whole_range)) = whole {
+                    self.under_as(local, self.body.pats[pat].range, whole, whole_range);
+                }
+            }
+            PatKind::As { pat: inner, local } => {
+                let range = self.as_name_range(pat, local);
+                if let Some((whole, whole_range)) = whole {
+                    self.under_as(local, range, whole, whole_range);
+                }
+                self.discards(inner, Some((local, range)));
+            }
+            PatKind::Annot { pat, .. } => self.discards(pat, whole),
+            PatKind::Con { ref args, .. } | PatKind::Tuple(ref args) | PatKind::Or(ref args) => {
                 for &arg in args {
                     self.discards(arg, whole);
                 }
             }
-            PatKind::Wildcard
-            | PatKind::Bind(_)
-            | PatKind::Unit
-            | PatKind::Missing
-            | PatKind::Literal(_) => {}
+            PatKind::Wildcard | PatKind::Unit | PatKind::Missing | PatKind::Literal(_) => {}
         }
     }
 
@@ -748,7 +759,7 @@ impl<'a> Usage<'a, '_> {
     fn discard_wildcard(&mut self, pat: PatId) {
         if let Some(&ty) = self.typing.pats.get(pat) {
             let range = self.body.pats[pat].range;
-            // 合成した `_` の範囲は `from` の初期値の式なので、報告はそこを指す
+            // 合成した`_`の範囲は`from`の初期値の式なので、報告はそこを指す
             // (docs/implementation/diagnostics.md の E3004)
             let reason = if self.omitted_states.contains(&pat) {
                 // 表示は破れた制約を報告するときだけにする。誤りのない経路で型を表示すると、型の木の大きさの
@@ -780,17 +791,38 @@ impl<'a> Usage<'a, '_> {
         match whole {
             // `as`の中の変数は`Unr`の制約だけを受ける。数えても同じ型に`Unr`の制約を足すだけなので、数えずに
             // E3010だけを出す (docs/spec/linearity.md の「`as`パターン」)
-            Some(whole) => {
-                let reason = KindReason::UnderAs {
-                    name: self.body.locals[local].name.clone(),
-                    whole: self.body.locals[whole].name.clone(),
-                    whole_range: self.body.locals[whole].range,
-                };
-                self.unr_local(local, reason);
-            }
+            Some(whole) => self.under_as(
+                local,
+                self.body.locals[local].range,
+                whole,
+                self.body.locals[whole].range,
+            ),
             None if !dropped => self.count(local, uses.used(local), scope),
             None => {}
         }
+    }
+
+    /// `as`の中で束縛した変数は、`as`の名前と同じ値の部分を持つので`Unr`でなければならない (E3010)。範囲は、
+    /// 報告が指す、その選択肢で書いた変数と`as`の名前である。
+    fn under_as(&mut self, local: LocalId, at: TextRange, whole: LocalId, whole_range: TextRange) {
+        let reason = KindReason::UnderAs {
+            name: self.body.locals[local].name.clone(),
+            whole: self.body.locals[whole].name.clone(),
+            whole_range,
+        };
+        if let Some(&ty) = self.typing.locals.get(local) {
+            self.with_origin(at, reason, |table| {
+                table.kind_at_most(ty, Bound::Const(Linearity::Unr))
+            });
+        }
+    }
+
+    /// `as`パターンの名前の範囲。HIRは名前の位置を局所変数に1つだけ持つので、orの選択肢1以降で書いた名前は、
+    /// パターンの範囲の終わりから求める。`AS_PAT`のノードは名前で終わる。
+    fn as_name_range(&self, pat: PatId, local: LocalId) -> TextRange {
+        let end = self.body.pats[pat].range.end();
+        let len = TextSize::of(self.body.locals[local].name.as_str());
+        TextRange::new(end - len, end)
     }
 
     /// 射影と更新が捨てるフィールドは、`_` で受けた値と同じく `Unr` でなければならない

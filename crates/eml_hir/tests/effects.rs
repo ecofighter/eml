@@ -626,16 +626,18 @@ fn missing_clause_help_writes_ctl() {
     ");
 }
 
-/// 継続のパターンが結ぶ名前は、`as`の名前も含めてどれも同じ継続である。どれも節の引数の数を持つ
-/// (docs/spec/expressions.md の「handler」)。
+/// 継続のパターンが結ぶ名前は、`as`の名前も含めてどれも同じ継続である。どれも節の引数の数を持つ。`as`とorを
+/// 組み合わせても同じである (docs/spec/expressions.md の「handler」)。
 #[test]
 fn as_names_bind_the_continuation() {
-    let text = "effect Many where\n  multi many : Unit -> Int\n\nf : Unit -> Int\nf () = handle many () with | ctl many () (k as j) -> k 1 + j 2\n\ng : Unit -> Int\ng () = handle many () with | ctl many () ((k as j) as h) -> k 1 + j 2 + h 3\n\nh : Unit -> Int\nh () =\n  handle many () from 0 with\n    | ctl many () (k as j) st -> k 1 st + j 2 st\n    | return x st -> x + st";
+    let text = "effect Many where\n  multi many : Unit -> Int\n\nf : Unit -> Int\nf () = handle many () with | ctl many () (k as j) -> k 1 + j 2\n\ng : Unit -> Int\ng () = handle many () with | ctl many () ((k as j) as h) -> k 1 + j 2 + h 3\n\nh : Unit -> Int\nh () =\n  handle many () from 0 with\n    | ctl many () (k as j) st -> k 1 st + j 2 st\n    | return x st -> x + st\n\ni : Unit -> Int\ni () = handle many () with | ctl many () (k as j | k as j) -> k 1 + j 2\n\nl : Unit -> Int\nl () = handle many () with | ctl many () ((k | k) as j) -> k 1 + j 2";
     let lowered = lower_clean(text);
     for (name, names, arity) in [
         ("f", &["k", "j"][..], 1),
         ("g", &["k", "j", "h"][..], 1),
         ("h", &["k", "j"][..], 2),
+        ("i", &["k", "j"][..], 1),
+        ("l", &["k", "j"][..], 1),
     ] {
         let (id, _) = lowered
             .program

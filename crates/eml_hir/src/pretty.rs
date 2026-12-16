@@ -290,7 +290,7 @@ impl Printer<'_> {
             .iter()
             .map(|&head| self.pat_atom(body, head))
             .collect();
-        // `::` は右結合なので、鎖の残りには括弧を付けない。`as`と`|`は`::`より弱く結ぶので括弧が要る
+        // `::`は右結合なので、鎖の残りには括弧を付けない。`as`と`|`は`::`より弱く結ぶので括弧が要る
         parts.push(match body.pats[tail].kind {
             PatKind::As { .. } | PatKind::Or(_) => self.pat_atom(body, tail),
             _ => self.pat(body, tail),

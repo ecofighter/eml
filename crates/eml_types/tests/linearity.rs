@@ -1298,6 +1298,30 @@ fn as_inner_linear_used_twice_is_e3010_only() {
 }
 
 #[test]
+fn as_in_a_later_alternative_is_e3010() {
+    // 選択肢1以降の`as`の中の変数も、最初の選択肢と同じ制約を受ける (docs/spec/linearity.md の「orパターン」)
+    let text = "import FileIn\ndata T = | A FileIn.FileIn T | B FileIn.FileIn | C\n\ntake : T -> <IO> Unit\ntake t = match t with\n  | A f rest ->\n      FileIn.close f\n      take rest\n  | B f -> FileIn.close f\n  | C -> ()\n\nf : T -> <IO> Unit\nf t = match t with\n  | A x y | (B x as y) ->\n      FileIn.close x\n      take y\n  | C -> ()\n\ng : T -> <IO> Unit\ng t = match t with\n  | (B x as y) | A x y ->\n      FileIn.close x\n      take y\n  | C -> ()\n\nh : T -> <IO> Unit\nh t = match t with\n  | (A x _ as y) | (B x as y) ->\n      FileIn.close x\n      take y\n  | C -> ()";
+    insta::assert_snapshot!(plain(text), @"
+    E3010 14:16 `x` is bound inside the `as` pattern of `y`, but it is not `Unr`
+      14:16 `x` is bound here
+      14:21 `y` holds the whole value, including `x`
+      help: write `_` for `x`, or bind the parts without `as`
+    E3010 21:8 `x` is bound inside the `as` pattern of `y`, but it is not `Unr`
+      21:8 `x` is bound here
+      21:13 `y` holds the whole value, including `x`
+      help: write `_` for `x`, or bind the parts without `as`
+    E3010 28:8 `x` is bound inside the `as` pattern of `y`, but it is not `Unr`
+      28:8 `x` is bound here
+      28:15 `y` holds the whole value, including `x`
+      help: write `_` for `x`, or bind the parts without `as`
+    E3010 28:23 `x` is bound inside the `as` pattern of `y`, but it is not `Unr`
+      28:23 `x` is bound here
+      28:28 `y` holds the whole value, including `x`
+      help: write `_` for `x`, or bind the parts without `as`
+    ");
+}
+
+#[test]
 fn wildcard_under_as_is_not_discarded() {
     // `as` の名前が値全体を持つので、中の `_` と書かないフィールドは何も捨てない
     let text = "import FileIn\ndata Box = | Box FileIn.FileIn\ndata Log = | Log { file : FileIn.FileIn, size : Int }\n\nmain : Unit -> <IO> Unit\nmain () =\n  let Box _ as b = Box (FileIn.open \"a.txt\")\n  drop b\n  let Log { size } as l = Log { file = FileIn.open \"b.txt\", size = 1 }\n  drop l\n  println (show size)";
@@ -1306,7 +1330,7 @@ fn wildcard_under_as_is_not_discarded() {
 
 #[test]
 fn wildcard_in_a_later_alternative_is_e3004() {
-    // 変数は最初の選択肢で1度数え、`_` はどの選択肢でも値を捨てる (docs/spec/linearity.md の「パターンの規則」)
+    // 変数は最初の選択肢で1度数え、`_`はどの選択肢でも値を捨てる (docs/spec/linearity.md の「パターンの規則」)
     let text = "import FileIn\ndata Files = | One FileIn.FileIn | Two FileIn.FileIn FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () =\n  match Two (FileIn.open \"a.txt\") (FileIn.open \"b.txt\") with\n    | One a | Two a _ -> FileIn.close a\n  match (FileIn.open \"a.txt\", FileIn.open \"b.txt\", 0) with\n    | (a, b, 0) | (b, a, _) ->\n        FileIn.close a\n        FileIn.close b";
     insta::assert_snapshot!(plain(text), @"
     E3004 7:21 a linear value cannot be discarded with `_`

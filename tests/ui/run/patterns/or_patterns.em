@@ -36,7 +36,7 @@ weekend : String -> Bool
 weekend ("sat" | ("sun" | "holiday")) = True
 weekend _ = False
 
--- 節の継続の位置のorパターン。どの名前も同じ継続で、`k`と同じく再開する。2つ目の選択肢は届かないので E4004 の
+-- 節の継続の位置のorパターン。どの名前も同じ継続で、`k`と同じく再開する。2つ目の選択肢は届かないので、E4004の
 -- 警告になる
 effect Many where
   multi many : Unit -> Int

@@ -538,7 +538,7 @@ fn or_literals() {
 
 #[test]
 fn an_unreachable_alternative_is_e4004() {
-    // 腕は届くが、選択肢`A`は上の腕が覆う。等式では E4005 になる
+    // 腕は届くが、選択肢`A`は上の腕が覆う。等式ではE4005になる
     let text = "data T = | A | B | C\n\nf : T -> Int\nf t = match t with\n  | A -> 0\n  | A | B -> 1\n  | C -> 2\n\ng : T -> Int\ng A = 0\ng (A | B) = 1\ng C = 2";
     insta::assert_snapshot!(diagnostics(text), @"
     E4004 6:5 unreachable alternative of an or-pattern
@@ -549,8 +549,22 @@ fn an_unreachable_alternative_is_e4004() {
 }
 
 #[test]
+fn unreachable_alternatives_of_binding_patterns_are_e4004() {
+    // `let`、ラムダ、節の引数のパターンでも、届かない選択肢を報告する (docs/spec/exhaustiveness.md の「検査パス」)
+    let text = "data P = | P Int Int\n\neffect Ask where\n  ask : Int -> Int\n\nf : P -> <Panic> Int\nf p =\n  let (P x _ | P _ x) = p\n  let g = fn (P y _ | P _ y) -> y\n  let h = handle ask 1 with\n    | ctl ask (n | n) k -> k n\n  x + g p + h";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4004 8:16 unreachable alternative of an or-pattern
+      8:16 this alternative is never reached
+    E4004 9:23 unreachable alternative of an or-pattern
+      9:23 this alternative is never reached
+    E4004 11:20 unreachable alternative of an or-pattern
+      11:20 this alternative is never reached
+    ");
+}
+
+#[test]
 fn an_alternative_under_an_unreachable_alternative_is_reported_once() {
-    // `Some (A | B)` が届かないので、その中の`A`と`B`は報告しない
+    // `Some (A | B)`が届かないので、その中の`A`と`B`は報告しない
     let text = "data T = | A | B\ndata Option a = | None | Some a\n\nf : Option T -> Int\nf o = match o with\n  | Some _ -> 0\n  | None | Some (A | B) -> 1";
     insta::assert_snapshot!(diagnostics(text), @"
     E4004 7:12 unreachable alternative of an or-pattern

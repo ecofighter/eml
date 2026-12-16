@@ -16,5 +16,21 @@ input_file: tests/ui/run/patterns/as_continuation.em
 4
 208
 347
+34
+35
 2
 --- stderr ---
+[E4004] Warning: unreachable alternative of an or-pattern
+    ╭─[ run/patterns/as_continuation.em:56:31 ]
+    │
+ 56 │       | ctl many () (k as j | k as j) -> k 1 + both j
+    │                               ───┬──  
+    │                                  ╰──── this alternative is never reached
+────╯
+[E4004] Warning: unreachable alternative of an or-pattern
+    ╭─[ run/patterns/as_continuation.em:59:27 ]
+    │
+ 59 │       | ctl many () ((k | k) as j) -> both k + j 2
+    │                           ┬  
+    │                           ╰── this alternative is never reached
+────╯

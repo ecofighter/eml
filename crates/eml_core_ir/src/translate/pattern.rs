@@ -120,8 +120,8 @@ enum Cell {
     Any,
 }
 
-/// 欄の先頭の形。ワイルドカードが束縛する名前は `Binders` が持つ。`Or` は選択肢である。`decide` は列を選んだら
-/// まずその列の `Or` を選択肢ごとの行に開くので、列を読む処理は `Or` に出会わない。
+/// 欄の先頭の形。ワイルドカードが束縛する名前は`Binders`が持つ。`Or`は選択肢である。`decide`は列を選んだら
+/// まずその列の`Or`を選択肢ごとの行に開くので、列を読む処理は`Or`に出会わない。
 enum Head<'a> {
     Any,
     Con(ConstructorId, &'a [PatId]),
@@ -193,7 +193,7 @@ fn single_constructor(hir: &HirProgram, ctor: ConstructorId) -> bool {
 
 /// パターンが値を調べるか分解するか。どちらもしなければ、値をそのまま局所変数に対応させればよく、決定木は要らない。
 /// orパターンは、どれかの選択肢が値を調べるか分解するときだけそうする。どの選択肢も同じ局所変数を結ぶので、
-/// `(k | k)` は引数をそのまま名前に対応させればよく、節の継続もその道で包む (docs/spec/core-ir.md の「変換の規則」)。
+/// `(k | k)`は引数をそのまま名前に対応させればよく、節の継続もその道で包む (docs/spec/core-ir.md の「変換の規則」)。
 pub(super) fn destructures(body: &Body, hir: &HirProgram, pat: PatId) -> bool {
     match head(body, hir, Cell::Pat(pat)) {
         Head::Any => false,
@@ -204,7 +204,7 @@ pub(super) fn destructures(body: &Body, hir: &HirProgram, pat: PatId) -> bool {
     }
 }
 
-/// パターンを、orパターンでない選択肢に平らにして `out` に足す。途中の`as`の名前を見たら真を返す。
+/// パターンを、orパターンでない選択肢に平らにして`out`に足す。途中の`as`の名前を見たら真を返す。
 fn flatten_alternatives(body: &Body, hir: &HirProgram, pat: PatId, out: &mut Vec<PatId>) -> bool {
     let (head, binders) = peel(body, hir, Cell::Pat(pat));
     let mut binds = binders.first.is_some();
@@ -1159,8 +1159,8 @@ fn specialize_row(
     }
 }
 
-/// 欄 `column` がorパターンの行を、選択肢ごとの行にして `out` に足す。orパターンを囲む`as`の名前はここで
-/// 出現 `occ` を受ける。入れ子のorパターンも開く。新しい欄は選択肢のパターンなので、外の名前を2度受けない。
+/// 欄`column`がorパターンの行を、選択肢ごとの行にして`out`に足す。orパターンを囲む`as`の名前はここで
+/// 出現`occ`を受ける。入れ子のorパターンも開く。新しい欄は選択肢のパターンなので、外の名前を2度受けない。
 /// 選択肢の順は行の順に保つ。上の選択肢が先に当たるためである。
 fn split_or(
     body: &Body,
