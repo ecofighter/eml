@@ -112,6 +112,7 @@ impl Engine for Checked {
             reuses: worker.counts[COUNT_REUSES as usize],
             peak_objects: h.peak_live,
             shared_objects: h.shared,
+            promotions: worker.promotions,
             ..RunStats::default()
         }
     }

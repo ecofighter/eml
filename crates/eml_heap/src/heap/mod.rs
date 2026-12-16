@@ -62,8 +62,8 @@ use vstd::raw_ptr::ptr_mut_write;
 use vstd::shared::Shared;
 
 pub use ctx::{
-    CTX_FAULT, CTX_JMP, CTX_STACK_LIMIT, CTX_STOP, CTX_YIELD_ABORT, CTX_YIELD_TARGET, Ctx,
-    CtxStats, MaskItem,
+    BEAT, CTX_CLOCK, CTX_FAULT, CTX_JMP, CTX_STACK_LIMIT, CTX_STOP, CTX_YIELD_ABORT,
+    CTX_YIELD_TARGET, Ctx, CtxStats, IDLE, MaskItem,
 };
 pub use reuse::Token;
 // host.rs の文字列の行の読みも、`\n` を T13 の走査で探す (docs/spec/object-model.md の「`unsafe` の核」)

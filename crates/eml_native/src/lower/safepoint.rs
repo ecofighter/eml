@@ -9,9 +9,9 @@ use super::unwind::Point;
 use crate::mem;
 
 impl<M: Module> FnLower<'_, '_, M> {
-    /// 入口のブロックに安全点を出し、関数の本体の最初のブロックを返す。速い道は止める語と`stack_limit`を読み、どちらも
-    /// 何も求めなければ本体へ進む。冷たい側は、失敗を起こしうる入口では`eml$raise(ctx, self, ENTRY_AT)`で、類が
-    /// `RAISE_NONE`でなければ入口で持つ引数を手放して戻る。EPの補助の関数とプログラムのエントリの関数の入口は
+    /// 入口のブロックに安全点を出し、関数の本体の最初のブロックを返す。速い道は時計を数え、止める語と`stack_limit`を
+    /// 読み、どれも何も求めなければ本体へ進む。冷たい側は、失敗を起こしうる入口では
+    /// `eml$raise(ctx, self, ENTRY_AT)`で、類が`RAISE_NONE`でなければ入口で持つ引数を手放して戻る。EPの補助の関数とプログラムのエントリの関数の入口は
     /// 失敗を起こさないので、`eml_rt_safepoint(ctx, self)`を呼んで本体へ進み、後始末の道を持たない
     /// (docs/spec/native.mdの「安全点」)。
     pub(super) fn entry_safepoint(&mut self) -> Block {
@@ -21,12 +21,23 @@ impl<M: Module> FnLower<'_, '_, M> {
         let leave = (!defers).then(|| self.cold_block());
         let body = self.b.create_block();
 
+        // 3つの確かめはそれぞれ自分の分岐で冷たい側へ行く。時計のストアと次のロードを`bor`で1つの分岐にまとめると、
+        // ストアからロードへの依存が熱い道に入る。分岐を分ければ、その依存は分岐の予測の後ろに隠れる
+        // (docs/spec/native.mdの「安全点」)
+        let stop = self.b.create_block();
+        let stack = self.b.create_block();
+        let beat = mem::tick(&mut self.b, self.ctx);
+        self.b.ins().brif(beat, slow, &[], stop, &[]);
+
+        self.b.switch_to_block(stop);
         let bits = mem::stop_bits(&mut self.b, self.ctx);
         let zero = self.b.ins().iconst(types::I32, 0);
         let stopping = self.b.ins().icmp(IntCC::NotEqual, bits, zero);
+        self.b.ins().brif(stopping, slow, &[], stack, &[]);
+
+        self.b.switch_to_block(stack);
         let deep = mem::below_stack_limit(&mut self.b, self.ctx);
-        let asked = self.b.ins().bor(stopping, deep);
-        self.b.ins().brif(asked, slow, &[], body, &[]);
+        self.b.ins().brif(deep, slow, &[], body, &[]);
 
         self.b.switch_to_block(slow);
         let me = self.func_ref(self.id);

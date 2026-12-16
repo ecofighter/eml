@@ -13,6 +13,7 @@ use crate::enter::{FATAL_RECORDED, Fatal};
 use crate::image::CRow;
 use crate::limits::Limits;
 use crate::loads::Loads;
+use crate::par::Latent;
 
 /// コードの中の場所が分からない誤りの、関数の名前。
 pub(crate) const NATIVE_CODE: &str = "<native code>";
@@ -46,6 +47,10 @@ pub struct Worker<'t> {
     pub(crate) marked: usize,
     /// 表示するrunで、根の結果の地点がエントリの結果から写した文字列。`Retired`でrunの呼び手へ戻る。
     pub(crate) shown: Option<String>,
+    /// 昇格前の`par`のforkの輪 (docs/spec/native.mdの「`par`」)。
+    pub(crate) latent: Latent,
+    /// 検査モードで数える昇格の数。`RunStats.promotions`になる。
+    pub(crate) promotions: u64,
 }
 
 /// 底までの中断の理由 (docs/spec/native.mdの「externの失敗」)。
@@ -134,6 +139,8 @@ impl<'t> Worker<'t> {
             drivers,
             marked: 0,
             shown: None,
+            latent: Latent::new(),
+            promotions: 0,
         }
     }
 
@@ -196,7 +203,7 @@ pub(crate) unsafe fn split<'a, M: Mode>(
 }
 
 /// 根の表のうち、先頭の`marked`個より後ろの根に共有の印を付け、`marked`を表の長さにする。forkの3か所
-/// (`eml_rt_fork`、`AsyncForkJob`の行、`Async`のタスクを始める行) が、ほかのIDへ値を渡す前に呼ぶ。こうすれば、子の
+/// (`par`の昇格、`AsyncForkJob`の行、`Async`のタスクを始める行) が、ほかのIDへ値を渡す前に呼ぶ。こうすれば、子の
 /// IDも根を読める (docs/spec/object-model.mdの「セッションの根」)。受け手はヒープの今のworkerである。根の値は`Unr`
 /// なので`lin`の物体に届かず、`share`は印を付けるだけである。新しい根がなければ、確保も`share`もしない。
 ///

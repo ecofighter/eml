@@ -1045,7 +1045,9 @@ main () =
     /// gateで待ち、その後で割り算で失敗する。runは最初に書かれた誤りで終わり、それはどのworkerが書いたかによらない
     /// (docs/spec/stdlib.mdの「`Std.Par`」)。左の子が早い方ならworker 0の誤り、右の子が早い方ならworker 1の誤りで
     /// ある。早い子は遅い子がgateに入るまで待つので、遅い子はworker 1が取った右の子か、worker 0の左の子で、どちらの
-    /// 行もタイミングに頼らない。
+    /// 行もタイミングに頼らない。左の子はhostの呼び出しの中で待つ間、入口を数えず、`println`はCの関数でないので、
+    /// どちらの子も行を出す前に`spin_tail`で自分を`2 × BEAT`回末尾で呼ぶ。左の子のその間に拍が右の子を昇格させ、
+    /// worker 1が取れるようになる (docs/spec/native.mdの「時計」)。
     #[test]
     fn the_first_error_written_wins_at_two_workers() {
         for (left, right, gated) in [("early", "late", 1), ("late", "early", 0)] {
@@ -1059,6 +1061,7 @@ fn main() -> unit {{
   return ()
 }}
 fn early(p.0: unit) -> tobj {{
+  let u.5: unit = call spin_tail(8192)
   let s.1: obj = const \"wait\"
   let u.2: unit = extern Prelude.println(s.1)
   let t.3: tobj = call deep(())
@@ -1069,11 +1072,20 @@ fn deep(p.0: unit) -> tobj {{
   return t.1
 }}
 fn late(p.0: unit) -> tobj {{
+  let u.5: unit = call spin_tail(8192)
   let s.1: obj = const \"gate\"
   let u.2: unit = extern Prelude.println(s.1)
   let n.3: int = extern \"Prelude.Div Int.%\"(1, 0)
   let m.4: tobj = box n.3
   return m.4
+}}
+fn spin_tail(n.0: int) -> unit {{
+  switch n.0 {{ 0 -> b1, _ -> b2 }}
+b1:
+  return ()
+b2:
+  let m.1: int = extern \"Prelude.Num Int.-\"(n.0, 1)
+  tail call spin_tail(m.1)
 }}
 "
             );

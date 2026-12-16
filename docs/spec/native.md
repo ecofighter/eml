@@ -32,7 +32,7 @@
 - ほかの引数は、機械の型ではどれも`i64`か`f64`である。語のABIの語 (物体、即値、Unit、列挙のタグ) は`i64`で、`Float`は`f64`で渡す。Rustのシグネチャでは、物体の語 (`obj`、`tobj`、`token`) の型は`Word`である。`Word`は`repr(transparent)`のポインタで、対象のどのABIでも`i64`と同じ渡し方なので、語のprovenanceが入口をまたいで残り、エントリは整数からポインタを作らない。ハンドルの型のdtorを受ける引数 (`dtor`) の型は`Option<eml_runtime::rows::handle::Dtor>`である。関数ポインタの`Option`はポインタと同じABIを持ち、nullが`None`なので、語はキャストも`transmute`もなしに、ABIだけで関数ポインタになる
 - 結果は、`i64`か`f64`が高々1つか、結果なしか、戻らない (`!`) かである
 - 構造体を値で渡すことも返すことも、狭い整数の型を使うこともしない。だからどの対象でも、引数は同じ規則で1つのレジスタか1つのスタックの枠に入る
-- 記号の名前は接頭辞で分ける。`eml_x_*`はstdのexternの行と利用者のCの関数の呼び出しの補助 (`eml_x_c_*`)、`eml_rt_*`はそれ以外のエントリである。`eml_rt_*`のうち、ネイティブの実行系のサービスは`eml_rt_failed`、`eml_rt_fork`、`eml_rt_join`、`eml_rt_landed`、`eml_rt_left`、`eml_rt_pap`、`eml_rt_safepoint`の7つで、残りは共有の実行系の操作である。接頭辞のない記号は、Rustからだけ呼ぶ`eml_enter`と、`eml_fatal`と、実行系のライブラリのCの`main` (「アプリの始まり」) だけである。`eml_runtime`の外で宣言するテストだけのエントリは`eml_t_*`にする。エントリの記号はその関数の識別子そのもので、上書きする手はない
+- 記号の名前は接頭辞で分ける。`eml_x_*`はstdのexternの行と利用者のCの関数の呼び出しの補助 (`eml_x_c_*`)、`eml_rt_*`はそれ以外のエントリである。`eml_rt_*`のうち、ネイティブの実行系のサービスは`eml_rt_failed`、`eml_rt_flush`、`eml_rt_fork`、`eml_rt_join`、`eml_rt_landed`、`eml_rt_left`、`eml_rt_pap`、`eml_rt_safepoint`の8つで、残りは共有の実行系の操作である。接頭辞のない記号は、Rustからだけ呼ぶ`eml_enter`と、`eml_fatal`と、実行系のライブラリのCの`main` (「アプリの始まり」) だけである。`eml_runtime`の外で宣言するテストだけのエントリは`eml_t_*`にする。エントリの記号はその関数の識別子そのもので、上書きする手はない
 
 ### 記述子の表
 
@@ -58,7 +58,7 @@
 
 - `eml_rt_*` (下の7つのサービスを除く): 致命的な誤りだけで終わる。`Err`や捕まえたpanicは、`shim`が置いてから`eml_fatal`で終わる。生成したコードは呼び出しの後で何も確かめない
 - `eml_x_*`: 失敗しうる行 (`faults`の行) は、失敗を`Ctx`に置き (`set_fault`)、仮の値を返す。生成したコードは、呼び出しのすぐ後でfaultの語 (`CTX_FAULT`) を確かめる。ほかの誤りは内部の種類のもので、捕まえたpanicと同じく`shim`の致命的な誤りの道で終わる。包みの本体は`eml_fatal`を名指さない。利用者のCの関数の呼び出しの補助`eml_x_c_*`は行ではなく、利用者のpanicを`worker::park_panic`で置き、ほかの誤りは記録して致命的な誤りの道で終わる (「externの失敗」)
-- `eml_rt_failed`、`eml_rt_fork`、`eml_rt_join`、`eml_rt_landed`、`eml_rt_left`、`eml_rt_pap`、`eml_rt_safepoint`: サービスは、生成したコードが分岐に使う行動の語を返すか、失敗の道が致命的な誤りだけなら値の語を返す
+- `eml_rt_failed`、`eml_rt_flush`、`eml_rt_fork`、`eml_rt_join`、`eml_rt_landed`、`eml_rt_left`、`eml_rt_pap`、`eml_rt_safepoint`: サービスは、生成したコードが分岐に使う行動の語を返すか、失敗の道が致命的な誤りだけなら値の語を返す。`eml_rt_flush`は結果を持たない
 
 速いモードでヒープの操作が`Err`を返すのは、次の場合だけである: `WrongKind` (`foreign*`の種類か、型の食い違い)、`StaleToken` (空のtokenへの`reuse_in_place`。生成したコードは`reuse_in_place`を呼ばず、tokenの語をそのまま箱にする。「データ」を見る)、`RootMisuse`と`Unrecoverable` (根と回復の操作)、`ev_retire`の`BadEvidence` (状態か外側の`evv`が`()`でないevidence。EPの`prompt$`は先に両方を取るので届かないが、verifierが受け入れる手書きのIRは、たとえば状態を持つ`evidence`の結果を`ev_retire`に渡して届きうる。断ってもヒープは何も変わらない)。どれも生成したコードからは回復できない。だからヒープのエントリは致命的な誤りだけで終わる。
 
@@ -180,7 +180,7 @@
 - `abi::text()`は、生成したコードと、そのコードを作る下ろしやパスが頼る事実を、1行に1つずつ決まった順に書いた文である。行は次の種類で、この順に並ぶ
   - `eml <版>` (workspaceの版)
   - `heap <名前>=<値>`。`eml_native`の`mem.rs`が`eml_heap`から取り込む定数と、取り込んだ型やmoduleの項目 (`Word::IMM_TAG`、`Meta::KIND_SHIFT`、`Kind`の変種の番号、`layout::WORD_BYTES`など) の値である。本体の語の位置 (`layout::BODY_LENGTH_WORD`、`BODY_FIRST`、`UNBOXED_COUNT_WORD`、`UNBOXED_FIRST`、`COUNT_WORD`、`EXTENDED_FIRST`) もここに入る。`layout::data_first(n, array)`、それを渡した`slot_byte_offset`、`layout::data_scan(n, array)`は、`n`が0、1、255、256のときを、`array`の両方の値で書く
-  - `ctx <名前>=<値>`。`CTX_YIELD_TARGET`、`CTX_YIELD_ABORT`、`CTX_FAULT`、`CTX_STOP`、`CTX_STACK_LIMIT`、`CTX_JMP`である
+  - `ctx <名前>=<値>`。`CTX_YIELD_TARGET`、`CTX_YIELD_ABORT`、`CTX_FAULT`、`CTX_STOP`、`CTX_STACK_LIMIT`、`CTX_JMP`、`CTX_CLOCK`である
   - `layout <型>.<欄>=<ずれ> size=<大きさ> align=<そろえ> type=<型の名前>`と`layout <型>=<大きさ>`。`image.rs`の`#[repr(C)]`の型すべて (`App`、`Doors`、`DoorRow`を含む) と`eml_cabi::CCall`について書き、ほかに`MaskItem`の大きさを書く。欄は型を`..`なしで分解して並べるので、欄が増えると`abi.rs`がコンパイルできない。欄の型の名前 (`std::any::type_name`) は、大きさの変わらない型の変更 (`Slice<A>`から`Slice<B>`、ポインタから整数) も見せる。名前はRustのコンパイラの版で変わりうるので、版を変えたら識別子を書き直すことがある
   - `const <名前>=<値>`。`image.rs`の公開の定数すべて (`C_PARAM_*`と`C_RET_*`を含む)、`PAR_RECORD_BYTES`、検査モードの監査の語 (`worker`の`COUNT_*`と`DATA_*`) と、`eml_native`が名指す型に付いた定数と変種 (`DoorRow::ABSENT`、`Kind::I64`、`Kind::F64`。`const <型>::<名前>=<値>`と書く) である。監査の語はアプリのコードに現れないが、`eml_native`が名指す定数を1つの規則で載せる
   - `encode <呼び出し>=<値>`。コンパイラの側が値を作り、ライブラリの側が読む関数の標本である。`at_word`、`mask_bytes`、`sig_word` (`sig_word`が書けない境の形も含む) と、`c_param_class`と`c_ret_class`の変種ごとの値を書く。`eml_extern`と`eml_cabi`の関数もこの種類に入り、今は`CInt::code`の変種ごとの値を書く。コンパイラがコードに書き、ライブラリが`CInt::from_code`で読むためである。関数の本体の規則は定数の行に現れないので、値で書く
@@ -245,7 +245,7 @@
 
 エントリがpanicしたworkerは、自分の`Ctx`をrunの終わりに任せ、runの終わりはそれを漏らす。落とさず、たどらず、確かめない。ヒープを落とすとそのブロックをたどるが、panicはヒープの操作を途中で止めたかもしれないからである ([スケジューラ](scheduler.md)の「panic」)。そのヒープの`Foreign`の物体の破棄処理は走らず、その記憶はプロセスが終わるまで残る。ほかのworkerのヒープは、すべてのスレッドをjoinした後で落とす。
 
-結果の`Finished`の`stats`はworkerごとの数の和で、回数は足し、最大は大きい方を取る。`exit`は`Outcome.exit`である。`workers`、`placed_tasks`、`pinned_tasks`、`holds_raised`、`holds_lowered`、`claims`、`join_waits`、`reorders`は、スケジューラが数えたもの (`Outcome.counts`。[スケジューラ](scheduler.md)の「runの手順」) である。速いモードでは`stats`は`RunStats::default()`である。検査モードでは、`Ctx::stats`の`evidence_steps`、`yields`、`yield_frames`、`string_bytes_copied`と、`Heap::stats`の`rc_increments`、`rc_decrements`、`allocations`、`peak_objects`、`shared_objects`と、検査モードのコードが`eml_rt_audit_count`で数える、workerの構造体の`boxes`、`unboxes`、`unwound_frames`、`reuses`を持つ。タスクの数 (`tasks`、`parks`、`dropped_failures`、`cancels`、`timers`、`channel_ops`、`channel_waits`、`channels_swept`、`completions`) は、登録表が数えたもので、runの終わりの値 (片付けるrunでは片付けの後の値) を`Outcome.counts.tasks`から写す。写すのは検査モードだけである。worker 0のほかのworkerの数は、factoryがそのヒープを作った後の仕事だけである。
+結果の`Finished`の`stats`はworkerごとの数の和で、回数は足し、最大は大きい方を取る。`exit`は`Outcome.exit`である。`workers`、`placed_tasks`、`pinned_tasks`、`holds_raised`、`holds_lowered`、`claims`、`join_waits`、`reorders`は、スケジューラが数えたもの (`Outcome.counts`。[スケジューラ](scheduler.md)の「runの手順」) である。速いモードでは`stats`は`RunStats::default()`である。検査モードでは、`Ctx::stats`の`evidence_steps`、`yields`、`yield_frames`、`string_bytes_copied`と、`Heap::stats`の`rc_increments`、`rc_decrements`、`allocations`、`peak_objects`、`shared_objects`と、検査モードのコードが`eml_rt_audit_count`で数える、workerの構造体の`boxes`、`unboxes`、`unwound_frames`、`reuses`と、昇格が数える`promotions`を持つ。タスクの数 (`tasks`、`parks`、`dropped_failures`、`cancels`、`timers`、`channel_ops`、`channel_waits`、`channels_swept`、`completions`) は、登録表が数えたもので、runの終わりの値 (片付けるrunでは片付けの後の値) を`Outcome.counts.tasks`から写す。写すのは検査モードだけである。worker 0のほかのworkerの数は、factoryがそのヒープを作った後の仕事だけである。
 
 駆動が自分で作る誤りは、関数の名前を`<native code>`とし、位置を持たない。
 
@@ -254,7 +254,7 @@ workerの構造体 (`eml_runtime::worker::Worker`) は、workerが`Ctx`の外に
 - `Current`は、項の種類と、タスクの項ではそのセルと、項が預けた終わり方と、項が根を置いたかを持つ。`enter`は項を開くときにそれを書き、エントリが戻った後に終わり方を取る
 - `worker::record`、`worker::park_panic`、`worker::park_carried`と、`ctx.runtime`からworkerの構造体を得る関数は`unsafe fn`である。前提は、`ctx.runtime()`が生きている`Worker`を指し、呼び出しの間ほかの誰もそれを読み書きしないことである。`Ctx::set_runtime`は安全な関数で、ほかのコードも任意のポインタを置けるので、この前提は型では守れない。`NativeExec`は、ループの間だけworkerを置き、ポインタの規則 (「`eml_enter`」) を守ることで、この前提を満たす
 - `worker::record(ctx, fault, at) -> Fatal`は`RuntimeError::Fault`を作る。関数の名前は、`at.function`をコードの範囲に含む`FnRow`から、位置はその地点`at.site`から取る。位置のない地点なら位置はなく、`at`がないか、アドレスがどの行にもなければ、関数は`<native code>`である。作った誤りをworkerの構造体へ移し、`Fatal { code: FATAL_RECORDED, site: 0 }`を返す。誤りは`Err`が`shim`に届く前に移す。致命的な誤りのlongjmpは、デストラクタを持つ値を持たないフレームしかまたがないためである
-- workerの構造体を使うエントリ (`eml_rt_failed`、`eml_rt_fork`、`eml_rt_join`、`eml_rt_landed`、`eml_rt_left`、`eml_rt_pap`、`eml_rt_safepoint`のサービスと、`eml_rt_root_set`と、`worker::of`、`worker::record`、`worker::park_panic`、`worker::park_carried`のどれかを呼ぶ行) は、この前提が成り立つ間だけ呼べる。runの中では、それはちょうど`NativeExec::enter`が`eml_enter`で入ったコードである。致命的な誤りの道を通りうるエントリは、さらに`ctx.jmp`が置いてあること、つまり`eml_enter`の中で呼ぶことを要する (「`eml_fatal`」)。テストは、自分の`Worker`を`ctx.runtime`の後ろに置いて、そうしたエントリを呼んでよい。呼び出しが致命的な誤りの道を通りえなければ直接呼び、通りうるなら`eml_enter`を通して呼ぶ。`runtime`にほかのものを置くテストは、これらのエントリに届いてはならない
+- workerの構造体を使うエントリ (`eml_rt_failed`、`eml_rt_flush`、`eml_rt_fork`、`eml_rt_join`、`eml_rt_landed`、`eml_rt_left`、`eml_rt_pap`、`eml_rt_safepoint`のサービスと、`eml_rt_root_set`と、`worker::of`、`worker::record`、`worker::park_panic`、`worker::park_carried`のどれかを呼ぶ行) は、この前提が成り立つ間だけ呼べる。runの中では、それはちょうど`NativeExec::enter`が`eml_enter`で入ったコードである。致命的な誤りの道を通りうるエントリは、さらに`ctx.jmp`が置いてあること、つまり`eml_enter`の中で呼ぶことを要する (「`eml_fatal`」)。テストは、自分の`Worker`を`ctx.runtime`の後ろに置いて、そうしたエントリを呼んでよい。呼び出しが致命的な誤りの道を通りえなければ直接呼び、通りうるなら`eml_enter`を通して呼ぶ。`runtime`にほかのものを置くテストは、これらのエントリに届いてはならない
 - `worker::park_panic(ctx, message)`は、メッセージの語を位置なしでworkerの構造体に置き、`Fault::Engine`を`set_fault`で`ctx`に置く。だから中身が`Fault`でもエンジンの持つものでも、`ctx.native.fault`が0でないのは、ちょうど失敗を置いている間である。呼ぶ側は次を約束する。`message`は、この`ctx`のヒープか、それに付けた塊の生きている文字列である。呼ぶ側の持つ参照1つがworkerの構造体へ移り、呼ぶ側はその後この語を使わず手放さない。失敗を置いていない (破ると前の語が漏れるが、未定義の動作にはならない)。語を取り出したサービスがその参照を持ち、手放すか、底までの中断の理由へ移す。runの終わりに置いたままの語と、理由や記録が持ったまま致命的な道に入った語は手放さない。ヒープはrunとともに終わり、セッションは失敗したrunのヒープを捨てるためである ([オブジェクトモデル](object-model.md)の「回復」)。`worker::park_carried(ctx, message, at)`は`park_panic`と同じだが、panicを最初に上げた位置`at`も置く。約束も`park_panic`と同じである。`park_carried`を呼ぶのは、子のpanicを置く`eml_rt_join`と、仕事のpanicを置く`AsyncTakeJob`の`aside`である (「`par`」「タスク」)
 
 censusは、速いモードのrunの、参照の数の安全網である。検査モードのrunには、代わりに漏れの検査がある。`Census::Check`のrunが成功したら、ほかのスレッドから受けた解放を取り込み (`reclaim`)、runのどのヒープでも生きている物体を列挙し (`Heap::live_objects`)、不死でない物体 (`Heap::is_immortal`) を種類の名前ごとに数える。ダミーや定数のような不死の物体は数えない。数が空でなければ`RuntimeError::Leak`で、`memory leak: objects were not freed: 1 Data`と表示する。テストのネイティブのrunは、速いモードならcensusで、検査モードなら検査モードの終わりの検査で終わる。
@@ -579,9 +579,10 @@ moduleが定義する関数とデータの物は、どれも名前を持つ。�
 - 深さの上限は、コードを走らせるスレッドのスタックである
 - `max_bytes`は、確保と止める語を通して働く。上限を超えると`MEMORY`が立ち、次の安全点がそれでrunを止める
 
-LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の入口のブロックは安全点だけを持ち、その後LIRの入口のブロックへ進む。LIRの入口のブロックはどの辺の行き先でもないので、引数は入口のブロックの値のままで、どのブロックからも使える。
+LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の入口のブロックとそれに続く2つのブロックは安全点だけを持ち、その後LIRの入口のブロックへ進む。LIRの入口のブロックはどの辺の行き先でもないので、引数は入口のブロックの値のままで、どのブロックからも使える。
 
-- 熱いコードは、止める語へのポインタ (`CTX_STOP`) と、それを通して32ビットの止める語をロードし、`stack_limit` (`CTX_STACK_LIMIT`) をロードし、スタックポインタを読む。語が0でないか、スタックポインタが`stack_limit`より下なら、冷たいコードへ分岐する。ロード3つ、スタックポインタの読み1つ、比較2つ、`bor`1つ、分岐1つである。スタックポインタは関数が自分のフレームを作った後に読むので、比べる値はこのフレームを含む
+- 熱いコードは3つの確かめを順に行い、それぞれ自分の分岐で、共有する冷たいコードへ進む。まず時計 (`CTX_CLOCK`) をロードして1を引いてストアし、引いた値が負なら分岐する (「時計」)。次に、止める語へのポインタ (`CTX_STOP`) と、それを通して32ビットの止める語をロードし、語が0でなければ分岐する。最後に`stack_limit` (`CTX_STACK_LIMIT`) をロードしてスタックポインタを読み、スタックポインタが`stack_limit`より下なら分岐する。ロード4つ、ストア1つ、引き算1つ、スタックポインタの読み1つ、比較3つ、分岐3つである。スタックポインタは関数が自分のフレームを作った後に読むので、比べる値はこのフレームを含む
+- 確かめを`bor`で1つの分岐にまとめないのは、時計のストアとその後のロードの間の依存を熱い道に入れないためである。分岐を分ければ、その依存は分岐の予測の後ろに隠れる
 - 止める語は、ほかのスレッドが`Relaxed`で書く`AtomicU32`である。どの対象でも、そろった32ビットの普通のロードは`Relaxed`のロードと同じ命令である
 - 失敗を起こしうる入口の冷たいコードは、`eml$raise(ctx, self, ENTRY_AT)`を呼ぶ。`self`は「巻き戻しの地点」と同じく関数自身のコードのアドレスである。`eml$raise`は`eml_rt_failed`に尋ね、サービスは`ENTRY_AT`では先に安全点として判断する。止める語を読み、`stack_limit`より下なら上限の表を`Entry`で引く。何も起こさなければ、`eml$raise`は`RAISE_NONE`を返し、関数は本体へ進む。起こしたときは、サービスが失敗を置いてそれを入口で純粋さ`Effectful`で上げ、`eml$raise`は節を呼んでその類を返し、関数は入口の後始末へ進む。後始末は、関数が入口で所有する引数 (`Unwinds.entry`) ごとに`eml_rt_decref`を1回呼び、「巻き戻しの地点」と同じく関数の結果ごとに仮の値を返す。入口では関数はその引数のほかに何も所有しないので、後始末の後に残る参照はない。handlerが捕まえれば、関数が戻るときには中断が進んでいて、呼んだ側は自分の巻き戻しの地点でそれを見る。捕まえるものがなければ、`eml$raise`は戻らない
 - 失敗を起こさない入口は`eml_rt_safepoint(ctx, self)`を呼んで本体へ進み、後始末の道を持たない。このサービスは`Defers`で決め、結果を持たない。そういう入口は、EPの補助の関数 (`eml_lir::ep_helper`) と、プログラムのエントリの関数 (`eml_lir::entry_function`) と、`eml$apply$m`の`n < m`の腕である。プログラムのエントリの関数は根の項として`Stops`の下でだけ動き、上限の表はそこで地点を読まない。どの呼び出しも関数の値もプログラムのエントリの関数を名指さないことは、verifierが確かめる ([LIR](lir.md)の「verifier」)
@@ -593,8 +594,20 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 - サービスは止める語を`Ctx::poll`で読む。知らせ (`Stop::Notice`) ではrunを止めない。サービスは自分のworkerの語 (核の番号`WorkerCore::index`の止める語) の`NOTICE`を下ろし、もう1度確かめる。何も集めず、知らせはそのworkerが次に受け箱を取るとき (`Inbox`か集め) に受け取る ([スケジューラ](scheduler.md)の「workerのループ」)。ほかの止める理由は、関数の入口での`RunFault::Stopped(stop)`として記録し、致命的な誤りでrunを終える。止めるビットの止まりでは、ほかのworkerのループが同じ止まりを先に記録していても、runの誤りは、同じ止まりでコードの中で止まったworkerのうち番号のいちばん小さいものの誤りである (「実行の始めと終わり」)。その誤りは関数を名指すが、そのworkerが実行系のエントリの中でビットに当たった`Extern`の形なら、`<native code>`を名指す。止める理由の優先順位は`eml_heap`のもの (`stop_reason`) である
 - 止めるビットが立っていなくても、サービス自身のスタックポインタが`stack_limit`より下にあれば、上限の表で答えを決める (「タスクの上限」)。サービスのスタックポインタは、サービス自身のフレームの分だけ呼んだ関数のものより下にある。`eml_rt_failed`のスタックポインタは、さらに`eml$raise`のフレームの分だけ下にある。だから`stack_limit`より下のフレームを続けさせることはないが、上限よりそれらのフレームの分以内だけ上にある呼び手について、上限を報告することはある。そのバイト数は`real`より下の4 MiBに収まる
 - 知らせを項の中で集めないので、1つの項の中にいるworkerは、項が終わるまで、ほかのworkerが回した操作も、完了も、中継したシグナルも受け取らない。ほかのworkerが眠っていればそのworkerが集め、workerが1つか、どのworkerも項の中にいれば待つ。だから、1つのworkerで長い計算をしている間にシグナルを待つタスクがあるとき、Ctrl-Cの最初のシグナルは項が終わるまで待つ。同じ種類の2回目のシグナルは、すぐにプロセスを終える (そのときまとめて持っている出力が失われることは、[標準ライブラリ](stdlib.md)の「`FileOut`」が述べる)。長い項の中にいるworkerがストリームを受け持つタスクも、その項が終わるまで待つ
-- どちらでもなければ何も起こさない。`eml_rt_safepoint`は戻り、`eml_rt_failed`は`RAISE_NONE`を返す。2つのサービスの判断の違いは、上限の表に渡す地点だけである
+- どちらでもなければ何も起こさない。ただし時計が負なら、戻る前に拍を打つ (「時計」)。`eml_rt_safepoint`は戻り、`eml_rt_failed`は`RAISE_NONE`を返す。2つのサービスの判断の違いは、上限の表に渡す地点だけである
 - 関数の入口は、地点と同じ意味での場所で、関数のコードのアドレスと地点なしの組 (`CodeAt { function, site: None }`) で表す。そこで記録した誤りは関数を名指し、位置を持たない (``interrupted in `f` ``)。`eml_rt_failed`の`at`では、入口は`ENTRY_AT`である。入口で上げる失敗の純粋さは`Effectful`である
+
+## 時計
+
+`Native`の10番目で最後の語`clock` (`i64`、`CTX_CLOCK`) は、workerが通った関数の入口を数える時計である。
+
+- 入口の安全点を持つ関数 (LIRの関数のすべてで、EPの補助の関数とプログラムのエントリの関数を含む) は、入口でほかの確かめより先に時計を1減らして書き戻す (「安全点」)。減らした値が負なら、冷たいコードへ進む。`eml$apply$m`の`n < m`の腕のスタックの確かめは数えない
+- 冷たいコードのサービスは、止める語を見て、スタックポインタが`stack_limit`より下でないとき (何も求めない戻り) にだけ、時計が負なら拍を打つ。上限の失敗を置く道と止まる道は拍を打たず、時計も戻さない。拍を打つ入口は、生成したコードのスタックの確かめを通らずに冷たいコードへ進むので、サービスはスタックを自分のフレームの中で測る。そのため類が`Stops`なら、`stack_limit`からサービスのフレーム1つ分の内にある入口はrunを止める。生成したコードの確かめだけなら通った入口である。止まり方は深さの上限の誤りで、同じスタックなら決まっている。止める語で冷たいコードへ進んだ入口にも、同じ幅がある。`stack_limit`より下の入口は時計がなくても冷たいコードへ進むので、拍を見送っても費用は増えない。止める語で冷たいコードへ進んだ入口は、時計が負でなければ拍を打たない
+- 拍は、workerの輪 (「`par`」) が空でなく、yieldの途中でなければ、いちばん古いforkを1つ昇格する。その後、輪が空でなければ時計を`BEAT` (4096) に、空なら`IDLE` (`i64::MAX`) にする。`Ctx`は`IDLE`で始まる。`IDLE`から減り続けても、時計は2^63 − 4096回の入口の間`BEAT`より上にとどまるので、逐次のコードは拍を打たない
+- 生成したコードが走る間、輪が空であることと、時計が`BEAT`より大きいことは同値である。これは費用と決定性のための規則で、安全の前提ではない。時計を書くのは、入口の数え、項の始めと致命的な戻りの後 (`IDLE`)、空の輪に入れる`eml_rt_fork` (`BEAT`)、輪を空にする`eml_rt_left` (`IDLE`)、拍 (`BEAT`か`IDLE`)、`eml_rt_flush` (`IDLE`) だけである
+- 昇格の集合はプログラムだけで決まる。時計が意味を持つのは輪が空でない間だけで、その間に走るのは1つの項の中の`<Panic>`のコードである。時計は、輪が空から空でなくなったforkで`BEAT`になり、そこからこのworker自身の入口だけを数える。昇格した右の子は、取り戻されても盗まれても空の輪で始まる。取り戻すときは、それより古いforkはどれも昇格していて、新しいforkはどれもjoinしているからである。盗まれたときは、取ったworkerの項の始めが輪を空にする。拍を見送るのは、プログラムで決まるyieldの途中だけである。昇格前のforkがある間の上限の類は`Stops`なので、`stack_limit`より下の入口はrunを止め、拍に届かない。止める語で冷たいコードへ進んだ入口は、時計が負でなければ拍を打たないので、知らせの届く時点は結果に入らない。だから`RunStats.promotions`は、止まらずに終わるrunではworkerの数によらない ([スケジューラ](scheduler.md)の「`RunStats`」)
+- 時計の値は安全の前提にしない。どの値を書いても、拍が早まるか遅れるだけである。Rustの側は`Ctx::clock`と`Ctx::set_clock`だけで時計を読み書きし、どちらも`verus!`の中の安全な関数である。`unsafe`のコードは時計の値に頼らない
+- 生成したコードが時計にストアするのは`mem::tick`だけで、それを呼ぶのは入口の安全点 (`lower/safepoint.rs`) だけである。時計を読むのは、`mem::tick`と、`blocking`でない利用者のCの関数を呼ぶ前の確かめの`mem::clock_due`だけで、`clock_due`を呼ぶのは`lower/c.rs`だけである (「Cの関数の呼び出し」)。時計のロードとストアは`ctx`のほかの欄と同じフラグで出し、実行系のエントリも時計を書くので`readonly`を付けない。`eml_enter`のstubは時計を書かない
 
 ## タスクの上限
 
@@ -772,18 +785,24 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 
 ## `par`
 
-- 生成したコードは`var = par pair(left, right)`を、次の順の呼び出しに下ろす。`eml_rt_fork(ctx, g, record)`、左の子の`eml$apply$1(ctx, f, ())`、`eml_rt_left(ctx, record)`、`eml_rt_left`が閉包を返したときだけ右の子の`eml$apply$1(ctx, g, ())`、最後に`eml_rt_join(ctx, l, r, tag, record)`である。3つのエントリは、`par.rs`の表`PAR`にある類`Task`の`shim`のエントリである。2つの閉包の参照は、それぞれを受け取る呼び出しへ移る。`tag`は組の構築子のタグである
-- `record`は、フレームのスタックにある`eml_runtime::PAR_RECORD_BYTES`バイト (56バイト) の領域で、8バイトにそろえてある。読み書きするのは3つのエントリだけである。`evv`は、forkの前にフレームの記録に退避し、joinの後で戻す。その参照は記録が所有する。左の子がpanicしたら、記録はそのメッセージの語の参照も持つ。致命的な誤りの道では、記録はフレームとともに切られ、どの参照も手放さない。フレームの記録は、走っている`evv`に届く場所の1つである ([オブジェクトモデル](object-model.md)の「evidenceの3つの物体」)
-- `eml_rt_fork`は、どのビルドでも、中断やyieldの途中でないことを確かめる。次に、印のない根に`worker::mark_roots`で印を付ける ([オブジェクトモデル](object-model.md)の「セッションの根」)。IDを変えずに`Ctx`の`evv`を`()`に切り替え、右の子を`eml_sched::fork::fork`でforkし (siteは0)、上限の類を`Stops`にして、記録を書く。記録が持つのは、親の`evv`、仕事の通し番号、子のID、親のID、親の上限の類、右の子がその場で動いたかの印と、左の子のpanicの3つの欄である。3つの欄は、メッセージの語`left`、最初に上げた関数のコードのアドレス`left_function`、その地点`left_site`である。`eml_rt_fork`は`left`に`()`を書き、`()`は左の子が値を返したことを表す。`left_function`の0は位置がないことを、`left_site`の`u32::MAX`は地点がないことを表す。コードのアドレスは0にならない。位置の2つの欄は、左の子がpanicしたときだけ書いて読む。子は空の`evv`と`Stops`で動く ([スケジューラ](scheduler.md)の「`par`のforkとjoin」)
+- 生成したコードは`var = par pair(left, right)`を、次の順の呼び出しに下ろす。`eml_rt_fork(ctx, g, record)`、左の子の`eml$apply$1(ctx, f, ())`、`eml_rt_left(ctx, record)`、`eml_rt_left`が閉包を返したときだけ右の子の`eml$apply$1(ctx, g, ())`、最後に`eml_rt_join(ctx, l, r, tag, record)`である。3つのエントリは、`par.rs`の表`PAR`にある類`Task`の`shim`のエントリである。同じ表には、Cの関数を呼ぶ前に昇格する`eml_rt_flush`もある (「Cの関数の呼び出し」)。2つの閉包の参照は、それぞれを受け取る呼び出しへ移る。`tag`は組の構築子のタグである
+- `record`は、フレームのスタックにある`eml_runtime::PAR_RECORD_BYTES`バイト (64バイト) の領域で、8バイトにそろえてある。読み書きするのは`par.rs`の関数だけで、生成したコードは記録を読まない。`evv`は、forkの前にフレームの記録に退避し、joinの後で戻す。その参照は記録が所有する。昇格前の間は、右の子の閉包`g`の参照も記録が持ち、昇格か`eml_rt_left`がそれを受け取る。左の子がpanicしたら、記録はそのメッセージの語の参照も持つ。致命的な誤りの道では、記録はフレームとともに切られ、どの参照も手放さない。フレームの記録は、走っている`evv`に届く場所の1つである ([オブジェクトモデル](object-model.md)の「evidenceの3つの物体」)
+- `eml_rt_fork`は、どのビルドでも、中断やyieldの途中でないことを確かめる。次に、IDを変えずに`Ctx`の`evv`を`()`に切り替え、上限の類を`Stops`にする。workerの輪が満ちていれば、いちばん古いforkを昇格する。そのうえで状態`LATENT`の記録を書き、輪の最後に入れる。輪が空だったなら、時計を`BEAT`にする (「時計」)。`eml_rt_fork`は、印付けも、deckへの公開も、子のIDの取得もしない。記録が持つのは、親の`evv`、右の子の閉包、仕事の通し番号、子のID、親のID、forkの状態、親の上限の類と、左の子のpanicの3つの欄である。3つの欄は、メッセージの語`left`、最初に上げた関数のコードのアドレス`left_function`、その地点`left_site`である。`eml_rt_fork`は`left`に`()`を書き、`()`は左の子が値を返したことを表す。`left_function`の0は位置がないことを、`left_site`の`u32::MAX`は地点がないことを表す。コードのアドレスは0にならない。位置の2つの欄は、左の子がpanicしたときだけ書いて読む。子は空の`evv`と`Stops`で動く ([スケジューラ](scheduler.md)の「`par`のforkとjoin」)
+- forkが昇格するのは次の3つの時点だけで、どれもいちばん古いものから昇格する。拍 (「時計」) では1つ、`blocking`でない利用者のCの関数を呼ぶ前 (`eml_rt_flush`。「Cの関数の呼び出し」) では輪のすべて、輪が満ちたforkではいちばん古い1つである。印付け、deckへの公開、子のIDは昇格のときにだけ起こる。だから短い`par`は関数の呼び出しに近い費用で済む。どの時点も文の境目か関数の入口で、作っている途中の物体はなく、yieldの途中でもない。forkから昇格までの間、右の子の閉包から届くグラフは変わらない。左の子がそのグラフの物体に届くのは閉包の外の数えた参照を通してだけなので、その物体のrcは2以上で、その場の書き換えも再利用もできない。昇格の時点の`evv`は左の子のもので、空とは限らない。それでも閉包と根から届くevidenceは退いたものだけなので、昇格の`share`は`Ctx::heap_mut`が`share`から外す物体に届かない ([オブジェクトモデル](object-model.md)の「evidenceの3つの物体」)
+- 昇格前のまま左が戻ったforkの右の子 (`PARENT`) は、親のフレームの中で親のIDのまま動く。子のIDを取らないので、joinは`transfer_back`も`retire_worker`も呼ばない。そのため、その子が漏らした物体をjoinの`TransferLeak`は見つけず、runの終わりの検査が見つける。子が物体を漏らすのは手書きのLIRだけである。同じ理由で、検査モードが印の付け忘れを見つける`WrongOwner`も、joinの`TransferLeak`も、昇格したforkでだけ起こる。昇格前のforkの右の子の閉包は印を持たず、親のIDの下で読まれるからである。これは検出が減るだけで、健全さは変わらない
+- 記録の状態`state`は4つである。`LATENT`は昇格前のforkで、記録は輪の中にある。`PROMOTED`は昇格したforkである。`CHILD`は昇格した後で`eml_rt_left`が取り戻したforkで、右の子は子のIDの下でその場で動く。`PARENT`は昇格前のまま左が戻ったforkで、右の子は親のIDの下でその場で動く
+- 輪 (`Worker.latent`、`par::Latent`) は、workerごとの大きさ`LATENT_CAP` (4096) の輪で、`Worker`を作るときに1回だけ確保し、伸ばさない。輪は昇格前のforkの記録のアドレスをforkの順に持つ。それらはこのworkerのjoinしていないforkの後ろの並びで、生成したコードが走る間は、どれも親のIDが今のIDである。forkが最後に入れ、昇格前のforkの`eml_rt_left`が最後から取り、昇格が先頭から取る。記録のフレームがなくなるのは、`eml_rt_left`が記録を輪から取った後か、致命的な戻りの後だけである。yieldと`exit`は`par`の子の境目を越えないので (`boundary`)、輪から読むアドレスはいつも生きている記録を指す
+- 項の始め (`NativeExec::enter`が`eml_enter`を呼ぶ前) は、輪を中身に触れずに空にし、時計を`IDLE`にする。項が致命的に戻ったときも、実行系は誤りを記録する前に、輪を中身に触れずに空にし、時計を`IDLE`にする。だから輪の記録は、どれも生きているフレームのものである。これは`run`の項が`eml_enter`を入れ子にしないことに頼る。入れ子の`eml_enter`の致命的な戻りは内側のフレームだけを切るので、外側の記録が輪に残る。そのため、輪を読むエントリ (`eml_rt_safepoint`の拍、`eml_rt_flush`、輪が満ちたときの`eml_rt_fork`) の`# Safety`は、輪の記録がどれも生きているフレームのものであることを呼ぶ側に負わせる。普通に戻った項の輪が空でなければ、どのビルドでも内部の誤り`an item returns with a fork it did not join`である
+- 昇格 (`par::promote`) は、輪の先頭からいちばん古い記録を取り、どのビルドでも、その親のIDが今のIDであることを確かめる。違えば内部の誤り`a promoted fork has another parent`である。次に、印のない根に`worker::mark_roots`で印を付け ([オブジェクトモデル](object-model.md)の「セッションの根」)、右の子を`eml_sched::fork::fork`でforkする (siteは0)。`fork::fork`は閉包に印を付けて仕事をdeckに置き、子のIDを振る。昇格は子のIDと仕事の通し番号を記録に書き、状態を`PROMOTED`にする。検査モードでは`RunStats.promotions`を1つ増やす。`fork::fork`を呼ぶのは昇格だけである。昇格は文の境目か関数の入口で、yieldの途中でないときにだけ起こる
 - 子の境目の確かめは、`par.rs`の`boundary`1つである。`eml_rt_left`、`eml_rt_join`と、仕事の項の`returned`がこれを使う。yieldの途中でなければ、どのビルドでも`evv`が`()`であることを確かめる。捕まえない`Panic`の底までの中断 (`Bottom::Panic`) で戻ったなら、`yield_finish`で中断を終え、`evv`を`()`に戻し、理由を取る。メッセージを持たない失敗 (算術の失敗など) では、`try_panic`の節が受けるのと同じ文言の文字列を、子が動いたIDの下で作る。そのうえで、メッセージの語と最初に上げた位置を返す。どちらの場合も、後の`switch_task`の前提が成り立つ。ほかの戻りは下の内部の誤りである
-- `eml_rt_left`は、まず`boundary`を通る。左の子がpanicしていたら、メッセージと位置を記録の3つの欄に書く。右の子はどちらの場合も動く。次に、`fork::take_own`で自分の仕事を取り戻す。仕事がまだ自分のdeckにあれば、子のIDに切り替え、右の子がその場で動くことを記録に書いて、閉包を返す。右の子は、親のフレームの中で子のIDの下で動く。ほかのworkerが仕事を取っていれば`()`を返す。閉包はいつも箱なので、`()`と取り違えることはない
+- `eml_rt_left`は、まず`boundary`を通る。左の子がpanicしていたら、メッセージと位置を記録の3つの欄に書く。右の子はどちらの場合も動く。その後は記録の状態で分かれる。`LATENT`なら、輪の最後から記録を取り、どのビルドでもそれがこの記録であることを確かめる (違えば`a par left is not the newest latent fork`)。状態を`PARENT`にし、輪が空になれば時計を`IDLE`にして、閉包を返す。IDは切り替えない。`PROMOTED`なら、`fork::take_own`で自分の仕事を取り戻す。仕事がまだ自分のdeckにあれば、子のIDに切り替え、状態を`CHILD`にして閉包を返す。右の子は、親のフレームの中で子のIDの下で動く。ほかのworkerが仕事を取っていれば`()`を返し、状態は`PROMOTED`のままである。ほかの状態は内部の誤りである。閉包はいつも箱なので、`()`と取り違えることはない
 - `eml_rt_join`は次の順に進む。どの手放しも、何かを置く前に行う。panicを置いた後は、失敗しうることを何もしない
-  1. `boundary`を通り、右の子の終わり (`eml_sched::job::End`) を作る。その場で動いた子なら、`End::Value(r)`か、`boundary`が返したメッセージと位置の`End::Panic`である。取られた子なら、`fork::wait_join`で待った終わりである。待つ間の止まりは`RunFault::Stopped`として記録し、致命的な誤りの道でrunを終える。終わりの形は子がどこで動いたかによらないので、下の移し戻しと手放しは同じ物体に触れる
+  1. `boundary`を通り、右の子の終わり (`eml_sched::job::End`) を作る。その場で動いた子なら、`End::Value(r)`か、`boundary`が返したメッセージと位置の`End::Panic`である。取られた子なら、どのビルドでも輪が空であることを確かめてから (違えば`a join waits with a latent fork`)、`fork::wait_join`で待った終わりである。待つ間の止まりは`RunFault::Stopped`として記録し、致命的な誤りの道でrunを終える。終わりの形は子がどこで動いたかによらないので、下の移し戻しと手放しは同じ物体に触れる
   2. 親のID、`evv`、上限の類を戻す
-  3. 終わりの語を`fork::join`で親へ移し戻し、子のIDを退かせる。値でもメッセージでも同じ呼び出しである
+  3. 昇格したforkなら、終わりの語を`fork::join`で親へ移し戻し、子のIDを退かせる。値でもメッセージでも同じ呼び出しである。`PARENT`のforkの右の子は親のIDの下で動いたので、その終わりの語はすでに親の局所の値で、`fork::join`は呼ばない
   4. 左の子がpanicしていれば、右の終わりの語を手放し、左の子のメッセージを最初に上げた位置とともに`worker::park_carried`で置いて、仮の値`()`を返す。panicした子の結果は後始末の仮の値`()`なので、`l`は手放さない。左の子がpanicせず右の子がpanicしていれば、`l`を手放し、右の子のメッセージを同じく置く。どちらもpanicしていなければ組を作る。手放しがヒープの誤りなら、まだ何も置いていないので、その誤りを致命的な道へ渡す
 - 生成したコードは`eml_rt_join`の後でfaultの語を確かめ、置いたpanicを親の`par`の文で上げる。`eml_rt_failed`は置いた位置を使うので、panicは最初に上げた位置を保つ (「externの失敗」)。親の`try_panic`がそれを捕まえるか、親の項の底が報告する。だから子の捕まえない`Panic`はその子だけを終え、両方の子が最後まで動き、左の子のpanicが勝つ
-- その場で動いたか取られたかは、IDでなく記録で見分ける。速いモードではどのIDも0だからである
+- その場で動いたか取られたかと、どのIDで動いたかは、IDでなく記録の状態で見分ける。速いモードではどのIDも0だからである
 - `par`の文は、着地の印を持たない巻き戻しの地点である (`eml_lir::unwind::point`)。確かめは、`eml_rt_join`の後の`Faults`の1つだけである (「巻き戻しの地点」)。位置の行は`par`の文の出どころを持つ。子の適用と`eml_rt_left`の後には、`abort`のバイトもfaultの語も確かめない。子の中断は親に届かないからである (下の確かめ)。子の`Panic`でない誤りは、致命的な誤りの道でフレームを切る。子の中の捕まえない`Panic`は、ほかの所と同じく子の底まで巻き戻り、子の底がそれを終える (「externの失敗」)
 - 確かめに通らない子は、手書きのLIRでだけ起きる (LIRはエフェクトに型を付けない)。その戻りは、子がその場で動いたか取られたかによらず、`<native code>`を名指す内部の誤りでrunを終える。`Bottom::Panic`でない中断の途中なら、`an abort reached the boundary of a par child`である。右の子が取られた`par`の`eml_rt_join`に`Bottom::Panic`の中断の途中で着いたときも、同じ内部の誤りである。取られた子はこのworkerで動かないので、そこにはどの子の底もない。手書きのLIRだけがそこへ着き、`boundary`が作ったメッセージは、致命的な誤りの道でフレームとともに捨てる。`exit`の中断も、runを終える`exit`にはならない。空でない`evv`で戻った子は`a par child returns with a non-empty evidence vector`である。取られた子は、`NativeExec::enter`が項の戻りを始末するとき (`returned`) に、ループが項を閉じる前に同じ確かめを通る
 - 取られた右の子は、ほかのworkerで仕事の項として`job`の`Door`から動く (「`Image`」)。項は`WorkerCore::set_end`で、値かpanicの終わりを置く (「実行の始めと終わり」)。ループがその終わりを親のworkerへ送り返す (`Done::Join`)
@@ -809,7 +828,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 
 ## Cの関数の呼び出し
 
-生成したコードは、`blocking`でない利用者のCの関数`f`の文`let x = extern f(args)` (`ExternRef::C`) を、`f`のCの記号 (`CFunction.symbol`) のimportの直接の呼び出しに下ろす。引数と結果は下の手順で変換する。呼び出しの前後で走るのは、範囲の確かめと、貸すエントリと、「externの失敗」の補助だけである。
+生成したコードは、`blocking`でない利用者のCの関数`f`の文`let x = extern f(args)` (`ExternRef::C`) を、`f`のCの記号 (`CFunction.symbol`) のimportの直接の呼び出しに下ろす。引数と結果は下の手順で変換する。呼び出しの前後で走るのは、時計の確かめと`eml_rt_flush`、範囲の確かめ、貸すエントリと、「externの失敗」の補助だけである。
 
 - Cの関数は、宣言に書いたCの記号そのもののimportである。記号には何も足さず、エスケープもしない。下ろしはCの記号をmoduleに1度だけ宣言し (`abi::declare_import`)、同じ記号を持つ関数とdtorはその宣言を共有する。呼び出しはそれぞれ、呼ぶ宣言のシグネチャでimportを関数に取り込む。シグネチャは、`eml_native::bridge::c_signature`が`CFunction::c_signature()`から対象のCの既定の呼び出し規約で作るもので、橋渡しが使うシグネチャと同じである。拡張の印は持たない。だから1つの記号を2つのシグネチャで宣言したプログラムも、それぞれの宣言のシグネチャで呼ぶ
 - 下ろしは、何かを宣言する前に、プログラムのCの関数の記号とハンドルの型のdtorの記号をすべて`eml_extern::c_symbol`の規則 ([宣言](declarations.md)の「`extern "C"`」) で確かめる。`eml_hir`はソースの宣言を同じ規則で断るが、下ろしはlib APIで作った`Trusted`も受けるためである。`NativeMachine`の読み込みと追記も、何かを書く前に同じ規則で確かめる。規則に反する記号があれば、`LoadError::CSymbol`で断る。実行時の内部の誤りは、その記号を持つCの関数かハンドルの型の名前を名指す (``internal error: the C symbol of a declaration is reserved or malformed in `<名前>` ``)。`LoadError`の文は記号も書く。マシンは元のままである。moduleが定義する関数の記号は`eml$`で、エントリの記号は`eml_`で始まり、Cの記号はどちらでも始まらない。3つの記号が重ならないのは、この規則があるためである
@@ -818,13 +837,14 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 
 文は次の順に下ろす。
 
-1. 引数を、行のReprの語として作る
-2. 狭める幅の`Int`の引数を、引数の順に確かめる。`int32_t`は`sextend(ireduce.i32(v)) == v`で、`size_t`は`v >= 0`で確かめる。値が収まらなければ、冷たい道が`eml_x_c_narrow(ctx, name, k, code, v)`を呼び、行の純粋さで`eml$raise`により上げ、巻き戻しの地点の後始末へ進む。`name`は読み込み時の値の文字列`s:<名前>`、`k`は引数のない関数のUnitの引数も含めてすべての引数を1から数えた位置、`code`は幅の`CInt::code`である
-3. ポインタとハンドルの引数を、引数の順に貸す。`String`と`Bytes`は`eml_rt_text_payload`で、`UnboxedArray`は`eml_rt_unboxed_ptr`で、`MutUnboxedArray`は`eml_rt_unboxed_ptr_mut`で、ハンドルは`eml_x_c_handle_ptr`で貸す。Unitの引数は何も渡さない
-4. Cの記号のimportをふつうの`call`で呼ぶ。`int32_t`の引数は`ireduce.i32(v)`として渡す。その上の32ビットは、対応する対象ではCのABIが決めない ([ネイティブの実行系](native.md)の「橋渡しの関数」)。`int64_t`と`size_t`は語のまま、`double`は`f64`で渡す
-5. 結果は、voidならUnitの語、`int32_t`なら明示の`sextend`で広げた語、`int64_t`と`size_t`なら生の語、`double`なら`f64`である。ハンドルの結果は、`dtor`として、データの物`d:<dtorの記号>`から読んだアドレスか0を添えて`eml_x_c_handle_new(ctx, name, dtor, ptr)`に渡し、その呼び出しのすぐ後でfaultの語を確かめる (「巻き戻しの地点」の`Faults`)
+1. 時計を読み (`mem::clock_due`)、`BEAT`以下なら、冷たい道で`eml_rt_flush(ctx)`を呼んで元の道へ戻る。`eml_rt_flush`は、輪が空なら時計を`IDLE`にし、yieldの途中なら何もしない。そうでなければ輪のすべてを古い順に昇格し、時計を`IDLE`にする (「`par`」、「時計」)。Cの関数は時計を数えないので、呼ぶ前に昇格しておけば、Cの関数が長く走る間もほかのworkerが右の子を取れる。この確かめは範囲の確かめと貸し出しより前にあるので、昇格は文の境目で起こり、貸した物体はまだない
+2. 引数を、行のReprの語として作る
+3. 狭める幅の`Int`の引数を、引数の順に確かめる。`int32_t`は`sextend(ireduce.i32(v)) == v`で、`size_t`は`v >= 0`で確かめる。値が収まらなければ、冷たい道が`eml_x_c_narrow(ctx, name, k, code, v)`を呼び、行の純粋さで`eml$raise`により上げ、巻き戻しの地点の後始末へ進む。`name`は読み込み時の値の文字列`s:<名前>`、`k`は引数のない関数のUnitの引数も含めてすべての引数を1から数えた位置、`code`は幅の`CInt::code`である
+4. ポインタとハンドルの引数を、引数の順に貸す。`String`と`Bytes`は`eml_rt_text_payload`で、`UnboxedArray`は`eml_rt_unboxed_ptr`で、`MutUnboxedArray`は`eml_rt_unboxed_ptr_mut`で、ハンドルは`eml_x_c_handle_ptr`で貸す。Unitの引数は何も渡さない
+5. Cの記号のimportをふつうの`call`で呼ぶ。`int32_t`の引数は`ireduce.i32(v)`として渡す。その上の32ビットは、対応する対象ではCのABIが決めない ([ネイティブの実行系](native.md)の「橋渡しの関数」)。`int64_t`と`size_t`は語のまま、`double`は`f64`で渡す
+6. 結果は、voidならUnitの語、`int32_t`なら明示の`sextend`で広げた語、`int64_t`と`size_t`なら生の語、`double`なら`f64`である。ハンドルの結果は、`dtor`として、データの物`d:<dtorの記号>`から読んだアドレスか0を添えて`eml_x_c_handle_new(ctx, name, dtor, ptr)`に渡し、その呼び出しのすぐ後でfaultの語を確かめる (「巻き戻しの地点」の`Faults`)
 
-- 3と4は、下ろしの1つの関数`lend_and_call`が出す。失敗を上げうる文は位置の行を1つと後始末を1つ持ち、どの冷たい道 (範囲の確かめのそれぞれと、nullのハンドル) もその後始末へ進む。範囲を確かめる引数もハンドルの結果も持たないCの行は、巻き戻しの地点を持たず、呼び出しの後に何も出さない
+- 4と5は、下ろしの1つの関数`lend_and_call`が出す。失敗を上げうる文は位置の行を1つと後始末を1つ持ち、どの冷たい道 (範囲の確かめのそれぞれと、nullのハンドル) もその後始末へ進む。範囲を確かめる引数もハンドルの結果も持たないCの行は、巻き戻しの地点を持たず、呼び出しの後に何も出さない
 - 貸す窓は、最初の貸すエントリからCの関数が戻るまでである。範囲の確かめはどれもその前にある。窓の中で走るのは4つの貸すエントリだけで、どれも借りた物体をヒープから1度読むだけで、確保も解放もせず、参照の数も変えない。`eml_x_c_handle_ptr`は中身が`CHandle`であることも確かめ、そうでなければ内部の誤りを記録し、Cが走る前に致命的な誤りの道からrunを終える。文の中に安全点も巻き戻しの地点もない。文は物体の引数をどれも借りるので、呼び手の参照が呼び出しの間それを生かす。`MutUnboxedArray`は一意で、このworkerのものである。ハンドルの物体はセルを生かすので、Cがポインタを使う間dtorは走らない ([オブジェクトモデル](object-model.md)の「`unsafe` の核」のT16)。`eml_x_c_handle_new`は、Cが戻った後でだけ確保する
 - `eml_x_c_handle_new`は`unsafe`のエントリで、その約束は次のとおりである。`ptr`と`dtor`は`eml_runtime::rows::handle::handle_new`の約束を満たす。生成したコードは、`ptr`に、宣言した結果がそのハンドルの型であるCの関数の呼び出しの結果を、`dtor`に、0か、`d:<そのハンドルの型のdtorの記号>`から読んだアドレスを渡して、これを満たす。`load`はその記号を、`Linked::fits`が成り立った後でだけ`Linked::dtors()`の要素に結ぶ
 - Cの関数は、呼んだworkerのスタックの上で走る。`hard`より下には2 MiBほどがある (「安全点」)。それより深いスタックを要するCの関数は、スタックのガードページに触れてプロセスを止める
@@ -836,7 +856,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 
 `blocking`のCの関数は、受け付けと取り出しの2つの文に下ろす ([ネイティブの実行系](native.md)の「`blocking`の呼び出し」)。受け付けの文`let t = extern f(args)` (`ExternRef::CSubmit`) の後に`Std.Async.io_wait`の待ちがあり、取り出しの文 (`ExternRef::CTake`) が続く。
 
-- 受け付けは、上の2と同じく狭める幅の`Int`の引数を生成したコードで確かめ、引数を行のReprの語の列にして`eml_x_c_submit(ctx, cfn, argv)`に渡し、返ったtokenを結果にする。`Float`の引数はビット列の語で渡す。`cfn`は読み込み時の値`c:<名前>`で、`Image.c`の中のその関数の`CRow`の番地である。範囲の確かめは記録を作る前に済む。エントリは同期の呼び出しと同じく生成したコードを信じ、範囲を見ない
+- 受け付けは、上の3と同じく狭める幅の`Int`の引数を生成したコードで確かめ、引数を行のReprの語の列にして`eml_x_c_submit(ctx, cfn, argv)`に渡し、返ったtokenを結果にする。`Float`の引数はビット列の語で渡す。`cfn`は読み込み時の値`c:<名前>`で、`Image.c`の中のその関数の`CRow`の番地である。範囲の確かめは記録を作る前に済む。エントリは同期の呼び出しと同じく生成したコードを信じ、範囲を見ない
 - エントリは、大きい物体のページにある配列、文字列、バイト列を`PagePin`で留めて、その場の位置を貸す。ほかの物体は写し、写しは仕事が持つ。ハンドルの引数は、そのセル (`Arc<HandleCell>`) を仕事が持つので、Cが戻るまでdtorは走らない。留めは受け付けるworkerが`pool::submit`の前に取り、仕事がCの戻った後、答えを作る前に落とす。仕事はプールのスレッドで`CRow.call`の橋渡しを呼ぶ
 - 取り出しは、待ちの起こしとtokenを`eml_x_c_take(ctx, cfn, token, wake, argv, out)`に渡す。`argv`は関数の物体の引数の語を、引数の順に持つ。エントリは`pool::take`で記録を取る。起こしが`Woke`なら、小さい`MutUnboxedArray`の写しを配列に書き戻し、結果の語を`out`に書く。ハンドルの結果はハンドルの物体にし、nullなら`Raise::NullHandle`の`Panic`を上げる。仕事が失敗していれば`` cannot call `<名前>`: <誤り> ``のIOの失敗を、取り消しなら取り消しのIOの失敗を上げる。生成したコードは、呼び出しのすぐ後でfaultの語を確かめる
 - 取り消しの起こしでは、答えはその写しと一緒に落ちる。配列は一意で、巻き戻しがそれを手放すので、写しを読む者はいない。誰も受け取らないハンドルの結果は、答えの中の守りがその型のdtorで壊す ([宣言](declarations.md)の「`extern "C"`」)
@@ -1028,7 +1048,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 - 検査モードのコードは、文に属する`RunStats`の4つの数を数える。`boxes`はどの`box`の頭でも、`unboxes`はどの`unbox`の頭でも、`reuses`は空でないtokenを受けた`con`の腕で、`unwound_frames`は中断の間にフレームから戻るどの後始末の頭でも数える。その後始末は、巻き戻しの地点の後始末と`eml$apply$<m>`の後始末である。入口の安全点の後始末も数えるが、サービスがその後始末へ進む行動を返すことはない。着地の腕、thunk、`never`の節の末尾の位置の呼び出しの後の後始末は数えない。そこではフレームを外さないためである
 - 関数の値を通した間接の呼び出しも監査する。`code`の監査が通るのは、値が`Data`の物体で、その最初の走査する語が、読み込んだimageのエントリ (`Image.entries`のクロージャのエントリかPAPのアダプタ) のうち、呼び出しが使う署名をちょうど持つもののコードであるときだけである。だから検査モードのコードは、imageがそのようなエントリとして定義していない語へ飛ばない
 - 次のことはプログラムの約束のままである。数えるReprの語は即値か、runのヒープの中を指す (監査は、物体が要る所の即値と、runが持たないページを断る)。生の欄は読む前に書いてある
-- 生成したコードがヒープの物体へ書く所は4つである。インラインの`dup`と`decref`の数のストア、割り当てた直後の`con`とクロージャの欄のストア、reuseした`con`の欄のストア、速いコードのガードした`Set`の行の要素のストア (`mem::store_word`) である。初めの3つは上の表の監査を持つ。4つ目は監査を持たず、検査モードのコードはその行をエントリの呼び出しに下ろす (下の規則)
+- 生成したコードがヒープの物体へ書く所は4つである。インラインの`dup`と`decref`の数のストア、割り当てた直後の`con`とクロージャの欄のストア、reuseした`con`の欄のストア、速いコードのガードした`Set`の行の要素のストア (`mem::store_word`) である。初めの3つは上の表の監査を持つ。4つ目は監査を持たず、検査モードのコードはその行をエントリの呼び出しに下ろす (下の規則)。入口の安全点の時計のストアは`ctx`の欄に書き、ヒープの物体には書かない (「時計」)
 - 規則: 生成したコードのヒープの物体へのインラインの読み書きは、どれも検査モードの下ろし方で`lower/audit.rs`を通して出す監査を持ち、テストが検査モードのCLIFを速いCLIFの隣に固定する。そうでなければ、その操作は、検査モードの下ろし方では、インラインの読み書きを持たない完全な検査付きの操作の呼び出しである。ガードした行はこちらの腕を取る。`lower/guarded.rs`は監査を持たず、検査モードでは見張りと速い道を出さずに呼ぶ行の下ろし方へ進む。そのテストは、速いCLIFと、ほかにインラインの読み書きを持たない関数の検査モードのCLIFを固定する ([テスト戦略](../implementation/testing.md)の「ネイティブのコードの検証」)。`Ctx`の頭の欄、データの物、フレームの読み書きは、このような読み書きではない
 - テストは、verifierが拒むLIRを`Trusted::unverified`で包んで流し、監査に届かせる ([LIR](lir.md)の「エンジンの約束」のP6)。verifierが拒む関数は、中断がそのフレームを通っても何も手放さない
 - 検査モードはサンドボックスではない。[オブジェクトモデル](object-model.md)の「報告する誤り」が挙げる誤った使い方を報告し、ほかのことはプログラムを信頼する ([LIR](lir.md)の「エンジンの約束」)

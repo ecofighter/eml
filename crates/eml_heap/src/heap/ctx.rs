@@ -851,6 +851,12 @@ pub struct JmpPtr(*mut ());
 #[repr(transparent)]
 pub struct RtPtr(*mut ());
 
+/// 時計の1拍が数える関数の入口の数 (docs/spec/native.mdの「時計」)。
+pub const BEAT: i64 = 4096;
+
+/// 拍を求めない時計の値。入口が減らしても、`BEAT`より上に2^63 − 4096回の入口の間とどまる。
+pub const IDLE: i64 = i64::MAX;
+
 /// ネイティブのコードが読む欄。`Ctx`の先頭に置き、`CTX_*`の定数の位置で読む (docs/spec/object-model.md の「欄」)。
 /// 総称でないので、位置はどちらのモードでも同じである。
 #[repr(C)]
@@ -862,6 +868,8 @@ pub struct Native {
     stack_limit: usize,
     jmp: JmpPtr,
     runtime: RtPtr,
+    /// 関数の入口が1ずつ減らす時計 (docs/spec/native.mdの「時計」)。どの値でも安全で、拍を早めるか遅らせるだけである。
+    clock: i64,
 }
 
 // ポインタはeml_heapの外のコードだけが読むので、何も約束しない (T18)
@@ -1139,6 +1147,7 @@ impl<M: Mode> Ctx<M> {
                 stack_limit: 0,
                 jmp: JmpPtr(core::ptr::null_mut()),
                 runtime: RtPtr(core::ptr::null_mut()),
+                clock: IDLE,
             },
             heap,
             evv: Word::UNIT,
@@ -1281,6 +1290,25 @@ impl<M: Mode> Ctx<M> {
             final(self).yield_spec() == old(self).yield_spec(),
     {
         self.native.stack_limit = limit;
+        proof {
+            self.lemma_same_words(*old(self));
+        }
+    }
+
+    /// 時計の値は何も約束しないので、`unsafe`のコードはこれに頼らない (docs/spec/native.mdの「時計」)。
+    pub fn clock(&self) -> i64 {
+        self.native.clock
+    }
+
+    pub fn set_clock(&mut self, clock: i64)
+        ensures
+            old(self).wf() ==> final(self).wf(),
+            old(self).held_ok() ==> final(self).held_ok(),
+            final(self).heap_spec() == old(self).heap_spec(),
+            final(self).evv_spec() == old(self).evv_spec(),
+            final(self).yield_spec() == old(self).yield_spec(),
+    {
+        self.native.clock = clock;
         proof {
             self.lemma_same_words(*old(self));
         }
@@ -4113,6 +4141,8 @@ pub const CTX_STACK_LIMIT: usize =
     core::mem::offset_of!(Ctx<Fast>, native) + core::mem::offset_of!(Native, stack_limit);
 pub const CTX_JMP: usize =
     core::mem::offset_of!(Ctx<Fast>, native) + core::mem::offset_of!(Native, jmp);
+pub const CTX_CLOCK: usize =
+    core::mem::offset_of!(Ctx<Fast>, native) + core::mem::offset_of!(Native, clock);
 
 // 120以下で8の倍数なら、x86-64では8ビットのずれで、aarch64ではscaledの`ldr`1つで読め、yieldの語は`ldp`と`stp`が
 // 届く。`heap`を`Native`のすぐ後に置き、`Heap`の外の関数を呼ぶ`Ctx`のメソッドの費用を`add`1つに抑える
@@ -4123,7 +4153,7 @@ const _: () = {
         core::mem::offset_of!(Ctx<Fast>, heap) == core::mem::size_of::<Native>()
             && core::mem::offset_of!(Ctx<Checked>, heap) == core::mem::size_of::<Native>()
     );
-    assert!(core::mem::size_of::<Native>() == 72);
+    assert!(core::mem::size_of::<Native>() == 80);
     let consts = [
         CTX_YIELD_TARGET,
         CTX_YIELD_ABORT,
@@ -4131,6 +4161,7 @@ const _: () = {
         CTX_STOP,
         CTX_STACK_LIMIT,
         CTX_JMP,
+        CTX_CLOCK,
     ];
     let mut i = 0;
     while i < consts.len() {

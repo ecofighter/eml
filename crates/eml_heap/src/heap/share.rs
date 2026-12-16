@@ -1644,8 +1644,10 @@ proof fn lemma_well_formed_is_satisfiable() {
 /// 届いた物体が生きていなければ `Dead` を返す。`check_lin` なら、すでに共有の `lin` の物体に届いたときは `LinShared`、
 /// 所有を移す物体に2回届いたときは `LinReachedTwice`、所有者だけのスタックから `lin` でも rc 1 でもない局所の物体を
 /// 取り出したときは `SharedLocal` を返す。
-// 取り出す前のスタックに名前を付けて証明するので、`while let` でなく `loop` と `match` で書く
+// 取り出す前のスタックに名前を付けて証明するので、`while let`でなく`loop`と`match`で書く。インライン化をコンパイラに
+// 任せるとビルドごとに複製の数が変わり、配置だけで命令の数が動くので、必ずインライン化する
 #[verifier::spinoff_prover]
+#[inline(always)]
 pub(crate) fn share_walk<G: Graph>(
     graph: &mut G,
     root: G::Node,

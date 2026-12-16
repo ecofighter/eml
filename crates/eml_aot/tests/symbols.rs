@@ -122,6 +122,7 @@ fn the_object_names_only_the_runtime_its_c_symbols_and_eml_app() {
     eml_rt_decref
     eml_rt_decref_slow
     eml_rt_failed
+    eml_rt_flush
     eml_rt_pap
     eml_rt_safepoint
     eml_x_Println

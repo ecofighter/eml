@@ -464,10 +464,16 @@ fn guarded(blocks: &[Block], b: usize, store: &str, (bias, span): (u32, u32)) ->
 /// CLIFの`store`のうち、`guarded`を満たさないもの。ストアのないCLIFは1行を返す。
 fn undominated_stores(clif: &str, range: (u32, u32)) -> Vec<String> {
     let blocks = blocks(clif);
+    // 入口の安全点が書く時計は`ctx`の欄で、数ではない (docs/spec/native.mdの「時計」)
+    let clock = format!("v0+{}", eml_heap::CTX_CLOCK);
     let mut bad = Vec::new();
     let mut stores = 0;
     for (b, block) in blocks.iter().enumerate() {
-        for store in block.lines.iter().filter(|line| line.starts_with("store ")) {
+        let counts = block
+            .lines
+            .iter()
+            .filter(|line| line.starts_with("store ") && !line.ends_with(&clock));
+        for store in counts {
             stores += 1;
             if guarded(&blocks, b, store, range).is_none() {
                 bad.push(format!("{}: {store}", block.name));

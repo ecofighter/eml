@@ -196,7 +196,7 @@ fn one(p.0: unit) -> tobj {
     assert!(f.find(&fault).unwrap() > join, "{f}");
     insta::assert_snapshot!(f, @"
     function %f:f(i64, i64) -> i64 tail {
-        ss0 = explicit_slot 56, align = 8
+        ss0 = explicit_slot 64, align = 8
         gv0 = symbol colocated %v:one
         sig0 = (i64, i64) -> i64 tail
         sig1 = (i64, i64, i64) -> i64 tail
@@ -214,60 +214,71 @@ fn one(p.0: unit) -> tobj {
         fn6 = %eml_rt_join sig6
 
     block0(v0: i64, v1: i64):
-        v2 = load.i64 notrap aligned v0+40
-        v3 = load.i32 notrap aligned v2
-        v4 = iconst.i32 0
-        v5 = icmp ne v3, v4  ; v4 = 0
-        v6 = get_stack_pointer.i64 
-        v7 = load.i64 notrap aligned v0+48
-        v8 = icmp ult v6, v7
-        v9 = bor v5, v8
-        brif v9, block1, block3
+        v2 = load.i64 notrap aligned v0+72
+        v3 = iconst.i64 -1
+        v4 = iadd v2, v3  ; v3 = -1
+        store notrap aligned v4, v0+72
+        v5 = iconst.i64 0
+        v6 = icmp slt v4, v5  ; v5 = 0
+        brif v6, block1, block4
+
+    block4:
+        v7 = load.i64 notrap aligned v0+40
+        v8 = load.i32 notrap aligned v7
+        v9 = iconst.i32 0
+        v10 = icmp ne v8, v9  ; v9 = 0
+        brif v10, block1, block5
+
+    block5:
+        v11 = get_stack_pointer.i64 
+        v12 = load.i64 notrap aligned v0+48
+        v13 = icmp ult v11, v12
+        brif v13, block1, block3
 
     block1 cold:
-        v10 = func_addr.i64 fn0
-        v11 = iconst.i64 -9223372036854775806
-        v12 = call fn1(v0, v10, v11)  ; v11 = -9223372036854775806
-        brif v12, block2, block3
+        v14 = func_addr.i64 fn0
+        v15 = iconst.i64 -9223372036854775806
+        v16 = call fn1(v0, v14, v15)  ; v15 = -9223372036854775806
+        brif v16, block2, block3
 
     block2 cold:
         call fn2(v0, v1)
-        v13 = iconst.i64 1
-        return v13  ; v13 = 1
+        v17 = iconst.i64 1
+        return v17  ; v17 = 1
 
     block3:
-        v14 = symbol_value.i64 gv0
-        v15 = load.i64 notrap aligned v14
-        v16 = stack_addr.i64 ss0
-        call fn3(v0, v1, v16)
-        v17 = iconst.i64 1
-        v18 = call fn4(v0, v15, v17)  ; v17 = 1
-        v19 = call fn5(v0, v16)
-        v21 = icmp eq v19, v17  ; v17 = 1
-        brif v21, block5(v17), block4  ; v17 = 1
+        v18 = symbol_value.i64 gv0
+        v19 = load.i64 notrap aligned v18
+        v20 = stack_addr.i64 ss0
+        call fn3(v0, v1, v20)
+        v21 = iconst.i64 1
+        v22 = call fn4(v0, v19, v21)  ; v21 = 1
+        v23 = call fn5(v0, v20)
+        v25 = icmp eq v23, v21  ; v21 = 1
+        brif v25, block7(v21), block6  ; v21 = 1
 
-    block4:
-        v22 = call fn4(v0, v19, v17)  ; v17 = 1
-        jump block5(v22)
+    block6:
+        v26 = call fn4(v0, v23, v21)  ; v21 = 1
+        jump block7(v26)
 
-    block5(v20: i64):
-        v23 = iconst.i64 0
-        v24 = call fn6(v0, v18, v20, v23, v16)  ; v23 = 0
-        v25 = load.i64 notrap aligned v0+32
-        brif v25, block6, block8
+    block7(v24: i64):
+        v27 = iconst.i64 0
+        v28 = call fn6(v0, v22, v24, v27, v20)  ; v27 = 0
+        v29 = load.i64 notrap aligned v0+32
+        brif v29, block8, block10
 
-    block6 cold:
-        v26 = func_addr.i64 fn0
-        v27 = iconst.i64 1
-        v28 = call fn1(v0, v26, v27)  ; v27 = 1
-        jump block7
+    block8 cold:
+        v30 = func_addr.i64 fn0
+        v31 = iconst.i64 1
+        v32 = call fn1(v0, v30, v31)  ; v31 = 1
+        jump block9
 
-    block7 cold:
-        v29 = iconst.i64 1
-        return v29  ; v29 = 1
+    block9 cold:
+        v33 = iconst.i64 1
+        return v33  ; v33 = 1
 
-    block8:
-        return v24
+    block10:
+        return v28
     }
     ");
 }
@@ -1047,15 +1058,29 @@ main () =
 
     /// 右の子が手放し忘れた物体は、joinで右の子のIDを退かせるときに`TransferLeak`になり、runを止める
     /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。joinはランタイムのエントリなので、誤りは`<native code>`を名指す。
-    /// verifierはこのIRを断るので、検査モードだけで流す。
+    /// 左の子は`spin_tail`で自分を`2 × BEAT`回末尾で呼ぶので、右の子は左が戻る前に昇格し、子のIDの下で動く
+    /// (docs/spec/native.mdの「時計」)。verifierはこのIRを断るので、検査モードだけで流す。
     #[test]
     fn a_leak_in_a_child_fails_its_join_in_native_code() {
         let (out, result) = run_unverified(&with_prelude(
             "\
 fn main() -> unit {
-  let t.0: obj = par (,) #0(&one, &leaky)
+  let t.0: obj = par (,) #0(&long_one, &leaky)
   decref t.0
   return ()
+}
+fn long_one(p.0: unit) -> tobj {
+  let u.1: unit = call spin_tail(8192)
+  let n.2: tobj = box 1
+  return n.2
+}
+fn spin_tail(n.0: int) -> unit {
+  switch n.0 { 0 -> b1, _ -> b2 }
+b1:
+  return ()
+b2:
+  let m.1: int = extern \"Prelude.Num Int.-\"(n.0, 1)
+  tail call spin_tail(m.1)
 }
 fn leaky(p.0: unit) -> tobj {
   let c.1: obj = con (,) #0(#1, #2)
@@ -1310,5 +1335,231 @@ fn noisy(p.0: unit) -> tobj {
             );
             assert_eq!(out.lock().unwrap().as_slice(), b"left\n", "{debug_heap}");
         }
+    }
+}
+
+/// 昇格前のfork (docs/spec/native.mdの「`par`」、「時計」)。forkは記録を輪に入れるだけで、左の子の中の入口が
+/// `BEAT`回を超えるか、左の子がCの関数を呼ぶときにだけ昇格する。検査モードの`RunStats.promotions`で昇格の数を見る。
+/// 手書きのLIRでは入口の数が関数の数で決まるので、拍がどの入口に来るかを数えられる。
+mod latent {
+    use super::*;
+
+    use crate::common::native::{run_lir_stats, run_source_stats};
+
+    /// 自分を`n`回末尾で呼び、`n + 1`回の入口を数える関数と、それを`2 × BEAT`回呼んでから1を返す左の子である。
+    const SPIN: &str = "\
+fn spin_tail(n.0: int) -> unit {
+  switch n.0 { 0 -> b1, _ -> b2 }
+b1:
+  return ()
+b2:
+  let m.1: int = extern \"Prelude.Num Int.-\"(n.0, 1)
+  tail call spin_tail(m.1)
+}
+fn long_one(p.0: unit) -> tobj {
+  let u.1: unit = call spin_tail(8192)
+  let n.2: tobj = box 1
+  return n.2
+}
+";
+
+    /// `main`を`PRELUDE`と`SPIN`とともに流し、出力と検査モードの`RunStats`を返す。
+    fn stats(main: &str) -> (String, eml_runtime::RunStats) {
+        let (out, result) = run_lir_stats(&with_prelude(&format!("{main}{SPIN}")));
+        (out, result.unwrap_or_else(|error| panic!("{error}")))
+    }
+
+    /// 左の子が`BEAT`回を超える入口を数えると、右の子は1回昇格する。短い左の子では昇格しない。
+    #[test]
+    fn a_long_left_child_promotes_once_and_a_short_one_never() {
+        for (left, promotions) in [("long_one", 1), ("one", 0)] {
+            let (out, stats) = stats(&format!(
+                "\
+fn main() -> unit {{
+  let t.0: obj = par (,) #0(&{left}, &two)
+  tail call show_pair(t.0)
+}}
+"
+            ));
+            assert_eq!(out, "1\n2\n", "{left}");
+            assert_eq!(stats.promotions, promotions, "{left}");
+        }
+    }
+
+    /// 昇格した右の子は空の輪で始まるので、その中の短いforkは昇格しない。
+    #[test]
+    fn a_short_fork_in_a_promoted_right_child_stays_latent() {
+        let (out, stats) = stats(
+            "\
+fn main() -> unit {
+  let t.0: obj = par (,) #0(&long_one, &inner)
+  tail call show_pair(t.0)
+}
+fn inner(p.0: unit) -> tobj {
+  let t.1: obj = par (,) #0(&one, &two)
+  let (a.2: tobj, b.3: tobj) = unbox t.1 (,)
+  let m.4: int = unbox a.2
+  let n.5: int = unbox b.3
+  decref t.1
+  let s.6: int = extern \"Prelude.Num Int.+\"(m.4, n.5)
+  let r.7: tobj = box s.6
+  return r.7
+}
+",
+        );
+        assert_eq!(out, "1\n3\n");
+        assert_eq!(stats.promotions, 1);
+    }
+
+    /// 長い左の子の中の3つの入れ子のforkは、拍ごとに古いものから1つずつ昇格する。どの右の子の閉包が届く物体の数も違う
+    /// (外から1、3、7個と閉包) ので、`shared_objects`が、どのforkが昇格したかを表す。
+    #[test]
+    fn nested_latent_forks_are_promoted_oldest_first() {
+        let program = |n: u32| {
+            format!(
+                "\
+fn main() -> unit {{
+  let x.0: obj = con (,) #0(#1, #2)
+  let f.1: tobj = closure keep(x.0)
+  let t.2: obj = par (,) #0(&middle, f.1)
+  decref t.2
+  return ()
+}}
+fn middle(p.0: unit) -> tobj {{
+  let a.1: obj = con (,) #0(#1, #2)
+  let b.2: obj = con (,) #0(#3, #4)
+  let y.3: obj = con (,) #0(a.1, b.2)
+  let f.4: tobj = closure keep(y.3)
+  let t.5: obj = par (,) #0(&inner, f.4)
+  decref t.5
+  let n.6: tobj = box 1
+  return n.6
+}}
+fn inner(p.0: unit) -> tobj {{
+  let a.1: obj = con (,) #0(#1, #2)
+  let b.2: obj = con (,) #0(#3, #4)
+  let c.3: obj = con (,) #0(a.1, b.2)
+  let d.4: obj = con (,) #0(#5, #6)
+  let e.5: obj = con (,) #0(#7, #8)
+  let g.6: obj = con (,) #0(d.4, e.5)
+  let z.7: obj = con (,) #0(c.3, g.6)
+  let f.8: tobj = closure keep(z.7)
+  let t.9: obj = par (,) #0(&spun, f.8)
+  decref t.9
+  let n.10: tobj = box 1
+  return n.10
+}}
+fn spun(p.0: unit) -> tobj {{
+  let u.1: unit = call spin_tail({n})
+  let n.2: tobj = box 1
+  return n.2
+}}
+fn keep(x.0: obj, p.1: unit) -> tobj {{
+  decref x.0
+  let n.2: tobj = box 2
+  return n.2
+}}
+"
+            )
+        };
+        let seen = [6000, 10000, 14000].map(|n| {
+            let (out, stats) = stats(&program(n));
+            assert_eq!(out, "", "{n}");
+            (stats.promotions, stats.shared_objects)
+        });
+        assert_eq!(seen, [(1, 2), (2, 6), (3, 14)]);
+    }
+
+    /// 拍が中断の途中の入口に来ると、昇格せずに時計を`BEAT`に戻す。左の子は`spin_tail(k)`の後に`try_panic`の下で
+    /// panicし、捕まえる。中断が着地した後の`prompt$`の入口は、`abort`のバイトが立ったまま走るyieldの途中の入口である
+    /// (docs/spec/native.mdの「巻き戻しの地点」)。forkの後の入口は、`catches`、`spin_tail`の`k + 1`回、`try_panic`、
+    /// `boom`、`panicked$entry`、`prompt$`、`panicked$clause`の順である。`BEAT + 1`番目の入口が`prompt$`になる`k`
+    /// (4091) では、拍は昇格せず、左の子は次の拍の前に戻るので、昇格は0回である。その前後の`k`では、拍はyieldの外の
+    /// 入口に来て昇格する。4089では入口が`BEAT + 1`回に届かない (docs/spec/native.mdの「時計」)。
+    #[test]
+    fn a_beat_in_an_abort_promotes_nothing() {
+        let seen: Vec<(u32, u64)> = (4089..=4092)
+            .map(|k| {
+                let (out, stats) = stats(&format!(
+                    "\
+fn main() -> unit {{
+  let t.0: obj = par (,) #0(&catches, &two)
+  tail call show_pair(t.0)
+}}
+fn catches(p.0: unit) -> tobj {{
+  let u.1: unit = call spin_tail({k})
+  let c.2: tobj = box 42
+  tail call try_panic(&boom, c.2)
+}}
+"
+                ));
+                assert_eq!(out, "42\n2\n", "{k}");
+                (k, stats.promotions)
+            })
+            .collect();
+        assert_eq!(seen, [(4089, 0), (4090, 1), (4091, 0), (4092, 1)]);
+    }
+
+    /// 昇格前のforkがある長い左の子の中で`Gen`のhandlerがyieldしても、結果は変わらない。拍はyieldの外の入口でだけ
+    /// 昇格するので、昇格は1回である。`hide`は、handlerの特殊化がyieldを消さないよう、生産者を箱に隠す。
+    #[test]
+    fn yields_in_a_long_left_child_keep_their_result() {
+        let (out, result) = run_source_stats(
+            "\
+import Std.Par
+effect Gen where
+  emit : Int -> Unit
+count : Int -> <Gen, Panic> Unit
+count n =
+  if n == 0 then ()
+  else
+    emit n
+    count (n - 1)
+data Box a = | Box a
+hide : Int -> a -> <Panic> Box a
+hide n x = if n <= 0 then Box x else hide (n - 1) x
+gather : (Unit -> <Gen, Panic> Unit) -> <Panic> List Int
+gather producer =
+  let Box p = hide 1 producer
+  handle p () with
+    | ctl emit x k -> x :: k ()
+    | return _ -> []
+sum : List Int -> <Panic> Int
+sum xs = match xs with
+  | [] -> 0
+  | x :: rest -> x + sum rest
+main : Unit -> <IO, Panic> Unit
+main () =
+  let (a, b) = Par.par (fn () -> sum (gather (fn () -> count 3000))) (fn () -> 2)
+  println (show (a, b))
+",
+        );
+        let stats = result.unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(out, "(4501500, 2)\n");
+        assert!(stats.yields > 0, "{stats:?}");
+        assert_eq!(stats.promotions, 1);
+    }
+
+    /// 左の子がCの関数を呼ぶ前に、輪のforkをすべて昇格する。左の子は短くても、昇格は1回である
+    /// (docs/spec/native.mdの「Cの関数の呼び出し」)。
+    #[test]
+    fn a_c_call_in_the_left_child_promotes() {
+        let (out, result) = run_source_stats(
+            "\
+link on linux \"libm.so.6\"
+link on macos \"m\"
+link on windows \"ucrtbase\"
+import Std.Par
+import Float
+extern \"C\" pure symbol \"cos\" ccos : Float -> Float
+main : Unit -> <IO, Panic> Unit
+main () =
+  let (a, b) = Par.par (fn () -> Float.truncate (ccos 0.0)) (fn () -> 2)
+  println (show (a, b))
+",
+        );
+        let stats = result.unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(out, "(1, 2)\n");
+        assert_eq!(stats.promotions, 1);
     }
 }

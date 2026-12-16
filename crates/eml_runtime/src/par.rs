@@ -1,9 +1,11 @@
-//! `par`のforkとjoinのエントリ (docs/spec/native.mdの「`par`」)。生成したコードは、forkからjoinまでの間、フレームの
-//! スタックの領域を記録として持ち、3つのエントリにそのアドレスを渡す。記録を読み書きするのはこのファイルのエントリ
-//! だけである。
+//! `par`のforkとjoinのエントリと、昇格前のforkの輪 (docs/spec/native.mdの「`par`」)。生成したコードは、forkから
+//! joinまでの間、フレームのスタックの領域を記録として持ち、3つのエントリにそのアドレスを渡す。記録を読み書きするのは
+//! このファイルの関数だけである。
 #![allow(unsafe_code)]
 
-use eml_heap::{Ctx, Mode, Word, layout};
+use std::mem::MaybeUninit;
+
+use eml_heap::{BEAT, Ctx, IDLE, Mode, Word, layout};
 use eml_sched::error::{CodeAt, RunFault};
 use eml_sched::fork;
 use eml_sched::job::End;
@@ -12,14 +14,17 @@ use crate::enter::{Fatal, Raise};
 use crate::limits::{self, Limit};
 use crate::worker::{self, Bottom, Worker};
 
-/// forkからjoinまでの記録。親の`evv`の参照を1つ持つ。左の子がpanicしたなら、そのメッセージの語の参照も1つ持つ。
-/// 致命的な誤りの道では、記録はフレームとともに切られ、これらの参照は手放さない (docs/spec/native.mdの「`par`」)。
+/// forkからjoinまでの記録。親の`evv`の参照を1つ持つ。昇格前の間は右の子の閉包`g`の参照も1つ持ち、昇格か
+/// `eml_rt_left`がそれを受け取る。左の子がpanicしたなら、そのメッセージの語の参照も1つ持つ。致命的な誤りの道では、
+/// 記録はフレームとともに切られ、これらの参照は手放さない (docs/spec/native.mdの「`par`」)。
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Record {
     /// forkの前の親の`evv`。
     evv: Word,
-    /// 右の子の仕事の通し番号。
+    /// 右の子の閉包。昇格前の間だけ記録がその参照を持つ。
+    g: Word,
+    /// 右の子の仕事の通し番号。昇格が書く。
     serial: u64,
     /// 左の子のpanicのメッセージの語。`()`なら、左の子は値を返した。`eml_rt_fork`が`()`を書き、左の子がpanicしたら
     /// `eml_rt_left`が書く。
@@ -27,34 +32,129 @@ struct Record {
     /// 左の子のpanicを最初に上げた関数のコードのアドレス。0なら位置はない。コードのアドレスは0にならない。
     /// `left`がメッセージのときだけ読み書きする。
     left_function: usize,
-    /// 右の子の論理的なID。
+    /// 右の子の論理的なID。昇格が書く。
     id: u32,
     /// 親の論理的なID。
     parent: u32,
-    /// 右の子がその場で動くなら1、ほかのworkerが取ったなら0。`eml_rt_left`が書く。速いモードではどのIDも0なので、
-    /// joinはIDでなくこれで見分ける。
-    in_place: u32,
+    /// forkの状態。`LATENT`、`PROMOTED`、`CHILD`、`PARENT`のどれかである。速いモードではどのIDも0なので、joinは
+    /// IDでなくこれで見分ける。
+    state: u32,
     /// 左の子のpanicを最初に上げた地点。`u32::MAX`なら地点はない。`left_function`と同じく読み書きする。
     left_site: u32,
     /// 親の上限の類。
     class: Limit,
 }
 
-impl Record {
-    /// 左の子のpanicを最初に上げた位置。
-    fn left_at(&self) -> Option<CodeAt> {
-        (self.left_function != 0).then(|| CodeAt {
-            function: self.left_function,
-            site: (self.left_site != u32::MAX).then_some(self.left_site),
-        })
-    }
+/// 昇格前のfork。記録は輪の中にある。
+const LATENT: u32 = 0;
+/// 昇格したfork。右の子は仕事としてdeckに載り、子のIDを持つ。
+const PROMOTED: u32 = 1;
+/// 昇格した後、`eml_rt_left`が取り戻したfork。右の子はその場で子のIDの下で動く。
+const CHILD: u32 = 2;
+/// 昇格前のまま左が戻ったfork。右の子はその場で親のIDの下で動く。
+const PARENT: u32 = 3;
+
+/// 記録`at`の、左の子のpanicを最初に上げた位置。
+///
+/// # Safety
+/// `at`は生きている記録で、位置の2つの欄は初期化してある。
+unsafe fn left_at(at: *const Record) -> Option<CodeAt> {
+    // SAFETY: 呼ぶ側の約束
+    let (function, site) = unsafe {
+        (
+            (&raw const (*at).left_function).read(),
+            (&raw const (*at).left_site).read(),
+        )
+    };
+    (function != 0).then(|| CodeAt {
+        function,
+        site: (site != u32::MAX).then_some(site),
+    })
 }
 
 /// 生成したコードが`par`ごとにフレームに置く記録のバイト数。記録は8バイトにそろえる。
 pub const PAR_RECORD_BYTES: usize = std::mem::size_of::<Record>();
 
 const _: () = assert!(std::mem::align_of::<Record>() <= layout::WORD_BYTES);
-const _: () = assert!(PAR_RECORD_BYTES.is_multiple_of(layout::WORD_BYTES));
+const _: () = assert!(PAR_RECORD_BYTES == 64);
+
+/// 輪が持てる昇格前のforkの数。輪が満ちたforkは、いちばん古いものを昇格してから入る
+/// (docs/spec/native.mdの「`par`」)。
+pub(crate) const LATENT_CAP: usize = 4096;
+
+const _: () = assert!(LATENT_CAP.is_power_of_two());
+
+/// 昇格前のforkの記録の輪。workerごとに1つあり、`Worker`を作るときに1回だけ確保して、その後は伸ばさない。forkが最後に
+/// 入れ、昇格前のforkの左が最後から取り、昇格が先頭から取る。持つのは`LATENT`の記録のアドレスだけで、どれも
+/// このworkerのjoinしていないforkの後ろの並びである。記録のフレームがなくなるのは、`eml_rt_left`が記録を輪から
+/// 取った後か、致命的な戻りの後か、forkをjoinせずに戻った項の後だけである。後の2つでは、実行系がすぐに輪を中身に
+/// 触れずに空にする。項の始めも空にする。だから輪の記録は、どれも生きているフレームのものである。ただし、これは`run`の項が`eml_enter`を入れ子に
+/// しないことに頼る。入れ子の`eml_enter`の致命的な戻りは内側のフレームだけを切り、外側の記録を空にしないためである。
+/// 輪を読むエントリの`# Safety`は、この約束を呼ぶ側に負わせる (docs/spec/native.mdの「`par`」)。
+/// 添字はどれも`LATENT_CAP - 1`で覆うので、境界の確かめは要らず、forkの道に命令を足さない。
+pub(crate) struct Latent {
+    /// 窓`[head, head + len)` (添字は覆う) の枠だけが初期化されている。どの枠も、最後の`new`か`reset`の後に`push`が
+    /// 書いたものである。枠を0で埋めないのは、runごとに32 KiBを埋める費用を払わないためである。
+    slots: Box<[MaybeUninit<*mut Record>; LATENT_CAP]>,
+    head: usize,
+    len: usize,
+}
+
+impl Latent {
+    pub(crate) fn new() -> Latent {
+        Latent {
+            // 32 KiBの配列をスタックに作らないよう、ヒープで作ってから長さの決まった型にする。0で埋めずに確保する
+            slots: Box::<[*mut Record]>::new_uninit_slice(LATENT_CAP)
+                .try_into()
+                .expect("the ring has LATENT_CAP slots"),
+            head: 0,
+            len: 0,
+        }
+    }
+
+    /// 輪が持つ昇格前のforkの数。
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    /// 中身に触れずに輪を空にする。項の始めと致命的な戻りの後だけが呼ぶ (docs/spec/native.mdの「`par`」)。
+    pub(crate) fn reset(&mut self) {
+        self.head = 0;
+        self.len = 0;
+    }
+
+    /// 最後に入れる。呼ぶのは`eml_rt_fork`だけで、輪が満ちていれば先にいちばん古いforkを昇格するので、輪は満ちていない。
+    /// 添字は覆うので、この前提が崩れても輪の外には書かない。
+    fn push(&mut self, record: *mut Record) {
+        debug_assert!(self.len < LATENT_CAP, "a par forks into a full latent ring");
+        self.slots[(self.head + self.len) & (LATENT_CAP - 1)] = MaybeUninit::new(record);
+        self.len += 1;
+    }
+
+    /// 最後のものを取る。
+    fn pop_back(&mut self) -> Option<*mut Record> {
+        if self.len == 0 {
+            return None;
+        }
+        self.len -= 1;
+        // SAFETY: 読む枠は窓の中にある。`new`と`reset`は`len`を0にし、`push`は窓を延ばす前にその枠を書くので、
+        // 窓の中の枠はどれも最後の`new`か`reset`の後に書かれている。`push`の前提 (満ちていないこと) が破られて窓が
+        // 全ての枠を覆っても、書いてから延ばすことは変わらないので、覆った枠はどれも書かれている
+        Some(unsafe { self.slots[(self.head + self.len) & (LATENT_CAP - 1)].assume_init() })
+    }
+
+    /// 先頭のもの、つまりいちばん古いものを取る。
+    fn pop_front(&mut self) -> Option<*mut Record> {
+        if self.len == 0 {
+            return None;
+        }
+        // SAFETY: `len > 0`なので、`head`の枠は窓の中にあり、`pop_back`と同じ理由で書かれている
+        let record = unsafe { self.slots[self.head & (LATENT_CAP - 1)].assume_init() };
+        self.head = (self.head + 1) & (LATENT_CAP - 1);
+        self.len -= 1;
+        Some(record)
+    }
+}
 
 /// エントリが受け取った記録のアドレス。
 fn record_of(record: *const Word) -> *mut Record {
@@ -122,30 +222,87 @@ unsafe fn aborted<M: Mode>(
     Ok(Some((message, at)))
 }
 
+/// 輪のいちばん古いforkを昇格する。どのビルドでも、その親が今のIDであることを確かめる。根に印を付けてから、変えない
+/// `fork::fork`で右の子の閉包に印を付けてdeckに置き、子のIDと通し番号を記録に書く。昇格だけが`fork::fork`を呼ぶ
+/// (docs/spec/native.mdの「`par`」)。誤りは記録して`Fatal`を返す。forkの道の確かめが記号を探すので、インラインに
+/// しない (docs/implementation/testing.mdの「`eml_steps`の検証」)。
+///
+/// # Safety
+/// `ctx`と`worker`はこのworkerのもので、`ctx`は文の境目か関数の入口の状態で、`heap_mut`の前提を守っている。yieldの
+/// 途中でない。輪の記録はどれも生きている (`Latent`の約束)。
+#[inline(never)]
+pub(crate) unsafe fn promote<M: Mode>(
+    worker: &mut Worker<'_>,
+    ctx: &mut Ctx<M>,
+) -> Result<(), Fatal> {
+    let fail = |worker: &mut Worker<'_>, fault| Err(worker.keep(worker.error_at(fault, None)));
+    let Some(at) = worker.latent.pop_front() else {
+        return fail(
+            worker,
+            RunFault::Internal("a promotion finds no latent fork"),
+        );
+    };
+    // SAFETY: 呼ぶ側の約束。輪の記録は生きている
+    let record = unsafe { at.read() };
+    if record.parent != ctx.heap().worker() {
+        return fail(
+            worker,
+            RunFault::Internal("a promoted fork has another parent"),
+        );
+    }
+    // SAFETY: 呼ぶ側の約束。根の語は`root_set`が置いた生きている語である
+    if let Err(fault) = unsafe { worker::mark_roots(&mut worker.marked, ctx) } {
+        return fail(worker, fault);
+    }
+    // SAFETY: `fork::fork`の`# Safety`による。`ctx`はこのworkerの`Ctx`で、上で確かめたとおり親のIDの下にある。`g`は
+    // forkが記録に渡した参照で、記録から取り出してここが渡す。forkから今まで`g`から届くグラフは変わらず、`g`は値なので
+    // 届くevidenceは退いたものだけである (docs/spec/object-model.mdの「evidence の3つの物体」)。だから`g`は、
+    // `Ctx::heap_mut`の`# Safety`が`share`から外す物体に届かない
+    let (id, serial) = match unsafe { fork::fork(&mut worker.core, ctx, record.g, 0) } {
+        Ok(forked) => forked,
+        Err(fault) => return fail(worker, fault),
+    };
+    // SAFETY: 呼ぶ側の約束。輪の記録は生きている書ける領域である
+    unsafe {
+        (&raw mut (*at).id).write(id);
+        (&raw mut (*at).serial).write(serial);
+        (&raw mut (*at).state).write(PROMOTED);
+    }
+    if M::CHECKED {
+        worker.promotions += 1;
+    }
+    Ok(())
+}
+
+/// 輪のすべてを古い順に昇格し、時計を`IDLE`にする (docs/spec/native.mdの「時計」)。
+///
+/// # Safety
+/// `promote`と同じ。
+unsafe fn promote_all<M: Mode>(worker: &mut Worker<'_>, ctx: &mut Ctx<M>) -> Result<(), Fatal> {
+    while worker.latent.len() > 0 {
+        // SAFETY: 呼ぶ側の約束
+        unsafe { promote(worker, ctx) }?;
+    }
+    ctx.set_clock(IDLE);
+    Ok(())
+}
+
 crate::entries::table! {
     pub(crate) export const PAR;
 
-    /// `par`のfork。親の`evv`を記録に移して`Ctx`の`evv`を`()`にし、右の子の閉包`g`をforkし、上限の類を`Stops`にする。
-    /// 子は空の`evv`と`Stops`で動く (docs/spec/native.mdの「`par`」)。
+    /// `par`のfork。親の`evv`を記録に移して`Ctx`の`evv`を`()`にし、上限の類を`Stops`にして、右の子の閉包`g`を持つ
+    /// 昇格前の記録を輪の最後に入れる。輪が満ちていれば、先にいちばん古いforkを昇格する。輪が空だったなら時計を`BEAT`に
+    /// する。印付けも公開もしない。子は空の`evv`と`Stops`で動く (docs/spec/native.mdの「`par`」、「時計」)。
     ///
     /// # Safety
-    /// 生成したコードが、runが入ったコードの中で呼ぶ。`ctx.runtime`は`worker::of`の前提を満たす。`g`は右の子の閉包で、
-    /// 呼ぶ側はその参照を1つ渡す。`record`は呼ぶ側のフレームの、`PAR_RECORD_BYTES`バイトの8にそろった書ける領域で、
-    /// joinまでほかの誰も読み書きしない。
+    /// 生成したコードが、runが入ったコードの中で呼ぶ。`ctx.runtime`は`worker::of`の前提を満たす。`ctx`は文の境目の
+    /// 状態で、`heap_mut`の前提を守っている。`g`は右の子の閉包で、呼ぶ側はその参照を1つ渡す。`record`は呼ぶ側の
+    /// フレームの、`PAR_RECORD_BYTES`バイトの8にそろった書ける領域で、joinまで生きていて、ほかの誰も読み書きしない。
+    /// 呼ぶ側は、致命的な道のほかでは、同じ`record`で`eml_rt_left`と`eml_rt_join`をこの順に呼ぶ。このworkerの輪の
+    /// 記録は、どれも生きているフレームのものである (`Latent`の約束。`run`の項は満たす)。
     pub(crate) shim[Task] fn eml_rt_fork(ctx, g: tobj, record: ptr) {
         if ctx.yielding() != 0 {
             let fault = RunFault::Internal("a par forks with an abort or a yield in flight");
-            // SAFETY: 呼ぶ側の約束
-            return Err(unsafe { worker::record(ctx, fault, None) });
-        }
-        let marked = {
-            // SAFETY: 呼ぶ側の約束。どちらの借用もこのブロックで終わる
-            let (worker, ctx) = unsafe { worker::split(&mut *ctx) };
-            // SAFETY: `ctx`はこのworkerの生きている`Ctx`で、呼ぶ側の約束により`heap_mut`の前提を守っている。根の語は
-            // `root_set`が置いた生きている語である
-            unsafe { worker::mark_roots(&mut worker.marked, ctx) }
-        };
-        if let Err(fault) = marked {
             // SAFETY: 呼ぶ側の約束
             return Err(unsafe { worker::record(ctx, fault, None) });
         }
@@ -154,58 +311,73 @@ crate::entries::table! {
         // 入れる語は即値の`()`である。yieldの途中でないことは上で確かめたので、切り替えた後の文脈で`Ctx`が持つ語は
         // 即値だけで、`held_ok`が成り立つ。戻る語は親の`evv`で、その参照は記録へ移る
         let evv = unsafe { ctx.switch_task(Word::UNIT, parent) };
-        let forked = {
-            // SAFETY: 呼ぶ側の約束。どちらの借用もこのブロックで終わる
-            let (worker, ctx) = unsafe { worker::split(&mut *ctx) };
-            let class = worker.limits.class;
-            // SAFETY: `fork::fork`の`# Safety`による。`ctx`はこのworkerの`Ctx`で、親のIDの下にある。`g`は呼ぶ側が
-            // 参照を1つ渡した、このIDの生きている語で、`cells`のC2を守る。`g`は値なので、届くevidenceは退いたもの
-            // だけである (docs/spec/object-model.mdの「evidence の3つの物体」)。だから`g`は、`Ctx::heap_mut`の
-            // `# Safety`が`share`から外す物体に届かない。親の`evv`は、上で`Ctx`から取り出した
-            unsafe { fork::fork(&mut worker.core, ctx, g, 0) }.map(|(id, serial)| {
-                limits::set(worker, ctx, Limit::Stops);
-                (id, serial, class)
-            })
-        };
-        let (id, serial, class) = match forked {
-            Ok(forked) => forked,
-            // SAFETY: 呼ぶ側の約束
-            Err(fault) => return Err(unsafe { worker::record(ctx, fault, None) }),
-        };
-        // SAFETY: 呼ぶ側の約束。`record`は書ける領域である
+        // SAFETY: 呼ぶ側の約束
+        let (worker, ctx) = unsafe { worker::split(&mut *ctx) };
+        let class = worker.limits.class;
+        limits::set(worker, ctx, Limit::Stops);
+        if worker.latent.len() == LATENT_CAP {
+            // SAFETY: 呼ぶ側の約束。輪の記録は、このworkerのjoinしていないforkの生きている記録である (`Latent`)
+            unsafe { promote(worker, ctx) }?;
+        }
+        let at = record_of(record);
+        // SAFETY: 呼ぶ側の約束。`record`は書ける領域である。`g`の参照は記録へ移る
         unsafe {
-            record_of(record).write(Record {
+            at.write(Record {
                 evv,
-                serial,
+                g,
+                serial: 0,
                 left: Word::UNIT,
                 left_function: 0,
-                id,
+                id: 0,
                 parent,
-                in_place: 0,
+                state: LATENT,
                 left_site: u32::MAX,
                 class,
             })
         };
+        // 時計は輪が空から空でなくなったforkで`BEAT`になり、そこからこのworkerの入口だけを数える。だから昇格の集合は
+        // プログラムだけで決まる (docs/spec/native.mdの「時計」)
+        if worker.latent.len() == 0 {
+            ctx.set_clock(BEAT);
+        }
+        worker.latent.push(at);
         Ok::<(), Fatal>(())
     }
 
+    /// 生成したコードが、`blocking`でない利用者のCの関数を呼ぶ前に、時計が`BEAT`以下なら呼ぶ。輪が空なら時計を`IDLE`に
+    /// する。yieldの途中なら何もしない。そうでなければ輪のすべてを古い順に昇格し、時計を`IDLE`にする
+    /// (docs/spec/native.mdの「Cの関数の呼び出し」、「時計」)。
+    ///
+    /// # Safety
+    /// `eml_rt_fork`と同じく、生成したコードが文の境目で呼ぶ。`ctx.runtime`は`worker::of`の前提を満たし、`ctx`は
+    /// `heap_mut`の前提を守っている。このworkerの輪の記録は、どれも生きているフレームのものである (`Latent`の約束。
+    /// `run`の項は満たす)。
+    pub(crate) shim[Task] fn eml_rt_flush(ctx) {
+        // SAFETY: 呼ぶ側の約束
+        let (worker, ctx) = unsafe { worker::split(&mut *ctx) };
+        if worker.latent.len() > 0 && ctx.yielding() != 0 {
+            return Ok::<(), Fatal>(());
+        }
+        // SAFETY: 呼ぶ側の約束。輪の記録は、このworkerのjoinしていないforkの生きている記録である (`Latent`)
+        unsafe { promote_all(worker, ctx) }
+    }
 
     /// 左の子が戻った後。左の子がpanicしたなら、`boundary`が終えた中断のメッセージと位置を記録に書く。右の子は
-    /// どちらでも動く。右の子の仕事がまだ自分のdeckにあれば取り戻し、右の子のIDに切り替えてその閉包を返す。ほかの
-    /// workerが取っていれば`()`を返す (docs/spec/native.mdの「`par`」)。
+    /// どちらでも動く。昇格前のforkなら、輪の最後からそれを取って`PARENT`にし、右の子の閉包を返す。右の子は親のIDの
+    /// 下で動く。昇格したforkなら、右の子の仕事がまだ自分のdeckにあれば取り戻して`CHILD`にし、右の子のIDに切り替えて
+    /// その閉包を返す。ほかのworkerが取っていれば`()`を返す (docs/spec/native.mdの「`par`」)。
     ///
     /// # Safety
     /// 生成したコードが、`eml_rt_fork`の後で呼ぶ。`ctx.runtime`は`worker::of`の前提を満たす。`record`はその
-    /// `eml_rt_fork`が書いた記録で、ほかの誰も読み書きしていない。底までの中断の理由は、左の子の中で置いたものだけである。
+    /// `eml_rt_fork`が書いた記録で、呼ぶ側はほかに読み書きしていない。底までの中断の理由は、左の子の中で置いたものだけである。
     pub(crate) shim[Task] fn eml_rt_left(ctx, record: ptr) -> tobj {
         let at = record_of(record);
-        let carried = {
-            // SAFETY: 呼ぶ側の約束。どちらの借用もこのブロックで終わる
-            let (worker, ctx) = unsafe { worker::split(&mut *ctx) };
-            // SAFETY: 呼ぶ側の約束。`ctx`は左の子を呼んだ所の状態である
-            unsafe { boundary(ctx, worker) }
-        };
-        match carried {
+        // workerは最初に1回だけ借り、この関数の終わりまで持つ。誤りの記録も`worker::record`でなくこの借用で行う。
+        // `ctx.runtime`を何度も読み直さないので、forkの道の命令が減る
+        // SAFETY: 呼ぶ側の約束。workerの借用を使う間は、`ctx`から`of`か`record`で2つ目の借用を作らない
+        let (worker, ctx) = unsafe { worker::split(&mut *ctx) };
+        // SAFETY: 呼ぶ側の約束。`ctx`は左の子を呼んだ所の状態である
+        match unsafe { boundary(ctx, worker) } {
             Ok(None) => {}
             Ok(Some((message, from))) => {
                 let (function, site) = from.map_or((0, u32::MAX), |from| {
@@ -218,32 +390,52 @@ crate::entries::table! {
                     (&raw mut (*at).left_site).write(site);
                 }
             }
-            // SAFETY: 呼ぶ側の約束
-            Err(fault) => return Err(unsafe { worker::record(ctx, fault, None) }),
+            Err(fault) => return Err(worker.keep(worker.error_at(fault, None))),
         }
-        // SAFETY: 呼ぶ側の約束
-        let record = unsafe { at.read() };
-        // SAFETY: 呼ぶ側の約束。借用はこの文で終わる
-        let taken = fork::take_own(&mut unsafe { worker::of(&mut *ctx) }.core, record.serial);
-        let left = match taken {
+        // 記録は全体を写さず、道ごとに要る欄だけを読む
+        // SAFETY: 呼ぶ側の約束。`record`は`eml_rt_fork`が書いた記録である
+        let state = unsafe { (&raw const (*at).state).read() };
+        if state == LATENT {
+            // 左の子の中のforkはどれもjoinしたので、このforkは輪の最後にある。そうでなければ生成したコードの形が崩れて
+            // いるので、どのビルドでも確かめる (docs/spec/native.mdの「`par`」)
+            if worker.latent.pop_back().is_none_or(|newest| !std::ptr::eq(newest, at)) {
+                let fault = RunFault::Internal("a par left is not the newest latent fork");
+                return Err(worker.keep(worker.error_at(fault, None)));
+            }
+            // SAFETY: 呼ぶ側の約束。`record`は書ける領域である。`g`の参照は記録から呼ぶ側へ移る
+            let g = unsafe {
+                (&raw mut (*at).state).write(PARENT);
+                (&raw const (*at).g).read()
+            };
+            if worker.latent.len() == 0 {
+                ctx.set_clock(IDLE);
+            }
+            return Ok(g);
+        }
+        if state != PROMOTED {
+            let fault = RunFault::Internal("a par left meets a fork in an unknown state");
+            return Err(worker.keep(worker.error_at(fault, None)));
+        }
+        // SAFETY: 呼ぶ側の約束。昇格が書いた欄である
+        let (serial, id) = unsafe { ((&raw const (*at).serial).read(), (&raw const (*at).id).read()) };
+        let left = match fork::take_own(&mut worker.core, serial) {
             Ok(None) => Ok(Word::UNIT),
-            Ok(Some(job)) if job.id == record.id => {
+            Ok(Some(job)) if job.id == id => {
                 // SAFETY: `ctx`はこのworkerの生きている`Ctx`である。左の子の後の`Ctx`は空の`evv`で、yieldの途中でない
                 // (`boundary`)。入れる語も即値の`()`なので、子のIDの下の文脈で`held_ok`が成り立つ。戻る語は`()`である
-                let _unit = unsafe { ctx.switch_task(Word::UNIT, record.id) };
+                let _unit = unsafe { ctx.switch_task(Word::UNIT, id) };
                 // SAFETY: 呼ぶ側の約束。`record`は書ける領域である
-                unsafe { (&raw mut (*at).in_place).write(1) };
+                unsafe { (&raw mut (*at).state).write(CHILD) };
                 Ok(job.g.into_word())
             }
             Ok(Some(_)) => Err(RunFault::Internal("a par takes the job of another fork")),
             Err(fault) => Err(fault),
         };
-        // SAFETY: 呼ぶ側の約束
-        left.map_err(|fault| unsafe { worker::record(ctx, fault, None) })
+        left.map_err(|fault| worker.keep(worker.error_at(fault, None)))
     }
 
     /// 右の子が戻った後か、ほかのworkerが取った右の子の終わりを待った後のjoin (docs/spec/native.mdの「`par`」)。
-    /// 右の子の終わりを作り、親のID、`evv`、上限の類を戻し、終わりの語を親の局所に移し戻す。どちらの子もpanicして
+    /// 右の子の終わりを作り、親のID、`evv`、上限の類を戻す。昇格したforkなら、終わりの語を親の局所に移し戻す。どちらの子もpanicして
     /// いなければ、構築子のタグ`tag`の組を作る。panicした子があれば、左の子のものを、なければ右の子のものを、
     /// 最初に上げた位置とともに置き、仮の値`()`を返す。生成したコードはその後でfaultの語を確かめ、親で上げる。
     /// もう一方の子の語は、置く前に手放す。置いた後は、失敗しうることを何もしない。
@@ -255,82 +447,101 @@ crate::entries::table! {
     /// `()`である。`tag`は、走査する語を2つ持つ構築子のタグである。底までの中断の理由は、その場で動いた右の子の中で
     /// 置いたものだけである。
     pub(crate) shim[Task] fn eml_rt_join(ctx, l: tobj, r: tobj, tag: int, record: ptr) -> obj {
-        let carried = {
-            // SAFETY: 呼ぶ側の約束。どちらの借用もこのブロックで終わる
-            let (worker, ctx) = unsafe { worker::split(&mut *ctx) };
-            // SAFETY: 呼ぶ側の約束。`ctx`は右の子を呼んだ所か、`eml_rt_left`の後の状態である
-            unsafe { boundary(ctx, worker) }
-        };
-        let carried = match carried {
+        let at = record_of(record);
+        // `eml_rt_left`と同じく、workerは最初に1回だけ借り、誤りもこの借用で記録する
+        // SAFETY: 呼ぶ側の約束。workerの借用を使う間は、`ctx`から`of`か`record`で2つ目の借用を作らない
+        let (worker, ctx) = unsafe { worker::split(&mut *ctx) };
+        // SAFETY: 呼ぶ側の約束。`ctx`は右の子を呼んだ所か、`eml_rt_left`の後の状態である
+        let carried = match unsafe { boundary(ctx, worker) } {
             Ok(carried) => carried,
-            // SAFETY: 呼ぶ側の約束
-            Err(fault) => return Err(unsafe { worker::record(ctx, fault, None) }),
+            Err(fault) => return Err(worker.keep(worker.error_at(fault, None))),
         };
-        // SAFETY: 呼ぶ側の約束
-        let record = unsafe { record_of(record).read() };
+        let fail = |worker: &mut Worker<'_>, fault| worker.keep(worker.error_at(fault, None));
+        // 記録は全体を写さず、要る欄だけを読む
+        // SAFETY: 呼ぶ側の約束。`record`は`eml_rt_fork`が書き、`eml_rt_left`と昇格が更新した記録である
+        let state = unsafe { (&raw const (*at).state).read() };
         // 右の子の終わりは、その場で動いた子でも取られた子でも同じ形にする。だから下の移し戻しと手放しは、子が
         // どこで動いたかによらず同じ物体に触れる (docs/spec/native.mdの「`par`」)
-        let right = match (record.in_place != 0, carried) {
-            (true, None) => End::Value(r),
-            (true, Some((message, at))) => End::Panic { message, at },
-            (false, None) if r == Word::UNIT => {
-                // 右の子はほかのworkerが取った。`eml_rt_left`はIDを切り替えていない
-                // SAFETY: 呼ぶ側の約束。借用はこの文で終わる
-                let waited = fork::wait_join(&mut unsafe { worker::of(&mut *ctx) }.core, record.serial);
-                match waited {
+        let right = match (state, carried) {
+            (CHILD | PARENT, None) => End::Value(r),
+            (CHILD | PARENT, Some((message, at))) => End::Panic { message, at },
+            (PROMOTED, None) if r == Word::UNIT => {
+                // 右の子はほかのworkerが取った。`eml_rt_left`はIDを切り替えていない。待つ間、輪の昇格前のforkは
+                // ほかのworkerから見えないまま止まる。生成したコードの形では、そういうforkは残っていないので、
+                // どのビルドでも確かめる (docs/spec/native.mdの「`par`」)
+                if worker.latent.len() != 0 {
+                    return Err(fail(worker, RunFault::Internal("a join waits with a latent fork")));
+                }
+                // SAFETY: 呼ぶ側の約束。昇格が書いた欄である
+                let serial = unsafe { (&raw const (*at).serial).read() };
+                match fork::wait_join(&mut worker.core, serial) {
                     Ok(moved) => moved.into_end(),
-                    Err(stop) => {
-                        // 記録の`evv`と左の子のメッセージは、フレームとともに切られ、手放さない
-                        // SAFETY: 呼ぶ側の約束
-                        return Err(unsafe { worker::record(ctx, RunFault::Stopped(stop), None) });
-                    }
+                    // 記録の`evv`と左の子のメッセージは、フレームとともに切られ、手放さない
+                    Err(stop) => return Err(fail(worker, RunFault::Stopped(stop))),
                 }
             }
-            (false, None) => {
-                // SAFETY: 呼ぶ側の約束
-                return Err(unsafe {
-                    worker::record(ctx, RunFault::Internal("a par joins a taken child with a value"), None)
-                });
+            (PROMOTED, None) => {
+                return Err(fail(
+                    worker,
+                    RunFault::Internal("a par joins a taken child with a value"),
+                ));
             }
-            (false, Some(_)) => {
+            (PROMOTED, Some(_)) => {
                 // 取られた子はこのworkerで動かないので、この中断はどの子の底にも着いていない。手書きのLIRだけがここへ
                 // 着く。メッセージは致命的な誤りの道でフレームとともに捨てる (docs/spec/native.mdの「`par`」)
-                // SAFETY: 呼ぶ側の約束
-                return Err(unsafe {
-                    worker::record(
-                        ctx,
-                        RunFault::Internal("an abort reached the boundary of a par child"),
-                        None,
-                    )
-                });
+                return Err(fail(
+                    worker,
+                    RunFault::Internal("an abort reached the boundary of a par child"),
+                ));
             }
+            _ => {
+                return Err(fail(
+                    worker,
+                    RunFault::Internal("a par joins a fork in an unknown state"),
+                ));
+            }
+        };
+        // SAFETY: 呼ぶ側の約束。`eml_rt_fork`が書いた欄である
+        let (evv, parent, class) = unsafe {
+            (
+                (&raw const (*at).evv).read(),
+                (&raw const (*at).parent).read(),
+                (&raw const (*at).class).read(),
+            )
         };
         // SAFETY: `ctx`はこのworkerの生きている`Ctx`で、子の`evv`は`()`、yieldの途中でない (`boundary`)。入れるのは
         // forkの前に親のIDの下で`Ctx`が持っていた`evv`で、記録がその参照を1つ持つ。値から届くのは退いたevidenceだけ
-        // なので、forkの`share`も子もそれに触れていない (docs/spec/object-model.mdの「evidence の3つの物体」)。だから
+        // なので、昇格の`share`も子もそれに触れていない (docs/spec/object-model.mdの「evidence の3つの物体」)。だから
         // 親のIDの下の文脈で`held_ok`は前と同じく成り立つ。参照は`Ctx`へ移り、戻る子の`evv`は`()`である
-        let _unit = unsafe { ctx.switch_task(record.evv, record.parent) };
-        {
-            // SAFETY: 呼ぶ側の約束。どちらの借用もこのブロックで終わる
-            let (worker, ctx) = unsafe { worker::split(&mut *ctx) };
-            limits::set(worker, ctx, record.class);
-        }
-        // SAFETY: `fork::join`の`# Safety`による。`ctx`は親のIDの下にある。`record.id`は`eml_rt_fork`がこのjoinに
-        // 受けたIDで、まだ退いていない。終わりの語は、その場で動いた子が`record.id`の下で返した結果かメッセージか、
-        // `wait_join`の語で、呼ぶ側の約束と`boundary`によりここがその参照を1つ持つ。その場で動いた子はこのスレッドで
-        // 動き、取られた子の終わりは`wait_join`が親の欄のlockの下で受けた
-        let word = match unsafe { fork::join(ctx, right.word(), record.id) } {
-            Ok(word) => word,
-            // SAFETY: 呼ぶ側の約束
-            Err(fault) => return Err(unsafe { worker::record(ctx, fault, None) }),
+        let _unit = unsafe { ctx.switch_task(evv, parent) };
+        limits::set(worker, ctx, class);
+        // 昇格前のまま左が戻ったforkの右の子は親のIDの下で動いたので、その結果もメッセージもすでに親の局所の値で
+        // ある。昇格したforkの終わりは、子のIDから移し戻す (docs/spec/native.mdの「`par`」)
+        let word = if state == PARENT {
+            right.word()
+        } else {
+            // SAFETY: 呼ぶ側の約束。昇格が書いた欄である
+            let id = unsafe { (&raw const (*at).id).read() };
+            // SAFETY: `fork::join`の`# Safety`による。`ctx`は親のIDの下にある。`id`は昇格がこのjoinに受けた
+            // IDで、まだ退いていない。終わりの語は、その場で動いた子が`id`の下で返した結果かメッセージか、
+            // `wait_join`の語で、呼ぶ側の約束と`boundary`によりここがその参照を1つ持つ。その場で動いた子はこのスレッドで
+            // 動き、取られた子の終わりは`wait_join`が親の欄のlockの下で受けた
+            match unsafe { fork::join(ctx, right.word(), id) } {
+                Ok(word) => word,
+                Err(fault) => return Err(fail(worker, fault)),
+            }
         };
+        // SAFETY: 呼ぶ側の約束。`eml_rt_fork`か`eml_rt_left`が書いた欄である
+        let left = unsafe { (&raw const (*at).left).read() };
         // 左の子のpanicが勝つ (docs/spec/native.mdの「`par`」)
-        if record.left != Word::UNIT {
+        if left != Word::UNIT {
             // panicした子の結果は後始末の仮の値である。子はどちらも`eml$apply$1`を通り、その結果は`tobj`の語1つなので、
             // 仮の値はいつも`()`である (docs/spec/native.mdの「巻き戻しの地点」)
             debug_assert_eq!(l, Word::UNIT, "a panicked left child returns a placeholder");
+            // SAFETY: 呼ぶ側の約束。左の子がpanicしたので、位置の2つの欄は`eml_rt_left`が書いた
+            let from = unsafe { left_at(at) };
             // SAFETY: 呼ぶ側の約束。終わりの語は親の局所の値で、メッセージは記録が持つ左の子の文字列である
-            return unsafe { carry(ctx, word, record.left, record.left_at()) };
+            return unsafe { carry(ctx, word, left, from) };
         }
         if let End::Panic { at, .. } = right {
             // SAFETY: 呼ぶ側の約束。`l`は親のIDの下で動いた左の子の結果で、`word`は親の局所に移し戻したメッセージである
@@ -386,10 +597,51 @@ mod tests {
     use eml_sched::cells::CellRef;
     use eml_sched::exec::Exec;
 
-    use super::{PAR_RECORD_BYTES, eml_rt_fork, eml_rt_join, eml_rt_left, record_of};
+    use super::{
+        LATENT_CAP, Latent, PAR_RECORD_BYTES, Record, eml_rt_flush, eml_rt_fork, eml_rt_join,
+        eml_rt_left, left_at, record_of,
+    };
     use crate::exec::NativeExec;
     use crate::exec::tests::{mortal_objects, on_native_exec};
 
+    /// 輪は0で埋めずに確保するので、読むのは`push`が書いた窓の中の枠だけでなければならない。Miriがこれを見る。
+    /// 窓が配列の端を越えて覆うときも、`reset`の後も、入れた順と逆順で同じ記録が戻る。
+    #[test]
+    fn the_latent_ring_reads_only_what_it_wrote() {
+        let at = |i: usize| std::ptr::without_provenance_mut::<Record>(8 * (i + 1));
+        let mut ring = Latent::new();
+        assert_eq!(
+            (ring.len(), ring.pop_back(), ring.pop_front()),
+            (0, None, None)
+        );
+        ring.push(at(0));
+        ring.push(at(1));
+        assert_eq!(ring.pop_back(), Some(at(1)));
+        assert_eq!(ring.pop_front(), Some(at(0)));
+        assert_eq!(ring.pop_front(), None);
+        // headは2なので、満ちるまで入れると窓は配列の端を越えて覆う
+        for i in 0..LATENT_CAP {
+            ring.push(at(i));
+        }
+        assert_eq!(ring.len(), LATENT_CAP);
+        for i in 0..3 {
+            assert_eq!(ring.pop_front(), Some(at(i)));
+        }
+        ring.push(at(LATENT_CAP));
+        assert_eq!(ring.pop_back(), Some(at(LATENT_CAP)));
+        assert_eq!(ring.pop_back(), Some(at(LATENT_CAP - 1)));
+        ring.reset();
+        assert_eq!(
+            (ring.len(), ring.pop_back(), ring.pop_front()),
+            (0, None, None)
+        );
+        ring.push(at(7));
+        assert_eq!(ring.pop_front(), Some(at(7)));
+        assert_eq!(ring.len(), 0);
+    }
+
+    /// 入れ子の`par`は、どちらも昇格前のまま左が戻るので、どちらの右の子も親のIDの下で動く
+    /// (docs/spec/native.mdの「`par`」)。
     #[test]
     fn a_nested_par_runs_in_place() {
         on_native_exec(
@@ -412,7 +664,7 @@ mod tests {
                     let taken = eml_rt_left(c, outer);
                     assert_eq!(taken, g);
                     let child = NativeExec::with(this, |_, ctx| ctx.heap().worker());
-                    assert_ne!(child, parent);
+                    assert_eq!(child, parent);
                     (*c).heap_mut().decref(taken).unwrap();
                     let h = (*c).heap_mut().alloc_data(0, 0, 0, false);
                     eml_rt_fork(c, h, inner);
@@ -433,10 +685,60 @@ mod tests {
         );
     }
 
+    /// 上と同じ入れ子の`par`で、forkのたびに`eml_rt_flush`が昇格させると、どちらの右の子も新しい子のIDの下で
+    /// その場で動き、joinが`fork::join`で親のIDに戻す。記録のポインタは1回だけ取り、どのエントリにも同じものを渡す。
+    /// 昇格は輪が持つそのポインタを通して記録を読み書きするので、Miriがそのポインタが生きていることを見る
+    /// (docs/spec/native.mdの「`par`」)。
+    #[test]
+    fn a_nested_promoted_par_runs_its_children_under_new_ids() {
+        on_native_exec(
+            |this, c| {
+                let mut outer = [0u64; PAR_RECORD_BYTES / 8];
+                let mut inner = [0u64; PAR_RECORD_BYTES / 8];
+                let (outer, inner): (*const Word, *const Word) =
+                    ((&raw mut outer).cast(), (&raw mut inner).cast());
+                // SAFETY: `this`と`c`はrunのcallbackが受け取ったポインタとその`Ctx`の場所で、呼び出しをまたいでそれらから
+                // 導いた参照を持たない。テストは生成したコードの代わりをして、エントリの`# Safety`を満たす。閉包は欄を
+                // 持たない物体で、記録はjoinまでほかの誰も触れない8にそろった語である
+                unsafe {
+                    let parent = (*c).heap().worker();
+                    let g = (*c).heap_mut().alloc_data(0, 0, 0, false);
+                    eml_rt_fork(c, g, outer);
+                    eml_rt_flush(c);
+                    NativeExec::with(this, |core, ctx| {
+                        ctx.reclaim_if_due();
+                        core.set_root(CellRef::decode(1));
+                    });
+                    let taken = eml_rt_left(c, outer);
+                    assert_eq!(taken, g);
+                    let child = NativeExec::with(this, |_, ctx| ctx.heap().worker());
+                    assert_ne!(child, parent);
+                    (*c).heap_mut().decref(taken).unwrap();
+                    let h = (*c).heap_mut().alloc_data(0, 0, 0, false);
+                    eml_rt_fork(c, h, inner);
+                    eml_rt_flush(c);
+                    let taken = eml_rt_left(c, inner);
+                    assert_eq!(taken, h);
+                    (*c).heap_mut().decref(taken).unwrap();
+                    let right = (*c).heap_mut().alloc_data(6, 0, 0, false);
+                    let nested = eml_rt_join(c, Word::imm(7), right, 3, inner);
+                    NativeExec::with(this, |_, ctx| assert_eq!(ctx.heap().worker(), child));
+                    let pair = eml_rt_join(c, Word::imm(1), nested, 3, outer);
+                    NativeExec::with(this, |_, ctx| {
+                        assert_eq!(ctx.heap().worker(), parent);
+                        ctx.heap_mut().decref(pair).unwrap();
+                    });
+                }
+            },
+            |_| {},
+        );
+    }
+
     /// 子の底までの中断は、その子を呼んだ所のエントリが終え、`switch_task`の前提を戻す。1つ目の`par`では左の子が
     /// panicし、`eml_rt_left`が中断を終えてメッセージと位置を記録に書き、右の子はその場で動く。joinは右の子の値を手放し、
-    /// 親のIDと`evv`を戻して、左の子のpanicを最初に上げた位置で置く。2つ目の`par`では右の子が子のIDの下でpanicし、
-    /// joinが中断を終えて、メッセージを親の局所に移し戻し、左の子の値を手放して置く。どちらの後にも、テストが取り出す
+    /// 親のIDと`evv`を戻して、左の子のpanicを最初に上げた位置で置く。2つ目の`par`では、昇格前のまま左が戻ったので、
+    /// 右の子が親のIDの下でpanicする。joinが中断を終え、メッセージをそのまま親の局所の値として使い、左の子の値を
+    /// 手放して置く。どちらの後にも、テストが取り出す
     /// メッセージのほかに物体は残らない (docs/spec/native.mdの「`par`」)。
     #[test]
     fn the_boundary_finishes_the_abort_and_restores_the_parent() {
@@ -507,7 +809,7 @@ mod tests {
                     assert_eq!(taken, g);
                     assert_eq!((*c).yielding(), 0);
                     let written = record_of(record).read();
-                    assert_eq!((written.left, written.left_at()), (left, at(2)));
+                    assert_eq!((written.left, left_at(record_of(record))), (left, at(2)));
                     (*c).heap_mut().decref(taken).unwrap();
                     let right = (*c).heap_mut().alloc_data(6, 0, 0, false);
                     assert_eq!(eml_rt_join(c, Word::UNIT, right, 3, record), Word::UNIT);
@@ -534,7 +836,7 @@ mod tests {
                     assert_eq!(taken, g);
                     (*c).heap_mut().decref(taken).unwrap();
                     let child = (*c).heap().worker();
-                    assert_ne!(child, parent);
+                    assert_eq!(child, parent);
                     raise(c, "right", 5);
                     assert_eq!(eml_rt_join(c, l, Word::UNIT, 3, record), Word::UNIT);
                     assert_eq!(((*c).heap().worker(), (*c).yielding()), (parent, 0));
@@ -550,8 +852,9 @@ mod tests {
 }
 
 /// 3つのエントリを、代役の`Door`のrunで呼ぶテスト。代役は生成したコードの代わりにエントリを呼び、閉包を呼ぶ代わりに
-/// 閉包を手放して値を作る。記録は代役のフレームの語である。`eml_enter`を通るので、Miriでは流さない
-/// (docs/implementation/testing.mdの「`eml_runtime`の検証」)。
+/// 閉包を手放して値を作る。記録は代役のフレームの語である。右の子をほかのworkerに取らせるテストは、Cの関数を呼ぶ前の
+/// 生成したコードと同じく、forkの後に`eml_rt_flush`を呼んでforkを昇格させる (docs/spec/native.mdの「時計」)。
+/// `eml_enter`を通るので、Miriでは流さない (docs/implementation/testing.mdの「`eml_runtime`の検証」)。
 #[cfg(all(test, not(miri)))]
 mod stands {
     use std::sync::Mutex;
@@ -562,7 +865,10 @@ mod stands {
     use eml_sched::error::{CodeAt, RunFault, RuntimeError};
     use eml_sched::run::Phase;
 
-    use super::{PAR_RECORD_BYTES, eml_rt_fork, eml_rt_join, eml_rt_left};
+    use super::{
+        LATENT_CAP, PAR_RECORD_BYTES, PROMOTED, eml_rt_flush, eml_rt_fork, eml_rt_join,
+        eml_rt_left, record_of,
+    };
     use crate::exec::tasks::{
         Opens, Room, Stand, Stands, config, deposit, one_task, run_configured, run_stands,
     };
@@ -629,8 +935,8 @@ mod stands {
         Stand::new(move |_, _, _| panic!("{what}"))
     }
 
-    /// 1つのworkerの右の子は、`eml_rt_left`が自分の仕事を取り、その場で子のIDの下で動く。joinは親のIDに戻し、
-    /// 子の結果を移し戻して組を作る。censusが残りを確かめる。
+    /// 昇格前のまま左が戻ったforkの右の子は、`eml_rt_left`が輪から取り、その場で親のIDの下で動く。joinは親のIDの
+    /// ままで、子の結果を移し戻さずに組を作る。censusが残りを確かめる。
     #[test]
     fn a_child_run_in_place() {
         let seen = Mutex::new(None);
@@ -651,7 +957,7 @@ mod stands {
                 let back = (*ctx).heap().worker();
                 (
                     g2 == g,
-                    child != parent,
+                    child == parent,
                     back == parent,
                     read_pair(ctx, pair),
                 )
@@ -682,6 +988,7 @@ mod stands {
                 let parent = (*ctx).heap().worker();
                 let g = (*ctx).heap_mut().alloc_data(0, 0, 0, false);
                 eml_rt_fork(ctx, g, record);
+                eml_rt_flush(ctx);
                 taken.wait();
                 let g2 = eml_rt_left(ctx, record);
                 let pair = eml_rt_join(ctx, Word::imm(1), g2, TAG, record);
@@ -742,7 +1049,7 @@ mod stands {
         }
     }
 
-    /// 1つのworkerで左の子がpanicすると、`eml_rt_left`が中断を終え、右の子はその場で動く。joinは右の子の値を手放し、
+    /// 1つのworkerで左の子がpanicすると、`eml_rt_left`が中断を終え、右の子はその場で親のIDの下で動く。joinは右の子の値を手放し、
     /// 左の子のpanicを、最初に上げた位置で置いて`()`を返す。censusが残りを確かめる。
     #[test]
     fn a_left_panic_in_place() {
@@ -763,7 +1070,7 @@ mod stands {
                 let r = (*ctx).heap_mut().alloc_data(RIGHT, 0, 0, false);
                 let joined = eml_rt_join(ctx, Word::UNIT, r, TAG, record);
                 (
-                    g2 == g && child != parent,
+                    g2 == g && child == parent,
                     joined,
                     (*ctx).heap().worker() == parent,
                     parked(ctx),
@@ -804,6 +1111,7 @@ mod stands {
             let found = unsafe {
                 let g = (*ctx).heap_mut().alloc_data(0, 0, 0, false);
                 eml_rt_fork(ctx, g, record);
+                eml_rt_flush(ctx);
                 taken.wait();
                 let l = (*ctx).heap_mut().alloc_data(RIGHT, 0, 0, false);
                 let g2 = eml_rt_left(ctx, record);
@@ -889,6 +1197,7 @@ mod stands {
                     unsafe {
                         let g = (*ctx).heap_mut().alloc_data(0, 0, 0, false);
                         eml_rt_fork(ctx, g, record);
+                        eml_rt_flush(ctx);
                         until(ctx, &taken);
                         let g2 = eml_rt_left(ctx, record);
                         let pair = eml_rt_join(ctx, Word::imm(1), g2, TAG, record);
@@ -965,8 +1274,8 @@ mod stands {
         );
     }
 
-    /// forkは親の`evv`を記録に移して`Ctx`の`evv`を`()`にし、上限の類を`Stops`にする。joinは親のID、`evv`、類を戻す。
-    /// 親はタスクの項で、類は`Task`、`evv`はevidenceを1つ持つ。
+    /// forkは親の`evv`を記録に移して`Ctx`の`evv`を`()`にし、上限の類を`Stops`にする。昇格前のまま左が戻ったので、
+    /// 右の子は親のIDの下で動く。joinは`evv`と類を戻す。親はタスクの項で、類は`Task`、`evv`はevidenceを1つ持つ。
     #[test]
     fn the_record_restores_the_parent() {
         let seen = Mutex::new(Vec::new());
@@ -989,7 +1298,7 @@ mod stands {
                 eml_rt_fork(ctx, g, record);
                 seen.push(("fork", (*ctx).evv_word() == Word::UNIT, class(ctx)));
                 let g2 = eml_rt_left(ctx, record);
-                seen.push(("left", (*ctx).heap().worker() != parent, class(ctx)));
+                seen.push(("left", (*ctx).heap().worker() == parent, class(ctx)));
                 (*ctx).heap_mut().decref(g2).unwrap();
                 let pair = eml_rt_join(ctx, Word::imm(1), Word::imm(2), TAG, record);
                 let restored = (*ctx).heap().worker() == parent && (*ctx).evv_word() == before.0;
@@ -1022,6 +1331,77 @@ mod stands {
         );
     }
 
+    /// 輪が満ちたforkは、先にいちばん古いforkを昇格する。`LATENT_CAP + 1`回入れ子にforkすると、最初の記録だけが
+    /// `PROMOTED`になり、昇格は1回である。左とjoinは新しい順に呼び、どの左も右の子の閉包を返す
+    /// (docs/spec/native.mdの「`par`」)。
+    #[test]
+    fn a_full_ring_promotes_the_oldest_fork() {
+        let seen = Mutex::new(None);
+        let main = Stand::raw(|ctx, _| {
+            let mut slots = vec![0u64; WORDS * (LATENT_CAP + 1)];
+            // 記録の場所は1回だけ取り、どのエントリにもそこから導いたポインタを渡す。輪は前のforkのポインタを持つので、
+            // 取り直すとそれが無効になる
+            let base = slots.as_mut_ptr();
+            let record = |i: usize| base.wrapping_add(i * WORDS).cast::<Word>().cast_const();
+            // SAFETY: 代役は生成したコードの順にエントリを呼ぶ。`g`と`r`は今作った物体で、参照をエントリへ渡す。記録は
+            // `slots`の語で、joinまでほかの誰も触れない。ヒープとworkerの借用はエントリの呼び出しの外で終わる
+            let found = unsafe {
+                let mut gs = Vec::with_capacity(LATENT_CAP + 1);
+                for i in 0..=LATENT_CAP {
+                    let g = (*ctx).heap_mut().alloc_data(0, 0, 0, false);
+                    gs.push(g);
+                    eml_rt_fork(ctx, g, record(i));
+                }
+                let first = (&raw const (*record_of(record(0))).state).read();
+                let promotions = (*(*ctx).runtime().cast::<Worker<'_>>()).promotions;
+                let mut returned = 0;
+                for i in (0..=LATENT_CAP).rev() {
+                    let g2 = eml_rt_left(ctx, record(i));
+                    returned += usize::from(g2 == gs[i]);
+                    (*ctx).heap_mut().decref(g2).unwrap();
+                    let r = (*ctx).heap_mut().alloc_data(RIGHT, 0, 0, false);
+                    let pair = eml_rt_join(ctx, Word::imm(1), r, TAG, record(i));
+                    (*ctx).heap_mut().decref(pair).unwrap();
+                }
+                (first == PROMOTED, promotions, returned)
+            };
+            *seen.lock().unwrap() = Some(found);
+        });
+        let job = never("a job runs at one worker");
+        // SAFETY: 代役は今作った物体だけをエントリに渡す
+        let ran = unsafe { run(main.door(), Some(job.door()), 1) };
+        assert!(ran.is_ok(), "{ran:?}");
+        assert_eq!(*seen.lock().unwrap(), Some((true, 1, LATENT_CAP + 1)));
+    }
+
+    /// 昇格前のforkを輪に残したまま普通に戻った項は、どのビルドでも内部の誤りでrunを終える
+    /// (docs/spec/native.mdの「`par`」)。
+    #[test]
+    fn an_item_returning_with_a_latent_fork_is_an_internal_error() {
+        let main = Stand::raw(|ctx, _| {
+            let mut slot = [0u64; WORDS];
+            let record: *const Word = (&raw mut slot).cast();
+            // SAFETY: `a_child_run_in_place`と同じ。項は左とjoinを呼ばずに戻るが、誤りで終わるrunは輪を読まない
+            unsafe {
+                let g = (*ctx).heap_mut().alloc_data(0, 0, 0, false);
+                eml_rt_fork(ctx, g, record);
+            }
+        });
+        let job = never("a job runs at one worker");
+        // SAFETY: 代役は今作った物体だけをエントリに渡す
+        let ran = unsafe { run(main.door(), Some(job.door()), 1) };
+        assert!(
+            matches!(
+                ran,
+                Err(RuntimeError::Fault {
+                    fault: RunFault::Internal("an item returns with a fork it did not join"),
+                    ..
+                })
+            ),
+            "{ran:?}"
+        );
+    }
+
     /// 誤りで終わるrun。forkしてから右の子が取られるのを待つ`main`は、致命的な誤りの道で切られうるので、デストラクタを
     /// 持つ値を生かしておかないthunkで書く。
     mod fatal {
@@ -1038,6 +1418,14 @@ mod stands {
                     crate::worker::record(ctx, RunFault::Internal("a recorded stand-in error"), None)
                 })
             }
+
+            /// 割り込みの止まりを記録して`eml_fatal`へ進む。続けられる誤りなので、セッションはヒープを回復する。
+            shim[Service] fn eml_t_par_stop(ctx) -> i64 {
+                // SAFETY: runの`eml_enter`の中で、`ctx.runtime`はworkerの構造体を指す
+                Err::<i64, crate::Fatal>(unsafe {
+                    crate::worker::record(ctx, RunFault::Stopped(Stop::Interrupted), None)
+                })
+            }
         }
 
         /// forkし、`taken`が立つまで待ってから、`eml_rt_left`と`eml_rt_join`を呼ぶ。joinは取られた右の子を待つ。
@@ -1052,6 +1440,7 @@ mod stands {
             unsafe {
                 let g = (*ctx).heap_mut().alloc_data(0, 0, 0, false);
                 eml_rt_fork(ctx, g, record);
+                eml_rt_flush(ctx);
             }
             // runが終われば待ちを出る。仕事が取られなければ、テストは`eml_rt_left`の後の確かめで落ちる
             // SAFETY: `ctx`はこのworkerの`Ctx`で、借用はこの式で終わる
@@ -1112,6 +1501,119 @@ mod stands {
                     at: None,
                 })
             );
+        }
+
+        /// 昇格前のforkを輪に残したまま致命的な誤りで終わったrunの後も、同じセッションのヒープで次のrunの項が走る。
+        /// 致命的な戻りと次の項の始めが、どちらも輪を中身に触れずに空にし、時計を`IDLE`に戻すからである
+        /// (docs/spec/native.mdの「`par`」)。2つ目の項は`IDLE`の時計で始まり、forkを昇格前のまま終える。合わせた席の
+        /// 呼ぶスレッドは4 MiBより大きいスタックを要るので、16 MiBのスレッドで流す。
+        #[test]
+        fn a_session_runs_again_after_a_fatal_error_with_a_latent_fork() {
+            use std::sync::Arc;
+
+            use eml_heap::{Buffering, HostRef, IDLE, StdHost};
+            use eml_io::Clock;
+            use eml_sched::config::RunConfig;
+
+            use crate::image::{Census, Entrances};
+            use crate::loads::Loads;
+            use crate::session::Session;
+
+            static SEEN: Mutex<Option<(bool, bool)>> = Mutex::new(None);
+
+            /// forkしてから、左とjoinを呼ばずに止まりを記録して項を切る。
+            ///
+            /// # Safety
+            /// `eml_enter`が`Thunk`として呼ぶだけである。このフレームは落とすものを持たない。
+            unsafe extern "C" fn stops(ctx: *mut std::ffi::c_void, _: *const u8, _: *mut u64) {
+                let ctx = ctx.cast::<Ctx<Checked>>();
+                let mut slot = [0u64; WORDS];
+                let record: *const Word = (&raw mut slot).cast();
+                // SAFETY: 生成したコードの順にエントリを呼び、致命的な道で項を切る。`g`は今作った物体である
+                unsafe {
+                    let g = (*ctx).heap_mut().alloc_data(0, 0, 0, false);
+                    eml_rt_fork(ctx, g, record);
+                    let _ = eml_t_par_stop::<Checked>(ctx);
+                }
+            }
+
+            /// 時計を読んでから、forkして左とjoinを呼ぶ。
+            ///
+            /// # Safety
+            /// `eml_enter`が`Thunk`として呼ぶだけである。
+            unsafe extern "C" fn joins(ctx: *mut std::ffi::c_void, _: *const u8, _: *mut u64) {
+                let ctx = ctx.cast::<Ctx<Checked>>();
+                let mut slot = [0u64; WORDS];
+                let record: *const Word = (&raw mut slot).cast();
+                // SAFETY: 生成したコードの順にエントリを呼ぶ。`g`と`r`は今作った物体で、参照をエントリへ渡す
+                unsafe {
+                    let idle = (*ctx).clock() == IDLE;
+                    let g = (*ctx).heap_mut().alloc_data(0, 0, 0, false);
+                    eml_rt_fork(ctx, g, record);
+                    let g2 = eml_rt_left(ctx, record);
+                    (*ctx).heap_mut().decref(g2).unwrap();
+                    let r = (*ctx).heap_mut().alloc_data(RIGHT, 0, 0, false);
+                    let pair = eml_rt_join(ctx, Word::imm(1), r, TAG, record);
+                    (*ctx).heap_mut().decref(pair).unwrap();
+                    *SEEN.lock().unwrap() = Some((idle, g2 == g));
+                }
+            }
+
+            std::thread::scope(|scope| {
+                std::thread::Builder::new()
+                    .stack_size(16 << 20)
+                    .spawn_scoped(scope, || {
+                        let host = HostRef::new(Arc::new(StdHost::new(
+                            Box::new(std::io::sink()),
+                            Box::new(std::io::sink()),
+                            std::path::PathBuf::new(),
+                            Buffering::Block,
+                        )));
+                        let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+                        let mut session = Session::<Checked>::new(&config, host.clone());
+                        let loads = Loads::new();
+                        let mut argv = [Word::UNIT.bits() as u64];
+                        let argv = argv.as_mut_ptr();
+                        let entrances = |thunk| Entrances {
+                            main: Door {
+                                thunk,
+                                code: std::ptr::null(),
+                                params: 0,
+                            },
+                            argv,
+                            result_rc: false,
+                            shown: None,
+                            root_result: None,
+                            start: None,
+                            resume: None,
+                            resume_io: None,
+                            job: None,
+                        };
+                        // SAFETY: 読み込みはなく、`main`のthunkは今作った物体だけをエントリに渡す
+                        let first = unsafe {
+                            session.run(&loads, &entrances(stops), &config, host.clone())
+                        };
+                        assert_eq!(
+                            first.map(|_| ()),
+                            Err(RuntimeError::Fault {
+                                fault: RunFault::Stopped(Stop::Interrupted),
+                                function: NATIVE_CODE.to_string(),
+                                at: None,
+                            })
+                        );
+                        assert!(session.has_heap());
+                        // SAFETY: 上と同じ
+                        let second = unsafe {
+                            session.run(&loads, &entrances(joins), &config, host.clone())
+                        };
+                        assert!(second.is_ok(), "{second:?}");
+                        assert_eq!(*SEEN.lock().unwrap(), Some((true, true)));
+                        assert_eq!(session.close(Census::Check), Ok(()));
+                    })
+                    .expect("the calling thread starts")
+                    .join()
+                    .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+            });
         }
 
         /// 取られた右の子が誤りで止まると、runはその誤りで終わる。待っている親は止まりで待ちを出る。

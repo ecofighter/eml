@@ -152,8 +152,9 @@ pub fn twin(text: &str, function: &str) -> String {
 }
 
 /// ガードした行の文を`statements`個持つ関数`function`の検査モードのCLIF。返す前に、それが行の呼び出しだけで行を
-/// 下ろしていることを確かめる。エントリ`symbol`を文ごとに1回呼び、`uload8`もストアもアトミックな書き込みも持たない。
-/// どの形のロードも、番地は`ctx`か、入口の安全点が`ctx`の`CTX_STOP`の欄から読んだ止める語の番地だけである
+/// 下ろしていることを確かめる。エントリ`symbol`を文ごとに1回呼び、`uload8`もアトミックな書き込みも持たず、ストアは
+/// 入口の安全点が`ctx`の時計に書く1つだけである (docs/spec/native.mdの「時計」)。どの形のロードも、番地は`ctx`か、
+/// 入口の安全点が`ctx`の`CTX_STOP`の欄から読んだ止める語の番地だけである
 /// (docs/implementation/testing.mdの「ネイティブのコードの検証」)。
 pub fn called_in_checked(text: &str, function: &str, symbol: &str, statements: usize) -> String {
     let checked = clif_checked(text, function);
@@ -181,11 +182,17 @@ pub fn called_in_checked(text: &str, function: &str, symbol: &str, statements: u
         .and_then(|params| params.split(':').next())
         .expect("the function has parameters");
     let stop_field = format!("{ctx}+{}", eml_heap::CTX_STOP);
+    let clock_field = format!("{ctx}+{}", eml_heap::CTX_CLOCK);
     let mut stop_words: Vec<String> = Vec::new();
+    let mut clock_stores = 0;
     for line in &lines {
         let (results, instruction) = line.split_once(" = ").unwrap_or(("", line));
         let opcode = instruction.split_whitespace().next().unwrap_or("");
         let name = opcode.split('.').next().unwrap_or(opcode);
+        if name == "store" && instruction.ends_with(&format!(", {clock_field}")) {
+            clock_stores += 1;
+            continue;
+        }
         let writes = name == "uload8"
             || name.starts_with("store")
             || name.starts_with("istore")
@@ -215,6 +222,7 @@ pub fn called_in_checked(text: &str, function: &str, symbol: &str, statements: u
             }
         }
     }
+    assert_eq!(clock_stores, 1, "the clock stores of `{function}`");
     checked
 }
 

@@ -31,6 +31,10 @@ unsafe fn enter<M: Mode>(
 eml_runtime::entries! {
     const ECHO;
 
+    plain[Service] fn eml_t_echo_none(ctx) {
+        let _ = ctx;
+    }
+
     plain[Service] fn eml_t_echo_none_i(ctx) -> i64 {
         let _ = ctx;
         -10

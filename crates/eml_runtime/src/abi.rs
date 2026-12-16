@@ -13,8 +13,8 @@ use eml_extern::{
 };
 use eml_heap::rc::{DECREF_FAST_BIAS, DECREF_FAST_SPAN, DUP_FAST_BIAS, DUP_FAST_SPAN};
 use eml_heap::{
-    CTX_FAULT, CTX_JMP, CTX_STACK_LIMIT, CTX_STOP, CTX_YIELD_ABORT, CTX_YIELD_TARGET, Kind,
-    MaskItem, Meta, Word, layout,
+    BEAT, CTX_CLOCK, CTX_FAULT, CTX_JMP, CTX_STACK_LIMIT, CTX_STOP, CTX_YIELD_ABORT,
+    CTX_YIELD_TARGET, Kind, MaskItem, Meta, Word, layout,
 };
 
 use crate::image::{
@@ -27,7 +27,7 @@ use crate::mode::Fast;
 /// `export_name`はリテラルを求めるので、値はここに書き、テスト`the_id_is_the_hash_of_the_text`が`text()`と比べる。
 macro_rules! abi_id {
     () => {
-        "6dcc7d02ab737dd4"
+        "0da7020c2aac02aa"
     };
 }
 
@@ -127,6 +127,7 @@ fn heap(out: &mut String) {
 fn ctx(out: &mut String) {
     lines!(out, "ctx";
         CTX_YIELD_TARGET, CTX_YIELD_ABORT, CTX_FAULT, CTX_STOP, CTX_STACK_LIMIT, CTX_JMP,
+        CTX_CLOCK, BEAT,
     );
 }
 

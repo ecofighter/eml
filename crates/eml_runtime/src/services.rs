@@ -1,7 +1,7 @@
 //! 生成したコードが冷たい道で呼ぶサービス (docs/spec/native.mdの「安全点」、「巻き戻しの地点」、「externの失敗」)。
 #![allow(unsafe_code)]
 
-use eml_heap::{ArithFault, Ctx, Fault, Mode, Raised, Stop, Word};
+use eml_heap::{ArithFault, BEAT, Ctx, Fault, IDLE, Mode, Raised, Stop, Word};
 use eml_sched::error::{CodeAt, RunFault};
 use eml_steps::limit::{self, Hit, Probe, Site};
 
@@ -12,6 +12,7 @@ use crate::image::{
     NO_EFFECT, RAISE_BOTTOM, RAISE_IO, RAISE_NONE, RAISE_PANIC,
 };
 use crate::limits::{self, DEPTH_MESSAGE, IO_RESOURCE_LIMIT, Limit};
+use crate::par;
 use crate::worker::{self, Bottom, Running, Worker};
 use eml_sched::error::RuntimeError;
 use eml_sched::job::Root;
@@ -26,8 +27,9 @@ crate::entries::table! {
     /// # Safety
     /// `ctx.runtime()`は`worker::of`の前提を満たす`Worker`を指し、`ctx.jmp`は置いてある (`eml_enter`の中である)。
     /// このworkerのスレッドから呼ぶ。`ctx`は関数の入口の状態で、`heap_mut`の前提を守っている (`evv`は有効な
-    /// evidenceの一覧である)。置いた失敗はない。`run`が`enter`で入ったコードの関数の入口は、どれも満たす
-    /// (docs/spec/native.mdの「実行の始めと終わり」)。
+    /// evidenceの一覧である)。置いた失敗はない。このworkerの輪の記録は、どれも生きているフレームのものである。拍が
+    /// それを昇格するためである (`par::Latent`の約束)。`run`が`enter`で入ったコードの関数の入口は、どれも満たす
+    /// (docs/spec/native.mdの「実行の始めと終わり」、「`par`」)。
     pub shim[Service] fn eml_rt_safepoint(ctx, function: i64) {
         let at = Some(CodeAt { function: function as usize, site: None });
         // SAFETY: 呼ぶ側の約束
@@ -178,9 +180,10 @@ crate::entries::table! {
 }
 
 /// 入口の安全点の判断。止める語を見てから、スタックポインタが`stack_limit`より下なら、上限の表を地点`site`で引く。
-/// 上限の失敗を置いたら`Ok(true)`を返し、置いた失敗は`eml_rt_failed`が入口で上げる。止めるときは誤りを記録して
-/// `Err`を返す (docs/spec/native.mdの「安全点」、「タスクの上限」)。2つのサービスにインラインで入れるのは、比べる
-/// スタックポインタを、呼んだサービス自身のフレームのものにするためである。
+/// 下でなければ、時計が尽きているときだけ拍を打つ。上限の失敗を置いたら`Ok(true)`を返し、置いた失敗は
+/// `eml_rt_failed`が入口で上げる。止めるときは誤りを記録して`Err`を返す (docs/spec/native.mdの「安全点」、「時計」、
+/// 「タスクの上限」)。2つのサービスにインラインで入れるのは、比べるスタックポインタを、呼んだサービス自身のフレームの
+/// ものにするためである。
 ///
 /// # Safety
 /// `eml_rt_safepoint`と同じ。
@@ -206,6 +209,12 @@ unsafe fn decide<M: Mode>(ctx: &mut Ctx<M>, at: Option<CodeAt>, site: Site) -> R
     }
     let sp = arch::stack_pointer();
     if sp >= ctx.stack_limit() {
+        // 拍は何も求めない戻りでだけ打つ。上限の失敗を置く道と止まる道は、拍に届かない
+        // (docs/spec/native.mdの「時計」)
+        if ctx.clock() < 0 {
+            // SAFETY: 呼ぶ側の約束
+            unsafe { beat(ctx) }?;
+        }
         return Ok(false);
     }
     let hit = {
@@ -220,6 +229,25 @@ unsafe fn decide<M: Mode>(ctx: &mut Ctx<M>, at: Option<CodeAt>, site: Site) -> R
         // SAFETY: 呼ぶ側の約束
         Hit::Stop => Err(unsafe { depth_limit(ctx, at) }),
     }
+}
+
+/// 時計が尽きた入口の拍。輪が空でなくyieldの途中でなければ、いちばん古いforkを昇格する。その後、輪が空でなければ
+/// 時計を`BEAT`に、空なら`IDLE`にする (docs/spec/native.mdの「時計」)。
+///
+/// # Safety
+/// `eml_rt_safepoint`と同じ。
+#[cold]
+#[inline(never)]
+unsafe fn beat<M: Mode>(ctx: &mut Ctx<M>) -> Result<(), Fatal> {
+    // SAFETY: 呼ぶ側の約束
+    let (worker, ctx) = unsafe { worker::split(ctx) };
+    if worker.latent.len() > 0 && ctx.yielding() == 0 {
+        // SAFETY: 呼ぶ側の約束により`ctx`は関数の入口の状態で、`heap_mut`の前提を守っている。yieldの途中でないことは
+        // 上で確かめた。輪の記録は、このworkerのjoinしていないforkの生きている記録である
+        unsafe { par::promote(worker, ctx) }?;
+    }
+    ctx.set_clock(if worker.latent.len() > 0 { BEAT } else { IDLE });
+    Ok(())
 }
 
 /// スタックポインタ`sp`が`stack_limit`より下の安全点で、上限の表を引く。`Raise`なら類を`Aborting`にしてから返す。

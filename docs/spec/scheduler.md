@@ -126,7 +126,7 @@ workerは項を動かすか完了を集めると、mailを見る借りを負う�
 
 ## 仕事の一覧
 
-`compute`の仕事は、それを出すタスクが自分のworkerの開いた一覧に出し、それを取ったworkerの上で項として動く。この仕事をセルの仕事と呼ぶ。`par`の右の子はjoinの仕事で、forkしたworkerのdeckに載る (「`par`のforkとjoin」)。仕事を運ぶ知らせはない。仕事はworkerが取るまで開いた一覧かdeckの中にだけあり、`Job`は`Clone`でないので1回だけ動く。
+`compute`の仕事は、それを出すタスクが自分のworkerの開いた一覧に出し、それを取ったworkerの上で項として動く。この仕事をセルの仕事と呼ぶ。`par`の右の子はjoinの仕事で、昇格したときにforkしたworkerのdeckに載る (「`par`のforkとjoin」)。仕事を運ぶ知らせはない。仕事はworkerが取るまで開いた一覧かdeckの中にだけあり、`Job`は`Clone`でないので1回だけ動く。
 
 - `fork::fork_cell`は、タスク`submitter`のために仕事を出す。タスクのIDの下で`Heap::fork_worker`から新しい論理的なID`c`を取り、閉包`g`に`c`への印を付け (`fork::mark`。`reclaim_if_due`の後に`Heap::share`)、`Registry::new_job`で`c`と出したタスクを仕事のセルに記録し、`Job { g, id: c, site, done: Done::Cell(cell) }`を出す。`site`は仕事を動かすコードをエンジンに伝えるもので、スケジューラは読まない
 - 各workerの欄は開いた一覧 (`eml_steps::open::Open`) を持ち、一覧はセルの仕事を通し番号の順に持つ。一覧のどの操作も、その欄のlockの1つの区間でのカーネルの呼び出し (`Slot`の関数) である。一覧の長さ`listed`は、長さを変えた呼び出しだけが同じ区間で書く。だから`listed`はいつも一覧の長さに等しい
@@ -140,7 +140,7 @@ workerは項を動かすか完了を集めると、mailを見る借りを負う�
 
 ## `par`のforkとjoin
 
-`par`の右の子は、親のworkerのdeckに載るjoinの仕事である。`fork::fork`は、親の今のIDの下でそれをforkする。`Heap::fork_worker`から新しい論理的なID`c`を取り、閉包`g`に`c`への印を付け (`fork::mark`。`reclaim_if_due`の後に`Heap::share`)、`Job { g, id: c, site, done: Done::Join { worker } }`をdeckに載せる。`worker`は親のworkerの番号で、値の宛先にだけ使う。`fork`は`c`と、kitが仕事に与えた通し番号を返す。左の子は、親のフレームで親のIDの下で動く。
+`par`の右の子は、昇格した後、親のworkerのdeckに載るjoinの仕事である。昇格前のforkは持ち主のworkerの輪にだけあり、ほかのworkerからは見えない。`fork::fork`は昇格 (`par::promote`) で走り、親の今のIDの下で右の子をforkする ([ネイティブの実行系](native.md)の「`par`」)。`Heap::fork_worker`から新しい論理的なID`c`を取り、閉包`g`に`c`への印を付け (`fork::mark`。`reclaim_if_due`の後に`Heap::share`)、`Job { g, id: c, site, done: Done::Join { worker } }`をdeckに載せる。`worker`は親のworkerの番号で、値の宛先にだけ使う。`fork`は`c`と、kitが仕事に与えた通し番号を返す。左の子は、親のフレームで親のIDの下で動く。
 
 forkとjoinの速い道はlockを取らない。workerの手がkitを席から持ち上げ (`Hand::lift`)、持ち上げたkitの上で行う。kitは、次にカーネルの欄の関数を呼ぶときに席に戻る (「眠りと起こし」の規則7)。載せること (`Hand::offer`) は、`Publish`から始まる空きの手順の`Push`である。位置が`Work`でないか、kitが取られたforkを負っていれば誤用で、シェルは`Internal("a worker forks out of its turn")`とする。kitに段`bottom`のセルがなければ、手は答え`Grow`で仕事を返し、シェルはkitを席に戻し、自分の欄の区間で段を1つ足し (`Slot::grow`)、また持ち上げて載せる。段が2^30に達していれば`Internal("a deck ran out of levels")`である。そうでなければ、通し番号と仕事を段`bottom`のセルに書き、語に1回の`fetch_add`で1を足して載せ、その後で、眠ったworkerがいて探すworkerがいないかを`waiting`の1回の読みで読む。そうなら、シェルは`Slot::publish`の後と同じく起こしを渡す。通し番号はkitの数から取り、増えるだけである。
 
@@ -448,7 +448,7 @@ runの結果の終了コードは`eml_runtime::process::exit_code`が決める�
 
 runは、成功すると`Finished { stats, exit, workers, placed_tasks, pinned_tasks, holds_raised, holds_lowered, claims, join_waits, reorders }`を返す。`stats`は下の`RunStats`で、`exit`は`exit`で終わったときの終了コード (`Option<i64>`。終わりの欄から読む。「runの終わり」)、`workers`はそのrunが始めに作ったworkerの数 (メインのworkerは数えない)、`placed_tasks`はほかのworkerに置いた`Async`のタスクの数、`pinned_tasks`は固定して始めたタスクの数 ([タスク](tasks.md)の「`Async`のタスク」) である。ほかの欄の意味は「runの手順」の`counts`にある。
 
-`RunStats`は、実行の仕事の回数と、同時に生きていたヒープの物体の数の最大である。検査モードだけで数え、速いモードの欄は0のままである。実行時エラーとリークのときは返さない。欄は次の22で、`peak_objects`以外が仕事の回数である。
+`RunStats`は、実行の仕事の回数と、同時に生きていたヒープの物体の数の最大である。検査モードだけで数え、速いモードの欄は0のままである。実行時エラーとリークのときは返さない。欄は次の23で、`peak_objects`以外が仕事の回数である。
 
 - `evidence_steps`: 節の呼び出しの`ev_lookup`、中断の届け先を探す`ev_find`、`evv_mask`がたどった`evv`の節点の数。今有効なhandlerの数で決まり、呼び出しの深さにはよらない。検査モードの`evv_mask`は、合うevidenceが足りずに誤りを返したときは数えない ([オブジェクトモデル](object-model.md)の「速いモードと検査モード」)。出どころは`Ctx`の`CtxStats`である
 - `yields`: `yield_to` を実行した回数。すぐに再開する操作は yield しないので数えない。中断 (`yield_abort` と `exit`) は yield でないので数えない。出どころは `CtxStats` である
@@ -467,7 +467,8 @@ runは、成功すると`Finished { stats, exit, workers, placed_tasks, pinned_t
 - `dropped_failures`: スコープの最初の失敗より後に終わった、失敗したタスクと失敗した`scope`の本体の数。失敗の原因の数ではない。スコープは最初の失敗だけを`root`か`scope`に返すので、残りの失敗は捨てられる。`await`が捕まえずに起こし直した失敗は、それを待ったタスクの失敗になるので、数える。登録表の`finish`と`fail_scope`が数える
 - `cancels`: 取り消しが届いた回数。待つ前に取り消しを見つけた `park`、`park_time`、`park_drain`、`park_send`、`park_recv`、`park_io`、`park_io_until`、`park_signal`、mail の処理が外した待ちと取り消しを頼んだ操作の待ち、取り消しで再開する `yield_now` (速い道が譲る `reschedule` は数えない)、仕事の後で `Cancelled` に替えた `compute` の再開、真を返した `cancel_point`、偽を返した `claim_scope` を数える ([タスク](tasks.md)の「取り消しの届け方」)。登録表が数える
 - `timers`: `await_time` と `await_io_until` が求めた、`ms` が正の待ちの数。待つ前に取り消しが見つかった待ちは数えない。`await_io_until` で操作がもう終わっていて輪に載せなかった待ちと、`io_wait_until` の速い道で続けた待ちも数える。予定した仮想のシグナルは数えない ([タスク](tasks.md)の「時間の待ち」)。登録表の `park_time`、`park_io_until`、`op_ready` が数える
-- `shared_objects`: `share` が rc を負にした物体の数。すでに共有の物体は数えない。`par` の fork、`compute` の `fork_job`、`Async` のタスクの始めが、渡す閉包とセッションの根に印を付けるときと、タスクの結果を `finish_ok` が預けるときと、channel の `push_raw` が品物に印を付けるときに増える。出どころは `Heap` の `Stats` の `shared` である
+- `shared_objects`: `share`がrcを負にした物体の数。すでに共有の物体は数えない。`par`の昇格、`compute`の`fork_job`、`Async`のタスクの始めが、渡す閉包とセッションの根に印を付けるときと、タスクの結果を`finish_ok`が預けるときと、channelの`push_raw`が品物に印を付けるときに増える。出どころは`Heap`の`Stats`の`shared`である
+- `promotions`: `par`のforkを昇格した回数 ([ネイティブの実行系](native.md)の「`par`」)。左の子が`BEAT`回の入口より前に戻り、Cの関数も呼ばなかったforkは昇格しないので、forkの回数以下である。昇格の集合はプログラムだけで決まる ([ネイティブの実行系](native.md)の「時計」)。昇格 (`par::promote`) がworkerの構造体で数える
 - `channel_ops`: `Std.Chan` の速い道が品物を積んだ回数と取った回数の和。登録表の `push_raw` と `pop_raw` が数える
 - `channel_waits`: `send` と `recv` が継続を `park_send`、`park_recv` に渡した回数。すぐ再開する待ちも数え、`parks` にも数える
 - `channels_swept`: run の終わりの `sweep_all` が放した channel の数。閉じなかった channel と、閉じても品物の残った channel を数える。閉じて空になってその場で放した channel は数えない
@@ -482,7 +483,7 @@ runは、成功すると`Finished { stats, exit, workers, placed_tasks, pinned_t
 | `Net.read_chunk` (`_within` も)、ほかの buffer | 2 (読めるようになるのを待つ操作と読み)。読めるようになる前に取り消した読みと、読めるようになる前に期限が来た読みと、読めるようになるのを待つ操作が受け付けで誤りに終わった読み (本物の driver の覗きがリセットの誤りを返したときなど) は 1。本物の driver では期限が読みの途中に来ることもあり、そのときは 2。`Net.read_chunk` がストリームの buffer の残りから返したときは 0 |
 | `Net.read_line` (`_within` も) | 読みの1周ごとに、ストリームの buffer に空きがあれば 1、なければ 2。空きのない最後の周が、読めるようになる前に取り消されたか、期限が来たか、読めるようになるのを待つ操作が受け付けで誤りに終わったときは、その周は 1。ストリームの buffer にもう1行あったときは 0 |
 
-取り消しが届かず、channel の操作も待ちもない run では、`tasks`、`parks`、`timers`、`dropped_failures`、`shared_objects`、`channels_swept`、`completions` の欄はスケジュールの方針によらない。`completions` は出した操作の数で決まり、テストの driver では seed が混ぜるのは1回の決着で終わった操作の順だけである。ただし、データのある端の `ms` が 0 以下の期限の読みは例外で、待ち始める前に読みが終わったかで `completions` も結果も変わる ([標準ライブラリ](stdlib.md) の「`Std.Net`」)。channel を使う run では、待つかどうかと、送り手が参照を持ち続けた品物の裏返しが順で変わり、仕事の回数と `parks`、`shared_objects` がそれに従う。そうした run でもスケジュールによらないのは `tasks`、`timers`、`dropped_failures`、`completions` で、`channels_swept` は次の条件のときだけである。`tasks` と `timers` はプログラムが決め (`timers` は、操作がもう終わっていた期限の待ちも数えるため)、`dropped_failures` は最初の失敗がどれかによらないので、この3つはタスクの順で変わらない。`channels_swept` は run の終わりに閉じていないか品物の残った channel の数で、どの channel が閉じずに残るか、品物が残るかがプログラムで決まるときだけ、タスクの順で変わらない。`try_send` の成否や、受け手が早く止まるかが順で変わると、残る品物も変わる。
+取り消しが届かず、channelの操作も待ちもないrunでは、`tasks`、`parks`、`timers`、`dropped_failures`、`shared_objects`、`promotions`、`channels_swept`、`completions`の欄はスケジュールの方針によらない。`completions`は出した操作の数で決まり、テストのdriverではseedが混ぜるのは1回の決着で終わった操作の順だけである。ただし、データのある端の`ms`が0以下の期限の読みは例外で、待ち始める前に読みが終わったかで`completions`も結果も変わる ([標準ライブラリ](stdlib.md)の「`Std.Net`」)。channelを使うrunでは、待つかどうかと、送り手が参照を持ち続けた品物の裏返しが順で変わり、仕事の回数と`parks`、`shared_objects`がそれに従う。そうしたrunでもスケジュールによらないのは`tasks`、`timers`、`dropped_failures`、`completions`で、`channels_swept`は次の条件のときだけである。`tasks`と`timers`はプログラムが決め (`timers`は、操作がもう終わっていた期限の待ちも数えるため)、`dropped_failures`は最初の失敗がどれかによらないので、この3つはタスクの順で変わらない。`channels_swept`はrunの終わりに閉じていないか品物の残ったchannelの数で、どのchannelが閉じずに残るか、品物が残るかがプログラムで決まるときだけ、タスクの順で変わらない。`try_send`の成否や、受け手が早く止まるかが順で変わると、残る品物も変わる。
 
 driverの操作を使うrunでは、仕事の回数 (`evidence_steps`、`yields`、`rc_increments`、`allocations`など) もスケジュールで変わる。操作が受け付けで終わるかが順で変わり、終わった操作の待ちはperformも切り替えもしないためである。`parks`と`completions`は上のとおり変わらない。
 
@@ -554,6 +555,7 @@ Verusはまた、14の主張を証明する (`eml_steps`の`claims.rs`)。1つ�
 - 誤用の答えか誤りの後、workerのスレッドは止まるか、記録した止まりを読むまで動き続ける。どちらでもworkerは機械の中でその位置に残り、機械についての主張は、そのとき、その位置から動かないworkerについて述べる。誤りはその前に記録する。runの終わりについての主張は、`swept`が欄の数に達した時点から成り立つ。`swept`は欄を順に終えたときだけ進むので、これはすべての欄が終わったことより強い。それより前の状態のうち、ループを出るworkerが欄を終えている途中の状態は、explorerが欄を1つずつ終えるモデルで確かめる。ループを出るworkerのスレッドがすべての欄を終えること、つまり欄を終えずに終わるスレッドがないことはST-2に拠り、シェルのテストが確かめる。ループを出てから`leave`が`Left`と答えるまで、workerは機械の中で、ループを出たときの位置にいる。去るところのworkerとは、`leave`の呼び出しの中の一瞬のことである。だから、ループを出ていないworkerについて述べる主張は、このworkerをループを出ておらず眠った形にないworkerとして数え、この間に一覧に残った仕事については意味のあることを述べない。`Stranded`と答えられたworkerがその後に何をするかについて、証明は何も述べない
 - 居残りが上限の中で終わること、workerがどちらの入口 (`Search`か`Idle`) から入るか。どちらの入口から入っても機械が認める実行なので、入口を誤っても、探索と居残りが1回増えるか、居残りが1回減るだけである。そのため、これは信頼の一覧の行でもない
 - `cells`の意味 (タスクの持ち主の置き方と、起こしたタスクが知らせを受けること)
+- 昇格前のfork。それは持ち主のworkerの輪 (`Worker.latent`) にだけあり、ほかのスレッドはそれを名指せないので、スレッドをまたぐ進行はこれに頼らない。機械が見るのは、昇格が`Hand::offer`で載せた後の仕事だけである。輪は検証していない`eml_runtime`のスレッドごとの状態で、生成したコードの`par`の形がそれを動かす。主張にしても、その形を仮定することになり、シェルの検査以上のことは示せない。だから輪の規則 (左の順、昇格の親のID、`wait_join`の前の空の輪、普通に戻った項の空の輪) は、どのビルドでもシェルが確かめる ([ネイティブの実行系](native.md)の「`par`」)
 
 ## 信頼の一覧
 
