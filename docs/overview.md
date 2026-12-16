@@ -91,7 +91,7 @@ eml の目的、言語の性格、確定した設計判断の一覧、文書全�
 
 ### コンパイラと実行系
 
-処理系はバッチ型のパイプラインで、各段階を純粋な関数にし、後でクエリ化 (salsaなど) できるようにしてある。実行系は、型付きCore IR (前向きの辺だけを持つ基本ブロックの列で、エフェクトを明示する) をEPの後にLIR (RCとboxを明示し、エフェクトの命令を持たない) に写し、LIRをCraneliftで機械語にして実行する。メモリはPerceus方式の参照カウントで管理し、`Lin`の値を2回消費することはない。実行系はworkerごとにOSのスレッドとヒープを持ち、`par`の右の子を自分のworkerのdeckに載せ、空いているworkerがそれを取る ([スケジューラ](spec/scheduler.md)の「`par`のforkとjoin」)。`Async`のタスクは`start`のときにworker 1..N-1を順に回して置き、終わるまでそこで動く ([タスク](spec/tasks.md)の「`Async`のタスク」)。runを呼んだスレッドの上のメインのworkerは、`Async.start_on_main`で始めたタスクを動かす ([スケジューラ](spec/scheduler.md)の「メインのworker」)。複数のworkerがOSのスレッドの上でタスクを動かす。詳細は[コンパイラの構成](implementation/architecture.md)、[Core IR](spec/core-ir.md)、[LIR](spec/lir.md)、[ネイティブの実行系](spec/native.md)、[オブジェクトモデル](spec/object-model.md)、[マルチコア対応の設計](future/multicore.md)にある。
+処理系はバッチ型のパイプラインで、各段階を純粋な関数にし、後でクエリ化 (salsaなど) できるようにしてある。実行系は、型付きCore IR (前向きの辺だけを持つ基本ブロックの列で、エフェクトを明示する) をEPの後にLIR (RCとboxを明示し、エフェクトの命令を持たない) に写し、LIRをCraneliftで機械語にして実行する。メモリはPerceus方式の参照カウントで管理し、`Lin`の値を2回消費することはない。実行系はworkerごとにOSのスレッドとヒープを持ち、`par`の右の子を、昇格したときに自分のworkerのdeckに載せ、空いているworkerがそれを取る ([スケジューラ](spec/scheduler.md)の「`par`のforkとjoin」)。`Async`のタスクは`start`のときにworker 1..N-1を順に回して置き、終わるまでそこで動く ([タスク](spec/tasks.md)の「`Async`のタスク」)。runを呼んだスレッドの上のメインのworkerは、`Async.start_on_main`で始めたタスクを動かす ([スケジューラ](spec/scheduler.md)の「メインのworker」)。複数のworkerがOSのスレッドの上でタスクを動かす。詳細は[コンパイラの構成](implementation/architecture.md)、[Core IR](spec/core-ir.md)、[LIR](spec/lir.md)、[ネイティブの実行系](spec/native.md)、[オブジェクトモデル](spec/object-model.md)、[マルチコア対応の設計](future/multicore.md)にある。
 
 | 領域 | 決定 | 詳細 |
 |---|---|---|

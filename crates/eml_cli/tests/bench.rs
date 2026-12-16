@@ -10,7 +10,7 @@ use eml_test_support::{
 };
 
 /// テストを持つ基準のプログラム。`bench/` にプログラムを足したら、ここと下のテストの関数の両方に足す。
-const PROGRAMS: [&str; 52] = [
+const PROGRAMS: [&str; 53] = [
     "apply_float",
     "apply_int",
     "atomic",
@@ -41,6 +41,7 @@ const PROGRAMS: [&str; 52] = [
     "par_tree",
     "pfib",
     "pfib_coarse",
+    "pfib_cos",
     "push_fold",
     "push_fold_by_hand",
     "rbtree",
@@ -1965,19 +1966,19 @@ fn par_tree() {
         unwound_frames: 0,
         string_bytes_copied: 7,
         rc_increments: 0,
-        rc_decrements: 7977,
+        rc_decrements: 4141,
         boxes: 0,
         unboxes: 0,
-        allocations: 7978,
-        reuses: 4354,
+        allocations: 4142,
+        reuses: 8190,
         peak_objects: 4101,
         tasks: 0,
         parks: 0,
         dropped_failures: 0,
         cancels: 0,
         timers: 0,
-        shared_objects: 3851,
-        promotions: 15,
+        shared_objects: 0,
+        promotions: 0,
         channel_ops: 0,
         channel_waits: 0,
         channels_swept: 0,
@@ -2008,8 +2009,8 @@ fn par_map() {
         dropped_failures: 0,
         cancels: 0,
         timers: 0,
-        shared_objects: 195,
-        promotions: 194,
+        shared_objects: 41,
+        promotions: 40,
         channel_ops: 0,
         channel_waits: 0,
         channels_swept: 0,
@@ -2040,8 +2041,8 @@ fn par_map_unboxed() {
         dropped_failures: 0,
         cancels: 0,
         timers: 0,
-        shared_objects: 195,
-        promotions: 194,
+        shared_objects: 41,
+        promotions: 40,
         channel_ops: 0,
         channel_waits: 0,
         channels_swept: 0,
@@ -2072,8 +2073,8 @@ fn par_reduce() {
         dropped_failures: 0,
         cancels: 0,
         timers: 0,
-        shared_objects: 97,
-        promotions: 97,
+        shared_objects: 20,
+        promotions: 20,
         channel_ops: 0,
         channel_waits: 0,
         channels_swept: 0,
@@ -2103,8 +2104,8 @@ fn par_tabulate_float() {
         dropped_failures: 0,
         cancels: 0,
         timers: 0,
-        shared_objects: 7,
-        promotions: 7,
+        shared_objects: 1,
+        promotions: 1,
         channel_ops: 0,
         channel_waits: 0,
         channels_swept: 0,
@@ -2134,8 +2135,8 @@ fn par_tabulate_int() {
         dropped_failures: 0,
         cancels: 0,
         timers: 0,
-        shared_objects: 7,
-        promotions: 7,
+        shared_objects: 1,
+        promotions: 1,
         channel_ops: 0,
         channel_waits: 0,
         channels_swept: 0,
@@ -2185,8 +2186,8 @@ fn pfib() {
         dropped_failures: 0,
         cancels: 0,
         timers: 0,
-        shared_objects: 10945,
-        promotions: 10945,
+        shared_objects: 4,
+        promotions: 4,
         channel_ops: 0,
         channel_waits: 0,
         channels_swept: 0,
@@ -2218,7 +2219,7 @@ fn par_flat() {
         cancels: 0,
         timers: 0,
         shared_objects: 0,
-        promotions: 100000,
+        promotions: 0,
         channel_ops: 0,
         channel_waits: 0,
         channels_swept: 0,
@@ -2227,25 +2228,72 @@ fn par_flat() {
     ");
 }
 
-/// forkがすぐに昇格する間は、どのforkもちょうど1回昇格する。ほかの欄は各プログラムのテストが固定するので、ここでは
-/// `promotions`を、プログラムの形から数えたforkの数と比べる (docs/spec/native.mdの「`par`」)。
+/// `par`の行ごとの昇格の数。昇格の集合はプログラムだけで決まり (docs/spec/native.mdの「時計」)、ほかの欄は各プログラムの
+/// テストが固定する。forkの数より少ないのは、左の子が`BEAT`回の入口より前に戻ったforkが昇格しないからである。葉で
+/// Cの関数を呼ぶ`pfib_cos`では、どのforkも昇格する。
 #[test]
-fn every_fork_is_promoted_once() {
-    /// `pfib cutoff n`がforkする回数。
-    fn forks(cutoff: i64, n: i64) -> u64 {
-        if n < cutoff {
-            0
-        } else {
-            1 + forks(cutoff, n - 1) + forks(cutoff, n - 2)
-        }
+fn promotions_of_the_par_programs() {
+    let seen = [
+        ("par_flat", "300000\n"),
+        ("par_map", "200001\n"),
+        ("par_map_unboxed", "200001\n"),
+        ("par_reduce", "12.090146130\n"),
+        ("par_tabulate_float", "4095.5\n"),
+        ("par_tabulate_int", "24573\n"),
+        ("par_tree", "8394750\n"),
+        ("pfib", "6765\n"),
+        ("pfib_coarse", "6765\n"),
+        ("pfib_cos", "7836.145\n"),
+    ]
+    .map(|(name, out)| (name, stats(name, out).promotions));
+    assert_eq!(
+        seen,
+        [
+            ("par_flat", 0),
+            ("par_map", 40),
+            ("par_map_unboxed", 40),
+            ("par_reduce", 20),
+            ("par_tabulate_float", 1),
+            ("par_tabulate_int", 1),
+            ("par_tree", 0),
+            ("pfib", 4),
+            ("pfib_coarse", 1),
+            ("pfib_cos", 10945),
+        ]
+    );
+}
+
+/// 葉でCの`cos`を呼ぶ`pfib`。Cを呼ぶ前に輪のforkをすべて昇格するので、どのforkも昇格する
+/// (docs/spec/native.mdの「時計」)。
+#[test]
+fn pfib_cos() {
+    insta::assert_debug_snapshot!(stats("pfib_cos", "7836.145\n"), @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 8,
+        rc_increments: 0,
+        rc_decrements: 54726,
+        boxes: 21890,
+        unboxes: 21890,
+        allocations: 54727,
+        reuses: 0,
+        peak_objects: 22,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 10945,
+        promotions: 10945,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
     }
-    for (name, out, expected) in [
-        ("pfib", "6765\n", forks(2, 20)),
-        ("pfib_coarse", "6765\n", forks(20, 20)),
-        ("par_flat", "300000\n", 100_000),
-    ] {
-        assert_eq!(stats(name, out).promotions, expected, "{name}");
-    }
+    ");
 }
 
 /// `pfib`の`par`の再帰をカットオフ20で動かす。大きさ20ではforkは1回である。
@@ -2465,6 +2513,7 @@ fn unwind_points() {
     par_tree: 35
     pfib: 21
     pfib_coarse: 21
+    pfib_cos: 12
     push_fold: 4
     push_fold_by_hand: 4
     rbtree: 15
@@ -2560,6 +2609,7 @@ fn owned_variants() {
     par_tree:
     pfib:
     pfib_coarse:
+    pfib_cos:
     push_fold:
     push_fold_by_hand:
     rbtree:

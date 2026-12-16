@@ -1058,15 +1058,29 @@ main () =
 
     /// 右の子が手放し忘れた物体は、joinで右の子のIDを退かせるときに`TransferLeak`になり、runを止める
     /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。joinはランタイムのエントリなので、誤りは`<native code>`を名指す。
-    /// verifierはこのIRを断るので、検査モードだけで流す。
+    /// 左の子は`spin_tail`で自分を`2 × BEAT`回末尾で呼ぶので、右の子は左が戻る前に昇格し、子のIDの下で動く
+    /// (docs/spec/native.mdの「時計」)。verifierはこのIRを断るので、検査モードだけで流す。
     #[test]
     fn a_leak_in_a_child_fails_its_join_in_native_code() {
         let (out, result) = run_unverified(&with_prelude(
             "\
 fn main() -> unit {
-  let t.0: obj = par (,) #0(&one, &leaky)
+  let t.0: obj = par (,) #0(&long_one, &leaky)
   decref t.0
   return ()
+}
+fn long_one(p.0: unit) -> tobj {
+  let u.1: unit = call spin_tail(8192)
+  let n.2: tobj = box 1
+  return n.2
+}
+fn spin_tail(n.0: int) -> unit {
+  switch n.0 { 0 -> b1, _ -> b2 }
+b1:
+  return ()
+b2:
+  let m.1: int = extern \"Prelude.Num Int.-\"(n.0, 1)
+  tail call spin_tail(m.1)
 }
 fn leaky(p.0: unit) -> tobj {
   let c.1: obj = con (,) #0(#1, #2)
@@ -1321,5 +1335,231 @@ fn noisy(p.0: unit) -> tobj {
             );
             assert_eq!(out.lock().unwrap().as_slice(), b"left\n", "{debug_heap}");
         }
+    }
+}
+
+/// 昇格前のfork (docs/spec/native.mdの「`par`」、「時計」)。forkは記録を輪に入れるだけで、左の子の中の入口が
+/// `BEAT`回を超えるか、左の子がCの関数を呼ぶときにだけ昇格する。検査モードの`RunStats.promotions`で昇格の数を見る。
+/// 手書きのLIRでは入口の数が関数の数で決まるので、拍がどの入口に来るかを数えられる。
+mod latent {
+    use super::*;
+
+    use crate::common::native::{run_lir_stats, run_source_stats};
+
+    /// 自分を`n`回末尾で呼び、`n + 1`回の入口を数える関数と、それを`2 × BEAT`回呼んでから1を返す左の子である。
+    const SPIN: &str = "\
+fn spin_tail(n.0: int) -> unit {
+  switch n.0 { 0 -> b1, _ -> b2 }
+b1:
+  return ()
+b2:
+  let m.1: int = extern \"Prelude.Num Int.-\"(n.0, 1)
+  tail call spin_tail(m.1)
+}
+fn long_one(p.0: unit) -> tobj {
+  let u.1: unit = call spin_tail(8192)
+  let n.2: tobj = box 1
+  return n.2
+}
+";
+
+    /// `main`を`PRELUDE`と`SPIN`とともに流し、出力と検査モードの`RunStats`を返す。
+    fn stats(main: &str) -> (String, eml_runtime::RunStats) {
+        let (out, result) = run_lir_stats(&with_prelude(&format!("{main}{SPIN}")));
+        (out, result.unwrap_or_else(|error| panic!("{error}")))
+    }
+
+    /// 左の子が`BEAT`回を超える入口を数えると、右の子は1回昇格する。短い左の子では昇格しない。
+    #[test]
+    fn a_long_left_child_promotes_once_and_a_short_one_never() {
+        for (left, promotions) in [("long_one", 1), ("one", 0)] {
+            let (out, stats) = stats(&format!(
+                "\
+fn main() -> unit {{
+  let t.0: obj = par (,) #0(&{left}, &two)
+  tail call show_pair(t.0)
+}}
+"
+            ));
+            assert_eq!(out, "1\n2\n", "{left}");
+            assert_eq!(stats.promotions, promotions, "{left}");
+        }
+    }
+
+    /// 昇格した右の子は空の輪で始まるので、その中の短いforkは昇格しない。
+    #[test]
+    fn a_short_fork_in_a_promoted_right_child_stays_latent() {
+        let (out, stats) = stats(
+            "\
+fn main() -> unit {
+  let t.0: obj = par (,) #0(&long_one, &inner)
+  tail call show_pair(t.0)
+}
+fn inner(p.0: unit) -> tobj {
+  let t.1: obj = par (,) #0(&one, &two)
+  let (a.2: tobj, b.3: tobj) = unbox t.1 (,)
+  let m.4: int = unbox a.2
+  let n.5: int = unbox b.3
+  decref t.1
+  let s.6: int = extern \"Prelude.Num Int.+\"(m.4, n.5)
+  let r.7: tobj = box s.6
+  return r.7
+}
+",
+        );
+        assert_eq!(out, "1\n3\n");
+        assert_eq!(stats.promotions, 1);
+    }
+
+    /// 長い左の子の中の3つの入れ子のforkは、拍ごとに古いものから1つずつ昇格する。どの右の子の閉包が届く物体の数も違う
+    /// (外から1、3、7個と閉包) ので、`shared_objects`が、どのforkが昇格したかを表す。
+    #[test]
+    fn nested_latent_forks_are_promoted_oldest_first() {
+        let program = |n: u32| {
+            format!(
+                "\
+fn main() -> unit {{
+  let x.0: obj = con (,) #0(#1, #2)
+  let f.1: tobj = closure keep(x.0)
+  let t.2: obj = par (,) #0(&middle, f.1)
+  decref t.2
+  return ()
+}}
+fn middle(p.0: unit) -> tobj {{
+  let a.1: obj = con (,) #0(#1, #2)
+  let b.2: obj = con (,) #0(#3, #4)
+  let y.3: obj = con (,) #0(a.1, b.2)
+  let f.4: tobj = closure keep(y.3)
+  let t.5: obj = par (,) #0(&inner, f.4)
+  decref t.5
+  let n.6: tobj = box 1
+  return n.6
+}}
+fn inner(p.0: unit) -> tobj {{
+  let a.1: obj = con (,) #0(#1, #2)
+  let b.2: obj = con (,) #0(#3, #4)
+  let c.3: obj = con (,) #0(a.1, b.2)
+  let d.4: obj = con (,) #0(#5, #6)
+  let e.5: obj = con (,) #0(#7, #8)
+  let g.6: obj = con (,) #0(d.4, e.5)
+  let z.7: obj = con (,) #0(c.3, g.6)
+  let f.8: tobj = closure keep(z.7)
+  let t.9: obj = par (,) #0(&spun, f.8)
+  decref t.9
+  let n.10: tobj = box 1
+  return n.10
+}}
+fn spun(p.0: unit) -> tobj {{
+  let u.1: unit = call spin_tail({n})
+  let n.2: tobj = box 1
+  return n.2
+}}
+fn keep(x.0: obj, p.1: unit) -> tobj {{
+  decref x.0
+  let n.2: tobj = box 2
+  return n.2
+}}
+"
+            )
+        };
+        let seen = [6000, 10000, 14000].map(|n| {
+            let (out, stats) = stats(&program(n));
+            assert_eq!(out, "", "{n}");
+            (stats.promotions, stats.shared_objects)
+        });
+        assert_eq!(seen, [(1, 2), (2, 6), (3, 14)]);
+    }
+
+    /// 拍が中断の途中の入口に来ると、昇格せずに時計を`BEAT`に戻す。左の子は`spin_tail(k)`の後に`try_panic`の下で
+    /// panicし、捕まえる。中断が着地した後の`prompt$`の入口は、`abort`のバイトが立ったまま走るyieldの途中の入口である
+    /// (docs/spec/native.mdの「巻き戻しの地点」)。forkの後の入口は、`catches`、`spin_tail`の`k + 1`回、`try_panic`、
+    /// `boom`、`panicked$entry`、`prompt$`、`panicked$clause`の順である。`BEAT + 1`番目の入口が`prompt$`になる`k`
+    /// (4091) では、拍は昇格せず、左の子は次の拍の前に戻るので、昇格は0回である。その前後の`k`では、拍はyieldの外の
+    /// 入口に来て昇格する。4089では入口が`BEAT + 1`回に届かない (docs/spec/native.mdの「時計」)。
+    #[test]
+    fn a_beat_in_an_abort_promotes_nothing() {
+        let seen: Vec<(u32, u64)> = (4089..=4092)
+            .map(|k| {
+                let (out, stats) = stats(&format!(
+                    "\
+fn main() -> unit {{
+  let t.0: obj = par (,) #0(&catches, &two)
+  tail call show_pair(t.0)
+}}
+fn catches(p.0: unit) -> tobj {{
+  let u.1: unit = call spin_tail({k})
+  let c.2: tobj = box 42
+  tail call try_panic(&boom, c.2)
+}}
+"
+                ));
+                assert_eq!(out, "42\n2\n", "{k}");
+                (k, stats.promotions)
+            })
+            .collect();
+        assert_eq!(seen, [(4089, 0), (4090, 1), (4091, 0), (4092, 1)]);
+    }
+
+    /// 昇格前のforkがある長い左の子の中で`Gen`のhandlerがyieldしても、結果は変わらない。拍はyieldの外の入口でだけ
+    /// 昇格するので、昇格は1回である。`hide`は、handlerの特殊化がyieldを消さないよう、生産者を箱に隠す。
+    #[test]
+    fn yields_in_a_long_left_child_keep_their_result() {
+        let (out, result) = run_source_stats(
+            "\
+import Std.Par
+effect Gen where
+  emit : Int -> Unit
+count : Int -> <Gen, Panic> Unit
+count n =
+  if n == 0 then ()
+  else
+    emit n
+    count (n - 1)
+data Box a = | Box a
+hide : Int -> a -> <Panic> Box a
+hide n x = if n <= 0 then Box x else hide (n - 1) x
+gather : (Unit -> <Gen, Panic> Unit) -> <Panic> List Int
+gather producer =
+  let Box p = hide 1 producer
+  handle p () with
+    | ctl emit x k -> x :: k ()
+    | return _ -> []
+sum : List Int -> <Panic> Int
+sum xs = match xs with
+  | [] -> 0
+  | x :: rest -> x + sum rest
+main : Unit -> <IO, Panic> Unit
+main () =
+  let (a, b) = Par.par (fn () -> sum (gather (fn () -> count 3000))) (fn () -> 2)
+  println (show (a, b))
+",
+        );
+        let stats = result.unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(out, "(4501500, 2)\n");
+        assert!(stats.yields > 0, "{stats:?}");
+        assert_eq!(stats.promotions, 1);
+    }
+
+    /// 左の子がCの関数を呼ぶ前に、輪のforkをすべて昇格する。左の子は短くても、昇格は1回である
+    /// (docs/spec/native.mdの「Cの関数の呼び出し」)。
+    #[test]
+    fn a_c_call_in_the_left_child_promotes() {
+        let (out, result) = run_source_stats(
+            "\
+link on linux \"libm.so.6\"
+link on macos \"m\"
+link on windows \"ucrtbase\"
+import Std.Par
+import Float
+extern \"C\" pure symbol \"cos\" ccos : Float -> Float
+main : Unit -> <IO, Panic> Unit
+main () =
+  let (a, b) = Par.par (fn () -> Float.truncate (ccos 0.0)) (fn () -> 2)
+  println (show (a, b))
+",
+        );
+        let stats = result.unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(out, "(1, 2)\n");
+        assert_eq!(stats.promotions, 1);
     }
 }

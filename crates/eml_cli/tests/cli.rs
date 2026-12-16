@@ -1981,7 +1981,7 @@ fn stats_at_four_workers() {
         stats,
         "evidence_steps=0 yields=0 yield_frames=0 unwound_frames=0 string_bytes_copied=1 \
          rc_increments=0 rc_decrements=2 boxes=2 unboxes=2 allocations=3 reuses=0 tasks=0 \
-         parks=0 dropped_failures=0 timers=0 shared_objects=0 promotions=1 channel_ops=0 \
+         parks=0 dropped_failures=0 timers=0 shared_objects=0 promotions=0 channel_ops=0 \
          channel_waits=0 channels_swept=0 completions=0"
     );
     std::fs::remove_dir_all(&dir).unwrap();

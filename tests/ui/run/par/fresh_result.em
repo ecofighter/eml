@@ -1,6 +1,7 @@
--- 右の子が返した値は、join で親の局所の物体に戻る (docs/spec/scheduler.md の「`par` の fork と join」)。右の子が作った
--- 木と、右の子が捕まえてそのまま返したリストを、親が作り直す。移し戻しを外すと、右の子の ID を退かせるときに
--- 検査モードが `TransferLeak` を返す。
+-- 右の子が返した値は、joinで親の局所の物体に戻る (docs/spec/scheduler.mdの「`par`のforkとjoin」)。右の子が作った
+-- 木と、右の子が捕まえてそのまま返したリストを、親が作り直す。移し戻しを外すと、右の子のIDを退かせるときに
+-- 検査モードが`TransferLeak`を返す。どちらの左の子も`spin 8192`で`BEAT`回より多い入口を数えるので、右の子は左が
+-- 戻る前に昇格し、子のIDの下で動く (docs/spec/native.mdの「時計」)。
 import Std.Par
 
 data Tree =
@@ -33,8 +34,8 @@ double xs = match xs with
 
 main : Unit -> <IO, Panic> Unit
 main () =
-  let (n, t) = Par.par (fn () -> spin 40) (fn () -> build 4)
+  let (n, t) = Par.par (fn () -> spin 8192) (fn () -> build 4)
   println (show (n + total (incr t)))
   let xs = upto 5 []
-  let (m, ys) = Par.par (fn () -> spin 40) (fn () -> xs)
+  let (m, ys) = Par.par (fn () -> spin 8192) (fn () -> xs)
   println (show (m, double ys))
