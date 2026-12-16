@@ -436,3 +436,13 @@ fn guard_is_lowered_in_the_arm_scope() {
     E1001 7:13 cannot find value `y`
     ");
 }
+
+#[test]
+fn a_nested_or_pattern_reports_its_mistake_once() {
+    // 内のorパターンが外へ渡すのは最初の選択肢の名前だけなので、外の比べ方は`y`を挙げない
+    let text = "data T = | A Int | B Int Int | C Int\n\nf : T -> Int\nf t = match t with\n  | (A x | B x y) | C x -> x";
+    insta::assert_snapshot!(module_report(text, &[]), @"
+    E1062 test.em 5:12 every alternative of an or-pattern must bind the same names
+      test.em 5:12 this alternative binds `y`, which the first alternative does not
+    ");
+}

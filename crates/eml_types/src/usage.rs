@@ -769,7 +769,7 @@ impl<'a> Usage<'a, '_> {
                 self.check_pat_under(alternatives[0], uses, scope, whole);
                 let whole = whole.map(|whole| (whole, self.body.locals[whole].range));
                 for &alternative in &alternatives[1..] {
-                    self.discards(alternative, whole);
+                    self.discards(alternative, whole, false);
                 }
             }
             PatKind::Unit | PatKind::Missing | PatKind::Literal(_) => {}
@@ -779,26 +779,38 @@ impl<'a> Usage<'a, '_> {
     /// orパターンの2つ目以降の選択肢。変数は数えない (最初の選択肢で数えた)。`_`と書かないフィールドに`Unr`の
     /// 制約を出す。`as`の中の変数には、最初の選択肢と同じく`UnderAs`の制約を出す。選択肢ごとに`as`の位置が違って
     /// も、同じ値を2つの名前で持たないためである (docs/spec/linearity.md の「orパターン」)。
-    /// `whole`は、囲むいちばん内側の`as`の名前とその範囲である。
-    fn discards(&mut self, pat: PatId, whole: Option<(LocalId, TextRange)>) {
+    /// `whole`は、囲むいちばん内側の`as`の名前とその範囲である。`written`は、その`as`をこの選択肢の中に書いたか
+    /// である。orパターンの外の`as`の下の変数は、最初の選択肢で同じ`as`の制約をもう受けているので、1つの原因に
+    /// E3010を1つだけ出すよう、ここでは制約を付けない。
+    fn discards(&mut self, pat: PatId, whole: Option<(LocalId, TextRange)>, written: bool) {
         match self.body.pats[pat].kind {
             PatKind::Wildcard if whole.is_none() => self.discard_wildcard(pat),
             PatKind::Bind(local) => {
-                if let Some((whole, whole_range)) = whole {
+                if let Some((whole, whole_range)) = whole
+                    && written
+                {
                     self.under_as(local, self.body.pats[pat].range, whole, whole_range);
                 }
             }
             PatKind::As { pat: inner, local } => {
                 let range = self.as_name_range(pat, local);
-                if let Some((whole, whole_range)) = whole {
+                if let Some((whole, whole_range)) = whole
+                    && written
+                {
                     self.under_as(local, range, whole, whole_range);
                 }
-                self.discards(inner, Some((local, range)));
+                self.discards(inner, Some((local, range)), true);
             }
-            PatKind::Annot { pat, .. } => self.discards(pat, whole),
-            PatKind::Con { ref args, .. } | PatKind::Tuple(ref args) | PatKind::Or(ref args) => {
+            PatKind::Annot { pat, .. } => self.discards(pat, whole, written),
+            PatKind::Con { ref args, .. } | PatKind::Tuple(ref args) => {
                 for &arg in args {
-                    self.discards(arg, whole);
+                    self.discards(arg, whole, written);
+                }
+            }
+            // 入れ子のorパターンの選択肢も同じ局所変数を結ぶので、`as`の制約は最初の選択肢でだけ付ける
+            PatKind::Or(ref alternatives) => {
+                for (index, &alternative) in alternatives.iter().enumerate() {
+                    self.discards(alternative, whole, written && index == 0);
                 }
             }
             PatKind::Wildcard | PatKind::Unit | PatKind::Missing | PatKind::Literal(_) => {}

@@ -1481,3 +1481,31 @@ fn a_diverging_guard_drops_no_outer_locals() {
     );
     insta::assert_snapshot!(implicit_drops(&text), @"8:38 [h]");
 }
+
+#[test]
+fn an_or_pattern_under_one_as_reports_each_variable_once() {
+    // `as`の中のorパターンでは、変数ごとに最初の選択肢で1度だけE3010を出す。原因は書いた`as`の1つである
+    // (docs/spec/linearity.md の「orパターン」)
+    let text = "import FileIn\ndata T = | A FileIn.FileIn T | B FileIn.FileIn | C\n\ntake : T -> <IO> Unit\ntake t = match t with\n  | A f rest ->\n      FileIn.close f\n      take rest\n  | B f -> FileIn.close f\n  | C -> ()\n\nf : T -> <IO> Unit\nf t = match t with\n  | A x y | ((B x | B x) as y) ->\n      FileIn.close x\n      take y\n  | C -> ()";
+    insta::assert_snapshot!(plain(text), @"
+    E3010 14:17 `x` is bound inside the `as` pattern of `y`, but it is not `Unr`
+      14:17 `x` is bound here
+      14:29 `y` holds the whole value, including `x`
+      help: write `_` for `x`, or bind the parts without `as`
+    E4004 14:21 unreachable alternative of an or-pattern
+      14:21 this alternative is never reached
+    ");
+}
+
+#[test]
+fn a_continuation_under_as_and_or_is_reported_once() {
+    let rest = "twice : Unit -> Int\ntwice () =\n  handle ask () with\n    | ctl ask () ((k | k) as j) -> j 1";
+    insta::assert_snapshot!(diagnostics(rest), @"
+    E3010 12:20 `k` is bound inside the `as` pattern of `j`, but it is not `Unr`
+      12:20 `k` is bound here
+      12:30 `j` holds the whole value, including `k`
+      help: write `_` for `k`, or bind the parts without `as`
+    E4004 12:24 unreachable alternative of an or-pattern
+      12:24 this alternative is never reached
+    ");
+}

@@ -1114,9 +1114,14 @@ impl<'a> BodyLowering<'a> {
                 self.or_pattern_bindings(self.pats[pat].range, &missing, &extra, whole);
             }
         }
-        // 外のorパターンの選択肢から見ると、この選択肢の名前はどれも、この選択肢が結んだ名前である
+        // 外のorパターンの選択肢から見ると、このorパターンが結ぶ名前は最初の選択肢の名前である。後の選択肢が回復の
+        // ために作った名前を渡すと、外の比べ方が同じ誤りをもう一度報告する
         if let Some(frame) = self.or_frames.last_mut() {
-            frame.bound.extend(table);
+            frame.bound.extend(
+                table
+                    .into_iter()
+                    .filter(|(name, _, _)| names[0].contains(name)),
+            );
         }
         PatKind::Or(alternatives)
     }
