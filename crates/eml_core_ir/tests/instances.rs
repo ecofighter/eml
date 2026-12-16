@@ -619,19 +619,19 @@ fn match_over_guarded_wildcards(n: usize) -> String {
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn lowering_a_match_with_many_guarded_arms_is_linear() {
     assert_match_linear(match_over_guarded_arms);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn lowering_a_match_with_guarded_wildcards_is_linear() {
     assert_match_linear(match_over_guarded_wildcards);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn lowering_a_match_over_many_or_patterns_is_linear() {
     assert_match_linear(match_over_or_patterns);
 }
@@ -653,7 +653,7 @@ fn match_over_or_patterns(n: usize) -> String {
 #[test]
 fn an_or_pattern_match_has_linear_ir_size() {
     // 1列のorパターンは、選択肢ごとの行に開いても、決定木の大きさが腕の数に比例する
-    // (docs/spec/core-ir.md の「変換の規則」)。時間でなく出力の行数で測るので、機械の速さに依らない
+    // (docs/spec/core-ir.mdの「変換の規則」)。時間でなく出力の行数で測るので、機械の速さに依らない
     let lines = |n: usize| {
         function(
             &core_text(&match_over_or_patterns(n), Pass::Translate),

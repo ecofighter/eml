@@ -1,5 +1,5 @@
 -- orパターンは、選択肢のどれかに当たる値に当たる。どの選択肢も同じ変数を結び、腕の本体は1つである
--- (docs/spec/expressions.md の「orパターンと`as`パターン」)。
+-- (docs/spec/expressions.mdの「orパターンと`as`パターン」)。
 data Shape =
   | Circle Int
   | Square Int

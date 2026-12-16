@@ -1052,7 +1052,7 @@ impl BodyCheck<'_, '_> {
     }
 
     /// パターンの変数に型を与える。局所変数を結ぶ場所は1つだけだが、orパターンの選択肢は同じ局所変数を結ぶ。2つ目
-    /// 以降の選択肢では、最初の選択肢で与えた型と単一化する (docs/spec/expressions.md の「orパターンと`as`パターン」)。
+    /// 以降の選択肢では、最初の選択肢で与えた型と単一化する (docs/spec/expressions.mdの「orパターンと`as`パターン」)。
     fn bind_local(&mut self, local: LocalId, ty: Ty, range: TextRange) {
         let Some(&first) = self.typing.locals.get(local) else {
             self.typing.locals.insert(local, ty);

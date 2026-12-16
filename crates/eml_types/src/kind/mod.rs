@@ -207,8 +207,8 @@ pub(crate) enum KindReason {
         decl: TextRange,
         misuse: VarMisuse,
     },
-    /// `as`パターンの中で結んだ変数 (E3010)。由来の範囲はその変数で、`whole` はそれを囲むいちばん内側の`as`の名前、
-    /// `whole_range` はその位置である (docs/spec/linearity.md の「パターンの規則」)。
+    /// `as`パターンの中で結んだ変数 (E3010)。由来の範囲はその変数で、`whole`はそれを囲むいちばん内側の`as`の名前、
+    /// `whole_range`はその位置である (docs/spec/linearity.mdの「パターンの規則」)。
     UnderAs {
         name: String,
         whole: String,

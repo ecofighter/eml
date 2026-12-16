@@ -1,5 +1,5 @@
 -- orパターンの選択肢は、`Lin`の値を違う位置で受けてよい。変数は1つの局所変数で、腕の本体がちょうど1度使う
--- (docs/spec/linearity.md の「パターンの規則」)。
+-- (docs/spec/linearity.mdの「パターンの規則」)。
 import FileIn
 
 data Job =

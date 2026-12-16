@@ -1,5 +1,5 @@
 -- `as`パターンは、左の選択肢の全体に名前を付ける。名前は中のパターンと同じ値を受ける
--- (docs/spec/expressions.md の「orパターンと`as`パターン」)。
+-- (docs/spec/expressions.mdの「orパターンと`as`パターン」)。
 data Option a =
   | None
   | Some a

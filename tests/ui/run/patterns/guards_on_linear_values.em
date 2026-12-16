@@ -1,5 +1,5 @@
 -- ガードは`Lin`の値の上の`match`にも書ける。ガードが読むのは`Unr`の値だけで、`Lin`の値は腕の本体が使う。ガードの
--- 前に分解した`Lin`の値は、ガードが偽なら欄から組み直して後の腕に渡る (docs/spec/expressions.md の「ガード」)。
+-- 前に分解した`Lin`の値は、ガードが偽なら欄から組み直して後の腕に渡る (docs/spec/expressions.mdの「ガード」)。
 import FileIn
 
 data Job =

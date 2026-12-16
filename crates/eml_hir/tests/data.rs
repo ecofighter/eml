@@ -285,7 +285,7 @@ fn types_with_row_parameters_cannot_have_instances() {
 
 #[test]
 fn as_binds_after_its_pattern() {
-    // `as` の名前は中のパターンの変数の後に束縛する (docs/spec/expressions.md の「orパターンと`as`パターン」)
+    // `as`の名前は中のパターンの変数の後に束縛する (docs/spec/expressions.mdの「orパターンと`as`パターン」)
     let text = "f : List Int -> Int\nf xs = match xs with\n  | x :: (y :: _ as rest) as l -> x\n  | _ -> 0";
     insta::assert_snapshot!(lower_text(text), @"
     f : List Int -> Int
@@ -319,7 +319,7 @@ fn as_with_the_same_name_is_e1017() {
 
 #[test]
 fn or_alternatives_share_locals() {
-    // どの選択肢も同じ局所変数を結ぶ (docs/spec/expressions.md の「orパターンと`as`パターン」)
+    // どの選択肢も同じ局所変数を結ぶ (docs/spec/expressions.mdの「orパターンと`as`パターン」)
     let text = "data T = | A Int | B Int Int | C\n\nf : T -> Int\nf t = match t with\n  | A x | B x _ | B _ x -> x\n  | C -> 0";
     insta::assert_snapshot!(lower_text(text), @"
     data T
@@ -353,7 +353,7 @@ fn or_alternative_with_an_extra_variable_is_e1062() {
 #[test]
 fn each_alternative_is_compared_with_the_first() {
     // 1つの誤りに1つの診断を出す。最初の選択肢は比べる元なので、診断を受けない
-    // (docs/spec/expressions.md の「orパターンと`as`パターン」)
+    // (docs/spec/expressions.mdの「orパターンと`as`パターン」)
     let text = "data T = | A Int | B Int Int | C Int\n\nf : T -> Int\nf t = match t with\n  | A x | B x y | C x -> x\n\ng : T -> Int\ng t = match t with\n  | A x | C y -> 0\n  | B _ _ -> 0";
     insta::assert_snapshot!(module_report(text, &[]), @"
     E1062 test.em 5:11 every alternative of an or-pattern must bind the same names

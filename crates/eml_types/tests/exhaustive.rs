@@ -471,7 +471,7 @@ fn a_pair_diagonal_is_checked_without_exploring_every_column() {
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
 }
 
-/// `as` は網羅性を変えない。中のパターンとして数える (docs/spec/exhaustiveness.md)。
+/// `as`は網羅性を変えない。中のパターンとして数える (docs/spec/exhaustiveness.md)。
 #[test]
 fn as_is_its_inner_pattern() {
     let text = "data Option a = | None | Some a\n\nf : Option Int -> Int\nf o = match o with\n  | Some n as s -> n\n\ng : Option Int -> Int\ng o = match o with\n  | _ as x -> 0\n  | None -> 1";
@@ -609,6 +609,16 @@ fn guarded_arm_after_a_catch_all_is_unreachable() {
     insta::assert_snapshot!(diagnostics(text), @"
     E4004 7:5 unreachable `match` arm
       7:5 the arms above already match every value of this pattern
+    ");
+}
+
+#[test]
+fn a_guarded_catch_all_alternative_hides_the_rest_of_its_arm() {
+    // ガードが偽なら次の腕へ進むので、`_`の選択肢より後ろの選択肢は試されない (docs/spec/exhaustiveness.mdの「検査パス」)
+    let text = "data T = | A | B\n\nf : T -> Bool -> Int\nf t c = match t with\n  | _ | A when c -> 1\n  | _ -> 0";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4004 5:9 unreachable alternative of an or-pattern
+      5:9 this alternative is never reached
     ");
 }
 

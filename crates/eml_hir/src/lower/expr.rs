@@ -54,7 +54,7 @@ pub(super) struct BodyLowering<'a> {
 }
 
 /// 下ろしているorパターンの選択肢の1つ。2つ目以降の選択肢は、前の選択肢が結んだ名前の局所変数を使う
-/// (docs/spec/expressions.md の「orパターンと`as`パターン」)。
+/// (docs/spec/expressions.mdの「orパターンと`as`パターン」)。
 struct OrFrame {
     /// 前の選択肢が結んだ名前と局所変数、その位置。最初の選択肢では`None`である。
     shared: Option<Vec<(String, LocalId, TextRange)>>,
@@ -1064,7 +1064,7 @@ impl<'a> BodyLowering<'a> {
     /// 回復のために新しい局所変数にして、後の選択肢と共有する。最後に、2つ目以降の選択肢をそれぞれ最初の選択肢とだけ
     /// 比べ、結ぶ名前が違う選択肢ごとに1つのE1062にする。1つの誤りを1つの診断にするためである。欠けた選択肢は
     /// parserが報告済みなので、`Missing`の選択肢として置く。どれかの選択肢が`Missing`を含めば、比べない
-    /// (docs/spec/expressions.md の「orパターンと`as`パターン」)。
+    /// (docs/spec/expressions.mdの「orパターンと`as`パターン」)。
     fn lower_or_pat(&mut self, or: &ast::OrPat, range: TextRange) -> PatKind {
         let mut table: Vec<(String, LocalId, TextRange)> = Vec::new();
         let mut alternatives = Vec::new();

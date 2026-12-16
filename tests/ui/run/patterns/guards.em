@@ -1,5 +1,5 @@
 -- ガードは、腕のパターンが当たり、上のどの腕も選ばれなかった後にだけ走り、1回の`match`で多くても1度走る。
--- 偽なら下の腕へ進む (docs/spec/expressions.md の「ガード」)。ガードの中の`println`が、順と回数を示す。
+-- 偽なら下の腕へ進む (docs/spec/expressions.mdの「ガード」)。ガードの中の`println`が、順と回数を示す。
 data Shape =
   | Circle Int
   | Rect Int Int

@@ -603,7 +603,7 @@ const JOBS: &str = "import FileIn\n\ndata Job =\n  | Read FileIn.FileIn Int\n  |
 #[test]
 fn guarded_arm_with_a_linear_field_has_no_dup() {
     // ガードの節点で持ち主を開くので、`Lin`の欄と持ち主がガードの呼び出しをまたがない。Perceusは欄を`dup`しない
-    // (docs/spec/core-ir.md の「変換の規則」)
+    // (docs/spec/core-ir.mdの「変換の規則」)
     let text = format!(
         "{JOBS}{HIDE}big : Int -> Bool\nbig n = n > 10\n\nf : Job -> <IO> Int\nf job = match job with\n  | Read h n when big n ->\n      FileIn.close h\n      n\n  | other -> finish other\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box g = hide 0 f\n  println (show (g (Read (FileIn.open \"input.txt\") 1)))"
     );

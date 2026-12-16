@@ -1,4 +1,4 @@
--- 等式のガードは腕のガードと同じ規則である。偽なら次の等式へ進む (docs/spec/declarations.md の「シグネチャと等式」)。
+-- 等式のガードは腕のガードと同じ規則である。偽なら次の等式へ進む (docs/spec/declarations.mdの「シグネチャと等式」)。
 -- ガードの中の`println`が、順と回数を示す。
 data Shape =
   | Circle Int

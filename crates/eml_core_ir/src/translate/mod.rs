@@ -128,8 +128,8 @@ fn continuation_forms(body: &Body) -> ArenaMap<LocalId, ContinuationForm> {
 }
 
 /// 本体の中で関数を作る式の番号。`$lambdaN`、`$handleN`、`$externN`、`$guardN`のNである。`var`の範囲の`$varN`のNは、
-/// 本体の中の変数の番号(`eml_hir::Body::vars`の順)である。変換の順に依らず、同じinstance
-/// なら同じ名前になるように、本体を変換する前に式のIDの順で振る(docs/spec/core-ir.md)。externで結んだメソッドの
+/// 本体の中の変数の番号 (`eml_hir::Body::vars`の順)である。変換の順に依らず、同じinstance
+/// なら同じ名前になるように、本体を変換する前に式のIDの順で振る (docs/spec/core-ir.md)。externで結んだメソッドの
 /// 参照は行き先がinstanceごとに違うので、`$externN`の番号は同じ本体でもinstanceごとに変わりうる。
 struct Numbering {
     /// ローカル関数を定義するラムダは数えない。
@@ -816,7 +816,7 @@ struct FnLowering<'a> {
     /// 参照が1つでない局所変数に束縛した `con` の変数。決定木はこれを開かない
     /// (docs/spec/core-ir.md の「translate が決める印」)。
     shared: FxHashSet<VarId>,
-    /// 決定木を出している道(`pattern.rs`の`Path`)。
+    /// 決定木を出している道 (`pattern.rs`の`Path`)。
     path: Path,
     /// 持ち上げたガードの関数と、その捕まえる変数。ガードの節点は木の葉の数だけ出うるが、関数は1つである
     /// (docs/spec/core-ir.mdの「変換の規則」)。
@@ -872,7 +872,7 @@ impl<'a> FnLowering<'a> {
         for &(pat, repr, mark) in params {
             // 値を調べるか分解するパターンは名前のない引数で受け、本体の前で分解する
             let pattern = pat.filter(|&pat| destructures(body, self.ctx.hir, pat));
-            // 分解しないパターンの名前は、どれも引数そのものを指す (`x as y` は2つ)
+            // 分解しないパターンの名前は、どれも引数そのものを指す (`x as y`は2つ)
             let locals = match pat {
                 Some(pat) if pattern.is_none() => body.pat_bindings(pat),
                 _ => Vec::new(),

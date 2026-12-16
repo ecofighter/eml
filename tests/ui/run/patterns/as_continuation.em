@@ -1,5 +1,5 @@
 -- 節の継続のパターンが結ぶ名前は、どれも同じ継続である。直接に呼ぶ名前は再開し、値として渡す名前は
--- 同じ継続を包む (docs/spec/expressions.md の「handler」)。
+-- 同じ継続を包む (docs/spec/expressions.mdの「handler」)。
 effect Many where
   multi many : Unit -> Int
 

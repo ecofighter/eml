@@ -47,11 +47,11 @@ pub(super) enum ConValue {
     Made(Atom),
     Data(ConstructorId, TypeId),
     Tuple(TypeId),
-    /// ガードの節点が開いた変数(`Path`)。作るときは、その変数の構築子とReprと印で組み直す。
+    /// ガードの節点が開いた変数 (`Path`)。作るときは、その変数の構築子とReprと印で組み直す。
     Opened(Ctor, VarId),
 }
 
-/// 決定木で作った `con` の命令。同じ命令は同じ値を作るので、`unr` の値はこれで1つにまとめる。
+/// 決定木で作った`con`の命令。同じ命令は同じ値を作るので、`unr`の値はこれで1つにまとめる。
 #[derive(PartialEq)]
 struct BuiltCon {
     ctor: Ctor,
@@ -66,7 +66,7 @@ pub(super) struct Known {
     pub(super) args: Vec<Atom>,
 }
 
-/// scrutinee を値をそのまま調べる文脈。枝と、値の分からなかった枝の終わりを持つ。
+/// scrutineeを値をそのまま調べる文脈。枝と、値の分からなかった枝の終わりを持つ。
 pub(super) struct MatchCtx {
     /// 枝の順の枝。
     arms: Vec<Arm>,
@@ -80,7 +80,7 @@ pub(super) struct MatchCtx {
 struct Arm {
     pat: PatId,
     guard: Option<ExprId>,
-    /// 枝のラベル。引数はパターンの変数 (`Body::pat_bindings` の順) で、`aliased`なら、その後に`alias`を受ける。
+    /// 枝のラベル。引数はパターンの変数 (`Body::pat_bindings`の順) で、`aliased`なら、その後に`alias`を受ける。
     label: Label,
     /// 枝のガードか本体が`alias`を使うか。使う枝では、`alias`は根の出現に結んだ名前になる
     /// (docs/spec/core-ir.mdの「変換の規則」)。
@@ -135,7 +135,7 @@ struct Leaf {
     bound: Vec<(LocalId, Occ)>,
 }
 
-/// 決定木を出している道(docs/spec/core-ir.mdの「変換の規則」)。今のブロックまでに`switch`の場合と`unpack`で分けた
+/// 決定木を出している道 (docs/spec/core-ir.mdの「変換の規則」)。今のブロックまでに`switch`の場合と`unpack`で分けた
 /// 開ける変数と、その構築子と欄の変数を、外から順に持つ。部分木の前に積み、後で降ろす。`open`は、ガードの節点が
 /// 開いた道の長さである。開いた道の上の変数は、ガードの呼び出しの前に死んでいなければならないので、`emit`はその
 /// 変数を名指さず、欄から組み直す。開ける変数は、欄の変数を持つ`unr`でない変数である。`unr`の変数は2つの列に
@@ -146,7 +146,7 @@ pub(super) struct Path {
     steps: Vec<(VarId, Ctor, Vec<VarId>)>,
     index: FxHashMap<VarId, usize>,
     /// 今のブロックを支配するブロックで作った`unr`の`con`の命令と、その値。葉とガードの節点が、同じ値を作り直さず
-    /// に使う(`materialize_once`)。
+    /// に使う (`materialize_once`)。
     built: Vec<(BuiltCon, Atom)>,
     /// 道の上で分けた値の欄の変数から、分けた値への表。葉の`drop`が、枝の受けた変数を中に持つ値をたどるのに使う
     /// (docs/spec/core-ir.mdの「決定木の葉の`drop`」)。
@@ -193,7 +193,7 @@ impl Binders {
 }
 
 /// 欄の先頭の形と、その欄の出現を受ける変数を取り出す。注釈と`as`は剥がす。`as`の名前は欄の出現を受け、中の
-/// パターンが木を進める (docs/spec/core-ir.md の「変換の規則」)。名前は外の`as`から順に並ぶ。
+/// パターンが木を進める (docs/spec/core-ir.mdの「変換の規則」)。名前は外の`as`から順に並ぶ。
 fn peel<'a>(body: &'a Body, hir: &HirProgram, cell: Cell) -> (Head<'a>, Binders) {
     let mut binders = Binders::default();
     let Cell::Pat(mut pat) = cell else {
@@ -234,7 +234,7 @@ fn single_constructor(hir: &HirProgram, ctor: ConstructorId) -> bool {
 
 /// パターンが値を調べるか分解するか。どちらもしなければ、値をそのまま局所変数に対応させればよく、決定木は要らない。
 /// orパターンは、どれかの選択肢が値を調べるか分解するときだけそうする。どの選択肢も同じ局所変数を結ぶので、
-/// `(k | k)`は引数をそのまま名前に対応させればよく、節の継続もその道で包む (docs/spec/core-ir.md の「変換の規則」)。
+/// `(k | k)`は引数をそのまま名前に対応させればよく、節の継続もその道で包む (docs/spec/core-ir.mdの「変換の規則」)。
 pub(super) fn destructures(body: &Body, hir: &HirProgram, pat: PatId) -> bool {
     match head(body, hir, Cell::Pat(pat)) {
         Head::Any => false,
@@ -502,8 +502,8 @@ impl FnLowering<'_> {
         self.materialize_once(&occ, &mut Vec::new())
     }
 
-    /// `built` は、今のブロックか、それを支配するブロックでもう作った `con` の命令とその値である。同じ値を何度
-    /// 渡しても、`con` は1回だけ作る (docs/spec/core-ir.md の「変換の規則」)。コンストラクタとフィールドのアトムと Repr が同じ出現は、作る `con` の
+    /// `built`は、今のブロックか、それを支配するブロックでもう作った`con`の命令とその値である。同じ値を何度
+    /// 渡しても、`con`は1回だけ作る (docs/spec/core-ir.mdの「変換の規則」)。コンストラクタとフィールドのアトムとReprが同じ出現は、作る`con`の
     /// 命令も同じなので、型が違っても1つにまとめる。型引数が違う値や、引数のないコンストラクタを違う型でフィールドに
     /// 持つ値もここで1つになる。まとめるのは印が `unr` の出現だけで、`unr` でない出現は `built` に入れない。`unr` で
     /// ない値を2か所で使うと Perceus が `dup` し、`built` に入れると同じ形の `unr` の出現がその `con` を使い回すため
@@ -635,7 +635,7 @@ impl FnLowering<'_> {
     /// 行列から決定木を作る。最初の行がすべてワイルドカードなら葉にし、ガードを持てばガードの節点にする。そうでなければ、
     /// 最初の行で値を調べるいちばん左の欄を選ぶ。出現の頭が分かっていれば、その場でcaseを選んで続ける。
     /// `Attempt::Static`なら、値を調べる必要が出たところで`None`を返し、変数を作らない。行列は網羅性の検査を
-    /// 通っていて、ガードのある行は値を覆わないので、空にならない(docs/spec/core-ir.mdの「変換の規則」)。
+    /// 通っていて、ガードのある行は値を覆わないので、空にならない (docs/spec/core-ir.mdの「変換の規則」)。
     fn decide(&mut self, occs: &[Occ], mut rows: Vec<Row>, attempt: Attempt) -> Option<Decision> {
         let body = self.ctx.body;
         let hir = self.ctx.hir;
@@ -708,7 +708,7 @@ impl FnLowering<'_> {
     }
 
     /// 最初の行がすべてワイルドカードでガードを持つ行列。そうした行が続く間、行ごとにガードの節点を作り、その腕の
-    /// 続く行(orパターンのほかの選択肢)も飛ばす。ガードが偽なら同じ腕のほかの選択肢を試さないためである。残りの行の
+    /// 続く行 (orパターンのほかの選択肢)も飛ばす。ガードが偽なら同じ腕のほかの選択肢を試さないためである。残りの行の
     /// 決定木を、節点の偽の辺にする。静的な試みは葉を1つと仮定するので、何も作らずに諦める
     /// (docs/spec/core-ir.mdの「変換の規則」)。
     fn guarded(&mut self, occs: &[Occ], mut rows: Vec<Row>, attempt: Attempt) -> Option<Decision> {
@@ -1031,8 +1031,8 @@ impl FnLowering<'_> {
         })
     }
 
-    /// 葉。枝の名前(パターンの変数と、枝が使えば`alias`)の値を作り、使わない値をdropして、枝のラベルへ向かう。
-    /// 作った`unr`の値は、この葉を支配するブロックで作った値(`Path::built`)と1つにまとめる。葉の後に出すブロックを
+    /// 葉。枝の名前 (パターンの変数と、枝が使えば`alias`)の値を作り、使わない値をdropして、枝のラベルへ向かう。
+    /// 作った`unr`の値は、この葉を支配するブロックで作った値 (`Path::built`)と1つにまとめる。葉の後に出すブロックを
     /// この葉は支配しないので、ここで作った値は表から降ろす。
     fn leaf(&mut self, ctx: CtxId, leaf: &Leaf, root: &Occ, attempt: Attempt) {
         let context = self.match_ctx(ctx);
@@ -1054,7 +1054,7 @@ impl FnLowering<'_> {
         }
         built.truncate(outer);
         self.path.built = built;
-        // 値全体を受ける枝は値を使い切るので、drop するものはない。根をたどる手間も省ける
+        // 値全体を受ける枝は値を使い切るので、dropするものはない。根をたどる手間も省ける
         if !aliased {
             self.drop_matched_away(root, &leaf.bound, attempt);
         }
@@ -1123,9 +1123,9 @@ impl FnLowering<'_> {
     }
 
     /// ガード`guard`を持ち上げた関数`<instance>$guardN`と、その捕まえる変数。ガードごとに1度だけ持ち上げる。捕まえる
-    /// 変数は、ガードが使うガードの外の局所変数(腕のパターンの変数を含む)で、ローカル関数はその持ち上げの捕まえる
+    /// 変数は、ガードが使うガードの外の局所変数 (腕のパターンの変数を含む)で、ローカル関数はその持ち上げの捕まえる
     /// 変数に置き換え、変数の番号の順に並べる。どれも`Unr`なので、引数をそのまま渡し、呼び出しの後も使える。持ち上げた
-    /// ローカル関数と同じく直接呼ばれるために生まれるので、内部の関数でない(docs/spec/core-ir.mdの「変換の規則」)。
+    /// ローカル関数と同じく直接呼ばれるために生まれるので、内部の関数でない (docs/spec/core-ir.mdの「変換の規則」)。
     fn guard_function(&mut self, guard: ExprId) -> (FnIdx, Vec<LocalId>) {
         if let Some(lifted) = self.guards.get(&guard) {
             return lifted.clone();
@@ -1160,7 +1160,7 @@ impl FnLowering<'_> {
     /// 欄 `column` のタグ `tag` のコンストラクタ (タプル) のフィールドの変数。その位置を変数のパターンで受ける行が
     /// あれば、その変数の名前にする。Repr は、そのコンストラクタが最初に現れる行の引数のパターンの型から決める。
     /// 型検査は入れ子のパターンにも受けた値の型を記録し、case はどれかの行に現れるコンストラクタにだけ作るので、
-    /// 引数のパターンはいつもある (docs/implementation/architecture.md の「translate の組み立て」)。
+    /// 引数のパターンはいつもある (docs/implementation/architecture.mdの「translate の組み立て」)。
     fn field_vars<'r>(
         &mut self,
         rows: impl Iterator<Item = &'r Row>,
@@ -1347,7 +1347,7 @@ impl FnLowering<'_> {
         }
     }
 
-    /// 出現`occ`が開いた変数なら、その構築子の出現(`opened`)。
+    /// 出現`occ`が開いた変数なら、その構築子の出現 (`opened`)。
     fn resolve(&self, occ: Occ) -> Occ {
         match occ {
             Occ::Atom(Atom::Var(var)) => self.opened(var).unwrap_or(occ),

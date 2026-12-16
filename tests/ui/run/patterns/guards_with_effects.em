@@ -1,5 +1,5 @@
 -- ガードはエフェクトを起こしてよい。ガードはそれを含む関数と同じrowで動き、`once`の操作も`never`の操作も、`multi`の
--- 節の`k`の再開も、`var`への書き込みも書ける (docs/spec/expressions.md の「ガード」)。
+-- 節の`k`の再開も、`var`への書き込みも書ける (docs/spec/expressions.mdの「ガード」)。
 import FileIn
 
 effect Ask where

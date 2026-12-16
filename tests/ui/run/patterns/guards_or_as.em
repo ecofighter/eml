@@ -1,5 +1,5 @@
 -- ガードは、orパターンと`as`パターンが結んだ名前を見る。orパターンの腕でガードが偽なら、同じ腕のほかの選択肢は
--- 試さずに次の腕へ進む (docs/spec/expressions.md の「ガード」)。
+-- 試さずに次の腕へ進む (docs/spec/expressions.mdの「ガード」)。
 data Shape =
   | Circle Int
   | Square Int

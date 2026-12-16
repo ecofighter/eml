@@ -121,7 +121,7 @@ impl Reached {
 
     /// 届かない選択肢。同じ選択肢は行列の写しの数だけ表に入るので、どれかの写しが届けば届いたと
     /// する。腕が届かないときと、親の選択肢が届かないときは、その腕か親を報告するので、ここでは挙げない。1つの
-    /// 原因は1度だけ報告する (docs/spec/exhaustiveness.md の「検査パス」)。
+    /// 原因は1度だけ報告する (docs/spec/exhaustiveness.mdの「検査パス」)。
     fn unreachable_alternatives(&self) -> Vec<PatId> {
         let reached: FxHashSet<PatId> = self
             .alts
@@ -646,7 +646,7 @@ impl<'a> Exhaustive<'a> {
     /// コンストラクタごとに調べる。そうでない列は、現れたコンストラクタごとに届く行のためだけに調べ、既定の行列で
     /// 残りの列の例を作り、欠けたコンストラクタか`_`を頭に付ける。
     /// 先頭の列にorパターンがあれば、列を読む前にその行を選択肢ごとの行に開き、開いた行列をたどり直す。
-    /// ガードを持つ行は、届けば印を付けるが値を覆わないので、すべて`_`の行でも次の行へ進む。
+    /// ガードを持つ行は、届けば印を付けるが値を覆わないので、すべて`_`の行でも次の腕の行へ進む。
     fn walk(&self, rows: &[Line], width: usize, limit: usize, reached: &mut Reached) -> Vec<Row> {
         let mut rows = rows;
         while let Some(first) = rows.first()
@@ -656,7 +656,10 @@ impl<'a> Exhaustive<'a> {
             if !first.guarded {
                 return Vec::new();
             }
-            rows = &rows[1..];
+            // ガードが偽なら次の腕へ進むので、同じ腕の後の選択肢は試されない。orパターンを開いた行は並んでいる
+            let arm = first.index;
+            let next = rows.iter().position(|row| row.index != arm);
+            rows = &rows[next.unwrap_or(rows.len())..];
         }
         if rows.is_empty() {
             return if limit > 0 {

@@ -382,7 +382,7 @@ impl BodyLowering<'_> {
     /// 再開として扱える (docs/spec/effects.md)。translateは、表にない名前を普通の関数の値として`apply`する。
     /// そのため、生の継続に結ぶ名前が1つでも漏れると、記憶の安全が崩れる。関数の型のパターンは、変数、`_`、
     /// 型の注釈、`as`、orパターンにしかなれない。分解するパターンは型の誤りなので、何も残さない。新しい
-    /// `PatKind`に判断を強いるため、`_`の腕は置かない (docs/spec/core-ir.md の「変換の規則」)。
+    /// `PatKind`に判断を強いるため、`_`の腕は置かない (docs/spec/core-ir.mdの「変換の規則」)。
     fn record_continuation(&mut self, pat: PatId, arity: usize) {
         match &self.pats[pat].kind {
             PatKind::Bind(local) => {

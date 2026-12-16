@@ -6,7 +6,7 @@ fn source(text: &str) -> SourceFile {
     eml_test_support::parse_clean(text).parse.tree()
 }
 
-/// 最初の等式の本体の `match` の、最初の腕のパターン。
+/// 最初の等式の本体の`match`の、最初の腕のパターン。
 fn first_arm_pat(text: &str) -> Pat {
     let file = source(text);
     let Some(Item::Equation(equation)) = file.items().next() else {

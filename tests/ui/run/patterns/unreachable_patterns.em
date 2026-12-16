@@ -1,5 +1,5 @@
 -- 上のガードのない腕が覆うガードの腕と、上の腕が覆うorパターンの選択肢は届かない。どちらもE4004の警告で、
--- プログラムは動く (docs/spec/exhaustiveness.md の「検査パス」)。
+-- プログラムは動く (docs/spec/exhaustiveness.mdの「検査パス」)。
 data Light =
   | Red
   | Yellow

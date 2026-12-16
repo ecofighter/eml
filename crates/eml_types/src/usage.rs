@@ -145,7 +145,7 @@ pub(crate) fn constrain(
             lasts.entry(last).or_default().push(var);
         }
     }
-    // 再帰する組の関数は `local_functions` で型を `Unr` にする
+    // 再帰する組の関数は`local_functions`で型を`Unr`にする
     let recursive: FxHashSet<LocalId> = body
         .local_groups
         .iter()
@@ -766,7 +766,7 @@ impl<'a> Usage<'a, '_> {
     /// `None`になる。選択肢は同じ局所変数を結ぶので、最初の選択肢で数えれば足りる。`whole`は、`pat`を囲む
     /// いちばん内側の`as`の名前と、それを書いた範囲である。`as`の名前は中の変数と同じ値を持つので、中の変数には
     /// `Unr`の制約を出し、中の`_`と書かないフィールドには出さない。何も捨てないからである
-    /// (docs/spec/linearity.md の「パターンの規則」、docs/spec/linearity.md の「orパターン」)。
+    /// (docs/spec/linearity.mdの「パターンの規則」、docs/spec/linearity.mdの「orパターン」)。
     fn pattern(
         &mut self,
         pat: PatId,
@@ -819,7 +819,7 @@ impl<'a> Usage<'a, '_> {
         match (whole, counted) {
             // `as`の中の変数は`Unr`の制約だけを受ける。数えても同じ型に`Unr`の制約を足すだけなので、数えずに
             // E3010だけを出す。同じ`as`の下の同じ変数は、orパターンのどの選択肢でも原因が同じなので、1度だけ出す
-            // (docs/spec/linearity.md の「`as`パターン」)
+            // (docs/spec/linearity.mdの「`as`パターン」)
             (Some((whole, whole_range)), _) => {
                 if self.under.insert((local, whole_range)) {
                     self.under_as(local, at, whole, whole_range);
@@ -835,7 +835,7 @@ impl<'a> Usage<'a, '_> {
         if let Some(&ty) = self.typing.pats.get(pat) {
             let range = self.body.pats[pat].range;
             // 合成した`_`の範囲は`from`の初期値の式なので、報告はそこを指す
-            // (docs/implementation/diagnostics.md の E3004)
+            // (docs/implementation/diagnostics.mdのE3004)
             let reason = if self.omitted_states.contains(&pat) {
                 // 表示は破れた制約を報告するときだけにする。誤りのない経路で型を表示すると、型の木の大きさの
                 // 時間がかかるため

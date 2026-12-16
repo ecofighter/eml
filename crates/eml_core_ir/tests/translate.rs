@@ -4259,8 +4259,8 @@ fn an_async_main_is_split_at_its_wait() {
 
 #[test]
 fn as_binds_the_occurrence() {
-    // `as` の名前は欄の出現を受け、中のパターンが木を進める。分かっている値は葉でだけ作り、分解しない
-    // パターンの引数は、どの名前も同じ引数を指す (docs/spec/core-ir.md の「変換の規則」)
+    // `as`の名前は欄の出現を受け、中のパターンが木を進める。分かっている値は葉でだけ作り、分解しない
+    // パターンの引数は、どの名前も同じ引数を指す (docs/spec/core-ir.mdの「変換の規則」)
     let text = "data Option a = | None | Some a\n\none : a -> Int\none x = 1\n\nf : Option (Option Int) -> <Panic> Int\nf o = match o with\n  | Some (Some n as i) as s -> n + one i + one s\n  | _ -> 0\n\ng : Int -> <Panic> Int\ng k = match Some k with\n  | Some n as s -> n + one s\n  | None -> 0\n\nh : Int -> <Panic> Int\nh (x as y) = x + y\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f None + g 1 + h 2))";
     let shown = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&shown, "f"), @r#"
@@ -4300,7 +4300,7 @@ fn as_binds_the_occurrence() {
 
 #[test]
 fn or_pattern_arm_is_a_join_block() {
-    // 選択肢ごとの葉が、腕の1つのラベルへ向かう。本体は1度だけ変換する (docs/spec/core-ir.md の「変換の規則」)
+    // 選択肢ごとの葉が、腕の1つのラベルへ向かう。本体は1度だけ変換する (docs/spec/core-ir.mdの「変換の規則」)
     let text = "data T = | A Int | B Int Int | C\n\nf : T -> <Panic> Int\nf t = match t with\n  | A x | B _ x -> x + 1\n  | C -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f (B 1 2)))";
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @r#"
     fn f(t.0: tobj) -> int {
@@ -4368,7 +4368,7 @@ fn or_pattern_inside_a_constructor() {
 fn an_or_alternative_that_receives_a_con_is_not_opened() {
     // 2つ目の選択肢も`q`の位置を`o`で受けるので、`q`の`con`は開かない。開くと、`o`の葉が`con`を使い、
     // ほかの葉が引数を読むので、Perceusが`lin`の値を`dup`し、Verifierが正しいプログラムを断る
-    // (docs/spec/core-ir.md の「translate が決める印」)
+    // (docs/spec/core-ir.mdの「translate が決める印」)
     let text = format!(
         "import FileIn\n{CLOSE_ALL}{CLOSE_OPT}{HIDE}go : List FileIn.FileIn -> Int -> <IO> Unit\ngo xs n =\n  let q = Some xs\n  println \"between\"\n  match (q, n) with\n    | (o, 0) | (o, 1) -> close_opt o\n    | (Some [], _) -> println \"empty\"\n    | (Some l, _) -> close_all l\n    | (None, _) -> println \"none\"\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Hide go = hide 0 go\n  go [] 0\n  go [FileIn.open \"input.txt\"] 2"
     );
@@ -4410,7 +4410,7 @@ fn an_or_alternative_that_receives_a_con_is_not_opened() {
 #[test]
 fn an_or_pattern_of_variables_takes_the_parameter_as_is() {
     // どの選択肢も値を調べないので、決定木を作らず、名前を引数そのものに対応させる。節の継続`(k | k)`も同じ道で
-    // 包む (docs/spec/core-ir.md の「変換の規則」)
+    // 包む (docs/spec/core-ir.mdの「変換の規則」)
     let text = "f : Int -> <Panic> Int\nf (x | x) =\n  let (y | y) = x + 1\n  y\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 1))";
     let shown = function(&core_text(text, Pass::Translate), "f");
     assert!(!shown.contains("switch"), "{shown}");
@@ -4425,7 +4425,7 @@ fn an_or_pattern_of_variables_takes_the_parameter_as_is() {
 #[test]
 fn as_names_of_a_continuation_take_their_own_form() {
     // 継続の形は名前ごとに決まる。直接に呼ぶ`k`は引数を再開し、値として渡す`j`は同じ引数を包む
-    // (docs/spec/core-ir.md の「変換の規則」)
+    // (docs/spec/core-ir.mdの「変換の規則」)
     let text = "effect Many where\n  multi many : Unit -> Int\n\ntwice : (Int -> <e> Int) -> <e> Int\ntwice f = f 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let n =\n    handle many () with\n      | ctl many () (k as j) -> k 2 + twice j\n  println (show n)";
     let shown = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&shown, "main$handle0$many"), @r#"
@@ -4475,7 +4475,7 @@ const JOBS: &str = "import FileIn\n\ndata Job =\n  | Read FileIn.FileIn Int\n  |
 #[test]
 fn a_guard_is_lifted_once() {
     // ガードは`$guardN`に1度だけ持ち上げる。orパターンの2つの選択肢の葉は、同じ関数を呼ぶ
-    // (docs/spec/core-ir.md の「変換の規則」)
+    // (docs/spec/core-ir.mdの「変換の規則」)
     let text = "data T = | A Int | B Int Int | C\n\nf : T -> <Panic> Int\nf t = match t with\n  | A x | B _ x when x > 0 -> x\n  | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f (B 1 2)))";
     let shown = core_text(text, Pass::Translate);
     assert_eq!(shown.matches("fn f$guard0(").count(), 1, "{shown}");
@@ -4513,7 +4513,7 @@ fn a_guard_is_lifted_once() {
 
 #[test]
 fn guard_node_falls_through_to_the_rows_below() {
-    // ガードが偽なら、その下の行の決定木へ進む。ガードのために`default`は作らない (docs/spec/core-ir.md の「変換の規則」)
+    // ガードが偽なら、その下の行の決定木へ進む。ガードのために`default`は作らない (docs/spec/core-ir.mdの「変換の規則」)
     let text = "f : Option Int -> Int\nf o = match o with\n  | Some n when n > 10 -> 1\n  | Some n -> n\n  | None -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f (Some 3)))";
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
     fn f(o.0: tobj) -> int {
@@ -4534,7 +4534,7 @@ fn guard_node_falls_through_to_the_rows_below() {
 #[test]
 fn guard_false_skips_the_other_alternatives() {
     // orパターンの腕のガードが偽なら、同じ腕のほかの選択肢を試さずに次の腕へ進む。`b`の`switch`はガードの偽の辺にない
-    // (docs/spec/expressions.md の「ガード」)
+    // (docs/spec/expressions.mdの「ガード」)
     let text = "ok : Int -> Int -> <Panic> Bool\nok a b = a + b > 3\n\nf : Int -> Int -> <Panic> Int\nf a b = match (a, b) with\n  | (0, _) | (_, 0) when ok a b -> 1\n  | _ -> 2\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 0 0))";
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
     fn f(a.0: int, b.1: int) -> int {
@@ -4568,7 +4568,7 @@ fn guard_false_skips_the_other_alternatives() {
 #[test]
 fn a_guarded_leaf_opens_a_lin_value() {
     // ガードの呼び出しの後は、分解した`Lin`の持ち主を名指さない。偽の辺は欄から値を組み直す
-    // (docs/spec/core-ir.md の「変換の規則」)
+    // (docs/spec/core-ir.mdの「変換の規則」)
     let text = format!(
         "{JOBS}f : Job -> <IO> Int\nf job = match job with\n  | Read h n when n > 0 ->\n      FileIn.close h\n      n\n  | other -> finish other\n\nmain : Unit -> <IO> Unit\nmain () = println (show (f (Read (FileIn.open \"input.txt\") 1)))"
     );
@@ -4625,7 +4625,7 @@ fn unr_values_are_not_opened() {
 #[test]
 fn case_of_case_gives_up_at_a_guarded_row() {
     // 枝の終わりの値を調べずに行き着く試みは、ガードのある行で諦める。`Some`の枝の終わりは値の分からない枝の終わりに
-    // なり、`None`の枝の終わりはガードのない行へ直接向かう (docs/spec/core-ir.md の「変換の規則」)
+    // なり、`None`の枝の終わりはガードのない行へ直接向かう (docs/spec/core-ir.mdの「変換の規則」)
     let text = "f : Bool -> Int -> Int\nf c n = match (if c then Some n else None) with\n  | Some m when m > 0 -> m\n  | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f True 3))";
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
     fn f(c.0: enum, n.1: int) -> int {
@@ -4848,7 +4848,7 @@ fn an_alias_used_by_two_guards_is_built_once_on_a_path() {
 
 #[test]
 fn a_guard_in_a_local_function_is_rooted_at_the_instance() {
-    // ローカル関数の中のガードも、外側のinstanceの名前を根にする (docs/spec/core-ir.md の「ローカル関数の持ち上げ」)
+    // ローカル関数の中のガードも、外側のinstanceの名前を根にする (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)
     let text = "f : Int -> Int\nf n =\n  let go m = match m with\n    | k when k > n -> k\n    | _ -> n\n  go 3\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 1))";
     let shown = core_text(text, Pass::Translate);
     assert!(!shown.contains("go$guard"), "{shown}");

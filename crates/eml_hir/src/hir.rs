@@ -1011,13 +1011,13 @@ pub enum PatKind {
         pat: PatId,
         ty: TypeRefId,
     },
-    /// `p as x`。`local`は`pat`と同じ値を受ける (docs/spec/expressions.md の「orパターンと`as`パターン」)。
+    /// `p as x`。`local`は`pat`と同じ値を受ける (docs/spec/expressions.mdの「orパターンと`as`パターン」)。
     As {
         pat: PatId,
         local: LocalId,
     },
     /// orパターン`p1 | p2 | …`。選択肢は2つ以上で、どの選択肢も同じ`LocalId`を結ぶ
-    /// (docs/spec/expressions.md の「orパターンと`as`パターン」)。
+    /// (docs/spec/expressions.mdの「orパターンと`as`パターン」)。
     Or(Vec<PatId>),
     /// 前置と中置のコンストラクタのパターン。引数の個数はフィールドの数と一致する。違えば E1016 を報告して `Missing`
     /// にする。

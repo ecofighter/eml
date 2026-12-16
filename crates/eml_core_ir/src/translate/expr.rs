@@ -944,7 +944,7 @@ impl FnLowering<'_> {
                         .find(|clause| clause.op == op)
                         .expect("a program without errors has a clause for every operation");
                     // 生の継続に結ぶ名前が`continuations`から漏れると、その名前を閉包として`apply`してしまう。
-                    // 記憶の安全を守るため、debugでないビルドでも節ごとに確かめる (docs/spec/core-ir.md の「変換の規則」)
+                    // 記憶の安全を守るため、debugでないビルドでも節ごとに確かめる (docs/spec/core-ir.mdの「変換の規則」)
                     if let Some(k) = clause.k() {
                         let body = self.ctx.body;
                         assert!(
