@@ -31,3 +31,12 @@
 - `freeze`: 一意性だけが理由の `Lin` な型 (後始末のない可変バッファなど) には、型ごとに `freeze` を用意する (例: `freeze : MutArray a -> Array a`)。後始末を持つ型には定義しない
 - 配列: `Array a`と`Bytes`は意味が不変の値で、RCが1ならその場で書き換える ([標準ライブラリ](../spec/stdlib.md)の「`Std.Array`」と「`Bytes`」)。写しが起きないことを型で保証する`Lin`の`MutArray`もある。`write : MutArray a -> Int -> a -> <Panic> MutArray a`のように値を線形に受け渡すAPIを持つ ([標準ライブラリ](../spec/stdlib.md)の「`Std.MutArray`」)。`MutArray`を`var`に入れて`a[i]`と`a[i] <- e`で読み書きできる ([式](../spec/expressions.md)の「`var`」)。範囲外の添字は、`Std.MutArray.read`と同じ文言の`Panic`になる。並列に書き換える`Par.for_mut`は、`freeze`、`mapi`、`thaw`で書く ([標準ライブラリ](../spec/stdlib.md)の「`Std.Par`」)
 - `trace` は用意しない: row に現れないデバッグ出力の抜け道は作らない
+
+## セルフホストの設計からの申し送り
+
+詳細は[セルフホストの設計](selfhost.md)の「パッケージ、ビルドの道具、stdの層」と「層とFFIの規則」にある。
+
+- stdを、Rustのcore、alloc、stdに似た層に分ける。低い層は確保もI/Oも要らない。モジュールを動かすときは、転送のモジュールを足してから使う所を移す
+- CLIをemlで書くのに要る行: `Fs`のメタデータ、`list_dir`、`create_dir_all`、`remove_file`、`rename`、`temp_dir`、`Env.exe_path`、`FileOut.create_new`、`Char.from_int`と`Char.is_scalar`、SHA-256、ファイルのlock。FFIが入るまではRustのexternの行で、各行は「なぜFFIの上のemlでないか」を書く
+- `Std.Unsafe`と`Std.Ffi`は層1のモジュールで、`Std.Internal.*`は層2である。文書の道具と[標準ライブラリ](../spec/stdlib.md)は層0と層1だけを挙げる
+- 伸びるバイトの列`ByteBuf`は層0の安全なAPIで、Cに空きを貸す`fill`だけが`Unsafe`である

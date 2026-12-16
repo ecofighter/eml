@@ -44,11 +44,11 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [future/roadmap.md](future/roadmap.md) | 将来の設計 | 最終の目標、段の進め方と閉じる手順、段の列、その後の項目 |
 | [future/selfhost.md](future/selfhost.md) | 将来の設計 | セルフホストの設計 (目的と範囲、用語、全体の形とコード生成器、IRの層と名前、継ぎ目、ブートストラップ、言語の凍結と移植の間の規則、Rustの作業、移植の構成、性能の目標、道具、パッケージとstdの層、層とFFIの規則、実行系の移植、1つの実行ファイルへ、未決の論点) |
 | [future/async.md](future/async.md) | 将来の設計 | 非同期の設計 (`Async` のタスクとスコープ、取り消し、時間、チャネル、I/O の driver、ネットワークとシグナル、TLS と HTTP) |
-| [future/native.md](future/native.md) | 将来の設計 | ネイティブ化の設計 (Craneliftのコード生成、呼び出し規約、中断と実行時エラー、安全点、生の要素の配列、AOTと配布 (プロファイルの考え方、使い回しの鍵、まだ作っていないもの)) |
-| [future/ffi.md](future/ffi.md) | 将来の設計 | FFIと拡張の設計 (`extern "C"`の設計の判断、`blocking`の呼び出し、拡張 (cfgの継ぎ目)、GUI (toolkitの設計と採らなかった案)) |
+| [future/native.md](future/native.md) | 将来の設計 | ネイティブ化の設計 (Craneliftのコード生成、呼び出し規約、中断と実行時エラー、安全点、生の要素の配列、AOTと配布 (プロファイルの考え方、使い回しの鍵、まだ作っていないもの)、セルフホストでのコード生成器) |
+| [future/ffi.md](future/ffi.md) | 将来の設計 | FFIと拡張の設計 (`extern "C"`の設計の判断、`blocking`の呼び出し、拡張 (cfgの継ぎ目)、GUI (toolkitの設計と採らなかった案)、低い層の機能、TLSとGUIをemlで書く形) |
 | [future/multicore.md](future/multicore.md) | 将来の設計 | マルチコア対応の設計 (スレッドとworker、メインのworker、スケジューラ、共有の印方式のRC、`par`、継続の移動、止める手順) |
 | [future/stdlib.md](future/stdlib.md) | 将来の設計 | 標準ライブラリ spec への申し送り |
-| [future/verification.md](future/verification.md) | 将来の設計 | Verusで検証する範囲 (Kind推論の解く部分を証明する方針、型検査とevidence passingを扱わない理由、スケジューラの決めることの証明と採らなかったカーネルの形) |
+| [future/verification.md](future/verification.md) | 将来の設計 | Verusで検証する範囲 (型検査とevidence passingを扱わない理由、スケジューラの決めることの証明と採らなかったカーネルの形、Rustの核がある間だけ証明すること) |
 | **plans/** | 作業中 | 段の設計と計画。段の最初のコミットで入れ、段を閉じるときにその段の計画だけを消す。まとめて計画した段の共有の付録のディレクトリは、最初の段の計画と一緒に入れ、それらの段の最後の段を閉じるときに消す。コードと文書から引かない |
 | **reports/** | 調査 | 実装の方針を決めるための調査レポート。書いた時点のコミットに基づき、後から更新しない |
 | [reports/eml/](reports/eml/) | 調査 | マルチコア対応の方針と、並列の安全性の確かめ方の議論 (2026-10-10) |
