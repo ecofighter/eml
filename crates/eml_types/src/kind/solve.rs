@@ -60,11 +60,12 @@ pub(crate) fn solve_scc(
                 .filter_map(|&index| reportable(&merged.carries[index].origin)),
         )
         .collect();
+    let distinct = distinct_carries(&merged.carries, &lin_graph, &mult_graph);
     let schemes = (0..merged.own.len())
         .map(|member| KindScheme {
             lin: residual(&lin_graph, member),
             mult: residual(&mult_graph, member),
-            carries: carry_residual(&merged.carries, &lin_graph, &mult_graph, member),
+            carries: carry_residual(&distinct, &lin_graph, &mult_graph, member),
         })
         .collect();
     Solution {
@@ -708,8 +709,9 @@ pub(crate) fn residual_of<T: Level>(
 /// 自分の変数と定数に置き換える。同じ組は1つにまとめ、由来は位置が最も前のものを残す
 /// (docs/implementation/diagnostics.md の E3006)。
 /// 由来ごとに残すと、多相な関数を重ねるたびに制約が増え、同じ違反を何度も報告するためである。
+/// `carries`は、SCCの持ち越しの制約を`distinct_carries`でまとめたものである。
 fn carry_residual(
-    carries: &[Carry],
+    carries: &[&Carry],
     lin_graph: &Graph<Linearity>,
     mult_graph: &Graph<Multiplicity>,
     member: usize,
@@ -718,7 +720,7 @@ fn carry_residual(
     let mult_kept = kept_components(mult_graph, member);
     let mut best: FxHashMap<(Bound<Linearity>, Bound<Multiplicity>), &Provenance> =
         FxHashMap::default();
-    for carry in carries {
+    for &carry in carries {
         let lins = lowers(lin_graph, &lin_kept, carry.lin, Linearity::Lin);
         let mults = lowers(mult_graph, &mult_kept, carry.mult, Multiplicity::Multi);
         for &lin in &lins {
@@ -748,6 +750,53 @@ fn carry_residual(
         .collect();
     out.sort_by_key(|carry| (bound_key(carry.lin), bound_key(carry.mult)));
     out
+}
+
+/// 持ち越しの制約の片側のうち、`lowers`の結果を決める部分。変数は成分だけで決まる。
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum SideKey<T> {
+    Component(usize),
+    Const(T),
+}
+
+fn side_key<T: Level>(graph: &Graph<T>, bound: Bound<T>) -> SideKey<T> {
+    match bound {
+        Bound::Var(v) => SideKey::Component(graph.component[v.index()]),
+        Bound::Const(c) => SideKey::Const(c),
+    }
+}
+
+/// 両側の鍵が同じ持ち越しの制約をまとめる。由来が最も早いものを残し、同じならば先のものを残して、元の順で返す。
+/// 出す組ごとに`carry_residual`は、順で最初の、由来が最も早い制約を残す。その制約は自分の鍵でも最初の最も早い制約で、
+/// まとめた後も元の順を保つので、結果は変わらない。まとめないと、メンバーが互いに届く輪では、メンバーの数と制約の数の積の
+/// 時間がかかる。
+fn distinct_carries<'c>(
+    carries: &'c [Carry],
+    lin_graph: &Graph<Linearity>,
+    mult_graph: &Graph<Multiplicity>,
+) -> Vec<&'c Carry> {
+    let mut slot: FxHashMap<(SideKey<Linearity>, SideKey<Multiplicity>), usize> =
+        FxHashMap::default();
+    let mut chosen: Vec<usize> = Vec::new();
+    for (index, carry) in carries.iter().enumerate() {
+        let key = (
+            side_key(lin_graph, carry.lin),
+            side_key(mult_graph, carry.mult),
+        );
+        match slot.get(&key) {
+            Some(&s) => {
+                if earlier(&carry.origin, &carries[chosen[s]].origin) {
+                    chosen[s] = index;
+                }
+            }
+            None => {
+                slot.insert(key, chosen.len());
+                chosen.push(index);
+            }
+        }
+    }
+    chosen.sort_unstable();
+    chosen.into_iter().map(|index| &carries[index]).collect()
 }
 
 /// `bound` の下にある残す成分の自分の変数と、下にある定数のうち `top` (値の側なら `Lin`、row の側なら `Multi`)。ほかの
@@ -857,7 +906,7 @@ mod tests {
         }];
         assert_eq!(
             carry_residual(
-                &carries,
+                &carries.iter().collect::<Vec<_>>(),
                 &Graph::new(&linearity, vec![vec![a]]),
                 &Graph::new(&multiplicity, vec![vec![e]]),
                 0
@@ -895,7 +944,7 @@ mod tests {
         ];
         assert_eq!(
             carry_residual(
-                &carries,
+                &carries.iter().collect::<Vec<_>>(),
                 &Graph::new(&linearity, vec![vec![]]),
                 &Graph::new(&multiplicity, vec![vec![e]]),
                 0
@@ -1297,7 +1346,7 @@ mod tests {
         ];
         assert_eq!(
             carry_residual(
-                &carries,
+                &carries.iter().collect::<Vec<_>>(),
                 &Graph::new(&linearity, vec![vec![a]]),
                 &Graph::new(&multiplicity, vec![vec![e]]),
                 0
@@ -1308,5 +1357,133 @@ mod tests {
                 origin: origin(3, 4),
             }]
         );
+    }
+
+    /// 同じ成分の変数 `a`、`b` と、同じ多重度の変数 `e` を持つ、1つの SCC の表。
+    fn one_component() -> (
+        Bounds<Linearity>,
+        Bounds<Multiplicity>,
+        [KindVar; 2],
+        KindVar,
+    ) {
+        let mut linearity = lattice::<Linearity>();
+        let a = linearity.fresh();
+        let b = linearity.fresh();
+        linearity.require(Bound::Var(a), Bound::Var(b), Provenance::Declaration);
+        linearity.require(Bound::Var(b), Bound::Var(a), Provenance::Declaration);
+        let mut multiplicity = lattice::<Multiplicity>();
+        let e = multiplicity.fresh();
+        (linearity, multiplicity, [a, b], e)
+    }
+
+    fn passed_at(name: &str, start: u32, end: u32) -> Provenance {
+        Provenance::at(KindOrigin {
+            span: at(start, end),
+            reason: KindReason::Passed(name.to_string()),
+        })
+    }
+
+    #[test]
+    fn carries_with_the_same_components_are_merged_keeping_the_earliest_origin() {
+        let (linearity, multiplicity, [a, b], e) = one_component();
+        let carry = |var, origin| Carry {
+            lin: Bound::Var(var),
+            mult: Bound::Var(e),
+            origin,
+        };
+        let carries = [
+            carry(a, passed_at("f", 10, 12)),
+            carry(b, passed_at("g", 3, 5)),
+            carry(a, passed_at("h", 3, 5)),
+        ];
+        let distinct = distinct_carries(
+            &carries,
+            &Graph::new(&linearity, vec![vec![a]]),
+            &Graph::new(&multiplicity, vec![vec![e]]),
+        );
+        assert_eq!(distinct.len(), 1);
+        assert!(std::ptr::eq(distinct[0], &carries[1]));
+    }
+
+    #[test]
+    fn merging_carries_does_not_change_the_residual() {
+        let (linearity, multiplicity, [a, b], e) = one_component();
+        let carry = |var, origin| Carry {
+            lin: Bound::Var(var),
+            mult: Bound::Var(e),
+            origin,
+        };
+        let carries = [
+            carry(a, passed_at("f", 10, 12)),
+            carry(b, passed_at("g", 3, 5)),
+            carry(a, passed_at("h", 3, 5)),
+        ];
+        let lin_graph = Graph::new(&linearity, vec![vec![a]]);
+        let mult_graph = Graph::new(&multiplicity, vec![vec![e]]);
+        let distinct = distinct_carries(&carries, &lin_graph, &mult_graph);
+        let all: Vec<&Carry> = carries.iter().collect();
+        assert_eq!(
+            carry_residual(&distinct, &lin_graph, &mult_graph, 0),
+            carry_residual(&all, &lin_graph, &mult_graph, 0)
+        );
+    }
+
+    #[test]
+    fn carries_of_a_ring_merge_into_one_per_pair_of_components() {
+        const MEMBERS: usize = 64;
+        let problems: Vec<KindProblem> = (0..MEMBERS)
+            .map(|i| {
+                let mut problem = KindProblem::default();
+                let mu = problem.lin.fresh();
+                let rho = problem.mult.fresh();
+                let mu_next = problem.lin.fresh();
+                let rho_next = problem.mult.fresh();
+                problem.own = OwnVars {
+                    lin: vec![mu],
+                    mult: vec![rho],
+                };
+                problem.instances.push(Instance {
+                    decl: function(((i + 1) % MEMBERS) as u32),
+                    lin: vec![mu_next],
+                    mult: vec![rho_next],
+                    origin: Provenance::Declaration,
+                });
+                // 次のメンバーの変数と等しくなる写しを、自分の変数とも等しくする
+                for (x, y) in [(mu, mu_next), (mu_next, mu)] {
+                    problem
+                        .lin
+                        .require(Bound::Var(x), Bound::Var(y), Provenance::Declaration);
+                }
+                for (x, y) in [(rho, rho_next), (rho_next, rho)] {
+                    problem
+                        .mult
+                        .require(Bound::Var(x), Bound::Var(y), Provenance::Declaration);
+                }
+                problem.carries.push(Carry {
+                    lin: Bound::Var(mu),
+                    mult: Bound::Var(rho),
+                    origin: passed_at("f", 10 * i as u32, 10 * i as u32 + 1),
+                });
+                problem
+            })
+            .collect();
+        let members: Vec<(ValueItem, &KindProblem)> = problems
+            .iter()
+            .enumerate()
+            .map(|(i, problem)| (function(i as u32), problem))
+            .collect();
+        let merged = merge(&members, &FxHashMap::default());
+        let lin_graph = Graph::new(
+            &merged.lin,
+            merged.own.iter().map(|own| own.lin.clone()).collect(),
+        );
+        let mult_graph = Graph::new(
+            &merged.mult,
+            merged.own.iter().map(|own| own.mult.clone()).collect(),
+        );
+        assert_eq!(merged.carries.len(), MEMBERS);
+        let distinct = distinct_carries(&merged.carries, &lin_graph, &mult_graph);
+        assert_eq!(distinct.len(), 1);
+        assert!(std::ptr::eq(distinct[0], &merged.carries[0]));
     }
 }

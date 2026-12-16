@@ -372,3 +372,22 @@ fn a_match_over_many_constructors() {
 fn a_match_over_many_literals() {
     assert_linear(match_over_literals);
 }
+
+/// 値を持ったままエフェクトを持つコールバックを呼ぶ関数の輪。どの持ち越しの制約もすべてのメンバーに届くので、
+/// `distinct_carries`がSCCごとに1回でまとめなければならない。
+fn ring_of_effectful_functions(n: usize) -> String {
+    let mut text = String::new();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        text.push_str(&format!(
+            "f{i} : a -> (Unit -> <e> Unit) -> Int -> <Panic | e> a\nf{i} x action n =\n  action ()\n  if n == 0 then x else f{j} x action (n - 1)\n\n"
+        ));
+    }
+    text
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn a_ring_of_effectful_functions() {
+    assert_linear(ring_of_effectful_functions);
+}
