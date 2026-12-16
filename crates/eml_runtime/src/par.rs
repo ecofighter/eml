@@ -87,8 +87,10 @@ const _: () = assert!(LATENT_CAP.is_power_of_two());
 /// 昇格前のforkの記録の輪。workerごとに1つあり、`Worker`を作るときに1回だけ確保して、その後は伸ばさない。forkが最後に
 /// 入れ、昇格前のforkの左が最後から取り、昇格が先頭から取る。持つのは`LATENT`の記録のアドレスだけで、どれも
 /// このworkerのjoinしていないforkの後ろの並びである。記録のフレームがなくなるのは、`eml_rt_left`が記録を輪から
-/// 取った後か、致命的な戻りの後だけである。致命的な戻りの後の輪は切られたフレームを指したままになるが、次の項の始めが
-/// 中身に触れずに空にするまで、誰も読まない (docs/spec/native.mdの「`par`」)。
+/// 取った後か、致命的な戻りの後だけである。致命的な戻りの後は、実行系がすぐに輪を中身に触れずに空にする。項の始めも
+/// 空にする。だから輪の記録は、どれも生きているフレームのものである。ただし、これは`run`の項が`eml_enter`を入れ子に
+/// しないことに頼る。入れ子の`eml_enter`の致命的な戻りは内側のフレームだけを切り、外側の記録を空にしないためである。
+/// 輪を読むエントリの`# Safety`は、この約束を呼ぶ側に負わせる (docs/spec/native.mdの「`par`」)。
 /// 添字はどれも`LATENT_CAP - 1`で覆うので、境界の確かめは要らず、forkの道に命令を足さない。
 pub(crate) struct Latent {
     /// 窓`[head, head + len)` (添字は覆う) の枠だけが初期化されている。どの枠も、最後の`new`か`reset`の後に`push`が
@@ -115,7 +117,7 @@ impl Latent {
         self.len
     }
 
-    /// 中身に触れずに輪を空にする。項の始めだけが呼ぶ (docs/spec/native.mdの「`par`」)。
+    /// 中身に触れずに輪を空にする。項の始めと致命的な戻りの後だけが呼ぶ (docs/spec/native.mdの「`par`」)。
     pub(crate) fn reset(&mut self) {
         self.head = 0;
         self.len = 0;
@@ -296,7 +298,8 @@ crate::entries::table! {
     /// 生成したコードが、runが入ったコードの中で呼ぶ。`ctx.runtime`は`worker::of`の前提を満たす。`ctx`は文の境目の
     /// 状態で、`heap_mut`の前提を守っている。`g`は右の子の閉包で、呼ぶ側はその参照を1つ渡す。`record`は呼ぶ側の
     /// フレームの、`PAR_RECORD_BYTES`バイトの8にそろった書ける領域で、joinまで生きていて、ほかの誰も読み書きしない。
-    /// 呼ぶ側は、致命的な道のほかでは、同じ`record`で`eml_rt_left`と`eml_rt_join`をこの順に呼ぶ。
+    /// 呼ぶ側は、致命的な道のほかでは、同じ`record`で`eml_rt_left`と`eml_rt_join`をこの順に呼ぶ。このworkerの輪の
+    /// 記録は、どれも生きているフレームのものである (`Latent`の約束。`run`の項は満たす)。
     pub(crate) shim[Task] fn eml_rt_fork(ctx, g: tobj, record: ptr) {
         if ctx.yielding() != 0 {
             let fault = RunFault::Internal("a par forks with an abort or a yield in flight");
@@ -347,7 +350,8 @@ crate::entries::table! {
     ///
     /// # Safety
     /// `eml_rt_fork`と同じく、生成したコードが文の境目で呼ぶ。`ctx.runtime`は`worker::of`の前提を満たし、`ctx`は
-    /// `heap_mut`の前提を守っている。
+    /// `heap_mut`の前提を守っている。このworkerの輪の記録は、どれも生きているフレームのものである (`Latent`の約束。
+    /// `run`の項は満たす)。
     pub(crate) shim[Task] fn eml_rt_flush(ctx) {
         // SAFETY: 呼ぶ側の約束
         let (worker, ctx) = unsafe { worker::split(&mut *ctx) };
@@ -1501,7 +1505,7 @@ mod stands {
         }
 
         /// 昇格前のforkを輪に残したまま致命的な誤りで終わったrunの後も、同じセッションのヒープで次のrunの項が走る。
-        /// 項の始めが、切られたフレームを指す輪を中身に触れずに空にし、時計を`IDLE`に戻すからである
+        /// 致命的な戻りと次の項の始めが、どちらも輪を中身に触れずに空にし、時計を`IDLE`に戻すからである
         /// (docs/spec/native.mdの「`par`」)。2つ目の項は`IDLE`の時計で始まり、forkを昇格前のまま終える。合わせた席の
         /// 呼ぶスレッドは4 MiBより大きいスタックを要るので、16 MiBのスレッドで流す。
         #[test]

@@ -27,8 +27,9 @@ crate::entries::table! {
     /// # Safety
     /// `ctx.runtime()`は`worker::of`の前提を満たす`Worker`を指し、`ctx.jmp`は置いてある (`eml_enter`の中である)。
     /// このworkerのスレッドから呼ぶ。`ctx`は関数の入口の状態で、`heap_mut`の前提を守っている (`evv`は有効な
-    /// evidenceの一覧である)。置いた失敗はない。`run`が`enter`で入ったコードの関数の入口は、どれも満たす
-    /// (docs/spec/native.mdの「実行の始めと終わり」)。
+    /// evidenceの一覧である)。置いた失敗はない。このworkerの輪の記録は、どれも生きているフレームのものである。拍が
+    /// それを昇格するためである (`par::Latent`の約束)。`run`が`enter`で入ったコードの関数の入口は、どれも満たす
+    /// (docs/spec/native.mdの「実行の始めと終わり」、「`par`」)。
     pub shim[Service] fn eml_rt_safepoint(ctx, function: i64) {
         let at = Some(CodeAt { function: function as usize, site: None });
         // SAFETY: 呼ぶ側の約束

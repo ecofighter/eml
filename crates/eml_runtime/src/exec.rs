@@ -587,6 +587,12 @@ unsafe fn finished_task<M: Engine>(
 unsafe fn fatal<M: Engine>(this: *mut NativeExec<'_, M>, code: u32) -> Result<(), Halt> {
     // SAFETY: 呼ぶ側の約束。この借用はこの文で終わる
     let worker = unsafe { &mut *worker_of(this) };
+    // 致命的な戻りはフレームを切るので、輪の記録はもう生きていない。輪を中身に触れずにここで空にし、時計を`IDLE`に
+    // 戻す。切られたフレームを指すポインタが、致命的な戻りより長く残らないようにするためである
+    // (docs/spec/native.mdの「`par`」)
+    worker.latent.reset();
+    // SAFETY: 呼ぶ側の約束。この借用はこの文で終わる
+    unsafe { (*ctx_of(this)).set_clock(IDLE) };
     let error = match code {
         FATAL_PANICKED => {
             worker.error = Some(internal("a runtime entry panicked"));
