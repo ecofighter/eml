@@ -61,7 +61,7 @@ Verus が向いているのは、(b) のうち小さく安定した純粋なデ�
 
 ### 進め方
 
-- `eml_heap` と同じく、vstd だけに依存する葉の crate に移し、`verus!` の中に書く。`eml_types` はその crate を呼び、由来を制約の番号で受け渡す。純粋な関数のままなので、各段階をクエリに載せ替える方針 ([ロードマップ](roadmap.md) の「処理系」) とも合う
+- `eml_heap`と同じく、vstdだけに依存する葉のcrateに移し、`verus!`の中に書く。`eml_types`はそのcrateを呼び、由来を制約の番号で受け渡す。純粋な関数のままなので、各段階をクエリに載せ替える方針 ([ロードマップ](roadmap.md)の「段の列」) とも合う
 - `verus!` の中では使える Rust が限られるので、`la-arena`、`HashMap`、iterator のアダプタ、`impl Fn` の引数 (`eval::values` の `base`) を書き換える。`kind/graph.rs` の強連結成分も葉の crate に移し、`scc.rs` と `uniform.rs` はそれを呼ぶ
 - 今の単体テスト (`kind/` と `table/tests.rs`) は残す
 
