@@ -1246,3 +1246,16 @@ fn a_call_of_a_member_that_inherits_the_carry_of_its_group_refuses_a_multi_callb
       note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
     ");
 }
+
+#[test]
+fn a_value_kept_across_two_arrows_of_one_call_is_reported_once() {
+    let rest = "three : Int -> <Choice> Int -> <Choice> FileIn.FileIn -> <IO, Panic> Int\nthree a b f =\n  FileIn.close f\n  a + b\n\nkept : Unit -> <Choice, IO, Panic> Int\nkept () = three 1 2 (FileIn.open \"a.txt\")";
+    insta::assert_snapshot!(carried(rest), @"
+    E3006 28:11 a linear value must be used exactly once, but it is kept alive across a call that may resume more than once
+      28:11 this call may perform `choose`, a `multi` operation
+      28:22 this value is kept alive across the call
+      4:9 `choose` is declared `multi` here
+      note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+      help: finish using the value before this call
+    ");
+}

@@ -21,7 +21,7 @@ use crate::table::{Table, Ty};
 use crate::ty::Multiplicity;
 
 /// 呼び出しをまたいで持ちうる値。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Held {
     Local(LocalId),
     /// 評価済みで消費前の部分式の値。
@@ -60,6 +60,18 @@ struct Carrying<'a, 'c> {
     reliable: bool,
     /// 戻らない呼び出しの前で暗黙に手放す変数 (`BodyTypes::implicit_drops`)。
     implicit_drops: &'a FxHashMap<ExprId, Vec<LocalId>>,
+}
+
+/// 1つの呼び出しのうち、(後ろから) すでに歩いた矢印と、矢印の手順が足した値。同じ多重度の境界と同じ報告の`multi`の
+/// 操作で2つの矢印をまたぐ値は、出どころまで等しい持ち越しの制約を2つ得るので、歩みで最初のものだけを出す。
+#[derive(Default)]
+struct Arrows {
+    /// 矢印の手順が生きている値の集合に足した値を、足した順に並べる。呼び出しの後にすでに生きている値は入らない。
+    added: Vec<Held>,
+    position: FxHashMap<Held, usize>,
+    /// 歩いた矢印の (多重度の境界, `multi`) ごとに、その組を持つ最後の矢印での`added.len()`。そこから後に足した値は、
+    /// その矢印をまたいでいない。
+    seen: FxHashMap<(Bound<Multiplicity>, Option<OperationId>), usize>,
 }
 
 impl Carrying<'_, '_> {
@@ -102,6 +114,7 @@ impl Carrying<'_, '_> {
                 // `drop` まで生きているので、呼び出しそのものはまたがないが、呼ばれる式と引数の評価はまたぐ
                 // (docs/spec/core-ir.md の「戻らない呼び出しの前の `drop`」)
                 let mut dropped = self.implicit_drops.get(&id);
+                let mut crossed = Arrows::default();
                 // 評価の順は `eml_hir::call_steps` だけが持つ。後で使う値は後ろの手順から決まるので、その順を逆にたどる。
                 // 引数はすべて評価してから矢印を順に適用するので、矢印 i の呼び出しの間は、後で使う値と、評価済みで
                 // 後の矢印に渡す引数を持つ (docs/spec/effects.md の「継続の多重度と持ち越し規則」)
@@ -116,14 +129,21 @@ impl Carrying<'_, '_> {
                                     _ => Across::Row(row),
                                 };
                                 let crossing = self.crossing(across);
-                                self.carry(id, live, &crossing, &CallKind::Call);
+                                self.carry_arrow(id, live, &crossing, &mut crossed);
                             }
                             if index == 0 {
                                 live.insert(self.evaluated(*callee));
                             }
-                            live.insert(self.evaluated(args[index]));
+                            let arg = self.evaluated(args[index]);
+                            if live.insert(arg) {
+                                crossed.position.insert(arg, crossed.added.len());
+                                crossed.added.push(arg);
+                            }
                         }
                         EvalStep::Eval(expr) => {
+                            // 重複を除けるのは、最初の矢印から後は矢印の手順だけが生きている値の集合を変えたことに依る
+                            // (`eml_hir::call_steps`)
+                            crossed = Arrows::default();
                             if let Some(locals) = dropped.take() {
                                 live.extend(locals.iter().map(|&local| Held::Local(local)));
                             }
@@ -212,7 +232,14 @@ impl Carrying<'_, '_> {
                         let value = CarriedValue::HandlerState {
                             init: body.exprs[*init].range,
                         };
-                        self.carry_value(id, ty, value, &outer, &CallKind::Handle);
+                        self.carry_value(
+                            id,
+                            ty,
+                            value,
+                            &outer.mults,
+                            outer.multi,
+                            &CallKind::Handle,
+                        );
                     }
                     let across = self.crossing(Across::Row(body_row));
                     for local in body.closure_captures(&ret.closure) {
@@ -225,7 +252,14 @@ impl Carrying<'_, '_> {
                             binding: data.range,
                             clause: ret.range,
                         };
-                        self.carry_value(id, ty, value, &across, &CallKind::Handle);
+                        self.carry_value(
+                            id,
+                            ty,
+                            value,
+                            &across.mults,
+                            across.multi,
+                            &CallKind::Handle,
+                        );
                     }
                 }
                 self.function(handled.body);
@@ -297,7 +331,14 @@ impl Carrying<'_, '_> {
                             name: data.name.clone(),
                             decl: data.range,
                         };
-                        self.carry_value(id, state.ty, value, &outer, &CallKind::Var);
+                        self.carry_value(
+                            id,
+                            state.ty,
+                            value,
+                            &outer.mults,
+                            outer.multi,
+                            &CallKind::Var,
+                        );
                     }
                 }
                 let mut scope_live = Live::new();
@@ -358,8 +399,10 @@ impl Carrying<'_, '_> {
 
     /// `across` の多重度の成分と、報告が指す `multi` の操作。持っている値によらないので、値ごとでなく、またぐ式
     /// ごとに1回だけ求める。どの成分も `Never` か `Once` に決まっていれば、制約は破れないので成分を空にする。
+    /// 等しい成分は最初の順で1つだけ残す。2つの`multi`のエフェクトのラベルはどちらも`Multi`を与え、2つ目は同じ制約を
+    /// 繰り返すだけだからである。
     fn crossing(&self, across: Across<'_>) -> Crossing {
-        let mults = match across {
+        let mut mults = match across {
             Across::Row(row) => self.table.row_multiplicities(row),
             Across::Operation(op) => vec![Bound::Const(self.table.operation_multiplicity(op))],
         };
@@ -372,6 +415,14 @@ impl Carrying<'_, '_> {
                 multi: None,
             };
         }
+        let mut kept = 0;
+        for index in 0..mults.len() {
+            if !mults[..kept].contains(&mults[index]) {
+                mults[kept] = mults[index];
+                kept += 1;
+            }
+        }
+        mults.truncate(kept);
         let multi = if self.reliable {
             self.multi_operation(across)
         } else {
@@ -387,8 +438,58 @@ impl Carrying<'_, '_> {
         }
         for &value in held {
             if let Some((ty, carried)) = self.held(value) {
-                self.carry_value(at, ty, carried, crossing, call);
+                self.carry_value(at, ty, carried, &crossing.mults, crossing.multi, call);
             }
+        }
+    }
+
+    /// 呼び出しの矢印の1つ。`carry`が出すものから、この呼び出しで先に歩いた矢印が同じ値、多重度の境界、`multi`で
+    /// すでに出した制約を除いて出す。除いた制約は先のものと等しく、報告する違反も残る持ち越し (最も早い出どころ、
+    /// 同じならば先のもの) も、後の等しい制約には依らない。
+    fn carry_arrow(&mut self, at: ExprId, live: &Live, crossing: &Crossing, crossed: &mut Arrows) {
+        if crossing.mults.is_empty() {
+            return;
+        }
+        let starts: Vec<Option<usize>> = crossing
+            .mults
+            .iter()
+            .map(|&mult| crossed.seen.get(&(mult, crossing.multi)).copied())
+            .collect();
+        let mut new_mults = Vec::with_capacity(crossing.mults.len());
+        let mut emit = |this: &mut Self, value: Held, position: Option<usize>| {
+            new_mults.clear();
+            for (&mult, start) in crossing.mults.iter().zip(&starts) {
+                let new = match start {
+                    None => true,
+                    Some(start) => position.is_some_and(|p| p >= *start),
+                };
+                if new && !matches!(mult, Bound::Const(Multiplicity::Never | Multiplicity::Once)) {
+                    new_mults.push(mult);
+                }
+            }
+            if !new_mults.is_empty()
+                && let Some((ty, carried)) = this.held(value)
+            {
+                this.carry_value(at, ty, carried, &new_mults, crossing.multi, &CallKind::Call);
+            }
+        };
+        if starts.iter().any(Option::is_none) {
+            for &value in live {
+                emit(self, value, crossed.position.get(&value).copied());
+            }
+        } else if let Some(&from) = starts.iter().flatten().min() {
+            let mut values: Vec<(Held, usize)> = (from..crossed.added.len())
+                .map(|p| (crossed.added[p], p))
+                .collect();
+            values.sort_unstable();
+            for (value, p) in values {
+                emit(self, value, Some(p));
+            }
+        }
+        for &mult in &crossing.mults {
+            crossed
+                .seen
+                .insert((mult, crossing.multi), crossed.added.len());
         }
     }
 
@@ -397,10 +498,11 @@ impl Carrying<'_, '_> {
         at: ExprId,
         ty: Ty,
         value: CarriedValue,
-        crossing: &Crossing,
+        mults: &[Bound<Multiplicity>],
+        multi: Option<OperationId>,
         call: &CallKind,
     ) {
-        if crossing.mults.is_empty() {
+        if mults.is_empty() {
             return;
         }
         let origin = if self.reliable {
@@ -411,7 +513,7 @@ impl Carrying<'_, '_> {
                 },
                 reason: KindReason::CarriedAcross {
                     value,
-                    multi: crossing.multi,
+                    multi,
                     call: call.clone(),
                 },
             })
@@ -419,7 +521,7 @@ impl Carrying<'_, '_> {
             Provenance::Suppressed
         };
         let previous = self.table.set_kind_origin(origin);
-        self.table.carry(ty, &crossing.mults);
+        self.table.carry(ty, mults);
         self.table.set_kind_origin(previous);
     }
 
@@ -465,5 +567,95 @@ impl Carrying<'_, '_> {
                 Some((ty, CarriedValue::Temporary(self.body.exprs[expr].range)))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use eml_hir::OperationId;
+
+    use crate::kind::{Bound, Carry, KindReason, Provenance};
+    use crate::ty::Multiplicity;
+
+    /// 持ち越しのパスが`name`の本体に足す持ち越しの制約。
+    fn carries(text: &str, name: &str) -> Vec<Carry> {
+        let (program, files) = crate::test_program_with_files(text);
+        let context = crate::context::Context::new(&program);
+        let signatures = crate::check::signatures(&program, &context);
+        let mut types = crate::TypeStore::new(&program, context.data_kinds.clone());
+        let id = program
+            .functions()
+            .find(|(_, function)| function.name == name)
+            .map(|(id, _)| id)
+            .unwrap();
+        let (mut body, diagnostics) =
+            crate::check::check_body(&program, &files, &context, &signatures, id, &mut types)
+                .unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        body.take_problem().carries
+    }
+
+    /// `run`は、与えた関数を1つの呼び出しで適用する。`step`は`choose`を、`other`は`pick`を行い、どちらも`multi`
+    /// である。`both`は両方を行うので、そのrowは`Multi`を2つ与える。
+    fn chain(arrows: &[&str]) -> String {
+        let mut text = String::from(
+            "effect Choose where\n  multi choose : Unit -> Bool\n\n\
+             effect Pick where\n  multi pick : Unit -> Bool\n\n\
+             step : a -> <Choose> a\nstep x = if choose () then x else x\n\n\
+             other : a -> <Pick> a\nother x = if pick () then x else x\n\n\
+             both : a -> <Choose, Pick> a\nboth x = if choose () && pick () then x else x\n\n\
+             run : Unit -> <Choose, Pick> Int\nrun () = ",
+        );
+        for arrow in arrows {
+            text.push_str(arrow);
+            text.push(' ');
+        }
+        text.push_str("5\n");
+        text
+    }
+
+    type Key = (u32, Bound<Multiplicity>, Option<OperationId>);
+
+    /// 制約ごとの値、境界、`multi`と、それらがすべて違うか。
+    fn keys(carries: &[Carry]) -> (Vec<Key>, bool) {
+        let keys: Vec<Key> = carries
+            .iter()
+            .map(|carry| {
+                let Provenance::At(origin) = &carry.origin else {
+                    panic!("a reliable body gives every carry an origin");
+                };
+                let KindReason::CarriedAcross { value, multi, .. } = &origin.reason else {
+                    panic!("the carry pass gives `CarriedAcross`");
+                };
+                (u32::from(value.key().start()), carry.mult, *multi)
+            })
+            .collect();
+        let distinct: rustc_hash::FxHashSet<Key> = keys.iter().copied().collect();
+        let all_distinct = distinct.len() == keys.len();
+        (keys, all_distinct)
+    }
+
+    #[test]
+    fn a_value_held_across_many_arrows_of_one_row_is_carried_once() {
+        let (keys, distinct) = keys(&carries(&chain(&["step"; 64]), "run"));
+        assert!(distinct);
+        assert_eq!(keys.len(), 62);
+    }
+
+    #[test]
+    fn a_value_held_across_arrows_of_two_multi_operations_is_carried_once_per_operation() {
+        let arrows: Vec<&str> = (0..64)
+            .map(|i| if i % 2 == 0 { "step" } else { "other" })
+            .collect();
+        let (keys, distinct) = keys(&carries(&chain(&arrows), "run"));
+        assert!(distinct);
+        assert_eq!(keys.len(), 62 + 61);
+    }
+
+    #[test]
+    fn a_row_with_two_multi_effects_carries_a_value_once() {
+        let (keys, distinct) = keys(&carries(&chain(&["both"; 64]), "run"));
+        assert!(distinct);
+        assert_eq!(keys.len(), 62);
     }
 }

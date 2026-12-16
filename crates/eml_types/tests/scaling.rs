@@ -419,3 +419,17 @@ fn a_long_curried_application() {
 fn a_long_partial_application() {
     assert_linear_deep(partial_application);
 }
+
+/// どの矢印も`multi`の操作を行うので、どの引数も、それより前の矢印をすべてまたぐ。
+fn curried_application_with_a_multi_effect(n: usize) -> String {
+    format!(
+        "effect Choose where\n  multi choose : Unit -> Bool\n\nstep : a -> <Choose> a\nstep x = if choose () then x else x\n\nrun : Unit -> <Choose> Int\nrun () = {}5\n",
+        "step ".repeat(n)
+    )
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn a_long_curried_application_with_a_multi_effect() {
+    assert_linear_deep(curried_application_with_a_multi_effect);
+}
