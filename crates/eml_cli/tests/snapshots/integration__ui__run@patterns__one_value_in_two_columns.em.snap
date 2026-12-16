@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/patterns/one_value_in_two_columns.em
+---
+--- stdout ---
+2
+0
+4
+3
+9
+1
+0
+--- stderr ---

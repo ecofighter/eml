@@ -47,7 +47,7 @@ pub(super) enum ConValue {
     Made(Atom),
     Data(ConstructorId, TypeId),
     Tuple(TypeId),
-    /// ガードの節点が開いた変数 (`Path`)。作るときは、その変数の構築子とReprと印で組み直す。
+    /// ガードの節点が開いた変数(`Path`)。作るときは、その変数の構築子とReprと印で組み直す。
     Opened(Ctor, VarId),
 }
 
@@ -118,19 +118,22 @@ enum Decision {
         arm: usize,
         bound: Vec<(LocalId, Occ)>,
     },
-    /// 腕`arm`のガード`guard`の節点。真なら葉 (`bound`は`Leaf`と同じ) へ、偽なら下の行の決定木`next`へ進む。
-    Guard {
-        arm: usize,
-        guard: ExprId,
-        bound: Vec<(LocalId, Occ)>,
+    /// ガードの節点の鎖。節点`(arm, guard, bound)`を順に試し、腕`arm`のガード`guard`が真なら葉(`bound`は`Leaf`と
+    /// 同じ)へ、偽なら次の節点へ進む。最後の節点が偽なら下の行の決定木`next`へ進む。
+    Guards {
+        nodes: Vec<GuardNode>,
         next: Box<Decision>,
     },
 }
 
-/// 決定木を出している道 (docs/spec/core-ir.md の「変換の規則」)。今のブロックまでに`switch`の場合と`unpack`で分けた
-/// 変数と、その構築子と欄の変数を、外から順に持つ。部分木の前に積み、後で降ろす。`open`は、ガードの節点が開いた道の
-/// 長さである。開いた道の上の`unr`でない変数は、ガードの呼び出しの前に死んでいなければならないので、`emit`はその
-/// 変数を名指さず、欄から組み直す。欄の変数を持つ場合だけを積むので、欄のない場合の値は開かない。
+/// ガードの節点の、腕とガードと葉で束ねる変数。
+type GuardNode = (usize, ExprId, Vec<(LocalId, Occ)>);
+
+/// 決定木を出している道(docs/spec/core-ir.mdの「変換の規則」)。今のブロックまでに`switch`の場合と`unpack`で分けた
+/// 開ける変数と、その構築子と欄の変数を、外から順に持つ。部分木の前に積み、後で降ろす。`open`は、ガードの節点が
+/// 開いた道の長さである。開いた道の上の変数は、ガードの呼び出しの前に死んでいなければならないので、`emit`はその
+/// 変数を名指さず、欄から組み直す。開ける変数は、欄の変数を持つ`unr`でない変数である。`unr`の変数は2つの列に
+/// 現れて1本の道で2度分けられうるが、ガードの呼び出しをまたいで生きてよいので、道に積まない。
 #[derive(Default)]
 pub(super) struct Path {
     steps: Vec<(VarId, Ctor, Vec<VarId>)>,
@@ -616,9 +619,9 @@ impl FnLowering<'_> {
     }
 
     /// 行列から決定木を作る。最初の行がすべてワイルドカードなら葉にし、ガードを持てばガードの節点にする。そうでなければ、
-    /// 最初の行で値を調べるいちばん左の欄を選ぶ。出現の頭が分かっていれば、その場で case を選んで続ける。
-    /// `Attempt::Static` なら、値を調べる必要が出たところで `None` を返し、変数を作らない。行列は網羅性の検査を
-    /// 通っていて、ガードのある行は値を覆わないので、空にならない (docs/spec/core-ir.md の「変換の規則」)。
+    /// 最初の行で値を調べるいちばん左の欄を選ぶ。出現の頭が分かっていれば、その場でcaseを選んで続ける。
+    /// `Attempt::Static`なら、値を調べる必要が出たところで`None`を返し、変数を作らない。行列は網羅性の検査を
+    /// 通っていて、ガードのある行は値を覆わないので、空にならない(docs/spec/core-ir.mdの「変換の規則」)。
     fn decide(&mut self, occs: &[Occ], mut rows: Vec<Row>, attempt: Attempt) -> Option<Decision> {
         let body = self.ctx.body;
         let hir = self.ctx.hir;
@@ -691,9 +694,9 @@ impl FnLowering<'_> {
     }
 
     /// 最初の行がすべてワイルドカードでガードを持つ行列。そうした行が続く間、行ごとにガードの節点を作り、その腕の
-    /// 続く行 (orパターンのほかの選択肢) も飛ばす。ガードが偽なら同じ腕のほかの選択肢を試さないためである。残りの行の
+    /// 続く行(orパターンのほかの選択肢)も飛ばす。ガードが偽なら同じ腕のほかの選択肢を試さないためである。残りの行の
     /// 決定木を、節点の偽の辺にする。静的な試みは葉を1つと仮定するので、何も作らずに諦める
-    /// (docs/spec/core-ir.md の「変換の規則」)。
+    /// (docs/spec/core-ir.mdの「変換の規則」)。
     fn guarded(&mut self, occs: &[Occ], mut rows: Vec<Row>, attempt: Attempt) -> Option<Decision> {
         if matches!(attempt, Attempt::Static) {
             return None;
@@ -719,16 +722,11 @@ impl FnLowering<'_> {
             }
         }
         let rest = rows.split_off(at);
-        let mut next = self.decide(occs, rest, attempt)?;
-        for (arm, guard, bound) in nodes.into_iter().rev() {
-            next = Decision::Guard {
-                arm,
-                guard,
-                bound,
-                next: Box::new(next),
-            };
-        }
-        Some(next)
+        let next = self.decide(occs, rest, attempt)?;
+        Some(Decision::Guards {
+            nodes,
+            next: Box::new(next),
+        })
     }
 
     /// コンストラクタが1つだけの型 (タプルを含む) の欄。値を調べずに `unpack` で分解する (docs/spec/core-ir.md)。
@@ -973,18 +971,14 @@ impl FnLowering<'_> {
             Decision::Leaf { arm, bound } => {
                 self.leaf(ctx, arm, &bound, root, attempt, Vec::new());
             }
-            Decision::Guard {
-                arm,
-                guard,
-                bound,
-                next,
-            } => self.guard_node(ctx, arm, guard, &bound, *next, root, attempt),
+            Decision::Guards { nodes, next } => self.guards(ctx, nodes, *next, root, attempt),
         }
     }
 
-    /// 道に`step`を積んで`f`を走らせ、降ろす。
+    /// 開ける値の`step`なら道に積んで`f`を走らせ、降ろす。`unr`でない値は1つの列にしか現れないので、1本の道で
+    /// 2度分けない。
     fn along(&mut self, step: Option<(VarId, Ctor, Vec<VarId>)>, f: impl FnOnce(&mut Self)) {
-        let Some(step) = step else {
+        let Some(step) = step.filter(|(value, ..)| self.builder.mark(*value) != Mark::Unr) else {
             f(self);
             return;
         };
@@ -998,11 +992,11 @@ impl FnLowering<'_> {
         self.path.index.remove(&value);
     }
 
-    /// ガードの節点で開いた変数なら、その構築子の出現。欄はアトムのまま持ち、読む所がまたこの関数で開く。印が`unr`の
-    /// 変数は開かない。ガードの呼び出しをまたいで生きていてよいためである (docs/spec/core-ir.md の「変換の規則」)。
+    /// ガードの節点で開いた変数なら、その構築子の出現。欄はアトムのまま持ち、読む所がまたこの関数で開く
+    /// (docs/spec/core-ir.mdの「変換の規則」)。
     fn opened(&self, var: VarId) -> Option<Occ> {
         let &at = self.path.index.get(&var)?;
-        if at >= self.path.open || self.builder.mark(var) == Mark::Unr {
+        if at >= self.path.open {
             return None;
         }
         let (_, ctor, fields) = &self.path.steps[at];
@@ -1017,8 +1011,8 @@ impl FnLowering<'_> {
         })
     }
 
-    /// 葉。枝のパターンの変数と、枝が使えば値全体を作り、使わない値を drop して、枝のラベルへ向かう。`built`は、
-    /// この葉を支配するブロックでもう作った値である (ガードの引数)。
+    /// 葉。枝のパターンの変数と、枝が使えば値全体を作り、使わない値をdropして、枝のラベルへ向かう。`built`は、
+    /// この葉を支配するブロックでもう作った値である(ガードの引数)。
     fn leaf(
         &mut self,
         ctx: CtxId,
@@ -1050,22 +1044,47 @@ impl FnLowering<'_> {
         self.builder.jump(label, args);
     }
 
-    /// ガードの節点。道の上の`unr`でない変数をすべて開き、ガードの関数を呼んで、真なら腕の葉へ、偽なら`next`へ進む。
-    /// 開くので、ガードの呼び出しをまたいで生きる持ち主はなく、`Lin`の欄と持ち主が同時に生きることもない。引数と葉は
-    /// 同じ`built`の表で作るので、ガードに渡した値を葉も使う。ガードが値全体の別名を使うなら、値をここで1度だけ作り、
-    /// 両方の辺はそれを値全体とする (docs/spec/core-ir.md の「変換の規則」)。
-    #[expect(clippy::too_many_arguments, reason = "the parts of one guard node")]
+    /// ガードの節点の鎖。道の上の変数をすべて開き、節点ごとにガードの関数を呼んで、真なら腕の葉へ進み、偽の辺で次の
+    /// 節点を続ける。最後の偽の辺は`next`へ進む。節点の数だけ再帰しないので、鎖が長くてもRustのスタックを使わない。
+    /// 開くので、ガードの呼び出しをまたいで生きる持ち主はなく、`Lin`の欄と持ち主が同時に生きることもない。ガードが
+    /// 値全体の別名を使うなら、値をその節点で1度だけ作り、そこから先の節点と辺はそれを値全体とする
+    /// (docs/spec/core-ir.mdの「変換の規則」)。
+    fn guards(
+        &mut self,
+        ctx: CtxId,
+        nodes: Vec<GuardNode>,
+        next: Decision,
+        root: &Occ,
+        attempt: Attempt,
+    ) {
+        let opened = mem::replace(&mut self.path.open, self.path.steps.len());
+        let mut whole = None;
+        for (arm, guard, bound) in nodes {
+            let made = self.guard_node(
+                ctx,
+                arm,
+                guard,
+                &bound,
+                whole.as_ref().unwrap_or(root),
+                attempt,
+            );
+            whole = made.map(Occ::Atom).or(whole);
+        }
+        self.emit(next, ctx, whole.as_ref().unwrap_or(root), attempt);
+        self.path.open = opened;
+    }
+
+    /// ガードの節点を1つ出す。ガードの関数を呼び、真の辺に腕の葉を出して、偽の辺のブロックで終わる。引数と葉は同じ
+    /// `built`の表で作るので、ガードに渡した値を葉も使う。ガードが値全体の別名を使うなら、ここで作った値全体を返す。
     fn guard_node(
         &mut self,
         ctx: CtxId,
         arm: usize,
         guard: ExprId,
         bound: &[(LocalId, Occ)],
-        next: Decision,
         root: &Occ,
         attempt: Attempt,
-    ) {
-        let opened = mem::replace(&mut self.path.open, self.path.steps.len());
+    ) -> Option<Atom> {
         let alias = self.match_ctx(ctx).alias;
         let (function, captured) = self.guard_function(guard);
         let mut built = Vec::new();
@@ -1074,7 +1093,7 @@ impl FnLowering<'_> {
         for &local in &captured {
             let arg = if Some(local) == alias {
                 let value = self.materialize_once(root, &mut built);
-                whole = Some(Occ::Atom(value));
+                whole = Some(value);
                 value
             } else if let Some((_, occ)) = bound.iter().find(|(bound, _)| *bound == local) {
                 self.materialize_once(occ, &mut built)
@@ -1099,18 +1118,24 @@ impl FnLowering<'_> {
             .data_layout(self.ctx.hir, self.ctx.store, self.ctx.hir.lang.bool);
         let (on_false, on_true) = self.builder.branch_bool(result, layout);
         self.builder.set_at(previous);
-        let root = whole.as_ref().unwrap_or(root);
-        self.builder.reopen(on_false);
-        self.emit(next, ctx, root, attempt);
+        let whole_occ = whole.map(Occ::Atom);
         self.builder.reopen(on_true);
-        self.leaf(ctx, arm, bound, root, attempt, built);
-        self.path.open = opened;
+        self.leaf(
+            ctx,
+            arm,
+            bound,
+            whole_occ.as_ref().unwrap_or(root),
+            attempt,
+            built,
+        );
+        self.builder.reopen(on_false);
+        whole
     }
 
     /// ガード`guard`を持ち上げた関数`<instance>$guardN`と、その捕まえる変数。ガードごとに1度だけ持ち上げる。捕まえる
-    /// 変数は、ガードが使うガードの外の局所変数 (腕のパターンの変数を含む) で、ローカル関数はその持ち上げの捕まえる
+    /// 変数は、ガードが使うガードの外の局所変数(腕のパターンの変数を含む)で、ローカル関数はその持ち上げの捕まえる
     /// 変数に置き換え、変数の番号の順に並べる。どれも`Unr`なので、引数をそのまま渡し、呼び出しの後も使える。持ち上げた
-    /// ローカル関数と同じく直接呼ばれるために生まれるので、内部の関数でない (docs/spec/core-ir.md の「変換の規則」)。
+    /// ローカル関数と同じく直接呼ばれるために生まれるので、内部の関数でない(docs/spec/core-ir.mdの「変換の規則」)。
     fn guard_function(&mut self, guard: ExprId) -> (FnIdx, Vec<LocalId>) {
         if let Some(lifted) = self.guards.get(&guard) {
             return lifted.clone();
@@ -1127,7 +1152,7 @@ impl FnLowering<'_> {
         let source =
             ctx.nested_source(self.program, SourceKind::Guard, ctx.body.exprs[guard].range);
         let function = self.program.reserve(captured.len());
-        // ガードはそれを含む関数の row で動くので、その関数と同じ印にする
+        // ガードはそれを含む関数のrowで動くので、その関数と同じ印にする
         let core = FnLowering::new(ctx, &mut *self.program, self.yields).lower(
             &name,
             false,
@@ -1210,7 +1235,7 @@ impl FnLowering<'_> {
         };
         let body = self.ctx.body;
         let hir = self.ctx.hir;
-        // ガードが別名を使っても、ガードの節点が値全体を作る (docs/spec/core-ir.md の「translate が決める印」)
+        // ガードが別名を使っても、ガードの節点が値全体を作る(docs/spec/core-ir.mdの「translateが決める印」)
         let aliased = context.passes_alias.iter().any(|&passes| passes)
             || context.alias.is_some_and(|alias| {
                 context
@@ -1338,7 +1363,7 @@ impl FnLowering<'_> {
         }
     }
 
-    /// 出現`occ`が開いた変数なら、その構築子の出現 (`opened`)。
+    /// 出現`occ`が開いた変数なら、その構築子の出現(`opened`)。
     fn resolve(&self, occ: Occ) -> Occ {
         match occ {
             Occ::Atom(Atom::Var(var)) => self.opened(var).unwrap_or(occ),

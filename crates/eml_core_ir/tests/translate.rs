@@ -4813,3 +4813,67 @@ fn a_guard_takes_a_local_functions_captures() {
     }
     "#);
 }
+
+#[test]
+fn one_list_in_two_columns_is_switched_twice() {
+    // 同じ`unr`の変数が2つの列にあると、1本の道で2度分ける。道に積むのは開ける値だけである
+    let text = "both : List Int -> <Panic> Int\nboth xs = match (xs, xs) with\n  | (a :: _, b :: _) -> a + b\n  | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (both [1, 2]))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "both"), @r#"
+    fn both(xs.0: tobj) -> int {
+      switch xs.0 Prelude.List { #1(a.1: int, x.2: tobj) -> b1, _ -> b2 }
+    b1:
+      switch xs.0 Prelude.List { #1(b.3: int, x.4: tobj) -> b3, _ -> b4 }
+    b2:
+      jump b5()
+    b3:
+      let t.5: int = extern "Prelude.Num Int.+"(a.1, b.3)
+      return t.5
+    b4:
+      jump b5()
+    b5:
+      return 0
+    }
+    "#);
+}
+
+#[test]
+fn a_value_and_its_copy_in_two_columns_are_switched_twice() {
+    let text = "data T = | A Int | B Int\n\nboth : T -> <Panic> Int\nboth t =\n  let u = t\n  match (t, u) with\n    | (A a, A b) -> a + b\n    | (B a, _) -> a\n    | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (both (A 2)))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "both"), @r#"
+    fn both(t.0: obj) -> int {
+      switch t.0 T { #0(a.1: int) -> b1, #1(a.3: int) -> b2 }
+    b1:
+      switch t.0 T { #0(b.2: int) -> b3, _ -> b4 }
+    b2:
+      return a.3
+    b3:
+      let t.4: int = extern "Prelude.Num Int.+"(a.1, b.2)
+      return t.4
+    b4:
+      return 0
+    }
+    "#);
+}
+
+#[test]
+fn a_long_chain_of_guarded_catch_alls_is_emitted_without_deep_recursion() {
+    // ガードの節点の鎖はループで出すので、腕の数だけRustのスタックを使わない。どの節点も`switch`を1つ出す
+    const COUNT: usize = 4_000;
+    let mut text = String::from("f : Int -> <Panic> Int\nf n = match n with\n");
+    for i in 0..COUNT {
+        text.push_str(&format!("  | m when m == {i} -> {i}\n"));
+    }
+    text.push_str("  | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 7))");
+    let program = eml_test_support::core_until(text.as_str(), Pass::Translate);
+    let f = program
+        .functions
+        .iter()
+        .find(|function| function.name == "f")
+        .expect("f");
+    let switches = f
+        .blocks
+        .iter()
+        .filter(|block| matches!(block.term.kind, eml_core_ir::TermKind::Switch { .. }))
+        .count();
+    assert_eq!(switches, COUNT);
+}
