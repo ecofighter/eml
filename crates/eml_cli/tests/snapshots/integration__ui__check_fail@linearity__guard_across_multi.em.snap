@@ -3,13 +3,6 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/linearity/guard_across_multi.em
 ---
-[E0004] Error: guards are not supported yet
-   ╭─[ check-fail/linearity/guard_across_multi.em:9:12 ]
-   │
- 9 │   | g when choose () -> FileIn.close g
-   │            ────┬────  
-   │                ╰────── this is implemented in a later stage
-───╯
 [E3006] Error: `f` must be used exactly once, but it is kept alive across a call that may resume more than once
    ╭─[ check-fail/linearity/guard_across_multi.em:9:12 ]
    │

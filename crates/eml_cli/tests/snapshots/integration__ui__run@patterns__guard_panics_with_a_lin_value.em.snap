@@ -1,0 +1,12 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/patterns/guard_panics_with_a_lin_value.em
+---
+--- stdout ---
+Ok 20
+Ok (-3)
+Err "too big"
+Err "too big"
+Ok 50
+--- stderr ---

@@ -3,13 +3,6 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/linearity/guard_uses_linear_field.em
 ---
-[E0004] Error: guards are not supported yet
-    ╭─[ check-fail/linearity/guard_uses_linear_field.em:13:21 ]
-    │
- 13 │   | Opened f 0 when ready f -> FileIn.close f
-    │                     ───┬───  
-    │                        ╰───── this is implemented in a later stage
-────╯
 [E3009] Error: `f` is used in a guard, but it is not `Unr`
     ╭─[ check-fail/linearity/guard_uses_linear_field.em:13:27 ]
     │

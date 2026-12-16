@@ -11,14 +11,15 @@ use eml_hir::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::{Rhs, StmtKind, TermKind};
+use crate::{Call, Rhs, StmtKind, TermKind};
+use eml_lir::origins::SourceKind;
 use eml_lir::{
-    Atom, BlockId, Case, CasePattern, Ctor, LayoutId, Mark, Repr, TUPLE, VarId, VarInfo,
+    Atom, BlockId, Case, CasePattern, Ctor, FnIdx, LayoutId, Mark, Repr, TUPLE, VarId, VarInfo,
 };
 use eml_types::TypeId;
 
 use super::types::mark;
-use super::{Ctx, CtxId, Exit, FnLowering};
+use super::{Ctx, CtxId, Exit, FnLowering, lifted_captures};
 use crate::builder::Label;
 
 /// 値の出現 (docs/spec/core-ir.md)。`Con` は頭のコンストラクタが分かっている値で、タプルはタグ 0 の
@@ -46,6 +47,8 @@ pub(super) enum ConValue {
     Made(Atom),
     Data(ConstructorId, TypeId),
     Tuple(TypeId),
+    /// ガードの節点が開いた変数 (`Path`)。作るときは、その変数の構築子とReprと印で組み直す。
+    Opened(Ctor, VarId),
 }
 
 /// 1つの葉で作った `con` の命令。同じ命令は同じ値を作るので、`unr` の値はこれで1つにまとめる。
@@ -67,6 +70,10 @@ pub(super) struct Known {
 pub(super) struct MatchCtx {
     /// 枝の順のパターン。
     pats: Vec<PatId>,
+    /// 枝の順のガード。
+    guards: Vec<Option<ExprId>>,
+    /// `let x = S`の直後の本体が`match x`である形の`x`。
+    alias: Option<LocalId>,
     /// 枝のラベル。引数はパターンの変数 (`Body::pat_bindings` の順) で、`alias` を使う枝はその後に値全体を受ける。
     arms: Vec<Label>,
     /// 枝が、`let x = S` の直後の本体が `match x` である形の `x` を受けるか。
@@ -111,6 +118,24 @@ enum Decision {
         arm: usize,
         bound: Vec<(LocalId, Occ)>,
     },
+    /// 腕`arm`のガード`guard`の節点。真なら葉 (`bound`は`Leaf`と同じ) へ、偽なら下の行の決定木`next`へ進む。
+    Guard {
+        arm: usize,
+        guard: ExprId,
+        bound: Vec<(LocalId, Occ)>,
+        next: Box<Decision>,
+    },
+}
+
+/// 決定木を出している道 (docs/spec/core-ir.md の「変換の規則」)。今のブロックまでに`switch`の場合と`unpack`で分けた
+/// 変数と、その構築子と欄の変数を、外から順に持つ。部分木の前に積み、後で降ろす。`open`は、ガードの節点が開いた道の
+/// 長さである。開いた道の上の`unr`でない変数は、ガードの呼び出しの前に死んでいなければならないので、`emit`はその
+/// 変数を名指さず、欄から組み直す。欄の変数を持つ場合だけを積むので、欄のない場合の値は開かない。
+#[derive(Default)]
+pub(super) struct Path {
+    steps: Vec<(VarId, Ctor, Vec<VarId>)>,
+    index: FxHashMap<VarId, usize>,
+    open: usize,
 }
 
 /// 行列の欄。特殊化で増えたワイルドカードは、HIR のパターンを持たない。
@@ -246,6 +271,7 @@ fn shape_args<'a>(hir: &HirProgram, head: Head<'a>, tag: u32) -> Option<&'a [Pat
 struct Row {
     cells: Vec<Cell>,
     arm: usize,
+    guard: Option<ExprId>,
     /// これまでに通った欄で、変数のパターンが受けた出現。
     bound: Vec<(LocalId, Occ)>,
 }
@@ -277,11 +303,18 @@ impl FnLowering<'_> {
         exit: Exit,
     ) {
         let pats = arms.iter().map(|arm| arm.pat).collect();
+        let guards = arms.iter().map(|arm| arm.guard).collect();
         let passes_alias = arms
             .iter()
             .map(|arm| alias.is_some_and(|alias| self.uses(arm.body, alias)))
             .collect();
-        let labels = self.scrutinize(Scrutinee::Expr(scrutinee), pats, alias, passes_alias);
+        let labels = self.scrutinize(
+            Scrutinee::Expr(scrutinee),
+            pats,
+            guards,
+            alias,
+            passes_alias,
+        );
         for (arm, label) in arms.iter().zip(labels) {
             if let Some(args) = self.builder.resolve(label) {
                 self.bind_arm(arm.pat, alias, args);
@@ -300,7 +333,8 @@ impl FnLowering<'_> {
 
     /// `destructure`の本体。決定木の文と終端は、パターンの位置を持つ。
     fn destructure_here(&mut self, pat: PatId, scrutinee: Scrutinee) {
-        let [label] = self.scrutinize(scrutinee, vec![pat], None, vec![false])[..] else {
+        let [label] = self.scrutinize(scrutinee, vec![pat], vec![None], None, vec![false])[..]
+        else {
             unreachable!("one pattern has one label");
         };
         let args = self
@@ -332,6 +366,7 @@ impl FnLowering<'_> {
         &mut self,
         scrutinee: Scrutinee,
         pats: Vec<PatId>,
+        guards: Vec<Option<ExprId>>,
         alias: Option<LocalId>,
         passes_alias: Vec<bool>,
     ) -> Vec<Label> {
@@ -360,6 +395,8 @@ impl FnLowering<'_> {
             .collect();
         self.contexts.push(Ctx::Match(MatchCtx {
             pats,
+            guards,
+            alias,
             arms: arms.clone(),
             passes_alias,
             unknown: Vec::new(),
@@ -415,13 +452,16 @@ impl FnLowering<'_> {
     }
 
     fn rows(&mut self, ctx: CtxId) -> Vec<Row> {
-        self.match_ctx(ctx)
+        let context = self.match_ctx(ctx);
+        context
             .pats
             .iter()
+            .zip(&context.guards)
             .enumerate()
-            .map(|(arm, &pat)| Row {
+            .map(|(arm, (&pat, &guard))| Row {
                 cells: vec![Cell::Pat(pat)],
                 arm,
+                guard,
                 bound: Vec::new(),
             })
             .collect()
@@ -454,6 +494,10 @@ impl FnLowering<'_> {
     /// 先に作っても、まとめる値のフィールドは `built` から引くだけである。
     fn materialize_once(&mut self, occ: &Occ, built: &mut Vec<(BuiltCon, Atom)>) -> Atom {
         match occ {
+            Occ::Atom(Atom::Var(var)) => match self.opened(*var) {
+                Some(opened) => self.materialize_once(&opened, built),
+                None => Atom::Var(*var),
+            },
             Occ::Atom(atom) => *atom,
             Occ::Con {
                 value: ConValue::Made(value),
@@ -469,16 +513,18 @@ impl FnLowering<'_> {
                     .iter()
                     .map(|field| self.materialize_once(field, built))
                     .collect();
-                let (layout, ty) = match *value {
-                    ConValue::Data(ctor, ty) => (
-                        self.program.ctor(self.ctx.hir, self.ctx.store, ctor).layout,
-                        ty,
-                    ),
-                    ConValue::Tuple(ty) => (self.program.tuple_layout(args.len()), ty),
+                let (ctor, repr) = match *value {
+                    ConValue::Data(ctor, ty) => {
+                        let layout = self.program.ctor(self.ctx.hir, self.ctx.store, ctor).layout;
+                        (Ctor { layout, tag: *tag }, self.type_repr(ty))
+                    }
+                    ConValue::Tuple(ty) => {
+                        let layout = self.program.tuple_layout(args.len());
+                        (Ctor { layout, tag: *tag }, self.type_repr(ty))
+                    }
+                    ConValue::Opened(ctor, var) => (ctor, self.builder.repr(var)),
                     ConValue::Made(_) => unreachable!("a made value is returned above"),
                 };
-                let ctor = Ctor { layout, tag: *tag };
-                let repr = self.type_repr(ty);
                 let key = BuiltCon { ctor, args, repr };
                 let shared = *mark == Mark::Unr;
                 if shared && let Some(&(_, atom)) = built.iter().find(|(done, _)| *done == key) {
@@ -569,9 +615,10 @@ impl FnLowering<'_> {
         }
     }
 
-    /// 行列から決定木を作る。最初の行がすべてワイルドカードなら葉にする。そうでなければ、最初の行で値を調べる
-    /// いちばん左の欄を選ぶ。出現の頭が分かっていれば、その場で case を選んで続ける。`Attempt::Static` なら、値を
-    /// 調べる必要が出たところで `None` を返し、変数を作らない。行列は網羅性の検査を通っているので、空にならない。
+    /// 行列から決定木を作る。最初の行がすべてワイルドカードなら葉にし、ガードを持てばガードの節点にする。そうでなければ、
+    /// 最初の行で値を調べるいちばん左の欄を選ぶ。出現の頭が分かっていれば、その場で case を選んで続ける。
+    /// `Attempt::Static` なら、値を調べる必要が出たところで `None` を返し、変数を作らない。行列は網羅性の検査を
+    /// 通っていて、ガードのある行は値を覆わないので、空にならない (docs/spec/core-ir.md の「変換の規則」)。
     fn decide(&mut self, occs: &[Occ], mut rows: Vec<Row>, attempt: Attempt) -> Option<Decision> {
         let body = self.ctx.body;
         let hir = self.ctx.hir;
@@ -581,6 +628,9 @@ impl FnLowering<'_> {
             .iter()
             .position(|&cell| !matches!(head(body, hir, cell), Head::Any))
         else {
+            if first.guard.is_some() {
+                return self.guarded(occs, rows, attempt);
+            }
             return Some(leaf(body, hir, occs, rows.swap_remove(0)));
         };
         // 列のorパターンは、何よりも先に選択肢ごとの行に開く。ほかの処理は`Or`を見ない
@@ -638,6 +688,47 @@ impl FnLowering<'_> {
             (Head::Any, _) => unreachable!("the chosen column is not a wildcard"),
             (Head::Or(_), _) => unreachable!("or-patterns are expanded above"),
         }
+    }
+
+    /// 最初の行がすべてワイルドカードでガードを持つ行列。そうした行が続く間、行ごとにガードの節点を作り、その腕の
+    /// 続く行 (orパターンのほかの選択肢) も飛ばす。ガードが偽なら同じ腕のほかの選択肢を試さないためである。残りの行の
+    /// 決定木を、節点の偽の辺にする。静的な試みは葉を1つと仮定するので、何も作らずに諦める
+    /// (docs/spec/core-ir.md の「変換の規則」)。
+    fn guarded(&mut self, occs: &[Occ], mut rows: Vec<Row>, attempt: Attempt) -> Option<Decision> {
+        if matches!(attempt, Attempt::Static) {
+            return None;
+        }
+        let body = self.ctx.body;
+        let hir = self.ctx.hir;
+        let mut nodes = Vec::new();
+        let mut at = 0;
+        while let Some(row) = rows.get(at)
+            && let Some(guard) = row.guard
+            && row
+                .cells
+                .iter()
+                .all(|&cell| matches!(head(body, hir, cell), Head::Any))
+        {
+            let arm = row.arm;
+            let mut bound = row.bound.clone();
+            bind_cells(body, hir, occs, row, &mut bound);
+            nodes.push((arm, guard, bound));
+            at += 1;
+            while rows.get(at).is_some_and(|row| row.arm == arm) {
+                at += 1;
+            }
+        }
+        let rest = rows.split_off(at);
+        let mut next = self.decide(occs, rest, attempt)?;
+        for (arm, guard, bound) in nodes.into_iter().rev() {
+            next = Decision::Guard {
+                arm,
+                guard,
+                bound,
+                next: Box::new(next),
+            };
+        }
+        Some(next)
     }
 
     /// コンストラクタが1つだけの型 (タプルを含む) の欄。値を調べずに `unpack` で分解する (docs/spec/core-ir.md)。
@@ -807,6 +898,10 @@ impl FnLowering<'_> {
                 cases,
                 default,
             } => {
+                debug_assert!(
+                    !matches!(scrutinee, Atom::Var(var) if self.opened(var).is_some()),
+                    "an opened value is not switched again"
+                );
                 let targets: Vec<BlockId> =
                     cases.iter().map(|_| self.builder.new_block()).collect();
                 let default_target = default.as_ref().map(|_| self.builder.new_block());
@@ -815,7 +910,15 @@ impl FnLowering<'_> {
                     .into_iter()
                     .zip(&targets)
                     .map(|((pattern, fields, next), &target)| {
-                        nexts.push(next);
+                        let step = match (pattern, scrutinee, layout) {
+                            (CasePattern::Tag(tag), Atom::Var(value), Some(layout))
+                                if !fields.is_empty() =>
+                            {
+                                Some((value, Ctor { layout, tag }, fields.clone()))
+                            }
+                            _ => None,
+                        };
+                        nexts.push((next, step));
                         Case {
                             pattern,
                             fields,
@@ -829,9 +932,9 @@ impl FnLowering<'_> {
                     cases,
                     default: default_target,
                 });
-                for (next, target) in nexts.into_iter().zip(targets) {
+                for ((next, step), target) in nexts.into_iter().zip(targets) {
                     self.builder.reopen(target);
-                    self.emit(next, ctx, root, attempt);
+                    self.along(step, |this| this.emit(next, ctx, root, attempt));
                 }
                 if let (Some(next), Some(target)) = (default, default_target) {
                     self.builder.reopen(target);
@@ -844,14 +947,19 @@ impl FnLowering<'_> {
                 fields,
                 next,
             } => {
+                debug_assert!(
+                    self.opened(value).is_none(),
+                    "an opened value is not unpacked again"
+                );
                 let split = matches!(self.builder.repr(value), Repr::Struct(_));
                 let previous = split.then(|| self.unpacked.insert(value, fields.clone()));
+                let step = (value, ctor, fields.clone());
                 self.builder.emit(StmtKind::Unpack {
                     value,
                     ctor,
                     fields,
                 });
-                self.emit(*next, ctx, root, attempt);
+                self.along(Some(step), |this| this.emit(*next, ctx, root, attempt));
                 match previous {
                     Some(Some(fields)) => {
                         self.unpacked.insert(value, fields);
@@ -863,29 +971,175 @@ impl FnLowering<'_> {
                 }
             }
             Decision::Leaf { arm, bound } => {
-                let context = self.match_ctx(ctx);
-                let (pat, label, passes) = (
-                    context.pats[arm],
-                    context.arms[arm],
-                    context.passes_alias[arm],
-                );
-                let mut args = Vec::new();
-                let mut built = Vec::new();
-                for local in self.ctx.body.pat_bindings(pat) {
-                    let (_, occ) = bound
-                        .iter()
-                        .find(|(bound, _)| *bound == local)
-                        .expect("every pattern variable is bound on the way to its leaf");
-                    args.push(self.materialize_once(occ, &mut built));
-                }
-                if passes {
-                    args.push(self.materialize_once(root, &mut built));
-                } else {
-                    self.drop_matched_away(root, &bound, attempt);
-                }
-                self.builder.jump(label, args);
+                self.leaf(ctx, arm, &bound, root, attempt, Vec::new());
             }
+            Decision::Guard {
+                arm,
+                guard,
+                bound,
+                next,
+            } => self.guard_node(ctx, arm, guard, &bound, *next, root, attempt),
         }
+    }
+
+    /// 道に`step`を積んで`f`を走らせ、降ろす。
+    fn along(&mut self, step: Option<(VarId, Ctor, Vec<VarId>)>, f: impl FnOnce(&mut Self)) {
+        let Some(step) = step else {
+            f(self);
+            return;
+        };
+        let value = step.0;
+        let at = self.path.steps.len();
+        let previous = self.path.index.insert(value, at);
+        debug_assert!(previous.is_none(), "a value is split once on a path");
+        self.path.steps.push(step);
+        f(self);
+        self.path.steps.pop();
+        self.path.index.remove(&value);
+    }
+
+    /// ガードの節点で開いた変数なら、その構築子の出現。欄はアトムのまま持ち、読む所がまたこの関数で開く。印が`unr`の
+    /// 変数は開かない。ガードの呼び出しをまたいで生きていてよいためである (docs/spec/core-ir.md の「変換の規則」)。
+    fn opened(&self, var: VarId) -> Option<Occ> {
+        let &at = self.path.index.get(&var)?;
+        if at >= self.path.open || self.builder.mark(var) == Mark::Unr {
+            return None;
+        }
+        let (_, ctor, fields) = &self.path.steps[at];
+        Some(Occ::Con {
+            tag: ctor.tag,
+            fields: fields
+                .iter()
+                .map(|&field| Occ::Atom(Atom::Var(field)))
+                .collect(),
+            value: ConValue::Opened(*ctor, var),
+            mark: self.builder.mark(var),
+        })
+    }
+
+    /// 葉。枝のパターンの変数と、枝が使えば値全体を作り、使わない値を drop して、枝のラベルへ向かう。`built`は、
+    /// この葉を支配するブロックでもう作った値である (ガードの引数)。
+    fn leaf(
+        &mut self,
+        ctx: CtxId,
+        arm: usize,
+        bound: &[(LocalId, Occ)],
+        root: &Occ,
+        attempt: Attempt,
+        mut built: Vec<(BuiltCon, Atom)>,
+    ) {
+        let context = self.match_ctx(ctx);
+        let (pat, label, passes) = (
+            context.pats[arm],
+            context.arms[arm],
+            context.passes_alias[arm],
+        );
+        let mut args = Vec::new();
+        for local in self.ctx.body.pat_bindings(pat) {
+            let (_, occ) = bound
+                .iter()
+                .find(|(bound, _)| *bound == local)
+                .expect("every pattern variable is bound on the way to its leaf");
+            args.push(self.materialize_once(occ, &mut built));
+        }
+        if passes {
+            args.push(self.materialize_once(root, &mut built));
+        } else {
+            self.drop_matched_away(root, bound, attempt);
+        }
+        self.builder.jump(label, args);
+    }
+
+    /// ガードの節点。道の上の`unr`でない変数をすべて開き、ガードの関数を呼んで、真なら腕の葉へ、偽なら`next`へ進む。
+    /// 開くので、ガードの呼び出しをまたいで生きる持ち主はなく、`Lin`の欄と持ち主が同時に生きることもない。引数と葉は
+    /// 同じ`built`の表で作るので、ガードに渡した値を葉も使う。ガードが値全体の別名を使うなら、値をここで1度だけ作り、
+    /// 両方の辺はそれを値全体とする (docs/spec/core-ir.md の「変換の規則」)。
+    #[expect(clippy::too_many_arguments, reason = "the parts of one guard node")]
+    fn guard_node(
+        &mut self,
+        ctx: CtxId,
+        arm: usize,
+        guard: ExprId,
+        bound: &[(LocalId, Occ)],
+        next: Decision,
+        root: &Occ,
+        attempt: Attempt,
+    ) {
+        let opened = mem::replace(&mut self.path.open, self.path.steps.len());
+        let alias = self.match_ctx(ctx).alias;
+        let (function, captured) = self.guard_function(guard);
+        let mut built = Vec::new();
+        let mut whole = None;
+        let mut args = Vec::with_capacity(captured.len());
+        for &local in &captured {
+            let arg = if Some(local) == alias {
+                let value = self.materialize_once(root, &mut built);
+                whole = Some(Occ::Atom(value));
+                value
+            } else if let Some((_, occ)) = bound.iter().find(|(bound, _)| *bound == local) {
+                self.materialize_once(occ, &mut built)
+            } else {
+                self.locals[local]
+            };
+            args.push(arg);
+        }
+        // 呼び出しと`switch`はガードの式の位置を持ち、値を作る文と葉は`match`の位置のままである
+        let previous = self.enter(self.ctx.body.exprs[guard].range.start());
+        let result = self.bind(
+            "c",
+            Repr::Enum,
+            Mark::Unr,
+            Rhs::Call {
+                call: Call::Direct(function, args),
+                mask: Vec::new(),
+            },
+        );
+        let layout = self
+            .program
+            .data_layout(self.ctx.hir, self.ctx.store, self.ctx.hir.lang.bool);
+        let (on_false, on_true) = self.builder.branch_bool(result, layout);
+        self.builder.set_at(previous);
+        let root = whole.as_ref().unwrap_or(root);
+        self.builder.reopen(on_false);
+        self.emit(next, ctx, root, attempt);
+        self.builder.reopen(on_true);
+        self.leaf(ctx, arm, bound, root, attempt, built);
+        self.path.open = opened;
+    }
+
+    /// ガード`guard`を持ち上げた関数`<instance>$guardN`と、その捕まえる変数。ガードごとに1度だけ持ち上げる。捕まえる
+    /// 変数は、ガードが使うガードの外の局所変数 (腕のパターンの変数を含む) で、ローカル関数はその持ち上げの捕まえる
+    /// 変数に置き換え、変数の番号の順に並べる。どれも`Unr`なので、引数をそのまま渡し、呼び出しの後も使える。持ち上げた
+    /// ローカル関数と同じく直接呼ばれるために生まれるので、内部の関数でない (docs/spec/core-ir.md の「変換の規則」)。
+    fn guard_function(&mut self, guard: ExprId) -> (FnIdx, Vec<LocalId>) {
+        if let Some(lifted) = self.guards.get(&guard) {
+            return lifted.clone();
+        }
+        let ctx = self.ctx;
+        let name = format!("{}$guard{}", ctx.root_name, ctx.numbering.guards[guard]);
+        let locals = lifted_captures(ctx.lifted, ctx.body.scope_captures(guard));
+        let captured = ctx.typed_captures(self.program, &locals);
+        debug_assert!(
+            captured.iter().all(|&(_, _, mark)| mark == Mark::Unr),
+            "a guard takes only unr values"
+        );
+        let ret = self.typed(self.ty(guard));
+        let source =
+            ctx.nested_source(self.program, SourceKind::Guard, ctx.body.exprs[guard].range);
+        let function = self.program.reserve(captured.len());
+        // ガードはそれを含む関数の row で動くので、その関数と同じ印にする
+        let core = FnLowering::new(ctx, &mut *self.program, self.yields).lower(
+            &name,
+            false,
+            &captured,
+            &[],
+            guard,
+            ret,
+            source,
+        );
+        self.program.finish(function, core);
+        self.guards.insert(guard, (function, locals.clone()));
+        (function, locals)
     }
 
     /// 欄 `column` のタグ `tag` のコンストラクタ (タプル) のフィールドの変数。その位置を変数のパターンで受ける行が
@@ -956,7 +1210,15 @@ impl FnLowering<'_> {
         };
         let body = self.ctx.body;
         let hir = self.ctx.hir;
-        let aliased = context.passes_alias.iter().any(|&passes| passes);
+        // ガードが別名を使っても、ガードの節点が値全体を作る (docs/spec/core-ir.md の「translate が決める印」)
+        let aliased = context.passes_alias.iter().any(|&passes| passes)
+            || context.alias.is_some_and(|alias| {
+                context
+                    .guards
+                    .iter()
+                    .flatten()
+                    .any(|&guard| self.uses(guard, alias))
+            });
         let mut received = FxHashSet::default();
         let mut work = vec![(root.clone(), context.pats.clone(), aliased)];
         while let Some((occ, written, above)) = work.pop() {
@@ -1019,7 +1281,7 @@ impl FnLowering<'_> {
         let mut kept = FxHashSet::default();
         let mut work: Vec<Occ> = bound.iter().map(|(_, occ)| occ.clone()).collect();
         while let Some(occ) = work.pop() {
-            match occ {
+            match self.resolve(occ) {
                 Occ::Con { fields, value, .. } => {
                     if let ConValue::Made(made) = value {
                         work.push(Occ::Atom(made));
@@ -1047,7 +1309,7 @@ impl FnLowering<'_> {
         // 左のフィールドから drop するよう、積む順を逆にする
         let mut work = vec![root.clone()];
         while let Some(occ) = work.pop() {
-            match occ {
+            match self.resolve(occ) {
                 Occ::Con { fields, .. } => work.extend(fields.into_iter().rev()),
                 Occ::Atom(Atom::Var(var)) => match self.cons.get(&var) {
                     Some(known) if self.opens(var, attempt) => {
@@ -1073,6 +1335,14 @@ impl FnLowering<'_> {
                 },
                 Occ::Atom(_) => {}
             }
+        }
+    }
+
+    /// 出現`occ`が開いた変数なら、その構築子の出現 (`opened`)。
+    fn resolve(&self, occ: Occ) -> Occ {
+        match occ {
+            Occ::Atom(Atom::Var(var)) => self.opened(var).unwrap_or(occ),
+            other => other,
         }
     }
 
@@ -1115,16 +1385,27 @@ impl FnLowering<'_> {
 }
 
 /// 葉。最初の行の残りの変数を束縛する。
-fn leaf(body: &Body, hir: &HirProgram, occs: &[Occ], row: Row) -> Decision {
-    let mut bound = row.bound;
+fn leaf(body: &Body, hir: &HirProgram, occs: &[Occ], mut row: Row) -> Decision {
+    let mut bound = mem::take(&mut row.bound);
+    bind_cells(body, hir, occs, &row, &mut bound);
+    Decision::Leaf {
+        arm: row.arm,
+        bound,
+    }
+}
+
+/// すべてワイルドカードの行`row`の欄の名前を、その欄の出現に結んで`bound`に足す。
+fn bind_cells(
+    body: &Body,
+    hir: &HirProgram,
+    occs: &[Occ],
+    row: &Row,
+    bound: &mut Vec<(LocalId, Occ)>,
+) {
     for (&cell, occ) in row.cells.iter().zip(occs) {
         for local in peel(body, hir, cell).1.iter() {
             bound.push((local, occ.clone()));
         }
-    }
-    Decision::Leaf {
-        arm: row.arm,
-        bound,
     }
 }
 

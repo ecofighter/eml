@@ -380,15 +380,6 @@ impl<'a> Exhaustive<'a> {
     }
 
     fn match_expr(&mut self, range: TextRange, scrutinee: ExprId, arms: &[MatchArm]) {
-        // ガードの変換はまだないので、ガードはここでE0004にする。網羅性の検査が早く戻る場合も出すため、先に出す。
-        // 型と線形性の検査はガードを通すので、その診断は出る
-        for guard in arms.iter().filter_map(|arm| arm.guard) {
-            self.diagnostics.push(Diagnostic::not_yet_supported(
-                self.file,
-                self.body.exprs[guard].range,
-                "guards are not supported yet",
-            ));
-        }
         // 腕のない `match` は構文の誤りの後にしか現れず、報告済みである。ここで網羅性を調べると `_` の漏れを重ねて
         // 報告してしまう (docs/spec/diagnostics.md の「連鎖する診断の抑止」)
         if arms.is_empty() {

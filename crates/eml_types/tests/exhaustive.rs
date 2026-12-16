@@ -590,40 +590,25 @@ fn guarded_arms_cover_nothing() {
       2:9 no arm matches some values
       note: not covered: `True`
       note: an arm with a guard does not count toward covering a value
-    E0004 3:15 guards are not supported yet
-      3:15 this is implemented in a later stage
     E4001 7:7 `match` does not cover every value
       7:7 no arm matches some values
       note: not covered: `_`
       note: an arm with a guard does not count toward covering a value
-    E0004 8:12 guards are not supported yet
-      8:12 this is implemented in a later stage
-    E0004 9:12 guards are not supported yet
-      9:12 this is implemented in a later stage
     ");
 }
 
 #[test]
 fn guarded_catch_all_then_catch_all() {
     let text = "f : Int -> Int\nf n = match n with\n  | m when m > 0 -> 1\n  | _ when n < 0 -> 2\n  | _ -> 0";
-    insta::assert_snapshot!(diagnostics(text), @"
-    E0004 3:12 guards are not supported yet
-      3:12 this is implemented in a later stage
-    E0004 4:12 guards are not supported yet
-      4:12 this is implemented in a later stage
-    ");
+    insta::assert_snapshot!(diagnostics(text), @"");
 }
 
 #[test]
 fn guarded_arm_after_a_catch_all_is_unreachable() {
     let text = "data Option a = | None | Some a\n\nf : Option Int -> Int\nf o = match o with\n  | Some x when x > 0 -> x\n  | _ -> 0\n  | None when True -> 1";
     insta::assert_snapshot!(diagnostics(text), @"
-    E0004 5:17 guards are not supported yet
-      5:17 this is implemented in a later stage
     E4004 7:5 unreachable `match` arm
       7:5 the arms above already match every value of this pattern
-    E0004 7:15 guards are not supported yet
-      7:15 this is implemented in a later stage
     ");
 }
 
@@ -636,13 +621,5 @@ fn many_guarded_constructor_arms() {
       4:7 no arm matches some values
       note: not covered: `Rect _ _`
       note: an arm with a guard does not count toward covering a value
-    E0004 5:19 guards are not supported yet
-      5:19 this is implemented in a later stage
-    E0004 6:19 guards are not supported yet
-      6:19 this is implemented in a later stage
-    E0004 7:19 guards are not supported yet
-      7:19 this is implemented in a later stage
-    E0004 8:19 guards are not supported yet
-      8:19 this is implemented in a later stage
     ");
 }

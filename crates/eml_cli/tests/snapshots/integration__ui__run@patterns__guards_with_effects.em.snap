@@ -1,0 +1,21 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/patterns/guards_with_effects.em
+---
+--- stdout ---
+  asked first 1
+  asked second 2
+2
+  asked first 5
+0
+4
+failed: negative
+20
+20
+2001
+2002
+1
+closed 3
+failed: negative
+--- stderr ---

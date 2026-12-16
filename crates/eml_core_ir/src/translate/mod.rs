@@ -36,7 +36,7 @@ use crate::builder::{FnBuilder, Label};
 use expr::{ExternTarget, SplitPath, extern_target};
 use instances::{InstanceKind, Part, Target, function_base, wrapper_name};
 use names::NameTable;
-use pattern::{Known, MatchCtx, Occ, Scrutinee, destructures};
+use pattern::{Known, MatchCtx, Occ, Path, Scrutinee, destructures};
 use program::{
     EntryAfter, EntryCall, ProgramBuilder, ShowTarget, Shown, effect_table, recursive_types,
 };
@@ -127,7 +127,7 @@ fn continuation_forms(body: &Body) -> ArenaMap<LocalId, ContinuationForm> {
         .collect()
 }
 
-/// 本体の中で関数を作る式の番号。`$lambdaN`、`$handleN`、`$externN` の N である。`var` の範囲の `$varN` の N は、
+/// 本体の中で関数を作る式の番号。`$lambdaN`、`$handleN`、`$externN`、`$guardN` の N である。`var` の範囲の `$varN` の N は、
 /// 本体の中の変数の番号 (`eml_hir::Body::vars` の順) である。変換の順に依らず、同じ instance
 /// なら同じ名前になるように、本体を変換する前に式の ID の順で振る (docs/spec/core-ir.md)。extern で結んだメソッドの
 /// 参照は行き先が instance ごとに違うので、`$externN` の番号は同じ本体でも instance ごとに変わりうる。
@@ -138,6 +138,8 @@ struct Numbering {
     /// 値として使う extern の参照 (引数をそろえて呼ぶ位置にない参照と、部分適用の呼ばれる式)。extern で結んだ
     /// メソッドの参照を含む。
     externs: ArenaMap<ExprId, u32>,
+    /// `match`の腕のガードの式。
+    guards: ArenaMap<ExprId, u32>,
     /// ローカル関数を定義するラムダから、持ち上げた関数の名前の接尾辞 (`let$go`、`let$go#2`) への表
     /// (docs/spec/core-ir.md の「ローカル関数の持ち上げ」)。
     local_functions: ArenaMap<ExprId, String>,
@@ -168,10 +170,12 @@ fn numbering(hir: &HirProgram, body: &Body, targets: &ArenaMap<ExprId, Target>) 
     let mut lambdas = Vec::new();
     let mut handlers = Vec::new();
     let mut externs = Vec::new();
+    let mut guards = Vec::new();
     for (id, expr) in body.exprs.iter() {
         match &expr.kind {
             ExprKind::Lambda(_) if !body.defining.contains_idx(id) => lambdas.push(id),
             ExprKind::Handle { .. } => handlers.push(id),
+            ExprKind::Match { arms, .. } => guards.extend(arms.iter().filter_map(|arm| arm.guard)),
             ExprKind::Path(Res::Item(_)) if extern_of(id).is_some() && !saturated.contains(&id) => {
                 externs.push(id)
             }
@@ -194,11 +198,14 @@ fn numbering(hir: &HirProgram, body: &Body, targets: &ArenaMap<ExprId, Target>) 
             (lambda, suffix)
         })
         .collect();
+    // `match`の式の順に集めたので、ガードの式のIDの順に並べ直す。番号を式のIDの順に振る規則に合わせるためである
+    guards.sort_unstable();
     let number = |ids: Vec<ExprId>| ids.into_iter().zip(0..).collect();
     Numbering {
         lambdas: number(lambdas),
         handlers: number(handlers),
         externs: number(externs),
+        guards: number(guards),
         local_functions,
     }
 }
@@ -815,6 +822,11 @@ struct FnLowering<'a> {
     /// 参照が1つでない局所変数に束縛した `con` の変数。決定木はこれを開かない
     /// (docs/spec/core-ir.md の「translate が決める印」)。
     shared: FxHashSet<VarId>,
+    /// 決定木を出している道 (`pattern.rs`の`Path`)。
+    path: Path,
+    /// 持ち上げたガードの関数と、その捕まえる変数。ガードの節点は木の葉の数だけ出うるが、関数は1つである
+    /// (docs/spec/core-ir.mdの「変換の規則」)。
+    guards: FxHashMap<ExprId, (FnIdx, Vec<LocalId>)>,
     /// 作っている関数が yield しうるか (docs/spec/core-ir.md の
     /// 「`yields` の印」)。この関数の中の handle の節も同じ印にする。
     yields: bool,
@@ -834,6 +846,8 @@ impl<'a> FnLowering<'a> {
             parents: FxHashMap::default(),
             unpacked: FxHashMap::default(),
             shared: FxHashSet::default(),
+            path: Path::default(),
+            guards: FxHashMap::default(),
         }
     }
 

@@ -14,17 +14,3 @@ input_file: tests/ui/check-fail/exhaustiveness/guarded_arms_cover_nothing.em
    │ 
    │ Note 2: an arm with a guard does not count toward covering a value
 ───╯
-[E0004] Error: guards are not supported yet
-   ╭─[ check-fail/exhaustiveness/guarded_arms_cover_nothing.em:4:12 ]
-   │
- 4 │   | m when m > 0 -> 1
-   │            ──┬──  
-   │              ╰──── this is implemented in a later stage
-───╯
-[E0004] Error: guards are not supported yet
-   ╭─[ check-fail/exhaustiveness/guarded_arms_cover_nothing.em:5:12 ]
-   │
- 5 │   | m when m <= 0 -> 0
-   │            ───┬──  
-   │               ╰──── this is implemented in a later stage
-───╯

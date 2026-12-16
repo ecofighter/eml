@@ -1900,7 +1900,7 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("modules", 13, 13, 0),
     ("panic", 16, 16, 0),
     ("par", 28, 28, 0),
-    ("patterns", 4, 4, 0),
+    ("patterns", 10, 10, 0),
     ("records", 20, 20, 0),
     ("reuse", 8, 8, 0),
     ("runtime", 15, 15, 0),
