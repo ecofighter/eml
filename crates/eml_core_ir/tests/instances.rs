@@ -567,16 +567,23 @@ fn match_over_literals(n: usize) -> String {
     text
 }
 
+/// `match`の行の上限は`MAX_RATIO`より緩い8.0にする。数ミリ秒から数十ミリ秒の壁時計の時間はゆらぎが大きく、
+/// 線形でも、4倍の大きさとの比が6.0を超えることがあるためである。命令の数は、大きさを倍にするごとに約2.0倍で
+/// 線形である (bench/compile.shの`match_`の行)。2乗なら比は16になるので、8.0でも退行を見つけられる。
+fn assert_match_linear(generate: fn(usize) -> String) {
+    assert_ratio(generate, SMALL, SMALL * 4, 8.0);
+}
+
 #[test]
 #[ignore = "release ビルドで時間を測る"]
 fn lowering_a_match_over_many_constructors_is_linear() {
-    assert_linear(match_over_constructors);
+    assert_match_linear(match_over_constructors);
 }
 
 #[test]
 #[ignore = "release ビルドで時間を測る"]
 fn lowering_a_match_over_many_literals_is_linear() {
-    assert_linear(match_over_literals);
+    assert_match_linear(match_over_literals);
 }
 
 /// n個の`K_i Int`と、腕ごとにガードを持つ`match` (bench/compile/gen.shの`match_guard`)。
@@ -614,24 +621,19 @@ fn match_over_guarded_wildcards(n: usize) -> String {
 #[test]
 #[ignore = "release ビルドで時間を測る"]
 fn lowering_a_match_with_many_guarded_arms_is_linear() {
-    // 命令の数は倍ごとに約2倍だが、組み直す変数と節点が増えて時間はキャッシュに負けるので、6.0を少し超える。
-    // 2乗になれば16になるので、8.0で見張れる
-    assert_ratio(match_over_guarded_arms, SMALL, SMALL * 4, 8.0);
+    assert_match_linear(match_over_guarded_arms);
 }
 
 #[test]
 #[ignore = "release ビルドで時間を測る"]
 fn lowering_a_match_with_guarded_wildcards_is_linear() {
-    // 命令の数は倍ごとに約2倍だが、組み直す変数と節点が増えて時間はキャッシュに負けるので、6.0を少し超える。
-    // 2乗になれば16になるので、8.0で見張れる
-    assert_ratio(match_over_guarded_wildcards, SMALL, SMALL * 4, 8.0);
+    assert_match_linear(match_over_guarded_wildcards);
 }
 
 #[test]
 #[ignore = "release ビルドで時間を測る"]
 fn lowering_a_match_over_many_or_patterns_is_linear() {
-    // 1.6 msほどの短い測りなので、ゆらぎで6.0を超えうる。2乗になれば16になるので、8.0で見張れる
-    assert_ratio(match_over_or_patterns, SMALL, SMALL * 4, 8.0);
+    assert_match_linear(match_over_or_patterns);
 }
 
 /// 2n個のコンストラクタを持つ`data`と、2つずつをorパターンで受ける`match`。
