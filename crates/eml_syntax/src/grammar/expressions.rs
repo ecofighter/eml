@@ -896,13 +896,40 @@ fn match_arm(p: &mut Parser) -> bool {
             "each arm starts with `|`",
         );
     }
-    if !patterns::pattern(p) {
+    let parsed = patterns::pattern(p);
+    if !parsed {
         expected(p, "a pattern");
     }
-    if expect(p, THIN_ARROW) {
+    let guarded = guard(p);
+    if p.eat(THIN_ARROW) {
         body(p);
+    } else if parsed && !guarded && p.at(LAYOUT_SEP) && p.nth(1) == PIPE {
+        // 腕の列で`|`から始まる行はいつも新しい腕である。レイアウトに例外を作らないので、orパターンを次の行へ
+        // 続けたつもりの書き方を、ここで書き直し方とともに知らせる
+        p.error_with_help(
+            codes::SYNTAX_ERROR,
+            "expected `->`",
+            format!("found {}", describe(p)),
+            "continue the or-pattern on a more deeply indented line, or write `| A | B -> e`",
+        );
+    } else {
+        expected(p, token_name(THIN_ARROW));
     }
     m.complete(p, MATCH_ARM);
+    true
+}
+
+/// `('if' expr)?`。ガードは完全な式で、腕の`->`か等式の`=`で終わる。どちらも演算子でないためである。
+pub(super) fn guard(p: &mut Parser) -> bool {
+    if !p.at(IF_KW) {
+        return false;
+    }
+    let m = p.start();
+    p.bump(IF_KW);
+    if !expr(p) {
+        expected(p, "an expression");
+    }
+    m.complete(p, GUARD);
     true
 }
 

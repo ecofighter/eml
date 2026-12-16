@@ -268,6 +268,7 @@ impl<'a> BodyLowering<'a> {
     /// E0013 で一部を読み飛ばした等式の本体は、変換せずに誤りの式にする。読み残した形を組み上げると、構文の誤りに
     /// 名前や型の誤りが連鎖するためである (docs/spec/grammar.md)。
     fn lower_body(&mut self, equation: &ast::Equation, range: TextRange) -> ExprId {
+        self.unsupported_guard(equation.guard());
         if equation.is_too_deep() {
             return self.alloc(ExprKind::Missing, range);
         }
@@ -849,6 +850,7 @@ impl<'a> BodyLowering<'a> {
                 let arm_range = arm.range();
                 let mark = self.scope.len();
                 let pat = self.lower_pat(arm.pat(), arm_range);
+                self.unsupported_guard(arm.guard());
                 let body = self.lower_expr(arm.body(), arm_range);
                 self.scope.truncate(mark);
                 MatchArm { pat, body }
@@ -940,8 +942,42 @@ impl<'a> BodyLowering<'a> {
                 PatKind::Annot { pat, ty }
             }
             ast::Pat::RecordPat(record) => return self.lower_record_pat(&record, range),
+            // まだ意味を持たない形は、E0004にしたうえで最初の選択肢として読む。選択肢の欠けた形はparserが
+            // 報告済みなので、E0004を重ねない
+            ast::Pat::OrPat(or) => {
+                if or.is_complete() {
+                    self.diagnostics.push(Diagnostic::not_yet_supported(
+                        self.file,
+                        range,
+                        "or-patterns are not supported yet",
+                    ));
+                }
+                return self.lower_pat_in_group(or.alternatives().next(), range);
+            }
+            // 中のパターンとして読む。名前の欠けた形はparserが報告済みである
+            ast::Pat::AsPat(named) => {
+                if named.name().is_some() {
+                    self.diagnostics.push(Diagnostic::not_yet_supported(
+                        self.file,
+                        range,
+                        "`as` patterns are not supported yet",
+                    ));
+                }
+                return self.lower_pat_in_group(named.pat(), range);
+            }
         };
         self.pats.alloc(Pat { kind, range })
+    }
+
+    /// ガードはまだ意味を持たないので、E0004にしたうえでないものとして読む。
+    fn unsupported_guard(&mut self, guard: Option<ast::Guard>) {
+        if let Some(guard) = guard {
+            self.diagnostics.push(Diagnostic::not_yet_supported(
+                self.file,
+                guard.range(),
+                "guards are not supported yet",
+            ));
+        }
     }
 
     /// 変数を今の組に束縛する。組の中で同じ名前を2回束縛したら E1017 にする。

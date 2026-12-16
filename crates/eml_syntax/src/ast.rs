@@ -154,6 +154,7 @@ ast_node! {
     IfExpr => IF_EXPR,
     MatchExpr => MATCH_EXPR,
     MatchArm => MATCH_ARM,
+    Guard => GUARD,
     HandleExpr => HANDLE_EXPR,
     OpClause => OP_CLAUSE,
     ReturnClause => RETURN_CLAUSE,
@@ -196,6 +197,8 @@ ast_node! {
     AnnotPat => ANNOT_PAT,
     RecordPat => RECORD_PAT,
     FieldPat => FIELD_PAT,
+    OrPat => OR_PAT,
+    AsPat => AS_PAT,
     PathType => PATH_TYPE,
     VarType => VAR_TYPE,
     AppType => APP_TYPE,
@@ -242,7 +245,7 @@ ast_enum! {
 ast_enum! {
     Pat {
         WildcardPat, BindPat, ConPat, LiteralPat, UnitPat, ParenPat, TuplePat, ListPat, InfixConPat,
-        AnnotPat, RecordPat,
+        AnnotPat, RecordPat, OrPat, AsPat,
     }
 }
 
@@ -312,6 +315,7 @@ accessors! {
         name: Name,
         /// 演算子の定義では、左辺と右辺のパターンが入る。
         params: [Pat],
+        guard: Guard,
         body: Expr,
     }
 
@@ -524,6 +528,22 @@ accessors! {
 
     MatchArm {
         pat: Pat,
+        guard: Guard,
+    }
+
+    Guard {
+        expr: Expr,
+    }
+
+    OrPat {
+        /// `|`の後の選択肢が欠けていれば、並びはそれより短い。
+        alternatives: [Pat],
+    }
+
+    AsPat {
+        pat: Pat,
+        /// `as`の後に小文字の名前がなければ`None`。
+        name: Name,
     }
 
     ConPat {
@@ -1366,6 +1386,18 @@ impl MatchExpr {
 impl MatchArm {
     pub fn body(&self) -> Option<Expr> {
         child_between(&self.syntax, Some(SyntaxKind::THIN_ARROW), None)
+    }
+}
+
+impl OrPat {
+    /// どの`|`の後にも選択肢があるか。欠けていればparserが報告済みなので、後の段は診断を重ねない。
+    pub fn is_complete(&self) -> bool {
+        let pipes = self
+            .syntax
+            .children_with_tokens()
+            .filter(|element| element.kind() == SyntaxKind::PIPE)
+            .count();
+        self.alternatives().count() > pipes
     }
 }
 

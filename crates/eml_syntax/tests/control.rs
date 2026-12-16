@@ -1,4 +1,6 @@
 use crate::common::{diagnostics, helps, lines, shape};
+use eml_syntax::ast::{Item, MatchExpr};
+use rowan::ast::AstNode;
 
 #[test]
 fn if_with_else_on_separate_lines() {
@@ -400,5 +402,269 @@ fn control_expressions_must_be_parenthesized_as_arguments_and_operands() {
     assert_eq!(
         diagnostics("x = 1 + if c then 2 else 3"),
         ["E0012 1:9 `if` expression must be parenthesized here"]
+    );
+}
+
+#[test]
+fn arm_with_a_guard() {
+    let text = lines(&[
+        "f v =",
+        "  match v with",
+        "    | Just x if x > 0 -> x",
+        "    | _ -> 0",
+    ]);
+    insta::assert_snapshot!(shape(&text), @r#"
+    SOURCE_FILE
+      EQUATION
+        NAME
+          LIDENT "f"
+        BIND_PAT
+          NAME
+            LIDENT "v"
+        EQ "="
+        BLOCK
+          EXPR_STMT
+            MATCH_EXPR
+              MATCH_KW "match"
+              PATH_EXPR
+                PATH
+                  NAME_REF
+                    LIDENT "v"
+              WITH_KW "with"
+              MATCH_ARM
+                PIPE "|"
+                CON_PAT
+                  PATH
+                    NAME_REF
+                      UIDENT "Just"
+                  BIND_PAT
+                    NAME
+                      LIDENT "x"
+                GUARD
+                  IF_KW "if"
+                  OP_SEQ
+                    PATH_EXPR
+                      PATH
+                        NAME_REF
+                          LIDENT "x"
+                    OP ">"
+                    LITERAL
+                      INT "0"
+                THIN_ARROW "->"
+                PATH_EXPR
+                  PATH
+                    NAME_REF
+                      LIDENT "x"
+              MATCH_ARM
+                PIPE "|"
+                WILDCARD_PAT
+                  UNDERSCORE "_"
+                THIN_ARROW "->"
+                LITERAL
+                  INT "0"
+    "#);
+    let file = eml_test_support::parse_clean(&text).parse.tree();
+    let Some(Item::Equation(equation)) = file.items().next() else {
+        panic!("expected an equation");
+    };
+    let matched = equation
+        .syntax()
+        .descendants()
+        .find_map(MatchExpr::cast)
+        .expect("a match");
+    let guards: Vec<bool> = matched
+        .arms()
+        .map(|arm| arm.guard().is_some_and(|guard| guard.expr().is_some()))
+        .collect();
+    assert_eq!(guards, [true, false]);
+}
+
+#[test]
+fn guards_on_one_line() {
+    insta::assert_snapshot!(shape("f v = match v with | x if p x -> 1 | _ if q -> 2 | _ -> 3"), @r#"
+    SOURCE_FILE
+      EQUATION
+        NAME
+          LIDENT "f"
+        BIND_PAT
+          NAME
+            LIDENT "v"
+        EQ "="
+        MATCH_EXPR
+          MATCH_KW "match"
+          PATH_EXPR
+            PATH
+              NAME_REF
+                LIDENT "v"
+          WITH_KW "with"
+          MATCH_ARM
+            PIPE "|"
+            BIND_PAT
+              NAME
+                LIDENT "x"
+            GUARD
+              IF_KW "if"
+              APP_EXPR
+                PATH_EXPR
+                  PATH
+                    NAME_REF
+                      LIDENT "p"
+                PATH_EXPR
+                  PATH
+                    NAME_REF
+                      LIDENT "x"
+            THIN_ARROW "->"
+            LITERAL
+              INT "1"
+          MATCH_ARM
+            PIPE "|"
+            WILDCARD_PAT
+              UNDERSCORE "_"
+            GUARD
+              IF_KW "if"
+              PATH_EXPR
+                PATH
+                  NAME_REF
+                    LIDENT "q"
+            THIN_ARROW "->"
+            LITERAL
+              INT "2"
+          MATCH_ARM
+            PIPE "|"
+            WILDCARD_PAT
+              UNDERSCORE "_"
+            THIN_ARROW "->"
+            LITERAL
+              INT "3"
+    "#);
+}
+
+#[test]
+fn guard_ends_at_the_arrow() {
+    insta::assert_snapshot!(shape("f v = match v with | x if x == 0 -> 1"), @r#"
+    SOURCE_FILE
+      EQUATION
+        NAME
+          LIDENT "f"
+        BIND_PAT
+          NAME
+            LIDENT "v"
+        EQ "="
+        MATCH_EXPR
+          MATCH_KW "match"
+          PATH_EXPR
+            PATH
+              NAME_REF
+                LIDENT "v"
+          WITH_KW "with"
+          MATCH_ARM
+            PIPE "|"
+            BIND_PAT
+              NAME
+                LIDENT "x"
+            GUARD
+              IF_KW "if"
+              OP_SEQ
+                PATH_EXPR
+                  PATH
+                    NAME_REF
+                      LIDENT "x"
+                OP "=="
+                LITERAL
+                  INT "0"
+            THIN_ARROW "->"
+            LITERAL
+              INT "1"
+    "#);
+    assert_eq!(
+        diagnostics("f v = match v with | x if -> 1"),
+        ["E0011 1:27 expected an expression"]
+    );
+}
+
+#[test]
+fn equation_with_a_guard() {
+    let text = lines(&["f x if x > 0 = x", "f _ = 0"]);
+    insta::assert_snapshot!(shape(&text), @r#"
+    SOURCE_FILE
+      EQUATION
+        NAME
+          LIDENT "f"
+        BIND_PAT
+          NAME
+            LIDENT "x"
+        GUARD
+          IF_KW "if"
+          OP_SEQ
+            PATH_EXPR
+              PATH
+                NAME_REF
+                  LIDENT "x"
+            OP ">"
+            LITERAL
+              INT "0"
+        EQ "="
+        PATH_EXPR
+          PATH
+            NAME_REF
+              LIDENT "x"
+      EQUATION
+        NAME
+          LIDENT "f"
+        WILDCARD_PAT
+          UNDERSCORE "_"
+        EQ "="
+        LITERAL
+          INT "0"
+    "#);
+    let file = eml_test_support::parse_clean(&text).parse.tree();
+    let guards: Vec<bool> = file
+        .items()
+        .map(|item| match item {
+            Item::Equation(equation) => equation.guard().is_some(),
+            _ => panic!("expected an equation"),
+        })
+        .collect();
+    assert_eq!(guards, [true, false]);
+}
+
+#[test]
+fn operator_equation_with_a_guard() {
+    insta::assert_snapshot!(shape("a <+> b if a > b = a"), @r#"
+    SOURCE_FILE
+      EQUATION
+        BIND_PAT
+          NAME
+            LIDENT "a"
+        NAME
+          OP "<+>"
+        BIND_PAT
+          NAME
+            LIDENT "b"
+        GUARD
+          IF_KW "if"
+          OP_SEQ
+            PATH_EXPR
+              PATH
+                NAME_REF
+                  LIDENT "a"
+            OP ">"
+            PATH_EXPR
+              PATH
+                NAME_REF
+                  LIDENT "b"
+        EQ "="
+        PATH_EXPR
+          PATH
+            NAME_REF
+              LIDENT "a"
+    "#);
+}
+
+#[test]
+fn a_local_function_takes_no_guard() {
+    assert_eq!(
+        diagnostics(&lines(&["f v =", "  let g x if x > 0 = x", "  g v"])),
+        ["E0011 2:11 expected `=`"]
     );
 }

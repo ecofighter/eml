@@ -97,9 +97,12 @@ fn at_link(p: &Parser) -> bool {
         && (p.nth(3) == STRING_START || (p.nth(3) == LIDENT && p.nth_text(3) == "framework"))
 }
 
-/// `LIDENT` の直後が `-` なら、演算子の定義 (`a - b = ...`) とみなす。関数の定義とは2トークンの先読みで区別する。
+/// `LIDENT`の直後が`-`なら、演算子の定義 (`a - b = ...`) とみなす。関数の定義とは2トークンの先読みで区別する。
+/// 引数のない等式もガードを持てるので、`if`が続くものも等式にする。
 fn at_equation(p: &Parser) -> bool {
-    p.at(LIDENT) && (p.nth(1) == EQ || (p.nth(1) != MINUS && patterns::at_apat_start_at(p, 1)))
+    p.at(LIDENT)
+        && (matches!(p.nth(1), EQ | IF_KW)
+            || (p.nth(1) != MINUS && patterns::at_apat_start_at(p, 1)))
 }
 
 /// apat の直後が `=` や `::` でも受けるのは、トップレベルのパターンによる束縛をここで診断するため。
@@ -1080,6 +1083,7 @@ fn equation(p: &mut Parser, m: Marker) {
     while patterns::at_apat_start(p) {
         patterns::apat(p);
     }
+    expressions::guard(p);
     if expect(p, EQ) {
         expressions::body(p);
     }
@@ -1094,6 +1098,7 @@ fn operator_equation(p: &mut Parser, m: Marker) {
         if !patterns::apat(p) {
             expected(p, "a pattern");
         }
+        expressions::guard(p);
         if expect(p, EQ) {
             expressions::body(p);
         }

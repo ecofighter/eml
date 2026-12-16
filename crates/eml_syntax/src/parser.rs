@@ -287,6 +287,23 @@ impl<'t> Parser<'t> {
         self.push_error(range, code, message, label);
     }
 
+    /// `error`と同じだが、診断を出したときだけhelpを付ける。抑えた診断の代わりに、前の診断へhelpを付けないため。
+    pub(crate) fn error_with_help(
+        &mut self,
+        code: ErrorCode,
+        message: impl Into<String>,
+        label: impl Into<String>,
+        help: &str,
+    ) {
+        let reported = self.diagnostics.len();
+        self.error(code, message, label);
+        if self.diagnostics.len() > reported
+            && let Some(diagnostic) = self.diagnostics.pop()
+        {
+            self.diagnostics.push(diagnostic.with_help(help));
+        }
+    }
+
     /// 今の位置より前のトークンを指す。`let` の入力のパターンのように、後ろを読んで初めて誤りとわかる構文のため。
     /// `pos` は `position` で覚えた位置である。
     pub(crate) fn error_at(

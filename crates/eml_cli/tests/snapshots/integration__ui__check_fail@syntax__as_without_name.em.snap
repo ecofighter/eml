@@ -1,0 +1,12 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/syntax/as_without_name.em
+---
+[E0011] Error: expected a name after `as`
+   ╭─[ check-fail/syntax/as_without_name.em:5:17 ]
+   │
+ 5 │     | x :: _ as _ -> x
+   │                 ┬  
+   │                 ╰── found `_`
+───╯

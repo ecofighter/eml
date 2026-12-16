@@ -15,6 +15,7 @@ mod names;
 mod nesting;
 mod operators;
 mod parser;
+mod patterns;
 mod records;
 mod repl;
 mod strings;
