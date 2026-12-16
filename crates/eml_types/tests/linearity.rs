@@ -1582,3 +1582,33 @@ fn a_lin_value_used_only_in_a_guard_of_a_clause_is_e3009_only() {
       help: use `h` in the body of the arm instead
     ");
 }
+
+#[test]
+fn a_recursive_local_function_capturing_a_lin_called_from_a_guard_is_e3001() {
+    // 再帰する組の関数はE3009でなく組の制約を受けるので、報告は`Lin`の値を捕まえたことを原因として示す
+    let rest = "f : Int -> <IO> Int\nf n =\n  let h = FileIn.open \"a\"\n  let go x = match (x, open_ok h) with\n    | (0, _) -> 0\n    | _ when go 0 > 0 -> 1\n    | _ -> 2\n  go n";
+    insta::assert_snapshot!(guarded(rest), @"
+    E0004 18:14 guards are not supported yet
+      18:14 this is implemented in a later stage
+    E3001 18:14 a recursive local function cannot capture a linear value
+      18:14 `go` refers to `go` here, so it may be called any number of times
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      note: pass linear values to a recursive local function as arguments
+    ");
+}
+
+#[test]
+fn sibling_guards_using_one_lin_local_give_one_e3009() {
+    let rest = "go : Int -> <IO, Panic> Unit\ngo n =\n  let f = FileIn.open \"a\"\n  match n with\n    | 0 when open_ok f -> FileIn.close f\n    | 1 when open_ok f -> FileIn.close f\n    | _ -> FileIn.close f";
+    insta::assert_snapshot!(guarded(rest), @"
+    E0004 17:14 guards are not supported yet
+      17:14 this is implemented in a later stage
+    E3009 17:22 `f` is used in a guard, but it is not `Unr`
+      17:22 `f` is used here
+      17:14 this guard may be false
+      note: when a guard is false, the next arms still need the values it used, so a guard can only use values that may be used any number of times
+      help: use `f` in the body of the arm instead
+    E0004 18:14 guards are not supported yet
+      18:14 this is implemented in a later stage
+    ");
+}

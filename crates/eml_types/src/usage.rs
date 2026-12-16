@@ -145,6 +145,13 @@ pub(crate) fn constrain(
             lasts.entry(last).or_default().push(var);
         }
     }
+    // 再帰する組の関数は `local_functions` で型を `Unr` にする
+    let recursive: FxHashSet<LocalId> = body
+        .local_groups
+        .iter()
+        .filter(|group| group.recursive)
+        .flat_map(|group| group.members.iter().copied())
+        .collect();
     let mut usage = Usage {
         program,
         file,
@@ -162,8 +169,9 @@ pub(crate) fn constrain(
         depth: 0,
         misused: FxHashSet::default(),
         guards: Vec::new(),
-        guarded: guarded(body),
+        guarded: guarded(body, &recursive),
         guard_constrained: FxHashSet::default(),
+        recursive,
     };
     let uses = usage.expr(body.root);
     for &param in &body.params {
@@ -171,12 +179,7 @@ pub(crate) fn constrain(
     }
     // 再帰する組の関数は `Unr` で、組の本体の中の参照は捕まえた値でもない。持ち上げた関数の中に手放す値はないので
     // 記録から除く
-    let recursive: FxHashSet<LocalId> = body
-        .local_groups
-        .iter()
-        .filter(|group| group.recursive)
-        .flat_map(|group| group.members.iter().copied())
-        .collect();
+    let recursive = usage.recursive;
     let mut implicit_drops = usage.implicit_drops;
     for locals in implicit_drops.values_mut() {
         locals.retain(|local| !recursive.contains(local));
@@ -219,10 +222,12 @@ struct Usage<'a, 'c> {
     misused: FxHashSet<VarId>,
     /// たどっている腕のガード (外から順) の範囲と、そのガードが使う外の局所変数。
     guards: Vec<(TextRange, FxHashSet<LocalId>)>,
-    /// 本体のどれかのガードが使う、そのガードの外の局所変数。
+    /// 本体のどれかのガードが使う、そのガードの外の局所変数。再帰する組の関数は入れない。
     guarded: FxHashSet<LocalId>,
     /// `GuardUse`の制約をもう付けた局所変数。
     guard_constrained: FxHashSet<LocalId>,
+    /// 再帰する組の関数。
+    recursive: FxHashSet<LocalId>,
 }
 
 impl<'a> Usage<'a, '_> {
@@ -519,7 +524,8 @@ impl<'a> Usage<'a, '_> {
     }
 
     /// 腕のガード。ガードは、外の局所変数を捕まえる、引数のない持ち上げた関数の本体として数える。捕まえた変数は
-    /// `Unr`の制約 (E3009) を受け、使用回数の制約は受けない (`guarded`)。ガードの中の戻らない呼び出しは腕を
+    /// `Unr`の制約 (E3009) を受け、使用回数の制約は受けない (`guarded`)。再帰する組の関数は、E3009の代わりに
+    /// 組の制約を受ける。ガードの中の戻らない呼び出しは腕を
     /// 戻らないものにしない (docs/spec/linearity.mdの「ガード」)。
     /// 返すのは、捕まえた変数の使いである。位置はガードの中の位置のままにし、組の関数への参照の位置にも使う。
     fn guard(&mut self, guard: ExprId) -> Uses {
@@ -534,8 +540,9 @@ impl<'a> Usage<'a, '_> {
         let mut used: Vec<(LocalId, Use)> = uses.locals.iter().map(|(&l, &u)| (l, u)).collect();
         used.sort_by_key(|&(local, _)| local);
         for (local, used) in used {
-            // 入れ子のガードと前のガードが付けた制約を重ねない。1つの変数にE3009は1つである
-            if !self.guard_constrained.insert(local) {
+            // 入れ子のガードと前のガードが付けた制約を重ねない。1つの変数にE3009は1つである。再帰する組の関数は
+            // `RecursiveLocal`の制約で`Unr`になる。そちらの報告は、`Lin`の値を捕まえたことを本当の原因として示す
+            if self.recursive.contains(&local) || !self.guard_constrained.insert(local) {
                 continue;
             }
             let Some(&ty) = self.typing.locals.get(local) else {
@@ -1190,9 +1197,9 @@ impl<'a> Usage<'a, '_> {
         self.at_most_unr(local, range, reason);
     }
 
-    /// 局所変数の型に`Unr`の制約を付ける。ガードが使う変数には付けない。その変数はガードの`GuardUse`の制約で
-    /// `Unr`になるので、使用回数、節の捕まえ方、再帰する組の制約は、破れても同じ誤りを重ねて報告するだけである
-    /// (docs/spec/linearity.mdの「ガード」)。
+    /// 局所変数の型に`Unr`の制約を付ける。ガードが使う変数 (`guarded`) には付けない。その変数はガードの
+    /// `GuardUse`の制約で`Unr`になるので、使用回数と節の捕まえ方の制約は、破れても同じ誤りを重ねて報告するだけで
+    /// ある (docs/spec/linearity.mdの「ガード」)。
     fn at_most_unr(&mut self, local: LocalId, at: TextRange, reason: KindReason) {
         if self.guarded.contains(&local) {
             return;
@@ -1235,13 +1242,18 @@ fn remove_bound(body: &Body, pat: PatId, uses: &mut Uses) {
     }
 }
 
-/// 本体のどれかのガードが使う、そのガードの外の局所変数。
-fn guarded(body: &Body) -> FxHashSet<LocalId> {
+/// 本体のどれかのガードが使う、そのガードの外の局所変数。再帰する組の関数 (`recursive`) は除く。それらは
+/// `GuardUse`でなく`RecursiveLocal`の制約だけを受ける。
+fn guarded(body: &Body, recursive: &FxHashSet<LocalId>) -> FxHashSet<LocalId> {
     let mut guarded = FxHashSet::default();
     for (_, expr) in body.exprs.iter() {
         if let ExprKind::Match { arms, .. } = &expr.kind {
             for guard in arms.iter().filter_map(|arm| arm.guard) {
-                guarded.extend(body.scope_captures(guard));
+                guarded.extend(
+                    body.scope_captures(guard)
+                        .into_iter()
+                        .filter(|local| !recursive.contains(local)),
+                );
             }
         }
     }
