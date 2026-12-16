@@ -1274,7 +1274,7 @@ fn as_inner_linear_is_e3010() {
 
 #[test]
 fn as_inner_linear_unused_is_e3010_only() {
-    // `as`の中の変数は制約を受けるだけで、使いの数には入らない。使わない`h`もE3010だけになる
+    // `as`の中の変数は制約を受けるだけで、使用回数には入らない。使わない`h`もE3010だけになる
     // (docs/spec/linearity.md の「`as`パターン」)
     let text = "import FileIn\ndata Box = | Box FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () =\n  let b = Box (FileIn.open \"a.txt\")\n  match b with\n    | Box h as o -> drop o";
     insta::assert_snapshot!(plain(text), @"
