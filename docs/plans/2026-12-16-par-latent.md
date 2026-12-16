@@ -474,7 +474,7 @@ testing.mdの「テストの変更の運用」の定義では、期待値を変�
 |---|---|
 | U1 | 入口を写すCLIFのスナップショット (`crates/eml_jit/tests/`の`clif.rs`、`guarded.rs`、`atomic.rs`、`par.rs`、`rc.rs`、`crates/eml_aot/tests/clif.rs`)。とくに`par::the_sequence_checks_the_fault_word_once_after_the_join`、`rc::the_inline_store_is_dominated_by_the_local_range_compare`、`clif::entry_c_and_handle_calls_are_colocated`。`placement::heap_stores_have_four_sites`の`found`のリテラル (時計のストアを別に数える形にする)。`eml_heap`の`CTX_*`を並べるテスト (`src/heap/tests/ctx.rs:1037`) に`CTX_CLOCK`。`bench.rs`の`PROGRAMS`の大きさと`par_flat`の回数 |
 | U2 | `RunStats`と`--stats`の出力に`promotions`が加わる (すぐの昇格ではforkの数)。どの`RunStats`のスナップショットも、その後ろの欄の並びとともに変わる。`par`の場所のCLIF (記録の枠が64バイト)。利用者のCの関数を呼ぶ所のCLIF (呼び出しの前の確かめ)。エントリの名前と類を並べるテスト (`crates/eml_runtime/src/entries.rs`の`eml_rt_fork`、`eml_rt_left`、`eml_rt_join`の行に`eml_rt_flush`) と、エントリの表を写すスナップショット。ABIの識別子のリテラル。`placement::the_clock_has_one_store_site`の隣に、時計のロードがCの呼び出しの前の確かめの補助とその呼び出し元にだけあることを固定するテストを足す (G-8) |
-| U3 | `par`のプログラムの`RunStats`のスナップショットの`promotions`、`shared_objects`と、それに従う数 (`bench.rs`の`par`の行、`par_flat`、`pfib_cos`、`par`の`--stats`のUIテスト)。`eml_runtime`のテストで、その場の子 (`in_place`と子のID) を見ていた所が、`PARENT`と親のIDを見る: `par::stands::a_child_run_in_place`、`a_left_panic_in_place`、`the_record_restores_the_parent`、`par::tests::a_nested_par_runs_in_place`、`the_boundary_finishes_the_abort_and_restores_the_parent` |
+| U3 | `par`のプログラムの`RunStats`のスナップショットの`promotions`、`shared_objects`と、それに従う数 (`bench.rs`の`par`の行、`par_flat`、`pfib_cos`、`par`の`--stats`のUIテスト、U2の`bench::every_fork_is_promoted_once`を書き換えた行ごとの`promotions`の固定)。`eml_runtime`のテストで、その場の子 (`in_place`と子のID) を見ていた所が、`PARENT`と親のIDを見る: `par::stands::a_child_run_in_place`、`a_left_panic_in_place`、`the_record_restores_the_parent`、`par::tests::a_nested_par_runs_in_place`、`the_boundary_finishes_the_abort_and_restores_the_parent` |
 
 範囲の外の期待値が変わったら止める。
 
@@ -576,3 +576,4 @@ Fableの見直しで変えたこと:
 | U1 | `clock`は`Native`の10番目 (最後) の語である。D-2などの「9番目」を直した | `yielding`が4語を占めるので、72は10番目の語である |
 | U1 | roadmap.mdの入口の安全点の2つの項目 (「分岐2つの安全点」と「ロード1つの入口の安全点」) を、U1で今の形に合わせた (D-18に足す) | 形Sで「分岐2つ」は実現し、「ロード1つ」の項目が書く今の入口は古くなった |
 | U1 | `placement::the_clock_has_one_store_site`は、時計のストアの場所 (`mem::tick`と、その唯一の呼び出し元の`lower/safepoint.rs`) だけを固定する。ロードの場所はU2が足す | U2のCの呼び出しの前の確かめが時計を読むので、U1のテストが読みの場所の数を固定するとU2で範囲の外の変化になる |
+| U2→U3 | U2の等しさのテスト`bench::every_fork_is_promoted_once` (`promotions`が手で数えたforkの数に等しい) を、U3で`bench.rs`の行ごとの`promotions`の値を固定するテストに書き換える (8の「U3」の期待値の変更に足す)。どのworkerの数でも等しいことは`ui::run_workers::par`が見る | このテストはU2で足したすぐの昇格 (D-15) の足場で、U3がすぐの昇格を外すので、forkの数との一致は成り立たなくなる。期待値の変更で、合否の変更ではない |
