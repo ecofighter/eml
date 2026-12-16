@@ -58,6 +58,11 @@ pub(super) enum Origin {
     Statement,
     UnitPattern,
     LambdaParameter,
+    /// orパターンの2つ目以降の選択肢が結ぶ変数。変数の名前と、最初の選択肢で結んだ位置を持つ。
+    OrAlternative {
+        name: String,
+        first: TextRange,
+    },
     /// 型を明示したパターン。明示した型が、パターンが受ける値の型と一致しなければならない。
     AnnotatedPattern,
     LambdaBody,
@@ -676,6 +681,11 @@ impl BodyCheck<'_, '_> {
             Origin::LambdaParameter => diagnostic.with_note(
                 "an annotated lambda parameter must have the parameter type the lambda is expected to have",
             ),
+            Origin::OrAlternative { name, first } => diagnostic.with_secondary(Label::new(
+                file,
+                *first,
+                format!("`{name}` has type `{expected}` in the first alternative"),
+            )),
             Origin::AnnotatedPattern => diagnostic
                 .with_note("an annotated pattern must have the type of the value it matches"),
             Origin::LambdaBody => diagnostic.with_note(

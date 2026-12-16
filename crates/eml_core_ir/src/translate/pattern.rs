@@ -120,12 +120,14 @@ enum Cell {
     Any,
 }
 
-/// 欄の先頭の形。ワイルドカードが束縛する名前は `Binders` が持つ。
+/// 欄の先頭の形。ワイルドカードが束縛する名前は `Binders` が持つ。`Or` は選択肢である。`decide` は列を選んだら
+/// まずその列の `Or` を選択肢ごとの行に開くので、列を読む処理は `Or` に出会わない。
 enum Head<'a> {
     Any,
     Con(ConstructorId, &'a [PatId]),
     Tuple(&'a [PatId]),
     Literal(&'a Literal),
+    Or(&'a [PatId]),
 }
 
 /// 欄の出現を受ける局所変数。ほとんどの欄は0個か1個なので、1個目は割り当てなしで持つ。
@@ -175,6 +177,7 @@ fn peel<'a>(body: &'a Body, hir: &HirProgram, cell: Cell) -> (Head<'a>, Binders)
             PatKind::Con { ctor, args } => return (Head::Con(*ctor, args), binders),
             PatKind::Tuple(elements) => return (Head::Tuple(elements), binders),
             PatKind::Literal(literal) => return (Head::Literal(literal), binders),
+            PatKind::Or(alternatives) => return (Head::Or(alternatives), binders),
             PatKind::Wildcard | PatKind::Unit | PatKind::Missing => return (Head::Any, binders),
         }
     }
@@ -189,8 +192,45 @@ fn single_constructor(hir: &HirProgram, ctor: ConstructorId) -> bool {
 }
 
 /// パターンが値を調べるか分解するか。どちらもしなければ、値をそのまま局所変数に対応させればよく、決定木は要らない。
+/// orパターンは、どれかの選択肢が値を調べるか分解するときだけそうする。どの選択肢も同じ局所変数を結ぶので、
+/// `(k | k)` は引数をそのまま名前に対応させればよく、節の継続もその道で包む (docs/spec/core-ir.md の「変換の規則」)。
 pub(super) fn destructures(body: &Body, hir: &HirProgram, pat: PatId) -> bool {
-    !matches!(head(body, hir, Cell::Pat(pat)), Head::Any)
+    match head(body, hir, Cell::Pat(pat)) {
+        Head::Any => false,
+        Head::Or(alternatives) => alternatives
+            .iter()
+            .any(|&alternative| destructures(body, hir, alternative)),
+        Head::Con(..) | Head::Tuple(_) | Head::Literal(_) => true,
+    }
+}
+
+/// パターンを、orパターンでない選択肢に平らにして `out` に足す。途中の`as`の名前を見たら真を返す。
+fn flatten_alternatives(body: &Body, hir: &HirProgram, pat: PatId, out: &mut Vec<PatId>) -> bool {
+    let (head, binders) = peel(body, hir, Cell::Pat(pat));
+    let mut binds = binders.first.is_some();
+    match head {
+        Head::Or(alternatives) => {
+            for &alternative in alternatives {
+                binds |= flatten_alternatives(body, hir, alternative, out);
+            }
+        }
+        _ => out.push(pat),
+    }
+    binds
+}
+
+/// 欄の出現を受ける最初の名前。orパターンは選択肢の中も見る。
+fn first_binder<'a>(body: &'a Body, hir: &HirProgram, pat: PatId) -> Option<&'a str> {
+    let (head, binders) = peel(body, hir, Cell::Pat(pat));
+    if let Some(local) = binders.first {
+        return Some(body.locals[local].name.as_str());
+    }
+    match head {
+        Head::Or(alternatives) => alternatives
+            .iter()
+            .find_map(|&alternative| first_binder(body, hir, alternative)),
+        _ => None,
+    }
 }
 
 /// 欄の先頭が、タグ `tag` のコンストラクタ (タプル) なら、その引数のパターン。
@@ -543,6 +583,18 @@ impl FnLowering<'_> {
         else {
             return Some(leaf(body, hir, occs, rows.swap_remove(0)));
         };
+        // 列のorパターンは、何よりも先に選択肢ごとの行に開く。ほかの処理は`Or`を見ない
+        if rows
+            .iter()
+            .any(|row| matches!(head(body, hir, row.cells[column]), Head::Or(_)))
+        {
+            let occ = self.expand(occs[column].clone(), attempt);
+            let mut expanded = Vec::with_capacity(rows.len());
+            for row in &rows {
+                split_or(body, hir, row, column, &occ, &mut expanded);
+            }
+            return self.decide(occs, expanded, attempt);
+        }
         let cell = first.cells[column];
         let occ = self.expand(occs[column].clone(), attempt);
         // 変数のパターンはこの欄の出現を受け、以後はワイルドカードとして扱う
@@ -584,6 +636,7 @@ impl FnLowering<'_> {
                 unreachable!("a literal pattern never meets a constructor")
             }
             (Head::Any, _) => unreachable!("the chosen column is not a wildcard"),
+            (Head::Or(_), _) => unreachable!("or-patterns are expanded above"),
         }
     }
 
@@ -647,8 +700,8 @@ impl FnLowering<'_> {
             unreachable!("a switched constructor value is a variable")
         };
         // 行は一度の走査で、タグごとの仲間とワイルドカードに分ける。仲間でもワイルドカードでもない行は、
-        // `shape_args`と`head`がワイルドカードか別のタグを返すことに依って、特殊化でも落ちる。新しい`Head`
-        // (orパターンなど) はこの性質を保たなければならない。
+        // `shape_args`と`head`がワイルドカードか別のタグを返すことに依って、特殊化でも落ちる。orパターンは
+        // `decide`が先に開くので、ここには来ない。
         let mut by_tag: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
         let mut wild = Vec::new();
         for (at, row) in rows.iter().enumerate() {
@@ -656,6 +709,7 @@ impl FnLowering<'_> {
                 Head::Con(other, _) => by_tag.entry(hir[other].tag).or_default().push(at),
                 Head::Any => wild.push(at),
                 Head::Tuple(_) | Head::Literal(_) => {}
+                Head::Or(_) => unreachable!("or-patterns are expanded before the column is read"),
             }
         }
         let mut tags: Vec<u32> = by_tag.keys().copied().collect();
@@ -718,6 +772,7 @@ impl FnLowering<'_> {
                 }
                 Head::Any => wild.push(at),
                 Head::Con(..) | Head::Tuple(_) => {}
+                Head::Or(_) => unreachable!("or-patterns are expanded before the column is read"),
             }
         }
         let mut cases = Vec::new();
@@ -859,10 +914,7 @@ impl FnLowering<'_> {
             .map(|(index, &pat)| {
                 let name = shapes
                     .iter()
-                    .find_map(|args| {
-                        let (_, binders) = peel(body, hir, Cell::Pat(args[index]));
-                        binders.first.map(|local| body.locals[local].name.as_str())
-                    })
+                    .find_map(|args| first_binder(body, hir, args[index]))
                     .unwrap_or("x");
                 let ty = self.pat_type(pat);
                 let repr = self.type_repr(ty);
@@ -904,16 +956,16 @@ impl FnLowering<'_> {
         };
         let body = self.ctx.body;
         let hir = self.ctx.hir;
-        let pats: Vec<Option<PatId>> = context.pats.iter().map(|&pat| Some(pat)).collect();
         let aliased = context.passes_alias.iter().any(|&passes| passes);
         let mut received = FxHashSet::default();
-        let mut work = vec![(root.clone(), pats, aliased)];
-        while let Some((occ, pats, above)) = work.pop() {
-            let here = above
-                || pats
-                    .iter()
-                    .flatten()
-                    .any(|&pat| peel(body, hir, Cell::Pat(pat)).1.first.is_some());
+        let mut work = vec![(root.clone(), context.pats.clone(), aliased)];
+        while let Some((occ, written, above)) = work.pop() {
+            // orパターンは選択肢に平らにする。どれかの選択肢か`as`がこの位置を名前で受ければ、受け取られる
+            let mut pats = Vec::with_capacity(written.len());
+            let mut here = above;
+            for pat in written {
+                here |= flatten_alternatives(body, hir, pat, &mut pats);
+            }
             let (tag, fields) = match occ {
                 Occ::Con {
                     tag, fields, value, ..
@@ -939,16 +991,14 @@ impl FnLowering<'_> {
                 },
                 Occ::Atom(_) => continue,
             };
-            if !here && pats.iter().all(Option::is_none) {
+            if !here && pats.is_empty() {
                 continue;
             }
             for (index, field) in fields.into_iter().enumerate() {
                 let inner = pats
                     .iter()
-                    .map(|pat| {
-                        pat.and_then(|pat| shape_args(hir, head(body, hir, Cell::Pat(pat)), tag))
-                            .map(|args| args[index])
-                    })
+                    .filter_map(|&pat| shape_args(hir, head(body, hir, Cell::Pat(pat)), tag))
+                    .map(|args| args[index])
                     .collect();
                 work.push((field, inner, here));
             }
@@ -1109,6 +1159,32 @@ fn specialize_row(
     }
 }
 
+/// 欄 `column` がorパターンの行を、選択肢ごとの行にして `out` に足す。orパターンを囲む`as`の名前はここで
+/// 出現 `occ` を受ける。入れ子のorパターンも開く。新しい欄は選択肢のパターンなので、外の名前を2度受けない。
+/// 選択肢の順は行の順に保つ。上の選択肢が先に当たるためである。
+fn split_or(
+    body: &Body,
+    hir: &HirProgram,
+    row: &Row,
+    column: usize,
+    occ: &Occ,
+    out: &mut Vec<Row>,
+) {
+    let (Head::Or(alternatives), binders) = peel(body, hir, row.cells[column]) else {
+        out.push(row.clone());
+        return;
+    };
+    let mut base = row.clone();
+    for local in binders.iter() {
+        base.bound.push((local, occ.clone()));
+    }
+    for &alternative in alternatives {
+        let mut alternative_row = base.clone();
+        alternative_row.cells[column] = Cell::Pat(alternative);
+        split_or(body, hir, &alternative_row, column, occ, out);
+    }
+}
+
 /// 昇順の2つの添字の並びを、昇順に混ぜる。
 fn merged<'a>(left: &'a [usize], right: &'a [usize]) -> impl Iterator<Item = usize> + 'a {
     let (mut l, mut r) = (0, 0);
@@ -1139,6 +1215,7 @@ fn remove_column(
             Head::Any => true,
             Head::Literal(other) => Some(other) == literal,
             Head::Con(..) | Head::Tuple(_) => false,
+            Head::Or(_) => unreachable!("or-patterns are expanded before the column is read"),
         })
         .map(|row| row.replace(column, []))
         .collect()

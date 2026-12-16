@@ -249,7 +249,7 @@ impl Printer<'_> {
             {
                 format!("({text})")
             }
-            PatKind::As { .. } => format!("({text})"),
+            PatKind::As { .. } | PatKind::Or(_) => format!("({text})"),
             _ => text,
         }
     }
@@ -290,9 +290,9 @@ impl Printer<'_> {
             .iter()
             .map(|&head| self.pat_atom(body, head))
             .collect();
-        // `::` は右結合なので、鎖の残りには括弧を付けない。`as`は`::`より弱く結ぶので括弧が要る
+        // `::` は右結合なので、鎖の残りには括弧を付けない。`as`と`|`は`::`より弱く結ぶので括弧が要る
         parts.push(match body.pats[tail].kind {
-            PatKind::As { .. } => self.pat_atom(body, tail),
+            PatKind::As { .. } | PatKind::Or(_) => self.pat_atom(body, tail),
             _ => self.pat(body, tail),
         });
         parts.join(" :: ")
@@ -663,9 +663,22 @@ impl Printer<'_> {
             PatKind::Annot { pat, ty } => {
                 format!("({} : {})", self.pat(body, *pat), self.ty(&body.types, *ty))
             }
+            // `|`は`as`より弱く結ぶので、名前を付けるorパターンと入れ子のorパターンには括弧が要る
             PatKind::As { pat, local } => {
-                format!("{} as {}", self.pat(body, *pat), local_name(body, *local))
+                let inner = match body.pats[*pat].kind {
+                    PatKind::Or(_) => self.pat_atom(body, *pat),
+                    _ => self.pat(body, *pat),
+                };
+                format!("{inner} as {}", local_name(body, *local))
             }
+            PatKind::Or(alternatives) => alternatives
+                .iter()
+                .map(|&alternative| match body.pats[alternative].kind {
+                    PatKind::Or(_) => self.pat_atom(body, alternative),
+                    _ => self.pat(body, alternative),
+                })
+                .collect::<Vec<_>>()
+                .join(" | "),
         }
     }
 

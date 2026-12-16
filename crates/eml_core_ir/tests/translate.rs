@@ -4297,3 +4297,127 @@ fn as_binds_the_occurrence() {
     }
     "#);
 }
+
+#[test]
+fn or_pattern_arm_is_a_join_block() {
+    // 選択肢ごとの葉が、腕の1つのラベルへ向かう。本体は1度だけ変換する (docs/spec/core-ir.md の「変換の規則」)
+    let text = "data T = | A Int | B Int Int | C\n\nf : T -> <Panic> Int\nf t = match t with\n  | A x | B _ x -> x + 1\n  | C -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f (B 1 2)))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @r#"
+    fn f(t.0: tobj) -> int {
+      switch t.0 T { #0(x.1: int) -> b1, #1(x.2: int, x.3: int) -> b2, #2 -> b3 }
+    b1:
+      jump b4(x.1)
+    b2:
+      jump b4(x.3)
+    b3:
+      return 0
+    b4(x.4: int):
+      let t.5: int = extern "Prelude.Num Int.+"(x.4, 1)
+      return t.5
+    }
+    "#);
+}
+
+#[test]
+fn or_pattern_inside_a_constructor() {
+    let text = "data T = | A | B | C\n\nf : Option T -> List Int -> Int\nf o xs = match (o, xs) with\n  | (Some (A | B), [n] | [_, n]) -> n\n  | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f (Some B) [1, 2]))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
+    fn f(o.0: tobj, xs.1: tobj) -> int {
+      switch o.0 Prelude.Option { #1(x.2: enum) -> b1, _ -> b2 }
+    b1:
+      switch x.2 T { #0 -> b3, #1 -> b4, _ -> b5 }
+    b2:
+      jump b18()
+    b3:
+      switch xs.1 Prelude.List { #1(n.3: int, x.4: tobj) -> b6, _ -> b7 }
+    b4:
+      switch xs.1 Prelude.List { #1(n.7: int, x.8: tobj) -> b12, _ -> b13 }
+    b5:
+      jump b18()
+    b6:
+      switch x.4 Prelude.List { #0 -> b8, #1(n.5: int, x.6: tobj) -> b9 }
+    b7:
+      jump b18()
+    b8:
+      return n.3
+    b9:
+      switch x.6 Prelude.List { #0 -> b10, _ -> b11 }
+    b10:
+      return n.5
+    b11:
+      jump b18()
+    b12:
+      switch x.8 Prelude.List { #0 -> b14, #1(n.9: int, x.10: tobj) -> b15 }
+    b13:
+      jump b18()
+    b14:
+      return n.7
+    b15:
+      switch x.10 Prelude.List { #0 -> b16, _ -> b17 }
+    b16:
+      return n.9
+    b17:
+      jump b18()
+    b18:
+      return 0
+    }
+    ");
+}
+
+#[test]
+fn an_or_alternative_that_receives_a_con_is_not_opened() {
+    // 2つ目の選択肢も `q` の位置を `o` で受けるので、`q` の `con` は開かない。開くと、`o` の葉が `con` を使い、
+    // ほかの葉が引数を読むので、Perceus が `lin` の値を `dup` し、Verifier が正しいプログラムを断る
+    // (docs/spec/core-ir.md の「translate が決める印」)
+    let text = format!(
+        "import FileIn\n{CLOSE_ALL}{CLOSE_OPT}{HIDE}go : List FileIn.FileIn -> Int -> <IO> Unit\ngo xs n =\n  let q = Some xs\n  println \"between\"\n  match (q, n) with\n    | (o, 0) | (o, 1) -> close_opt o\n    | (Some [], _) -> println \"empty\"\n    | (Some l, _) -> close_all l\n    | (None, _) -> println \"none\"\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Hide go = hide 0 go\n  go [] 0\n  go [FileIn.open \"input.txt\"] 2"
+    );
+    let _ = lir_text(&text, eml_lir::Pass::Reuse);
+    insta::assert_snapshot!(function(&core_text(&text, Pass::Translate), "go"), @r#"
+    fn go(xs.0: tobj lin, n.1: int) -> unit {
+      let d.2: tobj lin = con Prelude.Option #1(xs.0)
+      let s.3: obj = const "between"
+      let t.4: unit = extern Prelude.println(s.3)
+      switch n.1 { 0 -> b1, 1 -> b2, _ -> b3 }
+    b1:
+      jump b8(d.2)
+    b2:
+      jump b8(d.2)
+    b3:
+      switch d.2 Prelude.Option { #0 -> b4, #1(l.5: tobj lin) -> b5 }
+    b4:
+      let u.6: unit = drop d.2
+      let s.13: obj = const "none"
+      let t.14: unit = extern Prelude.println(s.13)
+      return t.14
+    b5:
+      switch l.5 Prelude.List { #0 -> b6, _ -> b7 }
+    b6:
+      let u.7: unit = drop d.2
+      let s.10: obj = const "empty"
+      let t.11: unit = extern Prelude.println(s.10)
+      return t.11
+    b7:
+      let t.12: unit = call close_all(l.5)
+      return t.12
+    b8(o.8: tobj lin):
+      let t.9: unit = call close_opt(o.8)
+      return t.9
+    }
+    "#);
+}
+
+#[test]
+fn an_or_pattern_of_variables_takes_the_parameter_as_is() {
+    // どの選択肢も値を調べないので、決定木を作らず、名前を引数そのものに対応させる。節の継続 `(k | k)` も同じ道で
+    // 包む (docs/spec/core-ir.md の「変換の規則」)
+    let text = "f : Int -> <Panic> Int\nf (x | x) =\n  let (y | y) = x + 1\n  y\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 1))";
+    let shown = function(&core_text(text, Pass::Translate), "f");
+    assert!(!shown.contains("switch"), "{shown}");
+    insta::assert_snapshot!(shown, @r#"
+    fn f(x.0: int) -> int {
+      let t.1: int = extern "Prelude.Num Int.+"(x.0, 1)
+      return t.1
+    }
+    "#);
+}

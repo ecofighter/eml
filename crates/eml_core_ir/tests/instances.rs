@@ -579,6 +579,39 @@ fn lowering_a_match_over_many_literals_is_linear() {
     assert_linear(match_over_literals);
 }
 
+/// 2n個のコンストラクタを持つ`data`と、2つずつをorパターンで受ける`match`。
+fn match_over_or_patterns(n: usize) -> String {
+    let mut text = String::from("data C =\n");
+    for i in 0..2 * n {
+        text.push_str(&format!("  | K{i}\n"));
+    }
+    text.push_str("\npick : C -> Int\npick c = match c with\n");
+    for i in 0..n {
+        text.push_str(&format!("  | K{} | K{} -> {i}\n", 2 * i, 2 * i + 1));
+    }
+    text.push_str("\nmain : Unit -> <IO> Unit\nmain () = println (show (pick K0))");
+    text
+}
+
+#[test]
+fn an_or_pattern_match_has_linear_ir_size() {
+    // 1列のorパターンは、選択肢ごとの行に開いても、決定木の大きさが腕の数に比例する
+    // (docs/spec/core-ir.md の「変換の規則」)。時間でなく出力の行数で測るので、機械の速さに依らない
+    let lines = |n: usize| {
+        function(
+            &core_text(&match_over_or_patterns(n), Pass::Translate),
+            "pick",
+        )
+        .lines()
+        .count()
+    };
+    let (small, large) = (lines(50), lines(200));
+    assert!(
+        large <= 4 * small + 8,
+        "size 50 gave {small} lines and size 200 gave {large} lines"
+    );
+}
+
 #[test]
 fn instances_that_differ_only_in_linearity_have_different_names() {
     // `k` は `FileIn` を捕まえるので矢印が `Lin` になる。`inc` の宣言の一番外の矢印は `Unr` で、参照の row は開いて

@@ -1,6 +1,6 @@
 //! `data` の宣言、コンストラクタ、型の適用、パターン、`match` の変換。
 
-use crate::common::{diagnostics, fixes, lower_text};
+use crate::common::{diagnostics, fixes, lower_text, module_report};
 use eml_hir::{Body, ExprKind, Program, TypeDefKind};
 
 #[test]
@@ -315,4 +315,77 @@ fn as_with_the_same_name_is_e1017() {
         diagnostics("f : Int -> Int\nf (x as x) = x"),
         ["E1017 2:9 `x` is bound more than once"]
     );
+}
+
+#[test]
+fn or_alternatives_share_locals() {
+    // どの選択肢も同じ局所変数を結ぶ (docs/spec/expressions.md の「orパターンと`as`パターン」)
+    let text = "data T = | A Int | B Int Int | C\n\nf : T -> Int\nf t = match t with\n  | A x | B x _ | B _ x -> x\n  | C -> 0";
+    insta::assert_snapshot!(lower_text(text), @"
+    data T
+      | A Int
+      | B Int Int
+      | C
+    f : T -> Int
+    f t#0 = (match t#0 with | A x#1 | B x#1 _ | B _ x#1 -> x#1 | C -> 0)
+    ");
+}
+
+#[test]
+fn or_alternative_missing_a_variable_is_e1062() {
+    let text = "data T = | A Int | B Int Int\n\nf : T -> Int\nf t = match t with\n  | B x y | A x -> x + y";
+    insta::assert_snapshot!(module_report(text, &[]), @"
+    E1062 test.em 5:13 every alternative of an or-pattern must bind the same names
+      test.em 5:13 this alternative does not bind `y`
+    ");
+}
+
+#[test]
+fn or_alternative_with_an_extra_variable_is_e1062() {
+    let text =
+        "data T = | A Int | B Int Int\n\nf : T -> Int\nf t = match t with\n  | A x | B x y -> x";
+    insta::assert_snapshot!(module_report(text, &[]), @"
+    E1062 test.em 5:5 every alternative of an or-pattern must bind the same names
+      test.em 5:5 this alternative does not bind `y`
+    E1062 test.em 5:11 every alternative of an or-pattern must bind the same names
+      test.em 5:11 this alternative binds `y`, which an earlier alternative does not
+    ");
+}
+
+#[test]
+fn duplicate_inside_one_alternative_is_e1017() {
+    let text =
+        "data T = | A Int | B Int Int\n\nf : T -> Int\nf t = match t with\n  | A x | B x x -> x";
+    assert_eq!(
+        diagnostics(text),
+        ["E1017 5:15 `x` is bound more than once"]
+    );
+}
+
+#[test]
+fn as_in_one_alternative_is_e1062_with_help() {
+    // `as` は左の選択肢だけに名前を付ける。`A x | B x as y` は `A x | (B x as y)` である
+    let text =
+        "data T = | A Int | B Int\n\nf : T -> Int\nf t = match t with\n  | A x | B x as y -> x";
+    insta::assert_snapshot!(module_report(text, &[]), @"
+    E1062 test.em 5:5 every alternative of an or-pattern must bind the same names
+      test.em 5:5 this alternative does not bind `y`
+    E1062 test.em 5:11 every alternative of an or-pattern must bind the same names
+      test.em 5:11 this alternative binds `y`, which an earlier alternative does not
+      help: to name the whole pattern, write `(… | …) as y`
+    ");
+}
+
+#[test]
+fn as_in_every_alternative_shares_the_local() {
+    let text = "data T = | A Int | B Int\n\nf : T -> T\nf t = match t with\n  | (A _ as y) | (B _ as y) -> y\n\ng : T -> T\ng t = match t with\n  | (A _ | B _) as y -> y";
+    insta::assert_snapshot!(lower_text(text), @"
+    data T
+      | A Int
+      | B Int
+    f : T -> T
+    f t#0 = (match t#0 with | A _ as y#1 | B _ as y#1 -> y#1)
+    g : T -> T
+    g t#0 = (match t#0 with | (A _ | B _) as y#1 -> y#1)
+    ");
 }

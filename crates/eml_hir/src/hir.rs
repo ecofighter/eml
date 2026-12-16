@@ -626,7 +626,8 @@ impl Body {
     }
 
     /// パターンが束縛する局所変数。型を明示したパターンは内側を見る。`as`パターンは中のパターンの変数の後に名前を
-    /// 置く。この順は下ろしが`LocalId`を作る順と同じである。
+    /// 置く。この順は下ろしが`LocalId`を作る順と同じである。orパターンは最初の選択肢だけを見る。どの選択肢も同じ
+    /// 局所変数を結ぶからである。
     pub fn pat_bindings(&self, pat: PatId) -> Vec<LocalId> {
         let mut out = Vec::new();
         self.collect_bindings(pat, &mut out);
@@ -641,6 +642,7 @@ impl Body {
                 self.collect_bindings(*pat, out);
                 out.push(*local);
             }
+            PatKind::Or(alternatives) => self.collect_bindings(alternatives[0], out),
             PatKind::Con { args, .. } | PatKind::Tuple(args) => {
                 for &arg in args {
                     self.collect_bindings(arg, out);
@@ -1008,6 +1010,9 @@ pub enum PatKind {
         pat: PatId,
         local: LocalId,
     },
+    /// orパターン`p1 | p2 | …`。選択肢は2つ以上で、どの選択肢も同じ`LocalId`を結ぶ
+    /// (docs/spec/expressions.md の「orパターンと`as`パターン」)。
+    Or(Vec<PatId>),
     /// 前置と中置のコンストラクタのパターン。引数の個数はフィールドの数と一致する。違えば E1016 を報告して `Missing`
     /// にする。
     Con {

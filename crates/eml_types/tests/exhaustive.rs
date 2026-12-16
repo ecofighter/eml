@@ -483,3 +483,86 @@ fn as_is_its_inner_pattern() {
       10:5 the arms above already match every value of this pattern
     ");
 }
+
+/// orパターンは選択肢のどれかに当たる値を覆う (docs/spec/exhaustiveness.md)。
+#[test]
+fn or_patterns_cover_their_alternatives() {
+    let text = "data T = | A | B | C\n\nf : T -> Int\nf t = match t with\n  | A | B -> 0\n  | C -> 1\n\ng : T -> Int\ng t = match t with\n  | A | C -> 0\n\nh : T -> T -> Int\nh A B = 0\nh (B | C) _ = 1\nh _ (A | C) = 2";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4001 9:7 `match` does not cover every value
+      9:7 no arm matches some values
+      note: not covered: `B`
+    ");
+}
+
+#[test]
+fn nested_or_pattern() {
+    let text = "data T = | A | B | C\ndata Option a = | None | Some a\n\nf : Option T -> Int\nf o = match o with\n  | Some (A | (B | C)) -> 0\n  | None -> 1\n\ng : Option T -> Int\ng o = match o with\n  | Some (A | B) | None -> 0";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4001 10:7 `match` does not cover every value
+      10:7 no arm matches some values
+      note: not covered: `Main.Some C`
+    ");
+}
+
+#[test]
+fn or_arm_unreachable_when_every_alternative_is_covered() {
+    let text = "data T = | A | B | C\n\nf : T -> Int\nf t = match t with\n  | A -> 0\n  | B -> 1\n  | A | B -> 2\n  | C -> 3";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4004 7:5 unreachable `match` arm
+      7:5 the arms above already match every value of this pattern
+    ");
+}
+
+#[test]
+fn refutable_or_pattern_in_let_is_e4003() {
+    let text = "data T = | A Int | B Int | C\n\nf : T -> Int\nf t =\n  let (A n | B n) = t\n  n";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4003 5:8 this pattern does not match every value
+      5:8 `let` needs a pattern that matches every value
+      note: not covered: `C`
+    ");
+}
+
+#[test]
+fn or_literals() {
+    let text = "f : Int -> Int\nf n = match n with\n  | 0 | 1 -> 0\n  | 2 | 1 -> 1\n  | _ -> 2\n\ng : String -> Int\ng s = match s with\n  | \"a\" | \"b\" -> 0";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4004 4:9 unreachable alternative of an or-pattern
+      4:9 this alternative is never reached
+    E4001 8:7 `match` does not cover every value
+      8:7 no arm matches some values
+      note: not covered: `_`
+    ");
+}
+
+#[test]
+fn an_unreachable_alternative_is_e4004() {
+    // 腕は届くが、選択肢`A`は上の腕が覆う。等式では E4005 になる
+    let text = "data T = | A | B | C\n\nf : T -> Int\nf t = match t with\n  | A -> 0\n  | A | B -> 1\n  | C -> 2\n\ng : T -> Int\ng A = 0\ng (A | B) = 1\ng C = 2";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4004 6:5 unreachable alternative of an or-pattern
+      6:5 this alternative is never reached
+    E4005 11:4 unreachable alternative of an or-pattern
+      11:4 this alternative is never reached
+    ");
+}
+
+#[test]
+fn an_alternative_under_an_unreachable_alternative_is_reported_once() {
+    // `Some (A | B)` が届かないので、その中の`A`と`B`は報告しない
+    let text = "data T = | A | B\ndata Option a = | None | Some a\n\nf : Option T -> Int\nf o = match o with\n  | Some _ -> 0\n  | None | Some (A | B) -> 1";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4004 7:12 unreachable alternative of an or-pattern
+      7:12 this alternative is never reached
+    ");
+}
+
+#[test]
+fn a_wildcard_alternative_makes_the_later_ones_unreachable() {
+    let text = "data T = | A | B\n\nf : T -> Int\nf t = match t with\n  | _ | A -> 0";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4004 5:9 unreachable alternative of an or-pattern
+      5:9 this alternative is never reached
+    ");
+}

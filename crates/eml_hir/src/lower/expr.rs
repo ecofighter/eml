@@ -45,10 +45,21 @@ pub(super) struct BodyLowering<'a> {
     pub(super) scope: Vec<(String, Binding)>,
     /// 今変換しているパターンの組が `scope` に積み始めた位置。組の中で同じ名前を2回束縛したら E1017 にする。
     group_start: usize,
+    /// 今下ろしているorパターンの選択肢。入れ子のorパターンほど後ろにある。
+    or_frames: Vec<OrFrame>,
     vars: Arena<Var>,
     /// 本体の最初の `var` の地点が使う、合成のエフェクトの番号。本体を下ろした後で `lower_bodies` が `vars` の順に
     /// この番号からエフェクトを置く。本体の変換はモジュールの表を書き換えられないためである。
     first_var_effect: EffectId,
+}
+
+/// 下ろしているorパターンの選択肢の1つ。2つ目以降の選択肢は、前の選択肢が結んだ名前の局所変数を使う
+/// (docs/spec/expressions.md の「orパターンと`as`パターン」)。
+struct OrFrame {
+    /// 前の選択肢が結んだ名前と局所変数、その位置。最初の選択肢では`None`である。
+    shared: Option<Vec<(String, LocalId, TextRange)>>,
+    /// この選択肢が結んだ名前。
+    bound: Vec<(String, LocalId, TextRange)>,
 }
 
 /// スコープの名前が指すもの。
@@ -106,6 +117,7 @@ impl<'a> BodyLowering<'a> {
             in_fn_clause: false,
             scope: Vec::new(),
             group_start: 0,
+            or_frames: Vec::new(),
             vars: Arena::new(),
             first_var_effect,
         }
@@ -942,18 +954,7 @@ impl<'a> BodyLowering<'a> {
                 PatKind::Annot { pat, ty }
             }
             ast::Pat::RecordPat(record) => return self.lower_record_pat(&record, range),
-            // まだ意味を持たない形は、E0004にしたうえで最初の選択肢として読む。選択肢の欠けた形はparserが
-            // 報告済みなので、E0004を重ねない
-            ast::Pat::OrPat(or) => {
-                if or.is_complete() {
-                    self.diagnostics.push(Diagnostic::not_yet_supported(
-                        self.file,
-                        range,
-                        "or-patterns are not supported yet",
-                    ));
-                }
-                return self.lower_pat_in_group(or.alternatives().next(), range);
-            }
+            ast::Pat::OrPat(or) => self.lower_or_pat(&or, range),
             // 名前は中のパターンの後に結ぶ。`Body::pat_bindings`の順と局所変数の番号をそろえるためである。名前の
             // 欠けた形はparserが報告済みなので、中のパターンとして読む
             ast::Pat::AsPat(named) => {
@@ -982,8 +983,12 @@ impl<'a> BodyLowering<'a> {
         }
     }
 
-    /// 変数を今の組に束縛する。組の中で同じ名前を2回束縛したら E1017 にする。
+    /// 変数を今の組に束縛する。組の中で同じ名前を2回束縛したら E1017 にする。orパターンの2つ目以降の選択肢では、
+    /// 前の選択肢が結んだ名前に同じ局所変数を使う。
     pub(super) fn bind(&mut self, name: String, range: TextRange) -> PatKind {
+        if let Some(local) = self.bind_shared(&name, range) {
+            return PatKind::Bind(local);
+        }
         // 組の中で積むのはパターンの変数だけなので、`var` は見つからない
         if let Some(first) =
             self.scope[self.group_start..]
@@ -996,12 +1001,170 @@ impl<'a> BodyLowering<'a> {
             let first = self.locals[first].range;
             self.duplicate_binding(&name, first, range);
         }
+        PatKind::Bind(self.fresh_local(name, range))
+    }
+
+    fn fresh_local(&mut self, name: String, range: TextRange) -> LocalId {
         let local = self.locals.alloc(Local {
             name: name.clone(),
             range,
         });
-        self.scope.push((name, Binding::Local(local)));
-        PatKind::Bind(local)
+        self.scope.push((name.clone(), Binding::Local(local)));
+        if let Some(frame) = self.or_frames.last_mut() {
+            frame.bound.push((name, local, range));
+        }
+        local
+    }
+
+    /// orパターンの2つ目以降の選択肢の中なら、前の選択肢が結んだ同じ名前の局所変数を返す。この選択肢の中で2回目の
+    /// 名前は E1017 にし、前の選択肢にない名前と同じく新しい局所変数にする。選択肢の中は、いちばん内側の2つ目
+    /// 以降の選択肢から下を見る。その外の名前は、最初の選択肢が結んで組のスコープに積んである。
+    fn bind_shared(&mut self, name: &str, range: TextRange) -> Option<LocalId> {
+        let depth = self
+            .or_frames
+            .iter()
+            .rposition(|frame| frame.shared.is_some())?;
+        let again = self.or_frames[depth..]
+            .iter()
+            .flat_map(|frame| &frame.bound)
+            .find(|(bound, _, _)| bound == name)
+            .map(|&(_, _, first)| first);
+        if let Some(first) = again {
+            self.duplicate_binding(name, first, range);
+            return Some(self.fresh_local(name.to_string(), range));
+        }
+        let local = self.or_frames[..=depth]
+            .iter()
+            .rev()
+            .filter_map(|frame| frame.shared.as_ref())
+            .flatten()
+            .find(|(bound, _, _)| bound == name)
+            .map(|&(_, local, _)| local)?;
+        let frame = self.or_frames.last_mut().expect("inside an alternative");
+        frame.bound.push((name.to_string(), local, range));
+        Some(local)
+    }
+
+    /// orパターン。選択肢を左から下ろし、最初の選択肢が結んだ名前を後の選択肢と共有する。前の選択肢にない名前は
+    /// 新しい局所変数にして、後の選択肢と共有する。最後に、結ぶ名前がほかの選択肢と違う選択肢を、選択肢ごとに1つの
+    /// E1062 にする。欠けた選択肢は parser が報告済みなので、`Missing` の選択肢として置き、それを含む選択肢は
+    /// 調べない (docs/spec/expressions.md の「orパターンと`as`パターン」)。
+    fn lower_or_pat(&mut self, or: &ast::OrPat, range: TextRange) -> PatKind {
+        let mut table: Vec<(String, LocalId, TextRange)> = Vec::new();
+        let mut alternatives = Vec::new();
+        // 選択肢ごとの、結んだ名前と、前の選択肢になかった名前
+        let mut names: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+        for (index, alternative) in or.alternatives().enumerate() {
+            let shared = (index > 0).then(|| std::mem::take(&mut table));
+            self.or_frames.push(OrFrame {
+                shared,
+                bound: Vec::new(),
+            });
+            let alternative_range = alternative.range();
+            alternatives.push(self.lower_pat_in_group(Some(alternative), alternative_range));
+            let frame = self.or_frames.pop().expect("pushed above");
+            table = frame.shared.unwrap_or_default();
+            let mut bound = Vec::new();
+            let mut extra = Vec::new();
+            for (name, local, at) in frame.bound {
+                if !table.iter().any(|(known, _, _)| *known == name) {
+                    if index > 0 {
+                        extra.push(name.clone());
+                    }
+                    table.push((name.clone(), local, at));
+                }
+                bound.push(name);
+            }
+            names.push((bound, extra));
+        }
+        if !or.is_complete() {
+            alternatives.push(self.pats.alloc(Pat {
+                kind: PatKind::Missing,
+                range: TextRange::empty(range.end()),
+            }));
+        }
+        let last = names.len() - 1;
+        for (index, (bound, extra)) in names.iter().enumerate() {
+            let pat = alternatives[index];
+            if self.contains_missing(pat) {
+                continue;
+            }
+            let missing: Vec<&str> = table
+                .iter()
+                .map(|(name, _, _)| name.as_str())
+                .filter(|name| !bound.iter().any(|bound| bound == name))
+                .collect();
+            if missing.is_empty() && extra.is_empty() {
+                continue;
+            }
+            let whole = (index == last && missing.is_empty())
+                .then(|| match &self.pats[pat].kind {
+                    PatKind::As { local, .. } => Some(self.locals[*local].name.clone()),
+                    _ => None,
+                })
+                .flatten()
+                .filter(|whole| extra.as_slice() == std::slice::from_ref(whole));
+            self.or_pattern_bindings(self.pats[pat].range, &missing, extra, whole);
+        }
+        // 外のorパターンの選択肢から見ると、この選択肢の名前はどれも、この選択肢が結んだ名前である
+        if let Some(frame) = self.or_frames.last_mut() {
+            frame.bound.extend(table);
+        }
+        PatKind::Or(alternatives)
+    }
+
+    fn contains_missing(&self, pat: PatId) -> bool {
+        match &self.pats[pat].kind {
+            PatKind::Missing => true,
+            PatKind::Bind(_) | PatKind::Wildcard | PatKind::Unit | PatKind::Literal(_) => false,
+            PatKind::Annot { pat, .. } | PatKind::As { pat, .. } => self.contains_missing(*pat),
+            PatKind::Con { args, .. } | PatKind::Tuple(args) | PatKind::Or(args) => {
+                args.iter().any(|&arg| self.contains_missing(arg))
+            }
+        }
+    }
+
+    fn or_pattern_bindings(
+        &mut self,
+        range: TextRange,
+        missing: &[&str],
+        extra: &[String],
+        whole: Option<String>,
+    ) {
+        let quoted = |names: &mut dyn Iterator<Item = &str>| {
+            names
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut parts = Vec::new();
+        if !missing.is_empty() {
+            parts.push(format!(
+                "does not bind {}",
+                quoted(&mut missing.iter().copied())
+            ));
+        }
+        if !extra.is_empty() {
+            parts.push(format!(
+                "binds {}, which an earlier alternative does not",
+                quoted(&mut extra.iter().map(String::as_str))
+            ));
+        }
+        let mut diagnostic = Diagnostic::error(
+            codes::OR_PATTERN_BINDINGS,
+            "every alternative of an or-pattern must bind the same names",
+            Label::new(
+                self.file,
+                range,
+                format!("this alternative {}", parts.join(" and ")),
+            ),
+        );
+        if let Some(whole) = whole {
+            diagnostic = diagnostic.with_help(format!(
+                "to name the whole pattern, write `(… | …) as {whole}`"
+            ));
+        }
+        self.diagnostics.push(diagnostic);
     }
 
     /// `[p1, …, pn]` を `p1 :: (… (pn :: Nil))` に組む。コンストラクタは名前を引かずに Prelude のものを指す

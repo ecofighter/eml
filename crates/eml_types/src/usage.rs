@@ -707,41 +707,70 @@ impl<'a> Usage<'a, '_> {
                 self.check_bound(*local, uses, scope, whole);
             }
             PatKind::Wildcard if whole.is_some() => {}
-            PatKind::Wildcard => {
-                if let Some(&ty) = self.typing.pats.get(pat) {
-                    let range = self.body.pats[pat].range;
-                    // 合成した `_` の範囲は `from` の初期値の式なので、報告はそこを指す
-                    // (docs/implementation/diagnostics.md の E3004)
-                    let reason = if self.omitted_states.contains(&pat) {
-                        // 表示は破れた制約を報告するときだけにする。誤りのない経路で型を表示すると、型の木の大きさの
-                        // 時間がかかるため
-                        KindReason::OmittedReturn {
-                            ty: Exporter::diagnostic(self.table, self.types).export(ty),
-                        }
-                    } else if let Some(&(ctor, field)) = self.body.omitted_fields.get(pat) {
-                        let names = self.program[ctor]
-                            .field_names
-                            .as_ref()
-                            .expect("an omitted field belongs to a record");
-                        KindReason::DiscardedField {
-                            name: names[field as usize].name.clone(),
-                            site: DiscardSite::Pattern,
-                        }
-                    } else {
-                        KindReason::Discarded
-                    };
-                    self.with_origin(range, reason, |table| {
-                        table.kind_at_most(ty, Bound::Const(Linearity::Unr))
-                    });
-                }
-            }
+            PatKind::Wildcard => self.discard_wildcard(pat),
             PatKind::Annot { pat, .. } => self.check_pat_under(*pat, uses, scope, whole),
             PatKind::Con { args, .. } | PatKind::Tuple(args) => {
                 for &arg in args {
                     self.check_pat_under(arg, uses, scope, whole);
                 }
             }
+            // 選択肢は同じ局所変数を結ぶので、変数は最初の選択肢で1度だけ数える。`_`はどの選択肢でも値を捨てる
+            PatKind::Or(alternatives) => {
+                self.check_pat_under(alternatives[0], uses, scope, whole);
+                for &alternative in &alternatives[1..] {
+                    self.discards(alternative, whole);
+                }
+            }
             PatKind::Unit | PatKind::Missing | PatKind::Literal(_) => {}
+        }
+    }
+
+    /// orパターンの2つ目以降の選択肢。変数は数えず、`_`と書かないフィールドに`Unr`の制約を出す。
+    fn discards(&mut self, pat: PatId, whole: Option<LocalId>) {
+        match &self.body.pats[pat].kind {
+            PatKind::Wildcard if whole.is_none() => self.discard_wildcard(pat),
+            PatKind::As { pat, local } => self.discards(*pat, Some(*local)),
+            PatKind::Annot { pat, .. } => self.discards(*pat, whole),
+            PatKind::Con { args, .. } | PatKind::Tuple(args) | PatKind::Or(args) => {
+                for &arg in args {
+                    self.discards(arg, whole);
+                }
+            }
+            PatKind::Wildcard
+            | PatKind::Bind(_)
+            | PatKind::Unit
+            | PatKind::Missing
+            | PatKind::Literal(_) => {}
+        }
+    }
+
+    /// `_`で受けた値は使わない値なので、その型に`Unr`の制約を出す。
+    fn discard_wildcard(&mut self, pat: PatId) {
+        if let Some(&ty) = self.typing.pats.get(pat) {
+            let range = self.body.pats[pat].range;
+            // 合成した `_` の範囲は `from` の初期値の式なので、報告はそこを指す
+            // (docs/implementation/diagnostics.md の E3004)
+            let reason = if self.omitted_states.contains(&pat) {
+                // 表示は破れた制約を報告するときだけにする。誤りのない経路で型を表示すると、型の木の大きさの
+                // 時間がかかるため
+                KindReason::OmittedReturn {
+                    ty: Exporter::diagnostic(self.table, self.types).export(ty),
+                }
+            } else if let Some(&(ctor, field)) = self.body.omitted_fields.get(pat) {
+                let names = self.program[ctor]
+                    .field_names
+                    .as_ref()
+                    .expect("an omitted field belongs to a record");
+                KindReason::DiscardedField {
+                    name: names[field as usize].name.clone(),
+                    site: DiscardSite::Pattern,
+                }
+            } else {
+                KindReason::Discarded
+            };
+            self.with_origin(range, reason, |table| {
+                table.kind_at_most(ty, Bound::Const(Linearity::Unr))
+            });
         }
     }
 

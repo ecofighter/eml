@@ -391,6 +391,12 @@ impl BodyLowering<'_> {
                 let pat = *pat;
                 self.record_continuation(pat, arity);
             }
+            // 選択肢は同じ局所変数を結ぶので、どの選択肢でも同じ引数の数を残す
+            PatKind::Or(alternatives) => {
+                for alternative in alternatives.clone() {
+                    self.record_continuation(alternative, arity);
+                }
+            }
             PatKind::Missing
             | PatKind::Wildcard
             | PatKind::Unit

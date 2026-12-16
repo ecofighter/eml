@@ -1278,3 +1278,15 @@ fn wildcard_under_as_is_not_discarded() {
     let text = "import FileIn\ndata Box = | Box FileIn.FileIn\ndata Log = | Log { file : FileIn.FileIn, size : Int }\n\nmain : Unit -> <IO> Unit\nmain () =\n  let Box _ as b = Box (FileIn.open \"a.txt\")\n  drop b\n  let Log { size } as l = Log { file = FileIn.open \"b.txt\", size = 1 }\n  drop l\n  println (show size)";
     insta::assert_snapshot!(plain(text), @"");
 }
+
+#[test]
+fn wildcard_in_a_later_alternative_is_e3004() {
+    // 変数は最初の選択肢で1度数え、`_` はどの選択肢でも値を捨てる (docs/spec/linearity.md の「パターンの規則」)
+    let text = "import FileIn\ndata Files = | One FileIn.FileIn | Two FileIn.FileIn FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () =\n  match Two (FileIn.open \"a.txt\") (FileIn.open \"b.txt\") with\n    | One a | Two a _ -> FileIn.close a\n  match (FileIn.open \"a.txt\", FileIn.open \"b.txt\", 0) with\n    | (a, b, 0) | (b, a, _) ->\n        FileIn.close a\n        FileIn.close b";
+    insta::assert_snapshot!(plain(text), @"
+    E3004 7:21 a linear value cannot be discarded with `_`
+      7:21 this pattern discards it
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: bind it to a name and pass the name to `drop`
+    ");
+}

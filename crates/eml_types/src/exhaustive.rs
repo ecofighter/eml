@@ -4,7 +4,7 @@
 
 use std::iter;
 
-use eml_diagnostics::{Diagnostic, FileId, Label, TextRange, TextSize};
+use eml_diagnostics::{Diagnostic, ErrorCode, FileId, Label, TextRange, TextSize};
 use eml_hir::{
     Body, Closure, ConstructorId, ExprId, ExprKind, Function, Literal, MatchArm, MatchSource,
     PatId, PatKind, Program, Stmt, TypeDefId, TypeDefKind,
@@ -40,11 +40,13 @@ pub(crate) fn check(program: &Program, typed: &TypedProgram) -> Vec<Diagnostic> 
     diagnostics
 }
 
-/// 検査に使うパターン。変数、`_`、`()` はどれも何にでも合うので区別しない。漏れの例もこの形で作る。
+/// 検査に使うパターン。変数、`_`、`()` はどれも何にでも合うので区別しない。漏れの例もこの形で作る。`Or`は
+/// 選択肢とそのHIRのパターンを持ち、漏れの例には現れない。
 #[derive(Debug, Clone)]
 enum Pat {
     Wild,
     Con(Ctor, Vec<Pat>),
+    Or(Vec<(PatId, Pat)>),
 }
 
 /// パターンの頭。タプルは要素の数だけのフィールドを持つコンストラクタが1つの型として、`Int`、`Char`、`String` の
@@ -61,10 +63,83 @@ type Row = Vec<Pat>;
 
 /// 行列の行。`index`は腕の番号である。`relevant`が偽の行は、`_`の頭のまま完全でない列で特殊化された行で、
 /// その到達は既定の行列のほうで決まる。だから、例を求めずに`relevant`な行を持たない部分行列はたどらなくてよい。
+/// `alt`は、この行がorパターンを開いて選んだ選択肢の、`Reached::alts`への添字である (0は選んでいない)。
 struct Line {
     pats: Vec<Pat>,
     index: usize,
     relevant: bool,
+    alt: u32,
+}
+
+/// orパターンを開いて作った選択肢。`parent`は、開いた行がそれまでに選んでいた選択肢である。行を写しても添字を
+/// 写すだけで済むよう、選択肢の鎖は表に置く。
+struct Alt {
+    pat: PatId,
+    arm: usize,
+    parent: u32,
+    reached: bool,
+}
+
+/// たどりが届いた腕と選択肢。選択肢の添字`n`は`alts[n - 1]`を指し、0は選択肢を選んでいないことを表す。
+struct Reached {
+    arms: Vec<bool>,
+    alts: Vec<Alt>,
+}
+
+impl Reached {
+    fn new(arms: usize) -> Self {
+        Reached {
+            arms: vec![false; arms],
+            alts: Vec::new(),
+        }
+    }
+
+    /// 選択肢を表に足し、その添字を返す。
+    fn push(&mut self, pat: PatId, line: &Line) -> u32 {
+        self.alts.push(Alt {
+            pat,
+            arm: line.index,
+            parent: line.alt,
+            reached: false,
+        });
+        u32::try_from(self.alts.len()).expect("fewer alternatives than u32::MAX")
+    }
+
+    /// 行に届いた印を付ける。選択肢の鎖もたどり、印の付いた選択肢で止まる。その先の鎖はもう印が付いている。
+    fn mark(&mut self, line: &Line) {
+        self.arms[line.index] = true;
+        let mut alt = line.alt;
+        while alt != 0 && !self.alts[alt as usize - 1].reached {
+            self.alts[alt as usize - 1].reached = true;
+            alt = self.alts[alt as usize - 1].parent;
+        }
+    }
+
+    /// 届かない選択肢。同じ選択肢は行列の写しの数だけ表に入るので、どれかの写しが届けば届いたと
+    /// する。腕が届かないときと、親の選択肢が届かないときは、その腕か親を報告するので、ここでは挙げない。1つの
+    /// 原因は1度だけ報告する (docs/spec/exhaustiveness.md の「検査パス」)。
+    fn unreachable_alternatives(&self) -> Vec<PatId> {
+        let reached: FxHashSet<PatId> = self
+            .alts
+            .iter()
+            .filter(|alt| alt.reached)
+            .map(|alt| alt.pat)
+            .collect();
+        let mut seen = FxHashSet::default();
+        let mut out = Vec::new();
+        for alt in &self.alts {
+            let parent_reached =
+                alt.parent == 0 || reached.contains(&self.alts[alt.parent as usize - 1].pat);
+            if self.arms[alt.arm]
+                && parent_reached
+                && !reached.contains(&alt.pat)
+                && seen.insert(alt.pat)
+            {
+                out.push(alt.pat);
+            }
+        }
+        out
+    }
 }
 
 /// コンストラクタを並べられない型 (`extern`の型や`CHandle`) に当たった。網羅性の検査をやめる。
@@ -153,6 +228,7 @@ impl<'a> Exhaustive<'a> {
             return;
         };
         let unreachable: Vec<PatId> = reached
+            .arms
             .iter()
             .zip(&patterns)
             .filter(|(reached, _)| !**reached)
@@ -160,6 +236,9 @@ impl<'a> Exhaustive<'a> {
             .collect();
         for pat in unreachable {
             self.unreachable_equation(pat);
+        }
+        for pat in reached.unreachable_alternatives() {
+            self.unreachable_alternative(codes::UNREACHABLE_EQUATION, pat);
         }
         if missing.is_empty() {
             return;
@@ -218,6 +297,19 @@ impl<'a> Exhaustive<'a> {
             (PatKind::Tuple(elements), _) => self.row(elements),
             _ => None,
         }
+    }
+
+    /// 届かないorパターンの選択肢。`match`ではE4004、等式ではE4005である。
+    fn unreachable_alternative(&mut self, code: ErrorCode, pat: PatId) {
+        self.diagnostics.push(Diagnostic::warning(
+            code,
+            "unreachable alternative of an or-pattern",
+            Label::new(
+                self.file,
+                self.body.pats[pat].range,
+                "this alternative is never reached",
+            ),
+        ));
     }
 
     fn unreachable_equation(&mut self, pat: PatId) {
@@ -302,6 +394,7 @@ impl<'a> Exhaustive<'a> {
             return;
         };
         let unreachable: Vec<PatId> = reached
+            .arms
             .iter()
             .zip(arms)
             .filter(|(reached, _)| !**reached)
@@ -318,6 +411,9 @@ impl<'a> Exhaustive<'a> {
                     "the arms above already match every value of this pattern",
                 ),
             ));
+        }
+        for pat in reached.unreachable_alternatives() {
+            self.unreachable_alternative(codes::UNREACHABLE_ARM, pat);
         }
         if missing.is_empty() {
             return;
@@ -380,6 +476,11 @@ impl<'a> Exhaustive<'a> {
                 Some(Pat::Con(Ctor::Tuple(elements.len()), self.row(elements)?))
             }
             PatKind::Literal(literal) => Some(Pat::Con(Ctor::Literal(literal.clone()), Vec::new())),
+            PatKind::Or(alternatives) => alternatives
+                .iter()
+                .map(|&alternative| Some((alternative, self.pat(alternative)?)))
+                .collect::<Option<_>>()
+                .map(Pat::Or),
         }
     }
 
@@ -404,11 +505,11 @@ impl<'a> Exhaustive<'a> {
     }
 
     /// 行ごとの到達と、漏れの例。混ざった位置があれば`None`である。
-    fn analyze(&self, rows: Vec<Row>, width: usize) -> Option<(Vec<bool>, Vec<Row>)> {
+    fn analyze(&self, rows: Vec<Row>, width: usize) -> Option<(Reached, Vec<Row>)> {
         if self.mixed(&rows, width) {
             return None;
         }
-        let mut reached = vec![false; rows.len()];
+        let mut reached = Reached::new(rows.len());
         let lines: Vec<Line> = rows
             .into_iter()
             .enumerate()
@@ -416,6 +517,7 @@ impl<'a> Exhaustive<'a> {
                 pats,
                 index,
                 relevant: true,
+                alt: 0,
             })
             .collect();
         let missing = self.walk(&lines, width, SHOWN + 1, &mut reached);
@@ -431,8 +533,18 @@ impl<'a> Exhaustive<'a> {
         for row in rows {
             work.extend(row.iter().enumerate());
             while let Some((place, pat)) = work.pop() {
-                let Pat::Con(ctor, args) = pat else {
-                    continue;
+                let (ctor, args) = match pat {
+                    Pat::Wild => continue,
+                    // 選択肢はどれも同じ位置に置かれる
+                    Pat::Or(alternatives) => {
+                        work.extend(
+                            alternatives
+                                .iter()
+                                .map(|(_, alternative)| (place, alternative)),
+                        );
+                        continue;
+                    }
+                    Pat::Con(ctor, args) => (ctor, args),
                 };
                 let (shape, parent) = match ctor {
                     Ctor::Data(id) => match self.constructors_of(*id) {
@@ -467,9 +579,13 @@ impl<'a> Exhaustive<'a> {
         let mut slots: FxHashMap<&Ctor, usize> = FxHashMap::default();
         let mut wild = Vec::new();
         for (at, row) in rows.iter().enumerate() {
-            let Pat::Con(ctor, _) = &row.pats[0] else {
-                wild.push(at);
-                continue;
+            let ctor = match &row.pats[0] {
+                Pat::Wild => {
+                    wild.push(at);
+                    continue;
+                }
+                Pat::Con(ctor, _) => ctor,
+                Pat::Or(_) => unreachable!("or-patterns are expanded before the column is read"),
             };
             if matches!(kind, Kind::Wild) {
                 kind = match ctor {
@@ -493,7 +609,8 @@ impl<'a> Exhaustive<'a> {
     /// 行列を1回たどり、届く行に`reached`の印を付け、長さ`width`の漏れの例を`limit`個まで作る。完全な列は
     /// コンストラクタごとに調べる。そうでない列は、現れたコンストラクタごとに届く行のためだけに調べ、既定の行列で
     /// 残りの列の例を作り、欠けたコンストラクタか`_`を頭に付ける。
-    fn walk(&self, rows: &[Line], width: usize, limit: usize, reached: &mut [bool]) -> Vec<Row> {
+    /// 先頭の列にorパターンがあれば、列を読む前にその行を選択肢ごとの行に開き、開いた行列をたどり直す。
+    fn walk(&self, rows: &[Line], width: usize, limit: usize, reached: &mut Reached) -> Vec<Row> {
         let Some(first) = rows.first() else {
             return if limit > 0 {
                 vec![vec![Pat::Wild; width]]
@@ -502,11 +619,18 @@ impl<'a> Exhaustive<'a> {
             };
         };
         if first.pats.iter().all(|pat| matches!(pat, Pat::Wild)) {
-            reached[first.index] = true;
+            reached.mark(first);
             return Vec::new();
         }
         if limit == 0 && !rows.iter().any(|row| row.relevant) {
             return Vec::new();
+        }
+        if rows.iter().any(|row| matches!(row.pats[0], Pat::Or(_))) {
+            let mut expanded = Vec::with_capacity(rows.len());
+            for row in rows {
+                expand(row, reached, &mut expanded);
+            }
+            return self.walk(&expanded, width, limit, reached);
         }
         let Column {
             kind,
@@ -555,6 +679,7 @@ impl<'a> Exhaustive<'a> {
                     pats: rows[at].pats[1..].to_vec(),
                     index: rows[at].index,
                     relevant: rows[at].relevant,
+                    alt: rows[at].alt,
                 })
                 .collect();
             let rest = self.walk(&default, width - 1, limit, reached);
@@ -628,6 +753,7 @@ impl<'a> Exhaustive<'a> {
             Pat::Con(Ctor::Literal(_), _) => {
                 unreachable!("a literal column is never complete, so examples hold `_` there")
             }
+            Pat::Or(_) => unreachable!("examples are built from wildcards and constructors"),
         }
     }
 
@@ -733,15 +859,42 @@ fn specialize(
         let (mut pats, relevant) = match head {
             Pat::Con(_, args) => (args.clone(), row.relevant),
             Pat::Wild => (vec![Pat::Wild; arity], row.relevant && keep),
+            Pat::Or(_) => unreachable!("or-patterns are expanded before specializing"),
         };
         pats.extend_from_slice(rest);
         out.push(Line {
             pats,
             index: row.index,
             relevant,
+            alt: row.alt,
         });
     }
     out
+}
+
+/// 先頭の列がorパターンの行を、選択肢ごとの行にして`out`に足す。入れ子のorパターンも開き、選択肢ごとに表の項目を
+/// 作る。親は開いた行の選択肢である。そうでない行はそのまま写す。
+fn expand(row: &Line, reached: &mut Reached, out: &mut Vec<Line>) {
+    let Pat::Or(alternatives) = &row.pats[0] else {
+        out.push(Line {
+            pats: row.pats.clone(),
+            index: row.index,
+            relevant: row.relevant,
+            alt: row.alt,
+        });
+        return;
+    };
+    for (pat, alternative) in alternatives {
+        let mut pats = row.pats.clone();
+        pats[0] = alternative.clone();
+        let line = Line {
+            pats,
+            index: row.index,
+            relevant: row.relevant,
+            alt: reached.push(*pat, row),
+        };
+        expand(&line, reached, out);
+    }
 }
 
 fn not_covered(examples: &[String]) -> String {
