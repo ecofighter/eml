@@ -515,13 +515,13 @@ fn assert_linear_deep(generate: fn(usize) -> String) {
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn lowering_a_chain_of_polymorphic_functions_is_linear() {
     assert_linear(chain);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn lowering_shared_type_arguments_is_linear() {
     assert_linear_deep(shared_types);
 }
@@ -537,7 +537,7 @@ fn curry(n: usize) -> String {
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_long_curried_chain_translates_in_linear_time() {
     on_a_thread_with_stack(8 << 20, || assert_ratio(curry, 400, 1600, 8.0));
 }
@@ -575,13 +575,13 @@ fn assert_match_linear(generate: fn(usize) -> String) {
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn lowering_a_match_over_many_constructors_is_linear() {
     assert_match_linear(match_over_constructors);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn lowering_a_match_over_many_literals_is_linear() {
     assert_match_linear(match_over_literals);
 }
