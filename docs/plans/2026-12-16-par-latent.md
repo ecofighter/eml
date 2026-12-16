@@ -34,7 +34,7 @@
 ## 2. 範囲
 
 - 含む:
-  - `Native`の9番目の語`clock`と、入口での数え (形S)
+  - `Native`の最後 (10番目) の語`clock`と、入口での数え (形S)
   - `par`の記録 (`Record`) の64バイト化と状態、workerごとの固定の輪、`promote`、`eml_rt_flush`、Cの呼び出しの前の昇格
   - `RunStats.promotions`
   - 項の始めでの輪の初期化と、項の終わり、`wait_join`の前、左、昇格でのシェルの検査
@@ -71,7 +71,7 @@
 - `par`の行のプロセス全体: `par_map` +1.50%、`par_map_unboxed` +1.72%、`par_reduce` +1.11%、`par_tabulate_float` +1.19%、`par_tabulate_int` +1.18%、`par_tree` +0.66%、`pfib` +0.67%、`pfib_coarse` +0.64%。実行の分は`par_map` +1.66%、`par_map_unboxed` +2.89%、`par_reduce` +5.55%、`par_tabulate_float` −2.05%、`par_tabulate_int` +2.13%、`par_tree` +2.44%、`pfib` +0.72%。
 - 実時間 (N = 1、CPU 0-7、5巡×5回、始めの負荷0.65): `fib38` +4.77%、`tak` −0.54%、`ack` +3.90%、`evenodd` +0.37%、`fib3` +10.07%、平均+3.71%。床の`bas2` (baseのバイトの写し) は平均−0.06%。確保の多い行は`rbtree` +0.28%、`std_map` −0.65%、`list` +1.43%、`orders` −1.21%。平らなループ−0.23%、`pfib 30` +0.24%。
 - `share_walk`に`#[inline(always)]`を付けたbaseは、プロセス全体で−0.08〜+0.08%だった。
-- x86-64のLinuxのdebugビルドで`cargo test --workspace`を流すと、振る舞いの失敗はなかった。構造の失敗は次のとおりである。CLIFのスナップショット44個 (eml_jitの`clif::`、`guarded::`、`atomic::`の3つ)、`par::the_sequence_checks_the_fault_word_once_after_the_join`、`rc::the_inline_store_is_dominated_by_the_local_range_compare`、`placement::heap_stores_have_four_sites`、`eml_aot`の`clif::entry_c_and_handle_calls_are_colocated`、`eml_heap`の`trust::the_trust_list_is_exactly_the_trusted_items`。最後の1つは試作が`stop_of`を`stop_ptr`に改名したためで、`clock`を9番目の語として足すだけのこの計画では落ちない見込みである。プロファイラ入りのビルド、`#[ignore]`の行、Miri、Verus、サニタイザ、`.#cross`、aarch64、Windows、macOSは流していない。
+- x86-64のLinuxのdebugビルドで`cargo test --workspace`を流すと、振る舞いの失敗はなかった。構造の失敗は次のとおりである。CLIFのスナップショット44個 (eml_jitの`clif::`、`guarded::`、`atomic::`の3つ)、`par::the_sequence_checks_the_fault_word_once_after_the_join`、`rc::the_inline_store_is_dominated_by_the_local_range_compare`、`placement::heap_stores_have_four_sites`、`eml_aot`の`clif::entry_c_and_handle_calls_are_colocated`、`eml_heap`の`trust::the_trust_list_is_exactly_the_trusted_items`。最後の1つは試作が`stop_of`を`stop_ptr`に改名したためで、`clock`を最後の語として足すだけのこの計画では落ちない見込みである。プロファイラ入りのビルド、`#[ignore]`の行、Miri、Verus、サニタイザ、`.#cross`、aarch64、Windows、macOSは流していない。
 
 ### 仕様の食い違い
 
@@ -123,10 +123,10 @@ docs/spec/object-model.md:869は「forkは右の子の閉包に印を付け、�
   - G-11: `blocking`でない利用者のCの呼び出しの前にだけ時計の確かめを置き、externの行には置かない (`latent`のCのテスト、配置の検査)。
 - リポジトリに残す所: docs/spec/native.mdの「`par`」と新しい「時計」、docs/future/multicore.mdの決定10と「`par` の印付け」、docs/spec/scheduler.mdの「`par`のforkとjoin」。U2とU3が書く。
 
-#### D-2: 時計は`Native`の9番目の語で、関数の入口が数える (形S)
+#### D-2: 時計は`Native`の最後の語で、関数の入口が数える (形S)
 
 - 決定:
-  - `Native`に`clock: i64`を9番目の語として足す。`CTX_CLOCK = 72`、`Native`は80バイトになる。`CTX_STOP = 40`と`CTX_STACK_LIMIT = 48`は変えない。
+  - `Native`に`clock: i64`を最後 (10番目) の語として足す。`CTX_CLOCK = 72`、`Native`は80バイトになる。`CTX_STOP = 40`と`CTX_STACK_LIMIT = 48`は変えない。
   - `Ctx::clock`と`Ctx::set_clock`は、`stack_limit`と`set_stack_limit` (ctx.rs:1271-1283) の隣に、`verus!`の中で、`set_stack_limit`と同じ`ensures` (`wf`、`held_ok`、ヒープ、`evv`、yieldの状態が変わらない) を付けて置く。`verus!`の外の安全な糊にはしない。信頼の一覧も、object-model.mdの「`unsafe`の核」の糊の一覧も変わらない。
   - LIRのどの関数の入口も、EPの補助と入口の関数も、まず時計を数える (`c = load ctx+CTX_CLOCK; c1 = c - 1; store c1`)。`c1 < 0`なら冷たい側へ分岐する。次に今の止める語の確かめを自分の分岐で、その次に今のスタックの限度の確かめを自分の分岐で行う。
   - `eml$apply$m`のスタックの確かめは変えず、数えない。
@@ -354,9 +354,9 @@ testing.mdの「テストの変更の運用」の定義では、期待値を変�
   6. 付録の`par_flat.em`を`bench/par_flat.em`に写し、`bench.rs`の`PROGRAMS`を52にして、回数を固定したテストを足す (D-17)。
   7. テストを足す: `eml_native`の配置の検査 (`ctx+CTX_CLOCK`へのストアは時計の補助の1か所で、その補助は`lower/safepoint.rs`からだけ呼ばれる。`heap_stores_have_four_sites`はヒープへのストアを数え続け、時計のストアは新しいテストが数える)、`eml_heap`の`Ctx`の時計の単体のテスト (`for_worker`が`IDLE`で始まる、`set_clock`と`clock`の往復)。
   8. 期待値を更新する (8の「U1」の範囲)。
-  9. 仕様を書く。native.mdの「安全点」 (:584の文を、ロード4つ、ストア1つ、引き算1つ、スタックポインタの読み1つ、比較2つ、分岐3つの形に書き換える。数はCLIFで確かめて書く)、新しい「時計」の節 (時計の語、`CTX_CLOCK`、`IDLE`、入口の数え、`decide`の戻し)、「ABIの識別子」 (`CTX_CLOCK`)。object-model.mdの「欄」 (9番目の語、80バイト)。benchmarks.mdの「基準のプログラム」に`par_flat.em`の行。
+  9. 仕様を書く。native.mdの「安全点」 (:584の文を、ロード4つ、ストア1つ、引き算1つ、スタックポインタの読み1つ、比較2つ、分岐3つの形に書き換える。数はCLIFで確かめて書く)、新しい「時計」の節 (時計の語、`CTX_CLOCK`、`IDLE`、入口の数え、`decide`の戻し)、「ABIの識別子」 (`CTX_CLOCK`)。object-model.mdの「欄」 (最後の語、80バイト)。benchmarks.mdの「基準のプログラム」に`par_flat.em`の行。
   10. 門を流す (下の完了の条件)。
-- 実装者に任せること: 時計の補助の名前 (`tick`など)。時計の`Native`の中の位置は9番目の語で始める。下の止める条件にある1回の並べ替えのほかは変えない。
+- 実装者に任せること: 時計の補助の名前 (`tick`など)。時計の`Native`の中の位置は最後の語 (72) で始める。下の止める条件にある1回の並べ替えのほかは変えない。
 - 条件: いつも。
 - 完了の条件:
   - `cargo test --workspace -q` → 失敗なし。変わった期待値は8の「U1」の範囲の中だけ。
@@ -370,7 +370,7 @@ testing.mdの「テストの変更の運用」の定義では、期待値を変�
   - `JOBS=8 docs/plans/2026-12-16-par-latent/ir-rows.sh base=$BASE cand=target/release/eml > $W/ir-u1.txt` (devShellの中、`$BASE`と`$W`は9の基準) の後、`python3 -I docs/plans/2026-12-16-par-latent/ir-summary.py u1 $W/ir-u1.txt` → 最後の行が`IR PASS`。
   - 静かな機械で`docs/plans/2026-12-16-par-latent/wall-u1.sh $BASE $BAS2 target/release/eml > $W/wall-u1.txt`の後、`python3 -I docs/plans/2026-12-16-par-latent/wall-summary.py $W/wall-u1.txt` → 最後の行が`WALL PASS`。5つの行の値をコミットのメッセージに書く。
   - ブランチをpushし、CIの`test`のジョブがmacos-15、ubuntu-24.04-arm、windows-2025で通る。aarch64とWin64の入口の形を確かめるのはこれだけである。
-- 止める条件: `IR`か`WALL`が`FAIL`なら、数値を添えて止めて報告する。測り直して通すことはしない (負荷が高かったときの測り直しは除く)。ただし、止める前に1回だけ、試作が測った並び (`clock`を`stop`の位置の40に置き、`stop`を9番目の語の72に置く。`CTX_STOP = 72`、`CTX_CLOCK = 40`) にして門を流し直してよい。3の数値はこの並びのものだからである。それで通ったら、その並びを採り、D-2の定数の値を計画の修正の行とコミットのメッセージに書く。それでも落ちたら、2つの並びの数値を添えて止める。Verusが`share_walk`の`#[inline(always)]`を断ったときも止める。
+- 止める条件: `IR`か`WALL`が`FAIL`なら、数値を添えて止めて報告する。測り直して通すことはしない (負荷が高かったときの測り直しは除く)。ただし、止める前に1回だけ、試作が測った並び (`clock`を`stop`の位置の40に置き、`stop`を最後の語の72に置く。`CTX_STOP = 72`、`CTX_CLOCK = 40`) にして門を流し直してよい。3の数値はこの並びのものだからである。それで通ったら、その並びを採り、D-2の定数の値を計画の修正の行とコミットのメッセージに書く。それでも落ちたら、2つの並びの数値を添えて止める。Verusが`share_walk`の`#[inline(always)]`を断ったときも止める。
 - 気をつけること:
   - 試作は時計を`CTX_STOP`の位置に置いたので、試作の失敗の一覧の`trust::`の失敗はこの単位では起きないはずである。起きたら、`stop`の周りを変えすぎている。
   - `heap-gate`はコミットを交互にcheckoutするので、きれいな木で流す。`share`の行が+0.1%を超えたら、属性の効果かを`--displaced`で調べず、数値を添えて止める。
@@ -380,7 +380,7 @@ testing.mdの「テストの変更の運用」の定義では、期待値を変�
 ### U2: 記録、輪、昇格。forkですぐ昇格する
 
 - 目的: 昇格の仕組みを、振る舞いを変えずに入れる。
-- 対象: `crates/eml_runtime/src/par.rs`、`worker.rs`、`exec.rs`、`services.rs`、`crates/eml_sched/src/config.rs`、`crates/eml_native/src/lower/c.rs`と`mem.rs` (呼び出しの前の確かめ)、`crates/eml_native/src/lower/par.rs` (記録の大きさ)、テスト、文書。
+- 対象: `crates/eml_runtime/src/par.rs`、`worker.rs`、`exec.rs`、`services.rs`、`crates/eml_sched/src/config.rs`、`crates/eml_native/src/lower/c.rs`と`mem.rs` (呼び出しの前の確かめ)、`crates/eml_native/src/lower/par.rs` (記録の大きさ)、`crates/eml_native/tests/placement.rs` (時計のロードの2つ目の場所)、テスト、文書。
 - 作業:
   1. `Record`をD-11の形にし、`Worker.latent` (固定の輪、`head`、`len`) を足す。
   2. `promote`、`eml_rt_flush`、`eml_rt_left`と`eml_rt_join`の状態ごとの道、項の境目の検査、`wait_join`の前の検査を入れる。
@@ -473,7 +473,7 @@ testing.mdの「テストの変更の運用」の定義では、期待値を変�
 | 単位 | 範囲 |
 |---|---|
 | U1 | 入口を写すCLIFのスナップショット (`crates/eml_jit/tests/`の`clif.rs`、`guarded.rs`、`atomic.rs`、`par.rs`、`rc.rs`、`crates/eml_aot/tests/clif.rs`)。とくに`par::the_sequence_checks_the_fault_word_once_after_the_join`、`rc::the_inline_store_is_dominated_by_the_local_range_compare`、`clif::entry_c_and_handle_calls_are_colocated`。`placement::heap_stores_have_four_sites`の`found`のリテラル (時計のストアを別に数える形にする)。`eml_heap`の`CTX_*`を並べるテスト (`src/heap/tests/ctx.rs:1037`) に`CTX_CLOCK`。`bench.rs`の`PROGRAMS`の大きさと`par_flat`の回数 |
-| U2 | `RunStats`と`--stats`の出力に`promotions`が加わる (すぐの昇格ではforkの数)。どの`RunStats`のスナップショットも、その後ろの欄の並びとともに変わる。`par`の場所のCLIF (記録の枠が64バイト)。利用者のCの関数を呼ぶ所のCLIF (呼び出しの前の確かめ)。エントリの名前と類を並べるテスト (`crates/eml_runtime/src/entries.rs`の`eml_rt_fork`、`eml_rt_left`、`eml_rt_join`の行に`eml_rt_flush`) と、エントリの表を写すスナップショット。ABIの識別子のリテラル |
+| U2 | `RunStats`と`--stats`の出力に`promotions`が加わる (すぐの昇格ではforkの数)。どの`RunStats`のスナップショットも、その後ろの欄の並びとともに変わる。`par`の場所のCLIF (記録の枠が64バイト)。利用者のCの関数を呼ぶ所のCLIF (呼び出しの前の確かめ)。エントリの名前と類を並べるテスト (`crates/eml_runtime/src/entries.rs`の`eml_rt_fork`、`eml_rt_left`、`eml_rt_join`の行に`eml_rt_flush`) と、エントリの表を写すスナップショット。ABIの識別子のリテラル。`placement::the_clock_has_one_store_site`の隣に、時計のロードがCの呼び出しの前の確かめの補助とその呼び出し元にだけあることを固定するテストを足す (G-8) |
 | U3 | `par`のプログラムの`RunStats`のスナップショットの`promotions`、`shared_objects`と、それに従う数 (`bench.rs`の`par`の行、`par_flat`、`pfib_cos`、`par`の`--stats`のUIテスト)。`eml_runtime`のテストで、その場の子 (`in_place`と子のID) を見ていた所が、`PARENT`と親のIDを見る: `par::stands::a_child_run_in_place`、`a_left_panic_in_place`、`the_record_restores_the_parent`、`par::tests::a_nested_par_runs_in_place`、`the_boundary_finishes_the_abort_and_restores_the_parent` |
 
 範囲の外の期待値が変わったら止める。
@@ -566,3 +566,13 @@ Fableの見直しで変えたこと:
 | 昇格前のforkを`proto`で模す | ほかのスレッドが見ないので、シェルの検査以上のことを示せない |
 | 時間やforkの数で昇格する | 決定的でないか、forkのない長い左の中で昇格できない |
 | forkで印を付け、公開だけ遅らせる | `share`の費用が残る |
+
+## 11. 計画の修正
+
+| 単位 | 修正 | 理由 |
+|---|---|---|
+| U1 | `BEAT`と`IDLE`を、`CTX_CLOCK`の隣でなく、`verus!`の中の`Native`の隣に置いた (D-10) | 検証した`Ctx::for_worker`が`IDLE`を使うので、Verusが定数を見られなければならない |
+| U1 | native.mdの「安全点」は比較を3つと書いた (7のU1の作業9は2つ) | CLIFには`icmp slt`、`icmp ne`、`icmp ult`の3つがある |
+| U1 | `clock`は`Native`の10番目 (最後) の語である。D-2などの「9番目」を直した | `yielding`が4語を占めるので、72は10番目の語である |
+| U1 | roadmap.mdの入口の安全点の2つの項目 (「分岐2つの安全点」と「ロード1つの入口の安全点」) を、U1で今の形に合わせた (D-18に足す) | 形Sで「分岐2つ」は実現し、「ロード1つ」の項目が書く今の入口は古くなった |
+| U1 | `placement::the_clock_has_one_store_site`は、時計のストアの場所 (`mem::tick`と、その唯一の呼び出し元の`lower/safepoint.rs`) だけを固定する。ロードの場所はU2が足す | U2のCの呼び出しの前の確かめが時計を読むので、U1のテストが読みの場所の数を固定するとU2で範囲の外の変化になる |
