@@ -57,8 +57,12 @@ pub(super) fn call_closure_code(
     }
 }
 
-/// プログラムの`apply`の引数の数の最大と1の大きい方。`eml$apply$1`は、プログラムに`apply`がなくても定義する
-/// (docs/spec/native.md の「関数の値」)。
+/// 補助の関数`eml$apply$<m>`の引数の数の上限。これより多い引数の所は、補助の関数を区切りごとに呼ぶので、補助の
+/// 関数のコードとその入れ子の深さは、プログラムの`apply`の幅によらない (docs/spec/native.mdの「関数の値」)。
+pub(super) const MAX_APPLY: usize = 16;
+
+/// 定義する補助の関数の引数の数の最大。プログラムの`apply`の引数の数の最大と1の大きい方を、`MAX_APPLY`で抑えたもの
+/// である。`eml$apply$1`は、プログラムに`apply`がなくても定義する (docs/spec/native.md の「関数の値」)。
 pub(super) fn largest_apply(program: &Program) -> usize {
     let mut largest = 1;
     let mut note = |call: &Call| {
@@ -83,7 +87,7 @@ pub(super) fn largest_apply(program: &Program) -> usize {
             }
         }
     }
-    largest
+    largest.min(MAX_APPLY)
 }
 
 /// 一様な関数の値として適用できるReprか。
@@ -454,6 +458,8 @@ struct Dispatch {
     exact: Block,
     slow: Block,
     meta: Value,
+    /// 呼ぶ値のタグ、つまりまだ待つ引数の数である。
+    tag: Value,
     values: Vec<Value>,
 }
 
@@ -499,8 +505,8 @@ impl<M: Module> FnLower<'_, '_, M> {
     }
 
     /// 末尾でない`var = apply callee(args)`。呼ぶ値が引数の数だけを待てば、そのエントリを直接呼び、そうでなければ
-    /// `eml$apply$<m>`を呼ぶ。その後に中断を確かめる。着地の印を持つ地点では、その確かめが、印を宛先とする中断を
-    /// ここに着地させる。
+    /// `eml$apply$<m>`を呼ぶ。引数が`MAX_APPLY`より多ければ、補助の関数の代わりに`wide`の道を通る。その後に中断を
+    /// 確かめる。着地の印を持つ地点では、その確かめが、印を宛先とする中断をここに着地させる。
     pub(super) fn apply(
         &mut self,
         block: BlockId,
@@ -526,10 +532,14 @@ impl<M: Module> FnLower<'_, '_, M> {
         self.b.ins().jump(join, &[r.into()]);
 
         self.b.switch_to_block(dispatch.slow);
-        let helper = self.func_ref(self.imports.apply(args.len()));
-        let call = self.b.ins().call(helper, &dispatch.values);
-        let r = self.b.inst_results(call)[0];
-        self.b.ins().jump(join, &[r.into()]);
+        if args.len() > MAX_APPLY {
+            self.wide(&dispatch, Some(join));
+        } else {
+            let helper = self.func_ref(self.imports.apply(args.len()));
+            let call = self.b.ins().call(helper, &dispatch.values);
+            let r = self.b.inst_results(call)[0];
+            self.b.ins().jump(join, &[r.into()]);
+        }
 
         self.b.switch_to_block(join);
         self.bind(var, result);
@@ -557,8 +567,12 @@ impl<M: Module> FnLower<'_, '_, M> {
         );
 
         self.b.switch_to_block(dispatch.slow);
-        let helper = self.func_ref(self.imports.apply(args.len()));
-        self.b.ins().return_call(helper, &dispatch.values);
+        if args.len() > MAX_APPLY {
+            self.wide(&dispatch, None);
+        } else {
+            let helper = self.func_ref(self.imports.apply(args.len()));
+            self.b.ins().return_call(helper, &dispatch.values);
+        }
     }
 
     /// 節の呼び出し`call`。`bound`は、`block`の`position`番目の文で束縛する変数で、`None`なら末尾の位置である。
@@ -682,7 +696,116 @@ impl<M: Module> FnLower<'_, '_, M> {
             exact,
             slow,
             meta,
+            tag: n,
             values,
         }
+    }
+
+    /// 引数が`MAX_APPLY`より多い所の遅い道。`join`は末尾でない所の合流のブロックで、末尾の所では`None`である。
+    /// 呼ぶ値がもっと多くの引数を待てば、`eml$apply$<m>`の`n > m`の腕と同じくPAPを1つ作る。少なく待てば区切りに
+    /// 分けて当てる。`callee`と引数の参照は、どちらの道でもそれを受け取る呼び出しへ移る
+    /// (docs/spec/native.mdの「関数の値」)。
+    fn wide(&mut self, dispatch: &Dispatch, join: Option<Block>) {
+        let values = &dispatch.values;
+        let args = values.len() - 2;
+        let pap = self.b.create_block();
+        let fewer = self.b.create_block();
+        let waits = self
+            .b
+            .ins()
+            .icmp_imm_u(IntCC::UnsignedGreaterThan, dispatch.tag, args as i64);
+        self.b.ins().brif(waits, pap, &[], fewer, &[]);
+
+        // `eml_rt_pap`は`callee`と引数を受け取るので、ここでは何も手放さない
+        self.b.switch_to_block(pap);
+        let argv = mem::spill(&mut self.b, &values[2..]);
+        let count = self.b.ins().iconst(types::I64, args as i64);
+        let made = self
+            .call_entry("eml_rt_pap", &[values[1], argv, count])
+            .expect("`eml_rt_pap` returns the PAP");
+        match join {
+            Some(join) => {
+                self.b.ins().jump(join, &[made.into()]);
+            }
+            None => {
+                self.b.ins().return_(&[made]);
+            }
+        }
+
+        self.b.switch_to_block(fewer);
+        self.chunks(values, join);
+    }
+
+    /// `values` (`ctx`、呼ぶ値、引数) の引数を`MAX_APPLY`個ずつの区切りに分け、区切りごとに補助の関数を呼んで、
+    /// その結果を次の区切りの呼ぶ値にする。最後の区切りは、末尾の所では末尾呼び出しである。最後でない区切りの後は、
+    /// 中断を確かめ、置き違えたyieldを見張る。中断が始まっていれば、手放しの鎖がまだ渡していない区切りの引数を
+    /// 1回ずつ手放す (docs/spec/native.mdの「関数の値」)。
+    fn chunks(&mut self, values: &[Value], join: Option<Block>) {
+        let ctx = values[0];
+        let parts: Vec<&[Value]> = values[2..].chunks(MAX_APPLY).collect();
+        let (last, init) = parts.split_last().expect("a wide apply has arguments");
+        // 鎖は後の区切りごとに冷たいブロックを1つ持つ。`i`番目の区切りの後の中断は`releases[i]`へ進み、そこから
+        // 後のどの区切りの引数も手放す
+        let releases: Vec<Block> = (0..init.len()).map(|_| self.cold_block()).collect();
+        let mut callee = values[1];
+        for (part, &release) in init.iter().zip(&releases) {
+            let helper = self.func_ref(self.imports.apply(part.len()));
+            let mut args = vec![ctx, callee];
+            args.extend_from_slice(part);
+            let call = self.b.ins().call(helper, &args);
+            callee = self.b.inst_results(call)[0];
+            self.in_role(Role::Yield, |fx| {
+                let (cold, hot) = unwind::if_aborting(&mut fx.b, fx.ctx, &[]);
+                fx.b.switch_to_block(cold);
+                fx.b.ins().jump(release, &[]);
+                fx.b.switch_to_block(hot);
+                // 1つの`apply`のうちyieldしうるのは最後の矢印だけなので、最後でない区切りからyieldが戻ることはない。
+                // `target`がUnitでなければそういうyieldなので、そのダミーを関数の値として渡す代わりにtrapする
+                // (docs/spec/native.mdの「関数の値」)
+                let target = mem::yield_target(&mut fx.b, fx.ctx);
+                let yielding = fx.b.ins().icmp_imm_u(IntCC::NotEqual, target, mem::UNIT);
+                let misplaced = fx.cold_block();
+                let next = fx.b.create_block();
+                fx.b.ins().brif(yielding, misplaced, &[], next, &[]);
+                fx.b.switch_to_block(misplaced);
+                fx.b.ins().trap(TrapCode::unwrap_user(1));
+                fx.b.switch_to_block(next);
+            });
+        }
+        let helper = self.func_ref(self.imports.apply(last.len()));
+        let mut args = vec![ctx, callee];
+        args.extend_from_slice(last);
+        match join {
+            Some(join) => {
+                let call = self.b.ins().call(helper, &args);
+                let result = self.b.inst_results(call)[0];
+                self.b.ins().jump(join, &[result.into()]);
+            }
+            None => {
+                self.b.ins().return_call(helper, &args);
+            }
+        }
+        self.in_role(Role::Yield, |fx| {
+            for (i, &release) in releases.iter().enumerate() {
+                fx.b.switch_to_block(release);
+                for &arg in parts[i + 1] {
+                    fx.call_entry("eml_rt_decref", &[arg]);
+                }
+                if let Some(&next) = releases.get(i + 1) {
+                    fx.b.ins().jump(next, &[]);
+                    continue;
+                }
+                match join {
+                    // 所の結果の仮の値を持って合流へ進み、そこの地点の確かめが中断を見て後始末へ進む
+                    Some(join) => {
+                        let placeholder = unwind::placeholder(&mut fx.b, Repr::TObj);
+                        fx.b.ins().jump(join, &[placeholder.into()]);
+                    }
+                    // 最後でない区切りの間は所のフレームがスタックにあり、中断はそれを外すので、1回数える。フレームは
+                    // 引数のほかに何も持たない
+                    None => fx.tail_cleanup(),
+                }
+            }
+        });
     }
 }

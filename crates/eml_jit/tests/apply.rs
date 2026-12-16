@@ -487,53 +487,6 @@ fn wide(count: usize) -> String {
 }
 
 #[test]
-fn a_wide_over_application_checks_the_stack() {
-    // 引数が余る適用の補助の関数は、入れ子にする前にスタックの上限を確かめる。workerのスタックを`real`の256 KiB上までに
-    // すると、`eml$apply$180`からの入れ子のフレーム (およそ390 KB) が上限を越え、補助の関数が深さの上限で止める。補助の関数はプログラムの
-    // 関数でないので、誤りは`<native code>`を名指す。確かめなければ、`me`の入口が同じ誤りで`me`を名指すか、引数が
-    // 十分多ければ`base`を越えてプロセスが止まる
-    let (text, start) = wide_over_application(180);
-    let mut m = machine();
-    m.load(&program(&text), &Linked::default())
-        .unwrap_or_else(|error| panic!("{error:?}"));
-    let options = Options {
-        stack: (4 << 20) + (256 << 10),
-        ..options()
-    };
-    // SAFETY: R-5: `start`はエフェクトを使わず、`int`の引数に前提はない
-    let error = unsafe { m.call(start, &[Arg::I64(0)], options) }
-        .expect_err("the nested helpers run out of stack");
-    assert_eq!(
-        error.to_string(),
-        "the call depth limit is exceeded in `<native code>`"
-    );
-    m.close();
-}
-
-#[test]
-#[ignore = "an apply of 600 arguments makes 600 helpers, which take longer than 1 s to compile"]
-fn a_very_wide_over_application_stops_with_the_depth_error() {
-    // 600個の引数では、補助の関数の入れ子のフレームはおよそ4.3 MBで、`real`より下の4 MiBを越える。上限を確かめなければ、
-    // フレームが`base`を越えてプロセスが止まる
-    let (text, start) = wide_over_application(600);
-    let mut m = machine();
-    m.load(&program(&text), &Linked::default())
-        .unwrap_or_else(|error| panic!("{error:?}"));
-    let options = Options {
-        stack: (4 << 20) + (32 << 10),
-        ..options()
-    };
-    // SAFETY: R-5: `start`はエフェクトを使わず、`int`の引数に前提はない
-    let error = unsafe { m.call(start, &[Arg::I64(0)], options) }
-        .expect_err("the nested helpers run out of stack");
-    assert_eq!(
-        error.to_string(),
-        "the call depth limit is exceeded in `<native code>`"
-    );
-    m.close();
-}
-
-#[test]
 fn the_fewer_arm_never_raises() {
     // `n < m`の腕と、EPの補助の関数とプログラムのエントリの関数の入口は、失敗を起こさない`eml_rt_safepoint`を呼ぶ。
     // 上限の表はそういう地点 (`Defers`) で起こさず (`eml_steps::limit::hit_keeps_the_rules`)、エントリの関数は
@@ -621,22 +574,399 @@ fn tokens(line: &str) -> Vec<&str> {
         .collect()
 }
 
-/// 自分自身を返す1引数の`me`を`count`個の引数に適用する`start`のプログラムと、`start`の名前。
-fn wide_over_application(count: usize) -> (String, &'static str) {
-    let mut text = String::from(
-        "fn me(x.0: tobj) -> tobj {\n  decref x.0\n  return &me\n}\nfn start(n.0: int) -> int {\n",
-    );
-    for i in 0..count {
-        text += &format!("  let a{i}.{}: tobj = box {i}\n", i + 1);
+/// 手書きのLIRの関数の本体。変数に番号を振りながら文を足す。
+struct Body {
+    text: String,
+    next: usize,
+}
+
+impl Body {
+    /// 番号`next`から変数を振る本体。
+    fn new(next: usize) -> Body {
+        Body {
+            text: String::new(),
+            next,
+        }
     }
-    let args: Vec<String> = (0..count).map(|i| format!("a{i}.{}", i + 1)).collect();
-    let r = count + 1;
-    text += &format!(
-        "  let r.{r}: tobj = apply &me({})\n  decref r.{r}\n  return 0\n}}\n\
-         fn entry$main() -> unit {{\n  return ()\n}}\n",
-        args.join(", ")
+
+    /// `let <name>.<k>: <repr> = <rhs>`を足し、その変数を返す。
+    fn bind(&mut self, name: &str, repr: &str, rhs: &str) -> String {
+        let var = format!("{name}.{}", self.next);
+        self.next += 1;
+        self.line(&format!("let {var}: {repr} = {rhs}"));
+        var
+    }
+
+    fn line(&mut self, line: &str) {
+        self.text += &format!("  {line}\n");
+    }
+
+    fn label(&mut self, label: &str) {
+        self.text += &format!("{label}:\n");
+    }
+
+    /// `int`の`n`を出力する。
+    fn print_int(&mut self, n: &str) {
+        let t = self.bind(
+            "t",
+            "obj",
+            &format!("extern \"Prelude.Show Int.show\"({n})"),
+        );
+        self.bind("u", "unit", &format!("extern Prelude.println({t})"));
+    }
+}
+
+const BOOL: &str = "layout Prelude.Bool { False, True }\n";
+
+/// 値として`k`個の引数を待つ`g<k>`。`acc`に引数の箱の中身を足し、`left`から`k`を引く。`left`が0になれば和の箱を、
+/// そうでなければ次の`k`個を待つ`g<k>`のクロージャを返す。
+fn counter(k: usize) -> String {
+    let xs: Vec<String> = (0..k).map(|i| format!("x{i}.{}", i + 2)).collect();
+    let params: Vec<String> = xs.iter().map(|x| format!("{x}: tobj")).collect();
+    let mut body = Body::new(k + 2);
+    let mut sum = "acc.0".to_string();
+    for x in &xs {
+        let n = body.bind("n", "int", &format!("unbox {x}"));
+        body.line(&format!("decref {x}"));
+        sum = body.bind(
+            "s",
+            "int",
+            &format!("extern \"Prelude.Num Int.+\"({sum}, {n})"),
+        );
+    }
+    let l = body.bind(
+        "l",
+        "int",
+        &format!("extern \"Prelude.Num Int.-\"(left.1, {k})"),
     );
-    (text, "start")
+    let z = body.bind(
+        "z",
+        "enum",
+        &format!("extern \"Prelude.Eq Int.==\"({l}, 0)"),
+    );
+    body.line(&format!("switch {z} Prelude.Bool {{ #0 -> b1, #1 -> b2 }}"));
+    body.label("b1");
+    let c = body.bind("c", "tobj", &format!("closure g{k}({sum}, {l})"));
+    body.line(&format!("return {c}"));
+    body.label("b2");
+    let r = body.bind("r", "tobj", &format!("box {sum}"));
+    body.line(&format!("return {r}"));
+    format!(
+        "fn g{k}(acc.0: int, left.1: int, {}) -> tobj {{\n{}}}\n",
+        params.join(", "),
+        body.text
+    )
+}
+
+/// 所を1つ持つ関数`name(p.0: unit) -> tobj`。`callee`で作る値を`1..=m`の箱に1つの`apply`で当て、`tail`なら
+/// 末尾で当てる。
+fn site(name: &str, callee: &str, m: usize, tail: bool) -> String {
+    let mut body = Body::new(1);
+    let c = body.bind("c", "tobj", callee);
+    let args: Vec<String> = (1..=m)
+        .map(|i| body.bind("a", "tobj", &format!("box {i}")))
+        .collect();
+    let apply = format!("apply {c}({})", args.join(", "));
+    if tail {
+        body.line(&format!("tail {apply}"));
+    } else {
+        let r = body.bind("r", "tobj", &apply);
+        body.line(&format!("return {r}"));
+    }
+    format!("fn {name}(p.0: unit) -> tobj {{\n{}}}\n", body.text)
+}
+
+/// `entry$main`。`calls`の`(name, m, total)`ごとに`name`を呼び、結果に`m + 1..=total`の箱を当てて、その`int`を
+/// 出力する。
+fn printing(calls: &[(&str, usize, usize)]) -> String {
+    let mut body = Body::new(0);
+    for &(name, m, total) in calls {
+        let mut r = body.bind("r", "tobj", &format!("call {name}(())"));
+        if total > m {
+            let args: Vec<String> = (m + 1..=total)
+                .map(|i| body.bind("a", "tobj", &format!("box {i}")))
+                .collect();
+            r = body.bind("q", "tobj", &format!("apply {r}({})", args.join(", ")));
+        }
+        let n = body.bind("n", "int", &format!("unbox {r}"));
+        body.line(&format!("decref {r}"));
+        body.print_int(&n);
+    }
+    body.line("return ()");
+    format!("fn entry$main() -> unit {{\n{}}}\n", body.text)
+}
+
+/// `g<k>`の値を、合わせて`total`個の引数に、まず`m`個を1つの`apply`で、残りをもう1つの`apply`で当てる。
+/// 末尾でない所と末尾の所の両方で、和が出力される。
+fn counts_through(k: usize, m: usize, total: usize) {
+    let callee = format!("closure g{k}(0, {total})");
+    let text = format!(
+        "{BOOL}{}{}{}{}",
+        counter(k),
+        site("plain", &callee, m, false),
+        site("last", &callee, m, true),
+        printing(&[("plain", m, total), ("last", m, total)])
+    );
+    agree(&text);
+    let sum = total * (total + 1) / 2;
+    assert_eq!(
+        native(&text),
+        (format!("{sum}\n{sum}\n"), Ok(None)),
+        "k = {k}, m = {m}"
+    );
+}
+
+/// 関数`function`のCLIFで、記号`symbol`を名指す呼び出しの参照`fnK`。
+fn func_ref(clif: &str, symbol: &str) -> Option<String> {
+    clif.lines().map(tokens).find_map(|line| {
+        (line.len() >= 2 && line[0].starts_with("fn") && line.contains(&symbol))
+            .then(|| line[0].to_string())
+    })
+}
+
+/// CLIFの行のうち、命令`op`で`callee`を呼ぶものの添字。
+fn calls_of(clif: &str, op: &str, callee: &str) -> Vec<usize> {
+    clif.lines()
+        .map(tokens)
+        .enumerate()
+        .filter(|(_, line)| {
+            line.iter()
+                .position(|&t| t == op)
+                .is_some_and(|at| line.get(at + 1) == Some(&callee))
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+#[test]
+fn a_wide_over_application_applies_in_chunks() {
+    // 引数が16より多い所は、補助の関数`eml$apply$16`を区切りごとに呼び、最後の区切りの残り (ここでは8個) を
+    // `eml$apply$8`で当てる。補助の関数は16までしかできない。末尾の所では最後の区切りが末尾呼び出しである
+    // (docs/spec/native.mdの「関数の値」)
+    let ids = vec!["&id"; 39].join(", ");
+    let text = format!(
+        "\
+fn id(x.0: tobj) -> tobj {{
+  return x.0
+}}
+fn plain(p.0: unit) -> tobj {{
+  let b.1: tobj = box 5
+  let r.2: tobj = apply &id({ids}, b.1)
+  return r.2
+}}
+fn last(p.0: unit) -> tobj {{
+  let b.1: tobj = box 5
+  tail apply &id({ids}, b.1)
+}}
+{}",
+        printing(&[("plain", 0, 0), ("last", 0, 0)])
+    );
+    agree(&text);
+    assert_eq!(native(&text), ("5\n5\n".to_string(), Ok(None)));
+
+    for name in ["plain", "last"] {
+        let clif = clif(&text, name);
+        for helper in ["eml$apply$16", "eml$apply$8"] {
+            assert!(func_ref(&clif, helper).is_some(), "{helper} in\n{clif}");
+        }
+        let last = func_ref(&clif, "eml$apply$8").expect("a reference to the last chunk");
+        let tail = calls_of(&clif, "return_call", &last).len();
+        assert_eq!(tail, usize::from(name == "last"), "{clif}");
+    }
+    let mut m = machine();
+    m.load(&program(&text), &Linked::default())
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let names: Vec<&str> = m.symbols().iter().map(|s| s.name.as_str()).collect();
+    assert!(names.contains(&"eml$apply$16"), "{names:?}");
+    assert!(!names.contains(&"eml$apply$17"), "{names:?}");
+    m.close();
+}
+
+#[test]
+fn a_wide_callee_over_applied_goes_through_paps() {
+    // 20個を待つ値を40個に当てる。最初の区切りは16個なのでPAPを作り、次の区切りがそれを満たして残りをPAPに入れ、
+    // 最後の区切りがそれを満たす
+    counts_through(20, 40, 40);
+}
+
+#[test]
+fn a_wide_under_application_makes_one_pap() {
+    // 50個を待つ値を40個に当てると、所は`eml_rt_pap`を1回呼んでPAPを作り、区切りを通らない。残りの10個を当てた
+    // 結果は、50個の和である
+    counts_through(50, 40, 50);
+    let text = format!(
+        "{BOOL}{}{}{}",
+        counter(50),
+        site("plain", "closure g50(0, 50)", 40, false),
+        printing(&[("plain", 40, 50)])
+    );
+    let clif = clif(&text, "plain");
+    let pap = func_ref(&clif, "eml_rt_pap").expect("a reference to `eml_rt_pap`");
+    let chunk = func_ref(&clif, "eml$apply$16").expect("a reference to `eml$apply$16`");
+    let paps = calls_of(&clif, "call", &pap);
+    let [made] = paps[..] else {
+        panic!("{} calls of `eml_rt_pap` in\n{clif}", paps.len())
+    };
+    let first = calls_of(&clif, "call", &chunk)[0];
+    assert!(made < first, "{clif}");
+}
+
+#[test]
+fn chunk_boundaries_at_sixteen_and_seventeen() {
+    // 16個を待つ値は最初の区切りでちょうど満たされ、17個を待つ値は最初の区切りでPAPになる。17個の引数の所は、16個の
+    // 区切りと1個の最後の区切りを持つ
+    counts_through(16, 40, 48);
+    counts_through(17, 40, 51);
+    counts_through(1, 17, 17);
+}
+
+/// `k`が`stop`ならpanicし、そうでなければ`x`を返す`tick`。
+const TICK: &str = "\
+fn tick(stop.0: int, k.1: int, x.2: tobj) -> tobj {
+  let z.3: enum = extern \"Prelude.Eq Int.==\"(k.1, stop.0)
+  switch z.3 Prelude.Bool { #0 -> b1, #1 -> b2 }
+b1:
+  return x.2
+b2:
+  decref x.2
+  let m.4: obj = const \"stop\"
+  let r.5: tobj = extern Prelude.panic(m.4)
+  return r.5
+}
+";
+
+/// `tick`の連なりの`apply`。呼ぶ値は`closure tick(stop.0, 0)`で、引数は`closure tick(stop.0, i)` (`i`は1から
+/// `m - 1`) と、`last`で作る最後の引数である。`j`番目の矢印は`tick(stop.0, j - 1)`を当てるので、`stop.0`が`j - 1`
+/// ならそこでpanicする。引数はどれもヒープの物体なので、中断が手放し損ねればcensusが漏れを見つける。
+fn ticks(body: &mut Body, m: usize, last: &str) -> String {
+    let c = body.bind("c", "tobj", "closure tick(stop.0, 0)");
+    let mut args: Vec<String> = (1..m)
+        .map(|i| body.bind("k", "tobj", &format!("closure tick(stop.0, {i})")))
+        .collect();
+    args.push(body.bind("b", "tobj", last));
+    format!("apply {c}({})", args.join(", "))
+}
+
+/// `try_panic`の下で`closure <name>(stop)`を呼び、その`int`か`float`の結果を出力する`entry$main`。panicすれば
+/// 0を出力する。
+fn catching(runs: &[(&str, &str)], stop: i64) -> String {
+    let mut body = Body::new(0);
+    for &(name, repr) in runs {
+        let f = body.bind("f", "tobj", &format!("closure {name}({stop})"));
+        let zero = if repr == "float" { "0.0" } else { "0" };
+        let c = body.bind("c", "tobj", &format!("box {zero}"));
+        let r = body.bind("r", "tobj", &format!("call try_panic({f}, {c})"));
+        let n = body.bind("n", repr, &format!("unbox {r}"));
+        body.line(&format!("decref {r}"));
+        if repr == "float" {
+            let t = body.bind(
+                "t",
+                "obj",
+                &format!("extern \"Prelude.Show Float.show\"({n})"),
+            );
+            body.bind("u", "unit", &format!("extern Prelude.println({t})"));
+        } else {
+            body.print_int(&n);
+        }
+    }
+    body.line("return ()");
+    format!(
+        "{BOOL}effect Prelude.Panic {{ never panicked(obj) -> never }}\nfn main() -> unit {{\n{}}}\n{TICK}{}",
+        body.text,
+        crate::raise::TRY_PANIC
+    )
+}
+
+#[test]
+fn wide_applies_return_every_repr() {
+    // 区切る所を、結果が`int`、`float`、平らにした構造 (`int`と`float`) の関数の末尾でない所と、末尾の所に置き、
+    // 真ん中の区切りの20番目の矢印で中断させる。手放しの鎖の終わりは、末尾でない所では所の結果の仮の値を持って
+    // 合流へ飛び、末尾の所では関数の結果の仮の値を返す。devのCraneliftのverifierが、その型を確かめる
+    let mut functions = String::new();
+    for (name, ret, last, unboxed, returned) in [
+        ("as_int", "int", "box 5", "int", "{n}"),
+        ("as_float", "float", "box 2.5", "float", "{n}"),
+        ("as_pair", "(int, float)", "box 5", "int", "({n}, 0.5)"),
+    ] {
+        let mut body = Body::new(1);
+        let apply = ticks(&mut body, 40, last);
+        let r = body.bind("r", "tobj", &apply);
+        let n = body.bind("n", unboxed, &format!("unbox {r}"));
+        body.line(&format!("decref {r}"));
+        body.line(&format!("return {}", returned.replace("{n}", &n)));
+        functions += &format!("fn {name}(stop.0: int) -> {ret} {{\n{}}}\n", body.text);
+    }
+    let mut body = Body::new(1);
+    let apply = ticks(&mut body, 40, "box 5");
+    body.line(&format!("tail {apply}"));
+    functions += &format!("fn as_tail(stop.0: int) -> tobj {{\n{}}}\n", body.text);
+    functions += "\
+fn run_int(stop.0: int, u.1: unit) -> tobj {
+  let n.2: int = call as_int(stop.0)
+  let r.3: tobj = box n.2
+  return r.3
+}
+fn run_float(stop.0: int, u.1: unit) -> tobj {
+  let x.2: float = call as_float(stop.0)
+  let r.3: tobj = box x.2
+  return r.3
+}
+fn run_pair(stop.0: int, u.1: unit) -> tobj {
+  let (n.2: int, x.3: float) = call as_pair(stop.0)
+  let r.4: tobj = box n.2
+  return r.4
+}
+fn run_tail(stop.0: int, u.1: unit) -> tobj {
+  tail call as_tail(stop.0)
+}
+";
+    let runs = [
+        ("run_int", "int"),
+        ("run_float", "float"),
+        ("run_pair", "int"),
+        ("run_tail", "int"),
+    ];
+    for (stop, out) in [(99, "5\n2.5\n5\n5\n"), (19, "0\n0.0\n0\n0\n")] {
+        let text = catching(&runs, stop) + &functions;
+        agree(&text);
+        assert_eq!(native(&text), (out.to_string(), Ok(None)), "stop = {stop}");
+    }
+}
+
+#[test]
+fn an_abort_in_any_chunk_releases_the_unpassed_arguments() {
+    // 40個の引数の所で、10番目 (最初の区切り)、20番目 (真ん中の区切り)、35番目 (最後の区切り) の矢印がpanicし、
+    // `try_panic`が捕まえる。区切りの後の手放しの鎖が渡していない引数を手放すので、censusはきれいである。
+    // 巻き戻すフレームは、`yield_abort`の地点で中断を始めた節`panicked$entry`、panicした`tick`、入れ子の
+    // `eml$apply$k`のうち矢印より外の段 (最初の区切りで6段、真ん中の区切りで12段、最後の8個の区切りで5段)、所の
+    // `chain`である。末尾の所の`chain`は、最後でない区切りの間はスタックにあるので鎖の終わりで数え、最後の区切りの
+    // 中では末尾呼び出しで置き換わっているので数えない。末尾でない所では、地点の後始末がいつも数える
+    // (docs/spec/native.mdの「検査モード」)
+    for (tail, frames) in [(false, [9, 15, 8]), (true, [9, 15, 7])] {
+        let mut body = Body::new(2);
+        let apply = ticks(&mut body, 40, "box 5");
+        if tail {
+            body.line(&format!("tail {apply}"));
+        } else {
+            let r = body.bind("r", "tobj", &apply);
+            body.line(&format!("return {r}"));
+        }
+        let chain = format!(
+            "fn chain(stop.0: int, u.1: unit) -> tobj {{\n{}}}\n",
+            body.text
+        );
+        for (stop, frames) in [9, 19, 34].into_iter().zip(frames) {
+            let text = catching(&[("chain", "int")], stop) + &chain;
+            let (out, stats) = crate::common::native::run_lir_stats(&text);
+            let stats =
+                stats.unwrap_or_else(|error| panic!("tail = {tail}, stop = {stop}: {error}"));
+            assert_eq!(out, "0\n", "tail = {tail}, stop = {stop}");
+            assert_eq!(
+                stats.unwound_frames, frames,
+                "tail = {tail}, stop = {stop}: {stats:?}"
+            );
+        }
+    }
 }
 
 /// `s.0`、`t.1`、`b.2`をつないで出力する`join3`。2つの文字列は`++`が受け取る参照である。
