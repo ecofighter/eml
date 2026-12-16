@@ -1,0 +1,18 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/patterns/guards_or_as.em
+---
+--- stdout ---
+  guard round or square
+big
+  guard round or square
+small 4
+  guard wide
+wide 40
+  guard wide
+small 6
+  guard zero
+  guard sum
+sum
+--- stderr ---

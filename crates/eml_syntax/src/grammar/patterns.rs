@@ -79,8 +79,66 @@ pub(super) fn pattern(p: &mut Parser) -> bool {
     nested(p, true, pattern_inner)
 }
 
+/// `pat ::= aspat ('|' aspat)*`。腕の中で`->`より前にある`|`はパターンのものである。パターンは`->`を含まず、
+/// `|`単独は演算子でないためである。HIRは選択肢を`Or`の節点の下に置くので、最初の選択肢の高さの上に1段を数える。
 fn pattern_inner(p: &mut Parser) -> bool {
-    infix_con_pat(p, 0)
+    let m = p.start();
+    let (parsed, height) = p.measure(as_pat);
+    if !parsed {
+        m.abandon(p);
+        return false;
+    }
+    if !p.at(PIPE) {
+        m.abandon(p);
+        return true;
+    }
+    if !p.enter_reserving(height) {
+        too_deep(p);
+    } else {
+        while p.eat(PIPE) {
+            if !as_pat(p) {
+                expected(p, "a pattern");
+                break;
+            }
+        }
+        p.leave();
+    }
+    m.complete(p, OR_PAT);
+    true
+}
+
+/// `aspat ::= ipat ('as' LIDENT)?`。`as`は構築子の演算子より弱く結合し、左の選択肢の全体に名前を付ける。
+/// HIRの`As`の節点の分として、中のパターンの高さの上に1段を数える。
+fn as_pat(p: &mut Parser) -> bool {
+    let m = p.start();
+    let (parsed, height) = p.measure(|p| infix_con_pat(p, 0));
+    if !parsed {
+        m.abandon(p);
+        return false;
+    }
+    if !p.at(AS_KW) {
+        m.abandon(p);
+        return true;
+    }
+    if !p.enter_reserving(height) {
+        too_deep(p);
+    } else {
+        p.bump(AS_KW);
+        if p.at(LIDENT) {
+            name(p);
+        } else {
+            expected(p, "a name after `as`");
+            // `_`や大文字の名前は名前の書き誤りとして読み、`->`の欠けを重ねて報告しない
+            if p.at(UNDERSCORE) || p.at(UIDENT) {
+                let bad = p.start();
+                p.bump_any();
+                bad.complete(p, ERROR);
+            }
+        }
+        p.leave();
+    }
+    m.complete(p, AS_PAT);
+    true
 }
 
 /// 中置のコンストラクタの列は右へ再帰して読むが、HIR は fixity で組み直すので、先に読んだ `cpat` が後の段の下に

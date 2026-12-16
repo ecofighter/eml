@@ -3433,6 +3433,35 @@ fn a_leaf_that_receives_a_value_containing_v_does_not_drop_v() {
 }
 
 #[test]
+fn a_leaf_that_takes_part_of_v_drops_a_field_matched_away() {
+    // `Read h None`の葉は`h`を受け取るので根を`drop`しない。`None`と照合した欄は受け取らないので、その欄を
+    // `drop`する。最適化が根の`con`を開くと、その欄は持ち主のいない変数になるためである
+    // (docs/spec/core-ir.mdの「決定木の葉の`drop`」)
+    let text = "import FileIn\n\ndata Job =\n  | Read FileIn.FileIn (Option FileIn.FileIn)\n  | Idle\n\nf : Job -> <IO> Int\nf job = match job with\n  | Read h None ->\n      FileIn.close h\n      0\n  | Read h (Some g) ->\n      FileIn.close h\n      FileIn.close g\n      1\n  | Idle -> 2\n\nmain : Unit -> <IO> Unit\nmain () = println (show (f (Read (FileIn.open \"input.txt\") None)))";
+    let f = function(&core_text(text, Pass::Translate), "f");
+    // 根を`drop`するのは`Idle`の葉だけである
+    assert_eq!(f.matches("drop job.0").count(), 1, "{f}");
+    insta::assert_snapshot!(f, @"
+    fn f(job.0: tobj lin) -> int {
+      switch job.0 Job { #0(h.1: obj lin, x.2: tobj lin) -> b1, #1 -> b2 }
+    b1:
+      switch x.2 Prelude.Option { #0 -> b3, #1(g.3: obj lin) -> b4 }
+    b2:
+      let u.5: unit = drop job.0
+      return 2
+    b3:
+      let u.4: unit = drop x.2
+      let t.6: unit = extern Std.FileIn.close(h.1)
+      return 0
+    b4:
+      let t.7: unit = extern Std.FileIn.close(h.1)
+      let t.8: unit = extern Std.FileIn.close(g.3)
+      return 1
+    }
+    ");
+}
+
+#[test]
 fn equal_non_unr_occurrences_are_built_apart() {
     // 同じ形の `lin` の出現を1つの `con` にまとめると、Perceus がそれを `dup` する。`unr` の出現は今のとおりまとめる
     let text = format!(
@@ -4255,4 +4284,701 @@ fn an_async_main_is_split_at_its_wait() {
       return t.2
     }
     "#);
+}
+
+#[test]
+fn as_binds_the_occurrence() {
+    // `as`の名前は欄の出現を受け、中のパターンが木を進める。分かっている値は葉でだけ作り、分解しない
+    // パターンの引数は、どの名前も同じ引数を指す (docs/spec/core-ir.mdの「変換の規則」)
+    let text = "data Option a = | None | Some a\n\none : a -> Int\none x = 1\n\nf : Option (Option Int) -> <Panic> Int\nf o = match o with\n  | Some (Some n as i) as s -> n + one i + one s\n  | _ -> 0\n\ng : Int -> <Panic> Int\ng k = match Some k with\n  | Some n as s -> n + one s\n  | None -> 0\n\nh : Int -> <Panic> Int\nh (x as y) = x + y\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f None + g 1 + h 2))";
+    let shown = core_text(text, Pass::Translate);
+    insta::assert_snapshot!(function(&shown, "f"), @r#"
+    fn f(o.0: tobj) -> int {
+      switch o.0 Option { #1(i.1: tobj) -> b1, _ -> b2 }
+    b1:
+      switch i.1 Option { #1(n.2: int) -> b3, _ -> b4 }
+    b2:
+      jump b5()
+    b3:
+      let t.3: int = call "one@[Main.Option Int]"(i.1)
+      let t.4: int = extern "Prelude.Num Int.+"(n.2, t.3)
+      let t.5: int = call "one@[Main.Option (Main.Option Int)]"(o.0)
+      let t.6: int = extern "Prelude.Num Int.+"(t.4, t.5)
+      return t.6
+    b4:
+      jump b5()
+    b5:
+      return 0
+    }
+    "#);
+    insta::assert_snapshot!(function(&shown, "g"), @r#"
+    fn g(k.0: int) -> int {
+      let d.1: tobj = con Option #1(k.0)
+      let t.2: int = call "one@[Main.Option Int]"(d.1)
+      let t.3: int = extern "Prelude.Num Int.+"(k.0, t.2)
+      return t.3
+    }
+    "#);
+    insta::assert_snapshot!(function(&shown, "h"), @r#"
+    fn h(x.0: int) -> int {
+      let t.1: int = extern "Prelude.Num Int.+"(x.0, x.0)
+      return t.1
+    }
+    "#);
+}
+
+#[test]
+fn or_pattern_arm_is_a_join_block() {
+    // 選択肢ごとの葉が、腕の1つのラベルへ向かう。本体は1度だけ変換する (docs/spec/core-ir.mdの「変換の規則」)
+    let text = "data T = | A Int | B Int Int | C\n\nf : T -> <Panic> Int\nf t = match t with\n  | A x | B _ x -> x + 1\n  | C -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f (B 1 2)))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @r#"
+    fn f(t.0: tobj) -> int {
+      switch t.0 T { #0(x.1: int) -> b1, #1(x.2: int, x.3: int) -> b2, #2 -> b3 }
+    b1:
+      jump b4(x.1)
+    b2:
+      jump b4(x.3)
+    b3:
+      return 0
+    b4(x.4: int):
+      let t.5: int = extern "Prelude.Num Int.+"(x.4, 1)
+      return t.5
+    }
+    "#);
+}
+
+#[test]
+fn or_pattern_inside_a_constructor() {
+    let text = "data T = | A | B | C\n\nf : Option T -> List Int -> Int\nf o xs = match (o, xs) with\n  | (Some (A | B), [n] | [_, n]) -> n\n  | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f (Some B) [1, 2]))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
+    fn f(o.0: tobj, xs.1: tobj) -> int {
+      switch o.0 Prelude.Option { #1(x.2: enum) -> b1, _ -> b2 }
+    b1:
+      switch x.2 T { #0 -> b3, #1 -> b4, _ -> b5 }
+    b2:
+      jump b18()
+    b3:
+      switch xs.1 Prelude.List { #1(n.3: int, x.4: tobj) -> b6, _ -> b7 }
+    b4:
+      switch xs.1 Prelude.List { #1(n.7: int, x.8: tobj) -> b12, _ -> b13 }
+    b5:
+      jump b18()
+    b6:
+      switch x.4 Prelude.List { #0 -> b8, #1(n.5: int, x.6: tobj) -> b9 }
+    b7:
+      jump b18()
+    b8:
+      return n.3
+    b9:
+      switch x.6 Prelude.List { #0 -> b10, _ -> b11 }
+    b10:
+      return n.5
+    b11:
+      jump b18()
+    b12:
+      switch x.8 Prelude.List { #0 -> b14, #1(n.9: int, x.10: tobj) -> b15 }
+    b13:
+      jump b18()
+    b14:
+      return n.7
+    b15:
+      switch x.10 Prelude.List { #0 -> b16, _ -> b17 }
+    b16:
+      return n.9
+    b17:
+      jump b18()
+    b18:
+      return 0
+    }
+    ");
+}
+
+#[test]
+fn an_or_alternative_that_receives_a_con_is_not_opened() {
+    // 2つ目の選択肢も`q`の位置を`o`で受けるので、`q`の`con`は開かない。開くと、`o`の葉が`con`を使い、
+    // ほかの葉が引数を読むので、Perceusが`lin`の値を`dup`し、Verifierが正しいプログラムを断る
+    // (docs/spec/core-ir.mdの「translate が決める印」)
+    let text = format!(
+        "import FileIn\n{CLOSE_ALL}{CLOSE_OPT}{HIDE}go : List FileIn.FileIn -> Int -> <IO> Unit\ngo xs n =\n  let q = Some xs\n  println \"between\"\n  match (q, n) with\n    | (o, 0) | (o, 1) -> close_opt o\n    | (Some [], _) -> println \"empty\"\n    | (Some l, _) -> close_all l\n    | (None, _) -> println \"none\"\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Hide go = hide 0 go\n  go [] 0\n  go [FileIn.open \"input.txt\"] 2"
+    );
+    let _ = lir_text(&text, eml_lir::Pass::Reuse);
+    insta::assert_snapshot!(function(&core_text(&text, Pass::Translate), "go"), @r#"
+    fn go(xs.0: tobj lin, n.1: int) -> unit {
+      let d.2: tobj lin = con Prelude.Option #1(xs.0)
+      let s.3: obj = const "between"
+      let t.4: unit = extern Prelude.println(s.3)
+      switch n.1 { 0 -> b1, 1 -> b2, _ -> b3 }
+    b1:
+      jump b8(d.2)
+    b2:
+      jump b8(d.2)
+    b3:
+      switch d.2 Prelude.Option { #0 -> b4, #1(l.5: tobj lin) -> b5 }
+    b4:
+      let u.6: unit = drop d.2
+      let s.13: obj = const "none"
+      let t.14: unit = extern Prelude.println(s.13)
+      return t.14
+    b5:
+      switch l.5 Prelude.List { #0 -> b6, _ -> b7 }
+    b6:
+      let u.7: unit = drop d.2
+      let s.10: obj = const "empty"
+      let t.11: unit = extern Prelude.println(s.10)
+      return t.11
+    b7:
+      let t.12: unit = call close_all(l.5)
+      return t.12
+    b8(o.8: tobj lin):
+      let t.9: unit = call close_opt(o.8)
+      return t.9
+    }
+    "#);
+}
+
+#[test]
+fn an_or_pattern_of_variables_takes_the_parameter_as_is() {
+    // どの選択肢も値を調べないので、決定木を作らず、名前を引数そのものに対応させる。節の継続`(k | k)`も同じ道で
+    // 包む (docs/spec/core-ir.mdの「変換の規則」)
+    let text = "f : Int -> <Panic> Int\nf (x | x) =\n  let (y | y) = x + 1\n  y\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 1))";
+    let shown = function(&core_text(text, Pass::Translate), "f");
+    assert!(!shown.contains("switch"), "{shown}");
+    insta::assert_snapshot!(shown, @r#"
+    fn f(x.0: int) -> int {
+      let t.1: int = extern "Prelude.Num Int.+"(x.0, 1)
+      return t.1
+    }
+    "#);
+}
+
+#[test]
+fn as_names_of_a_continuation_take_their_own_form() {
+    // 継続の形は名前ごとに決まる。直接に呼ぶ`k`は引数を再開し、値として渡す`j`は同じ引数を包む
+    // (docs/spec/core-ir.mdの「変換の規則」)
+    let text = "effect Many where\n  multi many : Unit -> Int\n\ntwice : (Int -> <e> Int) -> <e> Int\ntwice f = f 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let n =\n    handle many () with\n      | ctl many () (k as j) -> k 2 + twice j\n  println (show n)";
+    let shown = core_text(text, Pass::Translate);
+    insta::assert_snapshot!(function(&shown, "main$handle0$many"), @r#"
+    internal uniform from 0 fn main$handle0$many(p.0: unit, k.1: tobj, p.2: unit) -> int {
+      let c.3: tobj = closure "$cont$@[Int, Int]"(k.1)
+      let t.4: int = resume k.1(2, ())
+      let t.5: int = call twice(c.3)
+      let t.6: int = extern "Prelude.Num Int.+"(t.4, t.5)
+      return t.6
+    }
+    "#);
+    let clause = function(&shown, "main$handle0$many");
+    assert_eq!(clause.matches("resume k.1(").count(), 1, "{clause}");
+    assert_eq!(clause.matches("closure \"$cont$").count(), 1, "{clause}");
+    assert!(!clause.contains("apply k.1"), "{clause}");
+}
+
+/// 関数の表示`f`で、最初のガードの呼び出しの結果の`switch`の、2つの行き先のブロックの行。
+fn guard_edges(f: &str) -> String {
+    let mut lines = f.lines().skip_while(|line| !line.contains("$guard0("));
+    let switch = lines.nth(1).expect("the guard's result is switched");
+    let targets: Vec<String> = switch
+        .split("-> ")
+        .skip(1)
+        .map(|target| {
+            let end = target.find([',', ' ']).unwrap_or(target.len());
+            format!("{}:", &target[..end])
+        })
+        .collect();
+    let mut edges = String::new();
+    let mut inside = false;
+    for line in f.lines() {
+        if !line.starts_with(' ') {
+            inside = targets.iter().any(|target| line == target);
+        }
+        if inside {
+            edges.push_str(line);
+            edges.push('\n');
+        }
+    }
+    edges
+}
+
+/// ガードの例が使う、`Lin`の値を持つデータと、それを最後に手放す関数。
+const JOBS: &str = "import FileIn\n\ndata Job =\n  | Read FileIn.FileIn Int\n  | Idle\n\nfinish : Job -> <IO> Int\nfinish job = match job with\n  | Read h n ->\n      FileIn.close h\n      n\n  | Idle -> 0\n\n";
+
+#[test]
+fn a_guard_is_lifted_once() {
+    // ガードは`$guardN`に1度だけ持ち上げる。orパターンの2つの選択肢の葉は、同じ関数を呼ぶ
+    // (docs/spec/core-ir.mdの「変換の規則」)
+    let text = "data T = | A Int | B Int Int | C\n\nf : T -> <Panic> Int\nf t = match t with\n  | A x | B _ x when x > 0 -> x\n  | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f (B 1 2)))";
+    let shown = core_text(text, Pass::Translate);
+    assert_eq!(shown.matches("fn f$guard0(").count(), 1, "{shown}");
+    assert!(!shown.contains("$guard1"), "{shown}");
+    let f = function(&shown, "f");
+    assert_eq!(f.matches("call f$guard0(").count(), 2, "{f}");
+    insta::assert_snapshot!(format!("{f}{}", function(&shown, "f$guard0")), @r#"
+    fn f(t.0: tobj) -> int {
+      switch t.0 T { #0(x.1: int) -> b1, #1(x.2: int, x.3: int) -> b2, _ -> b3 }
+    b1:
+      let c.4: enum = call f$guard0(x.1)
+      switch c.4 Prelude.Bool { #0 -> b4, #1 -> b5 }
+    b2:
+      let c.5: enum = call f$guard0(x.3)
+      switch c.5 Prelude.Bool { #0 -> b6, #1 -> b7 }
+    b3:
+      jump b8()
+    b4:
+      jump b8()
+    b5:
+      return x.1
+    b6:
+      jump b8()
+    b7:
+      return x.3
+    b8:
+      return 0
+    }
+    fn f$guard0(x.0: int) -> enum {
+      let t.1: enum = extern "Prelude.Ord Int.>"(x.0, 0)
+      return t.1
+    }
+    "#);
+}
+
+#[test]
+fn guard_node_falls_through_to_the_rows_below() {
+    // ガードが偽なら、その下の行の決定木へ進む。ガードのために`default`は作らない (docs/spec/core-ir.mdの「変換の規則」)
+    let text = "f : Option Int -> Int\nf o = match o with\n  | Some n when n > 10 -> 1\n  | Some n -> n\n  | None -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f (Some 3)))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
+    fn f(o.0: tobj) -> int {
+      switch o.0 Prelude.Option { #0 -> b1, #1(n.1: int) -> b2 }
+    b1:
+      return 0
+    b2:
+      let c.2: enum = call f$guard0(n.1)
+      switch c.2 Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b3:
+      return n.1
+    b4:
+      return 1
+    }
+    ");
+}
+
+#[test]
+fn guard_false_skips_the_other_alternatives() {
+    // orパターンの腕のガードが偽なら、同じ腕のほかの選択肢を試さずに次の腕へ進む。`b`の`switch`はガードの偽の辺にない
+    // (docs/spec/expressions.mdの「ガード」)
+    let text = "ok : Int -> Int -> <Panic> Bool\nok a b = a + b > 3\n\nf : Int -> Int -> <Panic> Int\nf a b = match (a, b) with\n  | (0, _) | (_, 0) when ok a b -> 1\n  | _ -> 2\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 0 0))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
+    fn f(a.0: int, b.1: int) -> int {
+      switch a.0 { 0 -> b1, _ -> b2 }
+    b1:
+      let c.2: enum = call f$guard0(a.0, b.1)
+      switch c.2 Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b2:
+      switch b.1 { 0 -> b5, _ -> b6 }
+    b3:
+      jump b10()
+    b4:
+      jump b9()
+    b5:
+      let c.3: enum = call f$guard0(a.0, b.1)
+      switch c.3 Prelude.Bool { #0 -> b7, #1 -> b8 }
+    b6:
+      jump b10()
+    b7:
+      jump b10()
+    b8:
+      jump b9()
+    b9:
+      return 1
+    b10:
+      return 2
+    }
+    ");
+}
+
+#[test]
+fn a_guarded_leaf_opens_a_lin_value() {
+    // ガードの呼び出しの後は、分解した`Lin`の持ち主を名指さない。偽の辺は欄から値を組み直す
+    // (docs/spec/core-ir.mdの「変換の規則」)
+    let text = format!(
+        "{JOBS}f : Job -> <IO> Int\nf job = match job with\n  | Read h n when n > 0 ->\n      FileIn.close h\n      n\n  | other -> finish other\n\nmain : Unit -> <IO> Unit\nmain () = println (show (f (Read (FileIn.open \"input.txt\") 1)))"
+    );
+    let _ = lir_text(&text, eml_lir::Pass::Reuse);
+    let f = function(&core_text(&text, Pass::Translate), "f");
+    assert!(!guard_edges(&f).contains("job.0"), "{f}");
+    insta::assert_snapshot!(f, @"
+    fn f(job.0: tobj lin) -> int {
+      switch job.0 Job { #0(h.1: obj lin, n.2: int) -> b1, _ -> b2 }
+    b1:
+      let c.3: enum = call f$guard0(n.2)
+      switch c.3 Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b2:
+      jump b5(job.0)
+    b3:
+      let d.4: tobj lin = con Job #0(h.1, n.2)
+      jump b5(d.4)
+    b4:
+      let t.5: unit = extern Std.FileIn.close(h.1)
+      return n.2
+    b5(other.6: tobj lin):
+      let t.7: int = call finish(other.6)
+      return t.7
+    }
+    ");
+}
+
+#[test]
+fn unr_values_are_not_opened() {
+    // `unr`の値はガードの前後で生きていてよいので、開かずにそのまま使う
+    let text = "size : Option Int -> Int\nsize o = match o with\n  | Some n -> n\n  | None -> 0\n\nf : Option Int -> <Panic> Int\nf o = match o with\n  | Some n when n > 0 -> n\n  | other -> size other + 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f (Some 3)))";
+    let f = function(&core_text(text, Pass::Translate), "f");
+    assert!(!f.contains("con "), "{f}");
+    insta::assert_snapshot!(f, @r#"
+    fn f(o.0: tobj) -> int {
+      switch o.0 Prelude.Option { #1(n.1: int) -> b1, _ -> b2 }
+    b1:
+      let c.2: enum = call f$guard0(n.1)
+      switch c.2 Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b2:
+      jump b5(o.0)
+    b3:
+      jump b5(o.0)
+    b4:
+      return n.1
+    b5(other.3: tobj):
+      let t.4: int = call size(other.3)
+      let t.5: int = extern "Prelude.Num Int.+"(t.4, 1)
+      return t.5
+    }
+    "#);
+}
+
+#[test]
+fn case_of_case_gives_up_at_a_guarded_row() {
+    // 枝の終わりの値を調べずに行き着く試みは、ガードのある行で諦める。`Some`の枝の終わりは値の分からない枝の終わりに
+    // なり、`None`の枝の終わりはガードのない行へ直接向かう (docs/spec/core-ir.mdの「変換の規則」)
+    let text = "f : Bool -> Int -> Int\nf c n = match (if c then Some n else None) with\n  | Some m when m > 0 -> m\n  | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f True 3))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
+    fn f(c.0: enum, n.1: int) -> int {
+      switch c.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      jump b5()
+    b2:
+      let c.2: enum = call f$guard0(n.1)
+      switch c.2 Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b3:
+      jump b5()
+    b4:
+      return n.1
+    b5:
+      return 0
+    }
+    ");
+}
+
+#[test]
+fn guard_uses_the_fused_alias() {
+    // ガードが`let p = ..; match p`の`p`を使うと、ガードの節点で値を1度だけ作り、ガードと偽の辺の葉の両方で使う
+    let text = "ok : (Int, Int) -> Bool\nok p = p.0 < p.1\n\nf : Int -> <Panic> Int\nf n =\n  let p = (n, n + 1)\n  match p with\n    | (a, _) when ok p -> a\n    | (_, b) -> b + p.0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 3))";
+    let f = function(&core_text(text, Pass::Translate), "f");
+    assert_eq!(f.matches("con (,)").count(), 1, "{f}");
+    insta::assert_snapshot!(f, @r#"
+    fn f(n.0: int) -> int {
+      let t.1: int = extern "Prelude.Num Int.+"(n.0, 1)
+      let d.2: (,){int, int} = con (,) #0(n.0, t.1)
+      let c.3: enum = call f$guard0(d.2)
+      switch c.3 Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      unpack d.2 (,) #0(f.4: int, f.5: int)
+      let t.6: int = extern "Prelude.Num Int.+"(t.1, f.4)
+      return t.6
+    b2:
+      return n.0
+    }
+    "#);
+}
+
+#[test]
+fn a_chain_of_guarded_catch_alls_is_one_chain() {
+    // ガードを持つワイルドカードの行の並びは、ガードの節点の1本の鎖になる
+    let text = "f : Int -> Int\nf n = match n with\n  | m when m > 10 -> 1\n  | m when m > 5 -> 2\n  | m when m > 0 -> 3\n  | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 7))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
+    fn f(n.0: int) -> int {
+      let c.1: enum = call f$guard0(n.0)
+      switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      let c.2: enum = call f$guard1(n.0)
+      switch c.2 Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b2:
+      return 1
+    b3:
+      let c.3: enum = call f$guard2(n.0)
+      switch c.3 Prelude.Bool { #0 -> b5, #1 -> b6 }
+    b4:
+      return 2
+    b5:
+      return 0
+    b6:
+      return 3
+    }
+    ");
+}
+
+#[test]
+fn a_nested_lin_value_is_opened_at_every_level() {
+    // 入れ子の持ち主も開く。偽の辺は、内側の値から順に組み直す
+    let text = "import FileIn\n\ndata Inner = | P FileIn.FileIn | Q FileIn.FileIn\n\ndata Outer = | K Int Inner | E FileIn.FileIn\n\nfinish : Outer -> <IO> Int\nfinish t = match t with\n  | K n (P h) | K n (Q h) ->\n      FileIn.close h\n      n\n  | E h ->\n      FileIn.close h\n      0\n\nf : Outer -> <IO> Int\nf t = match t with\n  | K n (P h) when n > 0 ->\n      FileIn.close h\n      n\n  | other -> finish other\n\nmain : Unit -> <IO> Unit\nmain () = println (show (f (K 1 (P (FileIn.open \"input.txt\")))))";
+    let _ = lir_text(text, eml_lir::Pass::Reuse);
+    let f = function(&core_text(text, Pass::Translate), "f");
+    let edges = guard_edges(&f);
+    assert!(!edges.contains("t.0") && !edges.contains("x.2"), "{f}");
+    insta::assert_snapshot!(f, @"
+    fn f(t.0: obj lin) -> int {
+      switch t.0 Outer { #0(n.1: int, x.2: obj lin) -> b1, _ -> b2 }
+    b1:
+      switch x.2 Inner { #0(h.3: obj lin) -> b3, _ -> b4 }
+    b2:
+      jump b7(t.0)
+    b3:
+      let c.4: enum = call f$guard0(n.1)
+      switch c.4 Prelude.Bool { #0 -> b5, #1 -> b6 }
+    b4:
+      jump b7(t.0)
+    b5:
+      let d.5: obj lin = con Inner #0(h.3)
+      let d.6: obj lin = con Outer #0(n.1, d.5)
+      jump b7(d.6)
+    b6:
+      let t.7: unit = extern Std.FileIn.close(h.3)
+      return n.1
+    b7(other.8: obj lin):
+      let t.9: int = call finish(other.8)
+      return t.9
+    }
+    ");
+}
+
+#[test]
+fn a_struct_value_is_opened_like_a_boxed_one() {
+    // 構造体の値も、`unpack`した後のガードの節点で開き、偽の辺で欄から組み直す
+    let text = "import FileIn\n\nfinish : (FileIn.FileIn, Int) -> <IO> Int\nfinish (h, n) =\n  FileIn.close h\n  n\n\nf : (FileIn.FileIn, Int) -> <IO> Int\nf p = match p with\n  | (h, n) when n > 0 ->\n      FileIn.close h\n      n\n  | other -> finish other\n\nmain : Unit -> <IO> Unit\nmain () = println (show (f (FileIn.open \"input.txt\", 1)))";
+    let _ = lir_text(text, eml_lir::Pass::Reuse);
+    let f = function(&core_text(text, Pass::Translate), "f");
+    assert!(!guard_edges(&f).contains("p.0"), "{f}");
+    insta::assert_snapshot!(f, @"
+    fn f(p.0: (,){obj lin, int} lin) -> int {
+      unpack p.0 (,) #0(h.1: obj lin, n.2: int)
+      let c.3: enum = call f$guard0(n.2)
+      switch c.3 Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      let d.4: (,){obj lin, int} lin = con (,) #0(h.1, n.2)
+      let t.6: int = call finish(d.4)
+      return t.6
+    b2:
+      let t.5: unit = extern Std.FileIn.close(h.1)
+      return n.2
+    }
+    ");
+}
+
+#[test]
+fn guard_arguments_are_built_once() {
+    // ガードの引数に作った値は、ガードが真の辺の葉でも同じ値を使う
+    let text = "ok : (Int, Int) -> Bool\nok p = p.0 < p.1\n\nf : Int -> Int -> Int\nf a b = match (a, b) with\n  | p when ok p -> p.0\n  | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 1 2))";
+    let f = function(&core_text(text, Pass::Translate), "f");
+    assert_eq!(f.matches("con (,)").count(), 1, "{f}");
+    insta::assert_snapshot!(f, @"
+    fn f(a.0: int, b.1: int) -> int {
+      let d.2: (,){int, int} = con (,) #0(a.0, b.1)
+      let c.3: enum = call f$guard0(d.2)
+      switch c.3 Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      return 0
+    b2:
+      unpack d.2 (,) #0(f.4: int, f.5: int)
+      return f.4
+    }
+    ");
+}
+
+#[test]
+fn a_chain_of_guards_builds_a_shared_value_once() {
+    // 節点がガードに作った`unr`の値は、節点が支配する偽の辺の節点と葉もそのまま使う
+    let text = "ok : (Int, Int) -> Bool\nok p = p.0 < p.1\n\nko : (Int, Int) -> Bool\nko p = p.0 > p.1\n\ng : (Int, Int) -> Int\ng p = p.1\n\nf : Int -> Int -> Int\nf a b = match (a, b) with\n  | p when ok p -> 1\n  | p when ko p -> 2\n  | p -> g p\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 1 2))";
+    let f = function(&core_text(text, Pass::Translate), "f");
+    assert_eq!(f.matches("con (,)").count(), 1, "{f}");
+    insta::assert_snapshot!(f, @"
+    fn f(a.0: int, b.1: int) -> int {
+      let d.2: (,){int, int} = con (,) #0(a.0, b.1)
+      let c.3: enum = call f$guard0(d.2)
+      switch c.3 Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      let c.4: enum = call f$guard1(d.2)
+      switch c.4 Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b2:
+      return 1
+    b3:
+      let t.5: int = call g(d.2)
+      return t.5
+    b4:
+      return 2
+    }
+    ");
+}
+
+#[test]
+fn an_alias_used_by_two_guards_is_built_once_on_a_path() {
+    // ガードが融合した`x`を使うと、`x`は根の出現に結んだ名前になる。値を作るのは、互いに支配しない道ごとに1度である
+    let text = "ok : (Int, Int) -> Bool\nok p = p.0 < p.1\n\ng : (Int, Int) -> Int\ng p = p.1\n\nf : Int -> Int -> <Panic> Int\nf a b =\n  let x = (a, b)\n  match x with\n    | (0, _) when ok x -> 1\n    | (_, 0) when ok x -> 2\n    | (c, _) -> c + g x\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 0 0))";
+    let f = function(&core_text(text, Pass::Translate), "f");
+    assert_eq!(f.matches("con (,)").count(), 3, "{f}");
+    // `(0, 0)`の道では、2つ目のガードが1つ目のガードに作った値を使う
+    assert!(f.contains("call f$guard1(d.2)"), "{f}");
+    insta::assert_snapshot!(f, @r#"
+    fn f(a.0: int, b.1: int) -> int {
+      switch a.0 { 0 -> b1, _ -> b2 }
+    b1:
+      let d.2: (,){int, int} = con (,) #0(a.0, b.1)
+      let c.3: enum = call f$guard0(d.2)
+      switch c.3 Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b2:
+      switch b.1 { 0 -> b9, _ -> b10 }
+    b3:
+      switch b.1 { 0 -> b5, _ -> b6 }
+    b4:
+      return 1
+    b5:
+      let c.4: enum = call f$guard1(d.2)
+      switch c.4 Prelude.Bool { #0 -> b7, #1 -> b8 }
+    b6:
+      jump b14(a.0, d.2)
+    b7:
+      jump b14(a.0, d.2)
+    b8:
+      jump b13(d.2)
+    b9:
+      let d.5: (,){int, int} = con (,) #0(a.0, b.1)
+      let c.6: enum = call f$guard1(d.5)
+      switch c.6 Prelude.Bool { #0 -> b11, #1 -> b12 }
+    b10:
+      let d.7: (,){int, int} = con (,) #0(a.0, b.1)
+      jump b14(a.0, d.7)
+    b11:
+      jump b14(a.0, d.5)
+    b12:
+      jump b13(d.5)
+    b13(x.8: (,){int, int}):
+      return 2
+    b14(c.9: int, x.10: (,){int, int}):
+      let t.11: int = call g(x.10)
+      let t.12: int = extern "Prelude.Num Int.+"(c.9, t.11)
+      return t.12
+    }
+    "#);
+}
+
+#[test]
+fn a_guard_in_a_local_function_is_rooted_at_the_instance() {
+    // ローカル関数の中のガードも、外側のinstanceの名前を根にする (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)
+    let text = "f : Int -> Int\nf n =\n  let go m = match m with\n    | k when k > n -> k\n    | _ -> n\n  go 3\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 1))";
+    let shown = core_text(text, Pass::Translate);
+    assert!(!shown.contains("go$guard"), "{shown}");
+    insta::assert_snapshot!(format!("{}{}", function(&shown, "f$let$go"), function(&shown, "f$guard0")), @r#"
+    fn f$let$go(n.0: int, m.1: int) -> int {
+      let c.2: enum = call f$guard0(n.0, m.1)
+      switch c.2 Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      return n.0
+    b2:
+      return m.1
+    }
+    fn f$guard0(n.0: int, k.1: int) -> enum {
+      let t.2: enum = extern "Prelude.Ord Int.>"(k.1, n.0)
+      return t.2
+    }
+    "#);
+}
+
+#[test]
+fn a_guard_takes_a_local_functions_captures() {
+    // ガードが使うローカル関数は、その持ち上げの捕まえる変数に置き換えて渡す
+    let text = "f : Int -> <Panic> Int\nf n =\n  let big m = m > n\n  match n * 2 with\n    | k when big k -> k\n    | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 1))";
+    let shown = core_text(text, Pass::Translate);
+    insta::assert_snapshot!(format!("{}{}", function(&shown, "f"), function(&shown, "f$guard0")), @r#"
+    fn f(n.0: int) -> int {
+      let t.1: int = extern "Prelude.Num Int.*"(n.0, 2)
+      let c.2: enum = call f$guard0(n.0, t.1)
+      switch c.2 Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      return 0
+    b2:
+      return t.1
+    }
+    fn f$guard0(n.0: int, k.1: int) -> enum {
+      let t.2: enum = call f$let$big(n.0, k.1)
+      return t.2
+    }
+    "#);
+}
+
+#[test]
+fn one_list_in_two_columns_is_switched_twice() {
+    // 同じ`unr`の変数が2つの列にあると、1本の道で2度分ける。道に積むのは開ける値だけである
+    let text = "both : List Int -> <Panic> Int\nboth xs = match (xs, xs) with\n  | (a :: _, b :: _) -> a + b\n  | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (both [1, 2]))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "both"), @r#"
+    fn both(xs.0: tobj) -> int {
+      switch xs.0 Prelude.List { #1(a.1: int, x.2: tobj) -> b1, _ -> b2 }
+    b1:
+      switch xs.0 Prelude.List { #1(b.3: int, x.4: tobj) -> b3, _ -> b4 }
+    b2:
+      jump b5()
+    b3:
+      let t.5: int = extern "Prelude.Num Int.+"(a.1, b.3)
+      return t.5
+    b4:
+      jump b5()
+    b5:
+      return 0
+    }
+    "#);
+}
+
+#[test]
+fn a_value_and_its_copy_in_two_columns_are_switched_twice() {
+    let text = "data T = | A Int | B Int\n\nboth : T -> <Panic> Int\nboth t =\n  let u = t\n  match (t, u) with\n    | (A a, A b) -> a + b\n    | (B a, _) -> a\n    | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (both (A 2)))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "both"), @r#"
+    fn both(t.0: obj) -> int {
+      switch t.0 T { #0(a.1: int) -> b1, #1(a.3: int) -> b2 }
+    b1:
+      switch t.0 T { #0(b.2: int) -> b3, _ -> b4 }
+    b2:
+      return a.3
+    b3:
+      let t.4: int = extern "Prelude.Num Int.+"(a.1, b.2)
+      return t.4
+    b4:
+      return 0
+    }
+    "#);
+}
+
+#[test]
+fn a_long_chain_of_guarded_catch_alls_is_emitted_without_deep_recursion() {
+    // ガードの節点の鎖はループで出すので、腕の数だけRustのスタックを使わない。どの節点も`switch`を1つ出す
+    const COUNT: usize = 4_000;
+    let mut text = String::from("f : Int -> <Panic> Int\nf n = match n with\n");
+    for i in 0..COUNT {
+        text.push_str(&format!("  | m when m == {i} -> {i}\n"));
+    }
+    text.push_str("  | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 7))");
+    let program = eml_test_support::core_until(text.as_str(), Pass::Translate);
+    let f = program
+        .functions
+        .iter()
+        .find(|function| function.name == "f")
+        .expect("f");
+    let switches = f
+        .blocks
+        .iter()
+        .filter(|block| matches!(block.term.kind, eml_core_ir::TermKind::Switch { .. }))
+        .count();
+    assert_eq!(switches, COUNT);
 }

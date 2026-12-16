@@ -1170,3 +1170,59 @@ fn the_mask_wrapper_and_the_next_continuation_call_take_the_calls_origin() {
     }
     "#);
 }
+
+#[test]
+fn guard_call_and_switch_have_the_guard_position() {
+    // ガードの呼び出しとその結果の`switch`はガードの式の位置を持ち、`$guardN`はガードの式を覆う`guard`のソースを持つ。
+    // 組み直す`con`は`match`の式の位置を持つ (docs/spec/core-ir.mdの「位置」)
+    let text = "\
+import FileIn
+
+data Job =
+  | Read FileIn.FileIn Int
+  | Idle
+
+finish : Job -> <IO> Int
+finish job = match job with
+  | Read h n ->
+      FileIn.close h
+      n
+  | Idle -> 0
+
+f : Job -> <IO> Int
+f job =
+  match job with
+    | Read h n when n > 0 ->
+        FileIn.close h
+        n
+    | other -> finish other
+
+main : Unit -> <IO> Unit
+main () = println (show (f (Read (FileIn.open \"input.txt\") 1)))";
+    let shown = core_text_with_origins(text);
+    insta::assert_snapshot!(format!("{}{}", function(&shown, "f"), function(&shown, "f$guard0")), @r#"
+    fn f(job.0: tobj lin) -> int {
+      scope s0: function "f" @"test.em":15:3..20:28
+      switch job.0 Job { #0(h.1: obj lin, n.2: int) -> b1, _ -> b2 } @"test.em":16:3
+    b1:
+      let c.3: enum = call f$guard0(n.2) @"test.em":17:21
+      switch c.3 Prelude.Bool { #0 -> b3, #1 -> b4 } @"test.em":17:21
+    b2:
+      jump b5(job.0) @"test.em":16:3
+    b3:
+      let d.4: tobj lin = con Job #0(h.1, n.2) @"test.em":16:3
+      jump b5(d.4) @"test.em":16:3
+    b4:
+      let t.5: unit = extern Std.FileIn.close(h.1) @"test.em":18:9
+      return n.2 @"test.em":19:9
+    b5(other.6: tobj lin):
+      let t.7: int = call finish(other.6) @"test.em":20:16
+      return t.7 @"test.em":20:16
+    }
+    fn f$guard0(n.0: int) -> enum {
+      scope s0: guard "f" @"test.em":17:21..17:26
+      let t.1: enum = extern "Prelude.Ord Int.>"(n.0, 0) @"test.em":17:23
+      return t.1 @"test.em":17:21
+    }
+    "#);
+}

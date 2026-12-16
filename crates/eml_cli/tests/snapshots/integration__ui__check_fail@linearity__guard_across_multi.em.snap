@@ -1,0 +1,47 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/guard_across_multi.em
+---
+[E3006] Error: `f` must be used exactly once, but it is kept alive across a call that may resume more than once
+   ╭─[ check-fail/linearity/guard_across_multi.em:9:12 ]
+   │
+ 9 │   | g when choose () -> FileIn.close g
+   │            ────┬────  
+   │                ╰────── this call may perform `choose`, a `multi` operation
+   │
+   ├─[ check-fail/linearity/guard_across_multi.em:9:12 ]
+   │
+ 8 │ pick f = match f with
+   │      ┬  
+   │      ╰── `f` is bound here
+   │
+   ├─[ check-fail/linearity/guard_across_multi.em:9:12 ]
+   │
+ 5 │   multi choose : Unit -> Bool
+   │         ───┬──  
+   │            ╰──── `choose` is declared `multi` here
+   │ 
+   │ Help: finish using `f` before this call
+   │ 
+   │ Note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+───╯
+[E3006] Error: `g` must be used exactly once, but it is kept alive across a call that may resume more than once
+   ╭─[ check-fail/linearity/guard_across_multi.em:9:12 ]
+   │
+ 9 │   | g when choose () -> FileIn.close g
+   │     ┬      ────┬────  
+   │     ╰───────────────── `g` is bound here
+   │                │      
+   │                ╰────── this call may perform `choose`, a `multi` operation
+   │
+   ├─[ check-fail/linearity/guard_across_multi.em:9:12 ]
+   │
+ 5 │   multi choose : Unit -> Bool
+   │         ───┬──  
+   │            ╰──── `choose` is declared `multi` here
+   │ 
+   │ Help: finish using `g` before this call
+   │ 
+   │ Note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+───╯

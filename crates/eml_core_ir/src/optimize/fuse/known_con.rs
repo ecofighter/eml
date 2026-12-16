@@ -93,10 +93,12 @@ fn non_unr(function: &CoreFn, atom: Atom) -> bool {
     matches!(atom, Atom::Var(var) if function.mark(var) != Mark::Unr)
 }
 
-/// `con` の引数を、開いた先のフィールドに移してよいか。フィールドを持たない行き先では引数を捨てることになる。
-/// 開く前は Perceus が `con` の値を親から手放せたが、開いた後に残るのは引数の変数だけで、`Unr` でない変数は
-/// `decref` できない (docs/spec/lir.md の「Kind の印の検査」の V1)。そこで、`Unr` でない引数は使われるフィールドに
-/// 移るときだけ開く。
+/// `con`の引数を、開いた先のフィールドに移してよいか。フィールドを持たない行き先では引数を捨てることになる。
+/// 開く前はPerceusが`con`の値を親から手放せたが、開いた後に残るのは引数の変数だけで、`Unr`でない変数は
+/// `decref`できない (docs/spec/lir.mdの「Kind の印の検査」のV1)。そこで、`Unr`でない引数は使われるフィールドに
+/// 移るときだけ開く。使いの数は道を区別しないが、それで足りる。`con`の唯一の使いはこの`switch`か`unpack`なので、
+/// 持ち主を受け取る道はない。translateの葉の規則により、どの道も`Unr`でない欄を受け取るか、dropするか、さらに分ける
+/// (docs/spec/core-ir.mdの「決定木の葉の`drop`」)。どの道も触らない欄は使いがなく、`con`を開かない。
 fn opens(
     function: &CoreFn,
     structs: &Structs,
@@ -483,11 +485,11 @@ fn thread_switch(
     ))
 }
 
-/// `jump` が `M` の `switch` を飛ばして `chosen` の本体へ進むとき、`switch` の値を使う所がほかの行き先のブロックに
-/// しかないか。行き先へ入る辺は `switch` の辺1本だけなので (docs/spec/lir.md の「構造の規則」の R3)、ほかの行き先の
-/// 使いは `M` を通る経路にしか現れない。translate はフィールドを束縛しない葉で `Unr` でない値を `drop` するので
-/// (docs/spec/core-ir.md)、`None` の葉が `Option` の値を捨てていても `Some` の `con` を `jump` の側で解けるように、
-/// ほかの行き先の使いは許す。
+/// `jump`が`M`の`switch`を飛ばして`chosen`の本体へ進むとき、`switch`の値を使う所がほかの行き先のブロックに
+/// しかないか。行き先へ入る辺は`switch`の辺1本だけなので (docs/spec/lir.mdの「構造の規則」のR3)、ほかの行き先の
+/// 使いは`M`を通る経路にしか現れない。translateは、葉がまるごと受け取らない`Unr`でない値を、根でも欄でも`drop`
+/// するので (docs/spec/core-ir.mdの「決定木の葉の `drop`」)、`None`の葉が`Option`の値を捨てていても`Some`の`con`を
+/// `jump`の側で解けるように、ほかの行き先の使いは許す。
 fn scrutinee_skipped(function: &CoreFn, uses: &[usize], target: usize, chosen: BlockId) -> bool {
     let block = &function.blocks[target];
     let TermKind::Switch {

@@ -596,3 +596,90 @@ fn a_split_before_a_branch_loses_the_token() {
     }
     "#);
 }
+
+/// ガードの例が使う、`Lin`の欄を持つデータと、それを手放す関数。
+const JOBS: &str = "import FileIn\n\ndata Job =\n  | Read FileIn.FileIn Int\n  | Idle\n\nfinish : Job -> <IO> Int\nfinish job = match job with\n  | Read h n ->\n      FileIn.close h\n      n\n  | Idle -> 0\n\n";
+
+#[test]
+fn guarded_arm_with_a_linear_field_has_no_dup() {
+    // ガードの節点で持ち主を開くので、`Lin`の欄と持ち主がガードの呼び出しをまたがない。Perceusは欄を`dup`しない
+    // (docs/spec/core-ir.mdの「変換の規則」)
+    let text = format!(
+        "{JOBS}{HIDE}big : Int -> Bool\nbig n = n > 10\n\nf : Job -> <IO> Int\nf job = match job with\n  | Read h n when big n ->\n      FileIn.close h\n      n\n  | other -> finish other\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box g = hide 0 f\n  println (show (g (Read (FileIn.open \"input.txt\") 1)))"
+    );
+    let f = function(&lir_text(&text, eml_lir::Pass::Perceus), "f");
+    assert!(!f.contains("dup h"), "{f}");
+    insta::assert_snapshot!(f, @r#"
+    fn f(job.0: tobj lin) -> int {
+      switch job.0 Job { #0(h.1: obj lin, n.2: int) -> b1, _ -> b2 }
+    b1:
+      let t.8: enum = extern "Prelude.Ord Int.>"(n.2, 10)
+      switch t.8 Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b2:
+      switch job.0 Job { #0(h.13: obj lin, n.14: int) -> b5, #1 -> b7 }
+    b3:
+      release job.0 Job #0(h.1, _)
+      jump b6(h.1, n.2)
+    b4:
+      release job.0 Job #0(h.1, _)
+      let t.5: unit = extern Std.FileIn.close(h.1)
+      return n.2
+    b5:
+      release job.0 Job #0(h.13, _)
+      jump b6(h.13, n.14)
+    b6(h.9: obj lin, n.10: int):
+      let t.11: unit = extern Std.FileIn.close(h.9)
+      return n.10
+    b7:
+      let u.12: unit = drop job.0
+      return 0
+    }
+    "#);
+}
+
+#[test]
+fn a_yielding_guard_captures_fields_not_the_owner() {
+    // yieldするガードの後の続きは、開いた欄を捕まえ、持ち主を捕まえない
+    let text = format!(
+        "{JOBS}{HIDE}effect Ask where\n  ask : Int -> Bool\n\nf : Job -> <Ask, IO> Int\nf job = match job with\n  | Read h n when ask n ->\n      FileIn.close h\n      n\n  | other -> finish other\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box g = hide 0 f\n  let n = handle g (Read (FileIn.open \"input.txt\") 1) with\n    | ctl ask n k -> k (n > 0)\n  println (show n)"
+    );
+    let shown = lir_text(&text, eml_lir::Pass::Perceus);
+    let f = function(&shown, "f");
+    let closures: Vec<&str> = f.lines().filter(|line| line.contains("closure")).collect();
+    assert!(!closures.is_empty(), "{f}");
+    assert!(closures.iter().all(|line| !line.contains("job.0")), "{f}");
+    insta::assert_snapshot!(f, @"
+    yields fn f(job.0: tobj lin) -> int {
+      switch job.0 Job { #0(h.1: obj lin, n.2: int) -> b1, _ -> b4 }
+    b1:
+      release job.0 Job #0(h.1, _)
+      let t.8: enum = clause Ask.ask(n.2)
+      let y.15: int = prim yielding()
+      switch y.15 { 0 -> b3, _ -> b2 }
+    b2:
+      let k.16: tobj poly = prim yield_cont_take()
+      let c.17: tobj lin = closure f$k0(h.1, n.2)
+      let k.18: tobj lin = closure compose$(k.16, c.17)
+      let u.19: unit = prim yield_cont_set(k.18)
+      return 0
+    b3:
+      switch t.8 Prelude.Bool { #0 -> b5, #1 -> b6 }
+    b4:
+      switch job.0 Job { #0(h.13: obj lin, n.14: int) -> b7, #1 -> b9 }
+    b5:
+      jump b8(h.1, n.2)
+    b6:
+      let t.5: unit = extern Std.FileIn.close(h.1)
+      return n.2
+    b7:
+      release job.0 Job #0(h.13, _)
+      jump b8(h.13, n.14)
+    b8(h.9: obj lin, n.10: int):
+      let t.11: unit = extern Std.FileIn.close(h.9)
+      return n.10
+    b9:
+      let u.12: unit = drop job.0
+      return 0
+    }
+    ");
+}

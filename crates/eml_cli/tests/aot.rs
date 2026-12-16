@@ -1900,6 +1900,7 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("modules", 13, 13, 0),
     ("panic", 16, 16, 0),
     ("par", 28, 28, 0),
+    ("patterns", 18, 18, 0),
     ("records", 20, 20, 0),
     ("reuse", 8, 8, 0),
     ("runtime", 15, 15, 0),
@@ -2047,7 +2048,7 @@ macro_rules! end_to_end_categories {
 
 end_to_end_categories! {
     arrays r#async basics bits borrow byte bytes chars classes data effects ffi files float functions io
-    kinds linearity lists modules panic par records reuse runtime scripts std strings unboxed unwind var
+    kinds linearity lists modules panic par patterns records reuse runtime scripts std strings unboxed unwind var
 }
 
 /// 層に入り、このOSで流すテスト。`EML_UI_FILTER`は手で失敗を調べるための例外で、置くと、名前がその部分文字列を

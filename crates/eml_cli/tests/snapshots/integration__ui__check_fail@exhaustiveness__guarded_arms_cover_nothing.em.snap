@@ -1,0 +1,16 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/exhaustiveness/guarded_arms_cover_nothing.em
+---
+[E4001] Error: `match` does not cover every value
+   ╭─[ check-fail/exhaustiveness/guarded_arms_cover_nothing.em:3:10 ]
+   │
+ 3 │ sign n = match n with
+   │          ──┬──  
+   │            ╰──── no arm matches some values
+   │ 
+   │ Note 1: not covered: `_`
+   │ 
+   │ Note 2: an arm with a guard does not count toward covering a value
+───╯

@@ -40,6 +40,8 @@ pub(super) enum Origin {
     /// (docs/spec/expressions.md の「コマンドリテラル」)。
     CommandHole,
     IfCondition,
+    /// `match`の腕のガード。
+    Guard,
     IfBranches(TextRange),
     IfWithoutElse,
     /// `match` の2つ目以降の枝。最初の枝の本体の範囲を持つ。
@@ -58,6 +60,11 @@ pub(super) enum Origin {
     Statement,
     UnitPattern,
     LambdaParameter,
+    /// orパターンの2つ目以降の選択肢が結ぶ変数。変数の名前と、最初の選択肢で結んだ位置を持つ。
+    OrAlternative {
+        name: String,
+        first: TextRange,
+    },
     /// 型を明示したパターン。明示した型が、パターンが受ける値の型と一致しなければならない。
     AnnotatedPattern,
     LambdaBody,
@@ -631,6 +638,9 @@ impl BodyCheck<'_, '_> {
             Origin::IfCondition => {
                 diagnostic.with_note(format!("the condition of `if` must have type `{bool}`"))
             }
+            Origin::Guard => {
+                diagnostic.with_note(format!("the guard of an arm must have type `{bool}`"))
+            }
             Origin::IfBranches(then_branch) => diagnostic.with_secondary(Label::new(
                 file,
                 *then_branch,
@@ -676,6 +686,11 @@ impl BodyCheck<'_, '_> {
             Origin::LambdaParameter => diagnostic.with_note(
                 "an annotated lambda parameter must have the parameter type the lambda is expected to have",
             ),
+            Origin::OrAlternative { name, first } => diagnostic.with_secondary(Label::new(
+                file,
+                *first,
+                format!("`{name}` has type `{expected}` in the first alternative"),
+            )),
             Origin::AnnotatedPattern => diagnostic
                 .with_note("an annotated pattern must have the type of the value it matches"),
             Origin::LambdaBody => diagnostic.with_note(
@@ -1083,8 +1098,53 @@ pub(super) fn linear_misuse(
                 .with_note(note)
                 .with_help(help)
         }
+        KindReason::UnderAs {
+            name,
+            whole,
+            whole_range,
+        } => Diagnostic::error(
+            codes::LINEAR_VALUE_UNDER_AS,
+            format!("`{name}` is bound inside the `as` pattern of `{whole}`, but it is not `Unr`"),
+            Label::new(file, range, format!("`{name}` is bound here")),
+        )
+        .with_secondary(Label::new(
+            file,
+            *whole_range,
+            format!("`{whole}` holds the whole value, including `{name}`"),
+        ))
+        .with_help(format!(
+            "write `_` for `{name}`, or bind the parts without `as`"
+        )),
+        KindReason::GuardUse {
+            name,
+            guard,
+            array: false,
+        } => Diagnostic::error(
+            codes::LINEAR_VALUE_IN_GUARD,
+            format!("`{name}` is used in a guard, but it is not `Unr`"),
+            Label::new(file, range, format!("`{name}` is used here")),
+        )
+        .with_secondary(Label::new(file, *guard, "this guard may be false"))
+        .with_note(GUARD_NOTE)
+        .with_help(format!("use `{name}` in the body of the arm instead")),
+        KindReason::GuardUse {
+            name,
+            guard,
+            array: true,
+        } => Diagnostic::error(
+            codes::LINEAR_VALUE_IN_GUARD,
+            format!("the array variable `{name}` cannot be taken in a guard"),
+            Label::new(file, range, format!("`{name}` is taken here")),
+        )
+        .with_secondary(Label::new(file, *guard, "this guard may be false"))
+        .with_note(GUARD_NOTE)
+        .with_help(format!(
+            "read `{name}` with indexing in the guard, or take it in the body of the arm"
+        )),
     }
 }
+
+const GUARD_NOTE: &str = "when a guard is false, the next arms still need the values it used, so a guard can only use values that may be used any number of times";
 
 const VAR_TAKE_NOTE: &str = "taking an array variable hands over its array, so every path of the last expression takes it exactly once";
 

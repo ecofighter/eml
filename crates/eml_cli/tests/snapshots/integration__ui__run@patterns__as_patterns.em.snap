@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/patterns/as_patterns.em
+---
+--- stdout ---
+[1, 2, 3, 4]
+[Some 1, Some 1, Some 1, None, Some 3]
+[]
+on the y axis: Point { x = 0, y = 5 }
+Point { x = 2, y = 5 }
+30
+42
+--- stderr ---

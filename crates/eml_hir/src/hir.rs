@@ -462,8 +462,9 @@ pub struct Body {
     /// 本体の変換で診断を報告したか。誤りのある節などは `Missing` を残さずに捨てるので、`Missing` の有無だけでは
     /// 本体に誤りがあったかを判断できない。後の段階が診断の連鎖を止めるのに使う。
     pub has_errors: bool,
-    /// handler の節の `k` を束縛した局所変数と、その継続の引数の数 (状態なしは1、状態ありは2)。評価の手順は節の `k` を
-    /// 引数の数の分かる呼び出し先として扱い、`k v st` を1回の再開にする (docs/spec/effects.md)。
+    /// handlerの節の継続のパターンが結ぶ局所変数のすべて (`as`の名前とorの選択肢の名前を含む) と、その継続の引数の数
+    /// (状態なしは1、状態ありは2)。評価の手順はこれらを引数の数の分かる呼び出し先として扱い、`k v st`を1回の再開にする
+    /// (docs/spec/effects.md)。translateは、生の継続に結ぶ名前がすべてここにあることを確かめる (docs/spec/core-ir.md)。
     pub continuations: ArenaMap<LocalId, usize>,
     /// レコードのパターンに書かなかったフィールドを受ける `Wildcard` と、そのコンストラクタとフィールドの番号。線形性の
     /// 診断が、書き手の `_` と区別してフィールドの名前で報告するため
@@ -582,6 +583,9 @@ impl Body {
             } => {
                 f(*scrutinee);
                 for arm in arms {
+                    if let Some(guard) = arm.guard {
+                        f(guard);
+                    }
                     f(arm.body);
                 }
             }
@@ -625,7 +629,9 @@ impl Body {
         }
     }
 
-    /// パターンが束縛する局所変数。型を明示したパターンは内側を見る。
+    /// パターンが束縛する局所変数。型を明示したパターンは内側を見る。`as`パターンは中のパターンの変数の後に名前を
+    /// 置く。この順は下ろしが`LocalId`を作る順と同じである。orパターンは最初の選択肢だけを見る。どの選択肢も同じ
+    /// 局所変数を結ぶからである。
     pub fn pat_bindings(&self, pat: PatId) -> Vec<LocalId> {
         let mut out = Vec::new();
         self.collect_bindings(pat, &mut out);
@@ -636,6 +642,11 @@ impl Body {
         match &self.pats[pat].kind {
             PatKind::Bind(local) => out.push(*local),
             PatKind::Annot { pat, .. } => self.collect_bindings(*pat, out),
+            PatKind::As { pat, local } => {
+                self.collect_bindings(*pat, out);
+                out.push(*local);
+            }
+            PatKind::Or(alternatives) => self.collect_bindings(alternatives[0], out),
             PatKind::Con { args, .. } | PatKind::Tuple(args) => {
                 for &arg in args {
                     self.collect_bindings(arg, out);
@@ -656,8 +667,8 @@ impl Body {
         self.captures(closure.body, &closure.params)
     }
 
-    /// `var` の範囲 `scope` が捕まえる局所変数。Core IR は範囲を handle の本体と同じく関数に持ち上げる
-    /// (docs/spec/core-ir.md の「`var` の変換」)。
+    /// `var`の範囲か腕のガード`scope`が捕まえる局所変数。Core IRは範囲をhandleの本体と同じく関数に持ち上げる
+    /// (docs/spec/core-ir.mdの「`var`の変換」)。ガードでは、腕のパターンの変数も捕まえたものに入る。
     pub fn scope_captures(&self, scope: ExprId) -> Vec<LocalId> {
         self.captures(scope, &[])
     }
@@ -774,7 +785,7 @@ pub enum ExprKind {
         clauses: Vec<OpClause>,
         ret: ReturnClause,
     },
-    /// 枝のパターンが束縛する変数は、その枝の本体だけで見える (docs/spec/expressions.md の「`match`」)。
+    /// 枝のパターンが束縛する変数は、その枝のガードと本体だけで見える (docs/spec/expressions.mdの「`match`」)。
     /// 等式が2つ以上ある関数の本体は、引数のタプル (引数が1つならその変数、0個なら `()`) に対する `Equations` の
     /// `match` である (docs/spec/declarations.md)。
     Match {
@@ -866,9 +877,11 @@ pub enum MatchSource {
     Equations,
 }
 
+/// `match`の腕。`guard`は`if`の後の式で、腕のパターンの名前を見る (docs/spec/expressions.mdの「ガード」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatchArm {
     pub pat: PatId,
+    pub guard: Option<ExprId>,
     pub body: ExprId,
 }
 
@@ -993,11 +1006,19 @@ pub enum PatKind {
     Bind(LocalId),
     Wildcard,
     Unit,
-    /// `fn (x : Int) -> e` の引数。等式と `let` の型を明示したパターンは、まだ E0004 にする。
+    /// 型を明示したパターン`(p : T)`。
     Annot {
         pat: PatId,
         ty: TypeRefId,
     },
+    /// `p as x`。`local`は`pat`と同じ値を受ける (docs/spec/expressions.mdの「orパターンと`as`パターン」)。
+    As {
+        pat: PatId,
+        local: LocalId,
+    },
+    /// orパターン`p1 | p2 | …`。選択肢は2つ以上で、どの選択肢も同じ`LocalId`を結ぶ
+    /// (docs/spec/expressions.mdの「orパターンと`as`パターン」)。
+    Or(Vec<PatId>),
     /// 前置と中置のコンストラクタのパターン。引数の個数はフィールドの数と一致する。違えば E1016 を報告して `Missing`
     /// にする。
     Con {

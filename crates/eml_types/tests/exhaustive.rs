@@ -470,3 +470,252 @@ fn a_pair_diagonal_is_checked_without_exploring_every_column() {
     let checked = check(&text);
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
 }
+
+/// `as`は網羅性を変えない。中のパターンとして数える (docs/spec/exhaustiveness.md)。
+#[test]
+fn as_is_its_inner_pattern() {
+    let text = "data Option a = | None | Some a\n\nf : Option Int -> Int\nf o = match o with\n  | Some n as s -> n\n\ng : Option Int -> Int\ng o = match o with\n  | _ as x -> 0\n  | None -> 1";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4001 4:7 `match` does not cover every value
+      4:7 no arm matches some values
+      note: not covered: `Main.None`
+    E4004 10:5 unreachable `match` arm
+      10:5 the arms above already match every value of this pattern
+    ");
+}
+
+/// orパターンは選択肢のどれかに当たる値を覆う (docs/spec/exhaustiveness.md)。
+#[test]
+fn or_patterns_cover_their_alternatives() {
+    let text = "data T = | A | B | C\n\nf : T -> Int\nf t = match t with\n  | A | B -> 0\n  | C -> 1\n\ng : T -> Int\ng t = match t with\n  | A | C -> 0\n\nh : T -> T -> Int\nh A B = 0\nh (B | C) _ = 1\nh _ (A | C) = 2";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4001 9:7 `match` does not cover every value
+      9:7 no arm matches some values
+      note: not covered: `B`
+    ");
+}
+
+#[test]
+fn nested_or_pattern() {
+    let text = "data T = | A | B | C\ndata Option a = | None | Some a\n\nf : Option T -> Int\nf o = match o with\n  | Some (A | (B | C)) -> 0\n  | None -> 1\n\ng : Option T -> Int\ng o = match o with\n  | Some (A | B) | None -> 0";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4001 10:7 `match` does not cover every value
+      10:7 no arm matches some values
+      note: not covered: `Main.Some C`
+    ");
+}
+
+#[test]
+fn or_arm_unreachable_when_every_alternative_is_covered() {
+    let text = "data T = | A | B | C\n\nf : T -> Int\nf t = match t with\n  | A -> 0\n  | B -> 1\n  | A | B -> 2\n  | C -> 3";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4004 7:5 unreachable `match` arm
+      7:5 the arms above already match every value of this pattern
+    ");
+}
+
+#[test]
+fn refutable_or_pattern_in_let_is_e4003() {
+    let text = "data T = | A Int | B Int | C\n\nf : T -> Int\nf t =\n  let (A n | B n) = t\n  n";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4003 5:8 this pattern does not match every value
+      5:8 `let` needs a pattern that matches every value
+      note: not covered: `C`
+    ");
+}
+
+#[test]
+fn or_literals() {
+    let text = "f : Int -> Int\nf n = match n with\n  | 0 | 1 -> 0\n  | 2 | 1 -> 1\n  | _ -> 2\n\ng : String -> Int\ng s = match s with\n  | \"a\" | \"b\" -> 0";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4004 4:9 unreachable alternative of an or-pattern
+      4:9 this alternative is never reached
+    E4001 8:7 `match` does not cover every value
+      8:7 no arm matches some values
+      note: not covered: `_`
+    ");
+}
+
+#[test]
+fn an_unreachable_alternative_is_e4004() {
+    // 腕は届くが、選択肢`A`は上の腕が覆う。等式ではE4005になる
+    let text = "data T = | A | B | C\n\nf : T -> Int\nf t = match t with\n  | A -> 0\n  | A | B -> 1\n  | C -> 2\n\ng : T -> Int\ng A = 0\ng (A | B) = 1\ng C = 2";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4004 6:5 unreachable alternative of an or-pattern
+      6:5 this alternative is never reached
+    E4005 11:4 unreachable alternative of an or-pattern
+      11:4 this alternative is never reached
+    ");
+}
+
+#[test]
+fn unreachable_alternatives_of_binding_patterns_are_e4004() {
+    // `let`、ラムダ、節の引数のパターンでも、届かない選択肢を報告する (docs/spec/exhaustiveness.mdの「検査パス」)
+    let text = "data P = | P Int Int\n\neffect Ask where\n  ask : Int -> Int\n\nf : P -> <Panic> Int\nf p =\n  let (P x _ | P _ x) = p\n  let g = fn (P y _ | P _ y) -> y\n  let h = handle ask 1 with\n    | ctl ask (n | n) k -> k n\n  x + g p + h";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4004 8:16 unreachable alternative of an or-pattern
+      8:16 this alternative is never reached
+    E4004 9:23 unreachable alternative of an or-pattern
+      9:23 this alternative is never reached
+    E4004 11:20 unreachable alternative of an or-pattern
+      11:20 this alternative is never reached
+    ");
+}
+
+#[test]
+fn an_alternative_under_an_unreachable_alternative_is_reported_once() {
+    // `Some (A | B)`が届かないので、その中の`A`と`B`は報告しない
+    let text = "data T = | A | B\ndata Option a = | None | Some a\n\nf : Option T -> Int\nf o = match o with\n  | Some _ -> 0\n  | None | Some (A | B) -> 1";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4004 7:12 unreachable alternative of an or-pattern
+      7:12 this alternative is never reached
+    ");
+}
+
+#[test]
+fn a_wildcard_alternative_makes_the_later_ones_unreachable() {
+    let text = "data T = | A | B\n\nf : T -> Int\nf t = match t with\n  | _ | A -> 0";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4004 5:9 unreachable alternative of an or-pattern
+      5:9 this alternative is never reached
+    ");
+}
+
+#[test]
+fn guarded_arms_cover_nothing() {
+    // ガードのある腕は値を覆わない。漏れの例は、ガードのない腕だけから求める (docs/spec/exhaustiveness.mdの「検査パス」)
+    let text = "f : Bool -> Int -> Int\nf b n = match b with\n  | True when n > 0 -> 1\n  | False -> 0\n\ng : Int -> Int\ng n = match n with\n  | m when m > 0 -> 1\n  | m when m <= 0 -> 0";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4001 2:9 `match` does not cover every value
+      2:9 no arm matches some values
+      note: not covered: `True`
+      note: an arm with a guard does not count toward covering a value
+    E4001 7:7 `match` does not cover every value
+      7:7 no arm matches some values
+      note: not covered: `_`
+      note: an arm with a guard does not count toward covering a value
+    ");
+}
+
+#[test]
+fn guarded_catch_all_then_catch_all() {
+    let text = "f : Int -> Int\nf n = match n with\n  | m when m > 0 -> 1\n  | _ when n < 0 -> 2\n  | _ -> 0";
+    insta::assert_snapshot!(diagnostics(text), @"");
+}
+
+#[test]
+fn guarded_arm_after_a_catch_all_is_unreachable() {
+    let text = "data Option a = | None | Some a\n\nf : Option Int -> Int\nf o = match o with\n  | Some x when x > 0 -> x\n  | _ -> 0\n  | None when True -> 1";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4004 7:5 unreachable `match` arm
+      7:5 the arms above already match every value of this pattern
+    ");
+}
+
+#[test]
+fn a_guarded_catch_all_alternative_hides_the_rest_of_its_arm() {
+    // ガードが偽なら次の腕へ進むので、`_`の選択肢より後ろの選択肢は試されない (docs/spec/exhaustiveness.mdの「検査パス」)
+    let text = "data T = | A | B\n\nf : T -> Bool -> Int\nf t c = match t with\n  | _ | A when c -> 1\n  | _ -> 0";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4004 5:9 unreachable alternative of an or-pattern
+      5:9 this alternative is never reached
+    ");
+}
+
+#[test]
+fn many_guarded_constructor_arms() {
+    // ガードのある腕だけを持つコンストラクタは、ガードのない腕で覆われていなければ漏れに挙がる
+    let text = "data Shape = | Circle Int | Rect Int Int | Dot\n\nf : Shape -> Int\nf s = match s with\n  | Circle r when r > 10 -> 1\n  | Rect w h when w == h -> 2\n  | Circle r when r > 5 -> 3\n  | Rect w _ when w > 0 -> 4\n  | Circle _ -> 5\n  | Dot -> 6";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4001 4:7 `match` does not cover every value
+      4:7 no arm matches some values
+      note: not covered: `Rect _ _`
+      note: an arm with a guard does not count toward covering a value
+    ");
+}
+
+#[test]
+fn guarded_equations_cover_nothing() {
+    // 等式もガードを持つと値を覆わない。注記は腕と同じである
+    let text = "f : Int -> Int\nf n when n > 0 = 1\nf n when n <= 0 = 0\n\ng : Int -> Int\ng n when n > 0 = 1";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4002 1:1 the equations of `f` do not cover every argument
+      1:1 `f` is not defined for some arguments
+      2:1 an equation of `f`
+      3:1 an equation of `f`
+      note: not covered: `f _`
+      note: an arm with a guard does not count toward covering a value
+    E4002 5:1 the equation of `g` does not cover every argument
+      5:1 `g` is not defined for some arguments
+      6:1 this equation does not match every argument
+      note: not covered: `g _`
+      note: an arm with a guard does not count toward covering a value
+    ");
+}
+
+#[test]
+fn a_guarded_equation_after_a_catch_all_is_e4005() {
+    let text = "f : Int -> Int\nf n = n\nf n when n > 0 = 1";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4005 3:3 unreachable equation
+      3:3 the equations above already match these arguments
+    ");
+}
+
+#[test]
+fn a_cut_short_arm_does_not_make_the_later_ones_unreachable() {
+    // `if`のガードは構文の誤りで、腕は本体を持たない。その腕が全部を覆うものとして、後の腕を届かないと言わない
+    let text = "f : Int -> Int\nf n = match n with\n  | _ if n > 1 -> 1\n  | 3 -> 4\n  | _ -> 2";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E0011 3:7 expected `->`
+      3:7 found `if`
+      help: a guard is written `when c`; an `if` expression goes after `->`
+    ");
+}
+
+#[test]
+fn a_cut_short_equation_does_not_make_the_later_ones_unreachable() {
+    let text = "f : Int -> Int\nf _ if True = 1\nf 3 = 4\nf _ = 2";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E0011 2:5 expected `=`
+      2:5 found `if`
+      help: a guard is written `when c`; an `if` expression goes after `=`
+    ");
+}
+
+#[test]
+fn a_cut_short_arm_alone_does_not_report_a_missing_case() {
+    let text = "f : Int -> Int\nf n = match n with\n  | _ if n > 1 -> 1";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E0011 3:7 expected `->`
+      3:7 found `if`
+      help: a guard is written `when c`; an `if` expression goes after `->`
+    ");
+}
+
+#[test]
+fn an_arm_with_an_unrelated_body_error_still_reports_a_missing_case() {
+    // 本体の誤り (E1006) は、腕のパターンの網羅性を隠さない。隠すのは読み残したガードだけである
+    let text = "data T = | A | B | C\n\nf : T -> Int\nf x = match x with\n  | A -> 1 == 1 == 2\n  | B -> 2";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4001 4:7 `match` does not cover every value
+      4:7 no arm matches some values
+      note: not covered: `C`
+    E1006 5:17 `==` and `==` cannot be combined without parentheses
+      5:17 use parentheses to group the operators
+    ");
+}
+
+#[test]
+fn an_equation_with_an_unrelated_body_error_still_reports_a_missing_case() {
+    let text = "data T = | A | B | C\n\nf : T -> Int\nf A = 1 == 1 == 2\nf B = 2";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4002 3:1 the equations of `f` do not cover every argument
+      3:1 `f` is not defined for some arguments
+      4:1 an equation of `f`
+      5:1 an equation of `f`
+      note: not covered: `f C`
+    E1006 4:14 `==` and `==` cannot be combined without parentheses
+      4:14 use parentheses to group the operators
+    ");
+}

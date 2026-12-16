@@ -515,13 +515,13 @@ fn assert_linear_deep(generate: fn(usize) -> String) {
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn lowering_a_chain_of_polymorphic_functions_is_linear() {
     assert_linear(chain);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn lowering_shared_type_arguments_is_linear() {
     assert_linear_deep(shared_types);
 }
@@ -537,7 +537,7 @@ fn curry(n: usize) -> String {
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_long_curried_chain_translates_in_linear_time() {
     on_a_thread_with_stack(8 << 20, || assert_ratio(curry, 400, 1600, 8.0));
 }
@@ -567,16 +567,106 @@ fn match_over_literals(n: usize) -> String {
     text
 }
 
-#[test]
-#[ignore = "release ビルドで時間を測る"]
-fn lowering_a_match_over_many_constructors_is_linear() {
-    assert_linear(match_over_constructors);
+/// `match`の行の上限は`MAX_RATIO`より緩い8.0にする。数ミリ秒から数十ミリ秒の壁時計の時間はゆらぎが大きく、
+/// 線形でも、4倍の大きさとの比が6.0を超えることがあるためである。命令の数は、大きさを倍にするごとに約2.0倍で
+/// 線形である (bench/compile.shの`match_`の行)。2乗なら比は16になるので、8.0でも退行を見つけられる。
+fn assert_match_linear(generate: fn(usize) -> String) {
+    assert_ratio(generate, SMALL, SMALL * 4, 8.0);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
+fn lowering_a_match_over_many_constructors_is_linear() {
+    assert_match_linear(match_over_constructors);
+}
+
+#[test]
+#[ignore = "releaseビルドで時間を測る"]
 fn lowering_a_match_over_many_literals_is_linear() {
-    assert_linear(match_over_literals);
+    assert_match_linear(match_over_literals);
+}
+
+/// n個の`K_i Int`と、腕ごとにガードを持つ`match` (bench/compile/gen.shの`match_guard`)。
+fn match_over_guarded_arms(n: usize) -> String {
+    let mut text = String::from("data C =\n");
+    for i in 0..n {
+        text.push_str(&format!("  | K{i} Int\n"));
+    }
+    text.push_str("\npick : C -> Int\npick c = match c with\n");
+    for i in 0..n {
+        text.push_str(&format!("  | K{i} x when x > {i} -> {}\n", i + 1));
+    }
+    text.push_str("  | _ -> 0\n\nmain : Unit -> <IO> Unit\nmain () = println (show (pick (K3 9)))");
+    text
+}
+
+/// 最初の構築子の腕の後に、ガードを持つワイルドカードの行が4つある`match` (`match_guard_wild`)。
+/// その4行は残りのすべての場合に写る。
+fn match_over_guarded_wildcards(n: usize) -> String {
+    let mut text = String::from("data C =\n");
+    for i in 0..n {
+        text.push_str(&format!("  | K{i}\n"));
+    }
+    text.push_str("\npick : C -> Int -> Int\npick c m = match c with\n  | K0 -> 1\n");
+    for j in 0..4 {
+        text.push_str(&format!("  | _ when m == {j} -> {}\n", -j - 1));
+    }
+    for i in 1..n {
+        text.push_str(&format!("  | K{i} -> {}\n", i + 1));
+    }
+    text.push_str("\nmain : Unit -> <IO> Unit\nmain () = println (show (pick K3 9))");
+    text
+}
+
+#[test]
+#[ignore = "releaseビルドで時間を測る"]
+fn lowering_a_match_with_many_guarded_arms_is_linear() {
+    assert_match_linear(match_over_guarded_arms);
+}
+
+#[test]
+#[ignore = "releaseビルドで時間を測る"]
+fn lowering_a_match_with_guarded_wildcards_is_linear() {
+    assert_match_linear(match_over_guarded_wildcards);
+}
+
+#[test]
+#[ignore = "releaseビルドで時間を測る"]
+fn lowering_a_match_over_many_or_patterns_is_linear() {
+    assert_match_linear(match_over_or_patterns);
+}
+
+/// 2n個のコンストラクタを持つ`data`と、2つずつをorパターンで受ける`match`。
+fn match_over_or_patterns(n: usize) -> String {
+    let mut text = String::from("data C =\n");
+    for i in 0..2 * n {
+        text.push_str(&format!("  | K{i}\n"));
+    }
+    text.push_str("\npick : C -> Int\npick c = match c with\n");
+    for i in 0..n {
+        text.push_str(&format!("  | K{} | K{} -> {i}\n", 2 * i, 2 * i + 1));
+    }
+    text.push_str("\nmain : Unit -> <IO> Unit\nmain () = println (show (pick K0))");
+    text
+}
+
+#[test]
+fn an_or_pattern_match_has_linear_ir_size() {
+    // 1列のorパターンは、選択肢ごとの行に開いても、決定木の大きさが腕の数に比例する
+    // (docs/spec/core-ir.mdの「変換の規則」)。時間でなく出力の行数で測るので、機械の速さに依らない
+    let lines = |n: usize| {
+        function(
+            &core_text(&match_over_or_patterns(n), Pass::Translate),
+            "pick",
+        )
+        .lines()
+        .count()
+    };
+    let (small, large) = (lines(50), lines(200));
+    assert!(
+        large <= 4 * small + 8,
+        "size 50 gave {small} lines and size 200 gave {large} lines"
+    );
 }
 
 #[test]

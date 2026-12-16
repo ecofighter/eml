@@ -207,6 +207,20 @@ pub(crate) enum KindReason {
         decl: TextRange,
         misuse: VarMisuse,
     },
+    /// `as`パターンの中で結んだ変数 (E3010)。由来の範囲はその変数で、`whole`はそれを囲むいちばん内側の`as`の名前、
+    /// `whole_range`はその位置である (docs/spec/linearity.mdの「パターンの規則」)。
+    UnderAs {
+        name: String,
+        whole: String,
+        whole_range: TextRange,
+    },
+    /// 腕のガードが使う、ガードの外で結んだ値 (E3009)。由来の範囲はガードの中の最初の使いで、`guard`はガードの式
+    /// である。`array`は配列の変数の取り出しである (docs/spec/linearity.mdの「ガード」)。
+    GuardUse {
+        name: String,
+        guard: TextRange,
+        array: bool,
+    },
 }
 
 /// 配列の変数を取り出さなかった経路。E3003 の secondary が指す。
@@ -353,6 +367,23 @@ impl KindReason {
             KindReason::ArrayVarMisused { name, decl, misuse } => (
                 16,
                 [vec![text(name)], span(*decl), vec![number(*misuse as u32)]].concat(),
+            ),
+            KindReason::UnderAs {
+                name,
+                whole,
+                whole_range,
+            } => (
+                17,
+                [vec![text(name), text(whole)], span(*whole_range)].concat(),
+            ),
+            KindReason::GuardUse { name, guard, array } => (
+                18,
+                [
+                    vec![text(name)],
+                    span(*guard),
+                    vec![number(u32::from(*array))],
+                ]
+                .concat(),
             ),
             KindReason::OperationType { name, side, lambda } => {
                 let lambda = match lambda {
@@ -771,6 +802,21 @@ mod tests {
                 name: "a".to_string(),
                 decl: range(1, 2),
                 misuse: VarMisuse::Assigned,
+            },
+            KindReason::UnderAs {
+                name: "h".to_string(),
+                whole: "o".to_string(),
+                whole_range: range(5, 6),
+            },
+            KindReason::GuardUse {
+                name: "f".to_string(),
+                guard: range(5, 9),
+                array: false,
+            },
+            KindReason::GuardUse {
+                name: "f".to_string(),
+                guard: range(5, 9),
+                array: true,
             },
         ]
     }

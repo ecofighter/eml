@@ -55,6 +55,7 @@ pub enum SyntaxKind {
     ELSE_KW,
     MATCH_KW,
     WITH_KW,
+    WHEN_KW,
     HANDLE_KW,
     FROM_KW,
     DROP_KW,
@@ -172,6 +173,8 @@ pub enum SyntaxKind {
     IF_EXPR,
     MATCH_EXPR,
     MATCH_ARM,
+    /// `if`とガードの式。`MATCH_ARM`と`EQUATION`の子で、パターン (等式では引数) の後、`->`か`=`の前に置く。
+    GUARD,
     HANDLE_EXPR,
     OP_CLAUSE,
     RETURN_CLAUSE,
@@ -222,6 +225,10 @@ pub enum SyntaxKind {
     ANNOT_PAT,
     RECORD_PAT,
     FIELD_PAT,
+    /// `|`で区切った選択肢の並び。選択肢が1つでも`|`があればこれにする。
+    OR_PAT,
+    /// パターン、`as`、`NAME`。
+    AS_PAT,
 
     PATH_TYPE,
     VAR_TYPE,

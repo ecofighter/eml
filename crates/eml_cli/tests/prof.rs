@@ -4,6 +4,7 @@
 use eml_cli::prof::Load;
 use eml_io::Clock;
 use eml_jit::NativeMachine;
+use eml_native::SourceKind;
 use eml_runtime::RunConfig;
 use eml_test_support::{capture, link, lir};
 
@@ -70,6 +71,53 @@ fn the_load_round_trips() {
     assert_eq!(back.origins.encode(), machine.origins()[0].encode());
     assert_eq!(back.encode(), Some(bytes));
     machine.close();
+}
+
+/// ガードの根のソースは、表に載り、バイト列に書いて読み戻しても同じ種類と名前で、再び書くと同じバイト列になる
+/// (docs/spec/native.mdの「出どころの表」)。
+#[test]
+fn a_guard_source_round_trips() {
+    let program = guard_program();
+    let config = RunConfig::new(Clock::virtual_time()).with_origins(true);
+    let mut machine = NativeMachine::new(&config, capture().into_ref());
+    machine
+        .load(&program, &link(&program))
+        .unwrap_or_else(|error| panic!("{error}"));
+    let load = Load::of(&machine).expect("the machine has an origins table");
+    let kind_of = |load: &Load| {
+        let function = load
+            .origins
+            .function("f:g")
+            .expect("the guard function has a table");
+        let root = function.root();
+        (root.kind.clone(), root.name.to_string())
+    };
+    assert_eq!(kind_of(&load), (SourceKind::Guard, "main".to_string()));
+    let bytes = load.encode().expect("the payload fits");
+    let back = Load::decode(&bytes).expect("the payload decodes");
+    assert_eq!(kind_of(&back), (SourceKind::Guard, "main".to_string()));
+    assert_eq!(back.origins.encode(), load.origins.encode());
+    assert_eq!(back.encode(), Some(bytes));
+    machine.close();
+}
+
+/// `$guardN`の根を持つ、手書きのLIR。
+pub(crate) fn guard_program() -> eml_lir::Trusted {
+    let program = eml_lir::parse(
+        "\
+fn entry$main() -> unit {
+  let r.0: int = call g()
+  return ()
+}
+fn g() -> int {
+  scope s0: guard \"main\" @\"a.em\":1:1..2:9
+  return 1 @\"a.em\":1:5
+}
+",
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    // SAFETY: 手書きのLIRで、約束はテストが負う
+    unsafe { eml_lir::Trusted::new(program) }.unwrap_or_else(|error| panic!("{error}"))
 }
 
 /// 中身のどの切れ方も、どの1バイトの最も下のビットだけかすべてのビットを反転した書き換えも、誤りになるか、表が

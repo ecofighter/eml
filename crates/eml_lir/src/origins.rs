@@ -94,6 +94,8 @@ pub enum SourceKind {
     Clause(String),
     /// handlerの`return`の節。
     Return,
+    /// `match`の腕のガードの式を持ち上げた関数。
+    Guard,
     Generated,
 }
 

@@ -17,7 +17,7 @@ use eml_lir::origins::SourceKind;
 use eml_lir::{Atom, Ctor, FnIdx, Mark, MaskItem, Prim, Repr, TUPLE, VarId, VarInfo};
 
 use super::instances::wrapper_name;
-use super::pattern::Known;
+use super::pattern::{Known, destructures};
 use super::program::{
     ProgramBuilder, VarOp, effect_index, perform_call, var_perform_call, wrapper_base,
 };
@@ -943,6 +943,21 @@ impl FnLowering<'_> {
                         .iter()
                         .find(|clause| clause.op == op)
                         .expect("a program without errors has a clause for every operation");
+                    // 生の継続に結ぶ名前が`continuations`から漏れると、その名前を閉包として`apply`してしまう。
+                    // 記憶の安全を守るため、debugでないビルドでも節ごとに確かめる (docs/spec/core-ir.mdの「変換の規則」)
+                    if let Some(k) = clause.k() {
+                        let body = self.ctx.body;
+                        assert!(
+                            !destructures(body, self.ctx.hir, k),
+                            "the continuation pattern of a clause does not destructure"
+                        );
+                        assert!(
+                            body.pat_bindings(k)
+                                .into_iter()
+                                .all(|local| body.continuations.contains_idx(local)),
+                            "every name of a continuation is in the continuation table"
+                        );
+                    }
                     let name = format!("{prefix}${}", self.ctx.hir[op].name);
                     let kind = SourceKind::Clause(format!(
                         "{}.{}",

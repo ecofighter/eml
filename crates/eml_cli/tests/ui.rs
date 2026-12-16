@@ -727,7 +727,7 @@ macro_rules! run_categories {
 
 run_categories! {
     arrays r#async basics bits borrow byte bytes chars classes data effects ffi files float functions gui http io
-    kinds linearity lists modules panic par records reuse runtime scripts std strings tls unboxed unwind var
+    kinds linearity lists modules panic par patterns records reuse runtime scripts std strings tls unboxed unwind var
 }
 
 /// テストの名前 (`RUN_CATEGORIES`の要素) が指す`run/`の下のディレクトリ。

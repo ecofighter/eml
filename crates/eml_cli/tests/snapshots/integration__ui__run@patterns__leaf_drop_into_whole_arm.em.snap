@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/patterns/leaf_drop_into_whole_arm.em
+---
+--- stdout ---
+1020
+2
+120
+0
+7
+3
+103
+--- stderr ---

@@ -43,6 +43,13 @@ impl Uses {
     fn used(&self, local: LocalId) -> Use {
         self.locals.get(&local).copied().unwrap_or_default()
     }
+
+    /// 囲む関数が捕まえる局所変数。番号の順に並ぶ。
+    fn captured(&self) -> Vec<LocalId> {
+        let mut captured: Vec<LocalId> = self.locals.keys().copied().collect();
+        captured.sort();
+        captured
+    }
 }
 
 impl FromIterator<(LocalId, Use)> for Uses {
@@ -138,6 +145,13 @@ pub(crate) fn constrain(
             lasts.entry(last).or_default().push(var);
         }
     }
+    // 再帰する組の関数は`local_functions`で型を`Unr`にする
+    let recursive: FxHashSet<LocalId> = body
+        .local_groups
+        .iter()
+        .filter(|group| group.recursive)
+        .flat_map(|group| group.members.iter().copied())
+        .collect();
     let mut usage = Usage {
         program,
         file,
@@ -154,6 +168,10 @@ pub(crate) fn constrain(
         inside: FxHashMap::default(),
         depth: 0,
         misused: FxHashSet::default(),
+        guards: Vec::new(),
+        guarded: guarded(body, &recursive),
+        under: FxHashSet::default(),
+        recursive,
     };
     let uses = usage.expr(body.root);
     for &param in &body.params {
@@ -161,12 +179,7 @@ pub(crate) fn constrain(
     }
     // 再帰する組の関数は `Unr` で、組の本体の中の参照は捕まえた値でもない。持ち上げた関数の中に手放す値はないので
     // 記録から除く
-    let recursive: FxHashSet<LocalId> = body
-        .local_groups
-        .iter()
-        .filter(|group| group.recursive)
-        .flat_map(|group| group.members.iter().copied())
-        .collect();
+    let recursive = usage.recursive;
     let mut implicit_drops = usage.implicit_drops;
     for locals in implicit_drops.values_mut() {
         locals.retain(|local| !recursive.contains(local));
@@ -207,6 +220,15 @@ struct Usage<'a, 'c> {
     depth: u32,
     /// 取り出しを数えない使い方の E3008 を出した変数。取り出しの回数の誤りを重ねて出さない。
     misused: FxHashSet<VarId>,
+    /// たどっている腕のガード (外から順) の範囲と、そのガードが使う外の局所変数。
+    guards: Vec<(TextRange, FxHashSet<LocalId>)>,
+    /// 本体のどれかのガードが使う、そのガードの外の局所変数から、その変数に`GuardUse`の制約を付けるガードへの
+    /// 対応。再帰する組の関数は入れない。
+    guarded: FxHashMap<LocalId, ExprId>,
+    /// `UnderAs`の制約をもう付けた変数と、その原因の`as`の名前を書いた範囲。
+    under: FxHashSet<(LocalId, TextRange)>,
+    /// 再帰する組の関数。
+    recursive: FxHashSet<LocalId>,
 }
 
 impl<'a> Usage<'a, '_> {
@@ -367,15 +389,12 @@ impl<'a> Usage<'a, '_> {
                         }
                         remove_bound(body, pat, &mut inner);
                     }
-                    let mut captured: Vec<LocalId> = inner.locals.keys().copied().collect();
-                    captured.sort();
+                    let captured = inner.captured();
                     debug_assert_eq!(captured, body.closure_captures(&clause.closure));
                     // 操作の節は、操作を起こすたびに呼ばれる。捕まえた変数は、何回使ってもよいものでなければならない
-                    for &local in &captured {
+                    for local in captured {
                         let name = body.locals[local].name.clone();
                         self.unr_local(local, KindReason::CapturedByClause(name));
-                    }
-                    for local in captured {
                         clause_captures.entry(local).or_insert(clause.range);
                     }
                 }
@@ -396,9 +415,15 @@ impl<'a> Usage<'a, '_> {
                 let mut uses = self.expr(*scrutinee);
                 let mut branches = Vec::new();
                 for arm in arms {
-                    let mut inner = self.expr(arm.body);
-                    self.check_pat(arm.pat, &inner, arm.body);
+                    let mut inner = match arm.guard {
+                        Some(guard) => self.guard(guard),
+                        None => Uses::new(),
+                    };
+                    let mut arm_body = self.expr(arm.body);
+                    self.check_pat(arm.pat, &arm_body, arm.body);
+                    remove_bound(body, arm.pat, &mut arm_body);
                     remove_bound(body, arm.pat, &mut inner);
+                    sequence(&mut inner, arm_body);
                     branches.push((inner, Missing::Branch(arm.body)));
                 }
                 let joined = self.join(branches);
@@ -445,6 +470,18 @@ impl<'a> Usage<'a, '_> {
                 if !self.is_array(*var) {
                     return Uses::new();
                 }
+                if let Some(&(guard, _)) = self.guards.last()
+                    && !guard.contains_range(body.vars[*var].range)
+                {
+                    self.misused.insert(*var);
+                    let reason = KindReason::GuardUse {
+                        name: body.vars[*var].name.clone(),
+                        guard,
+                        array: true,
+                    };
+                    self.array_var_error(*var, at, reason);
+                    return Uses::new();
+                }
                 match self.inside.get(var) {
                     Some(&depth) if depth == self.depth => Uses {
                         takes: FxHashMap::from_iter([(*var, Use::once(at))]),
@@ -484,6 +521,45 @@ impl<'a> Usage<'a, '_> {
             uses.takes.is_empty(),
             "a function takes no outer array variable"
         );
+        uses
+    }
+
+    /// 腕のガード。ガードは、外の局所変数を捕まえる、引数のない持ち上げた関数の本体として数える。捕まえた変数は
+    /// `Unr`の制約 (E3009) を受け、使用回数の制約は受けない (`guarded`)。再帰する組の関数は、E3009の代わりに
+    /// 組の制約を受ける。ガードの中の戻らない呼び出しは腕を
+    /// 戻らないものにしない (docs/spec/linearity.mdの「ガード」)。
+    /// 返すのは、捕まえた変数の使いである。位置はガードの中の位置のままにし、組の関数への参照の位置にも使う。
+    fn guard(&mut self, guard: ExprId) -> Uses {
+        let body = self.body;
+        let range = body.exprs[guard].range;
+        let outer: FxHashSet<LocalId> = body.scope_captures(guard).into_iter().collect();
+        self.guards.push((range, outer));
+        let mut uses = self.nested(guard);
+        self.guards.pop();
+        uses.diverges.clear();
+        debug_assert_eq!(uses.captured(), body.scope_captures(guard));
+        let mut used: Vec<(LocalId, Use)> = uses.locals.iter().map(|(&l, &u)| (l, u)).collect();
+        used.sort_by_key(|&(local, _)| local);
+        for (local, used) in used {
+            // 制約は`guarded`が選んだ1つのガードだけが付けるので、1つの変数にE3009は1つである。再帰する組の
+            // 関数は表にない。`RecursiveLocal`の制約で`Unr`になり、そちらの報告が、`Lin`の値を捕まえたことを
+            // 本当の原因として示す
+            if self.guarded.get(&local) != Some(&guard) {
+                continue;
+            }
+            let Some(&ty) = self.typing.locals.get(local) else {
+                continue;
+            };
+            let reason = KindReason::GuardUse {
+                name: body.locals[local].name.clone(),
+                guard: range,
+                array: false,
+            };
+            let at = used.first.expect("a used variable has a first use");
+            self.with_origin(at, reason, |table| {
+                table.kind_at_most(ty, Bound::Const(Linearity::Unr))
+            });
+        }
         uses
     }
 
@@ -592,9 +668,6 @@ impl<'a> Usage<'a, '_> {
         debug_assert_eq!(group.is_some_and(|group| group.recursive), first.is_some());
         if let Some(first) = first {
             for (own, reference) in references {
-                let Some(&ty) = self.typing.locals.get(own) else {
-                    continue;
-                };
                 let (referrer, (callee, at), member) = match reference {
                     Some(reference) => (own, reference, None),
                     None => {
@@ -611,9 +684,7 @@ impl<'a> Usage<'a, '_> {
                     callee: body.locals[callee].name.clone(),
                     member,
                 };
-                self.with_origin(at, reason, |table| {
-                    table.kind_at_most(ty, Bound::Const(Linearity::Unr))
-                });
+                self.at_most_unr(own, at, reason);
             }
         }
         uses
@@ -659,8 +730,7 @@ impl<'a> Usage<'a, '_> {
             .min_by_key(|&(_, at)| at.start());
         // 残りは捕まえた変数である。捕まえることは外から見て1回の使用で、本体の中で1回でなければ `Unr`
         // にする。ラムダとその部分適用の線形性は、捕まえた値の Kind 以上になる (docs/spec/linearity.md)
-        let mut captured: Vec<LocalId> = inner.locals.keys().copied().collect();
-        captured.sort();
+        let captured = inner.captured();
         // 捕まえた変数の集合は、Core IR の変換が使う `closure_captures` から組の関数を除いたものと同じでなければ
         // ならない
         debug_assert_eq!(
@@ -682,60 +752,135 @@ impl<'a> Usage<'a, '_> {
                 table.closure_kinds(ty, params.len(), &captured_types)
             });
         }
-        let uses = captured
-            .into_iter()
-            .map(|local| (local, Use::once(at)))
-            .collect();
-        (uses, reference)
+        (captures_at(captured, at), reference)
     }
 
     /// パターンが束縛した変数を数え終える。`scope` は変数が見える範囲の式で、どの経路でも使わなかったときに
     /// その終わりを指す。`_` で受けた値も使わない値なので、その型に `Unr` の制約を出す
     /// (docs/spec/linearity.md の「基本の規則」)。
     fn check_pat(&mut self, pat: PatId, uses: &Uses, scope: ExprId) {
-        match &self.body.pats[pat].kind {
+        self.pattern(pat, Some((uses, scope)), None);
+    }
+
+    /// パターンを1度だけたどる。`counted`は変数を数えるための使いと範囲で、orパターンの2つ目以降の選択肢では
+    /// `None`になる。選択肢は同じ局所変数を結ぶので、最初の選択肢で数えれば足りる。`whole`は、`pat`を囲む
+    /// いちばん内側の`as`の名前と、それを書いた範囲である。`as`の名前は中の変数と同じ値を持つので、中の変数には
+    /// `Unr`の制約を出し、中の`_`と書かないフィールドには出さない。何も捨てないからである
+    /// (docs/spec/linearity.mdの「パターンの規則」、docs/spec/linearity.mdの「orパターン」)。
+    fn pattern(
+        &mut self,
+        pat: PatId,
+        counted: Option<(&Uses, ExprId)>,
+        whole: Option<(LocalId, TextRange)>,
+    ) {
+        match self.body.pats[pat].kind {
             PatKind::Bind(local) => {
-                self.scopes.insert(*local, scope);
-                if !self.dropped_at_divergence(*local, uses) {
-                    self.count(*local, uses.used(*local), scope);
-                }
+                let at = self.body.pats[pat].range;
+                self.bound(local, at, counted, whole);
             }
-            PatKind::Wildcard => {
-                if let Some(&ty) = self.typing.pats.get(pat) {
-                    let range = self.body.pats[pat].range;
-                    // 合成した `_` の範囲は `from` の初期値の式なので、報告はそこを指す
-                    // (docs/implementation/diagnostics.md の E3004)
-                    let reason = if self.omitted_states.contains(&pat) {
-                        // 表示は破れた制約を報告するときだけにする。誤りのない経路で型を表示すると、型の木の大きさの
-                        // 時間がかかるため
-                        KindReason::OmittedReturn {
-                            ty: Exporter::diagnostic(self.table, self.types).export(ty),
-                        }
-                    } else if let Some(&(ctor, field)) = self.body.omitted_fields.get(pat) {
-                        let names = self.program[ctor]
-                            .field_names
-                            .as_ref()
-                            .expect("an omitted field belongs to a record");
-                        KindReason::DiscardedField {
-                            name: names[field as usize].name.clone(),
-                            site: DiscardSite::Pattern,
-                        }
-                    } else {
-                        KindReason::Discarded
-                    };
-                    self.with_origin(range, reason, |table| {
-                        table.kind_at_most(ty, Bound::Const(Linearity::Unr))
-                    });
-                }
+            PatKind::As { pat: inner, local } => {
+                let at = self.as_name_range(pat, local);
+                self.pattern(inner, counted, Some((local, at)));
+                self.bound(local, at, counted, whole);
             }
-            PatKind::Annot { pat, .. } => self.check_pat(*pat, uses, scope),
-            PatKind::Con { args, .. } | PatKind::Tuple(args) => {
+            PatKind::Wildcard if whole.is_none() => self.discard_wildcard(pat),
+            PatKind::Annot { pat, .. } => self.pattern(pat, counted, whole),
+            PatKind::Con { ref args, .. } | PatKind::Tuple(ref args) => {
                 for &arg in args {
-                    self.check_pat(arg, uses, scope);
+                    self.pattern(arg, counted, whole);
                 }
             }
-            PatKind::Unit | PatKind::Missing | PatKind::Literal(_) => {}
+            // `_`はどの選択肢でも値を捨て、`as`の中の変数はどの選択肢でも同じ値を2つの名前で持たない。どちらの制約も
+            // 選択肢ごとに出す
+            PatKind::Or(ref alternatives) => {
+                self.pattern(alternatives[0], counted, whole);
+                for &alternative in &alternatives[1..] {
+                    self.pattern(alternative, None, whole);
+                }
+            }
+            PatKind::Wildcard | PatKind::Unit | PatKind::Missing | PatKind::Literal(_) => {}
         }
+    }
+
+    /// パターンが結んだ変数。`at`は、その選択肢で変数を書いた範囲である。
+    fn bound(
+        &mut self,
+        local: LocalId,
+        at: TextRange,
+        counted: Option<(&Uses, ExprId)>,
+        whole: Option<(LocalId, TextRange)>,
+    ) {
+        // 戻らない呼び出しでの後始末は`as`の中の変数にも記録するので、`whole`によらず確かめる
+        let mut dropped = true;
+        if let Some((uses, scope)) = counted {
+            self.scopes.insert(local, scope);
+            dropped = self.dropped_at_divergence(local, uses);
+        }
+        match (whole, counted) {
+            // `as`の中の変数は`Unr`の制約だけを受ける。数えても同じ型に`Unr`の制約を足すだけなので、数えずに
+            // E3010だけを出す。同じ`as`の下の同じ変数は、orパターンのどの選択肢でも原因が同じなので、1度だけ出す
+            // (docs/spec/linearity.mdの「`as`パターン」)
+            (Some((whole, whole_range)), _) => {
+                if self.under.insert((local, whole_range)) {
+                    self.under_as(local, at, whole, whole_range);
+                }
+            }
+            (None, Some((uses, scope))) if !dropped => self.count(local, uses.used(local), scope),
+            _ => {}
+        }
+    }
+
+    /// `_`で受けた値は使わない値なので、その型に`Unr`の制約を出す。
+    fn discard_wildcard(&mut self, pat: PatId) {
+        if let Some(&ty) = self.typing.pats.get(pat) {
+            let range = self.body.pats[pat].range;
+            // 合成した`_`の範囲は`from`の初期値の式なので、報告はそこを指す
+            // (docs/implementation/diagnostics.mdのE3004)
+            let reason = if self.omitted_states.contains(&pat) {
+                // 表示は破れた制約を報告するときだけにする。誤りのない経路で型を表示すると、型の木の大きさの
+                // 時間がかかるため
+                KindReason::OmittedReturn {
+                    ty: Exporter::diagnostic(self.table, self.types).export(ty),
+                }
+            } else if let Some(&(ctor, field)) = self.body.omitted_fields.get(pat) {
+                let names = self.program[ctor]
+                    .field_names
+                    .as_ref()
+                    .expect("an omitted field belongs to a record");
+                KindReason::DiscardedField {
+                    name: names[field as usize].name.clone(),
+                    site: DiscardSite::Pattern,
+                }
+            } else {
+                KindReason::Discarded
+            };
+            self.with_origin(range, reason, |table| {
+                table.kind_at_most(ty, Bound::Const(Linearity::Unr))
+            });
+        }
+    }
+
+    /// `as`の中で束縛した変数は、`as`の名前と同じ値の部分を持つので`Unr`でなければならない (E3010)。範囲は、
+    /// 報告が指す、その選択肢で書いた変数と`as`の名前である。
+    fn under_as(&mut self, local: LocalId, at: TextRange, whole: LocalId, whole_range: TextRange) {
+        let reason = KindReason::UnderAs {
+            name: self.body.locals[local].name.clone(),
+            whole: self.body.locals[whole].name.clone(),
+            whole_range,
+        };
+        if let Some(&ty) = self.typing.locals.get(local) {
+            self.with_origin(at, reason, |table| {
+                table.kind_at_most(ty, Bound::Const(Linearity::Unr))
+            });
+        }
+    }
+
+    /// `as`パターンの名前の範囲。HIRは名前の位置を局所変数に1つだけ持つので、orの選択肢1以降で書いた名前は、
+    /// パターンの範囲の終わりから求める。`AS_PAT`のノードは名前で終わる。
+    fn as_name_range(&self, pat: PatId, local: LocalId) -> TextRange {
+        let end = self.body.pats[pat].range.end();
+        let len = TextSize::of(self.body.locals[local].name.as_str());
+        TextRange::new(end - len, end)
     }
 
     /// 射影と更新が捨てるフィールドは、`_` で受けた値と同じく `Unr` でなければならない
@@ -818,17 +963,13 @@ impl<'a> Usage<'a, '_> {
             self.check_pat(param, &inner, root);
             remove_bound(self.body, param, &mut inner);
         }
-        let mut captured: Vec<LocalId> = inner.locals.keys().copied().collect();
-        captured.sort();
+        let captured = inner.captured();
         // 捕まえた変数の集合は、Core IR の変換が使う `captures` と同じでなければならない
         debug_assert_eq!(captured, self.body.closure_captures(closure));
         for &local in &captured {
             self.count(local, inner.used(local), root);
         }
-        captured
-            .into_iter()
-            .map(|local| (local, Use::once(at)))
-            .collect()
+        captures_at(captured, at)
     }
 
     /// スコープの終わりで、どの経路でも使わなかった変数を、すべての経路が戻らない呼び出しで終わるなら、それぞれの
@@ -844,7 +985,12 @@ impl<'a> Usage<'a, '_> {
         true
     }
 
+    /// ガードの外の局所変数は、ガードの中では手放さない。`$guardN`の引数で、外のフレームが持つためである
+    /// (docs/spec/linearity.mdの「ガード」)。
     fn record_drop(&mut self, call: ExprId, local: LocalId) {
+        if self.guards.iter().any(|(_, outer)| outer.contains(&local)) {
+            return;
+        }
         if self.reliable {
             self.implicit_drops.entry(call).or_default().push(local);
         }
@@ -1029,9 +1175,19 @@ impl<'a> Usage<'a, '_> {
     }
 
     fn unr_local(&mut self, local: LocalId, reason: KindReason) {
+        let range = self.body.locals[local].range;
+        self.at_most_unr(local, range, reason);
+    }
+
+    /// 局所変数の型に`Unr`の制約を付ける。ガードが使う変数 (`guarded`) には付けない。その変数はガードの
+    /// `GuardUse`の制約で`Unr`になるので、使用回数と節の捕まえ方の制約は、破れても同じ誤りを重ねて報告するだけで
+    /// ある (docs/spec/linearity.mdの「ガード」)。
+    fn at_most_unr(&mut self, local: LocalId, at: TextRange, reason: KindReason) {
+        if self.guarded.contains_key(&local) {
+            return;
+        }
         if let Some(&ty) = self.typing.locals.get(local) {
-            let range = self.body.locals[local].range;
-            self.with_origin(range, reason, |table| {
+            self.with_origin(at, reason, |table| {
                 table.kind_at_most(ty, Bound::Const(Linearity::Unr))
             });
         }
@@ -1066,6 +1222,34 @@ fn remove_bound(body: &Body, pat: PatId, uses: &mut Uses) {
     for local in body.pat_bindings(pat) {
         uses.locals.remove(&local);
     }
+}
+
+/// 本体のどれかのガードが使う、そのガードの外の局所変数から、その変数に`GuardUse`の制約を付けるガードへの対応。
+/// 変数を使うガードが2つ以上あれば、本体の式の順で最初のガードが付ける。どの順でたどっても変数ごとに付けるガードが
+/// 1つに決まるので、制約はちょうど1つになる。再帰する組の関数 (`recursive`) は除く。それらは`GuardUse`でなく
+/// `RecursiveLocal`の制約だけを受ける。
+fn guarded(body: &Body, recursive: &FxHashSet<LocalId>) -> FxHashMap<LocalId, ExprId> {
+    let mut guarded = FxHashMap::default();
+    for (_, expr) in body.exprs.iter() {
+        if let ExprKind::Match { arms, .. } = &expr.kind {
+            for guard in arms.iter().filter_map(|arm| arm.guard) {
+                for local in body.scope_captures(guard) {
+                    if !recursive.contains(&local) {
+                        guarded.entry(local).or_insert(guard);
+                    }
+                }
+            }
+        }
+    }
+    guarded
+}
+
+/// 関数が捕まえた変数を、外から見た使いにする。捕まえることは、位置`at`での1回の使用である。
+fn captures_at(captured: Vec<LocalId>, at: TextRange) -> Uses {
+    captured
+        .into_iter()
+        .map(|local| (local, Use::once(at)))
+        .collect()
 }
 
 /// 続けて実行する2つの部分の使い方を足す。2回目の位置は、経路の上で早いものを選ぶ。前の部分がすべての経路で

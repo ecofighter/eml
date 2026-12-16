@@ -896,13 +896,55 @@ fn match_arm(p: &mut Parser) -> bool {
             "each arm starts with `|`",
         );
     }
-    if !patterns::pattern(p) {
+    let parsed = patterns::pattern(p);
+    if !parsed {
         expected(p, "a pattern");
     }
-    if expect(p, THIN_ARROW) {
+    let guarded = guard(p);
+    if p.eat(THIN_ARROW) {
         body(p);
+    } else if parsed && !guarded && p.at(LAYOUT_SEP) && p.nth(1) == PIPE {
+        // 腕の列で`|`から始まる行はいつも新しい腕である。レイアウトに例外を作らないので、orパターンを次の行へ
+        // 続けたつもりの書き方を、ここで書き直し方とともに知らせる
+        p.error_with_help(
+            codes::SYNTAX_ERROR,
+            "expected `->`",
+            format!("found {}", describe(p)),
+            "continue the or-pattern on a more deeply indented line, or write `| A | B -> e`",
+        );
+    } else if !guard_if(p, "`->`") {
+        expected(p, token_name(THIN_ARROW));
     }
     m.complete(p, MATCH_ARM);
+    true
+}
+
+/// `('when' expr)?`。ガードは完全な式で、腕の`->`か等式の`=`で終わる。どちらも演算子でないためである。
+pub(super) fn guard(p: &mut Parser) -> bool {
+    if !p.at(WHEN_KW) {
+        return false;
+    }
+    let m = p.start();
+    p.bump(WHEN_KW);
+    if !expr(p) {
+        expected(p, "an expression");
+    }
+    m.complete(p, GUARD);
+    true
+}
+
+/// ガードの位置の`if`。ガードとしては読まず、`->`や`=`が無いという1つの診断に書き方を添える。
+/// ガードの書き間違いと、`->`を忘れた`if`式のどちらにも効く。
+pub(super) fn guard_if(p: &mut Parser, expected_token: &str) -> bool {
+    if !p.at(IF_KW) {
+        return false;
+    }
+    p.error_with_help(
+        codes::SYNTAX_ERROR,
+        format!("expected {expected_token}"),
+        "found `if`".to_string(),
+        &format!("a guard is written `when c`; an `if` expression goes after {expected_token}"),
+    );
     true
 }
 

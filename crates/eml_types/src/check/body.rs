@@ -525,12 +525,16 @@ impl BodyCheck<'_, '_> {
         }
     }
 
-    /// 各枝のパターンを scrutinee の型で検査する。期待する型があれば枝の本体をその型で検査し、なければ最初の枝の型を
+    /// 各枝のパターンをscrutineeの型で検査し、ガードを`Bool`で検査する。期待する型があれば枝の本体をその型で検査し、なければ最初の枝の型を
     /// 推論して後の枝をそれに合わせる (`if` と同じ)。
     fn match_expr(&mut self, scrutinee: ExprId, arms: &[MatchArm], expectation: Expectation) -> Ty {
         let scrutinee_ty = self.infer_expr(scrutinee);
         for arm in arms {
             self.bind_pat(arm.pat, scrutinee_ty);
+        }
+        let bool = self.table.bool;
+        for guard in arms.iter().filter_map(|arm| arm.guard) {
+            self.check_expr(guard, bool, Origin::Guard);
         }
         match expectation {
             Expectation::Has(expected, origin) => {
@@ -1012,9 +1016,7 @@ impl BodyCheck<'_, '_> {
         self.typing.pats.insert(pat, ty);
         let body = self.body;
         match &body.pats[pat].kind {
-            PatKind::Bind(local) => {
-                self.typing.locals.insert(*local, ty);
-            }
+            PatKind::Bind(local) => self.bind_local(*local, ty, body.pats[pat].range),
             PatKind::Annot {
                 pat: inner,
                 ty: annotation,
@@ -1028,6 +1030,16 @@ impl BodyCheck<'_, '_> {
                 );
                 self.bind_pat(*inner, annotated);
             }
+            PatKind::As { pat: inner, local } => {
+                self.bind_pat(*inner, ty);
+                self.bind_local(*local, ty, body.pats[pat].range);
+            }
+            // どの選択肢も同じ値を調べる。`Missing`の選択肢は何も結ばない
+            PatKind::Or(alternatives) => {
+                for &alternative in alternatives {
+                    self.bind_pat(alternative, ty);
+                }
+            }
             PatKind::Con { ctor, args } => self.constructor_pattern(pat, *ctor, args, ty),
             PatKind::Tuple(elements) => self.tuple_pattern(pat, elements, ty),
             PatKind::Literal(literal) => self.literal_pattern(pat, literal, ty),
@@ -1037,6 +1049,21 @@ impl BodyCheck<'_, '_> {
                 self.expect(body.pats[pat].range, ty, unit, &Origin::UnitPattern);
             }
         }
+    }
+
+    /// パターンの変数に型を与える。局所変数を結ぶ場所は1つだけだが、orパターンの選択肢は同じ局所変数を結ぶ。2つ目
+    /// 以降の選択肢では、最初の選択肢で与えた型と単一化する (docs/spec/expressions.mdの「orパターンと`as`パターン」)。
+    fn bind_local(&mut self, local: LocalId, ty: Ty, range: TextRange) {
+        let Some(&first) = self.typing.locals.get(local) else {
+            self.typing.locals.insert(local, ty);
+            return;
+        };
+        let binding = &self.body.locals[local];
+        let origin = Origin::OrAlternative {
+            name: binding.name.clone(),
+            first: binding.range,
+        };
+        self.expect(range, first, ty, &origin);
     }
 
     /// コンストラクタのパターン。スキームを具体化し、結果の型を期待する型と単一化してから、引数のパターンを

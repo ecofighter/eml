@@ -36,7 +36,7 @@ use crate::builder::{FnBuilder, Label};
 use expr::{ExternTarget, SplitPath, extern_target};
 use instances::{InstanceKind, Part, Target, function_base, wrapper_name};
 use names::NameTable;
-use pattern::{Known, MatchCtx, Occ, Scrutinee, destructures};
+use pattern::{Known, MatchCtx, Occ, Path, Scrutinee, destructures};
 use program::{
     EntryAfter, EntryCall, ProgramBuilder, ShowTarget, Shown, effect_table, recursive_types,
 };
@@ -76,10 +76,12 @@ fn references(
     counts
 }
 
-/// 本体の中の節の `k` ごとの変換の形。`k` の出現がすべて、引数をそろえた呼び出しの呼ばれる式か `drop` の値なら
-/// 直接の形にする。式の種類ごとに子をたどらず、arena の式を全部見て出現を数える。式の種類が増えて直接の呼び出しと
-/// して数え漏らした出現があっても、包む形になるだけで、生の継続を関数の値として `apply` することはない。`k` の
-/// 局所変数は本体の中で一意なので、入れ子のラムダや handle の中の出現も同じ数に入る。
+/// 本体の中の節の継続の名前ごとの変換の形。名前の出現がすべて、引数をそろえた呼び出しの呼ばれる式か`drop`の値なら
+/// 直接の形にする。`as`やorパターンで1つの継続に名前がいくつも付いても、形は名前ごとに決める。式の種類ごとに子を
+/// たどらず、arenaの式を全部見て出現を数える。式の種類が増えて直接の呼び出しとして数え漏らした出現があっても、
+/// 包む形になるだけで、生の継続を関数の値として`apply`することはない。ただしこれは、生の継続に結ぶ局所変数がどれも
+/// `Body::continuations`にあることを前提にする。handleの変換が、節ごとにこれを`assert!`で確かめる。継続の局所変数は
+/// 本体の中で一意なので、入れ子のラムダやhandleの中の出現も同じ数に入る。
 fn continuation_forms(body: &Body) -> ArenaMap<LocalId, ContinuationForm> {
     // 出現の数と、そのうち直接の形で扱える出現の数
     let mut counts: ArenaMap<LocalId, (usize, usize)> = body
@@ -125,10 +127,10 @@ fn continuation_forms(body: &Body) -> ArenaMap<LocalId, ContinuationForm> {
         .collect()
 }
 
-/// 本体の中で関数を作る式の番号。`$lambdaN`、`$handleN`、`$externN` の N である。`var` の範囲の `$varN` の N は、
-/// 本体の中の変数の番号 (`eml_hir::Body::vars` の順) である。変換の順に依らず、同じ instance
-/// なら同じ名前になるように、本体を変換する前に式の ID の順で振る (docs/spec/core-ir.md)。extern で結んだメソッドの
-/// 参照は行き先が instance ごとに違うので、`$externN` の番号は同じ本体でも instance ごとに変わりうる。
+/// 本体の中で関数を作る式の番号。`$lambdaN`、`$handleN`、`$externN`、`$guardN`のNである。`var`の範囲の`$varN`のNは、
+/// 本体の中の変数の番号 (`eml_hir::Body::vars`の順)である。変換の順に依らず、同じinstance
+/// なら同じ名前になるように、本体を変換する前に式のIDの順で振る (docs/spec/core-ir.md)。externで結んだメソッドの
+/// 参照は行き先がinstanceごとに違うので、`$externN`の番号は同じ本体でもinstanceごとに変わりうる。
 struct Numbering {
     /// ローカル関数を定義するラムダは数えない。
     lambdas: ArenaMap<ExprId, u32>,
@@ -136,6 +138,8 @@ struct Numbering {
     /// 値として使う extern の参照 (引数をそろえて呼ぶ位置にない参照と、部分適用の呼ばれる式)。extern で結んだ
     /// メソッドの参照を含む。
     externs: ArenaMap<ExprId, u32>,
+    /// `match`の腕のガードの式。
+    guards: ArenaMap<ExprId, u32>,
     /// ローカル関数を定義するラムダから、持ち上げた関数の名前の接尾辞 (`let$go`、`let$go#2`) への表
     /// (docs/spec/core-ir.md の「ローカル関数の持ち上げ」)。
     local_functions: ArenaMap<ExprId, String>,
@@ -166,10 +170,12 @@ fn numbering(hir: &HirProgram, body: &Body, targets: &ArenaMap<ExprId, Target>) 
     let mut lambdas = Vec::new();
     let mut handlers = Vec::new();
     let mut externs = Vec::new();
+    let mut guards = Vec::new();
     for (id, expr) in body.exprs.iter() {
         match &expr.kind {
             ExprKind::Lambda(_) if !body.defining.contains_idx(id) => lambdas.push(id),
             ExprKind::Handle { .. } => handlers.push(id),
+            ExprKind::Match { arms, .. } => guards.extend(arms.iter().filter_map(|arm| arm.guard)),
             ExprKind::Path(Res::Item(_)) if extern_of(id).is_some() && !saturated.contains(&id) => {
                 externs.push(id)
             }
@@ -192,11 +198,14 @@ fn numbering(hir: &HirProgram, body: &Body, targets: &ArenaMap<ExprId, Target>) 
             (lambda, suffix)
         })
         .collect();
+    // `match`の式の順に集めたので、ガードの式のIDの順に並べ直す。番号を式のIDの順に振る規則に合わせるためである
+    guards.sort_unstable();
     let number = |ids: Vec<ExprId>| ids.into_iter().zip(0..).collect();
     Numbering {
         lambdas: number(lambdas),
         handlers: number(handlers),
         externs: number(externs),
+        guards: number(guards),
         local_functions,
     }
 }
@@ -804,15 +813,14 @@ struct FnLowering<'a> {
     /// この変数になる (docs/spec/core-ir.mdの「変換の規則」)。持ち上げた本体は新しい`FnLowering`が変換するので、
     /// 空から始まる。
     splits: Vec<(SplitPath, Vec<VarId>)>,
-    /// 決定木が分解した値のフィールドの変数から、分解した値への表。決定木の葉の drop が、枝の束縛した変数をどの値から
-    /// 取り出したかをたどるのに使う (docs/spec/core-ir.md の「決定木の葉の `drop`」)。
-    parents: FxHashMap<VarId, VarId>,
-    /// 決定木が今の道で `unpack` した構造体の変数と、そのフィールドの変数。葉の `drop` が構造体をフィールドごとに
-    /// 扱うのに使う (`pattern.rs` の `drop_matched_away`)。
-    unpacked: FxHashMap<VarId, Vec<VarId>>,
     /// 参照が1つでない局所変数に束縛した `con` の変数。決定木はこれを開かない
     /// (docs/spec/core-ir.md の「translate が決める印」)。
     shared: FxHashSet<VarId>,
+    /// 決定木を出している道 (`pattern.rs`の`Path`)。
+    path: Path,
+    /// 持ち上げたガードの関数と、その捕まえる変数。ガードの節点は木の葉の数だけ出うるが、関数は1つである
+    /// (docs/spec/core-ir.mdの「変換の規則」)。
+    guards: FxHashMap<ExprId, (FnIdx, Vec<LocalId>)>,
     /// 作っている関数が yield しうるか (docs/spec/core-ir.md の
     /// 「`yields` の印」)。この関数の中の handle の節も同じ印にする。
     yields: bool,
@@ -829,9 +837,9 @@ impl<'a> FnLowering<'a> {
             contexts: Vec::new(),
             cons: FxHashMap::default(),
             splits: Vec::new(),
-            parents: FxHashMap::default(),
-            unpacked: FxHashMap::default(),
             shared: FxHashSet::default(),
+            path: Path::default(),
+            guards: FxHashMap::default(),
         }
     }
 
@@ -864,12 +872,16 @@ impl<'a> FnLowering<'a> {
         for &(pat, repr, mark) in params {
             // 値を調べるか分解するパターンは名前のない引数で受け、本体の前で分解する
             let pattern = pat.filter(|&pat| destructures(body, self.ctx.hir, pat));
-            let local = pat
-                .filter(|_| pattern.is_none())
-                .and_then(|pat| body.pat_bindings(pat).first().copied());
-            let name = local.map_or("p", |local| body.locals[local].name.as_str());
+            // 分解しないパターンの名前は、どれも引数そのものを指す (`x as y`は2つ)
+            let locals = match pat {
+                Some(pat) if pattern.is_none() => body.pat_bindings(pat),
+                _ => Vec::new(),
+            };
+            let name = locals
+                .first()
+                .map_or("p", |&local| body.locals[local].name.as_str());
             let var = self.builder.param(VarInfo::new(name, repr, mark));
-            if let Some(local) = local {
+            for local in locals {
                 self.locals.insert(local, Atom::Var(var));
                 if self.ctx.continuation_forms.get(local) == Some(&ContinuationForm::Wrapped) {
                     wrapped.push((local, var));

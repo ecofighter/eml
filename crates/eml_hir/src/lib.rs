@@ -137,4 +137,5 @@ pub mod codes {
     pub const INVALID_EXTERN_C: ErrorCode = ErrorCode(1059);
     pub const INVALID_LINK: ErrorCode = ErrorCode(1060);
     pub const INVALID_C_SYMBOL: ErrorCode = ErrorCode(1061);
+    pub const OR_PATTERN_BINDINGS: ErrorCode = ErrorCode(1062);
 }

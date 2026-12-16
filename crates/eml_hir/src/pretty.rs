@@ -249,6 +249,7 @@ impl Printer<'_> {
             {
                 format!("({text})")
             }
+            PatKind::As { .. } | PatKind::Or(_) => format!("({text})"),
             _ => text,
         }
     }
@@ -289,8 +290,11 @@ impl Printer<'_> {
             .iter()
             .map(|&head| self.pat_atom(body, head))
             .collect();
-        // `::` は右結合なので、鎖の残りには括弧を付けない
-        parts.push(self.pat(body, tail));
+        // `::`は右結合なので、鎖の残りには括弧を付けない。`as`と`|`は`::`より弱く結ぶので括弧が要る
+        parts.push(match body.pats[tail].kind {
+            PatKind::As { .. } | PatKind::Or(_) => self.pat_atom(body, tail),
+            _ => self.pat(body, tail),
+        });
         parts.join(" :: ")
     }
 
@@ -462,13 +466,11 @@ impl Printer<'_> {
             } => {
                 let mut s = format!("(match {} with", self.expr(body, *scrutinee, indent));
                 for arm in arms {
-                    write!(
-                        s,
-                        " | {} -> {}",
-                        self.pat(body, arm.pat),
-                        self.expr(body, arm.body, indent)
-                    )
-                    .unwrap();
+                    write!(s, " | {}", self.pat(body, arm.pat)).unwrap();
+                    if let Some(guard) = arm.guard {
+                        write!(s, " when {}", self.expr(body, guard, indent)).unwrap();
+                    }
+                    write!(s, " -> {}", self.expr(body, arm.body, indent)).unwrap();
                 }
                 s + ")"
             }
@@ -659,6 +661,22 @@ impl Printer<'_> {
             PatKind::Annot { pat, ty } => {
                 format!("({} : {})", self.pat(body, *pat), self.ty(&body.types, *ty))
             }
+            // `|`は`as`より弱く結ぶので、名前を付けるorパターンと入れ子のorパターンには括弧が要る
+            PatKind::As { pat, local } => {
+                let inner = match body.pats[*pat].kind {
+                    PatKind::Or(_) => self.pat_atom(body, *pat),
+                    _ => self.pat(body, *pat),
+                };
+                format!("{inner} as {}", local_name(body, *local))
+            }
+            PatKind::Or(alternatives) => alternatives
+                .iter()
+                .map(|&alternative| match body.pats[alternative].kind {
+                    PatKind::Or(_) => self.pat_atom(body, alternative),
+                    _ => self.pat(body, alternative),
+                })
+                .collect::<Vec<_>>()
+                .join(" | "),
         }
     }
 

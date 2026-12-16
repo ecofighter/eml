@@ -378,8 +378,11 @@ impl BodyLowering<'_> {
             .find(|&effect| matches!(self.effect(effect).kind, EffectKind::Extern(_)))
     }
 
-    /// 節の `k` が変数の束縛なら、継続の引数の数を表に残す。引数の数が分かれば、`k v st` を1回の再開として扱える
-    /// (docs/spec/effects.md)。`k` を分解するパターンは変数に束縛されないので対象外である。
+    /// 継続のパターンが結ぶ局所変数を、どれも継続の引数の数とともに表に残す。引数の数が分かれば、`k v st`を1回の
+    /// 再開として扱える (docs/spec/effects.md)。translateは、表にない名前を普通の関数の値として`apply`する。
+    /// そのため、生の継続に結ぶ名前が1つでも漏れると、記憶の安全が崩れる。関数の型のパターンは、変数、`_`、
+    /// 型の注釈、`as`、orパターンにしかなれない。分解するパターンは型の誤りなので、何も残さない。新しい
+    /// `PatKind`に判断を強いるため、`_`の腕は置かない (docs/spec/core-ir.mdの「変換の規則」)。
     fn record_continuation(&mut self, pat: PatId, arity: usize) {
         match &self.pats[pat].kind {
             PatKind::Bind(local) => {
@@ -389,6 +392,18 @@ impl BodyLowering<'_> {
             PatKind::Annot { pat, ty: _ } => {
                 let pat = *pat;
                 self.record_continuation(pat, arity);
+            }
+            // `as`の名前も中のパターンの名前も、同じ継続を指す
+            PatKind::As { pat, local } => {
+                let (pat, local) = (*pat, *local);
+                self.continuations.insert(local, arity);
+                self.record_continuation(pat, arity);
+            }
+            // 選択肢は同じ局所変数を結ぶので、どの選択肢でも同じ引数の数を残す
+            PatKind::Or(alternatives) => {
+                for alternative in alternatives.clone() {
+                    self.record_continuation(alternative, arity);
+                }
             }
             PatKind::Missing
             | PatKind::Wildcard

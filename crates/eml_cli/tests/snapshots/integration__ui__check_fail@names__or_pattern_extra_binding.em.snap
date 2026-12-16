@@ -1,0 +1,12 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/names/or_pattern_extra_binding.em
+---
+[E1062] Error: every alternative of an or-pattern must bind the same names
+   ╭─[ check-fail/names/or_pattern_extra_binding.em:6:16 ]
+   │
+ 6 │   | Circle w | Rect w h -> w
+   │                ────┬───  
+   │                    ╰───── this alternative binds `h`, which the first alternative does not
+───╯

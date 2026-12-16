@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/guard_not_bool.em
+---
+[E2001] Error: mismatched types
+   ╭─[ check-fail/types/guard_not_bool.em:4:12 ]
+   │
+ 4 │   | m when m -> 1
+   │            ┬  
+   │            ╰── expected `Bool`, found `Int`
+   │ 
+   │ Note: the guard of an arm must have type `Bool`
+───╯

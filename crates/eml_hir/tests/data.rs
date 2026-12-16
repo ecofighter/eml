@@ -1,6 +1,6 @@
 //! `data` の宣言、コンストラクタ、型の適用、パターン、`match` の変換。
 
-use crate::common::{diagnostics, fixes, lower_text};
+use crate::common::{diagnostics, fixes, lower_text, module_report};
 use eml_hir::{Body, ExprKind, Program, TypeDefKind};
 
 #[test]
@@ -281,4 +281,188 @@ fn types_with_row_parameters_cannot_have_instances() {
             .collect::<Vec<_>>(),
         ["E0004", "E0004"]
     );
+}
+
+#[test]
+fn as_binds_after_its_pattern() {
+    // `as`の名前は中のパターンの変数の後に束縛する (docs/spec/expressions.mdの「orパターンと`as`パターン」)
+    let text = "f : List Int -> Int\nf xs = match xs with\n  | x :: (y :: _ as rest) as l -> x\n  | _ -> 0";
+    insta::assert_snapshot!(lower_text(text), @"
+    f : List Int -> Int
+    f xs#0 = (match xs#0 with | x#1 :: (y#2 :: _ as rest#3) as l#4 -> x#1 | _ -> 0)
+    ");
+    let module = eml_test_support::lower_clean(text).into_stage().program;
+    let body = body(&module, "f");
+    let arms = body
+        .exprs
+        .iter()
+        .find_map(|(_, expr)| match &expr.kind {
+            ExprKind::Match { arms, .. } => Some(arms),
+            _ => None,
+        })
+        .expect("the match");
+    let names: Vec<&str> = body
+        .pat_bindings(arms[0].pat)
+        .into_iter()
+        .map(|local| body.locals[local].name.as_str())
+        .collect();
+    assert_eq!(names, ["x", "y", "rest", "l"]);
+}
+
+#[test]
+fn as_with_the_same_name_is_e1017() {
+    assert_eq!(
+        diagnostics("f : Int -> Int\nf (x as x) = x"),
+        ["E1017 2:9 `x` is bound more than once"]
+    );
+}
+
+#[test]
+fn or_alternatives_share_locals() {
+    // どの選択肢も同じ局所変数を結ぶ (docs/spec/expressions.mdの「orパターンと`as`パターン」)
+    let text = "data T = | A Int | B Int Int | C\n\nf : T -> Int\nf t = match t with\n  | A x | B x _ | B _ x -> x\n  | C -> 0";
+    insta::assert_snapshot!(lower_text(text), @"
+    data T
+      | A Int
+      | B Int Int
+      | C
+    f : T -> Int
+    f t#0 = (match t#0 with | A x#1 | B x#1 _ | B _ x#1 -> x#1 | C -> 0)
+    ");
+}
+
+#[test]
+fn or_alternative_missing_a_variable_is_e1062() {
+    let text = "data T = | A Int | B Int Int\n\nf : T -> Int\nf t = match t with\n  | B x y | A x -> x + y";
+    insta::assert_snapshot!(module_report(text, &[]), @"
+    E1062 test.em 5:13 every alternative of an or-pattern must bind the same names
+      test.em 5:13 this alternative does not bind `y`
+    ");
+}
+
+#[test]
+fn or_alternative_with_an_extra_variable_is_e1062() {
+    let text =
+        "data T = | A Int | B Int Int\n\nf : T -> Int\nf t = match t with\n  | A x | B x y -> x";
+    insta::assert_snapshot!(module_report(text, &[]), @"
+    E1062 test.em 5:11 every alternative of an or-pattern must bind the same names
+      test.em 5:11 this alternative binds `y`, which the first alternative does not
+    ");
+}
+
+#[test]
+fn each_alternative_is_compared_with_the_first() {
+    // 1つの誤りに1つの診断を出す。最初の選択肢は比べる元なので、診断を受けない
+    // (docs/spec/expressions.mdの「orパターンと`as`パターン」)
+    let text = "data T = | A Int | B Int Int | C Int\n\nf : T -> Int\nf t = match t with\n  | A x | B x y | C x -> x\n\ng : T -> Int\ng t = match t with\n  | A x | C y -> 0\n  | B _ _ -> 0";
+    insta::assert_snapshot!(module_report(text, &[]), @"
+    E1062 test.em 5:11 every alternative of an or-pattern must bind the same names
+      test.em 5:11 this alternative binds `y`, which the first alternative does not
+    E1062 test.em 9:11 every alternative of an or-pattern must bind the same names
+      test.em 9:11 this alternative does not bind `x` and binds `y`, which the first alternative does not
+    ");
+}
+
+#[test]
+fn an_alternative_with_a_missing_pattern_skips_the_check() {
+    // 誤りの跡のある選択肢の名前は分からないので、E1016から続くE1062を出さない
+    let text = "data T = | A Int | B Int\n\nf : T -> Int\nf t = match t with\n  | A x y | B x -> x";
+    insta::assert_snapshot!(module_report(text, &[]), @"
+    E1016 test.em 5:5 `A` takes 1 argument, but 2 were given
+      test.em 5:5 expected 1 argument
+    ");
+}
+
+#[test]
+fn duplicate_inside_one_alternative_is_e1017() {
+    let text =
+        "data T = | A Int | B Int Int\n\nf : T -> Int\nf t = match t with\n  | A x | B x x -> x";
+    assert_eq!(
+        diagnostics(text),
+        ["E1017 5:15 `x` is bound more than once"]
+    );
+}
+
+#[test]
+fn as_in_one_alternative_is_e1062_with_help() {
+    // `as`は左の選択肢だけに名前を付ける。`A x | B x as y`は`A x | (B x as y)`である
+    let text =
+        "data T = | A Int | B Int\n\nf : T -> Int\nf t = match t with\n  | A x | B x as y -> x";
+    insta::assert_snapshot!(module_report(text, &[]), @"
+    E1062 test.em 5:11 every alternative of an or-pattern must bind the same names
+      test.em 5:11 this alternative binds `y`, which the first alternative does not
+      help: to name the whole pattern, write `(… | …) as y`
+    ");
+}
+
+#[test]
+fn as_in_every_alternative_shares_the_local() {
+    let text = "data T = | A Int | B Int\n\nf : T -> T\nf t = match t with\n  | (A _ as y) | (B _ as y) -> y\n\ng : T -> T\ng t = match t with\n  | (A _ | B _) as y -> y";
+    insta::assert_snapshot!(lower_text(text), @"
+    data T
+      | A Int
+      | B Int
+    f : T -> T
+    f t#0 = (match t#0 with | A _ as y#1 | B _ as y#1 -> y#1)
+    g : T -> T
+    g t#0 = (match t#0 with | (A _ | B _) as y#1 -> y#1)
+    ");
+}
+
+#[test]
+fn guard_sees_pattern_variables() {
+    // ガードは腕のパターンが結んだ名前を見る (docs/spec/expressions.mdの「ガード」)
+    let text = "data Option a = | None | Some a\n\nf : Option Int -> Int\nf o = match o with\n  | Some x when x > 0 -> x\n  | _ -> 0";
+    insta::assert_snapshot!(lower_text(text), @"
+    data Option a
+      | None
+      | Some a
+    f : Main.Option Int -> Int
+    f o#0 = (match o#0 with | Some x#1 when (@Prelude.> x#1 0) -> x#1 | _ -> 0)
+    ");
+}
+
+#[test]
+fn guard_is_lowered_in_the_arm_scope() {
+    // ほかの腕のパターンの名前は見えない。2つ目の腕のガードの`x`は引数の`x`である
+    let text = "data Option a = | None | Some a\n\nf : Int -> Option Int -> Int\nf x o = match o with\n  | Some x when x > 0 -> x\n  | _ when x > 1 -> x\n  | None when y > 0 -> 0\n  | _ -> 0";
+    insta::assert_snapshot!(lower_text(text), @"
+    data Option a
+      | None
+      | Some a
+    f : Int -> Main.Option Int -> Int
+    f x#0 o#1 = (match o#1 with | Some x#2 when (@Prelude.> x#2 0) -> x#2 | _ when (@Prelude.> x#0 1) -> x#0 | None when (@Prelude.> <missing> 0) -> 0 | _ -> 0)
+    ---
+    E1001 7:15 cannot find value `y`
+    ");
+}
+
+#[test]
+fn an_equation_guard_goes_on_its_arm() {
+    // 等式のガードは腕のガードと同じで、引数のパターンの名前を見る (docs/spec/declarations.mdの「シグネチャと等式」)
+    let text = "f : Int -> Int -> Int\nf x y when x > y = x\nf _ y = y";
+    insta::assert_snapshot!(lower_text(text), @"
+    f : Int -> Int -> Int
+    f $0#0 $1#1 = (match ($0#0, $1#1) with | (x#2, y#3) when (@Prelude.> x#2 y#3) -> x#2 | (_, y#4) -> y#4)
+    ");
+}
+
+#[test]
+fn a_single_guarded_equation_is_a_match() {
+    // 1つの等式でも、ガードがあれば偽の道が要るので`match`になる
+    let text = "f : Int -> Int\nf x when x > 0 = x";
+    insta::assert_snapshot!(lower_text(text), @"
+    f : Int -> Int
+    f $0#0 = (match $0#0 with | x#1 when (@Prelude.> x#1 0) -> x#1)
+    ");
+}
+
+#[test]
+fn a_nested_or_pattern_reports_its_mistake_once() {
+    // 内のorパターンが外へ渡すのは最初の選択肢の名前だけなので、外の比べ方は`y`を挙げない
+    let text = "data T = | A Int | B Int Int | C Int\n\nf : T -> Int\nf t = match t with\n  | (A x | B x y) | C x -> x";
+    insta::assert_snapshot!(module_report(text, &[]), @"
+    E1062 test.em 5:12 every alternative of an or-pattern must bind the same names
+      test.em 5:12 this alternative binds `y`, which the first alternative does not
+    ");
 }

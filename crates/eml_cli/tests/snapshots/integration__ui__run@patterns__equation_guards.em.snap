@@ -1,0 +1,28 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/patterns/equation_guards.em
+---
+--- stdout ---
+  guard big circle
+1000
+  guard big circle
+12
+  guard square
+9
+  guard square
+10
+0
+105
+  guard less
+less
+  guard less
+  guard greater
+greater
+  guard less
+  guard greater
+equal
+3 3
+42 7
+negative zero positive thing
+--- stderr ---
