@@ -391,3 +391,31 @@ fn ring_of_effectful_functions(n: usize) -> String {
 fn a_ring_of_effectful_functions() {
     assert_linear(ring_of_effectful_functions);
 }
+
+/// `ident`をN個の引数に適用する1つの呼び出し。
+fn curried_application(n: usize) -> String {
+    format!(
+        "ident : a -> a\nident x = x\n\nrun : Unit -> Int\nrun () = {}5\n",
+        "ident ".repeat(n)
+    )
+}
+
+/// 引数をN個渡し、最後の1つを渡さない部分適用。
+fn partial_application(n: usize) -> String {
+    format!(
+        "ident : a -> a\nident x = x\n\nrun : Unit -> Int\nrun () =\n  let g = {}\n  g 5\n",
+        "ident ".repeat(n).trim_end()
+    )
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn a_long_curried_application() {
+    assert_linear_deep(curried_application);
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn a_long_partial_application() {
+    assert_linear_deep(partial_application);
+}
