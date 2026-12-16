@@ -362,6 +362,17 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         });
     }
 
+    /// 区切った末尾の`apply`の、手放しの鎖の終わり。最後でない区切りの間はこのフレームがスタックにあり、中断はそれを
+    /// 外すので`unwound_frames`に数える。フレームは何も持たないので、関数の結果の仮の値を返すだけである
+    /// (docs/spec/native.mdの「巻き戻しの地点」)。
+    pub(super) fn tail_cleanup(&mut self) {
+        self.cleanup(&Point {
+            owned: &[],
+            tokens: &[],
+            landing: None,
+        });
+    }
+
     fn release_point(&mut self, point: &Point) {
         for &(var, count) in point.owned {
             let word = self.var(var);

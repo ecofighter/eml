@@ -9,7 +9,7 @@ use eml_hir::{
     Body, ConstructorId, ExprId, ExprKind, Literal, LocalId, MatchArm, PatId, PatKind,
     Program as HirProgram, Res, TypeDefKind, ValueItem,
 };
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{Rhs, StmtKind, TermKind};
 use eml_lir::{
@@ -568,7 +568,7 @@ impl FnLowering<'_> {
         let Atom::Var(value) = value else {
             unreachable!("a value with fields is a variable")
         };
-        let fields = self.field_vars(rows, column, ctor.tag, value);
+        let fields = self.field_vars(rows.iter(), column, ctor.tag, value);
         let rows = specialize(
             self.ctx.body,
             self.ctx.hir,
@@ -607,19 +607,34 @@ impl FnLowering<'_> {
             unreachable!("constructor patterns belong to data types")
         };
         let layout = self.program.data_layout(hir, self.ctx.store, hir[ctor].ty);
-        let mentions = |ctor: ConstructorId, row: &Row| matches!(head(body, hir, row.cells[column]), Head::Con(other, _) if other == ctor);
         // タグの定数は `expand` が開くので、`switch` で調べる値は変数である
         let Atom::Var(parent) = scrutinee else {
             unreachable!("a switched constructor value is a variable")
         };
-        let mut cases = Vec::new();
-        for &ctor in constructors {
-            if !rows.iter().any(|row| mentions(ctor, row)) {
-                continue;
+        // 行は一度の走査で、タグごとの仲間とワイルドカードに分ける。仲間でもワイルドカードでもない行は、
+        // `shape_args`と`head`がワイルドカードか別のタグを返すことに依って、特殊化でも落ちる。新しい`Head`
+        // (orパターンなど) はこの性質を保たなければならない。
+        let mut by_tag: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
+        let mut wild = Vec::new();
+        for (at, row) in rows.iter().enumerate() {
+            match head(body, hir, row.cells[column]) {
+                Head::Con(other, _) => by_tag.entry(hir[other].tag).or_default().push(at),
+                Head::Any(_) => wild.push(at),
+                Head::Tuple(_) | Head::Literal(_) => {}
             }
-            let tag = hir[ctor].tag;
-            let fields = self.field_vars(rows, column, tag, parent);
-            let specialized = specialize(body, hir, rows, column, tag, fields.len());
+        }
+        let mut tags: Vec<u32> = by_tag.keys().copied().collect();
+        tags.sort_unstable();
+        let mut cases = Vec::new();
+        for tag in tags {
+            let members = &by_tag[&tag];
+            let fields = self.field_vars(members.iter().map(|&at| &rows[at]), column, tag, parent);
+            let specialized: Vec<Row> = merged(members, &wild)
+                .map(|at| {
+                    specialize_row(body, hir, &rows[at], column, tag, fields.len())
+                        .expect("a member or a wildcard row")
+                })
+                .collect();
             let field_occs = fields.iter().map(|&field| Occ::Atom(Atom::Var(field)));
             let next = self
                 .decide(&splice(occs, column, field_occs), specialized, attempt)
@@ -654,17 +669,27 @@ impl FnLowering<'_> {
         let body = self.ctx.body;
         let hir = self.ctx.hir;
         let remaining = splice(occs, column, []);
-        let mut literals: Vec<&Literal> = Vec::new();
-        for row in rows {
-            if let Head::Literal(literal) = head(body, hir, row.cells[column])
-                && !literals.contains(&literal)
-            {
-                literals.push(literal);
+        let mut literals: Vec<(&Literal, Vec<usize>)> = Vec::new();
+        let mut slots: FxHashMap<&Literal, usize> = FxHashMap::default();
+        let mut wild = Vec::new();
+        for (at, row) in rows.iter().enumerate() {
+            match head(body, hir, row.cells[column]) {
+                Head::Literal(literal) => {
+                    let slot = *slots.entry(literal).or_insert_with(|| {
+                        literals.push((literal, Vec::new()));
+                        literals.len() - 1
+                    });
+                    literals[slot].1.push(at);
+                }
+                Head::Any(_) => wild.push(at),
+                Head::Con(..) | Head::Tuple(_) => {}
             }
         }
         let mut cases = Vec::new();
-        for literal in literals {
-            let specialized = remove_column(body, hir, rows, column, Some(literal));
+        for (literal, members) in literals {
+            let specialized: Vec<Row> = merged(&members, &wild)
+                .map(|at| rows[at].replace(column, []))
+                .collect();
             let next = self
                 .decide(&remaining, specialized, attempt)
                 .expect("a full decision tree always exists");
@@ -778,11 +803,16 @@ impl FnLowering<'_> {
     /// 型検査は入れ子のパターンにも受けた値の型を記録し、case はどれかの行に現れるコンストラクタにだけ作るので、
     /// 引数のパターンはいつもある (docs/implementation/architecture.md の「translate の組み立て」)。変数は分解した値
     /// `parent` と組にして親の表に入れる。
-    fn field_vars(&mut self, rows: &[Row], column: usize, tag: u32, parent: VarId) -> Vec<VarId> {
+    fn field_vars<'r>(
+        &mut self,
+        rows: impl Iterator<Item = &'r Row>,
+        column: usize,
+        tag: u32,
+        parent: VarId,
+    ) -> Vec<VarId> {
         let body = self.ctx.body;
         let hir = self.ctx.hir;
         let shapes: Vec<&[PatId]> = rows
-            .iter()
             .filter_map(|row| shape_args(hir, head(body, hir, row.cells[column]), tag))
             .collect();
         let first = shapes
@@ -1024,12 +1054,40 @@ fn specialize(
     arity: usize,
 ) -> Vec<Row> {
     rows.iter()
-        .filter_map(|row| match head(body, hir, row.cells[column]) {
-            Head::Any(_) => Some(row.replace(column, (0..arity).map(|_| Cell::Any))),
-            other => shape_args(hir, other, tag)
-                .map(|args| row.replace(column, args.iter().map(|&arg| Cell::Pat(arg)))),
-        })
+        .filter_map(|row| specialize_row(body, hir, row, column, tag, arity))
         .collect()
+}
+
+/// `specialize`の1行分。落とす行は`None`。
+fn specialize_row(
+    body: &Body,
+    hir: &HirProgram,
+    row: &Row,
+    column: usize,
+    tag: u32,
+    arity: usize,
+) -> Option<Row> {
+    match head(body, hir, row.cells[column]) {
+        Head::Any(_) => Some(row.replace(column, (0..arity).map(|_| Cell::Any))),
+        other => shape_args(hir, other, tag)
+            .map(|args| row.replace(column, args.iter().map(|&arg| Cell::Pat(arg)))),
+    }
+}
+
+/// 昇順の2つの添字の並びを、昇順に混ぜる。
+fn merged<'a>(left: &'a [usize], right: &'a [usize]) -> impl Iterator<Item = usize> + 'a {
+    let (mut l, mut r) = (0, 0);
+    std::iter::from_fn(move || {
+        if l < left.len() && (r == right.len() || left[l] < right[r]) {
+            l += 1;
+            Some(left[l - 1])
+        } else if r < right.len() {
+            r += 1;
+            Some(right[r - 1])
+        } else {
+            None
+        }
+    })
 }
 
 /// 欄 `column` が `literal` の行とワイルドカードの行を残し、その欄を除いた行列。`literal` が `None` ならワイルドカード

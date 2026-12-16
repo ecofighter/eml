@@ -1,0 +1,12 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/lists/panicking_elements.em
+---
+--- stdout ---
+boom
+300
+44850
+[Some 0, Some 1, Some 2]
+Some (Some 299)
+--- stderr ---

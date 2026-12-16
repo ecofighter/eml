@@ -2,6 +2,8 @@
 //! 名前は、同じ名前の関数がいつも同じコードになるように、型引数と item だけで決める。診断の表示名 (`DisplayNames`) は
 //! 名前が重なるときだけ修飾するので、後の入力が同じ名前を定義すると表示が変わり、ここには使えない。
 
+use std::cell::RefCell;
+
 use eml_hir::{ClassId, EffectId, ModuleId, ModuleOrigin, Program as HirProgram, TypeDefId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -17,6 +19,10 @@ pub(super) struct NameTable {
     effects: FxHashMap<EffectId, String>,
     classes: FxHashMap<ClassId, String>,
     unit: String,
+    /// 型のハッシュは`TypeStore`の項とこの表の名前だけで決まる。`TypeStore`は追記だけで (`StructTypes::new`と
+    /// `substitute`は項を足すだけで、既存のidの`kind()`は変わらない)、idに覚えたハッシュは翻訳の間ずっと正しい。
+    /// 呼び出しごとに覚え直すと、入れ子が1つずつ深くなる型引数の列で費用が2乗になる。
+    hashes: RefCell<FxHashMap<TypeId, u64>>,
 }
 
 impl NameTable {
@@ -56,6 +62,7 @@ impl NameTable {
                 .map(|(id, def)| (id, name(id.module, &def.name)))
                 .collect(),
             unit,
+            hashes: RefCell::default(),
         }
     }
 
@@ -99,12 +106,14 @@ fn qualified(hir: &HirProgram, prelude: &FxHashSet<&str>, module: ModuleId, name
 
 /// 型引数の並びのハッシュ。名前の表示 (`TypeStore::display_name_bounded`) が上限を超えた instance の名前に使う。表示と
 /// 同じ情報 (item の名前、矢印の線形性、row、`Flexible` と `OpVar` の Kind) を混ぜ、`TypeId` の値は混ぜない。部分を
-/// 共有する型でも費用が表の大きさに比例するように、型ごとに1回だけ計算する。
+/// 共有する型でも費用が表の大きさに比例するように、型ごとに1回だけ計算し、覚えたハッシュは`NameTable`に残す。
 pub(super) fn args_hash(store: &TypeStore, names: &NameTable, args: &[TypeId]) -> u64 {
+    // `Hasher`は`args_hash`を呼ばないので、借りは重ならない
+    let mut memo = names.hashes.borrow_mut();
     let mut hasher = Hasher {
         store,
         names,
-        memo: FxHashMap::default(),
+        memo: &mut memo,
     };
     let mut state = Fnv::new();
     state.number(args.len() as u64);
@@ -118,7 +127,7 @@ pub(super) fn args_hash(store: &TypeStore, names: &NameTable, args: &[TypeId]) -
 struct Hasher<'a> {
     store: &'a TypeStore,
     names: &'a NameTable,
-    memo: FxHashMap<TypeId, u64>,
+    memo: &'a mut FxHashMap<TypeId, u64>,
 }
 
 impl Hasher<'_> {
@@ -216,5 +225,57 @@ impl Fnv {
                 self.number(u64::from(index));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eml_hir::{MemorySource, ValueItem};
+
+    /// 共有の入った深い型のハッシュは、表を使い回しても、新しい表で求めたものと同じである。
+    #[test]
+    fn a_shared_hash_memo_gives_the_same_hash_as_a_fresh_one() {
+        let text = "ident : a -> a\nident x = x\n\npair : a -> b -> (a, b)\npair x y = (x, y)\n\nmain : Unit -> <IO> Unit\nmain () = println (show (ident 5))";
+        let (loaded, _) = eml_hir::load("main.em", text, &MemorySource(&[]));
+        let (def_map, _) = eml_hir::def_map(&loaded);
+        let (hir, _) = eml_hir::lower(&def_map, &loaded.modules);
+        let (typed, diagnostics) = eml_types::check(&hir, &loaded.files);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let ident = hir
+            .functions()
+            .find(|(_, function)| function.name == "ident")
+            .map(|(id, _)| ValueItem::Function(id))
+            .unwrap();
+        // `a -> a`の`a`に前の型を入れるので、深さ40の型は部分を共有し、`t20`を含む
+        let mut store = typed.types.clone();
+        let mut ty = store.int();
+        let mut chain = vec![ty];
+        for _ in 0..40 {
+            let mut subst = typed.substitution(ident, &[ty], &store);
+            ty = store.substitute(typed.decls[&ident].ty, &mut subst);
+            chain.push(ty);
+        }
+        let (t20, t40) = (chain[20], chain[40]);
+        // 部分を共有するタプルを含む型 (`t20 -> t40 -> (t20, t40)`)
+        let pair = hir
+            .functions()
+            .find(|(_, function)| function.name == "pair")
+            .map(|(id, _)| ValueItem::Function(id))
+            .unwrap();
+        let mut subst = typed.substitution(pair, &[t20, t40], &store);
+        let tupled = store.substitute(typed.decls[&pair].ty, &mut subst);
+        let shared = NameTable::new(&hir);
+        for args in [vec![t20], vec![t40], vec![t20, t40], vec![tupled, t20]] {
+            let fresh = NameTable::new(&hir);
+            assert_eq!(
+                args_hash(&store, &shared, &args),
+                args_hash(&store, &fresh, &args)
+            );
+        }
+        assert_ne!(
+            args_hash(&store, &shared, &[t20]),
+            args_hash(&store, &shared, &[t40])
+        );
     }
 }

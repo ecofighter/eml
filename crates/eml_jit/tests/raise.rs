@@ -275,7 +275,7 @@ main () =
 
 /// `try_panic`を、EPの出す形 (`prompt$`と節の関数) で手で書いたもの。節は状態 (`try_panic`の2つ目の引数) を
 /// handleの値にする。
-const TRY_PANIC: &str = "\
+pub(crate) const TRY_PANIC: &str = "\
 fn try_panic(f.0: tobj, c.1: tobj) -> tobj {
   let w.2: evv = prim evv_get()
   dup w.2

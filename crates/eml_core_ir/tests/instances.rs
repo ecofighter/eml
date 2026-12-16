@@ -484,25 +484,34 @@ fn lower_time(text: &str) -> std::time::Duration {
 }
 
 fn assert_linear(generate: fn(usize) -> String) {
-    let small = lower_time(&generate(SMALL));
-    let large = lower_time(&generate(SMALL * 4));
-    let ratio = large.as_secs_f64() / small.as_secs_f64();
+    assert_ratio(generate, SMALL, SMALL * 4, MAX_RATIO);
+}
+
+/// 大きさ`small`と`large`の時間の比が`max`以下であることを確かめる。
+fn assert_ratio(generate: fn(usize) -> String, small: usize, large: usize, max: f64) {
+    let small_time = lower_time(&generate(small));
+    let large_time = lower_time(&generate(large));
+    let ratio = large_time.as_secs_f64() / small_time.as_secs_f64();
     assert!(
-        ratio <= MAX_RATIO,
-        "size {SMALL} took {small:?} and size {} took {large:?} (ratio {ratio:.1})",
-        SMALL * 4
+        ratio <= max,
+        "size {small} took {small_time:?} and size {large} took {large_time:?} (ratio {ratio:.1})"
     );
 }
 
-fn assert_linear_deep(generate: fn(usize) -> String) {
+/// `f`を、スタックが`stack`バイトのスレッドで流す。
+fn on_a_thread_with_stack(stack: usize, f: impl FnOnce() + Send + 'static) {
     let measured = std::thread::Builder::new()
-        .stack_size(DEEP_STACK)
-        .spawn(move || assert_linear(generate))
+        .stack_size(stack)
+        .spawn(f)
         .unwrap()
         .join();
     if let Err(panic) = measured {
         std::panic::resume_unwind(panic);
     }
+}
+
+fn assert_linear_deep(generate: fn(usize) -> String) {
+    on_a_thread_with_stack(DEEP_STACK, move || assert_linear(generate));
 }
 
 #[test]
@@ -515,6 +524,59 @@ fn lowering_a_chain_of_polymorphic_functions_is_linear() {
 #[ignore = "release ビルドで時間を測る"]
 fn lowering_shared_type_arguments_is_linear() {
     assert_linear_deep(shared_types);
+}
+
+/// `ident`を`n`個並べて5に適用する形 (bench/compile/gen.shの`curry`)。`ident`のinstanceは型が1つずつ深くなる。
+fn curry(n: usize) -> String {
+    let mut text = String::from("ident : a -> a\nident x = x\n\nrun : Unit -> Int\nrun () =\n  ");
+    for _ in 0..n {
+        text.push_str("ident ");
+    }
+    text.push_str("5\n\nmain : Unit -> <IO> Unit\nmain () = println (show (run ()))");
+    text
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn a_long_curried_chain_translates_in_linear_time() {
+    on_a_thread_with_stack(8 << 20, || assert_ratio(curry, 400, 1600, 8.0));
+}
+
+/// n個のコンストラクタを持つ`data`と、そのすべてに腕を持つ`match`。
+fn match_over_constructors(n: usize) -> String {
+    let mut text = String::from("data C =\n");
+    for i in 0..n {
+        text.push_str(&format!("  | K{i}\n"));
+    }
+    text.push_str("\npick : C -> Int\npick c = match c with\n");
+    for i in 0..n {
+        text.push_str(&format!("  | K{i} -> {i}\n"));
+    }
+    text.push_str("\nmain : Unit -> <IO> Unit\nmain () = println (show (pick K0))");
+    text
+}
+
+/// n個の`Int`のリテラルの腕と`_`の腕を持つ`match`。
+fn match_over_literals(n: usize) -> String {
+    let mut text = String::from("pick : Int -> Int\npick x = match x with\n");
+    for i in 0..n {
+        text.push_str(&format!("  | {i} -> {i}\n"));
+    }
+    text.push_str("  | _ -> 0\n");
+    text.push_str("\nmain : Unit -> <IO> Unit\nmain () = println (show (pick 0))");
+    text
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn lowering_a_match_over_many_constructors_is_linear() {
+    assert_linear(match_over_constructors);
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn lowering_a_match_over_many_literals_is_linear() {
+    assert_linear(match_over_literals);
 }
 
 #[test]

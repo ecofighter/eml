@@ -337,3 +337,99 @@ fn list_of_calls(n: usize) -> String {
 fn a_list_literal_of_calls() {
     assert_linear(list_of_calls);
 }
+
+/// n個のコンストラクタを持つ`data`と、そのすべてに腕を持つ`match`。
+fn match_over_constructors(n: usize) -> String {
+    let mut text = String::from("data C =\n");
+    for i in 0..n {
+        text.push_str(&format!("  | K{i}\n"));
+    }
+    text.push_str("\npick : C -> Int\npick c = match c with\n");
+    for i in 0..n {
+        text.push_str(&format!("  | K{i} -> {i}\n"));
+    }
+    text
+}
+
+/// n個の`Int`のリテラルの腕と`_`の腕を持つ`match`。
+fn match_over_literals(n: usize) -> String {
+    let mut text = String::from("pick : Int -> Int\npick x = match x with\n");
+    for i in 0..n {
+        text.push_str(&format!("  | {i} -> {i}\n"));
+    }
+    text.push_str("  | _ -> 0\n");
+    text
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn a_match_over_many_constructors() {
+    assert_linear(match_over_constructors);
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn a_match_over_many_literals() {
+    assert_linear(match_over_literals);
+}
+
+/// 値を持ったままエフェクトを持つコールバックを呼ぶ関数の輪。どの持ち越しの制約もすべてのメンバーに届くので、
+/// `distinct_carries`がSCCごとに1回でまとめなければならない。
+fn ring_of_effectful_functions(n: usize) -> String {
+    let mut text = String::new();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        text.push_str(&format!(
+            "f{i} : a -> (Unit -> <e> Unit) -> Int -> <Panic | e> a\nf{i} x action n =\n  action ()\n  if n == 0 then x else f{j} x action (n - 1)\n\n"
+        ));
+    }
+    text
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn a_ring_of_effectful_functions() {
+    assert_linear(ring_of_effectful_functions);
+}
+
+/// `ident`をN個の引数に適用する1つの呼び出し。
+fn curried_application(n: usize) -> String {
+    format!(
+        "ident : a -> a\nident x = x\n\nrun : Unit -> Int\nrun () = {}5\n",
+        "ident ".repeat(n)
+    )
+}
+
+/// 引数をN個渡し、最後の1つを渡さない部分適用。
+fn partial_application(n: usize) -> String {
+    format!(
+        "ident : a -> a\nident x = x\n\nrun : Unit -> Int\nrun () =\n  let g = {}\n  g 5\n",
+        "ident ".repeat(n).trim_end()
+    )
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn a_long_curried_application() {
+    assert_linear_deep(curried_application);
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn a_long_partial_application() {
+    assert_linear_deep(partial_application);
+}
+
+/// どの矢印も`multi`の操作を行うので、どの引数も、それより前の矢印をすべてまたぐ。
+fn curried_application_with_a_multi_effect(n: usize) -> String {
+    format!(
+        "effect Choose where\n  multi choose : Unit -> Bool\n\nstep : a -> <Choose> a\nstep x = if choose () then x else x\n\nrun : Unit -> <Choose> Int\nrun () = {}5\n",
+        "step ".repeat(n)
+    )
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn a_long_curried_application_with_a_multi_effect() {
+    assert_linear_deep(curried_application_with_a_multi_effect);
+}

@@ -1,5 +1,7 @@
 //! 式ごとの変換と、呼び出しの引数の個数による場合分け (docs/spec/core-ir.md の eval/apply)。
 
+use std::mem;
+
 use eml_extern::{Extern, ExternRef, ExternType};
 use eml_hir::EvalStep;
 use eml_hir::{
@@ -21,6 +23,9 @@ use super::program::{
 };
 use super::types::{mark, split_arrows};
 use super::{ContinuationForm, Exit, FnLowering, Param};
+
+/// リストのリテラルが、要素を変数に持ったまま組む、数える要素の数の上限 (docs/spec/core-ir.mdの「変換の規則」)。
+const COUNTED_ABOVE: usize = 8;
 
 /// 更新を分ける道。局所変数と、そこから射影でたどる番号 (コンストラクタのフィールドの番号かタプルの要素の番号)
 /// の並びである (docs/spec/core-ir.mdの「変換の規則」)。
@@ -316,6 +321,32 @@ impl FnLowering<'_> {
         let repr = self.type_repr(ty);
         let mark = mark(self.ctx.store, ty, self.ctx.hir);
         self.bind(name, repr, mark, rhs)
+    }
+
+    /// リストの型`list`のセルを、`head`を`tail`の前に置いて作る。
+    fn cons(&mut self, list: TypeId, head: Atom, tail: Atom) -> Atom {
+        let hir = self.ctx.hir;
+        let ctor = self.program.ctor(hir, self.ctx.store, hir.lang.cons);
+        self.bind_typed(
+            "d",
+            list,
+            Rhs::Con {
+                ctor,
+                args: vec![head, tail],
+            },
+        )
+    }
+
+    /// リストのリテラルの型`list`の蓄えを裏返す関数。名前の型引数は要素の型でなく`list`の引数から取るので、
+    /// 名前が同じなら同じコードになる (docs/spec/core-ir.mdの「変換の規則」)。
+    fn list_reverse(&mut self, list: TypeId) -> FnIdx {
+        let TypeKind::Con { args, .. } = self.ctx.store.kind(list) else {
+            unreachable!("a list literal has a `List` type")
+        };
+        let elem = args[0];
+        let name = wrapper_name(self.ctx.store, self.ctx.names, "$list$reverse", &[elem]);
+        self.program
+            .list_reverse(self.ctx.hir, self.ctx.store, name, list, elem)
     }
 
     /// 値として使う extern の参照 `site` ごとの包む関数 (docs/spec/core-ir.md)。型は参照の式の型から取る。extern の
@@ -950,26 +981,45 @@ impl FnLowering<'_> {
                 self.bind_typed("d", ty, Rhs::Con { ctor, args })
             }
             ExprKind::List(elements) => {
-                // 要素を左から評価してから、`Nil` から右の要素の順に `::` を積む。ループで組むので、要素が多くても
-                // スタックは深くならない (docs/spec/core-ir.md の「変換の規則」)
-                let items: Vec<Atom> = elements.iter().map(|&element| self.atom(element)).collect();
+                // 要素を左から評価する。呼び出しかexternを出した要素が`COUNTED_ABOVE`を超えるまでは、値を変数に持ち、
+                // 最後に`Nil`から右の要素の順に`::`を積む。超えたら、持っていた値を順に蓄えに積み、後の要素は評価した
+                // 直後に積んで、最後に蓄えを裏返す。後の呼び出しをまたいで持つのが蓄えの1つだけになり、巻き戻しと
+                // yieldの地点が持つ値が要素の数の2乗にならない。どちらもループで組むので、要素が多くてもスタックは
+                // 深くならない (docs/spec/core-ir.mdの「変換の規則」)
                 let ty = self.ty(id);
-                let hir = self.ctx.hir;
-                let mut list = Atom::Tag(hir[hir.lang.nil].tag);
-                if !items.is_empty() {
-                    let cons = self.program.ctor(hir, self.ctx.store, hir.lang.cons);
-                    for item in items.into_iter().rev() {
-                        list = self.bind_typed(
-                            "d",
-                            ty,
-                            Rhs::Con {
-                                ctor: cons,
-                                args: vec![item, list],
-                            },
-                        );
+                let nil = Atom::Tag(self.ctx.hir[self.ctx.hir.lang.nil].tag);
+                let mut items: Vec<Atom> = Vec::new();
+                let mut counted = 0;
+                let mut acc: Option<Atom> = None;
+                for &element in elements {
+                    let before = self.builder.calls();
+                    let item = self.atom(element);
+                    if self.builder.calls() > before {
+                        counted += 1;
+                    }
+                    if let Some(tail) = acc {
+                        acc = Some(self.cons(ty, item, tail));
+                        continue;
+                    }
+                    items.push(item);
+                    if counted > COUNTED_ABOVE {
+                        let mut tail = nil;
+                        for held in mem::take(&mut items) {
+                            tail = self.cons(ty, held, tail);
+                        }
+                        acc = Some(tail);
                     }
                 }
-                list
+                match acc {
+                    Some(acc) => {
+                        let reverse = self.list_reverse(ty);
+                        self.bind_typed("t", ty, Rhs::call(Call::Direct(reverse, vec![nil, acc])))
+                    }
+                    None => items
+                        .into_iter()
+                        .rev()
+                        .fold(nil, |list, item| self.cons(ty, item, list)),
+                }
             }
             ExprKind::Record { ctor, fields } => {
                 // フィールドの式を書いた順に評価してから、宣言の順に並べて作る

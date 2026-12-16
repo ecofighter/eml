@@ -2658,6 +2658,141 @@ fn a_list_literal_evaluates_left_to_right_and_builds_from_the_right() {
     ");
 }
 
+/// 呼び出しを要素に持つリストのリテラルのプログラム。`g`は`f`の外にあり、translateの後も呼び出しのまま残る。
+fn list_of_calls(elements: &str) -> String {
+    format!(
+        "g : Int -> <Panic> Int\ng x = x + 1\n\nf : Int -> <Panic> List Int\nf x = [{elements}]\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 1))"
+    )
+}
+
+#[test]
+fn a_long_list_literal_of_calls_accumulates_and_reverses() {
+    let elements: Vec<String> = (0..9).map(|i| format!("g {i}")).collect();
+    let ir = core_text(&list_of_calls(&elements.join(", ")), Pass::Translate);
+    insta::assert_snapshot!(function(&ir, "f"), @r#"
+    fn f(x.0: int) -> tobj {
+      let t.1: int = call g(0)
+      let t.2: int = call g(1)
+      let t.3: int = call g(2)
+      let t.4: int = call g(3)
+      let t.5: int = call g(4)
+      let t.6: int = call g(5)
+      let t.7: int = call g(6)
+      let t.8: int = call g(7)
+      let t.9: int = call g(8)
+      let d.10: tobj = con Prelude.List #1(t.1, #0)
+      let d.11: tobj = con Prelude.List #1(t.2, d.10)
+      let d.12: tobj = con Prelude.List #1(t.3, d.11)
+      let d.13: tobj = con Prelude.List #1(t.4, d.12)
+      let d.14: tobj = con Prelude.List #1(t.5, d.13)
+      let d.15: tobj = con Prelude.List #1(t.6, d.14)
+      let d.16: tobj = con Prelude.List #1(t.7, d.15)
+      let d.17: tobj = con Prelude.List #1(t.8, d.16)
+      let d.18: tobj = con Prelude.List #1(t.9, d.17)
+      let t.19: tobj = call "$list$reverse@[Int]"(#0, d.18)
+      return t.19
+    }
+    "#);
+    insta::assert_snapshot!(function(&ir, "$list$reverse@[Int]"), @r#"
+    fn "$list$reverse@[Int]"(acc.0: tobj, xs.1: tobj) -> tobj {
+      switch xs.1 Prelude.List { #0 -> b1, #1(f.2: tobj, f.3: tobj) -> b2 }
+    b1:
+      return acc.0
+    b2:
+      let d.4: tobj = con Prelude.List #1(f.2, acc.0)
+      let t.5: tobj = call "$list$reverse@[Int]"(d.4, f.3)
+      return t.5
+    }
+    "#);
+}
+
+#[test]
+fn a_list_literal_with_eight_calls_builds_from_the_right() {
+    let elements: Vec<String> = (0..8).map(|i| format!("g {i}")).collect();
+    let ir = core_text(&list_of_calls(&elements.join(", ")), Pass::Translate);
+    assert!(!ir.contains("$list$reverse"), "{ir}");
+    insta::assert_snapshot!(function(&ir, "f"), @"
+    fn f(x.0: int) -> tobj {
+      let t.1: int = call g(0)
+      let t.2: int = call g(1)
+      let t.3: int = call g(2)
+      let t.4: int = call g(3)
+      let t.5: int = call g(4)
+      let t.6: int = call g(5)
+      let t.7: int = call g(6)
+      let t.8: int = call g(7)
+      let d.9: tobj = con Prelude.List #1(t.8, #0)
+      let d.10: tobj = con Prelude.List #1(t.7, d.9)
+      let d.11: tobj = con Prelude.List #1(t.6, d.10)
+      let d.12: tobj = con Prelude.List #1(t.5, d.11)
+      let d.13: tobj = con Prelude.List #1(t.4, d.12)
+      let d.14: tobj = con Prelude.List #1(t.3, d.13)
+      let d.15: tobj = con Prelude.List #1(t.2, d.14)
+      let d.16: tobj = con Prelude.List #1(t.1, d.15)
+      return d.16
+    }
+    ");
+}
+
+#[test]
+fn cheap_elements_do_not_count_toward_accumulation() {
+    // 12のリテラルと局所変数は数えず、9つ目の呼び出しで切り替わる。それまで持っていた項は順に積まれ、後の項は
+    // 評価した直後に積まれる
+    let elements =
+        "1, x, g 0, 2, g 1, x, g 2, 3, g 3, g 4, x, 4, g 5, g 6, 5, g 7, g 8, 6, x, 7, 8";
+    let ir = core_text(&list_of_calls(elements), Pass::Translate);
+    insta::assert_snapshot!(function(&ir, "f"), @r#"
+    fn f(x.0: int) -> tobj {
+      let t.1: int = call g(0)
+      let t.2: int = call g(1)
+      let t.3: int = call g(2)
+      let t.4: int = call g(3)
+      let t.5: int = call g(4)
+      let t.6: int = call g(5)
+      let t.7: int = call g(6)
+      let t.8: int = call g(7)
+      let t.9: int = call g(8)
+      let d.10: tobj = con Prelude.List #1(1, #0)
+      let d.11: tobj = con Prelude.List #1(x.0, d.10)
+      let d.12: tobj = con Prelude.List #1(t.1, d.11)
+      let d.13: tobj = con Prelude.List #1(2, d.12)
+      let d.14: tobj = con Prelude.List #1(t.2, d.13)
+      let d.15: tobj = con Prelude.List #1(x.0, d.14)
+      let d.16: tobj = con Prelude.List #1(t.3, d.15)
+      let d.17: tobj = con Prelude.List #1(3, d.16)
+      let d.18: tobj = con Prelude.List #1(t.4, d.17)
+      let d.19: tobj = con Prelude.List #1(t.5, d.18)
+      let d.20: tobj = con Prelude.List #1(x.0, d.19)
+      let d.21: tobj = con Prelude.List #1(4, d.20)
+      let d.22: tobj = con Prelude.List #1(t.6, d.21)
+      let d.23: tobj = con Prelude.List #1(t.7, d.22)
+      let d.24: tobj = con Prelude.List #1(5, d.23)
+      let d.25: tobj = con Prelude.List #1(t.8, d.24)
+      let d.26: tobj = con Prelude.List #1(t.9, d.25)
+      let d.27: tobj = con Prelude.List #1(6, d.26)
+      let d.28: tobj = con Prelude.List #1(x.0, d.27)
+      let d.29: tobj = con Prelude.List #1(7, d.28)
+      let d.30: tobj = con Prelude.List #1(8, d.29)
+      let t.31: tobj = call "$list$reverse@[Int]"(#0, d.30)
+      return t.31
+    }
+    "#);
+}
+
+#[test]
+fn the_reverse_is_named_by_the_list_type() {
+    // 名前の型引数は要素の型でなくリテラルの型の引数から取る。型の規則が要素を1つの型にそろえても、その鍵を固定する
+    let text = "mk_pure : Int -> (Int -> Int)\nmk_pure n = fn x -> n\n\nmk_loud : Int -> (Int -> <Panic> Int)\nmk_loud n = fn x -> if x == n then panic \"n\" else x\n\nfs : Unit -> <Panic> List (Int -> <Panic> Int)\nfs () = [mk_pure 0, mk_loud 1, mk_pure 2, mk_loud 3, mk_pure 4, mk_loud 5, mk_pure 6, mk_loud 7, mk_pure 8]\n\nmain : Unit -> <IO, Panic> Unit\nmain () = drop (fs ())";
+    let ir = core_text(text, Pass::Translate);
+    // 関数の見出しと呼び出しの両方の名前
+    let mut names: Vec<&str> = ir
+        .split('"')
+        .filter(|part| part.starts_with("$list$reverse"))
+        .collect();
+    names.dedup();
+    insta::assert_snapshot!(names.join("\n"), @"$list$reverse@[poly Int -> <Panic> Int]");
+}
+
 #[test]
 fn interpolation_concatenates_after_each_hole() {
     let text = "f : Int -> String -> String\nf x y = \"a\\{x}b\\{y}\"\n\nmain : Unit -> <IO> Unit\nmain () = println (f 1 \"s\")";

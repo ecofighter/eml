@@ -412,3 +412,61 @@ fn a_refutable_local_function_parameter_is_e4003() {
       note: not covered: `None`
     ");
 }
+
+/// `Bool`を`width`個取る`f`の式。`heads`の位置に`True`か`False`を置き、ほかは`_`にする。
+fn bool_equation(width: usize, heads: &[(usize, &str)]) -> String {
+    let mut text = String::from("f");
+    for column in 0..width {
+        let pat = heads
+            .iter()
+            .find(|(at, _)| *at == column)
+            .map_or("_", |(_, head)| head);
+        text.push(' ');
+        text.push_str(pat);
+    }
+    text.push_str(" = 0\n");
+    text
+}
+
+/// `Bool`を`width`個取って`Int`を返す`f`の型。
+fn bool_signature(width: usize) -> String {
+    format!("f : {}Int\n", "Bool -> ".repeat(width))
+}
+
+#[test]
+fn a_catch_all_before_many_complete_columns_stops_at_the_catch_all() {
+    // 最初の式がすべて`_`なので、後の式はどれも届かない。たどりはそこで止まらなければならず、列ごとに
+    // 分けて進むと列の数の指数の時間がかかる
+    let width = 24;
+    let mut text = bool_signature(width);
+    text.push_str(&bool_equation(width, &[]));
+    for column in 0..width {
+        text.push_str(&bool_equation(width, &[(column, "True")]));
+        text.push_str(&bool_equation(width, &[(column, "False")]));
+    }
+    let checked = check(&text);
+    let codes: Vec<String> = checked
+        .diagnostics
+        .iter()
+        .map(|d| d.code.to_string())
+        .collect();
+    assert_eq!(codes.len(), 2 * width, "{codes:?}");
+    assert!(codes.iter().all(|code| code == "E4005"), "{codes:?}");
+}
+
+#[test]
+fn a_pair_diagonal_is_checked_without_exploring_every_column() {
+    // 式jは列jと列j+1が`True`の値だけに合い、最後の式がすべてを受ける。到達を決めないワイルドカードの行だけが
+    // 残る部分行列を飛ばさなければ、列の数の指数の時間がかかる
+    let width = 40;
+    let mut text = bool_signature(width);
+    for column in 0..width - 1 {
+        text.push_str(&bool_equation(
+            width,
+            &[(column, "True"), (column + 1, "True")],
+        ));
+    }
+    text.push_str(&bool_equation(width, &[]));
+    let checked = check(&text);
+    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+}

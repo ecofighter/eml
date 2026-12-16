@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# 見張りの行 (生成したプログラム) を大きさを倍にしながらreleaseビルドの`eml run --load-only`と`eml check`で数え、
+# 倍にしたときのロードの命令の数の比を門と比べる (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。
+# 表は標準出力の1行目から始まり、環境の行は表の後に出す。門を破った行と数えられなかった行は標準エラーに挙げ、1で終わる。
+# 検査の比が2.3を超えた行は警告として挙げるだけで、終了コードを変えない。
+#   bench/compile.sh [--only REGEX]
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=bench/measure.sh
+source "$root/bench/measure.sh"
+bench_require bench/compile.sh
+
+only=""
+if [[ "${1:-}" == --only ]]; then
+  only="${2:?--only にはREGEXが要る}"
+fi
+runs=3
+# 1回の数えの上限 (秒)。最大の大きさの行は長くかかるので、退行した行が長引いても、スクリプトを止めずに失敗として数える
+limit=1800
+max_ratio=2.3
+# 行の名前と大きさの列 (どれも前の2倍)
+rows=(
+  "p 160 320 640"
+  "plist 500 1000 2000"
+  "plist_int 500 1000 2000"
+  "scc 400 800"
+  "scc_fx 400 800 1600"
+  "match_con 256 512 1024 2048"
+  "match_int 512 1024 2048 4096"
+  "curry 200 400 800 1600"
+  "generic 50 100 200 400"
+  "type_params 50 100"
+  "string 1024 2048 4096"
+)
+if [[ -n "$only" ]]; then
+  matched=0
+  for line in "${rows[@]}"; do
+    read -r name _ <<<"$line"
+    if [[ "$name" =~ $only ]]; then matched=1; fi
+  done
+  if (( matched == 0 )); then
+    echo "bench/compile.sh: --only の $only に合う行がない" >&2
+    exit 1
+  fi
+fi
+# 最大のRSSの上限 (KiB)。200 MB = 200,000,000バイトを下回る
+declare -A rss_limit=([plist]=195312)
+
+cargo build --release -p eml_cli --manifest-path "$root/Cargo.toml" >&2
+eml="$root/target/release/eml"
+export EML_WORKERS=1
+unset EML_GUI
+dir="$root/target/bench-compile"
+mkdir -p "$dir"
+
+failures=()
+warnings=()
+
+median() {
+  printf '%s\n' "$@" | sort -n | sed -n "$(( (runs + 1) / 2 ))p"
+}
+
+# ファイル`$1`を数え、LOAD、CHECK、SECONDS、RSSに置く。サブシェルで呼ばないので、失敗しても止まらずに1を返す
+measure() {
+  local file="$1" seconds=() _
+  LOAD="" CHECK="" SECONDS_="" RSS=0
+  bench_count --limit "$limit" "$eml" run --load-only "$file" >/dev/null || return 1
+  LOAD="$BENCH_COUNT"
+  bench_count --limit "$limit" "$eml" check "$file" >/dev/null || return 1
+  CHECK="$BENCH_COUNT"
+  for _ in $(seq "$runs"); do
+    bench_run --limit "$limit" "$eml" run --load-only "$file" >/dev/null || return 1
+    seconds+=("$BENCH_SECONDS")
+    if (( BENCH_RSS > RSS )); then RSS="$BENCH_RSS"; fi
+  done
+  SECONDS_="$(median "${seconds[@]}")"
+}
+
+ratio() {
+  awk -v a="$1" -v b="$2" -v e="${3:-0}" 'BEGIN { printf "%.2f", (a - e) / (b - e) }'
+}
+
+over() {
+  awk -v r="$1" -v m="$max_ratio" 'BEGIN { exit !(r > m) }'
+}
+
+echo "| 行 | 大きさ | ロード (Ir) | 比 | 空を引いた比 | 検査 (Ir) | 検査の比 | 最大のRSS (KiB) | 実時間 (s) |"
+echo "|---|---:|---:|---:|---:|---:|---:|---:|---:|"
+if ! measure "$root/bench/empty.em"; then
+  echo "bench/compile.sh: empty を数えられなかった" >&2
+  exit 1
+fi
+empty="$LOAD"
+echo "| \`empty\` | - | $LOAD | | | $CHECK | | $RSS | $SECONDS_ |"
+for line in "${rows[@]}"; do
+  read -r name sizes <<<"$line"
+  if [[ -n "$only" && ! "$name" =~ $only ]]; then
+    continue
+  fi
+  previous="" previous_check=""
+  for n in $sizes; do
+    file="$dir/$name-$n.em"
+    bash "$root/bench/compile/gen.sh" "$name" "$n" >"$file"
+    if ! measure "$file"; then
+      failures+=("$name $n: 数えられなかった (失敗か上限の${limit}秒)")
+      echo "| \`$name\` | $n | 失敗 | | | | | | |"
+      # 次の大きさとは比べない
+      previous="" previous_check=""
+      continue
+    fi
+    r="" net="" rc=""
+    if [[ -n "$previous" ]]; then
+      r="$(ratio "$LOAD" "$previous")"
+      net="$(ratio "$LOAD" "$previous" "$empty")"
+      rc="$(ratio "$CHECK" "$previous_check")"
+      if over "$r"; then failures+=("$name $n: ロードの比 $r が $max_ratio を超えた"); fi
+      if over "$rc"; then warnings+=("$name $n: 検査の比 $rc が $max_ratio を超えた"); fi
+    fi
+    limit_kib="${rss_limit[$name]:-0}"
+    if (( limit_kib > 0 && RSS > limit_kib )); then
+      failures+=("$name $n: 最大のRSS $RSS KiB が上限 $limit_kib KiB を超えた")
+    fi
+    echo "| \`$name\` | $n | $LOAD | $r | $net | $CHECK | $rc | $RSS | $SECONDS_ |"
+    previous="$LOAD" previous_check="$CHECK"
+  done
+done
+echo
+bench_environment
+if (( ${#warnings[@]} > 0 )); then
+  printf 'bench/compile.sh: 警告: %s\n' "${warnings[@]}" >&2
+fi
+if (( ${#failures[@]} > 0 )); then
+  printf 'bench/compile.sh: %s\n' "${failures[@]}" >&2
+  exit 1
+fi
