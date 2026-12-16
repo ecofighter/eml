@@ -180,7 +180,7 @@ TLS、GUI、実行系の核をemlで書くための機能である。層と`Unsa
 
 ## TLSとGUIをemlで書く形
 
-- TLS: プロトコルの状態機械、鍵の予定の組み立て、レコードの層、信頼できない入力 (DER、X.509、PEM) の解析は、安全なemlで書く。暗号の基本操作と秘密の比較は、aws-lcのlibcryptoから取る。秘密 (トラフィックの秘密、HKDFの出力、ECDHEの結果) はCのメモリにだけ置き、emlは不透明なハンドル`Secret`だけを持つ。Cが埋める公開のバイト列は`ByteBuf.fill`で受け、OSの検証器はCのメモリの中の構造体と`blocking`の呼び出しで呼ぶ。Linuxの道の検証はwebpkiを移す
+- TLS: プロトコルの状態機械、鍵の予定の組み立て、レコードの層、信頼できない入力 (DER、X.509、PEM) の解析は、安全なemlで書く。暗号の基本操作と秘密の比較は、aws-lcのlibcryptoから取る。秘密 (トラフィックの秘密、HKDFの出力、ECDHEの結果) はCのメモリにだけ置き、emlは不透明なハンドル`Secret`だけを持つ。Cが埋める公開のバイト列は`ByteBuf.fill`で受け、OSの検証器はCのメモリの中の構造体と`blocking`の呼び出しで呼ぶ。Linuxの道の検証はwebpkiを移す。今の`Std.Tls`はrustls-platform-verifierを使うので、macOSの`eml`はSecurity.frameworkとCoreFoundationをリンクする。`Std.Tls`を使わないプログラムでも、`eml run`は起動で約1180万命令多くかかり、peak RSSは3〜5 MB増える (Apple M5のmacOSで、`/usr/bin/time -l`の`instructions retired`と最大の常駐メモリを測った。コミットの記録はない)。フレームワークを読み込むことが原因かは確かめていない。emlで書くときに、この起動の費用も扱う
 - GUI: ウィジェットの木、gridの配置、イベントの受け箱、ホストの文脈はどのbackendにも共通で、emlで書く。Qt 6は手で書いたCのshimを通し、AppKitは値渡しの構造体 (`NSRect`など) とコールバック (IMP) を使い、WinUI 3は裸の関数 (vtableの呼び出し) と、`.winmd`から呼び出しを生成する道具を使う
 
 ## 却下した案
@@ -198,7 +198,7 @@ TLS、GUI、実行系の核をemlで書くための機能である。層と`Unsa
 - WinUIだけ命令の列で遅らせる案: 1つのbackendだけ、配置と測り方が違う
 - `eml_heap`の`IoDriver`に`poll_fd`のメソッドを足す案: unixのための読み出しをVerusの検証の内側に置く。具体的なdriverは実行系が持つので、`eml_io`の`RealDriver::poll_fd`で足りる
 - ヒープの外の配列 (OCaml の Bigarray の形): 物体の2つ目の世界ができる。見直す条件は上の「C のハンドル」にある
-- 配列のview: 小さいviewが大きいbufferを生かし続け、物体の2つ目の形を作る ([ロードマップ](roadmap.md)の「実行系」の共有のO(1) の部分文字列の項目と同じ理由)
+- 配列のview: 小さいviewが大きいbufferを生かし続け、物体の2つ目の形を作る ([ロードマップ](roadmap.md)の「実行系」の共有のO(1)の部分文字列の項目と同じ理由)
 - Cの関数の呼び出しにlibffiを使う案: Cへの依存が増え、値をCの型に直す実装が2つになる
 - `fn(ctx, argv: *const Word) -> Word` の形の橋渡し: `eml_clink` を `eml_heap` と `Ctx` に縛り、ヒープの配置を CLIF に写し、プールのスレッドに `Ctx` を求める
 - linker の trait を `eml_extern` か新しい crate に置き、`RunConfig` に持たせる案: 葉の crate に lock と `unsafe` が入る。実装するのは `eml_clink` だけで、テストの linker もただの `Linked` の値で足りる

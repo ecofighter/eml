@@ -19,19 +19,19 @@ emlのコンパイラをemlで書き、そのコンパイラで自分自身を�
 - 機能を足さず、実装の整理だけを行う段は「段の列」に載せない。ただし、「段の列」に載せた段が前提に名指すリファクタの段と、公開のAPIが保証することを変える段は載せる。設計と計画を`docs/plans/`に置くことと、閉じる手順は、ほかの段と同じである
 - `spec/` は段の中で書く。規則を実装するコミットと同じコミットで `spec/` の節を書き、コードのコメントはその節を引く。設計の文書は引かない。段を途中でやめるときは、コードと `spec/` を一緒に戻す
 - テストの変更は、段の設計に、[テスト戦略](../implementation/testing.md) の「テストの変更の運用」の種類 (成否の変更、期待値の変更、機械的な追随) で書く
-- 段の計画は、段の側、優先の種類、裁定、bumpを書く。側は、Rustのstage 0、`compiler/`、`driver/`、`runtime/`と`abi/`、保つRustのどれかである。優先の種類は、(1) セルフホストのコンパイラに要るもの、(2) その性能を左右するもの、(3) TLSとGUIをemlで書くのに要るもの、または道具である。裁定は計画の承認の前に強い助言者から受け、その期限と既定は[セルフホストの設計](selfhost.md)の「未決の論点」にある。bumpは、段の中で`bootstrap/REV`だけを変えるコミットである
+- 段の計画は、段の側、優先の種類、裁定、bumpを書く。側は、[セルフホストの設計](selfhost.md)の「用語」の記号 (stage 0、F、S、R、K、D) で書く。優先の種類は、(1) セルフホストのコンパイラに要るもの、(2) その性能を左右するもの、(3) TLSとGUIをemlで書くのに要るもの、または道具である。裁定は計画の承認の前に強い助言者から受け、その期限と既定は[セルフホストの設計](selfhost.md)の「未決の論点」にある。bumpは、段の中で`bootstrap/REV`だけを変えるコミットである
 - Rustのフロントエンドがある間は、言語の規則とcrateの変え方を、[セルフホストの設計](selfhost.md)の「言語の凍結と移植の間の規則」に従って決める。言語を固めた後に言語の機能が要るときは、まず`compiler/`の中で回避する。回避がおよそ500行を超えるか2つ以上の部品にまたがるときは、段の計画に追加の行 (機能、回避で足りない理由、費用) を書き、計画の承認を合意とする。言語を固めてからタグ`stage0`までの段の計画は、Rustの変更を6種類に分ける「切れ目」の節を持つ
 - Rustのコードが残る間は、Rustのコミットを[セルフホストの設計](selfhost.md)の「Rustの作業」の6種類のどれかにし、最適化をその時期の置き場所に入れる。実行系の核がRustとemlの2つある間は、ABIを変える変更を、両方の核とemlの下ろしに1つのコミットで入れるか、待つ
 - 継ぎ目のIRかshimのC ABIの文法を変えるコミットは、書く側と読む側を一緒に直す。bumpはそれだけのコミットにし、段の中のbumpは、計画に挙げたものと、壊れたバンドルを直す1回だけにする。段の中でbumpが要るときは、その段のブランチのコミットからバンドルを作る。必ずbumpする移り変わりと、移り変わりの3つの場合は、[セルフホストの設計](selfhost.md)の「ブートストラップ」にある
 - 「段の列」の決めた順の段が裁定を待つ間は、順を問わない段 (「段の列」で順は問わないと書いた段) を先に進めてよい。条件つきの段は、門が成り立ったときに、期限より前に進める
-- 段の名前、順番、前提は「段の列」だけが持ち、[セルフホストの設計](selfhost.md)は段を名指さない。selfhost.mdの規則は、守る期間を条件で書く
+- 段の順番と前提は「段の列」だけが持つ。段の名前はこの文書 (「段の列」と「その後の項目」) にだけ書き、[セルフホストの設計](selfhost.md)もほかの文書も段を名指さない。selfhost.mdの規則は、守る期間を条件で書く
 - 段で後に回した項目は、この文書の「その後の項目」に書き、項目の下に「後に回した理由: …。」と「見直す条件: …。」の入れ子の箇条を置く。決めた日と決め手は書かず、閉じるコミットのメッセージに残す
 - 段を閉じるときは、次の順に文書を直し、1つのコミット (`Close <段>`) にまとめる。順序は引用の向きで決めてある
   1. `spec/` を仕上げる。段の名前と「今は〜、後で〜」の予告が残っていないことを確かめる
   2. 計測する。前の表のコミットから`crates/eml_heap`、`crates/eml_lir`、`crates/eml_core_ir`、`std/`、`bench/`のどれかが変わった段だけが対象である。まず`bench/scripts.sh`を流し、実時間が範囲を外れた行があれば`bench/scripts.sh`の大きさを変えて別のコミット (`Resize bench rows`) にする。次に`bench/run.sh`、`bench/heap.sh`、`bench/scripts.sh`をコードの最後のコミットの作業ツリーで流し、[計測の基準](../implementation/benchmarks.md)の「今の数値」の表を入れ替える。段が変えた規則を根拠にしている「所見」は測り直して更新するか消し、今後も判断の根拠になる計測は題名の見出しで足す。`bench/aot.sh`の表と組んだアプリの大きさの表は、前の表のコミットから`crates/eml_runtime`、`crates/eml_sched`、`crates/eml_io`、`crates/eml_native`、`crates/eml_aot`、`crates/eml_heap`、ルートの`Cargo.toml`の`[profile.rtlib]`、`.cargo/rtlib.toml`、`nix/runtime.sh`のどれかが変わった段で測り直す。測れる環境がないときは、表の入れ替えだけを直後の別のコミット (`Measure <段>`) にする。`compiler/`が自分自身を組めるようになった後は、`compiler/`が変わった段も対象にし、自分自身のコンパイルの時間とF1を組み直す時間 ([セルフホストの設計](selfhost.md)の「性能の目標」) も測って表に入れる
   3. [実装の現在地](../implementation/status.md) の範囲と制限を直す
   4. [コンパイラの構成](../implementation/architecture.md) を、crate かパスの構成が変わったときに直す
-  5. [セルフホストの設計](selfhost.md)のうち、この段で成り立った部分を、その節の行き先 (selfhost.mdの「目的と範囲」の表) の`spec/`か`implementation/`へ移し、selfhost.mdから消す。「その後の項目」の、この段を名指す「…まで」の条件を書き直す
+  5. [セルフホストの設計](selfhost.md)のうち、この段で成り立った部分を、その節の行き先 (selfhost.mdの「目的と範囲」の表) へ移し、selfhost.mdから消す。行き先が「消す」の節は、移さずに消す。「その後の項目」の、この段を名指す「…まで」の条件を書き直す
   6. この文書からその段の節を消す。残した項目は「後に回した理由」と「見直す条件」を添えて「その後の項目」へ移し、「前提」に書いた段の名前を項目の名前に直す
   7. [概要](../overview.md)の確定した設計判断の表と、[文書の地図](../README.md)の「文書の地図」の「内容」の欄を、変わった所だけ直す
   8. `CLAUDE.md`を、規則か道しるべが変わったときだけ直す
@@ -45,7 +45,7 @@ emlのコンパイラをemlで書き、そのコンパイラで自分自身を�
 
 #### 第1部: stage 0の完成
 
-Rustの処理系に、emlで書くコンパイラが要る言語の機能と道具を入れ、それを使うemlのプログラムで規模を確かめる。第1部の段がすべて閉じ、3,000行以上のemlのプログラムが`Ref`と`Heap h`、新しいパターン、モジュールの循環、`--root`を使って計画で決めた目標を満たしたとき、`port-base`と`bench-compiler-v2`の遅い方のmergeのコミットにタグ`language-cut`を打ち、言語を固める ([セルフホストの設計](selfhost.md)の「言語の凍結と移植の間の規則」)。最初の3段は、既定では`stage0-scale`、`patterns`、`heap-refs`の順にする。`heap-refs`の裁定は第1部の始めに頼み、`patterns`はその裁定を待つ間に進める。
+Rustの処理系に、emlで書くコンパイラが要る言語の機能と道具を入れ、それを使うemlのプログラムで規模を確かめる。第1部の段がすべて閉じ、3,000行以上のemlのプログラムが`Ref`と`Heap h`、新しいパターン、モジュールの循環、`--root`を使って計画で決めた目標を満たしたとき、`bench-compiler-v2`のmergeのコミットにタグ`language-cut`を打ち、言語を固める ([セルフホストの設計](selfhost.md)の「言語の凍結と移植の間の規則」)。最初の3段は、既定では`stage0-scale`、`patterns`、`heap-refs`の順にする。`heap-refs`の裁定は第1部の始めに頼み、`patterns`はその裁定を待つ間に進める。
 
 - `stage0-scale`: Rustの処理系の、コンパイルの時間が要素の数の2乗で伸びる形を直し、規模の見張りを置く。決めたこと: 呼び出しを要素に持つリストのリテラルを線形にする (今は`plist`の500から1000で、0.53秒から2.43秒、351 MBから1.35 GBに伸びる)。`bench/compile.sh`を足し、見張りの行 (`p160`と`p640`、`plist`の500と1000、`scc`の400と800、256の腕の`match`、カリー化した引数の長い連なり、50と100の型を持つ総称の入れ物、1 MBの文字列のリテラル) を置く。完了は、`plist`の1000と500の読み込みの命令の比が2.3以下、`plist`の2000の最大のRSSが200 MB未満、どの見張りの行も大きさを倍にしたときの比が2.3以下であることである。300の要素を持つ、panicする呼び出しのリテラルのUIの`run`のテストを1つ足す。側はstage 0、優先は(1)。前提: なし。設計: [実装の現在地](../implementation/status.md)の「コンパイルの時間と深さ」
 - `patterns`: ガード (`| p if c ->`)、`as`パターン (`p as x`)、orパターンを入れ、網羅性の検査と決定木の変換を一緒に広げる。順は問わない。決めたこと: orパターンの各枝は、同じ変数を同じ型と線形性で結ぶ。網羅性の検査では、ガードを持つ行はどの値も覆わない。同じ腕の本体は、合流のブロックで1つにする。ガードはエフェクトを持ってよく、キーワードは`if`である。ガードは`Lin`のフィールドを消費しない (型の規則)。今のPerceusが`Lin`のフィールドを`dup`しないのは、決定木の途中で後の行が持ち主を使うフィールドを消費しないことに依るためである ([LIR](../spec/lir.md)の「値の表現」)。側はstage 0、優先は(1)。前提: なし。設計: [網羅性](../spec/exhaustiveness.md)
@@ -63,7 +63,7 @@ Rustの処理系に、emlで書くコンパイラが要る言語の機能と道�
 
 #### 第2部: emlで書いたコンパイラ
 
-Rustのフロントエンドを層ごとにFへ移し、コード生成器との継ぎ目をMach IRにし、FFIとパッケージと層を入れ、実行系の核とCLIをemlに移す。最後にTLSとGUIをemlに移し、Rustはshimだけになる。各段の詳しい設計は、その段の計画で決める。用語 (F、S、R、F1〜F3、バンドル、bump) は[セルフホストの設計](selfhost.md)の「用語」にある。
+Rustのフロントエンドを層ごとにFへ移し、コード生成器との継ぎ目をMach IRにし、FFIとパッケージと層を入れ、実行系の核とCLIをemlに移す。最後にTLSとGUIをemlに移し、Rustはshimだけになる。各段の詳しい設計は、その段の計画で決める。用語 (F、S、R、K、D、F1〜F3、バンドル、bump、側の記号) は[セルフホストの設計](selfhost.md)の「用語」にある。
 
 ##### 移植と凍結
 
@@ -80,7 +80,7 @@ Rustのフロントエンドを層ごとにFへ移し、コード生成器との
 - `port-lir`: LIRのパス、verifier、印刷をFに移す。決めたこと: LIRのパスが固まる。`debug lir --after <パス>`がパスごとにバイトごとに等しく、FのLIRのテキストがコーパスでstage 0と等しい。verifierはフロントエンドの旗`--check-ir`の下で動き、CIとテストの走らせ手では入れる。印刷は見出しを持つ。パスのユニットテストを移す。側はF、優先は(1)。前提: `port-evidence`。設計: [セルフホストの設計](selfhost.md)の「継ぎ目」
 - `self-compile`: Fが自分自身を組む。決めたこと: 4つの対象で、F1、F2、F3がemlの作ったobjectで等しい。閉じるときに、移植の測った速さで残りの見積もりを直し、[計測の基準](../implementation/benchmarks.md)の「今の数値」に自分自身のコンパイルの時間を足し、その前書きの測り直す段の一覧に`compiler/`を足す。側はF、優先は(1)。前提: `port-lir`。設計: [セルフホストの設計](selfhost.md)の「ブートストラップ」
 - `repl-seam`: REPLの入力をFに渡す継ぎ目をSに作る。順は問わないが、`repl-front`より前に閉じる。決めたこと: SがREPLのセッションを持ち、Fは入力ごとの要求に答え、後の要求の出力が依る状態を持たない。固まったcrateには、Sの側の継ぎ目の作業として入れる。側はS、優先は(1)。前提: `front-seam`。設計: [セルフホストの設計](selfhost.md)の「継ぎ目」
-- `repl-front`: UIテスト、REPLのやり取り、`bench/`をFを通して流す。決めたこと: 4つの対象で、`--front F2`を通した出力がstage 0と同じである。CLI、REPL、フォーマッタ、LSPは同じdriverの層を通る。側はF、優先は(1)。前提: `self-compile`、`repl-seam`。設計: [セルフホストの設計](selfhost.md)の「移植の構成」
+- `repl-front`: UIテスト、REPLのやり取り、`bench/`をFを通して流す。決めたこと: 4つの対象で、`--front F2`を通した出力がstage 0と同じである。CLI、REPL、フォーマッタ、LSPは同じ`Driver/`の層を通る。側はF、優先は(1)。前提: `self-compile`、`repl-seam`。設計: [セルフホストの設計](selfhost.md)の「移植の構成」
 - `stage0-tag`: Rustのフロントエンドを最後に持つリビジョンにタグ`stage0`を打ち、最初のバンドルを作る。決めたこと: タグは固定した入力からオフラインで組み直せる。バンドル0、objectの要約値、`bootstrap/REV`、`nix/bootstrap.sh`を作り、Windowsのリンクの行に`/Brepro`を足し、手元でホストの対象向けにバンドルを作れることを確かめる。移していないユニットテストを消す一覧を、成否の変更として1つずつ挙げる。正しさだけを求め、性能は求めない。この段の後、stage 0は何も受けない。bump: 中に1つ (`bootstrap/REV`を最初のバンドルに向け、組み方を前のバンドルからに替える)。側はSと仕組み、優先は(1)。前提: `repl-front`。設計: [セルフホストの設計](selfhost.md)の「ブートストラップ」
 - `selfhost-perf`: emlで書いたコンパイラの性能の目標を満たす。決めたこと: 読み込みの時間 (stdと1000行で300 ms未満) と量 (命令がstage 0の5倍以下、RSSが3倍以下) を満たす。パスの最適化をFに入れてよい。F1を組み直す時間を記録し、基準の機械 (既定はmacOSの開発機) で30秒を超えたら、`separate-compilation`を`front-retire`の直後に進める。「その後の項目」のemlで書いたコンパイラを名指す項目を、測った割合とともに書き直す。移植の測った速さで、残りの計画を見積もり直す。側はF、優先は(2)。前提: `stage0-tag`。設計: [セルフホストの設計](selfhost.md)の「性能の目標」
 - `front-retire`: Rustのフロントエンドとパスを消し、Fを既定のフロントエンドにする。決めたこと: `eml_syntax`、`eml_hir`、`eml_types`、`eml_core_ir`とLIRのパスを消す。`Session`は`FrontEnd`を動かし、既定のフロントエンドはFである。`eml check`、`eml fmt`、`eml lsp`をFへ回す。`nix/crate-graph.sh`の表、[文書の地図](../README.md)の「読む順」、`CLAUDE.md`の構成の図を直す。selfhost.mdのブートストラップの部分を`docs/implementation/bootstrap.md`へ、フロントエンドの手順と`bootstrap/REV`の形を[ビルド](../spec/build.md)へ移し、「言語の凍結と移植の間の規則」を消す。側はS、優先は(1)。前提: `selfhost-perf`。設計: [セルフホストの設計](selfhost.md)の「ブートストラップ」
@@ -101,7 +101,7 @@ FFIの低い層の機能、パッケージ、層をFに入れる。下ろしがe
 
 - `ffi-core`: 信頼の形 (`Unsafe`と`trust`)、`Ptr`と`CFn`、Cのスカラーの読み書き、幅の決まった整数と`errno`、`ByteBuf`を入れる。決めたこと: 形は[FFIと拡張の設計](ffi.md)の「低い層の機能」のとおりである。`ByteBuf`は層0で、`compiler/`は次のbumpの後に使える。`unsafe`の許しは木の規則 (std、`runtime/`、`driver/`、スクリプトかREPLの入りのパッケージ) で決める。裁定: 誰が`Unsafe`を持てるか。側はF、優先は(1)。前提: `port-lower`。設計: [FFIと拡張の設計](ffi.md)の「低い層の機能」
 - `ffi-layout`: Cの配置、静的な変数、`CBox`、貸し、NULで終わる文字列を入れる。決めたこと: 不透明な配置は層1である。貸す閉包は`once`で、行は{IO, Panic, Unsafe}に含まれる。`blocking`の行は`CBox`を受け、`Ptr`、`CFn`、`calls_back`を断る。`Std.Ffi`の`with_cstring`、`of_cstring`、`with_utf16`などをemlで書く。Cの構造体は、配置をこの段で、値渡しを`ffi-struct-abi`で入れる。NULで終わる文字列は、利用者の`extern "C"`で渡せるようにする。側はF、優先は(1)。前提: `ffi-core`。設計: [FFIと拡張の設計](ffi.md)の「低い層の機能」
-- `packages`: パッケージとmanifestを入れ、木をパッケージ`compiler`、`driver`、`runtime`、`abi`にする。決めたこと: パッケージはDAGをなし、強連結成分はディレクトリに、ディレクトリはパッケージに含まれる。importを解く順 (利用者の根、パッケージ、std)、orphan規則をパッケージ単位に広げるか、再エクスポート`pub import`を決める。`unsafe`の許しをmanifestに移す。bump: 中に1つ (読み手を入れ、ブランチのバンドルでbumpし、それから木を動かす)。側はF、優先は(1)。前提: `driver-std`。設計: [セルフホストの設計](selfhost.md)の「パッケージ、ビルドの道具、stdの層」
+- `packages`: パッケージとmanifestを入れ、木をパッケージ`compiler`、`driver`、`runtime`、`abi`にする。決めたこと: パッケージはDAGをなし、強連結成分はディレクトリに、ディレクトリはパッケージに含まれる。importを解く順 (利用者の根、パッケージ、std)、orphan規則をパッケージ単位に広げるか、再エクスポート`pub import`を決める。`unsafe`の許しをmanifestに移す。裁定: 能力のファイルの書き方。bump: 中に1つ (読み手を入れ、ブランチのバンドルでbumpし、それから木を動かす)。側はF、優先は(1)。前提: `driver-std`。設計: [セルフホストの設計](selfhost.md)の「パッケージ、ビルドの道具、stdの層」
 - `tiers`: 層を入れる。決めたこと: 能力`internal`、`builtin`、`kernel`の意味、ツールチェーンの根の`toolchain`、`--toolchain-root` (唯一の上書きで、安全の境界ではない。stdはこれから読まない)、`pub(internal)`、予約した根`Std.Internal`と`Rt`、ツールチェーンのパッケージのimportが利用者の根を見ないこと、E1033の一般化、E1032の拡張、[モジュールと名前解決](../spec/modules.md)に書く公開の範囲の順、根のパッケージの暗の`unsafe`、場合Aの保留の行の`Unsafe`を入れる。降格は成否の変更として挙げる。この段の中ではbumpせず、`compiler/`、`driver/`、`abi/`は層の構文をまだ使わない。次のbumpが移り変わりになる。裁定: 保留の行と`Unsafe`の最終の表、能力の決め方。側はF、優先は(1)。前提: `packages`。設計: [セルフホストの設計](selfhost.md)の「層とFFIの規則」
 - `eml-pkg`: ビルドの道具`eml pkg`の最初の形を作る。順は問わない。決めたこと: 依存の解決とロックのファイルを入れ、`compiler/tests/`をRustの走らせ手から移す。側はF、道具。前提: `packages`。設計: [セルフホストの設計](selfhost.md)の「パッケージ、ビルドの道具、stdの層」
 - `ffi-callbacks`: 同期のコールバックと`Root`を入れる。決めたこと: `extern "C" export`とトランポリン、`calls_back`の行、入れ子のエントリ、コールバックの根の表を入れる。比べる関数を渡すAPI (`qsort`)、ソルバー、訪問のAPIが使う。裁定: 入れ子のエントリと貸しの窓の健全さ。側はF、優先は(3)。前提: `ffi-layout`。設計: [FFIと拡張の設計](ffi.md)の「低い層の機能」
@@ -119,10 +119,10 @@ FFIの低い層の機能、パッケージ、層をFに入れる。下ろしがe
 - `steps-eml`: スケジューラの決めること (`eml_steps`) をemlに移す。決めたこと: `Unsafe`のない安全なemlで書く。探索器がemlの版をどの範囲でも動かし、Rustの版と同じ効果を求める。今の14の主張は実行できる述語にする。側はK、優先は(1)。前提: `rt-core`、`kernel-sanitize`。設計: [スケジューラ](../spec/scheduler.md)の「証明すること」
 - `heap-eml`: ヒープ (`eml_heap`) をemlに移す。決めたこと: 核の行と、それを覆う確かめを書く。その後の項目の`release_ok`、`Heap::release`の順、大きい物体の留めの項目を、この段で閉じるか書き直す。側はK、優先は(1)。前提: `rt-core`、`kernel-sanitize`。設計: [オブジェクトモデル](../spec/object-model.md)の「証明すること」
 - `sched-runtime-eml`: スケジューラ、実行系のエントリと行、`eml_io`、プロセスの層、`eml_prof`のsamplerをemlに移す。決めたこと: 受け渡しのAPIは、`runtime`のただ1つの公開のmoduleである。`Std.Tls`と`Std.Gui`の腕は、`tls`と`gui`の変種にだけリンクする1つのRustの葉のstaticlib (`eml_tls`と`eml_gui`) を、小さなC ABIで呼ぶ。「FFIがまだない」で足したexternの行を移す。その後の項目の`read_into`と、熱いエントリの`catch_unwind`の項目を、この段で書き直す。裁定: 1つのプロセスの2つのrunを、この段の計画の前に受ける (既定はFを子として起こし、2つ目のrunを作らない)。側はK、優先は(1)。前提: `steps-eml`、`heap-eml`。設計: [セルフホストの設計](selfhost.md)の「実行系の移植」
-- `kernel-swap`: emlの核を既定にする。決めたこと: 核のsanitizerの実行が綺麗で、認められていればThreadSanitizerの実行を含む。閉じた後に差分の窓を置く。窓は、4つの対象で全体のテストを20回以上、std、下ろし、Mach IR、実行系に触れる3つ以上のmergeした段にまたがって流し、差の失敗が0であることである。窓は順を問わない段 (TLSとGUIの移植、道具) で満たし、`jit-host`を始める前に終える。bump: 後に1つ。側はK、優先は(1)。前提: `sched-runtime-eml`、`kernel-sanitize`。設計: [セルフホストの設計](selfhost.md)の「実行系の移植」
+- `kernel-swap`: emlの核を既定にする。決めたこと: 核のsanitizerの実行が綺麗で、認められていればThreadSanitizerの実行を含む。閉じた後に差分の窓を置く。窓は、4つの対象で全体のテストを20回以上、std、下ろし、Mach IR、実行系に触れる3つ以上のmergeした段にまたがって流し、差の失敗が0であることである。窓は順を問わない段 (TLSとGUIの移植、道具) で満たし、`jit-host`を始める前に終える。およそ1か月で満たせないときは、窓の数を利用者が決める。bump: 後に1つ。側はK、優先は(1)。前提: `sched-runtime-eml`、`kernel-sanitize`。設計: [セルフホストの設計](selfhost.md)の「実行系の移植」
 - `jit-host`: JITのhostをemlのプロセスの層に書き、shimにC ABIの面を付ける。決めたこと: shimのC ABIの面はおよそ15から20のエントリで、ほかのRustのstaticlibをリンクする間は共有のライブラリである。shimのコードを動かす`Unsafe`の場所は1つである。Fを同じプロセスで動かす形を選ぶときは、大域の状態を調べる。プロセスの層の面を入れ、ブランチのバンドルでbumpしてから、CLIがそれを使う。完了は、hostを通した`run`、`build`、`repl`のUI、REPL、`bench/`の出力がSの道と同じで、同じMach IRのobjectがバイトごとに等しく、1つのプロセスでrunが1つであることである。裁定: エンジンの約束の書き直し、実行系とshimを1つのリンクの単位にすること。bump: プロセスの層の面の後に1つ。側はKとD、優先は(1)。前提: `kernel-swap`と差分の窓、`port-lower`、`ffi-core`。設計: [セルフホストの設計](selfhost.md)の「1つの実行ファイルへ」
 - `driver-eml`: CLIを`driver/`にemlで書き、`eml`を1つの実行ファイルにする。決めたこと: すべてのサブコマンド、旗、終了コード、REPLの端末、リンクの手順 (`Std.Exec`)、FFIの`dlopen`による`--link`、`prof`を書く。UIテストの走らせ手を`driver/`に書き、スナップショットを1対1で移す (期待値は変えない)。`eml_cli`、`eml_jit`、`eml_aot`、`eml_clink`、`eml_test_support`、`eml_diagnostics`を消す。組み方を[セルフホストの設計](selfhost.md)の「ブートストラップ」の、CLIをemlで書いた後の形に替える。その後の項目の`perf`のmapの項目を書き直す。裁定: エンジンの約束の文を仕上げる。bump: `jit-host`との間に1つ。側はD、優先は(1)。前提: `jit-host`、`ffi-layout`、`ffi-bare`。設計: [セルフホストの設計](selfhost.md)の「1つの実行ファイルへ」
-- `rust-kernel-retire`: Rustの核を消す。決めたこと: 差分の窓、`driver-eml`、核の門 (`kernel-sanitize`の実行を含む) がそろってから消す。`eml_heap`、`eml_steps`、`eml_sched`、`eml_io`、`eml_runtime`、`eml_rtlib`、`eml_prof`と、`eml_cabi`の残りを消し、Verus、Miri、nightlyのRustが去る。TLSとGUIの葉のstaticlibは残す。`crates/eml_heap/CLAUDE.md`を核の門に替える。その後の項目の、エントリの後始末のTLSの項目を書き直す。閉じるときに、自前のコード生成器の引き金を確かめる。bump: 後に1つ。側はS、優先は(1)。前提: `kernel-swap`、`driver-eml`。設計: [セルフホストの設計](selfhost.md)の「実行系の移植」
+- `rust-kernel-retire`: Rustの核を消す。決めたこと: 差分の窓、`driver-eml`、核の門 (`kernel-sanitize`の実行を含む) がそろってから消す。`eml_heap`、`eml_steps`、`eml_sched`、`eml_io`、`eml_runtime`、`eml_rtlib`、`eml_prof`と、`eml_cabi`の残りを消し、Verus、Miri、nightlyのRustが去る。TLSとGUIの葉のstaticlibは残す。`crates/eml_heap/CLAUDE.md`を核の門に替える。その後の項目の、エントリの後始末のTLSの項目を書き直す。閉じるときに、自前のコード生成器の引き金を確かめる。裁定: 前もって組んだshimをバンドルに入れること。bump: 後に1つ。側はS、優先は(1)。前提: `kernel-swap`、`driver-eml`。設計: [セルフホストの設計](selfhost.md)の「実行系の移植」
 
 ##### TLSとGUI
 
@@ -143,10 +143,10 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - `lsp-core`: LSPのサーバと診断を作り、使っていないimportを警告する。順は問わない。決めたこと: 診断の構造体を、LSPの診断とcode actionに変える。stdのモジュールもimportを書いたモジュールからだけ使えるので、使っていないimportを警告できる。側はF、道具。前提: `query-engine`、`fmt`、`eml-pkg`。設計: [セルフホストの設計](selfhost.md)の「道具」
 - `lsp-navigation`: hover、定義、参照、doc commentを入れる。順は問わない。決めたこと: doc commentのtriviaへの付け方を決め、ドキュメントの生成とhoverが使う。文書の道具は層0と層1だけを挙げる。側はF、道具。前提: `lsp-core`。設計: [セルフホストの設計](selfhost.md)の「道具」
 - `lsp-completion`: 補完と仮置きの式を入れる。順は問わない。決めたこと: どの型にもなる仮置きの式 (typed hole) を入れ、網羅されていない`match`と等式のfix (E4001の枝の追加、E4002の等式の追加) を一緒に入れる。側はF、道具。前提: `lsp-core`。設計: [診断の出し方](../implementation/diagnostics.md)の「網羅性の診断」
-- `separate-compilation`: ネイティブのコードを関数ごとに使い回す。順は問わないが、F1を組み直す時間が基準の機械で30秒を超えたら、`front-retire`の直後に進める。決めたこと: 鍵は[ネイティブ化の設計](native.md)の「AOTと配布」のとおりである。AOTのobjectを使い回すときは、プログラムに1つずつあるデータに記号を付け、objectごとの補助の関数をリンクごとに1つにする。パッケージを単位にした使い回しは`eml-pkg-cache`が足す。側はF、優先は(2)。前提: `front-retire`。設計: [ネイティブ化の設計](native.md)の「AOTと配布」
+- `separate-compilation`: ネイティブのコードを関数ごとに使い回す。順は問わないが、F1を組み直す時間が基準の機械で30秒を超えたら、`front-retire`の直後に進める。決めたこと: 鍵、リンクの形、入れる順は[ネイティブ化の設計](native.md)の「AOTと配布」のとおりで、プログラムに1つずつあるデータに記号を付け、objectごとの補助の関数をリンクごとに1つにし、stdのコンパイル済みの関数から使い回す。パッケージを単位にした使い回しは`eml-pkg-cache`が足す。側はF、優先は(2)。前提: `front-retire`。設計: [ネイティブ化の設計](native.md)の「AOTと配布」
 - `eml-pkg-cache`: ビルドの道具に、組んだものの置き場を足す。順は問わない。決めたこと: パッケージを単位にし、使い回しの鍵を使う。側はF、道具。前提: `separate-compilation`、`eml-pkg`。設計: [セルフホストの設計](selfhost.md)の「パッケージ、ビルドの道具、stdの層」
 - `app-start-exit`: 組んだアプリの速い終わり方と、定数を静的なデータにすることを入れる。条件つき。決めたこと: 門は、emlで書いたコンパイラで測って、終わりの片付けが実時間の5%以上か、始まりの初期化が3 ms以上であることである。期限は`abi-module`の前である。定数を静的なデータにすると、objectを書く側がヒープの物体のもう1つの作り手になるので、ヒープの約束と合わせて設計する。側はS、優先は(2)。前提: `self-compile`。設計: [ネイティブの実行系](../spec/native.md)の「アプリの始まり」
-- `heap-pages`: 小さい物体のページをOSに返し、級をまたいで使い回す。条件つき。決めたこと: 門は、移した部品のうち最も大きいものをFで組み、リポジトリのstdとテストで動かして、(級ごとの最大のときに持つページの和) / (使うページの数の最大) が1.3を超えることである。期限は`abi-module`の前で、間に合わなければ`heap-eml`の中で行う。既定の設計は、実行系が選ぶ地点での掃除で、確保と解放の道とページの配置は変えない。側はR、優先は(2)。前提: `port-base`。設計: [オブジェクトモデル](../spec/object-model.md)の「ページ」
+- `heap-pages`: 小さい物体のページをOSに返し、級をまたいで使い回す。条件つき。決めたこと: 門は、移した部品のうち最も大きいものをFで組み、リポジトリのstdとテストで動かして、(級ごとの最大のときに持つページの和) / (使うページの数の最大) が1.3を超えることである。期限は`abi-module`の前で、間に合わなければ`heap-eml`の中で行う。既定の設計は、実行系が選ぶ地点での掃除で、確保と解放の道とページの配置は変えない。`RunStats`はバイト数を持たないので、まず速いモードでページのバイト数と級ごとのページ数を読む手段を足す。今は空いたページをほかの級に使わず、12の級を順に使った計測では、1つの級で同じ仕事をしたときの8倍のページを持った。側はR、優先は(2)。前提: `port-base`。設計: [オブジェクトモデル](../spec/object-model.md)の「ページ」
 - `free-chain`: 実行系の中の解放の連鎖の費用を減らす。条件つき。決めたこと: 門は、移した部品のプロファイルで、解放の連鎖 (`eml_rt_decref_slow`、`drain_from`、`free_box`) が実行の分の8%以上を占めることである。期限は`abi-module`の前で、間に合わなければ`heap-eml`の中で行う。候補は、`eml_heap`の中の1ブロックあたりの道を短くすることと、形の分かる物体の連鎖を生成したコードでたどることである。側はR、優先は(2)。前提: `port-base`。設計: [オブジェクトモデル](../spec/object-model.md)の「核の操作」
 - `lowering-perf`: 下ろしの段の最適化を入れる。条件つきで、繰り返す。決めたこと: 門は、「その後の項目」の下ろしの項目の見直す条件である。`mach-seam`が閉じるまではRustに、`port-lower`の後はFに入れ、その間は入れない。ABIを変える項目は、核が2つある間は両方の核に入れるときだけ入れる。側はSかF、優先は(2)。前提: `bench-compiler-v2`。設計: [ネイティブ化の設計](native.md)の「展開と最適化の前提」
 
@@ -319,7 +319,7 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - 部分文字列の探索のアルゴリズム: `String.find_from`と`Bytes.find_from`は、先頭のバイトを`find_byte`で探してから比べる。最悪の場合は、探す列の長さと探す範囲の長さの積に比例する時間がかかる ([標準ライブラリ](../spec/stdlib.md)の「`Bytes`」の`find`)。stdに並ぶとは約束しない。stdの2倍を超えたら、同じexternの行の中でTwo-Wayにする
   - 後に回した理由: `bench/heap.sh`の`find-sub`は`str::contains`の1.33倍の命令で、予算の1.6の中にあった (Apple M5のmacOSの`instructions retired`、eed02d2で記録した`bench/heap.sh`の表)。
   - 見直す条件: `find-sub`が`str::contains`の2倍を超えたとき。
-- 共有のO(1) の部分文字列 (view): 今は切り出しがいつも写し、viewを作らない ([オブジェクトモデル](../spec/object-model.md)の「バイト列と文字列」)
+- 共有のO(1)の部分文字列 (view): 今は切り出しがいつも写し、viewを作らない ([オブジェクトモデル](../spec/object-model.md)の「バイト列と文字列」)
   - 後に回した理由: viewは、小さいviewが大きいbufferを生かし続け、読むたびに依存した読みが増え、物体の2つ目の形を作る。写す量は`Bytes.append_slice`で抑えられる。リストに入れたviewは一様な位置の構造体なので、箱になる。そのため、「構造体のフィールドを親の物体に並べること」かそれと同じ仕組みがないと、viewは写しを除いても確保は除かない。
   - 見直す条件: 共有のO(1)の部分文字列が要る用途が出たとき。または、`String.slice`とその結果の解放が`logstat`の実時間の15%を超えたとき。
 - `eml_heap`の`release_ok`の、残す子の条件: `Heap::release`のVerusの事前条件は、どの残す子も`lin`ビットを持たないことを求めるが、Safetyの文と`spec/`は`is_last`が偽のときだけ求める
