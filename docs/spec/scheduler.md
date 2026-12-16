@@ -448,7 +448,7 @@ runの結果の終了コードは`eml_runtime::process::exit_code`が決める�
 
 runは、成功すると`Finished { stats, exit, workers, placed_tasks, pinned_tasks, holds_raised, holds_lowered, claims, join_waits, reorders }`を返す。`stats`は下の`RunStats`で、`exit`は`exit`で終わったときの終了コード (`Option<i64>`。終わりの欄から読む。「runの終わり」)、`workers`はそのrunが始めに作ったworkerの数 (メインのworkerは数えない)、`placed_tasks`はほかのworkerに置いた`Async`のタスクの数、`pinned_tasks`は固定して始めたタスクの数 ([タスク](tasks.md)の「`Async`のタスク」) である。ほかの欄の意味は「runの手順」の`counts`にある。
 
-`RunStats`は、実行の仕事の回数と、同時に生きていたヒープの物体の数の最大である。検査モードだけで数え、速いモードの欄は0のままである。実行時エラーとリークのときは返さない。欄は次の22で、`peak_objects`以外が仕事の回数である。
+`RunStats`は、実行の仕事の回数と、同時に生きていたヒープの物体の数の最大である。検査モードだけで数え、速いモードの欄は0のままである。実行時エラーとリークのときは返さない。欄は次の23で、`peak_objects`以外が仕事の回数である。
 
 - `evidence_steps`: 節の呼び出しの`ev_lookup`、中断の届け先を探す`ev_find`、`evv_mask`がたどった`evv`の節点の数。今有効なhandlerの数で決まり、呼び出しの深さにはよらない。検査モードの`evv_mask`は、合うevidenceが足りずに誤りを返したときは数えない ([オブジェクトモデル](object-model.md)の「速いモードと検査モード」)。出どころは`Ctx`の`CtxStats`である
 - `yields`: `yield_to` を実行した回数。すぐに再開する操作は yield しないので数えない。中断 (`yield_abort` と `exit`) は yield でないので数えない。出どころは `CtxStats` である
@@ -468,6 +468,7 @@ runは、成功すると`Finished { stats, exit, workers, placed_tasks, pinned_t
 - `cancels`: 取り消しが届いた回数。待つ前に取り消しを見つけた `park`、`park_time`、`park_drain`、`park_send`、`park_recv`、`park_io`、`park_io_until`、`park_signal`、mail の処理が外した待ちと取り消しを頼んだ操作の待ち、取り消しで再開する `yield_now` (速い道が譲る `reschedule` は数えない)、仕事の後で `Cancelled` に替えた `compute` の再開、真を返した `cancel_point`、偽を返した `claim_scope` を数える ([タスク](tasks.md)の「取り消しの届け方」)。登録表が数える
 - `timers`: `await_time` と `await_io_until` が求めた、`ms` が正の待ちの数。待つ前に取り消しが見つかった待ちは数えない。`await_io_until` で操作がもう終わっていて輪に載せなかった待ちと、`io_wait_until` の速い道で続けた待ちも数える。予定した仮想のシグナルは数えない ([タスク](tasks.md)の「時間の待ち」)。登録表の `park_time`、`park_io_until`、`op_ready` が数える
 - `shared_objects`: `share` が rc を負にした物体の数。すでに共有の物体は数えない。`par` の fork、`compute` の `fork_job`、`Async` のタスクの始めが、渡す閉包とセッションの根に印を付けるときと、タスクの結果を `finish_ok` が預けるときと、channel の `push_raw` が品物に印を付けるときに増える。出どころは `Heap` の `Stats` の `shared` である
+- `promotions`: `par`のforkを昇格した回数 ([ネイティブの実行系](native.md)の「`par`」)。今のforkはすぐに昇格するので、forkの回数に等しい。昇格 (`par::promote`) がworkerの構造体で数える
 - `channel_ops`: `Std.Chan` の速い道が品物を積んだ回数と取った回数の和。登録表の `push_raw` と `pop_raw` が数える
 - `channel_waits`: `send` と `recv` が継続を `park_send`、`park_recv` に渡した回数。すぐ再開する待ちも数え、`parks` にも数える
 - `channels_swept`: run の終わりの `sweep_all` が放した channel の数。閉じなかった channel と、閉じても品物の残った channel を数える。閉じて空になってその場で放した channel は数えない
@@ -482,7 +483,7 @@ runは、成功すると`Finished { stats, exit, workers, placed_tasks, pinned_t
 | `Net.read_chunk` (`_within` も)、ほかの buffer | 2 (読めるようになるのを待つ操作と読み)。読めるようになる前に取り消した読みと、読めるようになる前に期限が来た読みと、読めるようになるのを待つ操作が受け付けで誤りに終わった読み (本物の driver の覗きがリセットの誤りを返したときなど) は 1。本物の driver では期限が読みの途中に来ることもあり、そのときは 2。`Net.read_chunk` がストリームの buffer の残りから返したときは 0 |
 | `Net.read_line` (`_within` も) | 読みの1周ごとに、ストリームの buffer に空きがあれば 1、なければ 2。空きのない最後の周が、読めるようになる前に取り消されたか、期限が来たか、読めるようになるのを待つ操作が受け付けで誤りに終わったときは、その周は 1。ストリームの buffer にもう1行あったときは 0 |
 
-取り消しが届かず、channel の操作も待ちもない run では、`tasks`、`parks`、`timers`、`dropped_failures`、`shared_objects`、`channels_swept`、`completions` の欄はスケジュールの方針によらない。`completions` は出した操作の数で決まり、テストの driver では seed が混ぜるのは1回の決着で終わった操作の順だけである。ただし、データのある端の `ms` が 0 以下の期限の読みは例外で、待ち始める前に読みが終わったかで `completions` も結果も変わる ([標準ライブラリ](stdlib.md) の「`Std.Net`」)。channel を使う run では、待つかどうかと、送り手が参照を持ち続けた品物の裏返しが順で変わり、仕事の回数と `parks`、`shared_objects` がそれに従う。そうした run でもスケジュールによらないのは `tasks`、`timers`、`dropped_failures`、`completions` で、`channels_swept` は次の条件のときだけである。`tasks` と `timers` はプログラムが決め (`timers` は、操作がもう終わっていた期限の待ちも数えるため)、`dropped_failures` は最初の失敗がどれかによらないので、この3つはタスクの順で変わらない。`channels_swept` は run の終わりに閉じていないか品物の残った channel の数で、どの channel が閉じずに残るか、品物が残るかがプログラムで決まるときだけ、タスクの順で変わらない。`try_send` の成否や、受け手が早く止まるかが順で変わると、残る品物も変わる。
+取り消しが届かず、channelの操作も待ちもないrunでは、`tasks`、`parks`、`timers`、`dropped_failures`、`shared_objects`、`promotions`、`channels_swept`、`completions`の欄はスケジュールの方針によらない。`completions`は出した操作の数で決まり、テストのdriverではseedが混ぜるのは1回の決着で終わった操作の順だけである。ただし、データのある端の`ms`が0以下の期限の読みは例外で、待ち始める前に読みが終わったかで`completions`も結果も変わる ([標準ライブラリ](stdlib.md)の「`Std.Net`」)。channelを使うrunでは、待つかどうかと、送り手が参照を持ち続けた品物の裏返しが順で変わり、仕事の回数と`parks`、`shared_objects`がそれに従う。そうしたrunでもスケジュールによらないのは`tasks`、`timers`、`dropped_failures`、`completions`で、`channels_swept`は次の条件のときだけである。`tasks`と`timers`はプログラムが決め (`timers`は、操作がもう終わっていた期限の待ちも数えるため)、`dropped_failures`は最初の失敗がどれかによらないので、この3つはタスクの順で変わらない。`channels_swept`はrunの終わりに閉じていないか品物の残ったchannelの数で、どのchannelが閉じずに残るか、品物が残るかがプログラムで決まるときだけ、タスクの順で変わらない。`try_send`の成否や、受け手が早く止まるかが順で変わると、残る品物も変わる。
 
 driverの操作を使うrunでは、仕事の回数 (`evidence_steps`、`yields`、`rc_increments`、`allocations`など) もスケジュールで変わる。操作が受け付けで終わるかが順で変わり、終わった操作の待ちはperformも切り替えもしないためである。`parks`と`completions`は上のとおり変わらない。
 

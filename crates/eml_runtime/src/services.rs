@@ -1,7 +1,7 @@
 //! 生成したコードが冷たい道で呼ぶサービス (docs/spec/native.mdの「安全点」、「巻き戻しの地点」、「externの失敗」)。
 #![allow(unsafe_code)]
 
-use eml_heap::{ArithFault, Ctx, Fault, IDLE, Mode, Raised, Stop, Word};
+use eml_heap::{ArithFault, BEAT, Ctx, Fault, IDLE, Mode, Raised, Stop, Word};
 use eml_sched::error::{CodeAt, RunFault};
 use eml_steps::limit::{self, Hit, Probe, Site};
 
@@ -12,6 +12,7 @@ use crate::image::{
     NO_EFFECT, RAISE_BOTTOM, RAISE_IO, RAISE_NONE, RAISE_PANIC,
 };
 use crate::limits::{self, DEPTH_MESSAGE, IO_RESOURCE_LIMIT, Limit};
+use crate::par;
 use crate::worker::{self, Bottom, Running, Worker};
 use eml_sched::error::RuntimeError;
 use eml_sched::job::Root;
@@ -210,7 +211,8 @@ unsafe fn decide<M: Mode>(ctx: &mut Ctx<M>, at: Option<CodeAt>, site: Site) -> R
         // 拍は何も求めない戻りでだけ打つ。上限の失敗を置く道と止まる道は、拍に届かない
         // (docs/spec/native.mdの「時計」)
         if ctx.clock() < 0 {
-            beat(ctx)?;
+            // SAFETY: 呼ぶ側の約束
+            unsafe { beat(ctx) }?;
         }
         return Ok(false);
     }
@@ -228,11 +230,22 @@ unsafe fn decide<M: Mode>(ctx: &mut Ctx<M>, at: Option<CodeAt>, site: Site) -> R
     }
 }
 
-/// 時計が尽きた入口の拍。昇格を待つforkがまだないので、時計を`IDLE`に戻すだけである (docs/spec/native.mdの「時計」)。
+/// 時計が尽きた入口の拍。輪が空でなくyieldの途中でなければ、いちばん古いforkを昇格する。その後、輪が空でなければ
+/// 時計を`BEAT`に、空なら`IDLE`にする (docs/spec/native.mdの「時計」)。
+///
+/// # Safety
+/// `eml_rt_safepoint`と同じ。
 #[cold]
 #[inline(never)]
-fn beat<M: Mode>(ctx: &mut Ctx<M>) -> Result<(), Fatal> {
-    ctx.set_clock(IDLE);
+unsafe fn beat<M: Mode>(ctx: &mut Ctx<M>) -> Result<(), Fatal> {
+    // SAFETY: 呼ぶ側の約束
+    let (worker, ctx) = unsafe { worker::split(ctx) };
+    if worker.latent.len() > 0 && ctx.yielding() == 0 {
+        // SAFETY: 呼ぶ側の約束により`ctx`は関数の入口の状態で、`heap_mut`の前提を守っている。yieldの途中でないことは
+        // 上で確かめた。輪の記録は、このworkerのjoinしていないforkの生きている記録である
+        unsafe { par::promote(worker, ctx) }?;
+    }
+    ctx.set_clock(if worker.latent.len() > 0 { BEAT } else { IDLE });
     Ok(())
 }
 

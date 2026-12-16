@@ -50,8 +50,10 @@ struct Unwind<'a> {
 }
 
 impl<'a, M: Module> FnLower<'a, '_, M> {
-    /// Cの関数`id`の文`let var = extern f(args)`。まず範囲の確かめをすべて済ませ、次に借りた物体を貸して関数を呼び、
-    /// 最後に結果を値にする。
+    /// Cの関数`id`の文`let var = extern f(args)`。まず時計を確かめ、`BEAT`以下なら`eml_rt_flush`で昇格前のforkを
+    /// すべて昇格する。次に範囲の確かめをすべて済ませ、借りた物体を貸して関数を呼び、最後に結果を値にする。Cの関数は
+    /// 時計を数えないので、その前に昇格すれば、長く走るCの関数の間も右の子をほかのworkerが取れる
+    /// (docs/spec/native.mdの「Cの関数の呼び出し」)。
     pub(super) fn c_row(
         &mut self,
         block: BlockId,
@@ -60,6 +62,7 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         id: CFnId,
         args: &[Atom],
     ) {
+        self.flush_latent();
         let program = self.callees.program;
         let function = &program.c_functions[id.0 as usize];
         let row = function.row();
@@ -123,6 +126,19 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
             }
         };
         self.bind(var, value);
+    }
+
+    /// 時計が`BEAT`以下なら、冷たい側で`eml_rt_flush`を呼んで元の道へ戻る。確かめは引数の範囲の確かめと貸し出しより前に
+    /// 置くので、昇格は文の境目で起こり、貸した物体を持たない (docs/spec/native.mdの「Cの関数の呼び出し」)。
+    fn flush_latent(&mut self) {
+        let flush = self.cold_block();
+        let call = self.b.create_block();
+        let due = mem::clock_due(&mut self.b, self.ctx);
+        self.b.ins().brif(due, flush, &[], call, &[]);
+        self.b.switch_to_block(flush);
+        self.call_entry("eml_rt_flush", &[]);
+        self.b.ins().jump(call, &[]);
+        self.b.switch_to_block(call);
     }
 
     /// `blocking`のCの関数`id`の受け付けの文`let var = extern submit f(args)`。同期の呼び出しと同じく範囲の確かめを

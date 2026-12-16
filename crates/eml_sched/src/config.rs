@@ -45,6 +45,8 @@ pub struct RunStats {
     pub timers: u64,
     /// `share` が rc を負にした物体の数。
     pub shared_objects: u64,
+    /// `par`のforkを昇格した回数 (docs/spec/scheduler.mdの「`RunStats`」)。
+    pub promotions: u64,
     /// `Std.Chan` の速い道が品物を積んだ回数と取った回数の和。
     pub channel_ops: u64,
     /// `send` と `recv` が継続を `park_send`、`park_recv` に渡した回数。`parks` にも数える。
@@ -59,7 +61,7 @@ pub struct RunStats {
 impl RunStats {
     /// 欄の名前と値を宣言の順に返す。`eml run --stats` の出力はこれを並べるだけなので、欄を足したらここにも足す
     /// (長さの型が数の食い違いを止める)。
-    pub fn fields(&self) -> [(&'static str, u64); 22] {
+    pub fn fields(&self) -> [(&'static str, u64); 23] {
         [
             ("evidence_steps", self.evidence_steps),
             ("yields", self.yields),
@@ -79,6 +81,7 @@ impl RunStats {
             ("cancels", self.cancels),
             ("timers", self.timers),
             ("shared_objects", self.shared_objects),
+            ("promotions", self.promotions),
             ("channel_ops", self.channel_ops),
             ("channel_waits", self.channel_waits),
             ("channels_swept", self.channels_swept),

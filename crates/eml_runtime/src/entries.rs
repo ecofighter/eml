@@ -660,7 +660,10 @@ mod tests {
                 ],
                 Class::Reuse,
             ),
-            (&["eml_rt_fork", "eml_rt_left", "eml_rt_join"], Class::Task),
+            (
+                &["eml_rt_fork", "eml_rt_left", "eml_rt_join", "eml_rt_flush"],
+                Class::Task,
+            ),
         ];
         let symbols: Vec<&str> = crate::entries::<Fast>().map(|e| e.symbol).collect();
         for (names, _) in named {

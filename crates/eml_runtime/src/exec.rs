@@ -7,7 +7,7 @@
 
 use std::mem::ManuallyDrop;
 
-use eml_heap::{Ctx, Word};
+use eml_heap::{Ctx, IDLE, Word};
 use eml_sched::cells;
 use eml_sched::core::WorkerCore;
 use eml_sched::error::{CodeAt, RunFault, RuntimeError};
@@ -281,6 +281,10 @@ unsafe fn opened<M: Engine>(
         ctx,
         limits::of_item(matches!(kind, Running::Task(_))),
     );
+    // 昇格前のforkの輪は、項の始めに中身に触れずに空にする。致命的に戻った項の輪は切られたフレームを指したままなので、
+    // これが次に読まれる前の初期化を兼ねる (docs/spec/native.mdの「`par`」)
+    worker.latent.reset();
+    ctx.set_clock(IDLE);
     Ok(door)
 }
 
@@ -421,6 +425,13 @@ unsafe fn returned<M: Engine>(
     // 仕事の項の底は`par`の子の底と同じで、捕まえるハンドラのない`Panic`を仕事の終わりに入れる。取られた`par`の子は、
     // その場で動いた子と同じ境目の確かめを通る。`compute`の仕事も、左の子のない`par`の右の子と同じ形で動くので、
     // 同じ確かめを通る (docs/spec/native.mdの「`par`」)。ほかの項の底は、底までの中断をrunの終わり方にする
+    // 項は戻る前に自分のしたforkをどれもjoinするので、普通に戻った項の輪は空である。そうでなければ生成したコードの形が
+    // 崩れているので、どのビルドでも確かめる (docs/spec/native.mdの「`par`」)
+    if worker.latent.len() != 0 {
+        return Err(Ended::Error(internal(
+            "an item returns with a fork it did not join",
+        )));
+    }
     let carried = if let Running::Job(_) = worker.cur.kind {
         // SAFETY: 呼ぶ側の約束。`worker.bottom`は、あればこの項の中で置いたものである
         unsafe { par::boundary(ctx, worker) }.map_err(|f| Ended::Error(self::fault(f)))?

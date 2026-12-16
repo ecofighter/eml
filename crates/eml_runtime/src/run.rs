@@ -696,6 +696,7 @@ fn fold(
         cancels,
         timers,
         shared_objects,
+        promotions,
         channel_ops,
         channel_waits,
         channels_swept,
@@ -719,6 +720,7 @@ fn fold(
     c(&mut stats.cancels, cancels);
     c(&mut stats.timers, timers);
     c(&mut stats.shared_objects, shared_objects);
+    c(&mut stats.promotions, promotions);
     c(&mut stats.channel_ops, channel_ops);
     c(&mut stats.channel_waits, channel_waits);
     c(&mut stats.channels_swept, channels_swept);

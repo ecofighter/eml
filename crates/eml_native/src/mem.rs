@@ -8,8 +8,8 @@ use cranelift_codegen::ir::{
 use cranelift_frontend::FunctionBuilder;
 use eml_heap::rc::{DECREF_FAST_BIAS, DECREF_FAST_SPAN, DUP_FAST_BIAS, DUP_FAST_SPAN};
 use eml_heap::{
-    CTX_CLOCK, CTX_FAULT, CTX_STACK_LIMIT, CTX_STOP, CTX_YIELD_ABORT, CTX_YIELD_TARGET, Kind, Meta,
-    Word, layout,
+    BEAT, CTX_CLOCK, CTX_FAULT, CTX_STACK_LIMIT, CTX_STOP, CTX_YIELD_ABORT, CTX_YIELD_TARGET, Kind,
+    Meta, Word, layout,
 };
 use eml_lir::Shape;
 
@@ -401,6 +401,16 @@ pub fn tick(b: &mut FunctionBuilder, ctx: Value) -> Value {
     b.ins()
         .store(MemFlagsData::trusted(), next, ctx, CTX_CLOCK as i32);
     b.ins().icmp_imm_s(IntCC::SignedLessThan, next, 0)
+}
+
+/// `ctx`の時計が`BEAT`以下なら0でない。不変条件により、そのとき輪には昇格前のforkがある。`blocking`でない利用者の
+/// Cの関数を呼ぶ前の確かめで、時計を読むのは`tick`とここだけである。時計は書かない (docs/spec/native.mdの「時計」)。
+pub fn clock_due(b: &mut FunctionBuilder, ctx: Value) -> Value {
+    let clock = b
+        .ins()
+        .load(types::I64, MemFlagsData::trusted(), ctx, CTX_CLOCK as i32);
+    b.ins()
+        .icmp_imm_s(IntCC::SignedLessThanOrEqual, clock, BEAT)
 }
 
 /// `ctx`の`stack_limit`。スタックポインタがこれより下なら、深さの上限を超えている (docs/spec/native.md の「安全点」)。

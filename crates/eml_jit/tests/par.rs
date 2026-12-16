@@ -196,7 +196,7 @@ fn one(p.0: unit) -> tobj {
     assert!(f.find(&fault).unwrap() > join, "{f}");
     insta::assert_snapshot!(f, @"
     function %f:f(i64, i64) -> i64 tail {
-        ss0 = explicit_slot 56, align = 8
+        ss0 = explicit_slot 64, align = 8
         gv0 = symbol colocated %v:one
         sig0 = (i64, i64) -> i64 tail
         sig1 = (i64, i64, i64) -> i64 tail

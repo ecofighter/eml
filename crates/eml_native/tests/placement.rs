@@ -808,6 +808,61 @@ fn the_clock_has_one_store_site() {
     );
 }
 
+/// 生成したコードが`ctx`の時計を読む所は、入口の安全点の数えと、`blocking`でない利用者のCの関数を呼ぶ前の確かめの
+/// 2つだけである。時計を読むのは`mem::tick`と`mem::clock_due`だけで、`clock_due`を呼ぶのは`lower/c.rs`だけである
+/// (docs/spec/native.mdの「時計」)。
+#[test]
+fn the_clock_is_read_at_two_sites() {
+    let sources = native();
+    let clock_loads: Vec<&str> = sources
+        .iter()
+        .flat_map(|source| {
+            source
+                .code
+                .match_indices("ins().load(")
+                .filter(|&(at, _)| {
+                    source.code[at..]
+                        // 末尾の式で終わる関数の後ろを読まないよう、`}`でも切る
+                        .split([';', '}'])
+                        .next()
+                        .is_some_and(|s| s.contains("CTX_CLOCK"))
+                })
+                .map(|_| source.path.as_str())
+        })
+        .collect();
+    assert_eq!(
+        clock_loads,
+        ["mem.rs", "mem.rs"],
+        "only mem::tick and mem::clock_due load the clock ({NATIVE})"
+    );
+    let mem = &sources
+        .iter()
+        .find(|source| source.path == "mem.rs")
+        .expect("no mem.rs")
+        .code;
+    for helper in ["tick", "clock_due"] {
+        assert_eq!(
+            count(fn_body(mem, helper), "ins().load(", false),
+            1,
+            "mem::{helper} loads the clock once ({NATIVE})"
+        );
+    }
+    assert_eq!(
+        count(fn_body(mem, "clock_due"), "ins().store(", false),
+        0,
+        "mem::clock_due does not store the clock ({NATIVE})"
+    );
+    let n: usize = sources
+        .iter()
+        .map(|source| count(&source.code, "clock_due", true))
+        .sum();
+    assert_eq!(
+        (n, files_with(&sources, "clock_due", true)),
+        (2, vec!["lower/c.rs".to_string(), "mem.rs".to_string()]),
+        "clock_due is named only by its definition and its one call ({NATIVE})"
+    );
+}
+
 /// 生成したコードがヒープの物体へ書く所は4つである。インラインの`dup`と`decref`の数のストア (`lower/rc.rs`)、
 /// 割り当てた直後の`con`とクロージャの欄のストア (`alloc_con`)、reuseした`con`の欄のストア (`lower/data.rs`)、
 /// 速いコードのガードした`Set`の行の要素のストア (`lower/guarded.rs`) である (docs/spec/native.mdの「検査モード」)。
