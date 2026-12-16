@@ -525,12 +525,16 @@ impl BodyCheck<'_, '_> {
         }
     }
 
-    /// 各枝のパターンを scrutinee の型で検査する。期待する型があれば枝の本体をその型で検査し、なければ最初の枝の型を
+    /// 各枝のパターンを scrutinee の型で検査し、ガードを `Bool` で検査する。期待する型があれば枝の本体をその型で検査し、なければ最初の枝の型を
     /// 推論して後の枝をそれに合わせる (`if` と同じ)。
     fn match_expr(&mut self, scrutinee: ExprId, arms: &[MatchArm], expectation: Expectation) -> Ty {
         let scrutinee_ty = self.infer_expr(scrutinee);
         for arm in arms {
             self.bind_pat(arm.pat, scrutinee_ty);
+        }
+        let bool = self.table.bool;
+        for guard in arms.iter().filter_map(|arm| arm.guard) {
+            self.check_expr(guard, bool, Origin::Guard);
         }
         match expectation {
             Expectation::Has(expected, origin) => {

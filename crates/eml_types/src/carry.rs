@@ -287,13 +287,26 @@ impl Carrying<'_, '_> {
             ExprKind::Match {
                 scrutinee, arms, ..
             } => {
+                // 腕を後ろからたどり、`rest`に後の腕の入口で生きている値を集める。ガードが偽なら照合は後の腕へ進むので、
+                // ガードの呼び出しは、その腕の本体が使う値に加えて、後の腕が使う値と照合している値をまたぐ。ガードは
+                // その場でたどる (docs/spec/effects.md の「継続の多重度と持ち越し規則」)
                 let after = live.clone();
-                for arm in arms {
+                let held = self.evaluated(*scrutinee);
+                let mut rest = Live::new();
+                for arm in arms.iter().rev() {
                     let mut arm_live = after.clone();
                     self.expr(arm.body, &mut arm_live);
+                    if let Some(guard) = arm.guard {
+                        arm_live.extend(rest.iter().copied());
+                        arm_live.insert(held);
+                        self.expr(guard, &mut arm_live);
+                    }
                     self.unbind(arm.pat, &mut arm_live);
-                    live.extend(arm_live);
+                    rest.extend(arm_live);
                 }
+                live.extend(rest);
+                // 照合している値は scrutinee の評価で生まれる
+                live.remove(&held);
                 self.expr(*scrutinee, live);
             }
             ExprKind::Tuple(elements) => self.parts(elements, live),

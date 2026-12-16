@@ -1087,7 +1087,14 @@ fn a_member_beside_a_self_recursive_one_is_named() {
 /// 集め、`行:列 [名前, …]` の行に呼び出しの位置の順で並べる。診断のないプログラムだけを受ける。
 fn implicit_drops(text: &str) -> String {
     let checked = check(text);
-    assert_eq!(short_text(checked.files(), &checked.diagnostics), "");
+    // ガードの変換はまだないので、ガードを持つ`match`はE0004だけを受ける
+    let other: Vec<_> = checked
+        .diagnostics
+        .iter()
+        .filter(|d| d.code != eml_diagnostics::NOT_YET_SUPPORTED)
+        .cloned()
+        .collect();
+    assert_eq!(short_text(checked.files(), &other), "");
     let program = &checked.program;
     let mut rows = Vec::new();
     for (id, _) in program.functions() {
@@ -1338,4 +1345,139 @@ fn wildcard_in_a_later_alternative_is_e3004() {
       note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
       help: bind it to a name and pass the name to `drop`
     ");
+}
+
+/// ガードの例が使う、ファイルを読むだけの条件と、`Lin`の値を持つ`Option`。
+const GUARD: &str = "import FileIn\n\ndata Opt a = | No | Has a\n\nready : Int -> Bool\nready n = n > 0\n\nopen_ok : FileIn.FileIn -> <IO> Bool\nopen_ok f =\n  FileIn.close f\n  True\n\n";
+
+fn guarded(rest: &str) -> String {
+    plain(&format!("{GUARD}{rest}"))
+}
+
+#[test]
+fn guard_using_a_linear_pattern_variable_is_e3009() {
+    // ガードが使う外の局所の値は`Unr`でなければならない (docs/spec/linearity.md の「ガード」)
+    let rest = "go : Unit -> <IO> Unit\ngo () =\n  match Has (FileIn.open \"a\") with\n    | Has f if open_ok f -> FileIn.close f\n    | Has f -> FileIn.close f\n    | No -> ()";
+    insta::assert_snapshot!(guarded(rest), @"
+    E0004 16:16 guards are not supported yet
+      16:16 this is implemented in a later stage
+    E3009 16:24 `f` is used in a guard, but it is not `Unr`
+      16:24 `f` is used here
+      16:16 this guard may be false
+      note: when a guard is false, the next arms still need the values it used, so a guard can only use values that may be used any number of times
+      help: use `f` in the body of the arm instead
+    ");
+}
+
+#[test]
+fn guard_using_an_outer_linear_is_e3009() {
+    let rest = "go : Int -> <IO, Panic> Unit\ngo n =\n  let f = FileIn.open \"a\"\n  match n with\n    | 0 if open_ok f -> ()\n    | _ -> FileIn.close f";
+    insta::assert_snapshot!(guarded(rest), @"
+    E3003 15:7 `f` must be used exactly once, but some paths do not use it
+      15:7 `f` is bound here
+      17:25 this branch does not use `f`
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: pass `f` to `drop`
+    E0004 17:12 guards are not supported yet
+      17:12 this is implemented in a later stage
+    E3009 17:20 `f` is used in a guard, but it is not `Unr`
+      17:20 `f` is used here
+      17:12 this guard may be false
+      note: when a guard is false, the next arms still need the values it used, so a guard can only use values that may be used any number of times
+      help: use `f` in the body of the arm instead
+    ");
+}
+
+#[test]
+fn a_lin_local_used_in_a_guard_and_the_body_is_e3009_only() {
+    // ガードの中の使いは腕の使いに数えないので、E3002を重ねない
+    let rest = "go : Int -> <IO, Panic> Unit\ngo n =\n  let f = FileIn.open \"a\"\n  match n with\n    | 0 if open_ok f -> FileIn.close f\n    | _ -> FileIn.close f";
+    insta::assert_snapshot!(guarded(rest), @"
+    E0004 17:12 guards are not supported yet
+      17:12 this is implemented in a later stage
+    E3009 17:20 `f` is used in a guard, but it is not `Unr`
+      17:20 `f` is used here
+      17:12 this guard may be false
+      note: when a guard is false, the next arms still need the values it used, so a guard can only use values that may be used any number of times
+      help: use `f` in the body of the arm instead
+    ");
+}
+
+#[test]
+fn pattern_variables_count_in_the_body_only() {
+    // 腕のパターンの変数は本体の中だけで数える。`g`は2つ目の腕の本体で使わないのでE3003になる
+    let rest = "go : Int -> <IO, Panic> Unit\ngo n =\n  match Has (FileIn.open \"a\") with\n    | Has f if ready n -> FileIn.close f\n    | Has g if ready (n + 1) -> ()\n    | Has h -> FileIn.close h\n    | No -> ()";
+    insta::assert_snapshot!(guarded(rest), @"
+    E0004 16:16 guards are not supported yet
+      16:16 this is implemented in a later stage
+    E3003 17:11 `g` must be used exactly once, but it is not used
+      17:11 `g` is bound here
+      17:35 `g` is not used before the end of this scope
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: pass `g` to `drop`
+    E0004 17:16 guards are not supported yet
+      17:16 this is implemented in a later stage
+    ");
+}
+
+#[test]
+fn guard_taking_an_array_variable_is_e3009() {
+    let rest = "import MutArray\nimport Array\n\nempty : MutArray Int -> Bool\nempty a = Array.length (MutArray.freeze a) == 0\n\npick : Int -> <Panic> Int\npick n =\n  var a = MutArray.make 2 0\n  match n with\n    | 0 if empty a -> 0\n    | _ -> Array.length (MutArray.freeze a)";
+    insta::assert_snapshot!(plain(rest), @"
+    E0004 11:12 guards are not supported yet
+      11:12 this is implemented in a later stage
+    E3009 11:18 the array variable `a` cannot be taken in a guard
+      11:18 `a` is taken here
+      11:12 this guard may be false
+      note: when a guard is false, the next arms still need the values it used, so a guard can only use values that may be used any number of times
+      help: read `a` with indexing in the guard, or take it in the body of the arm
+    ");
+}
+
+#[test]
+fn guard_indexing_an_array_variable_is_fine() {
+    // `var`の上の添字は取り出しでないので、ガードの中でも書ける
+    let rest = "import MutArray\nimport Array\n\npick : Int -> <Panic> Int\npick n =\n  var a = MutArray.make 2 0\n  let m = match n with\n    | i if a[i] > 0 -> 1\n    | _ -> 0\n  m + Array.length (MutArray.freeze a)";
+    insta::assert_snapshot!(plain(rest), @"
+    E0004 8:12 guards are not supported yet
+      8:12 this is implemented in a later stage
+    ");
+}
+
+#[test]
+fn guard_using_a_once_continuation_is_e3009() {
+    let rest = "twice : Unit -> Int\ntwice () =\n  handle ask () with\n    | ctl ask () k -> match 0 with\n      | _ if k 1 > 0 -> k 0\n      | _ -> k 2";
+    insta::assert_snapshot!(diagnostics(rest), @"
+    E0004 13:14 guards are not supported yet
+      13:14 this is implemented in a later stage
+    E3009 13:14 `k` is used in a guard, but it is not `Unr`
+      13:14 `k` is used here
+      13:14 this guard may be false
+      note: when a guard is false, the next arms still need the values it used, so a guard can only use values that may be used any number of times
+      help: use `k` in the body of the arm instead
+    ");
+}
+
+#[test]
+fn guard_using_a_local_function_that_captures_a_lin_is_e3009() {
+    let rest = "go : Int -> <IO, Panic> Unit\ngo n =\n  let f = FileIn.open \"a\"\n  let ok m =\n    FileIn.close f\n    m > 0\n  match n with\n    | 0 if ok n -> drop ok\n    | _ -> drop ok";
+    insta::assert_snapshot!(guarded(rest), @"
+    E0004 20:12 guards are not supported yet
+      20:12 this is implemented in a later stage
+    E3009 20:12 `ok` is used in a guard, but it is not `Unr`
+      20:12 `ok` is used here
+      20:12 this guard may be false
+      note: when a guard is false, the next arms still need the values it used, so a guard can only use values that may be used any number of times
+      help: use `ok` in the body of the arm instead
+    ");
+}
+
+#[test]
+fn a_diverging_guard_drops_no_outer_locals() {
+    // ガードの中の戻らない呼び出しは、ガードの中で結んだ局所だけを手放す。外の`n`は、`$guardN`の引数で、外の
+    // フレームが持つ (docs/spec/linearity.md の「ガード」)
+    let text = format!(
+        "import FileIn\n{FAIL}pick : Int -> <Fail, IO> Int\npick n = match n with\n  | 0 if (if n > 1 then n > 2 else fail \"x\") -> 1\n  | 1 if (let h = FileIn.open \"a\" in fail \"y\") -> 2\n  | _ -> 0"
+    );
+    insta::assert_snapshot!(implicit_drops(&text), @"8:38 [h]");
 }

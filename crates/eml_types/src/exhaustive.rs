@@ -17,6 +17,8 @@ use crate::{BodyTypes, TypeStore, TypedProgram, codes};
 const SHOWN: usize = 3;
 
 const LET_LABEL: &str = "`let` needs a pattern that matches every value";
+/// ガードを持つ腕があるE4001とE4002の注記 (docs/spec/exhaustiveness.md の「検査パス」)。
+const GUARD_NOTE: &str = "an arm with a guard does not count toward covering a value";
 const PARAMETER_LABEL: &str = "a parameter needs a pattern that matches every value";
 
 pub(crate) fn check(program: &Program, typed: &TypedProgram) -> Vec<Diagnostic> {
@@ -64,10 +66,12 @@ type Row = Vec<Pat>;
 /// 行列の行。`index`は腕の番号である。`relevant`が偽の行は、`_`の頭のまま完全でない列で特殊化された行で、
 /// その到達は既定の行列のほうで決まる。だから、例を求めずに`relevant`な行を持たない部分行列はたどらなくてよい。
 /// `alt`は、この行がorパターンを開いて選んだ選択肢の、`Reached::alts`への添字である (0は選んでいない)。
+/// `guarded`はガードを持つ腕の行で、値を覆わない。
 struct Line {
     pats: Vec<Pat>,
     index: usize,
     relevant: bool,
+    guarded: bool,
     alt: u32,
 }
 
@@ -199,7 +203,7 @@ impl<'a> Exhaustive<'a> {
         let Some(signature_name) = function.signature_name_range else {
             return;
         };
-        let (rows, patterns) = match &self.body.exprs[self.body.root].kind {
+        let (rows, patterns, guarded) = match &self.body.exprs[self.body.root].kind {
             ExprKind::Match {
                 arms,
                 source: MatchSource::Equations,
@@ -216,15 +220,19 @@ impl<'a> Exhaustive<'a> {
                     };
                     rows.push(row);
                 }
-                (rows, arms.iter().map(|arm| arm.pat).collect())
+                (
+                    rows,
+                    arms.iter().map(|arm| arm.pat).collect(),
+                    arms.iter().map(|arm| arm.guard.is_some()).collect(),
+                )
             }
             _ => match self.row(&self.body.params) {
-                Some(row) => (vec![row], Vec::new()),
+                Some(row) => (vec![row], Vec::new(), Vec::new()),
                 None => return,
             },
         };
         let width = self.body.params.len();
-        let Some((reached, missing)) = self.analyze(rows, width) else {
+        let Some((reached, missing)) = self.analyze(rows, &guarded, width) else {
             return;
         };
         let unreachable: Vec<PatId> = reached
@@ -284,8 +292,11 @@ impl<'a> Exhaustive<'a> {
                 "this equation does not match every argument",
             ));
         }
-        self.diagnostics
-            .push(diagnostic.with_note(not_covered(&examples)));
+        diagnostic = diagnostic.with_note(not_covered(&examples));
+        if guarded.contains(&true) {
+            diagnostic = diagnostic.with_note(GUARD_NOTE);
+        }
+        self.diagnostics.push(diagnostic);
     }
 
     /// 等式の `match` の枝のパターンを、引数ごとの欄の行にする。脱糖は、引数が2つ以上ならタプル、1つならその
@@ -369,6 +380,15 @@ impl<'a> Exhaustive<'a> {
     }
 
     fn match_expr(&mut self, range: TextRange, scrutinee: ExprId, arms: &[MatchArm]) {
+        // ガードの変換はまだないので、ガードはここでE0004にする。網羅性の検査が早く戻る場合も出すため、先に出す。
+        // 型と線形性の検査はガードを通すので、その診断は出る
+        for guard in arms.iter().filter_map(|arm| arm.guard) {
+            self.diagnostics.push(Diagnostic::not_yet_supported(
+                self.file,
+                self.body.exprs[guard].range,
+                "guards are not supported yet",
+            ));
+        }
         // 腕のない `match` は構文の誤りの後にしか現れず、報告済みである。ここで網羅性を調べると `_` の漏れを重ねて
         // 報告してしまう (docs/spec/diagnostics.md の「連鎖する診断の抑止」)
         if arms.is_empty() {
@@ -390,7 +410,8 @@ impl<'a> Exhaustive<'a> {
         else {
             return;
         };
-        let Some((reached, missing)) = self.analyze(rows, 1) else {
+        let guarded: Vec<bool> = arms.iter().map(|arm| arm.guard.is_some()).collect();
+        let Some((reached, missing)) = self.analyze(rows, &guarded, 1) else {
             return;
         };
         let unreachable: Vec<PatId> = reached
@@ -421,14 +442,16 @@ impl<'a> Exhaustive<'a> {
         // `match` 式の範囲は `match` のキーワードから始まる
         let keyword = TextRange::at(range.start(), TextSize::of("match"));
         let examples: Vec<String> = missing.iter().map(|row| self.show(&row[0])).collect();
-        self.diagnostics.push(
-            Diagnostic::error(
-                codes::NON_EXHAUSTIVE_MATCH,
-                "`match` does not cover every value",
-                Label::new(self.file, keyword, "no arm matches some values"),
-            )
-            .with_note(not_covered(&examples)),
-        );
+        let mut diagnostic = Diagnostic::error(
+            codes::NON_EXHAUSTIVE_MATCH,
+            "`match` does not cover every value",
+            Label::new(self.file, keyword, "no arm matches some values"),
+        )
+        .with_note(not_covered(&examples));
+        if guarded.contains(&true) {
+            diagnostic = diagnostic.with_note(GUARD_NOTE);
+        }
+        self.diagnostics.push(diagnostic);
     }
 
     /// 値を1つ受けるだけの束縛のパターン。届かないorの選択肢は、`match`の腕と同じくE4004にする。
@@ -436,7 +459,7 @@ impl<'a> Exhaustive<'a> {
         let Some(row) = self.pat(pat).map(|pat| vec![pat]) else {
             return;
         };
-        let Some((reached, missing)) = self.analyze(vec![row], 1) else {
+        let Some((reached, missing)) = self.analyze(vec![row], &[], 1) else {
             return;
         };
         for pat in reached.unreachable_alternatives() {
@@ -509,7 +532,13 @@ impl<'a> Exhaustive<'a> {
     }
 
     /// 行ごとの到達と、漏れの例。混ざった位置があれば`None`である。
-    fn analyze(&self, rows: Vec<Row>, width: usize) -> Option<(Reached, Vec<Row>)> {
+    /// `guarded`は、ガードを持つ行の添字である。
+    fn analyze(
+        &self,
+        rows: Vec<Row>,
+        guarded: &[bool],
+        width: usize,
+    ) -> Option<(Reached, Vec<Row>)> {
         if self.mixed(&rows, width) {
             return None;
         }
@@ -521,6 +550,7 @@ impl<'a> Exhaustive<'a> {
                 pats,
                 index,
                 relevant: true,
+                guarded: guarded.get(index).copied().unwrap_or(false),
                 alt: 0,
             })
             .collect();
@@ -614,17 +644,24 @@ impl<'a> Exhaustive<'a> {
     /// コンストラクタごとに調べる。そうでない列は、現れたコンストラクタごとに届く行のためだけに調べ、既定の行列で
     /// 残りの列の例を作り、欠けたコンストラクタか`_`を頭に付ける。
     /// 先頭の列にorパターンがあれば、列を読む前にその行を選択肢ごとの行に開き、開いた行列をたどり直す。
+    /// ガードを持つ行は、届けば印を付けるが値を覆わないので、すべて`_`の行でも次の行へ進む。
     fn walk(&self, rows: &[Line], width: usize, limit: usize, reached: &mut Reached) -> Vec<Row> {
-        let Some(first) = rows.first() else {
+        let mut rows = rows;
+        while let Some(first) = rows.first()
+            && first.pats.iter().all(|pat| matches!(pat, Pat::Wild))
+        {
+            reached.mark(first);
+            if !first.guarded {
+                return Vec::new();
+            }
+            rows = &rows[1..];
+        }
+        if rows.is_empty() {
             return if limit > 0 {
                 vec![vec![Pat::Wild; width]]
             } else {
                 Vec::new()
             };
-        };
-        if first.pats.iter().all(|pat| matches!(pat, Pat::Wild)) {
-            reached.mark(first);
-            return Vec::new();
         }
         if limit == 0 && !rows.iter().any(|row| row.relevant) {
             return Vec::new();
@@ -683,6 +720,7 @@ impl<'a> Exhaustive<'a> {
                     pats: rows[at].pats[1..].to_vec(),
                     index: rows[at].index,
                     relevant: rows[at].relevant,
+                    guarded: rows[at].guarded,
                     alt: rows[at].alt,
                 })
                 .collect();
@@ -870,6 +908,7 @@ fn specialize(
             pats,
             index: row.index,
             relevant,
+            guarded: row.guarded,
             alt: row.alt,
         });
     }
@@ -884,6 +923,7 @@ fn expand(row: &Line, reached: &mut Reached, out: &mut Vec<Line>) {
             pats: row.pats.clone(),
             index: row.index,
             relevant: row.relevant,
+            guarded: row.guarded,
             alt: row.alt,
         });
         return;
@@ -895,6 +935,7 @@ fn expand(row: &Line, reached: &mut Reached, out: &mut Vec<Line>) {
             pats,
             index: row.index,
             relevant: row.relevant,
+            guarded: row.guarded,
             alt: reached.push(*pat, row),
         };
         expand(&line, reached, out);

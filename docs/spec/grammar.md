@@ -71,7 +71,7 @@ expr        ::= 'if' expr 'then' body ('else' body)?
               | op_expr
 local_fn    ::= LIDENT apat+ '=' body
 arms        ::= block(arm) | arm+
-arm         ::= '|' pat '->' body
+arm         ::= '|' pat ('if' expr)? '->' body               -- ガード
 clauses     ::= block(clause) | clause+
 clause      ::= '|' ('fn' | 'ctl') qvar apat* '->' body   -- 操作の節 (引数、ctl の k、状態)
               | '|' 'return' apat+ '->' body              -- return x [状態]
@@ -176,6 +176,11 @@ command     ::= CMD_START (CMD_TEXT | CMD_QUOTE | ESCAPE | '\{' '..'? expr INTER
   | 節点 | 子 |
   |---|---|
   | `OR_PAT` | パターンと`\|`の並び |
+- 腕のパターンの後に`if`と式を書くと、ガードになる。ガードは完全な`expr`で、腕の`->`で終わる。`fn`、`match`、`handle`、`let … in`をガードに書くときは括弧に入れる。括弧がないと、腕の`->`や`|`をその式の一部として読むためである。CSTは`GUARD`の節点で組み、typed ASTは`ast::Guard` (`expr`) で、`ast::MatchArm::guard`から引く
+
+  | 節点 | 子 |
+  |---|---|
+  | `GUARD` (`MATCH_ARM`の子) | `if`と式 |
 - 腕の列で`|`から始まる行は、いつも新しい腕である。orパターンを次の行に続けるときは、腕の`|`より深く字下げする。腕`| A`の次の行に同じ列で`| B -> e`と書くと、最初の腕の`->`がないE0011になり、helpで深い字下げか`| A | B -> e`を勧める
 - コンストラクタのない `{` は、型、パターン、式のどの位置でも E0011 にし、対応する `}` まで読み飛ばす。中のフィールドの名前から E1001 や型の誤りを連鎖させないためである。型の位置では型を、パターンの位置ではパターンを期待する誤りにする。式の位置の `{` は更新として読み始め、元の値の後に `|` がなければ `|` を期待する誤りにする。無名のレコード (`{ name = "a" }`)、レコードの型 (`{ name : String }`)、レコードの拡張は、どれもこの誤りになる。そのため、parser が E0004 を出す構文はない
 - レコードの CST は次の節点で組む。typed AST は、`ast::RecordExpr` と `ast::UpdateExpr` (`ast::Expr` の選択肢)、`ast::RecordPat` (`ast::Pat` の選択肢)、`ast::Field`、`ast::FieldPat`、`ast::RecordFields`、`ast::FieldDecl` である

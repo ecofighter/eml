@@ -981,3 +981,75 @@ fn while_passes_the_condition_and_body_effects() {
     let text = "effect Ask where\n  ask : Unit -> Bool\n\nloud : Unit -> <Ask, IO> Unit\nloud () = while (fn () -> ask ()) (fn () -> println \"again\")\n\nspin : Unit -> Unit\nspin () = while (fn () -> False) (fn () -> ())";
     assert_eq!(check_short(text), Vec::<String>::new());
 }
+
+/// ガードの例が使う`multi`と`once`の操作。
+const GUARD_OPS: &str = "import FileIn\neffect Choice where\n  multi choose : Unit -> Bool\n\neffect Ask where\n  ask : Unit -> Bool\n\n";
+
+/// ガードの呼び出しの間、照合している値はまだ腕に渡っていない (docs/spec/effects.md の「継続の多重度と持ち越し規則」)
+#[test]
+fn linear_scrutinee_held_across_a_multi_guard_is_e3006() {
+    let text = format!(
+        "{GUARD_OPS}held : Unit -> <Choice, IO> Unit\nheld () =\n  let h = FileIn.open \"a\"\n  match h with\n    | g if choose () -> FileIn.close g\n    | g -> FileIn.close g"
+    );
+    insta::assert_snapshot!(check_full(&text), @"
+    E0004 12:12 guards are not supported yet
+      12:12 this is implemented in a later stage
+    E3006 12:12 `h` must be used exactly once, but it is kept alive across a call that may resume more than once
+      12:12 this call may perform `choose`, a `multi` operation
+      10:7 `h` is bound here
+      3:9 `choose` is declared `multi` here
+      note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+      help: finish using `h` before this call
+    E3006 12:12 `g` must be used exactly once, but it is kept alive across a call that may resume more than once
+      12:12 this call may perform `choose`, a `multi` operation
+      12:7 `g` is bound here
+      3:9 `choose` is declared `multi` here
+      note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+      help: finish using `g` before this call
+    ");
+}
+
+/// ガードが偽なら後の腕へ進むので、後の腕が使う値もガードの呼び出しをまたぐ
+#[test]
+fn later_arms_value_held_across_a_multi_guard_is_e3006() {
+    let text = format!(
+        "{GUARD_OPS}held : Int -> <Choice, IO> Unit\nheld n =\n  let f = FileIn.open \"a\"\n  match n with\n    | 0 if choose () -> ()\n    | _ -> FileIn.close f"
+    );
+    insta::assert_snapshot!(check_full(&text), @"
+    E3003 10:7 `f` must be used exactly once, but some paths do not use it
+      10:7 `f` is bound here
+      12:25 this branch does not use `f`
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: pass `f` to `drop`
+    E0004 12:12 guards are not supported yet
+      12:12 this is implemented in a later stage
+    E3006 12:12 `f` must be used exactly once, but it is kept alive across a call that may resume more than once
+      12:12 this call may perform `choose`, a `multi` operation
+      10:7 `f` is bound here
+      3:9 `choose` is declared `multi` here
+      note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+      help: finish using `f` before this call
+    ");
+}
+
+#[test]
+fn once_op_in_a_guard_is_fine() {
+    let text = format!(
+        "{GUARD_OPS}held : Int -> <Ask, IO> Unit\nheld n =\n  let f = FileIn.open \"a\"\n  match f with\n    | g if ask () -> FileIn.close g\n    | g -> FileIn.close g"
+    );
+    insta::assert_snapshot!(check_full(&text), @"
+    E0004 12:12 guards are not supported yet
+      12:12 this is implemented in a later stage
+    ");
+}
+
+#[test]
+fn a_multi_guard_over_unr_values_is_fine() {
+    let text = format!(
+        "{GUARD_OPS}held : Int -> <Choice, Panic> Int\nheld n =\n  let m = n + 1\n  match n with\n    | 0 if choose () -> m\n    | k -> k + m"
+    );
+    insta::assert_snapshot!(check_full(&text), @"
+    E0004 12:12 guards are not supported yet
+      12:12 this is implemented in a later stage
+    ");
+}

@@ -4,5 +4,5 @@ expression: text
 ---
 run 666
 run-fail 85
-check-fail 240
+check-fail 245
 unlowered 0

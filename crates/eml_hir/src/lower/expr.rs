@@ -264,7 +264,11 @@ impl<'a> BodyLowering<'a> {
                     })
                 }
             };
-            arms.push(MatchArm { pat, body });
+            arms.push(MatchArm {
+                pat,
+                guard: None,
+                body,
+            });
         }
         let root = self.alloc(
             ExprKind::Match {
@@ -280,7 +284,7 @@ impl<'a> BodyLowering<'a> {
     /// E0013 で一部を読み飛ばした等式の本体は、変換せずに誤りの式にする。読み残した形を組み上げると、構文の誤りに
     /// 名前や型の誤りが連鎖するためである (docs/spec/grammar.md)。
     fn lower_body(&mut self, equation: &ast::Equation, range: TextRange) -> ExprId {
-        self.unsupported_guard(equation.guard());
+        self.unsupported_equation_guard(equation.guard());
         if equation.is_too_deep() {
             return self.alloc(ExprKind::Missing, range);
         }
@@ -862,10 +866,13 @@ impl<'a> BodyLowering<'a> {
                 let arm_range = arm.range();
                 let mark = self.scope.len();
                 let pat = self.lower_pat(arm.pat(), arm_range);
-                self.unsupported_guard(arm.guard());
+                let guard = arm.guard().map(|guard| {
+                    let range = guard.range();
+                    self.lower_expr(guard.expr(), range)
+                });
                 let body = self.lower_expr(arm.body(), arm_range);
                 self.scope.truncate(mark);
-                MatchArm { pat, body }
+                MatchArm { pat, guard, body }
             })
             .collect();
         self.alloc(
@@ -972,8 +979,8 @@ impl<'a> BodyLowering<'a> {
         self.pats.alloc(Pat { kind, range })
     }
 
-    /// ガードはまだ意味を持たないので、E0004にしたうえでないものとして読む。
-    fn unsupported_guard(&mut self, guard: Option<ast::Guard>) {
+    /// 等式のガードはまだ意味を持たないので、E0004にしたうえでないものとして読む。
+    fn unsupported_equation_guard(&mut self, guard: Option<ast::Guard>) {
         if let Some(guard) = guard {
             self.diagnostics.push(Diagnostic::not_yet_supported(
                 self.file,

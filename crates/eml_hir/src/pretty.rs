@@ -466,13 +466,11 @@ impl Printer<'_> {
             } => {
                 let mut s = format!("(match {} with", self.expr(body, *scrutinee, indent));
                 for arm in arms {
-                    write!(
-                        s,
-                        " | {} -> {}",
-                        self.pat(body, arm.pat),
-                        self.expr(body, arm.body, indent)
-                    )
-                    .unwrap();
+                    write!(s, " | {}", self.pat(body, arm.pat)).unwrap();
+                    if let Some(guard) = arm.guard {
+                        write!(s, " if {}", self.expr(body, guard, indent)).unwrap();
+                    }
+                    write!(s, " -> {}", self.expr(body, arm.body, indent)).unwrap();
                 }
                 s + ")"
             }

@@ -10,7 +10,7 @@
 
 - 基本型: `Int`、`Float`、`Char`、`Byte`、`Bool`、`String`、`Unit`と、バイト列の型`Bytes` ([標準ライブラリ](../spec/stdlib.md)の「`Std.Byte`」、[標準ライブラリ](../spec/stdlib.md)の「`Std.Char`」、[標準ライブラリ](../spec/stdlib.md)の「`Bytes`」、[標準ライブラリ](../spec/stdlib.md)の「`Bytes` との変換」)。`Bool`はPreludeの`data Bool = | False | True`で、キーワード`true` / `false`はない。単項の`!`はなく、関数`not`を使う
 - ビット演算: Preludeのクラス`Bits` (`&&&`、`|||`、`^^^`、`complement`、`<<<`、`>>>`) と、`Int`と`Byte`のinstance ([宣言](../spec/declarations.md)の「Prelude のクラス」)
-- タプルと射影`t.0`、型引数を持つ代数的データ型 (`data`)、`match`と入れ子のパターン、`Int`、`Byte`、`Char`、`String`のリテラルのパターン、orパターンと`as`パターン ([式](../spec/expressions.md)の「orパターンと`as`パターン」)
+- タプルと射影`t.0`、型引数を持つ代数的データ型 (`data`)、`match`と入れ子のパターン、`Int`、`Byte`、`Char`、`String`のリテラルのパターン、orパターンと`as`パターン ([式](../spec/expressions.md)の「orパターンと`as`パターン」)。`match`の腕のガードは、型、線形性、網羅性の検査を通るが、まだ実行できず、E0004になる ([式](../spec/expressions.md)の「ガード」)
 - 名前付きのレコード ([直積型とレコード](../spec/records.md))。呼び出しの引数のラムダは、ほかの引数の後に型を検査する ([型とKind](../spec/types.md)の「引数のラムダを後で検査する」)
 - Preludeの`List`、`Option`、`Result`、`Either`と、その`Eq`、`Ord`、`Show`のinstance、リストのリテラルとパターン、リストの関数の`Std.List` ([宣言](../spec/declarations.md)の「Prelude のクラス」、[式](../spec/expressions.md)の「リスト」、[標準ライブラリ](../spec/stdlib.md)の「`List`」)
 - 文字列: エスケープ、補間`\{式}`、複数行の文字列`"""`、raw文字列`r"…"` / `r#"…"#`と、文字列の関数の`String` ([字句](../spec/lexical.md)の「文字列」、[式](../spec/expressions.md)の「補間」、[標準ライブラリ](../spec/stdlib.md))
@@ -63,7 +63,7 @@
 - row の型引数を持つ型の instance と `deriving`。書くと E0004 を出す
 - Unicode の表が要る文字の操作 (ASCII でない大文字と小文字の変換、文字の分類)、置換付きの UTF-8 のデコード、`Lin` の要素の配列の API ([ロードマップ](../future/roadmap.md) の「言語機能と構文」)
 - コマンドの組み合わせ: `Proc` で標準エラーを別の文字列に取ること、環境変数の削除 ([ロードマップ](../future/roadmap.md) の「言語機能と構文」)
-- 可変参照`Ref`、再エクスポート (`pub import`)、修飾した演算子の構文、`data`のフィールドの矢印の線形性の多相、`: Unr`の宣言、rowの型引数の省略、`Lin`の型を受けるクラス、ガード、関数をまたぐreuse、LSP、フォーマッタ ([ロードマップ](../future/roadmap.md)の「段の列」と「その後の項目」)
+- 可変参照`Ref`、再エクスポート (`pub import`)、修飾した演算子の構文、`data`のフィールドの矢印の線形性の多相、`: Unr`の宣言、rowの型引数の省略、`Lin`の型を受けるクラス、ガードの実行と等式のガード、関数をまたぐreuse、LSP、フォーマッタ ([ロードマップ](../future/roadmap.md)の「段の列」と「その後の項目」)
 - GUIのウィジェットの追加、ダイアログ、メニュー、gridの明示の置き方、宣言的な層 ([ロードマップ](../future/roadmap.md)の「GUI」)
 
 ## 既知の制限

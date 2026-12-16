@@ -154,6 +154,7 @@ pub(crate) fn constrain(
         inside: FxHashMap::default(),
         depth: 0,
         misused: FxHashSet::default(),
+        guards: Vec::new(),
     };
     let uses = usage.expr(body.root);
     for &param in &body.params {
@@ -207,6 +208,8 @@ struct Usage<'a, 'c> {
     depth: u32,
     /// 取り出しを数えない使い方の E3008 を出した変数。取り出しの回数の誤りを重ねて出さない。
     misused: FxHashSet<VarId>,
+    /// たどっている腕のガード (外から順) の範囲と、そのガードが使う外の局所変数。
+    guards: Vec<(TextRange, FxHashSet<LocalId>)>,
 }
 
 impl<'a> Usage<'a, '_> {
@@ -399,6 +402,9 @@ impl<'a> Usage<'a, '_> {
                     let mut inner = self.expr(arm.body);
                     self.check_pat(arm.pat, &inner, arm.body);
                     remove_bound(body, arm.pat, &mut inner);
+                    if let Some(guard) = arm.guard {
+                        self.guard(guard);
+                    }
                     branches.push((inner, Missing::Branch(arm.body)));
                 }
                 let joined = self.join(branches);
@@ -445,6 +451,18 @@ impl<'a> Usage<'a, '_> {
                 if !self.is_array(*var) {
                     return Uses::new();
                 }
+                if let Some(&(guard, _)) = self.guards.last()
+                    && !guard.contains_range(body.vars[*var].range)
+                {
+                    self.misused.insert(*var);
+                    let reason = KindReason::GuardUse {
+                        name: body.vars[*var].name.clone(),
+                        guard,
+                        array: true,
+                    };
+                    self.array_var_error(*var, at, reason);
+                    return Uses::new();
+                }
                 match self.inside.get(var) {
                     Some(&depth) if depth == self.depth => Uses {
                         takes: FxHashMap::from_iter([(*var, Use::once(at))]),
@@ -485,6 +503,38 @@ impl<'a> Usage<'a, '_> {
             "a function takes no outer array variable"
         );
         uses
+    }
+
+    /// 腕のガード。ガードは持ち上げた関数の本体として数える。外の局所の使いは腕の使いに数えず、`Unr`の制約
+    /// (E3009) を付けて捨てる。ガードの中の戻らない呼び出しも腕を戻らないものにしない
+    /// (docs/spec/linearity.md の「ガード」)。
+    fn guard(&mut self, guard: ExprId) {
+        let body = self.body;
+        let range = body.exprs[guard].range;
+        let outer: FxHashSet<LocalId> = body.scope_captures(guard).into_iter().collect();
+        self.guards.push((range, outer));
+        let uses = self.nested(guard);
+        self.guards.pop();
+        let mut used: Vec<(LocalId, Use)> = uses.locals.into_iter().collect();
+        used.sort_by_key(|&(local, _)| local);
+        debug_assert_eq!(
+            used.iter().map(|&(local, _)| local).collect::<Vec<_>>(),
+            body.scope_captures(guard)
+        );
+        for (local, used) in used {
+            let Some(&ty) = self.typing.locals.get(local) else {
+                continue;
+            };
+            let reason = KindReason::GuardUse {
+                name: body.locals[local].name.clone(),
+                guard: range,
+                array: false,
+            };
+            let at = used.first.expect("a used variable has a first use");
+            self.with_origin(at, reason, |table| {
+                table.kind_at_most(ty, Bound::Const(Linearity::Unr))
+            });
+        }
     }
 
     fn is_array(&self, var: VarId) -> bool {
@@ -931,7 +981,12 @@ impl<'a> Usage<'a, '_> {
         true
     }
 
+    /// ガードの外の局所変数は、ガードの中では手放さない。`$guardN`の引数で、外のフレームが持つためである
+    /// (docs/spec/linearity.md の「ガード」)。
     fn record_drop(&mut self, call: ExprId, local: LocalId) {
+        if self.guards.iter().any(|(_, outer)| outer.contains(&local)) {
+            return;
+        }
         if self.reliable {
             self.implicit_drops.entry(call).or_default().push(local);
         }

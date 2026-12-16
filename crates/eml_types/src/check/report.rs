@@ -40,6 +40,8 @@ pub(super) enum Origin {
     /// (docs/spec/expressions.md の「コマンドリテラル」)。
     CommandHole,
     IfCondition,
+    /// `match`の腕のガード。
+    Guard,
     IfBranches(TextRange),
     IfWithoutElse,
     /// `match` の2つ目以降の枝。最初の枝の本体の範囲を持つ。
@@ -636,6 +638,9 @@ impl BodyCheck<'_, '_> {
             Origin::IfCondition => {
                 diagnostic.with_note(format!("the condition of `if` must have type `{bool}`"))
             }
+            Origin::Guard => {
+                diagnostic.with_note(format!("the guard of an arm must have type `{bool}`"))
+            }
             Origin::IfBranches(then_branch) => diagnostic.with_secondary(Label::new(
                 file,
                 *then_branch,
@@ -1110,8 +1115,36 @@ pub(super) fn linear_misuse(
         .with_help(format!(
             "write `_` for `{name}`, or bind the parts without `as`"
         )),
+        KindReason::GuardUse {
+            name,
+            guard,
+            array: false,
+        } => Diagnostic::error(
+            codes::LINEAR_VALUE_IN_GUARD,
+            format!("`{name}` is used in a guard, but it is not `Unr`"),
+            Label::new(file, range, format!("`{name}` is used here")),
+        )
+        .with_secondary(Label::new(file, *guard, "this guard may be false"))
+        .with_note(GUARD_NOTE)
+        .with_help(format!("use `{name}` in the body of the arm instead")),
+        KindReason::GuardUse {
+            name,
+            guard,
+            array: true,
+        } => Diagnostic::error(
+            codes::LINEAR_VALUE_IN_GUARD,
+            format!("the array variable `{name}` cannot be taken in a guard"),
+            Label::new(file, range, format!("`{name}` is taken here")),
+        )
+        .with_secondary(Label::new(file, *guard, "this guard may be false"))
+        .with_note(GUARD_NOTE)
+        .with_help(format!(
+            "read `{name}` with indexing in the guard, or take it in the body of the arm"
+        )),
     }
 }
+
+const GUARD_NOTE: &str = "when a guard is false, the next arms still need the values it used, so a guard can only use values that may be used any number of times";
 
 const VAR_TAKE_NOTE: &str = "taking an array variable hands over its array, so every path of the last expression takes it exactly once";
 
