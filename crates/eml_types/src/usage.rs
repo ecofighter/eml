@@ -170,7 +170,7 @@ pub(crate) fn constrain(
         misused: FxHashSet::default(),
         guards: Vec::new(),
         guarded: guarded(body, &recursive),
-        guard_constrained: FxHashSet::default(),
+        under: FxHashSet::default(),
         recursive,
     };
     let uses = usage.expr(body.root);
@@ -222,10 +222,11 @@ struct Usage<'a, 'c> {
     misused: FxHashSet<VarId>,
     /// たどっている腕のガード (外から順) の範囲と、そのガードが使う外の局所変数。
     guards: Vec<(TextRange, FxHashSet<LocalId>)>,
-    /// 本体のどれかのガードが使う、そのガードの外の局所変数。再帰する組の関数は入れない。
-    guarded: FxHashSet<LocalId>,
-    /// `GuardUse`の制約をもう付けた局所変数。
-    guard_constrained: FxHashSet<LocalId>,
+    /// 本体のどれかのガードが使う、そのガードの外の局所変数から、その変数に`GuardUse`の制約を付けるガードへの
+    /// 対応。再帰する組の関数は入れない。
+    guarded: FxHashMap<LocalId, ExprId>,
+    /// `UnderAs`の制約をもう付けた変数と、その原因の`as`の名前を書いた範囲。
+    under: FxHashSet<(LocalId, TextRange)>,
     /// 再帰する組の関数。
     recursive: FxHashSet<LocalId>,
 }
@@ -540,9 +541,10 @@ impl<'a> Usage<'a, '_> {
         let mut used: Vec<(LocalId, Use)> = uses.locals.iter().map(|(&l, &u)| (l, u)).collect();
         used.sort_by_key(|&(local, _)| local);
         for (local, used) in used {
-            // 入れ子のガードと前のガードが付けた制約を重ねない。1つの変数にE3009は1つである。再帰する組の関数は
-            // `RecursiveLocal`の制約で`Unr`になる。そちらの報告は、`Lin`の値を捕まえたことを本当の原因として示す
-            if self.recursive.contains(&local) || !self.guard_constrained.insert(local) {
+            // 制約は`guarded`が選んだ1つのガードだけが付けるので、1つの変数にE3009は1つである。再帰する組の
+            // 関数は表にない。`RecursiveLocal`の制約で`Unr`になり、そちらの報告が、`Lin`の値を捕まえたことを
+            // 本当の原因として示す
+            if self.guarded.get(&local) != Some(&guard) {
                 continue;
             }
             let Some(&ty) = self.typing.locals.get(local) else {
@@ -757,77 +759,74 @@ impl<'a> Usage<'a, '_> {
     /// その終わりを指す。`_` で受けた値も使わない値なので、その型に `Unr` の制約を出す
     /// (docs/spec/linearity.md の「基本の規則」)。
     fn check_pat(&mut self, pat: PatId, uses: &Uses, scope: ExprId) {
-        self.check_pat_under(pat, uses, scope, None);
+        self.pattern(pat, Some((uses, scope)), None);
     }
 
-    /// `whole` は、`pat` を囲むいちばん内側の`as`の名前である。`as`の名前は中の変数と同じ値を持つので、中の変数には
-    /// `Unr` の制約を出し、中の `_` と書かないフィールドには出さない。何も捨てないからである
-    /// (docs/spec/linearity.md の「パターンの規則」)。
-    fn check_pat_under(&mut self, pat: PatId, uses: &Uses, scope: ExprId, whole: Option<LocalId>) {
-        match &self.body.pats[pat].kind {
-            PatKind::Bind(local) => self.check_bound(*local, uses, scope, whole),
-            PatKind::As { pat, local } => {
-                self.check_pat_under(*pat, uses, scope, Some(*local));
-                self.check_bound(*local, uses, scope, whole);
-            }
-            PatKind::Wildcard if whole.is_some() => {}
-            PatKind::Wildcard => self.discard_wildcard(pat),
-            PatKind::Annot { pat, .. } => self.check_pat_under(*pat, uses, scope, whole),
-            PatKind::Con { args, .. } | PatKind::Tuple(args) => {
-                for &arg in args {
-                    self.check_pat_under(arg, uses, scope, whole);
-                }
-            }
-            // 選択肢は同じ局所変数を結ぶので、変数は最初の選択肢で1度だけ数える。`_`はどの選択肢でも値を捨てる
-            PatKind::Or(alternatives) => {
-                self.check_pat_under(alternatives[0], uses, scope, whole);
-                let whole = whole.map(|whole| (whole, self.body.locals[whole].range));
-                for &alternative in &alternatives[1..] {
-                    self.discards(alternative, whole, false);
-                }
-            }
-            PatKind::Unit | PatKind::Missing | PatKind::Literal(_) => {}
-        }
-    }
-
-    /// orパターンの2つ目以降の選択肢。変数は数えない (最初の選択肢で数えた)。`_`と書かないフィールドに`Unr`の
-    /// 制約を出す。`as`の中の変数には、最初の選択肢と同じく`UnderAs`の制約を出す。選択肢ごとに`as`の位置が違って
-    /// も、同じ値を2つの名前で持たないためである (docs/spec/linearity.md の「orパターン」)。
-    /// `whole`は、囲むいちばん内側の`as`の名前とその範囲である。`written`は、その`as`をこの選択肢の中に書いたか
-    /// である。orパターンの外の`as`の下の変数は、最初の選択肢で同じ`as`の制約をもう受けているので、1つの原因に
-    /// E3010を1つだけ出すよう、ここでは制約を付けない。
-    fn discards(&mut self, pat: PatId, whole: Option<(LocalId, TextRange)>, written: bool) {
+    /// パターンを1度だけたどる。`counted`は変数を数えるための使いと範囲で、orパターンの2つ目以降の選択肢では
+    /// `None`になる。選択肢は同じ局所変数を結ぶので、最初の選択肢で数えれば足りる。`whole`は、`pat`を囲む
+    /// いちばん内側の`as`の名前と、それを書いた範囲である。`as`の名前は中の変数と同じ値を持つので、中の変数には
+    /// `Unr`の制約を出し、中の`_`と書かないフィールドには出さない。何も捨てないからである
+    /// (docs/spec/linearity.md の「パターンの規則」、docs/spec/linearity.md の「orパターン」)。
+    fn pattern(
+        &mut self,
+        pat: PatId,
+        counted: Option<(&Uses, ExprId)>,
+        whole: Option<(LocalId, TextRange)>,
+    ) {
         match self.body.pats[pat].kind {
-            PatKind::Wildcard if whole.is_none() => self.discard_wildcard(pat),
             PatKind::Bind(local) => {
-                if let Some((whole, whole_range)) = whole
-                    && written
-                {
-                    self.under_as(local, self.body.pats[pat].range, whole, whole_range);
-                }
+                let at = self.body.pats[pat].range;
+                self.bound(local, at, counted, whole);
             }
             PatKind::As { pat: inner, local } => {
-                let range = self.as_name_range(pat, local);
-                if let Some((whole, whole_range)) = whole
-                    && written
-                {
-                    self.under_as(local, range, whole, whole_range);
-                }
-                self.discards(inner, Some((local, range)), true);
+                let at = self.as_name_range(pat, local);
+                self.pattern(inner, counted, Some((local, at)));
+                self.bound(local, at, counted, whole);
             }
-            PatKind::Annot { pat, .. } => self.discards(pat, whole, written),
+            PatKind::Wildcard if whole.is_none() => self.discard_wildcard(pat),
+            PatKind::Annot { pat, .. } => self.pattern(pat, counted, whole),
             PatKind::Con { ref args, .. } | PatKind::Tuple(ref args) => {
                 for &arg in args {
-                    self.discards(arg, whole, written);
+                    self.pattern(arg, counted, whole);
                 }
             }
-            // 入れ子のorパターンの選択肢も同じ局所変数を結ぶので、`as`の制約は最初の選択肢でだけ付ける
+            // `_`はどの選択肢でも値を捨て、`as`の中の変数はどの選択肢でも同じ値を2つの名前で持たない。どちらの制約も
+            // 選択肢ごとに出す
             PatKind::Or(ref alternatives) => {
-                for (index, &alternative) in alternatives.iter().enumerate() {
-                    self.discards(alternative, whole, written && index == 0);
+                self.pattern(alternatives[0], counted, whole);
+                for &alternative in &alternatives[1..] {
+                    self.pattern(alternative, None, whole);
                 }
             }
             PatKind::Wildcard | PatKind::Unit | PatKind::Missing | PatKind::Literal(_) => {}
+        }
+    }
+
+    /// パターンが結んだ変数。`at`は、その選択肢で変数を書いた範囲である。
+    fn bound(
+        &mut self,
+        local: LocalId,
+        at: TextRange,
+        counted: Option<(&Uses, ExprId)>,
+        whole: Option<(LocalId, TextRange)>,
+    ) {
+        // 戻らない呼び出しでの後始末は`as`の中の変数にも記録するので、`whole`によらず確かめる
+        let mut dropped = true;
+        if let Some((uses, scope)) = counted {
+            self.scopes.insert(local, scope);
+            dropped = self.dropped_at_divergence(local, uses);
+        }
+        match (whole, counted) {
+            // `as`の中の変数は`Unr`の制約だけを受ける。数えても同じ型に`Unr`の制約を足すだけなので、数えずに
+            // E3010だけを出す。同じ`as`の下の同じ変数は、orパターンのどの選択肢でも原因が同じなので、1度だけ出す
+            // (docs/spec/linearity.md の「`as`パターン」)
+            (Some((whole, whole_range)), _) => {
+                if self.under.insert((local, whole_range)) {
+                    self.under_as(local, at, whole, whole_range);
+                }
+            }
+            (None, Some((uses, scope))) if !dropped => self.count(local, uses.used(local), scope),
+            _ => {}
         }
     }
 
@@ -858,23 +857,6 @@ impl<'a> Usage<'a, '_> {
             self.with_origin(range, reason, |table| {
                 table.kind_at_most(ty, Bound::Const(Linearity::Unr))
             });
-        }
-    }
-
-    fn check_bound(&mut self, local: LocalId, uses: &Uses, scope: ExprId, whole: Option<LocalId>) {
-        self.scopes.insert(local, scope);
-        let dropped = self.dropped_at_divergence(local, uses);
-        match whole {
-            // `as`の中の変数は`Unr`の制約だけを受ける。数えても同じ型に`Unr`の制約を足すだけなので、数えずに
-            // E3010だけを出す (docs/spec/linearity.md の「`as`パターン」)
-            Some(whole) => self.under_as(
-                local,
-                self.body.locals[local].range,
-                whole,
-                self.body.locals[whole].range,
-            ),
-            None if !dropped => self.count(local, uses.used(local), scope),
-            None => {}
         }
     }
 
@@ -1201,7 +1183,7 @@ impl<'a> Usage<'a, '_> {
     /// `GuardUse`の制約で`Unr`になるので、使用回数と節の捕まえ方の制約は、破れても同じ誤りを重ねて報告するだけで
     /// ある (docs/spec/linearity.mdの「ガード」)。
     fn at_most_unr(&mut self, local: LocalId, at: TextRange, reason: KindReason) {
-        if self.guarded.contains(&local) {
+        if self.guarded.contains_key(&local) {
             return;
         }
         if let Some(&ty) = self.typing.locals.get(local) {
@@ -1242,18 +1224,20 @@ fn remove_bound(body: &Body, pat: PatId, uses: &mut Uses) {
     }
 }
 
-/// 本体のどれかのガードが使う、そのガードの外の局所変数。再帰する組の関数 (`recursive`) は除く。それらは
-/// `GuardUse`でなく`RecursiveLocal`の制約だけを受ける。
-fn guarded(body: &Body, recursive: &FxHashSet<LocalId>) -> FxHashSet<LocalId> {
-    let mut guarded = FxHashSet::default();
+/// 本体のどれかのガードが使う、そのガードの外の局所変数から、その変数に`GuardUse`の制約を付けるガードへの対応。
+/// 変数を使うガードが2つ以上あれば、本体の式の順で最初のガードが付ける。どの順でたどっても変数ごとに付けるガードが
+/// 1つに決まるので、制約はちょうど1つになる。再帰する組の関数 (`recursive`) は除く。それらは`GuardUse`でなく
+/// `RecursiveLocal`の制約だけを受ける。
+fn guarded(body: &Body, recursive: &FxHashSet<LocalId>) -> FxHashMap<LocalId, ExprId> {
+    let mut guarded = FxHashMap::default();
     for (_, expr) in body.exprs.iter() {
         if let ExprKind::Match { arms, .. } = &expr.kind {
             for guard in arms.iter().filter_map(|arm| arm.guard) {
-                guarded.extend(
-                    body.scope_captures(guard)
-                        .into_iter()
-                        .filter(|local| !recursive.contains(local)),
-                );
+                for local in body.scope_captures(guard) {
+                    if !recursive.contains(&local) {
+                        guarded.entry(local).or_insert(guard);
+                    }
+                }
             }
         }
     }
