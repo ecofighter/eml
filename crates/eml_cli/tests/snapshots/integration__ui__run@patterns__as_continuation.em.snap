@@ -1,0 +1,20 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/patterns/as_continuation.em
+---
+--- stdout ---
+5
+5
+2
+34
+64
+38
+37
+34
+7
+4
+208
+347
+2
+--- stderr ---

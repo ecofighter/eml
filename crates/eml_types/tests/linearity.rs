@@ -1273,6 +1273,31 @@ fn as_inner_linear_is_e3010() {
 }
 
 #[test]
+fn as_inner_linear_unused_is_e3010_only() {
+    // `as`の中の変数は制約を受けるだけで、使いの数には入らない。使わない`h`もE3010だけになる
+    // (docs/spec/linearity.md の「`as`パターン」)
+    let text = "import FileIn\ndata Box = | Box FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () =\n  let b = Box (FileIn.open \"a.txt\")\n  match b with\n    | Box h as o -> drop o";
+    insta::assert_snapshot!(plain(text), @"
+    E3010 8:11 `h` is bound inside the `as` pattern of `o`, but it is not `Unr`
+      8:11 `h` is bound here
+      8:16 `o` holds the whole value, including `h`
+      help: write `_` for `h`, or bind the parts without `as`
+    ");
+}
+
+#[test]
+fn as_inner_linear_used_twice_is_e3010_only() {
+    // 2度使う`h`にも、E3010だけを出す (docs/spec/linearity.md の「`as`パターン」)
+    let text = "import FileIn\ndata Box = | Box FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () =\n  let b = Box (FileIn.open \"a.txt\")\n  match b with\n    | Box h as o ->\n        FileIn.close h\n        FileIn.close h\n        drop o";
+    insta::assert_snapshot!(plain(text), @"
+    E3010 8:11 `h` is bound inside the `as` pattern of `o`, but it is not `Unr`
+      8:11 `h` is bound here
+      8:16 `o` holds the whole value, including `h`
+      help: write `_` for `h`, or bind the parts without `as`
+    ");
+}
+
+#[test]
 fn wildcard_under_as_is_not_discarded() {
     // `as` の名前が値全体を持つので、中の `_` と書かないフィールドは何も捨てない
     let text = "import FileIn\ndata Box = | Box FileIn.FileIn\ndata Log = | Log { file : FileIn.FileIn, size : Int }\n\nmain : Unit -> <IO> Unit\nmain () =\n  let Box _ as b = Box (FileIn.open \"a.txt\")\n  drop b\n  let Log { size } as l = Log { file = FileIn.open \"b.txt\", size = 1 }\n  drop l\n  println (show size)";

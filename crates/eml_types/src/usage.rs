@@ -776,16 +776,20 @@ impl<'a> Usage<'a, '_> {
 
     fn check_bound(&mut self, local: LocalId, uses: &Uses, scope: ExprId, whole: Option<LocalId>) {
         self.scopes.insert(local, scope);
-        if !self.dropped_at_divergence(local, uses) {
-            self.count(local, uses.used(local), scope);
-        }
-        if let Some(whole) = whole {
-            let reason = KindReason::UnderAs {
-                name: self.body.locals[local].name.clone(),
-                whole: self.body.locals[whole].name.clone(),
-                whole_range: self.body.locals[whole].range,
-            };
-            self.unr_local(local, reason);
+        let dropped = self.dropped_at_divergence(local, uses);
+        match whole {
+            // `as`の中の変数は`Unr`の制約だけを受ける。数えても同じ型に`Unr`の制約を足すだけなので、数えずに
+            // E3010だけを出す (docs/spec/linearity.md の「`as`パターン」)
+            Some(whole) => {
+                let reason = KindReason::UnderAs {
+                    name: self.body.locals[local].name.clone(),
+                    whole: self.body.locals[whole].name.clone(),
+                    whole_range: self.body.locals[whole].range,
+                };
+                self.unr_local(local, reason);
+            }
+            None if !dropped => self.count(local, uses.used(local), scope),
+            None => {}
         }
     }
 

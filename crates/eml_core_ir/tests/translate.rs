@@ -4421,3 +4421,24 @@ fn an_or_pattern_of_variables_takes_the_parameter_as_is() {
     }
     "#);
 }
+
+#[test]
+fn as_names_of_a_continuation_take_their_own_form() {
+    // 継続の形は名前ごとに決まる。直接に呼ぶ`k`は引数を再開し、値として渡す`j`は同じ引数を包む
+    // (docs/spec/core-ir.md の「変換の規則」)
+    let text = "effect Many where\n  multi many : Unit -> Int\n\ntwice : (Int -> <e> Int) -> <e> Int\ntwice f = f 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let n =\n    handle many () with\n      | ctl many () (k as j) -> k 2 + twice j\n  println (show n)";
+    let shown = core_text(text, Pass::Translate);
+    insta::assert_snapshot!(function(&shown, "main$handle0$many"), @r#"
+    internal uniform from 0 fn main$handle0$many(p.0: unit, k.1: tobj, p.2: unit) -> int {
+      let c.3: tobj = closure "$cont$@[Int, Int]"(k.1)
+      let t.4: int = resume k.1(2, ())
+      let t.5: int = call twice(c.3)
+      let t.6: int = extern "Prelude.Num Int.+"(t.4, t.5)
+      return t.6
+    }
+    "#);
+    let clause = function(&shown, "main$handle0$many");
+    assert_eq!(clause.matches("resume k.1(").count(), 1, "{clause}");
+    assert_eq!(clause.matches("closure \"$cont$").count(), 1, "{clause}");
+    assert!(!clause.contains("apply k.1"), "{clause}");
+}
