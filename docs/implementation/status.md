@@ -153,6 +153,7 @@
 ### `par`
 
 - forkは`par`の右の子を自分のworkerの輪に入れ、昇格したときに、lockを取らずに自分のworkerのdeckに載せる。空いたworkerがそれを取る。昇格は、左の子がそのworkerの入口を`BEAT`回数えたとき、Cの関数を呼ぶ前、輪が満ちたときに起こるので、短い`par`はほかのworkerに見えない。取られた子を待つjoinは、限った間回ってから自分のworkerを止めて待ち、その間ほかの仕事を動かさない ([スケジューラ](../spec/scheduler.md)の「`par`のforkとjoin」、[ネイティブの実行系](../spec/native.md)の「`par`」、[スケジューラ](../spec/scheduler.md)の「仕事の一覧」、[ロードマップ](../future/roadmap.md)の「マルチコア対応」)
+- 左の子が関数の入口を通らずに長く動く間 (線形時間のextern、`decref`の連鎖、Hostの読み書き) は、時計がその間を数えないので、昇格前のforkは昇格せず、ほかのworkerは右の子を取れない ([ネイティブの実行系](../spec/native.md)の「時計」、[ロードマップ](../future/roadmap.md)の「マルチコア対応」)
 - REPLのrunと、ライブラリの既定のrunはworker 1つで動くので、そこでは`par`で計算は速くならない ([スケジューラ](../spec/scheduler.md)の「runの手順」)
 - `Async`のrowを持つ`main` (REPLでは入力) で捕まえられなかった失敗は、ソースの位置を持たず、エントリの名前 (`main`、`input$N`) を付けた実行時エラーになる。根のタスクの結果を取る所で起こし直すためである ([標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」)
 - 捕まえられなかった子の`Panic`は、子の底が運んで親の`par`の文で起こし直すので、その実行時エラーは子の中で最初に起きた位置を持つ ([スケジューラ](../spec/scheduler.md) の「子の誤り」)
