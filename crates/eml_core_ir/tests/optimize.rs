@@ -1545,10 +1545,10 @@ main () =
     );
 }
 
-/// 同じ関数の中の `con` への `switch` も、`switch` のほかの行き先で `con` を使っていてよい。translate は
-/// フィールドを束縛しない葉で `Unr` でない値を `drop` するので、`None` の葉が `Option FileIn.FileIn` を捨てる。
-/// `merge_jumps` が合流のブロックをつないで、`jump` の側で決めるはずだった `switch` が `con` と同じブロックに来ても、
-/// jump threading と同じ規則で解ける (docs/spec/core-ir.md の「既知のコンストラクタ」)。
+/// 同じ関数の中の`con`への`switch`も、`switch`のほかの行き先で`con`を使っていてよい。translateは、葉が
+/// まるごと受け取らない`Unr`でない値を`drop`するので、`None`の葉が`Option FileIn.FileIn`を捨てる。
+/// `merge_jumps`が合流のブロックをつないで、`jump`の側で決めるはずだった`switch`が`con`と同じブロックに来ても、
+/// jump threadingと同じ規則で解ける (docs/spec/core-ir.mdの「既知のコンストラクタ」)。
 #[test]
 fn a_local_switch_resolves_when_another_case_drops_the_con() {
     let text = "import FileIn\n\

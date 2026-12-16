@@ -226,73 +226,73 @@ fn assert_linear_deep(generate: fn(usize) -> String) {
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_chain_of_polymorphic_functions() {
     assert_linear(chain);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn independent_polymorphic_functions() {
     assert_linear(independent);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn functions_with_data_and_match() {
     assert_linear(data_and_match);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_chain_of_carry_overs() {
     assert_linear(carry_chain);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_ring_of_functions() {
     assert_linear(ring);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_ring_of_higher_order_functions() {
     assert_linear(ring_of_higher_order_functions);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_ring_of_functions_with_local_lambdas() {
     assert_linear(ring_with_local_lambdas);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_ring_of_functions_calling_a_copying_function() {
     assert_linear(ring_calling_a_copying_function);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn many_functions_over_a_long_arrow_chain() {
     assert_linear(functions_over_an_arrow_chain);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_chain_of_shadowing_lets() {
     assert_linear(shadowing_lets);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_chain_of_lets_sharing_types() {
     assert_linear_deep(let_chain);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn two_chains_of_lets_unified() {
     assert_linear_deep(unified_chains);
 }
@@ -302,7 +302,7 @@ fn two_chains_of_lets_unified() {
 /// たどるので、それだけで列の長さの2乗の時間がかかる (docs/implementation/status.md の「コンパイルの時間と深さ」)。そのため、
 /// 大きさを4倍にした比ではなく、同じ大きさで制約の有無を比べる。
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_constraint_on_a_type_doubling_in_each_let() {
     let measured = std::thread::Builder::new()
         .stack_size(DEEP_STACK)
@@ -333,7 +333,7 @@ fn list_of_calls(n: usize) -> String {
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_list_literal_of_calls() {
     assert_linear(list_of_calls);
 }
@@ -362,13 +362,13 @@ fn match_over_literals(n: usize) -> String {
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_match_over_many_constructors() {
     assert_linear(match_over_constructors);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_match_over_many_literals() {
     assert_linear(match_over_literals);
 }
@@ -387,7 +387,7 @@ fn ring_of_effectful_functions(n: usize) -> String {
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_ring_of_effectful_functions() {
     assert_linear(ring_of_effectful_functions);
 }
@@ -409,13 +409,13 @@ fn partial_application(n: usize) -> String {
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_long_curried_application() {
     assert_linear_deep(curried_application);
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_long_partial_application() {
     assert_linear_deep(partial_application);
 }
@@ -429,7 +429,7 @@ fn curried_application_with_a_multi_effect(n: usize) -> String {
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn a_long_curried_application_with_a_multi_effect() {
     assert_linear_deep(curried_application_with_a_multi_effect);
 }

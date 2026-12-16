@@ -34,7 +34,7 @@ fn def_map_time(text: &str) -> Duration {
 }
 
 #[test]
-#[ignore = "release ビルドで時間を測る"]
+#[ignore = "releaseビルドで時間を測る"]
 fn many_data_and_effect_declarations() {
     let small = def_map_time(&declarations(SMALL));
     let large = def_map_time(&declarations(SMALL * 4));
