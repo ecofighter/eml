@@ -265,6 +265,7 @@ fn token_name(kind: SyntaxKind) -> &'static str {
         INTERP_END => "`}`",
         WHERE_KW => "`where`",
         WITH_KW => "`with`",
+        WHEN_KW => "`when`",
         THEN_KW => "`then`",
         IN_KW => "`in`",
         UIDENT => "a capitalized name",

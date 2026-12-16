@@ -410,7 +410,7 @@ fn arm_with_a_guard() {
     let text = lines(&[
         "f v =",
         "  match v with",
-        "    | Just x if x > 0 -> x",
+        "    | Just x when x > 0 -> x",
         "    | _ -> 0",
     ]);
     insta::assert_snapshot!(shape(&text), @r#"
@@ -441,7 +441,7 @@ fn arm_with_a_guard() {
                     NAME
                       LIDENT "x"
                 GUARD
-                  IF_KW "if"
+                  WHEN_KW "when"
                   OP_SEQ
                     PATH_EXPR
                       PATH
@@ -481,7 +481,7 @@ fn arm_with_a_guard() {
 
 #[test]
 fn guards_on_one_line() {
-    insta::assert_snapshot!(shape("f v = match v with | x if p x -> 1 | _ if q -> 2 | _ -> 3"), @r#"
+    insta::assert_snapshot!(shape("f v = match v with | x when p x -> 1 | _ when q -> 2 | _ -> 3"), @r#"
     SOURCE_FILE
       EQUATION
         NAME
@@ -503,7 +503,7 @@ fn guards_on_one_line() {
               NAME
                 LIDENT "x"
             GUARD
-              IF_KW "if"
+              WHEN_KW "when"
               APP_EXPR
                 PATH_EXPR
                   PATH
@@ -521,7 +521,7 @@ fn guards_on_one_line() {
             WILDCARD_PAT
               UNDERSCORE "_"
             GUARD
-              IF_KW "if"
+              WHEN_KW "when"
               PATH_EXPR
                 PATH
                   NAME_REF
@@ -541,7 +541,7 @@ fn guards_on_one_line() {
 
 #[test]
 fn guard_ends_at_the_arrow() {
-    insta::assert_snapshot!(shape("f v = match v with | x if x == 0 -> 1"), @r#"
+    insta::assert_snapshot!(shape("f v = match v with | x when x == 0 -> 1"), @r#"
     SOURCE_FILE
       EQUATION
         NAME
@@ -563,7 +563,7 @@ fn guard_ends_at_the_arrow() {
               NAME
                 LIDENT "x"
             GUARD
-              IF_KW "if"
+              WHEN_KW "when"
               OP_SEQ
                 PATH_EXPR
                   PATH
@@ -577,14 +577,14 @@ fn guard_ends_at_the_arrow() {
               INT "1"
     "#);
     assert_eq!(
-        diagnostics("f v = match v with | x if -> 1"),
-        ["E0011 1:27 expected an expression"]
+        diagnostics("f v = match v with | x when -> 1"),
+        ["E0011 1:29 expected an expression"]
     );
 }
 
 #[test]
 fn equation_with_a_guard() {
-    let text = lines(&["f x if x > 0 = x", "f _ = 0"]);
+    let text = lines(&["f x when x > 0 = x", "f _ = 0"]);
     insta::assert_snapshot!(shape(&text), @r#"
     SOURCE_FILE
       EQUATION
@@ -594,7 +594,7 @@ fn equation_with_a_guard() {
           NAME
             LIDENT "x"
         GUARD
-          IF_KW "if"
+          WHEN_KW "when"
           OP_SEQ
             PATH_EXPR
               PATH
@@ -630,7 +630,7 @@ fn equation_with_a_guard() {
 
 #[test]
 fn operator_equation_with_a_guard() {
-    insta::assert_snapshot!(shape("a <+> b if a > b = a"), @r#"
+    insta::assert_snapshot!(shape("a <+> b when a > b = a"), @r#"
     SOURCE_FILE
       EQUATION
         BIND_PAT
@@ -642,7 +642,7 @@ fn operator_equation_with_a_guard() {
           NAME
             LIDENT "b"
         GUARD
-          IF_KW "if"
+          WHEN_KW "when"
           OP_SEQ
             PATH_EXPR
               PATH
@@ -664,7 +664,35 @@ fn operator_equation_with_a_guard() {
 #[test]
 fn a_local_function_takes_no_guard() {
     assert_eq!(
-        diagnostics(&lines(&["f v =", "  let g x if x > 0 = x", "  g v"])),
+        diagnostics(&lines(&["f v =", "  let g x when x > 0 = x", "  g v"])),
         ["E0011 2:11 expected `=`"]
+    );
+}
+
+#[test]
+fn if_in_the_guard_position_is_an_error_with_help() {
+    let arm = "f v = match v with | Some x if x > 0 -> 1 | _ -> 0";
+    assert_eq!(diagnostics(arm), ["E0011 1:29 expected `->`"]);
+    assert_eq!(
+        helps(arm),
+        ["a guard is written `when c`; an `if` expression goes after `->`"]
+    );
+    let then_arm = "f v = match v with | Some x if x > 0 then 1 else 2";
+    assert_eq!(diagnostics(then_arm), ["E0011 1:29 expected `->`"]);
+    assert_eq!(
+        helps(then_arm),
+        ["a guard is written `when c`; an `if` expression goes after `->`"]
+    );
+    let eq = lines(&["f x if x > 0 = x", "f _ = 0"]);
+    assert_eq!(diagnostics(&eq), ["E0011 1:5 expected `=`"]);
+    assert_eq!(
+        helps(&eq),
+        ["a guard is written `when c`; an `if` expression goes after `=`"]
+    );
+    let no_args = lines(&["x if c = 1", "y = 2"]);
+    assert_eq!(diagnostics(&no_args), ["E0011 1:3 expected `=`"]);
+    assert_eq!(
+        helps(&no_args),
+        ["a guard is written `when c`; an `if` expression goes after `=`"]
     );
 }

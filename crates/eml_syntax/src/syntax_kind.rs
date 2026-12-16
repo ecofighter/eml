@@ -55,6 +55,7 @@ pub enum SyntaxKind {
     ELSE_KW,
     MATCH_KW,
     WITH_KW,
+    WHEN_KW,
     HANDLE_KW,
     FROM_KW,
     DROP_KW,

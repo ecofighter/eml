@@ -989,19 +989,19 @@ const GUARD_OPS: &str = "import FileIn\neffect Choice where\n  multi choose : Un
 #[test]
 fn linear_scrutinee_held_across_a_multi_guard_is_e3006() {
     let text = format!(
-        "{GUARD_OPS}held : Unit -> <Choice, IO> Unit\nheld () =\n  let h = FileIn.open \"a\"\n  match h with\n    | g if choose () -> FileIn.close g\n    | g -> FileIn.close g"
+        "{GUARD_OPS}held : Unit -> <Choice, IO> Unit\nheld () =\n  let h = FileIn.open \"a\"\n  match h with\n    | g when choose () -> FileIn.close g\n    | g -> FileIn.close g"
     );
     insta::assert_snapshot!(check_full(&text), @"
-    E0004 12:12 guards are not supported yet
-      12:12 this is implemented in a later stage
-    E3006 12:12 `h` must be used exactly once, but it is kept alive across a call that may resume more than once
-      12:12 this call may perform `choose`, a `multi` operation
+    E0004 12:14 guards are not supported yet
+      12:14 this is implemented in a later stage
+    E3006 12:14 `h` must be used exactly once, but it is kept alive across a call that may resume more than once
+      12:14 this call may perform `choose`, a `multi` operation
       10:7 `h` is bound here
       3:9 `choose` is declared `multi` here
       note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
       help: finish using `h` before this call
-    E3006 12:12 `g` must be used exactly once, but it is kept alive across a call that may resume more than once
-      12:12 this call may perform `choose`, a `multi` operation
+    E3006 12:14 `g` must be used exactly once, but it is kept alive across a call that may resume more than once
+      12:14 this call may perform `choose`, a `multi` operation
       12:7 `g` is bound here
       3:9 `choose` is declared `multi` here
       note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
@@ -1013,18 +1013,18 @@ fn linear_scrutinee_held_across_a_multi_guard_is_e3006() {
 #[test]
 fn later_arms_value_held_across_a_multi_guard_is_e3006() {
     let text = format!(
-        "{GUARD_OPS}held : Int -> <Choice, IO> Unit\nheld n =\n  let f = FileIn.open \"a\"\n  match n with\n    | 0 if choose () -> ()\n    | _ -> FileIn.close f"
+        "{GUARD_OPS}held : Int -> <Choice, IO> Unit\nheld n =\n  let f = FileIn.open \"a\"\n  match n with\n    | 0 when choose () -> ()\n    | _ -> FileIn.close f"
     );
     insta::assert_snapshot!(check_full(&text), @"
     E3003 10:7 `f` must be used exactly once, but some paths do not use it
       10:7 `f` is bound here
-      12:25 this branch does not use `f`
+      12:27 this branch does not use `f`
       note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
       help: pass `f` to `drop`
-    E0004 12:12 guards are not supported yet
-      12:12 this is implemented in a later stage
-    E3006 12:12 `f` must be used exactly once, but it is kept alive across a call that may resume more than once
-      12:12 this call may perform `choose`, a `multi` operation
+    E0004 12:14 guards are not supported yet
+      12:14 this is implemented in a later stage
+    E3006 12:14 `f` must be used exactly once, but it is kept alive across a call that may resume more than once
+      12:14 this call may perform `choose`, a `multi` operation
       10:7 `f` is bound here
       3:9 `choose` is declared `multi` here
       note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
@@ -1035,21 +1035,21 @@ fn later_arms_value_held_across_a_multi_guard_is_e3006() {
 #[test]
 fn once_op_in_a_guard_is_fine() {
     let text = format!(
-        "{GUARD_OPS}held : Int -> <Ask, IO> Unit\nheld n =\n  let f = FileIn.open \"a\"\n  match f with\n    | g if ask () -> FileIn.close g\n    | g -> FileIn.close g"
+        "{GUARD_OPS}held : Int -> <Ask, IO> Unit\nheld n =\n  let f = FileIn.open \"a\"\n  match f with\n    | g when ask () -> FileIn.close g\n    | g -> FileIn.close g"
     );
     insta::assert_snapshot!(check_full(&text), @"
-    E0004 12:12 guards are not supported yet
-      12:12 this is implemented in a later stage
+    E0004 12:14 guards are not supported yet
+      12:14 this is implemented in a later stage
     ");
 }
 
 #[test]
 fn a_multi_guard_over_unr_values_is_fine() {
     let text = format!(
-        "{GUARD_OPS}held : Int -> <Choice, Panic> Int\nheld n =\n  let m = n + 1\n  match n with\n    | 0 if choose () -> m\n    | k -> k + m"
+        "{GUARD_OPS}held : Int -> <Choice, Panic> Int\nheld n =\n  let m = n + 1\n  match n with\n    | 0 when choose () -> m\n    | k -> k + m"
     );
     insta::assert_snapshot!(check_full(&text), @"
-    E0004 12:12 guards are not supported yet
-      12:12 this is implemented in a later stage
+    E0004 12:14 guards are not supported yet
+      12:14 this is implemented in a later stage
     ");
 }

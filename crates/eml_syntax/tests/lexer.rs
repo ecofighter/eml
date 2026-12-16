@@ -69,7 +69,7 @@ fn resume_is_an_ordinary_name() {
 #[test]
 fn all_keywords() {
     let text = "data type effect where pub extern import as infixl infixr infix \
-                let in if then else match with handle from drop return \
+                let in if then else match with when handle from drop return \
                 never once multi use fn ctl and forall class instance deriving var";
     assert_eq!(
         kinds(text),
@@ -92,6 +92,7 @@ fn all_keywords() {
             "ELSE_KW",
             "MATCH_KW",
             "WITH_KW",
+            "WHEN_KW",
             "HANDLE_KW",
             "FROM_KW",
             "DROP_KW",

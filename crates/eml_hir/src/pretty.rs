@@ -468,7 +468,7 @@ impl Printer<'_> {
                 for arm in arms {
                     write!(s, " | {}", self.pat(body, arm.pat)).unwrap();
                     if let Some(guard) = arm.guard {
-                        write!(s, " if {}", self.expr(body, guard, indent)).unwrap();
+                        write!(s, " when {}", self.expr(body, guard, indent)).unwrap();
                     }
                     write!(s, " -> {}", self.expr(body, arm.body, indent)).unwrap();
                 }

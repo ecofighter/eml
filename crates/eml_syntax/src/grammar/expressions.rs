@@ -912,24 +912,39 @@ fn match_arm(p: &mut Parser) -> bool {
             format!("found {}", describe(p)),
             "continue the or-pattern on a more deeply indented line, or write `| A | B -> e`",
         );
-    } else {
+    } else if !guard_if(p, "`->`") {
         expected(p, token_name(THIN_ARROW));
     }
     m.complete(p, MATCH_ARM);
     true
 }
 
-/// `('if' expr)?`。ガードは完全な式で、腕の`->`か等式の`=`で終わる。どちらも演算子でないためである。
+/// `('when' expr)?`。ガードは完全な式で、腕の`->`か等式の`=`で終わる。どちらも演算子でないためである。
 pub(super) fn guard(p: &mut Parser) -> bool {
-    if !p.at(IF_KW) {
+    if !p.at(WHEN_KW) {
         return false;
     }
     let m = p.start();
-    p.bump(IF_KW);
+    p.bump(WHEN_KW);
     if !expr(p) {
         expected(p, "an expression");
     }
     m.complete(p, GUARD);
+    true
+}
+
+/// ガードの位置の`if`。ガードとしては読まず、`->`や`=`が無いという1つの診断に書き方を添える。
+/// ガードの書き間違いと、`->`を忘れた`if`式のどちらにも効く。
+pub(super) fn guard_if(p: &mut Parser, expected_token: &str) -> bool {
+    if !p.at(IF_KW) {
+        return false;
+    }
+    p.error_with_help(
+        codes::SYNTAX_ERROR,
+        format!("expected {expected_token}"),
+        "found `if`".to_string(),
+        &format!("a guard is written `when c`; an `if` expression goes after {expected_token}"),
+    );
     true
 }
 

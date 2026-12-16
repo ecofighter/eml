@@ -6,5 +6,5 @@ effect Choose where
 
 pick : FileIn.FileIn -> <Choose, IO> Unit
 pick f = match f with
-  | g if choose () -> FileIn.close g
+  | g when choose () -> FileIn.close g
   | g -> FileIn.close g

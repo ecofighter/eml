@@ -4,20 +4,20 @@ expression: rendered
 input_file: tests/ui/check-fail/linearity/guard_uses_outer_linear.em
 ---
 [E0004] Error: guards are not supported yet
-    ╭─[ check-fail/linearity/guard_uses_outer_linear.em:13:12 ]
+    ╭─[ check-fail/linearity/guard_uses_outer_linear.em:13:14 ]
     │
- 13 │     | 0 if ready f -> FileIn.close f
-    │            ───┬───  
-    │               ╰───── this is implemented in a later stage
+ 13 │     | 0 when ready f -> FileIn.close f
+    │              ───┬───  
+    │                 ╰───── this is implemented in a later stage
 ────╯
 [E3009] Error: `f` is used in a guard, but it is not `Unr`
-    ╭─[ check-fail/linearity/guard_uses_outer_linear.em:13:18 ]
+    ╭─[ check-fail/linearity/guard_uses_outer_linear.em:13:20 ]
     │
- 13 │     | 0 if ready f -> FileIn.close f
-    │            ───┬──┬  
-    │               ╰───── this guard may be false
-    │                  │  
-    │                  ╰── `f` is used here
+ 13 │     | 0 when ready f -> FileIn.close f
+    │              ───┬──┬  
+    │                 ╰───── this guard may be false
+    │                    │  
+    │                    ╰── `f` is used here
     │ 
     │ Help: use `f` in the body of the arm instead
     │ 

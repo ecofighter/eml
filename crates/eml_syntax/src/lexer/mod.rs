@@ -669,6 +669,7 @@ fn keyword(ident: &str) -> Option<SyntaxKind> {
         "else" => ELSE_KW,
         "match" => MATCH_KW,
         "with" => WITH_KW,
+        "when" => WHEN_KW,
         "handle" => HANDLE_KW,
         "from" => FROM_KW,
         "drop" => DROP_KW,

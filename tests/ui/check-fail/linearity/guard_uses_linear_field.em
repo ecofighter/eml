@@ -10,5 +10,5 @@ ready f =
 
 close_it : Opened -> <IO> Unit
 close_it o = match o with
-  | Opened f 0 if ready f -> FileIn.close f
+  | Opened f 0 when ready f -> FileIn.close f
   | Opened f _ -> FileIn.close f

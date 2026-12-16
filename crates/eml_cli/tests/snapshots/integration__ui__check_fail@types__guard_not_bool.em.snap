@@ -4,18 +4,18 @@ expression: rendered
 input_file: tests/ui/check-fail/types/guard_not_bool.em
 ---
 [E0004] Error: guards are not supported yet
-   ╭─[ check-fail/types/guard_not_bool.em:4:10 ]
+   ╭─[ check-fail/types/guard_not_bool.em:4:12 ]
    │
- 4 │   | m if m -> 1
-   │          ┬  
-   │          ╰── this is implemented in a later stage
+ 4 │   | m when m -> 1
+   │            ┬  
+   │            ╰── this is implemented in a later stage
 ───╯
 [E2001] Error: mismatched types
-   ╭─[ check-fail/types/guard_not_bool.em:4:10 ]
+   ╭─[ check-fail/types/guard_not_bool.em:4:12 ]
    │
- 4 │   | m if m -> 1
-   │          ┬  
-   │          ╰── expected `Bool`, found `Int`
+ 4 │   | m when m -> 1
+   │            ┬  
+   │            ╰── expected `Bool`, found `Int`
    │ 
    │ Note: the guard of an arm must have type `Bool`
 ───╯

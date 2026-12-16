@@ -412,28 +412,28 @@ fn as_in_every_alternative_shares_the_local() {
 #[test]
 fn guard_sees_pattern_variables() {
     // ガードは腕のパターンが結んだ名前を見る (docs/spec/expressions.mdの「ガード」)
-    let text = "data Option a = | None | Some a\n\nf : Option Int -> Int\nf o = match o with\n  | Some x if x > 0 -> x\n  | _ -> 0";
+    let text = "data Option a = | None | Some a\n\nf : Option Int -> Int\nf o = match o with\n  | Some x when x > 0 -> x\n  | _ -> 0";
     insta::assert_snapshot!(lower_text(text), @"
     data Option a
       | None
       | Some a
     f : Main.Option Int -> Int
-    f o#0 = (match o#0 with | Some x#1 if (@Prelude.> x#1 0) -> x#1 | _ -> 0)
+    f o#0 = (match o#0 with | Some x#1 when (@Prelude.> x#1 0) -> x#1 | _ -> 0)
     ");
 }
 
 #[test]
 fn guard_is_lowered_in_the_arm_scope() {
     // ほかの腕のパターンの名前は見えない。2つ目の腕のガードの`x`は引数の`x`である
-    let text = "data Option a = | None | Some a\n\nf : Int -> Option Int -> Int\nf x o = match o with\n  | Some x if x > 0 -> x\n  | _ if x > 1 -> x\n  | None if y > 0 -> 0\n  | _ -> 0";
+    let text = "data Option a = | None | Some a\n\nf : Int -> Option Int -> Int\nf x o = match o with\n  | Some x when x > 0 -> x\n  | _ when x > 1 -> x\n  | None when y > 0 -> 0\n  | _ -> 0";
     insta::assert_snapshot!(lower_text(text), @"
     data Option a
       | None
       | Some a
     f : Int -> Main.Option Int -> Int
-    f x#0 o#1 = (match o#1 with | Some x#2 if (@Prelude.> x#2 0) -> x#2 | _ if (@Prelude.> x#0 1) -> x#0 | None if (@Prelude.> <missing> 0) -> 0 | _ -> 0)
+    f x#0 o#1 = (match o#1 with | Some x#2 when (@Prelude.> x#2 0) -> x#2 | _ when (@Prelude.> x#0 1) -> x#0 | None when (@Prelude.> <missing> 0) -> 0 | _ -> 0)
     ---
-    E1001 7:13 cannot find value `y`
+    E1001 7:15 cannot find value `y`
     ");
 }
 
