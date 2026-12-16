@@ -693,13 +693,20 @@ impl<'a> Usage<'a, '_> {
     /// その終わりを指す。`_` で受けた値も使わない値なので、その型に `Unr` の制約を出す
     /// (docs/spec/linearity.md の「基本の規則」)。
     fn check_pat(&mut self, pat: PatId, uses: &Uses, scope: ExprId) {
+        self.check_pat_under(pat, uses, scope, None);
+    }
+
+    /// `whole` は、`pat` を囲むいちばん内側の`as`の名前である。`as`の名前は中の変数と同じ値を持つので、中の変数には
+    /// `Unr` の制約を出し、中の `_` と書かないフィールドには出さない。何も捨てないからである
+    /// (docs/spec/linearity.md の「パターンの規則」)。
+    fn check_pat_under(&mut self, pat: PatId, uses: &Uses, scope: ExprId, whole: Option<LocalId>) {
         match &self.body.pats[pat].kind {
-            PatKind::Bind(local) => {
-                self.scopes.insert(*local, scope);
-                if !self.dropped_at_divergence(*local, uses) {
-                    self.count(*local, uses.used(*local), scope);
-                }
+            PatKind::Bind(local) => self.check_bound(*local, uses, scope, whole),
+            PatKind::As { pat, local } => {
+                self.check_pat_under(*pat, uses, scope, Some(*local));
+                self.check_bound(*local, uses, scope, whole);
             }
+            PatKind::Wildcard if whole.is_some() => {}
             PatKind::Wildcard => {
                 if let Some(&ty) = self.typing.pats.get(pat) {
                     let range = self.body.pats[pat].range;
@@ -728,13 +735,28 @@ impl<'a> Usage<'a, '_> {
                     });
                 }
             }
-            PatKind::Annot { pat, .. } => self.check_pat(*pat, uses, scope),
+            PatKind::Annot { pat, .. } => self.check_pat_under(*pat, uses, scope, whole),
             PatKind::Con { args, .. } | PatKind::Tuple(args) => {
                 for &arg in args {
-                    self.check_pat(arg, uses, scope);
+                    self.check_pat_under(arg, uses, scope, whole);
                 }
             }
             PatKind::Unit | PatKind::Missing | PatKind::Literal(_) => {}
+        }
+    }
+
+    fn check_bound(&mut self, local: LocalId, uses: &Uses, scope: ExprId, whole: Option<LocalId>) {
+        self.scopes.insert(local, scope);
+        if !self.dropped_at_divergence(local, uses) {
+            self.count(local, uses.used(local), scope);
+        }
+        if let Some(whole) = whole {
+            let reason = KindReason::UnderAs {
+                name: self.body.locals[local].name.clone(),
+                whole: self.body.locals[whole].name.clone(),
+                whole_range: self.body.locals[whole].range,
+            };
+            self.unr_local(local, reason);
         }
     }
 

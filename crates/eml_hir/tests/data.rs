@@ -282,3 +282,37 @@ fn types_with_row_parameters_cannot_have_instances() {
         ["E0004", "E0004"]
     );
 }
+
+#[test]
+fn as_binds_after_its_pattern() {
+    // `as` の名前は中のパターンの変数の後に束縛する (docs/spec/expressions.md の「orパターンと`as`パターン」)
+    let text = "f : List Int -> Int\nf xs = match xs with\n  | x :: (y :: _ as rest) as l -> x\n  | _ -> 0";
+    insta::assert_snapshot!(lower_text(text), @"
+    f : List Int -> Int
+    f xs#0 = (match xs#0 with | x#1 :: (y#2 :: _ as rest#3) as l#4 -> x#1 | _ -> 0)
+    ");
+    let module = eml_test_support::lower_clean(text).into_stage().program;
+    let body = body(&module, "f");
+    let arms = body
+        .exprs
+        .iter()
+        .find_map(|(_, expr)| match &expr.kind {
+            ExprKind::Match { arms, .. } => Some(arms),
+            _ => None,
+        })
+        .expect("the match");
+    let names: Vec<&str> = body
+        .pat_bindings(arms[0].pat)
+        .into_iter()
+        .map(|local| body.locals[local].name.as_str())
+        .collect();
+    assert_eq!(names, ["x", "y", "rest", "l"]);
+}
+
+#[test]
+fn as_with_the_same_name_is_e1017() {
+    assert_eq!(
+        diagnostics("f : Int -> Int\nf (x as x) = x"),
+        ["E1017 2:9 `x` is bound more than once"]
+    );
+}

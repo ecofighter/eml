@@ -1083,6 +1083,23 @@ pub(super) fn linear_misuse(
                 .with_note(note)
                 .with_help(help)
         }
+        KindReason::UnderAs {
+            name,
+            whole,
+            whole_range,
+        } => Diagnostic::error(
+            codes::LINEAR_VALUE_UNDER_AS,
+            format!("`{name}` is bound inside the `as` pattern of `{whole}`, but it is not `Unr`"),
+            Label::new(file, range, format!("`{name}` is bound here")),
+        )
+        .with_secondary(Label::new(
+            file,
+            *whole_range,
+            format!("`{whole}` holds the whole value, including `{name}`"),
+        ))
+        .with_help(format!(
+            "write `_` for `{name}`, or bind the parts without `as`"
+        )),
     }
 }
 

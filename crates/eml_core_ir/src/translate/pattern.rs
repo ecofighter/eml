@@ -149,7 +149,8 @@ impl Binders {
     }
 }
 
-/// 欄の先頭の形と、その欄の出現を受ける変数を取り出す。注釈は剥がす。
+/// 欄の先頭の形と、その欄の出現を受ける変数を取り出す。注釈と`as`は剥がす。`as`の名前は欄の出現を受け、中の
+/// パターンが木を進める (docs/spec/core-ir.md の「変換の規則」)。名前は外の`as`から順に並ぶ。
 fn peel<'a>(body: &'a Body, hir: &HirProgram, cell: Cell) -> (Head<'a>, Binders) {
     let mut binders = Binders::default();
     let Cell::Pat(mut pat) = cell else {
@@ -158,6 +159,10 @@ fn peel<'a>(body: &'a Body, hir: &HirProgram, cell: Cell) -> (Head<'a>, Binders)
     loop {
         match &body.pats[pat].kind {
             PatKind::Annot { pat: inner, .. } => pat = *inner,
+            PatKind::As { pat: inner, local } => {
+                binders.push(*local);
+                pat = *inner;
+            }
             PatKind::Bind(local) => {
                 binders.push(*local);
                 return (Head::Any, binders);

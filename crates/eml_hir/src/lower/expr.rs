@@ -954,16 +954,18 @@ impl<'a> BodyLowering<'a> {
                 }
                 return self.lower_pat_in_group(or.alternatives().next(), range);
             }
-            // 中のパターンとして読む。名前の欠けた形はparserが報告済みである
+            // 名前は中のパターンの後に結ぶ。`Body::pat_bindings`の順と局所変数の番号をそろえるためである。名前の
+            // 欠けた形はparserが報告済みなので、中のパターンとして読む
             ast::Pat::AsPat(named) => {
-                if named.name().is_some() {
-                    self.diagnostics.push(Diagnostic::not_yet_supported(
-                        self.file,
-                        range,
-                        "`as` patterns are not supported yet",
-                    ));
-                }
-                return self.lower_pat_in_group(named.pat(), range);
+                let pat = self.lower_pat_in_group(named.pat(), range);
+                let Some(name) = named.name().map(|name| name.token()) else {
+                    return pat;
+                };
+                let PatKind::Bind(local) = self.bind(name.text().to_string(), name.text_range())
+                else {
+                    unreachable!("binding a name gives a variable pattern");
+                };
+                PatKind::As { pat, local }
             }
         };
         self.pats.alloc(Pat { kind, range })

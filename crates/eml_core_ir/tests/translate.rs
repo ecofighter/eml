@@ -4256,3 +4256,44 @@ fn an_async_main_is_split_at_its_wait() {
     }
     "#);
 }
+
+#[test]
+fn as_binds_the_occurrence() {
+    // `as` の名前は欄の出現を受け、中のパターンが木を進める。分かっている値は葉でだけ作り、分解しない
+    // パターンの引数は、どの名前も同じ引数を指す (docs/spec/core-ir.md の「変換の規則」)
+    let text = "data Option a = | None | Some a\n\none : a -> Int\none x = 1\n\nf : Option (Option Int) -> <Panic> Int\nf o = match o with\n  | Some (Some n as i) as s -> n + one i + one s\n  | _ -> 0\n\ng : Int -> <Panic> Int\ng k = match Some k with\n  | Some n as s -> n + one s\n  | None -> 0\n\nh : Int -> <Panic> Int\nh (x as y) = x + y\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f None + g 1 + h 2))";
+    let shown = core_text(text, Pass::Translate);
+    insta::assert_snapshot!(function(&shown, "f"), @r#"
+    fn f(o.0: tobj) -> int {
+      switch o.0 Option { #1(i.1: tobj) -> b1, _ -> b2 }
+    b1:
+      switch i.1 Option { #1(n.2: int) -> b3, _ -> b4 }
+    b2:
+      jump b5()
+    b3:
+      let t.3: int = call "one@[Main.Option Int]"(i.1)
+      let t.4: int = extern "Prelude.Num Int.+"(n.2, t.3)
+      let t.5: int = call "one@[Main.Option (Main.Option Int)]"(o.0)
+      let t.6: int = extern "Prelude.Num Int.+"(t.4, t.5)
+      return t.6
+    b4:
+      jump b5()
+    b5:
+      return 0
+    }
+    "#);
+    insta::assert_snapshot!(function(&shown, "g"), @r#"
+    fn g(k.0: int) -> int {
+      let d.1: tobj = con Option #1(k.0)
+      let t.2: int = call "one@[Main.Option Int]"(d.1)
+      let t.3: int = extern "Prelude.Num Int.+"(k.0, t.2)
+      return t.3
+    }
+    "#);
+    insta::assert_snapshot!(function(&shown, "h"), @r#"
+    fn h(x.0: int) -> int {
+      let t.1: int = extern "Prelude.Num Int.+"(x.0, x.0)
+      return t.1
+    }
+    "#);
+}

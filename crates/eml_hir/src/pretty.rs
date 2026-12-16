@@ -249,6 +249,7 @@ impl Printer<'_> {
             {
                 format!("({text})")
             }
+            PatKind::As { .. } => format!("({text})"),
             _ => text,
         }
     }
@@ -289,8 +290,11 @@ impl Printer<'_> {
             .iter()
             .map(|&head| self.pat_atom(body, head))
             .collect();
-        // `::` は右結合なので、鎖の残りには括弧を付けない
-        parts.push(self.pat(body, tail));
+        // `::` は右結合なので、鎖の残りには括弧を付けない。`as`は`::`より弱く結ぶので括弧が要る
+        parts.push(match body.pats[tail].kind {
+            PatKind::As { .. } => self.pat_atom(body, tail),
+            _ => self.pat(body, tail),
+        });
         parts.join(" :: ")
     }
 
@@ -658,6 +662,9 @@ impl Printer<'_> {
             PatKind::Literal(Literal::Unit) => "()".to_string(),
             PatKind::Annot { pat, ty } => {
                 format!("({} : {})", self.pat(body, *pat), self.ty(&body.types, *ty))
+            }
+            PatKind::As { pat, local } => {
+                format!("{} as {}", self.pat(body, *pat), local_name(body, *local))
             }
         }
     }

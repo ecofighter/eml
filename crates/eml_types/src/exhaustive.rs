@@ -374,7 +374,7 @@ impl<'a> Exhaustive<'a> {
         match &self.body.pats[id].kind {
             PatKind::Missing => None,
             PatKind::Bind(_) | PatKind::Wildcard | PatKind::Unit => Some(Pat::Wild),
-            PatKind::Annot { pat, .. } => self.pat(*pat),
+            PatKind::Annot { pat, .. } | PatKind::As { pat, .. } => self.pat(*pat),
             PatKind::Con { ctor, args } => Some(Pat::Con(Ctor::Data(*ctor), self.row(args)?)),
             PatKind::Tuple(elements) => {
                 Some(Pat::Con(Ctor::Tuple(elements.len()), self.row(elements)?))

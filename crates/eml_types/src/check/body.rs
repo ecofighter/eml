@@ -1028,6 +1028,10 @@ impl BodyCheck<'_, '_> {
                 );
                 self.bind_pat(*inner, annotated);
             }
+            PatKind::As { pat: inner, local } => {
+                self.bind_pat(*inner, ty);
+                self.typing.locals.insert(*local, ty);
+            }
             PatKind::Con { ctor, args } => self.constructor_pattern(pat, *ctor, args, ty),
             PatKind::Tuple(elements) => self.tuple_pattern(pat, elements, ty),
             PatKind::Literal(literal) => self.literal_pattern(pat, literal, ty),

@@ -1,0 +1,16 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/as_pattern_binds_linear.em
+---
+[E3010] Error: `h` is bound inside the `as` pattern of `o`, but it is not `Unr`
+    ╭─[ check-fail/linearity/as_pattern_binds_linear.em:10:11 ]
+    │
+ 10 │     | Box h as o ->
+    │           ┬    ┬  
+    │           ╰─────── `h` is bound here
+    │                │  
+    │                ╰── `o` holds the whole value, including `h`
+    │ 
+    │ Help: write `_` for `h`, or bind the parts without `as`
+────╯

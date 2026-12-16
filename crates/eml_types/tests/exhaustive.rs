@@ -470,3 +470,16 @@ fn a_pair_diagonal_is_checked_without_exploring_every_column() {
     let checked = check(&text);
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
 }
+
+/// `as` は網羅性を変えない。中のパターンとして数える (docs/spec/exhaustiveness.md)。
+#[test]
+fn as_is_its_inner_pattern() {
+    let text = "data Option a = | None | Some a\n\nf : Option Int -> Int\nf o = match o with\n  | Some n as s -> n\n\ng : Option Int -> Int\ng o = match o with\n  | _ as x -> 0\n  | None -> 1";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4001 4:7 `match` does not cover every value
+      4:7 no arm matches some values
+      note: not covered: `Main.None`
+    E4004 10:5 unreachable `match` arm
+      10:5 the arms above already match every value of this pattern
+    ");
+}

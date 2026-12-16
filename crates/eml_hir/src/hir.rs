@@ -625,7 +625,8 @@ impl Body {
         }
     }
 
-    /// パターンが束縛する局所変数。型を明示したパターンは内側を見る。
+    /// パターンが束縛する局所変数。型を明示したパターンは内側を見る。`as`パターンは中のパターンの変数の後に名前を
+    /// 置く。この順は下ろしが`LocalId`を作る順と同じである。
     pub fn pat_bindings(&self, pat: PatId) -> Vec<LocalId> {
         let mut out = Vec::new();
         self.collect_bindings(pat, &mut out);
@@ -636,6 +637,10 @@ impl Body {
         match &self.pats[pat].kind {
             PatKind::Bind(local) => out.push(*local),
             PatKind::Annot { pat, .. } => self.collect_bindings(*pat, out),
+            PatKind::As { pat, local } => {
+                self.collect_bindings(*pat, out);
+                out.push(*local);
+            }
             PatKind::Con { args, .. } | PatKind::Tuple(args) => {
                 for &arg in args {
                     self.collect_bindings(arg, out);
@@ -993,10 +998,15 @@ pub enum PatKind {
     Bind(LocalId),
     Wildcard,
     Unit,
-    /// `fn (x : Int) -> e` の引数。等式と `let` の型を明示したパターンは、まだ E0004 にする。
+    /// 型を明示したパターン`(p : T)`。
     Annot {
         pat: PatId,
         ty: TypeRefId,
+    },
+    /// `p as x`。`local`は`pat`と同じ値を受ける (docs/spec/expressions.md の「orパターンと`as`パターン」)。
+    As {
+        pat: PatId,
+        local: LocalId,
     },
     /// 前置と中置のコンストラクタのパターン。引数の個数はフィールドの数と一致する。違えば E1016 を報告して `Missing`
     /// にする。

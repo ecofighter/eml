@@ -379,7 +379,8 @@ impl BodyLowering<'_> {
     }
 
     /// 節の `k` が変数の束縛なら、継続の引数の数を表に残す。引数の数が分かれば、`k v st` を1回の再開として扱える
-    /// (docs/spec/effects.md)。`k` を分解するパターンは変数に束縛されないので対象外である。
+    /// (docs/spec/effects.md)。`k` を分解するパターンは変数に束縛されないので対象外である。`as`パターンも、1つの
+    /// 継続に名前が2つ付くので対象外にする。
     fn record_continuation(&mut self, pat: PatId, arity: usize) {
         match &self.pats[pat].kind {
             PatKind::Bind(local) => {
@@ -393,6 +394,7 @@ impl BodyLowering<'_> {
             PatKind::Missing
             | PatKind::Wildcard
             | PatKind::Unit
+            | PatKind::As { pat: _, local: _ }
             | PatKind::Con { ctor: _, args: _ }
             | PatKind::Tuple(_)
             | PatKind::Literal(_) => {}

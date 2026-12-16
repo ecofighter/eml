@@ -864,12 +864,16 @@ impl<'a> FnLowering<'a> {
         for &(pat, repr, mark) in params {
             // 値を調べるか分解するパターンは名前のない引数で受け、本体の前で分解する
             let pattern = pat.filter(|&pat| destructures(body, self.ctx.hir, pat));
-            let local = pat
-                .filter(|_| pattern.is_none())
-                .and_then(|pat| body.pat_bindings(pat).first().copied());
-            let name = local.map_or("p", |local| body.locals[local].name.as_str());
+            // 分解しないパターンの名前は、どれも引数そのものを指す (`x as y` は2つ)
+            let locals = match pat {
+                Some(pat) if pattern.is_none() => body.pat_bindings(pat),
+                _ => Vec::new(),
+            };
+            let name = locals
+                .first()
+                .map_or("p", |&local| body.locals[local].name.as_str());
             let var = self.builder.param(VarInfo::new(name, repr, mark));
-            if let Some(local) = local {
+            for local in locals {
                 self.locals.insert(local, Atom::Var(var));
                 if self.ctx.continuation_forms.get(local) == Some(&ContinuationForm::Wrapped) {
                     wrapped.push((local, var));
