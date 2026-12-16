@@ -426,8 +426,11 @@ unsafe fn returned<M: Engine>(
     // その場で動いた子と同じ境目の確かめを通る。`compute`の仕事も、左の子のない`par`の右の子と同じ形で動くので、
     // 同じ確かめを通る (docs/spec/native.mdの「`par`」)。ほかの項の底は、底までの中断をrunの終わり方にする
     // 項は戻る前に自分のしたforkをどれもjoinするので、普通に戻った項の輪は空である。そうでなければ生成したコードの形が
-    // 崩れているので、どのビルドでも確かめる (docs/spec/native.mdの「`par`」)
+    // 崩れているので、どのビルドでも確かめる。残った記録は戻ったフレームを指すので、`fatal`と同じく輪を中身に触れずに
+    // 空にし、時計を`IDLE`に戻してから誤りで終える (docs/spec/native.mdの「`par`」)
     if worker.latent.len() != 0 {
+        worker.latent.reset();
+        ctx.set_clock(IDLE);
         return Err(Ended::Error(internal(
             "an item returns with a fork it did not join",
         )));
