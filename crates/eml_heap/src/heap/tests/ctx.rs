@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use super::host::{MemoryHost, host};
 use crate::{
-    Control, Ctx, Fault, Form, Handle, HeapError, Limits, MaskItem, Mode, ReadAmount, Stop, Word,
+    BEAT, Control, Ctx, Fault, Form, Handle, HeapError, IDLE, Limits, MaskItem, Mode, Owners,
+    ReadAmount, Stop, Word,
 };
 
 pub(super) const UNIT: Word = Word::imm(0);
@@ -92,6 +93,23 @@ fn a_new_ctx_is_finished<M: Mode>() {
     assert!(ctx.check_finished());
     assert_eq!(ctx.yielding(), 0);
     assert_eq!(ctx.poll(), Ok(()));
+}
+
+// 拍を求めない値で始まるので、逐次のコードは拍を打たない (docs/spec/native.mdの「時計」)
+fn a_new_ctx_starts_its_clock_idle<M: Mode>() {
+    assert_eq!(ctx::<M>().clock(), IDLE);
+    let control = Arc::new(Control::new(Limits::default()));
+    let worker = Ctx::<M>::for_worker(control, &Owners::new(), host(&Arc::default()), 0);
+    assert_eq!(worker.clock(), IDLE);
+}
+
+fn set_clock_and_clock_round_trip<M: Mode>() {
+    let mut ctx = ctx::<M>();
+    for value in [BEAT, 0, -1, i64::MIN, IDLE] {
+        ctx.set_clock(value);
+        assert_eq!(ctx.clock(), value);
+    }
+    assert!(ctx.check_finished());
 }
 
 fn an_engine_held_failure_is_parked_and_taken<M: Mode>() {
@@ -990,6 +1008,8 @@ fn evv_enter_keeps_the_callers_reference<M: Mode>() {
 
 both_modes!(
     a_new_ctx_is_finished,
+    a_new_ctx_starts_its_clock_idle,
+    set_clock_and_clock_round_trip,
     an_engine_held_failure_is_parked_and_taken,
     poll_reports_each_stop,
     poll_reports_a_terminate,
@@ -1034,7 +1054,9 @@ both_modes!(
 // (docs/spec/object-model.md の「欄」)
 #[test]
 fn the_native_offsets_are_pinned() {
-    use crate::{CTX_FAULT, CTX_JMP, CTX_STACK_LIMIT, CTX_STOP, CTX_YIELD_ABORT, CTX_YIELD_TARGET};
+    use crate::{
+        CTX_CLOCK, CTX_FAULT, CTX_JMP, CTX_STACK_LIMIT, CTX_STOP, CTX_YIELD_ABORT, CTX_YIELD_TARGET,
+    };
     assert_eq!(
         (
             CTX_YIELD_TARGET,
@@ -1042,8 +1064,9 @@ fn the_native_offsets_are_pinned() {
             CTX_FAULT,
             CTX_STOP,
             CTX_STACK_LIMIT,
-            CTX_JMP
+            CTX_JMP,
+            CTX_CLOCK
         ),
-        (0, 24, 32, 40, 48, 56)
+        (0, 24, 32, 40, 48, 56, 72)
     );
 }

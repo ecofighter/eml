@@ -756,6 +756,58 @@ fn fn_body<'a>(code: &'a str, name: &str) -> &'a str {
     &code[open..close]
 }
 
+/// 生成したコードが`ctx`の時計に書く所は、入口の安全点の1つだけである。時計にストアするのは`mem::tick`だけで、
+/// それを呼ぶのは`lower/safepoint.rs`だけである (docs/spec/native.mdの「時計」)。時計のロードの所は数えない。
+#[test]
+fn the_clock_has_one_store_site() {
+    let sources = native();
+    let mem = &sources
+        .iter()
+        .find(|source| source.path == "mem.rs")
+        .expect("no mem.rs")
+        .code;
+    let tick = fn_body(mem, "tick");
+    assert_eq!(
+        count(tick, "ins().store(", false),
+        1,
+        "mem::tick stores the clock once ({NATIVE})"
+    );
+    // ストアの命令を出す所は`heap_stores_have_four_sites`が数える。ここでは、時計の位置にストアする補助が`tick`だけである
+    // ことを、ストアの命令の行き先で確かめる
+    let clock_stores: Vec<&str> = sources
+        .iter()
+        .flat_map(|source| {
+            source
+                .code
+                .match_indices("ins().store(")
+                .filter(|&(at, _)| {
+                    source.code[at..]
+                        .split(';')
+                        .next()
+                        .is_some_and(|s| s.contains("CTX_CLOCK"))
+                })
+                .map(|_| source.path.as_str())
+        })
+        .collect();
+    assert_eq!(
+        clock_stores,
+        ["mem.rs"],
+        "only mem::tick stores to the clock ({NATIVE})"
+    );
+    let n: usize = sources
+        .iter()
+        .map(|source| count(&source.code, "tick", true))
+        .sum();
+    assert_eq!(
+        (n, files_with(&sources, "tick", true)),
+        (
+            2,
+            vec!["lower/safepoint.rs".to_string(), "mem.rs".to_string()]
+        ),
+        "tick is named only by its definition and its one call ({NATIVE})"
+    );
+}
+
 /// 生成したコードがヒープの物体へ書く所は4つである。インラインの`dup`と`decref`の数のストア (`lower/rc.rs`)、
 /// 割り当てた直後の`con`とクロージャの欄のストア (`alloc_con`)、reuseした`con`の欄のストア (`lower/data.rs`)、
 /// 速いコードのガードした`Set`の行の要素のストア (`lower/guarded.rs`) である (docs/spec/native.mdの「検査モード」)。
@@ -783,9 +835,10 @@ fn heap_stores_have_four_sites() {
         })
         .filter(|&(_, n)| n > 0)
         .collect();
+    // `mem.rs`の4つのうち1つは時計のストアで、ヒープの物体には書かない。それは`the_clock_has_one_store_site`が数える
     assert_eq!(
         found,
-        [("mem.rs", 3), ("thunk.rs", 1)],
+        [("mem.rs", 4), ("thunk.rs", 1)],
         "store instructions are emitted in {found:?} ({NATIVE})"
     );
     // アトミックな命令が書くのは`Std.Atomic`の数の表の欄で、ヒープの物体ではない。出すのは`mem.rs`の3つの補助だけで、

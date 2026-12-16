@@ -877,7 +877,7 @@ token の表の項目は、`into_token` と `release_reuse` が添字を使い�
 
 | 欄 | 中身 |
 |---|---|
-| `native` | ネイティブのコードが読む欄をまとめた、総称でない`#[repr(C)]`の構造体`Native`。`yielding`はyieldの状態 (下の「yield の状態」) で、yieldの操作が書く。`fault`は0か、`fault_value`に失敗を置いている間は1で、書くのは`set_fault`と`take_fault`だけである (下の「置いた失敗」)。`stop`は`word`の止める語を指し、書くのは`for_worker`だけである。`stack_limit`はネイティブの実行系が置くまで0で、`set_stack_limit`が書く。`jmp`はネイティブの実行系のいちばん内側のジャンプバッファを指し、エントリの外ではnullである。書くのはネイティブの実行系のエントリのstubだけである。`runtime`はネイティブの実行系のworkerごとの不透明なポインタで、既定はnullである。`set_runtime`が書く |
+| `native` | ネイティブのコードが読む欄をまとめた、総称でない`#[repr(C)]`の構造体`Native`。`yielding`はyieldの状態 (下の「yield の状態」) で、yieldの操作が書く。`fault`は0か、`fault_value`に失敗を置いている間は1で、書くのは`set_fault`と`take_fault`だけである (下の「置いた失敗」)。`stop`は`word`の止める語を指し、書くのは`for_worker`だけである。`stack_limit`はネイティブの実行系が置くまで0で、`set_stack_limit`が書く。`jmp`はネイティブの実行系のいちばん内側のジャンプバッファを指し、エントリの外ではnullである。書くのはネイティブの実行系のエントリのstubだけである。`runtime`はネイティブの実行系のworkerごとの不透明なポインタで、既定はnullである。`set_runtime`が書く。10番目で最後の語`clock`は関数の入口を数える時計で、`IDLE`で始まり、関数の入口と`set_clock`が書く ([ネイティブの実行系](native.md)の「時計」)。`Native`は80バイトである |
 | `heap` | `Heap<M>` |
 | `evv` | 今の`evv`。`Ctx`が持つ参照で、空のリストは即値の`()`である |
 | `control` | セッションの`Arc<Control>` (下の「実行の制御」)。確保の前の上限の確かめとHostの読み手がヒープの中をたどらずに読めるように、ヒープとは別に持つ |
@@ -888,7 +888,7 @@ token の表の項目は、`into_token` と `release_reuse` が添字を使い�
 | `roots` | セッションの根の表 (下の「セッションの根」) |
 | `fault_value` | 置いた失敗 (下の「置いた失敗」)。`native.fault`が0の間は`None`である |
 
-- `Ctx`は`#[repr(C)]`である。`native`はどちらのモードでもずれ0にあり、`heap`はそのすぐ後の欄である。ネイティブのコードは`native`の欄を、`Ctx`の隣の`pub const`のずれ`CTX_YIELD_TARGET`、`CTX_YIELD_ABORT`、`CTX_FAULT`、`CTX_STOP`、`CTX_STACK_LIMIT`、`CTX_JMP`でだけ読む。コンパイル時のassertが`native`と`heap`のずれを固定し、どの定数も120以下で8の倍数であることを確かめる。こうすると、どの対象でも読みの符号がいちばん短くなる。`runtime`に定数はない。読むのはRustのコードだけだからである。中断のバイト`CTX_YIELD_ABORT`はyieldの状態の`abort`の欄で、1バイトで読む。その後の7バイトは詰め物である。読むのは呼び出しの後の巻き戻しの確かめで、`eml$apply$m`の`n < m`の腕もそれを使う ([ネイティブの実行系](native.md)の「巻き戻しの地点」)
+- `Ctx`は`#[repr(C)]`である。`native`はどちらのモードでもずれ0にあり、`heap`はそのすぐ後の欄である。ネイティブのコードは`native`の欄を、`Ctx`の隣の`pub const`のずれ`CTX_YIELD_TARGET`、`CTX_YIELD_ABORT`、`CTX_FAULT`、`CTX_STOP`、`CTX_STACK_LIMIT`、`CTX_JMP`、`CTX_CLOCK`でだけ読み書きする。コンパイル時のassertが`native`と`heap`のずれを固定し、どの定数も120以下で8の倍数であることを確かめる。こうすると、どの対象でも読みの符号がいちばん短くなる。`runtime`に定数はない。読むのはRustのコードだけだからである。中断のバイト`CTX_YIELD_ABORT`はyieldの状態の`abort`の欄で、1バイトで読む。その後の7バイトは詰め物である。読むのは呼び出しの後の巻き戻しの確かめで、`eml$apply$m`の`n < m`の腕もそれを使う ([ネイティブの実行系](native.md)の「巻き戻しの地点」)
 - `jmp`と`stop`には書く関数がない。`jmp()`と`stop_word()`は読むだけである。3つのポインタの欄の約束は下の「`unsafe` の核」のT18にある
 - `eml_heap`は`extern "C"`、asm、`catch_unwind`を持たない。`trust.rs`のテスト`the_core_has_no_native_boundary`が確かめる。ネイティブのコードが呼ぶエントリとそのstubは、ネイティブの実行系に置く
 - `Ctx`は`Send`で`Sync`でない (`Heap`と同じ)。`Control`は`Send`と`Sync`である。どちらも型のassertで固定する
@@ -967,7 +967,7 @@ token の表の項目は、`into_token` と `release_reuse` が添字を使い�
 - ネイティブのコードから呼ばれた実行系の関数は、失敗を`Ctx`に置いて知らせる。`set_fault(fault)`は`fault`を`fault_value`に入れ、`native.fault`を1にする。`take_fault()`は失敗を取り出し、語を0に戻す。出すコードは、語が0でないかだけを確かめる
 - `fault`と`fault_value`はいつも一緒に変わる。書くのはこの2つの関数と`for_worker`だけである
 - 1回の呼び出しで置く失敗は高々1つで、出すコードは呼び出しのすぐ後に語を確かめる。`set_fault`は前に置いてあった失敗を返すので、`Some`はこの約束が破れたということである。呼ぶ側は、結果が`None`であることを`debug_assert!`で確かめる。前提 (`requires`) にはしない。呼ぶ側は検証しないコードで、返す値なら実行のときに確かめられるためである
-- Verusは、`set_fault`、`take_fault`、`set_stack_limit`、`set_runtime`が`wf`と`held_ok`を保ち、ヒープ、`evv`、yieldの状態を変えないことを証明する。`fault_parked()`は失敗を置いているかを表す
+- Verusは、`set_fault`、`take_fault`、`set_stack_limit`、`set_clock`、`set_runtime`が`wf`と`held_ok`を保ち、ヒープ、`evv`、yieldの状態を変えないことを証明する。`fault_parked()`は失敗を置いているかを表す
 - 置いた失敗はふつうのRustの値なので、`Ctx`を落とせば一緒に落ちる
 
 ### タスクの切り替え

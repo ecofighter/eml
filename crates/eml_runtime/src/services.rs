@@ -1,7 +1,7 @@
 //! 生成したコードが冷たい道で呼ぶサービス (docs/spec/native.mdの「安全点」、「巻き戻しの地点」、「externの失敗」)。
 #![allow(unsafe_code)]
 
-use eml_heap::{ArithFault, Ctx, Fault, Mode, Raised, Stop, Word};
+use eml_heap::{ArithFault, Ctx, Fault, IDLE, Mode, Raised, Stop, Word};
 use eml_sched::error::{CodeAt, RunFault};
 use eml_steps::limit::{self, Hit, Probe, Site};
 
@@ -178,9 +178,10 @@ crate::entries::table! {
 }
 
 /// 入口の安全点の判断。止める語を見てから、スタックポインタが`stack_limit`より下なら、上限の表を地点`site`で引く。
-/// 上限の失敗を置いたら`Ok(true)`を返し、置いた失敗は`eml_rt_failed`が入口で上げる。止めるときは誤りを記録して
-/// `Err`を返す (docs/spec/native.mdの「安全点」、「タスクの上限」)。2つのサービスにインラインで入れるのは、比べる
-/// スタックポインタを、呼んだサービス自身のフレームのものにするためである。
+/// 下でなければ、時計が尽きているときだけ拍を打つ。上限の失敗を置いたら`Ok(true)`を返し、置いた失敗は
+/// `eml_rt_failed`が入口で上げる。止めるときは誤りを記録して`Err`を返す (docs/spec/native.mdの「安全点」、「時計」、
+/// 「タスクの上限」)。2つのサービスにインラインで入れるのは、比べるスタックポインタを、呼んだサービス自身のフレームの
+/// ものにするためである。
 ///
 /// # Safety
 /// `eml_rt_safepoint`と同じ。
@@ -206,6 +207,11 @@ unsafe fn decide<M: Mode>(ctx: &mut Ctx<M>, at: Option<CodeAt>, site: Site) -> R
     }
     let sp = arch::stack_pointer();
     if sp >= ctx.stack_limit() {
+        // 拍は何も求めない戻りでだけ打つ。上限の失敗を置く道と止まる道は、拍に届かない
+        // (docs/spec/native.mdの「時計」)
+        if ctx.clock() < 0 {
+            beat(ctx)?;
+        }
         return Ok(false);
     }
     let hit = {
@@ -220,6 +226,14 @@ unsafe fn decide<M: Mode>(ctx: &mut Ctx<M>, at: Option<CodeAt>, site: Site) -> R
         // SAFETY: 呼ぶ側の約束
         Hit::Stop => Err(unsafe { depth_limit(ctx, at) }),
     }
+}
+
+/// 時計が尽きた入口の拍。昇格を待つforkがまだないので、時計を`IDLE`に戻すだけである (docs/spec/native.mdの「時計」)。
+#[cold]
+#[inline(never)]
+fn beat<M: Mode>(ctx: &mut Ctx<M>) -> Result<(), Fatal> {
+    ctx.set_clock(IDLE);
+    Ok(())
 }
 
 /// スタックポインタ`sp`が`stack_limit`より下の安全点で、上限の表を引く。`Raise`なら類を`Aborting`にしてから返す。

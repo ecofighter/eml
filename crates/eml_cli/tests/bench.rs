@@ -10,7 +10,7 @@ use eml_test_support::{
 };
 
 /// テストを持つ基準のプログラム。`bench/` にプログラムを足したら、ここと下のテストの関数の両方に足す。
-const PROGRAMS: [&str; 51] = [
+const PROGRAMS: [&str; 52] = [
     "apply_float",
     "apply_int",
     "atomic",
@@ -32,6 +32,7 @@ const PROGRAMS: [&str; 51] = [
     "nbody",
     "orders",
     "orders_by_hand",
+    "par_flat",
     "par_map",
     "par_map_unboxed",
     "par_reduce",
@@ -2135,6 +2136,37 @@ fn pfib() {
     ");
 }
 
+/// 定数の2つの子を持つ平らな`par`のループ。forkとjoinの回数を確かめる。
+#[test]
+fn par_flat() {
+    insta::assert_debug_snapshot!(stats("par_flat", "300000\n"), @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 6,
+        rc_increments: 0,
+        rc_decrements: 100001,
+        boxes: 200000,
+        unboxes: 200000,
+        allocations: 100002,
+        reuses: 0,
+        peak_objects: 2,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
 /// `pfib`の`par`の再帰をカットオフ20で動かす。大きさ20ではforkは1回である。
 #[test]
 fn pfib_coarse() {
@@ -2341,6 +2373,7 @@ fn unwind_points() {
     nbody: 93
     orders: 13
     orders_by_hand: 13
+    par_flat: 11
     par_map: 182
     par_map_unboxed: 182
     par_reduce: 60
@@ -2435,6 +2468,7 @@ fn owned_variants() {
     nbody:
     orders:
     orders_by_hand:
+    par_flat:
     par_map:
     par_map_unboxed:
     par_reduce:

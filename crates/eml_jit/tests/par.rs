@@ -214,60 +214,71 @@ fn one(p.0: unit) -> tobj {
         fn6 = %eml_rt_join sig6
 
     block0(v0: i64, v1: i64):
-        v2 = load.i64 notrap aligned v0+40
-        v3 = load.i32 notrap aligned v2
-        v4 = iconst.i32 0
-        v5 = icmp ne v3, v4  ; v4 = 0
-        v6 = get_stack_pointer.i64 
-        v7 = load.i64 notrap aligned v0+48
-        v8 = icmp ult v6, v7
-        v9 = bor v5, v8
-        brif v9, block1, block3
+        v2 = load.i64 notrap aligned v0+72
+        v3 = iconst.i64 -1
+        v4 = iadd v2, v3  ; v3 = -1
+        store notrap aligned v4, v0+72
+        v5 = iconst.i64 0
+        v6 = icmp slt v4, v5  ; v5 = 0
+        brif v6, block1, block4
+
+    block4:
+        v7 = load.i64 notrap aligned v0+40
+        v8 = load.i32 notrap aligned v7
+        v9 = iconst.i32 0
+        v10 = icmp ne v8, v9  ; v9 = 0
+        brif v10, block1, block5
+
+    block5:
+        v11 = get_stack_pointer.i64 
+        v12 = load.i64 notrap aligned v0+48
+        v13 = icmp ult v11, v12
+        brif v13, block1, block3
 
     block1 cold:
-        v10 = func_addr.i64 fn0
-        v11 = iconst.i64 -9223372036854775806
-        v12 = call fn1(v0, v10, v11)  ; v11 = -9223372036854775806
-        brif v12, block2, block3
+        v14 = func_addr.i64 fn0
+        v15 = iconst.i64 -9223372036854775806
+        v16 = call fn1(v0, v14, v15)  ; v15 = -9223372036854775806
+        brif v16, block2, block3
 
     block2 cold:
         call fn2(v0, v1)
-        v13 = iconst.i64 1
-        return v13  ; v13 = 1
+        v17 = iconst.i64 1
+        return v17  ; v17 = 1
 
     block3:
-        v14 = symbol_value.i64 gv0
-        v15 = load.i64 notrap aligned v14
-        v16 = stack_addr.i64 ss0
-        call fn3(v0, v1, v16)
-        v17 = iconst.i64 1
-        v18 = call fn4(v0, v15, v17)  ; v17 = 1
-        v19 = call fn5(v0, v16)
-        v21 = icmp eq v19, v17  ; v17 = 1
-        brif v21, block5(v17), block4  ; v17 = 1
+        v18 = symbol_value.i64 gv0
+        v19 = load.i64 notrap aligned v18
+        v20 = stack_addr.i64 ss0
+        call fn3(v0, v1, v20)
+        v21 = iconst.i64 1
+        v22 = call fn4(v0, v19, v21)  ; v21 = 1
+        v23 = call fn5(v0, v20)
+        v25 = icmp eq v23, v21  ; v21 = 1
+        brif v25, block7(v21), block6  ; v21 = 1
 
-    block4:
-        v22 = call fn4(v0, v19, v17)  ; v17 = 1
-        jump block5(v22)
+    block6:
+        v26 = call fn4(v0, v23, v21)  ; v21 = 1
+        jump block7(v26)
 
-    block5(v20: i64):
-        v23 = iconst.i64 0
-        v24 = call fn6(v0, v18, v20, v23, v16)  ; v23 = 0
-        v25 = load.i64 notrap aligned v0+32
-        brif v25, block6, block8
+    block7(v24: i64):
+        v27 = iconst.i64 0
+        v28 = call fn6(v0, v22, v24, v27, v20)  ; v27 = 0
+        v29 = load.i64 notrap aligned v0+32
+        brif v29, block8, block10
 
-    block6 cold:
-        v26 = func_addr.i64 fn0
-        v27 = iconst.i64 1
-        v28 = call fn1(v0, v26, v27)  ; v27 = 1
-        jump block7
+    block8 cold:
+        v30 = func_addr.i64 fn0
+        v31 = iconst.i64 1
+        v32 = call fn1(v0, v30, v31)  ; v31 = 1
+        jump block9
 
-    block7 cold:
-        v29 = iconst.i64 1
-        return v29  ; v29 = 1
+    block9 cold:
+        v33 = iconst.i64 1
+        return v33  ; v33 = 1
 
-    block8:
-        return v24
+    block10:
+        return v28
     }
     ");
 }
