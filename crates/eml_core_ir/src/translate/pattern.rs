@@ -612,7 +612,7 @@ impl FnLowering<'_> {
             unreachable!("a switched constructor value is a variable")
         };
         // 行は一度の走査で、タグごとの仲間とワイルドカードに分ける。仲間でもワイルドカードでもない行は、
-        // `shape_args` と `head` がワイルドカードか別のタグを返すことに依って、特殊化でも落ちる。新しい `Head`
+        // `shape_args`と`head`がワイルドカードか別のタグを返すことに依って、特殊化でも落ちる。新しい`Head`
         // (orパターンなど) はこの性質を保たなければならない。
         let mut by_tag: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
         let mut wild = Vec::new();
@@ -1058,7 +1058,7 @@ fn specialize(
         .collect()
 }
 
-/// `specialize` の1行分。落とす行は `None`。
+/// `specialize`の1行分。落とす行は`None`。
 fn specialize_row(
     body: &Body,
     hir: &HirProgram,

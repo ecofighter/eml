@@ -28,7 +28,7 @@ emlのコンパイラをemlで書き、そのコンパイラで自分自身を�
 - 段で後に回した項目は、この文書の「その後の項目」に書き、項目の下に「後に回した理由: …。」と「見直す条件: …。」の入れ子の箇条を置く。決めた日と決め手は書かず、閉じるコミットのメッセージに残す
 - 段を閉じるときは、次の順に文書を直し、1つのコミット (`Close <段>`) にまとめる。順序は引用の向きで決めてある
   1. `spec/` を仕上げる。段の名前と「今は〜、後で〜」の予告が残っていないことを確かめる
-  2. 計測する。前の表のコミットから`crates/eml_heap`、`crates/eml_lir`、`crates/eml_core_ir`、`std/`、`bench/` (`bench/compile/`を除く) のどれかが変わった段だけが対象である。まず`bench/scripts.sh`を流し、実時間が範囲を外れた行があれば`bench/scripts.sh`の大きさを変えて別のコミット (`Resize bench rows`) にする。次に`bench/run.sh`、`bench/heap.sh`、`bench/scripts.sh`をコードの最後のコミットの作業ツリーで流し、[計測の基準](../implementation/benchmarks.md)の「今の数値」の表を入れ替える。段が変えた規則を根拠にしている「所見」は測り直して更新するか消し、今後も判断の根拠になる計測は題名の見出しで足す。`bench/aot.sh`の表と組んだアプリの大きさの表は、前の表のコミットから`crates/eml_runtime`、`crates/eml_sched`、`crates/eml_io`、`crates/eml_native`、`crates/eml_aot`、`crates/eml_heap`、ルートの`Cargo.toml`の`[profile.rtlib]`、`.cargo/rtlib.toml`、`nix/runtime.sh`のどれかが変わった段で測り直す。`crates/eml_syntax`、`crates/eml_hir`、`crates/eml_types`、`crates/eml_core_ir`、`crates/eml_lir`、`crates/eml_native`、`crates/eml_jit`、`std/`、`bench/compile/`のどれかが変わった段は、`bench/compile.sh`も流し、終了コードが0であることを求めて、その表を「今の数値」に置く。測れる環境がないときは、表の入れ替えだけを直後の別のコミット (`Measure <段>`) にする。`compiler/`が自分自身を組めるようになった後は、`compiler/`が変わった段も対象にし、自分自身のコンパイルの時間とF1を組み直す時間 ([セルフホストの設計](selfhost.md)の「性能の目標」) も測って表に入れる
+  2. 計測する。前の表のコミットから`crates/eml_heap`、`crates/eml_lir`、`crates/eml_core_ir`、`std/`、`bench/` (`bench/compile/`を除く) のどれかが変わった段だけが対象である。まず`bench/scripts.sh`を流し、実時間が範囲を外れた行があれば`bench/scripts.sh`の大きさを変えて別のコミット (`Resize bench rows`) にする。次に`bench/run.sh`、`bench/heap.sh`、`bench/scripts.sh`をコードの最後のコミットの作業ツリーで流し、[計測の基準](../implementation/benchmarks.md)の「今の数値」の表を入れ替える。段が変えた規則を根拠にしている「所見」は測り直して更新するか消し、今後も判断の根拠になる計測は題名の見出しで足す。`bench/aot.sh`の表と組んだアプリの大きさの表は、前の表のコミットから`crates/eml_runtime`、`crates/eml_sched`、`crates/eml_io`、`crates/eml_native`、`crates/eml_aot`、`crates/eml_heap`、ルートの`Cargo.toml`の`[profile.rtlib]`、`.cargo/rtlib.toml`、`nix/runtime.sh`のどれかが変わった段で測り直す。`crates/eml_syntax`、`crates/eml_hir`、`crates/eml_types`、`crates/eml_core_ir`、`crates/eml_lir`、`crates/eml_native`、`crates/eml_jit`、`std/`、`bench/compile.sh`、`bench/compile/`のどれかが変わった段は、`bench/compile.sh`も流し、終了コードが0であることを求めて、その表を「今の数値」に置く。測れる環境がないときは、表の入れ替えだけを直後の別のコミット (`Measure <段>`) にする。`compiler/`が自分自身を組めるようになった後は、`compiler/`が変わった段も対象にし、自分自身のコンパイルの時間とF1を組み直す時間 ([セルフホストの設計](selfhost.md)の「性能の目標」) も測って表に入れる
   3. [実装の現在地](../implementation/status.md) の範囲と制限を直す
   4. [コンパイラの構成](../implementation/architecture.md) を、crate かパスの構成が変わったときに直す
   5. [セルフホストの設計](selfhost.md)のうち、この段で成り立った部分を、その節の行き先 (selfhost.mdの「目的と範囲」の表) へ移し、selfhost.mdから消す。行き先が「消す」の節は、移さずに消す。「その後の項目」の、この段を名指す「…まで」の条件を書き直す
@@ -737,7 +737,7 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - `eml build --verbose`: リンカのコマンドの行を出す
   - 後に回した理由: リンカの出力は`eml`の標準エラーに出る ([ビルド](../spec/build.md)の「リンカ」)。コマンドの行を求める利用者はまだいない。
   - 見直す条件: 利用者がリンクの失敗を調べるのに、コマンドの行が要るとき。
-- `eml$apply$<m>`の、引数が足りない腕のスタックの検査を外すこと: 今は補助の関数ごとに、スタックの検査と割り込みの確認を兼ねる冷たい分岐を1つ置く ([ネイティブの実行系](../spec/native.md)の「関数の値」)
+- `eml$apply$<m>`の`n < m`の腕 (引数が余る適用) のスタックの検査を外すこと: 今は補助の関数ごとに、スタックの検査と割り込みの確認を兼ねる冷たい分岐を1つ置く ([ネイティブの実行系](../spec/native.md)の「関数の値」)
   - 後に回した理由: 「安全点」と「タスクの上限」のスタックの模型を変えるので、強い助言者が要る。補助の関数の入れ子は15段までなので、検査の費用は補助の関数ごとに冷たい分岐1つで済む。
   - 見直す条件: `apply_int`か`apply_float`の行に補助の関数の道が現れたとき。または「安全点」を助言者と見直すとき。
 - およそ8,180を超える引数の`apply`: x86_64では内部エラーになる

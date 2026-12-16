@@ -90,8 +90,8 @@ impl Carrying<'_, '_> {
         }
     }
 
-    /// 入るとき、`live` は `id` を評価している間と後に持っている値である。戻るときには、`id` の評価の前に持っている値に
-    /// 書き換わっている。その場で書き換え、制御が分かれる所でだけ写すので、N 個の引数を持つ呼び出しでも N 回は写さない
+    /// 入るとき、`live`は`id`を評価している間と後に持っている値である。戻るときには、`id`の評価の前に持っている値に
+    /// 書き換わっている。その場で書き換え、制御が分かれる所でだけ写すので、N個の引数を持つ呼び出しでもN回は写さない
     /// (docs/implementation/architecture.md の「`eml_types` の内部」)。
     fn expr(&mut self, id: ExprId, live: &mut Live) {
         // 参照を写しておき、表を読みながら `&mut self` のメソッドを呼べるようにする
@@ -366,8 +366,8 @@ impl Carrying<'_, '_> {
     }
 
     /// リストの要素も左から評価するが、評価済みの要素は最初の要素1つで代表させる。要素の型はどれも同じなので、
-    /// 持ち越しの制約も同じになる。`parts` のように1つずつ持つと、前の要素のすべてが後の要素の呼び出しをまたぐので、
-    /// `multi` の row の中の呼び出しのリストは要素の数の2乗の時間がかかる
+    /// 持ち越しの制約も同じになる。`parts`のように1つずつ持つと、前の要素のすべてが後の要素の呼び出しをまたぐので、
+    /// `multi`のrowの中の呼び出しのリストは要素の数の2乗の時間がかかる
     /// (docs/implementation/architecture.md の「`eml_types` の内部」)。
     fn list(&mut self, elements: &[ExprId], live: &mut Live) {
         let Some((&first, rest)) = elements.split_first() else {

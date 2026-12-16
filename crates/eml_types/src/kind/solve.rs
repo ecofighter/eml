@@ -1359,7 +1359,7 @@ mod tests {
         );
     }
 
-    /// 同じ成分の変数 `a`、`b` と、同じ多重度の変数 `e` を持つ、1つの SCC の表。
+    /// 同じ成分の変数`a`、`b`と、同じ多重度の変数`e`を持つ、1つのSCCの表。
     fn one_component() -> (
         Bounds<Linearity>,
         Bounds<Multiplicity>,

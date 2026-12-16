@@ -62,7 +62,7 @@ pub(super) fn call_closure_code(
 pub(super) const MAX_APPLY: usize = 16;
 
 /// 定義する補助の関数の引数の数の最大。プログラムの`apply`の引数の数の最大と1の大きい方を、`MAX_APPLY`で抑えたもの
-/// である。`eml$apply$1`は、プログラムに`apply`がなくても定義する (docs/spec/native.md の「関数の値」)。
+/// である。`eml$apply$1`は、プログラムに`apply`がなくても定義する (docs/spec/native.mdの「関数の値」)。
 pub(super) fn largest_apply(program: &Program) -> usize {
     let mut largest = 1;
     let mut note = |call: &Call| {

@@ -338,7 +338,7 @@ impl FnLowering<'_> {
     }
 
     /// リストのリテラルの型`list`の蓄えを裏返す関数。名前の型引数は要素の型でなく`list`の引数から取るので、
-    /// 名前が同じなら同じコードになる (docs/spec/core-ir.mdの「メソッドの解決」)。
+    /// 名前が同じなら同じコードになる (docs/spec/core-ir.mdの「変換の規則」)。
     fn list_reverse(&mut self, list: TypeId) -> FnIdx {
         let TypeKind::Con { args, .. } = self.ctx.store.kind(list) else {
             unreachable!("a list literal has a `List` type")

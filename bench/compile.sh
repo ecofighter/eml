@@ -16,7 +16,7 @@ if [[ "${1:-}" == --only ]]; then
   only="${2:?--only にはREGEXが要る}"
 fi
 runs=3
-# 1回の数えの上限 (秒)。直す前の最も重い行 (plist 2000、約1e11 Ir) も収まる
+# 1回の数えの上限 (秒)。最大の大きさの行は長くかかるので、退行した行が長引いても、スクリプトを止めずに失敗として数える
 limit=1800
 max_ratio=2.3
 # 行の名前と大きさの列 (どれも前の2倍)
@@ -33,6 +33,17 @@ rows=(
   "type_params 50 100"
   "string 1024 2048 4096"
 )
+if [[ -n "$only" ]]; then
+  matched=0
+  for line in "${rows[@]}"; do
+    read -r name _ <<<"$line"
+    if [[ "$name" =~ $only ]]; then matched=1; fi
+  done
+  if (( matched == 0 )); then
+    echo "bench/compile.sh: --only の $only に合う行がない" >&2
+    exit 1
+  fi
+fi
 # 最大のRSSの上限 (KiB)。200 MB = 200,000,000バイトを下回る
 declare -A rss_limit=([plist]=195312)
 

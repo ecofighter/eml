@@ -19,8 +19,8 @@ pub(super) struct NameTable {
     effects: FxHashMap<EffectId, String>,
     classes: FxHashMap<ClassId, String>,
     unit: String,
-    /// 型のハッシュは `TypeStore` の項とこの表の名前だけで決まる。`TypeStore` は追記だけで (`StructTypes::new` と
-    /// `substitute` は項を足すだけで、既存の id の `kind()` は変わらない)、id に覚えたハッシュは翻訳の間ずっと正しい。
+    /// 型のハッシュは`TypeStore`の項とこの表の名前だけで決まる。`TypeStore`は追記だけで (`StructTypes::new`と
+    /// `substitute`は項を足すだけで、既存のidの`kind()`は変わらない)、idに覚えたハッシュは翻訳の間ずっと正しい。
     /// 呼び出しごとに覚え直すと、入れ子が1つずつ深くなる型引数の列で費用が2乗になる。
     hashes: RefCell<FxHashMap<TypeId, u64>>,
 }
@@ -106,9 +106,9 @@ fn qualified(hir: &HirProgram, prelude: &FxHashSet<&str>, module: ModuleId, name
 
 /// 型引数の並びのハッシュ。名前の表示 (`TypeStore::display_name_bounded`) が上限を超えた instance の名前に使う。表示と
 /// 同じ情報 (item の名前、矢印の線形性、row、`Flexible` と `OpVar` の Kind) を混ぜ、`TypeId` の値は混ぜない。部分を
-/// 共有する型でも費用が表の大きさに比例するように、型ごとに1回だけ計算し、覚えたハッシュは `NameTable` に残す。
+/// 共有する型でも費用が表の大きさに比例するように、型ごとに1回だけ計算し、覚えたハッシュは`NameTable`に残す。
 pub(super) fn args_hash(store: &TypeStore, names: &NameTable, args: &[TypeId]) -> u64 {
-    // `Hasher` は `args_hash` を呼ばないので、借りは重ならない
+    // `Hasher`は`args_hash`を呼ばないので、借りは重ならない
     let mut memo = names.hashes.borrow_mut();
     let mut hasher = Hasher {
         store,
@@ -247,7 +247,7 @@ mod tests {
             .find(|(_, function)| function.name == "ident")
             .map(|(id, _)| ValueItem::Function(id))
             .unwrap();
-        // `a -> a` の `a` に前の型を入れるので、深さ 40 の型は部分を共有し、`t20` を含む
+        // `a -> a`の`a`に前の型を入れるので、深さ40の型は部分を共有し、`t20`を含む
         let mut store = typed.types.clone();
         let mut ty = store.int();
         let mut chain = vec![ty];
