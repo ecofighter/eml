@@ -133,11 +133,15 @@ type GuardNode = (usize, ExprId, Vec<(LocalId, Occ)>);
 /// 開ける変数と、その構築子と欄の変数を、外から順に持つ。部分木の前に積み、後で降ろす。`open`は、ガードの節点が
 /// 開いた道の長さである。開いた道の上の変数は、ガードの呼び出しの前に死んでいなければならないので、`emit`はその
 /// 変数を名指さず、欄から組み直す。開ける変数は、欄の変数を持つ`unr`でない変数である。`unr`の変数は2つの列に
-/// 現れて1本の道で2度分けられうるが、ガードの呼び出しをまたいで生きてよいので、道に積まない。
+/// 現れて1本の道で2度分けられうるが、ガードの呼び出しをまたいで生きてよいので、道に積まない。葉の`drop`も道を読み、
+/// 分けた値の欄から分けた値へさかのぼり、この道で分けた構造体を欄ごとに扱う。
 #[derive(Default)]
 pub(super) struct Path {
     steps: Vec<(VarId, Ctor, Vec<VarId>)>,
     index: FxHashMap<VarId, usize>,
+    /// 道の上で分けた値の欄の変数から、分けた値への表。葉の`drop`が、枝の受けた変数を中に持つ値をたどるのに使う
+    /// (docs/spec/core-ir.mdの「決定木の葉の`drop`」)。
+    owner: FxHashMap<VarId, VarId>,
     open: usize,
 }
 
@@ -745,7 +749,7 @@ impl FnLowering<'_> {
         let Atom::Var(value) = value else {
             unreachable!("a value with fields is a variable")
         };
-        let fields = self.field_vars(rows.iter(), column, ctor.tag, value);
+        let fields = self.field_vars(rows.iter(), column, ctor.tag);
         let rows = specialize(
             self.ctx.body,
             self.ctx.hir,
@@ -785,9 +789,10 @@ impl FnLowering<'_> {
         };
         let layout = self.program.data_layout(hir, self.ctx.store, hir[ctor].ty);
         // タグの定数は `expand` が開くので、`switch` で調べる値は変数である
-        let Atom::Var(parent) = scrutinee else {
-            unreachable!("a switched constructor value is a variable")
-        };
+        debug_assert!(
+            matches!(scrutinee, Atom::Var(_)),
+            "a switched constructor value is a variable"
+        );
         // 行は一度の走査で、タグごとの仲間とワイルドカードに分ける。仲間でもワイルドカードでもない行は、
         // `shape_args`と`head`がワイルドカードか別のタグを返すことに依って、特殊化でも落ちる。orパターンは
         // `decide`が先に開くので、ここには来ない。
@@ -806,7 +811,7 @@ impl FnLowering<'_> {
         let mut cases = Vec::new();
         for tag in tags {
             let members = &by_tag[&tag];
-            let fields = self.field_vars(members.iter().map(|&at| &rows[at]), column, tag, parent);
+            let fields = self.field_vars(members.iter().map(|&at| &rows[at]), column, tag);
             let specialized: Vec<Row> = merged(members, &wild)
                 .map(|at| {
                     specialize_row(body, hir, &rows[at], column, tag, fields.len())
@@ -949,8 +954,6 @@ impl FnLowering<'_> {
                     self.opened(value).is_none(),
                     "an opened value is not unpacked again"
                 );
-                let split = matches!(self.builder.repr(value), Repr::Struct(_));
-                let previous = split.then(|| self.unpacked.insert(value, fields.clone()));
                 let step = (value, ctor, fields.clone());
                 self.builder.emit(StmtKind::Unpack {
                     value,
@@ -958,15 +961,6 @@ impl FnLowering<'_> {
                     fields,
                 });
                 self.along(Some(step), |this| this.emit(*next, ctx, root, attempt));
-                match previous {
-                    Some(Some(fields)) => {
-                        self.unpacked.insert(value, fields);
-                    }
-                    Some(None) => {
-                        self.unpacked.remove(&value);
-                    }
-                    None => {}
-                }
             }
             Decision::Leaf { arm, bound } => {
                 self.leaf(ctx, arm, &bound, root, attempt, Vec::new());
@@ -978,17 +972,35 @@ impl FnLowering<'_> {
     /// 開ける値の`step`なら道に積んで`f`を走らせ、降ろす。`unr`でない値は1つの列にしか現れないので、1本の道で
     /// 2度分けない。
     fn along(&mut self, step: Option<(VarId, Ctor, Vec<VarId>)>, f: impl FnOnce(&mut Self)) {
-        let Some(step) = step.filter(|(value, ..)| self.builder.mark(*value) != Mark::Unr) else {
+        let Some(step) = step else {
             f(self);
             return;
         };
+        if self.builder.mark(step.0) == Mark::Unr {
+            // 葉の`drop`は道に積んだ値の欄しかたどらない。`unr`の値の欄は`unr`で、手放すものを持たないので、
+            // たどらなくてよい
+            debug_assert!(
+                step.2
+                    .iter()
+                    .all(|&field| self.builder.mark(field) == Mark::Unr),
+                "a `unr` value has only `unr` fields"
+            );
+            f(self);
+            return;
+        }
         let value = step.0;
         let at = self.path.steps.len();
         let previous = self.path.index.insert(value, at);
         debug_assert!(previous.is_none(), "a value is split once on a path");
+        for &field in &step.2 {
+            self.path.owner.insert(field, value);
+        }
         self.path.steps.push(step);
         f(self);
-        self.path.steps.pop();
+        let (_, _, fields) = self.path.steps.pop().expect("the step pushed above");
+        for field in fields {
+            self.path.owner.remove(&field);
+        }
         self.path.index.remove(&value);
     }
 
@@ -1170,14 +1182,12 @@ impl FnLowering<'_> {
     /// 欄 `column` のタグ `tag` のコンストラクタ (タプル) のフィールドの変数。その位置を変数のパターンで受ける行が
     /// あれば、その変数の名前にする。Repr は、そのコンストラクタが最初に現れる行の引数のパターンの型から決める。
     /// 型検査は入れ子のパターンにも受けた値の型を記録し、case はどれかの行に現れるコンストラクタにだけ作るので、
-    /// 引数のパターンはいつもある (docs/implementation/architecture.md の「translate の組み立て」)。変数は分解した値
-    /// `parent` と組にして親の表に入れる。
+    /// 引数のパターンはいつもある (docs/implementation/architecture.md の「translate の組み立て」)。
     fn field_vars<'r>(
         &mut self,
         rows: impl Iterator<Item = &'r Row>,
         column: usize,
         tag: u32,
-        parent: VarId,
     ) -> Vec<VarId> {
         let body = self.ctx.body;
         let hir = self.ctx.hir;
@@ -1197,13 +1207,11 @@ impl FnLowering<'_> {
                     .unwrap_or("x");
                 let ty = self.pat_type(pat);
                 let repr = self.type_repr(ty);
-                let field = self.builder.var(VarInfo::new(
+                self.builder.var(VarInfo::new(
                     name,
                     repr,
                     mark(self.ctx.store, ty, self.ctx.hir),
-                ));
-                self.parents.insert(field, parent);
-                field
+                ))
             })
             .collect()
     }
@@ -1318,7 +1326,7 @@ impl FnLowering<'_> {
                     whole.insert(var);
                     kept.insert(var);
                     let mut child = var;
-                    while let Some(&parent) = self.parents.get(&child) {
+                    while let Some(&parent) = self.path.owner.get(&child) {
                         kept.insert(parent);
                         child = parent;
                     }
@@ -1340,8 +1348,13 @@ impl FnLowering<'_> {
                     Some(known) if self.opens(var, attempt) => {
                         work.extend(known.args.iter().rev().map(|&arg| Occ::Atom(arg)));
                     }
-                    _ if !whole.contains(&var) && self.unpacked.contains_key(&var) => {
-                        let fields = &self.unpacked[&var];
+                    // この道で分けた構造体。道に積むのは`unr`でない値だけだが、`unr`の構造体は`unr`の欄しか
+                    // 持たず、手放すものがない
+                    _ if !whole.contains(&var)
+                        && self.path.index.contains_key(&var)
+                        && matches!(self.builder.repr(var), Repr::Struct(_)) =>
+                    {
+                        let fields = &self.path.steps[self.path.index[&var]].2;
                         work.extend(
                             fields
                                 .iter()

@@ -813,12 +813,6 @@ struct FnLowering<'a> {
     /// この変数になる (docs/spec/core-ir.mdの「変換の規則」)。持ち上げた本体は新しい`FnLowering`が変換するので、
     /// 空から始まる。
     splits: Vec<(SplitPath, Vec<VarId>)>,
-    /// 決定木が分解した値のフィールドの変数から、分解した値への表。決定木の葉の drop が、枝の束縛した変数をどの値から
-    /// 取り出したかをたどるのに使う (docs/spec/core-ir.md の「決定木の葉の `drop`」)。
-    parents: FxHashMap<VarId, VarId>,
-    /// 決定木が今の道で `unpack` した構造体の変数と、そのフィールドの変数。葉の `drop` が構造体をフィールドごとに
-    /// 扱うのに使う (`pattern.rs` の `drop_matched_away`)。
-    unpacked: FxHashMap<VarId, Vec<VarId>>,
     /// 参照が1つでない局所変数に束縛した `con` の変数。決定木はこれを開かない
     /// (docs/spec/core-ir.md の「translate が決める印」)。
     shared: FxHashSet<VarId>,
@@ -843,8 +837,6 @@ impl<'a> FnLowering<'a> {
             contexts: Vec::new(),
             cons: FxHashMap::default(),
             splits: Vec::new(),
-            parents: FxHashMap::default(),
-            unpacked: FxHashMap::default(),
             shared: FxHashSet::default(),
             path: Path::default(),
             guards: FxHashMap::default(),
