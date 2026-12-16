@@ -4,10 +4,14 @@ use std::sync::OnceLock;
 use eml_cli::prof::{
     Accounting, Attribution, Attributor, By, Load, Options, Place, Recorded, account, read, report,
 };
+use eml_io::Clock;
+use eml_jit::NativeMachine;
 use eml_native::{Callee, Point, Role};
 use eml_prof::record::{
     Beat, End, Header, Image, MAGIC, Record, Same, Sample, Slot, Start, State, Stop, VERSION, Walk,
 };
+use eml_runtime::RunConfig;
+use eml_test_support::{capture, link};
 
 use super::loaded;
 
@@ -758,6 +762,35 @@ fn rows_of_one_name_are_ordered_by_their_load() {
     for _ in 0..16 {
         assert_eq!(stream.report(options), text);
     }
+}
+
+/// ガードの根のソースの関数は、名前が`<関数>.<guard>`の1つの行になる (docs/spec/profile.mdの「道具の表示」)。
+#[test]
+fn a_guard_function_is_named_after_its_function() {
+    let program = super::guard_program();
+    let config = RunConfig::new(Clock::virtual_time()).with_origins(true);
+    let mut machine = NativeMachine::new(&config, capture().into_ref());
+    machine
+        .load(&program, &link(&program))
+        .unwrap_or_else(|error| panic!("{error}"));
+    let load = Load::of(&machine).expect("the machine has an origins table");
+    machine.close();
+    let (address, range) = row(&load, "main", |point| point.role == Role::Code);
+    let (call, call_range) = row(&load, "entry$main", |point| {
+        point.role == Role::Call && point.callee.is_none()
+    });
+    let mut stream = Stream::new();
+    stream.load(&load);
+    let in_guard = sample(
+        1,
+        0,
+        address + u64::from(range.start),
+        &[call + u64::from(call_range.end), ROOT],
+    );
+    assert_eq!(
+        attributed_in(&stream, &in_guard),
+        "main.<guard> < entry$main <code>"
+    );
 }
 
 /// `pc`が補助の関数にある採取は、その下のemlのフレームの呼び出し点に付き、`glue`に数える。補助の関数は出さない。

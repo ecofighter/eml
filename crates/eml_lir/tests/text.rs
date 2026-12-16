@@ -2277,6 +2277,25 @@ fn entry$main(t.0: obj) -> unit {
     assert_eq!(error.message, "unknown function `g`");
 }
 
+/// ガードの根のスコープの行は`guard`と書き、読み直すと同じ表示に戻る (docs/spec/lir.mdの「出どころ」)。
+#[test]
+fn a_guard_scope_round_trips() {
+    let text = "\
+fn f() -> int {
+  scope s0: guard \"Main.f\" @\"main.em\":2:3..2:9
+  scope s1: lambda \"Main.f\" <- @\"main.em\":2:5
+  return 1 @s1
+}
+";
+    let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(pretty_with_origins(&program), text);
+    let root = &program.functions[0].scopes[0];
+    assert_eq!(
+        program.sources[root.source.0 as usize].kind,
+        SourceKind::Guard
+    );
+}
+
 /// 出どころの表示は、スコープの行を種類ごとに、後置きの出どころを文と終端の形ごとに書き、読み直すと同じ表示に戻る。
 /// 既定の表示は出どころを書かない (docs/spec/lir.mdの「出どころ」)。
 #[test]

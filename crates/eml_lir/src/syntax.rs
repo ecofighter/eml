@@ -1297,6 +1297,7 @@ impl<'t> Reader<'t> {
             "handle" => SourceKind::Handle,
             "clause" => SourceKind::Clause(self.string("an operation")?),
             "return" => SourceKind::Return,
+            "guard" => SourceKind::Guard,
             "generated" => SourceKind::Generated,
             other => return Err(error(line, format!("unknown source kind `{other}`"))),
         };
@@ -2236,6 +2237,7 @@ impl<'p> Writer<'p> {
             SourceKind::Handle => "handle".to_string(),
             SourceKind::Clause(operation) => format!("clause {operation:?}"),
             SourceKind::Return => "return".to_string(),
+            SourceKind::Guard => "guard".to_string(),
             SourceKind::Generated => "generated".to_string(),
         };
         let span = source.span.map_or_else(String::new, |span| {

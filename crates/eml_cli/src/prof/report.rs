@@ -191,6 +191,7 @@ impl Rows {
             SourceKind::Handle => format!("{name}.<handle>"),
             SourceKind::Clause(op) => format!("{name}.<{op}>"),
             SourceKind::Return => format!("{name}.<return>"),
+            SourceKind::Guard => format!("{name}.<guard>"),
         };
         // 利用者のフレームかは、`std`と種類だけで決める (docs/spec/profile.mdの「道具の表示」)
         let user = !source.std && source.kind != SourceKind::Generated;

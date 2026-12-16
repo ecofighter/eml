@@ -91,6 +91,8 @@ pub enum SourceKind {
     Clause(Arc<str>),
     /// handlerの`return`の節。
     Return,
+    /// `match`の腕のガードの式を持ち上げた関数。
+    Guard,
     Generated,
 }
 
@@ -306,6 +308,7 @@ impl Origins {
                 4 => SourceKind::Clause(string(&mut texts, &mut input)?),
                 5 => SourceKind::Return,
                 6 => SourceKind::Generated,
+                7 => SourceKind::Guard,
                 _ => return Err(Malformed),
             };
             let span = if flags & 1 << 4 != 0 {
@@ -494,6 +497,7 @@ fn kind_tag(kind: &SourceKind) -> (u8, Option<&str>) {
         SourceKind::Clause(op) => (4, Some(op)),
         SourceKind::Return => (5, None),
         SourceKind::Generated => (6, None),
+        SourceKind::Guard => (7, None),
     }
 }
 
@@ -922,6 +926,7 @@ impl<'p> OriginsBuilder<'p> {
             eml_lir::SourceKind::Clause(op) => SourceKind::Clause(self.text(op)),
             eml_lir::SourceKind::Return => SourceKind::Return,
             eml_lir::SourceKind::Generated => SourceKind::Generated,
+            eml_lir::SourceKind::Guard => SourceKind::Guard,
         };
         let source = Source {
             name: self.text(&source.name),
