@@ -549,6 +549,43 @@ fn a_long_curried_chain_translates_in_linear_time() {
     }
 }
 
+/// n個のコンストラクタを持つ`data`と、そのすべてに腕を持つ`match`。
+fn match_over_constructors(n: usize) -> String {
+    let mut text = String::from("data C =\n");
+    for i in 0..n {
+        text.push_str(&format!("  | K{i}\n"));
+    }
+    text.push_str("\npick : C -> Int\npick c = match c with\n");
+    for i in 0..n {
+        text.push_str(&format!("  | K{i} -> {i}\n"));
+    }
+    text.push_str("\nmain : Unit -> <IO> Unit\nmain () = println (show (pick K0))");
+    text
+}
+
+/// n個の`Int`のリテラルの腕と`_`の腕を持つ`match`。
+fn match_over_literals(n: usize) -> String {
+    let mut text = String::from("pick : Int -> Int\npick x = match x with\n");
+    for i in 0..n {
+        text.push_str(&format!("  | {i} -> {i}\n"));
+    }
+    text.push_str("  | _ -> 0\n");
+    text.push_str("\nmain : Unit -> <IO> Unit\nmain () = println (show (pick 0))");
+    text
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn lowering_a_match_over_many_constructors_is_linear() {
+    assert_linear(match_over_constructors);
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn lowering_a_match_over_many_literals_is_linear() {
+    assert_linear(match_over_literals);
+}
+
 #[test]
 fn instances_that_differ_only_in_linearity_have_different_names() {
     // `k` は `FileIn` を捕まえるので矢印が `Lin` になる。`inc` の宣言の一番外の矢印は `Unr` で、参照の row は開いて
