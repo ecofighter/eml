@@ -4771,6 +4771,82 @@ fn guard_arguments_are_built_once() {
 }
 
 #[test]
+fn a_chain_of_guards_builds_a_shared_value_once() {
+    // 節点がガードに作った`unr`の値は、節点が支配する偽の辺の節点と葉もそのまま使う
+    let text = "ok : (Int, Int) -> Bool\nok p = p.0 < p.1\n\nko : (Int, Int) -> Bool\nko p = p.0 > p.1\n\ng : (Int, Int) -> Int\ng p = p.1\n\nf : Int -> Int -> Int\nf a b = match (a, b) with\n  | p when ok p -> 1\n  | p when ko p -> 2\n  | p -> g p\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 1 2))";
+    let f = function(&core_text(text, Pass::Translate), "f");
+    assert_eq!(f.matches("con (,)").count(), 1, "{f}");
+    insta::assert_snapshot!(f, @"
+    fn f(a.0: int, b.1: int) -> int {
+      let d.2: (,){int, int} = con (,) #0(a.0, b.1)
+      let c.3: enum = call f$guard0(d.2)
+      switch c.3 Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      let c.4: enum = call f$guard1(d.2)
+      switch c.4 Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b2:
+      return 1
+    b3:
+      let t.5: int = call g(d.2)
+      return t.5
+    b4:
+      return 2
+    }
+    ");
+}
+
+#[test]
+fn an_alias_used_by_two_guards_is_built_once_on_a_path() {
+    // ガードが融合した`x`を使うと、`x`は根の出現に結んだ名前になる。値を作るのは、互いに支配しない道ごとに1度である
+    let text = "ok : (Int, Int) -> Bool\nok p = p.0 < p.1\n\ng : (Int, Int) -> Int\ng p = p.1\n\nf : Int -> Int -> <Panic> Int\nf a b =\n  let x = (a, b)\n  match x with\n    | (0, _) when ok x -> 1\n    | (_, 0) when ok x -> 2\n    | (c, _) -> c + g x\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 0 0))";
+    let f = function(&core_text(text, Pass::Translate), "f");
+    assert_eq!(f.matches("con (,)").count(), 3, "{f}");
+    // `(0, 0)`の道では、2つ目のガードが1つ目のガードに作った値を使う
+    assert!(f.contains("call f$guard1(d.2)"), "{f}");
+    insta::assert_snapshot!(f, @r#"
+    fn f(a.0: int, b.1: int) -> int {
+      switch a.0 { 0 -> b1, _ -> b2 }
+    b1:
+      let d.2: (,){int, int} = con (,) #0(a.0, b.1)
+      let c.3: enum = call f$guard0(d.2)
+      switch c.3 Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b2:
+      switch b.1 { 0 -> b9, _ -> b10 }
+    b3:
+      switch b.1 { 0 -> b5, _ -> b6 }
+    b4:
+      return 1
+    b5:
+      let c.4: enum = call f$guard1(d.2)
+      switch c.4 Prelude.Bool { #0 -> b7, #1 -> b8 }
+    b6:
+      jump b14(a.0, d.2)
+    b7:
+      jump b14(a.0, d.2)
+    b8:
+      jump b13(d.2)
+    b9:
+      let d.5: (,){int, int} = con (,) #0(a.0, b.1)
+      let c.6: enum = call f$guard1(d.5)
+      switch c.6 Prelude.Bool { #0 -> b11, #1 -> b12 }
+    b10:
+      let d.7: (,){int, int} = con (,) #0(a.0, b.1)
+      jump b14(a.0, d.7)
+    b11:
+      jump b14(a.0, d.5)
+    b12:
+      jump b13(d.5)
+    b13(x.8: (,){int, int}):
+      return 2
+    b14(c.9: int, x.10: (,){int, int}):
+      let t.11: int = call g(x.10)
+      let t.12: int = extern "Prelude.Num Int.+"(c.9, t.11)
+      return t.12
+    }
+    "#);
+}
+
+#[test]
 fn a_guard_in_a_local_function_is_rooted_at_the_instance() {
     // ローカル関数の中のガードも、外側のinstanceの名前を根にする (docs/spec/core-ir.md の「ローカル関数の持ち上げ」)
     let text = "f : Int -> Int\nf n =\n  let go m = match m with\n    | k when k > n -> k\n    | _ -> n\n  go 3\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 1))";

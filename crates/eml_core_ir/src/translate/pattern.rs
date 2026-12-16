@@ -51,7 +51,7 @@ pub(super) enum ConValue {
     Opened(Ctor, VarId),
 }
 
-/// 1つの葉で作った `con` の命令。同じ命令は同じ値を作るので、`unr` の値はこれで1つにまとめる。
+/// 決定木で作った `con` の命令。同じ命令は同じ値を作るので、`unr` の値はこれで1つにまとめる。
 #[derive(PartialEq)]
 struct BuiltCon {
     ctor: Ctor,
@@ -66,20 +66,25 @@ pub(super) struct Known {
     pub(super) args: Vec<Atom>,
 }
 
-/// scrutinee を値をそのまま調べる文脈。枝ごとのラベルと、値の分からなかった枝の終わりを持つ。
+/// scrutinee を値をそのまま調べる文脈。枝と、値の分からなかった枝の終わりを持つ。
 pub(super) struct MatchCtx {
-    /// 枝の順のパターン。
-    pats: Vec<PatId>,
-    /// 枝の順のガード。
-    guards: Vec<Option<ExprId>>,
+    /// 枝の順の枝。
+    arms: Vec<Arm>,
     /// `let x = S`の直後の本体が`match x`である形の`x`。
     alias: Option<LocalId>,
-    /// 枝のラベル。引数はパターンの変数 (`Body::pat_bindings` の順) で、`alias` を使う枝はその後に値全体を受ける。
-    arms: Vec<Label>,
-    /// 枝が、`let x = S` の直後の本体が `match x` である形の `x` を受けるか。
-    passes_alias: Vec<bool>,
     /// 値の分からなかった枝の終わり。開いたままのブロックと、そこで渡す出現。
     unknown: Vec<(BlockId, Occ)>,
+}
+
+/// `match`の枝。
+struct Arm {
+    pat: PatId,
+    guard: Option<ExprId>,
+    /// 枝のラベル。引数はパターンの変数 (`Body::pat_bindings` の順) で、`aliased`なら、その後に`alias`を受ける。
+    label: Label,
+    /// 枝のガードか本体が`alias`を使うか。使う枝では、`alias`は根の出現に結んだ名前になる
+    /// (docs/spec/core-ir.mdの「変換の規則」)。
+    aliased: bool,
 }
 
 /// 調べる値の入り方。`match` と分解する `let` は式を、分解する引数は引数の変数を調べる。`Occ` の `Repr` と印は、
@@ -114,20 +119,21 @@ enum Decision {
         fields: Vec<VarId>,
         next: Box<Decision>,
     },
-    Leaf {
-        arm: usize,
-        bound: Vec<(LocalId, Occ)>,
-    },
-    /// ガードの節点の鎖。節点`(arm, guard, bound)`を順に試し、腕`arm`のガード`guard`が真なら葉(`bound`は`Leaf`と
-    /// 同じ)へ、偽なら次の節点へ進む。最後の節点が偽なら下の行の決定木`next`へ進む。
+    Leaf(Leaf),
+    /// ガードの節点の鎖。節点を順に試し、腕のガードが真なら節点の葉へ、偽なら次の節点へ進む。最後の節点が偽なら
+    /// 下の行の決定木`next`へ進む。
     Guards {
-        nodes: Vec<GuardNode>,
+        nodes: Vec<Leaf>,
         next: Box<Decision>,
     },
 }
 
-/// ガードの節点の、腕とガードと葉で束ねる変数。
-type GuardNode = (usize, ExprId, Vec<(LocalId, Occ)>);
+/// 決定木の葉。腕`arm`と、その名前が受ける出現`bound`。ガードの節点も、ガードを呼んでから同じ葉へ進むので、
+/// この形で持つ。
+struct Leaf {
+    arm: usize,
+    bound: Vec<(LocalId, Occ)>,
+}
 
 /// 決定木を出している道(docs/spec/core-ir.mdの「変換の規則」)。今のブロックまでに`switch`の場合と`unpack`で分けた
 /// 開ける変数と、その構築子と欄の変数を、外から順に持つ。部分木の前に積み、後で降ろす。`open`は、ガードの節点が
@@ -139,6 +145,9 @@ type GuardNode = (usize, ExprId, Vec<(LocalId, Occ)>);
 pub(super) struct Path {
     steps: Vec<(VarId, Ctor, Vec<VarId>)>,
     index: FxHashMap<VarId, usize>,
+    /// 今のブロックを支配するブロックで作った`unr`の`con`の命令と、その値。葉とガードの節点が、同じ値を作り直さず
+    /// に使う(`materialize_once`)。
+    built: Vec<(BuiltCon, Atom)>,
     /// 道の上で分けた値の欄の変数から、分けた値への表。葉の`drop`が、枝の受けた変数を中に持つ値をたどるのに使う
     /// (docs/spec/core-ir.mdの「決定木の葉の`drop`」)。
     owner: FxHashMap<VarId, VarId>,
@@ -309,19 +318,17 @@ impl FnLowering<'_> {
         arms: &[MatchArm],
         exit: Exit,
     ) {
-        let pats = arms.iter().map(|arm| arm.pat).collect();
-        let guards = arms.iter().map(|arm| arm.guard).collect();
-        let passes_alias = arms
+        let branches = arms
             .iter()
-            .map(|arm| alias.is_some_and(|alias| self.uses(arm.body, alias)))
+            .map(|arm| {
+                let used = alias.filter(|&alias| {
+                    self.uses(arm.body, alias)
+                        || arm.guard.is_some_and(|guard| self.uses(guard, alias))
+                });
+                self.arm(arm.pat, arm.guard, used)
+            })
             .collect();
-        let labels = self.scrutinize(
-            Scrutinee::Expr(scrutinee),
-            pats,
-            guards,
-            alias,
-            passes_alias,
-        );
+        let labels = self.scrutinize(Scrutinee::Expr(scrutinee), branches, alias);
         for (arm, label) in arms.iter().zip(labels) {
             if let Some(args) = self.builder.resolve(label) {
                 self.bind_arm(arm.pat, alias, args);
@@ -340,8 +347,8 @@ impl FnLowering<'_> {
 
     /// `destructure`の本体。決定木の文と終端は、パターンの位置を持つ。
     fn destructure_here(&mut self, pat: PatId, scrutinee: Scrutinee) {
-        let [label] = self.scrutinize(scrutinee, vec![pat], vec![None], None, vec![false])[..]
-        else {
+        let arm = self.arm(pat, None, None);
+        let [label] = self.scrutinize(scrutinee, vec![arm], None)[..] else {
             unreachable!("one pattern has one label");
         };
         let args = self
@@ -365,6 +372,25 @@ impl FnLowering<'_> {
         }
     }
 
+    /// パターン`pat`とガード`guard`の枝。`alias`は、枝が使うときだけ渡す`let x = S`の`x`で、ラベルはパターンの
+    /// 変数の後にそれを受ける。
+    fn arm(&mut self, pat: PatId, guard: Option<ExprId>, alias: Option<LocalId>) -> Arm {
+        let params: Vec<VarInfo> = self
+            .ctx
+            .body
+            .pat_bindings(pat)
+            .into_iter()
+            .chain(alias)
+            .map(|local| self.local_info(local))
+            .collect();
+        Arm {
+            pat,
+            guard,
+            label: self.builder.new_label(params),
+            aliased: alias.is_some(),
+        }
+    }
+
     /// scrutinee を文脈 `Ctx::Match` で変換し、値の分からなかった枝の終わりで決定木を出す。枝のラベルを返す。
     /// 分からない枝の終わりが1つならそのブロックに戻り、出現のまま決定木を作るので、タプルのリテラルの要素はそのまま
     /// 決定木の列になる。2つ以上なら値を作って未知の値のラベルに集め、その引数で決定木を作る
@@ -372,10 +398,8 @@ impl FnLowering<'_> {
     fn scrutinize(
         &mut self,
         scrutinee: Scrutinee,
-        pats: Vec<PatId>,
-        guards: Vec<Option<ExprId>>,
+        arms: Vec<Arm>,
         alias: Option<LocalId>,
-        passes_alias: Vec<bool>,
     ) -> Vec<Label> {
         // 値の分からない枝の終わりが2つ以上のときだけ、まとめるラベルの引数の Repr を引く。構造体の Repr は配置を表に入れる
         // ので、作らずに分解するだけのタプルの配置を表に入れないためである
@@ -383,29 +407,10 @@ impl FnLowering<'_> {
             Scrutinee::Expr(expr) => Err(self.ty(*expr)),
             Scrutinee::Occ(_, repr, mark) => Ok((*repr, *mark)),
         };
-        let arms: Vec<Label> = pats
-            .iter()
-            .zip(&passes_alias)
-            .map(|(&pat, &passes)| {
-                let mut params: Vec<VarInfo> = self
-                    .ctx
-                    .body
-                    .pat_bindings(pat)
-                    .into_iter()
-                    .map(|local| self.local_info(local))
-                    .collect();
-                if passes {
-                    params.push(self.local_info(alias.expect("only an alias is passed")));
-                }
-                self.builder.new_label(params)
-            })
-            .collect();
+        let labels = arms.iter().map(|arm| arm.label).collect();
         self.contexts.push(Ctx::Match(MatchCtx {
-            pats,
-            guards,
+            arms,
             alias,
-            arms: arms.clone(),
-            passes_alias,
             unknown: Vec::new(),
         }));
         let ctx = CtxId(self.contexts.len() - 1);
@@ -442,13 +447,13 @@ impl FnLowering<'_> {
             let attempt = Attempt::Full {
                 received: &received,
             };
-            let rows = self.rows(ctx);
+            let rows = self.rows(ctx, &root);
             let decision = self
                 .decide(std::slice::from_ref(&root), rows, attempt)
                 .expect("a full decision tree always exists");
             self.emit(decision, ctx, &root, attempt);
         }
-        arms
+        labels
     }
 
     fn match_ctx(&mut self, ctx: CtxId) -> &mut MatchCtx {
@@ -458,18 +463,23 @@ impl FnLowering<'_> {
         context
     }
 
-    fn rows(&mut self, ctx: CtxId) -> Vec<Row> {
+    /// 根の出現`root`を調べる行列。`alias`を使う枝の行は、`alias`を`root`に結んで始める。以後`alias`はパターンの
+    /// 名前と同じに扱われ、葉とガードの節点は`bound`から引く。
+    fn rows(&mut self, ctx: CtxId, root: &Occ) -> Vec<Row> {
         let context = self.match_ctx(ctx);
+        let alias = context.alias;
         context
-            .pats
+            .arms
             .iter()
-            .zip(&context.guards)
             .enumerate()
-            .map(|(arm, (&pat, &guard))| Row {
-                cells: vec![Cell::Pat(pat)],
-                arm,
-                guard,
-                bound: Vec::new(),
+            .map(|(index, arm)| Row {
+                cells: vec![Cell::Pat(arm.pat)],
+                arm: index,
+                guard: arm.guard,
+                bound: match alias {
+                    Some(alias) if arm.aliased => vec![(alias, root.clone())],
+                    _ => Vec::new(),
+                },
             })
             .collect()
     }
@@ -477,7 +487,7 @@ impl FnLowering<'_> {
     /// 文脈 `Ctx::Match` に枝の終わりの値を渡す。値を調べずに1つの枝に行き着けば、その枝のラベルへ向かい、コンストラクタは
     /// 作らない。行き着かなければ、今のブロックを開いたまま、値の分からない枝の終わりとして残す。
     pub(super) fn select_arm(&mut self, ctx: CtxId, occ: Occ) {
-        let rows = self.rows(ctx);
+        let rows = self.rows(ctx, &occ);
         match self.decide(std::slice::from_ref(&occ), rows, Attempt::Static) {
             Some(leaf) => self.emit(leaf, ctx, &occ, Attempt::Static),
             None => {
@@ -492,8 +502,8 @@ impl FnLowering<'_> {
         self.materialize_once(&occ, &mut Vec::new())
     }
 
-    /// `built` は、同じ葉でもう作った `con` の命令とその値である。葉が同じ値を何度渡しても、`con` は1回だけ作る
-    /// (docs/spec/core-ir.md の「変換の規則」)。コンストラクタとフィールドのアトムと Repr が同じ出現は、作る `con` の
+    /// `built` は、今のブロックか、それを支配するブロックでもう作った `con` の命令とその値である。同じ値を何度
+    /// 渡しても、`con` は1回だけ作る (docs/spec/core-ir.md の「変換の規則」)。コンストラクタとフィールドのアトムと Repr が同じ出現は、作る `con` の
     /// 命令も同じなので、型が違っても1つにまとめる。型引数が違う値や、引数のないコンストラクタを違う型でフィールドに
     /// 持つ値もここで1つになる。まとめるのは印が `unr` の出現だけで、`unr` でない出現は `built` に入れない。`unr` で
     /// ない値を2か所で使うと Perceus が `dup` し、`built` に入れると同じ形の `unr` の出現がその `con` を使い回すため
@@ -710,7 +720,7 @@ impl FnLowering<'_> {
         let mut nodes = Vec::new();
         let mut at = 0;
         while let Some(row) = rows.get(at)
-            && let Some(guard) = row.guard
+            && row.guard.is_some()
             && row
                 .cells
                 .iter()
@@ -719,7 +729,7 @@ impl FnLowering<'_> {
             let arm = row.arm;
             let mut bound = row.bound.clone();
             bind_cells(body, hir, occs, row, &mut bound);
-            nodes.push((arm, guard, bound));
+            nodes.push(Leaf { arm, bound });
             at += 1;
             while rows.get(at).is_some_and(|row| row.arm == arm) {
                 at += 1;
@@ -962,9 +972,7 @@ impl FnLowering<'_> {
                 });
                 self.along(Some(step), |this| this.emit(*next, ctx, root, attempt));
             }
-            Decision::Leaf { arm, bound } => {
-                self.leaf(ctx, arm, &bound, root, attempt, Vec::new());
-            }
+            Decision::Leaf(leaf) => self.leaf(ctx, &leaf, root, attempt),
             Decision::Guards { nodes, next } => self.guards(ctx, nodes, *next, root, attempt),
         }
     }
@@ -1023,97 +1031,76 @@ impl FnLowering<'_> {
         })
     }
 
-    /// 葉。枝のパターンの変数と、枝が使えば値全体を作り、使わない値をdropして、枝のラベルへ向かう。`built`は、
-    /// この葉を支配するブロックでもう作った値である(ガードの引数)。
-    fn leaf(
-        &mut self,
-        ctx: CtxId,
-        arm: usize,
-        bound: &[(LocalId, Occ)],
-        root: &Occ,
-        attempt: Attempt,
-        mut built: Vec<(BuiltCon, Atom)>,
-    ) {
+    /// 葉。枝の名前(パターンの変数と、枝が使えば`alias`)の値を作り、使わない値をdropして、枝のラベルへ向かう。
+    /// 作った`unr`の値は、この葉を支配するブロックで作った値(`Path::built`)と1つにまとめる。葉の後に出すブロックを
+    /// この葉は支配しないので、ここで作った値は表から降ろす。
+    fn leaf(&mut self, ctx: CtxId, leaf: &Leaf, root: &Occ, attempt: Attempt) {
         let context = self.match_ctx(ctx);
-        let (pat, label, passes) = (
-            context.pats[arm],
-            context.arms[arm],
-            context.passes_alias[arm],
-        );
-        let mut args = Vec::new();
-        for local in self.ctx.body.pat_bindings(pat) {
-            let (_, occ) = bound
+        let alias = context.alias;
+        let arm = &context.arms[leaf.arm];
+        let (pat, label, aliased) = (arm.pat, arm.label, arm.aliased);
+        let mut locals = self.ctx.body.pat_bindings(pat);
+        locals.extend(alias.filter(|_| aliased));
+        let mut built = mem::take(&mut self.path.built);
+        let outer = built.len();
+        let mut args = Vec::with_capacity(locals.len());
+        for local in locals {
+            let (_, occ) = leaf
+                .bound
                 .iter()
                 .find(|(bound, _)| *bound == local)
-                .expect("every pattern variable is bound on the way to its leaf");
+                .expect("every name of the arm is bound on the way to its leaf");
             args.push(self.materialize_once(occ, &mut built));
         }
-        if passes {
-            args.push(self.materialize_once(root, &mut built));
-        } else {
-            self.drop_matched_away(root, bound, attempt);
+        built.truncate(outer);
+        self.path.built = built;
+        // 値全体を受ける枝は値を使い切るので、drop するものはない。根をたどる手間も省ける
+        if !aliased {
+            self.drop_matched_away(root, &leaf.bound, attempt);
         }
         self.builder.jump(label, args);
     }
 
     /// ガードの節点の鎖。道の上の変数をすべて開き、節点ごとにガードの関数を呼んで、真なら腕の葉へ進み、偽の辺で次の
     /// 節点を続ける。最後の偽の辺は`next`へ進む。節点の数だけ再帰しないので、鎖が長くてもRustのスタックを使わない。
-    /// 開くので、ガードの呼び出しをまたいで生きる持ち主はなく、`Lin`の欄と持ち主が同時に生きることもない。ガードが
-    /// 値全体の別名を使うなら、値をその節点で1度だけ作り、そこから先の節点と辺はそれを値全体とする
+    /// 開くので、ガードの呼び出しをまたいで生きる持ち主はなく、`Lin`の欄と持ち主が同時に生きることもない。節点が
+    /// ガードに作った値は、偽の辺の先がすべて支配されるので、`next`を出し終えるまで`Path::built`に残す
     /// (docs/spec/core-ir.mdの「変換の規則」)。
     fn guards(
         &mut self,
         ctx: CtxId,
-        nodes: Vec<GuardNode>,
+        nodes: Vec<Leaf>,
         next: Decision,
         root: &Occ,
         attempt: Attempt,
     ) {
         let opened = mem::replace(&mut self.path.open, self.path.steps.len());
-        let mut whole = None;
-        for (arm, guard, bound) in nodes {
-            let made = self.guard_node(
-                ctx,
-                arm,
-                guard,
-                &bound,
-                whole.as_ref().unwrap_or(root),
-                attempt,
-            );
-            whole = made.map(Occ::Atom).or(whole);
+        let outer = self.path.built.len();
+        for node in nodes {
+            self.guard_node(ctx, &node, root, attempt);
         }
-        self.emit(next, ctx, whole.as_ref().unwrap_or(root), attempt);
+        self.emit(next, ctx, root, attempt);
+        self.path.built.truncate(outer);
         self.path.open = opened;
     }
 
-    /// ガードの節点を1つ出す。ガードの関数を呼び、真の辺に腕の葉を出して、偽の辺のブロックで終わる。引数と葉は同じ
-    /// `built`の表で作るので、ガードに渡した値を葉も使う。ガードが値全体の別名を使うなら、ここで作った値全体を返す。
-    fn guard_node(
-        &mut self,
-        ctx: CtxId,
-        arm: usize,
-        guard: ExprId,
-        bound: &[(LocalId, Occ)],
-        root: &Occ,
-        attempt: Attempt,
-    ) -> Option<Atom> {
-        let alias = self.match_ctx(ctx).alias;
+    /// ガードの節点を1つ出す。ガードの関数を呼び、真の辺に腕の葉を出して、偽の辺のブロックで終わる。ガードの引数に
+    /// 作った値は`Path::built`に足すので、真の辺の葉も偽の辺の先も、同じ値を使う。
+    fn guard_node(&mut self, ctx: CtxId, node: &Leaf, root: &Occ, attempt: Attempt) {
+        let guard = self.match_ctx(ctx).arms[node.arm]
+            .guard
+            .expect("a guard node belongs to a guarded arm");
         let (function, captured) = self.guard_function(guard);
-        let mut built = Vec::new();
-        let mut whole = None;
+        let mut built = mem::take(&mut self.path.built);
         let mut args = Vec::with_capacity(captured.len());
         for &local in &captured {
-            let arg = if Some(local) == alias {
-                let value = self.materialize_once(root, &mut built);
-                whole = Some(value);
-                value
-            } else if let Some((_, occ)) = bound.iter().find(|(bound, _)| *bound == local) {
-                self.materialize_once(occ, &mut built)
-            } else {
-                self.locals[local]
+            let arg = match node.bound.iter().find(|(bound, _)| *bound == local) {
+                Some((_, occ)) => self.materialize_once(occ, &mut built),
+                None => self.locals[local],
             };
             args.push(arg);
         }
+        self.path.built = built;
         // 呼び出しと`switch`はガードの式の位置を持ち、値を作る文と葉は`match`の位置のままである
         let previous = self.enter(self.ctx.body.exprs[guard].range.start());
         let result = self.bind(
@@ -1130,18 +1117,9 @@ impl FnLowering<'_> {
             .data_layout(self.ctx.hir, self.ctx.store, self.ctx.hir.lang.bool);
         let (on_false, on_true) = self.builder.branch_bool(result, layout);
         self.builder.set_at(previous);
-        let whole_occ = whole.map(Occ::Atom);
         self.builder.reopen(on_true);
-        self.leaf(
-            ctx,
-            arm,
-            bound,
-            whole_occ.as_ref().unwrap_or(root),
-            attempt,
-            built,
-        );
+        self.leaf(ctx, node, root, attempt);
         self.builder.reopen(on_false);
-        whole
     }
 
     /// ガード`guard`を持ち上げた関数`<instance>$guardN`と、その捕まえる変数。ガードごとに1度だけ持ち上げる。捕まえる
@@ -1243,17 +1221,10 @@ impl FnLowering<'_> {
         };
         let body = self.ctx.body;
         let hir = self.ctx.hir;
-        // ガードが別名を使っても、ガードの節点が値全体を作る(docs/spec/core-ir.mdの「translateが決める印」)
-        let aliased = context.passes_alias.iter().any(|&passes| passes)
-            || context.alias.is_some_and(|alias| {
-                context
-                    .guards
-                    .iter()
-                    .flatten()
-                    .any(|&guard| self.uses(guard, alias))
-            });
+        let aliased = context.arms.iter().any(|arm| arm.aliased);
+        let pats: Vec<PatId> = context.arms.iter().map(|arm| arm.pat).collect();
         let mut received = FxHashSet::default();
-        let mut work = vec![(root.clone(), context.pats.clone(), aliased)];
+        let mut work = vec![(root.clone(), pats, aliased)];
         while let Some((occ, written, above)) = work.pop() {
             // orパターンは選択肢に平らにする。どれかの選択肢か`as`がこの位置を名前で受ければ、受け取られる
             let mut pats = Vec::with_capacity(written.len());
@@ -1426,10 +1397,10 @@ impl FnLowering<'_> {
 fn leaf(body: &Body, hir: &HirProgram, occs: &[Occ], mut row: Row) -> Decision {
     let mut bound = mem::take(&mut row.bound);
     bind_cells(body, hir, occs, &row, &mut bound);
-    Decision::Leaf {
+    Decision::Leaf(Leaf {
         arm: row.arm,
         bound,
-    }
+    })
 }
 
 /// すべてワイルドカードの行`row`の欄の名前を、その欄の出現に結んで`bound`に足す。
