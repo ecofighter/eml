@@ -1,7 +1,10 @@
--- コンパイラ全体のテスト。正規の形の見本は印刷しても同じ文に戻り、出力の数が決めた値になる。誤りは診断の文で比べる
+-- コンパイラ全体のテスト。正規の形の見本は印刷しても同じ文に戻り、出力の数が決めた値になる。誤りは診断の文で比べる。
+-- effの組み立ては解く側だけが違うので、どの場合も基と同じ出力を返さなければならない
 import Std.Test
 import Std.List
-import Driver (Out(..), compile, show_diag, summary)
+import Syntax (Diag)
+import Driver (Out(..), compile, compile_with, show_diag, summary)
+import SolveEff
 
 -- どの構文とエスケープも含む正規の形の見本。raw文字列は最後の改行も持つ
 sample : String
@@ -83,6 +86,18 @@ main () =
   println (describe 0 Blue ++ name Red)
 "#
 
+diagnostics : String -> <Test.Check, Panic> List String
+diagnostics src =
+  let base = shown (compile src)
+  shown (compile_with SolveEff.solve src) |> Test.check_eq "eff" base
+  base
+
+shown : Result (List Diag) Out -> <Panic> List String
+shown r =
+  match r with
+    | Ok _ -> ["ok"]
+    | Err ds -> List.map show_diag ds
+
 main : Unit -> <IO, Panic> Unit
 main () =
   Test.run
@@ -91,12 +106,15 @@ main () =
           | Err ds -> Test.failed "compile" (List.map show_diag ds)
           | Ok (Out text items tvars) ->
             Test.check_text "printed" sample text
-            Test.check_eq "summary" "ok items=14 lines=76 bytes=1496 tvars=239" (summary (Out text items tvars)))
+            Test.check_eq "summary" "ok items=14 lines=76 bytes=1496 tvars=239" (summary (Out text items tvars))
+            match compile_with SolveEff.solve sample with
+              | Err ds -> Test.failed "eff compile" (List.map show_diag ds)
+              | Ok (Out etext eitems etvars) ->
+                Test.check_text "eff printed" text etext
+                Test.check_eq "eff summary" (summary (Out text items tvars)) (summary (Out etext eitems etvars)))
     , Test.test "diagnostics" (fn () ->
         -- 字句、レイアウトと構文解析 (2つ)、名前の解決、推論で断るプログラム
-        List.map (fn src -> match compile src with
-          | Ok _ -> ["ok"]
-          | Err ds -> List.map show_diag ds)
+        List.map diagnostics
           [ r#"f : Int -> <Panic> String
 f x =
   "a\q"

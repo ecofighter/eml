@@ -107,9 +107,10 @@
 | `Resolve` | `resolve : Array Item -> <Panic> Result (List Diag) (Array RDecl)`。名前を解決し、誤りをすべて集める |
 | `Infer` | `infer : RDecl -> <Panic> (Int, Array Constraint)`。関数を1つ受け、変数の数と、作った順の制約を返す |
 | `Solve` | `solve : Int -> Array Constraint -> <Panic> Option Diag`。変数ごとの`Ref`のセルで制約を解くunion-findで、たどった道を根に縮める |
+| `SolveEff` | `solve`は`Solve`と同じ型で、同じ算法を同じ添字の置き場で走らせる。束縛の配列を`Ref`のセルでなくhandlerの状態に持ち、エフェクト`Subst`の操作`look`と`bind`で読み書きする。`fn`の節は状態の配列をそのまま返すので、配列は写されず、その場で書き換わる |
 | `Driver` | 出力`Out`、フェーズをつなぐ`front`と`compile_with`、`compile = compile_with Solve.solve`、コマンド行の`cli` |
 
-エントリのファイル`compiler.em`は`main () = Driver.cli Driver.compile (Env.args ())`だけを持つ。本番のモジュールとエントリのファイルの行の数は、いまの11のモジュールと1つのエントリのファイルで1,440行である。
+エントリのファイルは組み立てごとに1つある。`compiler.em`は`main () = Driver.cli Driver.compile (Env.args ())`だけを持つ。変種の`compiler_eff.em`は解く側だけを替え、`main () = Driver.cli (Driver.compile_with SolveEff.solve) (Env.args ())`だけを持つ。算法も出力も基と同じで、違うのは推論の状態を`Ref`に持つかhandlerに持つかだけである。`SolveEff`のhandleは自然な形で書いてあり、最適化の「handlerへの特殊化」([Core IR](../spec/core-ir.md)の「handler への特殊化」) がそれを消す。`look`と`bind`は、特殊化した関数の写しを通る状態の受け渡しになり、evidenceを通らない。そのため2つの組み立てを比べると、自然に書いたエフェクトの状態が特殊化されたときの費用と、`Ref`のセルをexternの`get`と`set`で読み書きする費用の差がわかる。特殊化が効いていることは、`eml run --stats`の`evidence_steps`で確かめられる。この値は2つの組み立てで同じ小さな定数になり、入力の大きさによらない。handleが特殊化されずに残れば、操作のたびに数が増える。`test_infer.em`と`test_driver.em`は、どの場合も2つの組み立てが同じ結果を返すことを確かめる。本番のモジュールとエントリのファイルの行の数は、いまの12のモジュールと2つのエントリのファイルで1,523行である。
 
 テストのファイルは`test_lex.em`、`test_layout.em`、`test_parse.em`、`test_resolve.em`、`test_infer.em`、`test_driver.em`で、`crates/eml_cli/tests/bench_compiler.rs`がふだんの実行で流す ([テスト戦略](testing.md)の「性能のテスト」)。
 

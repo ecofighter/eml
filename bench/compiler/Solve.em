@@ -1,4 +1,4 @@
--- 制約を作った順に解く。変数ごとに束縛のセルを持つunion-findで、たどった道を根に縮める。規則はdocs/implementation/benchmarks.md の
+-- 制約を作った順に解く。変数ごとに束縛のセルを持つunion-findで、たどった道を根に縮める。規則はdocs/implementation/benchmarks.mdの
 -- 「小さなコンパイラ」にある
 import Heap (Heap, Ref, run_heap, new, get, set)
 import Array

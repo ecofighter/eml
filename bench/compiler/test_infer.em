@@ -1,11 +1,20 @@
--- 推論と解く側のテスト。どの場合もコンパイラ全体に通し、受けたら`ok`、断ったら診断の文を比べる
+-- 推論と解く側のテスト。どの場合もコンパイラ全体に通し、受けたら`ok`、断ったら診断の文を比べる。2つの解く側は同じ算法なので、
+-- effの組み立ても同じ結果を返さなければならない
 import Std.Test
 import Std.List
-import Driver (Out(..), compile, show_diag)
+import Syntax (Diag)
+import Driver (Out(..), compile, compile_with, show_diag)
+import SolveEff
 
-result : String -> <Panic> List String
+result : String -> <Test.Check, Panic> List String
 result src =
-  match compile src with
+  let base = outcome (compile src)
+  outcome (compile_with SolveEff.solve src) |> Test.check_eq "eff" base
+  base
+
+outcome : Result (List Diag) Out -> <Panic> List String
+outcome r =
+  match r with
     | Ok (Out _ items _) -> ["ok " ++ show items]
     | Err ds -> List.map show_diag ds
 

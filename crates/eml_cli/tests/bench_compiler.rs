@@ -77,7 +77,7 @@ fn test_files() {
     });
 }
 
-const ENTRIES: &[&str] = &["compiler.em"];
+const ENTRIES: &[&str] = &["compiler.em", "compiler_eff.em"];
 
 /// エントリのファイルはどのテストのファイルからも読まれないので、ここで`eml check`にかけ、何も書かずに通ることを確かめる。
 #[test]
