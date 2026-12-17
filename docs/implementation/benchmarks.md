@@ -65,19 +65,23 @@
 | `std_map.em` | std の `Map.upsert` で 20000 個の文字列のキーを数え、`List.sort_by` で件数の降順に並べる (`upsert.em` と同じ入力) | 釣り合いを直す関数が受けた節の箱を使い回すことと、並べ替えが手放すセルを使い回すこと |
 | `sieve_var.em` | 引数 (既定は 20000) より小さい素数の数を、`var` で書いたふるいで数える | 入れ子の `var` の、状態を渡す形の特殊化 |
 | `sieve_by_hand.em` | `MutArray` を末尾再帰のループに線形に受け渡したもの | `sieve_var.em` の下限 |
-| `uf_var.em` | 引数の大きさ (既定は20000) の要素に、2倍の回数の併合を乱数で行うunion-findを、`var`と`MutArray`で書く。残った成分の数を書く | `var`の配列を書き換える形のunion-find |
-| `vec_mut.em` | 線形に受け渡す`MutArray Int`に、引数の回数 (既定は100000) のpushを行う。容量16から始め、満ちたら2倍の配列に写す。長さと、添字0、N/2、N − 1の要素を書く | 倍々に伸ばすベクタ |
+| `uf_var.em` | 引数の大きさ (既定は20000) の要素に、2倍の回数の併合を乱数で行うunion-findを、`var`と`MutArray`で書く。残った成分の数を書く | `var`の配列を書き換える形のunion-find。`uf.em`、`uf_one_cell.em`、`uf_poly.em`と比べる基準 |
+| `vec_mut.em` | 線形に受け渡す`MutArray Int`に、引数の回数 (既定は100000) のpushを行う。容量16から始め、満ちたら2倍の配列に写す。長さと、添字0、N/2、N − 1の要素を書く | 倍々に伸ばすベクタ。`vec_swap.em`と比べる基準 |
+| `uf.em` | `uf_var.em`と同じunion-findを、`run_heap`の中で、節ごとに1つの`Ref h Int`を持つ配列で書く | セルの読み書きの費用。`uf_var.em`と比べる |
+| `uf_one_cell.em` | `uf.em`と同じunion-findで、2つの表をそれぞれ1つの`Ref h (Array Int)`に持つ。書くたびに`swap`で配列を穴と入れ替える | 1つのセルに表を持つ形の費用。`uf_var.em`と比べる |
+| `uf_poly.em` | `uf.em`のセルの読み書きを、どれも`Heap h`をrowに持つrow多相のトップレベルの関数に通す | row多相の補助を通す形の費用。`uf_var.em`と比べる |
+| `vec_swap.em` | `vec_mut.em`と同じpushを、セル`Ref h (Array Int)`と長さのセル`Ref h Int`に行う。`swap`で配列を穴と入れ替えて取り出し、満ちていれば2倍の配列に写してから書き戻す。出力は`vec_mut.em`と同じ | `swap`で伸ばすベクタ。`vec_mut.em`と比べる |
 | `fannkuch_var.em` | fannkuch-redux (既定は n = 7) を、3本の配列の変数と10本の `Unr` の変数で書く | 何重にも入れ子になった `var` と、配列の添字 |
 | `fannkuch_by_hand.em` | 状態をすべて末尾再帰の局所関数に受け渡したもの | `fannkuch_var.em` の下限 |
 | `nbody.em` | Benchmarks Game の5つの天体を、`Vec3` の値で引数の回数 (既定は 1000) だけ進める | 配列に書く構造体の箱と `Float` の算術 |
 | `spectral_norm.em` | 引数の大きさ (既定は 100) のスペクトルノルムを、`UnboxedArray Float` と `var` で求める | 配列の `Float` の要素の箱 |
 | `mandelbrot.em` | 引数の大きさ (既定は 128) の正方形の格子で、集合に入る点を `Complex` の値で数える | 構造体の値の算術 |
 
-`nbody.em`、`spectral_norm.em`、`mandelbrot.em`、`sieve_var.em`、`fannkuch_var.em`、`uf_var.em`、`vec_mut.em`は、大きさを省略できる引数で受ける。引数がなければ表の既定の大きさで動き、回数のテストと`bench/run.sh`はこの大きさで測る。`bench/scripts.sh`は大きな大きさを渡してPythonの実装と比べる (下の「スクリプトの計測」)。大きさを読むために`Std.Env`と`String.to_int`のコードがプログラムに入る。そのコンパイルはロードの命令の数に入り、`bench/run.sh`の実行の分には入らない (下の「命令の数の測り方」)。
+`nbody.em`、`spectral_norm.em`、`mandelbrot.em`、`sieve_var.em`、`fannkuch_var.em`、`uf_var.em`、`vec_mut.em`、`uf.em`、`uf_one_cell.em`、`uf_poly.em`、`vec_swap.em`は、大きさを省略できる引数で受ける。引数がなければ表の既定の大きさで動き、回数のテストと`bench/run.sh`はこの大きさで測る。`bench/scripts.sh`は大きな大きさを渡してPythonの実装と比べる (下の「スクリプトの計測」)。大きさを読むために`Std.Env`と`String.to_int`のコードがプログラムに入る。そのコンパイルはロードの命令の数に入り、`bench/run.sh`の実行の分には入らない (下の「命令の数の測り方」)。
 
 `pfib.em`、`pfib_coarse.em`、`pfib_cos.em`は大きさを受けない。引数があれば何であれ大きさ30で動く。大きさ30は、forkの費用と速さの伸びの記録として手で測るもので、行にはしない (下の「`par`の計測」)。`par_flat.em`も、引数があれば何であれ100万回回す。100万回はdebugビルドで1本1秒の規則に余裕がないので、既定の10万回だけを行にする。
 
-`par_tabulate_float.em`と`par_tabulate_int.em`は、長さを省略できる引数で受ける(既定は8192)。大きさを読むための`Std.Env`と`String.to_int`のコードは、上の7つと同じく、この2つのロードに入る。
+`par_tabulate_float.em`と`par_tabulate_int.em`は、長さを省略できる引数で受ける(既定は8192)。大きさを読むための`Std.Env`と`String.to_int`のコードは、上のファイルと同じく、この2つのロードに入る。
 
 `_by_hand` のプログラムは、対応する自動に任せたプログラムと同じ出力を出す。特殊化の効果は、自動に任せたプログラムの `RunStats` が手書きのプログラムに近づくことで測る。
 
@@ -105,6 +109,7 @@
 - `rebuilding_programs_reuse_boxes`: 関数の中で手放して作り直す8つのプログラムで `reuses` が0より大きい。`allocations_are_counted_in_checked_mode` は、確保の数が検査モードの数え方から来ることを確かめる
 - `var_matches_hand_written_work`: `var` で書いたプログラムと手書きのプログラムの2つの組で、`var` のプログラムの `evidence_steps` と `yields` が0で、確保の数の差が表 `RESIDUAL` の値に等しい
 - `nbody_allocates_25_per_step`、`mandelbrot_does_not_allocate_complex`、`spectral_norm_does_not_box_elements`: 構造体の表現で消える確保と残る確保の数、生の要素の配列が要素の箱を作らないこと (下の「配列に書く構造体の箱」と「配列の `Float` の要素の箱」)
+- `vectors_allocate_logarithmically`: `vec_mut`と`vec_swap`を5万回と10万回のpushで動かし、確保の数の差がちょうど1であることを確かめる。どちらのベクタも倍々に伸びるので、pushの回数を2倍にしても、伸ばした配列が1つ増えるだけで、pushごとの確保はない
 - `unwind_points`: `bench/` と `tests/ui/run/scripts/` のプログラムの巻き戻しの表の行の数を固定する
 - `owned_variants`: `bench/`と`tests/ui/run/scripts/`のプログラムごとに、`$owned`の写しの名前と全体の数を固定する。写しは、借用パラメータを持つ関数を値として参照するときと末尾で呼ぶときに作られるので、この一覧がコードの増え方の尺度になる
 - `trade_offs`: 呼び出しの規約と構造体の表現の引き換えの形の回数を固定する (下の「呼び出しの規約の引き換え」と「構造体の表現の引き換え」)
