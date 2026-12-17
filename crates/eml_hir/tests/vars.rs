@@ -1,6 +1,6 @@
 //! `var` の文、代入、添字の HIR (docs/spec/expressions.md の「`var`」)。
 
-use eml_hir::{Body, EffectKind, ExprId, ExprKind, IndexBase, LocalId, Program, Var, VarId};
+use eml_hir::{Body, EffectKind, ExprId, ExprKind, IndexBase, Program, Var, VarId};
 
 use crate::common::{diagnostics, lower_text};
 
@@ -249,58 +249,6 @@ fn lambdas_do_not_capture_vars() {
         .map(|&local| body.locals[local].name.as_str())
         .collect();
     assert_eq!(names, ["k"]);
-}
-
-#[test]
-fn outer_bindings_are_recorded() {
-    let text = "f : Int -> Int\nf k =\n  var x = 1\n  let a = 2\n  let g = fn y ->\n    var z = y\n    z\n  g a";
-    let lowered = eml_test_support::lower(text);
-    let body = body(&lowered.program, "f");
-    let locals = |locals: &[LocalId]| -> Vec<String> {
-        locals
-            .iter()
-            .map(|&local| body.locals[local].name.clone())
-            .collect()
-    };
-    let vars = |vars: &[VarId]| -> Vec<String> {
-        vars.iter()
-            .map(|&var| body.vars[var].name.clone())
-            .collect()
-    };
-    let (_, x) = var_named(body, "x");
-    assert_eq!(locals(&x.outer_locals), ["k"]);
-    assert!(x.outer_vars.is_empty());
-    let (_, z) = var_named(body, "z");
-    assert_eq!(locals(&z.outer_locals), ["k", "a", "y"]);
-    assert_eq!(vars(&z.outer_vars), ["x"]);
-}
-
-/// handle式ごとに、そこで見えている束縛を記録する。節の引数は節の中のhandleにだけ見え、内側のhandleが先に並ぶ
-/// (docs/spec/types.mdの「操作の型変数の範囲」)。
-#[test]
-fn handles_record_their_outer_bindings() {
-    let text = "effect Ask where\n  ask : Unit -> Int\n\nf : Int -> Int\nf k =\n  var x = 1\n  handle ask () with\n    | fn ask () ->\n      let y = k\n      handle ask () with\n        | fn ask () -> y";
-    let lowered = eml_test_support::lower(text);
-    let body = body(&lowered.program, "f");
-    let locals = |locals: &[LocalId]| -> Vec<String> {
-        locals
-            .iter()
-            .map(|&local| body.locals[local].name.clone())
-            .collect()
-    };
-    let vars = |vars: &[VarId]| -> Vec<String> {
-        vars.iter()
-            .map(|&var| body.vars[var].name.clone())
-            .collect()
-    };
-    let [inner, outer] = body.handles.as_slice() else {
-        panic!("two handles: {:?}", body.handles)
-    };
-    assert!(inner.handle < outer.handle);
-    assert_eq!(locals(&outer.outer_locals), ["k"]);
-    assert_eq!(vars(&outer.outer_vars), ["x"]);
-    assert_eq!(locals(&inner.outer_locals), ["k", "y"]);
-    assert_eq!(vars(&inner.outer_vars), ["x"]);
 }
 
 /// 名前のない `var` (E0011) の後ろの文も、ふつうの文として下ろす。

@@ -16,12 +16,10 @@ use crate::table::{Row, RowVar, Table, Tail, Ty, TyShape, UnifyError};
 use crate::{FieldTarget, IndexTarget, Update, VarClass, codes};
 
 use super::Signatures;
-use super::heap::HeapScope;
+use super::heap::Region;
 use super::inclusion::Inclusion;
-use super::operation::HandleScope;
 use super::report::{AmbientSource, Origin, callee_subject};
-use super::scope::Withheld;
-use super::var::VarScope;
+use super::scope::Scope;
 
 /// 呼び出しの row。持ち越しのパスが読む (docs/spec/effects.md の「継続の多重度と持ち越し規則」)。
 #[derive(Debug, Clone)]
@@ -63,18 +61,13 @@ pub(crate) struct BodyTyping {
     /// 射影と更新が捨てるフィールドの番号と型。使用回数のパスが `_` で受けた値と同じく `Unr` の制約を出す。
     pub discarded: ArenaMap<ExprId, Vec<(u32, Ty)>>,
     /// `var` の変数のノードと型 (docs/spec/types.md の「`var` の変数」)。
-    pub vars: ArenaMap<VarId, VarScope>,
+    pub vars: ArenaMap<VarId, Ty>,
     /// 変数の分類。推論を終えた後に `var::classify` が入れる。
     pub var_classes: ArenaMap<VarId, VarClass>,
     /// 添字のノードの読み方。
     pub indexes: ArenaMap<ExprId, IndexTarget>,
-    /// 範囲の外で`var`か領域のラベルが足りなかった呼び出しのE2002。`scope::release_withheld`がE2019とE2024に照らして
-    /// 出すかを決める。
-    pub withheld: Vec<Withheld>,
-    /// `run_heap`の適用の地点。型検査で開いた順に並ぶ (docs/spec/types.mdの「`run_heap`の適用」)。
-    pub heaps: Vec<HeapScope>,
-    /// handle式と、その節の操作ごとの型変数。型検査で検査した順に並ぶ (docs/spec/types.mdの「操作の型変数の範囲」)。
-    pub handles: Vec<HandleScope>,
+    /// 範囲を持つ定数の範囲。型検査で入った順に並ぶ (docs/spec/types.mdの「範囲の外へ出る閉包」)。
+    pub scopes: Vec<Scope>,
 }
 
 pub(super) struct BodyCheck<'a, 'c> {
@@ -163,10 +156,12 @@ pub(super) enum Expectation {
 }
 
 /// 呼び出しで後に回したラムダの引数 (引数、矢印の引数の型、由来) と、後に回した矢印の row (引数の番号、row)。
+/// `region`は`run_heap`の適用の地点で、その引数は後に回しても領域の範囲の中で検査する。
 #[derive(Default)]
 struct Postponed {
     lambdas: Vec<(ExprId, Ty, Origin)>,
     rows: Vec<(usize, Row)>,
+    region: Option<Region>,
 }
 
 impl Postponed {
@@ -797,11 +792,6 @@ impl BodyCheck<'_, '_> {
             ExprKind::Path(res @ Res::Item(_)) => {
                 let ty = self.path(callee, *res, callee_expr.range, false);
                 self.typing.exprs.insert(callee, ty);
-                if let Some(site) = self.heap_site(callee)
-                    && let Some(&arg) = args.first()
-                {
-                    self.open_region(site, arg, ty);
-                }
                 (ty, true)
             }
             _ => (self.infer_expr(callee), false),
@@ -813,7 +803,17 @@ impl BodyCheck<'_, '_> {
             _ => None,
         };
         let mut arrows = Vec::new();
-        let mut postponed = Postponed::default();
+        let mut postponed = Postponed {
+            region: self
+                .heap_site(callee)
+                .zip(args.first())
+                .map(|(site, &arg)| Region {
+                    site,
+                    callee: ty,
+                    arg,
+                }),
+            ..Postponed::default()
+        };
         let argument = |index| Origin::Argument {
             callee: callee_expr.range,
             name: name.clone(),
@@ -834,7 +834,7 @@ impl BodyCheck<'_, '_> {
                         postponed.lambdas.push((arg, param, origin));
                         postponed.rows.push((index, row));
                     } else {
-                        self.check_expr(arg, param, origin);
+                        self.check_argument(arg, param, origin, postponed.region);
                         // ラムダを後に回した後は、row を引数の順に入れるため、この row も後に回す
                         if postponed.is_empty() {
                             self.include_arg_row(row, id, index, &name);
@@ -899,10 +899,20 @@ impl BodyCheck<'_, '_> {
     /// ラムダの中の誤りを、ラムダを後に回さないときと同じく報告するためである。
     fn check_postponed(&mut self, postponed: &mut Postponed, call: ExprId, name: &str) {
         for (arg, param, origin) in std::mem::take(&mut postponed.lambdas) {
-            self.check_expr(arg, param, origin);
+            self.check_argument(arg, param, origin, postponed.region);
         }
         for (index, row) in std::mem::take(&mut postponed.rows) {
             self.include_arg_row(row, call, index, name);
+        }
+    }
+
+    /// 引数を検査する。`run_heap`の適用の引数なら、領域の範囲の中で検査する。
+    fn check_argument(&mut self, arg: ExprId, param: Ty, origin: Origin, region: Option<Region>) {
+        match region {
+            Some(region) if region.arg == arg => {
+                self.region_argument(region, |this| this.check_expr(arg, param, origin));
+            }
+            _ => self.check_expr(arg, param, origin),
         }
     }
 

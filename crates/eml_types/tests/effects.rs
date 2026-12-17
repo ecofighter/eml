@@ -1062,7 +1062,7 @@ main () =
       | fn run f -> f ()
   println \"done\"
 ";
-    insta::assert_snapshot!(check_short(text).join("\n"), @"E2026 11:7 the row variable `e` of the operation `run` can escape its clause");
+    insta::assert_snapshot!(check_short(text).join("\n"), @"E2026 11:21 the row variable `e` of the operation `run` can escape its clause");
 }
 
 /// 節の中で入れ子にしたhandlerの状態と型、節の中の局所変数は、操作の型変数を持ってよい。`k`は、同じ`perform`に
@@ -1090,10 +1090,10 @@ main () =
     assert_eq!(check_short(text), Vec::<String>::new());
 }
 
-/// 節の外で操作のrow変数が足りないE2002は、同じ本体がその節にE2026を出すので取っておき、出さない。helpは書けない
-/// 変数を勧めるためである (docs/spec/types.mdの「操作の型変数の範囲」)。
+/// 操作のrow変数が節の外の関数の型に出ると、E2026を1つだけ出す。脱出した束縛では、その変数が誤りの跡に置き換わる
+/// ので、書けない変数を勧めるE2002は続かない (docs/spec/types.mdの「操作の型変数の範囲」)。
 #[test]
-fn a_missing_operation_row_variable_outside_its_clause_is_only_e2026() {
+fn an_operation_row_variable_escaping_into_an_outer_function_is_one_e2026() {
     let text = "\
 effect Run where
   run : (Unit -> <e> Int) -> Int
@@ -1109,5 +1109,5 @@ main () =
   and call c = c ()
   println (show (f ()))
 ";
-    insta::assert_snapshot!(check_short(text).join("\n"), @"E2026 11:7 the row variable `e` of the operation `run` can escape its clause");
+    insta::assert_snapshot!(check_short(text).join("\n"), @"E2026 11:26 the row variable `e` of the operation `run` can escape its clause");
 }

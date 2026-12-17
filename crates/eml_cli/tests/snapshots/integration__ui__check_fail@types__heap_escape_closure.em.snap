@@ -4,11 +4,17 @@ expression: rendered
 input_file: tests/ui/check-fail/types/heap_escape_closure.em
 ---
 [E2024] Error: a value of the region `h1` can escape its `run_heap`
-   ╭─[ check-fail/types/heap_escape_closure.em:7:11 ]
+   ╭─[ check-fail/types/heap_escape_closure.em:9:5 ]
+   │
+ 9 │     fn () -> get r)
+   │     ───────┬──────  
+   │            ╰──────── here the value of `run_heap` becomes `Unit -> <Heap h1 | _> Int`, which mentions `h1`
+   │
+   ├─[ check-fail/types/heap_escape_closure.em:9:5 ]
    │
  7 │   let f = run_heap (fn () ->
    │           ────┬───  
-   │               ╰───── the value of `run_heap` has type `Unit -> <Heap h1 | _> Int`, which mentions `h1`
+   │               ╰───── the region `h1` of this `run_heap`
    │ 
    │ Note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it
 ───╯

@@ -1,36 +1,27 @@
 //! `var` の検査 (docs/spec/types.md の「`var` の変数」)。`var` の範囲は地点ごとの合成のエフェクト `L` を扱う handle と
-//! 同じく検査し、変数を使う所は `L` の `perform` と同じく row に `L` を求める。推論の後で変数を型で分け、範囲の外へ出る
-//! 閉包を E2019 にする。
+//! 同じく検査し、変数を使う所は `L` の `perform` と同じく row に `L` を求める。`L` は範囲を持つ定数で、範囲の外へ出る
+//! 閉包は束縛の走査が E2019 にする (`scope.rs`)。推論の後で変数を型で分ける。
 
-use eml_diagnostics::{Diagnostic, FileId, Label as DiagnosticLabel, TextRange};
+use eml_diagnostics::FileId;
 use eml_extern::ExternType;
-use rustc_hash::FxHashSet;
 
-use eml_hir::{
-    Body, EffectId, EffectKind, ExprId, ExprKind, FunctionId, IndexBase, Program, VarId,
-};
+use eml_hir::{Body, ExprId, ExprKind, IndexBase, VarId};
 
 use crate::kind::{Bound, KindOrigin, KindReason, Provenance, Span};
 use crate::shape::lower_type;
 use crate::store::TypeStore;
 use crate::table::{Exporter, Label, Row, Table, Token, Ty, TyShape};
 use crate::ty::Linearity;
-use crate::{IndexTarget, VarClass, codes};
+use crate::{IndexTarget, VarClass};
 
 use super::body::{BodyCheck, BodyTyping, CallRows, Expectation};
 use super::report::Origin;
-use super::scope::{EscapePath, ScopeKey, escape_path};
-
-/// 型検査の間の `var` の変数。`node` は `ExprKind::Var` の式、`ty` は変数の型である。
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct VarScope {
-    pub node: ExprId,
-    pub ty: Ty,
-}
+use super::scope::{Scope, ScopeKind};
 
 impl BodyCheck<'_, '_> {
-    /// `var x = e` と、その範囲。初期値は範囲の外の row で検査し、範囲は今の row の前に `L` を足した row で検査する。
-    /// 値は範囲の値である。
+    /// `var x = e` と、その範囲。範囲には初期値の検査より前に入る。変数の型は範囲のものだからである。初期値は範囲の
+    /// 外の row で検査し、範囲は今の row の前に `L` を足した row で検査する。値は範囲の値で、範囲の外の深さの変数を
+    /// 通して返す (docs/spec/types.md の「範囲の外へ出る閉包」)。
     pub(super) fn var_scope(
         &mut self,
         id: ExprId,
@@ -39,43 +30,63 @@ impl BodyCheck<'_, '_> {
         scope: ExprId,
         expectation: Expectation,
     ) -> Ty {
-        let data = &self.body.vars[var];
-        let ty = match data.ty {
-            Some(annotation) => {
-                let annotated = lower_type(self.table, &self.body.types, self.rigids, annotation);
-                let range = self.body.types[annotation].range;
-                self.check_expr(init, annotated, Origin::Annotation(range));
-                annotated
-            }
-            None => self.infer_expr(init),
+        let body = self.body;
+        let data = &body.vars[var];
+        let node = &body.exprs[id];
+        let ExprKind::Var { last, .. } = node.kind else {
+            unreachable!("a var scope is a var node")
         };
-        self.typing.vars.insert(var, VarScope { node: id, ty });
-        let outer = self.ambient.clone();
-        let inner = Row {
-            labels: std::iter::once(Label {
-                effect: data.effect,
-                args: Vec::new(),
-            })
-            .chain(outer.labels.iter().cloned())
-            .collect(),
-            tail: outer.tail,
-        };
-        // 持ち越しのパスは範囲を handle と同じく読む
-        self.typing.calls.insert(
-            id,
-            CallRows::Handle {
-                body: inner.clone(),
-                outer,
-            },
-        );
-        let source = self.ambient_source.clone();
-        self.with_ambient(inner, source, |this| match expectation {
-            Expectation::Has(expected, origin) => {
-                this.check_expr(scope, expected, origin);
-                expected
-            }
-            Expectation::None => this.infer_expr(scope),
-        })
+        let exit = last.map_or(node.range, |last| body.exprs[last].range);
+        let index = self.typing.scopes.len();
+        self.typing.scopes.push(Scope {
+            kind: ScopeKind::Var { var, node: id },
+            tokens: vec![Token::Effect(data.effect)],
+            head: data.range,
+            inside: node.range,
+            value: None,
+        });
+        let value = self.with_scope(|this| {
+            this.table.scope_effect(data.effect);
+            let ty = match data.ty {
+                Some(annotation) => {
+                    let annotated = lower_type(this.table, &body.types, this.rigids, annotation);
+                    let range = body.types[annotation].range;
+                    this.check_expr(init, annotated, Origin::Annotation(range));
+                    annotated
+                }
+                None => this.infer_expr(init),
+            };
+            this.typing.vars.insert(var, ty);
+            let outer = this.ambient.clone();
+            let inner = Row {
+                labels: std::iter::once(Label {
+                    effect: data.effect,
+                    args: Vec::new(),
+                })
+                .chain(outer.labels.iter().cloned())
+                .collect(),
+                tail: outer.tail,
+            };
+            // 持ち越しのパスは範囲を handle と同じく読む
+            this.typing.calls.insert(
+                id,
+                CallRows::Handle {
+                    body: inner.clone(),
+                    outer,
+                },
+            );
+            let source = this.ambient_source.clone();
+            let value = this.with_ambient(inner, source, |this| match expectation {
+                Expectation::Has(expected, origin) => {
+                    this.check_expr(scope, expected, origin);
+                    expected
+                }
+                Expectation::None => this.infer_expr(scope),
+            });
+            Some((value, exit))
+        });
+        self.typing.scopes[index].value = value;
+        value.expect("a var scope has a value")
     }
 
     /// 変数の名前の参照。
@@ -147,10 +158,7 @@ impl BodyCheck<'_, '_> {
     }
 
     fn var_type(&self, var: VarId) -> Ty {
-        self.typing
-            .vars
-            .get(var)
-            .map_or(self.table.error, |scope| scope.ty)
+        self.typing.vars.get(var).map_or(self.table.error, |&ty| ty)
     }
 
     fn var_origin(&self, var: VarId) -> Origin {
@@ -232,74 +240,23 @@ impl BodyCheck<'_, '_> {
             self.failed_calls.insert(id);
         }
     }
-
-    /// 呼び出し先のrow `row`で足りない`effect`が、範囲の外へ出た関数のためなら、その範囲を返す。`var`の地点の
-    /// エフェクトか、領域の定数を型引数に持つラベルである。
-    pub(super) fn escaped_scope(
-        &self,
-        effect: EffectId,
-        row: &Row,
-        range: TextRange,
-    ) -> Option<ScopeKey> {
-        self.escaped_var(effect, range)
-            .map(ScopeKey::Var)
-            .or_else(|| self.escaped_region(effect, row, range).map(ScopeKey::Heap))
-    }
-
-    /// `effect` がこの本体の `var` の地点のエフェクトで、`range` の位置がその範囲の外なら、その変数を返す。範囲の外で
-    /// そのラベルを求める呼び出しは、変数を使う関数が範囲の外へ出たときにだけ起こる。
-    pub(super) fn escaped_var(&self, effect: EffectId, range: TextRange) -> Option<VarId> {
-        let typing = &self.typing;
-        let body = self.body;
-        outside_scope(&self.program[effect].kind, self.function_id, range, |var| {
-            let scope = typing.vars.get(var)?;
-            let ExprKind::Var { body: inner, .. } = body.exprs[scope.node].kind else {
-                unreachable!("a var scope is a var node")
-            };
-            Some(body.exprs[inner].range)
-        })
-    }
-}
-
-/// `kind` が本体 `function` の `var` の地点のエフェクトで、`range` がその範囲 (`scope` が返す範囲) の外なら、その
-/// 変数を返す。`VarId` は本体ごとの番号なので、ほかの本体の地点は数えない。
-fn outside_scope(
-    kind: &EffectKind,
-    function: FunctionId,
-    range: TextRange,
-    scope: impl FnOnce(VarId) -> Option<TextRange>,
-) -> Option<VarId> {
-    let EffectKind::Var {
-        function: site,
-        var,
-    } = *kind
-    else {
-        return None;
-    };
-    if site != function {
-        return None;
-    }
-    let inner = scope(var)?;
-    (!inner.contains_range(range)).then_some(var)
 }
 
 /// 本体の推論と包含とクラスの制約を解いた後、Kind の問題を解く前に、各変数を型で分ける。`Unr` の変数には `T ≤ Unr`
-/// を足し、続けて範囲の外へ出る閉包を E2019 にする (docs/spec/types.md の「`var` の変数」と「範囲の外へ出る閉包」)。
+/// を足す (docs/spec/types.md の「`var` の変数」)。
 pub(super) fn classify(
-    program: &Program,
     file: FileId,
     body: &Body,
     table: &mut Table<'_>,
     types: &mut TypeStore,
     typing: &mut BodyTyping,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> FxHashSet<ScopeKey> {
+) {
     let mut_array = table.extern_type(ExternType::MutArray);
     for (var, data) in body.vars.iter() {
-        let Some(scope) = typing.vars.get(var).copied() else {
+        let Some(ty) = typing.vars.get(var).copied() else {
             continue;
         };
-        let class = match table.shape(scope.ty) {
+        let class = match table.shape(ty) {
             TyShape::Con(def, _, _) if *def == mut_array => VarClass::Array,
             _ => VarClass::Unr,
         };
@@ -308,174 +265,15 @@ pub(super) fn classify(
             let reason = KindReason::VarValue {
                 var,
                 name: data.name.clone(),
-                ty: Exporter::diagnostic(table, types).export(scope.ty),
+                ty: Exporter::diagnostic(table, types).export(ty),
             };
             let span = Span {
                 file,
                 range: data.range,
             };
             let previous = table.set_kind_origin(Provenance::at(KindOrigin { span, reason }));
-            table.kind_at_most(scope.ty, Bound::Const(Linearity::Unr));
+            table.kind_at_most(ty, Bound::Const(Linearity::Unr));
             table.set_kind_origin(previous);
         }
-    }
-    let mut escaped = FxHashSet::default();
-    for (var, _) in body.vars.iter() {
-        let Some(scope) = typing.vars.get(var).copied() else {
-            continue;
-        };
-        if let Some(diagnostic) = escape(program, file, body, table, types, typing, var, scope) {
-            diagnostics.push(diagnostic);
-            escaped.insert(ScopeKey::Var(var));
-        }
-    }
-    escaped
-}
-
-/// 範囲の外へ出る閉包。`L` が、ノードの値の型、ノードの場所の row、範囲の外で束縛したものの型のどれかに現れれば、
-/// 変数を使う関数が範囲の外へ出うる。範囲から値が出ていく道はこの3つだけである。地点ごとに1件だけ報告する。
-/// `outer_locals` は隠された局所変数も含み、型を共有する束縛は同じ1つの道を通るので、何件も報告すると読みにくい
-/// (docs/spec/types.md の「範囲の外へ出る閉包」)。
-#[allow(clippy::too_many_arguments)]
-fn escape(
-    program: &Program,
-    file: FileId,
-    body: &Body,
-    table: &Table<'_>,
-    types: &mut TypeStore,
-    typing: &BodyTyping,
-    var: VarId,
-    scope: VarScope,
-) -> Option<Diagnostic> {
-    let data = &body.vars[var];
-    let effect = data.effect;
-    let name = &data.name;
-    let error = |label: DiagnosticLabel| {
-        Diagnostic::error(
-            codes::VAR_ESCAPES,
-            format!("a function that uses the variable `{name}` can escape its scope"),
-            label,
-        )
-        .with_note(
-            "each run of a `var` statement makes a new variable, so a function that uses one must not outlive its scope",
-        )
-    };
-    let declared = DiagnosticLabel::new(
-        file,
-        data.range,
-        format!("the scope of `{name}` starts here"),
-    );
-    let ExprKind::Var { last, .. } = body.exprs[scope.node].kind else {
-        unreachable!("a var scope is a var node")
-    };
-    let token = Token::Effect(effect);
-    let value = typing.exprs.get(scope.node).copied();
-    let outer = match typing.calls.get(scope.node) {
-        Some(CallRows::Handle { outer, .. }) => Some(outer),
-        _ => None,
-    };
-    let path = escape_path(
-        table,
-        typing,
-        token,
-        value,
-        outer,
-        &data.outer_vars,
-        &data.outer_locals,
-    )?;
-    let (range, text) = match path {
-        EscapePath::Value => {
-            let range = last.map_or(body.exprs[scope.node].range, |last| body.exprs[last].range);
-            let label = DiagnosticLabel::new(
-                file,
-                range,
-                format!("the value of the scope can hold a function that uses `{name}`"),
-            );
-            return Some(error(label).with_secondary(declared));
-        }
-        EscapePath::Row(carrier) => {
-            let shown = Exporter::diagnostic(table, types).label(&carrier);
-            let shown = shown.display(types, &program.names).to_string();
-            let label = DiagnosticLabel::new(
-                file,
-                data.range,
-                format!(
-                    "the effect `{shown}` outside the scope can carry a function that uses `{name}`"
-                ),
-            );
-            return Some(error(label));
-        }
-        EscapePath::Tail => unreachable!("an effect is a label, never the tail of a row"),
-        EscapePath::Var(outer) => {
-            let outer = &body.vars[outer];
-            (outer.range, outer.name.clone())
-        }
-        EscapePath::Local(local) => {
-            let local = &body.locals[local];
-            (local.range, local.name.clone())
-        }
-    };
-    let label = DiagnosticLabel::new(
-        file,
-        range,
-        format!(
-            "`{text}` is bound outside the scope, and its type can hold a function that uses `{name}`"
-        ),
-    );
-    Some(error(label).with_secondary(declared))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::outside_scope;
-    use eml_diagnostics::TextRange;
-    use eml_hir::{EffectKind, FunctionId, ItemId, ModuleId, VarId};
-    use la_arena::{Idx, RawIdx};
-
-    fn function(index: u32) -> FunctionId {
-        ItemId::new(
-            ModuleId::from_raw(RawIdx::from_u32(1)),
-            Idx::from_raw(RawIdx::from_u32(index)),
-        )
-    }
-
-    fn var(index: u32) -> VarId {
-        Idx::from_raw(RawIdx::from_u32(index))
-    }
-
-    fn range(start: u32, end: u32) -> TextRange {
-        TextRange::new(start.into(), end.into())
-    }
-
-    /// 型の上では、ほかの本体の `var` のラベルがこの本体に届くプログラムは作れない (トップレベルの関数の型は
-    /// シグネチャで決まり、`L` を書けない)。そのため、取っておく条件をここで直接確かめる。
-    #[test]
-    fn only_a_use_outside_a_scope_of_this_body_is_withheld() {
-        let site = EffectKind::Var {
-            function: function(0),
-            var: var(0),
-        };
-        let scope = |_| Some(range(10, 20));
-        assert_eq!(
-            outside_scope(&site, function(0), range(30, 31), scope),
-            Some(var(0))
-        );
-        assert_eq!(
-            outside_scope(&site, function(0), range(12, 13), scope),
-            None
-        );
-        // 同じ番号の変数でも、ほかの本体の地点なら取っておかない
-        assert_eq!(
-            outside_scope(&site, function(1), range(30, 31), scope),
-            None
-        );
-        assert_eq!(
-            outside_scope(&site, function(0), range(30, 31), |_| None),
-            None
-        );
-        assert_eq!(
-            outside_scope(&EffectKind::Defined, function(0), range(30, 31), scope),
-            None
-        );
     }
 }

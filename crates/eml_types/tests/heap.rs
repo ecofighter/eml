@@ -79,6 +79,30 @@ main () = ()
     assert_eq!(check_short(text), Vec::<String>::new());
 }
 
+/// 1つの`run_heap`が返した関数と部分適用は、領域の定数を持たないので、兄弟の`run_heap`の中で呼べる。返した値の
+/// 型は外の深さにあり、2つ目の領域の中で単一化しても脱出にならない (docs/spec/types.mdの「範囲の外へ出る閉包」)。
+#[test]
+fn a_function_returned_by_one_region_runs_inside_another() {
+    let text = "\
+import Heap (run_heap, new, get)
+
+siblings : Unit -> <Panic> Int
+siblings () =
+  let f = run_heap (fn () -> fn x -> x + 1)
+  run_heap (fn () -> f (get (new 2)))
+
+partial : Unit -> <Panic> Int
+partial () =
+  let add = fn a b -> a + b
+  let g = run_heap (fn () -> add (get (new 1)))
+  run_heap (fn () -> g (get (new 2)))
+
+main : Unit -> <IO> Unit
+main () = ()
+";
+    assert_eq!(check_short(text), Vec::<String>::new());
+}
+
 /// 外の領域のセルは、rigidなrowの末尾を持つ補助`skip`を通せば中の領域で使える。そこでの`new`は外の領域に作る。
 /// 中の領域は外の領域のセルを返してよい。
 #[test]

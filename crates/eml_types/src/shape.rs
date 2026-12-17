@@ -542,11 +542,8 @@ fn closed_ty(types: &TypeStore, ty: TypeId) -> ShapeTy {
         },
         // 決まらない型変数は、誤り (`let`) か `Unit` (式) にしてある。誤りの跡は `Error` として扱う
         TypeKind::Flexible(_) | TypeKind::Error => ShapeTy::Error,
-        // 節の操作の型変数が入力の型に出るのは、節の外へ出たときで、E2026を報告済みである。誤りの跡と同じく扱い、
-        // セッションを続ける (docs/spec/types.mdの「操作の型変数の範囲」)
-        TypeKind::OpVar(_, _) => ShapeTy::Error,
-        TypeKind::Rigid(_) => {
-            unreachable!("an input's type has no type variables of a signature")
+        TypeKind::Rigid(_) | TypeKind::OpVar(_, _) => {
+            unreachable!("an input's type has no type variables of a signature or a clause")
         }
     }
 }
@@ -566,10 +563,9 @@ fn closed_row(types: &TypeStore, effects: &[EffectLabel], tail: &Option<RowTail>
             .collect(),
         tail: match tail {
             None => ShapeTail::Closed,
-            // 入力はシグネチャを持たないので、rigidな末尾は節の操作のrow変数で、E2026を報告済みである
-            Some(RowTail::Error | RowTail::Rigid(_)) => ShapeTail::Error,
-            Some(RowTail::Flexible) => {
-                unreachable!("an input closes its unsolved rows")
+            Some(RowTail::Error) => ShapeTail::Error,
+            Some(RowTail::Flexible | RowTail::Rigid(_)) => {
+                unreachable!("an input closes its unsolved rows and has no row variables")
             }
         },
     }

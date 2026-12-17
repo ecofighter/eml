@@ -299,14 +299,13 @@ impl Table<'_> {
         }
     }
 
-    /// row 変数に入る操作は、その Kind `Row<σ>` の上限 `σ` を超えてはならない (docs/spec/types.md)。
+    /// row 変数に入る操作は、その Kind `Row<σ>` の上限 `σ` を超えてはならない (docs/spec/types.md)。範囲を持つ定数は
+    /// `bind_var`と同じく扱う。
     fn bind_row(&mut self, var: RowVar, row: Row) -> Result<(), UnifyError> {
         if self.is_rigid_row(var) {
             return Err(UnifyError::Mismatch);
         }
-        if self.row_occurs(var, &row) {
-            return Err(UnifyError::Occurs);
-        }
+        let row = self.escape_checked(Binding::Row(var, row))?.row();
         let sigma = self.row_vars[var.0 as usize].multiplicity;
         for label in &row.labels {
             self.require_mult(

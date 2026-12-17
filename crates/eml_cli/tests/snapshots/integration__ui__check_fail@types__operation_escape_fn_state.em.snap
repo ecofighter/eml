@@ -4,11 +4,20 @@ expression: rendered
 input_file: tests/ui/check-fail/types/operation_escape_fn_state.em
 ---
 [E2026] Error: the type variable `a` of the operation `xchg` can escape its clause
-    ╭─[ check-fail/types/operation_escape_fn_state.em:15:5 ]
+    ╭─[ check-fail/types/operation_escape_fn_state.em:15:23 ]
+    │
+ 15 │     | fn xchg x st -> (st, Some x)
+    │                       ──────┬─────  
+    │                             ╰─────── here the type of `st` comes to mention `a`
+ 16 │     | return v st -> v
+    │                ─┬  
+    │                 ╰── `st` is bound outside the clause
+    │
+    ├─[ check-fail/types/operation_escape_fn_state.em:15:23 ]
     │
  15 │     | fn xchg x st -> (st, Some x)
     │     ───────┬──────  
-    │            ╰──────── the state of the `handle` has type `Option a`, which mentions `a`
+    │            ╰──────── `a` belongs to this clause of `xchg`
     │ 
     │ Help: if every `perform` of `xchg` uses one type, make `a` a parameter of the effect `X`
     │ 

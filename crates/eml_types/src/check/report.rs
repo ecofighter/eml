@@ -17,7 +17,6 @@ use crate::table::{Exporter, Label as RowLabel, Row, Ty, UnifyError};
 use eml_extern::ExternType;
 
 use super::body::BodyCheck;
-use super::scope::Withheld;
 
 /// 型の不一致の由来。診断のラベルと note を決める (docs/implementation/diagnostics.md の「型エラー」)。
 #[derive(Debug, Clone)]
@@ -224,53 +223,13 @@ impl BodyCheck<'_, '_> {
             Err(UnifyError::MissingEffects(mut effects)) => {
                 let mut seen = FxHashSet::default();
                 effects.retain(|effect| seen.insert(*effect));
-                // 範囲の外で `var` のラベルが足りないのは、変数を使う関数が範囲の外へ出たためである。その誤りは同じ
-                // 本体がその変数の E2019 として報告するので、この E2002 は取っておき、E2019 が出なかったときにだけ出す
-                // (docs/spec/types.md の「範囲の外へ出る閉包」)
-                // 領域の定数を型引数に持つ`Heap`のラベルが地点の引数の外で足りないのも、領域を使う関数が引数の外へ
-                // 出たためで、同じ本体がE2024として報告する (docs/spec/types.mdの「`run_heap`の適用」)
-                let (escaped, rest): (Vec<EffectId>, Vec<EffectId>) = effects
-                    .into_iter()
-                    .partition(|&effect| self.escaped_scope(effect, &row, range).is_some());
-                if report && !escaped.is_empty() {
-                    let scopes = escaped
-                        .iter()
-                        .filter_map(|&effect| self.escaped_scope(effect, &row, range))
-                        .collect();
-                    let shown: Vec<String> = escaped
-                        .iter()
-                        .map(|e| self.program.names.effect(*e).to_string())
-                        .collect();
-                    // 変数のエフェクトはシグネチャに書けないので、fix は付けない
-                    let diagnostic = self.missing_effects(&shown, None, range, name);
-                    self.typing.withheld.push(Withheld { scopes, diagnostic });
-                }
-                let effects = rest;
-                if effects.is_empty() {
-                    return false;
-                }
                 fixable = Some(effects.clone());
                 effects
                     .iter()
                     .map(|e| self.program.names.effect(*e).to_string())
                     .collect()
             }
-            Err(UnifyError::MissingRowVar(var)) => {
-                // 節の操作のrow変数が節の外で足りないのは、それを持つ関数が節の外へ出たためで、同じ本体がE2026として
-                // 報告する。そのE2002のhelpは書けない変数を勧めるので、`L`と同じく取っておく
-                // (docs/spec/types.mdの「操作の型変数の範囲」)
-                if let Some(scope) = self.escaped_clause(&row, range) {
-                    if report {
-                        let diagnostic = self.missing_effects(&[var], None, range, name);
-                        self.typing.withheld.push(Withheld {
-                            scopes: vec![scope],
-                            diagnostic,
-                        });
-                    }
-                    return false;
-                }
-                vec![var]
-            }
+            Err(UnifyError::MissingRowVar(var)) => vec![var],
             Err(UnifyError::EffectArgs { left, right }) => {
                 // 呼び出し先の row が左辺である (`Table::include_row`)
                 if report {

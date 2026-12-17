@@ -970,3 +970,122 @@ fn token_occurs_finds_a_rigid_in_a_label_argument_and_in_a_function_type() {
     assert!(table.token_occurs(Token::Effect(io), function));
     assert!(!table.token_occurs(Token::Effect(io), h));
 }
+
+/// 範囲の中の深さで作った定数と、外の深さの変数を作る。
+fn scoped_region(table: &mut Table) -> (Ty, RigidVar) {
+    table.level = 1;
+    let linearity = table.fresh_lin_var();
+    let region = table.fresh_region_rigid("h1", linearity);
+    table.level = 0;
+    region
+}
+
+/// 外の深さの変数を範囲の定数を持つ型に束縛すると、脱出を記録し、定数を`Error`に置き換えた型に束縛する
+/// (docs/spec/types.mdの「範囲の外へ出る閉包」)。
+#[test]
+fn binding_an_outer_variable_to_a_scoped_constant_escapes() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (h, rigid) = scoped_region(&mut table);
+    let v = table.fresh_var();
+    let pair = table.tuple(vec![h, table.int]);
+    assert_eq!(table.unify(v, pair), Ok(()));
+    let escapes = table.take_escapes();
+    assert_eq!(escapes.len(), 1);
+    assert_eq!(escapes[0].token, Token::Rigid(rigid));
+    assert!(!table.token_occurs(Token::Rigid(rigid), v));
+    assert_eq!(shown(&table, v), "({error}, Int)");
+}
+
+/// 外の深さのrow変数を、範囲のエフェクトのラベルを持つrowに束縛すると脱出する。
+#[test]
+fn binding_an_outer_row_to_a_scoped_effect_escapes() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let program = crate::test_program("");
+    let panic = effect_named(&program, "Panic");
+    table.level = 1;
+    table.scope_effect(panic);
+    table.level = 0;
+    let var = table.fresh_row_var();
+    let outer = Row {
+        labels: Vec::new(),
+        tail: Tail::Var(var),
+    };
+    let inner = Row {
+        labels: vec![Label::plain(panic)],
+        tail: Tail::Closed,
+    };
+    assert_eq!(table.unify_row(&outer, &inner), Ok(()));
+    let escapes = table.take_escapes();
+    assert_eq!(escapes.len(), 1);
+    assert_eq!(escapes[0].token, Token::Effect(panic));
+}
+
+/// 節のrigidなrow変数が、外の深さのrowの末尾になっても脱出する。
+#[test]
+fn a_scoped_row_variable_as_an_outer_tail_escapes() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    table.level = 1;
+    let e = table.fresh_rigid_row("e");
+    table.level = 0;
+    let var = table.fresh_row_var();
+    let outer = Row {
+        labels: Vec::new(),
+        tail: Tail::Var(var),
+    };
+    let inner = Row {
+        labels: Vec::new(),
+        tail: Tail::Var(e),
+    };
+    assert_eq!(table.unify_row(&outer, &inner), Ok(()));
+    let escapes = table.take_escapes();
+    assert_eq!(escapes.len(), 1);
+    assert_eq!(escapes[0].token, Token::Row(e));
+}
+
+/// 範囲の中の変数は、外の変数の束縛に入ると外の深さに下がる。その後で範囲の定数に束縛すると脱出する。範囲の中の
+/// 変数のまま束縛するなら脱出しない。
+#[test]
+fn a_lowered_variable_escapes_when_it_is_bound_later() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (h, rigid) = scoped_region(&mut table);
+    table.level = 1;
+    let inner = table.fresh_var();
+    let kept = table.fresh_var();
+    table.level = 0;
+    let outer = table.fresh_var();
+    let list = table.tuple(vec![inner, table.int]);
+    assert_eq!(table.unify(outer, list), Ok(()));
+    assert_eq!(table.escape_count(), 0);
+    assert_eq!(table.unify(kept, h), Ok(()));
+    assert_eq!(table.escape_count(), 0);
+    assert_eq!(table.unify(inner, h), Ok(()));
+    let escapes = table.take_escapes();
+    assert_eq!(escapes.len(), 1);
+    assert_eq!(escapes[0].token, Token::Rigid(rigid));
+}
+
+/// 解く間に作る変数は深さを持たず、どの定数にも束縛できる。外の深さの変数の束縛に入れば、そこで外の深さに下がる。
+#[test]
+fn a_solving_variable_is_lowered_by_a_binding() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (h, rigid) = scoped_region(&mut table);
+    table.level = u32::MAX;
+    let free = table.fresh_var();
+    let solving = table.fresh_var();
+    assert_eq!(table.unify(free, h), Ok(()));
+    assert_eq!(table.escape_count(), 0);
+    table.level = 0;
+    let outer = table.fresh_var();
+    table.level = u32::MAX;
+    let pair = table.tuple(vec![solving, table.int]);
+    assert_eq!(table.unify(outer, pair), Ok(()));
+    assert_eq!(table.unify(solving, h), Ok(()));
+    let escapes = table.take_escapes();
+    assert_eq!(escapes.len(), 1);
+    assert_eq!(escapes[0].token, Token::Rigid(rigid));
+}

@@ -48,8 +48,7 @@ pub(super) struct BodyLowering<'a> {
     /// 今下ろしているorパターンの選択肢。入れ子のorパターンほど後ろにある。
     or_frames: Vec<OrFrame>,
     vars: Arena<Var>,
-    heap_sites: Vec<HeapSite>,
-    pub(super) handles: Vec<HandleSite>,
+    heap_sites: Vec<ExprId>,
     /// 本体の最初の `var` の地点が使う、合成のエフェクトの番号。本体を下ろした後で `lower_bodies` が `vars` の順に
     /// この番号からエフェクトを置く。本体の変換はモジュールの表を書き換えられないためである。
     first_var_effect: EffectId,
@@ -122,7 +121,6 @@ impl<'a> BodyLowering<'a> {
             or_frames: Vec::new(),
             vars: Arena::new(),
             heap_sites: Vec::new(),
-            handles: Vec::new(),
             first_var_effect,
         }
     }
@@ -186,10 +184,9 @@ impl<'a> BodyLowering<'a> {
             fn_clauses: self.fn_clauses,
             vars: self.vars,
             heap_sites: self.heap_sites,
-            handles: self.handles,
         };
         // 地点は内側の適用から記録する。頭の式は引数より先に作るので、頭の順がソースの順である
-        body.heap_sites.sort_by_key(|site| site.head);
+        body.heap_sites.sort();
         // 組は名前を束縛してから本体を変換するので、局所変数の番号の順が外側の組を先にする
         let mut local_groups: Vec<LocalGroup> = groups
             .into_iter()
@@ -588,7 +585,7 @@ impl<'a> BodyLowering<'a> {
     }
 
     /// `(f a) b`を、引数の揃った1つの呼び出しとして型検査できるように、入れ子の呼び出しを平たくする。頭が
-    /// `run_heap`なら、その地点と、地点で見えている束縛を記録する (docs/spec/types.mdの「`run_heap`の適用」)。
+    /// `run_heap`なら、その地点を記録する (docs/spec/types.mdの「`run_heap`の適用」)。
     pub(super) fn call(
         &mut self,
         callee: ExprId,
@@ -597,14 +594,9 @@ impl<'a> BodyLowering<'a> {
     ) -> ExprId {
         if let ExprKind::Path(Res::Item(ValueItem::Function(f))) = self.exprs[callee].kind
             && Some(f) == self.lang.run_heap
-            && !self.heap_sites.iter().any(|site| site.head == callee)
+            && !self.heap_sites.contains(&callee)
         {
-            let (outer_locals, outer_vars) = self.outer_bindings();
-            self.heap_sites.push(HeapSite {
-                head: callee,
-                outer_locals,
-                outer_vars,
-            });
+            self.heap_sites.push(callee);
         }
         if let ExprKind::Call {
             callee: inner,
@@ -706,28 +698,6 @@ impl<'a> BodyLowering<'a> {
         )
     }
 
-    /// 今の範囲に見える局所変数と`var`の変数を、束縛した順に返す。範囲の外へ出る閉包の検査が、範囲の外で束縛した
-    /// ものの型を調べる (docs/spec/types.mdの「範囲の外へ出る閉包」)。
-    pub(super) fn outer_bindings(&self) -> (Vec<LocalId>, Vec<VarId>) {
-        let locals = self
-            .scope
-            .iter()
-            .filter_map(|&(_, binding)| match binding {
-                Binding::Local(local) => Some(local),
-                Binding::Var(_) => None,
-            })
-            .collect();
-        let vars = self
-            .scope
-            .iter()
-            .filter_map(|&(_, binding)| match binding {
-                Binding::Var(var) => Some(var),
-                Binding::Local(_) => None,
-            })
-            .collect();
-        (locals, vars)
-    }
-
     /// `var x = e`を同じブロックの残りの文と最後の式を本体に持つ`Var`のノードにする。`use`と同じく残りを入れ子の
     /// ブロックにする。変数の範囲がその文より後ろのすべてだからである (docs/spec/expressions.mdの「`var`」)。
     fn lower_var(
@@ -738,7 +708,6 @@ impl<'a> BodyLowering<'a> {
         block_range: TextRange,
     ) -> ExprId {
         let stmt_range = stmt.range();
-        let (outer_locals, outer_vars) = self.outer_bindings();
         // 初期値より先に置く。地点の番号を `var` を書いた順にするためである
         let ordinal = u32::try_from(self.vars.len()).expect("fewer than 2^32 vars");
         let base = u32::from(self.first_var_effect.local.into_raw());
@@ -752,8 +721,6 @@ impl<'a> BodyLowering<'a> {
             ty: None,
             effect,
             range: stmt_range,
-            outer_locals,
-            outer_vars,
         });
         // 右辺の `x` は外側の `x` を指す (`let` と同じ)
         let init = self.lower_expr(stmt.init(), stmt_range);

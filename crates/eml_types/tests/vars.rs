@@ -239,7 +239,7 @@ main () =
 ";
     insta::assert_debug_snapshot!(check_short(text), @r#"
     [
-        "E2019 3:3 a function that uses the variable `x` can escape its scope",
+        "E2019 7:17 a function that uses the variable `x` can escape its scope",
     ]
     "#);
 }
@@ -258,7 +258,7 @@ main () =
 ";
     insta::assert_debug_snapshot!(check_short(text), @r#"
     [
-        "E2019 6:7 a function that uses the variable `x` can escape its scope",
+        "E2019 8:28 a function that uses the variable `x` can escape its scope",
     ]
     "#);
 }

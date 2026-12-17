@@ -493,27 +493,9 @@ pub struct Body {
     pub fn_clauses: Vec<FnClause>,
     /// `var` の変数。地点の順 (合成のエフェクトの番号の順) に並ぶ。
     pub vars: Arena<Var>,
-    /// `run_heap`の適用の地点。頭の式の順 (ソースの順) に並ぶ (docs/spec/types.mdの「`run_heap`の適用」)。
-    pub heap_sites: Vec<HeapSite>,
-    /// handle式と、そこで見えている束縛。内側のhandleが先に並ぶ (docs/spec/types.mdの「操作の型変数の範囲」)。
-    pub handles: Vec<HandleSite>,
-}
-
-/// `run_heap`の適用の地点。`head`は`run_heap`を指す頭の`Path`の式で、入れ子の呼び出しを平たくしても残る。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeapSite {
-    pub head: ExprId,
-    /// 地点で見えている局所変数と`var`の変数 (E2024の「引数の外で束縛したもの」)
-    pub outer_locals: Vec<LocalId>,
-    pub outer_vars: Vec<VarId>,
-}
-
-/// handle式と、そこで見えている局所変数と`var`の変数。操作の型変数が節の外へ出る道の1つが、これらの束縛の型である。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HandleSite {
-    pub handle: ExprId,
-    pub outer_locals: Vec<LocalId>,
-    pub outer_vars: Vec<VarId>,
+    /// `run_heap`の適用の地点の頭の`Path`の式。ソースの順に並ぶ。入れ子の呼び出しを平たくしても残る
+    /// (docs/spec/types.mdの「`run_heap`の適用」)。
+    pub heap_sites: Vec<ExprId>,
 }
 
 /// `var x = e` の変数。局所変数ではないので、閉包は捕まえない。閉包は `effect` のラベルを通して変数に届く
@@ -525,9 +507,6 @@ pub struct Var {
     pub effect: EffectId,
     /// `var` の文の範囲。
     pub range: TextRange,
-    /// 地点で見えている局所変数と外側の変数 (E2019 の「範囲の外で束縛したもの」)
-    pub outer_locals: Vec<LocalId>,
-    pub outer_vars: Vec<VarId>,
 }
 
 /// 添字 `e[i]` の左側。`var` の名前そのものなら `Var` で、それ以外の式は `Expr` である。

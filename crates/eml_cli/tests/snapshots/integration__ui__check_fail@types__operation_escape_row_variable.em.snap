@@ -4,11 +4,20 @@ expression: rendered
 input_file: tests/ui/check-fail/types/operation_escape_row_variable.em
 ---
 [E2026] Error: the row variable `e` of the operation `xchg` can escape its clause
-    ╭─[ check-fail/types/operation_escape_row_variable.em:16:5 ]
+    ╭─[ check-fail/types/operation_escape_row_variable.em:16:23 ]
+    │
+ 16 │     | fn xchg f st -> (st, Some f)
+    │                       ──────┬─────  
+    │                             ╰─────── here the type of `st` comes to mention `e`
+ 17 │     | return v st -> v
+    │                ─┬  
+    │                 ╰── `st` is bound outside the clause
+    │
+    ├─[ check-fail/types/operation_escape_row_variable.em:16:23 ]
     │
  16 │     | fn xchg f st -> (st, Some f)
     │     ───────┬──────  
-    │            ╰──────── the state of the `handle` has type `Option (Unit -> <e> Int)`, which mentions `e`
+    │            ╰──────── `e` belongs to this clause of `xchg`
     │ 
     │ Note: each `perform` of `xchg` chooses its own `e`, so a value whose type mentions `e` must stay in the clause that receives it
 ────╯

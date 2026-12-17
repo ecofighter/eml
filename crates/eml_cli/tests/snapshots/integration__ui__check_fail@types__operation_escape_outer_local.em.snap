@@ -4,11 +4,17 @@ expression: rendered
 input_file: tests/ui/check-fail/types/operation_escape_outer_local.em
 ---
 [E2026] Error: the type variable `a` of the operation `put` can escape its clause
-    ╭─[ check-fail/types/operation_escape_outer_local.em:12:18 ]
+    ╭─[ check-fail/types/operation_escape_outer_local.em:15:21 ]
+    │
+ 15 │         let _ = [x, seen]
+    │                     ──┬─  
+    │                       ╰─── here the type of `seen` becomes `a`
+    │
+    ├─[ check-fail/types/operation_escape_outer_local.em:15:21 ]
     │
  12 │   let check = fn seen ->
     │                  ──┬─  
-    │                    ╰─── `seen` is bound outside the `handle`, and its type `a` mentions `a`
+    │                    ╰─── `seen` is bound outside the clause
     │ 
  14 │       | fn put x ->
     │       ─────┬────  

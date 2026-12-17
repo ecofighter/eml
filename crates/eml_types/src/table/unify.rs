@@ -77,39 +77,17 @@ impl Table<'_> {
         }
     }
 
+    /// 型変数を束縛する。束縛は表を変える2つの所の1つで、範囲を持つ定数の規則はここと`bind_row`だけが守らせる。
+    /// 範囲の外へ出る定数を見つけたら、記録して`Error`に束縛し、後の制約で診断を連ねない
+    /// (docs/spec/types.mdの「範囲の外へ出る閉包」)。
     fn bind_var(&mut self, var: TyVar, ty: Ty) -> Result<(), UnifyError> {
-        if self.occurs(var, ty) {
-            return Err(UnifyError::Occurs);
-        }
+        let ty = self.escape_checked(Binding::Ty(var, ty))?.ty();
         let mu = self.ty_vars[var.0 as usize].linearity;
         for bound in self.kind_bounds(ty) {
             self.require_lin(bound, Bound::Var(mu));
         }
         self.ty_vars[var.0 as usize].binding = Some(ty);
         Ok(())
-    }
-
-    fn occurs(&self, var: TyVar, ty: Ty) -> bool {
-        let _walk = self.start_walk();
-        self.occurs_in(var, ty)
-    }
-
-    /// 2回目に訪れた代表は、1回目に `var` を含まなかったと分かっている。含んでいれば、そこで探索を終えているため。
-    fn occurs_in(&self, var: TyVar, ty: Ty) -> bool {
-        let ty = self.resolve(ty);
-        if !self.first_visit(ty) {
-            return false;
-        }
-        let shape = &self.shapes[ty.0 as usize];
-        if let TyShape::Var(other) = shape {
-            return *other == var;
-        }
-        shape.any_child(|child| match child {
-            Child::Ty(child) => self.occurs_in(var, child),
-            Child::Row(row) => self
-                .resolved_labels(row)
-                .any(|label| label.args.iter().any(|&arg| self.occurs_in(var, arg))),
-        })
     }
 
     fn unify_arrow_lin(&mut self, a: ArrowLin, b: ArrowLin) -> Result<(), UnifyError> {
