@@ -1,10 +1,12 @@
 use std::fs;
-use std::io::{self, Write as _};
+use std::io::{self, Read, Write as _};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use eml_cli::{Signal, VirtualSignal};
@@ -434,4 +436,89 @@ pub fn temp_project(name: &str, files: &[(&str, &str)]) -> PathBuf {
         fs::write(path, text).unwrap();
     }
     dir
+}
+
+/// 動いている子のプロセス。テストが途中で失敗しても、落とすときに止めて回収する。
+pub struct Guard(pub Child);
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Guard {
+    pub fn spawn(command: &mut Command) -> Guard {
+        Guard(
+            command
+                .spawn()
+                .unwrap_or_else(|error| panic!("{command:?}: {error}")),
+        )
+    }
+
+    /// 終わりを`limit`まで待つ。終わらなければ`None`である。
+    pub fn wait_for(&mut self, limit: Duration) -> Option<ExitStatus> {
+        let start = Instant::now();
+        loop {
+            if let Some(status) = self.0.try_wait().unwrap() {
+                return Some(status);
+            }
+            if start.elapsed() > limit {
+                return None;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+/// `pipe`を読み切るスレッド。読んだものは途中でも見えるように、共有の場所に足していく。
+pub fn drain(
+    mut pipe: impl Read + Send + 'static,
+) -> (Arc<Mutex<Vec<u8>>>, thread::JoinHandle<()>) {
+    let bytes = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&bytes);
+    let reader = thread::spawn(move || {
+        let mut chunk = [0u8; 8192];
+        while let Ok(n @ 1..) = pipe.read(&mut chunk) {
+            sink.lock().unwrap().extend_from_slice(&chunk[..n]);
+        }
+    });
+    (bytes, reader)
+}
+
+/// `command`を動かして出力を集める。`limit`のうちに終わらなければ止め、そこまでの出力を添えて失敗にする。
+/// どのOSでも動くので、子のプロセスを流すテストはこれを使う。
+pub fn collect_within(command: &mut Command, limit: Duration) -> Output {
+    let mut child = Guard::spawn(command.stdout(Stdio::piped()).stderr(Stdio::piped()));
+    let (stdout, out_reader) = drain(child.0.stdout.take().unwrap());
+    let (stderr, err_reader) = drain(child.0.stderr.take().unwrap());
+    let Some(status) = child.wait_for(limit) else {
+        panic!(
+            "{command:?} did not end within {limit:?}\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&stdout.lock().unwrap()),
+            String::from_utf8_lossy(&stderr.lock().unwrap())
+        );
+    };
+    // 子が終わった後も、受け継いだ孫のプロセスがpipeを開いたままなら、読み手は終わらない。少し待って終わらなければ、
+    // そこまでの出力を添えて失敗にする
+    let start = Instant::now();
+    while !(out_reader.is_finished() && err_reader.is_finished()) {
+        if start.elapsed() > Duration::from_secs(5) {
+            panic!(
+                "{command:?} ended ({status:?}) but its pipes stayed open\nstdout: {}\nstderr: {}",
+                String::from_utf8_lossy(&stdout.lock().unwrap()),
+                String::from_utf8_lossy(&stderr.lock().unwrap())
+            );
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    out_reader.join().unwrap();
+    err_reader.join().unwrap();
+    let take = |bytes: Arc<Mutex<Vec<u8>>>| std::mem::take(&mut *bytes.lock().unwrap());
+    Output {
+        status,
+        stdout: take(stdout),
+        stderr: take(stderr),
+    }
 }

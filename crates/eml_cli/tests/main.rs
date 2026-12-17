@@ -6,6 +6,7 @@ mod common;
 mod aot;
 mod api;
 mod bench;
+mod bench_compiler;
 mod build;
 mod citations;
 mod cli;

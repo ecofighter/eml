@@ -903,7 +903,7 @@ git grep -n -A1 -e 'cfg(unix)\]' -e 'cfg(all(test, unix))\]' -- 'crates/*/tests/
 
 本物の時計を使うテストは、時間の下限 (「以上」) と終わることだけを確かめる。上限は確かめず、止まらないときのための見張りだけを置く。見張りの長さは、測った時間の10倍以上にする。刻みに依って合否が決まるテストは置かない。
 
-ファイルを集めて流すテスト (`ui::run::<分類>`、`ui::run_workers::<分類>`、`ui::run_seeds::r#async`、`ui::run_counts`、`ui::run_fail`、`ui::run_fail_workers`、`ui::run_fail_seeds`、`ui::check_fail`、`repl::transcripts`、`lowering::every_program_lowers_to_the_same_text`) は、1つのファイルが1秒以内で、テスト全体が5秒以内であればよい。`run/`のファイルを流すテストは、この条件を守るために分類ごとに分けてある (上の「UIテスト」)。これらのテストはテストの中でファイルを並べて流すので、`.config/nextest.toml`で単独で流し、ほかのテストとコアを取り合わないようにする。テストの中に壁時計の上限を置くのは、止まったことを見つけるためだけにする。上限は測った時間の10倍以上にする。2つの条件に当たらないテストには`#[ignore = "<理由>"]`を付ける。流すコマンドを「よく使うコマンド」に書き、流す時 (何を変えたときか) をそのテストを説明する節に書く。
+ファイルを集めて流すテスト (`ui::run::<分類>`、`ui::run_workers::<分類>`、`ui::run_seeds::r#async`、`ui::run_counts`、`ui::run_fail`、`ui::run_fail_workers`、`ui::run_fail_seeds`、`ui::check_fail`、`repl::transcripts`、`lowering::every_program_lowers_to_the_same_text`、`bench_compiler::test_files`) は、1つのファイルが1秒以内で、テスト全体が5秒以内であればよい。`run/`のファイルを流すテストは、この条件を守るために分類ごとに分けてある (上の「UIテスト」)。これらのテストはテストの中でファイルを並べて流すので、`.config/nextest.toml`で単独で流し、ほかのテストとコアを取り合わないようにする。テストの中に壁時計の上限を置くのは、止まったことを見つけるためだけにする。上限は測った時間の10倍以上にする。2つの条件に当たらないテストには`#[ignore = "<理由>"]`を付ける。流すコマンドを「よく使うコマンド」に書き、流す時 (何を変えたときか) をそのテストを説明する節に書く。
 
 nextestは2秒を超えて走るテストを`SLOW`と表示し、60秒で止めて失敗にする。集めて流すテストは10秒ごとに表示し、同じく60秒で止める。`eml_steps`の網羅のexplorerの行は`.config/nextest.toml`に自分のoverrideを持ち、テストを60秒ごとに`SLOW`と表示し、止まったときの備えとして行の上限の15分を過ぎてから止める。止めたテストの標準エラーは要約に出る。
 
@@ -932,6 +932,8 @@ macOSでは、プロセスで最初にOSの検証器(`SecPolicyCreateSSL`)を通
 コード生成とパスがブロックの列を再帰でたどらないことも、ここで確かめる。5000個の文の列、5000個の`if`文の列 (`switch`のブロックが5000個できる)、1000個のリテラルの腕を持つ`match`、1000個の共有された腕を持つ`match`である。各テストはソースをテストの中で作り、ファイルの中の`run_stats`で検査モードのネイティブのコードとして実行する。ふだんの実行に入る。
 
 `crates/eml_cli/tests/bench.rs`は、基準のプログラム (リポジトリの`bench/`) を検査モードのネイティブのコードで走らせ、出力を確かめ、`RunStats`の全項目をインラインスナップショットで固定する。プログラムごとに1つのテストにして、並列に走らせる。`bench/`のファイルの一覧とテストのプログラムの一覧が一致することも確かめる。回数は決定的なので、段の前後の回数はこのスナップショットの差分で残る。回数を変える変更は、段の設計 (`docs/plans/`) に期待値の変更として書く。プログラムの中身と命令の数の測り方は[計測の基準](benchmarks.md)にある。
+
+`crates/eml_cli/tests/bench_compiler.rs`の`test_files`は、小さなコンパイラ`bench/compiler/`のテストのファイル`test_*.em`を名前の順に集め、`eml run --debug-heap --workers 2`で1つずつ流す ([計測の基準](benchmarks.md)の「小さなコンパイラ」)。作業ディレクトリは`bench/compiler`で、プログラムの引数は渡さない。ファイルが通るのは、終了コードが0で、標準出力の最後の行が要約の行`test result: ok. <n> passed; 0 failed`のときだけである。この条件は[標準ライブラリ](../spec/stdlib.md)の「`Std.Test`」が定める。ほかの終了コード、シグナルによる終わり、30秒の上限を超えたときは落とし、標準出力と標準エラーを書く。検査モードで流すのは、通ったファイルのrunが普通に終わるので、不変条件と漏れの検査がかかるためである。workerを2つにするのは、`par`の子をほかのworkerが実際に取れるようにするためである。出力はスケジュールによらない。`bench/compiler/`に、テストのファイル、エントリのファイル (`compiler.em`、`compiler_eff.em`、`compiler_par.em`)、大文字で始まる本番のモジュールのどれでもない`.em`があれば失敗する。子のプロセスは`tests/common`の`collect_within`で動かすので、どのOSでも流れる。
 
 `SourceFiles::line_col` の表のテスト (`eml_diagnostics` の `source.rs`)、verifier の大きな IR のテスト (`eml_lir` の `tests/verify.rs` の、長い `switch` の連鎖、借りたフィールドへの長い `switch` の連鎖、1つのブロックに深さの違う辺が多く合流する形と、`eml_core_ir` の `tests/verify.rs` の、長い文の `if` の列) は、数えられる仕事の回数がないので時間を測る。2乗の実装だけが超える緩い上限 (5 秒と 10 秒) を置く。ふだんの実行に入る。
 

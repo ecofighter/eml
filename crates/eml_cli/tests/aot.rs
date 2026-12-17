@@ -658,17 +658,21 @@ mod library {
 /// 「`eml run`と同じ」は、同じファイル、引数、標準入力、環境で`eml run`を動かしたときと、標準出力、標準エラー、
 /// 終了コードが等しいことである。
 mod app {
-    use std::io::Read;
     use std::path::{Path, PathBuf};
-    use std::process::{Child, Command, ExitStatus, Output, Stdio};
+    #[cfg(unix)]
+    use std::process::ExitStatus;
+    use std::process::{Command, Output, Stdio};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
+    #[cfg(unix)]
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use eml_cli::build::Variant;
 
     use super::{names_identifier, open, runtime_root};
+    #[cfg(unix)]
+    use crate::common::Guard;
+    use crate::common::collect_within;
 
     const BUILD: &str = "bash nix/runtime.sh";
 
@@ -696,93 +700,9 @@ mod app {
             .join(format!("{name}.em"))
     }
 
-    /// 動いている子のプロセス。テストが途中で失敗しても、落とすときに止めて回収する。
-    struct Guard(Child);
-
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-
-    impl Guard {
-        fn spawn(command: &mut Command) -> Guard {
-            Guard(
-                command
-                    .spawn()
-                    .unwrap_or_else(|error| panic!("{command:?}: {error}")),
-            )
-        }
-
-        /// 終わりを`limit`まで待つ。終わらなければ`None`である。
-        fn wait_for(&mut self, limit: Duration) -> Option<ExitStatus> {
-            let start = Instant::now();
-            loop {
-                if let Some(status) = self.0.try_wait().unwrap() {
-                    return Some(status);
-                }
-                if start.elapsed() > limit {
-                    return None;
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
-        }
-    }
-
-    /// `pipe`を読み切るスレッド。読んだものは途中でも見えるように、共有の場所に足していく。
-    fn drain(
-        mut pipe: impl Read + Send + 'static,
-    ) -> (Arc<Mutex<Vec<u8>>>, thread::JoinHandle<()>) {
-        let bytes = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&bytes);
-        let reader = thread::spawn(move || {
-            let mut chunk = [0u8; 8192];
-            while let Ok(n @ 1..) = pipe.read(&mut chunk) {
-                sink.lock().unwrap().extend_from_slice(&chunk[..n]);
-            }
-        });
-        (bytes, reader)
-    }
-
     /// `command`を動かして出力を集める。`BOUND`のうちに終わらなければ止め、そこまでの出力を添えて失敗にする。
     pub(super) fn collect(command: &mut Command) -> Output {
         collect_within(command, BOUND)
-    }
-
-    /// `collect`と同じだが、待つ上限を`limit`にする。
-    pub(super) fn collect_within(command: &mut Command, limit: Duration) -> Output {
-        let mut child = Guard::spawn(command.stdout(Stdio::piped()).stderr(Stdio::piped()));
-        let (stdout, out_reader) = drain(child.0.stdout.take().unwrap());
-        let (stderr, err_reader) = drain(child.0.stderr.take().unwrap());
-        let Some(status) = child.wait_for(limit) else {
-            panic!(
-                "{command:?} did not end within {limit:?}\nstdout: {}\nstderr: {}",
-                String::from_utf8_lossy(&stdout.lock().unwrap()),
-                String::from_utf8_lossy(&stderr.lock().unwrap())
-            );
-        };
-        // 子が終わった後も、受け継いだ孫のプロセスがpipeを開いたままなら、読み手は終わらない。少し待って終わらなければ、
-        // そこまでの出力を添えて失敗にする
-        let start = Instant::now();
-        while !(out_reader.is_finished() && err_reader.is_finished()) {
-            if start.elapsed() > Duration::from_secs(5) {
-                panic!(
-                    "{command:?} ended ({status:?}) but its pipes stayed open\nstdout: {}\nstderr: {}",
-                    String::from_utf8_lossy(&stdout.lock().unwrap()),
-                    String::from_utf8_lossy(&stderr.lock().unwrap())
-                );
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        out_reader.join().unwrap();
-        err_reader.join().unwrap();
-        let take = |bytes: Arc<Mutex<Vec<u8>>>| std::mem::take(&mut *bytes.lock().unwrap());
-        Output {
-            status,
-            stdout: take(stdout),
-            stderr: take(stderr),
-        }
     }
 
     /// テストごとに違う一時ディレクトリを作るための番号。同じプログラムを組むテストが、1つのプロセスの中で並んで
@@ -2252,7 +2172,7 @@ fn app_agrees(test: &EndToEnd) {
         .unwrap()
         .to_string_lossy()
         .replace('\\', "/");
-    let build = app::collect_within(
+    let build = crate::common::collect_within(
         Command::new(env!("CARGO_BIN_EXE_eml"))
             .args(["build", "--profile", "console", "-o"])
             .arg(&exe)
@@ -2307,7 +2227,7 @@ fn app_agrees(test: &EndToEnd) {
     let mut before = std::collections::BTreeMap::new();
     let top = scratch.0.join(test.top);
     stamps(&top, &top, &mut before);
-    let ran = app::collect_within(&mut command, WATCHDOG.saturating_sub(start.elapsed()));
+    let ran = crate::common::collect_within(&mut command, WATCHDOG.saturating_sub(start.elapsed()));
     let written = written(&top, &cwd, &before);
     let (stdout, stderr) = app::show(&ran);
 
