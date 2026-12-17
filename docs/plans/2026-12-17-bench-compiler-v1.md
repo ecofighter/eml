@@ -260,7 +260,7 @@ compiler_par.em  main () = Driver.cli DriverPar.compile_par (Env.args ())
 #### D-12: 変種
 
 - `compiler_eff`は解く側だけを替える。同じ算法、同じ`Array`の添字の置き場で、置き場に届く道だけが違う。`Ref`のセル (`run_heap`の`alloc`の節を通る`new`と、externの`get`/`set`) の代わりに、`fn`の節が配列をhandlerの状態に持つエフェクトの操作で届く (`proto/effarr.em`。1000回の`bind`で確保は2,003、2000回で4,003で、配列は写されない)。このhandleはoptimizeの「handlerへの特殊化」(`docs/spec/core-ir.md`) で消え、操作は特殊化した写しを通る状態の受け渡しになる (U6のレビューで、`--stats`の`evidence_steps`は入力を倍にしても両方の組み立てで16のままだった)。そこで測るのは、自然に書いたエフェクトの状態が特殊化されたときの費用と、`Ref`のセル (externの`get`/`set`) の費用の差である。handlerを特殊化させないための不自然な形にはしない。U6の実行中に利用者が決め、もとの「`ev_*`の費用の差を測る」から書き直した
-- `compiler_par`は、`Driver.front` (字句、レイアウト、構文解析、`Resolve`) を逐次に走らせる。次に`RDecl`の64個ずつの塊の上で`Par.map`し、子の中で制約を作って、子の自分の`run_heap`で`Solve.solve`する (`par`の子と`Par.map`のコールバックの中の`run_heap`は`--workers 4`で動いた)。次に項目の64個ずつの塊の上で`Par.map`して`Pretty.items`する。結果は添字の順に`"\n\n"`でつなぎ、`"\n"`を足す。出力は基と同じである。測るのは、`par`のforkとjoin、子ごとの領域の作り、workerに対する速さの伸びである
+- `compiler_par`は、`Driver.front` (字句、レイアウト、構文解析、`Resolve`) を逐次に走らせる。次に`RDecl`の64個ずつの塊ごとに`Par.reduce_range_grain 1`で子を分け、子の中で制約を作って`Solve.solve`する (`run_heap`は基と同じく関数ごとに1つ)。次に項目の64個ずつの塊ごとに同じく子を分けて`Pretty.items`する。結果は添字の順に`"\n\n"`でつなぎ、`"\n"`を足す。出力は基と同じである。測るのは、`par`のforkとjoin、forkが昇格するときの`items`と`decls`のグラフの共有 (`--stats`の`shared_objects`)、workerに対する速さの伸びである。字句から`Resolve`までは逐次で、時間の多くを占めるので、伸びは1倍に近い。U7の実行で次の2つを直した: `Par.map`は1,024個以下を逐次に回すので、計画の大きさでは一度もforkしない (`docs/spec/stdlib.md`の「`Std.Par`」)。また子ごとの領域はなく、共有が上乗せの中心である
 
 #### D-13: テストのファイル
 
@@ -286,7 +286,7 @@ compiler_par.em  main () = Driver.cli DriverPar.compile_par (Env.args ())
 - `bench_compiler::entries_check`: 入りのファイルに`eml check`をかけ、どれも終了コード0で、stdoutもstderrも空であることを確かめる。入りのファイルはU5で`compiler.em`、U6とU7で1つずつ増える。約0.1秒なので、ふだんのテストのままにする
 - `.config/nextest.toml`: 2つのフィルタの最後に` | test(=bench_compiler::test_files)`を足す
 - `--debug-heap`を付けるのは、通るファイルが成功したrunとして終わる (D-1) ので、検査モードの不変条件と漏れの検査が、最初の大きなemlのプログラムのテストにCIのたびにかかるためである。漏れは実行時エラー (終了コード1) になり、ファイルが落ちる。計画のときの試作では、構文解析までを小さい入力で流すと、検査モードでも速いモードでも0.14秒だった。検査モードのために1秒を超えるファイルは分ける (S-2)。旗は外さない
-- workerの数を2つにするのは、`test_driver`の`compile_par_chunked 1`で本当にforkが起きるためである。出力の順は`Par.map`の添字が決め、スケジュールによらないので、2つのworkerの数で流すことはしない (規模の確かめは`--workers 1`と`8`で流す)
+- workerの数を2つにするのは、`test_driver`の`compile_par_chunked 1`で本当にforkが起きるためである。出力の順は塊の添字が決め、スケジュールによらないので、2つのworkerの数で流すことはしない (規模の確かめは`--workers 1`と`8`で流す)
 
 #### D-15: コンパイラの正しさの確かめ
 
