@@ -4,5 +4,5 @@ expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{s
 input_file: tests/ui/run/par/heap_continuation_returned.em
 ---
 --- stdout ---
-(1, 1695)
+(1, 3360)
 --- stderr ---

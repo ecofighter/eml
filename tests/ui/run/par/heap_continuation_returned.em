@@ -1,6 +1,7 @@
 -- 領域を持つ`once`の継続を`par`の右の子で再開し、右の子は本体が2度目に止まったところで新しい継続を返す。joinは
--- 継続と一緒に領域とchunkを親へ戻すので、親は新しい継続を再開し、前に作ったセルを読み、40個の`new`でchunkの境を
--- またいで書ける。どのchunkも漏れない (docs/spec/object-model.mdの「領域とchunk」、docs/future/multicore.mdの
+-- 継続と一緒に領域とchunkを親へ戻すので、親は新しい継続を再開し、前に作ったセルを読み、書ける。chunkの容量は15、
+-- 31、63と増えるので、右の子の40個の`new`は16個目と47個目のセルで境をまたぎ、親の70個の`new`は110個目のセルで
+-- 境をまたぐ。どのchunkも漏れない (docs/spec/object-model.mdの「領域とchunk」、docs/future/multicore.mdの
 -- 「不変条件」)
 import Std.Par
 import Heap (Heap, Ref, run_heap, new, get, set)
@@ -31,7 +32,7 @@ body () = run_heap (fn () ->
   let middle = fill 40 []
   set sum (total first 0 + total middle 0)
   pause ()
-  let last = fill 40 []
+  let last = fill 70 []
   set sum (get sum + total last 0)
   get sum)
 

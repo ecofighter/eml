@@ -1,5 +1,5 @@
 -- `run_heap`の中の`exit`は領域を持つフレームを抜け、領域と20個のセルの値を解放してから終わる。外の`run_heap`の
--- 領域も同じに解放する。検査モードは漏れを報告しない (docs/spec/object-model.mdの「領域とchunk」)
+-- 領域も同じように解放する。検査モードは漏れを報告しない (docs/spec/object-model.mdの「領域とchunk」)
 import Heap (Heap, Ref, run_heap, new, get)
 
 fill : Int -> List (Ref h String) -> <Heap h, Panic> List (Ref h String)
