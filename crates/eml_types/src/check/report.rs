@@ -255,7 +255,22 @@ impl BodyCheck<'_, '_> {
                     .map(|e| self.program.names.effect(*e).to_string())
                     .collect()
             }
-            Err(UnifyError::MissingRowVar(var)) => vec![var],
+            Err(UnifyError::MissingRowVar(var)) => {
+                // 節の操作のrow変数が節の外で足りないのは、それを持つ関数が節の外へ出たためで、同じ本体がE2026として
+                // 報告する。そのE2002のhelpは書けない変数を勧めるので、`L`と同じく取っておく
+                // (docs/spec/types.mdの「操作の型変数の範囲」)
+                if let Some(scope) = self.escaped_clause(&row, range) {
+                    if report {
+                        let diagnostic = self.missing_effects(&[var], None, range, name);
+                        self.typing.withheld.push(Withheld {
+                            scopes: vec![scope],
+                            diagnostic,
+                        });
+                    }
+                    return false;
+                }
+                vec![var]
+            }
             Err(UnifyError::EffectArgs { left, right }) => {
                 // 呼び出し先の row が左辺である (`Table::include_row`)
                 if report {

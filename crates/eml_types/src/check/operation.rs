@@ -8,9 +8,9 @@ use rustc_hash::FxHashSet;
 
 use crate::codes;
 use crate::store::TypeStore;
-use crate::table::{Exporter, Label, Row, Table, Token, Ty};
+use crate::table::{Exporter, Label, Row, Table, Tail, Token, Ty};
 
-use super::body::BodyTyping;
+use super::body::{BodyCheck, BodyTyping};
 use super::scope::{EscapePath, ScopeKey, escape_path, row_ranges, sweep, typed_ranges};
 
 /// 型検査の間のhandle式。`result`はhandle式の型、`state`は状態の型、`effect`は扱うエフェクトのラベル (型引数は
@@ -46,6 +46,25 @@ enum ClausePath {
     Effect,
     /// handleの場所のrowと、handleで見えている束縛。
     Outer(EscapePath),
+}
+
+impl BodyCheck<'_, '_> {
+    /// 呼び出し先のrow `row`の末尾が、この本体の節の操作のrow変数で、`range`がその節の外なら、その節を返す。
+    pub(super) fn escaped_clause(&self, row: &Row, range: TextRange) -> Option<ScopeKey> {
+        let Tail::Var(tail) = self.table.resolve_row(row).tail else {
+            return None;
+        };
+        let token = Token::Row(tail);
+        self.typing.handles.iter().find_map(|scope| {
+            scope
+                .clauses
+                .iter()
+                .position(|clause| {
+                    clause.tokens.contains(&token) && !clause.range.contains_range(range)
+                })
+                .map(|index| ScopeKey::Clause(scope.handle, index))
+        })
+    }
 }
 
 /// 本体の推論と`var`の分類の後で、各節の操作の型変数が節の外へ出る道を調べ、E2026にする。節ごとに1件だけ報告し、

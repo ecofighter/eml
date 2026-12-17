@@ -1089,3 +1089,25 @@ main () =
 ";
     assert_eq!(check_short(text), Vec::<String>::new());
 }
+
+/// 節の外で操作のrow変数が足りないE2002は、同じ本体がその節にE2026を出すので取っておき、出さない。helpは書けない
+/// 変数を勧めるためである (docs/spec/types.mdの「操作の型変数の範囲」)。
+#[test]
+fn a_missing_operation_row_variable_outside_its_clause_is_only_e2026() {
+    let text = "\
+effect Run where
+  run : (Unit -> <e> Int) -> Int
+
+body : Unit -> <Run> Int
+body () = run (fn () -> 1)
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let f u =
+    handle body () with
+      | fn run c -> call c
+  and call c = c ()
+  println (show (f ()))
+";
+    insta::assert_snapshot!(check_short(text).join("\n"), @"E2026 11:7 the row variable `e` of the operation `run` can escape its clause");
+}
