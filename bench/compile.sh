@@ -103,8 +103,8 @@ for line in "${rows[@]}"; do
   fi
   previous="" previous_check=""
   for n in $sizes; do
-    file="$dir/$name-$n.em"
-    bash "$root/bench/compile/gen.sh" "$name" "$n" >"$file"
+    bash "$root/bench/compile/gen.sh" "$name" "$n" "$dir/$name-$n"
+    file="$dir/$name-$n/main.em"
     if ! measure "$file"; then
       failures+=("$name $n: 数えられなかった (失敗か上限の${limit}秒)")
       echo "| \`$name\` | $n | 失敗 | | | | | | |"

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# 見張りの行のプログラムを1つ標準出力に書く (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。
-#   bench/compile/gen.sh ROW N
+# 見張りの行のプログラムを`DIR/main.em`に書く (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。
+#   bench/compile/gen.sh ROW N DIR
 # importは`Std.`で修飾する。生成したプログラムを`bench/`に置いても、`bench/list.em`が`List`を隠さないためである
 # (docs/implementation/benchmarks.mdの「基準のプログラム」)。
 set -euo pipefail
-row="$1" n="$2"
+row="$1" n="$2" dir="$3"
+mkdir -p "$dir"
+exec >"$dir/main.em"
 case "$row" in
 p)
   awk -v n="$n" 'BEGIN {

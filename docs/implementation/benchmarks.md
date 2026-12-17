@@ -280,7 +280,7 @@ bench/compile.sh [--only REGEX]
 
 どちらの命令の数もvalgrindの下で1回ずつ数える。そのほか、`--load-only`の実時間 (3回の中央値。参考) と最大のRSS (3回の最大) を測る。`--only REGEX`のときは、`empty`と、名前がREGEXに合う行だけを流し、その行だけを門にかける。REGEXに合う行がなければ、何も測らずに1で終わる。行は`rows`の配列の順に出る。表の列は`| 行 | 大きさ | ロード (Ir) | 比 | 空を引いた比 | 検査 (Ir) | 検査の比 | 最大のRSS (KiB) | 実時間 (s) |`である。比は、同じ行の前の大きさとの比である。空を引いた比は、`empty`のロードの命令の数を両辺から引いた比で、`empty`の2.28e7命令が小さい大きさの比を薄めるのを除くための、診断の列である。
 
-`bench/compile.sh`は、`bench/compile/gen.sh ROW N`が作るプログラムを`target/bench-compile/<行>-<N>.em`に書く。生成したプログラムはリポジトリに入れない。`gen.sh`は、importを`Std.`で修飾して書く。`bench/list.em`が`List`を隠すので、生成したプログラムを`bench/`に置いても名前が隠れないようにするためである (上の「基準のプログラム」)。
+`bench/compile.sh`は、`bench/compile/gen.sh ROW N DIR`が`DIR/main.em`に書くプログラムを、`target/bench-compile/<行>-<N>/main.em`で測る。生成したプログラムはリポジトリに入れない。`gen.sh`は、importを`Std.`で修飾して書く。`bench/list.em`が`List`を隠すので、生成したプログラムを`bench/`に置いても名前が隠れないようにするためである (上の「基準のプログラム」)。
 
 | 行 | 形 | 大きさ |
 |---|---|---|
