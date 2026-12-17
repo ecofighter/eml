@@ -78,6 +78,9 @@ probe_chan c = c
 probe_counter : Atomic.Counter -> Atomic.Counter
 probe_counter c = c
 
+probe_heap_ref : Heap.Ref Unit Int -> Heap.Ref Unit Int
+probe_heap_ref r = r
+
 probe_op : Async.OpId -> Async.OpId
 probe_op o = o
 
@@ -115,9 +118,17 @@ main : Unit -> <IO> Unit
 main () = println \"x\"
 ";
 
-/// 型の行を読む `PROBES` の関数。`_` の腕を書かないので、型の行を足すとここがコンパイルできなくなる。
-fn probe(ty: ExternType) -> &'static str {
-    match ty {
+/// 型の型検査での型を読む所。
+enum Probe {
+    /// `PROBES`の関数で、その引数の型を読む。
+    Param(&'static str),
+    /// 非公開の型で、利用者のファイルは名指せない。その型を作る行の宣言の結果の型を読む。
+    Made(Extern),
+}
+
+/// 型の行を読む所。`_` の腕を書かないので、型の行を足すとここがコンパイルできなくなる。
+fn probe(ty: ExternType) -> Probe {
+    Probe::Param(match ty {
         ExternType::Int => "probe_int",
         ExternType::Float => "probe_float",
         ExternType::Char => "probe_char",
@@ -149,7 +160,9 @@ fn probe(ty: ExternType) -> &'static str {
         ExternType::ExecChild => "probe_exec_child",
         ExternType::TlsConn => "probe_tls_conn",
         ExternType::GuiUi => "probe_gui_ui",
-    }
+        ExternType::HeapRef => "probe_heap_ref",
+        ExternType::HeapRegion => return Probe::Made(Extern::HeapRegionNew),
+    })
 }
 
 /// `PROBES` の前に、Prelude のほかのすべての標準ライブラリのモジュールの import を置く。
@@ -220,13 +233,17 @@ fn method_bound(checked: &Checked, e: Extern) -> bool {
         .any(|(_, function)| function.kind == FunctionKind::Extern(Some(e)))
 }
 
-/// 型引数のない型 `head` を指す、型の表の型。テストは型の表に型を作れないので、宣言の型の中から探す。
+/// 型 `head` を指す、型の表の型。テストは型の表に型を作れないので、宣言の型の中から探す。型引数を持つ頭
+/// (`Ref h a`) は、見つけた実体のどれか1つを使う。その型のReprと印は型引数によらないためである。
 fn head_type(checked: &Checked, head: TypeDefId) -> TypeId {
     let types = &checked.typed.types;
+    let generic = !checked.program[head].params.is_empty();
     let mut pending: Vec<TypeId> = checked.typed.decls.values().map(|decl| decl.ty).collect();
     while let Some(ty) = pending.pop() {
         match types.kind(ty) {
-            TypeKind::Con { id, args, rows: _ } if *id == head && args.is_empty() => return ty,
+            TypeKind::Con { id, args, rows: _ } if *id == head && (generic || args.is_empty()) => {
+                return ty;
+            }
             TypeKind::Con {
                 id: _,
                 args,
@@ -315,8 +332,8 @@ fn every_extern_function_row_has_the_reprs_of_its_std_signature() {
 /// `op_reader`、`op_writer`、`op_outcome`、`op_prefix`、`source`と、`Std.Exec`の`stdin`、`stdout`、`stderr`、`stage_count`、
 /// `op_child`、`op_outcome`、`op_prefix`、`reap`と、`Std.Tls`の6つの行と、`Std.Gui`の`begin_window_raw`、
 /// `begin_grid_raw`、`create_raw`、`open_windows_raw`、`poll_raw`、`event_int_raw`、`event_text_raw`と、
-/// `Std.FileIn`、`Std.Stdin`、`Std.Proc`のそれぞれ5つの読みの行と、`Std.Proc`の`stage_count`、`wait_stage`だけで
-/// ある。`Std.Tls`の`push_tls`と`write_plain`はデータを借りて`Conn`を返す。`Std.Gui`の`add_item_raw`と`set_text_raw`は文字列を借りて`Ui`を返す。`Std.Tls`の`submit_client`と`submit_push`はデータを借りて`OpId`を返す。`Std.FileOut`、`Std.Stdout`、`Std.Stderr`、`Std.Proc`の
+/// `Std.FileIn`、`Std.Stdin`、`Std.Proc`のそれぞれ5つの読みの行と、`Std.Proc`の`stage_count`、`wait_stage`と、
+/// `Std.Heap.region_alloc`だけである。`Std.Tls`の`push_tls`と`write_plain`はデータを借りて`Conn`を返す。`Std.Gui`の`add_item_raw`と`set_text_raw`は文字列を借りて`Ui`を返す。`Std.Tls`の`submit_client`と`submit_push`はデータを借りて`OpId`を返す。`Std.FileOut`、`Std.Stdout`、`Std.Stderr`、`Std.Proc`の
 /// 書き込みの行は、データを借りてハンドルを返すので、組を返さない。
 #[test]
 fn only_the_listed_rows_borrow_or_return_a_pair() {
@@ -419,6 +436,7 @@ fn only_the_listed_rows_borrow_or_return_a_pair() {
             | "Std.Proc.write"
             | "Std.Proc.write_bytes"
             | "Std.Proc.write_line" => (&[true, false], &[]),
+            "Std.Heap.region_alloc" => (&[true, false], &[0]),
             _ => {
                 assert!(!row.borrowed.contains(&true), "{}", row.name);
                 assert!(row.with_args.is_empty(), "{}", row.name);
@@ -429,17 +447,51 @@ fn only_the_listed_rows_borrow_or_return_a_pair() {
     }
 }
 
-/// std の行は借りた引数を書き換えない。std の配列を書く行は配列を消費して返すためである
-/// (docs/spec/lir.md の「extern の借用」)。
+/// 借りた引数を書き換えるstdの行は`region_alloc`だけである。stdの配列を書く行は配列を消費して返す
+/// (docs/spec/lir.mdの「extern の借用」)。
 #[test]
-fn no_std_row_writes_a_borrowed_argument() {
-    assert!(Extern::ALL.iter().all(|e| !e.row().writes));
+fn only_region_alloc_writes_a_borrowed_argument() {
+    let writing: Vec<Extern> = Extern::ALL
+        .iter()
+        .copied()
+        .filter(|e| e.row().writes)
+        .collect();
+    assert_eq!(writing, [Extern::HeapRegionAlloc]);
+}
+
+/// `Stateful`の行は、結果を使わなくても消せない。`writes`によらない (docs/spec/lir.mdの「縮約」)。
+#[test]
+fn stateful_rows_are_never_removable() {
+    let stateful: Vec<Extern> = Extern::ALL
+        .iter()
+        .copied()
+        .filter(|e| e.row().purity == Purity::Stateful)
+        .collect();
+    assert_eq!(
+        stateful,
+        [
+            Extern::HeapRegionNew,
+            Extern::HeapRegionAlloc,
+            Extern::HeapGet,
+            Extern::HeapSet,
+            Extern::HeapSwap
+        ]
+    );
+    for e in stateful {
+        assert!(!e.row().removable(), "{}", e.row().name);
+        let unwritten = eml_extern::FunctionRow {
+            writes: false,
+            ..*e.row()
+        };
+        assert!(!unwritten.removable(), "{}", e.row().name);
+    }
 }
 
 #[test]
 fn faulting_rows_carry_panic() {
     // 行の `purity` は、std の型の最後の外側の矢印の row と合う。`Panics` は `Panic` を起こし `IO` を起こさない。
-    // `Effectful` は `IO` を起こし、`Std.Env.arg` のように `Panic` も起こしうる。`Pure` は何も起こさない。ただし
+    // `Effectful` は `IO` を起こし、`Std.Env.arg` のように `Panic` も起こしうる。`Pure` は何も起こさない。`Stateful`
+    // は失敗せず、externのエフェクトを起こさない。ただし
     // instance の `extern` で結んだ `Pure` の行は、クラスのメソッドの型が書く `Panic` だけを持ってよい (`Num Float`)
     // (docs/spec/effects.mdの「組み込みの`Panic`」)。外側の矢印のrowはどれも閉じている
     let checked = checked();
@@ -461,7 +513,12 @@ fn faulting_rows_carry_panic() {
             labels = effects.iter().map(|label| label.id).collect();
             ty = *ret;
         }
-        assert_eq!(row.faults, row.purity != Purity::Pure, "{}", row.name);
+        assert_eq!(
+            row.faults,
+            matches!(row.purity, Purity::Panics | Purity::Effectful),
+            "{}",
+            row.name
+        );
         match row.purity {
             Purity::Pure if method_bound(&checked, e) => {
                 assert!(labels.is_empty() || labels == [panic], "{}", row.name)
@@ -469,6 +526,11 @@ fn faulting_rows_carry_panic() {
             Purity::Pure => assert!(labels.is_empty(), "{}", row.name),
             Purity::Panics => assert_eq!(labels, [panic], "{}", row.name),
             Purity::Effectful => assert!(labels.contains(&io), "{}", row.name),
+            Purity::Stateful => assert!(
+                !labels.contains(&io) && !labels.contains(&panic),
+                "{}",
+                row.name
+            ),
         }
     }
     // `panic` は Prelude の `pub` の extern の関数で、`PROBES` が名前で呼べる
@@ -550,7 +612,7 @@ fn mark_fits(declared: Mark, row: Mark) -> bool {
 }
 
 /// 表の値そのもの。`FileIn`の7つ、`Stdin`の7つ、`Stdout`の6つ、`Stderr`の5つ、`Child`の13、`MutArray`を扱う7つ、`MutUnboxedArray`を扱う12、
-/// `Std.Par.par`、`Std.Async`の20行、`Std.Chan`の2行、`Std.Net`の12行、`Std.Stream`の8行、`Std.Exec`の8行、`Std.Tls`の12行、`Std.Gui`の16行以外は、引数も結果も`Unr`である。
+/// `Std.Par.par`、`Std.Async`の20行、`Std.Chan`の2行、`Std.Net`の12行、`Std.Stream`の8行、`Std.Exec`の8行、`Std.Tls`の12行、`Std.Gui`の16行、`Std.Heap`の2行以外は、引数も結果も`Unr`である。
 #[test]
 fn only_the_listed_rows_carry_a_lin_or_poly_mark() {
     use Mark::{Lin, Poly, Unr};
@@ -682,6 +744,8 @@ fn only_the_listed_rows_carry_a_lin_or_poly_mark() {
             "Std.Gui.add_item_raw" | "Std.Gui.set_text_raw" => (&[Unr, Unr, Lin], Lin),
             "Std.Gui.set_int_raw" => (&[Unr, Unr, Unr, Lin], Lin),
             "Std.Gui.close_window_raw" => (&[Unr, Lin], Lin),
+            "Std.Heap.region_new" => (&[Unr], Lin),
+            "Std.Heap.region_alloc" => (&[Lin, Unr], Unr),
             _ => {
                 assert!(
                     row.param_marks.iter().all(|&mark| mark == Unr),
@@ -831,14 +895,26 @@ fn every_extern_type_row_has_the_repr_of_its_type() {
     let types = &checked.typed.types;
     for &ty in ExternType::ALL {
         let row = ty.row();
-        let name = probe(ty);
-        let defined =
-            |function: &Function| function.kind == FunctionKind::Defined && function.name == name;
-        let TypeKind::Fn { param, .. } = types.kind(declared(&checked, defined)) else {
-            panic!("`{name}` is a function");
+        let probed = match probe(ty) {
+            Probe::Param(name) => {
+                let defined = |function: &Function| {
+                    function.kind == FunctionKind::Defined && function.name == name
+                };
+                let TypeKind::Fn { param, .. } = types.kind(declared(&checked, defined)) else {
+                    panic!("`{name}` is a function");
+                };
+                *param
+            }
+            Probe::Made(e) => {
+                let made = |function: &Function| function.kind == FunctionKind::Extern(Some(e));
+                let TypeKind::Fn { ret, .. } = types.kind(declared(&checked, made)) else {
+                    panic!("`{}` is a function", e.row().name);
+                };
+                *ret
+            }
         };
         assert_eq!(
-            boxed_repr(types, *param, &checked.program),
+            boxed_repr(types, probed, &checked.program),
             row.repr,
             "{}",
             row.name
@@ -962,21 +1038,32 @@ fn the_wake_tags_match_the_async_declaration() {
     );
 }
 
-/// 値の語が番地である型は`Counter`だけで、その語を作る行は`new`、番地として読む行は`add`、`load`、`store`である。
-/// ネイティブの速いコードは、この3つの行で語を確かめずに番地として読み書きする (docs/spec/lir.mdの「実行の前提」)。
+/// 値の語が番地である型は`Counter`と`Ref`だけである。`Counter`の語を作る行は`new`、番地として読む行は`add`、
+/// `load`、`store`で、`Ref`の語を作る行は`region_alloc`、番地として読む行は`get`、`set`、`swap`、`==`である。
+/// ネイティブの速いコードは、これらの行で語を確かめずに番地として読み書きする (docs/spec/lir.mdの「実行の前提」)。
 #[test]
-fn only_counter_has_an_address() {
+fn only_counter_and_ref_have_an_address() {
+    let atomic = [Extern::AtomicAdd, Extern::AtomicLoad, Extern::AtomicStore];
+    let heap = [
+        Extern::HeapGet,
+        Extern::HeapSet,
+        Extern::HeapSwap,
+        Extern::HeapRefEq,
+    ];
     for &ty in ExternType::ALL {
         let address = ty.row().address.as_ref();
-        if ty == ExternType::Counter {
-            let address = address.expect("`Counter` has an address");
-            assert_eq!(address.made_by, [Extern::AtomicNew]);
-            assert_eq!(
-                address.used_by,
-                [Extern::AtomicAdd, Extern::AtomicLoad, Extern::AtomicStore]
-            );
-        } else {
-            assert!(address.is_none(), "{}", ty.row().name);
+        match ty {
+            ExternType::Counter => {
+                let address = address.expect("`Counter` has an address");
+                assert_eq!(address.made_by, [Extern::AtomicNew]);
+                assert_eq!(address.used_by, atomic);
+            }
+            ExternType::HeapRef => {
+                let address = address.expect("`Ref` has an address");
+                assert_eq!(address.made_by, [Extern::HeapRegionAlloc]);
+                assert_eq!(address.used_by, heap);
+            }
+            _ => assert!(address.is_none(), "{}", ty.row().name),
         }
     }
     let reading: Vec<Extern> = Extern::ALL
@@ -984,18 +1071,15 @@ fn only_counter_has_an_address() {
         .copied()
         .filter(|row| row.reads_address())
         .collect();
-    assert_eq!(
-        reading,
-        [Extern::AtomicAdd, Extern::AtomicLoad, Extern::AtomicStore]
-    );
-    // 番地を読む行は今どれも失敗しうる行で、巻き戻しの地点としても窓の規則に断られる。そのため`eml_lir`のverifierの
-    // 番地を読む行の腕を外しても、`eml_lir/tests/verify.rs`の窓のテストは落ちない。これが落ちたら、それらのテストは
-    // その腕を区別するようになるので、腕を外す変異をもう1度試し、そこで落ちることを確かめる
-    for row in reading {
-        assert!(
-            row.row().faults,
-            "{row:?} no longer faults: re-run the mutant that drops the address arm of `crosses` and kill it in the window tests"
-        );
+    let expected: Vec<Extern> = atomic.iter().chain(&heap).copied().collect();
+    assert_eq!(reading, expected);
+    // atomicの行は失敗しうる行で、巻き戻しの地点としても窓の規則に断られる。そのため`eml_lir`のverifierの番地を読む
+    // 行の腕を外す変異は、atomicの窓のテストでは落ちない。その変異は、失敗しない`Std.Heap`の行の窓のテストが落とす
+    for row in atomic {
+        assert!(row.row().faults, "{row:?}");
+    }
+    for row in heap {
+        assert!(!row.row().faults, "{row:?}");
     }
 }
 
@@ -1022,10 +1106,12 @@ fn mentions(types: &TypeStore, ty: TypeId, head: TypeDefId) -> bool {
 }
 
 /// 番地の語を持つ値を作れるのは`made_by`の行だけで、そうでなければ速いコードが確かめない番地はプログラムが作れる。
-/// stdでその型を名指す宣言は`made_by`と`used_by`の行だけで、`made_by`の行は型を結果に、`used_by`の行は引数に持つ。
-/// 型を宣言したモジュールのほかのstdのモジュールは型を名指さず、`extern "C"`は型を断る (docs/spec/lir.mdの「実行の前提」)。
+/// stdでその型を名指すexternの関数は`made_by`と`used_by`の行だけで、`made_by`の行は型を結果に、`used_by`の行は引数に
+/// 持つ。instanceの`extern`で結ぶ`used_by`の行 (`Eq (Ref h a)`の`==`) は、関数の宣言を持たない。externでない宣言で
+/// 型を名指してよいのは、`made_by`の行を包む`Std.Heap`の`alloc`、`new`、`run_heap`だけである。型を宣言したモジュールの
+/// ほかのstdのモジュールは型を名指さず、`extern "C"`は型を断る (docs/spec/lir.mdの「実行の前提」)。
 #[test]
-fn the_address_rows_are_the_atomic_rows() {
+fn only_address_rows_name_an_address_type() {
     let checked = checked();
     let program = &checked.program;
     let types = &checked.typed.types;
@@ -1042,32 +1128,52 @@ fn the_address_rows_are_the_atomic_rows() {
             .chain(address.used_by)
             .copied()
             .collect();
+        let declared: Vec<Extern> = rows
+            .iter()
+            .copied()
+            .filter(|&row| !method_bound(&checked, row))
+            .collect();
         let mut named = Vec::new();
         for (&item, decl) in &checked.typed.decls {
             if item.module() == program.entry || !mentions(types, decl.ty, head) {
                 continue;
             }
-            let ValueItem::Function(id) = item else {
-                panic!("{:?} names `{}` in std", item, ty.row().name);
+            let wrapper = |name: &str| {
+                ty == ExternType::HeapRef && ["alloc", "new", "run_heap"].contains(&name)
+            };
+            let id = match item {
+                ValueItem::Function(id) => id,
+                ValueItem::Operation(op) if wrapper(&program[op].name) => continue,
+                _ => panic!("{:?} names `{}` in std", item, ty.row().name),
             };
             let FunctionKind::Extern(Some(row)) = program[id].kind else {
-                panic!("`{}` names `{}` in std", program[id].name, ty.row().name);
+                assert!(
+                    wrapper(&program[id].name),
+                    "`{}` names `{}` in std",
+                    program[id].name,
+                    ty.row().name
+                );
+                continue;
             };
             assert_eq!(id.module, head.module, "{}", row.row().name);
             named.push(row);
         }
         named.sort_by_key(|row| *row as usize);
-        assert_eq!(named, rows, "{}", ty.row().name);
+        assert_eq!(named, declared, "{}", ty.row().name);
         for &row in &rows {
             let mut params = Vec::new();
-            let mut spine = row_type(&checked, &mut types.clone(), row);
+            let mut store = types.clone();
+            let mut spine = row_type(&checked, &mut store, row);
+            let types = &store;
             while let TypeKind::Fn { param, ret, .. } = types.kind(spine) {
                 params.push(*param);
                 spine = *ret;
             }
             if address.made_by.contains(&row) {
+                let r = row.row();
+                let result = row_result(types, r.name, r.with_args, &params, spine);
                 assert!(
-                    matches!(types.kind(spine), TypeKind::Con { id, .. } if *id == head),
+                    matches!(types.kind(result), TypeKind::Con { id, .. } if *id == head),
                     "{}",
                     row.row().name
                 );
@@ -1100,7 +1206,12 @@ fn the_address_rows_are_the_atomic_rows() {
             assert!(!found, "`{name}` is named in std's {file}");
         }
         // Cの関数は、型を引数でも結果でも、組の中でも受け渡せない。結果の位置を断るのが、語を作らせないことである
-        let written = ty.row().name.strip_prefix("Std.").unwrap_or(ty.row().name);
+        let qualified = ty.row().name.strip_prefix("Std.").unwrap_or(ty.row().name);
+        // 型引数は`Int`で埋める。診断は修飾のない名前と型引数で型を書く
+        let args = " Int".repeat(ty.row().params);
+        let written = format!("{qualified}{args}");
+        let shown = format!("{name}{args}");
+        let import = qualified.split('.').next().expect("a module");
         for signature in [
             format!("{written} -> <IO> Int"),
             format!("Int -> <IO> {written}"),
@@ -1108,15 +1219,15 @@ fn the_address_rows_are_the_atomic_rows() {
             format!("MutUnboxedArray Int -> <IO> ({written}, MutUnboxedArray Int)"),
         ] {
             let c = eml_test_support::check(&*format!(
-                "import Atomic\n\nextern \"C\" f : {signature}\n\nmain : Unit -> <IO> Unit\nmain () = ()\n"
+                "import {import}\n\nextern \"C\" f : {signature}\n\nmain : Unit -> <IO> Unit\nmain () = ()\n"
             ));
             let text = eml_test_support::short_text(c.files(), &c.diagnostics);
-            let refused = format!("`{name}` cannot cross to C here");
+            let refused = format!("`{shown}` cannot cross to C here");
             assert!(
                 text.contains("E2022") && text.contains(&refused),
                 "{signature}: {text}"
             );
         }
     }
-    assert_eq!(addressed, 1);
+    assert_eq!(addressed, 2);
 }

@@ -132,6 +132,8 @@ pub const INLINE: &[(Extern, Inline)] = &[
     (Extern::FloatGe, Inline::FCmp(FloatCC::GreaterThanOrEqual)),
     (Extern::BoolEq, Inline::BoolEq),
     (Extern::BoolNe, Inline::BoolNe),
+    // `Ref`の2つの番地を比べる。記憶は読まない
+    (Extern::HeapRefEq, Inline::Cmp(IntCC::Equal)),
 ];
 
 /// 速いコードがアトミックな命令に下ろす行。語は`Counter`の欄の番地で、どれも`TypeRow.address`の`used_by`の行である

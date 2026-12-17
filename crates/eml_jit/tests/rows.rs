@@ -55,12 +55,12 @@ fn the_rows_are_partitioned() {
             "{symbol}"
         );
     }
-    assert_eq!((inline, called, par, atomic, guarded), (47, 262, 1, 3, 24));
+    assert_eq!((inline, called, par, atomic, guarded), (48, 267, 1, 3, 24));
     let rows = entries
         .iter()
         .filter(|e| e.symbol.starts_with("eml_x_") && !e.symbol.starts_with("eml_x_c_"))
         .count();
-    assert_eq!(rows, 336);
+    assert_eq!(rows, 342);
 }
 
 #[test]
@@ -478,6 +478,8 @@ fn inline_and_called_rows_are_supported() {
         (Extern::AtomicLoad, Lowering::Atomic(Atomic::Load)),
         (Extern::AtomicStore, Lowering::Atomic(Atomic::Store)),
         (Extern::AtomicNew, Lowering::Called),
+        (Extern::HeapRegionAlloc, Lowering::Called),
+        (Extern::HeapGet, Lowering::Called),
         (
             Extern::StrByteLength,
             Lowering::Guarded(Guarded::Length(Body::Text)),
@@ -555,8 +557,9 @@ fn the_inline_table_is_the_arithmetic_list_and_the_cell_moves() {
         Extern::FloatGe,
         Extern::BoolEq,
         Extern::BoolNe,
+        Extern::HeapRefEq,
     ];
-    assert_eq!(expected.len(), 47);
+    assert_eq!(expected.len(), 48);
     rows.sort_by_key(|row| *row as usize);
     expected.sort_by_key(|row| *row as usize);
     assert_eq!(rows, expected);
@@ -639,6 +642,7 @@ fn eml_heap_answer(ext: Extern, args: &[Arg]) -> Result<Arg, RunFault> {
         Extern::FloatGe => word(externs::float_ge(float(0), float(1))),
         Extern::BoolEq => word(externs::bool_eq(int(0), int(1))),
         Extern::BoolNe => word(externs::bool_ne(int(0), int(1))),
+        Extern::HeapRefEq => word(externs::int_eq(int(0), int(1))),
         _ => panic!("`{ext:?}` is not an inline row"),
     }
 }

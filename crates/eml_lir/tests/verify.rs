@@ -3553,6 +3553,40 @@ fn a_row_that_reads_an_address_is_refused_in_the_window() {
     assert_eq!(check(&yield_point(&fast)), Ok(()));
 }
 
+/// `Std.Heap`の`get`と`set`も番地を読む行で、窓の3つの位置に置けない。どちらも失敗しない行なので、断るのは番地を読む
+/// 行の腕だけである。その腕を外すと、このテストが落ちる (docs/spec/lir.mdの「yieldの確認までの間」)。
+#[test]
+fn a_heap_row_is_refused_in_the_window() {
+    let get = "  let a.2: tobj = extern Std.Heap.get(n.1)\n  decref a.2\n";
+    let set = "  let u.2: unit = extern Std.Heap.set(n.1, ())\n";
+    for row in [get, set] {
+        // 呼び出しと確認の間
+        assert_eq!(
+            check(&yield_point(&tested(row, "  return n.1\n"))),
+            Err("`g` may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `f`".to_string()),
+            "{row}"
+        );
+        // 遅い経路
+        assert_eq!(
+            check(&yield_point(&tested("", &format!("{row}  return n.1\n")))),
+            Err("the slow path after `g` runs an unwind point or `prim yield_to`, or a row that reads an address, or does not return in `f`".to_string()),
+            "{row}"
+        );
+        // 確認の後の速い経路
+        let before = "  decref e.8\n  let u.6: unit = drop c.9\n  let u.7: unit = drop s.10\n";
+        let fast = format!(
+            "{before}  let y.3: int = prim yielding()\n  switch y.3 {{ 0 -> b1, _ -> b2 }}\nb1:\n{row}  return n.1\nb2:\n  return n.1\n"
+        );
+        assert_eq!(check(&yield_point(&fast)), Ok(()), "{row}");
+    }
+    // 確認のない呼び出しの後
+    let without_test = "yields fn h() -> tobj {\n  let n.0: int = call g()\n  let a.1: tobj = extern Std.Heap.get(n.0)\n  return a.1\n}\n";
+    assert_eq!(
+        check(&format!("yields fn g() -> int {{\n  return 1\n}}\n{without_test}")),
+        Err("`g` may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `h`".to_string())
+    );
+}
+
 #[test]
 fn yield_point_is_found_for_apply_clause_and_multi_value_let() {
     let row = "  let z.5: int = extern \"Prelude.Num Int.+\"(1, 2)\n";
@@ -3743,6 +3777,12 @@ fn a_landing_enters_a_row_that_reads_an_address_before_yield_finish_is_refused()
         &format!("{drop}  let z.30: int = extern Std.Atomic.load(7)\n"),
     );
     assert_eq!(check(&text), crossing_before_finish("try_panic"));
+    // 失敗しない`Std.Heap.get`は、番地を読む行の腕だけが断る
+    let get = prompt_changed(
+        drop,
+        &format!("{drop}  let z.30: tobj = extern Std.Heap.get(7)\n  decref z.30\n"),
+    );
+    assert_eq!(check(&get), crossing_before_finish("try_panic"));
     let other = prompt_changed(
         drop,
         &format!("{drop}  let z.30: enum = extern \"Prelude.Eq Int.==\"(1, 2)\n"),

@@ -565,3 +565,18 @@ fn f(a.0: obj lin, n.1: int, x.2: float) -> obj lin {
 ";
     assert_eq!(contract_text(text), text);
 }
+
+/// `Std.Heap`の行は`Stateful`なので、使われなくても消さない。2つの`get`は順を保つ (docs/spec/lir.mdの「縮約」)。
+#[test]
+fn unused_heap_rows_are_kept_in_order() {
+    let text = "\
+fn f(r.0: int, q.1: int) -> int {
+  let a.2: tobj = extern Std.Heap.get(r.0)
+  let b.3: tobj = extern Std.Heap.get(q.1)
+  let c.4: tobj = extern Std.Heap.swap(r.0, ())
+  let u.5: unit = extern Std.Heap.set(q.1, ())
+  return 1
+}
+";
+    assert_eq!(contract_text(text), text);
+}

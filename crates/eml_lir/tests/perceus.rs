@@ -1795,3 +1795,24 @@ fn f(o.0: obj) -> int {
     }
     ");
 }
+
+/// `get`の結果は持つ値で、借用の推論はその`dup`を省かない。`set`の値の引数は消費する
+/// (docs/spec/lir.mdの「縮約」、docs/spec/lir.mdの「extern の借用」)。
+#[test]
+fn a_heap_get_is_owned_and_a_set_consumes_its_value() {
+    let text = format!(
+        "{ENTRY}fn f(r.0: int, m.1: obj) -> tobj {{
+  let a.2: tobj = extern Std.Heap.get(r.0)
+  let u.3: unit = extern Std.Heap.set(r.0, m.1)
+  return a.2
+}}
+"
+    );
+    insta::assert_snapshot!(function(&passes_text(&text, Pass::Perceus), "f"), @"
+    fn f(r.0: int, m.1: obj) -> tobj {
+      let a.2: tobj = extern Std.Heap.get(r.0)
+      let u.3: unit = extern Std.Heap.set(r.0, m.1)
+      return a.2
+    }
+    ");
+}

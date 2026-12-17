@@ -121,6 +121,9 @@ pub enum Purity {
     /// `IO` を起こす。`Std.Env.arg` のように、`Panic` も起こしうる行がある。どのエフェクトかは宣言の型から読む
     /// (docs/spec/effects.md の「組み込みの `Panic`」)。
     Effectful,
+    /// 領域を作るか触る。失敗せず、externのエフェクトを起こさない。消さず、まとめず、複製せず、並べ替えない
+    /// (docs/spec/lir.mdの「縮約」)。
+    Stateful,
 }
 
 /// `Float` のリテラルと `float` の定数のビット列。`f64` は `Eq` と `Hash` を持たず、`0.0 == -0.0` で NaN が自分と
@@ -296,6 +299,19 @@ table! {
             }),
             ..type_row("Std.Atomic.Counter", Unr, Repr::Int)
         },
+        // 領域のchunkの1つのslotの番地。数えない即値で、型引数のKindは値のKindに効かない
+        // (docs/spec/stdlib.mdの「`Std.Heap`」、docs/spec/object-model.mdの「領域とchunk」)
+        HeapRef => TypeRow {
+            params: 2,
+            kind_follows_params: false,
+            address: Some(Address {
+                made_by: &[Extern::HeapRegionAlloc],
+                used_by: &[Extern::HeapGet, Extern::HeapSet, Extern::HeapSwap, Extern::HeapRefEq],
+            }),
+            ..type_row("Std.Heap.Ref", Unr, Repr::Int)
+        },
+        // `run_heap`のhandlerの状態。chunkの鎖を持つ`lin`の物体である
+        HeapRegion => type_row("Std.Heap.Region", Lin, Repr::Obj),
         // driver のリスナーとストリームのハンドルを持つ `Foreign` (docs/spec/stdlib.md の「`Std.Net`」)
         NetTcpListener => type_row("Std.Net.TcpListener", Lin, Repr::Obj),
         NetTcpStream => type_row("Std.Net.TcpStream", Lin, Repr::Obj),
@@ -1596,6 +1612,31 @@ table! {
         AtomicAdd => row("Std.Atomic.add", &[Int, Int], Int, Purity::Effectful),
         AtomicLoad => row("Std.Atomic.load", &[Int], Int, Purity::Effectful),
         AtomicStore => row("Std.Atomic.store", &[Int, Int], Unit, Purity::Effectful),
+        // 領域の行 (docs/spec/stdlib.mdの「`Std.Heap`」)。領域を作るか触る行はどれも`Stateful`である
+        // (docs/spec/lir.mdの「縮約」)。値の引数は消費し、預からない
+        HeapRegionNew => kinded("Std.Heap.region_new", &[Unit], &[Unr], Obj, Lin, Purity::Stateful),
+        // 領域を借りて書き換え、新しいslotの番地を返す。組の2つ目は借りた領域である
+        HeapRegionAlloc => borrowing(
+            &[true, false],
+            FunctionRow {
+                writes: true,
+                with_args: &[0],
+                ..kinded(
+                    "Std.Heap.region_alloc",
+                    &[Obj, TObj],
+                    &[Lin, Unr],
+                    Int,
+                    Unr,
+                    Purity::Stateful,
+                )
+            },
+        ),
+        // slotの値を複製して返す。持つ値である
+        HeapGet => kinded("Std.Heap.get", &[Int], &[Unr], TObj, Unr, Purity::Stateful),
+        HeapSet => kinded("Std.Heap.set", &[Int, TObj], &[Unr, Unr], Unit, Unr, Purity::Stateful),
+        HeapSwap => kinded("Std.Heap.swap", &[Int, TObj], &[Unr, Unr], TObj, Unr, Purity::Stateful),
+        // 2つの番地を比べるだけで、記憶を読まない
+        HeapRefEq => row("Std.Heap.Eq Ref.==", &[Int, Int], Enum, Purity::Pure),
         // TCP の操作の記録のインターフェース (docs/spec/stdlib.md の「`Std.Net`」)。受け付けの行は引数を消費して記録に
         // 移し、`op_*` は token を借りて記録が持つものを読み、取り出しの行と `finish` が token を消費して記録を放す
         NetSubmitListen => kinded(
@@ -2503,7 +2544,7 @@ const fn kinded<const N: usize>(
         param_marks,
         ret_mark,
         purity,
-        faults: !matches!(purity, Purity::Pure),
+        faults: matches!(purity, Purity::Panics | Purity::Effectful),
         writes: false,
         borrowed: const { &[false; N] },
         with_args: &[],

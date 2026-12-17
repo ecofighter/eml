@@ -1,0 +1,32 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/heap_unr_rows.em
+---
+[E3001] Error: a linear value is passed to `read`, which may use it more than once or not at all
+    ╭─[ check-fail/linearity/heap_unr_rows.em:16:11 ]
+    │
+ 16 │ reads r = read r
+    │           ──┬─  
+    │             ╰─── `read` is used here
+    │ 
+    │ Note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+────╯
+[E3001] Error: a linear value is passed to `write`, which may use it more than once or not at all
+    ╭─[ check-fail/linearity/heap_unr_rows.em:19:14 ]
+    │
+ 19 │ writes r f = write r f
+    │              ──┬──  
+    │                ╰──── `write` is used here
+    │ 
+    │ Note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+────╯
+[E3001] Error: a linear value is passed to `exchange`, which may use it more than once or not at all
+    ╭─[ check-fail/linearity/heap_unr_rows.em:22:17 ]
+    │
+ 22 │ exchanges r f = exchange r f
+    │                 ────┬───  
+    │                     ╰───── `exchange` is used here
+    │ 
+    │ Note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+────╯

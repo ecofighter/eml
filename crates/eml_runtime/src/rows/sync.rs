@@ -470,8 +470,9 @@ mod tests {
     }
 
     /// 失敗しない行は、確保量の上限を使い切った`Ctx`でも`Ok`を返す。表の行は、どれも変種の名前の本体で呼ぶ。表は、物体を
-    /// 返して失敗しないすべての行を持つ。除くのはこの一覧に本体を持たない3つで、`Par`はexternの命令でなく、`NetPeerAddr`と
-    /// `StreamSource`の本体はタスクの行のmoduleにある。
+    /// 返して失敗しないすべての行を持つ。除くのはこの一覧に本体を持たない行で、`Par`はexternの命令でなく、`NetPeerAddr`と
+    /// `StreamSource`の本体はタスクの行のmoduleに、`Std.Heap`の行の本体は`rows::region`にある。`Std.Heap`の行は
+    /// そこで同じことを確かめる。
     #[test]
     fn infallible_rows_return_ok_on_an_exhausted_budget() {
         let limits = Limits {
@@ -545,7 +546,14 @@ mod tests {
                 row!(MutUnboxedArrayFillFloat(filled_float, 0.5)),
                 row!(MutUnboxedArrayFillInt(filled_int, 3)),
             ];
-            let without_a_row_function = [Extern::Par, Extern::NetPeerAddr, Extern::StreamSource];
+            let without_a_row_function = [
+                Extern::Par,
+                Extern::NetPeerAddr,
+                Extern::StreamSource,
+                Extern::HeapRegionNew,
+                Extern::HeapGet,
+                Extern::HeapSwap,
+            ];
             let infallible: HashSet<Extern> = Extern::ALL
                 .iter()
                 .copied()

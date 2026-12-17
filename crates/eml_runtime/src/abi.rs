@@ -27,7 +27,7 @@ use crate::mode::Fast;
 /// `export_name`はリテラルを求めるので、値はここに書き、テスト`the_id_is_the_hash_of_the_text`が`text()`と比べる。
 macro_rules! abi_id {
     () => {
-        "0da7020c2aac02aa"
+        "1a0ddbb6963a0b36"
     };
 }
 

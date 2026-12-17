@@ -59,6 +59,7 @@ pub const STD: &[(&str, &str)] = &[
     ("Async.em", include_str!("../../../std/Async.em")),
     ("Chan.em", include_str!("../../../std/Chan.em")),
     ("Atomic.em", include_str!("../../../std/Atomic.em")),
+    ("Heap.em", include_str!("../../../std/Heap.em")),
     ("Net.em", include_str!("../../../std/Net.em")),
     ("Stream.em", include_str!("../../../std/Stream.em")),
     ("Exec.em", include_str!("../../../std/Exec.em")),

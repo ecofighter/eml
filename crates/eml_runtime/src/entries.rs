@@ -1477,6 +1477,7 @@ mod tests {
             crate::rows::sync::SYNC_ENTRIES::<Fast>(),
             crate::rows::ROWS::<Fast>(),
             task::atomic::ATOMIC_ENTRIES::<Fast>(),
+            crate::rows::region::REGION_ENTRIES::<Fast>(),
             task::async_::ASYNC_ENTRIES::<Fast>(),
             task::chan::CHAN_ENTRIES::<Fast>(),
             task::stream::STREAM_ENTRIES::<Fast>(),
@@ -1506,7 +1507,7 @@ mod tests {
             );
             assert!(named.insert(row), "{row:?} has two entries");
         }
-        assert_eq!(named.len(), 336);
+        assert_eq!(named.len(), 342);
     }
 
     #[test]

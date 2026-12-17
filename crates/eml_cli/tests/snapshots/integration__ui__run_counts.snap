@@ -4,5 +4,11 @@ expression: text
 ---
 run 680
 run-fail 85
-check-fail 247
-unlowered 0
+check-fail 251
+unlowered 6
+  HeapRegionNew
+  HeapRegionAlloc
+  HeapGet
+  HeapSet
+  HeapSwap
+  HeapRefEq

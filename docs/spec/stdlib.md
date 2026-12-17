@@ -1446,6 +1446,26 @@ body () =
 - rowは`IO`だけで、タスクの外でも、REPLの入力をまたいでも使え、実行時エラーで捨てたrunの`add`も残る
 - 速いコードは`add`、`load`、`store`をインラインのアトミックな命令1つにし、検査モードのコードは語を表で確かめるエントリを呼ぶ ([ネイティブの実行系](native.md)の「行の下ろし方」)。`new`の行は、エントリの呼び出しに下ろす
 
+## `Std.Heap`
+
+`Std.Heap`は、領域の中の書き換えられるセル`Ref h a`のモジュールである。
+
+| 名前 | 型 | 実装 |
+|---|---|---|
+| `Ref h a` | `Unr`の即値の型 | extern |
+| `Heap h` | 抽象エフェクト。操作`alloc : a -> Ref h a`は外から呼べない | |
+| `get` | `Ref h a -> <Heap h> a` | extern |
+| `set` | `Ref h a -> a -> <Heap h> Unit` | extern |
+| `swap` | `Ref h a -> a -> <Heap h> a` | extern |
+| `Eq (Ref h a)`の`==` | `Ref h a -> Ref h a -> Bool` | extern |
+
+- `Ref h a`は、領域`h`の1つのslotの番地を語に持つ即値である。`a`によらず`Unr`で、型引数は両方の変位である。`get`、`set`、`swap`の行は`a`を`Unr`に固定するので、`Lin`の値はセルに入らない ([宣言](declarations.md)の「`extern`」)
+- `get r`はセルの値を返す。セルは値を持ったままである。`set r x`はセルの値を`x`に替え、古い値を手放す。`swap r x`は`x`をセルに入れ、古い値を写さずに返す。その場の更新は、仮の値`hole`で`let v = swap r hole`とし、`set r (f v)`で戻す
+- 2つの`Ref`は、同じセルを指すときに等しい。`Ref`は`Show`も`Ord`も持たない。`extern "C"`の宣言は`Ref`を受け渡せない (E2022)
+- `Heap h`は抽象エフェクトで、`Std.Heap`の外からは操作をperformできない ([エフェクト](effects.md)の「抽象エフェクト」)。領域の型`Region`と、領域を作る`region_new`、セルを作る`region_alloc`は`pub`でない
+- `get`、`set`、`swap`は失敗せず、externのエフェクトを起こさない。領域を作るか触る行はどれも`Stateful`で、どのパスも消さず、並べ替えない ([LIR](lir.md)の「縮約」)
+- セルとその値は、領域を手放すまで残る。領域を手放すと、すべてのセルを解放し、セルの値も手放す ([オブジェクトモデル](object-model.md)の「領域とchunk」)
+
 ## `Std.Net`
 
 `Std.Net` は TCP のモジュールである。`TcpListener` と `TcpStream` は `Lin` の `Foreign` で、落とすとソケットを閉じる。待つ関数はどれも取り消しの地点で、受け付け、待ち、取り出しの3段で動く ([タスク](tasks.md) の「操作の記録」)。

@@ -192,6 +192,8 @@ meta: u32         tag (16 ビット) | scan (8 ビット) | info (8 ビット)
 | `Std.Exec.Child` | `Foreign`、`lin`ビットを立てる | 破棄処理の表と、`eml_sched`のRustの値`ExecChild` ([タスク](tasks.md)の「操作の記録」) |
 | `Std.Tls.Conn` | `Foreign`、`lin`ビットを立てる | 破棄処理の表と、`eml_runtime`のRustの値`TlsConn` ([標準ライブラリ](stdlib.md) の「`Std.Tls`」) |
 | `Std.Gui.Ui` | `Foreign`、`lin`ビットを立てる | 破棄処理の表と、`eml_runtime`のRustの値`UiToken` (世代と回収の旗。破棄処理は旗を立てるだけである。[標準ライブラリ](stdlib.md)の「`Std.Gui`」) |
+| `Std.Heap`の領域 | `Data`、0、`lin`ビットを立てる | 走査する語に [いちばん新しいchunk]、生の語に [使ったslotの数] (下の「領域とchunk」) |
+| 領域のchunk | `Data`、`CHUNK_TAG` (65535)、数の語を持つ | [数の語, 1つ前のchunk, slot...] (下の「領域とchunk」) |
 
 ### クロージャ
 
@@ -212,6 +214,28 @@ meta: u32         tag (16 ビット) | scan (8 ビット) | info (8 ビット)
 - 退いたevidenceを作るのは`ev_retire`だけで、`ev_retire`は状態と外側のリストが`()`でないevidenceを断る。値から届くevidenceが退いたものだけであることはverifierの規則である。どのクロージャも、実行中のevidenceもリストも捕獲しない ([LIR](lir.md)の「verifier」)
 - この不変条件があるので、forkの3か所 (`par`の昇格、`compute`の仕事を出す行、`Async`のタスクを始める行) が値に呼ぶ`share` (渡す閉包と根) は、前提でrcが正であることを求める物体に届かない。その物体は、`ev_take_state`、`ev_take_evv`、`ev_set_state`のevidenceと、`ev_set_clause`のエントリの表である (下の「基本操作の契約」)。エントリの表を書くのは`ev_new`から`evv_enter`までで、その間はまだ値が表に届かない。退いたevidenceが外側の欄を持ち続けると、継続が捕まえた退いたevidenceから、親で走っているevidenceに`share`が届く。その後の親のその場の書き換えは、検査モードでは`NotWritable`になり、速いモードでは契約の外の呼び出しになる。値を公開する新しい基本操作も、この不変条件に頼る
 - 不死のevidenceの物体はない。handlerのevidenceは読み込み時の値にしないためである。空の`evv`は即値の`()`である
+
+### 領域とchunk
+
+`Std.Heap`のセルは領域に入る ([標準ライブラリ](stdlib.md)の「`Std.Heap`」)。領域は、セルの値を持つslotをchunkの鎖に並べる。`eml_heap`は領域もchunkも知らず、形は`eml_runtime`の`rows/region.rs`だけが決める。`CHUNK_TAG`もそこでだけ定義する。
+
+- 領域は`lin`ビットを立てた`Data`の物体で、`region_new`が、走査する語1つと生の語1つで作る。走査する語 (物理の添字`p = 0`) は、いちばん新しいchunkを指す。まだセルがなければ`()`である。生の語は、いちばん新しいchunkで使ったslotの数である
+- chunkは、tagが`CHUNK_TAG` (65535) の`Data`の物体で、小さくてもいつも数の語を持つ。`lin`ビットは立てない。ペイロードの物理の添字`p`で、`p = 0`は数の語 (容量 + 1)、`p = EXTENDED_FIRST`は1つ前のchunkへのつなぎ (最初のchunkでは`()`)、`p = EXTENDED_FIRST + j` (`j = 1..=容量`) はslot `j`である。最初のchunkの容量は15で、次からは前の容量の2倍に1を足し、4095で止める。容量は`scanned_len`から1を引いて求め、別の欄に持たない
+- `Ref`の語はslotの番地で、chunkの語に`slot_byte_offset(p)`を足した値である。`Unr`の即値で、参照を持たない。slotの値はchunkが持ち、chunkは領域かその次のchunkが持つ
+- `region_alloc(rg, x)`は、chunkがないか、いちばん新しいchunk `c`が満ちていれば、新しいchunk `n`を作る。`c`があれば、先に領域の欄を`()`にし (領域が`c`に持っていた参照は呼び手に移る)、次に`c`を`n`のつなぎに書き、最後に`n`を領域の欄に置く。そのため、領域はいつも`()`か、鎖につないだchunkを指し、どの`set_field`も、呼ぶ側が数えた参照を持つ語を書く (下の「基本操作の契約」)。`dup`は要らない。その後、`x`を次のslotに書き、使った数を1つ増やし、slotの番地を返す
+- 古いchunkのslotを`()`に書き戻すことも、手放す前につなぎを消すこともない。領域を手放すと、`decref`が鎖をたどってchunkを順に解放し、slotの値もそこで手放す。中断で領域を落とすときも同じである ([線形性](linearity.md)の「暗黙の後始末」)
+
+`get`、`set`、`swap`のエントリは、検査モードでは番地を次の順に確かめる。どれかで断れば、slotに触る前に内部の誤り (`RunFault::Internal`) を返し、ヒープは変わらない。
+
+1. 番地が8の倍数である
+2. `block_at` (下の「ページの表」) が、ブロックを指す語`w`と物理の添字`p`を返す
+3. `w`の`meta`が、種類`Data`、数の語あり、tag `CHUNK_TAG`、`lin`ビットなしである
+4. `is_unique(w)`が真である。ブロックは生きていて、持ち主は今の論理のworkerで、rcは1である
+5. `EXTENDED_FIRST + 1 <= p < EXTENDED_FIRST + scanned_len(w)`である
+
+その後、`get`は`field(w, p)`を読んで`dup`し、`set`は古い値を読み、`set_field`で書き、古い値を`decref`し、`swap`は古い値を読み、`set_field`で書き、古い値を返す。エントリはブロックの記憶を`meta`、`is_unique`、`scanned_len`、`field`、`set_field`、`dup`、`decref`を通してだけ読み書きし、整数をポインタにしない。速いモードのエントリも同じコードである。速いモードのヒープはページを表に登録しないので、`block_at`はいつも`UnknownPage`を返し、エントリは記憶を読まずに内部の誤りを返す。
+
+検査モードの確かめには限界がある。今のworkerのどの生きているchunkのslotも受け付け、ほかの領域のchunkのslotも、使った数より後ろのslot (`()`を持つ) も受け付ける。chunkでなくても、今のworkerが持つrc 1の`Data`の物体で、tagが65535で数の語を持ち、`lin`ビットのないものは受け付ける。添字65535で走査する欄が255以上あるコンストラクタと、65535個の引数を待ち、参照を255個以上捕まえる閉包がこれに当たる。evidenceと`evv`の節点はtagが65535になりうるが、数の語を持たないので断る。利用者の配列はtagが0なので断る。古い番地はいつも見つかる。検査モードは解放したブロックを隔離するためである (下の「前置き」)。どの限界も、型の付いたプログラムからは届かない番地である。
 
 ## 確保器
 
@@ -923,8 +947,8 @@ token の表の項目は、`into_token` と `release_reuse` が添字を使い�
 - 受け手はヒープの今のworkerだが、どのIDでも結果は変わらない。`share`が所有者を移すのは局所の`lin`の物体とその下のrc 1の物体だけで、根の値は`Unr`なので`lin`の物体に届かず、`share`は印を付けるだけだからである。`root_get`は根を`dup`して返し、根そのものを子へ渡さないので、受け手に頼る`transfer_back`もない
 - `mark_roots`は`roots()`で印のない根の語を番号で読み、`heap_mut()`を通して`share`を呼ぶ。これは上の「欄」の`heap_mut()`の前提を守る。根の語は`Ctx`の持つ語でなく、`held_ok`の外にある (上の項)。根の物体は`Ctx`の持つ語からも届くことがある (根の値を状態に持つevidenceや、根の値を捕まえたhandlerの節の閉包)。それでも、根から届くevidenceは退いたものだけなので、前提でrcが正であることを求める物体には届かない (上の「evidenceの3つの物体」)。`root_get`と回復の前提も、根の物体が共有であることを許す
 - 1回だけ読み込むマシンのrunでも、根の命令を持つコードを調べず、断らない。根は`root_set`を動かしたworkerの`Ctx`のものである。同じworkerのコードは根を読める。同じworkerで動く`par`の子も読める。昇格が根に印を付け、昇格前のforkの右の子は親のIDの下で動くからである。ほかのworkerと、分かれた席のメインのworkerは自分の空の表を見るので、そこで`root_get`を呼ぶと`RootMisuse`でrunが終わる (どちらのモードでも致命的な誤り)。runの終わりに根は手放さない。誤りなく終わった検査モードのrunと、`Census::Check`の速いモードのrunは、根の物体を`Leak`として報告する。ほかのrunでは、根はヒープとともに消える。根の語は自分の`Ctx`から出ないので、共有の印のないほかのヒープの物体を読む道はない。子のID (`Async`のタスク、`compute`の仕事、昇格してから取り戻した`par`の子) の下で`root_set`を動かすと、根の物体はそのIDの持ち物のまま残る。検査モードでは、そのIDが退くときに`TransferLeak`でrunが終わる。親が根を読めるのはそのIDが退いた後なので、読む前にrunが終わる。これは誤りの報告で、未定義の動作ではない。速いモードではどのIDも0である。REPLの入力は`root_set`を入力のエントリ (根の項) でだけ呼ぶので、この場合は起きない
-- 規則S: セッションの根から届く値は、runの状態を持たない。根の型は`Unr`で ([型](types.md)の「REPL の入力」のE2016)、`Unr`のデータ型は`Lin`の欄を持たず、`Unr`の閉包は`Lin`の値を捕まえない。OSかdriverのハンドルを持つexternの型はどれも`Lin`である。`FileIn`、`FileOut`、`Stdin`、`Stdout`、`Stderr`、`Proc.Child`、`Net.TcpListener`、`Net.TcpStream`、`Stream.Reader`、`Stream.Writer`、`Exec.Child`、`Tls.Conn`、`Gui.Ui`、`Task`、`MutArray`、`MutUnboxedArray`と、`OpId`、`Job`である。入力が残した`Lin`の値は、根から届かない
-- `Unr`のexternの型は閉じた一覧である。ただのデータの`Int`、`Float`、`Char`、`Byte`、`String`、`Bytes`、`Unit`、`Array`、`UnboxedArray` (`Array`のKindは要素に従う)、プロセスに1つの表の欄を指す`Counter`、登録表の添字の`Cell`、`Scope`、`Chan`である。`eml_extern`のテスト`the_unr_extern_types_are_the_closed_list`がこの一覧を固定するので、新しい`Unr`の型は、この規則を見直すまでテストを通らない。登録表の添字はgenerationを持ち、セッションの後のrunは前のrunが出したどのgenerationより大きいものから始まるので、根に残った古い`Scope`と`Chan a`は後のrunのセルを指さない ([タスク](tasks.md)の「セルと登録表」)。Cの`data`のハンドルが持つのは、プロセスのCのポインタで、driverの状態ではない
+- 規則S: セッションの根から届く値は、runの状態を持たない。根の型は`Unr`で ([型](types.md)の「REPLの入力」のE2016)、`Unr`のデータ型は`Lin`の欄を持たず、`Unr`の閉包は`Lin`の値を捕まえない。OSかdriverのハンドルを持つexternの型はどれも`Lin`である。`FileIn`、`FileOut`、`Stdin`、`Stdout`、`Stderr`、`Proc.Child`、`Net.TcpListener`、`Net.TcpStream`、`Stream.Reader`、`Stream.Writer`、`Exec.Child`、`Tls.Conn`、`Gui.Ui`、`Task`、`MutArray`、`MutUnboxedArray`と、`OpId`、`Job`である。`Std.Heap`の領域`Region`も`Lin`である。入力が残した`Lin`の値は、根から届かない
+- `Unr`のexternの型は閉じた一覧である。ただのデータの`Int`、`Float`、`Char`、`Byte`、`String`、`Bytes`、`Unit`、`Array`、`UnboxedArray` (`Array`のKindは要素に従う)、プロセスに1つの表の欄を指す`Counter`、登録表の添字の`Cell`、`Scope`、`Chan`、領域のslotの番地`Std.Heap.Ref`である。`eml_extern`のテスト`the_unr_extern_types_are_the_closed_list`がこの一覧を固定するので、新しい`Unr`の型は、この規則を見直すまでテストを通らない。登録表の添字はgenerationを持ち、セッションの後のrunは前のrunが出したどのgenerationより大きいものから始まるので、根に残った古い`Scope`と`Chan a`は後のrunのセルを指さない ([タスク](tasks.md)の「セルと登録表」)。Cの`data`のハンドルが持つのは、プロセスのCのポインタで、driverの状態ではない。根から届く`Ref`の語は、どの規則も読まない。入力のrowは`Heap`を持てないので、後の入力はその語で`get`も`set`も`swap`も呼べない。閉包は、`h`を含まない型の下で`Ref`の語を持ってよい。即値なので、手放すことも、`share`、`transfer_back`、回復で写すこともない
 - 根は回復の起点である。回復は、根から届く物体を新しいヒープに写し、根の語を写した語に書き換える (下の「回復」)
 
 ### 回復

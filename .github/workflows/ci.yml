@@ -468,9 +468,9 @@ jobs:
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: "cargo miri test -p eml_runtime --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task:: par:: image:: run::c_data::"
+      - name: "cargo miri test -p eml_runtime --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task:: rows::region:: par:: image:: run::c_data::"
         run: |
-          nix develop .#miri -c cargo miri test -p eml_runtime --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task:: par:: image:: run::c_data::
+          nix develop .#miri -c cargo miri test -p eml_runtime --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task:: rows::region:: par:: image:: run::c_data::
 
   # 借用の規則ごとにジョブを1つ立てて並べる。後の段は、前の段が落ちても流す (docs/implementation/testing.mdの「CI」)
   miri:
@@ -652,10 +652,10 @@ jobs:
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
           nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_sched --lib -- counters::
-      - name: "cargo test -p eml_runtime --lib -- exec::tasks:: limits:: par::stands:: rows::task:: rows::blocking:: run::end::"
+      - name: "cargo test -p eml_runtime --lib -- exec::tasks:: limits:: par::stands:: rows::task:: rows::region:: rows::blocking:: run::end::"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
-          nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_runtime --lib -- exec::tasks:: limits:: par::stands:: rows::task:: rows::blocking:: run::end::
+          nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_runtime --lib -- exec::tasks:: limits:: par::stands:: rows::task:: rows::region:: rows::blocking:: run::end::
       - name: "cargo test -p eml_jit --test integration -- par:: tasks:: api:: chan:: io:: signal:: pinned:: seat:: gui:: ffi:: ffi_abandon:: workers::"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |

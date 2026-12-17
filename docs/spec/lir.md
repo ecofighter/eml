@@ -324,12 +324,12 @@ origin := "@" [<パス> ":" 行 ":" 列] ["s"N]
 #### extern の借用
 
 - 行は、引数ごとの借用の印 (`FunctionRow::borrowed`) を `params` と並べて持つ。印はどの位置の引数にも立てられる。印の立つ引数を extern は読むだけで、消費しない。基本操作の借用の引数 (下の「基本操作」) と同じく読む使いなので、Perceus は借りた変数を `dup` しない。借用が最後の使いなら、その命令の直後で手放す
-- 借りるのは、配列を読む 10 行 (`Std.Array.length`、`Std.Array.get`、`Std.MutArray.length`、`Std.MutArray.read`、`Std.UnboxedArray.length`、`Std.UnboxedArray` の2つの `get`、`Std.MutUnboxedArray.length`、`Std.MutUnboxedArray` の2つの `read`) の配列の引数と、`String` を読む11行の `String` の引数である。11行は、`Std.String.byte_length`、`byte_at`、`char_at`、`slice`、`find_from` (探す文字列と対象の両方)、`Prelude.Eq String.==` と `!=`、`Prelude.Ord String.compare` (両辺)、`Prelude.Show String.show`、`Std.Float.can_parse` と `parse_raw` である。`FileIn` を読む5行 (`Std.FileIn.read_all`、`read_line_raw`、`read_all_bytes`、`read_line_bytes_raw`、`read_chunk`) と、`Stdin` を読む同じ名前の5行 (`Std.Stdin.read_all` など) と、`Child` を読む同じ名前の5行 (`Std.Proc.read_all` など) も、ハンドルの引数を借りる。`read_chunk` は、足す先のバイト列 (最初の引数) を消費する。`Bytes` を読む行 (`Std.Bytes.length`、`get`、`slice`、`find_from` の探すバイト列と対象、`find_byte_from` の対象、`append_slice` の `src`、`Prelude.Eq Bytes.==` と `!=`、`Prelude.Ord Bytes.compare` の両辺、`Show Bytes` が読む `Prelude.bytes_length` と `bytes_get`) も `Bytes` の引数を借りる。`Std.FileOut`、`Std.Stdout`、`Std.Stderr`、`Std.Proc` の書き込みの行 (`write`、`write_bytes`、`write_line`) は書くデータ (最初の引数) を借り、ハンドルを消費して同じハンドルを返す。読むたびに参照を渡して返す手間と、1バイトずつ読むループの `dup` を省くためである。`++`、`Std.String.push`、`println`、`eprintln`、`Std.FileIn.open`、`Std.FileOut.create` と `append`、`Std.Env` の行、`Std.Proc.spawn_raw` と `exited` は、引数を消費したままにする
+- 借りるのは、配列を読む10行 (`Std.Array.length`、`Std.Array.get`、`Std.MutArray.length`、`Std.MutArray.read`、`Std.UnboxedArray.length`、`Std.UnboxedArray`の2つの`get`、`Std.MutUnboxedArray.length`、`Std.MutUnboxedArray`の2つの`read`) の配列の引数と、`String`を読む11行の`String`の引数である。11行は、`Std.String.byte_length`、`byte_at`、`char_at`、`slice`、`find_from` (探す文字列と対象の両方)、`Prelude.Eq String.==`と`!=`、`Prelude.Ord String.compare` (両辺)、`Prelude.Show String.show`、`Std.Float.can_parse`と`parse_raw`である。`FileIn`を読む5行 (`Std.FileIn.read_all`、`read_line_raw`、`read_all_bytes`、`read_line_bytes_raw`、`read_chunk`) と、`Stdin`を読む同じ名前の5行 (`Std.Stdin.read_all`など) と、`Child`を読む同じ名前の5行 (`Std.Proc.read_all`など) も、ハンドルの引数を借りる。`read_chunk`は、足す先のバイト列 (最初の引数) を消費する。`Bytes`を読む行 (`Std.Bytes.length`、`get`、`slice`、`find_from`の探すバイト列と対象、`find_byte_from`の対象、`append_slice`の`src`、`Prelude.Eq Bytes.==`と`!=`、`Prelude.Ord Bytes.compare`の両辺、`Show Bytes`が読む`Prelude.bytes_length`と`bytes_get`) も`Bytes`の引数を借りる。`Std.Heap.region_alloc`は領域 (最初の引数) を借り、格納する値を消費する。`Std.FileOut`、`Std.Stdout`、`Std.Stderr`、`Std.Proc`の書き込みの行 (`write`、`write_bytes`、`write_line`) は書くデータ (最初の引数) を借り、ハンドルを消費して同じハンドルを返す。読むたびに参照を渡して返す手間と、1バイトずつ読むループの`dup`を省くためである。`++`、`Std.String.push`、`println`、`eprintln`、`Std.FileIn.open`、`Std.FileOut.create`と`append`、`Std.Env`の行、`Std.Proc.spawn_raw`と`exited`は、引数を消費したままにする
 - 1つの命令が同じ変数を借りて、かつ消費するなら、その変数は命令の消費を当てた後も有効でなければならない。持ち主が所有を持つフィールドでなければ、その命令の前に参照が2つ要る。externの行でこの形を持つのは`Std.Bytes.append_slice`だけで、`src`を借り、`dst`を消費する。借用は命令の間じゅう続くので、消費に渡す参照とは別に1つ持つ必要があるためである。Perceusは、借りる変数を同じ命令が消費するなら、その変数を命令の後も生きているとみなして`dup`を置き、命令の後の`decref`が借用の分を手放す。verifierは、命令の消費をすべて先に当ててから、貸す変数がどれも有効であることを求める (下の「verifier」)。`dup`のないこの形は`` `e.0` is lent to `prim ev_renew` and consumed by the same instruction ``のように断る。同じ命令が持ち主を消費する、貸すフィールドと、直接の呼び出しが貸された引数に貸す引数にも、同じ規則が当たる
 - 行が引数を借りるのは、引数を読むだけで、呼ぶ所がふつう値を持ち続けるときだけである。引数を預かる行 (`Std.Async`の閉包とセル、`Std.Chan.push_raw`、`Std.Net`と`Std.Stream`の`submit`の行のバッファ)、ハンドルを終える行 (`close`、`Std.Proc.wait`)、ふつう最後の使いで一時的な値を受け取る行は、引数を消費する。そのため、`println`、`Std.FileIn.open`、`Std.Env`の行のように物体の引数を消費するstdの行は、消費したままにする。そこで借りても省けるのはsyscallの隣のRCの1組だけで、行ごとにランタイムのメソッドを変える必要があるためである
 - externが失敗して中断しても、借りた引数は呼んだ側が持ったままである。巻き戻しの表は呼び出しの後に持っている値を手放すので、借りた引数もそこで手放す ([ネイティブの実行系](native.md)の「巻き戻しの地点」)。消費する引数は、externが手放す
-- `writes` (`FunctionRow::writes`) の行は、借りた引数の中身を書き換える。std の配列を書く行は配列を消費して返すので、std の行はどれも `writes` を持たない
-- `with_args` が `[k]` の行 (`Std.FileIn`、`Std.Stdin`、`Std.Proc` のそれぞれ5つの読み、`Std.MutArray.length`、`read`、`Std.MutUnboxedArray.length` と2つの `read`) は、宣言の型では結果と引数 k の組を返す。行の結果は組の最初の要素で、組は translate が作る ([Core IR](core-ir.md) の「組を返す extern」)。LIR の `extern` 命令は行の結果だけを束縛し、借りた引数 k はその後の `con` が消費する
+- `writes` (`FunctionRow::writes`) の行は、借りた引数の中身を書き換える。stdの行で`writes`を持つのは`Std.Heap.region_alloc`だけで、借りた領域のslotの数を増やし、chunkを付け替える。stdの配列を書く行は配列を消費して返すので、`writes`を持たない
+- `with_args`が`[k]`の行 (`Std.FileIn`、`Std.Stdin`、`Std.Proc`のそれぞれ5つの読み、`Std.MutArray.length`、`read`、`Std.MutUnboxedArray.length`と2つの`read`、`Std.Heap.region_alloc`) は、宣言の型では結果と引数kの組を返す。行の結果は組の最初の要素で、組はtranslateが作る ([Core IR](core-ir.md)の「組を返すextern」)。LIRの`extern`命令は行の結果だけを束縛し、借りた引数kはその後の`con`が消費する
 - 縮約は、`Lin` の引数を借りずに受ける `Pure` の行 (`Std.MutArray.freeze`、`Std.MutUnboxedArray.freeze`、`MutUnboxed Float.fill`、`MutUnboxed Int.fill`) を消さない (下の「縮約」)
 
 ### 末尾の位置の呼び出し
@@ -477,7 +477,7 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
 
 - 飛んでいるyieldは、巻き戻しの地点 (下の「巻き戻しの地点」) を通らない。yieldしうる呼び出し ([Core IR](core-ir.md)の「yield の地点」、`reuse::may_yield`) はyieldを飛ばしたまま戻り、フレームは`prim yielding()`の確認まで、確認のない呼び出しでは`return`まで走る ([Core IR](core-ir.md)の「yield の確認のない呼び出しの後」)
 - そのような呼び出しの後、確認までに、ブロックは巻き戻しの地点も`prim yield_to`も番地を読む行も持たない。確認はブロックの最後の文で、ブロックは`switch y { 0 -> .., _ -> .. }`で終わり、遅い経路はそれらを持たずに`return`で終わる。確認のない呼び出しの後には、それらのどれでもない文だけが続き、ブロックは`return`で終わる
-- 番地を読む行は、値の語が番地である型の語を受け取るstdの行である (`eml_extern`の`TypeRow.address`の`used_by`、`Extern::reads_address`)。今は`Std.Atomic`の`add`、`load`、`store`だけである。この間の`int`の値はダミーの`0`でありうる (下の「ダミーの値」)。ネイティブの速いコードはこれらの行の語を確かめずに番地として読み書きするので ([ネイティブの実行系](native.md)の「行の下ろし方」)、行がダミーの語を読まないようにここで禁じる。巻き戻しの地点でない行もこれに含まれる
+- 番地を読む行は、値の語が番地である型の語を受け取るstdの行である (`eml_extern`の`TypeRow.address`の`used_by`、`Extern::reads_address`)。今は`Std.Atomic`の`add`、`load`、`store`と、`Std.Heap`の`get`、`set`、`swap`、`Ref`の`==`である。この間の`int`の値はダミーの`0`でありうる (下の「ダミーの値」)。ネイティブの速いコードは`Std.Atomic`の行の語を確かめずに番地として読み書きするので ([ネイティブの実行系](native.md)の「行の下ろし方」)、行がダミーの語を読まないようにここで禁じる。`Std.Heap`の行にも同じ規則を当てる。巻き戻しの地点でない行もこれに含まれる
 - 呼び出しと確認の間にあるのは、結果の変換とRCの命令である (下の「ダミーの値」)。RCの命令は物体を解放しうるが、ファイナライザは文脈を取らないので、失敗もyieldも始めない
 - verifierはこれを6つの段のすべてで確かめるので、`Trusted::new`は、これを破るプログラムを断る。着地が入る関数の印 (上の「着地の印」) のほかは、`yields`の印が誤っていることは確かめない (下の「実行の前提」)
 
@@ -588,7 +588,7 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
 
 ### 縮約
 
-- 使われない純粋な `let` を消す。純粋なのは `const`、`con`、`closure`、`box`、`unbox`、`prim root_get`、`prim empty_mut_array` と、表の行が消せる `extern` である。消せる行 (`FunctionRow::removable`) は、`Pure` で、`writes` でなく、`Lin` の引数をすべて借りる行である。`Lin` の引数を借りずに受ける `Pure` の行 (`Std.MutArray.freeze`、`Std.MutUnboxedArray.freeze`、`MutUnboxed Float.fill`、`MutUnboxed Int.fill`) を消すと、`Lin` の値を手放す命令がなくなり、Perceus がその変数を `decref` して V1 が拒む。`writes` の行の書き込みは IR のデータの依存に現れないので、消すと書き込みごと失われる。`MutUnboxedArray` の引数を持つ C の行は `writes` を持つので、`Pure` で結果が使われなくても消さない。C は借りた配列に書き込み、呼んだ側はその配列を使い続けるためである。呼び出し、`Panics` と `Effectful` の `extern`、`prim`、`drop` は、使われなくても消さない。ほかの基本操作は実行の文脈か evidence を読み書きするので、純粋でないとみなす。使われない `box` を消しても確保が1つ減るだけで、`unbox` は読むだけなので、どちらも評価の順を変えない
+- 使われない純粋な`let`を消す。純粋なのは`const`、`con`、`closure`、`box`、`unbox`、`prim root_get`、`prim empty_mut_array`と、表の行が消せる`extern`である。消せる行 (`FunctionRow::removable`) は、`Pure`で、`writes`でなく、`Lin`の引数をすべて借りる行である。`Lin`の引数を借りずに受ける`Pure`の行 (`Std.MutArray.freeze`、`Std.MutUnboxedArray.freeze`、`MutUnboxed Float.fill`、`MutUnboxed Int.fill`) を消すと、`Lin`の値を手放す命令がなくなり、Perceusがその変数を`decref`してV1が拒む。`writes`の行の書き込みはIRのデータの依存に現れないので、消すと書き込みごと失われる。`MutUnboxedArray`の引数を持つCの行は`writes`を持つので、`Pure`で結果が使われなくても消さない。Cは借りた配列に書き込み、呼んだ側はその配列を使い続けるためである。呼び出し、`Panics`、`Effectful`、`Stateful`の`extern`、`prim`、`drop`は、使われなくても消さない。ほかの基本操作は実行の文脈かevidenceを読み書きするので、純粋でないとみなす。使われない`box`を消しても確保が1つ減るだけで、`unbox`は読むだけなので、どちらも評価の順を変えない
 - 構造体の `unbox` も純粋で、使われない葉は `_` にして読まない。葉がどれも使われない構造体の `unbox` は、箱が `unr` か、箱が末尾の位置の呼び出しの結果で、`unbox` がその呼び出しの後ろにあるときだけ消す。後者は box の挿入の覗き穴が残すもので、消すと末尾の位置の呼び出しの形が保たれる。箱は呼び出しの結果として返るので、手放す所がない。ほかの箱の `unbox` は呼び出しの後ろにあっても残す。Perceus はこの文で箱が構造体の箱だと知り、`unr` でない箱を手放す所を、V1 が拒む `decref` でなく `drop` にする (下の「Perceus」)
 - 縮約は、使われない純粋な `let` をすべて消し、いつも Perceus より前に走る。Perceus はこれに頼る。translate が開いた `unr` でない `con` の変数 ([Core IR](core-ir.md) の「translate が決める印」) は、使われない `con` として残り、その `lin` の引数は葉も読む。Perceus の入力にこの `con` が残ると、Perceus がその `lin` の `con` を `decref` し、V1 が拒む。そのため、Perceus の入力には、`unr` でない引数を持つ使われない `con` と `closure` がない
 - ブロックを後ろから、文を後ろから見る1回のパスで、関数全体の使用の数を使う。定義は使う位置を支配し、辺は番号の大きいブロックへ向かうので、`let` を見る時点でその変数の使用はすべて見終わっている。消した `let` だけが使っていた束縛も同じパスで消えるので、1回で不動点に達する。デバッグビルドでは、2回目のパスが何も変えないことを確かめる
@@ -598,6 +598,7 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
   - 末尾呼び出しの終端は呼び出しの文から作るので、その文の出どころを受ける (上の「出どころ」)
 - 縮約は、評価の順も短絡評価も変えない。消すのは実行時に何も起こさない右辺だけである
 - extern の文を消す、まとめる、複製する、並べ替えるパスは、`writes` の行を、借りた `MutUnboxedArray` の引数それぞれへの書き込みとして扱う。今あるのは縮約の削除だけで、それは `removable` が受け持つ
+- `Stateful`の行は、失敗せず、externのエフェクトも起こさないが、領域を作るか、領域のセルを読み書きする。セルの読み書きはIRのデータの依存に現れないので、どのパスも`Stateful`の行を消さず、まとめず、複製せず、並べ替えない。領域を作るか触る`Std.Heap`の行は、どれも`Stateful`である ([標準ライブラリ](stdlib.md)の「`Std.Heap`」)
 
 ### 借用の推論
 
@@ -969,7 +970,7 @@ LIRを実行する[ネイティブのコード](native.md)は、次の意味に�
 - 巻き戻しの地点は、次の文のうち末尾でないものである。呼ばれる側が中断するかは問わない
   - 直接の呼び出し
   - `apply` と `clause` の呼び出し。すぐに再開する節は、操作を起こしたフレームの上でその場で動く (上の「節の呼び出し」)。そのため row が `<State>` のような閉包の呼び出しにも、節の本体の `panic` や IO の失敗が通る
-  - `faults` の extern。`faults` (`FunctionRow::faults`) の行は、失敗して中断を始めうる行で、std の行では `Pure` でない行と同じである。C の行の `faults` は `purity` でなく C の型から決まる (上の「extern の行」)。狭める引数もハンドルの結果もない `pure` でない C の行は、`Effectful` でも `IO` を上げないので、地点にならない
+  - `faults`のextern。`faults` (`FunctionRow::faults`) の行は、失敗して中断を始めうる行で、stdの行では`Panics`と`Effectful`の行と同じである。Cの行の`faults`は`purity`でなくCの型から決まる (上の「externの行」)。狭める引数もハンドルの結果もない`pure`でないCの行は、`Effectful`でも`IO`を上げないので、地点にならない
   - `blocking` の C の行の受け付け (`extern submit`) は、狭める引数があるときだけ地点になる。範囲の確かめは記録を作る前に走り、IO の失敗と取り消しは起こさないためである。取り出し (`extern take`) は、null のハンドル、IO の失敗、取り消しをどれも起こしうるので、いつも地点である ([ネイティブの実行系](native.md) の「`blocking` の呼び出し」)
   - `par`。着地の印を持たない。子の中断は親に届かない。親で上げる失敗は、joinの後にfaultの語として届く ([ネイティブの実行系](native.md)の「巻き戻しの地点」)
   - `prim yield_abort`
@@ -989,7 +990,7 @@ LIRを実行する[ネイティブのコード](native.md)は、次の意味に�
 - 戻るときに`evv`が元に戻り、どの`clause E.op`と`evv_mask`のどの項目も、そのevidenceを見つける (上の「`evv` の不変条件」)
 - yieldの基本操作はEPが出す順に走り、関数と`apply`の`yields`の印は正しい。ただし、yieldを飛ばしたまま戻る、着地が入る関数が`yields`の印を持つことは、verifierが確かめる
 - externの行は、標準ライブラリのシグネチャの型の値を受け取る (上の「extern の行」)
-- 番地を読む行 (上の「yieldの確認までの間」) が受け取る`Counter`の語は、同じプロセスで`Std.Atomic.new`が返したものである。ネイティブの速いコードは、その語を確かめずに番地として読み書きする。これを守るのは3つの確かめと1つの約束である。標準ライブラリで`Counter`を名指すのは`Std.Atomic`の4つの行だけで、`Counter`の値を作るのは`new`だけである。`extern "C"`は`Counter`を引数にも結果にも組の中にも持つ宣言をE2022で断る ([宣言](declarations.md)の「型の対応」)。verifierは番地を読む行を、yieldしうる呼び出しから確認までの間と遅い経路と、着地から`yield_finish`までに置かせない。それらの後でフレームがダミーの値を使わないことは、確かめる者がなく、EPが出す形の約束である。ダミーを持ったまま続くフレームは、`yield_finish`の後の着地した`prompt$`と、`compose$`と`mask$`のフレームである ([Core IR](core-ir.md)の「handle と `prompt$`」「継続の組み立て」「yield の地点」)。ほかのダミーの値の規則と同じ約束だが、ここで破るとアドレス0へのアトミックな読み書きになる
+- 番地を読む行 (上の「yieldの確認までの間」) が受け取る番地の型の語は、同じプロセスでその型を作る行 (`TypeRow.address`の`made_by`) が返したものである。`Counter`は`Std.Atomic.new`が、`Ref`は`Std.Heap.region_alloc`が作る。ネイティブの速いコードは、`Counter`の語を確かめずに番地として読み書きする。`Ref`の語は、検査モードのエントリが確かめてから読み書きし、速いモードのエントリは読まずに断る ([オブジェクトモデル](object-model.md)の「領域とchunk」)。これを守るのは3つの確かめと1つの約束である。標準ライブラリで番地の型を名指すのは、その型の`made_by`と`used_by`の行と、`Std.Heap`の操作と関数だけで、番地の型の値を作るのは`made_by`の行だけである。`extern "C"`は番地の型を引数にも結果にも組の中にも持つ宣言をE2022で断る ([宣言](declarations.md)の「型の対応」)。verifierは番地を読む行を、yieldしうる呼び出しから確認までの間と遅い経路と、着地から`yield_finish`までに置かせない。それらの後でフレームがダミーの値を使わないことは、確かめる者がなく、EPが出す形の約束である。ダミーを持ったまま続くフレームは、`yield_finish`の後の着地した`prompt$`と、`compose$`と`mask$`のフレームである ([Core IR](core-ir.md)の「handleと`prompt$`」「継続の組み立て」「yieldの地点」)。ほかのダミーの値の規則と同じ約束だが、ここで破るとアドレス0へのアトミックな読み書きになる
 
 これらは、ソースのプログラムの型と、各パスの正しさから従う。
 

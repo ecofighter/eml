@@ -778,9 +778,13 @@ fn declaration_schemes(
                 FunctionKind::Extern(Some(e)) => e.row().held,
                 _ => &[],
             };
+            // 番地の型 (`Ref h a`) はハンドルでない。その行は番地の値を読み書きするので、型引数を`Unr`に縛る
+            // (docs/spec/declarations.mdの「`extern`」)
             let handle = |def: eml_hir::TypeDefId| {
                 matches!(program[def].kind, TypeDefKind::Extern(Some(ty))
-                        if ty.row().params > 0 && !ty.row().kind_follows_params)
+                        if ty.row().params > 0
+                            && !ty.row().kind_follows_params
+                            && ty.row().address.is_none())
             };
             for var in param_type_vars(signature, arity, held, &handle) {
                 table.kind_at_most(own.rigids.ty(var), Bound::Const(Linearity::Unr));
