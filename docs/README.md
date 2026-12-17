@@ -16,7 +16,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [spec/records.md](spec/records.md) | 規範 | 直積型とレコード (タプルと Unit を含む) |
 | [spec/modules.md](spec/modules.md) | 規範 | モジュール、import、標準ライブラリ、名前の解決、名前空間、instance の一貫性、公開の範囲、REPL のセッション |
 | [spec/repl.md](spec/repl.md) | 規範 | REPL の端末: `eml repl` のコマンド、行のまとめ方、結果の表示、割り込み |
-| [spec/stdlib.md](spec/stdlib.md) | 規範 | 標準ライブラリ: スクリプトの起動、externの境界、`List`、`String`、`Env`、ハンドル、`Stdin`、`Stdout`と`Stderr`、`FileIn`、`FileOut`、`Fs`、`Proc`、エフェクトのモジュール (`Yield`、`Fail`、`State`、`Iter`)、実行時エラー、`Prelude`、`try_io`、`try_panic`、`exit`、`for`と`while`、`Std.Float`、`Std.Char`、`Std.Byte`、`Bytes`、`Std.Array`、`Std.MutArray`、`Std.UnboxedArray`、`Std.MutUnboxedArray`、`Std.Map`、`Std.Set`、`Std.Par`、`Std.Async` (タスクの上限、取り消し、時間、`compute`を含む)、`Std.Chan`、`Std.Atomic`、`Std.Heap`、`Std.Net`、`Std.Tls`、`Std.Http`、`Std.Signal`、`Std.Stream`、`Std.Exec` |
+| [spec/stdlib.md](spec/stdlib.md) | 規範 | 標準ライブラリ: スクリプトの起動、externの境界、`List`、`String`、`Env`、ハンドル、`Stdin`、`Stdout`と`Stderr`、`FileIn`、`FileOut`、`Fs`、`Proc`、エフェクトのモジュール (`Yield`、`Fail`、`State`、`Iter`)、実行時エラー、`Prelude`、`try_io`、`try_panic`、`exit`、`for`と`while`、`Std.Float`、`Std.Char`、`Std.Byte`、`Bytes`、`Std.Array`、`Std.MutArray`、`Std.UnboxedArray`、`Std.MutUnboxedArray`、`Std.Map`、`Std.Set`、`Std.Par`、`Std.Async` (タスクの上限、取り消し、時間、`compute`を含む)、`Std.Chan`、`Std.Atomic`、`Std.Heap`、`Std.Net`、`Std.Tls`、`Std.Http`、`Std.Signal`、`Std.Stream`、`Std.Exec`、`Std.Test` |
 | [spec/types.md](spec/types.md) | 規範 | Kind、関数型、型推論、型クラスの制約、数の型、フィールドの解決、`var`の変数 (範囲の外へ出る閉包を含む)、操作の型変数の範囲、`run_heap`の適用、REPLの入力 |
 | [spec/linearity.md](spec/linearity.md) | 規範 | 線形性と `drop`、線形性の検査パス、暗黙の後始末、レコードとタプル、配列の変数 |
 | [spec/effects.md](spec/effects.md) | 規範 | 操作の多重度、持ち越し規則、handler の意味、extern のエフェクトの `IO`、標準ライブラリの `FileIn`、組み込みの `Panic`、抽象エフェクト、`var` のエフェクト、健全性 |
@@ -38,7 +38,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [implementation/status.md](implementation/status.md) | 手引き | 今の言語の範囲 (実装したもの、まだないもの)、既知の制限 |
 | [implementation/distribution.md](implementation/distribution.md) | 手引き | 動かすのに要るもの (OSごと)、組むのに要るもの、Qtを配る規則 (通知と全文、配る側の3つの場合)、Windows App SDKのruntimeとbootstrap、macOSの署名と公証、AOTの出力の規則、配布物の配置、リリース、他者のクレートのライセンス |
 | [implementation/profiling.md](implementation/profiling.md) | 手引き | プロファイラの使い方: プロファイル用の`eml`、記録する、読む (見出し、特別な行)、費用、限り、手で確かめること |
-| [implementation/benchmarks.md](implementation/benchmarks.md) | 手引き | 基準のプログラム、回数のテスト、測り方、今の数値、ネットワークの計測、所見 |
+| [implementation/benchmarks.md](implementation/benchmarks.md) | 手引き | 基準のプログラム、小さなコンパイラ、回数のテスト、測り方、今の数値、ネットワークの計測、所見 |
 | [implementation/diagnostics.md](implementation/diagnostics.md) | 手引き | 番号ごとの診断が指す場所、help と fix の文言と付ける条件、型エラー・線形性・網羅性の診断の表示 |
 | **future/** | 将来の設計 | まだ実装しない方針 |
 | [future/roadmap.md](future/roadmap.md) | 将来の設計 | 最終の目標、段の進め方と閉じる手順、段の列、その後の項目 |

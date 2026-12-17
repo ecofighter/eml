@@ -1,0 +1,11 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+input_file: tests/ui/run-fail/std/std_test_uncaught.em
+---
+--- stdout ---
+FAIL fails: first
+--- stderr ---
+--- runtime error ---
+panicked: boom
+  at run-fail/std/std_test_uncaught.em:8:36

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# 見張りの行のプログラムを1つ標準出力に書く (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。
-#   bench/compile/gen.sh ROW N
+# 見張りの行のプログラムを`DIR/main.em`に書く (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。
+#   bench/compile/gen.sh ROW N DIR
 # importは`Std.`で修飾する。生成したプログラムを`bench/`に置いても、`bench/list.em`が`List`を隠さないためである
 # (docs/implementation/benchmarks.mdの「基準のプログラム」)。
 set -euo pipefail
-row="$1" n="$2"
+row="$1" n="$2" dir="$3"
+mkdir -p "$dir"
+exec >"$dir/main.em"
 case "$row" in
 p)
   awk -v n="$n" 'BEGIN {
@@ -98,5 +100,29 @@ string)
     for (i = 0; i < n * 16; i++) printf "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     print "\"\n\nmain : Unit -> <IO> Unit\nmain () = println (show (String.byte_length s))"
   }' ;;
+compiler)
+  # 小さなコンパイラの写しをN個並べ、プログラム全体の伸びを見る (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。
+  # `main`が届かないコードはコンパイルされないので、どの写しの3つの変種も呼ぶ。写しの中の兄弟のimportだけを`C<iii>.`で修飾し直す
+  src="$(cd "$(dirname "${BASH_SOURCE[0]}")/../compiler" && pwd)"
+  mods=$(cd "$src" && for f in [A-Z]*.em; do echo "${f%.em}"; done | paste -sd'|')
+  for ((i = 0; i < n; i++)); do
+    c=$(printf 'C%03d' "$i")
+    rm -rf "${dir:?}/$c"
+    mkdir -p "$dir/$c"
+    for f in "$src"/[A-Z]*.em; do
+      sed -E "s/^import ($mods)\b/import $c.\1/" "$f" >"$dir/$c/$(basename "$f")"
+    done
+  done
+  {
+    printf 'import Std.Env\n'
+    for ((i = 0; i < n; i++)); do
+      c=$(printf 'C%03d' "$i")
+      printf 'import %s.Driver as D%03d\nimport %s.SolveEff as E%03d\nimport %s.DriverPar as P%03d\n' "$c" "$i" "$c" "$i" "$c" "$i"
+    done
+    printf '\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let args = Env.args ()\n'
+    for ((i = 0; i < n; i++)); do
+      printf '  D%03d.cli D%03d.compile args\n  D%03d.cli (D%03d.compile_with E%03d.solve) args\n  D%03d.cli P%03d.compile_par args\n' "$i" "$i" "$i" "$i" "$i" "$i" "$i"
+    done
+  } ;;
 *) echo "bench/compile/gen.sh: 知らない行 $row" >&2; exit 2 ;;
 esac

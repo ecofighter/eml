@@ -19,9 +19,10 @@ runs=3
 # 1回の数えの上限 (秒)。最大の大きさの行は長くかかるので、退行した行が長引いても、スクリプトを止めずに失敗として数える
 limit=1800
 max_ratio=2.3
-# 行の名前と大きさの列 (どれも前の2倍)
+# 行の名前と大きさの列 (どれも前の2倍)。`compiler`の大きさは写しの数で、`bench/compiler/[A-Z]*.em`の行の数L (1,548) から
+# T = 4·round(70,000 / (4·L)) = 44 とし、最大で約68,000行にする。Lが変わったら、行の数の範囲の確かめに合わせて決め直す
 rows=(
-  "p 160 320 640"
+  "p 640 1280 2560"
   "plist 500 1000 2000"
   "plist_int 500 1000 2000"
   "scc 400 800"
@@ -35,6 +36,7 @@ rows=(
   "generic 50 100 200 400"
   "type_params 50 100"
   "string 1024 2048 4096"
+  "compiler 11 22 44"
 )
 if [[ -n "$only" ]]; then
   matched=0
@@ -49,6 +51,11 @@ if [[ -n "$only" ]]; then
 fi
 # 最大のRSSの上限 (KiB)。200 MB = 200,000,000バイトを下回る
 declare -A rss_limit=([plist]=195312)
+# 生成した行の数あたりの最大のRSSの上限 (KiB)。写しを並べる行は、行の数に比例して伸びる
+declare -A rss_per_line=([compiler]=8)
+# 生成した行の数の範囲を確かめる行 (最大の大きさだけ)。写しの数を決めた根拠が、大きなプログラムを測ることだからである
+declare -A lines_min=([compiler]=50000)
+declare -A lines_max=([compiler]=90000)
 
 cargo build --release -p eml_cli --manifest-path "$root/Cargo.toml" >&2
 eml="$root/target/release/eml"
@@ -88,26 +95,31 @@ over() {
   awk -v r="$1" -v m="$max_ratio" 'BEGIN { exit !(r > m) }'
 }
 
-echo "| 行 | 大きさ | ロード (Ir) | 比 | 空を引いた比 | 検査 (Ir) | 検査の比 | 最大のRSS (KiB) | 実時間 (s) |"
-echo "|---|---:|---:|---:|---:|---:|---:|---:|---:|"
+echo "| 行 | 大きさ | ロード (Ir) | 比 | 空を引いた比 | 検査 (Ir) | 検査の比 | 最大のRSS (KiB) | 実時間 (s) | 行数 |"
+echo "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
 if ! measure "$root/bench/empty.em"; then
   echo "bench/compile.sh: empty を数えられなかった" >&2
   exit 1
 fi
 empty="$LOAD"
-echo "| \`empty\` | - | $LOAD | | | $CHECK | | $RSS | $SECONDS_ |"
+echo "| \`empty\` | - | $LOAD | | | $CHECK | | $RSS | $SECONDS_ | |"
 for line in "${rows[@]}"; do
   read -r name sizes <<<"$line"
   if [[ -n "$only" && ! "$name" =~ $only ]]; then
     continue
   fi
   previous="" previous_check=""
+  last="${sizes##* }"
   for n in $sizes; do
-    file="$dir/$name-$n.em"
-    bash "$root/bench/compile/gen.sh" "$name" "$n" >"$file"
+    bash "$root/bench/compile/gen.sh" "$name" "$n" "$dir/$name-$n"
+    file="$dir/$name-$n/main.em"
+    lines="$(find "$dir/$name-$n" -name '*.em' -exec cat {} + | wc -l)"
+    if [[ -n "${lines_min[$name]:-}" && "$n" == "$last" ]] && (( lines < lines_min[$name] || lines > lines_max[$name] )); then
+      failures+=("$name $n: 生成した行の数 $lines が [${lines_min[$name]}, ${lines_max[$name]}] を外れた")
+    fi
     if ! measure "$file"; then
       failures+=("$name $n: 数えられなかった (失敗か上限の${limit}秒)")
-      echo "| \`$name\` | $n | 失敗 | | | | | | |"
+      echo "| \`$name\` | $n | 失敗 | | | | | | | $lines |"
       # 次の大きさとは比べない
       previous="" previous_check=""
       continue
@@ -124,7 +136,11 @@ for line in "${rows[@]}"; do
     if (( limit_kib > 0 && RSS > limit_kib )); then
       failures+=("$name $n: 最大のRSS $RSS KiB が上限 $limit_kib KiB を超えた")
     fi
-    echo "| \`$name\` | $n | $LOAD | $r | $net | $CHECK | $rc | $RSS | $SECONDS_ |"
+    per_line="${rss_per_line[$name]:-0}"
+    if (( per_line > 0 && RSS > per_line * lines )); then
+      failures+=("$name $n: 最大のRSS $RSS KiB が行あたりの上限 $per_line KiB × $lines 行を超えた")
+    fi
+    echo "| \`$name\` | $n | $LOAD | $r | $net | $CHECK | $rc | $RSS | $SECONDS_ | $lines |"
     previous="$LOAD" previous_check="$CHECK"
   done
 done
