@@ -17,7 +17,7 @@ use crate::table::{Exporter, Label as RowLabel, Row, Ty, UnifyError};
 use eml_extern::ExternType;
 
 use super::body::BodyCheck;
-use super::var::Withheld;
+use super::scope::{ScopeKey, Withheld};
 
 /// 型の不一致の由来。診断のラベルと note を決める (docs/implementation/diagnostics.md の「型エラー」)。
 #[derive(Debug, Clone)]
@@ -231,9 +231,10 @@ impl BodyCheck<'_, '_> {
                     .into_iter()
                     .partition(|&effect| self.escaped_var(effect, range).is_some());
                 if report && !escaped.is_empty() {
-                    let vars = escaped
+                    let scopes = escaped
                         .iter()
                         .filter_map(|&effect| self.escaped_var(effect, range))
+                        .map(ScopeKey::Var)
                         .collect();
                     let shown: Vec<String> = escaped
                         .iter()
@@ -241,7 +242,7 @@ impl BodyCheck<'_, '_> {
                         .collect();
                     // 変数のエフェクトはシグネチャに書けないので、fix は付けない
                     let diagnostic = self.missing_effects(&shown, None, range, name);
-                    self.typing.withheld.push(Withheld { vars, diagnostic });
+                    self.typing.withheld.push(Withheld { scopes, diagnostic });
                 }
                 let effects = rest;
                 if effects.is_empty() {

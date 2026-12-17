@@ -18,7 +18,8 @@ use crate::{FieldTarget, IndexTarget, Update, VarClass, codes};
 use super::Signatures;
 use super::inclusion::Inclusion;
 use super::report::{AmbientSource, Origin, callee_subject};
-use super::var::{VarScope, Withheld};
+use super::scope::Withheld;
+use super::var::VarScope;
 
 /// 呼び出しの row。持ち越しのパスが読む (docs/spec/effects.md の「継続の多重度と持ち越し規則」)。
 #[derive(Debug, Clone)]
@@ -65,7 +66,7 @@ pub(crate) struct BodyTyping {
     pub var_classes: ArenaMap<VarId, VarClass>,
     /// 添字のノードの読み方。
     pub indexes: ArenaMap<ExprId, IndexTarget>,
-    /// 範囲の外で `var` のラベルが足りなかった呼び出しの E2002。`var::classify` が E2019 と照らして出すかを決める。
+    /// 範囲の外で`var`のラベルが足りなかった呼び出しのE2002。`scope::release_withheld`がE2019と照らして出すかを決める。
     pub withheld: Vec<Withheld>,
 }
 

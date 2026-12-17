@@ -686,8 +686,30 @@ impl<'a> BodyLowering<'a> {
         )
     }
 
-    /// `var x = e` を同じブロックの残りの文と最後の式を本体に持つ `Var` のノードにする。`use` と同じく残りを入れ子の
-    /// ブロックにする。変数の範囲がその文より後ろのすべてだからである (docs/spec/expressions.md の「`var`」)。
+    /// 今の範囲に見える局所変数と`var`の変数を、束縛した順に返す。範囲の外へ出る閉包の検査が、範囲の外で束縛した
+    /// ものの型を調べる (docs/spec/types.mdの「範囲の外へ出る閉包」)。
+    fn outer_bindings(&self) -> (Vec<LocalId>, Vec<VarId>) {
+        let locals = self
+            .scope
+            .iter()
+            .filter_map(|&(_, binding)| match binding {
+                Binding::Local(local) => Some(local),
+                Binding::Var(_) => None,
+            })
+            .collect();
+        let vars = self
+            .scope
+            .iter()
+            .filter_map(|&(_, binding)| match binding {
+                Binding::Var(var) => Some(var),
+                Binding::Local(_) => None,
+            })
+            .collect();
+        (locals, vars)
+    }
+
+    /// `var x = e`を同じブロックの残りの文と最後の式を本体に持つ`Var`のノードにする。`use`と同じく残りを入れ子の
+    /// ブロックにする。変数の範囲がその文より後ろのすべてだからである (docs/spec/expressions.mdの「`var`」)。
     fn lower_var(
         &mut self,
         stmt: &ast::VarStmt,
@@ -696,22 +718,7 @@ impl<'a> BodyLowering<'a> {
         block_range: TextRange,
     ) -> ExprId {
         let stmt_range = stmt.range();
-        let outer_locals = self
-            .scope
-            .iter()
-            .filter_map(|&(_, binding)| match binding {
-                Binding::Local(local) => Some(local),
-                Binding::Var(_) => None,
-            })
-            .collect();
-        let outer_vars = self
-            .scope
-            .iter()
-            .filter_map(|&(_, binding)| match binding {
-                Binding::Var(var) => Some(var),
-                Binding::Local(_) => None,
-            })
-            .collect();
+        let (outer_locals, outer_vars) = self.outer_bindings();
         // 初期値より先に置く。地点の番号を `var` を書いた順にするためである
         let ordinal = u32::try_from(self.vars.len()).expect("fewer than 2^32 vars");
         let base = u32::from(self.first_var_effect.local.into_raw());

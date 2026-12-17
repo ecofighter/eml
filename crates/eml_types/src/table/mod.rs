@@ -19,6 +19,7 @@ mod unify;
 mod yields;
 
 pub(crate) use export::{Exporter, VarNames};
+pub(crate) use row::Token;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Ty(u32);

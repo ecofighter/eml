@@ -936,3 +936,37 @@ fn extend_to_rigid_binds_only_a_free_tail() {
     assert!(!table.extend_to_rigid(&rigid, e));
     assert_eq!(table.resolve_row(&rigid), rigid);
 }
+
+#[test]
+fn token_occurs_finds_a_rigid_in_a_label_argument_and_in_a_function_type() {
+    let program = crate::test_program("");
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let io = effect_named(&program, "IO");
+    let (h, h_rigid) = table.fresh_rigid("h");
+    let (_, other_rigid) = table.fresh_rigid("g");
+    let token = Token::Rigid(h_rigid);
+    assert!(table.token_occurs(token, h));
+    assert!(!table.token_occurs(Token::Rigid(other_rigid), h));
+    assert!(!table.token_occurs(token, table.int));
+    // 関数の型の引数と結果の中
+    let function = table.function(h, Row::pure(), table.int);
+    assert!(table.token_occurs(token, function));
+    let function = table.function(table.int, Row::pure(), h);
+    assert!(table.token_occurs(token, function));
+    let function = table.function(table.int, Row::pure(), table.bool);
+    assert!(!table.token_occurs(token, function));
+    // ラベルの型引数の中は、rowからも、rowを持つ関数の型からも見つかる
+    let carrying = Row::closed(vec![Label {
+        effect: io,
+        args: vec![h],
+    }]);
+    assert!(table.token_occurs_in_row(token, &carrying));
+    assert!(!table.token_occurs_in_row(Token::Rigid(other_rigid), &carrying));
+    assert!(!table.token_occurs_in_row(token, &Row::closed(vec![Label::plain(io)])));
+    let function = table.function(table.int, carrying, table.int);
+    assert!(table.token_occurs(token, function));
+    // エフェクトの印はラベルにだけ当たり、型の節点には当たらない
+    assert!(table.token_occurs(Token::Effect(io), function));
+    assert!(!table.token_occurs(Token::Effect(io), h));
+}

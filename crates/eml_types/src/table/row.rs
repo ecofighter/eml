@@ -4,6 +4,15 @@ use super::unify::Unified;
 use super::*;
 use crate::data::Variance;
 
+/// 範囲の外へ出るかを調べる印。`var`の地点のエフェクトか、領域のrigidな定数である。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Token {
+    Effect(EffectId),
+    // 領域のrigidな定数を渡す検査は、`run_heap`の適用の規則と同時に入る
+    #[allow(dead_code)]
+    Rigid(RigidVar),
+}
+
 impl Table<'_> {
     /// 束縛済みの row 変数を展開し、ラベルを1つの並びにまとめる。
     pub fn resolve_row(&self, row: &Row) -> Row {
@@ -341,38 +350,57 @@ impl Table<'_> {
         })
     }
 
-    /// エフェクト `effect` のラベルが型 `ty` の中の row に現れるか。ラベルの型引数の中までたどる。`var` の地点の
-    /// エフェクトが範囲の外へ出るかを調べる (docs/spec/types.md の「範囲の外へ出る閉包」)。
-    pub fn effect_occurs(&self, effect: EffectId, ty: Ty) -> bool {
+    /// `token`が型`ty`の中に現れるか。エフェクトはラベルとしてrowの中に、rigidな定数は型の節点として現れ、
+    /// ラベルの型引数の中までたどる。`var`の地点のエフェクトと領域の定数が範囲の外へ出るかを調べる
+    /// (docs/spec/types.mdの「範囲の外へ出る閉包」)。
+    pub(crate) fn token_occurs(&self, token: Token, ty: Ty) -> bool {
         let _walk = self.start_walk();
-        self.effect_occurs_in(effect, ty)
+        self.token_occurs_in(token, ty)
     }
 
-    /// `effect_occurs` の row 向けのもの。row のラベルそのものと、ラベルの型引数を調べる。
-    pub fn effect_occurs_in_row(&self, effect: EffectId, row: &Row) -> bool {
+    /// `token_occurs`のrow向けのもの。rowのラベルそのものと、ラベルの型引数を調べる。
+    pub(crate) fn token_occurs_in_row(&self, token: Token, row: &Row) -> bool {
         let _walk = self.start_walk();
-        self.effect_occurs_within(effect, row)
+        self.token_occurs_within(token, row)
     }
 
-    fn effect_occurs_within(&self, effect: EffectId, row: &Row) -> bool {
-        self.resolve_row(row).labels.iter().any(|label| {
-            label.effect == effect
-                || label
-                    .args
-                    .iter()
-                    .any(|&arg| self.effect_occurs_in(effect, arg))
-        })
+    fn token_occurs_within(&self, token: Token, row: &Row) -> bool {
+        self.resolve_row(row)
+            .labels
+            .iter()
+            .any(|label| self.label_carries_within(token, label))
     }
 
-    /// `row_occurs_in` と同じく、2回目に訪れた代表は調べ終えている。
-    fn effect_occurs_in(&self, effect: EffectId, ty: Ty) -> bool {
+    /// ラベルが`token`のラベルそのものか、型引数の中に`token`を持つか。新しい走査を始めず、呼び出し元の
+    /// 走査の訪れの印を共有する。
+    fn label_carries_within(&self, token: Token, label: &Label) -> bool {
+        token == Token::Effect(label.effect)
+            || label
+                .args
+                .iter()
+                .any(|&arg| self.token_occurs_in(token, arg))
+    }
+
+    /// `token_occurs_in_row`と同じ判定をラベル1つに対してする。
+    pub(crate) fn label_carries(&self, token: Token, label: &Label) -> bool {
+        let _walk = self.start_walk();
+        self.label_carries_within(token, label)
+    }
+
+    /// `row_occurs_in`と同じく、2回目に訪れた代表は調べ終えている。rigidの判定は訪れの印より前に置く。
+    fn token_occurs_in(&self, token: Token, ty: Ty) -> bool {
         let ty = self.resolve(ty);
+        if let (Token::Rigid(wanted), TyShape::Rigid(found)) = (token, &self.shapes[ty.0 as usize])
+            && wanted == *found
+        {
+            return true;
+        }
         if !self.first_visit(ty) {
             return false;
         }
         self.shapes[ty.0 as usize].any_child(|child| match child {
-            Child::Ty(child) => self.effect_occurs_in(effect, child),
-            Child::Row(row) => self.effect_occurs_within(effect, row),
+            Child::Ty(child) => self.token_occurs_in(token, child),
+            Child::Row(row) => self.token_occurs_within(token, row),
         })
     }
 

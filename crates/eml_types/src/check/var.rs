@@ -13,12 +13,13 @@ use eml_hir::{
 use crate::kind::{Bound, KindOrigin, KindReason, Provenance, Span};
 use crate::shape::lower_type;
 use crate::store::TypeStore;
-use crate::table::{Exporter, Label, Row, Table, Ty, TyShape};
+use crate::table::{Exporter, Label, Row, Table, Token, Ty, TyShape};
 use crate::ty::Linearity;
 use crate::{IndexTarget, VarClass, codes};
 
 use super::body::{BodyCheck, BodyTyping, CallRows, Expectation};
 use super::report::Origin;
+use super::scope::{EscapePath, ScopeKey, escape_path};
 
 /// 型検査の間の `var` の変数。`node` は `ExprKind::Var` の式、`ty` は変数の型である。
 #[derive(Debug, Clone, Copy)]
@@ -247,13 +248,6 @@ impl BodyCheck<'_, '_> {
     }
 }
 
-/// 取っておいた E2002。範囲の外で `vars` のラベルが足りなかった呼び出しの診断で、同じ本体がそれらの変数のどれかに
-/// E2019 を出さなかったときにだけ出す (docs/spec/types.md の「範囲の外へ出る閉包」)。
-pub(crate) struct Withheld {
-    pub vars: Vec<VarId>,
-    pub diagnostic: Diagnostic,
-}
-
 /// `kind` が本体 `function` の `var` の地点のエフェクトで、`range` がその範囲 (`scope` が返す範囲) の外なら、その
 /// 変数を返す。`VarId` は本体ごとの番号なので、ほかの本体の地点は数えない。
 fn outside_scope(
@@ -276,11 +270,6 @@ fn outside_scope(
     (!inner.contains_range(range)).then_some(var)
 }
 
-/// 取っておいた E2002 を出すか。足りなかった変数のどれかに E2019 が出なかったときに出す。
-fn releases(withheld: &[VarId], escaped: &FxHashSet<VarId>) -> bool {
-    withheld.iter().any(|var| !escaped.contains(var))
-}
-
 /// 本体の推論と包含とクラスの制約を解いた後、Kind の問題を解く前に、各変数を型で分ける。`Unr` の変数には `T ≤ Unr`
 /// を足し、続けて範囲の外へ出る閉包を E2019 にする (docs/spec/types.md の「`var` の変数」と「範囲の外へ出る閉包」)。
 pub(super) fn classify(
@@ -291,7 +280,7 @@ pub(super) fn classify(
     types: &mut TypeStore,
     typing: &mut BodyTyping,
     diagnostics: &mut Vec<Diagnostic>,
-) {
+) -> FxHashSet<ScopeKey> {
     let mut_array = table.extern_type(ExternType::MutArray);
     for (var, data) in body.vars.iter() {
         let Some(scope) = typing.vars.get(var).copied() else {
@@ -324,14 +313,10 @@ pub(super) fn classify(
         };
         if let Some(diagnostic) = escape(program, file, body, table, types, typing, var, scope) {
             diagnostics.push(diagnostic);
-            escaped.insert(var);
+            escaped.insert(ScopeKey::Var(var));
         }
     }
-    for withheld in std::mem::take(&mut typing.withheld) {
-        if releases(&withheld.vars, &escaped) {
-            diagnostics.push(withheld.diagnostic);
-        }
-    }
+    escaped
 }
 
 /// 範囲の外へ出る閉包。`L` が、ノードの値の型、ノードの場所の row、範囲の外で束縛したものの型のどれかに現れれば、
@@ -370,65 +355,57 @@ fn escape(
     let ExprKind::Var { last, .. } = body.exprs[scope.node].kind else {
         unreachable!("a var scope is a var node")
     };
-    if let Some(&ty) = typing.exprs.get(scope.node)
-        && table.effect_occurs(effect, ty)
-    {
-        let range = last.map_or(body.exprs[scope.node].range, |last| body.exprs[last].range);
-        let label = DiagnosticLabel::new(
-            file,
-            range,
-            format!("the value of the scope can hold a function that uses `{name}`"),
-        );
-        return Some(error(label).with_secondary(declared));
-    }
-    if let Some(CallRows::Handle { outer, .. }) = typing.calls.get(scope.node)
-        && table.effect_occurs_in_row(effect, outer)
-    {
-        let carrier = table
-            .resolve_row(outer)
-            .labels
-            .into_iter()
-            .find(|label| {
-                label.effect == effect
-                    || label
-                        .args
-                        .iter()
-                        .any(|&arg| table.effect_occurs(effect, arg))
-            })
-            .expect("the effect occurs in a label of the row");
-        let shown = Exporter::diagnostic(table, types).label(&carrier);
-        let shown = shown.display(types, &program.names).to_string();
-        let label = DiagnosticLabel::new(
-            file,
-            data.range,
-            format!(
-                "the effect `{shown}` outside the scope can carry a function that uses `{name}`"
-            ),
-        );
-        return Some(error(label));
-    }
-    let outer_var = data.outer_vars.iter().rev().find_map(|&outer| {
-        let ty = typing.vars.get(outer)?.ty;
-        let outer = &body.vars[outer];
-        table
-            .effect_occurs(effect, ty)
-            .then(|| (outer.name.clone(), outer.range))
-    });
-    let outer_local = || {
-        data.outer_locals.iter().rev().find_map(|&local| {
-            let &ty = typing.locals.get(local)?;
-            let local = &body.locals[local];
-            table
-                .effect_occurs(effect, ty)
-                .then(|| (local.name.clone(), local.range))
-        })
+    let token = Token::Effect(effect);
+    let value = typing.exprs.get(scope.node).copied();
+    let outer = match typing.calls.get(scope.node) {
+        Some(CallRows::Handle { outer, .. }) => Some(outer),
+        _ => None,
     };
-    let (binding, range) = outer_var.or_else(outer_local)?;
+    let path = escape_path(
+        table,
+        typing,
+        token,
+        value,
+        outer,
+        &data.outer_vars,
+        &data.outer_locals,
+    )?;
+    let (range, text) = match path {
+        EscapePath::Value => {
+            let range = last.map_or(body.exprs[scope.node].range, |last| body.exprs[last].range);
+            let label = DiagnosticLabel::new(
+                file,
+                range,
+                format!("the value of the scope can hold a function that uses `{name}`"),
+            );
+            return Some(error(label).with_secondary(declared));
+        }
+        EscapePath::Row(carrier) => {
+            let shown = Exporter::diagnostic(table, types).label(&carrier);
+            let shown = shown.display(types, &program.names).to_string();
+            let label = DiagnosticLabel::new(
+                file,
+                data.range,
+                format!(
+                    "the effect `{shown}` outside the scope can carry a function that uses `{name}`"
+                ),
+            );
+            return Some(error(label));
+        }
+        EscapePath::Var(outer) => {
+            let outer = &body.vars[outer];
+            (outer.range, outer.name.clone())
+        }
+        EscapePath::Local(local) => {
+            let local = &body.locals[local];
+            (local.range, local.name.clone())
+        }
+    };
     let label = DiagnosticLabel::new(
         file,
         range,
         format!(
-            "`{binding}` is bound outside the scope, and its type can hold a function that uses `{name}`"
+            "`{text}` is bound outside the scope, and its type can hold a function that uses `{name}`"
         ),
     );
     Some(error(label).with_secondary(declared))
@@ -436,12 +413,10 @@ fn escape(
 
 #[cfg(test)]
 mod tests {
+    use super::outside_scope;
     use eml_diagnostics::TextRange;
     use eml_hir::{EffectKind, FunctionId, ItemId, ModuleId, VarId};
     use la_arena::{Idx, RawIdx};
-    use rustc_hash::FxHashSet;
-
-    use super::{outside_scope, releases};
 
     fn function(index: u32) -> FunctionId {
         ItemId::new(
@@ -488,14 +463,5 @@ mod tests {
             outside_scope(&EffectKind::Defined, function(0), range(30, 31), scope),
             None
         );
-    }
-
-    #[test]
-    fn a_withheld_e2002_is_released_unless_every_var_got_e2019() {
-        let escaped: FxHashSet<VarId> = [var(0)].into_iter().collect();
-        assert!(!releases(&[var(0)], &escaped));
-        assert!(releases(&[var(1)], &escaped));
-        assert!(releases(&[var(0), var(1)], &escaped));
-        assert!(releases(&[var(0)], &FxHashSet::default()));
     }
 }

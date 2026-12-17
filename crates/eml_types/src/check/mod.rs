@@ -32,6 +32,7 @@ mod inclusion;
 mod input;
 mod query;
 mod report;
+mod scope;
 mod var;
 
 use body::BodyCheck;
@@ -585,7 +586,7 @@ fn finish_body<'c>(
 ) -> (PendingBody<'c>, Vec<Diagnostic>) {
     let file = program.file(id.module);
     let body = program.body(id).expect("a checked function has a body");
-    var::classify(
+    let escaped = var::classify(
         program,
         file,
         body,
@@ -594,6 +595,7 @@ fn finish_body<'c>(
         &mut typing,
         &mut diagnostics,
     );
+    scope::release_withheld(&mut typing, &escaped, &mut diagnostics);
     let reliable = usage::reliable(body, diagnostics.is_empty()) && !linear_head;
     let implicit_drops =
         usage::constrain(program, file, body, &typing, &mut table, types, reliable);
