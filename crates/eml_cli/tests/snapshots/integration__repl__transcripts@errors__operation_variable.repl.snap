@@ -1,0 +1,36 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/errors/operation_variable.repl
+---
+> effect X where
+.   xchg : a -> Option a
+.
+> body : Unit -> <X> Unit
+. body () =
+.   let _ = xchg 1
+.   let _ = xchg "s"
+.   ()
+.
+> let r = handle body () from None with
+.   | fn xchg x st -> (st, Some x)
+.   | return v st -> st
+.
+E2026 <input 3> 2:3 the type variable `a` of the operation `xchg` can escape its clause
+  <input 3> 2:3 the value of the `handle` has type `Option a`, which mentions `a`
+  note: each `perform` of `xchg` chooses its own `a`, so a value whose type mentions `a` must stay in the clause that receives it
+> handle body () from None with
+.   | fn xchg x st -> (st, Some x)
+.   | return v st -> st
+.
+E2026 <input 4> 2:3 the type variable `a` of the operation `xchg` can escape its clause
+  <input 4> 2:3 the value of the `handle` has type `Option a`, which mentions `a`
+  note: each `perform` of `xchg` chooses its own `a`, so a value whose type mentions `a` must stay in the clause that receives it
+> :type handle body () from None with | fn xchg x st -> (st, Some x) | return v st -> st
+E2026 <input 5> 1:31 the type variable `a` of the operation `xchg` can escape its clause
+  <input 5> 1:31 the value of the `handle` has type `Option a`, which mentions `a`
+  note: each `perform` of `xchg` chooses its own `a`, so a value whose type mentions `a` must stay in the clause that receives it
+> 1 + 1
+2
+--- close ---
+no leaks

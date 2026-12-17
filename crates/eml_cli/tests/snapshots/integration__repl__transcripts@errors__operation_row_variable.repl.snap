@@ -1,0 +1,28 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/errors/operation_row_variable.repl
+---
+> effect Run where
+.   run : (Unit -> <e> Int) -> Option (Unit -> <e> Int)
+.
+> body : Unit -> <Run> Int
+. body () =
+.   let _ = run (fn () -> 1)
+.   1
+.
+> let g = handle body () from None with
+.   | fn run f st -> (st, Some f)
+.   | return v st -> st
+.
+E2026 <input 3> 2:3 the row variable `e` of the operation `run` can escape its clause
+  <input 3> 2:3 the value of the `handle` has type `Option (Unit -> <e> Int)`, which mentions `e`
+  note: each `perform` of `run` chooses its own `e`, so a value whose type mentions `e` must stay in the clause that receives it
+> :type (fn u -> handle body () from None with | fn run f st -> (st, Some f) | return v st -> st)
+E2026 <input 4> 1:40 the row variable `e` of the operation `run` can escape its clause
+  <input 4> 1:40 the value of the `handle` has type `Option (Unit -> <e> Int)`, which mentions `e`
+  note: each `perform` of `run` chooses its own `e`, so a value whose type mentions `e` must stay in the clause that receives it
+> 1 + 1
+2
+--- close ---
+no leaks
