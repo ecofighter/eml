@@ -28,7 +28,7 @@ fn dir() -> PathBuf {
         .unwrap()
 }
 
-/// 置いてよい`.em`は、テストのファイル、入りのファイル、大文字で始まる本番のモジュールだけである。
+/// 置いてよい`.em`は、テストのファイル、エントリのファイル、大文字で始まる本番のモジュールだけである。
 fn allowed(name: &str) -> bool {
     name.starts_with("test_")
         || matches!(name, "compiler.em" | "compiler_eff.em" | "compiler_par.em")
@@ -75,4 +75,27 @@ fn test_files() {
             String::from_utf8_lossy(&output.stderr)
         );
     });
+}
+
+const ENTRIES: &[&str] = &["compiler.em"];
+
+/// エントリのファイルはどのテストのファイルからも読まれないので、ここで`eml check`にかけ、何も書かずに通ることを確かめる。
+#[test]
+fn entries_check() {
+    let dir = dir();
+    for entry in ENTRIES {
+        let output = collect_within(
+            Command::new(env!("CARGO_BIN_EXE_eml"))
+                .current_dir(&dir)
+                .args(["check", entry]),
+            LIMIT,
+        );
+        assert!(
+            output.status.code() == Some(0) && output.stdout.is_empty() && output.stderr.is_empty(),
+            "{entry}: {:?}\nstdout:\n{}\nstderr:\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
