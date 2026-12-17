@@ -103,10 +103,12 @@
 | `Layout` | `layout : Array Tok -> <Panic> Result Diag (Array Tok)` |
 | `Parse` | `parse : Array Tok -> <Panic> Result Diag (Array Item)`。カーソルを`Ref`に持ち、誤りを`Std.Fail`で返す |
 | `Pretty` | `items : Array Item -> Int -> Int -> <Panic> String`と`program : Array Item -> <Panic> String`。正規の形で印刷する |
+| `Core` | 名前を解決した中間表現。型`Ty` (`TVar Int`と`TCon String (List Ty)`)、制約`Constraint`、式`RExpr`、パターン`RPat`、関数`RDecl` |
+| `Resolve` | `resolve : Array Item -> <Panic> Result (List Diag) (Array RDecl)`。名前を解決し、誤りをすべて集める |
 
-本番のモジュールの行の数は、いまの6つで852行である。
+本番のモジュールの行の数は、いまの8つで1,134行である。
 
-テストのファイルは`test_lex.em`、`test_layout.em`、`test_parse.em`で、`crates/eml_cli/tests/bench_compiler.rs`がふだんの実行で流す ([テスト戦略](testing.md)の「性能のテスト」)。
+テストのファイルは`test_lex.em`、`test_layout.em`、`test_parse.em`、`test_resolve.em`で、`crates/eml_cli/tests/bench_compiler.rs`がふだんの実行で流す ([テスト戦略](testing.md)の「性能のテスト」)。
 
 部分集合の字句は次のとおりである。
 
@@ -169,6 +171,18 @@ atom      = lower | Upper | Int | String | "(" ")" | "(" expr ")"
 - 1行に書ける式は、`match`も`let`も、1行に書けない`if`も含まない式である。`let x = e`は`e`が1行に書けるなら1行で、そうでなければ`let x =`の後に本体を書く。`if`は3つの部分が1行に書けるなら1行で、そうでなければ`if c then`、本体、`if`と同じ列の`else`、本体の順に書く。`match e with`の腕は、1行の`| p -> e`か、`| p ->`の後の本体である
 - 括弧は結合から要る分だけ書く。適用の関数の位置では、ラムダ、`if`、演算を括弧に入れ (`(fn x -> x) 1`)、適用は入れない。適用の引数のうち、ラムダ、`if`、適用、演算は括弧に入れる。演算子の項のうち、ラムダと`if`と、結合から要る演算は括弧に入れる
 - `items xs lo hi`は項目`lo`から`hi`の前までを空行でつなぎ、最後に改行を足さない。`program`は項目が1つ以上あれば全体に改行を1つ足し、なければ空の文字列を返す。項目の塊ごとに印刷した文字列を`"\n\n"`でつなぐと、全体を印刷したものと同じになる
+
+`Resolve`は、まず項目を順に読んで、関数の型、コンストラクタ、型の引数の数の表を作る。次に項目を1つずつ解決し、関数ごとに`RDecl`を1つ作る。誤りでは止まらず、すべてを集めてから位置の順に並べて返す。
+
+- 組み込みは、型`Int`、`String`、`Bool`、`Unit`、コンストラクタ`True`と`False`、関数`show : Int -> String`と`println : String -> Unit`である。演算子は、算術が`Int -> Int -> Int`、比較が`Int -> Int -> Bool`、`++`が`String`、`&&`と`||`が`Bool`の型を持つ
+- 関数、型、コンストラクタの名前は、それぞれの中で一意でなければならない。2つ目の定義と、組み込みと同じ名前の定義は`` duplicate definition of `f` ``になる。表は種類ごとに分かれているので、型とコンストラクタが同じ名前でもよい
+- 関数の項目、ラムダ、コンストラクタのパターン、`data`の型の引数で同じ名前を2回書くと、`` duplicate parameter `x` ``になる。引数は位置を持たないので、項目、ラムダ、パターンの位置に付ける。`()`と`_`は重なってよい
+- 見つからない名前は`` unbound variable `x` ``、`` unknown constructor `C` ``、`` unknown type `T` ``になる。シグネチャの小文字の名前はどれも型変数である。`data`のコンストラクタの引数では、その型の引数だけが型変数で、ほかの小文字の名前は`unknown type`になる
+- 型の引数の数が違うと`` type `T` takes N arguments ``、パターンのコンストラクタの欄の数が違うと`` constructor `C` takes N arguments ``になる。式のコンストラクタはカリー化した関数なので、引数の数を調べない
+- `match`は、変数か`_`の腕があるか、最初のコンストラクタの腕の型のどのコンストラクタも腕が名指すときに、どの値も受ける。`Int`の腕だけでは受けない。受けなければ、`match`の位置に`match does not cover every value`を出す
+- 局所は外の局所と大域の関数の名前を隠してよい。局所には関数ごとに0から番号を振り、その型を`TVar k`にする。`_`の引数とパターンも番号を取るが、名前を束縛しない。`()`の引数は番号を取らず、型を`Unit`にする
+- 式の名前は、どれもその型を持つ値に置き換える。局所は`TVar k`、リテラルはその型、大域の関数とコンストラクタはそのシグネチャの型である。推論は使うたびに、型の中の小文字の名前の`TCon`を新しい変数で具体化する。局所とリテラルの型は具体化しても変わらないので、大域の関数とコンストラクタだけが多相になる
+- 演算`a + b`は、演算子の型を持つ値を`a`と`b`に適用する形にする。引数が複数のラムダは、1引数のラムダの入れ子にする
 
 ## 回数のテスト
 
