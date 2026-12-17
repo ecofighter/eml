@@ -259,7 +259,7 @@ compiler_par.em  main () = Driver.cli DriverPar.compile_par (Env.args ())
 
 #### D-12: 変種
 
-- `compiler_eff`は解く側だけを替える。同じ算法、同じ`Array`の添字の置き場で、置き場に届く道だけが違う。`Ref`のセル (`run_heap`の`alloc`の節を通る`new`と、externの`get`/`set`) の代わりに、`fn`の節が配列をhandlerの状態に持つエフェクトの操作で届く (`proto/effarr.em`。1000回の`bind`で確保は2,003、2000回で4,003で、配列は写されない)。測るのは、推論の状態をhandlerに持つ費用 (`ev_lookup`、`ev_clause`、`ev_set_state`、`ev_last_state`) と`Ref`に持つ費用の差である
+- `compiler_eff`は解く側だけを替える。同じ算法、同じ`Array`の添字の置き場で、置き場に届く道だけが違う。`Ref`のセル (`run_heap`の`alloc`の節を通る`new`と、externの`get`/`set`) の代わりに、`fn`の節が配列をhandlerの状態に持つエフェクトの操作で届く (`proto/effarr.em`。1000回の`bind`で確保は2,003、2000回で4,003で、配列は写されない)。このhandleはoptimizeの「handlerへの特殊化」(`docs/spec/core-ir.md`) で消え、操作は特殊化した写しを通る状態の受け渡しになる (U6のレビューで、`--stats`の`evidence_steps`は入力を倍にしても両方の組み立てで16のままだった)。そこで測るのは、自然に書いたエフェクトの状態が特殊化されたときの費用と、`Ref`のセル (externの`get`/`set`) の費用の差である。handlerを特殊化させないための不自然な形にはしない。U6の実行中に利用者が決め、もとの「`ev_*`の費用の差を測る」から書き直した
 - `compiler_par`は、`Driver.front` (字句、レイアウト、構文解析、`Resolve`) を逐次に走らせる。次に`RDecl`の64個ずつの塊の上で`Par.map`し、子の中で制約を作って、子の自分の`run_heap`で`Solve.solve`する (`par`の子と`Par.map`のコールバックの中の`run_heap`は`--workers 4`で動いた)。次に項目の64個ずつの塊の上で`Par.map`して`Pretty.items`する。結果は添字の順に`"\n\n"`でつなぎ、`"\n"`を足す。出力は基と同じである。測るのは、`par`のforkとjoin、子ごとの領域の作り、workerに対する速さの伸びである
 
 #### D-13: テストのファイル
