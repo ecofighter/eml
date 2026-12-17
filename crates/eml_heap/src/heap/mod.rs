@@ -45,7 +45,9 @@ use crate::foreign;
 #[cfg(verus_keep_ghost)]
 use crate::frozen::RegionPerms;
 use crate::frozen::{Frozen, not_a_descendant};
-use crate::layout::{BOX_VALUE_WORD, BOX_WORDS, HEADER_WORDS};
+#[cfg(verus_only)]
+use crate::layout::slot_offset_spec;
+use crate::layout::{BOX_VALUE_WORD, BOX_WORDS, HEADER_WORDS, WORD_BYTES};
 use crate::meta::{self, BlockPerm, Header, Kind, Meta, meta_ptr, rc_ptr, slot_ptr};
 #[cfg(verus_only)]
 use crate::meta::{bits_kind, bits_lin, bits_scan, bits_tag, bits_wf};
@@ -53,7 +55,7 @@ use crate::mode::Mode;
 use crate::rc::{self, DecrefStep, DupStep};
 #[cfg(verus_only)]
 use crate::rc::{Obj, decref_next};
-use crate::remote::{page_sink_of, remote_push, sink_enter, sink_pushing};
+use crate::remote::{carved_word, page_sink_of, remote_push, sink_enter, sink_pushing};
 use crate::word::Word;
 use graph::Seen;
 use vstd::prelude::*;
@@ -4690,6 +4692,42 @@ impl<M: Mode> Heap<M> {
             }
         }
         Ok(self.core.slot_get(h, i))
+    }
+
+    /// 番地 `a` が入るブロックを指す語と、`a` が指すペイロードの物理の添字 `p` を返す (docs/spec/object-model.md の
+    /// 「ページの表」)。`a` のページが表になければ `UnknownPage` を返す。速いモードのヒープは表に登録しないので、いつも
+    /// `UnknownPage` である。`a` がブロックのペイロードの語の頭でなければ `NotASlot` を返す。ブロックが生きているか、
+    /// 持ち主、種類、添字の範囲は確かめない。返した語で `meta`、`is_unique`、`field` などを呼んで確かめる。
+    ///
+    /// # Safety
+    /// `a` のページがこのヒープの `Control` に登録されていれば、ページの形が `a` に割り当てるブロックは、この
+    /// `Control` のヒープが切り出したもので、その切り出しはこの呼び出しより前に起きている。呼び出しの間、この
+    /// `Control` のヒープはどれも落ちない。
+    pub unsafe fn block_at(&self, a: usize) -> (r: Result<(Word, usize), HeapError>)
+        requires
+            self.wf(),
+        ensures
+            r matches Ok((w, p)) ==> w.is_ptr_spec() && self.word_in(w) && w.bits_spec()
+                + slot_offset_spec(p as int) == a,
+    {
+        let w = match carved_word(&self.core, a) {
+            Some(w) => w,
+            None => return Err(HeapError::UnknownPage),
+        };
+        let h = w.bits();
+        if !w.is_ptr() || a < h || !(a - h).is_multiple_of(WORD_BYTES) || (a - h) / WORD_BYTES
+            < HEADER_WORDS {
+            return Err(HeapError::NotASlot);
+        }
+        let p = (a - h) / WORD_BYTES - HEADER_WORDS;
+        proof {
+            assert(WORD_BYTES * ((a - h) / WORD_BYTES as int) == a - h) by (nonlinear_arith)
+                requires
+                    (a - h) % 8 == 0,
+                    a >= h,
+            ;
+        }
+        Ok((w, p))
     }
 
     /// ペイロードの物理的な i 語目を書く。参照の数は変えない (所有の受け渡しは呼ぶ側が決める)。

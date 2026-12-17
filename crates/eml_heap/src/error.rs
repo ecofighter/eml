@@ -44,6 +44,7 @@ pub enum HeapError {
     NotQuiescent,
     UnknownPage,
     CountedImmortal,
+    NotASlot,
 }
 
 } // verus!
@@ -111,6 +112,7 @@ impl fmt::Display for HeapError {
             HeapError::CountedImmortal => f.write_str(
                 "a counted immortal object is reached from a worker other than its heap's",
             ),
+            HeapError::NotASlot => f.write_str("an address is not a payload word of an object"),
         }
     }
 }

@@ -453,6 +453,60 @@ pub(crate) fn page_of(h: *mut Header) -> (p: *mut PageHeader)
     (h as *mut PageHeader).with_addr(h.addr() & !(PAGE_BYTES - 1))
 }
 
+/// ページ `page` の頭 `hd` の形で、番地 `a` が入るブロックのヘッダの番地。前置きが `prefix_words` 語のヒープの
+/// ページである。`a` がブロックを置く範囲 (`FIRST_BLOCK` から、ページの大きさと `PAGE_BYTES` の小さいほうまで) の外か、
+/// 入るブロックがページに収まらなければ `None` を返す。ブロックの並びは切り出しと同じ `Pages::block_at` の形で、大きい
+/// 物体のページではブロックが1つである。ブロックのメモリには触れない。
+pub(crate) fn block_in_page(
+    page: *mut PageHeader,
+    hd: PageHeader,
+    prefix_words: usize,
+    a: usize,
+) -> (r: Option<usize>)
+    requires
+        prefix_words <= 1,
+    ensures
+        r matches Some(h) ==> h % 8 == 0 && h >= 8,
+{
+    if a < page.addr() || !page.addr().is_multiple_of(WORD) {
+        return None;
+    }
+    let off = a - page.addr();
+    let end = if hd.bytes < PAGE_BYTES {
+        hd.bytes
+    } else {
+        PAGE_BYTES
+    };
+    let bb = hd.block_words as usize * WORD;
+    if off < FIRST_BLOCK || off >= end || bb == 0 {
+        return None;
+    }
+    let i = (off - FIRST_BLOCK) / bb;
+    proof {
+        let (x, d, q) = ((off - FIRST_BLOCK) as int, bb as int, i as int);
+        assert(q * d <= x) by (nonlinear_arith)
+            requires
+                q == x / d,
+                d > 0,
+                x >= 0,
+        ;
+        let w = hd.block_words as int;
+        assert(q * d == 8 * (q * w)) by (nonlinear_arith)
+            requires
+                d == w * 8,
+        ;
+    }
+    let start = FIRST_BLOCK + i * bb;
+    if bb > hd.bytes || start > hd.bytes - bb {
+        return None;
+    }
+    let at = start + prefix_words * WORD;
+    if at > usize::MAX - page.addr() {
+        return None;
+    }
+    Some(page.addr() + at)
+}
+
 impl Pages {
     // 仕様
     pub(crate) closed spec fn prefixed(&self) -> bool {
@@ -2111,7 +2165,7 @@ impl Pages {
         // 検査モードのページは、物体の語をどこかへ渡す前に表に登録する (docs/spec/object-model.md の「ページの表」)
         let (dealloc, reg): (Tracked<Option<Dealloc>>, Tracked<Option<Registered>>) =
             if self.prefix_words > 0 {
-            let Tracked(t) = register_page(self.control_ref(), base.addr(), Tracked(dealloc));
+            let Tracked(t) = register_page(self.control_ref(), base, Tracked(dealloc));
             (Tracked(None), Tracked(Some(t)))
         } else {
             (Tracked(Some(dealloc)), Tracked(None))

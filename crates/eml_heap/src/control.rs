@@ -5,12 +5,13 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use vstd::prelude::*;
 use vstd::raw_ptr::Dealloc;
 
+use crate::alloc::PageHeader;
 #[cfg(verus_only)]
 use crate::alloc::page_base;
 use crate::error::HeapError;
@@ -82,8 +83,9 @@ pub(crate) struct WorkerIds {
 }
 
 /// 検査モードのページの表 (docs/spec/object-model.md の「ページの表」)。同じ `Control` のヒープが取ったページを、
-/// 凍結した塊のページも含めて登録する。検査モードの操作は、即値でない語をたどる前にそのページが登録されているかを
-/// 確かめる。速いモードは触れない。
+/// 凍結した塊のページも含めて登録する。項目はページの確保のポインタで、空ならnullである。検査モードの操作は、即値で
+/// ない語をたどる前にそのページが登録されているかを確かめる。番地からブロックを引くときは、項目のポインタから
+/// ブロックのポインタを作る。速いモードは触れない。
 // 64 KiB のページの番号 (番地 >> 16) を、6 ビットずつの上の3段と下位 14 ビットの葉で、4段に引く基数の表である。
 // 中身は Verus に見せない (信頼の一覧の T15)
 #[verifier::external_body]
@@ -134,19 +136,19 @@ pub(crate) fn page_known(
     control.pages.contains(a)
 }
 
-/// 番地 `page` のページを `control` のページの表に登録し、そのページの `Dealloc` を入れた証を返す。ページを確保した
+/// ページ `page` を `control` のページの表に登録し、そのページの `Dealloc` を入れた証を返す。ページを確保した
 /// 直後に呼ぶ。`Dealloc` は確保したページに1つしかないので、証が2つできることはない。
-pub(crate) fn register_page(control: &Control, page: usize, Tracked(d): Tracked<Dealloc>) -> (t:
+pub(crate) fn register_page(control: &Control, page: *mut u8, Tracked(d): Tracked<Dealloc>) -> (t:
     Tracked<Registered>)
     requires
-        d.addr() == page,
+        d.addr() == page@.addr,
     ensures
-        t@.page() == page,
+        t@.page() == page@.addr,
         t@.control() == control.ident(),
         t@.dealloc() == d,
 {
     map_insert(control, page);
-    Tracked(Registered { page, control: control.ident(), dealloc: d })
+    Tracked(Registered { page: page@.addr, control: control.ident(), dealloc: d })
 }
 
 /// 番地 `page` のページを `control` のページの表から外し、証を手放して中の `Dealloc` を返す。ページを返す前に呼ぶ。
@@ -166,13 +168,24 @@ pub(crate) fn unregister_page(
     Tracked(dealloc)
 }
 
-/// 表にページのビットを立てる (T15)。呼ぶのは `register_page` だけである。
+/// 表の項目にページの確保のポインタを置く (T15)。呼ぶのは `register_page` だけである。
 #[verifier::external_body]
-fn map_insert(control: &Control, page: usize) {
-    control.pages.insert(page);
+fn map_insert(control: &Control, page: *mut u8) {
+    control.pages.insert(page.cast());
 }
 
-/// 表からページのビットを下ろす (T15)。呼ぶのは `unregister_page` だけである。
+/// 番地 `a` のページが `control` の表にあれば、登録したときのページのポインタを返す (T15)。表だけを読み、`a` の
+/// 指すメモリには触れない。返すポインタは確保のポインタそのものなので、provenance はページの確保のものである。
+#[verifier::external_body]
+#[inline]
+pub(crate) fn page_at(control: &Control, a: usize) -> (r: Option<*mut PageHeader>)
+    ensures
+        r matches Some(p) ==> p@.addr == page_base(a),
+{
+    control.pages.get(a)
+}
+
+/// 表からページの項目を空ける (T15)。呼ぶのは `unregister_page` だけである。
 #[verifier::external_body]
 fn map_remove(control: &Control, page: usize) {
     control.pages.remove(page);
@@ -608,21 +621,20 @@ static CONTROL_IDS: AtomicU64 = AtomicU64::new(0);
 
 /// ページの表の上の3段の、1つの表の項目の数。
 const MAP_FAN: usize = 64;
-/// ページの表の葉の語の数。1つの葉が 2^14 個のページ (1 GiB) を受け持つ。
-// Miri では、表を作る費用が表の大きさによらないように、どの表も繰り返しの式で作る。表を落とすときは項目を1つずつ
-// 落とすので、項目の数は小さく保つ
-const LEAF_WORDS: usize = 256;
+/// ページの表の葉の項目の数。1つの葉が 2^14 個のページ (1 GiB) を受け持つ。
+// Miri では、表を作る費用が表の大きさによらないように、どの表も繰り返しの式で作る。段の表を落とすときは項目を1つ
+// ずつ落とすので、段の項目の数は小さく保つ。葉の項目は落とすものを持たない
+const LEAF_PAGES: usize = 1 << 14;
 
-type Leaf = [AtomicU64; LEAF_WORDS];
+type Leaf = [AtomicPtr<PageHeader>; LEAF_PAGES];
 type Node<T> = [OnceLock<Box<T>>; MAP_FAN];
 
-/// ページの番号を、3つの段の添字と、葉の語と、語の中のビットに分ける。番号が表の外 (番地が 2^48 以上) なら `None`。
-fn map_slot(a: usize) -> Option<([usize; 3], usize, u64)> {
+/// ページの番号を、3つの段の添字と葉の添字に分ける。番号が表の外 (番地が 2^48 以上) なら `None`。
+fn map_slot(a: usize) -> Option<([usize; 3], usize)> {
     let n = a >> 16;
     (n >> 32 == 0).then(|| {
-        let bit = n % (LEAF_WORDS * 64);
         let step = |k: u32| (n >> (14 + 6 * k)) % MAP_FAN;
-        ([step(2), step(1), step(0)], bit / 64, 1u64 << (bit % 64))
+        ([step(2), step(1), step(0)], n % LEAF_PAGES)
     })
 }
 
@@ -642,32 +654,37 @@ pub(crate) fn forget_page(control: &Control, page: usize) {
     control.pages.remove(page);
 }
 
-// 登録のビットは、ページの物体の語をほかのスレッドへ渡す前に立て、ページを返す前に下ろす。語を受けたスレッドは、
-// 語を渡したときの順序でビットを見るので、表の読み書きは Relaxed で足りる
+// 項目は、ページの物体の語をほかのスレッドへ渡す前に置き、ページを返す前に空ける。語を受けたスレッドは、語を
+// 渡したときの順序で項目を見るので、表の読み書きは Relaxed で足りる。ページの頭の読む欄は登録の後に書くが、
+// 語を渡す前に書き終えるので、同じ順序で見える (docs/spec/object-model.md の「検査モードの約束」)
 impl PageMap {
-    fn leaf(&self, a: usize) -> Option<(&AtomicU64, u64)> {
-        let ([i, j, k], word, bit) = map_slot(a)?;
+    fn entry(&self, a: usize) -> Option<&AtomicPtr<PageHeader>> {
+        let ([i, j, k], at) = map_slot(a)?;
         let leaf = self.top.get()?[i].get()?[j].get()?[k].get()?;
-        Some((&leaf[word], bit))
+        Some(&leaf[at])
+    }
+
+    fn get(&self, a: usize) -> Option<*mut PageHeader> {
+        let page = self.entry(a)?.load(Ordering::Relaxed);
+        (!page.is_null()).then_some(page)
     }
 
     fn contains(&self, a: usize) -> bool {
-        self.leaf(a)
-            .is_some_and(|(word, bit)| word.load(Ordering::Relaxed) & bit != 0)
+        self.get(a).is_some()
     }
 
-    fn insert(&self, a: usize) {
-        let ([i, j, k], word, bit) =
-            map_slot(a).expect("a page below 2^48 for the checked-mode page map");
+    fn insert(&self, page: *mut PageHeader) {
+        let ([i, j, k], at) =
+            map_slot(page.addr()).expect("a page below 2^48 for the checked-mode page map");
         let leaf = self.top.get_or_init(empty_node)[i].get_or_init(empty_node)[j]
             .get_or_init(empty_node)[k]
-            .get_or_init(|| Box::new([const { AtomicU64::new(0) }; LEAF_WORDS]));
-        leaf[word].fetch_or(bit, Ordering::Relaxed);
+            .get_or_init(|| Box::new([const { AtomicPtr::new(std::ptr::null_mut()) }; LEAF_PAGES]));
+        leaf[at].store(page, Ordering::Relaxed);
     }
 
     fn remove(&self, a: usize) {
-        if let Some((word, bit)) = self.leaf(a) {
-            word.fetch_and(!bit, Ordering::Relaxed);
+        if let Some(entry) = self.entry(a) {
+            entry.store(std::ptr::null_mut(), Ordering::Relaxed);
         }
     }
 }
