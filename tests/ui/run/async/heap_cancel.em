@@ -1,0 +1,42 @@
+-- `run_heap`の中で待つタスクを取り消すと、巻き戻しが領域を持つフレームを抜け、領域とセルの値を解放する。1つ目の
+-- タスクは取り消しを捕まえずに終わり、2つ目は`run_heap`の外の`try_io`で捕まえる。どちらも検査モードで漏れが出ない
+-- (docs/spec/stdlib.mdの「取り消し」、docs/spec/object-model.mdの「領域とchunk」)
+import Async (Async)
+import Chan
+import Heap (Heap, Ref, run_heap, new, get)
+
+fill : Int -> List (Ref h String) -> <Heap h, Panic> List (Ref h String)
+fill i acc =
+  if i == 0 then acc
+  else fill (i - 1) (new (show i) :: acc)
+
+waiting : Chan.Chan Int -> Chan.Chan Int -> <IO, Panic, Async> Int
+waiting ready idle = run_heap (fn () ->
+  let cells = fill 20 []
+  let _ = Chan.send 1 ready
+  match Chan.recv idle with
+    | Some n -> n
+    | None -> match cells with
+      | r :: _ -> if get r == "1" then 1 else 0
+      | [] -> 0)
+
+body : Chan.Chan Int -> <IO, Panic, Async> Unit
+body idle =
+  let ready = Chan.new 2
+  let plain = Async.start (fn () -> waiting ready idle)
+  let caught = Async.start (fn () ->
+    match try_io (fn () -> waiting ready idle) with
+      | Ok n -> println "unreachable \{show n}"
+      | Err e -> println "caught: \{show e.kind}")
+  let _ = Chan.recv ready
+  let _ = Chan.recv ready
+  Async.cancel plain
+  Async.cancel caught
+  Chan.close ready
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let idle = Chan.new 0
+  Async.scope (fn _ -> body idle)
+  Chan.close idle
+  println "after run"

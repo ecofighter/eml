@@ -1,0 +1,26 @@
+# `run_heap`の中で待つタスクを取り消しても、入力の失敗で待つタスクごとrunを捨てても、次の入力は`run_heap`を使える。
+# 閉じるときに漏れがない (docs/spec/stdlib.mdの「取り消し」、docs/spec/object-model.mdの「回復」)
+> import Async
+> import Chan
+> import Heap (run_heap)
+> waiting : Chan.Chan Int -> Chan.Chan Int -> <IO, Panic, Async.Async> Int
+. waiting ready idle = run_heap (fn () ->
+.   let r = Heap.new "kept"
+.   let _ = Chan.send 1 ready
+.   match Chan.recv idle with
+.     | Some n -> n
+.     | None -> if Heap.get r == "kept" then 1 else 0)
+.
+> Async.scope (fn _ ->
+.   let ready = Chan.new 1
+.   let idle = Chan.new 0
+.   let t = Async.start (fn () -> waiting ready idle)
+.   let _ = Chan.recv ready
+.   Async.cancel t)
+> Async.scope (fn _ ->
+.   let ready = Chan.new 1
+.   let idle = Chan.new 0
+.   Async.spawn (fn () -> println (show (waiting ready idle)))
+.   let _ = Chan.recv ready
+.   println (show (1 / 0)))
+> run_heap (fn () -> Heap.get (Heap.new 2))

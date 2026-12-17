@@ -1877,7 +1877,7 @@ pub(super) const CHECKED_ONLY: &[&str] = &[];
 /// 流さない数)`である。`build::the_end_to_end_scope_matches_its_table`が、木から求めた範囲と比べる。
 pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("arrays", 8, 8, 0),
-    ("async", 103, 6, 1),
+    ("async", 105, 6, 1),
     ("basics", 13, 13, 0),
     ("bits", 2, 2, 0),
     ("borrow", 3, 3, 0),
@@ -1892,7 +1892,7 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("float", 12, 12, 0),
     ("functions", 34, 34, 0),
     ("gui", 5, 0, 0),
-    ("heap", 4, 4, 0),
+    ("heap", 9, 9, 0),
     ("http", 10, 0, 0),
     ("io", 19, 19, 0),
     ("kinds", 22, 22, 0),
@@ -1900,7 +1900,7 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("lists", 7, 7, 0),
     ("modules", 13, 13, 0),
     ("panic", 16, 16, 0),
-    ("par", 28, 28, 0),
+    ("par", 30, 30, 0),
     ("patterns", 18, 18, 0),
     ("records", 20, 20, 0),
     ("reuse", 8, 8, 0),

@@ -990,6 +990,33 @@ main () = println (show (loop {n} 0))
     assert_eq!(tail_edges(&text, "loop"), ["loop"]);
 }
 
+/// 反復ごとの`run_heap`は100個のセルを作り、戻るときに領域ごと解放する。chunkもセルの値も次の反復へ残らないので、
+/// 物体の数の最大は反復の数によらない (docs/spec/object-model.mdの「領域とchunk」)。
+#[test]
+fn a_loop_of_run_heap_keeps_the_heap_flat() {
+    let program = |n: u64| {
+        (
+            format!(
+                "import Heap (Heap, Ref, run_heap, new, get)
+
+fill : Int -> Int -> <Heap h, Panic> Int
+fill i acc = if i == 0 then acc else
+  let r = new (show i)
+  fill (i - 1) (acc + (if get r == \"1\" then 1 else 0))
+
+loop : Int -> Int -> <Panic> Int
+loop n acc = if n == 0 then acc else loop (n - 1) (acc + run_heap (fn () -> fill 100 0))
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (loop {n} 0))
+"
+            ),
+            format!("{n}\n"),
+        )
+    };
+    assert_flat(peaks(program));
+}
+
 #[test]
 fn a_tail_apply_from_lambda_to_lambda_grows_the_heap_only_by_its_closures() {
     // 反復ごとにクロージャが1つ生き残るので、物体の数はnに比例して増える。`k`を2回使うのは、戻る間も鎖を共有に

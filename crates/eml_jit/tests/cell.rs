@@ -483,3 +483,48 @@ fn checked_calls_the_entries() {
     }
     ");
 }
+
+/// ソースで値として使う`get`も、速いコードではエントリを呼ばない。`List.map get refs`はoptimizeが`map`を写して
+/// `get`を直接呼ぶ形にし、箱に隠した`get`は変換が作る包む関数`main$extern0`を通る。どちらの関数の速いCLIFも
+/// `eml_x_`のエントリを呼ばず、検査モードのCLIFはエントリを呼ぶ (docs/spec/native.mdの「行の下ろし方」)。
+#[test]
+fn a_get_used_as_a_value_calls_no_entry() {
+    let source = "import Heap (Heap, Ref, run_heap, new, get)
+import List
+
+data Box a = | Box a
+
+hide : Int -> a -> <Panic> Box a
+hide n x = if n <= 0 then Box x else hide (n - 1) x
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let total = run_heap (fn () ->
+    let refs = [new 1, new 2, new 3]
+    let Box read = hide 1 get
+    let direct = List.fold (fn a b -> a + b) 0 (List.map get refs)
+    List.fold (fn a b -> a + b) direct (List.map read refs))
+  println (show total)
+";
+    let text = eml_lir::pretty(&eml_test_support::lir(source));
+    let getters: Vec<&str> = text
+        .split("\n}\n")
+        .filter(|function| function.contains("extern Std.Heap.get("))
+        .filter_map(|function| {
+            let header = function.lines().find(|line| line.contains("fn "))?;
+            let name = header.split("fn ").nth(1)?.split('(').next()?;
+            Some(name.trim_matches('"'))
+        })
+        .collect();
+    assert_eq!(getters.len(), 2, "{text}");
+    assert!(getters.contains(&"main$extern0"), "{getters:?}");
+    for name in getters {
+        let fast = clif(&text, name);
+        assert_eq!(lines_with(&fast, "eml_x_"), 0, "{name}\n{fast}");
+        let checked = clif_checked(&text, name);
+        assert_eq!(calls_to(&checked, "eml_x_HeapGet"), 1, "{name}\n{checked}");
+    }
+    let wrapper = clif(&text, "main$extern0");
+    assert_eq!(slot_accesses(&wrapper), (1, 0), "{wrapper}");
+    assert_eq!(calls(&wrapper), 2, "{wrapper}");
+}

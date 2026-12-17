@@ -1,0 +1,8 @@
+# `run_heap`の中の`exit`はrunを捨てて`exited with code 3`と出し、次の入力も`run_heap`を使える。閉じるときに漏れがない
+# (docs/spec/object-model.mdの「回復」)
+> import Heap (run_heap)
+> run_heap (fn () ->
+.   let r = Heap.new [1, 2, 3]
+.   Heap.set r [4]
+.   (exit 3 : Unit))
+> run_heap (fn () -> Heap.get (Heap.new [5]))

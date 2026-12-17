@@ -1,0 +1,33 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/heap/recovery_cancel.repl
+---
+> import Async
+> import Chan
+> import Heap (run_heap)
+> waiting : Chan.Chan Int -> Chan.Chan Int -> <IO, Panic, Async.Async> Int
+. waiting ready idle = run_heap (fn () ->
+.   let r = Heap.new "kept"
+.   let _ = Chan.send 1 ready
+.   match Chan.recv idle with
+.     | Some n -> n
+.     | None -> if Heap.get r == "kept" then 1 else 0)
+.
+> Async.scope (fn _ ->
+.   let ready = Chan.new 1
+.   let idle = Chan.new 0
+.   let t = Async.start (fn () -> waiting ready idle)
+.   let _ = Chan.recv ready
+.   Async.cancel t)
+> Async.scope (fn _ ->
+.   let ready = Chan.new 1
+.   let idle = Chan.new 0
+.   Async.spawn (fn () -> println (show (waiting ready idle)))
+.   let _ = Chan.recv ready
+.   println (show (1 / 0)))
+runtime error: panicked: division by zero in `input$6`
+> run_heap (fn () -> Heap.get (Heap.new 2))
+2
+--- close ---
+no leaks
