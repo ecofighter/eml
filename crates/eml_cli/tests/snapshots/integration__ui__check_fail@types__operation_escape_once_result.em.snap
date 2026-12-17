@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/operation_escape_once_result.em
+---
+[E2026] Error: the type variable `a` of the operation `put` can escape its clause
+    ╭─[ check-fail/types/operation_escape_once_result.em:14:5 ]
+    │
+ 14 │     | ctl put x f k -> match k () with
+    │     ───────┬───────  
+    │            ╰───────── the value of the `handle` has type `Option a`, which mentions `a`
+    │ 
+    │ Note: each `perform` of `put` chooses its own `a`, so a value whose type mentions `a` must stay in the clause that receives it
+────╯
