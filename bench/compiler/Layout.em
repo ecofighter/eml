@@ -1,4 +1,4 @@
--- レイアウト。docs/spec/layout.md の「文脈のスタック」の規則1、2、3、4、6を、部分集合の分だけ当てて`Open`、`Sep`、
+-- レイアウト。docs/spec/layout.mdの「文脈のスタック」の規則1、2、3、4、6を、部分集合の分だけ当てて`Open`、`Sep`、
 -- `Close`を入れる。部分集合には補間、`;`、レコード、複数行の文字列がないので、規則5と7とE0015は要らない。最初の誤りで止まる
 import Heap (Heap, Ref, run_heap, new, get, set)
 import Array
@@ -44,7 +44,7 @@ block_col st =
 virtual : Kind -> Tok -> Tok
 virtual k t = Tok k "" (tok_line t) (tok_col t)
 
--- 規則1と2 (docs/spec/layout.md の「文脈のスタック」)。行が出る塊ごとに`Close`を入れてから、同じ列の塊で`Sep`を入れる
+-- 規則1と2 (docs/spec/layout.mdの「文脈のスタック」)。行が出る塊ごとに`Close`を入れてから、同じ列の塊で`Sep`を入れる
 line_start : Buf h Tok -> Ref h (List Ctx) -> Tok -> <Heap h, Panic> Option Diag
 line_start out stack t =
   let c = tok_col t
@@ -62,7 +62,7 @@ line_start out stack t =
       if c <= block_col (get stack) then Some (Diag (tok_line t) c "unclosed parenthesis") else None
     | Nil -> None
 
--- 規則4 (docs/spec/layout.md の「文脈のスタック」)。`,`で括弧を外さないのは、同じ括弧の中に次の要素が続くためである
+-- 規則4 (docs/spec/layout.mdの「文脈のスタック」)。`,`で括弧を外さないのは、同じ括弧の中に次の要素が続くためである
 close_blocks : Buf h Tok -> Ref h (List Ctx) -> Tok -> Bool -> <Heap h, Panic> Unit
 close_blocks out stack t pop =
   match get stack with
@@ -87,7 +87,7 @@ walk toks out stack k =
       let first = k == 0 || tok_line t > tok_line (Array.get toks (k - 1))
       let opener = k > 0 && opens_block (Array.get toks (k - 1))
       let bracketed = closes t && has_paren (get stack)
-      -- 行の先頭の`)`と`,`には、docs/spec/layout.md の「文脈のスタック」の規則2のとおり規則1と2を当てない。規則3の誤りも
+      -- 行の先頭の`)`と`,`には、docs/spec/layout.mdの「文脈のスタック」の規則2のとおり規則1と2を当てない。規則3の誤りも
       -- 出さず、空の塊の後の閉じる側のtokenは構文解析が断る。このコンパイラはemlと受けるか断るかが合えばよく、断る
       -- フェーズと文言の違いは問わないためである
       let r =
@@ -105,7 +105,7 @@ walk toks out stack k =
           token out stack toks k t
           walk toks out stack (k + 1)
 
--- docs/spec/layout.md の「規則を当てる順」の2。rowの中では`>`がrowを閉じ、開く語と`)`はrowを打ち切ってから扱う
+-- docs/spec/layout.mdの「規則を当てる順」の2。rowの中では`>`がrowを閉じ、開く語と`)`はrowを打ち切ってから扱う
 token : Buf h Tok -> Ref h (List Ctx) -> Array Tok -> Int -> Tok -> <Heap h, Panic> Unit
 token out stack toks k t =
   match get stack with

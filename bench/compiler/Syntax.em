@@ -1,4 +1,4 @@
--- 小さなコンパイラのtokenと構文の木 (docs/implementation/benchmarks.md の「小さなコンパイラ」)。フェーズの間で渡す型を
+-- 小さなコンパイラのtokenと構文の木 (docs/implementation/benchmarks.mdの「小さなコンパイラ」)。フェーズの間で渡す型を
 -- この1つのモジュールに置き、フェーズのモジュールが互いをimportせずに済むようにする
 pub data Kind =
   | Lower

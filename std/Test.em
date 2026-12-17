@@ -1,4 +1,4 @@
--- テストのライブラリ (docs/spec/stdlib.md の「`Std.Test`」)。実行系の関数を直に呼ばず、`Std.List`、`Std.String`、
+-- テストのライブラリ (docs/spec/stdlib.mdの「`Std.Test`」)。実行系の関数を直に呼ばず、`Std.List`、`Std.String`、
 -- `Std.Env`の上にemlだけで書く。出力の約束と走らせ手の通る条件も同じ節が定める
 import String
 import List
@@ -84,7 +84,7 @@ run_one uncaught t =
           True
 
 -- 成功では`exit 0`せずに戻る。runを普通に終わらせ、検査モードの終わりの確かめがテストのファイルにかかるように
--- するためである (docs/spec/native.md の「実行の始めと終わり」)
+-- するためである (docs/spec/native.mdの「実行の始めと終わり」)
 pub run : List Test -> <IO, Panic> Unit
 run tests =
   let uncaught = List.contains "--uncaught" (Env.args ())

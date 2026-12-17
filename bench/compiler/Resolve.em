@@ -1,4 +1,4 @@
--- 名前の解決。規則とメッセージはdocs/implementation/benchmarks.md の「小さなコンパイラ」にある。大域の表を先に作り、
+-- 名前の解決。規則とメッセージはdocs/implementation/benchmarks.mdの「小さなコンパイラ」にある。大域の表を先に作り、
 -- 次に項目を1つずつ解決する。誤りがあっても止まらずに集め、最後に位置の順に並べる。2つの段で見つけた誤りをソースの順に返すためである
 import Heap (Heap, Ref, run_heap, new, get, set)
 import Map

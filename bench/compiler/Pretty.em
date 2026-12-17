@@ -1,5 +1,5 @@
--- 正規の形の印刷。形はdocs/implementation/benchmarks.md の「小さなコンパイラ」にある。印刷する関数はどれも、書いた文字列`acc`の
--- 後に足して返す。左を一意な文字列として伸ばすので、出力の長さに比例する時間で済む (docs/spec/object-model.md の「文字列の操作」)
+-- 正規の形の印刷。形はdocs/implementation/benchmarks.mdの「小さなコンパイラ」にある。印刷する関数はどれも、書いた文字列`acc`の
+-- 後に足して返す。左を一意な文字列として伸ばすので、出力の長さに比例する時間で済む (docs/spec/object-model.mdの「文字列の操作」)
 import Array
 import Syntax (Type(..), Pat(..), Expr(..), Arm(..), Stmt(..), Ctor(..), Item(..), fixity)
 

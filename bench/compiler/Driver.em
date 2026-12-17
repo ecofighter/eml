@@ -1,4 +1,4 @@
--- フェーズをつなぎ、コマンド行を読む。CLIと出力の形はdocs/implementation/benchmarks.md の「小さなコンパイラ」にある。
+-- フェーズをつなぎ、コマンド行を読む。CLIと出力の形はdocs/implementation/benchmarks.mdの「小さなコンパイラ」にある。
 -- 解く側を引数に取るので、変種のエントリのファイルは解く側を替えるだけで済む
 import Array
 import List

@@ -1,4 +1,4 @@
--- 構文解析。レイアウトの後のtokenの上の再帰下降で、文法はdocs/implementation/benchmarks.md の「小さなコンパイラ」にある。
+-- 構文解析。レイアウトの後のtokenの上の再帰下降で、文法はdocs/implementation/benchmarks.mdの「小さなコンパイラ」にある。
 -- カーソルを`Ref`に持ち、誤りは`Std.Fail`で返す。回復はせず、最初の誤りで止まる
 import Heap (Heap, Ref, run_heap, new, get, set)
 import Fail (Fail, fail, to_result)

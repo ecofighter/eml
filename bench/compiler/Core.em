@@ -1,4 +1,4 @@
--- 名前を解決した中間表現。`Resolve`が作り、推論と解く側が読む (docs/implementation/benchmarks.md の「小さなコンパイラ」)。
+-- 名前を解決した中間表現。`Resolve`が作り、推論と解く側が読む (docs/implementation/benchmarks.mdの「小さなコンパイラ」)。
 -- 名前はどれも型に置き換えてあるので、推論は大域の表を引かずに関数を1つずつ検査できる
 import Syntax (Pos(..), Diag(..))
 import List

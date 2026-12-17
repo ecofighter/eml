@@ -1,4 +1,4 @@
--- 字句。部分集合の字句はdocs/implementation/benchmarks.md の「小さなコンパイラ」にある。回復はせず、最初の誤りで止まる
+-- 字句。部分集合の字句はdocs/implementation/benchmarks.mdの「小さなコンパイラ」にある。回復はせず、最初の誤りで止まる
 import Heap (Heap, run_heap)
 import String
 import Syntax (Kind(..), Tok(..), Diag(..))
