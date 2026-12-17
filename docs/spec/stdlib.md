@@ -1486,6 +1486,7 @@ main () =
 - 領域は`run_heap`のhandlerの`Lin`の状態である。`run_heap`が戻ったとき、`Panic`などの中断で抜けたとき、領域を持つ継続を手放したときに、同じ道で領域を手放す。`new`、`get`、`set`、`swap`は、どれも値の型に`Unr`を求める
 - セルとその値は、領域を手放すまで残る。領域を手放すと、すべてのセルを解放し、セルの値も手放す ([オブジェクトモデル](object-model.md)の「領域とchunk」)。使わなくなったセルも、`run_heap`が終わるまで記憶を持ち続ける
 - セルはどれも同じ形のslotなので、`Float`の値は`set`のたびに箱に入る
+- `Heap h`は`never`でない操作`alloc`を持つので、yieldしうるラベルである ([型とKind](types.md)の「row の具体化の記録」)。そのため、`Heap h`をrowに持つ関数は、`var`の範囲と同じく`yields`の関数になり、末尾でない呼び出しにyieldの確かめが残る ([Core IR](core-ir.md)の「`yields` の印」)
 - 領域を持つ継続をほかのworkerへ移すと、移しは領域を1回たどり、rcが1より大きいslotの値に共有の印を付ける
 - `swap r hole`と、それに続く`set r (f v)`の間で`Panic`が起きると、セルには`hole`が残る
 
