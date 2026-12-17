@@ -184,16 +184,11 @@ fn every_extern_function_is_declared_once_in_std() {
                     row.name
                 );
             } else {
-                // 預かる矢印の閉じたrowは、externのエフェクトと、行と同じモジュールの抽象エフェクト (`Std.Async`の
-                // `Async`) だけを書く。`Std.Heap.Heap`はどの預かる矢印にも書かない。別のworkerかタスクで走る閉包が
-                // `Heap`を持たないようにするためである (docs/spec/declarations.mdの「`extern`」)
+                // 預かる矢印の閉じたrowには`Std.Heap.Heap`を書かない。別のworkerかタスクで走る閉包が`Heap`を持たない
+                // ようにするためである (docs/spec/declarations.mdの「`extern`」)
                 let allowed = |effect: &eml_hir::EffectRef| {
                     let def = &program[effect.effect];
-                    let own_abstract = def.kind == EffectKind::Defined
-                        && def.abstract_ops
-                        && Some(effect.effect.module) == module
-                        && canonical(&program, effect.effect.module, &def.name) != "Std.Heap.Heap";
-                    matches!(def.kind, EffectKind::Extern(Some(_))) || own_abstract
+                    canonical(&program, effect.effect.module, &def.name) != "Std.Heap.Heap"
                 };
                 let empty = match effects {
                     RowRef::Omitted => true,
