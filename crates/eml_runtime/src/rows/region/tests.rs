@@ -39,7 +39,7 @@ mod cells {
         unsafe { ctx.heap_mut() }.live_objects().len()
     }
 
-    /// 番地`a`のslotを持つchunkの語と物理の添字。テストが作った番地だけに使う。
+    /// chunk `chunk`の物理の添字`p`の語の番地。エントリに渡す`Ref`の語と同じ形である。
     fn slot_of(chunk: Word, p: usize) -> i64 {
         (chunk.bits() + slot_byte_offset(p)) as i64
     }

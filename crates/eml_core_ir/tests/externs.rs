@@ -126,7 +126,7 @@ enum Probe {
     Made(Extern),
 }
 
-/// 型の行を読む所。`_` の腕を書かないので、型の行を足すとここがコンパイルできなくなる。
+/// 型の行を読む所。`_`の腕を書かないので、型の行を足すとここがコンパイルできなくなる。
 fn probe(ty: ExternType) -> Probe {
     Probe::Param(match ty {
         ExternType::Int => "probe_int",
@@ -233,7 +233,7 @@ fn method_bound(checked: &Checked, e: Extern) -> bool {
         .any(|(_, function)| function.kind == FunctionKind::Extern(Some(e)))
 }
 
-/// 型 `head` を指す、型の表の型。テストは型の表に型を作れないので、宣言の型の中から探す。型引数を持つ頭
+/// 型`head`を指す、型の表の型。テストは型の表に型を作れないので、宣言の型の中から探す。型引数を持つ頭
 /// (`Ref h a`) は、見つけた実体のどれか1つを使う。その型のReprと印は型引数によらないためである。
 fn head_type(checked: &Checked, head: TypeDefId) -> TypeId {
     let types = &checked.typed.types;
@@ -489,10 +489,10 @@ fn stateful_rows_are_never_removable() {
 
 #[test]
 fn faulting_rows_carry_panic() {
-    // 行の `purity` は、std の型の最後の外側の矢印の row と合う。`Panics` は `Panic` を起こし `IO` を起こさない。
-    // `Effectful` は `IO` を起こし、`Std.Env.arg` のように `Panic` も起こしうる。`Pure` は何も起こさない。`Stateful`
-    // は失敗せず、externのエフェクトを起こさない。ただし
-    // instance の `extern` で結んだ `Pure` の行は、クラスのメソッドの型が書く `Panic` だけを持ってよい (`Num Float`)
+    // 行の`purity`は、stdの型の最後の外側の矢印のrowと合う。`Panics`は`Panic`を起こし`IO`を起こさない。
+    // `Effectful`は`IO`を起こし、`Std.Env.arg`のように`Panic`も起こしうる。`Pure`は何も起こさない。
+    // `Stateful`は失敗せず、externのエフェクトを起こさない。ただし、instanceの`extern`で結んだ`Pure`の行は、
+    // クラスのメソッドの型が書く`Panic`だけを持ってよい (`Num Float`)
     // (docs/spec/effects.mdの「組み込みの`Panic`」)。外側の矢印のrowはどれも閉じている
     let checked = checked();
     let program = &checked.program;
@@ -1139,7 +1139,9 @@ fn only_address_rows_name_an_address_type() {
                 continue;
             }
             let wrapper = |name: &str| {
-                ty == ExternType::HeapRef && ["alloc", "new", "run_heap"].contains(&name)
+                ty == ExternType::HeapRef
+                    && item.module() == head.module
+                    && ["alloc", "new", "run_heap"].contains(&name)
             };
             let id = match item {
                 ValueItem::Function(id) => id,

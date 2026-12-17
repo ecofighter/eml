@@ -111,13 +111,13 @@ fn every_extern_function_is_declared_once_in_std() {
             signature
         };
         assert_eq!(signature.arity(), row.params.len(), "{}", row.name);
-        // `Panics`と`Effectful`の行だけが、最後の外側の矢印に extern のエフェクトを書く。`Stateful`の行は、そこに
+        // `Panics`と`Effectful`の行だけが、最後の外側の矢印にexternのエフェクトを書く。`Stateful`の行は、そこに
         // 同じモジュールの抽象エフェクトだけを書き、番地の型を読む行はちょうど1つ、ほかの行は何も書かない
-        // (docs/spec/lir.mdの「縮約」)。ほかの矢印の row はどれも空である。
-        // ただし、instance の `extern` で結んだ `Pure` の行は、クラスのメソッドの型が書く `Panic` を持ってよい
+        // (docs/spec/lir.mdの「縮約」)。ほかの矢印のrowはどれも空である。
+        // ただし、instanceの`extern`で結んだ`Pure`の行は、クラスのメソッドの型が書く`Panic`を持ってよい
         // (`Num Float`の`+`は`Panic`を起こさないが、`Num`の`+`の型は`<Panic>`を持つ)。預かる引数の型の
         // 中の矢印は、閉じたrowを書いてよい。処理系は
-        // 預かった閉包や継続を呼ばないからである (docs/spec/declarations.md の「`extern`」)
+        // 預かった閉包や継続を呼ばないからである (docs/spec/declarations.mdの「`extern`」)
         let method_bound = functions.is_empty();
         assert_eq!(row.held.len(), row.params.len(), "{}", row.name);
         let held_arrows = held_arrows(signature, row.held);
@@ -185,14 +185,15 @@ fn every_extern_function_is_declared_once_in_std() {
                 );
             } else {
                 // 預かる矢印の閉じたrowは、externのエフェクトと、行と同じモジュールの抽象エフェクト (`Std.Async`の
-                // `Async`) だけを書く。`Std.Heap`の行は何も預からないので、別のworkerかタスクで走る閉包は`Heap`を
-                // 持たない (docs/spec/declarations.mdの「`extern`」)
+                // `Async`) だけを書く。`Std.Heap.Heap`はどの預かる矢印にも書かない。別のworkerかタスクで走る閉包が
+                // `Heap`を持たないようにするためである (docs/spec/declarations.mdの「`extern`」)
                 let allowed = |effect: &eml_hir::EffectRef| {
                     let def = &program[effect.effect];
-                    matches!(def.kind, EffectKind::Extern(Some(_)))
-                        || def.kind == EffectKind::Defined
-                            && def.abstract_ops
-                            && Some(effect.effect.module) == module
+                    let own_abstract = def.kind == EffectKind::Defined
+                        && def.abstract_ops
+                        && Some(effect.effect.module) == module
+                        && canonical(&program, effect.effect.module, &def.name) != "Std.Heap.Heap";
+                    matches!(def.kind, EffectKind::Extern(Some(_))) || own_abstract
                 };
                 let empty = match effects {
                     RowRef::Omitted => true,

@@ -1,6 +1,5 @@
-//! `Std.Heap`の行のエントリ (docs/spec/stdlib.mdの「`Std.Heap`」)。領域とchunkの形はここで決める
-//! (docs/spec/object-model.mdの「領域とchunk」)。`get`、`set`、`swap`のエントリは、番地を確かめてからslotに触る
-//! (docs/spec/object-model.mdの「領域とchunk」)。
+//! `Std.Heap`の行のエントリ (docs/spec/stdlib.mdの「`Std.Heap`」)。領域とchunkの形はここで決め、`get`、`set`、
+//! `swap`のエントリは番地を確かめてからslotに触る (docs/spec/object-model.mdの「領域とchunk」)。
 #![allow(unsafe_code)]
 
 use eml_heap::layout::{
