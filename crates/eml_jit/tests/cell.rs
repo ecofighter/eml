@@ -1,0 +1,485 @@
+//! `Std.Heap`のセルの行の下ろし方の固定 (docs/spec/native.mdの「行の下ろし方」)。速いコードの`get`、`set`、`swap`は
+//! エントリを呼ばずに、`Ref`の語の指すslotをインラインで読み書きする。`get`のロードから`dup`の終わりまでに呼ぶのは
+//! `dup`の遅い道だけである。検査モードのコードは、ほかの呼ぶ行と同じくエントリを1回呼び、slotに触らない。
+#![cfg(not(miri))]
+use crate::common::native::{clif, clif_checked};
+
+const GET: &str = "\
+fn f(r.0: int) -> tobj {
+  let v.1: tobj = extern Std.Heap.get(r.0)
+  return v.1
+}
+";
+
+const SET: &str = "\
+fn f(r.0: int, x.1: tobj) -> unit {
+  let u.2: unit = extern Std.Heap.set(r.0, x.1)
+  return u.2
+}
+";
+
+const SWAP: &str = "\
+fn f(r.0: int, x.1: tobj) -> tobj {
+  let v.2: tobj = extern Std.Heap.swap(r.0, x.1)
+  return v.2
+}
+";
+
+/// `get`を値として使うときに、変換が作る包む関数の形。型`Ref h Int -> Int`の参照なので、結果を`unbox`する
+/// (docs/spec/core-ir.mdの「変換の規則」)。
+const GET_VALUE: &str = "\
+fn main$extern0(p.0: int) -> int {
+  let t.1: tobj = extern Std.Heap.get(p.0)
+  let n.2: int = unbox t.1
+  decref t.1
+  return n.2
+}
+";
+
+/// CLIFの中で`pattern`を持つ行の数。
+fn lines_with(clif: &str, pattern: &str) -> usize {
+    clif.lines().filter(|line| line.contains(pattern)).count()
+}
+
+/// 記号`symbol`の関数を呼ぶ行の数。
+fn calls_to(clif: &str, symbol: &str) -> usize {
+    let declared = format!("%{symbol} ");
+    clif.lines()
+        .find_map(|line| {
+            let (name, rest) = line.trim().split_once(" = ")?;
+            rest.contains(&declared).then(|| format!("call {name}("))
+        })
+        .map_or(0, |call| lines_with(clif, &call))
+}
+
+/// 入口の冷たい道の`eml$raise`のほかに、関数が呼ぶものの数。
+fn calls(clif: &str) -> usize {
+    lines_with(clif, "call fn") - calls_to(clif, "eml$raise")
+}
+
+/// 最初の引数`v1` (`Ref`の語) が指すslotのロードとストアの数。
+fn slot_accesses(clif: &str) -> (usize, usize) {
+    let lines = || clif.lines().map(str::trim);
+    let loads = lines()
+        .filter(|line| line.ends_with(" = load.i64 notrap aligned v1"))
+        .count();
+    let stores = lines()
+        .filter(|line| line.starts_with("store") && line.ends_with(", v1"))
+        .count();
+    (loads, stores)
+}
+
+#[test]
+fn a_fast_get_is_a_load_and_a_dup() {
+    let fast = clif(GET, "f");
+    assert_eq!(slot_accesses(&fast), (1, 0), "{fast}");
+    // ロードと`dup`の間に、`dup`の遅い道のほかの呼び出しはない
+    assert_eq!(calls(&fast), 1, "{fast}");
+    assert_eq!(calls_to(&fast, "eml_rt_dup_slow"), 1, "{fast}");
+    assert_eq!(lines_with(&fast, "eml_x_"), 0, "{fast}");
+    insta::assert_snapshot!(fast, @"
+    function %f:f(i64, i64) -> i64 tail {
+        sig0 = (i64, i64) -> i64 tail
+        sig1 = (i64, i64, i64) -> i64 tail
+        sig2 = (i64, i64) c
+        fn0 = colocated %f:f sig0
+        fn1 = colocated %eml$raise sig1
+        fn2 = %eml_rt_dup_slow sig2
+
+    block0(v0: i64, v1: i64):
+        v2 = load.i64 notrap aligned v0+72
+        v3 = iconst.i64 -1
+        v4 = iadd v2, v3  ; v3 = -1
+        store notrap aligned v4, v0+72
+        v5 = iconst.i64 0
+        v6 = icmp slt v4, v5  ; v5 = 0
+        brif v6, block1, block4
+
+    block4:
+        v7 = load.i64 notrap aligned v0+40
+        v8 = load.i32 notrap aligned v7
+        v9 = iconst.i32 0
+        v10 = icmp ne v8, v9  ; v9 = 0
+        brif v10, block1, block5
+
+    block5:
+        v11 = get_stack_pointer.i64 
+        v12 = load.i64 notrap aligned v0+48
+        v13 = icmp ult v11, v12
+        brif v13, block1, block3
+
+    block1 cold:
+        v14 = func_addr.i64 fn0
+        v15 = iconst.i64 -9223372036854775806
+        v16 = call fn1(v0, v14, v15)  ; v15 = -9223372036854775806
+        brif v16, block2, block3
+
+    block2 cold:
+        v17 = iconst.i64 1
+        return v17  ; v17 = 1
+
+    block3:
+        v18 = load.i64 notrap aligned v1
+        v19 = iconst.i64 1
+        v20 = band v18, v19  ; v19 = 1
+        brif v20, block9, block10
+
+    block10:
+        v21 = load.i32 notrap aligned v18
+        v22 = iconst.i32 -1
+        v23 = iadd v21, v22  ; v22 = -1
+        v24 = iconst.i32 0x7fff_fffe
+        v25 = icmp ult v23, v24  ; v24 = 0x7fff_fffe
+        brif v25, block6, block7
+
+    block6:
+        v26 = iconst.i32 1
+        v27 = iadd.i32 v21, v26  ; v26 = 1
+        store notrap aligned v27, v18
+        jump block9
+
+    block7:
+        brif.i32 v21, block8, block9
+
+    block8 cold:
+        call fn2(v0, v18)
+        jump block9
+
+    block9:
+        return v18
+    }
+    ");
+}
+
+#[test]
+fn a_fast_set_stores_and_releases_the_old_value() {
+    let fast = clif(SET, "f");
+    assert_eq!(slot_accesses(&fast), (1, 1), "{fast}");
+    assert_eq!(calls_to(&fast, "eml_rt_decref_slow"), 1, "{fast}");
+    assert_eq!(lines_with(&fast, "eml_x_"), 0, "{fast}");
+    insta::assert_snapshot!(fast, @"
+    function %f:f(i64, i64, i64) -> i64 tail {
+        sig0 = (i64, i64, i64) -> i64 tail
+        sig1 = (i64, i64, i64) -> i64 tail
+        sig2 = (i64, i64) c
+        sig3 = (i64, i64) c
+        fn0 = colocated %f:f sig0
+        fn1 = colocated %eml$raise sig1
+        fn2 = %eml_rt_decref sig2
+        fn3 = %eml_rt_decref_slow sig3
+
+    block0(v0: i64, v1: i64, v2: i64):
+        v3 = load.i64 notrap aligned v0+72
+        v4 = iconst.i64 -1
+        v5 = iadd v3, v4  ; v4 = -1
+        store notrap aligned v5, v0+72
+        v6 = iconst.i64 0
+        v7 = icmp slt v5, v6  ; v6 = 0
+        brif v7, block1, block4
+
+    block4:
+        v8 = load.i64 notrap aligned v0+40
+        v9 = load.i32 notrap aligned v8
+        v10 = iconst.i32 0
+        v11 = icmp ne v9, v10  ; v10 = 0
+        brif v11, block1, block5
+
+    block5:
+        v12 = get_stack_pointer.i64 
+        v13 = load.i64 notrap aligned v0+48
+        v14 = icmp ult v12, v13
+        brif v14, block1, block3
+
+    block1 cold:
+        v15 = func_addr.i64 fn0
+        v16 = iconst.i64 -9223372036854775806
+        v17 = call fn1(v0, v15, v16)  ; v16 = -9223372036854775806
+        brif v17, block2, block3
+
+    block2 cold:
+        call fn2(v0, v2)
+        v18 = iconst.i64 1
+        return v18  ; v18 = 1
+
+    block3:
+        v19 = load.i64 notrap aligned v1
+        store.i64 notrap aligned v2, v1
+        v20 = iconst.i64 1
+        v21 = band v19, v20  ; v20 = 1
+        brif v21, block9, block10
+
+    block10:
+        v22 = load.i32 notrap aligned v19
+        v23 = iconst.i32 -2
+        v24 = iadd v22, v23  ; v23 = -2
+        v25 = iconst.i32 0x7fff_fffd
+        v26 = icmp ult v24, v25  ; v25 = 0x7fff_fffd
+        brif v26, block6, block7
+
+    block6:
+        v27 = iconst.i32 -1
+        v28 = iadd.i32 v22, v27  ; v27 = -1
+        store notrap aligned v28, v19
+        jump block9
+
+    block7:
+        brif.i32 v22, block8, block9
+
+    block8 cold:
+        call fn3(v0, v19)
+        jump block9
+
+    block9:
+        v29 = iconst.i64 1
+        return v29  ; v29 = 1
+    }
+    ");
+}
+
+#[test]
+fn a_fast_swap_touches_no_count() {
+    let fast = clif(SWAP, "f");
+    assert_eq!(slot_accesses(&fast), (1, 1), "{fast}");
+    assert_eq!(calls_to(&fast, "eml_rt_dup_slow"), 0, "{fast}");
+    assert_eq!(calls_to(&fast, "eml_rt_decref_slow"), 0, "{fast}");
+    assert_eq!(lines_with(&fast, "eml_x_"), 0, "{fast}");
+    insta::assert_snapshot!(fast, @"
+    function %f:f(i64, i64, i64) -> i64 tail {
+        sig0 = (i64, i64, i64) -> i64 tail
+        sig1 = (i64, i64, i64) -> i64 tail
+        sig2 = (i64, i64) c
+        fn0 = colocated %f:f sig0
+        fn1 = colocated %eml$raise sig1
+        fn2 = %eml_rt_decref sig2
+
+    block0(v0: i64, v1: i64, v2: i64):
+        v3 = load.i64 notrap aligned v0+72
+        v4 = iconst.i64 -1
+        v5 = iadd v3, v4  ; v4 = -1
+        store notrap aligned v5, v0+72
+        v6 = iconst.i64 0
+        v7 = icmp slt v5, v6  ; v6 = 0
+        brif v7, block1, block4
+
+    block4:
+        v8 = load.i64 notrap aligned v0+40
+        v9 = load.i32 notrap aligned v8
+        v10 = iconst.i32 0
+        v11 = icmp ne v9, v10  ; v10 = 0
+        brif v11, block1, block5
+
+    block5:
+        v12 = get_stack_pointer.i64 
+        v13 = load.i64 notrap aligned v0+48
+        v14 = icmp ult v12, v13
+        brif v14, block1, block3
+
+    block1 cold:
+        v15 = func_addr.i64 fn0
+        v16 = iconst.i64 -9223372036854775806
+        v17 = call fn1(v0, v15, v16)  ; v16 = -9223372036854775806
+        brif v17, block2, block3
+
+    block2 cold:
+        call fn2(v0, v2)
+        v18 = iconst.i64 1
+        return v18  ; v18 = 1
+
+    block3:
+        v19 = load.i64 notrap aligned v1
+        store.i64 notrap aligned v2, v1
+        return v19
+    }
+    ");
+}
+
+/// 値として使う`get`の包む関数も、エントリを呼ばない (docs/spec/native.mdの「行の下ろし方」)。
+#[test]
+fn a_get_used_as_a_value_is_inline() {
+    let fast = clif(GET_VALUE, "main$extern0");
+    assert_eq!(slot_accesses(&fast), (1, 0), "{fast}");
+    assert_eq!(lines_with(&fast, "eml_x_"), 0, "{fast}");
+    assert_eq!(calls_to(&fast, "eml_rt_dup_slow"), 1, "{fast}");
+    insta::assert_snapshot!(fast, @"
+    function %f:main$extern0(i64, i64) -> i64 tail {
+        sig0 = (i64, i64) -> i64 tail
+        sig1 = (i64, i64, i64) -> i64 tail
+        sig2 = (i64, i64) c
+        sig3 = (i64, i64) c
+        fn0 = colocated %f:main$extern0 sig0
+        fn1 = colocated %eml$raise sig1
+        fn2 = %eml_rt_dup_slow sig2
+        fn3 = %eml_rt_decref_slow sig3
+
+    block0(v0: i64, v1: i64):
+        v2 = load.i64 notrap aligned v0+72
+        v3 = iconst.i64 -1
+        v4 = iadd v2, v3  ; v3 = -1
+        store notrap aligned v4, v0+72
+        v5 = iconst.i64 0
+        v6 = icmp slt v4, v5  ; v5 = 0
+        brif v6, block1, block4
+
+    block4:
+        v7 = load.i64 notrap aligned v0+40
+        v8 = load.i32 notrap aligned v7
+        v9 = iconst.i32 0
+        v10 = icmp ne v8, v9  ; v9 = 0
+        brif v10, block1, block5
+
+    block5:
+        v11 = get_stack_pointer.i64 
+        v12 = load.i64 notrap aligned v0+48
+        v13 = icmp ult v11, v12
+        brif v13, block1, block3
+
+    block1 cold:
+        v14 = func_addr.i64 fn0
+        v15 = iconst.i64 -9223372036854775806
+        v16 = call fn1(v0, v14, v15)  ; v15 = -9223372036854775806
+        brif v16, block2, block3
+
+    block2 cold:
+        v17 = iconst.i64 0
+        return v17  ; v17 = 0
+
+    block3:
+        v18 = load.i64 notrap aligned v1
+        v19 = iconst.i64 1
+        v20 = band v18, v19  ; v19 = 1
+        brif v20, block9, block10
+
+    block10:
+        v21 = load.i32 notrap aligned v18
+        v22 = iconst.i32 -1
+        v23 = iadd v21, v22  ; v22 = -1
+        v24 = iconst.i32 0x7fff_fffe
+        v25 = icmp ult v23, v24  ; v24 = 0x7fff_fffe
+        brif v25, block6, block7
+
+    block6:
+        v26 = iconst.i32 1
+        v27 = iadd.i32 v21, v26  ; v26 = 1
+        store notrap aligned v27, v18
+        jump block9
+
+    block7:
+        brif.i32 v21, block8, block9
+
+    block8 cold:
+        call fn2(v0, v18)
+        jump block9
+
+    block9:
+        v29 = iconst.i64 1
+        v30 = band.i64 v18, v29  ; v29 = 1
+        brif v30, block11, block12
+
+    block11:
+        v31 = iconst.i64 1
+        v32 = sshr.i64 v18, v31  ; v31 = 1
+        jump block13(v32)
+
+    block12:
+        v33 = load.i64 notrap aligned v18+8
+        jump block13(v33)
+
+    block13(v28: i64):
+        v34 = iconst.i64 1
+        v35 = band.i64 v18, v34  ; v34 = 1
+        brif v35, block17, block18
+
+    block18:
+        v36 = load.i32 notrap aligned v18
+        v37 = iconst.i32 -2
+        v38 = iadd v36, v37  ; v37 = -2
+        v39 = iconst.i32 0x7fff_fffd
+        v40 = icmp ult v38, v39  ; v39 = 0x7fff_fffd
+        brif v40, block14, block15
+
+    block14:
+        v41 = iconst.i32 -1
+        v42 = iadd.i32 v36, v41  ; v41 = -1
+        store notrap aligned v42, v18
+        jump block17
+
+    block15:
+        brif.i32 v36, block16, block17
+
+    block16 cold:
+        call fn3(v0, v18)
+        jump block17
+
+    block17:
+        return v28
+    }
+    ");
+}
+
+#[test]
+fn checked_calls_the_entries() {
+    for (text, symbol) in [
+        (GET, "eml_x_HeapGet"),
+        (SET, "eml_x_HeapSet"),
+        (SWAP, "eml_x_HeapSwap"),
+    ] {
+        let checked = clif_checked(text, "f");
+        assert_eq!(calls_to(&checked, symbol), 1, "{checked}");
+        assert_eq!(slot_accesses(&checked), (0, 0), "{checked}");
+        assert_eq!(calls_to(&checked, "eml_rt_dup_slow"), 0, "{checked}");
+        assert_eq!(calls_to(&checked, "eml_rt_decref_slow"), 0, "{checked}");
+    }
+    insta::assert_snapshot!(clif_checked(SET, "f"), @"
+    function %f:f(i64, i64, i64) -> i64 tail {
+        sig0 = (i64, i64, i64) -> i64 tail
+        sig1 = (i64, i64, i64) -> i64 tail
+        sig2 = (i64, i64) c
+        sig3 = (i64, i64) c
+        sig4 = (i64, i64, i64) -> i64 c
+        fn0 = colocated %f:f sig0
+        fn1 = colocated %eml$raise sig1
+        fn2 = %eml_rt_audit_count sig2
+        fn3 = %eml_rt_decref sig3
+        fn4 = %eml_x_HeapSet sig4
+
+    block0(v0: i64, v1: i64, v2: i64):
+        v3 = load.i64 notrap aligned v0+72
+        v4 = iconst.i64 -1
+        v5 = iadd v3, v4  ; v4 = -1
+        store notrap aligned v5, v0+72
+        v6 = iconst.i64 0
+        v7 = icmp slt v5, v6  ; v6 = 0
+        brif v7, block1, block4
+
+    block4:
+        v8 = load.i64 notrap aligned v0+40
+        v9 = load.i32 notrap aligned v8
+        v10 = iconst.i32 0
+        v11 = icmp ne v9, v10  ; v10 = 0
+        brif v11, block1, block5
+
+    block5:
+        v12 = get_stack_pointer.i64 
+        v13 = load.i64 notrap aligned v0+48
+        v14 = icmp ult v12, v13
+        brif v14, block1, block3
+
+    block1 cold:
+        v15 = func_addr.i64 fn0
+        v16 = iconst.i64 -9223372036854775806
+        v17 = call fn1(v0, v15, v16)  ; v16 = -9223372036854775806
+        brif v17, block2, block3
+
+    block2 cold:
+        v18 = iconst.i64 2
+        call fn2(v0, v18)  ; v18 = 2
+        call fn3(v0, v2)
+        v19 = iconst.i64 1
+        return v19  ; v19 = 1
+
+    block3:
+        v20 = call fn4(v0, v1, v2)
+        return v20
+    }
+    ");
+}

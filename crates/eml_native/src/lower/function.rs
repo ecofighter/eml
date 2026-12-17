@@ -342,6 +342,16 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
                 var,
                 rhs:
                     Rhs::Extern {
+                        ext: ExternRef::Std(ext),
+                        args,
+                    },
+            } if let Lowering::Cell(cell) = rows::lowering(*ext) => {
+                self.cell_row(block, position, *var, *ext, cell, args);
+            }
+            StmtKind::Let {
+                var,
+                rhs:
+                    Rhs::Extern {
                         ext: ExternRef::C(id),
                         args,
                     },

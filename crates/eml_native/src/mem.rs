@@ -456,6 +456,17 @@ pub fn counter_store(b: &mut FunctionBuilder, counter: Value, n: Value) {
     b.ins().atomic_store(MemFlagsData::trusted(), n, counter);
 }
 
+/// `Std.Heap.Ref`の語`slot`が指すslotの値。語はchunkの語にslotのずれを足した番地なので、ずれ0で読む。速いコードは
+/// 語を確かめない。slotが生きていることは型の規則が守る (docs/spec/object-model.mdの「`unsafe` の核」のT19)。
+pub fn slot_load(b: &mut FunctionBuilder, slot: Value) -> Value {
+    b.ins().load(types::I64, MemFlagsData::trusted(), slot, 0)
+}
+
+/// `slot`が指すslotに`v`を置く。
+pub fn slot_store(b: &mut FunctionBuilder, slot: Value, v: Value) {
+    b.ins().store(MemFlagsData::trusted(), v, slot, 0);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

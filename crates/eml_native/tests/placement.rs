@@ -265,8 +265,9 @@ fn every_inline_access_has_its_audit() {
     // `lower/audit.rs`を通してそれぞれの読み書きの前に監査を置く (docs/spec/native.mdの「検査モード」)。ガードした行の
     // 補助 (`guarded_helpers`) を名指すのは`lower/guarded.rs`だけで、監査を置かず、検査モードではエントリを呼ぶ腕だけを
     // 通る。両方の一覧にある補助 (`load_rc`など) は、ほかのmoduleも名指してよい。片方にだけある補助は、もう片方の
-    // moduleが名指さない
+    // moduleが名指さない。セルの行の補助 (`cell_helpers`) も同じ形で、名指すのは`lower/rows.rs`だけである
     let guarded_helpers = ["length", "load_byte", "load_word", "load_rc", "store_word"];
+    let cell_helpers = ["slot_load", "slot_store"];
     let audited = [
         "load_rc",
         "store_rc",
@@ -278,7 +279,12 @@ fn every_inline_access_has_its_audit() {
         "load_box",
         "is_big_int",
     ];
-    let mut helpers: Vec<&str> = audited.iter().chain(&guarded_helpers).copied().collect();
+    let mut helpers: Vec<&str> = audited
+        .iter()
+        .chain(&guarded_helpers)
+        .chain(&cell_helpers)
+        .copied()
+        .collect();
     helpers.sort_unstable();
     helpers.dedup();
     let guarded_only: Vec<&str> = guarded_helpers
@@ -369,6 +375,43 @@ fn every_inline_access_has_its_audit() {
             .iter()
             .all(|call| count(&guarded.code, call, false) == 0),
         "lower/guarded.rs emits no audit ({NATIVE})"
+    );
+    // `lower/rows.rs`が名指す物体の補助は、ちょうどセルの行の補助である。ほかのmoduleはそれを名指さない。検査モードは
+    // セルの行を呼ぶ腕で下ろし、インラインの読み書きに着かない (docs/spec/native.mdの「行の下ろし方」)
+    let rows = sources
+        .iter()
+        .find(|source| source.path == "lower/rows.rs")
+        .expect("lower/rows.rs exists");
+    let used: Vec<&str> = helpers
+        .iter()
+        .copied()
+        .filter(|helper| named(rows, helper))
+        .collect();
+    assert_eq!(
+        used, cell_helpers,
+        "lower/rows.rs names only the mem.rs helpers of cell rows ({NATIVE})"
+    );
+    let others: Vec<&str> = sources
+        .iter()
+        .filter(|source| source.path != "lower/rows.rs")
+        .filter(|source| cell_helpers.iter().any(|helper| named(source, helper)))
+        .map(|source| source.path.as_str())
+        .collect();
+    assert!(
+        others.is_empty(),
+        "{others:?} name the helpers of cell rows ({NATIVE})"
+    );
+    assert!(
+        fn_body(&rows.code, "cell_row").starts_with(
+            "{if self.imports.checked{self.called_row(block,position,var,ext,args);return;}"
+        ),
+        "cell_row starts with the checked mode's call arm ({NATIVE})"
+    );
+    assert!(
+        ["audit::", "self.audit(", "self.count("]
+            .iter()
+            .all(|call| count(&rows.code, call, false) == 0),
+        "lower/rows.rs emits no audit ({NATIVE})"
     );
 }
 
@@ -772,7 +815,7 @@ fn the_clock_has_one_store_site() {
         1,
         "mem::tick stores the clock once ({NATIVE})"
     );
-    // ストアの命令を出す所は`heap_stores_have_four_sites`が数える。ここでは、時計の位置にストアする補助が`tick`だけである
+    // ストアの命令を出す所は`heap_stores_have_five_sites`が数える。ここでは、時計の位置にストアする補助が`tick`だけである
     // ことを、ストアの命令の行き先で確かめる
     let clock_stores: Vec<&str> = sources
         .iter()
@@ -863,12 +906,13 @@ fn the_clock_is_read_at_two_sites() {
     );
 }
 
-/// 生成したコードがヒープの物体へ書く所は4つである。インラインの`dup`と`decref`の数のストア (`lower/rc.rs`)、
+/// 生成したコードがヒープの物体へ書く所は5つである。インラインの`dup`と`decref`の数のストア (`lower/rc.rs`)、
 /// 割り当てた直後の`con`とクロージャの欄のストア (`alloc_con`)、reuseした`con`の欄のストア (`lower/data.rs`)、
-/// 速いコードのガードした`Set`の行の要素のストア (`lower/guarded.rs`) である (docs/spec/native.mdの「検査モード」)。
-/// ストアの命令の数と、それを出す補助を呼ぶ所の数を両方固定するので、5つ目の所を足すとこのテストが落ちる。
+/// 速いコードのガードした`Set`の行の要素のストア (`lower/guarded.rs`)、速いコードのセルの行のslotのストア
+/// (`lower/rows.rs`) である (docs/spec/native.mdの「検査モード」)。ストアの命令の数と、それを出す補助を呼ぶ所の数を
+/// 両方固定するので、6つ目の所を足すとこのテストが落ちる。
 #[test]
-fn heap_stores_have_four_sites() {
+fn heap_stores_have_five_sites() {
     let sources = native();
     let code = |path: &str| {
         &sources
@@ -890,10 +934,10 @@ fn heap_stores_have_four_sites() {
         })
         .filter(|&(_, n)| n > 0)
         .collect();
-    // `mem.rs`の4つのうち1つは時計のストアで、ヒープの物体には書かない。それは`the_clock_has_one_store_site`が数える
+    // `mem.rs`の5つのうち1つは時計のストアで、ヒープの物体には書かない。それは`the_clock_has_one_store_site`が数える
     assert_eq!(
         found,
-        [("mem.rs", 4), ("thunk.rs", 1)],
+        [("mem.rs", 5), ("thunk.rs", 1)],
         "store instructions are emitted in {found:?} ({NATIVE})"
     );
     // アトミックな命令が書くのは`Std.Atomic`の数の表の欄で、ヒープの物体ではない。出すのは`mem.rs`の3つの補助だけで、
@@ -933,7 +977,7 @@ fn heap_stores_have_four_sites() {
             "{helper} is named only by its definition and its one call ({NATIVE})"
         );
     }
-    for helper in ["store_field", "store_rc", "store_word"] {
+    for helper in ["store_field", "store_rc", "store_word", "slot_store"] {
         assert_eq!(
             count(fn_body(code("mem.rs"), helper), "ins().store(", false),
             1,
@@ -946,23 +990,28 @@ fn heap_stores_have_four_sites() {
         1,
         "thunk.rs stores only into argv ({NATIVE})"
     );
-    let calls: Vec<(&str, usize, Vec<String>)> =
-        ["mem::store_rc(", "mem::store_field(", "mem::store_word("]
-            .into_iter()
-            .map(|call| {
-                (
-                    call,
-                    total(&sources, call),
-                    files_with(&sources, call, false),
-                )
-            })
-            .collect();
+    let calls: Vec<(&str, usize, Vec<String>)> = [
+        "mem::store_rc(",
+        "mem::store_field(",
+        "mem::store_word(",
+        "mem::slot_store(",
+    ]
+    .into_iter()
+    .map(|call| {
+        (
+            call,
+            total(&sources, call),
+            files_with(&sources, call, false),
+        )
+    })
+    .collect();
     assert_eq!(
         calls,
         [
             ("mem::store_rc(", 1, vec!["lower/rc.rs".to_string()]),
             ("mem::store_field(", 1, vec!["lower/data.rs".to_string()]),
-            ("mem::store_word(", 1, vec!["lower/guarded.rs".to_string()])
+            ("mem::store_word(", 1, vec!["lower/guarded.rs".to_string()]),
+            ("mem::slot_store(", 1, vec!["lower/rows.rs".to_string()])
         ],
         "the heap store helpers are called once each ({NATIVE})"
     );
@@ -972,6 +1021,7 @@ fn heap_stores_have_four_sites() {
         ("store_rc", "lower/rc.rs"),
         ("store_field", "lower/data.rs"),
         ("store_word", "lower/guarded.rs"),
+        ("slot_store", "lower/rows.rs"),
     ] {
         let n: usize = sources
             .iter()
