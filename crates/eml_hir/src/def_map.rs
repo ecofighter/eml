@@ -1029,8 +1029,8 @@ pub(crate) fn private_name(
     ))
 }
 
-/// Prelude から、処理系が役割で引く item を名前で引く。`pub` によらない。Prelude は処理系と一緒に配るソースなので、
-/// 見つからなければ panic する。`run_heap`は、`Std.Heap`を読み込んだときだけ引く。
+/// Preludeから、処理系が役割で引くitemを名前で引く。`pub`によらない。Preludeは処理系と一緒に配るソースなので、
+/// 見つからなければpanicする。`run_heap`は、`Std.Heap`を読み込んだときだけ引く。
 fn lang_items(scopes: &[ModuleScope]) -> LangItems {
     let prelude = &scopes[0];
     let type_item = |name: &str| match prelude.types.get(name).and_then(|names| names.first()) {
