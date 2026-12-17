@@ -2033,6 +2033,86 @@ main () =
 - `eml repl`は、SIGTERMもWindowsの閉じることとシャットダウンも受けず、OSの既定の動作でプロセスが終わる。`Signal.wait Interrupt`はREPLでも使える
 - Windows でコンソールを閉じた後は、コンソールへの書き込みと読みが失敗しうる。そのときは先に起きた誤りで run が終わる (書き込みの誤りなら終了コード 1)。出力をファイルか pipe に向けていれば、`Terminate` の後も 143 かプログラムの終了コードで終わる
 
+## `Std.Test`
+
+`Std.Test`は、テストを書くためのライブラリである。`extern`を使わず、`Std.List`、`Std.String`、`Std.Env`の上にemlで書いてある。テストのファイルはエントリのファイルで、`main`が明示したテストの列に`Test.run`をかける。
+
+```haskell
+import Std.Test
+
+render : List Int -> String
+render xs = match xs with
+  | Nil -> ""
+  | x :: rest -> "let x" ++ show x ++ " = " ++ show x ++ "\n" ++ render rest
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  Test.run
+    [ Test.test "sum" (fn () -> Test.check_eq "1 + 2" 3 (1 + 2))
+    , Test.test "render" (fn () ->
+        Test.check_text "two lets" """
+          let x1 = 1
+          let x2 = 9
+
+          """ (render [1, 2]))
+    ]
+```
+
+このファイルは次を書き、終了コード1で終わる。
+
+```
+FAIL render: two lets
+  line 2 differs
+  expected: "let x2 = 9"
+  actual:   "let x2 = 2"
+  actual text:
+  | let x1 = 1
+  | let x2 = 2
+  |
+test result: FAILED. 1 passed; 1 failed
+```
+
+| 名前 | 型 | 実装 |
+|---|---|---|
+| `Check` | 操作`failed : String -> List String -> Unit`を持つエフェクト | eml |
+| `Test` | 抽象のデータ型。名前と本体`Unit -> <Check, IO, Panic> Unit`を持つ | eml |
+| `test` | `String -> (Unit -> <Check, IO, Panic> Unit) -> Test` | eml |
+| `check` | `String -> Bool -> <Check> Unit` | eml |
+| `check_eq` | `(Eq a, Show a) => String -> a -> a -> <Check> Unit` | eml |
+| `check_text` | `String -> String -> String -> <Check, Panic> Unit` | eml |
+| `run` | `List Test -> <IO, Panic> Unit` | eml |
+
+- `failed label details`は、ラベル`label`と詳しい行`details`の失敗を知らせる。`run`がこの操作を扱い、失敗の記録をすぐ書いて数え、テストを再開する。再開するので、1つのテストが失敗をいくつも記録でき、panicや実行が止まる前に書いた記録も残る。利用者が自分の確かめを書くときは、`Test.failed`を直接呼ぶ
+- `check label ok`は、`ok`が`False`なら`failed label []`を起こす
+- `check_eq label expected actual`は、2つの値が等しくなければ`failed label ["expected: " ++ show expected, "actual:   " ++ show actual]`を起こす。期待の値が先で、実際の値が後である。実際の値を最後の引数にしたのは、`xs |> check_eq "tokens" [...]`と書けるようにするためである
+- `check_text label expected actual`は、2つの文字列を、改行を正規化せずにそのまま比べる。違えば、両方を`String.split "\n"`で行に分け、最初に違う行`n` (1から数える) を探す。記録する詳しい行は、`line n differs`、`expected: <行>`、`actual:   <行>`、`actual text:`、実際の文字列の各行である。`<行>`はその行の`show`で、行がなければ`end of text`である。実際の各行は`| <行>`の形にし、空の行は`|`だけにする
+  - 実際の全文を書くのは、インラインの`"""`の期待値にそのまま貼れるようにするためである。想定するのは、テストのファイルに直接書ける大きさの出力である
+  - `"""`の値は最後の改行を持たない ([字句](lexical.md)の「複数行の文字列」)。改行で終わる期待値は、閉じる`"""`の前に空の行を書く
+- 本体のrowは`<Check, IO, Panic>`に固定し、閉じる。閉じた本体と開いた本体を1つの列に並べられるようにするためである。rowがこれより小さい本体は、そのまま渡せる。ラムダ、`<Check, Panic>`のような閉じたrowのトップレベルの関数、`<Check | e>`の開いたrowの関数がこれに当たる。このrowから次のことが決まる
+  - 本体は、自分で`run_heap`を呼び、その中で確かめてよい (上の「`Std.Heap`」)
+  - rowに`Async`がないので、本体は`Std.Async`を使えない
+  - `par`の子のrowは`<Panic>`なので、子は`Check`を起こせない (上の「`Std.Par`」)
+  - 本体が`exit`を呼ぶと、要約の行を書かずにプログラムが終わる
+  - 本体は、標準出力に書いた行をどれも改行で終える。終えない行は、次の記録か要約の行とつながる
+- `test name body`はテストの値を作る。テストの列は実行時に作ってよい。`Test`は`pub abstract`で、コンストラクタを隠すので、後で欄を足せる。本体は普通の (`Unr`の) 矢印なので、捕まえられるのは`Unr`の値だけである。`Lin`の資源は本体の中で開く
+- `run tests`は、テストを列の順に1つずつ走らせる。通ったテストには何も書かない。1つでも失敗を記録したテストと、`Panic`を起こしたテストが失敗である
+  - テストごとに、`Check`のhandlerを`try_panic`の外に置く。panicの前に書いた記録は残り、失敗の数に入る。捕まえた`Panic`は`FAIL <名前>: panicked: <文言>`と書き、次のテストに進む
+  - 名前、ラベル、詳しい行、panicの文言の中の改行は、2文字の`\n`にして書く。記録がいつも下の約束の形の行になり、要約の行を偽れないようにするためである
+  - 最後に要約の行を書く。失敗がなければ`()`を返し、あれば`exit 1`する。`run []`は`test result: ok. 0 passed; 0 failed`を書いて戻る。rowの`Panic`は、数の`+`と`Env.args`のためである
+  - 成功で`exit 0`しないのは、通ったテストのファイルのrunを、普通に成功したrunとして終わらせるためである。`exit`で終わるrunは終わりの確かめをしない ([ネイティブの実行系](native.md)の「実行の始めと終わり」)。成功でも`exit`すると、検査モード (`eml run --debug-heap`とUIテスト) の不変条件と漏れの検査が、テストのファイルにかからなくなる。`main`は`Test.run [...]`で終わり、その後に何もしない。`run`の後に標準出力へ書いたファイルは、要約の行が最後でなくなり、下の通る条件で落ちる
+  - `run`が捕まえないものは、`try_panic`と同じである (上の「`try_panic`」)。IOの失敗、`exit`、深さとメモリの上限は、そのテストの中でrunを終える
+- `--uncaught`は予約した引数である。`Env.args ()`にちょうど`--uncaught`があれば、`run`は`try_panic`を使わない。最初の`Panic`が位置つきの実行時エラーとしてrunを終える。終了コードは1で、要約の行は書かない。ほかの引数は無視するので、テストのファイルは自分の引数を取れるが、`--uncaught`という文字列は使えない。引数にしたのは、ファイルを書き換えずに`eml run x.em --uncaught`で走らせ直せるようにするためである
+- まとまりを作る関数はない。テストのエントリのファイル1つが1つのまとまりで、列は`List.append`でつなぐ
+- テストのファイルは`import Std.Test`か`import Std.Test (…)`と書き、`import Test`とは書かない。`Std.`の形はいつも標準ライブラリを指し、利用者の根を読まない。`import Test`の形では、同じ根に`Test.em`があると標準ライブラリが黙って隠れ、`test.em`があるとE1026になる ([モジュールと名前解決](modules.md)の「標準ライブラリ」)
+
+出力の約束は次のとおりである。テストのファイルを走らせる道具 (走らせ手) が頼るのは、この約束だけである。
+
+- 書く先は標準出力だけである。標準エラーには、実行系が書くものだけが出る。バッファした標準出力と標準エラーの間では、書いた順が決まらないためである
+- 失敗の記録は、1行の`FAIL <テストの名前>: <ラベル>`と、それに続く0行以上の詳しい行である。詳しい行は空白2つで始まる。読む側は`FAIL `の行を数えてよいが、詳しい行の数と文に頼らない
+- 要約の行は`run`が書く最後の行で、`test result: ok. <p> passed; 0 failed`か`test result: FAILED. <p> passed; <f> failed`である。正規表現では`^test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed$`になる。数は確かめの数でなくテストの数である。1つのテストが失敗をいくつも記録しうるので、確かめの数からは通ったテストと失敗したテストを数えられないためである
+- 終了コードは、すべて通れば0、そうでなければ1である
+- 走らせ手は、子が普通に終わり、終了コードが0で、標準出力の最後の行が`^test result: ok\. [0-9]+ passed; 0 failed$`に合うときだけファイルを通す。終了コードの1は実行時エラーと同じだが、通る条件は0を求めるので困らない。最後の行が`FAILED`の形なら確かめが失敗した、そうでなければ落ちたと報告できるが、これは目安である。本体が落ちる前に書いた出力が残っていることがあるためである
+
 ## 実行時エラー
 
 標準ライブラリのexternの誤りの文言は次のとおりである。I/Oの失敗の理由は`not found`、`permission denied`、`not available`、`I/O error`のどれかである。ただし`Std.Net`、`Std.Stream`、`Std.Exec`のdriverの誤りは、OSの誤りの表示を理由にする。位置はexternを呼んだ所で、標準ライブラリの関数の中のexternなら`<std>/…`の位置になる。`Async.await`が起こし直したタスクの失敗は、タスクの中の文言を保つ。捕まえなければ根まで届いて根の失敗になり、位置を持たない(上の「`Std.Async`」)。

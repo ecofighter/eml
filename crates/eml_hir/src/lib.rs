@@ -67,6 +67,7 @@ pub const STD: &[(&str, &str)] = &[
     ("Tls.em", include_str!("../../../std/Tls.em")),
     ("Http.em", include_str!("../../../std/Http.em")),
     ("Gui.em", include_str!("../../../std/Gui.em")),
+    ("Test.em", include_str!("../../../std/Test.em")),
 ];
 
 /// Prelude のソース。標準ライブラリの Prelude を差し替えるテストが、本文に宣言を足すのに使う。

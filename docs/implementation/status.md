@@ -50,6 +50,7 @@
 - REPLの`eml repl`: ネイティブのコードで動き、次を備える。入力をまたいで定義と`let`の束縛を残すセッション、定義し直し、実行時エラーと割り込みの後の回復、`:load` / `:reload` / `:type`、型に従う結果の表示器 (予算と深さと長さの上限、幅に合わせた整形) ([REPLの端末](../spec/repl.md)、[ネイティブの実行系](../spec/native.md)の「セッション」)
 - ネイティブのコードが動くスケジューラ: `eml_sched`にあり、エンジンなしでもテストする。ネイティブのコードはこのスケジューラの上で動く ([スケジューラ](../spec/scheduler.md))
 - シグナル: `Std.Signal`の`wait`で、タスクがCtrl-CとSIGTERMを待てる。待つタスクがなければ、`eml run`はCtrl-Cで終了コード130、SIGTERMで143で終わる ([標準ライブラリ](../spec/stdlib.md)の「`Std.Signal`」)
+- テストのライブラリ: `Std.Test`は、`extern`を使わずemlで書いたテストの核である。`test`でテストを作り、`check`、`check_eq`、`check_text`で確かめ、`run`が列を走らせて失敗の記録と要約の行を書く ([標準ライブラリ](../spec/stdlib.md)の「`Std.Test`」)
 - ブロックの中の`var`と代入`x <- e`、添字の読み`x[i]`と書き込み`x[i] <- e`、Preludeの`for`と`while` ([式](../spec/expressions.md)の「`var`」、[標準ライブラリ](../spec/stdlib.md)の「`for` と `while`」)
 - 可変参照: `Std.Heap`の`run_heap`は、新しい領域で本体を走らせる。`new`はその領域にセル`Ref h a`を作り、`get`、`set`、`swap`はセルを読み書きする。`run_heap`は適用の頭でだけ使え (E2025)、領域の値は適用の外へ出せない (E2024) ([標準ライブラリ](../spec/stdlib.md)の「`Std.Heap`」、[型とKind](../spec/types.md)の「`run_heap`の適用」)
 - 線形性、持ち越し規則、網羅性の検査。`fail`や`exit`のような戻らない呼び出しで終わる経路では、消費しない`Lin`の値を手放さなくてよい ([線形性](../spec/linearity.md)の「暗黙の後始末」)

@@ -545,7 +545,7 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
   - `data/`: `data`、コンストラクタ、`match`、パターン
   - `files/`: `FileIn.FileIn` と `FileIn.open` / `FileIn.read_all` / `FileIn.close`、`FileOut` の書き込みと書き出し、中断のときの `FileIn` と `FileOut` の解放、ファイルの実行時エラー
   - `modules/`: import、修飾した名前、`pub`、Prelude と標準ライブラリの修飾。ディレクトリのテストを置く
-  - `std/`: 標準ライブラリの関数 ([標準ライブラリ](../spec/stdlib.md))。`List`、`String`、`Env`、`Stdin`、`Fs.read_text` と `write_text`、`FileIn.read_line`、`Proc`、`eprintln`、`Yield`、`Fail`、`State`、`Iter`、文字列の核の実行時エラー。std のモジュールと同じ名前のテスト (`yield.em` など) は `std_` を頭に付ける。エントリのファイルが `yield.em` だと、`import Yield` がユーザーの根で大文字小文字だけが違うファイルを見つけて E1026 になり、標準ライブラリに進まないためである ([モジュールと名前解決](../spec/modules.md) の「標準ライブラリ」)
+  - `std/`: 標準ライブラリの関数 ([標準ライブラリ](../spec/stdlib.md))。`List`、`String`、`Env`、`Stdin`、`Fs.read_text`と`write_text`、`FileIn.read_line`、`Proc`、`eprintln`、`Yield`、`Fail`、`State`、`Iter`、`Std.Test` (`std_test*.em`)、文字列の核の実行時エラー。stdのモジュールと同じ名前のテスト (`yield.em`など) は`std_`を頭に付ける。エントリのファイルが`yield.em`だと、`import Yield`がユーザーの根で大文字小文字だけが違うファイルを見つけてE1026になり、標準ライブラリに進まないためである ([モジュールと名前解決](../spec/modules.md)の「標準ライブラリ」)
   - `arrays/`: 配列の組み立て、読み書き、範囲外の添字、共有した配列の書き込み
   - `unboxed/`: `UnboxedArray` と `MutUnboxedArray` の組み立て、読み書き、変換、範囲外の添字
   - `chars/`: `Char` のリテラル、パターン、比較、表示と、`Std.Char` の変換と ASCII の判定

@@ -1,0 +1,45 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/std/std_test_fail.em
+---
+--- stdout ---
+FAIL two failures then resumes: list
+  expected: [1, 2]
+  actual:   [1, 3]
+FAIL two failures then resumes: bool
+FAIL two failures then resumes: string
+  expected: "a\"b"
+  actual:   "a\nb"
+still running after failures
+FAIL text: pretty
+  line 2 differs
+  expected: "  y"
+  actual:   "  z"
+  actual text:
+  | let x = 1
+  |   z
+  |
+FAIL short actual: short
+  line 3 differs
+  expected: "c"
+  actual:   end of text
+  actual text:
+  | a
+  | b
+FAIL long actual: long
+  line 2 differs
+  expected: end of text
+  actual:   "extra"
+  actual text:
+  | a
+  | extra
+FAIL detailed: custom
+  first detail
+  second\ndetail
+FAIL panics after a failure: before
+FAIL panics after a failure: panicked: division by zero
+FAIL name with\nnewline: label with\nnewline
+test result: FAILED. 2 passed; 7 failed
+--- stderr ---
+--- exit: 1 ---

@@ -1906,13 +1906,13 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("reuse", 8, 8, 0),
     ("runtime", 15, 15, 0),
     ("scripts", 5, 5, 1),
-    ("std", 46, 46, 2),
+    ("std", 49, 49, 2),
     ("strings", 12, 12, 0),
     ("tls", 8, 0, 0),
     ("unboxed", 7, 7, 0),
     ("unwind", 23, 23, 0),
     ("var", 17, 17, 0),
-    ("run-fail", 85, 48, 0),
+    ("run-fail", 86, 49, 0),
 ];
 
 /// ファイルを層から外す理由。
