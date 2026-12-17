@@ -41,7 +41,7 @@ pub(crate) struct Escape {
 /// 束縛の走査の状態。`binder`がoccursの検査で探す変数、`level`がその変数の深さである。
 struct LevelWalk<'t, 'c> {
     table: &'t Table<'c>,
-    binder: Binding,
+    binder: &'t Binding,
     level: u32,
     escaped: Vec<Token>,
 }
@@ -59,7 +59,7 @@ impl LevelWalk<'_, '_> {
         let ty = table.resolve(ty);
         match &table.shapes[ty.0 as usize] {
             TyShape::Var(var) => {
-                if matches!(self.binder, Binding::Ty(binder, _) if binder == *var) {
+                if matches!(self.binder, Binding::Ty(binder, _) if *binder == *var) {
                     return true;
                 }
                 let level = &table.ty_vars[var.0 as usize].level;
@@ -83,35 +83,44 @@ impl LevelWalk<'_, '_> {
         })
     }
 
+    /// 束縛済みの末尾をたどり、ラベルを並んだ順に見る。`resolved_labels`と違って、externのエフェクトの2つ目以降も見る。
+    /// externのエフェクトは型引数も範囲も持たないので、答えは変わらない。重複を落とす確認を、束縛のたびに払わずに済む。
     fn row(&mut self, row: &Row) -> bool {
         let table = self.table;
-        for label in table.resolved_labels(row) {
-            if table
-                .effect_levels
-                .get(&label.effect)
-                .is_some_and(|&level| level > self.level)
-            {
-                self.escape(Token::Effect(label.effect));
+        let mut row = row;
+        loop {
+            for label in &row.labels {
+                if table
+                    .effect_levels
+                    .get(&label.effect)
+                    .is_some_and(|&level| level > self.level)
+                {
+                    self.escape(Token::Effect(label.effect));
+                }
+                if label.args.iter().any(|&arg| self.ty(arg)) {
+                    return true;
+                }
             }
-            if label.args.iter().any(|&arg| self.ty(arg)) {
+            let Tail::Var(tail) = row.tail else {
+                return false;
+            };
+            let info = &table.row_vars[tail.0 as usize];
+            if let Some(bound) = &info.binding {
+                row = bound;
+                continue;
+            }
+            if matches!(self.binder, Binding::Row(binder, _) if *binder == tail) {
                 return true;
             }
-        }
-        let Tail::Var(tail) = table.resolved_tail(row) else {
-            return false;
-        };
-        if matches!(self.binder, Binding::Row(binder, _) if binder == tail) {
-            return true;
-        }
-        let info = &table.row_vars[tail.0 as usize];
-        if info.rigid.is_some() {
-            if info.level.get() > self.level {
-                self.escape(Token::Row(tail));
+            if info.rigid.is_some() {
+                if info.level.get() > self.level {
+                    self.escape(Token::Row(tail));
+                }
+            } else {
+                info.level.set(info.level.get().min(self.level));
             }
-        } else {
-            info.level.set(info.level.get().min(self.level));
+            return false;
         }
-        false
     }
 }
 
@@ -195,7 +204,7 @@ impl Table<'_> {
         };
         let mut walk = LevelWalk {
             table: self,
-            binder: binding.clone(),
+            binder: binding,
             level,
             escaped: Vec::new(),
         };
