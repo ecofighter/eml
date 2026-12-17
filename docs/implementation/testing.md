@@ -1105,6 +1105,7 @@ bench/run.sh                                                                   #
 bench/scripts.sh                                                               # スクリプトと、手元のTLSのserverから`Std.Http`で本文を取る行`https-get`と、数値計算のプログラムをPythonと比べた実時間と常駐メモリ (大きさは計測の基準の「大きさ」) と、大きい入力のスクリプトのRustの実装との比 (Linux、release)
 bench/aot.sh                                                                    # `bench/`のプログラムを`eml build`で組んだアプリのプロセス全体の命令の数と、`eml run`の実行の分の比 (Linux、valgrind、release。実行系のライブラリは`nix/runtime.sh`で組む。計測の基準の「今の数値」)
 bench/compile.sh [--only REGEX]                                                # コンパイルの規模の見張りの行 (生成したプログラムを倍の大きさにしたときのロードの命令の数の比。Linux、valgrind、release。計測の基準の「コンパイルの規模の測り方」)
+bench/compiler.sh [--only REGEX]                                               # 小さなコンパイラを生成した大きな入力で走らせ、倍の大きさごとの実行の分の命令の数、最大のRSS、スタックの最高水位と入れ子の行を門と比べ、プロファイルの5つの割合を記録する (Linux、valgrind、releaseとプロファイル用のビルド。計測の基準の「小さなコンパイラの計測」)
 bench/net.sh LABEL=EML[@DIR] [LABEL=EML[@DIR]] [--only REGEX] [--stats] [--workers 1,2,4]   # Std.Net を本物の driver の上で流した CPU、syscall (strace、Linux)、RSS、RunStats (release)
 bench/async/scale.sh                                                           # Async のタスクと par と別プロセスの床と channel の往復を、worker の数 1、2、4 で比べた実時間 (release)
 bench/scripts/compare.sh --fixture wc                                          # スクリプトの UI テストの入力で、eml と Python の実装の出力を比べる (compare.sh --paths EML PY 引数... < 入力 でも比べる)

@@ -7,7 +7,7 @@
 - 実行の仕事の回数 (`RunStats`): 決定的なので、テストのスナップショットで固定する。回数が変わると、スナップショットの差分として出る
 - 実行した命令の数: Linuxで、valgrindの命令の数 (`Ir`。キャッシュと分岐のシミュレーションを止めたcachegrind) を`bench/run.sh`と`bench/heap.sh`で測る。スクリプトと数値計算は、Pythonと実時間で比べ、スクリプトは大きい入力でRustの実装とも比べる (`bench/scripts.sh`)
 
-下の「今の数値」の表は、段を閉じるときに、同じ機種で測り直して入れ替える ([ロードマップ](../future/roadmap.md)の「進め方」)。測り直すのは、前の表のコミットから`crates/eml_heap`、`crates/eml_lir`、`crates/eml_core_ir`、`std/`、`bench/` (`bench/compile/`を除く) のどれかが変わった段である。`bench/compile.sh`の表は、`crates/eml_syntax`、`crates/eml_hir`、`crates/eml_types`、`crates/eml_core_ir`、`crates/eml_lir`、`crates/eml_native`、`crates/eml_jit`、`std/`、`bench/compile.sh`、`bench/compile/`のどれかが変わった段で測り直し、終了コードが0であることを求める。`bench/aot.sh`の表と組んだアプリの大きさの表は、`crates/eml_runtime`、`crates/eml_sched`、`crates/eml_io`、`crates/eml_native`、`crates/eml_aot`、`crates/eml_heap`、ルートの`Cargo.toml`の`[profile.rtlib]`、`.cargo/rtlib.toml`、`nix/runtime.sh`のどれかが変わった段で測り直す。どの表も、その表に書いたコミットで測ったものである。測るのはコードの最後のコミットの作業ツリーで、未コミットの変更がある木の値は載せない。段の途中では入れ替えない。段ごとの前後は、この文書のgitの履歴 (`git log -p docs/implementation/benchmarks.md`) と、閉じるコミットのメッセージで読む。
+下の「今の数値」の表は、段を閉じるときに、同じ機種で測り直して入れ替える ([ロードマップ](../future/roadmap.md)の「進め方」)。測り直すのは、前の表のコミットから`crates/eml_heap`、`crates/eml_lir`、`crates/eml_core_ir`、`std/`、`bench/` (`bench/compile/`、`bench/compiler/`、`bench/compiler.sh`を除く) のどれかが変わった段である。`bench/compile.sh`の表は、`crates/eml_syntax`、`crates/eml_hir`、`crates/eml_types`、`crates/eml_core_ir`、`crates/eml_lir`、`crates/eml_native`、`crates/eml_jit`、`std/`、`bench/compile.sh`、`bench/compile/`、`bench/compiler/`のどれかが変わった段で測り直し、終了コードが0であることを求める。`bench/compiler.sh`の表は、`crates/eml_heap`、`crates/eml_lir`、`crates/eml_core_ir`、`crates/eml_native`、`crates/eml_runtime`、`crates/eml_sched`、`std/`、`bench/compiler/`、`bench/compiler.sh`、`bench/measure.sh`のどれかが変わった段で測り直し、終了コードが0であることを求める。門を外れた段は閉じない (下の「小さなコンパイラの計測」)。`bench/aot.sh`の表と組んだアプリの大きさの表は、`crates/eml_runtime`、`crates/eml_sched`、`crates/eml_io`、`crates/eml_native`、`crates/eml_aot`、`crates/eml_heap`、ルートの`Cargo.toml`の`[profile.rtlib]`、`.cargo/rtlib.toml`、`nix/runtime.sh`のどれかが変わった段で測り直す。どの表も、その表に書いたコミットで測ったものである。測るのはコードの最後のコミットの作業ツリーで、未コミットの変更がある木の値は載せない。段の途中では入れ替えない。段ごとの前後は、この文書のgitの履歴 (`git log -p docs/implementation/benchmarks.md`) と、閉じるコミットのメッセージで読む。
 
 今も判断の根拠になっている計測は、下の「所見」に題名の見出しで残し、コードと文書はその見出しを引く。各所見は、主張、支える数値と測った機種とコミット、根拠にしている所 (この所見を引く規則、コメント、項目)、受け入れた後退ならその理由を書く。残すのは、コードか `docs/` の規則が今も引くもの、[ロードマップ](../future/roadmap.md) の項目の根拠であるもの、受け入れた後退とその理由である。所見の数値は表と独立で、表の入れ替えでは更新しない。段が変えた規則を根拠にしている所見は、その段を閉じるときに測り直して更新するか、根拠でなくなったなら消す。
 
@@ -459,6 +459,68 @@ bench/compiler/gen.sh nest (paren|concat) D
 最大の単位の数は、1単位の行の数`per`から`NU = 4·round(64,000 / (4·per))`で決める。`per`が40なので`NU`は1,600で、長さの大きさは400、800、1,600単位になる。1,600単位の入力は64,003行である。単位の形を変えて`per`が変わったら、同じ式で`NU`を決め直す。
 
 入れ子の形`gen.sh nest SHAPE D`は、関数`deep1`と`main`を書く。`deep1`の本体は、D段の入れ子を持つ1行の式である。`paren`は`1 + (1 + (… (1 + 1)…))`で、`+`が左結合なので、右の項の括弧は正規の形にも残る。`concat`は`"a" ++ "a" ++ … ++ "a"`で、`++`が右結合なので、括弧のない右への連なりになる。長い文字列をつなぐときの形である。Dは16,384、32,768、65,536で測る。emlは式の入れ子を256段までとし、超えるとE0013になる ([文法](../spec/grammar.md)の「文法上の補足」)。そのため入れ子の形は入力の約束の外にあり、Rustの`eml check`はどのDでもこの入力を断る。この形は、emlで書いた再帰下降の1段あたりのスタックを測る、小さなコンパイラの強さの試験である。Dを仕様の上限よりはるかに大きくするのは、それほど深く再帰しても、workerのスタックが足りることを確かめるためである。
+
+```sh
+bench/compiler.sh [--only REGEX]
+```
+
+`bench/compiler.sh`は、3つの組み立て (`compiler`、`compiler_eff`、`compiler_par`) を生成した入力で走らせ、規模を門と比べる。`--only REGEX`のときは、名前がREGEXに合う組み立てだけを測る。合う組み立てがなければ、何も測らずに1で終わる。測る前に、releaseの`eml`と、プロファイル用のビルドの`eml` (`target/prof/release/eml`) を作る。入力は`target/bench-compiler/`に作る。長さの形は`len-<単位>.em`、入れ子の形は`nest-<形>-<D>.em`、空の入力は0バイトの`empty.em`である。どのrunも`EML_WORKERS=1`で流し、`compiler_par`だけは`EML_WORKERS=8`でも流す。1回のrunの上限は1800秒である。LinuxのflakeのdevShellの中だけで動き、CIでは流さない。ふだんの実行では、`bench_compiler::`のテストがコンパイラを守る ([テスト戦略](testing.md)の「性能のテスト」)。
+
+長さの形は、400、800、1,600単位で測る。どの組み立てのどの大きさでも、次のものを取る。
+
+- 実行の分: `eml run ENTRY IN`の命令の数から、`eml run --load-only ENTRY`の命令の数を引いたもの。valgrindの下で1回数える
+- 実時間 (3回の中央値) と最大のRSS (3回の最大)。valgrindを通さずに測る。空を引いたRSSは、最大のRSSから空の入力での最大のRSSを引いたものである
+- スタックの最高水位 (下で述べる)。`eml run ENTRY --print IN`で測る
+- `ok …`の行と、`--print`で印刷し直した文が入力と同じバイトの列になるかどうか
+
+入れ子の形は、深さ16,384、32,768、65,536の`paren`と`concat`を、3つの組み立てそれぞれ1 workerで流し、実時間とスタックの最高水位を取る。
+
+門は次の7つである。どれも下の「今の数値」の機種 (i7-13700K、WSL2) で、flakeのdevShellの中で測る。
+
+| 門 | 条件 |
+|---|---|
+| B1 | どのrunも終了コード0で終わり、標準エラーに`runtime error:`を書かない。同じ大きさでは、どの組み立ても (8 workerの`compiler_par`も) 同じ`ok …`の行を書く。`eml check IN`が終了コード0で終わる。どの組み立てでも、`--print`で印刷し直した文が入力と同じになる |
+| B2 | どの組み立ても (1 worker)、大きさを倍にするごとの実行の分の比が2.3以下である |
+| B3 | 1,600単位で、最大のRSSが16 KiB × 入力の行の数以下である。空を引いたRSSの倍ごとの比も2.3以下である |
+| B4 | どの組み立ても、どの長さの大きさでも、スタックの最高水位が1 MiB以下である |
+| N1 | 入れ子の形のどのDでも、終了コード0で終わり、`--print`で印刷し直した文が入力と同じになる |
+| N2 | Dを倍にするごとのスタックの最高水位の比が2.3以下である |
+| N3 | D = 65,536で、スタックの最高水位が128 MiB (1段あたり2 KiB、workerのスタックの1/8) 以下である |
+
+門の値は最初の計測の前に決めたもので、計測の後で変えない。変えると、門が作りの上で通ってしまうためである。16 KiB/行は、同じ入力で`eml check`が使うRSSの約6倍、構文解析までをdebugのビルドで走らせたときのRSSの約10倍である。1 MiBは、値を決めたときに測った構文解析までの最高水位 (40 KB。83,200行でも332,800行でも同じ) の25倍である。2 KiB/段は、`Parse`の括弧1段あたり約200 Bの10倍である。実時間、5つの割合、`compiler_par`の1 workerと8 workerの実時間、`eml check IN`の命令の数と最大のRSSと、それに対する`compiler`の比は、記録するが門にしない。
+
+`bench/compiler.sh`は、外れた門の名前を標準エラーに書き、最後に1で終わる。途中では止めない。runが失敗した大きさは、表に`失敗`と書き、次の大きさとは比べない。測れなかったもの (スタックを測れなかったrun、採取が足りないプロファイル、信頼できる採取が98%未満のrun) は「計測」を付けて書き、これも1で終わる。測れなかった値で門が通ることはない。
+
+門を外れた段は閉じない (この文書の冒頭)。原因が`bench/compiler`か生成器にあれば、その段の中で直す。それ以外 (Rustのコンパイラ、実行系、std、言語) にあれば、[ロードマップ](../future/roadmap.md)の第1部の最初に、門と値と疑う原因を書いた段の項目を足し、外れた行をこの文書に記録する。外れた門が残っている間に閉じられるのは、その門を直す段と、`bench/compiler.sh`を流す条件に当たらない段だけである。門の値も測り方も、外れたからといって変えない。
+
+スタックの最高水位は、`bench/measure.sh`の`bench_stack`で測る。`RunStats`にはスタックの深さの欄がなく、プロファイラは相互再帰の中のフレームを落とすためである。`bench_stack`は、コマンドの標準出力を、終わるまでだれも読まないFIFOにつなぐ。終わりにpipeの容量 (64 KiB) を超えて書くコマンドは、深い仕事をすべて終えた後、その書き込みで止まる。workerのスタックのページは一度触れると終わりまで常駐するので、止まっている間に読んだ常駐の量が最高水位になる。`--print`のrunは、どのフェーズも終えてから印刷した文字列を書くので、この形に合う。長さの形の出力は入力と同じ大きさで、入れ子の形の出力はD = 16,384でも約98 KiBある。
+
+- `bench_stack`は10ミリ秒ごとに`/proc/PID/smaps`を読み、大きさが900 MiB以上の写像の`Rss`の最大を覚える。この写像が1 GiBのworkerのスタックで、workerが複数なら最大を取る
+- 同じ周期で、各スレッドの状態と待つ場所 (`/proc/PID/task/*/wchan`) とプロセスのCPU時間を読む。どのスレッドも眠り、CPU時間が動かず、どれかのスレッドがpipeへの書き込み (`pipe_write`) で待つ回が10回続いたら、止まったとみなして読むのをやめる。その後でFIFOを読み捨て、コマンドの終わりを待つ。書き込みで待つことまで求めるのは、書く前に眠るだけのコマンドを、深い仕事の前に読まないためである。常駐が8 GiBを超えたときと、1回の上限の時間を超えたときは殺す
+- 測れなかったとき (止まらずに終わった、900 MiB以上の写像がなかった、殺した) は、値を置かずに理由を置いて1を返す。出力が64 KiB以下のコマンドは止まらずに終わる
+- 出力を捨てて10ミリ秒ごとに読むだけの形は採らない。最高水位がexitの前の最後の10ミリ秒にあると値が小さく出て、上限の門がそのまま通るためである。深い相互再帰の後に約256 KiBを書いてすぐ終わるプログラムでは、読めないか、16から928 KiBのばらばらの値になった。書き込みで止める形では、同じプログラムが100k、200k、400k段で3,156、6,280、12,532 KiB (1フレーム約32 B、深さに比例) になった。繰り返しても、再帰と書き込みの間に0.3秒の計算を挟んでも、8 workerでも同じ値だった
+- Linuxだけで動き、valgrindの下では動かないので、命令を数えるrunとは別のrunで測る
+
+5つの割合は、1,600単位の入力で、組み立てごとに、プロファイル用のビルドの`eml`を`--prof-hz 1000`、1 workerで走らせて取る。採取が2,000に届くまで同じ入力を最大20回走らせ、プロファイルを合わせる。20回で届かないときは、割合のためだけに2倍 (3,200単位) の入力で取り直し、表の変種の欄にそう書く。それでも届かないか、どれかのrunで信頼できる採取 (`trusted`) が98%未満なら、計測の失敗として割合を書かない。プロファイルのrunには`ulimit -v`で20,000,000 KiBの上限を付ける。
+
+どの割合も、合わせた実行の分の時間 (RUN。各プロファイルの見出しの`run time`の和) に対するものである。仕組みの3つの割合は役割の自分の時間 (`eml prof report --by role --top 0`) で測る。役割の自分の時間は、`code`、`box`、`yield`、`check`、`glue`と特別な行と合わせて、RUNを分ける。ライブラリの2つの割合は含めた時間 (`eml prof folded`) で測り、どれかのフレームが合えば、その採取を1回数える。そのためライブラリの割合は仕組みの割合と重なり、どの割合もほかの割合と足し合わせない。
+
+| 名前 | 種類 | 定義 |
+|---|---|---|
+| `alloc+rc` | 仕組み | 役割`alloc`と役割`rc`の和 |
+| `ev` | 仕組み | 役割`ev`。`eml_rt_ev_lookup`、`eml_rt_ev_clause`、`eml_rt_ev_last_state`、`eml_rt_ev_set_state`のエントリの時間を含む。エントリの時間は、呼んだ所の役割に付く ([プロファイラ](../spec/profile.md)の「道具の表示」) |
+| `call` | 仕組み | 役割`call` |
+| `string` | ライブラリ | `Std.String.*`のフレームか、`eml_x_Str*`の葉を持つ採取。インラインの文字列の行 (`StrByteAt`、`StrByteLength`) は見えないので、呼んだ側に数える |
+| `map` | ライブラリ | `Std.Map.*`か`Std.Set.*`のフレームを持つ採取 |
+
+`Ref`の読み書きは割合にしない。`get`と`set`はインラインのセルの行で、slotの読み書きは役割`code`に、`dup`と`decref`は役割`rc`に入るためである。`ev_clause`の下の`dup_slow`も役割`rc`に入るので、`ev`ではなく`alloc+rc`に出る。
+
+表は4つで、最後に環境の行が続く。
+
+1. 長さ: `| 変種 | 単位 | 行 | 実行の分 (Ir) | 比 | 実時間 (s) | 最大のRSS (KiB) | 空を引いたRSSの比 | KiB/行 | スタック (KiB) |`。組み立てごとに、空の入力の行`空`を先に置く
+2. 入れ子: `| 形 | 深さ | 変種 | 実時間 (s) | スタック (KiB) | スタックの比 | B/段 |`
+3. プロファイル: `| 変種 | 採取 | 回数 | 信頼 | alloc+rc | ev | call | string | map |`。信頼は、合わせたrunのうちいちばん低い`trusted`の割合である
+4. 参考: `| 単位 | eml check (Ir) | eml checkのRSS (KiB) | compiler / check (Ir) | compiler / check (RSS) | par 1 worker (s) | par 8 workers (s) |`。`compiler / check`は、`compiler`の実行の分の命令の数と最大のRSSを、同じ入力での`eml check`のプロセス全体の値で割ったものである
 
 ## 今の数値
 
