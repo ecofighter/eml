@@ -9,6 +9,7 @@ use crate::ty::Linearity;
 
 use super::body::{BodyCheck, CallRows};
 use super::report::Origin;
+use super::scope::{Scope, ScopeKind};
 
 impl BodyCheck<'_, '_> {
     /// handle 式の型は、`return` の節があればその本体の型、なければ本体の型である。本体は今の row `ρ` の前に扱う
@@ -59,8 +60,9 @@ impl BodyCheck<'_, '_> {
         self.bind_pat(ret.value(), handled_ty);
         self.bind_state(ret.state(), state);
         let result = self.infer_expr(ret.closure.body);
+        let effect = Label { effect, args };
         for clause in clauses {
-            self.op_clause(clause, result, &outer, &args, state);
+            self.op_clause(clause, result, &outer, &effect, state);
         }
         result
     }
@@ -77,21 +79,34 @@ impl BodyCheck<'_, '_> {
     /// 節の引数は操作の引数の型で、`k` は「操作の結果を受け、handle 式の値を返し、外側の row のエフェクトを起こす」
     /// 関数である。状態のある handler の `k` は、操作の結果の次に状態を受ける。`once` の操作の `k` の矢印は `Lin`、
     /// `multi` の操作の `k` の矢印は `Unr` である (docs/spec/effects.md の「継続の多重度と持ち越し規則」)。
+    /// 節は範囲で、操作ごとに作る型変数とrow変数はその範囲の定数である。結果、状態、エフェクトの型引数、外のrowは
+    /// 節より前に作るので、範囲の外にある (docs/spec/types.mdの「操作の型変数の範囲」)。
     fn op_clause(
         &mut self,
         clause: &OpClause,
         result: Ty,
         outer: &Row,
-        effect_args: &[Ty],
+        effect: &Label,
+        state: Option<Ty>,
+    ) {
+        self.with_scope(|this| {
+            this.clause_scope(clause, result, outer, effect, state);
+            None
+        });
+    }
+
+    fn clause_scope(
+        &mut self,
+        clause: &OpClause,
+        result: Ty,
+        outer: &Row,
+        effect: &Label,
         state: Option<Ty>,
     ) {
         let operation = &self.program[clause.op];
         // 節の型は、操作の閉じた形にエフェクトの型引数を入れて作る。操作の型の作り方を1か所にするため
-        let (mut ty, kinds) = self.signatures.operations[clause.op].instantiate_with_effect_args(
-            self.table,
-            effect_args,
-            operation.arity,
-        );
+        let (mut ty, kinds, tokens) = self.signatures.operations[clause.op]
+            .instantiate_with_effect_args(self.table, &effect.args, operation.arity);
         // 制約は節の中の値ではなく操作の型から出るので、節の頭を指す。値の位置は分からない
         let head = match clause.closure.params.last() {
             Some(&last) => TextRange::new(clause.range.start(), self.body.pats[last].range.end()),
@@ -160,6 +175,39 @@ impl BodyCheck<'_, '_> {
             self.bind_pat(k, continuation);
         }
         self.check_expr(clause.closure.body, result, Origin::HandlerClause);
+        self.typing.scopes.push(Scope {
+            kind: ScopeKind::Clause {
+                op: clause.op,
+                effect: effect.clone(),
+            },
+            tokens,
+            head: self.written_head(clause),
+            inside: clause.range,
+            value: Some(result),
+        });
+    }
+
+    /// 節の頭のうち書いた所。操作の名前から、書いた最後の引数までである。`fn`の節の`k`は隠れた引数で、範囲が節の
+    /// 全体なので数えない。
+    fn written_head(&self, clause: &OpClause) -> TextRange {
+        let hidden = clause.k().filter(|&k| self.is_fn_clause_k(k));
+        let last = clause
+            .closure
+            .params
+            .iter()
+            .rev()
+            .find(|&&param| Some(param) != hidden);
+        match last {
+            Some(&last) => TextRange::new(clause.range.start(), self.body.pats[last].range.end()),
+            None => clause.range,
+        }
+    }
+
+    fn is_fn_clause_k(&self, k: PatId) -> bool {
+        let PatKind::Bind(k) = self.body.pats[k].kind else {
+            return false;
+        };
+        self.body.fn_clauses.iter().any(|clause| clause.k == k)
     }
 
     /// `fn` の節なら、書いた本体に期待する型を記録する。状態のない handler では操作の結果の型、パラメータ付き handler

@@ -1,0 +1,18 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/heap_escape_through_operation.em
+---
+[E2026] Error: the type variable `a` of the operation `xchg` can escape its clause
+    ╭─[ check-fail/types/heap_escape_through_operation.em:18:23 ]
+    │
+ 18 │     | fn xchg x st -> (st, Some x)
+    │     ───────┬──────    ──────┬─────  
+    │            ╰──────────────────────── `a` belongs to this clause of `xchg`
+    │                             │       
+    │                             ╰─────── here a type from outside the clause becomes `a`
+    │ 
+    │ Help: if every `perform` of `xchg` uses one type, make `a` a parameter of the effect `X`
+    │ 
+    │ Note: each `perform` of `xchg` chooses its own `a`, so a value whose type mentions `a` must stay in the clause that receives it
+────╯

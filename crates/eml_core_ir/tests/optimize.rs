@@ -3,7 +3,7 @@
 use eml_core_ir::{Call, Pass, Rhs, StmtKind, optimize, parse, pretty};
 use eml_lir::Atom;
 
-use crate::common::{core_text, function};
+use crate::common::{core_text, function, lir_text};
 
 /// 1階のプログラムは、小さな `main` がエントリに展開されるほかは変わらない。
 #[test]
@@ -3138,4 +3138,46 @@ main () = match hide 0 Some with
         .find(|function| function.name == "$con$Prelude.Some@[Int]")
         .unwrap_or_else(|| panic!("no constructor wrapper in\n{}", pretty(&program)));
     assert_eq!(wrapper.split, Some(0));
+}
+
+/// 使わない`get`も消さない。`get`の行は`Stateful`で、消せる行ではないためである (docs/spec/lir.mdの「縮約」)。
+/// optimizeの後もLIRのパスの後も、本体は`get`を呼ぶ。LIRでは結果を持つ値として受け取り、すぐに手放す。
+#[test]
+fn an_unused_get_is_kept() {
+    let text = "import Heap (run_heap, new, get)
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let n = run_heap (fn () ->
+    let r = new 1
+    let _ = get r
+    2)
+  println (show n)";
+    let body = "Std.Heap.run_heap@[Unit, Int]$handle0{0=main$lambda0}";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Optimize), body), @r#"
+    internal yields uniform from 0 fn "Std.Heap.run_heap@[Unit, Int]$handle0{0=main$lambda0}"(p.1: unit) -> int {
+      let t.3: int = perform Std.Heap.Heap.alloc(1)
+      let t.4: int = extern Std.Heap.get(t.3)
+      return 2
+    }
+    "#);
+    insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Reuse), body), @r#"
+    internal yields uniform from 0 fn "Std.Heap.run_heap@[Unit, Int]$handle0{0=main$lambda0}"(p.1: unit) -> tobj {
+      let b.9: tobj = box 1
+      let t.3: int = clause Std.Heap.Heap.alloc(b.9)
+      let y.5: int = prim yielding()
+      switch y.5 { 0 -> b2, _ -> b1 }
+    b1:
+      let k.6: tobj poly = prim yield_cont_take()
+      let k.7: tobj poly = closure compose$(k.6, &"Std.Heap.run_heap@[Unit, Int]$handle0{0=main$lambda0}$k0")
+      let u.8: unit = prim yield_cont_set(k.7)
+      let b.10: tobj = box 0
+      return b.10
+    b2:
+      let t.11: tobj = extern Std.Heap.get(t.3)
+      decref t.11
+      let b.12: tobj = box 2
+      return b.12
+    }
+    "#);
 }

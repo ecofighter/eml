@@ -1,0 +1,12 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/names/heap_region_is_private.em
+---
+[E1001] Error: cannot find value `region_new` in module `Std.Heap`
+   ╭─[ check-fail/names/heap_region_is_private.em:6:11 ]
+   │
+ 6 │   let r = Heap.region_new ()
+   │           ───────┬───────  
+   │                  ╰───────── not found in this module
+───╯

@@ -479,14 +479,25 @@ impl Program {
     /// std のモジュール`Std.Async`のエフェクト`Async`を宣言したitem。そのモジュールを読み込んでいなければ`None`。rowに
     /// これを持つ`main`は、runの根のタスクとして動く (docs/spec/stdlib.md の「`Std.Async`」)。
     pub fn async_effect(&self) -> Option<EffectId> {
+        self.std_effect("Std.Async", "Async")
+    }
+
+    /// stdのモジュール`Std.Heap`のエフェクト`Heap`を宣言したitem。そのモジュールを読み込んでいなければ`None`。
+    /// `Heap`は抽象エフェクトでhandleできないので、REPLの入力のE2015のhelpは`run_heap`を勧める
+    /// (docs/implementation/diagnostics.mdのE2015)。
+    pub fn heap_effect(&self) -> Option<EffectId> {
+        self.std_effect("Std.Heap", "Heap")
+    }
+
+    fn std_effect(&self, module: &str, name: &str) -> Option<EffectId> {
         self.modules.iter().find_map(|(id, data)| {
-            if data.origin != ModuleOrigin::Std || data.name != "Std.Async" {
+            if data.origin != ModuleOrigin::Std || data.name != module {
                 return None;
             }
             data.items
                 .effects
                 .iter()
-                .find(|(_, item)| item.name == "Async")
+                .find(|(_, item)| item.name == name)
                 .map(|(local, _)| ItemId::new(id, local))
         })
     }

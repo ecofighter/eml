@@ -5,12 +5,13 @@ use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{Block, InstBuilder, Value, types};
 use cranelift_module::Module;
 use eml_extern::{Extern, OpRet};
-use eml_lir::{Atom, BlockId, VarId};
+use eml_lir::{Atom, BlockId, Repr, VarId};
 
 use super::function::FnLower;
 use super::unwind::{After, Point, placeholder};
 use crate::mem;
 pub use crate::mem::Body;
+use crate::origins::Role;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Inline {
@@ -39,6 +40,14 @@ pub enum Atomic {
     Add,
     Load,
     Store,
+}
+
+/// 速いコードが`Std.Heap.Ref`の番地を通してslotをインラインで読み書きする行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cell {
+    Get,
+    Set,
+    Swap,
 }
 
 /// 速いコードが見張りとインラインの速い道と遅い道のエントリの呼び出しに下ろす行の形 (docs/spec/native.mdの「行の下ろし方」)。
@@ -78,6 +87,8 @@ pub enum Lowering {
     /// 速いコードでは見張りとインラインの速い道で、見張りが外れれば行のエントリを呼ぶ。検査モードのコードではエントリの
     /// 呼び出し1つである。
     Guarded(Guarded),
+    /// 速いコードではslotのインラインの読み書きで、エントリを呼ばない。検査モードのコードではエントリの呼び出し1つである。
+    Cell(Cell),
     /// externの文にならない`Par`の行。
     Par,
 }
@@ -132,6 +143,8 @@ pub const INLINE: &[(Extern, Inline)] = &[
     (Extern::FloatGe, Inline::FCmp(FloatCC::GreaterThanOrEqual)),
     (Extern::BoolEq, Inline::BoolEq),
     (Extern::BoolNe, Inline::BoolNe),
+    // `Ref`の2つの番地を比べる。記憶は読まない
+    (Extern::HeapRefEq, Inline::Cmp(IntCC::Equal)),
 ];
 
 /// 速いコードがアトミックな命令に下ろす行。語は`Counter`の欄の番地で、どれも`TypeRow.address`の`used_by`の行である
@@ -140,6 +153,14 @@ pub const ATOMIC: &[(Extern, Atomic)] = &[
     (Extern::AtomicAdd, Atomic::Add),
     (Extern::AtomicLoad, Atomic::Load),
     (Extern::AtomicStore, Atomic::Store),
+];
+
+/// 速いコードがslotのインラインの読み書きに下ろす行。語は`Ref`のslotの番地で、どれも`TypeRow.address`の`used_by`の
+/// 行である (docs/spec/native.mdの「行の下ろし方」)。
+pub const CELL: &[(Extern, Cell)] = &[
+    (Extern::HeapGet, Cell::Get),
+    (Extern::HeapSet, Cell::Set),
+    (Extern::HeapSwap, Cell::Swap),
 ];
 
 /// 速いコードが見張りとインラインの速い道に下ろす行。どの行も、見張りが外れたときと検査モードのコードでは、エントリを呼ぶ。
@@ -173,8 +194,8 @@ pub const GUARDED: &[(Extern, Guarded)] = &[
     (Extern::MutArrayWrite, Guarded::Set(Elem::Boxed)),
 ];
 
-/// `INLINE`の行はCLIFの演算に、`ATOMIC`の行はアトミックな命令に、`GUARDED`の行は見張りと速い道に下ろし、`Par`の行は
-/// `Par`である。ほかのどの行も、エントリ`eml_x_<Variant>`の呼び出しに下ろす。どの行も`Par`のほかはエントリを1つだけ持つ (docs/spec/native.mdの
+/// `INLINE`の行はCLIFの演算に、`ATOMIC`の行はアトミックな命令に、`GUARDED`の行は見張りと速い道に、`CELL`の行は
+/// slotの読み書きに下ろし、`Par`の行は`Par`である。ほかのどの行も、エントリ`eml_x_<Variant>`の呼び出しに下ろす。どの行も`Par`のほかはエントリを1つだけ持つ (docs/spec/native.mdの
 /// 「行の下ろし方」)。
 pub fn lowering(ext: Extern) -> Lowering {
     if let Some(&(_, inline)) = INLINE.iter().find(|(row, _)| *row == ext) {
@@ -183,6 +204,8 @@ pub fn lowering(ext: Extern) -> Lowering {
         Lowering::Atomic(atomic)
     } else if let Some(&(_, guarded)) = GUARDED.iter().find(|(row, _)| *row == ext) {
         Lowering::Guarded(guarded)
+    } else if let Some(&(_, cell)) = CELL.iter().find(|(row, _)| *row == ext) {
+        Lowering::Cell(cell)
     } else if ext == Extern::Par {
         Lowering::Par
     } else {
@@ -283,6 +306,57 @@ impl<M: Module> FnLower<'_, '_, M> {
             (Atomic::Store, &[n, counter]) => {
                 mem::counter_store(&mut self.b, counter, n);
                 self.b.ins().iconst(types::I64, mem::UNIT)
+            }
+            _ => unreachable!("`{ext:?}` has a row of another arity"),
+        };
+        self.bind(var, value);
+    }
+}
+
+impl<M: Module> FnLower<'_, '_, M> {
+    /// `CELL`の行`ext`の文`let var = extern ext(args)`。速いコードは語を確かめずにslotの番地として読み書きし、エントリを
+    /// 呼ばず、巻き戻しの地点も持たない。slotが生きていて、それを今のworkerだけが触ることは、型の規則が守る
+    /// (docs/spec/object-model.mdの「`unsafe` の核」のT19)。`get`のロードから`dup`の終わりまでの呼び出しは`dup`の遅い道
+    /// だけで、それはemlのコードを走らせず、slotに書かない。検査モードのコードはエントリを呼び、エントリが番地を確かめる
+    /// (docs/spec/object-model.mdの「領域とchunk」)。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn cell_row(
+        &mut self,
+        block: BlockId,
+        position: usize,
+        var: VarId,
+        ext: Extern,
+        cell: Cell,
+        args: &[Atom],
+    ) {
+        if self.imports.checked {
+            self.called_row(block, position, var, ext, args);
+            return;
+        }
+        let row = ext.row();
+        let values: Vec<Value> = args
+            .iter()
+            .zip(row.params)
+            .map(|(&arg, &repr)| self.atom(arg, repr))
+            .collect();
+        let value = match (cell, &values[..]) {
+            (Cell::Get, &[slot]) => {
+                // 行は持つ値を返し、slotも自分の参照を持ち続ける
+                let v = mem::slot_load(&mut self.b, slot);
+                self.in_role(Role::Rc, |fx| fx.dup(v, Repr::TObj));
+                v
+            }
+            (Cell::Set | Cell::Swap, &[slot, x]) => {
+                // `x`の参照をslotに移す。`set`は上書きした値の参照を手放し、`swap`はそれを数えずに呼び手に移す。
+                // エントリと同じ順である
+                let old = mem::slot_load(&mut self.b, slot);
+                mem::slot_store(&mut self.b, slot, x);
+                if cell == Cell::Set {
+                    self.in_role(Role::Rc, |fx| fx.decref(old, Repr::TObj));
+                    self.b.ins().iconst(types::I64, mem::UNIT)
+                } else {
+                    old
+                }
             }
             _ => unreachable!("`{ext:?}` has a row of another arity"),
         };

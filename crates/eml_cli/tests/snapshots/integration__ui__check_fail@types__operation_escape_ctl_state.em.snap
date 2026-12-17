@@ -1,0 +1,18 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/operation_escape_ctl_state.em
+---
+[E2026] Error: the type variable `a` of the operation `xchg` can escape its clause
+    ╭─[ check-fail/types/operation_escape_ctl_state.em:15:28 ]
+    │
+ 15 │     | ctl xchg x k st -> k st (Some x)
+    │     ────────┬────────      ─┬  
+    │             ╰────────────────── `a` belongs to this clause of `xchg`
+    │                             │  
+    │                             ╰── here a type from outside the clause becomes `a`
+    │ 
+    │ Help: if every `perform` of `xchg` uses one type, make `a` a parameter of the effect `X`
+    │ 
+    │ Note: each `perform` of `xchg` chooses its own `a`, so a value whose type mentions `a` must stay in the clause that receives it
+────╯

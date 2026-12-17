@@ -346,7 +346,7 @@ impl Carrying<'_, '_> {
                         };
                         self.carry_value(
                             id,
-                            state.ty,
+                            *state,
                             value,
                             &outer.mults,
                             outer.multi,

@@ -1,0 +1,21 @@
+# 入力の型に節の操作の型変数が出ると、E2026を出して入力を受け付けず、セッションは続く
+# (docs/spec/types.mdの「操作の型変数の範囲」)
+> effect X where
+.   xchg : a -> Option a
+.
+> body : Unit -> <X> Unit
+. body () =
+.   let _ = xchg 1
+.   let _ = xchg "s"
+.   ()
+.
+> let r = handle body () from None with
+.   | fn xchg x st -> (st, Some x)
+.   | return v st -> st
+.
+> handle body () from None with
+.   | fn xchg x st -> (st, Some x)
+.   | return v st -> st
+.
+> :type handle body () from None with | fn xchg x st -> (st, Some x) | return v st -> st
+> 1 + 1

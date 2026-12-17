@@ -1,0 +1,26 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/operation_escape_outer_local.em
+---
+[E2026] Error: the type variable `a` of the operation `put` can escape its clause
+    ╭─[ check-fail/types/operation_escape_outer_local.em:15:21 ]
+    │
+ 15 │         let _ = [x, seen]
+    │                     ──┬─  
+    │                       ╰─── here the type of `seen` becomes `a`
+    │
+    ├─[ check-fail/types/operation_escape_outer_local.em:15:21 ]
+    │
+ 12 │   let check = fn seen ->
+    │                  ──┬─  
+    │                    ╰─── `seen` is bound outside the clause
+    │ 
+ 14 │       | fn put x ->
+    │       ─────┬────  
+    │            ╰────── `a` belongs to this clause of `put`
+    │ 
+    │ Help: if every `perform` of `put` uses one type, make `a` a parameter of the effect `Put`
+    │ 
+    │ Note: each `perform` of `put` chooses its own `a`, so a value whose type mentions `a` must stay in the clause that receives it
+────╯

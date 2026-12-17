@@ -51,6 +51,7 @@
 - ネイティブのコードが動くスケジューラ: `eml_sched`にあり、エンジンなしでもテストする。ネイティブのコードはこのスケジューラの上で動く ([スケジューラ](../spec/scheduler.md))
 - シグナル: `Std.Signal`の`wait`で、タスクがCtrl-CとSIGTERMを待てる。待つタスクがなければ、`eml run`はCtrl-Cで終了コード130、SIGTERMで143で終わる ([標準ライブラリ](../spec/stdlib.md)の「`Std.Signal`」)
 - ブロックの中の`var`と代入`x <- e`、添字の読み`x[i]`と書き込み`x[i] <- e`、Preludeの`for`と`while` ([式](../spec/expressions.md)の「`var`」、[標準ライブラリ](../spec/stdlib.md)の「`for` と `while`」)
+- 可変参照: `Std.Heap`の`run_heap`は、新しい領域で本体を走らせる。`new`はその領域にセル`Ref h a`を作り、`get`、`set`、`swap`はセルを読み書きする。`run_heap`は適用の頭でだけ使え (E2025)、領域の値は適用の外へ出せない (E2024) ([標準ライブラリ](../spec/stdlib.md)の「`Std.Heap`」、[型とKind](../spec/types.md)の「`run_heap`の適用」)
 - 線形性、持ち越し規則、網羅性の検査。`fail`や`exit`のような戻らない呼び出しで終わる経路では、消費しない`Lin`の値を手放さなくてよい ([線形性](../spec/linearity.md)の「暗黙の後始末」)
 - 型クラス: `class`、`instance`、シグネチャの制約`Eq a =>`、`deriving (Eq, Ord, Show)`、Preludeのクラス`Eq`、`Ord`、`Show`。証拠は単相化で決め、実行時の辞書は持たない ([宣言](../spec/declarations.md)の「クラスと instance」、[型とKind](../spec/types.md)の「制約」)
 - モジュール: エントリのファイルのディレクトリを根にして import をたどる読み込み、`pub`、修飾した名前、別名、import の並び、`T(..)` と `E(..)`、修飾子の合流、モジュールとしての Prelude と `Prelude.` の修飾、import の循環の禁止 (E1027)、公開の範囲の検査 (E1032) ([モジュールと名前解決](../spec/modules.md))
@@ -63,7 +64,7 @@
 - row の型引数を持つ型の instance と `deriving`。書くと E0004 を出す
 - Unicode の表が要る文字の操作 (ASCII でない大文字と小文字の変換、文字の分類)、置換付きの UTF-8 のデコード、`Lin` の要素の配列の API ([ロードマップ](../future/roadmap.md) の「言語機能と構文」)
 - コマンドの組み合わせ: `Proc` で標準エラーを別の文字列に取ること、環境変数の削除 ([ロードマップ](../future/roadmap.md) の「言語機能と構文」)
-- 可変参照`Ref`、再エクスポート (`pub import`)、修飾した演算子の構文、`data`のフィールドの矢印の線形性の多相、`: Unr`の宣言、rowの型引数の省略、`Lin`の型を受けるクラス、関数をまたぐreuse、LSP、フォーマッタ ([ロードマップ](../future/roadmap.md)の「段の列」と「その後の項目」)
+- 再エクスポート (`pub import`)、修飾した演算子の構文、`data`のフィールドの矢印の線形性の多相、`: Unr`の宣言、rowの型引数の省略、`Lin`の型を受けるクラス、関数をまたぐreuse、LSP、フォーマッタ ([ロードマップ](../future/roadmap.md)の「段の列」と「その後の項目」)
 - GUIのウィジェットの追加、ダイアログ、メニュー、gridの明示の置き方、宣言的な層 ([ロードマップ](../future/roadmap.md)の「GUI」)
 
 ## 既知の制限
@@ -194,6 +195,15 @@
 - `Counter`の表はプロセスに1つで、どのrunよりも長く生き、`Counter`を放さない ([スケジューラ](../spec/scheduler.md)の「`Std.Atomic`の数の表」、[ロードマップ](../future/roadmap.md)の「非同期」)
 - `Async`のタスクの中でも、`par`の子 (左も右も)の深さの超過はrunを止める。子のrowは`IO`を含められず、`ResourceLimit`を起こす先がないためである ([ネイティブの実行系](../spec/native.md)の「タスクの上限」、[ロードマップ](../future/roadmap.md)の「非同期」と「マルチコア対応」)
 - `IOErrorKind` の `Cancelled`、`TimedOut`、`ConnectionReset`、`AddrInUse`、`ResourceLimit`、`ConnectionRefused` を出すのは `fail_io` と、`Async` のタスクの上限の `ResourceLimit` だけで、extern の誤りはこれらの種類を出さない ([標準ライブラリ](../spec/stdlib.md) の「`try_io`」と「タスクの上限」)
+
+### `Std.Heap`
+
+- `|>`、`<|`、セクションは`run_heap`の適用にならず、E2025になる。`run_heap (fn () -> …)`と書く ([型とKind](../spec/types.md)の「`run_heap`の適用」)
+- 局所関数と局所変数は、`run_heap`の引数にできない (E2024)。単相なので、引数にするとその型が`h`を受け取るためである。`h`について多相なトップレベルの関数は引数にできる
+- セルはどれも同じ形のslotなので、`Float`の値は`set`のたびに箱に入る ([標準ライブラリ](../spec/stdlib.md)の「`Std.Heap`」)
+- セルとその値は、使わなくなっても領域が終わるまで残る
+- `swap r hole`と、それに続く`set`の間で`Panic`が起きると、セルには`hole`が残る
+- 型を書き出すときに`h`を`Unit`に置き換える。そのため、Core IRとLIRのダンプとinstanceの名前では、`h`が`Unit`と出る (`run_heap@[Unit, Int]`)
 
 ### メインのworker
 

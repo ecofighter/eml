@@ -28,6 +28,7 @@ fn the_unr_extern_types_are_the_closed_list() {
             "Std.Async.Scope",
             "Std.Atomic.Counter",
             "Std.Chan.Chan",
+            "Std.Heap.Ref",
         ]
     );
 }

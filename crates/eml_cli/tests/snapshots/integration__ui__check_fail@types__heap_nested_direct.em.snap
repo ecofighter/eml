@@ -1,0 +1,26 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/heap_nested_direct.em
+---
+[E2001] Error: `get` performs `Heap h1`, but the row allows `Heap h2`
+   ╭─[ check-fail/types/heap_nested_direct.em:8:24 ]
+   │
+ 8 │     run_heap (fn () -> get r1))
+   │                        ───┬──  
+   │                           ╰──── this call performs `Heap h1`
+   │
+   ├─[ check-fail/types/heap_nested_direct.em:8:24 ]
+   │
+ 6 │   let n = run_heap (fn () ->
+   │           ────┬───  
+   │               ╰───── `h1` is the region of this `run_heap`
+   │ 
+ 8 │     run_heap (fn () -> get r1))
+   │     ────┬───  
+   │         ╰───── `h2` is the region of this `run_heap`
+   │ 
+   │ Note 1: the type arguments of an effect must match those in the row
+   │ 
+   │ Note 2: a `Ref` of one `run_heap` cannot be used directly inside another
+───╯

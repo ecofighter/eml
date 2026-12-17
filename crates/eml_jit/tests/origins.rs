@@ -67,6 +67,7 @@ fn kinds(program: &Program) -> BTreeSet<&'static str> {
                             Lowering::Inline(_) => "inline row",
                             Lowering::Atomic(_) => "atomic row",
                             Lowering::Guarded(_) => "guarded row",
+                            Lowering::Cell(_) => "cell row",
                             _ => "called row",
                         },
                         Rhs::Extern {
@@ -228,6 +229,21 @@ main () =
   println (show (n + b))
 ";
 
+/// セルの行。`get`、`set`、`swap`を1つずつ持つ。
+const CELL: &str = "\
+import Heap (run_heap, new, get, set, swap)
+import Std.String
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let n = run_heap (fn () ->
+    let r = new \"a\"
+    set r \"b\"
+    let old = swap r \"c\"
+    String.byte_length old + String.byte_length (get r))
+  println (show n)
+";
+
 /// 利用者のCの関数の呼び出し。
 const C_CALL: &str = "\
 extern \"C\" pure symbol \"fixture_add_i32\" add : Int as int -> Int as int -> <Panic> Int as int
@@ -312,6 +328,7 @@ fn programs() -> Vec<(&'static str, Trusted)> {
         ("par", PAR),
         ("atomic", ATOMIC),
         ("guarded", GUARDED),
+        ("cell", CELL),
         ("c call", C_CALL),
     ] {
         programs.push((name, lir(source)));
@@ -334,6 +351,7 @@ fn the_programs_cover_every_kind() {
         "inline row",
         "atomic row",
         "guarded row",
+        "cell row",
         "called row",
         "c call",
         "const",
@@ -906,6 +924,104 @@ fn set(a.0: obj, i.1: int, x.2: tobj) -> obj {
     let row = parts_at(&machine, "f:set", 5, 3);
     assert!(row.contains(&(Role::Code, entry, Some((5, 3)))), "{row:?}");
     assert!(row.iter().all(|(role, _, _)| *role != Role::Rc), "{row:?}");
+    machine.close();
+}
+
+/// 速いモードのセルの行の`get`。slotの読み込みは`Code`、読んだ値の`dup`とその遅い道の呼び出しは`Rc`で、行のエントリは
+/// 呼ばない。検査モードでは行はエントリの呼び出し1つで、`Code`である。
+#[test]
+fn a_cell_get_dups_under_rc() {
+    let program = program(
+        "\
+fn entry$main() -> unit {
+  scope s0: function \"main\" @\"a.em\":1:1..9:9
+  return () @\"a.em\":2:1
+}
+fn get(r.0: int) -> tobj {
+  scope s0: function \"get\" @\"a.em\":4:1..9:9
+  let x.1: tobj = extern Std.Heap.get(r.0) @\"a.em\":5:3
+  return x.1 @\"a.em\":6:1
+}
+",
+    );
+    let [fast, checked] = configs(true);
+    let machine = loaded(&program, &fast);
+    let row = parts_at(&machine, "f:get", 5, 3);
+    assert!(row.contains(&(Role::Code, None, Some((5, 3)))), "{row:?}");
+    assert!(row.contains(&(Role::Rc, None, Some((5, 3)))), "{row:?}");
+    let dup = Some(Callee::Entry("eml_rt_dup_slow"));
+    assert!(row.contains(&(Role::Rc, dup, Some((5, 3)))), "{row:?}");
+    for (role, callee, _) in &row {
+        if let Some(callee) = callee {
+            assert_eq!(*callee, Callee::Entry("eml_rt_dup_slow"), "{row:?}");
+            assert_eq!(*role, Role::Rc, "{row:?}");
+        }
+    }
+    machine.close();
+    let machine = loaded(&program, &checked);
+    let row = parts_at(&machine, "f:get", 5, 3);
+    let entry = Some(Callee::Entry("eml_x_HeapGet"));
+    assert!(row.contains(&(Role::Code, entry, Some((5, 3)))), "{row:?}");
+    assert!(row.iter().all(|(role, _, _)| *role != Role::Rc), "{row:?}");
+    machine.close();
+}
+
+/// 速いモードのセルの行の`set`と`swap`。slotの読み書きは`Code`である。`set`の古い値の`decref`とその遅い道の呼び出しは
+/// `Rc`で、`swap`は数に触れない。どちらも行のエントリを呼ばない。検査モードでは行はエントリの呼び出し1つで、`Code`である。
+#[test]
+fn a_cell_set_decrefs_under_rc() {
+    let program = program(
+        "\
+fn entry$main() -> unit {
+  scope s0: function \"main\" @\"a.em\":1:1..9:9
+  return () @\"a.em\":2:1
+}
+fn set(r.0: int, x.1: tobj) -> unit {
+  scope s0: function \"set\" @\"a.em\":4:1..9:9
+  let u.2: unit = extern Std.Heap.set(r.0, x.1) @\"a.em\":5:3
+  return u.2 @\"a.em\":6:1
+}
+fn swap(r.0: int, x.1: tobj) -> tobj {
+  scope s0: function \"swap\" @\"a.em\":7:1..9:9
+  let y.2: tobj = extern Std.Heap.swap(r.0, x.1) @\"a.em\":8:3
+  return y.2 @\"a.em\":9:1
+}
+",
+    );
+    let [fast, checked] = configs(true);
+    let machine = loaded(&program, &fast);
+    let row = parts_at(&machine, "f:set", 5, 3);
+    assert!(row.contains(&(Role::Code, None, Some((5, 3)))), "{row:?}");
+    assert!(row.contains(&(Role::Rc, None, Some((5, 3)))), "{row:?}");
+    let decref = Some(Callee::Entry("eml_rt_decref_slow"));
+    assert!(row.contains(&(Role::Rc, decref, Some((5, 3)))), "{row:?}");
+    for (role, callee, _) in &row {
+        if let Some(callee) = callee {
+            assert_eq!(*callee, Callee::Entry("eml_rt_decref_slow"), "{row:?}");
+            assert_eq!(*role, Role::Rc, "{row:?}");
+        }
+    }
+    let row = parts_at(&machine, "f:swap", 8, 3);
+    assert!(row.contains(&(Role::Code, None, Some((8, 3)))), "{row:?}");
+    assert!(
+        row.iter()
+            .all(|(role, callee, _)| *role == Role::Code && callee.is_none()),
+        "{row:?}"
+    );
+    machine.close();
+    let machine = loaded(&program, &checked);
+    for (function, line, symbol) in [
+        ("f:set", 5, "eml_x_HeapSet"),
+        ("f:swap", 8, "eml_x_HeapSwap"),
+    ] {
+        let row = parts_at(&machine, function, line, 3);
+        let entry = Some(Callee::Entry(symbol));
+        assert!(
+            row.contains(&(Role::Code, entry, Some((line, 3)))),
+            "{row:?}"
+        );
+        assert!(row.iter().all(|(role, _, _)| *role != Role::Rc), "{row:?}");
+    }
     machine.close();
 }
 

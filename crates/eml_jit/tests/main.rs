@@ -7,6 +7,7 @@ mod atomic;
 mod bridge;
 mod c;
 mod calls;
+mod cell;
 mod chan;
 mod checked;
 mod clif;

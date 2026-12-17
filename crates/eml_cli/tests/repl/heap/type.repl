@@ -1,0 +1,5 @@
+# `run_heap`は適用の頭でだけ使える。`:type run_heap`はE2025で、適用の型は引数の結果の型である
+> import Heap (run_heap)
+> :type run_heap
+> :type run_heap (fn () -> Heap.get (Heap.new 1))
+> run_heap (fn () -> Heap.get (Heap.new 1))

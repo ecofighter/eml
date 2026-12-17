@@ -22,6 +22,9 @@ pub(crate) struct Exporter<'t, 'c, 's, 'k> {
     kinds: Option<BodyKinds<'k>>,
     /// `:type` の問い合わせの型を書くときだけ持つ。
     names: Option<&'k VarNames>,
+    /// 領域の定数を`Unit`に消すか。本体の型の書き出しだけが消す。領域の定数は値を持たず、instanceの頭にも書けない
+    /// ので、消してもコードもinstanceの選び方も変わらない (docs/spec/types.mdの「`run_heap`の適用」)。
+    erase_regions: bool,
 }
 
 /// `:type` の問い合わせの型を書くときの変数の名前 (docs/spec/types.md の「REPL の入力」)。型変数は代表の `Ty` で引く。
@@ -40,6 +43,7 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
             done: FxHashMap::default(),
             kinds: None,
             names: None,
+            erase_regions: false,
         }
     }
 
@@ -54,6 +58,7 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
             done: FxHashMap::default(),
             kinds: Some(kinds),
             names: None,
+            erase_regions: true,
         }
     }
 
@@ -70,6 +75,7 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
             done: FxHashMap::default(),
             kinds: None,
             names: Some(names),
+            erase_regions: false,
         }
     }
 
@@ -157,6 +163,9 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
             }
             TyShape::Rigid(rigid) => {
                 let info = &table.rigids[rigid.0 as usize];
+                if info.region && self.erase_regions {
+                    return self.types.unit();
+                }
                 match info.operation {
                     Some(kind) => TypeKind::OpVar(info.name.clone(), kind),
                     None => TypeKind::Rigid(info.name.clone()),

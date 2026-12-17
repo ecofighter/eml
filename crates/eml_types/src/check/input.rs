@@ -103,6 +103,7 @@ fn check_input_under<'c>(
         AmbientSource::Input,
     );
     checker.check_function(own);
+    checker.start_solving();
     // 包含は、決まらない型を `Error` にする `undecided_binding` より前に解く。問い合わせの型に現れる row 変数は閉じない。
     // 閉じると `:type fn f -> f ()` の row が消え、型の一般さを失うためである (docs/spec/types.md の「REPL の入力」)
     let keep_open = match kind {

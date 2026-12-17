@@ -16,14 +16,14 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [spec/records.md](spec/records.md) | 規範 | 直積型とレコード (タプルと Unit を含む) |
 | [spec/modules.md](spec/modules.md) | 規範 | モジュール、import、標準ライブラリ、名前の解決、名前空間、instance の一貫性、公開の範囲、REPL のセッション |
 | [spec/repl.md](spec/repl.md) | 規範 | REPL の端末: `eml repl` のコマンド、行のまとめ方、結果の表示、割り込み |
-| [spec/stdlib.md](spec/stdlib.md) | 規範 | 標準ライブラリ: スクリプトの起動、extern の境界、`List`、`String`、`Env`、ハンドル、`Stdin`、`Stdout` と `Stderr`、`FileIn`、`FileOut`、`Fs`、`Proc`、エフェクトのモジュール (`Yield`、`Fail`、`State`、`Iter`)、実行時エラー、`Prelude`、`try_io`、`try_panic`、`exit`、`for` と `while`、`Std.Float`、`Std.Char`、`Std.Byte`、`Bytes`、`Std.Array`、`Std.MutArray`、`Std.UnboxedArray`、`Std.MutUnboxedArray`、`Std.Map`、`Std.Set`、`Std.Par`、`Std.Async` (タスクの上限、取り消し、時間、`compute` を含む)、`Std.Chan`、`Std.Atomic`、`Std.Net`、`Std.Tls`、`Std.Http`、`Std.Signal`、`Std.Stream`、`Std.Exec` |
-| [spec/types.md](spec/types.md) | 規範 | Kind、関数型、型推論、型クラスの制約、数の型、フィールドの解決、`var` の変数、REPL の入力 |
+| [spec/stdlib.md](spec/stdlib.md) | 規範 | 標準ライブラリ: スクリプトの起動、externの境界、`List`、`String`、`Env`、ハンドル、`Stdin`、`Stdout`と`Stderr`、`FileIn`、`FileOut`、`Fs`、`Proc`、エフェクトのモジュール (`Yield`、`Fail`、`State`、`Iter`)、実行時エラー、`Prelude`、`try_io`、`try_panic`、`exit`、`for`と`while`、`Std.Float`、`Std.Char`、`Std.Byte`、`Bytes`、`Std.Array`、`Std.MutArray`、`Std.UnboxedArray`、`Std.MutUnboxedArray`、`Std.Map`、`Std.Set`、`Std.Par`、`Std.Async` (タスクの上限、取り消し、時間、`compute`を含む)、`Std.Chan`、`Std.Atomic`、`Std.Heap`、`Std.Net`、`Std.Tls`、`Std.Http`、`Std.Signal`、`Std.Stream`、`Std.Exec` |
+| [spec/types.md](spec/types.md) | 規範 | Kind、関数型、型推論、型クラスの制約、数の型、フィールドの解決、`var`の変数 (範囲の外へ出る閉包を含む)、操作の型変数の範囲、`run_heap`の適用、REPLの入力 |
 | [spec/linearity.md](spec/linearity.md) | 規範 | 線形性と `drop`、線形性の検査パス、暗黙の後始末、レコードとタプル、配列の変数 |
 | [spec/effects.md](spec/effects.md) | 規範 | 操作の多重度、持ち越し規則、handler の意味、extern のエフェクトの `IO`、標準ライブラリの `FileIn`、組み込みの `Panic`、抽象エフェクト、`var` のエフェクト、健全性 |
 | [spec/exhaustiveness.md](spec/exhaustiveness.md) | 規範 | 網羅性の検査 |
 | [spec/core-ir.md](spec/core-ir.md) | 規範 | Core IR の命令、型の Repr、translate の配置、変換の規則 (単相化と row のビット、`yields` の印、メソッドの解決、導出の生成器)、パス (translate と evidence passing)、LIR への変換、Core IR の verifier |
 | [spec/lir.md](spec/lir.md) | 規範 | LIRの命令、2つのIRに共通する規則 (ブロックの列と構造の規則、出どころ、値の表現、データの配置、位置の規則、末尾の位置の呼び出し)、基本操作と実行の文脈、LIRのパス (boxの挿入、開くパス、縮約、借用のパス、Perceus、reuse) とその境界の不変条件、LIRのverifier、実行の意味、実行の前提、エンジンの約束、追記、実行時エラー |
-| [spec/object-model.md](spec/object-model.md) | 規範 | `eml_heap`の核: 範囲 (用語)、設計の基準、語、ヘッダと種類、物体の形、ページの確保器と生存の列挙、別のスレッドからの解放、局所と共有のRC、`share`、`transfer_back`、`lin`ビット、核の操作、バイト列と文字列、凍結した領域、reuseの部品、検査モード (論理的なworker IDとページの表を含む)、実行文脈`Ctx` (タスクの切り替えを含む)、extern (語のABI、誤り、Hostと出力のバッファ、読み手と`FileIn`、仕事の回数)、受け入れる制約、配列、ダミーの値、`unsafe`の核 |
+| [spec/object-model.md](spec/object-model.md) | 規範 | `eml_heap`の核: 範囲 (用語)、設計の基準、語、ヘッダと種類、物体の形 (領域とchunkを含む)、ページの確保器と生存の列挙、別のスレッドからの解放、局所と共有のRC、`share`、`transfer_back`、`lin`ビット、核の操作、バイト列と文字列、凍結した領域、reuseの部品、検査モード (論理的なworker IDとページの表を含む)、実行文脈`Ctx` (タスクの切り替えを含む)、extern (語のABI、誤り、Hostと出力のバッファ、読み手と`FileIn`、仕事の回数)、受け入れる制約、配列、ダミーの値、`unsafe`の核 |
 | [spec/io.md](spec/io.md) | 規範 | I/O: 範囲 (用語)、時計とdriver |
 | [spec/tasks.md](spec/tasks.md) | 規範 | タスク: 範囲 (用語)、`Async`のタスク (核と実行系、セルと登録表、操作の記録、待ちの2種類、命令、時間の待ち、channel、終わり、取り消しの届け方) |
 | [spec/scheduler.md](spec/scheduler.md) | 規範 | スケジューラ: 範囲 (用語)、もの、workerのループ、`par`のforkとjoin (子の`evv`、子の誤り、`compute`の仕事)、runの手順、誤り、止めること、終わり、上限と割り込み、`RunStats`、lockの順位、フック、証明すること、信頼の一覧 |

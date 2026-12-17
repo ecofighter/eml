@@ -48,6 +48,7 @@ pub(super) struct BodyLowering<'a> {
     /// 今下ろしているorパターンの選択肢。入れ子のorパターンほど後ろにある。
     or_frames: Vec<OrFrame>,
     vars: Arena<Var>,
+    heap_sites: Vec<ExprId>,
     /// 本体の最初の `var` の地点が使う、合成のエフェクトの番号。本体を下ろした後で `lower_bodies` が `vars` の順に
     /// この番号からエフェクトを置く。本体の変換はモジュールの表を書き換えられないためである。
     first_var_effect: EffectId,
@@ -119,6 +120,7 @@ impl<'a> BodyLowering<'a> {
             group_start: 0,
             or_frames: Vec::new(),
             vars: Arena::new(),
+            heap_sites: Vec::new(),
             first_var_effect,
         }
     }
@@ -181,7 +183,10 @@ impl<'a> BodyLowering<'a> {
             local_groups: Vec::new(),
             fn_clauses: self.fn_clauses,
             vars: self.vars,
+            heap_sites: self.heap_sites,
         };
+        // 地点は内側の適用から記録する。頭の式は引数より先に作るので、頭の順がソースの順である
+        body.heap_sites.sort();
         // 組は名前を束縛してから本体を変換するので、局所変数の番号の順が外側の組を先にする
         let mut local_groups: Vec<LocalGroup> = groups
             .into_iter()
@@ -579,13 +584,20 @@ impl<'a> BodyLowering<'a> {
         }
     }
 
-    /// `(f a) b` を、引数の揃った1つの呼び出しとして型検査できるように、入れ子の呼び出しを平たくする。
+    /// `(f a) b`を、引数の揃った1つの呼び出しとして型検査できるように、入れ子の呼び出しを平たくする。頭が
+    /// `run_heap`なら、その地点を記録する (docs/spec/types.mdの「`run_heap`の適用」)。
     pub(super) fn call(
         &mut self,
         callee: ExprId,
         mut args: Vec<ExprId>,
         range: TextRange,
     ) -> ExprId {
+        if let ExprKind::Path(Res::Item(ValueItem::Function(f))) = self.exprs[callee].kind
+            && Some(f) == self.lang.run_heap
+            && !self.heap_sites.contains(&callee)
+        {
+            self.heap_sites.push(callee);
+        }
         if let ExprKind::Call {
             callee: inner,
             args: inner_args,
@@ -686,8 +698,8 @@ impl<'a> BodyLowering<'a> {
         )
     }
 
-    /// `var x = e` を同じブロックの残りの文と最後の式を本体に持つ `Var` のノードにする。`use` と同じく残りを入れ子の
-    /// ブロックにする。変数の範囲がその文より後ろのすべてだからである (docs/spec/expressions.md の「`var`」)。
+    /// `var x = e`を同じブロックの残りの文と最後の式を本体に持つ`Var`のノードにする。`use`と同じく残りを入れ子の
+    /// ブロックにする。変数の範囲がその文より後ろのすべてだからである (docs/spec/expressions.mdの「`var`」)。
     fn lower_var(
         &mut self,
         stmt: &ast::VarStmt,
@@ -696,22 +708,6 @@ impl<'a> BodyLowering<'a> {
         block_range: TextRange,
     ) -> ExprId {
         let stmt_range = stmt.range();
-        let outer_locals = self
-            .scope
-            .iter()
-            .filter_map(|&(_, binding)| match binding {
-                Binding::Local(local) => Some(local),
-                Binding::Var(_) => None,
-            })
-            .collect();
-        let outer_vars = self
-            .scope
-            .iter()
-            .filter_map(|&(_, binding)| match binding {
-                Binding::Var(var) => Some(var),
-                Binding::Local(_) => None,
-            })
-            .collect();
         // 初期値より先に置く。地点の番号を `var` を書いた順にするためである
         let ordinal = u32::try_from(self.vars.len()).expect("fewer than 2^32 vars");
         let base = u32::from(self.first_var_effect.local.into_raw());
@@ -725,8 +721,6 @@ impl<'a> BodyLowering<'a> {
             ty: None,
             effect,
             range: stmt_range,
-            outer_locals,
-            outer_vars,
         });
         // 右辺の `x` は外側の `x` を指す (`let` と同じ)
         let init = self.lower_expr(stmt.init(), stmt_range);

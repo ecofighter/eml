@@ -1,0 +1,16 @@
+# 入力の型に節の操作のrow変数が出ても、E2026を出してセッションは続く
+# (docs/spec/types.mdの「操作の型変数の範囲」)
+> effect Run where
+.   run : (Unit -> <e> Int) -> Option (Unit -> <e> Int)
+.
+> body : Unit -> <Run> Int
+. body () =
+.   let _ = run (fn () -> 1)
+.   1
+.
+> let g = handle body () from None with
+.   | fn run f st -> (st, Some f)
+.   | return v st -> st
+.
+> :type (fn u -> handle body () from None with | fn run f st -> (st, Some f) | return v st -> st)
+> 1 + 1

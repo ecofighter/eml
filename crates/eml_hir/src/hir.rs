@@ -223,6 +223,9 @@ pub struct LangItems {
     /// `\{..xs}` の要素を残りの引数の前に並べる (docs/spec/expressions.md の「コマンドリテラル」)。
     pub cmd_new: FunctionId,
     pub cmd_spread: FunctionId,
+    /// `Std.Heap`の`run_heap`。`Std.Heap`を読み込んだときだけ`Some`である。型検査は、適用の頭でないこの関数の
+    /// 出現を断り、適用ごとに領域の型を作る (docs/spec/types.mdの「`run_heap`の適用」)。
+    pub run_heap: Option<FunctionId>,
 }
 
 /// extern の表の行から、標準ライブラリの宣言を引く索引。使い手のある行 (extern の型、`IO`、`Panic`) だけを
@@ -490,6 +493,9 @@ pub struct Body {
     pub fn_clauses: Vec<FnClause>,
     /// `var` の変数。地点の順 (合成のエフェクトの番号の順) に並ぶ。
     pub vars: Arena<Var>,
+    /// `run_heap`の適用の地点の頭の`Path`の式。ソースの順に並ぶ。入れ子の呼び出しを平たくしても残る
+    /// (docs/spec/types.mdの「`run_heap`の適用」)。
+    pub heap_sites: Vec<ExprId>,
 }
 
 /// `var x = e` の変数。局所変数ではないので、閉包は捕まえない。閉包は `effect` のラベルを通して変数に届く
@@ -501,9 +507,6 @@ pub struct Var {
     pub effect: EffectId,
     /// `var` の文の範囲。
     pub range: TextRange,
-    /// 地点で見えている局所変数と外側の変数 (E2019 の「範囲の外で束縛したもの」)
-    pub outer_locals: Vec<LocalId>,
-    pub outer_vars: Vec<VarId>,
 }
 
 /// 添字 `e[i]` の左側。`var` の名前そのものなら `Var` で、それ以外の式は `Expr` である。

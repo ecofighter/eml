@@ -17,7 +17,6 @@ use crate::table::{Exporter, Label as RowLabel, Row, Ty, UnifyError};
 use eml_extern::ExternType;
 
 use super::body::BodyCheck;
-use super::var::Withheld;
 
 /// 型の不一致の由来。診断のラベルと note を決める (docs/implementation/diagnostics.md の「型エラー」)。
 #[derive(Debug, Clone)]
@@ -224,29 +223,6 @@ impl BodyCheck<'_, '_> {
             Err(UnifyError::MissingEffects(mut effects)) => {
                 let mut seen = FxHashSet::default();
                 effects.retain(|effect| seen.insert(*effect));
-                // 範囲の外で `var` のラベルが足りないのは、変数を使う関数が範囲の外へ出たためである。その誤りは同じ
-                // 本体がその変数の E2019 として報告するので、この E2002 は取っておき、E2019 が出なかったときにだけ出す
-                // (docs/spec/types.md の「範囲の外へ出る閉包」)
-                let (escaped, rest): (Vec<EffectId>, Vec<EffectId>) = effects
-                    .into_iter()
-                    .partition(|&effect| self.escaped_var(effect, range).is_some());
-                if report && !escaped.is_empty() {
-                    let vars = escaped
-                        .iter()
-                        .filter_map(|&effect| self.escaped_var(effect, range))
-                        .collect();
-                    let shown: Vec<String> = escaped
-                        .iter()
-                        .map(|e| self.program.names.effect(*e).to_string())
-                        .collect();
-                    // 変数のエフェクトはシグネチャに書けないので、fix は付けない
-                    let diagnostic = self.missing_effects(&shown, None, range, name);
-                    self.typing.withheld.push(Withheld { vars, diagnostic });
-                }
-                let effects = rest;
-                if effects.is_empty() {
-                    return false;
-                }
                 fixable = Some(effects.clone());
                 effects
                     .iter()
@@ -259,14 +235,14 @@ impl BodyCheck<'_, '_> {
                 if report {
                     let found = self.show_label(&left);
                     let allowed = self.show_label(&right);
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            codes::TYPE_MISMATCH,
-                            format!("{name} performs `{found}`, but the row allows `{allowed}`"),
-                            Label::new(self.file(), range, format!("this call performs `{found}`")),
-                        )
-                        .with_note("the type arguments of an effect must match those in the row"),
-                    );
+                    let diagnostic = Diagnostic::error(
+                        codes::TYPE_MISMATCH,
+                        format!("{name} performs `{found}`, but the row allows `{allowed}`"),
+                        Label::new(self.file(), range, format!("this call performs `{found}`")),
+                    )
+                    .with_note("the type arguments of an effect must match those in the row");
+                    let diagnostic = self.region_labels(diagnostic, &[], &[&left, &right]);
+                    self.diagnostics.push(diagnostic);
                 }
                 return false;
             }
@@ -416,13 +392,36 @@ impl BodyCheck<'_, '_> {
                     format!("{name} performs {quoted}, but an input may perform only {allowed}"),
                     Label::new(file, range, format!("this call performs {quoted}")),
                 );
-                if added.is_empty() {
-                    diagnostic
-                } else {
-                    diagnostic.with_help(format!(
-                        "handle {added_quoted} inside the input, as in `handle … with …`"
-                    ))
+                // `Heap`は抽象エフェクトで、handlerは`run_heap`だけである (docs/spec/effects.mdの「抽象エフェクト」)
+                let heap = self.program.heap_effect().filter(|&heap| {
+                    fixable
+                        .as_ref()
+                        .is_some_and(|effects| effects.contains(&heap))
+                });
+                let handled: Vec<String> = match heap {
+                    Some(heap) => {
+                        let shown = self.program.names.effect(heap).to_string();
+                        added
+                            .iter()
+                            .filter(|&name| *name != shown)
+                            .cloned()
+                            .collect()
+                    }
+                    None => added,
+                };
+                let mut diagnostic = diagnostic;
+                if heap.is_some() {
+                    diagnostic = diagnostic.with_help(
+                        "`Heap` cannot be handled; make and use the cells inside `run_heap`, as in `run_heap (fn () -> …)`",
+                    );
                 }
+                if !handled.is_empty() {
+                    diagnostic = diagnostic.with_help(format!(
+                        "handle {} inside the input, as in `handle … with …`",
+                        quote(&handled)
+                    ));
+                }
+                diagnostic
             }
             AmbientSource::Lambda(origin) => {
                 let diagnostic = Diagnostic::error(
@@ -587,6 +586,7 @@ impl BodyCheck<'_, '_> {
 
     pub(super) fn mismatch(&mut self, range: TextRange, expected: Ty, found: Ty, origin: &Origin) {
         let file = self.file();
+        let tys = [expected, found];
         let expected = self.show(expected);
         let found = self.show(found);
         // 注記の Prelude の型も、同じ名前のユーザーの型と区別できるよう表示名で書く
@@ -721,6 +721,7 @@ impl BodyCheck<'_, '_> {
             }
             Origin::Inferred => diagnostic,
         };
+        let diagnostic = self.region_labels(diagnostic, &tys, &[]);
         self.diagnostics.push(diagnostic);
     }
 }

@@ -7,11 +7,13 @@ use crate::store::{EffectLabel, Lin, RowTail, RowType, TypeId, TypeKind, TypeSto
 use crate::ty::{Linearity, Multiplicity};
 use eml_extern::ExternType;
 use eml_hir::{EffectId, ItemMap, LangItems, OperationId, TypeDef, TypeDefId};
-use std::cell::RefCell;
+use rustc_hash::FxHashMap;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 mod export;
 mod kinds;
+mod level;
 mod row;
 #[cfg(test)]
 mod tests;
@@ -19,6 +21,8 @@ mod unify;
 mod yields;
 
 pub(crate) use export::{Exporter, VarNames};
+pub(crate) use level::{Binding, Escape};
+pub(crate) use row::Token;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Ty(u32);
@@ -172,12 +176,17 @@ pub(crate) enum UnifyError {
 
 struct TyVarInfo {
     binding: Option<Ty>,
+    /// 範囲の深さ。作ったときの`Table::level`で、束縛の走査が下げる (docs/spec/types.mdの「範囲の外へ出る閉包」)。
+    /// 束縛の走査は`&self`で型をたどるので、内側から書き換える。
+    level: Cell<u32>,
     /// 型変数の Kind `Type<μ>` の `μ`。
     linearity: KindVar,
 }
 
 struct RowVarInfo {
     binding: Option<Row>,
+    /// `TyVarInfo::level`と同じ。rigidな変数では、節の操作のrow変数なら節の中の深さで、変わらない。
+    level: Cell<u32>,
     /// row 変数の Kind `Row<σ>` の `σ`。
     multiplicity: KindVar,
     /// シグネチャの row 変数なら、その名前。本体の中では束縛できない (docs/spec/types.md の「推論」)。
@@ -186,12 +195,16 @@ struct RowVarInfo {
 
 struct RigidInfo {
     name: String,
+    /// 範囲の深さ。シグネチャの変数は0で、領域の定数と節の操作の型変数はその範囲の中の深さである。
+    level: u32,
     /// 型変数の Kind `Type<μ>` の `μ`。
     linearity: KindVar,
     /// handler の節で、操作ごとに量化した型変数を具体化した変数なら、書き出す `OpVar` の Kind。操作の引数の型に現れれば
     /// `Unr`、結果の型にだけ現れれば `Poly` である
     /// (docs/spec/types.md の「`Flexible` と `OpVar` の Kind」)。
     operation: Option<Lin>,
+    /// `run_heap`の適用の地点の領域の定数か。書き出しで`Unit`に消す (docs/spec/types.mdの「`run_heap`の適用」)。
+    region: bool,
 }
 
 /// 表をたどる処理が訪れた代表の印。呼び出しごとに表の大きさの配列を作ると、呼び出しが多いときに2乗の時間になる。
@@ -240,6 +253,13 @@ pub(crate) struct Table<'c> {
     carries: Vec<Carry>,
     /// `occurs` などは `&self` で子をたどるので、印は内側から書き換える。
     marks: RefCell<Marks>,
+    /// 今の範囲の深さ。本体の外側は0で、範囲に入るたびに1つ深くなる。包含とクラスの制約を解く間は`u32::MAX`である
+    /// (docs/spec/types.mdの「範囲の外へ出る閉包」)。
+    pub level: u32,
+    /// `var`の地点のエフェクトの深さ。その`var`の範囲の中の深さである。
+    effect_levels: FxHashMap<EffectId, u32>,
+    /// 束縛の走査が見つけた脱出。本体の検査の後で`finish_body`が診断にする。
+    escapes: Vec<Escape>,
 }
 
 impl<'c> Table<'c> {
@@ -312,6 +332,9 @@ impl<'c> Table<'c> {
             lang,
             carries: Vec::new(),
             marks: RefCell::default(),
+            level: 0,
+            effect_levels: FxHashMap::default(),
+            escapes: Vec::new(),
         };
         table.int = table.alloc(TyShape::Con(
             table.extern_type(ExternType::Int),
@@ -404,6 +427,7 @@ impl<'c> Table<'c> {
     pub fn fresh_var_with(&mut self, linearity: KindVar) -> Ty {
         self.ty_vars.push(TyVarInfo {
             binding: None,
+            level: Cell::new(self.level),
             linearity,
         });
         let var = TyVar(self.ty_vars.len() as u32 - 1);
@@ -418,6 +442,7 @@ impl<'c> Table<'c> {
     pub fn fresh_row_var_with(&mut self, multiplicity: KindVar) -> RowVar {
         self.row_vars.push(RowVarInfo {
             binding: None,
+            level: Cell::new(self.level),
             multiplicity,
             rigid: None,
         });
@@ -433,23 +458,53 @@ impl<'c> Table<'c> {
     pub fn fresh_rigid_with(&mut self, name: &str, linearity: KindVar) -> (Ty, RigidVar) {
         self.rigids.push(RigidInfo {
             name: name.to_string(),
+            level: self.level,
             linearity,
             operation: None,
+            region: false,
         });
         let rigid = RigidVar(self.rigids.len() as u32 - 1);
         (self.alloc(TyShape::Rigid(rigid)), rigid)
     }
 
-    /// 節のための具体化で、操作ごとに量化した型変数を作る。推論では `fresh_rigid_with` の変数と同じに扱う。`in_params`
-    /// は、操作の引数の型に現れるかである。
-    pub fn fresh_operation_rigid(&mut self, name: &str, linearity: KindVar, in_params: bool) -> Ty {
+    /// `run_heap`の適用の地点の領域の定数を作る。`linearity`は、定数と単一化する具体化の変数のKind変数である。
+    pub fn fresh_region_rigid(&mut self, name: &str, linearity: KindVar) -> (Ty, RigidVar) {
         self.rigids.push(RigidInfo {
             name: name.to_string(),
+            level: self.level,
             linearity,
-            operation: Some(if in_params { Lin::Unr } else { Lin::Poly }),
+            operation: None,
+            region: true,
         });
         let rigid = RigidVar(self.rigids.len() as u32 - 1);
-        self.alloc(TyShape::Rigid(rigid))
+        (self.alloc(TyShape::Rigid(rigid)), rigid)
+    }
+
+    /// 型変数のKind変数。代表が型変数でなければ`None`である。
+    pub fn var_linearity(&self, ty: Ty) -> Option<KindVar> {
+        match self.shapes[self.resolve(ty).0 as usize] {
+            TyShape::Var(var) => Some(self.ty_vars[var.0 as usize].linearity),
+            _ => None,
+        }
+    }
+
+    /// 節のための具体化で、操作ごとに量化した型変数を作る。推論では `fresh_rigid_with` の変数と同じに扱う。`in_params`
+    /// は、操作の引数の型に現れるかである。
+    pub fn fresh_operation_rigid(
+        &mut self,
+        name: &str,
+        linearity: KindVar,
+        in_params: bool,
+    ) -> (Ty, RigidVar) {
+        self.rigids.push(RigidInfo {
+            name: name.to_string(),
+            level: self.level,
+            linearity,
+            operation: Some(if in_params { Lin::Unr } else { Lin::Poly }),
+            region: false,
+        });
+        let rigid = RigidVar(self.rigids.len() as u32 - 1);
+        (self.alloc(TyShape::Rigid(rigid)), rigid)
     }
 
     pub fn rigid_name(&self, rigid: RigidVar) -> &str {

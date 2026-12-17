@@ -1,0 +1,22 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/operation_escape_multi_result.em
+---
+[E2026] Error: the type variable `a` of the operation `xchg` can escape its clause
+    ╭─[ check-fail/types/operation_escape_multi_result.em:18:22 ]
+    │
+ 18 │       | Some y -> k (Some y)
+    │                      ───┬──  
+    │                         ╰──── here the value of the `handle` comes to mention `a`
+    │
+    ├─[ check-fail/types/operation_escape_multi_result.em:18:22 ]
+    │
+ 17 │     | ctl xchg x k -> match k None with
+    │     ───────┬──────  
+    │            ╰──────── `a` belongs to this clause of `xchg`
+    │ 
+    │ Help: if every `perform` of `xchg` uses one type, make `a` a parameter of the effect `X`
+    │ 
+    │ Note: each `perform` of `xchg` chooses its own `a`, so a value whose type mentions `a` must stay in the clause that receives it
+────╯

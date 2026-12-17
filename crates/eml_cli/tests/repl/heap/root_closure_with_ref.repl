@@ -1,0 +1,9 @@
+# セルを捕まえて逃げた閉包は根に残ってよい。型は`h`を持たず、閉包はセルを読まない。実行時エラーの回復は根を写し直し、
+# 閉包は回復の後も呼べる。閉じるときに漏れがない (docs/spec/object-model.mdの「セッションの根」)
+> import Heap (run_heap)
+> let f = run_heap (fn () ->
+.   let r = Heap.new "cell"
+.   fn () -> if r == r then 7 else 0)
+> f ()
+> 1 / 0
+> f ()

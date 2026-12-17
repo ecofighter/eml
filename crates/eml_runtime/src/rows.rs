@@ -306,6 +306,7 @@ macro_rules! rows {
 pub(crate) mod blocking;
 mod concat;
 pub mod handle;
+pub(crate) mod region;
 pub(crate) mod sync;
 pub(crate) mod task;
 

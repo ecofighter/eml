@@ -93,6 +93,7 @@ fn every_extern_function_is_declared_once_in_std() {
             .filter(|(bound, _, _)| *bound == e)
             .collect();
         assert_eq!(functions.len() + methods.len(), 1, "{}", row.name);
+        let module = functions.first().map(|(id, _)| id.module);
         let signature = if let [(id, function)] = functions[..] {
             assert_eq!(
                 canonical(&program, id.module, &function.name),
@@ -110,11 +111,13 @@ fn every_extern_function_is_declared_once_in_std() {
             signature
         };
         assert_eq!(signature.arity(), row.params.len(), "{}", row.name);
-        // `Pure` でない行だけが、最後の外側の矢印に extern のエフェクトを書く。ほかの矢印の row はどれも空である。
-        // ただし、instance の `extern` で結んだ `Pure` の行は、クラスのメソッドの型が書く `Panic` を持ってよい
+        // `Panics`と`Effectful`の行だけが、最後の外側の矢印にexternのエフェクトを書く。`Stateful`の行は、そこに
+        // 同じモジュールの抽象エフェクトだけを書き、番地の型を読む行はちょうど1つ、ほかの行は何も書かない
+        // (docs/spec/lir.mdの「縮約」)。ほかの矢印のrowはどれも空である。
+        // ただし、instanceの`extern`で結んだ`Pure`の行は、クラスのメソッドの型が書く`Panic`を持ってよい
         // (`Num Float`の`+`は`Panic`を起こさないが、`Num`の`+`の型は`<Panic>`を持つ)。預かる引数の型の
         // 中の矢印は、閉じたrowを書いてよい。処理系は
-        // 預かった閉包や継続を呼ばないからである (docs/spec/declarations.md の「`extern`」)
+        // 預かった閉包や継続を呼ばないからである (docs/spec/declarations.mdの「`extern`」)
         let method_bound = functions.is_empty();
         assert_eq!(row.held.len(), row.params.len(), "{}", row.name);
         let held_arrows = held_arrows(signature, row.held);
@@ -130,7 +133,23 @@ fn every_extern_function_is_declared_once_in_std() {
             let TypeRefKind::Fn { row: effects, .. } = &ty.kind else {
                 continue;
             };
-            if row.purity != Purity::Pure && Some(id) == last {
+            if row.purity == Purity::Stateful && Some(id) == last {
+                let labels: &[eml_hir::EffectRef] = match effects {
+                    RowRef::Omitted => &[],
+                    RowRef::Closed { effects, .. } => effects,
+                    RowRef::Open { .. } | RowRef::Error => {
+                        panic!("{} has an open row on its last arrow", row.name)
+                    }
+                };
+                for label in labels {
+                    let def = &program[label.effect];
+                    assert_eq!(def.kind, EffectKind::Defined, "{}", row.name);
+                    assert!(def.abstract_ops, "{}", row.name);
+                    assert_eq!(Some(label.effect.module), module, "{}", row.name);
+                }
+                let expected = usize::from(e.reads_address());
+                assert_eq!(labels.len(), expected, "{}", row.name);
+            } else if row.purity != Purity::Pure && Some(id) == last {
                 let RowRef::Closed { effects, .. } = effects else {
                     panic!("{} has no closed row on its last arrow", row.name);
                 };
@@ -165,10 +184,17 @@ fn every_extern_function_is_declared_once_in_std() {
                     row.name
                 );
             } else {
+                // 預かる矢印の閉じたrowには`Std.Heap.Heap`を書かない。別のworkerかタスクで走る閉包が`Heap`を持たない
+                // ようにするためである (docs/spec/declarations.mdの「`extern`」)
+                let allowed = |effect: &eml_hir::EffectRef| {
+                    let def = &program[effect.effect];
+                    canonical(&program, effect.effect.module, &def.name) != "Std.Heap.Heap"
+                };
                 let empty = match effects {
                     RowRef::Omitted => true,
                     RowRef::Closed { effects, .. } => {
-                        effects.is_empty() || held_arrows.contains(&id)
+                        effects.is_empty()
+                            || held_arrows.contains(&id) && effects.iter().all(allowed)
                     }
                     RowRef::Open { .. } | RowRef::Error => false,
                 };
@@ -285,6 +311,77 @@ fn the_async_effect_is_abstract() {
     let state = effect("Std.State.State");
     assert_eq!(state.kind, EffectKind::Defined);
     assert!(!state.abstract_ops);
+}
+
+/// `Std.Heap`の`Heap`は抽象エフェクトで、externのエフェクトではない。ほかのモジュールはそのhandlerを書けず、
+/// externの矢印にも書けない (docs/spec/stdlib.mdの「`Std.Heap`」)。
+#[test]
+fn heap_is_not_an_extern_effect() {
+    let program = std_program();
+    let (_, heap) = program
+        .effects()
+        .find(|(id, def)| canonical(&program, id.module, &def.name) == "Std.Heap.Heap")
+        .expect("`Std.Heap.Heap` is declared");
+    assert_eq!(heap.kind, EffectKind::Defined);
+    assert!(heap.abstract_ops);
+    assert!(
+        ExternEffect::ALL
+            .iter()
+            .all(|e| !e.row().name.starts_with("Std.Heap."))
+    );
+}
+
+/// `Std.Heap`が公開するのは、型`Ref`、操作を隠したエフェクト`Heap`、値`get`、`set`、`swap`と、instance
+/// `Eq (Ref h a)`である。`Region`、`region_new`、`region_alloc`は非公開で、操作`alloc`は起こせない
+/// (docs/spec/stdlib.mdの「`Std.Heap`」)。
+#[test]
+fn std_heap_exports() {
+    let program = |body: &str| {
+        format!("import Heap\n\n{body}\n\nmain : Unit -> <IO> Unit\nmain () = println \"x\"\n")
+    };
+    let public = program(
+        "read : Heap.Ref h Int -> <Heap.Heap h> Int\nread r = Heap.get r\n\n\
+         write : Heap.Ref h Int -> <Heap.Heap h> Unit\nwrite r = Heap.set r 1\n\n\
+         exchange : Heap.Ref h Int -> <Heap.Heap h> Int\nexchange r = Heap.swap r 2",
+    );
+    assert_eq!(diagnostics(&public), Vec::<String>::new());
+    for (body, code) in [
+        ("f : Unit -> Unit\nf u = Heap.region_new u", "E1001"),
+        ("f : Unit -> Unit\nf u = Heap.region_alloc u", "E1001"),
+        ("f : Int -> Unit\nf x = Heap.alloc x", "E1058"),
+        ("f : Heap.Region -> Unit\nf r = ()", "E1002"),
+    ] {
+        let found = diagnostics(&program(body));
+        assert!(
+            found.len() == 1 && found[0].contains(code),
+            "{body}: {found:?}"
+        );
+    }
+    let std = std_program();
+    // 公開の値は、ただ1つのrank-1の関数`run_heap`と`new`と3つのexternである。`run_heap`は適用の頭でだけ使え、ほかの
+    // 出現は型検査がE2025にする (docs/spec/types.mdの「`run_heap`の適用」)
+    let mut functions: Vec<&str> = std
+        .functions()
+        .filter(|(id, _)| std.modules[id.module].name == "Std.Heap")
+        .map(|(_, function)| function.name.as_str())
+        .collect();
+    functions.sort_unstable();
+    let visible: Vec<&str> = functions
+        .into_iter()
+        .filter(|name| {
+            diagnostics(&program(&format!(
+                "f : Unit -> Unit\nf u =\n  let _ = Heap.{name}\n  u"
+            )))
+            .is_empty()
+        })
+        .collect();
+    assert_eq!(visible, ["get", "new", "run_heap", "set", "swap"]);
+    let eq: Vec<String> = instance_externs(&std)
+        .into_iter()
+        .filter(|(_, name, _)| name.starts_with("Std.Heap."))
+        .map(|(_, name, _)| name)
+        .collect();
+    assert_eq!(eq, ["Std.Heap.Eq Ref.=="]);
 }
 
 #[test]

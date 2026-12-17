@@ -17,6 +17,7 @@ use crate::cell::{rc_decref_shared, rc_dup_shared};
 use crate::externs::{Fault, Form, Handle, IndexFault, IoOp, IoReason, Open, ReadAmount, Write};
 use crate::heap::ctx::positions::find_byte;
 use crate::host::{BUFFER_BYTES, Failure, FileIn, Reader, WriteMode, consume, fill, host_open};
+use crate::layout::{EXTENDED_FIRST, slot_byte_offset};
 use crate::{
     Checked, Control, Ctx, Fast, Heap, HeapError, Kind, Limits, Meta, Mode, PagePin, Word,
 };
@@ -3115,6 +3116,185 @@ fn an_audited_last_decref_frees_the_chain<M: Mode>() {
         heap.decref_body(xs).unwrap();
     }
     assert_eq!(mortal(&mut heap), 0);
+}
+
+// T14、T15: 番地からブロックを引く`block_at`。どのテストの番地も、切り出したブロックの中か、登録していないページに
+// ある (docs/spec/object-model.mdの「検査モードの約束」)
+
+/// ブロック`w`のペイロードの物理の`p`語目の番地。
+fn slot_address(w: Word, p: usize) -> usize {
+    w.bits() + slot_byte_offset(p)
+}
+
+/// 強制で拡張にした小さいブロックの、数の語と走査する語のどれからも、同じブロックと物理の添字が返る。
+#[test]
+fn a_small_block_is_found_from_each_payload_word() {
+    let mut heap = Heap::<Checked>::new();
+    let w = heap.alloc_data_ext(0, 3, 0, false, true);
+    unsafe {
+        for k in 0..3 {
+            heap.set_field(w, EXTENDED_FIRST + k, Word::imm(k as i64))
+                .unwrap();
+        }
+        assert_eq!(heap.block_at(slot_address(w, 0)), Ok((w, 0)));
+        for k in 0..3 {
+            let (v, p) = heap.block_at(slot_address(w, EXTENDED_FIRST + k)).unwrap();
+            assert_eq!((v, p), (w, EXTENDED_FIRST + k));
+            assert_eq!(heap.field(v, p), Ok(Word::imm(k as i64)));
+        }
+        heap.decref(w).unwrap();
+    }
+    assert_eq!(mortal(&mut heap), 0);
+}
+
+/// 大きい物体のページのブロックも、数の語と最後の走査する語から引ける。
+#[test]
+fn a_large_block_is_found_from_each_payload_word() {
+    const N: usize = LARGE_BODY / 8;
+    let mut heap = Heap::<Checked>::new();
+    let w = heap.alloc_data_ext(0, N, 0, false, true);
+    unsafe {
+        heap.set_field(w, EXTENDED_FIRST + N - 1, Word::imm(7))
+            .unwrap();
+        assert_eq!(heap.block_at(slot_address(w, 0)), Ok((w, 0)));
+        let (v, p) = heap
+            .block_at(slot_address(w, EXTENDED_FIRST + N - 1))
+            .unwrap();
+        assert_eq!((v, p), (w, EXTENDED_FIRST + N - 1));
+        assert_eq!(heap.field(v, p), Ok(Word::imm(7)));
+        heap.decref(w).unwrap();
+    }
+    assert_eq!(mortal(&mut heap), 0);
+}
+
+/// 同じ`Control`のヒープBが、`share`で所有を移されたヒープAのページのブロックを、別のスレッドで番地から引いて
+/// 読む。語は表の項目から作るので、Aの語を使わない。番地は`share`の後でscopedのスレッドへ渡す。
+#[test]
+fn another_heap_finds_a_moved_block_on_another_thread() {
+    let (mut a, b) = two_heaps::<Checked>(Limits::default());
+    let receiver = a.fork_worker();
+    let chunk = a.alloc_data_ext(0, 3, 0, false, true);
+    let top = a.alloc_data(0, 1, 0, true);
+    unsafe {
+        a.set_field(chunk, EXTENDED_FIRST + 2, Word::imm(42))
+            .unwrap();
+        a.set_field(top, 0, chunk).unwrap();
+        a.share(top, receiver).unwrap();
+    }
+    let at = slot_address(chunk, EXTENDED_FIRST + 2);
+    let b = std::thread::scope(|scope| {
+        scope
+            .spawn(move || {
+                let mut b = b;
+                b.set_worker(receiver);
+                unsafe {
+                    let (w, p) = b.block_at(at).unwrap();
+                    assert_eq!(
+                        (w.bits(), p),
+                        (at - slot_byte_offset(p), EXTENDED_FIRST + 2)
+                    );
+                    assert_eq!(b.is_unique(w), Ok(true));
+                    assert_eq!(b.scanned_len(w), Ok(3));
+                    assert_eq!(b.scanned(w, 2), Ok(Word::imm(42)));
+                    assert_eq!(b.field(w, p), Ok(Word::imm(42)));
+                    b.decref(top).unwrap();
+                }
+                b
+            })
+            .join()
+            .unwrap()
+    });
+    a.reclaim();
+    assert_eq!(a.retire_worker(receiver), Ok(()));
+    assert_eq!(mortal(&mut a), 0);
+    drop(b);
+}
+
+/// 空けたブロックも引ける。検査モードは空けたブロックを隔離するので、続く`meta`が`UseAfterFree`で断る。
+#[test]
+fn a_freed_block_is_found_and_then_refused() {
+    let mut heap = Heap::<Checked>::new();
+    let w = heap.alloc_data_ext(0, 3, 0, false, true);
+    let at = slot_address(w, EXTENDED_FIRST + 1);
+    unsafe {
+        heap.decref(w).unwrap();
+        let (v, p) = heap.block_at(at).unwrap();
+        assert_eq!((v, p), (w, EXTENDED_FIRST + 1));
+        assert_eq!(heap.meta(v), Err(HeapError::UseAfterFree));
+    }
+}
+
+/// ページの頭、ブロックの前置き、ヘッダ、語に揃わない番地はブロックの語を返さない。
+#[test]
+fn addresses_before_or_between_payload_words_are_refused() {
+    let mut heap = Heap::<Checked>::new();
+    let w = heap.alloc_data_ext(0, 3, 0, false, true);
+    let h = w.bits();
+    let page = h - h % PAGE_BYTES;
+    unsafe {
+        assert_eq!(heap.block_at(page + 8), Err(HeapError::UnknownPage));
+        for a in [h - 8, h, h + 4, slot_address(w, 1) + 3] {
+            assert_eq!(heap.block_at(a), Err(HeapError::NotASlot));
+        }
+        heap.decref(w).unwrap();
+    }
+    assert_eq!(mortal(&mut heap), 0);
+}
+
+/// 大きい物体のページの終わりより後、番地0、2^48、落としたヒープのページの番地は、表で断る。
+#[test]
+fn addresses_off_the_registered_blocks_are_unknown() {
+    let control = Arc::new(Control::new(Limits::default()));
+    let mut heap = Heap::<Checked>::with_control(control.clone());
+    let w = heap.alloc_data_ext(0, LARGE_BODY / 8, 0, false, true);
+    let end = slot_address(w, EXTENDED_FIRST + LARGE_BODY / 8);
+    assert!(!end.is_multiple_of(PAGE_BYTES));
+    let dropped = {
+        let mut other = Heap::<Checked>::with_owners(control, &heap.owners());
+        let v = list(&mut other, 1);
+        slot_address(v, 0)
+    };
+    unsafe {
+        for a in [end, end + 8, 0, 1 << 48, dropped] {
+            assert_eq!(heap.block_at(a), Err(HeapError::UnknownPage));
+        }
+        heap.decref(w).unwrap();
+    }
+    assert_eq!(mortal(&mut heap), 0);
+}
+
+/// 速いモードのヒープは表を引かないので、生きているブロックの番地も`UnknownPage`である。
+#[test]
+fn a_fast_heap_finds_no_block() {
+    let mut heap = Heap::<Fast>::new();
+    let w = heap.alloc_data_ext(0, 3, 0, false, true);
+    unsafe {
+        assert_eq!(
+            heap.block_at(slot_address(w, EXTENDED_FIRST)),
+            Err(HeapError::UnknownPage)
+        );
+        heap.decref(w).unwrap();
+    }
+    assert_eq!(mortal(&mut heap), 0);
+}
+
+/// 検査モードのヒープと同じ`Control`の速いヒープも、表を引かずに`UnknownPage`を返す。表には前置きのあるブロックの
+/// ページがあるので、引けば速いヒープの形でヘッダの位置を誤る。
+#[test]
+fn a_fast_heap_on_a_checked_control_finds_no_block() {
+    let control = Control::unbounded();
+    let mut checked = Heap::<Checked>::with_control(control.clone());
+    let mut fast = Heap::<Fast>::with_control(control);
+    let w = checked.alloc_data_ext(0, 3, 0, false, true);
+    unsafe {
+        assert_eq!(
+            fast.block_at(slot_address(w, EXTENDED_FIRST)),
+            Err(HeapError::UnknownPage)
+        );
+        checked.decref(w).unwrap();
+    }
+    assert_eq!(mortal(&mut checked), 0);
+    assert_eq!(mortal(&mut fast), 0);
 }
 
 both_modes!(

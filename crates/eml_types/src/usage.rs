@@ -632,8 +632,7 @@ impl<'a> Usage<'a, '_> {
 
     /// 配列の変数の型は `MutArray` で、いつも `Lin` である。`Unr` の制約はかならず破れ、`reason` のとおりに報告される。
     fn array_var_error(&mut self, var: VarId, at: TextRange, reason: KindReason) {
-        if let Some(scope) = self.typing.vars.get(var) {
-            let ty = scope.ty;
+        if let Some(&ty) = self.typing.vars.get(var) {
             self.with_origin(at, reason, |table| {
                 table.kind_at_most(ty, Bound::Const(Linearity::Unr))
             });

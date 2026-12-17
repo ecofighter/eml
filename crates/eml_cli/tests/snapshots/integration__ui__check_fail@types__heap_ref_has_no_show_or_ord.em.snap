@@ -1,0 +1,19 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/heap_ref_has_no_show_or_ord.em
+---
+[E2006] Error: no instance of `Show` for `Ref h Int`
+   ╭─[ check-fail/types/heap_ref_has_no_show_or_ord.em:5:11 ]
+   │
+ 5 │ shown r = show r
+   │           ──┬─  
+   │             ╰─── `show` requires `Show (Ref h Int)`
+───╯
+[E2006] Error: no instance of `Ord` for `Ref h Int`
+   ╭─[ check-fail/types/heap_ref_has_no_show_or_ord.em:8:14 ]
+   │
+ 8 │ less a b = a < b
+   │              ┬  
+   │              ╰── `<` requires `Ord (Ref h Int)`
+───╯

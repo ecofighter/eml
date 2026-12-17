@@ -262,7 +262,7 @@ pub fn def_map(loaded: &Loaded) -> (DefMap, Vec<Diagnostic>) {
         scope.imports = imports;
     }
     check_cycles(modules, &mut diagnostics);
-    let lang = lang_items(&scopes[0]);
+    let lang = lang_items(&scopes);
     let externs = extern_index(&scopes);
     let unit = externs
         .ty(ExternType::Unit)
@@ -1029,9 +1029,10 @@ pub(crate) fn private_name(
     ))
 }
 
-/// Prelude から、処理系が役割で引く item を名前で引く。`pub` によらない。Prelude は処理系と一緒に配るソースなので、
-/// 見つからなければ panic する。
-fn lang_items(prelude: &ModuleScope) -> LangItems {
+/// Preludeから、処理系が役割で引くitemを名前で引く。`pub`によらない。Preludeは処理系と一緒に配るソースなので、
+/// 見つからなければpanicする。`run_heap`は、`Std.Heap`を読み込んだときだけ引く。
+fn lang_items(scopes: &[ModuleScope]) -> LangItems {
+    let prelude = &scopes[0];
     let type_item = |name: &str| match prelude.types.get(name).and_then(|names| names.first()) {
         Some(definition) => definition.item,
         None => unreachable!("the Prelude declares `{name}`"),
@@ -1078,6 +1079,18 @@ fn lang_items(prelude: &ModuleScope) -> LangItems {
         negate: method("negate"),
         cmd_new: function("cmd_new"),
         cmd_spread: function("cmd_spread"),
+        run_heap: scopes
+            .iter()
+            .find(|scope| scope.origin == ModuleOrigin::Std && scope.name == "Std.Heap")
+            .map(
+                |scope| match scope.values.get("run_heap").and_then(|names| names.first()) {
+                    Some(Definition {
+                        item: ValueItem::Function(id),
+                        ..
+                    }) => *id,
+                    _ => unreachable!("`Std.Heap` declares the function `run_heap`"),
+                },
+            ),
     }
 }
 

@@ -1043,3 +1043,71 @@ fn a_multi_guard_over_unr_values_is_fine() {
     );
     insta::assert_snapshot!(check_full(&text), @"");
 }
+
+/// 操作のrow変数は、handleの場所のrowの末尾としても節の外へ出る。推論中のラムダの中で、節が`e`の関数を呼ぶと、
+/// ラムダのrowの末尾が`e`になる (docs/spec/types.mdの「操作の型変数の範囲」)。
+#[test]
+fn an_operation_row_variable_escapes_as_the_tail_of_the_outer_row() {
+    let text = "\
+effect Run where
+  run : (Unit -> <e> Int) -> Int
+
+body : Unit -> <Run> Int
+body () = run (fn () -> 1)
+
+main : Unit -> <IO> Unit
+main () =
+  let g = fn u ->
+    handle body () with
+      | fn run f -> f ()
+  println \"done\"
+";
+    insta::assert_snapshot!(check_short(text).join("\n"), @"E2026 11:21 the row variable `e` of the operation `run` can escape its clause");
+}
+
+/// 節の中で入れ子にしたhandlerの状態と型、節の中の局所変数は、操作の型変数を持ってよい。`k`は、同じ`perform`に
+/// 値を戻すだけである (docs/spec/types.mdの「操作の型変数の範囲」)。
+#[test]
+fn an_operation_type_variable_may_live_anywhere_in_its_clause() {
+    let text = "\
+effect Keep where
+  keep : a -> a
+
+body : Unit -> <Keep> (Int, String)
+body () = (keep 1, keep \"s\")
+
+main : Unit -> <IO> Unit
+main () =
+  let n = handle body () with
+    | ctl keep x k ->
+      let pair = (x, x)
+      let y = handle keep x from pair with
+        | fn keep z st -> (z, st)
+        | return v st -> v
+      k y
+  println \"done\"
+";
+    assert_eq!(check_short(text), Vec::<String>::new());
+}
+
+/// 操作のrow変数が節の外の関数の型に出ると、E2026を1つだけ出す。脱出した束縛では、その変数が誤りの跡に置き換わる
+/// ので、書けない変数を勧めるE2002は続かない (docs/spec/types.mdの「操作の型変数の範囲」)。
+#[test]
+fn an_operation_row_variable_escaping_into_an_outer_function_is_one_e2026() {
+    let text = "\
+effect Run where
+  run : (Unit -> <e> Int) -> Int
+
+body : Unit -> <Run> Int
+body () = run (fn () -> 1)
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let f u =
+    handle body () with
+      | fn run c -> call c
+  and call c = c ()
+  println (show (f ()))
+";
+    insta::assert_snapshot!(check_short(text).join("\n"), @"E2026 11:26 the row variable `e` of the operation `run` can escape its clause");
+}

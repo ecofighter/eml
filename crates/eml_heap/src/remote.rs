@@ -11,10 +11,10 @@ use std::sync::atomic::{AtomicI32, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 use vstd::prelude::*;
 use vstd::raw_ptr::PointsTo;
 
-use crate::alloc::{FIRST_BLOCK, FREE_META, LARGE, PageHeader, REMOTE_AT, page_of};
+use crate::alloc::{FIRST_BLOCK, FREE_META, LARGE, PageHeader, REMOTE_AT, block_in_page, page_of};
 #[cfg(verus_only)]
 use crate::alloc::{header_sink, page_base};
-use crate::control::{Control, control_knows};
+use crate::control::{Control, control_knows, page_at};
 use crate::heap::Core;
 use crate::layout::{COUNT_WORD, HEADER_WORDS, scan_extended, scan_first};
 use crate::meta::{BlockPerm, Header, Meta, meta_ptr, prefix_state_ptr, rc_ptr, slot_ptr};
@@ -285,6 +285,29 @@ pub(crate) fn foreign_header(control: &Control, h: *mut Header, Ghost(core): Gho
     let rc = unsafe { AtomicI32::from_ptr(rc_ptr(h)) }.load(Ordering::Relaxed);
     let lin = Meta::from_bits(unsafe { meta_ptr(h).read() }).lin();
     Some((state, rc, lin))
+}
+
+/// 番地`a`が入るブロックを指す語 (T14)。検査モードのヒープだけが呼ぶ。`core`のヒープの`Control`の表で`a`のページを
+/// 引き (T15の`page_at`)、なければメモリに触れずに`None`を返す。あればページの頭の`class`、`block_words`、`bytes`、
+/// `sink`だけを読み、`block_in_page`でブロックを決める。前置き、rc、`meta`、ペイロードは読まない。ブロックの位置が
+/// 切り出しと同じ`block_header`の式であることは、`block_in_page`の`ensures`が示す。語は表の項目のポインタから作る
+/// ので、provenanceはページの確保のものである。約束は、語がモデルのブロックを指すこと (`word_ok`) だけである。これは、
+/// モデルのブロックをrunのすべてのヒープのブロックと読むT14の読み方と、`Heap::block_at`の安全の前提
+/// (docs/spec/object-model.mdの「検査モードの約束」) による。信頼するのは、読んだ頭がそのページの頭であることと、
+/// 呼ぶ側の`prefix_words`がそのページのものであることである。ページを登録するのは前置きのあるヒープだけなので
+/// (`Pages::fresh_page`は`prefix_words > 0`のときに登録する)、表のどのページも検査モードの呼ぶ側と同じ`prefix_words`
+/// (1) を持つ。
+#[verifier::external_body]
+pub(crate) fn carved_word(core: &Core, a: usize) -> (r: Option<Word>)
+    requires
+        core.checked(),
+    ensures
+        r matches Some(w) ==> core.word_ok(w),
+{
+    let page = page_at(core.pages.control_ref(), a)?;
+    let hd = unsafe { page.read() };
+    let h = block_in_page(page, hd, core.pages.prefix_words(), a)?;
+    Some(Word::from_ptr(page.cast::<Header>().with_addr(h)))
 }
 
 /// ほかのヒープのページのブロック `h` の走査する語のうち、物体を指す語のヘッダを並べて返す (T14)。`control` は

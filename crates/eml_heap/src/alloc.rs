@@ -188,6 +188,16 @@ pub(crate) const REMOTE_AT: usize = 40;
 /// 最初のブロックの位置。ページの頭の3つの部分の大きさの和である。
 pub(crate) const FIRST_BLOCK: usize = 48;
 
+/// ページの頭`hdr`の、ページの大きさ。
+pub(crate) closed spec fn header_bytes(hdr: PageHeader) -> int {
+    hdr.bytes as int
+}
+
+/// ページの頭`hdr`のブロックのバイト数。
+pub(crate) closed spec fn header_block_bytes(hdr: PageHeader) -> int {
+    hdr.block_words * 8
+}
+
 /// ページの頭 `hdr` の `sink`。
 pub(crate) closed spec fn header_sink(hdr: PageHeader) -> *const RemoteSink {
     hdr.sink
@@ -453,6 +463,98 @@ pub(crate) fn page_of(h: *mut Header) -> (p: *mut PageHeader)
     (h as *mut PageHeader).with_addr(h.addr() & !(PAGE_BYTES - 1))
 }
 
+/// ページの`i`番目のブロックのヘッダの番地。切り出し (`Pages::block_at`) と番地からの検索 (`block_in_page`) が
+/// 同じ式を使う。
+pub(crate) open spec fn block_header(
+    page: int,
+    block_bytes: int,
+    prefix_words: int,
+    i: int,
+) -> int {
+    page + FIRST_BLOCK + i * block_bytes + prefix_words * 8
+}
+
+/// ページ`page`の頭`hd`の形で、番地`a`が入るブロックのヘッダの番地。前置きが`prefix_words`語のヒープのページである。
+/// `a`がブロックを置く範囲 (`FIRST_BLOCK`から、ページの大きさと`PAGE_BYTES`の小さいほうまで) の外か、入るブロックが
+/// ページに収まらなければ`None`を返す。ブロックの位置は切り出しと同じ`block_header`で、`ensures`がそれを示す。大きい
+/// 物体のページではブロックが1つである。ブロックのメモリには触れない。
+pub(crate) fn block_in_page(
+    page: *mut PageHeader,
+    hd: PageHeader,
+    prefix_words: usize,
+    a: usize,
+) -> (r: Option<usize>)
+    requires
+        prefix_words <= 1,
+    ensures
+        r matches Some(h) ==> h % 8 == 0 && h >= 8,
+        r matches Some(h) ==> exists|i: int|
+            {
+                &&& 0 <= i
+                &&& h == block_header(
+                    page@.addr as int,
+                    header_block_bytes(hd),
+                    prefix_words as int,
+                    i,
+                )
+                &&& block_header(page@.addr as int, header_block_bytes(hd), 0, i) <= a
+                    < block_header(page@.addr as int, header_block_bytes(hd), 0, i)
+                    + header_block_bytes(hd)
+                &&& FIRST_BLOCK + (i + 1) * header_block_bytes(hd) <= header_bytes(hd)
+            },
+{
+    if a < page.addr() || !page.addr().is_multiple_of(WORD) {
+        return None;
+    }
+    let off = a - page.addr();
+    let end = if hd.bytes < PAGE_BYTES {
+        hd.bytes
+    } else {
+        PAGE_BYTES
+    };
+    let bb = hd.block_words as usize * WORD;
+    if off < FIRST_BLOCK || off >= end || bb == 0 {
+        return None;
+    }
+    let i = (off - FIRST_BLOCK) / bb;
+    proof {
+        let (x, d, q) = ((off - FIRST_BLOCK) as int, bb as int, i as int);
+        assert(q * d <= x < q * d + d) by (nonlinear_arith)
+            requires
+                q == x / d,
+                d > 0,
+                x >= 0,
+        ;
+        let w = hd.block_words as int;
+        assert(q * d == 8 * (q * w)) by (nonlinear_arith)
+            requires
+                d == w * 8,
+        ;
+    }
+    let start = FIRST_BLOCK + i * bb;
+    if bb > hd.bytes || start > hd.bytes - bb {
+        return None;
+    }
+    let at = start + prefix_words * WORD;
+    if at > usize::MAX - page.addr() {
+        return None;
+    }
+    proof {
+        let (q, d) = (i as int, bb as int);
+        assert((q + 1) * d == q * d + d) by (nonlinear_arith);
+        assert(d == header_block_bytes(hd));
+        assert(page.addr() + at == block_header(page@.addr as int, d, prefix_words as int, q));
+        assert(block_header(page@.addr as int, d, 0, q) <= a < block_header(
+            page@.addr as int,
+            d,
+            0,
+            q,
+        ) + d);
+        assert(FIRST_BLOCK + (q + 1) * d <= header_bytes(hd));
+    }
+    Some(page.addr() + at)
+}
+
 impl Pages {
     // 仕様
     pub(crate) closed spec fn prefixed(&self) -> bool {
@@ -495,9 +597,9 @@ impl Pages {
         }
     }
 
-    /// ページ `a` の i 番目のブロックのヘッダの番地。
+    /// ページ`a`の`i`番目のブロックのヘッダの番地。
     closed spec fn block_at(&self, a: usize, i: int) -> usize {
-        (a + FIRST_BLOCK + i * self.block_bytes_of(a) + self.prefix_words * 8) as usize
+        block_header(a as int, self.block_bytes_of(a), self.prefix_words as int, i) as usize
     }
 
     /// `h` は、切り出したブロックのヘッダの番地である。
@@ -2111,7 +2213,7 @@ impl Pages {
         // 検査モードのページは、物体の語をどこかへ渡す前に表に登録する (docs/spec/object-model.md の「ページの表」)
         let (dealloc, reg): (Tracked<Option<Dealloc>>, Tracked<Option<Registered>>) =
             if self.prefix_words > 0 {
-            let Tracked(t) = register_page(self.control_ref(), base.addr(), Tracked(dealloc));
+            let Tracked(t) = register_page(self.control_ref(), base, Tracked(dealloc));
             (Tracked(None), Tracked(Some(t)))
         } else {
             (Tracked(Some(dealloc)), Tracked(None))

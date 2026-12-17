@@ -10,7 +10,7 @@ use eml_test_support::{
 };
 
 /// テストを持つ基準のプログラム。`bench/` にプログラムを足したら、ここと下のテストの関数の両方に足す。
-const PROGRAMS: [&str; 53] = [
+const PROGRAMS: [&str; 59] = [
     "apply_float",
     "apply_int",
     "atomic",
@@ -61,8 +61,14 @@ const PROGRAMS: [&str; 53] = [
     "tree",
     "tree_by_hand",
     "tree_map",
+    "uf",
+    "uf_one_cell",
+    "uf_poly",
+    "uf_var",
     "upsert",
     "upsert_by_hand",
+    "vec_mut",
+    "vec_swap",
     "words_loop",
 ];
 
@@ -1812,6 +1818,207 @@ fn spectral_norm() {
 }
 
 #[test]
+fn uf_var() {
+    insta::assert_debug_snapshot!(stats("uf_var", "388\n"), @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 3,
+        rc_increments: 0,
+        rc_decrements: 3,
+        boxes: 59225,
+        unboxes: 274234,
+        allocations: 4,
+        reuses: 0,
+        peak_objects: 3,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        promotions: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
+#[test]
+fn vec_mut() {
+    insta::assert_debug_snapshot!(stats("vec_mut", "100000 0 50000 99999\n"), @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 81,
+        rc_increments: 0,
+        rc_decrements: 24,
+        boxes: 100014,
+        unboxes: 3,
+        allocations: 25,
+        reuses: 0,
+        peak_objects: 6,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        promotions: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
+#[test]
+fn uf() {
+    insta::assert_debug_snapshot!(stats("uf", "388\n"), @"
+    RunStats {
+        evidence_steps: 40000,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 3,
+        rc_increments: 40001,
+        rc_decrements: 40026,
+        boxes: 119225,
+        unboxes: 567138,
+        allocations: 26,
+        reuses: 0,
+        peak_objects: 24,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        promotions: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
+#[test]
+fn uf_one_cell() {
+    insta::assert_debug_snapshot!(stats("uf_one_cell", "388\n"), @"
+    RunStats {
+        evidence_steps: 2,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 3,
+        rc_increments: 412130,
+        rc_decrements: 412140,
+        boxes: 59227,
+        unboxes: 235011,
+        allocations: 11,
+        reuses: 0,
+        peak_objects: 9,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        promotions: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
+#[test]
+fn uf_poly() {
+    insta::assert_debug_snapshot!(stats("uf_poly", "388\n"), @"
+    RunStats {
+        evidence_steps: 40000,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 3,
+        rc_increments: 40001,
+        rc_decrements: 40026,
+        boxes: 119225,
+        unboxes: 567138,
+        allocations: 26,
+        reuses: 0,
+        peak_objects: 24,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        promotions: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
+#[test]
+fn vec_swap() {
+    insta::assert_debug_snapshot!(stats("vec_swap", "100000 0 50000 99999\n"), @"
+    RunStats {
+        evidence_steps: 1,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 81,
+        rc_increments: 100003,
+        rc_decrements: 100034,
+        boxes: 100015,
+        unboxes: 3,
+        allocations: 32,
+        reuses: 0,
+        peak_objects: 12,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        promotions: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
+/// 倍々に伸ばす2つのベクタは、pushの回数を2倍にすると確保がちょうど1つ増える。増えるのは伸ばした配列1つで、
+/// pushごとの確保はない (docs/implementation/benchmarks.mdの「回数のテスト」)
+#[test]
+fn vectors_allocate_logarithmically() {
+    for name in ["vec_mut", "vec_swap"] {
+        let n = stats_with_args(name, &["50000"], "50000 0 25000 49999\n");
+        let two_n = stats_with_args(name, &["100000"], "100000 0 50000 99999\n");
+        assert_eq!(
+            two_n.allocations,
+            n.allocations + 1,
+            "{name}: {n:?} {two_n:?}"
+        );
+    }
+}
+
+#[test]
 fn sieve_var() {
     insta::assert_debug_snapshot!(stats("sieve_var", "2262\n"), @"
     RunStats {
@@ -2533,8 +2740,14 @@ fn unwind_points() {
     tree: 18
     tree_by_hand: 18
     tree_map: 20
+    uf: 75
+    uf_one_cell: 65
+    uf_poly: 75
+    uf_var: 71
     upsert: 31
     upsert_by_hand: 31
+    vec_mut: 39
+    vec_swap: 50
     words_loop: 11
     scripts/wc: 56
     scripts/grep: 61
@@ -2629,8 +2842,14 @@ fn owned_variants() {
     tree:
     tree_by_hand:
     tree_map:
+    uf:
+    uf_one_cell:
+    uf_poly:
+    uf_var:
     upsert:
     upsert_by_hand:
+    vec_mut:
+    vec_swap:
     words_loop:
     scripts/wc:
     scripts/grep:

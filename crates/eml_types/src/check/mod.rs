@@ -28,10 +28,12 @@ mod body;
 mod constraints;
 mod field;
 mod handle;
+mod heap;
 mod inclusion;
 mod input;
 mod query;
 mod report;
+mod scope;
 mod var;
 
 use body::BodyCheck;
@@ -547,6 +549,7 @@ pub(crate) fn check_body<'c>(
         AmbientSource::Signature,
     );
     checker.check_function(own.ty);
+    checker.start_solving();
     checker.solve_inclusions(&[]);
     checker.solve_constraints(Defaulting::None);
     let (typing, instances) = (checker.typing, checker.instances);
@@ -585,15 +588,19 @@ fn finish_body<'c>(
 ) -> (PendingBody<'c>, Vec<Diagnostic>) {
     let file = program.file(id.module);
     let body = program.body(id).expect("a checked function has a body");
-    var::classify(
+    var::classify(file, body, &mut table, types, &mut typing);
+    scope::report(
         program,
         file,
         body,
         &mut table,
         types,
-        &mut typing,
+        &typing,
         &mut diagnostics,
     );
+    if cfg!(debug_assertions) && !body.has_errors && !eml_diagnostics::has_errors(&diagnostics) {
+        scope::check_contained(body, &table, &typing);
+    }
     let reliable = usage::reliable(body, diagnostics.is_empty()) && !linear_head;
     let implicit_drops =
         usage::constrain(program, file, body, &typing, &mut table, types, reliable);
@@ -605,6 +612,12 @@ fn finish_body<'c>(
         &mut table,
         reliable,
         &implicit_drops,
+    );
+    // 使用回数と持ち越しの制約はKindの制約だけで、型を束縛しない。脱出はここまでに報告し終えている
+    debug_assert_eq!(
+        table.escape_count(),
+        0,
+        "the usage and carry passes bind no type"
     );
     (
         PendingBody {
@@ -706,9 +719,9 @@ pub(crate) fn export_body(
             .collect();
         body_types.discarded.insert(expr, discarded);
     }
-    for (var, scope) in typing.vars.iter() {
+    for (var, &ty) in typing.vars.iter() {
         let var_type = VarType {
-            ty: exporter.export(scope.ty),
+            ty: exporter.export(ty),
             class: typing.var_classes[var],
         };
         body_types.vars.insert(var, var_type);
@@ -776,9 +789,13 @@ fn declaration_schemes(
                 FunctionKind::Extern(Some(e)) => e.row().held,
                 _ => &[],
             };
+            // 番地の型 (`Ref h a`) はハンドルでない。その行は番地の値を読み書きするので、型引数を`Unr`に縛る
+            // (docs/spec/declarations.mdの「`extern`」)
             let handle = |def: eml_hir::TypeDefId| {
                 matches!(program[def].kind, TypeDefKind::Extern(Some(ty))
-                        if ty.row().params > 0 && !ty.row().kind_follows_params)
+                        if ty.row().params > 0
+                            && !ty.row().kind_follows_params
+                            && ty.row().address.is_none())
             };
             for var in param_type_vars(signature, arity, held, &handle) {
                 table.kind_at_most(own.rigids.ty(var), Bound::Const(Linearity::Unr));

@@ -152,6 +152,7 @@ fn cause_word(purity: Purity) -> i64 {
         Purity::Pure => CAUSE_PURE,
         Purity::Panics => CAUSE_PANICS,
         Purity::Effectful => CAUSE_EFFECTFUL,
+        Purity::Stateful => unreachable!("a stateful row does not fault"),
     }
 }
 

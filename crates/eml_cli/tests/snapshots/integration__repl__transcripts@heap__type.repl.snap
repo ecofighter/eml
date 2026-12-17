@@ -1,0 +1,17 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/heap/type.repl
+---
+> import Heap (run_heap)
+> :type run_heap
+E2025 <input 2> 1:1 `run_heap` must be applied to its argument
+  <input 2> 1:1 `run_heap` is used here as a value
+  note: each application of `run_heap` makes a new region; as a value it could run two regions under one type
+  help: apply it directly, as in `run_heap (fn () -> ...)`, or write `use run_heap` before the rest of the block
+> :type run_heap (fn () -> Heap.get (Heap.new 1))
+run_heap (fn () -> Heap.get (Heap.new 1)) : Int
+> run_heap (fn () -> Heap.get (Heap.new 1))
+1
+--- close ---
+no leaks

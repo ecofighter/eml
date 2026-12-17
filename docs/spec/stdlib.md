@@ -816,7 +816,7 @@ std の中だけの extern は次の6つである。
 - `close_stdin h` は子の標準入力を閉じ、子に EOF を届ける。閉じた後の書き込みは `not available` で失敗する
 - 読む関数は `Stdin` の同じ名前の関数と同じ名前と形と意味で、子の標準出力を読む。`read_line` と `read_line_bytes` は `read_line_raw` と `read_line_bytes_raw` の上に eml で書いてある。`Stdin` と違って、補充の前に標準出力を書き出さない
 - `wait h` は、標準入力を閉じてから、すべての段を先頭から待ち、最後の段の終了コードを返す。`wait_all h` も同じ順に待ち、すべての段の終了コードを返す。どちらもハンドルを消費する。子を終わりまで待って終了コードを受け取る道は `wait` と `wait_all` だけで、閉じる関数はない
-- `drop h` で手放すか、巻き戻し (`try_io`、`try_panic`、`never` の操作)、捕まえなかった実行時エラー、書き込みの誤りのどれで `Child` を手放しても、破棄処理が次の順に片づける。子の終了コードは失われる。`Heap` を落とすときも同じである。`Task a` を手放すとキャンセルにする方針 (下の「取り消し」) と同じ考えである
+- `drop h`で手放すか、巻き戻し (`try_io`、`try_panic`、`never`の操作)、捕まえなかった実行時エラー、書き込みの誤りのどれで`Child`を手放しても、破棄処理が次の順に片づける。子の終了コードは失われる。実行系がworkerのヒープごと落とすときも同じである。`Task a`を手放すとキャンセルにする方針 (下の「取り消し」) と同じ考えである
   1. pipe を閉じる
   2. まだ待っていない段の直接の子をすべて kill する
   3. それらの子を先頭から待つ
@@ -1445,6 +1445,52 @@ body () =
 - `Counter`は、プロセスに1つの表の欄の番地を語に持つ`Unr`の即値である ([スケジューラ](scheduler.md)の「`Std.Atomic`の数の表」)。欄は`SeqCst`のatomicで、どのworkerのタスクもlockを取らずに`add`、`load`、`store`を行う。`add n c`は`fetch_add`で足して、足した後の値を返し、64ビットで巻き戻る。`Counter`は放さない。数の少ない共有の状態のためのものである
 - rowは`IO`だけで、タスクの外でも、REPLの入力をまたいでも使え、実行時エラーで捨てたrunの`add`も残る
 - 速いコードは`add`、`load`、`store`をインラインのアトミックな命令1つにし、検査モードのコードは語を表で確かめるエントリを呼ぶ ([ネイティブの実行系](native.md)の「行の下ろし方」)。`new`の行は、エントリの呼び出しに下ろす
+
+## `Std.Heap`
+
+`Std.Heap`は、領域の中の書き換えられるセル`Ref h a`のモジュールである。`run_heap`が新しい領域で本体を走らせ、本体の中で`new`がセルを作る。セルは`run_heap`が終わると一緒に終わる。
+
+```haskell
+import Heap (Heap, Ref, run_heap, new, get, set)
+
+bump : Ref h Int -> <Heap h, Panic> Unit
+bump r = set r (get r + 1)
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let n = run_heap (fn () ->
+    let r = new 0
+    bump r
+    bump r
+    get r)
+  println (show n)
+```
+
+| 名前 | 型 | 実装 |
+|---|---|---|
+| `Ref h a` | `Unr`の即値の型 | extern |
+| `Heap h` | 抽象エフェクト。操作`alloc : a -> Ref h a`は外から呼べない | |
+| `run_heap` | `(Unit -> <Heap h \| e> a) -> <e> a` | eml |
+| `new` | `a -> <Heap h> Ref h a` | eml |
+| `get` | `Ref h a -> <Heap h> a` | extern |
+| `set` | `Ref h a -> a -> <Heap h> Unit` | extern |
+| `swap` | `Ref h a -> a -> <Heap h> a` | extern |
+| `Eq (Ref h a)`の`==` | `Ref h a -> Ref h a -> Bool` | extern |
+
+- `Ref h a`は、領域`h`の1つのslotの番地を語に持つ即値である。`a`によらず`Unr`で、型引数は両方の変位である。`get`、`set`、`swap`の行は`a`を`Unr`に固定するので、`Lin`の値はセルに入らない ([宣言](declarations.md)の「`extern`」)
+- `get r`はセルの値を返す。セルは値を持ったままである。`set r x`はセルの値を`x`に替え、古い値を手放す。`swap r x`は`x`をセルに入れ、古い値を写さずに返す。その場の更新は、仮の値`hole`で`let v = swap r hole`とし、`set r (f v)`で戻す
+- 2つの`Ref`は、同じセルを指すときに等しい。`Ref`は`Show`も`Ord`も持たない。`extern "C"`の宣言は`Ref`を受け渡せない (E2022)
+- `Heap h`は抽象エフェクトで、`Std.Heap`の外からは操作をperformできない ([エフェクト](effects.md)の「抽象エフェクト」)。領域の型`Region`と、領域を作る`region_new`、セルを作る`region_alloc`は`pub`でない
+- `get`、`set`、`swap`は失敗せず、externのエフェクトを起こさない。領域を作るか触る行はどれも`Stateful`で、どのパスも消さず、並べ替えない ([LIR](lir.md)の「縮約」)
+- `run_heap body`は新しい領域を作り、`body ()`を走らせる。`new x`は、いちばん内側の`Heap`の領域に`x`を持つセルを作る。`run_heap`は適用の頭でだけ使える (E2025)。セルや、セルを使う関数は、適用の外へ出せない (E2024)。規則は[型と Kind](types.md)の「`run_heap`の適用」にある
+- 領域は`run_heap`のhandlerの`Lin`の状態である。`run_heap`が戻ったとき、`Panic`などの中断で抜けたとき、領域を持つ継続を手放したときに、同じ道で領域を手放す。`new`、`get`、`set`、`swap`は、どれも値の型に`Unr`を求める
+- セルとその値は、領域を手放すまで残る。領域を手放すと、すべてのセルを解放し、セルの値も手放す ([オブジェクトモデル](object-model.md)の「領域とchunk」)。使わなくなったセルも、`run_heap`が終わるまで記憶を持ち続ける
+- セルはどれも同じ形のslotなので、`Float`の値は`set`のたびに箱に入る
+- `Heap h`は`never`でない操作`alloc`を持つので、yieldしうるラベルである ([型とKind](types.md)の「row の具体化の記録」)。そのため、`Heap h`をrowに持つ関数は、`var`の範囲と同じく`yields`の関数になり、末尾でない呼び出しにyieldの確かめが残る ([Core IR](core-ir.md)の「`yields` の印」)
+- 領域を持つ継続をほかのworkerへ移すと、移しは領域を1回たどり、rcが1より大きいslotの値に共有の印を付ける
+- `swap r hole`と、それに続く`set r (f v)`の間で`Panic`が起きると、セルには`hole`が残る
+
+密な表は、`Array`を持つ1つのセル`Ref h (Array a)`に入れ、`swap`で取り出して書き換え、`set`で戻す。セルが配列のただ1つの参照を持つので、`Array.set`はその場で書き換える。要素ごとのセルを配列に持つ形 (`Array (Ref h a)`) は、アクセスのたびに、配列の要素とslotの2度ロードを払う ([計測の基準](../implementation/benchmarks.md)の「`Ref`のセルの費用」)。
 
 ## `Std.Net`
 

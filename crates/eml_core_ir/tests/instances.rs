@@ -107,46 +107,6 @@ fn a_generic_call_in_a_clause_at_the_clause_variable_is_uniform() {
 }
 
 #[test]
-fn a_clause_variable_that_escapes_through_the_handle_is_uniform() {
-    let text = "\
-effect Leak where
-  put : a -> Unit
-  never stop : Unit -> a
-
-effect Abort where
-  never abort : Unit -> a
-
-id : a -> a
-id x = x
-
-pair : a -> (a, a)
-pair x = (x, x)
-
-body : Unit -> <Leak> b
-body () =
-  put 1
-  stop ()
-
-run : Unit -> <Abort> Unit
-run () =
-  let r = handle body () with
-            | ctl put x k ->
-                drop k
-                id x
-            | ctl stop u -> abort ()
-  let p = pair r
-  ()
-
-main : Unit -> <IO> Unit
-main () =
-  handle run () with
-    | ctl abort u -> println \"aborted\"
-  println \"done\"";
-    assert_eq!(instances_of(text, "id"), ["id@[_]"]);
-    assert_eq!(instances_of(text, "pair"), ["pair@[_]"]);
-}
-
-#[test]
 fn a_long_shared_type_argument_gets_a_hash_name() {
     // `ident` の型引数は列の長さの指数の大きさで表示されるので、名前は型の構造のハッシュの形になる
     let n = 64;
@@ -841,5 +801,36 @@ fn continuation_wrappers_are_per_type_instances() {
         [
             "internal yields uniform from 0 fn \"$cont$state@[Float, Int, Int]\"(k.0: tobj poly, v.1: float, s.2: int) -> int {"
         ]
+    );
+}
+
+/// 領域の定数`h`は本体の型の書き出しで`Unit`に消える。2つの地点の補助`helper`は1つのinstanceを共有し、
+/// `run_heap`のinstanceの名前も`Unit`を持つ (docs/spec/types.mdの「`run_heap`の適用」)。`get`だけを呼ぶ
+/// トップレベルの`f`もtranslateを通る。
+#[test]
+fn regions_are_erased_to_unit_in_instance_names() {
+    let text = "\
+import Heap (Heap, Ref, run_heap, new, get)
+
+helper : Ref h Int -> <Heap h | e> Int
+helper r = get r
+
+f : Ref h Int -> <Heap h> Int
+f r = get r
+
+one : Unit -> <Panic> Int
+one () = run_heap (fn () -> helper (new 1))
+
+two : Unit -> <Panic> Int
+two () = run_heap (fn () -> helper (new 2) + f (new 3))
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (one () + two ()))
+";
+    assert_eq!(instances_of(text, "helper"), ["helper@[Unit]"]);
+    assert_eq!(instances_of(text, "f"), ["f@[Unit]"]);
+    assert_eq!(
+        instances_of(text, "Std.Heap.run_heap"),
+        ["Std.Heap.run_heap@[Unit, Int]"]
     );
 }

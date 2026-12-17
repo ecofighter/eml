@@ -726,7 +726,7 @@ macro_rules! run_categories {
 }
 
 run_categories! {
-    arrays r#async basics bits borrow byte bytes chars classes data effects ffi files float functions gui http io
+    arrays r#async basics bits borrow byte bytes chars classes data effects ffi files float functions gui heap http io
     kinds linearity lists modules panic par patterns records reuse runtime scripts std strings tls unboxed unwind var
 }
 

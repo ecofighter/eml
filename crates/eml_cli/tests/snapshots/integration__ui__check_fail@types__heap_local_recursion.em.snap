@@ -1,0 +1,22 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/heap_local_recursion.em
+---
+[E2024] Error: a value of the region `h1` can escape its `run_heap`
+   ╭─[ check-fail/types/heap_local_recursion.em:8:20 ]
+   │
+ 8 │     if n == 0 then get prev else go (n - 1) r)
+   │                    ────┬───  
+   │                        ╰───── here the type of `prev` comes to mention `h1`
+   │
+   ├─[ check-fail/types/heap_local_recursion.em:8:20 ]
+   │
+ 6 │   let go n prev = run_heap (fn () ->
+   │            ──┬─   ────┬───  
+   │              ╰────────────── `prev` is bound outside `run_heap`
+   │                       │     
+   │                       ╰───── the region `h1` of this `run_heap`
+   │ 
+   │ Note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it
+───╯
