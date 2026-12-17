@@ -1490,6 +1490,8 @@ main () =
 - 領域を持つ継続をほかのworkerへ移すと、移しは領域を1回たどり、rcが1より大きいslotの値に共有の印を付ける
 - `swap r hole`と、それに続く`set r (f v)`の間で`Panic`が起きると、セルには`hole`が残る
 
+密な表は、`Array`を持つ1つのセル`Ref h (Array a)`に入れ、`swap`で取り出して書き換え、`set`で戻す。セルが配列のただ1つの参照を持つので、`Array.set`はその場で書き換える。要素ごとのセルを配列に持つ形 (`Array (Ref h a)`) は、アクセスのたびに、配列の要素とslotの2度ロードを払う ([計測の基準](../implementation/benchmarks.md)の「`Ref`のセルの費用」)。
+
 ## `Std.Net`
 
 `Std.Net` は TCP のモジュールである。`TcpListener` と `TcpStream` は `Lin` の `Foreign` で、落とすとソケットを閉じる。待つ関数はどれも取り消しの地点で、受け付け、待ち、取り出しの3段で動く ([タスク](tasks.md) の「操作の記録」)。

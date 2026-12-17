@@ -45,10 +45,9 @@ emlのコンパイラをemlで書き、そのコンパイラで自分自身を�
 
 #### 第1部: stage 0の完成
 
-Rustの処理系に、emlで書くコンパイラが要る言語の機能と道具を入れ、それを使うemlのプログラムで規模を確かめる。第1部の段がすべて閉じ、3,000行以上のemlのプログラムが`Ref`と`Heap h`、新しいパターン、モジュールの循環、`--root`を使って計画で決めた目標を満たしたとき、`bench-compiler-v2`のmergeのコミットにタグ`language-cut`を打ち、言語を固める ([セルフホストの設計](selfhost.md)の「言語の凍結と移植の間の規則」)。最初の段は、既定では`heap-refs`にする。
+Rustの処理系に、emlで書くコンパイラが要る言語の機能と道具を入れ、それを使うemlのプログラムで規模を確かめる。第1部の段がすべて閉じ、3,000行以上のemlのプログラムが`Ref`と`Heap h`、新しいパターン、モジュールの循環、`--root`を使って計画で決めた目標を満たしたとき、`bench-compiler-v2`のmergeのコミットにタグ`language-cut`を打ち、言語を固める ([セルフホストの設計](selfhost.md)の「言語の凍結と移植の間の規則」)。最初の段は、既定では`bench-compiler-v1`にする。
 
-- `heap-refs`: 可変参照`Ref h a`と組み込みのエフェクト`Heap h`、`run_heap`、`new`、`get`、`set`を入れる。決めたこと: `Ref h a`は`IO`と分け、`run_heap`はrank-2の組み込みとして特別扱いする。`Ref`には`Unr`の値だけを入れ、multi-shotで再開したときの状態は共有する。入れ子の`run_heap`の中から外の`Ref`を使えない制限を保つ。`Ref`の読みは直接のロードにする。`run_heap`は自分の`Heap h`のセルを1つの領域として持ち、終わるときにすべて解放するので、`Ref`を通る循環はその`run_heap`と一緒に消える。`run_heap`から逃げる`Ref`は断り、`run_heap`より長く生きる閉包は漏れなく終わる。`uf.em`を`Ref`で書き、今の0.22秒と比べて記録する。論点: `share`と`multi`の再開の下での領域の振る舞い。裁定: セルの寿命と領域の終わり、その場で更新する基本操作 (取って戻す形か、領域の配列か。測って決める) を、計画の承認の前に受ける。止まったときは言語を固めるのを待ち、表ごとのエフェクトに逃げるのは利用者が認めたときだけである。側はstage 0、優先は(1)。前提: なし。設計: [マルチコア対応の設計](multicore.md)の「可変状態」
-- `bench-compiler-v1`: `Ref`の上に、およそ800行の小さなコンパイラ (字句、構文解析、名前解決、union-findのHMの推論、整形の印刷) を`bench/compiler`として書き、規模の証拠を取る。順は問わない。決めたこと: 変種`compiler_eff`と`compiler_par`も置く。生成した5万から9万行の変種で、コンパイルの時間、最大のRSS、いちばん深い再帰を記録し、プロファイルの5つの割合を取る。上限に当たったら、第1部に段を足す。側はemlのプログラム、優先は(2)。前提: `heap-refs`。設計: [計測の基準](../implementation/benchmarks.md)の「基準のプログラム」
+- `bench-compiler-v1`: `Ref`の上に、およそ800行の小さなコンパイラ (字句、構文解析、名前解決、union-findのHMの推論、整形の印刷) を`bench/compiler`として書き、規模の証拠を取る。順は問わない。決めたこと: 変種`compiler_eff`と`compiler_par`も置く。生成した5万から9万行の変種で、コンパイルの時間、最大のRSS、いちばん深い再帰を記録し、プロファイルの5つの割合を取る。上限に当たったら、第1部に段を足す。側はemlのプログラム、優先は(2)。前提: なし。設計: [計測の基準](../implementation/benchmarks.md)の「基準のプログラム」
 - `module-cycles`: モジュールの循環を、同じディレクトリの中に限って許す。順は問わない。決めたこと: E1027は、ディレクトリ (ファイルのあるディレクトリ) をまたぐ循環だけに出す。強連結成分を1つの単位として検査する。REPLの`:load`は強連結成分をまとめて読む。E1027のテストの成否の変更は、テストごとに計画に挙げる。側はstage 0、優先は(1)。前提: なし。設計: [モジュールと名前解決](../spec/modules.md)の「import の循環」
 - `module-root`: 利用者の根を`--root DIR`で名指せるようにする。順は問わない。決めたこと: `--root`は何度でも渡せ、根は渡した順に探し、2つの根にある同じモジュールは誤りにする。入りのモジュールは`Main`である。REPLも`--root`を受け、ないDIRは終了コード2にする。根を付けたディレクトリを流すテストの走らせ手と、1秒の規則のための分け方を足す。走らせ手は、ディレクトリの入りのファイルを1つずつ、与えた根と決まった作業ディレクトリで、子の`eml run`として走らせる。入りのファイルは根の下にあってよく、根はほかの根の中にあってよい。`compiler/`は、パッケージを入れるまで`--root compiler --root abi`で組む。側はstage 0とS、優先は(1)。前提: なし。設計: [モジュールと名前解決](../spec/modules.md)の「標準ライブラリ」
 - `spec-groups`: 仕様を、言語、unsafe、internal、ツールチェーンの4つの群に分ける。順は問わない。決めたこと: `docs/spec/internal.md`と`docs/spec/unsafe.md`を新しく書き、今ある構文だけを書く (E1033、引数を持ち続けるABIのない`extern`、隠したexternの操作、stdのモジュールをまたぐ面、組み込みの表の役目。`extern "C"`は今どのモジュールにも開いている)。仕様のどのファイルも自分の群を1文で書き、[文書の地図](../README.md)の「文書の地図」を群ごとに並べ直す。見出しを動かすので、`crates/`と`std/`のおよそ51行と、`docs/`と`CLAUDE.md`のおよそ48行の引用を同じコミットで直す (機械的な追随)。`eml_heap`のコメントに触れるので、そのcrateの門を流す。コード、診断、stdは変えない。側は文書。前提: なし。設計: [セルフホストの設計](selfhost.md)の「層とFFIの規則」
@@ -56,7 +55,7 @@ Rustの処理系に、emlで書くコンパイラが要る言語の機能と道�
 - `native-backtrace`: 実行時エラーが、呼び出しの連なり (backtrace) と、stdの中の誤りに最も近い利用者のフレームを書く。順は問わない。決めたこと: 実行時エラーは、誤りを置いたときに64個までの戻り先の番地を記録し、出どころの表から`at f (file:l:c)`の行を書く。深い`Panic`でも行と最も近い利用者のフレームが出ることを確かめる。`extern`の文の位置は[LIR](../spec/lir.md)の「出どころ」による。論点: 表をいつも作るか。側はSとR、優先は(1)。前提: なし。設計: [ネイティブの実行系](../spec/native.md)の「出どころの表」
 - `front-seam`: LIRのテキストの継ぎ目と、フロントエンドの扉を作る。決めたこと: `eml lir`、`FrontEnd::at`、`--front PATH`、見出し`eml-lir <要約値>`を入れ、`check`、`run`、`build`の要求の手順と、終了コードと診断のバイト列の受け渡しを決める。LIRの文法を[LIR](../spec/lir.md)に移し、比べるためのdump (`eml debug cst`、`debug types`、`debug core --after translate|optimize|ep`、`debug lir --after <パス>`と`--origins`) の形を[テスト戦略](../implementation/testing.md)の「LIRのテキストの形」と「Core IRのテキストの形」の隣に書く。出力のどの番号と順番も仕様が決めることを確かめ、「実装の順」と印の付いた項を残さない。読み戻しはコーパスで、出どころとリンクの表を含めて正確である。2回の実行と、workerが1つとNのときで、出力のバイトが等しい。扉の約束 (Sのverifierは頑健さのためで安全の境界ではない) を仕様に書く。側はstage 0からS、優先は(1)。前提: なし。設計: [セルフホストの設計](selfhost.md)の「継ぎ目」
 - `interface-export`: Fが使う表を、Rustから生成したemlのモジュールにする。決めたこと: `eml interface`が`compiler/Gen/Interface.em` (externとprimの行、`LIR_VERSION`) と`compiler/Gen/Std.em` (埋め込むstd) を書く。CIの`--check`は、生成したものが古いときと、`LIR_VERSION`を上げ忘れたときに落ちる。側はS、優先は(1)。前提: なし。設計: [セルフホストの設計](selfhost.md)の「継ぎ目」
-- `port-base`: `compiler/`の土台を作る。決めたこと: `compiler/`を`Base/`、`Diag/`、`Syntax/`、`Hir/`、`Types/`、`CoreIr/`、`Lir/`、`Driver/`、`Gen/`、`Tools/`、`tests/`に分ける。`Ref`の上の入れ物 (列、ハッシュの表と集合、interner) を書き、`Hash`は手で書く (FNVを32ビットに切る形`(((h ^^^ b) * 16777619) &&& 4294967295)`)。`Diagnostic`のデータ、ソース、位置を書く。CIにジョブ`selfhost`を足し、フロントエンドの単位の表を[セルフホストの設計](selfhost.md)の「移植の構成」に書く。stdに`Std.Test`を足す。`Std.Test`は`extern`を使わずemlで書き、失敗した確かめを記録して再開するエフェクトと、明示の列に並べた名前付きのテストと、`run`を持つ。`run`は要約の行を書き、失敗が1つでもあれば終了コード1で終わる。`compiler/tests/<Layer>/`の下の各ファイルは、`main`が`run`を呼ぶ入りのファイルで、`pub`の項目だけをテストする。テストのファイルが共有する補助は、根`compiler/tests`の下のモジュールにする。これらのファイルは、根を付けたディレクトリの走らせ手が走らせ、終了コードが0で、最後の行が要約の行のときに通る。先頭のコメントの行に`-- ignore: <理由>`の印を持つファイルは、普段の実行から外れ、ジョブ`selfhost`で走る。本番のモジュールは、`Std.Test`も補助もimportしない。完了は、`String`を鍵にした100万回の挿入と探索が`Map`の結果と一致し、`compiler/`がCIの4つの対象で組めることである。側はstage 0とF、優先は(1)。前提: `heap-refs`、`bench-compiler-v1`、`module-cycles`、`module-root`、`spec-groups`、`diag-render`、`native-backtrace`、`front-seam`、`interface-export`。設計: [セルフホストの設計](selfhost.md)の「移植の構成」
+- `port-base`: `compiler/`の土台を作る。決めたこと: `compiler/`を`Base/`、`Diag/`、`Syntax/`、`Hir/`、`Types/`、`CoreIr/`、`Lir/`、`Driver/`、`Gen/`、`Tools/`、`tests/`に分ける。`Ref`の上の入れ物 (列、ハッシュの表と集合、interner) を書き、`Hash`は手で書く (FNVを32ビットに切る形`(((h ^^^ b) * 16777619) &&& 4294967295)`)。`Diagnostic`のデータ、ソース、位置を書く。CIにジョブ`selfhost`を足し、フロントエンドの単位の表を[セルフホストの設計](selfhost.md)の「移植の構成」に書く。stdに`Std.Test`を足す。`Std.Test`は`extern`を使わずemlで書き、失敗した確かめを記録して再開するエフェクトと、明示の列に並べた名前付きのテストと、`run`を持つ。`run`は要約の行を書き、失敗が1つでもあれば終了コード1で終わる。`compiler/tests/<Layer>/`の下の各ファイルは、`main`が`run`を呼ぶ入りのファイルで、`pub`の項目だけをテストする。テストのファイルが共有する補助は、根`compiler/tests`の下のモジュールにする。これらのファイルは、根を付けたディレクトリの走らせ手が走らせ、終了コードが0で、最後の行が要約の行のときに通る。先頭のコメントの行に`-- ignore: <理由>`の印を持つファイルは、普段の実行から外れ、ジョブ`selfhost`で走る。本番のモジュールは、`Std.Test`も補助もimportしない。完了は、`String`を鍵にした100万回の挿入と探索が`Map`の結果と一致し、`compiler/`がCIの4つの対象で組めることである。側はstage 0とF、優先は(1)。前提: `bench-compiler-v1`、`module-cycles`、`module-root`、`spec-groups`、`diag-render`、`native-backtrace`、`front-seam`、`interface-export`。設計: [セルフホストの設計](selfhost.md)の「移植の構成」
 - `bench-compiler-v2`: `bench/compiler`を`compiler/`の部品の上で書き直した`compiler_ref`を作り、言語を固める前の条件を確かめる。決めたこと: 3,000行以上のemlのプログラムが`Ref`と`Heap h`、新しいパターン、モジュールの循環、`--root`を使い、計画に書いた目標を満たす。`compiler_ref`のテストを、移植で移すテストの3つの形で、`Std.Test`を使って書く。事例の一覧のファイルから実行時に作るテスト、インラインの期待値、変わった出力を受け入れる手段を持つファイルの期待値の3つである。テストに言語の規則 (呼び出し元の位置、宣言) が要るかを、タグの条件として計画に記録する。既定では要らないとする。側はF、優先は(2)。前提: `port-base`。設計: [計測の基準](../implementation/benchmarks.md)の「基準のプログラム」
 
 #### 第2部: emlで書いたコンパイラ
@@ -259,6 +258,9 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - 複数行のレコードの更新で、行の先頭の `|` の字下げが足りないときの E0011 (`expected |`) に、字下げの案内を付ける
 - キーワードの `from` を変数名に使ったときの E0011 (`expected =`) に、`from` がキーワードであることを示す
 - stdの関数の中で起きたexternの誤りの位置を、stdを呼んだ利用者のコードの位置で示すことは、「段の列」の`native-backtrace`に置く
+- handlerの節が、操作のrow変数をrowに持つ関数を呼び、節を囲む関数のシグネチャのrowが閉じているとき、E2002のhelpは、そのシグネチャのrowに`e`を足すよう勧める。その変数は節だけのrigidな変数なので、シグネチャには書けない ([型とKind](../spec/types.md)の「操作の型変数の範囲」)
+  - 後に回した理由: 誤りの判定は正しく、helpの言い方だけが外れている。
+  - 見直す条件: 利用者のプログラムでこのhelpに当たったとき。
 
 ### フロントエンドとパス
 
@@ -285,6 +287,9 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
     - 後に回した理由: 融合だけでは扱えず、呼び出しの後の継続を切り出して複製する新しい変換が要る。
     - 見直す条件: `Std.Async` のタスクの継続の確保が計測で目立ったとき。末尾でない再帰の生産者には、フレームごとに継続を作って渡す CPS の拡張が要るので、そのときに測って決める。
 - evidence passing の最適化 ([Core IR](../spec/core-ir.md) の「evidence passing」)。どれも EP と実行時の中に閉じ、型検査と translate は変わらない
+  - 節を呼ぶ道の費用: `Std.Heap`の`new`は、`run_heap`のhandlerの`fn`の節`alloc`を、evidenceを通して呼ぶ。`bench/uf.em`では、`new` 1回の約205命令のうち、約170命令がこの道 (`ev_clause`、`ev_lookup`、`ev_set_state`、`ev_last_state`) である。ロードも重くなる。プログラムが最初に`new`と`get`を使うと、ロードの命令が約2150万増え、増えた分はどれもCraneliftがコードを作る分である ([計測の基準](../implementation/benchmarks.md)の「`Ref`のセルの費用」)。取りかかる順は、まず節の呼び出しのインラインの道である。`new`がまだ目立つときだけ、直接のエントリかインラインの`region_alloc`に進む。どれも、信頼する面について強い助言者の裁定を受ける
+    - 後に回した理由: `new`だけの費用は、`uf`と`uf_var`の実時間の差の12%である。`new`を熱い道に持つプログラムはまだない。
+    - 見直す条件: `bench/compiler`のプロファイルで、`ev_lookup`、`ev_clause`、`ev_last_state`、`ev_set_state`と、`ev_clause`の下の`dup_slow`の和が、実行の分の5%に届いたとき。
   - evidence を探す場所ごとのキャッシュと、閉じた row の静的な添字。今は `ev_lookup` が `evv` を先頭から探し、費用は今有効な handler の数に比例する。`evv` は書き換えないので、場所ごとのキャッシュを足せる。静的な添字は Koka の open の包みを要し、包みが部分ベクタを確保して末尾呼び出しを失うので、目立ったときに採るかを決める
   - yield しうる外のエフェクトを呼ぶすぐに再開する節を、その場で実行する形 (論文の under)。yield しない外のエフェクト (`IO` と `never` の操作) を呼ぶ節は、節の実行中だけ `evv` を外側に替える under の形でその場で動く ([Core IR](../spec/core-ir.md) の「`perform` と節の3つの形」)。yield しうるエフェクトを呼ぶ節には、yield したら `evv` を替え直す包みと、再開で作り直した evidence を探し直す仕組みが要る。`Yield a` を `Yield b` に変える handler の `yield` の節は、外側の handler の節がその場で動く場合でも1要素ごとに yield する。節の本体の `yield` が外側の操作を起こすためである ([計測の基準](../implementation/benchmarks.md) の「`Yield` を変える handler の yield」)。中断は継続を組み立てずに巻き戻すので、中断のための最適化は要らない
   - `mask` 付きの呼び出しのたびに `evv_mask` が `evv` の節点を写して確保しないようにすること
@@ -302,6 +307,9 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
   - 薄い形の`$owned`: 借用の引数を持つ関数への値の参照は、すべての引数を所有にした関数の完全な写し`<f>$owned`へ向く ([LIR](../spec/lir.md)の「借用の推論」)。`f`を呼んで引数を手放すだけの薄い包みなら、足すコードは少ない
     - 後に回した理由: 薄い包みは、`apply`を通る末尾呼び出しの輪の下にフレームを残す。写しは、そうした輪のスタックを一定に保つ。
     - 見直す条件: `bench::owned_variants`が、プログラムごとに数個を超える写しを示すとき。または、`bench/run.sh`で読み込みの費用が動くとき。
+  - `Std.Heap.get`の結果を借りること: 今の`get`はLIRで所有した値を返し、借用の推論はその`dup`を消さない。`new`、`set`、`swap`の値の引数も消費する ([標準ライブラリ](../spec/stdlib.md)の「`Std.Heap`」)
+    - 後に回した理由: 領域をほかのworkerへ移すとき、rcが1のslotの値も所有を移す。これが健全なのは、slotの参照がその値に届くただ1つの道だからである。`get`の結果を借りると数えない別名ができ、この前提が崩れる。
+    - 見直す条件: `get`の`dup`と、読んだ値の`decref`が計測で目立ったとき。入れる前に、強い助言者の裁定を受ける。
   - FP² (Lorenzen、Leijen、Swierstra) の `fip` のような、確保なしで動くことの静的な検査を置くかは、`multi` の継続が同じ値を共有しうる点との相性を確かめてから決める
 - 末尾の構築子を除いた再帰のループ化 (tail recursion modulo cons): 再帰の呼び出しの後にコンストラクタの適用だけが続く関数 (`map`、`append`) を、埋める穴を引数で受け取る形に書き換えて、ループにする。今は、こうした関数は要素ごとにフレームを1つ使い、呼び出しをまたいでreuseのtokenを持つときは、フレームごとにスロットをもう1つ使う ([計測の基準](../implementation/benchmarks.md)の「reuse の token で増えるスタック」)
   - 後に回した理由: 穴の空いた物体に継続から届く。`multi`の再開は同じ穴を2回埋めるので、途中の物体を写す規則か、yieldしない関数に限る制限が要る。ネイティブのコードでのこの再帰の費用を、まだ測っていない。

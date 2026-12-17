@@ -175,19 +175,7 @@ workerのループは、1回ごとに次の順に見る。
 
 ## 可変状態
 
-### API
-
-```
-new      : a -> <Heap h> Ref h a              (a : Type<Unr>)
-get      : Ref h a -> <Heap h> a
-set      : Ref h a -> a -> <Heap h> Unit
-run_heap : (forall h. Unit -> <Heap h | e> a) -> <e> a
-```
-
-- `Ref h a` は `Unr` の値で、データ構造に入れたり、関数に渡したりできる。読み書きの権限は row の `Heap h` が管理する
-- `run_heap` は組み込みとして型検査器で特別扱いする。rank-2 の型をユーザーに書かせることはしない。今の型推論の方針 (rank-1 + bidirectional) は変えない
-- `new` は `a : Type<Unr>` を要求する。シグネチャの型変数で使った場合は、[線形性](../spec/linearity.md) と同じ仕組みで `Unr` の制約が加わる
-- 実装は実際の可変メモリにする。`Heap h` は組み込みで、実際のメモリなので、multi-shot で再開したときの状態は**共有**される (Koka と同じ意味)
+可変参照は`Std.Heap`にある。APIは[標準ライブラリ](../spec/stdlib.md)の「`Std.Heap`」に、`run_heap`の適用の規則は[型とKind](../spec/types.md)の「`run_heap`の適用」にある。`run_heap`は型検査が特別に扱い、利用者にrank-2の型を書かせない。今の型推論の方針 (rank-1と双方向の検査) を変えないためである。セルは実際の記憶なので、multi-shotで再開したときの状態は共有する (Kokaと同じ意味)。
 
 ### `IO` と分離する理由
 
