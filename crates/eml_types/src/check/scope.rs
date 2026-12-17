@@ -3,7 +3,7 @@
 //! 束縛の走査が決め (`table/level.rs`)、ここは範囲の出入り、範囲の記録、脱出の診断、debugビルドの確かめを持つ。
 
 use eml_diagnostics::{Diagnostic, FileId, Label as DiagnosticLabel, TextRange};
-use eml_hir::{Body, ExprId, ExprKind, OperationId, Program, Res, VarId};
+use eml_hir::{Body, ExprId, ExprKind, IndexBase, OperationId, Program, Res, VarId};
 
 use crate::codes;
 use crate::kind::KindReason;
@@ -308,30 +308,56 @@ impl Render<'_, '_> {
         }
     }
 
-    /// 束縛した変数を型に持つ、範囲の外で結んだ局所変数か`var`の名前と位置と、`named`の答え。
+    /// 束縛した変数を型に持つ、範囲の外で結んだ局所変数か`var`の名前と位置と、`named`の答え。名指すのは範囲の中で
+    /// 参照する束縛だけである。範囲の外で結んで範囲の中から見える束縛は、字句の入れ子により範囲の全体で見えるので、
+    /// 範囲の頭でも見える。参照のない束縛は、範囲から見えるかが分からないので名指さない。
     fn outer_binding(
         &self,
         named: impl Fn(Ty) -> Option<bool>,
     ) -> Option<(String, TextRange, bool)> {
-        let outside = |range: TextRange| !self.scope.inside.contains_range(range);
-        let locals = self.typing.locals.iter().map(|(local, &ty)| {
-            let local = &self.body.locals[local];
-            (&local.name, local.range, ty)
-        });
-        let vars = self.typing.vars.iter().map(|(var, &ty)| {
-            let var = &self.body.vars[var];
-            (&var.name, var.range, ty)
-        });
-        // 代入で値が入る`var`を、それを写した局所変数より先に名指す。どちらも後に束縛したもの (内側のもの) から探す。
-        // 型の全体が束縛で決まる束縛があれば、それを名指す
-        let found: Vec<_> = vars
-            .rev()
+        let inside = self.scope.inside;
+        let mut locals = Vec::new();
+        let mut vars = Vec::new();
+        for (_, expr) in self.body.exprs.iter() {
+            if !inside.contains_range(expr.range) {
+                continue;
+            }
+            match expr.kind {
+                ExprKind::Path(Res::Local(local)) => locals.push(local),
+                ExprKind::VarGet(var)
+                | ExprKind::Assign { var, .. }
+                | ExprKind::IndexAssign { var, .. }
+                | ExprKind::Index {
+                    base: IndexBase::Var(var),
+                    ..
+                } => vars.push(var),
+                _ => {}
+            }
+        }
+        let outside = |range: TextRange| !inside.contains_range(range);
+        let locals = self
+            .typing
+            .locals
+            .iter()
+            .filter(|(local, _)| locals.contains(local))
+            .map(|(local, &ty)| {
+                let local = &self.body.locals[local];
+                (&local.name, local.range, ty)
+            });
+        let vars = self
+            .typing
+            .vars
+            .iter()
+            .filter(|(var, _)| vars.contains(var))
+            .map(|(var, &ty)| {
+                let var = &self.body.vars[var];
+                (&var.name, var.range, ty)
+            });
+        // 代入で値が入る`var`を、それを写した局所変数より先に名指す。どちらも後に束縛したもの (内側のもの) から探す
+        vars.rev()
             .chain(locals.rev())
             .filter(|&(_, range, _)| outside(range))
-            .filter_map(|(name, range, ty)| named(ty).map(|whole| (name.clone(), range, whole)))
-            .collect();
-        let whole = found.iter().position(|&(_, _, whole)| whole).unwrap_or(0);
-        found.into_iter().nth(whole)
+            .find_map(|(name, range, ty)| named(ty).map(|whole| (name.clone(), range, whole)))
     }
 
     fn head_text(&self) -> String {

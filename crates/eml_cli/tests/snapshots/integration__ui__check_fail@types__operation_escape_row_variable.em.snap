@@ -7,17 +7,10 @@ input_file: tests/ui/check-fail/types/operation_escape_row_variable.em
     ╭─[ check-fail/types/operation_escape_row_variable.em:16:23 ]
     │
  16 │     | fn xchg f st -> (st, Some f)
-    │                       ──────┬─────  
-    │                             ╰─────── here the type of `st` comes to mention `e`
- 17 │     | return v st -> v
-    │                ─┬  
-    │                 ╰── `st` is bound outside the clause
-    │
-    ├─[ check-fail/types/operation_escape_row_variable.em:16:23 ]
-    │
- 16 │     | fn xchg f st -> (st, Some f)
-    │     ───────┬──────  
-    │            ╰──────── `e` belongs to this clause of `xchg`
+    │     ───────┬──────    ──────┬─────  
+    │            ╰──────────────────────── `e` belongs to this clause of `xchg`
+    │                             │       
+    │                             ╰─────── here a type from outside the clause becomes `Unit -> <e> Int`, which mentions `e`
     │ 
     │ Note: each `perform` of `xchg` chooses its own `e`, so a value whose type mentions `e` must stay in the clause that receives it
 ────╯

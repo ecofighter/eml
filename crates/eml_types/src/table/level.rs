@@ -265,8 +265,9 @@ impl Table<'_> {
         false
     }
 
-    /// 束縛をたどりながら`ty`の中を探し、束縛をたどる前の変数として`binding`の変数に出会うか。脱出した変数は`Error`に
-    /// 束縛されるので、それを型に持つ束縛を診断が名指すために使う。
+    /// 束縛をたどりながら`ty`の中を探し、`binding`の変数に出会うか。脱出の診断が、脱出した束縛の変数を型に持つ範囲の
+    /// 値や範囲の外の束縛を名指すために使う。変数は誤りの跡に置き換えた型に束縛されているので、型の中身でなく変数
+    /// そのものを探す。
     pub fn reaches(&self, ty: Ty, binding: &Binding) -> bool {
         let _marks = self.start_walk();
         self.reaches_ty(ty, binding)

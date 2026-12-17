@@ -78,8 +78,8 @@ impl Table<'_> {
     }
 
     /// 型変数を束縛する。束縛は表を変える2つの所の1つで、範囲を持つ定数の規則はここと`bind_row`だけが守らせる。
-    /// 範囲の外へ出る定数を見つけたら、記録して`Error`に束縛し、後の制約で診断を連ねない
-    /// (docs/spec/types.mdの「範囲の外へ出る閉包」)。
+    /// 範囲の外へ出る定数を見つけたら、`escape_checked`が脱出を記録し、その定数を誤りの跡に置き換えた型を返すので、
+    /// それに束縛する。定数は範囲の外に見えず、後の制約で診断を連ねない (docs/spec/types.mdの「範囲の外へ出る閉包」)。
     fn bind_var(&mut self, var: TyVar, ty: Ty) -> Result<(), UnifyError> {
         let ty = self.escape_checked(Binding::Ty(var, ty))?.ty();
         let mu = self.ty_vars[var.0 as usize].linearity;

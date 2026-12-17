@@ -103,6 +103,27 @@ main () = ()
     assert_eq!(check_short(text), Vec::<String>::new());
 }
 
+/// 1つの`run_heap`が返した部分適用を、兄弟の`run_heap`の中で領域のセルを読む閉包と同じリストに入れると、その型の
+/// rowが兄弟の領域の`Heap h2`を受け取る。部分適用の型は外の深さにあるので、E2024である (docs/spec/types.mdの
+/// 「範囲の外へ出る閉包」)。
+#[test]
+fn a_function_returned_by_one_region_cannot_take_the_label_of_another() {
+    let text = "\
+import Heap (run_heap, new, get)
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let add = fn a b -> a + b
+  let p = run_heap (fn () -> add 1)
+  let v = run_heap (fn () ->
+    let r = new 2
+    let both = [p, fn x -> x + get r]
+    p 1)
+  println (show v)
+";
+    insta::assert_snapshot!(check_short(text).join("\n"), @"E2024 9:32 a value of the region `h2` can escape its `run_heap`");
+}
+
 /// 外の領域のセルは、rigidなrowの末尾を持つ補助`skip`を通せば中の領域で使える。そこでの`new`は外の領域に作る。
 /// 中の領域は外の領域のセルを返してよい。
 #[test]

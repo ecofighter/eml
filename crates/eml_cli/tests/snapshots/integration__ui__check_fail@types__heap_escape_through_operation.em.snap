@@ -7,17 +7,10 @@ input_file: tests/ui/check-fail/types/heap_escape_through_operation.em
     ╭─[ check-fail/types/heap_escape_through_operation.em:18:23 ]
     │
  18 │     | fn xchg x st -> (st, Some x)
-    │                       ──────┬─────  
-    │                             ╰─────── here the type of `st` comes to mention `a`
- 19 │     | return v st -> v
-    │                ─┬  
-    │                 ╰── `st` is bound outside the clause
-    │
-    ├─[ check-fail/types/heap_escape_through_operation.em:18:23 ]
-    │
- 18 │     | fn xchg x st -> (st, Some x)
-    │     ───────┬──────  
-    │            ╰──────── `a` belongs to this clause of `xchg`
+    │     ───────┬──────    ──────┬─────  
+    │            ╰──────────────────────── `a` belongs to this clause of `xchg`
+    │                             │       
+    │                             ╰─────── here a type from outside the clause becomes `a`
     │ 
     │ Help: if every `perform` of `xchg` uses one type, make `a` a parameter of the effect `X`
     │ 
