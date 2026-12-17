@@ -418,13 +418,36 @@ impl BodyCheck<'_, '_> {
                     format!("{name} performs {quoted}, but an input may perform only {allowed}"),
                     Label::new(file, range, format!("this call performs {quoted}")),
                 );
-                if added.is_empty() {
-                    diagnostic
-                } else {
-                    diagnostic.with_help(format!(
-                        "handle {added_quoted} inside the input, as in `handle … with …`"
-                    ))
+                // `Heap`は抽象エフェクトで、handlerは`run_heap`だけである (docs/spec/effects.mdの「抽象エフェクト」)
+                let heap = self.program.heap_effect().filter(|&heap| {
+                    fixable
+                        .as_ref()
+                        .is_some_and(|effects| effects.contains(&heap))
+                });
+                let handled: Vec<String> = match heap {
+                    Some(heap) => {
+                        let shown = self.program.names.effect(heap).to_string();
+                        added
+                            .iter()
+                            .filter(|&name| *name != shown)
+                            .cloned()
+                            .collect()
+                    }
+                    None => added,
+                };
+                let mut diagnostic = diagnostic;
+                if heap.is_some() {
+                    diagnostic = diagnostic.with_help(
+                        "`Heap` cannot be handled; make and use the cells inside `run_heap`, as in `run_heap (fn () -> …)`",
+                    );
                 }
+                if !handled.is_empty() {
+                    diagnostic = diagnostic.with_help(format!(
+                        "handle {} inside the input, as in `handle … with …`",
+                        quote(&handled)
+                    ));
+                }
+                diagnostic
             }
             AmbientSource::Lambda(origin) => {
                 let diagnostic = Diagnostic::error(

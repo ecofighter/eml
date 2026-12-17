@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/heap/input_effect.repl
+---
+> import Heap (run_heap)
+> Heap.new 1
+E2015 <input 2> 1:1 `new` performs `Heap`, but an input may perform only `IO` and `Panic`
+  <input 2> 1:1 this call performs `Heap`
+  help: `Heap` cannot be handled; make and use the cells inside `run_heap`, as in `run_heap (fn () -> …)`
+> run_heap (fn () -> Heap.get (Heap.new 2))
+2
+--- close ---
+no leaks

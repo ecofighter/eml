@@ -844,9 +844,9 @@ fn continuation_wrappers_are_per_type_instances() {
     );
 }
 
-/// 領域の定数`h`は本体の型の書き出しで`Unit`に消える。2つの地点の領域の補助は1つのinstanceを共有し、`run_heap`の
-/// instanceの名前も`Unit`を持つ。2つの地点は同じ`run_heap`のinstanceを使う (docs/spec/types.mdの「`run_heap`の適用」)。`get`だけを呼ぶトップレベルの`f`も
-/// translateを通る。
+/// 領域の定数`h`は本体の型の書き出しで`Unit`に消える。2つの地点の補助`helper`は1つのinstanceを共有し、
+/// `run_heap`のinstanceの名前も`Unit`を持つ (docs/spec/types.mdの「`run_heap`の適用」)。`get`だけを呼ぶ
+/// トップレベルの`f`もtranslateを通る。
 #[test]
 fn regions_are_erased_to_unit_in_instance_names() {
     let text = "\

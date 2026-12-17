@@ -1,4 +1,4 @@
--- 領域の中のセル (docs/spec/stdlib.mdの「`Std.Heap`」)。`run_heap`の規則はdocs/spec/types.mdの「`run_heap`の適用」にある
+-- 領域の中のセル (docs/spec/stdlib.mdの「`Std.Heap`」)。`run_heap`の規則はdocs/spec/types.mdの「`run_heap`の適用」にある。
 -- 領域、生の操作、externは実行系とのABIなので、形を変えるときは実行系も合わせて変える
 
 -- 領域の1つのslotの番地。`a`によらず`Unr`で、これを読む行はどれも`a`を`Unr`に固定する
@@ -12,7 +12,7 @@ pub abstract effect Heap h where
   alloc : a -> Ref h a
 
 -- 新しい領域で`body`を走らせる。セルはどれも、run_heapが戻るか中断したとき、または領域を持つ継続を手放したときに
--- 終わる。3つとも同じ道で領域を手放す。数えるのは適用だけで、`run_heap (fn () -> ...)`か`use run_heap`と書く
+-- 終わる。3つとも同じ道で領域を手放す。規則が見るのは適用だけで、`run_heap (fn () -> ...)`か`use run_heap`と書く
 pub run_heap : (Unit -> <Heap h | e> a) -> <e> a
 run_heap body =
   handle body () from region_new () with

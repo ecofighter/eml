@@ -9,6 +9,8 @@ input_file: tests/ui/check-fail/types/heap_rank1_wrapper.em
  5 │ my_run body = run_heap body
    │               ────┬─── ──┬─  
    │                   ╰────────── argument 1 of `run_heap`
+   │                   │      │   
+   │                   ╰────────── `h1` is the region of this `run_heap`
    │                          │   
    │                          ╰─── expected `Unit -> <Heap h1 | _> _`, found `Unit -> <Heap h | e> a`
 ───╯

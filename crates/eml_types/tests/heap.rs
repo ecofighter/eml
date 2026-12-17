@@ -109,7 +109,7 @@ main () = ()
 }
 
 /// ブロックの終わりの`use run_heap`は、`use`の誤りE1024だけになる。地点は記録するが、引数が`Missing`なので脱出の
-/// 検査も掃き出しも走らない。
+/// 検査もdebugビルドの確かめも走らない。
 #[test]
 fn a_trailing_use_run_heap_is_only_e1024() {
     let text = "\

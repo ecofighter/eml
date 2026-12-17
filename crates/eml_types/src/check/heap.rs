@@ -100,8 +100,9 @@ impl BodyCheck<'_, '_> {
         })
     }
 
-    /// 型とラベルに2つ以上の領域の定数が現れたら、それぞれの地点の頭を指す注記を診断に足す。入れ子の領域の外の
-    /// `Ref`を中で直接使った誤りで、どの`h`がどの`run_heap`かを示すためである。
+    /// 型とラベルに領域の定数が現れたら、それぞれの地点の頭を指す注記を診断に足す。`h1`がどの`run_heap`の定数かを
+    /// 示し、同じ名前のシグネチャの型変数と見分けるためである。2つ以上なら、入れ子の領域の外の`Ref`を中で直接使った
+    /// 誤りなので、そのnoteも足す。
     pub(super) fn region_labels(
         &self,
         mut diagnostic: Diagnostic,
@@ -120,9 +121,7 @@ impl BodyCheck<'_, '_> {
                         .any(|label| self.table.label_carries(token, label))
             })
             .collect();
-        if shown.len() < 2 {
-            return diagnostic;
-        }
+        let nested = shown.len() >= 2;
         for scope in shown {
             let head = self.body.heap_sites[scope.site].head;
             diagnostic = diagnostic.with_secondary(DiagnosticLabel::new(
@@ -134,7 +133,11 @@ impl BodyCheck<'_, '_> {
                 ),
             ));
         }
-        diagnostic.with_note("a `Ref` of one `run_heap` cannot be used directly inside another")
+        if nested {
+            diagnostic = diagnostic
+                .with_note("a `Ref` of one `run_heap` cannot be used directly inside another");
+        }
+        diagnostic
     }
 }
 
@@ -257,7 +260,7 @@ fn escape(
 }
 
 /// debugビルドで、E2024の検査の後に、どの地点の`h`も引数の外の式、束縛、rowに現れないことを確かめる。本体に誤りの
-/// 診断がないときだけ呼ぶ。誤りのある本体は、掃き出しが判断できない`Error`の型を持つためである。誤りがなければ、
+/// 診断がないときだけ呼ぶ。誤りのある本体は、確かめが判断できない`Error`の型を持つためである。誤りがなければ、
 /// どの地点もE2024を受けていない (docs/spec/types.mdの「`run_heap`の適用」)。
 pub(super) fn check_contained(body: &Body, table: &Table<'_>, typing: &BodyTyping) {
     for scope in &typing.heaps {
@@ -365,7 +368,7 @@ mod tests {
         TextRange::new(start.into(), end.into())
     }
 
-    /// 型の上では、E2024を受けずに`h`が引数の外へ出るプログラムは作れない。そのため、掃き出しの判定を手で作った
+    /// 型の上では、E2024を受けずに`h`が引数の外へ出るプログラムは作れない。そのため、`sweep`の判定を手で作った
     /// 型付けで確かめる。
     #[test]
     fn sweep_finds_a_region_outside_the_argument_only() {
