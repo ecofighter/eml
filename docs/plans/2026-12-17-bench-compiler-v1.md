@@ -254,8 +254,8 @@ compiler_par.em  main () = Driver.cli DriverPar.compile_par (Env.args ())
 - CLI: `eml run compiler.em FILE`は1行`ok items=<n> lines=<l> bytes=<b> tvars=<t>`を書く。`l`と`b`は印刷した文字列で数え、`t`はどの関数の変数の数も足したものである。`--print FILE`は印刷した文字列を`Std.Stdout`で書く (Preludeに`print`はない)。診断があれば、どれもstderrに書いて`exit 1`する。ほかの引数の並びは`usage: compiler [--print] FILE`でpanicする。入力は`Fs.read_text`で読む
 - どのモジュールも入りのファイルをimportせず、stdのモジュールと大文字小文字を除いて同じ名前を持たない
 - 字句、項目、宣言、制約の上のループは末尾呼び出しにする。再帰は構文の入れ子にだけ従う (D-16の6)
-- 行の数の見積もり (計画のときに測ったもの [測]、推定 [推]): `Syntax` 110 [測]、`Buf` 30 [測]、`Lex` 90 [測]、`Layout` 140 [測]、`Parse` 326 [測]、`Pretty` 180 [推]、`Core` 50 [推]、`Resolve` 180 [推]、`Infer` 140 [推]、`Solve` 80 [推]、`Driver` 70 [推]、基の入り5 [推]、`SolveEff` 50 [推]、`DriverPar` 40 [推]、変種の入り10 [推]。基で約1,410行、全体で約1,500行。テストは別に約500行。上限はP-1の1,550行
-- 行の数の見張り: U2からU7のどの単位も、終わりに本番のモジュールと入りのファイルの合計 (P-1の数え方) を数え、そこまでの見積もりの和と並べてコミットのメッセージに書く。見積もりの和は、U2の後370、U3の後876、U4の後1,106、U5の後1,401、U6の後1,456、U7の後1,501である。合計が見積もりの和を50行より多く超えたら、その単位でS-1にする。余裕は全体で約50行しかないので、U7まで待たない
+- 行の数の見積もり (計画のときに測ったもの [測]、推定 [推]): `Syntax` 110 [測]、`Buf` 30 [測]、`Lex` 90 [測]、`Layout` 140 [測]、`Parse` 326 [測]、`Pretty` 180 [推]、`Core` 50 [推]、`Resolve` 180 [推]、`Infer` 140 [推]、`Solve` 80 [推]、`Driver` 70 [推]、基の入り5 [推]、`SolveEff` 50 [推]、`DriverPar` 40 [推]、変種の入り10 [推]。基で約1,410行、全体で約1,500行。テストは別に約500行。上限はP-1の1,700行
+- 行の数の見張り: U2からU7のどの単位も、終わりに本番のモジュールと入りのファイルの合計 (P-1の数え方) を数え、そこまでの見積もりの和 (U2の後370、U3の後876、U4の後1,106、U5の後1,401、U6の後1,456、U7の後1,501) と並べてコミットのメッセージに書く。止まるのは合計が上限1,700を超えたときだけである (S-1)。U4の後に`Resolve`が見積もりを74行超え、残りの余裕がなくなったので、利用者が2026-12-17の実行中に上限を1,550から1,700に上げ、単位ごとの「見積もりの和+50行」の止まりを外した
 
 #### D-12: 変種
 
@@ -386,7 +386,7 @@ compiler_par.em  main () = Driver.cli DriverPar.compile_par (Env.args ())
 
 | 行 | 基準 | 前の文 | この計画の読み・改め | 理由 |
 |---|---|---|---|---|
-| P-1 (利用者) | roadmap.md:50 | 「およそ800行」(計画の素案では800〜1,200行) | 本番のモジュールと入りのファイルの合計 (`cat bench/compiler/[A-Z]*.em bench/compiler/compiler*.em \| wc -l`) は1,550行までを認める。機能は落とさない。超えたらS-1 | 前半の試作 (`Syntax`から`Parse`まで) だけで約690行ある。落とす候補 (rowの構文、`data`の型の引数、網羅) はどれも、emlとの一致か形の近さを壊す |
+| P-1 (利用者) | roadmap.md:50 | 「およそ800行」(計画の素案では800〜1,200行) | 本番のモジュールと入りのファイルの合計 (`cat bench/compiler/[A-Z]*.em bench/compiler/compiler*.em \| wc -l`) は1,700行までを認める (承認のときは1,550行。実行中に利用者が1,700に上げた)。機能は落とさない。超えたらS-1 | 前半の試作 (`Syntax`から`Parse`まで) だけで約690行ある。落とす候補 (rowの構文、`data`の型の引数、網羅) はどれも、emlとの一致か形の近さを壊す |
 | P-2 (利用者) | roadmap.md:50 | 「プロファイルの5つの割合」 | D-20の`alloc+rc`、`ev`、`call`、`string`、`map`。3つ目は`Ref`の読み書きでなく役割`call`で、役割`ref`は足さない | `Ref`の読み書きはインラインで、役割`code`と`rc`に溶ける (D-20) |
 | P-3 | benchmarks.mdの守りの行の規則 | `p`は160、320、640 | `640 1280 2560`にする | 1つのモジュールの中の伸びを、行`compiler`の範囲 (約87,000行) まで見るため |
 | P-4 (利用者) | roadmap.md:292 | 4つの`ev_*`と`dup_slow`の和 | `bench/compiler.sh`のプロファイルの表の`compiler`の行の`ev`の割合 | 役割`ev`は4つのエントリを含む (D-20) |
@@ -579,7 +579,7 @@ compiler_par.em  main () = Driver.cli DriverPar.compile_par (Env.args ())
 - 対象: `bench/compiler/DriverPar.em`、`compiler_par.em`。`test_driver`に`compile_par_chunked 1`を足す。`entries_check`に`compiler_par.em`。「小さなコンパイラ」に変種を足す
 - 完了の条件:
   - U5と同じ → 通る
-  - `cat bench/compiler/[A-Z]*.em bench/compiler/compiler*.em | wc -l` → 1550以下 (超えたらS-1)。値をコミットのメッセージに書く
+  - `cat bench/compiler/[A-Z]*.em bench/compiler/compiler*.em | wc -l` → 1700以下 (超えたらS-1)。値をコミットのメッセージに書く
   - `grep -rnE '^import +Test\b' bench/compiler` → 何も出ない
 
 ### U8: `gen.sh ROW N DIR` (M-2)
@@ -672,7 +672,7 @@ U0からの差分を、新しいOpusがD-1〜D-22、P-1〜P-7、G-1〜G-11に照
 7. `docs/overview.md`: 触らない。`docs/README.md`の「文書の地図」のbenchmarks.mdの「内容」が節を並べているなら、「小さなコンパイラ」を足す
 8. `CLAUDE.md`: U1とU11で直した。ほかに変える規則がないことを確かめる
 9. `docs/plans/2026-12-17-bench-compiler-v1.md`と`docs/plans/2026-12-17-bench-compiler-v1/`を消す。消す前に、D-1〜D-22とP-1〜P-7が`docs/`にあることを確かめる (D-1、D-2はstdlib.md、D-3はstdlib.mdとbenchmarks.mdの「小さなコンパイラ」、D-4はCLAUDE.mdとroadmap.mdとbenchmarks.md、D-5とD-17〜D-21はbenchmarks.md、D-10〜D-16はbenchmarks.mdの「小さなコンパイラ」とtesting.md)
-10. コミットのメッセージ: 移したもの、テストの変更の種類、計測の目立つ差、門の結果と足した段、`bench/compiler`の行の数 (1,550以下)、大きさを変えた行、単位の外のコミット、後に回した項目とその日付
+10. コミットのメッセージ: 移したもの、テストの変更の種類、計測の目立つ差、門の結果と足した段、`bench/compiler`の行の数 (1,700以下)、大きさを変えた行、単位の外のコミット、後に回した項目とその日付
 
 - 完了の条件: CG → 通る。`git grep -n "2026-12-17-bench-compiler-v1"` → 何も出ない。`bash bench/compile.sh` → 終了コード0。`bash bench/compiler.sh` → 終了コード0か、標準エラーの名指すどの門にも、この段で足したroadmap.mdの段の項目がある (SC-4)
 - 日本語: `general-purpose`で起こす
@@ -687,7 +687,7 @@ U0 → U1 → U2 → U3 → U4 → U5 → U6 → U7 → U9 → U10 → U11 → �
 |---|---|---|---|
 | CG | U1〜U11の後 | 6の共通の門 | 通る |
 | C1 | U5の後 | U5の時間の確かめ (`-j 1`と`--profile timing`) | 通る。外れたらS-2 |
-| C2 | U7の後 | `cargo nextest run` (CIの形)、`cargo nextest run --profile timing -j 1`、行の数 | 通る。1550以下 |
+| C2 | U7の後 | `cargo nextest run` (CIの形)、`cargo nextest run --profile timing -j 1`、行の数 | 通る。1700以下 |
 | C3 | U11の後、最終のレビューの前 | `bash bench/compile.sh`、`bash bench/compiler.sh`。オーケストレータが門を判断する | 0か、門を名指すstderrだけ。外れた門は原因を分ける (S-6)。`bench/compiler`か生成器が原因なら、ここで直すコミットを積み (単位の外)、測り直してから最終のレビューに進む |
 | CI | U2、U7、U11、最終のレビューの後 | pushしてCIを待つ | 通る。OSだけで落ちたら止めて報告する (A-j) |
 
@@ -695,7 +695,7 @@ U0 → U1 → U2 → U3 → U4 → U5 → U6 → U7 → U9 → U10 → U11 → �
 
 | ID | 条件 | すること |
 |---|---|---|
-| S-1 | 本番のモジュールと入りのファイルの行の数が1,550を超える | 止め、モジュールごとの数を添えて利用者に聞く。機能を自分で落とさない |
+| S-1 | 本番のモジュールと入りのファイルの行の数が1,700を超える | 止め、モジュールごとの数を添えて利用者に聞く。機能を自分で落とさない |
 | S-2 | テストのファイルが1つで1秒を超える | 止めない。ファイルを分ける。確かめを減らさない。1つの本体だけで1秒を超えるなら止めて報告する |
 | S-3 | 今の言語にない機能 (モジュールの循環など) が要る | 止めて利用者に聞く |
 | S-4 | D-1〜D-5を変える必要が出る | 止めて報告する。Fableが見直す |
