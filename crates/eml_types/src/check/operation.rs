@@ -89,9 +89,21 @@ pub(super) fn escapes(
             let Some((token, path)) = found else {
                 continue;
             };
-            diagnostics.push(escape(
+            // 型変数をエフェクトの型引数にするのがふつうの直し方である。エフェクトの型引数の道ではすでにそうなって
+            // いて、row変数はエフェクトの型引数にできないので、どちらにもhelpを付けない
+            let help = matches!(token, Token::Rigid(_)) && !matches!(path, ClausePath::Effect);
+            let mut diagnostic = escape(
                 program, file, body, table, types, typing, scope, clause, token, path,
-            ));
+            );
+            if help {
+                let (_, name) = token_name(table, token);
+                diagnostic = diagnostic.with_help(format!(
+                    "if every `perform` of `{}` uses one type, make `{name}` a parameter of the effect `{}`",
+                    program[clause.op].name,
+                    program.names.effect(scope.effect.effect),
+                ));
+            }
+            diagnostics.push(diagnostic);
             escaped.insert(ScopeKey::Clause(scope.handle, index));
         }
     }

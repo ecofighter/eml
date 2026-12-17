@@ -10,5 +10,7 @@ input_file: tests/ui/check-fail/types/operation_escape_ctl_state.em
     │     ────────┬────────  
     │             ╰────────── the state of the `handle` has type `Option a`, which mentions `a`
     │ 
+    │ Help: if every `perform` of `xchg` uses one type, make `a` a parameter of the effect `X`
+    │ 
     │ Note: each `perform` of `xchg` chooses its own `a`, so a value whose type mentions `a` must stay in the clause that receives it
 ────╯

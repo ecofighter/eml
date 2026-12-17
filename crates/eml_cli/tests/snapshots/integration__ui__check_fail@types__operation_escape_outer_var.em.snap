@@ -14,5 +14,7 @@ input_file: tests/ui/check-fail/types/operation_escape_outer_var.em
     │     ─────┬────  
     │          ╰────── `a` belongs to this clause of `put`
     │ 
+    │ Help: if every `perform` of `put` uses one type, make `a` a parameter of the effect `Put`
+    │ 
     │ Note: each `perform` of `put` chooses its own `a`, so a value whose type mentions `a` must stay in the clause that receives it
 ────╯
