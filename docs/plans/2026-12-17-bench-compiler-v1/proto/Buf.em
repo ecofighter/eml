@@ -1,0 +1,28 @@
+-- A growable sequence over Ref: pushes onto a reversed list, frozen into an Array.
+import Heap (Heap, Ref, new, get, set, swap)
+import Array
+import List
+
+pub data Buf h a =
+  | Buf (Ref h (List a)) (Ref h Int)
+
+pub buf : Unit -> <Heap h> Buf h a
+buf () = Buf (new Nil) (new 0)
+
+pub push : Buf h a -> a -> <Heap h, Panic> Unit
+push b x =
+  match b with
+    | Buf items n ->
+      let xs = swap items Nil
+      set items (x :: xs)
+      set n (get n + 1)
+
+pub size : Buf h a -> <Heap h> Int
+size b =
+  match b with
+    | Buf _ n -> get n
+
+pub freeze : Buf h a -> <Heap h> Array a
+freeze b =
+  match b with
+    | Buf items _ -> Array.from_list (List.reverse (get items))
