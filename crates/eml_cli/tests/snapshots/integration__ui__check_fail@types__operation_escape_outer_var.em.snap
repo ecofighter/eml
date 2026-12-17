@@ -1,0 +1,18 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/operation_escape_outer_var.em
+---
+[E2026] Error: the type variable `a` of the operation `put` can escape its clause
+    ╭─[ check-fail/types/operation_escape_outer_var.em:12:3 ]
+    │
+ 12 │   var saved = None
+    │   ────────┬───────  
+    │           ╰───────── `saved` is bound outside the `handle`, and its type `Option a` mentions `a`
+    │ 
+ 14 │     | fn put x -> saved <- Some x
+    │     ─────┬────  
+    │          ╰────── `a` belongs to this clause of `put`
+    │ 
+    │ Note: each `perform` of `put` chooses its own `a`, so a value whose type mentions `a` must stay in the clause that receives it
+────╯

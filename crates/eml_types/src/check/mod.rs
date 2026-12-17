@@ -31,6 +31,7 @@ mod handle;
 mod heap;
 mod inclusion;
 mod input;
+mod operation;
 mod query;
 mod report;
 mod scope;
@@ -606,9 +607,20 @@ fn finish_body<'c>(
         &mut diagnostics,
         &mut escaped,
     );
+    operation::escapes(
+        program,
+        file,
+        body,
+        &table,
+        types,
+        &typing,
+        &mut diagnostics,
+        &mut escaped,
+    );
     scope::release_withheld(&mut typing, &escaped, &mut diagnostics);
     if cfg!(debug_assertions) && !body.has_errors && !eml_diagnostics::has_errors(&diagnostics) {
         heap::check_contained(body, &table, &typing);
+        operation::check_contained(body, &table, &typing);
     }
     let reliable = usage::reliable(body, diagnostics.is_empty()) && !linear_head;
     let implicit_drops =

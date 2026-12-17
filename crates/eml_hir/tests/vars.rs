@@ -275,6 +275,34 @@ fn outer_bindings_are_recorded() {
     assert_eq!(vars(&z.outer_vars), ["x"]);
 }
 
+/// handle式ごとに、そこで見えている束縛を記録する。節の引数は節の中のhandleにだけ見え、内側のhandleが先に並ぶ
+/// (docs/spec/types.mdの「操作の型変数の範囲」)。
+#[test]
+fn handles_record_their_outer_bindings() {
+    let text = "effect Ask where\n  ask : Unit -> Int\n\nf : Int -> Int\nf k =\n  var x = 1\n  handle ask () with\n    | fn ask () ->\n      let y = k\n      handle ask () with\n        | fn ask () -> y";
+    let lowered = eml_test_support::lower(text);
+    let body = body(&lowered.program, "f");
+    let locals = |locals: &[LocalId]| -> Vec<String> {
+        locals
+            .iter()
+            .map(|&local| body.locals[local].name.clone())
+            .collect()
+    };
+    let vars = |vars: &[VarId]| -> Vec<String> {
+        vars.iter()
+            .map(|&var| body.vars[var].name.clone())
+            .collect()
+    };
+    let [inner, outer] = body.handles.as_slice() else {
+        panic!("two handles: {:?}", body.handles)
+    };
+    assert!(inner.handle < outer.handle);
+    assert_eq!(locals(&outer.outer_locals), ["k"]);
+    assert_eq!(vars(&outer.outer_vars), ["x"]);
+    assert_eq!(locals(&inner.outer_locals), ["k", "y"]);
+    assert_eq!(vars(&inner.outer_vars), ["x"]);
+}
+
 /// 名前のない `var` (E0011) の後ろの文も、ふつうの文として下ろす。
 #[test]
 fn a_var_without_a_name_keeps_the_rest_of_the_block() {

@@ -107,46 +107,6 @@ fn a_generic_call_in_a_clause_at_the_clause_variable_is_uniform() {
 }
 
 #[test]
-fn a_clause_variable_that_escapes_through_the_handle_is_uniform() {
-    let text = "\
-effect Leak where
-  put : a -> Unit
-  never stop : Unit -> a
-
-effect Abort where
-  never abort : Unit -> a
-
-id : a -> a
-id x = x
-
-pair : a -> (a, a)
-pair x = (x, x)
-
-body : Unit -> <Leak> b
-body () =
-  put 1
-  stop ()
-
-run : Unit -> <Abort> Unit
-run () =
-  let r = handle body () with
-            | ctl put x k ->
-                drop k
-                id x
-            | ctl stop u -> abort ()
-  let p = pair r
-  ()
-
-main : Unit -> <IO> Unit
-main () =
-  handle run () with
-    | ctl abort u -> println \"aborted\"
-  println \"done\"";
-    assert_eq!(instances_of(text, "id"), ["id@[_]"]);
-    assert_eq!(instances_of(text, "pair"), ["pair@[_]"]);
-}
-
-#[test]
 fn a_long_shared_type_argument_gets_a_hash_name() {
     // `ident` の型引数は列の長さの指数の大きさで表示されるので、名前は型の構造のハッシュの形になる
     let n = 64;

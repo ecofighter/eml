@@ -49,6 +49,7 @@ pub(super) struct BodyLowering<'a> {
     or_frames: Vec<OrFrame>,
     vars: Arena<Var>,
     heap_sites: Vec<HeapSite>,
+    pub(super) handles: Vec<HandleSite>,
     /// 本体の最初の `var` の地点が使う、合成のエフェクトの番号。本体を下ろした後で `lower_bodies` が `vars` の順に
     /// この番号からエフェクトを置く。本体の変換はモジュールの表を書き換えられないためである。
     first_var_effect: EffectId,
@@ -121,6 +122,7 @@ impl<'a> BodyLowering<'a> {
             or_frames: Vec::new(),
             vars: Arena::new(),
             heap_sites: Vec::new(),
+            handles: Vec::new(),
             first_var_effect,
         }
     }
@@ -184,6 +186,7 @@ impl<'a> BodyLowering<'a> {
             fn_clauses: self.fn_clauses,
             vars: self.vars,
             heap_sites: self.heap_sites,
+            handles: self.handles,
         };
         // 地点は内側の適用から記録する。頭の式は引数より先に作るので、頭の順がソースの順である
         body.heap_sites.sort_by_key(|site| site.head);
@@ -705,7 +708,7 @@ impl<'a> BodyLowering<'a> {
 
     /// 今の範囲に見える局所変数と`var`の変数を、束縛した順に返す。範囲の外へ出る閉包の検査が、範囲の外で束縛した
     /// ものの型を調べる (docs/spec/types.mdの「範囲の外へ出る閉包」)。
-    fn outer_bindings(&self) -> (Vec<LocalId>, Vec<VarId>) {
+    pub(super) fn outer_bindings(&self) -> (Vec<LocalId>, Vec<VarId>) {
         let locals = self
             .scope
             .iter()

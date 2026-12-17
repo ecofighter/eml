@@ -405,6 +405,7 @@ fn escape(
             );
             return Some(error(label));
         }
+        EscapePath::Tail => unreachable!("an effect is a label, never the tail of a row"),
         EscapePath::Var(outer) => {
             let outer = &body.vars[outer];
             (outer.range, outer.name.clone())

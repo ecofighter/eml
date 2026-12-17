@@ -18,6 +18,7 @@ use crate::{FieldTarget, IndexTarget, Update, VarClass, codes};
 use super::Signatures;
 use super::heap::HeapScope;
 use super::inclusion::Inclusion;
+use super::operation::HandleScope;
 use super::report::{AmbientSource, Origin, callee_subject};
 use super::scope::Withheld;
 use super::var::VarScope;
@@ -72,6 +73,8 @@ pub(crate) struct BodyTyping {
     pub withheld: Vec<Withheld>,
     /// `run_heap`の適用の地点。型検査で開いた順に並ぶ (docs/spec/types.mdの「`run_heap`の適用」)。
     pub heaps: Vec<HeapScope>,
+    /// handle式と、その節の操作ごとの型変数。型検査で検査した順に並ぶ (docs/spec/types.mdの「操作の型変数の範囲」)。
+    pub handles: Vec<HandleScope>,
 }
 
 pub(super) struct BodyCheck<'a, 'c> {

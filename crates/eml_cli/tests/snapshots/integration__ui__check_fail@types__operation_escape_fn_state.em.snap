@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/operation_escape_fn_state.em
+---
+[E2026] Error: the type variable `a` of the operation `xchg` can escape its clause
+    ╭─[ check-fail/types/operation_escape_fn_state.em:15:5 ]
+    │
+ 15 │     | fn xchg x st -> (st, Some x)
+    │     ───────┬──────  
+    │            ╰──────── the state of the `handle` has type `Option a`, which mentions `a`
+    │ 
+    │ Note: each `perform` of `xchg` chooses its own `a`, so a value whose type mentions `a` must stay in the clause that receives it
+────╯

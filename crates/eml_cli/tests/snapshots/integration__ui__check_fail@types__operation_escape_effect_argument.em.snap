@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/operation_escape_effect_argument.em
+---
+[E2026] Error: the type variable `a` of the operation `conv` can escape its clause
+    ╭─[ check-fail/types/operation_escape_effect_argument.em:15:5 ]
+    │
+ 15 │     | fn conv x y -> match y with
+    │     ──────┬──────  
+    │           ╰──────── the handled effect becomes `Conv a`, which mentions `a`
+    │ 
+    │ Note: each `perform` of `conv` chooses its own `a`, so a value whose type mentions `a` must stay in the clause that receives it
+────╯

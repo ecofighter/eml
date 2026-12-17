@@ -16,7 +16,7 @@ use crate::kind::KindVar;
 use crate::kind::eval::SchemeFacts;
 use crate::kind::problem::OwnVars;
 use crate::store::{EffectLabel, Lin, RowTail, RowType, TypeId, TypeKind, TypeStore};
-use crate::table::{ArrowLin, Label, RigidVar, Row, RowVar, Table, Tail, Ty, TyShape};
+use crate::table::{ArrowLin, Label, RigidVar, Row, RowVar, Table, Tail, Token, Ty, TyShape};
 use crate::ty::Linearity;
 
 /// 関数ごとの、シグネチャの型変数と row 変数。本体の注釈も同じ変数を指す (docs/spec/types.md の「推論」)。
@@ -782,13 +782,15 @@ impl Shape {
     /// handler の操作の節のための具体化。先頭の `effect_args.len()` 個の rigid な型変数をエフェクトの型引数 (handle の
     /// 型引数) にし、残りの型変数と row 変数を新しい rigid 変数にする。節は、操作がどの型で呼ばれても動かなければならない
     /// ため。Kind 変数は新しい変数にし、操作を呼ぶ側がスキームの範囲でどう選んでも節が正しくなるように縛る制約を
-    /// `ClauseKinds` で返す。制約の由来は呼ぶ側が付ける (docs/spec/effects.md の「handler の意味」)。
+    /// `ClauseKinds` で返す。制約の由来は呼ぶ側が付ける (docs/spec/effects.md の「handler の意味」)。操作ごとに
+    /// 作ったrigidな型変数とrow変数も`Token`で返す。節の外へ出ないことを本体の推論の後で確かめるためである
+    /// (docs/spec/types.mdの「操作の型変数の範囲」)。
     pub fn instantiate_with_effect_args(
         &self,
         table: &mut Table<'_>,
         effect_args: &[Ty],
         arity: usize,
-    ) -> (Ty, ClauseKinds) {
+    ) -> (Ty, ClauseKinds, Vec<Token>) {
         debug_assert!(effect_args.len() <= self.rigids.len());
         let lin: Vec<KindVar> = (0..self.lin_vars).map(|_| table.fresh_lin_var()).collect();
         let mult: Vec<KindVar> = (0..self.mult_vars)
@@ -797,17 +799,27 @@ impl Shape {
         // 操作ごとの型変数の `OpVar` の Kind は、引数の型に現れるかで決まるので、rigid 変数を作る前に求める
         let (mut kinds, in_params) = self.clause_kinds(arity, effect_args.len());
         let mut tys = Vec::new();
+        let mut tokens = Vec::new();
         for (index, (name, mu)) in self.rigids.iter().enumerate() {
             let ty = match effect_args.get(index) {
                 Some(&arg) => arg,
-                None => table.fresh_operation_rigid(name, lin[mu.index()], in_params[index]),
+                None => {
+                    let (ty, rigid) =
+                        table.fresh_operation_rigid(name, lin[mu.index()], in_params[index]);
+                    tokens.push(Token::Rigid(rigid));
+                    ty
+                }
             };
             tys.push(ty);
         }
         let rows: Vec<Tail> = self
             .rows
             .iter()
-            .map(|(name, sigma)| Tail::Var(table.fresh_rigid_row_with(name, mult[sigma.index()])))
+            .map(|(name, sigma)| {
+                let var = table.fresh_rigid_row_with(name, mult[sigma.index()]);
+                tokens.push(Token::Row(var));
+                Tail::Var(var)
+            })
             .collect();
         let ty = build(table, &self.ty, &tys, &rows, &lin);
         for var in kinds
@@ -823,7 +835,7 @@ impl Shape {
             .iter()
             .map(|(_, sigma)| mult[sigma.index()])
             .collect();
-        (ty, kinds)
+        (ty, kinds, tokens)
     }
 
     /// 節での線形性の Kind 変数の縛り方と、型変数ごとに操作の引数の型に現れるか。番号は形の番号である。エフェクトの
@@ -1228,7 +1240,7 @@ mod tests {
         let shape = operation_shape(&context, operation);
         let mut table = Table::new(&context);
         let int = table.int;
-        let (ty, _) = shape.instantiate_with_effect_args(&mut table, &[int], operation.arity);
+        let (ty, _, _) = shape.instantiate_with_effect_args(&mut table, &[int], operation.arity);
         assert_eq!(table.show(ty, &program), "a -> Int -> <State Int> (a, Int)");
     }
 

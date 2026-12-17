@@ -466,7 +466,12 @@ impl<'c> Table<'c> {
 
     /// 節のための具体化で、操作ごとに量化した型変数を作る。推論では `fresh_rigid_with` の変数と同じに扱う。`in_params`
     /// は、操作の引数の型に現れるかである。
-    pub fn fresh_operation_rigid(&mut self, name: &str, linearity: KindVar, in_params: bool) -> Ty {
+    pub fn fresh_operation_rigid(
+        &mut self,
+        name: &str,
+        linearity: KindVar,
+        in_params: bool,
+    ) -> (Ty, RigidVar) {
         self.rigids.push(RigidInfo {
             name: name.to_string(),
             linearity,
@@ -474,7 +479,7 @@ impl<'c> Table<'c> {
             region: false,
         });
         let rigid = RigidVar(self.rigids.len() as u32 - 1);
-        self.alloc(TyShape::Rigid(rigid))
+        (self.alloc(TyShape::Rigid(rigid)), rigid)
     }
 
     pub fn rigid_name(&self, rigid: RigidVar) -> &str {

@@ -4,11 +4,13 @@ use super::unify::Unified;
 use super::*;
 use crate::data::Variance;
 
-/// 範囲の外へ出るかを調べる印。`var`の地点のエフェクトか、領域のrigidな定数である。
+/// 範囲の外へ出るかを調べる印。`var`の地点のエフェクト、rigidな型の定数 (領域の定数と操作ごとの型変数)、
+/// 操作ごとのrigidなrow変数である。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Token {
     Effect(EffectId),
     Rigid(RigidVar),
+    Row(RowVar),
 }
 
 impl Table<'_> {
@@ -362,11 +364,14 @@ impl Table<'_> {
         self.token_occurs_within(token, row)
     }
 
+    /// rowの末尾が`token`のrow変数そのものか、ラベルが`token`を持つか。
     fn token_occurs_within(&self, token: Token, row: &Row) -> bool {
-        self.resolve_row(row)
-            .labels
-            .iter()
-            .any(|label| self.label_carries_within(token, label))
+        let row = self.resolve_row(row);
+        matches!((token, row.tail), (Token::Row(wanted), Tail::Var(tail)) if wanted == tail)
+            || row
+                .labels
+                .iter()
+                .any(|label| self.label_carries_within(token, label))
     }
 
     /// ラベルが`token`のラベルそのものか、型引数の中に`token`を持つか。新しい走査を始めず、呼び出し元の

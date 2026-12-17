@@ -1,14 +1,14 @@
-//! 範囲の外へ出るものの検査の核 (docs/spec/types.mdの「範囲の外へ出る閉包」)。`var`の地点のエフェクトと領域の
-//! rigidな定数は、どちらも`Token`で、値の型、範囲を囲むrow、範囲の外で束縛したものの型の3つの道でだけ範囲の外へ
-//! 出る。この検査はその3つの道を、`Token`の種類によらず同じ順に調べる。
+//! 範囲の外へ出るものの検査の核 (docs/spec/types.mdの「範囲の外へ出る閉包」)。`var`の地点のエフェクト、領域の
+//! rigidな定数、節の操作ごとの型変数は、どれも`Token`で、値の型、範囲を囲むrow、範囲の外で束縛したものの型の
+//! 3つの道でだけ範囲の外へ出る。この検査はその3つの道を、`Token`の種類によらず同じ順に調べる。
 
-use eml_diagnostics::Diagnostic;
-use eml_hir::{LocalId, VarId};
+use eml_diagnostics::{Diagnostic, TextRange};
+use eml_hir::{Body, ExprId, LocalId, VarId};
 use rustc_hash::FxHashSet;
 
 use crate::table::{Label, Row, Table, Token, Ty};
 
-use super::body::BodyTyping;
+use super::body::{BodyTyping, CallRows};
 
 /// 範囲ごとの鍵。取っておいた診断が、どの範囲の報告を待つかを表す。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -16,6 +16,8 @@ pub(crate) enum ScopeKey {
     Var(VarId),
     /// `run_heap`の適用の地点。`Body::heap_sites`の番号である。
     Heap(usize),
+    /// handle式と、その節の番号。
+    Clause(ExprId, usize),
 }
 
 /// `Token`が範囲の外へ出る道。
@@ -25,6 +27,8 @@ pub(super) enum EscapePath {
     Value,
     /// 範囲を囲むrowのラベル。
     Row(Label),
+    /// 範囲を囲むrowの末尾。`Token::Row`だけがこの道を通る。
+    Tail,
     /// 範囲の外で束縛した`var`。
     Var(VarId),
     /// 範囲の外で束縛した局所変数。
@@ -59,9 +63,8 @@ pub(super) fn escape_path(
             .resolve_row(row)
             .labels
             .into_iter()
-            .find(|label| table.label_carries(token, label))
-            .expect("the token occurs in a label of the row");
-        return Some(EscapePath::Row(carrier));
+            .find(|label| table.label_carries(token, label));
+        return Some(carrier.map_or(EscapePath::Tail, EscapePath::Row));
     }
     let outer_var = outer_vars.iter().rev().find(|&&outer| {
         typing
@@ -99,6 +102,88 @@ pub(super) fn release_withheld(
 
 fn releases(withheld: &[ScopeKey], escaped: &FxHashSet<ScopeKey>) -> bool {
     withheld.iter().any(|scope| !escaped.contains(scope))
+}
+
+/// 本体の型付けが持つ型を、それを持つ式か束縛の範囲と並べる。`skip`の式は除く。範囲の外に印がないことを
+/// debugビルドで確かめるときに使う。
+pub(super) fn typed_ranges<'t>(
+    body: &'t Body,
+    typing: &'t BodyTyping,
+    skip: Option<ExprId>,
+) -> impl Iterator<Item = (TextRange, Ty)> + 't {
+    typing
+        .exprs
+        .iter()
+        .filter(move |&(expr, _)| Some(expr) != skip)
+        .map(|(expr, &ty)| (body.exprs[expr].range, ty))
+        .chain(
+            typing
+                .locals
+                .iter()
+                .map(|(local, &ty)| (body.locals[local].range, ty)),
+        )
+        .chain(
+            typing
+                .pats
+                .iter()
+                .map(|(pat, &ty)| (body.pats[pat].range, ty)),
+        )
+        .chain(
+            typing
+                .vars
+                .iter()
+                .map(|(var, scope)| (body.vars[var].range, scope.ty)),
+        )
+}
+
+/// 本体の型付けが持つrowを、それを持つ式の範囲と並べる。呼び出し、handle、呼び出しの矢印、ラムダのrowである。
+pub(super) fn row_ranges<'t>(
+    body: &'t Body,
+    typing: &'t BodyTyping,
+) -> impl Iterator<Item = (TextRange, &'t Row)> + 't {
+    let calls = typing.calls.iter().flat_map(|(expr, rows)| {
+        let range = body.exprs[expr].range;
+        let rows: Vec<&Row> = match rows {
+            CallRows::Call { arrows, .. } => arrows.iter().collect(),
+            CallRows::Handle { body, outer } => vec![body, outer],
+        };
+        rows.into_iter().map(move |row| (range, row))
+    });
+    calls
+        .chain(
+            typing
+                .arrows
+                .iter()
+                .map(|(&(expr, _), row)| (body.exprs[expr].range, row)),
+        )
+        .chain(
+            typing
+                .lambdas
+                .iter()
+                .map(|(expr, row)| (body.exprs[expr].range, row)),
+        )
+}
+
+/// 範囲`inside`の外にある型かrowで、`token`を持つ最初のものの範囲を返す。
+pub(super) fn sweep<'r>(
+    table: &Table<'_>,
+    token: Token,
+    inside: TextRange,
+    types: impl IntoIterator<Item = (TextRange, Ty)>,
+    rows: impl IntoIterator<Item = (TextRange, &'r Row)>,
+) -> Option<TextRange> {
+    let outside = |range: &TextRange| !inside.contains_range(*range);
+    types
+        .into_iter()
+        .filter(|(range, _)| outside(range))
+        .find(|&(_, ty)| table.token_occurs(token, ty))
+        .map(|(range, _)| range)
+        .or_else(|| {
+            rows.into_iter()
+                .filter(|(range, _)| outside(range))
+                .find(|&(_, row)| table.token_occurs_in_row(token, row))
+                .map(|(range, _)| range)
+        })
 }
 
 #[cfg(test)]

@@ -9,8 +9,8 @@ use crate::codes;
 use crate::store::TypeStore;
 use crate::table::{Exporter, Label, RigidVar, Row, Table, Token, Ty, TyShape};
 
-use super::body::{BodyCheck, BodyTyping, CallRows};
-use super::scope::{EscapePath, ScopeKey, escape_path};
+use super::body::{BodyCheck, BodyTyping};
+use super::scope::{EscapePath, ScopeKey, escape_path, row_ranges, sweep, typed_ranges};
 
 /// 型検査の間の`run_heap`の適用の地点。`site`は`Body::heap_sites`の番号、`value`は引数の関数の結果の型`a`、
 /// `ambient`は適用の場所のrowである。
@@ -68,11 +68,10 @@ impl BodyCheck<'_, '_> {
         let (rigid_ty, rigid) = self
             .table
             .fresh_region_rigid(&format!("h{}", site + 1), linearity);
-        let unified = self.table.unify(var, rigid_ty);
-        debug_assert!(
-            unified.is_ok(),
-            "a fresh variable unifies with the region constant"
-        );
+        // 失敗すれば、releaseビルドでも定数のない地点を受け入れてE2024が走らないので、必ず止める
+        self.table
+            .unify(var, rigid_ty)
+            .expect("a fresh variable unifies with the region constant");
         self.typing.heaps.push(HeapScope {
             site,
             rigid,
@@ -226,6 +225,7 @@ fn escape(
                 ),
             ));
         }
+        EscapePath::Tail => unreachable!("a region constant is a type, never the tail of a row"),
         EscapePath::Var(var) => (
             body.vars[var].range,
             body.vars[var].name.clone(),
@@ -269,51 +269,13 @@ pub(super) fn check_contained(body: &Body, table: &Table<'_>, typing: &BodyTypin
             continue;
         }
         let head = body.heap_sites[scope.site].head;
-        let types = typing
-            .exprs
-            .iter()
-            .filter(|&(expr, _)| expr != head)
-            .map(|(expr, &ty)| (body.exprs[expr].range, ty))
-            .chain(
-                typing
-                    .locals
-                    .iter()
-                    .map(|(local, &ty)| (body.locals[local].range, ty)),
-            )
-            .chain(
-                typing
-                    .pats
-                    .iter()
-                    .map(|(pat, &ty)| (body.pats[pat].range, ty)),
-            )
-            .chain(
-                typing
-                    .vars
-                    .iter()
-                    .map(|(var, var_scope)| (body.vars[var].range, var_scope.ty)),
-            );
-        let calls = typing.calls.iter().flat_map(|(expr, rows)| {
-            let range = body.exprs[expr].range;
-            let rows: Vec<&Row> = match rows {
-                CallRows::Call { arrows, .. } => arrows.iter().collect(),
-                CallRows::Handle { body, outer } => vec![body, outer],
-            };
-            rows.into_iter().map(move |row| (range, row))
-        });
-        let rows = calls
-            .chain(
-                typing
-                    .arrows
-                    .iter()
-                    .map(|(&(expr, _), row)| (body.exprs[expr].range, row)),
-            )
-            .chain(
-                typing
-                    .lambdas
-                    .iter()
-                    .map(|(expr, row)| (body.exprs[expr].range, row)),
-            );
-        assert_contained(table, scope.rigid, arg.range, types, rows);
+        assert_contained(
+            table,
+            scope.rigid,
+            arg.range,
+            typed_ranges(body, typing, Some(head)),
+            row_ranges(body, typing),
+        );
     }
 }
 
@@ -325,7 +287,7 @@ pub(super) fn assert_contained<'r>(
     types: impl IntoIterator<Item = (TextRange, Ty)>,
     rows: impl IntoIterator<Item = (TextRange, &'r Row)>,
 ) {
-    if let Some(range) = sweep(table, h, inside, types, rows) {
+    if let Some(range) = sweep(table, Token::Rigid(h), inside, types, rows) {
         panic!(
             "the region `{}` escaped past E2024 at {range:?}",
             table.rigid_name(h)
@@ -333,36 +295,14 @@ pub(super) fn assert_contained<'r>(
     }
 }
 
-/// 範囲`inside`の外にある型かrowで、`h`を持つ最初のものの範囲を返す。
-pub(super) fn sweep<'r>(
-    table: &Table<'_>,
-    h: RigidVar,
-    inside: TextRange,
-    types: impl IntoIterator<Item = (TextRange, Ty)>,
-    rows: impl IntoIterator<Item = (TextRange, &'r Row)>,
-) -> Option<TextRange> {
-    let token = Token::Rigid(h);
-    let outside = |range: &TextRange| !inside.contains_range(*range);
-    types
-        .into_iter()
-        .filter(|(range, _)| outside(range))
-        .find(|&(_, ty)| table.token_occurs(token, ty))
-        .map(|(range, _)| range)
-        .or_else(|| {
-            rows.into_iter()
-                .filter(|(range, _)| outside(range))
-                .find(|&(_, row)| table.token_occurs_in_row(token, row))
-                .map(|(range, _)| range)
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use eml_diagnostics::TextRange;
 
-    use super::{assert_contained, sweep};
+    use super::assert_contained;
+    use crate::check::scope::sweep;
     use crate::context::test_context;
-    use crate::table::{Row, Table};
+    use crate::table::{Row, Table, Token};
 
     fn range(start: u32, end: u32) -> TextRange {
         TextRange::new(start.into(), end.into())
@@ -380,15 +320,33 @@ mod tests {
         let inside = range(10, 20);
         let rows: [(TextRange, &Row); 0] = [];
         assert_eq!(
-            sweep(&table, rigid, inside, [(range(30, 31), pair)], rows),
+            sweep(
+                &table,
+                Token::Rigid(rigid),
+                inside,
+                [(range(30, 31), pair)],
+                rows
+            ),
             Some(range(30, 31))
         );
         assert_eq!(
-            sweep(&table, rigid, inside, [(range(12, 13), pair)], rows),
+            sweep(
+                &table,
+                Token::Rigid(rigid),
+                inside,
+                [(range(12, 13), pair)],
+                rows
+            ),
             None
         );
         assert_eq!(
-            sweep(&table, rigid, inside, [(range(30, 31), table.int)], rows),
+            sweep(
+                &table,
+                Token::Rigid(rigid),
+                inside,
+                [(range(30, 31), table.int)],
+                rows
+            ),
             None
         );
     }

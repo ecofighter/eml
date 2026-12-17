@@ -29,6 +29,7 @@ struct Clauses {
 
 impl BodyLowering<'_> {
     pub(super) fn lower_handle(&mut self, handle: &ast::HandleExpr, range: TextRange) -> ExprId {
+        let (outer_locals, outer_vars) = self.outer_bindings();
         // 初期値は本体より先に評価する (docs/spec/expressions.md の「パラメータ付き handler」)
         let init = handle
             .from_keyword()
@@ -75,7 +76,7 @@ impl BodyLowering<'_> {
                 range: keyword,
             }
         });
-        self.alloc(
+        let id = self.alloc(
             ExprKind::Handle {
                 body: Closure {
                     params: vec![],
@@ -87,7 +88,13 @@ impl BodyLowering<'_> {
                 ret,
             },
             range,
-        )
+        );
+        self.handles.push(HandleSite {
+            handle: id,
+            outer_locals,
+            outer_vars,
+        });
+        id
     }
 
     fn op_clause(&mut self, clause: &ast::OpClause, stateful: bool, out: &mut Clauses) {
