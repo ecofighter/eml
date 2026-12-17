@@ -1,10 +1,12 @@
 -- コンパイラ全体のテスト。正規の形の見本は印刷しても同じ文に戻り、出力の数が決めた値になる。誤りは診断の文で比べる。
--- effの組み立ては解く側だけが違うので、どの場合も基と同じ出力を返さなければならない
+-- effの組み立ては解く側だけが違い、parの組み立ては塊ごとに子で走らせるだけなので、どの場合も基と同じ出力を返さなければならない。
+-- parの塊は1つか5つの項目と小さくし、見本の大きさでもforkが起きるようにする
 import Std.Test
 import Std.List
 import Syntax (Diag)
 import Driver (Out(..), compile, compile_with, show_diag, summary)
 import SolveEff
+import DriverPar (compile_par_chunked)
 
 -- どの構文とエスケープも含む正規の形の見本。raw文字列は最後の改行も持つ
 sample : String
@@ -90,7 +92,19 @@ diagnostics : String -> <Test.Check, Panic> List String
 diagnostics src =
   let base = shown (compile src)
   shown (compile_with SolveEff.solve src) |> Test.check_eq "eff" base
+  shown (compile_par_chunked 1 src) |> Test.check_eq "par" base
   base
+
+-- 塊の大きさ`size`のparの組み立てが、基の印刷した文と要約の行を返すこと
+agrees : Int -> String -> String -> <Test.Check, Panic> Unit
+agrees size text line =
+  match compile_par_chunked size sample with
+    | Err ds -> Test.failed "par \{show size} compile" (List.map show_diag ds)
+    | Ok out ->
+      match out with
+        | Out ptext _ _ ->
+          Test.check_text "par \{show size} printed" text ptext
+          Test.check_eq "par \{show size} summary" line (summary out)
 
 shown : Result (List Diag) Out -> <Panic> List String
 shown r =
@@ -111,7 +125,12 @@ main () =
               | Err ds -> Test.failed "eff compile" (List.map show_diag ds)
               | Ok (Out etext eitems etvars) ->
                 Test.check_text "eff printed" text etext
-                Test.check_eq "eff summary" (summary (Out text items tvars)) (summary (Out etext eitems etvars)))
+                Test.check_eq "eff summary" (summary (Out text items tvars)) (summary (Out etext eitems etvars))
+            List.each (fn size -> agrees size text (summary (Out text items tvars))) [1, 5])
+    , Test.test "an empty program" (fn () ->
+        match (compile "", compile_par_chunked 1 "") with
+          | (Ok base, Ok out) -> Test.check_eq "par summary" (summary base) (summary out)
+          | _ -> Test.failed "compile" [])
     , Test.test "diagnostics" (fn () ->
         -- 字句、レイアウトと構文解析 (2つ)、名前の解決、推論で断るプログラム
         List.map diagnostics
