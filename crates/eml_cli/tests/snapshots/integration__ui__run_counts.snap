@@ -2,13 +2,7 @@
 source: crates/eml_cli/tests/ui.rs
 expression: text
 ---
-run 680
+run 684
 run-fail 85
-check-fail 251
-unlowered 6
-  HeapRegionNew
-  HeapRegionAlloc
-  HeapGet
-  HeapSet
-  HeapSwap
-  HeapRefEq
+check-fail 273
+unlowered 0

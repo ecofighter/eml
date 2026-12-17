@@ -363,6 +363,24 @@ fn std_heap_exports() {
         );
     }
     let std = std_program();
+    // 公開の値は、ただ1つのrank-1の関数`run_heap`と`new`と3つのexternである。`run_heap`は適用の頭でだけ使え、ほかの
+    // 出現は型検査がE2025にする (docs/spec/types.mdの「`run_heap`の適用」)
+    let mut functions: Vec<&str> = std
+        .functions()
+        .filter(|(id, _)| std.modules[id.module].name == "Std.Heap")
+        .map(|(_, function)| function.name.as_str())
+        .collect();
+    functions.sort_unstable();
+    let visible: Vec<&str> = functions
+        .into_iter()
+        .filter(|name| {
+            diagnostics(&program(&format!(
+                "f : Unit -> Unit\nf u =\n  let _ = Heap.{name}\n  u"
+            )))
+            .is_empty()
+        })
+        .collect();
+    assert_eq!(visible, ["get", "new", "run_heap", "set", "swap"]);
     let eq: Vec<String> = instance_externs(&std)
         .into_iter()
         .filter(|(_, name, _)| name.starts_with("Std.Heap."))

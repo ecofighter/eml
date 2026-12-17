@@ -1448,12 +1448,30 @@ body () =
 
 ## `Std.Heap`
 
-`Std.Heap`は、領域の中の書き換えられるセル`Ref h a`のモジュールである。
+`Std.Heap`は、領域の中の書き換えられるセル`Ref h a`のモジュールである。`run_heap`が新しい領域で本体を走らせ、本体の中で`new`がセルを作る。セルは`run_heap`が終わると一緒に終わる。
+
+```haskell
+import Heap (Heap, Ref, run_heap, new, get, set)
+
+bump : Ref h Int -> <Heap h, Panic> Unit
+bump r = set r (get r + 1)
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let n = run_heap (fn () ->
+    let r = new 0
+    bump r
+    bump r
+    get r)
+  println (show n)
+```
 
 | 名前 | 型 | 実装 |
 |---|---|---|
 | `Ref h a` | `Unr`の即値の型 | extern |
 | `Heap h` | 抽象エフェクト。操作`alloc : a -> Ref h a`は外から呼べない | |
+| `run_heap` | `(Unit -> <Heap h \| e> a) -> <e> a` | eml |
+| `new` | `a -> <Heap h> Ref h a` | eml |
 | `get` | `Ref h a -> <Heap h> a` | extern |
 | `set` | `Ref h a -> a -> <Heap h> Unit` | extern |
 | `swap` | `Ref h a -> a -> <Heap h> a` | extern |
@@ -1464,7 +1482,12 @@ body () =
 - 2つの`Ref`は、同じセルを指すときに等しい。`Ref`は`Show`も`Ord`も持たない。`extern "C"`の宣言は`Ref`を受け渡せない (E2022)
 - `Heap h`は抽象エフェクトで、`Std.Heap`の外からは操作をperformできない ([エフェクト](effects.md)の「抽象エフェクト」)。領域の型`Region`と、領域を作る`region_new`、セルを作る`region_alloc`は`pub`でない
 - `get`、`set`、`swap`は失敗せず、externのエフェクトを起こさない。領域を作るか触る行はどれも`Stateful`で、どのパスも消さず、並べ替えない ([LIR](lir.md)の「縮約」)
-- セルとその値は、領域を手放すまで残る。領域を手放すと、すべてのセルを解放し、セルの値も手放す ([オブジェクトモデル](object-model.md)の「領域とchunk」)
+- `run_heap body`は新しい領域を作り、`body ()`を走らせる。`new x`は、いちばん内側の`Heap`の領域に`x`を持つセルを作る。`run_heap`は適用の頭でだけ使える (E2025)。セルや、セルを使う関数は、適用の外へ出せない (E2024)。規則は[型と Kind](types.md)の「`run_heap`の適用」にある
+- 領域は`run_heap`のhandlerの`Lin`の状態である。`run_heap`が戻ったとき、`Panic`などの中断で抜けたとき、領域を持つ継続を手放したときに、同じ道で領域を手放す。`new`、`get`、`set`、`swap`は、どれも値の型に`Unr`を求める
+- セルとその値は、領域を手放すまで残る。領域を手放すと、すべてのセルを解放し、セルの値も手放す ([オブジェクトモデル](object-model.md)の「領域とchunk」)。使わなくなったセルも、`run_heap`が終わるまで記憶を持ち続ける
+- セルはどれも同じ形のslotなので、`Float`の値は`set`のたびに箱に入る
+- 領域を持つ継続をほかのworkerへ移すと、移しは領域を1回たどり、rcが1より大きいslotの値に共有の印を付ける
+- `swap r hole`と、それに続く`set r (f v)`の間で`Panic`が起きると、セルには`hole`が残る
 
 ## `Std.Net`
 

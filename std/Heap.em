@@ -1,5 +1,5 @@
--- 領域の中のセル (docs/spec/stdlib.mdの「`Std.Heap`」)。領域、生の操作、externは実行系とのABIなので、形を変える
--- ときは実行系も合わせて変える
+-- 領域の中のセル (docs/spec/stdlib.mdの「`Std.Heap`」)。`run_heap`の規則はdocs/spec/types.mdの「`run_heap`の適用」にある
+-- 領域、生の操作、externは実行系とのABIなので、形を変えるときは実行系も合わせて変える
 
 -- 領域の1つのslotの番地。`a`によらず`Unr`で、これを読む行はどれも`a`を`Unr`に固定する
 pub extern data Ref h a
@@ -10,6 +10,20 @@ extern data Region
 -- 生の操作。このモジュールだけが起こし、handleする
 pub abstract effect Heap h where
   alloc : a -> Ref h a
+
+-- 新しい領域で`body`を走らせる。セルはどれも、run_heapが戻るか中断したとき、または領域を持つ継続を手放したときに
+-- 終わる。3つとも同じ道で領域を手放す。数えるのは適用だけで、`run_heap (fn () -> ...)`か`use run_heap`と書く
+pub run_heap : (Unit -> <Heap h | e> a) -> <e> a
+run_heap body =
+  handle body () from region_new () with
+    | fn alloc x region -> region_alloc region x
+    | return v region ->
+      drop region
+      v
+
+-- `x`を持つ新しいセル。いちばん内側の`Heap`の領域に作る
+pub new : a -> <Heap h> Ref h a
+new x = alloc x
 
 -- セルの値。セルは自分の参照を持ったままである
 pub extern get : Ref h a -> <Heap h> a

@@ -17,7 +17,7 @@ use crate::table::{Exporter, Label as RowLabel, Row, Ty, UnifyError};
 use eml_extern::ExternType;
 
 use super::body::BodyCheck;
-use super::scope::{ScopeKey, Withheld};
+use super::scope::Withheld;
 
 /// 型の不一致の由来。診断のラベルと note を決める (docs/implementation/diagnostics.md の「型エラー」)。
 #[derive(Debug, Clone)]
@@ -227,14 +227,15 @@ impl BodyCheck<'_, '_> {
                 // 範囲の外で `var` のラベルが足りないのは、変数を使う関数が範囲の外へ出たためである。その誤りは同じ
                 // 本体がその変数の E2019 として報告するので、この E2002 は取っておき、E2019 が出なかったときにだけ出す
                 // (docs/spec/types.md の「範囲の外へ出る閉包」)
+                // 領域の定数を型引数に持つ`Heap`のラベルが地点の引数の外で足りないのも、領域を使う関数が引数の外へ
+                // 出たためで、同じ本体がE2024として報告する (docs/spec/types.mdの「`run_heap`の適用」)
                 let (escaped, rest): (Vec<EffectId>, Vec<EffectId>) = effects
                     .into_iter()
-                    .partition(|&effect| self.escaped_var(effect, range).is_some());
+                    .partition(|&effect| self.escaped_scope(effect, &row, range).is_some());
                 if report && !escaped.is_empty() {
                     let scopes = escaped
                         .iter()
-                        .filter_map(|&effect| self.escaped_var(effect, range))
-                        .map(ScopeKey::Var)
+                        .filter_map(|&effect| self.escaped_scope(effect, &row, range))
                         .collect();
                     let shown: Vec<String> = escaped
                         .iter()
@@ -260,14 +261,14 @@ impl BodyCheck<'_, '_> {
                 if report {
                     let found = self.show_label(&left);
                     let allowed = self.show_label(&right);
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            codes::TYPE_MISMATCH,
-                            format!("{name} performs `{found}`, but the row allows `{allowed}`"),
-                            Label::new(self.file(), range, format!("this call performs `{found}`")),
-                        )
-                        .with_note("the type arguments of an effect must match those in the row"),
-                    );
+                    let diagnostic = Diagnostic::error(
+                        codes::TYPE_MISMATCH,
+                        format!("{name} performs `{found}`, but the row allows `{allowed}`"),
+                        Label::new(self.file(), range, format!("this call performs `{found}`")),
+                    )
+                    .with_note("the type arguments of an effect must match those in the row");
+                    let diagnostic = self.region_labels(diagnostic, &[], &[&left, &right]);
+                    self.diagnostics.push(diagnostic);
                 }
                 return false;
             }
@@ -588,6 +589,7 @@ impl BodyCheck<'_, '_> {
 
     pub(super) fn mismatch(&mut self, range: TextRange, expected: Ty, found: Ty, origin: &Origin) {
         let file = self.file();
+        let tys = [expected, found];
         let expected = self.show(expected);
         let found = self.show(found);
         // 注記の Prelude の型も、同じ名前のユーザーの型と区別できるよう表示名で書く
@@ -722,6 +724,7 @@ impl BodyCheck<'_, '_> {
             }
             Origin::Inferred => diagnostic,
         };
+        let diagnostic = self.region_labels(diagnostic, &tys, &[]);
         self.diagnostics.push(diagnostic);
     }
 }

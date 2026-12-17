@@ -102,6 +102,8 @@ extern のエフェクトは、型検査では普通のエフェクトと次の�
 
 `pub abstract effect E where …` は、エフェクトの名前を公開し、操作を宣言したモジュールの外から隠す。外のモジュールは row に `E` を書き、`E` を持つ関数を呼べるが、操作を perform できず、`handle` の節に書けず (どちらも E1058)、import の並びの `E(..)` でも取り込めない。extern のエフェクトはいつも隠す (上の「組み込みの `IO`」)。型検査、evidence passing、`mask` は普通のエフェクトと同じで、違いは名前解決だけである。`Std.Async` の `Async` は抽象エフェクトで、生の操作はランタイムとの ABI として [標準ライブラリ](stdlib.md) に書くが、利用者は包みの関数を呼ぶ ([モジュールと名前解決](modules.md) の「公開の範囲」)。
 
+`Std.Heap`の`Heap h`も抽象エフェクトで、handlerは`Std.Heap`の`run_heap`の1つだけである。生の操作`alloc`は、`new`が包み、`run_heap`がhandleする ([標準ライブラリ](stdlib.md)の「`Std.Heap`」)。利用者が`Heap`のhandlerを書けると、`Heap h`をrowに持たない関数がセルを読めるようになり、その関数を`par`の子に渡せばデータ競合になる。externのエフェクトにしないのは、同じエフェクトのラベルが1つにまとまって`mask`ができず、入れ子の領域で`new`が違う領域に届くためである。
+
 ## handler の意味
 
 ```haskell

@@ -14,6 +14,8 @@ use super::body::BodyTyping;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ScopeKey {
     Var(VarId),
+    /// `run_heap`の適用の地点。`Body::heap_sites`の番号である。
+    Heap(usize),
 }
 
 /// `Token`が範囲の外へ出る道。

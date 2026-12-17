@@ -48,6 +48,7 @@ pub(super) struct BodyLowering<'a> {
     /// 今下ろしているorパターンの選択肢。入れ子のorパターンほど後ろにある。
     or_frames: Vec<OrFrame>,
     vars: Arena<Var>,
+    heap_sites: Vec<HeapSite>,
     /// 本体の最初の `var` の地点が使う、合成のエフェクトの番号。本体を下ろした後で `lower_bodies` が `vars` の順に
     /// この番号からエフェクトを置く。本体の変換はモジュールの表を書き換えられないためである。
     first_var_effect: EffectId,
@@ -119,6 +120,7 @@ impl<'a> BodyLowering<'a> {
             group_start: 0,
             or_frames: Vec::new(),
             vars: Arena::new(),
+            heap_sites: Vec::new(),
             first_var_effect,
         }
     }
@@ -181,7 +183,10 @@ impl<'a> BodyLowering<'a> {
             local_groups: Vec::new(),
             fn_clauses: self.fn_clauses,
             vars: self.vars,
+            heap_sites: self.heap_sites,
         };
+        // 地点は内側の適用から記録する。頭の式は引数より先に作るので、頭の順がソースの順である
+        body.heap_sites.sort_by_key(|site| site.head);
         // 組は名前を束縛してから本体を変換するので、局所変数の番号の順が外側の組を先にする
         let mut local_groups: Vec<LocalGroup> = groups
             .into_iter()
@@ -579,13 +584,25 @@ impl<'a> BodyLowering<'a> {
         }
     }
 
-    /// `(f a) b` を、引数の揃った1つの呼び出しとして型検査できるように、入れ子の呼び出しを平たくする。
+    /// `(f a) b` を、引数の揃った1つの呼び出しとして型検査できるように、入れ子の呼び出しを平たくする。頭が
+    /// `run_heap`なら、その地点と、地点で見えている束縛を記録する (docs/spec/types.mdの「`run_heap`の適用」)。
     pub(super) fn call(
         &mut self,
         callee: ExprId,
         mut args: Vec<ExprId>,
         range: TextRange,
     ) -> ExprId {
+        if let ExprKind::Path(Res::Item(ValueItem::Function(f))) = self.exprs[callee].kind
+            && Some(f) == self.lang.run_heap
+            && !self.heap_sites.iter().any(|site| site.head == callee)
+        {
+            let (outer_locals, outer_vars) = self.outer_bindings();
+            self.heap_sites.push(HeapSite {
+                head: callee,
+                outer_locals,
+                outer_vars,
+            });
+        }
         if let ExprKind::Call {
             callee: inner,
             args: inner_args,

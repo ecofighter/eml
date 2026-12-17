@@ -1,0 +1,17 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/heap_escape_through_chan.em
+---
+[E2024] Error: a value of the region `h1` can escape its `run_heap`
+   ╭─[ check-fail/types/heap_escape_through_chan.em:8:7 ]
+   │
+ 8 │   let c = Chan.new 1
+   │       ┬  
+   │       ╰── `c` is bound outside `run_heap`, and its type `Chan (Ref h1 Int)` mentions `h1`
+ 9 │   run_heap (fn () ->
+   │   ────┬───  
+   │       ╰───── the region `h1` of this `run_heap`
+   │ 
+   │ Note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it
+───╯

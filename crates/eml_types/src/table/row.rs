@@ -8,8 +8,6 @@ use crate::data::Variance;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Token {
     Effect(EffectId),
-    // 領域のrigidな定数を渡す検査は、`run_heap`の適用の規則と同時に入る
-    #[allow(dead_code)]
     Rigid(RigidVar),
 }
 

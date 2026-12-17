@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/heap_escape_through_state.em
+---
+[E2024] Error: a value of the region `h1` can escape its `run_heap`
+   ╭─[ check-fail/types/heap_escape_through_state.em:9:5 ]
+   │
+ 9 │     run_heap (fn () -> State.put (Some (new 1)))
+   │     ────┬───  
+   │         ╰───── the effect `State (Option (Ref h1 Int))` outside `run_heap` can carry a value that mentions `h1`
+   │ 
+   │ Note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it
+───╯

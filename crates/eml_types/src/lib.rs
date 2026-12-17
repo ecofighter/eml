@@ -71,6 +71,8 @@ pub mod codes {
     pub const PRIVATE_FIELD: ErrorCode = ErrorCode(2021);
     pub const FFI_UNSUPPORTED_TYPE: ErrorCode = ErrorCode(2022);
     pub const FFI_EFFECTS: ErrorCode = ErrorCode(2023);
+    pub const REGION_ESCAPES: ErrorCode = ErrorCode(2024);
+    pub const RUN_HEAP_UNAPPLIED: ErrorCode = ErrorCode(2025);
     pub const NON_EXHAUSTIVE_MATCH: ErrorCode = ErrorCode(4001);
     pub const NON_EXHAUSTIVE_EQUATION: ErrorCode = ErrorCode(4002);
     pub const REFUTABLE_PATTERN: ErrorCode = ErrorCode(4003);

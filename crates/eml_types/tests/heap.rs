@@ -35,3 +35,113 @@ main () = ()
     assert_eq!(check_short(text), Vec::<String>::new());
     insta::assert_snapshot!(kinds(text, "read"), @"  kinds: h <= Unr, a <= Unr");
 }
+
+/// `run_heap`の適用の形はどれも受ける。括弧、引数の後の引数、`use`、トップレベルの関数の引数、兄弟の地点
+/// (docs/spec/types.mdの「`run_heap`の適用」)。
+#[test]
+fn every_application_form_checks() {
+    let text = "\
+import Heap (Heap, Ref, run_heap, new, get, set)
+
+count : Unit -> <Heap h, Panic> Int
+count () =
+  let r = new 1
+  set r (get r + 1)
+  get r
+
+direct : Unit -> <Panic> Int
+direct () = run_heap (fn () -> get (new 1))
+
+paren : Unit -> <Panic> Int
+paren () = (run_heap) count
+
+top_level : Unit -> <Panic> Int
+top_level () = run_heap count
+
+applied_further : Unit -> <Panic> Int
+applied_further () = run_heap (fn () -> fn x -> x + 1) 1
+
+nested_call : Unit -> <Panic> Int
+nested_call () = (run_heap (fn () -> fn x -> x)) 2
+
+with_use : Unit -> <Panic> Int
+with_use () =
+  use run_heap
+  let r = new 3
+  get r
+
+siblings : Unit -> <Panic> Int
+siblings () = run_heap count + run_heap (fn () -> get (new 2))
+
+main : Unit -> <IO> Unit
+main () = ()
+";
+    assert_eq!(check_short(text), Vec::<String>::new());
+}
+
+/// 外の領域のセルは、rigidなrowの末尾を持つ補助`skip`を通せば中の領域で使える。そこでの`new`は外の領域に作る。
+/// 中の領域は外の領域のセルを返してよい。
+#[test]
+fn nested_regions_route_through_a_rigid_tail() {
+    let text = "\
+import Heap (Heap, Ref, run_heap, new, get, set)
+
+skip : (Unit -> <e> a) -> <Heap h | e> a
+skip cb = cb ()
+
+routed : Unit -> <Panic> Int
+routed () = run_heap (fn () ->
+  let r1 = new 1
+  let r2 = run_heap (fn () ->
+    let inner = new 10
+    let made = skip (fn () ->
+      set r1 (get r1 + 1)
+      new 5)
+    let other = skip (fn () -> new 7)
+    set inner (get inner + 1)
+    made)
+  get r1 + get r2)
+
+main : Unit -> <IO> Unit
+main () = ()
+";
+    assert_eq!(check_short(text), Vec::<String>::new());
+}
+
+/// ブロックの終わりの`use run_heap`は、`use`の誤りE1024だけになる。地点は記録するが、引数が`Missing`なので脱出の
+/// 検査も掃き出しも走らない。
+#[test]
+fn a_trailing_use_run_heap_is_only_e1024() {
+    let text = "\
+import Heap (run_heap)
+
+f : Unit -> Int
+f () =
+  use run_heap
+
+main : Unit -> <IO> Unit
+main () = ()
+";
+    let shown = check_short(text);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].starts_with("E1024 "), "{shown:?}");
+}
+
+/// 領域の定数は、本体の中の地点の順に`h1`、`h2`と出る。
+#[test]
+fn regions_are_named_in_source_order() {
+    let text = "\
+import Heap (run_heap, new, get)
+
+f : Unit -> <Panic> Int
+f () =
+  let a = run_heap (fn () -> get (new 1))
+  run_heap (fn () ->
+    let r1 = new 1
+    run_heap (fn () -> get r1))
+
+main : Unit -> <IO> Unit
+main () = ()
+";
+    insta::assert_snapshot!(check_short(text).join("\n"), @"E2001 8:24 `get` performs `Heap h2`, but the row allows `Heap h3`");
+}

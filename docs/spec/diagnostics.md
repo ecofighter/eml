@@ -149,6 +149,8 @@ struct Fix {
 | E2021 | `PRIVATE_FIELD` | 抽象型のフィールドを、宣言したモジュールの外で射影か更新した ([モジュールと名前解決](modules.md) の「公開の範囲」) |
 | E2022 | `FFI_UNSUPPORTED_TYPE` | `extern "C"` の関数のシグネチャの型が、C の型に対応しない。表にない型、引数の `Int` と結果 `R` の `Int` のほかに書いた `as`、借りた引数を返さない結果の組 ([宣言](declarations.md) の「型の対応」) |
 | E2023 | `FFI_EFFECTS` | `extern "C"` の関数の行が、`pure`、狭める引数、ハンドルの結果、`blocking` から決まる行と違う。内側の矢印の行を含む ([宣言](declarations.md) の「型の対応」) |
+| E2024 | `REGION_ESCAPES` | `run_heap`の領域の値が適用の外へ出うる。適用の値の型、適用の場所のrow、地点で見えている束縛の型のどれかに、地点の領域の定数`h`が現れる ([型と Kind](types.md)の「`run_heap`の適用」) |
+| E2025 | `RUN_HEAP_UNAPPLIED` | `run_heap`を、引数への適用の頭でない所で使った ([型と Kind](types.md)の「`run_heap`の適用」) |
 | E3001 | `LINEAR_VALUE_MISUSED` | 線形な値の誤った使い方のうち、E3002〜E3005 に当たらないもの (関数への受け渡し、型の単一化、ラムダや節の捕獲、再帰するローカル関数の組の関数の捕獲、操作の型が節に求める制約) |
 | E3002 | `LINEAR_VALUE_USED_TWICE` | 線形な値を、ある経路で2回以上使った。配列の変数を、ある経路で2回以上取り出した場合を含む |
 | E3003 | `LINEAR_VALUE_NOT_CONSUMED` | 線形な値を、ある経路で使わなかった。配列の変数を、ある経路で取り出さなかった場合を含む |

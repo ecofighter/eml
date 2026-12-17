@@ -28,6 +28,7 @@ mod body;
 mod constraints;
 mod field;
 mod handle;
+mod heap;
 mod inclusion;
 mod input;
 mod query;
@@ -586,7 +587,7 @@ fn finish_body<'c>(
 ) -> (PendingBody<'c>, Vec<Diagnostic>) {
     let file = program.file(id.module);
     let body = program.body(id).expect("a checked function has a body");
-    let escaped = var::classify(
+    let mut escaped = var::classify(
         program,
         file,
         body,
@@ -595,7 +596,20 @@ fn finish_body<'c>(
         &mut typing,
         &mut diagnostics,
     );
+    heap::escapes(
+        program,
+        file,
+        body,
+        &table,
+        types,
+        &typing,
+        &mut diagnostics,
+        &mut escaped,
+    );
     scope::release_withheld(&mut typing, &escaped, &mut diagnostics);
+    if cfg!(debug_assertions) && !body.has_errors && !eml_diagnostics::has_errors(&diagnostics) {
+        heap::check_contained(body, &table, &typing);
+    }
     let reliable = usage::reliable(body, diagnostics.is_empty()) && !linear_head;
     let implicit_drops =
         usage::constrain(program, file, body, &typing, &mut table, types, reliable);

@@ -233,6 +233,19 @@ impl BodyCheck<'_, '_> {
         }
     }
 
+    /// 呼び出し先のrow `row`で足りない`effect`が、範囲の外へ出た関数のためなら、その範囲を返す。`var`の地点の
+    /// エフェクトか、領域の定数を型引数に持つラベルである。
+    pub(super) fn escaped_scope(
+        &self,
+        effect: EffectId,
+        row: &Row,
+        range: TextRange,
+    ) -> Option<ScopeKey> {
+        self.escaped_var(effect, range)
+            .map(ScopeKey::Var)
+            .or_else(|| self.escaped_region(effect, row, range).map(ScopeKey::Heap))
+    }
+
     /// `effect` がこの本体の `var` の地点のエフェクトで、`range` の位置がその範囲の外なら、その変数を返す。範囲の外で
     /// そのラベルを求める呼び出しは、変数を使う関数が範囲の外へ出たときにだけ起こる。
     pub(super) fn escaped_var(&self, effect: EffectId, range: TextRange) -> Option<VarId> {

@@ -16,6 +16,7 @@ use crate::table::{Row, RowVar, Table, Tail, Ty, TyShape, UnifyError};
 use crate::{FieldTarget, IndexTarget, Update, VarClass, codes};
 
 use super::Signatures;
+use super::heap::HeapScope;
 use super::inclusion::Inclusion;
 use super::report::{AmbientSource, Origin, callee_subject};
 use super::scope::Withheld;
@@ -66,8 +67,11 @@ pub(crate) struct BodyTyping {
     pub var_classes: ArenaMap<VarId, VarClass>,
     /// 添字のノードの読み方。
     pub indexes: ArenaMap<ExprId, IndexTarget>,
-    /// 範囲の外で`var`のラベルが足りなかった呼び出しのE2002。`scope::release_withheld`がE2019と照らして出すかを決める。
+    /// 範囲の外で`var`か領域のラベルが足りなかった呼び出しのE2002。`scope::release_withheld`がE2019とE2024に照らして
+    /// 出すかを決める。
     pub withheld: Vec<Withheld>,
+    /// `run_heap`の適用の地点。型検査で開いた順に並ぶ (docs/spec/types.mdの「`run_heap`の適用」)。
+    pub heaps: Vec<HeapScope>,
 }
 
 pub(super) struct BodyCheck<'a, 'c> {
@@ -713,6 +717,13 @@ impl BodyCheck<'_, '_> {
             }
             Res::Item(item) => item,
         };
+        if let ValueItem::Function(f) = item
+            && Some(f) == self.program.lang.run_heap
+            && self.heap_site(id).is_none()
+        {
+            self.run_heap_unapplied(range);
+            return self.table.error;
+        }
         let name = self.program.value_name(item).to_string();
         let instantiated = self.with_kind_origin(range, KindReason::Passed(name), |this| {
             this.instantiate(item)
@@ -783,6 +794,11 @@ impl BodyCheck<'_, '_> {
             ExprKind::Path(res @ Res::Item(_)) => {
                 let ty = self.path(callee, *res, callee_expr.range, false);
                 self.typing.exprs.insert(callee, ty);
+                if let Some(site) = self.heap_site(callee)
+                    && let Some(&arg) = args.first()
+                {
+                    self.open_region(site, arg, ty);
+                }
                 (ty, true)
             }
             _ => (self.infer_expr(callee), false),

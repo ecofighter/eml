@@ -843,3 +843,34 @@ fn continuation_wrappers_are_per_type_instances() {
         ]
     );
 }
+
+/// 領域の定数`h`は本体の型の書き出しで`Unit`に消える。2つの地点の領域の補助は1つのinstanceを共有し、`run_heap`の
+/// instanceの名前も`Unit`を持つ。2つの地点は同じ`run_heap`のinstanceを使う (docs/spec/types.mdの「`run_heap`の適用」)。`get`だけを呼ぶトップレベルの`f`も
+/// translateを通る。
+#[test]
+fn regions_are_erased_to_unit_in_instance_names() {
+    let text = "\
+import Heap (Heap, Ref, run_heap, new, get)
+
+helper : Ref h Int -> <Heap h | e> Int
+helper r = get r
+
+f : Ref h Int -> <Heap h> Int
+f r = get r
+
+one : Unit -> <Panic> Int
+one () = run_heap (fn () -> helper (new 1))
+
+two : Unit -> <Panic> Int
+two () = run_heap (fn () -> helper (new 2) + f (new 3))
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (one () + two ()))
+";
+    assert_eq!(instances_of(text, "helper"), ["helper@[Unit]"]);
+    assert_eq!(instances_of(text, "f"), ["f@[Unit]"]);
+    assert_eq!(
+        instances_of(text, "Std.Heap.run_heap"),
+        ["Std.Heap.run_heap@[Unit, Int]"]
+    );
+}

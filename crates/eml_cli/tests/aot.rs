@@ -1892,6 +1892,7 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("float", 12, 12, 0),
     ("functions", 34, 34, 0),
     ("gui", 5, 0, 0),
+    ("heap", 4, 4, 0),
     ("http", 10, 0, 0),
     ("io", 19, 19, 0),
     ("kinds", 22, 22, 0),
@@ -2047,7 +2048,7 @@ macro_rules! end_to_end_categories {
 }
 
 end_to_end_categories! {
-    arrays r#async basics bits borrow byte bytes chars classes data effects ffi files float functions io
+    arrays r#async basics bits borrow byte bytes chars classes data effects ffi files float functions heap io
     kinds linearity lists modules panic par patterns records reuse runtime scripts std strings unboxed unwind var
 }
 
