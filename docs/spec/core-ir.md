@@ -966,7 +966,7 @@ EPは次の不変条件を守る。yieldの地点で生きている文脈の変�
   - 再開する操作 (`once` と `multi`) の `Call::Clause`
   - `mask` 付きの呼び出し (下の「`mask` の包み」)。ただし `mask` 付きの `par` は除く
 - `par`は、`mask`があってもなくてもyieldの地点にしない。子の`evv`は空で、子の`Panic`の中断はyieldでないので、子が親へyieldすることはないためである (上の「Core IRの命令」)
-- `never` の操作の `Call::Clause` と extern は、yield の地点にしない。`never` の操作と `faults` の extern (失敗して中断を始めうる extern で、std の行では `Pure` でない `Panics` と `Effectful` の extern と同じ。[LIR](lir.md) の「巻き戻しの地点」) は中断を始めることがあるが、中断は継続を作らずに巻き戻しで進み、呼び出しの後には戻らない。`faults` でない extern は中断を始めない (下の「`never` の中断」と「IO の extern」)
+- `never`の操作の`Call::Clause`とexternは、yieldの地点にしない。`never`の操作と`faults`のextern (失敗して中断を始めうるexternで、stdの行では`Panics`と`Effectful`のexternと同じ。`Stateful`の行は`Pure`でないが失敗しない。[LIR](lir.md)の「巻き戻しの地点」) は中断を始めることがあるが、中断は継続を作らずに巻き戻しで進み、呼び出しの後には戻らない。`faults`でないexternは中断を始めない (下の「`never` の中断」と「IO の extern」)
 - 末尾の位置の呼び出し ([LIR](lir.md) の「末尾の位置の呼び出し」の、形だけで決まる定義) は、yield の地点にしない。呼ばれた側の yield は、そのまま呼び出し元へ返るためである。EP はこの定義を Core IR の上の写しで判定する。末尾の位置の `never` の操作の `clause` は、縮約が `tail clause` にする
 - yield の地点 `let x = <呼び出し>` の直後でブロックを切り、次の形にする
 
