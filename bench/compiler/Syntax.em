@@ -111,3 +111,15 @@ is_kind k t =
     | (Close, Tok Close _ _ _) -> True
     | (End, Tok End _ _ _) -> True
     | _ -> False
+
+-- 2項演算子の (優先順位, 右結合か, 非結合か)。演算子でなければ優先順位は0である。値はPreludeの`infixl`、`infixr`、`infix`の
+-- 宣言に合わせ、構文解析と印刷が同じ表を読む
+pub fixity : String -> (Int, Bool, Bool)
+fixity s =
+  if s == "||" then (2, True, False)
+  else if s == "&&" then (3, True, False)
+  else if s == "==" || s == "!=" || s == "<" || s == "<=" || s == ">" || s == ">=" then (4, False, True)
+  else if s == "++" then (5, True, False)
+  else if s == "+" || s == "-" then (6, False, False)
+  else if s == "*" || s == "/" || s == "%" then (7, False, False)
+  else (0, False, False)

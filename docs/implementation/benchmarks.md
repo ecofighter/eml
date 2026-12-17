@@ -101,10 +101,12 @@
 | `Buf` | `Ref`の上の伸びる列 (`buf`、`push`、`size`、`freeze`)。逆順のリストに足し、最後に`Array`にする |
 | `Lex` | `lex : String -> <Panic> Result Diag (Array Tok)` |
 | `Layout` | `layout : Array Tok -> <Panic> Result Diag (Array Tok)` |
+| `Parse` | `parse : Array Tok -> <Panic> Result Diag (Array Item)`。カーソルを`Ref`に持ち、誤りを`Std.Fail`で返す |
+| `Pretty` | `items : Array Item -> Int -> Int -> <Panic> String`と`program : Array Item -> <Panic> String`。正規の形で印刷する |
 
-本番のモジュールの行の数は、いまの4つで376行である。
+本番のモジュールの行の数は、いまの6つで852行である。
 
-テストのファイルは`test_lex.em`と`test_layout.em`で、`crates/eml_cli/tests/bench_compiler.rs`がふだんの実行で流す ([テスト戦略](testing.md)の「性能のテスト」)。
+テストのファイルは`test_lex.em`、`test_layout.em`、`test_parse.em`で、`crates/eml_cli/tests/bench_compiler.rs`がふだんの実行で流す ([テスト戦略](testing.md)の「性能のテスト」)。
 
 部分集合の字句は次のとおりである。
 
@@ -124,6 +126,49 @@
 - ファイルの終わりでは、`Block 0`の上の塊をどれも閉じ、`End`を置く
 - 規則3と違い、括弧の中で開く語の次の行が閉じる側のtoken (`)`、`,`) で始まっても、`expected an indented block`を出さない。塊を開かずにそのtokenを扱い、構文解析がその入力を断る。このコンパイラはemlと受けるか断るかが合えばよいので、出す誤りの文言の違いは問わない
 - 行の先頭の`else`の前にも`SEP`が入る。構文解析がこれを1つ読み飛ばす
+
+構文解析は、レイアウトの後のtokenの上の再帰下降である。`OPEN`、`SEP`、`CLOSE`、`End`はレイアウトが入れたtokenを指す。
+
+```
+module    = SEP? (item (SEP item)*)? End
+item      = data | fun
+data      = "data" Upper lower* "=" OPEN "|" ctor (SEP "|" ctor)* CLOSE
+ctor      = Upper atype*
+fun       = lower ":" type SEP lower param* "=" body
+param     = lower | "(" ")"
+type      = btype ("->" row? type)?
+row       = "<" Upper ("," Upper)* ">" | "<>"
+btype     = Upper atype* | atype
+atype     = Upper | lower | "(" type ")"
+body      = OPEN ("let" lower "=" body SEP)* blockexpr CLOSE | expr
+blockexpr = "match" expr "with" OPEN arm (SEP arm)* CLOSE
+          | "if" expr "then" body SEP? "else" body
+          | expr
+arm       = "|" pat "->" body
+pat       = Upper lower* | lower | Int
+expr      = "fn" param+ "->" expr | "if" expr "then" expr "else" expr | binary
+binary    = app (op app)*
+app       = atom atom*
+atom      = lower | Upper | Int | String | "(" ")" | "(" expr ")"
+```
+
+- 引数の`()`と`_`は、名前`"()"`と`"_"`として関数の項目、ラムダ、コンストラクタのパターンの名前の列に入る。どちらも何も束縛しないので、名前の解決はこれを局所にせず、重なっても`duplicate parameter`にしない。引数は位置を持たない
+- 関数の項目は、シグネチャの次の行に名前を繰り返して等式を書く。名前が違えば`` expected the equation of `f` ``になる。`_`は小文字の識別子なので、引数とパターンに書ける。パターンは平らで、入れ子にしない
+- 演算子の優先順位と結合はPreludeと同じで、`||`が右結合の2、`&&`が右結合の3、`== != < <= > >=`が非結合の4、`++`が右結合の5、`+ -`が左結合の6、`* / %`が左結合の7である。非結合の演算子を2つ続けると`expected parentheses around a comparison`になる
+- `fn`の本体は同じ行に書く。行末の`->`で塊が開くと`expected an expression on the same line`になる。演算子の項と適用の引数には、括弧なしのラムダと`if`を書けない
+- rowは構文解析して印刷するが、検査しない。`<A>>`の`>>`は1つのtokenなので、構文解析が`` expected `>` ``で断る
+- レイアウトは`End`の直前に`SEP`を置かないので、`module`の最後の項目の後に`SEP`はない。構文解析は`SEP`の後にいつも項目を求める
+- 誤りは`expected …`の形で、その位置のtokenの行と列に付ける。最初の誤りで止まる
+- 項目、引数、コンストラクタ、腕、rowのラベルを集めるループと左結合の連なりは、末尾呼び出しで進む。再帰するのは、括弧、右結合の連なり、本体の入れ子だけなので、使うスタックは入れ子の深さだけで決まる
+
+`Pretty`は木を正規の形で印刷する。正規の形の文は、構文解析して印刷すると同じ文に戻る。
+
+- 項目と項目の間に空行を1つ置き、ファイルは改行1つで終える。コメントと行末の空白は書かない。塊の段ごとに2つ字下げする
+- `data T a =`の次の行から、コンストラクタごとに`  | C t…`と書く。コンストラクタの引数のうち、適用と矢印の型は括弧に入れる。型は`a -> <A, B> b`と書き、矢印の左の矢印の型も括弧に入れる
+- 関数は`f : type`の次の行に`f params =`と書き、本体はいつもその次の行から始める
+- 1行に書ける式は、`match`も`let`も、1行に書けない`if`も含まない式である。`let x = e`は`e`が1行に書けるなら1行で、そうでなければ`let x =`の後に本体を書く。`if`は3つの部分が1行に書けるなら1行で、そうでなければ`if c then`、本体、`if`と同じ列の`else`、本体の順に書く。`match e with`の腕は、1行の`| p -> e`か、`| p ->`の後の本体である
+- 括弧は結合から要る分だけ書く。適用の関数の位置では、ラムダ、`if`、演算を括弧に入れ (`(fn x -> x) 1`)、適用は入れない。適用の引数のうち、ラムダ、`if`、適用、演算は括弧に入れる。演算子の項のうち、ラムダと`if`と、結合から要る演算は括弧に入れる
+- `items xs lo hi`は項目`lo`から`hi`の前までを空行でつなぎ、最後に改行を足さない。`program`は項目が1つ以上あれば全体に改行を1つ足し、なければ空の文字列を返す。項目の塊ごとに印刷した文字列を`"\n\n"`でつなぐと、全体を印刷したものと同じになる
 
 ## 回数のテスト
 
