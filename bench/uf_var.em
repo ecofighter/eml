@@ -40,8 +40,8 @@ main () =
   let (c, _, _) = uf n (2 * n)
   println (show c)
 
--- 引数がなければ既定の大きさを使う。`bench/run-gate.sh` などは大きな大きさを引数で渡す
--- (docs/implementation/benchmarks.mdの「基準のプログラム」)
+-- 引数がなければ既定の大きさを使う。門の大きさは、測るときに手で引数に渡す
+-- (docs/implementation/benchmarks.mdの「命令の数の測り方」)
 size : Int -> <IO, Panic> Int
 size default =
   match Env.args () with

@@ -77,7 +77,7 @@
 | `spectral_norm.em` | 引数の大きさ (既定は 100) のスペクトルノルムを、`UnboxedArray Float` と `var` で求める | 配列の `Float` の要素の箱 |
 | `mandelbrot.em` | 引数の大きさ (既定は 128) の正方形の格子で、集合に入る点を `Complex` の値で数える | 構造体の値の算術 |
 
-`nbody.em`、`spectral_norm.em`、`mandelbrot.em`、`sieve_var.em`、`fannkuch_var.em`、`uf_var.em`、`vec_mut.em`、`uf.em`、`uf_one_cell.em`、`uf_poly.em`、`vec_swap.em`は、大きさを省略できる引数で受ける。引数がなければ表の既定の大きさで動き、回数のテストと`bench/run.sh`はこの大きさで測る。`bench/scripts.sh`は大きな大きさを渡してPythonの実装と比べる (下の「スクリプトの計測」)。大きさを読むために`Std.Env`と`String.to_int`のコードがプログラムに入る。そのコンパイルはロードの命令の数に入り、`bench/run.sh`の実行の分には入らない (下の「命令の数の測り方」)。
+`nbody.em`、`spectral_norm.em`、`mandelbrot.em`、`sieve_var.em`、`fannkuch_var.em`、`uf_var.em`、`vec_mut.em`、`uf.em`、`uf_one_cell.em`、`uf_poly.em`、`vec_swap.em`は、大きさを省略できる引数で受ける。引数がなければ表の既定の大きさで動き、回数のテストと`bench/run.sh`はこの大きさで測る。`bench/scripts.sh`は、前の5つに大きな大きさを渡してPythonの実装と比べる (下の「スクリプトの計測」)。後の6つには、`Std.Heap`の門の大きさを手で渡す (下の「命令の数の測り方」)。大きさを読むために`Std.Env`と`String.to_int`のコードがプログラムに入る。そのコンパイルはロードの命令の数に入り、`bench/run.sh`の実行の分には入らない (下の「命令の数の測り方」)。
 
 `pfib.em`、`pfib_coarse.em`、`pfib_cos.em`は大きさを受けない。引数があれば何であれ大きさ30で動く。大きさ30は、forkの費用と速さの伸びの記録として手で測るもので、行にはしない (下の「`par`の計測」)。`par_flat.em`も、引数があれば何であれ100万回回す。100万回はdebugビルドで1本1秒の規則に余裕がないので、既定の10万回だけを行にする。
 
@@ -221,6 +221,8 @@ bench/run.sh
 `wc`の1バイトあたりの命令の数は、1バイトずつ回すループの費用の物差しである。`python3 -I bench/scripts/gen.py log 1000 FILE`で作った入力 (1,024,026バイト) を標準入力に置き、releaseの`eml`で`EML_WORKERS=1 eml run tests/ui/run/scripts/wc/main.em -`の`Ir`を、上と同じcachegrindで数える。`--load-only`を付けた同じ実行も数え、(全体 - ロード) / 入力のバイト数を1バイトあたりの命令の数とする。
 
 ガードした行 ([ネイティブの実行系](../spec/native.md)の「ガードした行」) の速い道を測るプログラムが通ることは、次の手順で確かめる。releaseの`eml`で、`bench/`の`byte_loop`、`bytes_loop`、`char_loop`、`words_loop`、`sieve_by_hand`、`sieve_var`、`fannkuch_by_hand`、`fannkuch_var`、`spectral_norm`、`nbody`を、`EML_WORKERS=1`の上と同じcachegrindで流す。`cg_annotate --threshold=0`の出力から、24のガードした行のエントリ`eml_x_<行>`と本体`rows::sync::<行>`の名前を探し、どのプログラムにも1つも出なければよい。これらのプログラムは、範囲の外の添字も、2バイト以上の文字も、数が1でない配列への書きも持たないので、遅い道を通らない。ガードした行を入れる前の木で同じ手順を流すと、10のプログラムのどれにも名前が出た。だからこの手順は落ちうる。ガードした行か、これらのプログラムを変える段は、この手順を流し直す。
+
+`Std.Heap`のセルの費用は、`bench/run.sh`の既定の大きさでは比べられない。既定の大きさでは、ロードの命令が大半を占めるためである。そこで、門の大きさを引数で渡して実行の分を比べる。大きさは、`uf_var.em`、`uf.em`、`uf_one_cell.em`、`uf_poly.em`がN = 200000、`vec_mut.em`と`vec_swap.em`がN = 1000000である。releaseの`eml`を`EML_WORKERS=1`で走らせ、`bench/measure.sh`の`bench_count`で、大きさを渡した実行と、同じ大きさを渡した`--load-only`の実行を数える。全体からロードを引いた値が実行の分である。門は2つの比で、`uf_one_cell`/`uf_var`と`vec_swap`/`vec_mut`がどちらも1.25以下であることである。`uf`/`uf_var`と`uf_poly`/`uf_var`の比は記録で、門にしない。命令の数は、`Array (Ref h Int)`のセルを読むたびの2度目のロードの待ちを見ないので、同じ大きさの実時間も記録する。実時間は門にしない。`Std.Heap`の行の下ろし方か、領域のエントリを変える段は、この比を測り直す。
 
 ### スクリプトの計測
 
