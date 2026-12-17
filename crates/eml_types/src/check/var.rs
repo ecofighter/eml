@@ -1,6 +1,6 @@
-//! `var` の検査 (docs/spec/types.md の「`var` の変数」)。`var` の範囲は地点ごとの合成のエフェクト `L` を扱う handle と
-//! 同じく検査し、変数を使う所は `L` の `perform` と同じく row に `L` を求める。`L` は範囲を持つ定数で、範囲の外へ出る
-//! 閉包は束縛の走査が E2019 にする (`scope.rs`)。推論の後で変数を型で分ける。
+//! `var`の検査 (docs/spec/types.mdの「`var`の変数」)。`var`の範囲は地点ごとの合成のエフェクト`L`を扱うhandleと
+//! 同じく検査し、変数を使う所は`L`の`perform`と同じくrowに`L`を求める。`L`は範囲を持つ定数で、範囲の外へ出る
+//! 閉包は束縛の走査がE2019にする (`scope.rs`)。推論の後で変数を型で分ける。
 
 use eml_diagnostics::FileId;
 use eml_extern::ExternType;
@@ -19,9 +19,9 @@ use super::report::Origin;
 use super::scope::{Scope, ScopeKind};
 
 impl BodyCheck<'_, '_> {
-    /// `var x = e` と、その範囲。範囲には初期値の検査より前に入る。変数の型は範囲のものだからである。初期値は範囲の
-    /// 外の row で検査し、範囲は今の row の前に `L` を足した row で検査する。値は範囲の値で、範囲の外の深さの変数を
-    /// 通して返す (docs/spec/types.md の「範囲の外へ出る閉包」)。
+    /// `var x = e`と、その範囲。範囲には初期値の検査より前に入る。変数の型は範囲のものだからである。初期値は範囲の
+    /// 外のrowで検査し、範囲は今のrowの前に`L`を足したrowで検査する。値は範囲の値で、範囲の外の深さの変数を
+    /// 通して返す (docs/spec/types.mdの「範囲の外へ出る閉包」)。
     pub(super) fn var_scope(
         &mut self,
         id: ExprId,
