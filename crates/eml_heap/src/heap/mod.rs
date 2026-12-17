@@ -4694,15 +4694,17 @@ impl<M: Mode> Heap<M> {
         Ok(self.core.slot_get(h, i))
     }
 
-    /// 番地 `a` が入るブロックを指す語と、`a` が指すペイロードの物理の添字 `p` を返す (docs/spec/object-model.md の
-    /// 「ページの表」)。`a` のページが表になければ `UnknownPage` を返す。速いモードのヒープは表に登録しないので、いつも
-    /// `UnknownPage` である。`a` がブロックのペイロードの語の頭でなければ `NotASlot` を返す。ブロックが生きているか、
-    /// 持ち主、種類、添字の範囲は確かめない。返した語で `meta`、`is_unique`、`field` などを呼んで確かめる。
+    /// 番地`a`が入るブロックを指す語と、`a`が指すペイロードの物理の添字`p`を返す (docs/spec/object-model.mdの
+    /// 「ページの表」)。速いモードでは、表を引かずに`UnknownPage`を返す。`Control`はモードを持たないので、速いヒープが
+    /// 検査モードのヒープと`Control`を分け合うことがあり、そのとき表には前置きのあるブロックのページがある。検査モード
+    /// では、`a`のページが表になければ`UnknownPage`を、`a`がブロックのペイロードの語の頭でなければ`NotASlot`を返す。
+    /// ブロックが生きているか、持ち主、種類、添字の範囲は確かめない。返した語で`meta`、`is_unique`、`field`などを呼んで
+    /// 確かめる。
     ///
     /// # Safety
-    /// `a` のページがこのヒープの `Control` に登録されていれば、ページの形が `a` に割り当てるブロックは、この
-    /// `Control` のヒープが切り出したもので、その切り出しはこの呼び出しより前に起きている。呼び出しの間、この
-    /// `Control` のヒープはどれも落ちない。
+    /// `a`のページがこのヒープの`Control`に登録されていれば、ページの形が`a`に割り当てるブロックは、この`Control`の
+    /// ヒープが切り出したもので、その切り出しはこの呼び出しよりhappens-beforeの辺で先に順序づく。呼び出しの間、この
+    /// `Control`のヒープはどれも落ちず、凍結もされない。
     pub unsafe fn block_at(&self, a: usize) -> (r: Result<(Word, usize), HeapError>)
         requires
             self.wf(),
@@ -4710,6 +4712,9 @@ impl<M: Mode> Heap<M> {
             r matches Ok((w, p)) ==> w.is_ptr_spec() && self.word_in(w) && w.bits_spec()
                 + slot_offset_spec(p as int) == a,
     {
+        if !M::CHECKED {
+            return Err(HeapError::UnknownPage);
+        }
         let w = match carved_word(&self.core, a) {
             Some(w) => w,
             None => return Err(HeapError::UnknownPage),

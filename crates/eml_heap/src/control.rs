@@ -82,12 +82,12 @@ pub(crate) struct WorkerIds {
     chunks: Mutex<Vec<Arc<Chunk>>>,
 }
 
-/// 検査モードのページの表 (docs/spec/object-model.md の「ページの表」)。同じ `Control` のヒープが取ったページを、
+/// 検査モードのページの表 (docs/spec/object-model.mdの「ページの表」)。同じ`Control`のヒープが取ったページを、
 /// 凍結した塊のページも含めて登録する。項目はページの確保のポインタで、空ならnullである。検査モードの操作は、即値で
 /// ない語をたどる前にそのページが登録されているかを確かめる。番地からブロックを引くときは、項目のポインタから
 /// ブロックのポインタを作る。速いモードは触れない。
-// 64 KiB のページの番号 (番地 >> 16) を、6 ビットずつの上の3段と下位 14 ビットの葉で、4段に引く基数の表である。
-// 中身は Verus に見せない (信頼の一覧の T15)
+// 64 KiBのページの番号 (番地 >> 16) を、6ビットずつの上の3段と下位14ビットの葉で、4段に引く基数の表である。
+// 中身はVerusに見せない (信頼の一覧のT15)
 #[verifier::external_body]
 pub(crate) struct PageMap {
     top: OnceLock<Box<Node<Node<Node<Leaf>>>>>,
@@ -136,8 +136,8 @@ pub(crate) fn page_known(
     control.pages.contains(a)
 }
 
-/// ページ `page` を `control` のページの表に登録し、そのページの `Dealloc` を入れた証を返す。ページを確保した
-/// 直後に呼ぶ。`Dealloc` は確保したページに1つしかないので、証が2つできることはない。
+/// ページ`page`を`control`のページの表に登録し、そのページの`Dealloc`を入れた証を返す。ページを確保した
+/// 直後に呼ぶ。`Dealloc`は確保したページに1つしかないので、証が2つできることはない。
 pub(crate) fn register_page(control: &Control, page: *mut u8, Tracked(d): Tracked<Dealloc>) -> (t:
     Tracked<Registered>)
     requires
@@ -168,14 +168,14 @@ pub(crate) fn unregister_page(
     Tracked(dealloc)
 }
 
-/// 表の項目にページの確保のポインタを置く (T15)。呼ぶのは `register_page` だけである。
+/// 表の項目にページの確保のポインタを置く (T15)。呼ぶのは`register_page`だけである。
 #[verifier::external_body]
 fn map_insert(control: &Control, page: *mut u8) {
     control.pages.insert(page.cast());
 }
 
-/// 番地 `a` のページが `control` の表にあれば、登録したときのページのポインタを返す (T15)。表だけを読み、`a` の
-/// 指すメモリには触れない。返すポインタは確保のポインタそのものなので、provenance はページの確保のものである。
+/// 番地`a`のページが`control`の表にあれば、登録したときのページのポインタを返す (T15)。表だけを読み、`a`の
+/// 指すメモリには触れない。返すポインタは確保のポインタそのものなので、provenanceはページの確保のものである。
 #[verifier::external_body]
 #[inline]
 pub(crate) fn page_at(control: &Control, a: usize) -> (r: Option<*mut PageHeader>)
@@ -185,7 +185,7 @@ pub(crate) fn page_at(control: &Control, a: usize) -> (r: Option<*mut PageHeader
     control.pages.get(a)
 }
 
-/// 表からページの項目を空ける (T15)。呼ぶのは `unregister_page` だけである。
+/// 表からページの項目を空ける (T15)。呼ぶのは`unregister_page`だけである。
 #[verifier::external_body]
 fn map_remove(control: &Control, page: usize) {
     control.pages.remove(page);
@@ -621,15 +621,15 @@ static CONTROL_IDS: AtomicU64 = AtomicU64::new(0);
 
 /// ページの表の上の3段の、1つの表の項目の数。
 const MAP_FAN: usize = 64;
-/// ページの表の葉の項目の数。1つの葉が 2^14 個のページ (1 GiB) を受け持つ。
-// Miri では、表を作る費用が表の大きさによらないように、どの表も繰り返しの式で作る。段の表を落とすときは項目を1つ
+/// ページの表の葉の項目の数。1つの葉が2^14個のページ (1 GiB) を受け持つ。
+// Miriでは、表を作る費用が表の大きさによらないように、どの表も繰り返しの式で作る。段の表を落とすときは項目を1つ
 // ずつ落とすので、段の項目の数は小さく保つ。葉の項目は落とすものを持たない
 const LEAF_PAGES: usize = 1 << 14;
 
 type Leaf = [AtomicPtr<PageHeader>; LEAF_PAGES];
 type Node<T> = [OnceLock<Box<T>>; MAP_FAN];
 
-/// ページの番号を、3つの段の添字と葉の添字に分ける。番号が表の外 (番地が 2^48 以上) なら `None`。
+/// ページの番号を、3つの段の添字と葉の添字に分ける。番号が表の外 (番地が2^48以上) なら`None`。
 fn map_slot(a: usize) -> Option<([usize; 3], usize)> {
     let n = a >> 16;
     (n >> 32 == 0).then(|| {
@@ -654,9 +654,9 @@ pub(crate) fn forget_page(control: &Control, page: usize) {
     control.pages.remove(page);
 }
 
-// 項目は、ページの物体の語をほかのスレッドへ渡す前に置き、ページを返す前に空ける。語を受けたスレッドは、語を
-// 渡したときの順序で項目を見るので、表の読み書きは Relaxed で足りる。ページの頭の読む欄は登録の後に書くが、
-// 語を渡す前に書き終えるので、同じ順序で見える (docs/spec/object-model.md の「検査モードの約束」)
+// 項目は、ページの物体の語をほかのスレッドへ渡す前に置き、ページを返す前に空ける。語を受けたスレッドは、語の
+// 受け渡しのhappens-beforeの辺で項目を見るので、表の読み書きはRelaxedで足りる。ページの頭の読む欄は登録の後に
+// 書くが、語を渡す前に書き終えるので、同じ辺で見える (docs/spec/object-model.mdの「検査モードの約束」)
 impl PageMap {
     fn entry(&self, a: usize) -> Option<&AtomicPtr<PageHeader>> {
         let ([i, j, k], at) = map_slot(a)?;

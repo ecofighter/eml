@@ -3118,10 +3118,10 @@ fn an_audited_last_decref_frees_the_chain<M: Mode>() {
     assert_eq!(mortal(&mut heap), 0);
 }
 
-// T14、T15: 番地からブロックを引く `block_at`。どのテストの番地も、切り出したブロックの中か、登録していないページに
-// ある (docs/spec/object-model.md の「検査モードの約束」)
+// T14、T15: 番地からブロックを引く`block_at`。どのテストの番地も、切り出したブロックの中か、登録していないページに
+// ある (docs/spec/object-model.mdの「検査モードの約束」)
 
-/// ブロック `w` のペイロードの物理の `p` 語目の番地。
+/// ブロック`w`のペイロードの物理の`p`語目の番地。
 fn slot_address(w: Word, p: usize) -> usize {
     w.bits() + slot_byte_offset(p)
 }
@@ -3167,8 +3167,8 @@ fn a_large_block_is_found_from_each_payload_word() {
     assert_eq!(mortal(&mut heap), 0);
 }
 
-/// 同じ `Control` のヒープBが、`share` で所有を移されたヒープAのページのブロックを、別のスレッドで番地から引いて
-/// 読む。語は表の項目から作るので、Aの語を使わない。番地は `share` の後で scoped のスレッドへ渡す。
+/// 同じ`Control`のヒープBが、`share`で所有を移されたヒープAのページのブロックを、別のスレッドで番地から引いて
+/// 読む。語は表の項目から作るので、Aの語を使わない。番地は`share`の後でscopedのスレッドへ渡す。
 #[test]
 fn another_heap_finds_a_moved_block_on_another_thread() {
     let (mut a, b) = two_heaps::<Checked>(Limits::default());
@@ -3210,7 +3210,7 @@ fn another_heap_finds_a_moved_block_on_another_thread() {
     drop(b);
 }
 
-/// 空けたブロックも引ける。検査モードは空けたブロックを隔離するので、続く `meta` が `UseAfterFree` で断る。
+/// 空けたブロックも引ける。検査モードは空けたブロックを隔離するので、続く`meta`が`UseAfterFree`で断る。
 #[test]
 fn a_freed_block_is_found_and_then_refused() {
     let mut heap = Heap::<Checked>::new();
@@ -3263,7 +3263,7 @@ fn addresses_off_the_registered_blocks_are_unknown() {
     assert_eq!(mortal(&mut heap), 0);
 }
 
-/// 速いモードのヒープはページを登録しないので、生きているブロックの番地も `UnknownPage` である。
+/// 速いモードのヒープは表を引かないので、生きているブロックの番地も`UnknownPage`である。
 #[test]
 fn a_fast_heap_finds_no_block() {
     let mut heap = Heap::<Fast>::new();
@@ -3276,6 +3276,25 @@ fn a_fast_heap_finds_no_block() {
         heap.decref(w).unwrap();
     }
     assert_eq!(mortal(&mut heap), 0);
+}
+
+/// 検査モードのヒープと同じ`Control`の速いヒープも、表を引かずに`UnknownPage`を返す。表には前置きのあるブロックの
+/// ページがあるので、引けば速いヒープの形でヘッダの位置を誤る。
+#[test]
+fn a_fast_heap_on_a_checked_control_finds_no_block() {
+    let control = Control::unbounded();
+    let mut checked = Heap::<Checked>::with_control(control.clone());
+    let mut fast = Heap::<Fast>::with_control(control);
+    let w = checked.alloc_data_ext(0, 3, 0, false, true);
+    unsafe {
+        assert_eq!(
+            fast.block_at(slot_address(w, EXTENDED_FIRST)),
+            Err(HeapError::UnknownPage)
+        );
+        checked.decref(w).unwrap();
+    }
+    assert_eq!(mortal(&mut checked), 0);
+    assert_eq!(mortal(&mut fast), 0);
 }
 
 both_modes!(

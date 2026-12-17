@@ -287,14 +287,20 @@ pub(crate) fn foreign_header(control: &Control, h: *mut Header, Ghost(core): Gho
     Some((state, rc, lin))
 }
 
-/// 番地 `a` が入るブロックを指す語 (T14)。`core` のヒープの `Control` の表で `a` のページを引き (T15の`page_at`)、
-/// なければメモリに触れずに `None` を返す。あればページの頭の`class`、`block_words`、`bytes`、`sink`だけを読み、
-/// 切り出しと同じ形 (`block_in_page`) でブロックを決める。前置き、rc、`meta`、ペイロードは読まない。語は表の項目の
-/// ポインタから作るので、provenance はページの確保のものである。約束は、語がモデルのブロックを指すこと (`word_ok`)
-/// だけである。これは、モデルのブロックをrunのすべてのヒープのブロックと読むT14の読み方と、`Heap::block_at`の安全の
-/// 前提 (docs/spec/object-model.mdの「検査モードの約束」) による。
+/// 番地`a`が入るブロックを指す語 (T14)。検査モードのヒープだけが呼ぶ。`core`のヒープの`Control`の表で`a`のページを
+/// 引き (T15の`page_at`)、なければメモリに触れずに`None`を返す。あればページの頭の`class`、`block_words`、`bytes`、
+/// `sink`だけを読み、`block_in_page`でブロックを決める。前置き、rc、`meta`、ペイロードは読まない。ブロックの位置が
+/// 切り出しと同じ`block_header`の式であることは、`block_in_page`の`ensures`が示す。語は表の項目のポインタから作る
+/// ので、provenanceはページの確保のものである。約束は、語がモデルのブロックを指すこと (`word_ok`) だけである。これは、
+/// モデルのブロックをrunのすべてのヒープのブロックと読むT14の読み方と、`Heap::block_at`の安全の前提
+/// (docs/spec/object-model.mdの「検査モードの約束」) による。信頼するのは、読んだ頭がそのページの頭であることと、
+/// 呼ぶ側の`prefix_words`がそのページのものであることである。ページを登録するのは前置きのあるヒープだけなので
+/// (`Pages::fresh_page`は`prefix_words > 0`のときに登録する)、表のどのページも検査モードの呼ぶ側と同じ`prefix_words`
+/// (1) を持つ。
 #[verifier::external_body]
 pub(crate) fn carved_word(core: &Core, a: usize) -> (r: Option<Word>)
+    requires
+        core.checked(),
     ensures
         r matches Some(w) ==> core.word_ok(w),
 {
