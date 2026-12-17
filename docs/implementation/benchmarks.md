@@ -70,7 +70,7 @@
 | `uf.em` | `uf_var.em`と同じunion-findを、`run_heap`の中で、節ごとに1つの`Ref h Int`を持つ配列で書く | セルの読み書きの費用。`uf_var.em`と比べる |
 | `uf_one_cell.em` | `uf.em`と同じunion-findで、2つの表をそれぞれ1つの`Ref h (Array Int)`に持つ。書くたびに`swap`で配列を穴と入れ替える | 1つのセルに表を持つ形の費用。`uf_var.em`と比べる |
 | `uf_poly.em` | `uf.em`のセルの読み書きを、どれも`Heap h`をrowに持つrow多相のトップレベルの関数に通す | row多相の補助を通す形の費用。`uf_var.em`と比べる |
-| `vec_swap.em` | `vec_mut.em`と同じpushを、セル`Ref h (Array Int)`と長さのセル`Ref h Int`に行う。`swap`で配列を穴と入れ替えて取り出し、満ちていれば2倍の配列に写してから書き戻す。出力は`vec_mut.em`と同じ | `swap`で伸ばすベクタ。`vec_mut.em`と比べる |
+| `vec_swap.em` | `vec_mut.em`と同じpushを、セル`Ref h (Array Int)`に行う。長さは`vec_mut.em`と同じくループの添字で渡し、違いは配列の置き場所だけである。`swap`で配列を穴と入れ替えて取り出し、満ちていれば2倍の配列に写してから書き戻す。出力は`vec_mut.em`と同じ | `swap`で伸ばすベクタ。`vec_mut.em`と比べる |
 | `fannkuch_var.em` | fannkuch-redux (既定は n = 7) を、3本の配列の変数と10本の `Unr` の変数で書く | 何重にも入れ子になった `var` と、配列の添字 |
 | `fannkuch_by_hand.em` | 状態をすべて末尾再帰の局所関数に受け渡したもの | `fannkuch_var.em` の下限 |
 | `nbody.em` | Benchmarks Game の5つの天体を、`Vec3` の値で引数の回数 (既定は 1000) だけ進める | 配列に書く構造体の箱と `Float` の算術 |

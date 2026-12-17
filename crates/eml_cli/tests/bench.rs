@@ -1976,15 +1976,15 @@ fn uf_poly() {
 fn vec_swap() {
     insta::assert_debug_snapshot!(stats("vec_swap", "100000 0 50000 99999\n"), @"
     RunStats {
-        evidence_steps: 2,
+        evidence_steps: 1,
         yields: 0,
         yield_frames: 0,
         unwound_frames: 0,
         string_bytes_copied: 81,
-        rc_increments: 100004,
-        rc_decrements: 100035,
-        boxes: 200016,
-        unboxes: 100004,
+        rc_increments: 100003,
+        rc_decrements: 100034,
+        boxes: 100015,
+        unboxes: 3,
         allocations: 32,
         reuses: 0,
         peak_objects: 12,
@@ -2747,7 +2747,7 @@ fn unwind_points() {
     upsert: 31
     upsert_by_hand: 31
     vec_mut: 39
-    vec_swap: 53
+    vec_swap: 50
     words_loop: 11
     scripts/wc: 56
     scripts/grep: 61
