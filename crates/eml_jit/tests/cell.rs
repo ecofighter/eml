@@ -489,8 +489,8 @@ fn checked_calls_the_entries() {
 /// `eml_x_`のエントリを呼ばず、検査モードのCLIFはエントリを呼ぶ (docs/spec/native.mdの「行の下ろし方」)。
 #[test]
 fn a_get_used_as_a_value_calls_no_entry() {
-    let source = "import Heap (Heap, Ref, run_heap, new, get)
-import List
+    let source = "import std.Heap (Heap, Ref, run_heap, new, get)
+import std.List
 
 data Box a = | Box a
 

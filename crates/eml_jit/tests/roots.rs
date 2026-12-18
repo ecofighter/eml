@@ -51,7 +51,7 @@ fn par_program(main: &str) -> Trusted {
 /// 根0に文字列を置く`stash`と、根0を読む`peek`を持つソース。どちらも再帰するので、最適化がインライン化しない。
 /// `with_roots`が、下ろしたLIRの2つの関数を根の命令に書き換える。
 const MARKERS: &str = "\
-import Async
+import std.Async
 stash : Int -> String -> <Panic> Unit
 stash n s = if n == 0 then () else stash (n - 1) s
 peek : Int -> <Panic> String

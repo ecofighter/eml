@@ -210,7 +210,7 @@ fn f(c.0: tobj) -> tobj {
 /// ランタイムが名前で呼ぶエントリは、何も呼ばなくても最適化を越えて残る (docs/spec/core-ir.md の「最適化」)。
 #[test]
 fn runtime_entries_stay_when_nothing_calls_them() {
-    let lir = eml_test_support::lir("import Async\nmain : Unit -> Unit\nmain () = ()");
+    let lir = eml_test_support::lir("import std.Async\nmain : Unit -> Unit\nmain () = ()");
     for &entry in eml_extern::RuntimeEntry::ALL {
         assert!(
             lir.functions
@@ -239,8 +239,8 @@ fn runtime_entries_are_absent_without_the_import() {
 
 /// `blocking` の C の関数と、それを呼ぶ関数。`count` は文字列を借り、`fill` は配列を借りて組で返す。
 const BLOCKING: &str = "\
-import Async (Async)
-import MutUnboxedArray
+import std.Async (Async)
+import std.MutUnboxedArray
 
 extern \"C\" blocking count : String -> Int -> <IO, Async> Int
 extern \"C\" blocking fill : Int -> MutUnboxedArray Float -> <IO, Async> (Unit, MutUnboxedArray Float)

@@ -558,7 +558,7 @@ fn a_root_set_below_the_shared_ones_is_shared_at_the_next_fork() {
 /// 前の入力が根に置いた値を、`Async`の行を持つ入力の始めたタスクが読む。タスクの始めも根に共有の印を付ける。
 #[test]
 fn an_async_input_reads_a_root_of_an_earlier_input() {
-    let inputs = ["import Async", "let x = show (20 + 1)"];
+    let inputs = ["import std.Async", "let x = show (20 + 1)"];
     let programs = [
         eml_test_support::lir_inputs(&inputs),
         eml_test_support::lir_inputs(&[

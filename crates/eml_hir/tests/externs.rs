@@ -14,7 +14,7 @@ fn std_program() -> Program {
         .iter()
         .filter_map(|(file, _)| file.strip_suffix(".em"))
         .filter(|&name| name != "Prelude")
-        .map(|name| format!("import Std.{}\n", name.replace('/', ".")))
+        .map(|name| format!("import std.{}\n", name.replace('/', ".")))
         .collect();
     let lowered = eml_test_support::lower(eml_test_support::with_std(
         eml_hir::CORE,
@@ -362,7 +362,7 @@ fn heap_is_not_an_extern_effect() {
 #[test]
 fn std_heap_exports() {
     let program = |body: &str| {
-        format!("import Heap\n\n{body}\n\nmain : Unit -> <IO> Unit\nmain () = println \"x\"\n")
+        format!("import std.Heap\n\n{body}\n\nmain : Unit -> <IO> Unit\nmain () = println \"x\"\n")
     };
     let public = program(
         "read : Heap.Ref h Int -> <Heap.Heap h> Int\nread r = Heap.get r\n\n\

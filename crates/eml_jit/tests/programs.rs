@@ -223,13 +223,13 @@ fn main() -> unit {{
 /// 配列を後で使うプログラムと使わないプログラムの`allocations`の差はちょうど1になる。
 #[test]
 fn thaw_copies_only_shared_arrays() {
-    let unique = "import Array\nimport MutArray\nmain : Unit -> <IO, Panic> Unit
+    let unique = "import std.Array\nimport MutArray\nmain : Unit -> <IO, Panic> Unit
 main () =
   let a = Array.make 3 0
   let n = Array.length (MutArray.freeze (Array.thaw a))
   println (show (n + 0))
 ";
-    let shared = "import Array\nimport MutArray\nmain : Unit -> <IO, Panic> Unit
+    let shared = "import std.Array\nimport MutArray\nmain : Unit -> <IO, Panic> Unit
 main () =
   let a = Array.make 3 0
   let n = Array.length (MutArray.freeze (Array.thaw a))

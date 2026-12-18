@@ -599,7 +599,7 @@ fn a_std_name_defined_by_a_user_module_is_qualified_by_the_canonical_name() {
     let lowered = eml_test_support::lower(eml_test_support::with_std(
         eml_hir::CORE,
         &std,
-        "import Std.Fs\n\ndata Tag = | B\n\ndata Secret = | S",
+        "import std.Fs\n\ndata Tag = | B\n\ndata Secret = | S",
     ));
     assert_eq!(
         eml_test_support::short(lowered.files(), &lowered.diagnostics),

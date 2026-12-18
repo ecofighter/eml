@@ -62,11 +62,11 @@ fn run_plain(program: &eml_lir::Trusted) -> (String, Finished) {
 /// `Net`のつながった2つのストリーム`a` (接続した側) と`b` (受けた側) を作る本体の頭。待ち受け、受け、接続の完了を
 /// 1つずつ受け、待ちは3つの操作と`await`の4回である。
 const CONNECTED: &str = "\
-import Async
-import Byte
-import Bytes
-import Net
-import String
+import std.Async
+import std.Byte
+import std.Bytes
+import std.Net
+import std.String
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () = Async.scope (fn _ ->
   let l = Net.listen \"127.0.0.1\" 0
@@ -121,8 +121,8 @@ fn a_read_at_the_peer_eof_returns_the_buffer_unchanged() {
 #[test]
 fn a_listen_counts_one_completion() {
     let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -143,8 +143,8 @@ main () =
 #[test]
 fn an_accept_and_a_connect_count_three_completions() {
     let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -393,9 +393,9 @@ impl IoDriver for HoldingDriver {
 #[test]
 fn a_cancelled_net_write_wait_raises_cancelled() {
     let src = "\
-import Async (Async)
-import Async
-import Net
+import std.Async (Async)
+import std.Async
+import std.Net
 writer : Net.TcpStream -> <IO, Async> Unit
 writer a =
   match try_io (fn () -> Net.write \"x\" a) with
@@ -438,10 +438,10 @@ main () =
 #[test]
 fn a_read_cancelled_during_its_transfer_raises_cancelled() {
     let src = "\
-import Async (Async)
-import Async
-import Bytes
-import Net
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
 reader : Net.TcpStream -> <IO, Async> Unit
 reader b =
   match try_io (fn () -> Net.read_chunk (Bytes.of_string \"ab\") b) with
@@ -485,8 +485,8 @@ main () =
 #[test]
 fn an_op_record_left_at_an_exit_does_not_leak() {
     let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -605,10 +605,10 @@ impl IoDriver for Recorder {
 #[test]
 fn one_task_of_finished_ops_never_waits_on_the_driver() {
     let src = "\
-import Async
-import Bytes
-import Net
-import String
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -644,10 +644,10 @@ main () =
 #[test]
 fn a_shutdown_and_nodelay_are_ops_that_end_at_submit() {
     let src = "\
-import Async
-import Bytes
-import Net
-import String
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -699,9 +699,9 @@ fn many_controls_spend_no_budget() {
     let stats = |n: u32| {
         let src = format!(
             "\
-import Async (Async)
-import Async
-import Net
+import std.Async (Async)
+import std.Async
+import std.Net
 loop : Int -> Net.TcpStream -> <IO, Panic, Async> Net.TcpStream
 loop n s = if n == 0 then s else loop (n - 1) (Net.set_nodelay True s)
 main : Unit -> <IO, Panic, Async> Unit
@@ -740,11 +740,11 @@ fn write_bytes_returns_the_same_buffer() {
         };
         let src = format!(
             "\
-import Async (Async)
-import Async
-import Bytes
-import Net
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 echo : Int -> Bytes -> Bytes -> Bytes -> Net.TcpStream -> Net.TcpStream -> <IO, Panic, Async> Bytes
 echo n msg r q a b =
   if n == 0 then
@@ -787,11 +787,11 @@ main () =
 #[test]
 fn echo_counts_do_not_depend_on_the_seed() {
     let src = "\
-import Async (Async)
-import Async
-import Bytes
-import Net
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 serve : Int -> Net.TcpStream -> <IO, Panic, Async> Unit
 serve n s =
   if n == 0 then Net.close s
@@ -841,11 +841,11 @@ main () =
 /// 自分の2つの端`a`と`b`で、書きと読みを`n`回繰り返す関数`spin_io`と、それを呼ぶ前の本体の頭。テストのdriver
 /// では、どの操作も受け付けの時点で終わる。回るたびに`counter`に1を足す。
 const SPIN_IO: &str = "\
-import Async (Async)
-import Async
-import Atomic
-import Bytes
-import Net
+import std.Async (Async)
+import std.Async
+import std.Atomic
+import std.Bytes
+import std.Net
 spin_io : Int -> Atomic.Counter -> Bytes -> Net.TcpStream -> Net.TcpStream -> <IO, Panic, Async> Unit
 spin_io n counter buf a b =
   if n == 0 then
@@ -956,10 +956,10 @@ fn read_into(buf: &str) -> (String, Log) {
 fn read_into_in(buf: &str, fast: bool) -> (String, Log) {
     let src = format!(
         "\
-import Async
-import Bytes
-import Net
-import String
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -1155,9 +1155,9 @@ fn run_on_watch(src: &str, driver: FileWatch) -> String {
 #[test]
 fn an_open_cancelled_while_it_waits_closes_its_file() {
     let src = "\
-import Async (Async)
-import Async
-import Stream
+import std.Async (Async)
+import std.Async
+import std.Stream
 opener : Unit -> <IO, Async> Unit
 opener () =
   match try_io (fn () -> Stream.close_writer (Stream.create \"out.txt\")) with
@@ -1184,9 +1184,9 @@ main () =
 #[test]
 fn a_cancelled_reopening_task_leaves_no_file_open() {
     let src = "\
-import Async (Async)
-import Async
-import Stream
+import std.Async (Async)
+import std.Async
+import std.Stream
 reopen : Unit -> <IO, Async> Unit
 reopen () =
   Stream.close_writer (Stream.create \"out.txt\")
@@ -1290,12 +1290,12 @@ fn run_exec(src: &str, workers: usize, sched: Sched) -> (String, Finished) {
 #[test]
 fn a_child_pipe_is_adopted_by_another_worker() {
     let src = "\
-import Async (Async)
-import Async
-import Exec
-import Proc
-import Stream
-import String
+import std.Async (Async)
+import std.Async
+import std.Exec
+import std.Proc
+import std.Stream
+import std.String
 writer : Stream.Writer -> Unit -> <IO, Async> Unit
 writer w () =
   let w = Stream.write \"hello\\n\" w
@@ -1349,10 +1349,10 @@ fn run_on(src: &str, workers: usize, config: RunConfig) -> (String, Finished) {
 #[test]
 fn a_forwarded_submit_is_settled_by_its_host() {
     let src = "\
-import Async
-import Bytes
-import Net
-import String
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -1381,10 +1381,10 @@ main () =
 #[test]
 fn a_shutdown_on_worker_1_is_done_by_its_host() {
     let src = "\
-import Async
-import Bytes
-import Net
-import String
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -1414,9 +1414,9 @@ main () =
 #[test]
 fn a_forwarded_control_in_a_cancelled_scope_completes() {
     let src = "\
-import Async
-import Bytes
-import Net
+import std.Async
+import std.Bytes
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -1446,10 +1446,10 @@ main () =
 #[test]
 fn a_stream_closed_on_worker_1_reaches_its_peer() {
     let src = "\
-import Async (Async)
-import Async
-import Bytes
-import Net
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
 drain : Net.TcpStream -> Int -> <IO, Panic, Async> Int
 drain s n =
   let (buf, s) = Net.read_chunk (Bytes.with_capacity 16) s
@@ -1492,10 +1492,10 @@ main () =
 #[test]
 fn a_stream_accepted_and_closed_on_worker_1_reaches_its_peer() {
     let src = "\
-import Async (Async)
-import Async
-import Bytes
-import Net
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
 drain : Net.TcpStream -> Int -> <IO, Panic, Async> Int
 drain s n =
   let (buf, s) = Net.read_chunk (Bytes.with_capacity 16) s
@@ -1537,11 +1537,11 @@ main () =
 #[test]
 fn a_stream_closed_by_its_busy_host_reaches_its_peer_on_worker_1() {
     let src = "\
-import Async (Async)
-import Async
-import Atomic
-import Bytes
-import Net
+import std.Async (Async)
+import std.Async
+import std.Atomic
+import std.Bytes
+import std.Net
 echo : Net.TcpStream -> Int -> <IO, Panic, Async> Int
 echo s n =
   let (buf, s) = Net.read_chunk (Bytes.with_capacity 16) s
@@ -1603,11 +1603,11 @@ main () =
 #[test]
 fn an_echo_between_two_workers_completes() {
     let src = "\
-import Async (Async)
-import Async
-import Bytes
-import Net
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 drain : Bytes -> Net.TcpStream -> <IO, Panic, Async> (Bytes, Net.TcpStream)
 drain buf s =
   let n = Bytes.length buf
@@ -1651,11 +1651,11 @@ main () =
 #[test]
 fn an_accepted_stream_is_used_on_the_worker_of_its_first_task() {
     let src = "\
-import Async (Async)
-import Async
-import Bytes
-import Net
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 drain : Bytes -> Net.TcpStream -> <IO, Panic, Async> (Bytes, Net.TcpStream)
 drain buf s =
   let n = Bytes.length buf
@@ -1699,10 +1699,10 @@ main () =
 #[test]
 fn a_stream_bound_on_worker_0_and_closed_on_worker_1_wakes_its_host() {
     let src = "\
-import Async (Async)
-import Async
-import Bytes
-import Net
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
 drain : Net.TcpStream -> Int -> <IO, Panic, Async> Int
 drain s n =
   let (buf, s) = Net.read_chunk (Bytes.with_capacity 16) s
@@ -1744,10 +1744,10 @@ main () =
 #[test]
 fn an_accepted_stream_closed_before_any_op_reaches_its_peer() {
     let src = "\
-import Async (Async)
-import Async
-import Bytes
-import Net
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
 drain : Net.TcpStream -> Int -> <IO, Panic, Async> Int
 drain s n =
   let (buf, s) = Net.read_chunk (Bytes.with_capacity 16) s
@@ -1787,10 +1787,10 @@ main () =
 #[test]
 fn a_wait_from_a_task_placed_on_worker_2_ends() {
     let src = "\
-import Async (Async)
-import Async
-import Exec
-import Proc
+import std.Async (Async)
+import std.Async
+import std.Exec
+import std.Proc
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)
 main : Unit -> <IO, Panic, Async> Unit
@@ -1810,11 +1810,11 @@ main () =
 #[test]
 fn a_cancelled_exec_wait_kills_the_child() {
     let src = "\
-import Async (Async)
-import Async
-import Chan
-import Exec
-import Proc
+import std.Async (Async)
+import std.Async
+import std.Chan
+import std.Exec
+import std.Proc
 holder : Chan.Chan Unit -> Unit -> <IO, Panic, Async> Unit
 holder ready () =
   let c = Exec.spawn (child \"hold\")
@@ -1988,8 +1988,8 @@ fn a_failed_run_quiesces_its_driver() {
 
 /// `Net.listen`で待つプログラム。待つ操作のほかに走れるタスクも期限もないので、空きのループがdriverを待つ。
 const WAITS_ON_A_LISTEN: &str = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () = Net.close_listener (Net.listen \"127.0.0.1\" 0)
 ";
@@ -2120,8 +2120,8 @@ fn run_on_stub(src: &str) -> (String, Finished, Vec<String>) {
 #[test]
 fn a_cancelled_wait_resumes_only_after_the_driver_completes() {
     let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   match Async.timeout 20 (fn () -> Net.close_listener (Net.listen \"127.0.0.1\" 0)) with
@@ -2140,8 +2140,8 @@ main () =
 #[test]
 fn an_exit_quiesces_pending_driver_work() {
     let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let t = Async.start (fn () -> Net.listen \"127.0.0.1\" 0)
@@ -2300,9 +2300,9 @@ mod kept {
     fn an_exit_with_an_op_left_pending_keeps_its_code() {
         exit_keeps_its_code(
             "\
-import Async (Async)
-import Async
-import Net
+import std.Async (Async)
+import std.Async
+import std.Net
 body : Unit -> <IO, Panic, Async> Unit
 body () =
   let x = Async.start (fn () -> Net.close_listener (Net.listen \"127.0.0.1\" 0))
@@ -2320,9 +2320,9 @@ main () = body ()
     fn a_main_exit_with_an_op_left_pending_keeps_its_code() {
         exit_keeps_its_code(
             "\
-import Async (Async)
-import Async
-import Net
+import std.Async (Async)
+import std.Async
+import std.Net
 body : Unit -> <IO, Panic, Async> Unit
 body () =
   let x = Async.start (fn () -> Net.close_listener (Net.listen \"127.0.0.1\" 0))
@@ -2349,8 +2349,8 @@ mod fatal {
         use std::io::Read;
 
         let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0

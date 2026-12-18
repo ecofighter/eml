@@ -7,8 +7,8 @@ use crate::common::{check_short, kinds};
 #[test]
 fn handle_types_still_hold_linear_values() {
     let text = "\
-import Chan
-import FileIn
+import std.Chan
+import std.FileIn
 
 f : Chan.Chan FileIn.FileIn -> <IO> Unit
 f c = Chan.close c
@@ -24,7 +24,7 @@ main () = ()
 #[test]
 fn address_rows_fix_the_value_to_unr() {
     let text = "\
-import Heap
+import std.Heap
 
 read : Heap.Ref h a -> <Heap.Heap h> a
 read r = Heap.get r
@@ -41,7 +41,7 @@ main () = ()
 #[test]
 fn every_application_form_checks() {
     let text = "\
-import Heap (Heap, Ref, run_heap, new, get, set)
+import std.Heap (Heap, Ref, run_heap, new, get, set)
 
 count : Unit -> <Heap h, Panic> Int
 count () =
@@ -84,7 +84,7 @@ main () = ()
 #[test]
 fn a_function_returned_by_one_region_runs_inside_another() {
     let text = "\
-import Heap (run_heap, new, get)
+import std.Heap (run_heap, new, get)
 
 siblings : Unit -> <Panic> Int
 siblings () =
@@ -109,7 +109,7 @@ main () = ()
 #[test]
 fn a_function_returned_by_one_region_cannot_take_the_label_of_another() {
     let text = "\
-import Heap (run_heap, new, get)
+import std.Heap (run_heap, new, get)
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -129,7 +129,7 @@ main () =
 #[test]
 fn nested_regions_route_through_a_rigid_tail() {
     let text = "\
-import Heap (Heap, Ref, run_heap, new, get, set)
+import std.Heap (Heap, Ref, run_heap, new, get, set)
 
 skip : (Unit -> <e> a) -> <Heap h | e> a
 skip cb = cb ()
@@ -158,7 +158,7 @@ main () = ()
 #[test]
 fn a_trailing_use_run_heap_is_only_e1024() {
     let text = "\
-import Heap (run_heap)
+import std.Heap (run_heap)
 
 f : Unit -> Int
 f () =
@@ -176,7 +176,7 @@ main () = ()
 #[test]
 fn regions_are_named_in_source_order() {
     let text = "\
-import Heap (run_heap, new, get)
+import std.Heap (run_heap, new, get)
 
 f : Unit -> <Panic> Int
 f () =

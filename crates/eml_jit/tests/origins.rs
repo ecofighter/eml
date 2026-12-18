@@ -146,7 +146,7 @@ main () =
 
 /// `Float`の関数の値。`apply`の引数と結果が箱を通る。
 const FLOATS: &str = "\
-import Env
+import std.Env
 
 half : Float -> <Panic> Float
 half x = x * 0.5 + 1.0
@@ -190,7 +190,7 @@ main () =
 
 /// `par`のforkとjoin。
 const PAR: &str = "\
-import Std.Par
+import std.Par
 
 fib : Int -> <Panic> Int
 fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
@@ -203,7 +203,7 @@ main () =
 
 /// アトミックな行。
 const ATOMIC: &str = "\
-import Std.Atomic
+import std.Atomic
 
 count : Int -> Atomic.Counter -> <IO, Panic> Int
 count i c =
@@ -218,8 +218,8 @@ main () = println (show (count 10 (Atomic.new 0)))
 
 /// ガードした行。どれの後にも別の文が続くので、合流と、合流の後の文も出どころを確かめる。
 const GUARDED: &str = "\
-import Std.Byte
-import Std.String
+import std.Byte
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -231,8 +231,8 @@ main () =
 
 /// セルの行。`get`、`set`、`swap`を1つずつ持つ。
 const CELL: &str = "\
-import Heap (run_heap, new, get, set, swap)
-import Std.String
+import std.Heap (run_heap, new, get, set, swap)
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =

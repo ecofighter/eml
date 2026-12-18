@@ -92,7 +92,7 @@ fn prelude_whose_panicked_returns_a_value_is_refused() {
 fn try_io_sees_the_pinned_kind_for_not_found_and_permission_denied() {
     agree_prints(
         "\
-import FileIn
+import std.FileIn
 
 report : Result IOError Unit -> <IO> Unit
 report (Ok ()) = println \"ok\"
@@ -148,7 +148,7 @@ main () =
 fn try_panic_catches_an_index_row() {
     agree_prints(
         "\
-import String
+import std.String
 
 main : Unit -> <IO> Unit
 main () =
@@ -193,7 +193,7 @@ main () =
 fn try_io_catches_a_failing_open() {
     agree_prints(
         "\
-import FileIn
+import std.FileIn
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -211,7 +211,7 @@ main () =
 fn a_stop_is_never_caught() {
     agree_fails(
         "\
-import Array
+import std.Array
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -230,7 +230,7 @@ main () =
 fn no_handler_gives_the_pinned_text() {
     agree_fails(
         "\
-import String
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -247,8 +247,8 @@ main () =
 fn cleanups_run_after_raise_returns() {
     agree_prints(
         "\
-import Byte
-import String
+import std.Byte
+import std.String
 
 at : Int -> <Panic> Int
 at n =

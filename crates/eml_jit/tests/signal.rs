@@ -24,7 +24,7 @@ use crate::common::native::run_driven;
 fn a_relayed_signal_without_a_waiter_stops_the_run() {
     let program = eml_test_support::lir(
         "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () = Async.sleep_ms 2000
 ",
@@ -186,8 +186,8 @@ fn no_poke(_: &Control, _: &Doorbell) -> bool {
 #[test]
 fn a_pending_signal_reaches_a_waiter_through_the_monitor() {
     let src = "\
-import Async
-import Signal
+import std.Async
+import std.Signal
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
@@ -209,8 +209,8 @@ main () =
 #[test]
 fn a_waiter_keeps_an_otherwise_idle_run_alive() {
     let src = "\
-import Async
-import Signal
+import std.Async
+import std.Signal
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
@@ -236,7 +236,7 @@ main () =
 #[test]
 fn an_unheard_scheduled_terminate_stops_the_run() {
     let src = "\
-import Async
+import std.Async
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () = Async.sleep_ms 2000
@@ -257,8 +257,8 @@ main () = Async.sleep_ms 2000
 fn an_injected_driver_does_not_listen_for_os_signals() {
     let program = eml_test_support::lir(
         "\
-import Async
-import Signal
+import std.Async
+import std.Signal
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () = Signal.wait Signal.Terminate
@@ -299,9 +299,9 @@ main () = Signal.wait Signal.Terminate
 #[test]
 fn a_pending_signal_reaches_a_waiter_on_two_workers() {
     let src = "\
-import Async
-import Signal
-import Std.Par
+import std.Async
+import std.Signal
+import std.Par
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
@@ -325,8 +325,8 @@ main () =
 #[test]
 fn a_pending_signal_reaches_a_waiter_on_worker_1() {
     let src = "\
-import Async
-import Signal
+import std.Async
+import std.Signal
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
@@ -363,9 +363,9 @@ mod fatal {
     #[test]
     fn a_second_terminate_stops_a_run_on_two_workers() {
         let src = "\
-import Async
-import Signal
-import Std.Par
+import std.Async
+import std.Signal
+import std.Par
 
 spin : Int -> <Panic> Unit
 spin n = spin (n + 1)
@@ -403,7 +403,7 @@ main () =
     #[test]
     fn an_interrupt_stops_a_run_on_two_workers() {
         let src = "\
-import Std.Par
+import std.Par
 
 spin : Int -> <Panic> Int
 spin n = spin (n + 1)
@@ -430,7 +430,7 @@ main () =
     #[test]
     fn the_memory_limit_wakes_a_worker_sleeping_on_a_long_deadline() {
         let src = "\
-import Async
+import std.Async
 
 build : Int -> List Int -> <Panic> List Int
 build n acc = if n == 0 then acc else build (n - 1) (n :: acc)

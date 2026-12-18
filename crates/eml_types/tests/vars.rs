@@ -61,7 +61,7 @@ main () =
 
 #[test]
 fn a_mutarray_var_types_with_reads_writes_and_an_extraction() {
-    let text = "import Array\nimport MutArray\n\
+    let text = "import std.Array\nimport MutArray\n\
 main : Unit -> <IO, Panic> Unit
 main () =
   var a = MutArray.make 3 0
@@ -93,7 +93,7 @@ main () =
 
 #[test]
 fn an_index_needs_panic() {
-    let text = "import Array\n\
+    let text = "import std.Array\n\
 f : Unit -> Int
 f () =
   var a = Array.from_list [1, 2]
@@ -108,7 +108,7 @@ f () =
 
 #[test]
 fn an_array_var_index_reads_the_array() {
-    let text = "import Array\n\
+    let text = "import std.Array\n\
 f : Unit -> <Panic> Int
 f () =
   var a = Array.make 3 0
@@ -131,7 +131,7 @@ f xs = xs[0]
 
 #[test]
 fn a_lin_element_is_e3001() {
-    let text = "import FileIn\nimport MutArray\n\
+    let text = "import std.FileIn\nimport MutArray\n\
 main : Unit -> <IO, Panic> Unit
 main () =
   var a = MutArray.empty ()
@@ -147,7 +147,7 @@ main () =
 
 #[test]
 fn a_self_referencing_var_has_no_infinite_type() {
-    let text = "import MutArray\n\
+    let text = "import std.MutArray\n\
 main : Unit -> <IO, Panic> Unit
 main () =
   var fs = MutArray.make 2 (fn () -> 0)
@@ -162,7 +162,7 @@ main () =
 
 #[test]
 fn a_var_of_a_signature_type_variable_constrains_the_scheme() {
-    let text = "import FileIn\n\
+    let text = "import std.FileIn\n\
 keep : a -> a
 keep x =
   var y = x
@@ -182,7 +182,7 @@ main () =
 
 #[test]
 fn a_linear_var_is_e3007() {
-    let text = "import FileIn\n\
+    let text = "import std.FileIn\n\
 main : Unit -> <IO> Unit
 main () =
   var f = FileIn.open \"x\"
@@ -330,7 +330,7 @@ main () =
 
 #[test]
 fn taking_on_both_branches_is_accepted() {
-    let text = "import MutArray\n\
+    let text = "import std.MutArray\n\
 f : Bool -> <Panic> Array Int
 f c =
   var a = MutArray.make 3 0
@@ -342,7 +342,7 @@ f c =
 
 #[test]
 fn a_diverging_branch_need_not_take() {
-    let text = "import MutArray\n\
+    let text = "import std.MutArray\n\
 f : Bool -> <IO, Panic> Array Int
 f c =
   var a = MutArray.make 3 0
@@ -353,7 +353,7 @@ f c =
 
 #[test]
 fn a_last_expression_that_diverges_need_not_take() {
-    let text = "import MutArray\n\
+    let text = "import std.MutArray\n\
 f : Unit -> <IO, Panic> Unit
 f () =
   var a = MutArray.make 3 0
@@ -365,7 +365,7 @@ f () =
 
 #[test]
 fn every_match_arm_takes() {
-    let text = "import Array\nimport MutArray\n\
+    let text = "import std.Array\nimport MutArray\n\
 f : Int -> <Panic> Array Int
 f n =
   var a = MutArray.make 3 0
@@ -378,7 +378,7 @@ f n =
 
 #[test]
 fn a_branch_that_does_not_take_is_e3003() {
-    let text = "import MutArray\n\
+    let text = "import std.MutArray\n\
 f : Bool -> <Panic> Unit
 f c =
   var a = MutArray.make 3 0
@@ -395,7 +395,7 @@ f c =
 
 #[test]
 fn an_omitted_else_does_not_take() {
-    let text = "import MutArray\n\
+    let text = "import std.MutArray\n\
 f : Bool -> <Panic> Unit
 f c =
   var a = MutArray.make 3 0
@@ -412,7 +412,7 @@ f c =
 
 #[test]
 fn a_take_in_a_handle_body_is_e3008() {
-    let text = "import MutArray\n\
+    let text = "import std.MutArray\n\
 effect Ask where
   ask : Unit -> Int
 
@@ -431,7 +431,7 @@ f () =
 
 #[test]
 fn a_take_after_a_use_is_e3008() {
-    let text = "import MutArray\n\
+    let text = "import std.MutArray\n\
 run : (Unit -> <e> a) -> <e> a
 run f = f ()
 
@@ -450,7 +450,7 @@ f () =
 
 #[test]
 fn a_type_error_suppresses_the_take_rules() {
-    let text = "import MutArray\n\
+    let text = "import std.MutArray\n\
 f : Unit -> <Panic> Unit
 f () =
   var a = MutArray.make 3 0
@@ -478,7 +478,7 @@ f () =
 
 #[test]
 fn a_value_kept_across_a_var_scope_is_e3006() {
-    let text = "import FileIn\n\
+    let text = "import std.FileIn\n\
 effect Choose where
   multi choose : Unit -> Bool
 
@@ -504,7 +504,7 @@ g () =
 
 #[test]
 fn nested_vars_share_the_last_expression() {
-    let text = "import MutArray\n\
+    let text = "import std.MutArray\n\
 f : Unit -> <Panic> (Array Int, Array Int)
 f () =
   var a = MutArray.make 3 0
@@ -518,7 +518,7 @@ f () =
 
 #[test]
 fn taking_one_of_two_nested_vars_twice_is_e3002_and_e3003() {
-    let text = "import MutArray\n\
+    let text = "import std.MutArray\n\
 f : Unit -> <Panic> (Array Int, Array Int)
 f () =
   var a = MutArray.make 3 0
@@ -540,7 +540,7 @@ f () =
 
 #[test]
 fn a_closure_made_earlier_may_be_called_in_the_last_expression() {
-    let text = "import MutArray\n\
+    let text = "import std.MutArray\n\
 f : Unit -> <Panic> (Int, Array Int)
 f () =
   var a = MutArray.make 3 0
@@ -553,7 +553,7 @@ f () =
 
 #[test]
 fn a_take_in_a_local_function_of_the_last_expression_is_e3008() {
-    let text = "import MutArray\n\
+    let text = "import std.MutArray\n\
 f : Unit -> <Panic> Array Int
 f () =
   var a = MutArray.make 3 0
@@ -568,7 +568,7 @@ f () =
 
 #[test]
 fn a_take_in_a_section_of_the_last_expression_is_e3008() {
-    let text = "import Array\nimport MutArray\n\
+    let text = "import std.Array\nimport MutArray\n\
 f : Unit -> <Panic> Int
 f () =
   var a = MutArray.make 3 0
@@ -585,7 +585,7 @@ f () =
 /// 変わらないので、取り出さない経路の E3003 も出る (docs/spec/linearity.md の「配列の変数」)。
 #[test]
 fn an_index_in_a_last_expression_without_a_take_is_e3008_and_e3003() {
-    let text = "import MutArray\n\
+    let text = "import std.MutArray\n\
 f : Unit -> <Panic> Int
 f () =
   let bad =

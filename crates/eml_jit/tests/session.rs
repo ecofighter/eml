@@ -101,7 +101,7 @@ fn run_on_main_in_a_session_runs_on_the_calling_thread() {
     on_run_thread(|| {
         let program = eml_test_support::lir(
             "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () -> println \"pinned\")
@@ -365,7 +365,7 @@ fn an_async_expression_input_runs_on_a_session_twice() {
             ("Async.spawn (fn () -> println \"child\")", "child\nchild\n"),
             ("Async.await (Async.start (fn () -> 41)) + 1", ""),
         ] {
-            let program = eml_test_support::lir_inputs(&["import Async", input]);
+            let program = eml_test_support::lir_inputs(&["import std.Async", input]);
             assert!(program.root.is_some(), "{input}");
             for config in configs() {
                 let (mut session, loaded, out) = loaded(&config, &program);
@@ -507,8 +507,8 @@ fn read() -> unit {
 #[test]
 fn clock_and_generations_continue_across_runs() {
     let inputs = [
-        "import Async",
-        "import Chan",
+        "import std.Async",
+        "import std.Chan",
         "let c : Chan.Chan Int = Chan.new 1",
         "Async.sleep_ms 5",
         "\
@@ -558,7 +558,7 @@ fn recovery_inputs<'a>(prefix: &[&'a str], fail: &'a str, last: &'a str) -> [Tru
 #[test]
 fn every_recoverable_end_recovers_and_reads_an_earlier_root() {
     let prefix = [
-        "import Async",
+        "import std.Async",
         "\
 zero : Int -> <Panic> Int
 zero n = if n == 0 then 0 else zero (n - 1)
@@ -621,7 +621,7 @@ grow k s = if k == 0 then s else grow (k - 1) (s ++ s)
 #[test]
 fn an_async_input_fails_recovers_and_the_next_reads_a_root() {
     let prefix = [
-        "import Async",
+        "import std.Async",
         "\
 zero : Int -> <Panic> Int
 zero n = if n == 0 then 0 else zero (n - 1)
@@ -862,8 +862,8 @@ fn second() -> unit {
 #[test]
 fn an_exit_from_a_task_recovers_and_reports_the_code() {
     let src = "\
-import Async
-import FileIn
+import std.Async
+import std.FileIn
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let f = FileIn.open \"a.txt\"
@@ -1187,7 +1187,7 @@ fn shown() -> obj {
 #[test]
 fn a_shown_task_entry_copies_the_root_tasks_result() {
     let program = eml_test_support::lir_inputs(&[
-        "import Async",
+        "import std.Async",
         "Async.await (Async.start (fn () -> 41)) + 1",
     ]);
     assert!(program.root.is_some());

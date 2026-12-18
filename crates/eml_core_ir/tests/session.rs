@@ -431,7 +431,7 @@ fn the_entry_function_has_the_name_the_lir_reads() {
 #[test]
 fn an_async_input_has_a_root_start_and_a_one_parameter_entry() {
     let inputs = [
-        "import Async",
+        "import std.Async",
         "Async.await (Async.start (fn () -> 41)) + 1",
     ];
     let shown = session_core_text(&inputs, Pass::Translate);

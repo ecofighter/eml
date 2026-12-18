@@ -48,7 +48,7 @@ fn an_interrupt_wakes_a_sleeping_worker() {
     use std::time::{Duration, Instant};
 
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () = Async.sleep_ms 100000
 ";
@@ -80,7 +80,7 @@ fn a_real_run_with_a_doorbell_has_a_monitor_from_its_start() {
     use std::time::{Duration, Instant};
 
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () = Async.sleep_ms 100000
 ";
@@ -194,7 +194,7 @@ impl eml_heap::IoDriver for DeadlineRecorder {
 #[test]
 fn an_injected_driver_waits_until_its_deadline() {
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () = Async.sleep_ms 50
 ";
@@ -288,8 +288,8 @@ unsafe fn run_real_on(
 #[test]
 fn a_real_connection_is_accepted() {
     let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -321,12 +321,12 @@ main () =
 /// 本物のdriverの`Net`の頭。`listen`が選んだポートへ`connect`し、別のタスクの`accept`が受けたストリームを`b`、
 /// 接続した側を`a`にする。
 const REAL_CONNECTED: &str = "\
-import Async (Async)
-import Async
-import Bytes
-import Byte
-import Net
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Byte
+import std.Net
+import std.String
 main : Unit -> <IO, Panic, Async> Unit
 main () = Async.scope (fn _ ->
   let l = Net.listen \"127.0.0.1\" 0
@@ -590,9 +590,9 @@ count n s =
 #[test]
 fn an_interrupt_stops_a_run_blocked_in_a_real_accept() {
     let src = "\
-import Async
-import Net
-import Stdout
+import std.Async
+import std.Net
+import std.Stdout
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -622,9 +622,9 @@ fn block_10_s(_host: &str, port: u16) -> std::io::Result<Vec<std::net::SocketAdd
 #[test]
 fn an_interrupt_stops_a_run_waiting_on_a_lookup() {
     let src = "\
-import Async
-import Net
-import Stdout
+import std.Async
+import std.Net
+import std.Stdout
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let t = Async.start (fn () -> Net.connect \"slow.test\" 80)
@@ -645,8 +645,8 @@ main () =
 #[test]
 fn a_timeout_around_a_slow_lookup_returns_none() {
     let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   match Async.timeout 20 (fn () -> Net.connect \"slow.test\" 80) with
@@ -702,9 +702,9 @@ fn fresh_dir(name: &str) -> std::path::PathBuf {
 #[test]
 fn a_real_file_is_written_and_read_back() {
     let src = "\
-import Async (Async)
-import Async
-import Stream
+import std.Async (Async)
+import std.Async
+import std.Stream
 writer : Unit -> <IO, Panic, Async> String
 writer () =
   let w = Stream.create \"out.txt\"
@@ -747,8 +747,8 @@ fn a_stream_open_of_a_fifo_or_a_socket_fails_at_once() {
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
     let _socket = std::os::unix::net::UnixListener::bind(root.join("sock")).unwrap();
     let src = "\
-import Async (Async)
-import Stream
+import std.Async (Async)
+import std.Stream
 main : Unit -> <IO, Panic, Async> Unit
 main () =
   show_open (fn () -> Stream.close (Stream.open \"pipe\"))
@@ -779,8 +779,8 @@ show_open f =
 fn a_stream_open_of_a_device_fails_at_once() {
     let root = fresh_dir("device");
     let src = "\
-import Async (Async)
-import Stream
+import std.Async (Async)
+import std.Stream
 main : Unit -> <IO, Panic, Async> Unit
 main () =
   match try_io (fn () -> Stream.close (Stream.open \"\\\\\\\\.\\\\NUL\")) with

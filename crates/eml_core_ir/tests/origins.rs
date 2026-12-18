@@ -417,7 +417,7 @@ main () = println (show (run (fn () -> ask () + 1)))";
 #[test]
 fn std_sources_are_marked() {
     let text = "\
-import List
+import std.List
 
 main : Unit -> <IO, Panic> Unit
 main () = println (show (List.map (fn x -> x) [Some 1]))";
@@ -470,7 +470,7 @@ fn display_functions_take_std_from_the_displayed_type() {
 fn a_user_module_named_like_a_std_one_is_not_std() {
     let entry = "\
 import List
-import Std.List as L
+import std.List as L
 
 main : Unit -> <IO, Panic> Unit
 main () = println (show (List.twice 2 + L.length [1]))";
@@ -496,7 +496,7 @@ main () = println (show (List.twice 2 + L.length [1]))";
 #[test]
 fn real_programs_read_back_with_their_origins() {
     let text = "\
-import List
+import std.List
 
 effect Ask where
   ask : Unit -> Int
@@ -530,7 +530,7 @@ main () =
 #[test]
 fn real_lir_reads_back_with_its_origins() {
     let text = "\
-import List
+import std.List
 
 twice : Int -> <Panic> Int
 twice x = x * 2
@@ -561,7 +561,7 @@ main () =
 #[test]
 fn a_lambda_inlined_into_a_std_copy_keeps_its_source() {
     let text = "\
-import List
+import std.List
 
 main : Unit -> <IO, Panic> Unit
 main () = println (show (List.map (fn x -> x + 1) [1, 2]))";
@@ -597,7 +597,7 @@ fn a_copy_has_the_source_of_its_callee() {
         program.sources[function.scopes[0].source.0 as usize].clone()
     };
     let lambda = "\
-import List
+import std.List
 
 main : Unit -> <IO, Panic> Unit
 main () = println (show (List.map (fn x -> x + 1) [1, 2]))";
@@ -641,7 +641,7 @@ main () =
 #[test]
 fn a_reopened_wrapper_call_keeps_the_calls_origin() {
     let text = "\
-import List
+import std.List
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -1176,7 +1176,7 @@ fn guard_call_and_switch_have_the_guard_position() {
     // ガードの呼び出しとその結果の`switch`はガードの式の位置を持ち、`$guardN`はガードの式を覆う`guard`のソースを持つ。
     // 組み直す`con`は`match`の式の位置を持つ (docs/spec/core-ir.mdの「位置」)
     let text = "\
-import FileIn
+import std.FileIn
 
 data Job =
   | Read FileIn.FileIn Int

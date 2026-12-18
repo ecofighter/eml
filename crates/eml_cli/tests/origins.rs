@@ -47,7 +47,7 @@ hide n x = if n <= 0 then Box x else hide (n - 1) x
 #[test]
 fn a_user_lambda_inlined_into_a_std_copy_has_its_frames() {
     let program = lir("\
-import List
+import std.List
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -181,7 +181,7 @@ main () =
 ";
     let owned = format!(
         "\
-import String
+import std.String
 {HIDE}
 g : String -> (Int -> <Panic> String) -> Int -> Int -> <Panic> String
 g s f k n =

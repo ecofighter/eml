@@ -1260,7 +1260,7 @@ mod tests {
     #[test]
     fn a_held_parameter_leaves_its_type_variables_free() {
         // `std.MutArray.read : MutArray a -> Int -> <Panic> (a, MutArray a)` の `a` は1つ目の引数にだけ現れる
-        let program = crate::test_program("import MutArray\n");
+        let program = crate::test_program("import std.MutArray\n");
         let signature = program
             .functions()
             .find(|(_, function)| {
@@ -1279,7 +1279,7 @@ mod tests {
     #[test]
     fn a_handle_parameter_leaves_its_type_variables_free() {
         // `MutArray.read` の `a` は `MutArray a` の中にだけ現れる。`MutArray` をハンドルとして渡すと、その中の `a` は数えない
-        let program = crate::test_program("import MutArray\n");
+        let program = crate::test_program("import std.MutArray\n");
         let signature = program
             .functions()
             .find(|(_, function)| {

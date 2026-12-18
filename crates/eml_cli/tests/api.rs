@@ -852,10 +852,10 @@ fn a_file_left_open_by_an_interrupt_is_closed_by_recovery() {
                 HostRef::new(Arc::new(host)),
             );
             for input in [
-                "import FileIn\nkeep : Int -> FileIn.FileIn -> <Panic> FileIn.FileIn\nkeep n f = if n > 0 then keep (n - 1) f else f",
-                "import FileIn\nread : Unit -> <IO> String\nread () =\n  let f = FileIn.open \"a.txt\"\n  \
+                "import std.FileIn\nkeep : Int -> FileIn.FileIn -> <Panic> FileIn.FileIn\nkeep n f = if n > 0 then keep (n - 1) f else f",
+                "import std.FileIn\nread : Unit -> <IO> String\nread () =\n  let f = FileIn.open \"a.txt\"\n  \
                  let (text, f) = FileIn.read_all f\n  FileIn.close f\n  text",
-                "import FileIn\nread_kept : Unit -> <IO, Panic> String\nread_kept () =\n  let f = keep 0 (FileIn.open \"a.txt\")\n  \
+                "import std.FileIn\nread_kept : Unit -> <IO, Panic> String\nread_kept () =\n  let f = keep 0 (FileIn.open \"a.txt\")\n  \
                  let (text, f) = FileIn.read_all f\n  FileIn.close f\n  text",
             ] {
                 let evaluated = repl.eval(input);
@@ -1228,7 +1228,7 @@ fn type_of_neither_accepts_nor_numbers_its_question() {
 fn type_of_keeps_the_row_variables_of_the_queried_type() {
     eml_cli::on_the_run_thread(|| {
         let mut console = Console::new(&RunConfig::new(Clock::virtual_time()));
-        assert_eq!(console.eval("import List").0, Outcome::Accepted);
+        assert_eq!(console.eval("import std.List").0, Outcome::Accepted);
         assert_eq!(
             console.repl.type_of("fn f -> f ()").ty.as_deref(),
             Some("(Unit -> <e> a) -> <e> a")
@@ -1283,7 +1283,7 @@ fn type_of_closes_the_row_of_a_self_call_under_its_own_handler() {
 fn type_of_returns_no_type_when_any_error_is_found() {
     eml_cli::on_the_run_thread(|| {
         let mut console = Console::new(&RunConfig::new(Clock::virtual_time()));
-        assert_eq!(console.eval("import FileIn").0, Outcome::Accepted);
+        assert_eq!(console.eval("import std.FileIn").0, Outcome::Accepted);
         let typed = console.repl.type_of("let f = FileIn.open \"x\" in (f, f)");
         assert!(has_errors(&typed.diagnostics), "{:?}", typed.diagnostics);
         assert_eq!(typed.ty, None);

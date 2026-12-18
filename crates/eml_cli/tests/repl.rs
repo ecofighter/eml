@@ -457,8 +457,8 @@ fn the_session_continues_after_an_input_that_abandoned_a_job() {
             Repl::new(&config, Box::new(FsProvider::new(&root)), host).with_linker(linker());
         let declared = repl.eval(
             "\
-import Async (Async)
-import Async
+import std.Async (Async)
+import std.Async
 extern \"C\" blocking symbol \"fixture_gate_wait\" gate_wait : Int -> <IO, Async> Int",
         );
         assert!(

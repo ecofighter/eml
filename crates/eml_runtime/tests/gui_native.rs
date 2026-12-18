@@ -60,11 +60,11 @@ fn holds(finished: &Finished) -> (u64, u64) {
 }
 
 const APP: &str = "\
-import Async (Async)
-import Async
-import Chan
-import Gui (Gui(..))
-import Gui
+import std.Async (Async)
+import std.Async
+import std.Chan
+import std.Gui (Gui(..))
+import std.Gui
 
 data Msg =
   | Click
@@ -157,7 +157,7 @@ fn assert_the_native_backend_is_made_only_when_a_run_asks_for_a_gui(error: &str)
         run_with(src, config)
     };
     let plain = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () -> println \"pinned\")

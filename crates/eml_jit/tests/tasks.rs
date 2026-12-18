@@ -29,8 +29,8 @@ fn both(source: &str) -> String {
 #[test]
 fn a_task_whose_first_operation_is_async_runs_under_the_handler() {
     let source = "\
-import Async (Async)
-import Async
+import std.Async (Async)
+import std.Async
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =
@@ -50,8 +50,8 @@ main () =
 #[test]
 fn a_cancelled_task_resumes_with_cancelled() {
     let source = "\
-import Async (Async)
-import Async
+import std.Async (Async)
+import std.Async
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =
@@ -83,8 +83,8 @@ main () =
 #[test]
 fn a_task_resumed_from_an_operation_reads_its_number() {
     let source = "\
-import Async (Async)
-import Stream
+import std.Async (Async)
+import std.Stream
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =
@@ -128,7 +128,7 @@ fn the_task_door_thunks_are_made_only_for_a_program_with_std_async() {
     let plain = eml_test_support::lir("main : Unit -> <IO> Unit\nmain () = println \"plain\"\n");
     assert_eq!(thunks(&plain), ["eml$thunk$$i"]);
     let tasks = eml_test_support::lir(
-        "import Async (Async)\n\nmain : Unit -> <IO, Async> Unit\nmain () = println \"tasks\"\n",
+        "import std.Async (Async)\n\nmain : Unit -> <IO, Async> Unit\nmain () = println \"tasks\"\n",
     );
     assert_eq!(
         thunks(&tasks),
@@ -205,9 +205,9 @@ fn run_on_stack(
 /// いるので、類`Task`のまま`ResourceLimit`を上げる。上限の失敗は上げていたふつうの失敗に置き換わる
 /// (docs/spec/native.mdの「タスクの上限」)。
 const NEST: &str = "\
-import Async (Async)
-import Async
-import Atomic
+import std.Async (Async)
+import std.Async
+import std.Atomic
 
 dive : Atomic.Counter -> Int -> <IO, Panic> Int
 dive c n =
@@ -270,8 +270,8 @@ fn a_raise_at_a_clause_entry_nests() {
 #[test]
 fn a_deposited_object_reaches_the_awaiting_task() {
     let source = "\
-import Async (Async)
-import Async
+import std.Async (Async)
+import std.Async
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =
@@ -352,7 +352,7 @@ fn an_async_expression_input_runs_on_a_one_shot_machine() {
         ("Async.await (Async.start (fn () -> 41)) + 1", ""),
         ("let x = Async.await (Async.start (fn () -> 41))", ""),
     ] {
-        let program = eml_test_support::lir_inputs(&["import Async", input]);
+        let program = eml_test_support::lir_inputs(&["import std.Async", input]);
         assert!(program.root.is_some(), "{input}");
         // `let`の入力のエントリは、根の`Task`から取った値を根に置く
         let entry = eml_lir::pretty(&program);
@@ -376,8 +376,8 @@ fn an_async_expression_input_runs_on_a_one_shot_machine() {
 #[test]
 fn a_start_in_a_left_scope_panics_with_the_pinned_text() {
     let source = "\
-import Async (Async)
-import Async
+import std.Async (Async)
+import std.Async
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =
@@ -399,9 +399,9 @@ main () =
 #[test]
 fn a_task_in_a_program_with_par_runs_under_the_handler() {
     let source = "\
-import Async (Async)
-import Async
-import Std.Par
+import std.Async (Async)
+import std.Async
+import std.Par
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =
@@ -421,7 +421,7 @@ main () =
 #[test]
 fn a_deadlock_ends_the_run_with_the_pinned_error() {
     let source = "\
-import Async (Async)
+import std.Async (Async)
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =
@@ -452,7 +452,7 @@ fn run_both(src: &str) -> String {
 #[test]
 fn scope_returns_the_value_of_its_body() {
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () = println (show (Async.scope (fn _ -> 41 + 1)))
 ";
@@ -479,12 +479,12 @@ fn main_is_the_root_task() {
             ("  ()", "")
         };
         let src = format!(
-            "import Async (Async)\nimport Async\nmain : Unit -> {row} Unit\nmain () =\n{body}\n"
+            "import std.Async (Async)\nimport Async\nmain : Unit -> {row} Unit\nmain () =\n{body}\n"
         );
         assert_eq!(run_both(&src), expected, "{row}");
     }
     let point_free = format!(
-        "import Async (Async)\nimport Async\nmain : Unit -> <IO, Async> Unit\nmain = fn () ->\n{body}\n"
+        "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Async> Unit\nmain = fn () ->\n{body}\n"
     );
     assert_eq!(run_both(&point_free), "main\nlate\n");
 }
@@ -492,7 +492,7 @@ fn main_is_the_root_task() {
 /// 根のタスクは、本体が始めた子と、子が始めた孫を待ってから終わる。孫も同じ根のスコープに入る。seedの方針は実行待ちの
 /// 列から乱数で選ぶので、出力の順がスケジュールによらないように、`b`を出力するタスクは`a`を出力した後で始める。
 const TWO_CHILDREN: &str = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   println \"main\"
@@ -529,7 +529,7 @@ fn the_seeded_runs_agree_with_the_sequential_run() {
 #[test]
 fn await_returns_the_value_before_and_after_the_task_ends() {
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let before = Async.start (fn () -> \"x\")
@@ -545,8 +545,8 @@ main () =
 #[test]
 fn yield_now_takes_turns() {
     let src = "\
-import Async (Async)
-import Async
+import std.Async (Async)
+import std.Async
 twice : String -> Unit -> <IO, Async> Unit
 twice name () =
   println (name ++ \"1\")
@@ -566,8 +566,8 @@ main () =
 #[test]
 fn an_unawaited_lin_result_does_not_leak() {
     let src = "\
-import Async
-import MutArray
+import std.Async
+import std.MutArray
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   drop (Async.start (fn () -> MutArray.make 3 \"a\"))
@@ -580,8 +580,8 @@ main () =
 #[test]
 fn await_returns_a_lin_result() {
     let src = "\
-import Async
-import MutArray
+import std.Async
+import std.MutArray
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let t = Async.start (fn () -> MutArray.empty ())
@@ -599,7 +599,7 @@ fn a_task_result_is_marked_before_it_is_deposited() {
     let program = |result: &str, print: &str| {
         format!(
             "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let t = Async.start (fn () -> {result})
@@ -623,7 +623,7 @@ main () =
 #[test]
 fn the_second_failure_of_a_scope_is_counted_as_dropped() {
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let r = try_panic (fn () ->
@@ -646,7 +646,7 @@ main () =
 #[test]
 fn the_task_counts_do_not_depend_on_the_schedule() {
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let x = \"a\" ++ show 1
@@ -683,8 +683,8 @@ main () =
 #[test]
 fn a_dropped_handle_cancels_a_parked_task() {
     let src = "\
-import Async (Async)
-import Async
+import std.Async (Async)
+import std.Async
 forever : Unit -> <IO, Async> Int
 forever () =
   Async.yield_now ()
@@ -711,8 +711,8 @@ fn the_budget_yields_once_every_128_checks() {
     let src = |n: u32| {
         format!(
             "\
-import Async (Async)
-import Async
+import std.Async (Async)
+import std.Async
 checks : Int -> <IO, Panic, Async> Unit
 checks n =
   if n == 0 then ()
@@ -735,7 +735,7 @@ main () = checks {n}
 #[test]
 fn a_task_sleeps_and_prints() {
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.sleep_ms 100
@@ -751,8 +751,8 @@ main () =
 #[test]
 fn sleeps_registered_together_end_in_the_order_of_their_lengths() {
     let src = "\
-import Async (Async)
-import Async
+import std.Async (Async)
+import std.Async
 nap : Int -> <IO, Async> Unit
 nap ms =
   Async.sleep_ms ms
@@ -790,7 +790,7 @@ main () =
 #[test]
 fn a_sleep_of_zero_or_less_yields() {
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.sleep_ms 0
@@ -808,7 +808,7 @@ main () =
 #[test]
 fn a_dropped_handle_cancels_a_sleeping_task() {
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let t = Async.start (fn () ->
@@ -829,7 +829,7 @@ main () =
 #[test]
 fn a_shielded_sleep_is_not_cancelled() {
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   drop (Async.start (fn () ->
@@ -850,7 +850,7 @@ main () =
 #[test]
 fn the_longest_sleeps_saturate() {
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.sleep_ms 9223372036854775807
@@ -866,7 +866,7 @@ main () =
 #[test]
 fn a_long_sleep_on_the_virtual_clock_does_not_wait() {
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.sleep_ms 60000
@@ -880,22 +880,22 @@ main () =
 fn timeout_runs_the_body_in_the_calling_task() {
     let programs = [
         (
-            "import Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.timeout 100 (fn () -> 42))))\n",
+            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.timeout 100 (fn () -> 42))))\n",
             "Some 42\n",
             (2, 4, 1, 1),
         ),
         (
-            "import Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.timeout 50 (fn () ->\n  Async.sleep_ms 100\n  1))))\n",
+            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.timeout 50 (fn () ->\n  Async.sleep_ms 100\n  1))))\n",
             "None\n",
             (2, 5, 2, 1),
         ),
         (
-            "import Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.timeout 100 (fn () ->\n  Async.sleep_ms 50\n  1))))\n",
+            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.timeout 100 (fn () ->\n  Async.sleep_ms 50\n  1))))\n",
             "Some 1\n",
             (2, 5, 2, 1),
         ),
         (
-            "import Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.timeout 0 (fn () ->\n  Async.sleep_ms 50\n  1))))\n",
+            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.timeout 0 (fn () ->\n  Async.sleep_ms 50\n  1))))\n",
             "None\n",
             (1, 4, 0, 1),
         ),
@@ -917,12 +917,12 @@ fn timeout_runs_the_body_in_the_calling_task() {
 fn race_decides_the_winner_in_one_claim() {
     let programs = [
         (
-            "import Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.race (fn () ->\n  Async.sleep_ms 30\n  1) (fn () ->\n  Async.sleep_ms 60\n  2))))\n",
+            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.race (fn () ->\n  Async.sleep_ms 30\n  1) (fn () ->\n  Async.sleep_ms 60\n  2))))\n",
             "Left 1\n",
             (3, 6, 2, 1, 0),
         ),
         (
-            "import Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.try_all (fn () -> Async.race (fn () ->\n  Async.sleep_ms 30\n  let x : Int = panic \"a\"\n  x) (fn () ->\n  match try_io (fn () -> Async.sleep_ms 60) with\n    | Ok () -> 2\n    | Err _ -> panic \"b\")))))\n",
+            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.try_all (fn () -> Async.race (fn () ->\n  Async.sleep_ms 30\n  let x : Int = panic \"a\"\n  x) (fn () ->\n  match try_io (fn () -> Async.sleep_ms 60) with\n    | Ok () -> 2\n    | Err _ -> panic \"b\")))))\n",
             "Err (Panicked \"a\")\n",
             (3, 6, 2, 1, 1),
         ),
@@ -949,17 +949,17 @@ fn race_decides_the_winner_in_one_claim() {
 fn drain_within_waits_until_the_scope_has_no_task() {
     let programs = [
         (
-            "import Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Async.scope (fn _ -> Async.scope (fn s ->\n  Async.spawn_in s (fn () -> Async.sleep_ms 30)\n  Async.drain_within 100 s\n  let t = Async.start_in s (fn () -> 5)\n  println (show (Async.await t))))\n",
+            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Async.scope (fn _ -> Async.scope (fn s ->\n  Async.spawn_in s (fn () -> Async.sleep_ms 30)\n  Async.drain_within 100 s\n  let t = Async.start_in s (fn () -> 5)\n  println (show (Async.await t))))\n",
             "5\n",
             (4, 8, 2, 1),
         ),
         (
-            "import Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Async.scope (fn _ -> Async.scope (fn s ->\n  Async.spawn_in s (fn () -> Async.sleep_ms 300)\n  Async.drain_within 100 s\n  println \"after\"))\n",
+            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Async.scope (fn _ -> Async.scope (fn s ->\n  Async.spawn_in s (fn () -> Async.sleep_ms 300)\n  Async.drain_within 100 s\n  println \"after\"))\n",
             "after\n",
             (3, 8, 2, 2),
         ),
         (
-            "import Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Async.scope (fn _ ->\n  let s = Async.scope (fn s -> s)\n  Async.drain_within 100 s\n  Async.drain_within 0 s\n  println \"at once\")\n",
+            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Async.scope (fn _ ->\n  let s = Async.scope (fn s -> s)\n  Async.drain_within 100 s\n  Async.drain_within 0 s\n  println \"at once\")\n",
             "at once\n",
             (2, 10, 1, 2),
         ),
@@ -981,7 +981,7 @@ fn drain_within_waits_until_the_scope_has_no_task() {
 #[test]
 fn a_task_parked_on_a_job_lets_the_worker_run_other_tasks() {
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let t = Async.start (fn () -> println \"t\")
@@ -999,9 +999,9 @@ main () =
 #[test]
 fn a_cancel_reaches_a_task_parked_on_a_job_only_after_the_job() {
     let src = "\
-import Async (Async)
-import Async
-import MutArray
+import std.Async (Async)
+import std.Async
+import std.MutArray
 main : Unit -> <IO, Panic, Async> Unit
 main () =
   Async.scope (fn s ->
@@ -1028,9 +1028,9 @@ fn a_cancelled_compute_counts_one_park_and_one_cancel_under_every_schedule() {
     let src = |job: &str| {
         format!(
             "\
-import Async (Async)
-import Async
-import MutArray
+import std.Async (Async)
+import std.Async
+import std.MutArray
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)
 main : Unit -> <IO, Panic, Async> Unit
@@ -1083,7 +1083,7 @@ main () =
 #[test]
 fn a_compute_job_runs_before_the_tasks_readied_in_its_pass() {
     let src = "\
-import Async (Async)
+import std.Async (Async)
 main : Unit -> <IO, Panic, Async> Unit
 main () =
   let t1 = Async.start (fn () ->
@@ -1111,7 +1111,7 @@ main () =
 #[test]
 fn exit_abandons_a_queued_job() {
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.spawn (fn () -> println (show (Async.compute (fn () -> 1))))
@@ -1149,8 +1149,8 @@ mod fatal {
     #[test]
     fn an_exit_in_a_compute_job_is_an_internal_error() {
         let src = "\
-import Async (Async)
-import Async
+import std.Async (Async)
+import std.Async
 main : Unit -> <IO, Panic, Async> Unit
 main () = println (show (Async.compute (fn () -> 41)))
 ";
@@ -1186,15 +1186,15 @@ main () = println (show (Async.compute (fn () -> 41)))
     #[test]
     fn a_root_failure_names_main() {
         let in_main = "\
-import Async (Async)
+import std.Async (Async)
 main : Unit -> <IO, Panic, Async> Unit
 main () =
   println \"before\"
   panic \"boom\"
 ";
         let in_child = "\
-import Async (Async)
-import Async
+import std.Async (Async)
+import std.Async
 main : Unit -> <IO, Panic, Async> Unit
 main () =
   Async.spawn (fn () ->
@@ -1218,7 +1218,7 @@ main () =
     #[test]
     fn await_raises_the_panic_of_the_task_again() {
         let uncaught = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let t = Async.start (fn () -> panic \"boom\")
@@ -1232,7 +1232,7 @@ main () =
         let (_, fast) = execute(&lir(uncaught), &RunConfig::new(Clock::virtual_time()));
         assert_eq!(fast.expect_err("the fast run fails").to_string(), checked);
         let caught = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let r = try_panic (fn () ->

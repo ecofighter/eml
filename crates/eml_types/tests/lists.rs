@@ -33,8 +33,8 @@ fn a_carried_list_prefix_is_reported_at_the_first_element() {
         "effect Choice where",
         "  multi choose : Unit -> Bool",
         "",
-        "import FileIn\nf : Unit -> <Choice, IO> List FileIn.FileIn",
-        "import FileIn\nf () = [FileIn.open \"a\", FileIn.open \"b\", if choose () then FileIn.open \"c\" else FileIn.open \"d\"]",
+        "import std.FileIn\nf : Unit -> <Choice, IO> List FileIn.FileIn",
+        "import std.FileIn\nf () = [FileIn.open \"a\", FileIn.open \"b\", if choose () then FileIn.open \"c\" else FileIn.open \"d\"]",
     ]
     .join("\n");
     insta::assert_snapshot!(diagnostics(&text), @"

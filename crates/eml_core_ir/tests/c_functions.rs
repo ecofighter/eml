@@ -6,7 +6,7 @@ use eml_extern::{CFnId, CHandleType, CLibrary, CLink, ExternRef, Os, Purity};
 
 /// ハンドルを作る C の関数、配列とハンドルを借りて書き込む C の関数、純粋な C の関数。
 const SOLVER: &str = "\
-import MutUnboxedArray
+import std.MutUnboxedArray
 
 link on linux \"solver\"
 link on macos framework \"Solver\"
@@ -249,8 +249,8 @@ fn a_blocking_call_argument_is_owned_by_the_waiting_continuation() {
     // 借りた語が引数の代わりになることはない (docs/spec/lir.mdの「借用の推論」、docs/spec/native.mdの
     // 「`blocking` の呼び出し」)。`hide`は、`wrap`を`main`に展開させず、自分の関数のまま残す
     let text = "\
-import Async (Async)
-import MutUnboxedArray
+import std.Async (Async)
+import std.MutUnboxedArray
 
 extern \"C\" blocking fill : String -> MutUnboxedArray Int -> <IO, Async> (Int, MutUnboxedArray Int)
 

@@ -204,7 +204,7 @@ fn a_nested_pattern_releases_from_the_parent_down() {
 fn a_file_taken_out_of_a_tuple_is_neither_dupped_nor_decreffed() {
     // 読みは `FileIn` を借りて結果と `FileIn` の組を返し、組は最適化で消える。`FileIn` は `Lin` なので、`dup` も `decref` も
     // 入らずに、借りる読みの後で `close` に1回だけ渡る
-    let text = "import FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"input.txt\"\n  let (first, f) = FileIn.read_all f\n  let (rest, f) = FileIn.read_all f\n  FileIn.close f\n  println first\n  println (\"[\" ++ rest ++ \"]\")";
+    let text = "import std.FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"input.txt\"\n  let (first, f) = FileIn.read_all f\n  let (rest, f) = FileIn.read_all f\n  FileIn.close f\n  println first\n  println (\"[\" ++ rest ++ \"]\")";
     insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Perceus), "entry$main"), @r#"
     fn entry$main() -> unit {
       let s.1: obj = const "input.txt"
@@ -325,7 +325,7 @@ const HIDE: &str = "data Box a = | Box a\n\nhide : Int -> a -> <Panic> Box a\nhi
 fn readers_of_a_string_that_the_caller_keeps_borrow_it_and_hold_no_rc() {
     // bench/words_loop.emの形。呼ばれる側は文字列を読むだけなので、3つとも借りる。借りたパラメータには`dup`も
     // `decref`も要らない。持ち主は`main`で、`grow`の結果を最後に1回だけ手放す
-    let text = "import Byte\nimport String\n\ngrow : Int -> String -> <Panic> String\ngrow n acc = if n == 0 then acc else grow (n - 1) (acc ++ \" ab\")\n\nskip_spaces : String -> Int -> <Panic> Int\nskip_spaces s i =\n  if i >= String.byte_length s then i\n  else if String.byte_at i s == ' 'u8 then skip_spaces s (i + 1) else i\n\nskip_word : String -> Int -> <Panic> Int\nskip_word s i =\n  if i >= String.byte_length s then i\n  else if String.byte_at i s == ' 'u8 then i else skip_word s (i + 1)\n\ncount : String -> Int -> Int -> <Panic> Int\ncount s i acc =\n  if i >= String.byte_length s then acc\n  else count s (skip_word s (skip_spaces s i)) (acc + 1)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let s = grow 30000 \"\"\n  println (show (count s 0 0))";
+    let text = "import std.Byte\nimport String\n\ngrow : Int -> String -> <Panic> String\ngrow n acc = if n == 0 then acc else grow (n - 1) (acc ++ \" ab\")\n\nskip_spaces : String -> Int -> <Panic> Int\nskip_spaces s i =\n  if i >= String.byte_length s then i\n  else if String.byte_at i s == ' 'u8 then skip_spaces s (i + 1) else i\n\nskip_word : String -> Int -> <Panic> Int\nskip_word s i =\n  if i >= String.byte_length s then i\n  else if String.byte_at i s == ' 'u8 then i else skip_word s (i + 1)\n\ncount : String -> Int -> Int -> <Panic> Int\ncount s i acc =\n  if i >= String.byte_length s then acc\n  else count s (skip_word s (skip_spaces s i)) (acc + 1)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let s = grow 30000 \"\"\n  println (show (count s 0 0))";
     let shown = lir_text(text, eml_lir::Pass::Perceus);
     for name in ["skip_spaces", "skip_word", "count"] {
         let reader = function(&shown, name);
@@ -366,7 +366,7 @@ fn a_field_passed_to_a_reader_needs_no_dup_but_one_passed_to_a_consumer_does() {
     // `p.name`の後で`p`をまた使う。`len`は`s`を読むだけなので、フィールドは`p`から借りたまま渡し、`dup`は
     // 入らない。`keep`は`s`をデータに入れて消費するので、渡す前に1回`dup`する
     let text = format!(
-        "import String\n\n{HIDE}data Person = | Person String Int\n\nlen : String -> Int -> <Panic> Int\nlen s i = if i >= String.byte_length s then i else len s (i + 1)\n\ndata Held = | Held String\n\nkeep : String -> Int -> <Panic> Held\nkeep s i = if i > 0 then keep s (i - 1) else Held s\n\nread_then_use : Person -> <Panic> Int\nread_then_use p = match p with\n  | Person name age -> len name 0 + String.byte_length name + age\n\nconsume_then_use : Person -> <Panic> Int\nconsume_then_use p = match p with\n  | Person name age -> let _ = keep name 0 in String.byte_length name + age\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box a = hide 0 read_then_use\n  let Box b = hide 0 consume_then_use\n  println (show (a (Person \"x\" 1) + b (Person \"y\" 2)))"
+        "import std.String\n\n{HIDE}data Person = | Person String Int\n\nlen : String -> Int -> <Panic> Int\nlen s i = if i >= String.byte_length s then i else len s (i + 1)\n\ndata Held = | Held String\n\nkeep : String -> Int -> <Panic> Held\nkeep s i = if i > 0 then keep s (i - 1) else Held s\n\nread_then_use : Person -> <Panic> Int\nread_then_use p = match p with\n  | Person name age -> len name 0 + String.byte_length name + age\n\nconsume_then_use : Person -> <Panic> Int\nconsume_then_use p = match p with\n  | Person name age -> let _ = keep name 0 in String.byte_length name + age\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box a = hide 0 read_then_use\n  let Box b = hide 0 consume_then_use\n  println (show (a (Person \"x\" 1) + b (Person \"y\" 2)))"
     );
     let shown = lir_text(&text, eml_lir::Pass::Perceus);
     let reader = function(&shown, "read_then_use");
@@ -404,7 +404,7 @@ fn a_merged_string_that_is_only_read_is_borrowed_through_the_merge() {
     // `u`は`s`か`t`で、読むだけである。`s`も`t`も呼ぶ側が持ち続けるので、どちらも借り、合流の引数`u`も
     // 借りる。借りた2つの値が渡る合流には、`dup`も`decref`も入らない
     let text = format!(
-        "import String\n\n{HIDE}pick_len : Bool -> String -> String -> Int\npick_len c s t =\n  let u = if c then s else t\n  String.byte_length u\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box f = hide 0 pick_len\n  println (show (f True \"s\" \"t\"))"
+        "import std.String\n\n{HIDE}pick_len : Bool -> String -> String -> Int\npick_len c s t =\n  let u = if c then s else t\n  String.byte_length u\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box f = hide 0 pick_len\n  println (show (f True \"s\" \"t\"))"
     );
     let shown = lir_text(&text, eml_lir::Pass::Perceus);
     let pick_len = function(&shown, "pick_len");
@@ -435,7 +435,7 @@ fn a_parameter_live_across_a_yield_point_is_owned_and_moved_into_the_continuatio
     // `s`は`yield_now`の後でも読むので、待ちをまたいで生きる。継続の閉包が捕まえることは消費する位置なので、
     // `s`は借りられず、閉包へ`dup`なしで移る (docs/spec/lir.mdの「借用の推論」)
     let text = format!(
-        "import Async (Async)\nimport String\n\n{HIDE}pause_then_read : String -> <IO, Async> Int\npause_then_read s =\n  Async.yield_now ()\n  String.byte_length s\n\nmain : Unit -> <IO, Panic, Async> Unit\nmain () =\n  let Box f = hide 0 pause_then_read\n  println (show (f \"s\"))"
+        "import std.Async (Async)\nimport String\n\n{HIDE}pause_then_read : String -> <IO, Async> Int\npause_then_read s =\n  Async.yield_now ()\n  String.byte_length s\n\nmain : Unit -> <IO, Panic, Async> Unit\nmain () =\n  let Box f = hide 0 pause_then_read\n  println (show (f \"s\"))"
     );
     let shown = lir_text(&text, eml_lir::Pass::Perceus);
     let pause = function(&shown, "pause_then_read");
@@ -598,7 +598,7 @@ fn a_split_before_a_branch_loses_the_token() {
 }
 
 /// ガードの例が使う、`Lin`の欄を持つデータと、それを手放す関数。
-const JOBS: &str = "import FileIn\n\ndata Job =\n  | Read FileIn.FileIn Int\n  | Idle\n\nfinish : Job -> <IO> Int\nfinish job = match job with\n  | Read h n ->\n      FileIn.close h\n      n\n  | Idle -> 0\n\n";
+const JOBS: &str = "import std.FileIn\n\ndata Job =\n  | Read FileIn.FileIn Int\n  | Idle\n\nfinish : Job -> <IO> Int\nfinish job = match job with\n  | Read h n ->\n      FileIn.close h\n      n\n  | Idle -> 0\n\n";
 
 #[test]
 fn guarded_arm_with_a_linear_field_has_no_dup() {

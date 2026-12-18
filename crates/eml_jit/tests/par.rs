@@ -1029,8 +1029,8 @@ fn again(p.0: unit) -> tobj {{
     #[test]
     fn a_childs_depth_error_escapes_the_callers_try_panic() {
         let head = "\
-import Std.Par
-import Async
+import std.Par
+import std.Async
 deep_right : Int -> <Panic> Int
 deep_right n = 1 + deep_right (n + 1)
 body : Unit -> <IO, Panic> Unit
@@ -1506,7 +1506,7 @@ fn catches(p.0: unit) -> tobj {{
     fn yields_in_a_long_left_child_keep_their_result() {
         let (out, result) = run_source_stats(
             "\
-import Std.Par
+import std.Par
 effect Gen where
   emit : Int -> Unit
 count : Int -> <Gen, Panic> Unit
@@ -1549,8 +1549,8 @@ main () =
 link on linux \"libm.so.6\"
 link on macos \"m\"
 link on windows \"ucrtbase\"
-import Std.Par
-import Float
+import std.Par
+import std.Float
 extern \"C\" pure symbol \"cos\" ccos : Float -> Float
 main : Unit -> <IO, Panic> Unit
 main () =

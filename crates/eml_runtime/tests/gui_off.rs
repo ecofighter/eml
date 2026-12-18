@@ -1,7 +1,7 @@
 //! `gui`を外した`eml_runtime`。`Gui.run`は`NotAvailable`を投げる (docs/spec/stdlib.mdの「`std.Gui`」)。
 
-const SRC: &str = "import Async
-import Gui
+const SRC: &str = "import std.Async
+import std.Gui
 
 data Msg =
   | Quit

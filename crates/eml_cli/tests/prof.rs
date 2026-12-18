@@ -419,7 +419,7 @@ mod first_thread {
 
     /// 標準入力が閉じるまで読む。
     const READ_STDIN: &str = "\
-import Stdin
+import std.Stdin
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -468,10 +468,10 @@ main () =
     /// 繰り返す。
     #[cfg(target_os = "linux")]
     const DEEP: &str = "\
-import Async (Async)
-import Async
-import Atomic
-import Stdin
+import std.Async (Async)
+import std.Async
+import std.Atomic
+import std.Stdin
 
 deep : Int -> <Panic> Int
 deep n = if n == 0 then 0 else 1 + deep (n - 1)
@@ -532,8 +532,8 @@ mod blocked {
     /// 先に1行を出してから、標準入力の1行を読み、続けて残りを閉じるまで読む。2つの読みはそれぞれ別の行で止まる
     /// (1行の読みは`Reader::fill_buf`、残りの読みは`StopOnInterrupt`の下の`read_to_end`)。
     const READ_STDIN: &str = "\
-import Stdin
-import String
+import std.Stdin
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -550,7 +550,7 @@ main () =
     /// 先に1行を出してから、標準入力が閉じるまで待つ子を回収する。子は標準入力を受け継ぐ。同期の`Proc`の待ちで
     /// ある。`std.Exec`の待ちはdriverを通り、workerの中では止まらない。
     const WAIT_CHILD: &str = "\
-import Proc
+import std.Proc
 
 main : Unit -> <IO, Panic> Unit
 main () =

@@ -1493,8 +1493,8 @@ fn script_grep_numbered() {
 }
 
 /// 行を1行ずつ読むプログラム。行の数と、行の終わりを除いたバイトの数を出す。
-const READ_LINES: &str = r#"import Stdin
-import String
+const READ_LINES: &str = r#"import std.Stdin
+import std.String
 
 count : Int -> Int -> Stdin.Stdin -> <IO, Panic> Unit
 count lines bytes h =
@@ -1509,9 +1509,9 @@ main () = count 0 0 (Stdin.open ())
 "#;
 
 /// 全体を読んでから`String.lines`で分けるプログラム。出力は`READ_LINES`と同じである。
-const SPLIT_LINES: &str = r#"import List
-import Stdin
-import String
+const SPLIT_LINES: &str = r#"import std.List
+import std.Stdin
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =

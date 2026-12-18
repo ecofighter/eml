@@ -31,7 +31,7 @@ fn limits(workers: usize) -> Arc<Control> {
 
 /// `par`の両方の子が値を返し、親が和を表示する。
 const PAR: &str = "\
-import Std.Par
+import std.Par
 main : Unit -> <IO, Panic> Unit
 main () =
   let (a, b) = Par.par (fn () -> 1) (fn () -> 2)
@@ -115,7 +115,7 @@ fn the_workers_exist_before_the_first_fork() {
 #[test]
 fn a_child_runs_on_another_worker() {
     let src = "\
-import Std.Par
+import std.Par
 build : Int -> <Panic> List Int
 build n = if n == 0 then [] else n :: build (n - 1)
 total : List Int -> <Panic> Int
@@ -142,7 +142,7 @@ main () =
 #[test]
 fn the_counts_at_two_and_eight_workers_equal_one_worker() {
     let src = "\
-import Std.Par
+import std.Par
 tree : Int -> <Panic> Int
 tree d = if d == 0 then 1 else
   let (a, b) = Par.par (fn () -> tree (d - 1)) (fn () -> tree (d - 1))
@@ -173,7 +173,7 @@ main () = println (show (tree 3))
 #[test]
 fn a_taken_childs_result_is_counted_as_at_one_worker() {
     let src = "\
-import Std.Par
+import std.Par
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)
 upto : Int -> List Int -> <Panic> List Int
@@ -218,7 +218,7 @@ main () = println (show (rounds 8 0))
 #[test]
 fn a_value_a_task_returns_on_worker_1_is_taken_on_worker_0() {
     let src = "\
-import Async
+import std.Async
 build : Int -> <Panic> List Int
 build n = if n == 0 then [] else n :: build (n - 1)
 total : List Int -> <Panic> Int
@@ -257,7 +257,7 @@ main () =
 #[test]
 fn a_job_is_placed_on_an_idle_worker() {
     let src = "\
-import Async
+import std.Async
 build : Int -> <Panic> List Int
 build n = if n == 0 then [] else n :: build (n - 1)
 total : List Int -> <Panic> Int
@@ -285,9 +285,9 @@ main () =
 #[test]
 fn a_cancelled_job_on_another_worker_counts_one_cancel() {
     let src = "\
-import Async (Async)
-import Async
-import MutArray
+import std.Async (Async)
+import std.Async
+import std.MutArray
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)
 main : Unit -> <IO, Panic, Async> Unit
@@ -317,8 +317,8 @@ main () =
 #[test]
 fn a_timer_task_and_a_child_on_other_workers_agree() {
     let src = "\
-import Std.Par
-import Async
+import std.Par
+import std.Async
 count : Int -> Int -> <Panic> Int
 count n acc = if n == 0 then acc else count (n - 1) (acc + 1)
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -347,7 +347,7 @@ main () =
 #[test]
 fn the_first_start_places_on_worker_1() {
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let t = Async.start (fn () -> 20 + 1)
@@ -368,7 +368,7 @@ main () =
 #[test]
 fn a_timer_on_worker_1_advances_the_virtual_clock() {
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let t = Async.start (fn () ->
@@ -389,7 +389,7 @@ main () =
 #[test]
 fn a_timer_on_worker_1_fires_on_the_real_clock() {
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let t = Async.start (fn () ->
@@ -420,9 +420,9 @@ main () =
 #[test]
 fn handles_dropped_on_every_worker_are_freed_once() {
     let src = "\
-import Async (Async)
-import Async
-import MutArray
+import std.Async (Async)
+import std.Async
+import std.MutArray
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)
 child : Unit -> <IO, Panic, Async> MutArray Int
@@ -462,8 +462,8 @@ main () =
 #[test]
 fn the_fast_mode_runs_tasks_on_four_workers() {
     let fib = "\
-import Async (Async)
-import Async
+import std.Async (Async)
+import std.Async
 fib : Int -> <Panic> Int
 fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
 start_all : Int -> <IO, Panic, Async> List (Async.Task Int)
@@ -521,11 +521,11 @@ fn run_within_the_bound(src: &str, stdout: &str) {
 #[test]
 fn a_try_send_loop_takes_in_the_frees_of_its_receiver() {
     let src = "\
-import Async (Async)
-import Async
-import Chan
-import Atomic
-import Array
+import std.Async (Async)
+import std.Async
+import std.Chan
+import std.Atomic
+import std.Array
 consume : Chan.Chan (Array Int) -> Atomic.Counter -> <IO, Panic, Async> Unit
 consume c k =
   match Chan.recv c with
@@ -570,10 +570,10 @@ main () =
 #[test]
 fn a_spawn_loop_takes_in_the_frees_of_its_tasks() {
     let src = "\
-import Async (Async)
-import Async
-import Atomic
-import Array
+import std.Async (Async)
+import std.Async
+import std.Atomic
+import std.Array
 wait : Int -> Atomic.Counter -> <IO> Unit
 wait i k = if Atomic.load k >= i then () else wait i k
 work : Array Int -> Atomic.Counter -> <IO> Unit
@@ -673,7 +673,7 @@ impl eml_heap::Host for BlockingHost {
 #[test]
 fn tasks_on_other_workers_run_while_main_blocks_in_an_extern() {
     let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let t = Async.start (fn () -> println \"b\")
@@ -714,7 +714,7 @@ mod fatal {
         let (_, result) = run(PAR, 2);
         assert_eq!(result.unwrap().workers, 1);
         let src = "\
-import Std.Par
+import std.Par
 forever : Int -> <Panic> Int
 forever n = forever (n + 1)
 main : Unit -> <IO, Panic> Unit
@@ -729,7 +729,7 @@ main () =
     #[test]
     fn an_interrupt_stops_a_child_on_another_worker() {
         let src = format!(
-            "import Std.Par\n{SPIN}\
+            "import std.Par\n{SPIN}\
 main : Unit -> <IO, Panic> Unit
 main () =
   let (a, b) = Par.par (fn () -> spin 0) (fn () -> spin 0)
@@ -744,7 +744,7 @@ main () =
     #[test]
     fn an_interrupt_reaches_worker_0_parked_in_join_wait() {
         let src = format!(
-            "import Std.Par\n{SPIN}\
+            "import std.Par\n{SPIN}\
 main : Unit -> <IO, Panic> Unit
 main () =
   let (a, b) = Par.par (fn () -> 1) (fn () -> spin 0)
@@ -759,8 +759,8 @@ main () =
     #[test]
     fn an_interrupt_reaches_a_parked_worker_without_a_doorbell() {
         let src = "\
-import Std.Par
-import Async
+import std.Par
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let (a, b) = Par.par (fn () -> 1) (fn () -> 2)
@@ -775,7 +775,7 @@ main () =
     #[test]
     fn exit_abandons_a_child_on_another_worker() {
         let src = format!(
-            "import Std.Par\nimport Async (Async)\n{SPIN}\
+            "import std.Par\nimport Async (Async)\n{SPIN}\
 body : Unit -> <IO, Panic, Async> Unit
 body () =
   Async.spawn (fn () ->
@@ -799,7 +799,7 @@ main () = body ()
     #[test]
     fn exit_in_a_task_on_another_worker() {
         let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let t = Async.start (fn () -> (exit 7 : Unit))
@@ -847,8 +847,8 @@ main () =
         let source = |task: &str| {
             format!(
                 "\
-import Array
-import Async
+import std.Array
+import std.Async
 boom : Int -> <Panic> Int
 boom n = if n > 0 then panic \"boom\" else n
 hold : Int -> <IO, Panic> Int
@@ -939,7 +939,7 @@ fn twice(p.0: unit) -> tobj {
     #[test]
     fn a_job_past_the_stack_limit_stops_the_run() {
         let src = "\
-import Async
+import std.Async
 deep : Int -> <Panic> Int
 deep n = if n == 0 then 0 else 1 + deep (n - 1)
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -971,7 +971,7 @@ main () =
     fn a_depth_error_ends_the_run_while_the_other_child_spins() {
         for (left, right) in [("spin 0", "deep 100000"), ("deep 100000", "spin 0")] {
             let src = format!(
-                "import Std.Par\n{SPIN}\
+                "import std.Par\n{SPIN}\
 deep : Int -> <Panic> Int
 deep n = if n == 0 then 0 else 1 + deep (n - 1)
 main : Unit -> <IO, Panic> Unit
@@ -1129,8 +1129,8 @@ b2:
     #[test]
     fn exit_ends_a_run_while_a_job_that_never_ends_runs_on_another_worker() {
         let src = "\
-import Async (Async)
-import Async
+import std.Async (Async)
+import std.Async
 extern \"C\" data Handle drop \"rs_handle_free\"
 extern \"C\" pure symbol \"rs_handle_new\" handle_new : Int -> Int -> <Panic> Handle
 extern \"C\" symbol \"rs_frees\" frees : Int -> <IO> Int

@@ -171,7 +171,7 @@ fn probes() -> String {
         .iter()
         .filter_map(|(file, _)| file.strip_suffix(".em"))
         .filter(|&name| name != "Prelude")
-        .map(|name| format!("import Std.{}\n", name.replace('/', ".")))
+        .map(|name| format!("import std.{}\n", name.replace('/', ".")))
         .collect();
     format!("{imports}\n{PROBES}")
 }
@@ -854,7 +854,7 @@ fn every_runtime_entry_is_a_monomorphic_std_function() {
 #[test]
 fn the_runtime_entries_have_the_declared_abi() {
     let core = eml_test_support::core_until(
-        "import Async\nmain : Unit -> Unit\nmain () = ()",
+        "import std.Async\nmain : Unit -> Unit\nmain () = ()",
         eml_core_ir::Pass::Evidence,
     );
     for &entry in RuntimeEntry::ALL {
@@ -927,7 +927,7 @@ fn every_extern_type_row_has_the_repr_of_its_type() {
 #[test]
 fn the_tags_externs_build_name_the_constructors_of_their_layouts() {
     let program = eml_test_support::lir(
-        "import FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  let (text, f) = FileIn.read_all f\n  FileIn.close f\n  if text == \"\" then println \"empty\" else println text",
+        "import std.FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  let (text, f) = FileIn.read_all f\n  FileIn.close f\n  if text == \"\" then println \"empty\" else println text",
     );
     let constructors = |name: &str| -> Vec<&str> {
         let layout = program
@@ -1018,7 +1018,7 @@ fn the_io_error_kind_tags_match_the_prelude_declaration() {
 /// 作る。そのタグが `std.Async` の宣言の順と一致することを確かめる (docs/spec/stdlib.md の「`std.Async`」)。
 #[test]
 fn the_wake_tags_match_the_async_declaration() {
-    let lowered = eml_test_support::lower("import Async\n");
+    let lowered = eml_test_support::lower("import std.Async\n");
     let program = &lowered.program;
     let (_, wake) = program
         .types()
@@ -1223,7 +1223,7 @@ fn only_address_rows_name_an_address_type() {
             format!("MutUnboxedArray Int -> <IO> ({written}, MutUnboxedArray Int)"),
         ] {
             let c = eml_test_support::check(&*format!(
-                "import {import}\n\nextern \"C\" f : {signature}\n\nmain : Unit -> <IO> Unit\nmain () = ()\n"
+                "import std.{import}\n\nextern \"C\" f : {signature}\n\nmain : Unit -> <IO> Unit\nmain () = ()\n"
             ));
             let text = eml_test_support::short_text(c.files(), &c.diagnostics);
             let refused = format!("`{shown}` cannot cross to C here");

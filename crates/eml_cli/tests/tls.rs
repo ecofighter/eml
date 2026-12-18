@@ -49,9 +49,9 @@ fn a_real_socket_handshake_rejects_the_expired_fixtures() {
     let server = thread::spawn(move || serve(listener));
 
     let src = format!(
-        r#"import Async
-import Fs
-import Tls
+        r#"import std.Async
+import std.Fs
+import std.Tls
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let r = Async.scope (fn _ ->

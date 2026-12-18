@@ -391,7 +391,7 @@ fn a_repeated_operation_name_is_not_a_missing_clause() {
 
 #[test]
 fn file_operations_cannot_be_handled() {
-    let text = "import FileIn\n\nf : Unit -> Int\nf () =\n  handle 1 with\n    | ctl FileIn.open p k -> k 1";
+    let text = "import std.FileIn\n\nf : Unit -> Int\nf () =\n  handle 1 with\n    | ctl FileIn.open p k -> k 1";
     insta::assert_snapshot!(report(text), @"
     E1009 6:11 `IO` cannot be handled
       6:11 `open` is an extern function with the effect `IO`
@@ -423,7 +423,7 @@ fn a_pure_extern_function_in_a_clause_is_not_an_operation() {
     // extern のエフェクトを起こさない extern の関数は E1009 の対象ではないので、見つからない操作の E1001 のままにする。
     // Prelude の公開の extern の関数で名前が小文字のものは `IO` か `Panic` を起こすので、row が空の `std.String` の
     // `byte_length` で確かめる
-    let text = "import String (byte_length)\n\nf : Unit -> Int\nf () = handle 1 with\n  | ctl byte_length x k -> k 1";
+    let text = "import std.String (byte_length)\n\nf : Unit -> Int\nf () = handle 1 with\n  | ctl byte_length x k -> k 1";
     assert_eq!(
         diagnostics(text),
         ["E1001 5:9 cannot find effect operation `byte_length`"]

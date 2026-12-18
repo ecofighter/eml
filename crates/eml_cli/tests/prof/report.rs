@@ -21,7 +21,7 @@ pub(super) const IDLE: u8 = 1;
 /// 記号の番地を読むためのプログラム。`fib`と`halve`は自分を呼ぶのでインラインで展開されず、`main`は`entry$main`の
 /// 中に展開される。`List.length`と`List.map`は標準ライブラリの関数で、Cの関数とランタイムのエントリの呼び出しもある。
 const PROGRAM: &str = "\
-import List
+import std.List
 
 extern \"C\" symbol \"fixture_spin\" spin_in_c : Int -> <IO> Int
 

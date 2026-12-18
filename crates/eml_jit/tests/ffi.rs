@@ -157,8 +157,8 @@ main () =
 fn a_c_function_reads_and_writes_raw_arrays() {
     // Cが書いた配列は、呼び手が組で受け取り直す同じ配列である
     let src = "\
-import MutUnboxedArray
-import UnboxedArray
+import std.MutUnboxedArray
+import std.UnboxedArray
 
 extern \"C\" pure symbol \"rs_dot\" dot : UnboxedArray Float -> UnboxedArray Float -> Int -> Float
 extern \"C\" pure symbol \"rs_fill\" fill : MutUnboxedArray Float -> Int -> Float -> (Unit, MutUnboxedArray Float)
@@ -181,7 +181,7 @@ main () =
 fn strings_and_bytes_pass_their_payload_pointer() {
     // 定数の文字列は凍結した塊にあり、連結した文字列とバイト列はヒープにある。長さは引数で別に渡す
     let src = "\
-import Bytes
+import std.Bytes
 
 extern \"C\" pure symbol \"rs_bytes_sum\" string_sum : String -> Int -> Int
 extern \"C\" pure symbol \"rs_bytes_sum\" bytes_sum : Bytes -> Int -> Int
@@ -199,7 +199,7 @@ main () =
 /// `blocking`で宣言した`rs_sub_i32`と、ハンドルの関数。`rs_add_i32`は呼んだ回数を数えるテストが使うので、並べて
 /// 流しても数が混ざらないように使わない。
 const BLOCKING: &str = "\
-import Async (Async)
+import std.Async (Async)
 
 extern \"C\" blocking symbol \"rs_sub_i32\" sub : Int as int32_t -> Int as int32_t -> <IO, Panic, Async> Int as int32_t
 extern \"C\" data Handle drop \"rs_handle_free\"
@@ -519,11 +519,11 @@ fn run_real(src: &str, workers: usize) -> (String, Finished) {
 /// `MutUnboxedArray`の写しをそれぞれの配列に書き戻す。空の文字列と空のバイト列も渡す (docs/spec/native.mdの
 /// 「`blocking` の呼び出し」)。
 const MIX: &str = "\
-import Async (Async)
-import Async
-import Bytes
-import MutUnboxedArray
-import UnboxedArray
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.MutUnboxedArray
+import std.UnboxedArray
 
 extern \"C\" blocking symbol \"rs_mix\" mix : String -> Int -> UnboxedArray Int -> MutUnboxedArray Int -> Bytes -> Int -> MutUnboxedArray Int -> Int -> <IO, Async> (Int, MutUnboxedArray Int, MutUnboxedArray Int)
 
@@ -557,8 +557,8 @@ fn a_blocking_call_copies_mixed_object_arguments_on_the_pool() {
 
 /// 鍵の関数。`gate_wait`は`blocking`で、プールのスレッドで鍵を待つ。
 const GATE: &str = "\
-import Async (Async)
-import Async
+import std.Async (Async)
+import std.Async
 
 extern \"C\" blocking symbol \"rs_gate_wait\" gate_wait : Int -> <IO, Async> Int
 extern \"C\" symbol \"rs_gate_open\" gate_open : Int -> <IO> Unit
@@ -568,9 +568,9 @@ extern \"C\" symbol \"rs_gate_open\" gate_open : Int -> <IO> Unit
 #[test]
 fn a_blocking_call_writes_an_array_on_the_pool() {
     let src = "\
-import Async (Async)
-import Async
-import MutUnboxedArray
+import std.Async (Async)
+import std.Async
+import std.MutUnboxedArray
 
 extern \"C\" blocking symbol \"rs_fill\" fill : MutUnboxedArray Float -> Int -> Float -> <IO, Async> (Unit, MutUnboxedArray Float)
 
@@ -653,7 +653,7 @@ main () =
 #[test]
 fn a_cancelled_blocking_call_writes_its_array_back() {
     let src = format!(
-        "import MutUnboxedArray
+        "import std.MutUnboxedArray
 {GATE}
 extern \"C\" blocking symbol \"rs_fill_gated\" fill_gated : MutUnboxedArray Int -> Int -> Int -> <IO, Async> (Unit, MutUnboxedArray Int)
 
@@ -712,10 +712,10 @@ fn run_real_both(src: &str, workers: usize) -> String {
 /// 同じ配列を同期の呼び出しと`blocking`の呼び出しに渡し、Cが受けた位置が同じかを出す。
 fn same_position(elements: usize) -> String {
     format!(
-        "import Async (Async)
-import Async
-import MutUnboxedArray
-import UnboxedArray
+        "import std.Async (Async)
+import std.Async
+import std.MutUnboxedArray
+import std.UnboxedArray
 
 extern \"C\" pure symbol \"rs_ptr\" at : UnboxedArray Int -> Int
 extern \"C\" blocking symbol \"rs_ptr\" at_blocking : UnboxedArray Int -> <IO, Async> Int
@@ -749,9 +749,9 @@ fn a_blocking_call_receives_a_copy_of_a_small_array() {
 #[test]
 fn a_blocking_call_fills_a_large_array_on_the_pool() {
     let src = "\
-import Async (Async)
-import Async
-import MutUnboxedArray
+import std.Async (Async)
+import std.Async
+import std.MutUnboxedArray
 
 extern \"C\" blocking symbol \"rs_fill\" fill : MutUnboxedArray Float -> Int -> Float -> <IO, Async> (Unit, MutUnboxedArray Float)
 
@@ -772,9 +772,9 @@ main () =
 #[test]
 fn another_task_allocates_while_a_blocking_call_writes_a_large_array() {
     let src = format!(
-        "import MutUnboxedArray
-import String
-import UnboxedArray
+        "import std.MutUnboxedArray
+import std.String
+import std.UnboxedArray
 {GATE}
 extern \"C\" blocking symbol \"rs_fill_gated\" fill_gated : MutUnboxedArray Int -> Int -> Int -> <IO, Async> (Unit, MutUnboxedArray Int)
 
@@ -818,9 +818,9 @@ main () = body ()
 
 /// 文字列の引数の位置を同期の呼び出しと`blocking`の呼び出しで比べ、`blocking`の呼び出しが読んだバイトの和を出す。
 const TEXT_AT: &str = "\
-import Async (Async)
-import Async
-import String
+import std.Async (Async)
+import std.Async
+import std.String
 
 extern \"C\" pure symbol \"rs_ptr\" at : String -> Int
 extern \"C\" blocking symbol \"rs_ptr\" at_blocking : String -> <IO, Async> Int
@@ -855,10 +855,10 @@ main () = read \"{}\"
 #[test]
 fn a_job_dropped_at_the_cancellation_point_releases_its_pin() {
     let src = "\
-import Async (Async)
-import Async
-import MutUnboxedArray
-import UnboxedArray
+import std.Async (Async)
+import std.Async
+import std.MutUnboxedArray
+import std.UnboxedArray
 
 extern \"C\" symbol \"rs_publish\" publish : UnboxedArray Int -> Int -> <IO> Int
 extern \"C\" blocking symbol \"rs_publish\" publish_blocking : UnboxedArray Int -> Int -> <IO, Async> Int
@@ -894,7 +894,7 @@ fn c_calls_on_two_workers() {
     // `par`の右の子はCの関数を呼び、ハンドルを作って捨てる。ほかのworkerが子を取れば、Cの関数もそのworkerで呼ぶ。
     // dtorはハンドルを解放したworkerで走る
     let src = "\
-import Std.Par
+import std.Par
 
 extern \"C\" pure symbol \"rs_abs\" abs : Int -> Int
 extern \"C\" data Handle drop \"rs_handle_free\"
@@ -1373,7 +1373,7 @@ fn fresh() -> unit {
 #[test]
 fn two_appends_of_a_blocking_row_compare_equal() {
     let src = format!(
-        "import MutUnboxedArray
+        "import std.MutUnboxedArray
 {BLOCKING}
 extern \"C\" blocking symbol \"rs_fill\" fill : MutUnboxedArray Float -> Int -> Float -> <IO, Async> (Unit, MutUnboxedArray Float)
 

@@ -40,8 +40,8 @@ valid m lo hi =
     | RightHigh l k _ r -> node l k r (0 - 1)
 "##;
 
-const MAP_DEFS: &str = r##"import List
-import Map
+const MAP_DEFS: &str = r##"import std.List
+import std.Map
 
 -- 比べる相手の、昇順で重複のないリスト
 model_insert : Int -> List Int -> List Int
@@ -141,8 +141,8 @@ valid s lo hi =
     | RightHigh l x r -> node l x r (0 - 1)
 "##;
 
-const SET_DEFS: &str = r##"import List
-import Set
+const SET_DEFS: &str = r##"import std.List
+import std.Set
 
 -- 線形合同法の乱数で、0 から `range - 1` の数を `n` 個
 numbers : Int -> Int -> Int -> List Int -> <Panic> List Int

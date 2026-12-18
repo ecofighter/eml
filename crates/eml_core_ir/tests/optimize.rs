@@ -88,7 +88,7 @@ fn an_under_saturated_known_apply_builds_a_closure() {
 #[test]
 fn yield_as_a_value_becomes_a_perform() {
     let text = format!(
-        "import Yield (Yield(..))\n\nproduce : Unit -> <Yield Int> Unit\nproduce () =\n  let y = yield\n  y 1\n{HIDE}\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  match hide 0 produce with\n    | Box p -> println (show (Yield.collect p))"
+        "import std.Yield (Yield(..))\n\nproduce : Unit -> <Yield Int> Unit\nproduce () =\n  let y = yield\n  y 1\n{HIDE}\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  match hide 0 produce with\n    | Box p -> println (show (Yield.collect p))"
     );
     let shown = core_text(&text, Pass::Optimize);
     // 型引数を持つ包む関数の名前は引用符で囲んで表示される (`call "$op$std.Yield.Yield.yield@[Int]"(..)`)
@@ -154,7 +154,7 @@ fn a_constructor_value_becomes_a_con() {
 #[test]
 fn a_caller_without_yield_points_stops_yielding() {
     // `f` は自分を呼ぶので展開されず、印を付け直した関数として残る
-    let text = "import State (State(..))\n\nf : Int -> <State Int, Panic> Int\nf n =\n  let g = fn x -> x + n\n  if n == 0 then g 1 else f (n - 1)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (r, _) = State.run 0 (fn () -> f 2)\n  println (show r)";
+    let text = "import std.State (State(..))\n\nf : Int -> <State Int, Panic> Int\nf n =\n  let g = fn x -> x + n\n  if n == 0 then g 1 else f (n - 1)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (r, _) = State.run 0 (fn () -> f 2)\n  println (show r)";
     let yields = |pass| {
         let program = eml_test_support::core_until(text, pass);
         let f = program
@@ -219,7 +219,7 @@ fn names(text: &str, pass: Pass) -> Vec<String> {
 
 #[test]
 fn map_is_copied_for_a_known_lambda() {
-    let text = "import List\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (List.map (fn x -> x * 2) [1, 2, 3]))";
+    let text = "import std.List\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (List.map (fn x -> x * 2) [1, 2, 3]))";
     let shown = core_text(text, Pass::Optimize);
     let go = function(&shown, "std.List.map@[Int, Int]$let$go{0=main$lambda0}");
     assert!(!go.contains("apply"), "{go}");
@@ -246,8 +246,8 @@ fn map_is_copied_for_a_known_lambda() {
 #[test]
 fn each_yield_is_specialized() {
     let text = format!(
-        "import List\n\
-import Yield (Yield(..))
+        "import std.List\n\
+import std.Yield (Yield(..))
 
 emit : List String -> Unit -> <Yield String> Unit
 emit lines () = List.each yield lines
@@ -271,7 +271,7 @@ main () =
 
 #[test]
 fn a_wrapper_shaped_lambda_is_specialized() {
-    let text = "import List\nmain : Unit -> <IO> Unit\nmain () = println (show (List.map (fn x -> Some x) [1, 2, 3]))";
+    let text = "import std.List\nmain : Unit -> <IO> Unit\nmain () = println (show (List.map (fn x -> Some x) [1, 2, 3]))";
     let shown = core_text(text, Pass::Optimize);
     let go = shown
         .lines()
@@ -294,7 +294,7 @@ fn a_recursive_call_reuses_the_copy() {
 
 #[test]
 fn captures_become_parameters() {
-    let text = "import List\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let k = 3\n  println (show (List.map (fn x -> x * k) [1, 2, 3]))";
+    let text = "import std.List\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let k = 3\n  println (show (List.map (fn x -> x * k) [1, 2, 3]))";
     let shown = core_text(text, Pass::Optimize);
     assert!(!shown.contains("closure"), "{shown}");
     insta::assert_snapshot!(format!(
@@ -339,7 +339,7 @@ fn captures_become_parameters() {
 #[test]
 fn a_closure_captured_by_a_closure_is_specialized() {
     let text = format!(
-        "import Iter\n{HIDE}\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box it = hide 0 (Iter.from_list [1, 2, 3])\n  let Box mapped = hide 0 (Iter.map (fn x -> x + 1) it)\n  println (show (Iter.to_list mapped))"
+        "import std.Iter\n{HIDE}\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box it = hide 0 (Iter.from_list [1, 2, 3])\n  let Box mapped = hide 0 (Iter.map (fn x -> x + 1) it)\n  println (show (Iter.to_list mapped))"
     );
     let shown = core_text(&text, Pass::Optimize);
     insta::assert_snapshot!(function(&shown, "std.Iter.map@[Int, Int]$lambda0{0=main$lambda0}"), @r#"
@@ -365,8 +365,8 @@ fn a_closure_captured_by_a_closure_is_specialized() {
 /// `emit` の末尾でない呼び出しが、handler への特殊化を止め、handle の本体を残す。
 #[test]
 fn generate_reaches_the_handle_body() {
-    let text = "import Iter\n\
-import Yield (Yield(..))
+    let text = "import std.Iter\n\
+import std.Yield (Yield(..))
 
 emit : Int -> <Yield Int> Unit
 emit x = yield x
@@ -435,8 +435,8 @@ main () =
 /// 複製の名前とコードは鍵だけで決まり、ほかの関数の有無や作った順によらない (docs/spec/lir.mdの「追記」)。
 #[test]
 fn a_copy_does_not_depend_on_the_rest_of_the_program() {
-    let a = "import List\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  println (show (List.map (fn x -> x + 1) [1, 2]))";
-    let b = "import List\nother : List Int -> <Panic> List Int\nother ys = List.map (fn y -> y * 2) ys\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  println (show (List.map (fn x -> x + 1) [1, 2]))\n  println (show (other [3]))";
+    let a = "import std.List\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  println (show (List.map (fn x -> x + 1) [1, 2]))";
+    let b = "import std.List\nother : List Int -> <Panic> List Int\nother ys = List.map (fn y -> y * 2) ys\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  println (show (List.map (fn x -> x + 1) [1, 2]))\n  println (show (other [3]))";
     let name = "std.List.map@[Int, Int]$let$go{0=main$lambda0}";
     assert_eq!(
         function(&core_text(a, Pass::Optimize), name),
@@ -449,7 +449,7 @@ fn a_copy_does_not_depend_on_the_rest_of_the_program() {
 fn two_handler_copies_keep_their_own_clauses() {
     let text = format!(
         "\
-import Yield (Yield(..))
+import std.Yield (Yield(..))
 
 nums : Int -> Unit -> <Yield Int, Panic> Unit
 nums n () =
@@ -519,7 +519,7 @@ main () =
 fn a_clause_copy_in_a_translated_function_is_internal() {
     let text = format!(
         "\
-import Yield (Yield(..))
+import std.Yield (Yield(..))
 
 nums : Unit -> <Yield Int, Panic> Unit
 nums () =
@@ -571,7 +571,7 @@ main () =
     assert_eq!(copies, ["apply_to{0=add3/2}", "pick{0=add3/1}"], "{shown}");
 
     // 多相再帰の一様な instance は2つの閉包で同じなので、捕獲の数だけが鍵を分ける
-    let text = "import List\n\
+    let text = "import std.List\n\
 data Nested a =
   | Flat a
   | Nest (Nested (List a))
@@ -615,7 +615,7 @@ fn handler_copies(shown: &str) -> String {
 }
 
 const NUMS: &str = "\
-import Yield (Yield(..))
+import std.Yield (Yield(..))
 
 nums : Int -> Unit -> <Yield Int, Panic> Unit
 nums n () =
@@ -682,7 +682,7 @@ fn for_each_is_specialized() {
 #[test]
 fn a_stateful_handler_threads_its_state() {
     let text = "\
-import Std.State (State(..))
+import std.State (State(..))
 
 count : Int -> <State Int, Panic> Unit
 count n =
@@ -746,7 +746,7 @@ fn a_non_tail_put_is_specialized() {
 #[test]
 fn a_conditional_perform_passes_the_state_to_the_join() {
     let text = "\
-import Std.State (State(..))
+import std.State (State(..))
 
 tally : List Int -> <State Int, Panic> Unit
 tally xs = match xs with
@@ -785,7 +785,7 @@ main () = println (show (State.exec 0 (fn () -> tally [1, 2, 3, 4, 5, 6])))
 #[test]
 fn a_pair_result_is_built_at_return() {
     let text = "\
-import Std.State (State(..))
+import std.State (State(..))
 
 count : Int -> <State Int, Panic> Int
 count n = if n == 0 then 0 else
@@ -821,7 +821,7 @@ fn keeps_the_handle(text: &str) {
 }
 
 const EMIT2: &str = "\
-import Yield (Yield(..))
+import std.Yield (Yield(..))
 
 emit2 : Int -> <Yield Int, Panic> Unit
 emit2 i =
@@ -839,7 +839,7 @@ nums () =
 #[test]
 fn a_non_tail_yielding_frame_keeps_the_handle() {
     keeps_the_handle(&format!(
-        "import Iter\n{EMIT2}\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (Iter.to_list (Iter.generate nums)))\n"
+        "import std.Iter\n{EMIT2}\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (Iter.to_list (Iter.generate nums)))\n"
     ));
 }
 
@@ -857,7 +857,7 @@ fn a_non_tail_yielding_frame_is_specialized_when_clauses_resume() {
 fn a_masked_call_keeps_the_handle() {
     keeps_the_handle(
         "\
-import Yield (Yield(..))
+import std.Yield (Yield(..))
 
 gen : (Unit -> <e> Unit) -> Unit -> <Yield Int | e> Unit
 gen cb () =
@@ -875,7 +875,7 @@ main () = Yield.for_each (gen (fn () -> println \"cb\")) (fn x -> println \"\\{x
 #[test]
 fn a_nested_handle_keeps_the_handle() {
     let text = "\
-import Yield (Yield(..))
+import std.Yield (Yield(..))
 
 nums : Unit -> <Yield Int, Panic> Unit
 nums () =
@@ -916,7 +916,7 @@ main () =
 #[test]
 fn a_never_only_effect_is_not_targeted() {
     let text = "\
-import Fail (Fail(..))
+import std.Fail (Fail(..))
 
 check : Int -> <Fail String> Int
 check n = if n > 0 then n else fail \"negative\"
@@ -1094,7 +1094,7 @@ fn passing_ui_programs_are_specialized() {
 #[test]
 fn a_constant_operation_argument_folds_the_clause_switch() {
     let text = "\
-import Yield (Yield(..))
+import std.Yield (Yield(..))
 
 data Level = | Info | Warn
 
@@ -1157,7 +1157,7 @@ main () =
 #[test]
 fn iter_generate_has_no_yield_left() {
     let text = format!(
-        "import Iter\n{NUMS}{HIDE}
+        "import std.Iter\n{NUMS}{HIDE}
 main : Unit -> <IO, Panic> Unit
 main () =
   let Box it = hide 0 (Iter.generate (nums 100000))
@@ -1190,7 +1190,7 @@ main () =
 #[test]
 fn a_continuation_captures_its_live_variables() {
     let text = format!(
-        "import Iter\n{NUMS}{HIDE}\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box it = hide 0 (Iter.generate (nums 3))\n  println (show (Iter.to_list it))\n"
+        "import std.Iter\n{NUMS}{HIDE}\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box it = hide 0 (Iter.generate (nums 3))\n  println (show (Iter.to_list it))\n"
     );
     let shown = core_text(&text, Pass::Optimize);
     let name = shown
@@ -1282,7 +1282,7 @@ fn continuations_across_join_blocks_stay_linear_in_size() {
             .map(|i| format!("  if n > {i} then yield {i} else ()\n"))
             .collect();
         let text = format!(
-            "import Yield (Yield(..))\n\ngen : Int -> Unit -> <Yield Int> Unit\ngen n () =\n{lines}  ()\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (Yield.fold (fn a b -> a + b) 0 (gen 7)))\n"
+            "import std.Yield (Yield(..))\n\ngen : Int -> Unit -> <Yield Int> Unit\ngen n () =\n{lines}  ()\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (Yield.fold (fn a b -> a + b) 0 (gen 7)))\n"
         );
         let shown = core_text(&text, Pass::Optimize);
         assert!(!shown.contains("handle "), "{shown}");
@@ -1299,7 +1299,7 @@ fn continuations_across_join_blocks_stay_linear_in_size() {
 /// (docs/spec/core-ir.md の「インライン化」)。
 #[test]
 fn a_known_lambda_is_inlined_into_its_copy() {
-    let text = "import List\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (List.map (fn x -> x * 2) [1, 2, 3]))";
+    let text = "import std.List\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (List.map (fn x -> x * 2) [1, 2, 3]))";
     let shown = core_text(text, Pass::Optimize);
     let go = function(&shown, "std.List.map@[Int, Int]$let$go{0=main$lambda0}");
     assert!(!go.contains("main$lambda0("), "{go}");
@@ -1329,7 +1329,7 @@ fn calls(shown: &str, name: &str) -> bool {
 /// Prelude の合成子は、インライン化で展開される (docs/spec/core-ir.md の「インライン化」)。
 #[test]
 fn pipe_operators_are_inlined() {
-    let text = "import List\n\
+    let text = "import std.List\n\
 inc : Int -> <Panic> Int
 inc x = x + 1
 
@@ -1391,7 +1391,7 @@ main () =
 /// (docs/spec/lir.mdの「追記」)。
 #[test]
 fn inlining_does_not_depend_on_the_rest_of_the_program() {
-    let a = "import List\n\
+    let a = "import std.List\n\
 inc : Int -> <Panic> Int
 inc x = x + 1
 
@@ -1399,7 +1399,7 @@ main : Unit -> <IO, Panic> Unit
 main () =
   println (show (List.map (fn x -> inc x) [1, 2]))
 ";
-    let b = "import List\n\
+    let b = "import std.List\n\
 inc : Int -> <Panic> Int
 inc x = x + 1
 
@@ -1488,7 +1488,7 @@ main () =
 /// (docs/spec/core-ir.md の「既知のコンストラクタ」)。
 #[test]
 fn a_con_returned_by_an_inlined_function_resolves() {
-    let text = "import Env\nimport List\n\
+    let text = "import std.Env\nimport List\n\
 pick : Bool -> Option Int
 pick b = if b then Some 1 else None
 
@@ -1525,7 +1525,7 @@ main () =
 /// いくつあっても決定木の中で開くので、`con` は展開した関数から受ける。
 #[test]
 fn a_con_with_two_uses_is_not_opened() {
-    let text = "import List\n\
+    let text = "import std.List\n\
 some : Int -> Option Int
 some x = Some x
 
@@ -1557,7 +1557,7 @@ main () =
 /// jump threadingと同じ規則で解ける (docs/spec/core-ir.mdの「既知のコンストラクタ」)。
 #[test]
 fn a_local_switch_resolves_when_another_case_drops_the_con() {
-    let text = "import FileIn\n\
+    let text = "import std.FileIn\n\
 maybe_file : Bool -> FileIn.FileIn -> <IO> Option FileIn.FileIn
 maybe_file c f =
   if c then Some f
@@ -1587,7 +1587,7 @@ main () = println (show (close_opt (maybe_file True (FileIn.open \"in.txt\"))))
 /// (docs/spec/core-ir.mdの「既知のコンストラクタ」と「決定木の葉の`drop`」)。
 #[test]
 fn a_rebuilt_con_after_a_guard_threads_and_drops_its_field() {
-    let text = "import FileIn\n\
+    let text = "import std.FileIn\n\
 data Job =
   | Read Int FileIn.FileIn (Option FileIn.FileIn)
   | Idle
@@ -1666,7 +1666,7 @@ main () = println (show (run (Read 20 (FileIn.open \"input.txt\") None)))
 /// `con` のフィールドの既知の閉包は、`con` を解いた後で既知の閉包になり、`apply` は直接の呼び出しになる。
 #[test]
 fn next_of_a_known_iter_calls_its_closure() {
-    let text = "import Iter\n\
+    let text = "import std.Iter\n\
 main : Unit -> <IO> Unit
 main () =
   match Iter.next (Iter.from_list [1, 2]) with
@@ -1685,7 +1685,7 @@ main () =
 /// `let (a, b) = if …` を自分で組を作らない形にするので、組は展開した関数から受ける。
 #[test]
 fn a_tuple_from_both_arms_of_an_if_is_threaded() {
-    let text = "import Env\nimport List\n\
+    let text = "import std.Env\nimport List\n\
 pair : Bool -> (Int, Int)
 pair c = if c then (1, 2) else (3, 4)
 
@@ -1788,8 +1788,8 @@ fn iter_pipeline_fuses_map_into_the_fold_and_generate_into_the_filter() {
 /// 1回閉じることを確かめる。
 #[test]
 fn a_fold_over_a_file_producer_is_fused() {
-    let text = "import FileIn\nimport Iter\n\
-import Yield (Yield(..))
+    let text = "import std.FileIn\nimport Iter\n\
+import std.Yield (Yield(..))
 
 numbers : Int -> Unit -> <Yield Int, IO, Panic> Unit
 numbers n () =
@@ -1885,7 +1885,7 @@ fn inlining_fusion_created_calls_stays_within_a_budget() {
 #[test]
 fn the_growth_budget_binds_per_function() {
     let text = format!(
-        "import Iter\n{NUMS}\n{}
+        "import std.Iter\n{NUMS}\n{}
 main : Unit -> <IO, Panic> Unit
 main () =
   println (show (spin 5))
@@ -1905,13 +1905,13 @@ main () =
 #[test]
 fn fusion_does_not_depend_on_the_rest_of_the_program() {
     let a = format!(
-        "import Iter\n{NUMS}
+        "import std.Iter\n{NUMS}
 main : Unit -> <IO, Panic> Unit
 main () = println (show (Iter.fold (fn acc x -> acc + x) 0 (Iter.generate (nums 10))))
 "
     );
     let b = format!(
-        "import Iter\n{NUMS}
+        "import std.Iter\n{NUMS}
 evens : Int -> Unit -> <Yield Int, Panic> Unit
 evens n () =
   let go i =
@@ -1986,7 +1986,7 @@ fn shared_functions(a: &str, b: &str) -> Vec<String> {
 #[test]
 fn copies_in_cycles_do_not_depend_on_the_entry_into_the_cycle() {
     let a = format!(
-        "import Iter (Iter)
+        "import std.Iter (Iter)
 {NUMS}{CYCLES}
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -1995,7 +1995,7 @@ main () =
 "
     );
     let b = format!(
-        "import Iter (Iter)
+        "import std.Iter (Iter)
 {NUMS}{CYCLES}
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -2125,7 +2125,7 @@ fn entry$main() -> int {
 #[test]
 fn a_callee_that_does_not_touch_the_handler_is_not_copied() {
     let text = "\
-import Std.State (State(..))
+import std.State (State(..))
 
 effect Tick where
   tick : Unit -> Unit
@@ -2286,7 +2286,7 @@ main () =
 /// 内側の `J` から順に、どちらの handle も消える。
 #[test]
 fn while_and_for_bodies_become_known_closures() {
-    let text = "import Array\nimport MutArray\n\
+    let text = "import std.Array\nimport MutArray\n\
 effect Marks where
   take : Unit -> MutArray Bool
   length : Unit -> Int
@@ -2599,7 +2599,7 @@ fn a_continuation_called_only_by_its_clause_copy_is_typed() {
     };
     assert!(continuations(TWO_ASKS).iter().all(Option::is_none));
     let generated = format!(
-        "import Iter\n{NUMS}{HIDE}\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box it = hide 0 (Iter.generate (nums 3))\n  println (show (Iter.to_list it))\n"
+        "import std.Iter\n{NUMS}{HIDE}\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box it = hide 0 (Iter.generate (nums 3))\n  println (show (Iter.to_list it))\n"
     );
     assert!(continuations(&generated).iter().all(Option::is_some));
 }
@@ -2646,7 +2646,7 @@ fn a_clause_copy_drops_the_captures_instead_of_k() {
 
 /// `once` の操作の節で、`FileIn` を生きている変数に持つ経路の関数。節は `k` を捨てる。
 const DROPPED_K: &str = "\
-import FileIn
+import std.FileIn
 
 effect Ask where
   ask : Unit -> Int
@@ -2760,7 +2760,7 @@ fn entry$main(k.0: tobj) -> int {
 #[test]
 fn passing_returns_a_tuple_struct() {
     let text = "\
-import Std.State (State(..))
+import std.State (State(..))
 
 count : Int -> <State Int, Panic> Int
 count n = if n == 0 then 0 else
@@ -2797,7 +2797,7 @@ main () = println (show (State.exec 0 (fn () -> count 5)))
 #[test]
 fn a_returned_tuple_over_six_words_stays_obj() {
     let text = "\
-import Std.State (State(..))
+import std.State (State(..))
 
 data Six =
   | Six Float Float Float Float Float Float
@@ -2827,7 +2827,7 @@ main () =
 /// optimize)。
 #[test]
 fn a_struct_var_state_stays_a_struct() {
-    let text = "import Float\n\
+    let text = "import std.Float\n\
 data Vec3 =
   | Vec3 Float Float Float
 
@@ -3153,7 +3153,7 @@ main () = match hide 0 Some with
 /// optimizeの後もLIRのパスの後も、本体は`get`を呼ぶ。LIRでは結果を持つ値として受け取り、すぐに手放す。
 #[test]
 fn an_unused_get_is_kept() {
-    let text = "import Heap (run_heap, new, get)
+    let text = "import std.Heap (run_heap, new, get)
 
 main : Unit -> <IO, Panic> Unit
 main () =

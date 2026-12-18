@@ -7,7 +7,7 @@ use eml_core_ir::Pass;
 
 fn program(result: &str, import: &str) -> String {
     format!(
-        "import Async\n{import}\nmain : Unit -> <IO, Panic, Async.Async> Unit\nmain () =\n  let t = Async.start (fn () -> {result})\n  let x = Async.await t\n  let y = Async.scope (fn _ -> {result})\n  drop x\n  drop y\n"
+        "import std.Async\n{import}\nmain : Unit -> <IO, Panic, Async.Async> Unit\nmain () =\n  let t = Async.start (fn () -> {result})\n  let x = Async.await t\n  let y = Async.scope (fn _ -> {result})\n  drop x\n  drop y\n"
     )
 }
 
@@ -23,7 +23,7 @@ fn assert_held_calls(text: &str) {
 
 #[test]
 fn held_rows_lower_for_a_lin_instance() {
-    let lir = eml_test_support::lir(&program("MutArray.empty ()", "import MutArray"));
+    let lir = eml_test_support::lir(&program("MutArray.empty ()", "import std.MutArray"));
     let text = eml_lir::pretty(&lir);
     assert_held_calls(&text);
     assert!(
@@ -36,7 +36,7 @@ fn held_rows_lower_for_a_lin_instance() {
 /// `main`のプログラムには、`std.Async`を読み込んでいても`root`のinstanceがない (docs/spec/core-ir.mdの「変換の規則」)。
 #[test]
 fn the_entry_of_an_async_main_takes_the_root_task() {
-    let text = "import Async (Async)\nimport Async\n\nmain : Unit -> <IO, Async> Unit\nmain () = Async.spawn (fn () -> println \"child\")\n";
+    let text = "import std.Async (Async)\nimport Async\n\nmain : Unit -> <IO, Async> Unit\nmain () = Async.spawn (fn () -> println \"child\")\n";
     let shown = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&shown, "entry$main"), @r#"
     fn entry$main(t.0: obj lin) -> unit {
@@ -45,7 +45,7 @@ fn the_entry_of_an_async_main_takes_the_root_task() {
     }
     "#);
     let plain = core_text(
-        "import Async\n\nmain : Unit -> <IO> Unit\nmain () = println \"plain\"\n",
+        "import std.Async\n\nmain : Unit -> <IO> Unit\nmain () = println \"plain\"\n",
         Pass::Translate,
     );
     assert!(!plain.contains("fn \"std.Async.root@"), "{plain}");

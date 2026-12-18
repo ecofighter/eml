@@ -978,7 +978,7 @@ fn a_full_std_name_as_a_qualifier_points_to_the_short_name() {
 #[test]
 fn a_short_std_qualifier_imported_under_an_alias_points_to_the_alias() {
     // 別名で import したモジュールには import を足させず、使える修飾子を示す (docs/spec/modules.md の「名前の解決」)
-    let entry = "import Std.String as S\n\nf : Int\nf = String.byte_length \"a\"";
+    let entry = "import std.String as S\n\nf : Int\nf = String.byte_length \"a\"";
     insta::assert_snapshot!(module_report(entry, &[]), @"
     E1031 test.em 4:5 unknown module qualifier `String`
       test.em 4:5 no import gives this qualifier
@@ -991,7 +991,7 @@ fn a_short_std_qualifier_imported_under_an_alias_points_to_the_alias() {
 fn a_full_std_qualifier_imported_under_an_alias_points_to_the_alias() {
     // `Std.`で始めた修飾子はモジュールの名前と綴りが違うが、そのモジュールを別名でimportしていれば別名を示す
     // (docs/spec/modules.mdの「名前の解決」)
-    let entry = "import Std.String as S\n\nf : Int\nf = Std.String.byte_length \"a\"";
+    let entry = "import std.String as S\n\nf : Int\nf = Std.String.byte_length \"a\"";
     insta::assert_snapshot!(module_report(entry, &[]), @"
     E1031 test.em 4:5 unknown module qualifier `Std.String`
       test.em 4:5 no import gives this qualifier

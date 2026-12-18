@@ -123,14 +123,14 @@ fn main_may_perform_async() {
         "<Panic, Async>",
         "<IO, Panic, Async>",
     ] {
-        let text = format!("import Async (Async)\n\nmain : Unit -> {row} Unit\nmain () = ()");
+        let text = format!("import std.Async (Async)\n\nmain : Unit -> {row} Unit\nmain () = ()");
         assert_eq!(check_short(&text), Vec::<String>::new(), "{row}");
     }
 }
 
 #[test]
 fn main_with_async_and_another_effect_is_rejected() {
-    let text = "import Async (Async)\n\neffect Ask where\n  ask : Unit -> Int\n\nmain : Unit -> <IO, Async, Ask> Unit\nmain () = ()";
+    let text = "import std.Async (Async)\n\neffect Ask where\n  ask : Unit -> Int\n\nmain : Unit -> <IO, Async, Ask> Unit\nmain () = ()";
     assert_eq!(
         check_short(text),
         [
@@ -143,20 +143,21 @@ fn main_with_async_and_another_effect_is_rejected() {
 fn main_with_a_repeated_async_is_rejected() {
     // 根のタスクの底は`Async`のhandlerを1つだけかぶせるので、`Async`は1回だけ書ける。重ねた`IO`と`Panic`は
     // 1つにまとまるので、今までどおり書ける (docs/spec/modules.md の「モジュール」)
-    let text = "import Async (Async)\n\nmain : Unit -> <IO, Async, Async> Unit\nmain () = ()";
+    let text = "import std.Async (Async)\n\nmain : Unit -> <IO, Async, Async> Unit\nmain () = ()";
     assert_eq!(
         check_short(text),
         [
             "E2004 3:8 `main` must have type `Unit -> <IO, Panic, Async> Unit`, with each label optional"
         ]
     );
-    let merged = "import Async (Async)\n\nmain : Unit -> <IO, IO, Panic, Async> Unit\nmain () = ()";
+    let merged =
+        "import std.Async (Async)\n\nmain : Unit -> <IO, IO, Panic, Async> Unit\nmain () = ()";
     assert_eq!(check_short(merged), Vec::<String>::new());
 }
 
 #[test]
 fn a_second_async_in_main_is_not_suggested() {
-    let text = "import Async (Async)\n\ntwice : Unit -> <Async, Async> Unit\ntwice () = ()\n\nmain : Unit -> <IO, Async> Unit\nmain () = twice ()";
+    let text = "import std.Async (Async)\n\ntwice : Unit -> <Async, Async> Unit\ntwice () = ()\n\nmain : Unit -> <IO, Async> Unit\nmain () = twice ()";
     insta::assert_snapshot!(check_full(text), @"
     E2002 7:11 `twice` performs `Async`, which the signature of `main` does not allow
       7:11 this call performs `Async`
@@ -167,7 +168,7 @@ fn a_second_async_in_main_is_not_suggested() {
 
 #[test]
 fn only_the_labels_other_than_a_second_async_are_suggested_for_main() {
-    let text = "import Async (Async)\n\neffect Ask where\n  ask : Unit -> Int\n\ntwice : Unit -> <Async, Async, Ask> Unit\ntwice () = ()\n\nmain : Unit -> <IO, Async> Unit\nmain () = twice ()";
+    let text = "import std.Async (Async)\n\neffect Ask where\n  ask : Unit -> Int\n\ntwice : Unit -> <Async, Async, Ask> Unit\ntwice () = ()\n\nmain : Unit -> <IO, Async> Unit\nmain () = twice ()";
     insta::assert_snapshot!(check_full(text), @"
     E2002 10:11 `twice` performs `Async`, `Ask`, which the signature of `main` does not allow
       10:11 this call performs `Async`, `Ask`
@@ -183,7 +184,7 @@ fn only_the_labels_other_than_a_second_async_are_suggested_for_main() {
 #[test]
 fn a_main_without_async_is_told_to_add_it() {
     let text =
-        "import Async (Async)\n\nmain : Unit -> <IO, Panic> Unit\nmain () = Async.yield_now ()";
+        "import std.Async (Async)\n\nmain : Unit -> <IO, Panic> Unit\nmain () = Async.yield_now ()";
     insta::assert_snapshot!(check_full(text), @"
     E2002 4:11 `yield_now` performs `Async`, which the signature of `main` does not allow
       4:11 this call performs `Async`
@@ -785,7 +786,7 @@ fn a_local_function_recurses_under_its_own_handler() {
 
 #[test]
 fn a_local_function_value_is_opened() {
-    let text = "import List\neffect Ask where\n  ask : Unit -> Int\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let inc x = x + 1\n  let ys = handle List.map inc [ask ()] with | ctl ask () k -> k 1\n  println (show ys)";
+    let text = "import std.List\neffect Ask where\n  ask : Unit -> Int\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let inc x = x + 1\n  let ys = handle List.map inc [ask ()] with | ctl ask () k -> k 1\n  println (show ys)";
     assert_eq!(check_short(text), Vec::<String>::new());
 }
 
@@ -930,7 +931,7 @@ fn a_label_arriving_through_an_argument_decides_a_class_constraint() {
 
 #[test]
 fn a_partially_applied_local_function_is_passed_to_map() {
-    let text = "import List\n\nf : List Int -> <Panic> List Int\nf xs =\n  let add x y = x + y\n  List.map (add 1) xs";
+    let text = "import std.List\n\nf : List Int -> <Panic> List Int\nf xs =\n  let add x y = x + y\n  List.map (add 1) xs";
     assert_eq!(check_short(text), Vec::<String>::new());
 }
 
