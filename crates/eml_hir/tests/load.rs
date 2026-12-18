@@ -1009,3 +1009,26 @@ fn std_files(dir: &Path, prefix: &str, out: &mut Vec<(String, String)>) {
         }
     }
 }
+
+#[test]
+fn standard_modules_follow_the_rule_of_import_cycles() {
+    // 標準ライブラリのモジュールもユーザーのモジュールと同じ規則に従う。`Std.P`と`Std.Q`はどちらも`Std`にあるので
+    // 循環してよく、`Std.Format`と子の`Std.Format.Json`は別のディレクトリにあるのでE1027になる
+    // (docs/spec/modules.mdの「import の循環」)
+    let std = [
+        ("Prelude.em", eml_hir::PRELUDE_SOURCE),
+        ("P.em", "import Q\n\npub p : Int\np = Q.q"),
+        ("Q.em", "import P\n\npub q : Int\nq = 1"),
+        ("Format.em", "import Format.Json\n\npub f : Int\nf = 1"),
+        ("Format/Json.em", "import Format\n\npub j : Int\nj = 1"),
+    ];
+    let lowered = lower_std(&std, "import P\n", &MemorySource(&[]));
+    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+    let lowered = lower_std(&std, "import Format\n", &MemorySource(&[]));
+    assert_eq!(
+        lowered.diagnostics,
+        [
+            "<std>/Format.em 1:1 E1027 importing `Std.Format.Json` makes an import cycle across directories"
+        ]
+    );
+}

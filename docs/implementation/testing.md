@@ -532,7 +532,7 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
 - `run/`と`run-fail/`のエントリの`.em`は、先頭の印の行に`-- gui: stub (<理由>)`を書いて、メインのworkerにGUIのstubの`Park`を置いて流せる ([ネイティブの実行系](../spec/native.md)の「GUIのPark」)。`Std.Gui`を使うテストのための印で、印のないファイルには`Park`を置かないので`Gui.run`が`NotAvailable`で失敗する。筋書きは`<名前>.gui`に1行に1つのイベントで書く (`click W:S`、`text W:S <rest>`、`toggle W:S true|false`、`select W:S <int>`、`close W:S`、`quit`。`W:S`はウィジェットのidの`(window_no, seq)`で、`1:0`が最初のウィンドウである。空の行と`#`で始まる行は飛ばす)。ファイルがないか空なら、stubは表示したウィンドウごとに閉じる要求を1回送る。理由は空にしない。印のあるファイルのrunは、検査モードと速いモードの両方で`eml_cli::gui_park`のstubを置く。`gui/`はseedのrunもworkerの数N = 2以上のrunも流さない (`gui_files_have_no_seed_or_workers_runs`)。nativeのbackendはどのテストでも開かない。形の合わない`-- gui:`の行、`check-fail/`のファイルとトランスクリプトの中のGUIの印はpanicする。`eml_cli`の`gui`を外した組み合わせでは、印のあるファイルを流すとpanicする
 - handlerのevidenceの扱いを確かめるテストは、handleの本体を最適化が解けない閉包 (引数で選ぶ関数など) で渡し、handlerの特殊化でhandleが消えない形で書く。handleが消えると`evidence`のないプログラムになり、確かめたいことを通らないためである。テストを足すときに、EPの後のCore IRに`evidence`と、確かめたい基本操作 (`ev_set_state`など) が残っていることを確かめる (`run/par/continuation_reaches_live_handler.em`)
 - 成功すべきか失敗すべきかは最上位のディレクトリで決める。そのため、スナップショットの承認を誤っても、成功と失敗の入れ替わりは検出できる
-- スナップショットの中のパスは `tests/ui` からの相対パスにして、実行する環境に依存しないようにする。依存先のファイルのパスも同じく `tests/ui` からの相対パスになる (`check-fail/names/import_cycle/B.em`)
+- スナップショットの中のパスは`tests/ui`からの相対パスにして、実行する環境に依存しないようにする。依存先のファイルのパスも同じく`tests/ui`からの相対パスになる (`check-fail/names/import_cycle_across_directories/Hir/Lower.em`)
 
 ### 分類
 
@@ -544,7 +544,7 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
   - `effects/`: エフェクト、`multi`、継続
   - `data/`: `data`、コンストラクタ、`match`、パターン
   - `files/`: `FileIn.FileIn` と `FileIn.open` / `FileIn.read_all` / `FileIn.close`、`FileOut` の書き込みと書き出し、中断のときの `FileIn` と `FileOut` の解放、ファイルの実行時エラー
-  - `modules/`: import、修飾した名前、`pub`、Prelude と標準ライブラリの修飾。ディレクトリのテストを置く
+  - `modules/`: import、importの循環、修飾した名前、`pub`、Preludeと標準ライブラリの修飾。ディレクトリのテストを置く
   - `std/`: 標準ライブラリの関数 ([標準ライブラリ](../spec/stdlib.md))。`List`、`String`、`Env`、`Stdin`、`Fs.read_text`と`write_text`、`FileIn.read_line`、`Proc`、`eprintln`、`Yield`、`Fail`、`State`、`Iter`、`Std.Test` (`std_test*.em`)、文字列の核の実行時エラー。stdのモジュールと同じ名前のテスト (`yield.em`など) は`std_`を頭に付ける。エントリのファイルが`yield.em`だと、`import Yield`がユーザーの根で大文字小文字だけが違うファイルを見つけてE1026になり、標準ライブラリに進まないためである ([モジュールと名前解決](../spec/modules.md)の「標準ライブラリ」)
   - `arrays/`: 配列の組み立て、読み書き、範囲外の添字、共有した配列の書き込み
   - `unboxed/`: `UnboxedArray` と `MutUnboxedArray` の組み立て、読み書き、変換、範囲外の添字
@@ -578,7 +578,7 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
   - E3001 は `eml_types` が出すが、出す crate ではなく番号の範囲に従って `linearity/` に置く
   - E0004 (実装していない構文) は、どの段階が出しても `not-yet-supported/` に置く
 - サブディレクトリの名前は、親の `check-fail` と同じくケバブケースにする
-- スナップショットの名前は、最上位のディレクトリからの相対パスで固定する (`run/basics/hello.em` は `integration__ui__run@basics__hello.em.snap`。頭の `integration__ui__` は、insta が付けるテストのバイナリとモジュールの名前である)。ハーネスはテストの置き場所だけから接尾辞を決めるので、ほかのテストを足しても名前は変わらない。ディレクトリのテストの名前はディレクトリのパスで、`check-fail/names/import_cycle/` は `integration__ui__check_fail@names__import_cycle.snap` になる。テストのパスが名前になるので、UI テストを移動するとスナップショットの名前が変わる。成否を変えない移動は期待値の変更で、最上位のディレクトリをまたぐ移動は成否の変更である (「テストの変更の運用」)
+- スナップショットの名前は、最上位のディレクトリからの相対パスで固定する (`run/basics/hello.em`は`integration__ui__run@basics__hello.em.snap`。頭の`integration__ui__`は、instaが付けるテストのバイナリとモジュールの名前である)。ハーネスはテストの置き場所だけから接尾辞を決めるので、ほかのテストを足しても名前は変わらない。ディレクトリのテストの名前はディレクトリのパスで、`check-fail/names/import_cycle_across_directories/`は`integration__ui__check_fail@names__import_cycle_across_directories.snap`になる。テストのパスが名前になるので、UIテストを移動するとスナップショットの名前が変わる。成否を変えない移動は期待値の変更で、最上位のディレクトリをまたぐ移動は成否の変更である (「テストの変更の運用」)
 
 ### モード
 

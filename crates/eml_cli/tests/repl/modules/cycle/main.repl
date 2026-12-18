@@ -1,0 +1,10 @@
+# 循環するimportのモジュールは、1つの入力のimportでまとめて読み、後の入力も同じものを見る
+# (docs/spec/modules.mdの「REPL のセッション」)
+> import Lay.B
+> B.pong 3
+> import Lay.A
+> A.ping 1
+> :load app.em
+> start 2
+> :reload
+> start 0

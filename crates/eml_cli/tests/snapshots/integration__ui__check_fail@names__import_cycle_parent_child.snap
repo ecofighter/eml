@@ -1,0 +1,16 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/names/import_cycle_parent_child/main.em
+---
+[E1027] Error: importing `Format.Json` makes an import cycle across directories
+   ╭─[ check-fail/names/import_cycle_parent_child/Format.em:1:1 ]
+   │
+ 1 │ import Format.Json
+   │ ─────────┬────────  
+   │          ╰────────── this import goes from the top level to directory `Format`
+   │ 
+   │ Help: move what `Format.Json` uses from `Format` into a new module under `Format`, or make `Format` stop importing `Format.Json` and let callers import `Format.Json` directly
+   │ 
+   │ Note: the cycle is `Format` -> `Format.Json` -> `Format`
+───╯

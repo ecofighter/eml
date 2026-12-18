@@ -1,0 +1,12 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/modules/cycle/main.em
+---
+--- stdout ---
+6
+node 5 over empty / 5
+Trees (Node 1 (Trees (Node 2 Empty) Empty)) (Trees (Node 3 Empty) Empty)
+3
+Trees (Node 2 Empty) Empty
+--- stderr ---

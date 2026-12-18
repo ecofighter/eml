@@ -1,0 +1,23 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/modules/cycle/main.repl
+---
+> import Lay.B
+> B.pong 3
+"done"
+> import Lay.A
+> A.ping 1
+"done"
+> :load app.em
+--- close (load) ---
+no leaks
+> start 2
+"done done"
+> :reload
+--- close (load) ---
+no leaks
+> start 0
+"done done"
+--- close ---
+no leaks

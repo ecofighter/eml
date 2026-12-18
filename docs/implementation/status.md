@@ -55,7 +55,7 @@
 - 可変参照: `Std.Heap`の`run_heap`は、新しい領域で本体を走らせる。`new`はその領域にセル`Ref h a`を作り、`get`、`set`、`swap`はセルを読み書きする。`run_heap`は適用の頭でだけ使え (E2025)、領域の値は適用の外へ出せない (E2024) ([標準ライブラリ](../spec/stdlib.md)の「`Std.Heap`」、[型とKind](../spec/types.md)の「`run_heap`の適用」)
 - 線形性、持ち越し規則、網羅性の検査。`fail`や`exit`のような戻らない呼び出しで終わる経路では、消費しない`Lin`の値を手放さなくてよい ([線形性](../spec/linearity.md)の「暗黙の後始末」)
 - 型クラス: `class`、`instance`、シグネチャの制約`Eq a =>`、`deriving (Eq, Ord, Show)`、Preludeのクラス`Eq`、`Ord`、`Show`。証拠は単相化で決め、実行時の辞書は持たない ([宣言](../spec/declarations.md)の「クラスと instance」、[型とKind](../spec/types.md)の「制約」)
-- モジュール: エントリのファイルのディレクトリを根にして import をたどる読み込み、`pub`、修飾した名前、別名、import の並び、`T(..)` と `E(..)`、修飾子の合流、モジュールとしての Prelude と `Prelude.` の修飾、import の循環の禁止 (E1027)、公開の範囲の検査 (E1032) ([モジュールと名前解決](../spec/modules.md))
+- モジュール: エントリのファイルのディレクトリを根にしてimportをたどる読み込み、`pub`、修飾した名前、別名、importの並び、`T(..)`と`E(..)`、修飾子の合流、モジュールとしてのPreludeと`Prelude.`の修飾、1つのディレクトリの中のimportの循環 (ディレクトリをまたぐ循環はE1027、自分へのimportはE1063)、公開の範囲の検査 (E1032) ([モジュールと名前解決](../spec/modules.md))
 - 抽象型と抽象エフェクト (`pub abstract`): `pub abstract data`は型の名前だけを公開し、コンストラクタと名前付きのフィールドを宣言したモジュールの中に隠す。`pub abstract effect`はエフェクトの名前だけを公開し、操作を隠す ([宣言](../spec/declarations.md)の「`pub`」、[モジュールと名前解決](../spec/modules.md)の「公開の範囲」、[エフェクトとhandler](../spec/effects.md)の「抽象エフェクト」)
 - 同じ名前の別の型、エフェクト、コンストラクタは、名前を定義するモジュールが2つ以上あるとき、`Prelude.Bool` と `Main.Bool` のようにモジュール名で修飾して表示する
 

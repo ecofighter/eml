@@ -94,7 +94,7 @@ struct Fix {
 | E1024 | `USE_AT_END_OF_BLOCK` | ブロックの最後の文が `use` である (包む残りがない) |
 | E1025 | `MISSING_CONSTRUCTORS` | `data` にコンストラクタがない (`=` のない `data`)。`extern data` は対象にならない。どのモジュールでも同じである |
 | E1026 | `MODULE_NOT_FOUND` | import したモジュールのファイルがない、または読めない (UTF-8 でない、IO の誤り)。`import Std.Nope` のように標準ライブラリを指す import で `std/` にファイルがない場合を含む |
-| E1027 | `IMPORT_CYCLE` | import の循環 |
+| E1027 | `IMPORT_CYCLE` | 1つのディレクトリに収まらないimportの循環 ([モジュールと名前解決](modules.md)の「import の循環」) |
 | E1028 | `AMBIGUOUS_NAME` | 修飾しない名前、または合流した修飾子の名前が、別々の定義を指して曖昧である |
 | E1029 | `PRIVATE_NAME` | ユーザーのモジュールの `pub` でない名前を、修飾か import の並びで使った |
 | E1030 | `RESERVED_MODULE` | 修飾子が `Prelude` になる import、`import Main`、エントリのファイル (REPL では `:load` のファイル) を指す import、`import Std` (標準ライブラリの根) |
@@ -129,6 +129,7 @@ struct Fix {
 | E1060 | `INVALID_LINK` | `link` の item の誤り。知らない OS の名前、`macos` でない OS の `framework`、空のライブラリの名前 ([宣言](declarations.md) の「`extern "C"`」) |
 | E1061 | `INVALID_C_SYMBOL` | Cの名前の規則に反する`symbol`か`drop`の名前か、`symbol`を書かないCの関数の名前。`[A-Za-z0-9_$.]`の外のバイトを持つか、空か、数字で始まる名前 (`` `{name}` is not a C symbol name``)、`main`か、`eml_`、`eml$`、`rust_eh_`、`__rust_`で始まる名前か、実行系のライブラリの内部の名前 (``the C name `{name}` is reserved for the eml runtime``。内部の名前は、`anon.`、`DW.ref.`、`.weak.`、`_aarch64_`、`aws_lc_0_`、`mldsa_`、`sha3_keccak`、`aes_xts_`、`cxxbridge1$`で始まる名前、`_NULL_THUNK_DATA`で終わる名前、`rust_link_cplusplus`、`qt_version_tag_use`)。書いた名前は、書かなかったものとして読む ([宣言](declarations.md)の「Cの名前の規則」) |
 | E1062 | `OR_PATTERN_BINDINGS` | orパターンの2つ目以降の選択肢が、最初の選択肢と違う名前を束縛する。違う選択肢ごとに1つ出す ([式](expressions.md)の「orパターンと`as`パターン」) |
+| E1063 | `SELF_IMPORT` | 自分をimportするモジュール ([モジュールと名前解決](modules.md)の「import の循環」) |
 | E2001 | `TYPE_MISMATCH` | 型の不一致。呼び出しの row のエフェクトの型引数が今の row と一致しない場合を含む |
 | E2002 | `EFFECT_NOT_IN_ROW` | シグネチャの row に含まれないエフェクトを起こした。ラムダの本体の場合を含む |
 | E2003 | `MISSING_MAIN` | エントリのモジュールに `main` がない。import した `main` は数えない。`eml run` のときだけ出す |
