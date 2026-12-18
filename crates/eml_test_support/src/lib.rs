@@ -252,12 +252,7 @@ pub fn check<'a>(sources: impl Into<Sources<'a>>) -> Checked {
 /// REPL のセッションの入力を読み、型検査までを通す。入力の関数をエントリにした Core IR を見るテストのため。
 #[cfg(feature = "types")]
 pub fn check_inputs(inputs: &[eml_hir::SessionInput]) -> Checked {
-    let (session, _) = Session::load_session(
-        inputs,
-        None,
-        &eml_hir::MemorySource(&[]),
-        &eml_hir::ImportCache::default(),
-    );
+    let session = Session::load_session(inputs, None, &eml_hir::MemorySource(&[]));
     checked_session(session)
 }
 

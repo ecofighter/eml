@@ -21,19 +21,18 @@ fn inputs<'a>(texts: &[(u32, &'a str)]) -> Vec<SessionInput<'a>> {
         .collect()
 }
 
-/// セッションを読み込み、診断を `パス 行:列 番号 メッセージ` の行にする。
+/// `cache`を`modules`に重ねたソースでセッションを読み込み、診断を`パス 行:列 番号 メッセージ`の行にする。
 fn load(
     texts: &[(u32, &str)],
     modules: &[(&str, &str)],
     cache: &ImportCache,
-) -> (Loaded, Vec<String>, ImportCache) {
-    let (loaded, mut diagnostics, read) = eml_hir::load_session(
+) -> (Loaded, Vec<String>) {
+    let (loaded, mut diagnostics) = eml_hir::load_session(
         eml_hir::CORE,
         eml_hir::STD,
         &inputs(texts),
         None,
-        &MemorySource(modules),
-        cache,
+        &cache.over(&MemorySource(modules)),
     );
     sort_diagnostics(&mut diagnostics);
     let lines = diagnostics
@@ -47,7 +46,7 @@ fn load(
             )
         })
         .collect();
-    (loaded, lines, read)
+    (loaded, lines)
 }
 
 fn names(loaded: &Loaded) -> Vec<&str> {
@@ -86,13 +85,12 @@ struct Lowered {
 }
 
 fn lower(texts: &[(u32, &str)], modules: &[(&str, &str)]) -> Lowered {
-    let (loaded, mut diagnostics, _) = eml_hir::load_session(
+    let (loaded, mut diagnostics) = eml_hir::load_session(
         eml_hir::CORE,
         eml_hir::STD,
         &inputs(texts),
         None,
         &MemorySource(modules),
-        &ImportCache::default(),
     );
     let (def_map, stage) = eml_hir::def_map(&loaded);
     diagnostics.extend(stage);
@@ -151,7 +149,7 @@ impl Lowered {
 
 #[test]
 fn session_modules_follow_the_prelude_in_input_order() {
-    let (loaded, diagnostics, _) = load(
+    let (loaded, diagnostics) = load(
         &[(1, "a : Int\na = 1"), (3, "b : Int\nb = 2")],
         &[],
         &ImportCache::default(),
@@ -177,7 +175,7 @@ fn session_modules_follow_the_prelude_in_input_order() {
 #[test]
 fn imports_of_inputs_follow_the_inputs_in_the_order_they_are_found() {
     // 前の入力の import も、入力の順にたどる (docs/spec/modules.md の「REPL のセッション」)
-    let (loaded, diagnostics, _) = load(
+    let (loaded, diagnostics) = load(
         &[
             (
                 1,
@@ -212,25 +210,50 @@ fn imports_of_inputs_follow_the_inputs_in_the_order_they_are_found() {
     );
 }
 
+/// 読み込みが読めたユーザーのモジュールの (パス, テキスト)。
+fn read_modules(loaded: &Loaded) -> Vec<(String, &str)> {
+    loaded
+        .read_modules()
+        .map(|(path, text)| (path.dotted(), text))
+        .collect()
+}
+
 #[test]
 fn the_import_cache_keeps_the_first_text() {
-    let (_, diagnostics, first) = load(
+    let (loaded, diagnostics) = load(
         &[(1, "import A")],
         &[("A.em", "import B\npub x : Int\nx = 1"), ("B.em", "")],
         &ImportCache::default(),
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    // 間接の依存先も持つ
-    assert!(first.contains(&ModulePath(vec!["A".to_string()])));
-    assert!(first.contains(&ModulePath(vec!["B".to_string()])));
-    // ディスクのファイルが変わっても、キャッシュのテキストを使い、新しく読んだものはない
-    let (loaded, diagnostics, second) = load(
+    // 間接の依存先も読む
+    assert_eq!(
+        read_modules(&loaded),
+        [
+            ("A".to_string(), "import B\npub x : Int\nx = 1"),
+            ("B".to_string(), "")
+        ]
+    );
+    let mut cache = ImportCache::default();
+    cache.extend(loaded.read_modules());
+    // ディスクのファイルが変わったり消えたりしても、固定したテキストを使う
+    let (loaded, diagnostics) = load(
         &[(1, "import A"), (2, "y : Int\ny = A.x")],
         &[("A.em", "pub z : Int\nz = 2")],
-        &first,
+        &cache,
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert!(second.is_empty());
+    assert_eq!(
+        read_modules(&loaded),
+        [
+            ("A".to_string(), "import B\npub x : Int\nx = 1"),
+            ("B".to_string(), "")
+        ]
+    );
+    // 固定は最初のテキストのままである
+    cache.extend([(&ModulePath(vec!["A".to_string()]), "pub z : Int\nz = 2")]);
+    let (loaded, diagnostics) = load(&[(1, "import A")], &[], &cache);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let a = module_named(&loaded, "A");
     assert_eq!(
         loaded.files.text(loaded.modules[index(a)].tree.file),
@@ -240,12 +263,12 @@ fn the_import_cache_keeps_the_first_text() {
 
 #[test]
 fn a_module_that_cannot_be_read_is_not_cached() {
-    let (_, diagnostics, read) = load(&[(1, "import Missing")], &[], &ImportCache::default());
+    let (loaded, diagnostics) = load(&[(1, "import Missing")], &[], &ImportCache::default());
     assert_eq!(
         diagnostics,
         ["<input 1> 1:8 E1026 cannot find module `Missing`"]
     );
-    assert!(read.is_empty());
+    assert!(read_modules(&loaded).is_empty());
 }
 
 #[test]
@@ -604,13 +627,12 @@ fn lower_forms(
     file: Option<&str>,
     modules: &[(&str, &str)],
 ) -> (Loaded, Program, Vec<String>) {
-    let (loaded, mut diagnostics, _) = eml_hir::load_session(
+    let (loaded, mut diagnostics) = eml_hir::load_session(
         eml_hir::CORE,
         eml_hir::STD,
         inputs,
         file,
         &MemorySource(modules),
-        &ImportCache::default(),
     );
     let (def_map, found) = eml_hir::def_map(&loaded);
     diagnostics.extend(found);
@@ -727,7 +749,7 @@ fn a_query_becomes_a_query_input_function() {
 #[test]
 fn a_session_input_imports_through_a_package_segment() {
     // 入力にも`core`と`std`が見え、パッケージのセグメントは利用者の根を読まない
-    let (loaded, diagnostics, read) = load(
+    let (loaded, diagnostics) = load(
         &[
             (1, "import std.List as L"),
             (2, "import core.Nope\nimport foo.Bar"),
@@ -747,5 +769,5 @@ fn a_session_input_imports_through_a_package_segment() {
         loaded.modules[2].targets,
         [ImportTarget::Module(module_named(&loaded, "std.List"))]
     );
-    assert!(read.is_empty());
+    assert!(read_modules(&loaded).is_empty());
 }

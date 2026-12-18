@@ -124,18 +124,20 @@ impl Session {
     }
 
     /// セッションの受け付けた入力と今の入力を、入力ごとのモジュールとして読む
-    /// (docs/spec/modules.mdの「REPL のセッション」)。`file`は`:load`のファイル名で、なければ`None`である。
-    /// 返す`ImportCache`は、この読み込みで新しく読んだモジュールで、入力を受け付けなかったときも、その入力のプログラムを
-    /// 実行系に読み込んだなら、呼ぶ側は足す。
+    /// (docs/spec/modules.mdの「REPL のセッション」)。`file`は`:load`のファイル名で、なければ`None`である。前の入力が
+    /// 読んだモジュールを固定するのは呼ぶ側で、`ImportCache::over`で固定を重ねたソースを渡す。
     pub fn load_session(
         inputs: &[eml_hir::SessionInput],
         file: Option<&str>,
         source: &dyn ModuleSource,
-        cache: &eml_hir::ImportCache,
-    ) -> (Session, eml_hir::ImportCache) {
-        let (loaded, diagnostics, read) =
-            eml_hir::load_session(eml_hir::CORE, eml_hir::STD, inputs, file, source, cache);
-        (Session::new((loaded, diagnostics)), read)
+    ) -> Session {
+        Session::new(eml_hir::load_session(
+            eml_hir::CORE,
+            eml_hir::STD,
+            inputs,
+            file,
+            source,
+        ))
     }
 
     fn new((loaded, load_diagnostics): (eml_hir::Loaded, Vec<Diagnostic>)) -> Session {
@@ -163,6 +165,12 @@ impl Session {
     /// エントリのファイルの番号。`main` がないことの診断はここを指す。
     pub fn entry(&self) -> FileId {
         self.loaded.entry
+    }
+
+    /// この読み込みがソースから読めたユーザーのモジュールのパスとテキスト。見つけた順に並ぶ。REPLはこれで
+    /// `ImportCache`を広げる。
+    pub fn read_modules(&self) -> impl Iterator<Item = (&eml_hir::ModulePath, &str)> {
+        self.loaded.read_modules()
     }
 
     /// 読み込んだモジュールの名前。番号の順で、2つのPrelude、エントリ (`Main`) の後に、importを幅優先でたどって見つけた順の

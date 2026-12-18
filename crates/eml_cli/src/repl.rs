@@ -195,8 +195,8 @@ impl Repl {
             text,
             form: InputForm::Query,
         });
-        let (session, _) =
-            Session::load_session(&inputs, self.file.as_deref(), &*self.source, &self.cache);
+        let source = self.cache.over(&*self.source);
+        let session = Session::load_session(&inputs, self.file.as_deref(), &source);
         let checked = session.check();
         let diagnostics = self.reported(checked.diagnostics, session.files());
         // 線形性、網羅性、E2012 は型の文字列を作った後で報告するので、診断で決める
@@ -238,8 +238,11 @@ impl Repl {
                 },
             },
         });
-        let (session, read) =
-            Session::load_session(&inputs, self.file.as_deref(), &*self.source, &self.cache);
+        let session = Session::load_session(
+            &inputs,
+            self.file.as_deref(),
+            &self.cache.over(&*self.source),
+        );
         let checked = session.check();
         let mut diagnostics = self.reported(checked.diagnostics, session.files());
         let mut uniform = BTreeMap::new();
@@ -293,7 +296,7 @@ impl Repl {
             Outcome::Exited(_) | Outcome::Failed(_) | Outcome::Broken(_)
         );
         if accepted || loaded {
-            self.cache.extend(read);
+            self.cache.extend(session.read_modules());
             if !accepted || kind == Some(InputKind::Expr) {
                 // 式の入力と受け付けなかった入力のモジュールは次の入力にないので、そのitemを覚えておくと、変わったと
                 // 誤って判断する

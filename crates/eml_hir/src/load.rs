@@ -81,6 +81,19 @@ pub struct Loaded {
     pub builtin_paths: Vec<(Builtin, String)>,
 }
 
+impl Loaded {
+    /// この読み込みがソースから読めたユーザーのモジュールのパスとテキスト。見つけた順に並ぶ。REPLはこれで`ImportCache`を
+    /// 広げる。
+    pub fn read_modules(&self) -> impl Iterator<Item = (&ModulePath, &str)> {
+        self.modules
+            .iter()
+            .filter_map(|module| match (module.origin, &module.path) {
+                (ModuleOrigin::User, Some(path)) => Some((path, self.files.text(module.tree.file))),
+                _ => None,
+            })
+    }
+}
+
 /// REPL のセッションの1つの入力。`form` は読み方と表示のパスを決める (docs/spec/modules.md の「REPL のセッション」)。
 #[derive(Debug, Clone, Copy)]
 pub struct SessionInput<'a> {
@@ -99,27 +112,41 @@ pub enum InputForm<'a> {
     Query,
 }
 
-/// セッションのimportが読んだユーザーのモジュールの本文。後の入力でも同じモジュールを読むために持つ。ディスクのファイルが
-/// 変わっても、セッションの中のモジュールは変わらない。読み直すと、同じ名前の関数が違うコードになるためである
-/// (docs/spec/modules.mdの「REPL のセッション」)。
+/// セッションのimportが読んだユーザーのモジュールの本文。読み込みの段が読むソースに重ね、後の入力でも同じモジュールを
+/// 読む。ディスクのファイルが変わっても、セッションの中のモジュールは変わらない。読み直すと、同じ名前の関数が違うコードに
+/// なるためである (docs/spec/modules.mdの「REPL のセッション」)。中身は呼ぶ側が持ち、読み込みの段は持たない。
 #[derive(Debug, Clone, Default)]
 pub struct ImportCache {
     entries: FxHashMap<ModulePath, String>,
 }
 
 impl ImportCache {
-    /// `other`の項目を足す。REPLは、入力を受け付けなかったときも、その入力のプログラムをマシンに読み込んだなら、その
-    /// 入力で読んだものを足す。
-    pub fn extend(&mut self, other: ImportCache) {
-        self.entries.extend(other.entries);
+    /// 読んだモジュールを固定する。すでに固定したパスは最初のテキストのままにする。
+    pub fn extend<'b>(&mut self, read: impl IntoIterator<Item = (&'b ModulePath, &'b str)>) {
+        for (path, text) in read {
+            self.entries
+                .entry(path.clone())
+                .or_insert_with(|| text.to_string());
+        }
     }
 
-    pub fn contains(&self, path: &ModulePath) -> bool {
-        self.entries.contains_key(path)
+    /// 固定したパスには固定したテキストで答え、ほかは`below`に問うソース。
+    pub fn over<'a>(&'a self, below: &'a dyn ModuleSource) -> impl ModuleSource + 'a {
+        Overlay { cache: self, below }
     }
+}
 
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+struct Overlay<'a> {
+    cache: &'a ImportCache,
+    below: &'a dyn ModuleSource,
+}
+
+impl ModuleSource for Overlay<'_> {
+    fn read(&self, path: &ModulePath) -> Result<String, ReadError> {
+        match self.cache.entries.get(path) {
+            Some(text) => Ok(text.clone()),
+            None => self.below.read(path),
+        }
     }
 }
 
@@ -143,8 +170,7 @@ pub fn load_with_std(
     source: &dyn ModuleSource,
 ) -> (Loaded, Vec<Diagnostic>) {
     let (root, entry_file) = split_path(entry_path);
-    let cache = ImportCache::default();
-    let mut loader = Loader::new([core, std], root, entry_file, source, &cache);
+    let mut loader = Loader::new([core, std], root, entry_file, source);
     let prelude = loader.add_preludes();
     let entry = loader.add(
         MAIN,
@@ -153,25 +179,23 @@ pub fn load_with_std(
         entry_text,
         ModuleOrigin::User,
     );
-    let (loaded, diagnostics, _) = loader.finish(prelude, entry);
-    (loaded, diagnostics)
+    loader.finish(prelude, entry)
 }
 
 /// REPL のセッションを読む。受け付けた入力と今の入力 (最後) をセッションのモジュールにし、今の入力をエントリにする
-/// (docs/spec/modules.md の「REPL のセッション」)。`file` は `:load` のファイルの表示のパスで、import の根はその最後の
-/// `/` までである。ファイルがなければ根は空である。ユーザーの import は、`cache` にあればその先と本文を使い、なければ
-/// `source` から読む。返す `ImportCache` は、この呼び出しで新しく読んだものだけを持つ。
+/// (docs/spec/modules.mdの「REPL のセッション」)。`file`は`:load`のファイルの表示のパスで、importの根はその最後の
+/// `/`までである。ファイルがなければ根は空である。ユーザーのimportは`source`から読む。前の入力が読んだものを固定する
+/// のは呼ぶ側で、`ImportCache::over`で固定を重ねたソースを渡す。
 pub fn load_session(
     core: &[(&str, &str)],
     std: &[(&str, &str)],
     inputs: &[SessionInput<'_>],
     file: Option<&str>,
     source: &dyn ModuleSource,
-    cache: &ImportCache,
-) -> (Loaded, Vec<Diagnostic>, ImportCache) {
+) -> (Loaded, Vec<Diagnostic>) {
     // エントリのファイルは `:load` のファイルで、なければ空である。依存先と後の入力がそれを import すると E1030 になる
     let (root, entry_file) = file.map_or(("", ""), split_path);
-    let mut loader = Loader::new([core, std], root, entry_file, source, cache);
+    let mut loader = Loader::new([core, std], root, entry_file, source);
     let prelude = loader.add_preludes();
     debug_assert!(
         inputs
@@ -232,10 +256,6 @@ struct Loader<'a> {
     /// 読んだモジュール。パッケージが違えば同じパスのモジュールがありうるので、出どころと組にする。
     by_path: FxHashMap<(ModuleOrigin, ModulePath), ModuleId>,
     diagnostics: Vec<Diagnostic>,
-    /// セッションの前の入力までに読んだ import。ファイルの読み込みでは空である。
-    cache: &'a ImportCache,
-    /// この読み込みで新しく読んだ import。
-    read: ImportCache,
 }
 
 /// import できないモジュール。
@@ -255,7 +275,6 @@ impl<'a> Loader<'a> {
         root: &'a str,
         entry_file: &'a str,
         source: &'a dyn ModuleSource,
-        cache: &'a ImportCache,
     ) -> Loader<'a> {
         Loader {
             trees: trees.map(|files| Tree {
@@ -269,8 +288,6 @@ impl<'a> Loader<'a> {
             modules: Vec::new(),
             by_path: FxHashMap::default(),
             diagnostics: Vec::new(),
-            cache,
-            read: ImportCache::default(),
         }
     }
 
@@ -316,7 +333,7 @@ impl<'a> Loader<'a> {
     }
 
     /// import をたどり終えて、読み込みの結果にする。
-    fn finish(mut self, prelude: FileId, entry: FileId) -> (Loaded, Vec<Diagnostic>, ImportCache) {
+    fn finish(mut self, prelude: FileId, entry: FileId) -> (Loaded, Vec<Diagnostic>) {
         // 見つけたモジュールを `modules` の末尾に足すので、前から順に処理すれば幅優先になる
         let mut next = 0;
         while next < self.modules.len() {
@@ -337,7 +354,6 @@ impl<'a> Loader<'a> {
             files,
             modules,
             diagnostics,
-            read,
             ..
         } = self;
         let loaded = Loaded {
@@ -347,7 +363,7 @@ impl<'a> Loader<'a> {
             modules,
             builtin_paths,
         };
-        (loaded, diagnostics, read)
+        (loaded, diagnostics)
     }
 
     /// ユーザーと標準ライブラリのモジュール。ファイルの文法で読む。`module`は`LoadedModule::path`である。
@@ -464,11 +480,10 @@ impl<'a> Loader<'a> {
         if let Some(&id) = self.by_path.get(&key) {
             return ImportTarget::Module(id);
         }
-        match self.read_user(&import.path) {
+        match self.source.read(&import.path) {
             Ok(text) => {
                 let id = module_id(self.modules.len());
                 self.by_path.insert(key, id);
-                self.remember(&import.path, text.clone());
                 self.add(
                     &import.path.dotted(),
                     Some(import.path.clone()),
@@ -492,21 +507,6 @@ impl<'a> Loader<'a> {
                     .push(unreadable(file, import, &error, &shown));
                 ImportTarget::Broken
             }
-        }
-    }
-
-    /// セッションの前の入力までに読んだものがあればそれを使い、なければ`source`から読む。
-    fn read_user(&self, path: &ModulePath) -> Result<String, ReadError> {
-        match self.cache.entries.get(path) {
-            Some(text) => Ok(text.clone()),
-            None => self.source.read(path),
-        }
-    }
-
-    /// 前の入力までのキャッシュにない import だけを、この読み込みで新しく読んだものとして覚える。
-    fn remember(&mut self, path: &ModulePath, text: String) {
-        if !self.cache.contains(path) {
-            self.read.entries.insert(path.clone(), text);
         }
     }
 
