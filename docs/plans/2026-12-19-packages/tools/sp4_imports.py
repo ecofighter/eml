@@ -20,7 +20,8 @@ SRC_TESTS = ['crates/eml_types/src/check/input.rs', 'crates/eml_types/src/check/
 SKIP_RS = {'crates/eml_hir/tests/load.rs', 'crates/eml_hir/tests/session.rs'}
 # test functions whose source has a user module named like a std module (MemorySource `("X.em", …)`)
 SKIP_FN = {'crates/eml_core_ir/tests/origins.rs': ['a_user_module_named_like_a_std_one_is_not_std'],
-           'crates/eml_hir/tests/lower.rs': ['qualified_names_resolve_in_every_position']}
+           'crates/eml_hir/tests/lower.rs': ['qualified_names_resolve_in_every_position',
+                                             'a_std_module_spells_the_import_help_without_the_prefix']}
 
 def tracked(*pats):
     return subprocess.run(['git', 'ls-files', *pats], capture_output=True, text=True, check=True).stdout.split()

@@ -428,6 +428,7 @@
 - 完了の条件:
   - `python3 -I $T/sp4_imports.py rs --check` → 0で終わる。`kept:`の行は`crates/eml_core_ir/tests/origins.rs`の`a_user_module_named_like_a_std_one_is_not_std`の中の`import List`と、`crates/eml_hir/tests/lower.rs`の`qualified_names_resolve_in_every_position`の`import State` (メモリの上の利用者の`State.em`を読む。道具の`SKIP_FN`に足した) だけ
   - 計画の改め: 道具の`HEAD`は、Rustの文字列の中のエスケープした`\n`の後の`import`を見落としていた。後読みに`\n`を許すように直し、SP-4bの後に`rs`を流し直して、残った行を別のコミットで書き換えた
+  - 計画の改め: SP-5の後は、`crates/eml_hir/tests/lower.rs`の`a_std_module_spells_the_import_help_without_the_prefix`が期待する、stdのモジュールの中の正しい`import`の助けを道具が古い形と見誤る。この関数を道具の`SKIP_FN`に足した
   - CG → 通る
 
 ### SP-4c: 文書のemlのブロックのimport (G-M1、G-M3)
