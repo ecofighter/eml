@@ -424,13 +424,13 @@ fn differential(form: Form, classes: &[Class]) {
 /// 表示の補助。`n`を表示する。
 const SHOW: &str = "\
 fn show(n.0: int) -> unit {
-  let s.1: obj = extern \"Prelude.Show Int.show\"(n.0)
-  let u.2: unit = extern Prelude.println(s.1)
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
+  let u.2: unit = extern std.Prelude.println(s.1)
   return u.2
 }
 fn print(borrowed s.0: obj) -> unit {
   dup s.0
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ";
@@ -450,8 +450,8 @@ fn dump(p.0: obj) -> unit {
 /// `P #0(show a, show b, n)`を作る文。`p.<base>`に束縛し、`base + 1`と`base + 2`も使う。
 fn make_p(base: u32, a: i64, b: i64, n: i64) -> String {
     format!(
-        "  let s.{s}: obj = extern \"Prelude.Show Int.show\"({a})\n  \
-         let t.{t}: obj = extern \"Prelude.Show Int.show\"({b})\n  \
+        "  let s.{s}: obj = extern \"core.Prelude.Show Int.show\"({a})\n  \
+         let t.{t}: obj = extern \"core.Prelude.Show Int.show\"({b})\n  \
          let p.{base}: obj = con P #0(s.{s}, t.{t}, {n})\n",
         s = base + 1,
         t = base + 2,
@@ -596,7 +596,7 @@ b2:
   return v.8
 }}
 fn entry$main() -> unit {{
-  let s.0: obj = extern \"Prelude.Show Int.show\"(7)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(7)
   let p.1: obj = con T #0(s.0, 5)
   let q.2: obj = call flip(p.1)
   let u.3: unit = call tell(q.2)
@@ -644,11 +644,11 @@ layout P {{ P(obj, obj, int) }}
   return d.6
 }}
 fn entry$main() -> unit {{
-{make}  let c.10: obj = extern \"Prelude.Show Int.show\"(9)
+{make}  let c.10: obj = extern \"core.Prelude.Show Int.show\"(9)
   let q.11: obj = call repl(p.0, c.10)
   let u.12: unit = call dump(q.11)
 {again}  dup p.20
-  let c.24: obj = extern \"Prelude.Show Int.show\"(8)
+  let c.24: obj = extern \"core.Prelude.Show Int.show\"(8)
   let q.25: obj = call repl(p.20, c.24)
   let v.26: unit = call dump(q.25)
   let w.27: unit = call dump(p.20)
@@ -704,11 +704,11 @@ fn entry$main() -> unit {
   return ()
 }
 fn f(x.0: float, n.1: int, c.2: enum) -> (float, enum, enum) {
-  let s.3: obj = extern \"Prelude.Show Int.show\"(n.1)
+  let s.3: obj = extern \"core.Prelude.Show Int.show\"(n.1)
   let w.4: obj = con V #0(x.0, s.3, n.1, c.2)
   let (y.5: float, t.6: obj, _, d.7: enum) = unbox w.4 V
-  let u.8: obj = extern \"Prelude.Show Int.show\"(n.1)
-  let e.9: enum = extern \"Prelude.Eq String.==\"(t.6, u.8)
+  let u.8: obj = extern \"core.Prelude.Show Int.show\"(n.1)
+  let e.9: enum = extern \"core.Prelude.Eq String.==\"(t.6, u.8)
   decref u.8
   decref w.4
   return (y.5, d.7, e.9)
@@ -731,14 +731,14 @@ fn release_unboxed_releases() {
         "\
 layout V {{ V(float, obj, int) }}
 {SHOW}fn entry$main() -> unit {{
-  let s.0: obj = extern \"Prelude.Show Int.show\"(5)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(5)
   let w.1: obj = con V #0(1.5, s.0, 7)
   let (x.2: float, t.3: obj, n.4: int) = unbox w.1 V
   release unboxed w.1 V #0(_, t.3, _)
   let u.5: unit = call print(t.3)
   decref t.3
   let v.6: unit = call show(n.4)
-  let s.7: obj = extern \"Prelude.Show Int.show\"(6)
+  let s.7: obj = extern \"core.Prelude.Show Int.show\"(6)
   let w.8: obj = con V #0(2.5, s.7, 8)
   let (_, t.9: obj, m.10: int) = unbox w.8 V
   let u.11: unit = call print(t.9)
@@ -860,8 +860,8 @@ fn main() -> unit {
   let q.6: obj = con P #0(y.4, x.3) reuse r.5
   unpack q.6 P #0(u.7: obj, v.8: obj)
   release q.6 P #0(u.7, v.8)
-  let o.9: unit = extern Prelude.println(u.7)
-  let o.10: unit = extern Prelude.println(v.8)
+  let o.9: unit = extern std.Prelude.println(u.7)
+  let o.10: unit = extern std.Prelude.println(v.8)
   return o.10
 }
 ";
@@ -889,12 +889,12 @@ fn a_shared_box_gives_an_empty_token() {
   let q.6: obj = con P #0(y.4, x.3) reuse r.5
   unpack q.6 P #0(u.7: obj, v.8: obj)
   release q.6 P #0(u.7, v.8)
-  let o.9: unit = extern Prelude.println(u.7)
-  let o.10: unit = extern Prelude.println(v.8)
+  let o.9: unit = extern std.Prelude.println(u.7)
+  let o.10: unit = extern std.Prelude.println(v.8)
   unpack p.2 P #0(s.11: obj, t.12: obj)
   release p.2 P #0(s.11, t.12)
-  let o.13: unit = extern Prelude.println(s.11)
-  let o.14: unit = extern Prelude.println(t.12)
+  let o.13: unit = extern std.Prelude.println(s.11)
+  let o.14: unit = extern std.Prelude.println(t.12)
   return o.14
 }}
 "
@@ -921,8 +921,8 @@ fn a_skipped_field_keeps_its_value() {
   let q.7: obj = con P #0(=x.3, c.6) reuse r.5 in place
   unpack q.7 P #0(u.8: obj, v.9: obj)
   release q.7 P #0(u.8, v.9)
-  let o.10: unit = extern Prelude.println(u.8)
-  let o.11: unit = extern Prelude.println(v.9)
+  let o.10: unit = extern std.Prelude.println(u.8)
+  let o.11: unit = extern std.Prelude.println(v.9)
   return o.11
 }}
 "
@@ -948,12 +948,12 @@ fn a_skipped_field_is_written_when_the_token_is_empty() {
   let q.7: obj = con P #0(=x.3, c.6) reuse r.5 in place
   unpack q.7 P #0(u.8: obj, v.9: obj)
   release q.7 P #0(u.8, v.9)
-  let o.10: unit = extern Prelude.println(u.8)
-  let o.11: unit = extern Prelude.println(v.9)
+  let o.10: unit = extern std.Prelude.println(u.8)
+  let o.11: unit = extern std.Prelude.println(v.9)
   unpack p.2 P #0(s.12: obj, t.13: obj)
   release p.2 P #0(s.12, t.13)
-  let o.14: unit = extern Prelude.println(s.12)
-  let o.15: unit = extern Prelude.println(t.13)
+  let o.14: unit = extern std.Prelude.println(s.12)
+  let o.15: unit = extern std.Prelude.println(t.13)
   return o.15
 }}
 "
@@ -982,12 +982,12 @@ b1:
   release q.6 E #0(z.7)
   decref z.7
   let s.10: obj = const \"left\"
-  let o.11: unit = extern Prelude.println(s.10)
+  let o.11: unit = extern std.Prelude.println(s.10)
   return o.11
 b2:
   release q.6 E #1(u.8, v.9)
-  let o.12: unit = extern Prelude.println(u.8)
-  let o.13: unit = extern Prelude.println(v.9)
+  let o.12: unit = extern std.Prelude.println(u.8)
+  let o.13: unit = extern std.Prelude.println(v.9)
   return o.13
 }}
 "
@@ -1009,7 +1009,7 @@ fn a_live_token_is_dropped_on_exit() {
   let p.2: obj = con P #0(a.0, b.1)
   unpack p.2 P #0(x.3: obj, y.4: obj)
   let r.5: token = release p.2 P #0(x.3, y.4)
-  let z.6: unit = extern Prelude.exit(3)
+  let z.6: unit = extern std.Prelude.exit(3)
   let q.7: obj = con P #0(y.4, x.3) reuse r.5
   decref q.7
   return z.6

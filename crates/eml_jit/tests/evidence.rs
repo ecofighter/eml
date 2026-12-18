@@ -86,12 +86,12 @@ fn prompt$(ev.0: ev lin, x.1: tobj) -> int {{
   return s.2
 }}
 fn say(s.0: obj) -> unit {{
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }}
 fn show(n.0: int) -> unit {{
-  let s.1: obj = extern \"Prelude.Show Int.show\"(n.0)
-  let u.2: unit = extern Prelude.println(s.1)
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
+  let u.2: unit = extern std.Prelude.println(s.1)
   return u.2
 }}
 internal clause Ask.ask fn ask$entry(e.0: cev, u.1: unit) -> tobj {{
@@ -143,12 +143,12 @@ fn main() -> unit {{
   let u.16: unit = prim evv_set(w.0)
   let n.17: int = unbox s.11
   decref s.11
-  let t.18: obj = extern \"Prelude.Show Int.show\"(n.17)
-  let v.19: unit = extern Prelude.println(t.18)
+  let t.18: obj = extern \"core.Prelude.Show Int.show\"(n.17)
+  let v.19: unit = extern std.Prelude.println(t.18)
   let n.20: int = unbox s.15
   decref s.15
-  let t.21: obj = extern \"Prelude.Show Int.show\"(n.20)
-  let v.22: unit = extern Prelude.println(t.21)
+  let t.21: obj = extern \"core.Prelude.Show Int.show\"(n.20)
+  let v.22: unit = extern std.Prelude.println(t.21)
   let u.95: unit = drop c.2
   let u.96: unit = drop d.5
   let u.97: unit = drop o.7
@@ -198,12 +198,12 @@ fn main() -> unit {{
   let u.18: unit = prim evv_set(w.0)
   let n.19: int = unbox s.13
   decref s.13
-  let t.20: obj = extern \"Prelude.Show Int.show\"(n.19)
-  let v.21: unit = extern Prelude.println(t.20)
+  let t.20: obj = extern \"core.Prelude.Show Int.show\"(n.19)
+  let v.21: unit = extern std.Prelude.println(t.20)
   let n.22: int = unbox s.17
   decref s.17
-  let t.23: obj = extern \"Prelude.Show Int.show\"(n.22)
-  let v.24: unit = extern Prelude.println(t.23)
+  let t.23: obj = extern \"core.Prelude.Show Int.show\"(n.22)
+  let v.24: unit = extern std.Prelude.println(t.23)
   let u.96: unit = drop c.2
   let u.97: unit = drop d.5
   let u.98: unit = drop o.8
@@ -250,8 +250,8 @@ fn main() -> unit {{
 fn show(s.0: tobj) -> unit {{
   let n.1: int = unbox s.0
   decref s.0
-  let t.2: obj = extern \"Prelude.Show Int.show\"(n.1)
-  let u.3: unit = extern Prelude.println(t.2)
+  let t.2: obj = extern \"core.Prelude.Show Int.show\"(n.1)
+  let u.3: unit = extern std.Prelude.println(t.2)
   return u.3
 }}
 {COUNTER_ENTRIES}"
@@ -291,8 +291,8 @@ fn main() -> unit {
 fn show(s.0: tobj) -> unit {
   let n.1: int = unbox s.0
   decref s.0
-  let t.2: obj = extern \"Prelude.Show Int.show\"(n.1)
-  let u.3: unit = extern Prelude.println(t.2)
+  let t.2: obj = extern \"core.Prelude.Show Int.show\"(n.1)
+  let u.3: unit = extern std.Prelude.println(t.2)
   return u.3
 }
 internal clause Cell.get fn get(e.0: cev, u.1: unit) -> tobj {

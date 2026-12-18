@@ -50,7 +50,8 @@ fn load_with_std_reads_the_given_standard_library() {
     // SAFETY: P5: 差し替えた標準ライブラリは、埋め込んだものに`extern`でない項目を足しただけである
     let session = unsafe {
         Session::load_with_std(
-            &[("Prelude.em", &prelude), eml_hir::STD[1]],
+            &[("Prelude.em", &prelude)],
+            &[eml_hir::STD[0], eml_hir::STD[1]],
             "a.em",
             "f : Int\nf = extra",
             &MemorySource(&[]),
@@ -154,7 +155,7 @@ fn a_session_registers_the_prelude_for_rendering() {
     let diagnostic =
         eml_diagnostics::Diagnostic::error(eml_diagnostics::NOT_YET_SUPPORTED, "test", label);
     let rendered = eml_diagnostics::render(&[diagnostic], session.files());
-    assert!(rendered.contains("<std>/Prelude.em"));
+    assert!(rendered.contains("<core>/Prelude.em"));
 }
 
 #[test]
@@ -166,7 +167,7 @@ fn the_prelude_alone_has_no_diagnostics() {
 fn user_module_names_leave_out_the_standard_library() {
     let source = MemorySource(&[("Util.em", "")]);
     let session = Session::load("main.em", "import Util\n", &source);
-    assert_eq!(session.module_names().next(), Some("Prelude"));
+    assert_eq!(session.module_names().next(), Some("core.Prelude"));
     assert_eq!(
         session.user_module_names().collect::<Vec<_>>(),
         ["Main", "Util"]

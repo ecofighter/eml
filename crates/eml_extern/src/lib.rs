@@ -2,8 +2,8 @@
 //! LIRとネイティブのコード生成器はこの表を引き、名前の文字列を照らし合わせない。ネイティブ化では、この表がランタイムとのABIの一覧に
 //! なる (docs/future/native.mdの「IRの層」)。
 //!
-//! 行の正式な名前は、`std/`の宣言をモジュールの正式な名前で修飾したもの (`Prelude.Int`、`Prelude.++`) である。
-//! instanceの`extern`で結ぶメソッドの行は、モジュール、クラス、型、メソッドの名前を並べた`Prelude.Eq Int.==`の
+//! 行の正式な名前は、`std/`の宣言をモジュールの正式な名前で修飾したもの (`core.Prelude.Int`、`core.Prelude.++`) である。
+//! instanceの`extern`で結ぶメソッドの行は、モジュール、クラス、型、メソッドの名前を並べた`core.Prelude.Eq Int.==`の
 //! 形である。どの行も、`std/`のexternの宣言かinstanceの`extern`のちょうど1つから指されることは、`eml_hir`の
 //! 結合テストが確かめる。行のReprがstdの宣言の型のReprと同じであることは、`eml_core_ir`の結合テストが確かめる。
 //!
@@ -263,23 +263,23 @@ pub enum OpRet {
 table! {
     /// extern の型。
     pub enum ExternType: TypeRow, use {Linearity::{Lin, Unr}} {
-        Int => type_row("Prelude.Int", Unr, Repr::Int),
-        Float => type_row("Prelude.Float", Unr, Repr::Float),
-        Char => type_row("Prelude.Char", Unr, Repr::Int),
-        Byte => type_row("Prelude.Byte", Unr, Repr::Int),
-        String => type_row("Prelude.String", Unr, Repr::Obj),
-        Bytes => type_row("Prelude.Bytes", Unr, Repr::Obj),
-        Unit => type_row("Prelude.Unit", Unr, Repr::Unit),
+        Int => type_row("core.Prelude.Int", Unr, Repr::Int),
+        Float => type_row("core.Prelude.Float", Unr, Repr::Float),
+        Char => type_row("core.Prelude.Char", Unr, Repr::Int),
+        Byte => type_row("core.Prelude.Byte", Unr, Repr::Int),
+        String => type_row("core.Prelude.String", Unr, Repr::Obj),
+        Bytes => type_row("core.Prelude.Bytes", Unr, Repr::Obj),
+        Unit => type_row("core.Prelude.Unit", Unr, Repr::Unit),
         FileIn => type_row("Std.FileIn.FileIn", Lin, Repr::Obj),
         FileOut => type_row("Std.FileOut.FileOut", Lin, Repr::Obj),
         Stdin => type_row("Std.Stdin.Stdin", Lin, Repr::Obj),
         Stdout => type_row("Std.Stdout.Stdout", Lin, Repr::Obj),
         Stderr => type_row("Std.Stderr.Stderr", Lin, Repr::Obj),
         Child => type_row("Std.Proc.Child", Lin, Repr::Obj),
-        Array => generic_type_row("Prelude.Array", Unr),
-        MutArray => generic_type_row("Prelude.MutArray", Lin),
-        UnboxedArray => generic_type_row("Prelude.UnboxedArray", Unr),
-        MutUnboxedArray => generic_type_row("Prelude.MutUnboxedArray", Lin),
+        Array => generic_type_row("core.Prelude.Array", Unr),
+        MutArray => generic_type_row("core.Prelude.MutArray", Lin),
+        UnboxedArray => generic_type_row("core.Prelude.UnboxedArray", Unr),
+        MutUnboxedArray => generic_type_row("core.Prelude.MutUnboxedArray", Lin),
         // 登録表の添字の即値と、タスクのハンドルを中身に持つ `Foreign` (docs/spec/stdlib.md の「`Std.Async`」)
         Cell => type_row("Std.Async.Cell", Unr, Repr::Int),
         Task => generic_type_row("Std.Async.Task", Lin),
@@ -387,11 +387,11 @@ table! {
     /// だけが handle する。表の行は名前と多重度を持つ (docs/spec/effects.md の「組み込みの `IO`」「組み込みの `Panic`」)。
     pub enum ExternEffect: EffectRow {
         Io => EffectRow {
-            name: "Prelude.IO",
+            name: "std.Prelude.IO",
             multiplicity: EffectMultiplicity::Once,
         },
         Panic => EffectRow {
-            name: "Prelude.Panic",
+            name: "core.Prelude.Panic",
             multiplicity: EffectMultiplicity::Never,
         },
     }
@@ -414,7 +414,7 @@ table! {
     /// externの関数。表の行は宣言の順に並び、`Extern::ALL`の添字は`*self as usize`と同じである。コード生成は
     /// これを行の番号に使う。
     pub enum Extern: FunctionRow<'static>, use {Mark::{Lin, Poly, Unr}, Repr::{Enum, Float, Int, Obj, TObj, Unit}} {
-        Println => row("Prelude.println", &[Obj], Unit, Purity::Effectful),
+        Println => row("std.Prelude.println", &[Obj], Unit, Purity::Effectful),
         Open => kinded(
             "Std.FileIn.open",
             &[Obj],
@@ -501,88 +501,88 @@ table! {
             Unr,
             Purity::Effectful,
         ),
-        IntShow => row("Prelude.Show Int.show", &[Int], Obj, Purity::Pure),
-        IntNeg => row("Prelude.Num Int.negate", &[Int], Int, Purity::Panics),
-        IntAdd => row("Prelude.Num Int.+", &[Int, Int], Int, Purity::Panics),
-        IntSub => row("Prelude.Num Int.-", &[Int, Int], Int, Purity::Panics),
-        IntMul => row("Prelude.Num Int.*", &[Int, Int], Int, Purity::Panics),
-        IntDiv => row("Prelude.Div Int./", &[Int, Int], Int, Purity::Panics),
-        IntMod => row("Prelude.Div Int.%", &[Int, Int], Int, Purity::Panics),
-        IntEq => row("Prelude.Eq Int.==", &[Int, Int], Enum, Purity::Pure),
-        IntNe => row("Prelude.Eq Int.!=", &[Int, Int], Enum, Purity::Pure),
-        IntCompare => row("Prelude.Ord Int.compare", &[Int, Int], Enum, Purity::Pure),
-        IntLt => row("Prelude.Ord Int.<", &[Int, Int], Enum, Purity::Pure),
-        IntLe => row("Prelude.Ord Int.<=", &[Int, Int], Enum, Purity::Pure),
-        IntGt => row("Prelude.Ord Int.>", &[Int, Int], Enum, Purity::Pure),
-        IntGe => row("Prelude.Ord Int.>=", &[Int, Int], Enum, Purity::Pure),
-        CharEq => row("Prelude.Eq Char.==", &[Int, Int], Enum, Purity::Pure),
-        CharNe => row("Prelude.Eq Char.!=", &[Int, Int], Enum, Purity::Pure),
-        CharCompare => row("Prelude.Ord Char.compare", &[Int, Int], Enum, Purity::Pure),
-        CharLt => row("Prelude.Ord Char.<", &[Int, Int], Enum, Purity::Pure),
-        CharLe => row("Prelude.Ord Char.<=", &[Int, Int], Enum, Purity::Pure),
-        CharGt => row("Prelude.Ord Char.>", &[Int, Int], Enum, Purity::Pure),
-        CharGe => row("Prelude.Ord Char.>=", &[Int, Int], Enum, Purity::Pure),
+        IntShow => row("core.Prelude.Show Int.show", &[Int], Obj, Purity::Pure),
+        IntNeg => row("core.Prelude.Num Int.negate", &[Int], Int, Purity::Panics),
+        IntAdd => row("core.Prelude.Num Int.+", &[Int, Int], Int, Purity::Panics),
+        IntSub => row("core.Prelude.Num Int.-", &[Int, Int], Int, Purity::Panics),
+        IntMul => row("core.Prelude.Num Int.*", &[Int, Int], Int, Purity::Panics),
+        IntDiv => row("core.Prelude.Div Int./", &[Int, Int], Int, Purity::Panics),
+        IntMod => row("core.Prelude.Div Int.%", &[Int, Int], Int, Purity::Panics),
+        IntEq => row("core.Prelude.Eq Int.==", &[Int, Int], Enum, Purity::Pure),
+        IntNe => row("core.Prelude.Eq Int.!=", &[Int, Int], Enum, Purity::Pure),
+        IntCompare => row("core.Prelude.Ord Int.compare", &[Int, Int], Enum, Purity::Pure),
+        IntLt => row("core.Prelude.Ord Int.<", &[Int, Int], Enum, Purity::Pure),
+        IntLe => row("core.Prelude.Ord Int.<=", &[Int, Int], Enum, Purity::Pure),
+        IntGt => row("core.Prelude.Ord Int.>", &[Int, Int], Enum, Purity::Pure),
+        IntGe => row("core.Prelude.Ord Int.>=", &[Int, Int], Enum, Purity::Pure),
+        CharEq => row("core.Prelude.Eq Char.==", &[Int, Int], Enum, Purity::Pure),
+        CharNe => row("core.Prelude.Eq Char.!=", &[Int, Int], Enum, Purity::Pure),
+        CharCompare => row("core.Prelude.Ord Char.compare", &[Int, Int], Enum, Purity::Pure),
+        CharLt => row("core.Prelude.Ord Char.<", &[Int, Int], Enum, Purity::Pure),
+        CharLe => row("core.Prelude.Ord Char.<=", &[Int, Int], Enum, Purity::Pure),
+        CharGt => row("core.Prelude.Ord Char.>", &[Int, Int], Enum, Purity::Pure),
+        CharGe => row("core.Prelude.Ord Char.>=", &[Int, Int], Enum, Purity::Pure),
         CharToInt => row("Std.Char.to_int", &[Int], Int, Purity::Pure),
         // スカラー値でない `Int` は `Panic` である
         CharOfInt => row("Std.Char.of_int", &[Int], Int, Purity::Panics),
         // Latin-1。0 から 255 はどれもスカラー値なので失敗しない
         CharOfByte => row("Std.Char.of_byte", &[Int], Int, Purity::Pure),
-        CharShow => row("Prelude.Show Char.show", &[Int], Obj, Purity::Pure),
-        CharDisplay => row("Prelude.Show Char.display", &[Int], Obj, Purity::Pure),
-        ByteEq => row("Prelude.Eq Byte.==", &[Int, Int], Enum, Purity::Pure),
-        ByteNe => row("Prelude.Eq Byte.!=", &[Int, Int], Enum, Purity::Pure),
-        ByteCompare => row("Prelude.Ord Byte.compare", &[Int, Int], Enum, Purity::Pure),
-        ByteLt => row("Prelude.Ord Byte.<", &[Int, Int], Enum, Purity::Pure),
-        ByteLe => row("Prelude.Ord Byte.<=", &[Int, Int], Enum, Purity::Pure),
-        ByteGt => row("Prelude.Ord Byte.>", &[Int, Int], Enum, Purity::Pure),
-        ByteGe => row("Prelude.Ord Byte.>=", &[Int, Int], Enum, Purity::Pure),
-        ByteNeg => row("Prelude.Num Byte.negate", &[Int], Int, Purity::Panics),
-        ByteAdd => row("Prelude.Num Byte.+", &[Int, Int], Int, Purity::Panics),
-        ByteSub => row("Prelude.Num Byte.-", &[Int, Int], Int, Purity::Panics),
-        ByteMul => row("Prelude.Num Byte.*", &[Int, Int], Int, Purity::Panics),
-        ByteDiv => row("Prelude.Div Byte./", &[Int, Int], Int, Purity::Panics),
-        ByteMod => row("Prelude.Div Byte.%", &[Int, Int], Int, Purity::Panics),
-        ByteDisplay => row("Prelude.Show Byte.display", &[Int], Obj, Purity::Pure),
+        CharShow => row("core.Prelude.Show Char.show", &[Int], Obj, Purity::Pure),
+        CharDisplay => row("core.Prelude.Show Char.display", &[Int], Obj, Purity::Pure),
+        ByteEq => row("core.Prelude.Eq Byte.==", &[Int, Int], Enum, Purity::Pure),
+        ByteNe => row("core.Prelude.Eq Byte.!=", &[Int, Int], Enum, Purity::Pure),
+        ByteCompare => row("core.Prelude.Ord Byte.compare", &[Int, Int], Enum, Purity::Pure),
+        ByteLt => row("core.Prelude.Ord Byte.<", &[Int, Int], Enum, Purity::Pure),
+        ByteLe => row("core.Prelude.Ord Byte.<=", &[Int, Int], Enum, Purity::Pure),
+        ByteGt => row("core.Prelude.Ord Byte.>", &[Int, Int], Enum, Purity::Pure),
+        ByteGe => row("core.Prelude.Ord Byte.>=", &[Int, Int], Enum, Purity::Pure),
+        ByteNeg => row("core.Prelude.Num Byte.negate", &[Int], Int, Purity::Panics),
+        ByteAdd => row("core.Prelude.Num Byte.+", &[Int, Int], Int, Purity::Panics),
+        ByteSub => row("core.Prelude.Num Byte.-", &[Int, Int], Int, Purity::Panics),
+        ByteMul => row("core.Prelude.Num Byte.*", &[Int, Int], Int, Purity::Panics),
+        ByteDiv => row("core.Prelude.Div Byte./", &[Int, Int], Int, Purity::Panics),
+        ByteMod => row("core.Prelude.Div Byte.%", &[Int, Int], Int, Purity::Panics),
+        ByteDisplay => row("core.Prelude.Show Byte.display", &[Int], Obj, Purity::Pure),
         ByteToInt => row("Std.Byte.to_int", &[Int], Int, Purity::Pure),
         // 0..=255 の外の `Int` は `Panic` である
         ByteOfInt => row("Std.Byte.of_int", &[Int], Int, Purity::Panics),
         ByteWrap => row("Std.Byte.wrap", &[Int], Int, Purity::Pure),
-        IntAnd => row("Prelude.Bits Int.&&&", &[Int, Int], Int, Purity::Pure),
-        IntOr => row("Prelude.Bits Int.|||", &[Int, Int], Int, Purity::Pure),
-        IntXor => row("Prelude.Bits Int.^^^", &[Int, Int], Int, Purity::Pure),
-        IntComplement => row("Prelude.Bits Int.complement", &[Int], Int, Purity::Pure),
-        IntShl => row("Prelude.Bits Int.<<<", &[Int, Int], Int, Purity::Pure),
-        IntShr => row("Prelude.Bits Int.>>>", &[Int, Int], Int, Purity::Pure),
-        ByteAnd => row("Prelude.Bits Byte.&&&", &[Int, Int], Int, Purity::Pure),
-        ByteOr => row("Prelude.Bits Byte.|||", &[Int, Int], Int, Purity::Pure),
-        ByteXor => row("Prelude.Bits Byte.^^^", &[Int, Int], Int, Purity::Pure),
+        IntAnd => row("core.Prelude.Bits Int.&&&", &[Int, Int], Int, Purity::Pure),
+        IntOr => row("core.Prelude.Bits Int.|||", &[Int, Int], Int, Purity::Pure),
+        IntXor => row("core.Prelude.Bits Int.^^^", &[Int, Int], Int, Purity::Pure),
+        IntComplement => row("core.Prelude.Bits Int.complement", &[Int], Int, Purity::Pure),
+        IntShl => row("core.Prelude.Bits Int.<<<", &[Int, Int], Int, Purity::Pure),
+        IntShr => row("core.Prelude.Bits Int.>>>", &[Int, Int], Int, Purity::Pure),
+        ByteAnd => row("core.Prelude.Bits Byte.&&&", &[Int, Int], Int, Purity::Pure),
+        ByteOr => row("core.Prelude.Bits Byte.|||", &[Int, Int], Int, Purity::Pure),
+        ByteXor => row("core.Prelude.Bits Byte.^^^", &[Int, Int], Int, Purity::Pure),
         ByteComplement => {
-            row("Prelude.Bits Byte.complement", &[Int], Int, Purity::Pure)
+            row("core.Prelude.Bits Byte.complement", &[Int], Int, Purity::Pure)
         },
-        ByteShl => row("Prelude.Bits Byte.<<<", &[Int, Int], Int, Purity::Pure),
-        ByteShr => row("Prelude.Bits Byte.>>>", &[Int, Int], Int, Purity::Pure),
+        ByteShl => row("core.Prelude.Bits Byte.<<<", &[Int, Int], Int, Purity::Pure),
+        ByteShr => row("core.Prelude.Bits Byte.>>>", &[Int, Int], Int, Purity::Pure),
         // `Float` の算術は `Panic` を起こさない。メソッドの型はクラスで1つなので `<Panic>` を持つが、行は `Pure` である
         // (docs/spec/declarations.md の「Prelude のクラス」)
-        FloatNeg => row("Prelude.Num Float.negate", &[Float], Float, Purity::Pure),
-        FloatAdd => row("Prelude.Num Float.+", &[Float, Float], Float, Purity::Pure),
-        FloatSub => row("Prelude.Num Float.-", &[Float, Float], Float, Purity::Pure),
-        FloatMul => row("Prelude.Num Float.*", &[Float, Float], Float, Purity::Pure),
-        FloatDiv => row("Prelude.Div Float./", &[Float, Float], Float, Purity::Pure),
-        FloatMod => row("Prelude.Div Float.%", &[Float, Float], Float, Purity::Pure),
-        FloatEq => row("Prelude.Eq Float.==", &[Float, Float], Enum, Purity::Pure),
-        FloatNe => row("Prelude.Eq Float.!=", &[Float, Float], Enum, Purity::Pure),
+        FloatNeg => row("core.Prelude.Num Float.negate", &[Float], Float, Purity::Pure),
+        FloatAdd => row("core.Prelude.Num Float.+", &[Float, Float], Float, Purity::Pure),
+        FloatSub => row("core.Prelude.Num Float.-", &[Float, Float], Float, Purity::Pure),
+        FloatMul => row("core.Prelude.Num Float.*", &[Float, Float], Float, Purity::Pure),
+        FloatDiv => row("core.Prelude.Div Float./", &[Float, Float], Float, Purity::Pure),
+        FloatMod => row("core.Prelude.Div Float.%", &[Float, Float], Float, Purity::Pure),
+        FloatEq => row("core.Prelude.Eq Float.==", &[Float, Float], Enum, Purity::Pure),
+        FloatNe => row("core.Prelude.Eq Float.!=", &[Float, Float], Enum, Purity::Pure),
         FloatCompare => row(
-            "Prelude.Ord Float.compare",
+            "core.Prelude.Ord Float.compare",
             &[Float, Float],
             Enum,
             Purity::Pure,
         ),
-        FloatLt => row("Prelude.Ord Float.<", &[Float, Float], Enum, Purity::Pure),
-        FloatLe => row("Prelude.Ord Float.<=", &[Float, Float], Enum, Purity::Pure),
-        FloatGt => row("Prelude.Ord Float.>", &[Float, Float], Enum, Purity::Pure),
-        FloatGe => row("Prelude.Ord Float.>=", &[Float, Float], Enum, Purity::Pure),
-        FloatShow => row("Prelude.Show Float.show", &[Float], Obj, Purity::Pure),
-        FloatShowsMinus => row("Prelude.shows_minus", &[Float], Enum, Purity::Pure),
+        FloatLt => row("core.Prelude.Ord Float.<", &[Float, Float], Enum, Purity::Pure),
+        FloatLe => row("core.Prelude.Ord Float.<=", &[Float, Float], Enum, Purity::Pure),
+        FloatGt => row("core.Prelude.Ord Float.>", &[Float, Float], Enum, Purity::Pure),
+        FloatGe => row("core.Prelude.Ord Float.>=", &[Float, Float], Enum, Purity::Pure),
+        FloatShow => row("core.Prelude.Show Float.show", &[Float], Obj, Purity::Pure),
+        FloatShowsMinus => row("core.Prelude.shows_minus", &[Float], Enum, Purity::Pure),
         FloatOfInt => row("Std.Float.of_int", &[Int], Float, Purity::Pure),
         // `Int` に収まらない値は `Panic` である
         FloatTruncate => row("Std.Float.truncate", &[Float], Int, Purity::Panics),
@@ -607,19 +607,19 @@ table! {
             &[true],
             row("Std.Float.parse_raw", &[Obj], Float, Purity::Pure),
         ),
-        StrConcat => row("Prelude.++", &[Obj, Obj], Obj, Purity::Pure),
+        StrConcat => row("core.Prelude.++", &[Obj, Obj], Obj, Purity::Pure),
         StrEq => borrowing(
             &[true, true],
-            row("Prelude.Eq String.==", &[Obj, Obj], Enum, Purity::Pure),
+            row("core.Prelude.Eq String.==", &[Obj, Obj], Enum, Purity::Pure),
         ),
         StrNe => borrowing(
             &[true, true],
-            row("Prelude.Eq String.!=", &[Obj, Obj], Enum, Purity::Pure),
+            row("core.Prelude.Eq String.!=", &[Obj, Obj], Enum, Purity::Pure),
         ),
         StrCompare => borrowing(
             &[true, true],
             row(
-                "Prelude.Ord String.compare",
+                "core.Prelude.Ord String.compare",
                 &[Obj, Obj],
                 Enum,
                 Purity::Pure,
@@ -627,11 +627,11 @@ table! {
         ),
         StrShow => borrowing(
             &[true],
-            row("Prelude.Show String.show", &[Obj], Obj, Purity::Pure),
+            row("core.Prelude.Show String.show", &[Obj], Obj, Purity::Pure),
         ),
-        BoolEq => row("Prelude.Eq Bool.==", &[Enum, Enum], Enum, Purity::Pure),
-        BoolNe => row("Prelude.Eq Bool.!=", &[Enum, Enum], Enum, Purity::Pure),
-        Eprintln => row("Prelude.eprintln", &[Obj], Unit, Purity::Effectful),
+        BoolEq => row("core.Prelude.Eq Bool.==", &[Enum, Enum], Enum, Purity::Pure),
+        BoolNe => row("core.Prelude.Eq Bool.!=", &[Enum, Enum], Enum, Purity::Pure),
+        Eprintln => row("std.Prelude.eprintln", &[Obj], Unit, Purity::Effectful),
         StrByteLength => borrowing(
             &[true],
             row("Std.String.byte_length", &[Obj], Int, Purity::Pure),
@@ -683,15 +683,15 @@ table! {
         BytesOfString => row("Std.Bytes.of_string", &[Obj], Obj, Purity::Pure),
         BytesEq => borrowing(
             &[true, true],
-            row("Prelude.Eq Bytes.==", &[Obj, Obj], Enum, Purity::Pure),
+            row("core.Prelude.Eq Bytes.==", &[Obj, Obj], Enum, Purity::Pure),
         ),
         BytesNe => borrowing(
             &[true, true],
-            row("Prelude.Eq Bytes.!=", &[Obj, Obj], Enum, Purity::Pure),
+            row("core.Prelude.Eq Bytes.!=", &[Obj, Obj], Enum, Purity::Pure),
         ),
         BytesCompare => borrowing(
             &[true, true],
-            row("Prelude.Ord Bytes.compare", &[Obj, Obj], Enum, Purity::Pure),
+            row("core.Prelude.Ord Bytes.compare", &[Obj, Obj], Enum, Purity::Pure),
         ),
         BytesFindFrom => borrowing(
             &[true, false, true],
@@ -718,11 +718,11 @@ table! {
         // (docs/spec/stdlib.md の「`Bytes`」)
         ShowBytesLength => borrowing(
             &[true],
-            row("Prelude.bytes_length", &[Obj], Int, Purity::Pure),
+            row("core.Prelude.bytes_length", &[Obj], Int, Purity::Pure),
         ),
         ShowBytesGet => borrowing(
             &[false, true],
-            row("Prelude.bytes_get", &[Int, Obj], Int, Purity::Panics),
+            row("core.Prelude.bytes_get", &[Int, Obj], Int, Purity::Panics),
         ),
         StringDecode => row("Std.String.decode", &[Obj], Obj, Purity::Panics),
         EnvArgCount => row("Std.Env.arg_count", &[Unit], Int, Purity::Effectful),
@@ -1019,7 +1019,7 @@ table! {
         ),
         // 戻らないextern。実行系が実行の底まで中断する (docs/spec/native.mdの「externの失敗」)
         Exit => FunctionRow {
-            name: "Prelude.exit",
+            name: "std.Prelude.exit",
             params: &[Repr::Int],
             ret: OpRet::Never,
             param_marks: &[Mark::Unr],
@@ -1034,7 +1034,7 @@ table! {
         // いつも`IO`の失敗で終わる戻らない行。宛先には書かず、届け先は実行系が決める
         // (docs/spec/native.mdの「externの失敗」)
         FailIo => FunctionRow {
-            name: "Prelude.fail_io",
+            name: "std.Prelude.fail_io",
             params: &[Repr::Enum, Repr::Obj],
             ret: OpRet::Never,
             param_marks: &[Mark::Unr, Mark::Unr],
@@ -1049,7 +1049,7 @@ table! {
         // `exit`と同じく実行系が自分で実行し、文字列を置いて`Panic`のhandlerへ中断する
         // (docs/spec/native.mdの「externの失敗」)
         Panic => FunctionRow {
-            name: "Prelude.panic",
+            name: "core.Prelude.panic",
             params: &[Repr::Obj],
             ret: OpRet::Never,
             param_marks: &[Mark::Unr],
@@ -1294,7 +1294,7 @@ table! {
         ),
         // `var` の配列の変数の添字を、使う所で確かめる。節の中で `Panic` を起こさないためである
         // (docs/spec/core-ir.md の「`var` の変換」)
-        CheckIndex => row("Prelude.check_index", &[Int, Int], Unit, Purity::Panics),
+        CheckIndex => row("core.Prelude.check_index", &[Int, Int], Unit, Purity::Panics),
         // stdの宣言を型検査に結ぶためだけの行である。translateは呼び出しを`par`の命令にするので、
         // `Rhs::Extern`にならない (docs/spec/core-ir.mdの「`par`の呼び出し」)。`par`の命令は子の`Panic`を
         // joinの後に親で上げうる地点なので、`Panics`である (docs/spec/native.mdの「巻き戻しの地点」)
@@ -2405,7 +2405,7 @@ pub struct FunctionRow<'a> {
     /// 引数の Repr。数はシグネチャの一番外側の `->` の数と等しい。
     pub params: &'a [Repr],
     /// 結果の Repr。`Never` は戻らない extern で、`ret_mark` は読まない。データを返す行は、比べる extern、
-    /// `Std.Env.has`、`Prelude.shows_minus`、`Std.Float.can_parse` の `Bool` と、`compare` の `Ordering` である。
+    /// `Std.Env.has`、`core.Prelude.shows_minus`、`Std.Float.can_parse` の `Bool` と、`compare` の `Ordering` である。
     /// タグは決まっているので、行は配置を持たない。組は extern が作らず、`with_args` の行は translate が作る。`List`
     /// や `Option` も extern が作らず、標準ライブラリの eml が包む (docs/spec/core-ir.md の「translate の配置」)。
     pub ret: OpRet,

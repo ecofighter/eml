@@ -26,12 +26,12 @@ fn con_and_unpack_round_trip_every_field_kind() {
         "\
 layout R {{ R(int, obj, float, tobj, enum) }}
 {MAIN}fn f(n.0: int, x.1: float, c.2: enum) -> (int, float, enum, int, enum) {{
-  let s.3: obj = extern \"Prelude.Show Int.show\"(n.0)
+  let s.3: obj = extern \"core.Prelude.Show Int.show\"(n.0)
   let b.4: tobj = box n.0
   let r.5: obj = con R #0(n.0, s.3, x.1, b.4, c.2)
   unpack r.5 R #0(m.6: int, t.7: obj, y.8: float, k.9: tobj, d.10: enum)
-  let u.11: obj = extern \"Prelude.Show Int.show\"(n.0)
-  let e.12: enum = extern \"Prelude.Eq String.==\"(t.7, u.11)
+  let u.11: obj = extern \"core.Prelude.Show Int.show\"(n.0)
+  let e.12: enum = extern \"core.Prelude.Eq String.==\"(t.7, u.11)
   let j.13: int = unbox k.9
   decref u.11
   decref r.5
@@ -133,7 +133,7 @@ b2:
   let s.2: tobj = con Opt #1(n.1)
   jump b4(s.2)
 b3:
-  let t.3: obj = extern \"Prelude.Show Int.show\"(n.1)
+  let t.3: obj = extern \"core.Prelude.Show Int.show\"(n.1)
   let w.4: tobj = con Opt #2(k.0, t.3)
   jump b4(w.4)
 b4(o.5: tobj):
@@ -368,7 +368,7 @@ fn f() -> enum {{
   let s.0: obj = const \"hi\"
   let t.1: obj = const \"there\"
   let a.2: tobj = box 4611686018427387904
-  let e.3: enum = extern \"Prelude.Eq String.==\"(s.0, t.1)
+  let e.3: enum = extern \"core.Prelude.Eq String.==\"(s.0, t.1)
   decref s.0
   decref t.1
   decref a.2
@@ -415,7 +415,7 @@ fn f() -> unit {
   let s.0: obj = const \"same\"
   let a.1: tobj = box 4611686018427387904
   let c.2: tobj = box 0.25
-  let u.3: unit = extern Prelude.println(s.0)
+  let u.3: unit = extern std.Prelude.println(s.0)
   decref a.1
   decref c.2
   return u.3
@@ -434,7 +434,7 @@ fn a_function_with_constants_has_the_same_code_in_two_programs() {
                  let a.1: tobj = box {}\n  \
                  let c.2: tobj = box {i}.5\n  \
                  decref a.1\n  decref c.2\n  \
-                 let u.3: unit = extern Prelude.println(s.0)\n  \
+                 let u.3: unit = extern std.Prelude.println(s.0)\n  \
                  return u.3\n}}\n",
                 (1i64 << 62) + i
             )
@@ -478,8 +478,8 @@ b3:
   return 32
 }
 fn show(n.0: int) -> unit {
-  let s.1: obj = extern \"Prelude.Show Int.show\"(n.0)
-  let u.2: unit = extern Prelude.println(s.1)
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
+  let u.2: unit = extern std.Prelude.println(s.1)
   return u.2
 }
 fn entry$main() -> unit {
@@ -527,8 +527,8 @@ b4:
   return 4
 }
 fn show(n.0: int) -> unit {
-  let s.1: obj = extern \"Prelude.Show Int.show\"(n.0)
-  let u.2: unit = extern Prelude.println(s.1)
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
+  let u.2: unit = extern std.Prelude.println(s.1)
   return u.2
 }
 fn try(borrowed s.0: obj) -> unit {
@@ -545,7 +545,7 @@ fn entry$main() -> unit {
   let w.5: unit = call try(c.4)
   let d.6: obj = const \"b\"
   let x.7: unit = call try(d.6)
-  let e.8: obj = extern \"Prelude.++\"(a.0, d.6)
+  let e.8: obj = extern \"core.Prelude.++\"(a.0, d.6)
   let y.9: unit = call try(e.8)
   decref b.2
   decref c.4
@@ -672,7 +672,7 @@ fn keep_program(n: usize) -> String {
     text += "fn make(k.0: int) -> obj {\n";
     for i in 0..n {
         text += &format!(
-            "  let s{i}.{}: obj = extern \"Prelude.Show Int.show\"({})\n",
+            "  let s{i}.{}: obj = extern \"core.Prelude.Show Int.show\"({})\n",
             i + 1,
             1000 + i
         );
@@ -712,7 +712,7 @@ fn keep_program(n: usize) -> String {
             .filter(|&(_, &kept)| kept)
             .map(|(i, _)| {
                 format!(
-                    "  let u{i}.{}: unit = extern Prelude.println(f{i}.{})\n",
+                    "  let u{i}.{}: unit = extern std.Prelude.println(f{i}.{})\n",
                     200 + i,
                     i + 1
                 )
@@ -848,7 +848,7 @@ b1:
 b2:
   decref d.1
   let s.2: obj = const \"default\"
-  let o.3: unit = extern Prelude.println(s.2)
+  let o.3: unit = extern std.Prelude.println(s.2)
   return o.3
 }
 ";
@@ -865,13 +865,13 @@ fn a_release_keeps_one_value_in_two_fields_twice() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
 fn main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(7)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(7)
   dup s.0
   let d.1: obj = con (,) #0(s.0, s.0)
   unpack d.1 (,) #0(x.2: obj, y.3: obj)
   release d.1 (,) #0(x.2, y.3)
-  let t.4: obj = extern Prelude.++(x.2, y.3)
-  let o.5: unit = extern Prelude.println(t.4)
+  let t.4: obj = extern core.Prelude.++(x.2, y.3)
+  let o.5: unit = extern std.Prelude.println(t.4)
   return o.5
 }
 ";
@@ -885,7 +885,7 @@ fn main() -> unit {
 fn a_drop_of_a_raw_value_does_nothing() {
     let text = "\
 fn main() -> unit {
-  let n.0: int = extern \"Prelude.Num Int.+\"(1, 1)
+  let n.0: int = extern \"core.Prelude.Num Int.+\"(1, 1)
   let u.1: unit = drop n.0
   let v.2: unit = drop #2
   return v.2
@@ -903,19 +903,19 @@ fn an_int_variable_switch_matches_negative_and_wide_keys() {
         let text = format!(
             "\
 fn main() -> unit {{
-  let n.0: int = extern \"Prelude.Num Int.+\"({n}, 0)
+  let n.0: int = extern \"core.Prelude.Num Int.+\"({n}, 0)
   switch n.0 {{ -3 -> b1, 5000000000 -> b2, _ -> b3 }}
 b1:
   let s.1: obj = const \"negative\"
-  let o.2: unit = extern Prelude.println(s.1)
+  let o.2: unit = extern std.Prelude.println(s.1)
   return o.2
 b2:
   let s.3: obj = const \"wide\"
-  let o.4: unit = extern Prelude.println(s.3)
+  let o.4: unit = extern std.Prelude.println(s.3)
   return o.4
 b3:
   let s.5: obj = const \"default\"
-  let o.6: unit = extern Prelude.println(s.5)
+  let o.6: unit = extern std.Prelude.println(s.5)
   return o.6
 }}
 "
@@ -936,10 +936,10 @@ fn main() -> unit {
   let p.1: obj = con Pair #0(s.0, 2)
   unpack p.1 Pair #0(a.2: obj, n.3: int)
   dup a.2
-  let o.4: unit = extern Prelude.println(a.2)
+  let o.4: unit = extern std.Prelude.println(a.2)
   unpack p.1 Pair #0(b.5: obj, m.6: int)
   release p.1 Pair #0(b.5, _)
-  let o.7: unit = extern Prelude.println(b.5)
+  let o.7: unit = extern std.Prelude.println(b.5)
   return o.7
 }
 ";

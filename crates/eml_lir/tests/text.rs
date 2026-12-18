@@ -29,14 +29,14 @@ fn v(n: u32) -> Atom {
 }
 
 const SPEC_EXAMPLE: &str = "\
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 fn f(x.0: int) -> int {
-  let c.1: enum = extern \"Prelude.Ord Int.<\"(x.0, 10)
-  switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  let c.1: enum = extern \"core.Prelude.Ord Int.<\"(x.0, 10)
+  switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   jump b3(x.0)
 b2:
-  let t.2: int = extern \"Prelude.Num Int.+\"(x.0, 1) @\"main.em\":2:20
+  let t.2: int = extern \"core.Prelude.Num Int.+\"(x.0, 1) @\"main.em\":2:20
   jump b3(t.2)
 b3(t.3: int):
   return t.3
@@ -83,9 +83,9 @@ fn positions_are_printed_only_on_request() {
 fn paths_are_numbered_in_order_of_appearance() {
     let text = "\
 fn f(x.0: int) -> int {
-  let a.1: int = extern \"Prelude.Num Int.+\"(x.0, 1) @\"b.em\":1:1
-  let b.2: int = extern \"Prelude.Num Int.+\"(a.1, 1) @\"a.em\":3:4
-  let c.3: int = extern \"Prelude.Num Int.+\"(b.2, 1) @\"b.em\":5:6
+  let a.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 1) @\"b.em\":1:1
+  let b.2: int = extern \"core.Prelude.Num Int.+\"(a.1, 1) @\"a.em\":3:4
+  let c.3: int = extern \"core.Prelude.Num Int.+\"(b.2, 1) @\"b.em\":5:6
   return c.3
 }
 ";
@@ -240,7 +240,7 @@ fn a_dup_round_trips() {
         "\
 fn f(s.0: obj) -> obj {
   dup s.0
-  let t.1: obj = extern Prelude.++(s.0, s.0)
+  let t.1: obj = extern core.Prelude.++(s.0, s.0)
   return t.1
 }
 ",
@@ -554,7 +554,7 @@ fn an_extern_round_trips() {
     let program = round_trip(
         "\
 fn f(s.0: obj) -> unit {
-  let t.1: unit = extern Prelude.println(s.0)
+  let t.1: unit = extern std.Prelude.println(s.0)
   return t.1
 }
 ",
@@ -587,7 +587,7 @@ fn an_extern_with_a_quoted_name_round_trips() {
     let program = round_trip(
         "\
 fn f(a.0: int, b.1: int) -> enum {
-  let t.2: enum = extern \"Prelude.Eq Int.==\"(a.0, b.1)
+  let t.2: enum = extern \"core.Prelude.Eq Int.==\"(a.0, b.1)
   return t.2
 }
 ",
@@ -1058,9 +1058,9 @@ fn malformed_declarations_names_and_strings_are_errors_with_their_lines() {
             "function `f` is defined twice",
         ),
         (
-            "fn f() -> int {\n  let x.0: int = extern Prelude.nope(1)\n  return x.0\n}\n",
+            "fn f() -> int {\n  let x.0: int = extern core.Prelude.nope(1)\n  return x.0\n}\n",
             2,
-            "unknown extern `Prelude.nope`",
+            "unknown extern `core.Prelude.nope`",
         ),
         (
             "fn f() -> obj {\n  let s.0: obj = const \"abc\n  return s.0\n}\n",
@@ -1237,15 +1237,16 @@ fn g(i.0: int) -> int {
 #[test]
 fn twenty_thousand_conditions_round_trip() {
     const CONDITIONS: u32 = 20_000;
-    let mut text =
-        String::from("layout Prelude.Bool { False, True }\nfn entry$main(b.0: enum) -> unit {\n");
+    let mut text = String::from(
+        "layout core.Prelude.Bool { False, True }\nfn entry$main(b.0: enum) -> unit {\n",
+    );
     for n in 0..CONDITIONS {
         let base = 3 * n;
         if n > 0 {
             text.push_str(&format!("b{base}:\n"));
         }
         text.push_str(&format!(
-            "  switch b.0 Prelude.Bool {{ #0 -> b{}, #1 -> b{} }}\nb{}:\n  jump b{}()\nb{}:\n  jump b{}()\n",
+            "  switch b.0 core.Prelude.Bool {{ #0 -> b{}, #1 -> b{} }}\nb{}:\n  jump b{}()\nb{}:\n  jump b{}()\n",
             base + 1,
             base + 2,
             base + 1,
@@ -1266,7 +1267,7 @@ fn twenty_thousand_conditions_round_trip() {
 fn layouts_round_trip() {
     let program = round_trip(
         "\
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 layout Pair { Pair(tobj, int) }
 layout (,) { (,)(tobj, tobj) }
 layout (,,) { (,,)(tobj, tobj, tobj) }
@@ -1276,7 +1277,7 @@ fn f(p.0: obj, t.1: obj, b.2: enum) -> int {
   unpack p.0 Pair #0(x.3: tobj, n.4: int)
   unpack t.1 (,,) #0(a.5: tobj, b.6: tobj, c.7: tobj)
   let q.8: obj = con (,) #0(x.3, n.4)
-  switch b.2 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  switch b.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   return n.4
 b2:
@@ -1301,7 +1302,7 @@ b2:
 fn layouts_outside_the_table_round_trip() {
     let program = round_trip(
         "\
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 fn f(p.0: obj, b.1: tobj) -> tobj {
   unpack p.0 #1 #0(x.2: tobj)
   release p.0 #2 #0(x.2)
@@ -2256,7 +2257,7 @@ fn a_borrowed_without_a_binder_is_an_error() {
 fn a_root_round_trips() {
     let program = round_trip(
         "\
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 root root$main
 fn root$main() -> obj {
   let s.0: obj = const \"t\"
@@ -2313,7 +2314,7 @@ fn f(x.0: int, o.1: tobj) -> int {
   scope s4: std clause \"State.get\" \"Main.f\" <- @s0
   scope s5: return \"Main.f\" <- @\"main.em\":6:2
   scope s6: generated \"f$k0\" <- @s5
-  let a.2: int = extern \"Prelude.Num Int.+\"(x.0, 1) @\"main.em\":3:4
+  let a.2: int = extern \"core.Prelude.Num Int.+\"(x.0, 1) @\"main.em\":3:4
   let b.3: int = call g(a.2) @s2
   dup o.1 @\"lib/Std.em\":2:4 s1
   unpack o.1 Option #1(v.4: tobj) @s3
@@ -2442,8 +2443,8 @@ fn todays_position_trailers_read_back() {
 layout (,) { (,)(tobj, tobj) }
 fn f(a.0: tobj, b.1: tobj, s.2: obj) -> obj {
   let t.3: obj = par (,) #0(a.0, b.1) @\"main.em\":3:5
-  let u.4: unit = extern Prelude.println(s.2) @\"lib/Util.em\":7:1
-  let v.5: unit = extern Prelude.println(s.2)
+  let u.4: unit = extern std.Prelude.println(s.2) @\"lib/Util.em\":7:1
+  let v.5: unit = extern std.Prelude.println(s.2)
   return t.3
 }
 ";
@@ -2469,7 +2470,7 @@ fn f(a.0: tobj, b.1: tobj, s.2: obj) -> obj {
 fn a_position_on_line_zero_is_rejected() {
     let text = "\
 fn f(s.0: obj) -> unit {
-  let u.1: unit = extern Prelude.println(s.0) @\"main.em\":0:1
+  let u.1: unit = extern std.Prelude.println(s.0) @\"main.em\":0:1
   return u.1
 }
 ";

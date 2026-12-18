@@ -315,7 +315,7 @@ impl BodyCheck<'_, '_> {
                                     method.name
                                 ))
                             }
-                            None if self.program.origin(method.class.module).is_std() => {
+                            None if self.program.origin(method.class.module).is_builtin() => {
                                 let class = self.program.names.class(method.class);
                                 Some(if added == ["Panic"] {
                                     format!("methods of `{class}` cannot perform {added_quoted}; catch it inside the body with `try_panic`")

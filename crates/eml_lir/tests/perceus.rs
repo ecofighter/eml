@@ -26,11 +26,11 @@ fn live_in_holds_every_variable_used_later() {
     // RCの対象でない変数も入る。jumpの引数とcaseのフィールドは行き先のエントリで生きている
     let program = parse(
         "\
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 layout Option { None, Some(tobj) }
 fn f(x.0: int, o.1: tobj) -> int {
-  let c.2: enum = extern \"Prelude.Ord Int.<\"(x.0, 10)
-  switch c.2 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  let c.2: enum = extern \"core.Prelude.Ord Int.<\"(x.0, 10)
+  switch c.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   jump b4(x.0)
 b2:
@@ -57,14 +57,14 @@ b5:
 fn a_second_use_is_dupped() {
     let text = "\
 fn twice(s.0: obj) -> obj {
-  let t.1: obj = extern Prelude.++(s.0, s.0)
+  let t.1: obj = extern core.Prelude.++(s.0, s.0)
   return t.1
 }
 ";
     insta::assert_snapshot!(perceus_text(text), @"
     fn twice(s.0: obj) -> obj {
       dup s.0
-      let t.1: obj = extern Prelude.++(s.0, s.0)
+      let t.1: obj = extern core.Prelude.++(s.0, s.0)
       return t.1
     }
     ");
@@ -90,9 +90,9 @@ fn first(a.0: obj, b.1: tobj, n.2: int) -> obj {
 fn a_variable_that_dies_on_one_edge_is_released_in_that_block() {
     // `b1` は `s.1` を使わずに `b3` へ行くので、エントリで捨てる。`b2` は `s.1` を引数で渡す
     let text = "\
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 fn pick(c.0: enum, s.1: obj) -> obj {
-  switch c.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   let t.2: obj = const \"none\"
   jump b3(t.2)
@@ -103,9 +103,9 @@ b3(r.3: obj):
 }
 ";
     insta::assert_snapshot!(perceus_text(text), @r#"
-    layout Prelude.Bool { False, True }
+    layout core.Prelude.Bool { False, True }
     fn pick(c.0: enum, s.1: obj) -> obj {
-      switch c.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       decref s.1
       let t.2: obj = const "none"
@@ -121,27 +121,27 @@ b3(r.3: obj):
 #[test]
 fn an_unused_parameter_of_a_merge_block_is_released_at_its_start() {
     let text = "\
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 fn ignore(c.0: enum, s.1: obj) -> int {
-  switch c.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   jump b3(s.1)
 b2:
-  let t.2: obj = extern Prelude.++(s.1, s.1)
+  let t.2: obj = extern core.Prelude.++(s.1, s.1)
   jump b3(t.2)
 b3(r.3: obj):
   return 0
 }
 ";
     insta::assert_snapshot!(perceus_text(text), @"
-    layout Prelude.Bool { False, True }
+    layout core.Prelude.Bool { False, True }
     fn ignore(c.0: enum, s.1: obj) -> int {
-      switch c.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       jump b3(s.1)
     b2:
       dup s.1
-      let t.2: obj = extern Prelude.++(s.1, s.1)
+      let t.2: obj = extern core.Prelude.++(s.1, s.1)
       jump b3(t.2)
     b3(r.3: obj):
       decref r.3
@@ -228,7 +228,7 @@ b1:
   let e.2: obj = const \"e\"
   return e.2
 b2:
-  let t.3: obj = extern Prelude.++(s.1, s.1)
+  let t.3: obj = extern core.Prelude.++(s.1, s.1)
   return t.3
 }
 ";
@@ -243,7 +243,7 @@ b2:
     b2:
       release o.0 Option #1(s.1)
       dup s.1
-      let t.3: obj = extern Prelude.++(s.1, s.1)
+      let t.3: obj = extern core.Prelude.++(s.1, s.1)
       return t.3
     }
     "#);
@@ -291,7 +291,7 @@ fn an_unused_call_result_is_released() {
     let text = "\
 fn run(s.0: obj, n.1: int) -> int {
   let r.2: obj = call echo(s.0)
-  let m.3: int = extern \"Prelude.Num Int.+\"(n.1, 1)
+  let m.3: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
   return m.3
 }
 fn echo(s.0: obj) -> obj {
@@ -302,7 +302,7 @@ fn echo(s.0: obj) -> obj {
     fn run(s.0: obj, n.1: int) -> int {
       let r.2: obj = call echo(s.0)
       decref r.2
-      let m.3: int = extern \"Prelude.Num Int.+\"(n.1, 1)
+      let m.3: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
       return m.3
     }
     fn echo(s.0: obj) -> obj {
@@ -316,7 +316,7 @@ fn an_argument_used_after_the_call_is_dupped() {
     let text = "\
 fn around(s.0: obj) -> obj {
   let t.1: obj = call echo(s.0)
-  let u.2: obj = extern Prelude.++(t.1, s.0)
+  let u.2: obj = extern core.Prelude.++(t.1, s.0)
   return u.2
 }
 fn echo(s.0: obj) -> obj {
@@ -327,7 +327,7 @@ fn echo(s.0: obj) -> obj {
     fn around(s.0: obj) -> obj {
       dup s.0
       let t.1: obj = call echo(s.0)
-      let u.2: obj = extern Prelude.++(t.1, s.0)
+      let u.2: obj = extern core.Prelude.++(t.1, s.0)
       return u.2
     }
     fn echo(s.0: obj) -> obj {
@@ -342,7 +342,7 @@ fn a_field_passed_to_an_arm_and_used_after_it_is_dupped_before_the_jump() {
     // jump の前で複製する。`b5` のエントリで生きている `v.2` は、どちらの辺でも jump の前で `o` を解いて所有にする
     let text = "\
 layout Option { None, Some(tobj) }
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 layout (,) { (,)(tobj, tobj) }
 fn pair(o.0: tobj, c.1: enum) -> obj {
   switch o.0 Option { #0 -> b1, #1(v.2: obj) -> b2 }
@@ -350,7 +350,7 @@ b1:
   let e.3: obj = const \"none\"
   return e.3
 b2:
-  switch c.1 Prelude.Bool { #0 -> b3, #1 -> b4 }
+  switch c.1 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
 b3:
   jump b5(v.2)
 b4:
@@ -363,7 +363,7 @@ b5(x.5: obj):
 ";
     insta::assert_snapshot!(perceus_text(text), @r#"
     layout Option { None, Some(tobj) }
-    layout Prelude.Bool { False, True }
+    layout core.Prelude.Bool { False, True }
     layout (,) { (,)(tobj, tobj) }
     fn pair(o.0: tobj, c.1: enum) -> obj {
       switch o.0 Option { #0 -> b1, #1(v.2: obj) -> b2 }
@@ -372,7 +372,7 @@ b5(x.5: obj):
       let e.3: obj = const "none"
       return e.3
     b2:
-      switch c.1 Prelude.Bool { #0 -> b3, #1 -> b4 }
+      switch c.1 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b3:
       release o.0 Option #1(v.2)
       dup v.2
@@ -395,7 +395,7 @@ fn both(s.0: obj) -> obj {
   tail call join(s.0, s.0)
 }
 fn join(a.0: obj, b.1: obj) -> obj {
-  let c.2: obj = extern Prelude.++(a.0, b.1)
+  let c.2: obj = extern core.Prelude.++(a.0, b.1)
   return c.2
 }
 ";
@@ -405,7 +405,7 @@ fn join(a.0: obj, b.1: obj) -> obj {
       tail call join(s.0, s.0)
     }
     fn join(a.0: obj, b.1: obj) -> obj {
-      let c.2: obj = extern Prelude.++(a.0, b.1)
+      let c.2: obj = extern core.Prelude.++(a.0, b.1)
       return c.2
     }
     ");
@@ -417,7 +417,7 @@ fn an_unboxed_value_that_dies_is_released_after_the_unbox() {
     let text = "\
 fn f(b.0: tobj) -> int {
   let n.1: int = unbox b.0
-  let m.2: int = extern \"Prelude.Num Int.+\"(n.1, 1)
+  let m.2: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
   return m.2
 }
 ";
@@ -425,7 +425,7 @@ fn f(b.0: tobj) -> int {
     fn f(b.0: tobj) -> int {
       let n.1: int = unbox b.0
       decref b.0
-      let m.2: int = extern \"Prelude.Num Int.+\"(n.1, 1)
+      let m.2: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
       return m.2
     }
     ");
@@ -436,8 +436,8 @@ fn an_unboxed_value_used_later_is_neither_dupped_nor_released() {
     let text = "\
 fn f(b.0: tobj) -> tobj {
   let n.1: int = unbox b.0
-  let s.2: obj = extern \"Prelude.Show Int.show\"(n.1)
-  let u.3: unit = extern Prelude.println(s.2)
+  let s.2: obj = extern \"core.Prelude.Show Int.show\"(n.1)
+  let u.3: unit = extern std.Prelude.println(s.2)
   return b.0
 }
 ";
@@ -481,7 +481,7 @@ b2:
 fn twenty_thousand_conditions_are_rewritten() {
     const CONDITIONS: u32 = 20_000;
     let mut text = String::from(
-        "layout Prelude.Bool { False, True }\nfn entry$main(b.0: enum, s.1: obj) -> obj {\n",
+        "layout core.Prelude.Bool { False, True }\nfn entry$main(b.0: enum, s.1: obj) -> obj {\n",
     );
     for n in 0..CONDITIONS {
         let base = 3 * n;
@@ -489,7 +489,7 @@ fn twenty_thousand_conditions_are_rewritten() {
             text.push_str(&format!("b{base}:\n"));
         }
         text.push_str(&format!(
-            "  switch b.0 Prelude.Bool {{ #0 -> b{}, #1 -> b{} }}\nb{}:\n  jump b{}()\nb{}:\n  let t.{}: obj = const \"x\"\n  jump b{}()\n",
+            "  switch b.0 core.Prelude.Bool {{ #0 -> b{}, #1 -> b{} }}\nb{}:\n  jump b{}()\nb{}:\n  let t.{}: obj = const \"x\"\n  jump b{}()\n",
             base + 1,
             base + 2,
             base + 1,
@@ -632,14 +632,14 @@ fn an_intermediate_target_leaves_the_fields_borrowed() {
     // 決定木の途中の行き先 b2 では、後の行 (b3) が分解した値を使っても、フィールドに RC の命令を置かない
     let shown = perceus_text(
         "\
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 layout Option { None, Some(tobj) }
 fn f(o.0: tobj, c.1: enum) -> tobj {
   switch o.0 Option { #0 -> b1, #1(x.2: tobj) -> b2 }
 b1:
   return o.0
 b2:
-  switch c.1 Prelude.Bool { #0 -> b3, #1 -> b4 }
+  switch c.1 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
 b3:
   return o.0
 b4:
@@ -649,14 +649,14 @@ b4:
     );
     assert!(!shown.contains("dup x.2"), "{shown}");
     insta::assert_snapshot!(shown, @"
-    layout Prelude.Bool { False, True }
+    layout core.Prelude.Bool { False, True }
     layout Option { None, Some(tobj) }
     fn f(o.0: tobj, c.1: enum) -> tobj {
       switch o.0 Option { #0 -> b1, #1(x.2: tobj) -> b2 }
     b1:
       return o.0
     b2:
-      switch c.1 Prelude.Bool { #0 -> b3, #1 -> b4 }
+      switch c.1 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b3:
       return o.0
     b4:
@@ -744,11 +744,11 @@ fn a_field_live_at_a_join_is_owned_before_the_jump() {
     // 合流するブロックは所有だけで始まるので、行き先で生きている a.2 を、どちらの辺でも `jump` の前で所有にする
     let shown = perceus_text(
         "\
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 layout Pair { Pair(obj, obj) }
 fn f(p.0: obj, c.1: enum) -> obj {
   unpack p.0 Pair #0(a.2: obj, b.3: obj)
-  switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   jump b3(b.3)
 b2:
@@ -761,11 +761,11 @@ b3(r.5: obj):
 ",
     );
     insta::assert_snapshot!(shown, @r#"
-    layout Prelude.Bool { False, True }
+    layout core.Prelude.Bool { False, True }
     layout Pair { Pair(obj, obj) }
     fn f(p.0: obj, c.1: enum) -> obj {
       unpack p.0 Pair #0(a.2: obj, b.3: obj)
-      switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       release p.0 Pair #0(a.2, b.3)
       jump b3(b.3)
@@ -892,7 +892,7 @@ layout P { P(obj, int) }
 fn f(p.0: obj) -> obj {
   unpack p.0 P #0(a.1: obj, n.2: int)
   unpack p.0 P #0(b.3: obj, m.4: int)
-  let r.5: obj = extern Prelude.++(a.1, b.3)
+  let r.5: obj = extern core.Prelude.++(a.1, b.3)
   return r.5
 }
 ",
@@ -906,7 +906,7 @@ fn f(p.0: obj) -> obj {
       unpack p.0 P #0(b.3: obj, m.4: int)
       dup b.3
       release p.0 P #0(a.1, _)
-      let r.5: obj = extern Prelude.++(a.1, b.3)
+      let r.5: obj = extern core.Prelude.++(a.1, b.3)
       return r.5
     }
     ");
@@ -1005,9 +1005,9 @@ layout Pair { Pair(obj, obj) }
 fn f(o.0: obj, k.1: obj) -> obj {
   unpack o.0 Outer #0(c.2: obj)
   unpack c.2 Inner #0(g.3: obj, n.4: int)
-  let s.5: obj = extern Prelude.++(c.2, k.1)
+  let s.5: obj = extern core.Prelude.++(c.2, k.1)
   unpack o.0 Outer #0(c.6: obj)
-  let t.7: obj = extern Prelude.++(s.5, g.3)
+  let t.7: obj = extern core.Prelude.++(s.5, g.3)
   let q.8: obj = con Pair #0(t.7, c.2)
   return q.8
 }
@@ -1024,11 +1024,11 @@ fn f(o.0: obj, k.1: obj) -> obj {
       unpack c.2 Inner #0(g.3: obj, n.4: int)
       dup c.2
       dup c.2
-      let s.5: obj = extern Prelude.++(c.2, k.1)
+      let s.5: obj = extern core.Prelude.++(c.2, k.1)
       unpack o.0 Outer #0(c.6: obj)
       dup g.3
       decref o.0
-      let t.7: obj = extern Prelude.++(s.5, g.3)
+      let t.7: obj = extern core.Prelude.++(s.5, g.3)
       let q.8: obj = con Pair #0(t.7, c.2)
       return q.8
     }
@@ -1090,7 +1090,7 @@ fn many_live_parameters(n: usize) -> String {
     for i in 1..n {
         let var = format!("s.{}", n + i);
         text.push_str(&format!(
-            "  let {var}: obj = extern Prelude.++({acc}, a.{i})\n"
+            "  let {var}: obj = extern core.Prelude.++({acc}, a.{i})\n"
         ));
         acc = var;
     }
@@ -1125,7 +1125,7 @@ fn many_owners_resolved_one_by_one(n: usize) -> String {
     for i in 1..n {
         let var = format!("s.{}", 2 * n + i);
         text.push_str(&format!(
-            "  let {var}: obj = extern Prelude.++({acc}, x.{})\n",
+            "  let {var}: obj = extern core.Prelude.++({acc}, x.{})\n",
             n + i
         ));
         acc = var;
@@ -1296,7 +1296,7 @@ fn g(a.0: obj) -> obj {
 internal uniform from 0 fn f(p.0: (,){obj, obj}) -> obj {
   unpack p.0 (,) #0(a.1: obj, b.2: obj)
   let c.3: obj = call g(a.1)
-  let d.4: obj = extern Prelude.++(c.3, b.2)
+  let d.4: obj = extern core.Prelude.++(c.3, b.2)
   return d.4
 }
 ";
@@ -1305,7 +1305,7 @@ internal uniform from 0 fn f(p.0: (,){obj, obj}) -> obj {
       let (p.0.6: obj, p.1.7: obj) = unbox p.5 (,)
       release unboxed p.5 (,) #0(p.0.6, p.1.7)
       let c.3: obj = call g(p.0.6)
-      let d.4: obj = extern Prelude.++(c.3, p.1.7)
+      let d.4: obj = extern core.Prelude.++(c.3, p.1.7)
       return d.4
     }
     ");
@@ -1318,14 +1318,14 @@ fn a_lin_box_unboxed_before_a_switch_is_dropped_only_where_it_is_not_consumed() 
     // 名前を書く葉もない
     let text = "\
 layout Tok { Tok(int, float) }
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 fn g(n.0: int) -> int {
   return n.0
 }
 internal uniform from 2 fn f(k.0: obj, c.1: enum, u.2: unit) -> Tok{int, float} lin {
   let t.3: Tok{int, float} lin = apply k.0(1)
   unpack t.3 Tok #0(n.4: int, x.5: float)
-  switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   let m.6: int = call g(n.4)
   let s.7: Tok{int, float} lin = con Tok #0(m.6, x.5)
@@ -1339,7 +1339,7 @@ b2:
       let b.8: tobj = box 1
       let t.9: tobj lin = apply k.0(b.8)
       let (t.0.11: int, t.1.12: float) = unbox t.9 Tok
-      switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let u.13: unit = drop t.9
       let m.6: int = call g(t.0.11)
@@ -1404,11 +1404,11 @@ fn a_lin_box_whose_leaves_are_unused_is_still_dropped_on_its_path() {
     // `decref` (V1 が拒む) でなく `drop` で手放す
     let text = "\
 layout Tok { Tok(int, float) }
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 internal uniform from 2 fn f(k.0: obj, c.1: enum, u.2: unit) -> Tok{int, float} lin {
   let t.3: Tok{int, float} lin = apply k.0(1)
   unpack t.3 Tok #0(n.4: int, x.5: float)
-  switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   let s.6: Tok{int, float} lin = con Tok #0(1, 2.0)
   return s.6
@@ -1421,7 +1421,7 @@ b2:
       let b.7: tobj = box 1
       let t.8: tobj lin = apply k.0(b.7)
       let (_, _) = unbox t.8 Tok
-      switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let u.12: unit = drop t.8
       let s.9: obj lin = con Tok #0(1, 2.0)
@@ -1438,14 +1438,14 @@ fn a_lin_box_unboxed_before_a_switch_is_released_with_the_leaf_its_path_uses() {
     // そのまま返す
     let text = "\
 layout Tok { Tok(tobj, float) }
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 fn g(s.0: obj) -> int {
   return 1
 }
 internal uniform from 2 fn f(k.0: obj, c.1: enum, u.2: unit) -> Tok{obj, float} lin {
   let t.3: Tok{obj, float} lin = apply k.0(1)
   unpack t.3 Tok #0(s.4: obj, x.5: float)
-  switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   let m.6: int = call g(s.4)
   let o.7: obj = const \"x\"
@@ -1460,7 +1460,7 @@ b2:
       let b.9: tobj = box 1
       let t.10: tobj lin = apply k.0(b.9)
       let (t.0.12: obj, t.1.13: float) = unbox t.10 Tok
-      switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       release unboxed t.10 Tok #0(t.0.12, _)
       let m.6: int = call g(t.0.12)
@@ -1524,7 +1524,7 @@ fn len(borrowed s.0: obj) -> int {
 fn twice(borrowed s.0: obj) -> int {
   let a.1: int = call len(s.0)
   let b.2: int = call len(s.0)
-  let c.3: int = extern \"Prelude.Num Int.+\"(a.1, b.2)
+  let c.3: int = extern \"core.Prelude.Num Int.+\"(a.1, b.2)
   return c.3
 }
 fn unused(borrowed s.0: obj) -> int {
@@ -1543,7 +1543,7 @@ fn last(borrowed s.0: obj) -> int {
     fn twice(borrowed s.0: obj) -> int {
       let a.1: int = call len(s.0)
       let b.2: int = call len(s.0)
-      let c.3: int = extern "Prelude.Num Int.+"(a.1, b.2)
+      let c.3: int = extern "core.Prelude.Num Int.+"(a.1, b.2)
       return c.3
     }
     fn unused(borrowed s.0: obj) -> int {
@@ -1561,8 +1561,8 @@ fn a_consumed_borrowed_parameter_is_dupped_once_per_use() {
     let shown = perceus_borrowed_text(
         "\
 fn twice(borrowed s.0: obj) -> obj {
-  let t.1: obj = extern Prelude.++(s.0, s.0)
-  let u.2: obj = extern Prelude.++(s.0, t.1)
+  let t.1: obj = extern core.Prelude.++(s.0, s.0)
+  let u.2: obj = extern core.Prelude.++(s.0, t.1)
   return u.2
 }
 fn same(borrowed s.0: obj) -> obj {
@@ -1574,9 +1574,9 @@ fn same(borrowed s.0: obj) -> obj {
     fn twice(borrowed s.0: obj) -> obj {
       dup s.0
       dup s.0
-      let t.1: obj = extern Prelude.++(s.0, s.0)
+      let t.1: obj = extern core.Prelude.++(s.0, s.0)
       dup s.0
-      let u.2: obj = extern Prelude.++(s.0, t.1)
+      let u.2: obj = extern core.Prelude.++(s.0, t.1)
       return u.2
     }
     fn same(borrowed s.0: obj) -> obj {
@@ -1636,9 +1636,9 @@ fn a_borrowed_merge_parameter_is_not_owned() {
     // `dup`する
     let shown = perceus_borrowed_text(
         "\
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 fn pick(c.0: enum, borrowed s.1: obj, borrowed t.2: obj) -> int {
-  switch c.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   jump b3(s.1)
 b2:
@@ -1646,11 +1646,11 @@ b2:
 b3(borrowed u.3: obj):
   let n.4: int = extern \"Std.String.byte_length\"(u.3)
   let m.5: int = extern \"Std.String.byte_length\"(s.1)
-  let r.6: int = extern \"Prelude.Num Int.+\"(n.4, m.5)
+  let r.6: int = extern \"core.Prelude.Num Int.+\"(n.4, m.5)
   return r.6
 }
 fn own(c.0: enum, borrowed s.1: obj) -> obj {
-  switch c.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   jump b3(s.1)
 b2:
@@ -1662,9 +1662,9 @@ b3(u.3: obj):
 ",
     );
     insta::assert_snapshot!(shown, @r#"
-    layout Prelude.Bool { False, True }
+    layout core.Prelude.Bool { False, True }
     fn pick(c.0: enum, borrowed s.1: obj, borrowed t.2: obj) -> int {
-      switch c.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       jump b3(s.1)
     b2:
@@ -1672,11 +1672,11 @@ b3(u.3: obj):
     b3(borrowed u.3: obj):
       let n.4: int = extern Std.String.byte_length(u.3)
       let m.5: int = extern Std.String.byte_length(s.1)
-      let r.6: int = extern "Prelude.Num Int.+"(n.4, m.5)
+      let r.6: int = extern "core.Prelude.Num Int.+"(n.4, m.5)
       return r.6
     }
     fn own(c.0: enum, borrowed s.1: obj) -> obj {
-      switch c.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       dup s.1
       jump b3(s.1)

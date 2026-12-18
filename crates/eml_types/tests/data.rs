@@ -141,7 +141,7 @@ fn a_user_bool_hides_the_prelude_bool() {
     );
     let full = eml_test_support::full(checked.files(), &checked.diagnostics);
     assert!(
-        full.contains("expected `Prelude.Bool`, found `Main.Bool`"),
+        full.contains("expected `core.Prelude.Bool`, found `Main.Bool`"),
         "{full}"
     );
 }
@@ -153,7 +153,7 @@ fn a_user_int_hides_the_prelude_int() {
     let checked = eml_test_support::check(text);
     let full = eml_test_support::full(checked.files(), &checked.diagnostics);
     assert!(
-        full.contains("expected `Main.Int`, found `Prelude.Int`"),
+        full.contains("expected `Main.Int`, found `core.Prelude.Int`"),
         "{full}"
     );
 }

@@ -24,8 +24,9 @@ fn check_with_std_extras(prelude_extra: &str, file_in_extra: &str, text: &str) -
     );
     // 本物の `FileIn` は `String` と `Bytes` を import し、`String` は `List` を import する
     let checked = eml_test_support::check(eml_test_support::with_std(
+        &[("Prelude.em", &prelude)],
         &[
-            ("Prelude.em", &prelude),
+            ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
             ("FileIn.em", &file_in),
             eml_test_support::std_module("String.em"),
             eml_test_support::std_module("Bytes.em"),
@@ -60,7 +61,7 @@ fn a_linear_misuse_in_a_std_module_points_into_that_module() {
     E3006 `f` must be used exactly once, but it is kept alive across a call that may resume more than once
       <std>/FileIn.em "choose ()" this call may perform `choose`, a `multi` operation
       <std>/FileIn.em "f" `f` is bound here
-      <std>/Prelude.em "choose" `choose` is declared `multi` here
+      <core>/Prelude.em "choose" `choose` is declared `multi` here
     "#);
 }
 
@@ -73,7 +74,7 @@ fn a_carry_over_through_a_prelude_function_points_into_the_prelude() {
     insta::assert_snapshot!(check_with_prelude(&extra, text), @r#"
     E3006 `keep` keeps a linear value alive across a call that may resume more than once
       test.em "keep" `keep` is used here
-      <std>/Prelude.em "action ()" `x` is kept alive across this call
+      <core>/Prelude.em "action ()" `x` is kept alive across this call
     "#);
 }
 
@@ -97,7 +98,7 @@ fn a_carry_over_through_a_composition_points_into_the_prelude() {
     let shown = check_with_prelude(CHOICE, text);
     assert!(shown.starts_with("E3006 "), "{shown}");
     assert!(shown.contains("  test.em \">>\" "), "{shown}");
-    assert!(shown.contains("  <std>/Prelude.em "), "{shown}");
+    assert!(shown.contains("  <core>/Prelude.em "), "{shown}");
 }
 
 /// エントリと依存先のモジュールを検査し、推論結果と診断を並べる。
@@ -156,7 +157,7 @@ fn a_user_unit_is_told_apart_from_the_builtin_one() {
       $r#3 : Int
     ---
     E2001 9:7 mismatched types
-      9:7 expected `Main.Unit`, found `Prelude.Unit`
+      9:7 expected `Main.Unit`, found `core.Prelude.Unit`
       8:5 expected because of the signature of `f`
     ");
 }
@@ -164,26 +165,26 @@ fn a_user_unit_is_told_apart_from_the_builtin_one() {
 #[test]
 fn notes_name_builtin_types_by_their_display_names() {
     // E2004、E2006 と型の不一致の注記も、Prelude の型を表示名で書く。ユーザーが `Bool` と `Unit` を定義すると、
-    // Prelude のほうは `Prelude.Bool` と `Prelude.Unit` になる
+    // Prelude のほうは `core.Prelude.Bool` と `core.Prelude.Unit` になる
     let text = "data Bool = | Yes | No\n\ndata Unit = | U\n\nmain : Unit -> <IO> Prelude.Unit\nmain u = ()\n\ncondition : Bool -> Int\ncondition b = if b then 1 else 0\n\ncompare : Bool -> Prelude.Bool\ncompare b = b == b\n\nwithout_else : Prelude.Bool -> Prelude.Unit\nwithout_else b = if b then 1\n\nstatement : Int -> Int\nstatement n =\n  n\n  n\n\nunit_pattern : Int -> Int\nunit_pattern () = 1";
     let checked = eml_test_support::check(text);
     insta::assert_snapshot!(eml_test_support::full(checked.files(), &checked.diagnostics), @"
-    E2004 5:8 `main` must have type `Prelude.Unit -> <IO, Panic> Prelude.Unit`, with either label optional
-      5:8 found `Main.Unit -> <IO> Prelude.Unit`
+    E2004 5:8 `main` must have type `core.Prelude.Unit -> <IO, Panic> core.Prelude.Unit`, with either label optional
+      5:8 found `Main.Unit -> <IO> core.Prelude.Unit`
     E2001 9:18 mismatched types
-      9:18 expected `Prelude.Bool`, found `Main.Bool`
-      note: the condition of `if` must have type `Prelude.Bool`
+      9:18 expected `core.Prelude.Bool`, found `Main.Bool`
+      note: the condition of `if` must have type `core.Prelude.Bool`
     E2006 12:15 no instance of `Eq` for `Main.Bool`
       12:15 `==` requires `Eq Main.Bool`
     E2001 15:28 mismatched types
-      15:28 expected `Prelude.Unit`, found `Int`
-      note: an `if` without `else` must have type `Prelude.Unit`
+      15:28 expected `core.Prelude.Unit`, found `Int`
+      note: an `if` without `else` must have type `core.Prelude.Unit`
     E2001 19:3 mismatched types
-      19:3 expected `Prelude.Unit`, found `Int`
-      note: a statement that is not the last one in a block must have type `Prelude.Unit`
+      19:3 expected `core.Prelude.Unit`, found `Int`
+      note: a statement that is not the last one in a block must have type `core.Prelude.Unit`
     E2001 23:14 mismatched types
-      23:14 expected `Int`, found `Prelude.Unit`
-      note: the pattern `()` matches only `Prelude.Unit`
+      23:14 expected `Int`, found `core.Prelude.Unit`
+      note: the pattern `()` matches only `core.Prelude.Unit`
     ");
 }
 

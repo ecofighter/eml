@@ -1191,12 +1191,12 @@ fn derived_comparisons_walk_a_long_list_without_growing_the_stack_or_heap() {
         "println (show (xs == xs))\n  println (show (compare xs xs))",
     );
     assert_eq!(
-        tail_edges(&text, "Prelude.Eq List.==@[Int]"),
-        ["Prelude.Eq List.==@[Int]"]
+        tail_edges(&text, "core.Prelude.Eq List.==@[Int]"),
+        ["core.Prelude.Eq List.==@[Int]"]
     );
     assert_eq!(
-        tail_edges(&text, "Prelude.Ord List.compare@[Int]"),
-        ["Prelude.Ord List.compare@[Int]"]
+        tail_edges(&text, "core.Prelude.Ord List.compare@[Int]"),
+        ["core.Prelude.Ord List.compare@[Int]"]
     );
 }
 

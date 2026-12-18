@@ -103,8 +103,8 @@ impl Session {
         Session::new(eml_hir::load(entry_path, entry_text, source))
     }
 
-    /// 標準ライブラリを`(ファイル名, 本文)`の並びに差し替えて読む。標準ライブラリの中のitemの扱いを確かめるテストの
-    /// ためのインターフェースである。並びの条件は`eml_hir::load_with_std`と同じである。
+    /// 標準ライブラリの2つの木`core`と`std`を、それぞれ`(ファイル名, 本文)`の並びに差し替えて読む。標準ライブラリの
+    /// 中のitemの扱いを確かめるテストのためのインターフェースである。並びの条件は`eml_hir::load_with_std`と同じである。
     ///
     /// # Safety
     ///
@@ -112,12 +112,15 @@ impl Session {
     /// 差し替えることは、信頼するコードを差し替えることである。externの行は標準ライブラリのシグネチャの型の値を
     /// 受け取り、差し替えた宣言を表と比べるものはない (docs/spec/lir.mdの「エンジンの約束」)。
     pub unsafe fn load_with_std(
+        core: &[(&str, &str)],
         std: &[(&str, &str)],
         entry_path: &str,
         entry_text: &str,
         source: &dyn ModuleSource,
     ) -> Session {
-        Session::new(eml_hir::load_with_std(std, entry_path, entry_text, source))
+        Session::new(eml_hir::load_with_std(
+            core, std, entry_path, entry_text, source,
+        ))
     }
 
     /// セッションの受け付けた入力と今の入力を、入力ごとのモジュールとして読む
@@ -131,7 +134,7 @@ impl Session {
         cache: &eml_hir::ImportCache,
     ) -> (Session, eml_hir::ImportCache) {
         let (loaded, diagnostics, read) =
-            eml_hir::load_session(eml_hir::STD, inputs, file, source, cache);
+            eml_hir::load_session(eml_hir::CORE, eml_hir::STD, inputs, file, source, cache);
         (Session::new((loaded, diagnostics)), read)
     }
 
@@ -152,7 +155,7 @@ impl Session {
         self.loaded.files
     }
 
-    /// Prelude の番号。Prelude の範囲を指す診断を確かめるのに使う。
+    /// `core.Prelude`の番号。Preludeの範囲を指す診断を確かめるのに使う。
     pub fn prelude(&self) -> FileId {
         self.loaded.prelude
     }
@@ -162,7 +165,7 @@ impl Session {
         self.loaded.entry
     }
 
-    /// 読み込んだモジュールの名前。番号の順で、Prelude、エントリ (`Main`) の後に、import を幅優先でたどって見つけた順の
+    /// 読み込んだモジュールの名前。番号の順で、2つのPrelude、エントリ (`Main`) の後に、importを幅優先でたどって見つけた順の
     /// モジュールが並ぶ。
     pub fn module_names(&self) -> impl Iterator<Item = &str> {
         self.loaded

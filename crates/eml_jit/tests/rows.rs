@@ -71,14 +71,14 @@ fn the_rows_are_partitioned() {
 fn println_of_a_shown_int() {
     let text = "\
 fn entry$main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(42)
-  let u.1: unit = extern Prelude.println(s.0) @\"main.em\":1:1
-  let t.2: obj = extern \"Prelude.Show Int.show\"(-9223372036854775808)
-  let v.3: unit = extern Prelude.eprintln(t.2) @\"main.em\":2:1
-  let a.4: obj = extern \"Prelude.Show Int.show\"(-7)
-  let b.5: obj = extern \"Prelude.Show Int.show\"(8)
-  let c.6: obj = extern Prelude.++(a.4, b.5)
-  let w.7: unit = extern Prelude.println(c.6) @\"main.em\":3:1
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(42)
+  let u.1: unit = extern std.Prelude.println(s.0) @\"main.em\":1:1
+  let t.2: obj = extern \"core.Prelude.Show Int.show\"(-9223372036854775808)
+  let v.3: unit = extern std.Prelude.eprintln(t.2) @\"main.em\":2:1
+  let a.4: obj = extern \"core.Prelude.Show Int.show\"(-7)
+  let b.5: obj = extern \"core.Prelude.Show Int.show\"(8)
+  let c.6: obj = extern core.Prelude.++(a.4, b.5)
+  let w.7: unit = extern std.Prelude.println(c.6) @\"main.em\":3:1
   return w.7
 }
 ";
@@ -99,15 +99,15 @@ fn entry$main() -> unit {
 fn float_show_and_float_mod() {
     let text = "\
 fn entry$main() -> unit {
-  let x.0: float = extern \"Prelude.Div Float.%\"(7.5, 2.0)
-  let s.1: obj = extern \"Prelude.Show Float.show\"(x.0)
-  let u.2: unit = extern Prelude.println(s.1)
-  let y.3: float = extern \"Prelude.Div Float.%\"(-7.5, 2.0)
-  let t.4: obj = extern \"Prelude.Show Float.show\"(y.3)
-  let v.5: unit = extern Prelude.println(t.4)
-  let z.6: float = extern \"Prelude.Div Float.%\"(1.0, 0.0)
-  let r.7: obj = extern \"Prelude.Show Float.show\"(z.6)
-  let w.8: unit = extern Prelude.println(r.7)
+  let x.0: float = extern \"core.Prelude.Div Float.%\"(7.5, 2.0)
+  let s.1: obj = extern \"core.Prelude.Show Float.show\"(x.0)
+  let u.2: unit = extern std.Prelude.println(s.1)
+  let y.3: float = extern \"core.Prelude.Div Float.%\"(-7.5, 2.0)
+  let t.4: obj = extern \"core.Prelude.Show Float.show\"(y.3)
+  let v.5: unit = extern std.Prelude.println(t.4)
+  let z.6: float = extern \"core.Prelude.Div Float.%\"(1.0, 0.0)
+  let r.7: obj = extern \"core.Prelude.Show Float.show\"(z.6)
+  let w.8: unit = extern std.Prelude.println(r.7)
   return w.8
 }
 ";
@@ -129,37 +129,37 @@ fn entry$main() -> unit {
 fn string_rows_borrow_their_arguments() {
     // `show`、`==`、`compare`は文字列を借りるので、呼び出しの後も同じ語をまた使える
     let text = "\
-layout Prelude.Bool { False, True }
-layout Prelude.Ordering { LT, EQ, GT }
+layout core.Prelude.Bool { False, True }
+layout core.Prelude.Ordering { LT, EQ, GT }
 fn entry$main() -> unit {
-  let a.0: obj = extern \"Prelude.Show Int.show\"(12)
-  let b.1: obj = extern \"Prelude.Show Int.show\"(3)
-  let q.2: obj = extern \"Prelude.Show String.show\"(a.0)
-  let u.3: unit = extern Prelude.println(q.2)
-  let e.4: enum = extern \"Prelude.Eq String.==\"(a.0, b.1)
-  switch e.4 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  let a.0: obj = extern \"core.Prelude.Show Int.show\"(12)
+  let b.1: obj = extern \"core.Prelude.Show Int.show\"(3)
+  let q.2: obj = extern \"core.Prelude.Show String.show\"(a.0)
+  let u.3: unit = extern std.Prelude.println(q.2)
+  let e.4: enum = extern \"core.Prelude.Eq String.==\"(a.0, b.1)
+  switch e.4 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
-  let c.5: enum = extern \"Prelude.Ord String.compare\"(a.0, b.1)
-  switch c.5 Prelude.Ordering { #0 -> b3, #1 -> b4, #2 -> b5 }
+  let c.5: enum = extern \"core.Prelude.Ord String.compare\"(a.0, b.1)
+  switch c.5 core.Prelude.Ordering { #0 -> b3, #1 -> b4, #2 -> b5 }
 b2:
-  let n.6: obj = extern \"Prelude.Show Int.show\"(0)
-  let v.7: unit = extern Prelude.println(n.6)
+  let n.6: obj = extern \"core.Prelude.Show Int.show\"(0)
+  let v.7: unit = extern std.Prelude.println(n.6)
   jump b6()
 b3:
-  let n.8: obj = extern \"Prelude.Show Int.show\"(-1)
-  let v.9: unit = extern Prelude.println(n.8)
+  let n.8: obj = extern \"core.Prelude.Show Int.show\"(-1)
+  let v.9: unit = extern std.Prelude.println(n.8)
   jump b6()
 b4:
-  let n.10: obj = extern \"Prelude.Show Int.show\"(2)
-  let v.11: unit = extern Prelude.println(n.10)
+  let n.10: obj = extern \"core.Prelude.Show Int.show\"(2)
+  let v.11: unit = extern std.Prelude.println(n.10)
   jump b6()
 b5:
-  let n.12: obj = extern \"Prelude.Show Int.show\"(1)
-  let v.13: unit = extern Prelude.println(n.12)
+  let n.12: obj = extern \"core.Prelude.Show Int.show\"(1)
+  let v.13: unit = extern std.Prelude.println(n.12)
   jump b6()
 b6:
-  let s.14: obj = extern Prelude.++(a.0, b.1)
-  let w.15: unit = extern Prelude.println(s.14)
+  let s.14: obj = extern core.Prelude.++(a.0, b.1)
+  let w.15: unit = extern std.Prelude.println(s.14)
   return w.15
 }
 ";
@@ -180,11 +180,11 @@ b6:
 /// 失敗しうる行と戻らない行を持つ関数。
 const SAME: &str = "\
 fn f(n.0: int) -> unit {
-  let s.1: obj = extern \"Prelude.Show Int.show\"(n.0)
-  let t.2: obj = extern \"Prelude.Show Int.show\"(n.0)
-  let u.3: unit = extern Prelude.println(s.1) @\"f.em\":1:1
-  let z.4: unit = extern Prelude.exit(n.0)
-  let v.5: unit = extern Prelude.println(t.2) @\"f.em\":2:1
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
+  let t.2: obj = extern \"core.Prelude.Show Int.show\"(n.0)
+  let u.3: unit = extern std.Prelude.println(s.1) @\"f.em\":1:1
+  let z.4: unit = extern std.Prelude.exit(n.0)
+  let v.5: unit = extern std.Prelude.println(t.2) @\"f.em\":2:1
   return v.5
 }
 ";
@@ -199,8 +199,8 @@ fn the_same_function_has_the_same_code_in_two_programs() {
             let line = i + 1;
             format!(
                 "fn g{i}(n.0: int) -> unit {{\n  \
-                 let s.1: obj = extern \"Prelude.Show Int.show\"(n.0)\n  \
-                 let u.2: unit = extern Prelude.println(s.1) @\"g{i}.em\":{line}:1\n  \
+                 let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)\n  \
+                 let u.2: unit = extern std.Prelude.println(s.1) @\"g{i}.em\":{line}:1\n  \
                  return u.2\n}}\n"
             )
         })
@@ -353,10 +353,10 @@ mod fatal {
     fn an_overflow_reports_its_position() {
         let text = "\
 fn entry$main() -> unit {
-  let n.0: int = extern \"Prelude.Num Int.+\"(9223372036854775806, 1) @\"main.em\":2:3
-  let m.1: int = extern \"Prelude.Num Int.+\"(n.0, 1) @\"main.em\":3:7
-  let s.2: obj = extern \"Prelude.Show Int.show\"(m.1)
-  let u.3: unit = extern Prelude.println(s.2)
+  let n.0: int = extern \"core.Prelude.Num Int.+\"(9223372036854775806, 1) @\"main.em\":2:3
+  let m.1: int = extern \"core.Prelude.Num Int.+\"(n.0, 1) @\"main.em\":3:7
+  let s.2: obj = extern \"core.Prelude.Show Int.show\"(m.1)
+  let u.3: unit = extern std.Prelude.println(s.2)
   return u.3
 }
 ";
@@ -373,7 +373,7 @@ fn entry$main() -> unit {
     fn a_fault_without_a_position_names_the_function() {
         let text = "\
 fn f(a.0: int, b.1: int) -> int {
-  let q.2: int = extern \"Prelude.Div Int./\"(a.0, b.1)
+  let q.2: int = extern \"core.Prelude.Div Int./\"(a.0, b.1)
   return q.2
 }
 fn entry$main() -> unit {
@@ -393,15 +393,15 @@ fn entry$main() -> unit {
         // 確かめるのは誤りだけである
         let text = "\
 fn f(n.0: int) -> int {
-  let s.1: obj = extern \"Prelude.Show Int.show\"(n.0)
-  let m.2: int = extern \"Prelude.Num Int.*\"(n.0, n.0) @\"f.em\":4:9
-  let u.3: unit = extern Prelude.println(s.1)
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
+  let m.2: int = extern \"core.Prelude.Num Int.*\"(n.0, n.0) @\"f.em\":4:9
+  let u.3: unit = extern std.Prelude.println(s.1)
   return m.2
 }
 fn entry$main() -> unit {
-  let t.0: obj = extern \"Prelude.Show Int.show\"(1)
+  let t.0: obj = extern \"core.Prelude.Show Int.show\"(1)
   let m.1: int = call f(4294967296)
-  let u.2: unit = extern Prelude.println(t.0)
+  let u.2: unit = extern std.Prelude.println(t.0)
   return u.2
 }
 ";
@@ -450,10 +450,10 @@ fn entry$main() -> unit {
         let result = agree_on(
             "\
 fn entry$main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(1)
-  let t.1: obj = extern \"Prelude.Show Int.show\"(2)
-  let u.2: unit = extern Prelude.println(s.0) @\"main.em\":4:3
-  let v.3: unit = extern Prelude.println(t.1) @\"main.em\":5:3
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
+  let t.1: obj = extern \"core.Prelude.Show Int.show\"(2)
+  let u.2: unit = extern std.Prelude.println(s.0) @\"main.em\":4:3
+  let v.3: unit = extern std.Prelude.println(t.1) @\"main.em\":5:3
   return v.3
 }
 ",

@@ -30,7 +30,7 @@ fn entry$main() -> unit {
   let h.1: obj lin = extern M.make(a.0) @\"main.em\":2:3
   let u.2: unit = drop h.1
   let s.3: obj = const \"hello\"
-  let u.4: unit = extern Prelude.println(s.3)
+  let u.4: unit = extern std.Prelude.println(s.3)
   return u.4
 }
 ";

@@ -529,7 +529,7 @@ impl ProgramBuilder {
             .map(|&ty| self.var_info("p", hir, types, ty))
             .collect();
         let result = self.var_info("t", hir, types, result_type);
-        let std = hir.modules[op.module].origin.is_std();
+        let std = hir.modules[op.module].origin.is_builtin();
         let function = self.simple(
             name.clone(),
             true,
@@ -562,7 +562,7 @@ impl ProgramBuilder {
             .collect();
         let ctor_id = self.ctor(hir, types, ctor);
         let result = self.var_info("d", hir, types, result_type);
-        let std = hir.modules[ctor.module].origin.is_std();
+        let std = hir.modules[ctor.module].origin.is_builtin();
         let function = self.simple(
             name.clone(),
             false,

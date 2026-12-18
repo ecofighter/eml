@@ -32,6 +32,7 @@ fn sources(root: &Path) -> Vec<PathBuf> {
     .collect::<Vec<_>>();
     let mut dirs = vec![
         root.join("bench"),
+        root.join("core"),
         root.join("crates"),
         root.join("docs"),
         root.join("nix"),

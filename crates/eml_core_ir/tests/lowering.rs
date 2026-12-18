@@ -130,7 +130,7 @@ effect State { get(unit) -> tobj, put(tobj) -> unit }
 fn entry$main() -> unit {
   let t.0: tobj = call f(())
   let s.1: obj = const \"x\"
-  let u.2: unit = extern Prelude.println(s.1) @\"lib/Util.em\":3:7
+  let u.2: unit = extern std.Prelude.println(s.1) @\"lib/Util.em\":3:7
   return u.2
 }
 internal yields fn f(p.0: unit) -> tobj {

@@ -127,6 +127,7 @@ pub fn lower(def_map: &DefMap, modules: &[LoadedModule]) -> (Program, Vec<Diagno
         Program {
             modules: arena,
             prelude: def_map.prelude(),
+            std_prelude: def_map.std_prelude(),
             entry: def_map.entry(),
             lang,
             externs: def_map.externs().clone(),
@@ -477,7 +478,7 @@ impl<'a> ItemLowering<'a> {
         Some(CLink { os, library })
     }
 
-    /// extern の宣言が指す表の行。標準ライブラリでは正式な名前 (`Prelude.++`) で表を引き、ない名前は `std/` の誤りなので
+    /// extern の宣言が指す表の行。標準ライブラリでは正式な名前 (`core.Prelude.++`) で表を引き、ない名前は `std/` の誤りなので
     /// panic する。ユーザーのモジュールでは E1033 を出して `None` にする。宣言は extern として読むので、E1005 や E1025 は
     /// 重ねない。
     fn extern_row<T>(
@@ -487,7 +488,7 @@ impl<'a> ItemLowering<'a> {
         from_name: impl Fn(&str) -> Option<T>,
     ) -> Option<T> {
         match self.def_map.origin(self.module) {
-            ModuleOrigin::Std => {
+            ModuleOrigin::Builtin(_) => {
                 let canonical = format!("{}.{name}", self.def_map.module_name(self.module));
                 let row = from_name(&canonical)
                     .unwrap_or_else(|| panic!("`{canonical}` is not in the extern table"));

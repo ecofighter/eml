@@ -60,22 +60,22 @@ effect Fail where
 
 ## 組み込みの `IO`
 
-- `IO` は、Prelude が `pub extern effect IO where never io_failed : IOErrorKind -> String -> a` と宣言する extern のエフェクトである。操作 `io_failed` は Prelude の外から見えず、Prelude の `try_io` だけが handle する ([標準ライブラリ](stdlib.md) の「`try_io`」)。
+- `IO`は、`std.Prelude`が`pub extern effect IO where never io_failed : IOErrorKind -> String -> a`と宣言するexternのエフェクトである。操作`io_failed`は`std.Prelude`の外から見えず、`std.Prelude`の`try_io`だけがhandleする ([標準ライブラリ](stdlib.md)の「`try_io`」)。
 - `IO`を起こすのは、`IO`をrowに持つexternの関数 (`println`など) である。externの関数はhandlerを通らず、その場で実行して値を返す。ただし、`try_io`が捕まえる種類の誤りで失敗すると、実行系が`io_failed`の節のエントリを呼んで中断を始める。`exit`と`fail_io`はいつも中断を始める ([ネイティブの実行系](native.md)の「externの失敗」)。中断は継続を作らずに巻き戻しで進むので、`IO`を起こすexternの呼び出しはyieldの地点でなく ([Core IR](core-ir.md)の「IOのextern」)、`IO`はyieldしうるラベルでない ([型と Kind](types.md)の「rowの具体化の記録」)。
 - extern の関数の呼び出しは、操作の呼び出しと違って `perform` 命令にならない ([Core IR](core-ir.md))。多重度は `once` として扱う。
-- handler の節の先頭に、`IO` を起こす extern の関数の名前を書いたらエラーにする (E1009)。節の先頭の名前は、まず操作として引き、見つからないときだけ extern の関数を引く。extern のエフェクト (`IO` か `Panic`) を起こす extern の関数が見つかれば E1009 で、それ以外 (純粋な extern の関数) は E1001 である。ユーザーが定義した同名の関数は、`Prelude` の extern の関数を隠さない ([モジュールと名前解決](modules.md) の「名前の解決」)。
+- handlerの節の先頭に、`IO`を起こすexternの関数の名前を書いたらエラーにする (E1009)。節の先頭の名前は、まず操作として引き、見つからないときだけexternの関数を引く。externのエフェクト (`IO`か`Panic`) を起こすexternの関数が見つかればE1009で、それ以外 (純粋なexternの関数) はE1001である。ユーザーが定義した同名の関数は、Preludeのexternの関数を隠さない ([モジュールと名前解決](modules.md)の「名前の解決」)。
 
 `IO` を起こす extern の関数のうち、線形なファイルを扱うものは次のとおりである。ほかの標準ライブラリの関数 (`eprintln`、`Env`、`Fs.write_text`、`Proc.run` など) と、ほかの線形なハンドル (書くファイルの `FileOut`、標準のストリームの `Stdin`、`Stdout`、`Stderr`、子のプロセスの `Proc.Child`) の関数は [標準ライブラリ](stdlib.md) にある。`println` は、`Stdout` のハンドルと同じ Host の標準出力の buffer に書く ([標準ライブラリ](stdlib.md) の「`Stdout` と `Stderr`」)。
 
 | 名前 | 所属 | 型 |
 |---|---|---|
-| `println` | `Prelude` | `String -> <IO> Unit` |
+| `println` | `std.Prelude` | `String -> <IO> Unit` |
 | `open` | `FileIn` | `String -> <IO> FileIn` |
 | `read_all` | `FileIn` | `FileIn -> <IO> (String, FileIn)` |
 | `close` | `FileIn` | `FileIn -> <IO> Unit` |
 | `FileIn` | `FileIn` | extern の線形型 (`Lin`)。破棄処理は `close` |
 
-ファイルを読む操作は標準ライブラリのモジュール `FileIn` にあり、`import FileIn` を書いたモジュールで `FileIn.open` のように修飾付きで使う ([モジュールと名前解決](modules.md) の「標準ライブラリ」)。`println` は `Prelude` にある。
+ファイルを読む操作は標準ライブラリのモジュール`FileIn`にあり、`import FileIn`を書いたモジュールで`FileIn.open`のように修飾付きで使う ([モジュールと名前解決](modules.md)の「標準ライブラリ」)。`println`は`std.Prelude`にある。
 
 - `open` の相対パスは、Host の基準ディレクトリ (`file_root`。[オブジェクトモデル](object-model.md) の `StdHost` の項) から解釈する。CLI の `run` はカレントディレクトリを基準にする。絶対パスはそのまま開く。`file_root` の既定 (空のパス) はカレントディレクトリを指す。
 - `read_all` は現在の位置から最後までを UTF-8 として読み、読んだ文字列を先に、同じ `FileIn` を後に置いた組で返す。ファイルを読む関数はどれも、`FileIn` を借りて読み、結果を先に置いて `FileIn` と組にして返す (行は `FileIn` を借り、組は translate が作る。[Core IR](core-ir.md) の「組を返す extern」)。読めなかったときも `FileIn` は手放さない。1行ずつ読む `FileIn.read_line` は、std の中だけの extern の上に eml で書いた関数で、[標準ライブラリ](stdlib.md) の「`FileIn`」にある。バイト列の読み (`FileIn.read_all_bytes`、`read_line_bytes`、`read_chunk`) も同じ形で、同じ節にある。
@@ -90,7 +90,7 @@ extern のエフェクトは、型検査では普通のエフェクトと次の�
 
 ## 組み込みの `Panic`
 
-- `Panic` は、Prelude が `pub extern effect Panic where never panicked : String -> a` と宣言する extern のエフェクトである。`IO` と同じく、操作 `panicked` は Prelude の外から見えず、Prelude の `try_panic` だけが handle する ([標準ライブラリ](stdlib.md) の「`try_panic`」)。利用者は、Prelude の `panic : String -> <Panic> a` で起こし、`try_panic` で捕まえる
+- `Panic`は、`core.Prelude`が`pub extern effect Panic where never panicked : String -> a`と宣言するexternのエフェクトである。`IO`と同じく、操作`panicked`は`core.Prelude`の外から見えず、`core.Prelude`の`try_panic`だけがhandleする ([標準ライブラリ](stdlib.md)の「`try_panic`」)。利用者は、`core.Prelude`の`panic : String -> <Panic> a`で起こし、`try_panic`で捕まえる
 - `Panic` が表すのは、値と入力で決まる誤りである。整数の桁あふれとゼロ除算、文字列の範囲外の位置と文字の境界でない切り出し、範囲外のスクリプトの引数、利用者の `panic` がこれに当たる。これらを起こしうる関数は、最後の矢印の row に `Panic` を持つ。`Num` と `Div` のメソッド (`+`、`-`、`*`、`/`、`%`、前置の `-` が呼ぶ `negate`) と、extern の関数 `String.byte_at` がこれに当たる。一覧は [標準ライブラリ](stdlib.md) の「`try_panic`」の表にある。`Env.arg` の row は `<IO, Panic>` である
 - ヒープの誤り、内部の誤り、割り込み、深さと確保量の上限、標準出力への書き出しの失敗は、型に出さない。どの呼び出しでも起きうるか、起きた位置が決まらないためである
 - `panic` は、`exit` と同じく戻らない extern の関数である。結果の型は量化した型変数なので、手前で `Lin` の値を手放さなくてよい ([線形性](linearity.md) の「暗黙の後始末」)
@@ -187,7 +187,7 @@ HIR は `var` の地点ごとに合成のエフェクト `L` を1つ作る ([式
 - 呼び出し: 呼び出し先の row を `<ls | e>` とする。`ls` のラベルは、今の row の同じエフェクトのラベルと先頭から対になる。`e` が rigid なとき、エフェクト `L` ごとに見ると、`e` の手前にある今の row の `L` は、先頭の n 個が `ls` と対になり、残りの m 個が rest (`ls` と対にならずに `e` の手前に余った今の row のラベル) にある。`L` が handle できるエフェクト (extern のエフェクト以外。利用者は `IO` を handle できず、Prelude の `try_io` だけが handle する) で m が正なら、`mask` は `L` の項目 (n、m) を持つ。今の点で見える `L` の handler の並びは、不変条件により `[n 個, m 個, e の具体化の L の分]` で始まる。項目が n 個を残して続く m 個を飛ばすので、呼び出し先の中で見える `L` の handler の並びは `[n 個, e の具体化の L の分]` で始まり、これは呼び出し先の具体化した row の `L` のラベルの並びである。m が 0 なら項目はなく、今の row の `L` はすべて `ls` と対になるので、同じ並びになる。`L` が `ls` に現れなければ n = 0 で、`e` を通る `L` の操作は rest の `L` の handler をすべて飛ばし、`e` の具体化に当たる handler に届く。末尾が閉じた row なら、`ls` のラベルを今の row の同じエフェクトのラベルと前から順に対にするだけで、今の row の残りのラベルには関わらない。見える handler の並びは呼び出し先の row の `L` のラベルの並びで始まり、その後ろに外側の handler が残る。`mask` はない。末尾が推論用の変数の呼び出しは、型検査が包含を解いた後 ([型と Kind](types.md) の「呼び出しの包含を解く」)、次の3つのどれかになる。どの引数からもエフェクトが入らずに `<>` に閉じた末尾は、閉じた row と同じである。rigid な変数に決まった末尾は、rigid なときと同じく `mask` で保たれる。自由な変数のまま残った末尾 (今の row のラベルの型引数に現れる末尾や、REPL の `:type` で問い合わせた式の型に現れる末尾) は、今の row と単一化するので、余ったラベルはその変数が受け、呼び出し先の row の `L` の並びは今の row と同じになる。このときも `mask` はない。どの場合も、呼び出し先の中で、呼び出し先の具体化した row について不変条件が成り立つ。
 - `handle`: 本体の row は、扱うエフェクトのラベルを今の row の先頭に足したものである。設けた handler は、そのエフェクトの見える handler の先頭になる。
 - 節と `k` の呼び出し: `perform` は、handler まで yield してから節を呼ぶ。区間の中の `mask` の包みも継続に入り、`prompt$` が `evv` を handle の外側の `evv` に戻すので、節は handle の外側の row で動く。その場で動くすぐに再開する節も、何かを呼ぶならエントリが `evv` を handle の外側の `evv` に替えてから本体を動かすので (under)、同じ row で動く。何も呼ばない節は `evv` を読まないので、`perform` の場所の `evv` のままでも違いは見えない ([Core IR](core-ir.md) の「`perform` と節の3つの形」)。`k` の呼び出しの `mask` は、`k` の最後の矢印の row (handle の外側の row) を今の row に含めたときに、呼び出しと同じ規則で決まる。再開した区間の中から見ると、`k` の handler より外側は、呼び出し先から見た呼び出し元と同じ形になるので、呼び出しと同じ議論になる。`multi` の `k` を写して再開するときも、区間は同じなので同じである。
-- extern のエフェクト (`IO`): handler は Prelude の `try_io` だけで、`io_failed` は外から名指せない。`IO` の失敗は row の上の位置でなく、実行の時点で最も近い `try_io` に届くと定める。そのため、row の中の `IO` の数は、どの handler に届くかに関わらない。extern のエフェクトは `mask` に入れず、row の中で重なったら1つにまとめる ([型と Kind](types.md) の「推論」)。
+- externのエフェクト (`IO`): handlerは`std.Prelude`の`try_io`だけで、`io_failed`は外から名指せない。`IO`の失敗はrowの上の位置でなく、実行の時点で最も近い`try_io`に届くと定める。そのため、rowの中の`IO`の数は、どのhandlerに届くかに関わらない。externのエフェクトは`mask`に入れず、rowの中で重なったら1つにまとめる ([型とKind](types.md)の「推論」)。
 - extern のエフェクト (`Panic`): `IO` と同じく、`Panic` の失敗も row の上の位置でなく、実行の時点で最も近い `try_panic` に届くと定める。`try_io` は `IO` のラベルを残すが、`try_panic` は引数の関数の row から `Panic` を取り除く。これが健全なのは、どの `try_panic` も、その下で起きた `Panic` をすべて捕まえるためである。最も近い handler が捕まえ、`mask` は extern のエフェクトを飛ばさないので、`Panic` が `try_panic` の外へ出ることはない。
 
 `mask` の `L` の項目が飛ばす m 個の handler は、不変条件により、その呼び出しの時点で見える別々の `L` の handler である。外側の `mask` が飛ばす handler は内側の点からは見えないので、同じ継続の上の別々の `mask` の項目が飛ばす handler も、互いに別々である。どの項目も1つ以上の handler を飛ばし、空の `mask` は包みを作らないので、継続の上で `mask` の包みが残すフレームの数は handler の数以下に収まる ([LIR](lir.md) の「`evv` の不変条件」)。

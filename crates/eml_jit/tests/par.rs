@@ -18,7 +18,7 @@ use crate::common::native::{
 /// 組の構築子、`Panic`と`Fail`のエフェクト、`prompt$`とその補助の関数である。
 const PRELUDE: &str = "\
 layout (,) { (,)(tobj, tobj) }
-effect Prelude.Panic { never panicked(obj) -> never }
+effect core.Prelude.Panic { never panicked(obj) -> never }
 effect Fail { never fail(int) -> never }
 yields fn prompt$(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
   let w.3: evv = prim ev_take_evv(ev.0)
@@ -74,10 +74,10 @@ fn show_pair(t.0: tobj) -> unit {
   let m.3: int = unbox a.1
   let n.4: int = unbox b.2
   decref t.0
-  let s.5: obj = extern \"Prelude.Show Int.show\"(m.3)
-  let u.6: unit = extern Prelude.println(s.5)
-  let s.7: obj = extern \"Prelude.Show Int.show\"(n.4)
-  let u.8: unit = extern Prelude.println(s.7)
+  let s.5: obj = extern \"core.Prelude.Show Int.show\"(m.3)
+  let u.6: unit = extern std.Prelude.println(s.5)
+  let s.7: obj = extern \"core.Prelude.Show Int.show\"(n.4)
+  let u.8: unit = extern std.Prelude.println(s.7)
   return u.8
 }
 fn one(p.0: unit) -> tobj {
@@ -116,13 +116,13 @@ fn outer$clause(n.0: tobj, s.1: unit) -> tobj {
 fn try_panic(f.0: tobj, c.1: tobj) -> tobj {
   let w.2: evv = prim evv_get()
   dup w.2
-  let ev.3: ev lin = evidence Prelude.Panic(c.1, w.2) [&panicked$entry]
+  let ev.3: ev lin = evidence core.Prelude.Panic(c.1, w.2) [&panicked$entry]
   let w.5: evv = prim evv_enter(w.2, ev.3)
   let u.6: unit = prim evv_set(w.5)
   let x.7: tobj poly = yields apply f.0(()) prompt ev.3
   tail call prompt$(ev.3, &return$, x.7)
 }
-clause Prelude.Panic.panicked fn panicked$entry(e.0: cev, m.1: obj) -> obj poly {
+clause core.Prelude.Panic.panicked fn panicked$entry(e.0: cev, m.1: obj) -> obj poly {
   decref m.1
   let u.2: unit = prim yield_abort(e.0, &panicked$clause)
   let d.3: obj poly = prim dummy()
@@ -133,7 +133,7 @@ fn panicked$clause(c.0: tobj) -> tobj {
 }
 fn boom(p.0: unit) -> tobj {
   let m.1: obj = const \"boom\"
-  let r.2: tobj = extern Prelude.panic(m.1)
+  let r.2: tobj = extern core.Prelude.panic(m.1)
   return r.2
 }
 fn spin(n.0: int) -> unit {
@@ -141,7 +141,7 @@ fn spin(n.0: int) -> unit {
 b1:
   return ()
 b2:
-  let m.1: int = extern \"Prelude.Num Int.-\"(n.0, 1)
+  let m.1: int = extern \"core.Prelude.Num Int.-\"(n.0, 1)
   let u.2: unit = call spin(m.1)
   return u.2
 }
@@ -291,7 +291,7 @@ fn the_par_statement_has_a_site_row_at_its_origin() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
 fn f(g.0: tobj, a.1: int) -> obj {
-  let n.2: int = extern \"Prelude.Num Int.+\"(a.1, 1) @\"main.em\":2:3
+  let n.2: int = extern \"core.Prelude.Num Int.+\"(a.1, 1) @\"main.em\":2:3
   let t.3: obj = par (,) #0(&one, g.0) @\"main.em\":3:5
   return t.3
 }
@@ -474,14 +474,14 @@ fn main() -> unit {
   decref r.10
   let n.8: int = unbox e.7
   decref e.7
-  let s.9: obj = extern \"Prelude.Show Int.show\"(n.8)
+  let s.9: obj = extern \"core.Prelude.Show Int.show\"(n.8)
   tail call print(s.9)
 }
 fn keep(a.0: obj lin, p.1: unit) -> tobj lin {
   return a.0
 }
 fn print(s.0: obj) -> unit {
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ",
@@ -545,13 +545,13 @@ const CARRY: &str = "\
 fn try_message(f.0: tobj) -> tobj {
   let w.1: evv = prim evv_get()
   dup w.1
-  let ev.2: ev lin = evidence Prelude.Panic((), w.1) [&message$entry]
+  let ev.2: ev lin = evidence core.Prelude.Panic((), w.1) [&message$entry]
   let w.4: evv = prim evv_enter(w.1, ev.2)
   let u.5: unit = prim evv_set(w.4)
   let x.6: tobj poly = yields apply f.0(()) prompt ev.2
   tail call prompt$(ev.2, &return$, x.6)
 }
-clause Prelude.Panic.panicked fn message$entry(e.0: cev, m.1: obj) -> obj poly {
+clause core.Prelude.Panic.panicked fn message$entry(e.0: cev, m.1: obj) -> obj poly {
   let c.2: tobj = closure message$clause(m.1)
   let u.3: unit = prim yield_abort(e.0, c.2)
   let d.4: obj poly = prim dummy()
@@ -561,27 +561,27 @@ fn message$clause(m.0: obj, s.1: unit) -> tobj {
   return m.0
 }
 fn say(s.0: obj) -> unit {
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 fn loud(p.0: unit) -> tobj {
   let s.1: obj = const \"ran\"
-  let u.2: unit = extern Prelude.println(s.1)
+  let u.2: unit = extern std.Prelude.println(s.1)
   let n.3: tobj = box 2
   return n.3
 }
 fn left(p.0: unit) -> tobj {
   let m.1: obj = const \"left\"
-  let r.2: tobj = extern Prelude.panic(m.1)
+  let r.2: tobj = extern core.Prelude.panic(m.1)
   return r.2
 }
 fn right(p.0: unit) -> tobj {
   let m.1: obj = const \"right\"
-  let r.2: tobj = extern Prelude.panic(m.1)
+  let r.2: tobj = extern core.Prelude.panic(m.1)
   return r.2
 }
 fn divide(p.0: unit) -> tobj {
-  let n.1: int = extern \"Prelude.Div Int./\"(1, 0)
+  let n.1: int = extern \"core.Prelude.Div Int./\"(1, 0)
   let b.2: tobj = box n.1
   return b.2
 }
@@ -707,7 +707,7 @@ fn inner(p.0: unit) -> tobj {
 }
 fn outer(c.0: int, p.1: unit) -> tobj {
   let s.2: obj = const \"outer\"
-  let u.3: unit = extern Prelude.println(s.2)
+  let u.3: unit = extern std.Prelude.println(s.2)
   let v.4: unit = extern Std.Atomic.store(1, c.0)
   let n.5: tobj = box 3
   return n.5
@@ -863,7 +863,7 @@ fn pair(f.0: tobj, g.1: tobj) -> obj {{
   return t.2
 }}
 fn overflow(n.0: int, p.1: unit) -> tobj {{
-  let m.2: int = extern \"Prelude.Num Int.+\"(n.0, 1)
+  let m.2: int = extern \"core.Prelude.Num Int.+\"(n.0, 1)
   let b.3: tobj = box m.2
   return b.3
 }}
@@ -894,7 +894,7 @@ fn deep_right(p.0: unit) -> tobj {
 }
 fn noisy(p.0: unit) -> tobj {
   let s.1: obj = const \"left\"
-  let u.2: unit = extern Prelude.println(s.1)
+  let u.2: unit = extern std.Prelude.println(s.1)
   let n.3: tobj = box 1
   return n.3
 }
@@ -1079,7 +1079,7 @@ fn spin_tail(n.0: int) -> unit {
 b1:
   return ()
 b2:
-  let m.1: int = extern \"Prelude.Num Int.-\"(n.0, 1)
+  let m.1: int = extern \"core.Prelude.Num Int.-\"(n.0, 1)
   tail call spin_tail(m.1)
 }
 fn leaky(p.0: unit) -> tobj {
@@ -1144,7 +1144,7 @@ b1:
   tail call wait(c.0, ())
 b2:
   let s.3: obj = const \"left\"
-  let u.4: unit = extern Prelude.println(s.3)
+  let u.4: unit = extern std.Prelude.println(s.3)
   let n.5: tobj = box 1
   return n.5
 }
@@ -1185,13 +1185,13 @@ fn forever(n.0: int) -> tobj {
     fn a_child_returning_in_an_abort_is_an_internal_error() {
         let quit = "\
 fn quit(p.0: unit) -> tobj {
-  let z.1: unit = extern Prelude.exit(3)
+  let z.1: unit = extern std.Prelude.exit(3)
   let n.2: tobj = box 2
   return n.2
 }
 fn loud(p.0: unit) -> tobj {
   let s.1: obj = const \"right\"
-  let u.2: unit = extern Prelude.println(s.1)
+  let u.2: unit = extern std.Prelude.println(s.1)
   let n.3: tobj = box 2
   return n.3
 }
@@ -1225,7 +1225,7 @@ b2:
 }
 fn quit(c.0: int, p.1: unit) -> tobj {
   let u.2: unit = extern Std.Atomic.store(1, c.0)
-  let z.3: unit = extern Prelude.exit(3)
+  let z.3: unit = extern std.Prelude.exit(3)
   let n.4: tobj = box 2
   return n.4
 }
@@ -1273,7 +1273,7 @@ fn main() -> unit {
 }
 fn noisy(p.0: unit) -> tobj {
   let s.1: obj = const \"right\"
-  let u.2: unit = extern Prelude.println(s.1)
+  let u.2: unit = extern std.Prelude.println(s.1)
   let n.3: tobj = box 2
   return n.3
 }
@@ -1309,13 +1309,13 @@ fn main() -> unit {
 }
 fn loud(p.0: unit) -> tobj {
   let s.1: obj = const \"left\"
-  let u.2: unit = extern Prelude.println(s.1)
+  let u.2: unit = extern std.Prelude.println(s.1)
   let n.3: tobj = box 1
   return n.3
 }
 fn noisy(p.0: unit) -> tobj {
   let s.1: obj = const \"right\"
-  let u.2: unit = extern Prelude.println(s.1)
+  let u.2: unit = extern std.Prelude.println(s.1)
   let n.3: tobj = box 2
   return n.3
 }
@@ -1353,7 +1353,7 @@ fn spin_tail(n.0: int) -> unit {
 b1:
   return ()
 b2:
-  let m.1: int = extern \"Prelude.Num Int.-\"(n.0, 1)
+  let m.1: int = extern \"core.Prelude.Num Int.-\"(n.0, 1)
   tail call spin_tail(m.1)
 }
 fn long_one(p.0: unit) -> tobj {
@@ -1401,7 +1401,7 @@ fn inner(p.0: unit) -> tobj {
   let m.4: int = unbox a.2
   let n.5: int = unbox b.3
   decref t.1
-  let s.6: int = extern \"Prelude.Num Int.+\"(m.4, n.5)
+  let s.6: int = extern \"core.Prelude.Num Int.+\"(m.4, n.5)
   let r.7: tobj = box s.6
   return r.7
 }

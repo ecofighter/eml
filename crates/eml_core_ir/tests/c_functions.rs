@@ -43,13 +43,13 @@ main : Unit -> <IO> Unit
 main () = println (show (cos 0.0))
 ";
     insta::assert_snapshot!(core_text(text, Pass::Translate), @r#"
-    effect Prelude.IO { never io_failed(enum, obj) -> never }
-    effect Prelude.Panic { never panicked(obj) -> never }
+    effect core.Prelude.Panic { never panicked(obj) -> never }
+    effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     cfn "Main.cos" symbol "cos" pure link [linux "m"] (f64) -> f64
     fn main(p.0: unit) -> unit {
       let t.1: float = extern Main.cos(0.0)
-      let t.2: obj = extern "Prelude.Show Float.show"(t.1)
-      let t.3: unit = extern Prelude.println(t.2)
+      let t.2: obj = extern "core.Prelude.Show Float.show"(t.1)
+      let t.3: unit = extern std.Prelude.println(t.2)
       return t.3
     }
     fn entry$main() -> unit {
@@ -74,8 +74,8 @@ fn lin_arguments_come_back_in_a_tuple() {
       let t.8: unit = drop a.6
       let t.9: unit = drop s.7
       let t.10: float = extern Main.cos(0.0)
-      let t.11: obj = extern "Prelude.Show Float.show"(t.10)
-      let t.12: unit = extern Prelude.println(t.11)
+      let t.11: obj = extern "core.Prelude.Show Float.show"(t.10)
+      let t.12: unit = extern std.Prelude.println(t.11)
       return t.12
     }
     "#);

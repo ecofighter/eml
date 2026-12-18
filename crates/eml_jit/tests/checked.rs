@@ -91,19 +91,19 @@ fn f(n.0: int) -> unit {
 const TRY_PANIC: &str = "\
 fn boom(p.0: unit) -> tobj {
   let m.1: obj = const \"boom\"
-  let r.2: tobj = extern Prelude.panic(m.1)
+  let r.2: tobj = extern core.Prelude.panic(m.1)
   return r.2
 }
 fn try_panic(f.0: tobj, c.1: tobj) -> tobj {
   let w.2: evv = prim evv_get()
   dup w.2
-  let ev.3: ev lin = evidence Prelude.Panic(c.1, w.2) [&panicked$entry]
+  let ev.3: ev lin = evidence core.Prelude.Panic(c.1, w.2) [&panicked$entry]
   let w.5: evv = prim evv_enter(w.2, ev.3)
   let u.6: unit = prim evv_set(w.5)
   let x.7: tobj poly = yields apply f.0(()) prompt ev.3
   tail call prompt$(ev.3, &return$, x.7)
 }
-clause Prelude.Panic.panicked fn panicked$entry(e.0: cev, m.1: obj) -> obj poly {
+clause core.Prelude.Panic.panicked fn panicked$entry(e.0: cev, m.1: obj) -> obj poly {
   decref m.1
   let u.2: unit = prim yield_abort(e.0, &panicked$clause)
   let d.3: obj poly = prim dummy()
@@ -167,13 +167,13 @@ fn return$(r.0: tobj, s.1: unit) -> tobj {
 fn through_leaky(effects: &str, leaky: &str) -> String {
     format!(
         "\
-effect Prelude.Panic {{ never panicked(obj) -> never }}
+effect core.Prelude.Panic {{ never panicked(obj) -> never }}
 {effects}fn main() -> unit {{
   let c.0: tobj = box 0
   let r.1: tobj = call try_panic(&leaky, c.0)
   decref r.1
   let s.2: obj = const \"after\"
-  let u.3: unit = extern Prelude.println(s.2)
+  let u.3: unit = extern std.Prelude.println(s.2)
   return u.3
 }}
 {leaky}{TRY_PANIC}"
@@ -188,7 +188,7 @@ fn an_abort_through_a_refused_frame_releases_nothing() {
         "",
         "\
 fn leaky(p.0: unit) -> tobj {
-  let s.1: obj = extern \"Prelude.Show Int.show\"(7)
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(7)
   let r.2: tobj = call boom(())
   return r.2
 }
@@ -211,7 +211,7 @@ fn an_abort_through_a_marked_apply_of_a_refused_frame_releases_nothing() {
         "effect Land { land(unit) -> tobj }\n",
         "\
 yields fn leaky(p.0: unit) -> tobj {
-  let s.1: obj = extern \"Prelude.Show Int.show\"(7)
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(7)
   let w.2: evv = prim evv_get()
   let ev.3: ev lin = evidence Land((), w.2) [&land$entry]
   let x.4: tobj poly = yields apply &boom(()) prompt ev.3
@@ -240,7 +240,7 @@ fn the_counters_follow_the_statements() {
     let text = "\
 layout P { P(obj, int) }
 fn f(x.0: tobj) -> tobj {
-  let z.1: unit = extern Prelude.exit(3)
+  let z.1: unit = extern std.Prelude.exit(3)
   return x.0
 }
 fn g(x.0: obj) -> obj {
@@ -253,13 +253,13 @@ fn g(x.0: obj) -> obj {
   let w.8: float = unbox b.6
   let k.9: int = unbox a.5
   decref b.6
-  let t.10: obj = extern \"Prelude.Show Int.show\"(m.7)
+  let t.10: obj = extern \"core.Prelude.Show Int.show\"(m.7)
   let r.11: tobj = apply &f(a.5, t.10)
   decref r.11
   return d.4
 }
 fn entry$main() -> unit {
-  let a.0: obj = extern \"Prelude.Show Int.show\"(1)
+  let a.0: obj = extern \"core.Prelude.Show Int.show\"(1)
   let p.1: obj = con P #0(a.0, 2)
   let q.2: obj = call g(p.1)
   decref q.2
@@ -304,8 +304,8 @@ fn entry$main() -> unit {
   let u.7: unit = drop c.2
   let n.8: int = unbox s.5
   decref s.5
-  let t.9: obj = extern \"Prelude.Show Int.show\"(n.8)
-  let u.10: unit = extern Prelude.println(t.9)
+  let t.9: obj = extern \"core.Prelude.Show Int.show\"(n.8)
+  let u.10: unit = extern std.Prelude.println(t.9)
   return u.10
 }
 internal clause Counter.get fn get$entry(e.0: cev, u.1: unit) -> tobj {
@@ -341,8 +341,8 @@ fn entry$main() -> unit {{
   let u.6: unit = drop c.1
   let x.7: float = unbox r.4
   decref r.4
-  let t.8: obj = extern \"Prelude.Show Float.show\"(x.7)
-  let u.9: unit = extern Prelude.println(t.8)
+  let t.8: obj = extern \"core.Prelude.Show Float.show\"(x.7)
+  let u.9: unit = extern std.Prelude.println(t.8)
   return u.9
 }}
 internal clause Wide.op fn op$entry(e.0: cev, {}, f.48: float) -> tobj {{
@@ -730,7 +730,7 @@ fn main() -> unit {{
         let text = "\
 layout Box { Box(tobj) }
 fn main() -> unit {
-  let n.0: int = extern \"Prelude.Num Int.+\"(1, 2)
+  let n.0: int = extern \"core.Prelude.Num Int.+\"(1, 2)
   unpack n.0 Box #0(a.1: obj)
   return ()
 }
@@ -747,7 +747,7 @@ fn main() -> unit {
         let text = "\
 layout Box { Box(tobj) }
 fn main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(1)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
   unpack s.0 Box #0(a.1: obj)
   decref s.0
   return ()
@@ -764,7 +764,7 @@ fn main() -> unit {
         let text = "\
 layout Box { Box(tobj) }
 fn main() -> unit {
-  let n.0: int = extern \"Prelude.Num Int.+\"(1, 2)
+  let n.0: int = extern \"core.Prelude.Num Int.+\"(1, 2)
   release n.0 Box #0(n.0)
   return ()
 }
@@ -780,7 +780,7 @@ fn main() -> unit {
         let text = "\
 layout Box { Box(obj) }
 fn main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(1)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
   let b.1: tobj = con Box #0(s.0)
   let n.2: int = unbox b.1
   decref b.1

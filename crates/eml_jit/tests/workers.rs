@@ -903,7 +903,7 @@ main () =
     fn a_heap_fault_in_a_taken_child_ends_the_run() {
         let text = "\
 layout (,) { (,)(tobj, tobj) }
-effect Prelude.Panic { never panicked(obj) -> never }
+effect core.Prelude.Panic { never panicked(obj) -> never }
 fn main() -> unit {
   let t.0: obj = par (,) #0(&forever, &twice)
   decref t.0
@@ -1054,7 +1054,7 @@ main () =
             let text = format!(
                 "\
 layout (,) {{ (,)(tobj, tobj) }}
-effect Prelude.Panic {{ never panicked(obj) -> never }}
+effect core.Prelude.Panic {{ never panicked(obj) -> never }}
 fn main() -> unit {{
   let t.0: obj = par (,) #0(&{left}, &{right})
   decref t.0
@@ -1063,7 +1063,7 @@ fn main() -> unit {{
 fn early(p.0: unit) -> tobj {{
   let u.5: unit = call spin_tail(8192)
   let s.1: obj = const \"wait\"
-  let u.2: unit = extern Prelude.println(s.1)
+  let u.2: unit = extern std.Prelude.println(s.1)
   let t.3: tobj = call deep(())
   return t.3
 }}
@@ -1074,8 +1074,8 @@ fn deep(p.0: unit) -> tobj {{
 fn late(p.0: unit) -> tobj {{
   let u.5: unit = call spin_tail(8192)
   let s.1: obj = const \"gate\"
-  let u.2: unit = extern Prelude.println(s.1)
-  let n.3: int = extern \"Prelude.Div Int.%\"(1, 0)
+  let u.2: unit = extern std.Prelude.println(s.1)
+  let n.3: int = extern \"core.Prelude.Div Int.%\"(1, 0)
   let m.4: tobj = box n.3
   return m.4
 }}
@@ -1084,7 +1084,7 @@ fn spin_tail(n.0: int) -> unit {{
 b1:
   return ()
 b2:
-  let m.1: int = extern \"Prelude.Num Int.-\"(n.0, 1)
+  let m.1: int = extern \"core.Prelude.Num Int.-\"(n.0, 1)
   tail call spin_tail(m.1)
 }}
 "

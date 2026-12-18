@@ -106,7 +106,7 @@ fn unique_names(program: &Program) -> Result<(), Failure> {
     }
 }
 
-/// プログラムの`Prelude.Panic`と`Prelude.IO`が、`eml$raise`の呼ぶ決まった形の操作をちょうど1つ持つか。`panicked`は
+/// プログラムの`core.Prelude.Panic`と`std.Prelude.IO`が、`eml$raise`の呼ぶ決まった形の操作をちょうど1つ持つか。`panicked`は
 /// `obj`を、`io_failed`は`enum`と`obj`を取り、どちらも戻らない。`eml$raise`はその節を決まったシグネチャで呼ぶので、
 /// 形の違う節を呼べば未定義の動作になる (docs/spec/native.mdの「externの失敗」)。
 fn prelude_shape(program: &Program) -> Result<(), Failure> {

@@ -51,7 +51,7 @@ fn an_apply_boxes_constant_arguments_like_variables() {
     let text = "\
 fn f(c.0: tobj, n.1: int) -> int {
   let r.2: int = apply c.0(n.1, 5)
-  let s.3: int = extern \"Prelude.Num Int.+\"(r.2, 1)
+  let s.3: int = extern \"core.Prelude.Num Int.+\"(r.2, 1)
   return s.3
 }
 ";
@@ -61,7 +61,7 @@ fn f(c.0: tobj, n.1: int) -> int {
       let b.5: tobj = box 5
       let r.6: tobj = apply c.0(n.4, b.5)
       let r.2: int = unbox r.6
-      let s.3: int = extern "Prelude.Num Int.+"(r.2, 1)
+      let s.3: int = extern "core.Prelude.Num Int.+"(r.2, 1)
       return s.3
     }
     "#);
@@ -74,7 +74,7 @@ fn an_apply_converts_its_arguments_and_result() {
     let text = "\
 fn f(c.0: tobj, n.1: int) -> int {
   let r.2: int = apply c.0(n.1)
-  let s.3: int = extern \"Prelude.Num Int.+\"(r.2, 1)
+  let s.3: int = extern \"core.Prelude.Num Int.+\"(r.2, 1)
   return s.3
 }
 ";
@@ -83,7 +83,7 @@ fn f(c.0: tobj, n.1: int) -> int {
       let n.4: tobj = box n.1
       let r.5: tobj = apply c.0(n.4)
       let r.2: int = unbox r.5
-      let s.3: int = extern "Prelude.Num Int.+"(r.2, 1)
+      let s.3: int = extern "core.Prelude.Num Int.+"(r.2, 1)
       return s.3
     }
     "#);
@@ -95,23 +95,23 @@ fn a_direct_call_to_a_lambda_converts_nothing() {
     // (docs/spec/lir.md の「関数の ABI」)
     let text = "\
 internal fn main$lambda0(x.0: float) -> float {
-  let y.1: float = extern \"Prelude.Num Float.+\"(x.0, 1.0)
+  let y.1: float = extern \"core.Prelude.Num Float.+\"(x.0, 1.0)
   return y.1
 }
 fn main(x.0: float) -> float {
   let r.1: float = call main$lambda0(x.0)
-  let s.2: float = extern \"Prelude.Num Float.+\"(r.1, 2.0)
+  let s.2: float = extern \"core.Prelude.Num Float.+\"(r.1, 2.0)
   return s.2
 }
 ";
     insta::assert_snapshot!(boxing_text(text), @r#"
     internal fn main$lambda0(x.0: float) -> float {
-      let y.1: float = extern "Prelude.Num Float.+"(x.0, 1.0)
+      let y.1: float = extern "core.Prelude.Num Float.+"(x.0, 1.0)
       return y.1
     }
     fn main(x.0: float) -> float {
       let r.1: float = call main$lambda0(x.0)
-      let s.2: float = extern "Prelude.Num Float.+"(r.1, 2.0)
+      let s.2: float = extern "core.Prelude.Num Float.+"(r.1, 2.0)
       return s.2
     }
     "#);
@@ -123,16 +123,16 @@ fn a_split_boxes_only_its_uniform_positions() {
     // (docs/spec/lir.md の「関数の ABI」)
     let text = "\
 internal uniform from 2 fn g(n.0: int, x.1: int, k.2: tobj, s.3: int) -> int {
-  let t.4: int = extern \"Prelude.Num Int.+\"(n.0, x.1)
-  let r.5: int = extern \"Prelude.Num Int.+\"(t.4, s.3)
+  let t.4: int = extern \"core.Prelude.Num Int.+\"(n.0, x.1)
+  let r.5: int = extern \"core.Prelude.Num Int.+\"(t.4, s.3)
   return r.5
 }
 ";
     insta::assert_snapshot!(boxing_text(text), @r#"
     internal uniform from 2 fn g(n.0: int, x.1: int, k.2: tobj, s.6: tobj) -> tobj {
       let s.3: int = unbox s.6
-      let t.4: int = extern "Prelude.Num Int.+"(n.0, x.1)
-      let r.5: int = extern "Prelude.Num Int.+"(t.4, s.3)
+      let t.4: int = extern "core.Prelude.Num Int.+"(n.0, x.1)
+      let r.5: int = extern "core.Prelude.Num Int.+"(t.4, s.3)
       let r.7: tobj = box r.5
       return r.7
     }
@@ -330,11 +330,10 @@ fn the_uses_of_a_never_clause_binder_are_not_converted() {
 #[test]
 fn the_result_of_exit_is_not_converted() {
     // 戻らない extern の `int` の束縛を `tobj` を返す `return` に渡しても、受け直さず `box` もしない
-    let text =
-        "fn f(n.0: int) -> tobj {\n  let t.1: int = extern Prelude.exit(n.0)\n  return t.1\n}\n";
+    let text = "fn f(n.0: int) -> tobj {\n  let t.1: int = extern std.Prelude.exit(n.0)\n  return t.1\n}\n";
     insta::assert_snapshot!(function(&boxing_text(text), "f"), @"
     fn f(n.0: int) -> tobj {
-      let t.1: int = extern Prelude.exit(n.0)
+      let t.1: int = extern std.Prelude.exit(n.0)
       return t.1
     }
     ");
@@ -369,23 +368,23 @@ fn a_never_clause_function_returns_obj() {
 /// (`extern`) で使う。`both` が真なら、`b3` も `int` の位置で使う。
 fn case_field_in_branches(both: bool) -> String {
     let b3 = if both {
-        "  let s.3: int = extern \"Prelude.Num Int.+\"(y.2, 2)\n  let u.6: tobj = con Option #1(s.3)\n  return u.6\n"
+        "  let s.3: int = extern \"core.Prelude.Num Int.+\"(y.2, 2)\n  let u.6: tobj = con Option #1(s.3)\n  return u.6\n"
     } else {
         "  let u.6: tobj = con Option #1(y.2)\n  return u.6\n"
     };
     format!(
         "\
-layout Prelude.Bool {{ False, True }}
+layout core.Prelude.Bool {{ False, True }}
 layout Option {{ None, Some(tobj) }}
 fn f(o.0: tobj, c.1: enum) -> tobj {{
   switch o.0 Option {{ #0 -> b1, #1(y.2: int) -> b2 }}
 b1:
   return #0
 b2:
-  switch c.1 Prelude.Bool {{ #0 -> b3, #1 -> b4 }}
+  switch c.1 core.Prelude.Bool {{ #0 -> b3, #1 -> b4 }}
 b3:
 {b3}b4:
-  let t.4: int = extern \"Prelude.Num Int.+\"(y.2, 1)
+  let t.4: int = extern \"core.Prelude.Num Int.+\"(y.2, 1)
   let v.5: tobj = con Option #1(t.4)
   return v.5
 }}
@@ -403,13 +402,13 @@ fn a_case_field_is_unboxed_in_the_one_branch_that_uses_it_as_a_scalar() {
     b1:
       return #0
     b2:
-      switch c.1 Prelude.Bool { #0 -> b3, #1 -> b4 }
+      switch c.1 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b3:
       let u.6: tobj = con Option #1(y.7)
       return u.6
     b4:
       let y.2: int = unbox y.7
-      let t.4: int = extern \"Prelude.Num Int.+\"(y.2, 1)
+      let t.4: int = extern \"core.Prelude.Num Int.+\"(y.2, 1)
       let t.8: tobj = box t.4
       let v.5: tobj = con Option #1(t.8)
       return v.5
@@ -427,14 +426,14 @@ fn a_case_field_used_as_a_scalar_in_two_branches_is_unboxed_at_their_common_domi
       return #0
     b2:
       let y.2: int = unbox y.7
-      switch c.1 Prelude.Bool { #0 -> b3, #1 -> b4 }
+      switch c.1 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b3:
-      let s.3: int = extern \"Prelude.Num Int.+\"(y.2, 2)
+      let s.3: int = extern \"core.Prelude.Num Int.+\"(y.2, 2)
       let s.8: tobj = box s.3
       let u.6: tobj = con Option #1(s.8)
       return u.6
     b4:
-      let t.4: int = extern \"Prelude.Num Int.+\"(y.2, 1)
+      let t.4: int = extern \"core.Prelude.Num Int.+\"(y.2, 1)
       let t.9: tobj = box t.4
       let v.5: tobj = con Option #1(t.9)
       return v.5
@@ -472,16 +471,16 @@ b2:
 fn case_field_before_a_join(arg5: &str, join: &str) -> String {
     format!(
         "\
-layout Prelude.Bool {{ False, True }}
+layout core.Prelude.Bool {{ False, True }}
 layout Option {{ None, Some(tobj) }}
 fn f(o.0: tobj, c.1: enum, d.2: enum) -> int {{
   switch o.0 Option {{ #0 -> b1, #1(y.3: int) -> b2 }}
 b1:
   return 0
 b2:
-  switch c.1 Prelude.Bool {{ #0 -> b3, #1 -> b4 }}
+  switch c.1 core.Prelude.Bool {{ #0 -> b3, #1 -> b4 }}
 b3:
-  switch d.2 Prelude.Bool {{ #0 -> b5, #1 -> b6 }}
+  switch d.2 core.Prelude.Bool {{ #0 -> b5, #1 -> b6 }}
 b4:
   return 1
 b5:
@@ -489,7 +488,7 @@ b5:
 b6:
   jump b7(2)
 b7(t.4: int):
-  let r.5: int = extern \"Prelude.Num Int.+\"(t.4, {join})
+  let r.5: int = extern \"core.Prelude.Num Int.+\"(t.4, {join})
   return r.5
 }}
 "
@@ -507,10 +506,10 @@ fn a_case_field_used_after_a_join_is_unboxed_before_the_join() {
     b1:
       return 0
     b2:
-      switch c.1 Prelude.Bool { #0 -> b3, #1 -> b4 }
+      switch c.1 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b3:
       let y.3: int = unbox y.6
-      switch d.2 Prelude.Bool { #0 -> b5, #1 -> b6 }
+      switch d.2 core.Prelude.Bool { #0 -> b5, #1 -> b6 }
     b4:
       return 1
     b5:
@@ -518,7 +517,7 @@ fn a_case_field_used_after_a_join_is_unboxed_before_the_join() {
     b6:
       jump b7(2)
     b7(t.4: int):
-      let r.5: int = extern \"Prelude.Num Int.+\"(t.4, y.3)
+      let r.5: int = extern \"core.Prelude.Num Int.+\"(t.4, y.3)
       return r.5
     }
     ");
@@ -534,9 +533,9 @@ fn a_case_field_passed_as_a_jump_argument_is_unboxed_in_the_jumping_block() {
     b1:
       return 0
     b2:
-      switch c.1 Prelude.Bool { #0 -> b3, #1 -> b4 }
+      switch c.1 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b3:
-      switch d.2 Prelude.Bool { #0 -> b5, #1 -> b6 }
+      switch d.2 core.Prelude.Bool { #0 -> b5, #1 -> b6 }
     b4:
       return 1
     b5:
@@ -545,7 +544,7 @@ fn a_case_field_passed_as_a_jump_argument_is_unboxed_in_the_jumping_block() {
     b6:
       jump b7(2)
     b7(t.4: int):
-      let r.5: int = extern \"Prelude.Num Int.+\"(t.4, 1)
+      let r.5: int = extern \"core.Prelude.Num Int.+\"(t.4, 1)
       return r.5
     }
     ");
@@ -627,7 +626,7 @@ effect Put { put(obj) -> unit }
 internal uniform from 1 fn g(c.0: P{int, float}, k.1: tobj, s.2: P{int, float}) -> P{int, float} {
   unpack c.0 P #0(a.3: int, b.4: float)
   unpack s.2 P #0(x.5: int, y.6: float)
-  let n.7: int = extern \"Prelude.Num Int.+\"(a.3, x.5)
+  let n.7: int = extern \"core.Prelude.Num Int.+\"(a.3, x.5)
   let q.8: P{int, float} = con P #0(n.7, y.6)
   return q.8
 }
@@ -647,7 +646,7 @@ fn main() -> unit {
       let s.2: P{int, float} = unbox s.9
       unpack c.0 P #0(a.3: int, b.4: float)
       unpack s.2 P #0(x.5: int, y.6: float)
-      let n.7: int = extern "Prelude.Num Int.+"(a.3, x.5)
+      let n.7: int = extern "core.Prelude.Num Int.+"(a.3, x.5)
       let q.8: P{int, float} = con P #0(n.7, y.6)
       let q.10: obj = box q.8
       return q.10

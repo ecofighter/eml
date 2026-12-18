@@ -17,7 +17,7 @@ fn run_with_overlay(file: &str, original: &str, extra: &str, entry: &str) -> Str
             }
         })
         .collect();
-    let (out, result) = eml_test_support::run(with_std(&std, entry));
+    let (out, result) = eml_test_support::run(with_std(eml_hir::CORE, &std, entry));
     assert!(result.is_ok(), "{out}\n{result:?}");
     out
 }

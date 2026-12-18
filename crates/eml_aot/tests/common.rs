@@ -25,7 +25,7 @@ fn entry$main() -> unit {
   let t.0: int = extern submit M.open(1)
   let a.1: int = extern M.add(2)
   let s.2: obj = const \"hello\"
-  let u.3: unit = extern Prelude.println(s.2) @\"main.em\":4:3
+  let u.3: unit = extern std.Prelude.println(s.2) @\"main.em\":4:3
   return u.3
 }
 ";
@@ -44,7 +44,7 @@ fn {long}(n.0: int) -> int {{
   return n.0
 }}
 fn h(s.0: obj) -> unit {{
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }}
 fn entry$main() -> unit {{

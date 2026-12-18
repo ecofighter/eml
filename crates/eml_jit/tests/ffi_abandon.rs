@@ -417,7 +417,7 @@ main () = println (show (Async.await (Async.start (fn () -> hang {ready} {gate})
             "\
 fn again() -> unit {
   let s.0: obj = const \"again\"
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ",

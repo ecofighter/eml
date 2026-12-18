@@ -120,7 +120,7 @@ fn root(name: &str) -> String {
     format!("  scope s0: function \"{name}\" @\"m.em\":1:1..40:80\n")
 }
 
-const SHOW: &str = "extern \"Prelude.Show Int.show\"";
+const SHOW: &str = "extern \"core.Prelude.Show Int.show\"";
 const LENGTH: &str = "extern Std.String.byte_length";
 
 #[test]
@@ -139,7 +139,7 @@ fn f(o.0: tobj, n.1: int) -> int {{
 b1:
   return a.2 @\"m.em\":4:3
 b2:
-  let t.4: int = extern \"Prelude.Num Int.+\"(y.3, 1) @\"m.em\":5:3
+  let t.4: int = extern \"core.Prelude.Num Int.+\"(y.3, 1) @\"m.em\":5:3
   return t.4 @\"m.em\":6:3
 }}
 ",
@@ -156,7 +156,7 @@ b2:
       return a.7 @"m.em":4:3
     b2:
       let y.3: int = unbox y.6 @"m.em":5:3
-      let t.4: int = extern "Prelude.Num Int.+"(y.3, 1) @"m.em":5:3
+      let t.4: int = extern "core.Prelude.Num Int.+"(y.3, 1) @"m.em":5:3
       return t.4 @"m.em":6:3
     }
     "#);
@@ -209,7 +209,7 @@ fn the_copy_form_keeps_origins_and_the_thin_form_is_unplaced() {
     let text = format!(
         "\
 fn thin(n.0: int) -> int {{
-{}  let r.1: int = extern \"Prelude.Num Int.+\"(n.0, 1) @\"m.em\":2:3
+{}  let r.1: int = extern \"core.Prelude.Num Int.+\"(n.0, 1) @\"m.em\":2:3
   return r.1 @\"m.em\":3:3
 }}
 fn copied(n.0: int, c.1: tobj) -> tobj {{
@@ -324,7 +324,7 @@ fn h(n.0: int, k.1: tobj) -> tobj {{
     fn g$owned(s.0: obj, k.1: tobj) -> tobj {
       scope s0: function "g" @"m.em":1:1..40:80
       let n.2: int = extern Std.String.byte_length(s.0) @"m.em":2:3
-      let t.3: obj = extern "Prelude.Show Int.show"(n.2) @"m.em":3:3
+      let t.3: obj = extern "core.Prelude.Show Int.show"(n.2) @"m.em":3:3
       tail apply k.1(t.3) @"m.em":4:3
     }
     "#);
@@ -349,7 +349,7 @@ fn caller(n.0: int) -> int {{
     insta::assert_snapshot!(function(&after(&text, borrow, verify_borrowed), "caller"), @r#"
     fn caller(n.0: int) -> int {
       scope s0: function "caller" @"m.em":1:1..40:80
-      let s.1: obj = extern "Prelude.Show Int.show"(n.0) @"m.em":2:3
+      let s.1: obj = extern "core.Prelude.Show Int.show"(n.0) @"m.em":2:3
       let r.2: int = call reader(s.1) @"m.em":3:3
       return r.2 @"m.em":3:3
     }
@@ -362,7 +362,7 @@ fn rc_statements_take_the_origin_they_are_inserted_for() {
     // `decref`は、そのブロックの最初の文の出どころを受ける
     let text = format!(
         "\
-layout Prelude.Bool {{ False, True }}
+layout core.Prelude.Bool {{ False, True }}
 fn take(s.0: obj) -> int {{
   let k.1: int = {LENGTH}(s.0)
   return k.1
@@ -370,12 +370,12 @@ fn take(s.0: obj) -> int {{
 fn f(s.0: obj, t.1: obj, c.2: enum) -> int {{
 {}  let a.3: int = call take(s.0) @\"m.em\":2:3
   let b.4: int = {LENGTH}(s.0) @\"m.em\":3:3
-  switch c.2 Prelude.Bool {{ #0 -> b1, #1 -> b2 }} @\"m.em\":4:3
+  switch c.2 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }} @\"m.em\":4:3
 b1:
   let d.5: int = call take(t.1) @\"m.em\":5:3
   return d.5 @\"m.em\":6:3
 b2:
-  let e.6: int = extern \"Prelude.Num Int.+\"(a.3, b.4) @\"m.em\":7:3
+  let e.6: int = extern \"core.Prelude.Num Int.+\"(a.3, b.4) @\"m.em\":7:3
   return e.6 @\"m.em\":8:3
 }}
 ",
@@ -388,13 +388,13 @@ b2:
       let a.3: int = call take(s.0) @"m.em":2:3
       let b.4: int = extern Std.String.byte_length(s.0) @"m.em":3:3
       decref s.0 @"m.em":3:3
-      switch c.2 Prelude.Bool { #0 -> b1, #1 -> b2 } @"m.em":4:3
+      switch c.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 } @"m.em":4:3
     b1:
       let d.5: int = call take(t.1) @"m.em":5:3
       return d.5 @"m.em":6:3
     b2:
       decref t.1 @"m.em":7:3
-      let e.6: int = extern "Prelude.Num Int.+"(a.3, b.4) @"m.em":7:3
+      let e.6: int = extern "core.Prelude.Num Int.+"(a.3, b.4) @"m.em":7:3
       return e.6 @"m.em":8:3
     }
     "#);
@@ -406,17 +406,17 @@ fn a_drop_token_takes_the_next_origin() {
     // 自身の出どころを保つ
     let text = format!(
         "\
-layout Prelude.Bool {{ False, True }}
+layout core.Prelude.Bool {{ False, True }}
 layout P {{ P(obj, obj) }}
 fn f(x.0: obj, c.1: enum) -> obj {{
 {}  unpack x.0 P #0(a.2: obj, b.3: obj) @\"m.em\":2:3
   release x.0 P #0(a.2, b.3) @\"m.em\":3:3
-  switch c.1 Prelude.Bool {{ #0 -> b1, #1 -> b2 }} @\"m.em\":4:3
+  switch c.1 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }} @\"m.em\":4:3
 b1:
   let d.4: obj = con P #0(b.3, a.2) @\"m.em\":5:3
   return d.4 @\"m.em\":6:3
 b2:
-  let s.5: obj = extern Prelude.++(a.2, b.3) @\"m.em\":7:3
+  let s.5: obj = extern core.Prelude.++(a.2, b.3) @\"m.em\":7:3
   return s.5 @\"m.em\":8:3
 }}
 ",
@@ -427,13 +427,13 @@ b2:
       scope s0: function "f" @"m.em":1:1..40:80
       unpack x.0 P #0(a.2: obj, b.3: obj) @"m.em":2:3
       let r.6: token = release x.0 P #0(a.2, b.3) @"m.em":3:3
-      switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 } @"m.em":4:3
+      switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 } @"m.em":4:3
     b1:
       let d.4: obj = con P #0(b.3, a.2) reuse r.6 in place @"m.em":5:3
       return d.4 @"m.em":6:3
     b2:
       drop_token r.6 @"m.em":7:3
-      let s.5: obj = extern Prelude.++(a.2, b.3) @"m.em":7:3
+      let s.5: obj = extern core.Prelude.++(a.2, b.3) @"m.em":7:3
       return s.5 @"m.em":8:3
     }
     "#);
@@ -463,8 +463,8 @@ fn f() -> int {
   scope s0: function \"f\" @\"a.em\":1:1..9:9
   scope s1: lambda \"f\" @\"a.em\":2:1..3:9 <- @\"a.em\":2:1
   scope s2: local \"h\" \"f\" @\"a.em\":4:1..5:9 <- @\"a.em\":4:1
-  let x.0: int = extern \"Prelude.Num Int.+\"(1, 2) @\"a.em\":2:5 s1
-  let y.1: int = extern \"Prelude.Num Int.+\"(x.0, 2) @\"a.em\":4:5 s2
+  let x.0: int = extern \"core.Prelude.Num Int.+\"(1, 2) @\"a.em\":2:5 s1
+  let y.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 2) @\"a.em\":4:5 s2
   return y.1 @\"a.em\":6:1
 }
 ";
@@ -475,8 +475,8 @@ fn f() -> int {
   scope s1: local \"h\" \"f\" @\"a.em\":4:1..5:9 <- @\"a.em\":4:1
   scope s2: lambda \"f\" @\"a.em\":2:1..3:9 <- @\"a.em\":2:1
   scope s3: generated \"unused\" <- @\"a.em\":7:1
-  let x.0: int = extern \"Prelude.Num Int.+\"(1, 2) @\"a.em\":2:5 s2
-  let y.1: int = extern \"Prelude.Num Int.+\"(x.0, 2) @\"a.em\":4:5 s1
+  let x.0: int = extern \"core.Prelude.Num Int.+\"(1, 2) @\"a.em\":2:5 s2
+  let y.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 2) @\"a.em\":4:5 s1
   return y.1 @\"a.em\":6:1
 }
 fn g() -> int {
@@ -497,7 +497,7 @@ fn f() -> int {
   scope s0: function \"f\" @\"a.em\":1:1..9:9
   scope s1: lambda \"f\" @\"a.em\":2:1..3:9 <- @\"a.em\":2:1
   scope s2: local \"h\" \"f\" @\"a.em\":2:1..3:9 <- @\"a.em\":2:2 s1
-  let x.0: int = extern \"Prelude.Num Int.+\"(1, 2) @\"a.em\":2:5 s2
+  let x.0: int = extern \"core.Prelude.Num Int.+\"(1, 2) @\"a.em\":2:5 s2
   return x.0 @\"a.em\":6:1
 }
 ";

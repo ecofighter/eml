@@ -13,7 +13,7 @@ const DUMMY: u64 = 1;
 /// LIRのテキストでは、配置を関数より前に書く。
 const LAYOUTS: &str = "\
 layout Vec3 { Vec3(float, float, float) }
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 ";
 
 /// `Vec3`を足す`add`と、結果の葉x、y、zを`x * 100 + y * 10 + z`にまとめて期待の値と比べ、
@@ -24,27 +24,27 @@ fn prelude(expected: u32) -> String {
 fn add(a.0: {V}, b.1: {V}) -> {V} {{
   unpack a.0 Vec3 #0(x.2: float, y.3: float, z.4: float)
   unpack b.1 Vec3 #0(u.5: float, v.6: float, w.7: float)
-  let p.8: float = extern \"Prelude.Num Float.+\"(x.2, u.5)
-  let q.9: float = extern \"Prelude.Num Float.+\"(y.3, v.6)
-  let r.10: float = extern \"Prelude.Num Float.+\"(z.4, w.7)
+  let p.8: float = extern \"core.Prelude.Num Float.+\"(x.2, u.5)
+  let q.9: float = extern \"core.Prelude.Num Float.+\"(y.3, v.6)
+  let r.10: float = extern \"core.Prelude.Num Float.+\"(z.4, w.7)
   let s.11: {V} = con Vec3 #0(p.8, q.9, r.10)
   return s.11
 }}
 fn check(v.0: {V}) -> unit {{
   unpack v.0 Vec3 #0(x.1: float, y.2: float, z.3: float)
-  let a.4: float = extern \"Prelude.Num Float.*\"(x.1, 100.0)
-  let b.5: float = extern \"Prelude.Num Float.*\"(y.2, 10.0)
-  let c.6: float = extern \"Prelude.Num Float.+\"(a.4, b.5)
-  let d.7: float = extern \"Prelude.Num Float.+\"(c.6, z.3)
-  let e.8: enum = extern \"Prelude.Eq Float.==\"(d.7, {expected}.0)
-  switch e.8 Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+  let a.4: float = extern \"core.Prelude.Num Float.*\"(x.1, 100.0)
+  let b.5: float = extern \"core.Prelude.Num Float.*\"(y.2, 10.0)
+  let c.6: float = extern \"core.Prelude.Num Float.+\"(a.4, b.5)
+  let d.7: float = extern \"core.Prelude.Num Float.+\"(c.6, z.3)
+  let e.8: enum = extern \"core.Prelude.Eq Float.==\"(d.7, {expected}.0)
+  switch e.8 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
 b1:
   let s.9: obj = const \"wrong\"
-  let u.10: unit = extern Prelude.println(s.9)
+  let u.10: unit = extern std.Prelude.println(s.9)
   return u.10
 b2:
   let s.11: obj = const \"{expected}\"
-  let u.12: unit = extern Prelude.println(s.11)
+  let u.12: unit = extern std.Prelude.println(s.11)
   return u.12
 }}
 "
@@ -115,9 +115,9 @@ fn scale(k.0: float) -> tobj {{
 }}
 fn times(k.0: float, v.1: {V}) -> {V} {{
   unpack v.1 Vec3 #0(x.2: float, y.3: float, z.4: float)
-  let a.5: float = extern \"Prelude.Num Float.*\"(k.0, x.2)
-  let b.6: float = extern \"Prelude.Num Float.*\"(k.0, y.3)
-  let c.7: float = extern \"Prelude.Num Float.*\"(k.0, z.4)
+  let a.5: float = extern \"core.Prelude.Num Float.*\"(k.0, x.2)
+  let b.6: float = extern \"core.Prelude.Num Float.*\"(k.0, y.3)
+  let c.7: float = extern \"core.Prelude.Num Float.*\"(k.0, z.4)
   let w.8: {V} = con Vec3 #0(a.5, b.6, c.7)
   return w.8
 }}
@@ -202,13 +202,13 @@ fn main() -> unit {{
 }}
 fn twice(m.0: {m}) -> {m} {{
   unpack m.0 M #0(x.1: float)
-  let y.2: float = extern \"Prelude.Num Float.+\"(x.1, x.1)
+  let y.2: float = extern \"core.Prelude.Num Float.+\"(x.1, x.1)
   let n.3: {m} = con M #0(y.2)
   return n.3
 }}
 fn show(x.0: float) -> unit {{
-  let s.1: obj = extern \"Prelude.Show Float.show\"(x.0)
-  let u.2: unit = extern Prelude.println(s.1)
+  let s.1: obj = extern \"core.Prelude.Show Float.show\"(x.0)
+  let u.2: unit = extern std.Prelude.println(s.1)
   return u.2
 }}
 "
@@ -251,15 +251,15 @@ layout Named { Named(obj, float) }
 fn main() -> unit {
   let a.0: obj = const \"held\"
   let b.1: obj = const \" here\"
-  let s.2: obj = extern \"Prelude.++\"(a.0, b.1)
+  let s.2: obj = extern \"core.Prelude.++\"(a.0, b.1)
   let n.3: Named{obj, float} = con Named #0(s.2, 2.5)
   let r.4: Named{obj, float} = apply &stop(3, n.3)
   unpack r.4 Named #0(t.5: obj, x.6: float)
-  let u.7: unit = extern Prelude.println(t.5)
+  let u.7: unit = extern std.Prelude.println(t.5)
   return u.7
 }
 fn stop(c.0: int) -> tobj {
-  let x.1: tobj = extern Prelude.exit(c.0)
+  let x.1: tobj = extern std.Prelude.exit(c.0)
   return x.1
 }
 ";
@@ -300,7 +300,7 @@ fn a_struct_unbox_on_a_dummy_gives_leaf_dummies() {
                 "  let s.1: obj = const \"named\"
   let n.2: obj = con Named #0(s.1, 2.5)
   return n.2",
-                "  let v.5: unit = extern Prelude.println(n.3)
+                "  let v.5: unit = extern std.Prelude.println(n.3)
 ",
             )
         };
@@ -318,8 +318,8 @@ fn main() -> unit {{
   let r.2: tobj = apply &leave(())
   let (n.3: obj, x.4: float) = unbox r.2 Named
   release unboxed r.2 Named #0(n.3, _)
-{after}  let s.7: obj = extern \"Prelude.Show Float.show\"(x.4)
-  let u.8: unit = extern Prelude.println(s.7)
+{after}  let s.7: obj = extern \"core.Prelude.Show Float.show\"(x.4)
+  let u.8: unit = extern std.Prelude.println(s.7)
   let u.13: unit = prim evv_set(w.0)
   let u.14: unit = drop e.1
   return u.8
@@ -356,15 +356,15 @@ fn main() -> unit {{
   let w.0: tobj = apply &make(())
   let x.1: int = apply &first(w.0)
   let y.2: obj = apply &third(w.0)
-  let s.3: obj = extern \"Prelude.Show Int.show\"(x.1)
-  let u.4: unit = extern Prelude.println(s.3)
-  let u.5: unit = extern Prelude.println(y.2)
+  let s.3: obj = extern \"core.Prelude.Show Int.show\"(x.1)
+  let u.4: unit = extern std.Prelude.println(s.3)
+  let u.5: unit = extern std.Prelude.println(y.2)
   return u.5
 }}
 fn make(u.0: unit) -> {t} {{
   let a.1: obj = const \"he\"
   let b.2: obj = const \"llo\"
-  let s.3: obj = extern \"Prelude.++\"(a.1, b.2)
+  let s.3: obj = extern \"core.Prelude.++\"(a.1, b.2)
   let p.4: {t} = con (,,) #0(4611686018427387904, 2.5, s.3)
   return p.4
 }}
@@ -399,9 +399,9 @@ fn main() -> unit {{
   let w.0: tobj = apply &make(())
   let x.1: float = apply &sum(w.0)
   let y.2: float = apply &sum(w.0)
-  let z.3: float = extern \"Prelude.Num Float.+\"(x.1, y.2)
-  let s.4: obj = extern \"Prelude.Show Float.show\"(z.3)
-  let u.5: unit = extern Prelude.println(s.4)
+  let z.3: float = extern \"core.Prelude.Num Float.+\"(x.1, y.2)
+  let s.4: obj = extern \"core.Prelude.Show Float.show\"(z.3)
+  let u.5: unit = extern std.Prelude.println(s.4)
   return u.5
 }}
 fn make(u.0: unit) -> {seg} {{
@@ -412,7 +412,7 @@ fn make(u.0: unit) -> {seg} {{
 fn sum(s.0: {seg}) -> float {{
   unpack s.0 Seg #0(v.1: Vec2{{float, float}}, n.2: int)
   unpack v.1 Vec2 #0(x.3: float, y.4: float)
-  let z.5: float = extern \"Prelude.Num Float.+\"(x.3, y.4)
+  let z.5: float = extern \"core.Prelude.Num Float.+\"(x.3, y.4)
   return z.5
 }}
 "

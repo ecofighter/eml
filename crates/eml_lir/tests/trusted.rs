@@ -62,7 +62,7 @@ internal clause E.op fn g(e.0: cev, x.1: float) -> unit {
     assert_eq!(error.function, "g", "{error}");
     let accepted = "\
 fn main(x.0: obj) -> obj {
-  let z.1: obj = extern Prelude.exit(1)
+  let z.1: obj = extern std.Prelude.exit(1)
   decref x.0
   return z.1
 }
@@ -88,12 +88,12 @@ fn entry$main() -> unit {
   return ()
 }
 fn g(x.0: obj) -> obj {
-  let z.1: obj = extern Prelude.exit(1)
+  let z.1: obj = extern std.Prelude.exit(1)
   decref x.0
   return z.1
 }
 yields fn f(b.0: tobj, w.5: evv, k.6: obj) -> tobj {
-  let u.4: unit = extern Prelude.println(k.6)
+  let u.4: unit = extern std.Prelude.println(k.6)
   let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
   let x.2: tobj = yields apply b.0(()) prompt ev.1
   let r.3: tobj = call prompt$(ev.1, x.2)

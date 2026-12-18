@@ -259,11 +259,11 @@ fn entry$main() -> unit {
   return ()
 }
 fn f(x.0: float, n.1: int, c.2: enum) -> (float, enum, enum) {
-  let s.3: obj = extern \"Prelude.Show Int.show\"(n.1)
+  let s.3: obj = extern \"core.Prelude.Show Int.show\"(n.1)
   let w.4: obj = con V #0(x.0, s.3, n.1, c.2)
   let (y.5: float, t.6: obj, _, d.7: enum) = unbox w.4 V
-  let u.8: obj = extern \"Prelude.Show Int.show\"(n.1)
-  let e.9: enum = extern \"Prelude.Eq String.==\"(t.6, u.8)
+  let u.8: obj = extern \"core.Prelude.Show Int.show\"(n.1)
+  let e.9: enum = extern \"core.Prelude.Eq String.==\"(t.6, u.8)
   decref u.8
   decref w.4
   return (y.5, d.7, e.9)
@@ -1037,7 +1037,7 @@ fn entry$main() -> unit {
 }
 fn add(a.0: int, b.1: int) -> int {
   scope s0: function \"add\" @\"a.em\":5:1..9:9
-  let t.2: int = extern \"Prelude.Num Int.+\"(a.0, b.1) @\"a.em\":6:3
+  let t.2: int = extern \"core.Prelude.Num Int.+\"(a.0, b.1) @\"a.em\":6:3
   return t.2 @\"a.em\":7:1
 }
 ",

@@ -33,7 +33,7 @@ fn borrow_text(text: &str) -> String {
     shown
 }
 
-const SHOW: &str = "extern \"Prelude.Show Int.show\"";
+const SHOW: &str = "extern \"core.Prelude.Show Int.show\"";
 const LENGTH: &str = "extern Std.String.byte_length";
 
 #[test]
@@ -76,7 +76,7 @@ uniform from 0 fn main$lambda1(s.0: obj) -> obj {{
     }
     uniform from 0 fn main$lambda1(s.0: obj) -> obj {
       let k.1: int = extern Std.String.byte_length(s.0)
-      let t.2: obj = extern "Prelude.Show Int.show"(k.1)
+      let t.2: obj = extern "core.Prelude.Show Int.show"(k.1)
       return t.2
     }
     "#);
@@ -198,7 +198,7 @@ b4:
     b1:
       jump b3(s.0)
     b2:
-      let t.2: obj = extern "Prelude.Show Int.show"(c.1)
+      let t.2: obj = extern "core.Prelude.Show Int.show"(c.1)
       jump b3(t.2)
     b3(u.3: tobj):
       switch u.3 { _ -> b4 }
@@ -289,7 +289,7 @@ b1:
   let k.2: int = {LENGTH}(s.0)
   return k.2
 b2:
-  let m.3: int = extern \"Prelude.Num Int.-\"(n.1, 1)
+  let m.3: int = extern \"core.Prelude.Num Int.-\"(n.1, 1)
 {fresh}  tail call {name}({arg}, m.3)
 }}
 "
@@ -304,7 +304,7 @@ b2:
       let k.2: int = extern Std.String.byte_length(s.0)
       return k.2
     b2:
-      let m.3: int = extern "Prelude.Num Int.-"(n.1, 1)
+      let m.3: int = extern "core.Prelude.Num Int.-"(n.1, 1)
       tail call passes(s.0, m.3)
     }
     fn fresh(s.0: obj, n.1: int) -> int {
@@ -313,8 +313,8 @@ b2:
       let k.2: int = extern Std.String.byte_length(s.0)
       return k.2
     b2:
-      let m.3: int = extern "Prelude.Num Int.-"(n.1, 1)
-      let t.4: obj = extern "Prelude.Show Int.show"(m.3)
+      let m.3: int = extern "core.Prelude.Num Int.-"(n.1, 1)
+      let t.4: obj = extern "core.Prelude.Show Int.show"(m.3)
       tail call fresh(t.4, m.3)
     }
     "#);
@@ -343,7 +343,7 @@ fn user(x.0: obj, y.1: obj) -> tobj {{
     fn reader(borrowed s.0: obj, t.1: tobj) -> obj {
       let k.2: int = extern Std.String.byte_length(s.0)
       let u.3: unit = drop t.1
-      let v.4: obj = extern "Prelude.Show Int.show"(k.2)
+      let v.4: obj = extern "core.Prelude.Show Int.show"(k.2)
       return v.4
     }
     fn user(borrowed x.0: obj, y.1: obj) -> tobj {
@@ -355,7 +355,7 @@ fn user(x.0: obj, y.1: obj) -> tobj {{
     fn reader$owned(s.0: obj, t.1: tobj) -> obj {
       let k.2: int = extern Std.String.byte_length(s.0)
       let u.3: unit = drop t.1
-      let v.4: obj = extern "Prelude.Show Int.show"(k.2)
+      let v.4: obj = extern "core.Prelude.Show Int.show"(k.2)
       return v.4
     }
     "#);
@@ -386,7 +386,7 @@ fn passes(s.0: obj) -> int {{
       return k.1
     }
     fn caller(n.0: int) -> int {
-      let s.1: obj = extern "Prelude.Show Int.show"(n.0)
+      let s.1: obj = extern "core.Prelude.Show Int.show"(n.0)
       let r.2: int = call reader(s.1)
       return r.2
     }
@@ -415,16 +415,16 @@ fn h(n.0: int, k.1: tobj) -> tobj {{
     insta::assert_snapshot!(borrow_text(&text), @r#"
     fn g(borrowed s.0: obj, k.1: tobj) -> tobj {
       let n.2: int = extern Std.String.byte_length(s.0)
-      let t.3: obj = extern "Prelude.Show Int.show"(n.2)
+      let t.3: obj = extern "core.Prelude.Show Int.show"(n.2)
       tail apply k.1(t.3)
     }
     fn h(n.0: int, k.1: tobj) -> tobj {
-      let s.2: obj = extern "Prelude.Show Int.show"(n.0)
+      let s.2: obj = extern "core.Prelude.Show Int.show"(n.0)
       tail call g$owned(s.2, k.1)
     }
     fn g$owned(s.0: obj, k.1: tobj) -> tobj {
       let n.2: int = extern Std.String.byte_length(s.0)
-      let t.3: obj = extern "Prelude.Show Int.show"(n.2)
+      let t.3: obj = extern "core.Prelude.Show Int.show"(n.2)
       tail apply k.1(t.3)
     }
     "#);
@@ -578,7 +578,7 @@ fn g$uniform(s.0: obj) -> tobj {{
     }
     fn shown(borrowed s.0: obj) -> obj {
       let k.1: int = extern Std.String.byte_length(s.0)
-      let t.2: obj = extern "Prelude.Show Int.show"(k.1)
+      let t.2: obj = extern "core.Prelude.Show Int.show"(k.1)
       return t.2
     }
     fn g(borrowed s.0: obj) -> obj {
@@ -612,7 +612,7 @@ fn caller(n.0: int) -> (int, int) {{
       return (k.1, k.1)
     }
     fn caller(n.0: int) -> (int, int) {
-      let s.1: obj = extern "Prelude.Show Int.show"(n.0)
+      let s.1: obj = extern "core.Prelude.Show Int.show"(n.0)
       let (r.2: int, r.3: int) = call pair(s.1)
       return (r.2, r.3)
     }
@@ -665,7 +665,7 @@ fn chain(length: usize) -> String {
             ));
         } else {
             text.push_str(&format!(
-                "fn f{index}(s.0: obj) -> int {{\n  let a.1: int = call f{}(s.0)\n  let b.2: int = {LENGTH}(s.0)\n  let c.3: int = extern \"Prelude.Num Int.+\"(a.1, b.2)\n  return c.3\n}}\n",
+                "fn f{index}(s.0: obj) -> int {{\n  let a.1: int = call f{}(s.0)\n  let b.2: int = {LENGTH}(s.0)\n  let c.3: int = extern \"core.Prelude.Num Int.+\"(a.1, b.2)\n  return c.3\n}}\n",
                 index + 1
             ));
         }

@@ -10,7 +10,7 @@ use eml_lir::{Source, SourceId, SourceKind, Span, VarId, verify_borrowed};
 use crate::common::ENTRY;
 
 /// 手で書く IR の配置の行。プログラムの先頭に置く。
-const BOOL: &str = "layout Prelude.Bool { False, True }\n";
+const BOOL: &str = "layout core.Prelude.Bool { False, True }\n";
 const OPTION: &str = "layout Option { None, Some(tobj) }\n";
 const PAIR: &str = "layout (,) { (,)(tobj, tobj) }\n";
 const BOX: &str = "layout Box { Box(tobj) }\n";
@@ -33,14 +33,14 @@ fn check_lowered(text: &str) -> Result<(), String> {
 
 /// spec の「テキストの形」の例。RC の対象の変数がないので、どちらの段でも通る。
 const SPEC_EXAMPLE: &str = "\
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 fn f(x.0: int) -> int {
-  let c.1: enum = extern \"Prelude.Ord Int.<\"(x.0, 10)
-  switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  let c.1: enum = extern \"core.Prelude.Ord Int.<\"(x.0, 10)
+  switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   jump b3(x.0)
 b2:
-  let t.2: int = extern \"Prelude.Num Int.+\"(x.0, 1) @\"main.em\":2:20
+  let t.2: int = extern \"core.Prelude.Num Int.+\"(x.0, 1) @\"main.em\":2:20
   jump b3(t.2)
 b3(t.3: int):
   return t.3
@@ -53,14 +53,14 @@ fn pick(dup: bool) -> String {
     let dup = if dup { "  dup s.1\n" } else { "" };
     format!(
         "{BOOL}fn pick(b.0: enum, s.1: obj) -> obj {{
-  switch b.0 Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+  switch b.0 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
 b1:
   let s.2: obj = const \"s\"
   jump b3(s.2)
 b2:
 {dup}  jump b3(s.1)
 b3(t.3: obj):
-  let t.4: obj = extern Prelude.++(t.3, s.1)
+  let t.4: obj = extern core.Prelude.++(t.3, s.1)
   return t.4
 }}
 "
@@ -101,14 +101,14 @@ fn unpacking(body: &str) -> String {
 fn call_on_one_path() -> String {
     format!(
         "{BOOL}{K}fn f(n.0: int, c.1: enum) -> int {{
-  switch c.1 Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+  switch c.1 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
 b1:
   let t.2: int = call k(1)
   jump b3(t.2)
 b2:
   jump b3(1)
 b3(r.3: int):
-  let u.4: int = extern \"Prelude.Num Int.+\"(n.0, r.3)
+  let u.4: int = extern \"core.Prelude.Num Int.+\"(n.0, r.3)
   return u.4
 }}
 "
@@ -128,7 +128,7 @@ fn a_duplicated_string_used_twice_is_accepted() {
     let text = "\
 fn twice(s.0: obj) -> obj {
   dup s.0
-  let t.1: obj = extern Prelude.++(s.0, s.0)
+  let t.1: obj = extern core.Prelude.++(s.0, s.0)
   return t.1
 }
 ";
@@ -261,7 +261,7 @@ fn two(s.0: obj) -> obj {
   let u.1: obj = const \"s\"
   jump b1(s.0, u.1)
 b1(a.2: obj, b.3: obj):
-  let c.4: obj = extern Prelude.++(a.2, b.3)
+  let c.4: obj = extern core.Prelude.++(a.2, b.3)
   return c.4
 }
 ";
@@ -292,10 +292,10 @@ fn a_variable_defined_in_two_blocks_is_rejected() {
 fn f(x.0: int) -> int {
   switch x.0 { 1 -> b1, _ -> b2 }
 b1:
-  let t.1: int = extern \"Prelude.Num Int.+\"(x.0, 1)
+  let t.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 1)
   jump b3()
 b2:
-  let t.1: int = extern \"Prelude.Num Int.+\"(x.0, 2)
+  let t.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 2)
   jump b3()
 b3:
   return t.1
@@ -340,8 +340,8 @@ fn a_variable_used_outside_its_scope_is_rejected() {
 fn a_variable_used_before_its_definition_is_rejected() {
     let text = "\
 fn f(x.0: int) -> int {
-  let a.1: int = extern \"Prelude.Num Int.+\"(b.2, 1)
-  let b.2: int = extern \"Prelude.Num Int.+\"(x.0, 1)
+  let a.1: int = extern \"core.Prelude.Num Int.+\"(b.2, 1)
+  let b.2: int = extern \"core.Prelude.Num Int.+\"(x.0, 1)
   return a.1
 }
 ";
@@ -353,8 +353,7 @@ fn f(x.0: int) -> int {
 
 #[test]
 fn a_variable_used_in_its_own_definition_is_rejected() {
-    let text =
-        "fn f() -> int {\n  let a.0: int = extern \"Prelude.Num Int.+\"(a.0, 1)\n  return a.0\n}\n";
+    let text = "fn f() -> int {\n  let a.0: int = extern \"core.Prelude.Num Int.+\"(a.0, 1)\n  return a.0\n}\n";
     assert_eq!(
         check_scopes(text),
         Err("`a.0` is used outside its scope in `f`".to_string())
@@ -367,7 +366,7 @@ fn a_variable_of_another_branch_is_rejected() {
 fn f(x.0: int) -> int {
   switch x.0 { 1 -> b1, _ -> b2 }
 b1:
-  let t.1: int = extern \"Prelude.Num Int.+\"(x.0, 1)
+  let t.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 1)
   jump b3(t.1)
 b2:
   jump b3(t.1)
@@ -387,7 +386,7 @@ fn a_merge_block_does_not_see_a_variable_defined_on_one_path() {
 fn f(x.0: int) -> int {
   switch x.0 { 1 -> b1, _ -> b2 }
 b1:
-  let t.1: int = extern \"Prelude.Num Int.+\"(x.0, 1)
+  let t.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 1)
   jump b3()
 b2:
   jump b3()
@@ -422,7 +421,7 @@ b2:
 #[test]
 fn a_field_is_in_scope_in_the_blocks_its_arm_dominates() {
     let text = "\
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 layout Option { None, Some(tobj) }
 fn f(d.0: tobj, c.1: enum) -> obj {
   switch d.0 Option { #0 -> b1, #1(x.2: obj) -> b2 }
@@ -431,7 +430,7 @@ b1:
   let e.3: obj = const \"e\"
   return e.3
 b2:
-  switch c.1 Prelude.Bool { #0 -> b3, #1 -> b4 }
+  switch c.1 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
 b3:
   jump b5()
 b4:
@@ -467,9 +466,9 @@ fn scopes_accept_a_merge_block_before_perceus() {
 #[test]
 fn a_value_owned_by_every_jump_is_owned_by_the_merge_block() {
     let released = "\
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 fn f(s.0: obj, c.1: enum) -> int {
-  switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   jump b3(1)
 b2:
@@ -494,7 +493,7 @@ fn scopes_keep_variables_in_scope_after_a_call() {
     let text = format!(
         "{K}fn f(n.0: int) -> int {{
   let t.1: int = call k(n.0)
-  let t.2: int = extern \"Prelude.Num Int.+\"(n.0, t.1)
+  let t.2: int = extern \"core.Prelude.Num Int.+\"(n.0, t.1)
   return t.2
 }}
 "
@@ -582,7 +581,7 @@ fn an_incompatible_return_is_rejected_even_after_a_tail_position_call() {
     );
     for text in [
         format!(
-            "{g}fn f(c.0: tobj, s.1: obj) -> int {{\n  let r.2: tobj = call g(c.0)\n  let u.3: unit = extern Prelude.println(s.1)\n  return r.2\n}}\n"
+            "{g}fn f(c.0: tobj, s.1: obj) -> int {{\n  let r.2: tobj = call g(c.0)\n  let u.3: unit = extern std.Prelude.println(s.1)\n  return r.2\n}}\n"
         ),
         format!("{g}fn f(c.0: tobj) -> int {{\n  return c.0\n}}\n"),
     ] {
@@ -727,35 +726,35 @@ fn rejected_at_both_levels(text: &str) -> String {
 
 #[test]
 fn an_extern_argument_of_another_repr_is_rejected() {
-    let text = "fn f(s.0: obj) -> int {\n  let t.1: int = extern \"Prelude.Num Int.+\"(s.0, 1)\n  return t.1\n}\n";
+    let text = "fn f(s.0: obj) -> int {\n  let t.1: int = extern \"core.Prelude.Num Int.+\"(s.0, 1)\n  return t.1\n}\n";
     assert_eq!(
         rejected_at_both_levels(text),
-        "argument 0 of `Prelude.Num Int.+` is `s.0` (obj), but the extern takes int in `f`"
+        "argument 0 of `core.Prelude.Num Int.+` is `s.0` (obj), but the extern takes int in `f`"
     );
 }
 
 #[test]
 fn an_extern_argument_constant_that_does_not_fit_is_rejected() {
-    let text = "fn f(n.0: int) -> int {\n  let t.1: int = extern \"Prelude.Num Int.+\"(n.0, ())\n  return t.1\n}\n";
+    let text = "fn f(n.0: int) -> int {\n  let t.1: int = extern \"core.Prelude.Num Int.+\"(n.0, ())\n  return t.1\n}\n";
     assert_eq!(
         rejected_at_both_levels(text),
-        "argument 1 of `Prelude.Num Int.+` is (), but the extern takes int in `f`"
+        "argument 1 of `core.Prelude.Num Int.+` is (), but the extern takes int in `f`"
     );
 }
 
 #[test]
 fn an_extern_result_bound_to_another_repr_is_rejected() {
-    let text = "fn f(n.0: int) -> obj {\n  let t.1: obj = extern \"Prelude.Ord Int.<\"(n.0, 1)\n  return t.1\n}\n";
+    let text = "fn f(n.0: int) -> obj {\n  let t.1: obj = extern \"core.Prelude.Ord Int.<\"(n.0, 1)\n  return t.1\n}\n";
     assert_eq!(
         rejected_at_both_levels(text),
-        "`t.1` (obj) is bound to `Prelude.Ord Int.<`, which returns enum in `f`"
+        "`t.1` (obj) is bound to `core.Prelude.Ord Int.<`, which returns enum in `f`"
     );
 }
 
 #[test]
 fn an_extern_takes_constants_that_fit_its_row() {
     // 引数のないコンストラクタは `enum` の引数に収まる
-    let text = "fn f() -> enum {\n  let c.0: enum = extern \"Prelude.Eq Bool.==\"(#1, #0)\n  return c.0\n}\n";
+    let text = "fn f() -> enum {\n  let c.0: enum = extern \"core.Prelude.Eq Bool.==\"(#1, #0)\n  return c.0\n}\n";
     assert_eq!(check_scopes(text), Ok(()));
     assert_eq!(check(text), Ok(()));
 }
@@ -1072,15 +1071,19 @@ fn f(p.0: obj) -> obj {
 fn only_a_switch_with_tag_cases_has_a_layout() {
     let tags = switching("", "c.0: enum", "switch c.0 { #0 -> b1, #1 -> b2 }");
     assert_eq!(layout_error(&tags), "a switch with tag cases has no layout");
-    let message = "a switch without tag cases has the layout `Prelude.Bool`";
+    let message = "a switch without tag cases has the layout `core.Prelude.Bool`";
     let literals = switching(
         BOOL,
         "n.0: int",
-        "switch n.0 Prelude.Bool { 1 -> b1, _ -> b2 }",
+        "switch n.0 core.Prelude.Bool { 1 -> b1, _ -> b2 }",
     );
     assert_eq!(layout_error(&literals), message);
     // `default` だけの `switch` は値を比べないので、配置を持たない
-    let default = switching(BOOL, "c.0: enum", "switch c.0 Prelude.Bool { _ -> b1 }");
+    let default = switching(
+        BOOL,
+        "c.0: enum",
+        "switch c.0 core.Prelude.Bool { _ -> b1 }",
+    );
     assert_eq!(layout_error(&default), message);
     let default = switching("", "c.0: enum", "switch c.0 { _ -> b1 }");
     assert_eq!(check_scopes(&default), Ok(()));
@@ -1090,20 +1093,20 @@ fn only_a_switch_with_tag_cases_has_a_layout() {
 #[test]
 fn tags_are_in_the_range_of_their_layout() {
     let con = format!(
-        "{BOOL}fn f(x.0: tobj) -> obj {{\n  let d.1: obj = con Prelude.Bool #2(x.0)\n  return d.1\n}}\n"
+        "{BOOL}fn f(x.0: tobj) -> obj {{\n  let d.1: obj = con core.Prelude.Bool #2(x.0)\n  return d.1\n}}\n"
     );
     assert_eq!(
         layout_error(&con),
-        "a con names #2, but `Prelude.Bool` has 2 constructors"
+        "a con names #2, but `core.Prelude.Bool` has 2 constructors"
     );
     let case = switching(
         BOOL,
         "c.0: enum",
-        "switch c.0 Prelude.Bool { #0 -> b1, #2 -> b2, _ -> b3 }",
+        "switch c.0 core.Prelude.Bool { #0 -> b1, #2 -> b2, _ -> b3 }",
     );
     assert_eq!(
         layout_error(&case),
-        "a case names #2, but `Prelude.Bool` has 2 constructors"
+        "a case names #2, but `core.Prelude.Bool` has 2 constructors"
     );
     let unpack =
         format!("{BOX}fn f(p.0: obj) -> int {{\n  unpack p.0 Box #1(x.1: tobj)\n  return 0\n}}\n");
@@ -1168,11 +1171,11 @@ fn a_tag_switch_is_on_a_variable_with_the_repr_of_its_layout() {
     let repr = switching(
         BOOL,
         "c.1: int",
-        "switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }",
+        "switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }",
     );
     assert_eq!(
         layout_error(&repr),
-        "`c.1` (int) is switched on as `Prelude.Bool`, which is enum"
+        "`c.1` (int) is switched on as `core.Prelude.Bool`, which is enum"
     );
     let constant = switching(OPTION, "", "switch #1 Option { #0 -> b1, _ -> b2 }");
     assert_eq!(
@@ -1339,7 +1342,7 @@ fn a_borrowed_field_cannot_be_consumed() {
         "  return x.2\n",
         "  let t.4: obj = call g(x.2)\n  return t.4\n",
         "  let t.4: obj = con Box #0(x.2)\n  return t.4\n",
-        "  let t.4: obj = extern Prelude.++(x.2, x.2)\n  return t.4\n",
+        "  let t.4: obj = extern core.Prelude.++(x.2, x.2)\n  return t.4\n",
         "  let t.4: obj = apply c.1(x.2)\n  return t.4\n",
         "  let t.4: obj = apply x.2(())\n  return t.4\n",
     ] {
@@ -1647,7 +1650,7 @@ fn a_value_owned_twice_is_still_owned_after_a_release() {
 fn a_use_after_a_move_is_rejected() {
     let text = "\
 fn twice(s.0: obj) -> obj {
-  let t.1: obj = extern Prelude.++(s.0, s.0)
+  let t.1: obj = extern core.Prelude.++(s.0, s.0)
   return t.1
 }
 ";
@@ -1706,7 +1709,7 @@ fn scopes_accept_a_value_used_twice_without_dup() {
     // Perceus より前の IR には `dup` がないので、所有は数えない
     let text = "\
 fn twice(s.0: obj) -> obj {
-  let t.1: obj = extern Prelude.++(s.0, s.0)
+  let t.1: obj = extern core.Prelude.++(s.0, s.0)
   return t.1
 }
 ";
@@ -1718,7 +1721,7 @@ fn scopes_reject_a_dup() {
     let text = "\
 fn twice(s.0: obj) -> obj {
   dup s.0
-  let t.1: obj = extern Prelude.++(s.0, s.0)
+  let t.1: obj = extern core.Prelude.++(s.0, s.0)
   return t.1
 }
 ";
@@ -1759,14 +1762,16 @@ fn scopes_reject_a_release() {
 fn an_effect_declared_twice_is_rejected() {
     // テキストの形では読めないので、読んだIRの表に同じ名前のエフェクトを足す
     let mut program = read(
-        "effect Prelude.Panic { never panicked(obj) -> never }\nfn f() -> unit {\n  return ()\n}\n",
+        "effect core.Prelude.Panic { never panicked(obj) -> never }\nfn f() -> unit {\n  return ()\n}\n",
     );
     let mut second = program.effects[0].clone();
     second.operations[0].params.push(eml_lir::Repr::Obj);
     program.effects.push(second);
     assert_eq!(
         verify(&program).map_err(|error| error.to_string()),
-        Err("the effect `Prelude.Panic` is declared twice in `Prelude.Panic`".to_string())
+        Err(
+            "the effect `core.Prelude.Panic` is declared twice in `core.Prelude.Panic`".to_string()
+        )
     );
 }
 
@@ -2033,10 +2038,10 @@ fn a_closure_with_every_argument_is_rejected() {
 #[test]
 fn an_extern_with_the_wrong_number_of_arguments_is_rejected() {
     // テキストの形は引数をいくつでも読み、数は verifier が表の値と比べる
-    let text = "fn f(a.0: int) -> int {\n  let t.1: int = extern \"Prelude.Num Int.+\"(a.0)\n  return t.1\n}\n";
+    let text = "fn f(a.0: int) -> int {\n  let t.1: int = extern \"core.Prelude.Num Int.+\"(a.0)\n  return t.1\n}\n";
     assert_eq!(
         check(text),
-        Err("`Prelude.Num Int.+` takes 2 arguments but is given 1 in `f`".to_string())
+        Err("`core.Prelude.Num Int.+` takes 2 arguments but is given 1 in `f`".to_string())
     );
 }
 
@@ -2079,7 +2084,7 @@ fn the_lowered_level_rejects_boxes_and_unboxes() {
 
 #[test]
 fn the_lowered_level_rejects_what_perceus_inserts() {
-    let dup = "fn twice(s.0: obj) -> obj {\n  dup s.0\n  let t.1: obj = extern Prelude.++(s.0, s.0)\n  return t.1\n}\n";
+    let dup = "fn twice(s.0: obj) -> obj {\n  dup s.0\n  let t.1: obj = extern core.Prelude.++(s.0, s.0)\n  return t.1\n}\n";
     assert_eq!(
         check_lowered(dup),
         Err("`s.0` is duplicated before Perceus in `twice`".to_string())
@@ -2308,7 +2313,7 @@ fn f(b.0: obj) -> obj {
 /// エントリの所有を比べる。
 fn chain_of_switches(n: u32) -> String {
     let mut text = format!(
-        "{BOOL}{K}fn f(s.0: obj, n.1: int, c.2: enum) -> obj {{\n  switch c.2 Prelude.Bool {{ #0 -> b1, #1 -> b2 }}\n"
+        "{BOOL}{K}fn f(s.0: obj, n.1: int, c.2: enum) -> obj {{\n  switch c.2 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}\n"
     );
     for i in 0..n {
         let (call, other, merge) = (3 * i + 1, 3 * i + 2, 3 * i + 3);
@@ -2318,7 +2323,7 @@ fn chain_of_switches(n: u32) -> String {
         ));
         if i + 1 < n {
             text.push_str(&format!(
-                "  switch c.2 Prelude.Bool {{ #0 -> b{}, #1 -> b{} }}\n",
+                "  switch c.2 core.Prelude.Bool {{ #0 -> b{}, #1 -> b{} }}\n",
                 merge + 1,
                 merge + 2
             ));
@@ -2387,7 +2392,7 @@ fn or_chain(n: u32) -> String {
         let edge = 2 * i + 1;
         let next = if i + 1 < n { 2 * i + 2 } else { 2 * n };
         text.push_str(&format!(
-            "  switch c.0 Prelude.Bool {{ #1 -> b{edge}, #0 -> b{next} }}\nb{edge}:\n  jump b{merge}(1)\n"
+            "  switch c.0 core.Prelude.Bool {{ #1 -> b{edge}, #0 -> b{next} }}\nb{edge}:\n  jump b{merge}(1)\n"
         ));
     }
     text.push_str(&format!(
@@ -2874,7 +2879,7 @@ fn the_lowered_level_does_not_compare_boundaries() {
 )]
 fn passes_until_checks_its_input() {
     let mut program = read(
-        "fn twice(s.0: obj) -> obj {\n  dup s.0\n  let t.1: obj = extern Prelude.++(s.0, s.0)\n  return t.1\n}\n",
+        "fn twice(s.0: obj) -> obj {\n  dup s.0\n  let t.1: obj = extern core.Prelude.++(s.0, s.0)\n  return t.1\n}\n",
     );
     eml_lir::passes_until(&mut program, eml_lir::Pass::Perceus);
 }
@@ -3237,7 +3242,7 @@ fn prompt_marker_used_only_in_a_sibling_branch_is_rejected() {
     let text = format!(
         "{BOOL}{}fn f(b.0: tobj, w.5: evv, c.2: enum, e.3: obj) -> obj {{
   let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
-  switch c.2 Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+  switch c.2 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
 b1:
   let x.4: tobj = yields apply b.0(()) prompt ev.1
   return e.3
@@ -3283,7 +3288,7 @@ b1(p.3: ev lin):
 
 /// evidence passingの出力の形で書いた`Panic`の`try_panic`と`prompt$`と、何もしない関数`g`。
 const TRY_PANIC: &str = "\
-effect Prelude.Panic { never panicked(obj) -> never }
+effect core.Prelude.Panic { never panicked(obj) -> never }
 fn main() -> unit {
   let c.0: tobj = box 42
   let r.1: tobj = call try_panic(&boom, c.0)
@@ -3292,19 +3297,19 @@ fn main() -> unit {
 }
 fn boom(p.0: unit) -> tobj {
   let m.1: obj = const \"boom\"
-  let r.2: tobj = extern Prelude.panic(m.1)
+  let r.2: tobj = extern core.Prelude.panic(m.1)
   return r.2
 }
 fn try_panic(f.0: tobj, c.1: tobj) -> tobj {
   let w.2: evv = prim evv_get()
   dup w.2
-  let ev.3: ev lin = evidence Prelude.Panic(c.1, w.2) [&panicked$entry]
+  let ev.3: ev lin = evidence core.Prelude.Panic(c.1, w.2) [&panicked$entry]
   let w.5: evv = prim evv_enter(w.2, ev.3)
   let u.6: unit = prim evv_set(w.5)
   let x.7: tobj poly = yields apply f.0(()) prompt ev.3
   tail call prompt$(ev.3, &return$, x.7)
 }
-clause Prelude.Panic.panicked fn panicked$entry(e.0: cev, m.1: obj) -> obj poly {
+clause core.Prelude.Panic.panicked fn panicked$entry(e.0: cev, m.1: obj) -> obj poly {
   decref m.1
   let u.2: unit = prim yield_abort(e.0, &panicked$clause)
   let d.3: obj poly = prim dummy()
@@ -3417,7 +3422,7 @@ fn a_call_between_a_prompted_apply_and_prompt_is_refused() {
 
 #[test]
 fn an_extern_row_between_a_prompted_apply_and_prompt_is_refused() {
-    let text = between_landing_and_prompt("let z.9: int = extern \"Prelude.Num Int.+\"(1, 2)");
+    let text = between_landing_and_prompt("let z.9: int = extern \"core.Prelude.Num Int.+\"(1, 2)");
     assert_eq!(
         check(&text),
         Err(
@@ -3446,7 +3451,7 @@ fn tested(before: &str, slow: &str) -> String {
 
 #[test]
 fn yield_point_followed_by_its_test_is_accepted() {
-    let before = "  decref e.8\n  let u.6: unit = drop c.9\n  let u.7: unit = drop s.10\n  let b.2: tobj = box n.1\n  let m.4: int = unbox b.2\n  decref b.2\n  let q.5: enum = extern \"Prelude.Eq Int.==\"(m.4, 1)\n";
+    let before = "  decref e.8\n  let u.6: unit = drop c.9\n  let u.7: unit = drop s.10\n  let b.2: tobj = box n.1\n  let m.4: int = unbox b.2\n  decref b.2\n  let q.5: enum = extern \"core.Prelude.Eq Int.==\"(m.4, 1)\n";
     assert_eq!(
         check(&yield_point(&tested(before, "  return n.1\n"))),
         Ok(())
@@ -3458,7 +3463,7 @@ fn yield_point_followed_by_its_test_is_accepted() {
 
 #[test]
 fn yield_point_followed_by_a_faulting_row_is_refused() {
-    let before = "  let z.2: int = extern \"Prelude.Num Int.+\"(n.1, 1)\n";
+    let before = "  let z.2: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)\n";
     assert_eq!(
         check(&yield_point(&tested(before, "  return n.1\n"))),
         Err("`g` may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `f`".to_string())
@@ -3509,7 +3514,7 @@ fn yield_point_whose_test_is_not_switched_on_is_refused() {
 #[test]
 fn yield_point_whose_slow_path_runs_a_row_is_refused() {
     let refused = "the slow path after `g` runs an unwind point or `prim yield_to`, or a row that reads an address, or does not return in `f`";
-    let row = "  let z.2: int = extern \"Prelude.Num Int.+\"(n.1, 1)\n  return z.2\n";
+    let row = "  let z.2: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)\n  return z.2\n";
     assert_eq!(
         check(&yield_point(&tested("", row))),
         Err(refused.to_string())
@@ -3589,7 +3594,7 @@ fn a_heap_row_is_refused_in_the_window() {
 
 #[test]
 fn yield_point_is_found_for_apply_clause_and_multi_value_let() {
-    let row = "  let z.5: int = extern \"Prelude.Num Int.+\"(1, 2)\n";
+    let row = "  let z.5: int = extern \"core.Prelude.Num Int.+\"(1, 2)\n";
     let refused = |what: &str| {
         Err(format!(
             "{what} may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `f`"
@@ -3624,7 +3629,7 @@ fn yield_point_is_found_for_apply_clause_and_multi_value_let() {
 
 #[test]
 fn yield_point_exemptions_are_accepted() {
-    let row = "  let z.5: int = extern \"Prelude.Num Int.+\"(1, 2)\n  return z.5\n";
+    let row = "  let z.5: int = extern \"core.Prelude.Num Int.+\"(1, 2)\n  return z.5\n";
     let plain = format!(
         "yields fn g() -> int {{\n  return 1\n}}\nfn f() -> int {{\n  let n.1: int = call g()\n{row}}}\n"
     );
@@ -3632,7 +3637,7 @@ fn yield_point_exemptions_are_accepted() {
     let parent = par(
         "a.0: tobj, b.1: tobj",
         "let t.2: obj = par (,) #0(a.0, b.1)",
-        "  let z.5: int = extern \"Prelude.Num Int.+\"(1, 2)\n  return t.2\n",
+        "  let z.5: int = extern \"core.Prelude.Num Int.+\"(1, 2)\n  return t.2\n",
     )
     .replace("fn f(", "yields fn f(");
     assert_eq!(check(&parent), Ok(()));
@@ -3647,7 +3652,7 @@ fn yield_point_is_checked_at_every_level() {
         )
     };
     let accepted = program("");
-    let refused = program("  let z.2: int = extern \"Prelude.Num Int.+\"(n.1, 1)\n");
+    let refused = program("  let z.2: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)\n");
     let message = "`g` may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `f`";
     type Level = fn(&str) -> Result<(), String>;
     let levels: [Level; 5] = [
@@ -3729,7 +3734,7 @@ fn a_landing_enters_a_function_that_returns_in_flight_only_when_it_is_marked_yie
             call,
             "  let r.8: tobj poly = call prompt$(ev.3, &return$, x.7)
   let m.9: obj = const \"boom\"
-  let z.10: tobj = extern Prelude.panic(m.9)
+  let z.10: tobj = extern core.Prelude.panic(m.9)
   decref z.10
   return r.8
 ",
@@ -3762,7 +3767,7 @@ fn a_landing_enters_a_row_before_yield_finish_is_refused() {
     let drop = "  let u.8: unit = drop x.2\n";
     let text = prompt_changed(
         drop,
-        &format!("{drop}  let z.30: int = extern \"Prelude.Num Int.+\"(1, 2)\n"),
+        &format!("{drop}  let z.30: int = extern \"core.Prelude.Num Int.+\"(1, 2)\n"),
     );
     assert_eq!(check(&text), crossing_before_finish("try_panic"));
 }
@@ -3785,7 +3790,7 @@ fn a_landing_enters_a_row_that_reads_an_address_before_yield_finish_is_refused()
     assert_eq!(check(&get), crossing_before_finish("try_panic"));
     let other = prompt_changed(
         drop,
-        &format!("{drop}  let z.30: enum = extern \"Prelude.Eq Int.==\"(1, 2)\n"),
+        &format!("{drop}  let z.30: enum = extern \"core.Prelude.Eq Int.==\"(1, 2)\n"),
     );
     assert_eq!(check(&other), Ok(()));
 }
@@ -3906,7 +3911,7 @@ fn token_paths(left: &str, right: &str) -> String {
         "{BOOL}{P2}fn f(x.0: obj, c.1: enum) -> obj {{
   unpack x.0 P #0(a.2: obj, b.3: obj)
   let r.4: token = release x.0 P #0(a.2, b.3)
-  switch c.1 Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+  switch c.1 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
 b1:
 {left}b2:
 {right}}}
@@ -4135,7 +4140,7 @@ fn a_token_release_of_an_unknown_constructor_is_rejected() {
 fn token_after_join(left: &str, right: &str) -> String {
     format!(
         "{BOOL}{P2}fn f(x.0: obj, y.1: obj, c.2: enum) -> obj {{
-  switch c.2 Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+  switch c.2 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
 b1:
 {left}  jump b3()
 b2:
@@ -4170,18 +4175,18 @@ fn a_token_release_known_on_one_incoming_path_is_rejected() {
     );
 }
 
-/// エントリの段でも、`tobj` でない行の位置には同じ Repr だけが渡せる。`Prelude.++` の引数は `obj` である。
+/// エントリの段でも、`tobj` でない行の位置には同じ Repr だけが渡せる。`core.Prelude.++` の引数は `obj` である。
 #[test]
 fn an_int_argument_for_an_obj_extern_parameter_is_rejected_at_the_entry_level() {
     let text = "fn f(n.0: int, s.1: obj) -> obj {
-  let t.2: obj = extern Prelude.++(n.0, s.1)
+  let t.2: obj = extern core.Prelude.++(n.0, s.1)
   return t.2
 }
 ";
     assert_eq!(
         check_lowered(text),
         Err(
-            "argument 0 of `Prelude.++` is `n.0` (int), but the extern takes obj in `f`"
+            "argument 0 of `core.Prelude.++` is `n.0` (int), but the extern takes obj in `f`"
                 .to_string()
         )
     );
@@ -4307,7 +4312,7 @@ fn a_return_list_of_the_wrong_length_is_rejected() {
 }}
 fn f(x.0: float) -> (float, float) {{
   let (a.1: float, b.2: float) = call g(x.0)
-  let c.3: float = extern \"Prelude.Num Float.+\"(a.1, b.2)
+  let c.3: float = extern \"core.Prelude.Num Float.+\"(a.1, b.2)
   return {returned}
 }}
 "
@@ -5232,8 +5237,8 @@ fn entry$main() -> unit {
   scope s0: function \"Main.main\" @\"main.em\":1:1..5:9
   scope s1: lambda \"Main.main\" @\"main.em\":2:1..3:9 <- @\"main.em\":2:1
   scope s2: generated \"Main.main$go\" <- @s1
-  let x.0: int = extern \"Prelude.Num Int.+\"(1, 2) @\"main.em\":2:5 s1
-  let y.1: int = extern \"Prelude.Num Int.+\"(x.0, 2) @\"other.em\":40:1 s2
+  let x.0: int = extern \"core.Prelude.Num Int.+\"(1, 2) @\"main.em\":2:5 s1
+  let y.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 2) @\"other.em\":40:1 s2
   return () @\"main.em\":4:1
 }
 ";

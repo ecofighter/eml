@@ -17,6 +17,7 @@ fn std_program() -> Program {
         .map(|name| format!("import Std.{}\n", name.replace('/', ".")))
         .collect();
     let lowered = eml_test_support::lower(eml_test_support::with_std(
+        eml_hir::CORE,
         eml_hir::STD,
         &format!("{imports}\nmain : Unit -> <IO> Unit\nmain () = println \"x\""),
     ));
@@ -32,7 +33,7 @@ fn canonical(program: &Program, module: eml_hir::ModuleId, name: &str) -> String
     format!("{}.{name}", program.modules[module].name)
 }
 
-/// instance の `extern` で結んだメソッドの行と、行の名前 (`Prelude.Eq Int.==`) とシグネチャ。シグネチャはクラスの
+/// instance の `extern` で結んだメソッドの行と、行の名前 (`core.Prelude.Eq Int.==`) とシグネチャ。シグネチャはクラスの
 /// メソッドのもので、矢印の数と row は instance の頭によらない
 /// (docs/spec/declarations.md の「`extern`」)。
 fn instance_externs(program: &Program) -> Vec<(eml_extern::Extern, String, &Signature)> {
@@ -283,6 +284,30 @@ fn every_extern_effect_is_declared_once_in_std() {
     }
 }
 
+/// `core`の境界の、externの表で確かめられる部分。名前が`core.`で始まる関数の行は`Pure`か`Panics`で書き込まず、`core`で
+/// 宣言するexternのエフェクトは`Panic`だけである (docs/spec/stdlib.mdの「`core`の境界」)。
+#[test]
+fn core_rows_reach_nothing_outside() {
+    for &e in Extern::ALL {
+        let row = e.row();
+        if !row.name.starts_with("core.") {
+            continue;
+        }
+        assert!(
+            matches!(row.purity, Purity::Pure | Purity::Panics),
+            "{}",
+            row.name
+        );
+        assert!(!row.writes, "{}", row.name);
+    }
+    let effects: Vec<&str> = ExternEffect::ALL
+        .iter()
+        .map(|e| e.row().name)
+        .filter(|name| name.starts_with("core."))
+        .collect();
+    assert_eq!(effects, ["core.Prelude.Panic"]);
+}
+
 /// `Std.Async` の `Async` の操作はランタイムとの ABI なので、抽象エフェクトとして外から隠す
 /// (docs/spec/effects.md の「抽象エフェクト」)。extern のエフェクトはいつも隠すので `abstract` を持たず、普通の
 /// `pub effect` は操作を公開する。
@@ -301,7 +326,7 @@ fn the_async_effect_is_abstract() {
     let async_ = effect("Std.Async.Async");
     assert_eq!(async_.kind, EffectKind::Defined);
     assert!(async_.abstract_ops);
-    for name in ["Prelude.IO", "Prelude.Panic"] {
+    for name in ["std.Prelude.IO", "core.Prelude.Panic"] {
         assert!(
             matches!(effect(name).kind, EffectKind::Extern(Some(_))),
             "{name}"
@@ -424,8 +449,8 @@ fn the_names_of_the_rows_read_back() {
     for &e in ExternEffect::ALL {
         assert_eq!(ExternEffect::from_name(e.row().name), Some(e));
     }
-    assert_eq!(Extern::from_name("Prelude.not"), None);
-    assert_eq!(ExternEffect::from_name("Prelude.Int"), None);
+    assert_eq!(Extern::from_name("core.Prelude.not"), None);
+    assert_eq!(ExternEffect::from_name("core.Prelude.Int"), None);
 }
 
 #[test]
@@ -487,7 +512,8 @@ fn a_signature_without_equation_is_missing_one_in_std_too() {
         eml_hir::PRELUDE_SOURCE
     );
     let lowered = eml_test_support::lower(eml_test_support::with_std(
-        &[("Prelude.em", &prelude), eml_hir::STD[1]],
+        &[("Prelude.em", &prelude)],
+        &[eml_hir::STD[0], eml_hir::STD[1]],
         "",
     ));
     let codes: Vec<String> = lowered

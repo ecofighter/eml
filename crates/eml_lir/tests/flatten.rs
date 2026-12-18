@@ -29,14 +29,14 @@ fn con_and_unpack_of_a_struct_vanish() {
         "{VEC3}fn f(x.0: float, y.1: float) -> float {{
   let v.2: Vec3{{float, float, float}} = con Vec3 #0(x.0, y.1, 1.5)
   unpack v.2 Vec3 #0(a.3: float, b.4: float, c.5: float)
-  let s.6: float = extern \"Prelude.Num Float.+\"(a.3, c.5)
+  let s.6: float = extern \"core.Prelude.Num Float.+\"(a.3, c.5)
   return s.6
 }}
 "
     );
     insta::assert_snapshot!(function(&flatten_text(&text), "f"), @r#"
     fn f(x.0: float, y.1: float) -> float {
-      let s.6: float = extern "Prelude.Num Float.+"(x.0, 1.5)
+      let s.6: float = extern "core.Prelude.Num Float.+"(x.0, 1.5)
       return s.6
     }
     "#);
@@ -128,7 +128,7 @@ fn f(n.0: int, c.6: tobj) -> unit {
   let q.2: P{unit, int} = call g(p.1)
   let w.7: P{unit, int} = apply c.6(q.2)
   unpack w.7 P #0(u.3: unit, m.4: int)
-  let r.5: unit = extern Prelude.check_index(m.4, m.4)
+  let r.5: unit = extern core.Prelude.check_index(m.4, m.4)
   return u.3
 }
 ";
@@ -144,7 +144,7 @@ fn f(n.0: int, c.6: tobj) -> unit {
       let q.8: obj = con P #0((), q.1.10)
       let w.9: tobj = apply c.6(q.8)
       let (_, w.1.11: int) = unbox w.9 P
-      let r.5: unit = extern Prelude.check_index(w.1.11, w.1.11)
+      let r.5: unit = extern core.Prelude.check_index(w.1.11, w.1.11)
       return ()
     }
     ");
@@ -160,9 +160,9 @@ fn calls_applies_and_returns_carry_leaves() {
         "{VEC3}fn add(a.0: {vec3}, b.1: {vec3}) -> {vec3} {{
   unpack a.0 Vec3 #0(x.2: float, y.3: float, z.4: float)
   unpack b.1 Vec3 #0(u.5: float, v.6: float, w.7: float)
-  let p.8: float = extern \"Prelude.Num Float.+\"(x.2, u.5)
-  let q.9: float = extern \"Prelude.Num Float.+\"(y.3, v.6)
-  let r.10: float = extern \"Prelude.Num Float.+\"(z.4, w.7)
+  let p.8: float = extern \"core.Prelude.Num Float.+\"(x.2, u.5)
+  let q.9: float = extern \"core.Prelude.Num Float.+\"(y.3, v.6)
+  let r.10: float = extern \"core.Prelude.Num Float.+\"(z.4, w.7)
   let s.11: {vec3} = con Vec3 #0(p.8, q.9, r.10)
   return s.11
 }}
@@ -180,9 +180,9 @@ b1(m.6: {vec3}):
     let shown = flatten_text(&text);
     insta::assert_snapshot!(function(&shown, "add"), @r#"
     fn add(a.0.12: float, a.1.13: float, a.2.14: float, b.0.15: float, b.1.16: float, b.2.17: float) -> (float, float, float) {
-      let p.8: float = extern "Prelude.Num Float.+"(a.0.12, b.0.15)
-      let q.9: float = extern "Prelude.Num Float.+"(a.1.13, b.1.16)
-      let r.10: float = extern "Prelude.Num Float.+"(a.2.14, b.2.17)
+      let p.8: float = extern "core.Prelude.Num Float.+"(a.0.12, b.0.15)
+      let q.9: float = extern "core.Prelude.Num Float.+"(a.1.13, b.1.16)
+      let r.10: float = extern "core.Prelude.Num Float.+"(a.2.14, b.2.17)
       return (p.8, q.9, r.10)
     }
     "#);
@@ -217,7 +217,7 @@ yields fn f(s.2: obj) -> Vec3{{float, float, float}} {{
   return v.3
 }}
 fn g(n.0: int) -> (,){{obj, int}} {{
-  let p.1: (,){{obj, int}} = extern Prelude.exit(n.0)
+  let p.1: (,){{obj, int}} = extern std.Prelude.exit(n.0)
   return p.1
 }}
 "
@@ -233,7 +233,7 @@ fn g(n.0: int) -> (,){{obj, int}} {{
     ");
     insta::assert_snapshot!(function(&shown, "g"), @"
     fn g(n.0: int) -> (obj, int) {
-      let p.2: obj = extern Prelude.exit(n.0)
+      let p.2: obj = extern std.Prelude.exit(n.0)
       let p.0.3: obj = prim dummy()
       return (p.0.3, 0)
     }
@@ -248,7 +248,7 @@ fn the_dummy_leaves_of_a_call_that_never_returns_are_unr() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
 fn h(n.0: int) -> unit {
-  let p.1: (,){obj lin, int} lin = extern Prelude.exit(n.0)
+  let p.1: (,){obj lin, int} lin = extern std.Prelude.exit(n.0)
   return ()
 }
 ";
@@ -256,7 +256,7 @@ fn h(n.0: int) -> unit {
     passes_until(&mut program, Pass::Perceus);
     insta::assert_snapshot!(function(&pretty(&program), "h"), @"
     fn h(n.0: int) -> unit {
-      let p.2: obj = extern Prelude.exit(n.0)
+      let p.2: obj = extern std.Prelude.exit(n.0)
       decref p.2
       let p.0.3: obj = prim dummy()
       decref p.0.3
@@ -294,7 +294,7 @@ fn a_nested_struct_is_unboxed_from_its_tobj_field() {
 internal uniform from 0 fn inner(b.0: {ball}) -> float {{
   unpack b.0 Ball #0(v.1: Vec3{{float, float, float}}, r.2: float)
   unpack v.1 Vec3 #0(x.3: float, y.4: float, z.5: float)
-  let s.6: float = extern \"Prelude.Num Float.+\"(y.4, r.2)
+  let s.6: float = extern \"core.Prelude.Num Float.+\"(y.4, r.2)
   return s.6
 }}
 internal uniform from 0 fn outer(b.0: {ball}) -> float {{
@@ -308,7 +308,7 @@ internal uniform from 0 fn outer(b.0: {ball}) -> float {{
     internal uniform from 0 fn inner(b.7: tobj) -> tobj {
       let (b.0.9: tobj, b.3.13: float) = unbox b.7 Ball
       let (_, b.1.11: float, _) = unbox b.0.9 Vec3
-      let s.6: float = extern "Prelude.Num Float.+"(b.1.11, b.3.13)
+      let s.6: float = extern "core.Prelude.Num Float.+"(b.1.11, b.3.13)
       let s.8: tobj = box s.6
       return s.8
     }
@@ -334,7 +334,7 @@ internal uniform from 0 fn f(t.0: Tok{int, float} lin) -> int {
 }
 internal uniform from 0 fn kept(t.0: Tok{int, float} lin) -> Tok{int, float} lin {
   unpack t.0 Tok #0(a.1: int, b.2: float)
-  let c.3: unit = extern Prelude.check_index(a.1, a.1)
+  let c.3: unit = extern core.Prelude.check_index(a.1, a.1)
   return t.0
 }
 ";
@@ -349,7 +349,7 @@ internal uniform from 0 fn kept(t.0: Tok{int, float} lin) -> Tok{int, float} lin
     insta::assert_snapshot!(function(&shown, "kept"), @"
     internal uniform from 0 fn kept(t.4: tobj lin) -> tobj lin {
       let (t.0.5: int, _) = unbox t.4 Tok
-      let c.3: unit = extern Prelude.check_index(t.0.5, t.0.5)
+      let c.3: unit = extern core.Prelude.check_index(t.0.5, t.0.5)
       return t.4
     }
     ");
@@ -367,7 +367,7 @@ fn g(v.0: Vec3{{float, float, float}} lin) -> float {{
 fn f(s.0: W{{tobj lin, int}} lin) -> float {{
   unpack s.0 W #0(t.1: tobj lin, n.2: int)
   let r.3: float = call g(t.1)
-  let q.4: float = extern \"Prelude.Num Float.+\"(r.3, 1.0)
+  let q.4: float = extern \"core.Prelude.Num Float.+\"(r.3, 1.0)
   return q.4
 }}
 "
@@ -376,7 +376,7 @@ fn f(s.0: W{{tobj lin, int}} lin) -> float {{
     fn f(s.0.6: tobj lin, s.1.7: int) -> float {
       let (t.0.8: float, t.1.9: float, t.2.10: float) = unbox s.0.6 Vec3
       let r.3: float = call g(t.0.8, t.1.9, t.2.10)
-      let q.4: float = extern "Prelude.Num Float.+"(r.3, 1.0)
+      let q.4: float = extern "core.Prelude.Num Float.+"(r.3, 1.0)
       return q.4
     }
     "#);
@@ -387,27 +387,27 @@ fn a_box_used_in_two_branches_is_unboxed_in_each() {
     // box の挿入は使う所ごとに取り出すので、二つの枝はそれぞれ構造体を取り出す
     let text = format!(
         "{VEC3}layout W {{ W(tobj, int) }}
-layout Prelude.Bool {{ False, True }}
+layout core.Prelude.Bool {{ False, True }}
 fn g(v.0: Vec3{{float, float, float}} lin) -> float {{
   unpack v.0 Vec3 #0(x.1: float, y.2: float, z.3: float)
   return x.1
 }}
 fn f(s.0: W{{tobj lin, int}} lin, c.1: enum) -> float {{
   unpack s.0 W #0(t.2: tobj lin, n.3: int)
-  switch c.1 Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+  switch c.1 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
 b1:
   let r.4: float = call g(t.2)
   return r.4
 b2:
   let q.5: float = call g(t.2)
-  let u.6: float = extern \"Prelude.Num Float.+\"(q.5, 1.0)
+  let u.6: float = extern \"core.Prelude.Num Float.+\"(q.5, 1.0)
   return u.6
 }}
 "
     );
     insta::assert_snapshot!(function(&flatten_text(&text), "f"), @r#"
     fn f(s.0.9: tobj lin, s.1.10: int, c.1: enum) -> float {
-      switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let (t.0.11: float, t.1.12: float, t.2.13: float) = unbox s.0.9 Vec3
       let r.4: float = call g(t.0.11, t.1.12, t.2.13)
@@ -415,7 +415,7 @@ b2:
     b2:
       let (t.0.14: float, t.1.15: float, t.2.16: float) = unbox s.0.9 Vec3
       let q.5: float = call g(t.0.14, t.1.15, t.2.16)
-      let u.6: float = extern "Prelude.Num Float.+"(q.5, 1.0)
+      let u.6: float = extern "core.Prelude.Num Float.+"(q.5, 1.0)
       return u.6
     }
     "#);

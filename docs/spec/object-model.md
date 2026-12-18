@@ -1112,38 +1112,38 @@ verifierが確かめるReprが、どの基本操作でも`ev_shape`と`evv_wf`�
 
 | 行 | 関数 |
 |---|---|
-| `Prelude.Num Int.+`、`-`、`*`、`negate`、`Prelude.Div Int./`、`%` | `int_add`、`int_sub`、`int_mul`、`int_div`、`int_rem`、`int_negate` |
-| `Prelude.Eq Int.==`、`!=`、`Prelude.Ord Int.<`、`<=`、`>`、`>=`、`compare` | `int_eq`、`int_ne`、`int_lt`、`int_le`、`int_gt`、`int_ge`、`int_compare` |
-| `Prelude.Num Float.+`、`-`、`*`、`negate`、`Prelude.Div Float./`、`%` | `float_add`、`float_sub`、`float_mul`、`float_div`、`float_rem`、`float_negate` |
-| `Prelude.Eq Float.==`、`!=`、`Prelude.Ord Float.<`、`<=`、`>`、`>=`、`compare` | `float_eq`、`float_ne`、`float_lt`、`float_le`、`float_gt`、`float_ge`、`float_compare` |
-| `Prelude.shows_minus`、`Std.Float.of_int`、`truncate`、`floor`、`ceil`、`round` | `float_shows_minus`、`float_of_int`、`float_truncate`、`float_floor`、`float_ceil`、`float_round` |
+| `core.Prelude.Num Int.+`、`-`、`*`、`negate`、`core.Prelude.Div Int./`、`%` | `int_add`、`int_sub`、`int_mul`、`int_div`、`int_rem`、`int_negate` |
+| `core.Prelude.Eq Int.==`、`!=`、`core.Prelude.Ord Int.<`、`<=`、`>`、`>=`、`compare` | `int_eq`、`int_ne`、`int_lt`、`int_le`、`int_gt`、`int_ge`、`int_compare` |
+| `core.Prelude.Num Float.+`、`-`、`*`、`negate`、`core.Prelude.Div Float./`、`%` | `float_add`、`float_sub`、`float_mul`、`float_div`、`float_rem`、`float_negate` |
+| `core.Prelude.Eq Float.==`、`!=`、`core.Prelude.Ord Float.<`、`<=`、`>`、`>=`、`compare` | `float_eq`、`float_ne`、`float_lt`、`float_le`、`float_gt`、`float_ge`、`float_compare` |
+| `core.Prelude.shows_minus`、`Std.Float.of_int`、`truncate`、`floor`、`ceil`、`round` | `float_shows_minus`、`float_of_int`、`float_truncate`、`float_floor`、`float_ceil`、`float_round` |
 | `Std.Float.sqrt`、`abs`、`sin`、`cos`、`exp`、`log`、`pow`、`infinity_value`、`nan_value` | `float_sqrt`、`float_abs`、`float_sin`、`float_cos`、`float_exp`、`float_log`、`float_pow`、`float_infinity`、`float_nan` |
-| `Prelude.Show Float.show`、`Std.Float.to_fixed` | `Ctx::float_show`、`float_to_fixed` |
+| `core.Prelude.Show Float.show`、`Std.Float.to_fixed` | `Ctx::float_show`、`float_to_fixed` |
 | `Std.Float.can_parse`、`parse_raw` | `Ctx::string_to_float` (読めたかと、読めた値。読めなければ `parse_raw` は NaN を返す) |
-| `Prelude.Eq Bool.==`、`!=` | `bool_eq`、`bool_ne` |
-| `Prelude.Eq Char.==`、`!=`、`Prelude.Ord Char.<`、`<=`、`>`、`>=`、`compare` | `int_eq`、`int_ne`、`int_lt`、`int_le`、`int_gt`、`int_ge`、`int_compare` (`Char` の語は `Int` と同じ `int` なので、`Int` の関数を使う) |
-| `Prelude.Eq Byte.==`、`!=`、`Prelude.Ord Byte.<`、`<=`、`>`、`>=`、`compare` | `int_eq`、`int_ne`、`int_lt`、`int_le`、`int_gt`、`int_ge`、`int_compare` (`Byte` の語も `int` なので、`Int` の関数を使う) |
+| `core.Prelude.Eq Bool.==`、`!=` | `bool_eq`、`bool_ne` |
+| `core.Prelude.Eq Char.==`、`!=`、`core.Prelude.Ord Char.<`、`<=`、`>`、`>=`、`compare` | `int_eq`、`int_ne`、`int_lt`、`int_le`、`int_gt`、`int_ge`、`int_compare` (`Char` の語は `Int` と同じ `int` なので、`Int` の関数を使う) |
+| `core.Prelude.Eq Byte.==`、`!=`、`core.Prelude.Ord Byte.<`、`<=`、`>`、`>=`、`compare` | `int_eq`、`int_ne`、`int_lt`、`int_le`、`int_gt`、`int_ge`、`int_compare` (`Byte` の語も `int` なので、`Int` の関数を使う) |
 | `Std.Char.to_int`、`of_byte`、`of_int` | なし (語を変えないので、ネイティブのコードは値をそのまま使う)、`char_of_int` (`of_int`だけ) |
-| `Prelude.check_index` | `check_index` (`0 <= index < len` なら `Ok(())`、そうでなければ `Std.MutArray.read` と同じ `IndexFault::Array`) |
-| `Prelude.Eq String.==`、`!=`、`Prelude.Ord String.compare` | `Ctx::string_eq`、`string_ne`、`string_compare` |
-| `Prelude.Eq Bytes.==`、`!=`、`Prelude.Ord Bytes.compare` | `Ctx::bytes_eq`、`bytes_ne`、`bytes_compare` |
-| `Prelude.++` | `Ctx::string_append` |
-| `Prelude.Show Int.show`、`Prelude.Show String.show` | `Ctx::int_show`、`string_show` |
-| `Prelude.Num Byte.+`、`-`、`*`、`negate` | `byte_add`、`byte_sub`、`byte_mul`、`byte_negate` (数学的な結果が 0..=255 なら `Ok`、外なら `IntegerOverflow`。どの `i64` の入力にも定義する) |
-| `Prelude.Div Byte./`、`%` | `int_div`、`int_rem` (`Byte` の語も `int` で、割られる数と割る数が 0..=255 なら桁あふれがない) |
-| `Prelude.Bits Int.&&&`、`\|\|\|`、`^^^`、`complement`、`<<<`、`>>>` | `int_and`、`int_or`、`int_xor`、`int_complement`、`int_shl`、`int_shr` (どの `ensures` も、シフトは `int_shl_spec` と `int_shr_spec` に等しい) |
-| `Prelude.Bits Byte.&&&`、`\|\|\|`、`^^^`、`complement`、`<<<`、`>>>` | `int_and`、`int_or`、`int_xor` (0..=255 の入力なら結果も 0..=255 に収まる)、`byte_complement`、`byte_shl`、`byte_shr` (`byte_shl_spec` と `byte_shr_spec` に等しい。0..=255 の入力なら結果も 0..=255 に収まる) |
+| `core.Prelude.check_index` | `check_index` (`0 <= index < len` なら `Ok(())`、そうでなければ `Std.MutArray.read` と同じ `IndexFault::Array`) |
+| `core.Prelude.Eq String.==`、`!=`、`core.Prelude.Ord String.compare` | `Ctx::string_eq`、`string_ne`、`string_compare` |
+| `core.Prelude.Eq Bytes.==`、`!=`、`core.Prelude.Ord Bytes.compare` | `Ctx::bytes_eq`、`bytes_ne`、`bytes_compare` |
+| `core.Prelude.++` | `Ctx::string_append` |
+| `core.Prelude.Show Int.show`、`core.Prelude.Show String.show` | `Ctx::int_show`、`string_show` |
+| `core.Prelude.Num Byte.+`、`-`、`*`、`negate` | `byte_add`、`byte_sub`、`byte_mul`、`byte_negate` (数学的な結果が 0..=255 なら `Ok`、外なら `IntegerOverflow`。どの `i64` の入力にも定義する) |
+| `core.Prelude.Div Byte./`、`%` | `int_div`、`int_rem` (`Byte` の語も `int` で、割られる数と割る数が 0..=255 なら桁あふれがない) |
+| `core.Prelude.Bits Int.&&&`、`\|\|\|`、`^^^`、`complement`、`<<<`、`>>>` | `int_and`、`int_or`、`int_xor`、`int_complement`、`int_shl`、`int_shr` (どの `ensures` も、シフトは `int_shl_spec` と `int_shr_spec` に等しい) |
+| `core.Prelude.Bits Byte.&&&`、`\|\|\|`、`^^^`、`complement`、`<<<`、`>>>` | `int_and`、`int_or`、`int_xor` (0..=255 の入力なら結果も 0..=255 に収まる)、`byte_complement`、`byte_shl`、`byte_shr` (`byte_shl_spec` と `byte_shr_spec` に等しい。0..=255 の入力なら結果も 0..=255 に収まる) |
 | `Std.Byte.to_int`、`of_int`、`wrap` | なし (語を変えないので、ネイティブのコードは値をそのまま使う)、`byte_of_int`、`byte_wrap` |
-| `Prelude.Show Byte.display` | `Ctx::int_show` (`Byte` の語は `Int` と同じ `int` で、`display` は 10 進の数だけを返す) |
-| `Prelude.Show Char.show`、`display` | `Ctx::char_show`、`char_display` |
-| `Prelude.println`、`Prelude.eprintln` | `Ctx::println` (`Stream::Out`、`Stream::Err`) |
+| `core.Prelude.Show Byte.display` | `Ctx::int_show` (`Byte` の語は `Int` と同じ `int` で、`display` は 10 進の数だけを返す) |
+| `core.Prelude.Show Char.show`、`display` | `Ctx::char_show`、`char_display` |
+| `std.Prelude.println`、`std.Prelude.eprintln` | `Ctx::println` (`Stream::Out`、`Stream::Err`) |
 | `Std.FileIn.open`、`close` | `Ctx::fs_open` (`Open::Read`)、`handle_close` (`Handle::FileIn`) |
 | `Std.FileIn.read_all`、`read_line_raw` | `Ctx::handle_read` (`Handle::FileIn`、`ReadAmount::All` と `Line`、`Form::Text`。下の「読み手」) |
 | `Std.FileIn.read_all_bytes`、`read_line_bytes_raw`、`read_chunk` | `Ctx::handle_read` (`Handle::FileIn`、`ReadAmount::All` と `Line` と `Chunk(buf)`、`Form::Bytes`。下の「読み手」) |
 | `Std.FileOut.create`、`append`、`close_raw` | `Ctx::fs_open` (`Open::Write(WriteMode::Truncate)` と `Open::Write(WriteMode::Append)`)、`handle_close` (`Handle::FileOut`) |
 | `Std.FileOut.write`、`write_bytes`、`write_line`、`flush` | `Ctx::handle_write` (`Handle::FileOut`。`Write::Text`、`Bytes`、`Line`)、`handle_flush` (`Handle::FileOut`。下の「出力のバッファ」) |
 | `Std.String.byte_length`、`byte_at`、`char_at`、`slice`、`push`、`truncate`、`find_from` | `Ctx::string_byte_length`、`string_byte_at`、`string_char_at`、`string_slice`、`string_push_char`、`string_truncate`、`string_find_from` (上の「文字列の操作」) |
-| `Std.Bytes.empty`、`length`、`append`、`append_slice`、`slice`、`truncate`、`of_string`、`find_from`、`make`、`with_capacity`、`get`、`set`、`push`、`find_byte_from`、`Prelude.bytes_length`、`bytes_get` | `Ctx::bytes_empty`、`bytes_length`、`bytes_append`、`bytes_append_part`、`bytes_slice`、`bytes_truncate`、`bytes_of_string`、`bytes_find_from`、`bytes_make`、`bytes_with_capacity`、`bytes_get`、`bytes_set`、`bytes_push`、`bytes_find_byte` (上の「バイト列の操作」と「変換」)。`Prelude.bytes_length` と `bytes_get` は `Show Bytes` が読む行で、`Std.Bytes.length` と `get` と同じメソッドを呼ぶ |
+| `Std.Bytes.empty`、`length`、`append`、`append_slice`、`slice`、`truncate`、`of_string`、`find_from`、`make`、`with_capacity`、`get`、`set`、`push`、`find_byte_from`、`core.Prelude.bytes_length`、`bytes_get` | `Ctx::bytes_empty`、`bytes_length`、`bytes_append`、`bytes_append_part`、`bytes_slice`、`bytes_truncate`、`bytes_of_string`、`bytes_find_from`、`bytes_make`、`bytes_with_capacity`、`bytes_get`、`bytes_set`、`bytes_push`、`bytes_find_byte` (上の「バイト列の操作」と「変換」)。`core.Prelude.bytes_length` と `bytes_get` は `Show Bytes` が読む行で、`Std.Bytes.length` と `get` と同じメソッドを呼ぶ |
 | `Std.String.decode` | `Ctx::string_decode` (上の「バイト列と文字列」の「変換」) |
 | `Std.Env.arg_count`、`arg`、`has`、`lookup` | `Ctx::env_arg_count`、`env_arg`、`env_has`、`env_var` |
 | `Std.Stdin.open`、`close` | `Ctx::handle_open`、`handle_close` (`Handle::Stdin`。下の「読み手」) |
@@ -1241,7 +1241,7 @@ verifierが確かめるReprが、どの基本操作でも`ev_shape`と`evv_wf`�
 
 - 比較の6つ (`==`、`!=`、`<`、`<=`、`>`、`>=`) は `verus!` の中に書き、結果が `Bool` のタグであることだけを約束する。vstd は `f64` の比較の演算子に仕様を持つが、値を表さないためである
 - 算術 (`+`、`-`、`*`、`/`、`%`、`negate`) と全順序の `compare` は、T12 (下の「`unsafe` の核」) で信頼する。算術の結果が NaN なら、いつも正の quiet NaN (`f64::NAN`) を返す (`canonical_nan`)。Rust は演算の結果の NaN の符号を決めず、x86_64 では符号の立った NaN になるので、そろえないと `compare` の答えがプラットフォームで変わるためである ([宣言](declarations.md) の「Prelude のクラス」)。`compare` は結果が `Ordering` のタグであることを約束する。値は期待値の表で確かめる ([テスト戦略](../implementation/testing.md) の「期待値の表」)。どれも誤りを返さない
-- `Std.Float` の変換 (`of_int`、`truncate`、`floor`、`ceil`、`round`)、数学の関数 (`sqrt`、`abs`、`sin`、`cos`、`exp`、`log`、`pow`)、`infinity_value`、`nan_value`、`Prelude.shows_minus` も T12 で信頼する。本体は Rust の `f64` の関数を呼ぶだけである。数学の関数の NaN の結果も、`canonical_nan` で正の quiet NaN にそろえる。`truncate` などの4つは、結果が `Int` の範囲 `[-2^63, 2^63)` を外れれば (NaN と ±無限大も) `ArithFault::FloatToInt` を返す。誤りは元の値のビット列を持ち、文言 ``float `1e+19` does not fit in `Int` `` の値は `show` の形で書く。`shows_minus` は結果が `Bool` のタグであることを約束する
+- `Std.Float` の変換 (`of_int`、`truncate`、`floor`、`ceil`、`round`)、数学の関数 (`sqrt`、`abs`、`sin`、`cos`、`exp`、`log`、`pow`)、`infinity_value`、`nan_value`、`core.Prelude.shows_minus` も T12 で信頼する。本体は Rust の `f64` の関数を呼ぶだけである。数学の関数の NaN の結果も、`canonical_nan` で正の quiet NaN にそろえる。`truncate` などの4つは、結果が `Int` の範囲 `[-2^63, 2^63)` を外れれば (NaN と ±無限大も) `ArithFault::FloatToInt` を返す。誤りは元の値のビット列を持ち、文言 ``float `1e+19` does not fit in `Int` `` の値は `show` の形で書く。`shows_minus` は結果が `Bool` のタグであることを約束する
 - `Show Float` の `show`、`to_fixed`、`parse` の書式と読みも T12 で信頼する。`float_repr` が Python の `repr` の形 (正しく丸めた最短の桁が読み戻せない 2 の冪では、`{:e}` の桁を使う) を、`float_fixed` が Python の `f"{x:.{n}f}"` の形を、Rust の `format!` で作る。`float_parse` は前後の空白を除いて `str::parse` で読む。結果の文字列は `Ctx::float_show` と `float_to_fixed` が `fresh_string` で作り、`string_to_float` は文字列の引数を `env_has` と同じく借りて読んで手放す。この3つは `verus!` の中で確かめる。`to_fixed` の桁数が 0 から 100 の外なら、何も作らずに `ArithFault::FixedDigits` を返す
 
 文字列の extern は、結果を ghost のバイト列の spec で約束する。文字列のバイト列は、T10 の `bytes` の上に書いた `text` で `str` として借りて読む。

@@ -136,7 +136,7 @@ fn a_row_polymorphic_function_has_an_instance_per_row_bit() {
     fn twice(f.0: tobj) -> int {
       let t.1: int = apply f.0(())
       let t.2: int = apply f.0(())
-      let t.3: int = extern \"Prelude.Num Int.+\"(t.1, t.2)
+      let t.3: int = extern \"core.Prelude.Num Int.+\"(t.1, t.2)
       return t.3
     }
     ");
@@ -144,7 +144,7 @@ fn a_row_polymorphic_function_has_an_instance_per_row_bit() {
     yields fn "twice<e>"(f.0: tobj) -> int {
       let t.1: int = yields apply f.0(())
       let t.2: int = yields apply f.0(())
-      let t.3: int = extern "Prelude.Num Int.+"(t.1, t.2)
+      let t.3: int = extern "core.Prelude.Num Int.+"(t.1, t.2)
       return t.3
     }
     "#);
@@ -280,7 +280,7 @@ fn a_clause_lambda_over_an_operation_row_variable_may_yield() {
     insta::assert_snapshot!(function(&shown, "main$lambda0"), @r#"
     internal yields uniform from 1 fn main$lambda0(f.0: tobj, p.1: unit) -> int {
       let t.2: int = yields apply f.0(())
-      let t.3: int = extern "Prelude.Num Int.+"(t.2, 1)
+      let t.3: int = extern "core.Prelude.Num Int.+"(t.2, 1)
       return t.3
     }
     "#);
@@ -350,8 +350,8 @@ fn a_row_polymorphic_entry_may_yield() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\ngo : Unit -> <e> Int\ngo () = 1\n\nmain : Unit -> <IO> Unit\nmain () = ()";
     // エントリの row のビットはすべて立つので、`go<e>` とエントリの関数が yield しうる
     insta::assert_snapshot!(core_text_with_entry(text, "go"), @r#"
-    effect Prelude.IO { never io_failed(enum, obj) -> never }
-    effect Prelude.Panic { never panicked(obj) -> never }
+    effect core.Prelude.Panic { never panicked(obj) -> never }
+    effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     effect Ask { ask(unit) -> int }
     yields fn "go<e>"(p.0: unit) -> int {
       return 1
@@ -749,10 +749,10 @@ fn wrappers_are_per_type_instances() {
         "{APPLY_TO}main : Unit -> <IO> Unit\nmain () =\n  let _ = apply_to Some 1\n  let _ = apply_to Some \"s\"\n  ()"
     );
     assert_eq!(
-        wrapper_headers(&text, "$con$Prelude.Some"),
+        wrapper_headers(&text, "$con$core.Prelude.Some"),
         [
-            "internal uniform from 0 fn \"$con$Prelude.Some@[Int]\"(p.0: int) -> tobj {",
-            "internal uniform from 0 fn \"$con$Prelude.Some@[String]\"(p.0: obj) -> tobj {",
+            "internal uniform from 0 fn \"$con$core.Prelude.Some@[Int]\"(p.0: int) -> tobj {",
+            "internal uniform from 0 fn \"$con$core.Prelude.Some@[String]\"(p.0: obj) -> tobj {",
         ]
     );
 }

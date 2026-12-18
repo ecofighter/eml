@@ -324,7 +324,7 @@ origin := "@" [<パス> ":" 行 ":" 列] ["s"N]
 #### extern の借用
 
 - 行は、引数ごとの借用の印 (`FunctionRow::borrowed`) を `params` と並べて持つ。印はどの位置の引数にも立てられる。印の立つ引数を extern は読むだけで、消費しない。基本操作の借用の引数 (下の「基本操作」) と同じく読む使いなので、Perceus は借りた変数を `dup` しない。借用が最後の使いなら、その命令の直後で手放す
-- 借りるのは、配列を読む10行 (`Std.Array.length`、`Std.Array.get`、`Std.MutArray.length`、`Std.MutArray.read`、`Std.UnboxedArray.length`、`Std.UnboxedArray`の2つの`get`、`Std.MutUnboxedArray.length`、`Std.MutUnboxedArray`の2つの`read`) の配列の引数と、`String`を読む11行の`String`の引数である。11行は、`Std.String.byte_length`、`byte_at`、`char_at`、`slice`、`find_from` (探す文字列と対象の両方)、`Prelude.Eq String.==`と`!=`、`Prelude.Ord String.compare` (両辺)、`Prelude.Show String.show`、`Std.Float.can_parse`と`parse_raw`である。`FileIn`を読む5行 (`Std.FileIn.read_all`、`read_line_raw`、`read_all_bytes`、`read_line_bytes_raw`、`read_chunk`) と、`Stdin`を読む同じ名前の5行 (`Std.Stdin.read_all`など) と、`Child`を読む同じ名前の5行 (`Std.Proc.read_all`など) も、ハンドルの引数を借りる。`read_chunk`は、足す先のバイト列 (最初の引数) を消費する。`Bytes`を読む行 (`Std.Bytes.length`、`get`、`slice`、`find_from`の探すバイト列と対象、`find_byte_from`の対象、`append_slice`の`src`、`Prelude.Eq Bytes.==`と`!=`、`Prelude.Ord Bytes.compare`の両辺、`Show Bytes`が読む`Prelude.bytes_length`と`bytes_get`) も`Bytes`の引数を借りる。`Std.Heap.region_alloc`は領域 (最初の引数) を借り、格納する値を消費する。`Std.FileOut`、`Std.Stdout`、`Std.Stderr`、`Std.Proc`の書き込みの行 (`write`、`write_bytes`、`write_line`) は書くデータ (最初の引数) を借り、ハンドルを消費して同じハンドルを返す。読むたびに参照を渡して返す手間と、1バイトずつ読むループの`dup`を省くためである。`++`、`Std.String.push`、`println`、`eprintln`、`Std.FileIn.open`、`Std.FileOut.create`と`append`、`Std.Env`の行、`Std.Proc.spawn_raw`と`exited`は、引数を消費したままにする
+- 借りるのは、配列を読む10行 (`Std.Array.length`、`Std.Array.get`、`Std.MutArray.length`、`Std.MutArray.read`、`Std.UnboxedArray.length`、`Std.UnboxedArray`の2つの`get`、`Std.MutUnboxedArray.length`、`Std.MutUnboxedArray`の2つの`read`) の配列の引数と、`String`を読む11行の`String`の引数である。11行は、`Std.String.byte_length`、`byte_at`、`char_at`、`slice`、`find_from` (探す文字列と対象の両方)、`core.Prelude.Eq String.==`と`!=`、`core.Prelude.Ord String.compare` (両辺)、`core.Prelude.Show String.show`、`Std.Float.can_parse`と`parse_raw`である。`FileIn`を読む5行 (`Std.FileIn.read_all`、`read_line_raw`、`read_all_bytes`、`read_line_bytes_raw`、`read_chunk`) と、`Stdin`を読む同じ名前の5行 (`Std.Stdin.read_all`など) と、`Child`を読む同じ名前の5行 (`Std.Proc.read_all`など) も、ハンドルの引数を借りる。`read_chunk`は、足す先のバイト列 (最初の引数) を消費する。`Bytes`を読む行 (`Std.Bytes.length`、`get`、`slice`、`find_from`の探すバイト列と対象、`find_byte_from`の対象、`append_slice`の`src`、`core.Prelude.Eq Bytes.==`と`!=`、`core.Prelude.Ord Bytes.compare`の両辺、`Show Bytes`が読む`core.Prelude.bytes_length`と`bytes_get`) も`Bytes`の引数を借りる。`Std.Heap.region_alloc`は領域 (最初の引数) を借り、格納する値を消費する。`Std.FileOut`、`Std.Stdout`、`Std.Stderr`、`Std.Proc`の書き込みの行 (`write`、`write_bytes`、`write_line`) は書くデータ (最初の引数) を借り、ハンドルを消費して同じハンドルを返す。読むたびに参照を渡して返す手間と、1バイトずつ読むループの`dup`を省くためである。`++`、`Std.String.push`、`println`、`eprintln`、`Std.FileIn.open`、`Std.FileOut.create`と`append`、`Std.Env`の行、`Std.Proc.spawn_raw`と`exited`は、引数を消費したままにする
 - 1つの命令が同じ変数を借りて、かつ消費するなら、その変数は命令の消費を当てた後も有効でなければならない。持ち主が所有を持つフィールドでなければ、その命令の前に参照が2つ要る。externの行でこの形を持つのは`Std.Bytes.append_slice`だけで、`src`を借り、`dst`を消費する。借用は命令の間じゅう続くので、消費に渡す参照とは別に1つ持つ必要があるためである。Perceusは、借りる変数を同じ命令が消費するなら、その変数を命令の後も生きているとみなして`dup`を置き、命令の後の`decref`が借用の分を手放す。verifierは、命令の消費をすべて先に当ててから、貸す変数がどれも有効であることを求める (下の「verifier」)。`dup`のないこの形は`` `e.0` is lent to `prim ev_renew` and consumed by the same instruction ``のように断る。同じ命令が持ち主を消費する、貸すフィールドと、直接の呼び出しが貸された引数に貸す引数にも、同じ規則が当たる
 - 行が引数を借りるのは、引数を読むだけで、呼ぶ所がふつう値を持ち続けるときだけである。引数を預かる行 (`Std.Async`の閉包とセル、`Std.Chan.push_raw`、`Std.Net`と`Std.Stream`の`submit`の行のバッファ)、ハンドルを終える行 (`close`、`Std.Proc.wait`)、ふつう最後の使いで一時的な値を受け取る行は、引数を消費する。そのため、`println`、`Std.FileIn.open`、`Std.Env`の行のように物体の引数を消費するstdの行は、消費したままにする。そこで借りても省けるのはsyscallの隣のRCの1組だけで、行ごとにランタイムのメソッドを変える必要があるためである
 - externが失敗して中断しても、借りた引数は呼んだ側が持ったままである。巻き戻しの表は呼び出しの後に持っている値を手放すので、借りた引数もそこで手放す ([ネイティブの実行系](native.md)の「巻き戻しの地点」)。消費する引数は、externが手放す
@@ -451,7 +451,7 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
   | `dummy` | なし | `poly` |
   | `empty_mut_array` | なし | `lin` |
 
-- `yielding` と `yield_status` の結果を `int` にするのは、リテラルの `switch` で分けるためである。`Bool` で分けると、EP が配置の表に `Prelude.Bool` を足すことになり、translate の後のパスは配置の表を変えないという規則 ([Core IR](core-ir.md) の「translate の配置」) を崩す
+- `yielding` と `yield_status` の結果を `int` にするのは、リテラルの `switch` で分けるためである。`Bool` で分けると、EP が配置の表に `core.Prelude.Bool` を足すことになり、translate の後のパスは配置の表を変えないという規則 ([Core IR](core-ir.md) の「translate の配置」) を崩す
 
 ### 節の呼び出し
 
@@ -848,10 +848,10 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
   - 持ち主のない変数を読むか消費するか手放したときと、持ち主も手放した変数を消費するか手放したときは、`` `x.1` is {used|released|duplicated|switched on|unpacked|unboxed|lent to `prim ev_evv`} after it was moved `` で報告する
 - R7 と R8 のうち境界の検査でないものは、2つの IR のすべての段で走り、どの段でも次の文言で報告する (`release` は LIR の所有の段にだけ現れる)。境界の検査と、`box` と `unbox` の規則は、境界の段で走る。どの文言の後にも、ほかの誤りと同じく `` in `f` `` が付く
   - 表にない配置: ``a con refers to the unknown layout #3`` (`a switch`、`an unpack`、`a release` も同じ形)
-  - `switch` の配置の有無: `a switch with tag cases has no layout`、``a switch without tag cases has the layout `Prelude.Bool` ``
-  - タグの範囲: ``a con names #2, but `Prelude.Bool` has 2 constructors`` (`a case`、`an unpack`、`a release` も同じ形)
+  - `switch` の配置の有無: `a switch with tag cases has no layout`、``a switch without tag cases has the layout `core.Prelude.Bool` ``
+  - タグの範囲: ``a con names #2, but `core.Prelude.Bool` has 2 constructors`` (`a case`、`an unpack`、`a release` も同じ形)
   - フィールドの数: ``a con of `Option` #1 has 2 fields, but the constructor has 1``、``a case of `Option` #1 has 0 fields, but the constructor has 1``、``an unpack of `p.0` as `Pair` #0 has 1 fields, but the constructor has 2``、``a release of `d.0` as `Option` #1 has 2 fields, but the constructor has 1``
-  - タグの `switch` の scrutinee: `` `c.1` (int) is switched on as `Prelude.Bool`, which is enum ``、``a switch on `Option` has the constant #1 as its scrutinee``
+  - タグの `switch` の scrutinee: `` `c.1` (int) is switched on as `core.Prelude.Bool`, which is enum ``、``a switch on `Option` has the constant #1 as its scrutinee``
   - 網羅: ``a switch on `Option` has no default and no case for #0``
   - リテラルの `switch` の scrutinee: `` `s.0` (obj) is switched on Int literals ``、`` `n.0` (int) is switched on String literals ``、``() is switched on Int literals``
   - `unpack` の配置: `` `p.0` (obj) is unpacked as `U`, which is enum ``、``an unpack of `s.0` names `Shape`, which has 2 constructors``
@@ -867,7 +867,7 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
   - `clause`のオペランド: ``argument 0 of a clause of `Counter.put` is `n.1` (tobj), but the operation takes int``
   - `prim`のオペランド: ``argument 0 of `prim ev_renew` is `n.0` (int), but the primitive takes rev``
   - `evidence`: `` `e.3` (obj) is bound to an evidence of `State`, which is ev ``、``the state of an evidence of `State` is `n.1` (int), but the evidence takes tobj``、``the outer list of an evidence of `State` is `s.1` (tobj), but the evidence takes evv``、``capture 0 of entry 0 of an evidence of `State` is `n.1` (int), but the function takes tobj``
-  - `extern` の引数と結果: ``argument 0 of `Prelude.Num Int.+` is `s.0` (obj), but the extern takes int``、``argument 1 of `Prelude.Num Int.+` is (), but the extern takes int``、`` `t.1` (obj) is bound to `Prelude.Ord Int.<`, which returns enum ``。引数の数を確かめた後で、引数を左から、最後に束縛する変数を比べる
+  - `extern` の引数と結果: ``argument 0 of `core.Prelude.Num Int.+` is `s.0` (obj), but the extern takes int``、``argument 1 of `core.Prelude.Num Int.+` is (), but the extern takes int``、`` `t.1` (obj) is bound to `core.Prelude.Ord Int.<`, which returns enum ``。引数の数を確かめた後で、引数を左から、最後に束縛する変数を比べる
   - `apply` の結果: `` `t.0` (int) is bound to an apply, which returns tobj ``
   - `tail` の結果: ``a tail call to `k` returns int, but this function returns tobj``、``a tail apply returns tobj poly, but this function returns int``。印は ``a tail call to `h` returns lin, but this function returns unr`` の形である
   - `clause`と`prim`の結果: `` `t.0` (int) is bound to a clause of `State.get`, which returns tobj ``、`` `w.0` (int) is bound to `prim evv_get`, which returns evv ``

@@ -1090,10 +1090,10 @@ fn with_sessions(f: impl Fn(&mut eml_jit::NativeSession, &eml_test_support::Capt
 const ABS_FIRST: &str = "\
 cfn \"Main.abs\" symbol \"rs_abs\" pure link [] (i64) -> i64
 fn first() -> unit {
-  let n.0: int = extern \"Prelude.Num Int.-\"(0, 5)
+  let n.0: int = extern \"core.Prelude.Num Int.-\"(0, 5)
   let a.1: int = extern Main.abs(n.0)
-  let s.2: obj = extern \"Prelude.Show Int.show\"(a.1)
-  let u.3: unit = extern Prelude.println(s.2)
+  let s.2: obj = extern \"core.Prelude.Show Int.show\"(a.1)
+  let u.3: unit = extern std.Prelude.println(s.2)
   return u.3
 }
 ";
@@ -1102,10 +1102,10 @@ fn first() -> unit {
 const ABS_SECOND: &str = "\
 cfn \"Main.abs\" symbol \"rs_abs\" pure link [] (i64) -> i64
 fn second() -> unit {
-  let n.0: int = extern \"Prelude.Num Int.-\"(0, 7)
+  let n.0: int = extern \"core.Prelude.Num Int.-\"(0, 7)
   let a.1: int = extern Main.abs(n.0)
-  let s.2: obj = extern \"Prelude.Show Int.show\"(a.1)
-  let u.3: unit = extern Prelude.println(s.2)
+  let s.2: obj = extern \"core.Prelude.Show Int.show\"(a.1)
+  let u.3: unit = extern std.Prelude.println(s.2)
   return u.3
 }
 ";
@@ -1139,8 +1139,8 @@ fn a_redeclared_c_function_with_another_signature_is_a_mismatch() {
 cfn \"Main.abs\" symbol \"rs_abs\" pure link [] (i32) -> i32
 fn other() -> unit {
   let a.0: int = extern Main.abs(5)
-  let s.1: obj = extern \"Prelude.Show Int.show\"(a.0)
-  let u.2: unit = extern Prelude.println(s.1)
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(a.0)
+  let u.2: unit = extern std.Prelude.println(s.1)
   return u.2
 }
 ";
@@ -1349,7 +1349,7 @@ fn a_later_append_runs_after_a_c_mismatch() {
         "\
 fn fresh() -> unit {
   let s.0: obj = const \"fresh\"
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ",

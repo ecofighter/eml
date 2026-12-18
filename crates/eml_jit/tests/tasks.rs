@@ -292,7 +292,7 @@ main () =
 fn an_entry_with_parameters_is_refused_without_a_root() {
     let text = "\
 fn entry$main(borrowed s.0: obj) -> unit {
-  let z.1: unit = extern Prelude.exit(3)
+  let z.1: unit = extern std.Prelude.exit(3)
   return z.1
 }
 ";
@@ -321,8 +321,8 @@ fn an_exit_in_the_start_function_skips_the_entry() {
 root start
 fn start() -> obj {
   let s.0: obj = const \"start\"
-  let u.1: unit = extern Prelude.println(s.0)
-  let x.2: tobj = extern Prelude.exit(3)
+  let u.1: unit = extern std.Prelude.println(s.0)
+  let x.2: tobj = extern std.Prelude.exit(3)
   decref x.2
   let t.3: obj = const \"handle\"
   return t.3
@@ -330,7 +330,7 @@ fn start() -> obj {
 fn entry$main(t.0: obj) -> unit {
   decref t.0
   let s.1: obj = const \"entry\"
-  let u.2: unit = extern Prelude.println(s.1)
+  let u.2: unit = extern std.Prelude.println(s.1)
   return u.2
 }
 ";
@@ -1159,7 +1159,7 @@ main () = println (show (Async.compute (fn () -> 41)))
         assert!(text.contains(body), "the job's body is not found:\n{text}");
         let text = text.replace(
             body,
-            "fn main$lambda0(p.0: unit) -> tobj {\n  let z.9: unit = extern Prelude.exit(3)\n  let b.1: tobj = box 41",
+            "fn main$lambda0(p.0: unit) -> tobj {\n  let z.9: unit = extern std.Prelude.exit(3)\n  let b.1: tobj = box 41",
         );
         let program = trusted(&text);
         for debug_heap in [true, false] {

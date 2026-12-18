@@ -21,28 +21,47 @@ use crate::names::DisplayNames;
 
 pub type ModuleId = Idx<Module>;
 
-/// モジュールの出どころ。標準ライブラリのモジュールは、import の探し方、短い名前の修飾子、`pub` でない名前の扱いが
-/// ユーザーのモジュールと違う (docs/spec/modules.md の「モジュール」)。
+/// モジュールの出どころ。標準ライブラリのモジュールは、import の探し方、`pub` でない名前の扱いがユーザーのモジュールと
+/// 違う (docs/spec/modules.md の「モジュール」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModuleOrigin {
-    /// 埋め込んだ `std/` のモジュール。Prelude を含む。
-    Std,
+    /// 埋め込んだ標準ライブラリのパッケージのモジュール。
+    Builtin(Builtin),
     User,
     /// REPL のセッションの入力のモジュール。値は入力の番号である
     /// (docs/spec/modules.md の「REPL のセッション」)。
     Session(u32),
 }
 
+/// 組み込みのパッケージ。`core`はプロセスの外に届かない部分で、`std`はほかのすべてである
+/// (docs/spec/stdlib.mdの「`core`の境界」)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Builtin {
+    Core,
+    Std,
+}
+
+impl Builtin {
+    /// パッケージの名前。モジュールの正式な名前の前置きである (`core.Prelude`)。
+    pub fn name(self) -> &'static str {
+        match self {
+            Builtin::Core => "core",
+            Builtin::Std => "std",
+        }
+    }
+}
+
 impl ModuleOrigin {
-    pub fn is_std(self) -> bool {
-        self == ModuleOrigin::Std
+    /// 標準ライブラリ (`core`か`std`) のモジュールか。
+    pub fn is_builtin(self) -> bool {
+        matches!(self, ModuleOrigin::Builtin(_))
     }
 
     /// REPL のセッションの入力のモジュールなら、その入力の番号。
     pub fn session(self) -> Option<u32> {
         match self {
             ModuleOrigin::Session(number) => Some(number),
-            ModuleOrigin::Std | ModuleOrigin::User => None,
+            ModuleOrigin::Builtin(_) | ModuleOrigin::User => None,
         }
     }
 }
@@ -242,11 +261,14 @@ impl<T, V: fmt::Debug> fmt::Debug for ItemMap<T, V> {
     }
 }
 
-/// プログラム全体の HIR。Prelude、エントリ、Prelude を除く標準ライブラリ、import でたどった依存先のモジュールからなる。
+/// プログラム全体の HIR。2つのPrelude、エントリ、import でたどった依存先のモジュールからなる。
 #[derive(Debug)]
 pub struct Program {
     pub modules: Arena<Module>,
+    /// `core.Prelude`。lang itemの多くとextern の型を宣言する。
     pub prelude: ModuleId,
+    /// `std.Prelude`。`IO`とコマンドリテラルのlang itemを宣言する。
+    pub std_prelude: ModuleId,
     /// `eml check` と `eml run` に渡したファイルのモジュール。`main` はここから探す。
     pub entry: ModuleId,
     pub lang: LangItems,
@@ -263,7 +285,7 @@ pub struct Program {
 #[derive(Debug)]
 pub struct Module {
     pub file: FileId,
-    /// 標準ライブラリのモジュールは正式な名前 (`Prelude`、`Std.Fs`) である。
+    /// 標準ライブラリのモジュールは正式な名前 (`core.Prelude`、`Std.Fs`) である。
     pub name: String,
     pub origin: ModuleOrigin,
     /// ほかのモジュールと型検査の段0が見るもの。
@@ -423,7 +445,7 @@ impl Program {
     pub fn function_by_canonical_name(&self, name: &str) -> Option<FunctionId> {
         let (module, function) = name.rsplit_once('.')?;
         self.modules.iter().find_map(|(id, data)| {
-            if data.origin != ModuleOrigin::Std || data.name != module {
+            if !data.origin.is_builtin() || data.name != module {
                 return None;
             }
             data.items
@@ -491,7 +513,7 @@ impl Program {
 
     fn std_effect(&self, module: &str, name: &str) -> Option<EffectId> {
         self.modules.iter().find_map(|(id, data)| {
-            if data.origin != ModuleOrigin::Std || data.name != module {
+            if data.origin != ModuleOrigin::Builtin(Builtin::Std) || data.name != module {
                 return None;
             }
             data.items

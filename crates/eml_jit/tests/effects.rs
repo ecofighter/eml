@@ -100,8 +100,8 @@ const ID: &str = "yields fn id(x.0: tobj) -> tobj {\n  return x.0\n}\n";
 /// `int`を1行に表示する関数。
 const SHOW: &str = "\
 fn show(n.0: int) -> unit {
-  let s.1: obj = extern \"Prelude.Show Int.show\"(n.0)
-  let u.2: unit = extern Prelude.println(s.1)
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
+  let u.2: unit = extern std.Prelude.println(s.1)
   return u.2
 }
 ";
@@ -806,13 +806,13 @@ fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
   dup w.0
-  let n.1: obj = extern \"Prelude.Show Int.show\"(7)
+  let n.1: obj = extern \"core.Prelude.Show Int.show\"(7)
   let e.3: ev lin = evidence Counter((), w.0) [closure captured(n.1), &put$entry]
   let w.5: evv = prim evv_enter(w.0, e.3)
   let u.6: unit = prim evv_set(w.5)
   let r.9: tobj = call ask()
   let u.10: unit = prim evv_set(w.0)
-  let u.11: unit = extern Prelude.println(r.9)
+  let u.11: unit = extern std.Prelude.println(r.9)
   let u.91: unit = drop e.3
   return u.11
 }}
@@ -850,8 +850,8 @@ fn main() -> unit {
   let u.6: unit = prim evv_set(w.5)
   let x.9: float = clause Scale.scale(4.0)
   let u.10: unit = prim evv_set(w.0)
-  let s.11: obj = extern \"Prelude.Show Float.show\"(x.9)
-  let u.12: unit = extern Prelude.println(s.11)
+  let s.11: obj = extern \"core.Prelude.Show Float.show\"(x.9)
+  let u.12: unit = extern std.Prelude.println(s.11)
   let u.13: unit = drop e.3
   return u.12
 }
@@ -859,7 +859,7 @@ internal clause Scale.scale fn times(k.0: tobj, e.1: cev, x.2: float) -> float {
   decref e.1
   let y.3: float = unbox k.0
   decref k.0
-  let z.4: float = extern \"Prelude.Num Float.*\"(x.2, y.3)
+  let z.4: float = extern \"core.Prelude.Num Float.*\"(x.2, y.3)
   return z.4
 }
 ";
@@ -932,7 +932,7 @@ const QUIT: &str = "\
 internal clause Fail.fail fn quit(e.0: cev, a.1: tobj) -> obj {
   decref e.0
   decref a.1
-  let z.2: unit = extern Prelude.exit(3)
+  let z.2: unit = extern std.Prelude.exit(3)
   let d.3: obj = prim dummy()
   return d.3
 }
@@ -950,12 +950,12 @@ fn main() -> unit {{
   let e.1: ev lin = evidence Fail((), w.0) [&quit]
   let w.3: evv = prim evv_enter(w.0, e.1)
   let u.4: unit = prim evv_set(w.3)
-  let s.5: obj = extern \"Prelude.Show Int.show\"(5)
+  let s.5: obj = extern \"core.Prelude.Show Int.show\"(5)
   dup s.5
-  let u.6: unit = extern Prelude.println(s.5)
+  let u.6: unit = extern std.Prelude.println(s.5)
   {bind} = call fail()
   let u.9: unit = prim evv_set(w.0)
-  let u.10: unit = extern Prelude.println(s.5)
+  let u.10: unit = extern std.Prelude.println(s.5)
   let u.13: unit = drop e.1
   return u.10
 }}
@@ -997,10 +997,10 @@ fn a_never_clause_bound_to_a_float() {
         "let x.11: float",
         "\
 fn fail() -> float {
-  let s.2: obj = extern \"Prelude.Show Int.show\"(6)
+  let s.2: obj = extern \"core.Prelude.Show Int.show\"(6)
   let x.3: float = clause Fail.fail(())
-  let u.4: unit = extern Prelude.println(s.2)
-  let y.5: float = extern \"Prelude.Num Float.+\"(x.3, 1.0)
+  let u.4: unit = extern std.Prelude.println(s.2)
+  let y.5: float = extern \"core.Prelude.Num Float.+\"(x.3, 1.0)
   return y.5
 }
 ",
@@ -1132,7 +1132,7 @@ fn an_abort_unwinds_three_frames_and_lands() {
 layout P {{ P(obj, int) }}
 {FAIL}\
 fn main() -> unit {{
-  let s.0: obj = extern \"Prelude.Show Int.show\"(9)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(9)
   let w.1: evv = prim evv_get()
   dup w.1
   let ev.2: ev lin = evidence Fail((), w.1) [&fail$entry]
@@ -1140,13 +1140,13 @@ fn main() -> unit {{
   let u.5: unit = prim evv_set(w.4)
   let x.6: tobj = yields apply &body(()) prompt ev.2
   let r.7: obj = call prompt$(ev.2, &ret, x.6)
-  let u.8: unit = extern Prelude.println(s.0)
-  let u.9: unit = extern Prelude.println(r.7)
+  let u.8: unit = extern std.Prelude.println(s.0)
+  let u.9: unit = extern std.Prelude.println(r.7)
   return u.9
 }}
 fn body(u.0: tobj) -> tobj {{
   decref u.0
-  let a.1: obj = extern \"Prelude.Show Int.show\"(1)
+  let a.1: obj = extern \"core.Prelude.Show Int.show\"(1)
   let p.2: obj = con P #0(a.1, 2)
   let n.3: int = call f1(p.2)
   let b.4: tobj = box n.3
@@ -1155,7 +1155,7 @@ fn body(u.0: tobj) -> tobj {{
 fn f1(x.0: obj) -> int {{
   unpack x.0 P #0(s.1: obj, n.2: int)
   let r.3: token = release x.0 P #0(s.1, _)
-  let a.4: obj = extern \"Prelude.Show Int.show\"(n.2)
+  let a.4: obj = extern \"core.Prelude.Show Int.show\"(n.2)
   let y.5: obj = con P #0(a.4, n.2)
   let m.6: int = call f2(y.5)
   let d.7: obj = con P #0(s.1, m.6) reuse r.3 in place
@@ -1165,7 +1165,7 @@ fn f1(x.0: obj) -> int {{
 fn f2(x.0: obj) -> int {{
   unpack x.0 P #0(s.1: obj, n.2: int)
   let r.3: token = release x.0 P #0(s.1, _)
-  let a.4: obj = extern \"Prelude.Show Int.show\"(n.2)
+  let a.4: obj = extern \"core.Prelude.Show Int.show\"(n.2)
   let y.5: obj = con P #0(a.4, n.2)
   let m.6: int = call f3(y.5)
   let d.7: obj = con P #0(s.1, m.6) reuse r.3 in place
@@ -1175,7 +1175,7 @@ fn f2(x.0: obj) -> int {{
 fn f3(x.0: obj) -> int {{
   unpack x.0 P #0(s.1: obj, n.2: int)
   let r.3: token = release x.0 P #0(s.1, _)
-  let m.6: obj = extern \"Prelude.Show Int.show\"(n.2)
+  let m.6: obj = extern \"core.Prelude.Show Int.show\"(n.2)
   let k.7: int = clause Fail.fail(m.6)
   let d.8: obj = con P #0(s.1, k.7) reuse r.3 in place
   decref d.8
@@ -1354,7 +1354,7 @@ fn an_abort_through_a_handler_frame_releases_its_state() {
 effect Fail { never fail(unit) -> never }
 effect Inner { op(unit) -> tobj }
 fn make() -> obj {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(12345)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(12345)
   return s.0
 }
 fn probe(s.0: obj) -> unit {
@@ -1452,9 +1452,9 @@ fn an_abort_through_a_never_clause_entry_across_a_never_clause_call() {
         "{FAIL}\
 fn main() -> unit {{
   let a.0: obj = call run(&in_place)
-  let u.1: unit = extern Prelude.println(a.0)
+  let u.1: unit = extern std.Prelude.println(a.0)
   let b.2: obj = call run(&in_tail)
-  let u.3: unit = extern Prelude.println(b.2)
+  let u.3: unit = extern std.Prelude.println(b.2)
   return u.3
 }}
 fn run(b.0: tobj) -> obj {{
@@ -1469,9 +1469,9 @@ fn run(b.0: tobj) -> obj {{
 yields fn in_place(u.0: tobj) -> tobj {{
   decref u.0
   let s.3: obj = const \"in place\"
-  let t.4: obj = extern \"Prelude.Show Int.show\"(4)
+  let t.4: obj = extern \"core.Prelude.Show Int.show\"(4)
   let x.5: int = clause Fail.fail(s.3)
-  let u.6: unit = extern Prelude.println(t.4)
+  let u.6: unit = extern std.Prelude.println(t.4)
   let b.7: tobj = box x.5
   return b.7
 }}

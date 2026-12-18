@@ -2323,78 +2323,78 @@ unsafe fn call<M: Mode>(
             (a, args.lent_string(ctx, &inputs[1], root))
         };
         Ok(match name {
-            "Prelude.Num Int.+" => arith(int_add)?,
-            "Prelude.Num Int.-" => arith(int_sub)?,
-            "Prelude.Num Int.*" => arith(int_mul)?,
-            "Prelude.Div Int./" => arith(int_div)?,
-            "Prelude.Div Int.%" => arith(int_rem)?,
-            "Prelude.Num Byte.+" => arith(byte_add)?,
-            "Prelude.Num Byte.-" => arith(byte_sub)?,
-            "Prelude.Num Byte.*" => arith(byte_mul)?,
-            "Prelude.Div Byte./" => arith(int_div)?,
-            "Prelude.Div Byte.%" => arith(int_rem)?,
-            "Prelude.Num Byte.negate" => Outcome::Int(byte_negate(int(0))?),
-            "Prelude.Bits Int.&&&" | "Prelude.Bits Byte.&&&" => {
+            "core.Prelude.Num Int.+" => arith(int_add)?,
+            "core.Prelude.Num Int.-" => arith(int_sub)?,
+            "core.Prelude.Num Int.*" => arith(int_mul)?,
+            "core.Prelude.Div Int./" => arith(int_div)?,
+            "core.Prelude.Div Int.%" => arith(int_rem)?,
+            "core.Prelude.Num Byte.+" => arith(byte_add)?,
+            "core.Prelude.Num Byte.-" => arith(byte_sub)?,
+            "core.Prelude.Num Byte.*" => arith(byte_mul)?,
+            "core.Prelude.Div Byte./" => arith(int_div)?,
+            "core.Prelude.Div Byte.%" => arith(int_rem)?,
+            "core.Prelude.Num Byte.negate" => Outcome::Int(byte_negate(int(0))?),
+            "core.Prelude.Bits Int.&&&" | "core.Prelude.Bits Byte.&&&" => {
                 Outcome::Int(int_and(int(0), int(1)))
             }
-            "Prelude.Bits Int.|||" | "Prelude.Bits Byte.|||" => {
+            "core.Prelude.Bits Int.|||" | "core.Prelude.Bits Byte.|||" => {
                 Outcome::Int(int_or(int(0), int(1)))
             }
-            "Prelude.Bits Int.^^^" | "Prelude.Bits Byte.^^^" => {
+            "core.Prelude.Bits Int.^^^" | "core.Prelude.Bits Byte.^^^" => {
                 Outcome::Int(int_xor(int(0), int(1)))
             }
-            "Prelude.Bits Int.complement" => Outcome::Int(int_complement(int(0))),
-            "Prelude.Bits Byte.complement" => Outcome::Int(byte_complement(int(0))),
-            "Prelude.Bits Int.<<<" => Outcome::Int(int_shl(int(0), int(1))),
-            "Prelude.Bits Int.>>>" => Outcome::Int(int_shr(int(0), int(1))),
-            "Prelude.Bits Byte.<<<" => Outcome::Int(byte_shl(int(0), int(1))),
-            "Prelude.Bits Byte.>>>" => Outcome::Int(byte_shr(int(0), int(1))),
-            "Prelude.Num Int.negate" => Outcome::Int(int_negate(int(0))?),
-            "Prelude.check_index" => {
+            "core.Prelude.Bits Int.complement" => Outcome::Int(int_complement(int(0))),
+            "core.Prelude.Bits Byte.complement" => Outcome::Int(byte_complement(int(0))),
+            "core.Prelude.Bits Int.<<<" => Outcome::Int(int_shl(int(0), int(1))),
+            "core.Prelude.Bits Int.>>>" => Outcome::Int(int_shr(int(0), int(1))),
+            "core.Prelude.Bits Byte.<<<" => Outcome::Int(byte_shl(int(0), int(1))),
+            "core.Prelude.Bits Byte.>>>" => Outcome::Int(byte_shr(int(0), int(1))),
+            "core.Prelude.Num Int.negate" => Outcome::Int(int_negate(int(0))?),
+            "core.Prelude.check_index" => {
                 check_index(int(0), int(1))?;
                 Outcome::Unit
             }
-            "Prelude.Eq Int.==" => compare(int_eq),
-            "Prelude.Eq Int.!=" => compare(int_ne),
-            "Prelude.Ord Int.<" => compare(int_lt),
-            "Prelude.Ord Int.<=" => compare(int_le),
-            "Prelude.Ord Int.>" => compare(int_gt),
-            "Prelude.Ord Int.>=" => compare(int_ge),
-            "Prelude.Ord Int.compare" => tag_order(int_compare(int(0), int(1))),
-            "Prelude.Eq Char.==" => compare(int_eq),
-            "Prelude.Eq Char.!=" => compare(int_ne),
-            "Prelude.Ord Char.<" => compare(int_lt),
-            "Prelude.Ord Char.<=" => compare(int_le),
-            "Prelude.Ord Char.>" => compare(int_gt),
-            "Prelude.Ord Char.>=" => compare(int_ge),
-            "Prelude.Ord Char.compare" => tag_order(int_compare(int(0), int(1))),
-            "Prelude.Eq Byte.==" => compare(int_eq),
-            "Prelude.Eq Byte.!=" => compare(int_ne),
-            "Prelude.Ord Byte.<" => compare(int_lt),
-            "Prelude.Ord Byte.<=" => compare(int_le),
-            "Prelude.Ord Byte.>" => compare(int_gt),
-            "Prelude.Ord Byte.>=" => compare(int_ge),
-            "Prelude.Ord Byte.compare" => tag_order(int_compare(int(0), int(1))),
-            "Prelude.Num Float.+" => float_arith(float_add),
-            "Prelude.Num Float.-" => float_arith(float_sub),
-            "Prelude.Num Float.*" => float_arith(float_mul),
-            "Prelude.Div Float./" => float_arith(float_div),
-            "Prelude.Div Float.%" => float_arith(float_rem),
-            "Prelude.Num Float.negate" => {
+            "core.Prelude.Eq Int.==" => compare(int_eq),
+            "core.Prelude.Eq Int.!=" => compare(int_ne),
+            "core.Prelude.Ord Int.<" => compare(int_lt),
+            "core.Prelude.Ord Int.<=" => compare(int_le),
+            "core.Prelude.Ord Int.>" => compare(int_gt),
+            "core.Prelude.Ord Int.>=" => compare(int_ge),
+            "core.Prelude.Ord Int.compare" => tag_order(int_compare(int(0), int(1))),
+            "core.Prelude.Eq Char.==" => compare(int_eq),
+            "core.Prelude.Eq Char.!=" => compare(int_ne),
+            "core.Prelude.Ord Char.<" => compare(int_lt),
+            "core.Prelude.Ord Char.<=" => compare(int_le),
+            "core.Prelude.Ord Char.>" => compare(int_gt),
+            "core.Prelude.Ord Char.>=" => compare(int_ge),
+            "core.Prelude.Ord Char.compare" => tag_order(int_compare(int(0), int(1))),
+            "core.Prelude.Eq Byte.==" => compare(int_eq),
+            "core.Prelude.Eq Byte.!=" => compare(int_ne),
+            "core.Prelude.Ord Byte.<" => compare(int_lt),
+            "core.Prelude.Ord Byte.<=" => compare(int_le),
+            "core.Prelude.Ord Byte.>" => compare(int_gt),
+            "core.Prelude.Ord Byte.>=" => compare(int_ge),
+            "core.Prelude.Ord Byte.compare" => tag_order(int_compare(int(0), int(1))),
+            "core.Prelude.Num Float.+" => float_arith(float_add),
+            "core.Prelude.Num Float.-" => float_arith(float_sub),
+            "core.Prelude.Num Float.*" => float_arith(float_mul),
+            "core.Prelude.Div Float./" => float_arith(float_div),
+            "core.Prelude.Div Float.%" => float_arith(float_rem),
+            "core.Prelude.Num Float.negate" => {
                 Outcome::Float(table::float_outcome(float_negate(float(0))))
             }
-            "Prelude.Eq Float.==" => float_test(float_eq),
-            "Prelude.Eq Float.!=" => float_test(float_ne),
-            "Prelude.Ord Float.<" => float_test(float_lt),
-            "Prelude.Ord Float.<=" => float_test(float_le),
-            "Prelude.Ord Float.>" => float_test(float_gt),
-            "Prelude.Ord Float.>=" => float_test(float_ge),
-            "Prelude.Ord Float.compare" => tag_order(float_compare(float(0), float(1))),
-            "Prelude.Show Float.show" => {
+            "core.Prelude.Eq Float.==" => float_test(float_eq),
+            "core.Prelude.Eq Float.!=" => float_test(float_ne),
+            "core.Prelude.Ord Float.<" => float_test(float_lt),
+            "core.Prelude.Ord Float.<=" => float_test(float_le),
+            "core.Prelude.Ord Float.>" => float_test(float_gt),
+            "core.Prelude.Ord Float.>=" => float_test(float_ge),
+            "core.Prelude.Ord Float.compare" => tag_order(float_compare(float(0), float(1))),
+            "core.Prelude.Show Float.show" => {
                 let w = ctx.float_show(float(0));
                 take_text(ctx, w)
             }
-            "Prelude.shows_minus" => tag_bool(float_shows_minus(float(0))),
+            "core.Prelude.shows_minus" => tag_bool(float_shows_minus(float(0))),
             "Std.Float.of_int" => float_result(float_of_int(int(0))),
             "Std.Char.to_int" => Outcome::Int(int(0)),
             "Std.Char.of_int" => Outcome::Int(char_of_int(int(0))?),
@@ -2427,43 +2427,43 @@ unsafe fn call<M: Mode>(
                 let a = lent_one(ctx, args);
                 float_result(ctx.string_to_float(a)?.unwrap_or(f64::NAN))
             }
-            "Prelude.Eq Bool.==" => compare(bool_eq),
-            "Prelude.Eq Bool.!=" => compare(bool_ne),
-            "Prelude.Show Char.show" => {
+            "core.Prelude.Eq Bool.==" => compare(bool_eq),
+            "core.Prelude.Eq Bool.!=" => compare(bool_ne),
+            "core.Prelude.Show Char.show" => {
                 let w = ctx.char_show(int(0));
                 take_text(ctx, w)
             }
-            "Prelude.Show Char.display" => {
+            "core.Prelude.Show Char.display" => {
                 let w = ctx.char_display(int(0));
                 take_text(ctx, w)
             }
-            "Prelude.Show Int.show" | "Prelude.Show Byte.display" => {
+            "core.Prelude.Show Int.show" | "core.Prelude.Show Byte.display" => {
                 let w = ctx.int_show(int(0));
                 take_text(ctx, w)
             }
-            "Prelude.Eq String.==" => {
+            "core.Prelude.Eq String.==" => {
                 let (a, b) = lent_two(ctx, args);
                 tag_bool(ctx.string_eq(a, b)?)
             }
-            "Prelude.Eq String.!=" => {
+            "core.Prelude.Eq String.!=" => {
                 let (a, b) = lent_two(ctx, args);
                 tag_bool(ctx.string_ne(a, b)?)
             }
-            "Prelude.Ord String.compare" => {
+            "core.Prelude.Ord String.compare" => {
                 let (a, b) = lent_two(ctx, args);
                 tag_order(ctx.string_compare(a, b)?)
             }
-            "Prelude.++" => {
+            "core.Prelude.++" => {
                 let (a, b) = two(ctx, args);
                 let w = ctx.string_append(a, b)?;
                 take_text(ctx, w)
             }
-            "Prelude.Show String.show" => {
+            "core.Prelude.Show String.show" => {
                 let a = lent_one(ctx, args);
                 let w = ctx.string_show(a)?;
                 take_text(ctx, w)
             }
-            "Prelude.println" => {
+            "std.Prelude.println" => {
                 let a = one(ctx, args);
                 ctx.println(crate::Stream::Out, a)?;
                 ctx.flush()?;
@@ -2599,17 +2599,17 @@ unsafe fn call<M: Mode>(
                 let w = ctx.bytes_of_string(a)?;
                 take_bytes(ctx, w)
             }
-            "Prelude.Eq Bytes.==" => {
+            "core.Prelude.Eq Bytes.==" => {
                 let a = args.lent_bytes(ctx, &inputs[0]);
                 let b = args.lent_bytes(ctx, &inputs[1]);
                 tag_bool(ctx.bytes_eq(a, b)?)
             }
-            "Prelude.Eq Bytes.!=" => {
+            "core.Prelude.Eq Bytes.!=" => {
                 let a = args.lent_bytes(ctx, &inputs[0]);
                 let b = args.lent_bytes(ctx, &inputs[1]);
                 tag_bool(ctx.bytes_ne(a, b)?)
             }
-            "Prelude.Ord Bytes.compare" => {
+            "core.Prelude.Ord Bytes.compare" => {
                 let a = args.lent_bytes(ctx, &inputs[0]);
                 let b = args.lent_bytes(ctx, &inputs[1]);
                 tag_order(ctx.bytes_compare(a, b)?)
@@ -2631,11 +2631,11 @@ unsafe fn call<M: Mode>(
                 let a = args.lent_bytes(ctx, &inputs[1]);
                 Outcome::Int(ctx.bytes_get(int(0), a)?)
             }
-            "Prelude.bytes_length" => {
+            "core.Prelude.bytes_length" => {
                 let a = args.lent_bytes(ctx, &inputs[0]);
                 Outcome::Int(ctx.bytes_length(a)?)
             }
-            "Prelude.bytes_get" => {
+            "core.Prelude.bytes_get" => {
                 let a = args.lent_bytes(ctx, &inputs[1]);
                 Outcome::Int(ctx.bytes_get(int(0), a)?)
             }

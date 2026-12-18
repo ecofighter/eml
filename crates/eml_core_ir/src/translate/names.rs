@@ -11,9 +11,10 @@ use super::program::versioned;
 use crate::fnv::Fnv;
 use eml_types::{EffectLabel, Lin, RowTail, TypeId, TypeKind, TypeNames, TypeStore};
 
-/// 型、エフェクト、クラスの名前の表。Prelude の item は修飾しない。エントリのモジュールの item は修飾しないが、Prelude の
-/// 型、エフェクト、クラスと同じ名前のものはモジュール名で修飾する。ほかのモジュールの item は、いつもモジュール名で
-/// 修飾する。Prelude は固定なので、どの名前が重なるかは入力で変わらない。
+/// 型、エフェクト、クラスの名前の表。2つのPrelude (`core.Prelude`と`std.Prelude`) のitemは修飾しない。2つは公開の
+/// 名前を共有しないので、素の名前でも1つに決まる。エントリのモジュールのitemは修飾しないが、Preludeの型、エフェクト、
+/// クラスと同じ名前のものは`Main.`で修飾する。ほかのモジュールのitemは、いつもモジュール名で修飾する。Preludeは固定
+/// なので、どの名前が重なるかは入力で変わらない (docs/spec/core-ir.mdの「変換の規則」)。
 pub(super) struct NameTable {
     types: FxHashMap<TypeDefId, String>,
     effects: FxHashMap<EffectId, String>,
@@ -39,7 +40,7 @@ impl NameTable {
                 hir.classes()
                     .map(|(id, def)| (id.module, def.name.as_str())),
             )
-            .filter(|&(module, _)| module == hir.prelude)
+            .filter(|&(module, _)| is_prelude(hir, module))
             .map(|(_, name)| name)
             .collect();
         let name = |module: ModuleId, name: &str| qualified(hir, &prelude, module, name);
@@ -89,7 +90,7 @@ impl TypeNames for NameTable {
 /// `Main.` で修飾する。セッションのモジュールの名前 (`<input N>`) は入力の番号を含むので、修飾には使わない
 /// (docs/spec/core-ir.md の「REPL の入力」)。
 fn qualified(hir: &HirProgram, prelude: &FxHashSet<&str>, module: ModuleId, name: &str) -> String {
-    if module == hir.prelude {
+    if is_prelude(hir, module) {
         return name.to_string();
     }
     let session = matches!(hir.modules[module].origin, ModuleOrigin::Session(_));
@@ -102,6 +103,10 @@ fn qualified(hir: &HirProgram, prelude: &FxHashSet<&str>, module: ModuleId, name
     } else {
         local
     }
+}
+
+fn is_prelude(hir: &HirProgram, module: ModuleId) -> bool {
+    module == hir.prelude || module == hir.std_prelude
 }
 
 /// 型引数の並びのハッシュ。名前の表示 (`TypeStore::display_name_bounded`) が上限を超えた instance の名前に使う。表示と

@@ -251,7 +251,7 @@ fn a_handler_with_a_state_is_printed_with_its_initial_state() {
       ask : Unit -> Int
     f : Unit -> Int
     f () = {
-      (handle (@Ask.ask ()) from 0 with | ask () k#0 st#1 -> (k#0 st#1 (@Prelude.+ st#1 1)) | return x#2 st#3 -> (@Prelude.+ x#2 st#3))
+      (handle (@Ask.ask ()) from 0 with | ask () k#0 st#1 -> (k#0 st#1 (@core.Prelude.+ st#1 1)) | return x#2 st#3 -> (@core.Prelude.+ x#2 st#3))
     }
     ");
 }
@@ -449,7 +449,7 @@ fn an_unknown_qualifier_in_a_clause_does_not_reach_the_extern_functions() {
 
 #[test]
 fn an_ambiguous_clause_head_does_not_reach_the_extern_functions() {
-    // 曖昧な名前は E1028 のままで、`Prelude.println` へ引き直さない (E1009 にしない)
+    // 曖昧な名前は E1028 のままで、`std.Prelude.println` へ引き直さない (E1009 にしない)
     let entry = "import A (Out(..))\nimport B (Err(..))\n\nf : Unit -> Unit\nf () = handle () with\n  | ctl println s k -> k ()";
     let a = "pub effect Out where\n  println : String -> Unit";
     let b = "pub effect Err where\n  println : String -> Unit";
@@ -536,9 +536,9 @@ fn a_fn_clause_lowers_to_a_resuming_clause() {
     g : Unit -> Int
     g () = {
       (handle (@Ask.ask ()) from 0 with | ask () $k#1 st#0 -> {
-        let ($v#2, $st#3) = (st#0, (@Prelude.+ st#0 1))
+        let ($v#2, $st#3) = (st#0, (@core.Prelude.+ st#0 1))
         ($k#1 $v#2 $st#3)
-      } | return x#4 st#5 -> (@Prelude.+ x#4 st#5))
+      } | return x#4 st#5 -> (@core.Prelude.+ x#4 st#5))
     }
     ");
     let lowered = lower_clean(text);

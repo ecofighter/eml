@@ -64,27 +64,27 @@ fn refused(effect: &str) -> Result<(), LoadError> {
 #[test]
 fn prelude_with_two_panic_operations_is_refused() {
     let effects =
-        "effect Prelude.Panic { never panicked(obj) -> never, never again(obj) -> never }\n";
-    assert_eq!(load_with(effects), refused("Prelude.Panic"));
+        "effect core.Prelude.Panic { never panicked(obj) -> never, never again(obj) -> never }\n";
+    assert_eq!(load_with(effects), refused("core.Prelude.Panic"));
 }
 
 #[test]
 fn prelude_whose_panicked_takes_two_objects_is_refused() {
-    let effects = "effect Prelude.Panic { never panicked(obj, obj) -> never }\n";
-    assert_eq!(load_with(effects), refused("Prelude.Panic"));
+    let effects = "effect core.Prelude.Panic { never panicked(obj, obj) -> never }\n";
+    assert_eq!(load_with(effects), refused("core.Prelude.Panic"));
     let effects = "\
-effect Prelude.Panic { never panicked(obj) -> never }
-effect Prelude.IO { never io_failed(obj, obj) -> never }
+effect core.Prelude.Panic { never panicked(obj) -> never }
+effect std.Prelude.IO { never io_failed(obj, obj) -> never }
 ";
-    assert_eq!(load_with(effects), refused("Prelude.IO"));
+    assert_eq!(load_with(effects), refused("std.Prelude.IO"));
 }
 
 #[test]
 fn prelude_whose_panicked_returns_a_value_is_refused() {
-    let effects = "effect Prelude.Panic { panicked(obj) -> tobj }\n";
-    assert_eq!(load_with(effects), refused("Prelude.Panic"));
-    let effects = "effect Prelude.IO { io_failed(enum, obj) -> tobj }\n";
-    assert_eq!(load_with(effects), refused("Prelude.IO"));
+    let effects = "effect core.Prelude.Panic { panicked(obj) -> tobj }\n";
+    assert_eq!(load_with(effects), refused("core.Prelude.Panic"));
+    let effects = "effect std.Prelude.IO { io_failed(enum, obj) -> tobj }\n";
+    assert_eq!(load_with(effects), refused("std.Prelude.IO"));
 }
 
 /// `try_io`の節は、Preludeの宣言の順のタグの`IOErrorKind`を受ける。`PermissionDenied`は、どのOSでも同じに起こせる`fail_io`で起こす。
@@ -107,15 +107,15 @@ main () =
     );
 }
 
-/// `Prelude.Panic`をエフェクトの表に持たないプログラムでは、失敗はハンドラを探さずにrunを終える。
+/// `core.Prelude.Panic`をエフェクトの表に持たないプログラムでは、失敗はハンドラを探さずにrunを終える。
 /// runは致命的な誤りの道で終わるので、censusは取らない。
 #[test]
 fn an_overflow_without_prelude_panic_ends_with_the_pinned_text() {
     let text = "\
 fn main() -> unit {
-  let n.0: int = extern \"Prelude.Num Int.+\"(9223372036854775807, 1) @\"main.em\":2:3
-  let s.1: obj = extern \"Prelude.Show Int.show\"(n.0)
-  let u.2: unit = extern Prelude.println(s.1)
+  let n.0: int = extern \"core.Prelude.Num Int.+\"(9223372036854775807, 1) @\"main.em\":2:3
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
+  let u.2: unit = extern std.Prelude.println(s.1)
   return u.2
 }
 ";
@@ -279,13 +279,13 @@ pub(crate) const TRY_PANIC: &str = "\
 fn try_panic(f.0: tobj, c.1: tobj) -> tobj {
   let w.2: evv = prim evv_get()
   dup w.2
-  let ev.3: ev lin = evidence Prelude.Panic(c.1, w.2) [&panicked$entry]
+  let ev.3: ev lin = evidence core.Prelude.Panic(c.1, w.2) [&panicked$entry]
   let w.5: evv = prim evv_enter(w.2, ev.3)
   let u.6: unit = prim evv_set(w.5)
   let x.7: tobj poly = yields apply f.0(()) prompt ev.3
   tail call prompt$(ev.3, &return$, x.7)
 }
-clause Prelude.Panic.panicked fn panicked$entry(e.0: cev, m.1: obj) -> obj poly {
+clause core.Prelude.Panic.panicked fn panicked$entry(e.0: cev, m.1: obj) -> obj poly {
   decref m.1
   let u.2: unit = prim yield_abort(e.0, &panicked$clause)
   let d.3: obj poly = prim dummy()
@@ -353,13 +353,13 @@ fn return$(r.0: tobj, s.1: unit) -> tobj {
 fn an_effectful_rows_panic_fault_is_caught_by_try_panic() {
     let text = format!(
         "\
-effect Prelude.Panic {{ never panicked(obj) -> never }}
+effect core.Prelude.Panic {{ never panicked(obj) -> never }}
 fn main() -> unit {{
   let c.0: tobj = box 42
   let r.1: tobj = call try_panic(&boom, c.0)
   decref r.1
   let s.2: obj = const \"after\"
-  let u.3: unit = extern Prelude.println(s.2)
+  let u.3: unit = extern std.Prelude.println(s.2)
   return u.3
 }}
 fn boom(p.0: unit) -> tobj {{
@@ -378,7 +378,7 @@ fn boom(p.0: unit) -> tobj {{
 fn a_first_append_refused_by_its_shape_leaves_the_session_usable() {
     let bad = program(
         "\
-effect Prelude.Panic { never panicked(obj) -> never, never again(obj) -> never }
+effect core.Prelude.Panic { never panicked(obj) -> never, never again(obj) -> never }
 cfn \"Main.abs\" symbol \"rs_abs\" pure link [] (i64) -> i64
 fn main() -> unit {
   let a.0: int = extern Main.abs(5)
@@ -393,7 +393,7 @@ fn main() -> unit {
     let refused_load = unsafe { session.extend(&bad, &eml_cabi::Linked::default()) };
     assert_eq!(
         refused_load.err(),
-        Some(refused("Prelude.Panic").unwrap_err())
+        Some(refused("core.Prelude.Panic").unwrap_err())
     );
     assert!(session.is_usable());
     // SAFETY: 上と同じ

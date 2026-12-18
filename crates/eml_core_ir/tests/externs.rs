@@ -408,22 +408,22 @@ fn only_the_listed_rows_borrow_or_return_a_pair() {
             }
             "Std.Proc.stage_count" => (&[true], &[0]),
             "Std.Proc.wait_stage" => (&[false, true], &[1]),
-            "Std.String.byte_length" | "Prelude.Show String.show" => (&[true], &[]),
+            "Std.String.byte_length" | "core.Prelude.Show String.show" => (&[true], &[]),
             "Std.String.byte_at" | "Std.String.char_at" => (&[false, true], &[]),
             "Std.String.slice" => (&[false, false, true], &[]),
             "Std.String.find_from" => (&[true, false, true], &[]),
-            "Prelude.Eq String.==" | "Prelude.Eq String.!=" | "Prelude.Ord String.compare" => {
-                (&[true, true], &[])
-            }
+            "core.Prelude.Eq String.=="
+            | "core.Prelude.Eq String.!="
+            | "core.Prelude.Ord String.compare" => (&[true, true], &[]),
             "Std.Float.can_parse" | "Std.Float.parse_raw" => (&[true], &[]),
-            "Std.Bytes.length" | "Prelude.bytes_length" => (&[true], &[]),
-            "Std.Bytes.get" | "Prelude.bytes_get" => (&[false, true], &[]),
+            "Std.Bytes.length" | "core.Prelude.bytes_length" => (&[true], &[]),
+            "Std.Bytes.get" | "core.Prelude.bytes_get" => (&[false, true], &[]),
             "Std.Bytes.slice" | "Std.Bytes.find_byte_from" => (&[false, false, true], &[]),
             "Std.Bytes.append_slice" => (&[false, false, true, false], &[]),
             "Std.Bytes.find_from" => (&[true, false, true], &[]),
-            "Prelude.Eq Bytes.==" | "Prelude.Eq Bytes.!=" | "Prelude.Ord Bytes.compare" => {
-                (&[true, true], &[])
-            }
+            "core.Prelude.Eq Bytes.=="
+            | "core.Prelude.Eq Bytes.!="
+            | "core.Prelude.Ord Bytes.compare" => (&[true, true], &[]),
             "Std.FileOut.write"
             | "Std.FileOut.write_bytes"
             | "Std.FileOut.write_line"
@@ -537,7 +537,7 @@ fn faulting_rows_carry_panic() {
     let (_, function) = program
         .functions()
         .find(|(_, function)| function.kind == FunctionKind::Extern(Some(Extern::Panic)))
-        .expect("`Prelude.panic` is declared");
+        .expect("`core.Prelude.panic` is declared");
     assert_eq!(function.name, "panic");
     assert_eq!(Extern::Panic.row().purity, Purity::Panics);
     assert_eq!(Extern::Panic.row().ret, OpRet::Never);
@@ -890,7 +890,7 @@ fn the_runtime_entries_have_the_declared_abi() {
 
 #[test]
 fn every_extern_type_row_has_the_repr_of_its_type() {
-    // 型検査は `Unit` を要素のないタプルにするので、`Prelude.Unit` の行は `types.rs` の要素のないタプルの規則と比べる
+    // 型検査は `Unit` を要素のないタプルにするので、`core.Prelude.Unit` の行は `types.rs` の要素のないタプルの規則と比べる
     let checked = checked();
     let types = &checked.typed.types;
     for &ty in ExternType::ALL {
@@ -941,7 +941,7 @@ fn the_tags_externs_build_name_the_constructors_of_their_layouts() {
             .map(|ctor| ctor.name.as_str())
             .collect()
     };
-    let bool = constructors("Prelude.Bool");
+    let bool = constructors("core.Prelude.Bool");
     assert_eq!(bool, ["False", "True"]);
     assert_eq!(
         (bool[FALSE as usize], bool[TRUE as usize]),
@@ -976,7 +976,7 @@ fn the_ordering_tags_match_the_prelude_declaration() {
     );
 }
 
-/// 実行系は`try_io`の`io_failed`の節に`IOErrorKind`のタグを渡す。そのタグがPreludeの宣言の順と一致することを
+/// 実行系は`try_io`の`io_failed`の節に`IOErrorKind`のタグを渡す。そのタグが`std.Prelude`の宣言の順と一致することを
 /// 確かめる (docs/spec/stdlib.mdの「`try_io`」)。
 #[test]
 fn the_io_error_kind_tags_match_the_prelude_declaration() {
@@ -984,7 +984,9 @@ fn the_io_error_kind_tags_match_the_prelude_declaration() {
     let program = &lowered.program;
     let (_, kind) = program
         .types()
-        .find(|(id, def)| program.modules[id.module].name == "Prelude" && def.name == "IOErrorKind")
+        .find(|(id, def)| {
+            program.modules[id.module].name == "std.Prelude" && def.name == "IOErrorKind"
+        })
         .expect("the Prelude declares `IOErrorKind`");
     let eml_hir::TypeDefKind::Data { constructors } = &kind.kind else {
         panic!("`IOErrorKind` is a data type");

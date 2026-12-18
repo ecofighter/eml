@@ -14,8 +14,8 @@ use crate::common::native::{options, program};
 
 const HELLO: &str = "\
 fn entry$main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(1)
-  let u.1: unit = extern Prelude.println(s.0)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ";

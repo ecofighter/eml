@@ -44,9 +44,21 @@ stdの行は、`submit_*`、`Async.io_wait`、`take_*`の3つ組で、Rustの処
 
 ## `Prelude`
 
+Preludeは2つのモジュールからなる。`core.Prelude` (`core/Prelude.em`) は、組み込みの型、標準の演算子とそのクラス、`List`、`Option`、`Result`、`Either`、`Panic`、`panic`、`try_panic`を持ち、下の「`core`の境界」を守る。`std.Prelude` (`std/Prelude.em`) は、`IO`、`println`、`eprintln`、`exit`、`fail_io`、`try_io`、`IOError`、`IOErrorKind`と、処理の起動の`Cmd`とそのモードの型を持つ。どちらの`extern`も、正式な名前 (`core.Prelude.panic`、`std.Prelude.println`) で組み込みの表の行を指す。どのモジュールが2つをどの順に取り込むかは、[モジュールと名前解決](modules.md)の「Prelude」にある。
+
 - `println : String -> <IO> Unit` は、標準出力に1行を書く。`Stdout.write_line` と同じく、Host が持つ標準出力の buffer に書く。`Stdout` のハンドルが生きている間も使え、ハンドルの書き込みと同じ buffer に書くので、出力はプログラムの順に並ぶ (下の「`Stdout` と `Stderr`」)
 - `eprintln : String -> <IO> Unit` は、標準エラーに1行を書く。`Stderr.write_line` と同じく、書くたびに書き出す。C の stdio と同じく、標準出力は書き出さない。標準出力をまとめて書いているとき (端末でないとき) は、`eprintln` の行が先に出ることがある
-- `check_index : Int -> Int -> <Panic> Unit` は Prelude の中だけの extern で、利用者は名前で呼べない。translate が `var` の配列の変数の添字に呼び、添字が長さの範囲の外なら `Std.MutArray.read` と同じ文言 ("array index {index} is out of range for length {len}") の `Panic` を起こす ([Core IR](core-ir.md) の「`var` の変換」)
+- `check_index : Int -> Int -> <Panic> Unit`は`core.Prelude`の中だけのexternで、利用者は名前で呼べない。translateが`var`の配列の変数の添字に呼び、添字が長さの範囲の外なら`Std.MutArray.read`と同じ文言 ("array index {index} is out of range for length {len}") の`Panic`を起こす ([Core IR](core-ir.md)の「`var`の変換」)
+
+## `core`の境界
+
+`core/`のモジュールは、プロセスの外に届くエフェクト (IO、非同期、ファイル、ネットワーク、時計、シグナル、処理の起動、Cの呼び出し) をシグネチャに書かない。次の3つの規則が、この境界を確かめられる形にする。
+
+1. `core`は依存を持たない。`core/`のモジュールは`core/`のモジュールだけをimportし、どの書き方のimportでも`std/`に届かない ([モジュールと名前解決](modules.md)の「標準ライブラリ」)
+2. `core/`で宣言する`extern effect`は`Panic`だけである
+3. 名前が`core.`で始まるexternの関数の行は、純粋さが`Pure`か`Panics`で、借りた引数を書き換えない (`writes`が偽)。`Effectful`と`Stateful`の行は`core/`に置けない
+
+確保は境界にしない。emlのどの値も実行系のヒープにあるので、`core/`の関数も確保する。2と3は、テストがexternの表で確かめる。
 
 ## `try_io`
 
@@ -1207,7 +1219,7 @@ body () =
 - 取り消しは2つの所から来る。タスクの取り消しのビットは、`cancel t`、`drop t`、属するスコープの取り消し、取り消したスコープに加えることで立つ。スコープの取り消しの旗は、`cancel_scope`、スコープのタスクの失敗、`scope` の本体の失敗、親のスコープの取り消しで立ち、開くときに親の旗を写す (`shield` の境目は写さない。下の `shield` の箇条)。どちらも一度立てたら下ろさない
 - タスクにビットが立つと、そのタスクが開いているスコープにも旗が立つ。ただし`shield`の中で開いたスコープには立たない。ビットが立った後に`shield`の外で開くスコープも、開くときに旗を立てる
 - `scope` の本体を動かすタスクは、そのスコープの中にいる間だけ旗で取り消される (ビットは立てない)。スコープを出た後は、外の旗かビットが立っていなければ取り消されていない
-- 取り消しの地点は `await`、`yield_now`、`sleep_ms`、`drain_within`、`check_cancelled`、`compute` と、`Std.Chan` の `send` と `recv` と、`Std.Net`、`Std.Stream`、`Std.Exec` の待つ関数である。取り消しの地点は、`shield` の外では、タスクのビットかタスクの今のスコープの旗が立っていれば (`shield` の中の規則は下の `shield` の箇条にある)、種類 `Prelude.Cancelled`、文言 `task was cancelled` の IO の失敗を投げる。待つ前に立っていれば待たずに投げ、待っている間に立てば待ちを外して投げる。`yield_now` で実行待ちの列にいる間に立てば、その `yield_now` が投げる。待っていた相手が終わって起こされた後に立ったときは、`await` は結果を受け取り、次の取り消しの地点が投げる。`compute` はこの規則の例外である。仕事の前や途中に立った取り消しは待ちを外さず、仕事が終わって起こされた後、再開するまでに立った取り消しでも、`compute` は結果を落として投げる (下の「`compute`」)
+- 取り消しの地点は `await`、`yield_now`、`sleep_ms`、`drain_within`、`check_cancelled`、`compute` と、`Std.Chan` の `send` と `recv` と、`Std.Net`、`Std.Stream`、`Std.Exec` の待つ関数である。取り消しの地点は、`shield` の外では、タスクのビットかタスクの今のスコープの旗が立っていれば (`shield` の中の規則は下の `shield` の箇条にある)、種類 `std.Prelude.Cancelled`、文言 `task was cancelled` の IO の失敗を投げる。待つ前に立っていれば待たずに投げ、待っている間に立てば待ちを外して投げる。`yield_now` で実行待ちの列にいる間に立てば、その `yield_now` が投げる。待っていた相手が終わって起こされた後に立ったときは、`await` は結果を受け取り、次の取り消しの地点が投げる。`compute` はこの規則の例外である。仕事の前や途中に立った取り消しは待ちを外さず、仕事が終わって起こされた後、再開するまでに立った取り消しでも、`compute` は結果を落として投げる (下の「`compute`」)
 - `send` と `recv` は、待つ前と待っている間に取り消しが立てば投げる。起こされた後は、`await` と同じく、まず操作をやり直し (枠か品物があれば送るか受け取る)、次の取り消しの地点が投げる。やり直しで待ち直すときは、待つ前の規則で投げる
 - `Std.Net`の待つ関数は、待つ前に取り消しが立っていれば、何も受け付けずにストリームかリスナーを落として投げる。待っている間に立てば、driverに取り消しを頼み、操作の完了を待ってから、完了が作ったハンドル、記録のbuffer、渡したストリームかリスナーを落として投げる。driverがbufferを使い終わるまで返せないためである (下の「`Std.Net`」)。ただし、取り消しがタスクに届く前に操作の完了が当たれば、`await`と同じく結果を返し、次の取り消しの地点が投げる。どちらになるかは、スケジュールによる。`Std.Stream`の待つ関数も同じで、走っているファイルの仕事は取り消せないので、仕事の完了を待つ (下の「`Std.Stream`」)。`blocking`のCの関数の呼び出しも同じである ([宣言](declarations.md)の「`extern "C"`」)。`Std.Exec`の待つ関数も同じで、子の待ちの取り消しはdriverがその場で終える。取り消しで落とす`Child`は、まだ待っていない段をkillしてから待つ (下の「`Std.Exec`」)
 - 失敗したタスクを同じスコープの中から`await`で待つタスクは、失敗が記録されたときにもう待っていればその失敗を受け取り、まだ待っていなければスコープの取り消しを受けて`Cancelled`を受け取る。どちらになるかはスケジュールで決まる。スコープの最初の失敗はどちらでも同じなので、`scope`と`root`が起こし直す失敗は変わらない。相手のスコープを`shield`の外で開いたときは、`await`を`shield`で囲めば、待つ相手の失敗を確かに受け取る
@@ -2024,7 +2036,7 @@ main () =
 | `wait` | `Signal -> <IO, Async> Unit` | eml |
 
 - `Interrupt` は Ctrl-C で、unix の SIGINT と Windows の `CTRL_C_EVENT` である。`Terminate` は unix の SIGTERM と、Windows の `CTRL_CLOSE_EVENT` と `CTRL_SHUTDOWN_EVENT` で、どれも `eml run` だけが受ける。`CTRL_LOGOFF_EVENT` は写さない。Windows では、`Terminate` を受けたプログラムは OS の待ち時間 (閉じるは既定で 5 秒) のうちに終わらなければならない。OS がシャットダウンを送るのはサービスなど一部のプロセスだけである ([スケジューラ](scheduler.md) の「上限と割り込み」)
-- `wait s` は、シグナル `s` が来るまでタスクを待たせる。取り消しの地点で、取り消されると IO の失敗 `Prelude.Cancelled` を投げる。取り消された待ちは待ち手から外れる。待ちは `Std.Async` の `signal_wait` を通す (上の「`Std.Async`」)
+- `wait s` は、シグナル `s` が来るまでタスクを待たせる。取り消しの地点で、取り消されると IO の失敗 `std.Prelude.Cancelled` を投げる。取り消された待ちは待ち手から外れる。待ちは `Std.Async` の `signal_wait` を通す (上の「`Std.Async`」)
 - シグナルが来ると、そのとき同じシグナルを待つタスクをすべて、待ち始めた順に起こす。起こしたタスクは実行待ちの列の後ろに入る。シグナルは貯めない。待つタスクがなければ既定の動きをする。`Interrupt` は run を止めて終了コードを 130 にし、`Terminate` も同じ止め方で 143 にする ([スケジューラ](scheduler.md) の「上限と割り込み」)。起こされてから次の `wait` までに来たシグナルも既定の動きをする
 - 届ける前に同じシグナルが続けて来ると、1つにまとまる。`eml run` では、前の同じシグナルをまだ届けていない間か、それがもう run を止めている間に来たシグナルは、その場でプロセスを終わらせる。unix では Ctrl-C は `_exit(130)`、SIGTERM は `_exit(143)` で、Windows の Ctrl-C は `TerminateProcess` で 130 である。Windows の閉じることとシャットダウンは続けて来ても終わらせず、OS の待ち時間に任せる。届けた後のシグナルは1回目として扱う。2つの種類は互いを数えない ([スケジューラ](scheduler.md) の「上限と割り込み」)
 - worker が別のタスクを動かしていても、シグナルは次の安全点で届く。届けるのは最初に安全点に着くか起こされた worker で、待つタスクはそのタスクを動かす worker の実行待ちの列の後ろに入る。どの worker も標準入力、`FileIn`、`Child` の同期の読みで止まっている間に来たシグナルは、読みが戻ってから届く

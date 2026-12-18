@@ -63,7 +63,7 @@ pub enum LoadError {
     Module(String),
     /// `Linked`がつないだCの関数とハンドルの型の宣言が、プログラムの表と違う。
     LinkMismatch,
-    /// プログラムのエフェクトの表の`Prelude.Panic`か`Prelude.IO`が、`eml$raise`が呼ぶ決まった形の操作をちょうど1つ
+    /// プログラムのエフェクトの表の`core.Prelude.Panic`か`std.Prelude.IO`が、`eml$raise`が呼ぶ決まった形の操作をちょうど1つ
     /// 持たない。
     Prelude { effect: String },
     /// セッションが、読み込み時の値を自分のヒープに作れなかった。文はその誤りである。セッションはヒープを失い、後の
@@ -1507,7 +1507,7 @@ fn add(a.0: tobj, b.1: tobj) -> tobj {
   decref a.0
   let y.3: int = unbox b.1
   decref b.1
-  let z.4: int = extern \"Prelude.Num Int.+\"(x.2, y.3)
+  let z.4: int = extern \"core.Prelude.Num Int.+\"(x.2, y.3)
   let r.5: tobj = box z.4
   return r.5
 }
@@ -1677,13 +1677,13 @@ fn base() -> unit {
         #[test]
         fn prelude() {
             let text = "\
-effect Prelude.Panic { never panicked(obj) -> never, never again(obj) -> never }
+effect core.Prelude.Panic { never panicked(obj) -> never, never again(obj) -> never }
 fn main() -> unit {
   return ()
 }
 ";
             assert!(
-                matches!(refused(text), Failure::Prelude { effect } if effect == "Prelude.Panic")
+                matches!(refused(text), Failure::Prelude { effect } if effect == "core.Prelude.Panic")
             );
         }
 

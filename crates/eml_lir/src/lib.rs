@@ -901,7 +901,7 @@ pub struct Ctor {
 /// data の型1つか、タプルの要素の数1つの配置 (docs/spec/lir.md の「データの配置」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
-    /// テキストの形で引く名前。関数と同じく、エントリ以外のモジュールの型は修飾する (`Prelude.Bool`)。タプルは `(,)`。
+    /// テキストの形で引く名前。関数と同じく、エントリ以外のモジュールの型は修飾する (`core.Prelude.Bool`)。タプルは `(,)`。
     pub name: String,
     /// タグの順のコンストラクタ。
     pub constructors: Vec<LayoutCtor>,

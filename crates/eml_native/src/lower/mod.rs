@@ -301,7 +301,7 @@ fn effect_number(next: usize) -> u16 {
 /// 元のままである (`changed_nothing`)。
 #[derive(Debug)]
 pub enum Failure {
-    /// プログラムのエフェクトの表の`Prelude.Panic`か`Prelude.IO`が、`eml$raise`が呼ぶ決まった形の操作をちょうど1つ
+    /// プログラムのエフェクトの表の`core.Prelude.Panic`か`std.Prelude.IO`が、`eml$raise`が呼ぶ決まった形の操作をちょうど1つ
     /// 持たない。
     Prelude {
         effect: String,

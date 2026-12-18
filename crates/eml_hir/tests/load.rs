@@ -7,8 +7,8 @@ use std::sync::LazyLock;
 
 use eml_diagnostics::sort_diagnostics;
 use eml_hir::{
-    DefMap, ImportTarget, Loaded, MemorySource, ModuleId, ModuleOrigin, ModulePath, ModuleSource,
-    NameRef, Program, ReadError, Resolved, ValueItem,
+    Builtin, DefMap, ImportTarget, Loaded, MemorySource, ModuleId, ModuleOrigin, ModulePath,
+    ModuleSource, NameRef, Program, ReadError, Resolved, ValueItem,
 };
 use eml_test_support::{ENTRY_PATH, full, std_module};
 
@@ -76,11 +76,15 @@ fn modules_are_numbered_in_breadth_first_order() {
         ],
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(names(&loaded), ["Prelude", "Main", "B", "A.C", "D"]);
+    assert_eq!(
+        names(&loaded),
+        ["core.Prelude", "std.Prelude", "Main", "B", "A.C", "D"]
+    );
     // 表示のパスは、エントリの表示のパスのディレクトリに根からの相対パスをつないだもの
     assert_eq!(
         paths(&loaded),
         [
+            "<core>/Prelude.em",
             "<std>/Prelude.em",
             "app/main.em",
             "app/B.em",
@@ -88,28 +92,31 @@ fn modules_are_numbered_in_breadth_first_order() {
             "app/D.em"
         ]
     );
-    assert_eq!(loaded.files.path(loaded.prelude), "<std>/Prelude.em");
+    assert_eq!(loaded.files.path(loaded.prelude), "<core>/Prelude.em");
     assert_eq!(loaded.files.path(loaded.entry), "app/main.em");
     assert_eq!(targets(&loaded, 0), Vec::<Option<u32>>::new());
-    assert_eq!(targets(&loaded, 1), [Some(2), Some(3)]);
-    assert_eq!(targets(&loaded, 2), [Some(4)]);
-    assert_eq!(targets(&loaded, 3), [Some(4), Some(2)]);
+    assert_eq!(targets(&loaded, 2), [Some(3), Some(4)]);
+    assert_eq!(targets(&loaded, 3), [Some(5)]);
+    assert_eq!(targets(&loaded, 4), [Some(5), Some(3)]);
 }
 
 #[test]
 fn an_entry_without_a_directory_uses_the_root_relative_path() {
     let (loaded, diagnostics) = load("import Report.Csv", &[("Report/Csv.em", "")]);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(names(&loaded), ["Prelude", "Main", "Report.Csv"]);
-    assert_eq!(&paths(&loaded)[1..], ["test.em", "Report/Csv.em"]);
+    assert_eq!(
+        names(&loaded),
+        ["core.Prelude", "std.Prelude", "Main", "Report.Csv"]
+    );
+    assert_eq!(&paths(&loaded)[2..], ["test.em", "Report/Csv.em"]);
 }
 
 #[test]
 fn a_module_imported_twice_is_loaded_once() {
     let (loaded, diagnostics) = load("import A\nimport A as X", &[("A.em", "")]);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(names(&loaded), ["Prelude", "Main", "A"]);
-    assert_eq!(targets(&loaded, 1), [Some(2), Some(2)]);
+    assert_eq!(names(&loaded), ["core.Prelude", "std.Prelude", "Main", "A"]);
+    assert_eq!(targets(&loaded, 2), [Some(3), Some(3)]);
 }
 
 #[test]
@@ -117,8 +124,11 @@ fn a_cycle_loads_each_module_once() {
     // 循環の報告 (E1027) は `def_map` が行う。読み込みの段は止まればよい
     let (loaded, diagnostics) = load("import A", &[("A.em", "import B"), ("B.em", "import A")]);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(names(&loaded), ["Prelude", "Main", "A", "B"]);
-    assert_eq!(targets(&loaded, 3), [Some(2)]);
+    assert_eq!(
+        names(&loaded),
+        ["core.Prelude", "std.Prelude", "Main", "A", "B"]
+    );
+    assert_eq!(targets(&loaded, 4), [Some(3)]);
 }
 
 #[test]
@@ -135,8 +145,8 @@ fn a_missing_module_is_reported_at_its_path() {
     E1026 2:8 cannot find module `M`
       2:8 there is no file `app/M.em`
     ");
-    assert_eq!(names(&loaded), ["Prelude", "Main"]);
-    assert_eq!(targets(&loaded, 1), [None, None]);
+    assert_eq!(names(&loaded), ["core.Prelude", "std.Prelude", "Main"]);
+    assert_eq!(targets(&loaded, 2), [None, None]);
 }
 
 /// どのモジュールも読めない読み方。
@@ -157,7 +167,7 @@ fn an_unreadable_module_reports_the_reason() {
         full(&loaded.files, &diagnostics),
         "E1026 1:8 cannot read module `A`: stream did not contain valid UTF-8\n  1:8 `A.em` cannot be read\n"
     );
-    assert_eq!(targets(&loaded, 1), [None]);
+    assert_eq!(targets(&loaded, 2), [None]);
 }
 
 #[test]
@@ -193,8 +203,8 @@ fn reserved_modules_and_the_entry_cannot_be_imported() {
     E1030 8:1 the module `Std.Prelude` is reserved
       8:1 the Prelude is imported implicitly
     ");
-    assert_eq!(names(&loaded), ["Prelude", "Main"]);
-    assert_eq!(targets(&loaded, 1), [None; 8]);
+    assert_eq!(names(&loaded), ["core.Prelude", "std.Prelude", "Main"]);
+    assert_eq!(targets(&loaded, 2), [None; 8]);
 }
 
 #[test]
@@ -204,7 +214,7 @@ fn a_dependency_cannot_import_the_entry() {
         diagnostics,
         ["app/A.em 1:1 E1030 the entry module cannot be imported"]
     );
-    assert_eq!(targets(&loaded, 2), [None]);
+    assert_eq!(targets(&loaded, 3), [None]);
 }
 
 #[test]
@@ -217,7 +227,7 @@ fn diagnostics_of_a_dependency_point_into_its_file() {
             "A.em 2:1 E1004 `h` has no type signature",
         ]
     );
-    assert_eq!(targets(&loaded, 2), [None]);
+    assert_eq!(targets(&loaded, 3), [None]);
 }
 
 #[test]
@@ -228,7 +238,7 @@ fn an_import_after_a_declaration_is_still_loaded() {
         diagnostics,
         ["test.em 3:1 E0011 imports must come before declarations"]
     );
-    assert_eq!(names(&loaded), ["Prelude", "Main", "A"]);
+    assert_eq!(names(&loaded), ["core.Prelude", "std.Prelude", "Main", "A"]);
 }
 
 #[test]
@@ -242,7 +252,7 @@ fn a_missing_module_imported_after_a_declaration_is_reported() {
             "test.em 3:8 E1026 cannot find module `Missing`",
         ]
     );
-    assert_eq!(targets(&loaded, 1), [None]);
+    assert_eq!(targets(&loaded, 2), [None]);
 }
 
 #[test]
@@ -261,8 +271,12 @@ fn an_import_with_a_malformed_path_reads_no_module() {
         ("import Report (x\n", present),
     ] {
         let (loaded, diagnostics) = load(entry, modules);
-        assert_eq!(names(&loaded), ["Prelude", "Main"], "{entry}");
-        assert_eq!(targets(&loaded, 1), [None], "{entry}");
+        assert_eq!(
+            names(&loaded),
+            ["core.Prelude", "std.Prelude", "Main"],
+            "{entry}"
+        );
+        assert_eq!(targets(&loaded, 2), [None], "{entry}");
         assert_eq!(diagnostics.len(), 1, "{entry}: {diagnostics:?}");
         assert!(
             diagnostics[0].contains(" E0011 "),
@@ -277,7 +291,10 @@ fn an_infix_constructor_in_an_import_list_still_loads_the_module() {
     // (docs/implementation/architecture.md の「名前解決の回復」)
     let present: &[(&str, &str)] = &[("Report.em", "pub x : Int\nx = 1")];
     let (loaded, diagnostics) = load("import Report ((:+), x)\n", present);
-    assert_eq!(names(&loaded), ["Prelude", "Main", "Report"]);
+    assert_eq!(
+        names(&loaded),
+        ["core.Prelude", "std.Prelude", "Main", "Report"]
+    );
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
     assert!(diagnostics[0].contains(" E0011 "), "{diagnostics:?}");
 }
@@ -303,7 +320,7 @@ fn fake_std() -> Vec<(&'static str, &'static str)> {
         yield_,
     ] = fs_imports();
     vec![
-        ("Prelude.em", eml_hir::PRELUDE_SOURCE),
+        ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
         ("Fs.em", FAKE_FS.as_str()),
         file_in,
         file_out,
@@ -370,7 +387,8 @@ struct LoweredStd {
 
 /// 標準ライブラリを差し替えて読み込み、`def_map` と `lower` まで流す。
 fn lower_std(std: &[(&str, &str)], entry: &str, source: &dyn ModuleSource) -> LoweredStd {
-    let (loaded, mut diagnostics) = eml_hir::load_with_std(std, ENTRY_PATH, entry, source);
+    let (loaded, mut diagnostics) =
+        eml_hir::load_with_std(eml_hir::CORE, std, ENTRY_PATH, entry, source);
     let (map, stage) = eml_hir::def_map(&loaded);
     diagnostics.extend(stage);
     let (program, stage) = eml_hir::lower(&map, &loaded.modules);
@@ -428,6 +446,7 @@ fn origins(loaded: &Loaded) -> Vec<ModuleOrigin> {
 fn std_modules_are_numbered_in_the_order_they_are_found() {
     // import を幅優先でたどった順で、標準ライブラリとユーザーのモジュールが混ざる (docs/spec/modules.md の「標準ライブラリ」)
     let (loaded, diagnostics) = eml_hir::load_with_std(
+        eml_hir::CORE,
         &fake_std(),
         ENTRY_PATH,
         "import Util
@@ -441,7 +460,8 @@ f () = Fs.greet ()",
     assert_eq!(
         names(&loaded),
         [
-            "Prelude",
+            "core.Prelude",
+            "std.Prelude",
             "Main",
             "Util",
             "Std.Fs",
@@ -459,6 +479,7 @@ f () = Fs.greet ()",
     assert_eq!(
         paths(&loaded),
         [
+            "<core>/Prelude.em",
             "<std>/Prelude.em",
             "test.em",
             "Util.em",
@@ -477,22 +498,23 @@ f () = Fs.greet ()",
     assert_eq!(
         origins(&loaded),
         [
-            ModuleOrigin::Std,
+            ModuleOrigin::Builtin(Builtin::Core),
+            ModuleOrigin::Builtin(Builtin::Std),
             ModuleOrigin::User,
             ModuleOrigin::User,
-            ModuleOrigin::Std,
-            ModuleOrigin::Std,
-            ModuleOrigin::Std,
-            ModuleOrigin::Std,
-            ModuleOrigin::Std,
-            ModuleOrigin::Std,
-            ModuleOrigin::Std,
-            ModuleOrigin::Std,
-            ModuleOrigin::Std,
-            ModuleOrigin::Std
+            ModuleOrigin::Builtin(Builtin::Std),
+            ModuleOrigin::Builtin(Builtin::Std),
+            ModuleOrigin::Builtin(Builtin::Std),
+            ModuleOrigin::Builtin(Builtin::Std),
+            ModuleOrigin::Builtin(Builtin::Std),
+            ModuleOrigin::Builtin(Builtin::Std),
+            ModuleOrigin::Builtin(Builtin::Std),
+            ModuleOrigin::Builtin(Builtin::Std),
+            ModuleOrigin::Builtin(Builtin::Std),
+            ModuleOrigin::Builtin(Builtin::Std)
         ]
     );
-    assert_eq!(targets(&loaded, 1), [Some(2), Some(3)]);
+    assert_eq!(targets(&loaded, 2), [Some(3), Some(4)]);
 }
 
 /// 修飾子の位置を確かめるための標準ライブラリ。`Shapes` は Prelude と `Fs` のほかに足すモジュールである。
@@ -502,7 +524,7 @@ const SHAPES: &str = "pub data Shape = | Circle Int\n\npub data P = | P { n : In
 fn a_qualifier_alone_does_not_load_the_std_module() {
     // 読み込みは import だけをたどり、構文木の修飾子を見ない (docs/spec/modules.md の「標準ライブラリ」)
     let std = [
-        ("Prelude.em", eml_hir::PRELUDE_SOURCE),
+        ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
         ("Fs.em", eml_hir::STD[1].1),
         ("Shapes.em", SHAPES),
     ];
@@ -517,15 +539,25 @@ fn a_qualifier_alone_does_not_load_the_std_module() {
         "y : Int\ny = (Shapes.P { n = 1 }).n",
         "y : Unit -> Int\ny () = handle 1 with\n  | ctl Shapes.ask () k -> k 1",
     ] {
-        let (loaded, _) = eml_hir::load_with_std(&std, ENTRY_PATH, entry, &MemorySource(&[]));
-        assert_eq!(names(&loaded), ["Prelude", "Main"], "{entry}");
+        let (loaded, _) =
+            eml_hir::load_with_std(eml_hir::CORE, &std, ENTRY_PATH, entry, &MemorySource(&[]));
+        assert_eq!(
+            names(&loaded),
+            ["core.Prelude", "std.Prelude", "Main"],
+            "{entry}"
+        );
     }
     for entry in [
         "import Shapes\n\ny : Int\ny = Shapes.x",
         "import Std.Shapes as S",
     ] {
-        let (loaded, _) = eml_hir::load_with_std(&std, ENTRY_PATH, entry, &MemorySource(&[]));
-        assert_eq!(names(&loaded), ["Prelude", "Main", "Std.Shapes"], "{entry}");
+        let (loaded, _) =
+            eml_hir::load_with_std(eml_hir::CORE, &std, ENTRY_PATH, entry, &MemorySource(&[]));
+        assert_eq!(
+            names(&loaded),
+            ["core.Prelude", "std.Prelude", "Main", "Std.Shapes"],
+            "{entry}"
+        );
     }
 }
 
@@ -534,13 +566,14 @@ fn a_qualifier_reads_neither_the_std_nor_the_user_root() {
     let user = [("Fs.em", "pub greet : Unit -> String\ngreet () = \"user\"")];
     let source = Recording::new(&user);
     let (loaded, diagnostics) = eml_hir::load_with_std(
+        eml_hir::CORE,
         &fake_std(),
         ENTRY_PATH,
         "f : Unit -> String\nf () = Fs.greet ()",
         &source,
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(names(&loaded), ["Prelude", "Main"]);
+    assert_eq!(names(&loaded), ["core.Prelude", "std.Prelude", "Main"]);
     assert_eq!(source.read_paths(), Vec::<String>::new());
 }
 
@@ -576,7 +609,8 @@ fn an_import_prefers_the_user_module_of_the_same_name() {
     assert_eq!(
         names(&lowered.loaded),
         [
-            "Prelude",
+            "core.Prelude",
+            "std.Prelude",
             "Main",
             "Fs",
             "Std.Fs",
@@ -633,7 +667,10 @@ fn an_unimported_module_is_neither_the_user_nor_the_std_one() {
         ["test.em 2:8 E1031 unknown module qualifier `Fs`"]
     );
     assert_eq!(lowered.qualified_in("Main", "Fs", "greet"), None);
-    assert_eq!(names(&lowered.loaded), ["Prelude", "Main"]);
+    assert_eq!(
+        names(&lowered.loaded),
+        ["core.Prelude", "std.Prelude", "Main"]
+    );
     assert_eq!(source.read_paths(), Vec::<String>::new());
 }
 
@@ -652,7 +689,8 @@ fn a_qualifier_means_what_each_module_imports() {
     assert_eq!(
         names(&lowered.loaded),
         [
-            "Prelude",
+            "core.Prelude",
+            "std.Prelude",
             "Main",
             "Fs",
             "Std.Fs",
@@ -676,6 +714,7 @@ fn a_qualifier_means_what_each_module_imports() {
 fn an_import_falls_back_to_the_std_module_when_the_file_is_missing() {
     let source = Recording::new(&[]);
     let (loaded, diagnostics) = eml_hir::load_with_std(
+        eml_hir::CORE,
         &fake_std(),
         ENTRY_PATH,
         "import Fs\nimport Std.Fs as F",
@@ -685,7 +724,8 @@ fn an_import_falls_back_to_the_std_module_when_the_file_is_missing() {
     assert_eq!(
         names(&loaded),
         [
-            "Prelude",
+            "core.Prelude",
+            "std.Prelude",
             "Main",
             "Std.Fs",
             "Std.FileIn",
@@ -699,7 +739,7 @@ fn an_import_falls_back_to_the_std_module_when_the_file_is_missing() {
             "Std.Yield"
         ]
     );
-    assert_eq!(targets(&loaded, 1), [Some(2), Some(2)]);
+    assert_eq!(targets(&loaded, 2), [Some(3), Some(3)]);
     // `import Std.Fs` はユーザーの根を読まない
     assert_eq!(source.read_paths(), ["Fs.em"]);
 }
@@ -707,22 +747,32 @@ fn an_import_falls_back_to_the_std_module_when_the_file_is_missing() {
 #[test]
 fn a_fallback_to_the_std_module_reads_the_user_root_once() {
     let source = Recording::new(&[("A.em", "import Fs")]);
-    let (loaded, diagnostics) =
-        eml_hir::load_with_std(&fake_std(), ENTRY_PATH, "import Fs\nimport A", &source);
+    let (loaded, diagnostics) = eml_hir::load_with_std(
+        eml_hir::CORE,
+        &fake_std(),
+        ENTRY_PATH,
+        "import Fs\nimport A",
+        &source,
+    );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(targets(&loaded, 3), [Some(2)]);
+    assert_eq!(targets(&loaded, 4), [Some(3)]);
     assert_eq!(source.read_paths(), ["Fs.em", "A.em"]);
 }
 
 #[test]
 fn an_unreadable_user_file_does_not_fall_back_to_the_std_module() {
-    let (loaded, diagnostics) =
-        eml_hir::load_with_std(&fake_std(), ENTRY_PATH, "import Fs", &Unreadable);
+    let (loaded, diagnostics) = eml_hir::load_with_std(
+        eml_hir::CORE,
+        &fake_std(),
+        ENTRY_PATH,
+        "import Fs",
+        &Unreadable,
+    );
     assert_eq!(
         full(&loaded.files, &diagnostics),
         "E1026 1:8 cannot read module `Fs`: stream did not contain valid UTF-8\n  1:8 `Fs.em` cannot be read\n"
     );
-    assert_eq!(targets(&loaded, 1), [None]);
+    assert_eq!(targets(&loaded, 2), [None]);
 }
 
 #[test]
@@ -730,6 +780,7 @@ fn the_std_root_is_reserved_for_user_imports() {
     let user = [("Std/Nope.em", ""), ("Util.em", "")];
     let source = Recording::new(&user);
     let (loaded, mut diagnostics) = eml_hir::load_with_std(
+        eml_hir::CORE,
         &fake_std(),
         ENTRY_PATH,
         "import Std\nimport Std.Nope\nimport Std.Prelude\nimport Std.Prelude as P\nimport Util as Std",
@@ -746,7 +797,7 @@ fn the_std_root_is_reserved_for_user_imports() {
     E1030 4:1 the module `Std.Prelude` is reserved
       4:1 the Prelude is imported implicitly
     ");
-    assert_eq!(targets(&loaded, 1), [None, None, None, None, Some(2)]);
+    assert_eq!(targets(&loaded, 2), [None, None, None, None, Some(3)]);
     assert_eq!(source.read_paths(), ["Util.em"]);
 }
 
@@ -808,7 +859,7 @@ fn a_std_module_reaches_another_only_through_an_import() {
     ] = fs_imports();
     let other = "pub x : Int\nx = 1\n";
     let without = [
-        ("Prelude.em", eml_hir::PRELUDE_SOURCE),
+        ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
         ("Fs.em", &fs_with("pub f : Unit -> Int\nf () = Other.x\n")),
         ("Other.em", other),
         file_in,
@@ -828,7 +879,7 @@ fn a_std_module_reaches_another_only_through_an_import() {
         ["<std>/Fs.em 8:8 E1031 unknown module qualifier `Other`"]
     );
     let with = [
-        ("Prelude.em", eml_hir::PRELUDE_SOURCE),
+        ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
         (
             "Fs.em",
             &fs_with("import Other\n\npub f : Unit -> Int\nf () = Other.x\n"),
@@ -851,7 +902,8 @@ fn a_std_module_reaches_another_only_through_an_import() {
     assert_eq!(
         names(&lowered.loaded),
         [
-            "Prelude",
+            "core.Prelude",
+            "std.Prelude",
             "Main",
             "Std.Fs",
             "Std.FileIn",
@@ -866,7 +918,7 @@ fn a_std_module_reaches_another_only_through_an_import() {
             "Std.Yield"
         ]
     );
-    assert_eq!(targets(&lowered.loaded, 2), [Some(3), Some(4), Some(5)]);
+    assert_eq!(targets(&lowered.loaded, 3), [Some(4), Some(5), Some(6)]);
     assert_eq!(source.read_paths(), Vec::<String>::new());
 }
 
@@ -885,7 +937,7 @@ fn a_std_module_reaches_another_by_its_canonical_name_too() {
     ] = fs_imports();
     let other = "pub x : Int\nx = 1\n";
     let std = [
-        ("Prelude.em", eml_hir::PRELUDE_SOURCE),
+        ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
         (
             "Fs.em",
             &fs_with("import Std.Other\n\npub f : Unit -> Int\nf () = Other.x\n"),
@@ -904,7 +956,7 @@ fn a_std_module_reaches_another_by_its_canonical_name_too() {
     let source = Recording::new(&[]);
     let lowered = lower_std(&std, "import Std.Fs", &source);
     assert_eq!(lowered.diagnostics, Vec::<String>::new());
-    assert_eq!(targets(&lowered.loaded, 2), [Some(3), Some(4), Some(5)]);
+    assert_eq!(targets(&lowered.loaded, 3), [Some(4), Some(5), Some(6)]);
     assert_eq!(source.read_paths(), Vec::<String>::new());
 }
 
@@ -923,7 +975,7 @@ fn a_std_module_cannot_import_the_prelude() {
     ] = fs_imports();
     // 標準ライブラリのモジュールも Prelude を暗黙に取り込むので、書いた `import Prelude` は誤りである
     let std = [
-        ("Prelude.em", eml_hir::PRELUDE_SOURCE),
+        ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
         (
             "Fs.em",
             &fs_with("import Prelude\nimport Std.Prelude as P\n"),
@@ -938,8 +990,13 @@ fn a_std_module_cannot_import_the_prelude() {
         iter,
         yield_,
     ];
-    let (loaded, mut diagnostics) =
-        eml_hir::load_with_std(&std, ENTRY_PATH, "import Std.Fs", &MemorySource(&[]));
+    let (loaded, mut diagnostics) = eml_hir::load_with_std(
+        eml_hir::CORE,
+        &std,
+        ENTRY_PATH,
+        "import Std.Fs",
+        &MemorySource(&[]),
+    );
     sort_diagnostics(&mut diagnostics);
     insta::assert_snapshot!(full(&loaded.files, &diagnostics), @"
     E1030 7:1 the module `Prelude` is reserved
@@ -947,7 +1004,7 @@ fn a_std_module_cannot_import_the_prelude() {
     E1030 8:1 the module `Std.Prelude` is reserved
       8:1 the Prelude is imported implicitly
     ");
-    assert_eq!(targets(&loaded, 2), [Some(3), Some(4), None, None]);
+    assert_eq!(targets(&loaded, 3), [Some(4), Some(5), None, None]);
 }
 
 #[test]
@@ -955,6 +1012,7 @@ fn a_std_directory_in_the_user_root_is_never_read() {
     let user = [("std/Prelude.em", "broken ="), ("std/Fs.em", "broken =")];
     let source = Recording::new(&user);
     let (loaded, diagnostics) = eml_hir::load_with_std(
+        eml_hir::CORE,
         &fake_std(),
         ENTRY_PATH,
         "import Fs\nimport Std.Fs as F",
@@ -964,7 +1022,8 @@ fn a_std_directory_in_the_user_root_is_never_read() {
     assert_eq!(
         names(&loaded),
         [
-            "Prelude",
+            "core.Prelude",
+            "std.Prelude",
             "Main",
             "Std.Fs",
             "Std.FileIn",
@@ -984,20 +1043,83 @@ fn a_std_directory_in_the_user_root_is_never_read() {
 
 #[test]
 fn the_embedded_std_matches_the_std_directory() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
-    let mut on_disk = Vec::new();
-    std_files(&dir, "", &mut on_disk);
-    on_disk.sort();
-    let mut embedded: Vec<(String, String)> = eml_hir::STD
+    assert_eq!(embedded(eml_hir::STD), on_disk("../../std"));
+    assert_eq!(eml_hir::STD[0], ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE));
+}
+
+#[test]
+fn the_embedded_core_matches_the_core_directory() {
+    assert_eq!(embedded(eml_hir::CORE), on_disk("../../core"));
+    assert_eq!(eml_hir::CORE[0], ("Prelude.em", eml_hir::PRELUDE_SOURCE));
+}
+
+/// 2つのPreludeは、どの名前空間でも公開の名前を共有しない。どのモジュールも両方を暗黙にimportし、素の名前を2つの
+/// Preludeから続けて引くので、共有すると素の名前が2つの定義を指す (docs/spec/modules.mdの「Prelude」)。
+#[test]
+fn the_preludes_share_no_public_name() {
+    let (loaded, diagnostics) = load("", &[]);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let [core, std] = [0, 1].map(|index| public_names(&loaded.modules[index].tree));
+    assert!(!core.is_empty() && !std.is_empty());
+    let shared: Vec<_> = core.intersection(&std).collect();
+    assert!(shared.is_empty(), "{shared:?}");
+}
+
+/// モジュールの公開の名前を、`(名前空間, 名前)`の組で集める。型、エフェクト、クラスは型の名前空間に、関数、
+/// コンストラクタ、操作、メソッドは値の名前空間に置く (docs/spec/modules.mdの「名前空間」)。
+fn public_names(tree: &eml_hir::ItemTree) -> std::collections::BTreeSet<(&'static str, String)> {
+    let mut names = std::collections::BTreeSet::new();
+    for function in tree.functions.iter().filter(|function| function.public) {
+        names.insert(("value", function.name.clone()));
+    }
+    for data in tree.data.iter().filter(|data| data.public) {
+        names.insert(("type", data.name.clone()));
+        if !data.abstract_ctors {
+            for constructor in &data.constructors {
+                names.insert(("value", constructor.name.clone()));
+            }
+        }
+    }
+    for effect in tree.effects.iter().filter(|effect| effect.public) {
+        names.insert(("type", effect.name.clone()));
+        if effect.extern_keyword.is_none() && !effect.abstract_ops {
+            for operation in &effect.operations {
+                names.insert(("value", operation.name.clone()));
+            }
+        }
+    }
+    for class in tree.classes.iter().filter(|class| class.public) {
+        names.insert(("type", class.name.clone()));
+        for method in &class.methods {
+            names.insert(("value", method.name.clone()));
+        }
+    }
+    names
+}
+
+/// 埋め込んだ並びを、名前の順の`(パス, 本文)`にする。
+fn embedded(tree: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut embedded: Vec<(String, String)> = tree
         .iter()
         .map(|(name, text)| (name.to_string(), text.to_string()))
         .collect();
     embedded.sort();
-    assert_eq!(embedded, on_disk);
-    assert_eq!(eml_hir::STD[0], ("Prelude.em", eml_hir::PRELUDE_SOURCE));
+    embedded
 }
 
-/// `dir` の下のファイルを、`std/` からの `/` で区切ったパスと本文の組にして集める。埋め込んだ並びのパスと同じ形である。
+/// リポジトリの根からの`dir`の下のファイルを、名前の順の`(パス, 本文)`にする。
+fn on_disk(dir: &str) -> Vec<(String, String)> {
+    let mut on_disk = Vec::new();
+    std_files(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join(dir),
+        "",
+        &mut on_disk,
+    );
+    on_disk.sort();
+    on_disk
+}
+
+/// `dir` の下のファイルを、`dir`からの `/` で区切ったパスと本文の組にして集める。埋め込んだ並びのパスと同じ形である。
 fn std_files(dir: &Path, prefix: &str, out: &mut Vec<(String, String)>) {
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -1016,7 +1138,7 @@ fn standard_modules_follow_the_rule_of_import_cycles() {
     // 循環してよく、`Std.Format`と子の`Std.Format.Json`は別のディレクトリにあるのでE1027になる
     // (docs/spec/modules.mdの「import の循環」)
     let std = [
-        ("Prelude.em", eml_hir::PRELUDE_SOURCE),
+        ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
         ("P.em", "import Q\n\npub p : Int\np = Q.q"),
         ("Q.em", "import P\n\npub q : Int\nq = 1"),
         ("Format.em", "import Format.Json\n\npub f : Int\nf = 1"),

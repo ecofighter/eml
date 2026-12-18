@@ -422,6 +422,7 @@ pub(crate) fn test_session(inputs: &[&str]) -> (eml_hir::Program, SourceFiles) {
         })
         .collect();
     let (loaded, _, _) = eml_hir::load_session(
+        eml_hir::CORE,
         eml_hir::STD,
         &inputs,
         None,
@@ -452,6 +453,7 @@ pub(crate) fn test_query(inputs: &[&str], query: &str) -> (eml_hir::Program, Sou
         form: eml_hir::InputForm::Query,
     });
     let (loaded, _, _) = eml_hir::load_session(
+        eml_hir::CORE,
         eml_hir::STD,
         &session,
         None,

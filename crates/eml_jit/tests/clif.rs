@@ -15,7 +15,7 @@ fn an_arith_row() {
     // `s.0`を手放してから仮の値を返す
     let text = "\
 fn f(s.0: obj, a.1: int, b.2: int) -> obj {
-  let q.3: int = extern \"Prelude.Div Int./\"(a.1, b.2) @\"main.em\":1:1
+  let q.3: int = extern \"core.Prelude.Div Int./\"(a.1, b.2) @\"main.em\":1:1
   return s.0
 }
 ";
@@ -103,8 +103,8 @@ fn a_faulting_row() {
     // 1つ目の`println`の地点は`t.1`を持つので、後始末はそれを手放してから仮の値を返す
     let text = "\
 fn f(s.0: obj, t.1: obj) -> unit {
-  let u.2: unit = extern Prelude.println(s.0) @\"main.em\":1:1
-  let v.3: unit = extern Prelude.println(t.1)
+  let u.2: unit = extern std.Prelude.println(s.0) @\"main.em\":1:1
+  let v.3: unit = extern std.Prelude.println(t.1)
   return v.3
 }
 ";
@@ -194,7 +194,7 @@ fn f(s.0: obj, t.1: obj) -> unit {
 fn a_row_that_does_not_fault() {
     let text = "\
 fn f(n.0: int) -> obj {
-  let s.1: obj = extern \"Prelude.Show Int.show\"(n.0)
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
   return s.1
 }
 ";
@@ -251,8 +251,8 @@ fn a_never_row() {
     // `exit`の後の続きは届かないブロックに下ろし、その変数には仮の値を置く
     let text = "\
 fn f(s.0: obj) -> unit {
-  let z.1: unit = extern Prelude.exit(3)
-  let u.2: unit = extern Prelude.println(s.0)
+  let z.1: unit = extern std.Prelude.exit(3)
+  let u.2: unit = extern std.Prelude.println(s.0)
   return z.1
 }
 ";
@@ -343,7 +343,7 @@ fn g(n.0: int) -> int {
   return n.0
 }
 fn h(s.0: obj, n.1: int) -> unit {
-  let u.2: unit = extern Prelude.println(s.0)
+  let u.2: unit = extern std.Prelude.println(s.0)
   return u.2
 }
 fn f(s.0: obj, n.1: int) -> unit {
@@ -484,9 +484,9 @@ fn the_entry_raise_makes_only_entry_at() {
     let programs = [
         "\
 fn f(s.0: obj, a.1: int, b.2: int) -> obj {
-  let q.3: int = extern \"Prelude.Div Int./\"(a.1, b.2) @\"main.em\":1:1
-  let r.4: int = extern \"Prelude.Div Int.%\"(a.1, b.2) @\"main.em\":2:1
-  let n.5: int = extern \"Prelude.Num Int.negate\"(q.3) @\"main.em\":3:1
+  let q.3: int = extern \"core.Prelude.Div Int./\"(a.1, b.2) @\"main.em\":1:1
+  let r.4: int = extern \"core.Prelude.Div Int.%\"(a.1, b.2) @\"main.em\":2:1
+  let n.5: int = extern \"core.Prelude.Num Int.negate\"(q.3) @\"main.em\":3:1
   return s.0
 }
 ",
@@ -497,10 +497,10 @@ fn f(s.0: obj, x.1: float) -> (obj, float) {
 ",
         "\
 fn f(n.0: int) -> int {
-  let m.1: int = extern \"Prelude.Num Int.-\"(n.0, 1) @\"main.em\":1:1
+  let m.1: int = extern \"core.Prelude.Num Int.-\"(n.0, 1) @\"main.em\":1:1
   let r.2: int = call f(m.1)
   let s.3: int = call f(m.1)
-  let t.4: int = extern \"Prelude.Num Int.+\"(r.2, s.3) @\"main.em\":1:1
+  let t.4: int = extern \"core.Prelude.Num Int.+\"(r.2, s.3) @\"main.em\":1:1
   return t.4
 }
 ",
@@ -2111,7 +2111,7 @@ fn main() -> unit {
   let p.2: obj = con P #0(a.0, b.1)
   unpack p.2 P #0(x.3: obj, y.4: obj)
   let r.5: token = release p.2 P #0(x.3, y.4)
-  let z.6: unit = extern Prelude.exit(3)
+  let z.6: unit = extern std.Prelude.exit(3)
   let q.7: obj = con P #0(y.4, x.3) reuse r.5
   decref q.7
   return z.6

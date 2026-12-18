@@ -15,20 +15,20 @@ fn the_unr_extern_types_are_the_closed_list() {
     assert_eq!(
         unr,
         [
-            "Prelude.Array",
-            "Prelude.Byte",
-            "Prelude.Bytes",
-            "Prelude.Char",
-            "Prelude.Float",
-            "Prelude.Int",
-            "Prelude.String",
-            "Prelude.UnboxedArray",
-            "Prelude.Unit",
             "Std.Async.Cell",
             "Std.Async.Scope",
             "Std.Atomic.Counter",
             "Std.Chan.Chan",
             "Std.Heap.Ref",
+            "core.Prelude.Array",
+            "core.Prelude.Byte",
+            "core.Prelude.Bytes",
+            "core.Prelude.Char",
+            "core.Prelude.Float",
+            "core.Prelude.Int",
+            "core.Prelude.String",
+            "core.Prelude.UnboxedArray",
+            "core.Prelude.Unit",
         ]
     );
 }

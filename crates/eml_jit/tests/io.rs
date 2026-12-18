@@ -1943,7 +1943,7 @@ unsafe fn run_driven_with<D: IoDriver + Send + 'static>(
 
 const SAY: &str = "\
 fn say(s.0: obj) -> unit {
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ";
@@ -1965,7 +1965,7 @@ fn divides_by_zero() -> eml_lir::Trusted {
     native::program(
         "\
 fn main() -> unit {
-  let n.0: int = extern \"Prelude.Div Int.%\"(1, 0)
+  let n.0: int = extern \"core.Prelude.Div Int.%\"(1, 0)
   return ()
 }
 ",

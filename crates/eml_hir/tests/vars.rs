@@ -214,7 +214,7 @@ fn an_index_of_an_expression_has_an_expr_base() {
     f : Int -> Int
     f x#0 = {
       let ys#1 = x#0
-      (@Prelude.+ (@f x#0)[0] ys#1[1])
+      (@core.Prelude.+ (@f x#0)[0] ys#1[1])
     }
     ");
     let lowered = eml_test_support::lower(text);

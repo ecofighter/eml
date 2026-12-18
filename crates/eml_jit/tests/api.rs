@@ -19,7 +19,7 @@ use crate::common::native::{Shared, program as trusted, run_driven};
 
 const EXIT: &str = "\
 fn main() -> unit {
-  let z.0: unit = extern Prelude.exit(3)
+  let z.0: unit = extern std.Prelude.exit(3)
   return z.0
 }
 ";

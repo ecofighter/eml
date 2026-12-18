@@ -146,18 +146,18 @@ pub const STRINGS: [&str; 17] = [
 
 /// 整数を2つ取る行
 pub const INT_BINARY: [&str; 12] = [
-    "Prelude.Num Int.+",
-    "Prelude.Num Int.-",
-    "Prelude.Num Int.*",
-    "Prelude.Div Int./",
-    "Prelude.Div Int.%",
-    "Prelude.Eq Int.==",
-    "Prelude.Eq Int.!=",
-    "Prelude.Ord Int.compare",
-    "Prelude.Ord Int.<",
-    "Prelude.Ord Int.<=",
-    "Prelude.Ord Int.>",
-    "Prelude.Ord Int.>=",
+    "core.Prelude.Num Int.+",
+    "core.Prelude.Num Int.-",
+    "core.Prelude.Num Int.*",
+    "core.Prelude.Div Int./",
+    "core.Prelude.Div Int.%",
+    "core.Prelude.Eq Int.==",
+    "core.Prelude.Eq Int.!=",
+    "core.Prelude.Ord Int.compare",
+    "core.Prelude.Ord Int.<",
+    "core.Prelude.Ord Int.<=",
+    "core.Prelude.Ord Int.>",
+    "core.Prelude.Ord Int.>=",
 ];
 
 /// 文字の端の値。Unicode のスカラー値の両端、サロゲートの前後、ASCII と BMP と補助面の境
@@ -190,13 +190,13 @@ pub const BYTE_CONVERT: [i64; 11] = [-1, 0, 1, 127, 128, 255, 256, 300, -256, i6
 
 /// 文字を2つ取る行
 pub const CHAR_BINARY: [&str; 7] = [
-    "Prelude.Eq Char.==",
-    "Prelude.Eq Char.!=",
-    "Prelude.Ord Char.compare",
-    "Prelude.Ord Char.<",
-    "Prelude.Ord Char.<=",
-    "Prelude.Ord Char.>",
-    "Prelude.Ord Char.>=",
+    "core.Prelude.Eq Char.==",
+    "core.Prelude.Eq Char.!=",
+    "core.Prelude.Ord Char.compare",
+    "core.Prelude.Ord Char.<",
+    "core.Prelude.Ord Char.<=",
+    "core.Prelude.Ord Char.>",
+    "core.Prelude.Ord Char.>=",
 ];
 
 /// バイトの端の値。0..=255 の両端、ASCII と非 ASCII の境、符号付き 8 ビットの境
@@ -204,22 +204,22 @@ pub const BYTE_EDGES: [i64; 11] = [0, 1, 10, 34, 65, 97, 127, 128, 200, 254, 255
 
 /// バイトの算術の行。`Div` の 2 つは `Int` の行と同じ関数に振り分ける
 pub const BYTE_ARITH: [&str; 5] = [
-    "Prelude.Num Byte.+",
-    "Prelude.Num Byte.-",
-    "Prelude.Num Byte.*",
-    "Prelude.Div Byte./",
-    "Prelude.Div Byte.%",
+    "core.Prelude.Num Byte.+",
+    "core.Prelude.Num Byte.-",
+    "core.Prelude.Num Byte.*",
+    "core.Prelude.Div Byte./",
+    "core.Prelude.Div Byte.%",
 ];
 
 /// バイトを2つ取る行
 pub const BYTE_BINARY: [&str; 7] = [
-    "Prelude.Eq Byte.==",
-    "Prelude.Eq Byte.!=",
-    "Prelude.Ord Byte.compare",
-    "Prelude.Ord Byte.<",
-    "Prelude.Ord Byte.<=",
-    "Prelude.Ord Byte.>",
-    "Prelude.Ord Byte.>=",
+    "core.Prelude.Eq Byte.==",
+    "core.Prelude.Eq Byte.!=",
+    "core.Prelude.Ord Byte.compare",
+    "core.Prelude.Ord Byte.<",
+    "core.Prelude.Ord Byte.<=",
+    "core.Prelude.Ord Byte.>",
+    "core.Prelude.Ord Byte.>=",
 ];
 
 /// シフトの量。語の幅 8 と 64 の前後、符号の反転が起こる `i64::MIN`
@@ -251,12 +251,12 @@ pub const BITS_BYTE: [i64; 4] = [0, 1, 0x81, 255];
 
 /// ビット演算の行。2 つ目の組は被演算子を 2 つ取り、シフトは量を取る
 pub const BITS_BINARY: [&str; 6] = [
-    "Prelude.Bits Int.&&&",
-    "Prelude.Bits Int.|||",
-    "Prelude.Bits Int.^^^",
-    "Prelude.Bits Byte.&&&",
-    "Prelude.Bits Byte.|||",
-    "Prelude.Bits Byte.^^^",
+    "core.Prelude.Bits Int.&&&",
+    "core.Prelude.Bits Int.|||",
+    "core.Prelude.Bits Int.^^^",
+    "core.Prelude.Bits Byte.&&&",
+    "core.Prelude.Bits Byte.|||",
+    "core.Prelude.Bits Byte.^^^",
 ];
 
 /// 浮動小数の端の値。±0、±1、小数、`MAX`、`MIN`、最小の正規化数と非正規化数、±無限大、NaN
@@ -358,26 +358,26 @@ pub const FLOAT_TEXTS: [&str; 23] = [
 
 /// 浮動小数を2つ取る行
 pub const FLOAT_BINARY: [&str; 12] = [
-    "Prelude.Num Float.+",
-    "Prelude.Num Float.-",
-    "Prelude.Num Float.*",
-    "Prelude.Div Float./",
-    "Prelude.Div Float.%",
-    "Prelude.Eq Float.==",
-    "Prelude.Eq Float.!=",
-    "Prelude.Ord Float.compare",
-    "Prelude.Ord Float.<",
-    "Prelude.Ord Float.<=",
-    "Prelude.Ord Float.>",
-    "Prelude.Ord Float.>=",
+    "core.Prelude.Num Float.+",
+    "core.Prelude.Num Float.-",
+    "core.Prelude.Num Float.*",
+    "core.Prelude.Div Float./",
+    "core.Prelude.Div Float.%",
+    "core.Prelude.Eq Float.==",
+    "core.Prelude.Eq Float.!=",
+    "core.Prelude.Ord Float.compare",
+    "core.Prelude.Ord Float.<",
+    "core.Prelude.Ord Float.<=",
+    "core.Prelude.Ord Float.>",
+    "core.Prelude.Ord Float.>=",
 ];
 
 /// 文字列を2つ取る行
 pub const STRING_BINARY: [&str; 4] = [
-    "Prelude.Eq String.==",
-    "Prelude.Eq String.!=",
-    "Prelude.Ord String.compare",
-    "Prelude.++",
+    "core.Prelude.Eq String.==",
+    "core.Prelude.Eq String.!=",
+    "core.Prelude.Ord String.compare",
+    "core.Prelude.++",
 ];
 
 /// バイト列の端の値。空、1バイト、互いに前置きになる組、UTF-8 でない並び、複数バイトの文字、繰り返し
@@ -797,7 +797,10 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
     for a in BYTE_EDGES {
         push("Std.Byte.to_int", vec![Arg::Int(a)]);
     }
-    for name in ["Prelude.Show Char.show", "Prelude.Show Char.display"] {
+    for name in [
+        "core.Prelude.Show Char.show",
+        "core.Prelude.Show Char.display",
+    ] {
         for a in CHAR_SHOW {
             push(name, vec![Arg::Int(a)]);
         }
@@ -810,7 +813,7 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
         }
     }
     for a in BYTE_EDGES {
-        push("Prelude.Show Byte.display", vec![Arg::Int(a)]);
+        push("core.Prelude.Show Byte.display", vec![Arg::Int(a)]);
     }
     for name in BYTE_BINARY {
         for a in BYTE_EDGES {
@@ -827,7 +830,7 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
         }
     }
     for a in BYTE_EDGES.into_iter().chain(EDGES) {
-        push("Prelude.Num Byte.negate", vec![Arg::Int(a)]);
+        push("core.Prelude.Num Byte.negate", vec![Arg::Int(a)]);
     }
     for name in BITS_BINARY {
         let operands: &[i64] = if name.contains("Byte") {
@@ -842,18 +845,18 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
         }
     }
     for (name, operands) in [
-        ("Prelude.Bits Int.complement", &BITS_INT[..]),
-        ("Prelude.Bits Byte.complement", &BITS_BYTE[..]),
+        ("core.Prelude.Bits Int.complement", &BITS_INT[..]),
+        ("core.Prelude.Bits Byte.complement", &BITS_BYTE[..]),
     ] {
         for &a in operands {
             push(name, vec![Arg::Int(a)]);
         }
     }
     for (name, operands) in [
-        ("Prelude.Bits Int.<<<", &BITS_INT[..]),
-        ("Prelude.Bits Int.>>>", &BITS_INT[..]),
-        ("Prelude.Bits Byte.<<<", &BITS_BYTE[..]),
-        ("Prelude.Bits Byte.>>>", &BITS_BYTE[..]),
+        ("core.Prelude.Bits Int.<<<", &BITS_INT[..]),
+        ("core.Prelude.Bits Int.>>>", &BITS_INT[..]),
+        ("core.Prelude.Bits Byte.<<<", &BITS_BYTE[..]),
+        ("core.Prelude.Bits Byte.>>>", &BITS_BYTE[..]),
     ] {
         for &a in operands {
             for n in SHIFT_AMOUNTS {
@@ -861,7 +864,7 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
             }
         }
     }
-    for name in ["Prelude.Num Int.negate", "Prelude.Show Int.show"] {
+    for name in ["core.Prelude.Num Int.negate", "core.Prelude.Show Int.show"] {
         for a in EDGES.into_iter().chain(random_ints(RANDOM_INTS)) {
             push(name, vec![Arg::Int(a)]);
         }
@@ -879,15 +882,15 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
         }
     }
     for a in FLOAT_EDGES.into_iter().chain(random_floats(RANDOM_INTS)) {
-        push("Prelude.Num Float.negate", vec![float(a)]);
+        push("core.Prelude.Num Float.negate", vec![float(a)]);
     }
-    for name in ["Prelude.Show Float.show", "Prelude.shows_minus"] {
+    for name in ["core.Prelude.Show Float.show", "core.Prelude.shows_minus"] {
         for a in FLOAT_EDGES.into_iter().chain(random_floats(RANDOM_INTS)) {
             push(name, vec![float(a)]);
         }
     }
     for k in POW2_EXPONENTS {
-        push("Prelude.Show Float.show", vec![float(2f64.powi(k))]);
+        push("core.Prelude.Show Float.show", vec![float(2f64.powi(k))]);
     }
     for a in EDGES.into_iter().chain(random_ints(RANDOM_INTS)) {
         push("Std.Float.of_int", vec![Arg::Int(a)]);
@@ -951,7 +954,7 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
     }
     push("Std.Float.parse_raw", vec![Arg::Unique("2.5".into())]);
     push("Std.Float.parse_raw", vec![Arg::Shared("2.5".into())]);
-    for name in ["Prelude.Eq Bool.==", "Prelude.Eq Bool.!="] {
+    for name in ["core.Prelude.Eq Bool.==", "core.Prelude.Eq Bool.!="] {
         for a in [false, true] {
             for b in [false, true] {
                 push(name, vec![Arg::Bool(a), Arg::Bool(b)]);
@@ -967,15 +970,15 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
         }
     }
     // `++` の左が一意か、共有か、不死か
-    push("Prelude.++", vec![Arg::Unique("ab".into()), c("cd")]);
-    push("Prelude.++", vec![Arg::Shared("ab".into()), c("cd")]);
-    push("Prelude.++", vec![c("ab"), Arg::Unique("cd".into())]);
+    push("core.Prelude.++", vec![Arg::Unique("ab".into()), c("cd")]);
+    push("core.Prelude.++", vec![Arg::Shared("ab".into()), c("cd")]);
+    push("core.Prelude.++", vec![c("ab"), Arg::Unique("cd".into())]);
     let strings: Vec<String> = STRINGS
         .iter()
         .map(|s| s.to_string())
         .chain(random_strings())
         .collect();
-    for name in ["Prelude.Show String.show", "Prelude.println"] {
+    for name in ["core.Prelude.Show String.show", "std.Prelude.println"] {
         for s in &strings {
             push(name, vec![c(s)]);
         }
@@ -1071,9 +1074,9 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
     }
     push("Std.Bytes.empty", vec![]);
     for name in [
-        "Prelude.Eq Bytes.==",
-        "Prelude.Eq Bytes.!=",
-        "Prelude.Ord Bytes.compare",
+        "core.Prelude.Eq Bytes.==",
+        "core.Prelude.Eq Bytes.!=",
+        "core.Prelude.Ord Bytes.compare",
     ] {
         for a in BYTES {
             for b in BYTES {
@@ -1082,7 +1085,7 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
         }
     }
     push(
-        "Prelude.Eq Bytes.==",
+        "core.Prelude.Eq Bytes.==",
         vec![by(&[97, 98]), Arg::SharedBytes(vec![97, 98])],
     );
     for a in BYTES {
@@ -1167,13 +1170,13 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
     }
     for b in BYTES {
         let len = b.len() as i64;
-        push("Prelude.bytes_length", vec![by(b)]);
+        push("core.Prelude.bytes_length", vec![by(b)]);
         let mut positions = vec![-1, 0, len - 1, len, i64::MIN, i64::MAX];
         positions.sort_unstable();
         positions.dedup();
         for i in positions {
             push("Std.Bytes.get", vec![Arg::Int(i), by(b)]);
-            push("Prelude.bytes_get", vec![Arg::Int(i), by(b)]);
+            push("core.Prelude.bytes_get", vec![Arg::Int(i), by(b)]);
             push("Std.Bytes.set", vec![Arg::Int(i), Arg::Int(200), by(b)]);
         }
         for byte in [0, 255] {
@@ -1405,7 +1408,7 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
         indexes.sort_unstable();
         indexes.dedup();
         for i in indexes {
-            push("Prelude.check_index", vec![Arg::Int(i), Arg::Int(len)]);
+            push("core.Prelude.check_index", vec![Arg::Int(i), Arg::Int(len)]);
         }
     }
     inputs

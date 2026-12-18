@@ -20,7 +20,7 @@ fn a_returned_if_value_becomes_tail_calls_in_each_arm() {
     let text = text.as_str();
     insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Contract), "h"), @"
     fn h(c.0: enum, x.1: int) -> int {
-      switch c.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       tail call g(x.1)
     b2:
@@ -70,11 +70,11 @@ fn calls_in_tail_position_are_tail_calls() {
     let shown = lir_text(text, eml_lir::Pass::Contract);
     insta::assert_snapshot!(function(&shown, "loop"), @"
     fn loop(n.0: int, acc.1: int) -> int {
-      let t.2: enum = extern \"Prelude.Eq Int.==\"(n.0, 0)
-      switch t.2 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.2: enum = extern \"core.Prelude.Eq Int.==\"(n.0, 0)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.3: int = extern \"Prelude.Num Int.-\"(n.0, 1)
-      let t.4: int = extern \"Prelude.Num Int.+\"(acc.1, 1)
+      let t.3: int = extern \"core.Prelude.Num Int.-\"(n.0, 1)
+      let t.4: int = extern \"core.Prelude.Num Int.+\"(acc.1, 1)
       tail call loop(t.3, t.4)
     b2:
       return acc.1
@@ -97,11 +97,11 @@ fn a_local_self_call_is_a_tail_call() {
     let text = "f : Int -> Int -> <Panic> Int\nf base n =\n  let go k acc = if k == 0 then acc else go (k - 1) (acc + base)\n  go n 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 2 3))";
     insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Contract), "f$let$go"), @r#"
     fn f$let$go(base.0: int, k.1: int, acc.2: int) -> int {
-      let t.3: enum = extern "Prelude.Eq Int.=="(k.1, 0)
-      switch t.3 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.3: enum = extern "core.Prelude.Eq Int.=="(k.1, 0)
+      switch t.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.4: int = extern "Prelude.Num Int.-"(k.1, 1)
-      let t.5: int = extern "Prelude.Num Int.+"(acc.2, base.0)
+      let t.4: int = extern "core.Prelude.Num Int.-"(k.1, 1)
+      let t.5: int = extern "core.Prelude.Num Int.+"(acc.2, base.0)
       tail call f$let$go(base.0, t.4, t.5)
     b2:
       return acc.2

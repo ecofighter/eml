@@ -637,7 +637,7 @@ fn f(i.0: int, borrowed s.1: obj) -> int {
 fn an_index() {
     let text = "\
 fn f(i.0: int, n.1: int) -> unit {
-  let u.2: unit = extern Prelude.check_index(i.0, n.1) @\"main.em\":1:1
+  let u.2: unit = extern core.Prelude.check_index(i.0, n.1) @\"main.em\":1:1
   return u.2
 }
 ";
@@ -1998,8 +1998,8 @@ fn entry$main() -> unit {{
   return ()
 }}
 fn p(n.0: int) -> unit {{
-  let s.1: obj = extern \"Prelude.Show Int.show\"(n.0)
-  let u.2: unit = extern Prelude.println(s.1)
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
+  let u.2: unit = extern std.Prelude.println(s.1)
   return u.2
 }}
 fn one(p.0: unit) -> tobj {{
@@ -2093,7 +2093,7 @@ fn bytes_length_agrees() {
 #[test]
 fn show_bytes_length_agrees() {
     lengths_agree(
-        "Prelude.bytes_length",
+        "core.Prelude.bytes_length",
         &[Make::Bytes(0, 0), Make::Bytes(1, 0), Make::Bytes(1000, 0)],
     );
 }
@@ -2226,7 +2226,7 @@ fn bytes_get_agrees() {
 
 #[test]
 fn show_bytes_get_agrees() {
-    bytes_agree("Prelude.bytes_get", &BYTES);
+    bytes_agree("core.Prelude.bytes_get", &BYTES);
 }
 
 /// 1、2、3、4バイトの文字を1つずつ持つ文字列。0、1、3、6バイト目が文字の始まりで、2、4、5、7、8、9バイト目は続きの
@@ -2314,7 +2314,7 @@ fn index_program(pairs: &[(i64, i64)]) -> String {
         &body,
         "\
 fn check(i.0: int, n.1: int) -> unit {
-  let u.2: unit = extern Prelude.check_index(i.0, n.1) @\"main.em\":1:1
+  let u.2: unit = extern core.Prelude.check_index(i.0, n.1) @\"main.em\":1:1
   return u.2
 }
 fn show_unit(u.0: tobj) -> unit {
@@ -2327,7 +2327,7 @@ fn show_unit(u.0: tobj) -> unit {
     )
 }
 
-/// `Index`の行`Prelude.check_index`。範囲の中の組は1つのプログラムで通り、範囲の外の組 (負の長さを含む) はそれぞれ
+/// `Index`の行`core.Prelude.check_index`。範囲の中の組は1つのプログラムで通り、範囲の外の組 (負の長さを含む) はそれぞれ
 /// 別のプログラムで失敗する。どのプログラムも両方のモードで同じ出力と結果になる。
 #[test]
 fn check_index_agrees() {
@@ -2364,7 +2364,7 @@ fn an_unmapped_index_takes_the_slow_path() {
     for (row, make) in [
         ("Std.String.byte_at", STRINGS.mixed),
         ("Std.Bytes.get", BYTES.mixed),
-        ("Prelude.bytes_get", BYTES.mixed),
+        ("core.Prelude.bytes_get", BYTES.mixed),
         ("Std.String.char_at", CHARS),
     ] {
         let text = program_of(
@@ -2558,8 +2558,8 @@ fn element_functions() -> String {
     format!(
         "\
 fn pf(x.0: float) -> unit {{
-  let s.1: obj = extern \"Prelude.Show Float.show\"(x.0)
-  let u.2: unit = extern Prelude.println(s.1)
+  let s.1: obj = extern \"core.Prelude.Show Float.show\"(x.0)
+  let u.2: unit = extern std.Prelude.println(s.1)
   return u.2
 }}
 fn big(n.0: int) -> tobj {{

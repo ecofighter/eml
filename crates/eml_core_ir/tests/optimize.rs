@@ -50,9 +50,9 @@ fn a_known_lambda_is_called_directly() {
     let text = "main : Unit -> <IO, Panic> Unit\nmain () =\n  let f = fn x -> x + 1\n  println (show (f 2))";
     insta::assert_snapshot!(function(&core_text(text, Pass::Optimize), "entry$main"), @r#"
     fn entry$main() -> unit {
-      let t.1: int = extern "Prelude.Num Int.+"(2, 1)
-      let t.2: obj = extern "Prelude.Show Int.show"(t.1)
-      let t.3: unit = extern Prelude.println(t.2)
+      let t.1: int = extern "core.Prelude.Num Int.+"(2, 1)
+      let t.2: obj = extern "core.Prelude.Show Int.show"(t.1)
+      let t.3: unit = extern std.Prelude.println(t.2)
       return t.3
     }
     "#);
@@ -63,9 +63,9 @@ fn a_partial_application_is_called_directly() {
     let text = "add : Int -> Int -> <Panic> Int\nadd x y = x + y\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let g = add 1\n  println (show (g 2))";
     insta::assert_snapshot!(function(&core_text(text, Pass::Optimize), "entry$main"), @r#"
     fn entry$main() -> unit {
-      let t.1: int = extern "Prelude.Num Int.+"(1, 2)
-      let t.2: obj = extern "Prelude.Show Int.show"(t.1)
-      let t.3: unit = extern Prelude.println(t.2)
+      let t.1: int = extern "core.Prelude.Num Int.+"(1, 2)
+      let t.2: obj = extern "core.Prelude.Show Int.show"(t.1)
+      let t.3: unit = extern std.Prelude.println(t.2)
       return t.3
     }
     "#);
@@ -76,10 +76,10 @@ fn an_under_saturated_known_apply_builds_a_closure() {
     let text = "add3 : Int -> Int -> Int -> <Panic> Int\nadd3 x y z = x + y + z\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let g = add3 1\n  let h = g 2\n  println (show (h 3))";
     insta::assert_snapshot!(function(&core_text(text, Pass::Optimize), "entry$main"), @r#"
     fn entry$main() -> unit {
-      let t.1: int = extern "Prelude.Num Int.+"(1, 2)
-      let t.2: int = extern "Prelude.Num Int.+"(t.1, 3)
-      let t.3: obj = extern "Prelude.Show Int.show"(t.2)
-      let t.4: unit = extern Prelude.println(t.3)
+      let t.1: int = extern "core.Prelude.Num Int.+"(1, 2)
+      let t.2: int = extern "core.Prelude.Num Int.+"(t.1, 3)
+      let t.3: obj = extern "core.Prelude.Show Int.show"(t.2)
+      let t.4: unit = extern std.Prelude.println(t.3)
       return t.4
     }
     "#);
@@ -144,8 +144,8 @@ fn a_constructor_value_becomes_a_con() {
       let t.2: Box{Pair{int, int}} = call "hide@[Pair]"(0, t.1)
       unpack t.2 Box #0(q.3: Pair{int, int})
       unpack q.3 Pair #0(a.4: int, x.5: int)
-      let t.6: obj = extern "Prelude.Show Int.show"(a.4)
-      let t.7: unit = extern Prelude.println(t.6)
+      let t.6: obj = extern "core.Prelude.Show Int.show"(a.4)
+      let t.7: unit = extern std.Prelude.println(t.6)
       return t.7
     }
     "#);
@@ -184,8 +184,8 @@ main () =
     fn entry$main() -> unit {
       let t.1: tobj poly = call adder(0, 1)
       let t.2: int = apply t.1(2)
-      let t.3: obj = extern "Prelude.Show Int.show"(t.2)
-      let t.4: unit = extern Prelude.println(t.3)
+      let t.3: obj = extern "core.Prelude.Show Int.show"(t.2)
+      let t.4: unit = extern std.Prelude.println(t.3)
       return t.4
     }
     "#);
@@ -224,19 +224,19 @@ fn map_is_copied_for_a_known_lambda() {
     let go = function(&shown, "Std.List.map@[Int, Int]$let$go{0=main$lambda0}");
     assert!(!go.contains("apply"), "{go}");
     insta::assert_snapshot!(format!("{}\n\n{go}", names(text, Pass::Optimize).join("\n")), @r#"
-    Prelude.show_rest@[Int]
+    core.Prelude.show_rest@[Int]
     Std.List.reverse_onto@[Int]
     entry$main
     Std.List.map@[Int, Int]$let$go{0=main$lambda0}
 
     fn "Std.List.map@[Int, Int]$let$go{0=main$lambda0}"(acc.1: tobj, ys.2: tobj) -> tobj {
-      switch ys.2 Prelude.List { #0 -> b1, #1(x.3: int, rest.4: tobj) -> b2 }
+      switch ys.2 core.Prelude.List { #0 -> b1, #1(x.3: int, rest.4: tobj) -> b2 }
     b1:
       let t.9: tobj = call "Std.List.reverse_onto@[Int]"(#0, acc.1)
       return t.9
     b2:
-      let t.10: int = extern "Prelude.Num Int.*"(x.3, 2)
-      let d.7: tobj = con Prelude.List #1(t.10, acc.1)
+      let t.10: int = extern "core.Prelude.Num Int.*"(x.3, 2)
+      let d.7: tobj = con core.Prelude.List #1(t.10, acc.1)
       let t.8: tobj = call "Std.List.map@[Int, Int]$let$go{0=main$lambda0}"(d.7, rest.4)
       return t.8
     }
@@ -278,7 +278,7 @@ fn a_wrapper_shaped_lambda_is_specialized() {
         .find(|line| line.contains("fn \"Std.List.map@") && line.contains("$let$go"))
         .unwrap_or_else(|| panic!("{shown}"));
     let body = function(&shown, go.split('"').nth(1).unwrap());
-    assert!(body.contains("con Prelude.Option #1"), "{body}");
+    assert!(body.contains("con core.Prelude.Option #1"), "{body}");
     assert!(!body.contains("apply"), "{body}");
 }
 
@@ -303,33 +303,33 @@ fn captures_become_parameters() {
         function(&shown, "Std.List.map@[Int, Int]$let$go{0=main$lambda0/1}")
     ), @r#"
     fn entry$main() -> unit {
-      let d.1: tobj = con Prelude.List #1(3, #0)
-      let d.2: tobj = con Prelude.List #1(2, d.1)
-      let d.3: tobj = con Prelude.List #1(1, d.2)
+      let d.1: tobj = con core.Prelude.List #1(3, #0)
+      let d.2: tobj = con core.Prelude.List #1(2, d.1)
+      let d.3: tobj = con core.Prelude.List #1(1, d.2)
       let t.4: tobj = call "Std.List.map@[Int, Int]$let$go{0=main$lambda0/1}"(3, #0, d.3)
-      switch t.4 Prelude.List { #0 -> b1, #1(x.5: int, rest.6: tobj) -> b2 }
+      switch t.4 core.Prelude.List { #0 -> b1, #1(x.5: int, rest.6: tobj) -> b2 }
     b1:
       let s.7: obj = const "[]"
       jump b3(s.7)
     b2:
       let s.8: obj = const "["
-      let t.9: obj = extern "Prelude.Show Int.show"(x.5)
-      let t.10: obj = extern Prelude.++(s.8, t.9)
-      let t.11: obj = call "Prelude.show_rest@[Int]"(t.10, rest.6)
+      let t.9: obj = extern "core.Prelude.Show Int.show"(x.5)
+      let t.10: obj = extern core.Prelude.++(s.8, t.9)
+      let t.11: obj = call "core.Prelude.show_rest@[Int]"(t.10, rest.6)
       jump b3(t.11)
     b3(t.12: obj):
-      let t.13: unit = extern Prelude.println(t.12)
+      let t.13: unit = extern std.Prelude.println(t.12)
       return t.13
     }
 
     fn "Std.List.map@[Int, Int]$let$go{0=main$lambda0/1}"(k.9: int, acc.1: tobj, ys.2: tobj) -> tobj {
-      switch ys.2 Prelude.List { #0 -> b1, #1(x.3: int, rest.4: tobj) -> b2 }
+      switch ys.2 core.Prelude.List { #0 -> b1, #1(x.3: int, rest.4: tobj) -> b2 }
     b1:
       let t.10: tobj = call "Std.List.reverse_onto@[Int]"(#0, acc.1)
       return t.10
     b2:
-      let t.11: int = extern "Prelude.Num Int.*"(x.3, k.9)
-      let d.7: tobj = con Prelude.List #1(t.11, acc.1)
+      let t.11: int = extern "core.Prelude.Num Int.*"(x.3, k.9)
+      let d.7: tobj = con core.Prelude.List #1(t.11, acc.1)
       let t.8: tobj = call "Std.List.map@[Int, Int]$let$go{0=main$lambda0/1}"(k.9, d.7, rest.4)
       return t.8
     }
@@ -346,17 +346,17 @@ fn a_closure_captured_by_a_closure_is_specialized() {
     internal uniform from 1 fn "Std.Iter.map@[Int, Int]$lambda0{0=main$lambda0}"(it.1: obj lin, p.2: unit) -> tobj lin {
       unpack it.1 Std.Iter.Iter #0(pull.12: tobj lin)
       let t.13: tobj lin = apply pull.12(())
-      switch t.13 Prelude.Option { #0 -> b1, #1(x.4: (,){int, obj lin} lin) -> b2 }
+      switch t.13 core.Prelude.Option { #0 -> b1, #1(x.4: (,){int, obj lin} lin) -> b2 }
     b1:
       let u.7: unit = drop t.13
       return #0
     b2:
       unpack x.4 (,) #0(x.5: int, rest.6: obj lin)
-      let t.14: int = extern "Prelude.Num Int.+"(x.5, 1)
+      let t.14: int = extern "core.Prelude.Num Int.+"(x.5, 1)
       let c.15: tobj lin = closure "Std.Iter.map@[Int, Int]$lambda0{0=main$lambda0}"(rest.6)
       let d.16: obj lin = con Std.Iter.Iter #0(c.15)
       let d.10: (,){int, obj lin} lin = con (,) #0(t.14, d.16)
-      let d.11: tobj lin = con Prelude.Option #1(d.10)
+      let d.11: tobj lin = con core.Prelude.Option #1(d.10)
       return d.11
     }
     "#);
@@ -420,13 +420,13 @@ main () =
     insta::assert_snapshot!(function(&core_text(text, Pass::Optimize), "entry$main"), @r#"
     fn entry$main() -> unit {
       let t.1: tobj = call wrap(0, &main$lambda0)
-      switch t.1 Prelude.Option { #0 -> b1, #1(g.2: tobj) -> b2 }
+      switch t.1 core.Prelude.Option { #0 -> b1, #1(g.2: tobj) -> b2 }
     b1:
       return ()
     b2:
       let t.3: int = apply g.2(1)
-      let t.4: obj = extern "Prelude.Show Int.show"(t.3)
-      let t.5: unit = extern Prelude.println(t.4)
+      let t.4: obj = extern "core.Prelude.Show Int.show"(t.3)
+      let t.5: unit = extern std.Prelude.println(t.4)
       return t.5
     }
     "#);
@@ -640,7 +640,10 @@ fn push_fold_has_no_handle_left() {
     );
     // 畳み込みのラムダは直接の呼び出しになり、そのあと展開される
     let copies = handler_copies(&shown);
-    assert!(copies.contains("extern \"Prelude.Num Int.+\"("), "{shown}");
+    assert!(
+        copies.contains("extern \"core.Prelude.Num Int.+\"("),
+        "{shown}"
+    );
     assert!(!copies.contains("apply"), "{shown}");
 }
 
@@ -658,12 +661,12 @@ fn for_each_is_specialized() {
     }
 
     fn "nums$let$go{H=Std.Yield.for_each@#0450afda50afc4ec}"(n.0: int, i.1: int) -> unit {
-      let t.2: enum = extern "Prelude.Ord Int.>"(i.1, n.0)
-      switch t.2 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(i.1, n.0)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.8: obj = extern "Prelude.Show Int.show"(i.1)
-      let t.9: unit = extern Prelude.println(t.8)
-      let t.4: int = extern "Prelude.Num Int.+"(i.1, 1)
+      let t.8: obj = extern "core.Prelude.Show Int.show"(i.1)
+      let t.9: unit = extern std.Prelude.println(t.8)
+      let t.4: int = extern "core.Prelude.Num Int.+"(i.1, 1)
       let t.7: unit = call "nums$let$go{H=Std.Yield.for_each@#0450afda50afc4ec}"(n.0, t.4)
       return t.7
     b2:
@@ -697,11 +700,11 @@ main () =
     assert!(!shown.contains("handle "), "{shown}");
     insta::assert_snapshot!(handler_copies(&shown), @r#"
     fn "count{H=Std.State.run@#c7a76c0c3d933166}"(n.0: int, st.7: int) -> int {
-      let t.1: enum = extern "Prelude.Eq Int.=="(n.0, 0)
-      switch t.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.1: enum = extern "core.Prelude.Eq Int.=="(n.0, 0)
+      switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.3: int = extern "Prelude.Num Int.+"(st.7, 1)
-      let t.5: int = extern "Prelude.Num Int.-"(n.0, 1)
+      let t.3: int = extern "core.Prelude.Num Int.+"(st.7, 1)
+      let t.5: int = extern "core.Prelude.Num Int.-"(n.0, 1)
       let t.10: int = call "count{H=Std.State.run@#c7a76c0c3d933166}"(t.5, t.3)
       return t.10
     b2:
@@ -726,11 +729,11 @@ fn a_non_tail_put_is_specialized() {
     // なる
     insta::assert_snapshot!(handler_copies(&shown), @r#"
     fn "loop{H=Std.State.run@#c7a76c0c3d933166}"(i.0: int, n.1: int, st.6: int) -> int {
-      let t.2: enum = extern "Prelude.Ord Int.>"(i.0, n.1)
-      switch t.2 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(i.0, n.1)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.9: int = extern "Prelude.Num Int.+"(st.6, i.0)
-      let t.4: int = extern "Prelude.Num Int.+"(i.0, 1)
+      let t.9: int = extern "core.Prelude.Num Int.+"(st.6, i.0)
+      let t.4: int = extern "core.Prelude.Num Int.+"(i.0, 1)
       let t.8: int = call "loop{H=Std.State.run@#c7a76c0c3d933166}"(t.4, n.1, t.9)
       return t.8
     b2:
@@ -759,17 +762,17 @@ main () = println (show (State.exec 0 (fn () -> tally [1, 2, 3, 4, 5, 6])))
     assert!(!shown.contains("handle "), "{shown}");
     insta::assert_snapshot!(handler_copies(&shown), @r#"
     fn "tally{H=Std.State.run@#c7a76c0c3d933166}"(xs.0: tobj, st.10: int) -> int {
-      switch xs.0 Prelude.List { #0 -> b1, #1(x.1: int, rest.2: tobj) -> b2 }
+      switch xs.0 core.Prelude.List { #0 -> b1, #1(x.1: int, rest.2: tobj) -> b2 }
     b1:
       return st.10
     b2:
-      let t.3: int = extern "Prelude.Div Int.%"(x.1, 2)
-      let t.4: enum = extern "Prelude.Eq Int.=="(t.3, 0)
-      switch t.4 Prelude.Bool { #0 -> b3, #1 -> b4 }
+      let t.3: int = extern "core.Prelude.Div Int.%"(x.1, 2)
+      let t.4: enum = extern "core.Prelude.Eq Int.=="(t.3, 0)
+      switch t.4 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b3:
       jump b5((), st.10)
     b4:
-      let t.6: int = extern "Prelude.Num Int.+"(st.10, x.1)
+      let t.6: int = extern "core.Prelude.Num Int.+"(st.10, x.1)
       jump b5((), t.6)
     b5(t.8: unit, st.13: int):
       let t.14: int = call "tally{H=Std.State.run@#c7a76c0c3d933166}"(rest.2, st.13)
@@ -796,11 +799,11 @@ main () = println (show (State.exec 0 (fn () -> count 5)))
     assert!(!shown.contains("handle "), "{shown}");
     insta::assert_snapshot!(handler_copies(&shown), @r#"
     fn "count{H=Std.State.run@#6d0e8cc9f0bb1f6e}"(n.0: int, st.7: int) -> (,){int, int} {
-      let t.1: enum = extern "Prelude.Eq Int.=="(n.0, 0)
-      switch t.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.1: enum = extern "core.Prelude.Eq Int.=="(n.0, 0)
+      switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.3: int = extern "Prelude.Num Int.+"(st.7, 1)
-      let t.5: int = extern "Prelude.Num Int.-"(n.0, 1)
+      let t.3: int = extern "core.Prelude.Num Int.+"(st.7, 1)
+      let t.5: int = extern "core.Prelude.Num Int.-"(n.0, 1)
       let t.10: (,){int, int} = call "count{H=Std.State.run@#6d0e8cc9f0bb1f6e}"(t.5, t.3)
       return t.10
     b2:
@@ -992,12 +995,12 @@ fn nested_handlers_are_specialized_inside_out() {
         .collect();
     insta::assert_snapshot!(nested.join("\n\n"), @r#"
     fn "loop{H=count@#3090723f4081c669}@#41424a60520c7b81"(i.0: int, n.1: int, c.6: int, st.9: int) -> (,){int, int} {
-      let t.2: enum = extern "Prelude.Ord Int.>"(i.0, n.1)
-      switch t.2 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(i.0, n.1)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.14: int = extern "Prelude.Num Int.+"(c.6, 1)
-      let t.15: int = extern "Prelude.Num Int.+"(st.9, i.0)
-      let t.4: int = extern "Prelude.Num Int.+"(i.0, 1)
+      let t.14: int = extern "core.Prelude.Num Int.+"(c.6, 1)
+      let t.15: int = extern "core.Prelude.Num Int.+"(st.9, i.0)
+      let t.4: int = extern "core.Prelude.Num Int.+"(i.0, 1)
       let t.12: (,){int, int} = call "loop{H=count@#3090723f4081c669}@#41424a60520c7b81"(t.4, n.1, t.14, t.15)
       return t.12
     b2:
@@ -1079,7 +1082,7 @@ fn passing_ui_programs_are_specialized() {
         .filter(|name| function(&panic, name).contains("handle "))
         .collect();
     assert!(
-        handles.len() == 1 && handles[0].starts_with("Prelude.try_panic@"),
+        handles.len() == 1 && handles[0].starts_with("core.Prelude.try_panic@"),
         "{handles:?}\n{panic}"
     );
     assert!(panic.contains("{H=Std.State."), "{panic}");
@@ -1197,14 +1200,14 @@ fn a_continuation_captures_its_live_variables() {
     let name = name.split('"').nth(1).unwrap().to_string();
     insta::assert_snapshot!(function(&shown, &name), @r#"
     internal uniform from 2 fn "nums$let$go{H=Std.Iter.generate@#8c179e1f604536f1}$h0"(n.0: int, i.1: int, t.2: unit) -> tobj lin {
-      let t.3: int = extern "Prelude.Num Int.+"(i.1, 1)
-      let t.5: enum = extern "Prelude.Ord Int.>"(t.3, n.0)
-      switch t.5 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.3: int = extern "core.Prelude.Num Int.+"(i.1, 1)
+      let t.5: enum = extern "core.Prelude.Ord Int.>"(t.3, n.0)
+      switch t.5 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let k.6: tobj lin = closure "nums$let$go{H=Std.Iter.generate@#8c179e1f604536f1}$h0"(n.0, t.3)
       let d.7: obj lin = con Std.Iter.Iter #0(k.6)
       let d.8: (,){int, obj lin} lin = con (,) #0(t.3, d.7)
-      let d.9: tobj lin = con Prelude.Option #1(d.8)
+      let d.9: tobj lin = con core.Prelude.Option #1(d.8)
       return d.9
     b2:
       return #0
@@ -1302,13 +1305,13 @@ fn a_known_lambda_is_inlined_into_its_copy() {
     assert!(!go.contains("main$lambda0("), "{go}");
     insta::assert_snapshot!(go, @r#"
     fn "Std.List.map@[Int, Int]$let$go{0=main$lambda0}"(acc.1: tobj, ys.2: tobj) -> tobj {
-      switch ys.2 Prelude.List { #0 -> b1, #1(x.3: int, rest.4: tobj) -> b2 }
+      switch ys.2 core.Prelude.List { #0 -> b1, #1(x.3: int, rest.4: tobj) -> b2 }
     b1:
       let t.9: tobj = call "Std.List.reverse_onto@[Int]"(#0, acc.1)
       return t.9
     b2:
-      let t.10: int = extern "Prelude.Num Int.*"(x.3, 2)
-      let d.7: tobj = con Prelude.List #1(t.10, acc.1)
+      let t.10: int = extern "core.Prelude.Num Int.*"(x.3, 2)
+      let d.7: tobj = con core.Prelude.List #1(t.10, acc.1)
       let t.8: tobj = call "Std.List.map@[Int, Int]$let$go{0=main$lambda0}"(d.7, rest.4)
       return t.8
     }
@@ -1339,8 +1342,11 @@ main () =
   println (show ((inc >> double) 4))
 ";
     let shown = core_text(text, Pass::Optimize);
-    assert!(!calls(&shown, "Prelude.|>@"), "{shown}");
-    assert!(!calls(&shown, "Prelude.>>@[Int, Int, Int]{"), "{shown}");
+    assert!(!calls(&shown, "core.Prelude.|>@"), "{shown}");
+    assert!(
+        !calls(&shown, "core.Prelude.>>@[Int, Int, Int]{"),
+        "{shown}"
+    );
 }
 
 /// 自分を呼ぶ関数は、インライン化しない。
@@ -1454,8 +1460,8 @@ main () =
 ";
     insta::assert_snapshot!(function(&core_text(text, Pass::Optimize), "entry$main"), @r#"
     fn entry$main() -> unit {
-      let t.1: obj = extern "Prelude.Show Int.show"(3)
-      let t.2: unit = extern Prelude.println(t.1)
+      let t.1: obj = extern "core.Prelude.Show Int.show"(3)
+      let t.2: unit = extern std.Prelude.println(t.1)
       return t.2
     }
     "#);
@@ -1495,21 +1501,21 @@ main () =
 ";
     let shown = core_text(text, Pass::Optimize);
     let main = function(&shown, "entry$main");
-    assert!(!main.contains("con Prelude.Option"), "{main}");
+    assert!(!main.contains("con core.Prelude.Option"), "{main}");
     insta::assert_snapshot!(main, @r#"
     fn entry$main() -> unit {
       let t.1: int = extern Std.Env.arg_count(())
       let t.2: tobj = call Std.Env.collect_args(t.1, #0)
       let t.3: int = call "Std.List.length@[String]$let$go"(0, t.2)
-      let t.4: enum = extern "Prelude.Ord Int.>"(t.3, 0)
-      switch t.4 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.4: enum = extern "core.Prelude.Ord Int.>"(t.3, 0)
+      switch t.4 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let s.5: obj = const "none"
-      let t.6: unit = extern Prelude.println(s.5)
+      let t.6: unit = extern std.Prelude.println(s.5)
       return t.6
     b2:
-      let t.7: obj = extern "Prelude.Show Int.show"(1)
-      let t.8: unit = extern Prelude.println(t.7)
+      let t.7: obj = extern "core.Prelude.Show Int.show"(1)
+      let t.8: unit = extern std.Prelude.println(t.7)
       return t.8
     }
     "#);
@@ -1535,12 +1541,12 @@ main () =
     let main = function(&shown, "entry$main");
     let some = main
         .lines()
-        .find(|line| line.contains("= con Prelude.Option #1("))
+        .find(|line| line.contains("= con core.Prelude.Option #1("))
         .and_then(|line| line.trim().strip_prefix("let "))
         .and_then(|line| line.split(':').next())
         .unwrap_or_else(|| panic!("the con stays:\n{main}"));
     assert!(
-        main.contains(&format!("switch {some} Prelude.Option")),
+        main.contains(&format!("switch {some} core.Prelude.Option")),
         "{main}"
     );
 }
@@ -1571,7 +1577,7 @@ main () = println (show (close_opt (maybe_file True (FileIn.open \"in.txt\"))))
 ";
     let main = function(&core_text(text, Pass::Optimize), "entry$main");
     assert!(
-        !main.contains("con Prelude.Option") && !main.contains("switch "),
+        !main.contains("con core.Prelude.Option") && !main.contains("switch "),
         "{main}"
     );
 }
@@ -1617,15 +1623,15 @@ main () = println (show (run (Read 20 (FileIn.open \"input.txt\") None)))
       let d.3: tobj lin = con Job #0(20, t.2, #0)
       switch d.3 Job { #0(n.4: int, f.5: obj lin, o.6: tobj lin) -> b1, _ -> b2 }
     b1:
-      let t.7: enum = extern "Prelude.Ord Int.>"(n.4, 10)
-      switch t.7 Prelude.Bool { #0 -> b3, #1 -> b4 }
+      let t.7: enum = extern "core.Prelude.Ord Int.>"(n.4, 10)
+      switch t.7 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b2:
       switch d.3 Job { #0(n.8: int, f.9: obj lin, x.10: tobj lin) -> b8, #1 -> b10 }
     b3:
       jump b9(n.4, f.5, o.6)
     b4:
       let t.11: unit = extern Std.FileIn.close(f.5)
-      switch o.6 Prelude.Option { #0 -> b5, #1(g.12: obj lin) -> b6 }
+      switch o.6 core.Prelude.Option { #0 -> b5, #1(g.12: obj lin) -> b6 }
     b5:
       let u.13: unit = drop o.6
       jump b7(())
@@ -1637,7 +1643,7 @@ main () = println (show (run (Read 20 (FileIn.open \"input.txt\") None)))
     b8:
       jump b9(n.8, f.9, x.10)
     b9(n.16: int, f.17: obj lin, x.18: tobj lin):
-      switch x.18 Prelude.Option { #0 -> b11, #1(g.19: obj lin) -> b12 }
+      switch x.18 core.Prelude.Option { #0 -> b11, #1(g.19: obj lin) -> b12 }
     b10:
       let u.20: unit = drop d.3
       jump b13(0)
@@ -1650,8 +1656,8 @@ main () = println (show (run (Read 20 (FileIn.open \"input.txt\") None)))
       let t.24: unit = extern Std.FileIn.close(g.19)
       jump b13(n.16)
     b13(t.25: int):
-      let t.26: obj = extern "Prelude.Show Int.show"(t.25)
-      let t.27: unit = extern Prelude.println(t.26)
+      let t.26: obj = extern "core.Prelude.Show Int.show"(t.25)
+      let t.27: unit = extern std.Prelude.println(t.26)
       return t.27
     }
     "#);
@@ -1734,7 +1740,7 @@ fn assert_fused(text: &str) {
     for code in &loops {
         for allocation in [
             "con Std.Iter.Iter",
-            "con Prelude.Option",
+            "con core.Prelude.Option",
             "closure ",
             "apply ",
         ] {
@@ -1765,13 +1771,16 @@ fn iter_pipeline_fuses_map_into_the_fold_and_generate_into_the_filter() {
             .unwrap_or_else(|| panic!("no {prefix} loop in\n{}", core_text(text, Pass::Optimize)))
     };
     let fold = named("Std.Iter.fold@");
-    assert!(fold.contains("extern \"Prelude.Num Int.*\"("), "{fold}");
-    for allocation in ["con Std.Iter.Iter", "con Prelude.Option", "closure "] {
+    assert!(
+        fold.contains("extern \"core.Prelude.Num Int.*\"("),
+        "{fold}"
+    );
+    for allocation in ["con Std.Iter.Iter", "con core.Prelude.Option", "closure "] {
         assert!(!fold.contains(allocation), "{allocation} in\n{fold}");
     }
     let filter = named("Std.Iter.filter@");
     assert!(!filter.contains("apply "), "{filter}");
-    assert!(filter.contains("con Prelude.Option"), "{filter}");
+    assert!(filter.contains("con core.Prelude.Option"), "{filter}");
 }
 
 /// `FileIn` を持つ生産者も融合する。`Iter.fold` だけの形と `Iter.map` を重ねた形のループは、`FileIn` を引数に回し、
@@ -2068,7 +2077,7 @@ b1:
   let t.1: tobj = call g(3)
   return t.1
 b2:
-  let m.2: int = extern \"Prelude.Num Int.-\"(n.0, 1)
+  let m.2: int = extern \"core.Prelude.Num Int.-\"(n.0, 1)
   let t.3: unit = call f(m.2)
   return t.3
 }
@@ -2078,12 +2087,12 @@ yields fn g(n.0: int) -> tobj {
 b1:
   return ()
 b2:
-  let m.2: int = extern \"Prelude.Num Int.-\"(n.0, 1)
+  let m.2: int = extern \"core.Prelude.Num Int.-\"(n.0, 1)
   let t.3: tobj = call g(m.2)
   return t.3
 }
 internal fn tick(p.0: unit, k.1: tobj, s.2: int) -> tobj {
-  let n.3: int = extern \"Prelude.Num Int.+\"(s.2, 1)
+  let n.3: int = extern \"core.Prelude.Num Int.+\"(s.2, 1)
   let t.4: tobj = resume k.1((), n.3)
   return t.4
 }
@@ -2104,7 +2113,7 @@ fn entry$main() -> int {
       unpack t.5 (,) #0(t.1: tobj, s.6: int)
       return s.6
     b2:
-      let m.2: int = extern "Prelude.Num Int.-"(n.0, 1)
+      let m.2: int = extern "core.Prelude.Num Int.-"(n.0, 1)
       let t.7: int = call "f{H=ret}"(m.2, s.4)
       return t.7
     }
@@ -2206,13 +2215,13 @@ fn nested_handlers_return_one_tuple() {
     }
     insta::assert_snapshot!(format!("{step}\n{looped}"), @r#"
     fn "step{H=run_c@#16721f776dc3b3e5}{H=run_b@#f19715733acc9a50}@#d06ed3ed0f858a82"(k.0: int, s.7: int, s.11: int, s.17: int) -> (,,){int, int, int} {
-      let t.1: enum = extern "Prelude.Eq Int.=="(k.0, 0)
-      switch t.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.1: enum = extern "core.Prelude.Eq Int.=="(k.0, 0)
+      switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.18: int = extern "Prelude.Num Int.+"(s.17, 1)
-      let t.12: int = extern "Prelude.Num Int.+"(s.11, 1)
-      let t.8: int = extern "Prelude.Num Int.+"(s.7, 1)
-      let t.5: int = extern "Prelude.Num Int.-"(k.0, 1)
+      let t.18: int = extern "core.Prelude.Num Int.+"(s.17, 1)
+      let t.12: int = extern "core.Prelude.Num Int.+"(s.11, 1)
+      let t.8: int = extern "core.Prelude.Num Int.+"(s.7, 1)
+      let t.5: int = extern "core.Prelude.Num Int.-"(k.0, 1)
       let t.22: (,,){int, int, int} = call "step{H=run_c@#16721f776dc3b3e5}{H=run_b@#f19715733acc9a50}@#d06ed3ed0f858a82"(t.5, t.8, t.12, t.18)
       return t.22
     b2:
@@ -2221,12 +2230,12 @@ fn nested_handlers_return_one_tuple() {
     }
 
     fn "loop{H=run_c@#16721f776dc3b3e5}{H=run_b@#f19715733acc9a50}@#e9f1b383dd022326"(i.0: int, s.5: int, s.8: int, s.13: int) -> (,,){int, int, int} {
-      let t.1: enum = extern "Prelude.Eq Int.=="(i.0, 0)
-      switch t.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.1: enum = extern "core.Prelude.Eq Int.=="(i.0, 0)
+      switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let t.14: (,,){int, int, int} = call "step{H=run_c@#16721f776dc3b3e5}{H=run_b@#f19715733acc9a50}@#d06ed3ed0f858a82"(1, s.5, s.8, s.13)
       unpack t.14 (,,) #0(t.15: int, t.16: int, s.17: int)
-      let t.3: int = extern "Prelude.Num Int.-"(i.0, 1)
+      let t.3: int = extern "core.Prelude.Num Int.-"(i.0, 1)
       let t.18: (,,){int, int, int} = call "loop{H=run_c@#16721f776dc3b3e5}{H=run_b@#f19715733acc9a50}@#e9f1b383dd022326"(t.3, t.15, t.16, s.17)
       return t.18
     b2:
@@ -2367,9 +2376,9 @@ fn nested_vars_are_specialized_inside_out() {
         .filter(|line| line.starts_with("fn \""))
         .collect();
     insta::assert_snapshot!(copies.join("\n"), @r#"
-    fn "Prelude.for<e>{2=count$lambda0/1}{H=count$var0$return}"(lo.0: int, hi.1: int, marks.7: obj, st.8: int) -> int {
-    fn "Prelude.for<e>{2=sieve$lambda2/1}{H=sieve$var0$return}"(lo.0: int, hi.1: int, n.7: int, st.8: obj lin) -> obj lin {
-    fn "Prelude.while<e>{0=sieve$lambda0/1, 1=sieve$lambda1/1}@#55b5caa901e2f263"(n.5: int, i.6: int, st.7: int, st.12: obj lin) -> (,){int, obj lin} lin {
+    fn "core.Prelude.for<e>{2=count$lambda0/1}{H=count$var0$return}"(lo.0: int, hi.1: int, marks.7: obj, st.8: int) -> int {
+    fn "core.Prelude.for<e>{2=sieve$lambda2/1}{H=sieve$var0$return}"(lo.0: int, hi.1: int, n.7: int, st.8: obj lin) -> obj lin {
+    fn "core.Prelude.while<e>{0=sieve$lambda0/1, 1=sieve$lambda1/1}@#c364a01317999def"(n.5: int, i.6: int, st.7: int, st.12: obj lin) -> (,){int, obj lin} lin {
     "#);
 }
 
@@ -2380,11 +2389,11 @@ fn nested_vars_are_specialized_inside_out() {
 #[test]
 fn threading_an_unpack_keeps_fields_used_past_the_join() {
     let shown = optimized(
-        "layout Prelude.Bool { False, True }
+        "layout core.Prelude.Bool { False, True }
 layout Triple { T(int, int, int) }
 layout Pair { P(int, int) }
 fn entry$main(a.0: enum, n.1: int) -> int {
-  switch a.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  switch a.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   let t.2: obj = con Triple #0(n.1, 2, 3)
   jump b3(t.2)
@@ -2395,25 +2404,25 @@ b3(p.4: obj):
   unpack p.4 Triple #0(x.5: int, y.6: int, z.7: int)
   let q.8: obj = con Pair #0(x.5, y.6)
   unpack q.8 Pair #0(u.9: int, v.10: int)
-  let s.11: int = extern \"Prelude.Num Int.+\"(u.9, z.7)
-  let s.12: int = extern \"Prelude.Num Int.+\"(s.11, v.10)
+  let s.11: int = extern \"core.Prelude.Num Int.+\"(u.9, z.7)
+  let s.12: int = extern \"core.Prelude.Num Int.+\"(s.11, v.10)
   return s.12
 }
 ",
     );
     insta::assert_snapshot!(shown, @r#"
-    layout Prelude.Bool { False, True }
+    layout core.Prelude.Bool { False, True }
     layout Triple { T(int, int, int) }
     layout Pair { P(int, int) }
     fn entry$main(a.0: enum, n.1: int) -> int {
-      switch a.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch a.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       jump b3(n.1, 2, 3)
     b2:
       jump b3(4, n.1, 6)
     b3(x.5: int, y.6: int, z.7: int):
-      let s.11: int = extern "Prelude.Num Int.+"(x.5, z.7)
-      let s.12: int = extern "Prelude.Num Int.+"(s.11, y.6)
+      let s.11: int = extern "core.Prelude.Num Int.+"(x.5, z.7)
+      let s.12: int = extern "core.Prelude.Num Int.+"(s.11, y.6)
       return s.12
     }
     "#);
@@ -2423,11 +2432,11 @@ b3(p.4: obj):
 #[test]
 fn threading_a_switch_keeps_fields_used_past_the_case() {
     let shown = optimized(
-        "layout Prelude.Bool { False, True }
+        "layout core.Prelude.Bool { False, True }
 layout Opt { None, Some(int, int, int) }
 layout Pair { P(int, int) }
 fn entry$main(a.0: enum, n.1: int) -> int {
-  switch a.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  switch a.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   let t.2: obj = con Opt #1(n.1, 2, 3)
   jump b3(t.2)
@@ -2441,25 +2450,25 @@ b4:
 b5:
   let q.8: obj = con Pair #0(x.5, y.6)
   unpack q.8 Pair #0(u.9: int, v.10: int)
-  let s.11: int = extern \"Prelude.Num Int.+\"(u.9, z.7)
-  let s.12: int = extern \"Prelude.Num Int.+\"(s.11, v.10)
+  let s.11: int = extern \"core.Prelude.Num Int.+\"(u.9, z.7)
+  let s.12: int = extern \"core.Prelude.Num Int.+\"(s.11, v.10)
   return s.12
 }
 ",
     );
     insta::assert_snapshot!(shown, @r#"
-    layout Prelude.Bool { False, True }
+    layout core.Prelude.Bool { False, True }
     layout Opt { None, Some(int, int, int) }
     layout Pair { P(int, int) }
     fn entry$main(a.0: enum, n.1: int) -> int {
-      switch a.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch a.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       jump b3(n.1, 2, 3)
     b2:
       jump b3(4, n.1, 6)
     b3(x.5: int, y.6: int, z.7: int):
-      let s.11: int = extern "Prelude.Num Int.+"(x.5, z.7)
-      let s.12: int = extern "Prelude.Num Int.+"(s.11, y.6)
+      let s.11: int = extern "core.Prelude.Num Int.+"(x.5, z.7)
+      let s.12: int = extern "core.Prelude.Num Int.+"(s.11, y.6)
       return s.12
     }
     "#);
@@ -2629,7 +2638,7 @@ fn a_clause_copy_drops_the_captures_instead_of_k() {
       let t.2: obj lin = extern Std.FileIn.open(s.1)
       let t.3: unit = drop t.2
       let s.4: obj = const "dropped"
-      let t.5: unit = extern Prelude.println(s.4)
+      let t.5: unit = extern std.Prelude.println(s.4)
       return t.5
     }
     "#);
@@ -2766,14 +2775,14 @@ main () = println (show (State.exec 0 (fn () -> count 5)))
     assert!(!shown.contains("handle "), "{shown}");
     insta::assert_snapshot!(handler_copies(&shown), @r#"
     fn "count{H=Std.State.run@#6d0e8cc9f0bb1f6e}"(n.0: int, st.8: int) -> (,){int, int} {
-      let t.1: enum = extern "Prelude.Eq Int.=="(n.0, 0)
-      switch t.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.1: enum = extern "core.Prelude.Eq Int.=="(n.0, 0)
+      switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.3: int = extern "Prelude.Num Int.+"(st.8, 1)
-      let t.5: int = extern "Prelude.Num Int.-"(n.0, 1)
+      let t.3: int = extern "core.Prelude.Num Int.+"(st.8, 1)
+      let t.5: int = extern "core.Prelude.Num Int.-"(n.0, 1)
       let t.11: (,){int, int} = call "count{H=Std.State.run@#6d0e8cc9f0bb1f6e}"(t.5, t.3)
       unpack t.11 (,) #0(t.6: int, st.12: int)
-      let t.7: int = extern "Prelude.Num Int.+"(t.6, 2)
+      let t.7: int = extern "core.Prelude.Num Int.+"(t.6, 2)
       let d.13: (,){int, int} = con (,) #0(t.7, st.12)
       return d.13
     b2:
@@ -2844,7 +2853,7 @@ main () = println (show (walk 4))
         .lines()
         .filter(|line| line.starts_with("fn \"") && line.contains("{H="))
         .collect();
-    insta::assert_snapshot!(headers.join("\n"), @r#"fn "Prelude.for<e>{2=walk$lambda0}{H=walk$var1$return}@#168ca81853eb6170"(lo.0: int, hi.1: int, st.7: int, st.10: Vec3{float, float, float}) -> (,){int, Vec3{float, float, float}} {"#);
+    insta::assert_snapshot!(headers.join("\n"), @r#"fn "core.Prelude.for<e>{2=walk$lambda0}{H=walk$var1$return}@#1773aa64c1e3fbbe"(lo.0: int, hi.1: int, st.7: int, st.10: Vec3{float, float, float}) -> (,){int, Vec3{float, float, float}} {"#);
 }
 
 /// 組を構造体で返す複製で、`return` の値が並びの Repr と互換なだけ (`tobj` の結果の `()`) のときは、値と状態を並びの
@@ -2866,12 +2875,12 @@ yields fn g(n.0: int) -> tobj {
 b1:
   return ()
 b2:
-  let m.2: int = extern \"Prelude.Num Int.-\"(n.0, 1)
+  let m.2: int = extern \"core.Prelude.Num Int.-\"(n.0, 1)
   let t.3: tobj = call g(m.2)
   return t.3
 }
 internal fn tick(p.0: unit, k.1: tobj, s.2: int) -> tobj {
-  let n.3: int = extern \"Prelude.Num Int.+\"(s.2, 1)
+  let n.3: int = extern \"core.Prelude.Num Int.+\"(s.2, 1)
   let t.4: tobj = resume k.1((), n.3)
   return t.4
 }
@@ -2886,12 +2895,12 @@ fn entry$main() -> int {
     );
     insta::assert_snapshot!(function(&shown, "\"g{H=ret}\""), @r#"
     fn "g{H=ret}"(n.0: int, s.4: int) -> (,){tobj, int} {
-      let n.5: int = extern "Prelude.Num Int.+"(s.4, 1)
+      let n.5: int = extern "core.Prelude.Num Int.+"(s.4, 1)
       switch n.0 { 0 -> b1, _ -> b2 }
     b1:
       jump b3((), n.5)
     b2:
-      let m.2: int = extern "Prelude.Num Int.-"(n.0, 1)
+      let m.2: int = extern "core.Prelude.Num Int.-"(n.0, 1)
       let t.10: (,){tobj, int} = call "g{H=ret}"(m.2, n.5)
       return t.10
     b3(t.7: tobj, s.8: int):
@@ -2943,7 +2952,7 @@ b1:
   let t.1: tobj = call g(3)
   return t.1
 b2:
-  let m.2: int = extern \"Prelude.Num Int.-\"(n.0, 1)
+  let m.2: int = extern \"core.Prelude.Num Int.-\"(n.0, 1)
   let t.3: obj = call f(m.2)
   return t.3
 }
@@ -2954,12 +2963,12 @@ b1:
   let s.4: obj = const \"done\"
   return s.4
 b2:
-  let m.2: int = extern \"Prelude.Num Int.-\"(n.0, 1)
+  let m.2: int = extern \"core.Prelude.Num Int.-\"(n.0, 1)
   let t.3: tobj = call g(m.2)
   return t.3
 }
 internal fn tick(p.0: unit, k.1: tobj, s.2: int) -> tobj {
-  let n.3: int = extern \"Prelude.Num Int.+\"(s.2, 1)
+  let n.3: int = extern \"core.Prelude.Num Int.+\"(s.2, 1)
   let t.4: tobj = resume k.1((), n.3)
   return t.4
 }
@@ -2981,7 +2990,7 @@ fn entry$main() -> int {
       unpack t.5 (,) #0(t.1: tobj, s.6: int)
       jump b3(t.1, s.6)
     b2:
-      let m.2: int = extern "Prelude.Num Int.-"(n.0, 1)
+      let m.2: int = extern "core.Prelude.Num Int.-"(n.0, 1)
       let t.10: (,){obj, int} = call "f{H=ret}"(m.2, s.4)
       return t.10
     b3(t.7: obj, s.8: int):
@@ -3039,8 +3048,8 @@ fn a_known_closure_copy_keeps_its_uniform_tail() {
     let mut program = parse(
         "\
 internal fn h(a.0: int, b.1: int, x.2: int) -> int {
-  let t.3: int = extern \"Prelude.Num Int.+\"(a.0, b.1)
-  let t.4: int = extern \"Prelude.Num Int.+\"(t.3, x.2)
+  let t.3: int = extern \"core.Prelude.Num Int.+\"(a.0, b.1)
+  let t.4: int = extern \"core.Prelude.Num Int.+\"(t.3, x.2)
   return t.4
 }
 internal uniform from 1 fn r(f.0: tobj, s.1: tobj) -> tobj {
@@ -3135,7 +3144,7 @@ main () = match hide 0 Some with
     let wrapper = program
         .functions
         .iter()
-        .find(|function| function.name == "$con$Prelude.Some@[Int]")
+        .find(|function| function.name == "$con$core.Prelude.Some@[Int]")
         .unwrap_or_else(|| panic!("no constructor wrapper in\n{}", pretty(&program)));
     assert_eq!(wrapper.split, Some(0));
 }

@@ -13,7 +13,7 @@ use crate::common::native::{agree, native, program};
 fn exit_in_the_entry_gives_its_code() {
     let text = "\
 fn entry$main() -> unit {
-  let z.0: unit = extern Prelude.exit(3)
+  let z.0: unit = extern std.Prelude.exit(3)
   return z.0
 }
 ";
@@ -26,11 +26,11 @@ fn exit_drops_what_the_frame_owns() {
     // `s.1`は`exit`をまたいで持つ文字列で、地点の後始末が手放す。漏れればcensusが誤りにする
     let text = "\
 fn entry$main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(5)
-  let t.1: obj = extern \"Prelude.Show Int.show\"(6)
-  let u.2: unit = extern Prelude.println(s.0)
-  let z.3: unit = extern Prelude.exit(4)
-  let v.4: unit = extern Prelude.println(t.1)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(5)
+  let t.1: obj = extern \"core.Prelude.Show Int.show\"(6)
+  let u.2: unit = extern std.Prelude.println(s.0)
+  let z.3: unit = extern std.Prelude.exit(4)
+  let v.4: unit = extern std.Prelude.println(t.1)
   return v.4
 }
 ";
@@ -73,12 +73,12 @@ fn exit_unwinds_two_frames_holding_owned_values_and_a_token() {
     let text = "\
 layout P { P(obj, int) }
 fn g() -> unit {
-  let z.0: unit = extern Prelude.exit(3)
+  let z.0: unit = extern std.Prelude.exit(3)
   return z.0
 }
 fn f(x.0: obj) -> obj {
   unpack x.0 P #0(s.1: obj, n.2: int)
-  let t.3: obj = extern \"Prelude.Show Int.show\"(n.2)
+  let t.3: obj = extern \"core.Prelude.Show Int.show\"(n.2)
   let r.4: token = release x.0 P #0(s.1, _)
   let u.5: unit = call g()
   decref s.1
@@ -86,11 +86,11 @@ fn f(x.0: obj) -> obj {
   return d.6
 }
 fn entry$main() -> unit {
-  let a.0: obj = extern \"Prelude.Show Int.show\"(1)
+  let a.0: obj = extern \"core.Prelude.Show Int.show\"(1)
   let p.1: obj = con P #0(a.0, 2)
-  let k.2: obj = extern \"Prelude.Show Int.show\"(7)
+  let k.2: obj = extern \"core.Prelude.Show Int.show\"(7)
   dup k.2
-  let u.3: unit = extern Prelude.println(k.2)
+  let u.3: unit = extern std.Prelude.println(k.2)
   let q.4: obj = call f(p.1)
   decref q.4
   decref k.2
@@ -113,12 +113,12 @@ fn exit_inside_an_over_application_releases_the_last_argument() {
     // 最後の引数を文字列にするのは、小さな整数の箱は即値で、censusに見えないからである
     let text = "\
 fn f(x.0: tobj) -> tobj {
-  let z.1: unit = extern Prelude.exit(3)
+  let z.1: unit = extern std.Prelude.exit(3)
   return x.0
 }
 fn entry$main() -> unit {
   let a.0: tobj = box 1
-  let s.1: obj = extern \"Prelude.Show Int.show\"(2)
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(2)
   let r.2: tobj = apply &f(a.0, s.1)
   decref r.2
   return ()
@@ -250,7 +250,7 @@ mod fatal {
         let text = "\
 fn entry$main() -> unit {
   let m.0: obj = const \"boom\"
-  let r.1: unit = extern Prelude.panic(m.0) @\"main.em\":3:5
+  let r.1: unit = extern core.Prelude.panic(m.0) @\"main.em\":3:5
   return r.1
 }
 ";

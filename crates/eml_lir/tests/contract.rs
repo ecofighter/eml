@@ -49,8 +49,8 @@ fn unused_bindings_that_can_fail_or_act_are_kept() {
     // `/` はゼロ除算で止まりうる。extern のエフェクト、呼び出し、`drop` も、使われなくても消さない
     let text = "\
 fn f(x.0: int, s.1: obj, t.2: obj) -> int {
-  let q.3: int = extern \"Prelude.Div Int./\"(x.0, 0)
-  let u.4: unit = extern Prelude.println(s.1)
+  let q.3: int = extern \"core.Prelude.Div Int./\"(x.0, 0)
+  let u.4: unit = extern std.Prelude.println(s.1)
   let r.5: int = call g(x.0)
   let d.6: unit = drop t.2
   return 1
@@ -67,9 +67,9 @@ fn unused_pure_extern_bindings_are_removed() {
     // 行が `Pure` の extern は止まらないので、使われなければ消す
     let text = "\
 fn f(x.0: int, s.1: obj) -> int {
-  let t.2: obj = extern \"Prelude.Show Int.show\"(x.0)
-  let b.3: enum = extern \"Prelude.Ord Int.<\"(x.0, 0)
-  let u.4: obj = extern Prelude.++(s.1, t.2)
+  let t.2: obj = extern \"core.Prelude.Show Int.show\"(x.0)
+  let b.3: enum = extern \"core.Prelude.Ord Int.<\"(x.0, 0)
+  let u.4: obj = extern core.Prelude.++(s.1, t.2)
   return 1
 }
 ";
@@ -102,13 +102,13 @@ fn bindings_used_only_by_removed_bindings_go_in_the_same_pass() {
     // `q.4` を消すと `p.3` が、`p.3` を消すと `s.2` が使われなくなる。後ろから1回たどるだけで、ブロックをまたいで
     // すべて消える
     let text = "\
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 layout Pair { Pair(tobj, int) }
 layout Either { Left(tobj), Right(tobj) }
 fn f(x.0: int, c.1: enum) -> int {
-  let s.2: obj = extern \"Prelude.Show Int.show\"(x.0)
+  let s.2: obj = extern \"core.Prelude.Show Int.show\"(x.0)
   let p.3: obj = con Pair #0(s.2, x.0)
-  switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   let q.4: obj = con Either #1(p.3)
   return 1
@@ -117,11 +117,11 @@ b2:
 }
 ";
     insta::assert_snapshot!(contract_text(text), @"
-    layout Prelude.Bool { False, True }
+    layout core.Prelude.Bool { False, True }
     layout Pair { Pair(tobj, int) }
     layout Either { Left(tobj), Right(tobj) }
     fn f(x.0: int, c.1: enum) -> int {
-      switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       return 1
     b2:
@@ -435,7 +435,7 @@ layout Tok { Tok(int, float) }
 internal uniform from 1 fn f(k.0: obj, u.1: unit) -> Tok{int, float} lin {
   let t.2: Tok{int, float} lin = apply k.0(1)
   unpack t.2 Tok #0(n.3: int, x.4: float)
-  let m.5: enum = extern \"Prelude.Ord Int.<\"(n.3, 1)
+  let m.5: enum = extern \"core.Prelude.Ord Int.<\"(n.3, 1)
   return t.2
 }
 ";

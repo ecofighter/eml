@@ -6,8 +6,8 @@ use eml_core_ir::Pass;
 #[test]
 fn a_let_input_puts_its_value_in_a_root() {
     insta::assert_snapshot!(session_core_text(&["let x = 41"], Pass::Translate), @"
-    effect Prelude.IO { never io_failed(enum, obj) -> never }
-    effect Prelude.Panic { never panicked(obj) -> never }
+    effect core.Prelude.Panic { never panicked(obj) -> never }
+    effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     fn input$1(p.0: unit) -> int {
       return 41
     }
@@ -24,16 +24,16 @@ fn a_binding_is_read_from_its_root_and_the_result_is_returned_as_text() {
     // 根は `tobj` なので、型の Repr への変換は box の挿入が入れる。`Show` を書いた型の値は Prelude の `show` で文字列に
     // し、書くのは `Repl` である
     insta::assert_snapshot!(session_core_text(&["let x = 41", "x + 1"], Pass::Translate), @r#"
-    effect Prelude.IO { never io_failed(enum, obj) -> never }
-    effect Prelude.Panic { never panicked(obj) -> never }
+    effect core.Prelude.Panic { never panicked(obj) -> never }
+    effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     fn input$2(p.0: unit) -> int {
       let r.1: int = prim root_get[1]()
-      let t.2: int = extern "Prelude.Num Int.+"(r.1, 1)
+      let t.2: int = extern "core.Prelude.Num Int.+"(r.1, 1)
       return t.2
     }
     fn entry$input$2() -> obj {
       let t.0: int = call input$2(())
-      let s.1: obj = extern "Prelude.Show Int.show"(t.0)
+      let s.1: obj = extern "core.Prelude.Show Int.show"(t.0)
       return s.1
     }
     "#);
@@ -55,8 +55,8 @@ fn roots_are_boxed_and_unboxed_after_the_lir_passes() {
       let r.4: tobj = prim root_get[1]()
       let r.2: int = unbox r.4
       decref r.4
-      let t.3: int = extern "Prelude.Num Int.+"(r.2, 1)
-      let s.1: obj = extern "Prelude.Show Int.show"(t.3)
+      let t.3: int = extern "core.Prelude.Num Int.+"(r.2, 1)
+      let s.1: obj = extern "core.Prelude.Show Int.show"(t.3)
       return s.1
     }
     "#);
@@ -75,7 +75,7 @@ fn a_function_definition_reads_a_binding_from_its_root() {
     insta::assert_snapshot!(function(&shown, "f"), @r#"
     fn f(n.0: int) -> int {
       let r.1: int = prim root_get[1]()
-      let t.2: int = extern "Prelude.Num Int.+"(n.0, r.1)
+      let t.2: int = extern "core.Prelude.Num Int.+"(n.0, r.1)
       return t.2
     }
     "#);
@@ -110,84 +110,84 @@ fn a_structural_input_calls_its_display_function() {
     "#);
     insta::assert_snapshot!(function(&shown, "display$2$0"), @r#"
     fn display$2$0(acc.0: obj, budget.1: int, depth.2: int, prec.3: int, x.4: B{tobj, int}) -> obj {
-      let c.5: enum = extern "Prelude.Eq Int.=="(budget.1, 0)
-      switch c.5 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let c.5: enum = extern "core.Prelude.Eq Int.=="(budget.1, 0)
+      switch c.5 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let n.9: int = extern "Prelude.Num Int.-"(budget.1, 1)
-      let c.10: enum = extern "Prelude.Ord Int.>="(depth.2, 100)
-      switch c.10 Prelude.Bool { #0 -> b3, #1 -> b4 }
+      let n.9: int = extern "core.Prelude.Num Int.-"(budget.1, 1)
+      let c.10: enum = extern "core.Prelude.Ord Int.>="(depth.2, 100)
+      switch c.10 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b2:
       let s.6: obj = const "..."
-      let s.7: obj = extern Prelude.++(acc.0, s.6)
+      let s.7: obj = extern core.Prelude.++(acc.0, s.6)
       let r.8: obj = con (,) #0(s.7, budget.1)
       return r.8
     b3:
-      let n.14: int = extern "Prelude.Num Int.+"(depth.2, 1)
+      let n.14: int = extern "core.Prelude.Num Int.+"(depth.2, 1)
       unpack x.4 B #0(a.15: tobj, a.16: int)
-      let c.17: enum = extern "Prelude.Ord Int.>"(prec.3, 10)
-      switch c.17 Prelude.Bool { #0 -> b5, #1 -> b6 }
+      let c.17: enum = extern "core.Prelude.Ord Int.>"(prec.3, 10)
+      switch c.17 core.Prelude.Bool { #0 -> b5, #1 -> b6 }
     b4:
       let s.11: obj = const "..."
-      let s.12: obj = extern Prelude.++(acc.0, s.11)
+      let s.12: obj = extern core.Prelude.++(acc.0, s.11)
       let r.13: obj = con (,) #0(s.12, n.9)
       return r.13
     b5:
       jump b7(acc.0)
     b6:
       let s.18: obj = const "("
-      let s.19: obj = extern Prelude.++(acc.0, s.18)
+      let s.19: obj = extern core.Prelude.++(acc.0, s.18)
       jump b7(s.19)
     b7(acc.20: obj):
       let s.21: obj = const "B"
-      let s.22: obj = extern Prelude.++(acc.20, s.21)
+      let s.22: obj = extern core.Prelude.++(acc.20, s.21)
       let s.23: obj = const " "
-      let s.24: obj = extern Prelude.++(s.22, s.23)
-      let c.25: enum = extern "Prelude.Eq Int.=="(n.9, 0)
-      switch c.25 Prelude.Bool { #0 -> b8, #1 -> b9 }
+      let s.24: obj = extern core.Prelude.++(s.22, s.23)
+      let c.25: enum = extern "core.Prelude.Eq Int.=="(n.9, 0)
+      switch c.25 core.Prelude.Bool { #0 -> b8, #1 -> b9 }
     b8:
-      let n.28: int = extern "Prelude.Num Int.-"(n.9, 1)
-      let c.29: enum = extern "Prelude.Ord Int.>="(n.14, 100)
-      switch c.29 Prelude.Bool { #0 -> b10, #1 -> b11 }
+      let n.28: int = extern "core.Prelude.Num Int.-"(n.9, 1)
+      let c.29: enum = extern "core.Prelude.Ord Int.>="(n.14, 100)
+      switch c.29 core.Prelude.Bool { #0 -> b10, #1 -> b11 }
     b9:
       let s.26: obj = const "..."
-      let s.27: obj = extern Prelude.++(s.24, s.26)
+      let s.27: obj = extern core.Prelude.++(s.24, s.26)
       jump b12(s.27, n.9)
     b10:
       let s.32: obj = const "<fn>"
-      let s.33: obj = extern Prelude.++(s.24, s.32)
+      let s.33: obj = extern core.Prelude.++(s.24, s.32)
       jump b12(s.33, n.28)
     b11:
       let s.30: obj = const "..."
-      let s.31: obj = extern Prelude.++(s.24, s.30)
+      let s.31: obj = extern core.Prelude.++(s.24, s.30)
       jump b12(s.31, n.28)
     b12(acc.34: obj, budget.35: int):
       let s.36: obj = const " "
-      let s.37: obj = extern Prelude.++(acc.34, s.36)
-      let c.38: enum = extern "Prelude.Eq Int.=="(budget.35, 0)
-      switch c.38 Prelude.Bool { #0 -> b13, #1 -> b14 }
+      let s.37: obj = extern core.Prelude.++(acc.34, s.36)
+      let c.38: enum = extern "core.Prelude.Eq Int.=="(budget.35, 0)
+      switch c.38 core.Prelude.Bool { #0 -> b13, #1 -> b14 }
     b13:
-      let n.41: int = extern "Prelude.Num Int.-"(budget.35, 1)
-      let c.42: enum = extern "Prelude.Ord Int.>="(n.14, 100)
-      switch c.42 Prelude.Bool { #0 -> b15, #1 -> b16 }
+      let n.41: int = extern "core.Prelude.Num Int.-"(budget.35, 1)
+      let c.42: enum = extern "core.Prelude.Ord Int.>="(n.14, 100)
+      switch c.42 core.Prelude.Bool { #0 -> b15, #1 -> b16 }
     b14:
       let s.39: obj = const "..."
-      let s.40: obj = extern Prelude.++(s.37, s.39)
+      let s.40: obj = extern core.Prelude.++(s.37, s.39)
       jump b17(s.40, budget.35)
     b15:
-      let t.45: obj = call "Prelude.Show Int.show_prec"(11, a.16)
-      let s.46: obj = extern Prelude.++(s.37, t.45)
+      let t.45: obj = call "core.Prelude.Show Int.show_prec"(11, a.16)
+      let s.46: obj = extern core.Prelude.++(s.37, t.45)
       jump b17(s.46, n.41)
     b16:
       let s.43: obj = const "..."
-      let s.44: obj = extern Prelude.++(s.37, s.43)
+      let s.44: obj = extern core.Prelude.++(s.37, s.43)
       jump b17(s.44, n.41)
     b17(acc.47: obj, budget.48: int):
-      switch c.17 Prelude.Bool { #0 -> b18, #1 -> b19 }
+      switch c.17 core.Prelude.Bool { #0 -> b18, #1 -> b19 }
     b18:
       jump b20(acc.47)
     b19:
       let s.49: obj = const ")"
-      let s.50: obj = extern Prelude.++(acc.47, s.49)
+      let s.50: obj = extern core.Prelude.++(acc.47, s.49)
       jump b20(s.50)
     b20(acc.51: obj):
       let r.52: obj = con (,) #0(acc.51, budget.48)
@@ -227,7 +227,7 @@ fn the_display_calls_the_prelude_show_even_when_shadowed() {
     insta::assert_snapshot!(function(&shown, "entry$input$2"), @r#"
     fn entry$input$2() -> obj {
       let t.0: int = call input$2(())
-      let s.1: obj = extern "Prelude.Show Int.show"(t.0)
+      let s.1: obj = extern "core.Prelude.Show Int.show"(t.0)
       return s.1
     }
     "#);
@@ -253,7 +253,7 @@ fn a_redefined_function_is_named_after_its_input_and_old_callers_keep_the_old_on
     ");
     insta::assert_snapshot!(function(&shown, "f#3"), @r#"
     fn "f#3"(n.0: int) -> int {
-      let t.1: int = extern "Prelude.Num Int.+"(n.0, 1)
+      let t.1: int = extern "core.Prelude.Num Int.+"(n.0, 1)
       return t.1
     }
     "#);
@@ -445,7 +445,7 @@ fn an_async_input_has_a_root_start_and_a_one_parameter_entry() {
     insta::assert_snapshot!(function(&shown, "entry$input$2"), @r#"
     fn entry$input$2(t.0: obj lin) -> obj {
       let t.1: int = extern Std.Async.root_result(t.0)
-      let s.2: obj = extern "Prelude.Show Int.show"(t.1)
+      let s.2: obj = extern "core.Prelude.Show Int.show"(t.1)
       return s.2
     }
     "#);

@@ -25,8 +25,8 @@ const DIVISION_BY_ZERO: RunFault = RunFault::Extern(Fault::Arith(ArithFault::Div
 /// 1を表示するLIR。
 const PRINT_ONE: &str = "\
 fn entry$main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(1)
-  let u.1: unit = extern Prelude.println(s.0)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ";
@@ -132,7 +132,7 @@ fn close_releases_roots_without_a_leak() {
         let program = program(
             "\
 fn entry$main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(56)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(56)
   let u.1: unit = prim root_set[0](s.0)
   return u.1
 }
@@ -342,7 +342,7 @@ main () = println (show (1 / zero 3))
 /// 根0に文字列`56`を置く入力。
 const KEEP_56: &str = "\
 fn keep() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(56)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(56)
   let u.1: unit = prim root_set[0](s.0)
   return u.1
 }
@@ -352,7 +352,7 @@ fn keep() -> unit {
 const READ_ROOT_0: &str = "\
 fn read() -> unit {
   let t.0: obj = prim root_get[0]()
-  let u.1: unit = extern Prelude.println(t.0)
+  let u.1: unit = extern std.Prelude.println(t.0)
   return u.1
 }
 ";
@@ -381,7 +381,7 @@ fn an_async_expression_input_runs_on_a_session_twice() {
 /// 出力する関数`say`。
 const SAY: &str = "\
 fn say(s.0: obj) -> unit {
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ";
@@ -469,7 +469,7 @@ fn a_root_persists_across_runs() {
     let keep = program(
         "\
 fn entry$main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(56)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(56)
   let u.1: unit = prim root_set[0](s.0)
   return u.1
 }
@@ -479,7 +479,7 @@ fn entry$main() -> unit {
         "\
 fn read() -> unit {
   let t.0: obj = prim root_get[0]()
-  let u.1: unit = extern Prelude.println(t.0)
+  let u.1: unit = extern std.Prelude.println(t.0)
   return u.1
 }
 ",
@@ -671,7 +671,7 @@ fn main() -> unit {
   let w.2: evv = prim evv_enter(w.0, e.1)
   let u.3: unit = prim evv_set(w.2)
   let u.6: unit = drop e.1
-  let n.4: int = extern \"Prelude.Div Int.%\"(1, 0)
+  let n.4: int = extern \"core.Prelude.Div Int.%\"(1, 0)
   return ()
 }
 internal clause A.a fn a$entry(e.0: cev, u.1: unit) -> unit {
@@ -684,7 +684,7 @@ internal clause A.a fn a$entry(e.0: cev, u.1: unit) -> unit {
         "\
 fn second() -> unit {
   let s.0: obj = const \"after\"
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ",
@@ -730,7 +730,7 @@ fn first() -> unit {
     let fail = program(
         "\
 fn fail() -> unit {
-  let n.0: int = extern \"Prelude.Div Int.%\"(1, 0)
+  let n.0: int = extern \"core.Prelude.Div Int.%\"(1, 0)
   return ()
 }
 ",
@@ -782,7 +782,7 @@ fn main() -> unit {
   let p.0: obj = const \"a.txt\"
   let h.1: obj lin = extern \"Std.FileIn.open\"(p.0)
   let u.2: unit = prim root_set[1](h.1)
-  let n.3: int = extern \"Prelude.Div Int.%\"(1, 0)
+  let n.3: int = extern \"core.Prelude.Div Int.%\"(1, 0)
   return ()
 }
 ",
@@ -825,7 +825,7 @@ fn main() -> unit {
 /// `exit 3`で終わるプログラム。
 const EXIT: &str = "\
 fn main() -> unit {
-  let z.0: unit = extern Prelude.exit(3)
+  let z.0: unit = extern std.Prelude.exit(3)
   return z.0
 }
 ";
@@ -926,10 +926,10 @@ fn show_pair(t.0: tobj) -> unit {
   let m.3: int = unbox a.1
   let n.4: int = unbox b.2
   decref t.0
-  let s.5: obj = extern \"Prelude.Show Int.show\"(m.3)
-  let u.6: unit = extern Prelude.println(s.5)
-  let s.7: obj = extern \"Prelude.Show Int.show\"(n.4)
-  let u.8: unit = extern Prelude.println(s.7)
+  let s.5: obj = extern \"core.Prelude.Show Int.show\"(m.3)
+  let u.6: unit = extern std.Prelude.println(s.5)
+  let s.7: obj = extern \"core.Prelude.Show Int.show\"(n.4)
+  let u.8: unit = extern std.Prelude.println(s.7)
   return u.8
 }
 ";
@@ -1039,10 +1039,10 @@ fn shown(
 const SHOWN: &str = "\
 fn shown() -> obj {
   let s.0: obj = const \"x = \"
-  let n.1: obj = extern \"Prelude.Show Int.show\"(42)
-  let t.2: obj = extern \"Prelude.++\"(s.0, n.1)
+  let n.1: obj = extern \"core.Prelude.Show Int.show\"(42)
+  let t.2: obj = extern \"core.Prelude.++\"(s.0, n.1)
   let u.3: obj = const \"printed\"
-  let v.4: unit = extern Prelude.println(u.3)
+  let v.4: unit = extern std.Prelude.println(u.3)
   return t.2
 }
 ";
@@ -1104,7 +1104,7 @@ fn a_shown_run_ended_by_exit_copies_nothing() {
     let exits = program(
         "\
 fn exits() -> tobj {
-  let x.0: tobj = extern Prelude.exit(3)
+  let x.0: tobj = extern std.Prelude.exit(3)
   return x.0
 }
 ",
@@ -1137,7 +1137,7 @@ fn shown() -> obj {{
   return s.2
 }}
 fn text(p.0: unit) -> tobj {{
-  let s.1: obj = extern \"Prelude.Show Int.show\"(12345)
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(12345)
   return s.1
 }}
 fn one(p.0: unit) -> tobj {{
@@ -1164,8 +1164,8 @@ fn a_shown_entry_copies_its_result() {
         "\
 fn shown() -> obj {
   let s.0: obj = const \"é\"
-  let n.1: obj = extern \"Prelude.Show Int.show\"(7)
-  let t.2: obj = extern \"Prelude.++\"(s.0, n.1)
+  let n.1: obj = extern \"core.Prelude.Show Int.show\"(7)
+  let t.2: obj = extern \"core.Prelude.++\"(s.0, n.1)
   return t.2
 }
 ",

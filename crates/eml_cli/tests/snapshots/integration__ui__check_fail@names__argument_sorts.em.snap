@@ -38,9 +38,9 @@ input_file: tests/ui/check-fail/names/argument_sorts.em
      │                     ──┬─  
      │                       ╰─── this is a row
      │
-     ├─[ <std>/Prelude.em:184:15 ]
+     ├─[ <core>/Prelude.em:168:15 ]
      │
- 184 │ pub data List a =
+ 168 │ pub data List a =
      │               ┬  
      │               ╰── declared as a type parameter here
 ─────╯
