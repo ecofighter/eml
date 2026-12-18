@@ -4150,7 +4150,7 @@ fn a_small_record_is_a_struct() {
 /// 自分を含む。
 #[test]
 fn a_recursive_group_is_not() {
-    let text = "import std.Iter (Iter)\nimport Iter\nimport Yield (Yield(..))\n\ndata Rose = | Rose Int (List Rose)\n\nsize : Rose -> Int\nsize r =\n  drop r\n  1\n\ndrain : Iter <> Int -> Int\ndrain it =\n  drop it\n  0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (size (Rose 1 []) + drain (Iter.generate (fn () -> yield 1))))";
+    let text = "import std.Iter (Iter)\nimport std.Iter\nimport std.Yield (Yield(..))\n\ndata Rose = | Rose Int (List Rose)\n\nsize : Rose -> Int\nsize r =\n  drop r\n  1\n\ndrain : Iter <> Int -> Int\ndrain it =\n  drop it\n  0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (size (Rose 1 []) + drain (Iter.generate (fn () -> yield 1))))";
     let shown = core_text(text, Pass::Translate);
     assert_eq!(repr_of(&shown, "size", "r"), "obj");
     assert_eq!(repr_of(&shown, "drain", "it"), "obj lin");
@@ -4190,7 +4190,7 @@ fn a_nested_uniform_leaf_is_not() {
 /// `Lin` のフィールドを持つ型も構造体にする。構造体の値は `Lin` のまま移す。
 #[test]
 fn a_lin_field_is_allowed() {
-    let text = "import std.FileIn (FileIn)\nimport Fs\n\ndata Handle = | Handle Int FileIn\n\nclose_it : Handle -> <IO> Unit\nclose_it (Handle _ f) = FileIn.close f\n\nmain : Unit -> <IO> Unit\nmain () =\n  Fs.write_text \"h.txt\" \"x\"\n  close_it (Handle 1 (FileIn.open \"h.txt\"))";
+    let text = "import std.FileIn (FileIn)\nimport std.Fs\n\ndata Handle = | Handle Int FileIn\n\nclose_it : Handle -> <IO> Unit\nclose_it (Handle _ f) = FileIn.close f\n\nmain : Unit -> <IO> Unit\nmain () =\n  Fs.write_text \"h.txt\" \"x\"\n  close_it (Handle 1 (FileIn.open \"h.txt\"))";
     let shown = core_text(text, Pass::Translate);
     assert_eq!(repr_of(&shown, "close_it", "p"), "Handle{int, obj lin} lin");
 }
@@ -4254,7 +4254,7 @@ fn a_struct_takes_its_mark_from_its_kind() {
 /// 指し、`std.Async.root`のinstanceは作らない (docs/spec/core-ir.mdの「変換の規則」)。
 #[test]
 fn an_async_main_is_split_at_its_wait() {
-    let text = "import std.Async (Async)\nimport Async\n\nmain : Unit -> <IO, Async> Unit\nmain () = Async.spawn (fn () -> println \"child\")\n";
+    let text = "import std.Async (Async)\nimport std.Async\n\nmain : Unit -> <IO, Async> Unit\nmain () = Async.spawn (fn () -> println \"child\")\n";
     let shown = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&shown, "root$main"), @r#"
     fn root$main() -> obj lin {
@@ -4273,7 +4273,7 @@ fn an_async_main_is_split_at_its_wait() {
     assert!(!shown.contains("std.Async.root@"), "{shown}");
     // 等式に引数のない`main`では、始めの関数が`main`の返す関数値を`bottom`に渡す
     let point_free = core_text(
-        "import std.Async (Async)\nimport Async\n\nmain : Unit -> <IO, Async> Unit\nmain = fn () -> println \"p\"\n",
+        "import std.Async (Async)\nimport std.Async\n\nmain : Unit -> <IO, Async> Unit\nmain = fn () -> println \"p\"\n",
         Pass::Translate,
     );
     insta::assert_snapshot!(function(&point_free, "root$main"), @r#"

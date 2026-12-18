@@ -11,14 +11,16 @@ import os, re, subprocess, sys
 STD = sorted(f[:-3] for f in os.listdir('std') if f.endswith('.em') and f != 'Prelude.em')
 NAMES = '|'.join(STD)
 # the head of a std import: `import X` or `import Std.X`, X not followed by a name character or `.`
-HEAD = re.compile(r"(?<![A-Za-z0-9_.])import (Std\.)?(%s)(?![A-Za-z0-9_'.])" % NAMES)
+# `\n` before `import` is the escaped newline of a Rust string, so a later line of the same string also counts
+HEAD = re.compile(r"(?:(?<![A-Za-z0-9_.])|(?<=\\n))import (Std\.)?(%s)(?![A-Za-z0-9_'.])" % NAMES)
 FMT = re.compile(r'import Std\.\{')
 SRC_TESTS = ['crates/eml_types/src/check/input.rs', 'crates/eml_types/src/check/mod.rs',
              'crates/eml_types/src/kind/mod.rs', 'crates/eml_types/src/store.rs']
 # loader tests of the fallback and the hidden help: rewritten by hand in SP-5
 SKIP_RS = {'crates/eml_hir/tests/load.rs', 'crates/eml_hir/tests/session.rs'}
 # test functions whose source has a user module named like a std module (MemorySource `("X.em", …)`)
-SKIP_FN = {'crates/eml_core_ir/tests/origins.rs': ['a_user_module_named_like_a_std_one_is_not_std']}
+SKIP_FN = {'crates/eml_core_ir/tests/origins.rs': ['a_user_module_named_like_a_std_one_is_not_std'],
+           'crates/eml_hir/tests/lower.rs': ['qualified_names_resolve_in_every_position']}
 
 def tracked(*pats):
     return subprocess.run(['git', 'ls-files', *pats], capture_output=True, text=True, check=True).stdout.split()

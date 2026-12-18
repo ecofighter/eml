@@ -1488,7 +1488,7 @@ main () =
 /// (docs/spec/core-ir.md の「既知のコンストラクタ」)。
 #[test]
 fn a_con_returned_by_an_inlined_function_resolves() {
-    let text = "import std.Env\nimport List\n\
+    let text = "import std.Env\nimport std.List\n\
 pick : Bool -> Option Int
 pick b = if b then Some 1 else None
 
@@ -1685,7 +1685,7 @@ main () =
 /// `let (a, b) = if …` を自分で組を作らない形にするので、組は展開した関数から受ける。
 #[test]
 fn a_tuple_from_both_arms_of_an_if_is_threaded() {
-    let text = "import std.Env\nimport List\n\
+    let text = "import std.Env\nimport std.List\n\
 pair : Bool -> (Int, Int)
 pair c = if c then (1, 2) else (3, 4)
 
@@ -1788,7 +1788,7 @@ fn iter_pipeline_fuses_map_into_the_fold_and_generate_into_the_filter() {
 /// 1回閉じることを確かめる。
 #[test]
 fn a_fold_over_a_file_producer_is_fused() {
-    let text = "import std.FileIn\nimport Iter\n\
+    let text = "import std.FileIn\nimport std.Iter\n\
 import std.Yield (Yield(..))
 
 numbers : Int -> Unit -> <Yield Int, IO, Panic> Unit
@@ -2286,7 +2286,7 @@ main () =
 /// 内側の `J` から順に、どちらの handle も消える。
 #[test]
 fn while_and_for_bodies_become_known_closures() {
-    let text = "import std.Array\nimport MutArray\n\
+    let text = "import std.Array\nimport std.MutArray\n\
 effect Marks where
   take : Unit -> MutArray Bool
   length : Unit -> Int

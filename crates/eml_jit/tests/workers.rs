@@ -775,7 +775,7 @@ main () =
     #[test]
     fn exit_abandons_a_child_on_another_worker() {
         let src = format!(
-            "import std.Par\nimport Async (Async)\n{SPIN}\
+            "import std.Par\nimport std.Async (Async)\n{SPIN}\
 body : Unit -> <IO, Panic, Async> Unit
 body () =
   Async.spawn (fn () ->

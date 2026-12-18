@@ -177,7 +177,7 @@ fn stream_open_refuses_a_named_pipe() {
     std::fs::create_dir_all(&dir).unwrap();
     let program = dir.join("pipe.em");
     let source = format!(
-        "import std.Async (Async)\nimport Stream\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Async.scope (fn _ ->\n  match try_io (fn () -> Stream.close (Stream.open \"{}\")) with\n    | Ok _ -> println \"opened\"\n    | Err e -> println \"\\{{show e.kind}}: \\{{e.message}}\")\n",
+        "import std.Async (Async)\nimport std.Stream\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Async.scope (fn _ ->\n  match try_io (fn () -> Stream.close (Stream.open \"{}\")) with\n    | Ok _ -> println \"opened\"\n    | Err e -> println \"\\{{show e.kind}}: \\{{e.message}}\")\n",
         name.replace('\\', "\\\\")
     );
     std::fs::write(&program, source).unwrap();

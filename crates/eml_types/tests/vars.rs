@@ -61,7 +61,7 @@ main () =
 
 #[test]
 fn a_mutarray_var_types_with_reads_writes_and_an_extraction() {
-    let text = "import std.Array\nimport MutArray\n\
+    let text = "import std.Array\nimport std.MutArray\n\
 main : Unit -> <IO, Panic> Unit
 main () =
   var a = MutArray.make 3 0
@@ -131,7 +131,7 @@ f xs = xs[0]
 
 #[test]
 fn a_lin_element_is_e3001() {
-    let text = "import std.FileIn\nimport MutArray\n\
+    let text = "import std.FileIn\nimport std.MutArray\n\
 main : Unit -> <IO, Panic> Unit
 main () =
   var a = MutArray.empty ()
@@ -365,7 +365,7 @@ f () =
 
 #[test]
 fn every_match_arm_takes() {
-    let text = "import std.Array\nimport MutArray\n\
+    let text = "import std.Array\nimport std.MutArray\n\
 f : Int -> <Panic> Array Int
 f n =
   var a = MutArray.make 3 0
@@ -568,7 +568,7 @@ f () =
 
 #[test]
 fn a_take_in_a_section_of_the_last_expression_is_e3008() {
-    let text = "import std.Array\nimport MutArray\n\
+    let text = "import std.Array\nimport std.MutArray\n\
 f : Unit -> <Panic> Int
 f () =
   var a = MutArray.make 3 0

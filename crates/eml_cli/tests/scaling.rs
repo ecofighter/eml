@@ -133,7 +133,7 @@ fn reading_bytes_of_a_string_does_not_dup_per_byte() {
     // 引数を消費する行に戻ると、バイトの数だけ増えて落ちる (docs/spec/lir.md の「extern の借用」)
     let program = |n: usize| {
         format!(
-            "import std.Byte\nimport String\ngrow : Int -> String -> <Panic> String\n\
+            "import std.Byte\nimport std.String\ngrow : Int -> String -> <Panic> String\n\
              grow n acc = if n == 0 then acc else grow (n - 1) (acc ++ \"x\")\n\
              \n\
              sum_bytes : String -> Int -> Int -> Int -> <Panic> Int\n\
@@ -206,7 +206,7 @@ fn reading_bytes_does_not_dup_per_byte() {
     // (docs/spec/lir.md の「extern の借用」)
     let program = |n: usize| {
         format!(
-            "import std.Byte\nimport Bytes\ngrow : Int -> Bytes -> <Panic> Bytes\n\
+            "import std.Byte\nimport std.Bytes\ngrow : Int -> Bytes -> <Panic> Bytes\n\
              grow n acc = if n == 0 then acc else grow (n - 1) (Bytes.push 65u8 acc)\n\
              \n\
              sum_bytes : Bytes -> Int -> Int -> Int -> <Panic> Int\n\
@@ -245,7 +245,7 @@ fn showing_bytes_does_not_dup_per_element() {
 /// `UnboxedArray.tabulate` で `Float` の要素を n 個作り、`get` で足した和を出力するプログラム。
 fn unboxed_sum(n: usize) -> String {
     format!(
-        "import std.Float\nimport UnboxedArray\n\
+        "import std.Float\nimport std.UnboxedArray\n\
          \n\
          sum_from : UnboxedArray Float -> Int -> Float -> <Panic> Float\n\
          sum_from a i acc = if i == UnboxedArray.length a then acc else sum_from a (i + 1) (acc + UnboxedArray.get a i)\n\
@@ -297,7 +297,7 @@ fn lines_text(n: usize) -> (String, usize) {
 /// 数を書かないのは、`Int.show` の写しを `string_bytes_copied` に混ぜないためである。
 fn bytes_line_loop(path: &str, trimmed: usize) -> String {
     format!(
-        "import std.Bytes\nimport FileIn\ngo : FileIn.FileIn -> Int -> <IO, Panic> (Int, FileIn.FileIn)\n\
+        "import std.Bytes\nimport std.FileIn\ngo : FileIn.FileIn -> Int -> <IO, Panic> (Int, FileIn.FileIn)\n\
          go f n =\n\
          \x20 match FileIn.read_line_bytes f with\n\
          \x20   | (None, f) -> (n, f)\n\
@@ -336,7 +336,7 @@ fn reading_and_trimming_bytes_lines_copies_the_input_once() {
 /// `Stdin.read_line_bytes` で標準入力の行を終わりまで読み、行の長さの和が `trimmed` なら `ok` を出すプログラム。
 fn stdin_bytes_line_loop(trimmed: usize) -> String {
     format!(
-        "import std.Bytes\nimport Stdin\ngo : Stdin.Stdin -> Int -> <IO, Panic> (Int, Stdin.Stdin)\n\
+        "import std.Bytes\nimport std.Stdin\ngo : Stdin.Stdin -> Int -> <IO, Panic> (Int, Stdin.Stdin)\n\
          go h n =\n\
          \x20 match Stdin.read_line_bytes h with\n\
          \x20   | (None, h) -> (n, h)\n\
@@ -398,7 +398,7 @@ fn decode_read(keep: bool) -> (String, u64) {
         format!("String.byte_length s == {n}")
     };
     let program = format!(
-        "import std.Bytes\nimport FileIn\nimport String\nmain : Unit -> <IO, Panic> Unit\n\
+        "import std.Bytes\nimport std.FileIn\nimport std.String\nmain : Unit -> <IO, Panic> Unit\n\
          main () =\n\
          \x20 let (b, f) = FileIn.read_all_bytes (FileIn.open \"{}\")\n\
          \x20 FileIn.close f\n\
@@ -425,7 +425,7 @@ fn converting_a_unique_string_to_bytes_copies_nothing() {
     // 数えず、共有の文字列とリテラルは写して 6 バイトを数える (docs/spec/object-model.md の「仕事の回数」)
     let copied = |body: &str| {
         let program = format!(
-            "import std.Bytes\nimport String\n\nmain : Unit -> <IO, Panic> Unit\n\
+            "import std.Bytes\nimport std.String\n\nmain : Unit -> <IO, Panic> Unit\n\
              main () =\n\
              \x20 let s = \"abc\" ++ \"def\"\n\
              {body}"
@@ -1732,7 +1732,7 @@ main () = println (show (count {n} (fn r -> r)))
 fn a_resume_loop_through_a_clause_copy_stays_flat() {
     let program = |n: u64| {
         format!(
-            "import std.Iter\nimport Yield (Yield(..))
+            "import std.Iter\nimport std.Yield (Yield(..))
 {HIDE}
 nums : Int -> Unit -> <Yield Int, Panic> Unit
 nums n () =

@@ -1182,7 +1182,7 @@ fn a_diverging_call_with_a_multi_row_drops_before_carrying() {
 /// `Lin`の値を返す子も受け付ける (docs/spec/declarations.mdの「`extern`」)。
 #[test]
 fn a_par_child_may_return_a_lin_value() {
-    let text = "import std.Par\nimport Std.MutArray\nimport Std.Array\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (m, n) = Par.par (fn () -> MutArray.make 3 4) (fn () -> 3)\n  let (x, m) = MutArray.read m 0\n  println (show (x + n + Array.length (MutArray.freeze m)))";
+    let text = "import std.Par\nimport std.MutArray\nimport std.Array\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (m, n) = Par.par (fn () -> MutArray.make 3 4) (fn () -> 3)\n  let (x, m) = MutArray.read m 0\n  println (show (x + n + Array.length (MutArray.freeze m)))";
     assert_eq!(check_short(text), Vec::<String>::new());
 }
 
@@ -1215,7 +1215,7 @@ fn a_function_that_keeps_a_file_across_its_callback_refuses_a_multi_callback() {
 /// コールバックをまたいでファイルを持つ関数は、操作を1回だけ再開するハンドラの下で動かせる。
 #[test]
 fn a_function_that_keeps_a_file_across_its_callback_runs_under_a_once_handler() {
-    let text = "import std.State (State(..))\nimport FileIn\n\nlocked : (Unit -> <e> a) -> <IO | e> a\nlocked action =\n  let lock = FileIn.open \"lock\"\n  let r = action ()\n  FileIn.close lock\n  r\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (n, s) = State.run 0 (fn () -> locked (fn () ->\n    put (get () + 1)\n    get ()))\n  println (show (n + s))";
+    let text = "import std.State (State(..))\nimport std.FileIn\n\nlocked : (Unit -> <e> a) -> <IO | e> a\nlocked action =\n  let lock = FileIn.open \"lock\"\n  let r = action ()\n  FileIn.close lock\n  r\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (n, s) = State.run 0 (fn () -> locked (fn () ->\n    put (get () + 1)\n    get ()))\n  println (show (n + s))";
     assert_eq!(check_short(text), Vec::<String>::new());
 }
 
@@ -1401,7 +1401,7 @@ fn pattern_variables_count_in_the_body_only() {
 
 #[test]
 fn guard_taking_an_array_variable_is_e3009() {
-    let rest = "import std.MutArray\nimport Array\n\nempty : MutArray Int -> Bool\nempty a = Array.length (MutArray.freeze a) == 0\n\npick : Int -> <Panic> Int\npick n =\n  var a = MutArray.make 2 0\n  match n with\n    | 0 when empty a -> 0\n    | _ -> Array.length (MutArray.freeze a)";
+    let rest = "import std.MutArray\nimport std.Array\n\nempty : MutArray Int -> Bool\nempty a = Array.length (MutArray.freeze a) == 0\n\npick : Int -> <Panic> Int\npick n =\n  var a = MutArray.make 2 0\n  match n with\n    | 0 when empty a -> 0\n    | _ -> Array.length (MutArray.freeze a)";
     insta::assert_snapshot!(plain(rest), @"
     E3009 11:20 the array variable `a` cannot be taken in a guard
       11:20 `a` is taken here
@@ -1414,7 +1414,7 @@ fn guard_taking_an_array_variable_is_e3009() {
 #[test]
 fn guard_indexing_an_array_variable_is_fine() {
     // `var`の上の添字は取り出しでないので、ガードの中でも書ける
-    let rest = "import std.MutArray\nimport Array\n\npick : Int -> <Panic> Int\npick n =\n  var a = MutArray.make 2 0\n  let m = match n with\n    | i when a[i] > 0 -> 1\n    | _ -> 0\n  m + Array.length (MutArray.freeze a)";
+    let rest = "import std.MutArray\nimport std.Array\n\npick : Int -> <Panic> Int\npick n =\n  var a = MutArray.make 2 0\n  let m = match n with\n    | i when a[i] > 0 -> 1\n    | _ -> 0\n  m + Array.length (MutArray.freeze a)";
     insta::assert_snapshot!(plain(rest), @"");
 }
 

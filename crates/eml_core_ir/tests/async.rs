@@ -36,7 +36,7 @@ fn held_rows_lower_for_a_lin_instance() {
 /// `main`のプログラムには、`std.Async`を読み込んでいても`root`のinstanceがない (docs/spec/core-ir.mdの「変換の規則」)。
 #[test]
 fn the_entry_of_an_async_main_takes_the_root_task() {
-    let text = "import std.Async (Async)\nimport Async\n\nmain : Unit -> <IO, Async> Unit\nmain () = Async.spawn (fn () -> println \"child\")\n";
+    let text = "import std.Async (Async)\nimport std.Async\n\nmain : Unit -> <IO, Async> Unit\nmain () = Async.spawn (fn () -> println \"child\")\n";
     let shown = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&shown, "entry$main"), @r#"
     fn entry$main(t.0: obj lin) -> unit {

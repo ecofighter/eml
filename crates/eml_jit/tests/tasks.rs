@@ -479,12 +479,12 @@ fn main_is_the_root_task() {
             ("  ()", "")
         };
         let src = format!(
-            "import std.Async (Async)\nimport Async\nmain : Unit -> {row} Unit\nmain () =\n{body}\n"
+            "import std.Async (Async)\nimport std.Async\nmain : Unit -> {row} Unit\nmain () =\n{body}\n"
         );
         assert_eq!(run_both(&src), expected, "{row}");
     }
     let point_free = format!(
-        "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Async> Unit\nmain = fn () ->\n{body}\n"
+        "import std.Async (Async)\nimport std.Async\nmain : Unit -> <IO, Async> Unit\nmain = fn () ->\n{body}\n"
     );
     assert_eq!(run_both(&point_free), "main\nlate\n");
 }
@@ -880,22 +880,22 @@ main () =
 fn timeout_runs_the_body_in_the_calling_task() {
     let programs = [
         (
-            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.timeout 100 (fn () -> 42))))\n",
+            "import std.Async (Async)\nimport std.Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.timeout 100 (fn () -> 42))))\n",
             "Some 42\n",
             (2, 4, 1, 1),
         ),
         (
-            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.timeout 50 (fn () ->\n  Async.sleep_ms 100\n  1))))\n",
+            "import std.Async (Async)\nimport std.Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.timeout 50 (fn () ->\n  Async.sleep_ms 100\n  1))))\n",
             "None\n",
             (2, 5, 2, 1),
         ),
         (
-            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.timeout 100 (fn () ->\n  Async.sleep_ms 50\n  1))))\n",
+            "import std.Async (Async)\nimport std.Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.timeout 100 (fn () ->\n  Async.sleep_ms 50\n  1))))\n",
             "Some 1\n",
             (2, 5, 2, 1),
         ),
         (
-            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.timeout 0 (fn () ->\n  Async.sleep_ms 50\n  1))))\n",
+            "import std.Async (Async)\nimport std.Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.timeout 0 (fn () ->\n  Async.sleep_ms 50\n  1))))\n",
             "None\n",
             (1, 4, 0, 1),
         ),
@@ -917,12 +917,12 @@ fn timeout_runs_the_body_in_the_calling_task() {
 fn race_decides_the_winner_in_one_claim() {
     let programs = [
         (
-            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.race (fn () ->\n  Async.sleep_ms 30\n  1) (fn () ->\n  Async.sleep_ms 60\n  2))))\n",
+            "import std.Async (Async)\nimport std.Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.race (fn () ->\n  Async.sleep_ms 30\n  1) (fn () ->\n  Async.sleep_ms 60\n  2))))\n",
             "Left 1\n",
             (3, 6, 2, 1, 0),
         ),
         (
-            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.try_all (fn () -> Async.race (fn () ->\n  Async.sleep_ms 30\n  let x : Int = panic \"a\"\n  x) (fn () ->\n  match try_io (fn () -> Async.sleep_ms 60) with\n    | Ok () -> 2\n    | Err _ -> panic \"b\")))))\n",
+            "import std.Async (Async)\nimport std.Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (Async.scope (fn _ -> Async.try_all (fn () -> Async.race (fn () ->\n  Async.sleep_ms 30\n  let x : Int = panic \"a\"\n  x) (fn () ->\n  match try_io (fn () -> Async.sleep_ms 60) with\n    | Ok () -> 2\n    | Err _ -> panic \"b\")))))\n",
             "Err (Panicked \"a\")\n",
             (3, 6, 2, 1, 1),
         ),
@@ -949,17 +949,17 @@ fn race_decides_the_winner_in_one_claim() {
 fn drain_within_waits_until_the_scope_has_no_task() {
     let programs = [
         (
-            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Async.scope (fn _ -> Async.scope (fn s ->\n  Async.spawn_in s (fn () -> Async.sleep_ms 30)\n  Async.drain_within 100 s\n  let t = Async.start_in s (fn () -> 5)\n  println (show (Async.await t))))\n",
+            "import std.Async (Async)\nimport std.Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Async.scope (fn _ -> Async.scope (fn s ->\n  Async.spawn_in s (fn () -> Async.sleep_ms 30)\n  Async.drain_within 100 s\n  let t = Async.start_in s (fn () -> 5)\n  println (show (Async.await t))))\n",
             "5\n",
             (4, 8, 2, 1),
         ),
         (
-            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Async.scope (fn _ -> Async.scope (fn s ->\n  Async.spawn_in s (fn () -> Async.sleep_ms 300)\n  Async.drain_within 100 s\n  println \"after\"))\n",
+            "import std.Async (Async)\nimport std.Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Async.scope (fn _ -> Async.scope (fn s ->\n  Async.spawn_in s (fn () -> Async.sleep_ms 300)\n  Async.drain_within 100 s\n  println \"after\"))\n",
             "after\n",
             (3, 8, 2, 2),
         ),
         (
-            "import std.Async (Async)\nimport Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Async.scope (fn _ ->\n  let s = Async.scope (fn s -> s)\n  Async.drain_within 100 s\n  Async.drain_within 0 s\n  println \"at once\")\n",
+            "import std.Async (Async)\nimport std.Async\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Async.scope (fn _ ->\n  let s = Async.scope (fn s -> s)\n  Async.drain_within 100 s\n  Async.drain_within 0 s\n  println \"at once\")\n",
             "at once\n",
             (2, 10, 1, 2),
         ),

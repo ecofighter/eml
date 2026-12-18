@@ -325,7 +325,7 @@ const HIDE: &str = "data Box a = | Box a\n\nhide : Int -> a -> <Panic> Box a\nhi
 fn readers_of_a_string_that_the_caller_keeps_borrow_it_and_hold_no_rc() {
     // bench/words_loop.emの形。呼ばれる側は文字列を読むだけなので、3つとも借りる。借りたパラメータには`dup`も
     // `decref`も要らない。持ち主は`main`で、`grow`の結果を最後に1回だけ手放す
-    let text = "import std.Byte\nimport String\n\ngrow : Int -> String -> <Panic> String\ngrow n acc = if n == 0 then acc else grow (n - 1) (acc ++ \" ab\")\n\nskip_spaces : String -> Int -> <Panic> Int\nskip_spaces s i =\n  if i >= String.byte_length s then i\n  else if String.byte_at i s == ' 'u8 then skip_spaces s (i + 1) else i\n\nskip_word : String -> Int -> <Panic> Int\nskip_word s i =\n  if i >= String.byte_length s then i\n  else if String.byte_at i s == ' 'u8 then i else skip_word s (i + 1)\n\ncount : String -> Int -> Int -> <Panic> Int\ncount s i acc =\n  if i >= String.byte_length s then acc\n  else count s (skip_word s (skip_spaces s i)) (acc + 1)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let s = grow 30000 \"\"\n  println (show (count s 0 0))";
+    let text = "import std.Byte\nimport std.String\n\ngrow : Int -> String -> <Panic> String\ngrow n acc = if n == 0 then acc else grow (n - 1) (acc ++ \" ab\")\n\nskip_spaces : String -> Int -> <Panic> Int\nskip_spaces s i =\n  if i >= String.byte_length s then i\n  else if String.byte_at i s == ' 'u8 then skip_spaces s (i + 1) else i\n\nskip_word : String -> Int -> <Panic> Int\nskip_word s i =\n  if i >= String.byte_length s then i\n  else if String.byte_at i s == ' 'u8 then i else skip_word s (i + 1)\n\ncount : String -> Int -> Int -> <Panic> Int\ncount s i acc =\n  if i >= String.byte_length s then acc\n  else count s (skip_word s (skip_spaces s i)) (acc + 1)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let s = grow 30000 \"\"\n  println (show (count s 0 0))";
     let shown = lir_text(text, eml_lir::Pass::Perceus);
     for name in ["skip_spaces", "skip_word", "count"] {
         let reader = function(&shown, name);
@@ -435,7 +435,7 @@ fn a_parameter_live_across_a_yield_point_is_owned_and_moved_into_the_continuatio
     // `s`は`yield_now`の後でも読むので、待ちをまたいで生きる。継続の閉包が捕まえることは消費する位置なので、
     // `s`は借りられず、閉包へ`dup`なしで移る (docs/spec/lir.mdの「借用の推論」)
     let text = format!(
-        "import std.Async (Async)\nimport String\n\n{HIDE}pause_then_read : String -> <IO, Async> Int\npause_then_read s =\n  Async.yield_now ()\n  String.byte_length s\n\nmain : Unit -> <IO, Panic, Async> Unit\nmain () =\n  let Box f = hide 0 pause_then_read\n  println (show (f \"s\"))"
+        "import std.Async (Async)\nimport std.String\n\n{HIDE}pause_then_read : String -> <IO, Async> Int\npause_then_read s =\n  Async.yield_now ()\n  String.byte_length s\n\nmain : Unit -> <IO, Panic, Async> Unit\nmain () =\n  let Box f = hide 0 pause_then_read\n  println (show (f \"s\"))"
     );
     let shown = lir_text(&text, eml_lir::Pass::Perceus);
     let pause = function(&shown, "pause_then_read");

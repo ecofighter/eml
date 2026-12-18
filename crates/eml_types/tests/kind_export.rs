@@ -156,7 +156,7 @@ fn std_public_functions_keep_their_schemes() {
     // 型を直接読む。`display_linear` は矢印の線形性を書くが、`Flexible` と `OpVar` の Kind と宣言の Kind の制約は書かないので、
     // この表で確かめるのは矢印の線形性までである。
     let checked = check(
-        "import std.List\nimport String\nmain : Unit -> <IO, Panic> Unit\nmain () = List.each (fn x -> println (String.join \",\" [\"a\"])) (String.lines \"a\")",
+        "import std.List\nimport std.String\nmain : Unit -> <IO, Panic> Unit\nmain () = List.each (fn x -> println (String.join \",\" [\"a\"])) (String.lines \"a\")",
     );
     assert!(checked.diagnostics.is_empty());
     let public = [
