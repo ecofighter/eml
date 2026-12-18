@@ -8,8 +8,8 @@ use clap::{CommandFactory, Parser, Subcommand};
 use eml_cli::build;
 use eml_cli::prof::{self, Profile, Profiled};
 use eml_cli::{
-    Finished, FsProvider, Limits, LinkError, Linker, Masked, Options, Session, default_limits,
-    execute, on_the_run_thread, script_host,
+    Finished, FsProvider, Limits, LinkError, Linker, Masked, Options, Request, Session,
+    default_limits, execute, on_the_run_thread, script_host,
 };
 use eml_diagnostics::{has_errors, render};
 use eml_io::interrupt::Mode;
@@ -556,7 +556,7 @@ fn load(path: &Path) -> Option<Session> {
             // 根はエントリのファイルのディレクトリである
             let root = Path::new(&shown).parent().unwrap_or(Path::new(""));
             let source = FsProvider::new(root);
-            Some(Session::load(&shown, &text, &source))
+            Some(Session::load(&Request::file(&shown, &text), &source))
         }
         Err(error) => {
             eprintln!("error: cannot read `{}`: {error}", path.display());

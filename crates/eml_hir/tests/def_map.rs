@@ -635,7 +635,11 @@ struct Chain {
 }
 
 impl eml_hir::ModuleSource for Chain {
-    fn read(&self, path: &eml_hir::ModulePath) -> Result<String, eml_hir::ReadError> {
+    fn read(
+        &self,
+        _: eml_hir::PackageId,
+        path: &eml_hir::ModulePath,
+    ) -> Result<String, eml_hir::ReadError> {
         if path.dotted() == "X.Back" {
             return Ok("import M0\n".to_string());
         }
@@ -657,7 +661,8 @@ fn a_long_import_chain_does_not_overflow_the_stack() {
         length: 100_000,
         back: false,
     };
-    let (loaded, diagnostics) = eml_hir::load("test.em", "import M0\n", &chain);
+    let (loaded, diagnostics) =
+        eml_hir::load(&eml_hir::Request::file("test.em", "import M0\n"), &chain);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let (_, diagnostics) = eml_hir::def_map(&loaded);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -671,7 +676,8 @@ fn a_long_import_cycle_across_directories_is_reported_in_linear_time() {
         length: 30_000,
         back: true,
     };
-    let (loaded, diagnostics) = eml_hir::load("test.em", "import M0\n", &chain);
+    let (loaded, diagnostics) =
+        eml_hir::load(&eml_hir::Request::file("test.em", "import M0\n"), &chain);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let (_, diagnostics) = eml_hir::def_map(&loaded);
     let codes: Vec<String> = diagnostics.iter().map(|d| d.code.to_string()).collect();

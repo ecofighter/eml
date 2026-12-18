@@ -242,7 +242,8 @@ mod tests {
     #[test]
     fn a_shared_hash_memo_gives_the_same_hash_as_a_fresh_one() {
         let text = "ident : a -> a\nident x = x\n\npair : a -> b -> (a, b)\npair x y = (x, y)\n\nmain : Unit -> <IO> Unit\nmain () = println (show (ident 5))";
-        let (loaded, _) = eml_hir::load("main.em", text, &MemorySource(&[]));
+        let (loaded, _) =
+            eml_hir::load(&eml_hir::Request::file("main.em", text), &MemorySource(&[]));
         let (def_map, _) = eml_hir::def_map(&loaded);
         let (hir, _) = eml_hir::lower(&def_map, &loaded.modules);
         let (typed, diagnostics) = eml_types::check(&hir, &loaded.files);

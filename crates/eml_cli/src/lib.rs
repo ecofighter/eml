@@ -26,7 +26,10 @@ use eml_diagnostics::{Diagnostic, FileId, SourceFiles, sort_diagnostics};
 
 #[cfg(feature = "run")]
 pub use eml_clink::{LinkError, Linked, Linker};
-pub use eml_hir::{MemorySource, ModulePath, ModuleSource, ReadError};
+pub use eml_hir::{
+    Dependency, EntryPlace, MemoryPackages, MemorySource, ModulePath, ModuleSource, Package,
+    PackageId, Packages, ReadError, Request, Target, Unreadable,
+};
 #[cfg(feature = "run")]
 pub use eml_io::Clock;
 #[cfg(feature = "run")]
@@ -99,8 +102,8 @@ pub struct Session {
 
 impl Session {
     /// ファイルはここで読み終える。段階のメソッドはどれも同じ読み込みの結果を使う。
-    pub fn load(entry_path: &str, entry_text: &str, source: &dyn ModuleSource) -> Session {
-        Session::new(eml_hir::load(entry_path, entry_text, source))
+    pub fn load(request: &Request<'_>, source: &dyn ModuleSource) -> Session {
+        Session::new(eml_hir::load(request, source))
     }
 
     /// 標準ライブラリの2つの木`core`と`std`を、それぞれ`(ファイル名, 本文)`の並びに差し替えて読む。標準ライブラリの
@@ -114,28 +117,27 @@ impl Session {
     pub unsafe fn load_with_std(
         core: &[(&str, &str)],
         std: &[(&str, &str)],
-        entry_path: &str,
-        entry_text: &str,
+        request: &Request<'_>,
         source: &dyn ModuleSource,
     ) -> Session {
-        Session::new(eml_hir::load_with_std(
-            core, std, entry_path, entry_text, source,
-        ))
+        Session::new(eml_hir::load_with_std(core, std, request, source))
     }
 
     /// セッションの受け付けた入力と今の入力を、入力ごとのモジュールとして読む
-    /// (docs/spec/modules.mdの「REPL のセッション」)。`file`は`:load`のファイル名で、なければ`None`である。前の入力が
-    /// 読んだモジュールを固定するのは呼ぶ側で、`ImportCache::over`で固定を重ねたソースを渡す。
+    /// (docs/spec/modules.mdの「REPL のセッション」)。`place`は`:load`のファイルの置き場所である。前の入力が読んだ
+    /// モジュールを固定するのは呼ぶ側で、`ImportCache::over`で固定を重ねたソースを渡す。
     pub fn load_session(
+        packages: &Packages,
         inputs: &[eml_hir::SessionInput],
-        file: Option<&str>,
+        place: EntryPlace<'_>,
         source: &dyn ModuleSource,
     ) -> Session {
         Session::new(eml_hir::load_session(
             eml_hir::CORE,
             eml_hir::STD,
+            packages,
             inputs,
-            file,
+            place,
             source,
         ))
     }
@@ -167,10 +169,23 @@ impl Session {
         self.loaded.entry
     }
 
-    /// この読み込みがソースから読めたユーザーのモジュールのパスとテキスト。見つけた順に並ぶ。REPLはこれで
-    /// `ImportCache`を広げる。
-    pub fn read_modules(&self) -> impl Iterator<Item = (&eml_hir::ModulePath, &str)> {
+    /// この読み込みがソースから読めたモジュールの鍵とテキスト。見つけた順に並ぶ。REPLはこれで`ImportCache`を広げる。
+    pub fn read_modules(&self) -> impl Iterator<Item = (PackageId, &ModulePath, &str)> {
         self.loaded.read_modules()
+    }
+
+    /// この読み込みがソースに問い合わせたどの鍵も、答えの種類 (読めたら`Ok`) とともに問い合わせた順に返す
+    /// (docs/spec/modules.mdの「モジュール」)。
+    pub fn lookups(
+        &self,
+    ) -> impl Iterator<Item = (PackageId, &ModulePath, Result<(), &ReadError>)> {
+        self.loaded.lookups.iter().map(|lookup| {
+            (
+                lookup.package,
+                &lookup.path,
+                lookup.answer.as_ref().copied(),
+            )
+        })
     }
 
     /// 読み込んだモジュールの名前。番号の順で、2つのPrelude、エントリ (`Main`) の後に、importを幅優先でたどって見つけた順の
@@ -182,13 +197,13 @@ impl Session {
             .map(|module| module.name.as_str())
     }
 
-    /// 出どころがユーザーのモジュールの名前。エントリ (`Main`) と、import でたどった依存先である。標準ライブラリはいつも
+    /// 出どころがパッケージのモジュールの名前。エントリ (`Main`) と、importでたどった依存先である。標準ライブラリはいつも
     /// 読み込むので、UI テストの harness は 1ファイルのテストが import していないことをこれで確かめる。
     pub fn user_module_names(&self) -> impl Iterator<Item = &str> {
         self.loaded
             .modules
             .iter()
-            .filter(|module| module.origin == eml_hir::ModuleOrigin::User)
+            .filter(|module| matches!(module.origin, eml_hir::ModuleOrigin::Package(_)))
             .map(|module| module.name.as_str())
     }
 

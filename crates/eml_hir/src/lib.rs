@@ -8,6 +8,7 @@ mod item_tree;
 mod load;
 mod lower;
 mod names;
+mod package;
 mod pretty;
 mod program;
 
@@ -18,6 +19,7 @@ pub use item_tree::*;
 pub use load::*;
 pub use lower::{lower, visit_row_type_vars, visit_type_vars};
 pub use names::DisplayNames;
+pub use package::*;
 pub use pretty::pretty;
 pub use program::*;
 

@@ -2,9 +2,9 @@
 
 use eml_diagnostics::sort_diagnostics;
 use eml_hir::{
-    Assoc, Builtin, ConstructorId, DefMap, Fixity, FunctionKind, ImportCache, ImportTarget,
-    InputForm, InputKind, Loaded, MemorySource, ModuleId, ModuleOrigin, ModulePath, NameRef,
-    Program, Resolved, SessionInput, TypeDefId,
+    Assoc, Builtin, ConstructorId, DefMap, EntryPlace, Fixity, FunctionKind, ImportCache,
+    ImportTarget, InputForm, InputKind, Loaded, MemorySource, ModuleId, ModuleOrigin, ModulePath,
+    NameRef, PackageId, Packages, Program, Resolved, SessionInput, TypeDefId,
 };
 use eml_test_support::{full_with_paths, located};
 use la_arena::{Idx, RawIdx};
@@ -30,8 +30,9 @@ fn load(
     let (loaded, mut diagnostics) = eml_hir::load_session(
         eml_hir::CORE,
         eml_hir::STD,
+        &Packages::single(""),
         &inputs(texts),
-        None,
+        EntryPlace::default(),
         &cache.over(&MemorySource(modules)),
     );
     sort_diagnostics(&mut diagnostics);
@@ -88,8 +89,9 @@ fn lower(texts: &[(u32, &str)], modules: &[(&str, &str)]) -> Lowered {
     let (loaded, mut diagnostics) = eml_hir::load_session(
         eml_hir::CORE,
         eml_hir::STD,
+        &Packages::single(""),
         &inputs(texts),
-        None,
+        EntryPlace::default(),
         &MemorySource(modules),
     );
     let (def_map, stage) = eml_hir::def_map(&loaded);
@@ -214,7 +216,7 @@ fn imports_of_inputs_follow_the_inputs_in_the_order_they_are_found() {
 fn read_modules(loaded: &Loaded) -> Vec<(String, &str)> {
     loaded
         .read_modules()
-        .map(|(path, text)| (path.dotted(), text))
+        .map(|(_, path, text)| (path.dotted(), text))
         .collect()
 }
 
@@ -251,7 +253,11 @@ fn the_import_cache_keeps_the_first_text() {
         ]
     );
     // 固定は最初のテキストのままである
-    cache.extend([(&ModulePath(vec!["A".to_string()]), "pub z : Int\nz = 2")]);
+    cache.extend([(
+        PackageId::ROOT,
+        &ModulePath(vec!["A".to_string()]),
+        "pub z : Int\nz = 2",
+    )]);
     let (loaded, diagnostics) = load(&[(1, "import A")], &[], &cache);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let a = module_named(&loaded, "A");
@@ -627,11 +633,23 @@ fn lower_forms(
     file: Option<&str>,
     modules: &[(&str, &str)],
 ) -> (Loaded, Program, Vec<String>) {
+    let (dir, library_file) = match file {
+        Some(path) => {
+            let (dir, file) = eml_hir::split_path(path);
+            (dir, Some(file))
+        }
+        None => ("", None),
+    };
+    let place = EntryPlace {
+        library_file,
+        test: false,
+    };
     let (loaded, mut diagnostics) = eml_hir::load_session(
         eml_hir::CORE,
         eml_hir::STD,
+        &Packages::single(dir),
         inputs,
-        file,
+        place,
         &MemorySource(modules),
     );
     let (def_map, found) = eml_hir::def_map(&loaded);

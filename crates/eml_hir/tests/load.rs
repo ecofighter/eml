@@ -1,5 +1,6 @@
 //! 読み込みの段 (docs/implementation/architecture.md の「`eml_hir` の内部」)。
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fs;
 use std::path::Path;
@@ -7,14 +8,18 @@ use std::sync::LazyLock;
 
 use eml_diagnostics::sort_diagnostics;
 use eml_hir::{
-    Builtin, DefMap, ImportTarget, Loaded, MemorySource, ModuleId, ModuleOrigin, ModulePath,
-    ModuleSource, NameRef, Program, ReadError, Resolved, ValueItem,
+    Builtin, DefMap, EntryPlace, ImportTarget, Loaded, MemoryPackages, MemorySource, ModuleId,
+    ModuleOrigin, ModulePath, ModuleSource, NameRef, PackageId, Packages, Program, ReadError,
+    Request, Resolved, Target, ValueItem,
 };
 use eml_test_support::{ENTRY_PATH, full, full_with_paths, std_module};
 
 /// 読み込みの段を流し、診断を `パス 行:列 番号 メッセージ` の行にする。依存先のファイルを指す診断を読み分けるため。
 fn load_at(entry_path: &str, entry: &str, modules: &[(&str, &str)]) -> (Loaded, Vec<String>) {
-    let (loaded, mut diagnostics) = eml_hir::load(entry_path, entry, &MemorySource(modules));
+    let (loaded, mut diagnostics) = eml_hir::load(
+        &eml_hir::Request::file(entry_path, entry),
+        &MemorySource(modules),
+    );
     sort_diagnostics(&mut diagnostics);
     let lines = diagnostics
         .iter()
@@ -134,8 +139,7 @@ fn a_cycle_loads_each_module_once() {
 #[test]
 fn a_missing_module_is_reported_at_its_path() {
     let (loaded, mut diagnostics) = eml_hir::load(
-        "app/main.em",
-        "import Report.Csv\nimport M",
+        &eml_hir::Request::file("app/main.em", "import Report.Csv\nimport M"),
         &MemorySource(&[]),
     );
     sort_diagnostics(&mut diagnostics);
@@ -153,21 +157,48 @@ fn a_missing_module_is_reported_at_its_path() {
 struct Unreadable;
 
 impl ModuleSource for Unreadable {
-    fn read(&self, _: &ModulePath) -> Result<String, ReadError> {
-        Err(ReadError::Unreadable(
-            "stream did not contain valid UTF-8".to_string(),
-        ))
+    fn read(&self, _: PackageId, _: &ModulePath) -> Result<String, ReadError> {
+        Err(ReadError::Unreadable(eml_hir::Unreadable::NotUtf8))
     }
 }
 
 #[test]
 fn an_unreadable_module_reports_the_reason() {
-    let (loaded, diagnostics) = eml_hir::load(ENTRY_PATH, "import A", &Unreadable);
+    let (loaded, diagnostics) =
+        eml_hir::load(&eml_hir::Request::file(ENTRY_PATH, "import A"), &Unreadable);
     assert_eq!(
         full(&loaded.files, &diagnostics),
-        "E1026 1:8 cannot read module `A`: stream did not contain valid UTF-8\n  1:8 `A.em` cannot be read\n"
+        "E1026 1:8 cannot read module `A`: the file is not valid UTF-8\n  1:8 `A.em` cannot be read\n"
     );
     assert_eq!(targets(&loaded, 2), [None]);
+}
+
+/// `A`は権限で、`B`はほかの誤りで読めない読み方。
+struct Failing;
+
+impl ModuleSource for Failing {
+    fn read(&self, _: PackageId, path: &ModulePath) -> Result<String, ReadError> {
+        Err(ReadError::Unreadable(match path.dotted().as_str() {
+            "A" => eml_hir::Unreadable::Denied,
+            _ => eml_hir::Unreadable::Other,
+        }))
+    }
+}
+
+#[test]
+fn each_unreadable_kind_has_its_reason() {
+    // 答えは文を持たないので、読み込みの段が種類ごとの文を書く (docs/spec/modules.mdの「モジュール」)
+    let (loaded, mut diagnostics) = eml_hir::load(
+        &eml_hir::Request::file(ENTRY_PATH, "import A\nimport B"),
+        &Failing,
+    );
+    sort_diagnostics(&mut diagnostics);
+    insta::assert_snapshot!(full(&loaded.files, &diagnostics), @"
+    E1026 1:8 cannot read module `A`: permission denied
+      1:8 `A.em` cannot be read
+    E1026 2:8 cannot read module `B`: the file system reported an error
+      2:8 `B.em` cannot be read
+    ");
 }
 
 #[test]
@@ -181,7 +212,10 @@ fn reserved_modules_and_the_entry_cannot_be_imported() {
         ("Main.em", ""),
         ("Server.em", ""),
     ];
-    let (loaded, mut diagnostics) = eml_hir::load("app/Server.em", text, &MemorySource(&modules));
+    let (loaded, mut diagnostics) = eml_hir::load(
+        &eml_hir::Request::file("app/Server.em", text),
+        &MemorySource(&modules),
+    );
     sort_diagnostics(&mut diagnostics);
     insta::assert_snapshot!(full(&loaded.files, &diagnostics), @r"
     E1030 1:1 the module `Prelude` is reserved
@@ -371,9 +405,9 @@ impl<'a> Recording<'a> {
 }
 
 impl ModuleSource for Recording<'_> {
-    fn read(&self, path: &ModulePath) -> Result<String, ReadError> {
+    fn read(&self, package: PackageId, path: &ModulePath) -> Result<String, ReadError> {
         self.read.borrow_mut().push(path.file_path());
-        self.inner.read(path)
+        self.inner.read(package, path)
     }
 }
 
@@ -387,8 +421,12 @@ struct LoweredStd {
 
 /// 標準ライブラリを差し替えて読み込み、`def_map` と `lower` まで流す。
 fn lower_std(std: &[(&str, &str)], entry: &str, source: &dyn ModuleSource) -> LoweredStd {
-    let (loaded, mut diagnostics) =
-        eml_hir::load_with_std(eml_hir::CORE, std, ENTRY_PATH, entry, source);
+    let (loaded, mut diagnostics) = eml_hir::load_with_std(
+        eml_hir::CORE,
+        std,
+        &eml_hir::Request::file(ENTRY_PATH, entry),
+        source,
+    );
     let (map, stage) = eml_hir::def_map(&loaded);
     diagnostics.extend(stage);
     let (program, stage) = eml_hir::lower(&map, &loaded.modules);
@@ -448,12 +486,14 @@ fn std_modules_are_numbered_in_the_order_they_are_found() {
     let (loaded, diagnostics) = eml_hir::load_with_std(
         eml_hir::CORE,
         &fake_std(),
-        ENTRY_PATH,
-        "import Util
+        &eml_hir::Request::file(
+            ENTRY_PATH,
+            "import Util
 import std.Fs
 
 f : Unit -> String
 f () = Fs.greet ()",
+        ),
         &MemorySource(&[("Util.em", "import std.List")]),
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -500,8 +540,8 @@ f () = Fs.greet ()",
         [
             ModuleOrigin::Builtin(Builtin::Core),
             ModuleOrigin::Builtin(Builtin::Std),
-            ModuleOrigin::User,
-            ModuleOrigin::User,
+            ModuleOrigin::Package(PackageId::ROOT),
+            ModuleOrigin::Package(PackageId::ROOT),
             ModuleOrigin::Builtin(Builtin::Std),
             ModuleOrigin::Builtin(Builtin::Std),
             ModuleOrigin::Builtin(Builtin::Std),
@@ -538,8 +578,12 @@ fn a_qualifier_alone_does_not_load_the_std_module() {
         "y : Int\ny = (Shapes.P { n = 1 }).n",
         "y : Unit -> Int\ny () = handle 1 with\n  | ctl Shapes.ask () k -> k 1",
     ] {
-        let (loaded, _) =
-            eml_hir::load_with_std(eml_hir::CORE, &std, ENTRY_PATH, entry, &MemorySource(&[]));
+        let (loaded, _) = eml_hir::load_with_std(
+            eml_hir::CORE,
+            &std,
+            &eml_hir::Request::file(ENTRY_PATH, entry),
+            &MemorySource(&[]),
+        );
         assert_eq!(
             names(&loaded),
             ["core.Prelude", "std.Prelude", "Main"],
@@ -550,8 +594,12 @@ fn a_qualifier_alone_does_not_load_the_std_module() {
         "import std.Shapes\n\ny : Int\ny = Shapes.x",
         "import std.Shapes as S",
     ] {
-        let (loaded, _) =
-            eml_hir::load_with_std(eml_hir::CORE, &std, ENTRY_PATH, entry, &MemorySource(&[]));
+        let (loaded, _) = eml_hir::load_with_std(
+            eml_hir::CORE,
+            &std,
+            &eml_hir::Request::file(ENTRY_PATH, entry),
+            &MemorySource(&[]),
+        );
         assert_eq!(
             names(&loaded),
             ["core.Prelude", "std.Prelude", "Main", "std.Shapes"],
@@ -567,8 +615,7 @@ fn a_qualifier_reads_neither_the_std_nor_the_user_root() {
     let (loaded, diagnostics) = eml_hir::load_with_std(
         eml_hir::CORE,
         &fake_std(),
-        ENTRY_PATH,
-        "f : Unit -> String\nf () = Fs.greet ()",
+        &eml_hir::Request::file(ENTRY_PATH, "f : Unit -> String\nf () = Fs.greet ()"),
         &source,
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -685,8 +732,10 @@ fn a_missing_user_module_named_like_a_std_one_suggests_the_std_import() {
     let (loaded, mut diagnostics) = eml_hir::load_with_std(
         eml_hir::CORE,
         &fake_std(),
-        ENTRY_PATH,
-        "import Fs\nimport Nope\nimport Std\nimport std.Fs as F",
+        &eml_hir::Request::file(
+            ENTRY_PATH,
+            "import Fs\nimport Nope\nimport Std\nimport std.Fs as F",
+        ),
         &source,
     );
     sort_diagnostics(&mut diagnostics);
@@ -716,8 +765,10 @@ fn std_is_a_package_and_not_a_reserved_module() {
     let (loaded, mut diagnostics) = eml_hir::load_with_std(
         eml_hir::CORE,
         &fake_std(),
-        ENTRY_PATH,
-        "import Std\nimport std.Nope\nimport std.Prelude\nimport Std.Nope\nimport Util as Std\n\ng : Int\ng = Std.f",
+        &eml_hir::Request::file(
+            ENTRY_PATH,
+            "import Std\nimport std.Nope\nimport std.Prelude\nimport Std.Nope\nimport Util as Std\n\ng : Int\ng = Std.f",
+        ),
         &source,
     );
     sort_diagnostics(&mut diagnostics);
@@ -887,8 +938,7 @@ fn a_std_module_cannot_import_the_prelude() {
     let (loaded, mut diagnostics) = eml_hir::load_with_std(
         eml_hir::CORE,
         &std,
-        ENTRY_PATH,
-        "import std.Fs",
+        &eml_hir::Request::file(ENTRY_PATH, "import std.Fs"),
         &MemorySource(&[]),
     );
     sort_diagnostics(&mut diagnostics);
@@ -914,8 +964,7 @@ fn a_std_import_never_reads_the_user_root() {
     let (loaded, diagnostics) = eml_hir::load_with_std(
         eml_hir::CORE,
         &fake_std(),
-        ENTRY_PATH,
-        "import std.Fs\nimport std.Fs as F",
+        &eml_hir::Request::file(ENTRY_PATH, "import std.Fs\nimport std.Fs as F"),
         &source,
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -1062,7 +1111,12 @@ fn load_packages(
     entry: &str,
     source: &dyn ModuleSource,
 ) -> (Loaded, Vec<eml_diagnostics::Diagnostic>, String) {
-    let (loaded, mut diagnostics) = eml_hir::load_with_std(core, std, ENTRY_PATH, entry, source);
+    let (loaded, mut diagnostics) = eml_hir::load_with_std(
+        core,
+        std,
+        &eml_hir::Request::file(ENTRY_PATH, entry),
+        source,
+    );
     sort_diagnostics(&mut diagnostics);
     let report = full_with_paths(&loaded.files, &diagnostics);
     (loaded, diagnostics, report)
@@ -1208,4 +1262,108 @@ fn a_spaced_package_prefix_gets_no_fix() {
     let codes: Vec<String> = diagnostics.iter().map(|d| d.code.to_string()).collect();
     assert_eq!(codes, ["E1064", "E0010"]);
     assert!(diagnostics[0].help.len() == 1 && diagnostics[0].fix.is_none());
+}
+
+/// 問い合わせた鍵を順に記録する読み方。1つの鍵を何度問い合わせたかを数えるため。
+struct Counting<'a> {
+    inner: MemorySource<'a>,
+    asked: RefCell<Vec<(PackageId, String)>>,
+}
+
+impl ModuleSource for Counting<'_> {
+    fn read(&self, package: PackageId, path: &ModulePath) -> Result<String, ReadError> {
+        self.asked.borrow_mut().push((package, path.dotted()));
+        self.inner.read(package, path)
+    }
+}
+
+#[test]
+fn each_key_is_asked_once() {
+    // 2つの入力が、ないモジュールとあるモジュールを1つずつimportする。失敗も覚えるので、どちらの鍵も1度だけ問い合わせる
+    let source = Counting {
+        inner: MemorySource(&[("C.em", "")]),
+        asked: RefCell::new(Vec::new()),
+    };
+    let inputs = [
+        eml_hir::SessionInput {
+            number: 1,
+            text: "import Missing\nimport C",
+            form: eml_hir::InputForm::Typed,
+        },
+        eml_hir::SessionInput {
+            number: 2,
+            text: "import Missing as M\nimport C as D",
+            form: eml_hir::InputForm::Typed,
+        },
+    ];
+    let (loaded, mut diagnostics) = eml_hir::load_session(
+        eml_hir::CORE,
+        eml_hir::STD,
+        &Packages::single(""),
+        &inputs,
+        EntryPlace::default(),
+        &source,
+    );
+    sort_diagnostics(&mut diagnostics);
+    assert_eq!(
+        source.asked.into_inner(),
+        [
+            (PackageId::ROOT, "Missing".to_string()),
+            (PackageId::ROOT, "C".to_string())
+        ]
+    );
+    insta::assert_snapshot!(full_with_paths(&loaded.files, &diagnostics), @"
+    E1026 <input 1> 1:8 cannot find module `Missing`
+      <input 1> 1:8 there is no file `Missing.em`
+    E1026 <input 2> 1:8 cannot find module `Missing`
+      <input 2> 1:8 there is no file `Missing.em`
+    ");
+    let lookups: Vec<_> = loaded
+        .lookups
+        .iter()
+        .map(|lookup| (lookup.package, lookup.path.dotted(), lookup.answer.clone()))
+        .collect();
+    assert_eq!(
+        lookups,
+        [
+            (
+                PackageId::ROOT,
+                "Missing".to_string(),
+                Err(ReadError::NotFound)
+            ),
+            (PackageId::ROOT, "C".to_string(), Ok(()))
+        ]
+    );
+}
+
+/// 根でないパッケージへの問い合わせでpanicする読み方。
+struct RootOnly<'a>(MemoryPackages<'a>);
+
+impl ModuleSource for RootOnly<'_> {
+    fn read(&self, package: PackageId, path: &ModulePath) -> Result<String, ReadError> {
+        assert_eq!(package, PackageId::ROOT, "asked `{}`", path.dotted());
+        self.0.read(package, path)
+    }
+}
+
+#[test]
+fn builtins_never_reach_the_source() {
+    // 組み込みのパッケージは要求の表になく、そのモジュールは埋め込んだ木から読む
+    let packages = Packages::single("");
+    let request = Request {
+        packages: Cow::Borrowed(&packages),
+        target: Target::Entry {
+            path: ENTRY_PATH,
+            text: "import std.Fs\n\nf : Unit -> <IO> Option String\nf () = Some (Fs.read_text \"a\")",
+            place: EntryPlace::default(),
+        },
+    };
+    let (loaded, mut diagnostics) = eml_hir::load(&request, &RootOnly(MemoryPackages(&[])));
+    let (map, stage) = eml_hir::def_map(&loaded);
+    diagnostics.extend(stage);
+    let (_, stage) = eml_hir::lower(&map, &loaded.modules);
+    diagnostics.extend(stage);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(loaded.lookups.is_empty(), "{:?}", loaded.lookups);
+    assert_eq!(names(&loaded)[2..4], ["Main", "std.Fs"]);
 }

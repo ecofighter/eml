@@ -93,7 +93,7 @@ struct Fix {
 | E1023 | `INVALID_SECTION` | 優先順位の合わないセクション (`(* a + b)` や `(+ a + b)`) |
 | E1024 | `USE_AT_END_OF_BLOCK` | ブロックの最後の文が `use` である (包む残りがない) |
 | E1025 | `MISSING_CONSTRUCTORS` | `data` にコンストラクタがない (`=` のない `data`)。`extern data` は対象にならない。どのモジュールでも同じである |
-| E1026 | `MODULE_NOT_FOUND` | importしたモジュールのファイルがない、または読めない (UTF-8でない、IOの誤り)。`import std.Nope`のように組み込みのパッケージにモジュールがない場合を含む。パッケージのセグメントのない利用者のimportが標準ライブラリのモジュールのパスを名指すときは、パッケージのセグメントを足すhelpとfixを付ける ([モジュールと名前解決](modules.md)の「import」) |
+| E1026 | `MODULE_NOT_FOUND` | importしたモジュールのソースの答えが本文でない (ファイルがない、大文字小文字だけが違う、読めない。[モジュールと名前解決](modules.md)の「モジュール」)。`import std.Nope`のように組み込みのパッケージにモジュールがない場合を含む。パッケージのセグメントのない利用者のimportが標準ライブラリのモジュールのパスを名指すときは、パッケージのセグメントを足すhelpとfixを付ける ([モジュールと名前解決](modules.md)の「import」) |
 | E1027 | `IMPORT_CYCLE` | 1つのディレクトリに収まらないimportの循環 ([モジュールと名前解決](modules.md)の「import の循環」) |
 | E1028 | `AMBIGUOUS_NAME` | 修飾しない名前、または合流した修飾子の名前が、別々の定義を指して曖昧である |
 | E1029 | `PRIVATE_NAME` | ユーザーのモジュールの `pub` でない名前を、修飾か import の並びで使った |

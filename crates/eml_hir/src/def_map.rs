@@ -543,7 +543,7 @@ impl ModuleScope {
                     // セッションでは利用者に入力が見え、モジュールは見えない
                     let place = match self.origin {
                         ModuleOrigin::Session(_) => "input",
-                        ModuleOrigin::Builtin(_) | ModuleOrigin::User => "module",
+                        ModuleOrigin::Builtin(_) | ModuleOrigin::Package(_) => "module",
                     };
                     diagnostics.push(Diagnostic::error(
                         codes::FIXITY_WITHOUT_DEFINITION,
@@ -1097,7 +1097,7 @@ fn display_names(scopes: &[ModuleScope], unit: TypeDefId) -> DisplayNames {
     for scope in scopes {
         let module = match scope.origin {
             ModuleOrigin::Session(number) => Definer::Session(number),
-            ModuleOrigin::Builtin(_) | ModuleOrigin::User => Definer::Module(&scope.name),
+            ModuleOrigin::Builtin(_) | ModuleOrigin::Package(_) => Definer::Module(&scope.name),
         };
         // 抽象型のコンストラクタも名前は外から見える (E1058 が名指す) ので、`pub` の部品と同じに数える
         let definer = |visibility: Visibility| match scope.origin {
@@ -1574,7 +1574,7 @@ impl<'a> Resolver<'a> {
                         }
                     }
                     // 標準ライブラリの `pub` でない item は、定義がないものとして扱う (docs/spec/modules.md の「標準ライブラリ」)
-                    Visibility::Private if scope.origin == ModuleOrigin::User => {
+                    Visibility::Private if matches!(scope.origin, ModuleOrigin::Package(_)) => {
                         private.get_or_insert((scope.file, definition.range));
                     }
                     Visibility::Private => {}

@@ -8,7 +8,8 @@ use std::sync::Arc;
 use eml_clink::{LinkError, Linker, SessionSymbols};
 use eml_diagnostics::{Diagnostic, SourceFiles, TextSize, has_errors};
 use eml_hir::{
-    FunctionId, FunctionKind, ImportCache, InputForm, InputKind, ModuleSource, SessionInput,
+    EntryPlace, FunctionId, FunctionKind, ImportCache, InputForm, InputKind, ModuleSource,
+    Packages, SessionInput, split_path,
 };
 use eml_jit::{NativeSession, Options};
 use eml_sched::config::RunConfig;
@@ -195,8 +196,7 @@ impl Repl {
             text,
             form: InputForm::Query,
         });
-        let source = self.cache.over(&*self.source);
-        let session = Session::load_session(&inputs, self.file.as_deref(), &source);
+        let session = self.load(&inputs);
         let checked = session.check();
         let diagnostics = self.reported(checked.diagnostics, session.files());
         // 線形性、網羅性、E2012 は型の文字列を作った後で報告するので、診断で決める
@@ -210,6 +210,24 @@ impl Repl {
             files: session.into_files(),
             ty,
         }
+    }
+
+    /// セッションを読む。根は名無しのパッケージで、ライブラリは`:load`のファイルのディレクトリ (なければ空) である
+    /// (docs/spec/modules.mdの「REPL のセッション」)。
+    fn load(&self, inputs: &[SessionInput]) -> Session {
+        let (dir, file) = match self.file.as_deref() {
+            Some(path) => {
+                let (dir, file) = split_path(path);
+                (dir, Some(file))
+            }
+            None => ("", None),
+        };
+        let place = EntryPlace {
+            library_file: file,
+            test: false,
+        };
+        let source = self.cache.over(&*self.source);
+        Session::load_session(&Packages::single(dir), inputs, place, &source)
     }
 
     fn evaluate(&mut self, text: &str, form: Form) -> Evaluated {
@@ -238,11 +256,7 @@ impl Repl {
                 },
             },
         });
-        let session = Session::load_session(
-            &inputs,
-            self.file.as_deref(),
-            &self.cache.over(&*self.source),
-        );
+        let session = self.load(&inputs);
         let checked = session.check();
         let mut diagnostics = self.reported(checked.diagnostics, session.files());
         let mut uniform = BTreeMap::new();

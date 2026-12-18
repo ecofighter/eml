@@ -19,6 +19,7 @@ use crate::hir::{
 };
 use crate::item_tree::ModulePath;
 use crate::names::DisplayNames;
+use crate::package::PackageId;
 
 pub type ModuleId = Idx<Module>;
 
@@ -28,7 +29,8 @@ pub type ModuleId = Idx<Module>;
 pub enum ModuleOrigin {
     /// 埋め込んだ標準ライブラリのパッケージのモジュール。
     Builtin(Builtin),
-    User,
+    /// 要求のパッケージのモジュール。
+    Package(PackageId),
     /// REPL のセッションの入力のモジュール。値は入力の番号である
     /// (docs/spec/modules.md の「REPL のセッション」)。
     Session(u32),
@@ -62,7 +64,7 @@ impl ModuleOrigin {
     pub fn session(self) -> Option<u32> {
         match self {
             ModuleOrigin::Session(number) => Some(number),
-            ModuleOrigin::Builtin(_) | ModuleOrigin::User => None,
+            ModuleOrigin::Builtin(_) | ModuleOrigin::Package(_) => None,
         }
     }
 }
@@ -76,7 +78,7 @@ pub(crate) fn spell(name: &str, origin: ModuleOrigin, place: ModuleOrigin) -> &s
             .strip_prefix(builtin.name())
             .and_then(|rest| rest.strip_prefix('.'))
             .expect("a builtin module's name starts with its package"),
-        ModuleOrigin::Builtin(_) | ModuleOrigin::User | ModuleOrigin::Session(_) => name,
+        ModuleOrigin::Builtin(_) | ModuleOrigin::Package(_) | ModuleOrigin::Session(_) => name,
     }
 }
 

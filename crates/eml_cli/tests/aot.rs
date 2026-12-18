@@ -1188,7 +1188,7 @@ mod link {
     use std::path::{Path, PathBuf};
 
     use eml_cli::build::{Target, Variant, notice_path};
-    use eml_cli::{FsProvider, Session};
+    use eml_cli::{FsProvider, Request, Session};
     use object::read::pe::{ImageNtHeaders, ImageOptionalHeader, PeFile64};
     use object::{BinaryFormat, FileKind, Object, ObjectSegment, ObjectSymbol};
 
@@ -1238,7 +1238,10 @@ mod link {
         let path = program(name);
         let text = std::fs::read_to_string(&path).unwrap();
         let root = path.parent().unwrap();
-        let session = Session::load(&path.display().to_string(), &text, &FsProvider::new(root));
+        let session = Session::load(
+            &Request::file(&path.display().to_string(), &text),
+            &FsProvider::new(root),
+        );
         let program = session
             .compile()
             .program
