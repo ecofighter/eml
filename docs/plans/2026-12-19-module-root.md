@@ -1,8 +1,8 @@
 # module-root: Cargoに似た最小のパッケージ
 
 - 作成: 2026-12-19
-- 基にするコミット: `std-prefix`を閉じた後の`main`。この文書の`file:line`は、断りがなければ`7887db98`のもので、MR-0で今の`main`に合わせて直す
-- 状態: 計画を確定した。`std-prefix`の計画と一緒に、`std-prefix`の最初のコミットで置く。この段の最初のコミット (MR-0) で、閉じた`std-prefix`の後の`main`に照らして実行できる計画に書き直す。未決の項目は10に既定つきで挙げる。利用者がこの計画を承認すると、7.0のテストの変更は合意になる
+- 基にするコミット: `std-prefix`を閉じた後の`main` (`1f68cfe5`)。この文書の`file:line`は、断りがなければ`1f68cfe5`のもの (MR-0で合わせた)
+- 状態: 計画を確定した。MR-0で、閉じた`std-prefix`の後の`main`に照らして`file:line`と3の事実を合わせた。未決の項目は10に既定つきで挙げる。利用者がこの計画を承認すると、7.0のテストの変更は合意になる
 - 段の側: stage 0とS。優先: (1)
 - 裁定: 強い助言者 (Fable) が2度見直した。1度目は`PackageId`を`ROOT`だけにすること、組み込みを`Packages`の外に置くこと、Fが1つの鍵を1度だけ問い合わせることを、単位の順と一緒に決めた。2度目は`unsafe`の許し (根のパッケージの項目の`unsafe = true`、パッケージごとに1つのビット、E1065) を決めた。利用者が承認した点は付録`guidelines.md`の1にある
 - 安全の扱い: `unsafe`の許しは安全の境界である。最終のレビューはOpusの後にFableが見直す (8)
@@ -54,23 +54,23 @@
 
 ## 3. 背景
 
-`std-prefix`の後の`main`の状態 (MR-0で確かめ直す):
+`std-prefix`の後の`main`の状態 (MR-0で確かめ直した):
 
 - `ModuleOrigin`は`Builtin(Builtin) | User | Session(u32)`で、`enum Builtin { Core, Std }`である。モジュールの鍵は`(ModuleOrigin, ModulePath)`で、`PackageId`も`ModuleKey`の型もない
 - Preludeは`core.Prelude` (モジュール0) と`std.Prelude` (モジュール1) に分かれ、エントリはモジュール2である。どちらも埋め込み (`eml_hir::CORE`、`eml_hir::STD`)、暗にimportされ、importできない
 - importは最初のセグメントだけで解決し、代替しない。大文字の最初のセグメントは自分のパッケージ、小文字は見えるキーである。`core`は`core`のほかのどこでも見え、`std`は`core`と`std`のほかのどこでも見える。E1064がある
 - `ImportCache`は`ModulePath`で引き、テキストだけを持つ
 
-`7887db98`で確かめた事実:
+`7887db98`で確かめ、MR-0で`1f68cfe5`に照らして確かめ直した事実:
 
-- 読み込みの段は、失敗した読みを`by_path`に入れない。同じ見つからないモジュールの2度目のimportは、ソースにもう一度問い合わせる (`crates/eml_hir/src/load.rs:437-460`)
-- `ModuleOrigin::User`に当たる本番の箇所は11で、`eml_hir` (`program.rs`、`lower/mod.rs`、`load.rs`、`def_map.rs`) と`eml_cli/src/lib.rs`にある
-- `ModulePath`は`Debug, Clone, PartialEq, Eq, Hash`だけを導く (`crates/eml_hir/src/item_tree.rs:195`)
-- `entry`の使い所: `def_map.rs:241-284,1129`、`program.rs:517-535`、`pretty.rs:184`、`eml_core_ir`の`names.rs:96`、`program.rs:1133`、`instances.rs:1108`、`eml_cli`の`lib.rs:162,250`、`repl.rs:250,300`。ほかはテストだけである
+- 読み込みの段は、失敗した読みを`by_path`に入れない。同じ見つからないモジュールの2度目のimportは、ソースにもう一度問い合わせる (`crates/eml_hir/src/load.rs:460-497`)
+- `ModuleOrigin::User`に当たる本番の箇所は12で、`eml_hir` (`program.rs`、`lower/mod.rs`、`load.rs`、`def_map.rs`) と`eml_cli/src/lib.rs`にある
+- `ModulePath`は`Debug, Clone, PartialEq, Eq, Hash`だけを導く (`crates/eml_hir/src/item_tree.rs:196`)
+- `entry`の使い所: `def_map.rs:241-275,1141`、`program.rs:557-575`、`lower/mod.rs:132`、`pretty.rs:184`、`eml_core_ir`の`names.rs:97`、`program.rs:1133`、`instances.rs:1108`、`eml_cli`の`lib.rs:165,253`、`repl.rs:250,300`。ほかはテストだけである
 - `eml check`は、診断に誤りがあれば1で、読み込みの失敗なら2で終わる (`crates/eml_cli/src/main.rs:148-156`)。だからE1065は1、Sの誤りは2である
 - `FsProvider`はセグメントごとに、ちょうど一致か大文字と小文字の近い外れかを歩く (`crates/eml_cli/src/fs_provider.rs:40-75`)
-- `eml build`は出力と通知がソースを上書きするのを`OverwritesSource`で断る (`crates/eml_cli/src/build/mod.rs:108-139,351`)。`cli.rs`のビルドのテストは`fake_runtime` (`crates/eml_cli/tests/cli.rs:2745`) を使う。`aot.rs`には組んで流すテストの道具`App::build` (`crates/eml_cli/tests/aot.rs:731`) がある
-- `tests/ui/run/ffi/libm_sqrt.em`は`link on linux "libm.so.6"`、`link on macos "m"`、`link on windows "ucrtbase"`、`extern "C" pure sqrt : Float -> Float`を持ち、`3`を出す。CIはLinuxでこれをもう流している
+- `eml build`は出力と通知がソースを上書きするのを`OverwritesSource`で断る (`crates/eml_cli/src/build/mod.rs:109-139,349`)。`cli.rs`のビルドのテストは`fake_runtime` (`crates/eml_cli/tests/cli.rs:2745`) を使う。`aot.rs`には組んで流すテストの道具`App::build` (`crates/eml_cli/tests/aot.rs:731`) がある
+- `tests/ui/run/ffi/libm_sqrt.em`は`import std.Float`、`link on linux "libm.so.6"`、`link on macos "m"`、`link on windows "ucrtbase"`、`extern "C" pure sqrt : Float -> Float`を持ち、`3`を出す。CIはLinuxでこれをもう流している
 - `bench/compiler`には13のモジュール、`test_<領域>.em`が6つ (lex、layout、parse、resolve、infer、driver)、エントリ`compiler.em`、`compiler_eff.em`、`compiler_par.em`がある。`crates/eml_cli/tests/bench_compiler.rs`が`test_files`と`entries_check`でそれらを流す
 - `eml.toml`を追跡しているファイルはない。追跡しているファイルの先頭に`ignore:`の印はない (`git grep -nE '^(--|#) ignore:'`が何も出さない)
 - `toml`のcrate (1.2.3+spec-1.1.0、`default-features = false, features = ["std","parse","serde"]`) を作業用のプロジェクトで試した: `text.parse::<toml::Table>()`が動き、`Value::Datetime`を`package.when`でも`a.b[0].c`でも見つけ、TOML 1.1の複数行のインラインの表を読み、構文の誤りは「TOML parse error at line 2, column 8」と抜き出しを出し、キーは並べた順に回る。依存は`serde_core`、`serde_spanned`、`toml_datetime`、`toml_parser`、`winnow`で、どれもMITかApache-2.0である。`flake.nix:165-167`は`cargoLock.lockFile`を使うので、crates.ioのcrateを足してもハッシュは要らない
@@ -323,9 +323,9 @@
 
 **機械的な追随 (期待値はバイトごとに同じ):**
 
-- **MF-4** (M-1、M-2): どのテストの`ModuleSource::read`の形も、`Session::load(p, t, s)`を`Session::load(&Request::file(p, t), s)`にすること (約34か所)、`load_session`の呼び出しの`ImportCache`と`cache`の引数、テストの`ModuleOrigin::User`を`Package(PackageId::ROOT)`にすること
+- **MF-4** (M-1、M-2): どのテストの`ModuleSource::read`の形も、`Session::load(p, t, s)`を`Session::load(&Request::file(p, t), s)`にすること (約37か所。`Session::load`が20、`load_with_std`が1、`eml_hir::load`の直接の呼び出しが約17)、`load_session`の呼び出しの`ImportCache`と`cache`の引数、テストの`ModuleOrigin::User`を`Package(PackageId::ROOT)`にすること
 - **MF-5** (M-1): `crates/eml_hir/tests/session.rs`の`the_import_cache_keeps_the_first_text`と`a_module_that_cannot_be_read_is_not_cached`は、重ねを`ImportCache::over`で作り`read_modules`を読む。確かめることは同じである
-- **MF-6** (M-3): `.entry()`と`program.entry`を`Option`にすること (約23のテストの箇所)
+- **MF-6** (M-3): `.entry()`と`program.entry`を`Option`にすること (約37のテストの箇所。うち19は`def_map.rs`の`map.resolver(map.entry())`)
 - **MF-7** (MR-N1): どのテストの`Package`のリテラルにも`unsafe_ok: false`
 - **MF-8** (RT-1): 移動と改名
 
@@ -350,7 +350,7 @@
   - `crates/eml_hir/src/load.rs`: `ImportCache`は`ModulePath`で引くまま`over()`を持つ。読み込みの段の`cache`と`read`の欄、`read_user`、`remember`を消す。`load_session`は`cache`を受け取らない
   - `crates/eml_cli/src/lib.rs`: キャッシュのない`Session::load_session`。`Session::read_modules()`は`(&ModulePath, &str)`を返す
   - `crates/eml_cli/src/repl.rs`: キャッシュを持ち、`cache.over(&*self.source)`を渡し、`read_modules()`から広げる
-  - 呼び出し元: `crates/eml_types/src/lib.rs:406-459`、`crates/eml_test_support/src/lib.rs:247-253`、`crates/eml_hir/tests/session.rs`
+  - 呼び出し元: `crates/eml_types/src/lib.rs:406-459`、`crates/eml_test_support/src/lib.rs:255`、`crates/eml_hir/tests/session.rs`
   - spec: modules.mdの「REPL のセッション」(重ねの文)、architecture.mdの「CLI と lib API」
 - 完了の条件:
   - `git grep -n "read_user\|fn remember" crates/eml_hir/src` → 何も出ない
@@ -432,7 +432,7 @@
 
 - 対象:
   - `DisplayNames::view(place) -> NamesView<'_>`が`TypeNames` (`crates/eml_types/src/store.rs:763`) を実装し、`TypeNames`は`Cow<'_, str>`を返す。修飾した名前を見せるときだけ文を作る。ダンプは`NamesView::canonical()`で正式な名前を使う
-  - `eml_hir`と`eml_types`の診断の組み立て (約31か所) に場所を通す。場所は主なラベルを持つモジュールで、ファイルのない診断とREPLの出力はエントリの場所を使う
+  - `eml_hir`と`eml_types`の診断の組み立てのうち表示の名前を使うものに場所を通す (`Diagnostic::`の行は`eml_hir/src`に86、`eml_types/src`に57)。場所は主なラベルを持つモジュールで、ファイルのない診断とREPLの出力はエントリの場所を使う
   - `spell(M, place)`の表は付録`guidelines.md`のD-3。修飾は1回の実行で1度決め、修飾子の文は`spell(定義元, 場所)`である
   - spec: modules.mdの表示の規則とSC-7の範囲
 - 完了の条件 (プロセスの中のテスト、`MemoryPackages`):
@@ -446,7 +446,7 @@
 - 対象:
   - 根の`Cargo.toml`の`[workspace.dependencies] toml`と`crates/eml_cli/Cargo.toml`
   - `crates/eml_cli/src/package/{mod.rs,manifest.rs}` (D-21)。依存の項目のスキーマは`path` (文字列、必須)、`package` (文字列、任意)、`unsafe` (真偽値、任意、既定false) で、どのmanifestの両方の表でも`DepEntry { path, package, unsafe_ok }`に読む
-  - `eml_syntax::is_keyword`: 非公開の`lexer::keyword` (`crates/eml_syntax/src/lexer/mod.rs:651`) を包み、`forall`を足す
+  - `eml_syntax::is_keyword`: 非公開の`lexer::keyword` (`crates/eml_syntax/src/lexer/mod.rs:651`) を包む (`forall`はもう含む)
   - `nix/crate-patterns.sh`: TOOLに`toml|toml_parser|toml_datetime|serde_spanned|winnow`を足す。`cargo tree -p eml_cli -e normal -i serde_core`が`toml`を`eml`へのただ1つの道と示すなら`serde_core`も足す
   - `bash nix/third-party-licenses.sh`で`THIRD-PARTY-LICENSES.md`を作り直す。flakeは変えない
   - spec: architecture.mdの「外部 crate」、modules.mdの新しい節「manifest」(`unsafe`のフィールドを含む。どのmanifestでも検査し、根のmanifestでだけ効き、許すものはdeclarations.mdの「`unsafe`の許し」を引く)
@@ -530,8 +530,8 @@
   - `.config/nextest.toml`: 2つのフィルタとコメント
   - `bench/compile/gen.sh:105-106`、`bench/compile.sh:22`
   - testing.md: 新しい節「パッケージのテスト」、「性能のテスト」(:906、:936)、「UI テスト」(ignoreの印を断ること)、「よく使うコマンド」(`cargo nextest run -p eml_cli --test integration --run-ignored only -E 'test(/^runner::/)'`)
-  - benchmarks.md:92-116 (「小さなコンパイラ」) と:429
-  - docs/implementation/architecture.mdのリポジトリの木の`bench/compiler`の行 (`src/`、`tests/`、`eml.toml`)
+  - benchmarks.md:92-116 (「小さなコンパイラ」)、:429、:467 (`bench_compiler::`を名指す)
+  - docs/implementation/architecture.mdのリポジトリの木 (68行目の`bench/`の行): `bench/compiler`がパッケージ (`eml.toml`、`src/`、`tests/`) であることを書く
   - PF-5、PF-6、MF-8
 - 完了の条件:
   - `cargo nextest run --profile timing -j 1 -p eml_cli --test integration -E 'test(/^runner::/)'` → 通る
@@ -559,7 +559,7 @@ MR-0からの差分を、新しいOpusが付録`guidelines.md`のD-2〜D-7、D-9
    - 門を外れたら閉じない
 3. docs/implementation/status.md: 付録`docs-future.md`の5の表
 4. docs/implementation/architecture.md: crateの中身 (`eml_cli::package`、`eml_hir::package`)、`toml`の外部crate、リポジトリの木を確かめる (M-2、M-4、M-5、RT-1で書いたもの)
-5. docs/future/selfhost.md: 付録`docs-future.md`の5 (315の箇条を消す)。「その後の項目」の、この段を名指す「…まで」の条件を書き直す
+5. docs/future/selfhost.md: 付録`docs-future.md`の5 (316の箇条を消す)。「その後の項目」の、この段を名指す「…まで」の条件を書き直す
 6. docs/future/roadmap.md: 付録`docs-future.md`の5 (`module-root`の項目を消し、ほかの項目の前提から`module-root`を除き、既定の最初の段を10のQ-19の段にし、`spec-groups`の項目を許しの文にする)。docs/future/ffi.md:19の表の行1も同じ5のとおりに直す
 7. docs/overview.md: 付録`docs-future.md`の5 (89行目のパッケージの文、90行目の`extern "C"`の文)。docs/README.mdの「文書の地図」の「内容」の欄で、modules.md (パッケージ、manifest、ライブラリの検査)、declarations.md (「`unsafe`の許し」)、testing.md (「パッケージのテスト」) の変わった所だけを直す
 8. `CLAUDE.md`: M-5とM-7で`--manifest`を足した。Topicsの表に行「Packages (manifest, discovery, path dependencies, the `unsafe` permission) | docs/spec/modules.mdの「パッケージ」「manifest」「manifestの探し方」「ライブラリの検査」, docs/spec/declarations.mdの「`unsafe`の許し」, docs/implementation/testing.mdの「パッケージのテスト」」を足す。Architectureの不変条件に1項を足す: フロントエンド (`eml_hir`) はファイルシステムにもmanifestにも触れず、`eml_cli::package`がそれを持つ。`unsafe_ok`をtrueにするのは`package/graph.rs`だけである (docs/spec/modules.mdの「モジュール」と「パッケージ」)。CLAUDE.mdは英語で書く
