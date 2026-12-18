@@ -370,12 +370,12 @@
   git add -u
   ```
 
-  計画のときは345のファイルの6,185行が変わった。そのうちdocs/futureは7つのファイルの111行 (42行は引用) で、SP-Rが改名の文でない`Std.X`を足していなければこの数は変わらない。`bench/compiler.sh:321-322`のawkの`Std\.`も含む
+  計画のときは345のファイルの6,185行が変わった。そのうちdocs/futureは7つのファイルの111行 (42行は引用) で、SP-Rが`ffi-core`の項目に`Std.Unsafe`と`Std.Ffi`を足したので112行になる。`bench/compiler.sh:321-322`のawkの`Std\.`も含む
 - 実装者に任せること: 名前の書式を作る箇所の直し方
 - 完了の条件 (`BASE=7887db98`):
   - SP-2のコマンドを`--check`と最後の除外の一覧で流す → 0で終わる
   - ``git grep -nE "(^|[^A-Za-z0-9_.'])Std(\.|\\\\\.)[A-Z(]" | grep -v 'import Std\.' | grep -vE '^docs/(reports|plans|briefs|future)/'`` → 次だけ: `std_full_qualifier.em`、`std_without_import.em`、`qualifier_needs_an_import.repl`とそれらのスナップショットのソースと写しの行、除外した行。コミットのメッセージに挙げる (道具の直後、手の直しの前は`std/Http.em:46`を含む13行だった)
-  - ``git grep -nE "(^|[^A-Za-z0-9_.'])Std\.[A-Z]" -- docs/future | grep -v 'import Std\.'`` → 新しい名前`std.X`も書いた行 (`std-prefix`の項目) だけ
+  - ``git grep -nE "(^|[^A-Za-z0-9_.'])Std\.[A-Z]" -- docs/future | grep -v 'import Std\.'`` → 何も出ない (`std-prefix`の項目の`Std.`は`import Std.Fs`だけなので、`grep -v`が落とす)
   - `grep -c 'import Std\.Fs' docs/future/roadmap.md` → `1`
   - `git diff -U0 HEAD~1 HEAD -- docs/future`の取り除いたどの行も、`Std.`を`std.`にすると、加えた行に等しい
   - externの行の名前の集合が古い集合を改名したものである:
