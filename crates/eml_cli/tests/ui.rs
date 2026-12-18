@@ -75,7 +75,7 @@ pub(super) enum Entry {
 }
 
 /// 置き場所の規則を確かめて、`.em` の役割を決める。成功や失敗の確かめより先に呼び、置き場所の誤りを先に伝える。
-/// 接尾辞は最上位のディレクトリからの相対パス (`basics/hello.em`。ディレクトリのテストは `names/import_cycle`) にする。
+/// 接尾辞は最上位のディレクトリからの相対パス (`basics/hello.em`。ディレクトリのテストは`modules/cycle`) にする。
 /// 名前がテストの置き場所だけで決まり、ほかのテストを足しても変わらないため。
 pub(super) fn classify(path: &Path, top: &str) -> Entry {
     let top_dir = ui_root().join(top);

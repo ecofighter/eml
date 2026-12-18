@@ -628,14 +628,23 @@ fn a_std_name_defined_by_a_user_module_is_qualified_by_the_canonical_name() {
     );
 }
 
-/// `M0` が `M1` を、`M1` が `M2` を import する、`self.0` 個のモジュールの鎖。
-struct Chain(usize);
+/// `M0`が`M1`を、`M1`が`M2`をimportする、`length`個のモジュールの鎖。`back`なら最後のモジュールが`X.Back`
+/// をimportし、`X.Back`が`M0`をimportして、鎖がトップレベルとディレクトリ`X`にまたがる1つの循環になる。
+struct Chain {
+    length: usize,
+    back: bool,
+}
 
 impl eml_hir::ModuleSource for Chain {
     fn read(&self, path: &eml_hir::ModulePath) -> Result<String, eml_hir::ReadError> {
+        if path.dotted() == "X.Back" {
+            return Ok("import M0\n".to_string());
+        }
         let index: usize = path.dotted()[1..].parse().expect("a module of the chain");
-        Ok(if index + 1 < self.0 {
+        Ok(if index + 1 < self.length {
             format!("import M{}\n", index + 1)
+        } else if self.back {
+            "import X.Back\n".to_string()
         } else {
             String::new()
         })
@@ -645,10 +654,29 @@ impl eml_hir::ModuleSource for Chain {
 #[test]
 fn a_long_import_chain_does_not_overflow_the_stack() {
     // 循環の検査を再帰で深さ優先にたどると、鎖の長さだけスタックを使う
-    let (loaded, diagnostics) = eml_hir::load("test.em", "import M0\n", &Chain(100_000));
+    let chain = Chain {
+        length: 100_000,
+        back: false,
+    };
+    let (loaded, diagnostics) = eml_hir::load("test.em", "import M0\n", &chain);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let (_, diagnostics) = eml_hir::def_map(&loaded);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn a_long_import_cycle_across_directories_is_reported_in_linear_time() {
+    // 成分を求めること、循環の道を探すこと、報告を組むことは、どれも1回たどるだけである。どれかがモジュールの数の
+    // 2乗になると、この鎖で1秒を超える
+    let chain = Chain {
+        length: 30_000,
+        back: true,
+    };
+    let (loaded, diagnostics) = eml_hir::load("test.em", "import M0\n", &chain);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let (_, diagnostics) = eml_hir::def_map(&loaded);
+    let codes: Vec<String> = diagnostics.iter().map(|d| d.code.to_string()).collect();
+    assert_eq!(codes, ["E1027"]);
 }
 
 #[test]

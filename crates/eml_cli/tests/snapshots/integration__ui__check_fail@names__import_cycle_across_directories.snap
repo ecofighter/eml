@@ -1,0 +1,16 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/names/import_cycle_across_directories/main.em
+---
+[E1027] Error: importing `Types.Infer` makes an import cycle across directories
+   ╭─[ check-fail/names/import_cycle_across_directories/Hir/Lower.em:1:1 ]
+   │
+ 1 │ import Types.Infer
+   │ ─────────┬────────  
+   │          ╰────────── this import goes from directory `Hir` to directory `Types`
+   │ 
+   │ Help: modules that import each other must lie in one directory; move them into one directory, or move what both use out of the cycle
+   │ 
+   │ Note: the cycle is `Hir.Lower` -> `Types.Infer` -> `Types.Unify` -> `Hir.Lower`
+───╯

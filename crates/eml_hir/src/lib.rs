@@ -1,5 +1,6 @@
 //! CST から HIR への変換と名前解決 (docs/implementation/architecture.md の「`eml_hir` で行う脱糖と検査」)。
 
+mod cycles;
 mod def_map;
 mod eval;
 mod hir;
@@ -140,4 +141,5 @@ pub mod codes {
     pub const INVALID_LINK: ErrorCode = ErrorCode(1060);
     pub const INVALID_C_SYMBOL: ErrorCode = ErrorCode(1061);
     pub const OR_PATTERN_BINDINGS: ErrorCode = ErrorCode(1062);
+    pub const SELF_IMPORT: ErrorCode = ErrorCode(1063);
 }

@@ -235,7 +235,7 @@ pub struct DefMap {
 
 /// モジュール 0 を Prelude として読む。エントリは `Loaded::entry` のファイルのモジュールである。値と型の名前空間の重複
 /// (E1003)、fixity の重複 (E1021)、このモジュールにない演算子の fixity (E1022)、import の並びの名前 (E1001、E1002、
-/// E1029)、import の循環 (E1027) を出す。
+/// E1029)、importの循環 (E1027)、自分をimportするモジュール (E1063) を出す。
 pub fn def_map(loaded: &Loaded) -> (DefMap, Vec<Diagnostic>) {
     let modules = &loaded.modules;
     let entry = modules
@@ -261,7 +261,7 @@ pub fn def_map(loaded: &Loaded) -> (DefMap, Vec<Diagnostic>) {
     for (scope, imports) in scopes.iter_mut().zip(imports) {
         scope.imports = imports;
     }
-    check_cycles(modules, &mut diagnostics);
+    crate::cycles::check_cycles(modules, &mut diagnostics);
     let lang = lang_items(&scopes);
     let externs = extern_index(&scopes);
     let unit = externs
@@ -290,77 +290,6 @@ pub fn def_map(loaded: &Loaded) -> (DefMap, Vec<Diagnostic>) {
         },
         diagnostics,
     )
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Visit {
-    New,
-    Open,
-    Done,
-}
-
-/// import の循環 (E1027)。モジュールの番号の順に、import を宣言の順に深さ優先でたどり、たどっている途中のモジュールに
-/// 戻る import を、循環を閉じる import として報告する。報告した後も名前解決を続ける
-/// (docs/implementation/architecture.md の「名前解決の回復」)。import の鎖がいくら長くてもスタックを使い切らないよう、
-/// 再帰せずに自前のスタックでたどる。
-fn check_cycles(modules: &[LoadedModule], diagnostics: &mut Vec<Diagnostic>) {
-    let mut state = vec![Visit::New; modules.len()];
-    // たどっている途中のモジュールと、次に見る import の番号。モジュールの並びが循環の経路になる
-    let mut path: Vec<(usize, usize)> = Vec::new();
-    for start in 0..modules.len() {
-        if state[start] != Visit::New {
-            continue;
-        }
-        state[start] = Visit::Open;
-        path.push((start, 0));
-        while let Some(top) = path.last_mut() {
-            let (module, next) = *top;
-            top.1 += 1;
-            let loaded = &modules[module];
-            let (Some(import), Some(&target)) =
-                (loaded.tree.imports.get(next), loaded.targets.get(next))
-            else {
-                path.pop();
-                state[module] = Visit::Done;
-                continue;
-            };
-            let ImportTarget::Module(target) = target else {
-                continue;
-            };
-            let target = index(target);
-            match state[target] {
-                Visit::New => {
-                    state[target] = Visit::Open;
-                    path.push((target, 0));
-                }
-                Visit::Open => {
-                    let start = path
-                        .iter()
-                        .position(|&(open, _)| open == target)
-                        .expect("an open module is on the path");
-                    let cycle: Vec<String> = path[start..]
-                        .iter()
-                        .map(|&(m, _)| m)
-                        .chain([target])
-                        .map(|m| format!("`{}`", modules[m].name))
-                        .collect();
-                    diagnostics.push(
-                        Diagnostic::error(
-                            codes::IMPORT_CYCLE,
-                            format!("importing `{}` makes an import cycle", modules[target].name),
-                            Label::new(
-                                loaded.tree.file,
-                                import.range,
-                                "this import closes the cycle",
-                            ),
-                        )
-                        .with_note(format!("the cycle is {}", cycle.join(" -> "))),
-                    );
-                }
-                Visit::Done => {}
-            }
-        }
-    }
 }
 
 /// 読み込みの段の番号のモジュールの ID。`lower` もモジュールを同じ順に置く。

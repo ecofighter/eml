@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/names/self_import/main.em
+---
+[E1063] Error: module `A` imports itself
+   ╭─[ check-fail/names/self_import/A.em:1:1 ]
+   │
+ 1 │ import A
+   │ ────┬───  
+   │     ╰───── this import names its own module
+   │ 
+   │ Help: remove this import, and refer to the module's own names unqualified
+───╯

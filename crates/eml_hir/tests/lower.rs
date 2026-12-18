@@ -419,28 +419,125 @@ fn modules_other_than_the_prelude_are_printed_in_order() {
 }
 
 #[test]
-fn an_import_cycle_is_reported_at_the_import_that_closes_it() {
-    // 循環を報告した後も名前解決を続けるので、エントリの未定義の名前も報告する
+fn an_import_cycle_in_one_directory_is_allowed() {
+    // トップレベルのモジュールも、`Lay`の下のモジュールも、それぞれ1つのディレクトリにある
+    // (docs/spec/modules.mdの「import の循環」)
     let modules = [
-        ("A.em", "import B\n\npub a : Int\na = 1"),
+        ("A.em", "import B\n\npub a : Int\na = B.b"),
         ("B.em", "import A\n\npub b : Int\nb = 2"),
+        ("Lay/C.em", "import Lay.D\n\npub c : Int\nc = D.d"),
+        ("Lay/D.em", "import Lay.C\n\npub d : Int\nd = 3"),
     ];
-    insta::assert_snapshot!(module_report("import A\n\nmain : Unit -> Unit\nmain () = nope", &modules), @r"
-    E1001 test.em 4:11 cannot find value `nope`
-      test.em 4:11 not found in this scope
-    E1027 B.em 1:1 importing `A` makes an import cycle
-      B.em 1:1 this import closes the cycle
-      note: the cycle is `A` -> `B` -> `A`
+    insta::assert_snapshot!(module_report("import A\nimport Lay.C\n\nmain : Unit -> Unit\nmain () = nope", &modules), @"
+    E1001 test.em 5:11 cannot find value `nope`
+      test.em 5:11 not found in this scope
     ");
 }
 
 #[test]
-fn a_module_importing_itself_is_a_cycle() {
+fn an_import_cycle_across_directories_is_reported_once() {
+    // 1つの強連結成分が3つのディレクトリにまたがっても、報告は1つで、プログラムの順で最初にまたぐimportを指す。
+    // 報告した後も名前解決を続ける
+    let modules = [
+        ("X/A.em", "import X.B\nimport Z.C\n\npub a : Int\na = nope"),
+        ("X/B.em", "import Y.D\n\npub b : Int\nb = 1"),
+        ("Y/D.em", "import X.A\n\npub d : Int\nd = 1"),
+        ("Z/C.em", "import X.A\n\npub c : Int\nc = oops"),
+    ];
+    insta::assert_snapshot!(module_report("import X.A\n\nf : Int\nf = 1", &modules), @"
+    E1027 X/A.em 2:1 importing `Z.C` makes an import cycle across directories
+      X/A.em 2:1 this import goes from directory `X` to directory `Z`
+      note: the cycle is `X.A` -> `Z.C` -> `X.A`
+      help: modules that import each other must lie in one directory; move them into one directory, or move what both use out of the cycle
+    E1001 X/A.em 5:5 cannot find value `nope`
+      X/A.em 5:5 not found in this scope
+    E1001 Z/C.em 4:5 cannot find value `oops`
+      Z/C.em 4:5 not found in this scope
+    ");
+}
+
+#[test]
+fn a_parent_and_its_child_lie_in_different_directories() {
+    let modules = [
+        ("Format.em", "import Format.Json\n\npub a : Int\na = 1"),
+        ("Format/Json.em", "import Format\n\npub b : Int\nb = 2"),
+    ];
+    insta::assert_snapshot!(module_report("import Format\n\nf : Int\nf = 1", &modules), @"
+    E1027 Format.em 1:1 importing `Format.Json` makes an import cycle across directories
+      Format.em 1:1 this import goes from the top level to directory `Format`
+      note: the cycle is `Format` -> `Format.Json` -> `Format`
+      help: move what `Format.Json` uses from `Format` into a new module under `Format`, or make `Format` stop importing `Format.Json` and let callers import `Format.Json` directly
+    ");
+}
+
+#[test]
+fn a_child_importing_its_parent_gets_the_same_help() {
+    // 子のほうが番号が小さいと、主なimportは子から親へのimportになる
+    let modules = [
+        ("Format.em", "import Format.Json\n\npub a : Int\na = 1"),
+        ("Format/Json.em", "import Format\n\npub b : Int\nb = 2"),
+    ];
+    insta::assert_snapshot!(module_report("import Format.Json\n\nf : Int\nf = 1", &modules), @"
+    E1027 Format/Json.em 1:1 importing `Format` makes an import cycle across directories
+      Format/Json.em 1:1 this import goes from directory `Format` to the top level
+      note: the cycle is `Format.Json` -> `Format` -> `Format.Json`
+      help: move what `Format.Json` uses from `Format` into a new module under `Format`, or make `Format` stop importing `Format.Json` and let callers import `Format.Json` directly
+    ");
+}
+
+#[test]
+fn a_parent_and_its_child_away_from_the_reported_import_get_the_general_help() {
+    // helpは主なimportの2つのモジュールだけで決める
+    let modules = [
+        ("X/A.em", "import Format\n\npub a : Int\na = 1"),
+        ("Format.em", "import Format.Json\n\npub f : Int\nf = 1"),
+        ("Format/Json.em", "import X.A\n\npub j : Int\nj = 1"),
+    ];
+    insta::assert_snapshot!(module_report("import X.A\n\nf : Int\nf = 1", &modules), @"
+    E1027 X/A.em 1:1 importing `Format` makes an import cycle across directories
+      X/A.em 1:1 this import goes from directory `X` to the top level
+      note: the cycle is `X.A` -> `Format` -> `Format.Json` -> `X.A`
+      help: modules that import each other must lie in one directory; move them into one directory, or move what both use out of the cycle
+    ");
+}
+
+#[test]
+fn two_cycles_across_directories_are_reported_separately() {
+    let modules = [
+        ("X/A.em", "import Y.B\n\npub a : Int\na = 1"),
+        ("Y/B.em", "import X.A\n\npub b : Int\nb = 1"),
+        ("P/C.em", "import Q.D\n\npub c : Int\nc = 1"),
+        ("Q/D.em", "import P.C\n\npub d : Int\nd = 1"),
+    ];
+    insta::assert_snapshot!(module_report("import X.A\nimport P.C\n\nf : Int\nf = 1", &modules), @"
+    E1027 X/A.em 1:1 importing `Y.B` makes an import cycle across directories
+      X/A.em 1:1 this import goes from directory `X` to directory `Y`
+      note: the cycle is `X.A` -> `Y.B` -> `X.A`
+      help: modules that import each other must lie in one directory; move them into one directory, or move what both use out of the cycle
+    E1027 P/C.em 1:1 importing `Q.D` makes an import cycle across directories
+      P/C.em 1:1 this import goes from directory `P` to directory `Q`
+      note: the cycle is `P.C` -> `Q.D` -> `P.C`
+      help: modules that import each other must lie in one directory; move them into one directory, or move what both use out of the cycle
+    ");
+}
+
+#[test]
+fn leaving_a_directory_and_coming_back_is_not_a_cycle() {
+    let modules = [
+        ("X/A.em", "import Y.B\n\npub a : Int\na = 1"),
+        ("Y/B.em", "import X.C\n\npub b : Int\nb = 1"),
+        ("X/C.em", "pub c : Int\nc = 1"),
+    ];
+    insta::assert_snapshot!(module_report("import X.A\n\nf : Int\nf = 1", &modules), @"");
+}
+
+#[test]
+fn a_module_importing_itself_is_an_error() {
     let modules = [("A.em", "import A\n\npub a : Int\na = 1")];
-    insta::assert_snapshot!(module_report("import A\n\nf : Int\nf = 1", &modules), @r"
-    E1027 A.em 1:1 importing `A` makes an import cycle
-      A.em 1:1 this import closes the cycle
-      note: the cycle is `A` -> `A`
+    insta::assert_snapshot!(module_report("import A\n\nf : Int\nf = 1", &modules), @"
+    E1063 A.em 1:1 module `A` imports itself
+      A.em 1:1 this import names its own module
+      help: remove this import, and refer to the module's own names unqualified
     ");
 }
 

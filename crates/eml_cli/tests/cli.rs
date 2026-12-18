@@ -243,7 +243,7 @@ fn modules_are_read_from_the_entry_directory() {
 #[test]
 fn a_miscased_entry_path_is_still_the_entry() {
     // 大文字小文字を区別しないファイルシステムでは `t/server.em` で `t/Server.em` を開ける。そのときも依存先の
-    // `import Server` はエントリを指す E1030 で、エントリを2回読んだ循環 (E1027) にしない (docs/spec/modules.md の「モジュール」)
+    // `import Server`はエントリを指すE1030で、エントリをモジュール`Server`として2回読まない (docs/spec/modules.mdの「モジュール」)
     let dir = temp_project(
         "cli-entry-case",
         &[
@@ -260,7 +260,6 @@ fn a_miscased_entry_path_is_still_the_entry() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert_eq!(stderr.matches("[E1030]").count(), 1, "{stderr}");
-    assert!(!stderr.contains("[E1027]"), "{stderr}");
     assert!(stderr.contains("t/Server.em"), "{stderr}");
 }
 
