@@ -14,7 +14,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [spec/declarations.md](spec/declarations.md) | 規範 | シグネチャと等式、`data` と `type`、`effect`、`extern` と `extern "C"` (型の対応と宣言する側の約束)、fixity と標準の演算子表、クラスと instance と `deriving`、Prelude のクラス、`pub` |
 | [spec/expressions.md](spec/expressions.md) | 規範 | 式と脱糖 (`let`、ラムダ、`if`、`match`、演算子の列、セクション、`use`、handler の構文)、ローカル関数、リスト、レコード、補間、コマンドリテラル、`var`、並行処理、型の明示 |
 | [spec/records.md](spec/records.md) | 規範 | 直積型とレコード (タプルと Unit を含む) |
-| [spec/modules.md](spec/modules.md) | 規範 | モジュール、import、標準ライブラリ、名前の解決、名前空間、instance の一貫性、公開の範囲、REPL のセッション |
+| [spec/modules.md](spec/modules.md) | 規範 | モジュール、import、importの循環、標準ライブラリ、名前の解決、名前空間、instance の一貫性、公開の範囲、REPL のセッション |
 | [spec/repl.md](spec/repl.md) | 規範 | REPL の端末: `eml repl` のコマンド、行のまとめ方、結果の表示、割り込み |
 | [spec/stdlib.md](spec/stdlib.md) | 規範 | 標準ライブラリ: スクリプトの起動、externの境界、`List`、`String`、`Env`、ハンドル、`Stdin`、`Stdout`と`Stderr`、`FileIn`、`FileOut`、`Fs`、`Proc`、エフェクトのモジュール (`Yield`、`Fail`、`State`、`Iter`)、実行時エラー、`Prelude`、`try_io`、`try_panic`、`exit`、`for`と`while`、`Std.Float`、`Std.Char`、`Std.Byte`、`Bytes`、`Std.Array`、`Std.MutArray`、`Std.UnboxedArray`、`Std.MutUnboxedArray`、`Std.Map`、`Std.Set`、`Std.Par`、`Std.Async` (タスクの上限、取り消し、時間、`compute`を含む)、`Std.Chan`、`Std.Atomic`、`Std.Heap`、`Std.Net`、`Std.Tls`、`Std.Http`、`Std.Signal`、`Std.Stream`、`Std.Exec`、`Std.Test` |
 | [spec/types.md](spec/types.md) | 規範 | Kind、関数型、型推論、型クラスの制約、数の型、フィールドの解決、`var`の変数 (範囲の外へ出る閉包を含む)、操作の型変数の範囲、`run_heap`の適用、REPLの入力 |
