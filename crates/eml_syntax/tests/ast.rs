@@ -551,7 +551,7 @@ fn a_public_fixity_still_has_its_associativity() {
 
 #[test]
 fn deriving_lists_its_classes() {
-    let file = source("data T = | A deriving (Eq, Std.Show)\ndata U = | B deriving Ord");
+    let file = source("data T = | A deriving (Eq, Prelude.Show)\ndata U = | B deriving Ord");
     let derived: Vec<Vec<Vec<String>>> = file
         .items()
         .map(|item| {
@@ -571,7 +571,7 @@ fn deriving_lists_its_classes() {
         [
             vec![
                 vec!["Eq".to_string()],
-                vec!["Std".to_string(), "Show".to_string()]
+                vec!["Prelude".to_string(), "Show".to_string()]
             ],
             vec![vec!["Ord".to_string()]],
         ]

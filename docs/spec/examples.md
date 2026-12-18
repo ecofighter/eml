@@ -119,7 +119,6 @@ counter () =
 
 ```haskell
 import std.Env
-import Option
 import std.Proc
 
 effect Ask where
@@ -128,7 +127,10 @@ effect Ask where
 with_env : (Unit -> <Ask, IO | e> a) -> <IO | e> a
 with_env action =
   handle action () with
-    | fn ask key -> Option.default "" (Env.get key)
+    | fn ask key ->
+      match Env.get key with
+        | Some value -> value
+        | None -> ""
 
 deploy : List String -> <Ask, Fail, IO> Unit
 deploy files =

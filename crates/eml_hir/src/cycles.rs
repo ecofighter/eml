@@ -8,6 +8,7 @@ use eml_diagnostics::{Diagnostic, Label};
 use crate::codes;
 use crate::def_map::index;
 use crate::load::{ImportTarget, LoadedModule};
+use crate::program::spell;
 
 /// まだ番号を振っていないことを表す値。
 const NONE: usize = usize::MAX;
@@ -153,7 +154,10 @@ pub(crate) fn check_cycles(modules: &[LoadedModule], diagnostics: &mut Vec<Diagn
                 diagnostics.push(
                     Diagnostic::error(
                         codes::SELF_IMPORT,
-                        format!("module `{}` imports itself", loaded.name),
+                        format!(
+                            "module `{}` imports itself",
+                            spell(&loaded.name, loaded.origin, loaded.origin)
+                        ),
                         Label::new(
                             loaded.tree.file,
                             loaded.tree.imports[import].range,
@@ -171,9 +175,12 @@ pub(crate) fn check_cycles(modules: &[LoadedModule], diagnostics: &mut Vec<Diagn
     let mut reported = vec![false; modules.len()];
     let mut previous = vec![NONE; modules.len()];
     for (module, loaded) in modules.iter().enumerate() {
-        let here = directory(&loaded.name);
+        // 名前とディレクトリは、importするモジュールから見た綴りで書く (docs/spec/modules.mdの「名前の解決」)。1つの
+        // パッケージの中では、前置きを外しても2つのディレクトリが等しいかは変わらない
+        let spelled = |m: usize| spell(&modules[m].name, modules[m].origin, loaded.origin);
+        let here = directory(spelled(module));
         for (import, target) in edges(modules, module) {
-            let there = directory(&modules[target].name);
+            let there = directory(spelled(target));
             if component[target] != component[module]
                 || here == there
                 || reported[component[module]]
@@ -186,10 +193,10 @@ pub(crate) fn check_cycles(modules: &[LoadedModule], diagnostics: &mut Vec<Diagn
             let cycle: Vec<String> = [module]
                 .into_iter()
                 .chain(back)
-                .map(|m| format!("`{}`", modules[m].name))
+                .map(|m| format!("`{}`", spelled(m)))
                 .collect();
-            let source = loaded.name.as_str();
-            let target = modules[target].name.as_str();
+            let source = spelled(module);
+            let target = spelled(target);
             // 親と子に向けたhelpは、親から子へと子から親への2つのimportを名指す。循環がその2つのモジュールだけのとき
             // でないと、名指したimportがないことがある
             let pair = if !two_modules {

@@ -708,7 +708,7 @@ fn a_core_module_sees_only_the_core_prelude() {
     ));
     insta::assert_snapshot!(eml_test_support::short_text(lowered.files(), &lowered.diagnostics), @"
     E1001 2:8 cannot find value `println`
-    E1001 5:8 cannot find value `println` in module `core.Prelude`
+    E1001 5:8 cannot find value `println` in module `Prelude`
     ");
 }
 
@@ -958,21 +958,67 @@ fn a_constructor_operator_brings_its_public_fixity_through_type_imports() {
 }
 
 #[test]
-fn a_full_std_name_as_a_qualifier_points_to_the_short_name() {
-    let entry = "f : Int\nf = Std.FileIn.close\n\ng : Int\ng = Std.Nope.close";
-    insta::assert_snapshot!(module_report(entry, &[]), @"
-    E1031 test.em 2:5 unknown module qualifier `Std.FileIn`
-      test.em 2:5 no import gives this qualifier
-      help: a qualifier is one segment; add `import Std.FileIn` and write `FileIn.close`
-    E1031 test.em 5:5 unknown module qualifier `Std.Nope`
-      test.em 5:5 no import gives this qualifier
-    ");
-    // import を足す編集と、修飾子を短い名前に置き換える編集の2つを1つの fix にする
-    insta::assert_snapshot!(fixes(entry).join("\n"), @r#"
-    E1031 2:5 import `Std.FileIn` and write `FileIn.close`
-      1:1..1:1 "import Std.FileIn\n"
-      2:5..2:15 "FileIn"
-    "#);
+fn a_std_module_spells_the_import_help_without_the_prefix() {
+    // `std`のモジュールの中では、同じパッケージのモジュールを前置きなしで綴り、fixも前置きのないimportを挿す。助けは
+    // 読み込んでいないモジュールにも付く (docs/spec/modules.mdの「名前の解決」)
+    let std = [
+        ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
+        ("Q.em", "pub f : Int\nf = String.byte_length \"a\"\n"),
+        ("String.em", ""),
+    ];
+    let lowered = eml_test_support::lower(eml_test_support::with_std(
+        eml_hir::CORE,
+        &std,
+        "import std.Q",
+    ));
+    insta::assert_snapshot!(
+        eml_test_support::full_with_paths(lowered.files(), &lowered.diagnostics),
+        @"
+    E1031 <std>/Q.em 2:5 unknown module qualifier `String`
+      <std>/Q.em 2:5 no import gives this qualifier
+      help: add `import String` to use the standard module `String`
+    "
+    );
+    insta::assert_snapshot!(
+        eml_test_support::fixes(lowered.files(), &lowered.diagnostics),
+        @r#"
+    E1031 2:5 add `import String`
+      1:1..1:1 "import String\n"
+    "#
+    );
+}
+
+#[test]
+fn a_core_module_gets_the_import_help_only_for_core_modules() {
+    // `core`のモジュールは`std`をimportできないので、`std`のモジュールの修飾子に助けを付けない。`core`のモジュールは
+    // 前置きなしで、利用者のモジュールからは`core.`を付けて綴る (docs/spec/modules.mdの「名前の解決」)
+    let core = [
+        ("Prelude.em", eml_hir::PRELUDE_SOURCE),
+        ("A.em", "pub a : Int\na = Q.x\n\npub b : Int\nb = C.x\n"),
+        ("C.em", "pub x : Int\nx = 1\n"),
+    ];
+    let std = [
+        ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
+        ("Q.em", "pub x : Int\nx = 1\n"),
+    ];
+    let lowered = eml_test_support::lower(eml_test_support::with_std(
+        &core,
+        &std,
+        "import core.A\n\ny : Int\ny = C.x",
+    ));
+    insta::assert_snapshot!(
+        eml_test_support::full_with_paths(lowered.files(), &lowered.diagnostics),
+        @"
+    E1031 test.em 4:5 unknown module qualifier `C`
+      test.em 4:5 no import gives this qualifier
+      help: add `import core.C` to use the standard module `core.C`
+    E1031 <core>/A.em 2:5 unknown module qualifier `Q`
+      <core>/A.em 2:5 no import gives this qualifier
+    E1031 <core>/A.em 5:5 unknown module qualifier `C`
+      <core>/A.em 5:5 no import gives this qualifier
+      help: add `import C` to use the standard module `C`
+    "
+    );
 }
 
 #[test]
@@ -982,20 +1028,7 @@ fn a_short_std_qualifier_imported_under_an_alias_points_to_the_alias() {
     insta::assert_snapshot!(module_report(entry, &[]), @"
     E1031 test.em 4:5 unknown module qualifier `String`
       test.em 4:5 no import gives this qualifier
-      help: the import of `String` gives the qualifier `S`; write `S.byte_length`
-    ");
-    assert_eq!(fixes(entry), Vec::<String>::new());
-}
-
-#[test]
-fn a_full_std_qualifier_imported_under_an_alias_points_to_the_alias() {
-    // `Std.`で始めた修飾子はモジュールの名前と綴りが違うが、そのモジュールを別名でimportしていれば別名を示す
-    // (docs/spec/modules.mdの「名前の解決」)
-    let entry = "import std.String as S\n\nf : Int\nf = Std.String.byte_length \"a\"";
-    insta::assert_snapshot!(module_report(entry, &[]), @"
-    E1031 test.em 4:5 unknown module qualifier `Std.String`
-      test.em 4:5 no import gives this qualifier
-      help: the import of `Std.String` gives the qualifier `S`; write `S.byte_length`
+      help: the import of `std.String` gives the qualifier `S`; write `S.byte_length`
     ");
     assert_eq!(fixes(entry), Vec::<String>::new());
 }
@@ -1247,13 +1280,13 @@ fn an_abstract_operation_named_in_an_import_list_is_hidden() {
     let lowered = eml_test_support::lower(eml_test_support::with_std(
         eml_hir::CORE,
         &std,
-        "import Ping (ping)",
+        "import std.Ping (ping)",
     ));
     insta::assert_snapshot!(
         eml_test_support::full_with_paths(lowered.files(), &lowered.diagnostics),
         @"
-    E1058 test.em 1:14 operation `ping` of the abstract effect `Ping` is not visible outside `std.Ping`
-      test.em 1:14 hidden by `abstract`
+    E1058 test.em 1:18 operation `ping` of the abstract effect `Ping` is not visible outside `std.Ping`
+      test.em 1:18 hidden by `abstract`
       <std>/Ping.em 2:3 declared here
     "
     );

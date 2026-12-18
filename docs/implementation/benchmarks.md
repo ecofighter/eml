@@ -87,13 +87,13 @@
 
 `list.em` と `tree.em` はデータ型を自分で定義する。2つの多相な関数 (`map`、`foldl`、`size`、`fold`) では、型変数の位置の `Int` が `box` と `unbox` を通る。
 
-`bench/` のプログラムは std の `List` を `import Std.List` と書く。`bench/run.sh` と `bench/scripts.sh` は `bench/` を根にして読むので、`import List` は大文字小文字だけが違う `bench/list.em` を見つけて E1026 になり、標準ライブラリに進まない ([モジュールと名前解決](../spec/modules.md) の「標準ライブラリ」)。回数のテストはエントリのファイルだけをメモリの上の木 (`MemorySource`) から読むので、`import List` と書いても通り、この誤りに気づかない。
+`bench/`のプログラムは、stdのモジュールを`import std.List`のようにパッケージのセグメントを付けてimportする。`import std.List`は埋め込んだ`std`だけを探すので、`bench/`の根にある`list.em`には届かない ([モジュールと名前解決](../spec/modules.md)の「標準ライブラリ」)。
 
 ### 小さなコンパイラ
 
 `bench/compiler/`は、emlの部分集合を受ける小さなコンパイラである。コンパイラの大きさのemlのプログラムを、Rustの処理系がどれだけ速くコンパイルし、実行時エラーや上限に当たらずに走らせられるかを測るために置く。フェーズはどれもemlだけで書き、テストは`std.Test`で書く ([標準ライブラリ](../spec/stdlib.md)の「`std.Test`」)。`bench/`の直下のプログラムと違って、回数のテストと`bench/run.sh`は`bench/compiler/`を読まない。
 
-ファイルはどれも`bench/compiler/`の直下に置く。大文字で始まるファイルが本番のモジュールで、`test_<領域>.em`がテストのファイルである。本番のモジュールは`Std.Test`をimportせず、エントリのファイルもimportしない。本番のモジュールはstdを`import List`のように修飾なしでimportするので、`bench/compiler/`のどのファイルも、大文字小文字を除いてstdのモジュールと同じ名前を持たない。同じ名前のファイルはstdのモジュールを隠し、大文字小文字だけが違うファイルはE1026になってstdに進まない ([モジュールと名前解決](../spec/modules.md)の「標準ライブラリ」)。テストの補助は、モジュールにせずテストのファイルの中に書く。テストのファイルは`import Std.Test`と書く。どのフェーズも自分の`run_heap`を走らせ、どのフェーズのインターフェースにもヒープの型変数`h`は出ない。`h`が出るのは、フェーズが自分の`run_heap`の中で使う補助の`Buf`だけである。
+ファイルはどれも`bench/compiler/`の直下に置く。大文字で始まるファイルが本番のモジュールで、`test_<領域>.em`がテストのファイルである。本番のモジュールは`std.Test`をimportせず、エントリのファイルもimportしない。本番のモジュールはstdを`import std.List`のようにimportする。テストの補助は、モジュールにせずテストのファイルの中に書く。テストのファイルは`import std.Test`と書く。どのフェーズも自分の`run_heap`を走らせ、どのフェーズのインターフェースにもヒープの型変数`h`は出ない。`h`が出るのは、フェーズが自分の`run_heap`の中で使う補助の`Buf`だけである。
 
 | モジュール | 中身 |
 |---|---|
@@ -358,7 +358,7 @@ bench/scripts.sh
 - 表は3つある。スクリプトの表は `wc` (ログを標準入力から)、`grep -n` (約 0.5% の行が一致するパターン)、`logstat` (1行ずつ読む)、`logstat --whole` (全体を読んでから分ける)、`csv2jsonl` (3つの列を選ぶ)、`https-get` (600 MiB の本文を https で取る) の6行である。数値計算の表は、nbody、spectral-norm、mandelbrot、fannkuch-redux、ふるいの5行である。数値計算の行は、呼び手によらず`EML_WORKERS=1`でworkerを1つにして測る。3つ目の表は、大きい入力で Rust の実装と比べる (下の「C/Rust との比べ方」)
 - スクリプトの入力は、`bench/scripts/gen.py` が種類 (アクセスログか CSV) と大きさごとに、種を固定して1つずつ作る。`target/bench-scripts/` に大きさを名前に入れて置き、すでにあれば作り直さない
 - 比べる Python の実装は、スクリプトが `bench/scripts/<名前>.py`、数値計算が `bench/numeric/<名前>.py` で、Python の標準ライブラリで普通に書いたものである。速さのために手で凝ったものにはしない。数値計算の実装は、浮動小数の演算を eml の実装と同じ順で行い、ビットまで同じ結果を出す
-- `https-get`の相手は`crates/eml_tls/examples/https_server.rs`で、`127.0.0.1`で待ち受け、`bench/scripts.sh`がrunのたびに作る証明書とTLS 1.3の`TLS13_AES_256_GCM_SHA384`だけで応える。両方のクライアントが同じ暗号を使うためである。本文は番号を振った16バイトの行の列で、`Content-Length`を付け、close_notifyの後に書く側を閉じる。chunkedにしないのは、chunkの解析でなく`Net`と`Tls`の読みの道を測るためである。名前の解決を測らないよう、URLは`https://127.0.0.1:PORT/`にする。`https_server CERT_PEM_PATH KEY_PEM_PATH MIB`で呼ぶとMIB MiBの本文を返すserverになり、ポートを標準出力の1行目に出し、`bench/scripts.sh`がsignalで止めるまで動く。`eml_tls`のfixturesは固定した時刻でしか有効でなく、現実の時刻では期限切れなので、使わない。`bench/scripts.sh`は、この行のrunのたびに、PATHの`openssl`で2日有効のCAとleafを一時ディレクトリに作る。leafはSANに`IP:127.0.0.1`を持ち、CAとleafにsubject key identifierを、leafにauthority key identifierを付ける (なければPython 3.14の既定のcontextが鎖を拒む)。CAはemlとPythonのCAに、leafと鍵はserverに渡す。`bench/scripts.sh`はserverを組んで裏で起こし、比べと6回の計測で使い、最後に止めて一時ディレクトリを消す。serverのCPU時間を標準エラーに出す。両方の実装は状態、本文の長さ、最後の行を出す。emlの実装は`bench/scripts/https_get.em`にある。UIテストはテストのdriverで動き、本物のソケットに届かないためである。`bench/scripts/`には、stdのモジュールと大文字小文字を除いて同じ名前の`.em`を置かない。置くと`import Http`などがそのファイルを見つけてE1026になる (上の`bench/list.em`と同じ)。目標はほかの行と同じくPythonの1.5倍以下で、CIに上限は置かない
+- `https-get`の相手は`crates/eml_tls/examples/https_server.rs`で、`127.0.0.1`で待ち受け、`bench/scripts.sh`がrunのたびに作る証明書とTLS 1.3の`TLS13_AES_256_GCM_SHA384`だけで応える。両方のクライアントが同じ暗号を使うためである。本文は番号を振った16バイトの行の列で、`Content-Length`を付け、close_notifyの後に書く側を閉じる。chunkedにしないのは、chunkの解析でなく`Net`と`Tls`の読みの道を測るためである。名前の解決を測らないよう、URLは`https://127.0.0.1:PORT/`にする。`https_server CERT_PEM_PATH KEY_PEM_PATH MIB`で呼ぶとMIB MiBの本文を返すserverになり、ポートを標準出力の1行目に出し、`bench/scripts.sh`がsignalで止めるまで動く。`eml_tls`のfixturesは固定した時刻でしか有効でなく、現実の時刻では期限切れなので、使わない。`bench/scripts.sh`は、この行のrunのたびに、PATHの`openssl`で2日有効のCAとleafを一時ディレクトリに作る。leafはSANに`IP:127.0.0.1`を持ち、CAとleafにsubject key identifierを、leafにauthority key identifierを付ける (なければPython 3.14の既定のcontextが鎖を拒む)。CAはemlとPythonのCAに、leafと鍵はserverに渡す。`bench/scripts.sh`はserverを組んで裏で起こし、比べと6回の計測で使い、最後に止めて一時ディレクトリを消す。serverのCPU時間を標準エラーに出す。両方の実装は状態、本文の長さ、最後の行を出す。emlの実装は`bench/scripts/https_get.em`にある。UIテストはテストのdriverで動き、本物のソケットに届かないためである。目標はほかの行と同じくPythonの1.5倍以下で、CIに上限は置かない
 - `https-get`を測ったら、serverがemlの速さを抑えていないことを確かめる。標準エラーのserverのCPU時間の増分を接続の数 (8) で割り、emlの実時間の中央値の半分より短ければよい。半分以上なら、serverの書きの塊を1 MiBから大きくして測り直す。Pythonが`TLS13_AES_256_GCM_SHA384`でhandshakeできなければ、`compare.sh`が計測の前に止まる。そのときはserverの暗号を絞るのをやめ、上の箇条から暗号の文を消す
 - 各行の前に `bench/scripts/compare.sh` で、eml と Python の標準出力と終了コード (と書き出したファイル) が一致することを確かめる。一致しなければ止まる
 - releaseビルドの`eml run`と`python3 -I`を3回ずつ走らせ、flakeのGNUのtimeで測った実時間と最大の常駐メモリの中央値を出す。`bench/run.sh`と同じくLinuxでだけ動く

@@ -25,7 +25,7 @@ use crate::def_map::{
 use crate::hir::*;
 use crate::item_tree::{FunctionItem, InputItemKind, ItemTree, LinkDecl, SignatureItem};
 use crate::load::LoadedModule;
-use crate::program::{Builtin, ItemId, Items, Module, ModuleId, ModuleOrigin, Program};
+use crate::program::{ItemId, Items, Module, ModuleId, ModuleOrigin, Program, spell};
 use class::ContextScope;
 use expr::BodyLowering;
 use types::{TypeLowering, Vars};
@@ -808,24 +808,14 @@ pub(super) fn not_found(
             format!("cannot find {} `{name}`", kind.noun()),
             Label::new(file, at.range, kind.label()),
         ),
-        NameRef::Qualified { qualifier, name } => {
-            let diagnostic = not_in_module(
-                kind.code(),
-                file,
-                at.range,
-                kind.noun(),
-                name,
-                &items.qualifier_modules(qualifier),
-            );
-            let types = matches!(kind, NameKind::Type | NameKind::Effect | NameKind::Class);
-            match items.hidden_std_module(qualifier, name, types) {
-                Some(short) => diagnostic.with_help(format!(
-                    "the standard `{short}` is hidden by your module `{short}`; `import Std.{short} as {}` reaches it",
-                    &short[..1]
-                )),
-                None => diagnostic,
-            }
-        }
+        NameRef::Qualified { qualifier, name } => not_in_module(
+            kind.code(),
+            file,
+            at.range,
+            kind.noun(),
+            name,
+            &items.qualifier_modules(qualifier),
+        ),
     }
 }
 
@@ -863,9 +853,9 @@ pub(super) fn unresolved<T>(
     }
 }
 
-/// E1031。修飾子は1つのセグメントなので、パス全体を書いた `Report.Csv.parse` もここに来る。そのモジュールを別名で
-/// import していれば、使える修飾子を help で示す (docs/spec/modules.md の「import」)。import のない標準ライブラリの
-/// モジュールなら、足す import を help と fix で示す (docs/spec/modules.md の「名前の解決」)。
+/// E1031。修飾子は1つのセグメントなので、パス全体を書いた`Report.Csv.parse`もここに来る。そのモジュールを別名で
+/// importしていれば、使える修飾子をhelpで示す。importのない標準ライブラリのモジュールなら、足すimportをhelpとfixで
+/// 示す。モジュールはこのモジュールでの綴りで書く (docs/spec/modules.mdの「名前の解決」)。
 fn unknown_qualifier(
     items: &Resolver<'_>,
     file: FileId,
@@ -878,59 +868,30 @@ fn unknown_qualifier(
         format!("unknown module qualifier `{qualifier}`"),
         Label::new(file, range, "no import gives this qualifier"),
     );
-    let short = items.std_short_name_of(qualifier);
-    // モジュールの名前は`std.`で始まり、書いた修飾子 (短い名前か`Std.`で始めた形) とは綴りが違う。そのため、別名で
-    // importしたかは、短い名前から作ったモジュールの名前で引く
-    let usable = items.qualifiers_of(qualifier).first().copied().or_else(|| {
-        items
-            .qualifiers_of(&format!("{}.{}", Builtin::Std.name(), short?))
-            .first()
-            .copied()
-    });
-    if let Some(usable) = usable {
+    if let Some((module, usable)) = items.alias_of(qualifier) {
         return diagnostic.with_help(format!(
-            "the import of `{qualifier}` gives the qualifier `{usable}`; write `{usable}.{name}`"
+            "the import of `{module}` gives the qualifier `{usable}`; write `{usable}.{name}`"
         ));
     }
-    let Some(short) = short else {
+    let Some(builtin) = items.builtin_module_of(qualifier) else {
         return diagnostic;
     };
-    let full = short != qualifier;
+    let module = format!("{}.{qualifier}", builtin.name());
+    let module = spell(&module, ModuleOrigin::Builtin(builtin), items.origin());
     let Some(at) = items.import_at() else {
         // 式、`let`、`:type` の入力は import を書けないので、先に import を入力してもらう
-        return diagnostic.with_help(if full {
-            format!("enter `import {qualifier}` as an input first, then write `{short}.{name}`")
-        } else {
-            format!("enter `import {qualifier}` as an input first")
-        });
+        return diagnostic.with_help(format!("enter `import {module}` as an input first"));
     };
-    let mut edits = vec![TextEdit {
+    let edit = TextEdit {
         file,
         range: TextRange::empty(at),
-        replacement: format!("import {qualifier}\n"),
-    }];
-    if full {
-        edits.push(TextEdit {
-            file,
-            range,
-            replacement: short.to_string(),
-        });
-        diagnostic
-            .with_help(format!(
-                "a qualifier is one segment; add `import {qualifier}` and write `{short}.{name}`"
-            ))
-            .with_fix(
-                format!("import `{qualifier}` and write `{short}.{name}`"),
-                edits,
-            )
-    } else {
-        diagnostic
-            .with_help(format!(
-                "add `import {short}` to use the standard module `{}.{short}`",
-                Builtin::Std.name()
-            ))
-            .with_fix(format!("add `import {short}`"), edits)
-    }
+        replacement: format!("import {module}\n"),
+    };
+    diagnostic
+        .with_help(format!(
+            "add `import {module}` to use the standard module `{module}`"
+        ))
+        .with_fix(format!("add `import {module}`"), vec![edit])
 }
 
 /// E1028。secondary は、別々の定義をそれぞれ持ち込んだ import である (docs/spec/modules.md の「名前の解決」)。

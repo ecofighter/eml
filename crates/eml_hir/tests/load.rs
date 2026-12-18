@@ -173,7 +173,7 @@ fn an_unreadable_module_reports_the_reason() {
 #[test]
 fn reserved_modules_and_the_entry_cannot_be_imported() {
     // 根に同じ名前のファイルがあっても読まない
-    let text = "import Prelude\nimport Prelude as P\nimport Util.Prelude\nimport A as Prelude\nimport Main\nimport Server\nimport Std.Prelude\nimport Std.Prelude as P";
+    let text = "import Prelude\nimport Prelude as P\nimport Util.Prelude\nimport A as Prelude\nimport Main\nimport Server\nimport std.Prelude\nimport std.Prelude as P";
     let modules = [
         ("Prelude.em", ""),
         ("Util/Prelude.em", ""),
@@ -198,9 +198,9 @@ fn reserved_modules_and_the_entry_cannot_be_imported() {
       5:1 `Main` is the name of the entry module
     E1030 6:1 the entry module cannot be imported
       6:1 `app/Server.em` is the entry file
-    E1030 7:1 the module `Std.Prelude` is reserved
+    E1030 7:1 the module `std.Prelude` is reserved
       7:1 the Prelude is imported implicitly
-    E1030 8:1 the module `Std.Prelude` is reserved
+    E1030 8:1 the module `std.Prelude` is reserved
       8:1 the Prelude is imported implicitly
     ");
     assert_eq!(names(&loaded), ["core.Prelude", "std.Prelude", "Main"]);
@@ -450,11 +450,11 @@ fn std_modules_are_numbered_in_the_order_they_are_found() {
         &fake_std(),
         ENTRY_PATH,
         "import Util
-import Fs
+import std.Fs
 
 f : Unit -> String
 f () = Fs.greet ()",
-        &MemorySource(&[("Util.em", "import Std.List")]),
+        &MemorySource(&[("Util.em", "import std.List")]),
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(
@@ -530,7 +530,6 @@ fn a_qualifier_alone_does_not_load_the_std_module() {
     ];
     for entry in [
         "y : Int\ny = Shapes.x",
-        "y : Int\ny = Std.Shapes.x",
         "y : Shapes.Shape -> Int\ny _ = 1",
         "y : Int -> Int\ny n = match Shapes.Circle n with\n  | Shapes.Circle m -> m",
         "y : Unit -> <Shapes.Ask> Int\ny () = 1",
@@ -548,8 +547,8 @@ fn a_qualifier_alone_does_not_load_the_std_module() {
         );
     }
     for entry in [
-        "import Shapes\n\ny : Int\ny = Shapes.x",
-        "import Std.Shapes as S",
+        "import std.Shapes\n\ny : Int\ny = Shapes.x",
+        "import std.Shapes as S",
     ] {
         let (loaded, _) =
             eml_hir::load_with_std(eml_hir::CORE, &std, ENTRY_PATH, entry, &MemorySource(&[]));
@@ -586,44 +585,30 @@ fn a_std_module_without_an_import_is_an_unknown_qualifier_with_an_import_fix() {
     insta::assert_snapshot!(full(lowered.files(), &lowered.diagnostics), @"
     E1031 5:8 unknown module qualifier `String`
       5:8 no import gives this qualifier
-      help: add `import String` to use the standard module `std.String`
+      help: add `import std.String` to use the standard module `std.String`
     E1031 8:5 unknown module qualifier `String`
       8:5 no import gives this qualifier
-      help: add `import String` to use the standard module `std.String`
+      help: add `import std.String` to use the standard module `std.String`
     ");
     insta::assert_snapshot!(eml_test_support::fixes(lowered.files(), &lowered.diagnostics), @r#"
-    E1031 5:8 add `import String`
-      4:1..4:1 "import String\n"
-    E1031 8:5 add `import String`
-      4:1..4:1 "import String\n"
+    E1031 5:8 add `import std.String`
+      4:1..4:1 "import std.String\n"
+    E1031 8:5 add `import std.String`
+      4:1..4:1 "import std.String\n"
     "#);
 }
 
 #[test]
-fn an_import_prefers_the_user_module_of_the_same_name() {
+fn a_bare_import_reads_only_the_user_module_of_the_same_name() {
     let entry = "import Fs\n\nf : Unit -> String\nf () = Fs.greet ()";
     let user = [("Fs.em", "pub greet : Unit -> String\ngreet () = \"user\"")];
     let lowered = lower_std(&fake_std(), entry, &MemorySource(&user));
     assert_eq!(lowered.diagnostics, Vec::<String>::new());
-    // ユーザーのモジュールが勝っても、同じパスの標準ライブラリのモジュールを読む
+    // パッケージのセグメントのないimportは自分のパッケージだけを探すので、同じパスの標準ライブラリのモジュールを読まない
+    // (docs/spec/modules.mdの「import」)
     assert_eq!(
         names(&lowered.loaded),
-        [
-            "core.Prelude",
-            "std.Prelude",
-            "Main",
-            "Fs",
-            "std.Fs",
-            "std.FileIn",
-            "std.FileOut",
-            "std.String",
-            "std.Bytes",
-            "std.List",
-            "std.Byte",
-            "std.Char",
-            "std.Iter",
-            "std.Yield"
-        ]
+        ["core.Prelude", "std.Prelude", "Main", "Fs"]
     );
     assert_eq!(lowered.qualified_in("Main", "Fs", "greet"), Some("Fs"));
     // ユーザーのモジュールに名前がなくても、標準ライブラリへは進まない
@@ -632,24 +617,6 @@ fn an_import_prefers_the_user_module_of_the_same_name() {
         lowered.diagnostics,
         ["test.em 4:8 E1001 cannot find value `greet` in module `Fs`"]
     );
-}
-
-#[test]
-fn a_user_module_hiding_a_std_module_suggests_the_canonical_import() {
-    // help は、隠れた標準ライブラリのモジュールがその名前を定義しているときだけ付ける
-    let entry = "import FileIn\n\nf : String -> <IO> FileIn.FileIn\nf p = FileIn.open p\n\ng : Int\ng = FileIn.nope";
-    let lowered =
-        eml_test_support::lower(eml_test_support::with_modules(entry, &[("FileIn.em", "")]));
-    insta::assert_snapshot!(full(lowered.files(), &lowered.diagnostics), @"
-    E1002 3:20 cannot find type `FileIn` in module `FileIn`
-      3:20 not found in this module
-      help: the standard `FileIn` is hidden by your module `FileIn`; `import Std.FileIn as F` reaches it
-    E1001 4:7 cannot find value `open` in module `FileIn`
-      4:7 not found in this module
-      help: the standard `FileIn` is hidden by your module `FileIn`; `import Std.FileIn as F` reaches it
-    E1001 7:5 cannot find value `nope` in module `FileIn`
-      7:5 not found in this module
-    ");
 }
 
 #[test]
@@ -676,12 +643,12 @@ fn an_unimported_module_is_neither_the_user_nor_the_std_one() {
 
 #[test]
 fn a_qualifier_means_what_each_module_imports() {
-    // エントリの `import Fs` はユーザーの `Fs.em` を指すが、`B` の `import Std.Fs` は標準ライブラリを指す
+    // エントリの`import Fs`はユーザーの`Fs.em`を指すが、`B`の`import std.Fs`は標準ライブラリを指す
     let modules = [
         ("Fs.em", "pub greet : Unit -> String\ngreet () = \"user\""),
         (
             "B.em",
-            "import Std.Fs\n\npub g : Unit -> String\ng () = Fs.greet ()",
+            "import std.Fs\n\npub g : Unit -> String\ng () = Fs.greet ()",
         ),
     ];
     let lowered = lower_std(&fake_std(), "import Fs\nimport B", &MemorySource(&modules));
@@ -693,8 +660,8 @@ fn a_qualifier_means_what_each_module_imports() {
             "std.Prelude",
             "Main",
             "Fs",
-            "std.Fs",
             "B",
+            "std.Fs",
             "std.FileIn",
             "std.FileOut",
             "std.String",
@@ -711,94 +678,59 @@ fn a_qualifier_means_what_each_module_imports() {
 }
 
 #[test]
-fn an_import_falls_back_to_the_std_module_when_the_file_is_missing() {
+fn a_missing_user_module_named_like_a_std_one_suggests_the_std_import() {
+    // 自分のパッケージにないモジュールは標準ライブラリに代替せず、E1026の助けとfixがパッケージのセグメントを足す
+    // (docs/spec/modules.mdの「import」)
     let source = Recording::new(&[]);
-    let (loaded, diagnostics) = eml_hir::load_with_std(
+    let (loaded, mut diagnostics) = eml_hir::load_with_std(
         eml_hir::CORE,
         &fake_std(),
         ENTRY_PATH,
-        "import Fs\nimport Std.Fs as F",
+        "import Fs\nimport Nope\nimport Std\nimport std.Fs as F",
         &source,
     );
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(
-        names(&loaded),
-        [
-            "core.Prelude",
-            "std.Prelude",
-            "Main",
-            "std.Fs",
-            "std.FileIn",
-            "std.FileOut",
-            "std.String",
-            "std.Bytes",
-            "std.List",
-            "std.Byte",
-            "std.Char",
-            "std.Iter",
-            "std.Yield"
-        ]
-    );
-    assert_eq!(targets(&loaded, 2), [Some(3), Some(3)]);
-    // `import Std.Fs` はユーザーの根を読まない
-    assert_eq!(source.read_paths(), ["Fs.em"]);
+    sort_diagnostics(&mut diagnostics);
+    insta::assert_snapshot!(full(&loaded.files, &diagnostics), @"
+    E1026 1:8 cannot find module `Fs`
+      1:8 there is no file `Fs.em`
+      help: the standard library's module is `std.Fs`; write `import std.Fs`
+    E1026 2:8 cannot find module `Nope`
+      2:8 there is no file `Nope.em`
+    E1026 3:8 cannot find module `Std`
+      3:8 there is no file `Std.em`
+    ");
+    insta::assert_snapshot!(eml_test_support::fixes(&loaded.files, &diagnostics), @r#"
+    E1026 1:8 write `import std.Fs`
+      1:8..1:10 "std.Fs"
+    "#);
+    assert_eq!(targets(&loaded, 2), [None, None, None, Some(3)]);
+    assert_eq!(source.read_paths(), ["Fs.em", "Nope.em", "Std.em"]);
 }
 
 #[test]
-fn a_fallback_to_the_std_module_reads_the_user_root_once() {
-    let source = Recording::new(&[("A.em", "import Fs")]);
-    let (loaded, diagnostics) = eml_hir::load_with_std(
-        eml_hir::CORE,
-        &fake_std(),
-        ENTRY_PATH,
-        "import Fs\nimport A",
-        &source,
-    );
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(targets(&loaded, 4), [Some(3)]);
-    assert_eq!(source.read_paths(), ["Fs.em", "A.em"]);
-}
-
-#[test]
-fn an_unreadable_user_file_does_not_fall_back_to_the_std_module() {
-    let (loaded, diagnostics) = eml_hir::load_with_std(
-        eml_hir::CORE,
-        &fake_std(),
-        ENTRY_PATH,
-        "import Fs",
-        &Unreadable,
-    );
-    assert_eq!(
-        full(&loaded.files, &diagnostics),
-        "E1026 1:8 cannot read module `Fs`: stream did not contain valid UTF-8\n  1:8 `Fs.em` cannot be read\n"
-    );
-    assert_eq!(targets(&loaded, 2), [None]);
-}
-
-#[test]
-fn the_std_root_is_reserved_for_user_imports() {
-    let user = [("Std/Nope.em", ""), ("Util.em", "")];
+fn std_is_a_package_and_not_a_reserved_module() {
+    // `Std`は予約したモジュールでなく、`Std`で始まるパスも自分のパッケージのモジュールを指す。`std`の下のPreludeは予約した
+    // モジュールである (docs/spec/modules.mdの「標準ライブラリ」)
+    let user = [("Std/Nope.em", ""), ("Util.em", "pub f : Int\nf = 1")];
     let source = Recording::new(&user);
     let (loaded, mut diagnostics) = eml_hir::load_with_std(
         eml_hir::CORE,
         &fake_std(),
         ENTRY_PATH,
-        "import Std\nimport Std.Nope\nimport Std.Prelude\nimport Std.Prelude as P\nimport Util as Std",
+        "import Std\nimport std.Nope\nimport std.Prelude\nimport Std.Nope\nimport Util as Std\n\ng : Int\ng = Std.f",
         &source,
     );
     sort_diagnostics(&mut diagnostics);
     insta::assert_snapshot!(full(&loaded.files, &diagnostics), @"
-    E1030 1:1 the module `Std` is reserved
-      1:1 `Std` is the root of the standard library
-    E1026 2:8 cannot find module `Std.Nope`
+    E1026 1:8 cannot find module `Std`
+      1:8 there is no file `Std.em`
+    E1026 2:8 cannot find module `std.Nope`
       2:8 there is no file `<std>/Nope.em`
-    E1030 3:1 the module `Std.Prelude` is reserved
+    E1030 3:1 the module `std.Prelude` is reserved
       3:1 the Prelude is imported implicitly
-    E1030 4:1 the module `Std.Prelude` is reserved
-      4:1 the Prelude is imported implicitly
     ");
-    assert_eq!(targets(&loaded, 2), [None, None, None, None, Some(3)]);
-    assert_eq!(source.read_paths(), ["Util.em"]);
+    assert_eq!(targets(&loaded, 2), [None, None, None, Some(3), Some(4)]);
+    assert_eq!(source.read_paths(), ["Std.em", "Std/Nope.em", "Util.em"]);
 }
 
 #[test]
@@ -806,14 +738,14 @@ fn private_names_of_a_std_module_are_undefined() {
     // 今の Prelude の規則を、標準ライブラリのモジュールすべてに広げる (E1029 にしない)
     let lowered = lower_std(
         &fake_std(),
-        "import Fs\n\nf : Unit -> String\nf () = Fs.hidden ()",
+        "import std.Fs\n\nf : Unit -> String\nf () = Fs.hidden ()",
         &MemorySource(&[]),
     );
     assert_eq!(
         lowered.diagnostics,
         ["test.em 4:8 E1001 cannot find value `hidden` in module `std.Fs`"]
     );
-    let lowered = lower_std(&fake_std(), "import Std.Fs (hidden)", &MemorySource(&[]));
+    let lowered = lower_std(&fake_std(), "import std.Fs (hidden)", &MemorySource(&[]));
     assert_eq!(
         lowered.diagnostics,
         ["test.em 1:16 E1001 cannot find value `hidden` in module `std.Fs`"]
@@ -873,7 +805,7 @@ fn a_std_module_reaches_another_only_through_an_import() {
         yield_,
     ];
     // エントリが `Fs` を使わないと、標準ライブラリの `Fs` を読まない
-    let lowered = lower_std(&without, "import Std.Fs", &MemorySource(&[]));
+    let lowered = lower_std(&without, "import std.Fs", &MemorySource(&[]));
     assert_eq!(
         lowered.diagnostics,
         ["<std>/Fs.em 8:8 E1031 unknown module qualifier `Other`"]
@@ -897,7 +829,7 @@ fn a_std_module_reaches_another_only_through_an_import() {
     ];
     // 標準ライブラリのモジュールの import は、ユーザーの根を読まない
     let source = Recording::new(&[("Other.em", "")]);
-    let lowered = lower_std(&with, "import Std.Fs", &source);
+    let lowered = lower_std(&with, "import std.Fs", &source);
     assert_eq!(lowered.diagnostics, Vec::<String>::new());
     assert_eq!(
         names(&lowered.loaded),
@@ -923,44 +855,6 @@ fn a_std_module_reaches_another_only_through_an_import() {
 }
 
 #[test]
-fn a_std_module_reaches_another_by_its_canonical_name_too() {
-    let [
-        file_in,
-        file_out,
-        string,
-        bytes,
-        list,
-        char,
-        byte,
-        iter,
-        yield_,
-    ] = fs_imports();
-    let other = "pub x : Int\nx = 1\n";
-    let std = [
-        ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
-        (
-            "Fs.em",
-            &fs_with("import Std.Other\n\npub f : Unit -> Int\nf () = Other.x\n"),
-        ),
-        ("Other.em", other),
-        file_in,
-        file_out,
-        string,
-        bytes,
-        list,
-        char,
-        byte,
-        iter,
-        yield_,
-    ];
-    let source = Recording::new(&[]);
-    let lowered = lower_std(&std, "import Std.Fs", &source);
-    assert_eq!(lowered.diagnostics, Vec::<String>::new());
-    assert_eq!(targets(&lowered.loaded, 3), [Some(4), Some(5), Some(6)]);
-    assert_eq!(source.read_paths(), Vec::<String>::new());
-}
-
-#[test]
 fn a_std_module_cannot_import_the_prelude() {
     let [
         file_in,
@@ -978,7 +872,7 @@ fn a_std_module_cannot_import_the_prelude() {
         ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
         (
             "Fs.em",
-            &fs_with("import Prelude\nimport Std.Prelude as P\n"),
+            &fs_with("import Prelude\nimport core.Prelude as P\n"),
         ),
         file_in,
         file_out,
@@ -994,28 +888,34 @@ fn a_std_module_cannot_import_the_prelude() {
         eml_hir::CORE,
         &std,
         ENTRY_PATH,
-        "import Std.Fs",
+        "import std.Fs",
         &MemorySource(&[]),
     );
     sort_diagnostics(&mut diagnostics);
     insta::assert_snapshot!(full(&loaded.files, &diagnostics), @"
     E1030 7:1 the module `Prelude` is reserved
       7:1 the Prelude is imported implicitly
-    E1030 8:1 the module `Std.Prelude` is reserved
+    E1030 8:1 the module `core.Prelude` is reserved
       8:1 the Prelude is imported implicitly
     ");
     assert_eq!(targets(&loaded, 3), [Some(4), Some(5), None, None]);
 }
 
 #[test]
-fn a_std_directory_in_the_user_root_is_never_read() {
-    let user = [("std/Prelude.em", "broken ="), ("std/Fs.em", "broken =")];
+fn a_std_import_never_reads_the_user_root() {
+    // `import std.X`は埋め込んだ`std`だけを探し、ユーザーの根の`std/`も`X.em`も読まない (docs/spec/modules.mdの
+    // 「import」)
+    let user = [
+        ("std/Prelude.em", "broken ="),
+        ("std/Fs.em", "broken ="),
+        ("Fs.em", "broken ="),
+    ];
     let source = Recording::new(&user);
     let (loaded, diagnostics) = eml_hir::load_with_std(
         eml_hir::CORE,
         &fake_std(),
         ENTRY_PATH,
-        "import Fs\nimport Std.Fs as F",
+        "import std.Fs\nimport std.Fs as F",
         &source,
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -1038,7 +938,7 @@ fn a_std_directory_in_the_user_root_is_never_read() {
         ]
     );
     assert_eq!(loaded.files.text(loaded.prelude), eml_hir::PRELUDE_SOURCE);
-    assert_eq!(source.read_paths(), ["Fs.em"]);
+    assert_eq!(source.read_paths(), Vec::<String>::new());
 }
 
 #[test]
@@ -1134,9 +1034,9 @@ fn std_files(dir: &Path, prefix: &str, out: &mut Vec<(String, String)>) {
 
 #[test]
 fn standard_modules_follow_the_rule_of_import_cycles() {
-    // 標準ライブラリのモジュールもユーザーのモジュールと同じ規則に従う。`std.P`と`std.Q`はどちらも`std`にあるので
-    // 循環してよく、`std.Format`と子の`std.Format.Json`は別のディレクトリにあるのでE1027になる
-    // (docs/spec/modules.mdの「import の循環」)
+    // 標準ライブラリのモジュールもユーザーのモジュールと同じ規則に従う。`std.P`と`std.Q`はどちらも`std`の根にあるので
+    // 循環してよく、`std.Format`と子の`std.Format.Json`は別のディレクトリにあるのでE1027になる。診断はstdの中の綴りで
+    // モジュールを書く (docs/spec/modules.mdの「import の循環」)
     let std = [
         ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
         ("P.em", "import Q\n\npub p : Int\np = Q.q"),
@@ -1144,13 +1044,13 @@ fn standard_modules_follow_the_rule_of_import_cycles() {
         ("Format.em", "import Format.Json\n\npub f : Int\nf = 1"),
         ("Format/Json.em", "import Format\n\npub j : Int\nj = 1"),
     ];
-    let lowered = lower_std(&std, "import P\n", &MemorySource(&[]));
+    let lowered = lower_std(&std, "import std.P\n", &MemorySource(&[]));
     assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
-    let lowered = lower_std(&std, "import Format\n", &MemorySource(&[]));
+    let lowered = lower_std(&std, "import std.Format\n", &MemorySource(&[]));
     assert_eq!(
         lowered.diagnostics,
         [
-            "<std>/Format.em 1:1 E1027 importing `std.Format.Json` makes an import cycle across directories"
+            "<std>/Format.em 1:1 E1027 importing `Format.Json` makes an import cycle across directories"
         ]
     );
 }

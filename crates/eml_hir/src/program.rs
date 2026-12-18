@@ -67,6 +67,19 @@ impl ModuleOrigin {
     }
 }
 
+/// 正式な名前が`name`で出どころが`origin`のモジュールを、`place`のモジュールから見て綴った名前。同じ組み込みの
+/// パッケージの中では前置きを外したパス (`Fs`) で、ほかは正式な名前 (`std.Fs`、`Report.Csv`、`Main`) である。診断の文が
+/// モジュールを名指すときに使う (docs/spec/modules.mdの「名前の解決」)。
+pub(crate) fn spell(name: &str, origin: ModuleOrigin, place: ModuleOrigin) -> &str {
+    match origin {
+        ModuleOrigin::Builtin(builtin) if origin == place => name
+            .strip_prefix(builtin.name())
+            .and_then(|rest| rest.strip_prefix('.'))
+            .expect("a builtin module's name starts with its package"),
+        ModuleOrigin::Builtin(_) | ModuleOrigin::User | ModuleOrigin::Session(_) => name,
+    }
+}
+
 /// item の ID。モジュールと、モジュールの中の番号の組で、プログラム全体で一意である。
 pub struct ItemId<T> {
     pub module: ModuleId,

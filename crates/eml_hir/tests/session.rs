@@ -181,7 +181,7 @@ fn imports_of_inputs_follow_the_inputs_in_the_order_they_are_found() {
         &[
             (
                 1,
-                "import A\nimport Fs\n\nf : String -> <IO> FileIn.FileIn\nf p = FileIn.open p",
+                "import A\nimport std.Fs\n\nf : String -> <IO> FileIn.FileIn\nf p = FileIn.open p",
             ),
             (2, "import B"),
         ],
@@ -235,45 +235,6 @@ fn the_import_cache_keeps_the_first_text() {
     assert_eq!(
         loaded.files.text(loaded.modules[index(a)].tree.file),
         "import B\npub x : Int\nx = 1"
-    );
-}
-
-#[test]
-fn a_cached_fallback_to_the_standard_library_stays() {
-    let (loaded, diagnostics, first) = load(&[(1, "import Fs")], &[], &ImportCache::default());
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(
-        loaded.modules[2].targets,
-        [ImportTarget::Module(module_named(&loaded, "std.Fs"))]
-    );
-    // 後でユーザーの根に `Fs.em` ができても、セッションの `Fs` は標準ライブラリのままである
-    let (loaded, diagnostics, _) = load(
-        &[(1, "import Fs")],
-        &[("Fs.em", "pub f : Int\nf = 1")],
-        &first,
-    );
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(
-        names(&loaded),
-        [
-            "core.Prelude",
-            "std.Prelude",
-            "<input 1>",
-            "std.Fs",
-            "std.FileIn",
-            "std.FileOut",
-            "std.String",
-            "std.Bytes",
-            "std.List",
-            "std.Byte",
-            "std.Char",
-            "std.Iter",
-            "std.Yield"
-        ]
-    );
-    assert_eq!(
-        loaded.modules[2].targets,
-        [ImportTarget::Module(module_named(&loaded, "std.Fs"))]
     );
 }
 

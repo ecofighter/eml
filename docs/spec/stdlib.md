@@ -292,7 +292,7 @@ pub while : (Unit -> <e> Bool) -> (Unit -> <e> Unit) -> <e> Unit
 | `to_fixed` | `Int -> Float -> <Panic> String` | extern |
 | `parse` | `String -> Option Float` | eml |
 
-`Float` の型は Prelude にあり、関数は `std.Float` にある。関数は `import Float` を書いたモジュールで、`Float.sqrt x` のように修飾して使う ([モジュールと名前解決](modules.md) の「Prelude」と「標準ライブラリ」)。
+`Float`の型はPreludeにあり、関数は`std.Float`にある。関数は`import std.Float`を書いたモジュールで、`Float.sqrt x`のように修飾して使う ([モジュールと名前解決](modules.md)の「Prelude」と「標準ライブラリ」)。
 
 - `of_int i` は、`i` に最も近い `Float` である。ちょうど中間なら、仮数の最後のビットが偶数の側を選ぶ
 - `truncate` は 0 の側へ切り捨てる。`floor` は床、`ceil` は天井である。`round` は最も近い整数で、ちょうど中間なら偶数の側を選ぶ (Python の `round` と同じで、`round 2.5` は `2`)
@@ -773,7 +773,7 @@ pub abstract data Set a =
 
 ### パイプライン
 
-- `left .| right` は、`left` の標準出力を `right` の先頭の段の標準入力につないだパイプラインである (`infixl 2`)。`|>` (`infixl 1`) より強く結ぶので、`` `sort` .| `uniq -c` |> Proc.capture `` と書ける。パイプラインも `Cmd` の値で、先頭の段の標準入力が `StdinFrom` の鎖で前の段を持つ。ほかのモジュールの演算子なので、`import Proc ((.|))` で取り込んで使う
+- `left .| right`は、`left`の標準出力を`right`の先頭の段の標準入力につないだパイプラインである (`infixl 2`)。`|>` (`infixl 1`) より強く結ぶので、`` `sort` .| `uniq -c` |> Proc.capture ``と書ける。パイプラインも`Cmd`の値で、先頭の段の標準入力が`StdinFrom`の鎖で前の段を持つ。ほかのモジュールの演算子なので、`import std.Proc ((.|))`で取り込んで使う
 - パイプラインの値は、その最後の段である。入力の設定 (`.|`、`stdin_text`、`stdin_file`、`no_stdin`) は `StdinFrom` の鎖をたどって先頭の段に当て、その段の標準入力を置き換える。そのため `stdin_text s (a .| b)` と、`stdin_text s a` に `.| b` をつないだものは、どちらも `a` に文字列を渡し、`x .| (a .| b)` は `x` を `a` につなぐ。ほかの設定 (`cwd`、`env`、`arg`、`args`、`merge_stderr`、`discard_stderr`、`stdout_file`、`stdout_append`、`Exec.pipe_stderr`) は、渡した値そのもの、つまりパイプラインの最後の段に当たる。前の段を設定するには、`.|` でつなぐ前に設定する
 - すべての段を1回の Host の `spawn` で先頭から起動し、段の間を OS の pipe でつなぐ。親は段の間の pipe の端を1本も持たないので、後ろの段が先に終わると、前の段の書き込みに EPIPE か SIGPIPE が届く。標準入力の向きは先頭の段に、標準出力の向きは最後の段に当たる。標準エラーは段ごとの設定に従い、`merge_stderr` の段の標準エラーは次の段への pipe に入る (`2>&1 |`)
 - 最後でない段の標準出力は次の段への pipe なので、ほかの向き (`stdout_file`、`stdout_append`、`NullStdout`) を設定した段があれば、子を1つも起動せずに起動の誤り (`kind` は `Other`、``cannot run `<program>`: the standard output of a stage that is not last is redirected``) にする。名前は、そう設定した先頭に近い段のプログラムである
@@ -862,7 +862,7 @@ eml は1度に1本の pipe しか読み書きしない。pipe の buffer は OS 
 
 ## エフェクトのモジュール
 
-`Yield`、`Fail`、`State` は、エフェクトとその handler を持つモジュールで、`Iter` は `Yield` の上に書いた引いて使うジェネレータである。エフェクトの型と操作を修飾せずに書くには、`import Yield (Yield(..))` のように import の一覧に入れる。一覧のない `import Yield` では、`Yield.Yield Int`、`Yield.yield x` と修飾して書く ([モジュールと名前解決](modules.md) の「import」)。
+`Yield`、`Fail`、`State`は、エフェクトとそのhandlerを持つモジュールで、`Iter`は`Yield`の上に書いた引いて使うジェネレータである。エフェクトの型と操作を修飾せずに書くには、`import std.Yield (Yield(..))`のようにimportの一覧に入れる。一覧のない`import std.Yield`では、`Yield.Yield Int`、`Yield.yield x`と修飾して書く ([モジュールと名前解決](modules.md)の「import」)。
 
 ```haskell
 import std.Yield (Yield(..))
@@ -1016,7 +1016,7 @@ main () =
 - 固定したタスクの`par`の子は呼ぶスレッドのスタックの上で動きうるので、固定したタスクが通せる範囲の深さは呼ぶスレッドの大きさで決まる ([ネイティブの実行系](native.md)の「タスクの上限」と「メインのworker」)。データ並列の関数は、`par`のネスト1段あたり約232バイトのスタックを使い、ネストは下の「分割」の`2 * w`段ほどになる ([計測の基準](../implementation/benchmarks.md)の「`par`の計測」)。呼ぶスレッドのスタックの大きさから、`real`より下に残す4 MiB ([ネイティブの実行系](native.md)の「安全点」) を引いた量をSバイトとすると、固定したタスクの中で通せる範囲は約(S / 464)の2乗個の塊までである。`eml run`の呼ぶスレッドはプロセスの最初のスレッドで、macOS (64 MiB) では約184億個、LinuxとWindows (8 MiB) では約8200万個 (`grain`が既定の1024なら約840億個の添字) である
 - `par`のforkは、初めは持ち主のworkerだけが知る記録で、ほかのworkerは右の子を取れない。右の子が見えるようになるのは昇格したときで、昇格は次の3つの時点で起こる。持ち主のworkerが関数の入口を`BEAT` (4096) 回数えるごとにいちばん古いforkが1つ、左の子がCの関数を呼ぶ前に昇格前のforkのすべて、昇格前のforkが4096個たまったときにいちばん古いものが1つである。印付けとworkerの間の受け渡しは昇格のときにだけ払うので、短い`par`は関数の呼び出しに近い費用で済む。昇格するforkの集合はプログラムだけで決まり、workerの数によらない ([ネイティブの実行系](native.md)の「`par`」、「時計」)
 - 子の閉包は`Lin`の値を捕まえて消費でき、`Lin`の値を返してもよい。返った値は組に1回入るか、もう一方の子が`Panic`を起こしたときに落とされる。`both`はどのrowも受け付け、`par`は`<Panic>`の子だけを受け付ける
-- `par` は Prelude から出さない。`import Std.Par` と書いて `Par.par` で呼ぶか、`import Par (par, both)` で修飾せずに使う
+- `par`はPreludeから出さない。`import std.Par`と書いて`Par.par`で呼ぶか、`import std.Par (par, both)`で修飾せずに使う
 - `both f g`は、呼んだ側の文脈で`f ()`、`g ()`の順に呼び、結果の組を返す。rowを閉じていないので、`IO`を起こす計算も渡せる。`par`と同じ組を逐次に作る関数である
 - 引数をそろえた`par`の呼び出しは`par`の命令になる ([Core IR](core-ir.md) の「`par`の呼び出し」)。足りない引数での呼び出しと値としての参照は、ほかのexternと同じく`$externN`で包む
 
@@ -2115,7 +2115,7 @@ test result: FAILED. 1 passed; 1 failed
   - `run`が捕まえないものは、`try_panic`と同じである (上の「`try_panic`」)。IOの失敗、`exit`、深さとメモリの上限は、そのテストの中でrunを終える
 - `--uncaught`は予約した引数である。`Env.args ()`にちょうど`--uncaught`があれば、`run`は`try_panic`を使わない。最初の`Panic`が位置つきの実行時エラーとしてrunを終える。終了コードは1で、要約の行は書かない。ほかの引数は無視するので、テストのファイルは自分の引数を取れるが、`--uncaught`という文字列は使えない。引数にしたのは、ファイルを書き換えずに`eml run x.em --uncaught`で走らせ直せるようにするためである
 - まとまりを作る関数はない。テストのエントリのファイル1つが1つのまとまりで、列は`List.append`でつなぐ
-- テストのファイルは`import Std.Test`か`import Std.Test (…)`と書き、`import Test`とは書かない。`Std.`の形はいつも標準ライブラリを指し、利用者の根を読まない。`import Test`の形では、同じ根に`Test.em`があると標準ライブラリが黙って隠れ、`test.em`があるとE1026になる ([モジュールと名前解決](modules.md)の「標準ライブラリ」)
+- テストのファイルは`import std.Test`か`import std.Test (…)`と書く ([モジュールと名前解決](modules.md)の「標準ライブラリ」)
 
 出力の約束は次のとおりである。テストのファイルを走らせる道具 (走らせ手) が頼るのは、この約束だけである。
 

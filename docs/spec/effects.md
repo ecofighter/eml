@@ -75,7 +75,7 @@ effect Fail where
 | `close` | `FileIn` | `FileIn -> <IO> Unit` |
 | `FileIn` | `FileIn` | extern の線形型 (`Lin`)。破棄処理は `close` |
 
-ファイルを読む操作は標準ライブラリのモジュール`FileIn`にあり、`import FileIn`を書いたモジュールで`FileIn.open`のように修飾付きで使う ([モジュールと名前解決](modules.md)の「標準ライブラリ」)。`println`は`std.Prelude`にある。
+ファイルを読む操作は標準ライブラリのモジュール`std.FileIn`にあり、`import std.FileIn`を書いたモジュールで`FileIn.open`のように修飾付きで使う ([モジュールと名前解決](modules.md)の「標準ライブラリ」)。`println`は`std.Prelude`にある。
 
 - `open` の相対パスは、Host の基準ディレクトリ (`file_root`。[オブジェクトモデル](object-model.md) の `StdHost` の項) から解釈する。CLI の `run` はカレントディレクトリを基準にする。絶対パスはそのまま開く。`file_root` の既定 (空のパス) はカレントディレクトリを指す。
 - `read_all` は現在の位置から最後までを UTF-8 として読み、読んだ文字列を先に、同じ `FileIn` を後に置いた組で返す。ファイルを読む関数はどれも、`FileIn` を借りて読み、結果を先に置いて `FileIn` と組にして返す (行は `FileIn` を借り、組は translate が作る。[Core IR](core-ir.md) の「組を返す extern」)。読めなかったときも `FileIn` は手放さない。1行ずつ読む `FileIn.read_line` は、std の中だけの extern の上に eml で書いた関数で、[標準ライブラリ](stdlib.md) の「`FileIn`」にある。バイト列の読み (`FileIn.read_all_bytes`、`read_line_bytes`、`read_chunk`) も同じ形で、同じ節にある。
