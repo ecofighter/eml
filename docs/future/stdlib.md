@@ -36,7 +36,7 @@
 
 詳細は[セルフホストの設計](selfhost.md)の「パッケージ、ビルドの道具、stdの層」と「層とFFIの規則」にある。
 
-- stdを、Rustのcore、alloc、stdに似た層に分ける。低い層は確保もI/Oも要らない。モジュールを動かすときは、転送のモジュールを足してから使う所を移す
-- CLIをemlで書くのに要る行: `Fs`のメタデータ、`list_dir`、`create_dir_all`、`remove_file`、`rename`、`temp_dir`、`Env.exe_path`、`FileOut.create_new`、`Char.from_int`と`Char.is_scalar`、SHA-256、ファイルのlock。FFIが入るまではRustのexternの行で、各行は「なぜFFIの上のemlでないか」を書く
+- パッケージ`std`のモジュールのうち、プロセスの外に届くエフェクトを持たないものは、組み込みのパッケージ`core`へ移す。`alloc`は予約し、層を分けるときに使うか予約をやめる。モジュールを動かすときは、転送のモジュールを足してから使う所を移す
+- CLIをemlで書くのに要る行: `Fs`のメタデータ、`Fs.canonicalize`、`Env.current_dir`、`list_dir`、`create_dir_all`、`remove_file`、`rename`、`temp_dir`、`Env.exe_path`、`FileOut.create_new`、`Char.from_int`と`Char.is_scalar`、SHA-256、ファイルのlock。FFIが入るまではRustのexternの行で、各行は「なぜFFIの上のemlでないか」を書く
 - `Std.Unsafe`と`Std.Ffi`は層1のモジュールで、`Std.Internal.*`は層2である。文書の道具と[標準ライブラリ](../spec/stdlib.md)は層0と層1だけを挙げる
 - 伸びるバイトの列`ByteBuf`は層0の安全なAPIで、Cに空きを貸す`fill`だけが`Unsafe`である
