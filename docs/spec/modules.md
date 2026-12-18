@@ -156,7 +156,7 @@ pub effect State where
   get : Unit -> Int
 
 -- main.em
-import State
+import std.State
 
 counter : Unit -> <State.State, Panic> Int
 counter () = State.get () + 1

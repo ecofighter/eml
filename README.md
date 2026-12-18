@@ -41,8 +41,8 @@ $ eml run ask.em
 
 ファイルは線形な値なので、閉じ忘れをコンパイル時に検出できる。
 
-```
-import FileIn
+```haskell
+import std.FileIn
 
 main : Unit -> <IO> Unit
 main () =

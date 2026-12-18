@@ -865,8 +865,8 @@ eml は1度に1本の pipe しか読み書きしない。pipe の buffer は OS 
 `Yield`、`Fail`、`State` は、エフェクトとその handler を持つモジュールで、`Iter` は `Yield` の上に書いた引いて使うジェネレータである。エフェクトの型と操作を修飾せずに書くには、`import Yield (Yield(..))` のように import の一覧に入れる。一覧のない `import Yield` では、`Yield.Yield Int`、`Yield.yield x` と修飾して書く ([モジュールと名前解決](modules.md) の「import」)。
 
 ```haskell
-import Yield (Yield(..))
-import Iter
+import std.Yield (Yield(..))
+import std.Iter
 
 numbers : Unit -> <Yield Int, Panic> Unit
 numbers () =
@@ -981,7 +981,7 @@ pub abstract data Iter <e> a = | Iter (once Unit -> <e> Option (a, Iter <e> a))
 ## `std.Par`
 
 ```haskell
-import Std.Par
+import std.Par
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -1039,7 +1039,7 @@ main () =
 `std.Async`は複数のworkerの上でタスクを動かすモジュールである。タスクは`start`のときにworkerに置き、終わるまでそこで動く ([タスク](tasks.md)の「`Async`のタスク」)。
 
 ```haskell
-import Async (Async)
+import std.Async (Async)
 
 body : Unit -> <IO, Panic, Async> Int
 body () =
@@ -1344,8 +1344,8 @@ pub try_all : (Unit -> <IO, Panic | e> a) -> <IO | e> Result Failure a
 `std.Chan` はタスクの間で値を受け渡す channel のモジュールである。1つの型で、送り手と受け手をいくつでも持てる。送り手と受け手は別の worker で動いてよい。
 
 ```haskell
-import Async (Async)
-import Chan
+import std.Async (Async)
+import std.Chan
 
 body : Unit -> <IO, Panic, Async> Unit
 body () =
@@ -1438,7 +1438,7 @@ recv_loop c yields =
 `std.Atomic` はタスクと REPL の入力の間で共有する数 `Counter` のモジュールである。
 
 ```haskell
-import Atomic
+import std.Atomic
 
 body : Unit -> <IO> Int
 body () =
@@ -1463,7 +1463,7 @@ body () =
 `std.Heap`は、領域の中の書き換えられるセル`Ref h a`のモジュールである。`run_heap`が新しい領域で本体を走らせ、本体の中で`new`がセルを作る。セルは`run_heap`が終わると一緒に終わる。
 
 ```haskell
-import Heap (Heap, Ref, run_heap, new, get, set)
+import std.Heap (Heap, Ref, run_heap, new, get, set)
 
 bump : Ref h Int -> <Heap h, Panic> Unit
 bump r = set r (get r + 1)
@@ -1509,8 +1509,8 @@ main () =
 `std.Net` は TCP のモジュールである。`TcpListener` と `TcpStream` は `Lin` の `Foreign` で、落とすとソケットを閉じる。待つ関数はどれも取り消しの地点で、受け付け、待ち、取り出しの3段で動く ([タスク](tasks.md) の「操作の記録」)。
 
 ```haskell
-import Async
-import Net
+import std.Async
+import std.Net
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
@@ -1611,8 +1611,8 @@ main () =
 `std.Stream`は、driverで読み書きする通常のファイルと子のプロセスのpipeのモジュールである。`Reader`と`Writer`は`Lin`の`Foreign`で、落とすとファイルかpipeの端を閉じる。子のpipeの読み手と書き手は`std.Exec`が作り、この節のファイルの規則のうち開くことと仕事の取り消しには従わない(下の「`std.Exec`」)。待つ関数はどれも取り消しの地点で、`std.Net`と同じく受け付け、待ち、取り出しの3段で動く([タスク](tasks.md)の「操作の記録」)。ファイルの読み書きはdriverのプールの仕事なので、タスクがファイルを待っても、同じworkerのほかのタスクは止まらない。タスクの外で読み書きするときは、ブロックする`FileIn`、`FileOut`、`Fs`を使う。2つの組はハンドルの型を共有しない。
 
 ```haskell
-import Async
-import Stream
+import std.Async
+import std.Stream
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
@@ -1683,10 +1683,10 @@ main () =
 `std.Exec`は、子のプロセスをdriverの上で起動して待つモジュールである。`Child`は`Lin`の`Foreign`で、段ごとの子のプロセスと、まだ取り出していない標準入力、標準出力、標準エラーのpipeの端を持つ。起動の設定は`Proc`と同じ`Cmd`で組み(上の「`Cmd`」と「パイプライン」)、pipeは`std.Stream`の`Writer`と`Reader`で読み書きする。待つ関数はどれも取り消しの地点で、`std.Stream`と同じく受け付け、待ち、取り出しの3段で動く([タスク](tasks.md)の「操作の記録」)。子を待つ間もpipeを読み書きする間も、タスクのスレッドはOSの中で止まらないので、同じworkerのほかのタスクは止まらない。タスクの外で子を起動するときは、ブロックする`Proc`を使う。`Proc.Child`と`Exec.Child`は別の型である。
 
 ```haskell
-import Async
-import Exec
-import Proc ((.|))
-import Proc
+import std.Async
+import std.Exec
+import std.Proc ((.|))
+import std.Proc
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
@@ -1750,9 +1750,9 @@ main () =
 `std.Tls`はTLSのクライアントのモジュールである。`Conn`はrustlsの接続と、復号してまだ返していない平文の列を持つ`Lin`の`Foreign`で、I/Oを持たない。`Stream`は`Conn`と`Net.TcpStream`の組のemlのデータで、`std/Tls.em`のコードが両者の間でバイトを汲む。ソケットの読み書き、待ち、取り消し、期限はすべて`std.Net`のものである。`Conn`を作ることは、根を作るときにOSの根のファイルを読むことがあるので、プールの仕事として走る ([スケジューラ](scheduler.md)の「プールの仕事」)。handshakeの間の押し込みも、証明書を確かめることがあり、OSの検証器がブロックするかネットワークに出ることがあるので、プールの仕事として走る。rustlsが証明書を確かめるのはhandshakeの間だけなので、handshakeの後の押し込みはworkerの上で走る。仕事が走る間も、そのworkerのほかのタスクは走り続ける。仕事はdriverの24の`Op::Job`の枠を`blocking`の呼び出しと分け合うので (上の「`std.Stream`」)、接続が枠を待つことがある。仮想の時計では、仕事はworker 0の上でその場で走る。暗号はaws-lc-rsである。Windowsで`eml build`が組んだアプリのaws-lcは、乱数の種をOSから取り、CPUのjitter entropyを使わない。`eml run`はjitter entropyも使う ([ネイティブの実行系](native.md)の「実行系のライブラリ」)。サーバーの証明書はOSの検証器で確かめる。macOSではSecurity.framework、WindowsではCryptoAPI、LinuxではOSの根のファイルの上のrustlsで、Linuxの根のファイルは`SSL_CERT_FILE`と`SSL_CERT_DIR`で替えられる。PEMで渡したCAは、OSの根に加えて信頼する。OSによっては、失効の確認や中間の証明書の取得のために、検証がネットワークに出ることがある。テストのdriverのrunはOSの検証器を使わず、自分の根も持たない ([I/O](io.md)の「時計と driver」)。TLS 1.2と1.3を受ける。serverの側のAPIはない。
 
 ```haskell
-import Async
-import Fs
-import Tls
+import std.Async
+import std.Fs
+import std.Tls
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
@@ -1852,12 +1852,12 @@ main () =
 `std.Http` は HTTP/1.1 のクライアントのモジュールである。`std/Http.em` が `std.Net` と `std.Tls` の上に eml で書いてあり、extern を持たない。要求ごとに接続を開き、応答を読み終えると閉じる。`http` の URL は `Net.connect` で、`https` の URL は `Tls.connect_with_ca` でつなぐ。待ち、取り消し、期限は `Net` と `Tls` のもので、`std.Http` は何も足さない。
 
 ```haskell
-import Async
-import Bytes
-import Fs
-import Http
-import List
-import String
+import std.Async
+import std.Bytes
+import std.Fs
+import std.Http
+import std.List
+import std.String
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
@@ -2021,8 +2021,8 @@ externの行は次の20行で、どれも`pub`でない。`want_gui_raw`、`open
 `std.Signal` はタスクがシグナルを待つモジュールである。
 
 ```haskell
-import Async
-import Signal
+import std.Async
+import std.Signal
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
@@ -2050,7 +2050,7 @@ main () =
 `std.Test`は、テストを書くためのライブラリである。`extern`を使わず、`std.List`、`std.String`、`std.Env`の上にemlで書いてある。テストのファイルはエントリのファイルで、`main`が明示したテストの列に`Test.run`をかける。
 
 ```haskell
-import Std.Test
+import std.Test
 
 render : List Int -> String
 render xs = match xs with

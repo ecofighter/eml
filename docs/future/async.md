@@ -279,10 +279,10 @@ read_chunk buf s =
 `std.Net` の TCP と `std.Signal` は [標準ライブラリ](../spec/stdlib.md) の「`std.Net`」と「`std.Signal`」にある。driver の操作と名前の解決のスレッドは [I/O](../spec/io.md) の「時計と driver」に、シグナルを届ける道は [スケジューラ](../spec/scheduler.md) の「上限と割り込み」にある。ここには、部品を組み合わせたサーバの例と、Windows に残るものと、後で足すものを書く。
 
 ```haskell
-import Async
-import Net
-import Chan
-import Signal
+import std.Async
+import std.Net
+import std.Chan
+import std.Signal
 
 session : Net.TcpStream -> <IO, Panic, Async.Async> Unit
 session conn =

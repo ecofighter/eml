@@ -401,10 +401,10 @@ with_log path action =
 並行処理のための構文は追加しない。`par`、`Async.start`、`Async.scope`は、ラムダと`use`で書ける([標準ライブラリ](stdlib.md)の「`std.Par`」と「`std.Async`」)。非同期の処理は、rowに`Async`を持つ普通の関数として直接の形で書け、`async` / `await`も関数の色分けも要らない。
 
 ```haskell
-import Async (Async)
-import Fs
-import List
-import String
+import std.Async (Async)
+import std.Fs
+import std.List
+import std.String
 
 line_count : String -> <IO, Panic, Async> Int
 line_count path = List.length (String.lines (Fs.read_text path))
