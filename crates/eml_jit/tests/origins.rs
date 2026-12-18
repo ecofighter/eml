@@ -146,7 +146,7 @@ main () =
 
 /// `Float`の関数の値。`apply`の引数と結果が箱を通る。
 const FLOATS: &str = "\
-import Env
+import std.Env
 
 half : Float -> <Panic> Float
 half x = x * 0.5 + 1.0
@@ -190,7 +190,7 @@ main () =
 
 /// `par`のforkとjoin。
 const PAR: &str = "\
-import Std.Par
+import std.Par
 
 fib : Int -> <Panic> Int
 fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
@@ -203,7 +203,7 @@ main () =
 
 /// アトミックな行。
 const ATOMIC: &str = "\
-import Std.Atomic
+import std.Atomic
 
 count : Int -> Atomic.Counter -> <IO, Panic> Int
 count i c =
@@ -218,8 +218,8 @@ main () = println (show (count 10 (Atomic.new 0)))
 
 /// ガードした行。どれの後にも別の文が続くので、合流と、合流の後の文も出どころを確かめる。
 const GUARDED: &str = "\
-import Std.Byte
-import Std.String
+import std.Byte
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -231,8 +231,8 @@ main () =
 
 /// セルの行。`get`、`set`、`swap`を1つずつ持つ。
 const CELL: &str = "\
-import Heap (run_heap, new, get, set, swap)
-import Std.String
+import std.Heap (run_heap, new, get, set, swap)
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -259,11 +259,11 @@ fn entry$main() -> unit {
   return ()
 }
 fn f(x.0: float, n.1: int, c.2: enum) -> (float, enum, enum) {
-  let s.3: obj = extern \"Prelude.Show Int.show\"(n.1)
+  let s.3: obj = extern \"core.Prelude.Show Int.show\"(n.1)
   let w.4: obj = con V #0(x.0, s.3, n.1, c.2)
   let (y.5: float, t.6: obj, _, d.7: enum) = unbox w.4 V
-  let u.8: obj = extern \"Prelude.Show Int.show\"(n.1)
-  let e.9: enum = extern \"Prelude.Eq String.==\"(t.6, u.8)
+  let u.8: obj = extern \"core.Prelude.Show Int.show\"(n.1)
+  let e.9: enum = extern \"core.Prelude.Eq String.==\"(t.6, u.8)
   decref u.8
   decref w.4
   return (y.5, d.7, e.9)
@@ -848,7 +848,7 @@ fn entry$main() -> unit {
 }
 fn get(borrowed a.0: obj, i.1: int) -> tobj {
   scope s0: function \"get\" @\"a.em\":4:1..9:9
-  let x.2: tobj = extern Std.Array.get(a.0, i.1) @\"a.em\":5:3
+  let x.2: tobj = extern std.Array.get(a.0, i.1) @\"a.em\":5:3
   return x.2 @\"a.em\":6:1
 }
 ",
@@ -894,7 +894,7 @@ fn entry$main() -> unit {
 }
 fn set(a.0: obj, i.1: int, x.2: tobj) -> obj {
   scope s0: function \"set\" @\"a.em\":4:1..9:9
-  let b.3: obj = extern Std.Array.set(a.0, i.1, x.2) @\"a.em\":5:3
+  let b.3: obj = extern std.Array.set(a.0, i.1, x.2) @\"a.em\":5:3
   return b.3 @\"a.em\":6:1
 }
 ",
@@ -939,7 +939,7 @@ fn entry$main() -> unit {
 }
 fn get(r.0: int) -> tobj {
   scope s0: function \"get\" @\"a.em\":4:1..9:9
-  let x.1: tobj = extern Std.Heap.get(r.0) @\"a.em\":5:3
+  let x.1: tobj = extern std.Heap.get(r.0) @\"a.em\":5:3
   return x.1 @\"a.em\":6:1
 }
 ",
@@ -978,12 +978,12 @@ fn entry$main() -> unit {
 }
 fn set(r.0: int, x.1: tobj) -> unit {
   scope s0: function \"set\" @\"a.em\":4:1..9:9
-  let u.2: unit = extern Std.Heap.set(r.0, x.1) @\"a.em\":5:3
+  let u.2: unit = extern std.Heap.set(r.0, x.1) @\"a.em\":5:3
   return u.2 @\"a.em\":6:1
 }
 fn swap(r.0: int, x.1: tobj) -> tobj {
   scope s0: function \"swap\" @\"a.em\":7:1..9:9
-  let y.2: tobj = extern Std.Heap.swap(r.0, x.1) @\"a.em\":8:3
+  let y.2: tobj = extern std.Heap.swap(r.0, x.1) @\"a.em\":8:3
   return y.2 @\"a.em\":9:1
 }
 ",
@@ -1037,7 +1037,7 @@ fn entry$main() -> unit {
 }
 fn add(a.0: int, b.1: int) -> int {
   scope s0: function \"add\" @\"a.em\":5:1..9:9
-  let t.2: int = extern \"Prelude.Num Int.+\"(a.0, b.1) @\"a.em\":6:3
+  let t.2: int = extern \"core.Prelude.Num Int.+\"(a.0, b.1) @\"a.em\":6:3
   return t.2 @\"a.em\":7:1
 }
 ",

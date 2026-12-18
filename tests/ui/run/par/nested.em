@@ -1,7 +1,7 @@
 -- 木の和を、深さ4まで`par`で分けて求める。右の子の中の`par`の左の子の`Panic`は、その右の子の中の`try_panic`が
 -- 捕まえる。join は内側から順に終わり、終わった子の worker ID は次の fork で使い回す
 -- (docs/spec/object-model.md の「論理的な worker ID」)。
-import Std.Par
+import std.Par
 
 data Tree =
   | Leaf

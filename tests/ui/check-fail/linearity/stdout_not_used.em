@@ -1,5 +1,5 @@
 -- E3003: a `Stdout` handle must be used
-import Stdout
+import std.Stdout
 
 main : Unit -> <IO, Panic> Unit
 main () =

@@ -1,10 +1,10 @@
 -- `Async.timeout` で囲んだファイルの読みは、走り出したプールの仕事が終わってからでないと戻らない。仮想の時計は、どの
 -- タスクも待っていて決着させる操作もないときだけ進むので、期限の前に仕事が終わって `Some` で返る。過ぎた期限は読みを
--- 受け付ける前に取り消しを投げ、`None` になる。囲んだ読み手は、どちらでも閉じる (docs/spec/stdlib.md の「`Std.Stream`」)。
-import Async (Async)
-import Async
-import Bytes
-import Stream
+-- 受け付ける前に取り消しを投げ、`None` になる。囲んだ読み手は、どちらでも閉じる (docs/spec/stdlib.md の「`std.Stream`」)。
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Stream
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

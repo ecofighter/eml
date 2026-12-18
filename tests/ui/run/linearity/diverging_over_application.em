@@ -1,5 +1,5 @@
 -- 引数を宣言の矢印より多く渡す `die "x" 1 2` も戻らない呼び出しなので、開いたままの `FileIn` を呼び出しの前に手放す。
-import FileIn
+import std.FileIn
 
 die : String -> <IO> a
 die message =

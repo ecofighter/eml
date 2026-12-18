@@ -1,6 +1,6 @@
 -- 多相の`Box a`を、`FileIn`と`Int`で使う。欄の型が型の引数でも、`None`の葉は受け取らない欄を`drop`で手放す
 -- (docs/spec/core-ir.mdの「決定木の葉の`drop`」)。
-import FileIn
+import std.FileIn
 
 data Box a =
   | Full Int a (Option a)

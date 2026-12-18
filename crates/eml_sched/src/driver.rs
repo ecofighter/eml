@@ -84,7 +84,7 @@ pub enum DriverKind {
     Injected,
 }
 
-/// 予定できるシグナルの種類。`Std.Signal.Signal` に対応する。
+/// 予定できるシグナルの種類。`std.Signal.Signal` に対応する。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Signal {
     Interrupt,

@@ -1,5 +1,5 @@
 -- `<IO>` だけの row の関数は yield しない。3段目で `exit 4` を呼んでも、巻き戻しが各段の `FileIn` を1回ずつ閉じる。
-import FileIn
+import std.FileIn
 
 third : Unit -> <IO> Int
 third () =

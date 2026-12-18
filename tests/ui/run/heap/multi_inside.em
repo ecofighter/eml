@@ -2,8 +2,8 @@
 -- なる。`multi`の継続は同じ領域のセルにも入れられる。セルから2度再開し、継続の中でも`new`を呼ぶ。検査モードは
 -- 漏れも`LinDup`も報告しない
 -- (docs/spec/types.mdの「`run_heap`の適用」)
-import Heap (Heap, Ref, run_heap, new, get, set)
-import List
+import std.Heap (Heap, Ref, run_heap, new, get, set)
+import std.List
 
 effect Choose where
   multi choose : Unit -> Bool

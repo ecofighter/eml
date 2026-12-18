@@ -21,9 +21,14 @@ pub use names::DisplayNames;
 pub use pretty::pretty;
 pub use program::*;
 
-/// 埋め込んだ標準ライブラリ。リポジトリの根の `std/` のファイル名と本文の組で、最初が Prelude である。`load` が読む。
-/// crate の外のファイルを埋め込むので `cargo package` は通らないが、eml は公開前なので受け入れた。並びが `std/` の
-/// ファイルと一致することは `eml_hir` の結合テストが確かめる。
+/// 埋め込んだ標準ライブラリのパッケージ`core`。リポジトリの根の`core/`のファイル名と本文の組で、最初が`core.Prelude`で
+/// ある。`load`が読む。並びが`core/`のファイルと一致することは`eml_hir`の結合テストが確かめる
+/// (docs/spec/modules.mdの「標準ライブラリ」)。
+pub const CORE: &[(&str, &str)] = &[("Prelude.em", include_str!("../../../core/Prelude.em"))];
+
+/// 埋め込んだ標準ライブラリのパッケージ`std`。リポジトリの根の`std/`のファイル名と本文の組で、最初が`std.Prelude`である。
+/// `load`が読む。crateの外のファイルを埋め込むので`cargo package`は通らないが、emlは公開前なので受け入れた。並びが`std/`の
+/// ファイルと一致することは`eml_hir`の結合テストが確かめる。
 pub const STD: &[(&str, &str)] = &[
     ("Prelude.em", include_str!("../../../std/Prelude.em")),
     ("Fs.em", include_str!("../../../std/Fs.em")),
@@ -71,11 +76,11 @@ pub const STD: &[(&str, &str)] = &[
     ("Test.em", include_str!("../../../std/Test.em")),
 ];
 
-/// Prelude のソース。標準ライブラリの Prelude を差し替えるテストが、本文に宣言を足すのに使う。
-pub const PRELUDE_SOURCE: &str = STD[0].1;
+/// `core.Prelude`のソース。標準ライブラリのPreludeを差し替えるテストが、本文に宣言を足すのに使う。
+pub const PRELUDE_SOURCE: &str = CORE[0].1;
 
-/// 診断の表示に使う Prelude のパス。標準ライブラリのパスは `<std>/` で始め、手元の相対パスと見誤らないようにする。
-pub const PRELUDE_PATH: &str = "<std>/Prelude.em";
+/// `std.Prelude`のソース。
+pub const STD_PRELUDE_SOURCE: &str = STD[0].1;
 
 pub mod codes {
     use eml_diagnostics::ErrorCode;
@@ -142,4 +147,5 @@ pub mod codes {
     pub const INVALID_C_SYMBOL: ErrorCode = ErrorCode(1061);
     pub const OR_PATTERN_BINDINGS: ErrorCode = ErrorCode(1062);
     pub const SELF_IMPORT: ErrorCode = ErrorCode(1063);
+    pub const UNKNOWN_PACKAGE: ErrorCode = ErrorCode(1064);
 }

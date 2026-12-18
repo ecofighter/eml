@@ -1,7 +1,7 @@
 -- `FileIn` を開いた生産者の `Iter` を途中で `drop` すると、`FileIn` を捕まえた `return` の節のクロージャも継続と一緒に
 -- 解放され、`FileIn` が閉じる。検査モードで漏れがないことで確かめる。最後まで引いたときは `return` の節が閉じる。
-import FileIn
-import String
+import std.FileIn
+import std.String
 
 data Iter <e> a =
   | Done

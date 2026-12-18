@@ -1,7 +1,7 @@
 -- クラスの制約で要素の型を抽象した関数を、`Float` と `Int` の両方の配列に使う。
-import Float
-import MutUnboxedArray
-import UnboxedArray
+import std.Float
+import std.MutUnboxedArray
+import std.UnboxedArray
 
 sum_by : UnboxedArray.Unboxed a => (a -> Float) -> UnboxedArray a -> <Panic> Float
 sum_by f a =

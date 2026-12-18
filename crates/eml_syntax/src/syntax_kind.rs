@@ -130,6 +130,9 @@ pub enum SyntaxKind {
     /// 修飾名 `M.N.x`。`NAME_REF` を `.` で平たく並べる。eml の修飾名は「モジュールの経路 + 最後の名前」の形しか
     /// ないので、入れ子にしない (docs/spec/grammar.md の `qvar` と `qcon`)。
     PATH,
+    /// importのパッケージのセグメント`std.`。`NAME_REF`と`.`を持ち、`IMPORT_ITEM`の`PATH`の前に置く。パスはパッケージの
+    /// 中のモジュールのパスだけを持つ (docs/spec/grammar.mdの`import_item`)。
+    PACKAGE,
     SIGNATURE,
     EQUATION,
     DATA_ITEM,

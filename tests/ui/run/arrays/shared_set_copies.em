@@ -1,7 +1,7 @@
 -- 共有された `Array Float` への `set` は写すので、古い参照は元の値を保つ。要素の `Float` の箱は
 -- 写しが `dup` するので、検査モードで漏れない。
-import Array
-import Float
+import std.Array
+import std.Float
 
 main : Unit -> <IO, Panic> Unit
 main () =

@@ -1,8 +1,8 @@
 -- stack: 8388608
 -- `shield`の中の深さの超過も`ResourceLimit`になり、`shield`の`raise_failure`が外の`try_all`に届ける
 -- (docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
-import String
+import std.Async (Async)
+import std.String
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

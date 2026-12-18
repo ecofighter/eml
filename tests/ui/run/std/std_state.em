@@ -1,4 +1,4 @@
-import State (State(..))
+import std.State (State(..))
 
 counter : Unit -> <State Int, Panic> Int
 counter () =

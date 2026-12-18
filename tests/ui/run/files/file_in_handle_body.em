@@ -1,5 +1,5 @@
 -- The body of a handle runs at most once, so it can capture a file.
-import FileIn
+import std.FileIn
 
 effect Ask where
   ask : Unit -> Int

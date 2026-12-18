@@ -1,5 +1,5 @@
-import MutUnboxedArray
-import UnboxedArray
+import std.MutUnboxedArray
+import std.UnboxedArray
 
 main : Unit -> <IO, Panic> Unit
 main () =

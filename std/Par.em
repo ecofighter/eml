@@ -1,4 +1,4 @@
--- 2つの計算を組にする (docs/spec/stdlib.mdの「`Std.Par`」)。`par`は2つの子を最後まで動かして組を返し、
+-- 2つの計算を組にする (docs/spec/stdlib.mdの「`std.Par`」)。`par`は2つの子を最後まで動かして組を返し、
 -- 子の`Panic`は呼んだ側で起こし直す。左の子のものが先になる。`both`は同じ組を逐次に作る関数である。
 import Array
 import MutArray
@@ -17,7 +17,7 @@ both f g =
   let b = g ()
   (a, b)
 
--- `_grain`のない関数で、塊に入る添字の数 (docs/spec/stdlib.mdの「`Std.Par`」)
+-- `_grain`のない関数で、塊に入る添字の数 (docs/spec/stdlib.mdの「`std.Par`」)
 grain : Int
 grain = 1024
 

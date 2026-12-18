@@ -1,5 +1,5 @@
 -- A handler keeps a file as its state, reads it in a clause, and closes it in the `return` clause.
-import FileIn
+import std.FileIn
 
 effect Load where
   load : Unit -> String

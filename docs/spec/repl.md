@@ -98,7 +98,7 @@
 
 式の入力の規則のうち、次の3つは `:type` に当てない。
 
-- rowが`<IO, Panic>` (プログラムが`Std.Async`を読み込んでいれば`<IO, Panic, Async>`) に収まらなければE2015にする規則。`:type ask ()`は`Int`を返す
+- rowが`<IO, Panic>` (プログラムが`std.Async`を読み込んでいれば`<IO, Panic, Async>`) に収まらなければE2015にする規則。`:type ask ()`は`Int`を返す
 - 型が `Unr` でなければ E2016 にする規則。`:type FileIn.open "x"` は `FileIn` を返す
 - 型に現れる型変数を `Unit` に決める規則 (上のとおり名前を付け、制約は文脈にする)
 
@@ -269,7 +269,7 @@ REPL は Ctrl-C で終わらない ([スケジューラ](scheduler.md) の「上
 - `:type` は始めに止める語を下ろし、前端の検査の後で止める語を読む。割り込みが立っていれば、型を書かずに `interrupted` を書き、同じ読みで届いた残りの行を捨てる
 - 実行の間の割り込みは、実行系の安全点か`FileIn`の読み (`FileIn.read_all`など) の中で止まり、`Failed`になる。unixでは待っている読みも、ハンドラが`SA_RESTART`を外して入れるので止まる ([オブジェクトモデル](object-model.md)の「読み手」)。Windowsでは待っている読みは戻るまで止まらない ([スケジューラ](scheduler.md)の「上限と割り込み」)。最後の安全点の後に来た割り込みでは、入力は終わりまで動き、`let`の束縛もできる
 - 入力を待つ間と、行を読み終えてから次の入力の始めまでに来た割り込みは、次の入力の始めの `Control::clear` が捨てる
-- REPL は SIGTERM のハンドラを入れない。SIGTERM は OS の既定の動作でプロセスを終わらせる。Windows でも、閉じることとシャットダウンは OS の既定の handler に任せる。`Signal.wait Interrupt` は REPL でも Ctrl-C で起きるが、`Signal.wait Terminate` を起こす OS の出来事は、REPL ではどの OS にもない ([標準ライブラリ](stdlib.md) の「`Std.Signal`」)
+- REPL は SIGTERM のハンドラを入れない。SIGTERM は OS の既定の動作でプロセスを終わらせる。Windows でも、閉じることとシャットダウンは OS の既定の handler に任せる。`Signal.wait Interrupt` は REPL でも Ctrl-C で起きるが、`Signal.wait Terminate` を起こす OS の出来事は、REPL ではどの OS にもない ([標準ライブラリ](stdlib.md) の「`std.Signal`」)
 
 ### 残る制限
 

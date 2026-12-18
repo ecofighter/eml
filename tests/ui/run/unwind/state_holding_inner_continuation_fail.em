@@ -1,7 +1,7 @@
 -- 外側の handler の状態に内側の handler の継続をしまったまま、さらに外側の `Fail.to_result` へ中断する。継続が
 -- 捕まえる内側の evidence は退いているので、状態から外側の evidence には届かない。巻き戻しは外側の handler を
 -- 外すときに状態を取り出して手放す。
-import Fail (Fail(..))
+import std.Fail (Fail(..))
 
 data R =
   | Done Int

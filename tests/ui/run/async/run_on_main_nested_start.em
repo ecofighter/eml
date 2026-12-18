@@ -1,6 +1,6 @@
 -- メインのworkerのタスクが始めた子と孫の結果が、親に戻る。子もメインのworkerに置かれることは、`eml_jit`の
--- `pinned.rs`が確かめる (docs/spec/stdlib.mdの「`Std.Async`」の「メインのworker」)。
-import Async (Async)
+-- `pinned.rs`が確かめる (docs/spec/stdlib.mdの「`std.Async`」の「メインのworker」)。
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

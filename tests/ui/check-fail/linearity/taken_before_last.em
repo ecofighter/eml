@@ -1,6 +1,6 @@
 -- 最後の式より前の文で `a` を取り出すので E3008
-import Array
-import MutArray
+import std.Array
+import std.MutArray
 
 build : Unit -> <Panic> Array Int
 build () =

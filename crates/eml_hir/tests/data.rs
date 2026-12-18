@@ -418,7 +418,7 @@ fn guard_sees_pattern_variables() {
       | None
       | Some a
     f : Main.Option Int -> Int
-    f o#0 = (match o#0 with | Some x#1 when (@Prelude.> x#1 0) -> x#1 | _ -> 0)
+    f o#0 = (match o#0 with | Some x#1 when (@core.Prelude.> x#1 0) -> x#1 | _ -> 0)
     ");
 }
 
@@ -431,7 +431,7 @@ fn guard_is_lowered_in_the_arm_scope() {
       | None
       | Some a
     f : Int -> Main.Option Int -> Int
-    f x#0 o#1 = (match o#1 with | Some x#2 when (@Prelude.> x#2 0) -> x#2 | _ when (@Prelude.> x#0 1) -> x#0 | None when (@Prelude.> <missing> 0) -> 0 | _ -> 0)
+    f x#0 o#1 = (match o#1 with | Some x#2 when (@core.Prelude.> x#2 0) -> x#2 | _ when (@core.Prelude.> x#0 1) -> x#0 | None when (@core.Prelude.> <missing> 0) -> 0 | _ -> 0)
     ---
     E1001 7:15 cannot find value `y`
     ");
@@ -443,7 +443,7 @@ fn an_equation_guard_goes_on_its_arm() {
     let text = "f : Int -> Int -> Int\nf x y when x > y = x\nf _ y = y";
     insta::assert_snapshot!(lower_text(text), @"
     f : Int -> Int -> Int
-    f $0#0 $1#1 = (match ($0#0, $1#1) with | (x#2, y#3) when (@Prelude.> x#2 y#3) -> x#2 | (_, y#4) -> y#4)
+    f $0#0 $1#1 = (match ($0#0, $1#1) with | (x#2, y#3) when (@core.Prelude.> x#2 y#3) -> x#2 | (_, y#4) -> y#4)
     ");
 }
 
@@ -453,7 +453,7 @@ fn a_single_guarded_equation_is_a_match() {
     let text = "f : Int -> Int\nf x when x > 0 = x";
     insta::assert_snapshot!(lower_text(text), @"
     f : Int -> Int
-    f $0#0 = (match $0#0 with | x#1 when (@Prelude.> x#1 0) -> x#1)
+    f $0#0 = (match $0#0 with | x#1 when (@core.Prelude.> x#1 0) -> x#1)
     ");
 }
 

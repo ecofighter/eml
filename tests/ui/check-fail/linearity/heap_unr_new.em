@@ -1,6 +1,6 @@
 -- E3001: `new`は値の型を`Unr`に縛る。包む関数のスキームもその制約を持つので、`FileIn`のセルは作れない
-import FileIn
-import Heap (Heap, Ref, new)
+import std.FileIn
+import std.Heap (Heap, Ref, new)
 
 keep : a -> <Heap h> Ref h a
 keep x = new x

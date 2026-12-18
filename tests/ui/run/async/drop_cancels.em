@@ -1,7 +1,7 @@
 -- `drop` で落としたハンドルのタスクは取り消される。待っていた `await` は `Cancelled` で戻り、std の包みが種類
 -- `Cancelled` の IO の失敗を投げる。待たれていたタスクも、包みがハンドルを落とすので取り消される
 -- (docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

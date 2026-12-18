@@ -1,6 +1,6 @@
 -- `shield` の中の取り消しの地点は旗を見ず、待ちは最後まで終わる。`shield` を出た後の最初の取り消しの地点が投げる
 -- (docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

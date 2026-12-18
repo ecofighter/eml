@@ -9,7 +9,7 @@
 既定のビルドの`eml`はsamplerを持たず、`--prof`を使い方の誤り (終了コード2) で断る。メッセージは、プロファイル用のビルドを作る2つの方法を挙げる。
 
 - cargo: `cargo build --release -p eml_cli --config .cargo/prof.toml --target-dir target/prof`。`eml`は`target/prof/release/eml`にできる。`--config`は必ず`--target-dir target/prof`と一緒に渡し、`RUSTFLAGS`は立てない ([コンパイラの構成](architecture.md)の「リポジトリ」)。このビルドはnativeのGUIのbackendを持たない。runのメインのworkerは、どのビルドでもプロセスの最初のスレッドにある ([ネイティブの実行系](../spec/native.md)の「メインのworker」)
-- nix: `nix build .#eml-prof`。`eml`は`result/bin/eml`にできる (`-o result-prof`で置き場所を変えられる)。`gui-native`を組み込むので、`Std.Gui`のプログラムを`--gui native` (既定) で記録するのはこちらである
+- nix: `nix build .#eml-prof`。`eml`は`result/bin/eml`にできる (`-o result-prof`で置き場所を変えられる)。`gui-native`を組み込むので、`std.Gui`のプログラムを`--gui native` (既定) で記録するのはこちらである
 - AOTで組んだアプリ: `eml build`で組んだアプリは記録できない。プロファイル用のビルドの`eml`も、既定の実行系のライブラリをリンクする。組んだアプリのプロファイル (`eml build --prof`が実行系のプロファイル用の構成をリンクする) は、[ロードマップ](../future/roadmap.md)の`prof-aot`にある
 
 samplerを持つのは、LinuxとmacOSのx86_64とaarch64である。プロファイル用のビルドでも、Windowsのようにsamplerのないtargetでは、`--prof`は使い方の誤りになる。x86_64のmacOSは試していない。
@@ -107,4 +107,4 @@ counts: lost 0 (0.0 ms), unsampled 0.0 ms, foreign 0, unregistered 0
 
 ## 手で確かめること
 
-自動のテストは、nativeのGUIのbackendで窓を開かない。`Std.Gui`のプログラムを`--prof`で記録できることは手で確かめる ([テスト戦略](testing.md)の「GUIの手での確認」)。`nix build .#eml-prof -o result-prof`の後に`timeout 60 result-prof/bin/eml run --prof /tmp/gui.prof tests/ui/run/gui/counter.em`を動かし、窓が開いて操作に応えること、閉じるボタンで`--prof`なしと同じ出力と終了コードで終わること、`eml prof report /tmp/gui.prof`がファイルを読めることを確かめる。macOSでは、Ctrl-Cを1回押せば終わることも確かめる。
+自動のテストは、nativeのGUIのbackendで窓を開かない。`std.Gui`のプログラムを`--prof`で記録できることは手で確かめる ([テスト戦略](testing.md)の「GUIの手での確認」)。`nix build .#eml-prof -o result-prof`の後に`timeout 60 result-prof/bin/eml run --prof /tmp/gui.prof tests/ui/run/gui/counter.em`を動かし、窓が開いて操作に応えること、閉じるボタンで`--prof`なしと同じ出力と終了コードで終わること、`eml prof report /tmp/gui.prof`がファイルを読めることを確かめる。macOSでは、Ctrl-Cを1回押せば終わることも確かめる。

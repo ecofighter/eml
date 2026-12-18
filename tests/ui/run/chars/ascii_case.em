@@ -1,5 +1,5 @@
 -- ASCII の大文字と小文字の変換。ASCII 以外と英字でない文字はそのままである。
-import Char
+import std.Char
 
 main : Unit -> <IO, Panic> Unit
 main () =

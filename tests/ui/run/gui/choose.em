@@ -1,9 +1,9 @@
 -- gui: stub (筋書きのイベントはchoose.guiにある)
-import Async (Async)
-import Async
-import Gui (Gui(..), Track(..))
-import Gui
-import List
+import std.Async (Async)
+import std.Async
+import std.Gui (Gui(..), Track(..))
+import std.Gui
+import std.List
 
 data Msg =
   | Pick Int
@@ -14,7 +14,7 @@ colors : List String
 colors = ["red", "yellow", "blue"]
 
 -- 作り終えたウィンドウをハンドラから閉じる。`Gui.window`の本体の中で閉じると、開いた入れ物も捨てるので、続く`end`が失敗する。
--- 閉じた後は、ウィンドウもsinkもないので`Gui.wait`を呼ばない (docs/spec/stdlib.mdの「`Std.Gui`」)
+-- 閉じた後は、ウィンドウもsinkもないので`Gui.wait`を呼ばない (docs/spec/stdlib.mdの「`std.Gui`」)
 app : Unit -> <Gui Msg, IO, Panic, Async> Unit
 app () =
   let w =

@@ -42,7 +42,7 @@ fn raw_fields_alone_keep_their_order() {
 #[test]
 fn stepping_back_over_a_statement_removes_its_definitions_and_adds_its_uses() {
     let program = eml_lir::parse(
-        "fn main() -> unit {\n  let s.0: obj = const \"a\"\n  let u.1: unit = extern Prelude.println(s.0)\n  return u.1\n}\n",
+        "fn main() -> unit {\n  let s.0: obj = const \"a\"\n  let u.1: unit = extern std.Prelude.println(s.0)\n  return u.1\n}\n",
     )
     .unwrap();
     let block = &program.functions[0].blocks[0];

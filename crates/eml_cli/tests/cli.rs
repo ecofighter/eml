@@ -124,7 +124,7 @@ fn run_opens_an_absolute_path_as_is() {
     std::fs::write(&input, "from an absolute path").unwrap();
     let program = dir.join("absolute.em");
     let source = format!(
-        "import FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"{}\"\n  let (text, f) = FileIn.read_all f\n  FileIn.close f\n  println text\n",
+        "import std.FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"{}\"\n  let (text, f) = FileIn.read_all f\n  FileIn.close f\n  println text\n",
         input.display().to_string().replace('\\', "\\\\")
     );
     std::fs::write(&program, source).unwrap();
@@ -138,7 +138,7 @@ fn run_opens_an_absolute_path_as_is() {
 }
 
 /// Windows の std の metadata は名前付きパイプを通常のファイルと見うるが、`Stream.open` はプールの仕事を出す前に
-/// 通常のファイルでないと断る (docs/spec/stdlib.md の「`Std.Stream`」、docs/spec/io.md の「時計と driver」)。
+/// 通常のファイルでないと断る (docs/spec/stdlib.md の「`std.Stream`」、docs/spec/io.md の「時計と driver」)。
 /// パイプのサーバーの端はこのテストが作り、`eml run` が同じ名前を読むために開く。
 #[cfg(windows)]
 #[test]
@@ -177,7 +177,7 @@ fn stream_open_refuses_a_named_pipe() {
     std::fs::create_dir_all(&dir).unwrap();
     let program = dir.join("pipe.em");
     let source = format!(
-        "import Async (Async)\nimport Stream\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Async.scope (fn _ ->\n  match try_io (fn () -> Stream.close (Stream.open \"{}\")) with\n    | Ok _ -> println \"opened\"\n    | Err e -> println \"\\{{show e.kind}}: \\{{e.message}}\")\n",
+        "import std.Async (Async)\nimport std.Stream\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Async.scope (fn _ ->\n  match try_io (fn () -> Stream.close (Stream.open \"{}\")) with\n    | Ok _ -> println \"opened\"\n    | Err e -> println \"\\{{show e.kind}}: \\{{e.message}}\")\n",
         name.replace('\\', "\\\\")
     );
     std::fs::write(&program, source).unwrap();
@@ -314,7 +314,7 @@ main () = spin 0
 /// 名前付きパイプ `fifo` を開いて全部読む。書き手が何も書かずに開いたままなら、読みの中で待ち続ける。
 #[cfg(unix)]
 const READ_FIFO: &str = "\
-import FileIn
+import std.FileIn
 
 main : Unit -> <IO> Unit
 main () =
@@ -531,7 +531,7 @@ fn an_interrupt_stops_a_running_program_with_130() {
 /// その行を待ってから SIGINT を送れる。
 #[cfg(unix)]
 const SPIN_IN_PAR: &str = "\
-import Std.Par
+import std.Par
 
 spin : Int -> <Panic> Int
 spin n = spin (n + 1)
@@ -584,7 +584,7 @@ fn an_interrupt_stops_a_sleeping_program_with_130() {
     use std::io::{BufRead, BufReader};
 
     let text = "\
-import Async
+import std.Async
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
@@ -667,7 +667,7 @@ fn repeated_interrupts_end_a_program_waiting_in_a_read_with_130() {
 
 /// 引数を1行に書く。
 const SHOW_ARGS: &str = "\
-import Env
+import std.Env
 
 main : Unit -> <IO, Panic> Unit
 main () = println (show (Env.args ()))
@@ -903,7 +903,7 @@ fn flags_after_the_file_go_to_the_script() {
 #[test]
 fn a_script_reads_the_standard_input_and_writes_the_standard_error() {
     use std::io::Write;
-    let text = "import Stdin\n\
+    let text = "import std.Stdin\n\
 main : Unit -> <IO, Panic> Unit
 main () =
   eprintln \"to stderr\"
@@ -941,13 +941,13 @@ main () =
 /// `Fs.write_text` は実際のディスクに書く。書くファイルを開けなければ `cannot open` の実行時エラーになる。
 #[test]
 fn a_script_writes_a_file_and_reports_a_failed_write() {
-    let write = "import Fs\n\
+    let write = "import std.Fs\n\
 main : Unit -> <IO> Unit
 main () =
   Fs.write_text \"out.txt\" \"日本\\n\"
   println (Fs.read_text \"out.txt\")
 ";
-    let fail = "import Fs\n\
+    let fail = "import std.Fs\n\
 main : Unit -> <IO> Unit
 main () = Fs.write_text \"missing-dir/x.txt\" \"x\"
 ";
@@ -971,13 +971,13 @@ main () = Fs.write_text \"missing-dir/x.txt\" \"x\"
 /// buffer を書き出す。
 #[test]
 fn a_file_out_is_written_out_at_exit_and_at_the_end() {
-    let closed = "import FileOut\n\
+    let closed = "import std.FileOut\n\
 main : Unit -> <IO> Unit
 main () =
   FileOut.close (FileOut.write_line \"1\" (FileOut.create \"log.txt\"))
   FileOut.close (FileOut.write_line \"2\" (FileOut.append \"log.txt\"))
 ";
-    let open = "import FileOut\n\
+    let open = "import std.FileOut\n\
 main : Unit -> <IO> Unit
 main () =
   let f = FileOut.write_line \"kept\" (FileOut.create \"kept.txt\")
@@ -1030,10 +1030,10 @@ fn a_script_with_a_shebang_runs_directly() {
 /// では pipe に、`run` では eml の標準出力にそのまま出る (docs/spec/stdlib.md の「`Proc`」)。
 #[test]
 fn a_pipeline_runs_through_the_real_host() {
-    let text = "import Env\n\
-import Proc ((.|))
-import Stdin
-import String
+    let text = "import std.Env\n\
+import std.Proc ((.|))
+import std.Stdin
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -1071,7 +1071,7 @@ tag h =
 #[test]
 fn arguments_and_variables_that_are_not_utf8_are_runtime_errors() {
     use std::ffi::OsStr;
-    let get = "import Env\n\
+    let get = "import std.Env\n\
 main : Unit -> <IO> Unit
 main () = println (show (Env.get \"BAD\"))
 ";
@@ -1112,7 +1112,7 @@ main () = println (show (Env.get \"BAD\"))
 fn an_interrupt_stops_a_program_waiting_for_a_child_with_130() {
     use std::io::{BufRead, BufReader, Read};
 
-    let text = "import Proc\n\
+    let text = "import std.Proc\n\
 main : Unit -> <IO, Panic> Unit
 main () = println (show (Proc.run `sh -c 'echo $$ >&2; exec sleep 30'`))
 ";
@@ -1151,10 +1151,10 @@ main () = println (show (Proc.run `sh -c 'echo $$ >&2; exec sleep 30'`))
 #[test]
 fn children_of_tasks_off_worker_0_start_with_signals_unblocked() {
     let text = "\
-import Async (Async)
-import Async
-import Exec
-import Proc
+import std.Async (Async)
+import std.Async
+import std.Exec
+import std.Proc
 
 report : String -> Unit -> <IO, Async> Unit
 report name () =
@@ -1187,16 +1187,16 @@ main-worker Exec: \"\" exit 143\n",
 
 /// `Exec.wait` で待つプログラムは、SIGINT を eml だけに送っても、次の安全点で止まり、終了コード 130 で終わる。待ちは
 /// driver の中にあり、タスクのスレッドは OS の中で止まらないためである。巻き戻しが落とす子は kill するので、30 秒
-/// 眠る子を待たない。子が標準エラーに書いた行を読んで、子が動いてから送る (docs/spec/stdlib.md の「`Std.Exec`」)。
+/// 眠る子を待たない。子が標準エラーに書いた行を読んで、子が動いてから送る (docs/spec/stdlib.md の「`std.Exec`」)。
 #[cfg(unix)]
 #[test]
 fn an_interrupt_stops_a_program_waiting_in_exec_wait_with_130() {
     use std::io::{BufRead, BufReader, Read};
 
     let text = "\
-import Async (Async)
-import Async
-import Exec
+import std.Async (Async)
+import std.Async
+import std.Exec
 
 main : Unit -> <IO, Panic, Async> Unit
 main () = println (show (Async.scope (fn _ -> Exec.run `sh -c 'echo started >&2; exec sleep 30'`)))
@@ -1226,7 +1226,7 @@ fn repeated_interrupts_end_a_program_waiting_for_the_standard_input_with_130() {
     use std::io::{BufRead, BufReader};
     use std::time::Duration;
 
-    let text = "import Stdin\n\
+    let text = "import std.Stdin\n\
 main : Unit -> <IO, Panic> Unit
 main () =
   eprintln \"ready\"
@@ -1273,7 +1273,7 @@ fn a_terminate_ends_an_idle_program_with_143() {
     use std::io::{BufRead, BufReader};
 
     let text = "\
-import Async
+import std.Async
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
@@ -1317,7 +1317,7 @@ fn an_unheard_signal_stops_a_program_with_a_task_on_worker_1(
     code: i32,
 ) {
     let text = "\
-import Async
+import std.Async
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
@@ -1364,11 +1364,11 @@ fn eml_run_spreads_tasks_over_four_workers() {
     use std::io::Read;
 
     let text = "\
-import Async (Async)
-import Async
-import Bytes
-import Net
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 
 fib : Int -> <Panic> Int
 fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
@@ -1438,7 +1438,7 @@ fn repeated_terminates_end_a_program_waiting_for_the_standard_input_with_143() {
     use std::io::{BufRead, BufReader};
     use std::time::Duration;
 
-    let text = "import Stdin\n\
+    let text = "import std.Stdin\n\
 main : Unit -> <IO, Panic> Unit
 main () =
   eprintln \"ready\"
@@ -1499,14 +1499,14 @@ fn read_after_ready(child: &mut std::process::Child) -> std::sync::mpsc::Receive
 }
 
 /// `eml run`では、SIGTERMは`Signal.wait Terminate`で待つタスクに届き、runは続く (docs/spec/stdlib.mdの
-/// 「`Std.Signal`」)。`eml run`の逐次の方針でworkerを1つに固め、`yield_now`で待ち手に順を渡すので、待ち手が
+/// 「`std.Signal`」)。`eml run`の逐次の方針でworkerを1つに固め、`yield_now`で待ち手に順を渡すので、待ち手が
 /// 待ちに入ってから`ready`を書く。逐次の方針は自分からは切り替えないので、この順は崩れない。
 #[cfg(unix)]
 #[test]
 fn a_terminate_reaches_a_waiting_task() {
     let text = "\
-import Async
-import Signal
+import std.Async
+import std.Signal
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
@@ -1542,8 +1542,8 @@ main () =
 #[test]
 fn an_interrupt_after_a_delivered_one_ends_the_program_with_130() {
     let text = "\
-import Async
-import Signal
+import std.Async
+import std.Signal
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
@@ -1597,9 +1597,9 @@ fn a_second_signal_ends_a_program_whose_waiter_cannot_be_reached(
 
     let text = format!(
         "\
-import Async
-import Signal
-import Stdin
+import std.Async
+import std.Signal
+import std.Stdin
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
@@ -1666,7 +1666,7 @@ fn a_second_terminate_ends_a_program_whose_waiter_cannot_be_reached() {
 /// 並ぶのは、起動の前に標準出力を書き出す規則による (docs/spec/stdlib.md の「`Proc`」の「起動」)。
 #[test]
 fn a_run_child_with_merged_errors_writes_them_to_the_standard_output() {
-    let main = "import Proc\n\
+    let main = "import std.Proc\n\
 main : Unit -> <IO, Panic> Unit
 main () =
   println \"before\"
@@ -1886,9 +1886,9 @@ fn isolated_each(cases: &[Case], dir: &Path) -> Vec<Output> {
     })
 }
 
-const COUNTED: &str = "import List\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (List.length [1, 2, 3]))\n";
+const COUNTED: &str = "import std.List\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (List.length [1, 2, 3]))\n";
 
-const PAR: &str = "import Std.Par\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (a, b) = Par.par (fn () -> 1) (fn () -> 2)\n  println (show (a + b))\n";
+const PAR: &str = "import std.Par\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (a, b) = Par.par (fn () -> 1) (fn () -> 2)\n  println (show (a + b))\n";
 
 /// `--load-only`は検査とコンパイルとロードをして、`main`を実行せずに終了コード0で終わる。
 #[test]
@@ -1987,9 +1987,9 @@ fn stats_at_four_workers() {
 }
 
 const TASKS_AND_PAR: &str = "\
-import Async (Async)
-import Async
-import Std.Par
+import std.Async (Async)
+import std.Async
+import std.Par
 
 fib : Int -> <Panic> Int
 fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
@@ -2097,7 +2097,7 @@ fn takes_eml_gui() {
 /// 50万段の再帰をする固定したタスク。ネイティブのコードは1段におよそ32バイトを使うので、およそ16 MiBが要る。Linuxの
 /// 最初のスレッドの8 MiBより多く、macOSの`eml`が最初のスレッドにリンクする64 MiBよりずっと少ない。
 const DEEP_PINNED: &str = "\
-import Async (Async)
+import std.Async (Async)
 
 deep : Int -> <Panic> Int
 deep n = if n == 0 then 0 else 1 + deep (n - 1)
@@ -2774,13 +2774,13 @@ mod build {
 
     #[test]
     fn std_gui_needs_the_gui_profile() {
-        let source = format!("import Gui\n{HELLO}");
+        let source = format!("import std.Gui\n{HELLO}");
         let dir = temp_project("build-gui", &[("main.em", &source)]);
         let output = build_in(&dir, &dir, &["main.em"]);
         assert_eq!(output.status.code(), Some(2));
         assert_eq!(
             stderr(&output),
-            "error: `Std.Gui` needs the gui profile (eml build --profile gui)\n"
+            "error: `std.Gui` needs the gui profile (eml build --profile gui)\n"
         );
         let _ = fs::remove_dir_all(dir);
     }

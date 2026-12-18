@@ -3,12 +3,12 @@
 -- 読んで返し、相手の EOF を読んで閉じる。張る間はサーバーの側に読みが張った本数だけ保留になり、張り終えた後は
 -- `c` 本の読みがほぼ同時に読めるようになる。
 -- 引数: c [port]。port が 0 なら同じ run の中でサーバーとクライアントを動かす。正ならクライアントだけで 127.0.0.1:port へ
-import Async (Async)
-import Async
-import Bytes
-import Env
-import Net
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Env
+import std.Net
+import std.String
 
 answer : Net.TcpStream -> <IO, Panic, Async> Unit
 answer s =

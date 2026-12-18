@@ -1,5 +1,5 @@
 # 読むだけの関数を1つの入力で定義し、後の入力で値として渡し、新しい文字列で末尾呼び出しする
-> import String
+> import std.String
 > pick : String -> String -> String
 . pick s other =
 .   if String.byte_length other >= String.byte_length s then other

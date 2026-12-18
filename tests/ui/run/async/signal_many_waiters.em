@@ -1,7 +1,7 @@
 -- signal: interrupt at 5
--- 1つのシグナルは、そのとき同じシグナルを待つタスクをすべて起こす (docs/spec/stdlib.md の「`Std.Signal`」)。
-import Async
-import Signal
+-- 1つのシグナルは、そのとき同じシグナルを待つタスクをすべて起こす (docs/spec/stdlib.md の「`std.Signal`」)。
+import std.Async
+import std.Signal
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

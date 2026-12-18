@@ -50,7 +50,7 @@ fn call_lists_the_owned_variables_live_after_it() {
     // 呼び出しの束縛 `r` は、呼び出しが戻らなければまだないので数えない
     let text = "\
 fn g(x.0: obj) -> obj {
-  let z.1: obj = extern Prelude.exit(1)
+  let z.1: obj = extern std.Prelude.exit(1)
   decref x.0
   return z.1
 }
@@ -68,7 +68,7 @@ fn f(a.0: obj, b.1: obj) -> obj {
 fn a_dupped_variable_is_listed_with_its_count() {
     let text = "\
 fn g(x.0: obj) -> obj {
-  let z.1: obj = extern Prelude.exit(1)
+  let z.1: obj = extern std.Prelude.exit(1)
   decref x.0
   return z.1
 }
@@ -77,7 +77,7 @@ fn f(a.0: obj, b.1: obj) -> obj {
   dup b.1
   let r.2: obj = call g(a.0)
   decref r.2
-  let s.3: obj = extern Prelude.++(b.1, b.1)
+  let s.3: obj = extern core.Prelude.++(b.1, b.1)
   decref s.3
   return b.1
 }
@@ -91,7 +91,7 @@ fn a_borrowed_field_crossing_a_call_is_not_listed() {
     let text = "\
 layout P { P(obj) }
 fn g(x.0: obj) -> obj {
-  let z.1: obj = extern Prelude.exit(1)
+  let z.1: obj = extern std.Prelude.exit(1)
   decref x.0
   return z.1
 }
@@ -112,12 +112,12 @@ b1:
 fn effectful_extern_and_yield_abort_are_points() {
     let text = "\
 fn g(t.0: obj) -> obj {
-  let z.1: obj = extern Prelude.exit(1)
+  let z.1: obj = extern std.Prelude.exit(1)
   decref t.0
   return z.1
 }
 fn f(s.0: obj, t.1: obj, e.2: cev, c.3: tobj) -> obj {
-  let u.5: unit = extern Prelude.println(s.0)
+  let u.5: unit = extern std.Prelude.println(s.0)
   let w.6: unit = prim yield_abort(e.2, c.3)
   return t.1
 }
@@ -139,7 +139,7 @@ fn g(x.0: obj) -> obj {
   return x.0
 }
 fn f(n.0: int, s.1: obj) -> obj {
-  let m.2: obj = extern \"Prelude.Show Int.show\"(n.0)
+  let m.2: obj = extern \"core.Prelude.Show Int.show\"(n.0)
   decref m.2
   tail call g(s.1)
 }
@@ -153,8 +153,8 @@ fn f(n.0: int, s.1: obj) -> obj {
 fn panicking_extern_is_a_point() {
     let text = "\
 fn f(n.0: int, s.1: obj) -> obj {
-  let q.2: int = extern \"Prelude.Num Int.+\"(n.0, 2)
-  let t.3: obj = extern Prelude.panic(s.1)
+  let q.2: int = extern \"core.Prelude.Num Int.+\"(n.0, 2)
+  let t.3: obj = extern core.Prelude.panic(s.1)
   return t.3
 }
 ";
@@ -234,7 +234,7 @@ fn a_live_token_is_listed_apart_from_owned() {
     let text = "\
 layout P { P(obj, obj) }
 fn g(s.0: obj) -> obj {
-  let z.1: obj = extern Prelude.exit(1)
+  let z.1: obj = extern std.Prelude.exit(1)
   decref s.0
   return z.1
 }
@@ -282,7 +282,7 @@ fn leaves_of_a_multi_value_call_are_not_owned() {
     // (docs/spec/lir.mdの「巻き戻しの地点」)
     let text = "\
 fn g(x.0: obj) -> (obj, obj) {
-  let z.1: obj = extern Prelude.exit(1)
+  let z.1: obj = extern std.Prelude.exit(1)
   return (x.0, z.1)
 }
 fn f(a.0: obj, b.1: obj) -> obj {
@@ -410,7 +410,7 @@ fn the_entry_row_omits_a_borrowed_parameter() {
     // 貸された引数は呼んだ側が生かしておくので、エントリの行も呼ばれる側の地点も、それを手放さない
     let text = "\
 fn len(borrowed s.0: obj) -> int {
-  let n.1: int = extern Std.String.byte_length(s.0)
+  let n.1: int = extern std.String.byte_length(s.0)
   return n.1
 }
 fn f(borrowed s.0: obj, t.1: obj) -> int {

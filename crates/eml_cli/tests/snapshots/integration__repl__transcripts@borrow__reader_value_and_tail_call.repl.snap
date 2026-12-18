@@ -3,7 +3,7 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/borrow/reader_value_and_tail_call.repl
 ---
-> import String
+> import std.String
 > pick : String -> String -> String
 . pick s other =
 .   if String.byte_length other >= String.byte_length s then other

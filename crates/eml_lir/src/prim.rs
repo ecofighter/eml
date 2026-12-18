@@ -1,5 +1,5 @@
-//! evidence passing の基本操作と、REPL のセッションの根を読み書きする基本操作 (docs/spec/lir.md の「基本操作」)。
-//! 表は `eml_extern` に置かない。`eml_extern` の表は `std/` と1対1に結び付くが、基本操作はソースに現れないためである。
+//! evidence passingの基本操作と、REPLのセッションの根を読み書きする基本操作 (docs/spec/lir.mdの「基本操作」)。
+//! 表は`eml_extern`に置かない。`eml_extern`の表は標準ライブラリの宣言と1対1に結び付くが、基本操作はソースに現れないためである。
 
 use crate::{Mark, MaskItem, Repr};
 

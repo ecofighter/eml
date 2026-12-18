@@ -1,8 +1,8 @@
 -- 領域を持つ`once`の継続を、昇格した`par`の右の子で再開する。forkは継続と一緒に領域とchunkを右の子へ移すので、
 -- 右の子は前に作ったセルを読み、40個の`new`でchunkの境をまたいで書ける。領域は右の子の上で終わり、どのchunkも
 -- 漏れない (docs/spec/object-model.mdの「領域とchunk」、docs/future/multicore.mdの「不変条件」)
-import Std.Par
-import Heap (Heap, Ref, run_heap, new, get, set)
+import std.Par
+import std.Heap (Heap, Ref, run_heap, new, get, set)
 
 effect Pause where
   pause : Unit -> Unit

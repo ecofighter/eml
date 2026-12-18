@@ -1,7 +1,7 @@
--- タスクの間で値を受け渡す channel (docs/spec/stdlib.md の「`Std.Chan`」)。`Chan a` は登録表の添字を持つ `Unr` の
+-- タスクの間で値を受け渡す channel (docs/spec/stdlib.md の「`std.Chan`」)。`Chan a` は登録表の添字を持つ `Unr` の
 -- 即値で、`close` で放す。送受信の速い道は、枠か品物を確かめる extern (`reserve_send`、`reserve_recv`) と、積むか
 -- 取る extern (`push_raw`、`pop_raw`) の組である。`Async` の操作は外のモジュールから perform できないので、待ちは
--- `Std.Async` の `chan_wait_send` と `chan_wait_recv` を通す (docs/spec/effects.md の「抽象エフェクト」)
+-- `std.Async` の `chan_wait_send` と `chan_wait_recv` を通す (docs/spec/effects.md の「抽象エフェクト」)
 import Async (Async)
 
 -- 登録表の添字 `(generation << 32) | index` を持つ即値である。Kind は `a` によらず `Unr`
@@ -136,7 +136,7 @@ close_after srcs out done =
       let _ = recv done
       close_after rest out done
 
--- `Std.Async` の取り消しの地点と同じ失敗 (docs/spec/stdlib.md の「取り消し」)
+-- `std.Async` の取り消しの地点と同じ失敗 (docs/spec/stdlib.md の「取り消し」)
 raise_cancelled : Unit -> <IO> a
 raise_cancelled () = fail_io Prelude.Cancelled "task was cancelled"
 

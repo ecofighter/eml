@@ -3,7 +3,7 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/heap/type.repl
 ---
-> import Heap (run_heap)
+> import std.Heap (run_heap)
 > :type run_heap
 E2025 <input 2> 1:1 `run_heap` must be applied to its argument
   <input 2> 1:1 `run_heap` is used here as a value

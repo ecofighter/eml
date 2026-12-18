@@ -513,7 +513,7 @@ mod tests {
     #[test]
     fn an_input_may_perform_async() {
         let (program, typed, diagnostics) = session(&[
-            "import Async",
+            "import std.Async",
             "Async.await (Async.start (fn () -> (1, \"one\")))",
         ]);
         assert_eq!(diagnostics, Vec::<String>::new());
@@ -522,7 +522,7 @@ mod tests {
             "Unit -> <IO, Panic, Async> (Int, String)"
         );
         let (program, typed, diagnostics) = session(&[
-            "import Async",
+            "import std.Async",
             "let x = Async.await (Async.start (fn () -> 1))",
         ]);
         assert_eq!(diagnostics, Vec::<String>::new());
@@ -532,7 +532,7 @@ mod tests {
             "Unit -> <IO, Panic, Async> Int"
         );
         let (_, _, diagnostics) = session(&[
-            "import Async",
+            "import std.Async",
             "effect Ask where\n  ask : Unit -> Int",
             "ask ()",
         ]);
@@ -557,7 +557,7 @@ mod tests {
     fn a_second_async_in_an_input_is_not_suggested_to_be_handled() {
         assert_eq!(
             input_effect_helps(&[
-                "import Async",
+                "import std.Async",
                 "twice : Unit -> <Async.Async, Async.Async> Unit\ntwice () = ()",
                 "twice ()"
             ]),
@@ -569,7 +569,7 @@ mod tests {
         );
         assert_eq!(
             input_effect_helps(&[
-                "import Async",
+                "import std.Async",
                 "effect Ask where\n  ask : Unit -> Int",
                 "twice : Unit -> <Async.Async, Async.Async, Ask> Unit\ntwice () = ()",
                 "twice ()"
@@ -584,7 +584,7 @@ mod tests {
 
     #[test]
     fn an_input_without_async_keeps_its_row() {
-        let (program, typed, diagnostics) = session(&["import Async", "1 + 1"]);
+        let (program, typed, diagnostics) = session(&["import std.Async", "1 + 1"]);
         assert_eq!(diagnostics, Vec::<String>::new());
         assert_eq!(
             input_function_type(&program, &typed),
@@ -600,12 +600,12 @@ mod tests {
 
     #[test]
     fn an_input_cannot_leave_or_keep_a_linear_value() {
-        let (_, _, diagnostics) = session(&["import FileIn", "FileIn.open \"x\""]);
+        let (_, _, diagnostics) = session(&["import std.FileIn", "FileIn.open \"x\""]);
         assert_eq!(
             diagnostics,
             ["E2016 this input leaves a value of the linear type `FileIn`"]
         );
-        let (_, _, diagnostics) = session(&["import FileIn", "let f = FileIn.open \"x\""]);
+        let (_, _, diagnostics) = session(&["import std.FileIn", "let f = FileIn.open \"x\""]);
         assert_eq!(
             diagnostics,
             ["E2016 `f` cannot keep a value of the linear type `FileIn`"]
@@ -761,11 +761,11 @@ mod tests {
     #[test]
     fn a_query_lifts_the_rules_of_an_expression_input() {
         assert_eq!(typed(&[ASK], "ask ()"), "Int");
-        assert_eq!(typed(&["import FileIn"], "FileIn.open \"x\""), "FileIn");
+        assert_eq!(typed(&["import std.FileIn"], "FileIn.open \"x\""), "FileIn");
         // Kind (矢印の線形性) は書かない
         assert_eq!(
             typed(
-                &["import FileIn"],
+                &["import std.FileIn"],
                 "fn f -> fn (u : Unit) -> FileIn.close f"
             ),
             "FileIn -> Unit -> <IO> Unit"

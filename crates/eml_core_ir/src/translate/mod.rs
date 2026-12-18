@@ -433,7 +433,7 @@ pub(crate) fn translate(
                 line: &line,
             },
             function: &function_name,
-            std: hir.modules[id.module].origin.is_std(),
+            std: hir.modules[id.module].origin.is_builtin(),
         };
         lower_local_functions(ctx, &mut builder);
         let yields = ctx.resolve(types.body_yield);

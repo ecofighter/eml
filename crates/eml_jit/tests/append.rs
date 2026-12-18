@@ -90,7 +90,7 @@ fn assert_defined_once(session: &NativeSession) {
 
 const SAY: &str = "\
 fn say(s.0: obj) -> unit {
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ";
@@ -147,7 +147,7 @@ fn second() -> unit {{
   let b.4: tobj = box 4611686018427387904
   let n.5: int = unbox b.4
   decref b.4
-  let w.6: obj = extern \"Prelude.Show Int.show\"(n.5)
+  let w.6: obj = extern \"core.Prelude.Show Int.show\"(n.5)
   tail call say(w.6)
 }}
 {SAY}"
@@ -200,8 +200,8 @@ fn second() -> unit {{
   let r.0: tobj = call under_a(&g)
   let n.1: int = unbox r.0
   decref r.0
-  let s.2: obj = extern \"Prelude.Show Int.show\"(n.1)
-  let u.3: unit = extern Prelude.println(s.2)
+  let s.2: obj = extern \"core.Prelude.Show Int.show\"(n.1)
+  let u.3: unit = extern std.Prelude.println(s.2)
   let d.4: unit = drop &g
   return u.3
 }}
@@ -221,7 +221,7 @@ fn an_error_in_code_of_a_later_load_names_that_loads_file() {
     let first = program(
         "\
 fn entry$main() -> unit {
-  let n.0: int = extern \"Prelude.Num Int.+\"(1, 2) @\"a.em\":1:1
+  let n.0: int = extern \"core.Prelude.Num Int.+\"(1, 2) @\"a.em\":1:1
   return ()
 }
 ",
@@ -229,7 +229,7 @@ fn entry$main() -> unit {
     let second = program(
         "\
 fn second() -> unit {
-  let n.0: int = extern \"Prelude.Div Int./\"(1, 0) @\"b.em\":2:3
+  let n.0: int = extern \"core.Prelude.Div Int./\"(1, 0) @\"b.em\":2:3
   return ()
 }
 ",
@@ -390,7 +390,7 @@ fn entry$main() -> unit {
         "\
 fn second() -> unit {
   let t.0: obj = prim root_get[1]()
-  let u.1: unit = extern Prelude.println(t.0)
+  let u.1: unit = extern std.Prelude.println(t.0)
   return u.1
 }
 ",
@@ -406,7 +406,7 @@ fn a_second_append_attaches_a_new_chunk() {
         "\
 fn entry$main() -> unit {
   let s.0: obj = const \"one\"
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ",
@@ -416,8 +416,8 @@ fn entry$main() -> unit {
 fn second() -> unit {
   let s.0: obj = const \"one\"
   let t.1: obj = const \"two\"
-  let u.2: obj = extern \"Prelude.++\"(s.0, t.1)
-  let v.3: unit = extern Prelude.println(u.2)
+  let u.2: obj = extern \"core.Prelude.++\"(s.0, t.1)
+  let v.3: unit = extern std.Prelude.println(u.2)
   return v.3
 }
 ",
@@ -450,10 +450,10 @@ fn show_pair(t.0: tobj) -> unit {
   let m.3: int = unbox a.1
   let n.4: int = unbox b.2
   decref t.0
-  let s.5: obj = extern \"Prelude.Show Int.show\"(m.3)
-  let u.6: unit = extern Prelude.println(s.5)
-  let s.7: obj = extern \"Prelude.Show Int.show\"(n.4)
-  let u.8: unit = extern Prelude.println(s.7)
+  let s.5: obj = extern \"core.Prelude.Show Int.show\"(m.3)
+  let u.6: unit = extern std.Prelude.println(s.5)
+  let s.7: obj = extern \"core.Prelude.Show Int.show\"(n.4)
+  let u.8: unit = extern std.Prelude.println(s.7)
   return u.8
 }
 ";
@@ -558,7 +558,7 @@ fn a_root_set_below_the_shared_ones_is_shared_at_the_next_fork() {
 /// 前の入力が根に置いた値を、`Async`の行を持つ入力の始めたタスクが読む。タスクの始めも根に共有の印を付ける。
 #[test]
 fn an_async_input_reads_a_root_of_an_earlier_input() {
-    let inputs = ["import Async", "let x = show (20 + 1)"];
+    let inputs = ["import std.Async", "let x = show (20 + 1)"];
     let programs = [
         eml_test_support::lir_inputs(&inputs),
         eml_test_support::lir_inputs(&[
@@ -574,9 +574,9 @@ fn an_async_input_reads_a_root_of_an_earlier_input() {
 /// 文字列を3つつないで出力する`join3`。
 const JOIN3: &str = "\
 fn join3(a.0: obj, b.1: obj, c.2: obj) -> unit {
-  let r.3: obj = extern \"Prelude.++\"(a.0, b.1)
-  let q.4: obj = extern \"Prelude.++\"(r.3, c.2)
-  let u.5: unit = extern Prelude.println(q.4)
+  let r.3: obj = extern \"core.Prelude.++\"(a.0, b.1)
+  let q.4: obj = extern \"core.Prelude.++\"(r.3, c.2)
+  let u.5: unit = extern std.Prelude.println(q.4)
   return u.5
 }
 ";
@@ -585,11 +585,11 @@ fn join3(a.0: obj, b.1: obj, c.2: obj) -> unit {
 /// アダプタを持つ。
 const JOIN5: &str = "\
 fn join5(a.0: obj, b.1: obj, c.2: obj, d.3: obj, e.4: obj) -> unit {
-  let r.5: obj = extern \"Prelude.++\"(a.0, b.1)
-  let q.6: obj = extern \"Prelude.++\"(r.5, c.2)
-  let p.7: obj = extern \"Prelude.++\"(q.6, d.3)
-  let o.8: obj = extern \"Prelude.++\"(p.7, e.4)
-  let u.9: unit = extern Prelude.println(o.8)
+  let r.5: obj = extern \"core.Prelude.++\"(a.0, b.1)
+  let q.6: obj = extern \"core.Prelude.++\"(r.5, c.2)
+  let p.7: obj = extern \"core.Prelude.++\"(q.6, d.3)
+  let o.8: obj = extern \"core.Prelude.++\"(p.7, e.4)
+  let u.9: unit = extern std.Prelude.println(o.8)
   return u.9
 }
 ";
@@ -798,8 +798,8 @@ fn second() -> unit {{
   let r.0: tobj = call under_a(&g)
   let n.1: int = unbox r.0
   decref r.0
-  let s.2: obj = extern \"Prelude.Show Int.show\"(n.1)
-  let u.3: unit = extern Prelude.println(s.2)
+  let s.2: obj = extern \"core.Prelude.Show Int.show\"(n.1)
+  let u.3: unit = extern std.Prelude.println(s.2)
   let d.4: unit = drop &g
   return u.3
 }}
@@ -870,7 +870,7 @@ fn one_placed(shift: u32) -> Trusted {
 fn one() -> int {{
   scope s0: function \"one\" @\"a.em\":1:1..99:9
   scope s1: lambda \"one\" @\"a.em\":2:1..99:9 <- @\"a.em\":2:1
-  let n.0: int = extern \"Prelude.Num Int.+\"(1, 2) @\"a.em\":{}:5 s1
+  let n.0: int = extern \"core.Prelude.Num Int.+\"(1, 2) @\"a.em\":{}:5 s1
   return n.0 @\"a.em\":{}:1
 }}
 ",
@@ -910,8 +910,8 @@ fn one() -> int {
   scope s0: function \"one\" @\"a.em\":1:1..99:9
   scope s1: lambda \"one\" @\"a.em\":2:1..99:9 <- @\"a.em\":2:1
   scope s2: local \"h\" \"one\" @\"a.em\":5:1..99:9 <- @\"a.em\":5:1
-  let n.0: int = extern \"Prelude.Num Int.+\"(1, 2) @\"a.em\":3:5 s1
-  let m.1: int = extern \"Prelude.Num Int.+\"(n.0, 2) @\"a.em\":6:5 s2
+  let n.0: int = extern \"core.Prelude.Num Int.+\"(1, 2) @\"a.em\":3:5 s1
+  let m.1: int = extern \"core.Prelude.Num Int.+\"(n.0, 2) @\"a.em\":6:5 s2
   return n.0 @\"a.em\":7:1
 }
 ",
@@ -923,8 +923,8 @@ fn one() -> int {
   scope s1: local \"h\" \"one\" @\"a.em\":5:1..99:9 <- @\"a.em\":5:1
   scope s2: lambda \"one\" @\"a.em\":2:1..99:9 <- @\"a.em\":2:1
   scope s3: generated \"unused\" <- @\"a.em\":8:1
-  let n.0: int = extern \"Prelude.Num Int.+\"(1, 2) @\"a.em\":3:5 s2
-  let m.1: int = extern \"Prelude.Num Int.+\"(n.0, 2) @\"a.em\":6:5 s1
+  let n.0: int = extern \"core.Prelude.Num Int.+\"(1, 2) @\"a.em\":3:5 s2
+  let m.1: int = extern \"core.Prelude.Num Int.+\"(n.0, 2) @\"a.em\":6:5 s1
   return n.0 @\"a.em\":7:1
 }
 fn two() -> int {

@@ -171,7 +171,7 @@ fn probes() -> String {
         .iter()
         .filter_map(|(file, _)| file.strip_suffix(".em"))
         .filter(|&name| name != "Prelude")
-        .map(|name| format!("import Std.{}\n", name.replace('/', ".")))
+        .map(|name| format!("import std.{}\n", name.replace('/', ".")))
         .collect();
     format!("{imports}\n{PROBES}")
 }
@@ -326,117 +326,117 @@ fn every_extern_function_row_has_the_reprs_of_its_std_signature() {
     }
 }
 
-/// 表の値そのもの。借りる引数を持つ行は次の表の行だけで、組を返すのは`Std.MutArray`の2つの行、`Std.MutUnboxedArray`の3つの行、`Std.Async.task_cell`、
-/// `Std.Async.op_ready`、`Std.Async.job_cell`、
-/// `Std.Net`の`op_listener`、`op_stream`、`op_outcome`、`op_done`、`local_port`、`peer_addr`と、`Std.Stream`の
-/// `op_reader`、`op_writer`、`op_outcome`、`op_prefix`、`source`と、`Std.Exec`の`stdin`、`stdout`、`stderr`、`stage_count`、
-/// `op_child`、`op_outcome`、`op_prefix`、`reap`と、`Std.Tls`の6つの行と、`Std.Gui`の`begin_window_raw`、
+/// 表の値そのもの。借りる引数を持つ行は次の表の行だけで、組を返すのは`std.MutArray`の2つの行、`std.MutUnboxedArray`の3つの行、`std.Async.task_cell`、
+/// `std.Async.op_ready`、`std.Async.job_cell`、
+/// `std.Net`の`op_listener`、`op_stream`、`op_outcome`、`op_done`、`local_port`、`peer_addr`と、`std.Stream`の
+/// `op_reader`、`op_writer`、`op_outcome`、`op_prefix`、`source`と、`std.Exec`の`stdin`、`stdout`、`stderr`、`stage_count`、
+/// `op_child`、`op_outcome`、`op_prefix`、`reap`と、`std.Tls`の6つの行と、`std.Gui`の`begin_window_raw`、
 /// `begin_grid_raw`、`create_raw`、`open_windows_raw`、`poll_raw`、`event_int_raw`、`event_text_raw`と、
-/// `Std.FileIn`、`Std.Stdin`、`Std.Proc`のそれぞれ5つの読みの行と、`Std.Proc`の`stage_count`、`wait_stage`と、
-/// `Std.Heap.region_alloc`だけである。`Std.Tls`の`push_tls`と`write_plain`はデータを借りて`Conn`を返す。`Std.Gui`の`add_item_raw`と`set_text_raw`は文字列を借りて`Ui`を返す。`Std.Tls`の`submit_client`と`submit_push`はデータを借りて`OpId`を返す。`Std.FileOut`、`Std.Stdout`、`Std.Stderr`、`Std.Proc`の
+/// `std.FileIn`、`std.Stdin`、`std.Proc`のそれぞれ5つの読みの行と、`std.Proc`の`stage_count`、`wait_stage`と、
+/// `std.Heap.region_alloc`だけである。`std.Tls`の`push_tls`と`write_plain`はデータを借りて`Conn`を返す。`std.Gui`の`add_item_raw`と`set_text_raw`は文字列を借りて`Ui`を返す。`std.Tls`の`submit_client`と`submit_push`はデータを借りて`OpId`を返す。`std.FileOut`、`std.Stdout`、`std.Stderr`、`std.Proc`の
 /// 書き込みの行は、データを借りてハンドルを返すので、組を返さない。
 #[test]
 fn only_the_listed_rows_borrow_or_return_a_pair() {
     for &e in Extern::ALL {
         let row = e.row();
         let expected: (&[bool], &[usize]) = match row.name {
-            "Std.Array.length" => (&[true], &[]),
-            "Std.Array.get" => (&[true, false], &[]),
-            "Std.MutArray.length" => (&[true], &[0]),
-            "Std.MutArray.read" => (&[true, false], &[0]),
-            "Std.UnboxedArray.length" => (&[true], &[]),
-            "Std.UnboxedArray.Unboxed Float.get" | "Std.UnboxedArray.Unboxed Int.get" => {
+            "std.Array.length" => (&[true], &[]),
+            "std.Array.get" => (&[true, false], &[]),
+            "std.MutArray.length" => (&[true], &[0]),
+            "std.MutArray.read" => (&[true, false], &[0]),
+            "std.UnboxedArray.length" => (&[true], &[]),
+            "std.UnboxedArray.Unboxed Float.get" | "std.UnboxedArray.Unboxed Int.get" => {
                 (&[true, false], &[])
             }
-            "Std.MutUnboxedArray.length" => (&[true], &[0]),
-            "Std.MutUnboxedArray.MutUnboxed Float.read"
-            | "Std.MutUnboxedArray.MutUnboxed Int.read" => (&[true, false], &[0]),
-            "Std.Async.task_cell" => (&[true], &[0]),
-            "Std.Async.op_ready" => (&[true, false], &[0]),
-            "Std.Async.job_cell" => (&[true], &[0]),
-            "Std.Net.op_listener"
-            | "Std.Net.op_stream"
-            | "Std.Net.op_outcome"
-            | "Std.Net.op_done"
-            | "Std.Net.local_port"
-            | "Std.Net.peer_addr" => (&[true], &[0]),
-            "Std.Stream.op_reader"
-            | "Std.Stream.op_writer"
-            | "Std.Stream.op_outcome"
-            | "Std.Stream.op_prefix"
-            | "Std.Stream.source" => (&[true], &[0]),
-            "Std.Exec.stdin"
-            | "Std.Exec.stdout"
-            | "Std.Exec.stderr"
-            | "Std.Exec.stage_count"
-            | "Std.Exec.op_child"
-            | "Std.Exec.op_outcome"
-            | "Std.Exec.op_prefix" => (&[true], &[0]),
-            "Std.Exec.reap" => (&[false, true], &[1]),
-            "Std.Tls.pull_tls"
-            | "Std.Tls.status"
-            | "Std.Tls.error_message"
-            | "Std.Tls.line_ready"
-            | "Std.Tls.take_line" => (&[true], &[0]),
-            "Std.Tls.read_plain" => (&[false, true], &[1]),
-            "Std.Tls.push_tls" | "Std.Tls.write_plain" | "Std.Tls.submit_push" => {
+            "std.MutUnboxedArray.length" => (&[true], &[0]),
+            "std.MutUnboxedArray.MutUnboxed Float.read"
+            | "std.MutUnboxedArray.MutUnboxed Int.read" => (&[true, false], &[0]),
+            "std.Async.task_cell" => (&[true], &[0]),
+            "std.Async.op_ready" => (&[true, false], &[0]),
+            "std.Async.job_cell" => (&[true], &[0]),
+            "std.Net.op_listener"
+            | "std.Net.op_stream"
+            | "std.Net.op_outcome"
+            | "std.Net.op_done"
+            | "std.Net.local_port"
+            | "std.Net.peer_addr" => (&[true], &[0]),
+            "std.Stream.op_reader"
+            | "std.Stream.op_writer"
+            | "std.Stream.op_outcome"
+            | "std.Stream.op_prefix"
+            | "std.Stream.source" => (&[true], &[0]),
+            "std.Exec.stdin"
+            | "std.Exec.stdout"
+            | "std.Exec.stderr"
+            | "std.Exec.stage_count"
+            | "std.Exec.op_child"
+            | "std.Exec.op_outcome"
+            | "std.Exec.op_prefix" => (&[true], &[0]),
+            "std.Exec.reap" => (&[false, true], &[1]),
+            "std.Tls.pull_tls"
+            | "std.Tls.status"
+            | "std.Tls.error_message"
+            | "std.Tls.line_ready"
+            | "std.Tls.take_line" => (&[true], &[0]),
+            "std.Tls.read_plain" => (&[false, true], &[1]),
+            "std.Tls.push_tls" | "std.Tls.write_plain" | "std.Tls.submit_push" => {
                 (&[true, false], &[])
             }
-            "Std.Tls.submit_client" => (&[true, true], &[]),
-            "Std.Gui.begin_window_raw" => (&[true, true], &[1]),
-            "Std.Gui.begin_grid_raw" => (&[true, true, true], &[2]),
-            "Std.Gui.create_raw" => (&[false, true, false, true], &[3]),
-            "Std.Gui.add_item_raw" | "Std.Gui.set_text_raw" => (&[false, true, false], &[]),
-            "Std.Gui.open_windows_raw"
-            | "Std.Gui.poll_raw"
-            | "Std.Gui.event_int_raw"
-            | "Std.Gui.event_text_raw" => (&[true], &[0]),
-            "Std.FileIn.read_all"
-            | "Std.FileIn.read_line_raw"
-            | "Std.FileIn.read_all_bytes"
-            | "Std.FileIn.read_line_bytes_raw"
-            | "Std.Stdin.read_all"
-            | "Std.Stdin.read_line_raw"
-            | "Std.Stdin.read_all_bytes"
-            | "Std.Stdin.read_line_bytes_raw"
-            | "Std.Proc.read_all"
-            | "Std.Proc.read_line_raw"
-            | "Std.Proc.read_all_bytes"
-            | "Std.Proc.read_line_bytes_raw" => (&[true], &[0]),
-            "Std.FileIn.read_chunk" | "Std.Stdin.read_chunk" | "Std.Proc.read_chunk" => {
+            "std.Tls.submit_client" => (&[true, true], &[]),
+            "std.Gui.begin_window_raw" => (&[true, true], &[1]),
+            "std.Gui.begin_grid_raw" => (&[true, true, true], &[2]),
+            "std.Gui.create_raw" => (&[false, true, false, true], &[3]),
+            "std.Gui.add_item_raw" | "std.Gui.set_text_raw" => (&[false, true, false], &[]),
+            "std.Gui.open_windows_raw"
+            | "std.Gui.poll_raw"
+            | "std.Gui.event_int_raw"
+            | "std.Gui.event_text_raw" => (&[true], &[0]),
+            "std.FileIn.read_all"
+            | "std.FileIn.read_line_raw"
+            | "std.FileIn.read_all_bytes"
+            | "std.FileIn.read_line_bytes_raw"
+            | "std.Stdin.read_all"
+            | "std.Stdin.read_line_raw"
+            | "std.Stdin.read_all_bytes"
+            | "std.Stdin.read_line_bytes_raw"
+            | "std.Proc.read_all"
+            | "std.Proc.read_line_raw"
+            | "std.Proc.read_all_bytes"
+            | "std.Proc.read_line_bytes_raw" => (&[true], &[0]),
+            "std.FileIn.read_chunk" | "std.Stdin.read_chunk" | "std.Proc.read_chunk" => {
                 (&[false, true], &[1])
             }
-            "Std.Proc.stage_count" => (&[true], &[0]),
-            "Std.Proc.wait_stage" => (&[false, true], &[1]),
-            "Std.String.byte_length" | "Prelude.Show String.show" => (&[true], &[]),
-            "Std.String.byte_at" | "Std.String.char_at" => (&[false, true], &[]),
-            "Std.String.slice" => (&[false, false, true], &[]),
-            "Std.String.find_from" => (&[true, false, true], &[]),
-            "Prelude.Eq String.==" | "Prelude.Eq String.!=" | "Prelude.Ord String.compare" => {
-                (&[true, true], &[])
-            }
-            "Std.Float.can_parse" | "Std.Float.parse_raw" => (&[true], &[]),
-            "Std.Bytes.length" | "Prelude.bytes_length" => (&[true], &[]),
-            "Std.Bytes.get" | "Prelude.bytes_get" => (&[false, true], &[]),
-            "Std.Bytes.slice" | "Std.Bytes.find_byte_from" => (&[false, false, true], &[]),
-            "Std.Bytes.append_slice" => (&[false, false, true, false], &[]),
-            "Std.Bytes.find_from" => (&[true, false, true], &[]),
-            "Prelude.Eq Bytes.==" | "Prelude.Eq Bytes.!=" | "Prelude.Ord Bytes.compare" => {
-                (&[true, true], &[])
-            }
-            "Std.FileOut.write"
-            | "Std.FileOut.write_bytes"
-            | "Std.FileOut.write_line"
-            | "Std.Stdout.write"
-            | "Std.Stdout.write_bytes"
-            | "Std.Stdout.write_line"
-            | "Std.Stderr.write"
-            | "Std.Stderr.write_bytes"
-            | "Std.Stderr.write_line"
-            | "Std.Proc.write"
-            | "Std.Proc.write_bytes"
-            | "Std.Proc.write_line" => (&[true, false], &[]),
-            "Std.Heap.region_alloc" => (&[true, false], &[0]),
+            "std.Proc.stage_count" => (&[true], &[0]),
+            "std.Proc.wait_stage" => (&[false, true], &[1]),
+            "std.String.byte_length" | "core.Prelude.Show String.show" => (&[true], &[]),
+            "std.String.byte_at" | "std.String.char_at" => (&[false, true], &[]),
+            "std.String.slice" => (&[false, false, true], &[]),
+            "std.String.find_from" => (&[true, false, true], &[]),
+            "core.Prelude.Eq String.=="
+            | "core.Prelude.Eq String.!="
+            | "core.Prelude.Ord String.compare" => (&[true, true], &[]),
+            "std.Float.can_parse" | "std.Float.parse_raw" => (&[true], &[]),
+            "std.Bytes.length" | "core.Prelude.bytes_length" => (&[true], &[]),
+            "std.Bytes.get" | "core.Prelude.bytes_get" => (&[false, true], &[]),
+            "std.Bytes.slice" | "std.Bytes.find_byte_from" => (&[false, false, true], &[]),
+            "std.Bytes.append_slice" => (&[false, false, true, false], &[]),
+            "std.Bytes.find_from" => (&[true, false, true], &[]),
+            "core.Prelude.Eq Bytes.=="
+            | "core.Prelude.Eq Bytes.!="
+            | "core.Prelude.Ord Bytes.compare" => (&[true, true], &[]),
+            "std.FileOut.write"
+            | "std.FileOut.write_bytes"
+            | "std.FileOut.write_line"
+            | "std.Stdout.write"
+            | "std.Stdout.write_bytes"
+            | "std.Stdout.write_line"
+            | "std.Stderr.write"
+            | "std.Stderr.write_bytes"
+            | "std.Stderr.write_line"
+            | "std.Proc.write"
+            | "std.Proc.write_bytes"
+            | "std.Proc.write_line" => (&[true, false], &[]),
+            "std.Heap.region_alloc" => (&[true, false], &[0]),
             _ => {
                 assert!(!row.borrowed.contains(&true), "{}", row.name);
                 assert!(row.with_args.is_empty(), "{}", row.name);
@@ -490,7 +490,7 @@ fn stateful_rows_are_never_removable() {
 #[test]
 fn faulting_rows_carry_panic() {
     // 行の`purity`は、stdの型の最後の外側の矢印のrowと合う。`Panics`は`Panic`を起こし`IO`を起こさない。
-    // `Effectful`は`IO`を起こし、`Std.Env.arg`のように`Panic`も起こしうる。`Pure`は何も起こさない。
+    // `Effectful`は`IO`を起こし、`std.Env.arg`のように`Panic`も起こしうる。`Pure`は何も起こさない。
     // `Stateful`は失敗せず、externのエフェクトを起こさない。ただし、instanceの`extern`で結んだ`Pure`の行は、
     // クラスのメソッドの型が書く`Panic`だけを持ってよい (`Num Float`)
     // (docs/spec/effects.mdの「組み込みの`Panic`」)。外側の矢印のrowはどれも閉じている
@@ -537,7 +537,7 @@ fn faulting_rows_carry_panic() {
     let (_, function) = program
         .functions()
         .find(|(_, function)| function.kind == FunctionKind::Extern(Some(Extern::Panic)))
-        .expect("`Prelude.panic` is declared");
+        .expect("`core.Prelude.panic` is declared");
     assert_eq!(function.name, "panic");
     assert_eq!(Extern::Panic.row().purity, Purity::Panics);
     assert_eq!(Extern::Panic.row().ret, OpRet::Never);
@@ -582,7 +582,7 @@ fn every_extern_function_row_has_the_marks_of_its_std_signature() {
     }
 }
 
-/// 宣言の型 `ty` から読む印。Repr が RC の対象でない値は、型の Kind によらず `Unr` である (`Std.Async.OpId` の
+/// 宣言の型 `ty` から読む印。Repr が RC の対象でない値は、型の Kind によらず `Unr` である (`std.Async.OpId` の
 /// 即値。docs/spec/core-ir.md の「translate が決める印」)。
 fn declared_mark(types: &TypeStore, ty: TypeId, program: &eml_hir::Program) -> Mark {
     if !boxed_repr(types, ty, program).is_rc() {
@@ -592,7 +592,7 @@ fn declared_mark(types: &TypeStore, ty: TypeId, program: &eml_hir::Program) -> M
 }
 
 /// 型の Kind を行の印に写す。関数でない引数の型変数は、extern のスキームが `Unr` に固定する。関数型の引数
-/// (`Std.Par.par`の子) の矢印のKindは固定しないので、どの印の閉包も渡せる。結果だけに現れる型変数は固定しないが、
+/// (`std.Par.par`の子) の矢印のKindは固定しないので、どの印の閉包も渡せる。結果だけに現れる型変数は固定しないが、
 /// 結果がその型変数に依存する行 (`MutArray.empty` の `MutArray a`) は `Lin` である。固定しない位置は `Poly` の行と
 /// 比べる (docs/spec/core-ir.md の「表の印の列」)。
 fn mark_of(lin: Lin) -> Mark {
@@ -612,140 +612,140 @@ fn mark_fits(declared: Mark, row: Mark) -> bool {
 }
 
 /// 表の値そのもの。`FileIn`の7つ、`Stdin`の7つ、`Stdout`の6つ、`Stderr`の5つ、`Child`の13、`MutArray`を扱う7つ、`MutUnboxedArray`を扱う12、
-/// `Std.Par.par`、`Std.Async`の20行、`Std.Chan`の2行、`Std.Net`の12行、`Std.Stream`の8行、`Std.Exec`の8行、`Std.Tls`の12行、`Std.Gui`の16行、`Std.Heap`の2行以外は、引数も結果も`Unr`である。
+/// `std.Par.par`、`std.Async`の20行、`std.Chan`の2行、`std.Net`の12行、`std.Stream`の8行、`std.Exec`の8行、`std.Tls`の12行、`std.Gui`の16行、`std.Heap`の2行以外は、引数も結果も`Unr`である。
 #[test]
 fn only_the_listed_rows_carry_a_lin_or_poly_mark() {
     use Mark::{Lin, Poly, Unr};
     for &e in Extern::ALL {
         let row = e.row();
         let expected: (&[Mark], Mark) = match row.name {
-            "Std.FileIn.open" => (&[Unr], Lin),
-            "Std.FileIn.read_all" => (&[Lin], Unr),
-            "Std.FileIn.read_line_raw" => (&[Lin], Unr),
-            "Std.FileIn.read_all_bytes" => (&[Lin], Unr),
-            "Std.FileIn.read_line_bytes_raw" => (&[Lin], Unr),
-            "Std.FileIn.read_chunk" => (&[Unr, Lin], Unr),
-            "Std.FileIn.close" => (&[Lin], Unr),
-            "Std.FileOut.create" | "Std.FileOut.append" => (&[Unr], Lin),
-            "Std.FileOut.flush" => (&[Lin], Lin),
-            "Std.FileOut.close_raw" => (&[Lin], Unr),
-            "Std.Stdin.open" => (&[Unr], Lin),
-            "Std.Stdin.read_all" => (&[Lin], Unr),
-            "Std.Stdin.read_line_raw" => (&[Lin], Unr),
-            "Std.Stdin.read_all_bytes" => (&[Lin], Unr),
-            "Std.Stdin.read_line_bytes_raw" => (&[Lin], Unr),
-            "Std.Stdin.read_chunk" => (&[Unr, Lin], Unr),
-            "Std.Stdin.close" => (&[Lin], Unr),
-            "Std.Stdout.open" | "Std.Stderr.open" => (&[Unr], Lin),
-            "Std.Stdout.close" | "Std.Stderr.close" => (&[Lin], Unr),
-            "Std.FileOut.write"
-            | "Std.FileOut.write_bytes"
-            | "Std.FileOut.write_line"
-            | "Std.Stdout.write"
-            | "Std.Stdout.write_bytes"
-            | "Std.Stdout.write_line"
-            | "Std.Stderr.write"
-            | "Std.Stderr.write_bytes"
-            | "Std.Stderr.write_line"
-            | "Std.Proc.write"
-            | "Std.Proc.write_bytes"
-            | "Std.Proc.write_line" => (&[Unr, Lin], Lin),
-            "Std.Proc.spawn_raw" => (&[Unr; 5], Lin),
-            "Std.Proc.wait" => (&[Lin], Unr),
-            "Std.Proc.close_stdin" => (&[Lin], Lin),
-            "Std.Proc.stage_count" => (&[Lin], Unr),
-            "Std.Proc.wait_stage" => (&[Unr, Lin], Unr),
-            "Std.Proc.read_all"
-            | "Std.Proc.read_line_raw"
-            | "Std.Proc.read_all_bytes"
-            | "Std.Proc.read_line_bytes_raw" => (&[Lin], Unr),
-            "Std.Proc.read_chunk" => (&[Unr, Lin], Unr),
-            "Std.Stdout.flush" => (&[Lin], Lin),
-            "Std.Array.thaw" => (&[Unr], Lin),
-            "Std.MutArray.make" => (&[Unr, Unr], Lin),
-            "Std.MutArray.empty" => (&[Unr], Lin),
-            "Std.MutArray.length" => (&[Lin], Unr),
-            "Std.MutArray.read" => (&[Lin, Unr], Unr),
-            "Std.MutArray.write" => (&[Lin, Unr, Unr], Lin),
-            "Std.MutArray.freeze" => (&[Lin], Unr),
-            "Std.UnboxedArray.thaw" => (&[Unr], Lin),
-            "Std.MutUnboxedArray.MutUnboxed Float.make"
-            | "Std.MutUnboxedArray.MutUnboxed Int.make" => (&[Unr, Unr], Lin),
-            "Std.MutUnboxedArray.empty" => (&[Unr], Lin),
-            "Std.MutUnboxedArray.length" => (&[Lin], Unr),
-            "Std.MutUnboxedArray.MutUnboxed Float.read"
-            | "Std.MutUnboxedArray.MutUnboxed Int.read" => (&[Lin, Unr], Unr),
-            "Std.MutUnboxedArray.MutUnboxed Float.write"
-            | "Std.MutUnboxedArray.MutUnboxed Int.write" => (&[Lin, Unr, Unr], Lin),
-            "Std.MutUnboxedArray.MutUnboxed Float.fill"
-            | "Std.MutUnboxedArray.MutUnboxed Int.fill" => (&[Lin, Unr], Lin),
-            "Std.MutUnboxedArray.freeze" => (&[Lin], Unr),
-            "Std.Par.par" => (&[Poly, Poly], Poly),
-            "Std.Async.start_raw"
-            | "Std.Async.start_main_raw"
-            | "Std.Async.start_off_main_raw"
-            | "Std.Async.root_start" => (&[Poly], Lin),
-            "Std.Async.park" => (&[Unr, Lin], Unr),
-            "Std.Async.park_time" | "Std.Async.park_signal" => (&[Unr, Lin], Unr),
-            "Std.Async.park_drain" => (&[Unr, Lin], Unr),
-            "Std.Async.ready" => (&[Lin], Unr),
-            "Std.Async.finish_ok" => (&[Poly], Unr),
-            "Std.Async.task_cell" => (&[Lin], Unr),
-            "Std.Async.take_result" | "Std.Async.root_result" => (&[Lin], Poly),
-            "Std.Async.detach" | "Std.Async.cancel_raw" => (&[Lin], Unr),
-            "Std.Async.start_in_raw" => (&[Unr, Poly], Lin),
-            "Std.Async.fork_job" => (&[Poly], Unr),
-            "Std.Async.take_job" => (&[Unr], Poly),
-            "Std.Chan.push_raw" => (&[Poly, Unr], Unr),
-            "Std.Chan.pop_raw" => (&[Unr], Poly),
-            "Std.Async.park_send" | "Std.Async.park_recv" => (&[Unr, Lin], Unr),
-            "Std.Async.park_io" => (&[Unr, Lin], Unr),
-            "Std.Async.park_io_until" => (&[Unr, Unr, Lin], Unr),
-            "Std.Net.submit_accept"
-            | "Std.Net.submit_read_line"
-            | "Std.Net.submit_shutdown_write" => (&[Lin], Unr),
-            "Std.Net.submit_read" | "Std.Net.submit_write" | "Std.Net.submit_set_nodelay" => {
+            "std.FileIn.open" => (&[Unr], Lin),
+            "std.FileIn.read_all" => (&[Lin], Unr),
+            "std.FileIn.read_line_raw" => (&[Lin], Unr),
+            "std.FileIn.read_all_bytes" => (&[Lin], Unr),
+            "std.FileIn.read_line_bytes_raw" => (&[Lin], Unr),
+            "std.FileIn.read_chunk" => (&[Unr, Lin], Unr),
+            "std.FileIn.close" => (&[Lin], Unr),
+            "std.FileOut.create" | "std.FileOut.append" => (&[Unr], Lin),
+            "std.FileOut.flush" => (&[Lin], Lin),
+            "std.FileOut.close_raw" => (&[Lin], Unr),
+            "std.Stdin.open" => (&[Unr], Lin),
+            "std.Stdin.read_all" => (&[Lin], Unr),
+            "std.Stdin.read_line_raw" => (&[Lin], Unr),
+            "std.Stdin.read_all_bytes" => (&[Lin], Unr),
+            "std.Stdin.read_line_bytes_raw" => (&[Lin], Unr),
+            "std.Stdin.read_chunk" => (&[Unr, Lin], Unr),
+            "std.Stdin.close" => (&[Lin], Unr),
+            "std.Stdout.open" | "std.Stderr.open" => (&[Unr], Lin),
+            "std.Stdout.close" | "std.Stderr.close" => (&[Lin], Unr),
+            "std.FileOut.write"
+            | "std.FileOut.write_bytes"
+            | "std.FileOut.write_line"
+            | "std.Stdout.write"
+            | "std.Stdout.write_bytes"
+            | "std.Stdout.write_line"
+            | "std.Stderr.write"
+            | "std.Stderr.write_bytes"
+            | "std.Stderr.write_line"
+            | "std.Proc.write"
+            | "std.Proc.write_bytes"
+            | "std.Proc.write_line" => (&[Unr, Lin], Lin),
+            "std.Proc.spawn_raw" => (&[Unr; 5], Lin),
+            "std.Proc.wait" => (&[Lin], Unr),
+            "std.Proc.close_stdin" => (&[Lin], Lin),
+            "std.Proc.stage_count" => (&[Lin], Unr),
+            "std.Proc.wait_stage" => (&[Unr, Lin], Unr),
+            "std.Proc.read_all"
+            | "std.Proc.read_line_raw"
+            | "std.Proc.read_all_bytes"
+            | "std.Proc.read_line_bytes_raw" => (&[Lin], Unr),
+            "std.Proc.read_chunk" => (&[Unr, Lin], Unr),
+            "std.Stdout.flush" => (&[Lin], Lin),
+            "std.Array.thaw" => (&[Unr], Lin),
+            "std.MutArray.make" => (&[Unr, Unr], Lin),
+            "std.MutArray.empty" => (&[Unr], Lin),
+            "std.MutArray.length" => (&[Lin], Unr),
+            "std.MutArray.read" => (&[Lin, Unr], Unr),
+            "std.MutArray.write" => (&[Lin, Unr, Unr], Lin),
+            "std.MutArray.freeze" => (&[Lin], Unr),
+            "std.UnboxedArray.thaw" => (&[Unr], Lin),
+            "std.MutUnboxedArray.MutUnboxed Float.make"
+            | "std.MutUnboxedArray.MutUnboxed Int.make" => (&[Unr, Unr], Lin),
+            "std.MutUnboxedArray.empty" => (&[Unr], Lin),
+            "std.MutUnboxedArray.length" => (&[Lin], Unr),
+            "std.MutUnboxedArray.MutUnboxed Float.read"
+            | "std.MutUnboxedArray.MutUnboxed Int.read" => (&[Lin, Unr], Unr),
+            "std.MutUnboxedArray.MutUnboxed Float.write"
+            | "std.MutUnboxedArray.MutUnboxed Int.write" => (&[Lin, Unr, Unr], Lin),
+            "std.MutUnboxedArray.MutUnboxed Float.fill"
+            | "std.MutUnboxedArray.MutUnboxed Int.fill" => (&[Lin, Unr], Lin),
+            "std.MutUnboxedArray.freeze" => (&[Lin], Unr),
+            "std.Par.par" => (&[Poly, Poly], Poly),
+            "std.Async.start_raw"
+            | "std.Async.start_main_raw"
+            | "std.Async.start_off_main_raw"
+            | "std.Async.root_start" => (&[Poly], Lin),
+            "std.Async.park" => (&[Unr, Lin], Unr),
+            "std.Async.park_time" | "std.Async.park_signal" => (&[Unr, Lin], Unr),
+            "std.Async.park_drain" => (&[Unr, Lin], Unr),
+            "std.Async.ready" => (&[Lin], Unr),
+            "std.Async.finish_ok" => (&[Poly], Unr),
+            "std.Async.task_cell" => (&[Lin], Unr),
+            "std.Async.take_result" | "std.Async.root_result" => (&[Lin], Poly),
+            "std.Async.detach" | "std.Async.cancel_raw" => (&[Lin], Unr),
+            "std.Async.start_in_raw" => (&[Unr, Poly], Lin),
+            "std.Async.fork_job" => (&[Poly], Unr),
+            "std.Async.take_job" => (&[Unr], Poly),
+            "std.Chan.push_raw" => (&[Poly, Unr], Unr),
+            "std.Chan.pop_raw" => (&[Unr], Poly),
+            "std.Async.park_send" | "std.Async.park_recv" => (&[Unr, Lin], Unr),
+            "std.Async.park_io" => (&[Unr, Lin], Unr),
+            "std.Async.park_io_until" => (&[Unr, Unr, Lin], Unr),
+            "std.Net.submit_accept"
+            | "std.Net.submit_read_line"
+            | "std.Net.submit_shutdown_write" => (&[Lin], Unr),
+            "std.Net.submit_read" | "std.Net.submit_write" | "std.Net.submit_set_nodelay" => {
                 (&[Unr, Lin], Unr)
             }
-            "Std.Net.op_listener" | "Std.Net.op_stream" => (&[Unr], Lin),
-            "Std.Net.take_listener" | "Std.Net.take_stream" => (&[Unr], Lin),
-            "Std.Net.local_port" | "Std.Net.peer_addr" => (&[Lin], Unr),
-            "Std.Stream.submit_read_line" => (&[Lin], Unr),
-            "Std.Stream.submit_read" | "Std.Stream.submit_write" => (&[Unr, Lin], Unr),
-            "Std.Stream.op_reader" | "Std.Stream.op_writer" => (&[Unr], Lin),
-            "Std.Stream.take_reader" | "Std.Stream.take_writer" => (&[Unr], Lin),
-            "Std.Stream.source" => (&[Lin], Unr),
-            "Std.Exec.spawn_raw" => (&[Unr; 5], Lin),
-            "Std.Exec.stdin" | "Std.Exec.stdout" | "Std.Exec.stderr" => (&[Lin], Lin),
-            "Std.Exec.stage_count" => (&[Lin], Unr),
-            "Std.Exec.submit_wait" | "Std.Exec.reap" => (&[Unr, Lin], Unr),
-            "Std.Exec.op_child" => (&[Unr], Lin),
-            "Std.Tls.submit_push" => (&[Unr, Lin], Unr),
-            "Std.Tls.take_conn" => (&[Unr, Unr], Lin),
-            "Std.Tls.push_tls" | "Std.Tls.write_plain" => (&[Unr, Lin], Lin),
-            "Std.Tls.push_eof" | "Std.Tls.send_close_notify" => (&[Lin], Lin),
-            "Std.Tls.pull_tls"
-            | "Std.Tls.status"
-            | "Std.Tls.error_message"
-            | "Std.Tls.line_ready"
-            | "Std.Tls.take_line" => (&[Lin], Unr),
-            "Std.Tls.read_plain" => (&[Unr, Lin], Unr),
-            "Std.Gui.open_ui_raw" => (&[Unr], Lin),
-            "Std.Gui.close_ui"
-            | "Std.Gui.open_windows_raw"
-            | "Std.Gui.poll_raw"
-            | "Std.Gui.event_int_raw"
-            | "Std.Gui.event_text_raw" => (&[Lin], Unr),
-            "Std.Gui.begin_window_raw" => (&[Unr, Lin], Unr),
-            "Std.Gui.begin_grid_raw" => (&[Unr, Unr, Lin], Unr),
-            "Std.Gui.create_raw" => (&[Unr, Unr, Unr, Lin], Unr),
-            "Std.Gui.end_raw" | "Std.Gui.flush_raw" => (&[Lin], Lin),
-            "Std.Gui.next_cell_raw" => (&[Unr, Unr, Unr, Unr, Lin], Lin),
-            "Std.Gui.add_item_raw" | "Std.Gui.set_text_raw" => (&[Unr, Unr, Lin], Lin),
-            "Std.Gui.set_int_raw" => (&[Unr, Unr, Unr, Lin], Lin),
-            "Std.Gui.close_window_raw" => (&[Unr, Lin], Lin),
-            "Std.Heap.region_new" => (&[Unr], Lin),
-            "Std.Heap.region_alloc" => (&[Lin, Unr], Unr),
+            "std.Net.op_listener" | "std.Net.op_stream" => (&[Unr], Lin),
+            "std.Net.take_listener" | "std.Net.take_stream" => (&[Unr], Lin),
+            "std.Net.local_port" | "std.Net.peer_addr" => (&[Lin], Unr),
+            "std.Stream.submit_read_line" => (&[Lin], Unr),
+            "std.Stream.submit_read" | "std.Stream.submit_write" => (&[Unr, Lin], Unr),
+            "std.Stream.op_reader" | "std.Stream.op_writer" => (&[Unr], Lin),
+            "std.Stream.take_reader" | "std.Stream.take_writer" => (&[Unr], Lin),
+            "std.Stream.source" => (&[Lin], Unr),
+            "std.Exec.spawn_raw" => (&[Unr; 5], Lin),
+            "std.Exec.stdin" | "std.Exec.stdout" | "std.Exec.stderr" => (&[Lin], Lin),
+            "std.Exec.stage_count" => (&[Lin], Unr),
+            "std.Exec.submit_wait" | "std.Exec.reap" => (&[Unr, Lin], Unr),
+            "std.Exec.op_child" => (&[Unr], Lin),
+            "std.Tls.submit_push" => (&[Unr, Lin], Unr),
+            "std.Tls.take_conn" => (&[Unr, Unr], Lin),
+            "std.Tls.push_tls" | "std.Tls.write_plain" => (&[Unr, Lin], Lin),
+            "std.Tls.push_eof" | "std.Tls.send_close_notify" => (&[Lin], Lin),
+            "std.Tls.pull_tls"
+            | "std.Tls.status"
+            | "std.Tls.error_message"
+            | "std.Tls.line_ready"
+            | "std.Tls.take_line" => (&[Lin], Unr),
+            "std.Tls.read_plain" => (&[Unr, Lin], Unr),
+            "std.Gui.open_ui_raw" => (&[Unr], Lin),
+            "std.Gui.close_ui"
+            | "std.Gui.open_windows_raw"
+            | "std.Gui.poll_raw"
+            | "std.Gui.event_int_raw"
+            | "std.Gui.event_text_raw" => (&[Lin], Unr),
+            "std.Gui.begin_window_raw" => (&[Unr, Lin], Unr),
+            "std.Gui.begin_grid_raw" => (&[Unr, Unr, Lin], Unr),
+            "std.Gui.create_raw" => (&[Unr, Unr, Unr, Lin], Unr),
+            "std.Gui.end_raw" | "std.Gui.flush_raw" => (&[Lin], Lin),
+            "std.Gui.next_cell_raw" => (&[Unr, Unr, Unr, Unr, Lin], Lin),
+            "std.Gui.add_item_raw" | "std.Gui.set_text_raw" => (&[Unr, Unr, Lin], Lin),
+            "std.Gui.set_int_raw" => (&[Unr, Unr, Unr, Lin], Lin),
+            "std.Gui.close_window_raw" => (&[Unr, Lin], Lin),
+            "std.Heap.region_new" => (&[Unr], Lin),
+            "std.Heap.region_alloc" => (&[Lin, Unr], Unr),
             _ => {
                 assert!(
                     row.param_marks.iter().all(|&mark| mark == Unr),
@@ -760,7 +760,7 @@ fn only_the_listed_rows_carry_a_lin_or_poly_mark() {
     }
 }
 
-/// 表の値そのもの。引数を預かる行は`Std.Async`の20行と`Std.Chan.push_raw`だけである。預かる引数は型変数を`Unr`に固定しない位置なので、
+/// 表の値そのもの。引数を預かる行は`std.Async`の20行と`std.Chan.push_raw`だけである。預かる引数は型変数を`Unr`に固定しない位置なので、
 /// その印は`Unr`でない (docs/spec/declarations.mdの「`extern`」)。
 #[test]
 fn only_the_listed_rows_hold_an_argument() {
@@ -773,27 +773,27 @@ fn only_the_listed_rows_hold_an_argument() {
     assert_eq!(
         holding,
         [
-            "Std.Async.start_raw",
-            "Std.Async.start_main_raw",
-            "Std.Async.start_off_main_raw",
-            "Std.Async.root_start",
-            "Std.Async.park",
-            "Std.Async.park_time",
-            "Std.Async.ready",
-            "Std.Async.finish_ok",
-            "Std.Async.task_cell",
-            "Std.Async.take_result",
-            "Std.Async.root_result",
-            "Std.Async.detach",
-            "Std.Async.cancel_raw",
-            "Std.Async.start_in_raw",
-            "Std.Async.park_drain",
-            "Std.Async.park_send",
-            "Std.Async.park_recv",
-            "Std.Async.park_io",
-            "Std.Async.park_io_until",
-            "Std.Async.park_signal",
-            "Std.Chan.push_raw",
+            "std.Async.start_raw",
+            "std.Async.start_main_raw",
+            "std.Async.start_off_main_raw",
+            "std.Async.root_start",
+            "std.Async.park",
+            "std.Async.park_time",
+            "std.Async.ready",
+            "std.Async.finish_ok",
+            "std.Async.task_cell",
+            "std.Async.take_result",
+            "std.Async.root_result",
+            "std.Async.detach",
+            "std.Async.cancel_raw",
+            "std.Async.start_in_raw",
+            "std.Async.park_drain",
+            "std.Async.park_send",
+            "std.Async.park_recv",
+            "std.Async.park_io",
+            "std.Async.park_io_until",
+            "std.Async.park_signal",
+            "std.Chan.push_raw",
         ]
     );
     for &e in Extern::ALL {
@@ -809,7 +809,7 @@ fn only_the_listed_rows_hold_an_argument() {
 }
 
 /// ランタイムが名前で呼ぶエントリは、std の単相の関数である。単相なので instance の名前が正式な名前のままになり、
-/// 引数の Repr が宣言の型から決まる (docs/spec/stdlib.md の「`Std.Async`」)。
+/// 引数の Repr が宣言の型から決まる (docs/spec/stdlib.md の「`std.Async`」)。
 #[test]
 fn every_runtime_entry_is_a_monomorphic_std_function() {
     let checked = checked();
@@ -854,7 +854,7 @@ fn every_runtime_entry_is_a_monomorphic_std_function() {
 #[test]
 fn the_runtime_entries_have_the_declared_abi() {
     let core = eml_test_support::core_until(
-        "import Async\nmain : Unit -> Unit\nmain () = ()",
+        "import std.Async\nmain : Unit -> Unit\nmain () = ()",
         eml_core_ir::Pass::Evidence,
     );
     for &entry in RuntimeEntry::ALL {
@@ -890,7 +890,7 @@ fn the_runtime_entries_have_the_declared_abi() {
 
 #[test]
 fn every_extern_type_row_has_the_repr_of_its_type() {
-    // 型検査は `Unit` を要素のないタプルにするので、`Prelude.Unit` の行は `types.rs` の要素のないタプルの規則と比べる
+    // 型検査は `Unit` を要素のないタプルにするので、`core.Prelude.Unit` の行は `types.rs` の要素のないタプルの規則と比べる
     let checked = checked();
     let types = &checked.typed.types;
     for &ty in ExternType::ALL {
@@ -927,7 +927,7 @@ fn every_extern_type_row_has_the_repr_of_its_type() {
 #[test]
 fn the_tags_externs_build_name_the_constructors_of_their_layouts() {
     let program = eml_test_support::lir(
-        "import FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  let (text, f) = FileIn.read_all f\n  FileIn.close f\n  if text == \"\" then println \"empty\" else println text",
+        "import std.FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  let (text, f) = FileIn.read_all f\n  FileIn.close f\n  if text == \"\" then println \"empty\" else println text",
     );
     let constructors = |name: &str| -> Vec<&str> {
         let layout = program
@@ -941,7 +941,7 @@ fn the_tags_externs_build_name_the_constructors_of_their_layouts() {
             .map(|ctor| ctor.name.as_str())
             .collect()
     };
-    let bool = constructors("Prelude.Bool");
+    let bool = constructors("core.Prelude.Bool");
     assert_eq!(bool, ["False", "True"]);
     assert_eq!(
         (bool[FALSE as usize], bool[TRUE as usize]),
@@ -976,7 +976,7 @@ fn the_ordering_tags_match_the_prelude_declaration() {
     );
 }
 
-/// 実行系は`try_io`の`io_failed`の節に`IOErrorKind`のタグを渡す。そのタグがPreludeの宣言の順と一致することを
+/// 実行系は`try_io`の`io_failed`の節に`IOErrorKind`のタグを渡す。そのタグが`std.Prelude`の宣言の順と一致することを
 /// 確かめる (docs/spec/stdlib.mdの「`try_io`」)。
 #[test]
 fn the_io_error_kind_tags_match_the_prelude_declaration() {
@@ -984,7 +984,9 @@ fn the_io_error_kind_tags_match_the_prelude_declaration() {
     let program = &lowered.program;
     let (_, kind) = program
         .types()
-        .find(|(id, def)| program.modules[id.module].name == "Prelude" && def.name == "IOErrorKind")
+        .find(|(id, def)| {
+            program.modules[id.module].name == "std.Prelude" && def.name == "IOErrorKind"
+        })
         .expect("the Prelude declares `IOErrorKind`");
     let eml_hir::TypeDefKind::Data { constructors } = &kind.kind else {
         panic!("`IOErrorKind` is a data type");
@@ -1013,15 +1015,15 @@ fn the_io_error_kind_tags_match_the_prelude_declaration() {
 }
 
 /// ランタイムは待たせたタスクを再開するときに、配置の表を見ずに `WAKE_WOKE` と `WAKE_CANCELLED` のタグで `Wake` を
-/// 作る。そのタグが `Std.Async` の宣言の順と一致することを確かめる (docs/spec/stdlib.md の「`Std.Async`」)。
+/// 作る。そのタグが `std.Async` の宣言の順と一致することを確かめる (docs/spec/stdlib.md の「`std.Async`」)。
 #[test]
 fn the_wake_tags_match_the_async_declaration() {
-    let lowered = eml_test_support::lower("import Async\n");
+    let lowered = eml_test_support::lower("import std.Async\n");
     let program = &lowered.program;
     let (_, wake) = program
         .types()
-        .find(|(id, def)| program.modules[id.module].name == "Std.Async" && def.name == "Wake")
-        .expect("`Std.Async` declares `Wake`");
+        .find(|(id, def)| program.modules[id.module].name == "std.Async" && def.name == "Wake")
+        .expect("`std.Async` declares `Wake`");
     let eml_hir::TypeDefKind::Data { constructors } = &wake.kind else {
         panic!("`Wake` is a data type");
     };
@@ -1074,7 +1076,7 @@ fn only_counter_and_ref_have_an_address() {
     let expected: Vec<Extern> = atomic.iter().chain(&heap).copied().collect();
     assert_eq!(reading, expected);
     // atomicの行は失敗しうる行で、巻き戻しの地点としても窓の規則に断られる。そのため`eml_lir`のverifierの番地を読む
-    // 行の腕を外す変異は、atomicの窓のテストでは落ちない。その変異は、失敗しない`Std.Heap`の行の窓のテストが落とす
+    // 行の腕を外す変異は、atomicの窓のテストでは落ちない。その変異は、失敗しない`std.Heap`の行の窓のテストが落とす
     for row in atomic {
         assert!(row.row().faults, "{row:?}");
     }
@@ -1108,7 +1110,7 @@ fn mentions(types: &TypeStore, ty: TypeId, head: TypeDefId) -> bool {
 /// 番地の語を持つ値を作れるのは`made_by`の行だけで、そうでなければ速いコードが確かめない番地はプログラムが作れる。
 /// stdでその型を名指すexternの関数は`made_by`と`used_by`の行だけで、`made_by`の行は型を結果に、`used_by`の行は引数に
 /// 持つ。instanceの`extern`で結ぶ`used_by`の行 (`Eq (Ref h a)`の`==`) は、関数の宣言を持たない。externでない宣言で
-/// 型を名指してよいのは、`made_by`の行を包む`Std.Heap`の`alloc`、`new`、`run_heap`だけである。型を宣言したモジュールの
+/// 型を名指してよいのは、`made_by`の行を包む`std.Heap`の`alloc`、`new`、`run_heap`だけである。型を宣言したモジュールの
 /// ほかのstdのモジュールは型を名指さず、`extern "C"`は型を断る (docs/spec/lir.mdの「実行の前提」)。
 #[test]
 fn only_address_rows_name_an_address_type() {
@@ -1192,7 +1194,7 @@ fn only_address_rows_name_an_address_type() {
         let home = format!(
             "{}.em",
             module
-                .strip_prefix("Std.")
+                .strip_prefix("std.")
                 .unwrap_or(module)
                 .replace('.', "/")
         );
@@ -1208,7 +1210,7 @@ fn only_address_rows_name_an_address_type() {
             assert!(!found, "`{name}` is named in std's {file}");
         }
         // Cの関数は、型を引数でも結果でも、組の中でも受け渡せない。結果の位置を断るのが、語を作らせないことである
-        let qualified = ty.row().name.strip_prefix("Std.").unwrap_or(ty.row().name);
+        let qualified = ty.row().name.strip_prefix("std.").unwrap_or(ty.row().name);
         // 型引数は`Int`で埋める。診断は修飾のない名前と型引数で型を書く
         let args = " Int".repeat(ty.row().params);
         let written = format!("{qualified}{args}");
@@ -1221,7 +1223,7 @@ fn only_address_rows_name_an_address_type() {
             format!("MutUnboxedArray Int -> <IO> ({written}, MutUnboxedArray Int)"),
         ] {
             let c = eml_test_support::check(&*format!(
-                "import {import}\n\nextern \"C\" f : {signature}\n\nmain : Unit -> <IO> Unit\nmain () = ()\n"
+                "import std.{import}\n\nextern \"C\" f : {signature}\n\nmain : Unit -> <IO> Unit\nmain () = ()\n"
             ));
             let text = eml_test_support::short_text(c.files(), &c.diagnostics);
             let refused = format!("`{shown}` cannot cross to C here");

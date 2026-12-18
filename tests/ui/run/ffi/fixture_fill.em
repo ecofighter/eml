@@ -3,7 +3,7 @@
 -- `MutUnboxedArray` の引数は C の関数が書く配列で、結果の組で返る。`pure` でも、結果の `Unit` を捨てるだけで呼び出しが
 -- 消えると、書いた値が失われる。そのため `MutUnboxedArray` の引数を持つ呼び出しは消えない。
 
-import MutUnboxedArray
+import std.MutUnboxedArray
 
 extern "C" pure symbol "fixture_fill" fill : MutUnboxedArray Float -> Int -> Float -> (Unit, MutUnboxedArray Float)
 

@@ -11,10 +11,10 @@ import、リストのパターン、補間、複数行の文字列、名前付�
 ```haskell
 #!/usr/bin/env eml
 -- | ログを集計して、レポートを書く
-import Env
-import Fs
-import List (filter, filter_map, length, map)
-import String
+import std.Env
+import std.Fs
+import std.List (filter, filter_map, length, map)
+import std.String
 import Report.Format (render, Style(..))
 
 data Level =
@@ -74,9 +74,9 @@ main () =
 補間を含む。
 
 ```haskell
-import FileIn
-import List (each, filter)
-import String (lines)
+import std.FileIn
+import std.List (each, filter)
+import std.String (lines)
 
 grep : String -> String -> <IO, Panic> Unit
 grep pat path =
@@ -118,9 +118,8 @@ counter () =
 `Fail` と `try` は、上のログの集計の例と同じものを使う。
 
 ```haskell
-import Env
-import Option
-import Proc
+import std.Env
+import std.Proc
 
 effect Ask where
   ask : String -> String
@@ -128,7 +127,10 @@ effect Ask where
 with_env : (Unit -> <Ask, IO | e> a) -> <IO | e> a
 with_env action =
   handle action () with
-    | fn ask key -> Option.default "" (Env.get key)
+    | fn ask key ->
+      match Env.get key with
+        | Some value -> value
+        | None -> ""
 
 deploy : List String -> <Ask, Fail, IO> Unit
 deploy files =
@@ -151,7 +153,7 @@ main () =
 線形なハンドルとコマンドリテラルを含む。`sort` は入力を読み終えてから書くので、書き終えて `close_stdin` してから読む ([標準ライブラリ](stdlib.md) の「`Proc`」の pipe の規則)。
 
 ```haskell
-import Proc
+import std.Proc
 
 write_lines : List String -> Proc.Child -> <IO> Proc.Child
 write_lines Nil child = child

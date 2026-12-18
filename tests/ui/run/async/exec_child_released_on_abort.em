@@ -1,14 +1,14 @@
 -- clock: real (the test driver has no processes)
 -- `Exec.wait` で待つタスクを取り消すと、driver の待ちを取り消して `Cancelled` を投げ、巻き戻しが落とす子は段を kill
--- してから待つ。取り出した標準入力の書き手も一緒に落ちる (docs/spec/stdlib.md の「`Std.Exec`」)。子はこのファイルを
+-- してから待つ。取り出した標準入力の書き手も一緒に落ちる (docs/spec/stdlib.md の「`std.Exec`」)。子はこのファイルを
 -- 引数で流した eml で、標準入力を終わりまで読むだけで何も書かないので、kill より先に EOF を受けても出力は変わらない。
 -- 取り消しが待ちの前に届いても後に届いても、子は同じく片づき、run は終わる
-import Async (Async)
-import Chan
-import Env
-import Exec
-import Stdin
-import Stream
+import std.Async (Async)
+import std.Chan
+import std.Env
+import std.Exec
+import std.Stdin
+import std.Stream
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =

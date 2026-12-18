@@ -3,7 +3,7 @@
 -- `String` と `Bytes` の引数は、借りた本体の先頭へのポインタだけを渡し、長さは別の `Int` で渡す。連結した文字列は
 -- ヒープに、リテラルは凍った定数にある。
 
-import Bytes
+import std.Bytes
 
 extern "C" pure symbol "fixture_bytes_sum" string_sum : String -> Int -> Int
 extern "C" pure symbol "fixture_bytes_sum" bytes_sum : Bytes -> Int -> Int

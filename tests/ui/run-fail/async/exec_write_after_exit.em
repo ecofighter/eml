@@ -1,11 +1,11 @@
 -- clock: real (the test driver has no processes)
 -- 読まずに終わった子の標準入力への書きは、pipe の読む端がもうないので `broken pipe` の失敗になる。種類はソケットの
--- 切断と同じ `ConnectionReset` で、捕まえなければ run の失敗である (docs/spec/stdlib.md の「`Std.Exec`」)。子は
+-- 切断と同じ `ConnectionReset` で、捕まえなければ run の失敗である (docs/spec/stdlib.md の「`std.Exec`」)。子は
 -- このファイルを引数で流した eml で、すぐに終わる
-import Async (Async)
-import Env
-import Exec
-import Stream
+import std.Async (Async)
+import std.Env
+import std.Exec
+import std.Stream
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =

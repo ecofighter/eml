@@ -4,29 +4,20 @@ expression: rendered
 input_file: tests/ui/check-fail/names/std_without_import.em
 ---
 [E1031] Error: unknown module qualifier `String`
-   ╭─[ check-fail/names/std_without_import.em:6:18 ]
+   ╭─[ check-fail/names/std_without_import.em:5:18 ]
    │
- 6 │   println (show (String.byte_length "ab"))
+ 5 │   println (show (String.byte_length "ab"))
    │                  ───┬──  
    │                     ╰──── no import gives this qualifier
    │ 
-   │ Help: add `import String` to use the standard module `Std.String`
+   │ Help: add `import std.String` to use the standard module `std.String`
 ───╯
-[E1031] Error: unknown module qualifier `Std.FileIn`
-   ╭─[ check-fail/names/std_without_import.em:7:3 ]
+[E1031] Error: unknown module qualifier `String`
+   ╭─[ check-fail/names/std_without_import.em:6:18 ]
    │
- 7 │   Std.FileIn.close (Std.FileIn.open "a.txt")
-   │   ─────┬────  
-   │        ╰────── no import gives this qualifier
+ 6 │   println (show (String.byte_length "cd"))
+   │                  ───┬──  
+   │                     ╰──── no import gives this qualifier
    │ 
-   │ Help: a qualifier is one segment; add `import Std.FileIn` and write `FileIn.close`
-───╯
-[E1031] Error: unknown module qualifier `Std.FileIn`
-   ╭─[ check-fail/names/std_without_import.em:7:21 ]
-   │
- 7 │   Std.FileIn.close (Std.FileIn.open "a.txt")
-   │                     ─────┬────  
-   │                          ╰────── no import gives this qualifier
-   │ 
-   │ Help: a qualifier is one segment; add `import Std.FileIn` and write `FileIn.open`
+   │ Help: add `import std.String` to use the standard module `std.String`
 ───╯

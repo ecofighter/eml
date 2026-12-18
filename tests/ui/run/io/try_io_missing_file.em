@@ -1,6 +1,6 @@
 -- `try_io` turns a failed `Fs.read_text` into `Err`, whose kind and message can be shown; a success is `Ok`.
-import Fs
-import String
+import std.Fs
+import std.String
 
 main : Unit -> <IO> Unit
 main () =

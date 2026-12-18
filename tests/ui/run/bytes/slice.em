@@ -1,5 +1,5 @@
 -- `Bytes.slice from to b` は範囲を写した新しいバイト列を返す。元のバイト列は変わらない。
-import Bytes
+import std.Bytes
 
 main : Unit -> <IO, Panic> Unit
 main () =

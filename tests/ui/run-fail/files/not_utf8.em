@@ -1,5 +1,5 @@
 -- Reading a file that is not UTF-8 stops the program with a runtime error.
-import FileIn
+import std.FileIn
 
 main : Unit -> <IO> Unit
 main () =

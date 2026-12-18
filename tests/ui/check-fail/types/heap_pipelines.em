@@ -1,5 +1,5 @@
 -- E2025が2つ: `|>`と`<|`の引数の`run_heap`は適用ではない。どちらも普通の関数の引数である
-import Heap (run_heap, new, get)
+import std.Heap (run_heap, new, get)
 
 main : Unit -> <IO, Panic> Unit
 main () =

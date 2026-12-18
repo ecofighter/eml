@@ -173,7 +173,7 @@ pub(super) struct Instances {
     /// ランタイムか処理系が名前で呼ぶ関数の instance。読み込んだ std にある entry だけを持つ。translate が `blocking` の
     /// 呼び出しを下ろすときに `io_wait` を引く (docs/spec/core-ir.md の「組を返す extern」)。
     pub(super) runtime: FxHashMap<RuntimeEntry, InstanceId>,
-    /// エントリが根のタスクとして動くときの、始めの関数が包みに使う`Std.Async.bottom`のinstance
+    /// エントリが根のタスクとして動くときの、始めの関数が包みに使う`std.Async.bottom`のinstance
     /// (docs/spec/core-ir.mdの「変換の規則」)。
     pub(super) bottom: Option<InstanceId>,
     /// 型検査の型の表に、代入の結果を足した表。
@@ -839,7 +839,7 @@ pub(super) fn collect(hir: &HirProgram, typed: &TypedProgram, entry: FunctionId)
     let entry_bits = vec![true; row_vars(hir, entry).len()];
     let entry_index = collector.add(entry, entry_args, entry_bits);
     // 宣言の型の最初の矢印のrowに`Async`を持つエントリは、runの根のタスクとして動く。`main`でもREPLの入力でも、
-    // 始めの関数がエントリの結果の型の`Std.Async.bottom`のinstanceで包む。emlのコードからは呼ばれないので、エントリと
+    // 始めの関数がエントリの結果の型の`std.Async.bottom`のinstanceで包む。emlのコードからは呼ばれないので、エントリと
     // 同じく根にする (docs/spec/core-ir.mdの「変換の規則」)
     let bottom_index = hir.async_effect().and_then(|effect| {
         let TypeKind::Fn { effects, ret, .. } = collector
@@ -853,8 +853,8 @@ pub(super) fn collect(hir: &HirProgram, typed: &TypedProgram, entry: FunctionId)
         }
         let ret = *ret;
         let bottom = hir
-            .function_by_canonical_name("Std.Async.bottom")
-            .expect("`Std.Async` defines `bottom`");
+            .function_by_canonical_name("std.Async.bottom")
+            .expect("`std.Async` defines `bottom`");
         Some(collector.add(bottom, vec![ret], vec![]))
     });
     // ランタイムが名前で呼ぶ関数は、eml のコードから呼ばれないので、エントリと同じく根にする。どれも単相なので、型引数も

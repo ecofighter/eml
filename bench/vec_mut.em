@@ -1,8 +1,8 @@
 -- 線形に受け渡す`MutArray Int`に、引数N (既定は100000) 回のpushを行う。容量16から始め、満ちたら2倍の配列に写す。
 -- 最後に長さと、添字0、N/2、N - 1の要素を書く。読み出しはO(1)で、配列を通して読まない。
-import Env
-import MutArray
-import String
+import std.Env
+import std.MutArray
+import std.String
 
 grow : MutArray Int -> Int -> <Panic> MutArray Int
 grow d cap =

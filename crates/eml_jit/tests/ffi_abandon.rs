@@ -68,8 +68,8 @@ fn run_and_close(src: &str, control: &Arc<Control>) -> Result<Finished, RuntimeE
 }
 
 const HEAD: &str = "\
-import Async (Async)
-import Async
+import std.Async (Async)
+import std.Async
 
 extern \"C\" blocking symbol \"rs_gate_wait\" gate_wait : Int -> <IO, Async> Int
 extern \"C\" symbol \"rs_gate_open\" gate_open : Int -> <IO> Unit
@@ -161,7 +161,7 @@ main () = body ()
 #[test]
 fn an_array_lent_to_an_abandoned_call_is_written_to_a_copy() {
     let src = format!(
-        "import MutUnboxedArray
+        "import std.MutUnboxedArray
 {HEAD}
 extern \"C\" blocking symbol \"rs_fill_gated\" fill_gated : MutUnboxedArray Int -> Int -> Int -> <IO, Async> (Unit, MutUnboxedArray Int)
 
@@ -211,7 +211,7 @@ fn execute_keeps_the_exit_code_of_a_run_that_abandoned_a_job() {
 /// 大きい`MutUnboxedArray`を`fill_gated`に渡すタスクと、Cが鍵`gate`を開けたら`exit 3`を呼ぶタスク。
 fn exits_during_a_large_fill(gate: i64) -> String {
     format!(
-        "import MutUnboxedArray
+        "import std.MutUnboxedArray
 {HEAD}
 extern \"C\" blocking symbol \"rs_fill_gated\" fill_gated : MutUnboxedArray Int -> Int -> Int -> <IO, Async> (Unit, MutUnboxedArray Int)
 
@@ -417,7 +417,7 @@ main () = println (show (Async.await (Async.start (fn () -> hang {ready} {gate})
             "\
 fn again() -> unit {
   let s.0: obj = const \"again\"
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ",

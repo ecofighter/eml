@@ -1,6 +1,6 @@
 -- 仕事の中の `par` は、仕事の中で fork して join する (docs/spec/stdlib.md の「`compute`」)。
-import Async (Async)
-import Std.Par
+import std.Async (Async)
+import std.Par
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

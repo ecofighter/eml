@@ -2,9 +2,9 @@
 -- `lin` の物体の下にある rc > 1 の物体である。外の fork の `share` がそれに印を付けるので、内の fork の送り直しの
 -- 所有者だけのたどりは、印の付いた要素で止まる。`lin` の部分に残るのは rc 1 の物体だけである
 -- (docs/spec/object-model.md の「`share`」)。内の子が要素を読んで書き、親が凍結して読む。
-import Std.Par
-import Std.MutArray
-import Std.Array
+import std.Par
+import std.MutArray
+import std.Array
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

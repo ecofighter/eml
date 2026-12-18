@@ -1,6 +1,6 @@
 -- メインのworkerのタスクの`exit 4`は、待っている本体を捨てて、その終了コードでrunを終える
--- (docs/spec/stdlib.mdの「`exit`」、「`Std.Async`」の「メインのworker」)。
-import Async (Async)
+-- (docs/spec/stdlib.mdの「`exit`」、「`std.Async`」の「メインのworker」)。
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

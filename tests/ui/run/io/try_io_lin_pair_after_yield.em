@@ -1,8 +1,8 @@
 -- 待ちの後の継続で、`lin` の値を含む組を返す関数が IO の失敗を起こしても、`try_io` が受け取る。戻らない呼び出しの
 -- 組の束縛は、使われない葉のダミーを `unr` にするので、手放す命令が verifier を通る (docs/spec/lir.md の「開く」)。
-import Async (Async)
-import Async
-import FileIn
+import std.Async (Async)
+import std.Async
+import std.FileIn
 
 grab : Bool -> FileIn.FileIn -> <IO, Async> (Int, FileIn.FileIn)
 grab keep h =

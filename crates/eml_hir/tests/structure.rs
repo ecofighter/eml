@@ -158,7 +158,8 @@ fn prelude_functions_with_equations_are_not_extern() {
         eml_hir::PRELUDE_SOURCE
     );
     let lowered = eml_test_support::lower(eml_test_support::with_std(
-        &[("Prelude.em", &prelude), eml_hir::STD[1]],
+        &[("Prelude.em", &prelude)],
+        &[eml_hir::STD[0], eml_hir::STD[1]],
         "",
     ));
     assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
@@ -211,9 +212,9 @@ fn the_prelude_and_the_entry_are_separate_modules() {
     let program = &lowered.program;
     let prelude = &program.modules[program.prelude];
     let entry = &program.modules[program.entry];
-    assert_eq!(prelude.name, "Prelude");
+    assert_eq!(prelude.name, "core.Prelude");
     assert_eq!(entry.name, "Main");
-    assert_eq!(lowered.files().path(prelude.file), eml_hir::PRELUDE_PATH);
+    assert_eq!(lowered.files().path(prelude.file), "<core>/Prelude.em");
     assert_eq!(entry.file, lowered.file());
     // Prelude の item は Prelude のモジュールに、ユーザーの関数はエントリのモジュールにある
     let (concat, _) = program.functions().find(|(_, f)| f.name == "++").unwrap();
@@ -246,7 +247,7 @@ fn imported_modules_follow_the_entry() {
         .iter()
         .map(|(_, module)| module.name.as_str())
         .collect();
-    assert_eq!(names, ["Prelude", "Main", "Report.Csv"]);
+    assert_eq!(names, ["core.Prelude", "std.Prelude", "Main", "Report.Csv"]);
     let g = function_id(program, "g");
     assert_eq!(
         lowered.files().path(program.file(g.module)),
@@ -278,9 +279,10 @@ fn a_main_in_the_prelude_is_not_the_entry_function() {
     // `main` はエントリのモジュールからだけ探す (docs/implementation/architecture.md の「CLI と lib API」)
     let prelude = format!(
         "{}\nmain : Unit -> <IO> Unit\nmain () = ()\n",
-        eml_hir::PRELUDE_SOURCE
+        eml_hir::STD_PRELUDE_SOURCE
     );
     let lowered = eml_test_support::lower(eml_test_support::with_std(
+        eml_hir::CORE,
         &[("Prelude.em", &prelude), eml_hir::STD[1]],
         "",
     ));

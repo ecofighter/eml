@@ -1,6 +1,6 @@
 -- 最後の式のタプルの両方の要素で `a` を取り出すので E3002
-import Array
-import MutArray
+import std.Array
+import std.MutArray
 
 both : Unit -> <Panic> (Array Int, Array Int)
 both () =

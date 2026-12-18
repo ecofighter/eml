@@ -1,5 +1,5 @@
 # 補助の関数が `FileIn` を開いたまま深い所で `exit 2` を呼ぶ。巻き戻しが `FileIn` を閉じ、次の入力も動き、閉じるときに漏れがない
-> import FileIn
+> import std.FileIn
 > helper : Int -> <IO, Panic> Int
 . helper n =
 .   let f = FileIn.open "exit_with_file.repl"

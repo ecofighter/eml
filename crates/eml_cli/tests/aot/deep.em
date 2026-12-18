@@ -1,8 +1,8 @@
 -- `aot::app::p7`、`aot::app::p8`、`aot::app::p9`: `main`がtail callでない再帰を深さNまで下りる。1つ目の引数が`on_main`なら、同じ再帰を
 -- メインのworkerで動かす。Nは2つ目の引数で、テストが1つの定数から渡す
-import Async (Async)
-import Env
-import String
+import std.Async (Async)
+import std.Env
+import std.String
 
 depth : Int -> <Panic> Int
 depth n = if n == 0 then 0 else 1 + depth (n - 1)

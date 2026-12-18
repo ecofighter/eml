@@ -69,7 +69,7 @@ main () =
 ";
 
 const FILL: &str = "\
-import MutUnboxedArray
+import std.MutUnboxedArray
 
 extern \"C\" pure symbol \"fixture_fill\" fill : MutUnboxedArray Float -> Int -> Float -> (Unit, MutUnboxedArray Float)
 
@@ -85,7 +85,7 @@ main () =
 ";
 
 const BYTES_SUM: &str = "\
-import Bytes
+import std.Bytes
 
 extern \"C\" pure symbol \"fixture_bytes_sum\" string_sum : String -> Int -> Int
 extern \"C\" pure symbol \"fixture_bytes_sum\" bytes_sum : Bytes -> Int -> Int
@@ -99,8 +99,8 @@ main () =
 ";
 
 const DOT: &str = "\
-import MutUnboxedArray
-import UnboxedArray
+import std.MutUnboxedArray
+import std.UnboxedArray
 
 extern \"C\" pure symbol \"fixture_dot\" dot : UnboxedArray Float -> UnboxedArray Float -> Int -> Float
 

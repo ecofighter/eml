@@ -549,7 +549,7 @@ mod interrupts {
         assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
         let mut repl = LiveRepl::start(&dir, &["--debug-heap"]);
         repl.send(
-            "import FileIn\nslurp : Unit -> <IO> String\nslurp () =\n  let f = FileIn.open \"fifo\"\n  \
+            "import std.FileIn\nslurp : Unit -> <IO> String\nslurp () =\n  let f = FileIn.open \"fifo\"\n  \
              let (text, f) = FileIn.read_all f\n  FileIn.close f\n  text\n\n\"defined\"",
         );
         repl.expect_out("\"defined\"");

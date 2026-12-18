@@ -1,6 +1,6 @@
 -- `Iter.generate` の列を `Iter.filter` / `Iter.map` / `Iter.fold` に通す。
-import Yield (Yield(..))
-import Iter
+import std.Yield (Yield(..))
+import std.Iter
 
 nums : Int -> Unit -> <Yield Int, Panic> Unit
 nums n () =

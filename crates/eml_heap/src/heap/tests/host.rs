@@ -1015,7 +1015,7 @@ mod std_host {
     }
 
     /// `open_raw` は、ディレクトリを読む向きでも作る向きでも、どの OS でも `NOT_REGULAR` で断る。種類は `Unsupported`
-    /// で、IO の失敗の種類は `NotAvailable` になる (docs/spec/stdlib.md の「`Std.Stream`」)。
+    /// で、IO の失敗の種類は `NotAvailable` になる (docs/spec/stdlib.md の「`std.Stream`」)。
     #[test]
     fn a_raw_open_refuses_a_directory_as_not_a_regular_file() {
         let root = fixture("raw-dir");

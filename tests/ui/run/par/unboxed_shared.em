@@ -1,9 +1,9 @@
 -- 親が作った `UnboxedArray` を両方の子が読む。右の子の `thaw` は、共有された配列を写してから `fill` で書くので、
 -- 親が join の後に読む配列は変わらない (docs/spec/scheduler.md の「`par` の fork と join」)。
-import Float
-import MutUnboxedArray
-import Std.Par
-import UnboxedArray
+import std.Float
+import std.MutUnboxedArray
+import std.Par
+import std.UnboxedArray
 
 sum_range : UnboxedArray Float -> Int -> Int -> Float -> <Panic> Float
 sum_range a i end acc = if i == end then acc else sum_range a (i + 1) end (acc + UnboxedArray.get a i)

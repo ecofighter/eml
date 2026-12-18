@@ -901,7 +901,7 @@ pub struct Ctor {
 /// data の型1つか、タプルの要素の数1つの配置 (docs/spec/lir.md の「データの配置」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
-    /// テキストの形で引く名前。関数と同じく、エントリ以外のモジュールの型は修飾する (`Prelude.Bool`)。タプルは `(,)`。
+    /// テキストの形で引く名前。関数と同じく、エントリ以外のモジュールの型は修飾する (`core.Prelude.Bool`)。タプルは `(,)`。
     pub name: String,
     /// タグの順のコンストラクタ。
     pub constructors: Vec<LayoutCtor>,
@@ -1313,8 +1313,8 @@ pub fn entry_function(name: &str) -> bool {
     }
 }
 
-/// `Std.Async` の `Wake` のタグ。ランタイムが待たせたタスクを再開するときに、配置の表を見ずに作る
-/// (docs/spec/stdlib.md の「`Std.Async`」。`eml_core_ir` の `tests/externs.rs` が宣言の順と照らし合わせる)。
+/// `std.Async` の `Wake` のタグ。ランタイムが待たせたタスクを再開するときに、配置の表を見ずに作る
+/// (docs/spec/stdlib.md の「`std.Async`」。`eml_core_ir` の `tests/externs.rs` が宣言の順と照らし合わせる)。
 pub const WAKE_WOKE: u32 = 0;
 pub const WAKE_CANCELLED: u32 = 1;
 

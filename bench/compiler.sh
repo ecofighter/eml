@@ -318,8 +318,8 @@ shares() {
     "$dir/roles")" || return 1
   folded="$(awk '
     { w = $NF; s = $0; sub(/ [0-9]+$/, "", s); total += w; n = split(s, f, ";"); leaf = f[n]
-      if (s ~ /(^|;)Std\.String\./ || leaf ~ /^eml_x_Str[A-Za-z]* \[/) str += w
-      if (s ~ /(^|;)Std\.(Map|Set)\./) map += w }
+      if (s ~ /(^|;)std\.String\./ || leaf ~ /^eml_x_Str[A-Za-z]* \[/) str += w
+      if (s ~ /(^|;)std\.(Map|Set)\./) map += w }
     END { if (total <= 0) exit 1
           printf "%.1f%% | %.1f%%", 100 * str / total, 100 * map / total }' "$dir/folded")" || return 1
   SHARES="$roles | $folded"

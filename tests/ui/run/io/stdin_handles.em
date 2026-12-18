@@ -1,7 +1,7 @@
 -- A `Stdin` handle and a later one read one buffer in program order; `Bytes` and `String` reads mix
-import Bytes
-import Stdin
-import String
+import std.Bytes
+import std.Stdin
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =

@@ -1,5 +1,5 @@
 -- A file kept alive across a `never` operation is released when the operation aborts the handled body.
-import FileIn
+import std.FileIn
 
 effect Fail where
   never fail : Unit -> a

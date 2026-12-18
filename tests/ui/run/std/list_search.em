@@ -1,5 +1,5 @@
 -- 位置と要素で引く List の関数 (docs/spec/stdlib.md の「`List`」)。範囲の外は切り詰めるか `None` にする
-import List
+import std.List
 
 main : Unit -> <IO, Panic> Unit
 main () =

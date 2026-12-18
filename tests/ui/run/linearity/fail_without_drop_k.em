@@ -1,6 +1,6 @@
 -- 節の `k` を呼ばずに `fail` する枝は、`drop k` を書かなくてよい。`k` は `fail` の前に手放す。
-import Fail (Fail(..))
-import Yield (Yield(..))
+import std.Fail (Fail(..))
+import std.Yield (Yield(..))
 
 numbers : List Int -> Unit -> <Yield Int | e> Unit
 numbers xs () =

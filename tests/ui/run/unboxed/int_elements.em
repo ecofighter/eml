@@ -1,7 +1,7 @@
 -- `Int` の要素は 64 ビットの語をそのまま持つので、最大と最小の値も `set`、`thaw`、`write`、`read`、`freeze` の
 -- 往復で変わらない。
-import MutUnboxedArray
-import UnboxedArray
+import std.MutUnboxedArray
+import std.UnboxedArray
 
 main : Unit -> <IO, Panic> Unit
 main () =

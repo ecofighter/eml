@@ -1,4 +1,4 @@
-import Stdout
+import std.Stdout
 
 main : Unit -> <IO, Panic> Unit
 main () =

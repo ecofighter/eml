@@ -1,7 +1,7 @@
-//! `Std.Stream`の15の行 (docs/spec/native.mdの「タスク」、
+//! `std.Stream`の15の行 (docs/spec/native.mdの「タスク」、
 //! docs/spec/tasks.mdの「操作の記録」)。受け付けの行は、driverの借用と`Here`を`cells`の受け付けの関数にだけ渡す。
 //! 貸す記憶 (`RawBuf`) を作り、操作が終わるまで記録でその物体を生かすのは`cells`である。行は記録の語に触れない。
-//! `Std.Exec`のpipeの端も同じ行で読み書きする。
+//! `std.Exec`のpipeの端も同じ行で読み書きする。
 #![allow(unsafe_code)]
 
 use eml_heap::externs::IO_NOT_UTF8;
@@ -30,7 +30,7 @@ pub(super) unsafe fn take_made<M: eml_heap::Mode>(
 }
 
 /// `token`の終わった記録を消費し、記録が持っていたbufferと作ったハンドルを手放す。記録が誤りで終わっていれば、
-/// その種類のIOの失敗を今のタスクで起こす。`Std.Exec`の`finish`も同じである。
+/// その種類のIOの失敗を今のタスクで起こす。`std.Exec`の`finish`も同じである。
 ///
 /// # Safety
 /// `TaskCx`の約束。
@@ -48,7 +48,7 @@ pub(super) unsafe fn finish<M: eml_heap::Mode>(
         unsafe { cx.ctx.heap_mut().decref(w) }.map_err(eml_sched::error::RunFault::from)?;
     }
     // 種類を決めた誤りは包みが投げる。取り消しを頼んだ記録の誤りは、包みが投げる取り消しに含める
-    // (docs/spec/stdlib.mdの「`Std.Net`」)
+    // (docs/spec/stdlib.mdの「`std.Net`」)
     match taken.failure() {
         Some((e, message)) => Err(Aside::Raise(Raise::Io {
             kind: io_kind(e),
@@ -63,7 +63,7 @@ rows! {
     type Error = Aside;
 
     /// パス`path`のファイルを`mode`で開き、呼んだタスクのI/Oのhostのdriverに取り込む操作を受け付けて、tokenを返す。
-    /// 開けなければ記録を作らずに、`FileIn.open`と同じ種類のIOの失敗を起こす (docs/spec/stdlib.mdの「`Std.Stream`」)。
+    /// 開けなければ記録を作らずに、`FileIn.open`と同じ種類のIOの失敗を起こす (docs/spec/stdlib.mdの「`std.Stream`」)。
     [spends] fn StreamSubmitOpen(cx, path: obj, mode: int) -> int {
         let worker = caller(cx);
         // SAFETY: driverの借用と`Here`は`cells`の関数にだけ渡す (SM-7)。予算はエントリが先に使った
@@ -200,7 +200,7 @@ rows! {
     }
 
     /// `token`の行の記録を消費し、行の文字列を返す。UTF-8でない行は、`Stdin.read_line`と同じく種類`NotUtf8`の
-    /// IOの失敗にする (docs/spec/stdlib.mdの「`Std.Net`」)。
+    /// IOの失敗にする (docs/spec/stdlib.mdの「`std.Net`」)。
     [spends] fn StreamTakeLine(cx, token: int) -> obj {
         let worker = caller(cx);
         // SAFETY: `StreamTakeBytes`と同じ

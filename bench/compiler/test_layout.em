@@ -1,8 +1,8 @@
 -- `Layout`のテスト。tokenを空白でつなぎ、`Open`を`{`、`Sep`を`;`、`Close`を`}`、`End`を`$`と短く書いて比べる
-import Std.Test
-import Std.Array
-import Std.List
-import Std.String
+import std.Test
+import std.Array
+import std.List
+import std.String
 import Syntax (Kind(..), Tok(..), Diag(..))
 import Lex (lex)
 import Layout (layout)

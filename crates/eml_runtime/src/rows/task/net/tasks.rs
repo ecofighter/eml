@@ -1,4 +1,4 @@
-//! `Std.Net`の行のエントリを、代役の`Door`のrunでテストのdriverの上に呼ぶテスト (docs/spec/native.mdの「タスク」)。
+//! `std.Net`の行のエントリを、代役の`Door`のrunでテストのdriverの上に呼ぶテスト (docs/spec/native.mdの「タスク」)。
 //! 代役は生成したコードの代わりに行のエントリを呼び、操作を`AsyncParkIo`で待つ。ソケットはテストのdriverの仮想の
 //! ネットワークのもので、driverは読み書きを決着の中で行う (docs/spec/io.mdの「時計と driver」)。`eml_enter`を通るので、
 //! Miriでは流さない (docs/implementation/testing.mdの「`eml_runtime`の検証」)。
@@ -283,7 +283,7 @@ mod stands {
 
     /// 受け付けの前に断った引数は、記録を作らずに種類`Other`のIOの失敗にする。待ち受ける者のないポートへの接続は、
     /// 記録が断られた結果で終わる。その失敗は包みが起こすので、`NetFinish`は記録を手放すだけである
-    /// (docs/spec/stdlib.mdの「`Std.Net`」)。
+    /// (docs/spec/stdlib.mdの「`std.Net`」)。
     #[test]
     fn refused_arguments_raise_and_a_refused_connection_ends_its_record() {
         let raised = Mutex::new(Vec::new());

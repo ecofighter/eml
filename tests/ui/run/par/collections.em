@@ -1,12 +1,12 @@
 -- 集まりの関数は、粒度1024を下回る長さ、ちょうどの長さ、上回る長さで、また可変と箱なしの形でも、
--- 逐次の対応する関数と同じ配列を返す (docs/spec/stdlib.mdの「`Std.Par`」)。
-import Std.Array
-import Std.Float
-import Std.List
-import Std.MutArray
-import Std.MutUnboxedArray
-import Std.Par
-import Std.UnboxedArray
+-- 逐次の対応する関数と同じ配列を返す (docs/spec/stdlib.mdの「`std.Par`」)。
+import std.Array
+import std.Float
+import std.List
+import std.MutArray
+import std.MutUnboxedArray
+import std.Par
+import std.UnboxedArray
 
 same : Int -> <Panic> Bool
 same n =

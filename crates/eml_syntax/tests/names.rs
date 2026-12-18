@@ -345,6 +345,71 @@ fn imports_hold_a_module_path_an_alias_and_a_list() {
 }
 
 #[test]
+fn a_package_segment_comes_before_the_module_path() {
+    insta::assert_snapshot!(shape("import std.Fs\nimport std.Fs as F (x)"), @r#"
+    SOURCE_FILE
+      IMPORT_ITEM
+        IMPORT_KW "import"
+        PACKAGE
+          NAME_REF
+            LIDENT "std"
+          DOT "."
+        PATH
+          NAME_REF
+            UIDENT "Fs"
+      IMPORT_ITEM
+        IMPORT_KW "import"
+        PACKAGE
+          NAME_REF
+            LIDENT "std"
+          DOT "."
+        PATH
+          NAME_REF
+            UIDENT "Fs"
+        AS_KW "as"
+        NAME
+          UIDENT "F"
+        IMPORT_LIST
+          L_PAREN "("
+          IMPORT_NAME
+            NAME_REF
+              LIDENT "x"
+          R_PAREN ")"
+    "#);
+}
+
+#[test]
+fn a_package_segment_needs_a_dot_without_spaces() {
+    insta::assert_snapshot!(shape("import std .Fs"), @r#"
+    SOURCE_FILE
+      IMPORT_ITEM
+        IMPORT_KW "import"
+        PACKAGE
+          NAME_REF
+            LIDENT "std"
+          DOT "."
+        PATH
+          NAME_REF
+            UIDENT "Fs"
+    ---
+    E0010 1:12 unexpected whitespace around `.`
+    "#);
+}
+
+#[test]
+fn a_package_without_a_module_is_an_error() {
+    assert_eq!(
+        diagnostics("import std\nimport foo (x)\nimport std.fs\nimport a.b.X"),
+        [
+            "E0011 1:11 expected `.` and a module name after the package `std`",
+            "E0011 2:12 expected `.` and a module name after the package `foo`",
+            "E0011 3:12 expected a module name",
+            "E0011 4:10 expected a module name",
+        ]
+    );
+}
+
+#[test]
 fn unfinished_imports_recover_at_the_next_item() {
     insta::assert_snapshot!(shape("import\nimport M as\nimport M (a,\nf = 1"), @r#"
     SOURCE_FILE

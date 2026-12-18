@@ -1,7 +1,7 @@
 -- 負の長さの `MutUnboxedArray.tabulate` は、`make` と同じ実行時エラーになる。位置は std の中の `Panic` を起こす所である。
-import Float
-import MutUnboxedArray
-import UnboxedArray
+import std.Float
+import std.MutUnboxedArray
+import std.UnboxedArray
 
 main : Unit -> <IO, Panic> Unit
 main () =

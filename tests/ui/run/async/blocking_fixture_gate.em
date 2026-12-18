@@ -4,7 +4,7 @@
 -- `blocking` の C の関数が鍵を待つ間も、同じ worker のほかのタスクは動く。鍵を開けるのは別のタスクなので、
 -- `a: done` は、どの順で動いても `b: opening` の後に出る。
 
-import Async (Async)
+import std.Async (Async)
 
 extern "C" blocking symbol "fixture_gate_wait" gate_wait : Int -> <IO, Async> Int
 extern "C" symbol "fixture_gate_open" gate_open : Int -> <IO> Unit

@@ -1,5 +1,5 @@
--- 子のプロセスを driver の上で起動して待つモジュール (docs/spec/stdlib.md の「`Std.Exec`」)。`Cmd` は `Std.Proc` と
--- 同じものを使い、起動の引数は `Proc.launch_args` が作る。待つ関数は `Std.Stream` と同じく、受け付けから取り出し
+-- 子のプロセスを driver の上で起動して待つモジュール (docs/spec/stdlib.md の「`std.Exec`」)。`Cmd` は `std.Proc` と
+-- 同じものを使い、起動の引数は `Proc.launch_args` が作る。待つ関数は `std.Stream` と同じく、受け付けから取り出し
 -- までを1つの呼び出しの中で行い、token の `OpId` を外へ出さない
 import Async (Async)
 import Bytes
@@ -133,12 +133,12 @@ pub extern stdin  : Child -> <IO> (Stream.Writer, Child)
 pub extern stdout : Child -> <IO> (Stream.Reader, Child)
 pub extern stderr : Child -> <IO> (Stream.Reader, Child)
 
--- `Std.Async` の取り消しの地点と同じ失敗 (docs/spec/stdlib.md の「取り消し」)
+-- `std.Async` の取り消しの地点と同じ失敗 (docs/spec/stdlib.md の「取り消し」)
 raise_cancelled : Unit -> <IO> a
 raise_cancelled () = fail_io Prelude.Cancelled "task was cancelled"
 
 -- `op_outcome` の 2 から 5 の結果を、種類を決めた IO の失敗にする。ほかの誤りは `finish` が投げる。2 の文言は
--- `Std.Stream` と同じく `broken pipe` である
+-- `std.Stream` と同じく `broken pipe` である
 fail_code : Int -> String -> <IO> a
 fail_code code prefix =
   if code == 2 then fail_io ConnectionReset "\{prefix}: broken pipe"
@@ -146,9 +146,9 @@ fail_code code prefix =
   else if code == 4 then fail_io AddrInUse "\{prefix}: address in use"
   else fail_io TimedOut "\{prefix}: timed out"
 
--- ランタイムのインターフェース。`spawn_raw` の引数は `Std.Proc.spawn_raw` と同じである。`submit_wait` は段 `k` の
+-- ランタイムのインターフェース。`spawn_raw` の引数は `std.Proc.spawn_raw` と同じである。`submit_wait` は段 `k` の
 -- 終わりを待つ記録を作り、`reap` はその知らせの後に段 `k` を回収して終了コードを返す。ほかの行の形と意味は
--- `Std.Stream` の同じ名前の行と同じである (docs/spec/tasks.md の「操作の記録」)
+-- `std.Stream` の同じ名前の行と同じである (docs/spec/tasks.md の「操作の記録」)
 extern spawn_raw   : String -> Int -> String -> Int -> String -> <IO> Child
 extern stage_count : Child -> (Int, Child)
 extern submit_wait : Int -> Child -> <IO> Async.OpId

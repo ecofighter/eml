@@ -1,5 +1,5 @@
 -- 失敗の記録の形、失敗の後の再開、捕まえたpanic、名前とラベルの改行のエスケープ
-import Std.Test
+import std.Test
 
 pretty : Unit -> String
 pretty () = "let x = 1\n  z\n"

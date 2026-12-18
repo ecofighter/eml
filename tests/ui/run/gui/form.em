@@ -1,8 +1,8 @@
 -- gui: stub (scripted events in form.gui)
-import Async (Async)
-import Async
-import Gui (Gui(..), Track(..), Align(..), Cell(..))
-import Gui
+import std.Async (Async)
+import std.Async
+import std.Gui (Gui(..), Track(..), Align(..), Cell(..))
+import std.Gui
 
 data Msg =
   | Name String

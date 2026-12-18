@@ -1,4 +1,4 @@
-import Char
+import std.Char
 
 main : Unit -> <IO, Panic> Unit
 main () =

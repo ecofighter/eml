@@ -351,10 +351,10 @@ fn ret(n.0: tobj, x.1: tobj) -> tobj {
 fn a_clause_outside_its_scope_is_rejected_before_its_parameters_are_counted() {
     // `c.1` は b1 だけで定義され、`handle` のある b3 を支配しない。引数の数も合わないが、先に範囲の誤りを報告する
     let text = "\
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 effect Ask { ask(tobj) -> tobj }
 fn f(k.0: enum) -> int {
-  switch k.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  switch k.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   let c.1: tobj = closure g(())
   jump b3()
@@ -833,12 +833,12 @@ fn v2_runs_only_on_jump_and_return_at_the_core_ir_levels() {
     // 呼び出しの引数、extern の引数と結果は、box の挿入の後の LIR の段で比べる
     let calls = "\
 fn f(s.0: obj) -> unit {
-  let h.1: obj = extern Std.FileIn.open(s.0)
+  let h.1: obj = extern std.FileIn.open(s.0)
   let u.2: unit = call g(h.1)
   return u.2
 }
 fn g(h.0: obj lin) -> unit {
-  let u.1: unit = extern Std.FileIn.close(h.0)
+  let u.1: unit = extern std.FileIn.close(h.0)
   return u.1
 }
 ";
@@ -986,10 +986,10 @@ fn prompt_marker_on_a_non_ev_variable_is_rejected() {
 #[test]
 fn prompt_marker_used_only_in_a_sibling_branch_is_rejected() {
     let text = format!(
-        "layout Prelude.Bool {{ False, True }}\n{LAND}fn f(b.0: tobj, c.2: enum, e.3: obj) -> obj {{
+        "layout core.Prelude.Bool {{ False, True }}\n{LAND}fn f(b.0: tobj, c.2: enum, e.3: obj) -> obj {{
   let w.5: evv = prim evv_get()
   let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
-  switch c.2 Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+  switch c.2 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
 b1:
   let x.4: tobj = yields apply b.0(()) prompt ev.1
   return e.3
@@ -1182,12 +1182,12 @@ fn a_par_is_checked_at_both_stages() {
     );
 }
 
-/// `Std.Par.par`の行は型検査に結ぶだけで、translateは呼び出しを`par`にする。externの命令としてはどの段でも断る
+/// `std.Par.par`の行は型検査に結ぶだけで、translateは呼び出しを`par`にする。externの命令としてはどの段でも断る
 /// (docs/spec/core-ir.md の「verifier」)。
 #[test]
 fn par_is_not_an_extern_instruction() {
-    let text = "fn f(a.0: tobj, b.1: tobj) -> obj {\n  let t.2: obj = extern Std.Par.par(a.0, b.1)\n  return t.2\n}\n";
-    let message = "`Std.Par.par` is not an extern instruction in `f`";
+    let text = "fn f(a.0: tobj, b.1: tobj) -> obj {\n  let t.2: obj = extern std.Par.par(a.0, b.1)\n  return t.2\n}\n";
+    let message = "`std.Par.par` is not an extern instruction in `f`";
     assert_eq!(check_translated(text), Err(message.to_string()));
     assert_eq!(check_evidence(text), Err(message.to_string()));
 }
@@ -1198,8 +1198,8 @@ fn f() -> int {
   scope s0: function \"Main.f\" @\"main.em\":1:1..5:9
   scope s1: lambda \"Main.f\" @\"main.em\":2:1..3:9 <- @\"main.em\":2:1
   scope s2: generated \"Main.f$go\" <- @s1
-  let x.0: int = extern \"Prelude.Num Int.+\"(1, 2) @\"main.em\":2:5 s1
-  let y.1: int = extern \"Prelude.Num Int.+\"(x.0, 2) @\"other.em\":40:1 s2
+  let x.0: int = extern \"core.Prelude.Num Int.+\"(1, 2) @\"main.em\":2:5 s1
+  let y.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 2) @\"other.em\":40:1 s2
   return y.1 @\"main.em\":4:1
 }
 ";

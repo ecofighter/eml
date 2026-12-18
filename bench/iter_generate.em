@@ -1,6 +1,6 @@
 -- `Iter.generate` の列を `Iter.fold` で合計するだけの最小の形。`sum_loop.em` との差が、`Iter` の生産者を包む費用である。
-import Yield (Yield(..))
-import Iter
+import std.Yield (Yield(..))
+import std.Iter
 
 nums : Int -> Unit -> <Yield Int, Panic> Unit
 nums n () =

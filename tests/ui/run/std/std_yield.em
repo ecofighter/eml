@@ -1,5 +1,5 @@
-import Yield (Yield(..))
-import List
+import std.Yield (Yield(..))
+import std.List
 
 count_to : Int -> Unit -> <Yield Int, Panic> Unit
 count_to n () =

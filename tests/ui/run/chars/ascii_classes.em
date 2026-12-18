@@ -1,5 +1,5 @@
 -- ASCII の判定が、0 から 127 のうち期待する個数の文字で成り立つ。
-import Char
+import std.Char
 
 count : (Char -> Bool) -> Int
 count p =

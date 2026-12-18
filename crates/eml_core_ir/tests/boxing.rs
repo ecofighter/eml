@@ -26,7 +26,7 @@ fn a_lambda_used_only_as_a_value_keeps_its_typed_abi() {
     assert!(shown.contains("fn main$lambda0$uniform("), "{shown}");
     insta::assert_snapshot!(function(&shown, "main$lambda0"), @r#"
     internal fn main$lambda0(n.0: int) -> int {
-      let t.1: int = extern "Prelude.Num Int.+"(n.0, 1)
+      let t.1: int = extern "core.Prelude.Num Int.+"(n.0, 1)
       return t.1
     }
     "#);
@@ -96,7 +96,7 @@ fn a_top_level_function_used_as_a_value_keeps_its_typed_abi() {
     let shown = eml_lir::pretty(&program);
     insta::assert_snapshot!(function(&shown, "inc"), @r#"
     fn inc(n.0: int) -> int {
-      let t.1: int = extern "Prelude.Num Int.+"(n.0, 1)
+      let t.1: int = extern "core.Prelude.Num Int.+"(n.0, 1)
       return t.1
     }
     "#);
@@ -116,14 +116,14 @@ fn fields_are_rebound_at_the_head_of_the_case_target_and_after_an_unpack() {
       return 0
     b2:
       let v.1: int = unbox v.3
-      let t.2: int = extern \"Prelude.Num Int.+\"(v.1, 1)
+      let t.2: int = extern \"core.Prelude.Num Int.+\"(v.1, 1)
       return t.2
     }
     ");
     insta::assert_snapshot!(function(&shown, "sum"), @r#"
     fn sum(p.0: (,){int, int}) -> int {
       unpack p.0 (,) #0(a.1: int, b.2: int)
-      let t.3: int = extern "Prelude.Num Int.+"(a.1, b.2)
+      let t.3: int = extern "core.Prelude.Num Int.+"(a.1, b.2)
       return t.3
     }
     "#);
@@ -142,8 +142,8 @@ fn int_constants_are_boxed_and_other_constants_pass_as_they_are() {
       let d.7: obj = box d.3
       let t.8: tobj = apply count.2(d.7)
       let t.4: int = unbox t.8
-      let t.5: obj = extern "Prelude.Show Int.show"(t.4)
-      let t.6: unit = extern Prelude.println(t.5)
+      let t.5: obj = extern "core.Prelude.Show Int.show"(t.4)
+      let t.6: unit = extern std.Prelude.println(t.5)
       return t.6
     }
     "#);
@@ -159,8 +159,8 @@ fn a_value_unboxed_by_the_pass_is_passed_on_without_a_new_box() {
     insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Boxing), "main$lambda0$k0"), @r#"
     internal yields uniform from 0 fn main$lambda0$k0(t.2: tobj) -> tobj {
       let t.0: int = unbox t.2
-      let t.1: enum = extern "Prelude.Ord Int.>"(t.0, 1)
-      switch t.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.1: enum = extern "core.Prelude.Ord Int.>"(t.0, 1)
+      switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let b.3: tobj = box 1
       return b.3
@@ -184,7 +184,7 @@ fn an_apply_result_goes_to_the_next_apply_in_its_box() {
       let t.2: int = unbox t.6
       let t.7: tobj = apply f.0(t.6)
       let t.3: int = unbox t.7
-      let t.4: int = extern "Prelude.Num Int.+"(t.3, 1)
+      let t.4: int = extern "core.Prelude.Num Int.+"(t.3, 1)
       return t.4
     }
     "#);
@@ -208,11 +208,11 @@ fn a_monomorphic_int_loop_has_no_box() {
     let text = "loop : Int -> Int -> <Panic> Int\nloop n acc = if n == 0 then acc else loop (n - 1) (acc + 1)\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (loop 3 0))";
     insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Boxing), "loop"), @"
     fn loop(n.0: int, acc.1: int) -> int {
-      let t.2: enum = extern \"Prelude.Eq Int.==\"(n.0, 0)
-      switch t.2 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.2: enum = extern \"core.Prelude.Eq Int.==\"(n.0, 0)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.3: int = extern \"Prelude.Num Int.-\"(n.0, 1)
-      let t.4: int = extern \"Prelude.Num Int.+\"(acc.1, 1)
+      let t.3: int = extern \"core.Prelude.Num Int.-\"(n.0, 1)
+      let t.4: int = extern \"core.Prelude.Num Int.+\"(acc.1, 1)
       let t.5: int = call loop(t.3, t.4)
       return t.5
     b2:
@@ -230,8 +230,8 @@ fn a_function_that_fails_with_a_never_operation_keeps_its_scalar_ret() {
     let text = text.as_str();
     insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Boxing), "check_positive"), @r#"
     fn check_positive(n.0: int) -> int {
-      let t.1: enum = extern "Prelude.Ord Int.>"(n.0, 0)
-      switch t.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.1: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let s.2: obj = const "not positive"
       let t.3: int = clause Fail.fail(s.2)
@@ -243,8 +243,8 @@ fn a_function_that_fails_with_a_never_operation_keeps_its_scalar_ret() {
     // 縮約は、`never` の操作の `clause` をどの `ret` の関数でも末尾呼び出しにする
     insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Contract), "check_positive"), @r#"
     fn check_positive(n.0: int) -> int {
-      let t.1: enum = extern "Prelude.Ord Int.>"(n.0, 0)
-      switch t.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.1: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let s.2: obj = const "not positive"
       tail clause Fail.fail(s.2)
@@ -263,8 +263,8 @@ fn a_value_lambda_that_fails_ends_in_a_tail_never_clause() {
     );
     insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Boxing), "main$lambda0"), @r#"
     internal fn main$lambda0(n.0: int) -> int {
-      let t.1: enum = extern "Prelude.Ord Int.>"(n.0, 0)
-      switch t.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.1: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let s.2: obj = const "neg"
       let t.3: int = clause Fail.fail(s.2)
@@ -275,8 +275,8 @@ fn a_value_lambda_that_fails_ends_in_a_tail_never_clause() {
     "#);
     insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Contract), "main$lambda0"), @r#"
     internal fn main$lambda0(n.0: int) -> int {
-      let t.1: enum = extern "Prelude.Ord Int.>"(n.0, 0)
-      switch t.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.1: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let s.2: obj = const "neg"
       tail clause Fail.fail(s.2)
@@ -298,15 +298,15 @@ fn a_chain_of_tail_calls_keeps_its_typed_rets() {
     let shown = lir_text(&text, eml_lir::Pass::Contract);
     insta::assert_snapshot!(function(&shown, "apply_to"), @r#"
     fn apply_to(f.0: tobj poly, x.1: int) -> int {
-      let t.2: enum = extern "Prelude.Ord Int.>"(x.1, 9)
-      switch t.2 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(x.1, 9)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let x.6: tobj = box x.1
       let t.7: tobj = apply f.0(x.6)
       let t.5: int = unbox t.7
       return t.5
     b2:
-      let t.3: int = extern "Prelude.Num Int.-"(x.1, 1)
+      let t.3: int = extern "core.Prelude.Num Int.-"(x.1, 1)
       tail call apply_to(f.0, t.3)
     }
     "#);
@@ -335,9 +335,9 @@ fn a_chain_of_tail_calls_keeps_its_typed_rets() {
       let b.14: tobj = box 2
       let t.15: tobj = apply t.0.18(t.0.16, b.14)
       let t.8: int = unbox t.15
-      let t.9: int = extern "Prelude.Num Int.+"(t.7, t.8)
-      let t.10: obj = extern "Prelude.Show Int.show"(t.9)
-      let t.11: unit = extern Prelude.println(t.10)
+      let t.9: int = extern "core.Prelude.Num Int.+"(t.7, t.8)
+      let t.10: obj = extern "core.Prelude.Show Int.show"(t.9)
+      let t.11: unit = extern std.Prelude.println(t.10)
       return t.11
     }
     "#);
@@ -366,13 +366,13 @@ fn the_result_of_exit_is_not_compared_with_positions() {
     );
     insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Boxing), "f"), @r#"
     fn f(n.0: int) -> (,){int, int} {
-      let t.1: enum = extern "Prelude.Eq Int.=="(n.0, 0)
-      switch t.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.1: enum = extern "core.Prelude.Eq Int.=="(n.0, 0)
+      switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let d.4: (,){int, int} = con (,) #0(n.0, n.0)
       return d.4
     b2:
-      let t.2: int = extern Prelude.exit(3)
+      let t.2: int = extern std.Prelude.exit(3)
       let d.3: (,){int, int} = con (,) #0(t.2, n.0)
       return d.3
     }
@@ -384,7 +384,7 @@ fn the_result_of_exit_is_not_compared_with_positions() {
 /// `d` をどの深さの呼び出しから展開するプログラムでも、同じ LIR になる。
 #[test]
 fn a_local_function_used_as_a_value_has_one_abi_in_every_program() {
-    const D: &str = "import List\nd : Int -> <Panic> Int\nd x =\n  let g y = y + 1\n  let fs = [g]\n  g x + List.length fs\n\n";
+    const D: &str = "import std.List\nd : Int -> <Panic> Int\nd x =\n  let g y = y + 1\n  let fs = [g]\n  g x + List.length fs\n\n";
     let direct = format!("{D}main : Unit -> <IO, Panic> Unit\nmain () = println (display (d 5))");
     let mut chain = String::from(D);
     chain.push_str("x1 : Int -> <Panic> Int\nx1 n = d n\n\n");

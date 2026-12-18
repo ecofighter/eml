@@ -19,7 +19,7 @@ fn a_static_function_value_takes_no_rc() {
 fn inc(x.0: tobj) -> tobj {
   let n.1: int = unbox x.0
   decref x.0
-  let m.2: int = extern \"Prelude.Num Int.+\"(n.1, 1)
+  let m.2: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
   let r.3: tobj = box m.2
   return r.3
 }
@@ -34,8 +34,8 @@ fn entry$main() -> unit {
   let s.2: tobj = call twice(&inc, r.1)
   let n.3: int = unbox s.2
   decref s.2
-  let t.4: obj = extern \"Prelude.Show Int.show\"(n.3)
-  let u.5: unit = extern Prelude.println(t.4)
+  let t.4: obj = extern \"core.Prelude.Show Int.show\"(n.3)
+  let u.5: unit = extern std.Prelude.println(t.4)
   let d.6: unit = drop &inc
   return u.5
 }
@@ -84,17 +84,17 @@ fn a_tail_apply_runs_in_constant_stack() {
     // 10^6回の、自分の関数の値への末尾の`apply`。workerのスタックは8 MiBなので、フレームが積み重なれば数十万回で
     // 深さの上限に当たる
     let text = "\
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 fn count(n.0: tobj, acc.1: tobj) -> tobj {
   let k.2: int = unbox n.0
   decref n.0
-  let z.3: enum = extern \"Prelude.Eq Int.==\"(k.2, 0)
-  switch z.3 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  let z.3: enum = extern \"core.Prelude.Eq Int.==\"(k.2, 0)
+  switch z.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   let a.4: int = unbox acc.1
   decref acc.1
-  let m.5: int = extern \"Prelude.Num Int.-\"(k.2, 1)
-  let c.6: int = extern \"Prelude.Num Int.+\"(a.4, 2)
+  let m.5: int = extern \"core.Prelude.Num Int.-\"(k.2, 1)
+  let c.6: int = extern \"core.Prelude.Num Int.+\"(a.4, 2)
   let p.7: tobj = box m.5
   let q.8: tobj = box c.6
   tail apply &count(p.7, q.8)
@@ -154,15 +154,15 @@ fn an_apply_result_is_checked_for_an_abort() {
     // 誤りにする
     let text = "\
 fn leave(x.0: tobj) -> tobj {
-  let z.1: unit = extern Prelude.exit(3)
+  let z.1: unit = extern std.Prelude.exit(3)
   return x.0
 }
 fn entry$main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(5)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(5)
   let b.1: tobj = box 1
   let r.2: tobj = apply &leave(b.1)
   decref r.2
-  let u.3: unit = extern Prelude.println(s.0)
+  let u.3: unit = extern std.Prelude.println(s.0)
   return u.3
 }
 ";
@@ -180,7 +180,7 @@ fn add(a.0: tobj, b.1: tobj) -> tobj {
   decref a.0
   let y.3: int = unbox b.1
   decref b.1
-  let z.4: int = extern \"Prelude.Num Int.+\"(x.2, y.3)
+  let z.4: int = extern \"core.Prelude.Num Int.+\"(x.2, y.3)
   let r.5: tobj = box z.4
   return r.5
 }
@@ -191,8 +191,8 @@ fn entry$main() -> unit {
   let r.3: tobj = apply p.1(b.2)
   let n.4: int = unbox r.3
   decref r.3
-  let t.5: obj = extern \"Prelude.Show Int.show\"(n.4)
-  let u.6: unit = extern Prelude.println(t.5)
+  let t.5: obj = extern \"core.Prelude.Show Int.show\"(n.4)
+  let u.6: unit = extern std.Prelude.println(t.5)
   return u.6
 }
 ";
@@ -210,20 +210,20 @@ const MAKE: &str = "\
 fn make(x.0: tobj) -> tobj {
   let n.1: int = unbox x.0
   decref x.0
-  let s.2: obj = extern \"Prelude.Show Int.show\"(n.1)
-  let u.3: unit = extern Prelude.println(s.2)
+  let s.2: obj = extern \"core.Prelude.Show Int.show\"(n.1)
+  let u.3: unit = extern std.Prelude.println(s.2)
   return &add
 }
 fn add(s.0: obj, b.1: tobj) -> unit {
   let y.2: int = unbox b.1
   decref b.1
-  let m.3: obj = extern \"Prelude.Show Int.show\"(y.2)
-  let r.4: obj = extern \"Prelude.++\"(s.0, m.3)
-  let u.5: unit = extern Prelude.println(r.4)
+  let m.3: obj = extern \"core.Prelude.Show Int.show\"(y.2)
+  let r.4: obj = extern \"core.Prelude.++\"(s.0, m.3)
+  let u.5: unit = extern std.Prelude.println(r.4)
   return u.5
 }
 fn leave(x.0: tobj) -> tobj {
-  let z.1: unit = extern Prelude.exit(3)
+  let z.1: unit = extern std.Prelude.exit(3)
   decref x.0
   return &add
 }
@@ -241,7 +241,7 @@ fn excess(callee: &str, ending: Ending) -> String {
 {MAKE}fn entry$main() -> unit {{
   let a.0: obj = const \"sum\"
   let b.1: obj = const \" \"
-  let s.2: obj = extern \"Prelude.++\"(a.0, b.1)
+  let s.2: obj = extern \"core.Prelude.++\"(a.0, b.1)
   let x.3: tobj = box 1
   let y.4: tobj = box 2
 {tail}}}
@@ -284,11 +284,11 @@ fn greet(s.0: obj, n.1: int, t.2: tobj, b.3: tobj) -> unit {
   decref b.3
   let j.5: int = unbox t.2
   decref t.2
-  let m.6: int = extern \"Prelude.Num Int.+\"(n.1, k.4)
-  let p.7: int = extern \"Prelude.Num Int.+\"(m.6, j.5)
-  let q.8: obj = extern \"Prelude.Show Int.show\"(p.7)
-  let r.9: obj = extern \"Prelude.++\"(s.0, q.8)
-  let u.10: unit = extern Prelude.println(r.9)
+  let m.6: int = extern \"core.Prelude.Num Int.+\"(n.1, k.4)
+  let p.7: int = extern \"core.Prelude.Num Int.+\"(m.6, j.5)
+  let q.8: obj = extern \"core.Prelude.Show Int.show\"(p.7)
+  let r.9: obj = extern \"core.Prelude.++\"(s.0, q.8)
+  let u.10: unit = extern std.Prelude.println(r.9)
   return u.10
 }
 ";
@@ -299,8 +299,8 @@ fn greeting(mark: &str) -> String {
         "\
 {GREET}fn entry$main() -> unit {{
   let a.0: obj = const \"n=\"
-  let b.1: obj = extern \"Prelude.Show Int.show\"(4)
-  let s.2: obj = extern \"Prelude.++\"(a.0, b.1)
+  let b.1: obj = extern \"core.Prelude.Show Int.show\"(4)
+  let s.2: obj = extern \"core.Prelude.++\"(a.0, b.1)
   let t.3: tobj = box 1000
   let c.4: {mark} = closure greet(s.2, 10, t.3)
 "
@@ -380,7 +380,7 @@ fn pack(n.0: int, s.1: obj, x.2: float, u.3: unit, c.4: enum, b.5: tobj) -> obj 
   return r.6
 }
 fn f(n.0: int, x.1: float, c.2: enum) -> (int, float, enum, int, float, enum) {
-  let s.3: obj = extern \"Prelude.Show Int.show\"(n.0)
+  let s.3: obj = extern \"core.Prelude.Show Int.show\"(n.0)
   let k.4: tobj = closure pack(n.0, s.3, x.1, (), c.2)
   dup k.4
   let b.5: tobj = box 1
@@ -456,9 +456,9 @@ fn wide(count: usize) -> String {
     }
     let v = count + 1;
     text += &format!(
-        "  let r.{v}: obj = extern \"Prelude.++\"(s0.0, s{mid}.{mid})\n\
-         \x20 let q.{}: obj = extern \"Prelude.++\"(r.{v}, s{last}.{last})\n\
-         \x20 let u.{}: unit = extern Prelude.println(q.{})\n  return u.{}\n}}\n",
+        "  let r.{v}: obj = extern \"core.Prelude.++\"(s0.0, s{mid}.{mid})\n\
+         \x20 let q.{}: obj = extern \"core.Prelude.++\"(r.{v}, s{last}.{last})\n\
+         \x20 let u.{}: unit = extern std.Prelude.println(q.{})\n  return u.{}\n}}\n",
         v + 1,
         v + 2,
         v + 1,
@@ -466,7 +466,7 @@ fn wide(count: usize) -> String {
     );
     text += "fn entry$main() -> unit {\n";
     for i in 0..count {
-        text += &format!("  let s{i}.{i}: obj = extern \"Prelude.Show Int.show\"({i})\n");
+        text += &format!("  let s{i}.{i}: obj = extern \"core.Prelude.Show Int.show\"({i})\n");
     }
     let captures: Vec<String> = (0..count).map(|i| format!("s{i}.{i}")).collect();
     let c = count;
@@ -610,13 +610,13 @@ impl Body {
         let t = self.bind(
             "t",
             "obj",
-            &format!("extern \"Prelude.Show Int.show\"({n})"),
+            &format!("extern \"core.Prelude.Show Int.show\"({n})"),
         );
-        self.bind("u", "unit", &format!("extern Prelude.println({t})"));
+        self.bind("u", "unit", &format!("extern std.Prelude.println({t})"));
     }
 }
 
-const BOOL: &str = "layout Prelude.Bool { False, True }\n";
+const BOOL: &str = "layout core.Prelude.Bool { False, True }\n";
 
 /// 値として`k`個の引数を待つ`g<k>`。`acc`に引数の箱の中身を足し、`left`から`k`を引く。`left`が0になれば和の箱を、
 /// そうでなければ次の`k`個を待つ`g<k>`のクロージャを返す。
@@ -631,20 +631,22 @@ fn counter(k: usize) -> String {
         sum = body.bind(
             "s",
             "int",
-            &format!("extern \"Prelude.Num Int.+\"({sum}, {n})"),
+            &format!("extern \"core.Prelude.Num Int.+\"({sum}, {n})"),
         );
     }
     let l = body.bind(
         "l",
         "int",
-        &format!("extern \"Prelude.Num Int.-\"(left.1, {k})"),
+        &format!("extern \"core.Prelude.Num Int.-\"(left.1, {k})"),
     );
     let z = body.bind(
         "z",
         "enum",
-        &format!("extern \"Prelude.Eq Int.==\"({l}, 0)"),
+        &format!("extern \"core.Prelude.Eq Int.==\"({l}, 0)"),
     );
-    body.line(&format!("switch {z} Prelude.Bool {{ #0 -> b1, #1 -> b2 }}"));
+    body.line(&format!(
+        "switch {z} core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}"
+    ));
     body.label("b1");
     let c = body.bind("c", "tobj", &format!("closure g{k}({sum}, {l})"));
     body.line(&format!("return {c}"));
@@ -823,14 +825,14 @@ fn chunk_boundaries_at_sixteen_and_seventeen() {
 /// `k`が`stop`ならpanicし、そうでなければ`x`を返す`tick`。
 const TICK: &str = "\
 fn tick(stop.0: int, k.1: int, x.2: tobj) -> tobj {
-  let z.3: enum = extern \"Prelude.Eq Int.==\"(k.1, stop.0)
-  switch z.3 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  let z.3: enum = extern \"core.Prelude.Eq Int.==\"(k.1, stop.0)
+  switch z.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   return x.2
 b2:
   decref x.2
   let m.4: obj = const \"stop\"
-  let r.5: tobj = extern Prelude.panic(m.4)
+  let r.5: tobj = extern core.Prelude.panic(m.4)
   return r.5
 }
 ";
@@ -862,16 +864,16 @@ fn catching(runs: &[(&str, &str)], stop: i64) -> String {
             let t = body.bind(
                 "t",
                 "obj",
-                &format!("extern \"Prelude.Show Float.show\"({n})"),
+                &format!("extern \"core.Prelude.Show Float.show\"({n})"),
             );
-            body.bind("u", "unit", &format!("extern Prelude.println({t})"));
+            body.bind("u", "unit", &format!("extern std.Prelude.println({t})"));
         } else {
             body.print_int(&n);
         }
     }
     body.line("return ()");
     format!(
-        "{BOOL}effect Prelude.Panic {{ never panicked(obj) -> never }}\nfn main() -> unit {{\n{}}}\n{TICK}{}",
+        "{BOOL}effect core.Prelude.Panic {{ never panicked(obj) -> never }}\nfn main() -> unit {{\n{}}}\n{TICK}{}",
         body.text,
         crate::raise::TRY_PANIC
     )
@@ -974,10 +976,10 @@ const JOIN3: &str = "\
 fn join3(s.0: obj, t.1: obj, b.2: tobj) -> unit {
   let y.3: int = unbox b.2
   decref b.2
-  let m.4: obj = extern \"Prelude.Show Int.show\"(y.3)
-  let r.5: obj = extern \"Prelude.++\"(s.0, t.1)
-  let q.6: obj = extern \"Prelude.++\"(r.5, m.4)
-  let u.7: unit = extern Prelude.println(q.6)
+  let m.4: obj = extern \"core.Prelude.Show Int.show\"(y.3)
+  let r.5: obj = extern \"core.Prelude.++\"(s.0, t.1)
+  let q.6: obj = extern \"core.Prelude.++\"(r.5, m.4)
+  let u.7: unit = extern std.Prelude.println(q.6)
   return u.7
 }
 ";
@@ -993,7 +995,7 @@ fn a_partial_application_waits_for_the_rest() {
 fn entry$main() -> unit {
   let a.0: obj = const \"a\"
   let b.1: obj = const \"b\"
-  let s.2: obj = extern \"Prelude.++\"(a.0, b.1)
+  let s.2: obj = extern \"core.Prelude.++\"(a.0, b.1)
 ";
     let first = "\
   let c.4: obj = const \"c\"
@@ -1052,11 +1054,11 @@ const JOIN4: &str = "\
 fn join4(a.0: obj, b.1: obj, c.2: obj, d.3: tobj) -> unit {
   let y.4: int = unbox d.3
   decref d.3
-  let m.5: obj = extern \"Prelude.Show Int.show\"(y.4)
-  let r.6: obj = extern \"Prelude.++\"(a.0, b.1)
-  let q.7: obj = extern \"Prelude.++\"(r.6, c.2)
-  let z.8: obj = extern \"Prelude.++\"(q.7, m.5)
-  let u.9: unit = extern Prelude.println(z.8)
+  let m.5: obj = extern \"core.Prelude.Show Int.show\"(y.4)
+  let r.6: obj = extern \"core.Prelude.++\"(a.0, b.1)
+  let q.7: obj = extern \"core.Prelude.++\"(r.6, c.2)
+  let z.8: obj = extern \"core.Prelude.++\"(q.7, m.5)
+  let u.9: unit = extern std.Prelude.println(z.8)
   return u.9
 }
 ";
@@ -1071,10 +1073,10 @@ fn a_partial_application_of_a_partial_application() {
 fn entry$main() -> unit {
   let a.0: obj = const \"a\"
   let b.1: obj = const \"b\"
-  let s.2: obj = extern \"Prelude.++\"(a.0, b.1)
+  let s.2: obj = extern \"core.Prelude.++\"(a.0, b.1)
   let c.3: obj = const \"c\"
   let e.4: obj = const \"d\"
-  let t.5: obj = extern \"Prelude.++\"(c.3, e.4)
+  let t.5: obj = extern \"core.Prelude.++\"(c.3, e.4)
 ";
     let tail = "\
   dup q.7
@@ -1167,14 +1169,14 @@ fn both(n.0: int) -> tobj lin {
     let text = "\
 fn k(s.0: obj, a.1: tobj, b.2: obj) -> unit {
   decref a.1
-  let r.3: obj = extern \"Prelude.++\"(s.0, b.2)
-  let u.4: unit = extern Prelude.println(r.3)
+  let r.3: obj = extern \"core.Prelude.++\"(s.0, b.2)
+  let u.4: unit = extern std.Prelude.println(r.3)
   return u.4
 }
 fn entry$main() -> unit {
   let a.0: obj = const \"l\"
   let b.1: obj = const \"in\"
-  let s.2: obj = extern \"Prelude.++\"(a.0, b.1)
+  let s.2: obj = extern \"core.Prelude.++\"(a.0, b.1)
   let c.3: tobj lin = closure k(s.2)
   let x.4: tobj = box 1
   let p.5: tobj lin = apply c.3(x.4)
@@ -1216,8 +1218,8 @@ unsafe fn chain_lins(ctx: *mut Ctx<Fast>, visit: &mut Visit<Vec<bool>>) {
 
 const SHOW_FLOAT: &str = "\
 fn show(x.0: float) -> unit {
-  let s.1: obj = extern \"Prelude.Show Float.show\"(x.0)
-  let u.2: unit = extern Prelude.println(s.1)
+  let s.1: obj = extern \"core.Prelude.Show Float.show\"(x.0)
+  let u.2: unit = extern std.Prelude.println(s.1)
   return u.2
 }
 ";
@@ -1239,7 +1241,7 @@ fn main() -> unit {{
 fn scale(k.0: float, x.1: tobj) -> tobj {{
   let y.2: float = unbox x.1
   decref x.1
-  let z.3: float = extern \"Prelude.Num Float.*\"(k.0, y.2)
+  let z.3: float = extern \"core.Prelude.Num Float.*\"(k.0, y.2)
   let r.4: tobj = box z.3
   return r.4
 }}
@@ -1278,8 +1280,8 @@ fn main() -> unit {{
 }}
 internal uniform from 1 fn dot(v.0: V{{float, float}}, k.1: float) -> float {{
   unpack v.0 V #0(x.2: float, y.3: float)
-  let s.4: float = extern \"Prelude.Num Float.+\"(x.2, y.3)
-  let p.5: float = extern \"Prelude.Num Float.*\"(s.4, k.1)
+  let s.4: float = extern \"core.Prelude.Num Float.+\"(x.2, y.3)
+  let p.5: float = extern \"core.Prelude.Num Float.*\"(s.4, k.1)
   return p.5
 }}
 {SHOW_FLOAT}"
@@ -1300,10 +1302,10 @@ fn make(x.0: tobj) -> tobj {
 fn add(a.0: int, s.1: obj, b.2: tobj) -> unit {
   let y.3: int = unbox b.2
   decref b.2
-  let n.4: int = extern \"Prelude.Num Int.+\"(a.0, y.3)
-  let m.5: obj = extern \"Prelude.Show Int.show\"(n.4)
-  let r.6: obj = extern \"Prelude.++\"(s.1, m.5)
-  let u.7: unit = extern Prelude.println(r.6)
+  let n.4: int = extern \"core.Prelude.Num Int.+\"(a.0, y.3)
+  let m.5: obj = extern \"core.Prelude.Show Int.show\"(n.4)
+  let r.6: obj = extern \"core.Prelude.++\"(s.1, m.5)
+  let u.7: unit = extern std.Prelude.println(r.6)
   return u.7
 }
 ";
@@ -1334,13 +1336,13 @@ fn main() -> unit {{
 fn main() -> unit {{
   let a.0: obj = const \"sum\"
   let b.1: obj = const \" \"
-  let s.2: obj = extern \"Prelude.++\"(a.0, b.1)
+  let s.2: obj = extern \"core.Prelude.++\"(a.0, b.1)
   let x.3: tobj = box 1
   let y.4: tobj = box 2
   tail apply &leave(x.3, s.2, y.4)
 }}
 fn leave(x.0: tobj) -> tobj {{
-  let z.1: unit = extern Prelude.exit(3)
+  let z.1: unit = extern std.Prelude.exit(3)
   let n.2: int = unbox x.0
   decref x.0
   let c.3: tobj = closure add(n.2)

@@ -2,8 +2,8 @@
 -- この行は`par_map_unboxed.em`と組になる箱の側で、塊は`Array.concat`で結ぶ。要素が`Int`なので、
 -- concatは参照を取らず、タグの検査だけをする
 -- (docs/implementation/benchmarks.mdの「基準のプログラム」)。
-import Std.Array
-import Std.Par
+import std.Array
+import std.Par
 
 main : Unit -> <IO, Panic> Unit
 main () =

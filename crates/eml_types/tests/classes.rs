@@ -271,7 +271,7 @@ fn a_constrained_variable_is_unrestricted() {
 fn resolving_an_instance_requires_unrestricted_arguments() {
     // `G b` は `b` によらず `Unr` だが、instance の本体は頭の型変数を `Unr` として検査するので、解くたびに型引数に
     // `Unr` を求める (docs/spec/types.md の「`Unr` のクラス」)
-    let text = "import FileIn\nclass Size a where\n  size : a -> Int\n\ndata G b = | G (Unit -> <IO> b)\n\ninstance Size (G b) where\n  size _ = 0\n\nf : Unit -> <IO> Int\nf () = size (G (fn () -> FileIn.open \"x\"))";
+    let text = "import std.FileIn\nclass Size a where\n  size : a -> Int\n\ndata G b = | G (Unit -> <IO> b)\n\ninstance Size (G b) where\n  size _ = 0\n\nf : Unit -> <IO> Int\nf () = size (G (fn () -> FileIn.open \"x\"))";
     let found = lines(text);
     assert!(
         found.iter().any(|line| line.starts_with("E30")),
@@ -282,7 +282,7 @@ fn resolving_an_instance_requires_unrestricted_arguments() {
 #[test]
 fn a_recursive_reference_at_a_linear_type_is_reported_at_the_reference() {
     // 再帰した参照が `a` を線形な型で具体化すると、シグネチャの `a ≤ Unr` も破れる。その違反は報告せず、参照の誤りだけを出す
-    let text = "import FileIn\nclass Same a where\n  same : a -> a -> Bool\n\ndata Box a = | Box a\n\ninstance Same (Box a) where\n  same _ _ = True\n\nf : Same a => a -> <IO> Int\nf x = f (Box (FileIn.open \"x\"))\n\ng : Same a => a -> <IO> Int\ng x = g (FileIn.open \"x\")";
+    let text = "import std.FileIn\nclass Same a where\n  same : a -> a -> Bool\n\ndata Box a = | Box a\n\ninstance Same (Box a) where\n  same _ _ = True\n\nf : Same a => a -> <IO> Int\nf x = f (Box (FileIn.open \"x\"))\n\ng : Same a => a -> <IO> Int\ng x = g (FileIn.open \"x\")";
     let found = lines(text);
     assert!(
         found.iter().any(|line| line.starts_with("E3001 11:7")),
@@ -296,7 +296,7 @@ fn a_recursive_reference_at_a_linear_type_is_reported_at_the_reference() {
 
 #[test]
 fn a_linear_head_cannot_have_an_instance() {
-    let text = "import FileIn\nclass Size a where\n  size : a -> Int\n\ndata H = | H FileIn.FileIn\n\ninstance Size H where\n  size _ = 0\n\ninstance Size FileIn.FileIn where\n  size _ = 0";
+    let text = "import std.FileIn\nclass Size a where\n  size : a -> Int\n\ndata H = | H FileIn.FileIn\n\ninstance Size H where\n  size _ = 0\n\ninstance Size FileIn.FileIn where\n  size _ = 0";
     let checked = check(text);
     insta::assert_snapshot!(eml_test_support::full(checked.files(), &checked.diagnostics), @"
     E2010 7:15 `H` is linear, so it cannot have an instance of `Size`
@@ -336,7 +336,7 @@ fn a_default_or_a_carried_value_can_need_more_than_the_class() {
 /// これを書けない。
 #[test]
 fn an_instance_that_keeps_a_file_across_its_callback_needs_more_than_the_class() {
-    let text = "import FileIn\n\ndata Path =\n  | Path String\n\neach_line : FileIn.FileIn -> (String -> <e> Unit) -> <IO, Panic | e> FileIn.FileIn\neach_line file f =\n  match FileIn.read_line file with\n    | (None, file) -> file\n    | (Some line, file) ->\n      f line\n      each_line file f\n\nclass Source s where\n  each : s -> (String -> <e> Unit) -> <IO, Panic | e> Unit\n\ninstance Source Path where\n  each (Path p) f = FileIn.close (each_line (FileIn.open p) f)";
+    let text = "import std.FileIn\n\ndata Path =\n  | Path String\n\neach_line : FileIn.FileIn -> (String -> <e> Unit) -> <IO, Panic | e> FileIn.FileIn\neach_line file f =\n  match FileIn.read_line file with\n    | (None, file) -> file\n    | (Some line, file) ->\n      f line\n      each_line file f\n\nclass Source s where\n  each : s -> (String -> <e> Unit) -> <IO, Panic | e> Unit\n\ninstance Source Path where\n  each (Path p) f = FileIn.close (each_line (FileIn.open p) f)";
     let checked = check(text);
     insta::assert_snapshot!(eml_test_support::full(checked.files(), &checked.diagnostics), @"
     E2011 18:3 `each` in the instance for `Path` needs more than the signature of `each` allows
@@ -348,7 +348,7 @@ fn an_instance_that_keeps_a_file_across_its_callback_needs_more_than_the_class()
 /// 持ち越しの制約は、再帰するグループの関数を通してもinstanceに届く。
 #[test]
 fn an_instance_inherits_the_carry_of_a_recursive_group() {
-    let text = "import FileIn\n\nping : Int -> (Unit -> <e> Unit) -> <IO, Panic | e> Unit\nping n action =\n  if n == 0 then ()\n  else\n    let lock = FileIn.open \"lock\"\n    action ()\n    FileIn.close lock\n    pong (n - 1) action\n\npong : Int -> (Unit -> <e> Unit) -> <IO, Panic | e> Unit\npong n action = if n == 0 then () else ping (n - 1) action\n\nclass Runs a where\n  run : a -> (Unit -> <e> Unit) -> <IO, Panic | e> Unit\n\ninstance Runs Int where\n  run n action = pong n action";
+    let text = "import std.FileIn\n\nping : Int -> (Unit -> <e> Unit) -> <IO, Panic | e> Unit\nping n action =\n  if n == 0 then ()\n  else\n    let lock = FileIn.open \"lock\"\n    action ()\n    FileIn.close lock\n    pong (n - 1) action\n\npong : Int -> (Unit -> <e> Unit) -> <IO, Panic | e> Unit\npong n action = if n == 0 then () else ping (n - 1) action\n\nclass Runs a where\n  run : a -> (Unit -> <e> Unit) -> <IO, Panic | e> Unit\n\ninstance Runs Int where\n  run n action = pong n action";
     assert_eq!(
         lines(text),
         [

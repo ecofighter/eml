@@ -1,5 +1,5 @@
 -- E3010: a variable bound inside an `as` pattern must be `Unr`, since the `as` name holds the same value.
-import FileIn
+import std.FileIn
 
 data Box = | Box FileIn.FileIn
 

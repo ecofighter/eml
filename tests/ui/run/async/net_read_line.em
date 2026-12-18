@@ -2,12 +2,12 @@
 -- `None`である。`read_line`が読みすぎたバイトはストリームのbufferに残り、次の`read_line`と`read_chunk`が先に
 -- 返す。読み手は書きがすべて終わってから読み始めるので、テストのdriverの1回の読みが3回の書きをまとめて受け、読みの
 -- 周回の数はスケジュールによらない。1回の`read_line`の中で読みを繰り返す道は、`crates/eml_sched/src/cells.rs`の単体
--- テストと本物のdriverのテストが確かめる (docs/spec/stdlib.md の「`Std.Net`」)。
-import Async (Async)
-import Async
-import Bytes
-import Net
-import String
+-- テストと本物のdriverのテストが確かめる (docs/spec/stdlib.md の「`std.Net`」)。
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

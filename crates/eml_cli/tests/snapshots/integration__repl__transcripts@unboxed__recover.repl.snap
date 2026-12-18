@@ -3,7 +3,7 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/unboxed/recover.repl
 ---
-> import UnboxedArray
+> import std.UnboxedArray
 > let a = UnboxedArray.make 3 0.0
 > UnboxedArray.get a 5
 runtime error: array index 5 is out of range for length 3

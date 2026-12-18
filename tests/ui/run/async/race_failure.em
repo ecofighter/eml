@@ -1,7 +1,7 @@
 -- `race` の本体の失敗はもう一方を取り消し、`race` から起こし直される。種類 `Cancelled` で終わった本体は勝たず、
 -- もう一方を取り消さない。両方がそうなら `race` は1つ目の本体の失敗を起こし直す。呼んだタスクが取り消されると、
 -- 両方を取り消して `Cancelled` を起こし直す (docs/spec/stdlib.md の「時間」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

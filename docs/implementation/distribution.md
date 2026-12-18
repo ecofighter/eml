@@ -2,7 +2,7 @@
 
 位置づけ: 手引き。
 
-ネイティブのGUIでemlを動かす利用者が何を入れておくか、emlを組む人が何を用意するか、emlやそれから作ったものを配る人がGUIのライブラリのライセンスの下で何を負うかを定める。GUIのbackendの中身は [アーキテクチャ](architecture.md) の「`eml_gui`の内部」、`Std.Gui`の規則は [標準ライブラリ](../spec/stdlib.md) の「`Std.Gui`」にある。
+ネイティブのGUIでemlを動かす利用者が何を入れておくか、emlを組む人が何を用意するか、emlやそれから作ったものを配る人がGUIのライブラリのライセンスの下で何を負うかを定める。GUIのbackendの中身は [アーキテクチャ](architecture.md) の「`eml_gui`の内部」、`std.Gui`の規則は [標準ライブラリ](../spec/stdlib.md) の「`std.Gui`」にある。
 
 ## 動かすのに要るもの
 
@@ -29,8 +29,8 @@
 | Windows | Windows 11 (build 22000以降)、利用者がMicrosoftから入れたWindows App SDK 2のruntime |
 
 - `gui-native`を足して組んだ`eml`のLinux版は、Qtを起動のときに読み込むので、GUIを使わないプログラムを動かすときもQtのライブラリが要る。Nixのパッケージの`eml`がこれに当たる。Windowsは、プログラムが初めてGUIを求めたときに、Windows App SDKのruntimeをその場で探す。macOSはAppKitを起動のときにつなぐ
-- `gui-native`なしで組んだ`eml`は、上の表のGUIのtoolkitの項目を要らない。nativeのbackendを持たず、`--gui stub`と同じく画面を開かないからである ([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」)。Linuxのリリースの`eml`がこれに当たる
-- 足りないものがあると、`Gui.run`が`NotAvailable`か`Other`で失敗する。Microsoftの配布のページ (https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads) を示すのは、Windows App SDKのruntimeがないときの文言だけである。Windows 11より古いときの文言は、WinUIがWindows 11以降を要ることを述べる。Linuxの画面がないときの文言は`Other`で、QApplicationを作る前に出る。文言は[標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」の誤りの表にある
+- `gui-native`なしで組んだ`eml`は、上の表のGUIのtoolkitの項目を要らない。nativeのbackendを持たず、`--gui stub`と同じく画面を開かないからである ([標準ライブラリ](../spec/stdlib.md)の「`std.Gui`」)。Linuxのリリースの`eml`がこれに当たる
+- 足りないものがあると、`Gui.run`が`NotAvailable`か`Other`で失敗する。Microsoftの配布のページ (https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads) を示すのは、Windows App SDKのruntimeがないときの文言だけである。Windows 11より古いときの文言は、WinUIがWindows 11以降を要ることを述べる。Linuxの画面がないときの文言は`Other`で、QApplicationを作る前に出る。文言は[標準ライブラリ](../spec/stdlib.md)の「`std.Gui`」の誤りの表にある
 - Qtのプラットフォームプラグインの探し方は、Nixのラッパーが置く場所に頼る。Nixの外では、ディストリビューションが入れるプラグインに頼る
 
 ## 組むのに要るもの
@@ -64,7 +64,7 @@ emlはMicrosoftのファイルを何も配らない。bootstrapのDLLも、`.win
 - runtimeは利用者が入れる。bootstrapは、Windows 11のkernelbaseが持つ`TryCreatePackageDependency`と`AddPackageDependency`で、runtimeのframeworkのパッケージをプロセスに加える。プロセスで1回、プログラムが初めてGUIを求めたときだけ呼び、依存はプロセスの間生きる
 - familyは`Microsoft.WindowsAppRuntime.2_8wekyb3d8bbwe`、最小の版は2.6.4.0である。どちらも、NuGetのパッケージMicrosoft.WindowsAppSDK.Runtime 2.6.4の`WindowsAppSDK-VersionInfo.h`にある`WINDOWSAPPSDK_RUNTIME_PACKAGE_FRAMEWORK_PACKAGEFAMILYNAME`と`WINDOWSAPPSDK_RUNTIME_VERSION_UINT64`の値である。family名はmajorの版に従うので、2.xの版はどれも同じfamilyを使う (Windows App SDK 2.0のrelease notes)。最小の版はbindingのメタデータの版なので、emlが呼ぶAPIはどれもruntimeにある。古い2.xのruntimeを入れた利用者には配布のページの文言が出て、runtimeを上げることになる
 - Windows 11 (build 22000以降) かどうかは、bootstrapの前に確かめる。足りなければ`WinUI needs Windows 11 or later`で失敗する。bootstrapは2つの関数を実行のときにkernelbaseから引き、importしないので、`gui-native`で組んだ`eml`もWindows 10で起動できる。runtimeのDLLを名前で読み込むことはない
-- runtimeがなければ、`open_ui_raw`は`NotAvailable`で失敗し、文言がMicrosoftの配布のページを示す ([標準ライブラリ](../spec/stdlib.md) の「`Std.Gui`」)
+- runtimeがなければ、`open_ui_raw`は`NotAvailable`で失敗し、文言がMicrosoftの配布のページを示す ([標準ライブラリ](../spec/stdlib.md) の「`std.Gui`」)
 - runtimeを含めて自己完結にする配り方 (self-contained) は、MSBuildの手順しか文書になく、使わない
 - Windows App SDK 2.6のNuGetのパッケージのライセンスは、アプリケーションを作って試すための利用を認め、メタデータにも生成したprojectionにも触れない。emlは、同じメタデータから生成したbindingをMIT OR Apache-2.0で公開するwindows-rsに従う。インストーラの条件は、まだ読んでいない。emlは何も配らないので、emlの側に条件は生じない。プログラムの作者がインストーラを同梱して配るときは、Microsoftの条件の下で行うことになる
 
@@ -89,7 +89,7 @@ Developer IDで署名していない配布物をブラウザで落としたと�
 
 `eml build`の振る舞いは[ビルド](../spec/build.md)にある。ここには、AOTの出力のうち、動かす機械に要るものと、ライセンスと配る人の義務につながるものを挙げる。`eml build`の機械に要るリンカは、上の「動かすのに要るもの」にある。
 
-- GUIを使うプログラムは`eml build --profile gui`で組む。プロファイルは`console` (既定) と`gui`で、リンクする実行系の静的ライブラリの変種の`gui`の軸を決める。`tls`の軸は、モジュールのグラフに`Std.Tls`が (直接か`Std.Http`を通して) あるかで決まる。`console`で`Std.Gui`をimportするプログラムを組むと、リンクの前に失敗する
+- GUIを使うプログラムは`eml build --profile gui`で組む。プロファイルは`console` (既定) と`gui`で、リンクする実行系の静的ライブラリの変種の`gui`の軸を決める。`tls`の軸は、モジュールのグラフに`std.Tls`が (直接か`std.Http`を通して) あるかで決まる。`console`で`std.Gui`をimportするプログラムを組むと、リンクの前に失敗する
 - 組んだアプリは、実行系のライブラリを静的にリンクする。GUIのライブラリとシステムのライブラリは、動的につなぐ。Qt 6は利用者のシステムのQtで、上の「Qtを配る規則」の2つ目の場合になる。Windows App SDKはリンクの時に名指さず、実行のときにbootstrapで探す
 - 組んだアプリを動かす機械には、次のものが要る。Linuxでは、組んだ機械のglibcと同じか新しいglibcが要り、`gui`のアプリにはさらに上の表のQtのライブラリが要る。macOSでは、対応するOSのほかに要るものはない。Windowsでは、Visual C++の再頒布可能パッケージは要らない。WindowsのCのruntimeは、VCのruntimeを静的に、UCRTを動的につなぐからである (下の「配布物の配置」)。`gui`のアプリには、上の表のWindows 11とWindows App SDKのruntimeが要る
 - 実行系の静的ライブラリは、成果物のcrate `eml_rtlib`が4つの変種 (`base`、`tls`、`gui`、`tls+gui`) に組み、emlは変種ごとに通知のファイルを1つ並べて配る。ファイルの組み立ては下の「他者のクレートのライセンス」にある。`eml build`は、リンクした変種の通知を、出力の隣に`{出力のファイル名}-THIRD-PARTY-LICENSES.md`としてコピーする ([ビルド](../spec/build.md)の「通知のコピー」)。出力を配るときは、このファイルも一緒に配る

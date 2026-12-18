@@ -1,8 +1,8 @@
 -- `Lin` の品物は持ち主ごと受け手のタスクへ移る。受け取った `MutUnboxedArray` には書き込め、送り返した配列も漏れない
--- (docs/spec/stdlib.md の「`Std.Chan`」、docs/spec/object-model.md の「論理的な worker ID」)。
-import Async (Async)
-import Chan
-import MutUnboxedArray
+-- (docs/spec/stdlib.md の「`std.Chan`」、docs/spec/object-model.md の「論理的な worker ID」)。
+import std.Async (Async)
+import std.Chan
+import std.MutUnboxedArray
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

@@ -1,10 +1,10 @@
 -- 物差しの床。NetとAsyncを読み込んで、何もしない`main`を1回走らせる (コンパイルと起動の分)
-import Async (Async)
-import Async
-import Bytes
-import Net
-import Env
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.Env
+import std.String
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =

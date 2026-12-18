@@ -1,11 +1,11 @@
 -- 入力を読み終えてから出力を書く子には、pipe の buffer (ふつう 64 KiB) より多く書いてよい (docs/spec/stdlib.md の
 -- 「`Proc`」)。子に 256 KiB を書き、`close_stdin` してから読む。子はこのファイルを `child` の引数で流した eml で、
 -- 標準入力の行を並べ替えて書く
-import Env
-import Proc
-import Stdin
-import String
-import List
+import std.Env
+import std.Proc
+import std.Stdin
+import std.String
+import std.List
 
 main : Unit -> <IO, Panic> Unit
 main () =

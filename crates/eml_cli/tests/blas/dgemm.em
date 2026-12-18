@@ -4,9 +4,9 @@ link on linux "openblas"
 link on macos framework "Accelerate"
 link on windows "mkl_rt"
 
-import Float
-import MutUnboxedArray
-import UnboxedArray
+import std.Float
+import std.MutUnboxedArray
+import std.UnboxedArray
 
 extern "C" pure symbol "cblas_dgemm" dgemm : Int as int -> Int as int -> Int as int -> Int as int -> Int as int -> Int as int -> Float -> UnboxedArray Float -> Int as int -> UnboxedArray Float -> Int as int -> Float -> MutUnboxedArray Float -> Int as int -> <Panic> (Unit, MutUnboxedArray Float)
 

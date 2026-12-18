@@ -3,8 +3,8 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/async/compute.repl
 ---
-> import Async (Async)
-> import List
+> import std.Async (Async)
+> import std.List
 > let xs = [1, 2, 3]
 > Async.compute (fn () -> 40 + 2)
 42

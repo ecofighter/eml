@@ -93,14 +93,14 @@ struct Fix {
 | E1023 | `INVALID_SECTION` | 優先順位の合わないセクション (`(* a + b)` や `(+ a + b)`) |
 | E1024 | `USE_AT_END_OF_BLOCK` | ブロックの最後の文が `use` である (包む残りがない) |
 | E1025 | `MISSING_CONSTRUCTORS` | `data` にコンストラクタがない (`=` のない `data`)。`extern data` は対象にならない。どのモジュールでも同じである |
-| E1026 | `MODULE_NOT_FOUND` | import したモジュールのファイルがない、または読めない (UTF-8 でない、IO の誤り)。`import Std.Nope` のように標準ライブラリを指す import で `std/` にファイルがない場合を含む |
+| E1026 | `MODULE_NOT_FOUND` | importしたモジュールのファイルがない、または読めない (UTF-8でない、IOの誤り)。`import std.Nope`のように組み込みのパッケージにモジュールがない場合を含む。パッケージのセグメントのない利用者のimportが標準ライブラリのモジュールのパスを名指すときは、パッケージのセグメントを足すhelpとfixを付ける ([モジュールと名前解決](modules.md)の「import」) |
 | E1027 | `IMPORT_CYCLE` | 1つのディレクトリに収まらないimportの循環 ([モジュールと名前解決](modules.md)の「import の循環」) |
 | E1028 | `AMBIGUOUS_NAME` | 修飾しない名前、または合流した修飾子の名前が、別々の定義を指して曖昧である |
 | E1029 | `PRIVATE_NAME` | ユーザーのモジュールの `pub` でない名前を、修飾か import の並びで使った |
-| E1030 | `RESERVED_MODULE` | 修飾子が `Prelude` になる import、`import Main`、エントリのファイル (REPL では `:load` のファイル) を指す import、`import Std` (標準ライブラリの根) |
-| E1031 | `UNKNOWN_QUALIFIER` | 修飾子がどの import にもない。2つ以上のセグメントの修飾子 (`Report.Csv.parse`) を含む |
+| E1030 | `RESERVED_MODULE` | 修飾子が`Prelude`になるimport、どのパッケージでもパスが`Prelude`か`Main`のimport (`import core.Prelude`、`import std.Prelude`)、エントリのファイル (REPLでは`:load`のファイル) を指すimport |
+| E1031 | `UNKNOWN_QUALIFIER` | 修飾子がどのimportにもない。2つ以上のセグメントの修飾子 (`Report.Csv.parse`) を含む。別名でimportしたモジュールのパスには使える修飾子を、importしていない標準ライブラリのモジュールのパスには足すimportを示す ([モジュールと名前解決](modules.md)の「名前の解決」) |
 | E1032 | `PRIVATE_IN_PUBLIC` | `pub` の item の型に、同じモジュールの `pub` でない型かエフェクトが現れた ([モジュールと名前解決](modules.md) の「公開の範囲」) |
-| E1033 | `EXTERN_OUTSIDE_STD` | ユーザーのモジュールに `extern` を書いた。instance の中の `extern` の行を含む。標準ライブラリ (`std/`) のモジュールだけが書ける ([宣言](declarations.md) の「`extern`」) |
+| E1033 | `EXTERN_OUTSIDE_STD` | ユーザーのモジュールに`extern`を書いた。instanceの中の`extern`の行を含む。標準ライブラリのモジュールだけが書ける ([宣言](declarations.md) の「`extern`」) |
 | E1034 | `ORPHAN_INSTANCE` | クラスも頭の型も定義していないモジュールの instance ([モジュールと名前解決](modules.md) の「instance の一貫性」) |
 | E1035 | `DUPLICATE_INSTANCE` | 同じ (クラス, 型) の2つ目の instance。`deriving` との重なりと、同じ `deriving` に2回書いたクラスを含む |
 | E1036 | `MISSING_METHOD` | 既定のないメソッドを、instance が定義していない |
@@ -130,10 +130,11 @@ struct Fix {
 | E1061 | `INVALID_C_SYMBOL` | Cの名前の規則に反する`symbol`か`drop`の名前か、`symbol`を書かないCの関数の名前。`[A-Za-z0-9_$.]`の外のバイトを持つか、空か、数字で始まる名前 (`` `{name}` is not a C symbol name``)、`main`か、`eml_`、`eml$`、`rust_eh_`、`__rust_`で始まる名前か、実行系のライブラリの内部の名前 (``the C name `{name}` is reserved for the eml runtime``。内部の名前は、`anon.`、`DW.ref.`、`.weak.`、`_aarch64_`、`aws_lc_0_`、`mldsa_`、`sha3_keccak`、`aes_xts_`、`cxxbridge1$`で始まる名前、`_NULL_THUNK_DATA`で終わる名前、`rust_link_cplusplus`、`qt_version_tag_use`)。書いた名前は、書かなかったものとして読む ([宣言](declarations.md)の「Cの名前の規則」) |
 | E1062 | `OR_PATTERN_BINDINGS` | orパターンの2つ目以降の選択肢が、最初の選択肢と違う名前を束縛する。違う選択肢ごとに1つ出す ([式](expressions.md)の「orパターンと`as`パターン」) |
 | E1063 | `SELF_IMPORT` | 自分をimportするモジュール ([モジュールと名前解決](modules.md)の「import の循環」) |
+| E1064 | `UNKNOWN_PACKAGE` | importのパッケージのセグメントが、importするモジュールに見えるキーでない ([モジュールと名前解決](modules.md)の「import」) |
 | E2001 | `TYPE_MISMATCH` | 型の不一致。呼び出しの row のエフェクトの型引数が今の row と一致しない場合を含む |
 | E2002 | `EFFECT_NOT_IN_ROW` | シグネチャの row に含まれないエフェクトを起こした。ラムダの本体の場合を含む |
 | E2003 | `MISSING_MAIN` | エントリのモジュールに `main` がない。import した `main` は数えない。`eml run` のときだけ出す |
-| E2004 | `INVALID_MAIN_TYPE` | `main`のシグネチャが、rowのラベルが`IO`と`Panic`と、`Std.Async`を読み込んでいれば高々1回の`Async`だけの`Unit -> <…> Unit`でない。文言は書けるラベルのrowを示し、`Std.Async`を読み込んでいれば`with each label optional`、いなければ`with either label optional`で終わる ([モジュールと名前解決](modules.md)の「モジュール」) |
+| E2004 | `INVALID_MAIN_TYPE` | `main`のシグネチャが、rowのラベルが`IO`と`Panic`と、`std.Async`を読み込んでいれば高々1回の`Async`だけの`Unit -> <…> Unit`でない。文言は書けるラベルのrowを示し、`std.Async`を読み込んでいれば`with each label optional`、いなければ`with either label optional`で終わる ([モジュールと名前解決](modules.md)の「モジュール」) |
 | E2005 | `INFINITE_TYPE` | 無限の型 (単一化の occurs check)。row のラベルの型引数を通して、型変数か row 変数が自分自身の中に現れる場合を含む |
 | E2006 | `NO_INSTANCE` | 制約 `C T` を満たす instance がない。上位クラスの instance がないこと、導出した instance のフィールドの型が instance を持たないことを含む ([型と Kind](types.md) の「制約の解決」) |
 | E2009 | `AMBIGUOUS_CONSTRAINT` | 制約の型が最後まで決まらない。`:type` の問い合わせでは、型に現れない型変数を `Unit` とみなして解けないとき |
@@ -142,7 +143,7 @@ struct Fix {
 | E2012 | `CONSTRAINED_POLYMORPHIC_RECURSION` | 一様な位置の型変数が制約を持つ ([Core IR](core-ir.md) の「一様な位置と制約付きの多相再帰」) |
 | E2013 | `FIELD_NEEDS_KNOWN_TYPE` | 射影か更新の時点で、値の型が決まっていない ([型と Kind](types.md) の「フィールドの解決」) |
 | E2014 | `NO_SUCH_FIELD` | 射影か更新のフィールドが、その型にない。コンストラクタが2つ以上の型への射影と更新、タプルの更新を含む |
-| E2015 | `INPUT_EFFECT` | REPLの`let`の束縛か式の入力のrowが`<IO, Panic>` (プログラムが`Std.Async`を読み込んでいれば`<IO, Panic, Async>`) に収まらない ([型と Kind](types.md)の「REPL の入力」)。`:type`の問い合わせには当てない |
+| E2015 | `INPUT_EFFECT` | REPLの`let`の束縛か式の入力のrowが`<IO, Panic>` (プログラムが`std.Async`を読み込んでいれば`<IO, Panic, Async>`) に収まらない ([型と Kind](types.md)の「REPL の入力」)。`:type`の問い合わせには当てない |
 | E2016 | `INPUT_LINEAR` | REPL の `let` の束縛か式の入力の型が `Unr` でない。`:type` の問い合わせには当てない |
 | E2017 | `BINDING_AMBIGUOUS` | REPL の `let` の束縛の型に、決まらない型変数が残った |
 | E2018 | `INPUT_CHANGES_UNIFORM` | REPL の入力が、前の入力の関数か instance の一様な位置を変える。`eml_cli` の `Repl` が `eml_types::input_changes_uniform` で作る |

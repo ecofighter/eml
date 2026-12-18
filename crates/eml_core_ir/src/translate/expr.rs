@@ -1506,8 +1506,8 @@ impl FnLowering<'_> {
             .bind_at(at, VarInfo::new("u", Repr::Unit, Mark::Unr), rhs);
     }
 
-    /// `e[i]`。配列の変数は長さで確かめてから `read` を `perform` する。`Array` の値は `Std.Array.get` の行を直接
-    /// 呼ぶので、`Std.Array` を読み込まなくてよい (docs/spec/core-ir.md の「`var` の変換」)。
+    /// `e[i]`。配列の変数は長さで確かめてから `read` を `perform` する。`Array` の値は `std.Array.get` の行を直接
+    /// 呼ぶので、`std.Array` を読み込まなくてよい (docs/spec/core-ir.md の「`var` の変換」)。
     fn index(&mut self, id: ExprId, base: IndexBase, index: ExprId) -> Atom {
         let ty = self.ty(id);
         let element = (self.type_repr(ty), mark(self.ctx.store, ty, self.ctx.hir));

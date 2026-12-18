@@ -3,8 +3,8 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/heap/recovery_io_error.repl
 ---
-> import Fs
-> import Heap (run_heap)
+> import std.Fs
+> import std.Heap (run_heap)
 > run_heap (fn () ->
 .   let r = Heap.new "before"
 .   Heap.set r (Fs.read_text "missing.txt")

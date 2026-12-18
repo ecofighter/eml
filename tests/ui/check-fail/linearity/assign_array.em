@@ -1,5 +1,5 @@
 -- 配列の変数に `<-` で代入すると古い配列を捨てることになるので E3008
-import MutArray
+import std.MutArray
 
 main : Unit -> <IO, Panic> Unit
 main () =

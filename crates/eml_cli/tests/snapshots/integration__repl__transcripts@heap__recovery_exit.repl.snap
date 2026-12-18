@@ -3,7 +3,7 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/heap/recovery_exit.repl
 ---
-> import Heap (run_heap)
+> import std.Heap (run_heap)
 > run_heap (fn () ->
 .   let r = Heap.new [1, 2, 3]
 .   Heap.set r [4]

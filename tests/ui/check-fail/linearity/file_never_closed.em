@@ -1,5 +1,5 @@
 -- E3003: a file that is never closed or dropped is an error.
-import FileIn
+import std.FileIn
 
 main : Unit -> <IO> Unit
 main () =

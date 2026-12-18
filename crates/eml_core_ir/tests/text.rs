@@ -162,7 +162,7 @@ fn an_operation_mark_of_unr_is_an_error() {
 #[test]
 fn the_effect_table_of_a_translated_program_writes_the_marks() {
     let text = pretty(&eml_test_support::core_until(
-        "import Std.FileIn\n\neffect Ask a where\n  ask : Unit -> a\n  put : a -> Unit\n  open : Unit -> FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () = println \"x\"\n",
+        "import std.FileIn\n\neffect Ask a where\n  ask : Unit -> a\n  put : a -> Unit\n  open : Unit -> FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () = println \"x\"\n",
         eml_core_ir::Pass::Translate,
     ));
     assert!(text.contains("ask(unit) -> tobj poly"), "{text}");
@@ -531,7 +531,7 @@ yields fn f(s.0: tobj, o.1: tobj, c.2: tobj, k.3: tobj) -> tobj {
   let x.16: tobj = closure g(n.15)
   let d.17: unit = drop x.16
   let z.18: obj = const \"z\"
-  let l.19: unit = extern Prelude.println(z.18)
+  let l.19: unit = extern std.Prelude.println(z.18)
   let c.23: tobj = call g(e.5, ())
   switch o.1 Option { #0 -> b1, #1(y.20: tobj) -> b2 }
 b1:
@@ -838,7 +838,7 @@ fn f(x.0: int, a.1: tobj, b.2: tobj) -> int {
   scope s0: function \"Main.f\" @\"main.em\":1:1..9:20
   scope s1: std local \"go\" \"Main.f\" @\"lib/Std.em\":2:3..4:5 <- @\"main.em\":3:4
   scope s2: lambda \"Main.f\" <- @s1
-  let t.3: int = extern \"Prelude.Num Int.+\"(x.0, 1) @\"main.em\":3:4
+  let t.3: int = extern \"core.Prelude.Num Int.+\"(x.0, 1) @\"main.em\":3:4
   let t.4: int = call g(t.3) @s2
   let t.5: obj = par (,) #0(a.1, b.2) @\"lib/Std.em\":2:4 s1
   switch t.4 { 0 -> b1, _ -> b2 } @\"main.em\":5:1

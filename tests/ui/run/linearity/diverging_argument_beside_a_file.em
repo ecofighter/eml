@@ -1,6 +1,6 @@
 -- タプルの要素として先に評価した `FileIn` は、戻らない呼び出しをまたいで一時に持つので、巻き戻しが解放する。
-import Fail (Fail(..))
-import FileIn
+import std.Fail (Fail(..))
+import std.FileIn
 
 pair : Unit -> <Fail String, IO> (FileIn.FileIn, Int)
 pair () =

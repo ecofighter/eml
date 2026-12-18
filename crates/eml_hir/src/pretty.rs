@@ -11,7 +11,7 @@ pub fn pretty(program: &Program) -> String {
     let modules: Vec<&Module> = program
         .modules
         .iter()
-        .filter(|&(_, module)| !module.origin.is_std())
+        .filter(|&(_, module)| !module.origin.is_builtin())
         .map(|(_, module)| module)
         .collect();
     let mut out = String::new();

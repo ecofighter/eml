@@ -6,7 +6,7 @@ use crate::common::{
 fn a_signature_and_an_equation_become_a_function() {
     insta::assert_snapshot!(lower_text("f : Int -> <IO> Unit\nf x = println (show x)"), @"
     f : Int -> <IO> Unit
-    f x#0 = (println (@Prelude.show x#0))
+    f x#0 = (println (@core.Prelude.show x#0))
     ");
 }
 
@@ -54,7 +54,7 @@ fn unit_and_wildcard_parameters_and_literals() {
     let text = "g : Unit -> Bool -> String\ng () _ = if True then \"a\\n\" else \"b\"";
     insta::assert_snapshot!(lower_text(text), @r#"
     g : Unit -> Bool -> String
-    g () _ = (if Prelude.True "a\n" "b")
+    g () _ = (if core.Prelude.True "a\n" "b")
     "#);
 }
 
@@ -96,8 +96,8 @@ fn a_let_binds_a_command_literal_and_an_annotated_operator() {
     insta::assert_snapshot!(lower_text(text), @r#"
     f : Int -> Int
     f x#0 = {
-      let first#1 = (@Prelude.cmd_new "ls" Prelude.Nil)
-      let plus#4 : Int -> Int -> <Panic> Int = (fn $a#2 $b#3 -> (@Prelude.+ $a#2 $b#3))
+      let first#1 = (@std.Prelude.cmd_new "ls" core.Prelude.Nil)
+      let plus#4 : Int -> Int -> <Panic> Int = (fn $a#2 $b#3 -> (@core.Prelude.+ $a#2 $b#3))
       {
         let y#5 = x#0
         y#5
@@ -183,7 +183,7 @@ fn lambdas_bind_their_parameters_only_in_the_body() {
     insta::assert_snapshot!(lower_text(text), @"
     f : Int -> Int
     f x#0 = {
-      let g#3 = (fn y#1 (z#2 : Int) _ -> (@Prelude.+ x#0 y#1))
+      let g#3 = (fn y#1 (z#2 : Int) _ -> (@core.Prelude.+ x#0 y#1))
       <missing>
     }
     ---
@@ -198,7 +198,7 @@ fn a_lambda_can_be_an_argument() {
     call : Int -> (Int -> Int) -> Int
     call n#0 f#1 = (f#1 n#0)
     g : Int -> Int
-    g n#0 = (@call n#0 (fn x#1 -> (@Prelude.+ x#1 1)))
+    g n#0 = (@call n#0 (fn x#1 -> (@core.Prelude.+ x#1 1)))
     ");
 }
 
@@ -207,7 +207,7 @@ fn several_equations_become_a_match_on_the_arguments() {
     let text = "f : Int -> Int -> Int\nf 0 y = y\nf x y = x + y";
     insta::assert_snapshot!(lower_text(text), @"
     f : Int -> Int -> Int
-    f $0#0 $1#1 = (match ($0#0, $1#1) with | (0, y#2) -> y#2 | (x#3, y#4) -> (@Prelude.+ x#3 y#4))
+    f $0#0 $1#1 = (match ($0#0, $1#1) with | (0, y#2) -> y#2 | (x#3, y#4) -> (@core.Prelude.+ x#3 y#4))
     ");
 }
 
@@ -256,7 +256,7 @@ fn use_passes_the_rest_of_the_block_as_the_last_argument() {
     f () = {
       (@wrap 1 (fn () -> {
         (@bind (fn x#0 -> {
-          (@Prelude.+ x#0 2)
+          (@core.Prelude.+ x#0 2)
         }))
       }))
     }
@@ -278,8 +278,8 @@ fn let_in_is_a_block_with_one_let() {
     insta::assert_snapshot!(lower_text(text), @"
     f : Int -> Int
     f x#0 = {
-      let y#1 : Int = (@Prelude.+ x#0 1)
-      (@Prelude.* y#1 2)
+      let y#1 : Int = (@core.Prelude.+ x#0 1)
+      (@core.Prelude.* y#1 2)
     }
     ");
 }
@@ -354,7 +354,7 @@ fn type_declarations_are_not_supported_yet() {
 fn a_parenthesized_command_literal_lowers_to_cmd_new() {
     insta::assert_snapshot!(lower_text("x : Cmd\nx = (`ls`)"), @r#"
     x : Cmd
-    x = (@Prelude.cmd_new "ls" Prelude.Nil)
+    x = (@std.Prelude.cmd_new "ls" core.Prelude.Nil)
     "#);
 }
 
@@ -399,7 +399,7 @@ fn modules_other_than_the_prelude_are_printed_in_order() {
         @"
     -- Main
     f : Bool -> Bool
-    f b#0 = (@Prelude.not b#0)
+    f b#0 = (@core.Prelude.not b#0)
     -- Report.Csv
     data Row
       | Row Int
@@ -408,7 +408,7 @@ fn modules_other_than_the_prelude_are_printed_in_order() {
     parse : Unit -> <Parse> Row
     parse () = (Report.Csv.Row (@Report.Csv.Parse.next ()))
     first : Row -> String
-    first r#0 = (match r#0 with | Report.Csv.Row n#1 -> (@Prelude.show n#1))
+    first r#0 = (match r#0 with | Report.Csv.Row n#1 -> (@core.Prelude.show n#1))
     run : Unit -> Row
     run () = (handle (@Report.Csv.parse ()) with | Report.Csv.next () k#0 -> (k#0 1) | return $r#1 -> $r#1)
     -- Report.Format
@@ -638,7 +638,7 @@ fn qualified_names_resolve_in_every_position() {
     assert_eq!(module_report(entry, &modules), "");
     let shown = lower_files_text(entry, &modules);
     assert!(
-        shown.contains("counter () = (@Prelude.+ (@State.State.get ()) 1)"),
+        shown.contains("counter () = (@core.Prelude.+ (@State.State.get ()) 1)"),
         "{shown}"
     );
     assert!(
@@ -686,12 +686,30 @@ fn names_missing_from_a_module_say_which_module() {
 fn the_prelude_qualifier_reaches_hidden_and_public_names_only() {
     // `pub` でない Prelude の `show_rest` は、定義がないものとして E1001 にし、Prelude の中の位置を出さない
     let entry = "not : Bool -> Bool\nnot b = b\n\nf : Bool -> Bool\nf b = Prelude.not b\n\ng : String\ng = Prelude.show_rest \"\" [1]";
-    insta::assert_snapshot!(module_report(entry, &[]), @r"
-    E1001 test.em 8:5 cannot find value `show_rest` in module `Prelude`
-      test.em 8:5 not found in this module
+    insta::assert_snapshot!(module_report(entry, &[]), @"
+    E1001 test.em 8:5 cannot find value `show_rest` in modules `core.Prelude`, `std.Prelude`
+      test.em 8:5 not found in these modules
     ");
     let shown = lower_files_text(entry, &[]);
-    assert!(shown.contains("f b#0 = (@Prelude.not b#0)"), "{shown}");
+    assert!(shown.contains("f b#0 = (@core.Prelude.not b#0)"), "{shown}");
+}
+
+/// 暗黙のPreludeはパッケージで決まる。`core`のモジュールは`core.Prelude`だけを見るので、`std.Prelude`の`println`は
+/// 修飾しても修飾しなくても届かない (docs/spec/modules.mdの「Prelude」)。`core`のPreludeでないモジュールは、
+/// 差し替えた`core.Prelude`のimportで読む。
+#[test]
+fn a_core_module_sees_only_the_core_prelude() {
+    let prelude = format!("import Extra\n{}", eml_hir::PRELUDE_SOURCE);
+    let extra = "f : Unit -> Unit\nf () = println \"x\"\n\ng : Unit -> Unit\ng () = Prelude.println \"x\"\n\nh : Bool -> Bool\nh b = Prelude.not b\n";
+    let lowered = eml_test_support::lower(eml_test_support::with_std(
+        &[("Prelude.em", &prelude), ("Extra.em", extra)],
+        eml_hir::STD,
+        "",
+    ));
+    insta::assert_snapshot!(eml_test_support::short_text(lowered.files(), &lowered.diagnostics), @"
+    E1001 2:8 cannot find value `println`
+    E1001 5:8 cannot find value `println` in module `Prelude`
+    ");
 }
 
 #[test]
@@ -724,7 +742,7 @@ fn merged_qualifiers_look_in_every_module() {
       test.em 2:1 one of the definitions is imported here
     ");
     let shown = lower_files_text(entry, &modules);
-    assert!(shown.contains("f = (@Prelude.+ @A.x @B.y)"), "{shown}");
+    assert!(shown.contains("f = (@core.Prelude.+ @A.x @B.y)"), "{shown}");
 }
 
 #[test]
@@ -940,31 +958,77 @@ fn a_constructor_operator_brings_its_public_fixity_through_type_imports() {
 }
 
 #[test]
-fn a_full_std_name_as_a_qualifier_points_to_the_short_name() {
-    let entry = "f : Int\nf = Std.FileIn.close\n\ng : Int\ng = Std.Nope.close";
-    insta::assert_snapshot!(module_report(entry, &[]), @"
-    E1031 test.em 2:5 unknown module qualifier `Std.FileIn`
-      test.em 2:5 no import gives this qualifier
-      help: a qualifier is one segment; add `import Std.FileIn` and write `FileIn.close`
-    E1031 test.em 5:5 unknown module qualifier `Std.Nope`
-      test.em 5:5 no import gives this qualifier
-    ");
-    // import を足す編集と、修飾子を短い名前に置き換える編集の2つを1つの fix にする
-    insta::assert_snapshot!(fixes(entry).join("\n"), @r#"
-    E1031 2:5 import `Std.FileIn` and write `FileIn.close`
-      1:1..1:1 "import Std.FileIn\n"
-      2:5..2:15 "FileIn"
-    "#);
+fn a_std_module_spells_the_import_help_without_the_prefix() {
+    // `std`のモジュールの中では、同じパッケージのモジュールを前置きなしで綴り、fixも前置きのないimportを挿す。助けは
+    // 読み込んでいないモジュールにも付く (docs/spec/modules.mdの「名前の解決」)
+    let std = [
+        ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
+        ("Q.em", "pub f : Int\nf = String.byte_length \"a\"\n"),
+        ("String.em", ""),
+    ];
+    let lowered = eml_test_support::lower(eml_test_support::with_std(
+        eml_hir::CORE,
+        &std,
+        "import std.Q",
+    ));
+    insta::assert_snapshot!(
+        eml_test_support::full_with_paths(lowered.files(), &lowered.diagnostics),
+        @"
+    E1031 <std>/Q.em 2:5 unknown module qualifier `String`
+      <std>/Q.em 2:5 no import gives this qualifier
+      help: add `import String` to use the standard module `String`
+    "
+    );
+    insta::assert_snapshot!(
+        eml_test_support::fixes(lowered.files(), &lowered.diagnostics),
+        @r#"
+    E1031 2:5 add `import String`
+      1:1..1:1 "import String\n"
+    "#
+    );
+}
+
+#[test]
+fn a_core_module_gets_the_import_help_only_for_core_modules() {
+    // `core`のモジュールは`std`をimportできないので、`std`のモジュールの修飾子に助けを付けない。`core`のモジュールは
+    // 前置きなしで、利用者のモジュールからは`core.`を付けて綴る (docs/spec/modules.mdの「名前の解決」)
+    let core = [
+        ("Prelude.em", eml_hir::PRELUDE_SOURCE),
+        ("A.em", "pub a : Int\na = Q.x\n\npub b : Int\nb = C.x\n"),
+        ("C.em", "pub x : Int\nx = 1\n"),
+    ];
+    let std = [
+        ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
+        ("Q.em", "pub x : Int\nx = 1\n"),
+    ];
+    let lowered = eml_test_support::lower(eml_test_support::with_std(
+        &core,
+        &std,
+        "import core.A\n\ny : Int\ny = C.x",
+    ));
+    insta::assert_snapshot!(
+        eml_test_support::full_with_paths(lowered.files(), &lowered.diagnostics),
+        @"
+    E1031 test.em 4:5 unknown module qualifier `C`
+      test.em 4:5 no import gives this qualifier
+      help: add `import core.C` to use the standard module `core.C`
+    E1031 <core>/A.em 2:5 unknown module qualifier `Q`
+      <core>/A.em 2:5 no import gives this qualifier
+    E1031 <core>/A.em 5:5 unknown module qualifier `C`
+      <core>/A.em 5:5 no import gives this qualifier
+      help: add `import C` to use the standard module `C`
+    "
+    );
 }
 
 #[test]
 fn a_short_std_qualifier_imported_under_an_alias_points_to_the_alias() {
     // 別名で import したモジュールには import を足させず、使える修飾子を示す (docs/spec/modules.md の「名前の解決」)
-    let entry = "import Std.String as S\n\nf : Int\nf = String.byte_length \"a\"";
+    let entry = "import std.String as S\n\nf : Int\nf = String.byte_length \"a\"";
     insta::assert_snapshot!(module_report(entry, &[]), @"
     E1031 test.em 4:5 unknown module qualifier `String`
       test.em 4:5 no import gives this qualifier
-      help: the import of `String` gives the qualifier `S`; write `S.byte_length`
+      help: the import of `std.String` gives the qualifier `S`; write `S.byte_length`
     ");
     assert_eq!(fixes(entry), Vec::<String>::new());
 }
@@ -975,7 +1039,7 @@ fn a_local_function_sees_itself() {
     insta::assert_snapshot!(lower_text(text), @"
     f : Int -> Int
     f n#0 = {
-      let go#1 k#2 = (if (@Prelude.== k#2 0) 0 (go#1 (@Prelude.- k#2 1)))
+      let go#1 k#2 = (if (@core.Prelude.== k#2 0) 0 (go#1 (@core.Prelude.- k#2 1)))
       (go#1 n#0)
     }
     ");
@@ -987,7 +1051,7 @@ fn a_parameter_hides_the_local_function() {
     insta::assert_snapshot!(lower_text(text), @"
     f : Int -> Int
     f n#0 = {
-      let go#1 go#2 = (@Prelude.+ go#2 1)
+      let go#1 go#2 = (@core.Prelude.+ go#2 1)
       (go#1 n#0)
     }
     ");
@@ -999,7 +1063,7 @@ fn a_pattern_let_after_a_local_function_sees_the_function() {
     insta::assert_snapshot!(lower_text(text), @"
     f : Int -> Int
     f n#0 = {
-      let go#1 k#2 = (@Prelude.+ k#2 n#0)
+      let go#1 k#2 = (@core.Prelude.+ k#2 n#0)
       let go#3 = (go#1 1)
       go#3
     }
@@ -1012,7 +1076,7 @@ fn a_pattern_let_does_not_see_itself() {
     insta::assert_snapshot!(lower_text(text), @"
     f : Int -> Int
     f x#0 = {
-      let x#1 = (@Prelude.+ x#0 1)
+      let x#1 = (@core.Prelude.+ x#0 1)
       x#1
     }
     ");
@@ -1200,7 +1264,7 @@ fn an_abstract_operation_named_in_an_import_list_is_hidden() {
     ");
     // 標準ライブラリの抽象エフェクトの操作も、「定義がない」とせず E1058 にする
     let std = [
-        ("Prelude.em", eml_hir::PRELUDE_SOURCE),
+        ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
         eml_test_support::std_module("Fs.em"),
         eml_test_support::std_module("FileIn.em"),
         eml_test_support::std_module("FileOut.em"),
@@ -1213,12 +1277,16 @@ fn an_abstract_operation_named_in_an_import_list_is_hidden() {
         eml_test_support::std_module("Yield.em"),
         ("Ping.em", lib),
     ];
-    let lowered = eml_test_support::lower(eml_test_support::with_std(&std, "import Ping (ping)"));
+    let lowered = eml_test_support::lower(eml_test_support::with_std(
+        eml_hir::CORE,
+        &std,
+        "import std.Ping (ping)",
+    ));
     insta::assert_snapshot!(
         eml_test_support::full_with_paths(lowered.files(), &lowered.diagnostics),
         @"
-    E1058 test.em 1:14 operation `ping` of the abstract effect `Ping` is not visible outside `Std.Ping`
-      test.em 1:14 hidden by `abstract`
+    E1058 test.em 1:18 operation `ping` of the abstract effect `Ping` is not visible outside `std.Ping`
+      test.em 1:18 hidden by `abstract`
       <std>/Ping.em 2:3 declared here
     "
     );

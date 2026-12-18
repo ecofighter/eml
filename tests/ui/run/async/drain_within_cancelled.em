@@ -1,6 +1,6 @@
 -- `drain_within` の待ちは取り消しの地点で、取り消された呼び手は `s` のタスクを取り消さずに `Cancelled` を起こす。
 -- `shield` の中でも、期限は `s` のタスクを取り消す (docs/spec/stdlib.md の「時間」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

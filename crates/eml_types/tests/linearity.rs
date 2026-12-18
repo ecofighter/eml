@@ -5,7 +5,7 @@ use eml_test_support::{check, fixes, full, short_text};
 use crate::common::{check_full, check_short};
 
 /// `once` の操作と、純粋な条件。どのテストも7行目から関数を書く。
-const HEADER: &str = "import FileIn\n\neffect Ask where\n  ask : Unit -> Int\n\nflag : Unit -> Bool\nflag () = True\n\n";
+const HEADER: &str = "import std.FileIn\n\neffect Ask where\n  ask : Unit -> Int\n\nflag : Unit -> Bool\nflag () = True\n\n";
 
 fn diagnostics(rest: &str) -> String {
     let checked = check(&format!("{HEADER}{rest}"));
@@ -186,13 +186,13 @@ fn plain(text: &str) -> String {
 
 #[test]
 fn a_file_read_and_closed_is_clean() {
-    let text = "import FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  let (text, f) = FileIn.read_all f\n  FileIn.close f\n  println text";
+    let text = "import std.FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  let (text, f) = FileIn.read_all f\n  FileIn.close f\n  println text";
     assert_eq!(plain(text), "");
 }
 
 #[test]
 fn a_file_closed_twice() {
-    let text = "import FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  FileIn.close f\n  FileIn.close f";
+    let text = "import std.FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  FileIn.close f\n  FileIn.close f";
     insta::assert_snapshot!(plain(text), @"
     E3002 6:16 `f` must be used exactly once, but it is used more than once
       6:16 used again here
@@ -203,7 +203,7 @@ fn a_file_closed_twice() {
 
 #[test]
 fn data_with_a_file_field_is_linear() {
-    let text = "import FileIn\ndata Handle = | Handle FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () =\n  let h = Handle (FileIn.open \"a.txt\")\n  drop h\n  drop h";
+    let text = "import std.FileIn\ndata Handle = | Handle FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () =\n  let h = Handle (FileIn.open \"a.txt\")\n  drop h\n  drop h";
     insta::assert_snapshot!(plain(text), @"
     E3002 8:8 `h` must be used exactly once, but it is used more than once
       8:8 used again here
@@ -214,7 +214,7 @@ fn data_with_a_file_field_is_linear() {
 
 #[test]
 fn recursive_and_mutually_recursive_data_with_a_file_are_linear() {
-    let text = "import FileIn\ndata Files =\n  | Nil\n  | More FileIn.FileIn Files\n\ndata A =\n  | NoA\n  | SomeA B\n\ndata B = | B FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () =\n  let fs = More (FileIn.open \"a.txt\") Nil\n  let a = SomeA (B (FileIn.open \"b.txt\"))\n  ()";
+    let text = "import std.FileIn\ndata Files =\n  | Nil\n  | More FileIn.FileIn Files\n\ndata A =\n  | NoA\n  | SomeA B\n\ndata B = | B FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () =\n  let fs = More (FileIn.open \"a.txt\") Nil\n  let a = SomeA (B (FileIn.open \"b.txt\"))\n  ()";
     let codes: Vec<String> = check(text)
         .diagnostics
         .iter()
@@ -225,7 +225,7 @@ fn recursive_and_mutually_recursive_data_with_a_file_are_linear() {
 
 #[test]
 fn a_file_cannot_be_discarded_from_a_tuple() {
-    let text = "import FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let (text, _) = FileIn.read_all (FileIn.open \"a.txt\")\n  println text";
+    let text = "import std.FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let (text, _) = FileIn.read_all (FileIn.open \"a.txt\")\n  println text";
     insta::assert_snapshot!(plain(text), @"
     E3004 4:14 a linear value cannot be discarded with `_`
       4:14 this pattern discards it
@@ -236,7 +236,7 @@ fn a_file_cannot_be_discarded_from_a_tuple() {
 
 #[test]
 fn a_file_cannot_go_where_a_value_is_used_twice() {
-    let text = "import FileIn\npair : a -> (a, a)\npair x = (x, x)\n\nmain : Unit -> <IO> Unit\nmain () =\n  let (f, g) = pair (FileIn.open \"a.txt\")\n  FileIn.close f\n  FileIn.close g";
+    let text = "import std.FileIn\npair : a -> (a, a)\npair x = (x, x)\n\nmain : Unit -> <IO> Unit\nmain () =\n  let (f, g) = pair (FileIn.open \"a.txt\")\n  FileIn.close f\n  FileIn.close g";
     insta::assert_snapshot!(plain(text), @"
     E3001 7:16 a linear value is passed to `pair`, which may use it more than once or not at all
       7:16 `pair` is used here
@@ -246,7 +246,7 @@ fn a_file_cannot_go_where_a_value_is_used_twice() {
 
 #[test]
 fn no_fix_for_a_function_body_on_one_line() {
-    let text = "import FileIn\nconsume : FileIn.FileIn -> Int\nconsume f = 0";
+    let text = "import std.FileIn\nconsume : FileIn.FileIn -> Int\nconsume f = 0";
     insta::assert_snapshot!(plain(text), @"
     E3003 3:9 `f` must be used exactly once, but it is not used
       3:9 `f` is bound here
@@ -263,7 +263,7 @@ const TWO_OPS: &str = "effect Two where\n  one : Unit -> Unit\n  two : Unit -> U
 #[test]
 fn two_operation_clauses_capturing_one_file_report_once() {
     let text = format!(
-        "import FileIn\n{TWO_OPS}main : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  handle one () with\n    | ctl one () k -> k (FileIn.close f)\n    | ctl two () k -> k (FileIn.close f)"
+        "import std.FileIn\n{TWO_OPS}main : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  handle one () with\n    | ctl one () k -> k (FileIn.close f)\n    | ctl two () k -> k (FileIn.close f)"
     );
     let checked = check(&text);
     let codes: Vec<String> = checked
@@ -282,7 +282,7 @@ fn two_operation_clauses_capturing_one_file_report_once() {
 #[test]
 fn a_file_captured_by_the_body_and_the_return_clause() {
     let text = format!(
-        "import FileIn\n{TWO_OPS}main : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  handle FileIn.close f with\n    | ctl one () k -> k ()\n    | ctl two () k -> k ()\n    | return x -> FileIn.close f"
+        "import std.FileIn\n{TWO_OPS}main : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  handle FileIn.close f with\n    | ctl one () k -> k ()\n    | ctl two () k -> k ()\n    | return x -> FileIn.close f"
     );
     insta::assert_snapshot!(plain(&text), @"
     E3002 12:19 `f` must be used exactly once, but it is used more than once
@@ -294,7 +294,7 @@ fn a_file_captured_by_the_body_and_the_return_clause() {
 
 #[test]
 fn a_type_error_in_one_body_does_not_hide_linearity_errors_in_another() {
-    let text = "import FileIn\nbad : Unit -> <IO> Unit\nbad () = println 1\n\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  FileIn.close f\n  FileIn.close f";
+    let text = "import std.FileIn\nbad : Unit -> <IO> Unit\nbad () = println 1\n\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  FileIn.close f\n  FileIn.close f";
     let checked = check(text);
     let codes: Vec<String> = checked
         .diagnostics
@@ -411,7 +411,7 @@ fn no_fix_when_the_last_statement_does_not_start_a_line() {
 }
 
 /// 持ち越し規則のテストの宣言 (docs/spec/effects.md の「継続の多重度と持ち越し規則」)。どのテストも20行目から関数を書く。
-const CARRY: &str = "import FileIn\n\neffect Choice where\n  multi choose : Unit -> Bool\n\neffect Ask where\n  ask : Unit -> Int\n\neffect Fail where\n  never fail : Unit -> a\n\neffect Mixed where\n  single : Unit -> Int\n  multi many : Unit -> Int\n\neffect Use where\n  use_file : FileIn.FileIn -> Unit\n\nconsume : FileIn.FileIn -> Bool -> <IO> Unit\nconsume f b = FileIn.close f\n\n";
+const CARRY: &str = "import std.FileIn\n\neffect Choice where\n  multi choose : Unit -> Bool\n\neffect Ask where\n  ask : Unit -> Int\n\neffect Fail where\n  never fail : Unit -> a\n\neffect Mixed where\n  single : Unit -> Int\n  multi many : Unit -> Int\n\neffect Use where\n  use_file : FileIn.FileIn -> Unit\n\nconsume : FileIn.FileIn -> Bool -> <IO> Unit\nconsume f b = FileIn.close f\n\n";
 
 fn carried(rest: &str) -> String {
     let checked = check(&format!("{CARRY}{rest}"));
@@ -900,7 +900,7 @@ fn a_linear_state_does_not_cross_the_multi_operation_the_handler_handles() {
 fn a_partial_application_of_a_prelude_function_keeps_a_captured_linear_value() {
     // 部分適用した `>>` は、それまでの引数を捕まえる (docs/spec/types.md の「関数型」)。`>>` は本体を持つので、
     // 部分適用のクロージャの Kind は本体の検査から決まる
-    let text = "import FileIn\ntwice : FileIn.FileIn -> <IO> Unit\ntwice h =\n  let g = (fn u -> FileIn.close h) >> (fn u -> u)\n  g ()\n  g ()";
+    let text = "import std.FileIn\ntwice : FileIn.FileIn -> <IO> Unit\ntwice h =\n  let g = (fn u -> FileIn.close h) >> (fn u -> u)\n  g ()\n  g ()";
     let checked = eml_test_support::check(text);
     assert_eq!(
         eml_test_support::short(checked.files(), &checked.diagnostics),
@@ -910,7 +910,7 @@ fn a_partial_application_of_a_prelude_function_keeps_a_captured_linear_value() {
 
 #[test]
 fn a_std_file_is_linear() {
-    let text = "import FileIn\nkeep : FileIn.FileIn -> Unit\nkeep f = ()";
+    let text = "import std.FileIn\nkeep : FileIn.FileIn -> Unit\nkeep f = ()";
     insta::assert_snapshot!(plain(text), @"
     E3003 3:6 `f` must be used exactly once, but it is not used
       3:6 `f` is bound here
@@ -922,17 +922,18 @@ fn a_std_file_is_linear() {
 
 #[test]
 fn a_user_file_type_and_the_std_file_are_told_apart_by_canonical_names() {
-    let text = "import FileIn\ndata FileIn = | FileIn\n\nmix : FileIn.FileIn -> FileIn\nmix f = f";
+    let text =
+        "import std.FileIn\ndata FileIn = | FileIn\n\nmix : FileIn.FileIn -> FileIn\nmix f = f";
     insta::assert_snapshot!(plain(text), @"
     E2001 5:9 mismatched types
-      5:9 expected `Main.FileIn`, found `Std.FileIn.FileIn`
+      5:9 expected `Main.FileIn`, found `std.FileIn.FileIn`
       4:7 expected because of the signature of `mix`
     ");
 }
 
 #[test]
 fn a_recursive_local_function_cannot_capture_a_file() {
-    let text = "import FileIn\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  let go n = if n == 0 then FileIn.close f else go (n - 1)\n  go 3";
+    let text = "import std.FileIn\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  let go n = if n == 0 then FileIn.close f else go (n - 1)\n  go 3";
     insta::assert_snapshot!(check_full(text), @"
     E3003 4:7 `f` must be used exactly once, but some paths do not use it
       4:7 `f` is bound here
@@ -948,22 +949,22 @@ fn a_recursive_local_function_cannot_capture_a_file() {
 
 #[test]
 fn a_recursive_local_function_passes_a_file_as_an_argument() {
-    let text = "import FileIn\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let go f n = if n == 0 then FileIn.close f else go f (n - 1)\n  go (FileIn.open \"a\") 3";
+    let text = "import std.FileIn\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let go f n = if n == 0 then FileIn.close f else go f (n - 1)\n  go (FileIn.open \"a\") 3";
     assert_eq!(check_short(text), Vec::<String>::new());
 }
 
 #[test]
 fn a_non_recursive_local_function_is_like_a_lambda() {
-    let ok = "import FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  let close () = FileIn.close f\n  close ()";
+    let ok = "import std.FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  let close () = FileIn.close f\n  close ()";
     assert_eq!(check_short(ok), Vec::<String>::new());
-    let twice = "import FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  let close () = FileIn.close f\n  close ()\n  close ()";
+    let twice = "import std.FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  let close () = FileIn.close f\n  close ()\n  close ()";
     insta::assert_snapshot!(check_full(twice), @"
     E3002 7:3 `close` must be used exactly once, but it is used more than once
       7:3 used again here
       6:3 first used here
       note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
     ");
-    let never = "import FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  let close () = FileIn.close f\n  ()";
+    let never = "import std.FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  let close () = FileIn.close f\n  ()";
     insta::assert_snapshot!(check_full(never), @"
     E3003 5:7 `close` must be used exactly once, but it is not used
       5:7 `close` is bound here
@@ -1021,7 +1022,7 @@ fn a_fn_clause_continuation_held_across_multi_is_e3006() {
 
 #[test]
 fn a_mutually_recursive_function_cannot_capture_a_file() {
-    let text = "import FileIn\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  let even n = if n == 0 then FileIn.close f else odd (n - 1)\n  and odd n = if n == 0 then () else even (n - 1)\n  even 3";
+    let text = "import std.FileIn\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  let even n = if n == 0 then FileIn.close f else odd (n - 1)\n  and odd n = if n == 0 then () else even (n - 1)\n  even 3";
     insta::assert_snapshot!(check_full(text), @"
     E3003 4:7 `f` must be used exactly once, but some paths do not use it
       4:7 `f` is bound here
@@ -1037,7 +1038,7 @@ fn a_mutually_recursive_function_cannot_capture_a_file() {
 
 #[test]
 fn a_non_recursive_and_group_member_can_capture_a_file() {
-    let text = "import FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let file = FileIn.open \"a\"\n  let f () = FileIn.close file\n  and g x = x\n  f ()\n  println (show (g 1))";
+    let text = "import std.FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let file = FileIn.open \"a\"\n  let f () = FileIn.close file\n  and g x = x\n  f ()\n  println (show (g 1))";
     assert_eq!(check_short(text), Vec::<String>::new());
 }
 
@@ -1046,7 +1047,7 @@ fn a_non_recursive_and_group_member_can_capture_a_file() {
 /// 型が `Lin` のときだけで、そのときは E3001 がすでに出ているためである。
 #[test]
 fn a_member_without_a_reference_points_at_the_first_one_in_the_group() {
-    let text = "import FileIn\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  let close_at () = FileIn.close f\n  and go n = if n == 0 then close_at () else go (n - 1)\n  go 3";
+    let text = "import std.FileIn\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  let close_at () = FileIn.close f\n  and go n = if n == 0 then close_at () else go (n - 1)\n  go 3";
     insta::assert_snapshot!(check_full(text), @"
     E3001 6:29 a recursive local function cannot capture a linear value
       6:29 `go` refers to `close_at` here, so it may be called any number of times
@@ -1059,7 +1060,7 @@ fn a_member_without_a_reference_points_at_the_first_one_in_the_group() {
 /// 一方だけが他方を呼ぶ組も再帰する組である。呼ばれる側を組の外で使わなくても、E3003 は連鎖させない。
 #[test]
 fn a_member_called_only_by_its_partner_is_not_reported_unused() {
-    let text = "import FileIn\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  let close_it () = FileIn.close f\n  and run () = close_it ()\n  run ()";
+    let text = "import std.FileIn\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  let close_it () = FileIn.close f\n  and run () = close_it ()\n  run ()";
     insta::assert_snapshot!(check_full(text), @"
     E3001 6:16 a recursive local function cannot capture a linear value
       6:16 `run` refers to `close_it` here, so it may be called any number of times
@@ -1073,7 +1074,7 @@ fn a_member_called_only_by_its_partner_is_not_reported_unused() {
 /// `close_it` を secondary で名指しする。
 #[test]
 fn a_member_beside_a_self_recursive_one_is_named() {
-    let text = "import FileIn\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  let close_it () = FileIn.close f\n  and loop n = if n == 0 then 0 else loop (n - 1)\n  println (show (loop 3))\n  close_it ()";
+    let text = "import std.FileIn\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  let close_it () = FileIn.close f\n  and loop n = if n == 0 then 0 else loop (n - 1)\n  println (show (loop 3))\n  close_it ()";
     insta::assert_snapshot!(check_full(text), @"
     E3001 6:38 a recursive local function cannot capture a linear value
       6:38 `loop` refers to `loop` here, so it may be called any number of times
@@ -1116,15 +1117,14 @@ const FAIL: &str = "effect Fail where\n  never fail : String -> a\n\n";
 
 #[test]
 fn a_file_left_open_before_exit_is_dropped_at_exit() {
-    let text =
-        "import FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  exit 1";
+    let text = "import std.FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  exit 1";
     insta::assert_snapshot!(implicit_drops(text), @"5:3 [f]");
 }
 
 #[test]
 fn a_diverging_branch_matches_a_consuming_branch() {
     let text = format!(
-        "import FileIn\n{FAIL}close_or_fail : Bool -> FileIn.FileIn -> <Fail, IO> Unit\nclose_or_fail c f = if c then FileIn.close f else fail \"x\""
+        "import std.FileIn\n{FAIL}close_or_fail : Bool -> FileIn.FileIn -> <Fail, IO> Unit\nclose_or_fail c f = if c then FileIn.close f else fail \"x\""
     );
     insta::assert_snapshot!(implicit_drops(&text), @"6:51 [f]");
 }
@@ -1134,7 +1134,7 @@ fn a_diverging_branch_matches_a_consuming_branch() {
 #[test]
 fn a_variable_consumed_after_the_call_is_not_dropped() {
     let text = format!(
-        "import FileIn\n{FAIL}pair : FileIn.FileIn -> <Fail, IO> (Unit, Unit)\npair f = (fail \"x\", FileIn.close f)"
+        "import std.FileIn\n{FAIL}pair : FileIn.FileIn -> <Fail, IO> (Unit, Unit)\npair f = (fail \"x\", FileIn.close f)"
     );
     insta::assert_snapshot!(implicit_drops(&text), @"");
 }
@@ -1142,14 +1142,14 @@ fn a_variable_consumed_after_the_call_is_not_dropped() {
 #[test]
 fn only_the_first_diverging_call_is_recorded() {
     let text = format!(
-        "import FileIn\n{FAIL}g : Int -> Int -> <Panic> Int\ng a b = a + b\n\ntwo : FileIn.FileIn -> <Fail, Panic> Int\ntwo f = g (fail \"a\") (fail \"b\")"
+        "import std.FileIn\n{FAIL}g : Int -> Int -> <Panic> Int\ng a b = a + b\n\ntwo : FileIn.FileIn -> <Fail, Panic> Int\ntwo f = g (fail \"a\") (fail \"b\")"
     );
     insta::assert_snapshot!(implicit_drops(&text), @"9:12 [f]");
 }
 
 #[test]
 fn a_user_die_is_non_returning() {
-    let text = "import FileIn\ndie : String -> <IO> a\ndie message =\n  eprintln message\n  exit 2\n\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  die \"no\"";
+    let text = "import std.FileIn\ndie : String -> <IO> a\ndie message =\n  eprintln message\n  exit 2\n\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a\"\n  die \"no\"";
     insta::assert_snapshot!(implicit_drops(text), @"10:3 [f]");
 }
 
@@ -1166,7 +1166,7 @@ fn a_clause_continuation_need_not_be_dropped_before_fail() {
 #[test]
 fn a_captured_file_in_a_clause_is_dropped_on_the_diverging_branch() {
     let text = format!(
-        "import FileIn\n{HEADER}{FAIL}close_later : Bool -> FileIn.FileIn -> <Ask, Fail, IO> Unit\nclose_later c f =\n  handle ask () with\n    | ctl ask () k -> k 1\n    | return x -> if c then FileIn.close f else fail \"x\""
+        "import std.FileIn\n{HEADER}{FAIL}close_later : Bool -> FileIn.FileIn -> <Ask, Fail, IO> Unit\nclose_later c f =\n  handle ask () with\n    | ctl ask () k -> k 1\n    | return x -> if c then FileIn.close f else fail \"x\""
     );
     insta::assert_snapshot!(implicit_drops(&text), @"17:49 [f]");
 }
@@ -1174,7 +1174,7 @@ fn a_captured_file_in_a_clause_is_dropped_on_the_diverging_branch() {
 /// 暗黙に手放す `f` は、戻らない呼び出しの時点で死んでいる。`multi` の操作を row に持つ呼び出しでも持ち越さない。
 #[test]
 fn a_diverging_call_with_a_multi_row_drops_before_carrying() {
-    let text = "import FileIn\neffect Choose where\n  multi choose : Unit -> Bool\n\ndie2 : String -> <Choose, IO> a\ndie2 message =\n  eprintln message\n  exit 2\n\nrun : Unit -> <Choose, IO> Unit\nrun () =\n  let f = FileIn.open \"a\"\n  die2 \"no\"";
+    let text = "import std.FileIn\neffect Choose where\n  multi choose : Unit -> Bool\n\ndie2 : String -> <Choose, IO> a\ndie2 message =\n  eprintln message\n  exit 2\n\nrun : Unit -> <Choose, IO> Unit\nrun () =\n  let f = FileIn.open \"a\"\n  die2 \"no\"";
     insta::assert_snapshot!(implicit_drops(text), @"13:3 [f]");
 }
 
@@ -1182,14 +1182,14 @@ fn a_diverging_call_with_a_multi_row_drops_before_carrying() {
 /// `Lin`の値を返す子も受け付ける (docs/spec/declarations.mdの「`extern`」)。
 #[test]
 fn a_par_child_may_return_a_lin_value() {
-    let text = "import Std.Par\nimport Std.MutArray\nimport Std.Array\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (m, n) = Par.par (fn () -> MutArray.make 3 4) (fn () -> 3)\n  let (x, m) = MutArray.read m 0\n  println (show (x + n + Array.length (MutArray.freeze m)))";
+    let text = "import std.Par\nimport std.MutArray\nimport std.Array\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (m, n) = Par.par (fn () -> MutArray.make 3 4) (fn () -> 3)\n  let (x, m) = MutArray.read m 0\n  println (show (x + n + Array.length (MutArray.freeze m)))";
     assert_eq!(check_short(text), Vec::<String>::new());
 }
 
 /// 受け取った関数の呼び出しをまたいでファイルを持つ関数。推論が持ち越しの制約をスキームに残すので、`once`の
 /// エフェクト (`IO`、`var`) だけのコールバックは通り、`multi`の操作を含むコールバックは通らない
 /// (docs/spec/types.mdの「推論」)。
-const EACH_LINE: &str = "import FileIn\n\neffect Choice where\n  multi choose : Unit -> Bool\n\neach_line : FileIn.FileIn -> (String -> <e> Unit) -> <IO, Panic | e> FileIn.FileIn\neach_line file f =\n  match FileIn.read_line file with\n    | (None, file) -> file\n    | (Some line, file) ->\n      f line\n      each_line file f\n\n";
+const EACH_LINE: &str = "import std.FileIn\n\neffect Choice where\n  multi choose : Unit -> Bool\n\neach_line : FileIn.FileIn -> (String -> <e> Unit) -> <IO, Panic | e> FileIn.FileIn\neach_line file f =\n  match FileIn.read_line file with\n    | (None, file) -> file\n    | (Some line, file) ->\n      f line\n      each_line file f\n\n";
 
 #[test]
 fn a_function_that_keeps_a_file_across_its_callback_takes_once_effects() {
@@ -1215,7 +1215,7 @@ fn a_function_that_keeps_a_file_across_its_callback_refuses_a_multi_callback() {
 /// コールバックをまたいでファイルを持つ関数は、操作を1回だけ再開するハンドラの下で動かせる。
 #[test]
 fn a_function_that_keeps_a_file_across_its_callback_runs_under_a_once_handler() {
-    let text = "import State (State(..))\nimport FileIn\n\nlocked : (Unit -> <e> a) -> <IO | e> a\nlocked action =\n  let lock = FileIn.open \"lock\"\n  let r = action ()\n  FileIn.close lock\n  r\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (n, s) = State.run 0 (fn () -> locked (fn () ->\n    put (get () + 1)\n    get ()))\n  println (show (n + s))";
+    let text = "import std.State (State(..))\nimport std.FileIn\n\nlocked : (Unit -> <e> a) -> <IO | e> a\nlocked action =\n  let lock = FileIn.open \"lock\"\n  let r = action ()\n  FileIn.close lock\n  r\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (n, s) = State.run 0 (fn () -> locked (fn () ->\n    put (get () + 1)\n    get ()))\n  println (show (n + s))";
     assert_eq!(check_short(text), Vec::<String>::new());
 }
 
@@ -1238,7 +1238,7 @@ fn a_value_use_of_a_function_that_keeps_a_file_refuses_a_multi_callback() {
 /// 持つ`ping`を呼ぶ。組の外から`multi`の操作を含むrowを渡して呼ぶとE3006になり、報告は`ping`の中の`lock`を指す。
 #[test]
 fn a_call_of_a_member_that_inherits_the_carry_of_its_group_refuses_a_multi_callback() {
-    let text = "import FileIn\n\neffect Choice where\n  multi choose : Unit -> Bool\n\nping : Int -> (Unit -> <e> Unit) -> <IO, Panic | e> Unit\nping n action =\n  if n == 0 then ()\n  else\n    let lock = FileIn.open \"lock\"\n    action ()\n    FileIn.close lock\n    pong (n - 1) action\n\npong : Int -> (Unit -> <e> Unit) -> <IO, Panic | e> Unit\npong n action = if n == 0 then () else ping (n - 1) action\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  handle pong 2 (fn () -> if choose () then () else ()) with\n    | ctl choose () k ->\n      k True\n      k False";
+    let text = "import std.FileIn\n\neffect Choice where\n  multi choose : Unit -> Bool\n\nping : Int -> (Unit -> <e> Unit) -> <IO, Panic | e> Unit\nping n action =\n  if n == 0 then ()\n  else\n    let lock = FileIn.open \"lock\"\n    action ()\n    FileIn.close lock\n    pong (n - 1) action\n\npong : Int -> (Unit -> <e> Unit) -> <IO, Panic | e> Unit\npong n action = if n == 0 then () else ping (n - 1) action\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  handle pong 2 (fn () -> if choose () then () else ()) with\n    | ctl choose () k ->\n      k True\n      k False";
     insta::assert_snapshot!(check_full(text), @"
     E3006 20:10 `pong` keeps a linear value alive across a call that may resume more than once
       20:10 `pong` is used here
@@ -1263,7 +1263,7 @@ fn a_value_kept_across_two_arrows_of_one_call_is_reported_once() {
 #[test]
 fn as_inner_linear_is_e3010() {
     // `o`も`h`も同じファイルを持つので、`h`は`Unr`でなければならない (docs/spec/linearity.mdの「パターンの規則」)
-    let text = "import FileIn\ndata Box = | Box FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () =\n  let b = Box (FileIn.open \"a.txt\")\n  match b with\n    | Box h as o ->\n        FileIn.close h\n        drop o";
+    let text = "import std.FileIn\ndata Box = | Box FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () =\n  let b = Box (FileIn.open \"a.txt\")\n  match b with\n    | Box h as o ->\n        FileIn.close h\n        drop o";
     insta::assert_snapshot!(plain(text), @"
     E3010 8:11 `h` is bound inside the `as` pattern of `o`, but it is not `Unr`
       8:11 `h` is bound here
@@ -1276,7 +1276,7 @@ fn as_inner_linear_is_e3010() {
 fn as_inner_linear_unused_is_e3010_only() {
     // `as`の中の変数は制約を受けるだけで、使用回数には入らない。使わない`h`もE3010だけになる
     // (docs/spec/linearity.mdの「`as`パターン」)
-    let text = "import FileIn\ndata Box = | Box FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () =\n  let b = Box (FileIn.open \"a.txt\")\n  match b with\n    | Box h as o -> drop o";
+    let text = "import std.FileIn\ndata Box = | Box FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () =\n  let b = Box (FileIn.open \"a.txt\")\n  match b with\n    | Box h as o -> drop o";
     insta::assert_snapshot!(plain(text), @"
     E3010 8:11 `h` is bound inside the `as` pattern of `o`, but it is not `Unr`
       8:11 `h` is bound here
@@ -1288,7 +1288,7 @@ fn as_inner_linear_unused_is_e3010_only() {
 #[test]
 fn as_inner_linear_used_twice_is_e3010_only() {
     // 2度使う`h`にも、E3010だけを出す (docs/spec/linearity.mdの「`as`パターン」)
-    let text = "import FileIn\ndata Box = | Box FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () =\n  let b = Box (FileIn.open \"a.txt\")\n  match b with\n    | Box h as o ->\n        FileIn.close h\n        FileIn.close h\n        drop o";
+    let text = "import std.FileIn\ndata Box = | Box FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () =\n  let b = Box (FileIn.open \"a.txt\")\n  match b with\n    | Box h as o ->\n        FileIn.close h\n        FileIn.close h\n        drop o";
     insta::assert_snapshot!(plain(text), @"
     E3010 8:11 `h` is bound inside the `as` pattern of `o`, but it is not `Unr`
       8:11 `h` is bound here
@@ -1300,7 +1300,7 @@ fn as_inner_linear_used_twice_is_e3010_only() {
 #[test]
 fn as_in_a_later_alternative_is_e3010() {
     // 選択肢1以降の`as`の中の変数も、最初の選択肢と同じ制約を受ける (docs/spec/linearity.mdの「orパターン」)
-    let text = "import FileIn\ndata T = | A FileIn.FileIn T | B FileIn.FileIn | C\n\ntake : T -> <IO> Unit\ntake t = match t with\n  | A f rest ->\n      FileIn.close f\n      take rest\n  | B f -> FileIn.close f\n  | C -> ()\n\nf : T -> <IO> Unit\nf t = match t with\n  | A x y | (B x as y) ->\n      FileIn.close x\n      take y\n  | C -> ()\n\ng : T -> <IO> Unit\ng t = match t with\n  | (B x as y) | A x y ->\n      FileIn.close x\n      take y\n  | C -> ()\n\nh : T -> <IO> Unit\nh t = match t with\n  | (A x _ as y) | (B x as y) ->\n      FileIn.close x\n      take y\n  | C -> ()";
+    let text = "import std.FileIn\ndata T = | A FileIn.FileIn T | B FileIn.FileIn | C\n\ntake : T -> <IO> Unit\ntake t = match t with\n  | A f rest ->\n      FileIn.close f\n      take rest\n  | B f -> FileIn.close f\n  | C -> ()\n\nf : T -> <IO> Unit\nf t = match t with\n  | A x y | (B x as y) ->\n      FileIn.close x\n      take y\n  | C -> ()\n\ng : T -> <IO> Unit\ng t = match t with\n  | (B x as y) | A x y ->\n      FileIn.close x\n      take y\n  | C -> ()\n\nh : T -> <IO> Unit\nh t = match t with\n  | (A x _ as y) | (B x as y) ->\n      FileIn.close x\n      take y\n  | C -> ()";
     insta::assert_snapshot!(plain(text), @"
     E3010 14:16 `x` is bound inside the `as` pattern of `y`, but it is not `Unr`
       14:16 `x` is bound here
@@ -1324,14 +1324,14 @@ fn as_in_a_later_alternative_is_e3010() {
 #[test]
 fn wildcard_under_as_is_not_discarded() {
     // `as`の名前が値全体を持つので、中の`_`と書かないフィールドは何も捨てない
-    let text = "import FileIn\ndata Box = | Box FileIn.FileIn\ndata Log = | Log { file : FileIn.FileIn, size : Int }\n\nmain : Unit -> <IO> Unit\nmain () =\n  let Box _ as b = Box (FileIn.open \"a.txt\")\n  drop b\n  let Log { size } as l = Log { file = FileIn.open \"b.txt\", size = 1 }\n  drop l\n  println (show size)";
+    let text = "import std.FileIn\ndata Box = | Box FileIn.FileIn\ndata Log = | Log { file : FileIn.FileIn, size : Int }\n\nmain : Unit -> <IO> Unit\nmain () =\n  let Box _ as b = Box (FileIn.open \"a.txt\")\n  drop b\n  let Log { size } as l = Log { file = FileIn.open \"b.txt\", size = 1 }\n  drop l\n  println (show size)";
     insta::assert_snapshot!(plain(text), @"");
 }
 
 #[test]
 fn wildcard_in_a_later_alternative_is_e3004() {
     // 変数は最初の選択肢で1度数え、`_`はどの選択肢でも値を捨てる (docs/spec/linearity.mdの「パターンの規則」)
-    let text = "import FileIn\ndata Files = | One FileIn.FileIn | Two FileIn.FileIn FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () =\n  match Two (FileIn.open \"a.txt\") (FileIn.open \"b.txt\") with\n    | One a | Two a _ -> FileIn.close a\n  match (FileIn.open \"a.txt\", FileIn.open \"b.txt\", 0) with\n    | (a, b, 0) | (b, a, _) ->\n        FileIn.close a\n        FileIn.close b";
+    let text = "import std.FileIn\ndata Files = | One FileIn.FileIn | Two FileIn.FileIn FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () =\n  match Two (FileIn.open \"a.txt\") (FileIn.open \"b.txt\") with\n    | One a | Two a _ -> FileIn.close a\n  match (FileIn.open \"a.txt\", FileIn.open \"b.txt\", 0) with\n    | (a, b, 0) | (b, a, _) ->\n        FileIn.close a\n        FileIn.close b";
     insta::assert_snapshot!(plain(text), @"
     E3004 7:21 a linear value cannot be discarded with `_`
       7:21 this pattern discards it
@@ -1341,7 +1341,7 @@ fn wildcard_in_a_later_alternative_is_e3004() {
 }
 
 /// ガードの例が使う、ファイルを読むだけの条件と、`Lin`の値を持つ`Option`。
-const GUARD: &str = "import FileIn\n\ndata Opt a = | No | Has a\n\nready : Int -> Bool\nready n = n > 0\n\nopen_ok : FileIn.FileIn -> <IO> Bool\nopen_ok f =\n  FileIn.close f\n  True\n\n";
+const GUARD: &str = "import std.FileIn\n\ndata Opt a = | No | Has a\n\nready : Int -> Bool\nready n = n > 0\n\nopen_ok : FileIn.FileIn -> <IO> Bool\nopen_ok f =\n  FileIn.close f\n  True\n\n";
 
 fn guarded(rest: &str) -> String {
     plain(&format!("{GUARD}{rest}"))
@@ -1401,7 +1401,7 @@ fn pattern_variables_count_in_the_body_only() {
 
 #[test]
 fn guard_taking_an_array_variable_is_e3009() {
-    let rest = "import MutArray\nimport Array\n\nempty : MutArray Int -> Bool\nempty a = Array.length (MutArray.freeze a) == 0\n\npick : Int -> <Panic> Int\npick n =\n  var a = MutArray.make 2 0\n  match n with\n    | 0 when empty a -> 0\n    | _ -> Array.length (MutArray.freeze a)";
+    let rest = "import std.MutArray\nimport std.Array\n\nempty : MutArray Int -> Bool\nempty a = Array.length (MutArray.freeze a) == 0\n\npick : Int -> <Panic> Int\npick n =\n  var a = MutArray.make 2 0\n  match n with\n    | 0 when empty a -> 0\n    | _ -> Array.length (MutArray.freeze a)";
     insta::assert_snapshot!(plain(rest), @"
     E3009 11:20 the array variable `a` cannot be taken in a guard
       11:20 `a` is taken here
@@ -1414,7 +1414,7 @@ fn guard_taking_an_array_variable_is_e3009() {
 #[test]
 fn guard_indexing_an_array_variable_is_fine() {
     // `var`の上の添字は取り出しでないので、ガードの中でも書ける
-    let rest = "import MutArray\nimport Array\n\npick : Int -> <Panic> Int\npick n =\n  var a = MutArray.make 2 0\n  let m = match n with\n    | i when a[i] > 0 -> 1\n    | _ -> 0\n  m + Array.length (MutArray.freeze a)";
+    let rest = "import std.MutArray\nimport std.Array\n\npick : Int -> <Panic> Int\npick n =\n  var a = MutArray.make 2 0\n  let m = match n with\n    | i when a[i] > 0 -> 1\n    | _ -> 0\n  m + Array.length (MutArray.freeze a)";
     insta::assert_snapshot!(plain(rest), @"");
 }
 
@@ -1447,7 +1447,7 @@ fn a_diverging_guard_drops_no_outer_locals() {
     // ガードの中の戻らない呼び出しは、ガードの中で結んだ局所だけを手放す。外の`n`は、`$guardN`の引数で、外の
     // フレームが持つ (docs/spec/linearity.mdの「ガード」)
     let text = format!(
-        "import FileIn\n{FAIL}pick : Int -> <Fail, IO> Int\npick n = match n with\n  | 0 when (if n > 1 then n > 2 else fail \"x\") -> 1\n  | 1 when (let h = FileIn.open \"a\" in fail \"y\") -> 2\n  | _ -> 0"
+        "import std.FileIn\n{FAIL}pick : Int -> <Fail, IO> Int\npick n = match n with\n  | 0 when (if n > 1 then n > 2 else fail \"x\") -> 1\n  | 1 when (let h = FileIn.open \"a\" in fail \"y\") -> 2\n  | _ -> 0"
     );
     insta::assert_snapshot!(implicit_drops(&text), @"8:40 [h]");
 }
@@ -1456,7 +1456,7 @@ fn a_diverging_guard_drops_no_outer_locals() {
 fn an_or_pattern_under_one_as_reports_each_variable_once() {
     // `as`の中のorパターンでは、変数ごとに最初の選択肢で1度だけE3010を出す。原因は書いた`as`の1つである
     // (docs/spec/linearity.mdの「orパターン」)
-    let text = "import FileIn\ndata T = | A FileIn.FileIn T | B FileIn.FileIn | C\n\ntake : T -> <IO> Unit\ntake t = match t with\n  | A f rest ->\n      FileIn.close f\n      take rest\n  | B f -> FileIn.close f\n  | C -> ()\n\nf : T -> <IO> Unit\nf t = match t with\n  | A x y | ((B x | B x) as y) ->\n      FileIn.close x\n      take y\n  | C -> ()";
+    let text = "import std.FileIn\ndata T = | A FileIn.FileIn T | B FileIn.FileIn | C\n\ntake : T -> <IO> Unit\ntake t = match t with\n  | A f rest ->\n      FileIn.close f\n      take rest\n  | B f -> FileIn.close f\n  | C -> ()\n\nf : T -> <IO> Unit\nf t = match t with\n  | A x y | ((B x | B x) as y) ->\n      FileIn.close x\n      take y\n  | C -> ()";
     insta::assert_snapshot!(plain(text), @"
     E3010 14:17 `x` is bound inside the `as` pattern of `y`, but it is not `Unr`
       14:17 `x` is bound here

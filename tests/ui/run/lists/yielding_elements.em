@@ -1,6 +1,6 @@
 -- A list literal whose 20 elements each perform an operation: every element yields in the middle of the literal, and
 -- the resumed literal keeps its length, its values and their order. The literal is handled twice.
-import List
+import std.List
 
 effect Tick where
   tick : Int -> Int

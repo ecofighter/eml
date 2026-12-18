@@ -203,7 +203,7 @@ fn plain_names_resolve_own_then_imported_then_prelude() {
     assert_eq!(found_in(&map, resolver.value(Plain("y"))), Some("Main"));
     assert_eq!(
         found_in(&map, resolver.value(Plain("not"))),
-        Some("Prelude")
+        Some("core.Prelude")
     );
 }
 
@@ -231,7 +231,7 @@ fn qualified_names_look_only_in_the_qualifier_modules() {
     // `Prelude` は暗黙の修飾子で、自分の定義で隠した名前も引ける。`pub` でない名前は定義がないものとして扱う
     assert_eq!(
         found_in(&map, resolver.value(qualified("Prelude", "not"))),
-        Some("Prelude")
+        Some("core.Prelude")
     );
     assert_eq!(found_in(&map, resolver.value(Plain("not"))), Some("Main"));
     assert_eq!(
@@ -247,7 +247,10 @@ fn qualified_names_look_only_in_the_qualifier_modules() {
         Resolved::UnknownQualifier
     );
     assert_eq!(resolver.qualifier_modules("B"), ["A"]);
-    assert_eq!(resolver.qualifier_modules("Prelude"), ["Prelude"]);
+    assert_eq!(
+        resolver.qualifier_modules("Prelude"),
+        ["core.Prelude", "std.Prelude"]
+    );
     assert!(resolver.qualifier_modules("C").is_empty());
 }
 
@@ -458,7 +461,7 @@ fn an_import_qualified_as_prelude_does_not_merge_with_the_implicit_qualifier() {
     let resolver = map.resolver(map.entry());
     assert_eq!(
         found_in(&map, resolver.value(qualified("Prelude", "not"))),
-        Some("Prelude")
+        Some("core.Prelude")
     );
     assert_eq!(
         resolver.value(qualified("Prelude", "nope")),
@@ -468,19 +471,20 @@ fn an_import_qualified_as_prelude_does_not_merge_with_the_implicit_qualifier() {
         resolver.value(qualified("Prelude", "x")),
         Resolved::NotFound
     );
-    assert_eq!(resolver.qualifier_modules("Prelude"), ["Prelude"]);
+    assert_eq!(
+        resolver.qualifier_modules("Prelude"),
+        ["core.Prelude", "std.Prelude"]
+    );
 }
 
-/// Prelude 以外の型、エフェクト、コンストラクタを `種類 モジュール.名前 -> 表示名` の行にする。
+/// 2つのPrelude以外の型、エフェクト、コンストラクタを `種類 モジュール.名前 -> 表示名` の行にする。
 fn shown_names(lowered: &eml_test_support::Lowered) -> Vec<String> {
     let program = &lowered.program;
+    let outside = |module| module != program.prelude && module != program.std_prelude;
     let names = &program.names;
     let module = |id: eml_hir::ModuleId| program.modules[id].name.clone();
     let mut out = Vec::new();
-    for (id, def) in program
-        .types()
-        .filter(|(id, _)| id.module != program.prelude)
-    {
+    for (id, def) in program.types().filter(|(id, _)| outside(id.module)) {
         out.push(format!(
             "type {}.{} -> {}",
             module(id.module),
@@ -488,10 +492,7 @@ fn shown_names(lowered: &eml_test_support::Lowered) -> Vec<String> {
             names.ty(id)
         ));
     }
-    for (id, def) in program
-        .effects()
-        .filter(|(id, _)| id.module != program.prelude)
-    {
+    for (id, def) in program.effects().filter(|(id, _)| outside(id.module)) {
         out.push(format!(
             "effect {}.{} -> {}",
             module(id.module),
@@ -499,10 +500,7 @@ fn shown_names(lowered: &eml_test_support::Lowered) -> Vec<String> {
             names.effect(id)
         ));
     }
-    for (id, def) in program
-        .constructors()
-        .filter(|(id, _)| id.module != program.prelude)
-    {
+    for (id, def) in program.constructors().filter(|(id, _)| outside(id.module)) {
         out.push(format!(
             "constructor {}.{} -> {}",
             module(id.module),
@@ -545,7 +543,7 @@ fn names_defined_by_two_modules_are_qualified() {
     );
     let program = &lowered.program;
     let names = &program.names;
-    assert_eq!(names.ty(program.lang.bool), "Prelude.Bool");
+    assert_eq!(names.ty(program.lang.bool), "core.Prelude.Bool");
     assert_eq!(names.ty(program.extern_type(ExternType::Int)), "Int");
     assert_eq!(names.effect(program.io()), "IO");
     assert_eq!(names.constructor(program.lang.true_ctor), "True");
@@ -573,7 +571,7 @@ fn a_user_unit_qualifies_the_empty_tuple() {
         shown_names(&lowered),
         ["type Main.Unit -> Main.Unit", "constructor Main.U -> U"]
     );
-    assert_eq!(lowered.program.names.unit(), "Prelude.Unit");
+    assert_eq!(lowered.program.names.unit(), "core.Prelude.Unit");
 }
 
 #[test]
@@ -585,7 +583,7 @@ fn a_std_name_defined_by_a_user_module_is_qualified_by_the_canonical_name() {
     );
     // 本物の `Fs` は `FileIn` と `FileOut` を import し、どちらも `String` と `Bytes` を、`String` は `List` を import する
     let std = [
-        ("Prelude.em", eml_hir::PRELUDE_SOURCE),
+        ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
         ("Fs.em", &fs),
         eml_test_support::std_module("FileIn.em"),
         eml_test_support::std_module("FileOut.em"),
@@ -599,8 +597,9 @@ fn a_std_name_defined_by_a_user_module_is_qualified_by_the_canonical_name() {
     ];
     // 標準ライブラリの `Fs` は、使うときだけ読み込む
     let lowered = eml_test_support::lower(eml_test_support::with_std(
+        eml_hir::CORE,
         &std,
-        "import Std.Fs\n\ndata Tag = | B\n\ndata Secret = | S",
+        "import std.Fs\n\ndata Tag = | B\n\ndata Secret = | S",
     ));
     assert_eq!(
         eml_test_support::short(lowered.files(), &lowered.diagnostics),
@@ -611,19 +610,19 @@ fn a_std_name_defined_by_a_user_module_is_qualified_by_the_canonical_name() {
         [
             "type Main.Tag -> Main.Tag",
             "type Main.Secret -> Secret",
-            "type Std.Fs.Tag -> Std.Fs.Tag",
-            "type Std.Fs.Only -> Only",
-            "type Std.Fs.Secret -> Std.Fs.Secret",
-            "type Std.FileIn.FileIn -> FileIn",
-            "type Std.FileOut.FileOut -> FileOut",
-            "type Std.Iter.Iter -> Iter",
-            "effect Std.Yield.Yield -> Yield",
+            "type std.Fs.Tag -> std.Fs.Tag",
+            "type std.Fs.Only -> Only",
+            "type std.Fs.Secret -> std.Fs.Secret",
+            "type std.FileIn.FileIn -> FileIn",
+            "type std.FileOut.FileOut -> FileOut",
+            "type std.Iter.Iter -> Iter",
+            "effect std.Yield.Yield -> Yield",
             "constructor Main.B -> B",
             "constructor Main.S -> S",
-            "constructor Std.Fs.A -> A",
-            "constructor Std.Fs.O -> O",
-            "constructor Std.Fs.Z -> Z",
-            "constructor Std.Iter.Iter -> Iter",
+            "constructor std.Fs.A -> A",
+            "constructor std.Fs.O -> O",
+            "constructor std.Fs.Z -> Z",
+            "constructor std.Iter.Iter -> Iter",
         ]
     );
 }

@@ -1,8 +1,8 @@
 -- `compute` は仕事の後でだけ働く取り消しの地点である。取り消したスコープの中でも仕事は最後まで動き、`shield` の
 -- 中では結果が返り、外では結果を落として `Cancelled` を投げる。スコープを離れた後は取り消しが届かない
 -- (docs/spec/stdlib.md の「`compute`」)。
-import Async (Async)
-import MutArray
+import std.Async (Async)
+import std.MutArray
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

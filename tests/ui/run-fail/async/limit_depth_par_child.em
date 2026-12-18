@@ -1,9 +1,9 @@
 -- stack: 8388608
 -- タスクの中でも、`par`の右の子の深さの超過はrunを止める。子のevvにはIOのevidenceがないので、
 -- 外に`try_all`があっても`ResourceLimit`にならない (docs/spec/native.mdの「タスクの上限」)。
-import Async (Async)
-import Std.Par
-import String
+import std.Async (Async)
+import std.Par
+import std.String
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

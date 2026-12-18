@@ -300,16 +300,16 @@ pub struct Entrances {
     pub shown: Option<usize>,
     pub root_result: Option<Door>,
     /// タスクを始めるときに入る所。`argv[0]`はタスクの閉包で、始める行が`Registry::start`に渡した語を、タスクのIDへ
-    /// 移し戻したものである。`std/Async.em`では、これは`Std.Async.start_task`の引数で、型は`Unit -> <IO, Async> Unit`
+    /// 移し戻したものである。`std/Async.em`では、これは`std.Async.start_task`の引数で、型は`Unit -> <IO, Async> Unit`
     /// なので、動かすには`Async`のハンドラが要る。
     pub start: Option<Door>,
     /// 待っていたタスクを`Resume`の項で再開するときに入る所。`argv[0]`は継続である。`argv[1]`は起こしで、`Wake`の
     /// 生のタグ (`cells::WOKE`、`cells::CANCELLED`) を`enum`のReprで持つ。これは箱に入れた語ではない。継続は関数の
-    /// 値なので、引数を箱に入れて受け取る。`argv[2]`は`()`である。これらは`Std.Async.resume_task`の引数を、その仮引数の
+    /// 値なので、引数を箱に入れて受け取る。`argv[2]`は`()`である。これらは`std.Async.resume_task`の引数を、その仮引数の
     /// Reprで並べたものである。
     pub resume: Option<Door>,
     /// 操作の待ちからタスクを`ResumeIo`の項で再開するときに入る所。`argv[0]`と`argv[1]`は`resume`と同じで、`argv[2]`は
-    /// 操作の番号を生の`int` (`OpId`のRepr) で持つ。これらは`Std.Async.resume_io`の引数を、その仮引数のReprで並べた
+    /// 操作の番号を生の`int` (`OpId`のRepr) で持つ。これらは`std.Async.resume_io`の引数を、その仮引数のReprで並べた
     /// ものである。項の種類ごとに入る所を分けるので、どの`Door`も自分の仮引数に合わない項を受けない。
     pub resume_io: Option<Door>,
     /// 仕事の項が入る所。`argv[0]`は仕事の閉包で、`Door`は仕事の終わりを`argv[0]`に残す。

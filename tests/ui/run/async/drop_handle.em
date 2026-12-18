@@ -1,7 +1,7 @@
 -- `drop` で落としても、取り消しの地点を通らないタスクは最後まで動く。落としたタスクの `Lin` の結果は終わったときに
 -- 放し、検査モードで漏れが出ない (docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
-import MutArray
+import std.Async (Async)
+import std.MutArray
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

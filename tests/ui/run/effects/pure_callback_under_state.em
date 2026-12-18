@@ -1,6 +1,6 @@
-import Yield (Yield(..))
-import List
-import Std.State (State(..))
+import std.Yield (Yield(..))
+import std.List
+import std.State (State(..))
 
 count_to : Int -> Unit -> <Yield Int, Panic> Unit
 count_to n () =

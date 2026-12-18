@@ -1,8 +1,8 @@
 -- `Counter` はタスクの間で共有する数である。`add` は足した後の値を返し、`store` は値を置き換える
--- (docs/spec/stdlib.md の「`Std.Atomic`」)。
-import Async (Async)
-import Async
-import Atomic
+-- (docs/spec/stdlib.md の「`std.Atomic`」)。
+import std.Async (Async)
+import std.Async
+import std.Atomic
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

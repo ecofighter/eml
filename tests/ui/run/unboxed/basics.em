@@ -1,10 +1,10 @@
--- `Std.UnboxedArray` と `Std.MutUnboxedArray` の、`Std.Array` と `Std.MutArray` に対応する関数。`set` と `thaw` は
+-- `std.UnboxedArray` と `std.MutUnboxedArray` の、`std.Array` と `std.MutArray` に対応する関数。`set` と `thaw` は
 -- 共有された配列を写し、一意な配列はその場で書き換える。範囲外の添字と負の長さは `Panic` なので、`try_panic` が
 -- 捕まえる。
-import Float
-import List
-import MutUnboxedArray
-import UnboxedArray
+import std.Float
+import std.List
+import std.MutUnboxedArray
+import std.UnboxedArray
 
 noisy : Int -> <IO, Panic> Float
 noisy i =

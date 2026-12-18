@@ -23,7 +23,7 @@ fn control() -> Arc<Control> {
 
 /// `Async.sleep_ms 10`の後に書くプログラム。
 const SLEEP: &str = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.sleep_ms 10

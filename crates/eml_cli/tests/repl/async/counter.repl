@@ -1,6 +1,6 @@
 # `Counter` は REPL の入力をまたいで使え、実行時エラーで捨てた入力の `add` も残る。`Async` を書かずに `Atomic` だけを
-# import した入力でも動く (docs/spec/stdlib.md の「`Std.Atomic`」、docs/spec/modules.md の「REPL のセッション」)
-> import Atomic
+# import した入力でも動く (docs/spec/stdlib.md の「`std.Atomic`」、docs/spec/modules.md の「REPL のセッション」)
+> import std.Atomic
 > let n = Atomic.new 5
 > Atomic.add 2 n
 > bump : Atomic.Counter -> <IO, Panic> Int
@@ -10,5 +10,5 @@
 .
 > bump n
 > Atomic.load n
-> import Async
+> import std.Async
 > Async.await (Async.start (fn () -> Atomic.add 2 n))

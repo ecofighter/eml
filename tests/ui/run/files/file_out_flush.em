@@ -1,6 +1,6 @@
 -- A `FileOut` keeps what it writes in its buffer until `flush` writes it out
-import FileOut
-import Fs
+import std.FileOut
+import std.Fs
 
 main : Unit -> <IO> Unit
 main () =

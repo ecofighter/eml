@@ -1,4 +1,4 @@
-//! `Std.Gui`の腕 (`crate::gui`) が求めるスケジューラの操作 (docs/spec/native.mdの「GUIのPark」)。どの操作も、登録表の
+//! `std.Gui`の腕 (`crate::gui`) が求めるスケジューラの操作 (docs/spec/native.mdの「GUIのPark」)。どの操作も、登録表の
 //! lockを持たない行から、そのworkerの核で呼ぶ。
 #![allow(unsafe_code)]
 
@@ -6,7 +6,7 @@ use eml_sched::core::WorkerCore;
 use eml_sched::error::RunFault;
 use eml_sched::policy::Standard;
 
-/// 行を動かすworkerの核。`Std.Gui`の行は、登録表のlockを取る前にこれを`crate::gui`の関数に渡す。それらの関数は
+/// 行を動かすworkerの核。`std.Gui`の行は、登録表のlockを取る前にこれを`crate::gui`の関数に渡す。それらの関数は
 /// 登録表を取る核のメソッドを呼ぶので、lockを持つ間に渡すと行き詰まる (docs/spec/scheduler.mdの「lockの順位」)。
 pub(crate) struct Gate<'a>(pub(crate) &'a mut WorkerCore<Standard>);
 

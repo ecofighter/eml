@@ -1,8 +1,8 @@
 -- 捕まえない `Stream.open` の失敗は run の失敗になる。ないファイルは `FileIn.open` と同じく ``cannot open `p`: not found``
--- で、記録を作らずに投げる (docs/spec/stdlib.md の「`Std.Stream`」)。
-import Async (Async)
-import Async
-import Stream
+-- で、記録を作らずに投げる (docs/spec/stdlib.md の「`std.Stream`」)。
+import std.Async (Async)
+import std.Async
+import std.Stream
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

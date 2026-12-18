@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # 見張りの行のプログラムを`DIR/main.em`に書く (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。
 #   bench/compile/gen.sh ROW N DIR
-# importは`Std.`で修飾する。生成したプログラムを`bench/`に置いても、`bench/list.em`が`List`を隠さないためである
-# (docs/implementation/benchmarks.mdの「基準のプログラム」)。
 set -euo pipefail
 row="$1" n="$2" dir="$3"
 mkdir -p "$dir"
@@ -10,7 +8,7 @@ exec >"$dir/main.em"
 case "$row" in
 p)
   awk -v n="$n" 'BEGIN {
-    print "import Std.List\n\ndata Box a =\n  | Box a\n\nunbox : Box a -> a\nunbox (Box x) = x\n"
+    print "import std.List\n\ndata Box a =\n  | Box a\n\nunbox : Box a -> a\nunbox (Box x) = x\n"
     for (i = 0; i < n; i++) {
       printf "data E%d =\n  | Lit%d Int\n  | Add%d E%d E%d\n  | Neg%d E%d\n\n", i, i, i, i, i, i, i
       printf "data S%d =\n  | S%d { count : Int, label : String }\n\n", i, i
@@ -25,7 +23,7 @@ p)
   }' ;;
 plist | plist_int)
   awk -v n="$n" -v row="$row" 'BEGIN {
-    print "import Std.List\n"
+    print "import std.List\n"
     if (row == "plist") { print "f : Int -> <Panic> Int\nf x = if x < 0 then f (x + 1) else x + 1\n"; fmt = "Some (f %d)" }
     else { print "f : Int -> <Panic> Int\nf x = x + 1\n"; fmt = "f %d" }
     printf "main : Unit -> <IO, Panic> Unit\nmain () =\n  let xs = ["
@@ -81,7 +79,7 @@ curry)
   }' ;;
 generic)
   awk -v n="$n" 'BEGIN {
-    print "import Std.List\n\ndata Cont a =\n  | Cont a\n\nunwrap : Cont a -> a\nunwrap (Cont x) = x\n\ntwice : Cont a -> Cont a\ntwice (Cont x) = Cont x\n"
+    print "import std.List\n\ndata Cont a =\n  | Cont a\n\nunwrap : Cont a -> a\nunwrap (Cont x) = x\n\ntwice : Cont a -> Cont a\ntwice (Cont x) = Cont x\n"
     for (i = 0; i < n; i++) printf "data T%d =\n  | C%d\n\n", i, i
     for (i = 0; i < n; i++) printf "g%d : Unit -> List T%d\ng%d () = List.reverse [unwrap (twice (Cont C%d))]\n\n", i, i, i, i
     print "main : Unit -> <IO> Unit\nmain () ="; for (i = 0; i < n; i++) printf "  let _ = g%d ()\n", i; print "  println \"ok\""
@@ -96,7 +94,7 @@ type_params)
   }' ;;
 string)
   awk -v n="$n" 'BEGIN {
-    printf "import Std.String\n\ns : String\ns = \""
+    printf "import std.String\n\ns : String\ns = \""
     for (i = 0; i < n * 16; i++) printf "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     print "\"\n\nmain : Unit -> <IO> Unit\nmain () = println (show (String.byte_length s))"
   }' ;;
@@ -114,7 +112,7 @@ compiler)
     done
   done
   {
-    printf 'import Std.Env\n'
+    printf 'import std.Env\n'
     for ((i = 0; i < n; i++)); do
       c=$(printf 'C%03d' "$i")
       printf 'import %s.Driver as D%03d\nimport %s.SolveEff as E%03d\nimport %s.DriverPar as P%03d\n' "$c" "$i" "$c" "$i" "$c" "$i"

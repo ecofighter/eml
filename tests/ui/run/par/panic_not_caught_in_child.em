@@ -1,6 +1,6 @@
 -- 子の中で捕まえない`Panic`は、その子だけを終える。`par`は両方の子が終わった後で、それを呼んだ側で起こし直す。
--- 呼んだ側の`try_panic`はメッセージを受け取る (docs/spec/stdlib.mdの「`Std.Par`」)。
-import Std.Par
+-- 呼んだ側の`try_panic`はメッセージを受け取る (docs/spec/stdlib.mdの「`std.Par`」)。
+import std.Par
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

@@ -1,6 +1,6 @@
 -- `State.run` の本体から、yield しない `<IO>` の補助の関数が `exit 5` を呼ぶ。巻き戻しは handler を外して
 -- `Finish` まで届く。
-import State (State(..))
+import std.State (State(..))
 
 stop : Int -> <IO> Unit
 stop n =

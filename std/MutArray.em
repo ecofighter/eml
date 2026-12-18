@@ -1,4 +1,4 @@
--- 線形に受け渡す配列 (docs/spec/stdlib.md の「`Std.MutArray`」)。`write` はその場で書き換える。`length` と `read` は
+-- 線形に受け渡す配列 (docs/spec/stdlib.md の「`std.MutArray`」)。`write` はその場で書き換える。`length` と `read` は
 -- 配列を借りて読み、配列を結果と組にして返す。範囲外の添字と負の長さは `Panic` である。
 pub extern make : Int -> a -> <Panic> MutArray a
 -- 長さ 0 の配列
@@ -16,7 +16,7 @@ tabulate n f =
     if i == n then m else fill (i + 1) (write m i (f i))
   if n < 0 then
     -- `make` が返す `Lin` の配列は捨てられないので、`freeze` で消費する。結果を捨てられる `Array.make` は、
-    -- `Std.Array` がこのモジュールを import しているので、呼ぶと import が循環する
+    -- `std.Array` がこのモジュールを import しているので、呼ぶと import が循環する
     let _ = freeze (make n ())
     empty ()
   else if n == 0 then

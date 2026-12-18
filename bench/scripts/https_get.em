@@ -1,11 +1,11 @@
 -- https-get: URL の本文を `Http` で取り、状態、本文の長さ、本文の最後の行を出す。`https_get CA_PEM URL`。
 -- 比べる Python の実装は bench/scripts/https_get.py (docs/implementation/benchmarks.md の「スクリプトの計測」)
-import Async
-import Bytes
-import Env
-import Fs
-import Http
-import String
+import std.Async
+import std.Bytes
+import std.Env
+import std.Fs
+import std.Http
+import std.String
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =

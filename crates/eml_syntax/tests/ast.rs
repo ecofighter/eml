@@ -551,7 +551,7 @@ fn a_public_fixity_still_has_its_associativity() {
 
 #[test]
 fn deriving_lists_its_classes() {
-    let file = source("data T = | A deriving (Eq, Std.Show)\ndata U = | B deriving Ord");
+    let file = source("data T = | A deriving (Eq, Prelude.Show)\ndata U = | B deriving Ord");
     let derived: Vec<Vec<Vec<String>>> = file
         .items()
         .map(|item| {
@@ -571,7 +571,7 @@ fn deriving_lists_its_classes() {
         [
             vec![
                 vec!["Eq".to_string()],
-                vec!["Std".to_string(), "Show".to_string()]
+                vec!["Prelude".to_string(), "Show".to_string()]
             ],
             vec![vec!["Ord".to_string()]],
         ]
@@ -784,4 +784,36 @@ fn c_attributes_and_widths_are_read() {
     assert_eq!(items.items().count(), 1);
     let parsed = eml_test_support::parse_clean("link on macos framework \"Accelerate\"");
     assert_eq!(parsed.parse.link_items().unwrap().count(), 1);
+}
+
+#[test]
+fn an_import_names_its_package_apart_from_its_module_path() {
+    let file = source("import std.Fs as F\nimport Report.Csv");
+    let imports: Vec<(Option<String>, Vec<String>)> = file
+        .items()
+        .filter_map(|item| match item {
+            Item::ImportItem(import) => Some(import),
+            _ => None,
+        })
+        .map(|import| {
+            let package = import
+                .package()
+                .and_then(|package| package.name_ref())
+                .map(|name| name.text());
+            let path = import
+                .path()
+                .unwrap()
+                .segments()
+                .map(|s| s.text())
+                .collect();
+            (package, path)
+        })
+        .collect();
+    assert_eq!(
+        imports,
+        [
+            (Some("std".to_string()), vec!["Fs".to_string()]),
+            (None, vec!["Report".to_string(), "Csv".to_string()]),
+        ]
+    );
 }

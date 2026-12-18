@@ -24,7 +24,7 @@ fn assert_unchanged(text: &str) {
     assert_eq!(reuse_text(text), input);
 }
 
-const BOOL: &str = "layout Prelude.Bool { False, True }\n";
+const BOOL: &str = "layout core.Prelude.Bool { False, True }\n";
 const P2: &str = "layout P { P(obj, obj) }\n";
 
 #[test]
@@ -57,7 +57,7 @@ layout Cell { Cell(int, int, obj) }
 fn bump(x.0: obj) -> obj {
   unpack x.0 Cell #0(n.1: int, k.2: int, s.3: obj)
   release x.0 Cell #0(_, _, s.3)
-  let m.4: int = extern \"Prelude.Num Int.+\"(n.1, 1)
+  let m.4: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
   let d.5: obj = con Cell #0(m.4, k.2, s.3)
   return d.5
 }
@@ -67,7 +67,7 @@ fn bump(x.0: obj) -> obj {
     fn bump(x.0: obj) -> obj {
       unpack x.0 Cell #0(n.1: int, k.2: int, s.3: obj)
       let r.6: token = release x.0 Cell #0(_, _, s.3)
-      let m.4: int = extern \"Prelude.Num Int.+\"(n.1, 1)
+      let m.4: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
       let d.5: obj = con Cell #0(m.4, =k.2, =s.3) reuse r.6 in place
       return d.5
     }
@@ -78,27 +78,27 @@ fn bump(x.0: obj) -> obj {
 fn another_constructor_of_the_same_size_rewrites_the_header() {
     // cons の箱を組の箱に使う。配置が違うので、ヘッダを書き直す
     let text = "\
-layout Prelude.List { Nil, ::(tobj, tobj) }
+layout core.Prelude.List { Nil, ::(tobj, tobj) }
 layout (,) { (,)(tobj, tobj) }
 fn flip(xs.0: tobj) -> tobj {
-  switch xs.0 Prelude.List { #0 -> b1, #1(h.1: tobj, t.2: tobj) -> b2 }
+  switch xs.0 core.Prelude.List { #0 -> b1, #1(h.1: tobj, t.2: tobj) -> b2 }
 b1:
   return xs.0
 b2:
-  release xs.0 Prelude.List #1(h.1, t.2)
+  release xs.0 core.Prelude.List #1(h.1, t.2)
   let d.3: obj = con (,) #0(t.2, h.1)
   return d.3
 }
 ";
     insta::assert_snapshot!(reuse_text(text), @"
-    layout Prelude.List { Nil, ::(tobj, tobj) }
+    layout core.Prelude.List { Nil, ::(tobj, tobj) }
     layout (,) { (,)(tobj, tobj) }
     fn flip(xs.0: tobj) -> tobj {
-      switch xs.0 Prelude.List { #0 -> b1, #1(h.1: tobj, t.2: tobj) -> b2 }
+      switch xs.0 core.Prelude.List { #0 -> b1, #1(h.1: tobj, t.2: tobj) -> b2 }
     b1:
       return xs.0
     b2:
-      let r.4: token = release xs.0 Prelude.List #1(h.1, t.2)
+      let r.4: token = release xs.0 core.Prelude.List #1(h.1, t.2)
       let d.3: obj = con (,) #0(t.2, h.1) reuse r.4
       return d.3
     }
@@ -137,7 +137,7 @@ layout Stats { Stats(int, int) }
 fn count(st.0: obj) -> obj {
   unpack st.0 Stats #0(n.1: int, k.2: int)
   decref st.0
-  let m.3: int = extern \"Prelude.Num Int.+\"(n.1, 1)
+  let m.3: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
   let d.4: obj = con Stats #0(m.3, k.2)
   return d.4
 }
@@ -147,7 +147,7 @@ fn count(st.0: obj) -> obj {
     fn count(st.0: obj) -> obj {
       unpack st.0 Stats #0(n.1: int, k.2: int)
       let r.5: token = release st.0 Stats #0(_, _)
-      let m.3: int = extern \"Prelude.Num Int.+\"(n.1, 1)
+      let m.3: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
       let d.4: obj = con Stats #0(m.3, =k.2) reuse r.5 in place
       return d.4
     }
@@ -174,29 +174,29 @@ fn a_token_flows_into_switch_targets_and_is_dropped_where_unused() {
         "{BOOL}{P2}fn f(x.0: obj, c.1: enum) -> obj {{
   unpack x.0 P #0(a.2: obj, b.3: obj)
   release x.0 P #0(a.2, b.3)
-  switch c.1 Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+  switch c.1 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
 b1:
   let d.4: obj = con P #0(b.3, a.2)
   return d.4
 b2:
-  let s.5: obj = extern Prelude.++(a.2, b.3)
+  let s.5: obj = extern core.Prelude.++(a.2, b.3)
   return s.5
 }}
 "
     );
     insta::assert_snapshot!(reuse_text(&text), @"
-    layout Prelude.Bool { False, True }
+    layout core.Prelude.Bool { False, True }
     layout P { P(obj, obj) }
     fn f(x.0: obj, c.1: enum) -> obj {
       unpack x.0 P #0(a.2: obj, b.3: obj)
       let r.6: token = release x.0 P #0(a.2, b.3)
-      switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let d.4: obj = con P #0(b.3, a.2) reuse r.6 in place
       return d.4
     b2:
       drop_token r.6
-      let s.5: obj = extern Prelude.++(a.2, b.3)
+      let s.5: obj = extern core.Prelude.++(a.2, b.3)
       return s.5
     }
     ");
@@ -209,17 +209,17 @@ fn a_token_unused_below_a_switch_target_is_dropped_once() {
         "{BOOL}{P2}fn f(x.0: obj, c.1: enum, e.2: enum) -> obj {{
   unpack x.0 P #0(a.3: obj, b.4: obj)
   release x.0 P #0(a.3, b.4)
-  switch c.1 Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+  switch c.1 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
 b1:
   let d.5: obj = con P #0(b.4, a.3)
   return d.5
 b2:
-  switch e.2 Prelude.Bool {{ #0 -> b3, #1 -> b4 }}
+  switch e.2 core.Prelude.Bool {{ #0 -> b3, #1 -> b4 }}
 b3:
-  let s.6: obj = extern Prelude.++(a.3, b.4)
+  let s.6: obj = extern core.Prelude.++(a.3, b.4)
   return s.6
 b4:
-  let s.7: obj = extern Prelude.++(b.4, a.3)
+  let s.7: obj = extern core.Prelude.++(b.4, a.3)
   return s.7
 }}
 "
@@ -228,18 +228,18 @@ b4:
     fn f(x.0: obj, c.1: enum, e.2: enum) -> obj {
       unpack x.0 P #0(a.3: obj, b.4: obj)
       let r.8: token = release x.0 P #0(a.3, b.4)
-      switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let d.5: obj = con P #0(b.4, a.3) reuse r.8 in place
       return d.5
     b2:
       drop_token r.8
-      switch e.2 Prelude.Bool { #0 -> b3, #1 -> b4 }
+      switch e.2 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b3:
-      let s.6: obj = extern Prelude.++(a.3, b.4)
+      let s.6: obj = extern core.Prelude.++(a.3, b.4)
       return s.6
     b4:
-      let s.7: obj = extern Prelude.++(b.4, a.3)
+      let s.7: obj = extern core.Prelude.++(b.4, a.3)
       return s.7
     }
     ");
@@ -267,13 +267,13 @@ fn a_source_no_path_uses_stays_a_release() {
 fn f(x.0: obj, c.1: enum) -> obj {{
   unpack x.0 P #0(a.2: obj, b.3: obj)
   release x.0 P #0(a.2, b.3)
-  switch c.1 Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+  switch c.1 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
 b1:
   decref b.3
   let d.4: obj = con Box #0(a.2)
   return d.4
 b2:
-  let s.5: obj = extern Prelude.++(a.2, b.3)
+  let s.5: obj = extern core.Prelude.++(a.2, b.3)
   return s.5
 }}
 "
@@ -341,7 +341,7 @@ b3:
 b4:
   return t.13
 b5:
-  let t.53: int = extern \"Prelude.Num Int.+\"(right_level.42, 1)
+  let t.53: int = extern \"core.Prelude.Num Int.+\"(right_level.42, 1)
   release t.13 Tree #1(_, a.38, k.39, v.96, x.41)
   release x.41 Tree #1(_, b.43, rk.44, rv.97, x.46)
   release x.46 Tree #1(_, c.48, gk.49, gv.98, d.51)
@@ -365,7 +365,7 @@ b6:
     b4:
       return t.13
     b5:
-      let t.53: int = extern \"Prelude.Num Int.+\"(right_level.42, 1)
+      let t.53: int = extern \"core.Prelude.Num Int.+\"(right_level.42, 1)
       let r.99: token = release t.13 Tree #1(_, a.38, k.39, v.96, x.41)
       let r.100: token = release x.41 Tree #1(_, b.43, rk.44, rv.97, x.46)
       let r.101: token = release x.46 Tree #1(_, c.48, gk.49, gv.98, d.51)
@@ -379,14 +379,14 @@ b6:
     ");
 }
 
-const LIST: &str = "layout Prelude.List { Nil, ::(tobj, tobj) }\n";
+const LIST: &str = "layout core.Prelude.List { Nil, ::(tobj, tobj) }\n";
 
 /// std の `List.map` のループの Perceus の後の形。`b2` の本体は `body` で、`ys` を手放す `release` が新しい `con` の
 /// 後にある。`g` は `yields` の印で選ぶ自分を呼ぶ関数である。
 fn map_loop(yields: &str, body: &str) -> String {
     format!(
         "{LIST}{yields}fn go(acc.1: tobj, ys.2: tobj) -> tobj {{
-  switch ys.2 Prelude.List {{ #0 -> b1, #1(x.12: tobj, rest.4: tobj) -> b2 }}
+  switch ys.2 core.Prelude.List {{ #0 -> b1, #1(x.12: tobj, rest.4: tobj) -> b2 }}
 b1:
   decref ys.2
   return acc.1
@@ -404,27 +404,27 @@ fn a_release_after_a_con_moves_up_to_it() {
     let text = map_loop(
         "",
         "  let x.3: int = unbox x.12
-  let t.10: int = extern \"Prelude.Num Int.*\"(x.3, 3)
-  let t.11: int = extern \"Prelude.Num Int.+\"(t.10, 1)
+  let t.10: int = extern \"core.Prelude.Num Int.*\"(x.3, 3)
+  let t.11: int = extern \"core.Prelude.Num Int.+\"(t.10, 1)
   let t.13: tobj = box t.11
-  let d.7: tobj = con Prelude.List #1(t.13, acc.1)
-  release ys.2 Prelude.List #1(_, rest.4)
+  let d.7: tobj = con core.Prelude.List #1(t.13, acc.1)
+  release ys.2 core.Prelude.List #1(_, rest.4)
   tail call go(d.7, rest.4)
 ",
     );
     insta::assert_snapshot!(function(&reuse_text(&text), "go"), @"
     fn go(acc.1: tobj, ys.2: tobj) -> tobj {
-      switch ys.2 Prelude.List { #0 -> b1, #1(x.12: tobj, rest.4: tobj) -> b2 }
+      switch ys.2 core.Prelude.List { #0 -> b1, #1(x.12: tobj, rest.4: tobj) -> b2 }
     b1:
       decref ys.2
       return acc.1
     b2:
       let x.3: int = unbox x.12
-      let t.10: int = extern \"Prelude.Num Int.*\"(x.3, 3)
-      let t.11: int = extern \"Prelude.Num Int.+\"(t.10, 1)
+      let t.10: int = extern \"core.Prelude.Num Int.*\"(x.3, 3)
+      let t.11: int = extern \"core.Prelude.Num Int.+\"(t.10, 1)
       let t.13: tobj = box t.11
-      let r.14: token = release ys.2 Prelude.List #1(_, rest.4)
-      let d.7: tobj = con Prelude.List #1(t.13, acc.1) reuse r.14 in place
+      let r.14: token = release ys.2 core.Prelude.List #1(_, rest.4)
+      let d.7: tobj = con core.Prelude.List #1(t.13, acc.1) reuse r.14 in place
       tail call go(d.7, rest.4)
     }
     ");
@@ -436,10 +436,10 @@ fn a_release_does_not_move_above_a_use_of_an_unkept_field() {
     assert_unchanged(&map_loop(
         "",
         "  dup acc.1
-  let d.7: tobj = con Prelude.List #1(acc.1, acc.1)
+  let d.7: tobj = con core.Prelude.List #1(acc.1, acc.1)
   let x.3: int = unbox x.12
-  release ys.2 Prelude.List #1(_, rest.4)
-  let t.10: int = extern \"Prelude.Num Int.*\"(x.3, 3)
+  release ys.2 core.Prelude.List #1(_, rest.4)
+  let t.10: int = extern \"core.Prelude.Num Int.*\"(x.3, 3)
   tail call go(d.7, rest.4)
 ",
     ));
@@ -451,9 +451,9 @@ fn a_release_does_not_move_across_a_yielding_call() {
         "yields ",
         "  let x.3: int = unbox x.12
   let t.13: tobj = box x.3
-  let d.7: tobj = con Prelude.List #1(t.13, acc.1)
+  let d.7: tobj = con core.Prelude.List #1(t.13, acc.1)
   let n.5: int = call g(x.3)
-  release ys.2 Prelude.List #1(_, rest.4)
+  release ys.2 core.Prelude.List #1(_, rest.4)
   decref rest.4
   return d.7
 ",
@@ -471,7 +471,7 @@ fn a_moved_release_without_a_partner_stays_put() {
   let t.13: tobj = box x.3
   let d.7: obj = con Box #0(t.13)
   decref acc.1
-  release ys.2 Prelude.List #1(_, rest.4)
+  release ys.2 core.Prelude.List #1(_, rest.4)
   tail call go(d.7, rest.4)
 ",
         )
@@ -542,7 +542,7 @@ fn a_moved_decref_source() {
 layout Stats { Stats(int, int) }
 fn bump(st.0: obj) -> obj {
   unpack st.0 Stats #0(n.1: int, k.2: int)
-  let m.3: int = extern \"Prelude.Num Int.+\"(n.1, 1)
+  let m.3: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
   let d.4: obj = con Stats #0(m.3, 0)
   decref st.0
   return d.4
@@ -552,7 +552,7 @@ fn bump(st.0: obj) -> obj {
     layout Stats { Stats(int, int) }
     fn bump(st.0: obj) -> obj {
       unpack st.0 Stats #0(n.1: int, k.2: int)
-      let m.3: int = extern \"Prelude.Num Int.+\"(n.1, 1)
+      let m.3: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
       let r.5: token = release st.0 Stats #0(_, _)
       let d.4: obj = con Stats #0(m.3, 0) reuse r.5 in place
       return d.4
@@ -645,7 +645,7 @@ fn a_decref_of_an_unboxed_box_becomes_a_marked_token() {
 layout Tok { Tok(int, float) }
 internal uniform from 0 fn bump(t.0: Tok{int, float}) -> Tok{int, float} {
   unpack t.0 Tok #0(n.1: int, x.2: float)
-  let m.3: int = extern \"Prelude.Num Int.+\"(n.1, 1)
+  let m.3: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
   let s.4: Tok{int, float} = con Tok #0(m.3, x.2)
   return s.4
 }
@@ -654,7 +654,7 @@ internal uniform from 0 fn bump(t.0: Tok{int, float}) -> Tok{int, float} {
     internal uniform from 0 fn bump(t.5: tobj) -> tobj {
       let (t.0.7: int, t.1.8: float) = unbox t.5 Tok
       let r.9: token = release unboxed t.5 Tok #0(_, _)
-      let m.3: int = extern "Prelude.Num Int.+"(t.0.7, 1)
+      let m.3: int = extern "core.Prelude.Num Int.+"(t.0.7, 1)
       let s.6: obj = con Tok #0(m.3, =t.1.8) reuse r.9 in place
       return s.6
     }

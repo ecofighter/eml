@@ -1,10 +1,10 @@
 -- テストの driver の `tls.localhost` は TLS を終端し、平文の端を待ち受けているリスナーに渡す。eml の server が平文で
--- 読み書きした行を、クライアントは `Std.Tls` で暗号にして送り、復号して読む (docs/spec/stdlib.md の「`Std.Tls`」)
-import Async (Async)
-import Async
-import Fs
-import Net
-import Tls
+-- 読み書きした行を、クライアントは `std.Tls` で暗号にして送り、復号して読む (docs/spec/stdlib.md の「`std.Tls`」)
+import std.Async (Async)
+import std.Async
+import std.Fs
+import std.Net
+import std.Tls
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =

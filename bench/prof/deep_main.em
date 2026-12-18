@@ -1,6 +1,6 @@
 -- bench/prof/deep.emと同じ繰り返しを、メインのworkerで動かす。メインのworkerはプロセスの最初のスレッドにあるので、
 -- 登録したスタックの下端がスタックの伸びに付いていくかを試す (docs/implementation/profiling.mdの「限り」)。
-import Async (Async)
+import std.Async (Async)
 
 depth : Int -> <Panic> Int
 depth n = if n == 0 then 0 else 1 + depth (n - 1)

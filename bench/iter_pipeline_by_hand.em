@@ -1,6 +1,6 @@
 -- `iter_pipeline.em` の各段を、ラムダを書き込んだ専用の `evens` / `squares` / `sum` にした手書きのプログラム。
-import Yield (Yield(..))
-import Iter (Iter)
+import std.Yield (Yield(..))
+import std.Iter (Iter)
 
 nums : Int -> Unit -> <Yield Int, Panic> Unit
 nums n () =

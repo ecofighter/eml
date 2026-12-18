@@ -1,7 +1,7 @@
--- `UnboxedArray.concat`は`Float`と`Int`の要素の配列を順につなぐ。入力は使い続けられる (docs/spec/stdlib.mdの「`Std.UnboxedArray`」)。
-import Array
-import Float
-import UnboxedArray
+-- `UnboxedArray.concat`は`Float`と`Int`の要素の配列を順につなぐ。入力は使い続けられる (docs/spec/stdlib.mdの「`std.UnboxedArray`」)。
+import std.Array
+import std.Float
+import std.UnboxedArray
 
 main : Unit -> <IO, Panic> Unit
 main () =

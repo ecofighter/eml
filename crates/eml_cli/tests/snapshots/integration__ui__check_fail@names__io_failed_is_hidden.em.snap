@@ -10,12 +10,12 @@ input_file: tests/ui/check-fail/names/io_failed_is_hidden.em
    │        ────┬────  
    │            ╰────── not found in this scope
 ───╯
-[E1001] Error: cannot find value `io_failed` in module `Prelude`
+[E1001] Error: cannot find value `io_failed` in modules `core.Prelude`, `std.Prelude`
    ╭─[ check-fail/names/io_failed_is_hidden.em:6:8 ]
    │
  6 │ g () = Prelude.io_failed NotFound "x"
    │        ────────┬────────  
-   │                ╰────────── not found in this module
+   │                ╰────────── not found in these modules
 ───╯
 [E1001] Error: cannot find effect operation `io_failed`
     ╭─[ check-fail/names/io_failed_is_hidden.em:11:11 ]

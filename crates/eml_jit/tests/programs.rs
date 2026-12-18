@@ -9,7 +9,7 @@ fn hello_prints_a_line() {
     let text = "\
 fn main() -> unit {
   let s.0: obj = const \"hello\"
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ";
@@ -21,12 +21,12 @@ fn a_call_returns_its_result_to_the_caller() {
     let text = "\
 fn main() -> unit {
   let n.0: int = call add(40, 2)
-  let s.1: obj = extern \"Prelude.Show Int.show\"(n.0)
-  let u.2: unit = extern Prelude.println(s.1)
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
+  let u.2: unit = extern std.Prelude.println(s.1)
   return u.2
 }
 fn add(a.0: int, b.1: int) -> int {
-  let c.2: int = extern \"Prelude.Num Int.+\"(a.0, b.1)
+  let c.2: int = extern \"core.Prelude.Num Int.+\"(a.0, b.1)
   return c.2
 }
 ";
@@ -37,9 +37,9 @@ fn add(a.0: int, b.1: int) -> int {
 fn an_int_wider_than_the_immediate_is_a_constant() {
     let text = "\
 fn main() -> unit {
-  let n.0: int = extern \"Prelude.Num Int.+\"(4611686018427387904, 1)
-  let s.1: obj = extern \"Prelude.Show Int.show\"(n.0)
-  let u.2: unit = extern Prelude.println(s.1)
+  let n.0: int = extern \"core.Prelude.Num Int.+\"(4611686018427387904, 1)
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
+  let u.2: unit = extern std.Prelude.println(s.1)
   return u.2
 }
 ";
@@ -54,7 +54,7 @@ fn main() -> unit {
   tail call say(s.0)
 }
 fn say(s.0: obj) -> unit {
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ";
@@ -65,7 +65,7 @@ fn say(s.0: obj) -> unit {
 fn an_entry_that_returns_an_object_does_not_leak() {
     let text = "\
 fn main() -> obj {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(7)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(7)
   return s.0
 }
 ";
@@ -76,10 +76,10 @@ fn main() -> obj {
 fn an_unused_call_result_does_not_overwrite_a_live_value() {
     let text = "\
 fn main() -> unit {
-  let k.0: int = extern \"Prelude.Num Int.+\"(1, 2)
+  let k.0: int = extern \"core.Prelude.Num Int.+\"(1, 2)
   let r.1: int = call one()
-  let s.2: obj = extern \"Prelude.Show Int.show\"(k.0)
-  let u.3: unit = extern Prelude.println(s.2)
+  let s.2: obj = extern \"core.Prelude.Show Int.show\"(k.0)
+  let u.3: unit = extern std.Prelude.println(s.2)
   return u.3
 }
 fn one() -> int {
@@ -93,13 +93,13 @@ fn one() -> int {
 fn swapped_block_arguments_arrive_swapped() {
     let text = "\
 fn main() -> unit {
-  let x.0: int = extern \"Prelude.Num Int.+\"(1, 0)
-  let y.1: int = extern \"Prelude.Num Int.+\"(2, 0)
+  let x.0: int = extern \"core.Prelude.Num Int.+\"(1, 0)
+  let y.1: int = extern \"core.Prelude.Num Int.+\"(2, 0)
   jump b1(y.1, x.0)
 b1(p.2: int, q.3: int):
-  let d.4: int = extern \"Prelude.Num Int.-\"(p.2, q.3)
-  let s.5: obj = extern \"Prelude.Show Int.show\"(d.4)
-  let u.6: unit = extern Prelude.println(s.5)
+  let d.4: int = extern \"core.Prelude.Num Int.-\"(p.2, q.3)
+  let s.5: obj = extern \"core.Prelude.Show Int.show\"(d.4)
+  let u.6: unit = extern std.Prelude.println(s.5)
   return u.6
 }
 ";
@@ -113,8 +113,8 @@ fn a_call_resumes_at_the_next_statement_of_its_block() {
     let text = "\
 fn main() -> unit {
   let r.0: int = call pick(1)
-  let s.1: obj = extern \"Prelude.Show Int.show\"(r.0)
-  let t.2: unit = extern Prelude.println(s.1)
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(r.0)
+  let t.2: unit = extern std.Prelude.println(s.1)
   return t.2
 }
 fn pick(n.0: int) -> int {
@@ -126,11 +126,11 @@ b1:
 b2:
   jump b3(0)
 b3(m.3: int):
-  let c.4: int = extern \"Prelude.Num Int.+\"(m.3, n.0)
+  let c.4: int = extern \"core.Prelude.Num Int.+\"(m.3, n.0)
   return c.4
 }
 fn double(x.0: int) -> int {
-  let y.1: int = extern \"Prelude.Num Int.+\"(x.0, x.0)
+  let y.1: int = extern \"core.Prelude.Num Int.+\"(x.0, x.0)
   return y.1
 }
 ";
@@ -171,8 +171,8 @@ b2:
   let p.7: obj = con F #0(g.6)
   unpack p.7 I #0(n.8: int)
   decref p.7
-  let s.9: obj = extern \"Prelude.Show Int.show\"(n.8)
-  let o.10: unit = extern Prelude.println(s.9)
+  let s.9: obj = extern \"core.Prelude.Show Int.show\"(n.8)
+  let o.10: unit = extern std.Prelude.println(s.9)
   return o.10
 }}
 "
@@ -203,14 +203,14 @@ fn main() -> unit {{
   let r.10: obj = con F2 #0(0.0, -0.0)
   unpack r.10 I2 #0(j.11: int, k.12: int)
   decref r.10
-  let s.13: obj = extern \"Prelude.Show Int.show\"(m.8)
-  let o.14: unit = extern Prelude.println(s.13)
-  let s.15: obj = extern \"Prelude.Show Int.show\"(n.9)
-  let o.16: unit = extern Prelude.println(s.15)
-  let s.17: obj = extern \"Prelude.Show Int.show\"(j.11)
-  let o.18: unit = extern Prelude.println(s.17)
-  let s.19: obj = extern \"Prelude.Show Int.show\"(k.12)
-  let o.20: unit = extern Prelude.println(s.19)
+  let s.13: obj = extern \"core.Prelude.Show Int.show\"(m.8)
+  let o.14: unit = extern std.Prelude.println(s.13)
+  let s.15: obj = extern \"core.Prelude.Show Int.show\"(n.9)
+  let o.16: unit = extern std.Prelude.println(s.15)
+  let s.17: obj = extern \"core.Prelude.Show Int.show\"(j.11)
+  let o.18: unit = extern std.Prelude.println(s.17)
+  let s.19: obj = extern \"core.Prelude.Show Int.show\"(k.12)
+  let o.20: unit = extern std.Prelude.println(s.19)
   return o.20
 }}
 "
@@ -223,13 +223,13 @@ fn main() -> unit {{
 /// 配列を後で使うプログラムと使わないプログラムの`allocations`の差はちょうど1になる。
 #[test]
 fn thaw_copies_only_shared_arrays() {
-    let unique = "import Array\nimport MutArray\nmain : Unit -> <IO, Panic> Unit
+    let unique = "import std.Array\nimport std.MutArray\nmain : Unit -> <IO, Panic> Unit
 main () =
   let a = Array.make 3 0
   let n = Array.length (MutArray.freeze (Array.thaw a))
   println (show (n + 0))
 ";
-    let shared = "import Array\nimport MutArray\nmain : Unit -> <IO, Panic> Unit
+    let shared = "import std.Array\nimport std.MutArray\nmain : Unit -> <IO, Panic> Unit
 main () =
   let a = Array.make 3 0
   let n = Array.length (MutArray.freeze (Array.thaw a))
@@ -254,9 +254,9 @@ mod fatal {
     fn a_division_by_zero_carries_the_position_of_the_extern() {
         let text = "\
 fn main() -> unit {
-  let n.0: int = extern \"Prelude.Div Int./\"(1, 0) @\"main.em\":2:3
-  let s.1: obj = extern \"Prelude.Show Int.show\"(n.0)
-  let u.2: unit = extern Prelude.println(s.1)
+  let n.0: int = extern \"core.Prelude.Div Int./\"(1, 0) @\"main.em\":2:3
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
+  let u.2: unit = extern std.Prelude.println(s.1)
   return u.2
 }
 ";
@@ -282,10 +282,10 @@ fn main() -> unit {
         let text = "\
 fn main() -> unit {
   let s.0: obj = const \"before\"
-  let u.1: unit = extern Prelude.println(s.0)
-  let n.2: int = extern \"Prelude.Div Int.%\"(1, 0)
-  let t.3: obj = extern \"Prelude.Show Int.show\"(n.2)
-  let v.4: unit = extern Prelude.println(t.3)
+  let u.1: unit = extern std.Prelude.println(s.0)
+  let n.2: int = extern \"core.Prelude.Div Int.%\"(1, 0)
+  let t.3: obj = extern \"core.Prelude.Show Int.show\"(n.2)
+  let v.4: unit = extern std.Prelude.println(t.3)
   return v.4
 }
 ";
@@ -303,9 +303,9 @@ fn main() -> unit {
         // 終わり」)
         let text = "\
 fn main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(1)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
   decref s.0
-  let t.1: unit = extern Prelude.println(s.0) @\"main.em\":2:3
+  let t.1: unit = extern std.Prelude.println(s.0) @\"main.em\":2:3
   return t.1
 }
 ";

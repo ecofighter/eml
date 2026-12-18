@@ -1,5 +1,5 @@
 -- E3006: a guard performs a `multi` operation while a linear value waits for a later arm.
-import FileIn
+import std.FileIn
 
 effect Choose where
   multi choose : Unit -> Bool

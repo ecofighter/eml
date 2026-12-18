@@ -1,4 +1,4 @@
-import Float
+import std.Float
 
 main : Unit -> <IO, Panic> Unit
 main () =

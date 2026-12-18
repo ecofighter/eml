@@ -1,5 +1,5 @@
 -- A destructuring `let` takes a linear field out of a record, so the file can be closed.
-import FileIn
+import std.FileIn
 
 data Job =
   | Job { name : String, log : FileIn.FileIn }

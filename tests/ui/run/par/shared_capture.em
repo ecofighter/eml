@@ -2,7 +2,7 @@
 -- 閉包から届く物体に共有の印を付ける (docs/spec/scheduler.mdの「`par`のforkとjoin」)。印を付けないと、右の子の
 -- `dup`を検査モードが`WrongOwner`で断る。左の子は`spin 8192`で`BEAT`回より多い入口を数えるので、右の子は左が戻る前に
 -- 昇格する (docs/spec/native.mdの「時計」)。
-import Std.Par
+import std.Par
 
 data Scale = | Scale { factor : Int, offset : Int }
 

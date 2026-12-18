@@ -1,8 +1,8 @@
 -- 名前を解決した中間表現。`Resolve`が作り、推論と解く側が読む (docs/implementation/benchmarks.mdの「小さなコンパイラ」)。
 -- 名前はどれも型に置き換えてあるので、推論は大域の表を引かずに関数を1つずつ検査できる
 import Syntax (Pos(..), Diag(..))
-import List
-import String
+import std.List
+import std.String
 
 -- `TVar k`は推論の変数で、関数の局所`k`の型でもある。矢印は2引数の`TCon "->"`である。小文字の名前の`TCon`は型変数で、
 -- 大文字の型の名前とはぶつからない。関数のシグネチャの中ではrigidで、大域の関数とコンストラクタの型の中では使うたびに具体化する

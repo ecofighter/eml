@@ -27,7 +27,7 @@
 | 9 | 効果 | C の呼び出しは `pure` でなければ `<IO>` を持つ。範囲を確かめる引数かハンドルの結果を持つ行は `<Panic>` を持ち、中断を始めうる行 (`faults`) になる。`MutUnboxedArray` を貸す行は書き込む行 (`writes`) で、使われなくても消さない |
 | 10 | 長く走る呼び出し | `blocking` は型に `<IO, Async>` を要し、ブロックする呼び出しのプールへの受け付けと待ちと取り出しに下ろす |
 | 11 | Cの関数の呼び出し | ネイティブのコードは`eml_native::bridge::c_signature`の署名でCの関数を直に呼ぶ。`blocking`の仕事は、`eml_native`がCの型の並びごとに作る橋渡しの関数をプールのスレッドから呼ぶ。実行系は読み込みの前につないだ`Linked`の値を受け取る。libffiは使わない ([ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」) |
-| 12 | 拡張 | GUIは、Qt 6 (Linux)、Windows App SDK 2のWinUI 3 (Windows 11)、AppKit (macOS) を包むRustのtoolkitのcrate `eml_gui`である。ウィジェットはtoolkitのもので、`Send`でなく、メインのworkerの上でだけ触れる。toolkitの行は普通のexternの表の行で、腕は`eml_runtime`の`gui.rs`にあり、`Std.Tls`と同じくcfgのfeatureで切り替える |
+| 12 | 拡張 | GUIは、Qt 6 (Linux)、Windows App SDK 2のWinUI 3 (Windows 11)、AppKit (macOS) を包むRustのtoolkitのcrate `eml_gui`である。ウィジェットはtoolkitのもので、`Send`でなく、メインのworkerの上でだけ触れる。toolkitの行は普通のexternの表の行で、腕は`eml_runtime`の`gui.rs`にあり、`std.Tls`と同じくcfgのfeatureで切り替える |
 | 13 | GUIのスレッド | toolkitのイベントループは、runの間ずっと、メインのworkerの1回の`Park::wait`の中で回る ([マルチコア対応の設計](multicore.md)の「スレッドとworker」)。開くのはゲートのセルを通した2段で、toolkitの呼び出しはどれもネイティブのループの中で動く。ループは`Pending::io()` (epollかkqueueのfd) を通してメインのworkerのI/Oのdriverでも待つ。源がない所 (Windows) では、操作が保留の間は1回の待ちを10 msまでにする。ループは時計もデッドロックの判定も受け持たない。GUIを求めるか開いている間は判定を控え、worker 0はイベントごとでなくGUIの期間ごとに1回起きる。`eml_io`はどのtoolkitも参照しない。GUIのタスクとその子はそのスレッドから動かず、エフェクトを持つ仕事は`Async.start_off_main`でその外へ出す |
 
 ## `extern "C"` の宣言
@@ -82,7 +82,7 @@ matmul n a b =
 ## 長く走る呼び出し
 
 - 属性のない `extern "C"` の呼び出しは、タスクの worker のスレッドの上でその場で動き、終わるまで worker を持ち続ける。BLAS のように CPU で計算する呼び出しは、`blocking` にしない
-- `blocking` の行は型に `<IO, Async>` を要する。行が違えば E2023 になる。この行の呼び出しは、translate が4つの文に下ろす。`submit` が C の関数を包んだ仕事をプールに載せて記録の番号を返し、`Std.Async.io_wait` が完了まで待ち、`unpack` が待ちの結果を開き、`take` が結果を取り出す。待つ間、ほかのタスクが同じ worker で動く。下ろし方と命令は [ネイティブの実行系](../spec/native.md) の「`blocking` の呼び出し」にある
+- `blocking` の行は型に `<IO, Async>` を要する。行が違えば E2023 になる。この行の呼び出しは、translate が4つの文に下ろす。`submit` が C の関数を包んだ仕事をプールに載せて記録の番号を返し、`std.Async.io_wait` が完了まで待ち、`unpack` が待ちの結果を開き、`take` が結果を取り出す。待つ間、ほかのタスクが同じ worker で動く。下ろし方と命令は [ネイティブの実行系](../spec/native.md) の「`blocking` の呼び出し」にある
 - プールのスレッドは、emlの`Ctx`にもRCにも触れず、ヒープで確保もしない。仕事のclosureが持つのは、`CCall`と`u64`のslotと、小さい引数の写しと、大きい引数のページの留めで、橋渡しの関数を呼び、答えを入れるRustの箱を返す。橋渡しの関数は`Ctx`もヒープの配置も参照しない ([ネイティブの実行系](../spec/native.md)の「橋渡しの関数」)
   - 仕事の記録は、ヒープの語を持たない。引数の物体は、受け付けから取り出しまで生きた変数のままで、待つタスクの継続が数えた参照を持つ。エンジンがその継続を`decref`で放すのは、完了の後の取り出しだけである。静止は仕事を見捨てうる。見捨てるのは止まったrunと`exit`のrunで、継続をヒープに触れずに落とし、そのヒープを回復するか、まるごと落とす。うまく終わったrunは待つタスクを残さないので、仕事を見捨てない。空けることとヒープを落とすことはペイロードに書かない。貸した大きい引数のページは留めてあるので、Cが戻るまで返らない ([ネイティブの実行系](../spec/native.md)の「`blocking`の呼び出し」)
   - 受け付けの行はCの引数をすべて借り、記録の番号を返す。取り出しの行が、`Lin`の引数を結果の組で返す。その場で動く呼び出しと同じ、`Lin`の引数を借りて組で返す規則である
@@ -92,7 +92,7 @@ matmul n a b =
   - `blocking`の呼び出しは、大きい物体のページ (128語を超える物体) にある配列と文字列の引数を、ページを留めて受け取る。小さい引数は写しを受け取り、取り出しが書き換えうる配列の写しを書き戻す。写すのは引数ごとに128語までである。プールのスレッドが届くヒープの記憶は、Cの呼び出しの中の貸した範囲だけである ([オブジェクトモデル](../spec/object-model.md)の「`unsafe`の核」のT16と「ページの留め」)
 - プールは driver ごとに 32 本で、`blocking` の呼び出しが同時に使えるのは 24 本までである。残りはファイルの仕事のために空けておく。超えた呼び出しは driver の中の列で順に待つ
 - runを止める終わり (`exit`、Ctrl-C、致命的な誤りなど) は、driverを静止させる。静止は`blocking`の仕事をrunごとに1つの1秒の予算まで待ち、残りを見捨てる。見捨ててもヒープには触れず、貸した大きい引数のページは留めてあるので、ヒープを放してもCが戻るまで返らない。runはいつもどおり回復して`exit`の終了コードを返す。スコープの失敗による取り消しはrunを止めず、予算は効かない。取り消した呼び出しの完了を待つ ([I/O](../spec/io.md)の「時計とdriver」)
-- std の今の同期の行 (`FileIn`、`Stdin`、`Proc` など) には `blocking` を付けない。非同期のファイルとパイプは I/O の driver の上の `Std.Stream` と `Std.Exec` で書く ([標準ライブラリ](../spec/stdlib.md) の「`Std.Stream`」と「`Std.Exec`」)
+- std の今の同期の行 (`FileIn`、`Stdin`、`Proc` など) には `blocking` を付けない。非同期のファイルとパイプは I/O の driver の上の `std.Stream` と `std.Exec` で書く ([標準ライブラリ](../spec/stdlib.md) の「`std.Stream`」と「`std.Exec`」)
 - BLAS のスレッドのプールには仕組みを足さず、助言だけを書く。eml は環境変数を設定しない。環境変数はライブラリを読み込む前に要り、`eml run` はプロセスの環境を持たないためである。複数の eml の worker を使うプログラムは、始めに同じ FFI で `openblas_set_num_threads(1)` か `mkl_set_num_threads(1)` を呼ぶ。Accelerate は GCD を使い、設定のインターフェースがないので触らない
 
 ## データの配置
@@ -101,7 +101,7 @@ matmul n a b =
 - C との受け渡しは Repr で型を決めた 64 ビットの語のスカラー、文字列、バイト列、生の要素の配列、`Foreign` で行う。長さの語の後に連続した中身を置く物体 (`String`、`Bytes`、生の要素の配列) は、中身の先頭をそのまま渡せる
 - `eml_heap`は本体へのポインタを、検証したaccessor (`Heap::unboxed_ptr`、`Heap::unboxed_ptr_mut`、`Heap::text_payload`) でだけ出す。Cにポインタを貸している間の約束は信頼の行T16である。ヒープのポインタを貸すのは、同期の呼び出しと、大きい物体のページにある引数を留めて貸す`blocking`の呼び出しである ([オブジェクトモデル](../spec/object-model.md)の「`unsafe` の核」)
 - Cranelift にとって今の配置は障害にならない。オフセットは配置ごとに決まった定数で、生の葉はそのまま `i64` か `f64` になる。C と食い違うヘッダ、参照を前に寄せるフィールドの順、1語のフィールド、一様な位置のタグ付きの `Int` と箱の `Float`、構造体にメモリの形がないことは、どれも配置を型の具体化から独立させるためのものである
-- `Array a` の物体の形は要素の型によらない。要素の型で形を変える `Array a` は、一様なコードのすべての読み書きに種類の確かめが要るので採らない。要素を生で並べる配列は、別の型 `UnboxedArray a` と別の種類 `Raw` にしてある ([標準ライブラリ](../spec/stdlib.md) の「`Std.UnboxedArray`」、[オブジェクトモデル](../spec/object-model.md) の「配列」)。一様な位置の箱がネイティブでホットパスに目立つときに見直す
+- `Array a` の物体の形は要素の型によらない。要素の型で形を変える `Array a` は、一様なコードのすべての読み書きに種類の確かめが要るので採らない。要素を生で並べる配列は、別の型 `UnboxedArray a` と別の種類 `Raw` にしてある ([標準ライブラリ](../spec/stdlib.md) の「`std.UnboxedArray`」、[オブジェクトモデル](../spec/object-model.md) の「配列」)。一様な位置の箱がネイティブでホットパスに目立つときに見直す
 
 ## C のハンドル
 
@@ -111,19 +111,19 @@ matmul n a b =
 
 ## 拡張
 
-- CのAPIを持たないライブラリ (今は`Std.Gui`) は、`eml_runtime`がcfgのfeatureを通して組み込むRustのcrateで、`Std.Tls`と同じ形である。`eml_runtime`の`gui.rs`が、toolkitの行の腕、GUIの`Park`、回収を持ち、ゲートのセルには`eml_runtime`の`Gate`の操作を通して触れる。featureを外した処理系もそのモジュールを持ち、`Ui`の型は値を持たず、`Gui.run`は種類`NotAvailable`のIOの失敗になる ([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」)
+- CのAPIを持たないライブラリ (今は`std.Gui`) は、`eml_runtime`がcfgのfeatureを通して組み込むRustのcrateで、`std.Tls`と同じ形である。`eml_runtime`の`gui.rs`が、toolkitの行の腕、GUIの`Park`、回収を持ち、ゲートのセルには`eml_runtime`の`Gate`の操作を通して触れる。featureを外した処理系もそのモジュールを持ち、`Ui`の型は値を持たず、`Gui.run`は種類`NotAvailable`のIOの失敗になる ([標準ライブラリ](../spec/stdlib.md)の「`std.Gui`」)
 - 行は普通の`eml_extern`の表の行で、Repr、Kind、純粋さ、借用、`Extern`の場合をそれぞれ持つ。そのため、型検査、LIR、コード生成のABI、表とstdを結ぶテストは変わらない
 - `eml_runtime`のfeature `gui`は、stubのbackendだけを持つ`eml_gui`を足し、`gui-native`はネイティブのbackendを足す。`eml_cli`は`gui`を既定のfeatureに入れ、`gui-native`は入れないので、既定のビルドはどのtoolkitの開発用のファイルも要らない ([コンパイラの構成](../implementation/architecture.md)の「外部 crate」)
-- `eml_heap`に`Plugin`のtraitは置かない。実行系をemlに移した後は、CのAPIを持つライブラリは、上の「低い層の機能」で`Std`の外のemlのパッケージとして包む
-- AOTがリンクする実行系の静的ライブラリは、選び方の規則が決める1つの変種だけである。`gui`の軸はビルドのプロファイルが、`tls`の軸はモジュールのグラフに`Std.Tls`が (直接か`Std.Http`を通して) あるかが決める。プラグインは自分のコードを`gui`のプロファイルの変種に足すか、新しいプロファイルになり、後から足すライブラリにはならない ([ネイティブ化の設計](native.md)の「AOT と配布」)
+- `eml_heap`に`Plugin`のtraitは置かない。実行系をemlに移した後は、CのAPIを持つライブラリは、上の「低い層の機能」でパッケージ`std`の外のemlのパッケージとして包む
+- AOTがリンクする実行系の静的ライブラリは、選び方の規則が決める1つの変種だけである。`gui`の軸はビルドのプロファイルが、`tls`の軸はモジュールのグラフに`std.Tls`が (直接か`std.Http`を通して) あるかが決める。プラグインは自分のコードを`gui`のプロファイルの変種に足すか、新しいプロファイルになり、後から足すライブラリにはならない ([ネイティブ化の設計](native.md)の「AOT と配布」)
 
 ## GUI
 
 ```haskell
-import Async (Async)
-import Async
-import Gui (Gui(..), Track(..), Align(..), Cell(..))
-import Gui
+import std.Async (Async)
+import std.Async
+import std.Gui (Gui(..), Track(..), Align(..), Cell(..))
+import std.Gui
 
 data Msg =
   | Inc
@@ -154,9 +154,9 @@ main () = Gui.run counter
 
 - toolkitはRustのcrate `crates/eml_gui`である。ウィジェットはOSのtoolkitのもので、LinuxではQt 6、Windows 11ではWindows App SDK 2のWinUI 3、macOS 26ではAppKitを使う。汎用の層 (`Toolkit`、Taffyの配置、`EventQueue`) が、backendごとに実装する2つのtrait `Widgets`と`EventLoop`の上にある。呼び分けは動的で、stubとネイティブのbackendが1つのバイナリに同居する ([コンパイラの構成](../implementation/architecture.md)の「`eml_gui`の内部」)
 - ウィジェットは、3つのtoolkitに共通のものだけにする。新しいウィジェットは、3つのtoolkitのどれにも同じ性質とイベントを持つネイティブのクラスがあり、振る舞いを真似なくてよいものに限る。足すときは、`Kind`、stub、3つのbackend、`std/Gui.em`、UIテストを一度に変える。そうでないものは、emlで組み合わせて書くか、待つ
-- 配置は、TaffyがRustの中で置くgridで、置き方は自動だけである。葉の大きさはtoolkitが測る。数値はすべて論理pxで、座標、大きさ、DPIの値はemlに渡らない ([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」)
+- 配置は、TaffyがRustの中で置くgridで、置き方は自動だけである。葉の大きさはtoolkitが測る。数値はすべて論理pxで、座標、大きさ、DPIの値はemlに渡らない ([標準ライブラリ](../spec/stdlib.md)の「`std.Gui`」)
 - APIはエフェクトを使う。プログラムはhandler `Gui.run`の下で直接の形でUIを1回だけ組み、ハンドルを通してウィジェットを変え、`Gui.wait`でメッセージを取り出す。メッセージはウィジェットを作るときに結び付けるので、プログラムはハンドルを比べない。handlerの節はどれも`k`をちょうど1回再開するので、1回だけ再開するdeep handlerに合う。差分は取らない。宣言的な層は、この原始的な操作の上に載せられる ([ロードマップ](roadmap.md)の「GUI」)
-- externの行は原始的な操作ごとに1つで、命令の列 (command buffer) は置かない。ウィジェットの木、配置、イベントの列はRustにあり、emlはidと、idからhandlerへの表を持つ。性質の書き換えはその場で効き、`wait`が自然なflushの地点になる。1つのイベントで境目を越えるのは`Int`と多くても1つの`String`だけで、送ったメッセージは`Std.Chan`を通る
+- externの行は原始的な操作ごとに1つで、命令の列 (command buffer) は置かない。ウィジェットの木、配置、イベントの列はRustにあり、emlはidと、idからhandlerへの表を持つ。性質の書き換えはその場で効き、`wait`が自然なflushの地点になる。1つのイベントで境目を越えるのは`Int`と多くても1つの`String`だけで、送ったメッセージは`std.Chan`を通る
 - GUIはプロセスのメインスレッド、つまりメインのworker ([マルチコア対応の設計](multicore.md)の「スレッドとworker」) で動く。`Gui.run`は`Async.run_on_main`でアプリケーションを固定したタスクにする。固定したタスクが始めるタスクも固定するので、エフェクトを持つ裏の仕事は`Async.start_off_main`か`Async.spawn_off_main`で、純粋な仕事は`compute`でメインのworkerの外へ出す。結果は`Gui.post`でGUIのタスクへ送る
 - プロセスに置くイベントループは1つで、runの間ずっと、メインのworkerの1回の`Park::wait`の中で回る ([ネイティブの実行系](../spec/native.md)の「GUIのPark」)。WinUIは自分でポンプ (`Application::Start`) を持ち、XAMLのものをその中でしか作らない。そのため、ループはイベントごとに戻れず、ループが始まる前にはtoolkitに触れられない。そこで開くのを2段にする。タスクはゲートで待ち、`Park`がbackendを作ってループに入り、ループの最初の段がゲートに知らせ、タスクはループの中からウィンドウを組む。どのbackendも同じ形を使う
 - toolkitのコールバックは列に積むだけである。ループは`Pending::run`を呼び、それは動ける固定したタスクがなくなるまで動かす。モーダルなループの規則は次のとおりである。`Park`の中で入ったモーダルなループの間は、ループの源が`step`を呼び続けるのでemlが動き続ける。externから入ったモーダルなループは、externが戻るまでemlを止める。割り込みは、書く側がすべてのworkerの止める語にビットを立て、監視のスレッドがすべてのworkerを起こすので、wakerを通してイベントループで待つメインのworkerにも届く
@@ -168,11 +168,11 @@ main () = Gui.run counter
 
 TLS、GUI、実行系の核をemlで書くための機能である。層と`Unsafe`の規則と基準は[セルフホストの設計](selfhost.md)の「層とFFIの規則」に、入れる順は[ロードマップ](roadmap.md)の「段の列」にある。
 
-- 信頼の形: `Std.Unsafe`は、操作を持たない`extern`のエフェクト`Unsafe`と、`trust : (once Unit -> <Unsafe | e> a) -> <e> a`を宣言する。`Unsafe`は処理できないラベルで、`handle`で名指せず、rowが`Unsafe`を失うのは`trust`の結果の型だけである。`trust`は中身の動的な範囲の基本操作の約束を負うので、その約束は、rowが許すどの道 (戻らない、遅れて再開する、何度も再開する) でも成り立たなければならない。stdの`trust`の中身の行はyieldしない。translateは`trust f`を`f ()`に置き換える
+- 信頼の形: `std.Unsafe`は、操作を持たない`extern`のエフェクト`Unsafe`と、`trust : (once Unit -> <Unsafe | e> a) -> <e> a`を宣言する。`Unsafe`は処理できないラベルで、`handle`で名指せず、rowが`Unsafe`を失うのは`trust`の結果の型だけである。`trust`は中身の動的な範囲の基本操作の約束を負うので、その約束は、rowが許すどの道 (戻らない、遅れて再開する、何度も再開する) でも成り立たなければならない。stdの`trust`の中身の行はyieldしない。translateは`trust f`を`f ()`に置き換える
 - 値: `Ptr t`と`CFn sig`は`Int`のReprを持つ`Unr`のexternの型である。`null`、`offset`、`diff`、比べ、`to_int`、`of_int`、`cast`は安全で、`CFn`を呼ぶことと、スカラーの`peek`と`poke`は`Unsafe`である。`char`、`long`、`wchar_t`は受けない
 - `ByteBuf`: `Bytes`の物体の形の上の、`Lin`の伸びるバイトの列である。`push`、`put_u8`から`put_u64_le`まで、範囲を確かめる`patch`、O(1)の`freeze`を持つ。`fill`は確保した空きをCに貸して、返した数だけを確定し、`Unsafe`である
 - 幅と`errno`: 型の対応に`int8_t`から`uint64_t`までと`Float as float`を足す。8ビットと16ビットの引数は呼ぶ側が広げ、コールバックは受けた狭い引数を自分で広げる。属性`errno` (Windowsでは`lasterror`) は、呼び出しの直前に値を消し、呼び出しの直後の最初の操作で読み、結果の組に足す
-- 配置、静的な変数、`CBox`、貸し: `extern "C" struct`でCの配置を宣言し、`CBox`がCのメモリの中の構造体を持つ。`extern "C" static`でデータの記号を読む。貸す閉包は`once`の矢印で、行は閉じていて{IO, Panic, Unsafe}に含まれる。`blocking`の行は`CBox`を受け、`Ptr`、`CFn`、`calls_back`を断る。`Std.Ffi`の`with_cstring` (途中のNULは`Panic`)、`of_cstring`、`with_utf16`、`of_utf16`、`with_temp`、`with_array`はemlで書く
+- 配置、静的な変数、`CBox`、貸し: `extern "C" struct`でCの配置を宣言し、`CBox`がCのメモリの中の構造体を持つ。`extern "C" static`でデータの記号を読む。貸す閉包は`once`の矢印で、行は閉じていて{IO, Panic, Unsafe}に含まれる。`blocking`の行は`CBox`を受け、`Ptr`、`CFn`、`calls_back`を断る。`std.Ffi`の`with_cstring` (途中のNULは`Panic`)、`of_cstring`、`with_utf16`、`of_utf16`、`with_temp`、`with_array`はemlで書く
 - 値渡しの構造体: 対象のABIごとに、署名の全体を受ける分け方の関数を1つ持つ。Win64は大きさが1、2、4、8ならスカラー、ほかは写しへのポインタである。AAPCS64はHFAとHVAを浮動小数のスカラーに、16バイト以下を整数のスカラーに分け、残りのレジスタに入らない構造体は全体をスタックに置く。SysV x86_64のMEMORYの種類と入らない構造体は、スタックに値で置き、それにはコード生成器の基本操作が要る。最初の使い手 (Appleのarm64のAppKit、Win64のWinUI) はそれを要らない
 - コールバックと根: `extern "C" export`は、トップレベルの関数とCのABIのトランポリンを定義する。Cの行の属性`calls_back`は、呼び出しの間だけworkerの窓を開ける。トランポリンは、入れ子のエントリ (`Ctx`の欄を保存して戻し、窓を閉じ、forkを封じる) でemlに入り、窓が開いていない、輪が空でない、yieldの途中のときは、どのビルドでも決まった文で止まる。コールバックの中の`Panic`、IOの失敗、`exit`は窓の記録に入り、Cが戻った後に呼んだ所で起こし直す。`Root a`は、runごとの自分の表を持つ`Lin`のハンドルで、古い語、ほかのworkerの語、空の語を`Panic`にする。貸す窓の中で入れ子のemlが動いても、貸した物体はC呼び出しの下で止まったフレームが持つ参照で生き続ける ([オブジェクトモデル](../spec/object-model.md)の「`unsafe`の核」のT16は、コールバックを入れるときに書き直す)
 - 裸の関数: `extern "C" bare`は`Ctx`を持たない関数で、スカラーのReprだけを扱い、確保、RC、安全点、raiseを持たず、行は{IO, Unsafe}に含まれ、桁あふれはtrapになる。`Ptr`の上の順序付きのatomic、`fence`、`spin_hint`、`trap`を持つ。`Notifier`は作るときに確保する固定の大きさのロックフリーの輪と`Doorbell`で、`post`はどのスレッドからも、シグナルのハンドラからも呼べ、輪が満ちていれば偽を返す
@@ -180,7 +180,7 @@ TLS、GUI、実行系の核をemlで書くための機能である。層と`Unsa
 
 ## TLSとGUIをemlで書く形
 
-- TLS: プロトコルの状態機械、鍵の予定の組み立て、レコードの層、信頼できない入力 (DER、X.509、PEM) の解析は、安全なemlで書く。暗号の基本操作と秘密の比較は、aws-lcのlibcryptoから取る。秘密 (トラフィックの秘密、HKDFの出力、ECDHEの結果) はCのメモリにだけ置き、emlは不透明なハンドル`Secret`だけを持つ。Cが埋める公開のバイト列は`ByteBuf.fill`で受け、OSの検証器はCのメモリの中の構造体と`blocking`の呼び出しで呼ぶ。Linuxの道の検証はwebpkiを移す。今の`Std.Tls`はrustls-platform-verifierを使うので、macOSの`eml`はSecurity.frameworkとCoreFoundationをリンクする。`Std.Tls`を使わないプログラムでも、`eml run`は起動で約1180万命令多くかかり、peak RSSは3〜5 MB増える (Apple M5のmacOSで、`/usr/bin/time -l`の`instructions retired`と最大の常駐メモリを測った。コミットの記録はない)。フレームワークを読み込むことが原因かは確かめていない。emlで書くときに、この起動の費用も扱う
+- TLS: プロトコルの状態機械、鍵の予定の組み立て、レコードの層、信頼できない入力 (DER、X.509、PEM) の解析は、安全なemlで書く。暗号の基本操作と秘密の比較は、aws-lcのlibcryptoから取る。秘密 (トラフィックの秘密、HKDFの出力、ECDHEの結果) はCのメモリにだけ置き、emlは不透明なハンドル`Secret`だけを持つ。Cが埋める公開のバイト列は`ByteBuf.fill`で受け、OSの検証器はCのメモリの中の構造体と`blocking`の呼び出しで呼ぶ。Linuxの道の検証はwebpkiを移す。今の`std.Tls`はrustls-platform-verifierを使うので、macOSの`eml`はSecurity.frameworkとCoreFoundationをリンクする。`std.Tls`を使わないプログラムでも、`eml run`は起動で約1180万命令多くかかり、peak RSSは3〜5 MB増える (Apple M5のmacOSで、`/usr/bin/time -l`の`instructions retired`と最大の常駐メモリを測った。コミットの記録はない)。フレームワークを読み込むことが原因かは確かめていない。emlで書くときに、この起動の費用も扱う
 - GUI: ウィジェットの木、gridの配置、イベントの受け箱、ホストの文脈はどのbackendにも共通で、emlで書く。Qt 6は手で書いたCのshimを通し、AppKitは値渡しの構造体 (`NSRect`など) とコールバック (IMP) を使い、WinUI 3は裸の関数 (vtableの呼び出し) と、`.winmd`から呼び出しを生成する道具を使う
 
 ## 却下した案

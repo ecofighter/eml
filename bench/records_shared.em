@@ -1,4 +1,4 @@
-import Std.String as String
+import std.String as String
 -- 共有のレコードを更新する。`replicate`が同じレコードを何度も並べるので、`update`に届く値は静的には最後の使いで、
 -- 実行時には共有である。読んで消費する上書きのフィールド (`items`)、読まない上書きのフィールド (`log`)、残すフィールド
 -- (`name`) を持つ

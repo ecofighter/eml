@@ -1,6 +1,6 @@
 -- 注文のレコードを、ラムダを渡した `List.filter` / `List.map` / `List.fold` で集計する。
 -- 既知の閉包への特殊化が、`orders_by_hand.em` に近づける対象である。
-import Std.List
+import std.List
 
 data Order = | Order { id : Int, qty : Int, price : Int }
 

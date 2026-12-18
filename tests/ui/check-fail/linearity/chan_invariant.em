@@ -1,7 +1,7 @@
 -- E3002: `Chan` の型引数は両方向なので、`once` の関数を送った channel から受け取った値も `once` で、2回は呼べない (docs/spec/types.md の「Kind」)
-import Async (Async)
-import Chan
-import MutArray
+import std.Async (Async)
+import std.Chan
+import std.MutArray
 
 mk : Unit -> <IO> Chan.Chan (Unit -> <IO> Unit)
 mk () = Chan.new 1

@@ -1,4 +1,4 @@
-//! `Std.Chan`の待ちと起こし、予算、runの終わりの後始末のテスト (docs/spec/tasks.mdの「channel」)。どの順で起こすかと
+//! `std.Chan`の待ちと起こし、予算、runの終わりの後始末のテスト (docs/spec/tasks.mdの「channel」)。どの順で起こすかと
 //! `RunStats`の数はスケジュールで変わるので、逐次の方針 (`RunConfig::new(Clock::virtual_time())`と`run_stats`) でだけ固定する。終わりの
 //! 「workerをまたぐchannel」のテストは、workerを2つ以上持てるrunで、出力と置いたタスクの数だけを確かめる。補助は
 //! `common::native`にある (docs/implementation/testing.mdの「ネイティブのコードの検証」)。JITしたコードを動かすので、
@@ -30,9 +30,9 @@ fn run_both(src: &str) -> String {
 #[test]
 fn send_waits_for_room_and_recv_waits_for_items() {
     let src = "\
-import Async (Async)
-import Async
-import Chan
+import std.Async (Async)
+import std.Async
+import std.Chan
 produce : Int -> Chan.Chan Int -> <IO, Panic, Async> Unit
 produce n c =
   if n > 3 then Chan.close c
@@ -69,8 +69,8 @@ main () =
 #[test]
 fn waiting_senders_are_woken_in_order() {
     let src = "\
-import Async
-import Chan
+import std.Async
+import std.Chan
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let c = Chan.new 0
@@ -88,8 +88,8 @@ main () =
 #[test]
 fn waiting_receivers_are_woken_in_order() {
     let src = "\
-import Async
-import Chan
+import std.Async
+import std.Chan
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let c = Chan.new 0
@@ -108,8 +108,8 @@ main () =
 #[test]
 fn close_wakes_every_waiter() {
     let src = "\
-import Async
-import Chan
+import std.Async
+import std.Chan
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let c : Chan.Chan Int = Chan.new 0
@@ -135,9 +135,9 @@ main () =
 #[test]
 fn a_cancelled_waiting_sender_leaves_the_queue_and_frees_its_value() {
     let src = "\
-import Async
-import Chan
-import MutArray
+import std.Async
+import std.Chan
+import std.MutArray
 text : Option (MutArray Int) -> String
 text r =
   match r with
@@ -166,12 +166,12 @@ main () =
 }
 
 /// 起こされた受け手より先に、速い道の受け手が品物を取ることがある。起こされた受け手はやり直しで空のchannelを見て
-/// 待ち直し、次の品物で起こされる。待ちは2回になる (docs/spec/stdlib.mdの「`Std.Chan`」)。
+/// 待ち直し、次の品物で起こされる。待ちは2回になる (docs/spec/stdlib.mdの「`std.Chan`」)。
 #[test]
 fn a_woken_receiver_waits_again_when_the_item_was_taken() {
     let src = "\
-import Async
-import Chan
+import std.Async
+import std.Chan
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let c = Chan.new 1
@@ -196,8 +196,8 @@ main () =
 #[test]
 fn a_sender_woken_for_a_cancelled_receiver_waits_again() {
     let src = "\
-import Async
-import Chan
+import std.Async
+import std.Chan
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let c = Chan.new 0
@@ -223,8 +223,8 @@ main () =
 #[test]
 fn a_woken_receiver_receives_before_its_cancellation_is_raised() {
     let src = "\
-import Async
-import Chan
+import std.Async
+import std.Chan
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let c = Chan.new 0
@@ -250,7 +250,7 @@ fn a_refused_value_is_not_marked() {
     let src = |extra: &str| {
         format!(
             "\
-import Chan
+import std.Chan
 main : Unit -> <IO> Unit
 main () =
   let c = Chan.new 1
@@ -277,9 +277,9 @@ fn the_fast_paths_spend_the_budget() {
     let src = |op: &str, n: u32| {
         format!(
             "\
-import Async (Async)
-import Async
-import Chan
+import std.Async (Async)
+import std.Async
+import std.Chan
 fill : Int -> Chan.Chan Int -> <IO, Panic, Async> Unit
 fill n c =
   if n == 0 then ()
@@ -312,8 +312,8 @@ main () =
 #[test]
 fn the_channels_left_at_the_end_are_swept() {
     let src = "\
-import Chan
-import MutArray
+import std.Chan
+import std.MutArray
 keep : Chan.TrySendResult (MutArray Int) -> <IO> Unit
 keep r =
   match r with
@@ -388,9 +388,9 @@ produce i last c =
 fn producers_on_both_workers_feed_the_root_task() {
     let src = format!(
         "\
-import Async (Async)
-import Async
-import Chan
+import std.Async (Async)
+import std.Async
+import std.Chan
 {PRODUCE}\
 collect : Int -> Int -> Chan.Chan Int -> <IO, Panic, Async> Int
 collect n acc c =
@@ -421,9 +421,9 @@ main () =
 #[test]
 fn parked_receivers_on_both_workers_are_woken_by_the_root() {
     let src = "\
-import Async
-import Chan
-import List
+import std.Async
+import std.Chan
+import std.List
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let c = Chan.new 0
@@ -446,10 +446,10 @@ main () =
 #[test]
 fn lin_items_cross_workers_and_come_back() {
     let src = "\
-import Async (Async)
-import Async
-import Chan
-import MutArray
+import std.Async (Async)
+import std.Async
+import std.Chan
+import std.MutArray
 put : a -> Chan.Chan a -> <IO, Async> Unit
 put x c =
   match Chan.send x c with
@@ -495,8 +495,8 @@ main () =
 #[test]
 fn receivers_cancelled_on_both_workers_leave_the_queue() {
     let src = "\
-import Async
-import Chan
+import std.Async
+import std.Chan
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let c = Chan.new 0
@@ -525,10 +525,10 @@ main () =
 fn every_item_reaches_one_receiver_on_eight_workers() {
     let src = format!(
         "\
-import Async (Async)
-import Async
-import Atomic
-import Chan
+import std.Async (Async)
+import std.Async
+import std.Atomic
+import std.Chan
 {PRODUCE}\
 consume : Chan.Chan Int -> Atomic.Counter -> Int -> Int -> <IO, Panic, Async> (Int, Int)
 consume c n items acc =
@@ -563,13 +563,13 @@ main () =
 }
 
 /// 4つのworkerのタスクが、譲らずに同じ`Counter`に1000回ずつ足し、それぞれ50個の`Counter`を作る。足した数は
-/// 失われず、作った`Counter`はどれも初めの値を返す (docs/spec/stdlib.mdの「`Std.Atomic`」)。
+/// 失われず、作った`Counter`はどれも初めの値を返す (docs/spec/stdlib.mdの「`std.Atomic`」)。
 #[test]
 fn counters_add_atomically_across_workers() {
     let src = "\
-import Async (Async)
-import Async
-import Atomic
+import std.Async (Async)
+import std.Async
+import std.Atomic
 adds : Int -> Atomic.Counter -> <IO, Panic> Unit
 adds n c =
   if n == 0 then ()

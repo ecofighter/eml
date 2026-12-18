@@ -1,10 +1,10 @@
 -- k 個のタスクがそれぞれ fib m を計算する。I/O も待ちもない。worker の数を変えて実時間を比べる
 -- (docs/implementation/benchmarks.md の「ネットワークの計測」の `bench/async/scale.sh`)
 -- 引数: k m
-import Async (Async)
-import Async
-import Env
-import String
+import std.Async (Async)
+import std.Async
+import std.Env
+import std.String
 
 fib : Int -> <Panic> Int
 fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)

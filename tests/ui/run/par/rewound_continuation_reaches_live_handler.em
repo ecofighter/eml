@@ -3,7 +3,7 @@
 -- (docs/spec/core-ir.md の「handle と `prompt$`」)。`rewind$` が捕まえた退いた evidence から、親で走っている
 -- evidence に `share` が届かないことを確かめる (docs/spec/object-model.md の「evidence の3つの物体」)。handle の
 -- 本体は `pick` と `pick_body` で選ぶ閉包にして、handler の特殊化で handle が消えないようにする。
-import Std.Par
+import std.Par
 
 data R =
   | Done Int

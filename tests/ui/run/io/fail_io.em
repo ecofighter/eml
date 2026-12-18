@@ -1,5 +1,5 @@
 -- `fail_io` は種類と文言で IO の失敗を起こし、`try_io` が種類ごと捕まえる (docs/spec/stdlib.md の「`fail_io`」)
-import FileIn
+import std.FileIn
 
 finish : FileIn.FileIn -> <IO> Int
 finish f =

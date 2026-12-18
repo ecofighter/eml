@@ -1,5 +1,5 @@
 -- 2つの状態つきの handler を重ねたループ。内側の `Tick` の handler から先に特殊化される
-import Std.State (State(..))
+import std.State (State(..))
 
 effect Tick where
   tick : Unit -> Unit

@@ -1,6 +1,6 @@
 -- E3006: an outer `multi` operation copies the inner handler with its `return` clause, so the clause would close the
 -- captured file once for each resumption.
-import FileIn
+import std.FileIn
 
 effect Choice where
   multi choose : Unit -> Bool

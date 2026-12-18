@@ -6,7 +6,7 @@ use eml_extern::{CFnId, CHandleType, CLibrary, CLink, ExternRef, Os, Purity};
 
 /// ハンドルを作る C の関数、配列とハンドルを借りて書き込む C の関数、純粋な C の関数。
 const SOLVER: &str = "\
-import MutUnboxedArray
+import std.MutUnboxedArray
 
 link on linux \"solver\"
 link on macos framework \"Solver\"
@@ -43,13 +43,13 @@ main : Unit -> <IO> Unit
 main () = println (show (cos 0.0))
 ";
     insta::assert_snapshot!(core_text(text, Pass::Translate), @r#"
-    effect Prelude.IO { never io_failed(enum, obj) -> never }
-    effect Prelude.Panic { never panicked(obj) -> never }
+    effect core.Prelude.Panic { never panicked(obj) -> never }
+    effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     cfn "Main.cos" symbol "cos" pure link [linux "m"] (f64) -> f64
     fn main(p.0: unit) -> unit {
       let t.1: float = extern Main.cos(0.0)
-      let t.2: obj = extern "Prelude.Show Float.show"(t.1)
-      let t.3: unit = extern Prelude.println(t.2)
+      let t.2: obj = extern "core.Prelude.Show Float.show"(t.1)
+      let t.3: unit = extern std.Prelude.println(t.2)
       return t.3
     }
     fn entry$main() -> unit {
@@ -67,15 +67,15 @@ fn lin_arguments_come_back_in_a_tuple() {
     insta::assert_snapshot!(function(&core_text(&text, Pass::Translate), "main"), @r#"
     fn main(p.0: unit) -> unit {
       let t.1: obj lin = extern Main.open(3)
-      let t.2: obj lin = extern Std.MutUnboxedArray.empty(())
+      let t.2: obj lin = extern std.MutUnboxedArray.empty(())
       let t.3: unit = extern Main.fill(t.2, t.1, 1)
       let d.4: (,,){unit, obj lin, obj lin} lin = con (,,) #0(t.3, t.2, t.1)
       unpack d.4 (,,) #0(x.5: unit, a.6: obj lin, s.7: obj lin)
       let t.8: unit = drop a.6
       let t.9: unit = drop s.7
       let t.10: float = extern Main.cos(0.0)
-      let t.11: obj = extern "Prelude.Show Float.show"(t.10)
-      let t.12: unit = extern Prelude.println(t.11)
+      let t.11: obj = extern "core.Prelude.Show Float.show"(t.10)
+      let t.12: unit = extern std.Prelude.println(t.11)
       return t.12
     }
     "#);
@@ -249,8 +249,8 @@ fn a_blocking_call_argument_is_owned_by_the_waiting_continuation() {
     // 借りた語が引数の代わりになることはない (docs/spec/lir.mdの「借用の推論」、docs/spec/native.mdの
     // 「`blocking` の呼び出し」)。`hide`は、`wrap`を`main`に展開させず、自分の関数のまま残す
     let text = "\
-import Async (Async)
-import MutUnboxedArray
+import std.Async (Async)
+import std.MutUnboxedArray
 
 extern \"C\" blocking fill : String -> MutUnboxedArray Int -> <IO, Async> (Int, MutUnboxedArray Int)
 

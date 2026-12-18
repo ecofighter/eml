@@ -1,7 +1,7 @@
 -- 子のプロセス (docs/spec/stdlib.md)。子の出力は、それまでの出力の後に並ぶ。子はこのファイルを `child` の引数で
 -- 流した eml である
-import Env
-import Proc
+import std.Env
+import std.Proc
 
 main : Unit -> <IO, Panic> Unit
 main () =

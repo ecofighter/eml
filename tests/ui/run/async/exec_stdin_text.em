@@ -1,15 +1,15 @@
 -- clock: real (the test driver has no processes)
--- `Proc.stdin_text` は `Std.Exec` でも、文字列を子の標準入力にする (docs/spec/stdlib.md の「`Std.Exec`」)。子は
+-- `Proc.stdin_text` は `std.Exec` でも、文字列を子の標準入力にする (docs/spec/stdlib.md の「`std.Exec`」)。子は
 -- このファイルを `cat` の引数で流した eml で、標準入力をそのまま標準出力に写す。pipe の buffer より大きい 200 KiB を
 -- 渡し、`Exec.output` が driver の pipe で読み切った文字列と比べる。`Exec.run` の子は受け継いだ標準出力に書く
-import Async (Async)
-import Env
-import Exec
-import List
-import Proc
-import Stdin
-import Stdout
-import String
+import std.Async (Async)
+import std.Env
+import std.Exec
+import std.List
+import std.Proc
+import std.Stdin
+import std.Stdout
+import std.String
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =

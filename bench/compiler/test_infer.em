@@ -1,7 +1,7 @@
 -- 推論と解く側のテスト。どの場合もコンパイラ全体に通し、受けたら`ok`、断ったら診断の文を比べる。2つの解く側は同じ算法なので、
 -- effの組み立ても同じ結果を返さなければならない
-import Std.Test
-import Std.List
+import std.Test
+import std.List
 import Syntax (Diag)
 import Driver (Out(..), compile, compile_with, show_diag)
 import SolveEff

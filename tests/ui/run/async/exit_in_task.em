@@ -1,7 +1,7 @@
 -- タスクの `exit 3` はプログラムを終了コード 3 で終える。待っている本体と `main` はそれぞれ `FileIn` を持つが、巻き戻さず、
 -- ヒープを落とすときに閉じるので、検査モードで漏れが出ない (docs/spec/stdlib.md の「`exit`」)。
-import Async (Async)
-import FileIn
+import std.Async (Async)
+import std.FileIn
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

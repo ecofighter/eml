@@ -28,7 +28,7 @@ fn a_polymorphic_hole_takes_the_constraint_from_the_signature() {
 #[test]
 fn a_linear_value_held_across_a_multi_hole_is_rejected() {
     let text = [
-        "import FileIn",
+        "import std.FileIn",
         "",
         "effect Choice where",
         "  multi choose : Unit -> Bool",

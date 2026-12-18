@@ -1,7 +1,7 @@
 -- E2024: セルを外のchannelで送ると、受け手が`run_heap`の後で受け取れる
-import Async
-import Chan
-import Heap (run_heap, new)
+import std.Async
+import std.Chan
+import std.Heap (run_heap, new)
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =

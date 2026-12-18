@@ -3,8 +3,8 @@ link on linux "libm.so.6"
 link on macos "m"
 link on windows "ucrtbase"
 
-import MutUnboxedArray
-import UnboxedArray
+import std.MutUnboxedArray
+import std.UnboxedArray
 
 extern "C" memcpy : MutUnboxedArray Float -> UnboxedArray Float -> Int as size_t -> <IO, Panic> (Int, MutUnboxedArray Float)
 extern "C" pure memcmp : UnboxedArray Float -> UnboxedArray Float -> Int as size_t -> <Panic> Int as int

@@ -6,13 +6,13 @@
 -- - `wait` の前に標準出力を読み切る。読まずに `wait` すると、buffer より多く出力する子で止まる
 -- - 止まったときは Ctrl-C で終われる。処理系はこの状態を検出しない
 -- 子はこのファイルを `child` の引数で流した eml である
-import Env
-import Proc
-import Bytes
-import List
-import Stdin
-import Stdout
-import String
+import std.Env
+import std.Proc
+import std.Bytes
+import std.List
+import std.Stdin
+import std.Stdout
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =

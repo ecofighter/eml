@@ -1,6 +1,6 @@
 -- `h`について多相なトップレベルの関数は引数にできる。使うたびに具体化するので、地点の`h1`は外へ出ない。同じ地点に
 -- 何度入っても、毎回新しい領域になる
-import Heap (Heap, Ref, run_heap, new, get, set)
+import std.Heap (Heap, Ref, run_heap, new, get, set)
 
 fill : Int -> Unit -> <Heap h, Panic> Int
 fill n () =

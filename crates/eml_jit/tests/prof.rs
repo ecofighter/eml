@@ -178,7 +178,7 @@ fn state_of(records: &[Record<'_>], id: u32, state: Phase) -> Option<u64> {
 #[test]
 fn two_workers_each_yield_a_sample() {
     let main = "\
-import Std.Par
+import std.Par
 main : Unit -> <IO, Panic> Unit
 main () =
   let (a, b) = Par.par (fn () -> spin 0) (fn () -> spin 0)
@@ -238,7 +238,7 @@ main () = println (show (spin 0))
 #[test]
 fn a_run_without_a_sampler_writes_nothing() {
     let main = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.spawn (fn () -> println (show (announce ())))

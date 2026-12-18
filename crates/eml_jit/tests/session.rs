@@ -25,8 +25,8 @@ const DIVISION_BY_ZERO: RunFault = RunFault::Extern(Fault::Arith(ArithFault::Div
 /// 1を表示するLIR。
 const PRINT_ONE: &str = "\
 fn entry$main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(1)
-  let u.1: unit = extern Prelude.println(s.0)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ";
@@ -101,7 +101,7 @@ fn run_on_main_in_a_session_runs_on_the_calling_thread() {
     on_run_thread(|| {
         let program = eml_test_support::lir(
             "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () -> println \"pinned\")
@@ -132,7 +132,7 @@ fn close_releases_roots_without_a_leak() {
         let program = program(
             "\
 fn entry$main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(56)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(56)
   let u.1: unit = prim root_set[0](s.0)
   return u.1
 }
@@ -342,7 +342,7 @@ main () = println (show (1 / zero 3))
 /// 根0に文字列`56`を置く入力。
 const KEEP_56: &str = "\
 fn keep() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(56)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(56)
   let u.1: unit = prim root_set[0](s.0)
   return u.1
 }
@@ -352,7 +352,7 @@ fn keep() -> unit {
 const READ_ROOT_0: &str = "\
 fn read() -> unit {
   let t.0: obj = prim root_get[0]()
-  let u.1: unit = extern Prelude.println(t.0)
+  let u.1: unit = extern std.Prelude.println(t.0)
   return u.1
 }
 ";
@@ -365,7 +365,7 @@ fn an_async_expression_input_runs_on_a_session_twice() {
             ("Async.spawn (fn () -> println \"child\")", "child\nchild\n"),
             ("Async.await (Async.start (fn () -> 41)) + 1", ""),
         ] {
-            let program = eml_test_support::lir_inputs(&["import Async", input]);
+            let program = eml_test_support::lir_inputs(&["import std.Async", input]);
             assert!(program.root.is_some(), "{input}");
             for config in configs() {
                 let (mut session, loaded, out) = loaded(&config, &program);
@@ -381,7 +381,7 @@ fn an_async_expression_input_runs_on_a_session_twice() {
 /// 出力する関数`say`。
 const SAY: &str = "\
 fn say(s.0: obj) -> unit {
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ";
@@ -469,7 +469,7 @@ fn a_root_persists_across_runs() {
     let keep = program(
         "\
 fn entry$main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(56)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(56)
   let u.1: unit = prim root_set[0](s.0)
   return u.1
 }
@@ -479,7 +479,7 @@ fn entry$main() -> unit {
         "\
 fn read() -> unit {
   let t.0: obj = prim root_get[0]()
-  let u.1: unit = extern Prelude.println(t.0)
+  let u.1: unit = extern std.Prelude.println(t.0)
   return u.1
 }
 ",
@@ -503,12 +503,12 @@ fn read() -> unit {
 /// slotになるのは、登録表が空いた添字の小さいものから使い、`c`を作るrunでも`probe`のrunでも、`Async`の行がなく
 /// タスクのセルを持たないので、そのchannelがrunで最初のセルになるからである。眠る入力は、セッションのrunで
 /// タイマーが動くことだけを示す。時計そのものを受け継ぐことは、`eml_runtime::session`の
-/// `a_session_carries_its_clock_across_runs`が確かめる (docs/spec/stdlib.mdの「`Std.Chan`」)。
+/// `a_session_carries_its_clock_across_runs`が確かめる (docs/spec/stdlib.mdの「`std.Chan`」)。
 #[test]
 fn clock_and_generations_continue_across_runs() {
     let inputs = [
-        "import Async",
-        "import Chan",
+        "import std.Async",
+        "import std.Chan",
         "let c : Chan.Chan Int = Chan.new 1",
         "Async.sleep_ms 5",
         "\
@@ -558,7 +558,7 @@ fn recovery_inputs<'a>(prefix: &[&'a str], fail: &'a str, last: &'a str) -> [Tru
 #[test]
 fn every_recoverable_end_recovers_and_reads_an_earlier_root() {
     let prefix = [
-        "import Async",
+        "import std.Async",
         "\
 zero : Int -> <Panic> Int
 zero n = if n == 0 then 0 else zero (n - 1)
@@ -621,7 +621,7 @@ grow k s = if k == 0 then s else grow (k - 1) (s ++ s)
 #[test]
 fn an_async_input_fails_recovers_and_the_next_reads_a_root() {
     let prefix = [
-        "import Async",
+        "import std.Async",
         "\
 zero : Int -> <Panic> Int
 zero n = if n == 0 then 0 else zero (n - 1)
@@ -671,7 +671,7 @@ fn main() -> unit {
   let w.2: evv = prim evv_enter(w.0, e.1)
   let u.3: unit = prim evv_set(w.2)
   let u.6: unit = drop e.1
-  let n.4: int = extern \"Prelude.Div Int.%\"(1, 0)
+  let n.4: int = extern \"core.Prelude.Div Int.%\"(1, 0)
   return ()
 }
 internal clause A.a fn a$entry(e.0: cev, u.1: unit) -> unit {
@@ -684,7 +684,7 @@ internal clause A.a fn a$entry(e.0: cev, u.1: unit) -> unit {
         "\
 fn second() -> unit {
   let s.0: obj = const \"after\"
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ",
@@ -730,7 +730,7 @@ fn first() -> unit {
     let fail = program(
         "\
 fn fail() -> unit {
-  let n.0: int = extern \"Prelude.Div Int.%\"(1, 0)
+  let n.0: int = extern \"core.Prelude.Div Int.%\"(1, 0)
   return ()
 }
 ",
@@ -780,9 +780,9 @@ fn a_failed_recovery_breaks_the_session() {
         "\
 fn main() -> unit {
   let p.0: obj = const \"a.txt\"
-  let h.1: obj lin = extern \"Std.FileIn.open\"(p.0)
+  let h.1: obj lin = extern \"std.FileIn.open\"(p.0)
   let u.2: unit = prim root_set[1](h.1)
-  let n.3: int = extern \"Prelude.Div Int.%\"(1, 0)
+  let n.3: int = extern \"core.Prelude.Div Int.%\"(1, 0)
   return ()
 }
 ",
@@ -825,7 +825,7 @@ fn main() -> unit {
 /// `exit 3`で終わるプログラム。
 const EXIT: &str = "\
 fn main() -> unit {
-  let z.0: unit = extern Prelude.exit(3)
+  let z.0: unit = extern std.Prelude.exit(3)
   return z.0
 }
 ";
@@ -862,8 +862,8 @@ fn second() -> unit {
 #[test]
 fn an_exit_from_a_task_recovers_and_reports_the_code() {
     let src = "\
-import Async
-import FileIn
+import std.Async
+import std.FileIn
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let f = FileIn.open \"a.txt\"
@@ -926,10 +926,10 @@ fn show_pair(t.0: tobj) -> unit {
   let m.3: int = unbox a.1
   let n.4: int = unbox b.2
   decref t.0
-  let s.5: obj = extern \"Prelude.Show Int.show\"(m.3)
-  let u.6: unit = extern Prelude.println(s.5)
-  let s.7: obj = extern \"Prelude.Show Int.show\"(n.4)
-  let u.8: unit = extern Prelude.println(s.7)
+  let s.5: obj = extern \"core.Prelude.Show Int.show\"(m.3)
+  let u.6: unit = extern std.Prelude.println(s.5)
+  let s.7: obj = extern \"core.Prelude.Show Int.show\"(n.4)
+  let u.8: unit = extern std.Prelude.println(s.7)
   return u.8
 }
 ";
@@ -1039,10 +1039,10 @@ fn shown(
 const SHOWN: &str = "\
 fn shown() -> obj {
   let s.0: obj = const \"x = \"
-  let n.1: obj = extern \"Prelude.Show Int.show\"(42)
-  let t.2: obj = extern \"Prelude.++\"(s.0, n.1)
+  let n.1: obj = extern \"core.Prelude.Show Int.show\"(42)
+  let t.2: obj = extern \"core.Prelude.++\"(s.0, n.1)
   let u.3: obj = const \"printed\"
-  let v.4: unit = extern Prelude.println(u.3)
+  let v.4: unit = extern std.Prelude.println(u.3)
   return t.2
 }
 ";
@@ -1104,7 +1104,7 @@ fn a_shown_run_ended_by_exit_copies_nothing() {
     let exits = program(
         "\
 fn exits() -> tobj {
-  let x.0: tobj = extern Prelude.exit(3)
+  let x.0: tobj = extern std.Prelude.exit(3)
   return x.0
 }
 ",
@@ -1137,7 +1137,7 @@ fn shown() -> obj {{
   return s.2
 }}
 fn text(p.0: unit) -> tobj {{
-  let s.1: obj = extern \"Prelude.Show Int.show\"(12345)
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(12345)
   return s.1
 }}
 fn one(p.0: unit) -> tobj {{
@@ -1164,8 +1164,8 @@ fn a_shown_entry_copies_its_result() {
         "\
 fn shown() -> obj {
   let s.0: obj = const \"é\"
-  let n.1: obj = extern \"Prelude.Show Int.show\"(7)
-  let t.2: obj = extern \"Prelude.++\"(s.0, n.1)
+  let n.1: obj = extern \"core.Prelude.Show Int.show\"(7)
+  let t.2: obj = extern \"core.Prelude.++\"(s.0, n.1)
   return t.2
 }
 ",
@@ -1187,7 +1187,7 @@ fn shown() -> obj {
 #[test]
 fn a_shown_task_entry_copies_the_root_tasks_result() {
     let program = eml_test_support::lir_inputs(&[
-        "import Async",
+        "import std.Async",
         "Async.await (Async.start (fn () -> 41)) + 1",
     ]);
     assert!(program.root.is_some());

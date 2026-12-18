@@ -1,5 +1,5 @@
-import Yield (Yield(..))
-import Iter
+import std.Yield (Yield(..))
+import std.Iter
 
 noisy : Int -> Unit -> <IO, Yield Int, Panic> Unit
 noisy n () =

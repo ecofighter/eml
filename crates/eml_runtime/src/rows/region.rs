@@ -1,4 +1,4 @@
-//! `Std.Heap`の行のエントリ (docs/spec/stdlib.mdの「`Std.Heap`」)。領域とchunkの形はここで決め、`get`、`set`、
+//! `std.Heap`の行のエントリ (docs/spec/stdlib.mdの「`std.Heap`」)。領域とchunkの形はここで決め、`get`、`set`、
 //! `swap`のエントリは番地を確かめてからslotに触る (docs/spec/object-model.mdの「領域とchunk」)。
 #![allow(unsafe_code)]
 

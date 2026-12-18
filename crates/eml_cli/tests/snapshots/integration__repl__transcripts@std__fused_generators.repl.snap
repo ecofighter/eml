@@ -3,8 +3,8 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/std/fused_generators.repl
 ---
-> import Iter
-> import Yield (Yield(..))
+> import std.Iter
+> import std.Yield (Yield(..))
 > nums : Int -> Unit -> <Yield Int, Panic> Unit
 . nums n () =
 .   let go i =

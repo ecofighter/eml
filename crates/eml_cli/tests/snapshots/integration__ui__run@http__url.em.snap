@@ -27,6 +27,6 @@ client: NotFound: cannot connect to nowhere.invalid:80: unknown host
 client: Other: invalid request: the method GET POST is not valid
 client: Other: invalid request: the header Bad Name is not valid
 client: Other: invalid request: the header X-Split is not valid
-client: Other: invalid request: the header content-LENGTH is set by Std.Http
-client: Other: invalid request: the header Host is set by Std.Http
+client: Other: invalid request: the header content-LENGTH is set by std.Http
+client: Other: invalid request: the header Host is set by std.Http
 --- stderr ---

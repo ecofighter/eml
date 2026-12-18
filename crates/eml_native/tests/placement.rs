@@ -940,7 +940,7 @@ fn heap_stores_have_five_sites() {
         [("mem.rs", 5), ("thunk.rs", 1)],
         "store instructions are emitted in {found:?} ({NATIVE})"
     );
-    // アトミックな命令が書くのは`Std.Atomic`の数の表の欄で、ヒープの物体ではない。出すのは`mem.rs`の3つの補助だけで、
+    // アトミックな命令が書くのは`std.Atomic`の数の表の欄で、ヒープの物体ではない。出すのは`mem.rs`の3つの補助だけで、
     // どれも`lower/rows.rs`の1か所から呼ぶ (docs/spec/native.mdの「行の下ろし方」)
     let atomics: Vec<(&str, usize)> = sources
         .iter()

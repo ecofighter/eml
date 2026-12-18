@@ -1,5 +1,5 @@
 -- A lambda that captures a file is linear and can be called once.
-import FileIn
+import std.FileIn
 
 main : Unit -> <IO> Unit
 main () =

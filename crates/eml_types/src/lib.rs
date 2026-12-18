@@ -302,7 +302,7 @@ pub struct VarType {
 /// 添字 `e[i]` の読み方 (docs/spec/types.md の「`var` の変数」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IndexTarget {
-    /// `Array` の値を `Std.Array.get` で読む。式の添字と、その時点で型が `Array _` だった変数の添字である。
+    /// `Array` の値を `std.Array.get` で読む。式の添字と、その時点で型が `Array _` だった変数の添字である。
     Array,
     /// 配列の変数の要素を読む。
     ArrayVar,
@@ -422,6 +422,7 @@ pub(crate) fn test_session(inputs: &[&str]) -> (eml_hir::Program, SourceFiles) {
         })
         .collect();
     let (loaded, _, _) = eml_hir::load_session(
+        eml_hir::CORE,
         eml_hir::STD,
         &inputs,
         None,
@@ -452,6 +453,7 @@ pub(crate) fn test_query(inputs: &[&str], query: &str) -> (eml_hir::Program, Sou
         form: eml_hir::InputForm::Query,
     });
     let (loaded, _, _) = eml_hir::load_session(
+        eml_hir::CORE,
         eml_hir::STD,
         &session,
         None,

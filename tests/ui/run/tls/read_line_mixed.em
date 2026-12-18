@@ -1,13 +1,13 @@
 -- `read_line` が読みすぎた平文は `Conn` に残り、次の `read_chunk` がソケットを読まずに先に返す。`read_line` と
 -- `read_chunk` を交互に呼んでも、バイトは落ちず順も変わらない。CRLF も LF も行を切り、close_notify の EOF では改行
--- のない最後の行も返る (docs/spec/stdlib.md の「`Std.Tls`」)
-import Async (Async)
-import Async
-import Bytes
-import Fs
-import Net
-import String
-import Tls
+-- のない最後の行も返る (docs/spec/stdlib.md の「`std.Tls`」)
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Fs
+import std.Net
+import std.String
+import std.Tls
 
 print_line : Option String -> <IO> Unit
 print_line line = match line with

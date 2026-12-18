@@ -1,5 +1,5 @@
 -- 最後でない段の標準出力のリダイレクトは、子を起動せずに起動の誤りにする (docs/spec/stdlib.md の「`Proc`」)
-import Proc ((.|))
+import std.Proc ((.|))
 
 main : Unit -> <IO, Panic> Unit
 main () =

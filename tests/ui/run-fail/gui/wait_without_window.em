@@ -1,8 +1,8 @@
 -- gui: stub (no window is open when it waits)
-import Async (Async)
-import Async
-import Gui (Gui(..))
-import Gui
+import std.Async (Async)
+import std.Async
+import std.Gui (Gui(..))
+import std.Gui
 
 data Msg =
   | Quit

@@ -1,5 +1,5 @@
 -- E3009: a guard uses a linear field bound by the arm's pattern.
-import FileIn
+import std.FileIn
 
 data Opened = | Opened FileIn.FileIn Int
 

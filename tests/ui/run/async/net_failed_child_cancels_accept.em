@@ -1,8 +1,8 @@
 -- 失敗した子は、同じスコープで`accept`を待つタスクを取り消す。取り消した受けの包みはリスナーを落とし、スコープは
--- 最初の失敗を起こし直す (docs/spec/stdlib.md の「取り消し」と「`Std.Net`」)。
-import Async (Async)
-import Async
-import Net
+-- 最初の失敗を起こし直す (docs/spec/stdlib.md の「取り消し」と「`std.Net`」)。
+import std.Async (Async)
+import std.Async
+import std.Net
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

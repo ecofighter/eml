@@ -3,7 +3,7 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/std/string_truncate.repl
 ---
-> import String
+> import std.String
 > let s = "a日" ++ "b"
 > String.truncate 4 s
 "a日"

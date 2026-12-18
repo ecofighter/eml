@@ -3,8 +3,8 @@
 -- 31、63と増えるので、右の子の40個の`new`は16個目と47個目のセルで境をまたぎ、親の70個の`new`は110個目のセルで
 -- 境をまたぐ。どのchunkも漏れない (docs/spec/object-model.mdの「領域とchunk」、docs/future/multicore.mdの
 -- 「不変条件」)
-import Std.Par
-import Heap (Heap, Ref, run_heap, new, get, set)
+import std.Par
+import std.Heap (Heap, Ref, run_heap, new, get, set)
 
 effect Pause where
   pause : Unit -> Unit

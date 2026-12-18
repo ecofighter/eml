@@ -1,6 +1,6 @@
 -- 呼んだタスクが外から取り消されていれば、期限が過ぎていても `timeout` は `None` を返さずに `Cancelled` を起こし直す。
 -- `shield` の中で開いた `timeout` には外の取り消しが届かず、期限は届く (docs/spec/stdlib.md の「時間」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

@@ -278,7 +278,7 @@ impl Host for CaptureHost {
 
     /// `FileIn.open` と `FileOut` と同じ置き場を使う。読む向きは、このテストの Host が書いたファイルを先に引き、なければ
     /// `file_root` の下を開く。書く向きは一時ディレクトリのファイルを開き、`--- written:` に加わる。あるのに通常のファイルで
-    /// ないものは表に入れずに断る (docs/implementation/testing.md の「UI テスト」、docs/spec/stdlib.md の「`Std.Stream`」)。
+    /// ないものは表に入れずに断る (docs/implementation/testing.md の「UI テスト」、docs/spec/stdlib.md の「`std.Stream`」)。
     fn open_raw(&self, path: &str, mode: OpenMode) -> io::Result<RawFile> {
         let write = match mode {
             OpenMode::Read => {
@@ -302,7 +302,7 @@ impl Host for CaptureHost {
     /// それぞれの出力に `out`、`err` の順に足す。捕まえた出力の順を固定するためである。
     /// スレッドで読むのは、子が pipe の buffer より多く書いても、eml の側の読み書きと詰まらないためである。リダイレクトの
     /// パスは、このテストの Host が書いたファイルを先に引き、なければ `file_root` の下を開く。`> out` は書いたファイルに
-    /// 加わる。`Given` の端は子に渡すだけで、スレッドで読まない (docs/spec/stdlib.md の「`Std.Exec`」)。
+    /// 加わる。`Given` の端は子に渡すだけで、スレッドで読まない (docs/spec/stdlib.md の「`std.Exec`」)。
     fn spawn(&self, spawn: Spawn<'_>) -> io::Result<Spawned> {
         let last = spawn
             .stages
@@ -612,7 +612,7 @@ impl Process for CapturedChild {
         self.child.kill()
     }
 
-    /// 本物の時計の UI テストでも `Std.Exec.wait` が driver の待ちを通るように、OS の子を渡す。
+    /// 本物の時計の UI テストでも `std.Exec.wait` が driver の待ちを通るように、OS の子を渡す。
     fn raw(&self) -> Option<RawProcess> {
         raw_process(&self.child)
     }

@@ -1,5 +1,5 @@
 -- E3004: an update overwrites the old value of a field, so it cannot drop a linear field.
-import FileIn
+import std.FileIn
 
 data Job = | Job { name : String, log : FileIn.FileIn }
 

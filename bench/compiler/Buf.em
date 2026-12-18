@@ -1,8 +1,8 @@
 -- `Ref`の上の伸びる列。逆順のリストに足し、最後に1度だけ`Array`にする。フェーズの出力の長さは入力を読み終えるまで
 -- 分からないためである
-import Heap (Heap, Ref, new, get, set, swap)
-import Array
-import List
+import std.Heap (Heap, Ref, new, get, set, swap)
+import std.Array
+import std.List
 
 pub data Buf h a =
   | Buf (Ref h (List a)) (Ref h Int)

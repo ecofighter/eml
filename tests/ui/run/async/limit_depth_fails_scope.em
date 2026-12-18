@@ -1,8 +1,8 @@
 -- stack: 8388608
 -- spawnしたタスクの深さの超過はスコープの失敗になり、スコープが`ResourceLimit`のIOの失敗として起こし直す
--- (docs/spec/stdlib.md の「`Std.Async`」)。
-import Async (Async)
-import String
+-- (docs/spec/stdlib.md の「`std.Async`」)。
+import std.Async (Async)
+import std.String
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

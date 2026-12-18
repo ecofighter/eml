@@ -1,4 +1,4 @@
-//! `Std.Stream`の行のエントリを、代役の`Door`のrunでテストのdriverの上に呼ぶテスト (docs/spec/native.mdの「タスク」)。
+//! `std.Stream`の行のエントリを、代役の`Door`のrunでテストのdriverの上に呼ぶテスト (docs/spec/native.mdの「タスク」)。
 //! 代役は生成したコードの代わりに行のエントリを呼び、操作を`AsyncParkIo`か`AsyncParkIoUntil`で待つ。ファイルは本物の
 //! OSのファイルで、テストのdriverはその読み書きを決着の中で行う (docs/spec/io.mdの「時計と driver」)。`eml_enter`を
 //! 通るので、Miriでは流さない (docs/implementation/testing.mdの「`eml_runtime`の検証」)。
@@ -293,7 +293,7 @@ mod stands {
     }
 
     /// テストのdriverの仮想のネットワークで、待ち受けと接続と受けをそれぞれ受け付けで終え、受けた側のストリームを返す。
-    /// 接続した側のストリームも返す。どちらも`Std.Stream`の行が読み書きできる`IoStream`である。
+    /// 接続した側のストリームも返す。どちらも`std.Stream`の行が読み書きできる`IoStream`である。
     ///
     /// # Safety
     /// `on`と同じ。

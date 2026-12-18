@@ -1,7 +1,7 @@
 -- 子のプロセスとプログラムが標準エラーに書いた行は、標準出力とは別に捕まえる。子はこのファイルを `child` の引数で
 -- 流した eml である
-import Env
-import Proc
+import std.Env
+import std.Proc
 
 main : Unit -> <IO, Panic> Unit
 main () =

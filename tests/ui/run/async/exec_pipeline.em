@@ -1,14 +1,14 @@
 -- clock: real (the test driver has no processes)
 -- `Exec.capture` は `.|` でつないだ3段を1回で起動し、最後の段の標準出力を driver の pipe で読み切ってから、すべての段を
--- 待つ (docs/spec/stdlib.md の「`Std.Exec`」)。段はこのファイルを引数で流した eml である。先頭の段は pipe の buffer
+-- 待つ (docs/spec/stdlib.md の「`std.Exec`」)。段はこのファイルを引数で流した eml である。先頭の段は pipe の buffer
 -- より多い 256 KiB 余りを書き、後の2段は行に印を付けて写す。どの段も入力を終わりまで読むので、出力は段の速さによらない
-import Async (Async)
-import Env
-import Exec
-import List
-import Proc ((.|))
-import Stdin
-import String
+import std.Async (Async)
+import std.Env
+import std.Exec
+import std.List
+import std.Proc ((.|))
+import std.Stdin
+import std.String
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =

@@ -1,8 +1,8 @@
 -- `timeout ms f` は本体を呼んだタスクで動かす。期限が先に来れば本体を取り消して `None` を返し、本体が値を返せば
 -- `Some` で返す。過ぎた期限では本体は最初の取り消しの地点で取り消される。本体の失敗はそのまま出る
 -- (docs/spec/stdlib.md の「時間」)。
-import Async (Async)
-import MutArray
+import std.Async (Async)
+import std.MutArray
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

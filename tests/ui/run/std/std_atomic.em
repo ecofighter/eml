@@ -1,6 +1,6 @@
 -- `Counter`は`Async`のタスクの外でも使える。`add`は足した後の値を返し、64ビットで巻き戻る
--- (docs/spec/stdlib.md の「`Std.Atomic`」)。
-import Atomic
+-- (docs/spec/stdlib.md の「`std.Atomic`」)。
+import std.Atomic
 
 main : Unit -> <IO> Unit
 main () =

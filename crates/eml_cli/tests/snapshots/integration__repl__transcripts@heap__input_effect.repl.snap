@@ -3,7 +3,7 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/heap/input_effect.repl
 ---
-> import Heap (run_heap)
+> import std.Heap (run_heap)
 > Heap.new 1
 E2015 <input 2> 1:1 `new` performs `Heap`, but an input may perform only `IO` and `Panic`
   <input 2> 1:1 this call performs `Heap`

@@ -207,7 +207,7 @@ fn a_pure_local_function_in_an_io_body_never_yields() {
     ");
 }
 
-const COUNT_TO: &str = "import Yield (Yield(..))\nimport State (State(..))\nimport List\n\ncount_to : Int -> Unit -> <Yield Int, Panic> Unit\ncount_to n () =\n  let go i =\n    if i > n then ()\n    else\n      yield i\n      go (i + 1)\n  go 1\n\n";
+const COUNT_TO: &str = "import std.Yield (Yield(..))\nimport std.State (State(..))\nimport std.List\n\ncount_to : Int -> Unit -> <Yield Int, Panic> Unit\ncount_to n () =\n  let go i =\n    if i > n then ()\n    else\n      yield i\n      go (i + 1)\n  go 1\n\n";
 
 #[test]
 fn a_pure_callback_under_state_does_not_make_fold_yield() {

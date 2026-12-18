@@ -1,6 +1,6 @@
 -- `fannkuch_var.em` の計算を、状態をすべて末尾再帰の局所関数に受け渡して手で書いたもの。3本の `MutArray` を
 -- 線形に受け渡し、ループの間の移りも末尾呼び出しにするので、組を作らない
-import MutArray
+import std.MutArray
 
 fannkuch : Int -> <IO, Panic> Unit
 fannkuch n =

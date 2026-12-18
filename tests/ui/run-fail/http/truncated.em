@@ -1,11 +1,11 @@
--- `tls-cut.localhost` の終端器は close_notify を送らずに閉じる。EOF までの本文を読むクライアントは、`Std.Tls` の
--- `ConnectionReset` の失敗をそのまま受ける (docs/spec/stdlib.md の「`Std.Http`」、docs/spec/io.md の「時計と driver」)
-import Async (Async)
-import Async
-import Bytes
-import Fs
-import Net
-import Http
+-- `tls-cut.localhost` の終端器は close_notify を送らずに閉じる。EOF までの本文を読むクライアントは、`std.Tls` の
+-- `ConnectionReset` の失敗をそのまま受ける (docs/spec/stdlib.md の「`std.Http`」、docs/spec/io.md の「時計と driver」)
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Fs
+import std.Net
+import std.Http
 
 skip_request : Net.TcpStream -> <IO, Panic, Async> Net.TcpStream
 skip_request s =

@@ -1,11 +1,11 @@
 -- 添字から計算した`Float`の要素を`Par.tabulate_unboxed`で作る。大きさは引数で受ける
 -- (既定は8192で、塊は8つ)。回数のテストは2つの大きさで動かし、要素あたりの確保の数をその差から読む
 -- (docs/implementation/benchmarks.mdの「回数のテスト」)。
-import Std.Env
-import Std.Float
-import Std.Par
-import Std.String
-import Std.UnboxedArray
+import std.Env
+import std.Float
+import std.Par
+import std.String
+import std.UnboxedArray
 
 main : Unit -> <IO, Panic> Unit
 main () =

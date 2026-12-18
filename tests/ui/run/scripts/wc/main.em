@@ -1,10 +1,10 @@
 -- wc: 行、語、バイトの数を数える。`wc [-l] [-w] [-c] [FILE...]` で、ファイル名 `-` と、ファイルを
 -- 書かないときは標準入力を読む。数える部分はエフェクトを使わずに書く
-import Env
-import FileIn
-import List
-import Stdin
-import String
+import std.Env
+import std.FileIn
+import std.List
+import std.Stdin
+import std.String
 
 data Shown =
   | Shown { lines : Bool, words : Bool, bytes : Bool }

@@ -1,4 +1,4 @@
-//! `Std.Exec`の11の行 (docs/spec/native.mdの「タスク」、
+//! `std.Exec`の11の行 (docs/spec/native.mdの「タスク」、
 //! docs/spec/tasks.mdの「操作の記録」)。子を起動する行は、pipeを起動するworkerのdriverで作り、子の端は縛らずに子が
 //! 持つ (docs/spec/io.mdの「時計とdriver」)。子の終わりは、持ち主のworkerのdriverが待つ。
 #![allow(unsafe_code)]
@@ -13,7 +13,7 @@ use super::stream::{caller, finish};
 use super::{Aside, io_kind};
 
 /// 借りた子`child`から、まだ取り出していない`pipe`の端を移し、新しい読み手か書き手にする。端がなければ、種類
-/// `NotAvailable`のIOの失敗を起こす (docs/spec/stdlib.mdの「`Std.Exec`」)。
+/// `NotAvailable`のIOの失敗を起こす (docs/spec/stdlib.mdの「`std.Exec`」)。
 ///
 /// # Safety
 /// `ctx`はこのworkerのスレッドの`Ctx`で、`child`は生成したコードが貸す子である。
@@ -36,9 +36,9 @@ rows! {
     pub(crate) export const EXEC_ENTRIES, EXEC_MARKS;
     type Error = Aside;
 
-    /// 段の列`stages`の子を起動し、`Child`を返す。引数は`Std.Proc.spawn_raw`と同じで、3つの文字列は読んでから手放す。
+    /// 段の列`stages`の子を起動し、`Child`を返す。引数は`std.Proc.spawn_raw`と同じで、3つの文字列は読んでから手放す。
     /// テストのdriverは子を扱わないので、どのworkerでもdriverに触れる前に断る。pipeの向きは、このworkerのdriverが
-    /// pipeを作る。登録表には触れない (docs/spec/stdlib.mdの「`Std.Exec`」)。
+    /// pipeを作る。登録表には触れない (docs/spec/stdlib.mdの「`std.Exec`」)。
     fn ExecSpawnRaw(cx, stages: obj, stdin: int, payload: obj, stdout: int, path: obj) -> obj {
         // SAFETY: C1は`TaskCx`の約束による。C2: 3つの語は、生成したコードが渡す文字列の参照である
         let (stages, payload, path) = unsafe {

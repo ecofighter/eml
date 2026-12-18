@@ -1,10 +1,10 @@
-//! externの表。標準ライブラリ (`std/`) のexternの宣言ごとに、処理系が知る性質を1行に持つ。HIR、型検査、Core IR、
+//! externの表。標準ライブラリのexternの宣言ごとに、処理系が知る性質を1行に持つ。HIR、型検査、Core IR、
 //! LIRとネイティブのコード生成器はこの表を引き、名前の文字列を照らし合わせない。ネイティブ化では、この表がランタイムとのABIの一覧に
 //! なる (docs/future/native.mdの「IRの層」)。
 //!
-//! 行の正式な名前は、`std/`の宣言をモジュールの正式な名前で修飾したもの (`Prelude.Int`、`Prelude.++`) である。
-//! instanceの`extern`で結ぶメソッドの行は、モジュール、クラス、型、メソッドの名前を並べた`Prelude.Eq Int.==`の
-//! 形である。どの行も、`std/`のexternの宣言かinstanceの`extern`のちょうど1つから指されることは、`eml_hir`の
+//! 行の正式な名前は、標準ライブラリの宣言をモジュールの正式な名前で修飾したもの (`core.Prelude.Int`、`core.Prelude.++`) である。
+//! instanceの`extern`で結ぶメソッドの行は、モジュール、クラス、型、メソッドの名前を並べた`core.Prelude.Eq Int.==`の
+//! 形である。どの行も、標準ライブラリのexternの宣言かinstanceの`extern`のちょうど1つから指されることは、`eml_hir`の
 //! 結合テストが確かめる。行のReprがstdの宣言の型のReprと同じであることは、`eml_core_ir`の結合テストが確かめる。
 //!
 //! 利用者の`extern "C"`の宣言も、`c`モジュールの型でここに記述する。標準ライブラリの行と違って表には載らず、
@@ -118,7 +118,7 @@ pub enum Purity {
     Pure,
     /// `Panic` を起こしうる (整数の桁あふれとゼロ除算、文字列の範囲外の添字、利用者の `panic`)。
     Panics,
-    /// `IO` を起こす。`Std.Env.arg` のように、`Panic` も起こしうる行がある。どのエフェクトかは宣言の型から読む
+    /// `IO` を起こす。`std.Env.arg` のように、`Panic` も起こしうる行がある。どのエフェクトかは宣言の型から読む
     /// (docs/spec/effects.md の「組み込みの `Panic`」)。
     Effectful,
     /// 領域を作るか触る。失敗せず、externのエフェクトを起こさない。消さず、まとめず、複製せず、並べ替えない
@@ -263,44 +263,44 @@ pub enum OpRet {
 table! {
     /// extern の型。
     pub enum ExternType: TypeRow, use {Linearity::{Lin, Unr}} {
-        Int => type_row("Prelude.Int", Unr, Repr::Int),
-        Float => type_row("Prelude.Float", Unr, Repr::Float),
-        Char => type_row("Prelude.Char", Unr, Repr::Int),
-        Byte => type_row("Prelude.Byte", Unr, Repr::Int),
-        String => type_row("Prelude.String", Unr, Repr::Obj),
-        Bytes => type_row("Prelude.Bytes", Unr, Repr::Obj),
-        Unit => type_row("Prelude.Unit", Unr, Repr::Unit),
-        FileIn => type_row("Std.FileIn.FileIn", Lin, Repr::Obj),
-        FileOut => type_row("Std.FileOut.FileOut", Lin, Repr::Obj),
-        Stdin => type_row("Std.Stdin.Stdin", Lin, Repr::Obj),
-        Stdout => type_row("Std.Stdout.Stdout", Lin, Repr::Obj),
-        Stderr => type_row("Std.Stderr.Stderr", Lin, Repr::Obj),
-        Child => type_row("Std.Proc.Child", Lin, Repr::Obj),
-        Array => generic_type_row("Prelude.Array", Unr),
-        MutArray => generic_type_row("Prelude.MutArray", Lin),
-        UnboxedArray => generic_type_row("Prelude.UnboxedArray", Unr),
-        MutUnboxedArray => generic_type_row("Prelude.MutUnboxedArray", Lin),
-        // 登録表の添字の即値と、タスクのハンドルを中身に持つ `Foreign` (docs/spec/stdlib.md の「`Std.Async`」)
-        Cell => type_row("Std.Async.Cell", Unr, Repr::Int),
-        Task => generic_type_row("Std.Async.Task", Lin),
-        Scope => type_row("Std.Async.Scope", Unr, Repr::Int),
-        // driver の操作の記録の番号を持つ即値。1回だけ使うことは型検査が守る (docs/spec/stdlib.md の「`Std.Async`」)
-        OpId => type_row("Std.Async.OpId", Lin, Repr::Int),
+        Int => type_row("core.Prelude.Int", Unr, Repr::Int),
+        Float => type_row("core.Prelude.Float", Unr, Repr::Float),
+        Char => type_row("core.Prelude.Char", Unr, Repr::Int),
+        Byte => type_row("core.Prelude.Byte", Unr, Repr::Int),
+        String => type_row("core.Prelude.String", Unr, Repr::Obj),
+        Bytes => type_row("core.Prelude.Bytes", Unr, Repr::Obj),
+        Unit => type_row("core.Prelude.Unit", Unr, Repr::Unit),
+        FileIn => type_row("std.FileIn.FileIn", Lin, Repr::Obj),
+        FileOut => type_row("std.FileOut.FileOut", Lin, Repr::Obj),
+        Stdin => type_row("std.Stdin.Stdin", Lin, Repr::Obj),
+        Stdout => type_row("std.Stdout.Stdout", Lin, Repr::Obj),
+        Stderr => type_row("std.Stderr.Stderr", Lin, Repr::Obj),
+        Child => type_row("std.Proc.Child", Lin, Repr::Obj),
+        Array => generic_type_row("core.Prelude.Array", Unr),
+        MutArray => generic_type_row("core.Prelude.MutArray", Lin),
+        UnboxedArray => generic_type_row("core.Prelude.UnboxedArray", Unr),
+        MutUnboxedArray => generic_type_row("core.Prelude.MutUnboxedArray", Lin),
+        // 登録表の添字の即値と、タスクのハンドルを中身に持つ `Foreign` (docs/spec/stdlib.md の「`std.Async`」)
+        Cell => type_row("std.Async.Cell", Unr, Repr::Int),
+        Task => generic_type_row("std.Async.Task", Lin),
+        Scope => type_row("std.Async.Scope", Unr, Repr::Int),
+        // driver の操作の記録の番号を持つ即値。1回だけ使うことは型検査が守る (docs/spec/stdlib.md の「`std.Async`」)
+        OpId => type_row("std.Async.OpId", Lin, Repr::Int),
         // 仕事の token の即値。`Chan` と同じハンドルの型だが、1回だけ使うことは型検査が守るので `Lin` で、Kind は
-        // 結果の型によらない (docs/spec/stdlib.md の「`Std.Async`」)
-        Job => TypeRow { linearity: Lin, ..handle_type_row("Std.Async.Job") },
-        // 登録表の添字の即値。Kind は中身の型によらない (docs/spec/stdlib.md の「`Std.Chan`」)
-        Chan => handle_type_row("Std.Chan.Chan"),
-        // 登録表の添字ではない。プロセスに1つの数の表の欄の番地である (docs/spec/stdlib.mdの「`Std.Atomic`」)
+        // 結果の型によらない (docs/spec/stdlib.md の「`std.Async`」)
+        Job => TypeRow { linearity: Lin, ..handle_type_row("std.Async.Job") },
+        // 登録表の添字の即値。Kind は中身の型によらない (docs/spec/stdlib.md の「`std.Chan`」)
+        Chan => handle_type_row("std.Chan.Chan"),
+        // 登録表の添字ではない。プロセスに1つの数の表の欄の番地である (docs/spec/stdlib.mdの「`std.Atomic`」)
         Counter => TypeRow {
             address: Some(Address {
                 made_by: &[Extern::AtomicNew],
                 used_by: &[Extern::AtomicAdd, Extern::AtomicLoad, Extern::AtomicStore],
             }),
-            ..type_row("Std.Atomic.Counter", Unr, Repr::Int)
+            ..type_row("std.Atomic.Counter", Unr, Repr::Int)
         },
         // 領域のchunkの1つのslotの番地。数えない即値で、型引数のKindは値のKindに効かない
-        // (docs/spec/stdlib.mdの「`Std.Heap`」、docs/spec/object-model.mdの「領域とchunk」)
+        // (docs/spec/stdlib.mdの「`std.Heap`」、docs/spec/object-model.mdの「領域とchunk」)
         HeapRef => TypeRow {
             params: 2,
             kind_follows_params: false,
@@ -308,22 +308,22 @@ table! {
                 made_by: &[Extern::HeapRegionAlloc],
                 used_by: &[Extern::HeapGet, Extern::HeapSet, Extern::HeapSwap, Extern::HeapRefEq],
             }),
-            ..type_row("Std.Heap.Ref", Unr, Repr::Int)
+            ..type_row("std.Heap.Ref", Unr, Repr::Int)
         },
         // `run_heap`のhandlerの状態。chunkの鎖を持つ`lin`の物体である
-        HeapRegion => type_row("Std.Heap.Region", Lin, Repr::Obj),
-        // driver のリスナーとストリームのハンドルを持つ `Foreign` (docs/spec/stdlib.md の「`Std.Net`」)
-        NetTcpListener => type_row("Std.Net.TcpListener", Lin, Repr::Obj),
-        NetTcpStream => type_row("Std.Net.TcpStream", Lin, Repr::Obj),
-        // driver のファイルのハンドルを持つ `Foreign`。読む側と書く側で型を分ける (docs/spec/stdlib.md の「`Std.Stream`」)
-        StreamReader => type_row("Std.Stream.Reader", Lin, Repr::Obj),
-        StreamWriter => type_row("Std.Stream.Writer", Lin, Repr::Obj),
-        // 段ごとの子のプロセスと、まだ取り出していない pipe の端を持つ `Foreign` (docs/spec/stdlib.md の「`Std.Exec`」)
-        ExecChild => type_row("Std.Exec.Child", Lin, Repr::Obj),
-        // rustls の接続と平文の列を持つ `Foreign`。I/O は持たない (docs/spec/stdlib.md の「`Std.Tls`」)
-        TlsConn => type_row("Std.Tls.Conn", Lin, Repr::Obj),
-        // 実行の世代と回収の旗を持つ`Foreign`。Kindは`Lin` (docs/spec/stdlib.mdの「`Std.Gui`」)
-        GuiUi => type_row("Std.Gui.Ui", Lin, Repr::Obj),
+        HeapRegion => type_row("std.Heap.Region", Lin, Repr::Obj),
+        // driver のリスナーとストリームのハンドルを持つ `Foreign` (docs/spec/stdlib.md の「`std.Net`」)
+        NetTcpListener => type_row("std.Net.TcpListener", Lin, Repr::Obj),
+        NetTcpStream => type_row("std.Net.TcpStream", Lin, Repr::Obj),
+        // driver のファイルのハンドルを持つ `Foreign`。読む側と書く側で型を分ける (docs/spec/stdlib.md の「`std.Stream`」)
+        StreamReader => type_row("std.Stream.Reader", Lin, Repr::Obj),
+        StreamWriter => type_row("std.Stream.Writer", Lin, Repr::Obj),
+        // 段ごとの子のプロセスと、まだ取り出していない pipe の端を持つ `Foreign` (docs/spec/stdlib.md の「`std.Exec`」)
+        ExecChild => type_row("std.Exec.Child", Lin, Repr::Obj),
+        // rustls の接続と平文の列を持つ `Foreign`。I/O は持たない (docs/spec/stdlib.md の「`std.Tls`」)
+        TlsConn => type_row("std.Tls.Conn", Lin, Repr::Obj),
+        // 実行の世代と回収の旗を持つ`Foreign`。Kindは`Lin` (docs/spec/stdlib.mdの「`std.Gui`」)
+        GuiUi => type_row("std.Gui.Ui", Lin, Repr::Obj),
     }
 }
 
@@ -382,16 +382,16 @@ const fn generic_type_row(name: &'static str, linearity: Linearity) -> TypeRow {
 }
 
 table! {
-    /// extern のエフェクト。`IO` は `Effectful` の extern の関数が起こし、`Panic` は `Panics` の行と `Std.Env.arg` が起こす。
+    /// extern のエフェクト。`IO` は `Effectful` の extern の関数が起こし、`Panic` は `Panics` の行と `std.Env.arg` が起こす。
     /// どちらも隠れた `never` の操作 (`io_failed`、`panicked`) を Prelude の宣言が持ち、Prelude の `try_io`、`try_panic`
     /// だけが handle する。表の行は名前と多重度を持つ (docs/spec/effects.md の「組み込みの `IO`」「組み込みの `Panic`」)。
     pub enum ExternEffect: EffectRow {
         Io => EffectRow {
-            name: "Prelude.IO",
+            name: "std.Prelude.IO",
             multiplicity: EffectMultiplicity::Once,
         },
         Panic => EffectRow {
-            name: "Prelude.Panic",
+            name: "core.Prelude.Panic",
             multiplicity: EffectMultiplicity::Never,
         },
     }
@@ -414,9 +414,9 @@ table! {
     /// externの関数。表の行は宣言の順に並び、`Extern::ALL`の添字は`*self as usize`と同じである。コード生成は
     /// これを行の番号に使う。
     pub enum Extern: FunctionRow<'static>, use {Mark::{Lin, Poly, Unr}, Repr::{Enum, Float, Int, Obj, TObj, Unit}} {
-        Println => row("Prelude.println", &[Obj], Unit, Purity::Effectful),
+        Println => row("std.Prelude.println", &[Obj], Unit, Purity::Effectful),
         Open => kinded(
-            "Std.FileIn.open",
+            "std.FileIn.open",
             &[Obj],
             &[Unr],
             Obj,
@@ -428,7 +428,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.FileIn.read_all",
+                    "std.FileIn.read_all",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -442,7 +442,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.FileIn.read_line_raw",
+                    "std.FileIn.read_line_raw",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -456,7 +456,7 @@ table! {
             FunctionRow {
                 with_args: &[1],
                 ..kinded(
-                    "Std.FileIn.read_chunk",
+                    "std.FileIn.read_chunk",
                     &[Obj, Obj],
                     &[Unr, Lin],
                     Obj,
@@ -470,7 +470,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.FileIn.read_all_bytes",
+                    "std.FileIn.read_all_bytes",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -484,7 +484,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.FileIn.read_line_bytes_raw",
+                    "std.FileIn.read_line_bytes_raw",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -494,132 +494,132 @@ table! {
             },
         ),
         Close => kinded(
-            "Std.FileIn.close",
+            "std.FileIn.close",
             &[Obj],
             &[Lin],
             Unit,
             Unr,
             Purity::Effectful,
         ),
-        IntShow => row("Prelude.Show Int.show", &[Int], Obj, Purity::Pure),
-        IntNeg => row("Prelude.Num Int.negate", &[Int], Int, Purity::Panics),
-        IntAdd => row("Prelude.Num Int.+", &[Int, Int], Int, Purity::Panics),
-        IntSub => row("Prelude.Num Int.-", &[Int, Int], Int, Purity::Panics),
-        IntMul => row("Prelude.Num Int.*", &[Int, Int], Int, Purity::Panics),
-        IntDiv => row("Prelude.Div Int./", &[Int, Int], Int, Purity::Panics),
-        IntMod => row("Prelude.Div Int.%", &[Int, Int], Int, Purity::Panics),
-        IntEq => row("Prelude.Eq Int.==", &[Int, Int], Enum, Purity::Pure),
-        IntNe => row("Prelude.Eq Int.!=", &[Int, Int], Enum, Purity::Pure),
-        IntCompare => row("Prelude.Ord Int.compare", &[Int, Int], Enum, Purity::Pure),
-        IntLt => row("Prelude.Ord Int.<", &[Int, Int], Enum, Purity::Pure),
-        IntLe => row("Prelude.Ord Int.<=", &[Int, Int], Enum, Purity::Pure),
-        IntGt => row("Prelude.Ord Int.>", &[Int, Int], Enum, Purity::Pure),
-        IntGe => row("Prelude.Ord Int.>=", &[Int, Int], Enum, Purity::Pure),
-        CharEq => row("Prelude.Eq Char.==", &[Int, Int], Enum, Purity::Pure),
-        CharNe => row("Prelude.Eq Char.!=", &[Int, Int], Enum, Purity::Pure),
-        CharCompare => row("Prelude.Ord Char.compare", &[Int, Int], Enum, Purity::Pure),
-        CharLt => row("Prelude.Ord Char.<", &[Int, Int], Enum, Purity::Pure),
-        CharLe => row("Prelude.Ord Char.<=", &[Int, Int], Enum, Purity::Pure),
-        CharGt => row("Prelude.Ord Char.>", &[Int, Int], Enum, Purity::Pure),
-        CharGe => row("Prelude.Ord Char.>=", &[Int, Int], Enum, Purity::Pure),
-        CharToInt => row("Std.Char.to_int", &[Int], Int, Purity::Pure),
+        IntShow => row("core.Prelude.Show Int.show", &[Int], Obj, Purity::Pure),
+        IntNeg => row("core.Prelude.Num Int.negate", &[Int], Int, Purity::Panics),
+        IntAdd => row("core.Prelude.Num Int.+", &[Int, Int], Int, Purity::Panics),
+        IntSub => row("core.Prelude.Num Int.-", &[Int, Int], Int, Purity::Panics),
+        IntMul => row("core.Prelude.Num Int.*", &[Int, Int], Int, Purity::Panics),
+        IntDiv => row("core.Prelude.Div Int./", &[Int, Int], Int, Purity::Panics),
+        IntMod => row("core.Prelude.Div Int.%", &[Int, Int], Int, Purity::Panics),
+        IntEq => row("core.Prelude.Eq Int.==", &[Int, Int], Enum, Purity::Pure),
+        IntNe => row("core.Prelude.Eq Int.!=", &[Int, Int], Enum, Purity::Pure),
+        IntCompare => row("core.Prelude.Ord Int.compare", &[Int, Int], Enum, Purity::Pure),
+        IntLt => row("core.Prelude.Ord Int.<", &[Int, Int], Enum, Purity::Pure),
+        IntLe => row("core.Prelude.Ord Int.<=", &[Int, Int], Enum, Purity::Pure),
+        IntGt => row("core.Prelude.Ord Int.>", &[Int, Int], Enum, Purity::Pure),
+        IntGe => row("core.Prelude.Ord Int.>=", &[Int, Int], Enum, Purity::Pure),
+        CharEq => row("core.Prelude.Eq Char.==", &[Int, Int], Enum, Purity::Pure),
+        CharNe => row("core.Prelude.Eq Char.!=", &[Int, Int], Enum, Purity::Pure),
+        CharCompare => row("core.Prelude.Ord Char.compare", &[Int, Int], Enum, Purity::Pure),
+        CharLt => row("core.Prelude.Ord Char.<", &[Int, Int], Enum, Purity::Pure),
+        CharLe => row("core.Prelude.Ord Char.<=", &[Int, Int], Enum, Purity::Pure),
+        CharGt => row("core.Prelude.Ord Char.>", &[Int, Int], Enum, Purity::Pure),
+        CharGe => row("core.Prelude.Ord Char.>=", &[Int, Int], Enum, Purity::Pure),
+        CharToInt => row("std.Char.to_int", &[Int], Int, Purity::Pure),
         // スカラー値でない `Int` は `Panic` である
-        CharOfInt => row("Std.Char.of_int", &[Int], Int, Purity::Panics),
+        CharOfInt => row("std.Char.of_int", &[Int], Int, Purity::Panics),
         // Latin-1。0 から 255 はどれもスカラー値なので失敗しない
-        CharOfByte => row("Std.Char.of_byte", &[Int], Int, Purity::Pure),
-        CharShow => row("Prelude.Show Char.show", &[Int], Obj, Purity::Pure),
-        CharDisplay => row("Prelude.Show Char.display", &[Int], Obj, Purity::Pure),
-        ByteEq => row("Prelude.Eq Byte.==", &[Int, Int], Enum, Purity::Pure),
-        ByteNe => row("Prelude.Eq Byte.!=", &[Int, Int], Enum, Purity::Pure),
-        ByteCompare => row("Prelude.Ord Byte.compare", &[Int, Int], Enum, Purity::Pure),
-        ByteLt => row("Prelude.Ord Byte.<", &[Int, Int], Enum, Purity::Pure),
-        ByteLe => row("Prelude.Ord Byte.<=", &[Int, Int], Enum, Purity::Pure),
-        ByteGt => row("Prelude.Ord Byte.>", &[Int, Int], Enum, Purity::Pure),
-        ByteGe => row("Prelude.Ord Byte.>=", &[Int, Int], Enum, Purity::Pure),
-        ByteNeg => row("Prelude.Num Byte.negate", &[Int], Int, Purity::Panics),
-        ByteAdd => row("Prelude.Num Byte.+", &[Int, Int], Int, Purity::Panics),
-        ByteSub => row("Prelude.Num Byte.-", &[Int, Int], Int, Purity::Panics),
-        ByteMul => row("Prelude.Num Byte.*", &[Int, Int], Int, Purity::Panics),
-        ByteDiv => row("Prelude.Div Byte./", &[Int, Int], Int, Purity::Panics),
-        ByteMod => row("Prelude.Div Byte.%", &[Int, Int], Int, Purity::Panics),
-        ByteDisplay => row("Prelude.Show Byte.display", &[Int], Obj, Purity::Pure),
-        ByteToInt => row("Std.Byte.to_int", &[Int], Int, Purity::Pure),
+        CharOfByte => row("std.Char.of_byte", &[Int], Int, Purity::Pure),
+        CharShow => row("core.Prelude.Show Char.show", &[Int], Obj, Purity::Pure),
+        CharDisplay => row("core.Prelude.Show Char.display", &[Int], Obj, Purity::Pure),
+        ByteEq => row("core.Prelude.Eq Byte.==", &[Int, Int], Enum, Purity::Pure),
+        ByteNe => row("core.Prelude.Eq Byte.!=", &[Int, Int], Enum, Purity::Pure),
+        ByteCompare => row("core.Prelude.Ord Byte.compare", &[Int, Int], Enum, Purity::Pure),
+        ByteLt => row("core.Prelude.Ord Byte.<", &[Int, Int], Enum, Purity::Pure),
+        ByteLe => row("core.Prelude.Ord Byte.<=", &[Int, Int], Enum, Purity::Pure),
+        ByteGt => row("core.Prelude.Ord Byte.>", &[Int, Int], Enum, Purity::Pure),
+        ByteGe => row("core.Prelude.Ord Byte.>=", &[Int, Int], Enum, Purity::Pure),
+        ByteNeg => row("core.Prelude.Num Byte.negate", &[Int], Int, Purity::Panics),
+        ByteAdd => row("core.Prelude.Num Byte.+", &[Int, Int], Int, Purity::Panics),
+        ByteSub => row("core.Prelude.Num Byte.-", &[Int, Int], Int, Purity::Panics),
+        ByteMul => row("core.Prelude.Num Byte.*", &[Int, Int], Int, Purity::Panics),
+        ByteDiv => row("core.Prelude.Div Byte./", &[Int, Int], Int, Purity::Panics),
+        ByteMod => row("core.Prelude.Div Byte.%", &[Int, Int], Int, Purity::Panics),
+        ByteDisplay => row("core.Prelude.Show Byte.display", &[Int], Obj, Purity::Pure),
+        ByteToInt => row("std.Byte.to_int", &[Int], Int, Purity::Pure),
         // 0..=255 の外の `Int` は `Panic` である
-        ByteOfInt => row("Std.Byte.of_int", &[Int], Int, Purity::Panics),
-        ByteWrap => row("Std.Byte.wrap", &[Int], Int, Purity::Pure),
-        IntAnd => row("Prelude.Bits Int.&&&", &[Int, Int], Int, Purity::Pure),
-        IntOr => row("Prelude.Bits Int.|||", &[Int, Int], Int, Purity::Pure),
-        IntXor => row("Prelude.Bits Int.^^^", &[Int, Int], Int, Purity::Pure),
-        IntComplement => row("Prelude.Bits Int.complement", &[Int], Int, Purity::Pure),
-        IntShl => row("Prelude.Bits Int.<<<", &[Int, Int], Int, Purity::Pure),
-        IntShr => row("Prelude.Bits Int.>>>", &[Int, Int], Int, Purity::Pure),
-        ByteAnd => row("Prelude.Bits Byte.&&&", &[Int, Int], Int, Purity::Pure),
-        ByteOr => row("Prelude.Bits Byte.|||", &[Int, Int], Int, Purity::Pure),
-        ByteXor => row("Prelude.Bits Byte.^^^", &[Int, Int], Int, Purity::Pure),
+        ByteOfInt => row("std.Byte.of_int", &[Int], Int, Purity::Panics),
+        ByteWrap => row("std.Byte.wrap", &[Int], Int, Purity::Pure),
+        IntAnd => row("core.Prelude.Bits Int.&&&", &[Int, Int], Int, Purity::Pure),
+        IntOr => row("core.Prelude.Bits Int.|||", &[Int, Int], Int, Purity::Pure),
+        IntXor => row("core.Prelude.Bits Int.^^^", &[Int, Int], Int, Purity::Pure),
+        IntComplement => row("core.Prelude.Bits Int.complement", &[Int], Int, Purity::Pure),
+        IntShl => row("core.Prelude.Bits Int.<<<", &[Int, Int], Int, Purity::Pure),
+        IntShr => row("core.Prelude.Bits Int.>>>", &[Int, Int], Int, Purity::Pure),
+        ByteAnd => row("core.Prelude.Bits Byte.&&&", &[Int, Int], Int, Purity::Pure),
+        ByteOr => row("core.Prelude.Bits Byte.|||", &[Int, Int], Int, Purity::Pure),
+        ByteXor => row("core.Prelude.Bits Byte.^^^", &[Int, Int], Int, Purity::Pure),
         ByteComplement => {
-            row("Prelude.Bits Byte.complement", &[Int], Int, Purity::Pure)
+            row("core.Prelude.Bits Byte.complement", &[Int], Int, Purity::Pure)
         },
-        ByteShl => row("Prelude.Bits Byte.<<<", &[Int, Int], Int, Purity::Pure),
-        ByteShr => row("Prelude.Bits Byte.>>>", &[Int, Int], Int, Purity::Pure),
+        ByteShl => row("core.Prelude.Bits Byte.<<<", &[Int, Int], Int, Purity::Pure),
+        ByteShr => row("core.Prelude.Bits Byte.>>>", &[Int, Int], Int, Purity::Pure),
         // `Float` の算術は `Panic` を起こさない。メソッドの型はクラスで1つなので `<Panic>` を持つが、行は `Pure` である
         // (docs/spec/declarations.md の「Prelude のクラス」)
-        FloatNeg => row("Prelude.Num Float.negate", &[Float], Float, Purity::Pure),
-        FloatAdd => row("Prelude.Num Float.+", &[Float, Float], Float, Purity::Pure),
-        FloatSub => row("Prelude.Num Float.-", &[Float, Float], Float, Purity::Pure),
-        FloatMul => row("Prelude.Num Float.*", &[Float, Float], Float, Purity::Pure),
-        FloatDiv => row("Prelude.Div Float./", &[Float, Float], Float, Purity::Pure),
-        FloatMod => row("Prelude.Div Float.%", &[Float, Float], Float, Purity::Pure),
-        FloatEq => row("Prelude.Eq Float.==", &[Float, Float], Enum, Purity::Pure),
-        FloatNe => row("Prelude.Eq Float.!=", &[Float, Float], Enum, Purity::Pure),
+        FloatNeg => row("core.Prelude.Num Float.negate", &[Float], Float, Purity::Pure),
+        FloatAdd => row("core.Prelude.Num Float.+", &[Float, Float], Float, Purity::Pure),
+        FloatSub => row("core.Prelude.Num Float.-", &[Float, Float], Float, Purity::Pure),
+        FloatMul => row("core.Prelude.Num Float.*", &[Float, Float], Float, Purity::Pure),
+        FloatDiv => row("core.Prelude.Div Float./", &[Float, Float], Float, Purity::Pure),
+        FloatMod => row("core.Prelude.Div Float.%", &[Float, Float], Float, Purity::Pure),
+        FloatEq => row("core.Prelude.Eq Float.==", &[Float, Float], Enum, Purity::Pure),
+        FloatNe => row("core.Prelude.Eq Float.!=", &[Float, Float], Enum, Purity::Pure),
         FloatCompare => row(
-            "Prelude.Ord Float.compare",
+            "core.Prelude.Ord Float.compare",
             &[Float, Float],
             Enum,
             Purity::Pure,
         ),
-        FloatLt => row("Prelude.Ord Float.<", &[Float, Float], Enum, Purity::Pure),
-        FloatLe => row("Prelude.Ord Float.<=", &[Float, Float], Enum, Purity::Pure),
-        FloatGt => row("Prelude.Ord Float.>", &[Float, Float], Enum, Purity::Pure),
-        FloatGe => row("Prelude.Ord Float.>=", &[Float, Float], Enum, Purity::Pure),
-        FloatShow => row("Prelude.Show Float.show", &[Float], Obj, Purity::Pure),
-        FloatShowsMinus => row("Prelude.shows_minus", &[Float], Enum, Purity::Pure),
-        FloatOfInt => row("Std.Float.of_int", &[Int], Float, Purity::Pure),
+        FloatLt => row("core.Prelude.Ord Float.<", &[Float, Float], Enum, Purity::Pure),
+        FloatLe => row("core.Prelude.Ord Float.<=", &[Float, Float], Enum, Purity::Pure),
+        FloatGt => row("core.Prelude.Ord Float.>", &[Float, Float], Enum, Purity::Pure),
+        FloatGe => row("core.Prelude.Ord Float.>=", &[Float, Float], Enum, Purity::Pure),
+        FloatShow => row("core.Prelude.Show Float.show", &[Float], Obj, Purity::Pure),
+        FloatShowsMinus => row("core.Prelude.shows_minus", &[Float], Enum, Purity::Pure),
+        FloatOfInt => row("std.Float.of_int", &[Int], Float, Purity::Pure),
         // `Int` に収まらない値は `Panic` である
-        FloatTruncate => row("Std.Float.truncate", &[Float], Int, Purity::Panics),
-        FloatFloor => row("Std.Float.floor", &[Float], Int, Purity::Panics),
-        FloatCeil => row("Std.Float.ceil", &[Float], Int, Purity::Panics),
-        FloatRound => row("Std.Float.round", &[Float], Int, Purity::Panics),
-        FloatSqrt => row("Std.Float.sqrt", &[Float], Float, Purity::Pure),
-        FloatAbs => row("Std.Float.abs", &[Float], Float, Purity::Pure),
-        FloatSin => row("Std.Float.sin", &[Float], Float, Purity::Pure),
-        FloatCos => row("Std.Float.cos", &[Float], Float, Purity::Pure),
-        FloatExp => row("Std.Float.exp", &[Float], Float, Purity::Pure),
-        FloatLog => row("Std.Float.log", &[Float], Float, Purity::Pure),
-        FloatPow => row("Std.Float.pow", &[Float, Float], Float, Purity::Pure),
-        FloatInfinity => row("Std.Float.infinity_value", &[Unit], Float, Purity::Pure),
-        FloatNan => row("Std.Float.nan_value", &[Unit], Float, Purity::Pure),
-        FloatToFixed => row("Std.Float.to_fixed", &[Int, Float], Obj, Purity::Panics),
+        FloatTruncate => row("std.Float.truncate", &[Float], Int, Purity::Panics),
+        FloatFloor => row("std.Float.floor", &[Float], Int, Purity::Panics),
+        FloatCeil => row("std.Float.ceil", &[Float], Int, Purity::Panics),
+        FloatRound => row("std.Float.round", &[Float], Int, Purity::Panics),
+        FloatSqrt => row("std.Float.sqrt", &[Float], Float, Purity::Pure),
+        FloatAbs => row("std.Float.abs", &[Float], Float, Purity::Pure),
+        FloatSin => row("std.Float.sin", &[Float], Float, Purity::Pure),
+        FloatCos => row("std.Float.cos", &[Float], Float, Purity::Pure),
+        FloatExp => row("std.Float.exp", &[Float], Float, Purity::Pure),
+        FloatLog => row("std.Float.log", &[Float], Float, Purity::Pure),
+        FloatPow => row("std.Float.pow", &[Float, Float], Float, Purity::Pure),
+        FloatInfinity => row("std.Float.infinity_value", &[Unit], Float, Purity::Pure),
+        FloatNan => row("std.Float.nan_value", &[Unit], Float, Purity::Pure),
+        FloatToFixed => row("std.Float.to_fixed", &[Int, Float], Obj, Purity::Panics),
         FloatCanParse => borrowing(
             &[true],
-            row("Std.Float.can_parse", &[Obj], Enum, Purity::Pure),
+            row("std.Float.can_parse", &[Obj], Enum, Purity::Pure),
         ),
         FloatParseRaw => borrowing(
             &[true],
-            row("Std.Float.parse_raw", &[Obj], Float, Purity::Pure),
+            row("std.Float.parse_raw", &[Obj], Float, Purity::Pure),
         ),
-        StrConcat => row("Prelude.++", &[Obj, Obj], Obj, Purity::Pure),
+        StrConcat => row("core.Prelude.++", &[Obj, Obj], Obj, Purity::Pure),
         StrEq => borrowing(
             &[true, true],
-            row("Prelude.Eq String.==", &[Obj, Obj], Enum, Purity::Pure),
+            row("core.Prelude.Eq String.==", &[Obj, Obj], Enum, Purity::Pure),
         ),
         StrNe => borrowing(
             &[true, true],
-            row("Prelude.Eq String.!=", &[Obj, Obj], Enum, Purity::Pure),
+            row("core.Prelude.Eq String.!=", &[Obj, Obj], Enum, Purity::Pure),
         ),
         StrCompare => borrowing(
             &[true, true],
             row(
-                "Prelude.Ord String.compare",
+                "core.Prelude.Ord String.compare",
                 &[Obj, Obj],
                 Enum,
                 Purity::Pure,
@@ -627,49 +627,49 @@ table! {
         ),
         StrShow => borrowing(
             &[true],
-            row("Prelude.Show String.show", &[Obj], Obj, Purity::Pure),
+            row("core.Prelude.Show String.show", &[Obj], Obj, Purity::Pure),
         ),
-        BoolEq => row("Prelude.Eq Bool.==", &[Enum, Enum], Enum, Purity::Pure),
-        BoolNe => row("Prelude.Eq Bool.!=", &[Enum, Enum], Enum, Purity::Pure),
-        Eprintln => row("Prelude.eprintln", &[Obj], Unit, Purity::Effectful),
+        BoolEq => row("core.Prelude.Eq Bool.==", &[Enum, Enum], Enum, Purity::Pure),
+        BoolNe => row("core.Prelude.Eq Bool.!=", &[Enum, Enum], Enum, Purity::Pure),
+        Eprintln => row("std.Prelude.eprintln", &[Obj], Unit, Purity::Effectful),
         StrByteLength => borrowing(
             &[true],
-            row("Std.String.byte_length", &[Obj], Int, Purity::Pure),
+            row("std.String.byte_length", &[Obj], Int, Purity::Pure),
         ),
         StrByteAt => borrowing(
             &[false, true],
-            row("Std.String.byte_at", &[Int, Obj], Int, Purity::Panics),
+            row("std.String.byte_at", &[Int, Obj], Int, Purity::Panics),
         ),
         StrCharAt => borrowing(
             &[false, true],
-            row("Std.String.char_at", &[Int, Obj], Int, Purity::Panics),
+            row("std.String.char_at", &[Int, Obj], Int, Purity::Panics),
         ),
         StrSlice => borrowing(
             &[false, false, true],
-            row("Std.String.slice", &[Int, Int, Obj], Obj, Purity::Panics),
+            row("std.String.slice", &[Int, Int, Obj], Obj, Purity::Panics),
         ),
-        StrPush => row("Std.String.push", &[Int, Obj], Obj, Purity::Pure),
-        StrTruncate => row("Std.String.truncate", &[Int, Obj], Obj, Purity::Panics),
+        StrPush => row("std.String.push", &[Int, Obj], Obj, Purity::Pure),
+        StrTruncate => row("std.String.truncate", &[Int, Obj], Obj, Purity::Panics),
         StrFindFrom => borrowing(
             &[true, false, true],
             row(
-                "Std.String.find_from",
+                "std.String.find_from",
                 &[Obj, Int, Obj],
                 Int,
                 Purity::Panics,
             ),
         ),
-        BytesEmpty => row("Std.Bytes.empty", &[Unit], Obj, Purity::Pure),
+        BytesEmpty => row("std.Bytes.empty", &[Unit], Obj, Purity::Pure),
         BytesLength => {
-            borrowing(&[true], row("Std.Bytes.length", &[Obj], Int, Purity::Pure))
+            borrowing(&[true], row("std.Bytes.length", &[Obj], Int, Purity::Pure))
         },
-        BytesAppend => row("Std.Bytes.append", &[Obj, Obj], Obj, Purity::Pure),
+        BytesAppend => row("std.Bytes.append", &[Obj, Obj], Obj, Purity::Pure),
         // `src` を借りて `dst` を消費する。同じ変数なら Perceus が `dup` を入れる
         // (docs/spec/lir.md の「extern の借用」)
         BytesAppendSlice => borrowing(
             &[false, false, true, false],
             row(
-                "Std.Bytes.append_slice",
+                "std.Bytes.append_slice",
                 &[Int, Int, Obj, Obj],
                 Obj,
                 Purity::Panics,
@@ -677,60 +677,60 @@ table! {
         ),
         BytesSlice => borrowing(
             &[false, false, true],
-            row("Std.Bytes.slice", &[Int, Int, Obj], Obj, Purity::Panics),
+            row("std.Bytes.slice", &[Int, Int, Obj], Obj, Purity::Panics),
         ),
-        BytesTruncate => row("Std.Bytes.truncate", &[Int, Obj], Obj, Purity::Panics),
-        BytesOfString => row("Std.Bytes.of_string", &[Obj], Obj, Purity::Pure),
+        BytesTruncate => row("std.Bytes.truncate", &[Int, Obj], Obj, Purity::Panics),
+        BytesOfString => row("std.Bytes.of_string", &[Obj], Obj, Purity::Pure),
         BytesEq => borrowing(
             &[true, true],
-            row("Prelude.Eq Bytes.==", &[Obj, Obj], Enum, Purity::Pure),
+            row("core.Prelude.Eq Bytes.==", &[Obj, Obj], Enum, Purity::Pure),
         ),
         BytesNe => borrowing(
             &[true, true],
-            row("Prelude.Eq Bytes.!=", &[Obj, Obj], Enum, Purity::Pure),
+            row("core.Prelude.Eq Bytes.!=", &[Obj, Obj], Enum, Purity::Pure),
         ),
         BytesCompare => borrowing(
             &[true, true],
-            row("Prelude.Ord Bytes.compare", &[Obj, Obj], Enum, Purity::Pure),
+            row("core.Prelude.Ord Bytes.compare", &[Obj, Obj], Enum, Purity::Pure),
         ),
         BytesFindFrom => borrowing(
             &[true, false, true],
-            row("Std.Bytes.find_from", &[Obj, Int, Obj], Int, Purity::Panics),
+            row("std.Bytes.find_from", &[Obj, Int, Obj], Int, Purity::Panics),
         ),
-        BytesMake => row("Std.Bytes.make", &[Int, Int], Obj, Purity::Panics),
-        BytesWithCapacity => row("Std.Bytes.with_capacity", &[Int], Obj, Purity::Panics),
+        BytesMake => row("std.Bytes.make", &[Int, Int], Obj, Purity::Panics),
+        BytesWithCapacity => row("std.Bytes.with_capacity", &[Int], Obj, Purity::Panics),
         BytesGet => borrowing(
             &[false, true],
-            row("Std.Bytes.get", &[Int, Obj], Int, Purity::Panics),
+            row("std.Bytes.get", &[Int, Obj], Int, Purity::Panics),
         ),
-        BytesSet => row("Std.Bytes.set", &[Int, Int, Obj], Obj, Purity::Panics),
-        BytesPush => row("Std.Bytes.push", &[Int, Obj], Obj, Purity::Pure),
+        BytesSet => row("std.Bytes.set", &[Int, Int, Obj], Obj, Purity::Panics),
+        BytesPush => row("std.Bytes.push", &[Int, Obj], Obj, Purity::Pure),
         BytesFindByte => borrowing(
             &[false, false, true],
             row(
-                "Std.Bytes.find_byte_from",
+                "std.Bytes.find_byte_from",
                 &[Int, Int, Obj],
                 Int,
                 Purity::Panics,
             ),
         ),
-        // `Show Bytes` は Prelude にあり、`Std.Bytes` を import できないので、読む行を Prelude にも持つ
+        // `Show Bytes` は Prelude にあり、`std.Bytes` を import できないので、読む行を Prelude にも持つ
         // (docs/spec/stdlib.md の「`Bytes`」)
         ShowBytesLength => borrowing(
             &[true],
-            row("Prelude.bytes_length", &[Obj], Int, Purity::Pure),
+            row("core.Prelude.bytes_length", &[Obj], Int, Purity::Pure),
         ),
         ShowBytesGet => borrowing(
             &[false, true],
-            row("Prelude.bytes_get", &[Int, Obj], Int, Purity::Panics),
+            row("core.Prelude.bytes_get", &[Int, Obj], Int, Purity::Panics),
         ),
-        StringDecode => row("Std.String.decode", &[Obj], Obj, Purity::Panics),
-        EnvArgCount => row("Std.Env.arg_count", &[Unit], Int, Purity::Effectful),
-        EnvArg => row("Std.Env.arg", &[Int], Obj, Purity::Effectful),
-        EnvHas => row("Std.Env.has", &[Obj], Enum, Purity::Effectful),
-        EnvLookup => row("Std.Env.lookup", &[Obj], Obj, Purity::Effectful),
+        StringDecode => row("std.String.decode", &[Obj], Obj, Purity::Panics),
+        EnvArgCount => row("std.Env.arg_count", &[Unit], Int, Purity::Effectful),
+        EnvArg => row("std.Env.arg", &[Int], Obj, Purity::Effectful),
+        EnvHas => row("std.Env.has", &[Obj], Enum, Purity::Effectful),
+        EnvLookup => row("std.Env.lookup", &[Obj], Obj, Purity::Effectful),
         StdinOpen => kinded(
-            "Std.Stdin.open",
+            "std.Stdin.open",
             &[Unit],
             &[Unr],
             Obj,
@@ -738,7 +738,7 @@ table! {
             Purity::Effectful,
         ),
         StdinClose => kinded(
-            "Std.Stdin.close",
+            "std.Stdin.close",
             &[Obj],
             &[Lin],
             Unit,
@@ -750,7 +750,7 @@ table! {
             FunctionRow {
                 with_args: &[1],
                 ..kinded(
-                    "Std.Stdin.read_chunk",
+                    "std.Stdin.read_chunk",
                     &[Obj, Obj],
                     &[Unr, Lin],
                     Obj,
@@ -764,7 +764,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Stdin.read_all_bytes",
+                    "std.Stdin.read_all_bytes",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -778,7 +778,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Stdin.read_all",
+                    "std.Stdin.read_all",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -792,7 +792,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Stdin.read_line_bytes_raw",
+                    "std.Stdin.read_line_bytes_raw",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -806,7 +806,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Stdin.read_line_raw",
+                    "std.Stdin.read_line_raw",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -816,7 +816,7 @@ table! {
             },
         ),
         StdoutOpen => kinded(
-            "Std.Stdout.open",
+            "std.Stdout.open",
             &[Unit],
             &[Unr],
             Obj,
@@ -824,18 +824,18 @@ table! {
             Purity::Effectful,
         ),
         StdoutClose => kinded(
-            "Std.Stdout.close",
+            "std.Stdout.close",
             &[Obj],
             &[Lin],
             Unit,
             Unr,
             Purity::Effectful,
         ),
-        StdoutWriteBytes => writing("Std.Stdout.write_bytes"),
-        StdoutWrite => writing("Std.Stdout.write"),
-        StdoutWriteLine => writing("Std.Stdout.write_line"),
+        StdoutWriteBytes => writing("std.Stdout.write_bytes"),
+        StdoutWrite => writing("std.Stdout.write"),
+        StdoutWriteLine => writing("std.Stdout.write_line"),
         StdoutFlush => kinded(
-            "Std.Stdout.flush",
+            "std.Stdout.flush",
             &[Obj],
             &[Lin],
             Obj,
@@ -843,7 +843,7 @@ table! {
             Purity::Effectful,
         ),
         StderrOpen => kinded(
-            "Std.Stderr.open",
+            "std.Stderr.open",
             &[Unit],
             &[Unr],
             Obj,
@@ -851,18 +851,18 @@ table! {
             Purity::Effectful,
         ),
         StderrClose => kinded(
-            "Std.Stderr.close",
+            "std.Stderr.close",
             &[Obj],
             &[Lin],
             Unit,
             Unr,
             Purity::Effectful,
         ),
-        StderrWriteBytes => writing("Std.Stderr.write_bytes"),
-        StderrWrite => writing("Std.Stderr.write"),
-        StderrWriteLine => writing("Std.Stderr.write_line"),
+        StderrWriteBytes => writing("std.Stderr.write_bytes"),
+        StderrWrite => writing("std.Stderr.write"),
+        StderrWriteLine => writing("std.Stderr.write_line"),
         FileOutCreate => kinded(
-            "Std.FileOut.create",
+            "std.FileOut.create",
             &[Obj],
             &[Unr],
             Obj,
@@ -870,18 +870,18 @@ table! {
             Purity::Effectful,
         ),
         FileOutAppend => kinded(
-            "Std.FileOut.append",
+            "std.FileOut.append",
             &[Obj],
             &[Unr],
             Obj,
             Lin,
             Purity::Effectful,
         ),
-        FileOutWrite => writing("Std.FileOut.write"),
-        FileOutWriteBytes => writing("Std.FileOut.write_bytes"),
-        FileOutWriteLine => writing("Std.FileOut.write_line"),
+        FileOutWrite => writing("std.FileOut.write"),
+        FileOutWriteBytes => writing("std.FileOut.write_bytes"),
+        FileOutWriteLine => writing("std.FileOut.write_line"),
         FileOutFlush => kinded(
-            "Std.FileOut.flush",
+            "std.FileOut.flush",
             &[Obj],
             &[Lin],
             Obj,
@@ -889,7 +889,7 @@ table! {
             Purity::Effectful,
         ),
         FileOutCloseRaw => kinded(
-            "Std.FileOut.close_raw",
+            "std.FileOut.close_raw",
             &[Obj],
             &[Lin],
             Unit,
@@ -898,7 +898,7 @@ table! {
         ),
         // 引数は、段の列、標準入力の向きと中身、標準出力の向きとパスである (docs/spec/stdlib.md の「`Proc`」)
         ProcSpawn => kinded(
-            "Std.Proc.spawn_raw",
+            "std.Proc.spawn_raw",
             &[Obj, Int, Obj, Int, Obj],
             &[Unr; 5],
             Obj,
@@ -906,10 +906,10 @@ table! {
             Purity::Effectful,
         ),
         ProcWait => {
-            kinded("Std.Proc.wait", &[Obj], &[Lin], Int, Unr, Purity::Effectful)
+            kinded("std.Proc.wait", &[Obj], &[Lin], Int, Unr, Purity::Effectful)
         },
         ProcCloseStdin => kinded(
-            "Std.Proc.close_stdin",
+            "std.Proc.close_stdin",
             &[Obj],
             &[Lin],
             Obj,
@@ -921,7 +921,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Proc.stage_count",
+                    "std.Proc.stage_count",
                     &[Obj],
                     &[Lin],
                     Int,
@@ -935,7 +935,7 @@ table! {
             FunctionRow {
                 with_args: &[1],
                 ..kinded(
-                    "Std.Proc.wait_stage",
+                    "std.Proc.wait_stage",
                     &[Int, Obj],
                     &[Unr, Lin],
                     Int,
@@ -944,15 +944,15 @@ table! {
                 )
             },
         ),
-        ProcWrite => writing("Std.Proc.write"),
-        ProcWriteBytes => writing("Std.Proc.write_bytes"),
-        ProcWriteLine => writing("Std.Proc.write_line"),
+        ProcWrite => writing("std.Proc.write"),
+        ProcWriteBytes => writing("std.Proc.write_bytes"),
+        ProcWriteLine => writing("std.Proc.write_line"),
         ProcReadChunk => borrowing(
             &[false, true],
             FunctionRow {
                 with_args: &[1],
                 ..kinded(
-                    "Std.Proc.read_chunk",
+                    "std.Proc.read_chunk",
                     &[Obj, Obj],
                     &[Unr, Lin],
                     Obj,
@@ -966,7 +966,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Proc.read_all_bytes",
+                    "std.Proc.read_all_bytes",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -980,7 +980,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Proc.read_all",
+                    "std.Proc.read_all",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -994,7 +994,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Proc.read_line_bytes_raw",
+                    "std.Proc.read_line_bytes_raw",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -1008,7 +1008,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Proc.read_line_raw",
+                    "std.Proc.read_line_raw",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -1019,7 +1019,7 @@ table! {
         ),
         // 戻らないextern。実行系が実行の底まで中断する (docs/spec/native.mdの「externの失敗」)
         Exit => FunctionRow {
-            name: "Prelude.exit",
+            name: "std.Prelude.exit",
             params: &[Repr::Int],
             ret: OpRet::Never,
             param_marks: &[Mark::Unr],
@@ -1034,7 +1034,7 @@ table! {
         // いつも`IO`の失敗で終わる戻らない行。宛先には書かず、届け先は実行系が決める
         // (docs/spec/native.mdの「externの失敗」)
         FailIo => FunctionRow {
-            name: "Prelude.fail_io",
+            name: "std.Prelude.fail_io",
             params: &[Repr::Enum, Repr::Obj],
             ret: OpRet::Never,
             param_marks: &[Mark::Unr, Mark::Unr],
@@ -1049,7 +1049,7 @@ table! {
         // `exit`と同じく実行系が自分で実行し、文字列を置いて`Panic`のhandlerへ中断する
         // (docs/spec/native.mdの「externの失敗」)
         Panic => FunctionRow {
-            name: "Prelude.panic",
+            name: "core.Prelude.panic",
             params: &[Repr::Obj],
             ret: OpRet::Never,
             param_marks: &[Mark::Unr],
@@ -1062,16 +1062,16 @@ table! {
             held: &[false],
         },
         // 配列の要素は型変数の位置なので `tobj` である。型変数は `Unr` に固定するので、`Array` の Kind も `Unr` に
-        // なる。`MutArray` はいつも `Lin` である (docs/spec/stdlib.md の「`Std.Array`」)
-        ArrayMake => row("Std.Array.make", &[Int, TObj], Obj, Purity::Panics),
+        // なる。`MutArray` はいつも `Lin` である (docs/spec/stdlib.md の「`std.Array`」)
+        ArrayMake => row("std.Array.make", &[Int, TObj], Obj, Purity::Panics),
         ArrayLength => borrowing(
             &[true],
-            kinded("Std.Array.length", &[Obj], &[Unr], Int, Unr, Purity::Pure),
+            kinded("std.Array.length", &[Obj], &[Unr], Int, Unr, Purity::Pure),
         ),
         ArrayGet => borrowing(
             &[true, false],
             kinded(
-                "Std.Array.get",
+                "std.Array.get",
                 &[Obj, Int],
                 &[Unr, Unr],
                 TObj,
@@ -1079,11 +1079,11 @@ table! {
                 Purity::Panics,
             ),
         ),
-        ArraySet => row("Std.Array.set", &[Obj, Int, TObj], Obj, Purity::Panics),
-        ArrayThaw => kinded("Std.Array.thaw", &[Obj], &[Unr], Obj, Lin, Purity::Pure),
-        ArrayConcat => row("Std.Array.concat", &[Obj], Obj, Purity::Panics),
+        ArraySet => row("std.Array.set", &[Obj, Int, TObj], Obj, Purity::Panics),
+        ArrayThaw => kinded("std.Array.thaw", &[Obj], &[Unr], Obj, Lin, Purity::Pure),
+        ArrayConcat => row("std.Array.concat", &[Obj], Obj, Purity::Panics),
         MutArrayMake => kinded(
-            "Std.MutArray.make",
+            "std.MutArray.make",
             &[Int, TObj],
             &[Unr, Unr],
             Obj,
@@ -1091,7 +1091,7 @@ table! {
             Purity::Panics,
         ),
         MutArrayEmpty => kinded(
-            "Std.MutArray.empty",
+            "std.MutArray.empty",
             &[Unit],
             &[Unr],
             Obj,
@@ -1103,7 +1103,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.MutArray.length",
+                    "std.MutArray.length",
                     &[Obj],
                     &[Lin],
                     Int,
@@ -1117,7 +1117,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.MutArray.read",
+                    "std.MutArray.read",
                     &[Obj, Int],
                     &[Lin, Unr],
                     TObj,
@@ -1127,7 +1127,7 @@ table! {
             },
         ),
         MutArrayWrite => kinded(
-            "Std.MutArray.write",
+            "std.MutArray.write",
             &[Obj, Int, TObj],
             &[Lin, Unr, Unr],
             Obj,
@@ -1135,7 +1135,7 @@ table! {
             Purity::Panics,
         ),
         MutArrayFreeze => kinded(
-            "Std.MutArray.freeze",
+            "std.MutArray.freeze",
             &[Obj],
             &[Lin],
             Obj,
@@ -1143,15 +1143,15 @@ table! {
             Purity::Pure,
         ),
         // 要素は生の`int`か`float`なので、型変数の位置にある要素も、instanceごとの行でそのReprにする。Floatと
-        // Intの行は、実行系とeml_heapで1つの操作を共有する (docs/spec/stdlib.mdの「`Std.UnboxedArray`」)
+        // Intの行は、実行系とeml_heapで1つの操作を共有する (docs/spec/stdlib.mdの「`std.UnboxedArray`」)
         UnboxedArrayLength => borrowing(
             &[true],
-            kinded("Std.UnboxedArray.length", &[Obj], &[Unr], Int, Unr, Purity::Pure),
+            kinded("std.UnboxedArray.length", &[Obj], &[Unr], Int, Unr, Purity::Pure),
         ),
-        UnboxedArrayThaw => kinded("Std.UnboxedArray.thaw", &[Obj], &[Unr], Obj, Lin, Purity::Pure),
-        UnboxedArrayConcat => row("Std.UnboxedArray.concat", &[Obj], Obj, Purity::Panics),
+        UnboxedArrayThaw => kinded("std.UnboxedArray.thaw", &[Obj], &[Unr], Obj, Lin, Purity::Pure),
+        UnboxedArrayConcat => row("std.UnboxedArray.concat", &[Obj], Obj, Purity::Panics),
         MutUnboxedArrayEmpty => kinded(
-            "Std.MutUnboxedArray.empty",
+            "std.MutUnboxedArray.empty",
             &[Unit],
             &[Unr],
             Obj,
@@ -1163,7 +1163,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.MutUnboxedArray.length",
+                    "std.MutUnboxedArray.length",
                     &[Obj],
                     &[Lin],
                     Int,
@@ -1173,19 +1173,19 @@ table! {
             },
         ),
         MutUnboxedArrayFreeze => kinded(
-            "Std.MutUnboxedArray.freeze",
+            "std.MutUnboxedArray.freeze",
             &[Obj],
             &[Lin],
             Obj,
             Unr,
             Purity::Pure,
         ),
-        UnboxedArrayMakeFloat => row("Std.UnboxedArray.Unboxed Float.make", &[Int, Float], Obj, Purity::Panics),
-        UnboxedArrayMakeInt => row("Std.UnboxedArray.Unboxed Int.make", &[Int, Int], Obj, Purity::Panics),
+        UnboxedArrayMakeFloat => row("std.UnboxedArray.Unboxed Float.make", &[Int, Float], Obj, Purity::Panics),
+        UnboxedArrayMakeInt => row("std.UnboxedArray.Unboxed Int.make", &[Int, Int], Obj, Purity::Panics),
         UnboxedArrayGetFloat => borrowing(
             &[true, false],
             kinded(
-                "Std.UnboxedArray.Unboxed Float.get",
+                "std.UnboxedArray.Unboxed Float.get",
                 &[Obj, Int],
                 &[Unr, Unr],
                 Float,
@@ -1196,7 +1196,7 @@ table! {
         UnboxedArrayGetInt => borrowing(
             &[true, false],
             kinded(
-                "Std.UnboxedArray.Unboxed Int.get",
+                "std.UnboxedArray.Unboxed Int.get",
                 &[Obj, Int],
                 &[Unr, Unr],
                 Int,
@@ -1205,19 +1205,19 @@ table! {
             ),
         ),
         UnboxedArraySetFloat => row(
-            "Std.UnboxedArray.Unboxed Float.set",
+            "std.UnboxedArray.Unboxed Float.set",
             &[Obj, Int, Float],
             Obj,
             Purity::Panics,
         ),
         UnboxedArraySetInt => row(
-            "Std.UnboxedArray.Unboxed Int.set",
+            "std.UnboxedArray.Unboxed Int.set",
             &[Obj, Int, Int],
             Obj,
             Purity::Panics,
         ),
         MutUnboxedArrayMakeFloat => kinded(
-            "Std.MutUnboxedArray.MutUnboxed Float.make",
+            "std.MutUnboxedArray.MutUnboxed Float.make",
             &[Int, Float],
             &[Unr, Unr],
             Obj,
@@ -1225,7 +1225,7 @@ table! {
             Purity::Panics,
         ),
         MutUnboxedArrayMakeInt => kinded(
-            "Std.MutUnboxedArray.MutUnboxed Int.make",
+            "std.MutUnboxedArray.MutUnboxed Int.make",
             &[Int, Int],
             &[Unr, Unr],
             Obj,
@@ -1237,7 +1237,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.MutUnboxedArray.MutUnboxed Float.read",
+                    "std.MutUnboxedArray.MutUnboxed Float.read",
                     &[Obj, Int],
                     &[Lin, Unr],
                     Float,
@@ -1251,7 +1251,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.MutUnboxedArray.MutUnboxed Int.read",
+                    "std.MutUnboxedArray.MutUnboxed Int.read",
                     &[Obj, Int],
                     &[Lin, Unr],
                     Int,
@@ -1261,7 +1261,7 @@ table! {
             },
         ),
         MutUnboxedArrayWriteFloat => kinded(
-            "Std.MutUnboxedArray.MutUnboxed Float.write",
+            "std.MutUnboxedArray.MutUnboxed Float.write",
             &[Obj, Int, Float],
             &[Lin, Unr, Unr],
             Obj,
@@ -1269,7 +1269,7 @@ table! {
             Purity::Panics,
         ),
         MutUnboxedArrayWriteInt => kinded(
-            "Std.MutUnboxedArray.MutUnboxed Int.write",
+            "std.MutUnboxedArray.MutUnboxed Int.write",
             &[Obj, Int, Int],
             &[Lin, Unr, Unr],
             Obj,
@@ -1277,7 +1277,7 @@ table! {
             Purity::Panics,
         ),
         MutUnboxedArrayFillFloat => kinded(
-            "Std.MutUnboxedArray.MutUnboxed Float.fill",
+            "std.MutUnboxedArray.MutUnboxed Float.fill",
             &[Obj, Float],
             &[Lin, Unr],
             Obj,
@@ -1285,7 +1285,7 @@ table! {
             Purity::Pure,
         ),
         MutUnboxedArrayFillInt => kinded(
-            "Std.MutUnboxedArray.MutUnboxed Int.fill",
+            "std.MutUnboxedArray.MutUnboxed Int.fill",
             &[Obj, Int],
             &[Lin, Unr],
             Obj,
@@ -1294,24 +1294,24 @@ table! {
         ),
         // `var` の配列の変数の添字を、使う所で確かめる。節の中で `Panic` を起こさないためである
         // (docs/spec/core-ir.md の「`var` の変換」)
-        CheckIndex => row("Prelude.check_index", &[Int, Int], Unit, Purity::Panics),
+        CheckIndex => row("core.Prelude.check_index", &[Int, Int], Unit, Purity::Panics),
         // stdの宣言を型検査に結ぶためだけの行である。translateは呼び出しを`par`の命令にするので、
         // `Rhs::Extern`にならない (docs/spec/core-ir.mdの「`par`の呼び出し」)。`par`の命令は子の`Panic`を
         // joinの後に親で上げうる地点なので、`Panics`である (docs/spec/native.mdの「巻き戻しの地点」)
         Par => kinded(
-            "Std.Par.par",
+            "std.Par.par",
             &[TObj, TObj],
             &[Poly, Poly],
             Obj,
             Poly,
             Purity::Panics,
         ),
-        // `Std.Async`の行は実行系のタスクのエントリが実行する (docs/spec/tasks.mdの「`Async`のタスク」)。預かる
-        // 引数の型変数は`Unr`に固定せず、その矢印には閉じたrowを書ける (docs/spec/stdlib.mdの「`Std.Async`」)
+        // `std.Async`の行は実行系のタスクのエントリが実行する (docs/spec/tasks.mdの「`Async`のタスク」)。預かる
+        // 引数の型変数は`Unr`に固定せず、その矢印には閉じたrowを書ける (docs/spec/stdlib.mdの「`std.Async`」)
         AsyncStartRaw => holding(
             &[true],
             kinded(
-                "Std.Async.start_raw",
+                "std.Async.start_raw",
                 &[TObj],
                 &[Poly],
                 Obj,
@@ -1322,7 +1322,7 @@ table! {
         AsyncStartMainRaw => holding(
             &[true],
             kinded(
-                "Std.Async.start_main_raw",
+                "std.Async.start_main_raw",
                 &[TObj],
                 &[Poly],
                 Obj,
@@ -1333,7 +1333,7 @@ table! {
         AsyncStartOffMainRaw => holding(
             &[true],
             kinded(
-                "Std.Async.start_off_main_raw",
+                "std.Async.start_off_main_raw",
                 &[TObj],
                 &[Poly],
                 Obj,
@@ -1344,7 +1344,7 @@ table! {
         AsyncRootStart => holding(
             &[true],
             kinded(
-                "Std.Async.root_start",
+                "std.Async.root_start",
                 &[TObj],
                 &[Poly],
                 Obj,
@@ -1355,7 +1355,7 @@ table! {
         AsyncPark => holding(
             &[false, true],
             kinded(
-                "Std.Async.park",
+                "std.Async.park",
                 &[Int, TObj],
                 &[Unr, Lin],
                 Unit,
@@ -1366,7 +1366,7 @@ table! {
         AsyncParkTime => holding(
             &[false, true],
             kinded(
-                "Std.Async.park_time",
+                "std.Async.park_time",
                 &[Int, TObj],
                 &[Unr, Lin],
                 Unit,
@@ -1377,7 +1377,7 @@ table! {
         AsyncReady => holding(
             &[true],
             kinded(
-                "Std.Async.ready",
+                "std.Async.ready",
                 &[TObj],
                 &[Lin],
                 Unit,
@@ -1388,7 +1388,7 @@ table! {
         AsyncFinishOk => holding(
             &[true],
             kinded(
-                "Std.Async.finish_ok",
+                "std.Async.finish_ok",
                 &[TObj],
                 &[Poly],
                 Unit,
@@ -1397,7 +1397,7 @@ table! {
             ),
         ),
         AsyncFinishIo => kinded(
-            "Std.Async.finish_io",
+            "std.Async.finish_io",
             &[Enum, Obj],
             &[Unr, Unr],
             Unit,
@@ -1405,7 +1405,7 @@ table! {
             Purity::Effectful,
         ),
         AsyncFinishPanic => kinded(
-            "Std.Async.finish_panic",
+            "std.Async.finish_panic",
             &[Obj],
             &[Unr],
             Unit,
@@ -1421,7 +1421,7 @@ table! {
                 FunctionRow {
                     with_args: &[0],
                     ..kinded(
-                        "Std.Async.task_cell",
+                        "std.Async.task_cell",
                         &[Obj],
                         &[Lin],
                         Int,
@@ -1434,7 +1434,7 @@ table! {
         AsyncTakeResult => holding(
             &[true],
             kinded(
-                "Std.Async.take_result",
+                "std.Async.take_result",
                 &[Obj],
                 &[Lin],
                 TObj,
@@ -1445,7 +1445,7 @@ table! {
         AsyncRootResult => holding(
             &[true],
             kinded(
-                "Std.Async.root_result",
+                "std.Async.root_result",
                 &[Obj],
                 &[Lin],
                 TObj,
@@ -1455,16 +1455,16 @@ table! {
         ),
         AsyncDetach => holding(
             &[true],
-            kinded("Std.Async.detach", &[Obj], &[Lin], Unit, Unr, Purity::Effectful),
+            kinded("std.Async.detach", &[Obj], &[Lin], Unit, Unr, Purity::Effectful),
         ),
         AsyncCancelRaw => holding(
             &[true],
-            kinded("Std.Async.cancel_raw", &[Obj], &[Lin], Unit, Unr, Purity::Effectful),
+            kinded("std.Async.cancel_raw", &[Obj], &[Lin], Unit, Unr, Purity::Effectful),
         ),
         AsyncStartInRaw => holding(
             &[false, true],
             kinded(
-                "Std.Async.start_in_raw",
+                "std.Async.start_in_raw",
                 &[Int, TObj],
                 &[Unr, Poly],
                 Obj,
@@ -1472,36 +1472,36 @@ table! {
                 Purity::Effectful,
             ),
         ),
-        AsyncOpenScope => row("Std.Async.open_scope", &[Unit], Int, Purity::Effectful),
-        AsyncCloseScope => row("Std.Async.close_scope", &[Int], Int, Purity::Effectful),
-        AsyncLeaveScope => row("Std.Async.leave_scope", &[Int], Unit, Purity::Effectful),
+        AsyncOpenScope => row("std.Async.open_scope", &[Unit], Int, Purity::Effectful),
+        AsyncCloseScope => row("std.Async.close_scope", &[Int], Int, Purity::Effectful),
+        AsyncLeaveScope => row("std.Async.leave_scope", &[Int], Unit, Purity::Effectful),
         AsyncCancelScopeRaw => row(
-            "Std.Async.cancel_scope_raw",
+            "std.Async.cancel_scope_raw",
             &[Int],
             Unit,
             Purity::Effectful,
         ),
         AsyncFailScopeIo => row(
-            "Std.Async.fail_scope_io",
+            "std.Async.fail_scope_io",
             &[Int, Enum, Obj],
             Unit,
             Purity::Effectful,
         ),
         AsyncFailScopePanic => row(
-            "Std.Async.fail_scope_panic",
+            "std.Async.fail_scope_panic",
             &[Int, Obj],
             Unit,
             Purity::Effectful,
         ),
-        AsyncCancelPoint => row("Std.Async.cancel_point", &[Unit], Enum, Purity::Effectful),
-        AsyncSpendBudget => row("Std.Async.spend_budget", &[Unit], Enum, Purity::Effectful),
-        AsyncShieldEnter => row("Std.Async.shield_enter", &[Unit], Unit, Purity::Effectful),
-        AsyncShieldLeave => row("Std.Async.shield_leave", &[Unit], Unit, Purity::Effectful),
-        AsyncClaimScope => row("Std.Async.claim_scope", &[Int], Enum, Purity::Effectful),
+        AsyncCancelPoint => row("std.Async.cancel_point", &[Unit], Enum, Purity::Effectful),
+        AsyncSpendBudget => row("std.Async.spend_budget", &[Unit], Enum, Purity::Effectful),
+        AsyncShieldEnter => row("std.Async.shield_enter", &[Unit], Unit, Purity::Effectful),
+        AsyncShieldLeave => row("std.Async.shield_leave", &[Unit], Unit, Purity::Effectful),
+        AsyncClaimScope => row("std.Async.claim_scope", &[Int], Enum, Purity::Effectful),
         AsyncParkDrain => holding(
             &[false, true],
             kinded(
-                "Std.Async.park_drain",
+                "std.Async.park_drain",
                 &[Int, TObj],
                 &[Unr, Lin],
                 Unit,
@@ -1509,11 +1509,11 @@ table! {
                 Purity::Effectful,
             ),
         ),
-        AsyncCancelMembers => row("Std.Async.cancel_members", &[Int], Unit, Purity::Effectful),
+        AsyncCancelMembers => row("std.Async.cancel_members", &[Int], Unit, Purity::Effectful),
         AsyncParkSend => holding(
             &[false, true],
             kinded(
-                "Std.Async.park_send",
+                "std.Async.park_send",
                 &[Int, TObj],
                 &[Unr, Lin],
                 Unit,
@@ -1524,7 +1524,7 @@ table! {
         AsyncParkRecv => holding(
             &[false, true],
             kinded(
-                "Std.Async.park_recv",
+                "std.Async.park_recv",
                 &[Int, TObj],
                 &[Unr, Lin],
                 Unit,
@@ -1536,7 +1536,7 @@ table! {
         AsyncParkIo => holding(
             &[false, true],
             kinded(
-                "Std.Async.park_io",
+                "std.Async.park_io",
                 &[Int, TObj],
                 &[Unr, Lin],
                 Unit,
@@ -1548,7 +1548,7 @@ table! {
         AsyncParkIoUntil => holding(
             &[false, false, true],
             kinded(
-                "Std.Async.park_io_until",
+                "std.Async.park_io_until",
                 &[Int, Int, TObj],
                 &[Unr, Unr, Lin],
                 Unit,
@@ -1556,11 +1556,11 @@ table! {
                 Purity::Effectful,
             ),
         ),
-        // シグナルの待ち。シグナルの番号は即値で、預かるのは継続だけである (docs/spec/stdlib.md の「`Std.Signal`」)
+        // シグナルの待ち。シグナルの番号は即値で、預かるのは継続だけである (docs/spec/stdlib.md の「`std.Signal`」)
         AsyncParkSignal => holding(
             &[false, true],
             kinded(
-                "Std.Async.park_signal",
+                "std.Async.park_signal",
                 &[Int, TObj],
                 &[Unr, Lin],
                 Unit,
@@ -1575,7 +1575,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Async.op_ready",
+                    "std.Async.op_ready",
                     &[Int, Int],
                     &[Unr, Unr],
                     Int,
@@ -1584,20 +1584,20 @@ table! {
                 )
             },
         ),
-        // 仕事の行 (docs/spec/stdlib.md の「`Std.Async`」)。token は即値で、RC を持たない。`fork_job` は引数の閉包を
+        // 仕事の行 (docs/spec/stdlib.md の「`std.Async`」)。token は即値で、RC を持たない。`fork_job` は引数の閉包を
         // 預からない
-        AsyncForkJob => kinded("Std.Async.fork_job", &[TObj], &[Poly], Int, Unr, Purity::Effectful),
-        AsyncJobCell => borrowing(&[true], FunctionRow { with_args: &[0], ..row("Std.Async.job_cell", &[Int], Int, Purity::Pure) }),
-        AsyncTakeJob => kinded("Std.Async.take_job", &[Int], &[Unr], TObj, Poly, Purity::Effectful),
-        AsyncDropJob => row("Std.Async.drop_job", &[Int], Unit, Purity::Effectful),
-        // channel の行 (docs/spec/stdlib.md の「`Std.Chan`」)。channel の引数は即値で、RC を持たない
-        ChanNewRaw => row("Std.Chan.new_raw", &[Int], Int, Purity::Effectful),
-        ChanToCell => row("Std.Chan.chan_cell", &[Int], Int, Purity::Pure),
-        ChanReserveSend => row("Std.Chan.reserve_send", &[Int, Enum], Int, Purity::Effectful),
+        AsyncForkJob => kinded("std.Async.fork_job", &[TObj], &[Poly], Int, Unr, Purity::Effectful),
+        AsyncJobCell => borrowing(&[true], FunctionRow { with_args: &[0], ..row("std.Async.job_cell", &[Int], Int, Purity::Pure) }),
+        AsyncTakeJob => kinded("std.Async.take_job", &[Int], &[Unr], TObj, Poly, Purity::Effectful),
+        AsyncDropJob => row("std.Async.drop_job", &[Int], Unit, Purity::Effectful),
+        // channel の行 (docs/spec/stdlib.md の「`std.Chan`」)。channel の引数は即値で、RC を持たない
+        ChanNewRaw => row("std.Chan.new_raw", &[Int], Int, Purity::Effectful),
+        ChanToCell => row("std.Chan.chan_cell", &[Int], Int, Purity::Pure),
+        ChanReserveSend => row("std.Chan.reserve_send", &[Int, Enum], Int, Purity::Effectful),
         ChanPushRaw => holding(
             &[true, false],
             kinded(
-                "Std.Chan.push_raw",
+                "std.Chan.push_raw",
                 &[TObj, Int],
                 &[Poly, Unr],
                 Unit,
@@ -1605,16 +1605,16 @@ table! {
                 Purity::Effectful,
             ),
         ),
-        ChanReserveRecv => row("Std.Chan.reserve_recv", &[Int, Enum], Int, Purity::Effectful),
-        ChanPopRaw => kinded("Std.Chan.pop_raw", &[Int], &[Unr], TObj, Poly, Purity::Effectful),
-        ChanCloseRaw => row("Std.Chan.close_raw", &[Int], Unit, Purity::Effectful),
-        AtomicNew => row("Std.Atomic.new", &[Int], Int, Purity::Effectful),
-        AtomicAdd => row("Std.Atomic.add", &[Int, Int], Int, Purity::Effectful),
-        AtomicLoad => row("Std.Atomic.load", &[Int], Int, Purity::Effectful),
-        AtomicStore => row("Std.Atomic.store", &[Int, Int], Unit, Purity::Effectful),
-        // 領域の行 (docs/spec/stdlib.mdの「`Std.Heap`」)。領域を作るか触る行はどれも`Stateful`である
+        ChanReserveRecv => row("std.Chan.reserve_recv", &[Int, Enum], Int, Purity::Effectful),
+        ChanPopRaw => kinded("std.Chan.pop_raw", &[Int], &[Unr], TObj, Poly, Purity::Effectful),
+        ChanCloseRaw => row("std.Chan.close_raw", &[Int], Unit, Purity::Effectful),
+        AtomicNew => row("std.Atomic.new", &[Int], Int, Purity::Effectful),
+        AtomicAdd => row("std.Atomic.add", &[Int, Int], Int, Purity::Effectful),
+        AtomicLoad => row("std.Atomic.load", &[Int], Int, Purity::Effectful),
+        AtomicStore => row("std.Atomic.store", &[Int, Int], Unit, Purity::Effectful),
+        // 領域の行 (docs/spec/stdlib.mdの「`std.Heap`」)。領域を作るか触る行はどれも`Stateful`である
         // (docs/spec/lir.mdの「縮約」)。値の引数は消費し、預からない
-        HeapRegionNew => kinded("Std.Heap.region_new", &[Unit], &[Unr], Obj, Lin, Purity::Stateful),
+        HeapRegionNew => kinded("std.Heap.region_new", &[Unit], &[Unr], Obj, Lin, Purity::Stateful),
         // 領域を借りて書き換え、新しいslotの番地を返す。組の2つ目は借りた領域である
         HeapRegionAlloc => borrowing(
             &[true, false],
@@ -1622,7 +1622,7 @@ table! {
                 writes: true,
                 with_args: &[0],
                 ..kinded(
-                    "Std.Heap.region_alloc",
+                    "std.Heap.region_alloc",
                     &[Obj, TObj],
                     &[Lin, Unr],
                     Int,
@@ -1632,15 +1632,15 @@ table! {
             },
         ),
         // slotの値を複製して返す。持つ値である
-        HeapGet => kinded("Std.Heap.get", &[Int], &[Unr], TObj, Unr, Purity::Stateful),
-        HeapSet => kinded("Std.Heap.set", &[Int, TObj], &[Unr, Unr], Unit, Unr, Purity::Stateful),
-        HeapSwap => kinded("Std.Heap.swap", &[Int, TObj], &[Unr, Unr], TObj, Unr, Purity::Stateful),
+        HeapGet => kinded("std.Heap.get", &[Int], &[Unr], TObj, Unr, Purity::Stateful),
+        HeapSet => kinded("std.Heap.set", &[Int, TObj], &[Unr, Unr], Unit, Unr, Purity::Stateful),
+        HeapSwap => kinded("std.Heap.swap", &[Int, TObj], &[Unr, Unr], TObj, Unr, Purity::Stateful),
         // 2つの番地を比べるだけで、記憶を読まない
-        HeapRefEq => row("Std.Heap.Eq Ref.==", &[Int, Int], Enum, Purity::Pure),
-        // TCP の操作の記録のインターフェース (docs/spec/stdlib.md の「`Std.Net`」)。受け付けの行は引数を消費して記録に
+        HeapRefEq => row("std.Heap.Eq Ref.==", &[Int, Int], Enum, Purity::Pure),
+        // TCP の操作の記録のインターフェース (docs/spec/stdlib.md の「`std.Net`」)。受け付けの行は引数を消費して記録に
         // 移し、`op_*` は token を借りて記録が持つものを読み、取り出しの行と `finish` が token を消費して記録を放す
         NetSubmitListen => kinded(
-            "Std.Net.submit_listen",
+            "std.Net.submit_listen",
             &[Obj, Int],
             &[Unr, Unr],
             Int,
@@ -1648,7 +1648,7 @@ table! {
             Purity::Effectful,
         ),
         NetSubmitAccept => kinded(
-            "Std.Net.submit_accept",
+            "std.Net.submit_accept",
             &[Obj],
             &[Lin],
             Int,
@@ -1656,7 +1656,7 @@ table! {
             Purity::Effectful,
         ),
         NetSubmitConnect => kinded(
-            "Std.Net.submit_connect",
+            "std.Net.submit_connect",
             &[Obj, Int],
             &[Unr, Unr],
             Int,
@@ -1664,7 +1664,7 @@ table! {
             Purity::Effectful,
         ),
         NetSubmitRead => kinded(
-            "Std.Net.submit_read",
+            "std.Net.submit_read",
             &[Obj, Obj],
             &[Unr, Lin],
             Int,
@@ -1672,7 +1672,7 @@ table! {
             Purity::Effectful,
         ),
         NetSubmitReadLine => kinded(
-            "Std.Net.submit_read_line",
+            "std.Net.submit_read_line",
             &[Obj],
             &[Lin],
             Int,
@@ -1680,7 +1680,7 @@ table! {
             Purity::Effectful,
         ),
         NetSubmitWrite => kinded(
-            "Std.Net.submit_write",
+            "std.Net.submit_write",
             &[Obj, Obj],
             &[Unr, Lin],
             Int,
@@ -1692,7 +1692,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Net.op_listener",
+                    "std.Net.op_listener",
                     &[Int],
                     &[Unr],
                     Obj,
@@ -1706,7 +1706,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Net.op_stream",
+                    "std.Net.op_stream",
                     &[Int],
                     &[Unr],
                     Obj,
@@ -1720,7 +1720,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Net.op_outcome",
+                    "std.Net.op_outcome",
                     &[Int],
                     &[Unr],
                     Int,
@@ -1734,7 +1734,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Net.op_done",
+                    "std.Net.op_done",
                     &[Int],
                     &[Unr],
                     Enum,
@@ -1744,7 +1744,7 @@ table! {
             },
         ),
         NetTakeListener => kinded(
-            "Std.Net.take_listener",
+            "std.Net.take_listener",
             &[Int],
             &[Unr],
             Obj,
@@ -1752,7 +1752,7 @@ table! {
             Purity::Effectful,
         ),
         NetTakeStream => kinded(
-            "Std.Net.take_stream",
+            "std.Net.take_stream",
             &[Int],
             &[Unr],
             Obj,
@@ -1760,7 +1760,7 @@ table! {
             Purity::Effectful,
         ),
         NetTakeBytes => kinded(
-            "Std.Net.take_bytes",
+            "std.Net.take_bytes",
             &[Int],
             &[Unr],
             Obj,
@@ -1768,7 +1768,7 @@ table! {
             Purity::Effectful,
         ),
         NetTakeLine => kinded(
-            "Std.Net.take_line",
+            "std.Net.take_line",
             &[Int],
             &[Unr],
             Obj,
@@ -1776,20 +1776,20 @@ table! {
             Purity::Effectful,
         ),
         NetFinish => kinded(
-            "Std.Net.finish",
+            "std.Net.finish",
             &[Int],
             &[Unr],
             Unit,
             Unr,
             Purity::Effectful,
         ),
-        // 作ったときに記録した値を読むだけなので、`Std.MutArray.length` と同じく借りるだけの効果のない行にする
+        // 作ったときに記録した値を読むだけなので、`std.MutArray.length` と同じく借りるだけの効果のない行にする
         NetLocalPort => borrowing(
             &[true],
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Net.local_port",
+                    "std.Net.local_port",
                     &[Obj],
                     &[Lin],
                     Int,
@@ -1803,7 +1803,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Net.peer_addr",
+                    "std.Net.peer_addr",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -1813,7 +1813,7 @@ table! {
             },
         ),
         NetSubmitShutdownWrite => kinded(
-            "Std.Net.submit_shutdown_write",
+            "std.Net.submit_shutdown_write",
             &[Obj],
             &[Lin],
             Int,
@@ -1821,17 +1821,17 @@ table! {
             Purity::Effectful,
         ),
         NetSubmitSetNodelay => kinded(
-            "Std.Net.submit_set_nodelay",
+            "std.Net.submit_set_nodelay",
             &[Enum, Obj],
             &[Unr, Lin],
             Int,
             Unr,
             Purity::Effectful,
         ),
-        // ファイルの操作の記録のインターフェース (docs/spec/stdlib.md の「`Std.Stream`」)。形は `Std.Net` の行と同じで、
+        // ファイルの操作の記録のインターフェース (docs/spec/stdlib.md の「`std.Stream`」)。形は `std.Net` の行と同じで、
         // `op_prefix` は終わった記録の誤りの文言の前に付ける語を読む
         StreamSubmitOpen => kinded(
-            "Std.Stream.submit_open",
+            "std.Stream.submit_open",
             &[Obj, Int],
             &[Unr, Unr],
             Int,
@@ -1839,7 +1839,7 @@ table! {
             Purity::Effectful,
         ),
         StreamSubmitRead => kinded(
-            "Std.Stream.submit_read",
+            "std.Stream.submit_read",
             &[Obj, Obj],
             &[Unr, Lin],
             Int,
@@ -1847,7 +1847,7 @@ table! {
             Purity::Effectful,
         ),
         StreamSubmitReadLine => kinded(
-            "Std.Stream.submit_read_line",
+            "std.Stream.submit_read_line",
             &[Obj],
             &[Lin],
             Int,
@@ -1855,7 +1855,7 @@ table! {
             Purity::Effectful,
         ),
         StreamSubmitWrite => kinded(
-            "Std.Stream.submit_write",
+            "std.Stream.submit_write",
             &[Obj, Obj],
             &[Unr, Lin],
             Int,
@@ -1867,7 +1867,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Stream.op_reader",
+                    "std.Stream.op_reader",
                     &[Int],
                     &[Unr],
                     Obj,
@@ -1881,7 +1881,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Stream.op_writer",
+                    "std.Stream.op_writer",
                     &[Int],
                     &[Unr],
                     Obj,
@@ -1895,7 +1895,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Stream.op_outcome",
+                    "std.Stream.op_outcome",
                     &[Int],
                     &[Unr],
                     Int,
@@ -1909,7 +1909,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Stream.op_prefix",
+                    "std.Stream.op_prefix",
                     &[Int],
                     &[Unr],
                     Obj,
@@ -1919,7 +1919,7 @@ table! {
             },
         ),
         StreamTakeReader => kinded(
-            "Std.Stream.take_reader",
+            "std.Stream.take_reader",
             &[Int],
             &[Unr],
             Obj,
@@ -1927,7 +1927,7 @@ table! {
             Purity::Effectful,
         ),
         StreamTakeWriter => kinded(
-            "Std.Stream.take_writer",
+            "std.Stream.take_writer",
             &[Int],
             &[Unr],
             Obj,
@@ -1935,7 +1935,7 @@ table! {
             Purity::Effectful,
         ),
         StreamTakeBytes => kinded(
-            "Std.Stream.take_bytes",
+            "std.Stream.take_bytes",
             &[Int],
             &[Unr],
             Obj,
@@ -1943,7 +1943,7 @@ table! {
             Purity::Effectful,
         ),
         StreamTakeLine => kinded(
-            "Std.Stream.take_line",
+            "std.Stream.take_line",
             &[Int],
             &[Unr],
             Obj,
@@ -1951,7 +1951,7 @@ table! {
             Purity::Effectful,
         ),
         StreamTakeLineBytes => kinded(
-            "Std.Stream.take_line_bytes",
+            "std.Stream.take_line_bytes",
             &[Int],
             &[Unr],
             Obj,
@@ -1959,20 +1959,20 @@ table! {
             Purity::Effectful,
         ),
         StreamFinish => kinded(
-            "Std.Stream.finish",
+            "std.Stream.finish",
             &[Int],
             &[Unr],
             Unit,
             Unr,
             Purity::Effectful,
         ),
-        // 開いたときのパスを読むだけなので、`Std.Net.peer_addr` と同じく借りるだけの効果のない行にする
+        // 開いたときのパスを読むだけなので、`std.Net.peer_addr` と同じく借りるだけの効果のない行にする
         StreamSource => borrowing(
             &[true],
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Stream.source",
+                    "std.Stream.source",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -1981,10 +1981,10 @@ table! {
                 )
             },
         ),
-        // 非同期の子のインターフェース (docs/spec/stdlib.md の「`Std.Exec`」)。`spawn_raw` の引数は `Std.Proc.spawn_raw`
-        // と同じで、待ちの記録の行の形は `Std.Stream` の行と同じである
+        // 非同期の子のインターフェース (docs/spec/stdlib.md の「`std.Exec`」)。`spawn_raw` の引数は `std.Proc.spawn_raw`
+        // と同じで、待ちの記録の行の形は `std.Stream` の行と同じである
         ExecSpawnRaw => kinded(
-            "Std.Exec.spawn_raw",
+            "std.Exec.spawn_raw",
             &[Obj, Int, Obj, Int, Obj],
             &[Unr; 5],
             Obj,
@@ -1996,7 +1996,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Exec.stdin",
+                    "std.Exec.stdin",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -2010,7 +2010,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Exec.stdout",
+                    "std.Exec.stdout",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -2024,7 +2024,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Exec.stderr",
+                    "std.Exec.stderr",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -2038,7 +2038,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Exec.stage_count",
+                    "std.Exec.stage_count",
                     &[Obj],
                     &[Lin],
                     Int,
@@ -2048,7 +2048,7 @@ table! {
             },
         ),
         ExecSubmitWait => kinded(
-            "Std.Exec.submit_wait",
+            "std.Exec.submit_wait",
             &[Int, Obj],
             &[Unr, Lin],
             Int,
@@ -2060,7 +2060,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Exec.op_child",
+                    "std.Exec.op_child",
                     &[Int],
                     &[Unr],
                     Obj,
@@ -2074,7 +2074,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Exec.op_outcome",
+                    "std.Exec.op_outcome",
                     &[Int],
                     &[Unr],
                     Int,
@@ -2088,7 +2088,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Exec.op_prefix",
+                    "std.Exec.op_prefix",
                     &[Int],
                     &[Unr],
                     Obj,
@@ -2098,7 +2098,7 @@ table! {
             },
         ),
         ExecFinish => kinded(
-            "Std.Exec.finish",
+            "std.Exec.finish",
             &[Int],
             &[Unr],
             Unit,
@@ -2110,7 +2110,7 @@ table! {
             FunctionRow {
                 with_args: &[1],
                 ..kinded(
-                    "Std.Exec.reap",
+                    "std.Exec.reap",
                     &[Int, Obj],
                     &[Unr, Lin],
                     Int,
@@ -2119,13 +2119,13 @@ table! {
                 )
             },
         ),
-        // TLSの状態のインターフェース (docs/spec/stdlib.mdの「`Std.Tls`」)。どの行も自分では待たない。`submit_client`、
+        // TLSの状態のインターフェース (docs/spec/stdlib.mdの「`std.Tls`」)。どの行も自分では待たない。`submit_client`、
         // `submit_push`、`take_conn`はプールの仕事の行 (docs/spec/scheduler.mdの「プールの仕事」) で`Async`の命令として動き、
         // 投げるのは`take_conn`だけである。ほかの行は普通のexternの行である。組を返す行は`Conn`を借りる
         TlsSubmitClient => borrowing(
             &[true, true],
             kinded(
-                "Std.Tls.submit_client",
+                "std.Tls.submit_client",
                 &[Obj, Obj],
                 &[Unr, Unr],
                 Int,
@@ -2136,7 +2136,7 @@ table! {
         TlsSubmitPush => borrowing(
             &[true, false],
             kinded(
-                "Std.Tls.submit_push",
+                "std.Tls.submit_push",
                 &[Obj, Obj],
                 &[Unr, Lin],
                 Int,
@@ -2145,16 +2145,16 @@ table! {
             ),
         ),
         TlsTakeConn => kinded(
-            "Std.Tls.take_conn",
+            "std.Tls.take_conn",
             &[Int, Enum],
             &[Unr, Unr],
             Obj,
             Lin,
             Purity::Effectful,
         ),
-        TlsPushTls => writing("Std.Tls.push_tls"),
+        TlsPushTls => writing("std.Tls.push_tls"),
         TlsPushEof => kinded(
-            "Std.Tls.push_eof",
+            "std.Tls.push_eof",
             &[Obj],
             &[Lin],
             Obj,
@@ -2166,7 +2166,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Tls.pull_tls",
+                    "std.Tls.pull_tls",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -2175,13 +2175,13 @@ table! {
                 )
             },
         ),
-        TlsWritePlain => writing("Std.Tls.write_plain"),
+        TlsWritePlain => writing("std.Tls.write_plain"),
         TlsReadPlain => borrowing(
             &[false, true],
             FunctionRow {
                 with_args: &[1],
                 ..kinded(
-                    "Std.Tls.read_plain",
+                    "std.Tls.read_plain",
                     &[Obj, Obj],
                     &[Unr, Lin],
                     Obj,
@@ -2195,7 +2195,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Tls.status",
+                    "std.Tls.status",
                     &[Obj],
                     &[Lin],
                     Int,
@@ -2209,7 +2209,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Tls.error_message",
+                    "std.Tls.error_message",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -2219,7 +2219,7 @@ table! {
             },
         ),
         TlsSendCloseNotify => kinded(
-            "Std.Tls.send_close_notify",
+            "std.Tls.send_close_notify",
             &[Obj],
             &[Lin],
             Obj,
@@ -2231,7 +2231,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Tls.line_ready",
+                    "std.Tls.line_ready",
                     &[Obj],
                     &[Lin],
                     Int,
@@ -2245,7 +2245,7 @@ table! {
             FunctionRow {
                 with_args: &[0],
                 ..kinded(
-                    "Std.Tls.take_line",
+                    "std.Tls.take_line",
                     &[Obj],
                     &[Lin],
                     Obj,
@@ -2254,26 +2254,26 @@ table! {
                 )
             },
         ),
-        GuiWantRaw => row("Std.Gui.want_gui_raw", &[Unit], Int, Purity::Effectful),
-        GuiOpenUiRaw => kinded("Std.Gui.open_ui_raw", &[Int], &[Unr], Obj, Lin, Purity::Effectful),
-        GuiCloseUi => kinded("Std.Gui.close_ui", &[Obj], &[Lin], Unit, Unr, Purity::Effectful),
+        GuiWantRaw => row("std.Gui.want_gui_raw", &[Unit], Int, Purity::Effectful),
+        GuiOpenUiRaw => kinded("std.Gui.open_ui_raw", &[Int], &[Unr], Obj, Lin, Purity::Effectful),
+        GuiCloseUi => kinded("std.Gui.close_ui", &[Obj], &[Lin], Unit, Unr, Purity::Effectful),
         GuiBeginWindowRaw => borrowing(
             &[true, true],
             FunctionRow {
                 with_args: &[1],
-                ..kinded("Std.Gui.begin_window_raw", &[Obj, Obj], &[Unr, Lin], Int, Unr, Purity::Effectful)
+                ..kinded("std.Gui.begin_window_raw", &[Obj, Obj], &[Unr, Lin], Int, Unr, Purity::Effectful)
             },
         ),
         GuiBeginGridRaw => borrowing(
             &[true, true, true],
             FunctionRow {
                 with_args: &[2],
-                ..kinded("Std.Gui.begin_grid_raw", &[Obj, Obj, Obj], &[Unr, Unr, Lin], Int, Unr, Purity::Effectful)
+                ..kinded("std.Gui.begin_grid_raw", &[Obj, Obj, Obj], &[Unr, Unr, Lin], Int, Unr, Purity::Effectful)
             },
         ),
-        GuiEndRaw => kinded("Std.Gui.end_raw", &[Obj], &[Lin], Obj, Lin, Purity::Effectful),
+        GuiEndRaw => kinded("std.Gui.end_raw", &[Obj], &[Lin], Obj, Lin, Purity::Effectful),
         GuiNextCellRaw => kinded(
-            "Std.Gui.next_cell_raw",
+            "std.Gui.next_cell_raw",
             &[Int, Int, Int, Int, Obj],
             &[Unr, Unr, Unr, Unr, Lin],
             Obj,
@@ -2284,46 +2284,46 @@ table! {
             &[false, true, false, true],
             FunctionRow {
                 with_args: &[3],
-                ..kinded("Std.Gui.create_raw", &[Int, Obj, Int, Obj], &[Unr, Unr, Unr, Lin], Int, Unr, Purity::Effectful)
+                ..kinded("std.Gui.create_raw", &[Int, Obj, Int, Obj], &[Unr, Unr, Unr, Lin], Int, Unr, Purity::Effectful)
             },
         ),
         GuiAddItemRaw => borrowing(
             &[false, true, false],
-            kinded("Std.Gui.add_item_raw", &[Int, Obj, Obj], &[Unr, Unr, Lin], Obj, Lin, Purity::Effectful),
+            kinded("std.Gui.add_item_raw", &[Int, Obj, Obj], &[Unr, Unr, Lin], Obj, Lin, Purity::Effectful),
         ),
         GuiSetTextRaw => borrowing(
             &[false, true, false],
-            kinded("Std.Gui.set_text_raw", &[Int, Obj, Obj], &[Unr, Unr, Lin], Obj, Lin, Purity::Effectful),
+            kinded("std.Gui.set_text_raw", &[Int, Obj, Obj], &[Unr, Unr, Lin], Obj, Lin, Purity::Effectful),
         ),
         GuiSetIntRaw => kinded(
-            "Std.Gui.set_int_raw",
+            "std.Gui.set_int_raw",
             &[Int, Int, Int, Obj],
             &[Unr, Unr, Unr, Lin],
             Obj,
             Lin,
             Purity::Effectful,
         ),
-        GuiCloseWindowRaw => kinded("Std.Gui.close_window_raw", &[Int, Obj], &[Unr, Lin], Obj, Lin, Purity::Effectful),
+        GuiCloseWindowRaw => kinded("std.Gui.close_window_raw", &[Int, Obj], &[Unr, Lin], Obj, Lin, Purity::Effectful),
         GuiOpenWindowsRaw => borrowing(
             &[true],
-            FunctionRow { with_args: &[0], ..kinded("Std.Gui.open_windows_raw", &[Obj], &[Lin], Int, Unr, Purity::Effectful) },
+            FunctionRow { with_args: &[0], ..kinded("std.Gui.open_windows_raw", &[Obj], &[Lin], Int, Unr, Purity::Effectful) },
         ),
-        GuiFlushRaw => kinded("Std.Gui.flush_raw", &[Obj], &[Lin], Obj, Lin, Purity::Effectful),
+        GuiFlushRaw => kinded("std.Gui.flush_raw", &[Obj], &[Lin], Obj, Lin, Purity::Effectful),
         GuiPollRaw => borrowing(
             &[true],
-            FunctionRow { with_args: &[0], ..kinded("Std.Gui.poll_raw", &[Obj], &[Lin], Int, Unr, Purity::Effectful) },
+            FunctionRow { with_args: &[0], ..kinded("std.Gui.poll_raw", &[Obj], &[Lin], Int, Unr, Purity::Effectful) },
         ),
         GuiEventIntRaw => borrowing(
             &[true],
-            FunctionRow { with_args: &[0], ..kinded("Std.Gui.event_int_raw", &[Obj], &[Lin], Int, Unr, Purity::Effectful) },
+            FunctionRow { with_args: &[0], ..kinded("std.Gui.event_int_raw", &[Obj], &[Lin], Int, Unr, Purity::Effectful) },
         ),
         GuiEventTextRaw => borrowing(
             &[true],
-            FunctionRow { with_args: &[0], ..kinded("Std.Gui.event_text_raw", &[Obj], &[Lin], Obj, Unr, Purity::Effectful) },
+            FunctionRow { with_args: &[0], ..kinded("std.Gui.event_text_raw", &[Obj], &[Lin], Obj, Unr, Purity::Effectful) },
         ),
-        GuiPokeRaw => row("Std.Gui.poke_raw", &[Int], Unit, Purity::Effectful),
-        GuiAbandonRaw => row("Std.Gui.abandon_raw", &[Int], Unit, Purity::Effectful),
-        GuiIsGuiTaskRaw => row("Std.Gui.is_gui_task_raw", &[Int], Enum, Purity::Effectful),
+        GuiPokeRaw => row("std.Gui.poke_raw", &[Int], Unit, Purity::Effectful),
+        GuiAbandonRaw => row("std.Gui.abandon_raw", &[Int], Unit, Purity::Effectful),
+        GuiIsGuiTaskRaw => row("std.Gui.is_gui_task_raw", &[Int], Enum, Purity::Effectful),
     }
 }
 
@@ -2341,7 +2341,7 @@ impl Extern {
 }
 
 /// ランタイムか処理系が名前で呼ぶ std の eml の関数。どれも単相なので、名前がそのまま instance の名前になり、引数の
-/// Repr が名前で決まる (docs/spec/stdlib.md の「`Std.Async`」)。
+/// Repr が名前で決まる (docs/spec/stdlib.md の「`std.Async`」)。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RuntimeEntry {
     /// タスクを始める。引数はタスクの本体の閉包である。
@@ -2365,10 +2365,10 @@ impl RuntimeEntry {
 
     pub fn name(self) -> &'static str {
         match self {
-            RuntimeEntry::StartTask => "Std.Async.start_task",
-            RuntimeEntry::ResumeTask => "Std.Async.resume_task",
-            RuntimeEntry::ResumeIo => "Std.Async.resume_io",
-            RuntimeEntry::IoWait => "Std.Async.io_wait",
+            RuntimeEntry::StartTask => "std.Async.start_task",
+            RuntimeEntry::ResumeTask => "std.Async.resume_task",
+            RuntimeEntry::ResumeIo => "std.Async.resume_io",
+            RuntimeEntry::IoWait => "std.Async.io_wait",
         }
     }
 
@@ -2405,7 +2405,7 @@ pub struct FunctionRow<'a> {
     /// 引数の Repr。数はシグネチャの一番外側の `->` の数と等しい。
     pub params: &'a [Repr],
     /// 結果の Repr。`Never` は戻らない extern で、`ret_mark` は読まない。データを返す行は、比べる extern、
-    /// `Std.Env.has`、`Prelude.shows_minus`、`Std.Float.can_parse` の `Bool` と、`compare` の `Ordering` である。
+    /// `std.Env.has`、`core.Prelude.shows_minus`、`std.Float.can_parse` の `Bool` と、`compare` の `Ordering` である。
     /// タグは決まっているので、行は配置を持たない。組は extern が作らず、`with_args` の行は translate が作る。`List`
     /// や `Option` も extern が作らず、標準ライブラリの eml が包む (docs/spec/core-ir.md の「translate の配置」)。
     pub ret: OpRet,

@@ -1,5 +1,5 @@
 -- E3004, E3003 and E3006 for the state of a handler.
-import FileIn
+import std.FileIn
 
 effect Ask where
   ask : Unit -> Int

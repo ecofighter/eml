@@ -4,7 +4,7 @@ use crate::common::{diagnostics, lower_text};
 fn precedence_and_left_associativity() {
     insta::assert_snapshot!(lower_text("f : Int -> Int\nf x = 1 + 2 * x - 3"), @"
     f : Int -> Int
-    f x#0 = (@Prelude.- (@Prelude.+ 1 (@Prelude.* 2 x#0)) 3)
+    f x#0 = (@core.Prelude.- (@core.Prelude.+ 1 (@core.Prelude.* 2 x#0)) 3)
     ");
 }
 
@@ -21,11 +21,11 @@ fn prefix_minus_has_precedence_six() {
     let text = "n : Int\nn = - 2 * 3\nm : Int\nm = - 2 + 3\nk : Bool\nk = 1 == -2";
     insta::assert_snapshot!(lower_text(text), @"
     n : Int
-    n = (@Prelude.negate (@Prelude.* 2 3))
+    n = (@core.Prelude.negate (@core.Prelude.* 2 3))
     m : Int
-    m = (@Prelude.+ -2 3)
+    m = (@core.Prelude.+ -2 3)
     k : Bool
-    k = (@Prelude.== 1 -2)
+    k = (@core.Prelude.== 1 -2)
     ");
 }
 
@@ -43,7 +43,7 @@ fn negative_int_literal_is_a_literal() {
 fn negated_parenthesized_literal_is_still_negate() {
     insta::assert_snapshot!(lower_text("n : Int\nn = -(1)"), @"
     n : Int
-    n = (@Prelude.negate 1)
+    n = (@core.Prelude.negate 1)
     ");
 }
 
@@ -51,7 +51,7 @@ fn negated_parenthesized_literal_is_still_negate() {
 fn binary_minus_before_literal_is_unchanged() {
     insta::assert_snapshot!(lower_text("f : Int -> Int\nf x = x -1"), @"
     f : Int -> Int
-    f x#0 = (@Prelude.- x#0 1)
+    f x#0 = (@core.Prelude.- x#0 1)
     ");
 }
 
@@ -59,7 +59,7 @@ fn binary_minus_before_literal_is_unchanged() {
 fn negated_variable_is_negate() {
     insta::assert_snapshot!(lower_text("f : Int -> Int\nf x = -x"), @"
     f : Int -> Int
-    f x#0 = (@Prelude.negate x#0)
+    f x#0 = (@core.Prelude.negate x#0)
     ");
 }
 
@@ -67,7 +67,7 @@ fn negated_variable_is_negate() {
 fn and_and_or_become_if() {
     insta::assert_snapshot!(lower_text("b : Bool\nb = True && False || True"), @"
     b : Bool
-    b = (if (if Prelude.True Prelude.False Prelude.False) Prelude.True Prelude.True)
+    b = (if (if core.Prelude.True core.Prelude.False core.Prelude.False) core.Prelude.True core.Prelude.True)
     ");
 }
 
@@ -80,9 +80,9 @@ fn pipes_are_calls_of_prelude_functions() {
     g : Int -> Int -> Int
     g a#0 b#1 = a#0
     p : Int
-    p = (@Prelude.|> (@Prelude.|> 1 @f) (@g 2))
+    p = (@core.Prelude.|> (@core.Prelude.|> 1 @f) (@g 2))
     q : Int
-    q = (@Prelude.<| (@g 1) (@f 2))
+    q = (@core.Prelude.<| (@g 1) (@f 2))
     ");
 }
 
@@ -100,7 +100,7 @@ fn non_associative_operators_cannot_be_chained() {
 fn prefix_minus_after_a_tighter_operator_needs_parentheses() {
     insta::assert_snapshot!(lower_text("n : Int\nn = 2 * -3"), @"
     n : Int
-    n = (@Prelude.* 2 -3)
+    n = (@core.Prelude.* 2 -3)
     ---
     E1006 2:9 a prefix `-` cannot appear here without parentheses
     ");
@@ -113,9 +113,9 @@ fn unknown_operators_and_missing_operands() {
     x : Int
     x = (<missing> 1 2)
     y : Int
-    y = (Prelude.:: 1 2)
+    y = (core.Prelude.:: 1 2)
     z : Int
-    z = (@Prelude.+ 1 <missing>)
+    z = (@core.Prelude.+ 1 <missing>)
     ---
     E1001 2:7 cannot find operator `<+>`
     E0011 6:8 expected an expression
@@ -129,7 +129,7 @@ fn mixed_associativity_is_rejected_in_both_orders() {
     x : Int
     x = <missing>
     y : Int
-    y = (@Prelude.>> 1 <missing>)
+    y = (@core.Prelude.>> 1 <missing>)
     ---
     E1001 2:7 cannot find operator `<+>`
     E1006 2:13 `<+>` and `>>` cannot be combined without parentheses
@@ -141,7 +141,7 @@ fn mixed_associativity_is_rejected_in_both_orders() {
 fn composition_operators_are_prelude_calls() {
     insta::assert_snapshot!(lower_text("h : Bool -> Bool\nh = not >> not << not"), @"
     h : Bool -> Bool
-    h = (@Prelude.>> @Prelude.not (@Prelude.<< @Prelude.not @Prelude.not))
+    h = (@core.Prelude.>> @core.Prelude.not (@core.Prelude.<< @core.Prelude.not @core.Prelude.not))
     ");
 }
 
@@ -198,7 +198,7 @@ fn user_operators_are_functions_with_their_own_fixity() {
         "infixr 5 <+>\n(<+>) : Int -> Int -> Int\na <+> b = a + b\n\nf : Int\nf = 1 <+> 2 <+> 3";
     insta::assert_snapshot!(lower_text(text), @"
     <+> : Int -> Int -> Int
-    <+> a#0 b#1 = (@Prelude.+ a#0 b#1)
+    <+> a#0 b#1 = (@core.Prelude.+ a#0 b#1)
     f : Int
     f = (@<+> 1 (@<+> 2 3))
     ");
@@ -210,9 +210,9 @@ fn a_user_operator_without_a_fixity_is_infixl_9() {
     let text = "(+) : Int -> Int -> Int\na + b = a - b\n\nf : Int\nf = 1 * 2 + 3";
     insta::assert_snapshot!(lower_text(text), @"
     + : Int -> Int -> Int
-    + a#0 b#1 = (@Prelude.- a#0 b#1)
+    + a#0 b#1 = (@core.Prelude.- a#0 b#1)
     f : Int
-    f = (@Prelude.* 1 (@+ 2 3))
+    f = (@core.Prelude.* 1 (@+ 2 3))
     ");
 }
 
@@ -224,7 +224,7 @@ fn a_user_definition_hides_a_desugared_operator() {
     && : Bool -> Bool -> Bool
     && a#0 b#1 = b#1
     f : Bool
-    f = (@&& Prelude.True Prelude.False)
+    f = (@&& core.Prelude.True core.Prelude.False)
     ");
 }
 
@@ -233,13 +233,13 @@ fn operator_references_and_sections_become_lambdas() {
     let text = "a : Int -> Int -> Int\na = (+)\nb : Int -> Int\nb = (+ 1)\nc : Int -> Int\nc = (10 -)\nd : Bool -> Bool -> Bool\nd = (&&)\ne : Int\ne = (- 1)";
     insta::assert_snapshot!(lower_text(text), @"
     a : Int -> Int -> Int
-    a = (fn $a#0 $b#1 -> (@Prelude.+ $a#0 $b#1))
+    a = (fn $a#0 $b#1 -> (@core.Prelude.+ $a#0 $b#1))
     b : Int -> Int
-    b = (fn $x#0 -> (@Prelude.+ $x#0 1))
+    b = (fn $x#0 -> (@core.Prelude.+ $x#0 1))
     c : Int -> Int
-    c = (fn $x#0 -> (@Prelude.- 10 $x#0))
+    c = (fn $x#0 -> (@core.Prelude.- 10 $x#0))
     d : Bool -> Bool -> Bool
-    d = (fn $a#0 $b#1 -> (if $a#0 $b#1 Prelude.False))
+    d = (fn $a#0 $b#1 -> (if $a#0 $b#1 core.Prelude.False))
     e : Int
     e = -1
     ");
@@ -250,11 +250,11 @@ fn a_section_operand_may_be_an_operator_sequence_that_binds_tighter() {
     let text = "a : Int -> Int\na = (+ 2 * 3)\nb : Int -> Int\nb = (2 * 3 +)\nc : Int -> Int\nc = (1 + 2 +)\nd : String -> String\nd = (++ \"a\" ++ \"b\")";
     insta::assert_snapshot!(lower_text(text), @r#"
     a : Int -> Int
-    a = (fn $x#0 -> (@Prelude.+ $x#0 (@Prelude.* 2 3)))
+    a = (fn $x#0 -> (@core.Prelude.+ $x#0 (@core.Prelude.* 2 3)))
     b : Int -> Int
-    b = (fn $x#0 -> (@Prelude.+ (@Prelude.* 2 3) $x#0))
+    b = (fn $x#0 -> (@core.Prelude.+ (@core.Prelude.* 2 3) $x#0))
     c : Int -> Int
-    c = (fn $x#0 -> (@Prelude.+ (@Prelude.+ 1 2) $x#0))
+    c = (fn $x#0 -> (@core.Prelude.+ (@core.Prelude.+ 1 2) $x#0))
     d : String -> String
     d = (fn $x#0 -> (++ $x#0 (++ "a" "b")))
     "#);
@@ -274,7 +274,7 @@ fn a_prefix_minus_in_a_section_operand_follows_the_operator_sequence_rules() {
     );
     insta::assert_snapshot!(lower_text("d : Int -> Int\nd = (- 2 +)"), @"
     d : Int -> Int
-    d = (fn $x#0 -> (@Prelude.+ -2 $x#0))
+    d = (fn $x#0 -> (@core.Prelude.+ -2 $x#0))
     ");
 }
 

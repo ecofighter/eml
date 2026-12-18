@@ -1,5 +1,5 @@
-import Byte
-import Bytes
+import std.Byte
+import std.Bytes
 
 main : Unit -> <IO, Panic> Unit
 main () =

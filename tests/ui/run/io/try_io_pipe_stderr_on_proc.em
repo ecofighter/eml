@@ -1,7 +1,7 @@
 -- `Proc` は標準エラーの pipe を持たないので、`Exec.pipe_stderr` の `Cmd` を `Proc` で起動すると、子を起動せずに
 -- 起動の誤り (`Other`) になり、`try_io` が捕まえる (docs/spec/stdlib.md の「`Proc`」)
-import Exec
-import Proc
+import std.Exec
+import std.Proc
 
 main : Unit -> <IO, Panic> Unit
 main () =

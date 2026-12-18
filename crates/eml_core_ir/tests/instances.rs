@@ -136,7 +136,7 @@ fn a_row_polymorphic_function_has_an_instance_per_row_bit() {
     fn twice(f.0: tobj) -> int {
       let t.1: int = apply f.0(())
       let t.2: int = apply f.0(())
-      let t.3: int = extern \"Prelude.Num Int.+\"(t.1, t.2)
+      let t.3: int = extern \"core.Prelude.Num Int.+\"(t.1, t.2)
       return t.3
     }
     ");
@@ -144,7 +144,7 @@ fn a_row_polymorphic_function_has_an_instance_per_row_bit() {
     yields fn "twice<e>"(f.0: tobj) -> int {
       let t.1: int = yields apply f.0(())
       let t.2: int = yields apply f.0(())
-      let t.3: int = extern "Prelude.Num Int.+"(t.1, t.2)
+      let t.3: int = extern "core.Prelude.Num Int.+"(t.1, t.2)
       return t.3
     }
     "#);
@@ -213,8 +213,8 @@ fn a_hash_name_does_not_depend_on_the_other_instances() {
 fn a_type_outside_the_prelude_and_the_entry_is_qualified_by_its_module() {
     // 名前の型は、診断の表示名と違って、名前が重ならなくてもモジュールで修飾する。後の入力が同じ名前を定義しても
     // 名前が変わらないようにするためである
-    let text = "import FileIn\nid : a -> a\nid x = x\n\nmain : Unit -> <IO> Unit\nmain () =\n  let f = id (FileIn.open \"x.txt\")\n  FileIn.close f";
-    assert_eq!(instances_of(text, "id"), ["id@[Std.FileIn.FileIn]"]);
+    let text = "import std.FileIn\nid : a -> a\nid x = x\n\nmain : Unit -> <IO> Unit\nmain () =\n  let f = id (FileIn.open \"x.txt\")\n  FileIn.close f";
+    assert_eq!(instances_of(text, "id"), ["id@[std.FileIn.FileIn]"]);
     let modules = [("Shape.em", "pub data Shape = | Dot\n")];
     let text = "import Shape (Shape(..))\n\nid : a -> a\nid x = x\n\nmain : Unit -> <IO> Unit\nmain () =\n  let _ = id Dot\n  ()";
     assert_eq!(
@@ -280,7 +280,7 @@ fn a_clause_lambda_over_an_operation_row_variable_may_yield() {
     insta::assert_snapshot!(function(&shown, "main$lambda0"), @r#"
     internal yields uniform from 1 fn main$lambda0(f.0: tobj, p.1: unit) -> int {
       let t.2: int = yields apply f.0(())
-      let t.3: int = extern "Prelude.Num Int.+"(t.2, 1)
+      let t.3: int = extern "core.Prelude.Num Int.+"(t.2, 1)
       return t.3
     }
     "#);
@@ -350,8 +350,8 @@ fn a_row_polymorphic_entry_may_yield() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\ngo : Unit -> <e> Int\ngo () = 1\n\nmain : Unit -> <IO> Unit\nmain () = ()";
     // エントリの row のビットはすべて立つので、`go<e>` とエントリの関数が yield しうる
     insta::assert_snapshot!(core_text_with_entry(text, "go"), @r#"
-    effect Prelude.IO { never io_failed(enum, obj) -> never }
-    effect Prelude.Panic { never panicked(obj) -> never }
+    effect core.Prelude.Panic { never panicked(obj) -> never }
+    effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     effect Ask { ask(unit) -> int }
     yields fn "go<e>"(p.0: unit) -> int {
       return 1
@@ -634,7 +634,7 @@ fn instances_that_differ_only_in_linearity_have_different_names() {
     // `k` は `FileIn` を捕まえるので矢印が `Lin` になる。`inc` の宣言の一番外の矢印は `Unr` で、参照の row は開いて
     // いるので、`main` の中で呼ぶと `<IO>` になる。2つの型引数は線形性だけが違い、名前は矢印の線形性を `once` で書くので、
     // 番号付きの名前に落ちない (docs/spec/core-ir.md の「変換の規則」)
-    let text = "import FileIn\nid : a -> a\nid x = x\n\ninc : Int -> <Panic> Int\ninc x = x + 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let h = FileIn.open \"a.txt\"\n  let k = fn n ->\n    FileIn.close h\n    n\n  let one = id k\n  let a = one 1\n  let i = id inc\n  println (show (i a))";
+    let text = "import std.FileIn\nid : a -> a\nid x = x\n\ninc : Int -> <Panic> Int\ninc x = x + 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let h = FileIn.open \"a.txt\"\n  let k = fn n ->\n    FileIn.close h\n    n\n  let one = id k\n  let a = one 1\n  let i = id inc\n  println (show (i a))";
     assert_eq!(
         instances_of(text, "id"),
         ["id@[once Int -> <IO> Int]", "id@[Int -> <Panic> Int]"]
@@ -645,12 +645,12 @@ fn instances_that_differ_only_in_linearity_have_different_names() {
 fn a_function_called_with_lin_and_unr_closures_has_one_instance() {
     // instance の鍵は型引数だけで、呼ばれる側の矢印の変数は鍵に入らない。`apply` の `f` の矢印は instance の中で
     // `Poly` になる (docs/spec/types.md の「instance での評価」)
-    let text = "import FileIn\napply : (a -> <e> b) -> a -> <e> b\napply f x = f x\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let h = FileIn.open \"a.txt\"\n  let a = apply (fn n ->\n    FileIn.close h\n    n) 1\n  let b = apply (fn n -> n + 1) a\n  println (show b)";
+    let text = "import std.FileIn\napply : (a -> <e> b) -> a -> <e> b\napply f x = f x\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let h = FileIn.open \"a.txt\"\n  let a = apply (fn n ->\n    FileIn.close h\n    n) 1\n  let b = apply (fn n -> n + 1) a\n  println (show b)";
     assert_eq!(instances_of(text, "apply"), ["apply@[Int, Int]"]);
 }
 
 /// spec の「instance での評価」の `f` の例。
-const F_EXAMPLE: &str = "import FileIn\n\nf : a -> (a -> <IO, Panic> Int) -> (Int -> <IO> Int) -> Int -> <IO, Panic> Int\nf x eat g n =\n  if n == 0 then g (eat x)\n  else\n    let k = fn y -> g (eat x + y)\n    f k (fn h -> h 1) (fn z -> z) (n - 1)\n\nshut_with : FileIn.FileIn -> Int -> <IO> Int\nshut_with file z =\n  FileIn.close file\n  z\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let file = FileIn.open \"a.txt\"\n  let n = f 1 (fn y -> y) (shut_with file) 3\n  println (show n)";
+const F_EXAMPLE: &str = "import std.FileIn\n\nf : a -> (a -> <IO, Panic> Int) -> (Int -> <IO> Int) -> Int -> <IO, Panic> Int\nf x eat g n =\n  if n == 0 then g (eat x)\n  else\n    let k = fn y -> g (eat x + y)\n    f k (fn h -> h 1) (fn z -> z) (n - 1)\n\nshut_with : FileIn.FileIn -> Int -> <IO> Int\nshut_with file z =\n  FileIn.close file\n  z\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let file = FileIn.open \"a.txt\"\n  let n = f 1 (fn y -> y) (shut_with file) 3\n  println (show n)";
 
 #[test]
 fn a_type_variable_above_a_poly_arrow_makes_the_recursive_call_poly() {
@@ -749,10 +749,10 @@ fn wrappers_are_per_type_instances() {
         "{APPLY_TO}main : Unit -> <IO> Unit\nmain () =\n  let _ = apply_to Some 1\n  let _ = apply_to Some \"s\"\n  ()"
     );
     assert_eq!(
-        wrapper_headers(&text, "$con$Prelude.Some"),
+        wrapper_headers(&text, "$con$core.Prelude.Some"),
         [
-            "internal uniform from 0 fn \"$con$Prelude.Some@[Int]\"(p.0: int) -> tobj {",
-            "internal uniform from 0 fn \"$con$Prelude.Some@[String]\"(p.0: obj) -> tobj {",
+            "internal uniform from 0 fn \"$con$core.Prelude.Some@[Int]\"(p.0: int) -> tobj {",
+            "internal uniform from 0 fn \"$con$core.Prelude.Some@[String]\"(p.0: obj) -> tobj {",
         ]
     );
 }
@@ -810,7 +810,7 @@ fn continuation_wrappers_are_per_type_instances() {
 #[test]
 fn regions_are_erased_to_unit_in_instance_names() {
     let text = "\
-import Heap (Heap, Ref, run_heap, new, get)
+import std.Heap (Heap, Ref, run_heap, new, get)
 
 helper : Ref h Int -> <Heap h | e> Int
 helper r = get r
@@ -830,7 +830,7 @@ main () = println (show (one () + two ()))
     assert_eq!(instances_of(text, "helper"), ["helper@[Unit]"]);
     assert_eq!(instances_of(text, "f"), ["f@[Unit]"]);
     assert_eq!(
-        instances_of(text, "Std.Heap.run_heap"),
-        ["Std.Heap.run_heap@[Unit, Int]"]
+        instances_of(text, "std.Heap.run_heap"),
+        ["std.Heap.run_heap@[Unit, Int]"]
     );
 }

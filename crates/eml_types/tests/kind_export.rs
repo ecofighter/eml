@@ -31,7 +31,7 @@ fn a_lambda_that_captures_nothing_is_unr() {
 #[test]
 fn a_lambda_that_captures_a_file_is_lin() {
     // `g` の矢印は `FileIn` の `h` を捕まえて下限 `Lin` を持つので、最小解が `Lin` になる
-    let text = "import FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let h = FileIn.open \"a.txt\"\n  let g = fn () -> FileIn.close h\n  g ()";
+    let text = "import std.FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let h = FileIn.open \"a.txt\"\n  let g = fn () -> FileIn.close h\n  g ()";
     insta::assert_snapshot!(exported(text), @"
     main : Unit -> <IO> Unit
       h#0 : FileIn
@@ -141,7 +141,7 @@ fn a_clause_in_main_keeps_its_operation_variable_kinds() {
 fn an_unresolved_variable_takes_the_least_value() {
     // tests/ui/run/files/file_in_return_clause_on_abort.em の形。使われない `return x` の `x` の型は推論で決まらず、
     // その `μ` は下限を持たないので、最小値の `Unr` の `Flexible` になり `_` と書く
-    let text = "import FileIn\neffect Fail where\n  never fail : Unit -> a\n\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"input.txt\"\n  handle fail () with\n    | ctl fail () -> println \"aborted\"\n    | return x -> FileIn.close f";
+    let text = "import std.FileIn\neffect Fail where\n  never fail : Unit -> a\n\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"input.txt\"\n  handle fail () with\n    | ctl fail () -> println \"aborted\"\n    | return x -> FileIn.close f";
     insta::assert_snapshot!(exported(text), @"
     fail : Unit -> <Fail> a
     main : Unit -> <IO> Unit
@@ -156,21 +156,21 @@ fn std_public_functions_keep_their_schemes() {
     // 型を直接読む。`display_linear` は矢印の線形性を書くが、`Flexible` と `OpVar` の Kind と宣言の Kind の制約は書かないので、
     // この表で確かめるのは矢印の線形性までである。
     let checked = check(
-        "import List\nimport String\nmain : Unit -> <IO, Panic> Unit\nmain () = List.each (fn x -> println (String.join \",\" [\"a\"])) (String.lines \"a\")",
+        "import std.List\nimport std.String\nmain : Unit -> <IO, Panic> Unit\nmain () = List.each (fn x -> println (String.join \",\" [\"a\"])) (String.lines \"a\")",
     );
     assert!(checked.diagnostics.is_empty());
     let public = [
-        ("Std.List", "length"),
-        ("Std.List", "map"),
-        ("Std.List", "filter"),
-        ("Std.List", "filter_map"),
-        ("Std.String", "split"),
-        ("Std.String", "lines"),
-        ("Std.String", "join"),
-        ("Std.String", "trim"),
-        ("Std.String", "to_int"),
-        ("Std.String", "starts_with"),
-        ("Std.String", "ends_with"),
+        ("std.List", "length"),
+        ("std.List", "map"),
+        ("std.List", "filter"),
+        ("std.List", "filter_map"),
+        ("std.String", "split"),
+        ("std.String", "lines"),
+        ("std.String", "join"),
+        ("std.String", "trim"),
+        ("std.String", "to_int"),
+        ("std.String", "starts_with"),
+        ("std.String", "ends_with"),
     ];
     let program = &checked.program;
     let mut shown = String::new();
@@ -188,17 +188,17 @@ fn std_public_functions_keep_their_schemes() {
         ));
     }
     insta::assert_snapshot!(shown, @"
-    Std.List.length : List a -> <Panic> Int
-    Std.List.map : (a -> <e> b) -> poly3 List a -> <e> List b
-    Std.List.filter : (a -> <e> Bool) -> poly2 List a -> <e> List a
-    Std.List.filter_map : (a -> <e> Option b) -> poly3 List a -> <e> List b
-    Std.String.starts_with : String -> poly0 String -> <Panic> Bool
-    Std.String.ends_with : String -> poly0 String -> <Panic> Bool
-    Std.String.split : String -> poly0 String -> <Panic> List String
-    Std.String.lines : String -> <Panic> List String
-    Std.String.join : String -> poly0 List String -> String
-    Std.String.trim : String -> <Panic> String
-    Std.String.to_int : String -> <Panic> Option Int
+    std.List.length : List a -> <Panic> Int
+    std.List.map : (a -> <e> b) -> poly3 List a -> <e> List b
+    std.List.filter : (a -> <e> Bool) -> poly2 List a -> <e> List a
+    std.List.filter_map : (a -> <e> Option b) -> poly3 List a -> <e> List b
+    std.String.starts_with : String -> poly0 String -> <Panic> Bool
+    std.String.ends_with : String -> poly0 String -> <Panic> Bool
+    std.String.split : String -> poly0 String -> <Panic> List String
+    std.String.lines : String -> <Panic> List String
+    std.String.join : String -> poly0 List String -> String
+    std.String.trim : String -> <Panic> String
+    std.String.to_int : String -> <Panic> Option Int
     ");
 }
 

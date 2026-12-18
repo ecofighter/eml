@@ -1,6 +1,6 @@
 -- ガードの中の戻らない呼び出しは、ガードの中で結んだ値だけを手放す。腕が持つ`Lin`の値は、外のフレームの巻き戻しが
 -- 解放する (docs/spec/linearity.mdの「ガード」)。検査モードの漏れの検査も通る。
-import FileIn
+import std.FileIn
 
 data Job =
   | Read FileIn.FileIn Int

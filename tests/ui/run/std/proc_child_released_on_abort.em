@@ -1,10 +1,10 @@
 -- `Child` を持ったまま `try_io` で巻き戻ると、破棄処理が pipe を閉じ、子を kill して待つ (docs/spec/stdlib.md の
 -- 「`Proc`」)。子はこのファイルを `child` の引数で流した eml で、30秒眠る。kill しなければ30秒待つ。検査モードでは、
 -- 手放していなければ漏れの検査で落ちる
-import Env
-import Proc
-import Fs
-import Async
+import std.Env
+import std.Proc
+import std.Fs
+import std.Async
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =

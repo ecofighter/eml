@@ -1,10 +1,10 @@
 -- `max_redirects` を超えるリダイレクトは IO の失敗になる。上限が 2 なら、3つ目の 302 で失敗する
--- (docs/spec/stdlib.md の「`Std.Http`」)
-import Async (Async)
-import Async
-import Bytes
-import Net
-import Http
+-- (docs/spec/stdlib.md の「`std.Http`」)
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.Http
 
 skip_request : Net.TcpStream -> <IO, Panic, Async> Net.TcpStream
 skip_request s =

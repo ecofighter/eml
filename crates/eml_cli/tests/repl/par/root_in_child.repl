@@ -1,7 +1,7 @@
 # 右の子は、前の入力の `let` の束縛 (セッションの根) を fork の `share` から読む。
 # 逐次の結果と同じ値が出て、根を共有したまま `close` がリークを報告しない
 # (docs/spec/object-model.md の「セッションの根」)
-> import Std.Par (par)
+> import std.Par (par)
 > upto : Int -> List Int -> <Panic> List Int
 . upto n acc = if n == 0 then acc else upto (n - 1) (n :: acc)
 .

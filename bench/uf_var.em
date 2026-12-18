@@ -1,9 +1,9 @@
 -- `var`と`MutArray`で書いたunion-find (経路の半分の短縮と大きさによる併合)。引数N (既定は20000) 個の要素に、
 -- 2N回の併合を乱数で行い、残った成分の数を書く。
-import Array
-import Env
-import MutArray
-import String
+import std.Array
+import std.Env
+import std.MutArray
+import std.String
 
 uf : Int -> Int -> <Panic> (Int, Array Int, Array Int)
 uf n m =

@@ -1,5 +1,5 @@
 -- E3002: a branch that ends in `exit` may leave a file open, but still must not close it twice.
-import FileIn
+import std.FileIn
 
 main : Unit -> <IO> Unit
 main () =

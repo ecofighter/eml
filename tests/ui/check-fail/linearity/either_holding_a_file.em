@@ -1,5 +1,5 @@
 -- docs/spec/linearity.md の「暗黙の後始末」: FileIn を持つ Either は線形で、使わないと E3003 になる
-import FileIn
+import std.FileIn
 
 leak : Unit -> <IO> Unit
 leak () =

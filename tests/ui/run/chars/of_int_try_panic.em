@@ -1,5 +1,5 @@
 -- スカラー値でない `Int` を `Char` にすると `Panic` で、`try_panic` が文言を `Err` で返す。
-import Char
+import std.Char
 
 main : Unit -> <IO, Panic> Unit
 main () =

@@ -2,21 +2,21 @@
 //! import を宣言の順に幅優先でたどって、モジュールの列を作る。ファイルの読み方は `ModuleSource` で受け取り、この段は IO を
 //! 持たない。同じ読み方を渡せば同じ結果を返すので、診断の並びも安定する。
 
-use eml_diagnostics::{Diagnostic, FileId, Label, SourceFiles};
+use eml_diagnostics::{Diagnostic, FileId, Label, SourceFiles, TextEdit, TextRange, TextSize};
 use eml_syntax::Parse;
 use rustc_hash::FxHashMap;
 
 use crate::codes;
 use crate::def_map::module_id;
-use crate::item_tree::{ImportItem, ItemTree, ModulePath, item_tree};
-use crate::program::{ModuleId, ModuleOrigin};
-use crate::{PRELUDE_PATH, STD};
+use crate::item_tree::{ImportItem, ItemTree, ModulePath, PackageRef, item_tree};
+use crate::program::{Builtin, ModuleId, ModuleOrigin};
+use crate::{CORE, STD};
 
+/// 2つのPreludeの、パッケージの中のパス。
 const PRELUDE: &str = "Prelude";
+/// ソースの暗黙の修飾子。2つのPreludeのどちらにも届く (docs/spec/modules.mdの「Prelude」)。
+pub(crate) const PRELUDE_QUALIFIER: &str = "Prelude";
 const MAIN: &str = "Main";
-/// 標準ライブラリのモジュールの正式な名前の根 (`Std.Fs`)。Prelude だけはこの下に置かない。
-pub(crate) const STD_ROOT: &str = "Std";
-const PRELUDE_FILE: &str = "Prelude.em";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadError {
@@ -54,9 +54,11 @@ pub enum ImportTarget {
 
 #[derive(Debug)]
 pub struct LoadedModule {
-    /// `Prelude`、`Main`、`Std.Fs`、`Report.Csv`。標準ライブラリのモジュールは正式な名前である。
+    /// `core.Prelude`、`Main`、`std.Fs`、`Report.Csv`。標準ライブラリのモジュールは正式な名前である。
     pub name: String,
     pub origin: ModuleOrigin,
+    /// パッケージの木か利用者の根からのモジュールのパス (`Fs`、`Report.Csv`)。エントリとセッションの入力では`None`。
+    pub path: Option<ModulePath>,
     /// `tree` のポインタを解決する構文木。
     pub parse: Parse,
     pub tree: ItemTree,
@@ -69,14 +71,14 @@ pub struct Loaded {
     pub files: SourceFiles,
     pub prelude: FileId,
     pub entry: FileId,
-    /// 番号が `ModuleId` で、`FileId` の番号とも一致する。0 が Prelude、1 がエントリで、その後に import をたどって
-    /// 見つけた順に、標準ライブラリのモジュールとユーザーのモジュールが並ぶ。セッション (`load_session`) では、1 から
-    /// セッションのモジュールが入力の順に並び、最後の今の入力がエントリである。その後に、見つけた順のモジュールが続く
-    /// (docs/spec/modules.md の「標準ライブラリ」)。
+    /// 番号が`ModuleId`で、`FileId`の番号とも一致する。0が`core.Prelude`、1が`std.Prelude`、2がエントリで、その後に
+    /// importをたどって見つけた順に、標準ライブラリのモジュールとユーザーのモジュールが並ぶ。セッション (`load_session`)
+    /// では、2からセッションのモジュールが入力の順に並び、最後の今の入力がエントリである。その後に、見つけた順のモジュールが
+    /// 続く (docs/spec/modules.mdの「標準ライブラリ」)。
     pub modules: Vec<LoadedModule>,
-    /// 埋め込んだ標準ライブラリのモジュールの短い名前 (`Fs`)。読み込まなかったものも含み、Prelude は除く。import の
-    /// ない修飾子の E1031 に、足す import を示すために使う (docs/spec/modules.md の「名前の解決」)。
-    pub std_names: Vec<String>,
+    /// 埋め込んだ`std`と`core`のモジュールのパス (`Fs`)。この順に並び、読み込まなかったものも含み、Preludeは除く。
+    /// importのない修飾子のE1031に、足すimportを示すために使う (docs/spec/modules.mdの「名前の解決」)。
+    pub builtin_paths: Vec<(Builtin, String)>,
 }
 
 /// REPL のセッションの1つの入力。`form` は読み方と表示のパスを決める (docs/spec/modules.md の「REPL のセッション」)。
@@ -97,20 +99,12 @@ pub enum InputForm<'a> {
     Query,
 }
 
-/// セッションの import が解決した先と本文。後の入力でも同じモジュールを読むために持つ。ディスクのファイルが変わっても
-/// セッションの中のモジュールは変わらない。読み直すと、同じ名前の関数が違うコードになるためである
-/// (docs/spec/modules.md の「REPL のセッション」)。
+/// セッションのimportが読んだユーザーのモジュールの本文。後の入力でも同じモジュールを読むために持つ。ディスクのファイルが
+/// 変わっても、セッションの中のモジュールは変わらない。読み直すと、同じ名前の関数が違うコードになるためである
+/// (docs/spec/modules.mdの「REPL のセッション」)。
 #[derive(Debug, Clone, Default)]
 pub struct ImportCache {
-    entries: FxHashMap<ModulePath, Cached>,
-}
-
-#[derive(Debug, Clone)]
-enum Cached {
-    /// ユーザーの根のファイルの本文。
-    User(String),
-    /// ユーザーの根にファイルがなく (`NotFound`)、同じ名前の標準ライブラリのモジュールに落ちた。
-    Std,
+    entries: FxHashMap<ModulePath, String>,
 }
 
 impl ImportCache {
@@ -129,19 +123,20 @@ impl ImportCache {
     }
 }
 
-/// 埋め込んだ標準ライブラリ (`STD`) で `load_with_std` を呼ぶ。診断は構文解析、`ItemTree`、E1026、E1030 のもの。
+/// 埋め込んだ標準ライブラリ (`CORE`と`STD`) で`load_with_std`を呼ぶ。診断は構文解析、`ItemTree`、E1026、E1030のもの。
 pub fn load(
     entry_path: &str,
     entry_text: &str,
     source: &dyn ModuleSource,
 ) -> (Loaded, Vec<Diagnostic>) {
-    load_with_std(STD, entry_path, entry_text, source)
+    load_with_std(CORE, STD, entry_path, entry_text, source)
 }
 
-/// 標準ライブラリを `(ファイル名, 本文)` の並びで受け取る `load`。テストが標準ライブラリを差し替えられるようにするため。
-/// 並びは `Prelude.em` を含める。extern の索引が Prelude の行を引くので、足りないと `def_map` が panic する。標準
-/// ライブラリのモジュールは、import したものだけを読み込む (docs/spec/modules.md の「標準ライブラリ」)。
+/// 標準ライブラリの2つの木`core`と`std`を、それぞれ`(ファイル名, 本文)`の並びで受け取る`load`。テストが標準ライブラリを
+/// 差し替えられるようにするため。どちらの並びも`Prelude.em`を含める。externの索引が2つのPreludeの行を引くので、足りないと
+/// `def_map`がpanicする。標準ライブラリのモジュールは、importしたものだけを読み込む (docs/spec/modules.mdの「標準ライブラリ」)。
 pub fn load_with_std(
+    core: &[(&str, &str)],
     std: &[(&str, &str)],
     entry_path: &str,
     entry_text: &str,
@@ -149,9 +144,15 @@ pub fn load_with_std(
 ) -> (Loaded, Vec<Diagnostic>) {
     let (root, entry_file) = split_path(entry_path);
     let cache = ImportCache::default();
-    let mut loader = Loader::new(std, root, entry_file, source, &cache);
-    let prelude = loader.add_prelude();
-    let entry = loader.add(MAIN, entry_path.to_string(), entry_text, ModuleOrigin::User);
+    let mut loader = Loader::new([core, std], root, entry_file, source, &cache);
+    let prelude = loader.add_preludes();
+    let entry = loader.add(
+        MAIN,
+        None,
+        entry_path.to_string(),
+        entry_text,
+        ModuleOrigin::User,
+    );
     let (loaded, diagnostics, _) = loader.finish(prelude, entry);
     (loaded, diagnostics)
 }
@@ -161,6 +162,7 @@ pub fn load_with_std(
 /// `/` までである。ファイルがなければ根は空である。ユーザーの import は、`cache` にあればその先と本文を使い、なければ
 /// `source` から読む。返す `ImportCache` は、この呼び出しで新しく読んだものだけを持つ。
 pub fn load_session(
+    core: &[(&str, &str)],
     std: &[(&str, &str)],
     inputs: &[SessionInput<'_>],
     file: Option<&str>,
@@ -169,8 +171,8 @@ pub fn load_session(
 ) -> (Loaded, Vec<Diagnostic>, ImportCache) {
     // エントリのファイルは `:load` のファイルで、なければ空である。依存先と後の入力がそれを import すると E1030 になる
     let (root, entry_file) = file.map_or(("", ""), split_path);
-    let mut loader = Loader::new(std, root, entry_file, source, cache);
-    let prelude = loader.add_prelude();
+    let mut loader = Loader::new([core, std], root, entry_file, source, cache);
+    let prelude = loader.add_preludes();
     debug_assert!(
         inputs
             .iter()
@@ -197,24 +199,29 @@ fn split_path(path: &str) -> (&str, &str) {
     path.split_at(path.rfind('/').map_or(0, |slash| slash + 1))
 }
 
-/// 標準ライブラリのファイル名 (`Fs.em`) を、`std/` からのモジュールのパスにする。
-fn std_path(file: &str) -> ModulePath {
+/// 標準ライブラリのファイル名 (`Fs.em`) を、パッケージの木の根からのモジュールのパスにする。
+fn builtin_path(file: &str) -> ModulePath {
     let stem = file
         .strip_suffix(".em")
         .expect("a standard library file ends with .em");
     ModulePath(stem.split('/').map(str::to_string).collect())
 }
 
-/// 診断に出す標準ライブラリのパス。手元の相対パスと見誤らないよう `<std>/` で始める。
-fn std_shown(file: &str) -> String {
-    format!("<std>/{file}")
+/// 診断に出す標準ライブラリのパス。手元の相対パスと見誤らないよう`<core>/`か`<std>/`で始める。
+fn builtin_shown(builtin: Builtin, file: &str) -> String {
+    format!("<{}>/{file}", builtin.name())
+}
+
+/// 埋め込んだ標準ライブラリのパッケージの1つ。モジュールは要るときに読む。
+struct Tree<'a> {
+    files: &'a [(&'a str, &'a str)],
+    /// 各ファイルの、木の根からのモジュールのパス。importのたびにファイル名から作り直さないため、先に作る。
+    paths: Vec<ModulePath>,
 }
 
 struct Loader<'a> {
-    /// 埋め込んだ標準ライブラリ。モジュールは要るときに読む。
-    std: &'a [(&'a str, &'a str)],
-    /// `std` の各ファイルの、`std/` からのモジュールのパス。import のたびにファイル名から作り直さないため、先に作る。
-    std_paths: Vec<ModulePath>,
+    /// `core`と`std`の木。`Builtin`の順に並ぶ。
+    trees: [Tree<'a>; 2],
     /// エントリの表示のパスのディレクトリ (`/` で終わるか空)。根はエントリのファイルのディレクトリである
     /// (docs/spec/modules.md の「モジュール」)。
     root: &'a str,
@@ -222,9 +229,7 @@ struct Loader<'a> {
     source: &'a dyn ModuleSource,
     files: SourceFiles,
     modules: Vec<LoadedModule>,
-    /// 読んだモジュール。標準ライブラリとユーザーの根に同じパスのモジュールがありうるので、出どころと組にする。
-    /// ユーザーの根にファイルがなく標準ライブラリにフォールバックしたときも、`(User, path)` の鍵に標準ライブラリの
-    /// モジュールを入れる。同じパスでユーザーの根を何度も探さないためである (docs/spec/modules.md の「標準ライブラリ」)。
+    /// 読んだモジュール。パッケージが違えば同じパスのモジュールがありうるので、出どころと組にする。
     by_path: FxHashMap<(ModuleOrigin, ModulePath), ModuleId>,
     diagnostics: Vec<Diagnostic>,
     /// セッションの前の入力までに読んだ import。ファイルの読み込みでは空である。
@@ -240,23 +245,23 @@ enum Reserved {
     Name,
     /// 暗黙の修飾子 `Prelude` が、ほかのモジュールと合流しないようにする。
     PreludeQualifier,
-    /// `Std` は標準ライブラリの根で、モジュールではない。
-    StdRoot,
     /// エントリは、どの名前でも import できない。
     Entry,
 }
 
 impl<'a> Loader<'a> {
     fn new(
-        std: &'a [(&'a str, &'a str)],
+        trees: [&'a [(&'a str, &'a str)]; 2],
         root: &'a str,
         entry_file: &'a str,
         source: &'a dyn ModuleSource,
         cache: &'a ImportCache,
     ) -> Loader<'a> {
         Loader {
-            std,
-            std_paths: std.iter().map(|&(file, _)| std_path(file)).collect(),
+            trees: trees.map(|files| Tree {
+                files,
+                paths: files.iter().map(|&(file, _)| builtin_path(file)).collect(),
+            }),
             root,
             entry_file,
             source,
@@ -269,26 +274,44 @@ impl<'a> Loader<'a> {
         }
     }
 
-    fn add_prelude(&mut self) -> FileId {
-        let text = self
-            .std
-            .iter()
-            .find(|&&(file, _)| file == PRELUDE_FILE)
-            .map(|&(_, text)| text)
-            .expect("the standard library has Prelude.em");
-        self.add_std(PRELUDE_FILE, PRELUDE, PRELUDE_PATH.to_string(), text)
+    fn tree(&self, builtin: Builtin) -> &Tree<'a> {
+        &self.trees[builtin as usize]
     }
 
-    /// `std/` からのパスが `path` の標準ライブラリのモジュール。まだ読んでいなければ、ここで読んで末尾に足す。
-    fn std_module(&mut self, path: &ModulePath) -> Option<ModuleId> {
-        if let Some(&id) = self.by_path.get(&(ModuleOrigin::Std, path.clone())) {
+    /// `core.Prelude`をモジュール0に、`std.Prelude`をモジュール1に置き、`core.Prelude`のファイルを返す
+    /// (docs/spec/modules.mdの「標準ライブラリ」)。
+    fn add_preludes(&mut self) -> FileId {
+        let prelude = ModulePath(vec![PRELUDE.to_string()]);
+        for builtin in [Builtin::Core, Builtin::Std] {
+            let loaded = self.builtin_module(builtin, &prelude);
+            assert!(
+                loaded.is_some(),
+                "the package `{}` has Prelude.em",
+                builtin.name()
+            );
+        }
+        self.modules[0].tree.file
+    }
+
+    /// パッケージ`builtin`の木の根からのパスが`path`のモジュール。まだ読んでいなければ、ここで読んで末尾に足す。
+    fn builtin_module(&mut self, builtin: Builtin, path: &ModulePath) -> Option<ModuleId> {
+        let origin = ModuleOrigin::Builtin(builtin);
+        if let Some(&id) = self.by_path.get(&(origin, path.clone())) {
             return Some(id);
         }
-        let index = self.std_paths.iter().position(|std| std == path)?;
-        let (file, text) = self.std[index];
+        let tree = self.tree(builtin);
+        let index = tree.paths.iter().position(|own| own == path)?;
+        let (file, text) = tree.files[index];
         let id = module_id(self.modules.len());
-        let name = format!("{STD_ROOT}.{}", path.dotted());
-        self.add_std(file, &name, std_shown(file), text);
+        let name = builtin_name(builtin, path);
+        self.by_path.insert((origin, path.clone()), id);
+        self.add(
+            &name,
+            Some(path.clone()),
+            builtin_shown(builtin, file),
+            text,
+            origin,
+        );
         Some(id)
     }
 
@@ -300,12 +323,15 @@ impl<'a> Loader<'a> {
             self.resolve_imports(next);
             next += 1;
         }
-        let std_names = self
-            .std
-            .iter()
-            .zip(&self.std_paths)
-            .filter(|&(&(file, _), _)| file != PRELUDE_FILE)
-            .map(|(_, path)| path.dotted())
+        let builtin_paths = [Builtin::Std, Builtin::Core]
+            .into_iter()
+            .flat_map(|builtin| {
+                self.tree(builtin)
+                    .paths
+                    .iter()
+                    .filter(|path| !is_prelude(path))
+                    .map(move |path| (builtin, path.dotted()))
+            })
             .collect();
         let Loader {
             files,
@@ -319,18 +345,25 @@ impl<'a> Loader<'a> {
             prelude,
             entry,
             modules,
-            std_names,
+            builtin_paths,
         };
         (loaded, diagnostics, read)
     }
 
-    /// ユーザーと標準ライブラリのモジュール。ファイルの文法で読む。
-    fn add(&mut self, name: &str, path: String, text: &str, origin: ModuleOrigin) -> FileId {
+    /// ユーザーと標準ライブラリのモジュール。ファイルの文法で読む。`module`は`LoadedModule::path`である。
+    fn add(
+        &mut self,
+        name: &str,
+        module: Option<ModulePath>,
+        path: String,
+        text: &str,
+        origin: ModuleOrigin,
+    ) -> FileId {
         debug_assert!(
             origin.session().is_none(),
             "a session module goes through `add_session`"
         );
-        self.add_parsed(name, path, text, origin, eml_syntax::parse)
+        self.add_parsed(name, module, path, text, origin, eml_syntax::parse)
     }
 
     /// セッションのモジュール。読み方は `form` だけで決める。
@@ -347,12 +380,13 @@ impl<'a> Loader<'a> {
             InputForm::File { .. } => eml_syntax::parse,
             InputForm::Query => eml_syntax::parse_query,
         };
-        self.add_parsed(name, path, text, origin, parse)
+        self.add_parsed(name, None, path, text, origin, parse)
     }
 
     fn add_parsed(
         &mut self,
         name: &str,
+        module: Option<ModulePath>,
         path: String,
         text: &str,
         origin: ModuleOrigin,
@@ -366,17 +400,12 @@ impl<'a> Loader<'a> {
         self.modules.push(LoadedModule {
             name: name.to_string(),
             origin,
+            path: module,
             parse,
             tree,
             targets: Vec::new(),
         });
         file
-    }
-
-    fn add_std(&mut self, file: &str, name: &str, shown: String, text: &str) -> FileId {
-        let id = module_id(self.modules.len());
-        self.by_path.insert((ModuleOrigin::Std, std_path(file)), id);
-        self.add(name, shown, text, ModuleOrigin::Std)
     }
 
     fn resolve_imports(&mut self, index: usize) {
@@ -399,24 +428,36 @@ impl<'a> Loader<'a> {
         if import.malformed {
             return ImportTarget::Broken;
         }
+        // 1つのimportには診断を1つだけ出す。パッケージ、予約、読み込みの順に調べる (docs/spec/modules.mdの「import」)
+        let package = match &import.package {
+            Some(package) => match visible_package(origin, &package.name) {
+                Some(builtin) => Some(builtin),
+                None => {
+                    let text = self.files.text(file);
+                    self.diagnostics
+                        .push(unknown_package(file, text, origin, import, package));
+                    return ImportTarget::Broken;
+                }
+            },
+            None => None,
+        };
         if let Some(reserved) = self.reserved(origin, import) {
             let shown = format!("{}{}", self.root, import.path.file_path());
             self.diagnostics
                 .push(reserved_import(file, import, reserved, &shown));
             return ImportTarget::Broken;
         }
-        match (origin, std_relative(&import.path)) {
-            (_, Some(path)) => self.std_target(file, import, &path),
-            // 標準ライブラリはユーザーの根に左右されないよう、`std/` だけを探す。`import Fs` と `import Std.Fs` の
-            // どちらでも書ける (docs/spec/modules.md の「標準ライブラリ」)
-            (ModuleOrigin::Std, None) => self.std_target(file, import, &import.path),
-            (ModuleOrigin::User | ModuleOrigin::Session(_), None) => self.user_target(file, import),
+        // パッケージのセグメントがなければ、importするモジュールの自分のパッケージを探し、ほかへ代替しない
+        // (docs/spec/modules.mdの「import」)
+        match (package, origin) {
+            (Some(builtin), _) | (None, ModuleOrigin::Builtin(builtin)) => {
+                self.builtin_target(builtin, file, import, &import.path)
+            }
+            (None, ModuleOrigin::User | ModuleOrigin::Session(_)) => self.user_target(file, import),
         }
     }
 
-    /// ユーザーのモジュールの、`Std.` で始まらない import。ユーザーの根を探し、ファイルがない (`NotFound`) ときだけ
-    /// 同じ名前の標準ライブラリのモジュールを探す。読めないファイルは書いたつもりのモジュールがある印なので、標準
-    /// ライブラリへ進まない。
+    /// ユーザーのモジュールの、パッケージのセグメントのないimport。ユーザーの根だけを探す。
     fn user_target(&mut self, file: FileId, import: &ImportItem) -> ImportTarget {
         let shown = format!("{}{}", self.root, import.path.file_path());
         let key = (ModuleOrigin::User, import.path.clone());
@@ -427,31 +468,24 @@ impl<'a> Loader<'a> {
             Ok(text) => {
                 let id = module_id(self.modules.len());
                 self.by_path.insert(key, id);
-                self.remember(&import.path, Cached::User(text.clone()));
-                self.add(&import.path.dotted(), shown, &text, ModuleOrigin::User);
-                // ユーザーのモジュールが勝っても同じパスの標準ライブラリのモジュールを読むのは、そこにしかない名前を
-                // 引いたときに `import Std.X as F` の help を付けるためである
-                self.std_module(&import.path);
+                self.remember(&import.path, text.clone());
+                self.add(
+                    &import.path.dotted(),
+                    Some(import.path.clone()),
+                    shown,
+                    &text,
+                    ModuleOrigin::User,
+                );
                 ImportTarget::Module(id)
             }
             Err(ReadError::NotFound) => {
-                match self.std_module(&import.path) {
-                    Some(id) => {
-                        // 同じパスを import するほかのモジュールが、ユーザーの根を読み直さないようにする
-                        self.by_path.insert(key, id);
-                        self.remember(&import.path, Cached::Std);
-                        ImportTarget::Module(id)
-                    }
-                    None => {
-                        self.diagnostics.push(unreadable(
-                            file,
-                            import,
-                            &ReadError::NotFound,
-                            &shown,
-                        ));
-                        ImportTarget::Broken
-                    }
-                }
+                let diagnostic = unreadable(file, import, &ReadError::NotFound, &shown);
+                let diagnostic = match self.builtin_with_path(&import.path) {
+                    Some(builtin) => builtin_help(diagnostic, file, import, builtin),
+                    None => diagnostic,
+                };
+                self.diagnostics.push(diagnostic);
+                ImportTarget::Broken
             }
             Err(error) => {
                 self.diagnostics
@@ -461,29 +495,44 @@ impl<'a> Loader<'a> {
         }
     }
 
-    /// セッションの前の入力までに読んだものがあればそれを使い、なければ `source` から読む。標準ライブラリに落ちた
-    /// ものは `NotFound` として返し、同じ標準ライブラリのモジュールに落とし直す。
+    /// セッションの前の入力までに読んだものがあればそれを使い、なければ`source`から読む。
     fn read_user(&self, path: &ModulePath) -> Result<String, ReadError> {
         match self.cache.entries.get(path) {
-            Some(Cached::User(text)) => Ok(text.clone()),
-            Some(Cached::Std) => Err(ReadError::NotFound),
+            Some(text) => Ok(text.clone()),
             None => self.source.read(path),
         }
     }
 
     /// 前の入力までのキャッシュにない import だけを、この読み込みで新しく読んだものとして覚える。
-    fn remember(&mut self, path: &ModulePath, cached: Cached) {
+    fn remember(&mut self, path: &ModulePath, text: String) {
         if !self.cache.contains(path) {
-            self.read.entries.insert(path.clone(), cached);
+            self.read.entries.insert(path.clone(), text);
         }
     }
 
-    /// `path` は `std/` からのパスである。
-    fn std_target(&mut self, file: FileId, import: &ImportItem, path: &ModulePath) -> ImportTarget {
-        match self.std_module(path) {
+    /// `path`をPreludeでないモジュールとして持つ組み込みのパッケージ。`std`を先に調べる。ユーザーの根にないモジュールの
+    /// E1026に、組み込みのパッケージのimportを示すために使う (docs/spec/modules.mdの「import」)。
+    fn builtin_with_path(&self, path: &ModulePath) -> Option<Builtin> {
+        if is_prelude(path) {
+            return None;
+        }
+        [Builtin::Std, Builtin::Core]
+            .into_iter()
+            .find(|&builtin| self.tree(builtin).paths.contains(path))
+    }
+
+    /// `path`はパッケージ`builtin`の木の根からのパスである。
+    fn builtin_target(
+        &mut self,
+        builtin: Builtin,
+        file: FileId,
+        import: &ImportItem,
+        path: &ModulePath,
+    ) -> ImportTarget {
+        match self.builtin_module(builtin, path) {
             Some(id) => ImportTarget::Module(id),
             None => {
-                let shown = std_shown(&path.file_path());
+                let shown = builtin_shown(builtin, &path.file_path());
                 self.diagnostics
                     .push(unreadable(file, import, &ReadError::NotFound, &shown));
                 ImportTarget::Broken
@@ -496,13 +545,13 @@ impl<'a> Loader<'a> {
     /// かける。
     fn reserved(&self, origin: ModuleOrigin, import: &ImportItem) -> Option<Reserved> {
         let name = import.path.dotted();
-        if name == PRELUDE || name == MAIN || is_std_prelude(&name) {
+        // パッケージのセグメントのあるimportは組み込みのパッケージを指すので、エントリのファイルに届かない
+        let bare = import.package.is_none();
+        if name == PRELUDE || name == MAIN {
             Some(Reserved::Name)
-        } else if import.qualifier == PRELUDE {
+        } else if import.qualifier == PRELUDE_QUALIFIER {
             Some(Reserved::PreludeQualifier)
-        } else if name == STD_ROOT {
-            Some(Reserved::StdRoot)
-        } else if !origin.is_std() && import.path.file_path() == self.entry_file {
+        } else if bare && !origin.is_builtin() && import.path.file_path() == self.entry_file {
             Some(Reserved::Entry)
         } else {
             None
@@ -510,23 +559,91 @@ impl<'a> Loader<'a> {
     }
 }
 
-/// `Std.` で始まるパスの、`std/` からのパス。
-fn std_relative(path: &ModulePath) -> Option<ModulePath> {
-    match path.0.as_slice() {
-        [root, rest @ ..] if root == STD_ROOT && !rest.is_empty() => {
-            Some(ModulePath(rest.to_vec()))
+/// パッケージの名前を前に付けたモジュールの名前 (`core.Prelude`、`std.Fs`)。どの層もこの名前を使う
+/// (docs/spec/modules.mdの「標準ライブラリ」)。
+fn builtin_name(builtin: Builtin, path: &ModulePath) -> String {
+    format!("{}.{}", builtin.name(), path.dotted())
+}
+
+/// importするモジュールに見えるパッケージのキーなら、その組み込みのパッケージ。`core`は`core`のほかのどのモジュール
+/// にも、`std`は`core`と`std`のほかのどのモジュールにも見える。組み込みのパッケージの中では、自分の名前はキーでない
+/// (docs/spec/modules.mdの「import」)。
+fn visible_package(origin: ModuleOrigin, name: &str) -> Option<Builtin> {
+    let builtin = [Builtin::Core, Builtin::Std]
+        .into_iter()
+        .find(|builtin| builtin.name() == name)?;
+    let visible = match origin {
+        ModuleOrigin::Builtin(Builtin::Core) => false,
+        ModuleOrigin::Builtin(Builtin::Std) => builtin == Builtin::Core,
+        ModuleOrigin::User | ModuleOrigin::Session(_) => true,
+    };
+    visible.then_some(builtin)
+}
+
+/// E1064。セグメントが自分のパッケージの名前なら、前置きを外したimportを示し、fixが`k.`を消す。別名と並びはそのまま
+/// 残る (docs/implementation/diagnostics.mdの「番号ごとの出し方」)。`text`はimportするモジュールの本文である。
+fn unknown_package(
+    file: FileId,
+    text: &str,
+    origin: ModuleOrigin,
+    import: &ImportItem,
+    package: &PackageRef,
+) -> Diagnostic {
+    let name = &package.name;
+    let diagnostic = Diagnostic::error(
+        codes::UNKNOWN_PACKAGE,
+        format!("cannot find package `{name}`"),
+        Label::new(
+            file,
+            package.range,
+            format!("this package has no dependency `{name}`"),
+        ),
+    );
+    match origin {
+        ModuleOrigin::Builtin(builtin) if builtin.name() == name => {
+            let path = import.path.dotted();
+            let diagnostic = diagnostic.with_help(format!(
+                "`{name}` is this package; import its modules without the prefix: `import {path}`"
+            ));
+            // `.`の前に空白があればパーサがE0010を出しており、`k.`だけを消す範囲が決まらないので、fixを付けない
+            let end = package.range.end();
+            if !text[usize::from(end)..].starts_with('.') {
+                return diagnostic;
+            }
+            let edit = TextEdit {
+                file,
+                range: TextRange::new(package.range.start(), end + TextSize::of('.')),
+                replacement: String::new(),
+            };
+            diagnostic.with_fix(format!("remove the prefix `{name}.`"), vec![edit])
         }
-        _ => None,
+        _ => diagnostic,
     }
 }
 
-/// `Std.Prelude` は Prelude のファイルを指すが、Prelude は暗黙に取り込むので `Prelude` と同じく予約する。別名のない
-/// `import Std.Prelude` は修飾子が `Prelude` になるが、別名で直せる誤りではないので、修飾子の検査より先に引いて
-/// 「別名を選べ」という help を付けない (docs/spec/modules.md の「標準ライブラリ」)。
-fn is_std_prelude(name: &str) -> bool {
-    name.strip_prefix(STD_ROOT)
-        .and_then(|rest| rest.strip_prefix('.'))
-        == Some(PRELUDE)
+fn is_prelude(path: &ModulePath) -> bool {
+    matches!(path.0.as_slice(), [only] if only == PRELUDE)
+}
+
+/// E1026の組み込みの助け。書いたパスを`b.P`に置き換えるfixを付ける (docs/implementation/diagnostics.mdの
+/// 「番号ごとの出し方」)。
+fn builtin_help(
+    diagnostic: Diagnostic,
+    file: FileId,
+    import: &ImportItem,
+    builtin: Builtin,
+) -> Diagnostic {
+    let module = builtin_name(builtin, &import.path);
+    let edit = TextEdit {
+        file,
+        range: import.path_range,
+        replacement: module.clone(),
+    };
+    diagnostic
+        .with_help(format!(
+            "the standard library's module is `{module}`; write `import {module}`"
+        ))
+        .with_fix(format!("write `import {module}`"), vec![edit])
 }
 
 fn reserved_import(
@@ -538,8 +655,8 @@ fn reserved_import(
     let label = |message: String| Label::new(file, import.range, message);
     match reserved {
         Reserved::Name => {
-            let name = import.path.dotted();
-            let why = if name == MAIN {
+            let name = import.written();
+            let why = if import.path.dotted() == MAIN {
                 format!("`{MAIN}` is the name of the entry module")
             } else {
                 "the Prelude is imported implicitly".to_string()
@@ -552,17 +669,12 @@ fn reserved_import(
         }
         Reserved::PreludeQualifier => Diagnostic::error(
             codes::RESERVED_MODULE,
-            format!("the qualifier `{PRELUDE}` is reserved"),
+            format!("the qualifier `{PRELUDE_QUALIFIER}` is reserved"),
             label(format!(
-                "`{PRELUDE}` always qualifies the names of the Prelude"
+                "`{PRELUDE_QUALIFIER}` always qualifies the names of the Prelude"
             )),
         )
         .with_help("choose another qualifier with `as`"),
-        Reserved::StdRoot => Diagnostic::error(
-            codes::RESERVED_MODULE,
-            format!("the module `{STD_ROOT}` is reserved"),
-            label(format!("`{STD_ROOT}` is the root of the standard library")),
-        ),
         Reserved::Entry => Diagnostic::error(
             codes::RESERVED_MODULE,
             "the entry module cannot be imported",
@@ -572,7 +684,7 @@ fn reserved_import(
 }
 
 fn unreadable(file: FileId, import: &ImportItem, error: &ReadError, shown: &str) -> Diagnostic {
-    let module = import.path.dotted();
+    let module = import.written();
     let (message, label) = match error {
         ReadError::NotFound => (
             format!("cannot find module `{module}`"),

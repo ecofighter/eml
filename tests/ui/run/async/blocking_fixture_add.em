@@ -3,7 +3,7 @@
 -- `blocking` の C の関数は、呼んだタスクを止めて仕事を worker 0 の driver に預け、答えをタスクの持ち主の worker で
 -- 受ける。タスクが複数あっても、部分適用した関数を通しても、結果はスケジュールによらない。
 
-import Async (Async)
+import std.Async (Async)
 
 extern "C" blocking symbol "fixture_add_i32" add : Int as int -> Int as int -> <IO, Panic, Async> Int as int
 

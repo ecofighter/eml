@@ -5,8 +5,8 @@ use std::fmt::Write;
 use eml_diagnostics::{Diagnostic, FileId, Label, TextRange};
 use eml_extern::{CInt, ExternType, c_faults};
 use eml_hir::{
-    CDecl, EffectId, FunctionId, FunctionKind, ModuleOrigin, Program, RowRef, Signature, TypeDefId,
-    TypeDefKind, TypeRefId, TypeRefKind,
+    Builtin, CDecl, EffectId, FunctionId, FunctionKind, ModuleOrigin, Program, RowRef, Signature,
+    TypeDefId, TypeDefKind, TypeRefId, TypeRefKind,
 };
 use rustc_hash::FxHashSet;
 
@@ -521,12 +521,12 @@ impl<'a> Checker<'a> {
         (effects, notes)
     }
 
-    /// `Std.Async.Async`。正規の名前で見分ける。
+    /// `std.Async.Async`。正規の名前で見分ける。
     fn async_effect(&self) -> Option<EffectId> {
         self.program.effects().find_map(|(id, effect)| {
             let module = &self.program.modules[id.module];
-            (module.origin == ModuleOrigin::Std
-                && module.name == "Std.Async"
+            (module.origin == ModuleOrigin::Builtin(Builtin::Std)
+                && module.name == "std.Async"
                 && effect.name == "Async")
                 .then_some(id)
         })
@@ -678,7 +678,7 @@ enum Reason {
     Error,
 }
 
-/// 期待する行のエフェクト。`Std.Async` を読み込んでいなければ `Async` は ID を持たない。
+/// 期待する行のエフェクト。`std.Async` を読み込んでいなければ `Async` は ID を持たない。
 #[derive(Clone, Copy)]
 enum Expected {
     Effect(EffectId),

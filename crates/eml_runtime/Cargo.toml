@@ -17,9 +17,9 @@ doctest = false
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(eml_asan)', 'cfg(eml_prof)'] }
 
-# tlsを外すとStd.Tlsの腕はNotAvailableを投げる。`eml_io/tls`は有効にしない: `tls.localhost`の終端はdriverの側にあり、
+# tlsを外すとstd.Tlsの腕はNotAvailableを投げる。`eml_io/tls`は有効にしない: `tls.localhost`の終端はdriverの側にあり、
 # 使うのはツールのテストの道具だけである (docs/implementation/architecture.mdの「crate の依存関係」)。guiを外すと
-# Std.Guiを開けず、NotAvailableを投げる。gui-nativeはネイティブのGUIのbackendを足し、ないとnativeのbackendを選んだ
+# std.Guiを開けず、NotAvailableを投げる。gui-nativeはネイティブのGUIのbackendを足し、ないとnativeのbackendを選んだ
 # `Gui.run`がNotAvailableを投げる
 [features]
 tls = ["dep:eml_tls"]

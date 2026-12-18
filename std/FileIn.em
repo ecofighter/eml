@@ -1,5 +1,5 @@
 -- ファイルを読む標準モジュール。`FileIn` は線形な型で、`close` で必ず閉じる (docs/spec/linearity.md)。
--- `extern` の宣言は `Std.FileIn.<名前>` の正式な名前で crates/eml_extern の表の行を指し、実装は処理系が持つ。
+-- `extern` の宣言は `std.FileIn.<名前>` の正式な名前で crates/eml_extern の表の行を指し、実装は処理系が持つ。
 -- `IO` は Prelude の組み込みのエフェクトである。
 import String
 import Bytes

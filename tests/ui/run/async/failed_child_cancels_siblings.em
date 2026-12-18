@@ -1,6 +1,6 @@
 -- 失敗した子は、同じスコープのほかのタスクを取り消す。`await` で待つ兄弟も、`yield_now` で回り続ける兄弟も
 -- 取り消され、スコープは最初の失敗を起こし直す (docs/spec/stdlib.mdの「取り消し」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

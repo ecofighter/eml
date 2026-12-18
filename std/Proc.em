@@ -118,7 +118,7 @@ spawn_from stdin stdout c =
 piped : Cmd -> Bool
 piped c = c.stdout == DefaultStdout
 
--- `Std.Exec` のためのインターフェースで、`Std.Net` のための `io_wait` と同じ理由で `pub` である。`Cmd` を
+-- `std.Exec` のためのインターフェースで、`std.Net` のための `io_wait` と同じ理由で `pub` である。`Cmd` を
 -- `spawn_raw` の5つの引数 (段の列、標準入力の向きと中身、標準出力の向きとパス) にする。`DefaultStdin` と
 -- `DefaultStdout` は、渡した `stdin` と `stdout` の向きにする。向きの値は、標準入力が 0 受け継ぐ、1 空、2 pipe、
 -- 3 文字列、4 ファイル、標準出力が 0 受け継ぐ、1 空、2 pipe、3 ファイルに書く、4 ファイルに足す、である。`Bool` は

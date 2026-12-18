@@ -1,6 +1,7 @@
--- `import Fs` は根のユーザーの `Fs.em` を読み、`import Std.Fs as F` は標準ライブラリの `Fs` を読む。どちらも同時に使える。
+-- パッケージのセグメントのない`import Fs`は自分のパッケージの`Fs.em`だけを読み、`import std.Fs as F`は標準ライブラリの`Fs`を
+-- 読む。どちらも同時に使える。
 import Fs
-import Std.Fs as F
+import std.Fs as F
 import Other
 
 main : Unit -> <IO> Unit

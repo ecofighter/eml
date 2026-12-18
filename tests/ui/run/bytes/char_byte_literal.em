@@ -1,5 +1,5 @@
 -- `'x'u8` は文字のコードポイントを値にする `Byte` のリテラルで、式にもパターンにも書ける。
-import Bytes
+import std.Bytes
 
 is_quote : Byte -> Bool
 is_quote b =

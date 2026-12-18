@@ -123,7 +123,7 @@ impl Trust {
         let roots = extra_roots(extra_ca_pem)?;
         let no_extra = roots.is_empty();
         // CAを渡さなければ、検証器を作れないことをどのOSでも`Error::NoRoots`として報告する。よくあるのは、
-        // システムの根も足す根もないLinuxである (docs/spec/stdlib.mdの「`Std.Tls`」)
+        // システムの根も足す根もないLinuxである (docs/spec/stdlib.mdの「`std.Tls`」)
         let verifier = rustls_platform_verifier::Verifier::new_with_extra_roots(roots, provider())
             .map_err(|e| match e {
                 _ if no_extra => Error::NoRoots,
@@ -175,7 +175,7 @@ impl TimeProvider for Pinned {
 }
 
 // 証明書の誤りでない検証器の誤りは、検証器の文言を含みうるので、理由のない拒否にする。証明書の誤りはそのまま通し、rustlsが
-// 理由に合ったalertを送れるようにする (docs/spec/stdlib.mdの「`Std.Tls`」)
+// 理由に合ったalertを送れるようにする (docs/spec/stdlib.mdの「`std.Tls`」)
 #[derive(Debug)]
 struct Opaque(Arc<dyn ServerCertVerifier>);
 

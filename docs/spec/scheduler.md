@@ -175,18 +175,18 @@ joinの仕事はカーネルの事実である。カーネルは、各deckの語
 
 ### 子の `evv`
 
-子の`evv`は`()`である。子の`Panic`は子の底が運び、親のhandlerを通らないので ([標準ライブラリ](stdlib.md) の「`Std.Par`」)、子は親のhandlerに届かない。子の中のhandlerは空の列に積む。子の中で、その中にhandlerがない操作を行うと、実行時エラー`no evidence of the effect is in the evv`になる。
+子の`evv`は`()`である。子の`Panic`は子の底が運び、親のhandlerを通らないので ([標準ライブラリ](stdlib.md) の「`std.Par`」)、子は親のhandlerに届かない。子の中のhandlerは空の列に積む。子の中で、その中にhandlerがない操作を行うと、実行時エラー`no evidence of the effect is in the evv`になる。
 
 ### 子の誤り
 
 子の中で捕まえない`Panic`は、runの誤りではない。子のフレームを子の底まで巻き戻し、子の底がそれを終えて、メッセージと最初に上げた位置を持ち運ぶ。左の子のものは親のフレームの記録の`left`、`left_function`、`left_site`に置き、右の子のものは右の子の終わり (`End::Panic`) にする。joinは両方を受け取り、親の`par`の文でpanicを上げ直す。左の子のpanicが勝ち、もう一方のメッセージの語は手放す ([ネイティブの実行系](native.md)の「`par`」)。ほかの実行時エラーは、runを終わらせる。止めるビットの止まり、深さとメモリの上限、`Panic`でないexternの誤り、ヒープの誤りと内部の誤り、子の中でhandlerのない操作、子の中の`exit`がそうである。それらは致命的な誤りの道で子のフレームを切り、誤りが起きたworkerがそれを記録する。
 
 - runを終えるのは最初に記録した止まりである (「runの手順」)。そのため2つの子が失敗すると、runは、workerの数にも方針にもよらず、先に記録された方を報告する。どちらの子の誤りが先かは、タイミングで変わりうる。workerが1つなら、最初の誤りがrunを終わらせ、もう一方の子は失敗しない
-- stdの`par`は、引数をそろえた呼び出しがそのまま`par`の命令になるexternである。子の`Panic`は子の底が運び、joinが親で起こし直す ([標準ライブラリ](stdlib.md) の「`Std.Par`」)
+- stdの`par`は、引数をそろえた呼び出しがそのまま`par`の命令になるexternである。子の`Panic`は子の底が運び、joinが親で起こし直す ([標準ライブラリ](stdlib.md) の「`std.Par`」)
 
 ### `compute` の仕事
 
-`Std.Async.compute`の仕事 ([標準ライブラリ](stdlib.md)の「`compute`」) は、`fork::fork_cell`が出すセルの仕事で、取ったworkerの上で仕事の項として動く (「仕事の一覧」)。joinを持たず、終わり (`End`) を登録表の仕事のセルに置く ([タスク](tasks.md)の「セルと登録表」)。セルは`End`を変種ごと持ち、放すときはどちらの変種の語も手放す。仕事を出したタスクは、ほかの`Async`の待ちと同じく継続だけになって待つ ([タスク](tasks.md)の「待ちの2種類」)。
+`std.Async.compute`の仕事 ([標準ライブラリ](stdlib.md)の「`compute`」) は、`fork::fork_cell`が出すセルの仕事で、取ったworkerの上で仕事の項として動く (「仕事の一覧」)。joinを持たず、終わり (`End`) を登録表の仕事のセルに置く ([タスク](tasks.md)の「セルと登録表」)。セルは`End`を変種ごと持ち、放すときはどちらの変種の語も手放す。仕事を出したタスクは、ほかの`Async`の待ちと同じく継続だけになって待つ ([タスク](tasks.md)の「待ちの2種類」)。
 
 仕事は空の`evv`で、閉包に`()`を適用して動く。仕事の中の`par`は、仕事の項の中でforkし、joinする。終わりをセルに置き、出したタスクを起こすことは「仕事の一覧」の`Done::Cell`が定める。
 
@@ -207,7 +207,7 @@ joinの仕事はカーネルの事実である。カーネルは、各deckの語
 
 ## I/Oの受け持ち
 
-workerのI/Oのdriverは、その`WorkerCore`の欄である。workerはそれを自分のスレッドで作り、そこで落とすので、driverがほかのスレッドへ移ることはない。操作のhostは、そのdriverが操作を動かすworkerである。新しいハンドルを作る操作 (listen、connect、仕事、ファイルを開くこと) のhostは`WorkerCore::host`で、本物の時計ではworker自身、仮想の時計と渡されたdriverのrunではworker 0である。既にあるハンドルへの操作のhostは、そのハンドルを結んだworkerである。listenerと接続したストリームは、それを作ったdriverに留まる。本物のdriverが受け入れたストリームは、最初の操作までどのdriverにも結ばれず、その操作を出したworkerのdriverがそれを引き取る。`Std.Stream`が開いたファイルは、開くときに結ぶ。
+workerのI/Oのdriverは、その`WorkerCore`の欄である。workerはそれを自分のスレッドで作り、そこで落とすので、driverがほかのスレッドへ移ることはない。操作のhostは、そのdriverが操作を動かすworkerである。新しいハンドルを作る操作 (listen、connect、仕事、ファイルを開くこと) のhostは`WorkerCore::host`で、本物の時計ではworker自身、仮想の時計と渡されたdriverのrunではworker 0である。既にあるハンドルへの操作のhostは、そのハンドルを結んだworkerである。listenerと接続したストリームは、それを作ったdriverに留まる。本物のdriverが受け入れたストリームは、最初の操作までどのdriverにも結ばれず、その操作を出したworkerのdriverがそれを引き取る。`std.Stream`が開いたファイルは、開くときに結ぶ。
 
 `WorkerCore::own_driver`はworkerのdriverを貸す。自分の操作のhostで、まだdriverを持たないworkerは、そのときにrunの時間の基準 (`RunClock::driver`) から、自分のスレッドでdriverを作る。仮想の時計では、worker 0のほかのworkerはdriverを持たず、`own_driver`は`None`を返す。driverを初めて貸すか待つ前に、workerはそのwakerを自分の欄に、binを自分の欄と登録表に置く。だから起こしはdriverのwakerを鳴らし、ほかのworkerが落としたハンドルはbinに届く。借用は`RefMut`なので、エンジンの行はそれを`WorkerCore::here`と一緒に持ち、両方を`cells`の関数に渡す。持っている間にもう一度求めるのは内部の誤りである。workerの終わりの手順がdriverを落とした後で、そのdriverを求めるのは内部の誤り`the worker's driver is retired`である。`own_driver`は`unsafe fn`である。行がdriverの`submit`、`cancel`、`completions`、`wait`、`quiesce`に届くのは`cells`の関数を通してだけである。鍵への完了は、どのdriverから来たかによらずその鍵の記録を終え、鍵はrunで1つの空間だからである。
 
@@ -251,7 +251,7 @@ OSのシグナルをタスクへ中継するのは、本物の時計のrunだけ
 
 `pool::take`は記録を放し、記録の出どころが行のものであること、起こしが`Woke`か`Cancelled`であること、答えが行の型を持つことを、この順に確かめる。外れればそれぞれ内部の誤り`an op is taken by another function`、`an op is taken with another wake`、`an op completes with another kind of result`である。返すのは`Answer::Woke(T)`、`Answer::Failed(e)` (driverが仕事を走らせられなかったか、仕事がpanicした。panicの種類は`Other`)、`Answer::Cancelled`のどれかである。取り消しは、仕事を待つタスクの待ちを外さない。タスクは仕事が終わった後に`Cancelled`で再開し、取り出しは値をタスクのworkerで落とす。
 
-stdの包みは、プールの仕事を手で書く3つ組で待つ。`let (w, op) = Async.io_wait (submit_x a1 … an)`に`take_x op w`が続く。どちらの行も`pub`でない。受け付けの行は記録の番号 (`Std.Async.OpId`) を返し、`Unr`の物体の引数を借り、`Lin`の`Foreign`の引数を消費する。取り出しの行は`[Int, Enum]` (tokenと`Wake`) を受ける。どちらの行も`Effectful`である。複数の受け付けの行が、1つの取り出しの行と`JobSource`を共有してよい。`Std.Tls`の`submit_client`と`submit_push`は`take_conn`を共有する。受け付けの呼び出しは`Async.io_wait`のじかの引数で、間に何も置かない。仕事は`io_wait`だけで待ち、`io_wait_until`では待たない。driverは仕事を止められず、期限は呼び手のスコープのもので、仕事が終わってから届くためである。
+stdの包みは、プールの仕事を手で書く3つ組で待つ。`let (w, op) = Async.io_wait (submit_x a1 … an)`に`take_x op w`が続く。どちらの行も`pub`でない。受け付けの行は記録の番号 (`std.Async.OpId`) を返し、`Unr`の物体の引数を借り、`Lin`の`Foreign`の引数を消費する。取り出しの行は`[Int, Enum]` (tokenと`Wake`) を受ける。どちらの行も`Effectful`である。複数の受け付けの行が、1つの取り出しの行と`JobSource`を共有してよい。`std.Tls`の`submit_client`と`submit_push`は`take_conn`を共有する。受け付けの呼び出しは`Async.io_wait`のじかの引数で、間に何も置かない。仕事は`io_wait`だけで待ち、`io_wait_until`では待たない。driverは仕事を止められず、期限は呼び手のスコープのもので、仕事が終わってから届くためである。
 
 - 受け付けの行は、消費した`Lin`の`Foreign`の引数を、それぞれ`Heap::foreign_take`で箱から移し出し、`decref`で箱を放す (移した後の箱の破棄処理は何もしない。[オブジェクトモデル](object-model.md)の「核の操作」)。`Unr`の入力 (`Bytes`と`String`の中身、スカラー) を写し、それらの持った値だけを捕まえる`move`の閉包を作って、仕事の出どころとともに`pool::submit`に渡す。閉包の制約`FnOnce() -> T + Send + 'static`が、`Ctx`、タスク、スケジューラ、登録表を仕事から締め出す
 - 取り出しの行は、`Woke(T)`の`T`を今のタスクのヒープのemlの値にする。`Foreign`の値は`alloc_foreign(_, true)`で作る新しい箱に、バイト列と文字列は新しい物体にし、スカラーはそのまま語にする。値が複数なら組で返す ([Core IR](core-ir.md)の「組を返すextern」)。`Cancelled`なら、種類`Cancelled`、文言`task was cancelled`のIOの失敗を起こす。`Failed(e)`なら、種類を`e`から決め、文言を`{prefix}: {e}`にしたIOの失敗を起こす。prefixは行ごとに決めた固定の文字列である。どちらも`Effectful`の行の失敗として起こし ([ネイティブの実行系](native.md)の「externの失敗」)、値は返さない。仕事が`T`の中で返す失敗はその行のもので、行が決めた種類と文言を持つ
@@ -279,15 +279,15 @@ runの終わりに、どのworkerもrunの仕事の予算で自分のdriverを�
 
 タスクの項は操作の予算を持つ。ループは`Item::Entry`を開くときに、workerの方針から予算を引く (`Policy::budget`)。ほかの項の予算は切れない。`InOrder`の予算は切れず、`Seeded`は`1 + r % 128`を引く。`r`はworkerの擬似乱数の列の次の値である。`WorkerCore::spend`は予算から操作を1つ使い、予算が切れていれば真を返す。そのときエントリは譲るべきである。切れた予算は、次の項が開くまで切れたままである。128より短い予算が切れると、`Counts.reorders`に1つ数え、128以上の予算は切れても数えない。予算は`NonZeroU32`なので、切れた予算で開くエントリはない。スケジューラはエントリの中で何も切り替えない。予算が切れたときにエントリが何をするかは、エンジンが決める。ネイティブのコードで予算を使う行と、その答えを読む行は、[ネイティブの実行系](native.md)の「タスク」にある。
 
-予算を使う行は、登録表のセルかchannelを読み書きするエントリの行のうち、`Std.Atomic`の4つの行を除いたものである。どの行も`spend`を1回呼ぶ。アトミックな操作は切り替える地点ではない。アトミックな行は譲れないので、そこで予算を使っても次に譲る位置が動くだけである。また、速いコードはアトミックな操作をインラインで行い、そこでは予算を使えないので、使えば速いコードと検査のコードが1つのseedの下で違うスケジュールで動く。予算を使う行は、workerのdriverを借りる (`WorkerCore::own_driver`) 前に予算を使う。`spend`は`&mut self`を取り、借用は`&self`を持つので、行はdriverを持つ間は予算を使えない。
+予算を使う行は、登録表のセルかchannelを読み書きするエントリの行のうち、`std.Atomic`の4つの行を除いたものである。どの行も`spend`を1回呼ぶ。アトミックな操作は切り替える地点ではない。アトミックな行は譲れないので、そこで予算を使っても次に譲る位置が動くだけである。また、速いコードはアトミックな操作をインラインで行い、そこでは予算を使えないので、使えば速いコードと検査のコードが1つのseedの下で違うスケジュールで動く。予算を使う行は、workerのdriverを借りる (`WorkerCore::own_driver`) 前に予算を使う。`spend`は`&mut self`を取り、借用は`&self`を持つので、行はdriverを持つ間は予算を使えない。
 
 この予算は、`cells`がタスクのセルに持つ操作の予算 ([標準ライブラリ](stdlib.md)の「操作の予算」) とは別で、`spend`はそちらに触れない。
 
-そのため`Seeded`の下で、ネイティブのコードの項がseedのために譲るのは、予算を使う行で項の予算が切れ、stdがその答えを譲りに変えるときだけである (`check_cancelled`の`AsyncSpendBudget`と、`Std.Chan`の`send`と`recv`の予約の行)。その再開はタスクの予算を戻すので、seedの下では、タスクの予算が切れる位置と`RunStats.parks`がseedで変わる (「`RunStats`」)。`AsyncOpReady`は、項の予算が切れても答えを`FAST_YIELD`に変えない。`cells`の`op_ready`は、答えを決める区間で待ちを数えるか譲る印を立てるので、行が答えだけを変えると、`cells`の数える待ちと食い違うためである。だからseedの下でも、操作の待ちの速い道は項の予算では譲らない。
+そのため`Seeded`の下で、ネイティブのコードの項がseedのために譲るのは、予算を使う行で項の予算が切れ、stdがその答えを譲りに変えるときだけである (`check_cancelled`の`AsyncSpendBudget`と、`std.Chan`の`send`と`recv`の予約の行)。その再開はタスクの予算を戻すので、seedの下では、タスクの予算が切れる位置と`RunStats.parks`がseedで変わる (「`RunStats`」)。`AsyncOpReady`は、項の予算が切れても答えを`FAST_YIELD`に変えない。`cells`の`op_ready`は、答えを決める区間で待ちを数えるか譲る印を立てるので、行が答えだけを変えると、`cells`の数える待ちと食い違うためである。だからseedの下でも、操作の待ちの速い道は項の予算では譲らない。
 
-## `Std.Atomic`の数の表
+## `std.Atomic`の数の表
 
-`counters.rs`は`Std.Atomic.Counter`の表を持つ。プロセスに1つの`static`の表で、どのrunとREPLの入力よりも長く生き、`Counter`を空けない。欄は`AtomicI64`で、`64 << b`個の欄を持つ26個の塊にある。塊は最初に要るときに1回だけ作り、動かさないので、欄の番地はプロセスが生きる間ずっと正しい。`Counter`は欄への参照を持ち、ネイティブのコードではその語は欄の番地である。
+`counters.rs`は`std.Atomic.Counter`の表を持つ。プロセスに1つの`static`の表で、どのrunとREPLの入力よりも長く生き、`Counter`を空けない。欄は`AtomicI64`で、`64 << b`個の欄を持つ26個の塊にある。塊は最初に要るときに1回だけ作り、動かさないので、欄の番地はプロセスが生きる間ずっと正しい。`Counter`は欄への参照を持ち、ネイティブのコードではその語は欄の番地である。
 
 `Counter`を作る関数は2つだけである。`counters::new(n)`は新しい欄に`n`を置く。表が満ちていれば内部の誤り`the counter table is full`である。`counters::find(word)`は、`new`が渡した語の`Counter`を返す。0、欄の頭を指さない塊の中の番地、どの`new`もまだ添字を取っていない欄の番地、どの塊にもない番地には`None`を返す。`new`がまだ終わっていない欄は見つかることがあるが、それはメモリの上で安全である。`add_and_load`、`load`、`store`は`SeqCst`のアトミックな操作である。`add_and_load`は64ビットで巻き戻り、足した後の値を返す。moduleは`unsafe`を持たない。
 
@@ -409,7 +409,7 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 - 物理メモリは、unixでは`sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGESIZE)`で読む。macOSとLinuxのどちらもこの2つを持つ。Windowsでは`GlobalMemoryStatusEx`の`ullTotalPhys`で読む。どちらも`eml_io::physical_memory`が読み、`eml_runtime::process`の`default_limits`と`eml_cli`の`repl_limits`が上限に使う。`eml_cli`の`src/`の`unsafe`の置き場所は、docs/implementation/architecture.mdの「CLI と lib API」が持つ
 - Linux のコンテナでは、物理メモリは cgroup の上限を反映しない。上限が cgroup より大きくなり、分かる誤りの前に OOM で殺されうる。cgroup を読むのは要るときに足す
 - スタックはヒープの外にあるので`max_bytes`に数えない。深さの上限はworkerのスタックである ([ネイティブの実行系](native.md)の「安全点」)
-- `Foreign` の Rust の値が別に確保するメモリも `max_bytes` に数えない。`Std.Net.TcpStream` と `Std.Stream.Reader` の `IoStream` の行の buffer ([タスク](tasks.md)の「操作の記録」) と、`Std.Tls.Conn` の平文の列、rustls の buffer、`pull_tls` が埋める `Vec` がこれに当たる。`Foreign` の物体そのものは数える。どれも読みの規則が量を抑える。`IoStream` の buffer は、残りが1行の上限 (1 048 576 バイト) を超えると読みを誤りで終える ([タスク](tasks.md)の「操作の記録」)。`Conn` の返していない平文は1つあたり 1 048 576 + 2 × 65 536 バイトまでである ([標準ライブラリ](stdlib.md) の「`Std.Tls`」)
+- `Foreign` の Rust の値が別に確保するメモリも `max_bytes` に数えない。`std.Net.TcpStream` と `std.Stream.Reader` の `IoStream` の行の buffer ([タスク](tasks.md)の「操作の記録」) と、`std.Tls.Conn` の平文の列、rustls の buffer、`pull_tls` が埋める `Vec` がこれに当たる。`Foreign` の物体そのものは数える。どれも読みの規則が量を抑える。`IoStream` の buffer は、残りが1行の上限 (1 048 576 バイト) を超えると読みを誤りで終える ([タスク](tasks.md)の「操作の記録」)。`Conn` の返していない平文は1つあたり 1 048 576 + 2 × 65 536 バイトまでである ([標準ライブラリ](stdlib.md) の「`std.Tls`」)
 - 検査モードは解放したブロックを使い回さないので、`--debug-heap` の長い実行は、速いモードより先に `max_bytes` に当たりうる。暴走を止める安全網という上限の役 ([オブジェクトモデル](object-model.md) の「確保と解放」) は変わらないので、受け入れる
 - 上限を変えるCLIのフラグは足さない。要るときに足す
 - `eml repl`の上限は`eml_cli::repl_limits()`が作る。確保量だけが違い、物理メモリの40%である ([REPLの端末](repl.md)の「コマンドライン」)
@@ -423,7 +423,7 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 - Windowsのhandlerは、OSが作るスレッドで、プログラムのスレッドと並んで動く。`CTRL_C_EVENT`は`INTERRUPT`として下の手順で扱い、TRUEを返す。`eml run`では`CTRL_CLOSE_EVENT` (コンソールを閉じたときと、タスク マネージャーでタスクを終了したとき) と`CTRL_SHUTDOWN_EVENT`を`TERMINATE`として扱う。この2つではhandlerが返るとすぐにOSがプロセスを終わらせるので、handlerは手順2か3と4を行った後、返らずにスレッドを止めておく。プロセスは、プログラムが普通の道で終わるか、OSの待ち時間 (既定で5秒。サービスのシャットダウンでは20秒) が切れたときに終わる。待ち時間が切れたときは、まだ書いていない出力は失われ、終了コードはOSが決める。続けて来た閉じるとシャットダウンも手順1に進まず、同じく返らずに待つ。どちらも人が送り直すものでなく、安全点に来ない処理からの出口はOSの待ち時間だからである。`CTRL_BREAK_EVENT`と`CTRL_LOGOFF_EVENT`、`eml repl`での閉じるとシャットダウンにはFALSEを返し、OSの既定のhandlerがプロセスを終わらせる。このとき、まだ書いていない出力は捨てる。ログオフを写さないのは、それを受けるのが主にサービスで、サービスにはどの利用者のログオフでも届くためである。Ctrl-Breakは、REPLが抜けられない処理から抜ける道である ([REPLの端末](repl.md)の「残る制限」)
 - Windowsでは続けて押した2回のCtrl-Cのhandlerが同時に動くと、どちらも1回目として扱うことがある。そのとき`eml run`は次のCtrl-Cで終わる。unixの同じ種類のハンドラは順に動くので、この重なりはない
 - Windowsでは待っている読みはCtrl-Cで止まらない。コンソールの標準入力の読みはCtrl-Cで戻るが、stdがその場で読み直す。pipeとファイルの読みと書き込みはCtrl-Cで戻らない。標準入力、`FileIn`、`Child`の読みは、データが来るか相手が閉じて読みが戻った後で止める語を見る。`eml run`は、待っている読みからも2回目のCtrl-Cで抜けられる。子のプロセスを待つ間のCtrl-Cは同じコンソールにつながる子にも届くので、子が終わって`Proc.wait`が戻る。runがいつ止まるかは[標準ライブラリ](stdlib.md)の「`Proc`」にある
-- `Std.Stream` と `Std.Exec` の待ち (ファイルと pipe の読み書き、子の終わりの待ち) では、どの OS でも、止める語は次の安全点で読まれる。タスクのスレッドは driver の待ちで眠り、OS の読みや子の待ちの中で止まらないためである。眠っている worker は監視のスレッドが起こす ([I/O](io.md)の「時計と driver」)。上の同期の読みの制限は、ブロックする `Stdin`、`FileIn`、`Proc` の行だけのものである
+- `std.Stream` と `std.Exec` の待ち (ファイルと pipe の読み書き、子の終わりの待ち) では、どの OS でも、止める語は次の安全点で読まれる。タスクのスレッドは driver の待ちで眠り、OS の読みや子の待ちの中で止まらないためである。眠っている worker は監視のスレッドが起こす ([I/O](io.md)の「時計と driver」)。上の同期の読みの制限は、ブロックする `Stdin`、`FileIn`、`Proc` の行だけのものである
 - ハンドラはstaticに置いた`Control`と自己パイプ (`Doorbell`) と動き方だけを読み、アトミックな読み書きと、自己パイプを鳴らすことと、その場で終わる関数 (unixは`libc::_exit`、Windowsは`TerminateProcess`) だけを呼ぶ。staticはハンドラを入れる前に置く。`eml run`と`eml repl`は自己パイプを1つ作り、ハンドラとrunの設定 (`RunConfig::with_doorbell`) の両方に渡す。作れなければ``warning: cannot create the signal doorbell: {e}``と書き、自己パイプなしで続ける。Windowsの閉じるとシャットダウンでは、その後スレッドを止めて返らない。止めたスレッドはロックを持たない
 - ハンドラは、受けたシグナルのビット `b` (Ctrl-C は `INTERRUPT`、SIGTERM と Windows の閉じることとシャットダウンは `TERMINATE`) について、次の順に決める ([オブジェクトモデル](object-model.md) の「実行の制御」)
   1. `eml run` で、止める語か保留のシグナル (`Control::pending_signals()`) に `b` が立っていれば、その場で終わる。Ctrl-C は終了コード 130、SIGTERM は 143 である。前の同じシグナルをまだ届けていないか、それがもう run を止めているので、これは2回目である。まだ書いていない出力は捨てる。安全点に来ない処理から抜けるための道だからである。Windows の閉じることとシャットダウンはこの手順を持たない (上)
@@ -469,7 +469,7 @@ runは、成功すると`Finished { stats, exit, workers, placed_tasks, pinned_t
 - `timers`: `await_time` と `await_io_until` が求めた、`ms` が正の待ちの数。待つ前に取り消しが見つかった待ちは数えない。`await_io_until` で操作がもう終わっていて輪に載せなかった待ちと、`io_wait_until` の速い道で続けた待ちも数える。予定した仮想のシグナルは数えない ([タスク](tasks.md)の「時間の待ち」)。登録表の `park_time`、`park_io_until`、`op_ready` が数える
 - `shared_objects`: `share`がrcを負にした物体の数。すでに共有の物体は数えない。`par`の昇格、`compute`の`fork_job`、`Async`のタスクの始めが、渡す閉包とセッションの根に印を付けるときと、タスクの結果を`finish_ok`が預けるときと、channelの`push_raw`が品物に印を付けるときに増える。出どころは`Heap`の`Stats`の`shared`である
 - `promotions`: `par`のforkを昇格した回数 ([ネイティブの実行系](native.md)の「`par`」)。左の子が`BEAT`回の入口より前に戻り、Cの関数も呼ばなかったforkは昇格しないので、forkの回数以下である。昇格の集合はプログラムだけで決まる ([ネイティブの実行系](native.md)の「時計」)。昇格 (`par::promote`) がworkerの構造体で数える
-- `channel_ops`: `Std.Chan` の速い道が品物を積んだ回数と取った回数の和。登録表の `push_raw` と `pop_raw` が数える
+- `channel_ops`: `std.Chan` の速い道が品物を積んだ回数と取った回数の和。登録表の `push_raw` と `pop_raw` が数える
 - `channel_waits`: `send` と `recv` が継続を `park_send`、`park_recv` に渡した回数。すぐ再開する待ちも数え、`parks` にも数える
 - `channels_swept`: run の終わりの `sweep_all` が放した channel の数。閉じなかった channel と、閉じても品物の残った channel を数える。閉じて空になってその場で放した channel は数えない
 - `completions`: 終わった driver の操作の数。受け付けで終わった操作 (`Submit::Done`) と、driver から取り出して記録に当てた完了の和である ([タスク](tasks.md)の「操作の記録」)。その場で終わるかはスケジュールで変わるが、和は変わらない。操作ごとの数は下の表にある。`quiesce` が捨てた完了は数えない。登録表の決着が数える
@@ -483,7 +483,7 @@ runは、成功すると`Finished { stats, exit, workers, placed_tasks, pinned_t
 | `Net.read_chunk` (`_within` も)、ほかの buffer | 2 (読めるようになるのを待つ操作と読み)。読めるようになる前に取り消した読みと、読めるようになる前に期限が来た読みと、読めるようになるのを待つ操作が受け付けで誤りに終わった読み (本物の driver の覗きがリセットの誤りを返したときなど) は 1。本物の driver では期限が読みの途中に来ることもあり、そのときは 2。`Net.read_chunk` がストリームの buffer の残りから返したときは 0 |
 | `Net.read_line` (`_within` も) | 読みの1周ごとに、ストリームの buffer に空きがあれば 1、なければ 2。空きのない最後の周が、読めるようになる前に取り消されたか、期限が来たか、読めるようになるのを待つ操作が受け付けで誤りに終わったときは、その周は 1。ストリームの buffer にもう1行あったときは 0 |
 
-取り消しが届かず、channelの操作も待ちもないrunでは、`tasks`、`parks`、`timers`、`dropped_failures`、`shared_objects`、`promotions`、`channels_swept`、`completions`の欄はスケジュールの方針によらない。`completions`は出した操作の数で決まり、テストのdriverではseedが混ぜるのは1回の決着で終わった操作の順だけである。ただし、データのある端の`ms`が0以下の期限の読みは例外で、待ち始める前に読みが終わったかで`completions`も結果も変わる ([標準ライブラリ](stdlib.md)の「`Std.Net`」)。channelを使うrunでは、待つかどうかと、送り手が参照を持ち続けた品物の裏返しが順で変わり、仕事の回数と`parks`、`shared_objects`がそれに従う。そうしたrunでもスケジュールによらないのは`tasks`、`timers`、`dropped_failures`、`completions`で、`channels_swept`は次の条件のときだけである。`tasks`と`timers`はプログラムが決め (`timers`は、操作がもう終わっていた期限の待ちも数えるため)、`dropped_failures`は最初の失敗がどれかによらないので、この3つはタスクの順で変わらない。`channels_swept`はrunの終わりに閉じていないか品物の残ったchannelの数で、どのchannelが閉じずに残るか、品物が残るかがプログラムで決まるときだけ、タスクの順で変わらない。`try_send`の成否や、受け手が早く止まるかが順で変わると、残る品物も変わる。
+取り消しが届かず、channelの操作も待ちもないrunでは、`tasks`、`parks`、`timers`、`dropped_failures`、`shared_objects`、`promotions`、`channels_swept`、`completions`の欄はスケジュールの方針によらない。`completions`は出した操作の数で決まり、テストのdriverではseedが混ぜるのは1回の決着で終わった操作の順だけである。ただし、データのある端の`ms`が0以下の期限の読みは例外で、待ち始める前に読みが終わったかで`completions`も結果も変わる ([標準ライブラリ](stdlib.md)の「`std.Net`」)。channelを使うrunでは、待つかどうかと、送り手が参照を持ち続けた品物の裏返しが順で変わり、仕事の回数と`parks`、`shared_objects`がそれに従う。そうしたrunでもスケジュールによらないのは`tasks`、`timers`、`dropped_failures`、`completions`で、`channels_swept`は次の条件のときだけである。`tasks`と`timers`はプログラムが決め (`timers`は、操作がもう終わっていた期限の待ちも数えるため)、`dropped_failures`は最初の失敗がどれかによらないので、この3つはタスクの順で変わらない。`channels_swept`はrunの終わりに閉じていないか品物の残ったchannelの数で、どのchannelが閉じずに残るか、品物が残るかがプログラムで決まるときだけ、タスクの順で変わらない。`try_send`の成否や、受け手が早く止まるかが順で変わると、残る品物も変わる。
 
 driverの操作を使うrunでは、仕事の回数 (`evidence_steps`、`yields`、`rc_increments`、`allocations`など) もスケジュールで変わる。操作が受け付けで終わるかが順で変わり、終わった操作の待ちはperformも切り替えもしないためである。`parks`と`completions`は上のとおり変わらない。
 

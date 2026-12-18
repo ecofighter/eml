@@ -1,12 +1,12 @@
 -- `merge` は入力の品物をすべて1つの channel に集め、入力がすべて閉じて空になると出力を閉じる。順はスケジュールで
 -- 決まるので並べ替えて出力する。空の並びの `merge` は閉じた channel を返す。出力を先に閉じると、転送のタスクは次に
 -- 受け取った品物を落として終わり、`Lin` の品物も漏れない。閉じない入力を待つ転送は、スコープを取り消すと止まる
--- (docs/spec/stdlib.md の「`Std.Chan`」)。
-import Async (Async)
-import Async
-import Chan
-import List
-import MutArray
+-- (docs/spec/stdlib.md の「`std.Chan`」)。
+import std.Async (Async)
+import std.Async
+import std.Chan
+import std.List
+import std.MutArray
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

@@ -3,12 +3,12 @@
 --   mode: fresh なら書くたびに Bytes.make で作り、読むたびに Bytes.empty () を渡す。reuse なら1つの buffer を
 --         Bytes.truncate 0 で空にして読みに渡し直し、書きには write_bytes が返した buffer を次の往復でも渡す
 --   port: 0 なら同じ run の中のタスクが相手になる。正なら 127.0.0.1:port の echo サーバーへ接続する
-import Async (Async)
-import Async
-import Bytes
-import Env
-import Net
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Env
+import std.Net
+import std.String
 
 serve_fresh : Net.TcpStream -> <IO, Panic, Async> Unit
 serve_fresh s =

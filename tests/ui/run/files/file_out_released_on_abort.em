@@ -1,7 +1,7 @@
 -- A `FileOut` that is never closed writes out its buffer when `try_panic` or `try_io` unwinds past it
-import FileIn
-import FileOut
-import Fs
+import std.FileIn
+import std.FileOut
+import std.Fs
 
 main : Unit -> <IO> Unit
 main () =

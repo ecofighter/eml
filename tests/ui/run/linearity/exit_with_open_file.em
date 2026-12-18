@@ -1,5 +1,5 @@
 -- `FileIn` を開いたまま `exit 1` を呼ぶ。`exit` の前の `drop` が `FileIn` を閉じるので、検査モードで漏れがない。
-import FileIn
+import std.FileIn
 
 main : Unit -> <IO> Unit
 main () =

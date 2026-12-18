@@ -1,5 +1,5 @@
 -- E3004: a projection discards the other fields, so it cannot leave a linear field behind.
-import FileIn
+import std.FileIn
 
 data Job = | Job { name : String, log : FileIn.FileIn }
 

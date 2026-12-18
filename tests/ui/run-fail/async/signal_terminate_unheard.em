@@ -1,7 +1,7 @@
 -- signal: terminate at 5
--- 待つタスクのいない `Terminate` は既定の動きをし、run を `terminated` で止める (docs/spec/stdlib.md の「`Std.Signal`」)。
+-- 待つタスクのいない `Terminate` は既定の動きをし、run を `terminated` で止める (docs/spec/stdlib.md の「`std.Signal`」)。
 -- 2つのタスクがどちらも眠りで待つので、止まる位置はどのタスクが最後に待ったかによらない
-import Async
+import std.Async
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

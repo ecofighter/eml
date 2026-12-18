@@ -1,7 +1,7 @@
 -- `cancel` は待っているタスクを取り消し、終わったタスクのハンドルなら残っている `Lin` の結果を落とす。どちらも
 -- 検査モードで漏れが出ない (docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
-import MutArray
+import std.Async (Async)
+import std.MutArray
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

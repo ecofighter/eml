@@ -1,7 +1,7 @@
--- E3001: `Std.Heap`の`get`、`set`、`swap`は値の型を`Unr`に縛る。包む関数のスキームもその制約を持つので、`FileIn`の
+-- E3001: `std.Heap`の`get`、`set`、`swap`は値の型を`Unr`に縛る。包む関数のスキームもその制約を持つので、`FileIn`の
 -- `Ref`には使えない
-import FileIn
-import Heap
+import std.FileIn
+import std.Heap
 
 read : Heap.Ref h a -> <Heap.Heap h> a
 read r = Heap.get r

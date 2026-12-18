@@ -1,6 +1,6 @@
 -- `run_heap`の適用の形: 引数のラムダ、括弧の頭、トップレベルの関数、引数の後の引数、入れ子の呼び出し、`use`。どれも
 -- 新しい領域で走り、領域は適用が戻ると終わる (docs/spec/types.mdの「`run_heap`の適用」)
-import Heap (Heap, run_heap, new, get, set)
+import std.Heap (Heap, run_heap, new, get, set)
 
 count : Unit -> <Heap h, Panic> Int
 count () =

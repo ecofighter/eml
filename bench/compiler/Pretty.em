@@ -1,6 +1,6 @@
 -- 正規の形の印刷。形はdocs/implementation/benchmarks.mdの「小さなコンパイラ」にある。印刷する関数はどれも、書いた文字列`acc`の
 -- 後に足して返す。左を一意な文字列として伸ばすので、出力の長さに比例する時間で済む (docs/spec/object-model.mdの「文字列の操作」)
-import Array
+import std.Array
 import Syntax (Type(..), Pat(..), Expr(..), Arm(..), Stmt(..), Ctor(..), Item(..), fixity)
 
 -- 項目`lo`から`hi`の前までを空行でつなぐ。最後に改行を足さないので、塊ごとに印刷した文字列を`"\n\n"`でつなげば全体と同じになる

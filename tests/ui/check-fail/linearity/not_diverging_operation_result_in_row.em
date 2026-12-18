@@ -1,6 +1,6 @@
 -- E3003: `S.get` returns the state type of its row, so its call does not end the path.
-import Std.State as S
-import FileIn
+import std.State as S
+import std.FileIn
 
 peek : Unit -> <S.State Int, IO> Int
 peek () =

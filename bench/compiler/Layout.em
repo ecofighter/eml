@@ -1,7 +1,7 @@
 -- レイアウト。docs/spec/layout.mdの「文脈のスタック」の規則1、2、3、4、6を、部分集合の分だけ当てて`Open`、`Sep`、
 -- `Close`を入れる。部分集合には補間、`;`、レコード、複数行の文字列がないので、規則5と7とE0015は要らない。最初の誤りで止まる
-import Heap (Heap, Ref, run_heap, new, get, set)
-import Array
+import std.Heap (Heap, Ref, run_heap, new, get, set)
+import std.Array
 import Syntax (Kind(..), Tok(..), Diag(..), tok_text, tok_line, tok_col, is_sym)
 import Buf (Buf, buf, push, freeze)
 

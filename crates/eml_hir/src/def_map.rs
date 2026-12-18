@@ -10,11 +10,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::codes;
 use crate::hir::{ExternIndex, LangItems, ParamSort};
 use crate::item_tree::{Fixity, ImportName, InputItemKind, ItemTree, duplicate, first_item_start};
-use crate::load::{ImportTarget, Loaded, LoadedModule, STD_ROOT};
+use crate::load::{ImportTarget, Loaded, LoadedModule, PRELUDE_QUALIFIER};
 use crate::names::{Definer, DisplayNames};
 use crate::program::{
-    BindingId, ClassId, ConstructorId, EffectId, FunctionId, ItemId, ModuleId, ModuleOrigin,
-    OperationId, TypeDefId, TypeItem, ValueItem,
+    BindingId, Builtin, ClassId, ConstructorId, EffectId, FunctionId, ItemId, ModuleId,
+    ModuleOrigin, OperationId, TypeDefId, TypeItem, ValueItem, spell,
 };
 
 /// 名前の参照。修飾子は1つのセグメントとは限らない (2つ以上は E1031)。
@@ -51,7 +51,7 @@ pub struct Hidden {
     pub owner: String,
     /// 型かエフェクトか。
     pub effect: bool,
-    /// 宣言したモジュールの名前。標準ライブラリのモジュールも正式な名前 (`Std.Map`) で書く。
+    /// 宣言したモジュールの、診断の場所での綴り (docs/spec/modules.mdの「名前の解決」)。
     pub module: String,
 }
 
@@ -191,6 +191,8 @@ impl Namespace for TypeItem {
 struct ModuleScope {
     name: String,
     origin: ModuleOrigin,
+    /// パッケージの中のパス (`Fs`、`Report.Csv`)。エントリとセッションの入力では`None`。E1031の助けが修飾子と比べる。
+    path: Option<String>,
     /// E1029 の secondary が定義を指すのに使う。
     file: FileId,
     /// 名前ごとの定義。ソースの位置の順で、使える定義の最初が名前の定義である (規則1)。
@@ -221,20 +223,18 @@ struct ModuleScope {
 #[derive(Debug)]
 pub struct DefMap {
     modules: Vec<ModuleScope>,
-    prelude: ModuleId,
+    /// `core.Prelude` (モジュール0) と`std.Prelude` (モジュール1)。
+    preludes: [ModuleId; 2],
     entry: ModuleId,
-    /// 読み込んだ標準ライブラリのモジュールの、短い名前 (`Fs`) からの表。Prelude は除く。ユーザーのモジュールが
-    /// 標準ライブラリのモジュールを隠したことを示す help が引く。
-    loaded_std: FxHashMap<String, ModuleId>,
-    /// 埋め込んだ標準ライブラリのモジュールの短い名前すべて (`Loaded::std_names`)。
-    std_names: FxHashSet<String>,
+    /// 埋め込んだ標準ライブラリのモジュールのパス (`Loaded::builtin_paths`)。
+    builtin_paths: Vec<(Builtin, String)>,
     lang: LangItems,
     externs: ExternIndex,
     names: DisplayNames,
 }
 
-/// モジュール 0 を Prelude として読む。エントリは `Loaded::entry` のファイルのモジュールである。値と型の名前空間の重複
-/// (E1003)、fixity の重複 (E1021)、このモジュールにない演算子の fixity (E1022)、import の並びの名前 (E1001、E1002、
+/// モジュール0を`core.Prelude`、1を`std.Prelude`として読む。エントリは`Loaded::entry`のファイルのモジュールである。値と型の名前空間の重複
+/// (E1003)、fixityの重複 (E1021)、このモジュールにない演算子のfixity (E1022)、importの並びの名前 (E1001、E1002、
 /// E1029)、importの循環 (E1027)、自分をimportするモジュール (E1063) を出す。
 pub fn def_map(loaded: &Loaded) -> (DefMap, Vec<Diagnostic>) {
     let modules = &loaded.modules;
@@ -268,22 +268,12 @@ pub fn def_map(loaded: &Loaded) -> (DefMap, Vec<Diagnostic>) {
         .ty(ExternType::Unit)
         .expect("the Prelude declares `Unit`");
     let names = display_names(&scopes, unit);
-    let loaded_std = scopes
-        .iter()
-        .enumerate()
-        .filter(|(_, scope)| scope.origin == ModuleOrigin::Std)
-        .filter_map(|(index, scope)| {
-            let short = scope.name.strip_prefix(STD_ROOT)?.strip_prefix('.')?;
-            Some((short.to_string(), module_id(index)))
-        })
-        .collect();
     (
         DefMap {
             modules: scopes,
-            prelude: module_id(0),
+            preludes: [module_id(0), module_id(1)],
             entry: module_id(entry),
-            loaded_std,
-            std_names: loaded.std_names.iter().cloned().collect(),
+            builtin_paths: loaded.builtin_paths.clone(),
             lang,
             externs,
             names,
@@ -321,6 +311,7 @@ impl ModuleScope {
         let mut scope = ModuleScope {
             name: loaded.name.clone(),
             origin: loaded.origin,
+            path: loaded.path.as_ref().map(|path| path.dotted()),
             file: tree.file,
             values: FxHashMap::default(),
             types: FxHashMap::default(),
@@ -552,7 +543,7 @@ impl ModuleScope {
                     // セッションでは利用者に入力が見え、モジュールは見えない
                     let place = match self.origin {
                         ModuleOrigin::Session(_) => "input",
-                        ModuleOrigin::Std | ModuleOrigin::User => "module",
+                        ModuleOrigin::Builtin(_) | ModuleOrigin::User => "module",
                     };
                     diagnostics.push(Diagnostic::error(
                         codes::FIXITY_WITHOUT_DEFINITION,
@@ -597,6 +588,7 @@ impl ModuleScope {
         &self,
         name: &str,
         (file, range): (FileId, TextRange),
+        place: ModuleOrigin,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<ValueItem> {
         let mut unusable = false;
@@ -610,13 +602,13 @@ impl ModuleScope {
                 // 抽象エフェクトの操作は、標準ライブラリのものも「定義がない」とせず E1058 にする
                 // (docs/spec/modules.md の「公開の範囲」)
                 Visibility::Abstract => {
-                    let hidden = self.hidden(definition);
+                    let hidden = self.hidden(definition, place);
                     diagnostics.push(abstract_member(file, range, name, &hidden));
                     return None;
                 }
                 Visibility::Private => {}
             }
-            if self.origin == ModuleOrigin::Std {
+            if self.origin.is_builtin() {
                 break;
             }
             diagnostics.push(private_name(
@@ -640,7 +632,7 @@ impl ModuleScope {
                 range,
                 what,
                 name,
-                &[&self.name],
+                &[spell(&self.name, self.origin, place)],
             ));
         }
         None
@@ -653,6 +645,7 @@ impl ModuleScope {
         &self,
         name: &str,
         (file, range): (FileId, TextRange),
+        place: ModuleOrigin,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<(TypeItem, bool)> {
         let Some(definition) =
@@ -660,7 +653,7 @@ impl ModuleScope {
                 .get(name)
                 .and_then(|names| names.first())
                 .filter(|definition| {
-                    definition.visibility == Visibility::Public || !self.origin.is_std()
+                    definition.visibility == Visibility::Public || !self.origin.is_builtin()
                 })
         else {
             let diagnostic = not_in_module(
@@ -669,7 +662,7 @@ impl ModuleScope {
                 range,
                 "type or effect",
                 name,
-                &[&self.name],
+                &[spell(&self.name, self.origin, place)],
             );
             // コンストラクタは型と一緒に `T(..)` で取り込む (docs/spec/modules.md の「import」)
             diagnostics.push(match self.constructor_owner(name) {
@@ -692,8 +685,8 @@ impl ModuleScope {
         Some((definition.item, public))
     }
 
-    /// 抽象型か抽象エフェクトの部品の定義から、E1058 に書く情報を作る。
-    fn hidden<V: Namespace>(&self, definition: &Definition<V>) -> Hidden {
+    /// 抽象型か抽象エフェクトの部品の定義から、E1058 に書く情報を作る。`place`は診断の場所のモジュールの出どころである。
+    fn hidden<V: Namespace>(&self, definition: &Definition<V>, place: ModuleOrigin) -> Hidden {
         let owner = definition.item.owner(self);
         let name = owner.and_then(|owner| {
             self.types.iter().find_map(|(name, definitions)| {
@@ -708,7 +701,7 @@ impl ModuleScope {
             range: definition.range,
             owner: name.unwrap_or_default(),
             effect: matches!(owner, Some(TypeItem::Effect(_))),
-            module: self.name.clone(),
+            module: spell(&self.name, self.origin, place).to_string(),
         }
     }
 
@@ -746,9 +739,9 @@ impl Imports {
         let file = module.tree.file;
         let mut imports = Imports::default();
         for (import, &target) in module.tree.imports.iter().zip(&module.targets) {
-            // 修飾子が `Prelude` になる import は読み込みの段が E1030 にした。暗黙の修飾子 `Prelude` と合流させないため、
-            // 修飾子には登録しない (docs/spec/modules.md の「Prelude」)
-            if import.qualifier != scopes[0].name {
+            // 修飾子が`Prelude`になるimportは読み込みの段がE1030にした。暗黙の修飾子`Prelude`と合流させないため、
+            // 修飾子には登録しない (docs/spec/modules.mdの「Prelude」)
+            if import.qualifier != PRELUDE_QUALIFIER {
                 imports.qualifiers.push(Qualifier {
                     name: import.qualifier.clone(),
                     target,
@@ -763,13 +756,19 @@ impl Imports {
                 match listed {
                     ImportName::Value { name, range } => {
                         let item = target_scope.and_then(|scope| {
-                            scope.export_value(name, (file, *range), diagnostics)
+                            scope.export_value(name, (file, *range), module.origin, diagnostics)
                         });
                         push_source(&mut imports.values, name, item, import.range);
                     }
                     ImportName::Type { name, range, all } => {
                         let Some((scope, (item, public))) = target_scope.and_then(|scope| {
-                            Some((scope, scope.export_type(name, (file, *range), diagnostics)?))
+                            let item = scope.export_type(
+                                name,
+                                (file, *range),
+                                module.origin,
+                                diagnostics,
+                            )?;
+                            Some((scope, item))
                         }) else {
                             push_source(&mut imports.types, name, None, import.range);
                             imports.unknown_parts |= all.is_some();
@@ -868,14 +867,6 @@ fn push<T>(
     });
 }
 
-fn defines_public<V: Namespace>(scope: &ModuleScope, name: &str) -> bool {
-    V::definitions(scope).get(name).is_some_and(|definitions| {
-        definitions
-            .iter()
-            .any(|definition| definition.visibility == Visibility::Public)
-    })
-}
-
 /// 修飾か import の並びで引いた名前が、そのモジュールにない (E1001、E1002)。合流した修飾子では、すべてのモジュールを並べる
 /// (docs/spec/modules.md の「名前の解決」)。
 pub(crate) fn not_in_module(
@@ -958,8 +949,9 @@ pub(crate) fn private_name(
     ))
 }
 
-/// Preludeから、処理系が役割で引くitemを名前で引く。`pub`によらない。Preludeは処理系と一緒に配るソースなので、
-/// 見つからなければpanicする。`run_heap`は、`Std.Heap`を読み込んだときだけ引く。
+/// 2つのPreludeから、処理系が役割で引くitemを名前で引く。`pub`によらない。`cmd_new`と`cmd_spread`は`std.Prelude`
+/// (モジュール1) から、ほかは`core.Prelude` (モジュール0) から引く。Preludeは処理系と一緒に配るソースなので、見つからなければ
+/// panicする。`run_heap`は、`std.Heap`を読み込んだときだけ引く。
 fn lang_items(scopes: &[ModuleScope]) -> LangItems {
     let prelude = &scopes[0];
     let type_item = |name: &str| match prelude.types.get(name).and_then(|names| names.first()) {
@@ -986,6 +978,14 @@ fn lang_items(scopes: &[ModuleScope]) -> LangItems {
         ValueItem::Function(id) => id,
         _ => unreachable!("`{name}` is a function of the Prelude"),
     };
+    let std_function = |name: &str| match scopes[1].values.get(name).and_then(|names| names.first())
+    {
+        Some(Definition {
+            item: ValueItem::Function(id),
+            ..
+        }) => *id,
+        _ => unreachable!("`std.Prelude` declares the function `{name}`"),
+    };
     let method = |name: &str| match value(name) {
         ValueItem::Method(id) => id,
         _ => unreachable!("`{name}` is a method of the Prelude"),
@@ -1006,28 +1006,30 @@ fn lang_items(scopes: &[ModuleScope]) -> LangItems {
         display: method("display"),
         show_method: method("show"),
         negate: method("negate"),
-        cmd_new: function("cmd_new"),
-        cmd_spread: function("cmd_spread"),
+        cmd_new: std_function("cmd_new"),
+        cmd_spread: std_function("cmd_spread"),
         run_heap: scopes
             .iter()
-            .find(|scope| scope.origin == ModuleOrigin::Std && scope.name == "Std.Heap")
+            .find(|scope| {
+                scope.origin == ModuleOrigin::Builtin(Builtin::Std) && scope.name == "std.Heap"
+            })
             .map(
                 |scope| match scope.values.get("run_heap").and_then(|names| names.first()) {
                     Some(Definition {
                         item: ValueItem::Function(id),
                         ..
                     }) => *id,
-                    _ => unreachable!("`Std.Heap` declares the function `run_heap`"),
+                    _ => unreachable!("`std.Heap` declares the function `run_heap`"),
                 },
             ),
     }
 }
 
 /// extern の表の行を、標準ライブラリのモジュールの正式な名前で引く。標準ライブラリは使うモジュールだけを読むので、型の
-/// 行は読み込んだモジュールが宣言するものだけを持つ。`std/` は処理系と一緒に配るソースなので、Prelude の行の宣言が
-/// なければ名前を添えて panic する。行と宣言の対応は `eml_hir` の結合テストが確かめる。
+/// 行は読み込んだモジュールが宣言するものだけを持つ。標準ライブラリは処理系と一緒に配るソースなので、Preludeの行の宣言が
+/// なければ名前を添えてpanicする。行と宣言の対応は`eml_hir`の結合テストが確かめる。
 fn extern_index(scopes: &[ModuleScope]) -> ExternIndex {
-    // 正式な名前を、モジュールの正式な名前と、そのモジュールの中の名前に分けて引く。演算子の名前は `.` を含みうるので、
+    // 正式な名前を、モジュールの正式な名前と、そのモジュールの中の名前に分けて引く。演算子の名前は`.`を含みうるので、
     // 最後の `.` では分けない
     fn find<T: Copy, I>(
         scopes: &[ModuleScope],
@@ -1037,7 +1039,7 @@ fn extern_index(scopes: &[ModuleScope]) -> ExternIndex {
     ) -> Option<I> {
         scopes
             .iter()
-            .filter(|scope| scope.origin == ModuleOrigin::Std)
+            .filter(|scope| scope.origin.is_builtin())
             .find_map(|scope| {
                 let name = canonical
                     .strip_prefix(scope.name.as_str())?
@@ -1059,7 +1061,9 @@ fn extern_index(scopes: &[ModuleScope]) -> ExternIndex {
                 },
             );
             assert!(
-                id.is_some() || !canonical.starts_with("Prelude."),
+                id.is_some()
+                    || !(canonical.starts_with("core.Prelude.")
+                        || canonical.starts_with("std.Prelude.")),
                 "the standard library does not declare the type `{canonical}`"
             );
             Some((ty, id?))
@@ -1093,11 +1097,13 @@ fn display_names(scopes: &[ModuleScope], unit: TypeDefId) -> DisplayNames {
     for scope in scopes {
         let module = match scope.origin {
             ModuleOrigin::Session(number) => Definer::Session(number),
-            ModuleOrigin::Std | ModuleOrigin::User => Definer::Module(&scope.name),
+            ModuleOrigin::Builtin(_) | ModuleOrigin::User => Definer::Module(&scope.name),
         };
         // 抽象型のコンストラクタも名前は外から見える (E1058 が名指す) ので、`pub` の部品と同じに数える
         let definer = |visibility: Visibility| match scope.origin {
-            ModuleOrigin::Std if visibility == Visibility::Private => Definer::Hidden(&scope.name),
+            ModuleOrigin::Builtin(_) if visibility == Visibility::Private => {
+                Definer::Hidden(&scope.name)
+            }
             _ => module,
         };
         for (name, definitions) in &scope.types {
@@ -1122,8 +1128,14 @@ fn display_names(scopes: &[ModuleScope], unit: TypeDefId) -> DisplayNames {
 }
 
 impl DefMap {
+    /// `core.Prelude`。
     pub fn prelude(&self) -> ModuleId {
-        self.prelude
+        self.preludes[0]
+    }
+
+    /// `std.Prelude`。
+    pub fn std_prelude(&self) -> ModuleId {
+        self.preludes[1]
     }
 
     pub fn entry(&self) -> ModuleId {
@@ -1187,10 +1199,10 @@ impl DefMap {
     }
 }
 
-/// モジュールの中から名前を引くインターフェース。修飾しない名前は「自分のモジュール → import の並びの名前 → Prelude の `pub` の名前」
-/// の順に引き、修飾した名前は修飾子のモジュールだけを引く (docs/spec/modules.md の「名前の解決」)。セッションの
-/// モジュールでは、自分のモジュールの次に前の入力のトップレベルを引き、import は入力ごとに新しい入力から順に引く
-/// (docs/spec/modules.md の「REPL のセッション」)。
+/// モジュールの中から名前を引くインターフェース。修飾しない名前は「自分のモジュール → importの並びの名前 → 暗黙にimport
+/// した2つのPreludeの`pub`の名前」の順に引き、修飾した名前は修飾子のモジュールだけを引く (docs/spec/modules.mdの「名前の解決」)。セッションの
+/// モジュールでは、自分のモジュールの次に前の入力のトップレベルを引き、importは入力ごとに新しい入力から順に引く
+/// (docs/spec/modules.mdの「REPLのセッション」)。
 #[derive(Clone, Copy)]
 pub struct Resolver<'a> {
     def_map: &'a DefMap,
@@ -1215,9 +1227,21 @@ impl<'a> Resolver<'a> {
         self.def_map.scope(self.module)
     }
 
-    /// 自分が Prelude でなければ Prelude。
-    fn prelude(&self) -> Option<&'a ModuleScope> {
-        (self.module != self.def_map.prelude).then(|| self.def_map.scope(self.def_map.prelude))
+    /// 暗黙にimportするPrelude。自分のパッケージと、自分に見える組み込みのパッケージのPreludeを、`core.Prelude`、
+    /// `std.Prelude`の順に並べ、自分自身は除く。`core`のモジュールは`core.Prelude`だけを、ほかのモジュールは両方を見る
+    /// (docs/spec/modules.mdの「Prelude」)。
+    fn preludes(&self) -> impl Iterator<Item = (ModuleId, &'a ModuleScope)> + 'a {
+        let def_map = self.def_map;
+        let visible: &[ModuleId] = match self.own().origin {
+            ModuleOrigin::Builtin(Builtin::Core) => &def_map.preludes[..1],
+            _ => &def_map.preludes,
+        };
+        let module = self.module;
+        visible
+            .iter()
+            .copied()
+            .filter(move |&prelude| prelude != module)
+            .map(move |id| (id, def_map.scope(id)))
     }
 
     pub fn value(&self, name: NameRef<'_>) -> Resolved<ValueItem> {
@@ -1341,12 +1365,14 @@ impl<'a> Resolver<'a> {
         self.fixity_of(&self.value(op))
     }
 
-    /// 修飾子が指すモジュールの名前 (`Report.Csv`)。壊れた import は数えない。E1001 と E1002 の「in module」に使う。
+    /// 修飾子が指すモジュールの、このモジュールでの綴り (`Report.Csv`、`std.Fs`)。壊れたimportは数えない。E1001と
+    /// E1002の「in module」に使う。
     pub fn qualifier_modules(&self, qualifier: &str) -> Vec<&'a str> {
         let mut names: Vec<&'a str> = Vec::new();
         for (target, _) in self.targets(qualifier) {
             if let ImportTarget::Module(module) = target {
-                let name = self.def_map.scope(module).name.as_str();
+                let scope = self.def_map.scope(module);
+                let name = spell(&scope.name, scope.origin, self.own().origin);
                 if !names.contains(&name) {
                     names.push(name);
                 }
@@ -1355,60 +1381,49 @@ impl<'a> Resolver<'a> {
         names
     }
 
-    /// モジュールの名前 (`Report.Csv`) に、このモジュールの import が与えた修飾子。import の順に並べる。E1031 の help が、
-    /// パス全体を書いた修飾子の代わりに使える修飾子を示すのに使う (docs/spec/modules.md の「import」)。
-    pub fn qualifiers_of(&self, module: &str) -> Vec<&'a str> {
-        let mut names: Vec<&'a str> = Vec::new();
-        let bounds = self
-            .import_scopes()
-            .flat_map(|scope| &scope.imports.qualifiers);
-        for bound in bounds {
-            let ImportTarget::Module(target) = bound.target else {
-                continue;
-            };
-            if self.def_map.scope(target).name == module && !names.contains(&bound.name.as_str()) {
-                names.push(&bound.name);
-            }
-        }
-        names
+    /// パッケージの中のパスが`qualifier`であるモジュールを、このモジュールのimportが別の修飾子でimportしていれば、
+    /// そのモジュールのこのモジュールでの綴りと、importが与えた修飾子。importの順で最初のもの。E1031のhelpが、使える
+    /// 修飾子を示すのに使う (docs/spec/modules.mdの「名前の解決」)。
+    pub fn alias_of(&self, qualifier: &str) -> Option<(&'a str, &'a str)> {
+        let place = self.own().origin;
+        self.import_scopes()
+            .flat_map(|scope| &scope.imports.qualifiers)
+            .find_map(|bound| {
+                let ImportTarget::Module(target) = bound.target else {
+                    return None;
+                };
+                let target = self.def_map.scope(target);
+                (target.path.as_deref() == Some(qualifier)).then(|| {
+                    (
+                        spell(&target.name, target.origin, place),
+                        bound.name.as_str(),
+                    )
+                })
+            })
     }
 
-    /// 修飾子が標準ライブラリのモジュールの短い名前 (`Fs`) か正式な名前 (`Std.Fs`) なら、その短い名前。読み込んで
-    /// いないモジュールも含む。E1031 の help と fix が使う (docs/spec/modules.md の「名前の解決」)。
-    pub fn std_short_name_of<'q>(&self, qualifier: &'q str) -> Option<&'q str> {
-        let short = qualifier
-            .strip_prefix(STD_ROOT)
-            .and_then(|rest| rest.strip_prefix('.'))
-            .unwrap_or(qualifier);
-        self.def_map.std_names.contains(short).then_some(short)
+    /// 修飾子が、このモジュールがimportできる組み込みのパッケージの、Preludeでないモジュールのパスなら、そのパッケージ。
+    /// `std`を先に調べる。読み込んでいないモジュールも含む。E1031のhelpとfixが使う (docs/spec/modules.mdの「名前の解決」)。
+    pub fn builtin_module_of(&self, qualifier: &str) -> Option<Builtin> {
+        let own = self.own().origin;
+        self.def_map
+            .builtin_paths
+            .iter()
+            .find(|(builtin, path)| {
+                path == qualifier
+                    && (own != ModuleOrigin::Builtin(Builtin::Core) || *builtin == Builtin::Core)
+            })
+            .map(|&(builtin, _)| builtin)
+    }
+
+    /// このモジュールの出どころ。診断がモジュールの名前を綴る場所である。
+    pub fn origin(&self) -> ModuleOrigin {
+        self.own().origin
     }
 
     /// このモジュールに import を挿入する位置。import を書けない REPL の入力では `None` である。
     pub fn import_at(&self) -> Option<TextSize> {
         self.own().import_at
-    }
-
-    /// 修飾子が指すユーザーのモジュールが同じパスの標準ライブラリのモジュールを隠し、そちらが `name` を `pub` で
-    /// 定義しているなら、その標準ライブラリのモジュールの短い名前 (`Fs`)。修飾して引けなかった名前の E1001 と E1002 の
-    /// help が使う (docs/spec/modules.md の「標準ライブラリ」)。`types` は型の名前空間で引くか。
-    pub fn hidden_std_module(&self, qualifier: &str, name: &str, types: bool) -> Option<&'a str> {
-        self.targets(qualifier).into_iter().find_map(|(target, _)| {
-            let ImportTarget::Module(module) = target else {
-                return None;
-            };
-            let scope = self.def_map.scope(module);
-            if scope.origin != ModuleOrigin::User {
-                return None;
-            }
-            let (short, &std) = self.def_map.loaded_std.get_key_value(&scope.name)?;
-            let std = self.def_map.scope(std);
-            let defined = if types {
-                defines_public::<TypeItem>(std, name)
-            } else {
-                defines_public::<ValueItem>(std, name)
-            };
-            defined.then_some(short.as_str())
-        })
     }
 
     fn lookup<V: Namespace, T: PartialEq>(
@@ -1477,7 +1492,8 @@ impl<'a> Resolver<'a> {
                 return resolved;
             }
         }
-        let from_prelude = self.prelude().and_then(|prelude| {
+        // 2つのPreludeは公開の名前を共有しないので、最初に見つかったものが唯一の定義である
+        let from_prelude = self.preludes().find_map(|(_, prelude)| {
             V::definitions(prelude)
                 .get(name)
                 .into_iter()
@@ -1497,7 +1513,7 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// 自分より前のセッションのモジュールを、新しい入力から順に並べる。セッションのモジュールは番号 1 から入力の順に
+    /// 自分より前のセッションのモジュールを、新しい入力から順に並べる。セッションのモジュールは番号2から入力の順に
     /// 並ぶ (`Loaded::modules`)。自分がセッションのモジュールでなければ空である。
     fn earlier_sessions(&self) -> impl Iterator<Item = &'a ModuleScope> + 'a {
         let def_map = self.def_map;
@@ -1506,7 +1522,7 @@ impl<'a> Resolver<'a> {
         } else {
             0
         };
-        (1..start)
+        (2..start)
             .rev()
             .map(move |module| &def_map.modules[module])
             .take_while(|scope| scope.origin.session().is_some())
@@ -1554,7 +1570,7 @@ impl<'a> Resolver<'a> {
                     // (docs/spec/modules.md の「公開の範囲」)
                     Visibility::Abstract => {
                         if hidden.is_none() {
-                            hidden = Some(scope.hidden(definition));
+                            hidden = Some(scope.hidden(definition, self.own().origin));
                         }
                     }
                     // 標準ライブラリの `pub` でない item は、定義がないものとして扱う (docs/spec/modules.md の「標準ライブラリ」)
@@ -1597,11 +1613,11 @@ impl<'a> Resolver<'a> {
             })
             .find(|targets| !targets.is_empty())
             .unwrap_or_default();
-        if self
-            .prelude()
-            .is_some_and(|prelude| prelude.name == qualifier)
-        {
-            targets.push((ImportTarget::Module(self.def_map.prelude), None));
+        if qualifier == PRELUDE_QUALIFIER {
+            targets.extend(
+                self.preludes()
+                    .map(|(id, _)| (ImportTarget::Module(id), None)),
+            );
         }
         targets
     }

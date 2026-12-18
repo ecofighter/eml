@@ -1,6 +1,6 @@
 -- 状態を渡す形に特殊化した経路の奥で `Panic` が起き、handler の外の `try_panic` が受ける。状態はヒープのリストを
 -- 持ったまま捨てられ、検査モードで漏れない (docs/spec/core-ir.md の「handler の特殊化で意味が変わらない理由」)。
-import Std.State (State(..))
+import std.State (State(..))
 
 push_until : Int -> <State (List Int), Panic> Unit
 push_until i =

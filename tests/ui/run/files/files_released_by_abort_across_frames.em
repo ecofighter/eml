@@ -1,5 +1,5 @@
 -- A `never` operation aborts through several frames that each hold a file; every file is released once.
-import FileIn
+import std.FileIn
 
 effect Fail where
   never fail : String -> a

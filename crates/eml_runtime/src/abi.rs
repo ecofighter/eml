@@ -27,7 +27,7 @@ use crate::mode::Fast;
 /// `export_name`はリテラルを求めるので、値はここに書き、テスト`the_id_is_the_hash_of_the_text`が`text()`と比べる。
 macro_rules! abi_id {
     () => {
-        "1a0ddbb6963a0b36"
+        "b0b72ffe14977d41"
     };
 }
 
@@ -273,7 +273,7 @@ fn encoders(out: &mut String) {
     }
 }
 
-/// `std/`のデータの型のタグと番号のうち、実行系の本体が値を作るか読むときに使うもの。`std/`はコンパイラに組み込まれ、
+/// 標準ライブラリのデータの型のタグと番号のうち、実行系の本体が値を作るか読むときに使うもの。標準ライブラリはコンパイラに組み込まれ、
 /// 本体はライブラリにあるので、並びを変えたら識別子も変わらなければならない。
 fn tags(out: &mut String) {
     use crate::limits::IO_RESOURCE_LIMIT;

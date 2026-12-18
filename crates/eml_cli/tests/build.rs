@@ -432,21 +432,21 @@ fn the_variant_follows_the_profile_and_std_tls() {
     let console = Profile::Console;
     let gui = Profile::Gui;
     assert_eq!(variant(console, ["Prelude", "Main"]).unwrap(), ALL[0]);
-    assert_eq!(variant(console, ["Std.Tls"]).unwrap(), ALL[1]);
-    assert_eq!(variant(gui, ["Std.Gui"]).unwrap(), ALL[2]);
-    assert_eq!(variant(gui, ["Std.Tls"]).unwrap(), ALL[3]);
+    assert_eq!(variant(console, ["std.Tls"]).unwrap(), ALL[1]);
+    assert_eq!(variant(gui, ["std.Gui"]).unwrap(), ALL[2]);
+    assert_eq!(variant(gui, ["std.Tls"]).unwrap(), ALL[3]);
     assert_eq!(
-        variant(console, ["Main", "Std.Gui"])
+        variant(console, ["Main", "std.Gui"])
             .unwrap_err()
             .to_string(),
-        "error: `Std.Gui` needs the gui profile (eml build --profile gui)"
+        "error: `std.Gui` needs the gui profile (eml build --profile gui)"
     );
 }
 
-/// `Std.Http`は`Std.Tls`を読むので、`Std.Http`だけをimportするプログラムも`tls`をリンクする。
+/// `std.Http`は`std.Tls`を読むので、`std.Http`だけをimportするプログラムも`tls`をリンクする。
 #[test]
 fn std_tls_through_std_http() {
-    let session = Session::load("main.em", "import Std.Http\n", &MemorySource(&[]));
+    let session = Session::load("main.em", "import std.Http\n", &MemorySource(&[]));
     assert_eq!(
         variant(Profile::Console, session.module_names()).unwrap(),
         ALL[1]

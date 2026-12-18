@@ -1,4 +1,4 @@
-import Stderr
+import std.Stderr
 
 main : Unit -> <IO, Panic> Unit
 main () =

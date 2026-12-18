@@ -1,4 +1,4 @@
-//! バイト列の extern (docs/spec/object-model.md の「extern」)。`Std.Bytes` の行の結果を、ghost のバイト列に対して
+//! バイト列の extern (docs/spec/object-model.md の「extern」)。`std.Bytes` の行の結果を、ghost のバイト列に対して
 //! 証明する。バイト列の物体を読み書きする部品はヒープの `string` にあり、文字列と同じ道を種類を引数にして使う。
 
 #[cfg(verus_only)]

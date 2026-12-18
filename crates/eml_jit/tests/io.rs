@@ -1,4 +1,4 @@
-//! `Std.Net`と`Std.Stream`のテストと、`Std.Exec`のテストとその子である。2つ以上のworkerのテストは、出力と置いた
+//! `std.Net`と`std.Stream`のテストと、`std.Exec`のテストとその子である。2つ以上のworkerのテストは、出力と置いた
 //! タスクの数だけを確かめる。テストが書いたdriverを渡すテストは、`with_driver`のマシンの合わせた席で流す。`Exec`のテストはテストのバイナリを`--exact io::child_main`で起こし直すので、このファイルの
 //! 名前と`child_main`のパスを変えるときは、起こし直す引数も直す (docs/implementation/testing.mdの「ネイティブのコードの検証」)。
 //! JITしたコードを動かすので、Miriでは流さない。
@@ -62,11 +62,11 @@ fn run_plain(program: &eml_lir::Trusted) -> (String, Finished) {
 /// `Net`のつながった2つのストリーム`a` (接続した側) と`b` (受けた側) を作る本体の頭。待ち受け、受け、接続の完了を
 /// 1つずつ受け、待ちは3つの操作と`await`の4回である。
 const CONNECTED: &str = "\
-import Async
-import Byte
-import Bytes
-import Net
-import String
+import std.Async
+import std.Byte
+import std.Bytes
+import std.Net
+import std.String
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () = Async.scope (fn _ ->
   let l = Net.listen \"127.0.0.1\" 0
@@ -102,7 +102,7 @@ fn a_write_counts_one_completion() {
 }
 
 /// 相手が閉じたストリームの読みは、読めるようになった後の読みが0バイトで終わり、bufferの中身を変えずに返す。足した
-/// 空きは中身に出ない (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// 空きは中身に出ない (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_read_at_the_peer_eof_returns_the_buffer_unchanged() {
     let (out, s) = connected_stats(
@@ -121,8 +121,8 @@ fn a_read_at_the_peer_eof_returns_the_buffer_unchanged() {
 #[test]
 fn a_listen_counts_one_completion() {
     let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -143,8 +143,8 @@ main () =
 #[test]
 fn an_accept_and_a_connect_count_three_completions() {
     let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -263,7 +263,7 @@ fn a_buffered_read_line_counts_no_completion() {
 
 /// UTF-8でない行の`Net.read_line`は、種類`NotUtf8`のIOの失敗`cannot read the stream: the line is not valid UTF-8`
 /// を投げる。投げるのは`take_line`で、包みのストリームは巻き戻しが落とすので、検査モードの漏れの検査も通る
-/// (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_read_line_that_is_not_utf8_raises_not_utf8() {
     let (out, _) = connected_stats(
@@ -389,13 +389,13 @@ impl IoDriver for HoldingDriver {
 
 /// `Net.write`を待つタスクを取り消すと、待ちはdriverの取り消しの完了まで続き、`Cancelled`で再開して種類
 /// `Cancelled`の失敗を投げる。`finish`は取り消した操作の誤りを投げず、記録のbufferを落とし、
-/// ストリームは包みが落とすので、検査モードの漏れの検査も通る (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// ストリームは包みが落とすので、検査モードの漏れの検査も通る (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_cancelled_net_write_wait_raises_cancelled() {
     let src = "\
-import Async (Async)
-import Async
-import Net
+import std.Async (Async)
+import std.Async
+import std.Net
 writer : Net.TcpStream -> <IO, Async> Unit
 writer a =
   match try_io (fn () -> Net.write \"x\" a) with
@@ -434,14 +434,14 @@ main () =
 
 /// 貸した記憶へ読んでいる間に取り消された読みは、取り消しが間に合わずにバイトを読んでいても、タスクを`Cancelled`で
 /// 再開して種類`Cancelled`の失敗を投げる。取り出しの行は読んだバイトを確定したbufferを返し、包みが落とすので、
-/// 検査モードの漏れの検査も通る (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// 検査モードの漏れの検査も通る (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_read_cancelled_during_its_transfer_raises_cancelled() {
     let src = "\
-import Async (Async)
-import Async
-import Bytes
-import Net
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
 reader : Net.TcpStream -> <IO, Async> Unit
 reader b =
   match try_io (fn () -> Net.read_chunk (Bytes.of_string \"ab\") b) with
@@ -485,8 +485,8 @@ main () =
 #[test]
 fn an_op_record_left_at_an_exit_does_not_leak() {
     let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -605,10 +605,10 @@ impl IoDriver for Recorder {
 #[test]
 fn one_task_of_finished_ops_never_waits_on_the_driver() {
     let src = "\
-import Async
-import Bytes
-import Net
-import String
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -640,14 +640,14 @@ main () =
 
 /// `shutdown_write`と`set_nodelay`は、ほかの操作と同じく`submit`でdriverに出す操作で、受け付けで終わる。持ち主が
 /// hostなら待たずに取り出すので、`io_wait`を通らず、待ちも予算も数えず、取り消しの地点にもならない。取り消した
-/// スコープの中でも投げずに終わり、相手はEOFを読む (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// スコープの中でも投げずに終わり、相手はEOFを読む (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_shutdown_and_nodelay_are_ops_that_end_at_submit() {
     let src = "\
-import Async
-import Bytes
-import Net
-import String
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -699,9 +699,9 @@ fn many_controls_spend_no_budget() {
     let stats = |n: u32| {
         let src = format!(
             "\
-import Async (Async)
-import Async
-import Net
+import std.Async (Async)
+import std.Async
+import std.Net
 loop : Int -> Net.TcpStream -> <IO, Panic, Async> Net.TcpStream
 loop n s = if n == 0 then s else loop (n - 1) (Net.set_nodelay True s)
 main : Unit -> <IO, Panic, Async> Unit
@@ -729,7 +729,7 @@ main () =
 /// 書きに渡す。共有の形は、返ったbufferを捨て、引数で持ち続ける同じbufferを毎回書くので、書くbufferにはいつも
 /// もう1つの参照がある。書きは一意を求めないので、往復ごとの確保の数と写したバイトの数は2つの形で同じになる。書きが
 /// 一意でないbufferを写すと、共有の形だけ往復ごとに確保と写しが増える。読みのbufferは`Bytes.with_capacity`で作り、
-/// 4バイトの返事を1回の読みで受ける (docs/spec/stdlib.mdの「`Std.Net`」、docs/spec/tasks.mdの「操作の記録」)。
+/// 4バイトの返事を1回の読みで受ける (docs/spec/stdlib.mdの「`std.Net`」、docs/spec/tasks.mdの「操作の記録」)。
 #[test]
 fn write_bytes_returns_the_same_buffer() {
     let counts = |rounds: u64, shared: bool| {
@@ -740,11 +740,11 @@ fn write_bytes_returns_the_same_buffer() {
         };
         let src = format!(
             "\
-import Async (Async)
-import Async
-import Bytes
-import Net
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 echo : Int -> Bytes -> Bytes -> Bytes -> Net.TcpStream -> Net.TcpStream -> <IO, Panic, Async> Bytes
 echo n msg r q a b =
   if n == 0 then
@@ -787,11 +787,11 @@ main () =
 #[test]
 fn echo_counts_do_not_depend_on_the_seed() {
     let src = "\
-import Async (Async)
-import Async
-import Bytes
-import Net
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 serve : Int -> Net.TcpStream -> <IO, Panic, Async> Unit
 serve n s =
   if n == 0 then Net.close s
@@ -841,11 +841,11 @@ main () =
 /// 自分の2つの端`a`と`b`で、書きと読みを`n`回繰り返す関数`spin_io`と、それを呼ぶ前の本体の頭。テストのdriver
 /// では、どの操作も受け付けの時点で終わる。回るたびに`counter`に1を足す。
 const SPIN_IO: &str = "\
-import Async (Async)
-import Async
-import Atomic
-import Bytes
-import Net
+import std.Async (Async)
+import std.Async
+import std.Atomic
+import std.Bytes
+import std.Net
 spin_io : Int -> Atomic.Counter -> Bytes -> Net.TcpStream -> Net.TcpStream -> <IO, Panic, Async> Unit
 spin_io n counter buf a b =
   if n == 0 then
@@ -956,10 +956,10 @@ fn read_into(buf: &str) -> (String, Log) {
 fn read_into_in(buf: &str, fast: bool) -> (String, Log) {
     let src = format!(
         "\
-import Async
-import Bytes
-import Net
-import String
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -1151,13 +1151,13 @@ fn run_on_watch(src: &str, driver: FileWatch) -> String {
 
 /// `Stream.create`の`io_wait`で待つ間に取り消されたタスクの記録も、取り込みの完了からストリームを作る。包みの
 /// `finish`がそれを落とし、ファイルはbinを通して閉じるので、`quiesce`の後のテストのdriverにファイルは残らない
-/// (docs/spec/tasks.mdの「操作の記録」、docs/spec/stdlib.mdの「`Std.Stream`」)。
+/// (docs/spec/tasks.mdの「操作の記録」、docs/spec/stdlib.mdの「`std.Stream`」)。
 #[test]
 fn an_open_cancelled_while_it_waits_closes_its_file() {
     let src = "\
-import Async (Async)
-import Async
-import Stream
+import std.Async (Async)
+import std.Async
+import std.Stream
 opener : Unit -> <IO, Async> Unit
 opener () =
   match try_io (fn () -> Stream.close_writer (Stream.create \"out.txt\")) with
@@ -1180,13 +1180,13 @@ main () =
 }
 
 /// 取り込みが受け付けで終わるdriverでも、開いては閉じるのを続けるタスクを取り消したrunは、`quiesce`の後の
-/// テストのdriverにファイルを残さない (docs/spec/stdlib.mdの「`Std.Stream`」)。
+/// テストのdriverにファイルを残さない (docs/spec/stdlib.mdの「`std.Stream`」)。
 #[test]
 fn a_cancelled_reopening_task_leaves_no_file_open() {
     let src = "\
-import Async (Async)
-import Async
-import Stream
+import std.Async (Async)
+import std.Async
+import std.Stream
 reopen : Unit -> <IO, Async> Unit
 reopen () =
   Stream.close_writer (Stream.create \"out.txt\")
@@ -1208,14 +1208,14 @@ main () =
     assert_eq!(log.open_at_quiesce, Some(0));
 }
 
-/// これがあればテストのバイナリは`Std.Exec`のテストの子として`child_main`の動きをする。中身はその動きの名前である。
+/// これがあればテストのバイナリは`std.Exec`のテストの子として`child_main`の動きをする。中身はその動きの名前である。
 const EXEC_CHILD: &str = "EML_VM_EXEC_CHILD";
 
 /// 本物の時計で別のスレッドに流すrunが止まったと見なすまでの時間。普通のrunでは0.2秒もかからないが、TSanの下で
 /// ほかのテストと並ぶと1つのrunが数秒かかるので、止まったrunだけを捕まえる長さにする。
 const WATCHDOG: Duration = Duration::from_secs(30);
 
-/// `Std.Exec`のテストの子。テストのバイナリをこのテストだけで起こし直して使う。変数がなければすぐ戻る。libtestは
+/// `std.Exec`のテストの子。テストのバイナリをこのテストだけで起こし直して使う。変数がなければすぐ戻る。libtestは
 /// 子の標準出力に自分の行も書くので、親は子の書いた行だけを探す。
 #[test]
 fn child_main() {
@@ -1242,7 +1242,7 @@ fn child_main() {
     }
 }
 
-/// `src`の後ろに、`Std.Exec`のテストの子を動き`mode`で起動する`Cmd`を返す関数`child`を置く。`src`は`Proc`を
+/// `src`の後ろに、`std.Exec`のテストの子を動き`mode`で起動する`Cmd`を返す関数`child`を置く。`src`は`Proc`を
 /// importする。
 fn with_exec_child(src: &str) -> String {
     let exe = std::env::current_exe().unwrap();
@@ -1290,12 +1290,12 @@ fn run_exec(src: &str, workers: usize, sched: Sched) -> (String, Finished) {
 #[test]
 fn a_child_pipe_is_adopted_by_another_worker() {
     let src = "\
-import Async (Async)
-import Async
-import Exec
-import Proc
-import Stream
-import String
+import std.Async (Async)
+import std.Async
+import std.Exec
+import std.Proc
+import std.Stream
+import std.String
 writer : Stream.Writer -> Unit -> <IO, Async> Unit
 writer w () =
   let w = Stream.write \"hello\\n\" w
@@ -1322,7 +1322,7 @@ main () =
     assert!(finished.placed_tasks >= 2, "{finished:?}");
 }
 
-// workerをまたぐ`Std.Net`
+// workerをまたぐ`std.Net`
 
 /// 検査モードで、workerを`workers`個まで持てるrunを1回行う。`config`は時計と方針を決める。
 fn run_on(src: &str, workers: usize, config: RunConfig) -> (String, Finished) {
@@ -1349,10 +1349,10 @@ fn run_on(src: &str, workers: usize, config: RunConfig) -> (String, Finished) {
 #[test]
 fn a_forwarded_submit_is_settled_by_its_host() {
     let src = "\
-import Async
-import Bytes
-import Net
-import String
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -1377,14 +1377,14 @@ main () =
 }
 
 /// worker 1に置いたタスクの`set_nodelay`と`shutdown_write`も、ほかの操作と同じくhostのworker 0がdriverに出す。
-/// 書いたバイトの後に、worker 0の相手がEOFを読む (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// 書いたバイトの後に、worker 0の相手がEOFを読む (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_shutdown_on_worker_1_is_done_by_its_host() {
     let src = "\
-import Async
-import Bytes
-import Net
-import String
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -1410,13 +1410,13 @@ main () =
 }
 
 /// 別のworkerのdriverに回した設定の操作は、hostが受け付けるまで取り消しを見ずに待つ。取り消したスコープの中でも
-/// 投げずに終わり、相手はEOFを読む (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// 投げずに終わり、相手はEOFを読む (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_forwarded_control_in_a_cancelled_scope_completes() {
     let src = "\
-import Async
-import Bytes
-import Net
+import std.Async
+import std.Bytes
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -1446,10 +1446,10 @@ main () =
 #[test]
 fn a_stream_closed_on_worker_1_reaches_its_peer() {
     let src = "\
-import Async (Async)
-import Async
-import Bytes
-import Net
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
 drain : Net.TcpStream -> Int -> <IO, Panic, Async> Int
 drain s n =
   let (buf, s) = Net.read_chunk (Bytes.with_capacity 16) s
@@ -1492,10 +1492,10 @@ main () =
 #[test]
 fn a_stream_accepted_and_closed_on_worker_1_reaches_its_peer() {
     let src = "\
-import Async (Async)
-import Async
-import Bytes
-import Net
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
 drain : Net.TcpStream -> Int -> <IO, Panic, Async> Int
 drain s n =
   let (buf, s) = Net.read_chunk (Bytes.with_capacity 16) s
@@ -1537,11 +1537,11 @@ main () =
 #[test]
 fn a_stream_closed_by_its_busy_host_reaches_its_peer_on_worker_1() {
     let src = "\
-import Async (Async)
-import Async
-import Atomic
-import Bytes
-import Net
+import std.Async (Async)
+import std.Async
+import std.Atomic
+import std.Bytes
+import std.Net
 echo : Net.TcpStream -> Int -> <IO, Panic, Async> Int
 echo s n =
   let (buf, s) = Net.read_chunk (Bytes.with_capacity 16) s
@@ -1603,11 +1603,11 @@ main () =
 #[test]
 fn an_echo_between_two_workers_completes() {
     let src = "\
-import Async (Async)
-import Async
-import Bytes
-import Net
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 drain : Bytes -> Net.TcpStream -> <IO, Panic, Async> (Bytes, Net.TcpStream)
 drain buf s =
   let n = Bytes.length buf
@@ -1651,11 +1651,11 @@ main () =
 #[test]
 fn an_accepted_stream_is_used_on_the_worker_of_its_first_task() {
     let src = "\
-import Async (Async)
-import Async
-import Bytes
-import Net
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 drain : Bytes -> Net.TcpStream -> <IO, Panic, Async> (Bytes, Net.TcpStream)
 drain buf s =
   let n = Bytes.length buf
@@ -1699,10 +1699,10 @@ main () =
 #[test]
 fn a_stream_bound_on_worker_0_and_closed_on_worker_1_wakes_its_host() {
     let src = "\
-import Async (Async)
-import Async
-import Bytes
-import Net
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
 drain : Net.TcpStream -> Int -> <IO, Panic, Async> Int
 drain s n =
   let (buf, s) = Net.read_chunk (Bytes.with_capacity 16) s
@@ -1744,10 +1744,10 @@ main () =
 #[test]
 fn an_accepted_stream_closed_before_any_op_reaches_its_peer() {
     let src = "\
-import Async (Async)
-import Async
-import Bytes
-import Net
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
 drain : Net.TcpStream -> Int -> <IO, Panic, Async> Int
 drain s n =
   let (buf, s) = Net.read_chunk (Bytes.with_capacity 16) s
@@ -1787,10 +1787,10 @@ main () =
 #[test]
 fn a_wait_from_a_task_placed_on_worker_2_ends() {
     let src = "\
-import Async (Async)
-import Async
-import Exec
-import Proc
+import std.Async (Async)
+import std.Async
+import std.Exec
+import std.Proc
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)
 main : Unit -> <IO, Panic, Async> Unit
@@ -1806,15 +1806,15 @@ main () =
 }
 
 /// 子を待つタスクを取り消すと、driverの待ちを取り消し、巻き戻しが落とす子をkillして待つ。子は10秒眠るので、
-/// killしなければrunは10秒かかる (docs/spec/stdlib.mdの「`Std.Exec`」)。
+/// killしなければrunは10秒かかる (docs/spec/stdlib.mdの「`std.Exec`」)。
 #[test]
 fn a_cancelled_exec_wait_kills_the_child() {
     let src = "\
-import Async (Async)
-import Async
-import Chan
-import Exec
-import Proc
+import std.Async (Async)
+import std.Async
+import std.Chan
+import std.Exec
+import std.Proc
 holder : Chan.Chan Unit -> Unit -> <IO, Panic, Async> Unit
 holder ready () =
   let c = Exec.spawn (child \"hold\")
@@ -1943,7 +1943,7 @@ unsafe fn run_driven_with<D: IoDriver + Send + 'static>(
 
 const SAY: &str = "\
 fn say(s.0: obj) -> unit {
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ";
@@ -1965,7 +1965,7 @@ fn divides_by_zero() -> eml_lir::Trusted {
     native::program(
         "\
 fn main() -> unit {
-  let n.0: int = extern \"Prelude.Div Int.%\"(1, 0)
+  let n.0: int = extern \"core.Prelude.Div Int.%\"(1, 0)
   return ()
 }
 ",
@@ -1988,8 +1988,8 @@ fn a_failed_run_quiesces_its_driver() {
 
 /// `Net.listen`で待つプログラム。待つ操作のほかに走れるタスクも期限もないので、空きのループがdriverを待つ。
 const WAITS_ON_A_LISTEN: &str = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () = Net.close_listener (Net.listen \"127.0.0.1\" 0)
 ";
@@ -2120,8 +2120,8 @@ fn run_on_stub(src: &str) -> (String, Finished, Vec<String>) {
 #[test]
 fn a_cancelled_wait_resumes_only_after_the_driver_completes() {
     let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   match Async.timeout 20 (fn () -> Net.close_listener (Net.listen \"127.0.0.1\" 0)) with
@@ -2140,8 +2140,8 @@ main () =
 #[test]
 fn an_exit_quiesces_pending_driver_work() {
     let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let t = Async.start (fn () -> Net.listen \"127.0.0.1\" 0)
@@ -2300,9 +2300,9 @@ mod kept {
     fn an_exit_with_an_op_left_pending_keeps_its_code() {
         exit_keeps_its_code(
             "\
-import Async (Async)
-import Async
-import Net
+import std.Async (Async)
+import std.Async
+import std.Net
 body : Unit -> <IO, Panic, Async> Unit
 body () =
   let x = Async.start (fn () -> Net.close_listener (Net.listen \"127.0.0.1\" 0))
@@ -2320,9 +2320,9 @@ main () = body ()
     fn a_main_exit_with_an_op_left_pending_keeps_its_code() {
         exit_keeps_its_code(
             "\
-import Async (Async)
-import Async
-import Net
+import std.Async (Async)
+import std.Async
+import std.Net
 body : Unit -> <IO, Panic, Async> Unit
 body () =
   let x = Async.start (fn () -> Net.close_listener (Net.listen \"127.0.0.1\" 0))
@@ -2349,8 +2349,8 @@ mod fatal {
         use std::io::Read;
 
         let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0

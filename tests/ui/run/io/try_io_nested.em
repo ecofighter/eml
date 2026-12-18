@@ -1,5 +1,5 @@
 -- With nested `try_io`, the inner one catches the failure and the outer one returns `Ok`.
-import Fs
+import std.Fs
 
 inner : Unit -> <IO> String
 inner () =

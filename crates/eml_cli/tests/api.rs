@@ -50,7 +50,8 @@ fn load_with_std_reads_the_given_standard_library() {
     // SAFETY: P5: 差し替えた標準ライブラリは、埋め込んだものに`extern`でない項目を足しただけである
     let session = unsafe {
         Session::load_with_std(
-            &[("Prelude.em", &prelude), eml_hir::STD[1]],
+            &[("Prelude.em", &prelude)],
+            &[eml_hir::STD[0], eml_hir::STD[1]],
             "a.em",
             "f : Int\nf = extra",
             &MemorySource(&[]),
@@ -146,7 +147,7 @@ fn a_session_registers_the_prelude_for_rendering() {
     let session = single("main : Unit -> <IO> Unit\nmain () = println \"x\"");
     assert!(session.check().diagnostics.is_empty());
     let prelude = session.prelude();
-    assert_eq!(session.files().path(prelude), eml_hir::PRELUDE_PATH);
+    assert_eq!(session.files().path(prelude), "<core>/Prelude.em");
     assert_eq!(session.files().text(prelude), eml_hir::PRELUDE_SOURCE);
     // Prelude の範囲を指す診断を表示しても panic しない
     let label =
@@ -154,7 +155,7 @@ fn a_session_registers_the_prelude_for_rendering() {
     let diagnostic =
         eml_diagnostics::Diagnostic::error(eml_diagnostics::NOT_YET_SUPPORTED, "test", label);
     let rendered = eml_diagnostics::render(&[diagnostic], session.files());
-    assert!(rendered.contains("<std>/Prelude.em"));
+    assert!(rendered.contains("<core>/Prelude.em"));
 }
 
 #[test]
@@ -166,7 +167,7 @@ fn the_prelude_alone_has_no_diagnostics() {
 fn user_module_names_leave_out_the_standard_library() {
     let source = MemorySource(&[("Util.em", "")]);
     let session = Session::load("main.em", "import Util\n", &source);
-    assert_eq!(session.module_names().next(), Some("Prelude"));
+    assert_eq!(session.module_names().next(), Some("core.Prelude"));
     assert_eq!(
         session.user_module_names().collect::<Vec<_>>(),
         ["Main", "Util"]
@@ -851,10 +852,10 @@ fn a_file_left_open_by_an_interrupt_is_closed_by_recovery() {
                 HostRef::new(Arc::new(host)),
             );
             for input in [
-                "import FileIn\nkeep : Int -> FileIn.FileIn -> <Panic> FileIn.FileIn\nkeep n f = if n > 0 then keep (n - 1) f else f",
-                "import FileIn\nread : Unit -> <IO> String\nread () =\n  let f = FileIn.open \"a.txt\"\n  \
+                "import std.FileIn\nkeep : Int -> FileIn.FileIn -> <Panic> FileIn.FileIn\nkeep n f = if n > 0 then keep (n - 1) f else f",
+                "import std.FileIn\nread : Unit -> <IO> String\nread () =\n  let f = FileIn.open \"a.txt\"\n  \
                  let (text, f) = FileIn.read_all f\n  FileIn.close f\n  text",
-                "import FileIn\nread_kept : Unit -> <IO, Panic> String\nread_kept () =\n  let f = keep 0 (FileIn.open \"a.txt\")\n  \
+                "import std.FileIn\nread_kept : Unit -> <IO, Panic> String\nread_kept () =\n  let f = keep 0 (FileIn.open \"a.txt\")\n  \
                  let (text, f) = FileIn.read_all f\n  FileIn.close f\n  text",
             ] {
                 let evaluated = repl.eval(input);
@@ -1227,7 +1228,7 @@ fn type_of_neither_accepts_nor_numbers_its_question() {
 fn type_of_keeps_the_row_variables_of_the_queried_type() {
     eml_cli::on_the_run_thread(|| {
         let mut console = Console::new(&RunConfig::new(Clock::virtual_time()));
-        assert_eq!(console.eval("import List").0, Outcome::Accepted);
+        assert_eq!(console.eval("import std.List").0, Outcome::Accepted);
         assert_eq!(
             console.repl.type_of("fn f -> f ()").ty.as_deref(),
             Some("(Unit -> <e> a) -> <e> a")
@@ -1282,7 +1283,7 @@ fn type_of_closes_the_row_of_a_self_call_under_its_own_handler() {
 fn type_of_returns_no_type_when_any_error_is_found() {
     eml_cli::on_the_run_thread(|| {
         let mut console = Console::new(&RunConfig::new(Clock::virtual_time()));
-        assert_eq!(console.eval("import FileIn").0, Outcome::Accepted);
+        assert_eq!(console.eval("import std.FileIn").0, Outcome::Accepted);
         let typed = console.repl.type_of("let f = FileIn.open \"x\" in (f, f)");
         assert!(has_errors(&typed.diagnostics), "{:?}", typed.diagnostics);
         assert_eq!(typed.ty, None);

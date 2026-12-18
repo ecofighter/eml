@@ -2323,157 +2323,157 @@ unsafe fn call<M: Mode>(
             (a, args.lent_string(ctx, &inputs[1], root))
         };
         Ok(match name {
-            "Prelude.Num Int.+" => arith(int_add)?,
-            "Prelude.Num Int.-" => arith(int_sub)?,
-            "Prelude.Num Int.*" => arith(int_mul)?,
-            "Prelude.Div Int./" => arith(int_div)?,
-            "Prelude.Div Int.%" => arith(int_rem)?,
-            "Prelude.Num Byte.+" => arith(byte_add)?,
-            "Prelude.Num Byte.-" => arith(byte_sub)?,
-            "Prelude.Num Byte.*" => arith(byte_mul)?,
-            "Prelude.Div Byte./" => arith(int_div)?,
-            "Prelude.Div Byte.%" => arith(int_rem)?,
-            "Prelude.Num Byte.negate" => Outcome::Int(byte_negate(int(0))?),
-            "Prelude.Bits Int.&&&" | "Prelude.Bits Byte.&&&" => {
+            "core.Prelude.Num Int.+" => arith(int_add)?,
+            "core.Prelude.Num Int.-" => arith(int_sub)?,
+            "core.Prelude.Num Int.*" => arith(int_mul)?,
+            "core.Prelude.Div Int./" => arith(int_div)?,
+            "core.Prelude.Div Int.%" => arith(int_rem)?,
+            "core.Prelude.Num Byte.+" => arith(byte_add)?,
+            "core.Prelude.Num Byte.-" => arith(byte_sub)?,
+            "core.Prelude.Num Byte.*" => arith(byte_mul)?,
+            "core.Prelude.Div Byte./" => arith(int_div)?,
+            "core.Prelude.Div Byte.%" => arith(int_rem)?,
+            "core.Prelude.Num Byte.negate" => Outcome::Int(byte_negate(int(0))?),
+            "core.Prelude.Bits Int.&&&" | "core.Prelude.Bits Byte.&&&" => {
                 Outcome::Int(int_and(int(0), int(1)))
             }
-            "Prelude.Bits Int.|||" | "Prelude.Bits Byte.|||" => {
+            "core.Prelude.Bits Int.|||" | "core.Prelude.Bits Byte.|||" => {
                 Outcome::Int(int_or(int(0), int(1)))
             }
-            "Prelude.Bits Int.^^^" | "Prelude.Bits Byte.^^^" => {
+            "core.Prelude.Bits Int.^^^" | "core.Prelude.Bits Byte.^^^" => {
                 Outcome::Int(int_xor(int(0), int(1)))
             }
-            "Prelude.Bits Int.complement" => Outcome::Int(int_complement(int(0))),
-            "Prelude.Bits Byte.complement" => Outcome::Int(byte_complement(int(0))),
-            "Prelude.Bits Int.<<<" => Outcome::Int(int_shl(int(0), int(1))),
-            "Prelude.Bits Int.>>>" => Outcome::Int(int_shr(int(0), int(1))),
-            "Prelude.Bits Byte.<<<" => Outcome::Int(byte_shl(int(0), int(1))),
-            "Prelude.Bits Byte.>>>" => Outcome::Int(byte_shr(int(0), int(1))),
-            "Prelude.Num Int.negate" => Outcome::Int(int_negate(int(0))?),
-            "Prelude.check_index" => {
+            "core.Prelude.Bits Int.complement" => Outcome::Int(int_complement(int(0))),
+            "core.Prelude.Bits Byte.complement" => Outcome::Int(byte_complement(int(0))),
+            "core.Prelude.Bits Int.<<<" => Outcome::Int(int_shl(int(0), int(1))),
+            "core.Prelude.Bits Int.>>>" => Outcome::Int(int_shr(int(0), int(1))),
+            "core.Prelude.Bits Byte.<<<" => Outcome::Int(byte_shl(int(0), int(1))),
+            "core.Prelude.Bits Byte.>>>" => Outcome::Int(byte_shr(int(0), int(1))),
+            "core.Prelude.Num Int.negate" => Outcome::Int(int_negate(int(0))?),
+            "core.Prelude.check_index" => {
                 check_index(int(0), int(1))?;
                 Outcome::Unit
             }
-            "Prelude.Eq Int.==" => compare(int_eq),
-            "Prelude.Eq Int.!=" => compare(int_ne),
-            "Prelude.Ord Int.<" => compare(int_lt),
-            "Prelude.Ord Int.<=" => compare(int_le),
-            "Prelude.Ord Int.>" => compare(int_gt),
-            "Prelude.Ord Int.>=" => compare(int_ge),
-            "Prelude.Ord Int.compare" => tag_order(int_compare(int(0), int(1))),
-            "Prelude.Eq Char.==" => compare(int_eq),
-            "Prelude.Eq Char.!=" => compare(int_ne),
-            "Prelude.Ord Char.<" => compare(int_lt),
-            "Prelude.Ord Char.<=" => compare(int_le),
-            "Prelude.Ord Char.>" => compare(int_gt),
-            "Prelude.Ord Char.>=" => compare(int_ge),
-            "Prelude.Ord Char.compare" => tag_order(int_compare(int(0), int(1))),
-            "Prelude.Eq Byte.==" => compare(int_eq),
-            "Prelude.Eq Byte.!=" => compare(int_ne),
-            "Prelude.Ord Byte.<" => compare(int_lt),
-            "Prelude.Ord Byte.<=" => compare(int_le),
-            "Prelude.Ord Byte.>" => compare(int_gt),
-            "Prelude.Ord Byte.>=" => compare(int_ge),
-            "Prelude.Ord Byte.compare" => tag_order(int_compare(int(0), int(1))),
-            "Prelude.Num Float.+" => float_arith(float_add),
-            "Prelude.Num Float.-" => float_arith(float_sub),
-            "Prelude.Num Float.*" => float_arith(float_mul),
-            "Prelude.Div Float./" => float_arith(float_div),
-            "Prelude.Div Float.%" => float_arith(float_rem),
-            "Prelude.Num Float.negate" => {
+            "core.Prelude.Eq Int.==" => compare(int_eq),
+            "core.Prelude.Eq Int.!=" => compare(int_ne),
+            "core.Prelude.Ord Int.<" => compare(int_lt),
+            "core.Prelude.Ord Int.<=" => compare(int_le),
+            "core.Prelude.Ord Int.>" => compare(int_gt),
+            "core.Prelude.Ord Int.>=" => compare(int_ge),
+            "core.Prelude.Ord Int.compare" => tag_order(int_compare(int(0), int(1))),
+            "core.Prelude.Eq Char.==" => compare(int_eq),
+            "core.Prelude.Eq Char.!=" => compare(int_ne),
+            "core.Prelude.Ord Char.<" => compare(int_lt),
+            "core.Prelude.Ord Char.<=" => compare(int_le),
+            "core.Prelude.Ord Char.>" => compare(int_gt),
+            "core.Prelude.Ord Char.>=" => compare(int_ge),
+            "core.Prelude.Ord Char.compare" => tag_order(int_compare(int(0), int(1))),
+            "core.Prelude.Eq Byte.==" => compare(int_eq),
+            "core.Prelude.Eq Byte.!=" => compare(int_ne),
+            "core.Prelude.Ord Byte.<" => compare(int_lt),
+            "core.Prelude.Ord Byte.<=" => compare(int_le),
+            "core.Prelude.Ord Byte.>" => compare(int_gt),
+            "core.Prelude.Ord Byte.>=" => compare(int_ge),
+            "core.Prelude.Ord Byte.compare" => tag_order(int_compare(int(0), int(1))),
+            "core.Prelude.Num Float.+" => float_arith(float_add),
+            "core.Prelude.Num Float.-" => float_arith(float_sub),
+            "core.Prelude.Num Float.*" => float_arith(float_mul),
+            "core.Prelude.Div Float./" => float_arith(float_div),
+            "core.Prelude.Div Float.%" => float_arith(float_rem),
+            "core.Prelude.Num Float.negate" => {
                 Outcome::Float(table::float_outcome(float_negate(float(0))))
             }
-            "Prelude.Eq Float.==" => float_test(float_eq),
-            "Prelude.Eq Float.!=" => float_test(float_ne),
-            "Prelude.Ord Float.<" => float_test(float_lt),
-            "Prelude.Ord Float.<=" => float_test(float_le),
-            "Prelude.Ord Float.>" => float_test(float_gt),
-            "Prelude.Ord Float.>=" => float_test(float_ge),
-            "Prelude.Ord Float.compare" => tag_order(float_compare(float(0), float(1))),
-            "Prelude.Show Float.show" => {
+            "core.Prelude.Eq Float.==" => float_test(float_eq),
+            "core.Prelude.Eq Float.!=" => float_test(float_ne),
+            "core.Prelude.Ord Float.<" => float_test(float_lt),
+            "core.Prelude.Ord Float.<=" => float_test(float_le),
+            "core.Prelude.Ord Float.>" => float_test(float_gt),
+            "core.Prelude.Ord Float.>=" => float_test(float_ge),
+            "core.Prelude.Ord Float.compare" => tag_order(float_compare(float(0), float(1))),
+            "core.Prelude.Show Float.show" => {
                 let w = ctx.float_show(float(0));
                 take_text(ctx, w)
             }
-            "Prelude.shows_minus" => tag_bool(float_shows_minus(float(0))),
-            "Std.Float.of_int" => float_result(float_of_int(int(0))),
-            "Std.Char.to_int" => Outcome::Int(int(0)),
-            "Std.Char.of_int" => Outcome::Int(char_of_int(int(0))?),
-            "Std.Char.of_byte" => Outcome::Int(int(0)),
-            "Std.Byte.to_int" => Outcome::Int(int(0)),
-            "Std.Byte.of_int" => Outcome::Int(byte_of_int(int(0))?),
-            "Std.Byte.wrap" => Outcome::Int(byte_wrap(int(0))),
-            "Std.Float.truncate" => Outcome::Int(float_truncate(float(0))?),
-            "Std.Float.floor" => Outcome::Int(float_floor(float(0))?),
-            "Std.Float.ceil" => Outcome::Int(float_ceil(float(0))?),
-            "Std.Float.round" => Outcome::Int(float_round(float(0))?),
-            "Std.Float.sqrt" => float_result(float_sqrt(float(0))),
-            "Std.Float.abs" => float_result(float_abs(float(0))),
-            "Std.Float.sin" => float_result(float_sin(float(0))),
-            "Std.Float.cos" => float_result(float_cos(float(0))),
-            "Std.Float.exp" => float_result(float_exp(float(0))),
-            "Std.Float.log" => float_result(float_log(float(0))),
-            "Std.Float.pow" => float_arith(float_pow),
-            "Std.Float.infinity_value" => float_result(float_infinity()),
-            "Std.Float.nan_value" => float_result(float_nan()),
-            "Std.Float.to_fixed" => {
+            "core.Prelude.shows_minus" => tag_bool(float_shows_minus(float(0))),
+            "std.Float.of_int" => float_result(float_of_int(int(0))),
+            "std.Char.to_int" => Outcome::Int(int(0)),
+            "std.Char.of_int" => Outcome::Int(char_of_int(int(0))?),
+            "std.Char.of_byte" => Outcome::Int(int(0)),
+            "std.Byte.to_int" => Outcome::Int(int(0)),
+            "std.Byte.of_int" => Outcome::Int(byte_of_int(int(0))?),
+            "std.Byte.wrap" => Outcome::Int(byte_wrap(int(0))),
+            "std.Float.truncate" => Outcome::Int(float_truncate(float(0))?),
+            "std.Float.floor" => Outcome::Int(float_floor(float(0))?),
+            "std.Float.ceil" => Outcome::Int(float_ceil(float(0))?),
+            "std.Float.round" => Outcome::Int(float_round(float(0))?),
+            "std.Float.sqrt" => float_result(float_sqrt(float(0))),
+            "std.Float.abs" => float_result(float_abs(float(0))),
+            "std.Float.sin" => float_result(float_sin(float(0))),
+            "std.Float.cos" => float_result(float_cos(float(0))),
+            "std.Float.exp" => float_result(float_exp(float(0))),
+            "std.Float.log" => float_result(float_log(float(0))),
+            "std.Float.pow" => float_arith(float_pow),
+            "std.Float.infinity_value" => float_result(float_infinity()),
+            "std.Float.nan_value" => float_result(float_nan()),
+            "std.Float.to_fixed" => {
                 let w = ctx.float_to_fixed(int(0), float(1))?;
                 take_text(ctx, w)
             }
-            "Std.Float.can_parse" => {
+            "std.Float.can_parse" => {
                 let a = lent_one(ctx, args);
                 Outcome::Bool(ctx.string_to_float(a)?.is_some())
             }
-            "Std.Float.parse_raw" => {
+            "std.Float.parse_raw" => {
                 let a = lent_one(ctx, args);
                 float_result(ctx.string_to_float(a)?.unwrap_or(f64::NAN))
             }
-            "Prelude.Eq Bool.==" => compare(bool_eq),
-            "Prelude.Eq Bool.!=" => compare(bool_ne),
-            "Prelude.Show Char.show" => {
+            "core.Prelude.Eq Bool.==" => compare(bool_eq),
+            "core.Prelude.Eq Bool.!=" => compare(bool_ne),
+            "core.Prelude.Show Char.show" => {
                 let w = ctx.char_show(int(0));
                 take_text(ctx, w)
             }
-            "Prelude.Show Char.display" => {
+            "core.Prelude.Show Char.display" => {
                 let w = ctx.char_display(int(0));
                 take_text(ctx, w)
             }
-            "Prelude.Show Int.show" | "Prelude.Show Byte.display" => {
+            "core.Prelude.Show Int.show" | "core.Prelude.Show Byte.display" => {
                 let w = ctx.int_show(int(0));
                 take_text(ctx, w)
             }
-            "Prelude.Eq String.==" => {
+            "core.Prelude.Eq String.==" => {
                 let (a, b) = lent_two(ctx, args);
                 tag_bool(ctx.string_eq(a, b)?)
             }
-            "Prelude.Eq String.!=" => {
+            "core.Prelude.Eq String.!=" => {
                 let (a, b) = lent_two(ctx, args);
                 tag_bool(ctx.string_ne(a, b)?)
             }
-            "Prelude.Ord String.compare" => {
+            "core.Prelude.Ord String.compare" => {
                 let (a, b) = lent_two(ctx, args);
                 tag_order(ctx.string_compare(a, b)?)
             }
-            "Prelude.++" => {
+            "core.Prelude.++" => {
                 let (a, b) = two(ctx, args);
                 let w = ctx.string_append(a, b)?;
                 take_text(ctx, w)
             }
-            "Prelude.Show String.show" => {
+            "core.Prelude.Show String.show" => {
                 let a = lent_one(ctx, args);
                 let w = ctx.string_show(a)?;
                 take_text(ctx, w)
             }
-            "Prelude.println" => {
+            "std.Prelude.println" => {
                 let a = one(ctx, args);
                 ctx.println(crate::Stream::Out, a)?;
                 ctx.flush()?;
                 Outcome::Out(out.text())
             }
-            "Std.FileIn.read_all"
-            | "Std.FileIn.read_all2"
-            | "Std.FileIn.read_line_raw"
-            | "Std.FileIn.read_line_raw2" => {
-                let amount = if name.starts_with("Std.FileIn.read_all") {
+            "std.FileIn.read_all"
+            | "std.FileIn.read_all2"
+            | "std.FileIn.read_line_raw"
+            | "std.FileIn.read_line_raw2" => {
+                let amount = if name.starts_with("std.FileIn.read_all") {
                     ReadAmount::All
                 } else {
                     ReadAmount::Line
@@ -2488,14 +2488,14 @@ unsafe fn call<M: Mode>(
                 ctx.handle_close(f, Handle::FileIn)?;
                 Outcome::Str(read?)
             }
-            "Std.FileOut.write"
-            | "Std.FileOut.write_line"
-            | "Std.FileOut.write_bytes"
-            | "Std.FileOut.append" => {
+            "std.FileOut.write"
+            | "std.FileOut.write_line"
+            | "std.FileOut.write_bytes"
+            | "std.FileOut.append" => {
                 let (mode, write, times) = match name {
-                    "Std.FileOut.write" => (WriteMode::Truncate, Write::Text, 1),
-                    "Std.FileOut.write_line" => (WriteMode::Truncate, Write::Line, 1),
-                    "Std.FileOut.write_bytes" => (WriteMode::Truncate, Write::Bytes, 1),
+                    "std.FileOut.write" => (WriteMode::Truncate, Write::Text, 1),
+                    "std.FileOut.write_line" => (WriteMode::Truncate, Write::Line, 1),
+                    "std.FileOut.write_bytes" => (WriteMode::Truncate, Write::Bytes, 1),
                     _ => (WriteMode::Append, Write::Text, 2),
                 };
                 let data = if write == Write::Bytes {
@@ -2526,213 +2526,213 @@ unsafe fn call<M: Mode>(
                     take_text(ctx, w?)
                 }
             }
-            "Std.FileOut.create" => {
+            "std.FileOut.create" => {
                 let p = one(ctx, args);
                 let f = ctx.fs_open(p, Open::Write(WriteMode::Truncate))?;
                 ctx.handle_close(f, Handle::FileOut)?;
                 Outcome::Unit
             }
-            "Std.String.byte_length" => {
+            "std.String.byte_length" => {
                 let a = lent_one(ctx, args);
                 Outcome::Int(ctx.string_byte_length(a)?)
             }
-            "Std.String.byte_at" => {
+            "std.String.byte_at" => {
                 let a = args.lent_string(ctx, &inputs[1], root);
                 Outcome::Int(ctx.string_byte_at(int(0), a)?)
             }
-            "Std.String.char_at" => {
+            "std.String.char_at" => {
                 let a = args.lent_string(ctx, &inputs[1], root);
                 Outcome::Int(ctx.string_char_at(int(0), a)?)
             }
-            "Std.String.push" => {
+            "std.String.push" => {
                 let a = args.string(ctx, &inputs[1], root);
                 let w = ctx.string_push_char(int(0), a)?;
                 take_text(ctx, w)
             }
-            "Std.String.truncate" => {
+            "std.String.truncate" => {
                 let a = args.string(ctx, &inputs[1], root);
                 let w = ctx.string_truncate(int(0), a)?;
                 take_text(ctx, w)
             }
-            "Std.String.slice" => {
+            "std.String.slice" => {
                 let a = args.lent_string(ctx, &inputs[2], root);
                 let w = ctx.string_slice(int(0), int(1), a)?;
                 take_text(ctx, w)
             }
-            "Std.String.find_from" => {
+            "std.String.find_from" => {
                 let n = args.lent_string(ctx, &inputs[0], root);
                 let a = args.lent_string(ctx, &inputs[2], root);
                 Outcome::Int(ctx.string_find_from(n, int(1), a)?)
             }
-            "Std.Bytes.empty" => {
+            "std.Bytes.empty" => {
                 let w = ctx.bytes_empty()?;
                 take_bytes(ctx, w)
             }
-            "Std.Bytes.length" => {
+            "std.Bytes.length" => {
                 let a = args.lent_bytes(ctx, &inputs[0]);
                 Outcome::Int(ctx.bytes_length(a)?)
             }
-            "Std.Bytes.append" => {
+            "std.Bytes.append" => {
                 let a = args.bytes(ctx, &inputs[0]);
                 let b = args.bytes(ctx, &inputs[1]);
                 let w = ctx.bytes_append(a, b)?;
                 take_bytes(ctx, w)
             }
-            "Std.Bytes.append_slice" => {
+            "std.Bytes.append_slice" => {
                 let src = args.lent_bytes(ctx, &inputs[2]);
                 let dst = args.bytes(ctx, &inputs[3]);
                 let w = ctx.bytes_append_part(int(0), int(1), src, dst)?;
                 take_bytes(ctx, w)
             }
-            "Std.Bytes.slice" => {
+            "std.Bytes.slice" => {
                 let a = args.lent_bytes(ctx, &inputs[2]);
                 let w = ctx.bytes_slice(int(0), int(1), a)?;
                 take_bytes(ctx, w)
             }
-            "Std.Bytes.truncate" => {
+            "std.Bytes.truncate" => {
                 let a = args.bytes(ctx, &inputs[1]);
                 let w = ctx.bytes_truncate(int(0), a)?;
                 take_bytes(ctx, w)
             }
-            "Std.Bytes.of_string" => {
+            "std.Bytes.of_string" => {
                 let a = one(ctx, args);
                 let w = ctx.bytes_of_string(a)?;
                 take_bytes(ctx, w)
             }
-            "Prelude.Eq Bytes.==" => {
+            "core.Prelude.Eq Bytes.==" => {
                 let a = args.lent_bytes(ctx, &inputs[0]);
                 let b = args.lent_bytes(ctx, &inputs[1]);
                 tag_bool(ctx.bytes_eq(a, b)?)
             }
-            "Prelude.Eq Bytes.!=" => {
+            "core.Prelude.Eq Bytes.!=" => {
                 let a = args.lent_bytes(ctx, &inputs[0]);
                 let b = args.lent_bytes(ctx, &inputs[1]);
                 tag_bool(ctx.bytes_ne(a, b)?)
             }
-            "Prelude.Ord Bytes.compare" => {
+            "core.Prelude.Ord Bytes.compare" => {
                 let a = args.lent_bytes(ctx, &inputs[0]);
                 let b = args.lent_bytes(ctx, &inputs[1]);
                 tag_order(ctx.bytes_compare(a, b)?)
             }
-            "Std.String.decode" => {
+            "std.String.decode" => {
                 let a = args.bytes(ctx, &inputs[0]);
                 let w = ctx.string_decode(a)?;
                 take_text(ctx, w)
             }
-            "Std.Bytes.make" => {
+            "std.Bytes.make" => {
                 let w = ctx.bytes_make(int(0), int(1))?;
                 take_bytes(ctx, w)
             }
-            "Std.Bytes.with_capacity" => {
+            "std.Bytes.with_capacity" => {
                 let w = ctx.bytes_with_capacity(int(0))?;
                 take_bytes(ctx, w)
             }
-            "Std.Bytes.get" => {
+            "std.Bytes.get" => {
                 let a = args.lent_bytes(ctx, &inputs[1]);
                 Outcome::Int(ctx.bytes_get(int(0), a)?)
             }
-            "Prelude.bytes_length" => {
+            "core.Prelude.bytes_length" => {
                 let a = args.lent_bytes(ctx, &inputs[0]);
                 Outcome::Int(ctx.bytes_length(a)?)
             }
-            "Prelude.bytes_get" => {
+            "core.Prelude.bytes_get" => {
                 let a = args.lent_bytes(ctx, &inputs[1]);
                 Outcome::Int(ctx.bytes_get(int(0), a)?)
             }
-            "Std.Bytes.set" => {
+            "std.Bytes.set" => {
                 let a = args.bytes(ctx, &inputs[2]);
                 let w = ctx.bytes_set(int(0), int(1), a)?;
                 take_bytes(ctx, w)
             }
-            "Std.Bytes.push" => {
+            "std.Bytes.push" => {
                 let a = args.bytes(ctx, &inputs[1]);
                 let w = ctx.bytes_push(int(0), a)?;
                 take_bytes(ctx, w)
             }
-            "Std.Bytes.find_byte_from" => {
+            "std.Bytes.find_byte_from" => {
                 let a = args.lent_bytes(ctx, &inputs[2]);
                 Outcome::Int(ctx.bytes_find_byte(int(0), int(1), a)?)
             }
-            "Std.Bytes.find_from" => {
+            "std.Bytes.find_from" => {
                 let n = args.lent_bytes(ctx, &inputs[0]);
                 let a = args.lent_bytes(ctx, &inputs[2]);
                 Outcome::Int(ctx.bytes_find_from(n, int(1), a)?)
             }
-            "Std.Array.make" | "Std.MutArray.make" => {
-                let lin = name == "Std.MutArray.make";
+            "std.Array.make" | "std.MutArray.make" => {
+                let lin = name == "std.MutArray.make";
                 let w = ctx.array_make(int(0), Word::imm(int(1)), lin)?;
                 take_array(ctx, w)
             }
-            "Std.MutArray.empty" => {
+            "std.MutArray.empty" => {
                 let w = ctx.array_empty(true)?;
                 take_array(ctx, w)
             }
-            "Std.Array.length" | "Std.MutArray.length" => {
+            "std.Array.length" | "std.MutArray.length" => {
                 let a = args.lent_array(ctx, &inputs[0]);
                 Outcome::Int(ctx.array_length(a)?)
             }
-            "Std.Array.get" | "Std.MutArray.read" => {
+            "std.Array.get" | "std.MutArray.read" => {
                 let a = args.lent_array(ctx, &inputs[0]);
                 Outcome::Int(ctx.array_get(a, int(1))?.imm_value())
             }
-            "Std.Array.set" | "Std.MutArray.write" => {
+            "std.Array.set" | "std.MutArray.write" => {
                 let a = args.array(ctx, &inputs[0]);
                 let w = ctx.array_set(a, int(1), Word::imm(int(2)))?;
                 take_array(ctx, w)
             }
-            "Std.Array.thaw" => {
+            "std.Array.thaw" => {
                 let a = args.array(ctx, &inputs[0]);
                 let w = ctx.array_thaw(a)?;
                 take_array(ctx, w)
             }
-            "Std.MutArray.freeze" => {
+            "std.MutArray.freeze" => {
                 let a = args.array(ctx, &inputs[0]);
                 let w = ctx.array_freeze(a)?;
                 take_array(ctx, w)
             }
-            "Std.UnboxedArray.Unboxed Int.make"
-            | "Std.UnboxedArray.Unboxed Float.make"
-            | "Std.MutUnboxedArray.MutUnboxed Int.make"
-            | "Std.MutUnboxedArray.MutUnboxed Float.make" => {
-                let lin = name.starts_with("Std.MutUnboxedArray.");
+            "std.UnboxedArray.Unboxed Int.make"
+            | "std.UnboxedArray.Unboxed Float.make"
+            | "std.MutUnboxedArray.MutUnboxed Int.make"
+            | "std.MutUnboxedArray.MutUnboxed Float.make" => {
+                let lin = name.starts_with("std.MutUnboxedArray.");
                 let w = ctx.unboxed_make(int(0), Args::word(&inputs[1]), lin)?;
                 take_unboxed(ctx, w, name.contains(" Float."))
             }
-            "Std.MutUnboxedArray.empty" => {
+            "std.MutUnboxedArray.empty" => {
                 let w = ctx.unboxed_empty(true)?;
                 take_unboxed(ctx, w, false)
             }
-            "Std.UnboxedArray.length" | "Std.MutUnboxedArray.length" => {
+            "std.UnboxedArray.length" | "std.MutUnboxedArray.length" => {
                 let a = args.lent_unboxed(ctx, &inputs[0]);
                 Outcome::Int(ctx.unboxed_length(a)?)
             }
-            "Std.UnboxedArray.Unboxed Int.get"
-            | "Std.UnboxedArray.Unboxed Float.get"
-            | "Std.MutUnboxedArray.MutUnboxed Int.read"
-            | "Std.MutUnboxedArray.MutUnboxed Float.read" => {
+            "std.UnboxedArray.Unboxed Int.get"
+            | "std.UnboxedArray.Unboxed Float.get"
+            | "std.MutUnboxedArray.MutUnboxed Int.read"
+            | "std.MutUnboxedArray.MutUnboxed Float.read" => {
                 let a = args.lent_unboxed(ctx, &inputs[0]);
                 element(ctx.unboxed_get(a, int(1))?, name.contains(" Float."))
             }
-            "Std.UnboxedArray.Unboxed Int.set"
-            | "Std.UnboxedArray.Unboxed Float.set"
-            | "Std.MutUnboxedArray.MutUnboxed Int.write"
-            | "Std.MutUnboxedArray.MutUnboxed Float.write" => {
+            "std.UnboxedArray.Unboxed Int.set"
+            | "std.UnboxedArray.Unboxed Float.set"
+            | "std.MutUnboxedArray.MutUnboxed Int.write"
+            | "std.MutUnboxedArray.MutUnboxed Float.write" => {
                 let a = args.unboxed(ctx, &inputs[0]);
                 let w = ctx.unboxed_set(a, int(1), Args::word(&inputs[2]))?;
                 take_unboxed(ctx, w, name.contains(" Float."))
             }
-            "Std.MutUnboxedArray.MutUnboxed Int.fill"
-            | "Std.MutUnboxedArray.MutUnboxed Float.fill" => {
+            "std.MutUnboxedArray.MutUnboxed Int.fill"
+            | "std.MutUnboxedArray.MutUnboxed Float.fill" => {
                 let a = args.unboxed(ctx, &inputs[0]);
                 let w = ctx.unboxed_fill(a, Args::word(&inputs[1]))?;
                 take_unboxed(ctx, w, name.contains(" Float."))
             }
-            "Std.UnboxedArray.thaw" => {
+            "std.UnboxedArray.thaw" => {
                 let a = args.unboxed(ctx, &inputs[0]);
                 let w = ctx.unboxed_thaw(a)?;
                 take_unboxed(ctx, w, float_elements(&inputs[0]))
             }
-            "Std.MutUnboxedArray.freeze" => {
+            "std.MutUnboxedArray.freeze" => {
                 let a = args.unboxed(ctx, &inputs[0]);
                 let w = ctx.unboxed_freeze(a)?;
                 take_unboxed(ctx, w, float_elements(&inputs[0]))

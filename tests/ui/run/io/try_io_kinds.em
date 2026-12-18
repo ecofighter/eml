@@ -1,6 +1,6 @@
 -- `kind` tells apart a file and a standard input that are not UTF-8.
-import Fs
-import Stdin
+import std.Fs
+import std.Stdin
 
 report : Result IOError String -> <IO> Unit
 report (Ok text) = println "ok \{text}"

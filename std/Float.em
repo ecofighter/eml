@@ -1,4 +1,4 @@
--- 浮動小数の関数 (docs/spec/stdlib.md の「`Std.Float`」)。値は IEEE 754 の倍精度で、計算が作る NaN はどれも正の
+-- 浮動小数の関数 (docs/spec/stdlib.md の「`std.Float`」)。値は IEEE 754 の倍精度で、計算が作る NaN はどれも正の
 -- quiet NaN である。
 pub extern of_int : Int -> Float
 -- `Int` に収まらない結果 (NaN と ±無限大も) は `Panic` である

@@ -1,8 +1,8 @@
 -- 名前の解決までを逐次に走らせ、関数の検査と印刷を塊ごとに`par`の子で走らせる (docs/implementation/benchmarks.mdの「小さなコンパイラ」)。
 -- 塊の結果は添字の順に結ぶので、出力も診断も塊の大きさとworkerの数によらず基と同じになる
-import Array
-import List
-import Par
+import std.Array
+import std.List
+import std.Par
 import Syntax (Diag, Item)
 import Driver (Out(..), front, check)
 import Solve
@@ -32,7 +32,7 @@ printed size items =
   if n == 0 then "" else chunks size n "" (fn lo hi -> Pretty.items items lo hi) (fn a b -> a ++ "\n\n" ++ b) ++ "\n"
 
 -- `0`から`n`の前までを`size`個ずつの塊に切り、塊ごとに`leaf lo hi`を子で計算して、隣り合う結果を左から`join`で結ぶ。
--- `Par.map`は粒度の1024個以下を逐次に回すので (docs/spec/stdlib.mdの「`Std.Par`」)、粒度1の`reduce_range_grain`で塊を1つずつ子にする
+-- `Par.map`は粒度の1024個以下を逐次に回すので (docs/spec/stdlib.mdの「`std.Par`」)、粒度1の`reduce_range_grain`で塊を1つずつ子にする
 chunks : Int -> Int -> a -> (Int -> Int -> <Panic> a) -> (a -> a -> <Panic> a) -> <Panic> a
 chunks size n unit leaf join =
   let count = (n + size - 1) / size

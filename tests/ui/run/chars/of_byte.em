@@ -1,5 +1,5 @@
 -- `of_byte` は Latin-1 で読み、`to_byte` は 255 までを戻す。`utf8_length` は境界の4つの長さを返す。
-import Char
+import std.Char
 
 main : Unit -> <IO, Panic> Unit
 main () =

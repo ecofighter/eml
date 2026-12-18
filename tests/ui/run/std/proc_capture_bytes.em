@@ -1,10 +1,10 @@
 -- 出力をバイト列で取る起動 (docs/spec/stdlib.md の「`Proc`」)。UTF-8 を確かめない。子はこのファイルを `child` の
 -- 引数で流した eml である
-import Env
-import Proc
-import Stdout
-import Bytes
-import Byte
+import std.Env
+import std.Proc
+import std.Stdout
+import std.Bytes
+import std.Byte
 
 main : Unit -> <IO, Panic> Unit
 main () =

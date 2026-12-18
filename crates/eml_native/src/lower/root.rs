@@ -64,8 +64,8 @@ impl Door {
 }
 
 /// `Doors`の`main`、`root_result`、`start`、`resume`、`resume_io`、`job`の順の、入る所。始めの関数があれば`main`は
-/// それで、`root_result`は入口である。なければ`main`は入口である。タスクの項の3つは、プログラムが`Std.Async`の関数を
-/// 持つときにある。その形は`check`が確かめた。`job`は、プログラムが`par`か`Std.Async.fork_job`を持つときにある。
+/// それで、`root_result`は入口である。なければ`main`は入口である。タスクの項の3つは、プログラムが`std.Async`の関数を
+/// 持つときにある。その形は`check`が確かめた。`job`は、プログラムが`par`か`std.Async.fork_job`を持つときにある。
 /// 仕事の項を作るのはこの2つだけである。タスクの項と仕事の項の入る所は、`state`のどれかの読み込みが要したなら、
 /// このプログラムが要さなくても書く。セッションでは、前の入力のコードが根から届いたまま、入力ごとのプログラムは入口の
 /// 届くものだけを持つためである。`state`はここで足した入る所を覚える (docs/spec/native.mdの「`Image`」)。
@@ -102,7 +102,7 @@ pub(super) fn counted(function: &LirFn) -> bool {
     matches!(&function.rets[..], [(repr, _)] if repr.is_rc())
 }
 
-/// プログラムが`compute`の仕事を出す`Std.Async.fork_job`の文を持つか。externの呼び出しは`let`の文にだけある
+/// プログラムが`compute`の仕事を出す`std.Async.fork_job`の文を持つか。externの呼び出しは`let`の文にだけある
 /// (docs/spec/lir.mdの「LIR の命令」)。
 fn submits_jobs(program: &Program) -> bool {
     program.functions.iter().any(|function| {

@@ -3,10 +3,10 @@
 -- `a_fold_over_a_file_producer_is_fused`)。`Iter.filter` と `Iter.take` を重ねた形は、一部だけが融合する。生産者は
 -- 最後まで引くと `FileIn` を閉じる。`Iter.take` が途中でやめると、残りの継続ごと `FileIn` を捨てて閉じる。どの形でも
 -- `FileIn` はちょうど1回閉じ、閉じなければ checked mode の漏れの検査で落ちる
-import Iter
-import Yield (Yield(..))
-import FileIn
-import Fs
+import std.Iter
+import std.Yield (Yield(..))
+import std.FileIn
+import std.Fs
 
 numbers : Int -> Unit -> <Yield Int, IO, Panic> Unit
 numbers n () =

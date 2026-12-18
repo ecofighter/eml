@@ -1,12 +1,12 @@
 -- `Net.read_chunk_within` は、期限までに読めなければ `None` とストリームを返し、ストリームは続けて使える。期限の前に
 -- 読めれば、期限を付けても `Some` を返す。過ぎた期限 (0 以下) は、データのないストリームでは待たずに `None` になる。
 -- テストの driver は終わる操作がないときだけ時計を進めるので、正の期限とデータのないストリームの過ぎた期限は、どの
--- seed でも同じ結果になる (docs/spec/stdlib.md の「`Std.Net`」、docs/implementation/testing.md の「UI テスト」)。
-import Async (Async)
-import Async
-import Bytes
-import Net
-import String
+-- seed でも同じ結果になる (docs/spec/stdlib.md の「`std.Net`」、docs/implementation/testing.md の「UI テスト」)。
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

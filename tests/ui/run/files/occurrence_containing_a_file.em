@@ -1,6 +1,6 @@
 -- `(o, 0)` の葉は `h` を中に持つ `Some h` を受け取るので、`h` を drop しない
 -- (docs/spec/core-ir.md の「決定木の葉の `drop`」)。
-import FileIn
+import std.FileIn
 
 close_opt : Option FileIn.FileIn -> <IO> Unit
 close_opt o =

@@ -1,6 +1,6 @@
 -- When `Proc.run` cannot start the child, `spawn_raw` fails with `NotFound` and the abort lands in `try_io`, which
 -- returns the error. The failing extern's result slot is never read.
-import Proc
+import std.Proc
 
 main : Unit -> <IO, Panic> Unit
 main () =

@@ -57,9 +57,9 @@ fn lines_are_added_with_the_flag() {
 /// 行になり、利用者のフレームのない採取は`[no user frame]`の行になる。
 #[test]
 fn the_user_view_drops_std_frames() {
-    let std = at("Std.List.length", |point| point.role == Role::Code);
+    let std = at("std.List.length", |point| point.role == Role::Code);
     let calls_length = ret("entry$main", |point| {
-        point.role == Role::Call && super::report::innermost_is(point, "Std.List.length")
+        point.role == Role::Call && super::report::innermost_is(point, "std.List.length")
     });
     let mut stream = stream();
     stream
@@ -77,7 +77,7 @@ fn the_user_view_drops_std_frames() {
     main;fib;fib 1
     ");
     let all = text(&stream, FoldedOptions::default());
-    assert!(all.contains("Std.List.length.go 2\n"), "{all}");
+    assert!(all.contains("std.List.length.go 2\n"), "{all}");
 }
 
 /// `--user`は、最も内側のフレームを落とすとき、その呼び出し点の葉も落とす。最も内側が利用者のフレームなら、
@@ -105,7 +105,7 @@ fn the_user_view_keeps_a_leaf_only_with_its_frame() {
         .expect("a std function enters the runtime");
     let std_enters = address + u64::from(range.end);
     let calls_length = ret("entry$main", |point| {
-        point.role == Role::Call && super::report::innermost_is(point, "Std.List.length")
+        point.role == Role::Call && super::report::innermost_is(point, "std.List.length")
     });
     assert_ne!(symbol, "eml_x_Println");
     let mut stream = stream();
@@ -144,9 +144,9 @@ fn the_specials_are_one_frame_lines_that_sum_to_the_run_time() {
     [untrusted] 3
     [worker] 2
     entry$main;main 6
-    entry$main;main;Std.List.length;Std.List.length.go 2
     entry$main;main;eml_x_Println [Row] 2
     entry$main;main;fib;fib 1
+    entry$main;main;std.List.length;std.List.length.go 2
     ");
     let total: u64 = folded
         .lines()

@@ -1372,7 +1372,7 @@ mod link {
         );
     }
 
-    /// 対照。`Std.Tls`を使うプログラムには`rustls`の記号があり、その通知はhello-worldのものと違う。
+    /// 対照。`std.Tls`を使うプログラムには`rustls`の記号があり、その通知はhello-worldのものと違う。
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
     fn positive_control() {
@@ -1389,7 +1389,7 @@ mod link {
     }
 
     /// 診断のないプログラムの`eml build`は、どの対象でも標準エラーに何も書かない。リンカの警告も、利用者には
-    /// 直せないので出してはならない。hello-world、`Std.Tls`を使う`tls_client`、`gui`のプロファイルの`counter.em`で
+    /// 直せないので出してはならない。hello-world、`std.Tls`を使う`tls_client`、`gui`のプロファイルの`counter.em`で
     /// 確かめる。
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
@@ -1567,7 +1567,7 @@ mod link {
         }
     }
 
-    /// hello-worldの読み込む大きさは、対象ごとの上限`LOADED_LIMIT`を超えない。`Std.Tls`を使うプログラムより小さい。
+    /// hello-worldの読み込む大きさは、対象ごとの上限`LOADED_LIMIT`を超えない。`std.Tls`を使うプログラムより小さい。
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
     fn size() {
@@ -1818,7 +1818,7 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("kinds", 22, 22, 0),
     ("linearity", 16, 16, 0),
     ("lists", 7, 7, 0),
-    ("modules", 16, 16, 0),
+    ("modules", 15, 15, 0),
     ("panic", 16, 16, 0),
     ("par", 30, 30, 0),
     ("patterns", 18, 18, 0),

@@ -122,6 +122,7 @@ ast_node! {
     Name => NAME,
     NameRef => NAME_REF,
     Path => PATH,
+    Package => PACKAGE,
     Signature => SIGNATURE,
     Equation => EQUATION,
     DataItem => DATA_ITEM,
@@ -595,7 +596,13 @@ accessors! {
         type_keyword: (TYPE_KW),
     }
 
+    Package {
+        name_ref: NameRef,
+    }
+
     ImportItem {
+        /// `import std.Fs` の `std.`。
+        package: Package,
         path: Path,
         /// `as X` の `X`。
         alias: Name,

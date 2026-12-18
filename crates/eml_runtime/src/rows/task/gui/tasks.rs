@@ -1,4 +1,4 @@
-//! `Std.Gui`のゲートの行のエントリと`Gate`を、代役の`Door`のrunで呼ぶテスト (docs/spec/native.mdの「タスク」)。
+//! `std.Gui`のゲートの行のエントリと`Gate`を、代役の`Door`のrunで呼ぶテスト (docs/spec/native.mdの「タスク」)。
 //! toolkitのスロットはメインのスレッドのGUIの`Park`にだけあり、代役のrunはそれを持たないので、期待する値は
 //! `eml_runtime`のfeature `gui`のあるなしに依らない。`eml_enter`を通るので、Miriでは流さない
 //! (docs/implementation/testing.mdの「`eml_runtime`の検証」)。

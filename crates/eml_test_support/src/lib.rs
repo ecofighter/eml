@@ -109,7 +109,8 @@ pub const ENTRY_PATH: &str = "test.em";
 #[cfg(feature = "hir")]
 #[derive(Clone, Copy)]
 pub struct Sources<'a> {
-    std: Option<&'a [(&'a str, &'a str)]>,
+    /// 差し替えた`core`と`std`の木。
+    builtins: Option<[&'a [(&'a str, &'a str)]; 2]>,
     entry: &'a str,
     modules: &'a [(&'a str, &'a str)],
 }
@@ -132,19 +133,23 @@ impl<'a> From<&'a String> for Sources<'a> {
 #[cfg(feature = "hir")]
 pub fn with_modules<'a>(entry: &'a str, modules: &'a [(&'a str, &'a str)]) -> Sources<'a> {
     Sources {
-        std: None,
+        builtins: None,
         entry,
         modules,
     }
 }
 
-/// 標準ライブラリを `(ファイル名, 本文)` の並びに差し替える。標準ライブラリの中の item の扱いを確かめるテストのため。
-/// 並びは `Prelude.em` と、本物の `Fs.em` (または同じ extern の宣言を持つもの) を含める。extern の索引が両方を引くので、
-/// 足りないと panic する。
+/// 標準ライブラリの2つの木`core`と`std`を、それぞれ`(ファイル名, 本文)`の並びに差し替える。標準ライブラリの中のitemの
+/// 扱いを確かめるテストのため。どちらの並びも`Prelude.em`を含める。externの索引が2つのPreludeの行を引くので、足りないと
+/// panicする。
 #[cfg(feature = "hir")]
-pub fn with_std<'a>(std: &'a [(&'a str, &'a str)], entry: &'a str) -> Sources<'a> {
+pub fn with_std<'a>(
+    core: &'a [(&'a str, &'a str)],
+    std: &'a [(&'a str, &'a str)],
+    entry: &'a str,
+) -> Sources<'a> {
     Sources {
-        std: Some(std),
+        builtins: Some([core, std]),
         entry,
         modules: &[],
     }
@@ -154,9 +159,11 @@ pub fn with_std<'a>(std: &'a [(&'a str, &'a str)], entry: &'a str) -> Sources<'a
 impl Sources<'_> {
     pub fn session(self) -> Session {
         let source = eml_hir::MemorySource(self.modules);
-        match self.std {
+        match self.builtins {
             // SAFETY: P5: テストが差し替える標準ライブラリは、表の型を宣言する
-            Some(std) => unsafe { Session::load_with_std(std, ENTRY_PATH, self.entry, &source) },
+            Some([core, std]) => unsafe {
+                Session::load_with_std(core, std, ENTRY_PATH, self.entry, &source)
+            },
             None => Session::load(ENTRY_PATH, self.entry, &source),
         }
     }

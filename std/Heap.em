@@ -1,4 +1,4 @@
--- 領域の中のセル (docs/spec/stdlib.mdの「`Std.Heap`」)。`run_heap`の規則はdocs/spec/types.mdの「`run_heap`の適用」にある。
+-- 領域の中のセル (docs/spec/stdlib.mdの「`std.Heap`」)。`run_heap`の規則はdocs/spec/types.mdの「`run_heap`の適用」にある。
 -- 領域、生の操作、externは実行系とのABIなので、形を変えるときは実行系も合わせて変える
 
 -- 領域の1つのslotの番地。`a`によらず`Unr`で、これを読む行はどれも`a`を`Unr`に固定する

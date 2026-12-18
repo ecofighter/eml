@@ -35,8 +35,8 @@ fn print_pair(t.0: obj) -> unit {
   dup a.1
   dup b.2
   decref t.0
-  let u.3: unit = extern Prelude.println(a.1)
-  let u.4: unit = extern Prelude.println(b.2)
+  let u.3: unit = extern std.Prelude.println(a.1)
+  let u.4: unit = extern std.Prelude.println(b.2)
   return u.4
 }
 ";
@@ -51,7 +51,7 @@ fn par_program(main: &str) -> Trusted {
 /// 根0に文字列を置く`stash`と、根0を読む`peek`を持つソース。どちらも再帰するので、最適化がインライン化しない。
 /// `with_roots`が、下ろしたLIRの2つの関数を根の命令に書き換える。
 const MARKERS: &str = "\
-import Async
+import std.Async
 stash : Int -> String -> <Panic> Unit
 stash n s = if n == 0 then () else stash (n - 1) s
 peek : Int -> <Panic> String
@@ -152,7 +152,7 @@ fn par_children_read_a_root_of_their_worker() {
     let program = par_program(
         "\
 fn main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(56)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(56)
   let u.1: unit = prim root_set[0](s.0)
   let t.2: obj = par (,) #0(&read0, &read0)
   tail call print_pair(t.2)
@@ -208,11 +208,11 @@ fn a_root_set_after_the_first_fork_is_marked_at_the_next() {
     let program = par_program(
         "\
 fn main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(5)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(5)
   let u.1: unit = prim root_set[0](s.0)
   let t.2: obj = par (,) #0(&read0, &read0)
   let u.3: unit = call print_pair(t.2)
-  let s.4: obj = extern \"Prelude.Show Int.show\"(6)
+  let s.4: obj = extern \"core.Prelude.Show Int.show\"(6)
   let u.5: unit = prim root_set[1](s.4)
   let t.6: obj = par (,) #0(&read0, &read1)
   tail call print_pair(t.6)
@@ -232,11 +232,11 @@ fn a_root_set_below_the_count_is_marked_again() {
     let program = par_program(
         "\
 fn main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(6)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(6)
   let u.1: unit = prim root_set[1](s.0)
   let t.2: obj = par (,) #0(&read1, &read1)
   let u.3: unit = call print_pair(t.2)
-  let s.4: obj = extern \"Prelude.Show Int.show\"(5)
+  let s.4: obj = extern \"core.Prelude.Show Int.show\"(5)
   let u.5: unit = prim root_set[0](s.4)
   let t.6: obj = par (,) #0(&read1, &read0)
   tail call print_pair(t.6)
@@ -257,7 +257,7 @@ fn two_workers_read_a_root_or_report_root_misuse() {
     let program = par_program(
         "\
 fn main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(56)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(56)
   let u.1: unit = prim root_set[0](s.0)
   let t.2: obj = par (,) #0(&read0, &read0)
   tail call print_pair(t.2)

@@ -1,8 +1,8 @@
 -- spread.em と同じ仕事を `par` で分ける。k 個の fib m を、2つに分けることを繰り返して並べる。出力は spread.em と同じ
 -- 引数: k m
-import Std.Par
-import Env
-import String
+import std.Par
+import std.Env
+import std.String
 
 fib : Int -> <Panic> Int
 fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)

@@ -5,12 +5,12 @@
 --          accum なら1つの buffer に足し続ける
 --   port: 0 なら同じ run の中で送り手と読み手を動かす。正なら送り手だけになり 127.0.0.1:port へ送る。負なら読み手だけになり
 --         127.0.0.1:(-port) へ接続して EOF まで読む
-import Async (Async)
-import Async
-import Bytes
-import Net
-import Env
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.Env
+import std.String
 
 drain_fresh : Int -> Net.TcpStream -> <IO, Panic, Async> Int
 drain_fresh total s =

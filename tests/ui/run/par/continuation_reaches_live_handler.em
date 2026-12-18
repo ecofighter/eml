@@ -2,7 +2,7 @@
 -- 継続が捕まえた evidence から、親で走っている evidence に `share` が届かないことを確かめる
 -- (docs/spec/object-model.md の「evidence の3つの物体」)。handle の本体は `pick` で選ぶ閉包にして、
 -- handler の特殊化で handle が消えないようにする。
-import Std.Par
+import std.Par
 
 data R =
   | Done Int

@@ -1,5 +1,5 @@
 -- E2024: 地点を囲むローカルの再帰関数は、前の回の領域のセル`prev`を次の回へ渡す。再帰はどの回も同じ地点の`h1`に入る
-import Heap (run_heap, new, get)
+import std.Heap (run_heap, new, get)
 
 main : Unit -> <IO, Panic> Unit
 main () =

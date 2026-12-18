@@ -1,6 +1,6 @@
 -- E2026: `Ref`が操作の型変数を通って`run_heap`の外へ出る。外の節が状態に入れると、同じ地点の次の適用が、前の
 -- 適用の終わった領域の`Ref`を受け取る
-import Heap (run_heap, new, get)
+import std.Heap (run_heap, new, get)
 
 effect X where
   xchg : a -> Option a

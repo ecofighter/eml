@@ -1,7 +1,7 @@
 -- `Lex`のテスト。tokenを`<種類> <文字> <行>:<列>`の1行にして比べる。列は`Tok`のとおり0から数える
-import Std.Test
-import Std.Array
-import Std.List
+import std.Test
+import std.Array
+import std.List
 import Syntax (Tok(..), Diag(..), kind_name)
 import Lex (lex)
 

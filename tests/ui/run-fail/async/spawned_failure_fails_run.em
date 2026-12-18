@@ -1,6 +1,6 @@
--- 待たない子のIOの失敗はスコープで起こし直り、本体の値は捨てる (docs/spec/stdlib.mdの「`Std.Async`」)。
-import Async (Async)
-import FileIn
+-- 待たない子のIOの失敗はスコープで起こし直り、本体の値は捨てる (docs/spec/stdlib.mdの「`std.Async`」)。
+import std.Async (Async)
+import std.FileIn
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

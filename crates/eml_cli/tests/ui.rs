@@ -1012,7 +1012,7 @@ fn run_counts() {
 /// runは入れ替えず、数えない (docs/spec/scheduler.mdの「workerのループ」)。
 #[test]
 fn a_seed_reorders_two_ready_tasks() {
-    let source = "import Async (Async)\n\nmain : Unit -> <IO, Panic, Async> Unit\nmain () =\n  let a = Async.start (fn () -> println \"a\")\n  let b = Async.start (fn () -> println \"b\")\n  Async.await a\n  Async.await b\n";
+    let source = "import std.Async (Async)\n\nmain : Unit -> <IO, Panic, Async> Unit\nmain () =\n  let a = Async.start (fn () -> println \"a\")\n  let b = Async.start (fn () -> println \"b\")\n  Async.await a\n  Async.await b\n";
     let session = Session::load(
         "run/async/two_ready.em",
         source,
@@ -1444,7 +1444,7 @@ fn the_workers_mark_needs_a_reason() {
 #[test]
 #[should_panic(expected = "placed no task on another worker")]
 fn an_async_file_that_places_no_task_fails() {
-    let source = "import Async\n\nmain : Unit -> <IO, Panic, Async.Async> Unit\nmain () = println (show (Async.scope (fn _ -> 1)))\n";
+    let source = "import std.Async\n\nmain : Unit -> <IO, Panic, Async.Async> Unit\nmain () = println (show (Async.scope (fn _ -> 1)))\n";
     let session = Session::load("run/async/short.em", source, &eml_cli::MemorySource(&[]));
     let program = session.compile().program.expect("the program compiles");
     let root = ui_root().join("run/async");

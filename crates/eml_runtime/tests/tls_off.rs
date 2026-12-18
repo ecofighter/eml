@@ -1,7 +1,7 @@
-//! `tls`を外した`eml_runtime`。`Std.Tls`の接続は`NotAvailable`を投げる (docs/spec/stdlib.mdの「`Std.Tls`」)。
+//! `tls`を外した`eml_runtime`。`std.Tls`の接続は`NotAvailable`を投げる (docs/spec/stdlib.mdの「`std.Tls`」)。
 
-const SRC: &str = "import Async
-import Tls
+const SRC: &str = "import std.Async
+import std.Tls
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =

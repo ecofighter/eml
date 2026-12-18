@@ -1,6 +1,6 @@
 -- `multi` の節が `k 1 + k 2` と2回再開する。2回目の再開は操作が戻った後に `FileIn` を開き、同じ handler の
 -- `never` の操作で中断する。着地の印の所で止まり、`FileIn` は閉じる。
-import FileIn
+import std.FileIn
 
 effect Pick where
   multi pick : Unit -> Int

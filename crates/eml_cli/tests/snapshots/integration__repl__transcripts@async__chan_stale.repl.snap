@@ -3,8 +3,8 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/async/chan_stale.repl
 ---
-> import Async
-> import Chan
+> import std.Async
+> import std.Chan
 > let c : Chan.Chan Int = Chan.new 1
 > println (show (Chan.try_send 1 c))
 Refused 1

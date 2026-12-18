@@ -1,10 +1,10 @@
 -- `Content-Length` も `Transfer-Encoding` もない応答は、EOF までを本文にする。server は本文を2回に分けて書く
--- (docs/spec/stdlib.md の「`Std.Http`」)
-import Async (Async)
-import Async
-import Net
-import String
-import Http
+-- (docs/spec/stdlib.md の「`std.Http`」)
+import std.Async (Async)
+import std.Async
+import std.Net
+import std.String
+import std.Http
 
 skip_request : Net.TcpStream -> <IO, Panic, Async> Net.TcpStream
 skip_request s =

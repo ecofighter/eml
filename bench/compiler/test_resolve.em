@@ -1,8 +1,8 @@
 -- `Resolve`のテスト。誤りは診断の文で比べ、解決した関数は局所を`#k`と書いた1行の文で比べる
-import Std.Test
-import Std.Array
-import Std.List
-import Std.String
+import std.Test
+import std.Array
+import std.List
+import std.String
 import Syntax (Diag(..), Item)
 import Core (Ty(..), RPat(..), RExpr(..), RDecl(..))
 import Lex (lex)

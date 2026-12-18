@@ -1,8 +1,8 @@
 -- `race f g` は2つの本体をタスクで競わせ、先に値を返した側を `Left` か `Right` で返し、もう一方を取り消して終わる
 -- まで待つ。負けた側の `Lin` の値は巻き戻しが落とし、取り消しを捕まえて値を返した側も勝たない
 -- (docs/spec/stdlib.md の「時間」)。`shield` の中の `race` には外の取り消しが届かない。
-import Async (Async)
-import MutArray
+import std.Async (Async)
+import std.MutArray
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

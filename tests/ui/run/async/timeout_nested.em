@@ -1,6 +1,6 @@
 -- 期限は本体が始めたタスクにも届く。`timeout` は、本体の入れ子のスコープのタスクと本体が始めたタスクがすべて
 -- 終わってから戻り、親のない子を残さない (docs/spec/stdlib.md の「時間」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

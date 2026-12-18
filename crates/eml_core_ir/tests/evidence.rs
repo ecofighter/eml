@@ -20,13 +20,13 @@ fn evidence_text(text: &str) -> String {
 
 #[test]
 fn a_function_that_does_not_yield_is_unchanged() {
-    let text = "fn g() -> int {\n  return 1\n}\nfn f() -> int {\n  let x.0: int = call g()\n  let y.1: int = extern \"Prelude.Num Int.+\"(x.0, 1)\n  return y.1\n}\n";
+    let text = "fn g() -> int {\n  return 1\n}\nfn f() -> int {\n  let x.0: int = call g()\n  let y.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 1)\n  return y.1\n}\n";
     assert_eq!(evidence_text(text), pretty(&parse(text).unwrap()));
 }
 
 #[test]
 fn a_yield_point_continues_in_a_continuation_function() {
-    let text = "yields fn g() -> int {\n  return 1\n}\nyields fn f(a.0: int) -> int {\n  let x.1: int = call g()\n  let y.2: int = extern \"Prelude.Num Int.+\"(x.1, a.0)\n  return y.2\n}\n";
+    let text = "yields fn g() -> int {\n  return 1\n}\nyields fn f(a.0: int) -> int {\n  let x.1: int = call g()\n  let y.2: int = extern \"core.Prelude.Num Int.+\"(x.1, a.0)\n  return y.2\n}\n";
     let shown = evidence_text(text);
     insta::assert_snapshot!(function(&shown, "f"), @"
     yields fn f(a.0: int) -> int {
@@ -40,13 +40,13 @@ fn a_yield_point_continues_in_a_continuation_function() {
       let u.7: unit = prim yield_cont_set(k.6)
       return 0
     b2:
-      let y.2: int = extern \"Prelude.Num Int.+\"(x.1, a.0)
+      let y.2: int = extern \"core.Prelude.Num Int.+\"(x.1, a.0)
       return y.2
     }
     ");
     insta::assert_snapshot!(function(&shown, "f$k0"), @r#"
     internal yields uniform from 1 fn f$k0(a.0: int, x.1: int) -> int {
-      let y.2: int = extern "Prelude.Num Int.+"(x.1, a.0)
+      let y.2: int = extern "core.Prelude.Num Int.+"(x.1, a.0)
       return y.2
     }
     "#);
@@ -85,7 +85,7 @@ yields fn g(n.0: int) -> int {
 yields fn f(a.0: int) -> int {
   let x.1: int = call g(a.0)
   let y.2: int = call g(x.1)
-  let z.3: int = extern \"Prelude.Num Int.+\"(y.2, a.0)
+  let z.3: int = extern \"core.Prelude.Num Int.+\"(y.2, a.0)
   return z.3
 }
 ";
@@ -112,7 +112,7 @@ yields fn f(a.0: int) -> int {
       let u.13: unit = prim yield_cont_set(k.12)
       return 0
     b4:
-      let z.3: int = extern \"Prelude.Num Int.+\"(y.2, a.0)
+      let z.3: int = extern \"core.Prelude.Num Int.+\"(y.2, a.0)
       return z.3
     }
     ");
@@ -134,7 +134,7 @@ yields fn f(a.0: int) -> int {
     ");
     insta::assert_snapshot!(function(&shown, "f$k1"), @r#"
     internal yields uniform from 1 fn f$k1(a.0: int, y.1: int) -> int {
-      let z.2: int = extern "Prelude.Num Int.+"(y.1, a.0)
+      let z.2: int = extern "core.Prelude.Num Int.+"(y.1, a.0)
       return z.2
     }
     "#);
@@ -160,7 +160,7 @@ b3:
   return a.1
 b4:
   let y.4: int = call g(v.3)
-  let z.5: int = extern \"Prelude.Num Int.+\"(y.4, x.2)
+  let z.5: int = extern \"core.Prelude.Num Int.+\"(y.4, x.2)
   return z.5
 }
 ";
@@ -191,7 +191,7 @@ b4:
     ");
     insta::assert_snapshot!(function(&shown, "f$k1"), @r#"
     internal yields uniform from 1 fn f$k1(x.0: int, y.1: int) -> int {
-      let z.2: int = extern "Prelude.Num Int.+"(y.1, x.0)
+      let z.2: int = extern "core.Prelude.Num Int.+"(y.1, x.0)
       return z.2
     }
     "#);
@@ -209,12 +209,12 @@ yields fn f(a.0: int) -> int {
   let x.1: int = call g()
   switch a.0 { 0 -> b1, _ -> b2 }
 b1:
-  let p.2: int = extern \"Prelude.Num Int.+\"(x.1, 1)
+  let p.2: int = extern \"core.Prelude.Num Int.+\"(x.1, 1)
   jump b3(p.2)
 b2:
   jump b3(x.1)
 b3(v.3: int):
-  let w.4: int = extern \"Prelude.Num Int.+\"(v.3, a.0)
+  let w.4: int = extern \"core.Prelude.Num Int.+\"(v.3, a.0)
   return w.4
 }
 ";
@@ -233,12 +233,12 @@ b3(v.3: int):
     b2:
       switch a.0 { 0 -> b3, _ -> b4 }
     b3:
-      let p.2: int = extern \"Prelude.Num Int.+\"(x.1, 1)
+      let p.2: int = extern \"core.Prelude.Num Int.+\"(x.1, 1)
       jump b5(p.2)
     b4:
       jump b5(x.1)
     b5(v.3: int):
-      let w.4: int = extern \"Prelude.Num Int.+\"(v.3, a.0)
+      let w.4: int = extern \"core.Prelude.Num Int.+\"(v.3, a.0)
       return w.4
     }
     ");
@@ -246,7 +246,7 @@ b3(v.3: int):
     internal yields uniform from 1 fn f$k0(a.0: int, x.1: int) -> int {
       switch a.0 { 0 -> b1, _ -> b2 }
     b1:
-      let p.2: int = extern "Prelude.Num Int.+"(x.1, 1)
+      let p.2: int = extern "core.Prelude.Num Int.+"(x.1, 1)
       let r.3: int = call f$j3(a.0, p.2)
       return r.3
     b2:
@@ -256,7 +256,7 @@ b3(v.3: int):
     "#);
     insta::assert_snapshot!(function(&shown, "f$j3"), @r#"
     yields uniform from 2 fn f$j3(a.0: int, v.1: int) -> int {
-      let w.2: int = extern "Prelude.Num Int.+"(v.1, a.0)
+      let w.2: int = extern "core.Prelude.Num Int.+"(v.1, a.0)
       return w.2
     }
     "#);
@@ -278,7 +278,7 @@ b2:
   jump b3(a.0)
 b3(v.2: int):
   let w.3: int = call g(v.2)
-  let z.4: int = extern \"Prelude.Num Int.+\"(w.3, x.1)
+  let z.4: int = extern \"core.Prelude.Num Int.+\"(w.3, x.1)
   return z.4
 }
 ";
@@ -312,7 +312,7 @@ b3(v.2: int):
     ");
     insta::assert_snapshot!(function(&shown, "f$k1"), @r#"
     internal yields uniform from 1 fn f$k1(x.0: int, w.1: int) -> int {
-      let z.2: int = extern "Prelude.Num Int.+"(w.1, x.0)
+      let z.2: int = extern "core.Prelude.Num Int.+"(w.1, x.0)
       return z.2
     }
     "#);
@@ -515,12 +515,12 @@ yields fn g() -> int {
 }
 yields fn f() -> int {
   let x.0: int = call g()
-  let y.1: int = extern \"Prelude.Num Int.+\"(x.0, 1)
+  let y.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 1)
   return y.1
 }
 yields fn h() -> int {
   let x.0: int = call g()
-  let y.1: int = extern \"Prelude.Num Int.+\"(x.0, 2)
+  let y.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 2)
   return y.1
 }
 ";
@@ -637,8 +637,8 @@ fn a_handle_installs_evidence_and_calls_prompt() {
       let u.10: unit = prim evv_set(w.9)
       let x.11: tobj poly = yields apply c.3(()) prompt ev.8
       let t.4: int = call prompt$(ev.8, &main$handle0$return, x.11)
-      let t.5: obj = extern "Prelude.Show Int.show"(t.4)
-      let t.6: unit = extern Prelude.println(t.5)
+      let t.5: obj = extern "core.Prelude.Show Int.show"(t.4)
+      let t.6: unit = extern std.Prelude.println(t.5)
       return t.6
     }
     "#);
@@ -665,8 +665,8 @@ fn a_handle_becomes_one_evidence_instruction() {
       let u.13: unit = prim evv_set(w.12)
       let x.14: tobj poly = yields apply c.5(()) prompt ev.11
       let t.7: int = call prompt$(ev.11, &main$handle0$return, x.14)
-      let t.8: obj = extern "Prelude.Show Int.show"(t.7)
-      let t.9: unit = extern Prelude.println(t.8)
+      let t.8: obj = extern "core.Prelude.Show Int.show"(t.7)
+      let t.9: unit = extern std.Prelude.println(t.8)
       return t.9
     }
     "#);
@@ -717,7 +717,7 @@ fn a_resume_becomes_an_apply() {
     insta::assert_snapshot!(function(&shown, "main$handle0$ask"), @r#"
     internal uniform from 0 fn main$handle0$ask(p.0: unit, k.1: tobj lin, p.2: unit) -> int {
       let t.3: int = apply k.1(10, ())
-      let t.4: int = extern "Prelude.Num Int.*"(t.3, 2)
+      let t.4: int = extern "core.Prelude.Num Int.*"(t.3, 2)
       return t.4
     }
     "#);
@@ -779,7 +779,7 @@ fn a_perform_looks_up_evidence_and_calls_its_clause() {
       let u.6: unit = prim yield_cont_set(k.5)
       return 0
     b2:
-      let t.2: int = extern "Prelude.Num Int.+"(t.1, 1)
+      let t.2: int = extern "core.Prelude.Num Int.+"(t.1, 1)
       return t.2
     }
     "#);
@@ -843,15 +843,15 @@ fn a_masked_call_restores_the_evidence_list_and_wraps_the_continuation() {
       return d.21
     b4:
       let u.8: unit = prim evv_set(w.5)
-      let t.3: obj = extern "Prelude.Show Int.show"(t.1)
-      let t.4: obj = extern Prelude.++(t.2, t.3)
+      let t.3: obj = extern "core.Prelude.Show Int.show"(t.1)
+      let t.4: obj = extern core.Prelude.++(t.2, t.3)
       return t.4
     }
     "#);
     insta::assert_snapshot!(function(&shown, &format!("{run}$k1")), @r#"
     internal yields uniform from 1 fn "run<e>$k1"(t.0: int, t.1: obj) -> obj {
-      let t.2: obj = extern "Prelude.Show Int.show"(t.0)
-      let t.3: obj = extern Prelude.++(t.1, t.2)
+      let t.2: obj = extern "core.Prelude.Show Int.show"(t.0)
+      let t.3: obj = extern core.Prelude.++(t.1, t.2)
       return t.3
     }
     "#);
@@ -890,7 +890,7 @@ fn a_masked_call_in_a_continuation_restores_the_evidence_list_before_it_continue
     "#);
     insta::assert_snapshot!(function(&shown, &format!("{run}$k1")), @r#"
     internal yields uniform from 1 fn "run<e>$k1"(t.0: obj, t.1: obj) -> obj {
-      let t.2: obj = extern Prelude.++(t.0, t.1)
+      let t.2: obj = extern core.Prelude.++(t.0, t.1)
       return t.2
     }
     "#);
@@ -915,7 +915,7 @@ fn a_resume_in_a_yielding_function_becomes_a_yielding_apply() {
       let u.8: unit = prim yield_cont_set(k.7)
       return 0
     b2:
-      let t.4: int = extern "Prelude.Num Int.*"(t.3, 2)
+      let t.4: int = extern "core.Prelude.Num Int.*"(t.3, 2)
       return t.4
     }
     "#);
@@ -933,7 +933,7 @@ fn a_pure_instance_of_a_row_polymorphic_function_has_no_yield_check() {
     fn twice(f.0: tobj) -> int {
       let t.1: int = apply f.0(())
       let t.2: int = apply f.0(())
-      let t.3: int = extern \"Prelude.Num Int.+\"(t.1, t.2)
+      let t.3: int = extern \"core.Prelude.Num Int.+\"(t.1, t.2)
       return t.3
     }
     ");
@@ -959,7 +959,7 @@ fn a_pure_instance_of_a_row_polymorphic_function_has_no_yield_check() {
       let u.13: unit = prim yield_cont_set(k.12)
       return 0
     b4:
-      let t.3: int = extern "Prelude.Num Int.+"(t.1, t.2)
+      let t.3: int = extern "core.Prelude.Num Int.+"(t.1, t.2)
       return t.3
     }
     "#);
@@ -988,7 +988,7 @@ fn closures_ep_builds_take_the_join_of_their_captures() {
     // 操作の引数の `FileIn` を捕まえて `lin` になる
     // (docs/spec/core-ir.md の「EP が足す変数の印」)
     let text = format!(
-        "import FileIn\neffect Ask where\n  ask : Unit -> Int\n\neffect Sink where\n  put : FileIn.FileIn -> Unit\n\nuse_it : FileIn.FileIn -> <Ask, IO> Unit\nuse_it f =\n  let n = ask ()\n  FileIn.close f\n  println (show n)\n\ncount : Int -> <Ask, Panic> Int\ncount m =\n  let n = ask ()\n  n + m\n\n{HIDE}main : Unit -> <IO, Panic> Unit\nmain () =\n  let Box u = hide 0 use_it\n  let Box c = hide 0 count\n  handle u (FileIn.open \"input.txt\") with\n    | ctl ask () k -> k 1\n  let r = handle c 1 with\n    | ctl ask () k -> k 2\n  println (show r)\n  let Box p = hide 0 put\n  handle p (FileIn.open \"input.txt\") with\n    | ctl put f k ->\n      FileIn.close f\n      let u = k ()\n      println \"resumed\"\n      u"
+        "import std.FileIn\neffect Ask where\n  ask : Unit -> Int\n\neffect Sink where\n  put : FileIn.FileIn -> Unit\n\nuse_it : FileIn.FileIn -> <Ask, IO> Unit\nuse_it f =\n  let n = ask ()\n  FileIn.close f\n  println (show n)\n\ncount : Int -> <Ask, Panic> Int\ncount m =\n  let n = ask ()\n  n + m\n\n{HIDE}main : Unit -> <IO, Panic> Unit\nmain () =\n  let Box u = hide 0 use_it\n  let Box c = hide 0 count\n  handle u (FileIn.open \"input.txt\") with\n    | ctl ask () k -> k 1\n  let r = handle c 1 with\n    | ctl ask () k -> k 2\n  println (show r)\n  let Box p = hide 0 put\n  handle p (FileIn.open \"input.txt\") with\n    | ctl put f k ->\n      FileIn.close f\n      let u = k ()\n      println \"resumed\"\n      u"
     );
     let shown = core_text(&text, Pass::Evidence);
     let use_it = function(&shown, "use_it");
@@ -1098,7 +1098,7 @@ fn an_io_extern_is_not_a_yield_point() {
     insta::assert_snapshot!(function(&shown, "f"), @r#"
     yields fn f(p.0: unit) -> int {
       let s.1: obj = const "a"
-      let t.2: unit = extern Prelude.println(s.1)
+      let t.2: unit = extern std.Prelude.println(s.1)
       let t.3: int = clause Ask.ask(())
       let y.5: int = prim yielding()
       switch y.5 { 0 -> b2, _ -> b1 }
@@ -1108,7 +1108,7 @@ fn an_io_extern_is_not_a_yield_point() {
       let u.8: unit = prim yield_cont_set(k.7)
       return 0
     b2:
-      let t.4: int = extern "Prelude.Num Int.+"(t.3, 1)
+      let t.4: int = extern "core.Prelude.Num Int.+"(t.3, 1)
       return t.4
     }
     "#);
@@ -1136,7 +1136,7 @@ fn a_never_clause_call_is_not_a_yield_point() {
       let u.9: unit = prim yield_cont_set(k.8)
       return 0
     b2:
-      let t.4: int = extern "Prelude.Num Int.+"(t.2, t.3)
+      let t.4: int = extern "core.Prelude.Num Int.+"(t.2, t.3)
       return t.4
     }
     "#);
@@ -1159,7 +1159,7 @@ fn a_never_entry_does_not_yield() {
 fn an_extern_wrapper_does_not_yield() {
     // 包む関数は小さいので、特殊化した複製に展開されて消える。データを通して渡し、包む関数を値として残す
     let text = format!(
-        "import FileIn\nimport List\n{HIDE}main : Unit -> <IO, Panic> Unit\nmain () =\n  let Box close = hide 0 FileIn.close\n  let Box open = hide 0 FileIn.open\n  match try_io (fn () -> List.each close (List.map open [\"a.txt\"])) with\n    | Ok () -> println \"ok\"\n    | Err e -> println \"\\{{e}}\""
+        "import std.FileIn\nimport std.List\n{HIDE}main : Unit -> <IO, Panic> Unit\nmain () =\n  let Box close = hide 0 FileIn.close\n  let Box open = hide 0 FileIn.open\n  match try_io (fn () -> List.each close (List.map open [\"a.txt\"])) with\n    | Ok () -> println \"ok\"\n    | Err e -> println \"\\{{e}}\""
     );
     let shown = core_text(&text, Pass::Evidence);
     let wrappers: Vec<&str> = shown
@@ -1169,8 +1169,8 @@ fn an_extern_wrapper_does_not_yield() {
     insta::assert_snapshot!(wrappers.join("\n"), @r#"
     internal fn main$extern0(p.0: obj lin) -> unit {
     internal fn main$extern1(p.0: obj) -> obj lin {
-    fn "hide@[Std.FileIn.FileIn -> <IO> Unit]{1=main$extern0}"(n.0: int) -> Box{tobj} {
-    fn "hide@[String -> <IO> Std.FileIn.FileIn]{1=main$extern1}"(n.0: int) -> Box{tobj} {
+    fn "hide@[std.FileIn.FileIn -> <IO> Unit]{1=main$extern0}"(n.0: int) -> Box{tobj} {
+    fn "hide@[String -> <IO> std.FileIn.FileIn]{1=main$extern1}"(n.0: int) -> Box{tobj} {
     "#);
 }
 
@@ -1189,7 +1189,7 @@ fn a_masked_call_in_a_non_yielding_function_has_no_slow_path() {
       let u.5: unit = prim evv_set(w.4)
       let t.1: int = apply cb.0(())
       let u.6: unit = prim evv_set(w.3)
-      let t.2: int = extern "Prelude.Num Int.+"(t.1, 1)
+      let t.2: int = extern "core.Prelude.Num Int.+"(t.1, 1)
       return t.2
     }
     "#);
@@ -1289,7 +1289,7 @@ fn a_fn_clause_that_prints_runs_in_place_under_the_outer_evv() {
       let u.11: unit = prim evv_set(o.8)
       let p.2: unit = prim ev_take_state(e.6)
       let s.3: obj = const "x"
-      let t.4: unit = extern Prelude.println(s.3)
+      let t.4: unit = extern std.Prelude.println(s.3)
       let u.9: unit = prim ev_set_state(e.6, ())
       let u.10: unit = prim evv_set(w.7)
       return 1
@@ -1331,8 +1331,8 @@ fn a_fn_clause_that_fails_runs_in_place() {
       let o.11: evv = prim ev_evv(e.9)
       let u.14: unit = prim evv_set(o.11)
       let p.3: unit = prim ev_take_state(e.9)
-      let t.4: enum = extern "Prelude.Eq Int.=="(n.0, 0)
-      switch t.4 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.4: enum = extern "core.Prelude.Eq Int.=="(n.0, 0)
+      switch t.4 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       jump b3(n.0)
     b2:

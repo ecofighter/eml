@@ -1,7 +1,7 @@
 -- 外の領域のセルは、rigidなrowの末尾を持つ補助`skip`を通せば、中の領域の中で読み書きできる。`skip`の中の`new`は
 -- 外の領域にセルを作るので、そのセルは中の領域が終わった後も外で読める。20個作って外の領域のchunkの境をまたぐ
 -- (docs/spec/types.mdの「`run_heap`の適用」)
-import Heap (Heap, Ref, run_heap, new, get, set)
+import std.Heap (Heap, Ref, run_heap, new, get, set)
 
 skip : (Unit -> <e> a) -> <Heap h | e> a
 skip cb = cb ()

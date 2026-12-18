@@ -133,7 +133,7 @@ fn reading_bytes_of_a_string_does_not_dup_per_byte() {
     // 引数を消費する行に戻ると、バイトの数だけ増えて落ちる (docs/spec/lir.md の「extern の借用」)
     let program = |n: usize| {
         format!(
-            "import Byte\nimport String\ngrow : Int -> String -> <Panic> String\n\
+            "import std.Byte\nimport std.String\ngrow : Int -> String -> <Panic> String\n\
              grow n acc = if n == 0 then acc else grow (n - 1) (acc ++ \"x\")\n\
              \n\
              sum_bytes : String -> Int -> Int -> Int -> <Panic> Int\n\
@@ -160,7 +160,7 @@ fn pushing_chars_to_a_unique_string_grows_it_in_place() {
     // `push` ごとの `dup` はない (docs/spec/object-model.md の「文字列の操作」)
     let program = |n: usize| {
         format!(
-            "import String\ngrow : Int -> String -> <Panic> String\n\
+            "import std.String\ngrow : Int -> String -> <Panic> String\n\
              grow n acc = if n == 0 then acc else grow (n - 1) (String.push '日' acc)\n\
              \n\
              main : Unit -> <IO, Panic> Unit\n\
@@ -179,7 +179,7 @@ fn pushing_chars_to_a_unique_string_grows_it_in_place() {
 /// `empty` から一意な左辺に `push` で n バイト足し、長さを出力するプログラム。
 fn pushed_bytes(n: usize) -> String {
     format!(
-        "import Bytes\ngrow : Int -> Bytes -> <Panic> Bytes\n\
+        "import std.Bytes\ngrow : Int -> Bytes -> <Panic> Bytes\n\
          grow n acc = if n == 0 then acc else grow (n - 1) (Bytes.push 65u8 acc)\n\
          \n\
          main : Unit -> <IO, Panic> Unit\n\
@@ -206,7 +206,7 @@ fn reading_bytes_does_not_dup_per_byte() {
     // (docs/spec/lir.md の「extern の借用」)
     let program = |n: usize| {
         format!(
-            "import Byte\nimport Bytes\ngrow : Int -> Bytes -> <Panic> Bytes\n\
+            "import std.Byte\nimport std.Bytes\ngrow : Int -> Bytes -> <Panic> Bytes\n\
              grow n acc = if n == 0 then acc else grow (n - 1) (Bytes.push 65u8 acc)\n\
              \n\
              sum_bytes : Bytes -> Int -> Int -> Int -> <Panic> Int\n\
@@ -226,7 +226,7 @@ fn reading_bytes_does_not_dup_per_byte() {
 /// `Bytes` を n 個作って `show` するプログラム。
 fn shown_bytes(n: usize) -> String {
     format!(
-        "import Bytes\ngrow : Int -> Bytes -> <Panic> Bytes\n\
+        "import std.Bytes\ngrow : Int -> Bytes -> <Panic> Bytes\n\
          grow n acc = if n == 0 then acc else grow (n - 1) (Bytes.push 7u8 acc)\n\
          \n\
          main : Unit -> <IO, Panic> Unit\n\
@@ -245,7 +245,7 @@ fn showing_bytes_does_not_dup_per_element() {
 /// `UnboxedArray.tabulate` で `Float` の要素を n 個作り、`get` で足した和を出力するプログラム。
 fn unboxed_sum(n: usize) -> String {
     format!(
-        "import Float\nimport UnboxedArray\n\
+        "import std.Float\nimport std.UnboxedArray\n\
          \n\
          sum_from : UnboxedArray Float -> Int -> Float -> <Panic> Float\n\
          sum_from a i acc = if i == UnboxedArray.length a then acc else sum_from a (i + 1) (acc + UnboxedArray.get a i)\n\
@@ -259,7 +259,7 @@ fn unboxed_sum(n: usize) -> String {
 
 #[test]
 fn unboxed_float_elements_are_not_boxed() {
-    // 要素は生の語なので、書くときも読むときも `Float` の箱を作らない (docs/spec/stdlib.md の「`Std.UnboxedArray`」)。
+    // 要素は生の語なので、書くときも読むときも `Float` の箱を作らない (docs/spec/stdlib.md の「`std.UnboxedArray`」)。
     // 高階の `tabulate` も、既知の閉包への特殊化で閉包の結果を箱に入れない (docs/spec/core-ir.md の「最適化」)。
     // 確保と箱を開ける回数は長さによらない
     let small = stats(&unboxed_sum(1000), "499500.0\n");
@@ -297,7 +297,7 @@ fn lines_text(n: usize) -> (String, usize) {
 /// 数を書かないのは、`Int.show` の写しを `string_bytes_copied` に混ぜないためである。
 fn bytes_line_loop(path: &str, trimmed: usize) -> String {
     format!(
-        "import Bytes\nimport FileIn\ngo : FileIn.FileIn -> Int -> <IO, Panic> (Int, FileIn.FileIn)\n\
+        "import std.Bytes\nimport std.FileIn\ngo : FileIn.FileIn -> Int -> <IO, Panic> (Int, FileIn.FileIn)\n\
          go f n =\n\
          \x20 match FileIn.read_line_bytes f with\n\
          \x20   | (None, f) -> (n, f)\n\
@@ -336,7 +336,7 @@ fn reading_and_trimming_bytes_lines_copies_the_input_once() {
 /// `Stdin.read_line_bytes` で標準入力の行を終わりまで読み、行の長さの和が `trimmed` なら `ok` を出すプログラム。
 fn stdin_bytes_line_loop(trimmed: usize) -> String {
     format!(
-        "import Bytes\nimport Stdin\ngo : Stdin.Stdin -> Int -> <IO, Panic> (Int, Stdin.Stdin)\n\
+        "import std.Bytes\nimport std.Stdin\ngo : Stdin.Stdin -> Int -> <IO, Panic> (Int, Stdin.Stdin)\n\
          go h n =\n\
          \x20 match Stdin.read_line_bytes h with\n\
          \x20   | (None, h) -> (n, h)\n\
@@ -374,7 +374,7 @@ fn a_stdout_write_loop_does_not_dup_the_handle() {
     // `rc_increments` は変わらない (docs/spec/lir.md の「extern の借用」)
     let increments = |n: usize| {
         let program = format!(
-            "import Stdout\ngo : Stdout.Stdout -> Int -> <IO, Panic> Stdout.Stdout\n\
+            "import std.Stdout\ngo : Stdout.Stdout -> Int -> <IO, Panic> Stdout.Stdout\n\
              go h n = if n == 0 then h else go (Stdout.write_line \"line\" h) (n - 1)\n\
              \n\
              main : Unit -> <IO, Panic> Unit\n\
@@ -398,7 +398,7 @@ fn decode_read(keep: bool) -> (String, u64) {
         format!("String.byte_length s == {n}")
     };
     let program = format!(
-        "import Bytes\nimport FileIn\nimport String\nmain : Unit -> <IO, Panic> Unit\n\
+        "import std.Bytes\nimport std.FileIn\nimport std.String\nmain : Unit -> <IO, Panic> Unit\n\
          main () =\n\
          \x20 let (b, f) = FileIn.read_all_bytes (FileIn.open \"{}\")\n\
          \x20 FileIn.close f\n\
@@ -425,7 +425,7 @@ fn converting_a_unique_string_to_bytes_copies_nothing() {
     // 数えず、共有の文字列とリテラルは写して 6 バイトを数える (docs/spec/object-model.md の「仕事の回数」)
     let copied = |body: &str| {
         let program = format!(
-            "import Bytes\nimport String\n\nmain : Unit -> <IO, Panic> Unit\n\
+            "import std.Bytes\nimport std.String\n\nmain : Unit -> <IO, Panic> Unit\n\
              main () =\n\
              \x20 let s = \"abc\" ++ \"def\"\n\
              {body}"
@@ -601,7 +601,7 @@ main () =
 fn unwinding_work_is_linear_in_depth() {
     let at = |depth: u64| {
         let text = format!(
-            "import Fail (Fail(..))
+            "import std.Fail (Fail(..))
 
 down : Int -> <Fail String, Panic> Int
 down n = if n == 0 then Fail.fail \"bottom\" else 1 + down (n - 1)
@@ -629,7 +629,7 @@ main () = println (show (Fail.to_result (fn () -> down {depth})))
 fn a_generic_handler_with_a_printing_callback_does_not_yield() {
     const COUNT: u64 = 1000;
     let text = format!(
-        "import Yield (Yield(..))
+        "import std.Yield (Yield(..))
 
 produce : Int -> <Yield Int, Panic> Unit
 produce n =
@@ -997,7 +997,7 @@ fn a_loop_of_run_heap_keeps_the_heap_flat() {
     let program = |n: u64| {
         (
             format!(
-                "import Heap (Heap, Ref, run_heap, new, get)
+                "import std.Heap (Heap, Ref, run_heap, new, get)
 
 fill : Int -> Int -> <Heap h, Panic> Int
 fill i acc = if i == 0 then acc else
@@ -1191,12 +1191,12 @@ fn derived_comparisons_walk_a_long_list_without_growing_the_stack_or_heap() {
         "println (show (xs == xs))\n  println (show (compare xs xs))",
     );
     assert_eq!(
-        tail_edges(&text, "Prelude.Eq List.==@[Int]"),
-        ["Prelude.Eq List.==@[Int]"]
+        tail_edges(&text, "core.Prelude.Eq List.==@[Int]"),
+        ["core.Prelude.Eq List.==@[Int]"]
     );
     assert_eq!(
-        tail_edges(&text, "Prelude.Ord List.compare@[Int]"),
-        ["Prelude.Ord List.compare@[Int]"]
+        tail_edges(&text, "core.Prelude.Ord List.compare@[Int]"),
+        ["core.Prelude.Ord List.compare@[Int]"]
     );
 }
 
@@ -1218,7 +1218,7 @@ fn a_list_literal_of_calls_owns_linear_values_at_unwind_points() {
     const N: usize = 1000;
     let elements: Vec<String> = (0..N).map(|i| format!("Some (f {i})")).collect();
     let text = format!(
-        "import List\n\nf : Int -> <Panic> Int\nf x = if x < 0 then f (x + 1) else if x == {N} then panic \"boom\" else x\n\nbuild : Unit -> <Panic> List (Option Int)\nbuild () = [{}]\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (List.length (build ())))",
+        "import std.List\n\nf : Int -> <Panic> Int\nf x = if x < 0 then f (x + 1) else if x == {N} then panic \"boom\" else x\n\nbuild : Unit -> <Panic> List (Option Int)\nbuild () = [{}]\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (List.length (build ())))",
         elements.join(", ")
     );
     let program = lir(&text);
@@ -1235,7 +1235,7 @@ fn a_list_literal_of_calls_owns_linear_values_at_unwind_points() {
 fn yielding_elements(n: usize) -> String {
     let elements: Vec<String> = (0..n).map(|i| format!("tick {i}")).collect();
     format!(
-        "import List\n\neffect Tick where\n  tick : Int -> Int\n\ng : Unit -> <Tick, Panic> List Int\ng () =\n  [{}]\n\nrunner : List (Unit -> <Tick, Panic> List Int) -> <Panic> Int\nrunner acts = match acts with\n  | [] -> 0\n  | act :: rest ->\n    let xs = handle act () with\n      | ctl tick x k -> k (x + 1)\n    List.length xs + runner rest\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (runner [g, g]))",
+        "import std.List\n\neffect Tick where\n  tick : Int -> Int\n\ng : Unit -> <Tick, Panic> List Int\ng () =\n  [{}]\n\nrunner : List (Unit -> <Tick, Panic> List Int) -> <Panic> Int\nrunner acts = match acts with\n  | [] -> 0\n  | act :: rest ->\n    let xs = handle act () with\n      | ctl tick x k -> k (x + 1)\n    List.length xs + runner rest\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (runner [g, g]))",
         elements.join(", ")
     )
 }
@@ -1507,7 +1507,7 @@ fn a_local_function_runs_like_a_top_level_helper() {
 fn incompatible_tail_calls_keep_the_stack_flat() {
     let count = |n: u64| {
         format!(
-            "import Std.State (State(..))
+            "import std.State (State(..))
 {HIDE}
 count : Int -> <State Int, Panic> Int
 count n = if n == 0 then get () else
@@ -1732,7 +1732,7 @@ main () = println (show (count {n} (fn r -> r)))
 fn a_resume_loop_through_a_clause_copy_stays_flat() {
     let program = |n: u64| {
         format!(
-            "import Iter\nimport Yield (Yield(..))
+            "import std.Iter\nimport std.Yield (Yield(..))
 {HIDE}
 nums : Int -> Unit -> <Yield Int, Panic> Unit
 nums n () =
@@ -1756,9 +1756,9 @@ main () =
     assert_eq!(
         tail_edges(
             &program(PEAK_SHORT),
-            "Std.Iter.fold@[Int, Int]{0=main$lambda0}"
+            "std.Iter.fold@[Int, Int]{0=main$lambda0}"
         ),
-        ["Std.Iter.fold@[Int, Int]{0=main$lambda0}"]
+        ["std.Iter.fold@[Int, Int]{0=main$lambda0}"]
     );
 }
 
@@ -1804,7 +1804,7 @@ main () =
 fn a_tail_cycle_through_apply_passing_a_fresh_string_to_a_reader_keeps_the_stack_flat() {
     let program = |n: u64| {
         format!(
-            "import String
+            "import std.String
 {HIDE}
 g : String -> (Int -> <Panic> String) -> Int -> Int -> <Panic> String
 g s f k n =
@@ -1840,7 +1840,7 @@ main () = println (go (Fix go) {n})
 fn passing_a_string_to_readers_does_no_rc_whatever_the_size() {
     let increments = |n: u64| {
         let source = format!(
-            "import String
+            "import std.String
 
 grow : Int -> String -> <Panic> String
 grow n acc = if n == 0 then acc else grow (n - 1) (acc ++ \" ab\")

@@ -64,7 +64,7 @@ fn a_jump_passes_block_arguments() {
 #[test]
 fn an_int_switch_takes_the_default() {
     let text = "\
-layout Prelude.Bool { False, True }
+layout core.Prelude.Bool { False, True }
 fn f(n.0: int) -> int {
   switch n.0 { -3 -> b1, 1 -> b2, 2 -> b3, _ -> b4 }
 b1:
@@ -77,7 +77,7 @@ b4:
   return n.0
 }
 fn g(c.1: enum) -> int {
-  switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+  switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
   return 20
 b2:
@@ -455,8 +455,8 @@ fn entry$main() -> unit {
         // 動かず、誤りはコードのアドレスを持たない`<native code>`を名指す (docs/spec/scheduler.mdの「誤り、止めること、終わり」)
         let text = "\
 fn entry$main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(1)
-  let u.1: unit = extern Prelude.println(s.0)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ";
@@ -478,8 +478,8 @@ fn entry$main() -> unit {
         // 止まったworkerの関数を名指す (docs/spec/native.mdの「実行の始めと終わり」)
         let text = "\
 fn entry$main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(1)
-  let u.1: unit = extern Prelude.println(s.0)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
+  let u.1: unit = extern std.Prelude.println(s.0)
   let u.2: unit = call f()
   return u.2
 }
@@ -505,8 +505,8 @@ fn f() -> unit {
 
 const PRINTS: &str = "\
 fn entry$main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(1)
-  let u.1: unit = extern Prelude.println(s.0)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
+  let u.1: unit = extern std.Prelude.println(s.0)
   return u.1
 }
 ";

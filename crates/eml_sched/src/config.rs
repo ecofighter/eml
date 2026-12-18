@@ -47,7 +47,7 @@ pub struct RunStats {
     pub shared_objects: u64,
     /// `par`のforkを昇格した回数 (docs/spec/scheduler.mdの「`RunStats`」)。
     pub promotions: u64,
-    /// `Std.Chan` の速い道が品物を積んだ回数と取った回数の和。
+    /// `std.Chan` の速い道が品物を積んだ回数と取った回数の和。
     pub channel_ops: u64,
     /// `send` と `recv` が継続を `park_send`、`park_recv` に渡した回数。`parks` にも数える。
     pub channel_waits: u64,

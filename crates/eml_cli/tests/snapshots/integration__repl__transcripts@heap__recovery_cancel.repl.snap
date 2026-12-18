@@ -3,9 +3,9 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/heap/recovery_cancel.repl
 ---
-> import Async
-> import Chan
-> import Heap (run_heap)
+> import std.Async
+> import std.Chan
+> import std.Heap (run_heap)
 > waiting : Chan.Chan Int -> Chan.Chan Int -> <IO, Panic, Async.Async> Int
 . waiting ready idle = run_heap (fn () ->
 .   let r = Heap.new "kept"

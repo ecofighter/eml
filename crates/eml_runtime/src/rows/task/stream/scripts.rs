@@ -1,4 +1,4 @@
-//! `Std.Stream`の行の本体を`eml_sched`の`Scripts`のエンジンの上で呼ぶ筋書き (docs/implementation/testing.mdの
+//! `std.Stream`の行の本体を`eml_sched`の`Scripts`のエンジンの上で呼ぶ筋書き (docs/implementation/testing.mdの
 //! 「`eml_runtime`の検証」)。`eml_enter`もエントリも通らず、項を開いて閉じる手順は`NativeExec::enter`と同じことを閉包が
 //! 行うので、Miriで流せる。ファイルはOSに触れるので、テストのdriverの仮想のネットワークのストリームを読み書きする。
 //! Miriは、行が`cells`に渡して記録が貸す記憶 (`RawBuf`) を、driverが操作の間に読み書きし、取り出しの行と

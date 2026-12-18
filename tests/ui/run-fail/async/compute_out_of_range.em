@@ -1,7 +1,7 @@
 -- 仕事の中の範囲外の読みは`Panic`なので、呼んだタスクで起こし直され、捕まえなければスコープから実行時エラーとして
 -- 出る (docs/spec/stdlib.md の「`compute`」)。
-import Async (Async)
-import MutArray
+import std.Async (Async)
+import std.MutArray
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

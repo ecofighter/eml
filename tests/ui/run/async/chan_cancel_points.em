@@ -1,10 +1,10 @@
 -- `send` と `recv` は取り消しの地点で、速い道で済むときも、取り消されていれば品物に触れずに投げる。`try_send` と
 -- `try_recv` は取り消しの地点でない。`shield` の中の `send` は外で開いたスコープの旗を見ない
 -- (docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
-import Async
-import Chan
-import List
+import std.Async (Async)
+import std.Async
+import std.Chan
+import std.List
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

@@ -1,6 +1,6 @@
 -- 待たない純粋なループも、`check_cancelled` を呼べば取り消せる。予算を使い切るたびにほかのタスクへ worker を渡すので、
 -- 取り消すタスクも動ける (docs/spec/stdlib.md の「取り消し」「操作の予算」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

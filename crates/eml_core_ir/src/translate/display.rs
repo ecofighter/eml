@@ -57,7 +57,7 @@ pub(super) fn generate(
         DisplayForm::Data(ty, _) => ty.module,
         DisplayForm::List(_) => hir.lang.list.module,
     };
-    let std = hir.modules[module].origin.is_std();
+    let std = hir.modules[module].origin.is_builtin();
     let mut builder = FnBuilder::new();
     let acc = Atom::Var(builder.param(named("acc", Repr::Obj)));
     let budget = Atom::Var(builder.param(named("budget", Repr::Int)));

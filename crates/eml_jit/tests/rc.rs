@@ -308,11 +308,11 @@ fn give(x.0: obj) -> unit {
   return ()
 }
 fn entry$main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(42)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(42)
   dup s.0
-  let u.1: unit = extern Prelude.println(s.0)
+  let u.1: unit = extern std.Prelude.println(s.0)
   decref s.0
-  let t.2: obj = extern \"Prelude.Show Int.show\"(43)
+  let t.2: obj = extern \"core.Prelude.Show Int.show\"(43)
   let z.3: unit = call give(t.2)
   return u.1
 }
@@ -326,11 +326,11 @@ fn drop_releases_one_reference() {
     // `drop`はちょうど1つの参照を手放す。1つ目の`drop`の後も文字列は表示でき、2つ目が解放する
     let text = "\
 fn entry$main() -> unit {
-  let s.0: obj = extern \"Prelude.Show Int.show\"(7)
+  let s.0: obj = extern \"core.Prelude.Show Int.show\"(7)
   dup s.0
   dup s.0
   let d.1: unit = drop s.0
-  let u.2: unit = extern Prelude.println(s.0)
+  let u.2: unit = extern std.Prelude.println(s.0)
   let e.3: unit = drop s.0
   return u.2
 }

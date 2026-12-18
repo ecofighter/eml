@@ -1,8 +1,8 @@
 -- `Net.accept_within` は、期限までに接続が来なければ `None` とリスナーを返し、リスナーは続けて使える。接続が来れば
 -- `Some` を返す。テストの driver は終わる操作がないときだけ時計を進めるので、どの seed でも同じ結果になる
--- (docs/spec/stdlib.md の「`Std.Net`」)。
-import Async
-import Net
+-- (docs/spec/stdlib.md の「`std.Net`」)。
+import std.Async
+import std.Net
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

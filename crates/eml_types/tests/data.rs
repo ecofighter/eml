@@ -141,7 +141,7 @@ fn a_user_bool_hides_the_prelude_bool() {
     );
     let full = eml_test_support::full(checked.files(), &checked.diagnostics);
     assert!(
-        full.contains("expected `Prelude.Bool`, found `Main.Bool`"),
+        full.contains("expected `core.Prelude.Bool`, found `Main.Bool`"),
         "{full}"
     );
 }
@@ -153,7 +153,7 @@ fn a_user_int_hides_the_prelude_int() {
     let checked = eml_test_support::check(text);
     let full = eml_test_support::full(checked.files(), &checked.diagnostics);
     assert!(
-        full.contains("expected `Main.Int`, found `Prelude.Int`"),
+        full.contains("expected `Main.Int`, found `core.Prelude.Int`"),
         "{full}"
     );
 }
@@ -211,7 +211,7 @@ fn codes_of(text: &str) -> Vec<String> {
 
 #[test]
 fn array_kind_follows_its_element() {
-    let dup = |ty: &str| format!("import FileIn\n\nf : {ty} -> ({ty}, {ty})\nf a = (a, a)");
+    let dup = |ty: &str| format!("import std.FileIn\n\nf : {ty} -> ({ty}, {ty})\nf a = (a, a)");
     assert_eq!(codes_of(&dup("Array FileIn.FileIn")), ["E3002"]);
     assert_eq!(codes_of(&dup("Array Int")), Vec::<String>::new());
     assert_eq!(codes_of(&dup("MutArray Int")), ["E3002"]);
@@ -241,7 +241,7 @@ fn chan_is_invariant() {
     // フィールドの矢印は `Unr` に決まる。共有するハンドルでは、その channel を `once` の関数の channel として書かせない
     let widen = |ty: &str| {
         format!(
-            "import Chan\n\ndata Box =\n  | Box ({ty} (Unit -> Int))\n\ng : {ty} (once Unit -> Int) -> {ty} (once Unit -> Int)\ng a = a\n\nh : Box -> {ty} (once Unit -> Int)\nh b = match b with\n  | Box a -> g a"
+            "import std.Chan\n\ndata Box =\n  | Box ({ty} (Unit -> Int))\n\ng : {ty} (once Unit -> Int) -> {ty} (once Unit -> Int)\ng a = a\n\nh : Box -> {ty} (once Unit -> Int)\nh b = match b with\n  | Box a -> g a"
         )
     };
     assert_eq!(codes_of(&widen("Array")), Vec::<String>::new());

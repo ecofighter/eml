@@ -1,8 +1,8 @@
 -- stack: 8388608
 -- 1つのタスクは、深さの超過を続けて何度でも捕まえられる。着地の後は限度が元に戻る
 -- (docs/spec/tasks.md の「`Async` のタスク」)。
-import Async (Async)
-import String
+import std.Async (Async)
+import std.String
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

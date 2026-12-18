@@ -47,7 +47,7 @@ hide n x = if n <= 0 then Box x else hide (n - 1) x
 #[test]
 fn a_user_lambda_inlined_into_a_std_copy_has_its_frames() {
     let program = lir("\
-import List
+import std.List
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -66,7 +66,7 @@ main () =
             let root = frames.last().expect("a point has a frame").source;
             assert_eq!(root, function.root(), "{}", function.symbol());
             assert!(root.std, "{}", function.symbol());
-            assert!(root.name.starts_with("Std.List."), "{}", root.name);
+            assert!(root.name.starts_with("std.List."), "{}", root.name);
             assert_eq!(&*frames[0].source.name, "main");
             assert!(!frames[0].source.std);
             let line = frames[0]
@@ -181,7 +181,7 @@ main () =
 ";
     let owned = format!(
         "\
-import String
+import std.String
 {HIDE}
 g : String -> (Int -> <Panic> String) -> Int -> Int -> <Panic> String
 g s f k n =

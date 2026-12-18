@@ -1,6 +1,6 @@
 -- 子は自分のhandlerを持てる。子の中の`Fail.to_result`は子の中断を子の中で捕まえる。
-import Std.Par
-import Fail (Fail(..))
+import std.Par
+import std.Fail (Fail(..))
 
 effect Gen where
   emit : Int -> Unit

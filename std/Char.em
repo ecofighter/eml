@@ -1,10 +1,10 @@
--- 文字の変換 (docs/spec/stdlib.md の「`Std.Char`」)。`Char` は Unicode のスカラー値を持つ
+-- 文字の変換 (docs/spec/stdlib.md の「`std.Char`」)。`Char` は Unicode のスカラー値を持つ
 import Byte
 
 pub extern to_int : Char -> Int
 -- スカラー値でない `Int` (負の数、サロゲート、0x10FFFF を超える値) は `Panic` である
 pub extern of_int : Int -> <Panic> Char
--- Latin-1 の読みである。UTF-8 のバイトはデコードしない (docs/spec/stdlib.md の「`Std.Char`」)
+-- Latin-1 の読みである。UTF-8 のバイトはデコードしない (docs/spec/stdlib.md の「`std.Char`」)
 pub extern of_byte : Byte -> Char
 
 -- 255 を超える文字は `Panic` である
@@ -17,7 +17,7 @@ pub utf8_length : Char -> Int
 utf8_length c =
   if c < '\u{80}' then 1 else if c < '\u{800}' then 2 else if c < '\u{10000}' then 3 else 4
 
--- ASCII の判定。ASCII 以外の文字はどれも偽である (docs/spec/stdlib.md の「`Std.Char`」)
+-- ASCII の判定。ASCII 以外の文字はどれも偽である (docs/spec/stdlib.md の「`std.Char`」)
 pub is_ascii : Char -> Bool
 is_ascii c = c <= '\u{7f}'
 
@@ -36,7 +36,7 @@ is_ascii_alpha c = is_ascii_upper c || is_ascii_lower c
 pub is_ascii_alphanumeric : Char -> Bool
 is_ascii_alphanumeric c = is_ascii_alpha c || is_ascii_digit c
 
--- `Std.String` の空白の判定と同じ範囲である
+-- `std.String` の空白の判定と同じ範囲である
 pub is_ascii_space : Char -> Bool
 is_ascii_space c = c == ' ' || (c >= '\t' && c <= '\r')
 

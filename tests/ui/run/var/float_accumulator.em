@@ -1,5 +1,5 @@
 -- `Float` の変数を、もう1本の変数と一緒に `for` のループで書き換える
-import Float
+import std.Float
 
 main : Unit -> <IO, Panic> Unit
 main () =

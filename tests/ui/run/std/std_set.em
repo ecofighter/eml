@@ -1,6 +1,6 @@
--- `Std.Set` の関数 (docs/spec/stdlib.md の「`Std.Set`」)。集合の演算は、等しい要素のうち左の引数のものを残す
-import List
-import Set
+-- `std.Set` の関数 (docs/spec/stdlib.md の「`std.Set`」)。集合の演算は、等しい要素のうち左の引数のものを残す
+import std.List
+import std.Set
 
 -- 名前だけで比べる。`tag` は、どちらの要素が残ったかを見るためにある
 data Key =

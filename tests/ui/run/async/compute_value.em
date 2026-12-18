@@ -1,6 +1,6 @@
 -- `compute f` は `f ()` を仕事として動かし、呼んだタスクだけが待って結果を受け取る。始めたタスクの中の `compute` も
 -- 同じく動く (docs/spec/stdlib.md の「`compute`」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

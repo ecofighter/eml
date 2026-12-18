@@ -2,7 +2,7 @@
 
 位置づけ: 将来の設計。
 
-std の `Async` (タスク、スコープ、取り消し、時間) と、I/O の driver、タスクの間の channel、ネットワークとシグナルをまとめる。1つの worker の上のタスク、暗黙のスコープと名前付きのスコープ、`await`、`try_all`、取り消しと `shield`、操作の予算の規則は、[標準ライブラリ](../spec/stdlib.md) の「`Std.Async`」と [タスク](../spec/tasks.md) の「`Async` のタスク」にある。この文書は、その上に足す時間、channel、I/O、複数の worker の上のタスクなどの設計を書く。worker は [マルチコア対応の設計](multicore.md) の「スレッドと worker」に、スケジューラは [マルチコア対応の設計](multicore.md) の「スケジューラ」に、スレッドをまたぐ RC は [マルチコア対応の設計](multicore.md) の「スレッドをまたぐ RC」にあり、この文書はその上で利用者から見える意味と、std とランタイムの境目を書く。C の関数をタスクの中で待つ形は [FFI と拡張の設計](ffi.md) の「長く走る呼び出し」に、ネイティブのコードでタスクが切り替わる所は [ネイティブ化の設計](native.md) の「並列の実行」にある。
+std の `Async` (タスク、スコープ、取り消し、時間) と、I/O の driver、タスクの間の channel、ネットワークとシグナルをまとめる。1つの worker の上のタスク、暗黙のスコープと名前付きのスコープ、`await`、`try_all`、取り消しと `shield`、操作の予算の規則は、[標準ライブラリ](../spec/stdlib.md) の「`std.Async`」と [タスク](../spec/tasks.md) の「`Async` のタスク」にある。この文書は、その上に足す時間、channel、I/O、複数の worker の上のタスクなどの設計を書く。worker は [マルチコア対応の設計](multicore.md) の「スレッドと worker」に、スケジューラは [マルチコア対応の設計](multicore.md) の「スケジューラ」に、スレッドをまたぐ RC は [マルチコア対応の設計](multicore.md) の「スレッドをまたぐ RC」にあり、この文書はその上で利用者から見える意味と、std とランタイムの境目を書く。C の関数をタスクの中で待つ形は [FFI と拡張の設計](ffi.md) の「長く走る呼び出し」に、ネイティブのコードでタスクが切り替わる所は [ネイティブ化の設計](native.md) の「並列の実行」にある。
 
 ## 目的と範囲
 
@@ -28,7 +28,7 @@ std の `Async` (タスク、スコープ、取り消し、時間) と、I/O の
 | 10 | I/O | std の API は OS によらず完了型にする。buffer は所有ごと渡して返してもらい、受け付け、待ち、取り出しの3段で行う。`IoDriver` の trait を `eml_heap` に置き、`eml_io` が実装する。本物の driver は、OS を呼ばない核と OS ごとの backend (Linux は epoll、Apple は kqueue、Windows は IOCP) で作る |
 | 11 | ハンドルと worker | ハンドルは最初に受け付けた worker の I/O の driver に縛る。別の worker からの受け付けはその worker の受け箱を通して回す |
 | 12 | 読みの buffer | 呼び手が渡した buffer に空きがあれば、受け付けでその空きを1回の読みに貸す。空きがなければ、容量はソケットが読めるようになってから確保する。IOCP ではまず0バイトの受信を出す |
-| 13 | ブロックする呼び出し | ブロックする呼び出しのプールはヒープを持たない。`blocking` の行は型に `<IO, Async>` を要する。std の今の同期の行はタスクの中でその場で動き、非同期のファイルとパイプは I/O の driver の上の `Std.Stream` と `Std.Exec` で書く |
+| 13 | ブロックする呼び出し | ブロックする呼び出しのプールはヒープを持たない。`blocking` の行は型に `<IO, Async>` を要する。std の今の同期の行はタスクの中でその場で動き、非同期のファイルとパイプは I/O の driver の上の `std.Stream` と `std.Exec` で書く |
 | 14 | channel | `std/Chan` は容量付きの MPMC の1つの型で、閉じた channel への送りは値を送り手に返す。複数の channel の `select` は入れない |
 | 15 | 共有の状態 | 共有の状態は持ち主のタスクの後ろに `Chan` を置く形 (actor) で書く。利用者に見せる atomic な操作は `Atomic.Counter` だけである |
 | 16 | 受け手の決まらない `Lin` の値 | MPMC の `Chan` と `Task` の結果で送る `Lin` の値は、途中の持ち主の ID を付けて送る |
@@ -36,7 +36,7 @@ std の `Async` (タスク、スコープ、取り消し、時間) と、I/O の
 | 18 | シグナル | シグナルの handler は `Control` のビットを立て、自己パイプで監視のスレッドを起こす。監視のスレッドは、シグナルを run の mail に積み、worker が次の安全点で集めるようにすべての worker の語に `NOTICE` を立てて、driver の waker を鳴らす。最初に集めた worker が `Signal.wait` で待つタスクに届ける。待つタスクがなければ、`INTERRUPT` は run を止めて 130 で終わり、`TERMINATE` は同じ止め方で 143 で終わる。`eml run` で、前の同じシグナルをまだ届けていない間か、それがもう run を止めている間に来たシグナルは、その場でプロセスを終わらせる。Ctrl-C は `_exit(130)`、SIGTERM は `_exit(143)` である |
 | 19 | `Net` のハンドル | `TcpListener` と `TcpStream` は `Lin` の `Foreign` で、破棄処理がソケットを閉じる |
 | 20 | 決定性 | `Async` の UI テストはどの seed でも同じ出力を返す |
-| 21 | 操作の予算 | 待たずに済む速い道と `Std.Net` の待ちが 128 の予算を使い切ったら、タスクはほかのタスクに worker を渡す。書きの待ちは長さに応じて多く使う。終わった操作の待ちは OS を1回見て、走れるタスクがなければ予算を戻して続ける |
+| 21 | 操作の予算 | 待たずに済む速い道と `std.Net` の待ちが 128 の予算を使い切ったら、タスクはほかのタスクに worker を渡す。書きの待ちは長さに応じて多く使う。終わった操作の待ちは OS を1回見て、走れるタスクがなければ予算を戻して続ける |
 | 22 | タスクの論理的な ID | 検査モードでは、`par` の子と同じく、タスクごとに新しい論理的な worker ID を割り当てる |
 
 ## `Async` のエフェクト
@@ -56,17 +56,17 @@ pub abstract effect Async where
 pub data Wake = | Woke | Cancelled
 ```
 
-- 9つの生の操作はすべて実装してある ([標準ライブラリ](../spec/stdlib.md) の「`Std.Async`」)
+- 9つの生の操作はすべて実装してある ([標準ライブラリ](../spec/stdlib.md) の「`std.Async`」)
 - `Async` は extern のエフェクトにしない。extern のエフェクトは yield しうるラベルでなく ([型と Kind](../spec/types.md) の「row の具体化の記録」)、`Async` の操作は継続を取り出して待つためである
 - 生の操作は eml とランタイムの間の ABI である。`Async` は抽象エフェクトで、名前は見えるが操作は見えない。操作はランタイムの ABI として文書に書く。利用者は下の節の包みの関数を呼ぶ。`Cell` は登録表の添字を持つ `Unr` の即値 (`Repr::Int`) で、`OpId` は操作の記録の番号を持つ token の即値 (`Repr::Int`) である。どれも std の中で使う。`OpId` は `Lin` で、待つ間はランタイムが継続を預かり、再開するときに token を `Wake` と組にして返す
-- ランタイムが名前で呼ぶエントリは、単相の`start_task : (Unit -> <IO, Async> Unit) -> <IO> Unit`と`resume_task : (once Wake -> <IO> Unit) -> Wake -> <IO> Unit`である。単相なので、名前でABIが決まり、instanceの名前が正式な名前のままになる。`start_task`は、生の操作ごとに節を1つ持つhandlerをタスクの本体にかぶせる。節は継続`k`をランタイムに預けて(待ちに入れるか、実行待ちに戻す)そのまま戻る。ランタイムは後で`resume_task`で`k`に`Wake`の値を渡し、タスクを再開する([マルチコア対応の設計](multicore.md)の「スケジューラ」)。タスクの本体はstdの底の関数で包む。底は`Panic`とIOの失敗を捕まえ、結果を値のまま、引数を預かるextern (`finish_ok`)に渡す。`await`と`root`は預けた値を`take_result`と`root_result`で1回受け取る。`Lin`の結果もthunkに包まずに渡せる([標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」)
+- ランタイムが名前で呼ぶエントリは、単相の`start_task : (Unit -> <IO, Async> Unit) -> <IO> Unit`と`resume_task : (once Wake -> <IO> Unit) -> Wake -> <IO> Unit`である。単相なので、名前でABIが決まり、instanceの名前が正式な名前のままになる。`start_task`は、生の操作ごとに節を1つ持つhandlerをタスクの本体にかぶせる。節は継続`k`をランタイムに預けて(待ちに入れるか、実行待ちに戻す)そのまま戻る。ランタイムは後で`resume_task`で`k`に`Wake`の値を渡し、タスクを再開する([マルチコア対応の設計](multicore.md)の「スケジューラ」)。タスクの本体はstdの底の関数で包む。底は`Panic`とIOの失敗を捕まえ、結果を値のまま、引数を預かるextern (`finish_ok`)に渡す。`await`と`root`は預けた値を`take_result`と`root_result`で1回受け取る。`Lin`の結果もthunkに包まずに渡せる([標準ライブラリ](../spec/stdlib.md)の「`std.Async`」)
 - 生の操作の結果はどれも `Wake` を持つ (`Wake` そのものか、`Wake` と預けた token の組)。そのため、ランタイムはどの待ちのタスクにも即値の `Cancelled` (`await_io` と `await_io_until` では預かった token との組) を渡して再開でき、型が合う。これは std の約束で、テストで確かめる
 - 待ちうる包みの関数はどれも取り消しの地点である。取り消しはここで届く ([標準ライブラリ](../spec/stdlib.md) の「取り消し」)
-- 操作の予算: 待たずに済む速い道 (channelの送りと受け取り) と`Std.Net`の待ちは、`check_cancelled`と同じくタスクのセルの予算 ([標準ライブラリ](../spec/stdlib.md)の「操作の予算」) を使う。`Std.Net`の待ちは操作が終わっていたかによらず1回ごとに使い、書きの待ちは長さに応じて多く使う。予算を使い切ると速い道は先に譲るよう答え、包みは`reschedule`を通ってほかのタスクにworkerを渡す。終わった操作の待ちは、先にOSを1回見て完了を集め、走れるタスクがなければ予算を戻して譲らずに続ける。`try_send`と`try_recv`は予算を使っても譲らず、`send`、`recv`、`check_cancelled`が譲る。ネイティブのコードも同じ核のエントリで予算を使う。予算はworkerの止める語に触れず、速い道の連続を抑える
+- 操作の予算: 待たずに済む速い道 (channelの送りと受け取り) と`std.Net`の待ちは、`check_cancelled`と同じくタスクのセルの予算 ([標準ライブラリ](../spec/stdlib.md)の「操作の予算」) を使う。`std.Net`の待ちは操作が終わっていたかによらず1回ごとに使い、書きの待ちは長さに応じて多く使う。予算を使い切ると速い道は先に譲るよう答え、包みは`reschedule`を通ってほかのタスクにworkerを渡す。終わった操作の待ちは、先にOSを1回見て完了を集め、走れるタスクがなければ予算を戻して譲らずに続ける。`try_send`と`try_recv`は予算を使っても譲らず、`send`、`recv`、`check_cancelled`が譲る。ネイティブのコードも同じ核のエントリで予算を使う。予算はworkerの止める語に触れず、速い道の連続を抑える
 
 ## スコープとタスク
 
-`start`、`spawn`、`await`、`yield_now`、名前付きのスコープ(`scope`、`start_in`、`spawn_in`、`cancel_scope`)、`cancel`と`Task a`は[標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」と「スコープ」にあり、セルの形は[タスク](../spec/tasks.md)の「セルと登録表」にある。ここには、複数のworkerとネイティブのコードのために足すものを書く。
+`start`、`spawn`、`await`、`yield_now`、名前付きのスコープ(`scope`、`start_in`、`spawn_in`、`cancel_scope`)、`cancel`と`Task a`は[標準ライブラリ](../spec/stdlib.md)の「`std.Async`」と「スコープ」にあり、セルの形は[タスク](../spec/tasks.md)の「セルと登録表」にある。ここには、複数のworkerとネイティブのコードのために足すものを書く。
 
 - タスクの閉じた row `<IO, Panic, Async>` は `Heap h` も除く
 - 複数のworkerでは、タスクのセルは持ち主のworkerを持つ。取り消しのビット、スコープの旗、スコープの属するタスクと入れ子のスコープの一覧は、どれもrunの登録表のlockの下で読み書きする。印を付ける手順は1つのworkerのときと同じで、届け方だけが持ち主で分かれる ([タスク](../spec/tasks.md) の「取り消しの届け方」、[マルチコア対応の設計](multicore.md) の「`Async`のタスク」)
@@ -76,7 +76,7 @@ pub data Wake = | Woke | Cancelled
 
 ## 失敗と `exit`
 
-`Failure`、`try_all`、`fail_io` と、1つの worker の上の失敗の規則は [標準ライブラリ](../spec/stdlib.md) の「`Std.Async`」と「`fail_io`」にあり、`IOErrorKind` の種類は同じ文書の「`try_io`」にある。ここには、複数の worker のために足す規則と、接続ごとの分離の例を書く。
+`Failure`、`try_all`、`fail_io` と、1つの worker の上の失敗の規則は [標準ライブラリ](../spec/stdlib.md) の「`std.Async`」と「`fail_io`」にあり、`IOErrorKind` の種類は同じ文書の「`try_io`」にある。ここには、複数の worker のために足す規則と、接続ごとの分離の例を書く。
 
 - 親の `try_io` が子の失敗を捕まえるのは、`try_io` が `await` か `scope` を囲むときである
 
@@ -190,10 +190,10 @@ pub data TryRecvResult a = | Got a | Empty | Drained
 - 中身の Kind は問わない。`Unr` の値は送るときに印を付け、受けるときに移し替えの歩きで受ける ([マルチコア対応の設計](multicore.md) の「移し戻し」)。送り手が持ち続ける値は共有のままで、reuse しない。`Lin` の値は移す ([マルチコア対応の設計](multicore.md) の「`Lin` の物体の所有者の移し替え」)
 - 受け手の決まらない `Lin` の値 (MPMC の `Chan` と `Task` の結果) は、途中の持ち主の ID を付けて送る ([マルチコア対応の設計](multicore.md) の「`Lin` の物体の所有者の移し替え」)。送り手は、値を預かる構造の ID (タスクの結果はタスクの ID、channel の品物は channel のセルの ID) を途中の持ち主にして移し替えをする。この ID は `fork_worker` で出し、構造とともに退かせる。`lin` の物体から rc がすべて 1 の道で届く物体だけが途中の持ち主になり、最初の rc > 1 の物体から下は印付け (rc < 0) に切り替える。受け手の歩きは、rc > 0 で持ち主が途中の ID の物体を受け取って (持ち主を受け手にして) 下り、rc == -1 の物体は今までどおり裏返し、ほかのものでは止まる。持ち主の ID は検査モードにだけある ([マルチコア対応の設計](multicore.md) の「論理的な worker ID」)。速いモードでも送り手の印付けは行い、受け手の裏返しの歩きは変わらない
 - 検査モードでは、`par` の子と同じく、タスクごとに新しい論理的な worker ID を割り当てる。run 全体の生きている数の表はタスクとともに大きくなる。速いモードには影響しない
-- channel は `close` で放す資源で、閉じて空になった時点でその場で放す。閉じないままの channel と、閉じても品物の残った channel は run の終わりに放し、残った品物をそのとき落とす ([標準ライブラリ](../spec/stdlib.md) の「`Std.Chan`」)。落とした継続が捕まえた `Lin` の値と同じく、これは後始末で、飛ばした後始末ではない
+- channel は `close` で放す資源で、閉じて空になった時点でその場で放す。閉じないままの channel と、閉じても品物の残った channel は run の終わりに放し、残った品物をそのとき落とす ([標準ライブラリ](../spec/stdlib.md) の「`std.Chan`」)。落とした継続が捕まえた `Lin` の値と同じく、これは後始末で、飛ばした後始末ではない
 - channel の物体は数えた参照を持つ Rust の構造で、run の登録表に載る。漏れの検査は run の終わりに登録表を空にしてから行い、回復は誤りの run の登録表をヒープに触れずに捨ててから行う ([オブジェクトモデル](../spec/object-model.md) の「回復」)。キューはまず mutex の MPMC にし、ロックフリーのキューには後でランタイムの中だけで替える。送り手は直接積み、待っている側はその worker の受け箱を通して起こす
 - 容量付きなので、送り手は満ちたときに待つ (back-pressure)。上限のない channel は大きな容量で作る
-- `send` と `recv` は取り消しの地点である。速い道 (`try_*` と、`send` と `recv` の中の速い道) は extern で、操作の予算を数える。待つ道は `Std.Async` の `chan_wait_send` と `chan_wait_recv` を通す
+- `send` と `recv` は取り消しの地点である。速い道 (`try_*` と、`send` と `recv` の中の速い道) は extern で、操作の予算を数える。待つ道は `std.Async` の `chan_wait_send` と `chan_wait_recv` を通す
 - 接続の数の上限は容量 n の `Chan Unit` で書く。`send` で枠を取り (満ちていれば待つ)、`try_recv` で枠を返す (下の「ネットワークとシグナル」の例)
 - 1回だけの channel は別に作らない (`Task a` と `await`、または `Chan.new 1` で書く)。broadcast と watch も作らない。複数の channel の `select` は入れない。競わせるのは `race` と `timeout` で、集めるのは `merge` で書く
 - 共有して書き換える状態は持ち主のタスクの後ろに `Chan` を置く形 (actor) で書く。`std/Atomic` は `Counter` だけを持つ (`new : Int -> <IO> Counter`、`add : Int -> Counter -> <IO> Int`、`load`、`store`。`Unr`。CAS はない)。atomic な `Cell` も mutex も作らない
@@ -209,7 +209,7 @@ std の非同期の操作はどれも次の3段で行う。extern は yield し�
 2. 待ち: `io_wait` は、操作がもう終わっていれば perform せずに続け、終わっていなければ生の操作 `await_io` でタスクを待たせる。token は `Wake` と組で戻る
 3. 取り出し (`take_*`): token を消費して、結果 (buffer とハンドル) を返すか、操作の IO の失敗を投げる extern。取り消した後も buffer とハンドルを返す。取り消したことは `Wake` で分かる
 
-ソケット、シグナル、ブロックする呼び出しのプールの仕事は、どれもこの形で待つ。GUIは操作の記録を持たず、ゲートのセルを`Async.gui_wait`で待つ ([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」)。例外は`Std.Net`のストリームの設定 (`shutdown_write`、`set_nodelay`) で、取り消しの地点にしないために`io_wait`を通さない。記録が終わったかを`op_done`で読み、受け付けで終わっていれば待たずに取り出し、別のworkerのdriverに回したときだけ`Async.io_wait_shielded`でhostの受け付けを待つ ([標準ライブラリ](../spec/stdlib.md)の「`Std.Net`」)。時間は`await_time`で待つ。
+ソケット、シグナル、ブロックする呼び出しのプールの仕事は、どれもこの形で待つ。GUIは操作の記録を持たず、ゲートのセルを`Async.gui_wait`で待つ ([標準ライブラリ](../spec/stdlib.md)の「`std.Gui`」)。例外は`std.Net`のストリームの設定 (`shutdown_write`、`set_nodelay`) で、取り消しの地点にしないために`io_wait`を通さない。記録が終わったかを`op_done`で読み、受け付けで終わっていれば待たずに取り出し、別のworkerのdriverに回したときだけ`Async.io_wait_shielded`でhostの受け付けを待つ ([標準ライブラリ](../spec/stdlib.md)の「`std.Net`」)。時間は`await_time`で待つ。
 
 ```haskell
 pub read_chunk : Bytes -> TcpStream -> <IO, Async> (Bytes, TcpStream)
@@ -249,12 +249,12 @@ read_chunk buf s =
 ### その場で動く同期の行
 
 - externは待てず、rowに`Async`のない行はyieldできない。そのため、stdの今の同期の行 (`FileIn`、`Stdin`、`Proc`) はタスクの中でその場で動き、そのworkerを止める。その間、同じworkerのほかのタスクは、呼び出しが戻るまで待つ。`start`はNが2以上のときworker 0にタスクを置かないので、`main`の同期の読みはタスクを止めない
-- サーバがときどきファイルを読むにはこれで足りるが、パイプを汲み続けるには向かない。非同期のファイルとパイプは `Std.Stream` と `Std.Exec` で書く ([標準ライブラリ](../spec/stdlib.md) の「`Std.Stream`」と「`Std.Exec`」)
+- サーバがときどきファイルを読むにはこれで足りるが、パイプを汲み続けるには向かない。非同期のファイルとパイプは `std.Stream` と `std.Exec` で書く ([標準ライブラリ](../spec/stdlib.md) の「`std.Stream`」と「`std.Exec`」)
 - 利用者の `extern "C"` の `blocking` の行はプールの仕事になる。型に `<IO, Async>` を要し、受け付け、待ち、取り出しに下ろす。下ろし方は [ネイティブの実行系](../spec/native.md) の「`blocking` の呼び出し」にあり、設計は [FFI と拡張の設計](ffi.md) の「長く走る呼び出し」にある。std の同期の行には `blocking` を付けない
 
 ### ブロックする呼び出しのプール
 
-- プールに出る仕事は3種類ある。`Std.Stream`の通常のファイルの読み書きと、`Std.Tls`の接続の設定とhandshakeの押し込み (`Lin`の`Foreign`の値を仕事に移す)、利用者の`extern "C"`の`blocking`の呼び出しである。本物のdriverでは、仕事はdriverが持つ自前のスレッドで動く。スレッドはdriverごとに32本までで、`Op::Job`は同時に24本までしか使わず、`Std.Tls`の仕事と`blocking`の呼び出しがこの24の枠を分け合い、残りはファイルの仕事のために空けておく。超えた仕事はdriverの中の列で待つ ([I/O](../spec/io.md) の「時計と driver」と[スケジューラ](../spec/scheduler.md)の「プールの仕事」)
+- プールに出る仕事は3種類ある。`std.Stream`の通常のファイルの読み書きと、`std.Tls`の接続の設定とhandshakeの押し込み (`Lin`の`Foreign`の値を仕事に移す)、利用者の`extern "C"`の`blocking`の呼び出しである。本物のdriverでは、仕事はdriverが持つ自前のスレッドで動く。スレッドはdriverごとに32本までで、`Op::Job`は同時に24本までしか使わず、`std.Tls`の仕事と`blocking`の呼び出しがこの24の枠を分け合い、残りはファイルの仕事のために空けておく。超えた仕事はdriverの中の列で待つ ([I/O](../spec/io.md) の「時計と driver」と[スケジューラ](../spec/scheduler.md)の「プールの仕事」)
 - プールは各 worker の I/O の driver の一部で、仕事は driver に出す操作 (`Op::Job`) である。仕事の記録は run の登録表の操作の記録で、I/O の操作と同じ待ちの仕組みで待つ
 - プールのスレッドはemlの`Ctx`にもRCにも触れず、ヒープで確保もしない。`blocking`の仕事のclosureが持つのは、`CCall`と`u64`のslotと、小さい引数の写しと、大きい引数のページの留めで、橋渡しの関数を呼んで答えを入れた箱を返す。ファイルの仕事は入力を写して所有して受け取る。`Op::Job`はRustの値を箱に入れて返し、完了は`Done::Job`で届く
 - 仕事の記録は、ヒープの語を持たない。`blocking`の呼び出しの引数は、受け付けから取り出しまで生きた変数のままで、`await_io`が記録に置く待つタスクの継続が数えた参照を持つ。エンジンが継続を`decref`で放すのは、完了の後の取り出しだけである。静止が仕事を見捨てるのは止まったrunと`exit`のrunで、どちらもヒープに触れずに継続を落とし、そのヒープを回復するか、まるごと落とす。うまく終わったrunは待つタスクを残さないので、仕事を見捨てない。空けることとヒープを落とすことはペイロードに書かず、貸した大きい引数のページは留めてあるので、Cが読み書きする間は返らない ([ネイティブの実行系](../spec/native.md)の「`blocking` の呼び出し」)。受け付けはCの引数をすべて借り、取り出しが物体の引数をすべて借りるので、`Lin`の引数は組で返り、移し戻しは要らない
@@ -276,13 +276,13 @@ read_chunk buf s =
 
 ## ネットワークとシグナル
 
-`Std.Net` の TCP と `Std.Signal` は [標準ライブラリ](../spec/stdlib.md) の「`Std.Net`」と「`Std.Signal`」にある。driver の操作と名前の解決のスレッドは [I/O](../spec/io.md) の「時計と driver」に、シグナルを届ける道は [スケジューラ](../spec/scheduler.md) の「上限と割り込み」にある。ここには、部品を組み合わせたサーバの例と、Windows に残るものと、後で足すものを書く。
+`std.Net` の TCP と `std.Signal` は [標準ライブラリ](../spec/stdlib.md) の「`std.Net`」と「`std.Signal`」にある。driver の操作と名前の解決のスレッドは [I/O](../spec/io.md) の「時計と driver」に、シグナルを届ける道は [スケジューラ](../spec/scheduler.md) の「上限と割り込み」にある。ここには、部品を組み合わせたサーバの例と、Windows に残るものと、後で足すものを書く。
 
 ```haskell
-import Async
-import Net
-import Chan
-import Signal
+import std.Async
+import std.Net
+import std.Chan
+import std.Signal
 
 session : Net.TcpStream -> <IO, Panic, Async.Async> Unit
 session conn =
@@ -317,26 +317,26 @@ main () =
 
 ### TLS と HTTP
 
-TLS のクライアント `Std.Tls` の面、失敗、包みの形は [標準ライブラリ](../spec/stdlib.md) の「`Std.Tls`」に、テストの driver の TLS の終端器は [I/O](../spec/io.md) の「時計と driver」にある。ここには TLS と HTTP で採った形の理由を書く。
+TLS のクライアント `std.Tls` の面、失敗、包みの形は [標準ライブラリ](../spec/stdlib.md) の「`std.Tls`」に、テストの driver の TLS の終端器は [I/O](../spec/io.md) の「時計と driver」にある。ここには TLS と HTTP で採った形の理由を書く。
 
-- TLSは普通のstdのモジュールで、`Std.Gui`と同じくcfgのfeatureで切り替える。GUIが要るもの (スレッドの固定、イベントループ) は、I/Oを持たないTLSの状態には要らない
-- TLS の状態は I/O を持たず、ソケットの I/O はすべて `Std.Net` が行う。driver の側に TLS のストリームを置くと、本物の driver に rustls が入り、取り消しと期限の意味が別に要る。I/O を持たない形なら、待ち、取り消し、期限が `Net` の1か所に集まる
+- TLSは普通のstdのモジュールで、`std.Gui`と同じくcfgのfeatureで切り替える。GUIが要るもの (スレッドの固定、イベントループ) は、I/Oを持たないTLSの状態には要らない
+- TLS の状態は I/O を持たず、ソケットの I/O はすべて `std.Net` が行う。driver の側に TLS のストリームを置くと、本物の driver に rustls が入り、取り消しと期限の意味が別に要る。I/O を持たない形なら、待ち、取り消し、期限が `Net` の1か所に集まる
 - 暗号の provider は aws-lc-rs である。rustls の既定で推奨の provider だからである。ring の最後のリリースは 2025-03 で、純 Rust の provider は TLS 1.3 だけか、対応する CPU が限られる。組むのに要るのは C のツールチェーンだけである ([コンパイラの構成](../implementation/architecture.md) の「crate の依存関係」)
 - テストの相手は、テストの driver の仮想のホストが Rust で TLS を終端する。handshake はクライアントの乱数が毎回変わるので録音で再生できず、相手は生きた server でなければならない。公開の server の API もテスト専用の std のモジュールも置かないので、決定的にできる場所はテストの driver だけである
 - 期限を持つ読み (`_within`) は置かない。理由と見直す条件は [ロードマップ](roadmap.md) の「非同期」にある
 - TLSのプロトコルをemlで書き、暗号の基本操作をlibcryptoから取る形は、[FFIと拡張の設計](ffi.md)の「TLSとGUIをemlで書く形」にある。それまでは、ここに書いたrustlsの形のままである
 
-`Std.Http` は `Net` と `Tls` の上に eml で書く HTTP/1.1 のクライアントで、extern を足さない。面と規則は [標準ライブラリ](../spec/stdlib.md) の「`Std.Http`」にある。
+`std.Http` は `Net` と `Tls` の上に eml で書く HTTP/1.1 のクライアントで、extern を足さない。面と規則は [標準ライブラリ](../spec/stdlib.md) の「`std.Http`」にある。
 
 - 接続は要求ごとに開いて閉じる。keep-alive がなければ、本文の終わりを読み違えても次の応答に響かず、EOF までの本文も同じ形で読める
 - 行は `read_line` でなく、`read_chunk` の上に自分の buffer で切り出す。chunk の区切りを越えて読んだバイトを `read_chunk` は戻せないので本文に自分の buffer が要り、状態行とヘッダーも同じ buffer で読んで行の上限を 64 KiB にそろえる
 - 呼ぶ側に `Host`、`Connection`、`Content-Length`、`Transfer-Encoding` を書かせない。本文の区切りが2つになるのと、EOF までの本文が終わらなくなるのを防ぐためである
 - 本文の長さは、`Transfer-Encoding` を `Content-Length` より先に見て決める (RFC 9112 の 6.3)。逆の順では、両方を持つ chunked の本文を、chunk の区切りごと生のバイトとして読んでしまう。両方あっても失敗にしないのは、要求ごとに閉じるので、区切りの食い違いが次の応答に及ばないためである
 - `Content-Length` の本文は、長さと 64 MiB の小さいほうの容量を前もって取る。偽りの長さの分をそのまま取ると、1バイトも届く前に `max_bytes` に当たり、`try_io` で受けられないためである
-- 容量が埋まった後は、`Std.Http` が読んだ長さの 16 倍まで (`Content-Length` を超えない) 一度に広げる。`read_chunk` に任せると容量は倍々に広がり、手放した古い buffer を OS に返さない確保器では、広げた世代がすべて常駐する。macOS の 600 MiB の本文で、最大の RSS は 64 + 128 + 256 + 512 + 600 MiB に近い 1579 MiB になり、Python の 1.8 倍だった。16 倍の上限は、偽りの `Content-Length` に、届いた量に比べて大きすぎる確保をしないためである
+- 容量が埋まった後は、`std.Http` が読んだ長さの 16 倍まで (`Content-Length` を超えない) 一度に広げる。`read_chunk` に任せると容量は倍々に広がり、手放した古い buffer を OS に返さない確保器では、広げた世代がすべて常駐する。macOS の 600 MiB の本文で、最大の RSS は 64 + 128 + 256 + 512 + 600 MiB に近い 1579 MiB になり、Python の 1.8 倍だった。16 倍の上限は、偽りの `Content-Length` に、届いた量に比べて大きすぎる確保をしないためである
 - `max_redirects` が 0 以下なら、リダイレクトを追わずに 3xx の応答を返す。呼ぶ側が `Location` を読めるようにするためである。301、302、303 で `HEAD` を `GET` に変えないのは、頼んでいない本文を取らないためで、RFC 9110 の 15.4.4 もこれを許す。絶対 URL は `http://` か `https://` で始まるかで見分ける。`://` を含むかで見分けると、`next?u=http://x` のような相対の `Location` を、scheme の誤りとして断ってしまう
 - libcurl は使わない。本物のソケットが要るので、テストの driver の仮想のホストの上の UI テストが書けず、`Net` を通らないので TLS の層にならない ([ロードマップ](roadmap.md) の「非同期」)
-- `Tls` の読みの道では、カーネルが書いた `Bytes` から rustls へ、rustls から `Conn` の平文の列へ、列から `Bytes` へと3回写す。`Net` の読みは、buffer が一意で空きが 8 バイト以上あればその空きに読み、なければ広げてから読む ([標準ライブラリ](../spec/stdlib.md) の「`Std.Net`」)。この費用は [計測の基準](../implementation/benchmarks.md) の「スクリプトの計測」の `https-get` の行で測る
+- `Tls` の読みの道では、カーネルが書いた `Bytes` から rustls へ、rustls から `Conn` の平文の列へ、列から `Bytes` へと3回写す。`Net` の読みは、buffer が一意で空きが 8 バイト以上あればその空きに読み、なければ広げてから読む ([標準ライブラリ](../spec/stdlib.md) の「`std.Net`」)。この費用は [計測の基準](../implementation/benchmarks.md) の「スクリプトの計測」の `https-get` の行で測る
 
 ### 後で足すもの
 
@@ -346,7 +346,7 @@ TLS のクライアント `Std.Tls` の面、失敗、包みの形は [標準ラ
 
 ## ファイルとパイプ
 
-- 非同期のファイルと子のプロセスの pipe の規則は、[標準ライブラリ](../spec/stdlib.md) の「`Std.Stream`」と「`Std.Exec`」、[I/O](../spec/io.md) の「時計と driver」にある。ここには、macOS のファイルの読み書きの道と、採らなかった方法の理由だけを置く
+- 非同期のファイルと子のプロセスの pipe の規則は、[標準ライブラリ](../spec/stdlib.md) の「`std.Stream`」と「`std.Exec`」、[I/O](../spec/io.md) の「時計と driver」にある。ここには、macOS のファイルの読み書きの道と、採らなかった方法の理由だけを置く
 - macOS の通常のファイルの読み書きも、Linux の epoll の道と同じく、ブロックする呼び出しのプールの仕事にする。kqueue だけでは非同期にならないためである。通常のファイルの `EVFILT_READ` は、ファイルの終わりまでに残るバイト数を返すだけで、ディスクから読み終えたかは知らせない (XNU の `vnode_readable_data_count`)
 - POSIX AIO は使わない。XNU が AIO の完了を kqueue に届ける `SIGEV_KEVENT` を受け付けるのは macOS 26 (xnu-12377) からで、それより前の macOS は `SIGEV_SIGNAL` と `SIGEV_NONE` しか受け付けない。macOS 26 でも、AIO はカーネルのスレッドがブロックする読み書きをする仕組みである。同時に出せる要求の数は、既定でシステム全体で 90、プロセスごとに 16 と少ない (`kern.aiomax` と `kern.aioprocmax`。XNU の `config/MASTER` の medium の値)。上限を超えた要求は `EAGAIN` で断られるので、プールの仕事に切り替える道がどのみち要る
 - GCD の `dispatch_io` も使わない。通常のファイルでは、GCD のキューのスレッドが `read` か `pread` を呼ぶので、中身はプールの仕事と同じくブロックする読み書きである (libdispatch の `src/io.c`)。そのうえ、eml の規則と次の点で食い違う
@@ -362,18 +362,18 @@ TLS のクライアント `Std.Tls` の面、失敗、包みの形は [標準ラ
 - `Net`と`Signal`のUIテストは`tests/ui/{run,run-fail}/async/`の`net_*.em`と`signal_*.em`で、どれもテストのdriverの上で流れる。本物のソケットとOSのシグナルは、Rustのテスト (`crates/eml_io/tests/real.rs`、`crates/eml_jit/tests/api.rs`と`signal.rs`、`crates/eml_cli/tests/cli.rs`) だけで試す。同じ組を3つのOSで流し、Windowsに無い動きを確かめるものだけを`#[cfg(unix)]`にする ([テスト戦略](../implementation/testing.md)の「Windowsで流さないテスト」)。ループバックでポート0にbindして`local_port`で読む。UIテストはworkerの数Nが2と8でも流し、順に頼るファイルは印で外す ([テスト戦略](../implementation/testing.md)の「workerとseed」)
 - 意味のテスト: 取り消したタスクの `TcpStream` が閉じること (検査モードの漏れの検査で確かめる)、失敗した子がほかのタスクと `accept` で待つタスクをすぐに取り消すこと、`try_all` で `Panic` を分けたサーバが動き続けること、`shield` の中の別れの `send` が取り消しの下でも終わること、テストの driver で取り消した読みが投げる前に buffer を返すこと、`read_chunk_within` が使えるストリームとともに `(None, s)` を返すこと、`Signal.wait Interrupt` が試しの Ctrl-C を取り消しに変えること
 - `async/`のUIテストは、逐次の方針のN = 2と8のrunでも、検査モードの漏れと所有者の検査を流す ([テスト戦略](../implementation/testing.md)の「workerとseed」)
-- `RunStats`はdriverの完了の数`completions`と、channelの欄`channel_ops`、`channel_waits`、`channels_swept`を持つ。`Std.Net`のテストのスナップショットも、ほかの欄と同じく逐次の方針 (`InOrder`) で固定する ([スケジューラ](../spec/scheduler.md)の「`RunStats`」)
+- `RunStats`はdriverの完了の数`completions`と、channelの欄`channel_ops`、`channel_waits`、`channels_swept`を持つ。`std.Net`のテストのスナップショットも、ほかの欄と同じく逐次の方針 (`InOrder`) で固定する ([スケジューラ](../spec/scheduler.md)の「`RunStats`」)
 
 ## 未決の論点と将来の拡張
 
 - マシンとREPLのセッションを別のスレッドへ移すこと: 既定は移さない。driverは作ったスレッドから動かず、driverを持つマシンもそのスレッドの上でだけ使う ([I/O](../spec/io.md)の「時計とdriver」)。ホストへの埋め込みなどで移す使い道が出たら、専用の実行系のスレッドが状態を持ち、マシンとREPLを頼みを送るハンドルにする形を考える
-- 書きの期限 (`write_within`): 取り消し、期限、データの区別は誤りの種類でなく操作の記録の状態で決める ([標準ライブラリ](../spec/stdlib.md) の「`Std.Net`」)。`Std.Net` で書きに期限を付けるときは、この区別を書きにもそのまま当てられるかを見直す
+- 書きの期限 (`write_within`): 取り消し、期限、データの区別は誤りの種類でなく操作の記録の状態で決める ([標準ライブラリ](../spec/stdlib.md) の「`std.Net`」)。`std.Net` で書きに期限を付けるときは、この区別を書きにもそのまま当てられるかを見直す
 - 受け付けをスレッドをまたいで安全に出せる backend (IOCP、SQ を lock する io_uring) では、受け箱を通す回り道を省いてよい。既定は backend ごとに `eml_io` が決める
 - 2つ目からの失敗をまとめて報告する形 (MultiError): 既定は最初の失敗が勝ち、ほかは数えるだけにする
 - 複数の channel の `select`: 既定は入れない。`race`、`timeout`、`merge` で書く
 - broadcast と watch の channel: 既定は作らない
 - `Counter` のほかの `Atomic`: 既定は作らない
-- タスクを置くworkerを選ぶAPI (`spawn_here`など): 既定は作らない。workerを名指しするプリミティブは`Async.start_on_main`だけである ([標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」)
+- タスクを置くworkerを選ぶAPI (`spawn_here`など): 既定は作らない。workerを名指しするプリミティブは`Async.start_on_main`だけである ([標準ライブラリ](../spec/stdlib.md)の「`std.Async`」)
 - channel のキュー: 既定は mutex で、ロックフリーには後でランタイムの中だけで替える
 - `Lin` の closer token: 既定は作らない。`Chan.owned : Int -> <IO> (Chan a, ChanOwner)` のように `Lin` の `Foreign` の `ChanOwner` を足し、その `Drop` が run の mail に閉じる項を積む形である。`TaskHandle` の `Drop` と同じ仕組みなので、`eml_heap` は変わらず、送受信に費用を足さない。これで足りなければ、`Chan a` を `Unr` の `Foreign` のハンドルにする。channel の Rust の構造は変わらず、ハンドルの読みと放す引き金だけが変わる ([ロードマップ](roadmap.md) の「非同期」)
 - `Time` のモジュール: 上の「時間」にある

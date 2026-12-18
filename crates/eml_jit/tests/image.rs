@@ -10,7 +10,7 @@ use eml_runtime::image::DATUM_C;
 use crate::common::c::{calls, dtors, linked};
 
 const TWO_BLOCKING: &str = "\
-import Async (Async)
+import std.Async (Async)
 
 extern \"C\" blocking symbol \"rs_sum_gated\" sum_gated : String -> Int -> Int -> <IO, Async> Unit
 extern \"C\" blocking symbol \"rs_gate_wait\" gate_wait : Int -> <IO, Async> Int

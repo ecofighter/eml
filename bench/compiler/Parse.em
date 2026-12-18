@@ -1,9 +1,9 @@
 -- 構文解析。レイアウトの後のtokenの上の再帰下降で、文法はdocs/implementation/benchmarks.mdの「小さなコンパイラ」にある。
--- カーソルを`Ref`に持ち、誤りは`Std.Fail`で返す。回復はせず、最初の誤りで止まる
-import Heap (Heap, Ref, run_heap, new, get, set)
-import Fail (Fail, fail, to_result)
-import Array
-import List
+-- カーソルを`Ref`に持ち、誤りは`std.Fail`で返す。回復はせず、最初の誤りで止まる
+import std.Heap (Heap, Ref, run_heap, new, get, set)
+import std.Fail (Fail, fail, to_result)
+import std.Array
+import std.List
 import Syntax (Kind(..), Tok(..), Diag(..), Pos(..), Type(..), Pat(..), Expr(..), Arm(..), Stmt(..), Ctor(..), Item(..), tok_text, tok_line, tok_col, tok_pos, is_sym, is_kind, fixity)
 import Buf (Buf, buf, push, freeze)
 

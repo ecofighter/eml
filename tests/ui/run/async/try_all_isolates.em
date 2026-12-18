@@ -1,7 +1,7 @@
 -- タスクの中の `try_all` は、Panic、IO の失敗、`fail_io` の失敗をタスクの値に分け、スコープの失敗にしない
--- (docs/spec/stdlib.md の「`Std.Async`」)。
-import Async (Async)
-import FileIn
+-- (docs/spec/stdlib.md の「`std.Async`」)。
+import std.Async (Async)
+import std.FileIn
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

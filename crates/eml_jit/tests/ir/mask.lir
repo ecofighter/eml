@@ -1,4 +1,4 @@
-effect Prelude.IO { never io_failed(enum, obj) -> never }
+effect std.Prelude.IO { never io_failed(enum, obj) -> never }
 effect Ask { ask(unit) -> obj }
 effect Yield { yield(unit) -> unit }
 yields fn asker(p.0: unit) -> unit {
@@ -12,7 +12,7 @@ b1:
   let u.8: unit = prim yield_cont_set(k.7)
   return ()
 b2:
-  let t.2: unit = extern Prelude.println(t.1)
+  let t.2: unit = extern std.Prelude.println(t.1)
   return t.2
 }
 yields fn "masked@[Unit]<e>"(f.0: tobj poly) -> unit {
@@ -214,7 +214,7 @@ internal yields clause Yield.yield fn "resumer<e>$handle1$yield$entry"(after.0: 
   return ()
 }
 internal yields fn asker$k0(t.0: obj) -> unit {
-  let t.1: unit = extern Prelude.println(t.0)
+  let t.1: unit = extern std.Prelude.println(t.0)
   tail call asker$k1(t.1)
 }
 internal yields fn asker$k1(t.0: unit) -> unit {

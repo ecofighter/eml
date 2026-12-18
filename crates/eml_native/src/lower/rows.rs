@@ -34,7 +34,7 @@ pub enum Inline {
     BoolNe,
 }
 
-/// アトミックな命令に下ろす`Std.Atomic`の行。
+/// アトミックな命令に下ろす`std.Atomic`の行。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Atomic {
     Add,
@@ -42,7 +42,7 @@ pub enum Atomic {
     Store,
 }
 
-/// 速いコードが`Std.Heap.Ref`の番地を通してslotをインラインで読み書きする行。
+/// 速いコードが`std.Heap.Ref`の番地を通してslotをインラインで読み書きする行。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cell {
     Get,

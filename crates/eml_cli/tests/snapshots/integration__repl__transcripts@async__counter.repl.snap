@@ -3,7 +3,7 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/async/counter.repl
 ---
-> import Atomic
+> import std.Atomic
 > let n = Atomic.new 5
 > Atomic.add 2 n
 7
@@ -17,7 +17,7 @@ runtime error: division by zero
   at <input 4>:4:6
 > Atomic.load n
 8
-> import Async
+> import std.Async
 > Async.await (Async.start (fn () -> Atomic.add 2 n))
 10
 --- close ---

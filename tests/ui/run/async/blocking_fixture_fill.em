@@ -3,8 +3,8 @@
 -- `MutUnboxedArray` の引数を持つ `blocking` の呼び出しは、プールのスレッドが配列に書き、結果の組で配列を返す。
 -- 書いた値はタスクが読み直せる。
 
-import Async (Async)
-import MutUnboxedArray
+import std.Async (Async)
+import std.MutUnboxedArray
 
 extern "C" blocking symbol "fixture_fill" fill : MutUnboxedArray Float -> Int -> Float -> <IO, Async> (Unit, MutUnboxedArray Float)
 

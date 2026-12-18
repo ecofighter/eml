@@ -1,7 +1,7 @@
 -- `drain_within ms s` は `s` のタスクが終わるのを最大 `ms` ミリ秒待つ。残っていれば、`s` のタスクと、`s` が空になる
 -- までに加わるタスクを取り消し、終わるまで待つ。呼んだタスクと `s` の本体は取り消さず、空になった後に加えたタスクは
 -- 動く。離れたスコープではすぐに戻り、過ぎた期限ではすぐに取り消す (docs/spec/stdlib.md の「時間」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

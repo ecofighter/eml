@@ -1,12 +1,12 @@
 -- 接続ごとのタスクで答える echo のサーバー。`conns` 個のクライアントのタスクが、それぞれ1本の接続で `size` バイトの
 -- 往復を `n / conns` 回する
 -- 引数: n size conns
-import Async (Async)
-import Async
-import Bytes
-import Env
-import Net
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Env
+import std.Net
+import std.String
 
 serve : Bytes -> Net.TcpStream -> <IO, Panic, Async> Unit
 serve b s =

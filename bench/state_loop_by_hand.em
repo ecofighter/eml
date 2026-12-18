@@ -1,5 +1,5 @@
 -- `state_loop.em` のループを、状態を引数で手で受け渡す形に書いたもの。`run_by_hand` と `exec_by_hand` は、
--- `Std.State` の `run` と `exec` をなぞる
+-- `std.State` の `run` と `exec` をなぞる
 bump : Int -> Int -> <Panic> Int
 bump i st = st + i
 

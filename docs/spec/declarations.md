@@ -47,7 +47,7 @@ data Option a =
 
 data Color = | Red | Green | Blue
 
--- Prelude の宣言。コンストラクタ `::` は Prelude だけが宣言できる
+-- `core.Prelude`の宣言。コンストラクタ`::`は`core.Prelude`だけが宣言できる
 pub infixr 5 ::
 
 pub data List a =
@@ -63,8 +63,8 @@ data Shape =
 
 - `data` は名前的な直和型である。各選択肢は `|` で始める。選択肢は字下げしたブロックにも、同じ行にも並べられる
 - 中置のコンストラクタは、`:` で始まる演算子で宣言できる。両側には型の適用を書ける (`| List a :+ L a`)
-- コンストラクタ `::` は、Prelude の `List` だけの名前である (Haskell の `:` と同じ)。Prelude 以外のモジュールでコンストラクタ `::` を宣言すると、宣言ごとに E1044 にする。そのコンストラクタは宣言したものとして置き、そのモジュールの `::` の使用には誤りを重ねない。予約により、誤りのないプログラムでは、`x :: xs` は式でもパターンでも、どのモジュールでも Prelude の `::` を指す。`::` を宣言するモジュールが Prelude だけになるためである。名前の引き方は変えない
-  - 予約する理由は2つある。1つ目に、自分の `::` を定義したモジュールでは、Prelude のリストを頭と残りに分解する書き方がなくなる。修飾した演算子の構文 (`Prelude.::`) はないためである。2つ目に、2つのモジュールが `::` を定義すると、表示の表が両方を `Prelude.::` と `Main.::` に修飾し、診断と網羅性の例に書けない形が出る
+- コンストラクタ`::`は、`core.Prelude`の`List`だけの名前である (Haskellの`:`と同じ)。`core.Prelude`以外のモジュールでコンストラクタ`::`を宣言すると、宣言ごとにE1044にする。そのコンストラクタは宣言したものとして置き、そのモジュールの`::`の使用には誤りを重ねない。予約により、誤りのないプログラムでは、`x :: xs`は式でもパターンでも、どのモジュールでも`core.Prelude`の`::`を指す。`::`を宣言するモジュールが`core.Prelude`だけになるためである。名前の引き方は変えない
+  - 予約する理由は2つある。1つ目に、自分の`::`を定義したモジュールでは、Preludeのリストを頭と残りに分解する書き方がなくなる。修飾した演算子の構文 (`Prelude.::`) はないためである。2つ目に、2つのモジュールが`::`を定義すると、表示の表が両方を`core.Prelude.::`と`Main.::`に修飾し、診断と網羅性の例に書けない形が出る
   - `Nil` は予約しない。自分の `Nil` は Prelude の `Nil` を隠す。Prelude の空のリストは `[]` か `Prelude.Nil` で書ける
 - 型とコンストラクタは別の名前空間にあるので、同じ名前を付けられる ([モジュールと名前解決](modules.md))
 - 選択肢のコンストラクタには、名前付きのフィールドを `{ name : T, … }` の形で書ける。フィールドの後に型の atom は続けない。どの選択肢にも書け、位置のコンストラクタや中置のコンストラクタと同じ `data` に混ぜてよい。`{}` (フィールドが0個) も書ける。同じコンストラクタの中で同じフィールドの名前を2回書くと E1045 にする。作る式、射影、更新、パターンは [直積型とレコード](records.md) にある
@@ -73,7 +73,7 @@ data Shape =
 - `extern data` に書けるのは型変数の型引数だけで、row の型引数も Kind の宣言も書けない。extern の型の Kind は処理系の表が決める
 - `type` は型の別名の構文として予約する。型の別名は実装しておらず、`type` の宣言は HIR が E0004 にする ([ロードマップ](../future/roadmap.md) の「言語機能と構文」)
 - `extern` でない `data` に `=` がないものは、値を作れない型になるので E1025 とする。どのモジュールでも同じである
-- `Int`、`String`、`Unit` は `Prelude` の、`FileIn` は標準ライブラリのモジュール `FileIn` の `extern data` で、`Bool` は `Prelude` の `data Bool = | False | True` である (下の「`extern`」)。`List`、`Option`、`Result`、`Either` も `Prelude` の `data` である (下の「Prelude のクラス」)。コマンドリテラルの値の `Cmd` と、その欄の型 `StderrMode` も `Prelude` の `data` である ([式](expressions.md) の「コマンドリテラル」)
+- `Int`、`String`、`Unit`は`core.Prelude`の、`FileIn`は標準ライブラリのモジュール`FileIn`の`extern data`で、`Bool`は`core.Prelude`の`data Bool = | False | True`である (下の「`extern`」)。`List`、`Option`、`Result`、`Either`も`core.Prelude`の`data`である (下の「Prelude のクラス」)。コマンドリテラルの値の`Cmd`と、その欄の型`StderrMode`は`std.Prelude`の`data`である ([式](expressions.md)の「コマンドリテラル」)
 
 ## `effect`
 
@@ -113,20 +113,20 @@ pub extern println : String -> <IO> Unit
 - `=` のない `data` (`pub extern data Int`、`pub extern data Array a`)。型引数は型変数だけで、値の表し方と Kind は処理系が決める
 - 型引数のない `effect`。`where` と操作の並びを書ける (`pub extern effect IO where …`)。型引数と `=` は書けない (E0011、``` `extern effect` cannot have parameters or `=` ```)
 
-extern のエフェクトに型引数を持たせないのは、row の中で重なったラベルを1つにまとめる規則が、型引数のないエフェクトでだけ正しいためである。これ以外の位置の `extern` は構文エラー (E0011) になる ([文法](grammar.md))。extern の型は型引数を書ける。`Array a` のような要素の型を持つ型があるためで、型引数は共変である。ただし、型引数が Kind に効かないハンドルの型 (`Std.Chan.Chan a`) の型引数は両方である ([型と Kind](types.md) の「Kind」)。
+extern のエフェクトに型引数を持たせないのは、row の中で重なったラベルを1つにまとめる規則が、型引数のないエフェクトでだけ正しいためである。これ以外の位置の `extern` は構文エラー (E0011) になる ([文法](grammar.md))。extern の型は型引数を書ける。`Array a` のような要素の型を持つ型があるためで、型引数は共変である。ただし、型引数が Kind に効かないハンドルの型 (`std.Chan.Chan a`) の型引数は両方である ([型と Kind](types.md) の「Kind」)。
 
 - ABI も属性もない `extern` は、標準ライブラリ ([モジュールと名前解決](modules.md) の「標準ライブラリ」) のモジュールにだけ書ける。`extern "C"` はどのモジュールにも書ける (下の「`extern "C"`」)。ユーザーのモジュールに ABI のない `extern` を書くと、宣言ごとに E1033 にする。help で `extern` を外すよう示すが、外すと E1005 や E1025 になるので自動の修正にはしない。宣言は extern として読み、E1005、E1025、`where` がないことの誤りは重ねて出さない。extern のシグネチャに続く等式は、離れていても読み捨て、E1018 と E1019 も出さない。E1033 は宣言ごとに1つで、その宣言を使った位置には重ねない。handler の節の先頭にユーザーの extern の関数を書いても、E1009 を重ねずに節を捨てる
-- extern の宣言は、処理系が持つ表の行を、モジュールの正式な名前で修飾した名前 (`Prelude.println`、`Std.FileIn.open`) で指す。表にない名前や、表の行と食い違う宣言は処理系の誤りで、診断ではなくテストで防ぐ
+- extern の宣言は、処理系が持つ表の行を、モジュールの正式な名前で修飾した名前 (`std.Prelude.println`、`std.FileIn.open`) で指す。表にない名前や、表の行と食い違う宣言は処理系の誤りで、診断ではなくテストで防ぐ
 - extern でない宣言の規則は変わらない。等式のないシグネチャは E1005、`=` のない `data` は E1025 で、`Prelude` を含むすべてのモジュールで同じである。extern でない `effect` には、`where` と操作が要る
-- externの関数の型は、ほかの関数と同じくシグネチャから決まる。引数のそろった呼び出しは、emlのコードを呼び返さずにその場で実行される。ただし、`try_io`が捕まえる種類の誤りで失敗すると実行系が`io_failed`の節のエントリを呼び、`exit`は中断を始める ([ネイティブの実行系](native.md)の「externの失敗」)。`Std.Par.par`と、`Async`の命令で実行する95個のexternの行 (`Std.Async`の37行、`Std.Chan`の6行、`Std.Atomic`の4行、`Std.Net`の19行、`Std.Stream`の15行、`Std.Exec`の11行、`Std.Tls`の3行) は、その場で実行しない。`Std.Par.par`の引数のそろった呼び出しは`par`の命令になり、受け取った2つの閉包を子として呼ぶ ([Core IR](core-ir.md)の「`par`の呼び出し」)。95行の呼び出しは実行系のタスクのエントリを呼び ([ネイティブの実行系](native.md)の「タスク」)、タスクを作るか起こしてほかのタスクに切り替える ([タスク](tasks.md)の「`Async`のタスク」)。`Std.Chan.chan_cell`と`Std.Async.job_cell`は即値を写すだけの普通のexternである
+- externの関数の型は、ほかの関数と同じくシグネチャから決まる。引数のそろった呼び出しは、emlのコードを呼び返さずにその場で実行される。ただし、`try_io`が捕まえる種類の誤りで失敗すると実行系が`io_failed`の節のエントリを呼び、`exit`は中断を始める ([ネイティブの実行系](native.md)の「externの失敗」)。`std.Par.par`と、`Async`の命令で実行する95個のexternの行 (`std.Async`の37行、`std.Chan`の6行、`std.Atomic`の4行、`std.Net`の19行、`std.Stream`の15行、`std.Exec`の11行、`std.Tls`の3行) は、その場で実行しない。`std.Par.par`の引数のそろった呼び出しは`par`の命令になり、受け取った2つの閉包を子として呼ぶ ([Core IR](core-ir.md)の「`par`の呼び出し」)。95行の呼び出しは実行系のタスクのエントリを呼び ([ネイティブの実行系](native.md)の「タスク」)、タスクを作るか起こしてほかのタスクに切り替える ([タスク](tasks.md)の「`Async`のタスク」)。`std.Chan.chan_cell`と`std.Async.job_cell`は即値を写すだけの普通のexternである
 - extern の関数の引数の数は、シグネチャの一番外側の `->` の数である。処理系の表の行は同じ数の引数を持ち、食い違いはテストで防ぐ。結果の型を関数型にはしない (矢印がそのまま引数に数えられる)
-- externの関数の引数の型に現れる型変数は、Kindのスキームで`Unr`に固定する。本体がないので、externが引数をどう使うかをKindに推論できないためである (操作の引数と同じ考えである)。そのため、`Lin`の要素の`Array`にはどの関数も使えない。結果だけに現れる型変数 (`exit`と`panic`の結果、`MutArray.empty`の要素) は固定しない。関数型の引数の矢印のKindも型変数でないので固定せず、`Std.Par.par`の子の閉包は`Lin`の値を捕まえてよい。
-  - 関数型の引数 (コールバック) の最後の結果にだけ現れる型変数も固定しない。コールバックの結果は、externがemlのコードから受け取る値で、externは受け取った結果をそれぞれ高々1回だけ使う義務を負うためである。落とす場合も、`Lin`の値を持つフレームの巻き戻しと同じ後始末になる ([線形性](linearity.md) の「暗黙の後始末」)。例えば`Std.Par.par`は、各子の結果を組にちょうど1回入れるか、子が`Panic`を起こしたときに1回手放すので、子は`Lin`の値を返してよい
+- externの関数の引数の型に現れる型変数は、Kindのスキームで`Unr`に固定する。本体がないので、externが引数をどう使うかをKindに推論できないためである (操作の引数と同じ考えである)。そのため、`Lin`の要素の`Array`にはどの関数も使えない。結果だけに現れる型変数 (`exit`と`panic`の結果、`MutArray.empty`の要素) は固定しない。関数型の引数の矢印のKindも型変数でないので固定せず、`std.Par.par`の子の閉包は`Lin`の値を捕まえてよい。
+  - 関数型の引数 (コールバック) の最後の結果にだけ現れる型変数も固定しない。コールバックの結果は、externがemlのコードから受け取る値で、externは受け取った結果をそれぞれ高々1回だけ使う義務を負うためである。落とす場合も、`Lin`の値を持つフレームの巻き戻しと同じ後始末になる ([線形性](linearity.md) の「暗黙の後始末」)。例えば`std.Par.par`は、各子の結果を組にちょうど1回入れるか、子が`Panic`を起こしたときに1回手放すので、子は`Lin`の値を返してよい
   - コールバックの引数の型変数と、矢印の row の型引数は固定したままである。どちらも、extern がコールバックに渡す値や起こす操作に現れるためである
-  - 処理系の表で「預かる」印を付けた引数の型変数も固定しない。預かる引数の型引数の値を、処理系は写さず、中身も見ない。引数を消費する行は、その値を持ち、後でほかの行の結果として高々1回 eml のコードへ返すか、使わずに落とす。引数を借りる行は読むだけで、持たない。返した値は新しい束縛になり、その型の規則で1回使われる。落とすときは、コールバックの結果と同じ後始末になる。`Std.Async.finish_ok : a -> <IO> Unit` はタスクの結果の値を預かって持ち、`take_result : Task a -> <IO, Panic> a` はハンドルを預かって消費し、同じセルに持っていた値を返す。`task_cell : Task a -> (Cell, Task a)` はハンドルを預かって借りる。預かった値を返す行の結果の型が、預けた値の型と合うことは、処理系は確かめない。預ける行と返す行を `pub` にせず、包む関数のシグネチャで型変数を結ぶ標準ライブラリが保つ。どの行がどの引数を預かるかは [標準ライブラリ](stdlib.md) の「extern の境界」にある
-  - 型引数が値の Kind に効かないハンドルの型 (`Std.Chan.Chan a`、`Std.Async.Job a`) の型引数の中の型変数も固定しない。処理系はハンドルの即値だけを読み、中身の値には触れないためである。`Chan a` 自身の Kind は `a` によらず `Unr`、`Job a` 自身の Kind は `a` によらず `Lin` である ([型と Kind](types.md) の「Kind」)。処理系は、型引数が Kind に効かないこと (`kind_follows_params` が偽) を、その型引数を両方の変位にする印にも使う。中身の値の Kind に効く型引数を持ち、共有する表を指すハンドルの型を足すときは、変位を別の印で決めるように直す
-  - 番地の型 (`Std.Atomic.Counter`、`Std.Heap.Ref h a`) はハンドルの型に入らない。番地の型は、処理系の表の行が、その型の語を作る行と使う行 (`TypeRow.address`) を持つ型である。`Ref`を使う行 (`get`、`set`、`swap`) はセルの中の値そのものを読み書きするので、`Ref`の型引数の中の型変数は、ほかの引数と同じく`Unr`に固定する。`Ref h a`自身のKindは`a`によらず`Unr`で、型引数は両方の変位である。書き換えられるセルには、この変位が要る ([標準ライブラリ](stdlib.md)の「`Std.Heap`」)
-  - 預かる引数の型の中の矢印には、閉じたrowを書いてよい。処理系は預かった閉包や継続を呼ばず、名前で呼ぶ標準ライブラリの関数が後で呼ぶので、rowはその関数の型が決める。ただし、`Std.Heap.Heap`は、どの預かる矢印のrowにも書かない。預かった閉包や継続は、ほかのworkerかタスクで親と同時に走りうる。そこで`run_heap`の領域のセルを読み書きできると、領域に触るworkerは1つだけという前提が崩れる ([LIR](lir.md)の「実行の前提」のX)。どのexternも`Heap`を自分のエフェクトにしないので、この規則で、ほかのworkerやタスクで走る閉包のrowには`Heap`が入らない。預からない引数の矢印のrowは空である。ただし、`Std.Par.par`の子と`Std.Async.fork_job`の仕事の矢印だけは、`Panic`だけのrowを書いてよい。この2行だけが、子と仕事の底に、捕まえない`Panic`を運ぶ地点を持つためである ([ネイティブの実行系](native.md)の「`par`」、[スケジューラ](scheduler.md)の「`compute` の仕事」)。ほかの行がコールバックに`Panic`を書くには、同じ底を足し、この文とテストの対象を同じ変更で直す。どちらもテストで防ぐ
+  - 処理系の表で「預かる」印を付けた引数の型変数も固定しない。預かる引数の型引数の値を、処理系は写さず、中身も見ない。引数を消費する行は、その値を持ち、後でほかの行の結果として高々1回 eml のコードへ返すか、使わずに落とす。引数を借りる行は読むだけで、持たない。返した値は新しい束縛になり、その型の規則で1回使われる。落とすときは、コールバックの結果と同じ後始末になる。`std.Async.finish_ok : a -> <IO> Unit` はタスクの結果の値を預かって持ち、`take_result : Task a -> <IO, Panic> a` はハンドルを預かって消費し、同じセルに持っていた値を返す。`task_cell : Task a -> (Cell, Task a)` はハンドルを預かって借りる。預かった値を返す行の結果の型が、預けた値の型と合うことは、処理系は確かめない。預ける行と返す行を `pub` にせず、包む関数のシグネチャで型変数を結ぶ標準ライブラリが保つ。どの行がどの引数を預かるかは [標準ライブラリ](stdlib.md) の「extern の境界」にある
+  - 型引数が値の Kind に効かないハンドルの型 (`std.Chan.Chan a`、`std.Async.Job a`) の型引数の中の型変数も固定しない。処理系はハンドルの即値だけを読み、中身の値には触れないためである。`Chan a` 自身の Kind は `a` によらず `Unr`、`Job a` 自身の Kind は `a` によらず `Lin` である ([型と Kind](types.md) の「Kind」)。処理系は、型引数が Kind に効かないこと (`kind_follows_params` が偽) を、その型引数を両方の変位にする印にも使う。中身の値の Kind に効く型引数を持ち、共有する表を指すハンドルの型を足すときは、変位を別の印で決めるように直す
+  - 番地の型 (`std.Atomic.Counter`、`std.Heap.Ref h a`) はハンドルの型に入らない。番地の型は、処理系の表の行が、その型の語を作る行と使う行 (`TypeRow.address`) を持つ型である。`Ref`を使う行 (`get`、`set`、`swap`) はセルの中の値そのものを読み書きするので、`Ref`の型引数の中の型変数は、ほかの引数と同じく`Unr`に固定する。`Ref h a`自身のKindは`a`によらず`Unr`で、型引数は両方の変位である。書き換えられるセルには、この変位が要る ([標準ライブラリ](stdlib.md)の「`std.Heap`」)
+  - 預かる引数の型の中の矢印には、閉じたrowを書いてよい。処理系は預かった閉包や継続を呼ばず、名前で呼ぶ標準ライブラリの関数が後で呼ぶので、rowはその関数の型が決める。ただし、`std.Heap.Heap`は、どの預かる矢印のrowにも書かない。預かった閉包や継続は、ほかのworkerかタスクで親と同時に走りうる。そこで`run_heap`の領域のセルを読み書きできると、領域に触るworkerは1つだけという前提が崩れる ([LIR](lir.md)の「実行の前提」のX)。どのexternも`Heap`を自分のエフェクトにしないので、この規則で、ほかのworkerやタスクで走る閉包のrowには`Heap`が入らない。預からない引数の矢印のrowは空である。ただし、`std.Par.par`の子と`std.Async.fork_job`の仕事の矢印だけは、`Panic`だけのrowを書いてよい。この2行だけが、子と仕事の底に、捕まえない`Panic`を運ぶ地点を持つためである ([ネイティブの実行系](native.md)の「`par`」、[スケジューラ](scheduler.md)の「`compute` の仕事」)。ほかの行がコールバックに`Panic`を書くには、同じ底を足し、この文とテストの対象を同じ変更で直す。どちらもテストで防ぐ
 
 instance の `where` のブロックには、メソッドを処理系の表の行に結ぶ `extern` の行も書ける (`extern (==)`。下の「`instance`」)。
 
@@ -136,7 +136,7 @@ instance Eq Int where
   extern (!=)
 ```
 
-- 行の名前は `<モジュールの正式な名前>.<クラス> <型>.<メソッド>` (`Prelude.Eq Int.==`) である。クラスと型は、その instance のモジュールで書いた名前である
+- 行の名前は `<モジュールの正式な名前>.<クラス> <型>.<メソッド>` (`core.Prelude.Eq Int.==`) である。クラスと型は、その instance のモジュールで書いた名前である
 - 行の型は、クラスのメソッドのシグネチャのクラスの型変数を、instance の頭の型に置き換えたものである
 - instance の中の `extern` も、標準ライブラリのモジュールにだけ書ける。ユーザーのモジュールに書くと、行ごとに E1033 にする。その行のメソッドは定義したものに数え、E1036 を重ねない
 
@@ -240,7 +240,7 @@ C の関数の型は、eml の型だけから次の表で決まる。表にな�
 
 - `Panic`: 狭める引数 (`Int as int`、`int32_t`、`size_t`) か、ハンドルの結果があるとき
 - `IO`: `pure` でないとき
-- `Async` (`Std.Async.Async`): `blocking` のとき
+- `Async` (`std.Async.Async`): `blocking` のとき
 
 `pure` と `blocking` は一緒に書けないので、`blocking` の行はいつも `IO` と `Async` を持つ。
 
@@ -314,7 +314,7 @@ dir </> name = join_path dir name
 
 - `::` の fixity (`infixr 5`) は、Prelude が `List` と一緒に宣言する
 - ビット演算の `&&&`、`|||`、`^^^`、`<<<`、`>>>` の fixity は、Prelude が `Bits` と一緒に宣言する。段は Haskell の `Data.Bits` の `.&.` (7)、`.|.` (5)、`xor` (6)、`shiftL`/`shiftR` (8) と同じである。`x &&& m == 0` は `(x &&& m) == 0` と読む。`|||` と右結合の `++` や `::` は同じ段で結合が違うので、括弧なしで混ぜると E1006 になる。前置の `-` は優先順位 6 なので、`-8 >>> 1` は `-(8 >>> 1)` と読む。負の被演算子は `(-8) >>> 1` と括弧に入れる。右の被演算子の前置の `-` も、括弧がなければ E1006 になるので、負のシフトの量は `1 <<< (-1)` と書く
-- パイプラインの `.|` の fixity (`infixl 2`) は、Prelude でなく `Std.Proc` が宣言する ([標準ライブラリ](stdlib.md) の「パイプライン」)。`|>` より強く結ぶので、`` `sort` .| `uniq` |> Proc.capture `` は `.|` を先に組む。右結合の `||` と同じ段で結合が違うので、括弧なしで混ぜると E1006 になる
+- パイプラインの `.|` の fixity (`infixl 2`) は、Prelude でなく `std.Proc` が宣言する ([標準ライブラリ](stdlib.md) の「パイプライン」)。`|>` より強く結ぶので、`` `sort` .| `uniq` |> Proc.capture `` は `.|` を先に組む。右結合の `||` と同じ段で結合が違うので、括弧なしで混ぜると E1006 になる
 - 合成演算子 `.` は採用しない (`.` は射影とモジュール修飾に使うため)
 - 単項の `!` はない。否定は関数 `not` で書く
 
@@ -379,7 +379,7 @@ data Color =
 
 ### `deriving`
 
-- `data` の宣言に `deriving` を付けると、書いたクラスの instance を処理系が作る。書けるのは Prelude の `Eq`、`Ord`、`Show` だけである (E1038)。書いた名前がクラスに解決しなければ E1002 にする。名前でなく解決したクラスで判定するので、ユーザーが `Eq` という名前のクラスを定義しても導出できない
+- `data`の宣言に`deriving`を付けると、書いたクラスのinstanceを処理系が作る。書けるのは`core.Prelude`の`Eq`、`Ord`、`Show`だけである (E1038)。書いた名前がクラスに解決しなければE1002にする。名前でなく解決したクラスで判定するので、ユーザーが`Eq`という名前のクラスを定義しても導出できない
 - 導出した instance の文脈は、フィールドの型に現れる `data` の型引数のそれぞれに、そのクラスを付けたものである。Haskell のような文脈の推論 (フィールドの制約を簡約して最小の文脈を求めること) はしない。各フィールドの型は、この文脈のもとで同じクラスの instance を持たなければならない ([型と Kind](types.md) の「導出した instance の検査」)
 - `Ord` を導出するには、上位クラスの規則で `Eq` の instance が要る。手で書いたものでも、導出したものでもよい
 - 導出したメソッドの意味は次のとおりである。`!=`、`<`、`<=`、`>`、`>=` は、クラスの既定のメソッドを通る
@@ -401,12 +401,14 @@ HIR への変換で、クラスと instance の宣言を次のように検査す
 - extern のシグネチャと操作のシグネチャに文脈を書いた (E1040)。操作に制約を書けると、handler の節が perform の位置で選んだ証拠を実行時に受け取る必要が生じ、実行時の辞書が要るためである。`data` のフィールドの型には文脈の構文がない
 - instance の頭の形 (上の「`instance`」) の誤り (E1039)
 - orphan 規則: instance は、クラスか頭の型を定義したモジュールにだけ書ける (E1034)。`deriving` は型を定義したモジュールにあるので、いつも満たす ([モジュールと名前解決](modules.md) の「instance の一貫性」)。REPL では、セッションのどの入力で定義したクラスと型も、同じモジュールのものに数える
-- 同じ (クラス, 型) の2つ目の instance (E1035)。プログラムのモジュールの順 (Prelude、エントリ (REPL ではセッションのモジュールを入力の順に)、標準ライブラリ、import したモジュール) とモジュールの中の位置で、後にあるものを報告する。1つのモジュールの中では、手で書いた instance をすべて置いてから `deriving` の instance を置くので、手で書いた instance と `deriving` が重なると、`deriving` の側を報告する。同じ `deriving` にクラスを2回書いた場合も含む
+- 同じ (クラス, 型) の2つ目の instance (E1035)。プログラムのモジュールの順 (`core.Prelude`、`std.Prelude`、エントリ (REPLではセッションのモジュールを入力の順に)、標準ライブラリ、importしたモジュール) とモジュールの中の位置で、後にあるものを報告する。1つのモジュールの中では、手で書いたinstanceをすべて置いてから`deriving`のinstanceを置くので、手で書いたinstanceと`deriving`が重なると、`deriving`の側を報告する。同じ`deriving`にクラスを2回書いた場合も含む
 - instance の等式の名前が、クラスのメソッドでない (E1037)
 - 既定のないメソッドを、instance が定義していない (E1036)。`extern` で結んだメソッドは、E1033 にしたものも含めて、定義したものに数える
-- `deriving` に、Prelude の `Eq`、`Ord`、`Show` 以外のクラスを書いた (E1038)
+- `deriving`に、`core.Prelude`の`Eq`、`Ord`、`Show`以外のクラスを書いた (E1038)
 
 ### Prelude のクラス
+
+`Ordering`と6つのクラス`Num`、`Div`、`Eq`、`Ord`、`Show`、`Bits`は、`core.Prelude`が宣言する。`std.Prelude`の型の上のinstance (`Show IOError`、`Show Cmd`と導出したinstance) は、型と同じ`std.Prelude`に置く。
 
 ```haskell
 pub data Ordering =
@@ -454,8 +456,8 @@ pub class Show a where
   display x = show x
 ```
 
-- `Num`と`Div`は、互いを上位クラスに持たない。Preludeは`Int`、`Float`、`Byte`のinstanceを置き、メソッドをinstanceの中の`extern`で表の行 (`Prelude.Num Int.+`、`Prelude.Num Float.+`、`Prelude.Num Byte.+`など) に結ぶ。単相化でinstanceが決まるので、`Int`と`Float`の算術と`Byte`の`/`と`%`は生成したコードのインラインの命令になる。`Num Byte`の`+ - *`と`negate`は、数学的な結果が0..=255の外なら`Panic` ``integer overflow``を起こす。`Int`のように回らず、回すときは`Byte.wrap`で明示する。`Byte`の`/`と`%`は`Int`と同じ向きに丸め、0で割るときだけ``division by zero``を起こす ([ネイティブの実行系](native.md)の「行の下ろし方」)
-- `Bits` は `Int` と `Byte` の instance を置き、メソッドを instance の中の `extern` で表の行 (`Prelude.Bits Int.&&&`、`Prelude.Bits Byte.<<<` など、全部で12行) に結ぶ。`Char` と `Float` には instance を置かない。メソッドの型は row を持たず、どのメソッドも `Panic` を起こさない。綴りは F# のものである (`|` は予約語で、`>>` と `<<` は関数合成なので使えない)。`pop_count` や `test_bit` はない
+- `Num`と`Div`は、互いを上位クラスに持たない。`core.Prelude`は`Int`、`Float`、`Byte`のinstanceを置き、メソッドをinstanceの中の`extern`で表の行 (`core.Prelude.Num Int.+`、`core.Prelude.Num Float.+`、`core.Prelude.Num Byte.+`など) に結ぶ。単相化でinstanceが決まるので、`Int`と`Float`の算術と`Byte`の`/`と`%`は生成したコードのインラインの命令になる。`Num Byte`の`+ - *`と`negate`は、数学的な結果が0..=255の外なら`Panic` ``integer overflow``を起こす。`Int`のように回らず、回すときは`Byte.wrap`で明示する。`Byte`の`/`と`%`は`Int`と同じ向きに丸め、0で割るときだけ``division by zero``を起こす ([ネイティブの実行系](native.md)の「行の下ろし方」)
+- `Bits` は `Int` と `Byte` の instance を置き、メソッドを instance の中の `extern` で表の行 (`core.Prelude.Bits Int.&&&`、`core.Prelude.Bits Byte.<<<` など、全部で12行) に結ぶ。`Char` と `Float` には instance を置かない。メソッドの型は row を持たず、どのメソッドも `Panic` を起こさない。綴りは F# のものである (`|` は予約語で、`>>` と `<<` は関数合成なので使えない)。`pop_count` や `test_bit` はない
 - `&&&`、`|||`、`^^^` は2の補数の語のビットごとの演算で、`Byte` の結果は 0..=255 に収まる。`complement x` は `Int` で `!x`、`Byte` で `x ^ 255` である
 - `<<<` と `>>>` の量は `Int` で、負の量は逆向きにずらす。次の表のとおり、量が語の幅 `w` (`Int` は 64、`Byte` は 8) 以上でも、`i64::MIN` でも符号を反転せずに定義する。`x` は被演算子で、`Byte` では 0..=255 である。`Int` の `>>` は算術シフトで、符号を保つ
 
@@ -471,14 +473,14 @@ pub class Show a where
 - `Eq Float` と `Ord Float` の比較の演算子 (`==`、`!=`、`<`、`<=`、`>`、`>=`) は IEEE 754 のとおりである。NaN はどの値とも等しくなく、NaN が絡むと `!=` のほかは偽になる。`0.0 == -0.0` は真である。`compare` だけは全順序 (Rust の `f64::total_cmp`) で、`-nan < -inf < … < -0.0 < 0.0 < … < inf < nan` と並べる。`Float` の演算が作る NaN は、どれもいつも正の quiet NaN (Rust の `f64::NAN`、ビット列 `0x7FF8000000000000`) にそろえる。そのため、どのプラットフォームでも `compare` は計算で得た NaN を `inf` より大きく並べる。並べ替えが NaN を含んでも順序として成り立つためである。そのため `Float` では、NaN と ±0 のときだけ、`==` と `compare … == EQ` の答えが食い違う (`0.0 == -0.0` は真だが、`compare (-0.0) 0.0` は `LT` である)。Prelude のほかの instance では、2つは食い違わない
 - `Float` を含む複合の値の大小も、この例外に従う。導出した `Ord` とタプルの instance は `compare` だけを生成し、`<`、`<=`、`>`、`>=` はクラスの既定の実装が `compare` を通して決めるので、全順序に従う。`-0.0 < 0.0` は偽だが、`Some (-0.0) < Some 0.0` は真で、`(0.0, 1) < (-0.0, 2)` は偽である (最後の例は Python のタプルの比較と違う)。導出した `Eq` とタプルの `==` はフィールドごとの `==` なので IEEE 754 のままで、`Some nan == Some nan` は偽である
 - 利用者は自分の型 (ベクトルなど) に `Num` と `Div` の instance を書ける。前置の `-` は、その型の instance の `negate` を呼ぶ
-- `Show Float` の `show` は、Python の `repr` と同じ形である。往復できる最短の10進の桁を使う。桁の候補が2つあれば値に近い方を、ちょうど中間なら偶数の側を選ぶ。10進の指数 `e` (先頭の桁の位) が `-4 <= e < 16` なら固定小数点で書き、整数の値にも `.0` を付ける (`3.0`、`0.1`、`123456.0`、`1000000000000000.0`)。それ以外は `d[.ddd]e±XX` の形で、指数には符号と2桁以上の数字を付ける (`1e-05`、`1e+16`、`1.5e+16`、`5e-324`)。特別な値は `inf`、`-inf`、`nan`、`-0.0` で、`-nan` とは書かない。読み戻しは `Std.Float.parse` でできる ([標準ライブラリ](stdlib.md) の「`Std.Float`」)。計測の出力を Python の実装と照らし合わせるため、Python に合わせる
+- `Show Float` の `show` は、Python の `repr` と同じ形である。往復できる最短の10進の桁を使う。桁の候補が2つあれば値に近い方を、ちょうど中間なら偶数の側を選ぶ。10進の指数 `e` (先頭の桁の位) が `-4 <= e < 16` なら固定小数点で書き、整数の値にも `.0` を付ける (`3.0`、`0.1`、`123456.0`、`1000000000000000.0`)。それ以外は `d[.ddd]e±XX` の形で、指数には符号と2桁以上の数字を付ける (`1e-05`、`1e+16`、`1.5e+16`、`5e-324`)。特別な値は `inf`、`-inf`、`nan`、`-0.0` で、`-nan` とは書かない。読み戻しは `std.Float.parse` でできる ([標準ライブラリ](stdlib.md) の「`std.Float`」)。計測の出力を Python の実装と照らし合わせるため、Python に合わせる
 - `Show` の `show` は既定を持たない。`show` と `show_prec` を互いの既定にすると、どちらも書かない instance が止まらなくなるためである
 - `show_prec d x` の `d` は、`x` を置く位置の優先度である。関数適用の引数の位置は 11 である。導出した `Show` は、これで入れ子の値と中置のコンストラクタに括弧を付ける (上の「`deriving`」)
 - `show` は読み戻せる形、`display` は人が読む形を返す。補間の穴は `display` を呼ぶ ([式](expressions.md) の「補間」)。`display` の既定は `show` である。Prelude の instance では `String` だけが上書きし、文字列をそのまま返す。Haskell の `Show` が `String` の表示のために `showList` を持つのと同じく、クラスのメソッドで `String` だけを特別に扱う
 - `Eq`、`Ord`、`Show` のメソッドの型は row を持たない。そのため、instance の本体で `Panic` を起こしうる計算をすると E2002 になる。要るときは、本体の中で `try_panic` を使う。導出した instance は `Panic` を起こさない。利用者が宣言するクラスのメソッドの row は、宣言に書いたとおりである
 - `display` はクラスの普通のメソッドなので、ユーザーが呼ぶことも、instance で上書きすることもできる。導出した instance、タプルと `Unit` の instance、`List` の手書きの instance は既定の `display` を使う。そのため `display (Some "x")` は `Some "x"` で、引用符が付かないのは値そのものが `String` のときだけである
 
-Prelude は、標準のデータ型 `List`、`Option`、`Result`、`Either` も宣言する。
+`core.Prelude`は、標準のデータ型`List`、`Option`、`Result`、`Either`も宣言する。
 
 ```haskell
 pub infixr 5 ::
@@ -511,7 +513,7 @@ pub data Either a b =
 - `List` の `Show` は手で書いた instance で、`[1, 2]` の形で表示する。空のリストは `[]` である。要素は `show` で表示し、`, ` で区切る。`show_prec` は既定のままにする。角括弧で閉じているので、引数の位置でも括弧が要らないためである。表示は左辺の文字列を一意なまま伸ばして作るので、リストの長さに比例する時間で済む ([オブジェクトモデル](object-model.md) の「文字列の操作」)。`Option`、`Result`、`Either` の導出した `Show` は、`Some [1]`、`Some (-1)`、`Ok "a"`、`Left 1` のように表示する
 - リストを扱う関数は Prelude になく、`List` のモジュールにある ([標準ライブラリ](stdlib.md) の「`List`」)
 
-Prelude の instance は次のとおりである。
+Preludeのinstanceは次のとおりである。`IOErrorKind`と`IOError`の行は`std.Prelude`に、ほかの行は`core.Prelude`にある。
 
 | instance | 定義 |
 |---|---|
@@ -530,7 +532,7 @@ Prelude の instance は次のとおりである。
 | `Show Byte` | `extern display`。`display` は10進の数だけを返し (`65`)、`show` は Prelude に書いて `display b ++ "u8"` とする (`65u8`)。`show` の結果は `Byte` のリテラルとして読み戻せる。`"\{b}"` は `display` を通る |
 | `Eq Bytes` | `extern (==)`、`extern (!=)` |
 | `Ord Bytes` | `extern compare`。順はバイトの辞書式の順序で、`Ord String` と同じである。`<` などは既定のメソッドを通る |
-| `Show Bytes` | Prelude に eml で書いた instance。`Prelude.bytes_length` と `Prelude.bytes_get` で読み、`Bytes [1, 2, 3]` の形に表示する。要素は `Byte` の `display` の数である |
+| `Show Bytes` | Prelude に eml で書いた instance。`core.Prelude.bytes_length` と `core.Prelude.bytes_get` で読み、`Bytes [1, 2, 3]` の形に表示する。要素は `Byte` の `display` の数である |
 | `Eq String` | `extern (==)`、`extern (!=)` |
 | `Ord String` | `extern compare`。順はバイト順で、妥当な UTF-8 ではコードポイントの順と一致する。`<` などは既定のメソッドを通る |
 | `Show String` | `extern show`。下のエスケープで表示する。`display s = s` で、文字列をそのまま返す。恒等関数で足りるので、extern にしない |
@@ -542,7 +544,7 @@ Prelude の instance は次のとおりである。
 | `Eq (Option a)`、`Ord (Option a)`、`Show (Option a)` | `deriving (Eq, Ord, Show)` |
 | `Eq (Result e a)`、`Ord (Result e a)`、`Show (Result e a)` | `deriving (Eq, Ord, Show)` |
 | `Eq (Either a b)`、`Ord (Either a b)`、`Show (Either a b)` | `deriving (Eq, Ord, Show)` |
-| `Eq IOErrorKind`、`Show IOErrorKind`、`Show IOError` | `IOErrorKind` は `deriving (Eq, Show)`。`Show IOError` は Prelude に書いた instance |
+| `Eq IOErrorKind`、`Show IOErrorKind`、`Show IOError` | `IOErrorKind`は`deriving (Eq, Show)`。`Show IOError`は`std.Prelude`に書いたinstance |
 | タプルと `Unit` の `Eq`、`Ord`、`Show` | 処理系の構造的な instance (上の「`deriving`」) |
 
 - `compare` の extern の行は、`Ordering` の宣言の順のタグ (`LT` が 0) を返す

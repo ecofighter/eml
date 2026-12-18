@@ -1,5 +1,5 @@
 -- E3009: a guard uses a linear value bound outside the `match`.
-import FileIn
+import std.FileIn
 
 ready : FileIn.FileIn -> <IO> Bool
 ready f =

@@ -1,4 +1,4 @@
--- HTTP/1.1 のクライアント (docs/spec/stdlib.md の「`Std.Http`」)。I/O はすべて `Std.Net` と `Std.Tls` が行い、
+-- HTTP/1.1 のクライアント (docs/spec/stdlib.md の「`std.Http`」)。I/O はすべて `std.Net` と `std.Tls` が行い、
 -- 待ち、取り消し、期限はそのまま使う。要求ごとに接続を開き、応答を読み終えたら閉じる
 import Async (Async)
 import Byte
@@ -43,7 +43,7 @@ check_headers hs =
       if not (is_token name) || not (is_field_value value) then
         fail_io Other "invalid request: the header \{name} is not valid"
       else if List.contains (lower name) reserved then
-        fail_io Other "invalid request: the header \{name} is set by Std.Http"
+        fail_io Other "invalid request: the header \{name} is set by std.Http"
       else check_headers rest
 
 -- 本文の区切りと接続の扱いを決めるヘッダーは、呼び出し側に書かせない
@@ -384,7 +384,7 @@ prealloc_cap : Int
 prealloc_cap = 67108864
 
 -- 本文は `read_chunk` で直に読む。容量に 8 バイトの余りを足すのは、`Net.read_chunk` が空きの 8 バイト未満の
--- buffer を広げるためである (docs/spec/stdlib.md の「`Std.Net`」)
+-- buffer を広げるためである (docs/spec/stdlib.md の「`std.Net`」)
 read_exact : Int -> Reader -> <IO, Panic, Async> (Bytes, Conn)
 read_exact n r =
   let Reader { conn, buf, pos } = r
@@ -393,9 +393,9 @@ read_exact n r =
   let cap = if n < prealloc_cap then n else prealloc_cap
   fill_to n cap (Bytes.append_slice pos stop buf (Bytes.with_capacity (cap + 8))) conn
 
--- `room` は `body` の容量から 8 バイトを除いたもの。埋まったら `Std.Http` が自分で広げる。`read_chunk` に任せると
+-- `room` は `body` の容量から 8 バイトを除いたもの。埋まったら `std.Http` が自分で広げる。`read_chunk` に任せると
 -- 倍々に広がり、手放した古い buffer を OS に返さない確保器では、広げた世代がすべて残るためである。届いた分の
--- 16 倍を上限にして、偽りの `Content-Length` に一度で大きな確保をしない (docs/spec/stdlib.md の「`Std.Http`」)
+-- 16 倍を上限にして、偽りの `Content-Length` に一度で大きな確保をしない (docs/spec/stdlib.md の「`std.Http`」)
 fill_to : Int -> Int -> Bytes -> Conn -> <IO, Panic, Async> (Bytes, Conn)
 fill_to n room body conn =
   let before = Bytes.length body

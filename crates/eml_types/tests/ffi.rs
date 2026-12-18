@@ -271,9 +271,9 @@ fn an_inner_row_is_e2023() {
 
 #[test]
 fn a_blocking_row_needs_io_and_async() {
-    let correct = "import Async (Async)\n\nextern \"C\" blocking wait : Int -> <IO, Async> Int";
+    let correct = "import std.Async (Async)\n\nextern \"C\" blocking wait : Int -> <IO, Async> Int";
     insta::assert_snapshot!(check_full(correct), @"");
-    let wrong = "import Async (Async)\n\nextern \"C\" blocking wait : Int -> <IO> Int";
+    let wrong = "import std.Async (Async)\n\nextern \"C\" blocking wait : Int -> <IO> Int";
     insta::assert_snapshot!(check_full(wrong), @"
     E2023 3:35 the effects of `wait` must be `<IO, Async>`
       3:35 found `<IO>`

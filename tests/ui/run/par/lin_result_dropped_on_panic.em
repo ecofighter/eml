@@ -1,8 +1,8 @@
 -- 一方の子が`Panic`を起こすと、`par`は起こす前にもう一方の子の結果を捨てる。結果は`Lin`の`MutArray`とリストである。
--- 捨てなければ検査モードが漏れを報告する (docs/spec/stdlib.mdの「`Std.Par`」)。
-import Std.Par
-import Std.MutArray
-import Std.Array
+-- 捨てなければ検査モードが漏れを報告する (docs/spec/stdlib.mdの「`std.Par`」)。
+import std.Par
+import std.MutArray
+import std.Array
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

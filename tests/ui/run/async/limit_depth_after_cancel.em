@@ -1,8 +1,8 @@
 -- stack: 8388608
 -- スコープに取り消されたタスクが `Cancelled` を受けた後でも、深さの超過は `ResourceLimit` として受け取れる
 -- (docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
-import String
+import std.Async (Async)
+import std.String
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

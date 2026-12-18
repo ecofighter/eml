@@ -1,6 +1,6 @@
 -- `cancel_requested` はスコープの旗も読み、`shield` の中では偽を返す。`check_cancelled` は旗で投げ、スコープを出た
 -- 後は偽に戻る (docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

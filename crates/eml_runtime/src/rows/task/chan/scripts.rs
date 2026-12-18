@@ -1,4 +1,4 @@
-//! `Std.Chan`の行の本体を`eml_sched`の`Scripts`のエンジンの上で呼ぶ筋書き (docs/implementation/testing.mdの
+//! `std.Chan`の行の本体を`eml_sched`の`Scripts`のエンジンの上で呼ぶ筋書き (docs/implementation/testing.mdの
 //! 「`eml_runtime`の検証」)。`eml_enter`もエントリも通らず、項を開いて閉じる手順は`NativeExec::enter`と同じことを閉包が
 //! 行うので、Miriで流せる。Miriは、行が`cells`とヒープに渡す語と借用と、workerのスレッドの間を移る品物を確かめる。
 //!

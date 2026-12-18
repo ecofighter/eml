@@ -85,7 +85,7 @@ fn finished(result: Result<Finished, RuntimeError>) -> Finished {
 fn run_on_main_runs_on_the_caller_thread() {
     on_run_thread(|| {
         let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () -> println \"pinned\")
@@ -107,7 +107,7 @@ main () =
 fn a_pinned_timer_advances_the_virtual_clock() {
     on_run_thread(|| {
         let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let p = Async.start_on_main (fn () ->
@@ -129,7 +129,7 @@ main () =
 fn a_pinned_timer_fires_on_the_real_clock() {
     on_run_thread(|| {
         let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () ->
@@ -148,8 +148,8 @@ main () =
 fn a_pinned_listener_serves_a_worker_0_client() {
     on_run_thread(|| {
         let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let (port, l) = Async.run_on_main (fn () -> Net.local_port (Net.listen \"127.0.0.1\" 0))
@@ -182,8 +182,8 @@ main () =
 fn a_socket_moves_from_a_pinned_task_to_worker_0() {
     on_run_thread(|| {
         let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -213,9 +213,9 @@ main () =
 fn a_pinned_task_closing_a_socket_wakes_a_sleeping_worker_0() {
     on_run_thread(|| {
         let src = "\
-import Async
-import Bytes
-import Net
+import std.Async
+import std.Bytes
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -353,7 +353,7 @@ fn park(mode: Mode, log: &Arc<Log>) -> ParkFactory {
 fn a_main_park_runs_on_the_caller_thread() {
     on_run_thread(|| {
         let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () ->
@@ -384,7 +384,7 @@ main () =
 fn a_park_that_returns_at_once_changes_nothing() {
     on_run_thread(|| {
         let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let p = Async.start_on_main (fn () ->
@@ -411,8 +411,8 @@ main () =
 }
 
 const CHAN_DEADLOCK: &str = "\
-import Async
-import Chan
+import std.Async
+import std.Chan
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () -> Async.sleep_ms 1)
@@ -421,8 +421,8 @@ main () =
 ";
 
 const ACCEPT_DEADLOCK: &str = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () -> Async.sleep_ms 1)
@@ -520,8 +520,8 @@ impl Park for WindowPark {
 fn a_park_that_raises_holds_once_a_window_is_open_defers_the_verdict() {
     on_run_thread(|| {
         let src = "\
-import Async
-import Chan
+import std.Async
+import std.Chan
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () ->
@@ -620,8 +620,8 @@ impl Park for ProtocolPark {
 fn a_park_that_raises_holds_before_run_defers_the_verdict() {
     on_run_thread(|| {
         let src = "\
-import Async
-import Chan
+import std.Async
+import std.Chan
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () ->
@@ -704,8 +704,8 @@ impl Park for ReturningPark {
 fn a_window_opened_by_the_first_pinned_task_is_held() {
     on_run_thread(|| {
         let src = "\
-import Async
-import Chan
+import std.Async
+import std.Chan
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () ->
@@ -766,7 +766,7 @@ main () =
 fn a_park_that_returns_at_its_timeout_collects_a_pinned_timer() {
     on_run_thread(|| {
         let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () ->
@@ -790,8 +790,8 @@ main () =
 fn a_pinned_socket_read_completes_under_the_default_park() {
     on_run_thread(|| {
         let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -919,8 +919,8 @@ mod io_source {
     fn a_park_waiting_on_the_io_source_finishes_a_pinned_exchange() {
         on_run_thread(|| {
             let src = "\
-import Async
-import Net
+import std.Async
+import std.Net
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -965,9 +965,9 @@ main () =
     fn a_wake_with_nothing_in_flight_does_not_leave_the_source_ready() {
         on_run_thread(|| {
             let src = "\
-import Async
-import Net
-import Chan
+import std.Async
+import std.Net
+import std.Chan
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let l = Net.listen \"127.0.0.1\" 0
@@ -1019,7 +1019,7 @@ impl Park for FailingPark {
 fn children_of_a_pinned_task_stay_on_the_main_worker() {
     on_run_thread(|| {
         let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () ->
@@ -1050,8 +1050,8 @@ main () =
 fn par_in_a_pinned_task_is_placed_on_a_worker() {
     on_run_thread(|| {
         let src = "\
-import Std.Par
-import Async
+import std.Par
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let n = Async.run_on_main (fn () ->
@@ -1072,7 +1072,7 @@ main () =
 fn compute_in_a_pinned_task_is_placed_on_a_worker() {
     on_run_thread(|| {
         let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let n = Async.run_on_main (fn () -> Async.compute (fn () -> 20 + 1))
@@ -1090,7 +1090,7 @@ main () =
 fn pinned_tasks_are_counted() {
     on_run_thread(|| {
         let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let a = Async.start_on_main (fn () ->
@@ -1115,7 +1115,7 @@ main () =
 fn spawn_off_main_from_a_pinned_task_runs_on_a_worker() {
     on_run_thread(|| {
         let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () ->
@@ -1142,7 +1142,7 @@ main () =
 fn closing_a_pinned_scope_waits_for_an_unpinned_child() {
     on_run_thread(|| {
         let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () ->
@@ -1166,7 +1166,7 @@ main () =
 fn cancelling_a_pinned_scope_reaches_an_unpinned_child() {
     on_run_thread(|| {
         let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () ->
@@ -1196,7 +1196,7 @@ main () =
 fn a_park_that_never_runs_pending_still_ends_main() {
     on_run_thread(|| {
         let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let p = Async.start_on_main (fn () -> Async.sleep_ms 3)
@@ -1247,7 +1247,7 @@ impl Drop for DropPanicPark {
 fn a_park_whose_drop_panics_fails_the_run_as_a_park_failure() {
     on_run_thread(|| {
         let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () -> println \"pinned\")
@@ -1283,7 +1283,7 @@ mod fatal {
     fn exit_in_a_pinned_task_ends_the_run() {
         on_run_thread(|| {
             let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let p = Async.start_on_main (fn () -> (exit 5 : Unit))
@@ -1301,7 +1301,7 @@ main () =
     fn exit_in_main_ends_a_run_with_a_sleeping_pinned_task() {
         on_run_thread(|| {
             let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let p = Async.start_on_main (fn () ->
@@ -1325,9 +1325,9 @@ main () =
     fn an_error_in_main_ends_a_run_with_a_pinned_read_in_flight() {
         on_run_thread(|| {
             let src = "\
-import Async
-import Bytes
-import Net
+import std.Async
+import std.Bytes
+import std.Net
 deep : Int -> <Panic> Int
 deep n = if n == 0 then 0 else 1 + deep (n - 1)
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -1377,9 +1377,9 @@ main () =
     fn a_memory_limit_in_main_ends_a_run_with_a_pinned_read_in_flight() {
         on_run_thread(|| {
             let src = "\
-import Async
-import Bytes
-import Net
+import std.Async
+import std.Bytes
+import std.Net
 data L =
   | E
   | C Int L
@@ -1422,7 +1422,7 @@ main () =
     fn an_error_of_the_park_stops_the_run_as_a_park_failure() {
         on_run_thread(|| {
             let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () -> println \"pinned\")
@@ -1449,7 +1449,7 @@ main () =
     fn an_interrupt_reaches_a_main_worker_in_a_custom_park() {
         on_run_thread(|| {
             let src = "\
-import Async
+import std.Async
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () -> Async.sleep_ms 100000)

@@ -13,26 +13,26 @@ fn strings_are_dupped_and_decreffed() {
     let text = "data Box a = | Box a\n\nhide : Int -> a -> <Panic> Box a\nhide n x = if n <= 0 then Box x else hide (n - 1) x\n\ntwice : String -> String\ntwice s = s ++ s\n\nignore : String -> Int\nignore s = 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box twice = hide 0 twice\n  println (twice \"a\")";
     insta::assert_snapshot!(lir_text(text, eml_lir::Pass::Perceus), @r#"
     layout Box { Box(tobj) }
-    layout Prelude.Bool { False, True }
-    effect Prelude.IO { never io_failed(enum, obj) -> never }
-    effect Prelude.Panic { never panicked(obj) -> never }
+    layout core.Prelude.Bool { False, True }
+    effect core.Prelude.Panic { never panicked(obj) -> never }
+    effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     fn twice(s.0: obj) -> obj {
       dup s.0
-      let t.1: obj = extern Prelude.++(s.0, s.0)
+      let t.1: obj = extern core.Prelude.++(s.0, s.0)
       return t.1
     }
     fn entry$main() -> unit {
       let t.0.6: tobj = call "hide@[String -> String]{1=twice}"(0)
       let s.3: obj = const "a"
       let t.4: obj = apply t.0.6(s.3)
-      let t.5: unit = extern Prelude.println(t.4)
+      let t.5: unit = extern std.Prelude.println(t.4)
       return t.5
     }
     fn "hide@[String -> String]{1=twice}"(n.0: int) -> tobj {
-      let t.2: enum = extern "Prelude.Ord Int.<="(n.0, 0)
-      switch t.2 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.2: enum = extern "core.Prelude.Ord Int.<="(n.0, 0)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.4: int = extern "Prelude.Num Int.-"(n.0, 1)
+      let t.4: int = extern "core.Prelude.Num Int.-"(n.0, 1)
       tail call "hide@[String -> String]{1=twice}"(t.4)
     b2:
       return &twice
@@ -44,13 +44,13 @@ fn strings_are_dupped_and_decreffed() {
 fn shadowed_and_discarded_strings() {
     let text = "main : Unit -> <IO> Unit\nmain () =\n  let s = \"x\"\n  let s = s ++ \"y\"\n  let _ = \"z\"\n  println s";
     insta::assert_snapshot!(lir_text(text, eml_lir::Pass::Perceus), @r#"
-    effect Prelude.IO { never io_failed(enum, obj) -> never }
-    effect Prelude.Panic { never panicked(obj) -> never }
+    effect core.Prelude.Panic { never panicked(obj) -> never }
+    effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     fn entry$main() -> unit {
       let s.1: obj = const "x"
       let s.2: obj = const "y"
-      let t.3: obj = extern Prelude.++(s.1, s.2)
-      let t.4: unit = extern Prelude.println(t.3)
+      let t.3: obj = extern core.Prelude.++(s.1, s.2)
+      let t.4: unit = extern std.Prelude.println(t.3)
       return t.4
     }
     "#);
@@ -61,7 +61,7 @@ fn a_non_tail_if_keeps_strings_used_later() {
     let text = "data Box a = | Box a\n\nhide : Int -> a -> <Panic> Box a\nhide n x = if n <= 0 then Box x else hide (n - 1) x\n\npick : Bool -> String -> String\npick b s =\n  let t = if b then s else \"none\"\n  t ++ s\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box pick = hide 0 pick\n  println (pick True \"s\")";
     insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Perceus), "pick"), @r#"
     fn pick(b.0: enum, s.1: obj) -> obj {
-      switch b.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch b.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let s.2: obj = const "none"
       jump b3(s.2)
@@ -69,7 +69,7 @@ fn a_non_tail_if_keeps_strings_used_later() {
       dup s.1
       jump b3(s.1)
     b3(t.3: obj):
-      let t.4: obj = extern Prelude.++(t.3, s.1)
+      let t.4: obj = extern core.Prelude.++(t.3, s.1)
       return t.4
     }
     "#);
@@ -93,10 +93,10 @@ fn a_known_value_that_skips_its_field_releases_it() {
     let text = "data Box a = | Box a\n\nhide : Int -> a -> <Panic> Box a\nhide n x = if n <= 0 then Box x else hide (n - 1) x\n\ndata Option a = | None | Some a\n\npick : Bool -> Bool -> String -> String\npick a b s = match (if a then None else if b then Some s else Some \"x\") with\n  | None -> s\n  | Some _ -> \"some\"\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box pick = hide 0 pick\n  println (pick False True \"s\")";
     insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Perceus), "pick"), @r#"
     fn pick(a.0: enum, b.1: enum, s.2: obj) -> obj {
-      switch a.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch a.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       decref s.2
-      switch b.1 Prelude.Bool { #0 -> b3, #1 -> b4 }
+      switch b.1 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b2:
       return s.2
     b3:
@@ -190,7 +190,7 @@ fn a_nested_pattern_releases_from_the_parent_down() {
     b3:
       let t.5: int = call "length@[Main.List String]"(w.0)
       decref w.0
-      let t.6: obj = extern "Prelude.Show Int.show"(t.5)
+      let t.6: obj = extern "core.Prelude.Show Int.show"(t.5)
       return t.6
     b4:
       release w.0 List #1(x.1, _)
@@ -204,20 +204,20 @@ fn a_nested_pattern_releases_from_the_parent_down() {
 fn a_file_taken_out_of_a_tuple_is_neither_dupped_nor_decreffed() {
     // 読みは `FileIn` を借りて結果と `FileIn` の組を返し、組は最適化で消える。`FileIn` は `Lin` なので、`dup` も `decref` も
     // 入らずに、借りる読みの後で `close` に1回だけ渡る
-    let text = "import FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"input.txt\"\n  let (first, f) = FileIn.read_all f\n  let (rest, f) = FileIn.read_all f\n  FileIn.close f\n  println first\n  println (\"[\" ++ rest ++ \"]\")";
+    let text = "import std.FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"input.txt\"\n  let (first, f) = FileIn.read_all f\n  let (rest, f) = FileIn.read_all f\n  FileIn.close f\n  println first\n  println (\"[\" ++ rest ++ \"]\")";
     insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Perceus), "entry$main"), @r#"
     fn entry$main() -> unit {
       let s.1: obj = const "input.txt"
-      let t.2: obj lin = extern Std.FileIn.open(s.1)
-      let t.3: obj = extern Std.FileIn.read_all(t.2)
-      let t.4: obj = extern Std.FileIn.read_all(t.2)
-      let t.5: unit = extern Std.FileIn.close(t.2)
-      let t.6: unit = extern Prelude.println(t.3)
+      let t.2: obj lin = extern std.FileIn.open(s.1)
+      let t.3: obj = extern std.FileIn.read_all(t.2)
+      let t.4: obj = extern std.FileIn.read_all(t.2)
+      let t.5: unit = extern std.FileIn.close(t.2)
+      let t.6: unit = extern std.Prelude.println(t.3)
       let s.7: obj = const "["
       let s.8: obj = const "]"
-      let t.9: obj = extern Prelude.++(t.4, s.8)
-      let t.10: obj = extern Prelude.++(s.7, t.9)
-      let t.11: unit = extern Prelude.println(t.10)
+      let t.9: obj = extern core.Prelude.++(t.4, s.8)
+      let t.10: obj = extern core.Prelude.++(s.7, t.9)
+      let t.11: unit = extern std.Prelude.println(t.10)
       return t.11
     }
     "#);
@@ -230,24 +230,24 @@ fn a_discarded_call_result_is_released() {
     // (docs/spec/core-ir.md の「インライン化」)
     let text = "f : Int -> <Panic> String\nf n = if n > 0 then f (n - 1) else \"z\"\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let _ = f 0\n  println \"x\"";
     insta::assert_snapshot!(lir_text(text, eml_lir::Pass::Perceus), @r#"
-    layout Prelude.Bool { False, True }
-    effect Prelude.IO { never io_failed(enum, obj) -> never }
-    effect Prelude.Panic { never panicked(obj) -> never }
+    layout core.Prelude.Bool { False, True }
+    effect core.Prelude.Panic { never panicked(obj) -> never }
+    effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     fn f(n.0: int) -> obj {
-      let t.1: enum = extern "Prelude.Ord Int.>"(n.0, 0)
-      switch t.1 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.1: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let s.4: obj = const "z"
       return s.4
     b2:
-      let t.2: int = extern "Prelude.Num Int.-"(n.0, 1)
+      let t.2: int = extern "core.Prelude.Num Int.-"(n.0, 1)
       tail call f(t.2)
     }
     fn entry$main() -> unit {
       let t.1: obj = call f(0)
       decref t.1
       let s.2: obj = const "x"
-      let t.3: unit = extern Prelude.println(s.2)
+      let t.3: unit = extern std.Prelude.println(s.2)
       return t.3
     }
     "#);
@@ -325,7 +325,7 @@ const HIDE: &str = "data Box a = | Box a\n\nhide : Int -> a -> <Panic> Box a\nhi
 fn readers_of_a_string_that_the_caller_keeps_borrow_it_and_hold_no_rc() {
     // bench/words_loop.emの形。呼ばれる側は文字列を読むだけなので、3つとも借りる。借りたパラメータには`dup`も
     // `decref`も要らない。持ち主は`main`で、`grow`の結果を最後に1回だけ手放す
-    let text = "import Byte\nimport String\n\ngrow : Int -> String -> <Panic> String\ngrow n acc = if n == 0 then acc else grow (n - 1) (acc ++ \" ab\")\n\nskip_spaces : String -> Int -> <Panic> Int\nskip_spaces s i =\n  if i >= String.byte_length s then i\n  else if String.byte_at i s == ' 'u8 then skip_spaces s (i + 1) else i\n\nskip_word : String -> Int -> <Panic> Int\nskip_word s i =\n  if i >= String.byte_length s then i\n  else if String.byte_at i s == ' 'u8 then i else skip_word s (i + 1)\n\ncount : String -> Int -> Int -> <Panic> Int\ncount s i acc =\n  if i >= String.byte_length s then acc\n  else count s (skip_word s (skip_spaces s i)) (acc + 1)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let s = grow 30000 \"\"\n  println (show (count s 0 0))";
+    let text = "import std.Byte\nimport std.String\n\ngrow : Int -> String -> <Panic> String\ngrow n acc = if n == 0 then acc else grow (n - 1) (acc ++ \" ab\")\n\nskip_spaces : String -> Int -> <Panic> Int\nskip_spaces s i =\n  if i >= String.byte_length s then i\n  else if String.byte_at i s == ' 'u8 then skip_spaces s (i + 1) else i\n\nskip_word : String -> Int -> <Panic> Int\nskip_word s i =\n  if i >= String.byte_length s then i\n  else if String.byte_at i s == ' 'u8 then i else skip_word s (i + 1)\n\ncount : String -> Int -> Int -> <Panic> Int\ncount s i acc =\n  if i >= String.byte_length s then acc\n  else count s (skip_word s (skip_spaces s i)) (acc + 1)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let s = grow 30000 \"\"\n  println (show (count s 0 0))";
     let shown = lir_text(text, eml_lir::Pass::Perceus);
     for name in ["skip_spaces", "skip_word", "count"] {
         let reader = function(&shown, name);
@@ -336,13 +336,13 @@ fn readers_of_a_string_that_the_caller_keeps_borrow_it_and_hold_no_rc() {
     }
     insta::assert_snapshot!(function(&shown, "count"), @r#"
     fn count(borrowed s.0: obj, i.1: int, acc.2: int) -> int {
-      let t.3: int = extern Std.String.byte_length(s.0)
-      let t.4: enum = extern "Prelude.Ord Int.>="(i.1, t.3)
-      switch t.4 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.3: int = extern std.String.byte_length(s.0)
+      let t.4: enum = extern "core.Prelude.Ord Int.>="(i.1, t.3)
+      switch t.4 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let t.5: int = call skip_spaces(s.0, i.1)
       let t.6: int = call skip_word(s.0, t.5)
-      let t.7: int = extern "Prelude.Num Int.+"(acc.2, 1)
+      let t.7: int = extern "core.Prelude.Num Int.+"(acc.2, 1)
       tail call count(s.0, t.6, t.7)
     b2:
       return acc.2
@@ -354,8 +354,8 @@ fn readers_of_a_string_that_the_caller_keeps_borrow_it_and_hold_no_rc() {
       let t.2: obj = call grow(30000, s.1)
       let t.3: int = call count(t.2, 0, 0)
       decref t.2
-      let t.4: obj = extern "Prelude.Show Int.show"(t.3)
-      let t.5: unit = extern Prelude.println(t.4)
+      let t.4: obj = extern "core.Prelude.Show Int.show"(t.3)
+      let t.5: unit = extern std.Prelude.println(t.4)
       return t.5
     }
     "#);
@@ -366,7 +366,7 @@ fn a_field_passed_to_a_reader_needs_no_dup_but_one_passed_to_a_consumer_does() {
     // `p.name`の後で`p`をまた使う。`len`は`s`を読むだけなので、フィールドは`p`から借りたまま渡し、`dup`は
     // 入らない。`keep`は`s`をデータに入れて消費するので、渡す前に1回`dup`する
     let text = format!(
-        "import String\n\n{HIDE}data Person = | Person String Int\n\nlen : String -> Int -> <Panic> Int\nlen s i = if i >= String.byte_length s then i else len s (i + 1)\n\ndata Held = | Held String\n\nkeep : String -> Int -> <Panic> Held\nkeep s i = if i > 0 then keep s (i - 1) else Held s\n\nread_then_use : Person -> <Panic> Int\nread_then_use p = match p with\n  | Person name age -> len name 0 + String.byte_length name + age\n\nconsume_then_use : Person -> <Panic> Int\nconsume_then_use p = match p with\n  | Person name age -> let _ = keep name 0 in String.byte_length name + age\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box a = hide 0 read_then_use\n  let Box b = hide 0 consume_then_use\n  println (show (a (Person \"x\" 1) + b (Person \"y\" 2)))"
+        "import std.String\n\n{HIDE}data Person = | Person String Int\n\nlen : String -> Int -> <Panic> Int\nlen s i = if i >= String.byte_length s then i else len s (i + 1)\n\ndata Held = | Held String\n\nkeep : String -> Int -> <Panic> Held\nkeep s i = if i > 0 then keep s (i - 1) else Held s\n\nread_then_use : Person -> <Panic> Int\nread_then_use p = match p with\n  | Person name age -> len name 0 + String.byte_length name + age\n\nconsume_then_use : Person -> <Panic> Int\nconsume_then_use p = match p with\n  | Person name age -> let _ = keep name 0 in String.byte_length name + age\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box a = hide 0 read_then_use\n  let Box b = hide 0 consume_then_use\n  println (show (a (Person \"x\" 1) + b (Person \"y\" 2)))"
     );
     let shown = lir_text(&text, eml_lir::Pass::Perceus);
     let reader = function(&shown, "read_then_use");
@@ -380,9 +380,9 @@ fn a_field_passed_to_a_reader_needs_no_dup_but_one_passed_to_a_consumer_does() {
     insta::assert_snapshot!(reader, @r#"
     fn read_then_use(borrowed p.0.7: obj, p.1.8: int) -> int {
       let t.3: int = call len(p.0.7, 0)
-      let t.4: int = extern Std.String.byte_length(p.0.7)
-      let t.5: int = extern "Prelude.Num Int.+"(t.3, t.4)
-      let t.6: int = extern "Prelude.Num Int.+"(t.5, p.1.8)
+      let t.4: int = extern std.String.byte_length(p.0.7)
+      let t.5: int = extern "core.Prelude.Num Int.+"(t.3, t.4)
+      let t.6: int = extern "core.Prelude.Num Int.+"(t.5, p.1.8)
       return t.6
     }
     "#);
@@ -391,9 +391,9 @@ fn a_field_passed_to_a_reader_needs_no_dup_but_one_passed_to_a_consumer_does() {
       dup p.0.6
       let t.0.8: obj = call keep(p.0.6, 0)
       decref t.0.8
-      let t.4: int = extern Std.String.byte_length(p.0.6)
+      let t.4: int = extern std.String.byte_length(p.0.6)
       decref p.0.6
-      let t.5: int = extern "Prelude.Num Int.+"(t.4, p.1.7)
+      let t.5: int = extern "core.Prelude.Num Int.+"(t.4, p.1.7)
       return t.5
     }
     "#);
@@ -404,7 +404,7 @@ fn a_merged_string_that_is_only_read_is_borrowed_through_the_merge() {
     // `u`は`s`か`t`で、読むだけである。`s`も`t`も呼ぶ側が持ち続けるので、どちらも借り、合流の引数`u`も
     // 借りる。借りた2つの値が渡る合流には、`dup`も`decref`も入らない
     let text = format!(
-        "import String\n\n{HIDE}pick_len : Bool -> String -> String -> Int\npick_len c s t =\n  let u = if c then s else t\n  String.byte_length u\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box f = hide 0 pick_len\n  println (show (f True \"s\" \"t\"))"
+        "import std.String\n\n{HIDE}pick_len : Bool -> String -> String -> Int\npick_len c s t =\n  let u = if c then s else t\n  String.byte_length u\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box f = hide 0 pick_len\n  println (show (f True \"s\" \"t\"))"
     );
     let shown = lir_text(&text, eml_lir::Pass::Perceus);
     let pick_len = function(&shown, "pick_len");
@@ -418,13 +418,13 @@ fn a_merged_string_that_is_only_read_is_borrowed_through_the_merge() {
     }
     insta::assert_snapshot!(pick_len, @"
     fn pick_len(c.0: enum, borrowed s.1: obj, borrowed t.2: obj) -> int {
-      switch c.0 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       jump b3(t.2)
     b2:
       jump b3(s.1)
     b3(borrowed t.3: obj):
-      let t.4: int = extern Std.String.byte_length(t.3)
+      let t.4: int = extern std.String.byte_length(t.3)
       return t.4
     }
     ");
@@ -435,7 +435,7 @@ fn a_parameter_live_across_a_yield_point_is_owned_and_moved_into_the_continuatio
     // `s`は`yield_now`の後でも読むので、待ちをまたいで生きる。継続の閉包が捕まえることは消費する位置なので、
     // `s`は借りられず、閉包へ`dup`なしで移る (docs/spec/lir.mdの「借用の推論」)
     let text = format!(
-        "import Async (Async)\nimport String\n\n{HIDE}pause_then_read : String -> <IO, Async> Int\npause_then_read s =\n  Async.yield_now ()\n  String.byte_length s\n\nmain : Unit -> <IO, Panic, Async> Unit\nmain () =\n  let Box f = hide 0 pause_then_read\n  println (show (f \"s\"))"
+        "import std.Async (Async)\nimport std.String\n\n{HIDE}pause_then_read : String -> <IO, Async> Int\npause_then_read s =\n  Async.yield_now ()\n  String.byte_length s\n\nmain : Unit -> <IO, Panic, Async> Unit\nmain () =\n  let Box f = hide 0 pause_then_read\n  println (show (f \"s\"))"
     );
     let shown = lir_text(&text, eml_lir::Pass::Perceus);
     let pause = function(&shown, "pause_then_read");
@@ -460,7 +460,7 @@ fn a_parameter_live_across_a_yield_point_is_owned_and_moved_into_the_continuatio
     }
     insta::assert_snapshot!(pause, @r#"
     yields fn pause_then_read(s.0: obj) -> int {
-      let t.3: enum = clause Std.Async.Async.reschedule(())
+      let t.3: enum = clause std.Async.Async.reschedule(())
       let y.6: int = prim yielding()
       switch y.6 { 0 -> b2, _ -> b1 }
     b1:
@@ -470,15 +470,15 @@ fn a_parameter_live_across_a_yield_point_is_owned_and_moved_into_the_continuatio
       let u.10: unit = prim yield_cont_set(k.9)
       return 0
     b2:
-      switch t.3 Std.Async.Wake { #0 -> b3, #1 -> b4 }
+      switch t.3 std.Async.Wake { #0 -> b3, #1 -> b4 }
     b3:
       jump b5(())
     b4:
       let s.4: obj = const "task was cancelled"
-      let t.5: unit = extern Prelude.fail_io(#5, s.4)
+      let t.5: unit = extern std.Prelude.fail_io(#5, s.4)
       jump b5(t.5)
     b5(t.1: unit):
-      let t.2: int = extern Std.String.byte_length(s.0)
+      let t.2: int = extern std.String.byte_length(s.0)
       decref s.0
       return t.2
     }
@@ -554,8 +554,8 @@ fn a_split_after_a_branch_keeps_the_token_for_the_con() {
     insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Reuse), "add"), @r#"
     fn add(st.0: obj, d.1: int) -> obj {
       unpack st.0 Stats #0(f.2: tobj, f.3: int, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
-      let t.9: enum = extern "Prelude.Ord Int.>"(d.1, f.3)
-      switch t.9 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let t.9: enum = extern "core.Prelude.Ord Int.>"(d.1, f.3)
+      switch t.9 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       unpack st.0 Stats #0(f.10: tobj, f.11: int, f.12: obj, f.13: int, f.14: int, f.15: int, f.16: int)
       jump b3(f.11)
@@ -565,7 +565,7 @@ fn a_split_after_a_branch_keeps_the_token_for_the_con() {
       unpack st.0 Stats #0(f.18: tobj, f.19: int, f.20: obj, f.21: int, f.22: int, f.23: int, f.24: int)
       let d.27: tobj = box d.1
       let r.28: token = release st.0 Stats #0(f.18, _, f.20, _, _, _, _)
-      let d.25: tobj = con Prelude.List #1(d.27, f.18)
+      let d.25: tobj = con core.Prelude.List #1(d.27, f.18)
       let d.26: obj = con Stats #0(d.25, t.17, =f.20, =f.21, =f.22, =f.23, =f.24) reuse r.28 in place
       return d.26
     }
@@ -583,9 +583,9 @@ fn a_split_before_a_branch_loses_the_token() {
       unpack st.0 Stats #0(f.2: tobj, f.3: int, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
       let d.13: tobj = box d.1
       release st.0 Stats #0(f.2, _, f.4, _, _, _, _)
-      let d.9: tobj = con Prelude.List #1(d.13, f.2)
-      let t.10: enum = extern "Prelude.Ord Int.>"(d.1, f.3)
-      switch t.10 Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let d.9: tobj = con core.Prelude.List #1(d.13, f.2)
+      let t.10: enum = extern "core.Prelude.Ord Int.>"(d.1, f.3)
+      switch t.10 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       jump b3(f.3)
     b2:
@@ -598,7 +598,7 @@ fn a_split_before_a_branch_loses_the_token() {
 }
 
 /// ガードの例が使う、`Lin`の欄を持つデータと、それを手放す関数。
-const JOBS: &str = "import FileIn\n\ndata Job =\n  | Read FileIn.FileIn Int\n  | Idle\n\nfinish : Job -> <IO> Int\nfinish job = match job with\n  | Read h n ->\n      FileIn.close h\n      n\n  | Idle -> 0\n\n";
+const JOBS: &str = "import std.FileIn\n\ndata Job =\n  | Read FileIn.FileIn Int\n  | Idle\n\nfinish : Job -> <IO> Int\nfinish job = match job with\n  | Read h n ->\n      FileIn.close h\n      n\n  | Idle -> 0\n\n";
 
 #[test]
 fn guarded_arm_with_a_linear_field_has_no_dup() {
@@ -613,8 +613,8 @@ fn guarded_arm_with_a_linear_field_has_no_dup() {
     fn f(job.0: tobj lin) -> int {
       switch job.0 Job { #0(h.1: obj lin, n.2: int) -> b1, _ -> b2 }
     b1:
-      let t.8: enum = extern "Prelude.Ord Int.>"(n.2, 10)
-      switch t.8 Prelude.Bool { #0 -> b3, #1 -> b4 }
+      let t.8: enum = extern "core.Prelude.Ord Int.>"(n.2, 10)
+      switch t.8 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b2:
       switch job.0 Job { #0(h.13: obj lin, n.14: int) -> b5, #1 -> b7 }
     b3:
@@ -622,13 +622,13 @@ fn guarded_arm_with_a_linear_field_has_no_dup() {
       jump b6(h.1, n.2)
     b4:
       release job.0 Job #0(h.1, _)
-      let t.5: unit = extern Std.FileIn.close(h.1)
+      let t.5: unit = extern std.FileIn.close(h.1)
       return n.2
     b5:
       release job.0 Job #0(h.13, _)
       jump b6(h.13, n.14)
     b6(h.9: obj lin, n.10: int):
-      let t.11: unit = extern Std.FileIn.close(h.9)
+      let t.11: unit = extern std.FileIn.close(h.9)
       return n.10
     b7:
       let u.12: unit = drop job.0
@@ -663,19 +663,19 @@ fn a_yielding_guard_captures_fields_not_the_owner() {
       let u.19: unit = prim yield_cont_set(k.18)
       return 0
     b3:
-      switch t.8 Prelude.Bool { #0 -> b5, #1 -> b6 }
+      switch t.8 core.Prelude.Bool { #0 -> b5, #1 -> b6 }
     b4:
       switch job.0 Job { #0(h.13: obj lin, n.14: int) -> b7, #1 -> b9 }
     b5:
       jump b8(h.1, n.2)
     b6:
-      let t.5: unit = extern Std.FileIn.close(h.1)
+      let t.5: unit = extern std.FileIn.close(h.1)
       return n.2
     b7:
       release job.0 Job #0(h.13, _)
       jump b8(h.13, n.14)
     b8(h.9: obj lin, n.10: int):
-      let t.11: unit = extern Std.FileIn.close(h.9)
+      let t.11: unit = extern std.FileIn.close(h.9)
       return n.10
     b9:
       let u.12: unit = drop job.0

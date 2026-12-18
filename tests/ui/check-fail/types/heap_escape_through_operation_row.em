@@ -1,5 +1,5 @@
 -- E2026: `Heap h1`を持つ閉包が操作のrow変数`e`を通って`run_heap`の外へ出る
-import Heap (run_heap, new, get)
+import std.Heap (run_heap, new, get)
 
 effect R where
   xchg : (Unit -> <e> Int) -> Option (Unit -> <e> Int)

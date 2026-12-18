@@ -1,6 +1,6 @@
 -- 妥当でない UTF-8 を `String.decode` に渡すと、最初の妥当でないバイトの位置を持つ `Panic` を起こす。
-import Bytes
-import String
+import std.Bytes
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =

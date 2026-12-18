@@ -1,5 +1,5 @@
 -- E3002: a file is linear, so closing it twice is an error.
-import FileIn
+import std.FileIn
 
 main : Unit -> <IO> Unit
 main () =

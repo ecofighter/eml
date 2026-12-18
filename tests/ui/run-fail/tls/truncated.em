@@ -1,13 +1,13 @@
 -- `tls-cut.localhost` の終端器は close_notify を送らずに閉じる。クライアントは届いた平文を読みきった後の読みで
 -- `ConnectionReset` の失敗を受ける。接続は `Net` で開き、`Tls.wrap_with_ca` で `tls.localhost` の名前の
--- handshake をする (docs/spec/stdlib.md の「`Std.Tls`」、docs/spec/io.md の「時計と driver」)
-import Async (Async)
-import Async
-import Bytes
-import Fs
-import Net
-import String
-import Tls
+-- handshake をする (docs/spec/stdlib.md の「`std.Tls`」、docs/spec/io.md の「時計と driver」)
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Fs
+import std.Net
+import std.String
+import std.Tls
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =

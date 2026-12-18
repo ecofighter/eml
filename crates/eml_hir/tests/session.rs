@@ -2,9 +2,9 @@
 
 use eml_diagnostics::sort_diagnostics;
 use eml_hir::{
-    Assoc, ConstructorId, DefMap, Fixity, FunctionKind, ImportCache, ImportTarget, InputForm,
-    InputKind, Loaded, MemorySource, ModuleId, ModuleOrigin, ModulePath, NameRef, Program,
-    Resolved, SessionInput, TypeDefId,
+    Assoc, Builtin, ConstructorId, DefMap, Fixity, FunctionKind, ImportCache, ImportTarget,
+    InputForm, InputKind, Loaded, MemorySource, ModuleId, ModuleOrigin, ModulePath, NameRef,
+    Program, Resolved, SessionInput, TypeDefId,
 };
 use eml_test_support::{full_with_paths, located};
 use la_arena::{Idx, RawIdx};
@@ -28,6 +28,7 @@ fn load(
     cache: &ImportCache,
 ) -> (Loaded, Vec<String>, ImportCache) {
     let (loaded, mut diagnostics, read) = eml_hir::load_session(
+        eml_hir::CORE,
         eml_hir::STD,
         &inputs(texts),
         None,
@@ -86,6 +87,7 @@ struct Lowered {
 
 fn lower(texts: &[(u32, &str)], modules: &[(&str, &str)]) -> Lowered {
     let (loaded, mut diagnostics, _) = eml_hir::load_session(
+        eml_hir::CORE,
         eml_hir::STD,
         &inputs(texts),
         None,
@@ -155,11 +157,15 @@ fn session_modules_follow_the_prelude_in_input_order() {
         &ImportCache::default(),
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(names(&loaded), ["Prelude", "<input 1>", "<input 3>"]);
+    assert_eq!(
+        names(&loaded),
+        ["core.Prelude", "std.Prelude", "<input 1>", "<input 3>"]
+    );
     assert_eq!(
         origins(&loaded),
         [
-            ModuleOrigin::Std,
+            ModuleOrigin::Builtin(Builtin::Core),
+            ModuleOrigin::Builtin(Builtin::Std),
             ModuleOrigin::Session(1),
             ModuleOrigin::Session(3),
         ]
@@ -175,7 +181,7 @@ fn imports_of_inputs_follow_the_inputs_in_the_order_they_are_found() {
         &[
             (
                 1,
-                "import A\nimport Fs\n\nf : String -> <IO> FileIn.FileIn\nf p = FileIn.open p",
+                "import A\nimport std.Fs\n\nf : String -> <IO> FileIn.FileIn\nf p = FileIn.open p",
             ),
             (2, "import B"),
         ],
@@ -186,21 +192,22 @@ fn imports_of_inputs_follow_the_inputs_in_the_order_they_are_found() {
     assert_eq!(
         names(&loaded),
         [
-            "Prelude",
+            "core.Prelude",
+            "std.Prelude",
             "<input 1>",
             "<input 2>",
             "A",
-            "Std.Fs",
+            "std.Fs",
             "B",
-            "Std.FileIn",
-            "Std.FileOut",
-            "Std.String",
-            "Std.Bytes",
-            "Std.List",
-            "Std.Byte",
-            "Std.Char",
-            "Std.Iter",
-            "Std.Yield"
+            "std.FileIn",
+            "std.FileOut",
+            "std.String",
+            "std.Bytes",
+            "std.List",
+            "std.Byte",
+            "std.Char",
+            "std.Iter",
+            "std.Yield"
         ]
     );
 }
@@ -228,44 +235,6 @@ fn the_import_cache_keeps_the_first_text() {
     assert_eq!(
         loaded.files.text(loaded.modules[index(a)].tree.file),
         "import B\npub x : Int\nx = 1"
-    );
-}
-
-#[test]
-fn a_cached_fallback_to_the_standard_library_stays() {
-    let (loaded, diagnostics, first) = load(&[(1, "import Fs")], &[], &ImportCache::default());
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(
-        loaded.modules[1].targets,
-        [ImportTarget::Module(module_named(&loaded, "Std.Fs"))]
-    );
-    // 後でユーザーの根に `Fs.em` ができても、セッションの `Fs` は標準ライブラリのままである
-    let (loaded, diagnostics, _) = load(
-        &[(1, "import Fs")],
-        &[("Fs.em", "pub f : Int\nf = 1")],
-        &first,
-    );
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(
-        names(&loaded),
-        [
-            "Prelude",
-            "<input 1>",
-            "Std.Fs",
-            "Std.FileIn",
-            "Std.FileOut",
-            "Std.String",
-            "Std.Bytes",
-            "Std.List",
-            "Std.Byte",
-            "Std.Char",
-            "Std.Iter",
-            "Std.Yield"
-        ]
-    );
-    assert_eq!(
-        loaded.modules[1].targets,
-        [ImportTarget::Module(module_named(&loaded, "Std.Fs"))]
     );
 }
 
@@ -510,7 +479,7 @@ fn a_session_name_is_unqualified_and_the_other_module_is_qualified() {
     assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
     assert_eq!(lowered.type_name("<input 1>", 0), "Bool");
     let prelude_bool = lowered.program.lang.bool;
-    assert_eq!(lowered.program.names.ty(prelude_bool), "Prelude.Bool");
+    assert_eq!(lowered.program.names.ty(prelude_bool), "core.Prelude.Bool");
 }
 
 #[test]
@@ -527,7 +496,7 @@ fn an_expression_input_becomes_an_input_function() {
     assert!(function.signature.is_none());
     insta::assert_snapshot!(eml_hir::pretty(&lowered.program), @"
     input$1 : <no signature>
-    input$1 () = (@Prelude.+ 1 2)
+    input$1 () = (@core.Prelude.+ 1 2)
     ");
 }
 
@@ -549,7 +518,7 @@ fn a_let_input_binds_a_name_to_its_root() {
     );
     insta::assert_snapshot!(eml_hir::pretty(&lowered.program), @"
     input$1 : <no signature>
-    input$1 () = (@Prelude.+ 1 2)
+    input$1 () = (@core.Prelude.+ 1 2)
     let x = root 1 <- input$1
     ");
 }
@@ -584,7 +553,7 @@ fn later_inputs_and_functions_refer_to_a_binding() {
     let n = root 1 <- input$1
     -- <input 2>
     f : Int -> <Panic> Int
-    f x#0 = (@Prelude.+ x#0 @<input 1>.n)
+    f x#0 = (@core.Prelude.+ x#0 @<input 1>.n)
     -- <input 3>
     input$3 : <no signature>
     input$3 () = (@<input 2>.f @<input 1>.n)
@@ -603,7 +572,7 @@ fn a_binding_does_not_see_itself() {
     let x = root 1 <- input$1
     -- <input 2>
     input$2 : <no signature>
-    input$2 () = (@Prelude.+ @<input 1>.x 1)
+    input$2 () = (@core.Prelude.+ @<input 1>.x 1)
     let x = root 2 <- input$2
     ");
     let lowered = lower(&[(1, "let y = y")], &[]);
@@ -636,6 +605,7 @@ fn lower_forms(
     modules: &[(&str, &str)],
 ) -> (Loaded, Program, Vec<String>) {
     let (loaded, mut diagnostics, _) = eml_hir::load_session(
+        eml_hir::CORE,
         eml_hir::STD,
         inputs,
         file,
@@ -752,4 +722,30 @@ fn a_query_becomes_a_query_input_function() {
     assert_eq!(diagnostics, Vec::<String>::new());
     let input = program.input().expect("the query has an input function");
     assert_eq!(program[input].kind, FunctionKind::Input(InputKind::Query));
+}
+
+#[test]
+fn a_session_input_imports_through_a_package_segment() {
+    // 入力にも`core`と`std`が見え、パッケージのセグメントは利用者の根を読まない
+    let (loaded, diagnostics, read) = load(
+        &[
+            (1, "import std.List as L"),
+            (2, "import core.Nope\nimport foo.Bar"),
+        ],
+        &[("List.em", "broken ="), ("foo/Bar.em", "")],
+        &ImportCache::default(),
+    );
+    assert_eq!(
+        diagnostics,
+        [
+            "<input 2> 1:8 E1026 cannot find module `core.Nope`",
+            "<input 2> 2:8 E1064 cannot find package `foo`",
+        ]
+    );
+    assert_eq!(names(&loaded)[4..], ["std.List"]);
+    assert_eq!(
+        loaded.modules[2].targets,
+        [ImportTarget::Module(module_named(&loaded, "std.List"))]
+    );
+    assert!(read.is_empty());
 }

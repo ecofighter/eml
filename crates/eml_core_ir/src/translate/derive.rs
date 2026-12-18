@@ -97,7 +97,7 @@ pub(super) fn generate(
     };
     let root = generator
         .program
-        .generated(name, hir.modules[module].origin.is_std());
+        .generated(name, hir.modules[module].origin.is_builtin());
     // 生成した関数は多くの関数から呼ばれるので、内部の関数にしない
     generator
         .builder

@@ -1,6 +1,6 @@
 -- `Parse`と`Pretty`のテスト。ソースを字句、レイアウト、構文解析に通して正規の形に印刷し、文で比べる
-import Std.Test
-import Std.Array
+import std.Test
+import std.Array
 import Syntax (Diag(..), Expr(..), Item(..))
 import Lex (lex)
 import Layout (layout)

@@ -1,8 +1,8 @@
 -- 標準エラーの向き (docs/spec/stdlib.md の「`Proc`」)。既定は受け継ぎ、`merge_stderr` は標準出力と同じ先に、
 -- `discard_stderr` はどこにも出さない。子はこのファイルを `child` の引数で流した eml である
-import Env
-import Proc
-import Stdout
+import std.Env
+import std.Proc
+import std.Stdout
 
 main : Unit -> <IO, Panic> Unit
 main () =

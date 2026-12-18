@@ -1,6 +1,6 @@
 -- 子はどの Repr の値も返せる。組は箱の値の組で作り、構造体の組は join の後で箱から出す
 -- (docs/spec/core-ir.md の「`par` の呼び出し」)。
-import Std.Par
+import std.Par
 
 data P = | P { name : String, age : Int } deriving (Show)
 

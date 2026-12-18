@@ -1,9 +1,9 @@
 -- `Float`の和は結合的でないので、ビットは結ぶ順に依る。`Par.reduce_range`と`Par.reduce`は分割の順に結び、
 -- その順は長さと粒度だけで決まるので、どのworkerの数でもどのスケジュールでも同じ桁が出る
--- (docs/spec/stdlib.mdの「`Std.Par`」)。
-import Std.Array
-import Std.Float
-import Std.Par
+-- (docs/spec/stdlib.mdの「`std.Par`」)。
+import std.Array
+import std.Float
+import std.Par
 
 term : Int -> <Panic> Float
 term i = 1.0 / Float.of_int (i * i + 1)

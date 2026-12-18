@@ -1,5 +1,5 @@
--- E1001: 領域を作る行は`Std.Heap`の外から見えない
-import Heap
+-- E1001: 領域を作る行は`std.Heap`の外から見えない
+import std.Heap
 
 main : Unit -> <IO> Unit
 main () =

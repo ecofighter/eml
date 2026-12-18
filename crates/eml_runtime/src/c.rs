@@ -123,7 +123,7 @@ crate::entries::table! {
     }
 
     /// `blocking`のCの関数の受け付け。`cfn`はその関数の`DATUM_C`の値で、`argv`は関数の仮引数の数の語の列である。
-    /// 仕事を出してtokenを返す。生成したコードは範囲の確かめをすべて済ませてから呼び、次に`Std.Async.io_wait`で待つ
+    /// 仕事を出してtokenを返す。生成したコードは範囲の確かめをすべて済ませてから呼び、次に`std.Async.io_wait`で待つ
     /// (docs/spec/native.mdの「Cの関数の呼び出し」)。
     ///
     /// # Safety

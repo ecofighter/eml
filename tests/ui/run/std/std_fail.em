@@ -1,4 +1,4 @@
-import Fail (Fail(..))
+import std.Fail (Fail(..))
 
 checked_div : Int -> Int -> <Fail String, Panic> Int
 checked_div a b = if b == 0 then Fail.fail "div by zero" else a / b

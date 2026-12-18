@@ -1,6 +1,6 @@
 -- 分割の形は長さと粒度だけで決まる。`grain`個の添字ごとの塊、`ceil(sqrt(chunks))`個ずつの塊の群、
--- どちらの段でも左に入れ子になる結合である。括弧を書く結合で形が見える (docs/spec/stdlib.mdの「`Std.Par`」)
-import Std.Par
+-- どちらの段でも左に入れ子になる結合である。括弧を書く結合で形が見える (docs/spec/stdlib.mdの「`std.Par`」)
+import std.Par
 
 shape : Int -> Int -> Int -> <Panic> String
 shape grain lo hi = Par.reduce_range_grain grain (fn l r -> "(\{l} \{r})") "empty" lo hi (fn i -> show i)

@@ -1,8 +1,8 @@
 -- stack: 8388608
 -- 捕まえなかった `ResourceLimit` はスコープの失敗になり、`main` で捕まえなければ実行時エラーで run を止める
 -- (docs/spec/stdlib.md の「実行時エラー」)。
-import Async (Async)
-import String
+import std.Async (Async)
+import std.String
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)
