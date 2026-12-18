@@ -1,0 +1,1112 @@
+diff --git a/crates/eml_cli/tests/aot.rs b/crates/eml_cli/tests/aot.rs
+index c0b5a109..34798d88 100644
+--- a/crates/eml_cli/tests/aot.rs
++++ b/crates/eml_cli/tests/aot.rs
+@@ -1818,7 +1818,7 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
+     ("kinds", 22, 22, 0),
+     ("linearity", 16, 16, 0),
+     ("lists", 7, 7, 0),
+-    ("modules", 13, 13, 0),
++    ("modules", 16, 16, 0),
+     ("panic", 16, 16, 0),
+     ("par", 30, 30, 0),
+     ("patterns", 18, 18, 0),
+diff --git a/crates/eml_cli/tests/cli.rs b/crates/eml_cli/tests/cli.rs
+index 08bd1d7c..6ec6771f 100644
+--- a/crates/eml_cli/tests/cli.rs
++++ b/crates/eml_cli/tests/cli.rs
+@@ -243,7 +243,7 @@ fn modules_are_read_from_the_entry_directory() {
+ #[test]
+ fn a_miscased_entry_path_is_still_the_entry() {
+     // 大文字小文字を区別しないファイルシステムでは `t/server.em` で `t/Server.em` を開ける。そのときも依存先の
+-    // `import Server` はエントリを指す E1030 で、エントリを2回読んだ循環 (E1027) にしない (docs/spec/modules.md の「モジュール」)
++    // `import Server` はエントリを指す E1030 で、エントリをモジュール `Server` として2回読まない (docs/spec/modules.md の「モジュール」)
+     let dir = temp_project(
+         "cli-entry-case",
+         &[
+@@ -260,7 +260,6 @@ fn a_miscased_entry_path_is_still_the_entry() {
+     let stderr = String::from_utf8_lossy(&output.stderr);
+     assert_eq!(output.status.code(), Some(1), "{stderr}");
+     assert_eq!(stderr.matches("[E1030]").count(), 1, "{stderr}");
+-    assert!(!stderr.contains("[E1027]"), "{stderr}");
+     assert!(stderr.contains("t/Server.em"), "{stderr}");
+ }
+ 
+diff --git a/crates/eml_cli/tests/repl/modules/cycle/Lay/A.em b/crates/eml_cli/tests/repl/modules/cycle/Lay/A.em
+new file mode 100644
+index 00000000..1a79e7b5
+--- /dev/null
++++ b/crates/eml_cli/tests/repl/modules/cycle/Lay/A.em
+@@ -0,0 +1,4 @@
++import Lay.B
++
++pub ping : Int -> <Panic> String
++ping n = if n == 0 then "done" else B.pong (n - 1)
+diff --git a/crates/eml_cli/tests/repl/modules/cycle/Lay/B.em b/crates/eml_cli/tests/repl/modules/cycle/Lay/B.em
+new file mode 100644
+index 00000000..e9e388e6
+--- /dev/null
++++ b/crates/eml_cli/tests/repl/modules/cycle/Lay/B.em
+@@ -0,0 +1,4 @@
++import Lay.A
++
++pub pong : Int -> <Panic> String
++pong n = A.ping n
+diff --git a/crates/eml_cli/tests/repl/modules/cycle/app.em b/crates/eml_cli/tests/repl/modules/cycle/app.em
+new file mode 100644
+index 00000000..9c575010
+--- /dev/null
++++ b/crates/eml_cli/tests/repl/modules/cycle/app.em
+@@ -0,0 +1,5 @@
++import Lay.A
++import Lay.B
++
++start : Int -> <Panic> String
++start n = A.ping n ++ " " ++ B.pong n
+diff --git a/crates/eml_cli/tests/repl/modules/cycle/main.repl b/crates/eml_cli/tests/repl/modules/cycle/main.repl
+new file mode 100644
+index 00000000..f52ef5c5
+--- /dev/null
++++ b/crates/eml_cli/tests/repl/modules/cycle/main.repl
+@@ -0,0 +1,10 @@
++# 循環する import のモジュールは、1つの入力の import でまとめて読み、後の入力も同じものを見る
++# (docs/spec/modules.md の「REPL のセッション」)
++> import Lay.B
++> B.pong 3
++> import Lay.A
++> A.ping 1
++> :load app.em
++> start 2
++> :reload
++> start 0
+diff --git a/crates/eml_cli/tests/snapshots/integration__repl__transcripts@modules__cycle.snap b/crates/eml_cli/tests/snapshots/integration__repl__transcripts@modules__cycle.snap
+new file mode 100644
+index 00000000..f9ca5605
+--- /dev/null
++++ b/crates/eml_cli/tests/snapshots/integration__repl__transcripts@modules__cycle.snap
+@@ -0,0 +1,23 @@
++---
++source: crates/eml_cli/tests/repl.rs
++expression: checked.render()
++input_file: crates/eml_cli/tests/repl/modules/cycle/main.repl
++---
++> import Lay.B
++> B.pong 3
++"done"
++> import Lay.A
++> A.ping 1
++"done"
++> :load app.em
++--- close (load) ---
++no leaks
++> start 2
++"done done"
++> :reload
++--- close (load) ---
++no leaks
++> start 0
++"done done"
++--- close ---
++no leaks
+diff --git a/crates/eml_cli/tests/snapshots/integration__ui__check_fail@names__import_cycle.snap b/crates/eml_cli/tests/snapshots/integration__ui__check_fail@names__import_cycle.snap
+deleted file mode 100644
+index b96f6ae4..00000000
+--- a/crates/eml_cli/tests/snapshots/integration__ui__check_fail@names__import_cycle.snap
++++ /dev/null
+@@ -1,14 +0,0 @@
+----
+-source: crates/eml_cli/tests/ui.rs
+-expression: rendered
+-input_file: tests/ui/check-fail/names/import_cycle/main.em
+----
+-[E1027] Error: importing `A` makes an import cycle
+-   ╭─[ check-fail/names/import_cycle/B.em:1:1 ]
+-   │
+- 1 │ import A
+-   │ ────┬───  
+-   │     ╰───── this import closes the cycle
+-   │ 
+-   │ Note: the cycle is `A` -> `B` -> `A`
+-───╯
+diff --git a/crates/eml_cli/tests/snapshots/integration__ui__check_fail@names__import_cycle_across_directories.snap b/crates/eml_cli/tests/snapshots/integration__ui__check_fail@names__import_cycle_across_directories.snap
+new file mode 100644
+index 00000000..b54071cd
+--- /dev/null
++++ b/crates/eml_cli/tests/snapshots/integration__ui__check_fail@names__import_cycle_across_directories.snap
+@@ -0,0 +1,16 @@
++---
++source: crates/eml_cli/tests/ui.rs
++expression: rendered
++input_file: tests/ui/check-fail/names/import_cycle_across_directories/main.em
++---
++[E1027] Error: importing `Types.Infer` makes an import cycle across directories
++   ╭─[ check-fail/names/import_cycle_across_directories/Hir/Lower.em:1:1 ]
++   │
++ 1 │ import Types.Infer
++   │ ─────────┬────────  
++   │          ╰────────── this import goes from directory `Hir` to directory `Types`
++   │ 
++   │ Help: modules that import each other must lie in one directory; move them into one directory, or move what both use out of the cycle
++   │ 
++   │ Note: the cycle is `Hir.Lower` -> `Types.Infer` -> `Types.Unify` -> `Hir.Lower`
++───╯
+diff --git a/crates/eml_cli/tests/snapshots/integration__ui__check_fail@names__import_cycle_parent_child.snap b/crates/eml_cli/tests/snapshots/integration__ui__check_fail@names__import_cycle_parent_child.snap
+new file mode 100644
+index 00000000..1115df72
+--- /dev/null
++++ b/crates/eml_cli/tests/snapshots/integration__ui__check_fail@names__import_cycle_parent_child.snap
+@@ -0,0 +1,16 @@
++---
++source: crates/eml_cli/tests/ui.rs
++expression: rendered
++input_file: tests/ui/check-fail/names/import_cycle_parent_child/main.em
++---
++[E1027] Error: importing `Format.Json` makes an import cycle across directories
++   ╭─[ check-fail/names/import_cycle_parent_child/Format.em:1:1 ]
++   │
++ 1 │ import Format.Json
++   │ ─────────┬────────  
++   │          ╰────────── this import goes from the top level to directory `Format`
++   │ 
++   │ Help: move what `Format.Json` uses from `Format` into a new module under `Format`, or make `Format` stop importing `Format.Json` and let callers import `Format.Json` directly
++   │ 
++   │ Note: the cycle is `Format` -> `Format.Json` -> `Format`
++───╯
+diff --git a/crates/eml_cli/tests/snapshots/integration__ui__check_fail@names__self_import.snap b/crates/eml_cli/tests/snapshots/integration__ui__check_fail@names__self_import.snap
+new file mode 100644
+index 00000000..4a85e8cd
+--- /dev/null
++++ b/crates/eml_cli/tests/snapshots/integration__ui__check_fail@names__self_import.snap
+@@ -0,0 +1,14 @@
++---
++source: crates/eml_cli/tests/ui.rs
++expression: rendered
++input_file: tests/ui/check-fail/names/self_import/main.em
++---
++[E1063] Error: module `A` imports itself
++   ╭─[ check-fail/names/self_import/A.em:1:1 ]
++   │
++ 1 │ import A
++   │ ────┬───  
++   │     ╰───── this import names its own module
++   │ 
++   │ Help: remove this import, and refer to the module's own names unqualified
++───╯
+diff --git a/crates/eml_cli/tests/snapshots/integration__ui__run@modules__cycle.snap b/crates/eml_cli/tests/snapshots/integration__ui__run@modules__cycle.snap
+new file mode 100644
+index 00000000..9763d129
+--- /dev/null
++++ b/crates/eml_cli/tests/snapshots/integration__ui__run@modules__cycle.snap
+@@ -0,0 +1,12 @@
++---
++source: crates/eml_cli/tests/ui.rs
++expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
++input_file: tests/ui/run/modules/cycle/main.em
++---
++--- stdout ---
++6
++node 5 over empty / 5
++Trees (Node 1 (Trees (Node 2 Empty) Empty)) (Trees (Node 3 Empty) Empty)
++3
++Trees (Node 2 Empty) Empty
++--- stderr ---
+diff --git a/crates/eml_cli/tests/snapshots/integration__ui__run@modules__directories_without_cycle.snap b/crates/eml_cli/tests/snapshots/integration__ui__run@modules__directories_without_cycle.snap
+new file mode 100644
+index 00000000..77f61763
+--- /dev/null
++++ b/crates/eml_cli/tests/snapshots/integration__ui__run@modules__directories_without_cycle.snap
+@@ -0,0 +1,8 @@
++---
++source: crates/eml_cli/tests/ui.rs
++expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
++input_file: tests/ui/run/modules/directories_without_cycle/main.em
++---
++--- stdout ---
++3
++--- stderr ---
+diff --git a/crates/eml_cli/tests/snapshots/integration__ui__run@modules__top_level_cycle.snap b/crates/eml_cli/tests/snapshots/integration__ui__run@modules__top_level_cycle.snap
+new file mode 100644
+index 00000000..7f5322f9
+--- /dev/null
++++ b/crates/eml_cli/tests/snapshots/integration__ui__run@modules__top_level_cycle.snap
+@@ -0,0 +1,8 @@
++---
++source: crates/eml_cli/tests/ui.rs
++expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
++input_file: tests/ui/run/modules/top_level_cycle/main.em
++---
++--- stdout ---
++done
++--- stderr ---
+diff --git a/crates/eml_cli/tests/snapshots/integration__ui__run_counts.snap b/crates/eml_cli/tests/snapshots/integration__ui__run_counts.snap
+index 29b7c63e..861e6090 100644
+--- a/crates/eml_cli/tests/snapshots/integration__ui__run_counts.snap
++++ b/crates/eml_cli/tests/snapshots/integration__ui__run_counts.snap
+@@ -2,7 +2,7 @@
+ source: crates/eml_cli/tests/ui.rs
+ expression: text
+ ---
+-run 697
++run 700
+ run-fail 86
+-check-fail 283
++check-fail 285
+ unlowered 0
+diff --git a/crates/eml_cli/tests/ui.rs b/crates/eml_cli/tests/ui.rs
+index 28f33c30..487fa60b 100644
+--- a/crates/eml_cli/tests/ui.rs
++++ b/crates/eml_cli/tests/ui.rs
+@@ -75,7 +75,7 @@ pub(super) enum Entry {
+ }
+ 
+ /// 置き場所の規則を確かめて、`.em` の役割を決める。成功や失敗の確かめより先に呼び、置き場所の誤りを先に伝える。
+-/// 接尾辞は最上位のディレクトリからの相対パス (`basics/hello.em`。ディレクトリのテストは `names/import_cycle`) にする。
++/// 接尾辞は最上位のディレクトリからの相対パス (`basics/hello.em`。ディレクトリのテストは `modules/cycle`) にする。
+ /// 名前がテストの置き場所だけで決まり、ほかのテストを足しても変わらないため。
+ pub(super) fn classify(path: &Path, top: &str) -> Entry {
+     let top_dir = ui_root().join(top);
+diff --git a/crates/eml_hir/src/cycles.rs b/crates/eml_hir/src/cycles.rs
+new file mode 100644
+index 00000000..2a7f961d
+--- /dev/null
++++ b/crates/eml_hir/src/cycles.rs
+@@ -0,0 +1,221 @@
++//! import の循環 (E1027) と、自分を import するモジュール (E1063)
++//! (docs/spec/modules.md の「import の循環」)。
++
++use std::collections::VecDeque;
++
++use eml_diagnostics::{Diagnostic, Label};
++
++use crate::codes;
++use crate::load::{ImportTarget, LoadedModule};
++
++/// まだ番号を振っていないことを表す値。
++const NONE: usize = usize::MAX;
++
++/// モジュールのディレクトリ: 名前から最後のセグメントを除いたもの。トップレベルは空。
++fn directory(name: &str) -> &str {
++    name.rsplit_once('.').map_or("", |(prefix, _)| prefix)
++}
++
++/// ラベルに書くディレクトリ (`directory `Types``、`the top level`)。
++fn describe(directory: &str) -> String {
++    if directory.is_empty() {
++        "the top level".to_string()
++    } else {
++        format!("directory `{directory}`")
++    }
++}
++
++/// `module` の import のうち、モジュールに解決し自分でないものの (import の番号, 先)。宣言の順。自分の import は
++/// E1063 で、グラフの辺にしない。
++fn edges(modules: &[LoadedModule], module: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
++    modules[module]
++        .targets
++        .iter()
++        .enumerate()
++        .filter_map(move |(import, target)| match target {
++            ImportTarget::Module(target) => {
++                let target = u32::from(target.into_raw()) as usize;
++                (target != module).then_some((import, target))
++            }
++            ImportTarget::Broken => None,
++        })
++}
++
++/// 強連結成分の番号をモジュールごとに返す (Tarjan)。import の鎖がいくら長くてもスタックを使い切らないよう、再帰せずに
++/// 自前のスタックでたどる。
++fn components(modules: &[LoadedModule]) -> Vec<usize> {
++    let n = modules.len();
++    let mut order = vec![NONE; n];
++    let mut low = vec![0; n];
++    let mut on_stack = vec![false; n];
++    let mut component = vec![NONE; n];
++    let mut stack: Vec<usize> = Vec::new();
++    // たどっている途中のモジュールと、その残りの辺
++    let mut path: Vec<(usize, Vec<usize>)> = Vec::new();
++    let mut counter = 0;
++    let mut components = 0;
++    let successors = |module: usize| -> Vec<usize> {
++        let mut targets: Vec<usize> = edges(modules, module).map(|(_, target)| target).collect();
++        targets.reverse();
++        targets
++    };
++    for start in 0..n {
++        if order[start] != NONE {
++            continue;
++        }
++        order[start] = counter;
++        low[start] = counter;
++        counter += 1;
++        stack.push(start);
++        on_stack[start] = true;
++        path.push((start, successors(start)));
++        while let Some((module, rest)) = path.last_mut() {
++            let module = *module;
++            if let Some(target) = rest.pop() {
++                if order[target] == NONE {
++                    order[target] = counter;
++                    low[target] = counter;
++                    counter += 1;
++                    stack.push(target);
++                    on_stack[target] = true;
++                    path.push((target, successors(target)));
++                } else if on_stack[target] {
++                    low[module] = low[module].min(order[target]);
++                }
++                continue;
++            }
++            path.pop();
++            if let Some((parent, _)) = path.last() {
++                low[*parent] = low[*parent].min(low[module]);
++            }
++            if low[module] == order[module] {
++                loop {
++                    let member = stack.pop().expect("the root is on the stack");
++                    on_stack[member] = false;
++                    component[member] = components;
++                    if member == module {
++                        break;
++                    }
++                }
++                components += 1;
++            }
++        }
++    }
++    component
++}
++
++/// `from` から `to` への、`from` の成分の中の最短の import の道 (両端を含む)。幅優先で、import を宣言の順に見る。
++/// `previous` はすべて `NONE` で受け取り、使った所を戻して返す。報告ごとに表を作り直さないためである。
++fn shortest_path(
++    modules: &[LoadedModule],
++    component: &[usize],
++    previous: &mut [usize],
++    from: usize,
++    to: usize,
++) -> Vec<usize> {
++    let within = component[from];
++    previous[from] = from;
++    let mut seen = vec![from];
++    let mut queue = VecDeque::from([from]);
++    while let Some(module) = queue.pop_front() {
++        if module == to {
++            break;
++        }
++        for (_, target) in edges(modules, module) {
++            if component[target] == within && previous[target] == NONE {
++                previous[target] = module;
++                seen.push(target);
++                queue.push_back(target);
++            }
++        }
++    }
++    let mut path = vec![to];
++    while path[path.len() - 1] != from {
++        path.push(previous[path[path.len() - 1]]);
++    }
++    path.reverse();
++    for module in seen {
++        previous[module] = NONE;
++    }
++    path
++}
++
++pub(crate) fn check_cycles(modules: &[LoadedModule], diagnostics: &mut Vec<Diagnostic>) {
++    for (module, loaded) in modules.iter().enumerate() {
++        for (import, target) in loaded.targets.iter().enumerate() {
++            if let ImportTarget::Module(target) = target
++                && u32::from(target.into_raw()) as usize == module
++            {
++                diagnostics.push(
++                    Diagnostic::error(
++                        codes::SELF_IMPORT,
++                        format!("module `{}` imports itself", loaded.name),
++                        Label::new(
++                            loaded.tree.file,
++                            loaded.tree.imports[import].range,
++                            "this import names its own module",
++                        ),
++                    )
++                    .with_help(
++                        "remove this import, and refer to the module's own names unqualified",
++                    ),
++                );
++            }
++        }
++    }
++    let component = components(modules);
++    let mut reported = vec![false; modules.len()];
++    let mut previous = vec![NONE; modules.len()];
++    for (module, loaded) in modules.iter().enumerate() {
++        let here = directory(&loaded.name);
++        for (import, target) in edges(modules, module) {
++            let there = directory(&modules[target].name);
++            if component[target] != component[module]
++                || here == there
++                || reported[component[module]]
++            {
++                continue;
++            }
++            reported[component[module]] = true;
++            let back = shortest_path(modules, &component, &mut previous, target, module);
++            let cycle: Vec<String> = [module]
++                .into_iter()
++                .chain(back)
++                .map(|m| format!("`{}`", modules[m].name))
++                .collect();
++            let source = loaded.name.as_str();
++            let target = modules[target].name.as_str();
++            // 主な import が親と直下の子を結ぶときだけ、その組に向けた help にする
++            let pair = if there == source {
++                Some((source, target))
++            } else if here == target {
++                Some((target, source))
++            } else {
++                None
++            };
++            let help = match pair {
++                Some((parent, child)) => format!(
++                    "move what `{child}` uses from `{parent}` into a new module under `{parent}`, or make `{parent}` stop importing `{child}` and let callers import `{child}` directly"
++                ),
++                None => "modules that import each other must lie in one directory; move them into one directory, or move what both use out of the cycle".to_string(),
++            };
++            diagnostics.push(
++                Diagnostic::error(
++                    codes::IMPORT_CYCLE,
++                    format!("importing `{target}` makes an import cycle across directories"),
++                    Label::new(
++                        loaded.tree.file,
++                        loaded.tree.imports[import].range,
++                        format!(
++                            "this import goes from {} to {}",
++                            describe(here),
++                            describe(there)
++                        ),
++                    ),
++                )
++                .with_note(format!("the cycle is {}", cycle.join(" -> ")))
++                .with_help(help),
++            );
++        }
++    }
++}
+diff --git a/crates/eml_hir/src/def_map.rs b/crates/eml_hir/src/def_map.rs
+index ef0394d5..0b7850b0 100644
+--- a/crates/eml_hir/src/def_map.rs
++++ b/crates/eml_hir/src/def_map.rs
+@@ -261,7 +261,7 @@ pub fn def_map(loaded: &Loaded) -> (DefMap, Vec<Diagnostic>) {
+     for (scope, imports) in scopes.iter_mut().zip(imports) {
+         scope.imports = imports;
+     }
+-    check_cycles(modules, &mut diagnostics);
++    crate::cycles::check_cycles(modules, &mut diagnostics);
+     let lang = lang_items(&scopes);
+     let externs = extern_index(&scopes);
+     let unit = externs
+@@ -292,77 +292,6 @@ pub fn def_map(loaded: &Loaded) -> (DefMap, Vec<Diagnostic>) {
+     )
+ }
+ 
+-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-enum Visit {
+-    New,
+-    Open,
+-    Done,
+-}
+-
+-/// import の循環 (E1027)。モジュールの番号の順に、import を宣言の順に深さ優先でたどり、たどっている途中のモジュールに
+-/// 戻る import を、循環を閉じる import として報告する。報告した後も名前解決を続ける
+-/// (docs/implementation/architecture.md の「名前解決の回復」)。import の鎖がいくら長くてもスタックを使い切らないよう、
+-/// 再帰せずに自前のスタックでたどる。
+-fn check_cycles(modules: &[LoadedModule], diagnostics: &mut Vec<Diagnostic>) {
+-    let mut state = vec![Visit::New; modules.len()];
+-    // たどっている途中のモジュールと、次に見る import の番号。モジュールの並びが循環の経路になる
+-    let mut path: Vec<(usize, usize)> = Vec::new();
+-    for start in 0..modules.len() {
+-        if state[start] != Visit::New {
+-            continue;
+-        }
+-        state[start] = Visit::Open;
+-        path.push((start, 0));
+-        while let Some(top) = path.last_mut() {
+-            let (module, next) = *top;
+-            top.1 += 1;
+-            let loaded = &modules[module];
+-            let (Some(import), Some(&target)) =
+-                (loaded.tree.imports.get(next), loaded.targets.get(next))
+-            else {
+-                path.pop();
+-                state[module] = Visit::Done;
+-                continue;
+-            };
+-            let ImportTarget::Module(target) = target else {
+-                continue;
+-            };
+-            let target = index(target);
+-            match state[target] {
+-                Visit::New => {
+-                    state[target] = Visit::Open;
+-                    path.push((target, 0));
+-                }
+-                Visit::Open => {
+-                    let start = path
+-                        .iter()
+-                        .position(|&(open, _)| open == target)
+-                        .expect("an open module is on the path");
+-                    let cycle: Vec<String> = path[start..]
+-                        .iter()
+-                        .map(|&(m, _)| m)
+-                        .chain([target])
+-                        .map(|m| format!("`{}`", modules[m].name))
+-                        .collect();
+-                    diagnostics.push(
+-                        Diagnostic::error(
+-                            codes::IMPORT_CYCLE,
+-                            format!("importing `{}` makes an import cycle", modules[target].name),
+-                            Label::new(
+-                                loaded.tree.file,
+-                                import.range,
+-                                "this import closes the cycle",
+-                            ),
+-                        )
+-                        .with_note(format!("the cycle is {}", cycle.join(" -> "))),
+-                    );
+-                }
+-                Visit::Done => {}
+-            }
+-        }
+-    }
+-}
+-
+ /// 読み込みの段の番号のモジュールの ID。`lower` もモジュールを同じ順に置く。
+ pub(crate) fn module_id(index: usize) -> ModuleId {
+     ModuleId::from_raw(RawIdx::from(index as u32))
+diff --git a/crates/eml_hir/src/lib.rs b/crates/eml_hir/src/lib.rs
+index 65dcce38..32756f11 100644
+--- a/crates/eml_hir/src/lib.rs
++++ b/crates/eml_hir/src/lib.rs
+@@ -1,5 +1,6 @@
+ //! CST から HIR への変換と名前解決 (docs/implementation/architecture.md の「`eml_hir` で行う脱糖と検査」)。
+ 
++mod cycles;
+ mod def_map;
+ mod eval;
+ mod hir;
+@@ -140,4 +141,5 @@ pub mod codes {
+     pub const INVALID_LINK: ErrorCode = ErrorCode(1060);
+     pub const INVALID_C_SYMBOL: ErrorCode = ErrorCode(1061);
+     pub const OR_PATTERN_BINDINGS: ErrorCode = ErrorCode(1062);
++    pub const SELF_IMPORT: ErrorCode = ErrorCode(1063);
+ }
+diff --git a/crates/eml_hir/tests/def_map.rs b/crates/eml_hir/tests/def_map.rs
+index ebcf4564..082b80be 100644
+--- a/crates/eml_hir/tests/def_map.rs
++++ b/crates/eml_hir/tests/def_map.rs
+@@ -628,14 +628,23 @@ fn a_std_name_defined_by_a_user_module_is_qualified_by_the_canonical_name() {
+     );
+ }
+ 
+-/// `M0` が `M1` を、`M1` が `M2` を import する、`self.0` 個のモジュールの鎖。
+-struct Chain(usize);
++/// `M0` が `M1` を、`M1` が `M2` を import する、`length` 個のモジュールの鎖。`back` なら最後のモジュールが `X.Back`
++/// を import し、`X.Back` が `M0` を import して、鎖がトップレベルとディレクトリ `X` にまたがる1つの循環になる。
++struct Chain {
++    length: usize,
++    back: bool,
++}
+ 
+ impl eml_hir::ModuleSource for Chain {
+     fn read(&self, path: &eml_hir::ModulePath) -> Result<String, eml_hir::ReadError> {
++        if path.dotted() == "X.Back" {
++            return Ok("import M0\n".to_string());
++        }
+         let index: usize = path.dotted()[1..].parse().expect("a module of the chain");
+-        Ok(if index + 1 < self.0 {
++        Ok(if index + 1 < self.length {
+             format!("import M{}\n", index + 1)
++        } else if self.back {
++            "import X.Back\n".to_string()
+         } else {
+             String::new()
+         })
+@@ -645,12 +654,31 @@ impl eml_hir::ModuleSource for Chain {
+ #[test]
+ fn a_long_import_chain_does_not_overflow_the_stack() {
+     // 循環の検査を再帰で深さ優先にたどると、鎖の長さだけスタックを使う
+-    let (loaded, diagnostics) = eml_hir::load("test.em", "import M0\n", &Chain(100_000));
++    let chain = Chain {
++        length: 100_000,
++        back: false,
++    };
++    let (loaded, diagnostics) = eml_hir::load("test.em", "import M0\n", &chain);
+     assert!(diagnostics.is_empty(), "{diagnostics:?}");
+     let (_, diagnostics) = eml_hir::def_map(&loaded);
+     assert!(diagnostics.is_empty(), "{diagnostics:?}");
+ }
+ 
++#[test]
++fn a_long_import_cycle_across_directories_is_reported_in_linear_time() {
++    // 成分を求めること、循環の道を探すこと、報告を組むことは、どれも1回たどるだけである。どれかがモジュールの数の
++    // 2乗になると、この鎖で1秒を超える
++    let chain = Chain {
++        length: 30_000,
++        back: true,
++    };
++    let (loaded, diagnostics) = eml_hir::load("test.em", "import M0\n", &chain);
++    assert!(diagnostics.is_empty(), "{diagnostics:?}");
++    let (_, diagnostics) = eml_hir::def_map(&loaded);
++    let codes: Vec<String> = diagnostics.iter().map(|d| d.code.to_string()).collect();
++    assert_eq!(codes, ["E1027"]);
++}
++
+ #[test]
+ fn row_arguments_of_an_imported_type_are_checked() {
+     let modules = [("M.em", "pub data Iter <e> a =\n  | Done")];
+diff --git a/crates/eml_hir/tests/load.rs b/crates/eml_hir/tests/load.rs
+index 6e9dc1bd..e2fb764e 100644
+--- a/crates/eml_hir/tests/load.rs
++++ b/crates/eml_hir/tests/load.rs
+@@ -1009,3 +1009,26 @@ fn std_files(dir: &Path, prefix: &str, out: &mut Vec<(String, String)>) {
+         }
+     }
+ }
++
++#[test]
++fn standard_modules_follow_the_rule_of_import_cycles() {
++    // 標準ライブラリのモジュールもユーザーのモジュールと同じ規則に従う。`Std.P` と `Std.Q` はどちらも `Std` にあるので
++    // 循環してよく、`Std.Format` と子の `Std.Format.Json` は別のディレクトリにあるので E1027 になる
++    // (docs/spec/modules.md の「import の循環」)
++    let std = [
++        ("Prelude.em", eml_hir::PRELUDE_SOURCE),
++        ("P.em", "import Q\n\npub p : Int\np = Q.q"),
++        ("Q.em", "import P\n\npub q : Int\nq = 1"),
++        ("Format.em", "import Format.Json\n\npub f : Int\nf = 1"),
++        ("Format/Json.em", "import Format\n\npub j : Int\nj = 1"),
++    ];
++    let lowered = lower_std(&std, "import P\n", &MemorySource(&[]));
++    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
++    let lowered = lower_std(&std, "import Format\n", &MemorySource(&[]));
++    assert_eq!(
++        lowered.diagnostics,
++        [
++            "<std>/Format.em 1:1 E1027 importing `Std.Format.Json` makes an import cycle across directories"
++        ]
++    );
++}
+diff --git a/crates/eml_hir/tests/lower.rs b/crates/eml_hir/tests/lower.rs
+index 7b384878..7abdee99 100644
+--- a/crates/eml_hir/tests/lower.rs
++++ b/crates/eml_hir/tests/lower.rs
+@@ -419,28 +419,125 @@ fn modules_other_than_the_prelude_are_printed_in_order() {
+ }
+ 
+ #[test]
+-fn an_import_cycle_is_reported_at_the_import_that_closes_it() {
+-    // 循環を報告した後も名前解決を続けるので、エントリの未定義の名前も報告する
++fn an_import_cycle_in_one_directory_is_allowed() {
++    // トップレベルのモジュールも、`Lay` の下のモジュールも、それぞれ1つのディレクトリにある
++    // (docs/spec/modules.md の「import の循環」)
+     let modules = [
+-        ("A.em", "import B\n\npub a : Int\na = 1"),
++        ("A.em", "import B\n\npub a : Int\na = B.b"),
+         ("B.em", "import A\n\npub b : Int\nb = 2"),
++        ("Lay/C.em", "import Lay.D\n\npub c : Int\nc = D.d"),
++        ("Lay/D.em", "import Lay.C\n\npub d : Int\nd = 3"),
+     ];
+-    insta::assert_snapshot!(module_report("import A\n\nmain : Unit -> Unit\nmain () = nope", &modules), @r"
+-    E1001 test.em 4:11 cannot find value `nope`
+-      test.em 4:11 not found in this scope
+-    E1027 B.em 1:1 importing `A` makes an import cycle
+-      B.em 1:1 this import closes the cycle
+-      note: the cycle is `A` -> `B` -> `A`
++    insta::assert_snapshot!(module_report("import A\nimport Lay.C\n\nmain : Unit -> Unit\nmain () = nope", &modules), @"
++    E1001 test.em 5:11 cannot find value `nope`
++      test.em 5:11 not found in this scope
+     ");
+ }
+ 
+ #[test]
+-fn a_module_importing_itself_is_a_cycle() {
++fn an_import_cycle_across_directories_is_reported_once() {
++    // 1つの強連結成分が3つのディレクトリにまたがっても、報告は1つで、プログラムの順で最初にまたぐ import を指す。
++    // 報告した後も名前解決を続ける
++    let modules = [
++        ("X/A.em", "import X.B\nimport Z.C\n\npub a : Int\na = nope"),
++        ("X/B.em", "import Y.D\n\npub b : Int\nb = 1"),
++        ("Y/D.em", "import X.A\n\npub d : Int\nd = 1"),
++        ("Z/C.em", "import X.A\n\npub c : Int\nc = oops"),
++    ];
++    insta::assert_snapshot!(module_report("import X.A\n\nf : Int\nf = 1", &modules), @"
++    E1027 X/A.em 2:1 importing `Z.C` makes an import cycle across directories
++      X/A.em 2:1 this import goes from directory `X` to directory `Z`
++      note: the cycle is `X.A` -> `Z.C` -> `X.A`
++      help: modules that import each other must lie in one directory; move them into one directory, or move what both use out of the cycle
++    E1001 X/A.em 5:5 cannot find value `nope`
++      X/A.em 5:5 not found in this scope
++    E1001 Z/C.em 4:5 cannot find value `oops`
++      Z/C.em 4:5 not found in this scope
++    ");
++}
++
++#[test]
++fn a_parent_and_its_child_lie_in_different_directories() {
++    let modules = [
++        ("Format.em", "import Format.Json\n\npub a : Int\na = 1"),
++        ("Format/Json.em", "import Format\n\npub b : Int\nb = 2"),
++    ];
++    insta::assert_snapshot!(module_report("import Format\n\nf : Int\nf = 1", &modules), @"
++    E1027 Format.em 1:1 importing `Format.Json` makes an import cycle across directories
++      Format.em 1:1 this import goes from the top level to directory `Format`
++      note: the cycle is `Format` -> `Format.Json` -> `Format`
++      help: move what `Format.Json` uses from `Format` into a new module under `Format`, or make `Format` stop importing `Format.Json` and let callers import `Format.Json` directly
++    ");
++}
++
++#[test]
++fn a_child_importing_its_parent_gets_the_same_help() {
++    // 子のほうが番号が小さいと、主な import は子から親への import になる
++    let modules = [
++        ("Format.em", "import Format.Json\n\npub a : Int\na = 1"),
++        ("Format/Json.em", "import Format\n\npub b : Int\nb = 2"),
++    ];
++    insta::assert_snapshot!(module_report("import Format.Json\n\nf : Int\nf = 1", &modules), @"
++    E1027 Format/Json.em 1:1 importing `Format` makes an import cycle across directories
++      Format/Json.em 1:1 this import goes from directory `Format` to the top level
++      note: the cycle is `Format.Json` -> `Format` -> `Format.Json`
++      help: move what `Format.Json` uses from `Format` into a new module under `Format`, or make `Format` stop importing `Format.Json` and let callers import `Format.Json` directly
++    ");
++}
++
++#[test]
++fn a_parent_and_its_child_away_from_the_reported_import_get_the_general_help() {
++    // help は主な import の2つのモジュールだけで決める
++    let modules = [
++        ("X/A.em", "import Format\n\npub a : Int\na = 1"),
++        ("Format.em", "import Format.Json\n\npub f : Int\nf = 1"),
++        ("Format/Json.em", "import X.A\n\npub j : Int\nj = 1"),
++    ];
++    insta::assert_snapshot!(module_report("import X.A\n\nf : Int\nf = 1", &modules), @"
++    E1027 X/A.em 1:1 importing `Format` makes an import cycle across directories
++      X/A.em 1:1 this import goes from directory `X` to the top level
++      note: the cycle is `X.A` -> `Format` -> `Format.Json` -> `X.A`
++      help: modules that import each other must lie in one directory; move them into one directory, or move what both use out of the cycle
++    ");
++}
++
++#[test]
++fn two_cycles_across_directories_are_reported_separately() {
++    let modules = [
++        ("X/A.em", "import Y.B\n\npub a : Int\na = 1"),
++        ("Y/B.em", "import X.A\n\npub b : Int\nb = 1"),
++        ("P/C.em", "import Q.D\n\npub c : Int\nc = 1"),
++        ("Q/D.em", "import P.C\n\npub d : Int\nd = 1"),
++    ];
++    insta::assert_snapshot!(module_report("import X.A\nimport P.C\n\nf : Int\nf = 1", &modules), @"
++    E1027 X/A.em 1:1 importing `Y.B` makes an import cycle across directories
++      X/A.em 1:1 this import goes from directory `X` to directory `Y`
++      note: the cycle is `X.A` -> `Y.B` -> `X.A`
++      help: modules that import each other must lie in one directory; move them into one directory, or move what both use out of the cycle
++    E1027 P/C.em 1:1 importing `Q.D` makes an import cycle across directories
++      P/C.em 1:1 this import goes from directory `P` to directory `Q`
++      note: the cycle is `P.C` -> `Q.D` -> `P.C`
++      help: modules that import each other must lie in one directory; move them into one directory, or move what both use out of the cycle
++    ");
++}
++
++#[test]
++fn leaving_a_directory_and_coming_back_is_not_a_cycle() {
++    let modules = [
++        ("X/A.em", "import Y.B\n\npub a : Int\na = 1"),
++        ("Y/B.em", "import X.C\n\npub b : Int\nb = 1"),
++        ("X/C.em", "pub c : Int\nc = 1"),
++    ];
++    insta::assert_snapshot!(module_report("import X.A\n\nf : Int\nf = 1", &modules), @"");
++}
++
++#[test]
++fn a_module_importing_itself_is_an_error() {
+     let modules = [("A.em", "import A\n\npub a : Int\na = 1")];
+-    insta::assert_snapshot!(module_report("import A\n\nf : Int\nf = 1", &modules), @r"
+-    E1027 A.em 1:1 importing `A` makes an import cycle
+-      A.em 1:1 this import closes the cycle
+-      note: the cycle is `A` -> `A`
++    insta::assert_snapshot!(module_report("import A\n\nf : Int\nf = 1", &modules), @"
++    E1063 A.em 1:1 module `A` imports itself
++      A.em 1:1 this import names its own module
++      help: remove this import, and refer to the module's own names unqualified
+     ");
+ }
+ 
+diff --git a/tests/ui/check-fail/names/import_cycle/main.em b/tests/ui/check-fail/names/import_cycle/main.em
+deleted file mode 100644
+index e2f330d2..00000000
+--- a/tests/ui/check-fail/names/import_cycle/main.em
++++ /dev/null
+@@ -1,5 +0,0 @@
+--- E1027: `A` imports `B` and `B` imports `A`. Checking goes on after the cycle, so nothing else is reported.
+-import A
+-
+-main : Unit -> <IO, Panic> Unit
+-main () = println (A.ping 2)
+diff --git a/tests/ui/check-fail/names/import_cycle_across_directories/Hir/Lower.em b/tests/ui/check-fail/names/import_cycle_across_directories/Hir/Lower.em
+new file mode 100644
+index 00000000..c65e2aa2
+--- /dev/null
++++ b/tests/ui/check-fail/names/import_cycle_across_directories/Hir/Lower.em
+@@ -0,0 +1,4 @@
++import Types.Infer
++
++pub lower : Int -> <Panic> String
++lower n = if n == 0 then "done" else Infer.infer (n - 1)
+diff --git a/tests/ui/check-fail/names/import_cycle_across_directories/Types/Infer.em b/tests/ui/check-fail/names/import_cycle_across_directories/Types/Infer.em
+new file mode 100644
+index 00000000..aa7168db
+--- /dev/null
++++ b/tests/ui/check-fail/names/import_cycle_across_directories/Types/Infer.em
+@@ -0,0 +1,4 @@
++import Types.Unify
++
++pub infer : Int -> <Panic> String
++infer n = Unify.unify n
+diff --git a/tests/ui/check-fail/names/import_cycle_across_directories/Types/Unify.em b/tests/ui/check-fail/names/import_cycle_across_directories/Types/Unify.em
+new file mode 100644
+index 00000000..77d89fad
+--- /dev/null
++++ b/tests/ui/check-fail/names/import_cycle_across_directories/Types/Unify.em
+@@ -0,0 +1,5 @@
++import Hir.Lower
++import Types.Infer
++
++pub unify : Int -> <Panic> String
++unify n = Lower.lower n
+diff --git a/tests/ui/check-fail/names/import_cycle_across_directories/main.em b/tests/ui/check-fail/names/import_cycle_across_directories/main.em
+new file mode 100644
+index 00000000..578ea55f
+--- /dev/null
++++ b/tests/ui/check-fail/names/import_cycle_across_directories/main.em
+@@ -0,0 +1,6 @@
++-- E1027: `Hir.Lower` imports `Types.Infer`, which reaches `Hir.Lower` again through `Types.Unify`. The cycle spans
++-- directories `Hir` and `Types`, and is reported once, at its first import that crosses them.
++import Hir.Lower
++
++main : Unit -> <IO, Panic> Unit
++main () = println (Lower.lower 2)
+diff --git a/tests/ui/check-fail/names/import_cycle_parent_child/Format.em b/tests/ui/check-fail/names/import_cycle_parent_child/Format.em
+new file mode 100644
+index 00000000..93710fc4
+--- /dev/null
++++ b/tests/ui/check-fail/names/import_cycle_parent_child/Format.em
+@@ -0,0 +1,7 @@
++import Format.Json
++
++pub render : Int -> <Panic> String
++render n = Json.number n
++
++pub quote : String -> String
++quote s = "\"" ++ s ++ "\""
+diff --git a/tests/ui/check-fail/names/import_cycle_parent_child/Format/Json.em b/tests/ui/check-fail/names/import_cycle_parent_child/Format/Json.em
+new file mode 100644
+index 00000000..bfa19474
+--- /dev/null
++++ b/tests/ui/check-fail/names/import_cycle_parent_child/Format/Json.em
+@@ -0,0 +1,4 @@
++import Format
++
++pub number : Int -> <Panic> String
++number n = Format.quote (show n)
+diff --git a/tests/ui/check-fail/names/import_cycle_parent_child/main.em b/tests/ui/check-fail/names/import_cycle_parent_child/main.em
+new file mode 100644
+index 00000000..0d07abdf
+--- /dev/null
++++ b/tests/ui/check-fail/names/import_cycle_parent_child/main.em
+@@ -0,0 +1,6 @@
++-- E1027: `Format` lies at the top level and its child `Format.Json` in directory `Format`, so their cycle crosses
++-- directories. The help shows the fix.
++import Format
++
++main : Unit -> <IO, Panic> Unit
++main () = println (Format.render 3)
+diff --git a/tests/ui/check-fail/names/self_import/A.em b/tests/ui/check-fail/names/self_import/A.em
+new file mode 100644
+index 00000000..11d5d529
+--- /dev/null
++++ b/tests/ui/check-fail/names/self_import/A.em
+@@ -0,0 +1,4 @@
++import A
++
++pub a : Int
++a = 1
+diff --git a/tests/ui/check-fail/names/self_import/main.em b/tests/ui/check-fail/names/self_import/main.em
+new file mode 100644
+index 00000000..22b9a355
+--- /dev/null
++++ b/tests/ui/check-fail/names/self_import/main.em
+@@ -0,0 +1,5 @@
++-- E1063: `A` imports itself.
++import A
++
++main : Unit -> <IO, Panic> Unit
++main () = println (show A.a)
+diff --git a/tests/ui/run/modules/cycle/Lay/A.em b/tests/ui/run/modules/cycle/Lay/A.em
+new file mode 100644
+index 00000000..6365d86b
+--- /dev/null
++++ b/tests/ui/run/modules/cycle/Lay/A.em
+@@ -0,0 +1,35 @@
++import Lay.B (Tree(..), Named(..), Visit(..))
++
++pub data Forest =
++  | Empty
++  | Trees Tree Forest
++  deriving (Show)
++
++pub class Size a where
++  size : a -> <Panic> Int
++
++instance Size Forest where
++  size f = count_forest f
++
++instance Named Forest where
++  name f = match f with
++    | Empty -> "empty"
++    | Trees t _ -> "forest of " ++ name t
++
++pub count_forest : Forest -> <Panic> Int
++count_forest f = match f with
++  | Empty -> 0
++  | Trees t rest -> B.count_tree t + count_forest rest
++
++pub walk : Forest -> <Visit, Panic> Unit
++walk f = match f with
++  | Empty -> ()
++  | Trees t rest ->
++    B.visit_tree t
++    walk rest
++
++pub none : Forest
++none = Empty
++
++pub sample : Forest
++sample = Trees B.leaf none
+diff --git a/tests/ui/run/modules/cycle/Lay/B.em b/tests/ui/run/modules/cycle/Lay/B.em
+new file mode 100644
+index 00000000..f685271b
+--- /dev/null
++++ b/tests/ui/run/modules/cycle/Lay/B.em
+@@ -0,0 +1,32 @@
++import Lay.A (Forest(..), Size(..))
++
++pub data Tree = | Node Int Forest
++  deriving (Show)
++
++pub class Size a => Named a where
++  name : a -> <Panic> String
++
++instance Size Tree where
++  size t = count_tree t
++
++instance Named Tree where
++  name (Node n f) = "node " ++ show n ++ " over " ++ name f
++
++pub effect Visit where
++  visit : Forest -> Unit
++
++pub count_tree : Tree -> <Panic> Int
++count_tree t = match t with
++  | Node n f -> n + A.count_forest f
++
++pub describe : Named a => a -> <Panic> String
++describe x = name x ++ " / " ++ show (size x)
++
++pub visit_tree : Tree -> <Visit, Panic> Unit
++visit_tree t = match t with
++  | Node _ f ->
++    visit f
++    A.walk f
++
++pub leaf : Tree
++leaf = Node 2 A.none
+diff --git a/tests/ui/run/modules/cycle/main.em b/tests/ui/run/modules/cycle/main.em
+new file mode 100644
+index 00000000..353a3e42
+--- /dev/null
++++ b/tests/ui/run/modules/cycle/main.em
+@@ -0,0 +1,17 @@
++-- `Lay.A` and `Lay.B` import each other and lie in one directory, `Lay`, so the cycle is allowed. Types, functions,
++-- values, an effect, classes (one the superclass of the other) and instances refer to each other across the two modules.
++import Lay.A (Forest(..), Size(..))
++import Lay.B (Tree(..), Named(..), Visit(..))
++
++main : Unit -> <IO, Panic> Unit
++main () =
++  let f = Trees (Node 1 (Trees (Node 2 Empty) Empty)) (Trees (Node 3 Empty) Empty)
++  println (show (size f))
++  println (B.describe (Node 5 Empty))
++  println (show f)
++  let n =
++    handle A.walk f from 0 with
++      | ctl visit _ k c -> k () (c + 1)
++      | return _ c -> c
++  println (show n)
++  println (show A.sample)
+diff --git a/tests/ui/run/modules/directories_without_cycle/X/A.em b/tests/ui/run/modules/directories_without_cycle/X/A.em
+new file mode 100644
+index 00000000..0a0c3980
+--- /dev/null
++++ b/tests/ui/run/modules/directories_without_cycle/X/A.em
+@@ -0,0 +1,4 @@
++import Y.B
++
++pub a : Unit -> <Panic> Int
++a () = B.b () + 1
+diff --git a/tests/ui/run/modules/directories_without_cycle/X/C.em b/tests/ui/run/modules/directories_without_cycle/X/C.em
+new file mode 100644
+index 00000000..4595f5c8
+--- /dev/null
++++ b/tests/ui/run/modules/directories_without_cycle/X/C.em
+@@ -0,0 +1,2 @@
++pub c : Unit -> Int
++c () = 1
+diff --git a/tests/ui/run/modules/directories_without_cycle/Y/B.em b/tests/ui/run/modules/directories_without_cycle/Y/B.em
+new file mode 100644
+index 00000000..88849ba6
+--- /dev/null
++++ b/tests/ui/run/modules/directories_without_cycle/Y/B.em
+@@ -0,0 +1,4 @@
++import X.C
++
++pub b : Unit -> <Panic> Int
++b () = C.c () + 1
+diff --git a/tests/ui/run/modules/directories_without_cycle/main.em b/tests/ui/run/modules/directories_without_cycle/main.em
+new file mode 100644
+index 00000000..7d5018d0
+--- /dev/null
++++ b/tests/ui/run/modules/directories_without_cycle/main.em
+@@ -0,0 +1,6 @@
++-- `X.A` imports `Y.B` and `Y.B` imports `X.C`: the imports leave directory `X` and come back, but no module imports
++-- one that imports it, so there is no cycle.
++import X.A
++
++main : Unit -> <IO, Panic> Unit
++main () = println (show (A.a ()))
+diff --git a/tests/ui/check-fail/names/import_cycle/A.em b/tests/ui/run/modules/top_level_cycle/A.em
+similarity index 100%
+rename from tests/ui/check-fail/names/import_cycle/A.em
+rename to tests/ui/run/modules/top_level_cycle/A.em
+diff --git a/tests/ui/check-fail/names/import_cycle/B.em b/tests/ui/run/modules/top_level_cycle/B.em
+similarity index 100%
+rename from tests/ui/check-fail/names/import_cycle/B.em
+rename to tests/ui/run/modules/top_level_cycle/B.em
+diff --git a/tests/ui/run/modules/top_level_cycle/main.em b/tests/ui/run/modules/top_level_cycle/main.em
+new file mode 100644
+index 00000000..f1dd44fd
+--- /dev/null
++++ b/tests/ui/run/modules/top_level_cycle/main.em
+@@ -0,0 +1,5 @@
++-- `A` and `B` import each other. Both lie at the top level of the root, one directory, so the cycle is allowed.
++import A
++
++main : Unit -> <IO, Panic> Unit
++main () = println (A.ping 2)
