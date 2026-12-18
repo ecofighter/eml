@@ -9,7 +9,7 @@
 - handler でリソースを持つ API を中心にする: `with_log`、`with_output`、`with_temp_dir`、`with_cwd`、`with_env` など。`use` で並べて使う形を想定する ([式](../spec/expressions.md) の「`use`」と「パラメータ付き handler」)
 - 標準入出力のハンドル: `Stdin`、`Stdout`、`Stderr` の規則は [標準ライブラリ](../spec/stdlib.md) の「ハンドル」にある。extern はハンドルに対する読み書きの操作にとどめ、「行を流す」などのストリーム処理は標準ライブラリにエフェクトとして書く ([標準ライブラリ](../spec/stdlib.md) の「エフェクトのモジュール」)
 - 標準ライブラリ (`FileIn`、`FileOut`、`Fs` の読み書き、`List` と並べ替え、`String`、`Char`、`Bytes`、`Map`、`Set`、`Env`、`Stdin`、`Stdout`、`Stderr`、`Proc`、`eprintln`) と extern の境界の方針は、[標準ライブラリ](../spec/stdlib.md) にある。extern は小さい核にとどめ、どのスクリプトも使う少数の関数だけを eml で書いている。`replace` と、`Option` と `Result` の補助関数は、決めていない
-- `Prelude` の範囲: 今は `Bool`、`Ordering`、`List`、`Option`、`Result`、`println`、`eprintln`、`not`、`|>` などの標準の演算子と fixity ([宣言](../spec/declarations.md) の標準の演算子の表)、型クラス `Eq`、`Ord`、`Show`、`Num`、`Div`、`Bits` ([宣言](../spec/declarations.md) の「Prelude のクラス」) を持つ。
+- `Prelude`の範囲: Preludeは2つのモジュールである。`core.Prelude`は`Bool`、`Ordering`、`List`、`Option`、`Result`、`not`、`|>`などの標準の演算子とfixity ([宣言](../spec/declarations.md)の標準の演算子の表)、型クラス`Eq`、`Ord`、`Show`、`Num`、`Div`、`Bits` ([宣言](../spec/declarations.md)の「Prelude のクラス」) を持つ。`std.Prelude`は`IO`、`println`、`eprintln`、`exit`、`try_io`、`Cmd`を持つ。
 - モジュールの候補: `Json`、`Csv`、`Toml`、`Regex`
 - 補間の穴は、Prelude の `Show` の `display` で文字列にする ([式](../spec/expressions.md) の「補間」)。標準ライブラリの型を穴に書けるようにするには、`Show` の instance を置く。人が読む形が `show` の形と違う型は、`display` を上書きする
 - `Bytes`とUTF-8: `String`は常に妥当なUTF-8である。`String`のexternは、検証付きのデコード (`decode`)、エンコード (`push`)、バイト長 (`byte_length`)、バイト位置から`Char`を読む操作 (`char_at`)、境界を検査する切り出し (`slice`)、境界を検査する切り詰め (`truncate`)の核と、バイトを借りて読む`byte_at`、stdの中だけの`find_from`である。文字の反復、分割、検索はemlで書いた ([標準ライブラリ](../spec/stdlib.md)の「`String`」)
@@ -36,7 +36,7 @@
 
 詳細は[セルフホストの設計](selfhost.md)の「パッケージ、ビルドの道具、stdの層」と「層とFFIの規則」にある。
 
-- パッケージ`std`のモジュールのうち、プロセスの外に届くエフェクトを持たないものは、組み込みのパッケージ`core`へ移す。`alloc`は予約し、層を分けるときに使うか予約をやめる。モジュールを動かすときは、転送のモジュールを足してから使う所を移す
+- パッケージ`std`のモジュールのうち、プロセスの外に届くエフェクトを持たないものは、組み込みのパッケージ`core`へ移す ([標準ライブラリ](../spec/stdlib.md)の「`core`の境界」)。`alloc`は予約し、層を分けるときに使うか予約をやめる。モジュールを動かすときは、転送のモジュールを足してから使う所を移す
 - CLIをemlで書くのに要る行: `Fs`のメタデータ、`Fs.canonicalize`、`Env.current_dir`、`list_dir`、`create_dir_all`、`remove_file`、`rename`、`temp_dir`、`Env.exe_path`、`FileOut.create_new`、`Char.from_int`と`Char.is_scalar`、SHA-256、ファイルのlock。FFIが入るまではRustのexternの行で、各行は「なぜFFIの上のemlでないか」を書く
 - `std.Unsafe`と`std.Ffi`は層1のモジュールで、`std.Internal.*`は層2である。文書の道具と[標準ライブラリ](../spec/stdlib.md)は層0と層1だけを挙げる
 - 伸びるバイトの列`ByteBuf`は層0の安全なAPIで、Cに空きを貸す`fill`だけが`Unsafe`である

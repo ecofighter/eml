@@ -22,10 +22,10 @@
 - `drop` キーワード
 - エフェクトの宣言 (`never` / `once` / `multi`、型引数)、`handle` (deep)、`k`の呼び出しによる再開、`drop k`、パラメータ付きhandler (`handle ... from ... with`)、`ctl`の節と`fn`の節 ([式](../spec/expressions.md)の「handler」)
 - 位置つきの`mask`: `Yield Int`を受けて`Yield String`を出すような、型を変換するhandlerを書ける ([エフェクトとhandler](../spec/effects.md)の「handler の意味」、[型とKind](../spec/types.md)の「推論」)
-- `extern`の宣言と`eml_extern`の表。ユーザーは`IO`をhandleできず (Preludeの`try_io`だけがhandleする)、ABIのない`extern`を書けない (E1033) ([エフェクトとhandler](../spec/effects.md)の「組み込みの `IO`」、[エフェクトとhandler](../spec/effects.md)の「組み込みの `Panic`」)
+- `extern`の宣言と`eml_extern`の表。ユーザーは`IO`をhandleできず (`std.Prelude`の`try_io`だけがhandleする)、ABIのない`extern`を書けない (E1033) ([エフェクトとhandler](../spec/effects.md)の「組み込みの `IO`」、[エフェクトとhandler](../spec/effects.md)の「組み込みの `Panic`」)
 - Cの関数の呼び出し: ユーザーのモジュールに`extern "C"`でCの関数と不透明なハンドルの型 (`extern "C" data T drop "f"`) を宣言して呼ぶ。ネイティブのコードは、`blocking`でない関数を直接呼び、`blocking`の関数をプールの仕事として呼ぶ ([宣言](../spec/declarations.md)の「`extern "C"`」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「`blocking`の呼び出し」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[オブジェクトモデル](../spec/object-model.md)の「ページの留め」)
-- IOの失敗と終了: Preludeの`try_io`、`fail_io`、`exit` ([標準ライブラリ](../spec/stdlib.md)の「`try_io`」、[標準ライブラリ](../spec/stdlib.md)の「`fail_io`」、[標準ライブラリ](../spec/stdlib.md)の「`exit`」)
-- 標準ライブラリのツリー: リポジトリの`core/`と`std/`をバイナリに埋め込む。2つのPreludeはいつも読み込み、ほかのモジュールはimportしたものだけを読み込む ([モジュールと名前解決](../spec/modules.md)の「標準ライブラリ」)
+- IOの失敗と終了: `std.Prelude`の`try_io`、`fail_io`、`exit` ([標準ライブラリ](../spec/stdlib.md)の「`try_io`」、[標準ライブラリ](../spec/stdlib.md)の「`fail_io`」、[標準ライブラリ](../spec/stdlib.md)の「`exit`」)
+- 標準ライブラリのツリー: 組み込みのパッケージ`core`と`std`として、リポジトリの`core/`と`std/`をバイナリに埋め込む。2つのPreludeはいつも読み込み、ほかのモジュールは`import std.Fs`のようにimportしたものだけを読み込む ([モジュールと名前解決](../spec/modules.md)の「標準ライブラリ」)
 - stdのエフェクトと`Iter`: エフェクトのモジュール`Yield`、`Fail`、`State`と、`once`の継続で作る引いて使うジェネレータ`Iter` ([標準ライブラリ](../spec/stdlib.md)の「エフェクトのモジュール」、[標準ライブラリ](../spec/stdlib.md)の「`FileIn`」)
 - 標準入出力とファイルのハンドル: 線形な型`Stdin`、`Stdout`、`Stderr`、`FileIn.FileIn`、`FileOut.FileOut` ([標準ライブラリ](../spec/stdlib.md)の「ハンドル」)
 - 子のプロセス: `std.Proc`が、`Cmd`をシェルを介さずに起動する。演算子`.|`は`Cmd`をつないだパイプラインを作る ([標準ライブラリ](../spec/stdlib.md)の「`Proc`」)
@@ -55,7 +55,7 @@
 - 可変参照: `std.Heap`の`run_heap`は、新しい領域で本体を走らせる。`new`はその領域にセル`Ref h a`を作り、`get`、`set`、`swap`はセルを読み書きする。`run_heap`は適用の頭でだけ使え (E2025)、領域の値は適用の外へ出せない (E2024) ([標準ライブラリ](../spec/stdlib.md)の「`std.Heap`」、[型とKind](../spec/types.md)の「`run_heap`の適用」)
 - 線形性、持ち越し規則、網羅性の検査。`fail`や`exit`のような戻らない呼び出しで終わる経路では、消費しない`Lin`の値を手放さなくてよい ([線形性](../spec/linearity.md)の「暗黙の後始末」)
 - 型クラス: `class`、`instance`、シグネチャの制約`Eq a =>`、`deriving (Eq, Ord, Show)`、Preludeのクラス`Eq`、`Ord`、`Show`。証拠は単相化で決め、実行時の辞書は持たない ([宣言](../spec/declarations.md)の「クラスと instance」、[型とKind](../spec/types.md)の「制約」)
-- モジュール: エントリのファイルのディレクトリを根にしてimportをたどる読み込み、`pub`、修飾した名前、別名、importの並び、`T(..)`と`E(..)`、修飾子の合流、モジュールとしてのPreludeと`Prelude.`の修飾、1つのディレクトリの中のimportの循環 (ディレクトリをまたぐ循環はE1027、自分へのimportはE1063)、公開の範囲の検査 (E1032) ([モジュールと名前解決](../spec/modules.md))
+- モジュール: エントリのファイルのディレクトリを根にしてimportをたどる読み込み、`pub`、修飾した名前、別名、importの並び、`T(..)`と`E(..)`、修飾子の合流、モジュールとしてのPreludeと`Prelude.`の修飾、組み込みのパッケージの名前を前に置いたimport (知らないパッケージはE1064)、1つのディレクトリの中のimportの循環 (ディレクトリをまたぐ循環はE1027、自分へのimportはE1063)、公開の範囲の検査 (E1032) ([モジュールと名前解決](../spec/modules.md))
 - 抽象型と抽象エフェクト (`pub abstract`): `pub abstract data`は型の名前だけを公開し、コンストラクタと名前付きのフィールドを宣言したモジュールの中に隠す。`pub abstract effect`はエフェクトの名前だけを公開し、操作を隠す ([宣言](../spec/declarations.md)の「`pub`」、[モジュールと名前解決](../spec/modules.md)の「公開の範囲」、[エフェクトとhandler](../spec/effects.md)の「抽象エフェクト」)
 - 同じ名前の別の型、エフェクト、コンストラクタは、名前を定義するモジュールが2つ以上あるとき、`core.Prelude.Bool` と `Main.Bool` のようにモジュール名で修飾して表示する
 
