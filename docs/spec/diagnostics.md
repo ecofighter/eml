@@ -130,6 +130,7 @@ struct Fix {
 | E1061 | `INVALID_C_SYMBOL` | Cの名前の規則に反する`symbol`か`drop`の名前か、`symbol`を書かないCの関数の名前。`[A-Za-z0-9_$.]`の外のバイトを持つか、空か、数字で始まる名前 (`` `{name}` is not a C symbol name``)、`main`か、`eml_`、`eml$`、`rust_eh_`、`__rust_`で始まる名前か、実行系のライブラリの内部の名前 (``the C name `{name}` is reserved for the eml runtime``。内部の名前は、`anon.`、`DW.ref.`、`.weak.`、`_aarch64_`、`aws_lc_0_`、`mldsa_`、`sha3_keccak`、`aes_xts_`、`cxxbridge1$`で始まる名前、`_NULL_THUNK_DATA`で終わる名前、`rust_link_cplusplus`、`qt_version_tag_use`)。書いた名前は、書かなかったものとして読む ([宣言](declarations.md)の「Cの名前の規則」) |
 | E1062 | `OR_PATTERN_BINDINGS` | orパターンの2つ目以降の選択肢が、最初の選択肢と違う名前を束縛する。違う選択肢ごとに1つ出す ([式](expressions.md)の「orパターンと`as`パターン」) |
 | E1063 | `SELF_IMPORT` | 自分をimportするモジュール ([モジュールと名前解決](modules.md)の「import の循環」) |
+| E1064 | `UNKNOWN_PACKAGE` | importのパッケージのセグメントが、importするモジュールに見えるキーでない ([モジュールと名前解決](modules.md)の「import」) |
 | E2001 | `TYPE_MISMATCH` | 型の不一致。呼び出しの row のエフェクトの型引数が今の row と一致しない場合を含む |
 | E2002 | `EFFECT_NOT_IN_ROW` | シグネチャの row に含まれないエフェクトを起こした。ラムダの本体の場合を含む |
 | E2003 | `MISSING_MAIN` | エントリのモジュールに `main` がない。import した `main` は数えない。`eml run` のときだけ出す |

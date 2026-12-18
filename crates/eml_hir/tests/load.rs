@@ -10,7 +10,7 @@ use eml_hir::{
     Builtin, DefMap, ImportTarget, Loaded, MemorySource, ModuleId, ModuleOrigin, ModulePath,
     ModuleSource, NameRef, Program, ReadError, Resolved, ValueItem,
 };
-use eml_test_support::{ENTRY_PATH, full, std_module};
+use eml_test_support::{ENTRY_PATH, full, full_with_paths, std_module};
 
 /// 読み込みの段を流し、診断を `パス 行:列 番号 メッセージ` の行にする。依存先のファイルを指す診断を読み分けるため。
 fn load_at(entry_path: &str, entry: &str, modules: &[(&str, &str)]) -> (Loaded, Vec<String>) {
@@ -1153,4 +1153,159 @@ fn standard_modules_follow_the_rule_of_import_cycles() {
             "<std>/Format.em 1:1 E1027 importing `std.Format.Json` makes an import cycle across directories"
         ]
     );
+}
+
+/// `load_with_std`を流し、診断を並べて`full_with_paths`の形にする。
+fn load_packages(
+    core: &[(&str, &str)],
+    std: &[(&str, &str)],
+    entry: &str,
+    source: &dyn ModuleSource,
+) -> (Loaded, Vec<eml_diagnostics::Diagnostic>, String) {
+    let (loaded, mut diagnostics) = eml_hir::load_with_std(core, std, ENTRY_PATH, entry, source);
+    sort_diagnostics(&mut diagnostics);
+    let report = full_with_paths(&loaded.files, &diagnostics);
+    (loaded, diagnostics, report)
+}
+
+#[test]
+fn a_package_segment_names_a_builtin_package() {
+    let source = Recording::new(&[("std/Fs.em", "broken ="), ("Fs.em", "broken =")]);
+    let (loaded, diagnostics, _) =
+        load_packages(eml_hir::CORE, &fake_std(), "import std.Fs as F", &source);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(names(&loaded)[3], "std.Fs");
+    assert_eq!(targets(&loaded, 2), [Some(3)]);
+    // パッケージのセグメントで決まるので、利用者の根は読まない
+    assert_eq!(source.read_paths(), Vec::<String>::new());
+}
+
+#[test]
+fn an_unknown_package_is_reported_at_its_segment() {
+    let source = Recording::new(&[("foo/Bar.em", "")]);
+    let (loaded, _, report) = load_packages(
+        eml_hir::CORE,
+        eml_hir::STD,
+        "import foo.Bar\nimport alloc.Vec as V",
+        &source,
+    );
+    insta::assert_snapshot!(report, @"
+    E1064 test.em 1:8 cannot find package `foo`
+      test.em 1:8 this package has no dependency `foo`
+    E1064 test.em 2:8 cannot find package `alloc`
+      test.em 2:8 this package has no dependency `alloc`
+    ");
+    assert_eq!(targets(&loaded, 2), [None, None]);
+    assert_eq!(source.read_paths(), Vec::<String>::new());
+}
+
+#[test]
+fn a_builtin_package_does_not_name_itself() {
+    // パッケージの中では自分の名前はキーでない。helpは前置きを外したimportを示し、fixは`std.`だけを消す
+    let std = [
+        ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
+        ("A.em", "import std.B as C\n"),
+        ("B.em", ""),
+    ];
+    let (loaded, diagnostics, report) =
+        load_packages(eml_hir::CORE, &std, "import std.A", &MemorySource(&[]));
+    insta::assert_snapshot!(report, @"
+    E1064 <std>/A.em 1:8 cannot find package `std`
+      <std>/A.em 1:8 this package has no dependency `std`
+      help: `std` is this package; import its modules without the prefix: `import B`
+    ");
+    let fix = diagnostics[0].fix.as_ref().expect("a fix");
+    let [edit] = fix.edits.as_slice() else {
+        panic!("one edit")
+    };
+    let mut fixed = loaded.files.text(edit.file).to_string();
+    fixed.replace_range(
+        std::ops::Range::<usize>::from(edit.range),
+        &edit.replacement,
+    );
+    assert_eq!(
+        (fix.title.as_str(), fixed.as_str()),
+        ("remove the prefix `std.`", "import B as C\n")
+    );
+    assert_eq!(targets(&loaded, 3), [None]);
+}
+
+#[test]
+fn a_core_module_reaches_nothing_outside_core() {
+    // `core`は依存を持たず、`std`もキーでない (docs/spec/stdlib.mdの「`core`の境界」)。前置きのないimportは
+    // `core`の木だけを探す
+    let core = [
+        ("Prelude.em", eml_hir::PRELUDE_SOURCE),
+        (
+            "A.em",
+            "import std.List\nimport core.B\nimport List\nimport B\n",
+        ),
+        ("B.em", ""),
+    ];
+    let (loaded, _, report) =
+        load_packages(&core, eml_hir::STD, "import core.A", &MemorySource(&[]));
+    insta::assert_snapshot!(report, @"
+    E1064 <core>/A.em 1:8 cannot find package `std`
+      <core>/A.em 1:8 this package has no dependency `std`
+    E1064 <core>/A.em 2:8 cannot find package `core`
+      <core>/A.em 2:8 this package has no dependency `core`
+      help: `core` is this package; import its modules without the prefix: `import B`
+    E1026 <core>/A.em 3:8 cannot find module `List`
+      <core>/A.em 3:8 there is no file `<core>/List.em`
+    ");
+    assert_eq!(targets(&loaded, 3), [None, None, None, Some(4)]);
+}
+
+#[test]
+fn a_package_import_follows_the_reserved_and_missing_rules() {
+    let (loaded, _, report) = load_packages(
+        eml_hir::CORE,
+        eml_hir::STD,
+        "import core.Prelude\nimport std.Prelude as P\nimport std.Main\nimport core.Nope\nimport std.Nope.Deep",
+        &MemorySource(&[]),
+    );
+    insta::assert_snapshot!(report, @"
+    E1030 test.em 1:1 the module `core.Prelude` is reserved
+      test.em 1:1 the Prelude is imported implicitly
+    E1030 test.em 2:1 the module `std.Prelude` is reserved
+      test.em 2:1 the Prelude is imported implicitly
+    E1030 test.em 3:1 the module `std.Main` is reserved
+      test.em 3:1 `Main` is the name of the entry module
+    E1026 test.em 4:8 cannot find module `core.Nope`
+      test.em 4:8 there is no file `<core>/Nope.em`
+    E1026 test.em 5:8 cannot find module `std.Nope.Deep`
+      test.em 5:8 there is no file `<std>/Nope/Deep.em`
+    ");
+    assert_eq!(targets(&loaded, 2), [None; 5]);
+}
+
+#[test]
+fn a_std_module_sees_the_core_package() {
+    // `std`のモジュールには`core`が見えるので、`import core.X`は`core`の木を探し、ないモジュールはE1026になる
+    let core = [("Prelude.em", eml_hir::PRELUDE_SOURCE), ("B.em", "")];
+    let std = [
+        ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
+        ("A.em", "import core.B\nimport core.Nope\n"),
+    ];
+    let (loaded, _, report) = load_packages(&core, &std, "import std.A", &MemorySource(&[]));
+    insta::assert_snapshot!(report, @"
+    E1026 <std>/A.em 2:8 cannot find module `core.Nope`
+      <std>/A.em 2:8 there is no file `<core>/Nope.em`
+    ");
+    assert_eq!(names(&loaded)[3..], ["std.A", "core.B"]);
+    assert_eq!(targets(&loaded, 3), [Some(4), None]);
+}
+
+#[test]
+fn a_spaced_package_prefix_gets_no_fix() {
+    // `.`の前の空白はE0010で、`std.`だけを消す範囲が決まらない
+    let std = [
+        ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
+        ("A.em", "import std .B\n"),
+    ];
+    let (_, diagnostics, _) =
+        load_packages(eml_hir::CORE, &std, "import std.A", &MemorySource(&[]));
+    let codes: Vec<String> = diagnostics.iter().map(|d| d.code.to_string()).collect();
+    assert_eq!(codes, ["E1064", "E0010"]);
+    assert!(diagnostics[0].help.len() == 1 && diagnostics[0].fix.is_none());
 }

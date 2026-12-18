@@ -154,4 +154,5 @@ pub mod codes {
     pub const INVALID_C_SYMBOL: ErrorCode = ErrorCode(1061);
     pub const OR_PATTERN_BINDINGS: ErrorCode = ErrorCode(1062);
     pub const SELF_IMPORT: ErrorCode = ErrorCode(1063);
+    pub const UNKNOWN_PACKAGE: ErrorCode = ErrorCode(1064);
 }

@@ -213,7 +213,12 @@ impl ModulePath {
 
 #[derive(Debug)]
 pub struct ImportItem {
+    /// パッケージのセグメント (`import std.Fs`の`std`)。ないときは、importするモジュールの自分のパッケージを指す
+    /// (docs/spec/modules.mdの「import」)。
+    pub package: Option<PackageRef>,
+    /// パッケージの中のモジュールのパス。
     pub path: ModulePath,
+    /// パッケージのセグメントから最後のセグメントまで。
     pub path_range: TextRange,
     /// 修飾子 (別名か最後のセグメント)。
     pub qualifier: String,
@@ -222,6 +227,23 @@ pub struct ImportItem {
     pub range: TextRange,
     /// パスの後ろに構文の誤りがある。読み込みの段はファイルを読まずに壊れた import にする。
     pub malformed: bool,
+}
+
+/// importに書いたパッケージのセグメント。`range`は名前だけを指す。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageRef {
+    pub name: String,
+    pub range: TextRange,
+}
+
+impl ImportItem {
+    /// 書いたとおりのパス (`std.Fs`、`Report.Csv`)。診断のメッセージに使う。
+    pub fn written(&self) -> String {
+        match &self.package {
+            Some(package) => format!("{}.{}", package.name, self.path.dotted()),
+            None => self.path.dotted(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -899,7 +921,17 @@ pub(crate) fn duplicate(
 /// パスが読めなかった import はパーサが報告済みなので、読み込みもスコープへの登録もしない。
 fn import_of(item: &ast::ImportItem) -> Option<ImportItem> {
     let path = item.path()?;
-    let path_range = path.range();
+    let package = item
+        .package()
+        .and_then(|package| package.name_ref())
+        .map(|name| PackageRef {
+            name: name.text(),
+            range: name.range(),
+        });
+    let path_range = match &package {
+        Some(package) => package.range.cover(path.range()),
+        None => path.range(),
+    };
     let module = ModulePath(path.segments().map(|segment| segment.text()).collect());
     let qualifier = match item.alias() {
         Some(alias) => alias.token().text().to_string(),
@@ -909,6 +941,7 @@ fn import_of(item: &ast::ImportItem) -> Option<ImportItem> {
         .list()
         .map(|list| list.names().filter_map(|name| import_name(&name)).collect());
     Some(ImportItem {
+        package,
         path: module,
         path_range,
         qualifier,

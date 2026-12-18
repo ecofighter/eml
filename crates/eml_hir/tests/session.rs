@@ -762,3 +762,29 @@ fn a_query_becomes_a_query_input_function() {
     let input = program.input().expect("the query has an input function");
     assert_eq!(program[input].kind, FunctionKind::Input(InputKind::Query));
 }
+
+#[test]
+fn a_session_input_imports_through_a_package_segment() {
+    // 入力にも`core`と`std`が見え、パッケージのセグメントは利用者の根を読まない
+    let (loaded, diagnostics, read) = load(
+        &[
+            (1, "import std.List as L"),
+            (2, "import core.Nope\nimport foo.Bar"),
+        ],
+        &[("List.em", "broken ="), ("foo/Bar.em", "")],
+        &ImportCache::default(),
+    );
+    assert_eq!(
+        diagnostics,
+        [
+            "<input 2> 1:8 E1026 cannot find module `core.Nope`",
+            "<input 2> 2:8 E1064 cannot find package `foo`",
+        ]
+    );
+    assert_eq!(names(&loaded)[4..], ["std.List"]);
+    assert_eq!(
+        loaded.modules[2].targets,
+        [ImportTarget::Module(module_named(&loaded, "std.List"))]
+    );
+    assert!(read.is_empty());
+}

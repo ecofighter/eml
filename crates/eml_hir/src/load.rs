@@ -2,13 +2,13 @@
 //! import を宣言の順に幅優先でたどって、モジュールの列を作る。ファイルの読み方は `ModuleSource` で受け取り、この段は IO を
 //! 持たない。同じ読み方を渡せば同じ結果を返すので、診断の並びも安定する。
 
-use eml_diagnostics::{Diagnostic, FileId, Label, SourceFiles};
+use eml_diagnostics::{Diagnostic, FileId, Label, SourceFiles, TextEdit, TextRange, TextSize};
 use eml_syntax::Parse;
 use rustc_hash::FxHashMap;
 
 use crate::codes;
 use crate::def_map::module_id;
-use crate::item_tree::{ImportItem, ItemTree, ModulePath, item_tree};
+use crate::item_tree::{ImportItem, ItemTree, ModulePath, PackageRef, item_tree};
 use crate::program::{Builtin, ModuleId, ModuleOrigin};
 use crate::{CORE, STD};
 
@@ -442,11 +442,27 @@ impl<'a> Loader<'a> {
         if import.malformed {
             return ImportTarget::Broken;
         }
+        // 1つのimportには診断を1つだけ出す。パッケージ、予約、読み込みの順に調べる (docs/spec/modules.mdの「import」)
+        let package = match &import.package {
+            Some(package) => match visible_package(origin, &package.name) {
+                Some(builtin) => Some(builtin),
+                None => {
+                    let text = self.files.text(file);
+                    self.diagnostics
+                        .push(unknown_package(file, text, origin, import, package));
+                    return ImportTarget::Broken;
+                }
+            },
+            None => None,
+        };
         if let Some(reserved) = self.reserved(origin, import) {
             let shown = format!("{}{}", self.root, import.path.file_path());
             self.diagnostics
                 .push(reserved_import(file, import, reserved, &shown));
             return ImportTarget::Broken;
+        }
+        if let Some(builtin) = package {
+            return self.builtin_target(builtin, file, import, &import.path);
         }
         match (origin, std_relative(&import.path)) {
             // `core`のモジュールは、どう書いても`core`の木だけを探し、`std`に届かない (docs/spec/stdlib.mdの
@@ -558,13 +574,15 @@ impl<'a> Loader<'a> {
     /// かける。
     fn reserved(&self, origin: ModuleOrigin, import: &ImportItem) -> Option<Reserved> {
         let name = import.path.dotted();
-        if name == PRELUDE || name == MAIN || is_std_prelude(&name) {
+        // パッケージのセグメントのあるimportは組み込みのパッケージを指すので、`Std`の根とエントリのファイルに届かない
+        let bare = import.package.is_none();
+        if name == PRELUDE || name == MAIN || (bare && is_std_prelude(&name)) {
             Some(Reserved::Name)
         } else if import.qualifier == PRELUDE_QUALIFIER {
             Some(Reserved::PreludeQualifier)
-        } else if name == STD_ROOT {
+        } else if bare && name == STD_ROOT {
             Some(Reserved::StdRoot)
-        } else if !origin.is_builtin() && import.path.file_path() == self.entry_file {
+        } else if bare && !origin.is_builtin() && import.path.file_path() == self.entry_file {
             Some(Reserved::Entry)
         } else {
             None
@@ -576,6 +594,62 @@ impl<'a> Loader<'a> {
 /// (docs/spec/modules.mdの「標準ライブラリ」)。
 fn builtin_name(builtin: Builtin, path: &ModulePath) -> String {
     format!("{}.{}", builtin.name(), path.dotted())
+}
+
+/// importするモジュールに見えるパッケージのキーなら、その組み込みのパッケージ。`core`は`core`のほかのどのモジュール
+/// にも、`std`は`core`と`std`のほかのどのモジュールにも見える。組み込みのパッケージの中では、自分の名前はキーでない
+/// (docs/spec/modules.mdの「import」)。
+fn visible_package(origin: ModuleOrigin, name: &str) -> Option<Builtin> {
+    let builtin = [Builtin::Core, Builtin::Std]
+        .into_iter()
+        .find(|builtin| builtin.name() == name)?;
+    let visible = match origin {
+        ModuleOrigin::Builtin(Builtin::Core) => false,
+        ModuleOrigin::Builtin(Builtin::Std) => builtin == Builtin::Core,
+        ModuleOrigin::User | ModuleOrigin::Session(_) => true,
+    };
+    visible.then_some(builtin)
+}
+
+/// E1064。セグメントが自分のパッケージの名前なら、前置きを外したimportを示し、fixが`k.`を消す。別名と並びはそのまま
+/// 残る (docs/implementation/diagnostics.mdの「番号ごとの出し方」)。`text`はimportするモジュールの本文である。
+fn unknown_package(
+    file: FileId,
+    text: &str,
+    origin: ModuleOrigin,
+    import: &ImportItem,
+    package: &PackageRef,
+) -> Diagnostic {
+    let name = &package.name;
+    let diagnostic = Diagnostic::error(
+        codes::UNKNOWN_PACKAGE,
+        format!("cannot find package `{name}`"),
+        Label::new(
+            file,
+            package.range,
+            format!("this package has no dependency `{name}`"),
+        ),
+    );
+    match origin {
+        ModuleOrigin::Builtin(builtin) if builtin.name() == name => {
+            let path = import.path.dotted();
+            let diagnostic = diagnostic.with_help(format!(
+                "`{name}` is this package; import its modules without the prefix: `import {path}`"
+            ));
+            // `.`の前に空白があればパーサがE0010を出しており、`k.`だけを消す範囲が決まらないので、fixを付けない
+            let end = package.range.end();
+            if !text[usize::from(end)..].starts_with('.') {
+                return diagnostic;
+            }
+            let edit = TextEdit {
+                file,
+                range: TextRange::new(package.range.start(), end + TextSize::of('.')),
+                replacement: String::new(),
+            };
+            diagnostic.with_fix(format!("remove the prefix `{name}.`"), vec![edit])
+        }
+        _ => diagnostic,
+    }
 }
 
 /// `Std.` で始まるパスの、`std/` からのパス。
@@ -606,8 +680,8 @@ fn reserved_import(
     let label = |message: String| Label::new(file, import.range, message);
     match reserved {
         Reserved::Name => {
-            let name = import.path.dotted();
-            let why = if name == MAIN {
+            let name = import.written();
+            let why = if import.path.dotted() == MAIN {
                 format!("`{MAIN}` is the name of the entry module")
             } else {
                 "the Prelude is imported implicitly".to_string()
@@ -640,7 +714,7 @@ fn reserved_import(
 }
 
 fn unreadable(file: FileId, import: &ImportItem, error: &ReadError, shown: &str) -> Diagnostic {
-    let module = import.path.dotted();
+    let module = import.written();
     let (message, label) = match error {
         ReadError::NotFound => (
             format!("cannot find module `{module}`"),

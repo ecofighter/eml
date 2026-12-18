@@ -742,7 +742,7 @@ fn fixity_item(p: &mut Parser, m: Marker) {
     m.complete(p, FIXITY_ITEM);
 }
 
-/// import_item ::= 'import' modpath ('as' UIDENT)? ('(' list(import_name) ')')?
+/// import_item ::= 'import' package? modpath ('as' UIDENT)? ('(' list(import_name) ')')?
 /// import は宣言より前に書く (docs/spec/grammar.md)。宣言の後の import も、後の段階が回復できるよう同じ形の CST に組む
 /// (docs/implementation/architecture.md の「名前解決の回復」)。
 fn import_item(p: &mut Parser, m: Marker, declared: bool) {
@@ -754,9 +754,11 @@ fn import_item(p: &mut Parser, m: Marker, declared: bool) {
         );
     }
     p.bump(IMPORT_KW);
+    // パッケージの後に`.`がなければ、そこで報告を済ませ、モジュールの名前がないことを重ねて報告しない
+    let package_complete = !p.at(LIDENT) || package(p);
     if p.at(UIDENT) {
         qcon(p);
-    } else {
+    } else if package_complete {
         expected(p, "a module name");
     }
     if p.eat(AS_KW) {
@@ -769,6 +771,26 @@ fn import_item(p: &mut Parser, m: Marker, declared: bool) {
     // 書いたつもりと違うモジュールを黙って取り込むので、`item_tree` がこの import を壊れたものとして扱う
     end_of_item(p);
     m.complete(p, IMPORT_ITEM);
+}
+
+/// `package ::= LIDENT '.'`。パッケージのセグメントを書けるのはimportのitemだけである
+/// (docs/spec/grammar.mdの`import_item`)。`.`まで読めたら真を返す。
+fn package(p: &mut Parser) -> bool {
+    let m = p.start();
+    let name = p.current_text().to_string();
+    name_ref(p);
+    let complete = p.at(DOT);
+    if complete {
+        dot(p);
+    } else {
+        p.error(
+            codes::SYNTAX_ERROR,
+            format!("expected `.` and a module name after the package `{name}`"),
+            format!("found {}", describe(p)),
+        );
+    }
+    m.complete(p, PACKAGE);
+    complete
 }
 
 fn import_list(p: &mut Parser) {
