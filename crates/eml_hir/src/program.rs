@@ -17,6 +17,7 @@ use crate::hir::{
     Binding, Body, CDecl, ClassDef, Constructor, EffectDef, ExternIndex, Function, FunctionKind,
     InstanceDef, LangItems, Method, Operation, Signature, TypeDef,
 };
+use crate::item_tree::ModulePath;
 use crate::names::DisplayNames;
 
 pub type ModuleId = Idx<Module>;
@@ -285,9 +286,12 @@ pub struct Program {
 #[derive(Debug)]
 pub struct Module {
     pub file: FileId,
-    /// 標準ライブラリのモジュールは正式な名前 (`core.Prelude`、`Std.Fs`) である。
+    /// 標準ライブラリのモジュールは正式な名前 (`core.Prelude`、`std.Fs`) である。
     pub name: String,
     pub origin: ModuleOrigin,
+    /// パッケージの木か利用者の根からのモジュールのパス。エントリとセッションの入力では`None`
+    /// (`LoadedModule::path`)。
+    pub path: Option<ModulePath>,
     /// ほかのモジュールと型検査の段0が見るもの。
     pub items: Items,
     /// 関数の本体。等式のある関数だけを含む。本体を item から分けるのは、本体を書き換えても item が変わらない
@@ -296,11 +300,12 @@ pub struct Module {
 }
 
 impl Module {
-    pub fn new(file: FileId, name: &str, origin: ModuleOrigin) -> Module {
+    pub fn new(file: FileId, name: &str, origin: ModuleOrigin, path: Option<ModulePath>) -> Module {
         Module {
             file,
             name: name.to_string(),
             origin,
+            path,
             items: Items::default(),
             bodies: ArenaMap::default(),
         }
@@ -498,17 +503,17 @@ impl Program {
         self.externs.panic
     }
 
-    /// std のモジュール`Std.Async`のエフェクト`Async`を宣言したitem。そのモジュールを読み込んでいなければ`None`。rowに
-    /// これを持つ`main`は、runの根のタスクとして動く (docs/spec/stdlib.md の「`Std.Async`」)。
+    /// std のモジュール`std.Async`のエフェクト`Async`を宣言したitem。そのモジュールを読み込んでいなければ`None`。rowに
+    /// これを持つ`main`は、runの根のタスクとして動く (docs/spec/stdlib.md の「`std.Async`」)。
     pub fn async_effect(&self) -> Option<EffectId> {
-        self.std_effect("Std.Async", "Async")
+        self.std_effect("std.Async", "Async")
     }
 
-    /// stdのモジュール`Std.Heap`のエフェクト`Heap`を宣言したitem。そのモジュールを読み込んでいなければ`None`。
+    /// stdのモジュール`std.Heap`のエフェクト`Heap`を宣言したitem。そのモジュールを読み込んでいなければ`None`。
     /// `Heap`は抽象エフェクトでhandleできないので、REPLの入力のE2015のhelpは`run_heap`を勧める
     /// (docs/implementation/diagnostics.mdのE2015)。
     pub fn heap_effect(&self) -> Option<EffectId> {
-        self.std_effect("Std.Heap", "Heap")
+        self.std_effect("std.Heap", "Heap")
     }
 
     fn std_effect(&self, module: &str, name: &str) -> Option<EffectId> {

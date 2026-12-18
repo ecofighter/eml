@@ -1,5 +1,5 @@
 -- server が閉じると終端器は close_notify を送り、クライアントの `read_chunk` は届いた平文の後で空の読みを返す。
--- EOF の後の読みも空で、`close` は正常に終わる (docs/spec/stdlib.md の「`Std.Tls`」)
+-- EOF の後の読みも空で、`close` は正常に終わる (docs/spec/stdlib.md の「`std.Tls`」)
 import Async (Async)
 import Async
 import Bytes

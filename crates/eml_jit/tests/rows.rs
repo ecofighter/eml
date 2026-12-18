@@ -18,8 +18,8 @@ fn kind_of(repr: Repr) -> Kind {
     }
 }
 
-/// どの行も家を1つだけ持つ。`INLINE`の48の行はインラインに展開し、`ATOMIC`の3つの行 (`Std.Atomic`の`add`、`load`、
-/// `store`) はアトミックな命令に下ろし、`GUARDED`の24の行は見張りと速い道に下ろし、`CELL`の3つの行 (`Std.Heap`の`get`、
+/// どの行も家を1つだけ持つ。`INLINE`の48の行はインラインに展開し、`ATOMIC`の3つの行 (`std.Atomic`の`add`、`load`、
+/// `store`) はアトミックな命令に下ろし、`GUARDED`の24の行は見張りと速い道に下ろし、`CELL`の3つの行 (`std.Heap`の`get`、
 /// `set`、`swap`) はslotの読み書きに下ろし、`Par`はexternの文にならず、ほかの264の行は呼ぶ。`Par`のほかのどの行も、記述子の種類が行の種類と等しいエントリ`eml_x_<Variant>`をちょうど1つ持ち、
 /// 生成したコードはそのエントリを通ってだけ行の本体に届く。インラインの行、アトミックな行、セルの行のエントリは、生成した速い
 /// コードは呼ばず、ガードした行のエントリは遅い道でだけ呼ぶ (docs/spec/native.mdの「行の下ろし方」)。
@@ -466,8 +466,8 @@ fn entry$main() -> unit {
     }
 }
 
-/// 行の家を、`lowering`の表から作らずに手で書いた行で確かめる。`Std.Atomic`の`add`、`load`、`store`はアトミックな命令に
-/// 下ろし、`new`は呼ぶ。`Std.Heap`の`get`はslotの読み書きに下ろし、`region_alloc`は呼ぶ。算術の行と、型を変えずに語を返す移し (`Std.Chan`と`Std.Async`の`cell`の行を含む) はインラインに展開するが、`FloatMod`は呼ぶ。長さ、バイト、文字、配列の要素を読む行、配列の要素を書く行、添字を確かめる行は見張りと速い道に下ろす。タスクの行も呼び、`Par`はexternの文にならない
+/// 行の家を、`lowering`の表から作らずに手で書いた行で確かめる。`std.Atomic`の`add`、`load`、`store`はアトミックな命令に
+/// 下ろし、`new`は呼ぶ。`std.Heap`の`get`はslotの読み書きに下ろし、`region_alloc`は呼ぶ。算術の行と、型を変えずに語を返す移し (`std.Chan`と`std.Async`の`cell`の行を含む) はインラインに展開するが、`FloatMod`は呼ぶ。長さ、バイト、文字、配列の要素を読む行、配列の要素を書く行、添字を確かめる行は見張りと速い道に下ろす。タスクの行も呼び、`Par`はexternの文にならない
 /// (docs/spec/native.mdの「行の下ろし方」)。
 #[test]
 fn inline_and_called_rows_are_supported() {

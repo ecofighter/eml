@@ -1,4 +1,4 @@
--- 要素を生の 8 バイトの語で並べ、意味の上で書き換わらない配列 (docs/spec/stdlib.md の「`Std.UnboxedArray`」)。
+-- 要素を生の 8 バイトの語で並べ、意味の上で書き換わらない配列 (docs/spec/stdlib.md の「`std.UnboxedArray`」)。
 -- instance は `Float` と `Int` だけである。`set` は配列が一意ならその場で書き換え、共有されていれば写す。範囲外の
 -- 添字と負の長さは `Panic` である。
 import Array

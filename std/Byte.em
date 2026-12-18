@@ -1,4 +1,4 @@
--- バイトの変換 (docs/spec/stdlib.md の「`Std.Byte`」)。`Byte` は 0 から 255 の値を持つ
+-- バイトの変換 (docs/spec/stdlib.md の「`std.Byte`」)。`Byte` は 0 から 255 の値を持つ
 pub extern to_int : Byte -> Int
 -- 0 から 255 の外の `Int` は `Panic` である
 pub extern of_int : Int -> <Panic> Byte

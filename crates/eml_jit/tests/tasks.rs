@@ -1,5 +1,5 @@
-//! 下ろしたコードのタスク。タスクの項は、`Std.Async`の`start_task`、`resume_task`、`resume_io`をコンパイルした関数に
-//! thunkを通して入る (docs/spec/native.mdの「タスク」、docs/spec/native.mdの「`Image`」)。後半は`Std.Async`の
+//! 下ろしたコードのタスク。タスクの項は、`std.Async`の`start_task`、`resume_task`、`resume_io`をコンパイルした関数に
+//! thunkを通して入る (docs/spec/native.mdの「タスク」、docs/spec/native.mdの「`Image`」)。後半は`std.Async`の
 //! プログラムのテストで、補助は`common::native`にある (docs/implementation/testing.mdの「ネイティブのコードの検証」)。
 //! JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
@@ -106,7 +106,7 @@ main () =
     assert!(stats.parks >= 3, "{stats:?}");
 }
 
-/// `Std.Async`を読み込むプログラムだけが、タスクの項が入る3つの関数のthunkを持つ。`load`はそれをプログラムの関数と
+/// `std.Async`を読み込むプログラムだけが、タスクの項が入る3つの関数のthunkを持つ。`load`はそれをプログラムの関数と
 /// 一緒に作り、種類の並びごとに1つである。`start_task`は`[i] -> [i]`、`resume_task`は`[ii] -> [i]`、`resume_io`は
 /// `[iii] -> [i]`の並びを持つ。2つのプログラムはどちらも、根の項の入口`[] -> [i]`のthunkも持つ。
 #[test]
@@ -148,7 +148,7 @@ fn a_door_function_of_another_shape_is_refused() {
     let resume = |wake: &str| {
         format!(
             "\
-fn \"Std.Async.resume_task\"(k.0: tobj, w.1: {wake}) -> unit {{
+fn \"std.Async.resume_task\"(k.0: tobj, w.1: {wake}) -> unit {{
   decref k.0
   return ()
 }}
@@ -167,7 +167,7 @@ fn entry$main() -> unit {{
     assert_eq!(
         load(&resume("int")),
         Err(LoadError::Door {
-            function: "Std.Async.resume_task".to_string()
+            function: "std.Async.resume_task".to_string()
         })
     );
 }
@@ -357,7 +357,7 @@ fn an_async_expression_input_runs_on_a_one_shot_machine() {
         // `let`の入力のエントリは、根の`Task`から取った値を根に置く
         let entry = eml_lir::pretty(&program);
         let stores =
-            entry.contains("extern Std.Async.root_result(") && entry.contains("prim root_set[2](");
+            entry.contains("extern std.Async.root_result(") && entry.contains("prim root_set[2](");
         assert_eq!(stores, input.starts_with("let "), "{entry}");
         for config in [
             RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
@@ -392,7 +392,7 @@ main () =
     assert_eq!(both(source), "in scope\npanicked: the scope is closed\n");
 }
 
-/// `par`と`Std.Async`を両方持つプログラムでは、`start`の`Door`と`job`の`Door`がどちらもある。始めたタスクは、
+/// `par`と`std.Async`を両方持つプログラムでは、`start`の`Door`と`job`の`Door`がどちらもある。始めたタスクは、
 /// `start`の`Door`の`start_task`を通って`Async`のhandlerの中で動くので、最初の操作が`yield_now`でも続きを動かす。
 /// `start`の`Door`に`job`の`Door`を渡せば、閉包をhandlerなしで呼び、`yield_now`はhandlerを見つけずに失敗する
 /// (docs/spec/native.mdの「`Image`」)。

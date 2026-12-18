@@ -1,4 +1,4 @@
--- キーの順に並べた写像 (docs/spec/stdlib.md の「`Std.Map`」)。AVL 木で、左右の高さの差をコンストラクタで表す
+-- キーの順に並べた写像 (docs/spec/stdlib.md の「`std.Map`」)。AVL 木で、左右の高さの差をコンストラクタで表す
 -- (`LeftHigh` は左が1高く、`Even` は同じで、`RightHigh` は右が1高い)。高さを数で持たないので、算術の `Panic` がない。
 -- 釣り合いを直す関数は、組み直す節を受け取って同じ関数の中で節を作る (docs/spec/lir.md の「reuse」)
 import List

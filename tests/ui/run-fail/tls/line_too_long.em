@@ -1,4 +1,4 @@
--- 改行のないまま 1 MiB を超えた行は、`Net.read_line` と同じ上限の失敗になる (docs/spec/stdlib.md の「`Std.Tls`」)
+-- 改行のないまま 1 MiB を超えた行は、`Net.read_line` と同じ上限の失敗になる (docs/spec/stdlib.md の「`std.Tls`」)
 import Async (Async)
 import Async
 import Bytes

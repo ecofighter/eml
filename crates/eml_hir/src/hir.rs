@@ -223,7 +223,7 @@ pub struct LangItems {
     /// `\{..xs}` の要素を残りの引数の前に並べる (docs/spec/expressions.md の「コマンドリテラル」)。
     pub cmd_new: FunctionId,
     pub cmd_spread: FunctionId,
-    /// `Std.Heap`の`run_heap`。`Std.Heap`を読み込んだときだけ`Some`である。型検査は、適用の頭でないこの関数の
+    /// `std.Heap`の`run_heap`。`std.Heap`を読み込んだときだけ`Some`である。型検査は、適用の頭でないこの関数の
     /// 出現を断り、適用ごとに領域の型を作る (docs/spec/types.mdの「`run_heap`の適用」)。
     pub run_heap: Option<FunctionId>,
 }

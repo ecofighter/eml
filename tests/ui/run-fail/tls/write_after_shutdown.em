@@ -1,4 +1,4 @@
--- `Tls.shutdown_write` の後の書きは、`Net` の書きと同じ失敗になる (docs/spec/stdlib.md の「`Std.Tls`」)
+-- `Tls.shutdown_write` の後の書きは、`Net` の書きと同じ失敗になる (docs/spec/stdlib.md の「`std.Tls`」)
 import Async (Async)
 import Async
 import Bytes

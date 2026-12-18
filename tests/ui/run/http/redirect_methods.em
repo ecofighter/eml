@@ -1,6 +1,6 @@
 -- 307 と 308 は同じメソッドと本文で送り直す。301 と 302 は `GET` にするが、`HEAD` は `HEAD` のままにする。
 -- 回数は `max_redirects` まで追え、`max_redirects` が 0 ならリダイレクトの応答をそのまま返す
--- (docs/spec/stdlib.md の「`Std.Http`」)
+-- (docs/spec/stdlib.md の「`std.Http`」)
 import Async (Async)
 import Async
 import Bytes

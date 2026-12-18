@@ -1,4 +1,4 @@
-//! `Std.Async` の預かる行を、`Lin` と `Int` の結果の instance で LIR まで下ろす。下ろした後の verifier が、預かる引数の
+//! `std.Async` の預かる行を、`Lin` と `Int` の結果の instance で LIR まで下ろす。下ろした後の verifier が、預かる引数の
 //! 印と Perceus の規則を確かめる (docs/spec/declarations.md の「`extern`」)。出力は長いので、スナップショットにせず、
 //! 預かる行の呼び出しと結果の束縛だけを見る。
 
@@ -13,9 +13,9 @@ fn program(result: &str, import: &str) -> String {
 
 fn assert_held_calls(text: &str) {
     for call in [
-        "extern Std.Async.finish_ok(",
-        "extern Std.Async.task_cell(",
-        "extern Std.Async.take_result(",
+        "extern std.Async.finish_ok(",
+        "extern std.Async.task_cell(",
+        "extern std.Async.take_result(",
     ] {
         assert!(text.contains(call), "no `{call}` in\n{text}");
     }
@@ -27,20 +27,20 @@ fn held_rows_lower_for_a_lin_instance() {
     let text = eml_lir::pretty(&lir);
     assert_held_calls(&text);
     assert!(
-        text.contains(": obj lin = extern Std.Async.take_result("),
+        text.contains(": obj lin = extern std.Async.take_result("),
         "{text}"
     );
 }
 
 /// rowに`Async`を持つ`main`のエントリの関数は、始めの関数が返した根の`Task`を受けて結果を取る。rowに`Async`を持たない
-/// `main`のプログラムには、`Std.Async`を読み込んでいても`root`のinstanceがない (docs/spec/core-ir.mdの「変換の規則」)。
+/// `main`のプログラムには、`std.Async`を読み込んでいても`root`のinstanceがない (docs/spec/core-ir.mdの「変換の規則」)。
 #[test]
 fn the_entry_of_an_async_main_takes_the_root_task() {
     let text = "import Async (Async)\nimport Async\n\nmain : Unit -> <IO, Async> Unit\nmain () = Async.spawn (fn () -> println \"child\")\n";
     let shown = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&shown, "entry$main"), @r#"
     fn entry$main(t.0: obj lin) -> unit {
-      let t.1: unit = extern Std.Async.root_result(t.0)
+      let t.1: unit = extern std.Async.root_result(t.0)
       return t.1
     }
     "#);
@@ -48,7 +48,7 @@ fn the_entry_of_an_async_main_takes_the_root_task() {
         "import Async\n\nmain : Unit -> <IO> Unit\nmain () = println \"plain\"\n",
         Pass::Translate,
     );
-    assert!(!plain.contains("fn \"Std.Async.root@"), "{plain}");
+    assert!(!plain.contains("fn \"std.Async.root@"), "{plain}");
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn held_rows_lower_for_an_int_instance() {
     let text = eml_lir::pretty(&lir);
     assert_held_calls(&text);
     assert!(
-        text.contains(": tobj = extern Std.Async.take_result("),
+        text.contains(": tobj = extern std.Async.take_result("),
         "{text}"
     );
 }

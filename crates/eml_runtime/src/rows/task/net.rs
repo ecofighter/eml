@@ -1,6 +1,6 @@
-//! `Std.Net`の19の行 (docs/spec/native.mdの「タスク」、
+//! `std.Net`の19の行 (docs/spec/native.mdの「タスク」、
 //! docs/spec/tasks.mdの「操作の記録」)。読み、1行の読み、書き、記録を読む行と消費する行は、
-//! `Std.Stream`の行の本体を呼ぶ。新しいハンドルを作る受け付けは、`Std.Stream`の行と
+//! `std.Stream`の行の本体を呼ぶ。新しいハンドルを作る受け付けは、`std.Stream`の行と
 //! 同じく、driverの借用と`Here`を`cells`の受け付けの関数にだけ渡す。
 #![allow(unsafe_code)]
 
@@ -11,7 +11,7 @@ use super::stream::{self, caller, take_made};
 use super::{Aside, TaskCx};
 
 /// 待ち受けか接続を受け付ける。受け付けの前に断った引数は、driverの誤りと分けて種類`Other`のIOの失敗にする
-/// (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// (docs/spec/stdlib.mdの「`std.Net`」)。
 ///
 /// # Safety
 /// `TaskCx`の約束。`host`は生成したコードが渡す文字列の参照で、呼び出しがその参照を取る。

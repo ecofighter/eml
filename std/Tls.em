@@ -1,4 +1,4 @@
--- TLSのクライアント (docs/spec/stdlib.mdの「`Std.Tls`」)。ソケットのI/Oはすべて`Std.Net`が行い、ここでは`Conn`と
+-- TLSのクライアント (docs/spec/stdlib.mdの「`std.Tls`」)。ソケットのI/Oはすべて`std.Net`が行い、ここでは`Conn`と
 -- `TcpStream`の間でバイトを汲む。ソケットの待ち、取り消し、期限は`Net`のもので、`Conn`を作ることと
 -- handshakeの間の押し込みはプールの仕事を待つ
 import Async (Async)
@@ -36,7 +36,7 @@ wrap_with_ca ca host sock =
   handshake host conn sock
 
 -- `Conn`を作る。根を作るときにOSのファイルを読むことがあるので、ブロックする呼び出しのプールで作る。名前とPEMの
--- 誤りは取り出しが投げる (docs/spec/stdlib.mdの「`Std.Tls`」)
+-- 誤りは取り出しが投げる (docs/spec/stdlib.mdの「`std.Tls`」)
 client : String -> String -> <IO, Async> Conn
 client host ca =
   let (w, op) = Async.io_wait (submit_client host ca)
@@ -197,14 +197,14 @@ truncated_eof conn sock =
   drop sock
   fail_io ConnectionReset "\{read_prefix}: the peer closed the connection without close_notify"
 
--- `Std.Net` と同じ取り消しの失敗 (docs/spec/stdlib.md の「取り消し」)
+-- `std.Net` と同じ取り消しの失敗 (docs/spec/stdlib.md の「取り消し」)
 raise_cancelled : Unit -> <IO> a
 raise_cancelled () = fail_io Prelude.Cancelled "task was cancelled"
 
 read_prefix : String
 read_prefix = "cannot read the stream"
 
--- `status` の印 (docs/spec/stdlib.md の「`Std.Tls`」)
+-- `status` の印 (docs/spec/stdlib.md の「`std.Tls`」)
 handshaking : Int
 handshaking = 1
 

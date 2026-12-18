@@ -1,4 +1,4 @@
-//! `Std.Chan`の待ちと起こし、予算、runの終わりの後始末のテスト (docs/spec/tasks.mdの「channel」)。どの順で起こすかと
+//! `std.Chan`の待ちと起こし、予算、runの終わりの後始末のテスト (docs/spec/tasks.mdの「channel」)。どの順で起こすかと
 //! `RunStats`の数はスケジュールで変わるので、逐次の方針 (`RunConfig::new(Clock::virtual_time())`と`run_stats`) でだけ固定する。終わりの
 //! 「workerをまたぐchannel」のテストは、workerを2つ以上持てるrunで、出力と置いたタスクの数だけを確かめる。補助は
 //! `common::native`にある (docs/implementation/testing.mdの「ネイティブのコードの検証」)。JITしたコードを動かすので、
@@ -166,7 +166,7 @@ main () =
 }
 
 /// 起こされた受け手より先に、速い道の受け手が品物を取ることがある。起こされた受け手はやり直しで空のchannelを見て
-/// 待ち直し、次の品物で起こされる。待ちは2回になる (docs/spec/stdlib.mdの「`Std.Chan`」)。
+/// 待ち直し、次の品物で起こされる。待ちは2回になる (docs/spec/stdlib.mdの「`std.Chan`」)。
 #[test]
 fn a_woken_receiver_waits_again_when_the_item_was_taken() {
     let src = "\
@@ -563,7 +563,7 @@ main () =
 }
 
 /// 4つのworkerのタスクが、譲らずに同じ`Counter`に1000回ずつ足し、それぞれ50個の`Counter`を作る。足した数は
-/// 失われず、作った`Counter`はどれも初めの値を返す (docs/spec/stdlib.mdの「`Std.Atomic`」)。
+/// 失われず、作った`Counter`はどれも初めの値を返す (docs/spec/stdlib.mdの「`std.Atomic`」)。
 #[test]
 fn counters_add_atomically_across_workers() {
     let src = "\

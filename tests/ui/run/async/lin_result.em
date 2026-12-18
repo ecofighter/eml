@@ -1,4 +1,4 @@
--- `Lin`の値は`await`とスコープを通って呼んだ側に届く (docs/spec/stdlib.mdの「`Std.Async`」)。
+-- `Lin`の値は`await`とスコープを通って呼んだ側に届く (docs/spec/stdlib.mdの「`std.Async`」)。
 import Async
 import MutArray
 

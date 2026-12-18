@@ -1,4 +1,4 @@
-//! `Std.Gui`のexternの腕と、メインのworkerの`Park`であるGUIの`Park` (docs/spec/stdlib.mdの「`Std.Gui`」、
+//! `std.Gui`のexternの腕と、メインのworkerの`Park`であるGUIの`Park` (docs/spec/stdlib.mdの「`std.Gui`」、
 //! docs/spec/native.mdの「GUIのPark」)。toolkitはメインのスレッドのスロット`GUI_SLOT`にあり、腕はそこからだけ触れる。
 //! ネイティブのループは1回の`Park::wait`の中で動き、実行系には`Pending`とwakerを通してだけ入る。
 //!
@@ -18,7 +18,7 @@ use crate::gate::Gate;
 #[cfg(feature = "gui")]
 pub use eml_gui::{Backend, Script};
 
-/// GUIを開けないときの文言 (docs/spec/stdlib.mdの「`Std.Gui`」)。
+/// GUIを開けないときの文言 (docs/spec/stdlib.mdの「`std.Gui`」)。
 const NOT_AVAILABLE: &str = "cannot open the GUI: not available";
 
 fn not_available() -> Raise {
@@ -36,7 +36,7 @@ fn raised(kind: i64, message: &str) -> RunFault {
     })))
 }
 
-/// `Std.Gui.abandon_raw`。開く前に取り消されたタスクのゲートを放す。開きかけの印も下ろすので、次の`want_gui_raw`は
+/// `std.Gui.abandon_raw`。開く前に取り消されたタスクのゲートを放す。開きかけの印も下ろすので、次の`want_gui_raw`は
 /// 開ける。
 pub(crate) fn abandon(host: &mut Gate<'_>, gate: i64) -> Result<(), RunFault> {
     let cleared = forget_opening(gate);
@@ -70,12 +70,12 @@ mod off {
     #[allow(dead_code, reason = "the payload of a Ui that is never made")]
     pub(crate) enum UiToken {}
 
-    /// `Std.Gui.want_gui_raw`。いつも`NotAvailable`で失敗する。
+    /// `std.Gui.want_gui_raw`。いつも`NotAvailable`で失敗する。
     pub(crate) fn want(_: &mut Gate<'_>) -> Result<Result<i64, Raise>, RunFault> {
         Ok(Err(not_available()))
     }
 
-    /// `Std.Gui.open_ui_raw`。`want`が失敗するので届かないが、届けばゲートを放して失敗する。
+    /// `std.Gui.open_ui_raw`。`want`が失敗するので届かないが、届けばゲートを放して失敗する。
     pub(crate) fn open_ui<M: Mode>(
         _: &mut Ctx<M>,
         host: &mut Gate<'_>,
@@ -90,7 +90,7 @@ mod off {
         false
     }
 
-    /// `Std.Gui.is_gui_task_raw`。GUIを開けないので、どのタスクもGUIのタスクでない。
+    /// `std.Gui.is_gui_task_raw`。GUIを開けないので、どのタスクもGUIのタスクでない。
     pub(crate) fn is_gui_task(_: i64, _: Option<CellRef>) -> bool {
         false
     }
@@ -105,7 +105,7 @@ mod off {
         _: &[Word],
     ) -> Result<Word, RunFault> {
         let _ = raised;
-        Err(RunFault::Internal("a Std.Gui row runs without the GUI"))
+        Err(RunFault::Internal("a std.Gui row runs without the GUI"))
     }
 }
 
@@ -126,7 +126,7 @@ mod on {
 
     use super::*;
 
-    /// `Std.Gui.Ui`の`Foreign`の中身。落とすと回収の旗を立てるだけで、ウィンドウを閉じるのは`Park`の次の段である。
+    /// `std.Gui.Ui`の`Foreign`の中身。落とすと回収の旗を立てるだけで、ウィンドウを閉じるのは`Park`の次の段である。
     /// `Ui`がどのworkerで落ちても、触れるのはこの旗だけである。
     pub(crate) struct UiToken {
         generation: u32,
@@ -172,7 +172,7 @@ mod on {
         event: RefCell<Option<Event>>,
         gens: Cell<u32>,
         /// 回収した`Toolkit`が最後に作ったウィンドウの番号。次の`Toolkit`はその次から数えるので、runの中でidを
-        /// 使い回さない (docs/spec/stdlib.mdの「`Std.Gui`」)。
+        /// 使い回さない (docs/spec/stdlib.mdの「`std.Gui`」)。
         last_window: Cell<u32>,
         waker: Arc<GuiWaker>,
     }
@@ -459,7 +459,7 @@ mod on {
         }
     }
 
-    /// `Std.Gui.want_gui_raw`。ゲートを開いて開きかけの印にする。本物の時計では、ネイティブのループがその源を待てる
+    /// `std.Gui.want_gui_raw`。ゲートを開いて開きかけの印にする。本物の時計では、ネイティブのループがその源を待てる
     /// ように、メインのworkerのdriverをここで作る。
     pub(crate) fn want(host: &mut Gate<'_>) -> Result<Result<i64, Raise>, RunFault> {
         let Some(slot) = current_slot() else {
@@ -481,7 +481,7 @@ mod on {
         Ok(Ok(gate))
     }
 
-    /// `Std.Gui.open_ui_raw`。`Park`が知らせたゲートで、ループの中から`Toolkit`を作り、`Ui`を返す。runの外の待ちの
+    /// `std.Gui.open_ui_raw`。`Park`が知らせたゲートで、ループの中から`Toolkit`を作り、`Ui`を返す。runの外の待ちの
     /// 印は`want_gui_raw`が立てたままで、`Ui`の回収まで残す。backendを作れなかったら、ゲートを放し、印を下ろしてその誤りを
     /// 起こす。
     pub(crate) fn open_ui<M: Mode>(
@@ -537,7 +537,7 @@ mod on {
         ))
     }
 
-    /// `Std.Gui.is_gui_task_raw`。`task`が、ゲート`gate`の開いている`Ui`を開いたタスクかを返す。GUIのタスクは
+    /// `std.Gui.is_gui_task_raw`。`task`が、ゲート`gate`の開いている`Ui`を開いたタスクかを返す。GUIのタスクは
     /// メインのworkerにだけいるので、ほかのスレッドでは枠を見るまでもなく偽である。
     pub(crate) fn is_gui_task(gate: i64, task: Option<CellRef>) -> bool {
         let Some(slot) = current_slot() else {
@@ -564,7 +564,7 @@ mod on {
         true
     }
 
-    /// `GuiError`のIOの失敗の種類と文言 (docs/spec/stdlib.mdの「`Std.Gui`」)。
+    /// `GuiError`のIOの失敗の種類と文言 (docs/spec/stdlib.mdの「`std.Gui`」)。
     fn error_kind(e: GuiError) -> (i64, String) {
         let other = |m: &str| (externs::IO_OTHER, m.to_string());
         match e {
@@ -605,7 +605,7 @@ mod on {
                 },
                 _ => {
                     return Err(RunFault::Internal(
-                        "a Std.Gui track is not `a`, `f<n>` or `p<n>`",
+                        "a std.Gui track is not `a`, `f<n>` or `p<n>`",
                     ));
                 }
             };
@@ -639,7 +639,7 @@ mod on {
     /// toolkitに触れる行。`Ui`を消費する行は、失敗して起こす前に`Ui`を手放す (docs/spec/lir.mdの「extern の借用」)。
     ///
     /// # Safety
-    /// `args`は行の引数の語で、`Ui`は呼ぶ側が持つ生きた`Std.Gui.Ui`、文字列は生きた文字列である。
+    /// `args`は行の引数の語で、`Ui`は呼ぶ側が持つ生きた`std.Gui.Ui`、文字列は生きた文字列である。
     pub(crate) unsafe fn arm<M: Mode>(
         ctx: &mut Ctx<M>,
         ext: Extern,
@@ -687,7 +687,7 @@ mod on {
             .as_ref()
             .is_none_or(|state| state.generation != generation)
         {
-            return Err(RunFault::Internal("a Std.Gui.Ui names a closed GUI"));
+            return Err(RunFault::Internal("a std.Gui.Ui names a closed GUI"));
         }
         let raw = |i: usize| args[i].bits() as i64;
         let mut guard = slot.toolkit.borrow_mut();
@@ -781,7 +781,7 @@ mod on {
             },
             _ => {
                 return Err(RunFault::Internal(
-                    "a row outside Std.Gui reached the GUI arm",
+                    "a row outside std.Gui reached the GUI arm",
                 ));
             }
         };

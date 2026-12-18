@@ -1,5 +1,5 @@
--- `Std.Stream` で書いたファイルを読み直す。`create` は切り詰め、`append` は末尾に足す。書き手は buffer を持たないので、
--- 書き終えた操作の後はすぐ読める。書いたファイルは `--- written:` に出る (docs/spec/stdlib.md の「`Std.Stream`」)。
+-- `std.Stream` で書いたファイルを読み直す。`create` は切り詰め、`append` は末尾に足す。書き手は buffer を持たないので、
+-- 書き終えた操作の後はすぐ読める。書いたファイルは `--- written:` に出る (docs/spec/stdlib.md の「`std.Stream`」)。
 import Async (Async)
 import Async
 import Bytes

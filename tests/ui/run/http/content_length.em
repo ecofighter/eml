@@ -1,6 +1,6 @@
 -- `Content-Length` の本文を読む。要求の行と順、応答のヘッダーの名前を小文字にすること、obs-fold をつなぐこと、
 -- 同じ名前のヘッダーを並べたまま残すこと、`Content-Length` の後のバイトを読まないことを確かめる
--- (docs/spec/stdlib.md の「`Std.Http`」)
+-- (docs/spec/stdlib.md の「`std.Http`」)
 import Async (Async)
 import Async
 import List

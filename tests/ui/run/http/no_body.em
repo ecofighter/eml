@@ -1,5 +1,5 @@
 -- `HEAD` の応答と、204 と 304 の応答は、`Content-Length` があっても本文を読まない。1xx の中間の応答は読んで捨て、
--- 次の応答を返す (docs/spec/stdlib.md の「`Std.Http`」)
+-- 次の応答を返す (docs/spec/stdlib.md の「`std.Http`」)
 import Async (Async)
 import Async
 import Bytes

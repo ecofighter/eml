@@ -1,5 +1,5 @@
 -- `max_redirects` を超えるリダイレクトは IO の失敗になる。上限が 2 なら、3つ目の 302 で失敗する
--- (docs/spec/stdlib.md の「`Std.Http`」)
+-- (docs/spec/stdlib.md の「`std.Http`」)
 import Async (Async)
 import Async
 import Bytes

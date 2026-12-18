@@ -1,5 +1,5 @@
 -- channel の品物には channel も `Task` のハンドルも置ける。返事の channel を送って答えを受け取り、`Task` のハンドルを
--- 別のタスクに渡してそこで待つ (docs/spec/stdlib.md の「`Std.Chan`」)。
+-- 別のタスクに渡してそこで待つ (docs/spec/stdlib.md の「`std.Chan`」)。
 import Async (Async)
 import Async
 import Chan

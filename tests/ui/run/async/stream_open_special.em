@@ -1,6 +1,6 @@
--- `Std.Stream` は通常のファイルだけを開く。ディレクトリは、読む向きでも作る向きでも、どの OS でも種類 `NotAvailable` の
+-- `std.Stream` は通常のファイルだけを開く。ディレクトリは、読む向きでも作る向きでも、どの OS でも種類 `NotAvailable` の
 -- `not a regular file` で断り、driver に渡さない。ないファイルは `FileIn.open` と同じく `NotFound` である
--- (docs/spec/stdlib.md の「`Std.Stream`」)。
+-- (docs/spec/stdlib.md の「`std.Stream`」)。
 import Async (Async)
 import Async
 import Stream

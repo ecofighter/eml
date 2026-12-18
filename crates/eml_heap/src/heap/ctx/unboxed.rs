@@ -495,7 +495,7 @@ impl<M: Mode> Ctx<M> {
         unsafe { self.heap.unboxed_len(a) }
     }
 
-    /// `Std.UnboxedArray.length` と `Std.MutUnboxedArray.length`。`a` は借りる。
+    /// `std.UnboxedArray.length` と `std.MutUnboxedArray.length`。`a` は借りる。
     ///
     /// # Safety
     /// `heap_mut` の前提を守っている。`a` は即値か、このヒープか付けた塊の生きている物体を指す。速いモードでは、`a`
@@ -602,7 +602,7 @@ impl<M: Mode> Ctx<M> {
         Ok(w)
     }
 
-    /// `Std.MutUnboxedArray.empty`。長さ 0 の新しい配列を返す。`lin` が真なら `MutUnboxedArray` である。
+    /// `std.MutUnboxedArray.empty`。長さ 0 の新しい配列を返す。`lin` が真なら `MutUnboxedArray` である。
     pub fn unboxed_empty(&mut self, lin: bool) -> (r: Result<Word, Fault>)
         requires
             old(self).wf(),
@@ -837,7 +837,7 @@ impl<M: Mode> Ctx<M> {
         Ok(t)
     }
 
-    /// `Std.MutUnboxedArray.MutUnboxed` の `fill`。`a` の参照を受け取り、どの要素も `x` のビット列にした配列を返す。
+    /// `std.MutUnboxedArray.MutUnboxed` の `fill`。`a` の参照を受け取り、どの要素も `x` のビット列にした配列を返す。
     /// `a` が一意ならその場で書いて `a` を返す。共有なら、検査モードは `NotUnique` で断る。`MutUnboxedArray` はいつも
     /// 一意だからである。速いモードは同じ長さと `lin` ビットの新しい配列を作り、`a` を手放す (`freeze` と同じ扱い)。
     ///
@@ -1129,7 +1129,7 @@ impl<M: Mode> Ctx<M> {
         Ok(t)
     }
 
-    /// `Std.MutUnboxedArray.freeze`。`m` の参照を受け取り、写さずに `lin` ビットを下ろして `UnboxedArray` として返す。
+    /// `std.MutUnboxedArray.freeze`。`m` の参照を受け取り、写さずに `lin` ビットを下ろして `UnboxedArray` として返す。
     ///
     /// # Safety
     /// `unboxed_set` と同じ (`a` が `m`)。検査モードは、一意でなければ `NotUnique` を返す。速いモードで共有の `m` を
@@ -1171,7 +1171,7 @@ impl<M: Mode> Ctx<M> {
         unsafe { self.relin_unboxed(m, false) }
     }
 
-    /// `Std.UnboxedArray.thaw`。`a` の参照を受け取り、`lin` ビットを立てて `MutUnboxedArray` として返す。一意ならその場で
+    /// `std.UnboxedArray.thaw`。`a` の参照を受け取り、`lin` ビットを立てて `MutUnboxedArray` として返す。一意ならその場で
     /// 立て、共有なら写した物体に立てる。
     ///
     /// # Safety

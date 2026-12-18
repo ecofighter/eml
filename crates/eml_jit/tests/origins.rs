@@ -848,7 +848,7 @@ fn entry$main() -> unit {
 }
 fn get(borrowed a.0: obj, i.1: int) -> tobj {
   scope s0: function \"get\" @\"a.em\":4:1..9:9
-  let x.2: tobj = extern Std.Array.get(a.0, i.1) @\"a.em\":5:3
+  let x.2: tobj = extern std.Array.get(a.0, i.1) @\"a.em\":5:3
   return x.2 @\"a.em\":6:1
 }
 ",
@@ -894,7 +894,7 @@ fn entry$main() -> unit {
 }
 fn set(a.0: obj, i.1: int, x.2: tobj) -> obj {
   scope s0: function \"set\" @\"a.em\":4:1..9:9
-  let b.3: obj = extern Std.Array.set(a.0, i.1, x.2) @\"a.em\":5:3
+  let b.3: obj = extern std.Array.set(a.0, i.1, x.2) @\"a.em\":5:3
   return b.3 @\"a.em\":6:1
 }
 ",
@@ -939,7 +939,7 @@ fn entry$main() -> unit {
 }
 fn get(r.0: int) -> tobj {
   scope s0: function \"get\" @\"a.em\":4:1..9:9
-  let x.1: tobj = extern Std.Heap.get(r.0) @\"a.em\":5:3
+  let x.1: tobj = extern std.Heap.get(r.0) @\"a.em\":5:3
   return x.1 @\"a.em\":6:1
 }
 ",
@@ -978,12 +978,12 @@ fn entry$main() -> unit {
 }
 fn set(r.0: int, x.1: tobj) -> unit {
   scope s0: function \"set\" @\"a.em\":4:1..9:9
-  let u.2: unit = extern Std.Heap.set(r.0, x.1) @\"a.em\":5:3
+  let u.2: unit = extern std.Heap.set(r.0, x.1) @\"a.em\":5:3
   return u.2 @\"a.em\":6:1
 }
 fn swap(r.0: int, x.1: tobj) -> tobj {
   scope s0: function \"swap\" @\"a.em\":7:1..9:9
-  let y.2: tobj = extern Std.Heap.swap(r.0, x.1) @\"a.em\":8:3
+  let y.2: tobj = extern std.Heap.swap(r.0, x.1) @\"a.em\":8:3
   return y.2 @\"a.em\":9:1
 }
 ",

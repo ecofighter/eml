@@ -1085,8 +1085,8 @@ pub trait Host: Send + Sync {
     fn spawn(&self, _spawn: Spawn<'_>) -> io::Result<Spawned> {
         Err(io::Error::from(io::ErrorKind::Unsupported))
     }
-    /// `path` の通常のファイルを `mode` で開き、driver が取り込む `RawFile` にする (`Std.Stream`)。通常のファイルで
-    /// なければ `NOT_REGULAR` で断る (docs/spec/stdlib.md の「`Std.Stream`」)。
+    /// `path` の通常のファイルを `mode` で開き、driver が取り込む `RawFile` にする (`std.Stream`)。通常のファイルで
+    /// なければ `NOT_REGULAR` で断る (docs/spec/stdlib.md の「`std.Stream`」)。
     fn open_raw(&self, _path: &str, _mode: OpenMode) -> io::Result<RawFile> {
         Err(io::Error::from(io::ErrorKind::Unsupported))
     }
@@ -1109,7 +1109,7 @@ pub enum StdinSpec<'a> {
     Null,
     /// pipe にして、書き込む端を `Spawned` で eml に渡す。
     Pipe,
-    /// この端を渡す。`Std.Exec` が driver に作らせた pipe の子の端で、Host は読み書きせずに子へ渡す。
+    /// この端を渡す。`std.Exec` が driver に作らせた pipe の子の端で、Host は読み書きせずに子へ渡す。
     Given(OsHandle),
     /// このバイト列を入れた一時ファイル (`here_file`) にする。
     Text(&'a [u8]),
@@ -1248,8 +1248,8 @@ pub trait Process: Send {
     /// 子が終わるのを待ち、終了コード (`exit_code`) を返す。
     fn wait(&mut self) -> io::Result<i32>;
     fn kill(&mut self) -> io::Result<()>;
-    /// driver が終わりを待てる OS の子 (`Op::Wait`)。OS の子を持たない Host は `None` で、`Std.Exec.wait` は `wait`
-    /// をその場で呼ぶ (docs/spec/stdlib.md の「`Std.Exec`」)。
+    /// driver が終わりを待てる OS の子 (`Op::Wait`)。OS の子を持たない Host は `None` で、`std.Exec.wait` は `wait`
+    /// をその場で呼ぶ (docs/spec/stdlib.md の「`std.Exec`」)。
     fn raw(&self) -> Option<RawProcess> {
         None
     }
@@ -1445,7 +1445,7 @@ pub fn redirect_file(root: &Path, path: &str, mode: Option<WriteMode>) -> io::Re
     Ok(file)
 }
 
-/// `Std.Stream` の `open`、`create`、`append` がファイルを開く向き (docs/spec/stdlib.md の「`Std.Stream`」)。
+/// `std.Stream` の `open`、`create`、`append` がファイルを開く向き (docs/spec/stdlib.md の「`std.Stream`」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenMode {
     /// 読むために開く。
@@ -1457,12 +1457,12 @@ pub enum OpenMode {
 }
 
 /// `Host::open_raw` が通常のファイルでないものを断るときの理由。誤りの種類は `Unsupported` で、IO の失敗の種類は
-/// `NotAvailable` になる (docs/spec/stdlib.md の「`Std.Stream`」)。
+/// `NotAvailable` になる (docs/spec/stdlib.md の「`std.Stream`」)。
 pub const NOT_REGULAR: &str = "not a regular file";
 
 // FIFO を開いても止まらないよう `O_NONBLOCK` を、端末を開いても制御端末にしないよう `O_NOCTTY` を付ける。値は OS の
 // ヘッダーのもので、`libc` に頼らない。通常のファイルの読み書きは `O_NONBLOCK` で変わらないので、付けたままにする
-// (docs/spec/stdlib.md の「`Std.Stream`」)
+// (docs/spec/stdlib.md の「`std.Stream`」)
 #[cfg(target_os = "linux")]
 const O_NONBLOCK: i32 = 0o4000;
 #[cfg(target_os = "linux")]
@@ -1477,7 +1477,7 @@ compile_error!("open_regular knows the open flags of Linux and Apple only");
 /// `root` の下の `path` を `mode` で開き、通常のファイルなら driver に渡す `RawFile` にする。あるのに通常のファイルで
 /// ないもの (ディレクトリ、FIFO、端末、ソケット、デバイス) は、開けたかどうか、どの OS か、どの向きかによらず
 /// `NOT_REGULAR` で断る。開けたものは閉じてから断るので、プールの仕事を止めたままにするファイルは driver に届かない
-/// (docs/spec/stdlib.md の「`Std.Stream`」)。std の `open` は close-on-exec で開く。
+/// (docs/spec/stdlib.md の「`std.Stream`」)。std の `open` は close-on-exec で開く。
 pub fn open_regular(root: &Path, path: &str, mode: OpenMode) -> io::Result<RawFile> {
     let path = root.join(path);
     let mut options = fs::OpenOptions::new();
@@ -1548,7 +1548,7 @@ pub struct Launched {
 /// (`InvalidInput`) にする。止める語が起動の前に立っていれば起動しない (docs/spec/object-model.md の「実行の制御」)。
 /// 段の数は1つ以上である。誤りの名前は、`LaunchError` を持つ誤りならその段の、ほかは最後の段のプログラムである。
 ///
-/// `pipes` があれば、pipe の向き (2) は Host の pipe でなく、`pipes` が作った子の端を `Given` で渡す (`Std.Exec`)。
+/// `pipes` があれば、pipe の向き (2) は Host の pipe でなく、`pipes` が作った子の端を `Given` で渡す (`std.Exec`)。
 /// 標準エラーの pipe (3) は、`pipes` を渡したときの最後の段だけが使え、ほかは起動の誤り (`InvalidInput`) にする。
 /// `Spawned` は標準エラーの読み手を持たないためである。`pipes` を呼ぶのは列と向きを確かめた後で、標準入力、標準出力、
 /// 標準エラーの順である。`pipes` の誤りは、その端の段の起動の誤りにする。
@@ -1685,7 +1685,7 @@ fn stage_programs(decoded: Option<&[&str]>) -> Vec<Box<str>> {
 }
 
 /// 段の列 `stages` (`launch` と同じ形) の最後の段のプログラムの名前。読めない列なら空である。起動しない誤りの文言に
-/// 使う (`Std.Exec` が仮想の時計で断るとき)。
+/// 使う (`std.Exec` が仮想の時計で断るとき)。
 pub fn last_program(stages: &str) -> Box<str> {
     stage_programs(split(stages).as_deref())
         .pop()

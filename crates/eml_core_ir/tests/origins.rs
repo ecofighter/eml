@@ -432,7 +432,7 @@ main () = println (show (List.map (fn x -> x) [Some 1]))";
     };
     assert_eq!(
         [
-            std("Std.List.map@"),
+            std("std.List.map@"),
             std("core.Prelude.Show Option.show"),
             std("entry$main")
         ],
@@ -488,7 +488,7 @@ main () = println (show (List.twice 2 + L.length [1]))";
         let source = &program.sources[function.scopes[0].source.0 as usize];
         (source.name.clone(), source.std)
     };
-    insta::assert_snapshot!(format!("{:?}", [std("List.twice"), std("Std.List.length")]), @r#"[("List.twice", false), ("Std.List.length", true)]"#);
+    insta::assert_snapshot!(format!("{:?}", [std("List.twice"), std("std.List.length")]), @r#"[("List.twice", false), ("std.List.length", true)]"#);
 }
 
 /// 出どころ付きの表示を読み直すと同じ表示に戻り、読み直したIRが同じ段のverifierを通る。translateの直後と最適化の
@@ -566,19 +566,19 @@ import List
 main : Unit -> <IO, Panic> Unit
 main () = println (show (List.map (fn x -> x + 1) [1, 2]))";
     let shown = core_text_with_origins_until(text, &[], Pass::Optimize);
-    insta::assert_snapshot!(function(&shown, "Std.List.map@[Int, Int]$let$go{0=main$lambda0}"), @r#"
-    fn "Std.List.map@[Int, Int]$let$go{0=main$lambda0}"(acc.1: tobj, ys.2: tobj) -> tobj {
-      scope s0: std local "go" "Std.List.map" @"<std>/List.em":25:3..28:42
-      scope s1: std function "Std.List.reverse" @"<std>/List.em":5:9..5:33 <- @"<std>/List.em":27:16
+    insta::assert_snapshot!(function(&shown, "std.List.map@[Int, Int]$let$go{0=main$lambda0}"), @r#"
+    fn "std.List.map@[Int, Int]$let$go{0=main$lambda0}"(acc.1: tobj, ys.2: tobj) -> tobj {
+      scope s0: std local "go" "std.List.map" @"<std>/List.em":25:3..28:42
+      scope s1: std function "std.List.reverse" @"<std>/List.em":5:9..5:33 <- @"<std>/List.em":27:16
       scope s2: lambda "main" @"test.em":4:36..4:49 <- @"<std>/List.em":28:26
       switch ys.2 core.Prelude.List { #0 -> b1, #1(x.3: int, rest.4: tobj) -> b2 } @"<std>/List.em":26:5
     b1:
-      let t.9: tobj = call "Std.List.reverse_onto@[Int]"(#0, acc.1) @"<std>/List.em":5:14 s1
+      let t.9: tobj = call "std.List.reverse_onto@[Int]"(#0, acc.1) @"<std>/List.em":5:14 s1
       return t.9 @"<std>/List.em":5:14 s1
     b2:
       let t.10: int = extern "core.Prelude.Num Int.+"(x.3, 1) @"test.em":4:46 s2
       let d.7: tobj = con core.Prelude.List #1(t.10, acc.1) @"<std>/List.em":28:26
-      let t.8: tobj = call "Std.List.map@[Int, Int]$let$go{0=main$lambda0}"(d.7, rest.4) @"<std>/List.em":28:22
+      let t.8: tobj = call "std.List.map@[Int, Int]$let$go{0=main$lambda0}"(d.7, rest.4) @"<std>/List.em":28:22
       return t.8 @"<std>/List.em":28:22
     }
     "#);
@@ -604,8 +604,8 @@ main () = println (show (List.map (fn x -> x + 1) [1, 2]))";
     let translated = eml_test_support::core_until(lambda, Pass::Translate);
     let optimized = eml_test_support::core_until(lambda, Pass::Optimize);
     assert_eq!(
-        root(&optimized, "Std.List.map@[Int, Int]$let$go{0=main$lambda0}"),
-        root(&translated, "Std.List.map@[Int, Int]$let$go")
+        root(&optimized, "std.List.map@[Int, Int]$let$go{0=main$lambda0}"),
+        root(&translated, "std.List.map@[Int, Int]$let$go")
     );
     let con = "\
 apply_n : (Int -> <Panic> Int, Int) -> Int -> <Panic> Int
@@ -1213,7 +1213,7 @@ main () = println (show (f (Read (FileIn.open \"input.txt\") 1)))";
       let d.4: tobj lin = con Job #0(h.1, n.2) @"test.em":16:3
       jump b5(d.4) @"test.em":16:3
     b4:
-      let t.5: unit = extern Std.FileIn.close(h.1) @"test.em":18:9
+      let t.5: unit = extern std.FileIn.close(h.1) @"test.em":18:9
       return n.2 @"test.em":19:9
     b5(other.6: tobj lin):
       let t.7: int = call finish(other.6) @"test.em":20:16

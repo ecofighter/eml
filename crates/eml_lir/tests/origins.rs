@@ -121,7 +121,7 @@ fn root(name: &str) -> String {
 }
 
 const SHOW: &str = "extern \"core.Prelude.Show Int.show\"";
-const LENGTH: &str = "extern Std.String.byte_length";
+const LENGTH: &str = "extern std.String.byte_length";
 
 #[test]
 fn a_conversion_takes_the_origin_of_its_consumer() {
@@ -323,7 +323,7 @@ fn h(n.0: int, k.1: tobj) -> tobj {{
     insta::assert_snapshot!(function(&after(&text, borrow, verify_borrowed), "g$owned"), @r#"
     fn g$owned(s.0: obj, k.1: tobj) -> tobj {
       scope s0: function "g" @"m.em":1:1..40:80
-      let n.2: int = extern Std.String.byte_length(s.0) @"m.em":2:3
+      let n.2: int = extern std.String.byte_length(s.0) @"m.em":2:3
       let t.3: obj = extern "core.Prelude.Show Int.show"(n.2) @"m.em":3:3
       tail apply k.1(t.3) @"m.em":4:3
     }
@@ -386,7 +386,7 @@ b2:
       scope s0: function "f" @"m.em":1:1..40:80
       dup s.0 @"m.em":2:3
       let a.3: int = call take(s.0) @"m.em":2:3
-      let b.4: int = extern Std.String.byte_length(s.0) @"m.em":3:3
+      let b.4: int = extern std.String.byte_length(s.0) @"m.em":3:3
       decref s.0 @"m.em":3:3
       switch c.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 } @"m.em":4:3
     b1:

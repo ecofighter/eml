@@ -1,6 +1,6 @@
 -- windows: skip (シグナルで終わる子は unix にだけある)
 -- clock: real (the test driver has no processes)
--- どのworkerのタスクが始めた子も、SIGINTとSIGTERMを塞がずに始まる (docs/spec/stdlib.md の「`Proc`」「`Std.Exec`」)。
+-- どのworkerのタスクが始めた子も、SIGINTとSIGTERMを塞がずに始まる (docs/spec/stdlib.md の「`Proc`」「`std.Exec`」)。
 -- 2つは同じ集合で外すので、SIGTERMで確かめる。子のシェルは自分にSIGTERMを送り、既定の動作で終わる。塞いだまま
 -- 始まった子は生き残り、`survived`を書く。
 -- 2つ以上のworkerでは、`Async.start`のタスクはworker 1で、`Async.start_on_main`のタスクはメインのworkerで動く

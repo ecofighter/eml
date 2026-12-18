@@ -701,7 +701,7 @@ impl ProgramBuilder {
     /// extern の行 `ext` を呼び、型 `ty` の値を返す文を足す。`with_args` の行は、行の結果と `with_args` の引数を
     /// `con` で組にする。extern は借りた引数を消費しないので、組がそれを受け取る (docs/spec/core-ir.md の
     /// 「組を返す extern」)。
-    /// `Std.Par.par`はexternの命令でなく`par`の呼び出しにする (docs/spec/core-ir.mdの「`par`の呼び出し」)。
+    /// `std.Par.par`はexternの命令でなく`par`の呼び出しにする (docs/spec/core-ir.mdの「`par`の呼び出し」)。
     #[expect(clippy::too_many_arguments, reason = "the parts of one extern call")]
     pub(super) fn extern_call(
         &mut self,
@@ -743,7 +743,7 @@ impl ProgramBuilder {
         self.lending_call(builder, ext, args, at, value, pair)
     }
 
-    /// `blocking` の C の関数 `id` の呼び出しを、受け付けと `Std.Async.io_wait` まで下ろし、残りの取り出しの行と
+    /// `blocking` の C の関数 `id` の呼び出しを、受け付けと `std.Async.io_wait` まで下ろし、残りの取り出しの行と
     /// その引数を返す。取り出しは記録の番号と `Wake` に続けて、C の引数のうち物体のものを借りる。物体の最後の使い道を
     /// 取り出しの後に置き、プールが読む間に生かすためである (docs/spec/core-ir.md の「組を返す extern」)。
     fn blocking_call(
@@ -770,7 +770,7 @@ impl ProgramBuilder {
         );
         let io_wait = self
             .runtime_target(RuntimeEntry::IoWait)
-            .expect("a blocking row names `Async`, so `Std.Async` is loaded");
+            .expect("a blocking row names `Async`, so `std.Async` is loaded");
         // `io_wait` の結果 `(Wake, OpId)` は構造体の Repr なので、型を持たない組の形で同じ構造体を作る。フィールドは
         // どちらも即値なので印は `unr` で、組は `OpId` を含むので型どおり `lin` である (docs/spec/core-ir.md の
         // 「translate が決める印」)
@@ -910,7 +910,7 @@ impl ProgramBuilder {
         function
     }
 
-    /// 始めの関数`root$<名前>`を作る。エントリの関数の値を`Std.Async.bottom@[T]`の閉包に包んで`root_start`に渡し、
+    /// 始めの関数`root$<名前>`を作る。エントリの関数の値を`std.Async.bottom@[T]`の閉包に包んで`root_start`に渡し、
     /// 返った根の`Task`を返す。`root_start`が根のスコープの閉じるのを待つ。エントリはその`Task`を受けて結果を取る
     /// (docs/spec/core-ir.mdの「変換の規則」)。
     pub(super) fn start(

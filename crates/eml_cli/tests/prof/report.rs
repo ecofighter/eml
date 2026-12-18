@@ -587,9 +587,9 @@ pub(super) fn mixed() -> Stream {
     broken.walk = Walk::End;
     let mut lost = fib_sample(9, 1);
     lost.lost = 1;
-    let std = at("Std.List.length", |point| point.role == Role::Code);
+    let std = at("std.List.length", |point| point.role == Role::Code);
     let calls_length = ret("entry$main", |point| {
-        point.role == Role::Call && innermost_is(point, "Std.List.length")
+        point.role == Role::Call && innermost_is(point, "std.List.length")
     });
     stream
         .start(0, 0, 0, RUN)
@@ -842,9 +842,9 @@ fn a_helper_call_stays_with_its_role() {
 /// 時間になる。
 #[test]
 fn the_user_view_charges_std_to_its_caller() {
-    let std = at("Std.List.length", |point| point.role == Role::Code);
+    let std = at("std.List.length", |point| point.role == Role::Code);
     let calls_length = ret("entry$main", |point| {
-        point.role == Role::Call && innermost_is(point, "Std.List.length")
+        point.role == Role::Call && innermost_is(point, "std.List.length")
     });
     let mut stream = stream();
     stream
@@ -852,13 +852,13 @@ fn the_user_view_charges_std_to_its_caller() {
         .sample(sample(1, 0, std, &[calls_length, ROOT]));
     assert_eq!(
         attributed_in(&stream, &sample(1, 0, std, &[calls_length, ROOT])),
-        "Std.List.length.go < Std.List.length < main < entry$main <code>"
+        "std.List.length.go < std.List.length < main < entry$main <code>"
     );
     let text = stream.report(Options {
         user: true,
         ..Options::default()
     });
-    assert!(!text.contains("Std.List"), "{text}");
+    assert!(!text.contains("std.List"), "{text}");
     assert!(text.contains("100.0%  main\n"), "{text}");
 }
 
@@ -998,13 +998,13 @@ mod tables {
                8.0  30.8%       11.0  42.3%  main
                7.0  26.9%        7.0  26.9%  [unsampled]
                3.0  11.5%        3.0  11.5%  [untrusted]
-               2.0   7.7%        2.0   7.7%  Std.List.length.go
                2.0   7.7%        2.0   7.7%  [lost]
                2.0   7.7%        2.0   7.7%  [worker]
+               2.0   7.7%        2.0   7.7%  std.List.length.go
                1.0   3.8%        1.0   3.8%  [broken]
                1.0   3.8%        1.0   3.8%  fib
                0.0   0.0%       11.0  42.3%  entry$main
-               0.0   0.0%        2.0   7.7%  Std.List.length
+               0.0   0.0%        2.0   7.7%  std.List.length
         ");
     }
 
@@ -1021,7 +1021,7 @@ mod tables {
                3.0  11.5%  [untrusted]
                2.0   7.7%  [lost]
                2.0   7.7%  [worker]
-               2.0   7.7%  <std>/List.em:18  Std.List.length.go
+               2.0   7.7%  <std>/List.em:18  std.List.length.go
                1.0   3.8%  [broken]
                1.0   3.8%  test.em:6  fib
         ");
@@ -1048,7 +1048,7 @@ mod tables {
                8.0  30.8%  main
                2.0   7.7%    call
                6.0  23.1%    glue
-               2.0   7.7%  Std.List.length.go
+               2.0   7.7%  std.List.length.go
                2.0   7.7%    code
                1.0   3.8%  fib
                1.0   3.8%    code
@@ -1099,15 +1099,15 @@ mod tables {
                8.0  30.8%                      symbol f:entry$main
                7.0  26.9%        7.0  26.9%  [unsampled]
                3.0  11.5%        3.0  11.5%  [untrusted]
-               2.0   7.7%        2.0   7.7%  Std.List.length.go
-               2.0   7.7%                      symbol f:Std.List.length@[Int]$let$go
                2.0   7.7%        2.0   7.7%  [lost]
                2.0   7.7%        2.0   7.7%  [worker]
+               2.0   7.7%        2.0   7.7%  std.List.length.go
+               2.0   7.7%                      symbol f:std.List.length@[Int]$let$go
                1.0   3.8%        1.0   3.8%  [broken]
                1.0   3.8%        1.0   3.8%  fib
                1.0   3.8%                      symbol f:fib
                0.0   0.0%       11.0  42.3%  entry$main
-               0.0   0.0%        2.0   7.7%  Std.List.length
+               0.0   0.0%        2.0   7.7%  std.List.length
         ");
     }
 
@@ -1122,9 +1122,9 @@ mod tables {
                8.0  30.8%       11.0  42.3%  main
                7.0  26.9%        7.0  26.9%  [unsampled]
                3.0  11.5%        3.0  11.5%  [untrusted]
-               2.0   7.7%        2.0   7.7%  Std.List.length.go
                2.0   7.7%        2.0   7.7%  [lost]
                2.0   7.7%        2.0   7.7%  [worker]
+               2.0   7.7%        2.0   7.7%  std.List.length.go
                1.0   3.8%        1.0   3.8%  [broken]
                1.0   3.8%        1.0   3.8%  [3 other rows]
         ");
@@ -1152,7 +1152,7 @@ mod tables {
                8.0  30.8%  main
                2.0   7.7%    call
                6.0  23.1%    glue
-               2.0   7.7%  Std.List.length.go
+               2.0   7.7%  std.List.length.go
                2.0   7.7%    code
                1.0   3.8%  [1 other row]
                1.0   3.8%    code

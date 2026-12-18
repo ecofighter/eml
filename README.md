@@ -10,7 +10,7 @@ eml は「線形型 × 代数的エフェクト」の組み合わせを試す、
 - 線形性を Kind で区別する。線形な値 (ファイルや `once` 操作の継続など) は、ちょうど1回使わなければならない。値を捨てるときは `drop` を明示する。
 - エフェクトは Koka 方式の Row 多相で扱う。操作ごとに継続の多重度 (`never` / `once` / `multi`) を宣言する。
 - 副作用は組み込みの `IO` エフェクトとして管理する。`IO` は操作のないラベルで、`println` やファイルの操作 (`FileIn.open` など) は `extern` の関数である。
-- 構造化並行性の `Async` のタスク、`par` の fork と join、channel を持つ。標準ライブラリは TCP (`Std.Net`)、TLS のクライアント (`Std.Tls`)、HTTP/1.1 のクライアント (`Std.Http`) を扱う。
+- 構造化並行性の `Async` のタスク、`par` の fork と join、channel を持つ。標準ライブラリは TCP (`std.Net`)、TLS のクライアント (`std.Tls`)、HTTP/1.1 のクライアント (`std.Http`) を扱う。
 - 利用者のモジュールに `extern "C"` で C の関数を宣言して呼べる。BLAS のように、配列を写さずにポインタで渡せる。
 - 型付きのCore IRをLIRに写し、Craneliftで機械語にしてJITで実行する。メモリはPerceus方式の参照カウントで管理する。
 - 1回の検査で、構文・名前解決・型・線形性・網羅性の誤りをまとめて報告する。
@@ -133,7 +133,7 @@ claude plugin install ecoskills@ecoskills --scope user
 | `eml_native` | ネイティブのコード生成器。LIRをCraneliftで機械語にする |
 | `eml_jit` | JITのホスト。生成したコードを読み込んで動かす (`NativeMachine`、REPLの`NativeSession`) |
 | `eml_aot` | AOTのホスト。プログラムのobjectをcranelift-objectで書く (`eml build`) |
-| `eml_runtime` | ネイティブのコードが呼ぶ実行系のエントリ、エントリのstub、実行の駆動、組み込みの関数が実行時に何であるかを与える層 (externの行の本体、組み込みの定数、利用者のCの関数の呼び出しの部品、`Std.Tls`と`Std.Gui`の腕)、`eml run`と`eml repl`が共有するプロセスの層 (`eml_runtime::process`) |
+| `eml_runtime` | ネイティブのコードが呼ぶ実行系のエントリ、エントリのstub、実行の駆動、組み込みの関数が実行時に何であるかを与える層 (externの行の本体、組み込みの定数、利用者のCの関数の呼び出しの部品、`std.Tls`と`std.Gui`の腕)、`eml run`と`eml repl`が共有するプロセスの層 (`eml_runtime::process`) |
 | `eml_prof` | 時間のプロファイラ。プロファイルのファイルの記録とその読み手、プロファイル用のビルドのsampler (登録の表、シグナルのハンドラ、tickのスレッド)。workspaceのcrateに依存しない |
 | `eml_rtlib` | アプリがリンクする実行系のライブラリ (staticlib)。`eml_app`の宣言と、`eml_runtime::process::start`を呼ぶCの`main`だけを持ち、4つの変種 (`base`、`tls`、`gui`、`tls+gui`) に組む |
 | `eml_cabi` | Cの関数の呼び出しの境目の型 (橋渡し、dtor、`CCall`、リンクの結果)。ネイティブのコード生成器と読み込みが使う |

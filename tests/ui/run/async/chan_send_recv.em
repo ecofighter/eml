@@ -1,5 +1,5 @@
 -- 1つの送り手が積んだ品物は、積んだ順に受け手に届く。枠のない `send` は枠が空くまで待ち、`close` の後の `recv` は
--- 残った品物を取り切ってから `None` を返す (docs/spec/stdlib.md の「`Std.Chan`」)。
+-- 残った品物を取り切ってから `None` を返す (docs/spec/stdlib.md の「`std.Chan`」)。
 import Async (Async)
 import Chan
 import List

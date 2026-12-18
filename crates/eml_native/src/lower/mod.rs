@@ -314,7 +314,7 @@ pub enum Failure {
     Start {
         function: String,
     },
-    /// タスクの項が入る`Std.Async`の関数の引数か結果のReprが、`eml_extern::RuntimeEntry`の決まった形と違う。
+    /// タスクの項が入る`std.Async`の関数の引数か結果のReprが、`eml_extern::RuntimeEntry`の決まった形と違う。
     Door {
         function: String,
     },

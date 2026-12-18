@@ -1,6 +1,6 @@
 -- 本文のある要求。`Content-Length` は本文が空でないときと、`POST`、`PUT`、`PATCH` で付く。呼び出し側のヘッダーは
 -- 書いた順と綴りのまま後ろに並び、`User-Agent` を渡すと既定の `User-Agent: eml` の代わりになる
--- (docs/spec/stdlib.md の「`Std.Http`」)
+-- (docs/spec/stdlib.md の「`std.Http`」)
 import Async (Async)
 import Async
 import Bytes

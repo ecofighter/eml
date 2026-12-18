@@ -1,4 +1,4 @@
-//! `Std.Net`の行の本体を`eml_sched`の`Scripts`のエンジンの上で呼ぶ筋書き (docs/implementation/testing.mdの
+//! `std.Net`の行の本体を`eml_sched`の`Scripts`のエンジンの上で呼ぶ筋書き (docs/implementation/testing.mdの
 //! 「`eml_runtime`の検証」)。`eml_enter`もエントリも通らないので、Miriで流せる。ソケットはテストのdriverの仮想の
 //! ネットワークのものである。Miriは、行が`cells`に渡して記録が貸す記憶 (`RawBuf`) を、driverが操作の間に読み書きし、
 //! 取り出しの行と`NetFinish`がその後で手放すことと、受け付けの行がハンドルを記録に移して戻すことを確かめる。

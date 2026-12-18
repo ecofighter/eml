@@ -1,5 +1,5 @@
--- タスクがシグナルを待つモジュール (docs/spec/stdlib.md の「`Std.Signal`」)。`Async` の操作は外のモジュールから
--- perform できないので、待ちは `Std.Async` の `signal_wait` を通す (docs/spec/effects.md の「抽象エフェクト」)
+-- タスクがシグナルを待つモジュール (docs/spec/stdlib.md の「`std.Signal`」)。`Async` の操作は外のモジュールから
+-- perform できないので、待ちは `std.Async` の `signal_wait` を通す (docs/spec/effects.md の「抽象エフェクト」)
 import Async (Async)
 
 -- `Interrupt` は Ctrl-C (unix の SIGINT と Windows の `CTRL_C_EVENT`)、`Terminate` は unix の SIGTERM と、`eml run` での
@@ -16,7 +16,7 @@ wait s =
     | Async.Woke -> ()
     | Async.Cancelled -> raise_cancelled ()
 
--- `Std.Async.signal_wait` に渡す番号
+-- `std.Async.signal_wait` に渡す番号
 code : Signal -> Int
 code s = match s with
   | Interrupt -> 0

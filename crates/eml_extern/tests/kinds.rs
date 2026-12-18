@@ -15,11 +15,6 @@ fn the_unr_extern_types_are_the_closed_list() {
     assert_eq!(
         unr,
         [
-            "Std.Async.Cell",
-            "Std.Async.Scope",
-            "Std.Atomic.Counter",
-            "Std.Chan.Chan",
-            "Std.Heap.Ref",
             "core.Prelude.Array",
             "core.Prelude.Byte",
             "core.Prelude.Bytes",
@@ -29,6 +24,11 @@ fn the_unr_extern_types_are_the_closed_list() {
             "core.Prelude.String",
             "core.Prelude.UnboxedArray",
             "core.Prelude.Unit",
+            "std.Async.Cell",
+            "std.Async.Scope",
+            "std.Atomic.Counter",
+            "std.Chan.Chan",
+            "std.Heap.Ref",
         ]
     );
 }

@@ -1,5 +1,5 @@
 -- 容量 0 の channel は待ち合わせである。待つ受け手がいなければ `try_send` は `Full` を返し、`send` は受け手が来るまで
--- 待ってから `Sent` を返す (docs/spec/stdlib.md の「`Std.Chan`」)。
+-- 待ってから `Sent` を返す (docs/spec/stdlib.md の「`std.Chan`」)。
 import Async (Async)
 import Async
 import Chan

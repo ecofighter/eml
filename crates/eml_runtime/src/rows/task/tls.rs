@@ -1,6 +1,6 @@
-//! `Std.Tls`の行のうち、プールの仕事の3つの行 (docs/spec/native.mdの「タスク」、
+//! `std.Tls`の行のうち、プールの仕事の3つの行 (docs/spec/native.mdの「タスク」、
 //! docs/spec/scheduler.mdの「プールの仕事」)。仕事は入力をすべて値で持ち、結果を値で返すので、プールの
-//! スレッドはヒープに触れない。接続が信頼する根は、runのdriverの種類から選ぶ。ほかの`Std.Tls`の行は普通のexternの行で
+//! スレッドはヒープに触れない。接続が信頼する根は、runのdriverの種類から選ぶ。ほかの`std.Tls`の行は普通のexternの行で
 //! ある。
 #![allow(unsafe_code)]
 
@@ -16,7 +16,7 @@ use eml_sched::error::RunFault;
 use super::stream::caller;
 use super::{Aside, TaskCx, io_kind};
 
-/// `Std.Tls`の仕事の出どころ。取り出しの行の判別子である。
+/// `std.Tls`の仕事の出どころ。取り出しの行の判別子である。
 const TLS_JOB: JobSource = JobSource::Std(Extern::TlsTakeConn as u32);
 
 /// 2つの受け付けの行の仕事が返す値。`Err`を返すのは`submit_client`の仕事だけで、接続の設定の誤りである。
@@ -83,7 +83,7 @@ rows! {
 
     /// サーバーの名前`host`と、信頼するCAのPEM`pem`で、クライアントの接続を作る仕事を出し、tokenを返す。2つの文字列は
     /// 借りるので、写して手放さない。仕事はプールのスレッドで走るので、根はここでrunのdriverの種類から選ぶ
-    /// (docs/spec/stdlib.mdの「`Std.Tls`」)。
+    /// (docs/spec/stdlib.mdの「`std.Tls`」)。
     [spends] fn TlsSubmitClient(cx, host: obj, pem: obj) -> int {
         // SAFETY: C2: 2つの語は生成したコードが貸す文字列で、写す間生きている
         let (host, pem) = unsafe {
@@ -100,7 +100,7 @@ rows! {
     /// 借りたバイト列`bytes`を接続`conn`に押し込む仕事を出し、tokenを返す。`conn`は消費するので、中身を取り出して箱を
     /// 手放してから出す。記録はヒープの語を持たない。バイト列は借りるので、手放さずに写す。
     [spends] fn TlsSubmitPush(cx, bytes: obj, conn: obj) -> int {
-        // SAFETY: C2: `conn`は生成したコードが渡す`Std.Tls.Conn`のただ1つの参照で、`bytes`は生成したコードが貸す
+        // SAFETY: C2: `conn`は生成したコードが渡す`std.Tls.Conn`のただ1つの参照で、`bytes`は生成したコードが貸す
         // `Bytes`である。中身を取り出した箱は、この参照を手放して落とす
         let (c, b) = unsafe {
             let c = cx.ctx.heap().foreign_take::<TlsConn>(conn).map_err(RunFault::from)?;
@@ -111,7 +111,7 @@ rows! {
         unsafe { submit(cx, move || Ok(tls::push_conn(c, b))) }
     }
 
-    /// `token`のプールの仕事の記録を消費し、起こし`wake`で結果を分ける。作った接続は新しい`Std.Tls.Conn`にして返す。
+    /// `token`のプールの仕事の記録を消費し、起こし`wake`で結果を分ける。作った接続は新しい`std.Tls.Conn`にして返す。
     /// 取り消されたタスクは、値を受ける束縛がないので、ここで値を落として取り消しの失敗を起こす。
     [spends] fn TlsTakeConn(cx, token: int, wake: enum) -> obj {
         let worker = caller(cx);

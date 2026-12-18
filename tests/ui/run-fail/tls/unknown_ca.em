@@ -1,5 +1,5 @@
 -- 渡したCAがテストのdriverの証明書に署名していなければ、handshakeは証明書の拒否で失敗する。
--- 文言にrustlsとOSの詳細は付かない (docs/spec/stdlib.mdの「`Std.Tls`」)
+-- 文言にrustlsとOSの詳細は付かない (docs/spec/stdlib.mdの「`std.Tls`」)
 import Async
 import Fs
 import Net

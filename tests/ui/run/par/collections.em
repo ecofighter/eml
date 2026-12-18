@@ -1,5 +1,5 @@
 -- 集まりの関数は、粒度1024を下回る長さ、ちょうどの長さ、上回る長さで、また可変と箱なしの形でも、
--- 逐次の対応する関数と同じ配列を返す (docs/spec/stdlib.mdの「`Std.Par`」)。
+-- 逐次の対応する関数と同じ配列を返す (docs/spec/stdlib.mdの「`std.Par`」)。
 import Std.Array
 import Std.Float
 import Std.List

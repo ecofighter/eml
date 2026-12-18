@@ -12,7 +12,7 @@
 - エントリのモジュールの名前は、ファイル名によらず `Main` である。エントリのモジュールは、どの名前でも import できない
 - `Prelude`、`Main`、`Std` は予約したモジュール名である。根に `Prelude.em`、`Main.em`、`Std.em` があっても import できない
 - 2つのPrelude、`core.Prelude` (`Bool`、`List`、`Option`、`Result`、`Either`など) と`std.Prelude` (`IO`、`println`など) を暗黙に取り込む (下の「Prelude」)
-- エントリポイントは、エントリのモジュールの`main`とする。型は`Unit -> <…> Unit`で、rowのラベルは`IO`と`Panic`と、プログラムが`Std.Async`を読み込んでいれば`Async`だけ (順は問わず、どれも省ける。`Async`は高々1回書ける) で、row変数の末尾を持たない。`Unit -> Unit`、`Unit -> <IO> Unit`、`Unit -> <Panic> Unit`、`Unit -> <IO, Panic> Unit`と、`Std.Async`を読み込んでいれば`Unit -> <IO, Panic, Async> Unit`などのどれでもよい。ほかの型はE2004にする。rowに`Async`を持つ`main`は、runの根のタスクとして動く ([標準ライブラリ](stdlib.md)の「`Std.Async`」)。終了コードは標準ライブラリの`exit`で扱う ([標準ライブラリ](stdlib.md)の「`exit`」)
+- エントリポイントは、エントリのモジュールの`main`とする。型は`Unit -> <…> Unit`で、rowのラベルは`IO`と`Panic`と、プログラムが`std.Async`を読み込んでいれば`Async`だけ (順は問わず、どれも省ける。`Async`は高々1回書ける) で、row変数の末尾を持たない。`Unit -> Unit`、`Unit -> <IO> Unit`、`Unit -> <Panic> Unit`、`Unit -> <IO, Panic> Unit`と、`std.Async`を読み込んでいれば`Unit -> <IO, Panic, Async> Unit`などのどれでもよい。ほかの型はE2004にする。rowに`Async`を持つ`main`は、runの根のタスクとして動く ([標準ライブラリ](stdlib.md)の「`std.Async`」)。終了コードは標準ライブラリの`exit`で扱う ([標準ライブラリ](stdlib.md)の「`exit`」)
 - 公開するものには `pub` を付ける ([宣言](declarations.md) の「`pub`」と、下の「公開の範囲」)
 
 ```
@@ -48,7 +48,7 @@ app/
 
 importのグラフは、読み込んだモジュールごとに1つの節点を持ち、モジュールから、そのimportが名指すモジュールへ辺を持つ。モジュールを名指さないimport (E1026、E1030) と、自分へのimport (E1063) は辺でない。Preludeの暗黙の取り込みは、誰も書かないのでグラフの外にある。どのモジュールもPreludeをimportできない (E1030) ので、PreludeはどのモジュールともSCCを共有しない。
 
-モジュールのディレクトリは、名前から最後のセグメントを除いたものである。`Types.Infer`はディレクトリ`Types`に、`Std.Fs`は`Std`にある。セグメントが1つの名前 (`Lexer`) はトップレベルにあり、トップレベルもほかと同じディレクトリである。利用者のモジュールはすべて1つの根から来る (「モジュール」) ので、名前のディレクトリはファイルのディレクトリでもある。`Types`のモジュールは`<根>/Types/`のファイルである。
+モジュールのディレクトリは、名前から最後のセグメントを除いたものである。`Types.Infer`はディレクトリ`Types`に、`std.Fs`は`std`にある。セグメントが1つの名前 (`Lexer`) はトップレベルにあり、トップレベルもほかと同じディレクトリである。利用者のモジュールはすべて1つの根から来る (「モジュール」) ので、名前のディレクトリはファイルのディレクトリでもある。`Types`のモジュールは`<根>/Types/`のファイルである。
 
 - 各SCCのモジュールは、1つのディレクトリにある。同じディレクトリのモジュールは、どんな形の循環でもimportし合える
 - 2つ以上のディレクトリにまたがるSCCはE1027で、SCCごとに1回報告する
@@ -91,16 +91,16 @@ app/
   2. リテラルを持つ型の宣言と、その`Eq`、`Ord`、`Show`のinstance。コマンドリテラルの`Cmd`と、その欄の型`StderrMode`もここに入る
   3. 標準の演算子とそのfixity ([宣言](declarations.md)の「fixity」)、そのクラス (`Num`、`Div`、`Bits`) と、リテラルを持つ型へのそのinstance
   4. どのプログラムでも要る入出力と制御 (Preludeの`pub`の関数) と、その型に出る型 (`Result`、`IOError`とその欄の`IOErrorKind`)
-  5. どのプログラムでも使う汎用の型 (`Option`、`Either`) と、標準ライブラリのいくつものモジュールがシグネチャで共有する型 (`Bytes`、`Array`、`MutArray`、`UnboxedArray`、`MutUnboxedArray`)、およびその instance。型を `Std.Bytes` のような自分のモジュールに置くと、その型を返すほかのモジュールの関数 (`Stdin.read_all_bytes`) を呼ぶだけのモジュールも、型の名前を書くたびにそのモジュールを import することになるためである
+  5. どのプログラムでも使う汎用の型 (`Option`、`Either`) と、標準ライブラリのいくつものモジュールがシグネチャで共有する型 (`Bytes`、`Array`、`MutArray`、`UnboxedArray`、`MutUnboxedArray`)、およびその instance。型を `std.Bytes` のような自分のモジュールに置くと、その型を返すほかのモジュールの関数 (`Stdin.read_all_bytes`) を呼ぶだけのモジュールも、型の名前を書くたびにそのモジュールを import することになるためである
 - 2つのPreludeへの分け方は、[標準ライブラリ](stdlib.md)の「`core`の境界」で決まる。`IO`を起こすか処理を起動する項目と、その型に出る型 (`IOError`、`IOErrorKind`、`Cmd`とその欄のモードの型) は`std.Prelude`に置き、残りは`core.Prelude`に置く。externのエフェクトの操作は宣言したモジュールの中でだけ見えるので、`try_io`は`IO`と、`try_panic`は`Panic`と同じPreludeに置く
-- 型 `T` を扱う関数の集まりは `Std.T` に置く。lang item の脱糖が呼ぶ補助の関数は `pub` にしない。lang item は `pub` によらずに引くので、`pub` でない Prelude の item は利用者から見えないまま脱糖に使える
+- 型 `T` を扱う関数の集まりは `std.T` に置く。lang item の脱糖が呼ぶ補助の関数は `pub` にしない。lang item は `pub` によらずに引くので、`pub` でない Prelude の item は利用者から見えないまま脱糖に使える
 
 ## 標準ライブラリ
 
 標準ライブラリは、リポジトリの2つのツリー`core/`と`std/`のモジュールで、処理系のバイナリに埋め込まれている。`core/`は`Prelude.em`だけからなり、`std/`は`Prelude.em`、`FileIn.em`、`FileOut.em`、`Fs.em`、`List.em`、`String.em`、`Env.em`、`Stdin.em`、`Stdout.em`、`Stderr.em`、`Proc.em`、`Yield.em`、`Fail.em`、`State.em`、`Iter.em`、`Float.em`、`Char.em`、`Byte.em`、`Bytes.em`、`Array.em`、`MutArray.em`、`UnboxedArray.em`、`MutUnboxedArray.em`、`Map.em`、`Set.em`、`Par.em`、`Async.em`、`Chan.em`、`Atomic.em`、`Heap.em`、`Net.em`、`Stream.em`、`Exec.em`、`Signal.em`、`Tls.em`、`Http.em`、`Gui.em`、`Test.em`からなる。各モジュールの関数は[標準ライブラリ](stdlib.md)にある。標準ライブラリのモジュールだけが`extern`を書ける ([宣言](declarations.md)の「`extern`」)。
 
-- `std/`のPreludeでないモジュールの正式な名前は、予約した根`Std`の下に置く (`Std.Fs`)
-- 2つのPreludeの正式な名前は、ツリーの名前を前に付けた`core.Prelude`と`std.Prelude`である。診断に出すパスは`<core>/Prelude.em`、`<std>/Prelude.em`、`<std>/Fs.em`のように書き、手元の相対パスと区別する
+- 標準ライブラリのモジュールの正式な名前は、ツリーの名前を前に付けたものである。2つのPreludeは`core.Prelude`と`std.Prelude`で、`std/Fs.em`は`std.Fs`である。IR、instanceとexternの名前、実行系の行の名前、表示、診断のどの層でも、この名前を使う。診断に出すパスは`<core>/Prelude.em`、`<std>/Prelude.em`、`<std>/Fs.em`のように書き、手元の相対パスと区別する
+- importのパスは、`std/`のPrelude以外のモジュールを予約した根`Std`の下で名指せる (`import Std.Fs`)。根`Std`はモジュールの名前に現れない
 - 2つのPreludeはいつも読み込み、それを暗黙に取り込むモジュールから使える (上の「Prelude」)。ほかの標準ライブラリのモジュール`X`は、`X`をimportしたモジュールからだけ修飾子として使える (`import X`、`import Std.X`、`import Std.X as A`、`import X (…)`)。importしないモジュールでは、`X.f`も`Std.X.f`もE1031である (下の「名前の解決」)。修飾子の指す先がimportだけで決まるようにするためである。REPLも同じ規則である (下の「REPLのセッション」)
 - ほかの標準ライブラリのモジュール `X` は、次のどれかのときだけ読み込む。すべてを毎回読み込むと、標準ライブラリを足すたびに、すべての実行と REPL の入力の検査が遅くなるためである
   - 読み込んだモジュールが `X` を import する (`import String`、`import Std.String as S`)
@@ -113,11 +113,11 @@ app/
 - ユーザーの `Fs.em` を `import Fs` で読むと、修飾子 `Fs` はユーザーのモジュールを指し、標準ライブラリの `Fs` は隠れる。`Fs.read_text` のように修飾して引いた名前がユーザーの `Fs` になく、標準ライブラリの `Fs` が `pub` で定義していれば、E1001 か E1002 に「`import Std.Fs as F` で標準ライブラリに届く」という help を付ける
 - `as Std` の別名は書ける。`Std` は暗黙の修飾子ではないので、ほかのモジュールと合流しない
 - 標準ライブラリのモジュールもPreludeを暗黙に取り込む (上の「Prelude」)。そのため、`import Prelude`などの予約したモジュールの規則 (E1030) は標準ライブラリのimportにもかける。エントリのファイルを指すimportの検査だけは、標準ライブラリのimportがユーザーの根を探さないので、かけない
-- 標準ライブラリのモジュールどうしは、`import`で明示して使う。`import Fs`と`import Std.Fs`のどちらで書いてもよい。`std/`のモジュールのimportは`std/`だけを、`core/`のモジュールのimportは`core/`だけを探し、ユーザーの根は読まない。「import の循環」の規則は標準ライブラリのモジュールにもかかる。`Std.X`はディレクトリ`Std`にある
+- 標準ライブラリのモジュールどうしは、`import`で明示して使う。`import Fs`と`import Std.Fs`のどちらで書いてもよい。`std/`のモジュールのimportは`std/`だけを、`core/`のモジュールのimportは`core/`だけを探し、ユーザーの根は読まない。「import の循環」の規則は標準ライブラリのモジュールにもかかる
 - 標準ライブラリのモジュールの`pub`でないitem (`core.Prelude`の`show_rest`など) は、ユーザーからは定義がないものとして扱う。`Prelude.show_rest`はE1029ではなくE1001である
 - externのエフェクトの操作 (`std.Prelude`の`io_failed`) は、`pub`のエフェクトでも、宣言したモジュールの外から見えない。修飾しても修飾しなくてもE1001である。handlerの節の先頭に書いても同じである
-- ユーザーのモジュールが `FileIn` を定義していて標準ライブラリの `FileIn` と重なるときだけ、型の表示は標準ライブラリのものを `Std.FileIn.FileIn` と書く。ほかは `FileIn` と短く書く。重なりは、読み込んだモジュールの型だけで決まる。そのため、利用者の `data FileIn` は、標準ライブラリの `FileIn` を読み込んだプログラムでだけ `Main.FileIn` と書く。標準ライブラリの `pub` でない item は、利用者が書けないので重なりに数えず、ほかの定義元と同じ名前ならその item だけを修飾する
-- モジュールと同じ名前の型を持つ標準ライブラリのモジュールがある (`Std.Stdin` の `Stdin`)。修飾子 `Stdin` はモジュールを指すので、型は `Stdin.Stdin` と書く。型の表示は、上の規則のとおり重ならなければ `Stdin` と短く書く
+- ユーザーのモジュールが `FileIn` を定義していて標準ライブラリの `FileIn` と重なるときだけ、型の表示は標準ライブラリのものを `std.FileIn.FileIn` と書く。ほかは `FileIn` と短く書く。重なりは、読み込んだモジュールの型だけで決まる。そのため、利用者の `data FileIn` は、標準ライブラリの `FileIn` を読み込んだプログラムでだけ `Main.FileIn` と書く。標準ライブラリの `pub` でない item は、利用者が書けないので重なりに数えず、ほかの定義元と同じ名前ならその item だけを修飾する
+- モジュールと同じ名前の型を持つ標準ライブラリのモジュールがある (`std.Stdin` の `Stdin`)。修飾子 `Stdin` はモジュールを指すので、型は `Stdin.Stdin` と書く。型の表示は、上の規則のとおり重ならなければ `Stdin` と短く書く
 
 ## 名前の解決
 
@@ -134,7 +134,7 @@ app/
   2. そのモジュールの import が修飾子 `Q` を作るなら、その import のモジュールだけを引く。標準ライブラリには進まない
   3. どちらでもなければ E1031 にする。import していないモジュールは、ユーザーのものも標準ライブラリのものも修飾子にならない。help と fix は次の場合に分ける
      - 修飾子のモジュールを別名で import していれば、使える修飾子を help で示す (``the import of `Std.String` gives the qualifier `S`; write `S.length` ``)
-     - 修飾子が標準ライブラリのモジュールの短い名前 (`String`) なら、``add `import String` to use the standard module `Std.String` `` の help を付ける。fix は、そのファイルか入力の最初の item の直前に `import String` の行を挿入する。shebang と先頭の注釈は item でないので、挿入はその後ろになる
+     - 修飾子が標準ライブラリのモジュールの短い名前 (`String`) なら、``add `import String` to use the standard module `std.String` `` の help を付ける。fix は、そのファイルか入力の最初の item の直前に `import String` の行を挿入する。shebang と先頭の注釈は item でないので、挿入はその後ろになる
      - 修飾子が標準ライブラリのモジュールの正式な名前 (`Std.String`) なら、``a qualifier is one segment; add `import Std.String` and write `String.length` `` の help を付ける。fix は、上と同じ位置に `import Std.String` の行を挿入し、修飾子 `Std.String` を `String` に置き換える
      - REPL の式、`let`、`:type` の入力は import を書けないので、fix を付けず、先に入力する import を help で示す (``enter `import String` as an input first``。`Std.String` なら ``enter `import Std.String` as an input first, then write `String.length` ``)
      - 同じ修飾子の E1031 がいくつあっても、診断ごとに同じ fix を付ける。名前解決の段はファイルを見ないので、ユーザーの根に `String.em` があるかは調べない
@@ -209,16 +209,16 @@ REPL (`eml_cli::Repl`) では、セッションを1つのモジュールとみ�
 - 誤りがどのファイルにあっても、入力を受け付けない。警告 (E4004、E4005) は、その入力で初めて読んだファイル (パスで見分ける) のものだけを返す。セッション全体を入力ごとに検査し直すので、前の入力の警告が毎回出るのを防ぐためである
 - 前端の検査に誤りのない入力は、loweringの後、実行系にコードを追記する前に止める語を読み、割り込みが立っていれば入力の種類によらず受け付けない (`Outcome::Interrupted`)。セッションは変わらない ([REPL の端末](repl.md)の「割り込み」)
 - `:type` の問い合わせは、受け付けた入力の後に、次の入力の番号を持つセッションのモジュールとして読む。入力の関数は `InputKind::Query` で、検査だけをし、lowering も実行もせず、受け付けない ([型と Kind](types.md) の「REPL の入力」)
-- `Std.Chan.Chan a` の値は束縛に残せるが、前の入力の channel は閉じて空の channel として振る舞う。後の入力の channel とは generation で見分ける ([タスク](tasks.md) の「セルと登録表」)
-- `Std.Atomic.Counter`は入力をまたいで使える。表はプロセスに1つだからである ([スケジューラ](scheduler.md)の「`Std.Atomic`の数の表」)
-- rowに`Async`を持つ入力 (プログラムが`Std.Async`を読み込んだときだけ起きる) は、`Async`を持つ`main`と同じく、自分のrunの根のタスクとして動く。runは根のタスクとその中で始めたすべてのタスクが終わってから終わるので、入力より長く生きるタスクはない。根の捕まえられなかった失敗には`input$N`という名前を付ける ([型と Kind](types.md)の「REPL の入力」、[標準ライブラリ](stdlib.md)の「`Std.Async`」)
+- `std.Chan.Chan a` の値は束縛に残せるが、前の入力の channel は閉じて空の channel として振る舞う。後の入力の channel とは generation で見分ける ([タスク](tasks.md) の「セルと登録表」)
+- `std.Atomic.Counter`は入力をまたいで使える。表はプロセスに1つだからである ([スケジューラ](scheduler.md)の「`std.Atomic`の数の表」)
+- rowに`Async`を持つ入力 (プログラムが`std.Async`を読み込んだときだけ起きる) は、`Async`を持つ`main`と同じく、自分のrunの根のタスクとして動く。runは根のタスクとその中で始めたすべてのタスクが終わってから終わるので、入力より長く生きるタスクはない。根の捕まえられなかった失敗には`input$N`という名前を付ける ([型と Kind](types.md)の「REPL の入力」、[標準ライブラリ](stdlib.md)の「`std.Async`」)
 
 ## 公開の範囲
 
 - `pub` を付けた item の型に、同じモジュールの `pub` でない型かエフェクトが現れたら E1032 にする。対象は、`pub` のシグネチャ、`pub data` のコンストラクタのフィールド、`pub effect` の操作のシグネチャ、`pub class` の上位クラスとメソッドのシグネチャである。row の中のエフェクトも含む。`pub` のシグネチャの制約に書いた `pub` でないクラスも E1032 にする
 - `pub abstract data` の型のコンストラクタと、そのコンストラクタのフィールドは、宣言したモジュールの外から見えない。外のモジュールでは、修飾した名前 (`Lib.Handle`) で作る式とパターンに書くと E1058 になる。import の並びの `T(..)` は型だけを取り込み、`(..)` の位置に E1058 を出す (help で `T` と書くよう示す)。隠した部品は修飾なしの名前としてはスコープに入らないので、修飾なしで書くと、ほかの見つからない名前と同じく E1001 である。ただし、誤った `T(..)` の後の修飾なしの使いは、`(..)` で報告済みなので診断を重ねない。型の名前そのものは `pub` の型と同じに扱い、その後の型の名前の使いに誤りは重ねない。射影 `e.f` と更新 `{ e | f = v }` は、`e` の型が外のモジュールの抽象型なら、フィールドの名前によらず型検査で E2021 になる (式ごとに1つ。宣言したフィールドの名前は示さない)
 - `pub abstract effect` の操作も同じで、外のモジュールの perform と handler の節に修飾して書くと E1058 になり、import の並びの `E(..)` はエフェクトだけを取り込んで E1058 を出す。import の並びに操作の名前 (`import Lib (ping)`) を書いたときも、その位置に E1058 を出す。宣言したモジュールが標準ライブラリでも同じである。extern のエフェクトの操作 (Prelude の `io_failed`) は「定義がない」扱い (E1001) である (上の「標準ライブラリ」)
-- 標準ライブラリの抽象型と抽象エフェクト (`Std.Map.Map`、`Std.Set.Set`、`Std.Iter.Iter`、`Std.Async.Async`) も同じである。隠した部品は、`pub` でない item のように「定義がない」とは扱わない。修飾して書いた位置、import の並びの `T(..)` と `E(..)`、並びに書いた操作の名前は E1058 になる。診断には定義したモジュールの正式な名前を書く (`Std.Map`)
+- 標準ライブラリの抽象型と抽象エフェクト (`std.Map.Map`、`std.Set.Set`、`std.Iter.Iter`、`std.Async.Async`) も同じである。隠した部品は、`pub` でない item のように「定義がない」とは扱わない。修飾して書いた位置、import の並びの `T(..)` と `E(..)`、並びに書いた操作の名前は E1058 になる。診断には定義したモジュールの正式な名前を書く (`std.Map`)
 - `pub abstract data` のコンストラクタのフィールドには、E1032 を当てない。フィールドは外から見えないので、`pub` でない型が現れても裏口にならない
 - 同じモジュールかの判定は、セッションの入力どうしを同じモジュールとみなす (上の「REPL のセッション」)
 - 理由は2つある。1つは、抽象型は `pub abstract data` で明示して作るものであり、非公開の型を返す公開の関数という裏口を残さないためである。もう1つは、非公開のエフェクトを row に持つ公開の関数を、import する側が handle できないためである。その関数を呼ぶと、名前も書けないエフェクトが残る

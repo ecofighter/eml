@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::common::{collect_within, run_all};
 
 /// 通ったテストのファイルが標準出力に書く最後の行`^test result: ok\. [0-9]+ passed; 0 failed$`の、数の前と後。
-/// 約束を定めるのはdocs/spec/stdlib.mdの「`Std.Test`」だけで、約束を変えるときはこの走らせ手も同じコミットで直す。
+/// 約束を定めるのはdocs/spec/stdlib.mdの「`std.Test`」だけで、約束を変えるときはこの走らせ手も同じコミットで直す。
 const PASSED: (&str, &str) = ("test result: ok. ", " passed; 0 failed");
 
 fn passed(line: &str) -> bool {
@@ -35,7 +35,7 @@ fn allowed(name: &str) -> bool {
         || name.starts_with(|c: char| c.is_ascii_uppercase())
 }
 
-/// テストのファイルを検査モードで流し、どれもdocs/spec/stdlib.mdの「`Std.Test`」の通る条件を満たすことを確かめる。
+/// テストのファイルを検査モードで流し、どれもdocs/spec/stdlib.mdの「`std.Test`」の通る条件を満たすことを確かめる。
 /// 検査モードにするのは、通ったファイルのrunが普通に終わり、不変条件と漏れの検査がかかるためである。workerを2つに
 /// するのは、`par`の子をほかのworkerが実際に取れるようにするためである。出力はスケジュールによらない。
 #[test]

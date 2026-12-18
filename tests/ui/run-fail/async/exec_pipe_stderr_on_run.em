@@ -1,6 +1,6 @@
 -- 標準エラーの pipe は `Exec.spawn` の最後の段だけが使える。最後でない段の `pipe_stderr` と、`Exec.run` の
 -- `pipe_stderr` は、子を起動せずに起動の誤り (`Other`) にする。誤りは `Proc.launch_args` が起こすので、仮想の時計の
--- driver の断りより先に出る (docs/spec/stdlib.md の「`Std.Exec`」)
+-- driver の断りより先に出る (docs/spec/stdlib.md の「`std.Exec`」)
 import Async (Async)
 import Async
 import Exec

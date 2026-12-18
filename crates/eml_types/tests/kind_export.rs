@@ -160,17 +160,17 @@ fn std_public_functions_keep_their_schemes() {
     );
     assert!(checked.diagnostics.is_empty());
     let public = [
-        ("Std.List", "length"),
-        ("Std.List", "map"),
-        ("Std.List", "filter"),
-        ("Std.List", "filter_map"),
-        ("Std.String", "split"),
-        ("Std.String", "lines"),
-        ("Std.String", "join"),
-        ("Std.String", "trim"),
-        ("Std.String", "to_int"),
-        ("Std.String", "starts_with"),
-        ("Std.String", "ends_with"),
+        ("std.List", "length"),
+        ("std.List", "map"),
+        ("std.List", "filter"),
+        ("std.List", "filter_map"),
+        ("std.String", "split"),
+        ("std.String", "lines"),
+        ("std.String", "join"),
+        ("std.String", "trim"),
+        ("std.String", "to_int"),
+        ("std.String", "starts_with"),
+        ("std.String", "ends_with"),
     ];
     let program = &checked.program;
     let mut shown = String::new();
@@ -188,17 +188,17 @@ fn std_public_functions_keep_their_schemes() {
         ));
     }
     insta::assert_snapshot!(shown, @"
-    Std.List.length : List a -> <Panic> Int
-    Std.List.map : (a -> <e> b) -> poly3 List a -> <e> List b
-    Std.List.filter : (a -> <e> Bool) -> poly2 List a -> <e> List a
-    Std.List.filter_map : (a -> <e> Option b) -> poly3 List a -> <e> List b
-    Std.String.starts_with : String -> poly0 String -> <Panic> Bool
-    Std.String.ends_with : String -> poly0 String -> <Panic> Bool
-    Std.String.split : String -> poly0 String -> <Panic> List String
-    Std.String.lines : String -> <Panic> List String
-    Std.String.join : String -> poly0 List String -> String
-    Std.String.trim : String -> <Panic> String
-    Std.String.to_int : String -> <Panic> Option Int
+    std.List.length : List a -> <Panic> Int
+    std.List.map : (a -> <e> b) -> poly3 List a -> <e> List b
+    std.List.filter : (a -> <e> Bool) -> poly2 List a -> <e> List a
+    std.List.filter_map : (a -> <e> Option b) -> poly3 List a -> <e> List b
+    std.String.starts_with : String -> poly0 String -> <Panic> Bool
+    std.String.ends_with : String -> poly0 String -> <Panic> Bool
+    std.String.split : String -> poly0 String -> <Panic> List String
+    std.String.lines : String -> <Panic> List String
+    std.String.join : String -> poly0 List String -> String
+    std.String.trim : String -> <Panic> String
+    std.String.to_int : String -> <Panic> Option Int
     ");
 }
 

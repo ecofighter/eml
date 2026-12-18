@@ -1,4 +1,4 @@
--- aot::link: `Std.Tls`を使うので、`tls`の変種と組む。テストは組むだけで、動かさない
+-- aot::link: `std.Tls`を使うので、`tls`の変種と組む。テストは組むだけで、動かさない
 import Async (Async)
 import Tls
 

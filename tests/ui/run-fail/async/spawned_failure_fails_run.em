@@ -1,4 +1,4 @@
--- 待たない子のIOの失敗はスコープで起こし直り、本体の値は捨てる (docs/spec/stdlib.mdの「`Std.Async`」)。
+-- 待たない子のIOの失敗はスコープで起こし直り、本体の値は捨てる (docs/spec/stdlib.mdの「`std.Async`」)。
 import Async (Async)
 import FileIn
 

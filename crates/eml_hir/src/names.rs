@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::program::{ClassId, ConstructorId, EffectId, TypeDefId};
 
 /// ID から表示名を引く表。2つ以上のモジュールが定義する名前だけを、`core.Prelude.Bool` のようにモジュール名で修飾する。
-/// 標準ライブラリのモジュールの名前は正式な名前 (`Std.FileIn`) なので、短い名前の修飾子とは違う `Std.FileIn.FileIn` になる。
+/// 標準ライブラリのモジュールの名前は正式な名前 (`std.FileIn`) なので、短い名前の修飾子とは違う `std.FileIn.FileIn` になる。
 /// ユーザーのモジュールの `FileIn` と見分けるため。
 ///
 /// REPL のセッションは1つの定義元と数え、セッションの item は修飾しない。定義し直された item の古いバージョンには、定義した

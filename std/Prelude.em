@@ -75,7 +75,7 @@ pub data StderrMode =
   | PipeStderr
   deriving (Eq, Show)
 
--- コマンドリテラルの値。コマンドリテラルと`Std.Proc`の関数で組む (docs/spec/expressions.mdの「コマンドリテラル」)
+-- コマンドリテラルの値。コマンドリテラルと`std.Proc`の関数で組む (docs/spec/expressions.mdの「コマンドリテラル」)
 pub data Cmd =
   | Cmd { program : String, args : List String, cwd : Option String, env : List (String, String), stdin : StdinMode,
           stdout : StdoutMode, stderr : StderrMode }

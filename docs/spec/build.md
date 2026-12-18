@@ -41,12 +41,12 @@ eml build [--profile console|gui] [-o|--output PATH] [--link KEY=VALUE]... [--li
 アプリのプロファイルは`console`と`gui`の2つで、既定は`console`である。プロファイルと、プログラムが読み込むモジュールから、リンクする実行系のライブラリの変種が1つに決まる。変種は`base`、`tls`、`gui`、`tls+gui`の4つで、それぞれが持つものは[ネイティブの実行系](native.md)の「実行系のライブラリ」にある。
 
 - プロファイルが`gui`なら`gui`を含む変種に、`console`なら含まない変種にする
-- プログラムが`Std.Tls`を読み込めば、`tls`を含む変種にする。読み込むモジュールは、importでたどれるものだけである。`Std.Http`は`Std.Tls`を読むので、`Std.Http`だけをimportするプログラムも`tls`を含む変種になる
-- `Std.Gui`を読み込むプログラムを`console`で組もうとすると、``error: `Std.Gui` needs the gui profile (eml build --profile gui)``で止まる
+- プログラムが`std.Tls`を読み込めば、`tls`を含む変種にする。読み込むモジュールは、importでたどれるものだけである。`std.Http`は`std.Tls`を読むので、`std.Http`だけをimportするプログラムも`tls`を含む変種になる
+- `std.Gui`を読み込むプログラムを`console`で組もうとすると、``error: `std.Gui` needs the gui profile (eml build --profile gui)``で止まる
 
-`gui`の軸をプロファイルで決めるのは、Windowsのsubsystemや後のバンドルが、プログラムの事実でなく作者の選択だからである。`tls`の軸をモジュールのグラフで決めるのは、`Std.Tls`のないプログラムはTLSのコードを動かさず、外して変わるのは大きさとライセンスだけだからである。
+`gui`の軸をプロファイルで決めるのは、Windowsのsubsystemや後のバンドルが、プログラムの事実でなく作者の選択だからである。`tls`の軸をモジュールのグラフで決めるのは、`std.Tls`のないプログラムはTLSのコードを動かさず、外して変わるのは大きさとライセンスだけだからである。
 
-`console`での`Std.Gui`の誤りは、`eml build`がリンクの前に報告するモジュールの依存の事実である。`--link`の失敗と同じく終了コード2の機械の事実の誤りで、ソースの診断ではない。プログラムは妥当なemlで、`eml run`は動かすからである。`Std.Gui`を`console`で許してGUIの実行系をつなぐ形は、プロファイルが`gui`の軸を決めなくなるので採らない。`console`で組めて実行のときに失敗する形は、動かないビルドを成功させるので採らない。
+`console`での`std.Gui`の誤りは、`eml build`がリンクの前に報告するモジュールの依存の事実である。`--link`の失敗と同じく終了コード2の機械の事実の誤りで、ソースの診断ではない。プログラムは妥当なemlで、`eml run`は動かすからである。`std.Gui`を`console`で許してGUIの実行系をつなぐ形は、プロファイルが`gui`の軸を決めなくなるので採らない。`console`で組めて実行のときに失敗する形は、動かないビルドを成功させるので採らない。
 
 TLSとtoolkitのコードは、リンカが使わないコードを落とすことに頼らず、変種の選び方で入れない。`tls`のライブラリをリンクすると、aws-lcのコンストラクタがどのELFのアプリにも残るからである。
 
@@ -54,7 +54,7 @@ TLSとtoolkitのコードは、リンカが使わないコードを落とすこ�
 
 プロファイルがリンクの引数を変えるのは、Windowsだけである (次の節)。
 
-`gui`のプロファイルで組んだWindowsのアプリはコンソールを持たない。そこでは、`Std.Stdout`と`Std.Stderr`への書き込みは捨て、`Std.Stdin`の読みは入力の終わりを見る。IOの失敗にはしない。プロファイルはリンクの形に名前を付けるだけで、プログラムの意味を変えないからである。エクスプローラーから始めたGUIのアプリには書き込む先がなく、それを失敗にすると、`eml run`で動くプログラムが組み方だけのために止まる。
+`gui`のプロファイルで組んだWindowsのアプリはコンソールを持たない。そこでは、`std.Stdout`と`std.Stderr`への書き込みは捨て、`std.Stdin`の読みは入力の終わりを見る。IOの失敗にはしない。プロファイルはリンクの形に名前を付けるだけで、プログラムの意味を変えないからである。エクスプローラーから始めたGUIのアプリには書き込む先がなく、それを失敗にすると、`eml run`で動くプログラムが組み方だけのために止まる。
 
 ## リンクの引数
 
@@ -183,7 +183,7 @@ emlはリンカを同梱しない。リンカはシェルを通さずに、引�
 |---|---|
 | 出力か通知のパスが、読んだソースのファイル | ``error: the output `{path}` would overwrite the source file (pass -o)`` |
 | 出力か通知のパスが、実行系のディレクトリか、その`-prof`の付いた隣の中 | ``error: the output `{path}` would overwrite the runtime library at `{dir}` (pass -o)``。`{dir}`は当たったほうのディレクトリである |
-| `console`で`Std.Gui`を読み込む | ``error: `Std.Gui` needs the gui profile (eml build --profile gui)`` |
+| `console`で`std.Gui`を読み込む | ``error: `std.Gui` needs the gui profile (eml build --profile gui)`` |
 | コンパイラの対象が組める対象でない | `error: eml build is not supported on this machine` |
 | 実行系のライブラリがない、合わない、manifestの形が違う、読めない | 「実行系のディレクトリ」と「manifest」に挙げた行 |
 | `--link`のKEYがどの`link`の項目にも合わない | `link error: --link names no library "{key}"` |

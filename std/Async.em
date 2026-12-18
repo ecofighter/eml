@@ -1,4 +1,4 @@
--- 1つの worker の上でタスクを動かす (docs/spec/stdlib.md の「`Std.Async`」)。`Async` の生の操作、ランタイムが名前で
+-- 1つの worker の上でタスクを動かす (docs/spec/stdlib.md の「`std.Async`」)。`Async` の生の操作、ランタイムが名前で
 -- 呼ぶエントリ、extern はランタイムとの ABI なので、形を変えるときはランタイムも合わせて変える
 
 -- ランタイムが待たせたタスクを再開するときに渡す値。ランタイムは宣言の順のタグ (`Woke` = 0、`Cancelled` = 1) で作る
@@ -17,15 +17,15 @@ pub abstract effect Async where
   await_time : Int -> Wake
   -- スコープに属するタスクがなくなるまで待つ。スコープは閉じない
   await_drain : Scope -> Wake
-  -- channel に枠が空くか、閉じるまで待つ (docs/spec/stdlib.md の「`Std.Chan`」)
+  -- channel に枠が空くか、閉じるまで待つ (docs/spec/stdlib.md の「`std.Chan`」)
   await_send : Cell -> Wake
   -- channel に品物が来るか、閉じるまで待つ
   await_recv : Cell -> Wake
-  -- driver の操作が終わるまで待つ。token は記録が預かり、再開のときに返る (docs/spec/stdlib.md の「`Std.Async`」)
+  -- driver の操作が終わるまで待つ。token は記録が預かり、再開のときに返る (docs/spec/stdlib.md の「`std.Async`」)
   await_io : OpId -> (Wake, OpId)
   -- `await_io` に期限を付ける。期限が来ると driver に取り消しを頼み、操作が終わってから `Woke` で戻る
   await_io_until : OpId -> Int -> (Wake, OpId)
-  -- シグナルが来るまで待つ。0 が `Interrupt`、1 が `Terminate` である (docs/spec/stdlib.md の「`Std.Signal`」)
+  -- シグナルが来るまで待つ。0 が `Interrupt`、1 が `Terminate` である (docs/spec/stdlib.md の「`std.Signal`」)
   await_signal : Int -> Wake
 
 -- 登録表の添字 `(generation << 32) | index` を持つ即値である。Kind は `Unr`
@@ -76,11 +76,11 @@ bottom f () =
 pub extern data Scope
 
 -- driver の操作の記録の番号 `(generation << 32) | index` を持つ即値。Kind は `Lin` である。受け付けた包みが同じ
--- 呼び出しの中で取り出すので、利用者のコードには渡らない (docs/spec/stdlib.md の「`Std.Async`」)
+-- 呼び出しの中で取り出すので、利用者のコードには渡らない (docs/spec/stdlib.md の「`std.Async`」)
 pub extern data OpId
 
 -- 仕事の token の即値 `(generation << 32) | index` を持つ。Kind は `a` によらず `Lin` で、型の引数は `Unr` に固定しない。
--- 1回だけ使うことは型検査が守る (docs/spec/stdlib.md の「`Std.Async`」)
+-- 1回だけ使うことは型検査が守る (docs/spec/stdlib.md の「`std.Async`」)
 pub extern data Job a
 
 -- 本体の結果、失敗、取り消しのどれで終わっても、子がすべて終わるまで待ってから戻る。最初に記録した失敗が本体の結果より
@@ -302,7 +302,7 @@ wait_closed s =
   shield_leave ()
   leave_scope s
 
--- `Std.Chan` の待ち。`Async` の操作は外のモジュールから perform できないので、ここで包んで公開する
+-- `std.Chan` の待ち。`Async` の操作は外のモジュールから perform できないので、ここで包んで公開する
 -- (docs/spec/effects.md の「抽象エフェクト」)。`Cell` を作る公開の関数はないので、利用者が呼んでも渡せる値はない
 pub chan_wait_send : Cell -> <IO, Async> Wake
 chan_wait_send c = await_send c
@@ -310,7 +310,7 @@ chan_wait_send c = await_send c
 pub chan_wait_recv : Cell -> <IO, Async> Wake
 chan_wait_recv c = await_recv c
 
--- `Std.Net`の待ち。`OpId`を作る公開の関数はないので、利用者が呼んでも渡せる値はない。操作が終わっていて取り消しの
+-- `std.Net`の待ち。`OpId`を作る公開の関数はないので、利用者が呼んでも渡せる値はない。操作が終わっていて取り消しの
 -- 地点が投げなければ待たずに続け、予算が切れて実行系が譲ると答えれば列の後ろへ回ってから続ける。回る間の取り消しは
 -- 次の地点で投げる (docs/spec/tasks.mdの「操作の記録」)
 pub io_wait : OpId -> <IO, Async> (Wake, OpId)
@@ -323,7 +323,7 @@ io_wait op =
   else await_io op
 
 -- 外の取り消しで外れない `io_wait`。`wait_closed` と同じく shield の中で待つので、いつも `Woke` で戻る。`shield` は
--- 本体の行に `Panic` を求めるので、`Std.Net` の `<IO, Async>` の包みのためにここで包む (docs/spec/stdlib.md の「`Std.Net`」)
+-- 本体の行に `Panic` を求めるので、`std.Net` の `<IO, Async>` の包みのためにここで包む (docs/spec/stdlib.md の「`std.Net`」)
 pub io_wait_shielded : OpId -> <IO, Async> OpId
 io_wait_shielded op =
   shield_enter ()
@@ -340,8 +340,8 @@ io_wait_until op ms =
     (Woke, op)
   else await_io_until op ms
 
--- `Std.Signal` の待ち。0 が `Interrupt`、1 が `Terminate` で、ほかの番号は待たずに IO の失敗にする
--- (docs/spec/stdlib.md の「`Std.Signal`」)
+-- `std.Signal` の待ち。0 が `Interrupt`、1 が `Terminate` で、ほかの番号は待たずに IO の失敗にする
+-- (docs/spec/stdlib.md の「`std.Signal`」)
 pub signal_wait : Int -> <IO, Async> Wake
 signal_wait s =
   if s == 0 || s == 1 then await_signal s
@@ -356,7 +356,7 @@ resume_io k w op = k (w, op)
 -- 処理系はこの対応を確かめない。表で預かる印を付ける引数は、`start_raw`、`start_main_raw`、`start_off_main_raw`、`root_start`、`ready`、`finish_ok`、
 -- `take_result`、`root_result`、`detach`、`cancel_raw`の引数、`park`、`park_time`、`park_drain`、`park_send`、
 -- `park_recv`、`park_io`、`park_signal`、`start_in_raw`の2つ目の引数、`park_io_until`の3つ目の引数、`task_cell`の引数
--- (`task_cell`だけは借りて預かる) である。預かる引数の型変数は`Unr`に固定せず、その矢印には閉じたrowを書ける (docs/spec/stdlib.mdの「`Std.Async`」)
+-- (`task_cell`だけは借りて預かる) である。預かる引数の型変数は`Unr`に固定せず、その矢印には閉じたrowを書ける (docs/spec/stdlib.mdの「`std.Async`」)
 extern start_raw        : (Unit -> <IO, Async> Unit) -> <IO> Task a
 extern root_start       : (Unit -> <IO, Async> Unit) -> <IO> Task a
 extern start_in_raw     : Scope -> (Unit -> <IO, Async> Unit) -> <IO, Panic> Task a

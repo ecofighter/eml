@@ -925,7 +925,7 @@ fn a_user_file_type_and_the_std_file_are_told_apart_by_canonical_names() {
     let text = "import FileIn\ndata FileIn = | FileIn\n\nmix : FileIn.FileIn -> FileIn\nmix f = f";
     insta::assert_snapshot!(plain(text), @"
     E2001 5:9 mismatched types
-      5:9 expected `Main.FileIn`, found `Std.FileIn.FileIn`
+      5:9 expected `Main.FileIn`, found `std.FileIn.FileIn`
       4:7 expected because of the signature of `mix`
     ");
 }

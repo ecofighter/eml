@@ -1,4 +1,4 @@
--- `yield_now` はタスクを実行待ちの列の後ろへ回して戻り、どのタスクも最後まで動く (docs/spec/stdlib.md の「`Std.Async`」)。
+-- `yield_now` はタスクを実行待ちの列の後ろへ回して戻り、どのタスクも最後まで動く (docs/spec/stdlib.md の「`std.Async`」)。
 import Async (Async)
 
 spin : Int -> <Panic> Int

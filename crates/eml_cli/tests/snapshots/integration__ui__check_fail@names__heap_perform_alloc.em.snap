@@ -3,7 +3,7 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/names/heap_perform_alloc.em
 ---
-[E1058] Error: operation `alloc` of the abstract effect `Heap` is not visible outside `Std.Heap`
+[E1058] Error: operation `alloc` of the abstract effect `Heap` is not visible outside `std.Heap`
     ╭─[ check-fail/names/heap_perform_alloc.em:6:41 ]
     │
   6 │   let n : Int = run_heap (fn () -> get (Heap.alloc 1))

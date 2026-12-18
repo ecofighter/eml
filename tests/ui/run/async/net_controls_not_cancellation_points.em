@@ -1,5 +1,5 @@
 -- `Net.set_nodelay` と `Net.shutdown_write` は取り消しの地点でない。取り消したスコープの中でも投げずに終わり、相手は
--- EOF を読む。届いていた取り消しは、その後の最初の取り消しの地点で投げる (docs/spec/stdlib.md の「`Std.Net`」)
+-- EOF を読む。届いていた取り消しは、その後の最初の取り消しの地点で投げる (docs/spec/stdlib.md の「`std.Net`」)
 import Async (Async)
 import Async
 import Bytes

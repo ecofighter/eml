@@ -1,5 +1,5 @@
 -- `Net.write` は buffer をすべて書いてストリームを返す。相手が閉じた後の書きは、種類 `ConnectionReset` の IO の
--- 失敗になる (docs/spec/stdlib.md の「`Std.Net`」)。
+-- 失敗になる (docs/spec/stdlib.md の「`std.Net`」)。
 import Async (Async)
 import Async
 import Net

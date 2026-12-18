@@ -2241,7 +2241,7 @@ fn a_borrowed_prim_argument_is_read_at_the_ownership_level() {
 layout W { W(obj) }
 fn g(w.0: obj) -> int {
   unpack w.0 W #0(s.1: obj)
-  let n.2: int = extern Std.String.byte_length(s.1)
+  let n.2: int = extern std.String.byte_length(s.1)
   decref w.0
   return n.2
 }
@@ -2253,14 +2253,14 @@ layout W { W(obj) }
 fn g(w.0: obj) -> int {
   unpack w.0 W #0(s.1: obj)
   decref w.0
-  let n.2: int = extern Std.String.byte_length(s.1)
+  let n.2: int = extern std.String.byte_length(s.1)
   return n.2
 }
 ";
     assert_eq!(
         check(after_owner),
         Err(
-            "`s.1` is lent to `Std.String.byte_length` after its owner `w.0` was given up in `g`"
+            "`s.1` is lent to `std.String.byte_length` after its owner `w.0` was given up in `g`"
                 .to_string()
         )
     );
@@ -2281,25 +2281,25 @@ fn g(w.0: obj) -> int {
 
 #[test]
 fn a_variable_lent_and_consumed_by_one_instruction_needs_two_references() {
-    // `Std.Bytes.append_slice`は`src`を借りて`dst`を消費する。同じ変数を渡すには、参照が2つ要る
+    // `std.Bytes.append_slice`は`src`を借りて`dst`を消費する。同じ変数を渡すには、参照が2つ要る
     // (docs/spec/lir.md の「extern の借用」)
     let without_dup = "\
 fn f(b.0: obj) -> obj {
-  let r.1: obj = extern Std.Bytes.append_slice(0, 1, b.0, b.0)
+  let r.1: obj = extern std.Bytes.append_slice(0, 1, b.0, b.0)
   return r.1
 }
 ";
     assert_eq!(
         check(without_dup),
         Err(
-            "`b.0` is lent to `Std.Bytes.append_slice` and consumed by the same instruction in `f`"
+            "`b.0` is lent to `std.Bytes.append_slice` and consumed by the same instruction in `f`"
                 .to_string()
         )
     );
     let with_dup = "\
 fn f(b.0: obj) -> obj {
   dup b.0
-  let r.1: obj = extern Std.Bytes.append_slice(0, 1, b.0, b.0)
+  let r.1: obj = extern std.Bytes.append_slice(0, 1, b.0, b.0)
   decref b.0
   return r.1
 }
@@ -2887,8 +2887,8 @@ fn passes_until_checks_its_input() {
 // 印: V1、V2、作る所の検査 (docs/spec/lir.md の「Kind の印の検査」)
 
 /// `FileIn` を受けて閉じる関数と、`FileIn` を返す関数。
-const TAKES_LIN: &str = "fn g(h.0: obj lin) -> unit {\n  let u.1: unit = extern Std.FileIn.close(h.0)\n  return u.1\n}\n";
-const GIVES_LIN: &str = "fn h(s.0: obj) -> obj lin {\n  let f.1: obj lin = extern Std.FileIn.open(s.0)\n  return f.1\n}\n";
+const TAKES_LIN: &str = "fn g(h.0: obj lin) -> unit {\n  let u.1: unit = extern std.FileIn.close(h.0)\n  return u.1\n}\n";
+const GIVES_LIN: &str = "fn h(s.0: obj) -> obj lin {\n  let f.1: obj lin = extern std.FileIn.open(s.0)\n  return f.1\n}\n";
 
 /// `FileIn` を受けて返す操作と、`unr` の値を受けて返す操作。
 const LIN_OPS: &str = "effect L { take(tobj lin) -> tobj lin, ask(unit) -> tobj }\n";
@@ -2958,14 +2958,14 @@ fn v2_rejects_passing_lin_to_unr_at_each_boundary() {
             "argument 0 of a closure of `k` is `s.0` (lin), but the function takes unr",
         ),
         (
-            "fn f(s.0: obj lin) -> unit {\n  let u.1: unit = extern Std.FileIn.open(s.0)\n  return u.1\n}\n"
+            "fn f(s.0: obj lin) -> unit {\n  let u.1: unit = extern std.FileIn.open(s.0)\n  return u.1\n}\n"
                 .to_string(),
-            "argument 0 of `Std.FileIn.open` is `s.0` (lin), but the extern takes unr",
+            "argument 0 of `std.FileIn.open` is `s.0` (lin), but the extern takes unr",
         ),
         (
-            "fn f(s.0: obj) -> obj {\n  let h.1: obj = extern Std.FileIn.open(s.0)\n  return h.1\n}\n"
+            "fn f(s.0: obj) -> obj {\n  let h.1: obj = extern std.FileIn.open(s.0)\n  return h.1\n}\n"
                 .to_string(),
-            "`h.1` (unr) is bound to `Std.FileIn.open`, which returns lin",
+            "`h.1` (unr) is bound to `std.FileIn.open`, which returns lin",
         ),
         (
             format!("{ENTRY}fn f(w.0: evv lin) -> unit {{\n  let u.1: unit = prim evv_set(w.0)\n  return u.1\n}}\n"),
@@ -3009,7 +3009,7 @@ fn v2_lets_unr_pass_to_lin_at_each_boundary() {
         format!("fn f(s.0: obj) -> obj lin {{\n  let t.1: obj lin = call h(s.0)\n  return t.1\n}}\n{GIVES_UNR}"),
         format!("fn f(s.0: obj) -> obj lin {{\n  tail call h(s.0)\n}}\n{GIVES_UNR}"),
         "fn f(s.0: obj) -> tobj lin {\n  let c.1: tobj lin = closure k(s.0)\n  return c.1\n}\nfn k(a.0: obj lin, b.1: unit) -> tobj lin {\n  return a.0\n}\n".to_string(),
-        "fn f(s.0: obj) -> unit {\n  let u.1: unit = extern Std.FileIn.close(s.0)\n  return u.1\n}\n".to_string(),
+        "fn f(s.0: obj) -> unit {\n  let u.1: unit = extern std.FileIn.close(s.0)\n  return u.1\n}\n".to_string(),
         "fn f() -> unit {\n  let w.0: evv lin = prim evv_get()\n  let u.1: unit = drop w.0\n  return u.1\n}\n".to_string(),
         format!("{LIN_OPS}fn f(x.2: tobj) -> tobj lin {{\n  let t.3: tobj lin = clause L.take(x.2)\n  return t.3\n}}\n"),
     ] {
@@ -3099,7 +3099,7 @@ fn v2_runs_only_on_jump_and_return_at_the_lowered_level() {
         "fn f(s.0: obj) -> unit {{\n  let u.1: unit = call g(s.0)\n  return u.1\n}}\n{TAKES_LIN}"
     );
     assert_eq!(check_lowered(&call), Ok(()));
-    let extern_arg = "fn f(s.0: obj) -> unit {\n  let u.1: unit = extern Std.FileIn.close(s.0)\n  return u.1\n}\n";
+    let extern_arg = "fn f(s.0: obj) -> unit {\n  let u.1: unit = extern std.FileIn.close(s.0)\n  return u.1\n}\n";
     assert_eq!(check_lowered(extern_arg), Ok(()));
     assert_eq!(
         check_lowered(
@@ -3526,26 +3526,26 @@ fn yield_point_whose_slow_path_runs_a_row_is_refused() {
     );
 }
 
-/// 番地を読む行 (`Std.Atomic`の`add`、`load`、`store`) は、巻き戻しの地点と同じく窓の3つの位置に置けない。窓の中では
+/// 番地を読む行 (`std.Atomic`の`add`、`load`、`store`) は、巻き戻しの地点と同じく窓の3つの位置に置けない。窓の中では
 /// `Counter`の語がダミーの`0`でありうるので、速いコードがそれを番地として読むことになるためである
 /// (docs/spec/lir.mdの「yieldの確認までの間」)。今のその行は失敗しうる行でもあるので、両方の腕が断る。確認の後の
 /// 速い経路では受け入れる。
 #[test]
 fn a_row_that_reads_an_address_is_refused_in_the_window() {
-    let load = "  let a.2: int = extern Std.Atomic.load(n.1)\n";
+    let load = "  let a.2: int = extern std.Atomic.load(n.1)\n";
     // 呼び出しと確認の間
     assert_eq!(
         check(&yield_point(&tested(load, "  return n.1\n"))),
         Err("`g` may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `f`".to_string())
     );
     // 確認のない呼び出しの後
-    let without_test = "yields fn h() -> int {\n  let n.0: int = call g()\n  let a.1: int = extern Std.Atomic.add(1, n.0)\n  return a.1\n}\n";
+    let without_test = "yields fn h() -> int {\n  let n.0: int = call g()\n  let a.1: int = extern std.Atomic.add(1, n.0)\n  return a.1\n}\n";
     assert_eq!(
         check(&format!("yields fn g() -> int {{\n  return 1\n}}\n{without_test}")),
         Err("`g` may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `h`".to_string())
     );
     // 遅い経路
-    let store = "  let u.2: unit = extern Std.Atomic.store(5, n.1)\n  return n.1\n";
+    let store = "  let u.2: unit = extern std.Atomic.store(5, n.1)\n  return n.1\n";
     assert_eq!(
         check(&yield_point(&tested("", store))),
         Err("the slow path after `g` runs an unwind point or `prim yield_to`, or a row that reads an address, or does not return in `f`".to_string())
@@ -3553,17 +3553,17 @@ fn a_row_that_reads_an_address_is_refused_in_the_window() {
     // 確認の後の速い経路
     let before = "  decref e.8\n  let u.6: unit = drop c.9\n  let u.7: unit = drop s.10\n";
     let fast = format!(
-        "{before}  let y.3: int = prim yielding()\n  switch y.3 {{ 0 -> b1, _ -> b2 }}\nb1:\n  let a.4: int = extern Std.Atomic.load(n.1)\n  return a.4\nb2:\n  return n.1\n"
+        "{before}  let y.3: int = prim yielding()\n  switch y.3 {{ 0 -> b1, _ -> b2 }}\nb1:\n  let a.4: int = extern std.Atomic.load(n.1)\n  return a.4\nb2:\n  return n.1\n"
     );
     assert_eq!(check(&yield_point(&fast)), Ok(()));
 }
 
-/// `Std.Heap`の`get`と`set`も番地を読む行で、窓の3つの位置に置けない。どちらも失敗しない行なので、断るのは番地を読む
+/// `std.Heap`の`get`と`set`も番地を読む行で、窓の3つの位置に置けない。どちらも失敗しない行なので、断るのは番地を読む
 /// 行の腕だけである。その腕を外すと、このテストが落ちる (docs/spec/lir.mdの「yieldの確認までの間」)。
 #[test]
 fn a_heap_row_is_refused_in_the_window() {
-    let get = "  let a.2: tobj = extern Std.Heap.get(n.1)\n  decref a.2\n";
-    let set = "  let u.2: unit = extern Std.Heap.set(n.1, ())\n";
+    let get = "  let a.2: tobj = extern std.Heap.get(n.1)\n  decref a.2\n";
+    let set = "  let u.2: unit = extern std.Heap.set(n.1, ())\n";
     for row in [get, set] {
         // 呼び出しと確認の間
         assert_eq!(
@@ -3585,7 +3585,7 @@ fn a_heap_row_is_refused_in_the_window() {
         assert_eq!(check(&yield_point(&fast)), Ok(()), "{row}");
     }
     // 確認のない呼び出しの後
-    let without_test = "yields fn h() -> tobj {\n  let n.0: int = call g()\n  let a.1: tobj = extern Std.Heap.get(n.0)\n  return a.1\n}\n";
+    let without_test = "yields fn h() -> tobj {\n  let n.0: int = call g()\n  let a.1: tobj = extern std.Heap.get(n.0)\n  return a.1\n}\n";
     assert_eq!(
         check(&format!("yields fn g() -> int {{\n  return 1\n}}\n{without_test}")),
         Err("`g` may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `h`".to_string())
@@ -3779,13 +3779,13 @@ fn a_landing_enters_a_row_that_reads_an_address_before_yield_finish_is_refused()
     let drop = "  let u.8: unit = drop x.2\n";
     let text = prompt_changed(
         drop,
-        &format!("{drop}  let z.30: int = extern Std.Atomic.load(7)\n"),
+        &format!("{drop}  let z.30: int = extern std.Atomic.load(7)\n"),
     );
     assert_eq!(check(&text), crossing_before_finish("try_panic"));
-    // 失敗しない`Std.Heap.get`は、番地を読む行の腕だけが断る
+    // 失敗しない`std.Heap.get`は、番地を読む行の腕だけが断る
     let get = prompt_changed(
         drop,
-        &format!("{drop}  let z.30: tobj = extern Std.Heap.get(7)\n  decref z.30\n"),
+        &format!("{drop}  let z.30: tobj = extern std.Heap.get(7)\n  decref z.30\n"),
     );
     assert_eq!(check(&get), crossing_before_finish("try_panic"));
     let other = prompt_changed(
@@ -4553,7 +4553,7 @@ fn check_borrowed(text: &str) -> Result<(), String> {
 /// 貸された引数をさらに貸すだけの、読むだけの関数と、値を持ち続けて呼び出しの後で手放す呼び出し元。
 const READER: &str = "\
 fn len(borrowed s.0: obj) -> int {
-  let n.1: int = extern Std.String.byte_length(s.0)
+  let n.1: int = extern std.String.byte_length(s.0)
   return n.1
 }
 fn f(s.0: obj) -> int {
@@ -4643,7 +4643,7 @@ b1:
 b2:
   jump b3(s.0)
 b3(borrowed u.2: obj):
-  let n.3: int = extern Std.String.byte_length(u.2)
+  let n.3: int = extern std.String.byte_length(u.2)
   return n.3
 }}
 "
@@ -4899,7 +4899,7 @@ fn f() -> int {
 ";
     let value = base.replace(
         "POSITION",
-        "let n.1: int = extern Std.String.byte_length(x.0)\n  return n.1",
+        "let n.1: int = extern std.String.byte_length(x.0)\n  return n.1",
     );
     assert_eq!(check_scopes(&value), Ok(()));
     let evidence = base.replace(

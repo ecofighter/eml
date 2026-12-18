@@ -10,7 +10,7 @@ input_file: tests/ui/check-fail/names/std_without_import.em
    │                  ───┬──  
    │                     ╰──── no import gives this qualifier
    │ 
-   │ Help: add `import String` to use the standard module `Std.String`
+   │ Help: add `import String` to use the standard module `std.String`
 ───╯
 [E1031] Error: unknown module qualifier `Std.FileIn`
    ╭─[ check-fail/names/std_without_import.em:7:3 ]

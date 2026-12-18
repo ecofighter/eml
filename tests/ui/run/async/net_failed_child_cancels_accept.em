@@ -1,5 +1,5 @@
 -- 失敗した子は、同じスコープで`accept`を待つタスクを取り消す。取り消した受けの包みはリスナーを落とし、スコープは
--- 最初の失敗を起こし直す (docs/spec/stdlib.md の「取り消し」と「`Std.Net`」)。
+-- 最初の失敗を起こし直す (docs/spec/stdlib.md の「取り消し」と「`std.Net`」)。
 import Async (Async)
 import Async
 import Net

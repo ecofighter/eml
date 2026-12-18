@@ -1,6 +1,6 @@
 -- `close` は待っている受け手と送り手をすべて起こす。受け手は残った品物を取り切った後に `None` を、送り手は値を
 -- `Rejected` で受け取る。2回目の `close` は何もせず、閉じて空になった channel は放した後も閉じて空の channel として
--- 振る舞う (docs/spec/stdlib.md の「`Std.Chan`」)。待ち手は `yield_now` の間に待ち始めるが、seed の方針では閉じた
+-- 振る舞う (docs/spec/stdlib.md の「`std.Chan`」)。待ち手は `yield_now` の間に待ち始めるが、seed の方針では閉じた
 -- 後に動くこともあり、そのときも同じ結果になる。
 import Async (Async)
 import Async

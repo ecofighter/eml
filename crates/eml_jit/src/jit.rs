@@ -53,7 +53,7 @@ pub enum LoadError {
     Entry { function: String },
     /// 始めの関数が、`float`でない結果の葉をちょうど1つ持たない。
     Start { function: String },
-    /// タスクの項が入る`Std.Async`の関数の引数か結果のReprが、`eml_extern::RuntimeEntry`の決まった形と違う。
+    /// タスクの項が入る`std.Async`の関数の引数か結果のReprが、`eml_extern::RuntimeEntry`の決まった形と違う。
     Door { function: String },
     /// マシンはすでに読み込みを求められた。
     Loaded,
@@ -926,14 +926,14 @@ impl NativeMachine {
         // `run`は根の項を空の`evv`で動かし、`call`は呼び手がR-5で、空の`evv`と渡した引数で関数が前提を満たすことを
         // 約束する。`argv`は`main`と`root_result`の関数の引数と結果ごとにslotを持ち、少なくとも1語で、引数を入れてある。
         // `params`は関数の仮引数の数で、`call`の`main`だけは0である (runはそれを根の確かめにだけ読む)。`start`、
-        // `resume`、`resume_io`は、下ろしが引数と結果のReprを確かめた`Std.Async`の`start_task`、`resume_task`、
+        // `resume`、`resume_io`は、下ろしが引数と結果のReprを確かめた`std.Async`の`start_task`、`resume_task`、
         // `resume_io`の`Door`である。runは`Entrances`の文書の語をそれらの仮引数のReprで渡すので、どの語も同じReprの
         // 仮引数に届く。`job`は`eml$apply$1`の`Door`で、そのthunkは
         // `argv[0]`の語を1つ読み、`()`を足して渡す。runがそこに置くのは、`eml_rt_fork`に渡った右の子の閉包か、
         // `AsyncForkJob`の行に渡った`compute`の仕事の閉包である。どちらも1つの`()`を待つ関数の値である
         // (docs/spec/native.mdの「`par`」、「タスク」)。それらの関数とそれが呼ぶものはemlのコードと行のエントリなので、
         // K-1からK-3は行のエントリと`enter`が守る。仕事の項を作るのはこの2つだけである。下ろしは、どれかの読み込みの
-        // プログラムが`par`か`Std.Async.fork_job`を持てば`job`を作り、後の読み込みも同じ`Door`を書く。そのプログラムが
+        // プログラムが`par`か`std.Async.fork_job`を持てば`job`を作り、後の読み込みも同じ`Door`を書く。そのプログラムが
         // どちらも持たなくても、前の読み込みのコードが仕事の項を作りうるためで、`Door`はいつも同じ`eml$apply$1`を指す。`image.c`のどの行も、`emit`が塊に置いた宣言の名前と、`c_param_class`と`c_ret_class`で
         // 書いた類の番号を指す。`call`の呼ぶ先と`dtor`は、`load`が`Linked::fits`で宣言と比べた`Linked`のものに結んだ
         // importで、`Linked::new`の約束により、宣言の記号の関数とdtorである。`call`の橋渡しは、`load`がその宣言の
@@ -1712,7 +1712,7 @@ fn entry$main(t.0: int) -> unit {
         #[test]
         fn door() {
             let text = "\
-fn \"Std.Async.resume_task\"(k.0: tobj, w.1: int) -> unit {
+fn \"std.Async.resume_task\"(k.0: tobj, w.1: int) -> unit {
   decref k.0
   return ()
 }
@@ -1722,7 +1722,7 @@ fn entry$main() -> unit {
 ";
             assert!(matches!(
                 refused(text),
-                Failure::Door { function } if function == "Std.Async.resume_task"
+                Failure::Door { function } if function == "std.Async.resume_task"
             ));
         }
 

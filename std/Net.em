@@ -1,4 +1,4 @@
--- TCP のモジュール (docs/spec/stdlib.md の「`Std.Net`」)。待つ関数は受け付けから取り出しまでを1つの呼び出しの中で
+-- TCP のモジュール (docs/spec/stdlib.md の「`std.Net`」)。待つ関数は受け付けから取り出しまでを1つの呼び出しの中で
 -- 行い、token の `OpId` を外へ出さない
 import Async (Async)
 import Bytes
@@ -51,7 +51,7 @@ accept l =
           fail_code code "cannot accept a connection"
 
 -- `accept` に `ms` ミリ秒の期限を付ける。期限が過ぎれば `None` とリスナーを返し、リスナーは続けて使える。取り消しの
--- 地点である (docs/spec/stdlib.md の「`Std.Net`」)
+-- 地点である (docs/spec/stdlib.md の「`std.Net`」)
 pub accept_within : Int -> TcpListener -> <IO, Async> (Option TcpStream, TcpListener)
 accept_within ms l =
   if Async.cancel_requested () then
@@ -119,7 +119,7 @@ read_chunk b s =
           fail_code code "cannot read the stream"
 
 -- `read_chunk` に `ms` ミリ秒の期限を付ける。期限が過ぎれば `None` とストリームを返し、そのとき読んだバイトはない。
--- ストリームは続けて使える。取り消しの地点である (docs/spec/stdlib.md の「`Std.Net`」)
+-- ストリームは続けて使える。取り消しの地点である (docs/spec/stdlib.md の「`std.Net`」)
 pub read_chunk_within : Int -> Bytes -> TcpStream -> <IO, Async> (Option Bytes, TcpStream)
 read_chunk_within ms b s =
   if Async.cancel_requested () then
@@ -146,7 +146,7 @@ read_chunk_within ms b s =
 
 -- `s` から1行を読み、終わりの改行 (`\n` か `\r\n`) を除いた行とストリームを返す。残りのない EOF なら `None` で、改行
 -- のない最後の行はそのまま返す。読みすぎたバイトはストリームの buffer に残り、次の読みが先に返す。取り消しの地点である
--- (docs/spec/stdlib.md の「`Std.Net`」)
+-- (docs/spec/stdlib.md の「`std.Net`」)
 pub read_line : TcpStream -> <IO, Panic, Async> (Option String, TcpStream)
 read_line s =
   if Async.cancel_requested () then
@@ -169,7 +169,7 @@ read_line s =
           fail_code code "cannot read the stream"
 
 -- `read_line` に `ms` ミリ秒の期限を付ける。期限は1行の全体に付く。期限が過ぎれば `None` とストリームを返し、読んだ
--- 途中の行はストリームの buffer に残る。取り消しの地点である (docs/spec/stdlib.md の「`Std.Net`」)
+-- 途中の行はストリームの buffer に残る。取り消しの地点である (docs/spec/stdlib.md の「`std.Net`」)
 pub read_line_within : Int -> TcpStream -> <IO, Panic, Async> (Option (Option String), TcpStream)
 read_line_within ms s =
   if Async.cancel_requested () then
@@ -238,7 +238,7 @@ close s = drop s
 pub close_listener : TcpListener -> <IO> Unit
 close_listener l = drop l
 
--- `Std.Async` の取り消しの地点と同じ失敗 (docs/spec/stdlib.md の「取り消し」)
+-- `std.Async` の取り消しの地点と同じ失敗 (docs/spec/stdlib.md の「取り消し」)
 raise_cancelled : Unit -> <IO> a
 raise_cancelled () = fail_io Prelude.Cancelled "task was cancelled"
 
@@ -254,7 +254,7 @@ fail_code code prefix =
 pub extern local_port : TcpListener -> (Int, TcpListener)
 pub extern peer_addr  : TcpStream -> (String, TcpStream)
 
--- 送る側を閉じる。相手は残りを読みきってから EOF を受ける。取り消しの地点でない (docs/spec/stdlib.md の「`Std.Net`」)
+-- 送る側を閉じる。相手は残りを読みきってから EOF を受ける。取り消しの地点でない (docs/spec/stdlib.md の「`std.Net`」)
 pub shutdown_write : TcpStream -> <IO, Async> TcpStream
 shutdown_write s = control (submit_shutdown_write s)
 

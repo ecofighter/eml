@@ -262,7 +262,7 @@ impl CFunction {
     }
 }
 
-/// 受け付けは C の引数をすべて C の行と同じに借り、記録の番号 (`Std.Async.OpId`) を返す。範囲の確かめは記録を作る
+/// 受け付けは C の引数をすべて C の行と同じに借り、記録の番号 (`std.Async.OpId`) を返す。範囲の確かめは記録を作る
 /// 前に走るので、中断しうるのは狭める引数があるときだけである (docs/spec/native.md の「`blocking` の呼び出し」)。
 fn submit_row(row: &OwnedRow, params: &[CParam]) -> OwnedRow {
     let narrows = params

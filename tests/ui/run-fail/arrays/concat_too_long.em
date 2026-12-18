@@ -1,4 +1,4 @@
--- つないだ長さを確保できなければ、`Array.make`と同じくメモリの上限の誤りで実行が終わる。`try_panic`は捕まえない (docs/spec/stdlib.mdの「`Std.Array`」)。
+-- つないだ長さを確保できなければ、`Array.make`と同じくメモリの上限の誤りで実行が終わる。`try_panic`は捕まえない (docs/spec/stdlib.mdの「`std.Array`」)。
 import Array
 
 main : Unit -> <IO, Panic> Unit

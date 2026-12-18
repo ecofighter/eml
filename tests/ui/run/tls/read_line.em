@@ -1,5 +1,5 @@
 -- `Tls.read_line` は `Net.read_line` と同じく CRLF と LF で行を切り、改行のない最後の行も返してから `None` を返す
--- (docs/spec/stdlib.md の「`Std.Tls`」)
+-- (docs/spec/stdlib.md の「`std.Tls`」)
 import Async (Async)
 import Async
 import Fs

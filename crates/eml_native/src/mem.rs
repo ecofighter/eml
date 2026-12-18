@@ -431,9 +431,9 @@ pub fn below_stack_limit(b: &mut FunctionBuilder, ctx: Value) -> Value {
     b.ins().icmp(IntCC::UnsignedLessThan, sp, limit)
 }
 
-/// `Std.Atomic.Counter`の語`counter`が指す欄に`n`を足し、足した後の値を返す。64ビットで巻き戻る。語は数の表の欄の
+/// `std.Atomic.Counter`の語`counter`が指す欄に`n`を足し、足した後の値を返す。64ビットで巻き戻る。語は数の表の欄の
 /// 番地で、ヒープの物体ではないので監査を持たない。Craneliftのアトミックな命令はどれも順序が逐次一貫で、表の`SeqCst`の
-/// 操作と同じである (docs/spec/scheduler.mdの「`Std.Atomic`の数の表」)。
+/// 操作と同じである (docs/spec/scheduler.mdの「`std.Atomic`の数の表」)。
 pub fn counter_add(b: &mut FunctionBuilder, counter: Value, n: Value) -> Value {
     let old = b.ins().atomic_rmw(
         types::I64,
@@ -456,7 +456,7 @@ pub fn counter_store(b: &mut FunctionBuilder, counter: Value, n: Value) {
     b.ins().atomic_store(MemFlagsData::trusted(), n, counter);
 }
 
-/// `Std.Heap.Ref`の語`slot`が指すslotの値。語はchunkの語にslotのずれを足した番地なので、ずれ0で読む。速いコードは
+/// `std.Heap.Ref`の語`slot`が指すslotの値。語はchunkの語にslotのずれを足した番地なので、ずれ0で読む。速いコードは
 /// 語を確かめない。slotが生きていることは型の規則が守る (docs/spec/object-model.mdの「`unsafe` の核」のT19)。
 pub fn slot_load(b: &mut FunctionBuilder, slot: Value) -> Value {
     b.ins().load(types::I64, MemFlagsData::trusted(), slot, 0)

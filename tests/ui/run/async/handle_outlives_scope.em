@@ -1,5 +1,5 @@
 -- 1つ目のスコープが返したハンドルを、後のスコープで待てる。タスクは終わっているので`await`はすぐ値を返す
--- (docs/spec/stdlib.mdの「`Std.Async`」)。
+-- (docs/spec/stdlib.mdの「`std.Async`」)。
 import Async
 
 spin : Int -> <Panic> Int

@@ -1,6 +1,6 @@
 -- `Tls.wrap_with_ca` は、既にある `TcpStream` の上で handshake する。`Tls.shutdown_write` は close_notify を送って
 -- 送る側を閉じ、server は要求を EOF まで読みきってから応える。クライアントはその後も読める
--- (docs/spec/stdlib.md の「`Std.Tls`」)
+-- (docs/spec/stdlib.md の「`std.Tls`」)
 import Async (Async)
 import Async
 import Bytes

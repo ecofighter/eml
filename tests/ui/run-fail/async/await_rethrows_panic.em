@@ -1,5 +1,5 @@
 -- `await`は子のPanicを起こし直す。失敗はスコープの失敗のままで、スコープが文言を保って起こし直す
--- (docs/spec/stdlib.md の「`Std.Async`」)。
+-- (docs/spec/stdlib.md の「`std.Async`」)。
 import Async (Async)
 
 spin : Int -> <Panic> Int

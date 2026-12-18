@@ -53,7 +53,7 @@ pub(crate) fn millis(d: Duration, max: u32) -> u32 {
 }
 
 /// OS の解決器で `host` の `port` の番地を引く。解決器の誤りも空の一覧も `NotFound` にする
-/// (docs/spec/stdlib.md の「`Std.Net`」)。driver の解決のスレッドの上で呼ばれ、ブロックしてよい。
+/// (docs/spec/stdlib.md の「`std.Net`」)。driver の解決のスレッドの上で呼ばれ、ブロックしてよい。
 pub(crate) fn lookup(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
     let addrs: Vec<SocketAddr> = (host, port)
         .to_socket_addrs()

@@ -1313,8 +1313,8 @@ pub fn entry_function(name: &str) -> bool {
     }
 }
 
-/// `Std.Async` の `Wake` のタグ。ランタイムが待たせたタスクを再開するときに、配置の表を見ずに作る
-/// (docs/spec/stdlib.md の「`Std.Async`」。`eml_core_ir` の `tests/externs.rs` が宣言の順と照らし合わせる)。
+/// `std.Async` の `Wake` のタグ。ランタイムが待たせたタスクを再開するときに、配置の表を見ずに作る
+/// (docs/spec/stdlib.md の「`std.Async`」。`eml_core_ir` の `tests/externs.rs` が宣言の順と照らし合わせる)。
 pub const WAKE_WOKE: u32 = 0;
 pub const WAKE_CANCELLED: u32 = 1;
 

@@ -1,4 +1,4 @@
--- `Std.Set` の関数 (docs/spec/stdlib.md の「`Std.Set`」)。集合の演算は、等しい要素のうち左の引数のものを残す
+-- `std.Set` の関数 (docs/spec/stdlib.md の「`std.Set`」)。集合の演算は、等しい要素のうち左の引数のものを残す
 import List
 import Set
 

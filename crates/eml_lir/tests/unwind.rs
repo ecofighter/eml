@@ -410,7 +410,7 @@ fn the_entry_row_omits_a_borrowed_parameter() {
     // 貸された引数は呼んだ側が生かしておくので、エントリの行も呼ばれる側の地点も、それを手放さない
     let text = "\
 fn len(borrowed s.0: obj) -> int {
-  let n.1: int = extern Std.String.byte_length(s.0)
+  let n.1: int = extern std.String.byte_length(s.0)
   return n.1
 }
 fn f(borrowed s.0: obj, t.1: obj) -> int {

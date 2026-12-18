@@ -208,10 +208,10 @@ fn a_file_taken_out_of_a_tuple_is_neither_dupped_nor_decreffed() {
     insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Perceus), "entry$main"), @r#"
     fn entry$main() -> unit {
       let s.1: obj = const "input.txt"
-      let t.2: obj lin = extern Std.FileIn.open(s.1)
-      let t.3: obj = extern Std.FileIn.read_all(t.2)
-      let t.4: obj = extern Std.FileIn.read_all(t.2)
-      let t.5: unit = extern Std.FileIn.close(t.2)
+      let t.2: obj lin = extern std.FileIn.open(s.1)
+      let t.3: obj = extern std.FileIn.read_all(t.2)
+      let t.4: obj = extern std.FileIn.read_all(t.2)
+      let t.5: unit = extern std.FileIn.close(t.2)
       let t.6: unit = extern std.Prelude.println(t.3)
       let s.7: obj = const "["
       let s.8: obj = const "]"
@@ -336,7 +336,7 @@ fn readers_of_a_string_that_the_caller_keeps_borrow_it_and_hold_no_rc() {
     }
     insta::assert_snapshot!(function(&shown, "count"), @r#"
     fn count(borrowed s.0: obj, i.1: int, acc.2: int) -> int {
-      let t.3: int = extern Std.String.byte_length(s.0)
+      let t.3: int = extern std.String.byte_length(s.0)
       let t.4: enum = extern "core.Prelude.Ord Int.>="(i.1, t.3)
       switch t.4 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
@@ -380,7 +380,7 @@ fn a_field_passed_to_a_reader_needs_no_dup_but_one_passed_to_a_consumer_does() {
     insta::assert_snapshot!(reader, @r#"
     fn read_then_use(borrowed p.0.7: obj, p.1.8: int) -> int {
       let t.3: int = call len(p.0.7, 0)
-      let t.4: int = extern Std.String.byte_length(p.0.7)
+      let t.4: int = extern std.String.byte_length(p.0.7)
       let t.5: int = extern "core.Prelude.Num Int.+"(t.3, t.4)
       let t.6: int = extern "core.Prelude.Num Int.+"(t.5, p.1.8)
       return t.6
@@ -391,7 +391,7 @@ fn a_field_passed_to_a_reader_needs_no_dup_but_one_passed_to_a_consumer_does() {
       dup p.0.6
       let t.0.8: obj = call keep(p.0.6, 0)
       decref t.0.8
-      let t.4: int = extern Std.String.byte_length(p.0.6)
+      let t.4: int = extern std.String.byte_length(p.0.6)
       decref p.0.6
       let t.5: int = extern "core.Prelude.Num Int.+"(t.4, p.1.7)
       return t.5
@@ -424,7 +424,7 @@ fn a_merged_string_that_is_only_read_is_borrowed_through_the_merge() {
     b2:
       jump b3(s.1)
     b3(borrowed t.3: obj):
-      let t.4: int = extern Std.String.byte_length(t.3)
+      let t.4: int = extern std.String.byte_length(t.3)
       return t.4
     }
     ");
@@ -460,7 +460,7 @@ fn a_parameter_live_across_a_yield_point_is_owned_and_moved_into_the_continuatio
     }
     insta::assert_snapshot!(pause, @r#"
     yields fn pause_then_read(s.0: obj) -> int {
-      let t.3: enum = clause Std.Async.Async.reschedule(())
+      let t.3: enum = clause std.Async.Async.reschedule(())
       let y.6: int = prim yielding()
       switch y.6 { 0 -> b2, _ -> b1 }
     b1:
@@ -470,7 +470,7 @@ fn a_parameter_live_across_a_yield_point_is_owned_and_moved_into_the_continuatio
       let u.10: unit = prim yield_cont_set(k.9)
       return 0
     b2:
-      switch t.3 Std.Async.Wake { #0 -> b3, #1 -> b4 }
+      switch t.3 std.Async.Wake { #0 -> b3, #1 -> b4 }
     b3:
       jump b5(())
     b4:
@@ -478,7 +478,7 @@ fn a_parameter_live_across_a_yield_point_is_owned_and_moved_into_the_continuatio
       let t.5: unit = extern std.Prelude.fail_io(#5, s.4)
       jump b5(t.5)
     b5(t.1: unit):
-      let t.2: int = extern Std.String.byte_length(s.0)
+      let t.2: int = extern std.String.byte_length(s.0)
       decref s.0
       return t.2
     }
@@ -622,13 +622,13 @@ fn guarded_arm_with_a_linear_field_has_no_dup() {
       jump b6(h.1, n.2)
     b4:
       release job.0 Job #0(h.1, _)
-      let t.5: unit = extern Std.FileIn.close(h.1)
+      let t.5: unit = extern std.FileIn.close(h.1)
       return n.2
     b5:
       release job.0 Job #0(h.13, _)
       jump b6(h.13, n.14)
     b6(h.9: obj lin, n.10: int):
-      let t.11: unit = extern Std.FileIn.close(h.9)
+      let t.11: unit = extern std.FileIn.close(h.9)
       return n.10
     b7:
       let u.12: unit = drop job.0
@@ -669,13 +669,13 @@ fn a_yielding_guard_captures_fields_not_the_owner() {
     b5:
       jump b8(h.1, n.2)
     b6:
-      let t.5: unit = extern Std.FileIn.close(h.1)
+      let t.5: unit = extern std.FileIn.close(h.1)
       return n.2
     b7:
       release job.0 Job #0(h.13, _)
       jump b8(h.13, n.14)
     b8(h.9: obj lin, n.10: int):
-      let t.11: unit = extern Std.FileIn.close(h.9)
+      let t.11: unit = extern std.FileIn.close(h.9)
       return n.10
     b9:
       let u.12: unit = drop job.0

@@ -1,5 +1,5 @@
 -- `Content-Length` も `Transfer-Encoding` もない応答は、EOF までを本文にする。server は本文を2回に分けて書く
--- (docs/spec/stdlib.md の「`Std.Http`」)
+-- (docs/spec/stdlib.md の「`std.Http`」)
 import Async (Async)
 import Async
 import Net

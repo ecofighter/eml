@@ -1,6 +1,6 @@
 -- リダイレクトの連鎖。`POST` の後の 303 は本文のない `GET` にして `Content-Type` を落とし、同じオリジンの
 -- `Authorization` は残す。`localhost` から `127.0.0.1` へはオリジンが変わるので、`Authorization` と `Cookie` を
--- 落とす。`Location` のない 302 は、そのまま応答として返す (docs/spec/stdlib.md の「`Std.Http`」)
+-- 落とす。`Location` のない 302 は、そのまま応答として返す (docs/spec/stdlib.md の「`std.Http`」)
 import Async (Async)
 import Async
 import Bytes

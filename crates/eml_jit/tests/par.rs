@@ -1,6 +1,6 @@
 //! 下ろしたコードの`par` (docs/spec/native.mdの「`par`」)。1つのworkerの`par`のテストを、手書きのLIRで
 //! ネイティブのコードに流す。右の子がほかのworkerで`job`の`Door`を通って動くテストも置く。`fatal::`には、深さの上限を
-//! workerのスタックで起こし、子の誤りの規則 (docs/spec/stdlib.mdの「`Std.Par`」) をネイティブのコードの値で確かめる
+//! workerのスタックで起こし、子の誤りの規則 (docs/spec/stdlib.mdの「`std.Par`」) をネイティブのコードの値で確かめる
 //! テストもある。JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 use std::sync::Arc;
@@ -401,23 +401,23 @@ fn a_transferred_mut_array_is_written_by_both() {
         "\
 fn main() -> unit {
   let z.0: tobj = box 0
-  let a.1: obj lin = extern Std.MutArray.make(2, z.0)
+  let a.1: obj lin = extern std.MutArray.make(2, z.0)
   let g.2: tobj lin = closure writer(a.1)
   let t.3: obj = par (,) #0(&one, g.2)
   unpack t.3 (,) #0(x.4: tobj, b.5: tobj lin)
   release t.3 (,) #0(_, b.5)
   let v.7: tobj = box 9
-  let d.8: obj lin = extern Std.MutArray.write(b.5, 1, v.7)
-  let r.12: obj = extern Std.MutArray.freeze(d.8)
-  let e.9: tobj = extern Std.Array.get(r.12, 0)
-  let f.10: tobj = extern Std.Array.get(r.12, 1)
+  let d.8: obj lin = extern std.MutArray.write(b.5, 1, v.7)
+  let r.12: obj = extern std.MutArray.freeze(d.8)
+  let e.9: tobj = extern std.Array.get(r.12, 0)
+  let f.10: tobj = extern std.Array.get(r.12, 1)
   decref r.12
   let p.11: obj = con (,) #0(e.9, f.10)
   tail call show_pair(p.11)
 }
 fn writer(a.0: obj lin, p.1: unit) -> tobj lin {
   let v.2: tobj = box 5
-  let b.3: obj lin = extern Std.MutArray.write(a.0, 0, v.2)
+  let b.3: obj lin = extern std.MutArray.write(a.0, 0, v.2)
   return b.3
 }
 ",
@@ -464,13 +464,13 @@ fn a_lin_result_moves_back_to_the_parent() {
         "\
 fn main() -> unit {
   let z.0: tobj = box 3
-  let a.1: obj lin = extern Std.MutArray.make(2, z.0)
+  let a.1: obj lin = extern std.MutArray.make(2, z.0)
   let g.2: tobj lin = closure keep(a.1)
   let t.3: obj = par (,) #0(&one, g.2)
   unpack t.3 (,) #0(x.4: tobj, b.5: tobj lin)
   release t.3 (,) #0(_, b.5)
-  let r.10: obj = extern Std.MutArray.freeze(b.5)
-  let e.7: tobj = extern Std.Array.get(r.10, 1)
+  let r.10: obj = extern std.MutArray.freeze(b.5)
+  let e.7: tobj = extern std.Array.get(r.10, 1)
   decref r.10
   let n.8: int = unbox e.7
   decref e.7
@@ -499,14 +499,14 @@ fn a_right_child_taken_by_another_worker_enters_the_job_door() {
     let text = with_prelude(
         "\
 fn main() -> unit {
-  let c.0: int = extern Std.Atomic.new(0)
+  let c.0: int = extern std.Atomic.new(0)
   let f.1: tobj = closure wait(c.0)
   let g.2: tobj = closure set(c.0)
   let t.3: obj = par (,) #0(f.1, g.2)
   tail call show_pair(t.3)
 }
 fn wait(c.0: int, p.1: unit) -> tobj {
-  let v.2: int = extern Std.Atomic.load(c.0)
+  let v.2: int = extern std.Atomic.load(c.0)
   switch v.2 { 0 -> b1, _ -> b2 }
 b1:
   tail call wait(c.0, ())
@@ -515,7 +515,7 @@ b2:
   return n.3
 }
 fn set(c.0: int, p.1: unit) -> tobj {
-  let u.2: unit = extern Std.Atomic.store(1, c.0)
+  let u.2: unit = extern std.Atomic.store(1, c.0)
   let n.3: tobj = box 2
   return n.3
 }
@@ -586,7 +586,7 @@ fn divide(p.0: unit) -> tobj {
   return b.2
 }
 fn after(c.0: int, f.1: tobj, p.2: unit) -> tobj {
-  let v.3: int = extern Std.Atomic.load(c.0)
+  let v.3: int = extern std.Atomic.load(c.0)
   switch v.3 { 0 -> b1, _ -> b2 }
 b1:
   tail call after(c.0, f.1, ())
@@ -595,7 +595,7 @@ b2:
   return r.4
 }
 fn first(c.0: int, f.1: tobj, p.2: unit) -> tobj {
-  let u.3: unit = extern Std.Atomic.store(1, c.0)
+  let u.3: unit = extern std.Atomic.store(1, c.0)
   let r.4: tobj = apply f.1(())
   return r.4
 }
@@ -649,7 +649,7 @@ fn taken(left: &str, right: &str) -> String {
     format!(
         "{CAUGHT}\
 fn body(p.0: unit) -> tobj {{
-  let c.1: int = extern Std.Atomic.new(0)
+  let c.1: int = extern std.Atomic.new(0)
   let f.2: tobj = closure after(c.1, &{left})
   let g.3: tobj = closure first(c.1, &{right})
   let t.4: obj = par (,) #0(f.2, g.3)
@@ -708,7 +708,7 @@ fn inner(p.0: unit) -> tobj {
 fn outer(c.0: int, p.1: unit) -> tobj {
   let s.2: obj = const \"outer\"
   let u.3: unit = extern std.Prelude.println(s.2)
-  let v.4: unit = extern Std.Atomic.store(1, c.0)
+  let v.4: unit = extern std.Atomic.store(1, c.0)
   let n.5: tobj = box 3
   return n.5
 }
@@ -716,7 +716,7 @@ fn outer(c.0: int, p.1: unit) -> tobj {
     let in_place = format!(
         "{CAUGHT}\
 fn body(p.0: unit) -> tobj {{
-  let c.1: int = extern Std.Atomic.new(1)
+  let c.1: int = extern std.Atomic.new(1)
   let f.2: tobj = closure outer(c.1)
   let t.3: obj = par (,) #0(&inner, f.2)
   return t.3
@@ -726,7 +726,7 @@ fn body(p.0: unit) -> tobj {{
     let taken = format!(
         "{CAUGHT}\
 fn body(p.0: unit) -> tobj {{
-  let c.1: int = extern Std.Atomic.new(0)
+  let c.1: int = extern std.Atomic.new(0)
   let f.2: tobj = closure after(c.1, &inner)
   let g.3: tobj = closure outer(c.1)
   let t.4: obj = par (,) #0(f.2, g.3)
@@ -751,18 +751,18 @@ fn the_other_childs_lin_result_is_dropped() {
     let array = "\
 fn body(p.0: unit) -> tobj {
   let z.1: tobj = box 3
-  let a.2: obj lin = extern Std.MutArray.make(2, z.1)
+  let a.2: obj lin = extern std.MutArray.make(2, z.1)
 ";
     let lin = "\
 fn keep(a.0: obj lin, p.1: unit) -> tobj lin {
   return a.0
 }
 fn keep_first(c.0: int, a.1: obj lin, p.2: unit) -> tobj lin {
-  let u.3: unit = extern Std.Atomic.store(1, c.0)
+  let u.3: unit = extern std.Atomic.store(1, c.0)
   return a.1
 }
 fn keep_after(c.0: int, a.1: obj lin, p.2: unit) -> tobj lin {
-  let v.3: int = extern Std.Atomic.load(c.0)
+  let v.3: int = extern std.Atomic.load(c.0)
   switch v.3 { 0 -> b1, _ -> b2 }
 b1:
   tail call keep_after(c.0, a.1, ())
@@ -786,7 +786,7 @@ b2:
             "right",
         ),
         (
-            "  let c.3: int = extern Std.Atomic.new(0)
+            "  let c.3: int = extern std.Atomic.new(0)
   let f.5: tobj = closure after(c.3, &left)
   let g.6: tobj lin = closure keep_first(c.3, a.2)
   let t.4: obj = par (,) #0(f.5, g.6)
@@ -795,7 +795,7 @@ b2:
             "left",
         ),
         (
-            "  let c.3: int = extern Std.Atomic.new(0)
+            "  let c.3: int = extern std.Atomic.new(0)
   let f.5: tobj lin = closure keep_after(c.3, a.2)
   let g.6: tobj = closure first(c.3, &right)
   let t.4: obj = par (,) #0(f.5, g.6)
@@ -846,7 +846,7 @@ fn main() -> unit {
 }
 
 /// 体が`par`の文だけの関数を、体があふれる閉包で、呼ぶ側の`try_panic`の下で呼ぶ。子のpanicはその関数の`par`の文で
-/// 上がり、関数を抜けて呼ぶ側のハンドラに届く。stdの`par`がとる形である (docs/spec/stdlib.mdの「`Std.Par`」)。
+/// 上がり、関数を抜けて呼ぶ側のハンドラに届く。stdの`par`がとる形である (docs/spec/stdlib.mdの「`std.Par`」)。
 #[test]
 fn a_std_shaped_par_reaches_the_callers_try_panic() {
     for workers in [1, 2] {
@@ -944,7 +944,7 @@ fn body(p.0: unit) -> tobj {{
     /// どちらの子の深さの上限もrunを終わらせる。右の子の誤りでは、短い左の子が先に出力を終える。左の子の誤りはすぐに
     /// 評価を止めるので、右の子は走らない。右の子の中の`par`の左の子の誤りも、右の子が作った右の子を走らせずにrunを
     /// 終わらせる。両方の子が失敗するrunは、1つの誤りだけを報告する。workerが1つなら、ネイティブのコードは左の子を
-    /// 先に動かすので、どの方針でもそれは左の子の誤りである (docs/spec/stdlib.mdの「`Std.Par`」)。
+    /// 先に動かすので、どの方針でもそれは左の子の誤りである (docs/spec/stdlib.mdの「`std.Par`」)。
     #[test]
     fn a_depth_error_in_either_child_ends_the_run() {
         let right_in_right = "\
@@ -988,7 +988,7 @@ fn main() -> unit {{
     }
 
     /// 右の子の深さはforkした親のスタックの上で数えるので、`par`を通る再帰はどちらの子の側でも深さの上限で止まる
-    /// (docs/spec/stdlib.mdの「`Std.Par`」)。
+    /// (docs/spec/stdlib.mdの「`std.Par`」)。
     #[test]
     fn recursion_through_par_stops_at_the_worker_stack() {
         for (left, right) in [("again", "two"), ("one", "again")] {
@@ -1025,7 +1025,7 @@ fn again(p.0: unit) -> tobj {{
 
     /// 子の実行時エラーは、呼んだ側の`try_panic`に届かない。左の子の`Panic`は`par`が起こし直すはずだが、右の子の
     /// 深さの上限がその前にrunを終える。`Async`のタスクの中でも、子は上限で`ResourceLimit`を起こさずにrunを終える
-    /// (docs/spec/stdlib.mdの「`Std.Par`」)。2つ目のプログラムは`par`をタスクの中で呼ぶ。
+    /// (docs/spec/stdlib.mdの「`std.Par`」)。2つ目のプログラムは`par`をタスクの中で呼ぶ。
     #[test]
     fn a_childs_depth_error_escapes_the_callers_try_panic() {
         let head = "\
@@ -1131,14 +1131,14 @@ fn main() -> unit {{
         let program = program(&with_prelude(
             "\
 fn main() -> unit {
-  let c.0: int = extern Std.Atomic.new(0)
+  let c.0: int = extern std.Atomic.new(0)
   let f.1: tobj = closure wait(c.0)
   let g.2: tobj = closure run_away(c.0)
   let t.3: obj = par (,) #0(f.1, g.2)
   tail call show_pair(t.3)
 }
 fn wait(c.0: int, p.1: unit) -> tobj {
-  let v.2: int = extern Std.Atomic.load(c.0)
+  let v.2: int = extern std.Atomic.load(c.0)
   switch v.2 { 0 -> b1, _ -> b2 }
 b1:
   tail call wait(c.0, ())
@@ -1149,7 +1149,7 @@ b2:
   return n.5
 }
 fn run_away(c.0: int, p.1: unit) -> tobj {
-  let u.2: unit = extern Std.Atomic.store(1, c.0)
+  let u.2: unit = extern std.Atomic.store(1, c.0)
   tail call forever(0)
 }
 fn forever(n.0: int) -> tobj {
@@ -1208,14 +1208,14 @@ fn main() -> unit {{
         };
         let taken = "\
 fn main() -> unit {
-  let c.0: int = extern Std.Atomic.new(0)
+  let c.0: int = extern std.Atomic.new(0)
   let f.1: tobj = closure wait(c.0)
   let g.2: tobj = closure quit(c.0)
   let t.3: obj = par (,) #0(f.1, g.2)
   tail call show_pair(t.3)
 }
 fn wait(c.0: int, p.1: unit) -> tobj {
-  let v.2: int = extern Std.Atomic.load(c.0)
+  let v.2: int = extern std.Atomic.load(c.0)
   switch v.2 { 0 -> b1, _ -> b2 }
 b1:
   tail call wait(c.0, ())
@@ -1224,7 +1224,7 @@ b2:
   return n.3
 }
 fn quit(c.0: int, p.1: unit) -> tobj {
-  let u.2: unit = extern Std.Atomic.store(1, c.0)
+  let u.2: unit = extern std.Atomic.store(1, c.0)
   let z.3: unit = extern std.Prelude.exit(3)
   let n.4: tobj = box 2
   return n.4

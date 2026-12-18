@@ -46,7 +46,7 @@ enum Command {
         /// Open VALUE in place of the library written as KEY in a `link` item (repeatable)
         #[arg(long = "link", value_name = "KEY=VALUE", value_parser = parse_link)]
         link: Vec<(String, String)>,
-        /// The backend that `Std.Gui` opens windows with: `native`, or `stub`, which opens nothing and sends one close request to each window it shows (default: `EML_GUI`, else native)
+        /// The backend that `std.Gui` opens windows with: `native`, or `stub`, which opens nothing and sends one close request to each window it shows (default: `EML_GUI`, else native)
         #[arg(long, value_name = "native|stub", value_parser = parse_gui)]
         gui: Option<GuiChoice>,
         /// Record a time profile of the run into FILE (needs the profiling build of eml; not with `--debug-heap` or `--stats`)
@@ -455,7 +455,7 @@ fn parse_link(text: &str) -> Result<(String, String), String> {
     }
 }
 
-/// `--gui`と`EML_GUI`の値。`Std.Gui`が窓を開くbackendを選ぶ (docs/spec/stdlib.mdの「起動」)。
+/// `--gui`と`EML_GUI`の値。`std.Gui`が窓を開くbackendを選ぶ (docs/spec/stdlib.mdの「起動」)。
 #[derive(Clone, Copy)]
 enum GuiChoice {
     Native,

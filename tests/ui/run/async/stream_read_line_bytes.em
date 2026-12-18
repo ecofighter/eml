@@ -1,6 +1,6 @@
 -- `Stream.read_line_bytes` は `read_line` と同じ1行を、終わりの改行 (`\n` か `\r\n`) を除いたバイト列で返し、UTF-8 で
 -- ない行も失敗にしない。同じ行を `read_line` で読むと種類 `NotUtf8` の失敗になり、文言の前にはパスが付く
--- (docs/spec/stdlib.md の「`Std.Stream`」)。
+-- (docs/spec/stdlib.md の「`std.Stream`」)。
 import Async (Async)
 import Async
 import Byte

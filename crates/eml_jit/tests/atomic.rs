@@ -1,4 +1,4 @@
-//! `Std.Atomic`の行の下ろし方の固定 (docs/spec/native.mdの「行の下ろし方」)。速いコードの`add`、`load`、`store`は
+//! `std.Atomic`の行の下ろし方の固定 (docs/spec/native.mdの「行の下ろし方」)。速いコードの`add`、`load`、`store`は
 //! 呼び出しのないアトミックな命令1つである。検査モードのコードは、ほかの呼ぶ行と同じくエントリを1回呼び、アトミックな
 //! 命令を持たない。コンパイルしたコードを、`eml_x_AtomicNew`のエントリが作った語で動かすテストもここに置く。
 #![cfg(not(miri))]
@@ -13,15 +13,15 @@ use crate::common::native::{clif, clif_checked, host, options, program};
 
 const ADD: &str = "\
 fn f(c.0: int) -> int {
-  let r.1: int = extern Std.Atomic.add(3, c.0)
+  let r.1: int = extern std.Atomic.add(3, c.0)
   return r.1
 }
 ";
 
 const LOAD_AND_STORE: &str = "\
 fn f(c.0: int) -> int {
-  let v.1: int = extern Std.Atomic.load(c.0)
-  let u.2: unit = extern Std.Atomic.store(v.1, c.0)
+  let v.1: int = extern std.Atomic.load(c.0)
+  let u.2: unit = extern std.Atomic.store(v.1, c.0)
   return v.1
 }
 ";
@@ -322,15 +322,15 @@ fn checked_calls_the_entry() {
 /// 3つの行をそれぞれ1つずつ持つ関数。`store`の関数は書いた後の欄を読まずに0を返すので、書いた値はRustのエントリで読む。
 const RUN: &str = "\
 fn add(n.0: int, c.1: int) -> int {
-  let r.2: int = extern Std.Atomic.add(n.0, c.1)
+  let r.2: int = extern std.Atomic.add(n.0, c.1)
   return r.2
 }
 fn load(c.0: int) -> int {
-  let v.1: int = extern Std.Atomic.load(c.0)
+  let v.1: int = extern std.Atomic.load(c.0)
   return v.1
 }
 fn store(n.0: int, c.1: int) -> int {
-  let u.2: unit = extern Std.Atomic.store(n.0, c.1)
+  let u.2: unit = extern std.Atomic.store(n.0, c.1)
   return 0
 }
 ";

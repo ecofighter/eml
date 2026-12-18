@@ -1,5 +1,5 @@
 -- `State`のハンドラの節が、panicする子を持つ`par`を呼ぶ。`par`が節の中で起こし直した`Panic`は、ハンドラの外の
--- `try_panic`に届く (docs/spec/stdlib.mdの「`Std.Par`」)。
+-- `try_panic`に届く (docs/spec/stdlib.mdの「`std.Par`」)。
 import Std.Par
 import Std.State (State(..))
 

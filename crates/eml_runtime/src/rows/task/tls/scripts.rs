@@ -1,4 +1,4 @@
-//! `Std.Tls`のプールの仕事の行の本体を`eml_sched`の`Scripts`のエンジンの上で呼ぶ筋書き
+//! `std.Tls`のプールの仕事の行の本体を`eml_sched`の`Scripts`のエンジンの上で呼ぶ筋書き
 //! (docs/implementation/testing.mdの「`eml_runtime`の検証」)。`eml_enter`もエントリも通らないので、Miriで流せる。Miriは、
 //! 受け付けの行が借りた文字列を写して仕事に渡し、取り出しの行が仕事の答えの箱を、取り消しの起こしでも持ち主のスレッドで
 //! 落とすことを確かめる。期待する値は、`eml_runtime`のfeature `tls`のあるなしに依らない。

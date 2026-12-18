@@ -1,4 +1,4 @@
-//! 本物のdriverの上で`Std.Tls`は、サーバーの証明書に署名したCAをプログラムが渡しても、ローカルのTLSのserverの
+//! 本物のdriverの上で`std.Tls`は、サーバーの証明書に署名したCAをプログラムが渡しても、ローカルのTLSのserverの
 //! 証明書を固定の文言で拒む。本物のdriverのrunは現実の時刻で確かめ、そこではテスト用の証明書は期限切れである (docs/spec/io.mdの
 //! 「時計と driver」)。本物のdriverのrunが、有効期間の中の固定の時刻で確かめるテストの世界の信頼を使えば、この
 //! テストは失敗する。
@@ -41,7 +41,7 @@ fn serve(listener: TcpListener) {
 }
 
 /// ローカルのTLSのserverへ、テスト用のCAを渡して接続し、拒まれた文言を確かめる。本物のdriverのrunは、根をdriverの
-/// 種類から選ぶ (docs/spec/stdlib.mdの「`Std.Tls`」)。
+/// 種類から選ぶ (docs/spec/stdlib.mdの「`std.Tls`」)。
 #[test]
 fn a_real_socket_handshake_rejects_the_expired_fixtures() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

@@ -1,4 +1,4 @@
-//! `Std.Array.concat`と`Std.UnboxedArray.concat`の本体 (docs/spec/stdlib.mdの「`Std.Array`」)。`Ctx`の配列の操作だけで
+//! `std.Array.concat`と`std.UnboxedArray.concat`の本体 (docs/spec/stdlib.mdの「`std.Array`」)。`Ctx`の配列の操作だけで
 //! 書くので、検査モードの確かめはそれぞれの操作が持つ。
 #![allow(unsafe_code)]
 

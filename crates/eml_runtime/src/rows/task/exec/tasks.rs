@@ -1,4 +1,4 @@
-//! `Std.Exec`の行のエントリを、代役の`Door`のrunで呼ぶテスト (docs/spec/native.mdの「タスク」)。テストのdriverは子を
+//! `std.Exec`の行のエントリを、代役の`Door`のrunで呼ぶテスト (docs/spec/native.mdの「タスク」)。テストのdriverは子を
 //! 扱わないので、子を起動するテストは本物の時計のrunで、本物のdriverの上に`sh`を起動する。`eml_enter`を通るので、
 //! Miriでは流さない (docs/implementation/testing.mdの「`eml_runtime`の検証」)。
 //!
@@ -239,7 +239,7 @@ mod stands {
         /// タスク2が子の終わりを`ExecSubmitWait`で待つ間に、タスク1が`exit`でrunを終える。runの後で登録表を落とすと、
         /// 待ちの記録が持つ`Child`も落ちる。`Child`は落ちるときにまだ回収していない子をkillして待つので、runの後には
         /// 子はもういない。killしなければrunは子の眠りを待ち、待たなければゾンビが残って`kill(pid, 0)`が通る。子は
-        /// 自分のpidをファイルに書いてから10秒眠る (docs/spec/stdlib.mdの「`Std.Exec`」)。
+        /// 自分のpidをファイルに書いてから10秒眠る (docs/spec/stdlib.mdの「`std.Exec`」)。
         #[test]
         fn a_child_waited_on_at_an_exit_is_killed_and_reaped() {
             let pid_file =

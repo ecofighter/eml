@@ -1,5 +1,5 @@
 -- 捕まえない `Stream.open` の失敗は run の失敗になる。ないファイルは `FileIn.open` と同じく ``cannot open `p`: not found``
--- で、記録を作らずに投げる (docs/spec/stdlib.md の「`Std.Stream`」)。
+-- で、記録を作らずに投げる (docs/spec/stdlib.md の「`std.Stream`」)。
 import Async (Async)
 import Async
 import Stream

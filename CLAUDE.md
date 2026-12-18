@@ -67,7 +67,7 @@ eml_clink        the C linker: the C library and symbol resolution; the only lib
 eml_aot          the AOT host, `#![forbid(unsafe_code)]`: writes a `Trusted` program's object with cranelift-object for the compiler's own target (`eml_aot::object`); it never runs code
 eml_jit          the JIT host over the code generator: `NativeMachine`, `execute`, `NativeSession` for the REPL (one machine and one heap kept across inputs), and the process-wide bridge table
 eml_native       the native code generator, `#![forbid(unsafe_code)]`: the LIR-to-CLIF lowering, the `App` and `Image` tables, the origin tables, and the C bridges and `c_signature`; it never makes code executable (docs/spec/lir.md の「エンジンの約束」, R-18)
-eml_runtime      the runtime native code calls: the entries, the entry stubs `eml_enter` / `eml_fatal`, the run driver, and what the built-ins are at run time (the extern row list, load-time constants, the `concat` bodies, the user C call pieces, the `Std.Tls` and `Std.Gui` arms), and the process layer `eml_runtime::process` (limits, worker count, signal handlers, run config, exit codes) that `eml run` and `eml repl` share
+eml_runtime      the runtime native code calls: the entries, the entry stubs `eml_enter` / `eml_fatal`, the run driver, and what the built-ins are at run time (the extern row list, load-time constants, the `concat` bodies, the user C call pieces, the `std.Tls` and `std.Gui` arms), and the process layer `eml_runtime::process` (limits, worker count, signal handlers, run config, exit codes) that `eml run` and `eml repl` share
 eml_prof         the time profiler: the profile file's records and their reader in every build and, in the profiling build (`cfg(eml_prof)`), the sampler (the registration table, the signal handler, the ticker thread); depends on no workspace crate
 eml_cabi         the C call boundary: Bridge, Dtor, CCall, Linked
 eml_steps        the scheduler's decisions as functions proved with Verus, and the kernel that owns the protocol state (`Board`, `Slot`, `Set`, each worker's deck, and the `Hand` that forks and joins), proved against its state machine (`proto`), the world outside the run (`world`) and the claims (`claims`); depends on vstd and its state-machine macros (`verus_state_machines_macros`) alone
@@ -111,15 +111,15 @@ The crate-to-spec reading map is in `docs/README.md` (「読む順」). Topics t
 | Translate, instance names, optimize | docs/spec/core-ir.md の「変換の規則」, docs/spec/core-ir.md の「最適化」 |
 | Evidence passing | docs/spec/core-ir.md の「evidence passing」 |
 | Reprs, marks, the LIR passes, verifiers | docs/spec/lir.md の「値の表現」, docs/spec/lir.md の「Kind の印」, docs/spec/lir.md の「パスの順番」, docs/spec/lir.md の「verifier」 |
-| `Std.Async` tasks | docs/spec/stdlib.md の「`Std.Async`」, docs/spec/stdlib.md の「取り消し」, docs/spec/stdlib.md の「時間」, docs/spec/stdlib.md の「`compute`」, docs/spec/stdlib.md の「タスクの上限」, docs/spec/tasks.md の「`Async` のタスク」, docs/spec/scheduler.md の「`compute` の仕事」, docs/spec/native.md の「タスクの上限」, docs/spec/tasks.md の「取り消しの届け方」, docs/spec/io.md の「時計と driver」, docs/spec/declarations.md の「`extern`」 (held arguments) |
-| `Std.Chan` and `Std.Atomic` | docs/spec/stdlib.md の「`Std.Chan`」, docs/spec/stdlib.md の「`Std.Atomic`」, docs/spec/tasks.md の「channel」, docs/spec/object-model.md の「論理的な worker ID」 |
-| Mutable references (`Std.Heap`, `run_heap`) | docs/spec/stdlib.md の「`Std.Heap`」, docs/spec/types.md の「`run_heap`の適用」, docs/spec/object-model.md の「ページの表」, docs/spec/lir.md の「実行の前提」 |
-| `Std.Stream` and `Std.Exec` | docs/spec/stdlib.md の「`Std.Stream`」, docs/spec/stdlib.md の「`Std.Exec`」, docs/spec/stdlib.md の「パイプライン」 (`.|`), docs/spec/io.md の「時計と driver」 (pipes, waits, file jobs), docs/spec/object-model.md の「`unsafe` の核」 (lent memory) |
-| `Std.Net` and `Std.Signal` | docs/spec/stdlib.md の「`Std.Net`」, docs/spec/stdlib.md の「`Std.Signal`」, docs/spec/scheduler.md の「上限と割り込み」 |
-| `Std.Tls` | docs/spec/stdlib.md の「`Std.Tls`」, docs/spec/io.md の「時計と driver」 (the test driver's `tls.localhost`) |
-| `Std.Http` | docs/spec/stdlib.md の「`Std.Http`」 |
-| `Std.Test` (tests written in eml) | docs/spec/stdlib.md の「`Std.Test`」 |
-| `Std.Gui` | docs/spec/stdlib.md の「`Std.Gui`」, docs/spec/native.md の「GUIのPark」, docs/spec/scheduler.md の「メインのworkerの待ち」, docs/implementation/architecture.md の「`eml_gui`の内部」, docs/implementation/distribution.md (prerequisites, licensing, AOT rules), docs/implementation/testing.md の「GUIの手での確認」, docs/future/ffi.md の「GUI」 (design and rejected alternatives) |
+| `std.Async` tasks | docs/spec/stdlib.md の「`std.Async`」, docs/spec/stdlib.md の「取り消し」, docs/spec/stdlib.md の「時間」, docs/spec/stdlib.md の「`compute`」, docs/spec/stdlib.md の「タスクの上限」, docs/spec/tasks.md の「`Async` のタスク」, docs/spec/scheduler.md の「`compute` の仕事」, docs/spec/native.md の「タスクの上限」, docs/spec/tasks.md の「取り消しの届け方」, docs/spec/io.md の「時計と driver」, docs/spec/declarations.md の「`extern`」 (held arguments) |
+| `std.Chan` and `std.Atomic` | docs/spec/stdlib.md の「`std.Chan`」, docs/spec/stdlib.md の「`std.Atomic`」, docs/spec/tasks.md の「channel」, docs/spec/object-model.md の「論理的な worker ID」 |
+| Mutable references (`std.Heap`, `run_heap`) | docs/spec/stdlib.md の「`std.Heap`」, docs/spec/types.md の「`run_heap`の適用」, docs/spec/object-model.md の「ページの表」, docs/spec/lir.md の「実行の前提」 |
+| `std.Stream` and `std.Exec` | docs/spec/stdlib.md の「`std.Stream`」, docs/spec/stdlib.md の「`std.Exec`」, docs/spec/stdlib.md の「パイプライン」 (`.|`), docs/spec/io.md の「時計と driver」 (pipes, waits, file jobs), docs/spec/object-model.md の「`unsafe` の核」 (lent memory) |
+| `std.Net` and `std.Signal` | docs/spec/stdlib.md の「`std.Net`」, docs/spec/stdlib.md の「`std.Signal`」, docs/spec/scheduler.md の「上限と割り込み」 |
+| `std.Tls` | docs/spec/stdlib.md の「`std.Tls`」, docs/spec/io.md の「時計と driver」 (the test driver's `tls.localhost`) |
+| `std.Http` | docs/spec/stdlib.md の「`std.Http`」 |
+| `std.Test` (tests written in eml) | docs/spec/stdlib.md の「`std.Test`」 |
+| `std.Gui` | docs/spec/stdlib.md の「`std.Gui`」, docs/spec/native.md の「GUIのPark」, docs/spec/scheduler.md の「メインのworkerの待ち」, docs/implementation/architecture.md の「`eml_gui`の内部」, docs/implementation/distribution.md (prerequisites, licensing, AOT rules), docs/implementation/testing.md の「GUIの手での確認」, docs/future/ffi.md の「GUI」 (design and rejected alternatives) |
 | User C functions (`extern "C"`, `link`, `--link`) | docs/spec/declarations.md の「`extern "C"`」, docs/spec/native.md の「C の関数の呼び出し」 |
 | `blocking` C calls | docs/spec/declarations.md の「`extern "C"`」, docs/spec/native.md の「`blocking` の呼び出し」 |
 | Unwinding, limits | docs/spec/native.mdの「巻き戻しの地点」, docs/spec/native.mdの「タスクの上限」, docs/spec/scheduler.mdの「上限と割り込み」 |

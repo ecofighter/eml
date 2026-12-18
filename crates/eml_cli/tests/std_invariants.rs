@@ -22,7 +22,7 @@ fn run_with_overlay(file: &str, original: &str, extra: &str, entry: &str) -> Str
     out
 }
 
-/// 印と高さが合い、キーが `lo` から `hi` の間で昇順なら高さを返す。`Std.Map` の中に足すので、コンストラクタが見える。
+/// 印と高さが合い、キーが `lo` から `hi` の間で昇順なら高さを返す。`std.Map` の中に足すので、コンストラクタが見える。
 const MAP_VALID: &str = r##"
 
 pub valid : Map Int v -> Int -> Int -> <Panic> Option Int
@@ -91,7 +91,7 @@ main : Unit -> <IO, Panic> Unit
 main () = run 1000 8 Map.empty Nil 0
 "##;
 
-/// `Map` の木は、挿入と削除のどの順でも AVL 木の印と高さが合い、キーが昇順に並ぶ (docs/spec/stdlib.md の「`Std.Map`」)。
+/// `Map` の木は、挿入と削除のどの順でも AVL 木の印と高さが合い、キーが昇順に並ぶ (docs/spec/stdlib.md の「`std.Map`」)。
 #[test]
 fn the_map_avl_invariant_holds_through_the_api() {
     let out = run_with_overlay(
@@ -123,7 +123,7 @@ fn the_map_avl_invariant_holds_through_the_api_on_a_second_seed() {
     assert_eq!(out, "random: 191 keys, 0 bad, height Some 9\n");
 }
 
-/// 印と高さが合い、要素が `lo` から `hi` の間で昇順なら高さを返す。`Std.Set` の中に足すので、コンストラクタが見える。
+/// 印と高さが合い、要素が `lo` から `hi` の間で昇順なら高さを返す。`std.Set` の中に足すので、コンストラクタが見える。
 const SET_VALID: &str = r##"
 
 pub valid : Set Int -> Int -> Int -> <Panic> Option Int
@@ -195,7 +195,7 @@ main () =
 "##;
 
 /// `Set` の木は、挿入、削除、集合の演算のどれの後でも AVL 木の印と高さが合い、要素が昇順に並ぶ
-/// (docs/spec/stdlib.md の「`Std.Set`」)。結果を、昇順のリストで計算した値と比べる。
+/// (docs/spec/stdlib.md の「`std.Set`」)。結果を、昇順のリストで計算した値と比べる。
 #[test]
 fn the_set_avl_invariant_holds_through_the_api() {
     let out = run_with_overlay(

@@ -1,6 +1,6 @@
 -- `Float`の和は結合的でないので、ビットは結ぶ順に依る。`Par.reduce_range`と`Par.reduce`は分割の順に結び、
 -- その順は長さと粒度だけで決まるので、どのworkerの数でもどのスケジュールでも同じ桁が出る
--- (docs/spec/stdlib.mdの「`Std.Par`」)。
+-- (docs/spec/stdlib.mdの「`std.Par`」)。
 import Std.Array
 import Std.Float
 import Std.Par

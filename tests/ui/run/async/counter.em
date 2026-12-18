@@ -1,5 +1,5 @@
 -- `Counter` はタスクの間で共有する数である。`add` は足した後の値を返し、`store` は値を置き換える
--- (docs/spec/stdlib.md の「`Std.Atomic`」)。
+-- (docs/spec/stdlib.md の「`std.Atomic`」)。
 import Async (Async)
 import Async
 import Atomic

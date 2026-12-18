@@ -1,5 +1,5 @@
 -- `Par.try_map`はすべての要素に関数を呼んだ後で、最も左の`Err`を返す。後ろの塊も失敗する場合も同じである。
--- `Err`がなければ写した配列を返す (docs/spec/stdlib.mdの「`Std.Par`」)。
+-- `Err`がなければ写した配列を返す (docs/spec/stdlib.mdの「`std.Par`」)。
 import Std.Array
 import Std.Par
 

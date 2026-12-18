@@ -122,7 +122,7 @@ fn every_extern_function_is_declared_once_in_std() {
         let method_bound = functions.is_empty();
         assert_eq!(row.held.len(), row.params.len(), "{}", row.name);
         let held_arrows = held_arrows(signature, row.held);
-        // 子と仕事の底が`Panic`を運ぶ`Std.Par.par`と`Std.Async.fork_job`だけが、コールバックに`Panic`を書いてよい
+        // 子と仕事の底が`Panic`を運ぶ`std.Par.par`と`std.Async.fork_job`だけが、コールバックに`Panic`を書いてよい
         // (docs/spec/declarations.md の「`extern`」)
         let callbacks = if matches!(e, Extern::Par | Extern::AsyncForkJob) {
             callback_arrows(signature, row.held)
@@ -185,11 +185,11 @@ fn every_extern_function_is_declared_once_in_std() {
                     row.name
                 );
             } else {
-                // 預かる矢印の閉じたrowには`Std.Heap.Heap`を書かない。別のworkerかタスクで走る閉包が`Heap`を持たない
+                // 預かる矢印の閉じたrowには`std.Heap.Heap`を書かない。別のworkerかタスクで走る閉包が`Heap`を持たない
                 // ようにするためである (docs/spec/declarations.mdの「`extern`」)
                 let allowed = |effect: &eml_hir::EffectRef| {
                     let def = &program[effect.effect];
-                    canonical(&program, effect.effect.module, &def.name) != "Std.Heap.Heap"
+                    canonical(&program, effect.effect.module, &def.name) != "std.Heap.Heap"
                 };
                 let empty = match effects {
                     RowRef::Omitted => true,
@@ -308,7 +308,7 @@ fn core_rows_reach_nothing_outside() {
     assert_eq!(effects, ["core.Prelude.Panic"]);
 }
 
-/// `Std.Async` の `Async` の操作はランタイムとの ABI なので、抽象エフェクトとして外から隠す
+/// `std.Async` の `Async` の操作はランタイムとの ABI なので、抽象エフェクトとして外から隠す
 /// (docs/spec/effects.md の「抽象エフェクト」)。extern のエフェクトはいつも隠すので `abstract` を持たず、普通の
 /// `pub effect` は操作を公開する。
 #[test]
@@ -323,7 +323,7 @@ fn the_async_effect_is_abstract() {
         assert_eq!(found.len(), 1, "{name}");
         found[0]
     };
-    let async_ = effect("Std.Async.Async");
+    let async_ = effect("std.Async.Async");
     assert_eq!(async_.kind, EffectKind::Defined);
     assert!(async_.abstract_ops);
     for name in ["std.Prelude.IO", "core.Prelude.Panic"] {
@@ -333,32 +333,32 @@ fn the_async_effect_is_abstract() {
         );
         assert!(!effect(name).abstract_ops, "{name}");
     }
-    let state = effect("Std.State.State");
+    let state = effect("std.State.State");
     assert_eq!(state.kind, EffectKind::Defined);
     assert!(!state.abstract_ops);
 }
 
-/// `Std.Heap`の`Heap`は抽象エフェクトで、externのエフェクトではない。ほかのモジュールはそのhandlerを書けず、
-/// externの矢印にも書けない (docs/spec/stdlib.mdの「`Std.Heap`」)。
+/// `std.Heap`の`Heap`は抽象エフェクトで、externのエフェクトではない。ほかのモジュールはそのhandlerを書けず、
+/// externの矢印にも書けない (docs/spec/stdlib.mdの「`std.Heap`」)。
 #[test]
 fn heap_is_not_an_extern_effect() {
     let program = std_program();
     let (_, heap) = program
         .effects()
-        .find(|(id, def)| canonical(&program, id.module, &def.name) == "Std.Heap.Heap")
-        .expect("`Std.Heap.Heap` is declared");
+        .find(|(id, def)| canonical(&program, id.module, &def.name) == "std.Heap.Heap")
+        .expect("`std.Heap.Heap` is declared");
     assert_eq!(heap.kind, EffectKind::Defined);
     assert!(heap.abstract_ops);
     assert!(
         ExternEffect::ALL
             .iter()
-            .all(|e| !e.row().name.starts_with("Std.Heap."))
+            .all(|e| !e.row().name.starts_with("std.Heap."))
     );
 }
 
-/// `Std.Heap`が公開するのは、型`Ref`、操作を隠したエフェクト`Heap`、値`get`、`set`、`swap`と、instance
+/// `std.Heap`が公開するのは、型`Ref`、操作を隠したエフェクト`Heap`、値`get`、`set`、`swap`と、instance
 /// `Eq (Ref h a)`である。`Region`、`region_new`、`region_alloc`は非公開で、操作`alloc`は起こせない
-/// (docs/spec/stdlib.mdの「`Std.Heap`」)。
+/// (docs/spec/stdlib.mdの「`std.Heap`」)。
 #[test]
 fn std_heap_exports() {
     let program = |body: &str| {
@@ -387,7 +387,7 @@ fn std_heap_exports() {
     // 出現は型検査がE2025にする (docs/spec/types.mdの「`run_heap`の適用」)
     let mut functions: Vec<&str> = std
         .functions()
-        .filter(|(id, _)| std.modules[id.module].name == "Std.Heap")
+        .filter(|(id, _)| std.modules[id.module].name == "std.Heap")
         .map(|(_, function)| function.name.as_str())
         .collect();
     functions.sort_unstable();
@@ -403,10 +403,10 @@ fn std_heap_exports() {
     assert_eq!(visible, ["get", "new", "run_heap", "set", "swap"]);
     let eq: Vec<String> = instance_externs(&std)
         .into_iter()
-        .filter(|(_, name, _)| name.starts_with("Std.Heap."))
+        .filter(|(_, name, _)| name.starts_with("std.Heap."))
         .map(|(_, name, _)| name)
         .collect();
-    assert_eq!(eq, ["Std.Heap.Eq Ref.=="]);
+    assert_eq!(eq, ["std.Heap.Eq Ref.=="]);
 }
 
 #[test]

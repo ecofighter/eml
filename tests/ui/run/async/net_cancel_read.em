@@ -1,6 +1,6 @@
 -- 待っている読みを取り消すと、driver に取り消しを頼み、完了を待ってから `Cancelled` を投げる。取り消した読みの
 -- ストリームは包みが落とすので、相手のストリームの読みは EOF になる。記録の buffer は検査モードの漏れの検査が覆う
--- (docs/spec/stdlib.md の「取り消し」と「`Std.Net`」)。
+-- (docs/spec/stdlib.md の「取り消し」と「`std.Net`」)。
 import Async (Async)
 import Async
 import Bytes

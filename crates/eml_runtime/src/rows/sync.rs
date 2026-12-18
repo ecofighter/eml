@@ -145,7 +145,7 @@ rows! {
             externs::FALSE
         })
     }
-    // `Std.Float.parse`は読める文字列にだけ呼ぶ。読めない文字列にはNaNを返す
+    // `std.Float.parse`は読める文字列にだけ呼ぶ。読めない文字列にはNaNを返す
     [plain] fn FloatParseRaw(ctx, s: obj) -> float {
         Ok(ctx.string_to_float(s)?.unwrap_or(f64::NAN))
     }
@@ -345,7 +345,7 @@ rows! {
     }
     // channelの即値をそのまま`Cell`の即値にする (docs/spec/tasks.mdの「命令」)
     [plain] fn ChanToCell | AsyncJobCell(_, a: int) -> int { Ok(a) }
-    // TLSの状態の行。待たないので普通のexternである (docs/spec/stdlib.mdの「`Std.Tls`」)
+    // TLSの状態の行。待たないので普通のexternである (docs/spec/stdlib.mdの「`std.Tls`」)
     [plain] fn TlsPushTls(ctx, bytes: obj, conn: obj) -> obj { tls::push_tls(ctx, bytes, conn) }
     [plain] fn TlsWritePlain(ctx, bytes: obj, conn: obj) -> obj {
         tls::write_plain(ctx, bytes, conn)
@@ -358,7 +358,7 @@ rows! {
     [plain] fn TlsErrorMessage(ctx, conn: obj) -> obj { tls::error_message(ctx, conn) }
     [plain] fn TlsLineReady(ctx, conn: obj) -> int { tls::line_ready(ctx, conn) }
     [plain] fn TlsTakeLine(ctx, conn: obj) -> obj { tls::take_line(ctx, conn) }
-    // toolkitに触れる行。待たないので普通のexternである (docs/spec/stdlib.mdの「`Std.Gui`」)
+    // toolkitに触れる行。待たないので普通のexternである (docs/spec/stdlib.mdの「`std.Gui`」)
     [plain] fn GuiCloseUi(ctx, ui: obj) -> unit {
         gui::arm(ctx, Extern::GuiCloseUi, &[ui])?;
         Ok(())
@@ -471,7 +471,7 @@ mod tests {
 
     /// 失敗しない行は、確保量の上限を使い切った`Ctx`でも`Ok`を返す。表の行は、どれも変種の名前の本体で呼ぶ。表は、物体を
     /// 返して失敗しないすべての行を持つ。除くのは次の行である。`Par`はexternの命令でなく、`NetPeerAddr`と
-    /// `StreamSource`の本体はタスクの行のmoduleにある。`Std.Heap`の行は、本体が`rows::region`にあるうえ、この速い
+    /// `StreamSource`の本体はタスクの行のmoduleにある。`std.Heap`の行は、本体が`rows::region`にあるうえ、この速い
     /// モードの`Ctx`では確かめられない。`HeapGet`と`HeapSwap`は、速いモードではいつも内部の誤りを返し
     /// (docs/spec/object-model.mdの「領域とchunk」)、どの行にも生きている領域が要るためである。`rows::region`の
     /// テストが、検査モードの`Ctx`で同じことを確かめる。

@@ -214,7 +214,7 @@ fn a_type_outside_the_prelude_and_the_entry_is_qualified_by_its_module() {
     // 名前の型は、診断の表示名と違って、名前が重ならなくてもモジュールで修飾する。後の入力が同じ名前を定義しても
     // 名前が変わらないようにするためである
     let text = "import FileIn\nid : a -> a\nid x = x\n\nmain : Unit -> <IO> Unit\nmain () =\n  let f = id (FileIn.open \"x.txt\")\n  FileIn.close f";
-    assert_eq!(instances_of(text, "id"), ["id@[Std.FileIn.FileIn]"]);
+    assert_eq!(instances_of(text, "id"), ["id@[std.FileIn.FileIn]"]);
     let modules = [("Shape.em", "pub data Shape = | Dot\n")];
     let text = "import Shape (Shape(..))\n\nid : a -> a\nid x = x\n\nmain : Unit -> <IO> Unit\nmain () =\n  let _ = id Dot\n  ()";
     assert_eq!(
@@ -830,7 +830,7 @@ main () = println (show (one () + two ()))
     assert_eq!(instances_of(text, "helper"), ["helper@[Unit]"]);
     assert_eq!(instances_of(text, "f"), ["f@[Unit]"]);
     assert_eq!(
-        instances_of(text, "Std.Heap.run_heap"),
-        ["Std.Heap.run_heap@[Unit, Int]"]
+        instances_of(text, "std.Heap.run_heap"),
+        ["std.Heap.run_heap@[Unit, Int]"]
     );
 }

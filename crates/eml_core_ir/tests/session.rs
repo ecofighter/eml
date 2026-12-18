@@ -426,7 +426,7 @@ fn the_entry_function_has_the_name_the_lir_reads() {
 }
 
 /// rowに`Async`を持つ入力は、`main`と同じく始めの関数`root$input$N`とエントリに分かれる。始めの関数が入力の関数を
-/// `Std.Async.bottom`の閉包に包んで根の`Task`を返し、エントリはその`Task`を1つの引数に受けて結果を取り、値を書いた
+/// `std.Async.bottom`の閉包に包んで根の`Task`を返し、エントリはその`Task`を1つの引数に受けて結果を取り、値を書いた
 /// 文字列を返す (docs/spec/core-ir.mdの「REPLの入力」)。
 #[test]
 fn an_async_input_has_a_root_start_and_a_one_parameter_entry() {
@@ -437,14 +437,14 @@ fn an_async_input_has_a_root_start_and_a_one_parameter_entry() {
     let shown = session_core_text(&inputs, Pass::Translate);
     insta::assert_snapshot!(function(&shown, "root$input$2"), @r#"
     fn root$input$2() -> obj lin {
-      let c.0: tobj = closure "Std.Async.bottom@[Int]"(&input$2)
-      let t.1: obj lin = extern Std.Async.root_start(c.0)
+      let c.0: tobj = closure "std.Async.bottom@[Int]"(&input$2)
+      let t.1: obj lin = extern std.Async.root_start(c.0)
       return t.1
     }
     "#);
     insta::assert_snapshot!(function(&shown, "entry$input$2"), @r#"
     fn entry$input$2(t.0: obj lin) -> obj {
-      let t.1: int = extern Std.Async.root_result(t.0)
+      let t.1: int = extern std.Async.root_result(t.0)
       let s.2: obj = extern "core.Prelude.Show Int.show"(t.1)
       return s.2
     }

@@ -66,7 +66,7 @@ main () =
             let root = frames.last().expect("a point has a frame").source;
             assert_eq!(root, function.root(), "{}", function.symbol());
             assert!(root.std, "{}", function.symbol());
-            assert!(root.name.starts_with("Std.List."), "{}", root.name);
+            assert!(root.name.starts_with("std.List."), "{}", root.name);
             assert_eq!(&*frames[0].source.name, "main");
             assert!(!frames[0].source.std);
             let line = frames[0]

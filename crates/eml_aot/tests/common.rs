@@ -84,7 +84,7 @@ fn both(g.0: tobj) -> obj {
   return t.1
 }
 fn count(c.0: int) -> int {
-  let r.1: int = extern Std.Atomic.add(3, c.0)
+  let r.1: int = extern std.Atomic.add(3, c.0)
   return r.1
 }
 fn half() -> float {

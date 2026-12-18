@@ -3,7 +3,7 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/names/async_op_handled.em
 ---
-[E1058] Error: operation `await_cell` of the abstract effect `Async` is not visible outside `Std.Async`
+[E1058] Error: operation `await_cell` of the abstract effect `Async` is not visible outside `std.Async`
     ╭─[ check-fail/names/async_op_handled.em:9:11 ]
     │
   9 │     | ctl Async.await_cell c k -> k Async.Woke
@@ -16,7 +16,7 @@ input_file: tests/ui/check-fail/names/async_op_handled.em
     │   ─────┬────  
     │        ╰────── declared here
 ────╯
-[E1058] Error: operation `reschedule` of the abstract effect `Async` is not visible outside `Std.Async`
+[E1058] Error: operation `reschedule` of the abstract effect `Async` is not visible outside `std.Async`
     ╭─[ check-fail/names/async_op_handled.em:10:11 ]
     │
  10 │     | ctl Async.reschedule () k -> k Async.Woke
@@ -29,7 +29,7 @@ input_file: tests/ui/check-fail/names/async_op_handled.em
     │   ─────┬────  
     │        ╰────── declared here
 ────╯
-[E1058] Error: operation `await_time` of the abstract effect `Async` is not visible outside `Std.Async`
+[E1058] Error: operation `await_time` of the abstract effect `Async` is not visible outside `std.Async`
     ╭─[ check-fail/names/async_op_handled.em:11:11 ]
     │
  11 │     | ctl Async.await_time ms k -> k Async.Woke
@@ -42,7 +42,7 @@ input_file: tests/ui/check-fail/names/async_op_handled.em
     │   ─────┬────  
     │        ╰────── declared here
 ────╯
-[E1058] Error: operation `await_drain` of the abstract effect `Async` is not visible outside `Std.Async`
+[E1058] Error: operation `await_drain` of the abstract effect `Async` is not visible outside `std.Async`
     ╭─[ check-fail/names/async_op_handled.em:12:11 ]
     │
  12 │     | ctl Async.await_drain s k -> k Async.Woke

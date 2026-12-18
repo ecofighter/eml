@@ -24,8 +24,8 @@ use crate::def_map::{
 };
 use crate::hir::*;
 use crate::item_tree::{FunctionItem, InputItemKind, ItemTree, LinkDecl, SignatureItem};
-use crate::load::{LoadedModule, STD_ROOT};
-use crate::program::{ItemId, Items, Module, ModuleId, ModuleOrigin, Program};
+use crate::load::LoadedModule;
+use crate::program::{Builtin, ItemId, Items, Module, ModuleId, ModuleOrigin, Program};
 use class::ContextScope;
 use expr::BodyLowering;
 use types::{TypeLowering, Vars};
@@ -62,6 +62,7 @@ pub fn lower(def_map: &DefMap, modules: &[LoadedModule]) -> (Program, Vec<Diagno
             loaded.tree.file,
             def_map.module_name(module),
             def_map.origin(module),
+            loaded.path.clone(),
         ));
         debug_assert_eq!(id, module);
     }
@@ -878,10 +879,11 @@ fn unknown_qualifier(
         Label::new(file, range, "no import gives this qualifier"),
     );
     let short = items.std_short_name_of(qualifier);
+    // モジュールの名前は`std.`で始まり、書いた修飾子 (短い名前か`Std.`で始めた形) とは綴りが違う。そのため、別名で
+    // importしたかは、短い名前から作ったモジュールの名前で引く
     let usable = items.qualifiers_of(qualifier).first().copied().or_else(|| {
-        let short = short.filter(|&short| short == qualifier)?;
         items
-            .qualifiers_of(&format!("{STD_ROOT}.{short}"))
+            .qualifiers_of(&format!("{}.{}", Builtin::Std.name(), short?))
             .first()
             .copied()
     });
@@ -924,7 +926,8 @@ fn unknown_qualifier(
     } else {
         diagnostic
             .with_help(format!(
-                "add `import {short}` to use the standard module `{STD_ROOT}.{short}`"
+                "add `import {short}` to use the standard module `{}.{short}`",
+                Builtin::Std.name()
             ))
             .with_fix(format!("add `import {short}`"), edits)
     }

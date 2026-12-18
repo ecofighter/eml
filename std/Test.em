@@ -1,5 +1,5 @@
--- テストのライブラリ (docs/spec/stdlib.mdの「`Std.Test`」)。実行系の関数を直に呼ばず、`Std.List`、`Std.String`、
--- `Std.Env`の上にemlだけで書く。出力の約束と走らせ手の通る条件も同じ節が定める
+-- テストのライブラリ (docs/spec/stdlib.mdの「`std.Test`」)。実行系の関数を直に呼ばず、`std.List`、`std.String`、
+-- `std.Env`の上にemlだけで書く。出力の約束と走らせ手の通る条件も同じ節が定める
 import String
 import List
 import Env

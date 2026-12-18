@@ -13,11 +13,12 @@ use crate::program::{Builtin, ModuleId, ModuleOrigin};
 use crate::{CORE, STD};
 
 /// 2つのPreludeの、パッケージの中のパス。
-const PRELUDE: &str = "Prelude";
+pub(crate) const PRELUDE: &str = "Prelude";
 /// ソースの暗黙の修飾子。2つのPreludeのどちらにも届く (docs/spec/modules.mdの「Prelude」)。
 pub(crate) const PRELUDE_QUALIFIER: &str = "Prelude";
 const MAIN: &str = "Main";
-/// 書いたimportのパスで`std`のモジュールを指す根 (`Std.Fs`)。`std`のPrelude以外のモジュールの正式な名前もこれで始める。
+/// 書いたimportのパスで`std`のモジュールを指す根 (`import Std.Fs`)。モジュールの名前には現れない
+/// (docs/spec/modules.mdの「標準ライブラリ」)。
 pub(crate) const STD_ROOT: &str = "Std";
 const PRELUDE_FILE: &str = "Prelude.em";
 
@@ -57,9 +58,11 @@ pub enum ImportTarget {
 
 #[derive(Debug)]
 pub struct LoadedModule {
-    /// `core.Prelude`、`Main`、`Std.Fs`、`Report.Csv`。標準ライブラリのモジュールは正式な名前である。
+    /// `core.Prelude`、`Main`、`std.Fs`、`Report.Csv`。標準ライブラリのモジュールは正式な名前である。
     pub name: String,
     pub origin: ModuleOrigin,
+    /// パッケージの木か利用者の根からのモジュールのパス (`Fs`、`Report.Csv`)。エントリとセッションの入力では`None`。
+    pub path: Option<ModulePath>,
     /// `tree` のポインタを解決する構文木。
     pub parse: Parse,
     pub tree: ItemTree,
@@ -155,7 +158,13 @@ pub fn load_with_std(
     let cache = ImportCache::default();
     let mut loader = Loader::new([core, std], root, entry_file, source, &cache);
     let prelude = loader.add_preludes();
-    let entry = loader.add(MAIN, entry_path.to_string(), entry_text, ModuleOrigin::User);
+    let entry = loader.add(
+        MAIN,
+        None,
+        entry_path.to_string(),
+        entry_text,
+        ModuleOrigin::User,
+    );
     let (loaded, diagnostics, _) = loader.finish(prelude, entry);
     (loaded, diagnostics)
 }
@@ -312,7 +321,13 @@ impl<'a> Loader<'a> {
         let id = module_id(self.modules.len());
         let name = builtin_name(builtin, path);
         self.by_path.insert((origin, path.clone()), id);
-        self.add(&name, builtin_shown(builtin, file), text, origin);
+        self.add(
+            &name,
+            Some(path.clone()),
+            builtin_shown(builtin, file),
+            text,
+            origin,
+        );
         Some(id)
     }
 
@@ -349,13 +364,20 @@ impl<'a> Loader<'a> {
         (loaded, diagnostics, read)
     }
 
-    /// ユーザーと標準ライブラリのモジュール。ファイルの文法で読む。
-    fn add(&mut self, name: &str, path: String, text: &str, origin: ModuleOrigin) -> FileId {
+    /// ユーザーと標準ライブラリのモジュール。ファイルの文法で読む。`module`は`LoadedModule::path`である。
+    fn add(
+        &mut self,
+        name: &str,
+        module: Option<ModulePath>,
+        path: String,
+        text: &str,
+        origin: ModuleOrigin,
+    ) -> FileId {
         debug_assert!(
             origin.session().is_none(),
             "a session module goes through `add_session`"
         );
-        self.add_parsed(name, path, text, origin, eml_syntax::parse)
+        self.add_parsed(name, module, path, text, origin, eml_syntax::parse)
     }
 
     /// セッションのモジュール。読み方は `form` だけで決める。
@@ -372,12 +394,13 @@ impl<'a> Loader<'a> {
             InputForm::File { .. } => eml_syntax::parse,
             InputForm::Query => eml_syntax::parse_query,
         };
-        self.add_parsed(name, path, text, origin, parse)
+        self.add_parsed(name, None, path, text, origin, parse)
     }
 
     fn add_parsed(
         &mut self,
         name: &str,
+        module: Option<ModulePath>,
         path: String,
         text: &str,
         origin: ModuleOrigin,
@@ -391,6 +414,7 @@ impl<'a> Loader<'a> {
         self.modules.push(LoadedModule {
             name: name.to_string(),
             origin,
+            path: module,
             parse,
             tree,
             targets: Vec::new(),
@@ -454,7 +478,13 @@ impl<'a> Loader<'a> {
                 let id = module_id(self.modules.len());
                 self.by_path.insert(key, id);
                 self.remember(&import.path, Cached::User(text.clone()));
-                self.add(&import.path.dotted(), shown, &text, ModuleOrigin::User);
+                self.add(
+                    &import.path.dotted(),
+                    Some(import.path.clone()),
+                    shown,
+                    &text,
+                    ModuleOrigin::User,
+                );
                 // ユーザーのモジュールが勝っても同じパスの標準ライブラリのモジュールを読むのは、そこにしかない名前を
                 // 引いたときに `import Std.X as F` の help を付けるためである
                 self.builtin_module(Builtin::Std, &import.path);
@@ -542,13 +572,10 @@ impl<'a> Loader<'a> {
     }
 }
 
-/// パッケージの正式な名前の前置きを付けたモジュールの名前。`std`のPrelude以外のモジュールは、書いたimportのパスと同じ
-/// `Std.`で始める。
+/// パッケージの名前を前に付けたモジュールの名前 (`core.Prelude`、`std.Fs`)。どの層もこの名前を使う
+/// (docs/spec/modules.mdの「標準ライブラリ」)。
 fn builtin_name(builtin: Builtin, path: &ModulePath) -> String {
-    match builtin {
-        Builtin::Std if path.dotted() != PRELUDE => format!("{STD_ROOT}.{}", path.dotted()),
-        Builtin::Core | Builtin::Std => format!("{}.{}", builtin.name(), path.dotted()),
-    }
+    format!("{}.{}", builtin.name(), path.dotted())
 }
 
 /// `Std.` で始まるパスの、`std/` からのパス。
@@ -561,9 +588,9 @@ fn std_relative(path: &ModulePath) -> Option<ModulePath> {
     }
 }
 
-/// `Std.Prelude` は Prelude のファイルを指すが、Prelude は暗黙に取り込むので `Prelude` と同じく予約する。別名のない
-/// `import Std.Prelude` は修飾子が `Prelude` になるが、別名で直せる誤りではないので、修飾子の検査より先に引いて
-/// 「別名を選べ」という help を付けない (docs/spec/modules.md の「標準ライブラリ」)。
+/// 書いたimportのパスが根`Std`の下のPreludeを指すか。そのパスは`std`のPreludeのファイルを指すが、Preludeは暗黙に
+/// 取り込むので`Prelude`と同じく予約する。別名のない`import Std.Prelude`は修飾子が`Prelude`になるが、別名で直せる誤り
+/// ではないので、修飾子の検査より先に引いて「別名を選べ」というhelpを付けない (docs/spec/modules.mdの「標準ライブラリ」)。
 fn is_std_prelude(name: &str) -> bool {
     name.strip_prefix(STD_ROOT)
         .and_then(|rest| rest.strip_prefix('.'))

@@ -1,4 +1,4 @@
--- E1001: 領域を作る行は`Std.Heap`の外から見えない
+-- E1001: 領域を作る行は`std.Heap`の外から見えない
 import Heap
 
 main : Unit -> <IO> Unit

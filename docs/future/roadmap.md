@@ -54,8 +54,8 @@ Rustの処理系に、emlで書くコンパイラが要る言語の機能と道�
 - `native-backtrace`: 実行時エラーが、呼び出しの連なり (backtrace) と、stdの中の誤りに最も近い利用者のフレームを書く。順は問わない。決めたこと: 実行時エラーは、誤りを置いたときに64個までの戻り先の番地を記録し、出どころの表から`at f (file:l:c)`の行を書く。深い`Panic`でも行と最も近い利用者のフレームが出ることを確かめる。`extern`の文の位置は[LIR](../spec/lir.md)の「出どころ」による。論点: 表をいつも作るか。側はSとR、優先は(1)。前提: なし。設計: [ネイティブの実行系](../spec/native.md)の「出どころの表」
 - `front-seam`: LIRのテキストの継ぎ目と、フロントエンドの扉を作る。決めたこと: `eml lir`、`FrontEnd::at`、`--front PATH`、見出し`eml-lir <要約値>`を入れ、`check`、`run`、`build`の要求の手順と、終了コードと診断のバイト列の受け渡しを決める。要求は、パッケージのグラフ (各パッケージの名前、表示するライブラリのディレクトリ、依存の鍵、`unsafe`の許しのビットと、根のパッケージのテストだけの依存) と、対象 (入りのファイルか、ライブラリのモジュールの一覧) を運ぶ。モジュールの本文は、(パッケージ、モジュールのパス) を鍵にした答えとして返る。答えは、本文、見つからない、大文字と小文字だけが違う近いもの (実際の名前つき)、読めない (種類つき) の4種類である。LIRの文法を[LIR](../spec/lir.md)に移し、比べるためのdump (`eml debug cst`、`debug types`、`debug core --after translate|optimize|ep`、`debug lir --after <パス>`と`--origins`) の形を[テスト戦略](../implementation/testing.md)の「LIRのテキストの形」と「Core IRのテキストの形」の隣に書く。出力のどの番号と順番も仕様が決めることを確かめ、「実装の順」と印の付いた項を残さない。読み戻しはコーパスで、出どころとリンクの表を含めて正確である。2回の実行と、workerが1つとNのときで、出力のバイトが等しい。扉の約束 (Sのverifierは頑健さのためで安全の境界ではない) を仕様に書く。論点: 答えを問いごとに1回のコールバックで渡すか、Fが足りない鍵を返し、Sが文を足して要求を繰り返すか。Fは1回の読み込みで各鍵を高々1度しか問わないので、どちらでも出力は同じである。側はstage 0からS、優先は(1)。前提: `module-root`。設計: [セルフホストの設計](selfhost.md)の「継ぎ目」
 - `interface-export`: Fが使う表を、Rustから生成したemlのモジュールにする。決めたこと: この段がパッケージ`compiler` (`compiler/eml.toml`、ライブラリは`compiler/src/`) を作る。`eml interface`は、`compiler/src/Gen/Interface.em` (externとprimの行、`LIR_VERSION`) と`compiler/src/Gen/Std.em` (木`core/`と`std/`から作る、埋め込む標準ライブラリ) の2つのファイルを書く。CIの`--check`は、生成したものが古いときと、`LIR_VERSION`を上げ忘れたときに落ちる。側はS、優先は(1)。前提: `module-root`。設計: [セルフホストの設計](selfhost.md)の「継ぎ目」
-- `port-base`: `compiler/`の土台を作る。決めたこと: ライブラリ`compiler/src/`を`Base/`、`Diag/`、`Syntax/`、`Hir/`、`Types/`、`CoreIr/`、`Lir/`、`Driver/`、`Gen/`、`Tools/`に分ける。importの循環は1つのディレクトリの中に限る ([モジュールと名前解決](../spec/modules.md)の「import の循環」) ので、各層は平らな1つのディレクトリにし、`compiler/src/`の直下にモジュールを置かない。`Ref`の上の入れ物 (列、ハッシュの表と集合、interner) を書き、`Hash`は手で書く (FNVを32ビットに切る形`(((h ^^^ b) * 16777619) &&& 4294967295)`)。`Diagnostic`のデータ、ソース、位置を書く。CIにジョブ`selfhost`を足し、フロントエンドの単位の表を[セルフホストの設計](selfhost.md)の「移植の構成」に書く。`compiler/tests/<Layer>/`の下の各ファイルは、`main`が`Std.Test`の`run`を呼ぶ入りのファイルで、`pub`の項目だけをテストする。テストのファイルが共有する補助はパッケージ`compiler/testing/` (`import testing.X`) にし、`compiler`のテストだけの依存にする。これらのファイルはパッケージのテストの走らせ手が走らせ、[標準ライブラリ](../spec/stdlib.md)の「`Std.Test`」の通る条件で通る。先頭のコメントの行が`-- ignore: <理由>`のファイルは、普段の実行から外れ、ジョブ`selfhost`で走る。本番のモジュールは`Std.Test`をimportしない。完了は、`String`を鍵にした100万回の挿入と探索が`Map`の結果と一致し、`compiler/`がCIの4つの対象で組め、ジョブ`selfhost`で`eml check --manifest compiler/eml.toml`と`eml check --manifest compiler/testing/eml.toml`が誤りを出さないことである。側はstage 0とF、優先は(1)。前提: `module-root`、`spec-groups`、`diag-render`、`native-backtrace`、`front-seam`、`interface-export`。設計: [セルフホストの設計](selfhost.md)の「移植の構成」
-- `bench-compiler-v2`: `bench/compiler`を`compiler/`の部品の上で書き直した`compiler_ref`を作り、言語を固める前の条件を確かめる。決めたこと: 3,000行以上のemlのプログラムが`Ref`と`Heap h`、新しいパターン、モジュールの循環とパッケージ (パスで指す依存と、テストだけの依存を持つ`tests/`の入りのファイル) を使い、計画に書いた目標を満たす。`compiler_ref`は、パスでパッケージ`compiler`に依存するパッケージである。`Std.Test`に、事例の一覧のファイルから実行時にテストを作る形と、変わった出力を受け入れる手段を持つファイルの期待値の形を足す。`compiler_ref`のテストを、この2つとインラインの期待値 (`check_text`) の3つの形で書く。`compiler_ref`を`bench/compiler.sh`と同じ門で測り、エフェクト、`Ref`、`par`を持つ1つのモジュールが大きくなる行を`bench/compile.sh`に足す。テストに言語の規則 (呼び出し元の位置、宣言) が要るかを、タグの条件として計画に記録する。既定では要らないとする。側はF、優先は(2)。前提: `port-base`。設計: [計測の基準](../implementation/benchmarks.md)の「小さなコンパイラ」
+- `port-base`: `compiler/`の土台を作る。決めたこと: ライブラリ`compiler/src/`を`Base/`、`Diag/`、`Syntax/`、`Hir/`、`Types/`、`CoreIr/`、`Lir/`、`Driver/`、`Gen/`、`Tools/`に分ける。importの循環は1つのディレクトリの中に限る ([モジュールと名前解決](../spec/modules.md)の「import の循環」) ので、各層は平らな1つのディレクトリにし、`compiler/src/`の直下にモジュールを置かない。`Ref`の上の入れ物 (列、ハッシュの表と集合、interner) を書き、`Hash`は手で書く (FNVを32ビットに切る形`(((h ^^^ b) * 16777619) &&& 4294967295)`)。`Diagnostic`のデータ、ソース、位置を書く。CIにジョブ`selfhost`を足し、フロントエンドの単位の表を[セルフホストの設計](selfhost.md)の「移植の構成」に書く。`compiler/tests/<Layer>/`の下の各ファイルは、`main`が`std.Test`の`run`を呼ぶ入りのファイルで、`pub`の項目だけをテストする。テストのファイルが共有する補助はパッケージ`compiler/testing/` (`import testing.X`) にし、`compiler`のテストだけの依存にする。これらのファイルはパッケージのテストの走らせ手が走らせ、[標準ライブラリ](../spec/stdlib.md)の「`std.Test`」の通る条件で通る。先頭のコメントの行が`-- ignore: <理由>`のファイルは、普段の実行から外れ、ジョブ`selfhost`で走る。本番のモジュールは`std.Test`をimportしない。完了は、`String`を鍵にした100万回の挿入と探索が`Map`の結果と一致し、`compiler/`がCIの4つの対象で組め、ジョブ`selfhost`で`eml check --manifest compiler/eml.toml`と`eml check --manifest compiler/testing/eml.toml`が誤りを出さないことである。側はstage 0とF、優先は(1)。前提: `module-root`、`spec-groups`、`diag-render`、`native-backtrace`、`front-seam`、`interface-export`。設計: [セルフホストの設計](selfhost.md)の「移植の構成」
+- `bench-compiler-v2`: `bench/compiler`を`compiler/`の部品の上で書き直した`compiler_ref`を作り、言語を固める前の条件を確かめる。決めたこと: 3,000行以上のemlのプログラムが`Ref`と`Heap h`、新しいパターン、モジュールの循環とパッケージ (パスで指す依存と、テストだけの依存を持つ`tests/`の入りのファイル) を使い、計画に書いた目標を満たす。`compiler_ref`は、パスでパッケージ`compiler`に依存するパッケージである。`std.Test`に、事例の一覧のファイルから実行時にテストを作る形と、変わった出力を受け入れる手段を持つファイルの期待値の形を足す。`compiler_ref`のテストを、この2つとインラインの期待値 (`check_text`) の3つの形で書く。`compiler_ref`を`bench/compiler.sh`と同じ門で測り、エフェクト、`Ref`、`par`を持つ1つのモジュールが大きくなる行を`bench/compile.sh`に足す。テストに言語の規則 (呼び出し元の位置、宣言) が要るかを、タグの条件として計画に記録する。既定では要らないとする。側はF、優先は(2)。前提: `port-base`。設計: [計測の基準](../implementation/benchmarks.md)の「小さなコンパイラ」
 
 #### 第2部: emlで書いたコンパイラ
 
@@ -95,13 +95,13 @@ Rustのフロントエンドを層ごとにFへ移し、コード生成器との
 
 FFIの低い層の機能、パッケージのエクスポートと版、層をFに入れる。下ろしがemlにあるので、FFIの下ろしは一度だけemlで書く。
 
-- `ffi-core`: 信頼の形 (`Unsafe`と`trust`)、`Ptr`と`CFn`、Cのスカラーの読み書き、幅の決まった整数と`errno`、`ByteBuf`を入れる。決めたこと: 形は[FFIと拡張の設計](ffi.md)の「低い層の機能」のとおりである。`ByteBuf`は層0で、`compiler/`は次のbumpの後に使える。`unsafe`の許し (層1) は[セルフホストの設計](selfhost.md)の「層とFFIの規則」に従う。この段は、`trust`と、`Std.Unsafe`と`Std.Ffi`のimportをその許しの下に置き、`extern "C"`と`link`と同じ診断を出す。側はF、優先は(1)。前提: `port-lower`。設計: [FFIと拡張の設計](ffi.md)の「低い層の機能」
-- `ffi-layout`: Cの配置、静的な変数、`CBox`、貸し、NULで終わる文字列を入れる。決めたこと: 不透明な配置は層1である。貸す閉包は`once`で、行は{IO, Panic, Unsafe}に含まれる。`blocking`の行は`CBox`を受け、`Ptr`、`CFn`、`calls_back`を断る。`Std.Ffi`の`with_cstring`、`of_cstring`、`with_utf16`などをemlで書く。Cの構造体は、配置をこの段で、値渡しを`ffi-struct-abi`で入れる。NULで終わる文字列は、利用者の`extern "C"`で渡せるようにする。側はF、優先は(1)。前提: `ffi-core`。設計: [FFIと拡張の設計](ffi.md)の「低い層の機能」
+- `ffi-core`: 信頼の形 (`Unsafe`と`trust`)、`Ptr`と`CFn`、Cのスカラーの読み書き、幅の決まった整数と`errno`、`ByteBuf`を入れる。決めたこと: 形は[FFIと拡張の設計](ffi.md)の「低い層の機能」のとおりである。`ByteBuf`は層0で、`compiler/`は次のbumpの後に使える。`unsafe`の許し (層1) は[セルフホストの設計](selfhost.md)の「層とFFIの規則」に従う。この段は、`trust`と、`std.Unsafe`と`std.Ffi`のimportをその許しの下に置き、`extern "C"`と`link`と同じ診断を出す。側はF、優先は(1)。前提: `port-lower`。設計: [FFIと拡張の設計](ffi.md)の「低い層の機能」
+- `ffi-layout`: Cの配置、静的な変数、`CBox`、貸し、NULで終わる文字列を入れる。決めたこと: 不透明な配置は層1である。貸す閉包は`once`で、行は{IO, Panic, Unsafe}に含まれる。`blocking`の行は`CBox`を受け、`Ptr`、`CFn`、`calls_back`を断る。`std.Ffi`の`with_cstring`、`of_cstring`、`with_utf16`などをemlで書く。Cの構造体は、配置をこの段で、値渡しを`ffi-struct-abi`で入れる。NULで終わる文字列は、利用者の`extern "C"`で渡せるようにする。側はF、優先は(1)。前提: `ffi-core`。設計: [FFIと拡張の設計](ffi.md)の「低い層の機能」
 - `packages`: パッケージが依存する側に見せるものを広げ、パッケージに版を付ける。決めたこと: 再エクスポート`pub import`、書いたパッケージを狭めるだけのエクスポートの一覧`[lib] exports`、orphan規則をパッケージ単位に広げるか、`[package] version`と`{ path, version }`を扱う。どの欄も足すだけで、今書いたmanifestはそのまま通る。各欄は、RustのSのmanifestの読み手、要求、Fを1つのコミットで変える ([セルフホストの設計](selfhost.md)の「Rustの作業」の基準39の種類7)。論点: 1つの`[package] name`の2つの版を、IRの名前でどう見分けるか。既定では、グラフは1つの名前に1つの版だけを持ち、名前だけでパッケージを見分ける。側はFとS、優先は(1)。前提: `front-retire`。設計: [セルフホストの設計](selfhost.md)の「パッケージ、ビルドの道具、stdの層」
-- `tiers`: 層を入れる。決めたこと: 能力`internal`、`builtin`、`kernel`の意味、ツールチェーンの根のファイル`toolchain` (ツールチェーンのパッケージを根の下のディレクトリで挙げ、能力を添える)、`--toolchain-root` (唯一の上書きで、安全の境界ではない。組み込みのパッケージはこれから読まない)、`pub(internal)`、最初の`Std.Internal.*`のモジュールとその見える範囲の規則、E1033の一般化、E1032の拡張、[モジュールと名前解決](../spec/modules.md)に書く公開の範囲の順、場合Aの保留の行の`Unsafe`を入れる。ファイル`toolchain`、`--toolchain-root`、要求の中の能力は、Sに足すもの (基準39の種類7) である。降格は成否の変更として挙げる。この段の中ではbumpせず、`compiler/`、`driver/`、`abi/`は層の構文をまだ使わない。次のbumpが移り変わりになる。裁定: 保留の行と`Unsafe`の最終の表、能力の決め方、能力のファイルの書き方。側はFとS、優先は(1)。前提: `packages`。設計: [セルフホストの設計](selfhost.md)の「層とFFIの規則」
+- `tiers`: 層を入れる。決めたこと: 能力`internal`、`builtin`、`kernel`の意味、ツールチェーンの根のファイル`toolchain` (ツールチェーンのパッケージを根の下のディレクトリで挙げ、能力を添える)、`--toolchain-root` (唯一の上書きで、安全の境界ではない。組み込みのパッケージはこれから読まない)、`pub(internal)`、最初の`std.Internal.*`のモジュールとその見える範囲の規則、E1033の一般化、E1032の拡張、[モジュールと名前解決](../spec/modules.md)に書く公開の範囲の順、場合Aの保留の行の`Unsafe`を入れる。ファイル`toolchain`、`--toolchain-root`、要求の中の能力は、Sに足すもの (基準39の種類7) である。降格は成否の変更として挙げる。この段の中ではbumpせず、`compiler/`、`driver/`、`abi/`は層の構文をまだ使わない。次のbumpが移り変わりになる。裁定: 保留の行と`Unsafe`の最終の表、能力の決め方、能力のファイルの書き方。側はFとS、優先は(1)。前提: `packages`。設計: [セルフホストの設計](selfhost.md)の「層とFFIの規則」
 - `eml-pkg`: ビルドの道具`eml pkg`の最初の形を作る。順は問わない。決めたこと: 版の解決とロックのファイル、manifestに書く実行ファイル (`[[bin]]`、基準39の種類7)、`eml pkg test`を入れる。`eml pkg test`は、パッケージの`tests/`の入りのファイルを1つずつ子のプロセスとして、時間の上限を付けて並列に走らせる。通る条件と`ignore`の印は、Rustの走らせ手 (`crates/eml_cli/tests/runner.rs`) と同じにする。`compiler/`のテストをこれに移し、Rustの走らせ手を`compiler/`に使うのをやめる。emlのmanifestの読み手は、この段と`driver-eml`のうち先に閉じる段が書き、RustのSとちょうど同じ欄を読む。側はF、道具。前提: `packages`、`driver-std`。設計: [セルフホストの設計](selfhost.md)の「パッケージ、ビルドの道具、stdの層」
 - `ffi-callbacks`: 同期のコールバックと`Root`を入れる。決めたこと: `extern "C" export`とトランポリン、`calls_back`の行、入れ子のエントリ、コールバックの根の表を入れる。比べる関数を渡すAPI (`qsort`)、ソルバー、訪問のAPIが使う。裁定: 入れ子のエントリと貸しの窓の健全さ。側はF、優先は(3)。前提: `ffi-layout`。設計: [FFIと拡張の設計](ffi.md)の「低い層の機能」
-- `ffi-bare`: 裸の関数、順序付きのatomicとfence、`Notifier`、フレームのスロット、ホストのループの基本操作を入れる。決めたこと: フレームのスロット (`Std.Internal.Frame`) とホストのループの関数は層2である。自分のスレッドを持つCのライブラリは`Notifier`でemlへ知らせる。検査モードは、予約のシグナルの扱いをrunの終わりに比べる。裁定: 予約のシグナル。側はF、優先は(1)。前提: `ffi-callbacks`。設計: [FFIと拡張の設計](ffi.md)の「低い層の機能」
+- `ffi-bare`: 裸の関数、順序付きのatomicとfence、`Notifier`、フレームのスロット、ホストのループの基本操作を入れる。決めたこと: フレームのスロット (`std.Internal.Frame`) とホストのループの関数は層2である。自分のスレッドを持つCのライブラリは`Notifier`でemlへ知らせる。検査モードは、予約のシグナルの扱いをrunの終わりに比べる。裁定: 予約のシグナル。側はF、優先は(1)。前提: `ffi-callbacks`。設計: [FFIと拡張の設計](ffi.md)の「低い層の機能」
 - `std-layers`: 標準ライブラリを層に分ける。決めたこと: パッケージ`std`のモジュールのうち`core`の境界を満たすものを`core`へ移す。境界は、依存を持たず、externのエフェクトは`Panic`だけで、externの行は`Pure`か`Panics`で書き込まないことである。モジュールを動かすときは、転送のモジュールを足してから移す。`alloc`の名前を使うか、予約をやめるかを決める。bump: 中に1つ。側はF、優先は(1)。前提: `tiers`。設計: [セルフホストの設計](selfhost.md)の「パッケージ、ビルドの道具、stdの層」
 - `ffi-struct-abi`: 値渡しの構造体を入れる。順は問わない。決めたこと: 対象のABIごとに分け方の関数を1つ持ち、署名の全体を受ける。最初の使い手 (Appleのarm64のAppKit、Win64のWinUI) は、SysV x86_64のスタックの値渡しを要らない。側はF、優先は(3)。前提: `ffi-layout`、`ffi-callbacks`。設計: [FFIと拡張の設計](ffi.md)の「低い層の機能」
 
@@ -114,17 +114,17 @@ FFIの低い層の機能、パッケージのエクスポートと版、層をF�
 - `kernel-sanitize`: emlの下ろしがThreadSanitizerの呼び出しを入れる。決めたこと: 核のsanitizerの裁定がThreadSanitizerを認めたときに行い、fenceの場所に印を付ける。認めないときは、裁定が代わりを名指す。側はF、優先は(1)。前提: `port-lower`、`rt-core`。設計: [セルフホストの設計](selfhost.md)の「実行系の移植」
 - `steps-eml`: スケジューラの決めること (`eml_steps`) をemlに移す。決めたこと: `Unsafe`のない安全なemlで書く。探索器がemlの版をどの範囲でも動かし、Rustの版と同じ効果を求める。今の14の主張は実行できる述語にする。側はK、優先は(1)。前提: `rt-core`、`kernel-sanitize`。設計: [スケジューラ](../spec/scheduler.md)の「証明すること」
 - `heap-eml`: ヒープ (`eml_heap`) をemlに移す。決めたこと: 核の行と、それを覆う確かめを書く。その後の項目の`release_ok`、`Heap::release`の順、大きい物体の留めの項目を、この段で閉じるか書き直す。側はK、優先は(1)。前提: `rt-core`、`kernel-sanitize`。設計: [オブジェクトモデル](../spec/object-model.md)の「証明すること」
-- `sched-runtime-eml`: スケジューラ、実行系のエントリと行、`eml_io`、プロセスの層、`eml_prof`のsamplerをemlに移す。決めたこと: 受け渡しのAPIは、`runtime`のただ1つの公開のmoduleである。`Std.Tls`と`Std.Gui`の腕は、`tls`と`gui`の変種にだけリンクする1つのRustの葉のstaticlib (`eml_tls`と`eml_gui`) を、小さなC ABIで呼ぶ。「FFIがまだない」で足したexternの行を移す。その後の項目の`read_into`と、熱いエントリの`catch_unwind`の項目を、この段で書き直す。裁定: 1つのプロセスの2つのrunを、この段の計画の前に受ける (既定はFを子として起こし、2つ目のrunを作らない)。側はK、優先は(1)。前提: `steps-eml`、`heap-eml`。設計: [セルフホストの設計](selfhost.md)の「実行系の移植」
+- `sched-runtime-eml`: スケジューラ、実行系のエントリと行、`eml_io`、プロセスの層、`eml_prof`のsamplerをemlに移す。決めたこと: 受け渡しのAPIは、`runtime`のただ1つの公開のmoduleである。`std.Tls`と`std.Gui`の腕は、`tls`と`gui`の変種にだけリンクする1つのRustの葉のstaticlib (`eml_tls`と`eml_gui`) を、小さなC ABIで呼ぶ。「FFIがまだない」で足したexternの行を移す。その後の項目の`read_into`と、熱いエントリの`catch_unwind`の項目を、この段で書き直す。裁定: 1つのプロセスの2つのrunを、この段の計画の前に受ける (既定はFを子として起こし、2つ目のrunを作らない)。側はK、優先は(1)。前提: `steps-eml`、`heap-eml`。設計: [セルフホストの設計](selfhost.md)の「実行系の移植」
 - `kernel-swap`: emlの核を既定にする。決めたこと: 核のsanitizerの実行が綺麗で、認められていればThreadSanitizerの実行を含む。閉じた後に差分の窓を置く。窓は、4つの対象で全体のテストを20回以上、std、下ろし、Portable IR、実行系に触れる3つ以上のmergeした段にまたがって流し、差の失敗が0であることである。窓は順を問わない段 (TLSとGUIの移植、道具) で満たし、`jit-host`を始める前に終える。およそ1か月で満たせないときは、窓の数を利用者が決める。bump: 後に1つ。側はK、優先は(1)。前提: `sched-runtime-eml`、`kernel-sanitize`。設計: [セルフホストの設計](selfhost.md)の「実行系の移植」
 - `jit-host`: JITのhostをemlのプロセスの層に書き、shimにC ABIの面を付ける。決めたこと: shimのC ABIの面はおよそ15から20のエントリで、ほかのRustのstaticlibをリンクする間は共有のライブラリである。shimのコードを動かす`Unsafe`の場所は1つである。Fを同じプロセスで動かす形を選ぶときは、大域の状態を調べる。プロセスの層の面を入れ、ブランチのバンドルでbumpしてから、CLIがそれを使う。完了は、hostを通した`run`、`build`、`repl`のUI、REPL、`bench/`の出力がSの道と同じで、同じPortable IRのobjectがバイトごとに等しく、1つのプロセスでrunが1つであることである。裁定: エンジンの約束の書き直し、実行系とshimを1つのリンクの単位にすること。bump: プロセスの層の面の後に1つ。側はKとD、優先は(1)。前提: `kernel-swap`と差分の窓、`port-lower`、`ffi-core`。設計: [セルフホストの設計](selfhost.md)の「1つの実行ファイルへ」
-- `driver-eml`: CLIを`driver/`にemlで書き、`eml`を1つの実行ファイルにする。決めたこと: すべてのサブコマンド、旗、終了コード、REPLの端末、リンクの手順 (`Std.Exec`)、FFIの`dlopen`による`--link`、`prof`を書く。manifestの読み手、探索、パッケージのグラフをSからemlへ移す。Sの誤りの文とバイトごとに一致しなくてよい。emlのmanifestの読み手は、この段と`eml-pkg`のうち先に閉じる段が書く。UIテストの走らせ手を`driver/`に書き、スナップショットを1対1で移す (期待値は変えない)。UIテストの走らせ手と`eml pkg test`は、子のプロセスを起こし、時間を区切り、並列に走らせる1つの核を共有する。この核は、この段と`eml-pkg`のうち先に閉じる段が書く。`eml_cli`、`eml_jit`、`eml_aot`、`eml_clink`、`eml_test_support`、`eml_diagnostics`を消す。組み方を[セルフホストの設計](selfhost.md)の「ブートストラップ」の、CLIをemlで書いた後の形に替える。その後の項目の`perf`のmapの項目を書き直す。裁定: エンジンの約束の文を仕上げる。bump: `jit-host`との間に1つ。側はD、優先は(1)。前提: `jit-host`、`ffi-layout`、`ffi-bare`、`driver-std`。設計: [セルフホストの設計](selfhost.md)の「1つの実行ファイルへ」
+- `driver-eml`: CLIを`driver/`にemlで書き、`eml`を1つの実行ファイルにする。決めたこと: すべてのサブコマンド、旗、終了コード、REPLの端末、リンクの手順 (`std.Exec`)、FFIの`dlopen`による`--link`、`prof`を書く。manifestの読み手、探索、パッケージのグラフをSからemlへ移す。Sの誤りの文とバイトごとに一致しなくてよい。emlのmanifestの読み手は、この段と`eml-pkg`のうち先に閉じる段が書く。UIテストの走らせ手を`driver/`に書き、スナップショットを1対1で移す (期待値は変えない)。UIテストの走らせ手と`eml pkg test`は、子のプロセスを起こし、時間を区切り、並列に走らせる1つの核を共有する。この核は、この段と`eml-pkg`のうち先に閉じる段が書く。`eml_cli`、`eml_jit`、`eml_aot`、`eml_clink`、`eml_test_support`、`eml_diagnostics`を消す。組み方を[セルフホストの設計](selfhost.md)の「ブートストラップ」の、CLIをemlで書いた後の形に替える。その後の項目の`perf`のmapの項目を書き直す。裁定: エンジンの約束の文を仕上げる。bump: `jit-host`との間に1つ。側はD、優先は(1)。前提: `jit-host`、`ffi-layout`、`ffi-bare`、`driver-std`。設計: [セルフホストの設計](selfhost.md)の「1つの実行ファイルへ」
 - `rust-kernel-retire`: Rustの核を消す。決めたこと: 差分の窓、`driver-eml`、核の門 (`kernel-sanitize`の実行を含む) がそろってから消す。`eml_heap`、`eml_steps`、`eml_sched`、`eml_io`、`eml_runtime`、`eml_rtlib`、`eml_prof`と、`eml_cabi`の残りを消し、Verus、Miri、nightlyのRustが去る。TLSとGUIの葉のstaticlibは残す。`crates/eml_heap/CLAUDE.md`を核の門に替える。その後の項目の、エントリの後始末のTLSの項目を書き直す。閉じるときに、自前のコード生成器の引き金を確かめる。裁定: 前もって組んだshimをバンドルに入れること。bump: 後に1つ。側はS、優先は(1)。前提: `kernel-swap`、`driver-eml`。設計: [セルフホストの設計](selfhost.md)の「実行系の移植」
 
 ##### TLSとGUI
 
 TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-kernel-retire`の後に進めるが、差分の窓を満たすために早めてよい。
 
-- `tls-eml`: `Std.Tls`をemlで書く。決めたこと: 形は[FFIと拡張の設計](ffi.md)の「TLSとGUIをemlで書く形」のとおりである。プロトコルの状態機械、鍵の予定の組み立て、レコードの層、信頼できない入力の解析は安全なemlで書き、暗号の基本操作はaws-lcのlibcryptoから取る。秘密はCのメモリにだけ置く。macOSでOSの証明書の検証器をリンクする起動の費用も、この段で扱う。側はF、優先は(3)。前提: `ffi-layout`。設計: [FFIと拡張の設計](ffi.md)の「TLSとGUIをemlで書く形」
+- `tls-eml`: `std.Tls`をemlで書く。決めたこと: 形は[FFIと拡張の設計](ffi.md)の「TLSとGUIをemlで書く形」のとおりである。プロトコルの状態機械、鍵の予定の組み立て、レコードの層、信頼できない入力の解析は安全なemlで書き、暗号の基本操作はaws-lcのlibcryptoから取る。秘密はCのメモリにだけ置く。macOSでOSの証明書の検証器をリンクする起動の費用も、この段で扱う。側はF、優先は(3)。前提: `ffi-layout`。設計: [FFIと拡張の設計](ffi.md)の「TLSとGUIをemlで書く形」
 - `gui-host-loop`: ホストの文脈とホストのループを入れる。決めたこと: Parkがループのエントリを入れ子のエントリで呼び、ネイティブのループは`calls_back`のCの呼び出しである。スケジューラへの通り道はホストの文脈では断る。ホストのループの関数は層2である。裁定: ホストの文脈の健全さ。側はKとF、優先は(3)。前提: `ffi-callbacks`。設計: [FFIと拡張の設計](ffi.md)の「TLSとGUIをemlで書く形」
 - `gui-qt-eml`: Qtのbackendを、emlとCのshimで書く。決めたこと: 今の`gui-native`の振る舞いとUIのテストを保つ。その後の項目の`gui::`のテストの項目を書き直す。側はF、優先は(3)。前提: `gui-host-loop`。設計: [FFIと拡張の設計](ffi.md)の「GUI」
 - `gui-appkit-eml`: AppKitのbackendをemlで書く。決めたこと: 値渡しの構造体と裸の関数を使う。側はF、優先は(3)。前提: `gui-host-loop`、`ffi-struct-abi`、`ffi-bare`。設計: [FFIと拡張の設計](ffi.md)の「GUI」
@@ -172,7 +172,7 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - 操作の引数の Kind 変数: 操作の引数の型に現れる Kind 変数は `Unr` に固定している ([エフェクトと handler](../spec/effects.md) の「handler の意味」)。線形な値を多相な操作の引数で渡せるようにするかを見直す
 - 証拠が大きくなる制約付きの多相再帰: 今は型検査で弾く (E2012。[Core IR](../spec/core-ir.md) の「一様な位置と制約付きの多相再帰」)。必要な例が出たら、その場合だけ辞書渡しで許すかを見直す
 - `Lin` の型を受けるクラス: 今のクラスはすべて `Unr` のクラスで、制約 `C a` は `a ≤ Unr` を意味する ([型と Kind](../spec/types.md) の「`Unr` のクラス」)。`Read` / `Write` のようにハンドルを受け取って返すクラスは、借用がなくても役に立つ。広げるときは、クラスの性質として `Lin` を受けるクラスを区別し、`Lin` を受けるクラスの instance の本体は頭の型変数の Kind に制約を足せない、という規則を置く。今のクラスの意味は変えない。今の Kind の記法 ([型と Kind](../spec/types.md) の「`Lin` の宣言」) の上に作る
-- `closed` のクラス: instance を書けるのを std に限るクラス。`Unboxed` と `MutUnboxed` の instance は `Float` と `Int` だけで、ほかの型の instance は意味を持たない ([標準ライブラリ](../spec/stdlib.md) の「`Std.UnboxedArray`」)
+- `closed` のクラス: instance を書けるのを std に限るクラス。`Unboxed` と `MutUnboxed` の instance は `Float` と `Int` だけで、ほかの型の instance は意味を持たない ([標準ライブラリ](../spec/stdlib.md) の「`std.UnboxedArray`」)
   - 後に回した理由: 利用者の instance は使い道がないだけで、壊れることはない。
   - 見直す条件: 利用者が `Unboxed` か `MutUnboxed` の instance を書いて混乱したとき。
 - 部分適用を次の関数に渡す多相の輪のKindのスキームを、輪の大きさに比例する時間で作ること: 今もこの形は、大きさを倍にすると検査の命令が3.61倍、ロードの命令が3.18倍になる
@@ -224,10 +224,10 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - 置換付きのデコード: 妥当でない UTF-8 を U+FFFD に置き換えて `String` にする関数。今は `String.decode` が `Panic` を起こし、`String.from_utf8` が `None` を返し、文字列の読みが IO の失敗 `NotUtf8` になる ([標準ライブラリ](../spec/stdlib.md) の「`Bytes` との変換」)
   - 後に回した理由: バイト列を文字列として扱いたい所がまだなく、UTF-8 でないファイルは `Bytes` の読みで受けられる。
   - 見直す条件: UTF-8 でないファイルを `grep` のように文字列の関数で扱う用途が出たとき。
-- Unicode の表が要る文字の操作: ASCII でない大文字と小文字の変換、`is_alphabetic`、`is_whitespace` など。今の `Std.Char` は ASCII の判定と変換だけを持つ ([標準ライブラリ](../spec/stdlib.md) の「`Std.Char`」)
+- Unicode の表が要る文字の操作: ASCII でない大文字と小文字の変換、`is_alphabetic`、`is_whitespace` など。今の `std.Char` は ASCII の判定と変換だけを持つ ([標準ライブラリ](../spec/stdlib.md) の「`std.Char`」)
   - 後に回した理由: 表を `eml_heap` に持ち込むか、Rust の std を信頼の行で包むことになり、使う所がない。
   - 見直す条件: ASCII でない大文字と小文字の変換か文字の分類を、スクリプトが要したとき。
-- 範囲外の添字で `Option` を返す `Array` と `MutArray` の読み: 今は範囲外の添字は `Panic` で、`Option` を返す関数はない ([標準ライブラリ](../spec/stdlib.md) の「`Std.Array`」)
+- 範囲外の添字で `Option` を返す `Array` と `MutArray` の読み: 今は範囲外の添字は `Panic` で、`Option` を返す関数はない ([標準ライブラリ](../spec/stdlib.md) の「`std.Array`」)
   - 後に回した理由: eml で書くと `Array.get` の `<Panic>` が型に残る。除くには、範囲を確かめない取り出しの extern が要る。スクリプトに使う所がない。
   - 見直す条件: 添字の範囲外を値で扱うプログラムが出たとき。または、`Option` を返す関数の方針を std 全体で決めるとき。
 - `Lin` の要素の `Array` と `MutArray` の API: extern の関数の引数の型変数は `Unr` に固定している ([宣言](../spec/declarations.md) の「`extern`」) ので、今は `Lin` の要素の配列にどの関数も使えない
@@ -236,19 +236,19 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - `Array` の並べ替え: 並べ替えは `List.sort` と `List.sort_by` だけにある ([標準ライブラリ](../spec/stdlib.md) の「`List`」)
   - 後に回した理由: スクリプトは `List` で並べる。
   - 見直す条件: 配列を並べるプログラムが出たとき。
-- `Map` と `Set` の join を基にした演算: split と join で書く集合の演算と、整列した列から O(n) で木を作ること。今の `Set` の集合の演算は、低いほうの木の要素を高いほうの木に1つずつ入れる ([標準ライブラリ](../spec/stdlib.md) の「`Std.Set`」)
+- `Map` と `Set` の join を基にした演算: split と join で書く集合の演算と、整列した列から O(n) で木を作ること。今の `Set` の集合の演算は、低いほうの木の要素を高いほうの木に1つずつ入れる ([標準ライブラリ](../spec/stdlib.md) の「`std.Set`」)
   - 後に回した理由: 差は 20 万要素どうしの `union` で約 0.06 s だけで、コードが約 150 行増える。
   - 見直す条件: 大きな集合どうしの演算が計測で目立ったとき。
 - `Fs.append_text`: パスで1回に済む、末尾に足す書き込み
   - 後に回した理由: `FileOut.append` と `write` と `close` の1行で書ける。
   - 見直す条件: 同じ1行の定義が、スクリプトの2か所以上に現れたとき。
-- `Proc` で標準エラーを別の文字列に取ること: `Std.Exec` は `pipe_stderr` と `stderr` で読み分けられる
+- `Proc` で標準エラーを別の文字列に取ること: `std.Exec` は `pipe_stderr` と `stderr` で読み分けられる
   - 後に回した理由: `Proc` の extern は組を1つしか作れず、Host が2本の pipe を同時に読む仕組みが要る。
   - 見直す条件: `merge_stderr` で分けられず、`Exec` を使えない例が出たとき。
 - 環境変数の削除と全消し
   - 後に回した理由: 上書きで足りる例しかない。
   - 見直す条件: `env -i` に当たる用途が出たとき。
-- `UnboxedArray` と `MutUnboxedArray` への `e[i]`、`x[i] <- v` と、`var` の配列の変数: 添字の式と `var` の配列の変数は `Array` と `MutArray` だけに使える ([標準ライブラリ](../spec/stdlib.md) の「`Std.UnboxedArray`」、[式](../spec/expressions.md) の「`var`」)
+- `UnboxedArray` と `MutUnboxedArray` への `e[i]`、`x[i] <- v` と、`var` の配列の変数: 添字の式と `var` の配列の変数は `Array` と `MutArray` だけに使える ([標準ライブラリ](../spec/stdlib.md) の「`std.UnboxedArray`」、[式](../spec/expressions.md) の「`var`」)
   - 後に回した理由: `UnboxedArray.get` と `MutUnboxedArray.read`、`write` で書ける。
   - 見直す条件: `UnboxedArray` を添字の式で書きたいプログラムが出たとき。
 
@@ -284,9 +284,9 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - Core IR の上の最適化パス: 引数が定数の関数の特殊化、純粋な extern の定数畳み込み。EP より前の Core IR に置き、関数単位の作業リストで動かす。枝の部分木を置き換えると、長い `else if` の連鎖で2乗の時間がかかるためである。Repr が同じ instance (`List Int` と `List String` の instance など、同じ形のコードになるもの) をまとめるのも、このパスに置く ([Core IR](../spec/core-ir.md) の「変換の規則」)。translate と融合が行わない書き換えも、このパスで扱う。`jump` だけで終わる合流のブロックで、入る辺が2本以上あるものへの転送、枝の中でタグの分かった scrutinee をそのタグに置き換えること、引数が2つ以上で返すだけのブロックのたたみ込みである
   - 再帰する生産者の継続についての特殊化: 融合は、`Iter.filter` が要素を飛ばすループのような再帰する関数の結果を見通せない。再帰する関数は展開しないので、ループが作って返す `Some ((x, Iter k))` が、残した要素ごとの確保として残る。これをなくすには、呼び出しの後の継続を関数に切り出し、再帰する呼び出し先をその継続について複製する。複製の `return` は継続の呼び出しになり、自分を末尾で呼ぶ所は同じ継続を持ったまま呼ぶ。こうすると、消費者と生産者が互いを末尾で呼ぶ確保のないループになる。末尾でない再帰の生産者 (木の走査など。[実装の現在地](../implementation/status.md) の「最適化が扱わない形」) と一緒に考える
     - 後に回した理由: 融合だけでは扱えず、呼び出しの後の継続を切り出して複製する新しい変換が要る。
-    - 見直す条件: `Std.Async` のタスクの継続の確保が計測で目立ったとき。末尾でない再帰の生産者には、フレームごとに継続を作って渡す CPS の拡張が要るので、そのときに測って決める。
+    - 見直す条件: `std.Async` のタスクの継続の確保が計測で目立ったとき。末尾でない再帰の生産者には、フレームごとに継続を作って渡す CPS の拡張が要るので、そのときに測って決める。
 - evidence passing の最適化 ([Core IR](../spec/core-ir.md) の「evidence passing」)。どれも EP と実行時の中に閉じ、型検査と translate は変わらない
-  - 節を呼ぶ道の費用: `Std.Heap`の`new`は、`run_heap`のhandlerの`fn`の節`alloc`を、evidenceを通して呼ぶ。`bench/uf.em`では、`new` 1回の約205命令のうち、約170命令がこの道 (`ev_clause`、`ev_lookup`、`ev_set_state`、`ev_last_state`) である。ロードも重くなる。プログラムが最初に`new`と`get`を使うと、ロードの命令が約2150万増え、増えた分はどれもCraneliftがコードを作る分である ([計測の基準](../implementation/benchmarks.md)の「`Ref`のセルの費用」)。取りかかる順は、まず節の呼び出しのインラインの道である。`new`がまだ目立つときだけ、直接のエントリかインラインの`region_alloc`に進む。どれも、信頼する面について強い助言者の裁定を受ける
+  - 節を呼ぶ道の費用: `std.Heap`の`new`は、`run_heap`のhandlerの`fn`の節`alloc`を、evidenceを通して呼ぶ。`bench/uf.em`では、`new` 1回の約205命令のうち、約170命令がこの道 (`ev_clause`、`ev_lookup`、`ev_set_state`、`ev_last_state`) である。ロードも重くなる。プログラムが最初に`new`と`get`を使うと、ロードの命令が約2150万増え、増えた分はどれもCraneliftがコードを作る分である ([計測の基準](../implementation/benchmarks.md)の「`Ref`のセルの費用」)。取りかかる順は、まず節の呼び出しのインラインの道である。`new`がまだ目立つときだけ、直接のエントリかインラインの`region_alloc`に進む。どれも、信頼する面について強い助言者の裁定を受ける
     - 後に回した理由: `new`だけの費用は、`uf`と`uf_var`の実時間の差の12%である。`new`を熱い道に持つプログラムはまだない。
     - 見直す条件: `bench/compiler.sh`のプロファイルの表で、`compiler`の行の`ev`の割合が5%に届いたとき。`ev`の割合は、役割`ev`の自分の時間が実行の分に占める割合で、`ev_lookup`、`ev_clause`、`ev_last_state`、`ev_set_state`の時間を含む ([計測の基準](../implementation/benchmarks.md)の「小さなコンパイラの計測」)。
   - evidence を探す場所ごとのキャッシュと、閉じた row の静的な添字。今は `ev_lookup` が `evv` を先頭から探し、費用は今有効な handler の数に比例する。`evv` は書き換えないので、場所ごとのキャッシュを足せる。静的な添字は Koka の open の包みを要し、包みが部分ベクタを確保して末尾呼び出しを失うので、目立ったときに採るかを決める
@@ -306,7 +306,7 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
   - 薄い形の`$owned`: 借用の引数を持つ関数への値の参照は、すべての引数を所有にした関数の完全な写し`<f>$owned`へ向く ([LIR](../spec/lir.md)の「借用の推論」)。`f`を呼んで引数を手放すだけの薄い包みなら、足すコードは少ない
     - 後に回した理由: 薄い包みは、`apply`を通る末尾呼び出しの輪の下にフレームを残す。写しは、そうした輪のスタックを一定に保つ。
     - 見直す条件: `bench::owned_variants`が、プログラムごとに数個を超える写しを示すとき。または、`bench/run.sh`で読み込みの費用が動くとき。
-  - `Std.Heap.get`の結果を借りること: 今の`get`はLIRで所有した値を返し、借用の推論はその`dup`を消さない。`new`、`set`、`swap`の値の引数も消費する ([標準ライブラリ](../spec/stdlib.md)の「`Std.Heap`」)
+  - `std.Heap.get`の結果を借りること: 今の`get`はLIRで所有した値を返し、借用の推論はその`dup`を消さない。`new`、`set`、`swap`の値の引数も消費する ([標準ライブラリ](../spec/stdlib.md)の「`std.Heap`」)
     - 後に回した理由: 領域をほかのworkerへ移すとき、rcが1のslotの値も所有を移す。これが健全なのは、slotの参照がその値に届くただ1つの道だからである。`get`の結果を借りると数えない別名ができ、この前提が崩れる。
     - 見直す条件: `get`の`dup`と、読んだ値の`decref`が計測で目立ったとき。入れる前に、強い助言者の裁定を受ける。
   - FP² (Lorenzen、Leijen、Swierstra) の `fip` のような、確保なしで動くことの静的な検査を置くかは、`multi` の継続が同じ値を共有しうる点との相性を確かめてから決める
@@ -374,20 +374,20 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - 対応するOSより古いCIのrunner: `macos-15`と`ubuntu-24.04`のimageは、macOS 26とLinux 6.12より古い ([テスト戦略](../implementation/testing.md)の「OSごとのテスト」)
   - 後に回した理由: 対応するOSの版の機能に頼るテストがまだない。
   - 見直す条件: 段が対応するOSの版の機能に頼るとき。
-- `Std.Test`のプロパティテスト (値の生成器と縮小)
+- `std.Test`のプロパティテスト (値の生成器と縮小)
   - 後に回した理由: stdに乱数のモジュールがない。移植の証拠は、バイトごとの一致と変異のコーパスである。
   - 見直す条件: `compiler/`か`runtime/`の部品が、コーパスでは得られない無作為の入力が要るとき。または、stdに乱数のモジュールが入ったとき。
 - 失敗した`check_text`のインラインの期待値を、その場で書き換えること
   - 後に回した理由: CSTの書き換えが要り、それは書き換えの道具 (`eml fix`) が担う。ファイルの期待値はこれなしで受け入れられ、失敗したときは実際のテキストの全体を書く。
   - 見直す条件: 書き換えの道具があり、インラインの期待値をまとめて変えることになったとき。
-- `Std.Test`の失敗に書くソースの位置
+- `std.Test`の失敗に書くソースの位置
   - 後に回した理由: 失敗した確かめは、ファイル、テストの名前、ラベルで見つかり、panicの位置は`run`の旗`--uncaught`で出る。backtraceを返すstdの関数は、言語の規則なしで位置を与えるが、末尾呼び出しで終わったフレームを失う。暗黙に渡す呼び出し元の位置は、言語の追加になる。
   - 見直す条件: 失敗した確かめが、ファイル、名前、ラベルから見つからないとき。または、捕まえた`Panic`を`--uncaught`で走らせ直すことが多く、時間がかかるとき。
 - テストを名前で見つけ、`main`を生成すること
   - 後に回した理由: 明示の列なら、リフレクションが要らない。
   - 見直す条件: 書いたのに列に入れていないテストが見つかったとき。
-- `Std.Test`のテストの本体で`Async`を使うこと
-  - 後に回した理由: 本体のrowを広げるだけでは済まない。本体のrowが`<Check, IO, Panic, Async>`になり、`Std.Test`が`Std.Async`をimportし、どのテストのファイルの`main`のrowにも`Async`が入る。
+- `std.Test`のテストの本体で`Async`を使うこと
+  - 後に回した理由: 本体のrowを広げるだけでは済まない。本体のrowが`<Check, IO, Panic, Async>`になり、`std.Test`が`std.Async`をimportし、どのテストのファイルの`main`のrowにも`Async`が入る。
   - 見直す条件: `Async`を使うテストが要る段が来たとき。その段がこの変更をする。
 
 ### REPL
@@ -429,7 +429,7 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
   - 見直す条件: 同じ期限の順に頼るテストを N = 2 以上で流したいとき。
 - `async/` のほかの `Async` を使う分類 (`tls/`、`http/`、`std/` の一部) の UI テストを、worker の数 N = 2 と 8 でも流すこと
   - 後に回した理由: これらはseedでも流さない分類で、出力の順がスケジュールによらないことはレビューだけが確かめている。workerをまたぐ道は、`async/`の`net_*`、`eml_jit`の`io.rs`、`eml_cli`の`cli.rs`の複数のworkerのrunが覆う。
-  - 見直す条件: `Std.Tls` か `Std.Http` が worker に依る状態を持つとき。または、N = 2 以上でだけ出る不具合をこれらの分類で見つけたとき。
+  - 見直す条件: `std.Tls` か `std.Http` が worker に依る状態を持つとき。または、N = 2 以上でだけ出る不具合をこれらの分類で見つけたとき。
 - 別のスレッドからの解放を持ち主に知らせること: 解放したスレッドが持ち主の止める語に`NOTICE`を立て、持ち主は次の安全点で解放を取り込む
   - 後に回した理由: workerは値に印を付ける前に解放を取り込むので、速いモードでは、ほかのスレッドが解放したブロックのためにヒープが持つ量は、最後に`reclaim_if_due`を呼んだ時点で生きていた物体と、`REMOTE_RECLAIM`より少ない小さいブロックまでである。通知には、ヒープがworkerの止める語を知っている必要があり、寝ているworkerを起こす仕組みも要る。
   - 見直す条件: 値に印を付けることが少ないプログラムの最大のRSS (`bench/scripts.sh`がGNUの`time`で測る値) が、workerが2つ以上のrunで、workerが1つのrunの2倍を超えるとき。
@@ -460,8 +460,8 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - workerの間でのタスクの移動: 空いたworkerが、まだ始まっていない`Async`のタスクを、始まっていない`par`の仕事と同じ取り方で、別のworkerの実行待ちから取れるようにする。その後に、走れる状態でフレームを持たないタスクも取れるようにする
   - 後に回した理由: タスクは置かれたworkerで終わるまで動き、始まったタスクは動かない。
   - 見直す条件: 計測したサーバの仕事で、あるworkerの実行待ちが1刻みより長く伸びる間に、ほかのworkerが空いたままのとき。
-- プールの上に置く`Stdin`と`FileIn`の読み: `Std.Stream`の行と同じ`Async`の行にする。`Stdin`、`FileIn`、`Proc`、`Fs`は今その場で動き、戻るまでworkerを持つので、そのworkerに置いたタスクは待つ ([実装の現在地](../implementation/status.md))
-  - 後に回した理由: `start`はNが2以上のときworker 0にタスクを置かないので、`main`の同期の読みの間もタスクは動く。待つのはworker 0のdriverが受け持つI/Oだけで、`main`が作ったソケットやファイルを、`main`が同期で読みながらタスクに使わせる形に限られる。タスクの中で読むときは`Std.Stream`を使える。
+- プールの上に置く`Stdin`と`FileIn`の読み: `std.Stream`の行と同じ`Async`の行にする。`Stdin`、`FileIn`、`Proc`、`Fs`は今その場で動き、戻るまでworkerを持つので、そのworkerに置いたタスクは待つ ([実装の現在地](../implementation/status.md))
+  - 後に回した理由: `start`はNが2以上のときworker 0にタスクを置かないので、`main`の同期の読みの間もタスクは動く。待つのはworker 0のdriverが受け持つI/Oだけで、`main`が作ったソケットやファイルを、`main`が同期で読みながらタスクに使わせる形に限られる。タスクの中で読むときは`std.Stream`を使える。
   - 見直す条件: スクリプトが標準入力と、1つのworkerの上のタスクを必要とするとき。
 - `UnboxedArray` の `slice` と `append`
   - 後に回した理由: `std/Par`のデータ並列の関数は`par`の上にemlで書き、`slice`も`append`も使わない。
@@ -499,10 +499,10 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
   - 後に回した理由: 共有して書き換える状態は、持ち主のタスクの後ろに`Chan`を置く形で書く。compare-and-swapは、ロックフリーのプログラミング (再試行のループ、ABA、2つのセルにまたがる原子性のなさ)を利用者のコードに持ち込む。実行時の費用が理由ではない。表のslotは型のない64ビットで、どの操作にもCPUの命令がある。
   - 見直す条件: `bench/`か`tests/ui/run/scripts/`のプログラムで、持ち主のタスクの形が遅すぎると測れたとき。または、`Int`で表せないアトミックな値を要するstdのモジュールが出たとき。
   - 設計の要点: `load`、`store`、`swap`、`compare_exchange`は64ビットに働き、`Float`の`compare_exchange`はビットを比べる。`Float`の`add`は、合計がタスクの順序に依るので設けない。旗は0か1を持つ`Int`で書く。新しいセルの型は、`address`を持つ型の行として、`Counter`と同じ検査の下に置く。名前はそのとき決める (`Chan.Chan a`と同じく、構成子`Atomic a`を1つ)。
-- `Counter`の表を縮めること: `Counter`は放さず、プロセスに1つの表は伸び続ける ([標準ライブラリ](../spec/stdlib.md)の「`Std.Atomic`」)
+- `Counter`の表を縮めること: `Counter`は放さず、プロセスに1つの表は伸び続ける ([標準ライブラリ](../spec/stdlib.md)の「`std.Atomic`」)
   - 後に回した理由: `Counter`は数の少ない共有の状態のためのもので、表の項は作った`Counter`の数だけである。
   - 見直す条件: `Counter`を大量に作るプログラムが出たとき。
-- 最後のハンドルで放す channel: 今の channel は `close` で放し、閉じないままの channel は run の終わりまで残る ([標準ライブラリ](../spec/stdlib.md) の「`Std.Chan`」)。戻す形は [非同期の設計](async.md) の「未決の論点と将来の拡張」の「`Lin` の closer token」にある
+- 最後のハンドルで放す channel: 今の channel は `close` で放し、閉じないままの channel は run の終わりまで残る ([標準ライブラリ](../spec/stdlib.md) の「`std.Chan`」)。戻す形は [非同期の設計](async.md) の「未決の論点と将来の拡張」の「`Lin` の closer token」にある
   - 後に回した理由: `Chan a` を `Unr` の `Foreign` にして最後のハンドルで放す形は、初めての `Unr` の `Foreign` になる。回復で `Foreign` を移す信頼の一覧の行 (T3。[オブジェクトモデル](../spec/object-model.md) の「`unsafe` の核」) と、Verus と Miri の作業を `eml_heap` に要し、送受信のたびにハンドルの `dup`、`decref` と表の照らし合わせが入る。品物が自分の channel のハンドルを持つ輪では最後のハンドルが落ちないので、放す保証はどちらの形でも「閉じるか run の終わり」になる。ネイティブ化の簡潔さと速さを優先し、即値にした。
   - 見直す条件: 接続やリクエストごとに channel を作り、取り消しの巻き戻しで `close` を飛ばす形のサーバが実際に書かれ、長く走る run で登録表の slot が増え続けると測れたとき (`RunStats.channels_swept` か、検査モードの終わりの数で)。
 - UDP
@@ -511,7 +511,7 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - `SO_REUSEPORT` で複数のタスクが accept する形
   - 後に回した理由: N が 4 以下では accept が詰まりにならない。既定では1つの listener の accept を1つのタスクで行う。
   - 見直す条件: N が 8 以上で accept が詰まりになったとき。
-- 書きの期限を持つ `write_within`: 書きの期限は `Async.timeout` で付け、期限が来ると巻き戻しがストリームを閉じる ([標準ライブラリ](../spec/stdlib.md) の「`Std.Net`」)
+- 書きの期限を持つ `write_within`: 書きの期限は `Async.timeout` で付け、期限が来ると巻き戻しがストリームを閉じる ([標準ライブラリ](../spec/stdlib.md) の「`std.Net`」)
   - 後に回した理由: 書きの期限は `Async.timeout` で書ける。失うのはストリームだけである。
   - 見直す条件: 書きの期限の後もストリームを保たなければならないプロトコルが出たとき。
 - `Net.resolve` と、名前での `listen`: `listen` は IP アドレスの綴りだけを受け、名前を解決するのは `connect` だけである
@@ -523,7 +523,7 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - TLS の server (`Tls.accept`、SNI で証明書を選ぶこと、クライアント認証、ALPN)
   - 後に回した理由: 目標は HTTPS のクライアントで、server は作らない。テストの相手はテストの driver が Rust で終端する。
   - 見直す条件: eml で HTTPS のサーバを書くとき。
-- `Tls` の期限を持つ読み (`read_chunk_within`、`read_line_within`): `Tls` の関数は期限を持たず、期限は `Async.timeout` で付ける。期限が来ると巻き戻しが `Stream` を落とす ([標準ライブラリ](../spec/stdlib.md) の「`Std.Tls`」)
+- `Tls` の期限を持つ読み (`read_chunk_within`、`read_line_within`): `Tls` の関数は期限を持たず、期限は `Async.timeout` で付ける。期限が来ると巻き戻しが `Stream` を落とす ([標準ライブラリ](../spec/stdlib.md) の「`std.Tls`」)
   - 後に回した理由: 呼び出しの全体に付く期限には、eml のプログラムが読める時計 (下の `Time` のモジュールの項目) が要る。今書けるのは `Net` の読み1回ごとに期限を付け直す形だけで、期限が1行の全体に付く `Net.read_line_within` と意味が違う。
   - 見直す条件: eml のプログラムが時計を読めるようになったとき、または期限の後も `Stream` を保つ読みが要るプログラムが出たとき。
 - close_notify なしの EOF を EOF として読む `Tls` の読み
@@ -534,12 +534,12 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
   - 見直す条件: 大きな本文を少しずつ読むプログラムか、同じホストへ多数の要求を出すプログラムが出たとき。IPv6 のアドレスの URL は、IPv6 だけのホストへつなぐプログラムが出たとき。
 - libcurl の上の HTTP のクライアント: 採らない。本物のソケットが要るので、テストの driver の仮想のホストの上の UI テストが書けず、`Net` を通らないのでほかのプロトコルに使える TLS の層にならない。OS ごとに違う TLS (OpenSSL、Schannel) と libcurl、zlib、pkg-config の依存も持ち込む。
   - 見直す条件: `Http` に HTTP/2、プロキシ、圧縮が要り、eml で書くより libcurl を結ぶほうが小さいと分かったとき。
-- macOS の `Std.Net` を Network.framework (`nw_connection_t`、`nw_listener_t`) で作ること: 採らない。macOS の backend は kqueue のままにする
+- macOS の `std.Net` を Network.framework (`nw_connection_t`、`nw_listener_t`) で作ること: 採らない。macOS の backend は kqueue のままにする
   - 後に回した理由: Network.framework は dispatch のキューのスレッドで完了の block を呼び、受けたデータを framework が確保した `dispatch_data_t` に入れる。そのため、操作が持つ一意な buffer へ写す手間が1回増え、送りで `RawBuf` を包むと driver のスレッドの外で読まれる (理由は [非同期の設計](async.md) の「ファイルとパイプ」の `dispatch_io` と同じ)。データを消費せずに読めるかを問う操作もなく、`Readable` の歩を作れない。速さは増えず、得られるのは system の proxy と VPN に沿った経路の選択、system の trust store を使う TLS、QUIC といった機能である。
   - 見直す条件: macOS で system の proxy か VPN に沿った接続、system の trust store を使う TLS、QUIC のどれかが要るとき。または iOS を対象にするとき。
 - Linux の io_uring の backend: Linux の backend は epoll で、io_uring を入れるなら、既定になる形 (作れなければ epoll) でだけ入れる。既定にならない backend は試されない `unsafe` のコードとして残り、io_uring を拒む環境 (Docker の seccomp、gVisor、`io_uring_disabled`) も多いので、epoll を基準の backend にする。`EML_IO_BACKEND` で backend を選べる実装を試して測った数字は、[計測の基準](../implementation/benchmarks.md) の「io_uring と epoll」にある
   - 後に回した理由: 比べた5件 (many-self-1000、echo-self-fresh、echo-py-fresh、echo-py-reuse、bulk-1k) のどれでも、2回のセッションで続けて、CPUの比が0.800以下で判定が「差」にはならなかった。貸したbufferを1つだけカーネルに渡す契約の下では、io_uringで省けるのは、登録、接続の確かめ、空振りの読みのsyscallに限られる。
-  - 見直す条件: ネイティブ化の後に many-self-1000 と echo-self-fresh を測り直し、減らせる syscall の分が CPU の2割に当たるとき。buffer の契約を変え、カーネルが選ぶ buffer を受け入れる設計をするとき。`Std.Stream` のファイルの仕事で、プールの費用が計測で目立ったとき。
+  - 見直す条件: ネイティブ化の後に many-self-1000 と echo-self-fresh を測り直し、減らせる syscall の分が CPU の2割に当たるとき。buffer の契約を変え、カーネルが選ぶ buffer を受け入れる設計をするとき。`std.Stream` のファイルの仕事で、プールの費用が計測で目立ったとき。
 - muslで静的に結んだLinuxの配布物 (`x86_64-unknown-linux-musl`)
   - 後に回した理由: TLSとは別の配布の話である。aws-lc-sysのためにmuslを対象にするCのツールチェーンと、リリースのtargetとCIのジョブが要る。muslの名前の解決と確保の速さはglibcと違う。配布物は実行系の静的ライブラリを同梱して利用者の`cc`で結び、`eml build`の対象の表はglibcの環境だけを持つので ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)、muslの配布物にはmusl向けの静的ライブラリと結び方を別に用意する必要がある。静的な配布物も証明書をOSの検証器で確かめるので、OSの根のファイルか`SSL_CERT_FILE`、またはCAを渡すプログラムが要る。
   - 見直す条件: glibcに頼らないLinuxのバイナリを要る利用者が出たとき。
@@ -556,7 +556,7 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
   - 後に回した理由: 名前の解決は driver の解決のスレッド (同時に8本) で行い、取り消しと `quiesce` は待たない。
   - 見直す条件: その失敗か、8本の待ちが計測で見えたとき。
 - タスクを置くworkerを選ぶAPI (`spawn_here`など)
-  - 後に回した理由: workerを名指しする配置は`Async.start_on_main`だけで、スレッドに縛られた仕事はそれで書ける ([標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」)。
+  - 後に回した理由: workerを名指しする配置は`Async.start_on_main`だけで、スレッドに縛られた仕事はそれで書ける ([標準ライブラリ](../spec/stdlib.md)の「`std.Async`」)。
   - 見直す条件: タスクをメインのworkerのほかの決まったworkerに置く必要が出たとき。
 - `shield` の中で取り消しの要求を読む確かめ
   - 後に回した理由: `cancel_requested` は、`shield` の中では外から来た取り消しを読まない。`shield` の中の後始末が要求を知る使い道が、まだない。
@@ -570,10 +570,10 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - macOS の kqueue の書きの起こし: macOS の同じ run の bulk で、非自発の切り替えが書きの重みの単位によって大きく変わる ([計測の基準](../implementation/benchmarks.md) の「書きの重みの単位」)
   - 後に回した理由: syscall の目標は epoll だけに置き、macOS の CPU に後退はない。原因 (`EVFILT_WRITE` が ACK ごとに待ちを起こすかなど) を調べていない。
   - 見直す条件: macOS の `bench/net` の bulk の CPU か実時間が目立ったとき。
-- 待つ `Std.Net` の操作の確保: 操作が待つときは、継続の閉包と、再開した継続が一様な位置で受け取る組の箱 (`read_chunk` の `(Bytes, TcpStream)` と、`resume_io` が渡す `(Wake, OpId)`) を確保する。受け付けで終わった操作の道は確保しない ([タスク](../spec/tasks.md) の「操作の記録」)
+- 待つ `std.Net` の操作の確保: 操作が待つときは、継続の閉包と、再開した継続が一様な位置で受け取る組の箱 (`read_chunk` の `(Bytes, TcpStream)` と、`resume_io` が渡す `(Wake, OpId)`) を確保する。受け付けで終わった操作の道は確保しない ([タスク](../spec/tasks.md) の「操作の記録」)
   - 後に回した理由: 組の箱を消すには、`await_io`の結果の型と、ランタイムが名前で呼ぶ`resume_io`の形 (`eml_extern`の表と実行系) を変える必要がある。継続の閉包の数は、エフェクトの実装の形とフレームの深さで決まる。
   - 見直す条件: 待つ読みの多いサーバで、1回の待ちの確保が計測で目立ったとき。
-- 1回の読みで貸す量の上限 (65 536 バイト) を外すこと ([標準ライブラリ](../spec/stdlib.md) の「`Std.Net`」)
+- 1回の読みで貸す量の上限 (65 536 バイト) を外すこと ([標準ライブラリ](../spec/stdlib.md) の「`std.Net`」)
   - 後に回した理由: 上限を変える計測の根拠がない。`bench/net` の bulk-recv-py では、1回の `recvfrom` が貸した 65 536 バイトを使い切らない ([計測の基準](../implementation/benchmarks.md) の「34cad91 と e942eeb」)。
   - 見直す条件: 大きな buffer を渡す読みで、読みの回数が計測で目立ったとき。
 - `read_line` の buffer を、残りがなくなっても持つこと: 今は残りがなくなれば確保を放す ([タスク](../spec/tasks.md) の「操作の記録」)
@@ -588,10 +588,10 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - 上限の近くで待ちに入ったタスクの再開の深さ: 再開は、捕まえた利用者のフレーム1段ごとに `compose$` のフレームを積み直すので、再開の後の深さは、待ちに入る前の深さに `compose$` のフレームと利用者のフレームの大きさの比を掛けたほどになる。深さが `real + LIMIT_HEADROOM` を超えるとタスクの失敗でなく run の誤りで止まり、`real` との間なら、論理的な深さが上限に届いていなくても `the call depth limit is exceeded` の `ResourceLimit` が起きる ([ネイティブの実行系](../spec/native.md) の「タスクの上限」)
   - 後に回した理由: 猶予 `LIMIT_HEADROOM` は巻き戻しの途中の暴走を止める硬い限度でもあり、変えずに残す。比は測っていない。
   - 見直す条件: 上限の近くで待ちに入ったタスクの再開が、run の誤りか見かけの深さの超過で止まる事例が出てきたとき。
-- バッファを持つ非同期の `Writer` と `flush`: `Std.Stream` の `Writer` は buffer を持たず、書くたびに1回の操作を出す ([標準ライブラリ](../spec/stdlib.md) の「`Std.Stream`」)
+- バッファを持つ非同期の `Writer` と `flush`: `std.Stream` の `Writer` は buffer を持たず、書くたびに1回の操作を出す ([標準ライブラリ](../spec/stdlib.md) の「`std.Stream`」)
   - 後に回した理由: 小さい書きを何度も出す使い方が、今のスクリプトにない。buffer を持つと、手放したときの書き出しの失敗を届ける道が要る。
   - 見直す条件: 行ごとに書く非同期のプログラムで、書きの操作の費用が計測で目立ったとき。
-- `Std.Stream` の `_within` の読み: 期限は `Async.timeout` で付けるが、期限が来ると `Reader` を失う
+- `std.Stream` の `_within` の読み: 期限は `Async.timeout` で付けるが、期限が来ると `Reader` を失う
   - 後に回した理由: 期限の後も読み手を保つ使い方がまだない。
   - 見直す条件: 期限の後も同じ `Reader` で読み続けたいプログラムが出たとき。
 - `Exec.output_err`: 標準出力と標準エラーを1回で読む `Cmd -> <IO, Panic, Async> (String, String, Int)`
@@ -600,7 +600,7 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - パイプラインの途中の段の標準エラーを読むこと: 今は最後の段の `pipe_stderr` だけが読め、途中の段は起動の誤りである
   - 後に回した理由: 段ごとに `Child` が持つ pipe の端の数と取り出す関数を増やす設計が要る。
   - 見直す条件: 途中の段の診断を取りたいスクリプトが出たとき。
-- 非同期の `Fs` の関数、`Std.Stream` の seek、位置を指定する読み書き、読み書き両用の開き方
+- 非同期の `Fs` の関数、`std.Stream` の seek、位置を指定する読み書き、読み書き両用の開き方
   - 後に回した理由: 非同期のファイルを使う目的は、ファイルを読み書きしながらほかのタスクを進めることで、順に読み書きする `Stream` で足りる。
   - 見直す条件: 大きなファイルを途中から読むか、書き直すプログラムが出たとき。
 - pidfd のない Linux (5.3 より前のカーネル) の `Exec.wait`: 今は種類 `NotAvailable` で失敗する
@@ -610,12 +610,12 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
   - 後に回した理由: 既定は最後の段だけに当てる決めで、全段に当てるかどうかは、同じ変数を全段に設定する例を見て決める。
   - 見直す条件: 同じ変数を全段に設定するスクリプトが出たとき。
 - 非同期の `Stdin` と `Stdout`: 今の `Stdin` と `Stdout` はその場で動く同期の行である
-  - 後に回した理由: Windows のコンソールの標準入力は overlapped にできず、`Std.Stream` と `Std.Exec` の目的にも入らない。
+  - 後に回した理由: Windows のコンソールの標準入力は overlapped にできず、`std.Stream` と `std.Exec` の目的にも入らない。
   - 見直す条件: 標準入力を読みながらほかのタスクを進めたいプログラムが出たとき。
 - Windows で子の pipe を読むタスクの Ctrl-C を確かめるテスト: unix では `crates/eml_cli/tests/cli.rs` が `Exec.wait` の待ちの Ctrl-C (終了コード 130) を確かめる
   - 後に回した理由: `crates/eml_cli/tests/cli.rs` にコンソールのイベントを送る仕組みがない。
-  - 見直す条件: Windows のコンソールの Ctrl-C を送る仕組みを cli.rs に足すとき。または、Windows で `Std.Exec` の待ちが Ctrl-C で止まらない報告が出たとき。
-- `pidfd_open`の`ENOSYS`の場合 (`eml_io`の`sys/unix.rs`) と、pidfdのないLinuxで`wait`が`NotAvailable`で失敗する規則を消すこと ([標準ライブラリ](../spec/stdlib.md)の「`Std.Exec`」)
+  - 見直す条件: Windows のコンソールの Ctrl-C を送る仕組みを cli.rs に足すとき。または、Windows で `std.Exec` の待ちが Ctrl-C で止まらない報告が出たとき。
+- `pidfd_open`の`ENOSYS`の場合 (`eml_io`の`sys/unix.rs`) と、pidfdのないLinuxで`wait`が`NotAvailable`で失敗する規則を消すこと ([標準ライブラリ](../spec/stdlib.md)の「`std.Exec`」)
   - 後に回した理由: 対応するLinuxは6.12以降で、`pidfd_open`はいつもあるが、この場合を残しても費用はない。
   - 見直す条件: 子の終わりを待つコードを変えるとき。
 
@@ -740,9 +740,9 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - x86_64のアプリで、SSE2を超えるCPUの機能を使うこと: アプリのobjectはCraneliftの基準のSSE2で作る ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)。使うときは、始まりにCPUの機能を確かめる処理を足す
   - 後に回した理由: 今の下ろしは、CPUの機能で下ろし方が変わる命令を出さない。浮動小数点が中心のプログラムでは、JITのAVXに対してSSE2の2オペランドの命令に複写が増え、`mandelbrot`で5.9%増える ([計測の基準](../implementation/benchmarks.md)の「`bench/aot.sh`」)。基準をx86-64-v2にしてもAVXは入らず、始まりの確かめが要るだけである。
   - 見直す条件: 段が、CPUの機能で下ろし方が変わる命令を足すとき。
-- aarch64のLinuxのアプリで、LSEのアトミック命令を使うこと: 今の`Std.Atomic.add`はLL/SCのループである ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)
+- aarch64のLinuxのアプリで、LSEのアトミック命令を使うこと: 今の`std.Atomic.add`はLL/SCのループである ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)
   - 後に回した理由: aarch64のLinuxの機械がLSEを持つとは限らない。`eml_x_Atomic*`のエントリを通してCPUごとに選ぶ形 (outline atomics) は、対象ごとに3つの行の2つ目の下ろし方になる。
-  - 見直す条件: LSEのある機械で、`Std.Atomic`の競合を測ったとき。
+  - 見直す条件: LSEのある機械で、`std.Atomic`の競合を測ったとき。
 - aarch64のアプリで、戻り番地の署名 (PAC) とBTIを使うこと: 対象の表のどの行も、`sign_return_address`、`use_bti`、`has_pauth`を立てない ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)
   - 後に回した理由: 対象のどのOSも、これを付けない実行ファイルを動かす。
   - 見直す条件: 対象のOSか配る先が、PACかBTIで固めたバイナリを求めるとき。
@@ -773,8 +773,8 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 設計は [FFI と拡張の設計](ffi.md) にある。ここには後に回した項目を置く。既定は同じ文書の「GUI」と「未決の論点と将来の拡張」にある。
 
 - stdの`extern`の行に付け、translateが下ろす`blocking`の属性: Rustの処理をブロックする呼び出しのプールで動かすstdの行を1つの行で書き、translateが`blocking`のCの関数と同じく受け付けと取り出しに分ける ([スケジューラ](../spec/scheduler.md) の「プールの仕事」)
-  - 後に回した理由: Rustの処理をプールで動かすstdの行の族は1つ (`Std.Tls`) しかなく、手で書く3つ組は2つの行とemlの3行で済む。属性には、`ExternRef`のstdの行の受け付けと取り出しの変種、`eml_extern`の2つ目の導出、行の下ろし方の分割、translateの変更が要る。
-  - 見直す条件: プラグインのような、`blocking`のCの呼び出しと`Std.Tls`に次ぐ3つ目の仕事の行の族が現れたとき。`Std.Gui`の行はメインのスレッドで動き、プールの仕事ではないので、この族に当たらない。
+  - 後に回した理由: Rustの処理をプールで動かすstdの行の族は1つ (`std.Tls`) しかなく、手で書く3つ組は2つの行とemlの3行で済む。属性には、`ExternRef`のstdの行の受け付けと取り出しの変種、`eml_extern`の2つ目の導出、行の下ろし方の分割、translateの変更が要る。
+  - 見直す条件: プラグインのような、`blocking`のCの呼び出しと`std.Tls`に次ぐ3つ目の仕事の行の族が現れたとき。`std.Gui`の行はメインのスレッドで動き、プールの仕事ではないので、この族に当たらない。
 - 32 ビットの要素とバイトの要素の生の配列: `Unboxed` と `MutUnboxed` の新しい instance (`Byte` や 32 ビットの型) として足す。`Raw` の物体の要素はいつも 8 バイトで、`tag` は幅のために空けてある ([オブジェクトモデル](../spec/object-model.md) の「種類」)。幅に依る操作 (`length`、`set` と `thaw` の写す道、回復) は、物体の `tag` に幅を書くか、幅に依る関数をクラスに移すかのどちらかで決める。`Bytes` は名前を変えず、この族にも入れない。C に `uint8_t*` を書かせる API が要るときは `instance MutUnboxed Byte` を足すので、バイトの列の型が `Bytes` と `UnboxedArray Byte` の2つになり、変換の関数2つでつなぐ
   - 後に回した理由: 生の要素の配列の要素は 8 バイトで、バイトの並びには `Bytes` がある。利用者の `extern "C"` が C に貸せる配列も、要素が 64 ビットのものだけである ([宣言](../spec/declarations.md) の「型の対応」)。BLAS と ILP64 の Fortran の LAPACK はこれで呼べる。
   - 見直す条件: LP64 の LAPACK、LAPACKE の `ipiv`、`float` の buffer のように、32 ビットの要素の buffer を渡す C の API が要るとき。または、C の API が可変のバイトの buffer を求めたとき。
@@ -783,7 +783,7 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 
 設計は[FFI と拡張の設計](ffi.md)の「GUI」にある。ここには後に回した項目を置く。
 
-- 宣言的な層: `Std.Gui`の原始的な操作の上で、画面を作る関数を動かし直し、結果の差分を取る
+- 宣言的な層: `std.Gui`の原始的な操作の上で、画面を作る関数を動かし直し、結果の差分を取る
   - 後に回した理由: ハンドルを通して変える、持ち続けるウィジェットで、書式の画面には足りる。差分を取るには、キーで照らし合わせる仕組みが要る。
   - 見直す条件: 2つの実際のプログラムで、ハンドルの管理がコードの大半を占めたとき。
 - ウィジェットの追加 (テキストエリア、スライダー、リスト、画像、ラジオボタンの組、タブ、スクロールする領域)、ダイアログ、メニュー、クリップボード、ドラッグアンドドロップ、キーボードのショートカット、字体と色とアイコン、自分で描くこと
@@ -809,7 +809,7 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
   - 見直す条件: マシンのAPIのhostが要るとき。
 - `gui::`のテストをThreadSanitizerとAddressSanitizerで流すこと: スレッドをまたぐGUIの道 (どのworkerからも鳴るwaker、どのworkerでも落ちうる`Ui`の回収の旗、メインのworkerの外のタスクの`Gui.post`) は、どちらのsanitizerの一覧にも入っていない
   - 後に回した理由: 段の計画が求めておらず、sanitizerが何かを見つけるかは確かめていない。
-  - 見直す条件: GUIの`Park`か`Std.Gui`のスレッドをまたぐ道を変えるとき、またはGUIのテストが原因の分からないまま落ちたとき。RustのGUIの層がある間の項目で、`gui-qt-eml`を閉じるときに書き直す。
+  - 見直す条件: GUIの`Park`か`std.Gui`のスレッドをまたぐ道を変えるとき、またはGUIのテストが原因の分からないまま落ちたとき。RustのGUIの層がある間の項目で、`gui-qt-eml`を閉じるときに書き直す。
 - WinUIのメタデータの版を上げること
   - 後に回した理由: bootstrapの最小のruntimeの版はメタデータの版と同じにして、bindingのAPIがどれもruntimeにあることを保つ。両者はコメントで結んであり、一緒に上げる。
   - 見直す条件: backendが後のWindows App SDKのAPIを要るとき、または2.6の保守が終わるとき。

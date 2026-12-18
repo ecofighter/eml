@@ -1,4 +1,4 @@
-//! `Std.Async`の行のうち、ランタイムのエントリを持つ行 (docs/spec/native.mdの「タスク」)。振る舞いは
+//! `std.Async`の行のうち、ランタイムのエントリを持つ行 (docs/spec/native.mdの「タスク」)。振る舞いは
 //! docs/spec/tasks.mdの「`Async`のタスク」にある。`AsyncRootStart`は`main`を待たせず、
 //! `AsyncOpReady`は`FAST_YIELD`の後に集めず、`AsyncSpendBudget`は項の予算が切れたときにも真を答える。
 //! 待つ行は、`cells`が返した再開の仕事を`WorkerCore::schedule`で積んで戻る。タスクの項は、行が戻った後に生成した

@@ -10,7 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::codes;
 use crate::hir::{ExternIndex, LangItems, ParamSort};
 use crate::item_tree::{Fixity, ImportName, InputItemKind, ItemTree, duplicate, first_item_start};
-use crate::load::{ImportTarget, Loaded, LoadedModule, PRELUDE_QUALIFIER, STD_ROOT};
+use crate::load::{ImportTarget, Loaded, LoadedModule, PRELUDE, PRELUDE_QUALIFIER, STD_ROOT};
 use crate::names::{Definer, DisplayNames};
 use crate::program::{
     BindingId, Builtin, ClassId, ConstructorId, EffectId, FunctionId, ItemId, ModuleId,
@@ -51,7 +51,7 @@ pub struct Hidden {
     pub owner: String,
     /// 型かエフェクトか。
     pub effect: bool,
-    /// 宣言したモジュールの名前。標準ライブラリのモジュールも正式な名前 (`Std.Map`) で書く。
+    /// 宣言したモジュールの名前。標準ライブラリのモジュールも正式な名前 (`std.Map`) で書く。
     pub module: String,
 }
 
@@ -274,8 +274,11 @@ pub fn def_map(loaded: &Loaded) -> (DefMap, Vec<Diagnostic>) {
         .enumerate()
         .filter(|(_, scope)| scope.origin == ModuleOrigin::Builtin(Builtin::Std))
         .filter_map(|(index, scope)| {
-            let short = scope.name.strip_prefix(STD_ROOT)?.strip_prefix('.')?;
-            Some((short.to_string(), module_id(index)))
+            let short = scope
+                .name
+                .strip_prefix(Builtin::Std.name())?
+                .strip_prefix('.')?;
+            (short != PRELUDE).then(|| (short.to_string(), module_id(index)))
         })
         .collect();
     (
@@ -961,7 +964,7 @@ pub(crate) fn private_name(
 
 /// 2つのPreludeから、処理系が役割で引くitemを名前で引く。`pub`によらない。`cmd_new`と`cmd_spread`は`std.Prelude`
 /// (モジュール1) から、ほかは`core.Prelude` (モジュール0) から引く。Preludeは処理系と一緒に配るソースなので、見つからなければ
-/// panicする。`run_heap`は、`Std.Heap`を読み込んだときだけ引く。
+/// panicする。`run_heap`は、`std.Heap`を読み込んだときだけ引く。
 fn lang_items(scopes: &[ModuleScope]) -> LangItems {
     let prelude = &scopes[0];
     let type_item = |name: &str| match prelude.types.get(name).and_then(|names| names.first()) {
@@ -1021,7 +1024,7 @@ fn lang_items(scopes: &[ModuleScope]) -> LangItems {
         run_heap: scopes
             .iter()
             .find(|scope| {
-                scope.origin == ModuleOrigin::Builtin(Builtin::Std) && scope.name == "Std.Heap"
+                scope.origin == ModuleOrigin::Builtin(Builtin::Std) && scope.name == "std.Heap"
             })
             .map(
                 |scope| match scope.values.get("run_heap").and_then(|names| names.first()) {
@@ -1029,7 +1032,7 @@ fn lang_items(scopes: &[ModuleScope]) -> LangItems {
                         item: ValueItem::Function(id),
                         ..
                     }) => *id,
-                    _ => unreachable!("`Std.Heap` declares the function `run_heap`"),
+                    _ => unreachable!("`std.Heap` declares the function `run_heap`"),
                 },
             ),
     }
@@ -1407,8 +1410,8 @@ impl<'a> Resolver<'a> {
         names
     }
 
-    /// 修飾子が標準ライブラリのモジュールの短い名前 (`Fs`) か正式な名前 (`Std.Fs`) なら、その短い名前。読み込んで
-    /// いないモジュールも含む。E1031 の help と fix が使う (docs/spec/modules.md の「名前の解決」)。
+    /// 修飾子が標準ライブラリのモジュールの短い名前 (`Fs`) か、`import Std.Fs`のパスのように`Std.`で始めた形なら、
+    /// その短い名前。読み込んでいないモジュールも含む。E1031のhelpとfixが使う (docs/spec/modules.mdの「名前の解決」)。
     pub fn std_short_name_of<'q>(&self, qualifier: &'q str) -> Option<&'q str> {
         let short = qualifier
             .strip_prefix(STD_ROOT)

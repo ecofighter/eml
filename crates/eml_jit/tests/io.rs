@@ -1,4 +1,4 @@
-//! `Std.Net`と`Std.Stream`のテストと、`Std.Exec`のテストとその子である。2つ以上のworkerのテストは、出力と置いた
+//! `std.Net`と`std.Stream`のテストと、`std.Exec`のテストとその子である。2つ以上のworkerのテストは、出力と置いた
 //! タスクの数だけを確かめる。テストが書いたdriverを渡すテストは、`with_driver`のマシンの合わせた席で流す。`Exec`のテストはテストのバイナリを`--exact io::child_main`で起こし直すので、このファイルの
 //! 名前と`child_main`のパスを変えるときは、起こし直す引数も直す (docs/implementation/testing.mdの「ネイティブのコードの検証」)。
 //! JITしたコードを動かすので、Miriでは流さない。
@@ -102,7 +102,7 @@ fn a_write_counts_one_completion() {
 }
 
 /// 相手が閉じたストリームの読みは、読めるようになった後の読みが0バイトで終わり、bufferの中身を変えずに返す。足した
-/// 空きは中身に出ない (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// 空きは中身に出ない (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_read_at_the_peer_eof_returns_the_buffer_unchanged() {
     let (out, s) = connected_stats(
@@ -263,7 +263,7 @@ fn a_buffered_read_line_counts_no_completion() {
 
 /// UTF-8でない行の`Net.read_line`は、種類`NotUtf8`のIOの失敗`cannot read the stream: the line is not valid UTF-8`
 /// を投げる。投げるのは`take_line`で、包みのストリームは巻き戻しが落とすので、検査モードの漏れの検査も通る
-/// (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_read_line_that_is_not_utf8_raises_not_utf8() {
     let (out, _) = connected_stats(
@@ -389,7 +389,7 @@ impl IoDriver for HoldingDriver {
 
 /// `Net.write`を待つタスクを取り消すと、待ちはdriverの取り消しの完了まで続き、`Cancelled`で再開して種類
 /// `Cancelled`の失敗を投げる。`finish`は取り消した操作の誤りを投げず、記録のbufferを落とし、
-/// ストリームは包みが落とすので、検査モードの漏れの検査も通る (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// ストリームは包みが落とすので、検査モードの漏れの検査も通る (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_cancelled_net_write_wait_raises_cancelled() {
     let src = "\
@@ -434,7 +434,7 @@ main () =
 
 /// 貸した記憶へ読んでいる間に取り消された読みは、取り消しが間に合わずにバイトを読んでいても、タスクを`Cancelled`で
 /// 再開して種類`Cancelled`の失敗を投げる。取り出しの行は読んだバイトを確定したbufferを返し、包みが落とすので、
-/// 検査モードの漏れの検査も通る (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// 検査モードの漏れの検査も通る (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_read_cancelled_during_its_transfer_raises_cancelled() {
     let src = "\
@@ -640,7 +640,7 @@ main () =
 
 /// `shutdown_write`と`set_nodelay`は、ほかの操作と同じく`submit`でdriverに出す操作で、受け付けで終わる。持ち主が
 /// hostなら待たずに取り出すので、`io_wait`を通らず、待ちも予算も数えず、取り消しの地点にもならない。取り消した
-/// スコープの中でも投げずに終わり、相手はEOFを読む (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// スコープの中でも投げずに終わり、相手はEOFを読む (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_shutdown_and_nodelay_are_ops_that_end_at_submit() {
     let src = "\
@@ -729,7 +729,7 @@ main () =
 /// 書きに渡す。共有の形は、返ったbufferを捨て、引数で持ち続ける同じbufferを毎回書くので、書くbufferにはいつも
 /// もう1つの参照がある。書きは一意を求めないので、往復ごとの確保の数と写したバイトの数は2つの形で同じになる。書きが
 /// 一意でないbufferを写すと、共有の形だけ往復ごとに確保と写しが増える。読みのbufferは`Bytes.with_capacity`で作り、
-/// 4バイトの返事を1回の読みで受ける (docs/spec/stdlib.mdの「`Std.Net`」、docs/spec/tasks.mdの「操作の記録」)。
+/// 4バイトの返事を1回の読みで受ける (docs/spec/stdlib.mdの「`std.Net`」、docs/spec/tasks.mdの「操作の記録」)。
 #[test]
 fn write_bytes_returns_the_same_buffer() {
     let counts = |rounds: u64, shared: bool| {
@@ -1151,7 +1151,7 @@ fn run_on_watch(src: &str, driver: FileWatch) -> String {
 
 /// `Stream.create`の`io_wait`で待つ間に取り消されたタスクの記録も、取り込みの完了からストリームを作る。包みの
 /// `finish`がそれを落とし、ファイルはbinを通して閉じるので、`quiesce`の後のテストのdriverにファイルは残らない
-/// (docs/spec/tasks.mdの「操作の記録」、docs/spec/stdlib.mdの「`Std.Stream`」)。
+/// (docs/spec/tasks.mdの「操作の記録」、docs/spec/stdlib.mdの「`std.Stream`」)。
 #[test]
 fn an_open_cancelled_while_it_waits_closes_its_file() {
     let src = "\
@@ -1180,7 +1180,7 @@ main () =
 }
 
 /// 取り込みが受け付けで終わるdriverでも、開いては閉じるのを続けるタスクを取り消したrunは、`quiesce`の後の
-/// テストのdriverにファイルを残さない (docs/spec/stdlib.mdの「`Std.Stream`」)。
+/// テストのdriverにファイルを残さない (docs/spec/stdlib.mdの「`std.Stream`」)。
 #[test]
 fn a_cancelled_reopening_task_leaves_no_file_open() {
     let src = "\
@@ -1208,14 +1208,14 @@ main () =
     assert_eq!(log.open_at_quiesce, Some(0));
 }
 
-/// これがあればテストのバイナリは`Std.Exec`のテストの子として`child_main`の動きをする。中身はその動きの名前である。
+/// これがあればテストのバイナリは`std.Exec`のテストの子として`child_main`の動きをする。中身はその動きの名前である。
 const EXEC_CHILD: &str = "EML_VM_EXEC_CHILD";
 
 /// 本物の時計で別のスレッドに流すrunが止まったと見なすまでの時間。普通のrunでは0.2秒もかからないが、TSanの下で
 /// ほかのテストと並ぶと1つのrunが数秒かかるので、止まったrunだけを捕まえる長さにする。
 const WATCHDOG: Duration = Duration::from_secs(30);
 
-/// `Std.Exec`のテストの子。テストのバイナリをこのテストだけで起こし直して使う。変数がなければすぐ戻る。libtestは
+/// `std.Exec`のテストの子。テストのバイナリをこのテストだけで起こし直して使う。変数がなければすぐ戻る。libtestは
 /// 子の標準出力に自分の行も書くので、親は子の書いた行だけを探す。
 #[test]
 fn child_main() {
@@ -1242,7 +1242,7 @@ fn child_main() {
     }
 }
 
-/// `src`の後ろに、`Std.Exec`のテストの子を動き`mode`で起動する`Cmd`を返す関数`child`を置く。`src`は`Proc`を
+/// `src`の後ろに、`std.Exec`のテストの子を動き`mode`で起動する`Cmd`を返す関数`child`を置く。`src`は`Proc`を
 /// importする。
 fn with_exec_child(src: &str) -> String {
     let exe = std::env::current_exe().unwrap();
@@ -1322,7 +1322,7 @@ main () =
     assert!(finished.placed_tasks >= 2, "{finished:?}");
 }
 
-// workerをまたぐ`Std.Net`
+// workerをまたぐ`std.Net`
 
 /// 検査モードで、workerを`workers`個まで持てるrunを1回行う。`config`は時計と方針を決める。
 fn run_on(src: &str, workers: usize, config: RunConfig) -> (String, Finished) {
@@ -1377,7 +1377,7 @@ main () =
 }
 
 /// worker 1に置いたタスクの`set_nodelay`と`shutdown_write`も、ほかの操作と同じくhostのworker 0がdriverに出す。
-/// 書いたバイトの後に、worker 0の相手がEOFを読む (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// 書いたバイトの後に、worker 0の相手がEOFを読む (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_shutdown_on_worker_1_is_done_by_its_host() {
     let src = "\
@@ -1410,7 +1410,7 @@ main () =
 }
 
 /// 別のworkerのdriverに回した設定の操作は、hostが受け付けるまで取り消しを見ずに待つ。取り消したスコープの中でも
-/// 投げずに終わり、相手はEOFを読む (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// 投げずに終わり、相手はEOFを読む (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_forwarded_control_in_a_cancelled_scope_completes() {
     let src = "\
@@ -1806,7 +1806,7 @@ main () =
 }
 
 /// 子を待つタスクを取り消すと、driverの待ちを取り消し、巻き戻しが落とす子をkillして待つ。子は10秒眠るので、
-/// killしなければrunは10秒かかる (docs/spec/stdlib.mdの「`Std.Exec`」)。
+/// killしなければrunは10秒かかる (docs/spec/stdlib.mdの「`std.Exec`」)。
 #[test]
 fn a_cancelled_exec_wait_kills_the_child() {
     let src = "\

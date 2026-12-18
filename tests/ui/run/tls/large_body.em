@@ -1,5 +1,5 @@
 -- 200 KiB の本文は、TLS のレコードと `Net` の 64 KiB の読みの境目をいくつもまたぐ。クライアントは `read_chunk` を
--- 空の読みまで繰り返し、バイトを1つも落とさずに受ける (docs/spec/stdlib.md の「`Std.Tls`」)
+-- 空の読みまで繰り返し、バイトを1つも落とさずに受ける (docs/spec/stdlib.md の「`std.Tls`」)
 import Async (Async)
 import Async
 import Bytes

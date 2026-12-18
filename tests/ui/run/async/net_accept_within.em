@@ -1,6 +1,6 @@
 -- `Net.accept_within` は、期限までに接続が来なければ `None` とリスナーを返し、リスナーは続けて使える。接続が来れば
 -- `Some` を返す。テストの driver は終わる操作がないときだけ時計を進めるので、どの seed でも同じ結果になる
--- (docs/spec/stdlib.md の「`Std.Net`」)。
+-- (docs/spec/stdlib.md の「`std.Net`」)。
 import Async
 import Net
 

@@ -1,5 +1,5 @@
 -- タスクの中の `try_all` は、Panic、IO の失敗、`fail_io` の失敗をタスクの値に分け、スコープの失敗にしない
--- (docs/spec/stdlib.md の「`Std.Async`」)。
+-- (docs/spec/stdlib.md の「`std.Async`」)。
 import Async (Async)
 import FileIn
 

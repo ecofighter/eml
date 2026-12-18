@@ -345,7 +345,7 @@ fn return$(r.0: tobj, s.1: unit) -> tobj {
 }
 ";
 
-/// `Effectful`の行の`Panic`の類の失敗 (範囲の外の`Std.Env.arg`) は`try_panic`に届く。`Std.Env`は範囲の外の位置を
+/// `Effectful`の行の`Panic`の類の失敗 (範囲の外の`std.Env.arg`) は`try_panic`に届く。`std.Env`は範囲の外の位置を
 /// 渡さないので、手で書いたLIRで行を直に呼ぶ。`Effectful`の行の`IO`の類の失敗は`try_io_catches_a_failing_open`と
 /// `try_io_sees_the_pinned_kind_for_not_found_and_permission_denied`が確かめる。`Panics`の行の`IO`の類の失敗は起こらない。
 /// `Panics`の行はどれも値の上で計算するだけでHostに触れないので、`IO`の種類を持つfaultを返さないためである。
@@ -363,7 +363,7 @@ fn main() -> unit {{
   return u.3
 }}
 fn boom(p.0: unit) -> tobj {{
-  let s.1: obj = extern \"Std.Env.arg\"(99) @\"main.em\":2:3
+  let s.1: obj = extern \"std.Env.arg\"(99) @\"main.em\":2:3
   return s.1
 }}
 {TRY_PANIC}"

@@ -248,7 +248,7 @@ backup dest files = `rsync -a --delete \{..files} \{dest}`
 字句と、本文を引数に分ける規則は [字句](lexical.md) の「コマンドリテラル」にある。`Cmd` を組む設定の関数と起動する関数は、[標準ライブラリ](stdlib.md) の「`Proc`」にある。
 
 - コマンドリテラルは、Prelude の `Cmd` の値である。`Cmd` は、プログラム `program`、引数のリスト `args`、起動の設定 (`cwd`、`env`、`stdin`、`stdout`、`stderr`) を持つレコードである。リテラルは、設定を既定の値 (`None`、`Nil`、`DefaultStdin`、`DefaultStdout`、`InheritStderr`) にする。`DefaultStdin` と `DefaultStdout` は、起動の形が向きを決めることを表す ([標準ライブラリ](stdlib.md) の「`Proc`」)
-- パイプラインは構文でなく、`Cmd` の値を `Std.Proc` の演算子 `.|` でつないで組む (`` `sort` .| `uniq -c` ``)。パイプラインも `Cmd` の値で、前の段は先頭の段の `stdin` の `StdinFrom` に入る ([標準ライブラリ](stdlib.md) の「パイプライン」)
+- パイプラインは構文でなく、`Cmd` の値を `std.Proc` の演算子 `.|` でつないで組む (`` `sort` .| `uniq -c` ``)。パイプラインも `Cmd` の値で、前の段は先頭の段の `stdin` の `StdinFrom` に入る ([標準ライブラリ](stdlib.md) の「パイプライン」)
 - 最初の引数がプログラムで、残りが `args` になる。引数が1つもないリテラル (`` `   ` ``) は E1056 (`a command literal needs a program`) で、範囲はリテラル全体である
 - 穴 `\{e}` の式は `String` に限る。文字列の補間と違って、`display` を呼ばない。`\{xs}` (`xs : List String`) が `["a", "b"]` という1つの引数になる取り違えを、型の誤りで止めるためである。数は `\{show n}` と書く
 - 穴 `\{..xs}` (`xs : List String`) は、`xs` の要素を別々の引数として並べる (spread)。spread になるのは、次の3つがそろうときだけである
@@ -394,11 +394,11 @@ with_log path action =
 - `return` の節を省略したら、`| return x _ -> x` とみなす。状態を `_` で捨てるので、状態の型に `Unr` の制約が付く。`Lin` の状態で省くと E3004 になり、`from` の初期値を指す。`Lin` の状態では `return` の節を書く
 - 状態の線形性の規則は [線形性](linearity.md) の「パラメータ付き handler の状態」で定める
 - `k` の引数の個数の誤りは、普通の関数適用の誤り (E2001 など) として型検査が報告する。状態のない handler の `k` は1引数、状態のある handler の `k` は2引数の関数である ([エフェクトと handler](effects.md) の「パラメータ付き handler」)
-- `Ref`には`Unr`の値しか入れられない ([標準ライブラリ](stdlib.md)の「`Std.Heap`」)。そのため、`Lin`なリソースをhandlerに持たせる方法は、この構文が基本になる
+- `Ref`には`Unr`の値しか入れられない ([標準ライブラリ](stdlib.md)の「`std.Heap`」)。そのため、`Lin`なリソースをhandlerに持たせる方法は、この構文が基本になる
 
 ## 並行処理
 
-並行処理のための構文は追加しない。`par`、`Async.start`、`Async.scope`は、ラムダと`use`で書ける([標準ライブラリ](stdlib.md)の「`Std.Par`」と「`Std.Async`」)。非同期の処理は、rowに`Async`を持つ普通の関数として直接の形で書け、`async` / `await`も関数の色分けも要らない。
+並行処理のための構文は追加しない。`par`、`Async.start`、`Async.scope`は、ラムダと`use`で書ける([標準ライブラリ](stdlib.md)の「`std.Par`」と「`std.Async`」)。非同期の処理は、rowに`Async`を持つ普通の関数として直接の形で書け、`async` / `await`も関数の色分けも要らない。
 
 ```haskell
 import Async (Async)

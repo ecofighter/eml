@@ -80,17 +80,17 @@ pub enum IoReason {
 /// `Ctx` のハンドルの extern が受けるハンドルの種類。`Foreign` の物体の中身の型を決める。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Handle {
-    /// `Std.FileIn.FileIn`。
+    /// `std.FileIn.FileIn`。
     FileIn,
-    /// `Std.FileOut.FileOut`。
+    /// `std.FileOut.FileOut`。
     FileOut,
-    /// `Std.Stdin.Stdin`。
+    /// `std.Stdin.Stdin`。
     Stdin,
-    /// `Std.Stdout.Stdout`。
+    /// `std.Stdout.Stdout`。
     Stdout,
-    /// `Std.Stderr.Stderr`。
+    /// `std.Stderr.Stderr`。
     Stderr,
-    /// `Std.Proc.Child`。
+    /// `std.Proc.Child`。
     Child,
 }
 

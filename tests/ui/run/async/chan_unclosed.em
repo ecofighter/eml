@@ -1,5 +1,5 @@
 -- 閉じない channel は run の終わりに放し、残った品物をそのとき落とす。`Lin` の品物も `Unr` の品物も漏れない
--- (docs/spec/stdlib.md の「`Std.Chan`」)。
+-- (docs/spec/stdlib.md の「`std.Chan`」)。
 import Async (Async)
 import Async
 import Chan

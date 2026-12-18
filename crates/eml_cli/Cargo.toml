@@ -20,9 +20,9 @@ required-features = ["run"]
 
 # `eml_test_support`はこのcrateでパイプラインを組むので、段階ごとにfeatureを分ける。各crateのテストは自分より
 # 下流のcrateを組み立てずに済む (docs/implementation/testing.md)。
-# tlsはrunに足すStd.Tlsで、外すとStd.Tlsの腕がNotAvailableを投げる。`dep:eml_tls`はsrc/では使わず、
+# tlsはrunに足すstd.Tlsで、外すとstd.Tlsの腕がNotAvailableを投げる。`dep:eml_tls`はsrc/では使わず、
 # 本物のソケットの上の結合テスト (tests/tls.rs) がサーバーを立てるためにある。dev-dependencyにしない理由は
-# docs/implementation/testing.mdの「OS ごとのテスト」にある。guiはrunに足すStd.Guiで、外すとStd.Guiを
+# docs/implementation/testing.mdの「OS ごとのテスト」にある。guiはrunに足すstd.Guiで、外すとstd.Guiを
 # 開けず、NotAvailableを投げる。gui-nativeはネイティブのGUIのbackendを足す。既定に入れないので、既定のビルドは
 # toolkitの開発用のファイルを要らない (docs/implementation/architecture.mdの「crate の依存関係」)。
 [features]

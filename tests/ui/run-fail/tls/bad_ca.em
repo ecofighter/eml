@@ -1,5 +1,5 @@
 -- `Tls.connect_with_ca`に渡したCAがPEMとして読めないと、バイトを送る前に固定の文言でTLSの設定が失敗する
--- (docs/spec/stdlib.mdの「`Std.Tls`」)
+-- (docs/spec/stdlib.mdの「`std.Tls`」)
 import Async
 import Net
 import Tls

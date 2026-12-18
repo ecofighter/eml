@@ -3,7 +3,7 @@
 //! workerのrunの`RunStats`を1つのworkerのrunと比べるのは、`the_counts_at_two_and_eight_workers_equal_one_worker`と
 //! `a_taken_childs_result_is_counted_as_at_one_worker`である。漏れは、成功した検査モードのrunの終わりの検査が確かめる
 //! (docs/implementation/testing.mdの「ネイティブのコードの検証」)。`fatal::`は、子の誤りの規則
-//! (docs/spec/stdlib.mdの「`Std.Par`」) をネイティブのコードの値で確かめる。JITしたコードを動かすので、Miriでは流さない。
+//! (docs/spec/stdlib.mdの「`std.Par`」) をネイティブのコードの値で確かめる。JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -602,7 +602,7 @@ main () =
     assert_eq!(out, "600\n");
 }
 
-/// 速いモードで、大きな物体を作る子を4つのworkerで動かす。`Std.Par`の関数は子で配列を作るので、ほかのworkerが
+/// 速いモードで、大きな物体を作る子を4つのworkerで動かす。`std.Par`の関数は子で配列を作るので、ほかのworkerが
 /// 子を取れば、持ち主が、そのworkerの空けた大きな物体のページを取り戻す (docs/spec/object-model.mdの「別のスレッドからの
 /// 解放」)。出力は検査モードのworkerが1つのrunと同じである。
 #[test]
@@ -896,7 +896,7 @@ main () =
     }
 
     /// 右の子が同じ物体を2回手放す。左の子は回り続けるので、右の子はworker 1が取るときだけ動く。検査モードの監査の
-    /// ヒープの誤りはworker 1の上で起き、左の子が走り続けていてもrunを終わらせる (docs/spec/stdlib.mdの「`Std.Par`」)。
+    /// ヒープの誤りはworker 1の上で起き、左の子が走り続けていてもrunを終わらせる (docs/spec/stdlib.mdの「`std.Par`」)。
     /// 監査が報告するfaultなので、`<native code>`を名指す (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。verifierはこの
     /// IRを断るので、検査モードだけで流す。
     #[test]
@@ -966,7 +966,7 @@ main () =
     }
 
     /// 一方の子の深さの上限は、もう一方の子が走り続けていてもrunを終わらせる。回り続ける子がworker 0の左の子なら、
-    /// 右の子はworker 1が取って動かす (docs/spec/stdlib.mdの「`Std.Par`」)。
+    /// 右の子はworker 1が取って動かす (docs/spec/stdlib.mdの「`std.Par`」)。
     #[test]
     fn a_depth_error_ends_the_run_while_the_other_child_spins() {
         for (left, right) in [("spin 0", "deep 100000"), ("deep 100000", "spin 0")] {
@@ -1043,7 +1043,7 @@ main () =
 
     /// 両方の子が失敗する。一方の子は、もう一方がgateに入ってから深さで失敗し、もう一方はrunが止まりつつあるときまで
     /// gateで待ち、その後で割り算で失敗する。runは最初に書かれた誤りで終わり、それはどのworkerが書いたかによらない
-    /// (docs/spec/stdlib.mdの「`Std.Par`」)。左の子が早い方ならworker 0の誤り、右の子が早い方ならworker 1の誤りで
+    /// (docs/spec/stdlib.mdの「`std.Par`」)。左の子が早い方ならworker 0の誤り、右の子が早い方ならworker 1の誤りで
     /// ある。早い子は遅い子がgateに入るまで待つので、遅い子はworker 1が取った右の子か、worker 0の左の子で、どちらの
     /// 行もタイミングに頼らない。左の子はhostの呼び出しの中で待つ間、入口を数えず、`println`はCの関数でないので、
     /// どちらの子も行を出す前に`spin_tail`で自分を`2 × BEAT`回末尾で呼ぶ。左の子のその間に拍が右の子を昇格させ、

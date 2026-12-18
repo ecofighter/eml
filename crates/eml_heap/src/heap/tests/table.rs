@@ -781,21 +781,21 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
         }
     }
     for a in CHAR_OF_INT {
-        push("Std.Char.of_int", vec![Arg::Int(a)]);
+        push("std.Char.of_int", vec![Arg::Int(a)]);
     }
     for a in CHAR_EDGES {
-        push("Std.Char.to_int", vec![Arg::Int(a)]);
+        push("std.Char.to_int", vec![Arg::Int(a)]);
     }
     for a in BYTE_EDGES {
-        push("Std.Char.of_byte", vec![Arg::Int(a)]);
+        push("std.Char.of_byte", vec![Arg::Int(a)]);
     }
-    for name in ["Std.Byte.of_int", "Std.Byte.wrap"] {
+    for name in ["std.Byte.of_int", "std.Byte.wrap"] {
         for a in BYTE_CONVERT {
             push(name, vec![Arg::Int(a)]);
         }
     }
     for a in BYTE_EDGES {
-        push("Std.Byte.to_int", vec![Arg::Int(a)]);
+        push("std.Byte.to_int", vec![Arg::Int(a)]);
     }
     for name in [
         "core.Prelude.Show Char.show",
@@ -893,13 +893,13 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
         push("core.Prelude.Show Float.show", vec![float(2f64.powi(k))]);
     }
     for a in EDGES.into_iter().chain(random_ints(RANDOM_INTS)) {
-        push("Std.Float.of_int", vec![Arg::Int(a)]);
+        push("std.Float.of_int", vec![Arg::Int(a)]);
     }
     for name in [
-        "Std.Float.truncate",
-        "Std.Float.floor",
-        "Std.Float.ceil",
-        "Std.Float.round",
+        "std.Float.truncate",
+        "std.Float.floor",
+        "std.Float.ceil",
+        "std.Float.round",
     ] {
         for a in FLOAT_EDGES
             .into_iter()
@@ -909,32 +909,32 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
             push(name, vec![float(a)]);
         }
     }
-    for name in ["Std.Float.sqrt", "Std.Float.abs"] {
+    for name in ["std.Float.sqrt", "std.Float.abs"] {
         for a in FLOAT_EDGES.into_iter().chain(random_floats(RANDOM_INTS)) {
             push(name, vec![float(a)]);
         }
     }
     for name in [
-        "Std.Float.sin",
-        "Std.Float.cos",
-        "Std.Float.exp",
-        "Std.Float.log",
+        "std.Float.sin",
+        "std.Float.cos",
+        "std.Float.exp",
+        "std.Float.log",
     ] {
         for a in MATH_EDGES {
             push(name, vec![float(a)]);
         }
     }
-    push("Std.Float.log", vec![float(1.0)]);
+    push("std.Float.log", vec![float(1.0)]);
     for a in POW_BASES {
         for b in POW_EXPONENTS {
-            push("Std.Float.pow", vec![float(a), float(b)]);
+            push("std.Float.pow", vec![float(a), float(b)]);
         }
     }
-    push("Std.Float.infinity_value", vec![]);
-    push("Std.Float.nan_value", vec![]);
+    push("std.Float.infinity_value", vec![]);
+    push("std.Float.nan_value", vec![]);
     for n in [-1, 0, 2, 17, 100, 101] {
         for a in FLOAT_EDGES {
-            push("Std.Float.to_fixed", vec![Arg::Int(n), float(a)]);
+            push("std.Float.to_fixed", vec![Arg::Int(n), float(a)]);
         }
     }
     for (n, a) in [
@@ -945,15 +945,15 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
         (9, 1.0 / 3.0),
         (20, 0.1),
     ] {
-        push("Std.Float.to_fixed", vec![Arg::Int(n), float(a)]);
+        push("std.Float.to_fixed", vec![Arg::Int(n), float(a)]);
     }
-    for name in ["Std.Float.can_parse", "Std.Float.parse_raw"] {
+    for name in ["std.Float.can_parse", "std.Float.parse_raw"] {
         for text in FLOAT_TEXTS {
             push(name, vec![Arg::Const(text.to_string())]);
         }
     }
-    push("Std.Float.parse_raw", vec![Arg::Unique("2.5".into())]);
-    push("Std.Float.parse_raw", vec![Arg::Shared("2.5".into())]);
+    push("std.Float.parse_raw", vec![Arg::Unique("2.5".into())]);
+    push("std.Float.parse_raw", vec![Arg::Shared("2.5".into())]);
     for name in ["core.Prelude.Eq Bool.==", "core.Prelude.Eq Bool.!="] {
         for a in [false, true] {
             for b in [false, true] {
@@ -986,18 +986,18 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
     // 文字列の核 (`byte_length`、`byte_at`、`char_at`、`slice`、`push`、`find_from`)。位置は端と、その外側の 1 つ
     // ずつである。`char_at` は文字の途中の位置も渡すため、すべての位置を渡す
     for s in &strings {
-        push("Std.String.byte_length", vec![c(s)]);
+        push("std.String.byte_length", vec![c(s)]);
     }
     for s in STRINGS {
         let len = s.len() as i64;
         for i in [-1, 0, 1, len - 1, len, i64::MAX, i64::MIN] {
-            push("Std.String.byte_at", vec![Arg::Int(i), c(s)]);
+            push("std.String.byte_at", vec![Arg::Int(i), c(s)]);
         }
         for i in (-1..=len).chain([i64::MAX, i64::MIN]) {
-            push("Std.String.char_at", vec![Arg::Int(i), c(s)]);
+            push("std.String.char_at", vec![Arg::Int(i), c(s)]);
         }
         for ch in [0x61, 0xe9, 0x65e5, 0x1_f600] {
-            push("Std.String.push", vec![Arg::Int(ch), c(s)]);
+            push("std.String.push", vec![Arg::Int(ch), c(s)]);
         }
         for (start, end) in [
             (0, 0),
@@ -1012,17 +1012,17 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
             (i64::MIN, i64::MAX),
         ] {
             push(
-                "Std.String.slice",
+                "std.String.slice",
                 vec![Arg::Int(start), Arg::Int(end), c(s)],
             );
         }
         for n in (-1..=len + 1).chain([i64::MIN, i64::MAX]) {
-            push("Std.String.truncate", vec![Arg::Int(n), c(s)]);
+            push("std.String.truncate", vec![Arg::Int(n), c(s)]);
         }
         for needle in ["", "a", "b", "ab", "日", "😀", "\u{0}", "\\", "日本語"] {
             for from in [-1, 0, 1, len, len + 1] {
                 push(
-                    "Std.String.find_from",
+                    "std.String.find_from",
                     vec![c(needle), Arg::Int(from), c(s)],
                 );
             }
@@ -1031,36 +1031,36 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
     // UTF-8 の長さの境目の文字を、一意な文字列に足す。共有した文字列は写してから足す
     for ch in [0x0, 0x7f, 0x80, 0x7ff, 0x800, 0xffff, 0x1_0000, 0x10_ffff] {
         push(
-            "Std.String.push",
+            "std.String.push",
             vec![Arg::Int(ch), Arg::Unique("ab".into())],
         );
     }
     push(
-        "Std.String.push",
+        "std.String.push",
         vec![Arg::Int(0x63), Arg::Shared("ab".into())],
     );
     // 一意な文字列はその場で切り詰め、共有した文字列は写す。境目でない位置でも受け取った参照を手放す
     for n in [0, 1, 2, 4, 5, 6, 7, 8] {
         push(
-            "Std.String.truncate",
+            "std.String.truncate",
             vec![Arg::Int(n), Arg::Unique("a日b\r\n".into())],
         );
     }
     push(
-        "Std.String.truncate",
+        "std.String.truncate",
         vec![Arg::Int(1), Arg::Shared("ab".into())],
     );
     // 一意な文字列と共有した文字列も、ほかの引数と同じく手放す
     push(
-        "Std.String.slice",
+        "std.String.slice",
         vec![Arg::Int(0), Arg::Int(1), Arg::Unique("ab".into())],
     );
     push(
-        "Std.String.slice",
+        "std.String.slice",
         vec![Arg::Int(0), Arg::Int(1), Arg::Shared("ab".into())],
     );
     push(
-        "Std.String.find_from",
+        "std.String.find_from",
         vec![
             Arg::Unique("b".into()),
             Arg::Int(0),
@@ -1070,9 +1070,9 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
     // バイト列。`String` の核と同じ位置と、`append_slice` の範囲を使う。一意なものと `dup` で共有したものを渡す
     let by = |b: &[u8]| Arg::Bytes(b.to_vec());
     for b in BYTES {
-        push("Std.Bytes.length", vec![by(b)]);
+        push("std.Bytes.length", vec![by(b)]);
     }
-    push("Std.Bytes.empty", vec![]);
+    push("std.Bytes.empty", vec![]);
     for name in [
         "core.Prelude.Eq Bytes.==",
         "core.Prelude.Eq Bytes.!=",
@@ -1090,16 +1090,16 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
     );
     for a in BYTES {
         for b in BYTES {
-            push("Std.Bytes.append", vec![by(a), by(b)]);
+            push("std.Bytes.append", vec![by(a), by(b)]);
         }
     }
     // `append` の左が共有しているか、右が共有しているか
     push(
-        "Std.Bytes.append",
+        "std.Bytes.append",
         vec![Arg::SharedBytes(vec![97, 98]), by(&[99])],
     );
     push(
-        "Std.Bytes.append",
+        "std.Bytes.append",
         vec![by(&[97, 98]), Arg::SharedBytes(vec![99])],
     );
     for b in BYTES {
@@ -1117,21 +1117,21 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
             (i64::MIN, i64::MAX),
         ] {
             push(
-                "Std.Bytes.slice",
+                "std.Bytes.slice",
                 vec![Arg::Int(start), Arg::Int(end), by(b)],
             );
             push(
-                "Std.Bytes.append_slice",
+                "std.Bytes.append_slice",
                 vec![Arg::Int(start), Arg::Int(end), by(b), by(&[120])],
             );
         }
         for n in [-1, 0, 1, len - 1, len, len + 1, i64::MIN, i64::MAX] {
-            push("Std.Bytes.truncate", vec![Arg::Int(n), by(b)]);
+            push("std.Bytes.truncate", vec![Arg::Int(n), by(b)]);
         }
         for needle in BYTES {
             for from in [-1, 0, 1, len, len + 1] {
                 push(
-                    "Std.Bytes.find_from",
+                    "std.Bytes.find_from",
                     vec![by(needle), Arg::Int(from), by(b)],
                 );
             }
@@ -1139,11 +1139,11 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
     }
     // 共有したバイト列も、ほかの引数と同じく手放す。共有した `dst` と `truncate` の対象は写す
     push(
-        "Std.Bytes.slice",
+        "std.Bytes.slice",
         vec![Arg::Int(0), Arg::Int(1), Arg::SharedBytes(vec![97, 98])],
     );
     push(
-        "Std.Bytes.append_slice",
+        "std.Bytes.append_slice",
         vec![
             Arg::Int(0),
             Arg::Int(2),
@@ -1152,21 +1152,21 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
         ],
     );
     push(
-        "Std.Bytes.truncate",
+        "std.Bytes.truncate",
         vec![Arg::Int(1), Arg::SharedBytes(vec![97, 98])],
     );
     push(
-        "Std.Bytes.find_from",
+        "std.Bytes.find_from",
         vec![by(&[98]), Arg::Int(0), Arg::SharedBytes(vec![97, 98])],
     );
     // `Byte` の語は 0 から 255 の `Int` で渡す。位置は両端の外と `i64` の端を含める
     for n in [-1, 0, 1, 3, i64::MAX] {
         for byte in [0, 255] {
-            push("Std.Bytes.make", vec![Arg::Int(n), Arg::Int(byte)]);
+            push("std.Bytes.make", vec![Arg::Int(n), Arg::Int(byte)]);
         }
     }
     for n in [-1, 0, 1, 65_536, i64::MAX] {
-        push("Std.Bytes.with_capacity", vec![Arg::Int(n)]);
+        push("std.Bytes.with_capacity", vec![Arg::Int(n)]);
     }
     for b in BYTES {
         let len = b.len() as i64;
@@ -1175,17 +1175,17 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
         positions.sort_unstable();
         positions.dedup();
         for i in positions {
-            push("Std.Bytes.get", vec![Arg::Int(i), by(b)]);
+            push("std.Bytes.get", vec![Arg::Int(i), by(b)]);
             push("core.Prelude.bytes_get", vec![Arg::Int(i), by(b)]);
-            push("Std.Bytes.set", vec![Arg::Int(i), Arg::Int(200), by(b)]);
+            push("std.Bytes.set", vec![Arg::Int(i), Arg::Int(200), by(b)]);
         }
         for byte in [0, 255] {
-            push("Std.Bytes.push", vec![Arg::Int(byte), by(b)]);
+            push("std.Bytes.push", vec![Arg::Int(byte), by(b)]);
         }
         for byte in [0, 97, 255] {
             for from in [-1, 0, 1, len, len + 1] {
                 push(
-                    "Std.Bytes.find_byte_from",
+                    "std.Bytes.find_byte_from",
                     vec![Arg::Int(byte), Arg::Int(from), by(b)],
                 );
             }
@@ -1193,32 +1193,32 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
     }
     // 共有したバイト列は、`set` と `push` が写してから書き換える
     push(
-        "Std.Bytes.get",
+        "std.Bytes.get",
         vec![Arg::Int(1), Arg::SharedBytes(vec![97, 98])],
     );
     push(
-        "Std.Bytes.set",
+        "std.Bytes.set",
         vec![Arg::Int(1), Arg::Int(99), Arg::SharedBytes(vec![97, 98])],
     );
     push(
-        "Std.Bytes.push",
+        "std.Bytes.push",
         vec![Arg::Int(99), Arg::SharedBytes(vec![97, 98])],
     );
     push(
-        "Std.Bytes.find_byte_from",
+        "std.Bytes.find_byte_from",
         vec![Arg::Int(98), Arg::Int(0), Arg::SharedBytes(vec![97, 98])],
     );
     for s in &strings {
-        push("Std.Bytes.of_string", vec![Arg::Unique(s.clone())]);
+        push("std.Bytes.of_string", vec![Arg::Unique(s.clone())]);
     }
-    push("Std.Bytes.of_string", vec![Arg::Shared("ab".into())]);
-    push("Std.Bytes.of_string", vec![c("ab")]);
+    push("std.Bytes.of_string", vec![Arg::Shared("ab".into())]);
+    push("std.Bytes.of_string", vec![c("ab")]);
     // 妥当でない並びは位置つきの誤りになり、共有したバイト列も手放す
     for b in BYTES {
-        push("Std.String.decode", vec![by(b)]);
+        push("std.String.decode", vec![by(b)]);
     }
-    push("Std.String.decode", vec![Arg::SharedBytes(vec![97, 98])]);
-    push("Std.String.decode", vec![Arg::SharedBytes(vec![97, 255])]);
+    push("std.String.decode", vec![Arg::SharedBytes(vec![97, 98])]);
+    push("std.String.decode", vec![Arg::SharedBytes(vec![97, 255])]);
     let rel = |s: &str| vec![Arg::Rel(s.to_string())];
     for path in [
         "plain.txt",
@@ -1230,10 +1230,10 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
         "missing.txt",
         "a\u{0}b",
     ] {
-        push("Std.FileIn.read_all", rel(path));
+        push("std.FileIn.read_all", rel(path));
     }
-    push("Std.FileIn.read_all", vec![Arg::Abs("plain.txt".into())]);
-    push("Std.FileIn.read_all2", rel("plain.txt"));
+    push("std.FileIn.read_all", vec![Arg::Abs("plain.txt".into())]);
+    push("std.FileIn.read_all2", rel("plain.txt"));
     for path in [
         "plain.txt",
         "crlf.txt",
@@ -1243,15 +1243,15 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
         "dir",
         "missing.txt",
     ] {
-        push("Std.FileIn.read_line_raw", rel(path));
+        push("std.FileIn.read_line_raw", rel(path));
     }
     for path in ["plain.txt", "crlf.txt", "empty.txt"] {
-        push("Std.FileIn.read_line_raw2", rel(path));
+        push("std.FileIn.read_line_raw2", rel(path));
     }
     // 書くファイル。表の用意したファイルは書き換えず、場合ごとに作るか切り詰めて書き、読み戻す。`append` は2回足す。
     // 開けないパスは `create` で確かめる
     for text in ["", "日本"] {
-        for name in ["Std.FileOut.write", "Std.FileOut.write_line"] {
+        for name in ["std.FileOut.write", "std.FileOut.write_line"] {
             push(
                 name,
                 vec![Arg::Rel("out.txt".into()), Arg::Const(text.into())],
@@ -1259,15 +1259,15 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
         }
     }
     push(
-        "Std.FileOut.write_bytes",
+        "std.FileOut.write_bytes",
         vec![Arg::Rel("out.bin".into()), Arg::Bytes(vec![97, 0xff])],
     );
     push(
-        "Std.FileOut.append",
+        "std.FileOut.append",
         vec![Arg::Rel("log.txt".into()), Arg::Const("ab".into())],
     );
     for path in ["dir", "locked.txt", "missing/x.txt", "a\u{0}b"] {
-        push("Std.FileOut.create", rel(path));
+        push("std.FileOut.create", rel(path));
     }
     // 配列。長さは負、0、1、3 で、添字は端と、その外側の 1 つずつと、`Int` の両端である。共有された配列の `set` と
     // `thaw` は写す
@@ -1276,41 +1276,41 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
         lin,
         shared,
     };
-    for name in ["Std.Array.make", "Std.MutArray.make"] {
+    for name in ["std.Array.make", "std.MutArray.make"] {
         for n in [-1, 0, 1, 3] {
             push(name, vec![Arg::Int(n), Arg::Int(7)]);
         }
     }
-    push("Std.MutArray.empty", vec![]);
+    push("std.MutArray.empty", vec![]);
     let xs = [10, 20, 30];
     for elements in [&[][..], &[5], &xs] {
-        push("Std.Array.length", vec![array(elements, false, false)]);
-        push("Std.MutArray.length", vec![array(elements, true, false)]);
+        push("std.Array.length", vec![array(elements, false, false)]);
+        push("std.MutArray.length", vec![array(elements, true, false)]);
     }
     for i in [-1, 0, 2, 3, i64::MIN, i64::MAX] {
-        push("Std.Array.get", vec![array(&xs, false, false), Arg::Int(i)]);
+        push("std.Array.get", vec![array(&xs, false, false), Arg::Int(i)]);
         push(
-            "Std.MutArray.read",
+            "std.MutArray.read",
             vec![array(&xs, true, false), Arg::Int(i)],
         );
     }
-    push("Std.Array.get", vec![array(&xs, false, true), Arg::Int(1)]);
+    push("std.Array.get", vec![array(&xs, false, true), Arg::Int(1)]);
     for i in [-1, 0, 2, 3] {
         for (lin, shared) in [(false, false), (false, true)] {
             push(
-                "Std.Array.set",
+                "std.Array.set",
                 vec![array(&xs, lin, shared), Arg::Int(i), Arg::Int(9)],
             );
         }
         push(
-            "Std.MutArray.write",
+            "std.MutArray.write",
             vec![array(&xs, true, false), Arg::Int(i), Arg::Int(9)],
         );
     }
     for elements in [&[][..], &xs] {
-        push("Std.Array.thaw", vec![array(elements, false, false)]);
-        push("Std.Array.thaw", vec![array(elements, false, true)]);
-        push("Std.MutArray.freeze", vec![array(elements, true, false)]);
+        push("std.Array.thaw", vec![array(elements, false, false)]);
+        push("std.Array.thaw", vec![array(elements, false, true)]);
+        push("std.MutArray.freeze", vec![array(elements, true, false)]);
     }
     // 生の要素の配列。行は `Float` と `Int` の instance ごとにあり、どちらも同じ操作を通る。長さと添字は配列と同じで、
     // 長さには確保の前に止まる `Int` の最大を、`set` と `write` の添字には `Int` の両端も足す。共有された配列の `set` と `thaw` は写す。共有された配列の `fill` と
@@ -1333,13 +1333,13 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
             float_words,
         ),
     ] {
-        let make = format!("Std.UnboxedArray.Unboxed {ty}.make");
-        let mut_make = format!("Std.MutUnboxedArray.MutUnboxed {ty}.make");
-        let get = format!("Std.UnboxedArray.Unboxed {ty}.get");
-        let read = format!("Std.MutUnboxedArray.MutUnboxed {ty}.read");
-        let set = format!("Std.UnboxedArray.Unboxed {ty}.set");
-        let write = format!("Std.MutUnboxedArray.MutUnboxed {ty}.write");
-        let fill = format!("Std.MutUnboxedArray.MutUnboxed {ty}.fill");
+        let make = format!("std.UnboxedArray.Unboxed {ty}.make");
+        let mut_make = format!("std.MutUnboxedArray.MutUnboxed {ty}.make");
+        let get = format!("std.UnboxedArray.Unboxed {ty}.get");
+        let read = format!("std.MutUnboxedArray.MutUnboxed {ty}.read");
+        let set = format!("std.UnboxedArray.Unboxed {ty}.set");
+        let write = format!("std.MutUnboxedArray.MutUnboxed {ty}.write");
+        let fill = format!("std.MutUnboxedArray.MutUnboxed {ty}.fill");
         for n in [-1, 0, 1, 3, i64::MAX] {
             push(&make, vec![Arg::Int(n), x.clone()]);
             push(&mut_make, vec![Arg::Int(n), x.clone()]);
@@ -1378,26 +1378,26 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
             );
         }
     }
-    push("Std.MutUnboxedArray.empty", vec![]);
+    push("std.MutUnboxedArray.empty", vec![]);
     for elements in [&[][..], &[5], &int_words] {
         push(
-            "Std.UnboxedArray.length",
+            "std.UnboxedArray.length",
             vec![unboxed(elements, false, false, false)],
         );
         push(
-            "Std.MutUnboxedArray.length",
+            "std.MutUnboxedArray.length",
             vec![unboxed(elements, false, true, false)],
         );
     }
     for (elements, float) in [(&[][..], false), (&int_words, false), (&float_words, true)] {
         for shared in [false, true] {
             push(
-                "Std.UnboxedArray.thaw",
+                "std.UnboxedArray.thaw",
                 vec![unboxed(elements, float, false, shared)],
             );
         }
         push(
-            "Std.MutUnboxedArray.freeze",
+            "std.MutUnboxedArray.freeze",
             vec![unboxed(elements, float, true, false)],
         );
     }

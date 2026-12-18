@@ -1169,8 +1169,8 @@ fn an_extern_wrapper_does_not_yield() {
     insta::assert_snapshot!(wrappers.join("\n"), @r#"
     internal fn main$extern0(p.0: obj lin) -> unit {
     internal fn main$extern1(p.0: obj) -> obj lin {
-    fn "hide@[Std.FileIn.FileIn -> <IO> Unit]{1=main$extern0}"(n.0: int) -> Box{tobj} {
-    fn "hide@[String -> <IO> Std.FileIn.FileIn]{1=main$extern1}"(n.0: int) -> Box{tobj} {
+    fn "hide@[std.FileIn.FileIn -> <IO> Unit]{1=main$extern0}"(n.0: int) -> Box{tobj} {
+    fn "hide@[String -> <IO> std.FileIn.FileIn]{1=main$extern1}"(n.0: int) -> Box{tobj} {
     "#);
 }
 

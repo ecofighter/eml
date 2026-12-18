@@ -1,4 +1,4 @@
--- 要素を生の 8 バイトの語で並べ、線形に受け渡す配列 (docs/spec/stdlib.md の「`Std.MutUnboxedArray`」)。instance は
+-- 要素を生の 8 バイトの語で並べ、線形に受け渡す配列 (docs/spec/stdlib.md の「`std.MutUnboxedArray`」)。instance は
 -- `Float` と `Int` だけである。`write` と `fill` はその場で書き換える。`length` と `read` は配列を借りて読み、配列を
 -- 結果と組にして返す。範囲外の添字と負の長さは `Panic` である。
 import Array

@@ -8,11 +8,11 @@
 
 ### 実装したもの
 
-- 基本型: `Int`、`Float`、`Char`、`Byte`、`Bool`、`String`、`Unit`と、バイト列の型`Bytes` ([標準ライブラリ](../spec/stdlib.md)の「`Std.Byte`」、[標準ライブラリ](../spec/stdlib.md)の「`Std.Char`」、[標準ライブラリ](../spec/stdlib.md)の「`Bytes`」、[標準ライブラリ](../spec/stdlib.md)の「`Bytes` との変換」)。`Bool`はPreludeの`data Bool = | False | True`で、キーワード`true` / `false`はない。単項の`!`はなく、関数`not`を使う
+- 基本型: `Int`、`Float`、`Char`、`Byte`、`Bool`、`String`、`Unit`と、バイト列の型`Bytes` ([標準ライブラリ](../spec/stdlib.md)の「`std.Byte`」、[標準ライブラリ](../spec/stdlib.md)の「`std.Char`」、[標準ライブラリ](../spec/stdlib.md)の「`Bytes`」、[標準ライブラリ](../spec/stdlib.md)の「`Bytes` との変換」)。`Bool`はPreludeの`data Bool = | False | True`で、キーワード`true` / `false`はない。単項の`!`はなく、関数`not`を使う
 - ビット演算: Preludeのクラス`Bits` (`&&&`、`|||`、`^^^`、`complement`、`<<<`、`>>>`) と、`Int`と`Byte`のinstance ([宣言](../spec/declarations.md)の「Prelude のクラス」)
 - タプルと射影`t.0`、型引数を持つ代数的データ型 (`data`)、`match`と入れ子のパターン、`Int`、`Byte`、`Char`、`String`のリテラルのパターン、orパターンと`as`パターン ([式](../spec/expressions.md)の「orパターンと`as`パターン」)、`match`の腕のガード ([式](../spec/expressions.md)の「ガード」)
 - 名前付きのレコード ([直積型とレコード](../spec/records.md))。呼び出しの引数のラムダは、ほかの引数の後に型を検査する ([型とKind](../spec/types.md)の「引数のラムダを後で検査する」)
-- Preludeの`List`、`Option`、`Result`、`Either`と、その`Eq`、`Ord`、`Show`のinstance、リストのリテラルとパターン、リストの関数の`Std.List` ([宣言](../spec/declarations.md)の「Prelude のクラス」、[式](../spec/expressions.md)の「リスト」、[標準ライブラリ](../spec/stdlib.md)の「`List`」)
+- Preludeの`List`、`Option`、`Result`、`Either`と、その`Eq`、`Ord`、`Show`のinstance、リストのリテラルとパターン、リストの関数の`std.List` ([宣言](../spec/declarations.md)の「Prelude のクラス」、[式](../spec/expressions.md)の「リスト」、[標準ライブラリ](../spec/stdlib.md)の「`List`」)
 - 文字列: エスケープ、補間`\{式}`、複数行の文字列`"""`、raw文字列`r"…"` / `r#"…"#`と、文字列の関数の`String` ([字句](../spec/lexical.md)の「文字列」、[式](../spec/expressions.md)の「補間」、[標準ライブラリ](../spec/stdlib.md))
 - コマンドリテラル: 空白で区切った引数、引用`'…'`、穴`\{e}` (`e : String`)、spreadの穴`\{..xs}`。値はPreludeの`Cmd`で、HIRがPreludeの関数の呼び出しに脱糖する ([式](../spec/expressions.md)の「コマンドリテラル」)
 - トップレベルの関数 (シグネチャが必須)、複数の等式による定義、等式のガード ([宣言](../spec/declarations.md)の「シグネチャと等式」)、ローカルの`let`と`let ... in`、ローカルの再帰関数、`if`、再帰、ラムダとクロージャ、部分適用、型の明示`(e : T)` ([式](../spec/expressions.md)の「ローカル関数」)
@@ -28,31 +28,31 @@
 - 標準ライブラリのツリー: リポジトリの`std/`をバイナリに埋め込む。Preludeはいつも読み込み、ほかのモジュールはimportしたものだけを読み込む ([モジュールと名前解決](../spec/modules.md)の「標準ライブラリ」)
 - stdのエフェクトと`Iter`: エフェクトのモジュール`Yield`、`Fail`、`State`と、`once`の継続で作る引いて使うジェネレータ`Iter` ([標準ライブラリ](../spec/stdlib.md)の「エフェクトのモジュール」、[標準ライブラリ](../spec/stdlib.md)の「`FileIn`」)
 - 標準入出力とファイルのハンドル: 線形な型`Stdin`、`Stdout`、`Stderr`、`FileIn.FileIn`、`FileOut.FileOut` ([標準ライブラリ](../spec/stdlib.md)の「ハンドル」)
-- 子のプロセス: `Std.Proc`が、`Cmd`をシェルを介さずに起動する。演算子`.|`は`Cmd`をつないだパイプラインを作る ([標準ライブラリ](../spec/stdlib.md)の「`Proc`」)
-- 非同期のファイルと子のプロセス: `Std.Stream`が通常のファイルをdriverの上で読み書きし、`Std.Exec`が子のプロセスを起動して待つ ([標準ライブラリ](../spec/stdlib.md)の「`Std.Stream`」、[標準ライブラリ](../spec/stdlib.md)の「`Std.Exec`」)
-- `Float` (IEEE 754の倍精度) のリテラル、算術、比較と、Pythonの`repr`の形の表示。変換と数学の関数は`Std.Float`にある ([宣言](../spec/declarations.md)の「Prelude のクラス」、[標準ライブラリ](../spec/stdlib.md)の「`Std.Float`」)
-- 配列: 変えられない`Array a`と線形な`MutArray a`、要素を箱に入れない`UnboxedArray a`と線形な`MutUnboxedArray a` ([標準ライブラリ](../spec/stdlib.md)の「`Std.Array`」、[標準ライブラリ](../spec/stdlib.md)の「`Std.MutArray`」、[標準ライブラリ](../spec/stdlib.md)の「`Std.UnboxedArray`」、[標準ライブラリ](../spec/stdlib.md)の「`Std.MutUnboxedArray`」)。要素を箱に入れない配列の要素の型は`Float`と`Int`だけで、添字の式`e[i]`と`var`の配列の変数は使えない
-- 連想配列と集合: キーの順の`Map k v` (`Std.Map`) と`Set a` (`Std.Set`) ([標準ライブラリ](../spec/stdlib.md)の「`Std.Map`」、[標準ライブラリ](../spec/stdlib.md)の「`Std.Set`」)
-- 2つの計算の組: `Std.Par`の`par`は2つの子を動かして両方を待ち、子の`Panic`を親で起こし直す。`eml run`の`--workers`でworkerのスレッドの数を選ぶ ([標準ライブラリ](../spec/stdlib.md)の「`Std.Par`」、[標準ライブラリ](../spec/stdlib.md)の「起動」、[スケジューラ](../spec/scheduler.md)の「runの手順」)
-- データ並列の関数: `Std.Par`は`for_range`、`reduce_range`とその`_grain`の形、`tabulate`、`tabulate_unboxed`、`map`、`mapi`、`reduce`、`try_map`、`for_mut`、`for_mut_unboxed`を持ち、どれも`par`の上にemlで書いている ([標準ライブラリ](../spec/stdlib.md)の「`Std.Par`」)
-- 非同期のタスク: rowに`Async`を持つ`main`と、REPLの入力がrunの根のタスクで、`start`と`spawn`が今のスコープにタスクを足し、`await`がタスクの値を受け取るか失敗を起こし直す ([標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」、[タスク](../spec/tasks.md)の「`Async`のタスク」)
+- 子のプロセス: `std.Proc`が、`Cmd`をシェルを介さずに起動する。演算子`.|`は`Cmd`をつないだパイプラインを作る ([標準ライブラリ](../spec/stdlib.md)の「`Proc`」)
+- 非同期のファイルと子のプロセス: `std.Stream`が通常のファイルをdriverの上で読み書きし、`std.Exec`が子のプロセスを起動して待つ ([標準ライブラリ](../spec/stdlib.md)の「`std.Stream`」、[標準ライブラリ](../spec/stdlib.md)の「`std.Exec`」)
+- `Float` (IEEE 754の倍精度) のリテラル、算術、比較と、Pythonの`repr`の形の表示。変換と数学の関数は`std.Float`にある ([宣言](../spec/declarations.md)の「Prelude のクラス」、[標準ライブラリ](../spec/stdlib.md)の「`std.Float`」)
+- 配列: 変えられない`Array a`と線形な`MutArray a`、要素を箱に入れない`UnboxedArray a`と線形な`MutUnboxedArray a` ([標準ライブラリ](../spec/stdlib.md)の「`std.Array`」、[標準ライブラリ](../spec/stdlib.md)の「`std.MutArray`」、[標準ライブラリ](../spec/stdlib.md)の「`std.UnboxedArray`」、[標準ライブラリ](../spec/stdlib.md)の「`std.MutUnboxedArray`」)。要素を箱に入れない配列の要素の型は`Float`と`Int`だけで、添字の式`e[i]`と`var`の配列の変数は使えない
+- 連想配列と集合: キーの順の`Map k v` (`std.Map`) と`Set a` (`std.Set`) ([標準ライブラリ](../spec/stdlib.md)の「`std.Map`」、[標準ライブラリ](../spec/stdlib.md)の「`std.Set`」)
+- 2つの計算の組: `std.Par`の`par`は2つの子を動かして両方を待ち、子の`Panic`を親で起こし直す。`eml run`の`--workers`でworkerのスレッドの数を選ぶ ([標準ライブラリ](../spec/stdlib.md)の「`std.Par`」、[標準ライブラリ](../spec/stdlib.md)の「起動」、[スケジューラ](../spec/scheduler.md)の「runの手順」)
+- データ並列の関数: `std.Par`は`for_range`、`reduce_range`とその`_grain`の形、`tabulate`、`tabulate_unboxed`、`map`、`mapi`、`reduce`、`try_map`、`for_mut`、`for_mut_unboxed`を持ち、どれも`par`の上にemlで書いている ([標準ライブラリ](../spec/stdlib.md)の「`std.Par`」)
+- 非同期のタスク: rowに`Async`を持つ`main`と、REPLの入力がrunの根のタスクで、`start`と`spawn`が今のスコープにタスクを足し、`await`がタスクの値を受け取るか失敗を起こし直す ([標準ライブラリ](../spec/stdlib.md)の「`std.Async`」、[タスク](../spec/tasks.md)の「`Async`のタスク」)
 - メインのworker: `eml run`では、プロセスのメインのスレッドがメインのworkerになり、`Async.start_on_main`と`Async.run_on_main`で始めた固定したタスクを動かす ([標準ライブラリ](../spec/stdlib.md)の「メインのworker」、[スケジューラ](../spec/scheduler.md)の「メインのworker」)
 - タスクごとの上限: `Async`のタスクの中で呼び出しの深さが上限を超えると、runは止まらず、そのタスクに種類`ResourceLimit`のIOの失敗が起きる ([標準ライブラリ](../spec/stdlib.md)の「タスクの上限」、[スケジューラ](../spec/scheduler.md)の「上限と割り込み」、[ネイティブの実行系](../spec/native.md)の「タスクの上限」、[オブジェクトモデル](../spec/object-model.md)の「バイト列の操作」)
-- タスクの間のchannelと共有の数: `Std.Chan`のchannel (`send`、`recv`、`try_send`、`try_recv`、`close`、`merge`) と、`Std.Atomic`の`Counter`がある。どちらもworkerをまたいで使える ([標準ライブラリ](../spec/stdlib.md)の「`Std.Chan`」、[標準ライブラリ](../spec/stdlib.md)の「`Std.Atomic`」、[タスク](../spec/tasks.md)の「channel」)
-- TCP: `Std.Net`の`listen`、`accept`、`connect`、読み書き、`read_line` ([標準ライブラリ](../spec/stdlib.md)の「`Std.Net`」、[標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」、[タスク](../spec/tasks.md)の「操作の記録」)
-- TLS: `Std.Tls`のクライアントが、`Std.Net`のストリームの上でhandshakeし、暗号にして読み書きする ([標準ライブラリ](../spec/stdlib.md)の「`Std.Tls`」)
-- HTTP: `Std.Http`のHTTP/1.1のクライアントが、`Std.Net`と`Std.Tls`の上で`http`と`https`のURLに要求を出す ([標準ライブラリ](../spec/stdlib.md)の「`Std.Http`」)
-- GUI: `Std.Gui`のウィンドウとウィジェット。ネイティブのbackendはfeature `gui-native`で組み、既定のビルドは画面を開かないstubのbackendだけを持つ ([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」、[ネイティブの実行系](../spec/native.md)の「GUIのPark」、[配布とGUIの前提](distribution.md))
-- ネイティブのコード: `eml run`は、プログラムをCraneliftのJITでネイティブのコードにして走らせる。`Std.Async`のタスク、`par`、`compute`、`blocking`のCの関数、GUIを含めてどのプログラムも、`--workers`で選んだどのworkerの数でも走らせる ([ネイティブの実行系](../spec/native.md)の「タスク」、[ネイティブの実行系](../spec/native.md)の「`par`」、[ネイティブの実行系](../spec/native.md)の「メインのworker」、[ネイティブの実行系](../spec/native.md)の「関数の値」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「エフェクト」)
+- タスクの間のchannelと共有の数: `std.Chan`のchannel (`send`、`recv`、`try_send`、`try_recv`、`close`、`merge`) と、`std.Atomic`の`Counter`がある。どちらもworkerをまたいで使える ([標準ライブラリ](../spec/stdlib.md)の「`std.Chan`」、[標準ライブラリ](../spec/stdlib.md)の「`std.Atomic`」、[タスク](../spec/tasks.md)の「channel」)
+- TCP: `std.Net`の`listen`、`accept`、`connect`、読み書き、`read_line` ([標準ライブラリ](../spec/stdlib.md)の「`std.Net`」、[標準ライブラリ](../spec/stdlib.md)の「`std.Async`」、[タスク](../spec/tasks.md)の「操作の記録」)
+- TLS: `std.Tls`のクライアントが、`std.Net`のストリームの上でhandshakeし、暗号にして読み書きする ([標準ライブラリ](../spec/stdlib.md)の「`std.Tls`」)
+- HTTP: `std.Http`のHTTP/1.1のクライアントが、`std.Net`と`std.Tls`の上で`http`と`https`のURLに要求を出す ([標準ライブラリ](../spec/stdlib.md)の「`std.Http`」)
+- GUI: `std.Gui`のウィンドウとウィジェット。ネイティブのbackendはfeature `gui-native`で組み、既定のビルドは画面を開かないstubのbackendだけを持つ ([標準ライブラリ](../spec/stdlib.md)の「`std.Gui`」、[ネイティブの実行系](../spec/native.md)の「GUIのPark」、[配布とGUIの前提](distribution.md))
+- ネイティブのコード: `eml run`は、プログラムをCraneliftのJITでネイティブのコードにして走らせる。`std.Async`のタスク、`par`、`compute`、`blocking`のCの関数、GUIを含めてどのプログラムも、`--workers`で選んだどのworkerの数でも走らせる ([ネイティブの実行系](../spec/native.md)の「タスク」、[ネイティブの実行系](../spec/native.md)の「`par`」、[ネイティブの実行系](../spec/native.md)の「メインのworker」、[ネイティブの実行系](../spec/native.md)の「関数の値」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「エフェクト」)
 - AOTのコンパイル: `eml build`は、プログラムを1つのobjectにし、システムのリンカで実行系のライブラリ1つとリンクして、ネイティブの実行ファイルを作る。組んだアプリは、`eml run`と同じスレッドの構成、スタック、終了コードで動く ([ビルド](../spec/build.md)、[ネイティブの実行系](../spec/native.md)の「AOTのobject」、[ネイティブの実行系](../spec/native.md)の「アプリの始まり」)
 - 出どころ: Core IRとLIRのどの文と終端も、ソースの位置と、通ってきた展開のスコープを持つ。実行時エラーの位置は、失敗した文の出どころの位置である。ネイティブのコードは、`RunConfig.origins`が求めたときだけ、読み込みごとに出どころの表を作る。CLIで表を求めるのは`--prof`だけである ([LIR](../spec/lir.md)の「出どころ」、[Core IR](../spec/core-ir.md)の「位置」、[ネイティブの実行系](../spec/native.md)の「出どころの表」)
 - 時間のプロファイラ: プロファイル用のビルドの`eml run --prof FILE`は、LinuxとmacOSで、ネイティブのrunのworkerを一定の間隔で採取してファイルに記録する。`eml prof report`、`eml prof folded`、`eml prof export`はどのビルドの`eml`にもあり、記録を、関数、行、展開したフレーム、役割、workerごとの表と、畳んだスタックと、Firefox ProfilerのJSONにする。既定のビルドはsamplerを持たず、`--prof`を使い方の誤りとして断る ([プロファイラ](../spec/profile.md)、[プロファイラの使い方](profiling.md))
 - REPLの`eml repl`: ネイティブのコードで動き、次を備える。入力をまたいで定義と`let`の束縛を残すセッション、定義し直し、実行時エラーと割り込みの後の回復、`:load` / `:reload` / `:type`、型に従う結果の表示器 (予算と深さと長さの上限、幅に合わせた整形) ([REPLの端末](../spec/repl.md)、[ネイティブの実行系](../spec/native.md)の「セッション」)
 - ネイティブのコードが動くスケジューラ: `eml_sched`にあり、エンジンなしでもテストする。ネイティブのコードはこのスケジューラの上で動く ([スケジューラ](../spec/scheduler.md))
-- シグナル: `Std.Signal`の`wait`で、タスクがCtrl-CとSIGTERMを待てる。待つタスクがなければ、`eml run`はCtrl-Cで終了コード130、SIGTERMで143で終わる ([標準ライブラリ](../spec/stdlib.md)の「`Std.Signal`」)
-- テストのライブラリ: `Std.Test`は、`extern`を使わずemlで書いたテストの核である。`test`でテストを作り、`check`、`check_eq`、`check_text`で確かめ、`run`が列を走らせて失敗の記録と要約の行を書く ([標準ライブラリ](../spec/stdlib.md)の「`Std.Test`」)
+- シグナル: `std.Signal`の`wait`で、タスクがCtrl-CとSIGTERMを待てる。待つタスクがなければ、`eml run`はCtrl-Cで終了コード130、SIGTERMで143で終わる ([標準ライブラリ](../spec/stdlib.md)の「`std.Signal`」)
+- テストのライブラリ: `std.Test`は、`extern`を使わずemlで書いたテストの核である。`test`でテストを作り、`check`、`check_eq`、`check_text`で確かめ、`run`が列を走らせて失敗の記録と要約の行を書く ([標準ライブラリ](../spec/stdlib.md)の「`std.Test`」)
 - ブロックの中の`var`と代入`x <- e`、添字の読み`x[i]`と書き込み`x[i] <- e`、Preludeの`for`と`while` ([式](../spec/expressions.md)の「`var`」、[標準ライブラリ](../spec/stdlib.md)の「`for` と `while`」)
-- 可変参照: `Std.Heap`の`run_heap`は、新しい領域で本体を走らせる。`new`はその領域にセル`Ref h a`を作り、`get`、`set`、`swap`はセルを読み書きする。`run_heap`は適用の頭でだけ使え (E2025)、領域の値は適用の外へ出せない (E2024) ([標準ライブラリ](../spec/stdlib.md)の「`Std.Heap`」、[型とKind](../spec/types.md)の「`run_heap`の適用」)
+- 可変参照: `std.Heap`の`run_heap`は、新しい領域で本体を走らせる。`new`はその領域にセル`Ref h a`を作り、`get`、`set`、`swap`はセルを読み書きする。`run_heap`は適用の頭でだけ使え (E2025)、領域の値は適用の外へ出せない (E2024) ([標準ライブラリ](../spec/stdlib.md)の「`std.Heap`」、[型とKind](../spec/types.md)の「`run_heap`の適用」)
 - 線形性、持ち越し規則、網羅性の検査。`fail`や`exit`のような戻らない呼び出しで終わる経路では、消費しない`Lin`の値を手放さなくてよい ([線形性](../spec/linearity.md)の「暗黙の後始末」)
 - 型クラス: `class`、`instance`、シグネチャの制約`Eq a =>`、`deriving (Eq, Ord, Show)`、Preludeのクラス`Eq`、`Ord`、`Show`。証拠は単相化で決め、実行時の辞書は持たない ([宣言](../spec/declarations.md)の「クラスと instance」、[型とKind](../spec/types.md)の「制約」)
 - モジュール: エントリのファイルのディレクトリを根にしてimportをたどる読み込み、`pub`、修飾した名前、別名、importの並び、`T(..)`と`E(..)`、修飾子の合流、モジュールとしてのPreludeと`Prelude.`の修飾、1つのディレクトリの中のimportの循環 (ディレクトリをまたぐ循環はE1027、自分へのimportはE1063)、公開の範囲の検査 (E1032) ([モジュールと名前解決](../spec/modules.md))
@@ -139,7 +139,7 @@
 - handler への特殊化 ([Core IR](../spec/core-ir.md) の「handler への特殊化」) は、handle の本体が既知の関数のときだけ動く。本体がブロック引数を通って合流する閉包か、データに入れてから取り出した閉包なら、handle は EP の道に残る
 - 末尾でない再帰の生産者 (木の走査など) は特殊化しない。`perform`までの経路に末尾でない`yields`の呼び出しがあるためである。特殊化するには、フレームごとに継続を作って渡すCPSの拡張が要る ([ロードマップ](../future/roadmap.md)の「フロントエンドとパス」の「Core IRの上の最適化パス」)
 - データを通って届く生産者も特殊化しない。handle の本体がデータから取り出した生産者を呼ぶ形は、相手の分からない `yields` の `apply` になり、経路は末尾の位置の既知の直接の呼び出しだけでたどるためである
-- 経路に `mask` の付いた呼び出しか入れ子の `handle` があるとき、操作がすべて `never` のエフェクト (`Std.Fail`、`IO`) の handle、`never` の操作を持つエフェクトで、付け直す前の印が立った `yields` でない関数を経路から呼ぶときも、handle は EP の道に残る。本体に `handle` を持つ節は、節の写し `<g>{k}` を呼ぶ形で特殊化するが、写しの中の `handle` は特殊化しない
+- 経路に `mask` の付いた呼び出しか入れ子の `handle` があるとき、操作がすべて `never` のエフェクト (`std.Fail`、`IO`) の handle、`never` の操作を持つエフェクトで、付け直す前の印が立った `yields` でない関数を経路から呼ぶときも、handle は EP の道に残る。本体に `handle` を持つ節は、節の写し `<g>{k}` を呼ぶ形で特殊化するが、写しの中の `handle` は特殊化しない
 - 融合 ([Core IR](../spec/core-ir.md) の「融合」) が扱わない形がある。2つの `con` を合流させるブロック引数を通って届く閉包と `con` は、捕獲が違えば既知にならず、`Iter.fold` は総称な複製に戻る。`Iter.take` の中の `Iter` は、`drop` する枝と `next` で引く枝の2か所で使うので開かず、`take` を重ねた形は一部しか融合しない。2つの関数が互いの閉包を返す `Iter` (2つ以上の複製の輪) を引く `Iter.fold` は、輪の複製を展開しないので融合しない ([Core IR](../spec/core-ir.md) の「融合が止まること」)。定数どうしの extern の比較 (`1 > 10`) は畳まないので、展開した後の `switch` も残る
 
 ### 型と row の推論
@@ -166,22 +166,22 @@
 - forkは`par`の右の子を自分のworkerの輪に入れ、昇格したときに、lockを取らずに自分のworkerのdeckに載せる。空いたworkerがそれを取る。昇格は、左の子がそのworkerの入口を`BEAT`回数えたとき、Cの関数を呼ぶ前、輪が満ちたときに起こるので、短い`par`はほかのworkerに見えない。取られた子を待つjoinは、限った間回ってから自分のworkerを止めて待ち、その間ほかの仕事を動かさない ([スケジューラ](../spec/scheduler.md)の「`par`のforkとjoin」、[ネイティブの実行系](../spec/native.md)の「`par`」、[スケジューラ](../spec/scheduler.md)の「仕事の一覧」、[ロードマップ](../future/roadmap.md)の「マルチコア対応」)
 - 左の子が関数の入口を通らずに長く動く間 (線形時間のextern、`decref`の連鎖、Hostの読み書き) は、時計がその間を数えないので、昇格前のforkは昇格せず、ほかのworkerは右の子を取れない ([ネイティブの実行系](../spec/native.md)の「時計」、[ロードマップ](../future/roadmap.md)の「マルチコア対応」)
 - REPLのrunと、ライブラリの既定のrunはworker 1つで動くので、そこでは`par`で計算は速くならない ([スケジューラ](../spec/scheduler.md)の「runの手順」)
-- `Async`のrowを持つ`main` (REPLでは入力) で捕まえられなかった失敗は、ソースの位置を持たず、エントリの名前 (`main`、`input$N`) を付けた実行時エラーになる。根のタスクの結果を取る所で起こし直すためである ([標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」)
+- `Async`のrowを持つ`main` (REPLでは入力) で捕まえられなかった失敗は、ソースの位置を持たず、エントリの名前 (`main`、`input$N`) を付けた実行時エラーになる。根のタスクの結果を取る所で起こし直すためである ([標準ライブラリ](../spec/stdlib.md)の「`std.Async`」)
 - 捕まえられなかった子の`Panic`は、子の底が運んで親の`par`の文で起こし直すので、その実行時エラーは子の中で最初に起きた位置を持つ ([スケジューラ](../spec/scheduler.md) の「子の誤り」)
 - `par`と`compute`の子の中の利用者のエフェクトの操作は、子の外へ出ない。子の`Panic`でない実行時エラーはrunを終わらせ、2つの子が失敗したときに報告するのは先に書かれた誤りである ([スケジューラ](../spec/scheduler.md) の「子の誤り」)
 
 ### `Async`
 
-- driverの操作 (受け付け、待ち、取り出し) を使うのは`Std.Net`、`Std.Stream`、`Std.Exec`と、`blocking`のCの関数の呼び出しだけである。`Std.Stream`が開くのは通常のファイルだけで、子のプロセスのpipeは`Std.Exec`が作る。stdの今の読み書きの行 (`FileIn`、`Stdin`、`Proc`など) はタスクの中でその場で動き、終わるまでworkerを持ち続ける。その間、同じworkerに置いたタスクは待つ。workerが2つ以上あれば`start`はworker 0にタスクを置かないので、`main`の同期の読み込みの間もタスクは動く。ただし、worker 0のdriverが受け持つI/O (`main`が作ったソケットと`Std.Stream`のファイル、仮想の時計ではすべてのI/O) は、読み込みが戻るまで待つ。タスクの中では`Std.Stream`、`Std.Exec`、`compute`、`blocking`を使う。その場の読み込みが同じworkerのタスクを通してしか終わらないプログラムは止まったままになり、処理系はそれを見つけない ([標準ライブラリ](../spec/stdlib.md)の「`Std.Net`」、「`Std.Stream`」、「`Std.Exec`」)
-- `Std.Net` に `resolve` と `write_within` はない。`listen` は名前を受けず、書きの期限は `Async.timeout` で付ける ([ロードマップ](../future/roadmap.md) の「非同期」)
-- `Std.Tls`に期限を持つ読み (`_within`) とserverのAPIはない。期限は`Async.timeout`で付け、期限が来ると`Stream`を失う。信頼する根はOSの根と、渡したPEMのCAである。Linuxの最小のコンテナのようにOSの根のファイルがない所では、プログラムがCAを渡す。WindowsのOSの検証器はEd25519を扱わないので、Ed25519の鍵を持つサーバーの証明書を拒む。macOSでも同じだという報告がある ([標準ライブラリ](../spec/stdlib.md) の「`Std.Tls`」、[ロードマップ](../future/roadmap.md) の「非同期」)
-- `Std.Http` に keep-alive、HTTP/2、gzip などの coding、プロキシ、cookie、ストリーミングの本文、本文の大きさの上限、IPv6 のアドレスの URL はない。ヘッダーと trailer の行の数にも上限がなく、期限は `Async.timeout` で付ける。本文を書き終える前に閉じた相手の応答は読めない ([標準ライブラリ](../spec/stdlib.md) の「`Std.Http`」、[ロードマップ](../future/roadmap.md) の「非同期」)
-- 本物のdriverは、OSを呼ばない核と、自前のOSごとのbackend (Linuxはepoll、Appleはkqueue、WindowsはIOCP) からなる。WindowsのIOCPのbackendもソケットを扱い、本物のソケットのテストは3つのOSで流す。本物のdriverのテストはRustのテスト (`eml_io`と、`crates/eml_jit/tests/`の`api.rs`と`signal.rs`と、`Std.Tls`の`crates/eml_cli/tests/tls.rs`) で書き、UIテストはいつもテストのdriverの上で流す ([I/O](../spec/io.md)の「時計と driver」)
+- driverの操作 (受け付け、待ち、取り出し) を使うのは`std.Net`、`std.Stream`、`std.Exec`と、`blocking`のCの関数の呼び出しだけである。`std.Stream`が開くのは通常のファイルだけで、子のプロセスのpipeは`std.Exec`が作る。stdの今の読み書きの行 (`FileIn`、`Stdin`、`Proc`など) はタスクの中でその場で動き、終わるまでworkerを持ち続ける。その間、同じworkerに置いたタスクは待つ。workerが2つ以上あれば`start`はworker 0にタスクを置かないので、`main`の同期の読み込みの間もタスクは動く。ただし、worker 0のdriverが受け持つI/O (`main`が作ったソケットと`std.Stream`のファイル、仮想の時計ではすべてのI/O) は、読み込みが戻るまで待つ。タスクの中では`std.Stream`、`std.Exec`、`compute`、`blocking`を使う。その場の読み込みが同じworkerのタスクを通してしか終わらないプログラムは止まったままになり、処理系はそれを見つけない ([標準ライブラリ](../spec/stdlib.md)の「`std.Net`」、「`std.Stream`」、「`std.Exec`」)
+- `std.Net` に `resolve` と `write_within` はない。`listen` は名前を受けず、書きの期限は `Async.timeout` で付ける ([ロードマップ](../future/roadmap.md) の「非同期」)
+- `std.Tls`に期限を持つ読み (`_within`) とserverのAPIはない。期限は`Async.timeout`で付け、期限が来ると`Stream`を失う。信頼する根はOSの根と、渡したPEMのCAである。Linuxの最小のコンテナのようにOSの根のファイルがない所では、プログラムがCAを渡す。WindowsのOSの検証器はEd25519を扱わないので、Ed25519の鍵を持つサーバーの証明書を拒む。macOSでも同じだという報告がある ([標準ライブラリ](../spec/stdlib.md) の「`std.Tls`」、[ロードマップ](../future/roadmap.md) の「非同期」)
+- `std.Http` に keep-alive、HTTP/2、gzip などの coding、プロキシ、cookie、ストリーミングの本文、本文の大きさの上限、IPv6 のアドレスの URL はない。ヘッダーと trailer の行の数にも上限がなく、期限は `Async.timeout` で付ける。本文を書き終える前に閉じた相手の応答は読めない ([標準ライブラリ](../spec/stdlib.md) の「`std.Http`」、[ロードマップ](../future/roadmap.md) の「非同期」)
+- 本物のdriverは、OSを呼ばない核と、自前のOSごとのbackend (Linuxはepoll、Appleはkqueue、WindowsはIOCP) からなる。WindowsのIOCPのbackendもソケットを扱い、本物のソケットのテストは3つのOSで流す。本物のdriverのテストはRustのテスト (`eml_io`と、`crates/eml_jit/tests/`の`api.rs`と`signal.rs`と、`std.Tls`の`crates/eml_cli/tests/tls.rs`) で書き、UIテストはいつもテストのdriverの上で流す ([I/O](../spec/io.md)の「時計と driver」)
 - feature `gui-native`で組んだWindowsの`eml`は、WinUIのbackendがuser32.dllを`raw-dylib`でつなぐ ([配布とGUIの前提](distribution.md))。user32.dllを読み込んだプロセスには、Windows 10まではOSがログオフとシャットダウンの事象を送らないので、そのビルドで`Terminate`を起こすのはコンソールを閉じることだけである。既定のビルドがuser32.dllを読み込むかは確かめていない。本物の閉じる事象を送るテストはなく、handlerの判断の関数と返らないことを単体テストで確かめる ([スケジューラ](../spec/scheduler.md)の「上限と割り込み」)
 - 本物の driver の epoll と kqueue の backend は、ソケットを1回だけ edge で登録して以後変えない。1回の待ちは、知らせのあった操作とスレッドの答えが当たった操作にだけ触れるので、その手間は保留の操作の数によらない ([I/O](../spec/io.md) の「時計と driver」、[計測の基準](benchmarks.md) の「driver の syscall の目標」)
-- 本物のdriverはブロックする仕事のプールを持ち、driverごとに32本までのスレッドで、`Std.Stream`のファイルの読み書きと、`Op::Job` (`blocking`のCの関数の呼び出しと、`Std.Tls`の接続の設定とhandshakeの押し込み) を動かす。同時に走る`Op::Job`は24までで、すべてのスレッドが仕事中なら、仕事はdriverの中の列で待つ ([I/O](../spec/io.md) の「時計と driver」)
+- 本物のdriverはブロックする仕事のプールを持ち、driverごとに32本までのスレッドで、`std.Stream`のファイルの読み書きと、`Op::Job` (`blocking`のCの関数の呼び出しと、`std.Tls`の接続の設定とhandshakeの押し込み) を動かす。同時に走る`Op::Job`は24までで、すべてのスレッドが仕事中なら、仕事はdriverの中の列で待つ ([I/O](../spec/io.md) の「時計と driver」)
 - 時間は`sleep_ms`、`timeout`、`race`、`drain_within`で扱う。`eml run`と`eml repl`はいつも本物の時計で動く。テストのハーネスは仮想の時計を選び、それはすべてのタスクが待つときだけ進む ([標準ライブラリ](../spec/stdlib.md)の「時間」、[I/O](../spec/io.md)の「時計とdriver」)
-- 取り消しは協調的で、取り消しの地点 (`await`、`yield_now`、`sleep_ms`、`drain_within`、`check_cancelled` と、`Std.Chan` の `send`、`recv` と、`Std.Net` と `Std.Stream` と `Std.Exec` の待つ関数と、`blocking` の C の関数の呼び出しと、仕事が終わってから届く `compute`) でだけ届く。読み書きの extern と `par` の子は取り消しの地点でない ([標準ライブラリ](../spec/stdlib.md) の「取り消し」)
+- 取り消しは協調的で、取り消しの地点 (`await`、`yield_now`、`sleep_ms`、`drain_within`、`check_cancelled` と、`std.Chan` の `send`、`recv` と、`std.Net` と `std.Stream` と `std.Exec` の待つ関数と、`blocking` の C の関数の呼び出しと、仕事が終わってから届く `compute`) でだけ届く。読み書きの extern と `par` の子は取り消しの地点でない ([標準ライブラリ](../spec/stdlib.md) の「取り消し」)
 - `compute` の仕事は取り消せない。取り消しは仕事が終わってから届くので、`timeout` で囲んだ `compute` は期限が過ぎても仕事が終わるまで戻らず、仕事の後で `None` を返す。`race` で負けた腕の仕事も最後まで動く ([標準ライブラリ](../spec/stdlib.md) の「`compute`」)
 - `compute` の仕事の中の、`Panic` でない実行時エラーは、呼んだタスクの `try_all` も捕まえず、その場で run を止める。捕まえない `Panic` は、呼んだタスクの `Panicked` になる ([標準ライブラリ](../spec/stdlib.md) の「`compute`」)
 - タスクの中の `par` は、`compute` と違ってスタックを持ったまま子を待ち、その間は取り消しの地点でない ([タスク](../spec/tasks.md) の「待ちの2種類」)
@@ -191,17 +191,17 @@
 - 仮想の時計では、同じ期限のタイマーの worker をまたいだ順は決まらない。区画ごとに持ち主の worker が自分の集める地点で外すためである ([I/O](../spec/io.md) の「時計と driver」、[ロードマップ](../future/roadmap.md) の「マルチコア対応」)
 - worker をまたぐ容量 0 の channel の往復は、1つの worker の上の往復より費用が大きい。4つの worker で往復だけを繰り返すプログラムは、1つの worker より遅い ([計測の基準](benchmarks.md) の「worker の数と実時間」、[ロードマップ](../future/roadmap.md) の「マルチコア対応」)
 - スコープの失敗は、終わった順で最初のものだけを`root`と`scope`が起こし直す。2つ目からは報告せず、`RunStats.dropped_failures`に数えるだけである
-- 操作の予算を使うのは、`check_cancelled` と、`Std.Chan` の速い道と、`Std.Net` の待ちである。`Std.Net` の待ちは操作が終わっていたかによらず1回ごとに使い、書きの待ちは長さに応じて多く使う。64 KiB の書きは1回で予算を使い切る。`try_send` と `try_recv` は使うだけで譲らない ([標準ライブラリ](../spec/stdlib.md) の「操作の予算」)
+- 操作の予算を使うのは、`check_cancelled` と、`std.Chan` の速い道と、`std.Net` の待ちである。`std.Net` の待ちは操作が終わっていたかによらず1回ごとに使い、書きの待ちは長さに応じて多く使う。64 KiB の書きは1回で予算を使い切る。`try_send` と `try_recv` は使うだけで譲らない ([標準ライブラリ](../spec/stdlib.md) の「操作の予算」)
 - 閉じない channel は run の終わりまで登録表に残り、残った品物もそのときまで落とさない (`RunStats.channels_swept`。[ロードマップ](../future/roadmap.md) の「非同期」)
-- `Counter`の表はプロセスに1つで、どのrunよりも長く生き、`Counter`を放さない ([スケジューラ](../spec/scheduler.md)の「`Std.Atomic`の数の表」、[ロードマップ](../future/roadmap.md)の「非同期」)
+- `Counter`の表はプロセスに1つで、どのrunよりも長く生き、`Counter`を放さない ([スケジューラ](../spec/scheduler.md)の「`std.Atomic`の数の表」、[ロードマップ](../future/roadmap.md)の「非同期」)
 - `Async`のタスクの中でも、`par`の子 (左も右も)の深さの超過はrunを止める。子のrowは`IO`を含められず、`ResourceLimit`を起こす先がないためである ([ネイティブの実行系](../spec/native.md)の「タスクの上限」、[ロードマップ](../future/roadmap.md)の「非同期」と「マルチコア対応」)
 - `IOErrorKind` の `Cancelled`、`TimedOut`、`ConnectionReset`、`AddrInUse`、`ResourceLimit`、`ConnectionRefused` を出すのは `fail_io` と、`Async` のタスクの上限の `ResourceLimit` だけで、extern の誤りはこれらの種類を出さない ([標準ライブラリ](../spec/stdlib.md) の「`try_io`」と「タスクの上限」)
 
-### `Std.Heap`
+### `std.Heap`
 
 - `|>`、`<|`、セクションは`run_heap`の適用にならず、E2025になる。`run_heap (fn () -> …)`と書く ([型とKind](../spec/types.md)の「`run_heap`の適用」)
 - 局所関数と局所変数は、`run_heap`の引数にできない (E2024)。単相なので、引数にするとその型が`h`を受け取るためである。`h`について多相なトップレベルの関数は引数にできる
-- セルはどれも同じ形のslotなので、`Float`の値は`set`のたびに箱に入る ([標準ライブラリ](../spec/stdlib.md)の「`Std.Heap`」)
+- セルはどれも同じ形のslotなので、`Float`の値は`set`のたびに箱に入る ([標準ライブラリ](../spec/stdlib.md)の「`std.Heap`」)
 - セルとその値は、使わなくなっても領域が終わるまで残る
 - `swap r hole`と、それに続く`set`の間で`Panic`が起きると、セルには`hole`が残る
 - 型を書き出すときに`h`を`Unit`に置き換える。そのため、Core IRとLIRのダンプとinstanceの名前では、`h`が`Unit`と出る (`run_heap@[Unit, Int]`)
@@ -211,12 +211,12 @@
 - `END`は動いている固定したタスクを止めない。runが終わるのは、タスクが安全点に着くか、そのexternかツールキットのコールバックが戻ったときである。モーダルなループに留まる`Park`や、releaseのビルドで`Progress::Stopping`を無視する`Park`は、runの最後の終わりだけを遅らせる ([スケジューラ](../spec/scheduler.md)の「メインのworkerの待ち」)
 - 仮想の時計の時間は、メインのworkerを含むすべてのworkerが眠っている間だけ進む。動いている固定したタスクは、ほかの動いているタスクと同じく時計とデッドロックの判定を止める。本物の時計で待つのは判定だけである ([I/O](../spec/io.md)の「時計と driver」)
 - メインのworkerの同期の読みには`EINTR`が届かない ([スケジューラ](../spec/scheduler.md)の「上限と割り込み」)
-- メインのworkerは中継したシグナルを届けない。runの全体の務めで、mailから取り出すのはworker 0..N-1である。`--workers 1`では、待つタスクが固定したものかによらず、シグナルが届くのはworker 0が集める地点に着いたときだけである。`main`がその場の読みで止まっている間に来た2回目のシグナルでは、ハンドラがその規則でその場でプログラムを終わらせる (`_exit(130)`、`_exit(143)`。[スケジューラ](../spec/scheduler.md)の「メインのworker」、[標準ライブラリ](../spec/stdlib.md)の「`Std.Signal`」)
+- メインのworkerは中継したシグナルを届けない。runの全体の務めで、mailから取り出すのはworker 0..N-1である。`--workers 1`では、待つタスクが固定したものかによらず、シグナルが届くのはworker 0が集める地点に着いたときだけである。`main`がその場の読みで止まっている間に来た2回目のシグナルでは、ハンドラがその規則でその場でプログラムを終わらせる (`_exit(130)`、`_exit(143)`。[スケジューラ](../spec/scheduler.md)の「メインのworker」、[標準ライブラリ](../spec/stdlib.md)の「`std.Signal`」)
 - `eml run`はGUIの`Park`を置き、それはプログラムがGUIを求めるまで`DefaultPark`と同じに動く。ライブラリのAPIから渡す、替える`Park`の下で固定したタスクのI/Oが終わるのは、`Park`が`default_wait`で待つか、`Pending::io()`の源 (unix) か10 msの上限 (Windows) で待って自分で`run`を呼ぶときである ([スケジューラ](../spec/scheduler.md)の「メインのworkerの待ち」)
 
 ### GUI
 
-- `eml repl`ではGUIを開けず、`Gui.run`は`NotAvailable`で失敗する ([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」)
+- `eml repl`ではGUIを開けず、`Gui.run`は`NotAvailable`で失敗する ([標準ライブラリ](../spec/stdlib.md)の「`std.Gui`」)
 - AppKitのbackendの画面は、まだ手で確かめていない。CIはネイティブのbackendを組んでつなぐが、テストはどれもstubで流す ([テスト戦略](testing.md)の「GUIの手での確認」)
 - Qtのbackendを動かしたのは、WSL2のWSLg (X11とWayland) の上だけである。devShellで組んだ`eml`で、「GUIの手での確認」の1から5が通った。8は、WSLgのHiDPIの拡大を切った4Kの画面で、`QT_SCALE_FACTOR=2`を置いて確かめた。6は試していない。`nix build`のラッパーと、X11かWaylandのふつうのデスクトップでは確かめていない ([テスト戦略](testing.md)の「GUIの手での確認」)
 - WinUIのbackendを動かしたのは、Windows App SDK 2.7.0.0のruntimeを入れたWindows 11だけである。そこでは、bootstrapがruntimeを見つけ、表示の拡大率100%と150%で「GUIの手での確認」の1から8が通った ([テスト戦略](testing.md)の「GUIの手での確認」)。9は、runtimeのないWindowsが要るので確かめていない。モニターは1つだけで、拡大率の違うモニターへウィンドウを動かすことは試していない。そのとき最小の大きさは前のモニターの物理的なpxのまま残る ([ロードマップ](../future/roadmap.md)の「その後の項目」)。CIのrunnerにはruntimeがないので、CIでは確かめない ([配布とGUIの前提](distribution.md)の「Windows App SDKのruntime」)
@@ -224,15 +224,15 @@
 - `eml run`の外のプロセスで、ネイティブのGUIをrunをまたいで開くこと (`NativeMachine`を使うhost) は試していない。WinUIのbackendは、プロセスの入口が`claim_first_thread`で記録したスレッドでだけ開く。AppKitとQtのbackendは、プロセスの最初のスレッドで開く ([コンパイラの構成](architecture.md)の「`eml_gui`の内部」)
 - ウィンドウのネイティブの最小の大きさは、初めて表示するときと、backendが`Remeasure`を積んだとき (WinUIの`Loaded`) にだけ決め、後で中身が増えても変えない
 - 拡張の継ぎ目はcfgのfeatureで、`Plugin`のtraitはない ([FFI と拡張の設計](../future/ffi.md)の「拡張」)
-- GUIのタスクが待つタスク(`await`するタスクや、`app`の中の`Async.scope`の本体)から満ちたchannelへの`Gui.post`は、いつまでも待つ。GUIが開いている間はrunの外の待ちの印が立つので、デッドロックとしても報告しない([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」)
+- GUIのタスクが待つタスク(`await`するタスクや、`app`の中の`Async.scope`の本体)から満ちたchannelへの`Gui.post`は、いつまでも待つ。GUIが開いている間はrunの外の待ちの印が立つので、デッドロックとしても報告しない([標準ライブラリ](../spec/stdlib.md)の「`std.Gui`」)
 
 ### 子のプロセス
 
-- `Proc` の `Child` は、1度に1本の pipe しか読み書きしない。読みながら書く子に pipe の buffer より多く書いてから読むと、両方が止まる。処理系はこの状態を検出せず、Ctrl-C で終える。守る順は [標準ライブラリ](../spec/stdlib.md) の「`Child`」にある。標準入力と標準エラーの pipe を別のタスクで読み書きするには `Std.Exec` を使う
-- `Std.Stream` は通常のファイルしか開かず、seek も、位置を指定する読み書きも、読み書き両用の開き方もない。ファイルの読み書きはプールのスレッドで動き、取り消しても終わるまで続く。`Writer` は buffer を持たず、`flush` もない ([標準ライブラリ](../spec/stdlib.md) の「`Std.Stream`」)
-- `Std.Exec` は、仮想の時計 (UI テストの既定) では子を起動できず、本物の時計の run でだけ動く。pidfd のない Linux (5.3 より前のカーネル) では `wait` が `NotAvailable` で失敗する。パイプラインの途中の段の標準エラーは読めない ([標準ライブラリ](../spec/stdlib.md) の「`Std.Exec`」)
+- `Proc` の `Child` は、1度に1本の pipe しか読み書きしない。読みながら書く子に pipe の buffer より多く書いてから読むと、両方が止まる。処理系はこの状態を検出せず、Ctrl-C で終える。守る順は [標準ライブラリ](../spec/stdlib.md) の「`Child`」にある。標準入力と標準エラーの pipe を別のタスクで読み書きするには `std.Exec` を使う
+- `std.Stream` は通常のファイルしか開かず、seek も、位置を指定する読み書きも、読み書き両用の開き方もない。ファイルの読み書きはプールのスレッドで動き、取り消しても終わるまで続く。`Writer` は buffer を持たず、`flush` もない ([標準ライブラリ](../spec/stdlib.md) の「`std.Stream`」)
+- `std.Exec` は、仮想の時計 (UI テストの既定) では子を起動できず、本物の時計の run でだけ動く。pidfd のない Linux (5.3 より前のカーネル) では `wait` が `NotAvailable` で失敗する。パイプラインの途中の段の標準エラーは読めない ([標準ライブラリ](../spec/stdlib.md) の「`std.Exec`」)
 - 手放した `Child` の破棄処理が kill するのは直接の子だけである。`sh -c` が起動した孫は残りうる
-- `Cmd` のコンストラクタとフィールドは公開されている。`Std.Proc` が別のモジュールから作って更新するので、抽象型にしていない。`Cmd { … }` の作る式とパターンを書かない決まりで守る ([標準ライブラリ](../spec/stdlib.md) の「`Cmd`」)
+- `Cmd` のコンストラクタとフィールドは公開されている。`std.Proc` が別のモジュールから作って更新するので、抽象型にしていない。`Cmd { … }` の作る式とパターンを書かない決まりで守る ([標準ライブラリ](../spec/stdlib.md) の「`Cmd`」)
 
 ### C の関数の呼び出し
 

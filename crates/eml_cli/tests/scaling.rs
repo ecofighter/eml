@@ -259,7 +259,7 @@ fn unboxed_sum(n: usize) -> String {
 
 #[test]
 fn unboxed_float_elements_are_not_boxed() {
-    // 要素は生の語なので、書くときも読むときも `Float` の箱を作らない (docs/spec/stdlib.md の「`Std.UnboxedArray`」)。
+    // 要素は生の語なので、書くときも読むときも `Float` の箱を作らない (docs/spec/stdlib.md の「`std.UnboxedArray`」)。
     // 高階の `tabulate` も、既知の閉包への特殊化で閉包の結果を箱に入れない (docs/spec/core-ir.md の「最適化」)。
     // 確保と箱を開ける回数は長さによらない
     let small = stats(&unboxed_sum(1000), "499500.0\n");
@@ -1756,9 +1756,9 @@ main () =
     assert_eq!(
         tail_edges(
             &program(PEAK_SHORT),
-            "Std.Iter.fold@[Int, Int]{0=main$lambda0}"
+            "std.Iter.fold@[Int, Int]{0=main$lambda0}"
         ),
-        ["Std.Iter.fold@[Int, Int]{0=main$lambda0}"]
+        ["std.Iter.fold@[Int, Int]{0=main$lambda0}"]
     );
 }
 

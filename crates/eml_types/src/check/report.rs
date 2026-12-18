@@ -381,7 +381,7 @@ impl BodyCheck<'_, '_> {
                 }
             }
             AmbientSource::Input => {
-                // `Std.Async`を読み込んでいれば、入力は`Async`も行える (docs/spec/types.mdの「REPL の入力」)
+                // `std.Async`を読み込んでいれば、入力は`Async`も行える (docs/spec/types.mdの「REPL の入力」)
                 let allowed = if self.program.async_effect().is_some() {
                     "`IO`, `Panic` and `Async`"
                 } else {

@@ -833,12 +833,12 @@ fn v2_runs_only_on_jump_and_return_at_the_core_ir_levels() {
     // 呼び出しの引数、extern の引数と結果は、box の挿入の後の LIR の段で比べる
     let calls = "\
 fn f(s.0: obj) -> unit {
-  let h.1: obj = extern Std.FileIn.open(s.0)
+  let h.1: obj = extern std.FileIn.open(s.0)
   let u.2: unit = call g(h.1)
   return u.2
 }
 fn g(h.0: obj lin) -> unit {
-  let u.1: unit = extern Std.FileIn.close(h.0)
+  let u.1: unit = extern std.FileIn.close(h.0)
   return u.1
 }
 ";
@@ -1182,12 +1182,12 @@ fn a_par_is_checked_at_both_stages() {
     );
 }
 
-/// `Std.Par.par`の行は型検査に結ぶだけで、translateは呼び出しを`par`にする。externの命令としてはどの段でも断る
+/// `std.Par.par`の行は型検査に結ぶだけで、translateは呼び出しを`par`にする。externの命令としてはどの段でも断る
 /// (docs/spec/core-ir.md の「verifier」)。
 #[test]
 fn par_is_not_an_extern_instruction() {
-    let text = "fn f(a.0: tobj, b.1: tobj) -> obj {\n  let t.2: obj = extern Std.Par.par(a.0, b.1)\n  return t.2\n}\n";
-    let message = "`Std.Par.par` is not an extern instruction in `f`";
+    let text = "fn f(a.0: tobj, b.1: tobj) -> obj {\n  let t.2: obj = extern std.Par.par(a.0, b.1)\n  return t.2\n}\n";
+    let message = "`std.Par.par` is not an extern instruction in `f`";
     assert_eq!(check_translated(text), Err(message.to_string()));
     assert_eq!(check_evidence(text), Err(message.to_string()));
 }

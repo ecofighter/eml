@@ -67,7 +67,7 @@ fn lin_arguments_come_back_in_a_tuple() {
     insta::assert_snapshot!(function(&core_text(&text, Pass::Translate), "main"), @r#"
     fn main(p.0: unit) -> unit {
       let t.1: obj lin = extern Main.open(3)
-      let t.2: obj lin = extern Std.MutUnboxedArray.empty(())
+      let t.2: obj lin = extern std.MutUnboxedArray.empty(())
       let t.3: unit = extern Main.fill(t.2, t.1, 1)
       let d.4: (,,){unit, obj lin, obj lin} lin = con (,,) #0(t.3, t.2, t.1)
       unpack d.4 (,,) #0(x.5: unit, a.6: obj lin, s.7: obj lin)

@@ -503,7 +503,7 @@ fn read() -> unit {
 /// slotになるのは、登録表が空いた添字の小さいものから使い、`c`を作るrunでも`probe`のrunでも、`Async`の行がなく
 /// タスクのセルを持たないので、そのchannelがrunで最初のセルになるからである。眠る入力は、セッションのrunで
 /// タイマーが動くことだけを示す。時計そのものを受け継ぐことは、`eml_runtime::session`の
-/// `a_session_carries_its_clock_across_runs`が確かめる (docs/spec/stdlib.mdの「`Std.Chan`」)。
+/// `a_session_carries_its_clock_across_runs`が確かめる (docs/spec/stdlib.mdの「`std.Chan`」)。
 #[test]
 fn clock_and_generations_continue_across_runs() {
     let inputs = [
@@ -780,7 +780,7 @@ fn a_failed_recovery_breaks_the_session() {
         "\
 fn main() -> unit {
   let p.0: obj = const \"a.txt\"
-  let h.1: obj lin = extern \"Std.FileIn.open\"(p.0)
+  let h.1: obj lin = extern \"std.FileIn.open\"(p.0)
   let u.2: unit = prim root_set[1](h.1)
   let n.3: int = extern \"core.Prelude.Div Int.%\"(1, 0)
   return ()

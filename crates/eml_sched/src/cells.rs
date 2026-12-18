@@ -90,7 +90,7 @@ use eml_heap::{
     OpKey, OpenMode, Process, RawBuf, RawResource, Submit, Word,
 };
 
-/// 再開するタスクに渡す `Std.Async.Wake` の `Woke` のタグ (docs/spec/stdlib.md の「`Std.Async`」)。
+/// 再開するタスクに渡す `std.Async.Wake` の `Woke` のタグ (docs/spec/stdlib.md の「`std.Async`」)。
 pub const WOKE: i64 = 0;
 /// `Cancelled` のタグ。
 pub const CANCELLED: i64 = 1;
@@ -113,7 +113,7 @@ pub struct CellRef {
 }
 
 impl CellRef {
-    /// `Std.Async.Cell` の即値 `(generation << 32) | index` (docs/spec/stdlib.md の「`Std.Async`」)。
+    /// `std.Async.Cell` の即値 `(generation << 32) | index` (docs/spec/stdlib.md の「`std.Async`」)。
     pub fn encode(self) -> i64 {
         (i64::from(self.generation) << 32) | i64::from(self.index)
     }
@@ -282,7 +282,7 @@ enum Due {
     Signal(u32),
 }
 
-/// シグナルの番号ごとの `Control` のビット。番号は `Std.Async.signal_wait` に渡す値である。
+/// シグナルの番号ごとの `Control` のビット。番号は `std.Async.signal_wait` に渡す値である。
 const SIGNAL_BITS: [u32; 2] = [Control::INTERRUPT, Control::TERMINATE];
 
 /// 時間の輪の鍵。期限はミリ秒で、同じ期限は `seq` で登録の順に並ぶ (docs/spec/tasks.md の「時間の待ち」)。
@@ -424,7 +424,7 @@ struct OpRecord {
     /// 待つタスクが取り消され、driver に取り消しを頼んだ。完了は `Cancelled` で再開する。
     cancelling: bool,
     /// 待ちの期限が来て、driver に取り消しを頼んだ。完了は `Woke` で再開し、誤りの結果は期限切れとして扱う
-    /// (docs/spec/stdlib.md の「`Std.Net`」)。
+    /// (docs/spec/stdlib.md の「`std.Net`」)。
     timed_out: bool,
 }
 
@@ -457,16 +457,16 @@ enum OpKind {
         not_utf8: bool,
         prefix: Prefix,
     },
-    /// `Std.Net.shutdown_write` と `set_nodelay`。どちらも受け付けで終わる。
+    /// `std.Net.shutdown_write` と `set_nodelay`。どちらも受け付けで終わる。
     ShutdownWrite,
     SetNodelay,
-    /// `Std.Stream` の `open`、`create`、`append`。Host が開いたファイルを host の driver に取り込み、`connect` と
+    /// `std.Stream` の `open`、`create`、`append`。Host が開いたファイルを host の driver に取り込み、`connect` と
     /// 同じく完了の中身からストリームを作る。`write` は書き手として開いたことである (docs/spec/tasks.md の「操作の記録」)。
     Open {
         path: Arc<str>,
         write: bool,
     },
-    /// `Std.Exec.wait` の、子 (`Std.Exec.Child`) の段の1つの終わりの待ち。`program` はその段のプログラムで、誤りの
+    /// `std.Exec.wait` の、子 (`std.Exec.Child`) の段の1つの終わりの待ち。`program` はその段のプログラムで、誤りの
     /// 文言は `` cannot wait for `program` `` である。記録の持ち主と host は同じ worker である (docs/spec/tasks.md の
     /// 「操作の記録」)。
     Wait {
@@ -494,16 +494,16 @@ pub enum JobSource {
 enum Prefix {
     /// TCP のストリーム。`cannot read the stream` と `cannot write to the stream` である。
     Net,
-    /// `Std.Stream` のファイルで、値は開いたパスである。`` cannot read `p` `` と `` cannot write to `p` `` である。
+    /// `std.Stream` のファイルで、値は開いたパスである。`` cannot read `p` `` と `` cannot write to `p` `` である。
     File(Arc<str>),
-    /// `Std.Exec` の子の pipe で、値は端のつながる段のプログラムである。`` cannot read the output of `p` ``、
+    /// `std.Exec` の子の pipe で、値は端のつながる段のプログラムである。`` cannot read the output of `p` ``、
     /// `` cannot read the errors of `p` `` と `` cannot write to `p` `` である。
     Child(Arc<str>, ChildPipe),
 }
 
 impl OpKind {
-    /// `finish` が投げる IO の失敗と `op_prefix` の文言の前に付ける語 (docs/spec/stdlib.md の「`Std.Net`」、
-    /// docs/spec/stdlib.md の「`Std.Stream`」)。
+    /// `finish` が投げる IO の失敗と `op_prefix` の文言の前に付ける語 (docs/spec/stdlib.md の「`std.Net`」、
+    /// docs/spec/stdlib.md の「`std.Stream`」)。
     fn prefix(&self) -> Cow<'_, str> {
         match self {
             OpKind::Read {
@@ -600,7 +600,7 @@ impl Taken {
     }
 
     /// 結果の番号が `OUTCOME_FAILED` で、取り消しを頼んでいない記録の、IO の失敗の誤りと文言 (docs/spec/stdlib.md の
-    /// 「`Std.Net`」)。
+    /// 「`std.Net`」)。
     pub fn failure(&self) -> Option<(&io::Error, String)> {
         match &self.result {
             Err(e) if !self.cancelling && self.outcome() == OUTCOME_FAILED => {
@@ -637,7 +637,7 @@ pub const OUTCOME_FAILED: i64 = 6;
 /// 終わった記録の結果の番号。取り消しを頼んだ記録は包みが番号を見ないので、ここでは分けない。期限に負けたとみなすのは、
 /// 期限が来て、完了が取り消しだけで終わったときだけである。期限と競った本物の誤りは、その誤りを報告した syscall が
 /// 消費しているので、種類のまま報告する。ストリームの設定の誤りは種類で分けず、どれも `finish` が投げる
-/// (docs/spec/stdlib.md の「`Std.Net`」)。
+/// (docs/spec/stdlib.md の「`std.Net`」)。
 fn outcome(kind: &OpKind, result: &io::Result<usize>, timed_out: bool, cancelled: bool) -> i64 {
     match result {
         Ok(_) => OUTCOME_OK,
@@ -893,7 +893,7 @@ impl Bind {
     }
 }
 
-/// `Std.Net.TcpListener` の `Foreign` の中身。driver のハンドルと、待ち受けるポートを持つ。
+/// `std.Net.TcpListener` の `Foreign` の中身。driver のハンドルと、待ち受けるポートを持つ。
 pub(crate) struct NetListener {
     bind: Bind,
     port: u16,
@@ -905,9 +905,9 @@ impl Drop for NetListener {
     }
 }
 
-/// `Std.Net.TcpStream`、`Std.Stream.Reader`、`Std.Stream.Writer` の `Foreign` の中身。driver のハンドルと、何を開いたか
+/// `std.Net.TcpStream`、`std.Stream.Reader`、`std.Stream.Writer` の `Foreign` の中身。driver のハンドルと、何を開いたか
 /// と、ストリームの読みの buffer を持つ。buffer は `read_line` が読んでまだ返していないバイトで、`rest[start..]` が残り
-/// である。`read_line` で読まないストリームでは空のままで、確保も持たない (docs/spec/stdlib.md の「`Std.Net`」、
+/// である。`read_line` で読まないストリームでは空のままで、確保も持たない (docs/spec/stdlib.md の「`std.Net`」、
 /// docs/spec/tasks.md の「操作の記録」)。
 pub struct IoStream {
     bind: Bind,
@@ -920,14 +920,14 @@ pub struct IoStream {
 enum Origin {
     /// TCP のソケット。値は作ったときの相手の番地である。
     Peer(SocketAddr),
-    /// `Std.Stream` が開いた通常のファイル。値は開いたときに渡されたままのパスである。
+    /// `std.Stream` が開いた通常のファイル。値は開いたときに渡されたままのパスである。
     File(Arc<str>),
-    /// `Std.Exec` の子の pipe。`program` は端のつながる段 (標準入力なら先頭、標準出力と標準エラーなら最後) の
+    /// `std.Exec` の子の pipe。`program` は端のつながる段 (標準入力なら先頭、標準出力と標準エラーなら最後) の
     /// プログラムである。
     Child { program: Arc<str>, pipe: ChildPipe },
 }
 
-/// `Std.Exec` の子の pipe の向き。
+/// `std.Exec` の子の pipe の向き。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChildPipe {
     /// 先頭の段の標準入力で、親が書く。
@@ -980,7 +980,7 @@ impl IoStream {
     /// 残りの `from` バイト目から後に改行があるか、`eof` なら、残りの最初の行の、終わりの改行を含めた長さを返す。`eof`
     /// で改行がなければ、残りのすべてが行である (EOF の前の最後の行)。行の中身 (終わりの `\n` か `\r\n` を除いたバイト、
     /// EOF では残りのすべて) が `LINE_LIMIT` バイトを超えれば `TooLong` である。上限を中身の長さで決めるので、結果は
-    /// バイトが読みにどう分かれて届いたかによらない (docs/spec/stdlib.md の「`Std.Net`」)。どちらでもなければ `None` で
+    /// バイトが読みにどう分かれて届いたかによらない (docs/spec/stdlib.md の「`std.Net`」)。どちらでもなければ `None` で
     /// ある。どの場合も残りを変えない。行は `take_line_text` が文字列に写して返したことにする。
     fn find_line(&self, from: usize, eof: bool) -> Option<Found> {
         find_line(self.pending(), from, eof)
@@ -1046,7 +1046,7 @@ impl Drop for IoStream {
     }
 }
 
-/// `Std.Exec.Child` の `Foreign` の中身。段ごとの子と、まだ取り出していない pipe の親の端を持つ。端は driver に
+/// `std.Exec.Child` の `Foreign` の中身。段ごとの子と、まだ取り出していない pipe の親の端を持つ。端は driver に
 /// 縛らずに持ち、取り出した `Stream.Writer` か `Stream.Reader` の最初の操作が、その worker の driver に取り込む
 /// (docs/spec/io.md の「時計と driver」)。
 pub struct ExecChild {
@@ -1065,7 +1065,7 @@ struct ExecStage {
 }
 
 impl ExecChild {
-    /// `Std.Exec.spawn_raw` が起動した子。`programs` と `processes` は段ごとに先頭から並び、数が同じである。`stdin`、
+    /// `std.Exec.spawn_raw` が起動した子。`programs` と `processes` は段ごとに先頭から並び、数が同じである。`stdin`、
     /// `stdout`、`stderr` は driver の `pipe` が作った親の端である。
     pub fn new(
         programs: Vec<Box<str>>,
@@ -1104,7 +1104,7 @@ impl ExecChild {
 }
 
 /// 取り出していない端を閉じてから、まだ回収していない段をすべて kill し、先頭から待つ。誤りは捨てる。端を先に閉じる
-/// のは、標準入力を読む子に EOF を届け、kill の前に終われるようにするためである (docs/spec/stdlib.md の「`Std.Exec`」)。
+/// のは、標準入力を読む子に EOF を届け、kill の前に終われるようにするためである (docs/spec/stdlib.md の「`std.Exec`」)。
 impl Drop for ExecChild {
     fn drop(&mut self) {
         for bind in [self.stdin.take(), self.stdout.take(), self.stderr.take()]
@@ -2218,7 +2218,7 @@ impl Registry {
         me: CellRef,
         k: Word,
     ) -> Result<Option<Runnable>, CellFault> {
-        // 番号は `Std.Async.signal_wait` が確かめて渡すので、ほかの値は検査を通ったプログラムからは届かない
+        // 番号は `std.Async.signal_wait` が確かめて渡すので、ほかの値は検査を通ったプログラムからは届かない
         let index = usize::try_from(signal)
             .ok()
             .filter(|&i| i < SIGNAL_BITS.len())
@@ -2251,7 +2251,7 @@ impl Registry {
     }
 
     /// シグナルのビット `bits` を届ける。種類ごとに、待つタスクをすべて待ち始めた順に `Woke` で再開する起こしを `out` に
-    /// 積み、列を空にする。待つタスクのいない種類は `unheard` に足す (docs/spec/stdlib.md の「`Std.Signal`」)。
+    /// 積み、列を空にする。待つタスクのいない種類は `unheard` に足す (docs/spec/stdlib.md の「`std.Signal`」)。
     fn deliver(&mut self, bits: u32, out: &mut Vec<Woken>) -> Result<(), CellFault> {
         for (index, &bit) in SIGNAL_BITS.iter().enumerate() {
             if bits & bit == 0 {
@@ -3226,7 +3226,7 @@ impl Registry {
         }
     }
 
-    /// 速い道の `Std.Async.op_ready`。タスク `me` が token `token` の操作を待たずに続けてよいかを答える。どの待ちでも
+    /// 速い道の `std.Async.op_ready`。タスク `me` が token `token` の操作を待たずに続けてよいかを答える。どの待ちでも
     /// 予算を使い、書きは長さに応じて多く使う。記録が終わっていて取り消しの地点が投げなければ、予算が残れば待ちを
     /// 1つ数えて `FAST_GO`、切れれば数えずに `FAST_YIELD` を返す。`FAST_YIELD` の後は、呼ぶ側が OS を見てから譲るか
     /// `go_on` で続けるかを決める。ほかは `FAST_WAIT` で、待つ側の `park_io` か `park_io_until` が今の規則で数える。
@@ -3339,7 +3339,7 @@ impl Registry {
         }
         let record = self.op_mut(op)?;
         // `Cancelled` で再開する記録には、いつも取り消しの印を付ける。取り出しの行は印で中断を見分け、結果の誤りを
-        // 投げずに包みへ返すので、包みが結果によらず `Cancelled` を投げる (docs/spec/stdlib.md の「`Std.Net`」)
+        // 投げずに包みへ返すので、包みが結果によらず `Cancelled` を投げる (docs/spec/stdlib.md の「`std.Net`」)
         record.cancelling |= cancelled;
         if matches!(record.phase, OpPhase::Done(..)) {
             let wake = if cancelled { CANCELLED } else { WOKE };
@@ -3495,7 +3495,7 @@ impl Registry {
                 Ok(0)
             }
             // 外が書いたバイトは、取り消しを頼んだ記録でもストリームの buffer に確定する。行の途中で止めても、
-            // 読んだバイトを次の読みに残すためである (docs/spec/stdlib.md の「`Std.Net`」)
+            // 読んだバイトを次の読みに残すためである (docs/spec/stdlib.md の「`std.Net`」)
             (OpPhase::Transfer, &OpKind::Line { filled, .. }, result) => {
                 let (worker, stream) = (record.worker, record.stream);
                 let stopped = record.cancelling || record.timed_out;
@@ -3667,7 +3667,7 @@ impl Registry {
         self.wake_cell(t, wake, Some(op))
     }
 
-    /// `Std.Net.op_stream` と `op_listener`。借りた token の終わった記録から、受け付けに渡した
+    /// `std.Net.op_stream` と `op_listener`。借りた token の終わった記録から、受け付けに渡した
     /// ストリームかリスナーを移し出す。
     pub fn op_stream(&mut self, token: i64, worker: u32) -> Result<Word, CellFault> {
         let op = self.op_of(token, worker)?;
@@ -3681,15 +3681,15 @@ impl Registry {
             .ok_or(CellFault::Internal("an op has no stream to give back"))
     }
 
-    /// `Std.Net.op_done`。借りた token の記録が終わっているか。待ちの地点を通らずに読むだけで、予算も取り消しも
+    /// `std.Net.op_done`。借りた token の記録が終わっているか。待ちの地点を通らずに読むだけで、予算も取り消しも
     /// 見ない。受け付けで終わる操作の包みが、持ち主が host のときに待たずに続けるためである
-    /// (docs/spec/stdlib.md の「`Std.Net`」)。
+    /// (docs/spec/stdlib.md の「`std.Net`」)。
     pub fn op_done(&mut self, token: i64, worker: u32) -> Result<bool, CellFault> {
         let op = self.op_of(token, worker)?;
         Ok(matches!(self.op_mut(op)?.phase, OpPhase::Done(..)))
     }
 
-    /// `Std.Net.op_outcome`。借りた token の終わった記録の結果の番号 (docs/spec/tasks.md の「操作の記録」)。
+    /// `std.Net.op_outcome`。借りた token の終わった記録の結果の番号 (docs/spec/tasks.md の「操作の記録」)。
     pub fn op_outcome(&mut self, token: i64, worker: u32) -> Result<i64, CellFault> {
         let op = self.op_of(token, worker)?;
         let record = self.op_mut(op)?;
@@ -3703,8 +3703,8 @@ impl Registry {
         }
     }
 
-    /// `Std.Stream.op_prefix`。借りた token の終わった記録が、誤りの文言の前に付ける語。包みは番号 2 から 5 の失敗の
-    /// 文言にこれを使う (docs/spec/stdlib.md の「`Std.Stream`」)。
+    /// `std.Stream.op_prefix`。借りた token の終わった記録が、誤りの文言の前に付ける語。包みは番号 2 から 5 の失敗の
+    /// 文言にこれを使う (docs/spec/stdlib.md の「`std.Stream`」)。
     pub fn op_prefix(&mut self, token: i64, worker: u32) -> Result<String, CellFault> {
         let op = self.op_of(token, worker)?;
         let record = self.op_mut(op)?;
@@ -3767,17 +3767,17 @@ pub unsafe fn take_op<M: Mode>(
 /// 取り出しの行が受け取る、完了の中身から作った `Foreign` の種類。
 #[derive(Clone, Copy)]
 pub enum Made {
-    /// `Std.Net.take_listener`。
+    /// `std.Net.take_listener`。
     Listener,
-    /// `Std.Net.take_stream`。
+    /// `std.Net.take_stream`。
     Stream,
-    /// `Std.Stream.take_reader`。
+    /// `std.Stream.take_reader`。
     Reader,
-    /// `Std.Stream.take_writer`。
+    /// `std.Stream.take_writer`。
     Writer,
 }
 
-/// `Std.Net.take_listener`、`take_stream`、`Std.Stream.take_reader`、`take_writer`。token を消費して記録を放し、
+/// `std.Net.take_listener`、`take_stream`、`std.Stream.take_reader`、`take_writer`。token を消費して記録を放し、
 /// 完了の中身から作った `Foreign` を返す。結果の番号が `OUTCOME_OK` の記録だけを取り出す。`made` は求める記録の種類で、
 /// 違う種類の記録は内部の誤りである。
 ///
@@ -3807,9 +3807,9 @@ pub unsafe fn take_made<M: Mode>(
     }
 }
 
-/// `Std.Net.take_bytes`。token を消費して記録を放し、記録の buffer を返す。読みなら読んだバイトを足した buffer、
+/// `std.Net.take_bytes`。token を消費して記録を放し、記録の buffer を返す。読みなら読んだバイトを足した buffer、
 /// 書きなら書いた buffer そのものである。結果の番号が `OUTCOME_OK` の読みか書きの記録だけを取り出す
-/// (docs/spec/stdlib.md の「`Std.Net`」)。
+/// (docs/spec/stdlib.md の「`std.Net`」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -3830,9 +3830,9 @@ pub unsafe fn take_bytes<M: Mode>(
     }
 }
 
-/// `Std.Net.take_line`。token を消費して記録を放し、完了の時点で写した行 (終わりの改行を含み、残りのない EOF なら空)
+/// `std.Net.take_line`。token を消費して記録を放し、完了の時点で写した行 (終わりの改行を含み、残りのない EOF なら空)
 /// の文字列を返す。行が UTF-8 でなければ、写した `Bytes` を落として IO の失敗の文言を返す。結果の番号が `OUTCOME_OK`
-/// の行の記録だけを取り出す (docs/spec/stdlib.md の「`Std.Net`」)。
+/// の行の記録だけを取り出す (docs/spec/stdlib.md の「`std.Net`」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -3852,8 +3852,8 @@ pub unsafe fn take_line<M: Mode>(
     Ok(Err(format!("{prefix}: the line is not valid UTF-8")))
 }
 
-/// `Std.Stream.take_line_bytes`。`take_line` と同じ行を、UTF-8 かどうかによらず `Bytes` で返す
-/// (docs/spec/stdlib.md の「`Std.Stream`」)。
+/// `std.Stream.take_line_bytes`。`take_line` と同じ行を、UTF-8 かどうかによらず `Bytes` で返す
+/// (docs/spec/stdlib.md の「`std.Stream`」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -3895,7 +3895,7 @@ unsafe fn take_line_op<M: Mode>(
     }
 }
 
-/// `Std.Net.submit_write`。`buf` と `stream` は呼ぶ側から移ってきた参照で、記録に移す。
+/// `std.Net.submit_write`。`buf` と `stream` は呼ぶ側から移ってきた参照で、記録に移す。
 /// `buf`の内容をすべて書く操作をdriverに出し、tokenを返す。`me`は呼んだworker、`worker`は呼んだタスクの論理的な
 /// IDである。共有の`Bytes`も写さずに貸し、`take_bytes`が同じ参照を返す。
 ///
@@ -3947,7 +3947,7 @@ pub unsafe fn submit_write<M: Mode>(
     unsafe { submit(shared, here, ctx, driver, record, op, None) }
 }
 
-/// `Std.Net.submit_read`。`buf` と `stream` を `submit_write` と同じく記録に移す。buffer が一意で空きが
+/// `std.Net.submit_read`。`buf` と `stream` を `submit_write` と同じく記録に移す。buffer が一意で空きが
 /// `MIN_ROOM` バイト以上あれば、その空きを貸して読む操作を出す。そうでなければ、端が読めるようになるのを待つ操作を
 /// 出し、読めるようになってから広げて貸す。何も来ない端の読みに、呼び手が渡さない記憶を持たせないためである
 /// (docs/spec/tasks.md の「操作の記録」)。
@@ -3967,7 +3967,7 @@ pub unsafe fn submit_read<M: Mode>(
     // SAFETY: 呼ぶ側の約束をそのまま渡す
     let bound = unsafe { bind_stream(shared, here, ctx, driver.as_deref_mut(), stream) }?;
     // 一意でない buffer はここで写さず、広げるときに1回だけ写す。`read_line` が読みすぎたバイトがあれば、driver の
-    // 操作を出さずにそれを返す (docs/spec/stdlib.md の「`Std.Net`」)
+    // 操作を出さずにそれを返す (docs/spec/stdlib.md の「`std.Net`」)
     // 読めるようになるのを待つのはソケットだけで、ほかのストリームは受け付けで広げて貸す。ファイルの読みは
     // プールの仕事なので、読めるかを問う操作がない (docs/spec/tasks.md の「操作の記録」)
     let socket = unsafe { (*ctx.heap().foreign_unique::<IoStream>(stream)?).is_socket() };
@@ -3999,7 +3999,7 @@ pub unsafe fn submit_read<M: Mode>(
     unsafe { submit(shared, here, ctx, driver, record, op, None) }
 }
 
-/// `Std.Net.submit_read_line`。`stream` は呼ぶ側から移ってきた参照で、記録に移す。ストリームの buffer の残りに改行が
+/// `std.Net.submit_read_line`。`stream` は呼ぶ側から移ってきた参照で、記録に移す。ストリームの buffer の残りに改行が
 /// あれば、driver の操作を出さずに行を切り出して終わった記録にする。なければ行の連鎖を始める。buffer に空きが
 /// あればそれを貸して読み、なければストリームが読めるようになるのを待つ (docs/spec/tasks.md の「操作の記録」)。
 ///
@@ -4054,9 +4054,9 @@ pub unsafe fn submit_read_line<M: Mode>(
     unsafe { submit(shared, here, ctx, driver, record, op, None) }
 }
 
-/// `Std.Net.submit_listen`。`host` と `port` は呼ぶ側から移ってきた参照と即値で、`host` は読んでから手放す。
+/// `std.Net.submit_listen`。`host` と `port` は呼ぶ側から移ってきた参照と即値で、`host` は読んでから手放す。
 /// `host` が IP アドレスの綴りでないか `port` が範囲の外なら、操作を出さずに IO の失敗の文言を返す
-/// (docs/spec/stdlib.md の「`Std.Net`」)。
+/// (docs/spec/stdlib.md の「`std.Net`」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2、C3とC4を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4092,7 +4092,7 @@ pub unsafe fn submit_listen<M: Mode>(
     }?))
 }
 
-/// `Std.Net.submit_accept`。リスナー `listener` は呼ぶ側から移ってきた参照で、記録に移す。
+/// `std.Net.submit_accept`。リスナー `listener` は呼ぶ側から移ってきた参照で、記録に移す。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2、C3とC4を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4116,8 +4116,8 @@ pub unsafe fn submit_accept<M: Mode>(
     unsafe { submit(shared, here, ctx, driver, record, Some(op), None) }
 }
 
-/// `Std.Net.submit_connect`。`submit_listen` と同じく `host` を読んで手放す。`host` は名前でもよく、driver が解決する。
-/// `port` が 1 から 65535 の外なら、操作を出さずに IO の失敗の文言を返す (docs/spec/stdlib.md の「`Std.Net`」)。
+/// `std.Net.submit_connect`。`submit_listen` と同じく `host` を読んで手放す。`host` は名前でもよく、driver が解決する。
+/// `port` が 1 から 65535 の外なら、操作を出さずに IO の失敗の文言を返す (docs/spec/stdlib.md の「`std.Net`」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2、C3とC4を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4149,7 +4149,7 @@ pub unsafe fn submit_connect<M: Mode>(
     }?))
 }
 
-/// `Std.Stream.submit_open`。`path` は呼ぶ側から移ってきた参照で、読んでから手放す。`mode` は 0 が読み、1 が作る、2 が
+/// `std.Stream.submit_open`。`path` は呼ぶ側から移ってきた参照で、読んでから手放す。`mode` は 0 が読み、1 が作る、2 が
 /// 足すである。Host が呼んだ worker の上でファイルを開き、開けなければ記録を作らずに、誤りと IO の失敗の文言を返す。
 /// 開けたファイルは `Op::Adopt` で呼んだタスクの I/O の host の driver に取り込み、`connect` と同じく完了から
 /// ストリームを作る (docs/spec/tasks.md の「操作の記録」)。
@@ -4204,7 +4204,7 @@ pub unsafe fn submit_open<M: Mode>(
     }?))
 }
 
-/// `Std.Net.submit_shutdown_write` と `submit_set_nodelay`。`stream` は呼ぶ側から移ってきた参照で、記録に移す。
+/// `std.Net.submit_shutdown_write` と `submit_set_nodelay`。`stream` は呼ぶ側から移ってきた参照で、記録に移す。
 /// driver を直接呼ばず、ほかの操作と同じく記録を通して host の driver に出す。持ち主が host でない worker でも、
 /// 同じ道で host に届くためである (docs/spec/tasks.md の「操作の記録」)。`on` は `set_nodelay` の値で、`None` なら
 /// `shutdown_write` である。
@@ -4502,7 +4502,7 @@ pub unsafe fn take_job<M: Mode>(
     Ok(JobTaken { from, result })
 }
 
-/// `Std.Net` の操作の記録。buffer を持たない操作はどれも driver が記憶を使わないので、段階は `Transfer` から始める。
+/// `std.Net` の操作の記録。buffer を持たない操作はどれも driver が記憶を使わないので、段階は `Transfer` から始める。
 /// 持ち主と host は表に入れるときに決める。
 fn net_record(kind: OpKind, worker: u32, stream: Option<Word>) -> OpRecord {
     OpRecord {
@@ -4535,7 +4535,7 @@ pub unsafe fn take_string<M: Mode>(ctx: &mut Ctx<M>, w: Word) -> Result<String, 
     Ok(text)
 }
 
-/// `Std.Net.local_port`。借りたリスナーが待ち受けるポート。
+/// `std.Net.local_port`。借りたリスナーが待ち受けるポート。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC2を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4546,7 +4546,7 @@ pub unsafe fn local_port<M: Mode>(ctx: &Ctx<M>, listener: Word) -> Result<i64, C
     }))
 }
 
-/// `Std.Net.peer_addr`。借りたストリームの相手の番地を、Rust の `SocketAddr` の表示の形の新しい文字列にする。
+/// `std.Net.peer_addr`。借りたストリームの相手の番地を、Rust の `SocketAddr` の表示の形の新しい文字列にする。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC2を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4559,8 +4559,8 @@ pub unsafe fn peer_addr<M: Mode>(ctx: &mut Ctx<M>, stream: Word) -> Result<Word,
     Ok(ctx.fresh_string(&peer.to_string()))
 }
 
-/// `Std.Stream.source`。借りた読み手を開いたパスを、引用符で囲んだ新しい文字列にする。包みが読みの誤りの文言に使う
-/// (docs/spec/stdlib.md の「`Std.Stream`」)。
+/// `std.Stream.source`。借りた読み手を開いたパスを、引用符で囲んだ新しい文字列にする。包みが読みの誤りの文言に使う
+/// (docs/spec/stdlib.md の「`std.Stream`」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC2を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4575,9 +4575,9 @@ pub unsafe fn stream_source<M: Mode>(ctx: &mut Ctx<M>, stream: Word) -> Result<W
     Ok(ctx.fresh_string(&name))
 }
 
-/// `Std.Exec.stdin`、`stdout`、`stderr`。借りた子 `child` から、まだ取り出していない pipe の端を移し、縛っていないまま
+/// `std.Exec.stdin`、`stdout`、`stderr`。借りた子 `child` から、まだ取り出していない pipe の端を移し、縛っていないまま
 /// `Stream.Writer` か `Stream.Reader` の新しい物体にする。端がなければ (2回目か、pipe にしなかった向き)、IO の失敗の
-/// 文言を返す (docs/spec/stdlib.md の「`Std.Exec`」)。
+/// 文言を返す (docs/spec/stdlib.md の「`std.Exec`」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC2を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4611,7 +4611,7 @@ pub unsafe fn exec_take<M: Mode>(
     Ok(Ok(unsafe { ctx.heap_mut() }.alloc_foreign(stream, true)))
 }
 
-/// `Std.Exec.stage_count`。借りた子の段の数。
+/// `std.Exec.stage_count`。借りた子の段の数。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC2を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4625,7 +4625,7 @@ pub unsafe fn exec_stage_count<M: Mode>(ctx: &Ctx<M>, child: Word) -> Result<i64
     i64::try_from(n).map_err(|_| CellFault::Internal("a child has too many stages"))
 }
 
-/// `Std.Exec.submit_wait`。子`child`は呼ぶ側から移ってきた参照で、記録に移す。取り出していない標準入力の端を先に閉じ、
+/// `std.Exec.submit_wait`。子`child`は呼ぶ側から移ってきた参照で、記録に移す。取り出していない標準入力の端を先に閉じ、
 /// 段`k`の終わりを持ち主`here.me`のdriverに`Op::Wait`で待たせる。持ち主とhostを同じworkerにするのは、
 /// タスクが持ち主のworkerから動かないためである。driverの待ちは回収しないので、知らせの後で`reap`が回収する。
 /// 回収した段と、OSの子を持たないHostの段は、driverに出さずに終わった記録にする (docs/spec/tasks.mdの「操作の記録」)。
@@ -4668,9 +4668,9 @@ pub unsafe fn submit_wait<M: Mode>(
     unsafe { submit(shared, here, ctx, driver, record, op, None) }
 }
 
-/// `Std.Exec.reap`。借りた子 `child` の段 `k` を回収し、終了コードを返す。`Op::Wait` の知らせの後なので待たずに済む。
+/// `std.Exec.reap`。借りた子 `child` の段 `k` を回収し、終了コードを返す。`Op::Wait` の知らせの後なので待たずに済む。
 /// OS の子を持たない Host の段は、ここで止まって待つ。回収した段はその終了コードを返す。回収できなければ、IO の失敗の
-/// 誤りと文言を返す (docs/spec/stdlib.md の「`Std.Exec`」)。
+/// 誤りと文言を返す (docs/spec/stdlib.md の「`std.Exec`」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC2を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4837,7 +4837,7 @@ fn grown_capacity(len: usize) -> usize {
     len + len.max(READ_ROOM)
 }
 
-/// `read_line` の1行のバイト数の上限 (docs/spec/stdlib.md の「`Std.Net`」)。
+/// `read_line` の1行のバイト数の上限 (docs/spec/stdlib.md の「`std.Net`」)。
 pub const LINE_LIMIT: usize = 1_048_576;
 
 /// ストリームの buffer の残りに見つけた最初の行。
@@ -4851,7 +4851,7 @@ pub enum Found {
 /// `pending` の `from` バイト目から後に改行があるか、`eof` なら、`pending` の最初の行の、終わりの改行を含めた長さを返す。
 /// `eof` で改行がなければ、`pending` のすべてが行である (EOF の前の最後の行)。行の中身 (終わりの `\n` か `\r\n` を
 /// 除いたバイト、EOF ではすべて) が `LINE_LIMIT` バイトを超えれば `TooLong` である。上限を中身の長さで決めるので、
-/// 結果はバイトが読みにどう分かれて届いたかによらない (docs/spec/stdlib.md の「`Std.Net`」)。どちらでもなければ `None`
+/// 結果はバイトが読みにどう分かれて届いたかによらない (docs/spec/stdlib.md の「`std.Net`」)。どちらでもなければ `None`
 /// である。
 pub fn find_line(pending: &[u8], from: usize, eof: bool) -> Option<Found> {
     // 改行のない周が大半なので、まず語ごとに比べる `contains` で探し、あるときだけ位置を求める
@@ -4916,8 +4916,8 @@ unsafe fn lend_line_room<M: Mode>(
 }
 
 /// ストリーム `stream` の残りの先頭 `n` バイトの行を新しい物体に1回だけ写し、返したことにする。UTF-8 なら文字列に、
-/// UTF-8 でなければ `Bytes` に写し、文字列に写したかを添えて返す。UTF-8 でない行も `Std.Stream.read_line_bytes`
-/// が読めるように残す (docs/spec/stdlib.md の「`Std.Stream`」)。
+/// UTF-8 でなければ `Bytes` に写し、文字列に写したかを添えて返す。UTF-8 でない行も `std.Stream.read_line_bytes`
+/// が読めるように残す (docs/spec/stdlib.md の「`std.Stream`」)。
 ///
 /// # Safety
 /// 呼ぶ側は、ここに届く公開の関数の約束を守る (モジュールの文書の「呼ぶ側の約束」)。
@@ -4979,7 +4979,7 @@ unsafe fn line_step<M: Mode>(
     })
 }
 
-/// 行の中身が `LINE_LIMIT` バイトを超えたときの誤り (docs/spec/stdlib.md の「`Std.Net`」)。
+/// 行の中身が `LINE_LIMIT` バイトを超えたときの誤り (docs/spec/stdlib.md の「`std.Net`」)。
 fn line_too_long() -> io::Error {
     io::Error::other(format!("a line is longer than {LINE_LIMIT} bytes"))
 }
@@ -5054,7 +5054,7 @@ unsafe fn grow_read_room<M: Mode>(
     Ok((fresh, handle, raw))
 }
 
-/// channelの操作 (docs/spec/tasks.mdの「channel」)。channelの引数は`Std.Chan.Chan`の即値で、放したセルと前のrunの
+/// channelの操作 (docs/spec/tasks.mdの「channel」)。channelの引数は`std.Chan.Chan`の即値で、放したセルと前のrunの
 /// 値は閉じて空のchannelとして振る舞う。
 impl Registry {
     /// 生きたchannelのセル。放したセル、前のrunの値、タスクかスコープのセルは`None`である。
@@ -5404,7 +5404,7 @@ pub(crate) unsafe fn handle_cell<M: Mode>(
     Ok(h.cell)
 }
 
-/// 借りたハンドル `handle` のセルの番号を `Std.Async.Cell` の即値で返す。
+/// 借りたハンドル `handle` のセルの番号を `std.Async.Cell` の即値で返す。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -7855,7 +7855,7 @@ fn a_deadline_cancel_ends_late() {
     assert_eq!(expired_accept_outcome(cancelled, true), OUTCOME_LATE);
 }
 
-/// 中身の buffer が空の `Std.Net.TcpStream`。
+/// 中身の buffer が空の `std.Net.TcpStream`。
 #[cfg(test)]
 fn net_stream<M: Mode>(ctx: &mut Ctx<M>) -> Word {
     let stream = IoStream {
@@ -8003,7 +8003,7 @@ fn a_stream_connected_on_worker_1_is_hosted_by_worker_1() {
     assert_eq!(*posted.0.borrow(), [1]);
 }
 
-/// `Std.Stream` が開いた、ファイル `f.txt` の縛ったストリーム。
+/// `std.Stream` が開いた、ファイル `f.txt` の縛ったストリーム。
 #[cfg(test)]
 fn file_stream<M: Mode>(ctx: &mut Ctx<M>) -> Word {
     let stream = IoStream {
@@ -8212,7 +8212,7 @@ impl Post for OpMail {
     }
 }
 
-/// worker 1 のタスクが、このクレートの `Cargo.toml` を `Std.Stream.open` で開く記録を出す。
+/// worker 1 のタスクが、このクレートの `Cargo.toml` を `std.Stream.open` で開く記録を出す。
 #[cfg(test)]
 fn open_on_worker_1(
     shared: &Shared,
@@ -8632,7 +8632,7 @@ fn a_read_line_lends_the_stream_buffer_and_frees_it_when_empty() {
 }
 
 /// 読んでいる間に取り消された行の連鎖は、外が書いたバイトをストリームの buffer に確定してから、取り消しだけで終わった
-/// 記録として `Cancelled` で再開する。読んだ途中の行は buffer に残る (docs/spec/stdlib.md の「`Std.Net`」)。
+/// 記録として `Cancelled` で再開する。読んだ途中の行は buffer に残る (docs/spec/stdlib.md の「`std.Net`」)。
 #[test]
 fn a_read_line_cancelled_during_its_transfer_keeps_the_bytes() {
     let mut ctx = test_ctx();
@@ -8751,7 +8751,7 @@ fn read_line_through(chunks: &[&[u8]]) -> (Result<usize, String>, Vec<usize>) {
 const TOO_LONG: &str = "cannot read the stream: a line is longer than 1048576 bytes";
 
 /// 中身がちょうど `LINE_LIMIT` バイトの行は、終わりの `\r\n` を足しても受け付ける。改行の来る前の最後の `\r` は終わりの
-/// 始まりかもしれないので、まだ中身に数えない (docs/spec/stdlib.md の「`Std.Net`」)。
+/// 始まりかもしれないので、まだ中身に数えない (docs/spec/stdlib.md の「`std.Net`」)。
 #[test]
 fn a_read_line_of_exactly_the_limit_is_accepted() {
     let chunk = vec![b'a'; READ_ROOM];
@@ -8761,7 +8761,7 @@ fn a_read_line_of_exactly_the_limit_is_accepted() {
 }
 
 /// 上限を越える読みが改行を運んできても、行の中身が `LINE_LIMIT` バイトを超えれば失敗する。結果はバイトが読みにどう
-/// 分かれて届いたかによらない (docs/spec/stdlib.md の「`Std.Net`」)。広げ方が変わってもこの場合を確かめ続けるように、
+/// 分かれて届いたかによらない (docs/spec/stdlib.md の「`std.Net`」)。広げ方が変わってもこの場合を確かめ続けるように、
 /// 最後の読みの前の中身が上限以内で、改行を運ぶ最後の読みが上限を越えることも確かめる。
 #[test]
 fn a_read_line_whose_newline_crosses_the_limit_fails() {
@@ -8781,7 +8781,7 @@ fn a_read_line_whose_newline_crosses_the_limit_fails() {
 }
 
 /// 改行のないまま中身が `LINE_LIMIT` バイトを超えた行の連鎖は、種類 `Other` の誤りで終わる
-/// (docs/spec/stdlib.md の「`Std.Net`」)。
+/// (docs/spec/stdlib.md の「`std.Net`」)。
 #[test]
 fn a_read_line_past_the_limit_fails() {
     let chunk = vec![b'a'; READ_ROOM];
@@ -9261,7 +9261,7 @@ fn a_commit_without_a_reservation_is_an_internal_error() {
 }
 
 /// 閉じる前に予約した送りは閉じた後に積まれ、受け手はそれを待って受け取る。受け取った後は閉じて空になる
-/// (docs/spec/stdlib.md の「`Std.Chan`」)。
+/// (docs/spec/stdlib.md の「`std.Chan`」)。
 #[test]
 fn a_close_before_a_reserved_push_keeps_receivers_waiting_for_the_item() {
     let mut ctx = test_ctx();
@@ -9417,7 +9417,7 @@ fn a_cancel_before_the_wake_takes_the_receiver_out_of_the_queue() {
 
 /// 待っている受け手が開いた枠を送りが予約した後に、その受け手が取り消されても、品物は積まれる。容量によらず、次の
 /// 受け手が取るまで、channel は容量と待っている受け手の数の和を超えて持ち、ほかの送りは積めない。ここでは容量 0 で
-/// 確かめる (docs/spec/stdlib.md の「`Std.Chan`」)。
+/// 確かめる (docs/spec/stdlib.md の「`std.Chan`」)。
 #[test]
 fn receivers_cancelled_after_sends_reserved_their_room_overfill_the_channel_until_the_next_receive()
 {
@@ -9522,7 +9522,7 @@ impl Process for FakeProcess {
 #[cfg(test)]
 type Counts = Arc<std::sync::atomic::AtomicUsize>;
 
-/// 段のプログラムが `programs` の、起動しない子の `Std.Exec.Child`。段 `k` の終了コードは `k + 3` である。kill と
+/// 段のプログラムが `programs` の、起動しない子の `std.Exec.Child`。段 `k` の終了コードは `k + 3` である。kill と
 /// wait の回数を数える表を添えて返す。
 #[cfg(test)]
 fn fake_child<M: Mode>(ctx: &mut Ctx<M>, programs: &[&str], raw: bool) -> (Word, Counts, Counts) {
@@ -9613,7 +9613,7 @@ fn a_wait_record_is_hosted_by_its_owner() {
 }
 
 /// OS の子を持たない Host の段の待ちは、driver に出さずに受け付けで終わり、`reap` がその場で Host の `wait` を呼ぶ。
-/// 回収した段は、もう一度回収しても同じ終了コードを返す (docs/spec/stdlib.md の「`Std.Exec`」)。
+/// 回収した段は、もう一度回収しても同じ終了コードを返す (docs/spec/stdlib.md の「`std.Exec`」)。
 #[test]
 fn a_wait_on_a_host_without_processes_is_done_at_submit() {
     let mut ctx = test_ctx();
@@ -9650,7 +9650,7 @@ fn a_wait_on_a_host_without_processes_is_done_at_submit() {
     assert!(leaks.is_empty(), "{leaks:?}");
 }
 
-/// 子を落とすと、すべての段を kill してから待つ (docs/spec/stdlib.md の「`Std.Exec`」)。
+/// 子を落とすと、すべての段を kill してから待つ (docs/spec/stdlib.md の「`std.Exec`」)。
 #[test]
 fn a_dropped_exec_child_kills_and_waits_every_stage() {
     let mut ctx = test_ctx();
@@ -9667,7 +9667,7 @@ fn a_dropped_exec_child_kills_and_waits_every_stage() {
 
 /// 読み手が終わった子の pipe への書きの `BrokenPipe` は、ソケットの切断と同じ結果の番号 2 で、誤りの文言の前の語は
 /// 先頭の段のプログラムを名指す。取り出した端と pipe にしなかった端は取り出せない (docs/spec/stdlib.md の
-/// 「`Std.Exec`」)。
+/// 「`std.Exec`」)。
 #[test]
 fn a_pipe_write_broken_pipe_is_outcome_reset() {
     let mut ctx = test_ctx();
@@ -9781,7 +9781,7 @@ fn a_read_of_a_pipe_grows_at_submit() {
 }
 
 /// 標準エラーの pipe は1回だけ取り出せ、読みの誤りの文言は最後の段の標準エラーを名指す (docs/spec/stdlib.md の
-/// 「`Std.Exec`」)。
+/// 「`std.Exec`」)。
 #[test]
 fn a_stderr_pipe_names_the_errors_of_the_last_stage() {
     let mut ctx = test_ctx();

@@ -1,4 +1,4 @@
-//! `Std.Gui`の行のうち、ゲートとタスクに触れる行 (docs/spec/native.mdの「タスク」)。本体は
+//! `std.Gui`の行のうち、ゲートとタスクに触れる行 (docs/spec/native.mdの「タスク」)。本体は
 //! `crate::gui`の関数を、登録表のlockを持たずに`Gate`で呼ぶ (docs/spec/native.mdの「GUIのPark」)。toolkitはメインの
 //! スレッドにあるので、ほかのworkerでは`want_gui_raw`が`not available`で失敗する。
 #![allow(unsafe_code)]

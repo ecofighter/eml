@@ -610,7 +610,7 @@ fn a_field_is_released_from_a_dead_owner_without_a_dup() {
 layout W { W(obj, int) }
 fn f(w.0: obj lin) -> unit {
   unpack w.0 W #0(h.1: obj lin, n.2: int)
-  let u.3: unit = extern Std.FileIn.close(h.1)
+  let u.3: unit = extern std.FileIn.close(h.1)
   return u.3
 }
 ",
@@ -621,7 +621,7 @@ fn f(w.0: obj lin) -> unit {
     fn f(w.0: obj lin) -> unit {
       unpack w.0 W #0(h.1: obj lin, n.2: int)
       release w.0 W #0(h.1, _)
-      let u.3: unit = extern Std.FileIn.close(h.1)
+      let u.3: unit = extern std.FileIn.close(h.1)
       return u.3
     }
     ");
@@ -1218,18 +1218,18 @@ fn h(p.0: obj) -> obj {
 
 #[test]
 fn a_variable_lent_and_consumed_by_one_statement_is_dupped() {
-    // `Std.Bytes.append_slice`は`src`を借りて`dst`を消費する。同じ変数を両方に渡すと、借用が文の間じゅう続くので、
+    // `std.Bytes.append_slice`は`src`を借りて`dst`を消費する。同じ変数を両方に渡すと、借用が文の間じゅう続くので、
     // 消費に渡す参照とは別に1つ要る。`dup`を置き、文の後の`decref`が借用の分を手放す
     // (docs/spec/lir.mdの「extern の借用」)。基本操作は、借りる引数と消費する引数が同じReprを持たない
     let shown = perceus_text(
         "\
 fn f(b.0: obj) -> obj {
-  let r.1: obj = extern \"Std.Bytes.append_slice\"(0, 1, b.0, b.0)
+  let r.1: obj = extern \"std.Bytes.append_slice\"(0, 1, b.0, b.0)
   return r.1
 }
 fn g(b.0: obj) -> obj {
-  let r.1: obj = extern \"Std.Bytes.append_slice\"(0, 1, b.0, b.0)
-  let s.2: obj = extern \"Std.Bytes.append_slice\"(0, 1, b.0, r.1)
+  let r.1: obj = extern \"std.Bytes.append_slice\"(0, 1, b.0, b.0)
+  let s.2: obj = extern \"std.Bytes.append_slice\"(0, 1, b.0, r.1)
   return s.2
 }
 ",
@@ -1237,14 +1237,14 @@ fn g(b.0: obj) -> obj {
     insta::assert_snapshot!(shown, @"
     fn f(b.0: obj) -> obj {
       dup b.0
-      let r.1: obj = extern Std.Bytes.append_slice(0, 1, b.0, b.0)
+      let r.1: obj = extern std.Bytes.append_slice(0, 1, b.0, b.0)
       decref b.0
       return r.1
     }
     fn g(b.0: obj) -> obj {
       dup b.0
-      let r.1: obj = extern Std.Bytes.append_slice(0, 1, b.0, b.0)
-      let s.2: obj = extern Std.Bytes.append_slice(0, 1, b.0, r.1)
+      let r.1: obj = extern std.Bytes.append_slice(0, 1, b.0, b.0)
+      let s.2: obj = extern std.Bytes.append_slice(0, 1, b.0, r.1)
       decref b.0
       return s.2
     }
@@ -1253,17 +1253,17 @@ fn g(b.0: obj) -> obj {
 
 #[test]
 fn perceus_leaves_a_borrowed_extern_argument_owned() {
-    // `Std.Array.get` は配列を借りるので、後でまた使う `again` の `a.0` も `dup` しない。`last` の `a.0` は呼び出しの
+    // `std.Array.get` は配列を借りるので、後でまた使う `again` の `a.0` も `dup` しない。`last` の `a.0` は呼び出しの
     // 直後で `decref` する (docs/spec/lir.md の「extern の借用」)
     let shown = perceus_text(
         "\
 fn again(a.0: obj) -> obj {
-  let x.1: tobj = extern \"Std.Array.get\"(a.0, 0)
-  let b.2: obj = extern \"Std.Array.set\"(a.0, 1, x.1)
+  let x.1: tobj = extern \"std.Array.get\"(a.0, 0)
+  let b.2: obj = extern \"std.Array.set\"(a.0, 1, x.1)
   return b.2
 }
 fn last(a.0: obj) -> tobj {
-  let x.1: tobj = extern \"Std.Array.get\"(a.0, 0)
+  let x.1: tobj = extern \"std.Array.get\"(a.0, 0)
   return x.1
 }
 ",
@@ -1271,12 +1271,12 @@ fn last(a.0: obj) -> tobj {
     assert!(!shown.contains("dup a.0"), "{shown}");
     insta::assert_snapshot!(shown, @"
     fn again(a.0: obj) -> obj {
-      let x.1: tobj = extern Std.Array.get(a.0, 0)
-      let b.2: obj = extern Std.Array.set(a.0, 1, x.1)
+      let x.1: tobj = extern std.Array.get(a.0, 0)
+      let b.2: obj = extern std.Array.set(a.0, 1, x.1)
       return b.2
     }
     fn last(a.0: obj) -> tobj {
-      let x.1: tobj = extern Std.Array.get(a.0, 0)
+      let x.1: tobj = extern std.Array.get(a.0, 0)
       decref a.0
       return x.1
     }
@@ -1518,7 +1518,7 @@ fn a_reader_of_a_borrowed_parameter_gets_no_rc_instruction() {
     let shown = perceus_borrowed_text(
         "\
 fn len(borrowed s.0: obj) -> int {
-  let n.1: int = extern \"Std.String.byte_length\"(s.0)
+  let n.1: int = extern \"std.String.byte_length\"(s.0)
   return n.1
 }
 fn twice(borrowed s.0: obj) -> int {
@@ -1537,7 +1537,7 @@ fn last(borrowed s.0: obj) -> int {
     );
     insta::assert_snapshot!(shown, @r#"
     fn len(borrowed s.0: obj) -> int {
-      let n.1: int = extern Std.String.byte_length(s.0)
+      let n.1: int = extern std.String.byte_length(s.0)
       return n.1
     }
     fn twice(borrowed s.0: obj) -> int {
@@ -1596,7 +1596,7 @@ layout Pair { Pair(obj, obj) }
 layout Option { None, Some(tobj) }
 fn first(borrowed p.0: obj) -> obj {
   unpack p.0 Pair #0(a.1: obj, b.2: obj)
-  let n.3: int = extern \"Std.String.byte_length\"(b.2)
+  let n.3: int = extern \"std.String.byte_length\"(b.2)
   return a.1
 }
 fn get(borrowed o.0: tobj, d.1: tobj) -> tobj {
@@ -1613,7 +1613,7 @@ b2:
     layout Option { None, Some(tobj) }
     fn first(borrowed p.0: obj) -> obj {
       unpack p.0 Pair #0(a.1: obj, b.2: obj)
-      let n.3: int = extern Std.String.byte_length(b.2)
+      let n.3: int = extern std.String.byte_length(b.2)
       dup a.1
       return a.1
     }
@@ -1644,8 +1644,8 @@ b1:
 b2:
   jump b3(t.2)
 b3(borrowed u.3: obj):
-  let n.4: int = extern \"Std.String.byte_length\"(u.3)
-  let m.5: int = extern \"Std.String.byte_length\"(s.1)
+  let n.4: int = extern \"std.String.byte_length\"(u.3)
+  let m.5: int = extern \"std.String.byte_length\"(s.1)
   let r.6: int = extern \"core.Prelude.Num Int.+\"(n.4, m.5)
   return r.6
 }
@@ -1670,8 +1670,8 @@ b3(u.3: obj):
     b2:
       jump b3(t.2)
     b3(borrowed u.3: obj):
-      let n.4: int = extern Std.String.byte_length(u.3)
-      let m.5: int = extern Std.String.byte_length(s.1)
+      let n.4: int = extern std.String.byte_length(u.3)
+      let m.5: int = extern std.String.byte_length(s.1)
       let r.6: int = extern "core.Prelude.Num Int.+"(n.4, m.5)
       return r.6
     }
@@ -1697,7 +1697,7 @@ fn a_field_lent_by_a_call_that_consumes_its_owner_is_dupped() {
         "\
 layout Pair { Pair(obj, obj) }
 fn g(p.0: obj, borrowed s.1: obj) -> int {
-  let n.2: int = extern \"Std.String.byte_length\"(s.1)
+  let n.2: int = extern \"std.String.byte_length\"(s.1)
   return n.2
 }
 fn f(p.0: obj) -> int {
@@ -1711,7 +1711,7 @@ fn f(p.0: obj) -> int {
     layout Pair { Pair(obj, obj) }
     fn g(p.0: obj, borrowed s.1: obj) -> int {
       decref p.0
-      let n.2: int = extern Std.String.byte_length(s.1)
+      let n.2: int = extern std.String.byte_length(s.1)
       return n.2
     }
     fn f(p.0: obj) -> int {
@@ -1731,7 +1731,7 @@ fn a_call_lending_an_owned_variable_is_followed_by_a_decref() {
     let shown = perceus_borrowed_text(
         "\
 fn len(borrowed s.0: obj) -> int {
-  let n.1: int = extern \"Std.String.byte_length\"(s.0)
+  let n.1: int = extern \"std.String.byte_length\"(s.0)
   return n.1
 }
 fn last(t.0: obj) -> int {
@@ -1746,7 +1746,7 @@ fn again(t.0: obj) -> obj {
     );
     insta::assert_snapshot!(shown, @"
     fn len(borrowed s.0: obj) -> int {
-      let n.1: int = extern Std.String.byte_length(s.0)
+      let n.1: int = extern std.String.byte_length(s.0)
       return n.1
     }
     fn last(t.0: obj) -> int {
@@ -1770,7 +1770,7 @@ fn a_held_owner_of_a_field_lent_to_a_call_is_resolved_before_it() {
         "\
 layout Pair { Pair(obj, obj) }
 fn len(borrowed s.0: obj) -> int {
-  let n.1: int = extern \"Std.String.byte_length\"(s.0)
+  let n.1: int = extern \"std.String.byte_length\"(s.0)
   return n.1
 }
 fn f(o.0: obj) -> int {
@@ -1783,7 +1783,7 @@ fn f(o.0: obj) -> int {
     insta::assert_snapshot!(shown, @"
     layout Pair { Pair(obj, obj) }
     fn len(borrowed s.0: obj) -> int {
-      let n.1: int = extern Std.String.byte_length(s.0)
+      let n.1: int = extern std.String.byte_length(s.0)
       return n.1
     }
     fn f(o.0: obj) -> int {
@@ -1802,16 +1802,16 @@ fn f(o.0: obj) -> int {
 fn a_heap_get_is_owned_and_a_set_consumes_its_value() {
     let text = format!(
         "{ENTRY}fn f(r.0: int, m.1: obj) -> tobj {{
-  let a.2: tobj = extern Std.Heap.get(r.0)
-  let u.3: unit = extern Std.Heap.set(r.0, m.1)
+  let a.2: tobj = extern std.Heap.get(r.0)
+  let u.3: unit = extern std.Heap.set(r.0, m.1)
   return a.2
 }}
 "
     );
     insta::assert_snapshot!(function(&passes_text(&text, Pass::Perceus), "f"), @"
     fn f(r.0: int, m.1: obj) -> tobj {
-      let a.2: tobj = extern Std.Heap.get(r.0)
-      let u.3: unit = extern Std.Heap.set(r.0, m.1)
+      let a.2: tobj = extern std.Heap.get(r.0)
+      let u.3: unit = extern std.Heap.set(r.0, m.1)
       return a.2
     }
     ");

@@ -15,7 +15,7 @@ use crate::common::native::{self as common, agree, called_in_checked, clif, nati
 fn a_text_length() {
     let text = "\
 fn f(borrowed s.0: obj) -> int {
-  let n.1: int = extern Std.String.byte_length(s.0)
+  let n.1: int = extern std.String.byte_length(s.0)
   return n.1
 }
 ";
@@ -120,7 +120,7 @@ fn f(borrowed s.0: obj) -> int {
 fn an_array_length() {
     let text = "\
 fn f(borrowed a.0: obj) -> int {
-  let n.1: int = extern Std.Array.length(a.0)
+  let n.1: int = extern std.Array.length(a.0)
   return n.1
 }
 ";
@@ -225,7 +225,7 @@ fn f(borrowed a.0: obj) -> int {
 fn an_unboxed_length() {
     let text = "\
 fn f(borrowed a.0: obj) -> int {
-  let n.1: int = extern Std.UnboxedArray.length(a.0)
+  let n.1: int = extern std.UnboxedArray.length(a.0)
   return n.1
 }
 ";
@@ -331,7 +331,7 @@ fn f(borrowed a.0: obj) -> int {
 fn a_byte() {
     let text = "\
 fn f(i.0: int, borrowed s.1: obj) -> int {
-  let b.2: int = extern Std.String.byte_at(i.0, s.1) @\"main.em\":1:1
+  let b.2: int = extern std.String.byte_at(i.0, s.1) @\"main.em\":1:1
   return b.2
 }
 ";
@@ -482,7 +482,7 @@ fn f(i.0: int, borrowed s.1: obj) -> int {
 fn a_char() {
     let text = "\
 fn f(i.0: int, borrowed s.1: obj) -> int {
-  let c.2: int = extern Std.String.char_at(i.0, s.1) @\"main.em\":1:1
+  let c.2: int = extern std.String.char_at(i.0, s.1) @\"main.em\":1:1
   return c.2
 }
 ";
@@ -788,7 +788,7 @@ fn f(i.0: int, n.1: int) -> unit {
 fn an_int_get() {
     let text = "\
 fn f(borrowed a.0: obj, i.1: int) -> int {
-  let x.2: int = extern \"Std.UnboxedArray.Unboxed Int.get\"(a.0, i.1) @\"main.em\":1:1
+  let x.2: int = extern \"std.UnboxedArray.Unboxed Int.get\"(a.0, i.1) @\"main.em\":1:1
   return x.2
 }
 ";
@@ -944,7 +944,7 @@ fn main() -> unit {
   return ()
 }
 fn f(borrowed a.0: obj, i.1: int) -> float {
-  let x.2: float = extern \"Std.UnboxedArray.Unboxed Float.get\"(a.0, i.1) @\"main.em\":1:1
+  let x.2: float = extern \"std.UnboxedArray.Unboxed Float.get\"(a.0, i.1) @\"main.em\":1:1
   return x.2
 }
 ";
@@ -1096,7 +1096,7 @@ fn f(borrowed a.0: obj, i.1: int) -> float {
 fn a_boxed_get() {
     let text = "\
 fn f(borrowed a.0: obj, i.1: int) -> tobj {
-  let x.2: tobj = extern Std.Array.get(a.0, i.1) @\"main.em\":1:1
+  let x.2: tobj = extern std.Array.get(a.0, i.1) @\"main.em\":1:1
   return x.2
 }
 ";
@@ -1276,7 +1276,7 @@ fn f(borrowed a.0: obj, i.1: int) -> tobj {
 fn an_int_set() {
     let text = "\
 fn f(a.0: obj, i.1: int, x.2: int) -> obj {
-  let b.3: obj = extern \"Std.UnboxedArray.Unboxed Int.set\"(a.0, i.1, x.2) @\"main.em\":1:1
+  let b.3: obj = extern \"std.UnboxedArray.Unboxed Int.set\"(a.0, i.1, x.2) @\"main.em\":1:1
   return b.3
 }
 ";
@@ -1440,7 +1440,7 @@ fn f(a.0: obj, i.1: int, x.2: int) -> obj {
 fn a_float_set() {
     let text = "\
 fn f(a.0: obj, i.1: int, x.2: float) -> obj {
-  let b.3: obj = extern \"Std.UnboxedArray.Unboxed Float.set\"(a.0, i.1, x.2) @\"main.em\":1:1
+  let b.3: obj = extern \"std.UnboxedArray.Unboxed Float.set\"(a.0, i.1, x.2) @\"main.em\":1:1
   return b.3
 }
 ";
@@ -1604,7 +1604,7 @@ fn f(a.0: obj, i.1: int, x.2: float) -> obj {
 fn a_boxed_set() {
     let text = "\
 fn f(a.0: obj, i.1: int, x.2: tobj) -> obj {
-  let b.3: obj = extern Std.Array.set(a.0, i.1, x.2) @\"main.em\":1:1
+  let b.3: obj = extern std.Array.set(a.0, i.1, x.2) @\"main.em\":1:1
   return b.3
 }
 ";
@@ -1860,20 +1860,20 @@ impl Make {
         match self {
             Make::Const(text) => (body.bind("obj", format!("const \"{text}\"")), "obj"),
             Make::Bytes(n, byte) => (
-                body.bind("obj", format!("extern Std.Bytes.make({n}, {byte})")),
+                body.bind("obj", format!("extern std.Bytes.make({n}, {byte})")),
                 "obj",
             ),
             Make::Decoded(n, byte) => {
-                let bytes = body.bind("obj", format!("extern Std.Bytes.make({n}, {byte})"));
+                let bytes = body.bind("obj", format!("extern std.Bytes.make({n}, {byte})"));
                 (
-                    body.bind("obj", format!("extern Std.String.decode({bytes})")),
+                    body.bind("obj", format!("extern std.String.decode({bytes})")),
                     "obj",
                 )
             }
             Make::Array(n) => {
                 let z = body.bind("tobj", "box 7".to_string());
                 (
-                    body.bind("obj", format!("extern Std.Array.make({n}, {z})")),
+                    body.bind("obj", format!("extern std.Array.make({n}, {z})")),
                     "obj",
                 )
             }
@@ -1884,35 +1884,35 @@ impl Make {
             Make::MutArray(n) => {
                 let z = body.bind("tobj", "box 7".to_string());
                 (
-                    body.bind("obj lin", format!("extern Std.MutArray.make({n}, {z})")),
+                    body.bind("obj lin", format!("extern std.MutArray.make({n}, {z})")),
                     "obj lin",
                 )
             }
             Make::Unboxed(n) => (
                 body.bind(
                     "obj",
-                    format!("extern \"Std.UnboxedArray.Unboxed Int.make\"({n}, 7)"),
+                    format!("extern \"std.UnboxedArray.Unboxed Int.make\"({n}, 7)"),
                 ),
                 "obj",
             ),
             Make::MutUnboxed(n) => (
                 body.bind(
                     "obj lin",
-                    format!("extern \"Std.MutUnboxedArray.MutUnboxed Int.make\"({n}, 7)"),
+                    format!("extern \"std.MutUnboxedArray.MutUnboxed Int.make\"({n}, 7)"),
                 ),
                 "obj lin",
             ),
             Make::UnboxedFloat(n) => (
                 body.bind(
                     "obj",
-                    format!("extern \"Std.UnboxedArray.Unboxed Float.make\"({n}, 7.5)"),
+                    format!("extern \"std.UnboxedArray.Unboxed Float.make\"({n}, 7.5)"),
                 ),
                 "obj",
             ),
             Make::MutUnboxedFloat(n) => (
                 body.bind(
                     "obj lin",
-                    format!("extern \"Std.MutUnboxedArray.MutUnboxed Float.make\"({n}, 7.5)"),
+                    format!("extern \"std.MutUnboxedArray.MutUnboxed Float.make\"({n}, 7.5)"),
                 ),
                 "obj lin",
             ),
@@ -1928,9 +1928,9 @@ impl Make {
             return;
         }
         let var = match self {
-            Make::MutArray(_) => body.bind("obj", format!("extern Std.MutArray.freeze({var})")),
+            Make::MutArray(_) => body.bind("obj", format!("extern std.MutArray.freeze({var})")),
             Make::MutUnboxed(_) | Make::MutUnboxedFloat(_) => {
-                body.bind("obj", format!("extern Std.MutUnboxedArray.freeze({var})"))
+                body.bind("obj", format!("extern std.MutUnboxedArray.freeze({var})"))
             }
             _ => var.to_string(),
         };
@@ -2077,7 +2077,7 @@ fn lengths_agree(row: &str, makes: &[Make]) {
 #[test]
 fn str_byte_length_agrees() {
     lengths_agree(
-        "Std.String.byte_length",
+        "std.String.byte_length",
         &[Make::Const(""), Make::Const("a"), Make::Decoded(1000, 65)],
     );
 }
@@ -2085,7 +2085,7 @@ fn str_byte_length_agrees() {
 #[test]
 fn bytes_length_agrees() {
     lengths_agree(
-        "Std.Bytes.length",
+        "std.Bytes.length",
         &[Make::Bytes(0, 0), Make::Bytes(1, 0), Make::Bytes(1000, 0)],
     );
 }
@@ -2101,7 +2101,7 @@ fn show_bytes_length_agrees() {
 #[test]
 fn array_length_agrees() {
     lengths_agree(
-        "Std.Array.length",
+        "std.Array.length",
         &[Make::Array(0), Make::Array(1), Make::Array(1000)],
     );
 }
@@ -2109,7 +2109,7 @@ fn array_length_agrees() {
 #[test]
 fn mut_array_length_agrees() {
     lengths_agree(
-        "Std.MutArray.length",
+        "std.MutArray.length",
         &[
             Make::MutArray(0),
             Make::EmptyMutArray,
@@ -2122,7 +2122,7 @@ fn mut_array_length_agrees() {
 #[test]
 fn unboxed_array_length_agrees() {
     lengths_agree(
-        "Std.UnboxedArray.length",
+        "std.UnboxedArray.length",
         &[Make::Unboxed(0), Make::Unboxed(1), Make::Unboxed(1000)],
     );
 }
@@ -2130,7 +2130,7 @@ fn unboxed_array_length_agrees() {
 #[test]
 fn mut_unboxed_array_length_agrees() {
     lengths_agree(
-        "Std.MutUnboxedArray.length",
+        "std.MutUnboxedArray.length",
         &[
             Make::MutUnboxed(0),
             Make::MutUnboxed(1),
@@ -2216,12 +2216,12 @@ const BYTES: Texts = Texts {
 
 #[test]
 fn str_byte_at_agrees() {
-    bytes_agree("Std.String.byte_at", &STRINGS);
+    bytes_agree("std.String.byte_at", &STRINGS);
 }
 
 #[test]
 fn bytes_get_agrees() {
-    bytes_agree("Std.Bytes.get", &BYTES);
+    bytes_agree("std.Bytes.get", &BYTES);
 }
 
 #[test]
@@ -2233,12 +2233,12 @@ fn show_bytes_get_agrees() {
 /// バイトである。
 const CHARS: Make = Make::Const("a\u{e9}\u{20ac}\u{1f600}");
 
-/// `Char`の行`Std.String.char_at`。範囲の中の添字はASCIIの文字と、先頭のバイトのどの種類の文字も1つのプログラムで読み、
+/// `Char`の行`std.String.char_at`。範囲の中の添字はASCIIの文字と、先頭のバイトのどの種類の文字も1つのプログラムで読み、
 /// 範囲の外の添字と続きのバイトの添字は、それぞれ別のプログラムで失敗する。どのプログラムも両方のモードで同じ出力と
 /// 結果になる。
 #[test]
 fn str_char_at_agrees() {
-    let row = "Std.String.char_at";
+    let row = "std.String.char_at";
     let case = |make: Make, shared: bool, index: i64| Case {
         make,
         shared,
@@ -2362,10 +2362,10 @@ fn check_index_agrees() {
 #[test]
 fn an_unmapped_index_takes_the_slow_path() {
     for (row, make) in [
-        ("Std.String.byte_at", STRINGS.mixed),
-        ("Std.Bytes.get", BYTES.mixed),
+        ("std.String.byte_at", STRINGS.mixed),
+        ("std.Bytes.get", BYTES.mixed),
         ("core.Prelude.bytes_get", BYTES.mixed),
-        ("Std.String.char_at", CHARS),
+        ("std.String.char_at", CHARS),
     ] {
         let text = program_of(
             row,
@@ -2442,10 +2442,10 @@ impl Make {
     fn freeze(self, body: &mut Body, var: &str) -> String {
         match self {
             Make::MutArray(_) | Make::EmptyMutArray => {
-                body.bind("obj", format!("extern Std.MutArray.freeze({var})"))
+                body.bind("obj", format!("extern std.MutArray.freeze({var})"))
             }
             Make::MutUnboxed(_) | Make::MutUnboxedFloat(_) => {
-                body.bind("obj", format!("extern Std.MutUnboxedArray.freeze({var})"))
+                body.bind("obj", format!("extern std.MutUnboxedArray.freeze({var})"))
             }
             _ => var.to_string(),
         }
@@ -2455,19 +2455,19 @@ impl Make {
     fn rows(self) -> FrozenRows {
         match self {
             Make::Unboxed(_) | Make::MutUnboxed(_) => FrozenRows {
-                get: "\"Std.UnboxedArray.Unboxed Int.get\"",
-                set: "\"Std.UnboxedArray.Unboxed Int.set\"",
-                thaw: "Std.UnboxedArray.thaw",
+                get: "\"std.UnboxedArray.Unboxed Int.get\"",
+                set: "\"std.UnboxedArray.Unboxed Int.set\"",
+                thaw: "std.UnboxedArray.thaw",
             },
             Make::UnboxedFloat(_) | Make::MutUnboxedFloat(_) => FrozenRows {
-                get: "\"Std.UnboxedArray.Unboxed Float.get\"",
-                set: "\"Std.UnboxedArray.Unboxed Float.set\"",
-                thaw: "Std.UnboxedArray.thaw",
+                get: "\"std.UnboxedArray.Unboxed Float.get\"",
+                set: "\"std.UnboxedArray.Unboxed Float.set\"",
+                thaw: "std.UnboxedArray.thaw",
             },
             Make::Array(_) | Make::MutArray(_) | Make::EmptyMutArray => FrozenRows {
-                get: "Std.Array.get",
-                set: "Std.Array.set",
-                thaw: "Std.Array.thaw",
+                get: "std.Array.get",
+                set: "std.Array.set",
+                thaw: "std.Array.thaw",
             },
             _ => unreachable!("only arrays have elements"),
         }
@@ -2633,7 +2633,7 @@ fn elements_agree(row: &GetRow, arrays: &Arrays) {
 fn unboxed_array_get_int_agrees() {
     elements_agree(
         &GetRow {
-            name: "\"Std.UnboxedArray.Unboxed Int.get\"",
+            name: "\"std.UnboxedArray.Unboxed Int.get\"",
             elem: Elem::Int,
             lin: false,
         },
@@ -2651,7 +2651,7 @@ fn unboxed_array_get_int_agrees() {
 fn mut_unboxed_array_read_int_agrees() {
     elements_agree(
         &GetRow {
-            name: "\"Std.MutUnboxedArray.MutUnboxed Int.read\"",
+            name: "\"std.MutUnboxedArray.MutUnboxed Int.read\"",
             elem: Elem::Int,
             lin: true,
         },
@@ -2669,7 +2669,7 @@ fn mut_unboxed_array_read_int_agrees() {
 fn unboxed_array_get_float_agrees() {
     elements_agree(
         &GetRow {
-            name: "\"Std.UnboxedArray.Unboxed Float.get\"",
+            name: "\"std.UnboxedArray.Unboxed Float.get\"",
             elem: Elem::Float,
             lin: false,
         },
@@ -2687,7 +2687,7 @@ fn unboxed_array_get_float_agrees() {
 fn mut_unboxed_array_read_float_agrees() {
     elements_agree(
         &GetRow {
-            name: "\"Std.MutUnboxedArray.MutUnboxed Float.read\"",
+            name: "\"std.MutUnboxedArray.MutUnboxed Float.read\"",
             elem: Elem::Float,
             lin: true,
         },
@@ -2705,7 +2705,7 @@ fn mut_unboxed_array_read_float_agrees() {
 fn array_get_agrees() {
     elements_agree(
         &GetRow {
-            name: "Std.Array.get",
+            name: "std.Array.get",
             elem: Elem::Boxed,
             lin: false,
         },
@@ -2723,7 +2723,7 @@ fn array_get_agrees() {
 fn mut_array_read_agrees() {
     elements_agree(
         &GetRow {
-            name: "Std.MutArray.read",
+            name: "std.MutArray.read",
             elem: Elem::Boxed,
             lin: true,
         },
@@ -2761,15 +2761,15 @@ fn main() -> unit {
   return ()
 }
 fn get(x.0: float, i.1: int) -> float {
-  let a.2: obj = extern \"Std.UnboxedArray.Unboxed Float.make\"(2, x.0)
-  let r.3: float = extern \"Std.UnboxedArray.Unboxed Float.get\"(a.2, i.1) @\"main.em\":1:1
+  let a.2: obj = extern \"std.UnboxedArray.Unboxed Float.make\"(2, x.0)
+  let r.3: float = extern \"std.UnboxedArray.Unboxed Float.get\"(a.2, i.1) @\"main.em\":1:1
   decref a.2
   return r.3
 }
 fn read(x.0: float, i.1: int) -> float {
-  let a.2: obj lin = extern \"Std.MutUnboxedArray.MutUnboxed Float.make\"(2, x.0)
-  let r.3: float = extern \"Std.MutUnboxedArray.MutUnboxed Float.read\"(a.2, i.1) @\"main.em\":1:1
-  let f.4: obj = extern Std.MutUnboxedArray.freeze(a.2)
+  let a.2: obj lin = extern \"std.MutUnboxedArray.MutUnboxed Float.make\"(2, x.0)
+  let r.3: float = extern \"std.MutUnboxedArray.MutUnboxed Float.read\"(a.2, i.1) @\"main.em\":1:1
+  let f.4: obj = extern std.MutUnboxedArray.freeze(a.2)
   decref f.4
   return r.3
 }
@@ -2795,7 +2795,7 @@ fn an_unmapped_element_index_takes_the_slow_path() {
     for (row, make) in [
         (
             GetRow {
-                name: "\"Std.UnboxedArray.Unboxed Int.get\"",
+                name: "\"std.UnboxedArray.Unboxed Int.get\"",
                 elem: Elem::Int,
                 lin: false,
             },
@@ -2803,7 +2803,7 @@ fn an_unmapped_element_index_takes_the_slow_path() {
         ),
         (
             GetRow {
-                name: "\"Std.MutUnboxedArray.MutUnboxed Int.read\"",
+                name: "\"std.MutUnboxedArray.MutUnboxed Int.read\"",
                 elem: Elem::Int,
                 lin: true,
             },
@@ -2811,7 +2811,7 @@ fn an_unmapped_element_index_takes_the_slow_path() {
         ),
         (
             GetRow {
-                name: "\"Std.UnboxedArray.Unboxed Float.get\"",
+                name: "\"std.UnboxedArray.Unboxed Float.get\"",
                 elem: Elem::Float,
                 lin: false,
             },
@@ -2819,7 +2819,7 @@ fn an_unmapped_element_index_takes_the_slow_path() {
         ),
         (
             GetRow {
-                name: "\"Std.MutUnboxedArray.MutUnboxed Float.read\"",
+                name: "\"std.MutUnboxedArray.MutUnboxed Float.read\"",
                 elem: Elem::Float,
                 lin: true,
             },
@@ -2827,7 +2827,7 @@ fn an_unmapped_element_index_takes_the_slow_path() {
         ),
         (
             GetRow {
-                name: "Std.Array.get",
+                name: "std.Array.get",
                 elem: Elem::Boxed,
                 lin: false,
             },
@@ -2835,7 +2835,7 @@ fn an_unmapped_element_index_takes_the_slow_path() {
         ),
         (
             GetRow {
-                name: "Std.MutArray.read",
+                name: "std.MutArray.read",
                 elem: Elem::Boxed,
                 lin: true,
             },
@@ -2859,7 +2859,7 @@ fn an_unmapped_element_index_takes_the_slow_path() {
 #[test]
 fn a_boxed_get_passes_the_origin_check() {
     let row = GetRow {
-        name: "Std.Array.get",
+        name: "std.Array.get",
         elem: Elem::Boxed,
         lin: false,
     };
@@ -3051,7 +3051,7 @@ fn writes_agree(row: &SetRow, arrays: &Arrays) {
 fn unboxed_array_set_int_agrees() {
     writes_agree(
         &SetRow {
-            name: "\"Std.UnboxedArray.Unboxed Int.set\"",
+            name: "\"std.UnboxedArray.Unboxed Int.set\"",
             elem: Elem::Int,
             lin: false,
         },
@@ -3069,7 +3069,7 @@ fn unboxed_array_set_int_agrees() {
 fn mut_unboxed_array_write_int_agrees() {
     writes_agree(
         &SetRow {
-            name: "\"Std.MutUnboxedArray.MutUnboxed Int.write\"",
+            name: "\"std.MutUnboxedArray.MutUnboxed Int.write\"",
             elem: Elem::Int,
             lin: true,
         },
@@ -3087,7 +3087,7 @@ fn mut_unboxed_array_write_int_agrees() {
 fn unboxed_array_set_float_agrees() {
     writes_agree(
         &SetRow {
-            name: "\"Std.UnboxedArray.Unboxed Float.set\"",
+            name: "\"std.UnboxedArray.Unboxed Float.set\"",
             elem: Elem::Float,
             lin: false,
         },
@@ -3105,7 +3105,7 @@ fn unboxed_array_set_float_agrees() {
 fn mut_unboxed_array_write_float_agrees() {
     writes_agree(
         &SetRow {
-            name: "\"Std.MutUnboxedArray.MutUnboxed Float.write\"",
+            name: "\"std.MutUnboxedArray.MutUnboxed Float.write\"",
             elem: Elem::Float,
             lin: true,
         },
@@ -3123,7 +3123,7 @@ fn mut_unboxed_array_write_float_agrees() {
 fn array_set_agrees() {
     writes_agree(
         &SetRow {
-            name: "Std.Array.set",
+            name: "std.Array.set",
             elem: Elem::Boxed,
             lin: false,
         },
@@ -3141,7 +3141,7 @@ fn array_set_agrees() {
 fn mut_array_write_agrees() {
     writes_agree(
         &SetRow {
-            name: "Std.MutArray.write",
+            name: "std.MutArray.write",
             elem: Elem::Boxed,
             lin: true,
         },
@@ -3161,17 +3161,17 @@ fn mut_array_write_agrees() {
 fn a_set_through_one_of_two_references_keeps_the_other() {
     for row in [
         SetRow {
-            name: "\"Std.UnboxedArray.Unboxed Int.set\"",
+            name: "\"std.UnboxedArray.Unboxed Int.set\"",
             elem: Elem::Int,
             lin: false,
         },
         SetRow {
-            name: "\"Std.UnboxedArray.Unboxed Float.set\"",
+            name: "\"std.UnboxedArray.Unboxed Float.set\"",
             elem: Elem::Float,
             lin: false,
         },
         SetRow {
-            name: "Std.Array.set",
+            name: "std.Array.set",
             elem: Elem::Boxed,
             lin: false,
         },
@@ -3200,17 +3200,17 @@ fn main() -> unit {
   return ()
 }
 fn set(x.0: float, i.1: int) -> float {
-  let a.2: obj = extern \"Std.UnboxedArray.Unboxed Float.make\"(2, 0.5)
-  let b.3: obj = extern \"Std.UnboxedArray.Unboxed Float.set\"(a.2, i.1, x.0) @\"main.em\":1:1
-  let r.4: float = extern \"Std.UnboxedArray.Unboxed Float.get\"(b.3, i.1)
+  let a.2: obj = extern \"std.UnboxedArray.Unboxed Float.make\"(2, 0.5)
+  let b.3: obj = extern \"std.UnboxedArray.Unboxed Float.set\"(a.2, i.1, x.0) @\"main.em\":1:1
+  let r.4: float = extern \"std.UnboxedArray.Unboxed Float.get\"(b.3, i.1)
   decref b.3
   return r.4
 }
 fn write(x.0: float, i.1: int) -> float {
-  let a.2: obj lin = extern \"Std.MutUnboxedArray.MutUnboxed Float.make\"(2, 0.5)
-  let b.3: obj lin = extern \"Std.MutUnboxedArray.MutUnboxed Float.write\"(a.2, i.1, x.0) @\"main.em\":1:1
-  let f.4: obj = extern Std.MutUnboxedArray.freeze(b.3)
-  let r.5: float = extern \"Std.UnboxedArray.Unboxed Float.get\"(f.4, i.1)
+  let a.2: obj lin = extern \"std.MutUnboxedArray.MutUnboxed Float.make\"(2, 0.5)
+  let b.3: obj lin = extern \"std.MutUnboxedArray.MutUnboxed Float.write\"(a.2, i.1, x.0) @\"main.em\":1:1
+  let f.4: obj = extern std.MutUnboxedArray.freeze(b.3)
+  let r.5: float = extern \"std.UnboxedArray.Unboxed Float.get\"(f.4, i.1)
   decref f.4
   return r.5
 }
@@ -3236,7 +3236,7 @@ fn an_unmapped_element_index_takes_the_slow_path_of_a_set() {
     for (row, make) in [
         (
             SetRow {
-                name: "\"Std.UnboxedArray.Unboxed Int.set\"",
+                name: "\"std.UnboxedArray.Unboxed Int.set\"",
                 elem: Elem::Int,
                 lin: false,
             },
@@ -3244,7 +3244,7 @@ fn an_unmapped_element_index_takes_the_slow_path_of_a_set() {
         ),
         (
             SetRow {
-                name: "\"Std.MutUnboxedArray.MutUnboxed Int.write\"",
+                name: "\"std.MutUnboxedArray.MutUnboxed Int.write\"",
                 elem: Elem::Int,
                 lin: true,
             },
@@ -3252,7 +3252,7 @@ fn an_unmapped_element_index_takes_the_slow_path_of_a_set() {
         ),
         (
             SetRow {
-                name: "\"Std.UnboxedArray.Unboxed Float.set\"",
+                name: "\"std.UnboxedArray.Unboxed Float.set\"",
                 elem: Elem::Float,
                 lin: false,
             },
@@ -3260,7 +3260,7 @@ fn an_unmapped_element_index_takes_the_slow_path_of_a_set() {
         ),
         (
             SetRow {
-                name: "\"Std.MutUnboxedArray.MutUnboxed Float.write\"",
+                name: "\"std.MutUnboxedArray.MutUnboxed Float.write\"",
                 elem: Elem::Float,
                 lin: true,
             },
@@ -3268,7 +3268,7 @@ fn an_unmapped_element_index_takes_the_slow_path_of_a_set() {
         ),
         (
             SetRow {
-                name: "Std.Array.set",
+                name: "std.Array.set",
                 elem: Elem::Boxed,
                 lin: false,
             },
@@ -3276,7 +3276,7 @@ fn an_unmapped_element_index_takes_the_slow_path_of_a_set() {
         ),
         (
             SetRow {
-                name: "Std.MutArray.write",
+                name: "std.MutArray.write",
                 elem: Elem::Boxed,
                 lin: true,
             },

@@ -302,7 +302,7 @@ pub struct VarType {
 /// 添字 `e[i]` の読み方 (docs/spec/types.md の「`var` の変数」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IndexTarget {
-    /// `Array` の値を `Std.Array.get` で読む。式の添字と、その時点で型が `Array _` だった変数の添字である。
+    /// `Array` の値を `std.Array.get` で読む。式の添字と、その時点で型が `Array _` だった変数の添字である。
     Array,
     /// 配列の変数の要素を読む。
     ArrayVar,

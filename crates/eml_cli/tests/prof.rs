@@ -548,7 +548,7 @@ main () =
 ";
 
     /// 先に1行を出してから、標準入力が閉じるまで待つ子を回収する。子は標準入力を受け継ぐ。同期の`Proc`の待ちで
-    /// ある。`Std.Exec`の待ちはdriverを通り、workerの中では止まらない。
+    /// ある。`std.Exec`の待ちはdriverを通り、workerの中では止まらない。
     const WAIT_CHILD: &str = "\
 import Proc
 

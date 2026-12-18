@@ -1,4 +1,4 @@
--- ネイティブのGUIのtoolkit (docs/spec/stdlib.mdの「`Std.Gui`」)。`run`は、固定したタスクの上で、toolkitのハンドル`Ui`を
+-- ネイティブのGUIのtoolkit (docs/spec/stdlib.mdの「`std.Gui`」)。`run`は、固定したタスクの上で、toolkitのハンドル`Ui`を
 -- handlerの状態として持つ。部品はUnrのidで、メッセージは作るときに部品に結び付け、`wait`で引き出す
 import Async (Async)
 import Async
@@ -112,7 +112,7 @@ pub checked : CheckBox -> Bool -> <Gui msg> Unit
 checked c b = set_checked (wid c) b
 
 -- どのworkerのどのタスクからも呼べる。`run`が終わった後に送ったメッセージは捨てる。GUIのタスクはchannelのただ1つの
--- 受け手で、満ちたchannelで待つと誰も空けないので、そのタスクの`post`は待たずに失敗する (docs/spec/stdlib.mdの「`Std.Gui`」)
+-- 受け手で、満ちたchannelで待つと誰も空けないので、そのタスクの`post`は待たずに失敗する (docs/spec/stdlib.mdの「`std.Gui`」)
 pub post : Sink msg -> msg -> <IO, Async> Unit
 post (Sink c g) m =
   if is_gui_task_raw g then
@@ -138,7 +138,7 @@ data Handler msg =
 data State msg : Lin =
   | State { ui : Ui, chan : Chan.Chan msg, gate : Async.Cell, has_sink : Bool, handlers : Map.Map Int (Handler msg) }
 
--- `create_raw`の種類の番号と`set_int_raw`の性質の番号 (docs/spec/stdlib.mdの「`Std.Gui`」)
+-- `create_raw`の種類の番号と`set_int_raw`の性質の番号 (docs/spec/stdlib.mdの「`std.Gui`」)
 label_kind : Int
 label_kind = 1
 button_kind : Int
@@ -301,7 +301,7 @@ listen h f st =
   let State { ui, chan, gate, has_sink, handlers } = st
   State { ui, chan, gate, has_sink, handlers = Map.insert h f handlers }
 
--- 閉じたウィンドウの部品は、idの上位32ビットがそのウィンドウと同じである (docs/spec/stdlib.mdの「`Std.Gui`」)
+-- 閉じたウィンドウの部品は、idの上位32ビットがそのウィンドウと同じである (docs/spec/stdlib.mdの「`std.Gui`」)
 forget_window : Int -> State msg -> State msg
 forget_window h st =
   let State { ui, chan, gate, has_sink, handlers } = st

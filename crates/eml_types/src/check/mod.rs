@@ -1133,7 +1133,7 @@ fn check_main(
         return;
     }
     let found = shape.export(types, None);
-    // rowのラベルは`IO`、`Panic`と、`Std.Async`を読み込んでいれば`Async`である。どれも省けて、順は問わない
+    // rowのラベルは`IO`、`Panic`と、`std.Async`を読み込んでいれば`Async`である。どれも省けて、順は問わない
     // (docs/spec/modules.md の「モジュール」)
     let allowed: Vec<_> = [
         Some(program.io()),
@@ -1259,7 +1259,7 @@ mod tests {
 
     #[test]
     fn a_held_parameter_leaves_its_type_variables_free() {
-        // `Std.MutArray.read : MutArray a -> Int -> <Panic> (a, MutArray a)` の `a` は1つ目の引数にだけ現れる
+        // `std.MutArray.read : MutArray a -> Int -> <Panic> (a, MutArray a)` の `a` は1つ目の引数にだけ現れる
         let program = crate::test_program("import MutArray\n");
         let signature = program
             .functions()

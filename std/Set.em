@@ -1,4 +1,4 @@
--- 順に並べた集合 (docs/spec/stdlib.md の「`Std.Set`」)。`Std.Map` と同じ AVL 木で、節は値を持たない。左右の高さの差を
+-- 順に並べた集合 (docs/spec/stdlib.md の「`std.Set`」)。`std.Map` と同じ AVL 木で、節は値を持たない。左右の高さの差を
 -- コンストラクタで表すので、算術の `Panic` がない。釣り合いを直す関数は、組み直す節を受け取って同じ関数の中で節を作る
 -- (docs/spec/lir.md の「reuse」)
 import List

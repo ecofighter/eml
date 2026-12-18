@@ -1,6 +1,6 @@
 -- signal: terminate at 10
 -- 予定した `Terminate` が `sleep_ms 1000` より先に来るので、`race` は `Signal.wait` の側を勝たせる
--- (docs/spec/stdlib.md の「`Std.Signal`」)。
+-- (docs/spec/stdlib.md の「`std.Signal`」)。
 import Async
 import Signal
 

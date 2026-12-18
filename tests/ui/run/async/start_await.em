@@ -1,4 +1,4 @@
--- `start`と`await`。待つ順はタスクが終わる順によらず、スコープは本体の値を返す (docs/spec/stdlib.mdの「`Std.Async`」)。
+-- `start`と`await`。待つ順はタスクが終わる順によらず、スコープは本体の値を返す (docs/spec/stdlib.mdの「`std.Async`」)。
 import Async (Async)
 
 spin : Int -> <Panic> Int

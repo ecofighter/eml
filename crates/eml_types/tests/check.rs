@@ -116,7 +116,7 @@ fn main_with_a_row_variable_is_rejected() {
 
 #[test]
 fn main_may_perform_async() {
-    // `Std.Async`を読み込んだプログラムでは、`main`のrowに`Async`も書ける (docs/spec/modules.md の「モジュール」)
+    // `std.Async`を読み込んだプログラムでは、`main`のrowに`Async`も書ける (docs/spec/modules.md の「モジュール」)
     for row in [
         "<Async>",
         "<IO, Async>",

@@ -1,4 +1,4 @@
-//! `Std.Heap`のセルの行の下ろし方の固定 (docs/spec/native.mdの「行の下ろし方」)。速いコードの`get`、`set`、`swap`は
+//! `std.Heap`のセルの行の下ろし方の固定 (docs/spec/native.mdの「行の下ろし方」)。速いコードの`get`、`set`、`swap`は
 //! エントリを呼ばずに、`Ref`の語の指すslotをインラインで読み書きする。`get`のロードから`dup`の終わりまでに呼ぶのは
 //! `dup`の遅い道だけである。検査モードのコードは、ほかの呼ぶ行と同じくエントリを1回呼び、slotに触らない。
 #![cfg(not(miri))]
@@ -6,21 +6,21 @@ use crate::common::native::{clif, clif_checked};
 
 const GET: &str = "\
 fn f(r.0: int) -> tobj {
-  let v.1: tobj = extern Std.Heap.get(r.0)
+  let v.1: tobj = extern std.Heap.get(r.0)
   return v.1
 }
 ";
 
 const SET: &str = "\
 fn f(r.0: int, x.1: tobj) -> unit {
-  let u.2: unit = extern Std.Heap.set(r.0, x.1)
+  let u.2: unit = extern std.Heap.set(r.0, x.1)
   return u.2
 }
 ";
 
 const SWAP: &str = "\
 fn f(r.0: int, x.1: tobj) -> tobj {
-  let v.2: tobj = extern Std.Heap.swap(r.0, x.1)
+  let v.2: tobj = extern std.Heap.swap(r.0, x.1)
   return v.2
 }
 ";
@@ -29,7 +29,7 @@ fn f(r.0: int, x.1: tobj) -> tobj {
 /// (docs/spec/core-ir.mdの「変換の規則」)。
 const GET_VALUE: &str = "\
 fn main$extern0(p.0: int) -> int {
-  let t.1: tobj = extern Std.Heap.get(p.0)
+  let t.1: tobj = extern std.Heap.get(p.0)
   let n.2: int = unbox t.1
   decref t.1
   return n.2
@@ -509,7 +509,7 @@ main () =
     let text = eml_lir::pretty(&eml_test_support::lir(source));
     let getters: Vec<&str> = text
         .split("\n}\n")
-        .filter(|function| function.contains("extern Std.Heap.get("))
+        .filter(|function| function.contains("extern std.Heap.get("))
         .filter_map(|function| {
             let header = function.lines().find(|line| line.contains("fn "))?;
             let name = header.split("fn ").nth(1)?.split('(').next()?;

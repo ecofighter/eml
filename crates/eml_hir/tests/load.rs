@@ -464,16 +464,16 @@ f () = Fs.greet ()",
             "std.Prelude",
             "Main",
             "Util",
-            "Std.Fs",
-            "Std.List",
-            "Std.FileIn",
-            "Std.FileOut",
-            "Std.String",
-            "Std.Bytes",
-            "Std.Byte",
-            "Std.Char",
-            "Std.Iter",
-            "Std.Yield"
+            "std.Fs",
+            "std.List",
+            "std.FileIn",
+            "std.FileOut",
+            "std.String",
+            "std.Bytes",
+            "std.Byte",
+            "std.Char",
+            "std.Iter",
+            "std.Yield"
         ]
     );
     assert_eq!(
@@ -555,7 +555,7 @@ fn a_qualifier_alone_does_not_load_the_std_module() {
             eml_hir::load_with_std(eml_hir::CORE, &std, ENTRY_PATH, entry, &MemorySource(&[]));
         assert_eq!(
             names(&loaded),
-            ["core.Prelude", "std.Prelude", "Main", "Std.Shapes"],
+            ["core.Prelude", "std.Prelude", "Main", "std.Shapes"],
             "{entry}"
         );
     }
@@ -586,10 +586,10 @@ fn a_std_module_without_an_import_is_an_unknown_qualifier_with_an_import_fix() {
     insta::assert_snapshot!(full(lowered.files(), &lowered.diagnostics), @"
     E1031 5:8 unknown module qualifier `String`
       5:8 no import gives this qualifier
-      help: add `import String` to use the standard module `Std.String`
+      help: add `import String` to use the standard module `std.String`
     E1031 8:5 unknown module qualifier `String`
       8:5 no import gives this qualifier
-      help: add `import String` to use the standard module `Std.String`
+      help: add `import String` to use the standard module `std.String`
     ");
     insta::assert_snapshot!(eml_test_support::fixes(lowered.files(), &lowered.diagnostics), @r#"
     E1031 5:8 add `import String`
@@ -613,16 +613,16 @@ fn an_import_prefers_the_user_module_of_the_same_name() {
             "std.Prelude",
             "Main",
             "Fs",
-            "Std.Fs",
-            "Std.FileIn",
-            "Std.FileOut",
-            "Std.String",
-            "Std.Bytes",
-            "Std.List",
-            "Std.Byte",
-            "Std.Char",
-            "Std.Iter",
-            "Std.Yield"
+            "std.Fs",
+            "std.FileIn",
+            "std.FileOut",
+            "std.String",
+            "std.Bytes",
+            "std.List",
+            "std.Byte",
+            "std.Char",
+            "std.Iter",
+            "std.Yield"
         ]
     );
     assert_eq!(lowered.qualified_in("Main", "Fs", "greet"), Some("Fs"));
@@ -693,21 +693,21 @@ fn a_qualifier_means_what_each_module_imports() {
             "std.Prelude",
             "Main",
             "Fs",
-            "Std.Fs",
+            "std.Fs",
             "B",
-            "Std.FileIn",
-            "Std.FileOut",
-            "Std.String",
-            "Std.Bytes",
-            "Std.List",
-            "Std.Byte",
-            "Std.Char",
-            "Std.Iter",
-            "Std.Yield"
+            "std.FileIn",
+            "std.FileOut",
+            "std.String",
+            "std.Bytes",
+            "std.List",
+            "std.Byte",
+            "std.Char",
+            "std.Iter",
+            "std.Yield"
         ]
     );
     assert_eq!(lowered.qualified_in("Main", "Fs", "greet"), Some("Fs"));
-    assert_eq!(lowered.qualified_in("B", "Fs", "greet"), Some("Std.Fs"));
+    assert_eq!(lowered.qualified_in("B", "Fs", "greet"), Some("std.Fs"));
 }
 
 #[test]
@@ -727,16 +727,16 @@ fn an_import_falls_back_to_the_std_module_when_the_file_is_missing() {
             "core.Prelude",
             "std.Prelude",
             "Main",
-            "Std.Fs",
-            "Std.FileIn",
-            "Std.FileOut",
-            "Std.String",
-            "Std.Bytes",
-            "Std.List",
-            "Std.Byte",
-            "Std.Char",
-            "Std.Iter",
-            "Std.Yield"
+            "std.Fs",
+            "std.FileIn",
+            "std.FileOut",
+            "std.String",
+            "std.Bytes",
+            "std.List",
+            "std.Byte",
+            "std.Char",
+            "std.Iter",
+            "std.Yield"
         ]
     );
     assert_eq!(targets(&loaded, 2), [Some(3), Some(3)]);
@@ -811,12 +811,12 @@ fn private_names_of_a_std_module_are_undefined() {
     );
     assert_eq!(
         lowered.diagnostics,
-        ["test.em 4:8 E1001 cannot find value `hidden` in module `Std.Fs`"]
+        ["test.em 4:8 E1001 cannot find value `hidden` in module `std.Fs`"]
     );
     let lowered = lower_std(&fake_std(), "import Std.Fs (hidden)", &MemorySource(&[]));
     assert_eq!(
         lowered.diagnostics,
-        ["test.em 1:16 E1001 cannot find value `hidden` in module `Std.Fs`"]
+        ["test.em 1:16 E1001 cannot find value `hidden` in module `std.Fs`"]
     );
 }
 
@@ -905,17 +905,17 @@ fn a_std_module_reaches_another_only_through_an_import() {
             "core.Prelude",
             "std.Prelude",
             "Main",
-            "Std.Fs",
-            "Std.FileIn",
-            "Std.FileOut",
-            "Std.Other",
-            "Std.String",
-            "Std.Bytes",
-            "Std.List",
-            "Std.Byte",
-            "Std.Char",
-            "Std.Iter",
-            "Std.Yield"
+            "std.Fs",
+            "std.FileIn",
+            "std.FileOut",
+            "std.Other",
+            "std.String",
+            "std.Bytes",
+            "std.List",
+            "std.Byte",
+            "std.Char",
+            "std.Iter",
+            "std.Yield"
         ]
     );
     assert_eq!(targets(&lowered.loaded, 3), [Some(4), Some(5), Some(6)]);
@@ -1025,16 +1025,16 @@ fn a_std_directory_in_the_user_root_is_never_read() {
             "core.Prelude",
             "std.Prelude",
             "Main",
-            "Std.Fs",
-            "Std.FileIn",
-            "Std.FileOut",
-            "Std.String",
-            "Std.Bytes",
-            "Std.List",
-            "Std.Byte",
-            "Std.Char",
-            "Std.Iter",
-            "Std.Yield"
+            "std.Fs",
+            "std.FileIn",
+            "std.FileOut",
+            "std.String",
+            "std.Bytes",
+            "std.List",
+            "std.Byte",
+            "std.Char",
+            "std.Iter",
+            "std.Yield"
         ]
     );
     assert_eq!(loaded.files.text(loaded.prelude), eml_hir::PRELUDE_SOURCE);
@@ -1134,8 +1134,8 @@ fn std_files(dir: &Path, prefix: &str, out: &mut Vec<(String, String)>) {
 
 #[test]
 fn standard_modules_follow_the_rule_of_import_cycles() {
-    // 標準ライブラリのモジュールもユーザーのモジュールと同じ規則に従う。`Std.P`と`Std.Q`はどちらも`Std`にあるので
-    // 循環してよく、`Std.Format`と子の`Std.Format.Json`は別のディレクトリにあるのでE1027になる
+    // 標準ライブラリのモジュールもユーザーのモジュールと同じ規則に従う。`std.P`と`std.Q`はどちらも`std`にあるので
+    // 循環してよく、`std.Format`と子の`std.Format.Json`は別のディレクトリにあるのでE1027になる
     // (docs/spec/modules.mdの「import の循環」)
     let std = [
         ("Prelude.em", eml_hir::STD_PRELUDE_SOURCE),
@@ -1150,7 +1150,7 @@ fn standard_modules_follow_the_rule_of_import_cycles() {
     assert_eq!(
         lowered.diagnostics,
         [
-            "<std>/Format.em 1:1 E1027 importing `Std.Format.Json` makes an import cycle across directories"
+            "<std>/Format.em 1:1 E1027 importing `std.Format.Json` makes an import cycle across directories"
         ]
     );
 }

@@ -1,4 +1,4 @@
--- `uf_var.em`と同じunion-findを、`Std.Heap`のセルで書く。`parent`と`sizes`は節ごとに1つの`Ref`を持つ配列で、
+-- `uf_var.em`と同じunion-findを、`std.Heap`のセルで書く。`parent`と`sizes`は節ごとに1つの`Ref`を持つ配列で、
 -- `seed`と`comps`は`run_heap`の中の`var`である。引数N (既定は20000) 個の要素に2N回の併合を乱数で行い、残った成分の数を書く
 import Array
 import Env

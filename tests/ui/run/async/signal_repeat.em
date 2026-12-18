@@ -1,7 +1,7 @@
 -- signal: interrupt at 5
 -- signal: interrupt at 10
 -- 起こされたタスクは次の `wait` で次のシグナルを待てる。2つの予定はそれぞれ1回の待ちを起こす
--- (docs/spec/stdlib.md の「`Std.Signal`」)。
+-- (docs/spec/stdlib.md の「`std.Signal`」)。
 import Async
 import Signal
 

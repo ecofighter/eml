@@ -1,4 +1,4 @@
--- E2002: `compute`は`IO`と`Async`を行うので、`par`の子の中では呼べない (docs/spec/stdlib.mdの「`Std.Par`」)。
+-- E2002: `compute`は`IO`と`Async`を行うので、`par`の子の中では呼べない (docs/spec/stdlib.mdの「`std.Par`」)。
 import Std.Par
 import Async (Async)
 

@@ -1,5 +1,5 @@
 -- テストの driver の `tls.localhost` は TLS を終端し、平文の端を待ち受けているリスナーに渡す。eml の server が平文で
--- 読み書きした行を、クライアントは `Std.Tls` で暗号にして送り、復号して読む (docs/spec/stdlib.md の「`Std.Tls`」)
+-- 読み書きした行を、クライアントは `std.Tls` で暗号にして送り、復号して読む (docs/spec/stdlib.md の「`std.Tls`」)
 import Async (Async)
 import Async
 import Fs

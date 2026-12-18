@@ -138,7 +138,7 @@ fn run_opens_an_absolute_path_as_is() {
 }
 
 /// Windows の std の metadata は名前付きパイプを通常のファイルと見うるが、`Stream.open` はプールの仕事を出す前に
-/// 通常のファイルでないと断る (docs/spec/stdlib.md の「`Std.Stream`」、docs/spec/io.md の「時計と driver」)。
+/// 通常のファイルでないと断る (docs/spec/stdlib.md の「`std.Stream`」、docs/spec/io.md の「時計と driver」)。
 /// パイプのサーバーの端はこのテストが作り、`eml run` が同じ名前を読むために開く。
 #[cfg(windows)]
 #[test]
@@ -1187,7 +1187,7 @@ main-worker Exec: \"\" exit 143\n",
 
 /// `Exec.wait` で待つプログラムは、SIGINT を eml だけに送っても、次の安全点で止まり、終了コード 130 で終わる。待ちは
 /// driver の中にあり、タスクのスレッドは OS の中で止まらないためである。巻き戻しが落とす子は kill するので、30 秒
-/// 眠る子を待たない。子が標準エラーに書いた行を読んで、子が動いてから送る (docs/spec/stdlib.md の「`Std.Exec`」)。
+/// 眠る子を待たない。子が標準エラーに書いた行を読んで、子が動いてから送る (docs/spec/stdlib.md の「`std.Exec`」)。
 #[cfg(unix)]
 #[test]
 fn an_interrupt_stops_a_program_waiting_in_exec_wait_with_130() {
@@ -1499,7 +1499,7 @@ fn read_after_ready(child: &mut std::process::Child) -> std::sync::mpsc::Receive
 }
 
 /// `eml run`では、SIGTERMは`Signal.wait Terminate`で待つタスクに届き、runは続く (docs/spec/stdlib.mdの
-/// 「`Std.Signal`」)。`eml run`の逐次の方針でworkerを1つに固め、`yield_now`で待ち手に順を渡すので、待ち手が
+/// 「`std.Signal`」)。`eml run`の逐次の方針でworkerを1つに固め、`yield_now`で待ち手に順を渡すので、待ち手が
 /// 待ちに入ってから`ready`を書く。逐次の方針は自分からは切り替えないので、この順は崩れない。
 #[cfg(unix)]
 #[test]
@@ -2780,7 +2780,7 @@ mod build {
         assert_eq!(output.status.code(), Some(2));
         assert_eq!(
             stderr(&output),
-            "error: `Std.Gui` needs the gui profile (eml build --profile gui)\n"
+            "error: `std.Gui` needs the gui profile (eml build --profile gui)\n"
         );
         let _ = fs::remove_dir_all(dir);
     }

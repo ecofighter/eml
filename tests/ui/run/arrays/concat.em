@@ -1,4 +1,4 @@
--- `Array.concat`は要素の配列を順につなぐ。同じ配列が2度現れれば2度写し、空の配列は何も足さない。入力は使い続けられ、結果は新しい配列である (docs/spec/stdlib.mdの「`Std.Array`」)。
+-- `Array.concat`は要素の配列を順につなぐ。同じ配列が2度現れれば2度写し、空の配列は何も足さない。入力は使い続けられ、結果は新しい配列である (docs/spec/stdlib.mdの「`std.Array`」)。
 import Array
 
 main : Unit -> <IO, Panic> Unit

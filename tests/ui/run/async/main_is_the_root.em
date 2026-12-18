@@ -1,5 +1,5 @@
 -- rowに`Async`を持つ`main`は、runの根のタスクである。runは、始めたタスクが待たれていない子も含めてすべて終わってから
--- 終わる (docs/spec/stdlib.md の「`Std.Async`」)。
+-- 終わる (docs/spec/stdlib.md の「`std.Async`」)。
 import Async (Async)
 import Async
 

@@ -73,7 +73,7 @@
 
 - 構造体の型の `con` は `struct(S)` の変数を束縛する。引数は形のフィールドの Repr と比べる正確な位置で、配置の宣言した Repr とは比べない
 - 構造体の値を分けるのは、いつも `unpack` である。束縛するフィールドの Repr と印は、形のものになる。構造体の変数はタグの `switch` の scrutinee にならない
-- `with_args` の extern (`Std.FileIn`、`Std.Stdin`、`Std.Proc` のそれぞれ5つの読み、`Std.MutArray.read`、`length`、`Std.MutUnboxedArray.length` と2つの `read`、`Std.Async.task_cell`、`op_ready`、`job_cell`、`Std.Net.op_listener`、`op_stream`、`op_outcome`、`op_done`、`local_port`、`peer_addr`、`Std.Tls.pull_tls`、`read_plain`、`status`、`error_message`、`line_ready`、`take_line`) が作る組も、条件を満たせば構造体になる (下の「組を返す extern」)
+- `with_args` の extern (`std.FileIn`、`std.Stdin`、`std.Proc` のそれぞれ5つの読み、`std.MutArray.read`、`length`、`std.MutUnboxedArray.length` と2つの `read`、`std.Async.task_cell`、`op_ready`、`job_cell`、`std.Net.op_listener`、`op_stream`、`op_outcome`、`op_done`、`local_port`、`peer_addr`、`std.Tls.pull_tls`、`read_plain`、`status`、`error_message`、`line_ready`、`take_line`) が作る組も、条件を満たせば構造体になる (下の「組を返す extern」)
 - エントリの関数`entry$<名前>`の`ret`は値1つにする。エントリの値の型が構造体なら`ret`を`obj`にし、boxの挿入が箱に入れる。実行系のエントリは値を1つだけ返すためである ([スケジューラ](scheduler.md)の「誤り、止めること、終わり」)
 - 型から決める構造体 (`StructTypes`) と、型を持たない組 (`with_args` の組と、`optimize` の状態を渡す形の複製が返す組) は、同じ語の数と `unit` の条件 (`MAX_STRUCT_WORDS`) で決める。型を持たない組の形は `tuple_struct` が作る
 
@@ -168,95 +168,95 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
 
 #### 表の印の列
 
-- extern の行 (`eml_extern::FunctionRow`) は、`params` と `ret` と並べて `param_marks: &'static [Mark]` と `ret_mark: Mark` を持つ。印は LIR の印と同じ3値 (`unr`、`lin`、`poly`) で、`Mark` は `eml_extern` が持ち `eml_lir` が再公開する。extern の関数の引数に現れる型変数はスキームで `Unr` に固定される ([宣言](declarations.md) の「`extern`」) ので、型変数の位置 (`Std.Array.get` の要素) と、Kind が要素に従う `Array a` は `unr` である。固定しない位置 (コールバックの最後の結果、結果だけの型変数、預かる引数の型変数) は `poly` で、verifier はどの印の値も通す。`exit` の結果の印は、行の `ret_mark` でなく、translate が具体化した結果の型から決める ([LIR](lir.md) の「戻らない extern」)。`Std.Async.OpId` は Kind が `Lin` でも Repr が `int` の即値なので、その位置の印は `unr` である (上の「translate が決める印」)
+- extern の行 (`eml_extern::FunctionRow`) は、`params` と `ret` と並べて `param_marks: &'static [Mark]` と `ret_mark: Mark` を持つ。印は LIR の印と同じ3値 (`unr`、`lin`、`poly`) で、`Mark` は `eml_extern` が持ち `eml_lir` が再公開する。extern の関数の引数に現れる型変数はスキームで `Unr` に固定される ([宣言](declarations.md) の「`extern`」) ので、型変数の位置 (`std.Array.get` の要素) と、Kind が要素に従う `Array a` は `unr` である。固定しない位置 (コールバックの最後の結果、結果だけの型変数、預かる引数の型変数) は `poly` で、verifier はどの印の値も通す。`exit` の結果の印は、行の `ret_mark` でなく、translate が具体化した結果の型から決める ([LIR](lir.md) の「戻らない extern」)。`std.Async.OpId` は Kind が `Lin` でも Repr が `int` の即値なので、その位置の印は `unr` である (上の「translate が決める印」)
 
   | 行 | 引数 | 結果 |
   |---|---|---|
-  | `Std.FileIn.open` | `Unr` | `Lin` (`FileIn`) |
-  | `Std.FileIn.read_all` | `Lin` | `Unr` (`String`) |
-  | `Std.FileIn.read_line_raw` | `Lin` | `Unr` (`String`) |
-  | `Std.FileIn.read_all_bytes`、`read_line_bytes_raw` | `Lin` | `Unr` (`Bytes`) |
-  | `Std.FileIn.read_chunk` | `Unr`、`Lin` | `Unr` (`Bytes`) |
-  | `Std.FileIn.close` | `Lin` | `Unr` |
-  | `Std.FileOut.create`、`append` | `Unr` | `Lin` (`FileOut`) |
-  | `Std.FileOut.write`、`write_bytes`、`write_line` | `Unr`、`Lin` | `Lin` (同じハンドル) |
-  | `Std.FileOut.flush` | `Lin` | `Lin` |
-  | `Std.FileOut.close_raw` | `Lin` | `Unr` |
-  | `Std.Stdin.open` | `Unr` | `Lin` (`Stdin`) |
-  | `Std.Stdin.read_all`、`read_line_raw` | `Lin` | `Unr` (`String`) |
-  | `Std.Stdin.read_all_bytes`、`read_line_bytes_raw` | `Lin` | `Unr` (`Bytes`) |
-  | `Std.Stdin.read_chunk` | `Unr`、`Lin` | `Unr` (`Bytes`) |
-  | `Std.Stdin.close` | `Lin` | `Unr` |
-  | `Std.Stdout.open`、`Std.Stderr.open` | `Unr` | `Lin` (`Stdout`、`Stderr`) |
-  | `Std.Stdout` と `Std.Stderr` の `write`、`write_bytes`、`write_line` | `Unr`、`Lin` | `Lin` (同じハンドル) |
-  | `Std.Stdout.flush` | `Lin` | `Lin` |
-  | `Std.Stdout.close`、`Std.Stderr.close` | `Lin` | `Unr` |
-  | `Std.Proc.spawn_raw` | `Unr` (7つ) | `Lin` (`Child`) |
-  | `Std.Proc.write`、`write_bytes`、`write_line` | `Unr`、`Lin` | `Lin` (同じハンドル) |
-  | `Std.Proc.close_stdin` | `Lin` | `Lin` |
-  | `Std.Proc.read_all`、`read_line_raw` | `Lin` | `Unr` (`String`) |
-  | `Std.Proc.read_all_bytes`、`read_line_bytes_raw` | `Lin` | `Unr` (`Bytes`) |
-  | `Std.Proc.read_chunk` | `Unr`、`Lin` | `Unr` (`Bytes`) |
-  | `Std.Proc.wait` | `Lin` | `Unr` |
-  | `Std.Array.thaw` | `Unr` | `Lin` (`MutArray a`) |
-  | `Std.MutArray.make` | `Unr`、`Unr` | `Lin` |
-  | `Std.MutArray.empty` | `Unr` | `Lin` |
-  | `Std.MutArray.length` | `Lin` | `Unr` (`Int`) |
-  | `Std.MutArray.read` | `Lin`、`Unr` | `Unr` (要素) |
-  | `Std.MutArray.write` | `Lin`、`Unr`、`Unr` | `Lin` |
-  | `Std.MutArray.freeze` | `Lin` | `Unr` (`Array a`) |
-  | `Std.UnboxedArray.thaw` | `Unr` | `Lin` (`MutUnboxedArray a`) |
-  | `Std.MutUnboxedArray.MutUnboxed Float.make`、`MutUnboxed Int.make` | `Unr`、`Unr` | `Lin` |
-  | `Std.MutUnboxedArray.empty` | `Unr` | `Lin` |
-  | `Std.MutUnboxedArray.length` | `Lin` | `Unr` (`Int`) |
-  | `Std.MutUnboxedArray.MutUnboxed Float.read`、`MutUnboxed Int.read` | `Lin`、`Unr` | `Unr` (要素) |
-  | `Std.MutUnboxedArray.MutUnboxed Float.write`、`MutUnboxed Int.write` | `Lin`、`Unr`、`Unr` | `Lin` |
-  | `Std.MutUnboxedArray.MutUnboxed Float.fill`、`MutUnboxed Int.fill` | `Lin`、`Unr` | `Lin` |
-  | `Std.MutUnboxedArray.freeze` | `Lin` | `Unr` (`UnboxedArray a`) |
-  | `Std.Par.par` | `poly`、`poly` | `poly` |
-  | `Std.Async.start_raw`、`root_start` | `poly` | `Lin` (`Task a`) |
-  | `Std.Async.park`、`park_time`、`park_drain`、`park_send`、`park_recv`、`park_signal` | `Unr`、`Lin` | `Unr` |
-  | `Std.Async.ready` | `Lin` | `Unr` |
-  | `Std.Async.finish_ok` | `poly` | `Unr` |
-  | `Std.Async.task_cell` | `Lin` | `Unr` (`Cell`) |
-  | `Std.Async.take_result`、`root_result` | `Lin` | `poly` |
-  | `Std.Async.detach`、`cancel_raw` | `Lin` | `Unr` |
-  | `Std.Async.start_in_raw` | `Unr`、`poly` | `Lin` (`Task a`) |
-  | `Std.Async.fork_job` | `poly` | `Unr` |
-  | `Std.Async.take_job` | `Unr` | `poly` |
-  | `Std.Async.park_io` | `Unr`、`Lin` | `Unr` |
-  | `Std.Async.park_io_until` | `Unr`、`Unr`、`Lin` | `Unr` |
-  | `Std.Chan.push_raw` | `poly`、`Unr` | `Unr` |
-  | `Std.Chan.pop_raw` | `Unr` | `poly` |
-  | `Std.Net.submit_accept`、`submit_read_line`、`submit_shutdown_write` | `Lin` | `Unr` (`OpId`) |
-  | `Std.Net.submit_read`、`submit_write`、`submit_set_nodelay` | `Unr`、`Lin` | `Unr` (`OpId`) |
-  | `Std.Net.op_listener`、`take_listener` | `Unr` | `Lin` (`TcpListener`) |
-  | `Std.Net.op_stream`、`take_stream` | `Unr` | `Lin` (`TcpStream`) |
-  | `Std.Net.local_port` | `Lin` | `Unr` (`Int`) |
-  | `Std.Net.peer_addr` | `Lin` | `Unr` (`String`) |
-  | `Std.Tls.submit_push` | `Unr`、`Lin` | `Unr` (`OpId`) |
-  | `Std.Tls.take_conn` | `Unr`、`Unr` | `Lin` (`Conn`) |
-  | `Std.Tls.push_tls`、`write_plain` | `Unr`、`Lin` | `Lin` (同じ `Conn`) |
-  | `Std.Tls.push_eof`、`send_close_notify` | `Lin` | `Lin` (同じ `Conn`) |
-  | `Std.Tls.pull_tls` | `Lin` | `Unr` (`Bytes`) |
-  | `Std.Tls.read_plain` | `Unr`、`Lin` | `Unr` (`Bytes`) |
-  | `Std.Tls.status`、`line_ready` | `Lin` | `Unr` (`Int`) |
-  | `Std.Tls.error_message`、`take_line` | `Lin` | `Unr` (`String`) |
-  | `Std.Gui.open_ui_raw` | `Unr` | `Lin` (`Ui`) |
-  | `Std.Gui.close_ui` | `Lin` | `Unr` |
-  | `Std.Gui.open_windows_raw`、`poll_raw`、`event_int_raw` | `Lin` | `Unr` (`Int`) |
-  | `Std.Gui.event_text_raw` | `Lin` | `Unr` (`String`) |
-  | `Std.Gui.begin_window_raw` | `Unr`、`Lin` | `Unr` (`Int`) |
-  | `Std.Gui.begin_grid_raw` | `Unr`、`Unr`、`Lin` | `Unr` (`Int`) |
-  | `Std.Gui.create_raw` | `Unr`、`Unr`、`Unr`、`Lin` | `Unr` (`Int`) |
-  | `Std.Gui.end_raw`、`flush_raw` | `Lin` | `Lin` (同じ`Ui`) |
-  | `Std.Gui.next_cell_raw` | `Unr`、`Unr`、`Unr`、`Unr`、`Lin` | `Lin` (同じ`Ui`) |
-  | `Std.Gui.add_item_raw`、`set_text_raw` | `Unr`、`Unr`、`Lin` | `Lin` (同じ`Ui`) |
-  | `Std.Gui.set_int_raw` | `Unr`、`Unr`、`Unr`、`Lin` | `Lin` (同じ`Ui`) |
-  | `Std.Gui.close_window_raw` | `Unr`、`Lin` | `Lin` (同じ`Ui`) |
+  | `std.FileIn.open` | `Unr` | `Lin` (`FileIn`) |
+  | `std.FileIn.read_all` | `Lin` | `Unr` (`String`) |
+  | `std.FileIn.read_line_raw` | `Lin` | `Unr` (`String`) |
+  | `std.FileIn.read_all_bytes`、`read_line_bytes_raw` | `Lin` | `Unr` (`Bytes`) |
+  | `std.FileIn.read_chunk` | `Unr`、`Lin` | `Unr` (`Bytes`) |
+  | `std.FileIn.close` | `Lin` | `Unr` |
+  | `std.FileOut.create`、`append` | `Unr` | `Lin` (`FileOut`) |
+  | `std.FileOut.write`、`write_bytes`、`write_line` | `Unr`、`Lin` | `Lin` (同じハンドル) |
+  | `std.FileOut.flush` | `Lin` | `Lin` |
+  | `std.FileOut.close_raw` | `Lin` | `Unr` |
+  | `std.Stdin.open` | `Unr` | `Lin` (`Stdin`) |
+  | `std.Stdin.read_all`、`read_line_raw` | `Lin` | `Unr` (`String`) |
+  | `std.Stdin.read_all_bytes`、`read_line_bytes_raw` | `Lin` | `Unr` (`Bytes`) |
+  | `std.Stdin.read_chunk` | `Unr`、`Lin` | `Unr` (`Bytes`) |
+  | `std.Stdin.close` | `Lin` | `Unr` |
+  | `std.Stdout.open`、`std.Stderr.open` | `Unr` | `Lin` (`Stdout`、`Stderr`) |
+  | `std.Stdout` と `std.Stderr` の `write`、`write_bytes`、`write_line` | `Unr`、`Lin` | `Lin` (同じハンドル) |
+  | `std.Stdout.flush` | `Lin` | `Lin` |
+  | `std.Stdout.close`、`std.Stderr.close` | `Lin` | `Unr` |
+  | `std.Proc.spawn_raw` | `Unr` (7つ) | `Lin` (`Child`) |
+  | `std.Proc.write`、`write_bytes`、`write_line` | `Unr`、`Lin` | `Lin` (同じハンドル) |
+  | `std.Proc.close_stdin` | `Lin` | `Lin` |
+  | `std.Proc.read_all`、`read_line_raw` | `Lin` | `Unr` (`String`) |
+  | `std.Proc.read_all_bytes`、`read_line_bytes_raw` | `Lin` | `Unr` (`Bytes`) |
+  | `std.Proc.read_chunk` | `Unr`、`Lin` | `Unr` (`Bytes`) |
+  | `std.Proc.wait` | `Lin` | `Unr` |
+  | `std.Array.thaw` | `Unr` | `Lin` (`MutArray a`) |
+  | `std.MutArray.make` | `Unr`、`Unr` | `Lin` |
+  | `std.MutArray.empty` | `Unr` | `Lin` |
+  | `std.MutArray.length` | `Lin` | `Unr` (`Int`) |
+  | `std.MutArray.read` | `Lin`、`Unr` | `Unr` (要素) |
+  | `std.MutArray.write` | `Lin`、`Unr`、`Unr` | `Lin` |
+  | `std.MutArray.freeze` | `Lin` | `Unr` (`Array a`) |
+  | `std.UnboxedArray.thaw` | `Unr` | `Lin` (`MutUnboxedArray a`) |
+  | `std.MutUnboxedArray.MutUnboxed Float.make`、`MutUnboxed Int.make` | `Unr`、`Unr` | `Lin` |
+  | `std.MutUnboxedArray.empty` | `Unr` | `Lin` |
+  | `std.MutUnboxedArray.length` | `Lin` | `Unr` (`Int`) |
+  | `std.MutUnboxedArray.MutUnboxed Float.read`、`MutUnboxed Int.read` | `Lin`、`Unr` | `Unr` (要素) |
+  | `std.MutUnboxedArray.MutUnboxed Float.write`、`MutUnboxed Int.write` | `Lin`、`Unr`、`Unr` | `Lin` |
+  | `std.MutUnboxedArray.MutUnboxed Float.fill`、`MutUnboxed Int.fill` | `Lin`、`Unr` | `Lin` |
+  | `std.MutUnboxedArray.freeze` | `Lin` | `Unr` (`UnboxedArray a`) |
+  | `std.Par.par` | `poly`、`poly` | `poly` |
+  | `std.Async.start_raw`、`root_start` | `poly` | `Lin` (`Task a`) |
+  | `std.Async.park`、`park_time`、`park_drain`、`park_send`、`park_recv`、`park_signal` | `Unr`、`Lin` | `Unr` |
+  | `std.Async.ready` | `Lin` | `Unr` |
+  | `std.Async.finish_ok` | `poly` | `Unr` |
+  | `std.Async.task_cell` | `Lin` | `Unr` (`Cell`) |
+  | `std.Async.take_result`、`root_result` | `Lin` | `poly` |
+  | `std.Async.detach`、`cancel_raw` | `Lin` | `Unr` |
+  | `std.Async.start_in_raw` | `Unr`、`poly` | `Lin` (`Task a`) |
+  | `std.Async.fork_job` | `poly` | `Unr` |
+  | `std.Async.take_job` | `Unr` | `poly` |
+  | `std.Async.park_io` | `Unr`、`Lin` | `Unr` |
+  | `std.Async.park_io_until` | `Unr`、`Unr`、`Lin` | `Unr` |
+  | `std.Chan.push_raw` | `poly`、`Unr` | `Unr` |
+  | `std.Chan.pop_raw` | `Unr` | `poly` |
+  | `std.Net.submit_accept`、`submit_read_line`、`submit_shutdown_write` | `Lin` | `Unr` (`OpId`) |
+  | `std.Net.submit_read`、`submit_write`、`submit_set_nodelay` | `Unr`、`Lin` | `Unr` (`OpId`) |
+  | `std.Net.op_listener`、`take_listener` | `Unr` | `Lin` (`TcpListener`) |
+  | `std.Net.op_stream`、`take_stream` | `Unr` | `Lin` (`TcpStream`) |
+  | `std.Net.local_port` | `Lin` | `Unr` (`Int`) |
+  | `std.Net.peer_addr` | `Lin` | `Unr` (`String`) |
+  | `std.Tls.submit_push` | `Unr`、`Lin` | `Unr` (`OpId`) |
+  | `std.Tls.take_conn` | `Unr`、`Unr` | `Lin` (`Conn`) |
+  | `std.Tls.push_tls`、`write_plain` | `Unr`、`Lin` | `Lin` (同じ `Conn`) |
+  | `std.Tls.push_eof`、`send_close_notify` | `Lin` | `Lin` (同じ `Conn`) |
+  | `std.Tls.pull_tls` | `Lin` | `Unr` (`Bytes`) |
+  | `std.Tls.read_plain` | `Unr`、`Lin` | `Unr` (`Bytes`) |
+  | `std.Tls.status`、`line_ready` | `Lin` | `Unr` (`Int`) |
+  | `std.Tls.error_message`、`take_line` | `Lin` | `Unr` (`String`) |
+  | `std.Gui.open_ui_raw` | `Unr` | `Lin` (`Ui`) |
+  | `std.Gui.close_ui` | `Lin` | `Unr` |
+  | `std.Gui.open_windows_raw`、`poll_raw`、`event_int_raw` | `Lin` | `Unr` (`Int`) |
+  | `std.Gui.event_text_raw` | `Lin` | `Unr` (`String`) |
+  | `std.Gui.begin_window_raw` | `Unr`、`Lin` | `Unr` (`Int`) |
+  | `std.Gui.begin_grid_raw` | `Unr`、`Unr`、`Lin` | `Unr` (`Int`) |
+  | `std.Gui.create_raw` | `Unr`、`Unr`、`Unr`、`Lin` | `Unr` (`Int`) |
+  | `std.Gui.end_raw`、`flush_raw` | `Lin` | `Lin` (同じ`Ui`) |
+  | `std.Gui.next_cell_raw` | `Unr`、`Unr`、`Unr`、`Unr`、`Lin` | `Lin` (同じ`Ui`) |
+  | `std.Gui.add_item_raw`、`set_text_raw` | `Unr`、`Unr`、`Lin` | `Lin` (同じ`Ui`) |
+  | `std.Gui.set_int_raw` | `Unr`、`Unr`、`Unr`、`Lin` | `Lin` (同じ`Ui`) |
+  | `std.Gui.close_window_raw` | `Unr`、`Lin` | `Lin` (同じ`Ui`) |
   | ほかのすべての行 | すべて `Unr` | `Unr` |
 
-  `with_args` の行 (`Std.FileIn`、`Std.Stdin`、`Std.Proc` のそれぞれ5つの読み、`Std.MutArray.length`、`read`、`Std.MutUnboxedArray.length` と2つの `read`、`Std.Async.task_cell`、`op_ready`、`job_cell`、`Std.Net.op_listener`、`op_stream`、`op_outcome`、`op_done`、`local_port`、`peer_addr`、`Std.Tls.pull_tls`、`read_plain`、`status`、`error_message`、`line_ready`、`take_line`) の結果の列は、組の最初の要素の Kind である (下の「組を返す extern」)。`std/` のシグネチャとの結び付けは、Repr と同じテスト (`crates/eml_core_ir/tests/externs.rs`) で、`TypeStore::linearity_or_poly` を使って確かめる。型変数に依存する宣言の型 (`Array a`、`a`) は `Poly` と読めるが、固定される位置の行は `unr` で、固定しない位置の行は `poly` なので、`Poly` はどちらの行とも合うものとして比べる。`MutArray a` は型変数によらず `Lin` と読める。戻らない extern の結果は、テストも行と比べない ([LIR](lir.md) の「戻らない extern」)
+  `with_args` の行 (`std.FileIn`、`std.Stdin`、`std.Proc` のそれぞれ5つの読み、`std.MutArray.length`、`read`、`std.MutUnboxedArray.length` と2つの `read`、`std.Async.task_cell`、`op_ready`、`job_cell`、`std.Net.op_listener`、`op_stream`、`op_outcome`、`op_done`、`local_port`、`peer_addr`、`std.Tls.pull_tls`、`read_plain`、`status`、`error_message`、`line_ready`、`take_line`) の結果の列は、組の最初の要素の Kind である (下の「組を返す extern」)。`std/` のシグネチャとの結び付けは、Repr と同じテスト (`crates/eml_core_ir/tests/externs.rs`) で、`TypeStore::linearity_or_poly` を使って確かめる。型変数に依存する宣言の型 (`Array a`、`a`) は `Poly` と読めるが、固定される位置の行は `unr` で、固定しない位置の行は `poly` なので、`Poly` はどちらの行とも合うものとして比べる。`MutArray a` は型変数によらず `Lin` と読める。戻らない extern の結果は、テストも行と比べない ([LIR](lir.md) の「戻らない extern」)
 - 基本操作の表の印の列は [LIR](lir.md) の「基本操作」にある。EP が自分の変数に付ける印と同じなので、`prim` の V2 が EP 自身を確かめる
 - 操作の表 (`OperationInfo`) は、Repr の `params` と `ret` と並べて、引数と戻り値の印の列 (`param_marks`、`ret_mark`) を持つ。操作の宣言の型を、相対的な型も読める読み方で読み、`Rigid` と `Var` に依存する値を `poly` にする。呼ぶ側から節へ渡る位置の矢印は宣言で `Unr` に固定されている ([エフェクトと handler](effects.md) の「handler の意味」) ので `unr` になる。V2 は `clause` の呼び出しと、`clause` の印の付いた関数の引数と戻り値を、この列と比べる。テキストの形では、効果の宣言が列を書く ([テスト戦略](../implementation/testing.md) の「LIR のテキストの形」)
 
@@ -266,28 +266,28 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
 - translate の型の Repr と配置の Repr は、同じ関数 (`data_repr`) で決める。構造体にする型も配置を持ち、配置の Repr は `obj` である。構造体の箱は、この配置の `con` と同じ形の物体である ([LIR](lir.md) の「構造体の形」)
 - 配置を持つのは、translate が出す IR が指すデータ型 (Prelude の `Bool` を含む) と、組の大きさごとの配置である。extern の型と `Unit` は持たない。名前は関数と同じく、エントリ以外のモジュールの型を修飾する (`core.Prelude.Bool`)。組の配置は宣言がないので大きさだけで決まり、名前は `(,)`、`(,,)` のように、大きさより1少ないカンマを括弧で囲む。組のコンストラクタは1つで、名前は配置と同じで、フィールドはどれも `tobj` である
 - translateは、命令を出すそれぞれの所で、コンストラクタか型から配置を決める。値の型からは決めない。配置は最初に使った順に表に入れる。translateの後のパス (EPとLIRのパス) は表を変えないので、使われなくなった配置が残ることがある。番号は1回の変換の中だけで意味を持つ。実行系は実行時に配置の番号を使わないので、コードの追記も配置の番号を引き直さない ([LIR](lir.md)の「追記」)
-- extern が作るデータは、比べる extern と `Std.Env.has`、`core.Prelude.shows_minus`、`Std.Float.can_parse` の `Bool`、`compare` の extern の `Ordering` である。`Bool` は機械の定数 `FALSE` と `TRUE` で、`Ordering` は `LT`、`EQ`、`GT` で作る。そのタグが `core.Prelude.Bool` と `core.Prelude.Ordering` の宣言の順と合うことを、テストが確かめる。そのため、extern の行は配置を持たない。組は extern が作らず、`with_args` の行の組は translate が作る (下の「組を返す extern」)。名前的なデータ (`List`、`Option`、`Result`) は extern が作らず、標準ライブラリの eml が包む ([標準ライブラリ](stdlib.md) の「extern の境界」)
+- extern が作るデータは、比べる extern と `std.Env.has`、`core.Prelude.shows_minus`、`std.Float.can_parse` の `Bool`、`compare` の extern の `Ordering` である。`Bool` は機械の定数 `FALSE` と `TRUE` で、`Ordering` は `LT`、`EQ`、`GT` で作る。そのタグが `core.Prelude.Bool` と `core.Prelude.Ordering` の宣言の順と合うことを、テストが確かめる。そのため、extern の行は配置を持たない。組は extern が作らず、`with_args` の行の組は translate が作る (下の「組を返す extern」)。名前的なデータ (`List`、`Option`、`Result`) は extern が作らず、標準ライブラリの eml が包む ([標準ライブラリ](stdlib.md) の「extern の境界」)
 - 名前付きのレコードは、ほかの `data` と同じく、型ごとの配置に入る。名前付きのフィールドを持つコンストラクタも、フィールドの名前は持たず、宣言の順のフィールドの Repr の列を持つ
 - C の関数の表 (`Program.c_functions`) とハンドルの型の表 (`Program.c_handles`) には、プログラムが使う C の関数と、それが受けるか返すハンドルの型だけが入る。どちらも、translate が最初に使った順に並ぶ。使わない `extern "C"` の宣言は表に入らないので、つながない ([ネイティブの実行系](native.md) の「ライブラリと記号」)。行は、型検査が確かめた宣言の形と属性から作る。名前は、宣言したモジュールの名前で修飾した正式な名前 (`Main.cos`、`Main.Solver`) で、エントリのモジュールでも修飾する。REPL のセッションの宣言だけは、ほかの item と同じく中段の名前 (`f`、`f#2`) にする (下の「REPL の入力」)。C の関数は自分を宣言したモジュールの `link` の並びを、ハンドルの型は型を宣言したモジュールの `link` の並びを写して持つ
 
 ### 組を返す extern
 
-- `Std.MutArray.length` と `read` は、宣言の型では結果と配列の組を返す (`MutArray a -> Int -> <Panic> (a, MutArray a)`)。extern は借りない引数を消費するので、組を作る extern にすると、読むたびに組を確保する。そこで行は配列を借り (`FunctionRow::borrowed`)、要素だけを返し、`with_args: [0]` を持つ ([LIR](lir.md) の「extern の借用」)
-- `Std.FileIn`、`Std.Stdin`、`Std.Proc` の読み (`read_all`、`read_line_raw`、`read_all_bytes`、`read_line_bytes_raw`、`read_chunk`) も同じ形である。宣言の型は読んだ結果とハンドル (`FileIn`、`Stdin`、`Child`) の組を返し (`FileIn -> <IO> (String, FileIn)`)、行はハンドルを借りて結果だけを返す。`with_args` はハンドルの位置で、`read_chunk : Bytes -> FileIn -> <IO> (Bytes, FileIn)` (`Stdin` と `Child` も同じ形) だけは `[1]`、ほかは `[0]` である
-- `Std.Async.task_cell : Task a -> (Cell, Task a)` も同じ形で、ハンドルを借りてセル (`int`) だけを返し、`with_args: [0]` を持つ。ハンドルは `Lin` なので行の引数の印は `lin` で、この引数は借りたうえで預かる引数でもある ([宣言](declarations.md) の「`extern`」)
-- `Std.Async.job_cell : Job a -> (Cell, Job a)` も同じ形で、token を借りてセル (`int`) だけを返し、`with_args: [0]` を持ち、引数を預からない。`Job a` は即値なので RC を持たない ([標準ライブラリ](stdlib.md) の「`Std.Async`」)
-- `Std.Async.op_ready : OpId -> Int -> <IO> (Int, OpId)` も token を借りて結果の番号 (`int`) だけを返し、`with_args: [0]` を持ち、引数を預からない ([標準ライブラリ](stdlib.md) の「`Std.Async`」)
-- `Std.Net` の `op_listener`、`op_stream`、`op_outcome`、`op_done` も token を借りてリスナー、ストリーム、結果の番号 (`int`)、終わったか (`Bool`) だけを返し、`local_port : TcpListener -> (Int, TcpListener)` と `peer_addr : TcpStream -> (String, TcpStream)` はハンドルを借りてポートと番地だけを返す。どれも `with_args: [0]` を持ち、引数を預からない。`local_port` と `peer_addr` の行は `Std.MutArray.length` と同じく `Pure` である ([標準ライブラリ](stdlib.md) の「`Std.Net`」)
-- `Std.Tls` の `pull_tls`、`status`、`error_message`、`line_ready`、`take_line` は `Conn` を借りて結果 (`Bytes`、`int`、`String`) だけを返し、`with_args: [0]` を持つ。`read_plain : Bytes -> Conn -> <IO> (Bytes, Conn)` は `Std.FileIn.read_chunk` と同じ形で、`with_args: [1]` を持つ。どれも引数を預からない ([標準ライブラリ](stdlib.md) の「`Std.Tls`」)。`push_tls` と `write_plain` は、下の書き込みと同じ形である
-- `Std.FileOut`、`Std.Stdout`、`Std.Stderr` の書き込み (`write`、`write_bytes`、`write_line`) は、書くデータを借り、ハンドルを消費して同じハンドルを返す。結果がハンドルそのものなので、組を返さず、`with_args` を持たない
+- `std.MutArray.length` と `read` は、宣言の型では結果と配列の組を返す (`MutArray a -> Int -> <Panic> (a, MutArray a)`)。extern は借りない引数を消費するので、組を作る extern にすると、読むたびに組を確保する。そこで行は配列を借り (`FunctionRow::borrowed`)、要素だけを返し、`with_args: [0]` を持つ ([LIR](lir.md) の「extern の借用」)
+- `std.FileIn`、`std.Stdin`、`std.Proc` の読み (`read_all`、`read_line_raw`、`read_all_bytes`、`read_line_bytes_raw`、`read_chunk`) も同じ形である。宣言の型は読んだ結果とハンドル (`FileIn`、`Stdin`、`Child`) の組を返し (`FileIn -> <IO> (String, FileIn)`)、行はハンドルを借りて結果だけを返す。`with_args` はハンドルの位置で、`read_chunk : Bytes -> FileIn -> <IO> (Bytes, FileIn)` (`Stdin` と `Child` も同じ形) だけは `[1]`、ほかは `[0]` である
+- `std.Async.task_cell : Task a -> (Cell, Task a)` も同じ形で、ハンドルを借りてセル (`int`) だけを返し、`with_args: [0]` を持つ。ハンドルは `Lin` なので行の引数の印は `lin` で、この引数は借りたうえで預かる引数でもある ([宣言](declarations.md) の「`extern`」)
+- `std.Async.job_cell : Job a -> (Cell, Job a)` も同じ形で、token を借りてセル (`int`) だけを返し、`with_args: [0]` を持ち、引数を預からない。`Job a` は即値なので RC を持たない ([標準ライブラリ](stdlib.md) の「`std.Async`」)
+- `std.Async.op_ready : OpId -> Int -> <IO> (Int, OpId)` も token を借りて結果の番号 (`int`) だけを返し、`with_args: [0]` を持ち、引数を預からない ([標準ライブラリ](stdlib.md) の「`std.Async`」)
+- `std.Net` の `op_listener`、`op_stream`、`op_outcome`、`op_done` も token を借りてリスナー、ストリーム、結果の番号 (`int`)、終わったか (`Bool`) だけを返し、`local_port : TcpListener -> (Int, TcpListener)` と `peer_addr : TcpStream -> (String, TcpStream)` はハンドルを借りてポートと番地だけを返す。どれも `with_args: [0]` を持ち、引数を預からない。`local_port` と `peer_addr` の行は `std.MutArray.length` と同じく `Pure` である ([標準ライブラリ](stdlib.md) の「`std.Net`」)
+- `std.Tls` の `pull_tls`、`status`、`error_message`、`line_ready`、`take_line` は `Conn` を借りて結果 (`Bytes`、`int`、`String`) だけを返し、`with_args: [0]` を持つ。`read_plain : Bytes -> Conn -> <IO> (Bytes, Conn)` は `std.FileIn.read_chunk` と同じ形で、`with_args: [1]` を持つ。どれも引数を預からない ([標準ライブラリ](stdlib.md) の「`std.Tls`」)。`push_tls` と `write_plain` は、下の書き込みと同じ形である
+- `std.FileOut`、`std.Stdout`、`std.Stderr` の書き込み (`write`、`write_bytes`、`write_line`) は、書くデータを借り、ハンドルを消費して同じハンドルを返す。結果がハンドルそのものなので、組を返さず、`with_args` を持たない
 - 利用者の C の行は、`lin` の引数 (`MutUnboxedArray` とハンドル) をすべて借り、その位置を引数の順に `with_args` に持つ ([LIR](lir.md) の「extern の行」)。`lin` の引数があれば、宣言の型は `(R, lin の引数の型を引数の順に)` の組を返し、`R` が `Unit` でも組の先頭に置く。`lin` の引数がなければ `R` を返し、`with_args` は空である。C は借りた配列に書き込むので、呼んだ後の `con` が組に入れる配列は、C が書いた中身を持つ
-- translate は、`with_args` を持つ行の引数のそろった呼び出しを、行の結果を束縛する `extern` 命令と、その結果の後ろに `with_args` の引数を順に並べて組にする `con` にする。`with_args` が `[k]` の std の行では、`let t.1: int = extern Std.MutArray.read(m.0, 0)` と `let d.2: (,){int, obj lin} lin = con (,) #0(t.1, m.0)` の形である。組が構造体にならない型なら、`d.2` は `obj` である。extern は m.0 を借りるだけなので、m.0 を消費するのは `con` だけである。C の行の組は、`lin` の引数の数より1つ大きい。配列とハンドルを借りる `fill : MutUnboxedArray Float -> Solver -> Int -> <IO> (Unit, MutUnboxedArray Float, Solver)` は、`let t.3: unit = extern Main.fill(t.2, t.1, 1)` と `let d.4: (,,){unit, obj lin, obj lin} lin = con (,,) #0(t.3, t.2, t.1)` になる。`$externN` も同じ形の本体を持つ。どちらも同じ関数 (`ProgramBuilder::extern_call`) が作る
-- `blocking` の C の行の飽和した呼び出しは、受け付け、`Std.Async.io_wait`、組の `unpack`、取り出しの4つの文に下ろす ([ネイティブの実行系](native.md) の「`blocking` の呼び出し」)。`count : String -> Int -> <IO, Async> Int` の `count s 3` は、`let op.2: int = extern submit Main.count(s.0, 3)`、`let r.3: (,){enum, int} lin = call Std.Async.io_wait(op.2)`、`unpack r.3 (,) #0(w.4: enum, op.5: int)`、`let t.6: int = extern take Main.count(op.5, w.4, s.0)` になる。`submit` と `take` は名前の前の修飾のない語で、std の extern の名前と取り違えない。Core IR と LIR のテキストは同じ形で書いて読む。受け付けは C の引数をすべて借り、取り出しは記録の番号と `Wake` に続けて物体の引数を借りる。取り出しの行の `with_args` は C の行の `lin` の引数の位置なので、`lin` の引数があれば、取り出しの後に上と同じ `con` で組を作り、組の配列は C が書いた中身を持つ。`io_wait` の結果 `(Wake, OpId)` は構造体で、translate は型を持たない組の形 `[(enum, unr), (int, unr)]` で同じ構造体を作る。`io_wait` は `RuntimeEntry::IoWait` なので、translate は名前で引く。`blocking` の行の `$externN` は、受け付けと取り出しの間で止まるので yield する
+- translate は、`with_args` を持つ行の引数のそろった呼び出しを、行の結果を束縛する `extern` 命令と、その結果の後ろに `with_args` の引数を順に並べて組にする `con` にする。`with_args` が `[k]` の std の行では、`let t.1: int = extern std.MutArray.read(m.0, 0)` と `let d.2: (,){int, obj lin} lin = con (,) #0(t.1, m.0)` の形である。組が構造体にならない型なら、`d.2` は `obj` である。extern は m.0 を借りるだけなので、m.0 を消費するのは `con` だけである。C の行の組は、`lin` の引数の数より1つ大きい。配列とハンドルを借りる `fill : MutUnboxedArray Float -> Solver -> Int -> <IO> (Unit, MutUnboxedArray Float, Solver)` は、`let t.3: unit = extern Main.fill(t.2, t.1, 1)` と `let d.4: (,,){unit, obj lin, obj lin} lin = con (,,) #0(t.3, t.2, t.1)` になる。`$externN` も同じ形の本体を持つ。どちらも同じ関数 (`ProgramBuilder::extern_call`) が作る
+- `blocking` の C の行の飽和した呼び出しは、受け付け、`std.Async.io_wait`、組の `unpack`、取り出しの4つの文に下ろす ([ネイティブの実行系](native.md) の「`blocking` の呼び出し」)。`count : String -> Int -> <IO, Async> Int` の `count s 3` は、`let op.2: int = extern submit Main.count(s.0, 3)`、`let r.3: (,){enum, int} lin = call std.Async.io_wait(op.2)`、`unpack r.3 (,) #0(w.4: enum, op.5: int)`、`let t.6: int = extern take Main.count(op.5, w.4, s.0)` になる。`submit` と `take` は名前の前の修飾のない語で、std の extern の名前と取り違えない。Core IR と LIR のテキストは同じ形で書いて読む。受け付けは C の引数をすべて借り、取り出しは記録の番号と `Wake` に続けて物体の引数を借りる。取り出しの行の `with_args` は C の行の `lin` の引数の位置なので、`lin` の引数があれば、取り出しの後に上と同じ `con` で組を作り、組の配列は C が書いた中身を持つ。`io_wait` の結果 `(Wake, OpId)` は構造体で、translate は型を持たない組の形 `[(enum, unr), (int, unr)]` で同じ構造体を作る。`io_wait` は `RuntimeEntry::IoWait` なので、translate は名前で引く。`blocking` の行の `$externN` は、受け付けと取り出しの間で止まるので yield する
 - 組を受けてすぐ開く所 (`let (v, m) = MutArray.read m i`) では、最適化の既知のコンストラクタ (下の「既知のコンストラクタ」) で組が消え、確保が残らない。組が構造体なら、既知のコンストラクタに頼らなくても確保がない
 
 ### 変換の規則
 
-- externの関数の引数のそろった呼び出しは、`extern`命令 (`Rhs::Extern`) にする。externは、その場で実行して値を返す1階の命令で、emlのコードを呼び返さず、継続のフレームも積まない。ただし、`try_io`が捕まえる種類の誤りで失敗すると実行系が`io_failed`の節のエントリを呼び、`Panic`を起こす誤りで失敗するか`panic`を呼ぶと`panicked`の節のエントリを呼び、`exit`は中断を始める ([ネイティブの実行系](native.md)の「externの失敗」)。`mask`は持たない。引数の所有権は、コンストラクタの呼び出しと同じく命令に移る。どのexternがあり、引数と結果のReprが何で、純粋かどうかは処理系の表 (`eml_extern`) が決める。ユーザーのCの関数 (`extern "C"`) の引数のそろった呼び出しも`extern`命令にする。その行はプログラムのCの関数の表の行である (上の「translateの配置」)。足りない引数での呼び出しと値としての参照は、stdのexternと同じく`$externN`で包む。`Std.Par.par`だけは`extern`命令にせず、`par`の呼び出しにする (下の「`par`の呼び出し」)。
+- externの関数の引数のそろった呼び出しは、`extern`命令 (`Rhs::Extern`) にする。externは、その場で実行して値を返す1階の命令で、emlのコードを呼び返さず、継続のフレームも積まない。ただし、`try_io`が捕まえる種類の誤りで失敗すると実行系が`io_failed`の節のエントリを呼び、`Panic`を起こす誤りで失敗するか`panic`を呼ぶと`panicked`の節のエントリを呼び、`exit`は中断を始める ([ネイティブの実行系](native.md)の「externの失敗」)。`mask`は持たない。引数の所有権は、コンストラクタの呼び出しと同じく命令に移る。どのexternがあり、引数と結果のReprが何で、純粋かどうかは処理系の表 (`eml_extern`) が決める。ユーザーのCの関数 (`extern "C"`) の引数のそろった呼び出しも`extern`命令にする。その行はプログラムのCの関数の表の行である (上の「translateの配置」)。足りない引数での呼び出しと値としての参照は、stdのexternと同じく`$externN`で包む。`std.Par.par`だけは`extern`命令にせず、`par`の呼び出しにする (下の「`par`の呼び出し」)。
 - 文字のリテラルは、式では `Int` の定数 (`Atom::Int`)、パターンでは `Int` の case (`CasePattern::Int`) にする。値はスカラー値のコードポイントで、`Char` は `Int` と同じ `int` の Repr を持つので ([LIR](lir.md) の「値の表現」)、リテラルの `switch` も `Int` と同じになる。`Byte` のリテラルも、値 (0 から 255) を `Int` の定数と case にする。元の型は instance の名前に残る。
 - 表面の構文には `perform` はない。HIR から Core IR への変換で、操作の呼び出しを `perform` 命令に変える。
 - クロージャは「関数 + すでに渡された先頭の引数の並び」で表す。ラムダは、捕まえた変数を先頭の引数に持つ関数に持ち上げる。ラムダの捕獲と部分適用は、どちらもこの形のクロージャになる。
@@ -346,18 +346,18 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
   - 一様な位置は、関数ごとでなく型変数の位置ごとに決める。`walk : Int -> a -> b -> b` が `a` だけを大きくして自分を呼ぶとき、`walk` を `b := Int` で使った instance は `walk@[_, Int]` で、`b` の位置の引数と `ret` は `int` である。大きくならない型変数の制約の証拠を、具体的な型から確定するためである
   - 一様な位置の型引数は `Flexible` なので、大きくなる成分を通る型の大きさは有界になる。大きくなる成分の外の位置に流れ込む型も、有界な型と `Flexible` から作られるので有界である。そのため、instance を集める手順は止まる。instance の総数に上限は置かない ([実装の現在地](../implementation/status.md) の「コンパイルの時間と深さ」)
   - エントリの関数の鍵は、型変数を持たなければ空の列、持てばすべて `Flexible` である。その Kind は、一様な位置と同じく `uniform_kind` が決める。エントリは `main` とは限らず、変換の呼び出し側が選ぶ
-  - ランタイムが名前で呼ぶ関数 (`Std.Async.start_task` と `Std.Async.resume_task`。[標準ライブラリ](stdlib.md) の「`Std.Async`」) も根にする。eml のコードは呼ばないので、エントリから届かないためである。そのモジュールを読み込んでいるときだけ、`モジュール名.関数名` で引ける関数を、型引数も row のビットも空の instance にする。どれも単相なので、名前は元の名前のままである
-  - エントリの宣言の型の最初の矢印のrowにラベル`Std.Async.Async`があれば、エントリの結果の型での`Std.Async.bottom`のinstance (`Std.Async.bottom@[T]`。rowのビットは空) も根にする。始めの関数がそれでエントリの値を包み、emlのコードは呼ばないためである。REPLの入力のエントリでも同じである
+  - ランタイムが名前で呼ぶ関数 (`std.Async.start_task` と `std.Async.resume_task`。[標準ライブラリ](stdlib.md) の「`std.Async`」) も根にする。eml のコードは呼ばないので、エントリから届かないためである。そのモジュールを読み込んでいるときだけ、`モジュール名.関数名` で引ける関数を、型引数も row のビットも空の instance にする。どれも単相なので、名前は元の名前のままである
+  - エントリの宣言の型の最初の矢印のrowにラベル`std.Async.Async`があれば、エントリの結果の型での`std.Async.bottom`のinstance (`std.Async.bottom@[T]`。rowのビットは空) も根にする。始めの関数がそれでエントリの値を包み、emlのコードは呼ばないためである。REPLの入力のエントリでも同じである
   - instance は、エントリの instance から始めて、見つけた順に処理する (FIFO)。各 instance の本体では、関数への参照を HIR の式の ID の順にたどり、まだない鍵を列の後ろに足す。すべて集めてから、instance を HIR の関数の順に並べ、同じ関数の instance は見つけた順に並べて、その順に関数の番号を振る。`TypeId` の値の順には並べない。後の段階が `TypeId` の値に意味を持たせないためである。型変数を持たない関数だけのプログラムでは、関数の並びは HIR の関数の順になる
-  - 型変数を持つ関数のinstanceの名前は、元の名前 (モジュールの修飾を含む) に`@[型引数, …]`を付けた形である (`map@[Int, String]`、`core.Prelude.>>@[Int, Int, Int]`、`length@[List Int]`)。一様な位置の型引数 (`Flexible`) は`_`と書く (`depth@[_]`)。矢印の線形性は、`Lin`を`once a -> b`、`Poly`を`poly a -> b`、`Unr`を`a -> b`と書く ([型と Kind](types.md)の「Kindの書き出し」)。線形性だけが違う具体化は、別のinstanceとして別の名前になる (`id@[once Int -> Int]`と`id@[Int -> Int]`)。一様な位置と操作ごとの型変数もKindを書く (`_:poly`、`a:lin`。`Unr`は書かない)。Kindだけが違う鍵の名前を重ねないためである。`run_heap`の地点の領域の定数`h`は、型検査が本体の型を書き出すときに`Unit`に置き換えるので、`Unit`と書く (`Std.Heap.run_heap@[Unit, Int]`、`helper@[Unit]`。[型と Kind](types.md)の「`run_heap`の適用」)。どの地点とどのREPLの入力も同じinstanceを共有する。名前は型引数だけで決まり、ほかのinstanceの有無や見つけた順によらない。REPLの追記が、名前が同じ関数はいつも同じコードになることに頼るためである ([LIR](lir.md)の「追記」)
-  - 型引数の型とクラスの名前は、名前のための表 (`NameTable`) で書く。診断の表示名は名前が重なるときだけ修飾するので、ほかのモジュールや後の入力が同じ名前を定義すると表示が変わり、名前が型引数だけで決まらなくなるためである。表は、2つのPreludeの型とクラスを修飾しない (`Int`、`Show`、`IOError`)。Preludeは固定で、2つは公開の名前を共有しないので、修飾しなくても重なりは入力で変わらない。エントリのモジュールとREPLのセッションの型とクラスは中段の名前 (下の「REPLの入力」) で書き、Preludeの型かクラスと同じ名前のものは`Main.`で修飾する (`Main.Bool`)。ほかのモジュールの型とクラスは、モジュール名で修飾する (`Std.FileIn.FileIn`)
+  - 型変数を持つ関数のinstanceの名前は、元の名前 (モジュールの修飾を含む) に`@[型引数, …]`を付けた形である (`map@[Int, String]`、`core.Prelude.>>@[Int, Int, Int]`、`length@[List Int]`)。一様な位置の型引数 (`Flexible`) は`_`と書く (`depth@[_]`)。矢印の線形性は、`Lin`を`once a -> b`、`Poly`を`poly a -> b`、`Unr`を`a -> b`と書く ([型と Kind](types.md)の「Kindの書き出し」)。線形性だけが違う具体化は、別のinstanceとして別の名前になる (`id@[once Int -> Int]`と`id@[Int -> Int]`)。一様な位置と操作ごとの型変数もKindを書く (`_:poly`、`a:lin`。`Unr`は書かない)。Kindだけが違う鍵の名前を重ねないためである。`run_heap`の地点の領域の定数`h`は、型検査が本体の型を書き出すときに`Unit`に置き換えるので、`Unit`と書く (`std.Heap.run_heap@[Unit, Int]`、`helper@[Unit]`。[型と Kind](types.md)の「`run_heap`の適用」)。どの地点とどのREPLの入力も同じinstanceを共有する。名前は型引数だけで決まり、ほかのinstanceの有無や見つけた順によらない。REPLの追記が、名前が同じ関数はいつも同じコードになることに頼るためである ([LIR](lir.md)の「追記」)
+  - 型引数の型とクラスの名前は、名前のための表 (`NameTable`) で書く。診断の表示名は名前が重なるときだけ修飾するので、ほかのモジュールや後の入力が同じ名前を定義すると表示が変わり、名前が型引数だけで決まらなくなるためである。表は、2つのPreludeの型とクラスを修飾しない (`Int`、`Show`、`IOError`)。Preludeは固定で、2つは公開の名前を共有しないので、修飾しなくても重なりは入力で変わらない。エントリのモジュールとREPLのセッションの型とクラスは中段の名前 (下の「REPLの入力」) で書き、Preludeの型かクラスと同じ名前のものは`Main.`で修飾する (`Main.Bool`)。ほかのモジュールの型とクラスは、モジュール名で修飾する (`std.FileIn.FileIn`)
   - `@[`と`]`の間が64文字を超えるinstanceは、`@[…]`の代わりに、型引数の構造から計算する64ビットのハッシュを16桁の16進数で`@#`の後に書く (`ident@#3fa91c0d5e2b7a10`)。部分を共有する型の型引数で、名前が指数の長さになるのを防ぐためである。ハッシュは、表示と同じ情報 (名前、矢印の線形性、row、Kind) を、型のDAGの節ごとに1回だけ計算する。`TypeId`にはよらない。debugビルドは、プログラムの中で名前が重ならないことを確かめる。入力をまたいだハッシュの衝突は、REPLのdebugビルドの一致の確かめだけが捕まえる。64ビットの衝突は起きにくいので、releaseビルドでは受け入れる
   - 型変数を持たない関数の名前は、元の名前のままである。立ったビットのrow変数は、名前の後ろに`<e>`の形で書く (下の「rowのビットとinstanceの鍵」)。ラムダ、handleの本体と節、`var`の範囲と節、`$externN`、`$guardN`の名前は、instanceの名前を根にする (`twice@[Int]$lambda0`、下の「`var`の変換」)。ローカル関数の名前は`<instance の名前>$let$<ローカル関数の名前>`で、同じinstanceの中で名前が重なるときは、HIRの順で2つ目から`#2`、`#3`を付ける (`map@[Int, Int]$let$go`、`$let$go#2`。下の「ローカル関数の持ち上げ」)。エントリを呼ぶ関数の名前は、instanceの名前でなく元の名前から作る (`entry$first`)。`eml_lir::entry_function`は、この名前とREPLの入力の`entry$input$N`でプログラムのエントリの関数を見分ける ([LIR](lir.md)の「verifier」)。位置を持たない実行時エラー ([LIR](lir.md)の「実行時エラー」) は、instanceの名前を出す
   - instanceの本体は、本体の型 (式、局所変数、パターン、参照の型引数) にinstanceの代入をかけた型で変換する。代入をかけた後には型変数もKind変数も残らない (debugビルドで確かめる)。型変数を持たず、定数に畳まれない宣言自身のKind変数も持たない関数は、本体の型を写さずに型検査の表をそのまま使う。このとき本体の型に現れる変数は節の`OpVar`だけで、そのKindは定数である。写さない関数の本体にKind変数が残っていないことも、debugビルドで確かめる。トップレベルの関数の引数と`ret`のReprは、宣言の型に代入をかけた型から決める。メソッドの解決も、代入をかけた型引数から行う。ラムダ、ローカル関数、handleの本体、節は、外側のinstanceの型を使う。節の型変数は`Flexible`になるので、節の中のコードは一様なままである
   - データの配置は、instanceによらずスキームから作る。データの配置まで型ごとに分けると、一様な位置を通るコードと配置が食い違うためである (上の「translateの配置」)。`$op$`、`$con$`、`$cont$`、`$cont$state`は、参照か`k`の型ごとのinstanceである (`$op$read@[Int]`、`$cont$state@[Int, Int, Int]`)。`$list$reverse`は、リストのリテラルの型の引数ごとのinstanceである (`$list$reverse@[Int]`)。`$list$reverse@[T]`の`T`は、リテラルの型`List T`の引数であり、要素の型からは取らない。名前が同じ関数のコードが同じになるようにするためである。型変数のないスキームでは名前に型引数を書かない
-- テキストの形 ([テスト戦略](../implementation/testing.md) の「Core IR のテキストの形」) は関数とエフェクトを名前で引くので、モジュールをまたいで名前が重なってはいけない。エントリ以外のモジュールでは、関数、操作を包む関数、コンストラクタを包む関数、エフェクトの表の名前に `モジュール名.` を付ける (`Report.Csv.parse`、`$con$Report.Csv.Row`)。標準ライブラリのモジュールもこの規則に含め、正式な名前を使う (`core.Prelude.not`、ラムダは `core.Prelude.>>$lambda0`)。エントリのモジュールの名前には付けない (`parse`、`$op$get`)。extern の呼び出し (`extern <正式な名前>(…)`) は、正式な名前をそのまま使う (`extern Std.FileIn.open`)。
+- テキストの形 ([テスト戦略](../implementation/testing.md) の「Core IR のテキストの形」) は関数とエフェクトを名前で引くので、モジュールをまたいで名前が重なってはいけない。エントリ以外のモジュールでは、関数、操作を包む関数、コンストラクタを包む関数、エフェクトの表の名前に `モジュール名.` を付ける (`Report.Csv.parse`、`$con$Report.Csv.Row`)。標準ライブラリのモジュールもこの規則に含め、正式な名前を使う (`core.Prelude.not`、ラムダは `core.Prelude.>>$lambda0`)。エントリのモジュールの名前には付けない (`parse`、`$op$get`)。extern の呼び出し (`extern <正式な名前>(…)`) は、正式な名前をそのまま使う (`extern std.FileIn.open`)。
 - 持ち上げた関数の番号 (`$lambdaN`、`$handleN`、`$externN`、`$guardN`のN) は、外側の関数の本体の中で、HIRの式のIDの順に振る。変換の順に依らないようにするためである。ローカル関数の定義のラムダは`$lambdaN`の番号を使わない。
-- 変換は、`main`を`()`で呼ぶエントリの関数を作る。等式に引数のない`main`は関数値を返すので、エントリの関数が返った値に`()`を適用する。エントリの宣言の型の最初の矢印のrowに`Async`があれば、この包みを根を待つ所で2つの関数に分ける。始めの関数`root$<名前>`は引数を取らず、エントリの値 (等式に引数のない`main`では、それが返す関数値) を`Std.Async.bottom@[T]`の閉包に包んで`root_start`に渡し、`root_start`が返す根の`Task`を返す (`root$main () = root_start (bottom main)`)。`Program.root`がこの関数を指す。エントリの関数`entry$<名前>`はその`Task`を1つの引数に受け、`root_result`で結果を取る (`entry$main t = <after> (root_result t)`)。REPLの入力も同じく`root$input$N`と`entry$input$N`に分ける (下の「REPLの入力」)。どちらのエンジンも始めの関数を先に呼び、その結果を持って、同じrunのうちにエントリの関数へ渡す ([LIR](lir.md)の「エンジンの約束」、[標準ライブラリ](stdlib.md)の「`Std.Async`」)。`entry$main`が引数を1つ取るのは`main`のrowに`Async`があるときだけで、それは`main`の型だけで決まる。名前が同じ関数は同じコードになるという規則 ([LIR](lir.md)の「追記」) は、そのまま成り立つ。エントリの関数が結果をどう扱うかは、どの形でも同じである。
+- 変換は、`main`を`()`で呼ぶエントリの関数を作る。等式に引数のない`main`は関数値を返すので、エントリの関数が返った値に`()`を適用する。エントリの宣言の型の最初の矢印のrowに`Async`があれば、この包みを根を待つ所で2つの関数に分ける。始めの関数`root$<名前>`は引数を取らず、エントリの値 (等式に引数のない`main`では、それが返す関数値) を`std.Async.bottom@[T]`の閉包に包んで`root_start`に渡し、`root_start`が返す根の`Task`を返す (`root$main () = root_start (bottom main)`)。`Program.root`がこの関数を指す。エントリの関数`entry$<名前>`はその`Task`を1つの引数に受け、`root_result`で結果を取る (`entry$main t = <after> (root_result t)`)。REPLの入力も同じく`root$input$N`と`entry$input$N`に分ける (下の「REPLの入力」)。どちらのエンジンも始めの関数を先に呼び、その結果を持って、同じrunのうちにエントリの関数へ渡す ([LIR](lir.md)の「エンジンの約束」、[標準ライブラリ](stdlib.md)の「`std.Async`」)。`entry$main`が引数を1つ取るのは`main`のrowに`Async`があるときだけで、それは`main`の型だけで決まる。名前が同じ関数は同じコードになるという規則 ([LIR](lir.md)の「追記」) は、そのまま成り立つ。エントリの関数が結果をどう扱うかは、どの形でも同じである。
 - `handle`、`perform`、`resume` は、translate の出力では呼び出しの一種である。表面の構文に `resume` はなく、`resume` は変換が作る Core IR の内部の命令 (`Call::Resume`) である。EP がどれも基本操作と普通の呼び出しに置き換える (下の「evidence passing」)。
 - 呼び出し (`Rhs::Call` の `Call::Direct`、`Call::Apply`、`Call::Resume`、`Call::Par`) は `mask` を持つ ([エフェクトと handler](effects.md) の「handler の意味」)。`mask` は、呼び出しの間に飛ばす handler を表す項目の並びである。項目 (`eml_lir::MaskItem`) は、エフェクトの番号と、残す数 n と、飛ばす数 m を持つ。m は 1 以上である。項目はエフェクトの番号の真に昇順に並ぶので、同じエフェクトの項目は2つない。空なら `mask` なしである。extern のエフェクトは入れない。`Call::Handle` と `Call::Perform` は `mask` を持たない。LIR の呼び出しは `mask` を持たない。`handle` の本体の中の呼び出しは、持ち上げた本体の関数の中の呼び出しとして `mask` を持つ。
 - 変換は、型検査が呼び出しの矢印ごとに記録した `mask` の項目 ([型と Kind](types.md) の「推論」) を、エフェクトの番号に写して昇順に並べ、Core IR の呼び出しに付ける。型検査の項目は、エフェクトが rest に初めて現れた順に並ぶ。
@@ -381,9 +381,9 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
 
 #### `par` の呼び出し
 
-- `Std.Par.par`の引数のそろった呼び出しは、`extern`命令でなく`par`の呼び出し (`Rhs::Call { call: Call::Par { left, right, pair }, mask }`、`mask`は空)にする。externはemlのコードを呼び返さないが、`par`は2つの子の閉包を呼ぶためである。呼び出しの一種にするので、2つの子の閉包を呼ぶ呼び出しとして、ほかの呼び出しと同じ`Rhs::Call`の形で扱える。`eml_extern`の`Extern::Par`の行はstdの宣言を型検査に結ぶためだけにあり、`Rhs::Extern`にならない。verifierは`extern Std.Par.par`をどの段でも拒む ([LIR](lir.md)の「verifier」)
+- `std.Par.par`の引数のそろった呼び出しは、`extern`命令でなく`par`の呼び出し (`Rhs::Call { call: Call::Par { left, right, pair }, mask }`、`mask`は空)にする。externはemlのコードを呼び返さないが、`par`は2つの子の閉包を呼ぶためである。呼び出しの一種にするので、2つの子の閉包を呼ぶ呼び出しとして、ほかの呼び出しと同じ`Rhs::Call`の形で扱える。`eml_extern`の`Extern::Par`の行はstdの宣言を型検査に結ぶためだけにあり、`Rhs::Extern`にならない。verifierは`extern std.Par.par`をどの段でも拒む ([LIR](lir.md)の「verifier」)
 - `left`と`right`は2つの引数、`pair`は`tuple_layout(2)`の`TUPLE`の構築子である。`par`の文は、`par`の名前の位置を出どころに持つ (下の「位置」)。結果は組の型の変数 (`obj`か構造体)にそのまま束ねる。構造体なら、boxの挿入が`obj`からの`unbox`を足す ([LIR](lir.md)の「box の挿入」)。タプルの配置の欄はどれも`tobj`なので (上の「translate の配置」)、構造体の箱は実行系が作る組と同じ形である
-- `Std.Par.par`は`std/Par.em`の公開のexternで、ユーザーのコードが2つの引数をそろえて呼ぶ。型検査はexternの呼び出しに`mask`を記録しない
+- `std.Par.par`は`std/Par.em`の公開のexternで、ユーザーのコードが2つの引数をそろえて呼ぶ。型検査はexternの呼び出しに`mask`を記録しない
 - 最適化は`par`をほかの文と同じく扱う。yieldの地点でなく、handlerに触れず (下の「handlerへの特殊化」)、到達の解析は2つの子をたどる
 
 ### ローカル関数の持ち上げ
@@ -430,13 +430,13 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
 - 節は HIR に元がないので、translate が直接組む。引数は HIR から持ち上げた節と同じく、操作の引数、`k`、状態の順である。`k` は `tobj lin` で、どの操作も1回だけ再開する。状態の引数は初期値の型 (instance の代入をかけた変数の型) の Repr と印を持ち、`return` の節の状態の引数と同じである。節の本体は `mask` のない末尾の `resume k(v, s)` で終わり、`k` をそこで1回だけ使う。状態を渡す形の特殊化が受け付ける、すぐに再開する節の形である (下の「handler の節の形」)
   - `get` は `resume k(st, st)`、`set` は `resume k((), v)` である
   - `take` は `let h = prim empty_mut_array()` の後に `resume k(st, h)` である。取り出した後の状態は確保しない不死の空の配列になる ([LIR](lir.md) の「基本操作」)
-  - `length` と `read` は `Std.MutArray.length` と `read` の行を、上の「組を返す extern」と同じ形で配列を借りて呼び、組を `unpack` で開いてから、値と配列で再開する。組は融合の既知のコンストラクタで消える
-  - `write` は `Std.MutArray.write` の行で書き、`resume k((), st2)` である
+  - `length` と `read` は `std.MutArray.length` と `read` の行を、上の「組を返す extern」と同じ形で配列を借りて呼び、組を `unpack` で開いてから、値と配列で再開する。組は融合の既知のコンストラクタで消える
+  - `write` は `std.MutArray.write` の行で書き、`resume k((), st2)` である
 - `return` の節は値と状態を受けて値を返す。`Unr` の変数は状態を捨てる。配列の変数は残った状態を `drop` してから返す
 - 変数を使う所は、どれも L の `perform` にする。型検査は変数の使いを閉じた row で含めるので、ほかの操作の `perform` と同じく `mask` を記録しない
   - `x` は、`Unr` の変数なら `get` を、配列の変数なら `take` を `perform` する。`x <- e` は、`e` を評価してから `set` を `perform` する
   - 配列の変数の `x[i]` は `i` を評価し、`length` を `perform` し、`extern core.Prelude.check_index(i, n)` で範囲を確かめてから、`read(i)` を `perform` する。`x[i] <- e` は `i`、`e` の順に評価し、同じく範囲を確かめてから `write(i, v)` を `perform` する。`check_index` の位置は添字のノードの先頭である
-  - `Array` の値の添字 (`IndexTarget::Array`) は、左側が変数なら `get` を `perform` し、式なら評価してから、`i` を評価し、`Std.Array.get` の行を直接呼ぶ。そのため `Std.Array` を読み込まなくてよい
+  - `Array` の値の添字 (`IndexTarget::Array`) は、左側が変数なら `get` を `perform` し、式なら評価してから、`i` を評価し、`std.Array.get` の行を直接呼ぶ。そのため `std.Array` を読み込まなくてよい
 - 範囲の外の `Panic` は、使う所の `check_index` が起こし、節の中では起こらない。節のエントリは状態を evidence から取り出してから本体を動かすので、節の中で `Panic` が起こると、範囲の内側の `try_panic` が捕まえた後に変数の状態が失われるためである。`Panic` は使う所から起こるので、使う所に最も近い `try_panic` に届く。特殊化した写しでも同じである。`check_index` の結果を `Unit` にするのは、戻らない呼び出しの前の `drop` (上の「戻らない呼び出しの前の `drop`」) を translate が置かずに済むようにするためである
 - 節のエントリの形は EP の規則のままにする。`read` と `write` の節は `Panics` の extern を呼ぶので under の形になる (下の「`perform` と節の3つの形」) が、範囲は確かめてあるので中断しない
 
@@ -591,7 +591,7 @@ V2 は、`lin` の値を `unr` の受け手に渡すことだけを拒む。`unr
 - translateは、式とパターンを変換し始めるときにその先頭の位置を今の位置にし、変換し終えたら前の位置に戻す。`match`の決定木の比較と`switch`、`if`の`switch`のように、式が自分のために作る文と終端は、その式の位置を持つ。ガードの節点の`$guardN`の呼び出しと、その結果の`switch`は、ガードの式の位置を持つ。節点が引数に作る値と、開いた値を組み直す`con`は、`match`の式の位置を持つ。値を渡す`jump`と`return`は、値を渡す式の位置を持つ。分解する`let`と引数の決定木は、パターンの位置を持つ。`k`を包む閉包のように本体より前に作る文は、本体の式の位置を持つ
 - 位置には、今の式の位置と違うものが3つある
   - 書いたexternの引数のそろった呼び出しの文は、呼ばれる側の範囲の先頭 (演算子のトークンかexternの名前) を位置に持つ。利用者のCの関数も同じで、`blocking`の行では受け付け、`io_wait`の呼び出し、組の`unpack`、取り出しの4つの文がどれもこの位置を持つ。`par`の呼び出しは`par`の名前を位置に持つ
-  - 配列の添字の式の`Std.Array.get`と、配列の変数の添字の検査 (`check_index`) は、添字の式の位置を持つ
+  - 配列の添字の式の`std.Array.get`と、配列の変数の添字の検査 (`check_index`) は、添字の式の位置を持つ
   - 値として使うexternを包む`$externN`の本体の`extern`の文は、参照した場所の位置を持つ
 - `generated`のソースを持つ関数の文と終端は、次のほかは根のスコープで位置を持たない。`$externN`の`extern`の文は、上のとおり参照した場所の位置を持ち、`blocking`の行の`$externN`では受け付け、`io_wait`の呼び出し、組の`unpack`、取り出しの4つの文がその位置を持つ。`var`の範囲の関数は書いた式を変換するので、その文と終端は式とパターンの位置を持つ
 - `Program.files`には、translateが本体を変換した関数のファイルのパスが入る
@@ -603,7 +603,7 @@ V2 は、`lin` の値を `unr` の受け手に渡すことだけを拒む。`unr
 
 REPLの入力から作る関数`input$N` (Nは入力の番号) は、`()`を1つ受ける関数である。`entry$input$N`は、`main`と同じくそれを`()`で呼ぶか、入力のrowに`Async`があれば始めの関数`root$input$N`が返した根の`Task`から`root_result`で結果を取る ([LIR](lir.md)の「エンジンの約束」)。入力の関数は普通の関数のまま入力の値を返し、入力の種類ごとの扱いは`entry$input$N`に置く。
 
-- 入力の関数の宣言の型のrowに`Async`があれば ([型とKind](types.md)の「REPL の入力」)、包みを`main`の包み (上の「変換の規則」) と同じく2つに分ける。始めの関数`root$input$N`は、`input$N`を`Std.Async.bottom@[T]`の閉包に包んで`root_start`に渡し、根の`Task`を返す。`entry$input$N`はその`Task`を1つの引数に受けて`root_result`で結果を取り、その結果を下のとおり入力の種類ごとに扱う。エントリの名前は`entry$input$N`のままなので、根の捕まえられなかった失敗には`input$N`の名前が付く ([標準ライブラリ](stdlib.md)の「`Std.Async`」)
+- 入力の関数の宣言の型のrowに`Async`があれば ([型とKind](types.md)の「REPL の入力」)、包みを`main`の包み (上の「変換の規則」) と同じく2つに分ける。始めの関数`root$input$N`は、`input$N`を`std.Async.bottom@[T]`の閉包に包んで`root_start`に渡し、根の`Task`を返す。`entry$input$N`はその`Task`を1つの引数に受けて`root_result`で結果を取り、その結果を下のとおり入力の種類ごとに扱う。エントリの名前は`entry$input$N`のままなので、根の捕まえられなかった失敗には`input$N`の名前が付く ([標準ライブラリ](stdlib.md)の「`std.Async`」)
 - 式の入力の `entry$input$N` は、型検査が記録した表示の仕方 ([型と Kind](types.md) の「REPL の入力」) に従う。`Unit` なら、結果をそのまま返す。`Value` と `Typed` なら、`println` を呼ばずに、値を書いた文字列 (型の ` : T` を含まない) を返す。`ret` は `obj` である。`Repl` がその文字列を整形し、`Typed` なら ` : T` を付けて書く ([REPL の端末](repl.md) の「結果の表示」)
   - 入力の値の型を構造で書くなら、表示関数 `display$N$0("", 300, 0, 0, v)` を呼び、結果の組の文字列を返す (下の「表示関数」)
   - `show_prec` で書く型なら、`show` を呼んだ結果を返す。`show` は補間の穴と同じく `LangItems` (`show_method`) で引くので、利用者が同じ名前を定義しても変わらない
@@ -683,7 +683,7 @@ translate の包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`) は、�
 
 - 捕獲の Repr と印は、捕獲した値でなく、閉包の関数の捕獲の位置の引数からとる。そのため、捕獲の形は閉包の関数と捕獲の数で決まる。値の Repr と引数の Repr の違いは、呼び出しの所で box の挿入が1回だけ直す
 - 開いた引数の印は、閉包の関数の引数の印と、呼び出し先のもとの引数の印のうち、小さい方 (`unr` < `poly` < `lin`) にする。開いた引数の印がもとの引数の印を超えないので、開いた引数を捕まえて作り直す閉包も、組み立ての検査を通る。たとえば `Yield.for_each` は生産者を `poly` で受けるので、`FileIn` を捕まえた生産者を開いた引数も `poly` になる
-- 名前は、呼び出し先の instance の名前の後ろに、引数の位置と閉包の関数を書く (`"Std.List.map@[Int, Int]{0=main$lambda0}"`)。捕獲のある閉包は、関数の後ろに捕獲の数を書く (`{0=main$lambda0/1}`)。同じ関数の部分適用でも、捕獲の数が違えば複製の引数が違うためである。64字を超えた名前は、呼び出し先の名前の、鍵の `{…}` の外にある最初の `@` より前の部分に、捕獲の数を含む名前全体の 64 ビットのハッシュを付けて `<base>@#<16 hex>` にする。鍵の中の `@` で切ると、`{` の閉じない名前になるためである。名前は `{` と `=` を含むので、テキストの形ではいつも引用符で囲む ([テスト戦略](../implementation/testing.md) の「LIR のテキストの形」)
+- 名前は、呼び出し先の instance の名前の後ろに、引数の位置と閉包の関数を書く (`"std.List.map@[Int, Int]{0=main$lambda0}"`)。捕獲のある閉包は、関数の後ろに捕獲の数を書く (`{0=main$lambda0/1}`)。同じ関数の部分適用でも、捕獲の数が違えば複製の引数が違うためである。64字を超えた名前は、呼び出し先の名前の、鍵の `{…}` の外にある最初の `@` より前の部分に、捕獲の数を含む名前全体の 64 ビットのハッシュを付けて `<base>@#<16 hex>` にする。鍵の中の `@` で切ると、`{` の閉じない名前になるためである。名前は `{` と `=` を含むので、テキストの形ではいつも引用符で囲む ([テスト戦略](../implementation/testing.md) の「LIR のテキストの形」)
 - 打ち切り: 特殊化で生まれた閉包をまた鍵にする連鎖 (CPS 風に閉包が育つ形) は、鍵の入れ子の深さで打ち切る。translate の関数の深さは 0 で、複製の深さは、鍵の閉包の関数の深さの最大に1を足した値である。引数の位置ごとに、閉包の関数の深さに1を足した値が `MAX_KEY_DEPTH` (4) を超える位置だけを特殊化せず、閉包を作り直して渡す。位置ごとに決めるので、ある位置で閉包を開くかどうかは、その閉包と使う所だけで決まる。`unr` でない閉包の判断 (上の「既知の閉包」) が、呼び出しのほかの引数に依らないようにするためである
 - 決定性: 複製は呼び出し先のtranslateの出力から作り、そのあと同じ規則で書き換える。特殊化するか、どこで打ち切るかの判断は、鍵とtranslateのコードだけで決まり、プログラム全体の大きさの予算は使わない。作業リストの順でほかの関数をどこまで書き換えたかが変わっても、複製のコードは変わらない。こうして、名前が同じ関数はいつも同じコードになる ([LIR](lir.md)の「追記」)
 - 複製は呼び出し先の `internal` の印と一様な引数の数を写す。値として生まれた関数 (ラムダ、handle の本体、節と `return` の節) の複製は内部の関数で、ほかの関数の複製は内部の関数でない。ABI は型と `split` で決まり、複製がプログラムによって直接呼ばれても値として使われても変わらない。値の参照が型どおりの位置を指せば、box の挿入が変種を作る ([LIR](lir.md) の「関数の ABI」)。もとの関数の印は変えない
@@ -704,7 +704,7 @@ translate の包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`) は、�
 
 特殊化には2つの形がある。形は下の「handler の節の形」で決まるので、1つの handle はいつも1つの形になる。
 
-- **状態を渡す形**: どの操作も再開する操作で、どの節もすぐに再開する節である handler の形。`Std.State`、`Yield.fold`、`Yield.for_each` がこの形になる。経路がすべて末尾の呼び出しでも、この形にする。1つの handler に2つの形を持たないためである
+- **状態を渡す形**: どの操作も再開する操作で、どの節もすぐに再開する節である handler の形。`std.State`、`Yield.fold`、`Yield.for_each` がこの形になる。経路がすべて末尾の呼び出しでも、この形にする。1つの handler に2つの形を持たないためである
 - **末尾の経路の形**: それ以外の handler の形。`never` の操作を持つ handler と、それ以外の節を持つ handler (`Iter.generate` など) が当たる
 
 経路の関数は、handle の本体から、`yields` の関数の直接の呼び出しをたどって届く関数である。末尾の経路の形では末尾の位置の呼び出しだけをたどり、状態を渡す形では末尾の位置かどうかによらずたどる。末尾の位置は、EP と box の挿入と縮約が使うのと同じ定義 (`tail.rs` の `tail_position_call`) で決める。
@@ -717,7 +717,7 @@ translate の包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`) は、�
 
 - handle に `mask` が付いている
 - 本体、節、`return` の節のどれかが、関数の値でも、handle を含む関数の中で `closure` が束縛し、この handle だけが使う変数でもない。捕獲を複製の引数に開くので、閉包をほかの所でも使うと、`unr` でない捕獲を2か所で消費することになるためである
-- エフェクトの操作がすべて `never` である (`Std.Fail` と `IO`)。中断はすでに巻き戻しで安いためである
+- エフェクトの操作がすべて `never` である (`std.Fail` と `IO`)。中断はすでに巻き戻しで安いためである
 - 経路の関数に、`mask` の付いた呼び出し、入れ子の `handle`、`resume`、`yields` の `apply` (末尾の位置かどうかによらない) がある。末尾の経路の形では、末尾の位置でない `yields` の関数の直接の呼び出しも当たる。yield しうる操作を持つエフェクトの `perform` は、それを含む関数の印に必ず表れる ([型と Kind](types.md) の「row の具体化の記録」)。そのため、経路の外の `perform` が H に届かないことは、この印で安全側に判断できる
 - 扱うエフェクトが `never` の操作を持ち、経路の関数が、`yields` でない関数のうち付け直す前の translate の印が立った関数を直接呼ぶ。付け直しは再開する操作の `perform` だけを yield の地点に数えるので、`never` の操作だけを起こす関数は印を失い、特殊化した後の `perform` が handler を見つけられなくなるためである。translate の印は名前ごとに決まるので、判断も名前ごとに決まる
 - 経路の関数の H 宛ての `perform` の引数が、節の関数の引数と同じ Repr でないか、印を受け渡せない。節の本体を展開すると、box の挿入が直す呼び出しの境目がないまま、違う Repr の値を使うことになるためである。展開するすぐに再開する節では、引数の印が節の引数の印を超えないことも求める (`unr` < `poly` < `lin`)。展開した本体は引数を何度も使いうるので、`unr` の引数の所に `poly` の値を置くと、`unr` でない値を写すことになる ([LIR](lir.md) の「Kind の印の検査」の V1)。それ以外の節には呼び出しで渡すので、印は受け渡せれば足りる
@@ -751,7 +751,7 @@ translate の包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`) は、�
 経路の関数 f を、handler ごとの複製 `f{H}` にする。
 
 - 鍵は (f、`return` の節の関数) で、名前は `<f>{H=<ret>}` である。2つの形で同じ名前の書き方を使う。translate は handle ごとに `return` の節を作り、上の「handle を含む関数の複製」は持ち主の名前を鍵に入れて節を複製するので、`return` の節の関数が handle を1つに決める。節の関数と捕獲の形も、それで決まる。handle が特殊化の形を決めるので、名前が同じ複製はいつも同じ形で、ABI も同じになる。64字を超えた名前は、上の「鍵と名前」と同じく、f の名前の、鍵の `{…}` の外にある最初の `@` より前の部分に名前全体のハッシュを付けた `<base>@#<16 hex>` にする
-- 後の回の複製は、内側の複製の名前を f の名前として、接尾辞を重ねる (`<f>{H=<r1>}{H=<r2>}`)。64字を超えると、上の規則どおり、内側の複製の名前の、鍵の `{…}` の外にある最初の `@` より前の部分が base になる。もとの f の名前に `{…}` の外の `@` がなければ、内側の複製の名前 `<f>{H=<r1>}` の全体が base になり、`<f>{H=<r1>}@#<16 hex>` の形になる。f が `Std.X.f@[Int]` のように型引数で名付けた関数なら、`Std.X.f@[Int]{H=<r1>}{H=<r2>}` の base は `Std.X.f` で、`Std.X.f@#<16 hex>` の形になる。f の名前に鍵の `{…}` の外の `@` があると (型引数で名付けた関数)、ハッシュの形の名前は `{H=` を含まないので、IR の表示では、名前から handler の複製と見分けられない
+- 後の回の複製は、内側の複製の名前を f の名前として、接尾辞を重ねる (`<f>{H=<r1>}{H=<r2>}`)。64字を超えると、上の規則どおり、内側の複製の名前の、鍵の `{…}` の外にある最初の `@` より前の部分が base になる。もとの f の名前に `{…}` の外の `@` がなければ、内側の複製の名前 `<f>{H=<r1>}` の全体が base になり、`<f>{H=<r1>}@#<16 hex>` の形になる。f が `std.X.f@[Int]` のように型引数で名付けた関数なら、`std.X.f@[Int]{H=<r1>}{H=<r2>}` の base は `std.X.f` で、`std.X.f@#<16 hex>` の形になる。f の名前に鍵の `{…}` の外の `@` があると (型引数で名付けた関数)、ハッシュの形の名前は `{H=` を含まないので、IR の表示では、名前から handler の複製と見分けられない
 
 この後の、引数から `internal` の印までは、末尾の経路の形の複製の規則である。状態を渡す形の複製は、この節の終わりに書く。
 - 引数は、f の引数、節と `return` の節の捕獲 (節の順で、`return` の節が最後)、状態つきなら状態の順である。状態の引数の Repr と印は、`return` の節の状態の引数のものである。`ret` は `return` の節の `ret` である
@@ -831,7 +831,7 @@ handler への特殊化と2回目の `yields` の付け直しの後に、融合�
 
 - 書き換える順: 段に入った時点の関数の関係を凍らせ、各関数を1回だけ書き換える。直接の呼び出しに値としての参照 (`closure` の関数と関数の値 `&f`) を足した辺で SCC を Tarjan の方法で求め、届く先の SCC から順に書き換える。同じ SCC の中は、直接の呼び出しの関係で呼ばれる関数を先にする。値の参照も辺にするのは、閉包の関数を、その閉包への `apply` を直接の呼び出しにして展開する関数より先に書き換えるためである
 - 1つの関数の書き換え: 元の関数は、まず直接の呼び出しを1回の走査で展開する (下の「インライン化」)。そのあと、ブロックの片付け、既知のコンストラクタ、既知の閉包、`con` の値の形についての複製、書き換えで生まれた呼び出しの展開、使われない `let` の削除を、どれも当たらなくなるまで繰り返す
-- 使われない純粋な `let` の削除: 展開した本体が返す値を呼ぶ側が捨てる所に、値を作るだけの文が残るためである。純粋の規則は EP と同じ (`tail.rs` の `pure`) で、消しても評価の順と実行時エラーは変わらない。ただし、`Pure` の extern でも、`Lin` の引数を借りずに受ける行 (`Std.MutArray.freeze`、`Std.MutUnboxedArray.freeze`、`MutUnboxed Float.fill`、`MutUnboxed Int.fill`) は消さない (`FunctionRow::removable`。[LIR](lir.md) の「縮約」)。`MutUnboxedArray` の引数を持つ C の行も、`writes` を持つので、`Pure` でも消さない。既知のコンストラクタを解いて定数になった値の `drop` (`None` の `#0` の `drop`) も消す
+- 使われない純粋な `let` の削除: 展開した本体が返す値を呼ぶ側が捨てる所に、値を作るだけの文が残るためである。純粋の規則は EP と同じ (`tail.rs` の `pure`) で、消しても評価の順と実行時エラーは変わらない。ただし、`Pure` の extern でも、`Lin` の引数を借りずに受ける行 (`std.MutArray.freeze`、`std.MutUnboxedArray.freeze`、`MutUnboxed Float.fill`、`MutUnboxed Int.fill`) は消さない (`FunctionRow::removable`。[LIR](lir.md) の「縮約」)。`MutUnboxedArray` の引数を持つ C の行も、`writes` を持つので、`Pure` でも消さない。既知のコンストラクタを解いて定数になった値の `drop` (`None` の `#0` の `drop`) も消す
 - 決定性: どの判断も、その関数のコードと、書き換え終えた呼び出し先と鍵の閉包の関数のコードと、鍵だけで決まる。プログラム全体の大きさの予算は使わない。書き換え終えた関数のコードは名前で決まるので、名前が同じ関数はどのプログラムでも同じコードになる ([LIR](lir.md)の「追記」)
 - 出どころ: 定数で分ける`switch`を畳んだ`jump`は、`switch`の出どころを保つ。ブロックをつなぐときは、移した文と終端が自分の出どころを保つ。消した文とブロックだけが指していたスコープも、関数の表に残る。使われないスコープを表から除くのは、ほかの関数から切り出した関数だけである ([LIR](lir.md)の「出どころ」)
 

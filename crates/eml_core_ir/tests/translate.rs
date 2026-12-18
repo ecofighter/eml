@@ -1543,10 +1543,10 @@ fn file_operations_are_extern_calls() {
     let text = "import FileIn\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  let (s, f) = FileIn.read_all f\n  FileIn.close f\n  println s";
     let ir = core_text(text, Pass::Translate);
     for op in [
-        "extern Std.FileIn.open(",
-        "extern Std.FileIn.read_all(",
+        "extern std.FileIn.open(",
+        "extern std.FileIn.read_all(",
         "con (,)",
-        "extern Std.FileIn.close(",
+        "extern std.FileIn.close(",
     ] {
         assert!(ir.contains(op), "{ir}");
     }
@@ -3251,14 +3251,14 @@ fn a_parameter_and_a_result_of_file_type_are_lin() {
     let ir = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&ir, "close_it"), @"
     fn close_it(f.0: obj lin) -> unit {
-      let t.1: unit = extern Std.FileIn.close(f.0)
+      let t.1: unit = extern std.FileIn.close(f.0)
       return t.1
     }
     ");
     insta::assert_snapshot!(function(&ir, "main"), @r#"
     fn main(p.0: unit) -> unit {
       let s.1: obj = const "a.txt"
-      let t.2: obj lin = extern Std.FileIn.open(s.1)
+      let t.2: obj lin = extern std.FileIn.open(s.1)
       let t.3: unit = call close_it(t.2)
       return t.3
     }
@@ -3273,7 +3273,7 @@ fn a_handle_body_and_clause_closures_take_the_join_of_their_captures() {
     insta::assert_snapshot!(function(&ir, "main"), @r#"
     fn main(p.0: unit) -> unit {
       let s.1: obj = const "a.txt"
-      let t.2: obj lin = extern Std.FileIn.open(s.1)
+      let t.2: obj lin = extern std.FileIn.open(s.1)
       let t.3: int = extern "core.Prelude.Num Int.+"(40, 1)
       let c.4: tobj lin = closure main$handle0(t.2)
       let c.5: tobj = closure main$handle0$ask(t.3)
@@ -3394,7 +3394,7 @@ fn a_leaf_that_binds_nothing_non_unr_drops_the_matched_value() {
       let t.5: unit = extern std.Prelude.println(s.4)
       return t.5
     b2:
-      let t.6: unit = extern Std.FileIn.close(f.1)
+      let t.6: unit = extern std.FileIn.close(f.1)
       let t.7: unit = call close_all(rest.2)
       return t.7
     }
@@ -3407,7 +3407,7 @@ fn a_leaf_that_binds_nothing_non_unr_drops_the_matched_value() {
       let u.5: unit = drop x.2
       return n.1
     b2:
-      let t.6: unit = extern Std.FileIn.close(f.3)
+      let t.6: unit = extern std.FileIn.close(f.3)
       let t.7: unit = call close_all(rest.4)
       return n.1
     }
@@ -3426,7 +3426,7 @@ fn a_leaf_that_receives_a_value_containing_v_does_not_drop_v() {
       let t.3: unit = call close_opt(d.2)
       return t.3
     b2:
-      let t.4: unit = extern Std.FileIn.close(h.0)
+      let t.4: unit = extern std.FileIn.close(h.0)
       return t.4
     }
     ");
@@ -3451,11 +3451,11 @@ fn a_leaf_that_takes_part_of_v_drops_a_field_matched_away() {
       return 2
     b3:
       let u.4: unit = drop x.2
-      let t.6: unit = extern Std.FileIn.close(h.1)
+      let t.6: unit = extern std.FileIn.close(h.1)
       return 0
     b4:
-      let t.7: unit = extern Std.FileIn.close(h.1)
-      let t.8: unit = extern Std.FileIn.close(g.3)
+      let t.7: unit = extern std.FileIn.close(h.1)
+      let t.8: unit = extern std.FileIn.close(g.3)
       return 1
     }
     ");
@@ -3506,7 +3506,7 @@ fn a_linear_constructor_variable_is_opened_when_no_arm_receives_it() {
       let t.4: unit = extern std.Prelude.println(s.3)
       unpack l.0 Log #0(file.5: obj lin, lines.6: int)
       let t.7: unit = extern std.Prelude.println(name.1)
-      let t.8: unit = extern Std.FileIn.close(file.5)
+      let t.8: unit = extern std.FileIn.close(file.5)
       return lines.6
     }
     "#);
@@ -3687,7 +3687,7 @@ fn try_io_handles_the_io_effect() {
     [
         "effect core.Prelude.Panic { never panicked(obj) -> never }",
         "effect std.Prelude.IO { never io_failed(enum, obj) -> never }",
-        "effect Std.Yield.Yield { yield(tobj poly) -> unit }",
+        "effect std.Yield.Yield { yield(tobj poly) -> unit }",
     ]
     "#);
     assert!(shown.contains("handle std.Prelude.IO("), "{shown}");
@@ -3750,7 +3750,7 @@ fn a_local_function_value_becomes_a_closure() {
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @r#"
     fn f(base.0: int, xs.1: tobj) -> tobj {
       let c.2: tobj = closure f$let$add(base.0)
-      let t.3: tobj = call "Std.List.map@[Int, Int]"(c.2, xs.1)
+      let t.3: tobj = call "std.List.map@[Int, Int]"(c.2, xs.1)
       return t.3
     }
     "#);
@@ -3817,7 +3817,7 @@ fn a_group_member_as_a_value_carries_the_shared_captures() {
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @r#"
     fn f(a.0: int, b.1: int, xs.2: tobj) -> tobj {
       let c.3: tobj = closure f$let$even(a.0, b.1)
-      let t.4: tobj = call "Std.List.map@[Int, Bool]"(c.3, xs.2)
+      let t.4: tobj = call "std.List.map@[Int, Bool]"(c.3, xs.2)
       return t.4
     }
     "#);
@@ -3848,7 +3848,7 @@ fn a_local_function_passed_as_a_value_inside_use() {
     internal uniform from 1 fn f$lambda0(base.0: int, x.1: int) -> unit {
       let c.2: tobj = closure f$let$add(base.0)
       let d.3: tobj = con core.Prelude.List #1(x.1, #0)
-      let t.4: tobj = call "Std.List.map@[Int, Int]"(c.2, d.3)
+      let t.4: tobj = call "std.List.map@[Int, Int]"(c.2, d.3)
       let t.5: obj = call "core.Prelude.Show List.show@[Int]"(t.4)
       let t.6: unit = extern std.Prelude.println(t.5)
       return t.6
@@ -3947,7 +3947,7 @@ fn a_non_returning_call_drops_the_open_file_first() {
     insta::assert_snapshot!(function(&ir, "main"), @r#"
     fn main(p.0: unit) -> unit {
       let s.1: obj = const "a"
-      let t.2: obj lin = extern Std.FileIn.open(s.1)
+      let t.2: obj lin = extern std.FileIn.open(s.1)
       let s.3: obj = const "b"
       let t.4: int = extern "core.Prelude.Num Int.+"(1, 1)
       let u.5: unit = drop t.2
@@ -3976,13 +3976,13 @@ main () =
 ";
     let translated = function(&core_text(text, Pass::Translate), "first");
     assert!(
-        translated.contains("extern Std.MutArray.read(m.0, 0)"),
+        translated.contains("extern std.MutArray.read(m.0, 0)"),
         "{translated}"
     );
     assert!(translated.contains("con (,)"), "{translated}");
     insta::assert_snapshot!(translated, @r#"
     fn first(m.0: obj lin) -> (,){int, obj lin} lin {
-      let t.1: int = extern Std.MutArray.read(m.0, 0)
+      let t.1: int = extern std.MutArray.read(m.0, 0)
       let d.2: (,){int, obj lin} lin = con (,) #0(t.1, m.0)
       unpack d.2 (,) #0(v.3: int, m2.4: obj lin)
       let t.5: int = extern "core.Prelude.Num Int.+"(v.3, 1)
@@ -3995,10 +3995,10 @@ main () =
     assert!(!optimized.contains("con"), "{optimized}");
     insta::assert_snapshot!(optimized, @r#"
     fn entry$main() -> unit {
-      let t.1: obj lin = extern Std.MutArray.make(3, 7)
-      let t.2: int = extern Std.MutArray.read(t.1, 0)
+      let t.1: obj lin = extern std.MutArray.make(3, 7)
+      let t.2: int = extern std.MutArray.read(t.1, 0)
       let t.3: int = extern "core.Prelude.Num Int.+"(t.2, 1)
-      let t.4: obj = extern Std.MutArray.freeze(t.1)
+      let t.4: obj = extern std.MutArray.freeze(t.1)
       let t.5: obj = extern "core.Prelude.Show Int.show"(t.3)
       let t.6: unit = extern std.Prelude.println(t.5)
       return t.6
@@ -4251,26 +4251,26 @@ fn a_struct_takes_its_mark_from_its_kind() {
 
 /// rowに`Async`を持つ`main`の包みは、待つ所で2つに分かれる。始めの関数`root$main`は`main`を`bottom`で包んで根の
 /// タスクを始め、その`Task`を返す。エントリ`entry$main`はその`Task`を受けて根の結果を取る。`Program.root`は始めの関数を
-/// 指し、`Std.Async.root`のinstanceは作らない (docs/spec/core-ir.mdの「変換の規則」)。
+/// 指し、`std.Async.root`のinstanceは作らない (docs/spec/core-ir.mdの「変換の規則」)。
 #[test]
 fn an_async_main_is_split_at_its_wait() {
     let text = "import Async (Async)\nimport Async\n\nmain : Unit -> <IO, Async> Unit\nmain () = Async.spawn (fn () -> println \"child\")\n";
     let shown = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&shown, "root$main"), @r#"
     fn root$main() -> obj lin {
-      let c.0: tobj = closure "Std.Async.bottom@[Unit]"(&main)
-      let t.1: obj lin = extern Std.Async.root_start(c.0)
+      let c.0: tobj = closure "std.Async.bottom@[Unit]"(&main)
+      let t.1: obj lin = extern std.Async.root_start(c.0)
       return t.1
     }
     "#);
     insta::assert_snapshot!(function(&shown, "entry$main"), @r#"
     fn entry$main(t.0: obj lin) -> unit {
-      let t.1: unit = extern Std.Async.root_result(t.0)
+      let t.1: unit = extern std.Async.root_result(t.0)
       return t.1
     }
     "#);
     assert!(shown.contains("\nroot root$main\n"), "{shown}");
-    assert!(!shown.contains("Std.Async.root@"), "{shown}");
+    assert!(!shown.contains("std.Async.root@"), "{shown}");
     // 等式に引数のない`main`では、始めの関数が`main`の返す関数値を`bottom`に渡す
     let point_free = core_text(
         "import Async (Async)\nimport Async\n\nmain : Unit -> <IO, Async> Unit\nmain = fn () -> println \"p\"\n",
@@ -4279,8 +4279,8 @@ fn an_async_main_is_split_at_its_wait() {
     insta::assert_snapshot!(function(&point_free, "root$main"), @r#"
     fn root$main() -> obj lin {
       let f.0: tobj = call main()
-      let c.1: tobj = closure "Std.Async.bottom@[Unit]"(f.0)
-      let t.2: obj lin = extern Std.Async.root_start(c.1)
+      let c.1: tobj = closure "std.Async.bottom@[Unit]"(f.0)
+      let t.2: obj lin = extern std.Async.root_start(c.1)
       return t.2
     }
     "#);
@@ -4616,7 +4616,7 @@ fn a_guarded_leaf_opens_a_lin_value() {
       let d.4: tobj lin = con Job #0(h.1, n.2)
       jump b5(d.4)
     b4:
-      let t.5: unit = extern Std.FileIn.close(h.1)
+      let t.5: unit = extern std.FileIn.close(h.1)
       return n.2
     b5(other.6: tobj lin):
       let t.7: int = call finish(other.6)
@@ -4747,7 +4747,7 @@ fn a_nested_lin_value_is_opened_at_every_level() {
       let d.6: obj lin = con Outer #0(n.1, d.5)
       jump b7(d.6)
     b6:
-      let t.7: unit = extern Std.FileIn.close(h.3)
+      let t.7: unit = extern std.FileIn.close(h.3)
       return n.1
     b7(other.8: obj lin):
       let t.9: int = call finish(other.8)
@@ -4773,7 +4773,7 @@ fn a_struct_value_is_opened_like_a_boxed_one() {
       let t.6: int = call finish(d.4)
       return t.6
     b2:
-      let t.5: unit = extern Std.FileIn.close(h.1)
+      let t.5: unit = extern std.FileIn.close(h.1)
       return n.2
     }
     ");

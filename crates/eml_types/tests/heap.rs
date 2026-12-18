@@ -1,4 +1,4 @@
-//! `Std.Heap`の型の規則 (docs/spec/stdlib.mdの「`Std.Heap`」)。
+//! `std.Heap`の型の規則 (docs/spec/stdlib.mdの「`std.Heap`」)。
 
 use crate::common::{check_short, kinds};
 

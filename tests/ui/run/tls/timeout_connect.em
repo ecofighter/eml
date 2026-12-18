@@ -1,5 +1,5 @@
 -- 接続の設定は取り消しの地点で、期限が0 msなら仕事を走らせる前に期限が来る。仮想の時計では期限が仕事の途中に
--- 来ることはないので、1 msなら接続できる (docs/spec/stdlib.mdの「`Std.Tls`」)
+-- 来ることはないので、1 msなら接続できる (docs/spec/stdlib.mdの「`std.Tls`」)
 import Async (Async)
 import Async
 import Fs

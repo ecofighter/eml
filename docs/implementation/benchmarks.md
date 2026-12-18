@@ -21,7 +21,7 @@
 | `fib.em` | `fib 25` | 呼び出しと `Int` の算術 |
 | `loop.em` | 末尾再帰のループ | 末尾呼び出し |
 | `state.em` | `get` と `put` を持つ `Counter` の handler の下で数える再帰 | すぐに再開する操作 |
-| `state_loop.em` | 末尾でない `put` を `Std.State` の handler の下で回すループ | 状態を渡す形の特殊化 |
+| `state_loop.em` | 末尾でない `put` を `std.State` の handler の下で回すループ | 状態を渡す形の特殊化 |
 | `state_loop_by_hand.em` | `state_loop.em` のループの状態を、引数で手で受け渡したもの | `state_loop.em` の下限 |
 | `state_nested.em` | 状態つきの handler を2つ重ねたループ | 入れ子の handler の特殊化 |
 | `apply_int.em` | 実行時に選んだ `Int -> Int` の関数の値を、ループの中で10万回 `apply` する | 引数と結果を一様な語で渡す `apply` |
@@ -60,7 +60,7 @@
 | `par_reduce.em` | 10万個の添字について、`Float`の和を`Par.reduce_range`で求める(98個の塊、97回のfork) | 配列を作らない、分割とコールバックの費用 |
 | `par_tabulate_float.em` | 添字から計算した`Float`の要素(既定は8192個)を`Par.tabulate_unboxed`で作る | 配列の`Float`の要素に箱を作らないこと |
 | `par_tabulate_int.em` | 添字から計算した`Int`の要素(既定は8192個)を`Par.tabulate_unboxed`で作る | `par_tabulate_float.em`と比べる基準 |
-| `atomic.em` | 1つの`Counter`に`Atomic.add`で1から10万までを足す末尾再帰のループ | `Std.Atomic`の行の費用。ネイティブの速いモードでは、`add`はCPUのアトミック命令1つになる |
+| `atomic.em` | 1つの`Counter`に`Atomic.add`で1から10万までを足す末尾再帰のループ | `std.Atomic`の行の費用。ネイティブの速いモードでは、`add`はCPUのアトミック命令1つになる |
 | `std_list.em` | 2万要素のリストに、std の `List.map` と `List.filter` を5回通す | std のリストの関数の reuse |
 | `std_map.em` | std の `Map.upsert` で 20000 個の文字列のキーを数え、`List.sort_by` で件数の降順に並べる (`upsert.em` と同じ入力) | 釣り合いを直す関数が受けた節の箱を使い回すことと、並べ替えが手放すセルを使い回すこと |
 | `sieve_var.em` | 引数 (既定は 20000) より小さい素数の数を、`var` で書いたふるいで数える | 入れ子の `var` の、状態を渡す形の特殊化 |
@@ -77,11 +77,11 @@
 | `spectral_norm.em` | 引数の大きさ (既定は 100) のスペクトルノルムを、`UnboxedArray Float` と `var` で求める | 配列の `Float` の要素の箱 |
 | `mandelbrot.em` | 引数の大きさ (既定は 128) の正方形の格子で、集合に入る点を `Complex` の値で数える | 構造体の値の算術 |
 
-`nbody.em`、`spectral_norm.em`、`mandelbrot.em`、`sieve_var.em`、`fannkuch_var.em`、`uf_var.em`、`vec_mut.em`、`uf.em`、`uf_one_cell.em`、`uf_poly.em`、`vec_swap.em`は、大きさを省略できる引数で受ける。引数がなければ表の既定の大きさで動き、回数のテストと`bench/run.sh`はこの大きさで測る。`bench/scripts.sh`は、前の5つに大きな大きさを渡してPythonの実装と比べる (下の「スクリプトの計測」)。後の6つには、`Std.Heap`の門の大きさを手で渡す (下の「命令の数の測り方」)。大きさを読むために`Std.Env`と`String.to_int`のコードがプログラムに入る。そのコンパイルはロードの命令の数に入り、`bench/run.sh`の実行の分には入らない (下の「命令の数の測り方」)。
+`nbody.em`、`spectral_norm.em`、`mandelbrot.em`、`sieve_var.em`、`fannkuch_var.em`、`uf_var.em`、`vec_mut.em`、`uf.em`、`uf_one_cell.em`、`uf_poly.em`、`vec_swap.em`は、大きさを省略できる引数で受ける。引数がなければ表の既定の大きさで動き、回数のテストと`bench/run.sh`はこの大きさで測る。`bench/scripts.sh`は、前の5つに大きな大きさを渡してPythonの実装と比べる (下の「スクリプトの計測」)。後の6つには、`std.Heap`の門の大きさを手で渡す (下の「命令の数の測り方」)。大きさを読むために`std.Env`と`String.to_int`のコードがプログラムに入る。そのコンパイルはロードの命令の数に入り、`bench/run.sh`の実行の分には入らない (下の「命令の数の測り方」)。
 
 `pfib.em`、`pfib_coarse.em`、`pfib_cos.em`は大きさを受けない。引数があれば何であれ大きさ30で動く。大きさ30は、forkの費用と速さの伸びの記録として手で測るもので、行にはしない (下の「`par`の計測」)。`par_flat.em`も、引数があれば何であれ100万回回す。100万回はdebugビルドで1本1秒の規則に余裕がないので、既定の10万回だけを行にする。
 
-`par_tabulate_float.em`と`par_tabulate_int.em`は、長さを省略できる引数で受ける(既定は8192)。大きさを読むための`Std.Env`と`String.to_int`のコードは、上のファイルと同じく、この2つのロードに入る。
+`par_tabulate_float.em`と`par_tabulate_int.em`は、長さを省略できる引数で受ける(既定は8192)。大きさを読むための`std.Env`と`String.to_int`のコードは、上のファイルと同じく、この2つのロードに入る。
 
 `_by_hand` のプログラムは、対応する自動に任せたプログラムと同じ出力を出す。特殊化の効果は、自動に任せたプログラムの `RunStats` が手書きのプログラムに近づくことで測る。
 
@@ -91,7 +91,7 @@
 
 ### 小さなコンパイラ
 
-`bench/compiler/`は、emlの部分集合を受ける小さなコンパイラである。コンパイラの大きさのemlのプログラムを、Rustの処理系がどれだけ速くコンパイルし、実行時エラーや上限に当たらずに走らせられるかを測るために置く。フェーズはどれもemlだけで書き、テストは`Std.Test`で書く ([標準ライブラリ](../spec/stdlib.md)の「`Std.Test`」)。`bench/`の直下のプログラムと違って、回数のテストと`bench/run.sh`は`bench/compiler/`を読まない。
+`bench/compiler/`は、emlの部分集合を受ける小さなコンパイラである。コンパイラの大きさのemlのプログラムを、Rustの処理系がどれだけ速くコンパイルし、実行時エラーや上限に当たらずに走らせられるかを測るために置く。フェーズはどれもemlだけで書き、テストは`std.Test`で書く ([標準ライブラリ](../spec/stdlib.md)の「`std.Test`」)。`bench/`の直下のプログラムと違って、回数のテストと`bench/run.sh`は`bench/compiler/`を読まない。
 
 ファイルはどれも`bench/compiler/`の直下に置く。大文字で始まるファイルが本番のモジュールで、`test_<領域>.em`がテストのファイルである。本番のモジュールは`Std.Test`をimportせず、エントリのファイルもimportしない。本番のモジュールはstdを`import List`のように修飾なしでimportするので、`bench/compiler/`のどのファイルも、大文字小文字を除いてstdのモジュールと同じ名前を持たない。同じ名前のファイルはstdのモジュールを隠し、大文字小文字だけが違うファイルはE1026になってstdに進まない ([モジュールと名前解決](../spec/modules.md)の「標準ライブラリ」)。テストの補助は、モジュールにせずテストのファイルの中に書く。テストのファイルは`import Std.Test`と書く。どのフェーズも自分の`run_heap`を走らせ、どのフェーズのインターフェースにもヒープの型変数`h`は出ない。`h`が出るのは、フェーズが自分の`run_heap`の中で使う補助の`Buf`だけである。
 
@@ -101,7 +101,7 @@
 | `Buf` | `Ref`の上の伸びる列 (`buf`、`push`、`size`、`freeze`)。逆順のリストに足し、最後に`Array`にする |
 | `Lex` | `lex : String -> <Panic> Result Diag (Array Tok)` |
 | `Layout` | `layout : Array Tok -> <Panic> Result Diag (Array Tok)` |
-| `Parse` | `parse : Array Tok -> <Panic> Result Diag (Array Item)`。カーソルを`Ref`に持ち、誤りを`Std.Fail`で返す |
+| `Parse` | `parse : Array Tok -> <Panic> Result Diag (Array Item)`。カーソルを`Ref`に持ち、誤りを`std.Fail`で返す |
 | `Pretty` | `items : Array Item -> Int -> Int -> <Panic> String`と`program : Array Item -> <Panic> String`。正規の形で印刷する |
 | `Core` | 名前を解決した中間表現。型`Ty` (`TVar Int`と`TCon String (List Ty)`)、制約`Constraint`、式`RExpr`、パターン`RPat`、関数`RDecl`。解く側の結果の印を診断の文にする`failure`は、どの解く側も使う |
 | `Resolve` | `resolve : Array Item -> <Panic> Result (List Diag) (Array RDecl)`。名前を解決し、誤りをすべて集める |
@@ -111,7 +111,7 @@
 | `Driver` | 出力`Out`、フェーズをつなぐ`front`と`compile_with`、`compile = compile_with Solve.solve`、コマンド行の`cli` |
 | `DriverPar` | `compile_par_chunked : Int -> String -> <Panic> Result (List Diag) Out`と`compile_par = compile_par_chunked 64`。名前の解決までを逐次に走らせ、関数の検査と印刷を、最初の引数の個数ずつの塊ごとに`par`の子で走らせる |
 
-エントリのファイルは組み立てごとに1つある。`compiler.em`は`main () = Driver.cli Driver.compile (Env.args ())`だけを持つ。変種の`compiler_eff.em`は解く側だけを替え、`main () = Driver.cli (Driver.compile_with SolveEff.solve) (Env.args ())`だけを持つ。算法も出力も基と同じで、違うのは推論の状態を`Ref`に持つかhandlerに持つかだけである。`SolveEff`のhandleは自然な形で書いてあり、最適化の「handlerへの特殊化」([Core IR](../spec/core-ir.md)の「handler への特殊化」) がそれを消す。`look`と`bind`は、特殊化した関数の写しを通る状態の受け渡しになり、evidenceを通らない。そのため2つの組み立てを比べると、自然に書いたエフェクトの状態が特殊化されたときの費用と、`Ref`のセルをexternの`get`と`set`で読み書きする費用の差がわかる。特殊化が効いていることは、`eml run --stats`の`evidence_steps`で確かめられる。この値は2つの組み立てで同じになり、関数の数に比例して増える (関数1つあたり約3)。`look`と`bind`の操作の数よりはるかに少ない。たとえば`gen.sh 400`の入力 (関数は2,001個、型変数は83,591個) では、どちらの組み立てでも6,016になる。handleが特殊化されずに残れば、`look`と`bind`の操作のたびに数が増え、2つの組み立ての値が離れる。`test_infer.em`と`test_driver.em`は、どの場合もeffの組み立てが基と同じ結果を返すことを確かめる。もう1つの変種の`compiler_par.em`は`main () = Driver.cli DriverPar.compile_par (Env.args ())`だけを持ち、走らせ方だけを替える。字句から名前の解決までは基と同じく逐次に走る。その後、関数を64個ずつの塊に分け、塊ごとに子が推論して`Solve.solve`を走らせる。`run_heap`は基と同じく関数ごとに1つである。印刷も、項目を64個ずつの塊に分けて子で`Pretty.items`を呼ぶ。子は`Par.reduce_range_grain`を粒度1で使って作る。`Par.map`は粒度の1024個以下を逐次に回すので、それより少ない塊では子を作らないためである ([標準ライブラリ](../spec/stdlib.md)の「`Std.Par`」)。塊の結果は添字の順に結ぶ。診断の列と変数の数はそのままつなぎ、印刷した文字列は空行でつないで最後に改行を足す。そのため、出力と診断は塊の大きさにもworkerの数にもよらず、基と同じになる。この組み立てで測るのは、`par`のforkとjoinの費用と、forkが昇格するときに子が捕まえた`items`と`decls`のグラフを共有する費用 (`eml run --stats`の`promotions`と`shared_objects`)、workerの数に対する速さの伸びである。字句から名前の解決までは逐次で、時間の多くを占めるので、伸びは1倍に近い。`test_driver.em`は、塊の大きさを1にした`compile_par_chunked 1`がforkを起こす形で、基と同じ結果を返すことを確かめる。本番のモジュールとエントリのファイルの行の数は、いまの13のモジュールと3つのエントリのファイルで1,569行である。
+エントリのファイルは組み立てごとに1つある。`compiler.em`は`main () = Driver.cli Driver.compile (Env.args ())`だけを持つ。変種の`compiler_eff.em`は解く側だけを替え、`main () = Driver.cli (Driver.compile_with SolveEff.solve) (Env.args ())`だけを持つ。算法も出力も基と同じで、違うのは推論の状態を`Ref`に持つかhandlerに持つかだけである。`SolveEff`のhandleは自然な形で書いてあり、最適化の「handlerへの特殊化」([Core IR](../spec/core-ir.md)の「handler への特殊化」) がそれを消す。`look`と`bind`は、特殊化した関数の写しを通る状態の受け渡しになり、evidenceを通らない。そのため2つの組み立てを比べると、自然に書いたエフェクトの状態が特殊化されたときの費用と、`Ref`のセルをexternの`get`と`set`で読み書きする費用の差がわかる。特殊化が効いていることは、`eml run --stats`の`evidence_steps`で確かめられる。この値は2つの組み立てで同じになり、関数の数に比例して増える (関数1つあたり約3)。`look`と`bind`の操作の数よりはるかに少ない。たとえば`gen.sh 400`の入力 (関数は2,001個、型変数は83,591個) では、どちらの組み立てでも6,016になる。handleが特殊化されずに残れば、`look`と`bind`の操作のたびに数が増え、2つの組み立ての値が離れる。`test_infer.em`と`test_driver.em`は、どの場合もeffの組み立てが基と同じ結果を返すことを確かめる。もう1つの変種の`compiler_par.em`は`main () = Driver.cli DriverPar.compile_par (Env.args ())`だけを持ち、走らせ方だけを替える。字句から名前の解決までは基と同じく逐次に走る。その後、関数を64個ずつの塊に分け、塊ごとに子が推論して`Solve.solve`を走らせる。`run_heap`は基と同じく関数ごとに1つである。印刷も、項目を64個ずつの塊に分けて子で`Pretty.items`を呼ぶ。子は`Par.reduce_range_grain`を粒度1で使って作る。`Par.map`は粒度の1024個以下を逐次に回すので、それより少ない塊では子を作らないためである ([標準ライブラリ](../spec/stdlib.md)の「`std.Par`」)。塊の結果は添字の順に結ぶ。診断の列と変数の数はそのままつなぎ、印刷した文字列は空行でつないで最後に改行を足す。そのため、出力と診断は塊の大きさにもworkerの数にもよらず、基と同じになる。この組み立てで測るのは、`par`のforkとjoinの費用と、forkが昇格するときに子が捕まえた`items`と`decls`のグラフを共有する費用 (`eml run --stats`の`promotions`と`shared_objects`)、workerの数に対する速さの伸びである。字句から名前の解決までは逐次で、時間の多くを占めるので、伸びは1倍に近い。`test_driver.em`は、塊の大きさを1にした`compile_par_chunked 1`がforkを起こす形で、基と同じ結果を返すことを確かめる。本番のモジュールとエントリのファイルの行の数は、いまの13のモジュールと3つのエントリのファイルで1,569行である。
 
 テストのファイルは`test_lex.em`、`test_layout.em`、`test_parse.em`、`test_resolve.em`、`test_infer.em`、`test_driver.em`で、`crates/eml_cli/tests/bench_compiler.rs`がふだんの実行で流す ([テスト戦略](testing.md)の「性能のテスト」)。
 
@@ -200,7 +200,7 @@ atom      = lower | Upper | Int | String | "(" ")" | "(" expr ")"
 `Driver`はフェーズをつなぐ。字句、レイアウト、構文解析は最初の誤りで止まり、名前の解決は誤りをすべて返し、推論は関数ごとに1つまで返す。`compile_with`は解く側を引数に取る。誤りがなければ、`Out`に正規の形で印刷した文字列、項目の数、どの関数の変数の数も足したもの (`tvars`) を入れて返す。
 
 - `eml run compiler.em FILE`は、`Fs.read_text`で読んだ入力をコンパイルし、1行`ok items=<n> lines=<l> bytes=<b> tvars=<t>`を書く。`l`と`b`は印刷した文字列の行とバイトの数である
-- `eml run compiler.em --print FILE`は、印刷した文字列を`Std.Stdout`でそのまま書く。入力が正規の形なら、出力は入力と同じバイトの列になる
+- `eml run compiler.em --print FILE`は、印刷した文字列を`std.Stdout`でそのまま書く。入力が正規の形なら、出力は入力と同じバイトの列になる
 - 診断があれば、どれも`<行>:<列>: error: <メッセージ>`の形で標準エラーに書き、終了コード1で終わる。ほかの引数の並びは`usage: compiler [--print] FILE`でpanicする
 
 このコンパイラの受け入れがemlと一致すると主張するのは、次の入力の約束に入るプログラムについてだけである。そのプログラムについて、このコンパイラが診断を出さないのは、`eml check`が誤りを出さないときだけである。約束の外では、正しいemlを断ってよい (`Int`でない`==`、`<A>>`、入れ子のパターン、関数の型を返す関数)。emlが断るものを受けてよいのは、エフェクトのrowのためだけである (`<Panic>`のないシグネチャの中の`+`)。計測の入力の生成器 (下の「小さなコンパイラの計測」) は、長さの形の入力をこの約束どおりに書く。
@@ -345,11 +345,11 @@ bench/run.sh
 
 ガードした行 ([ネイティブの実行系](../spec/native.md)の「ガードした行」) の速い道を測るプログラムが通ることは、次の手順で確かめる。releaseの`eml`で、`bench/`の`byte_loop`、`bytes_loop`、`char_loop`、`words_loop`、`sieve_by_hand`、`sieve_var`、`fannkuch_by_hand`、`fannkuch_var`、`spectral_norm`、`nbody`を、`EML_WORKERS=1`の上と同じcachegrindで流す。`cg_annotate --threshold=0`の出力から、24のガードした行のエントリ`eml_x_<行>`と本体`rows::sync::<行>`の名前を探し、どのプログラムにも1つも出なければよい。これらのプログラムは、範囲の外の添字も、2バイト以上の文字も、数が1でない配列への書きも持たないので、遅い道を通らない。ガードした行を入れる前の木で同じ手順を流すと、10のプログラムのどれにも名前が出た。だからこの手順は落ちうる。ガードした行か、これらのプログラムを変える段は、この手順を流し直す。
 
-`Std.Heap`のセルの費用は、`bench/run.sh`の既定の大きさでは比べられない。既定の大きさでは、ロードの命令が大半を占めるためである。そこで、門の大きさを引数で渡して実行の分を比べる。大きさは、`uf_var.em`、`uf.em`、`uf_one_cell.em`、`uf_poly.em`がN = 200000、`vec_mut.em`と`vec_swap.em`がN = 1000000である。releaseの`eml`を`EML_WORKERS=1`で走らせ、`bench/measure.sh`の`bench_count`で、大きさを渡した実行と、同じ大きさを渡した`--load-only`の実行を数える。全体からロードを引いた値が実行の分である。門は2つの比で、`uf_one_cell`/`uf_var`と`vec_swap`/`vec_mut`がどちらも1.25以下であることである。`uf`/`uf_var`と`uf_poly`/`uf_var`の比は記録で、門にしない。命令の数は、`Array (Ref h Int)`のセルを読むたびの2度目のロードの待ちを見ないので、同じ大きさの実時間も記録する。実時間は門にしない。`Std.Heap`の行の下ろし方か、領域のエントリを変える段は、この比を測り直す。
+`std.Heap`のセルの費用は、`bench/run.sh`の既定の大きさでは比べられない。既定の大きさでは、ロードの命令が大半を占めるためである。そこで、門の大きさを引数で渡して実行の分を比べる。大きさは、`uf_var.em`、`uf.em`、`uf_one_cell.em`、`uf_poly.em`がN = 200000、`vec_mut.em`と`vec_swap.em`がN = 1000000である。releaseの`eml`を`EML_WORKERS=1`で走らせ、`bench/measure.sh`の`bench_count`で、大きさを渡した実行と、同じ大きさを渡した`--load-only`の実行を数える。全体からロードを引いた値が実行の分である。門は2つの比で、`uf_one_cell`/`uf_var`と`vec_swap`/`vec_mut`がどちらも1.25以下であることである。`uf`/`uf_var`と`uf_poly`/`uf_var`の比は記録で、門にしない。命令の数は、`Array (Ref h Int)`のセルを読むたびの2度目のロードの待ちを見ないので、同じ大きさの実時間も記録する。実時間は門にしない。`std.Heap`の行の下ろし方か、領域のエントリを変える段は、この比を測り直す。
 
 ### スクリプトの計測
 
-`tests/ui/run/scripts/` のスクリプトのうち入力の大きさが効く4本と、手元の TLS の server から `Std.Http` で本文を取る `https-get` と、数値計算の5つのプログラムを、Python と比べる。目標は、ロードマップの速さの目標 (Python 3.14 の 1.5 倍以下の実時間) である。`bench/` の基準のプログラムと違い、命令の数でなく実時間と最大の常駐メモリを見る。比べる相手の Python の実行が、命令の数で比べられる形でないためである。
+`tests/ui/run/scripts/` のスクリプトのうち入力の大きさが効く4本と、手元の TLS の server から `std.Http` で本文を取る `https-get` と、数値計算の5つのプログラムを、Python と比べる。目標は、ロードマップの速さの目標 (Python 3.14 の 1.5 倍以下の実時間) である。`bench/` の基準のプログラムと違い、命令の数でなく実時間と最大の常駐メモリを見る。比べる相手の Python の実行が、命令の数で比べられる形でないためである。
 
 ```sh
 bench/scripts.sh
@@ -510,8 +510,8 @@ bench/compiler.sh [--only REGEX]
 | `alloc+rc` | 仕組み | 役割`alloc`と役割`rc`の和 |
 | `ev` | 仕組み | 役割`ev`。`eml_rt_ev_lookup`、`eml_rt_ev_clause`、`eml_rt_ev_last_state`、`eml_rt_ev_set_state`のエントリの時間を含む。エントリの時間は、呼んだ所の役割に付く ([プロファイラ](../spec/profile.md)の「道具の表示」) |
 | `call` | 仕組み | 役割`call` |
-| `string` | ライブラリ | `Std.String.*`のフレームか、`eml_x_Str*`の葉を持つ採取。インラインの文字列の行 (`StrByteAt`、`StrByteLength`) は見えないので、呼んだ側に数える |
-| `map` | ライブラリ | `Std.Map.*`か`Std.Set.*`のフレームを持つ採取 |
+| `string` | ライブラリ | `std.String.*`のフレームか、`eml_x_Str*`の葉を持つ採取。インラインの文字列の行 (`StrByteAt`、`StrByteLength`) は見えないので、呼んだ側に数える |
+| `map` | ライブラリ | `std.Map.*`か`std.Set.*`のフレームを持つ採取 |
 
 `Ref`の読み書きは割合にしない。`get`と`set`はインラインのセルの行で、slotの読み書きは役割`code`に、`dup`と`decref`は役割`rc`に入るためである。`ev_clause`の下の`dup_slow`も役割`rc`に入るので、`ev`ではなく`alloc+rc`に出る。
 
@@ -1083,7 +1083,7 @@ x86_64のLinuxでは、深いプローブの採取は、刻みの約2,500回の�
 
 ### `par`の計測
 
-ネイティブのコードの`par`の費用と速さの伸びを記録する。[ロードマップ](../future/roadmap.md)の項目「joinでの手伝い」と、盗みの周りに残る費用を扱う段はここの数で読み、[標準ライブラリ](../spec/stdlib.md)の「`Std.Par`」はネスト1段あたりのバイト数を引く。
+ネイティブのコードの`par`の費用と速さの伸びを記録する。[ロードマップ](../future/roadmap.md)の項目「joinでの手伝い」と、盗みの周りに残る費用を扱う段はここの数で読み、[標準ライブラリ](../spec/stdlib.md)の「`std.Par`」はネスト1段あたりのバイト数を引く。
 
 機種、OS、rustc、valgrindは上の表と同じである。実時間は、releaseの`eml run --workers N <ファイル>` (`bench/`のファイルには引数を付ける) のプロセス全体の時間で、単位は1 msである。実行の分は、全体から`--load-only`の値を引いたものである。速さの伸びは、実行の分の中央値の比である。命令の数は、workerが1つのvalgrindの`Ir` (cachegrind) である。forkのたびに印を付けてdeckに載せる873ccfe7を、比べる相手として同じ組で測った。条件を交互にし、N = 1と2は7回、N = 4と8は5回を1組として3組を測り、組ごとの中央値の中央値を載せる。下の項目のうち、カットオフ20の再帰、`usleep`の列、`Bytes.find`の列はb25d18f5で、条件を交互にした7回の中央値 (大きさ40の写しは21回) である。ネスト1段あたりのバイト数はd129174fで測った。
 
@@ -1194,7 +1194,7 @@ x86_64のLinuxでは、深いプローブの採取は、刻みの約2,500回の�
 
 ### 組んだアプリの大きさ
 
-`aot::link::size` (「組んだアプリのテスト」は[テスト戦略](testing.md)にある) が測る、`crates/eml_cli/tests/aot/hello.em`を`console`で組んだアプリの読み込む大きさである。ELFとMach-Oでは、`__LINKEDIT`と`__PAGEZERO`を除く読み込むsegmentのファイルの大きさの和で、PEでは区画の生の大きさの和である。テストの上限`LOADED_LIMIT`は、この値の1.25倍を64 KiBに切り上げた値である。実行系のライブラリのprofile `rtlib`を変えたら、測り直して上限も変える。上限は決めたときの値から求めたもので、aarch64のmacOSのhello-worldは上限の81%である。テストは通ったときも測った値を標準エラーに書き、`.config/nextest.toml`がその出力を出させるので、CIの各runnerの値はジョブ`aot`のログで読める。`Std.Tls`を使う`tls_client.em`の値は、hello-worldより大きいことだけを確かめる。
+`aot::link::size` (「組んだアプリのテスト」は[テスト戦略](testing.md)にある) が測る、`crates/eml_cli/tests/aot/hello.em`を`console`で組んだアプリの読み込む大きさである。ELFとMach-Oでは、`__LINKEDIT`と`__PAGEZERO`を除く読み込むsegmentのファイルの大きさの和で、PEでは区画の生の大きさの和である。テストの上限`LOADED_LIMIT`は、この値の1.25倍を64 KiBに切り上げた値である。実行系のライブラリのprofile `rtlib`を変えたら、測り直して上限も変える。上限は決めたときの値から求めたもので、aarch64のmacOSのhello-worldは上限の81%である。テストは通ったときも測った値を標準エラーに書き、`.config/nextest.toml`がその出力を出させるので、CIの各runnerの値はジョブ`aot`のログで読める。`std.Tls`を使う`tls_client.em`の値は、hello-worldより大きいことだけを確かめる。
 
 - x86_64のLinux: コミットd6b46bbで、上の表と同じ機種とOSで、devShellの`cc` (nixのldのラッパー) でリンクして測った。rustcはrustc 1.100.1 (20ddd0171 2026-11-25) である
 - aarch64のLinux、aarch64のmacOS、x86_64のWindows: d129174fで、CIのジョブ`aot`の実行49712253714で、GitHubのrunner (`ubuntu-24.04-arm`、`macos-15`、`windows-2025`) で、devShellを通さずにリンクして測った。同じ実行のx86_64のLinux (`ubuntu-24.04`、devShellを通さない`cc`) の値は、hello-worldが984,641、`tls_client.em`が4,609,837である
@@ -1208,7 +1208,7 @@ x86_64のLinuxでは、深いプローブの採取は、刻みの約2,500回の�
 
 ## ネットワークの計測
 
-`bench/net.sh` は、`Std.Net` を本物の driver の上で動かす物差しである。release ビルドの eml で `bench/net/cases.tsv` の件を流し、1件1行の JSONL を標準出力に出す。`python3 -I bench/net/report.py` がそれを Markdown の表にし、strace の run があるラベルには syscall の目標の表も出す。テストではなく、CI では流さない。命令の数でなく CPU の時間と syscall の数を測るので、同じ機械で前と後を並べたときだけ意味がある。
+`bench/net.sh` は、`std.Net` を本物の driver の上で動かす物差しである。release ビルドの eml で `bench/net/cases.tsv` の件を流し、1件1行の JSONL を標準出力に出す。`python3 -I bench/net/report.py` がそれを Markdown の表にし、strace の run があるラベルには syscall の目標の表も出す。テストではなく、CI では流さない。命令の数でなく CPU の時間と syscall の数を測るので、同じ機械で前と後を並べたときだけ意味がある。
 
 `bench.py` は `LABEL=EML` を1つ以上受け取る。2つ以上渡すと、時間の run を件ごとに交互に流す。`LABEL=EML@DIR` と書いたラベルは、件のプログラムを `DIR` から読む。`std/` の型が変わり、前のコミットの eml が今のプログラムを型検査できないときに使う。`DIR` には、そのコミットの `bench/net` を `git archive <コミット> bench/net | tar -x -C <置き場所>` で取り出したものを渡す。件の行と引数と `peer.py` は今の `bench/net` のものを使い、`@DIR` のないラベルは今のプログラムを使う。`--only REGEX` で件を絞り、`--stats` で `eml run --stats` の `RunStats` を1回取る。`--stats` の run は検査モードなので、時間には使わない。
 
@@ -1218,7 +1218,7 @@ x86_64のLinuxでは、深いプローブの採取は、刻みの約2,500回の�
 
 ### 件
 
-eml の側は `Std.Net` で書く。相手は同じ run の中の eml のタスク (`-self`) か、ブロックする socket の Python (`peer.py`、`-py`) である。`-py` の件では eml のプロセスだけを測る。名前が `py:` で始まる件は Python 同士の床で、時間だけを測る。
+eml の側は `std.Net` で書く。相手は同じ run の中の eml のタスク (`-self`) か、ブロックする socket の Python (`peer.py`、`-py`) である。`-py` の件では eml のプロセスだけを測る。名前が `py:` で始まる件は Python 同士の床で、時間だけを測る。
 
 | 件 | 何をするか | 単位 |
 |---|---|---|
@@ -1620,9 +1620,9 @@ driverが保留のkeyへの`submit`をどのビルドでも断るようにした
 
 ### `Map` と `Set` の釣り合いの形
 
-- 主張: `Std.Map` と `Std.Set` は、左右の高さの差をコンストラクタで表す AVL 木にする。高さか大きさを `match` か `if` の値として読む釣り合いの関数は合流のブロックを作り、token は合流へ流れない ([LIR](../spec/lir.md) の「token の流れ」) ので、節の箱を使い回せない。成分を受ける `bal l k v r` の形も、使い回しが 0 である。赤黒木は確保が約2倍で、更新が 25〜45% 遅い。`Set` を `Map a Unit` にしないのは、確保の数が同じで、節が1語小さく、API に `Unit` が出ないためである
+- 主張: `std.Map` と `std.Set` は、左右の高さの差をコンストラクタで表す AVL 木にする。高さか大きさを `match` か `if` の値として読む釣り合いの関数は合流のブロックを作り、token は合流へ流れない ([LIR](../spec/lir.md) の「token の流れ」) ので、節の箱を使い回せない。成分を受ける `bal l k v r` の形も、使い回しが 0 である。赤黒木は確保が約2倍で、更新が 25〜45% 遅い。`Set` を `Map a Unit` にしないのは、確保の数が同じで、節が1語小さく、API に `Unit` が出ないためである
 - 数値: release、5回の中央値。文字列のキー 2000 種に30万回の `upsert` で、採った形 0.21 秒、赤黒木 0.26 秒、高さの欄を持つ AVL 0.49 秒、OCaml の AVL 0.37 秒、Adams の木 0.36 秒、AA 木 0.32 秒。昇順の Int のキー30万では 0.37 秒、0.53 秒、0.69 秒、0.64 秒、0.62 秒、0.55 秒。5万個に100万回の `lookup` はどれも 0.43〜0.45 秒。昇順の2万個を入れる確保は、検査モードで採った形 40012、赤黒木 99955、高さの欄を持つ AVL 327230、OCaml の AVL 347213、Adams の木 416480。2319493b に試作を足した木で測った。リポジトリにない試作で、コミットからは再現できない
-- 根拠にしている所: [標準ライブラリ](../spec/stdlib.md) の「`Std.Map`」と「`Std.Set`」の釣り合いを直す関数の項、`bench/std_map.em`
+- 根拠にしている所: [標準ライブラリ](../spec/stdlib.md) の「`std.Map`」と「`std.Set`」の釣り合いを直す関数の項、`bench/std_map.em`
 
 ### Rustの実装との比の主な原因
 
@@ -1637,11 +1637,11 @@ driverが保留のkeyへの`submit`をどのビルドでも断るようにした
 
     | emlの関数と位置 | 種類 | 回数 |
     |---|---|---:|
-    | `Std.Map.to_list`の`go`: `std/Map.em`の223行 (`LeftHigh`) 82、224行 (`Even`) 252、225行 (`RightHigh`) 65。`main.em`の91行と93行の`report`から届く | 共有の道の`release`の、残す子の`dup` | 399 |
-    | `main` (`report`を展開したもの): `main.em`の91行と93行からの`Std.Map.to_list`の呼び出し (`Map.em`の226行) | 生成した`dup` | 2 |
+    | `std.Map.to_list`の`go`: `std/Map.em`の223行 (`LeftHigh`) 82、224行 (`Even`) 252、225行 (`RightHigh`) 65。`main.em`の91行と93行の`report`から届く | 共有の道の`release`の、残す子の`dup` | 399 |
+    | `main` (`report`を展開したもの): `main.em`の91行と93行からの`std.Map.to_list`の呼び出し (`Map.em`の226行) | 生成した`dup` | 2 |
     | 実行系の`Ctx::evv_enter` | 実行系の`dup` | 1 |
 
-    共有の道の`eml_rt_release`は1回の実行で200回で、どれも`Std.Map.to_list`の`go`にある (`Map.em`の224行が142、223行が32、225行が26)。レコードの更新を分けない形では193,265回だった。
+    共有の道の`eml_rt_release`は1回の実行で200回で、どれも`std.Map.to_list`の`go`にある (`Map.em`の224行が142、223行が32、225行が26)。レコードの更新を分けない形では193,265回だった。
 
     `grep -n エラー`は`rc_increments`が2で、`search` (`main.em`の64行。92行の`List.fold`から届く) の生成した`dup`が1、`Ctx::evv_enter`が1である。`eml_rt_release`の呼び出しはない。
 
@@ -1649,17 +1649,17 @@ driverが保留のkeyへの`submit`をどのビルドでも断るようにした
 
     | emlの関数と位置 | 種類 | 回数 |
     |---|---|---:|
-    | `Std.List.nth`、`List.em`の84行71列。`json_line`の`pick` (`main.em`の129行) から | 共有の道の`release`の、残す子の`dup` | 77,764 |
-    | `Std.List.nth`、`List.em`の84行35列 | 共有の道の`release`の、残す子の`dup` | 38,882 |
-    | `Std.List.zip`の`go`、`List.em`の91行35列。`json_line` (`main.em`の132行) から | 共有の道の`release`の、残す子の`dup` | 58,323 |
-    | `Std.List.zip`の`go`、`List.em`の91行31列 | 共有の道の`release`の、残す子の`dup` | 19,441 |
-    | `Std.List.index_of`、`List.em`の101行。見出しの行だけ | 共有の道の`release`の、残す子の`dup` | 3 |
+    | `std.List.nth`、`List.em`の84行71列。`json_line`の`pick` (`main.em`の129行) から | 共有の道の`release`の、残す子の`dup` | 77,764 |
+    | `std.List.nth`、`List.em`の84行35列 | 共有の道の`release`の、残す子の`dup` | 38,882 |
+    | `std.List.zip`の`go`、`List.em`の91行35列。`json_line` (`main.em`の132行) から | 共有の道の`release`の、残す子の`dup` | 58,323 |
+    | `std.List.zip`の`go`、`List.em`の91行31列 | 共有の道の`release`の、残す子の`dup` | 19,441 |
+    | `std.List.index_of`、`List.em`の101行。見出しの行だけ | 共有の道の`release`の、残す子の`dup` | 3 |
     | `json_line`、`main.em`の129行 (`List.nth i row.fields`) | 生成した`dup` | 38,882 |
     | `rows`、`main.em`の48行 (`yield (Row { … })`) | 生成した`dup` | 19,442 |
-    | `Std.List.zip`、`List.em`の93行 (`go Nil xs ys`) | 生成した`dup` | 19,441 |
+    | `std.List.zip`、`List.em`の93行 (`go Nil xs ys`) | 生成した`dup` | 19,441 |
     | `Ctx::evv_enter` | 実行系の`dup` | 3 |
 
-    共有の道の`eml_rt_release`は194,412回 (1件あたり10.0) で、`List.em`の84行71列が77,764、84行35列が38,882、91行31列が38,882、91行35列が38,882、101行が2である。数えないもの: `Std.String.join`は、不死の`","`を1件ごとに1回`dup`する。共有の道の`release`と残す子の`dup`の数は、速いモードと検査モードで同じである
+    共有の道の`eml_rt_release`は194,412回 (1件あたり10.0) で、`List.em`の84行71列が77,764、84行35列が38,882、91行31列が38,882、91行35列が38,882、101行が2である。数えないもの: `std.String.join`は、不死の`","`を1件ごとに1回`dup`する。共有の道の`release`と残す子の`dup`の数は、速いモードと検査モードで同じである
 - 根拠にしている所: [ネイティブ化の設計](../future/native.md)の「目的と範囲」の目標、上の「C/Rustとの比べ方」、「1バイトずつ回すループ」、[ロードマップ](../future/roadmap.md)の「ネイティブ化」の、確保と解放を生成したコードで展開する項目と、「フロントエンドとパス」の`++`の連なりをまとめる項目の見直す条件
 
 ### Cranelift のコードと Rust の1回の走査
@@ -1839,13 +1839,13 @@ driverが保留のkeyへの`submit`をどのビルドでも断るようにした
 
 - 主張: `par`のforkの費用は、forkが昇格するかで2つに分かれる。昇格しないforkは、記録を書いて輪に出し入れし、子を親のフレームで動かすだけで、印付けもdeckへの公開も子のIDも払わない。昇格するforkは、それに加えて、forkのたびに印を付けて公開していたときと同じ3つのエントリの仕事 (`share`、deckの操作、取り戻し、移し戻し) を払う。どちらも、子の閉包の確保と解放と子の仕事が足される。stdの`par`が子を包む分はない
 - 数値: 上の「`par`の計測」の、d129174fと873ccfe7のN = 1の実行の分の命令の数である。ほとんどのforkが昇格しない`pfib 30`はforkあたり約1,064命令で、873ccfe7の約1,549命令より31.3%少ない。平らなループは41.6%少ない。どのforkも昇格する`pfib_cos 30`はforkあたり約1,852命令で、873ccfe7の約1,776命令より4.3%多く、N = 1の実時間は7.0%、CPU時間は7〜8%多い。増えた分の多くは、Cの呼び出しの前に`eml_rt_flush`を通って1つずつ昇格する道の、forkごとの費用である。昇格したforkの内訳は、55fa70a7の`pfib 30`の数で読む。3つのエントリはforkあたり776命令で、いちばん大きい部分は子の閉包に印を付ける`share`のforkあたり約206命令である。forkの道はmutexを取らず、deckを操作する`idle::offer`と`fork::take_own`は合わせてforkあたり232命令である
-- 根拠にしている所: [標準ライブラリ](../spec/stdlib.md)の「`Std.Par`」、[スケジューラ](../spec/scheduler.md)の「`par`のforkとjoin」、[ロードマップ](../future/roadmap.md)の「マルチコア対応」
+- 根拠にしている所: [標準ライブラリ](../spec/stdlib.md)の「`std.Par`」、[スケジューラ](../spec/scheduler.md)の「`par`のforkとjoin」、[ロードマップ](../future/roadmap.md)の「マルチコア対応」
 
-### `Std.Par`のロード
+### `std.Par`のロード
 
-- 主張: `Std.Par`をimportするプログラムは`Std.Array`、`Std.MutArray`、`Std.MutUnboxedArray`、`Std.UnboxedArray`も読み込むので、データ並列の関数を呼ぶかどうかによらずロードが増える。ロードの後の実行は変わらない
-- 数値: Mac17,2 (Apple M5) で、`bench/pfib.em`を、releaseの`EML_WORKERS=1 /usr/bin/time -l target/release/eml run [--load-only] bench/pfib.em`で5回ずつ走らせた中央値である。`Std.Par`がデータ並列の関数を持つ前の975b8199では、`run --load-only`は9367万命令、実行の分 (全体からロードを引いた値) は1億6924万命令だった。1f56b1a2では、`run --load-only`が1億5238万命令に、実行の分が1億6957万命令になった。ロードは約5900万命令増え、実行の分の差は0.2%である
-- 根拠にしている所: [標準ライブラリ](../spec/stdlib.md)の「`Std.Par`」、[モジュールと名前解決](../spec/modules.md)の「標準ライブラリ」
+- 主張: `std.Par`をimportするプログラムは`std.Array`、`std.MutArray`、`std.MutUnboxedArray`、`std.UnboxedArray`も読み込むので、データ並列の関数を呼ぶかどうかによらずロードが増える。ロードの後の実行は変わらない
+- 数値: Mac17,2 (Apple M5) で、`bench/pfib.em`を、releaseの`EML_WORKERS=1 /usr/bin/time -l target/release/eml run [--load-only] bench/pfib.em`で5回ずつ走らせた中央値である。`std.Par`がデータ並列の関数を持つ前の975b8199では、`run --load-only`は9367万命令、実行の分 (全体からロードを引いた値) は1億6924万命令だった。1f56b1a2では、`run --load-only`が1億5238万命令に、実行の分が1億6957万命令になった。ロードは約5900万命令増え、実行の分の差は0.2%である
+- 根拠にしている所: [標準ライブラリ](../spec/stdlib.md)の「`std.Par`」、[モジュールと名前解決](../spec/modules.md)の「標準ライブラリ」
 
 ### 計測のプログラムのページの留め
 
@@ -1906,16 +1906,16 @@ driverが保留のkeyへの`submit`をどのビルドでも断るようにした
 
 ### `Ref`のセルの費用
 
-- 主張: `Std.Heap`のセルの読み書きは、表を1つのセルに持つ形なら、`var`と`MutArray`の形の約1.13倍の命令で済む。要素ごとのセルを配列に持つ形は、命令の数では約1.26倍だが、時間では約2.1倍になる。アクセスのたびに、配列の要素を読み、次にslotを読む2度目のロードを払うためで、命令の数にはこれが出ない。そのため、密な表は1つのセルに入れる。領域の配列の入れ物を作らないのはこのためで、1つのセルの形が門の1.25倍より十分に小さい。数えるセルにしないのは、試作の数えるセルが`var`の基準の3.35倍だったためである
+- 主張: `std.Heap`のセルの読み書きは、表を1つのセルに持つ形なら、`var`と`MutArray`の形の約1.13倍の命令で済む。要素ごとのセルを配列に持つ形は、命令の数では約1.26倍だが、時間では約2.1倍になる。アクセスのたびに、配列の要素を読み、次にslotを読む2度目のロードを払うためで、命令の数にはこれが出ない。そのため、密な表は1つのセルに入れる。領域の配列の入れ物を作らないのはこのためで、1つのセルの形が門の1.25倍より十分に小さい。数えるセルにしないのは、試作の数えるセルが`var`の基準の3.35倍だったためである
 - 数値: 機種、OS、rustc、valgrindは「今の数値」の`bench/run.sh`の表と同じである。命令の数は「命令の数の測り方」の門の大きさ (`uf`の4行はN = 200000、ベクタの2行はN = 1000000) の実行の分で、d6b46bbで測った
   - 門の比: `uf_one_cell`/`uf_var`は1.1308 (294407984対260345864)、`vec_swap`/`vec_mut`は1.1310 (215039072対190136476) である。記録の比は、`uf`/`uf_var`が1.2560、`uf_poly`/`uf_var`が1.2550である。`uf_poly`は、row多相のトップレベルの関数を通しても`uf`とほぼ同じ費用である
   - ベクタ: push 1回あたりの実行の分は、`vec_mut`が190.1命令、`vec_swap`が215.0命令である。`vec_swap`の`--stats`は`allocations` 32で、pushの回数を2倍にすると確保がちょうど1つ増える (`vectors_allocate_logarithmically`)。`boxes`は100015である
   - 長さのセル: 長さを2つ目のセル`Ref h Int`に持つ形 (1bcdd726の`vec_swap.em`) は、`vec_mut`の1.3407倍で、push 1回あたり255.0命令だった。`Int`の値を`set`のたびに箱に入れるためである。穴を`Option`にした形は2.0196倍で、pushごとに`Some`の箱を1つ確保した (`allocations` 100032)。今の`vec_swap.em`は、長さを`vec_mut.em`と同じくループの添字で渡す
   - `uf`の時間: 42125158のreleaseの`eml`を`EML_WORKERS=1`で、N = 3000000で行を交互に5回走らせた中央値から、`--load-only`の時間を引いた実行の分は、`uf_var`が668 ms、`uf`が1418 ms (2.12倍)、`uf_one_cell`が758 ms (1.13倍) である。ベクタはN = 20000000で、`vec_mut`が353 ms、`vec_swap`が362 ms (1.03倍) である
   - `new`の費用: 併合の回数を0にした`uf.em`と`uf_var.em`の写しをN = 200000で数えると、実行の分は128601375命令と19002091命令で、差はセル1つあたり約274命令である。これは`Array.tabulate`で`Ref`の配列を作る分と、終わりに領域を解放する分を含む。N = 3000000の実時間の中央値は136 msと42 msで、セル1つあたり約16 nsである。これは`uf`と`uf_var`の実時間の差の12%にあたる。callgrindでは、`new` 1回は約205命令で、そのうち約170命令がevidence passingの道 (`ev_clause`、`ev_lookup`、`ev_set_state`、`ev_last_state`)、37命令が行`HeapRegionAlloc`である
-  - ロード: 9d23daf7の`--load-only`を数えると、`Std.Heap`のimportだけでは命令は約170万増える。`run_heap (fn () -> get (new 1))`は`run_heap (fn () -> 1)`より約2150万命令多く (47198023対25652344)、`cg_annotate --diff`では増えた分のすべてがCraneliftのコードを作る分 (regalloc2、egraph、emit) にある。同じ形の利用者のhandlerは100万から200万命令で済む。`run_heap`のhandlerを特殊化しないので、evidence passingの補助と`yields`の形をコンパイルするためと推定する
+  - ロード: 9d23daf7の`--load-only`を数えると、`std.Heap`のimportだけでは命令は約170万増える。`run_heap (fn () -> get (new 1))`は`run_heap (fn () -> 1)`より約2150万命令多く (47198023対25652344)、`cg_annotate --diff`では増えた分のすべてがCraneliftのコードを作る分 (regalloc2、egraph、emit) にある。同じ形の利用者のhandlerは100万から200万命令で済む。`run_heap`のhandlerを特殊化しないので、evidence passingの補助と`yields`の形をコンパイルするためと推定する
   - 領域の配列との差: 設計のときの、平らな`Array Int`をその場で書き換えるunion-findの試作は、時間で`uf_var`の0.81倍だった。試作のプログラムはリポジトリにない。領域の配列はこれに近い費用になる。実装の1つのセルの形は1.13倍である。差の一部は、`get`が配列を所有した値で返すことにある
-- 根拠にしている所: [標準ライブラリ](../spec/stdlib.md)の「`Std.Heap`」の、密な表を1つのセルに入れる段落、[ロードマップ](../future/roadmap.md)の「フロントエンドとパス」の、evidence passingの最適化と`Std.Heap.get`の結果を借りる項目
+- 根拠にしている所: [標準ライブラリ](../spec/stdlib.md)の「`std.Heap`」の、密な表を1つのセルに入れる段落、[ロードマップ](../future/roadmap.md)の「フロントエンドとパス」の、evidence passingの最適化と`std.Heap.get`の結果を借りる項目
 
 ### 実行の分に混ざるアロケータの状態
 

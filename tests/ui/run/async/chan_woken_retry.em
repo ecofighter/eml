@@ -1,6 +1,6 @@
 -- 起こされた受け手より先に、速い道の受け手が品物を取ることがある。そのとき起こされた受け手は列の後ろで待ち直す。
 -- どの順でも、2つの品物は2つの受け手に1つずつ届く。どちらが何を受け取るかはスケジュールで決まるので、並べ替えて
--- 出力する (docs/spec/stdlib.md の「`Std.Chan`」)。
+-- 出力する (docs/spec/stdlib.md の「`std.Chan`」)。
 import Async (Async)
 import Async
 import Chan

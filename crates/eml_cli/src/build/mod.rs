@@ -251,8 +251,8 @@ pub fn variant<'a>(
     let mut gui = false;
     for module in modules {
         match module {
-            "Std.Tls" => tls = true,
-            "Std.Gui" => gui = true,
+            "std.Tls" => tls = true,
+            "std.Gui" => gui = true,
             _ => {}
         }
     }
@@ -269,7 +269,7 @@ pub fn variant<'a>(
 /// (docs/spec/build.mdの「誤りと終了コード」)。
 #[derive(Debug)]
 pub enum Error {
-    /// `Std.Gui`を読むプログラムを`console`で組もうとした。
+    /// `std.Gui`を読むプログラムを`console`で組もうとした。
     GuiNeedsProfile,
     /// このコンパイラの対象が、`eml build`の組める対象でない。
     Unsupported,
@@ -316,7 +316,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::GuiNeedsProfile => {
-                f.write_str("error: `Std.Gui` needs the gui profile (eml build --profile gui)")
+                f.write_str("error: `std.Gui` needs the gui profile (eml build --profile gui)")
             }
             Error::Unsupported => f.write_str("error: eml build is not supported on this machine"),
             Error::NoRuntime { variant, dir } => write!(

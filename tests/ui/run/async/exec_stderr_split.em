@@ -1,5 +1,5 @@
 -- clock: real (the test driver has no processes)
--- `Exec.pipe_stderr` の子の標準出力と標準エラーを、2つのタスクで読み分ける (docs/spec/stdlib.md の「`Std.Exec`」)。
+-- `Exec.pipe_stderr` の子の標準出力と標準エラーを、2つのタスクで読み分ける (docs/spec/stdlib.md の「`std.Exec`」)。
 -- 子はこのファイルを引数で流した eml で、標準出力と標準エラーにそれぞれ pipe の buffer より多い 128 KiB 余りを
 -- 交互に書く。1つのタスクが片方を読み切ってからもう片方を読むと、子は読まれない側の書き込みで止まり、読みも終わらない。
 -- 結果は両方のタスクが終わってから決まった順に出すので、出力は読みの速さによらない

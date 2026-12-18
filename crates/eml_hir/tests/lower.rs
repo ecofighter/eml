@@ -988,6 +988,19 @@ fn a_short_std_qualifier_imported_under_an_alias_points_to_the_alias() {
 }
 
 #[test]
+fn a_full_std_qualifier_imported_under_an_alias_points_to_the_alias() {
+    // `Std.`で始めた修飾子はモジュールの名前と綴りが違うが、そのモジュールを別名でimportしていれば別名を示す
+    // (docs/spec/modules.mdの「名前の解決」)
+    let entry = "import Std.String as S\n\nf : Int\nf = Std.String.byte_length \"a\"";
+    insta::assert_snapshot!(module_report(entry, &[]), @"
+    E1031 test.em 4:5 unknown module qualifier `Std.String`
+      test.em 4:5 no import gives this qualifier
+      help: the import of `Std.String` gives the qualifier `S`; write `S.byte_length`
+    ");
+    assert_eq!(fixes(entry), Vec::<String>::new());
+}
+
+#[test]
 fn a_local_function_sees_itself() {
     let text = "f : Int -> Int\nf n =\n  let go k = if k == 0 then 0 else go (k - 1)\n  go n";
     insta::assert_snapshot!(lower_text(text), @"
@@ -1239,7 +1252,7 @@ fn an_abstract_operation_named_in_an_import_list_is_hidden() {
     insta::assert_snapshot!(
         eml_test_support::full_with_paths(lowered.files(), &lowered.diagnostics),
         @"
-    E1058 test.em 1:14 operation `ping` of the abstract effect `Ping` is not visible outside `Std.Ping`
+    E1058 test.em 1:14 operation `ping` of the abstract effect `Ping` is not visible outside `std.Ping`
       test.em 1:14 hidden by `abstract`
       <std>/Ping.em 2:3 declared here
     "

@@ -1,4 +1,4 @@
-//! `Std.Chan`の行のエントリを、代役の`Door`のrunで呼ぶテスト (docs/spec/native.mdの「タスク」)。代役は生成したコードの
+//! `std.Chan`の行のエントリを、代役の`Door`のrunで呼ぶテスト (docs/spec/native.mdの「タスク」)。代役は生成したコードの
 //! 代わりに行のエントリを呼び、待つときは`AsyncParkSend`か`AsyncParkRecv`で待つ。`eml_enter`を通るので、Miriでは
 //! 流さない (docs/implementation/testing.mdの「`eml_runtime`の検証」)。
 //!

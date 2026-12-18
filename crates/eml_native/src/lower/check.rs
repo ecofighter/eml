@@ -9,7 +9,7 @@ use eml_runtime::Kind;
 
 use super::{Failure, State, rets};
 
-/// タスクの項が入る`Std.Async`の関数。`Entrances`の`start`、`resume`、`resume_io`の順である
+/// タスクの項が入る`std.Async`の関数。`Entrances`の`start`、`resume`、`resume_io`の順である
 /// (docs/spec/native.mdの「`Image`」)。
 pub(crate) const DOORS: [RuntimeEntry; 3] = [
     RuntimeEntry::StartTask,
@@ -18,7 +18,7 @@ pub(crate) const DOORS: [RuntimeEntry; 3] = [
 ];
 
 /// タスクの項が入る関数`entry`の`Program.functions`での添字と、その引数と結果のReprが決まった形かどうか。プログラムが
-/// `Std.Async`を読み込まなければ関数はなく、`None`である。thunkは`argv`の語をそのまま仮引数に渡すので、起こしは
+/// `std.Async`を読み込まなければ関数はなく、`None`である。thunkは`argv`の語をそのまま仮引数に渡すので、起こしは
 /// `enum`の仮引数に、操作の番号は`int`の仮引数に、生の語のまま届く。形が違えば、語は別のReprの仮引数に届き、生の
 /// タグを物体として読みうるので、どのビルドでも`program`が断る (docs/spec/native.mdの「`Image`」)。
 pub(crate) fn door_function(program: &Program, entry: RuntimeEntry) -> Option<(usize, bool)> {

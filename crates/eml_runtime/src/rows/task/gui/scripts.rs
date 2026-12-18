@@ -1,4 +1,4 @@
-//! `Std.Gui`のゲートの行の本体と、固定したタスクを始める行の本体を、`eml_sched`の`Scripts`のエンジンの上で呼ぶ筋書き
+//! `std.Gui`のゲートの行の本体と、固定したタスクを始める行の本体を、`eml_sched`の`Scripts`のエンジンの上で呼ぶ筋書き
 //! (docs/implementation/testing.mdの「`eml_runtime`の検証」)。`eml_enter`もエントリも通らないので、Miriで流せる。Miriは、
 //! 行が`Gate`を通して核と登録表に渡す借用と、分かれた席のメインのworkerへ置いた閉包の持ち主の移り方を確かめる。
 //!

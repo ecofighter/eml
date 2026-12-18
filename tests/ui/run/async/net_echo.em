@@ -1,5 +1,5 @@
 -- `Net.write` が書いたバイトを、相手のストリームの `Net.read_chunk` が読んで buffer の後ろに足す。書き手が閉じた後の
--- 読みは EOF で、何も足さない (docs/spec/stdlib.md の「`Std.Net`」)。
+-- 読みは EOF で、何も足さない (docs/spec/stdlib.md の「`std.Net`」)。
 import Async (Async)
 import Async
 import Bytes

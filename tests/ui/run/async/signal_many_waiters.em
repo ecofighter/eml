@@ -1,5 +1,5 @@
 -- signal: interrupt at 5
--- 1つのシグナルは、そのとき同じシグナルを待つタスクをすべて起こす (docs/spec/stdlib.md の「`Std.Signal`」)。
+-- 1つのシグナルは、そのとき同じシグナルを待つタスクをすべて起こす (docs/spec/stdlib.md の「`std.Signal`」)。
 import Async
 import Signal
 

@@ -1,6 +1,6 @@
 -- `try_send`、`try_recv`、`close`は`Async`を持たないので、`Async`のタスクの外でも使える。channelの品物にはchannelも
 -- 置ける。負の容量は 0 として扱う。閉じて空になって放した channel の値は、同じ添字を新しい channel が使っても、
--- 閉じて空の channel として振る舞う (docs/spec/stdlib.md の「`Std.Chan`」)。
+-- 閉じて空の channel として振る舞う (docs/spec/stdlib.md の「`std.Chan`」)。
 import Chan
 
 main : Unit -> <IO> Unit

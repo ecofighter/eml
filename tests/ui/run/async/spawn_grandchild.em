@@ -1,4 +1,4 @@
--- `Async.scope`はその本体が始めたすべてのタスクを、待たない孫も含めて待ってから戻る (docs/spec/stdlib.mdの「`Std.Async`」)。
+-- `Async.scope`はその本体が始めたすべてのタスクを、待たない孫も含めて待ってから戻る (docs/spec/stdlib.mdの「`std.Async`」)。
 import Async (Async)
 
 spin : Int -> <Panic> Int

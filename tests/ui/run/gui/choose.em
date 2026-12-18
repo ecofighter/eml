@@ -14,7 +14,7 @@ colors : List String
 colors = ["red", "yellow", "blue"]
 
 -- 作り終えたウィンドウをハンドラから閉じる。`Gui.window`の本体の中で閉じると、開いた入れ物も捨てるので、続く`end`が失敗する。
--- 閉じた後は、ウィンドウもsinkもないので`Gui.wait`を呼ばない (docs/spec/stdlib.mdの「`Std.Gui`」)
+-- 閉じた後は、ウィンドウもsinkもないので`Gui.wait`を呼ばない (docs/spec/stdlib.mdの「`std.Gui`」)
 app : Unit -> <Gui Msg, IO, Panic, Async> Unit
 app () =
   let w =

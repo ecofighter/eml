@@ -1,5 +1,5 @@
 -- URL の読み方と、接続の前に投げる要求の誤り。scheme と host は大文字小文字を区別せず小文字にし、空の path は `/`
--- にし、fragment は送らない。既定のポートでなければ `Host` にポートを書く (docs/spec/stdlib.md の「`Std.Http`」)
+-- にし、fragment は送らない。既定のポートでなければ `Host` にポートを書く (docs/spec/stdlib.md の「`std.Http`」)
 import Async (Async)
 import Async
 import Bytes

@@ -1,4 +1,4 @@
-//! `Std.Gui`のプログラムをstubのbackendの上で流すテスト (docs/implementation/testing.mdの「ネイティブのコードの検証」)。
+//! `std.Gui`のプログラムをstubのbackendの上で流すテスト (docs/implementation/testing.mdの「ネイティブのコードの検証」)。
 //! GUIの`Park`はメインのworkerの1回の待ちの中でネイティブのループを回し、メインのworkerはrunを呼んだスレッドで動く
 //! (docs/spec/native.mdの「メインのworker」)。
 //! stubの記録はそのスレッドのものなので、どのテストも本体を`on_run_thread`のスレッドで動かす。ネイティブのbackendの
@@ -558,7 +558,7 @@ main () =
 }
 
 /// 本物の時計では、`want_gui_raw`がメインのworkerのdriverを作るので、ループは始めからその源を受け取り、固定した
-/// タスクの`Std.Net`のやりとりが終わる。源がなければ、stubはdriverの完了で起こされない。
+/// タスクの`std.Net`のやりとりが終わる。源がなければ、stubはdriverの完了で起こされない。
 #[test]
 fn pinned_net_io_completes_inside_a_gui_run_on_the_real_clock() {
     on_run_thread(|| {

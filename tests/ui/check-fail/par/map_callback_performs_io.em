@@ -1,4 +1,4 @@
--- E2002: `Std.Par`の集まりの関数のコールバックは`IO`を起こせない
+-- E2002: `std.Par`の集まりの関数のコールバックは`IO`を起こせない
 import Std.Array
 import Std.Par
 

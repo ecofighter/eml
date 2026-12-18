@@ -27,7 +27,7 @@ pub(crate) struct TaskCx<'a, M: Mode> {
     /// 変える答えを持つ行は、この答えが真のときにも同じ答えを返す (docs/spec/native.mdの「タスク」)。
     pub(crate) spent: bool,
     /// runのdriverの出どころ。`ExecSpawnRaw`は、テストのdriverではdriverに触れる前に断る
-    /// (docs/spec/stdlib.mdの「`Std.Exec`」)。
+    /// (docs/spec/stdlib.mdの「`std.Exec`」)。
     pub(crate) drivers: DriverKind,
     /// このworkerの`Worker.marked`。forkの行が`worker::mark_roots`に渡す (docs/spec/object-model.mdの「セッションの根」)。
     pub(crate) marked: &'a mut usize,
@@ -47,7 +47,7 @@ impl<M: Mode> TaskCx<'_, M> {
 }
 
 /// driverの誤りの種類を`IOErrorKind`のタグにする。最初の5つの種類のうちI/Oの4つだけを出す
-/// (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// (docs/spec/stdlib.mdの「`std.Net`」)。
 pub(crate) fn io_kind(e: &std::io::Error) -> i64 {
     use eml_heap::externs::{IO_NOT_AVAILABLE, IO_NOT_FOUND, IO_OTHER, IO_PERMISSION_DENIED};
     match e.kind() {
@@ -161,7 +161,7 @@ pub(crate) mod tls;
 mod tests {
     use eml_extern::Extern;
 
-    /// 予算を使う行は、エントリを持つタスクの行のうち、`Std.Atomic`の4つの行と、登録表のセルにもchannelにも触れない
+    /// 予算を使う行は、エントリを持つタスクの行のうち、`std.Atomic`の4つの行と、登録表のセルにもchannelにも触れない
     /// 14の行を除いたものである。行の一覧の印の表は、エントリを持つタスクの行をどれも1回ずつ持ち、この規則のとおりに
     /// 印を付ける (docs/spec/native.mdの「タスク」)。
     #[test]
@@ -203,12 +203,12 @@ mod tests {
         // タスクの行は、行の一覧の展開とは別に、行の名前で決める。`job_cell`と`chan_cell`は即値を写すだけの同期の行である
         // (docs/spec/tasks.mdの「`Async`のタスク」)
         const MODULES: [&str; 6] = [
-            "Std.Async.",
-            "Std.Chan.",
-            "Std.Atomic.",
-            "Std.Net.",
-            "Std.Stream.",
-            "Std.Exec.",
+            "std.Async.",
+            "std.Chan.",
+            "std.Atomic.",
+            "std.Net.",
+            "std.Stream.",
+            "std.Exec.",
         ];
         const NAMED: [Extern; 8] = [
             Extern::TlsSubmitClient,
@@ -235,7 +235,7 @@ mod tests {
                 is_task_row(row) && entries.contains(&format!("eml_x_{row:?}").as_str())
             })
             .map(|&row| {
-                let atomic = row.row().name.starts_with("Std.Atomic.");
+                let atomic = row.row().name.starts_with("std.Atomic.");
                 (row, !atomic && !NO_REGISTRY.contains(&row))
             })
             .collect();

@@ -1,4 +1,4 @@
--- タスクの間で共有する数 (docs/spec/stdlib.mdの「`Std.Atomic`」)。`Counter`はプロセスに1つの表の
+-- タスクの間で共有する数 (docs/spec/stdlib.mdの「`std.Atomic`」)。`Counter`はプロセスに1つの表の
 -- 欄を指す`Unr`の即値で、放さない。数の少ない共有の状態のためのものである
 
 pub extern data Counter

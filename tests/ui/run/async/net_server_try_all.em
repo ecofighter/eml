@@ -1,6 +1,6 @@
 -- 接続ごとのタスクを `try_all` で囲むと、1つの接続の失敗はそのタスクで止まり、ほかの接続とサーバーは続く。読まずに
 -- 閉じた相手への書きは種類 `ConnectionReset` の IO の失敗になる。サーバーのスコープは接続のタスクがすべて終わって
--- から閉じる (docs/spec/stdlib.md の「`Std.Net`」と「`Failure` と `try_all`」)。
+-- から閉じる (docs/spec/stdlib.md の「`std.Net`」と「`Failure` と `try_all`」)。
 import Async (Async)
 import Async
 import Bytes

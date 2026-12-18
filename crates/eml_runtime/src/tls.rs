@@ -1,5 +1,5 @@
-//! `Std.Tls` の extern の腕 (docs/spec/stdlib.md の「`Std.Tls`」)。TLS の状態は `eml_tls::Conn` が持ち、それを `lin`
-//! の `Foreign` に入れる。ソケットの I/O は `std/Tls.em` が `Std.Net` で行うので、ここには待ちも driver もない。
+//! `std.Tls` の extern の腕 (docs/spec/stdlib.md の「`std.Tls`」)。TLS の状態は `eml_tls::Conn` が持ち、それを `lin`
+//! の `Foreign` に入れる。ソケットの I/O は `std/Tls.em` が `std.Net` で行うので、ここには待ちも driver もない。
 //!
 //! feature `tls`を外した処理系では、`Conn`を値のない型にし、`client_conn`がいつも`not available`で失敗する。値を
 //! 作れないので、ほかの腕には届かない。呼び出し側にcfgを置かないため、両方で同じ名前とメソッドを使う。
@@ -17,7 +17,7 @@ use eml_tls::{Conn, HANDSHAKING, PEER_CLOSED};
 #[cfg(not(feature = "tls"))]
 use off::{Conn, HANDSHAKING, PEER_CLOSED};
 
-/// TLSの接続の設定の誤りの種類 (docs/spec/stdlib.mdの「`Std.Tls`」)。
+/// TLSの接続の設定の誤りの種類 (docs/spec/stdlib.mdの「`std.Tls`」)。
 #[cfg(feature = "tls")]
 pub const SETUP_KIND: i64 = externs::IO_OTHER;
 #[cfg(not(feature = "tls"))]
@@ -70,7 +70,7 @@ mod off {
     }
 }
 
-/// `Std.Tls.Conn` の `Foreign` の中身。`line_from` は行を探し終えた位置で、`plaintext()[..line_from]` に `\n` はない。
+/// `std.Tls.Conn` の `Foreign` の中身。`line_from` は行を探し終えた位置で、`plaintext()[..line_from]` に `\n` はない。
 /// 平文を返すのは `TlsConn::consume` だけで、そこで 0 に戻す。`push_tls` は平文の後ろに足すだけなので、この関係を
 /// 崩さず、次の `line_ready` は新しく届いたバイトだけを探せる。
 pub struct TlsConn {
@@ -99,7 +99,7 @@ pub(crate) enum Line {
 }
 
 /// `pending` の `from` バイト目から後を探し、最初の行の状態と、次に探し始める位置を返す。切り出しと上限は
-/// `Net.read_line` と同じ関数で決める (docs/spec/stdlib.md の「`Std.Net`」)。
+/// `Net.read_line` と同じ関数で決める (docs/spec/stdlib.md の「`std.Net`」)。
 pub(crate) fn line_state(pending: &[u8], from: usize, eof: bool) -> (Line, usize) {
     match cells::find_line(pending, from, eof) {
         Some(Found::Line(n)) => {
@@ -125,7 +125,7 @@ pub(crate) fn line_state(pending: &[u8], from: usize, eof: bool) -> (Line, usize
 /// `Foreign` の `conn` の中身。返すポインタは、`conn` の参照を手放すまでの間だけ使える。
 ///
 /// # Safety
-/// `conn` は呼ぶ側が持つ `Std.Tls.Conn` のただ1つの参照である (`Conn` は `Lin`)。
+/// `conn` は呼ぶ側が持つ `std.Tls.Conn` のただ1つの参照である (`Conn` は `Lin`)。
 unsafe fn tls_conn<M: Mode>(ctx: &Ctx<M>, conn: Word) -> Result<*mut TlsConn, RunFault> {
     Ok(unsafe { ctx.heap().foreign_unique::<TlsConn>(conn) }?)
 }
@@ -183,7 +183,7 @@ pub fn push_conn(mut c: TlsConn, b: Vec<u8>) -> TlsConn {
     c
 }
 
-/// `Std.Tls.push_tls`。`bytes` は借り、`conn` を消費して返す。
+/// `std.Tls.push_tls`。`bytes` は借り、`conn` を消費して返す。
 ///
 /// # Safety
 /// `bytes` は生きた `Bytes` で、`conn` は `tls_conn` の前提を守る。
@@ -196,17 +196,17 @@ pub(crate) unsafe fn push_tls<M: Mode>(
     let b = unsafe { &*ctx.heap().bytes(bytes)? };
     let c = unsafe { &mut *tls_conn(ctx, conn)? };
     // handshakeの間の押し込みは証明書を確かめうるので、stdは`submit_push`で押し込む
-    // (docs/spec/stdlib.mdの「`Std.Tls`」)
+    // (docs/spec/stdlib.mdの「`std.Tls`」)
     if c.conn.status() & HANDSHAKING != 0 {
         return Err(RunFault::Internal(
-            "Std.Tls.push_tls runs during the handshake",
+            "std.Tls.push_tls runs during the handshake",
         ));
     }
     c.conn.push_tls(b);
     Ok(conn)
 }
 
-/// `Std.Tls.write_plain`。`bytes` は借り、`conn` を消費して返す。
+/// `std.Tls.write_plain`。`bytes` は借り、`conn` を消費して返す。
 ///
 /// # Safety
 /// `push_tls` と同じ。
@@ -221,7 +221,7 @@ pub(crate) unsafe fn write_plain<M: Mode>(
     Ok(conn)
 }
 
-/// `Std.Tls.push_eof`。
+/// `std.Tls.push_eof`。
 ///
 /// # Safety
 /// `conn` は `tls_conn` の前提を守る。
@@ -230,7 +230,7 @@ pub(crate) unsafe fn push_eof<M: Mode>(ctx: &mut Ctx<M>, conn: Word) -> Result<W
     Ok(conn)
 }
 
-/// `Std.Tls.send_close_notify`。
+/// `std.Tls.send_close_notify`。
 ///
 /// # Safety
 /// `conn` は `tls_conn` の前提を守る。
@@ -242,7 +242,7 @@ pub(crate) unsafe fn send_close_notify<M: Mode>(
     Ok(conn)
 }
 
-/// `Std.Tls.pull_tls`。`conn` を借り、送るべき暗号文をすべて新しい `Bytes` にする。
+/// `std.Tls.pull_tls`。`conn` を借り、送るべき暗号文をすべて新しい `Bytes` にする。
 ///
 /// # Safety
 /// `conn` は `tls_conn` の前提を守る。
@@ -252,7 +252,7 @@ pub(crate) unsafe fn pull_tls<M: Mode>(ctx: &mut Ctx<M>, conn: Word) -> Result<W
     Ok(unsafe { ctx.heap_mut() }.alloc_bytes(&out))
 }
 
-/// `Std.Tls.read_plain`。`buf` を消費し、平文の先頭の `READ_ROOM` バイトまでを後ろに足して返す。`conn` は借りる。
+/// `std.Tls.read_plain`。`buf` を消費し、平文の先頭の `READ_ROOM` バイトまでを後ろに足して返す。`conn` は借りる。
 ///
 /// # Safety
 /// `buf` は呼ぶ側が持つ `Bytes` の参照で、`conn` は `tls_conn` の前提を守る。
@@ -272,7 +272,7 @@ pub(crate) unsafe fn read_plain<M: Mode>(
     Ok(buf)
 }
 
-/// `Std.Tls.status`。`conn` を借りる。
+/// `std.Tls.status`。`conn` を借りる。
 ///
 /// # Safety
 /// `conn` は `tls_conn` の前提を守る。
@@ -280,7 +280,7 @@ pub(crate) unsafe fn status<M: Mode>(ctx: &mut Ctx<M>, conn: Word) -> Result<i64
     Ok(i64::from(unsafe { (*tls_conn(ctx, conn)?).conn.status() }))
 }
 
-/// `Std.Tls.error_message`。`conn` を借りる。
+/// `std.Tls.error_message`。`conn` を借りる。
 ///
 /// # Safety
 /// `conn` は `tls_conn` の前提を守る。
@@ -293,7 +293,7 @@ pub(crate) unsafe fn error_message<M: Mode>(
 }
 
 /// `TlsConn` の平文の先頭の行の状態。close_notify を受けた後だけを EOF とみなす。close_notify のない EOF は
-/// `std/Tls.em` が失敗にする (docs/spec/stdlib.md の「`Std.Tls`」)。
+/// `std/Tls.em` が失敗にする (docs/spec/stdlib.md の「`std.Tls`」)。
 fn ready_line(c: &mut TlsConn) -> Line {
     let eof = c.conn.status() & PEER_CLOSED != 0;
     let (line, from) = line_state(c.conn.plaintext(), c.line_from, eof);
@@ -301,7 +301,7 @@ fn ready_line(c: &mut TlsConn) -> Line {
     line
 }
 
-/// `Std.Tls.line_ready`。`conn` を借り、0 (まだ)、1 (行がある)、2 (長すぎる)、3 (UTF-8 でない) を返す。
+/// `std.Tls.line_ready`。`conn` を借り、0 (まだ)、1 (行がある)、2 (長すぎる)、3 (UTF-8 でない) を返す。
 ///
 /// # Safety
 /// `conn` は `tls_conn` の前提を守る。
@@ -315,7 +315,7 @@ pub(crate) unsafe fn line_ready<M: Mode>(ctx: &mut Ctx<M>, conn: Word) -> Result
     })
 }
 
-/// `Std.Tls.take_line`。`conn` を借り、`line_ready` が 1 を返した行を終わりの改行ごと新しい文字列にして返す。
+/// `std.Tls.take_line`。`conn` を借り、`line_ready` が 1 を返した行を終わりの改行ごと新しい文字列にして返す。
 ///
 /// # Safety
 /// `conn` は `tls_conn` の前提を守る。
@@ -323,12 +323,12 @@ pub(crate) unsafe fn take_line<M: Mode>(ctx: &mut Ctx<M>, conn: Word) -> Result<
     let c = unsafe { &mut *tls_conn(ctx, conn)? };
     let Line::Ready(n) = ready_line(c) else {
         return Err(RunFault::Internal(
-            "Std.Tls.take_line runs without a ready line",
+            "std.Tls.take_line runs without a ready line",
         ));
     };
     // `line_state` が UTF-8 であることを確かめた
     let text = std::str::from_utf8(&c.conn.plaintext()[..n])
-        .map_err(|_| RunFault::Internal("Std.Tls.take_line found a line that is not UTF-8"))?;
+        .map_err(|_| RunFault::Internal("std.Tls.take_line found a line that is not UTF-8"))?;
     let w = ctx.fresh_string(text);
     c.consume(n);
     Ok(w)
@@ -355,7 +355,7 @@ mod tests {
         assert_eq!(line_state(b"", 0, true), (Line::Ready(0), 0));
     }
 
-    /// 上限は行の中身の長さで決め、終わりの改行は数えない (docs/spec/stdlib.md の「`Std.Net`」)。
+    /// 上限は行の中身の長さで決め、終わりの改行は数えない (docs/spec/stdlib.md の「`std.Net`」)。
     #[test]
     fn the_limit_counts_content() {
         let mut crlf = vec![b'a'; LINE_LIMIT];
@@ -519,7 +519,7 @@ mod on_tests {
         let Err(RunFault::Internal(m)) = (unsafe { push_tls(&mut ctx, b, client) }) else {
             panic!("push_tls during the handshake did not fail");
         };
-        assert_eq!(m, "Std.Tls.push_tls runs during the handshake");
+        assert_eq!(m, "std.Tls.push_tls runs during the handshake");
         unsafe { ctx.heap_mut().decref(b) }.unwrap();
         unsafe { ctx.heap_mut().decref(client) }.unwrap();
         let leaks = ctx.leaks();

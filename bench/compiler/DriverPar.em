@@ -32,7 +32,7 @@ printed size items =
   if n == 0 then "" else chunks size n "" (fn lo hi -> Pretty.items items lo hi) (fn a b -> a ++ "\n\n" ++ b) ++ "\n"
 
 -- `0`から`n`の前までを`size`個ずつの塊に切り、塊ごとに`leaf lo hi`を子で計算して、隣り合う結果を左から`join`で結ぶ。
--- `Par.map`は粒度の1024個以下を逐次に回すので (docs/spec/stdlib.mdの「`Std.Par`」)、粒度1の`reduce_range_grain`で塊を1つずつ子にする
+-- `Par.map`は粒度の1024個以下を逐次に回すので (docs/spec/stdlib.mdの「`std.Par`」)、粒度1の`reduce_range_grain`で塊を1つずつ子にする
 chunks : Int -> Int -> a -> (Int -> Int -> <Panic> a) -> (a -> a -> <Panic> a) -> <Panic> a
 chunks size n unit leaf join =
   let count = (n + size - 1) / size

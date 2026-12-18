@@ -1,5 +1,5 @@
-//! プログラムを流すAPIのテスト。`exit`が書く終わりの欄と、眠る間の割り込みで止まるrunと、本物のdriverの`Std.Net`と、
-//! 渡したdriverのrunと、通常のファイルでないものを開く`Std.Stream`である。補助は`common::native`にある
+//! プログラムを流すAPIのテスト。`exit`が書く終わりの欄と、眠る間の割り込みで止まるrunと、本物のdriverの`std.Net`と、
+//! 渡したdriverのrunと、通常のファイルでないものを開く`std.Stream`である。補助は`common::native`にある
 //! (docs/implementation/testing.mdの「ネイティブのコードの検証」)。漏れは、成功した検査モードのrunの終わりの検査が確かめる。
 //! 止まりか`exit`で終わるrunは、その検査をせずにヒープを落とすので、割り込みで止まる2つのテストと
 //! `io::an_op_record_left_at_an_exit_does_not_leak`は漏れを確かめない (docs/spec/native.mdの「実行の始めと終わり」)。
@@ -284,7 +284,7 @@ unsafe fn run_real_on(
 }
 
 /// 本物のdriverで、`listen`のポート0が選んだポートへの`connect`を、別のタスクの`accept`が受ける。2つの
-/// ストリームの相手の番地は、互いのポートを持つ (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// ストリームの相手の番地は、互いのポートを持つ (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_real_connection_is_accepted() {
     let src = "\
@@ -339,7 +339,7 @@ main () = Async.scope (fn _ ->
   let b = Async.await u
 ";
 
-/// 本物のdriverの接続で、片方のストリームに書いたバイトを別のタスクが読む (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// 本物のdriverの接続で、片方のストリームに書いたバイトを別のタスクが読む (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_real_connection_carries_bytes_between_tasks() {
     let src = format!(
@@ -488,7 +488,7 @@ fn a_real_read_after_a_finished_probe_does_not_wait() {
 }
 
 /// 本物のdriverで、データのないストリームの`read_chunk_within`は期限で`None`を返し、ストリームは続けて使える。後で
-/// 相手のタスクが書いたバイトは、次の`read_chunk`が返す (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// 相手のタスクが書いたバイトは、次の`read_chunk`が返す (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_real_read_chunk_within_keeps_the_stream() {
     let src = format!(
@@ -514,7 +514,7 @@ fn a_real_read_chunk_within_keeps_the_stream() {
 
 /// 本物のdriverの`read_line`は、間を置いた2回の書きにまたがる行を1行にし、1回の書きに入った2行を分け、改行のない
 /// 最後の行とEOFの`None`を返す。2本目の接続では、`read_line`が読みすぎたバイトを次の`read_chunk`が返す
-/// (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_real_read_line_reads_lines_split_across_writes() {
     let src = format!(
@@ -641,7 +641,7 @@ main () =
 }
 
 /// 名前の解決を待つ`connect`を`timeout`で囲むと、期限の取り消しが解決を手放し、`timeout`は`None`を返す
-/// (docs/spec/stdlib.mdの「`Std.Net`」)。
+/// (docs/spec/stdlib.mdの「`std.Net`」)。
 #[test]
 fn a_timeout_around_a_slow_lookup_returns_none() {
     let src = "\
@@ -696,7 +696,7 @@ fn fresh_dir(name: &str) -> std::path::PathBuf {
     dir
 }
 
-/// 本物のdriverで、ほかのworkerに置いたタスクが`Std.Stream`で本物のファイルを書き、読み直す。読みと書きは
+/// 本物のdriverで、ほかのworkerに置いたタスクが`std.Stream`で本物のファイルを書き、読み直す。読みと書きは
 /// 開いたタスクのI/Oのhostのdriverのプールの仕事で、貸した記憶にプールのスレッドが読み書きする
 /// (docs/spec/io.mdの「時計と driver」)。
 #[test]
@@ -736,7 +736,7 @@ main () =
 
 /// FIFOは読むために開いても止まらず (`O_NONBLOCK`)、書くために開けば読み手がないので開く前に断られる。ソケットの
 /// ファイルは開けない。どれも通常のファイルでないので、どの向きでもプールの仕事を出す前に同じ失敗になる
-/// (docs/spec/stdlib.mdの「`Std.Stream`」)。
+/// (docs/spec/stdlib.mdの「`std.Stream`」)。
 #[cfg(unix)]
 #[test]
 fn a_stream_open_of_a_fifo_or_a_socket_fails_at_once() {
@@ -773,7 +773,7 @@ show_open f =
 }
 
 /// Windowsのデバイスは、stdのmetadataが通常のファイルと見ても見なくても、プールの仕事を出す前に同じ失敗になる
-/// (docs/spec/stdlib.mdの「`Std.Stream`」)。
+/// (docs/spec/stdlib.mdの「`std.Stream`」)。
 #[cfg(windows)]
 #[test]
 fn a_stream_open_of_a_device_fails_at_once() {

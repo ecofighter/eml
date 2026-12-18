@@ -1,4 +1,4 @@
--- https から http へのリダイレクトは断る。リダイレクトの先には接続しない (docs/spec/stdlib.md の「`Std.Http`」)
+-- https から http へのリダイレクトは断る。リダイレクトの先には接続しない (docs/spec/stdlib.md の「`std.Http`」)
 import Async (Async)
 import Async
 import Bytes

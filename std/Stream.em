@@ -1,4 +1,4 @@
--- driver で読み書きするファイルと子の pipe のモジュール (docs/spec/stdlib.md の「`Std.Stream`」)。待つ関数は `Std.Net` と同じく、
+-- driver で読み書きするファイルと子の pipe のモジュール (docs/spec/stdlib.md の「`std.Stream`」)。待つ関数は `std.Net` と同じく、
 -- 受け付けから取り出しまでを1つの呼び出しの中で行い、token の `OpId` を外へ出さない
 import Async (Async)
 import Bytes
@@ -199,12 +199,12 @@ close r = drop r
 pub close_writer : Writer -> <IO> Unit
 close_writer w = drop w
 
--- `Std.Async` の取り消しの地点と同じ失敗 (docs/spec/stdlib.md の「取り消し」)
+-- `std.Async` の取り消しの地点と同じ失敗 (docs/spec/stdlib.md の「取り消し」)
 raise_cancelled : Unit -> <IO> a
 raise_cancelled () = fail_io Prelude.Cancelled "task was cancelled"
 
 -- `op_outcome` の 2 から 5 の結果を、種類を決めた IO の失敗にする。ほかの誤りは `finish` が投げる。2 の文言は
--- `broken pipe` である (docs/spec/stdlib.md の「`Std.Stream`」)
+-- `broken pipe` である (docs/spec/stdlib.md の「`std.Stream`」)
 fail_code : Int -> String -> <IO> a
 fail_code code prefix =
   if code == 2 then fail_io ConnectionReset "\{prefix}: broken pipe"
@@ -216,7 +216,7 @@ fail_code code prefix =
 -- 効果を持たない
 extern source : Reader -> (String, Reader)
 
--- ランタイムのインターフェース。`submit_open` の向きは 0 が読み、1 が作る、2 が足すである。形と意味は `Std.Net` の同じ
+-- ランタイムのインターフェース。`submit_open` の向きは 0 が読み、1 が作る、2 が足すである。形と意味は `std.Net` の同じ
 -- 名前の行と同じで、`op_prefix` は終わった記録の誤りの文言の前に付ける語を読む (docs/spec/tasks.md の「操作の記録」)
 extern submit_open      : String -> Int -> <IO> Async.OpId
 extern submit_read      : Bytes -> Reader -> <IO> Async.OpId

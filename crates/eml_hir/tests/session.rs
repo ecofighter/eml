@@ -197,17 +197,17 @@ fn imports_of_inputs_follow_the_inputs_in_the_order_they_are_found() {
             "<input 1>",
             "<input 2>",
             "A",
-            "Std.Fs",
+            "std.Fs",
             "B",
-            "Std.FileIn",
-            "Std.FileOut",
-            "Std.String",
-            "Std.Bytes",
-            "Std.List",
-            "Std.Byte",
-            "Std.Char",
-            "Std.Iter",
-            "Std.Yield"
+            "std.FileIn",
+            "std.FileOut",
+            "std.String",
+            "std.Bytes",
+            "std.List",
+            "std.Byte",
+            "std.Char",
+            "std.Iter",
+            "std.Yield"
         ]
     );
 }
@@ -244,7 +244,7 @@ fn a_cached_fallback_to_the_standard_library_stays() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(
         loaded.modules[2].targets,
-        [ImportTarget::Module(module_named(&loaded, "Std.Fs"))]
+        [ImportTarget::Module(module_named(&loaded, "std.Fs"))]
     );
     // 後でユーザーの根に `Fs.em` ができても、セッションの `Fs` は標準ライブラリのままである
     let (loaded, diagnostics, _) = load(
@@ -259,21 +259,21 @@ fn a_cached_fallback_to_the_standard_library_stays() {
             "core.Prelude",
             "std.Prelude",
             "<input 1>",
-            "Std.Fs",
-            "Std.FileIn",
-            "Std.FileOut",
-            "Std.String",
-            "Std.Bytes",
-            "Std.List",
-            "Std.Byte",
-            "Std.Char",
-            "Std.Iter",
-            "Std.Yield"
+            "std.Fs",
+            "std.FileIn",
+            "std.FileOut",
+            "std.String",
+            "std.Bytes",
+            "std.List",
+            "std.Byte",
+            "std.Char",
+            "std.Iter",
+            "std.Yield"
         ]
     );
     assert_eq!(
         loaded.modules[2].targets,
-        [ImportTarget::Module(module_named(&loaded, "Std.Fs"))]
+        [ImportTarget::Module(module_named(&loaded, "std.Fs"))]
     );
 }
 
