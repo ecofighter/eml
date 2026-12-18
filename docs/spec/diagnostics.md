@@ -97,7 +97,7 @@ struct Fix {
 | E1027 | `IMPORT_CYCLE` | 1つのディレクトリに収まらないimportの循環 ([モジュールと名前解決](modules.md)の「import の循環」) |
 | E1028 | `AMBIGUOUS_NAME` | 修飾しない名前、または合流した修飾子の名前が、別々の定義を指して曖昧である |
 | E1029 | `PRIVATE_NAME` | ユーザーのモジュールの `pub` でない名前を、修飾か import の並びで使った |
-| E1030 | `RESERVED_MODULE` | 修飾子が`Prelude`になるimport、どのパッケージでもパスが`Prelude`か`Main`のimport (`import core.Prelude`、`import std.Prelude`)、エントリのファイル (REPLでは`:load`のファイル) を指すimport |
+| E1030 | `RESERVED_MODULE` | 修飾子が`Prelude`になるimport、どのパッケージでもパスが`Prelude`か`Main`のimport (`import core.Prelude`、`import std.Prelude`)、エントリのファイル (REPLでは`:load`のファイル) を指すimport、ライブラリの検査で一覧したファイルのうち、パスが`Main`か`Prelude`のもの |
 | E1031 | `UNKNOWN_QUALIFIER` | 修飾子がどのimportにもない。2つ以上のセグメントの修飾子 (`Report.Csv.parse`) を含む。別名でimportしたモジュールのパスには使える修飾子を、importしていない標準ライブラリのモジュールのパスには足すimportを示す ([モジュールと名前解決](modules.md)の「名前の解決」) |
 | E1032 | `PRIVATE_IN_PUBLIC` | `pub` の item の型に、同じモジュールの `pub` でない型かエフェクトが現れた ([モジュールと名前解決](modules.md) の「公開の範囲」) |
 | E1033 | `EXTERN_OUTSIDE_STD` | ユーザーのモジュールに`extern`を書いた。instanceの中の`extern`の行を含む。標準ライブラリのモジュールだけが書ける ([宣言](declarations.md) の「`extern`」) |

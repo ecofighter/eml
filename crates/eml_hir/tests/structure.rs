@@ -211,7 +211,7 @@ fn the_prelude_and_the_entry_are_separate_modules() {
     let lowered = eml_test_support::lower_clean("f : Int\nf = 1");
     let program = &lowered.program;
     let prelude = &program.modules[program.prelude];
-    let entry = &program.modules[program.entry];
+    let entry = &program.modules[program.entry.unwrap()];
     assert_eq!(prelude.name, "core.Prelude");
     assert_eq!(entry.name, "Main");
     assert_eq!(lowered.files().path(prelude.file), "<core>/Prelude.em");
@@ -220,7 +220,7 @@ fn the_prelude_and_the_entry_are_separate_modules() {
     let (concat, _) = program.functions().find(|(_, f)| f.name == "++").unwrap();
     let (f, _) = program.functions().find(|(_, f)| f.name == "f").unwrap();
     assert_eq!(concat.module, program.prelude);
-    assert_eq!(f.module, program.entry);
+    assert_eq!(f.module, program.entry.unwrap());
     assert_eq!(program.lang.bool.module, program.prelude);
     // 本体はエントリのモジュールの表にある
     assert!(program.body(f).is_some());
@@ -260,7 +260,7 @@ fn imported_modules_follow_the_entry() {
 fn main_is_the_entry_function_named_main() {
     let program = module("f : Int\nf = 1\n\nmain : Unit -> <IO> Unit\nmain () = ()");
     let main = program.main().expect("main");
-    assert_eq!(main.module, program.entry);
+    assert_eq!(main.module, program.entry.unwrap());
     assert_eq!(main, function_id(&program, "main"));
 }
 

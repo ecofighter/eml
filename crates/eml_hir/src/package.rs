@@ -80,6 +80,9 @@ pub enum Target<'a> {
         text: &'a str,
         place: EntryPlace<'a>,
     },
+    /// 根のライブラリの検査。一覧したモジュールのパスと本文の組で、順は問わない。読み込みの段がモジュールのパスの順に
+    /// 並べて番号を振り、エントリは持たない (docs/spec/modules.mdの「ライブラリの検査」)。
+    Library(&'a [(ModulePath, &'a str)]),
 }
 
 /// 読み込みの段への要求。

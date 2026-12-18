@@ -5,7 +5,7 @@
 
 use eml_diagnostics::{Diagnostic, FileId, Label, SourceFiles, TextEdit, TextRange, TextSize};
 use eml_syntax::Parse;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::codes;
 use crate::def_map::module_id;
@@ -48,11 +48,13 @@ pub struct LoadedModule {
 pub struct Loaded {
     pub files: SourceFiles,
     pub prelude: FileId,
-    pub entry: FileId,
+    /// ライブラリの検査では`None`である。
+    pub entry: Option<FileId>,
     /// 番号が`ModuleId`で、`FileId`の番号とも一致する。0が`core.Prelude`、1が`std.Prelude`、2がエントリで、その後に
     /// importをたどって見つけた順に、標準ライブラリのモジュールとユーザーのモジュールが並ぶ。セッション (`load_session`)
-    /// では、2からセッションのモジュールが入力の順に並び、最後の今の入力がエントリである。その後に、見つけた順のモジュールが
-    /// 続く (docs/spec/modules.mdの「標準ライブラリ」)。
+    /// では、2からセッションのモジュールが入力の順に並び、最後の今の入力がエントリである。ライブラリの検査では、2から
+    /// ライブラリのモジュールがモジュールのパスの順に並ぶ。どちらも、その後に見つけた順のモジュールが続く
+    /// (docs/spec/modules.mdの「標準ライブラリ」)。
     pub modules: Vec<LoadedModule>,
     /// 埋め込んだ`std`と`core`のモジュールのパス (`Fs`)。この順に並び、読み込まなかったものも含み、Preludeは除く。
     /// importのない修飾子のE1031に、足すimportを示すために使う (docs/spec/modules.mdの「名前の解決」)。
@@ -64,10 +66,19 @@ pub struct Loaded {
 impl Loaded {
     /// この読み込みがソースから読めたモジュールの鍵とテキスト。見つけた順に並ぶ。REPLはこれで`ImportCache`を広げる。
     pub fn read_modules(&self) -> impl Iterator<Item = (PackageId, &ModulePath, &str)> {
+        // ライブラリの検査で要求が渡したモジュールはソースに問い合わせていないので、答えを受けた鍵だけを返す
+        let answered: FxHashSet<(PackageId, &ModulePath)> = self
+            .lookups
+            .iter()
+            .filter(|lookup| lookup.answer.is_ok())
+            .map(|lookup| (lookup.package, &lookup.path))
+            .collect();
         self.modules
             .iter()
-            .filter_map(|module| match (module.origin, &module.path) {
-                (ModuleOrigin::Package(package), Some(path)) => {
+            .filter_map(move |module| match (module.origin, &module.path) {
+                (ModuleOrigin::Package(package), Some(path))
+                    if answered.contains(&(package, path)) =>
+                {
                     Some((package, path, self.files.text(module.tree.file)))
                 }
                 _ => None,
@@ -148,17 +159,32 @@ pub fn load_with_std(
     request: &Request<'_>,
     source: &dyn ModuleSource,
 ) -> (Loaded, Vec<Diagnostic>) {
-    let Target::Entry { path, text, place } = request.target;
-    let mut loader = Loader::new([core, std], &request.packages, place, source);
-    let prelude = loader.add_preludes();
-    let entry = loader.add(
-        MAIN,
-        None,
-        path.to_string(),
-        text,
-        ModuleOrigin::Package(PackageId::ROOT),
-    );
-    loader.finish(prelude, entry)
+    match request.target {
+        Target::Entry { path, text, place } => {
+            let mut loader = Loader::new([core, std], &request.packages, place, source);
+            let prelude = loader.add_preludes();
+            let entry = loader.add(
+                MAIN,
+                None,
+                path.to_string(),
+                text,
+                ModuleOrigin::Package(PackageId::ROOT),
+            );
+            loader.finish(prelude, Some(entry))
+        }
+        Target::Library(modules) => {
+            // エントリがないので、根のモジュールにエントリのファイルを指すimportの予約はない
+            let mut loader = Loader::new(
+                [core, std],
+                &request.packages,
+                EntryPlace::default(),
+                source,
+            );
+            let prelude = loader.add_preludes();
+            loader.add_library(modules);
+            loader.finish(prelude, None)
+        }
+    }
 }
 
 /// REPL のセッションを読む。受け付けた入力と今の入力 (最後) をセッションのモジュールにし、今の入力をエントリにする
@@ -192,7 +218,7 @@ pub fn load_session(
         let origin = ModuleOrigin::Session(input.number);
         entry = Some(loader.add_session(&name, path, input.text, origin, input.form));
     }
-    let entry = entry.expect("a session has the current input");
+    assert!(entry.is_some(), "a session has the current input");
     loader.finish(prelude, entry)
 }
 
@@ -317,8 +343,30 @@ impl<'a> Loader<'a> {
         Some(id)
     }
 
+    /// 一覧した根のライブラリのモジュールを、モジュールのパスの順に2から登録する。番号を呼ぶ側の一覧の順に依らせない
+    /// ためである。importをたどる前に登録するので、ライブラリの中のimportはソースに問い合わせない。パスが`Main`か
+    /// `Prelude`のファイルはどのimportも届かないが、読んで検査し、E1030を出す (docs/spec/modules.mdの「ライブラリの検査」)。
+    fn add_library(&mut self, modules: &[(ModulePath, &str)]) {
+        let mut sorted: Vec<&(ModulePath, &str)> = modules.iter().collect();
+        sorted.sort_by(|(left, _), (right, _)| left.cmp(right));
+        assert!(
+            sorted.windows(2).all(|pair| pair[0].0 != pair[1].0),
+            "a library lists each module once"
+        );
+        let origin = ModuleOrigin::Package(PackageId::ROOT);
+        for (path, text) in sorted {
+            self.by_path
+                .insert((origin, path.clone()), module_id(self.modules.len()));
+            let shown = self.shown(PackageId::ROOT, path);
+            let file = self.add(&path.dotted(), Some(path.clone()), shown, text, origin);
+            if is_prelude(path) || is_main(path) {
+                self.diagnostics.push(reserved_file(file, path));
+            }
+        }
+    }
+
     /// import をたどり終えて、読み込みの結果にする。
-    fn finish(mut self, prelude: FileId, entry: FileId) -> (Loaded, Vec<Diagnostic>) {
+    fn finish(mut self, prelude: FileId, entry: Option<FileId>) -> (Loaded, Vec<Diagnostic>) {
         // 見つけたモジュールを `modules` の末尾に足すので、前から順に処理すれば幅優先になる
         let mut next = 0;
         while next < self.modules.len() {
@@ -642,6 +690,10 @@ fn is_prelude(path: &ModulePath) -> bool {
     matches!(path.0.as_slice(), [only] if only == PRELUDE)
 }
 
+fn is_main(path: &ModulePath) -> bool {
+    matches!(path.0.as_slice(), [only] if only == MAIN)
+}
+
 /// E1026の組み込みの助け。書いたパスを`b.P`に置き換えるfixを付ける (docs/implementation/diagnostics.mdの
 /// 「番号ごとの出し方」)。
 fn builtin_help(
@@ -698,6 +750,20 @@ fn reserved_import(
             label(format!("`{shown}` is the entry file")),
         ),
     }
+}
+
+/// ライブラリのファイルのパスが予約したモジュールのパスである。ファイルに書いた位置はないので、先頭の空の範囲を指す
+/// (docs/implementation/diagnostics.mdの「番号ごとの出し方」)。
+fn reserved_file(file: FileId, path: &ModulePath) -> Diagnostic {
+    Diagnostic::error(
+        codes::RESERVED_MODULE,
+        format!("the module `{}` is reserved", path.dotted()),
+        Label::new(
+            file,
+            TextRange::empty(TextSize::from(0)),
+            "no import can reach a module with this name; rename the file",
+        ),
+    )
 }
 
 fn unreadable(file: FileId, import: &ImportItem, error: &ReadError, shown: &str) -> Diagnostic {

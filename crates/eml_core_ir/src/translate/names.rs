@@ -94,7 +94,7 @@ fn qualified(hir: &HirProgram, prelude: &FxHashSet<&str>, module: ModuleId, name
         return name.to_string();
     }
     let session = matches!(hir.modules[module].origin, ModuleOrigin::Session(_));
-    if module != hir.entry && !session {
+    if module != hir.entry.expect("Core IR takes a program with an entry") && !session {
         return format!("{}.{name}", hir.modules[module].name);
     }
     let local = versioned(hir, module, name);

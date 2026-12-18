@@ -1171,7 +1171,7 @@ mod tests {
     fn signature(program: &Program) -> &Signature {
         program
             .functions()
-            .find(|(id, _)| id.module == program.entry)
+            .find(|(id, _)| id.module == program.entry.unwrap())
             .and_then(|(_, function)| function.signature.as_ref())
             .unwrap()
     }

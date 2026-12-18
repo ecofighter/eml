@@ -285,8 +285,8 @@ pub struct Program {
     pub prelude: ModuleId,
     /// `std.Prelude`。`IO`とコマンドリテラルのlang itemを宣言する。
     pub std_prelude: ModuleId,
-    /// `eml check` と `eml run` に渡したファイルのモジュール。`main` はここから探す。
-    pub entry: ModuleId,
+    /// `eml check`と`eml run`に渡したファイルのモジュール。`main`はここから探す。ライブラリの検査では`None`である。
+    pub entry: Option<ModuleId>,
     pub lang: LangItems,
     pub externs: ExternIndex,
     /// 型、エフェクト、コンストラクタ、クラスの表示名。診断、`dump`、`pretty` が引く。
@@ -552,29 +552,32 @@ impl Program {
         self.modules[module].origin
     }
 
-    /// `eml run` が実行を始める関数。エントリのモジュールだけから探し、Prelude には置かない
-    /// (docs/implementation/architecture.md の「CLI と lib API」)。同じ名前の関数が重複したときは、最初の定義である。
-    /// REPL のセッションは `main` から始めないので、エントリがセッションのモジュールなら `None` である。
+    /// `eml run`が実行を始める関数。エントリのモジュールだけから探し、Preludeには置かない
+    /// (docs/implementation/architecture.mdの「CLI と lib API」)。同じ名前の関数が重複したときは、最初の定義である。
+    /// REPLのセッションは`main`から始めないので、エントリがセッションのモジュールなら`None`である。エントリのない
+    /// ライブラリの検査でも`None`である。
     pub fn main(&self) -> Option<FunctionId> {
-        if self.origin(self.entry).session().is_some() {
+        let entry = self.entry?;
+        if self.origin(entry).session().is_some() {
             return None;
         }
-        self.modules[self.entry]
+        self.modules[entry]
             .items
             .functions
             .iter()
             .find(|(_, function)| function.name == "main")
-            .map(|(local, _)| ItemId::new(self.entry, local))
+            .map(|(local, _)| ItemId::new(entry, local))
     }
 
     /// REPL が実行する関数。エントリのモジュール (今の入力) の `input$N` で、item の並びの入力とファイルは持たない。
     pub fn input(&self) -> Option<FunctionId> {
-        self.modules[self.entry]
+        let entry = self.entry?;
+        self.modules[entry]
             .items
             .functions
             .iter()
             .find(|(_, function)| matches!(function.kind, FunctionKind::Input(_)))
-            .map(|(local, _)| ItemId::new(self.entry, local))
+            .map(|(local, _)| ItemId::new(entry, local))
     }
 }
 

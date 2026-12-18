@@ -12,7 +12,7 @@ fn shape(text: &str, name: &str) -> (Option<CShape>, Vec<String>) {
     let (id, _) = checked
         .program
         .functions()
-        .find(|(id, function)| id.module == checked.program.entry && function.name == name)
+        .find(|(id, function)| id.module == checked.program.entry.unwrap() && function.name == name)
         .unwrap_or_else(|| panic!("`{name}` is declared"));
     let shape = checked.typed.c_shapes.get(&id).cloned();
     (
@@ -27,7 +27,7 @@ fn handle(text: &str, name: &str) -> eml_hir::TypeDefId {
     checked
         .program
         .types()
-        .find(|(id, def)| id.module == checked.program.entry && def.name == name)
+        .find(|(id, def)| id.module == checked.program.entry.unwrap() && def.name == name)
         .map(|(id, _)| id)
         .unwrap_or_else(|| panic!("`{name}` is declared"))
 }

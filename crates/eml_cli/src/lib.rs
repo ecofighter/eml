@@ -164,8 +164,8 @@ impl Session {
         self.loaded.prelude
     }
 
-    /// エントリのファイルの番号。`main` がないことの診断はここを指す。
-    pub fn entry(&self) -> FileId {
+    /// エントリのファイルの番号。`main`がないことの診断はここを指す。ライブラリの検査では`None`である。
+    pub fn entry(&self) -> Option<FileId> {
         self.loaded.entry
     }
 
@@ -248,17 +248,26 @@ impl Session {
         }
     }
 
-    /// reuse の後の LIR を作る。
+    /// reuseの後のLIRを作る。
+    ///
+    /// # Panics
+    ///
+    /// ライブラリの検査のセッションで呼ぶとpanicする (`compile_with`と同じ)。
     #[cfg(feature = "core")]
     pub fn compile(&self) -> Compiled<eml_lir::Trusted> {
         // SAFETY: `compile_with`は、このセッションのプログラムで診断に誤りがないものにだけ`lower`を呼ぶ
         self.compile_with(|input| unsafe { lower_trusted(input) })
     }
 
-    /// 検査が通れば、`lower` で IR を作る。パスの順番は `eml_core_ir` と `eml_lir` だけが知るので、IR を作る関数を
-    /// 受け取る。テストは `eml_core_ir::lower_until` や `core_until` を渡して、確かめたいパスの直後で止める。
+    /// 検査が通れば、`lower`でIRを作る。パスの順番は`eml_core_ir`と`eml_lir`だけが知るので、IRを作る関数を
+    /// 受け取る。テストは`eml_core_ir::lower_until`や`core_until`を渡して、確かめたいパスの直後で止める。
+    ///
+    /// # Panics
+    ///
+    /// ライブラリの検査のセッションで呼ぶとpanicする。CLIはライブラリを検査するだけでコンパイルしない。
     #[cfg(feature = "core")]
     pub fn compile_with<P>(&self, lower: impl FnOnce(eml_core_ir::Input) -> P) -> Compiled<P> {
+        let entry = self.loaded.entry.expect("a library session has no entry");
         let Checked {
             program,
             typed,
@@ -273,7 +282,7 @@ impl Session {
         // `main` がないことは実行するときだけ誤りにする。`main` を持たないファイルも検査できるようにするため (docs/spec/types.md)
         let main = program.main();
         if main.is_none() {
-            diagnostics.push(eml_types::missing_main(self.loaded.entry));
+            diagnostics.push(eml_types::missing_main(entry));
         }
         sort_diagnostics(&mut diagnostics);
         // Core IR は誤りのないプログラムだけを受け取る (docs/implementation/architecture.md)

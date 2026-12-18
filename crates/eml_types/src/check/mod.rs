@@ -1236,7 +1236,7 @@ mod tests {
         // 範囲が同じでも、ファイルが違えば別の値である
         let (program, files) = crate::test_program_with_files("");
         let prelude = program.file(program.prelude);
-        let entry = program.file(program.entry);
+        let entry = program.file(program.entry.unwrap());
         let range = TextRange::new(0.into(), 1.into());
         let origin = |file| KindOrigin {
             span: Span { file, range },

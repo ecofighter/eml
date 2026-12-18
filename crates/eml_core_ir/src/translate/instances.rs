@@ -1105,7 +1105,8 @@ fn order(
     let names = NameTable::new(hir);
     // 表示関数の名前は型でなく入力の番号から作る。後の入力の instance で同じ型の書き方が変わっても、名前が重ならない
     // (docs/spec/core-ir.md の「表示関数」)
-    let input = match hir.modules[hir.entry].origin {
+    let module = hir.entry.expect("Core IR takes a program with an entry");
+    let input = match hir.modules[module].origin {
         ModuleOrigin::Session(input) => input,
         _ => 0,
     };

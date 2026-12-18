@@ -192,8 +192,9 @@ pub struct FixityItem {
     pub operators: Vec<(String, TextRange)>,
 }
 
-/// モジュールのパス。`Report.Csv` は ["Report", "Csv"]。
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// モジュールのパス。`Report.Csv`は["Report", "Csv"]。順序はモジュールのパスの順で、セグメントを前から比べ、各セグメントは
+/// バイトで比べ、片方のパスがもう片方の先頭の部分と等しければ短いほうを先にする (docs/spec/modules.mdの「モジュール」)。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ModulePath(pub Vec<String>);
 
 impl ModulePath {

@@ -61,7 +61,7 @@ impl<T> WithSession<T> {
     }
 
     pub fn file(&self) -> FileId {
-        self.session.entry()
+        self.session.entry().expect("a test program has an entry")
     }
 
     /// 段階の結果の欄を手放して使うテストのため。

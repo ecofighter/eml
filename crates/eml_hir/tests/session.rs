@@ -171,7 +171,7 @@ fn session_modules_follow_the_prelude_in_input_order() {
         ]
     );
     // 今の入力 (最後の入力) がエントリである
-    assert_eq!(loaded.files.path(loaded.entry), "<input 3>");
+    assert_eq!(loaded.files.path(loaded.entry.unwrap()), "<input 3>");
 }
 
 #[test]
@@ -282,7 +282,7 @@ fn a_session_has_no_main() {
     let lowered = lower(&[(1, "main : Unit -> Unit\nmain () = ()")], &[]);
     assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
     assert_eq!(
-        lowered.def_map.entry(),
+        lowered.def_map.entry().unwrap(),
         module_named(&lowered.loaded, "<input 1>")
     );
     assert_eq!(lowered.program.entry, lowered.def_map.entry());

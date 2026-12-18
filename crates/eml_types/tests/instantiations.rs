@@ -235,7 +235,7 @@ fn every_reference_to_an_item_with_a_signature_is_recorded() {
                     "{decl:?} at {:?}",
                     data.range
                 );
-                if id.module == program.entry {
+                if id.module == program.entry.unwrap() {
                     recorded += 1;
                 }
             }

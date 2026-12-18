@@ -225,7 +225,8 @@ pub struct DefMap {
     modules: Vec<ModuleScope>,
     /// `core.Prelude` (モジュール0) と`std.Prelude` (モジュール1)。
     preludes: [ModuleId; 2],
-    entry: ModuleId,
+    /// ライブラリの検査では`None`である。
+    entry: Option<ModuleId>,
     /// 埋め込んだ標準ライブラリのモジュールのパス (`Loaded::builtin_paths`)。
     builtin_paths: Vec<(Builtin, String)>,
     lang: LangItems,
@@ -238,10 +239,12 @@ pub struct DefMap {
 /// E1029)、importの循環 (E1027)、自分をimportするモジュール (E1063) を出す。
 pub fn def_map(loaded: &Loaded) -> (DefMap, Vec<Diagnostic>) {
     let modules = &loaded.modules;
-    let entry = modules
-        .iter()
-        .position(|module| module.tree.file == loaded.entry)
-        .expect("the entry file is a loaded module");
+    let entry = loaded.entry.map(|file| {
+        modules
+            .iter()
+            .position(|module| module.tree.file == file)
+            .expect("the entry file is a loaded module")
+    });
     let mut diagnostics = Vec::new();
     let mut scopes: Vec<ModuleScope> = modules
         .iter()
@@ -272,7 +275,7 @@ pub fn def_map(loaded: &Loaded) -> (DefMap, Vec<Diagnostic>) {
         DefMap {
             modules: scopes,
             preludes: [module_id(0), module_id(1)],
-            entry: module_id(entry),
+            entry: entry.map(module_id),
             builtin_paths: loaded.builtin_paths.clone(),
             lang,
             externs,
@@ -1138,7 +1141,7 @@ impl DefMap {
         self.preludes[1]
     }
 
-    pub fn entry(&self) -> ModuleId {
+    pub fn entry(&self) -> Option<ModuleId> {
         self.entry
     }
 

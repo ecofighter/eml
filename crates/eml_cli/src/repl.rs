@@ -264,7 +264,7 @@ impl Repl {
             uniform = uniform_positions(&checked.program, &checked.typed);
             if let Some(name) = first_change(&self.uniform, &uniform) {
                 diagnostics.push(eml_types::input_changes_uniform(
-                    session.entry(),
+                    session.entry().expect("a session has the current input"),
                     TextSize::of(text),
                     name,
                 ));
@@ -314,7 +314,11 @@ impl Repl {
             if !accepted || kind == Some(InputKind::Expr) {
                 // 式の入力と受け付けなかった入力のモジュールは次の入力にないので、そのitemを覚えておくと、変わったと
                 // 誤って判断する
-                let module = &checked.program.modules[checked.program.entry].name;
+                let entry = checked
+                    .program
+                    .entry
+                    .expect("a session has the current input");
+                let module = &checked.program.modules[entry].name;
                 uniform.retain(|key, _| &key.module != module);
             }
             // 読み込むモジュールの集合は入力ごとに単調に増えるので、前の入力の関数と instance はこの入力の表にもある

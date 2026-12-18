@@ -98,7 +98,7 @@ fn modules_are_numbered_in_breadth_first_order() {
         ]
     );
     assert_eq!(loaded.files.path(loaded.prelude), "<core>/Prelude.em");
-    assert_eq!(loaded.files.path(loaded.entry), "app/main.em");
+    assert_eq!(loaded.files.path(loaded.entry.unwrap()), "app/main.em");
     assert_eq!(targets(&loaded, 0), Vec::<Option<u32>>::new());
     assert_eq!(targets(&loaded, 2), [Some(3), Some(4)]);
     assert_eq!(targets(&loaded, 3), [Some(5)]);
@@ -1366,4 +1366,131 @@ fn builtins_never_reach_the_source() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert!(loaded.lookups.is_empty(), "{:?}", loaded.lookups);
     assert_eq!(names(&loaded)[2..4], ["Main", "std.Fs"]);
+}
+
+/// 名無しの根のライブラリ`lib/`の検査を読み、`def_map`と`lower`まで流す。診断は並べる。
+fn load_library(
+    modules: &[(&str, &str)],
+    source: &dyn ModuleSource,
+) -> (Loaded, DefMap, Program, Vec<eml_diagnostics::Diagnostic>) {
+    let modules: Vec<(ModulePath, &str)> = modules
+        .iter()
+        .map(|&(path, text)| {
+            (
+                ModulePath(path.split('.').map(str::to_string).collect()),
+                text,
+            )
+        })
+        .collect();
+    let packages = Packages::single("lib/");
+    let request = Request {
+        packages: Cow::Borrowed(&packages),
+        target: Target::Library(&modules),
+    };
+    let (loaded, mut diagnostics) = eml_hir::load(&request, source);
+    let (map, stage) = eml_hir::def_map(&loaded);
+    diagnostics.extend(stage);
+    let (program, stage) = eml_hir::lower(&map, &loaded.modules);
+    diagnostics.extend(stage);
+    sort_diagnostics(&mut diagnostics);
+    (loaded, map, program, diagnostics)
+}
+
+#[test]
+fn a_library_load_numbers_modules_by_path() {
+    // 一覧の順に依らず、モジュールのパスの順に2から番号を振り、その後にimportで見つけたものが続く。一覧したモジュールは
+    // 先に登録するので、ライブラリの中のimportはソースに問い合わせない
+    let source = Counting {
+        inner: MemorySource(&[("Extra.em", "")]),
+        asked: RefCell::new(Vec::new()),
+    };
+    let (loaded, _, _, diagnostics) = load_library(
+        &[
+            ("AB", "import std.Fs"),
+            ("A.B", ""),
+            ("A", "import AB\nimport Extra\nimport A.B"),
+        ],
+        &source,
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    // `std.Fs`が読むモジュールがその後に続く
+    assert_eq!(
+        names(&loaded)[..7],
+        [
+            "core.Prelude",
+            "std.Prelude",
+            "A",
+            "A.B",
+            "AB",
+            "Extra",
+            "std.Fs"
+        ]
+    );
+    assert_eq!(
+        paths(&loaded)[2..6],
+        ["lib/A.em", "lib/A/B.em", "lib/AB.em", "lib/Extra.em"]
+    );
+    assert_eq!(targets(&loaded, 2), [Some(4), Some(5), Some(3)]);
+    assert_eq!(
+        source.asked.into_inner(),
+        [(PackageId::ROOT, "Extra".to_string())]
+    );
+    // 要求が渡したモジュールはソースから読んだものでない
+    let read: Vec<_> = loaded
+        .read_modules()
+        .map(|(package, path, _)| (package, path.dotted()))
+        .collect();
+    assert_eq!(read, [(PackageId::ROOT, "Extra".to_string())]);
+    // セグメントはバイトで比べ、真の前置きを先にする
+    let path = |segments: &[&str]| ModulePath(segments.iter().map(|s| s.to_string()).collect());
+    assert!(path(&["A", "X"]) < path(&["A'", "X"]));
+    assert!(path(&["A'", "X"]) < path(&["AB"]));
+}
+
+#[test]
+fn a_library_load_has_no_entry_and_no_main() {
+    // エントリがないので、`main`を持つモジュールがあってもそれを実行の始まりとして探さない
+    let (loaded, map, program, diagnostics) = load_library(
+        &[("App", "main : Unit -> Unit\nmain () = ()")],
+        &MemorySource(&[]),
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(loaded.entry, None);
+    assert_eq!(map.entry(), None);
+    assert_eq!(program.entry, None);
+    assert_eq!(program.main(), None);
+    assert_eq!(program.input(), None);
+}
+
+#[test]
+fn a_library_file_named_main_or_prelude_is_reported() {
+    // どのimportも届かない名前でも、ファイルは読んで検査する
+    let (loaded, _, _, diagnostics) = load_library(
+        &[
+            ("Prelude", "f : Unit -> Unit\nf () = nope"),
+            ("Main", "g : Unit -> Unit\ng () = nada"),
+        ],
+        &MemorySource(&[]),
+    );
+    assert_eq!(names(&loaded)[2..], ["Main", "Prelude"]);
+    let reserved: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.code == eml_hir::codes::RESERVED_MODULE)
+        .map(|d| (loaded.files.path(d.primary.file), d.primary.range))
+        .collect();
+    let empty = eml_diagnostics::TextRange::empty(0.into());
+    assert_eq!(
+        reserved,
+        [("lib/Main.em", empty), ("lib/Prelude.em", empty)]
+    );
+    insta::assert_snapshot!(full_with_paths(&loaded.files, &diagnostics), @"
+    E1030 lib/Main.em 1:1 the module `Main` is reserved
+      lib/Main.em 1:1 no import can reach a module with this name; rename the file
+    E1001 lib/Main.em 2:8 cannot find value `nada`
+      lib/Main.em 2:8 not found in this scope
+    E1030 lib/Prelude.em 1:1 the module `Prelude` is reserved
+      lib/Prelude.em 1:1 no import can reach a module with this name; rename the file
+    E1001 lib/Prelude.em 2:8 cannot find value `nope`
+      lib/Prelude.em 2:8 not found in this scope
+    ");
 }

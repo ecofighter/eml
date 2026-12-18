@@ -186,7 +186,10 @@ fn a_session_registers_a_dependency_under_the_entry_directory() {
         session.files().path(diagnostics[0].primary.file),
         "app/Report/Csv.em"
     );
-    assert_eq!(session.files().path(session.entry()), "app/main.em");
+    assert_eq!(
+        session.files().path(session.entry().unwrap()),
+        "app/main.em"
+    );
 }
 
 #[test]
@@ -195,7 +198,10 @@ fn a_missing_main_points_at_the_entry() {
     let session = Session::load(&Request::file("app/main.em", "import Util\n"), &source);
     let compiled = session.compile();
     assert_eq!(codes(&compiled.diagnostics), ["E2003"]);
-    assert_eq!(compiled.diagnostics[0].primary.file, session.entry());
+    assert_eq!(
+        compiled.diagnostics[0].primary.file,
+        session.entry().unwrap()
+    );
 }
 
 #[test]

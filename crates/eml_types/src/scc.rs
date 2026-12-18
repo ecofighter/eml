@@ -58,7 +58,11 @@ mod tests {
         // Prelude の extern の関数は、それぞれが1つだけの SCC になる。ここではソースの関数だけを見る
         components(&program)
             .into_iter()
-            .filter(|component| component.iter().all(|id| id.module == program.entry))
+            .filter(|component| {
+                component
+                    .iter()
+                    .all(|id| id.module == program.entry.unwrap())
+            })
             .map(|component| {
                 component
                     .into_iter()
