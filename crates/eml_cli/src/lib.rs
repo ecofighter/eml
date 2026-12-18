@@ -126,6 +126,10 @@ impl Session {
     /// セッションの受け付けた入力と今の入力を、入力ごとのモジュールとして読む
     /// (docs/spec/modules.mdの「REPL のセッション」)。`place`は`:load`のファイルの置き場所である。前の入力が読んだ
     /// モジュールを固定するのは呼ぶ側で、`ImportCache::over`で固定を重ねたソースを渡す。
+    ///
+    /// # Panics
+    ///
+    /// 2つの入力が同じ番号を持つとき (`eml_hir::load_session`)。
     pub fn load_session(
         packages: &Packages,
         inputs: &[eml_hir::SessionInput],
@@ -314,7 +318,9 @@ impl Session {
 pub(crate) unsafe fn lower_trusted(input: eml_core_ir::Input) -> eml_lir::Trusted {
     let program = eml_core_ir::lower(input);
     // SAFETY: 呼ぶ側がこの関数の約束を守り、LIRはコンパイラ自身のパイプラインが作る。verifierが確かめられない
-    // 「実行の前提」はこのパイプラインが守る (docs/spec/lir.mdの「エンジンの約束」)
+    // 「実行の前提」はこのパイプラインが守る (docs/spec/lir.mdの「エンジンの約束」)。1つの名前が1つの定義を指す
+    // ことは、`Packages::new`が確かめるパッケージの表の規則と、読み込みの段のどのビルドでも働くassertによる
+    // (docs/spec/modules.mdの「パッケージ」)
     unsafe { eml_lir::Trusted::new(program) }
         .unwrap_or_else(|error| panic!("internal error: invalid LIR: {error}"))
 }

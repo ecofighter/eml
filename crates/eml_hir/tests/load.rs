@@ -8,9 +8,9 @@ use std::sync::LazyLock;
 
 use eml_diagnostics::sort_diagnostics;
 use eml_hir::{
-    Builtin, DefMap, EntryPlace, ImportTarget, Loaded, MemoryPackages, MemorySource, ModuleId,
-    ModuleOrigin, ModulePath, ModuleSource, NameRef, PackageId, Packages, Program, ReadError,
-    Request, Resolved, Target, ValueItem,
+    Builtin, DefMap, Dependency, EntryPlace, ImportTarget, Loaded, Malformed, MemoryPackages,
+    MemorySource, ModuleId, ModuleOrigin, ModulePath, ModuleSource, NameError, NameRef, Package,
+    PackageId, Packages, Program, ReadError, Request, Resolved, Target, ValueItem,
 };
 use eml_test_support::{ENTRY_PATH, full, full_with_paths, std_module};
 
@@ -1493,4 +1493,600 @@ fn a_library_file_named_main_or_prelude_is_reported() {
     E1001 lib/Prelude.em 2:8 cannot find value `nope`
       lib/Prelude.em 2:8 not found in this scope
     ");
+}
+
+/// 依存の表の項目。
+fn dependency(key: &str, package: usize) -> Dependency {
+    Dependency {
+        key: key.to_string(),
+        package: PackageId::new(package),
+    }
+}
+
+/// 名前`name`のパッケージ。根のほかのパッケージはどれも名前を持つ。
+fn package(name: Option<&str>, shown: &str, deps: Vec<Dependency>, unsafe_ok: bool) -> Package {
+    Package {
+        name: name.map(str::to_string),
+        shown: shown.to_string(),
+        deps,
+        unsafe_ok,
+    }
+}
+
+/// `packages`の根のエントリ`test.em`を`MemoryPackages`で読み、`def_map`と`lower`まで流す。診断は並べる。
+fn load_graph(
+    packages: &Packages,
+    entry: &str,
+    test: bool,
+    files: &[(PackageId, &str, &str)],
+) -> (Loaded, Program, Vec<eml_diagnostics::Diagnostic>) {
+    let request = Request {
+        packages: Cow::Borrowed(packages),
+        target: Target::Entry {
+            path: ENTRY_PATH,
+            text: entry,
+            place: EntryPlace {
+                library_file: None,
+                test,
+            },
+        },
+    };
+    let (loaded, mut diagnostics) = eml_hir::load(&request, &MemoryPackages(files));
+    let (map, stage) = eml_hir::def_map(&loaded);
+    diagnostics.extend(stage);
+    let (program, stage) = eml_hir::lower(&map, &loaded.modules);
+    diagnostics.extend(stage);
+    sort_diagnostics(&mut diagnostics);
+    (loaded, program, diagnostics)
+}
+
+/// 診断を、ファイルの表示のパスを除いた`番号 行:列 メッセージ / ラベル`の行にする。同じモジュールを別のパッケージで
+/// 読んだ結果を比べるため。
+fn without_paths(loaded: &Loaded, diagnostics: &[eml_diagnostics::Diagnostic]) -> Vec<String> {
+    diagnostics
+        .iter()
+        .map(|d| {
+            let file = d.primary.file;
+            format!(
+                "{} {} {} / {}",
+                d.code,
+                loaded.files.line_col(file, d.primary.range.start()),
+                d.message,
+                d.primary.message
+            )
+        })
+        .collect()
+}
+
+/// `data`、`link`、関数の順に層1のitemを持ち、ほかに名前の誤りを1つ持つモジュール。
+const FFI: &str = "extern \"C\" data Handle\n\nlink on linux \"libm.so.6\"\n\npub extern \"C\" pure fabs : Float -> Float\n\ng : Unit -> Unit\ng () = nope\n";
+
+#[test]
+fn unsafe_permission_refuses_the_first_c_item_of_a_dependency() {
+    // 許しのない依存では、ソースの順で最初の層1のitemにだけE1065が出て、itemはいつもどおり読む
+    let packages = Packages::new(
+        vec![
+            package(None, "", vec![dependency("dep", 1)], false),
+            package(Some("dep"), "dep/", Vec::new(), false),
+        ],
+        Vec::new(),
+    )
+    .unwrap();
+    let (loaded, _, diagnostics) = load_graph(
+        &packages,
+        "import dep.Ffi",
+        false,
+        &[(PackageId::new(1), "Ffi.em", FFI)],
+    );
+    insta::assert_snapshot!(full_with_paths(&loaded.files, &diagnostics), @r#"
+    E1065 dep/Ffi.em 1:1 the package `dep` does not have the `unsafe` permission
+      dep/Ffi.em 1:1 `extern "C"` needs the `unsafe` permission
+      help: the root package grants it with `unsafe = true` on its dependency `dep`
+    E1001 dep/Ffi.em 8:8 cannot find value `nope`
+      dep/Ffi.em 8:8 not found in this scope
+    "#);
+    let refused: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.code == eml_hir::codes::UNSAFE_NOT_PERMITTED)
+        .map(|d| {
+            loaded.files.text(d.primary.file)[std::ops::Range::<usize>::from(d.primary.range)]
+                .to_string()
+        })
+        .collect();
+    assert_eq!(refused, ["extern \"C\""]);
+    // ほかの診断は、同じモジュールを根のモジュールにしたときと同じである
+    let (root, root_diagnostics) = eml_hir::load(
+        &Request::file(ENTRY_PATH, "import Ffi"),
+        &MemorySource(&[("Ffi.em", FFI)]),
+    );
+    let (map, stage) = eml_hir::def_map(&root);
+    let mut root_diagnostics = [root_diagnostics, stage].concat();
+    let (_, stage) = eml_hir::lower(&map, &root.modules);
+    root_diagnostics.extend(stage);
+    sort_diagnostics(&mut root_diagnostics);
+    let others: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.code != eml_hir::codes::UNSAFE_NOT_PERMITTED)
+        .cloned()
+        .collect();
+    assert_eq!(
+        without_paths(&loaded, &others),
+        without_paths(&root, &root_diagnostics)
+    );
+    assert!(!others.is_empty());
+}
+
+#[test]
+fn unsafe_permission_labels_a_link_item_by_its_kind() {
+    // 最初の層1のitemが`link`なら、ラベルは`link`で、範囲はitemの全体である
+    let packages = Packages::new(
+        vec![
+            package(None, "", vec![dependency("dep", 1)], false),
+            package(Some("dep"), "dep/", Vec::new(), false),
+        ],
+        Vec::new(),
+    )
+    .unwrap();
+    let (loaded, _, diagnostics) = load_graph(
+        &packages,
+        "import dep.Ffi",
+        false,
+        &[(
+            PackageId::new(1),
+            "Ffi.em",
+            "link on linux \"libm.so.6\"\n\npub extern \"C\" pure fabs : Float -> Float\n",
+        )],
+    );
+    insta::assert_snapshot!(full_with_paths(&loaded.files, &diagnostics), @"
+    E1065 dep/Ffi.em 1:1 the package `dep` does not have the `unsafe` permission
+      dep/Ffi.em 1:1 `link` needs the `unsafe` permission
+      help: the root package grants it with `unsafe = true` on its dependency `dep`
+    ");
+    let range = std::ops::Range::<usize>::from(diagnostics[0].primary.range);
+    assert_eq!(
+        &loaded.files.text(diagnostics[0].primary.file)[range],
+        "link on linux \"libm.so.6\""
+    );
+}
+
+#[test]
+fn unsafe_permission_is_not_transitive() {
+    // 許しは根が名指したパッケージだけに届き、その依存には及ばない。根はCを名指さないので、助けはもう1つの形である
+    let packages = Packages::new(
+        vec![
+            package(None, "", vec![dependency("b", 1)], false),
+            package(Some("b"), "b/", vec![dependency("c", 2)], true),
+            package(Some("c"), "c/", Vec::new(), false),
+        ],
+        Vec::new(),
+    )
+    .unwrap();
+    let (loaded, _, diagnostics) = load_graph(
+        &packages,
+        "import b.M",
+        false,
+        &[
+            (
+                PackageId::new(1),
+                "M.em",
+                "import c.N\n\npub extern \"C\" pure fabs : Float -> Float\n",
+            ),
+            (
+                PackageId::new(2),
+                "N.em",
+                "pub extern \"C\" pure fmin : Float -> Float -> Float\n",
+            ),
+        ],
+    );
+    insta::assert_snapshot!(full_with_paths(&loaded.files, &diagnostics), @r#"
+    E1065 c/N.em 1:5 the package `c` does not have the `unsafe` permission
+      c/N.em 1:5 `extern "C"` needs the `unsafe` permission
+      help: the root package grants it by listing `c` among its dependencies with `unsafe = true`
+    "#);
+    assert_eq!(names(&loaded)[2..], ["Main", "b.M", "c.N"]);
+}
+
+#[test]
+fn unsafe_permission_reaches_a_test_entry_through_a_dev_dependency() {
+    // テストだけの依存は、テストのエントリにだけ見える。許しは根の`dev`の項目でも与えられる
+    let files = [(
+        PackageId::new(1),
+        "Gen.em",
+        "pub extern \"C\" pure fabs : Float -> Float\n",
+    )];
+    for unsafe_ok in [true, false] {
+        let packages = Packages::new(
+            vec![
+                package(None, "", Vec::new(), false),
+                package(Some("helper"), "helper/", Vec::new(), unsafe_ok),
+            ],
+            vec![dependency("h", 1)],
+        )
+        .unwrap();
+        let (loaded, _, diagnostics) = load_graph(&packages, "import h.Gen", true, &files);
+        let report = full_with_paths(&loaded.files, &diagnostics);
+        if unsafe_ok {
+            assert_eq!(report, "");
+        } else {
+            insta::assert_snapshot!(report, @r#"
+            E1065 helper/Gen.em 1:5 the package `helper` does not have the `unsafe` permission
+              helper/Gen.em 1:5 `extern "C"` needs the `unsafe` permission
+              help: the root package grants it with `unsafe = true` on its dependency `h`
+            "#);
+        }
+    }
+}
+
+#[test]
+fn unsafe_permission_belongs_to_the_root_library_not_to_its_helper() {
+    // テストの補助は根のパッケージに依存してよいが、根の許しを持たない。根のライブラリのモジュールは許しを持つ
+    let packages = Packages::new(
+        vec![
+            package(Some("app"), "src/", Vec::new(), false),
+            package(
+                Some("testing"),
+                "testing/src/",
+                vec![dependency("app", 0)],
+                false,
+            ),
+        ],
+        vec![dependency("testing", 1)],
+    )
+    .unwrap();
+    let c_function = "pub extern \"C\" pure fabs : Float -> Float\n";
+    let (loaded, _, diagnostics) = load_graph(
+        &packages,
+        "import testing.Gen\nimport Lib",
+        true,
+        &[
+            (PackageId::ROOT, "Lib.em", c_function),
+            (
+                PackageId::new(1),
+                "Gen.em",
+                "import app.Lib\n\npub extern \"C\" pure fmin : Float -> Float -> Float\n",
+            ),
+        ],
+    );
+    insta::assert_snapshot!(full_with_paths(&loaded.files, &diagnostics), @r#"
+    E1065 testing/src/Gen.em 3:5 the package `testing` does not have the `unsafe` permission
+      testing/src/Gen.em 3:5 `extern "C"` needs the `unsafe` permission
+      help: the root package grants it with `unsafe = true` on its dependency `testing`
+    "#);
+    assert_eq!(names(&loaded)[2..], ["Main", "testing.Gen", "app.Lib"]);
+}
+
+#[test]
+fn unsafe_permission_is_never_held_by_core() {
+    // `core`は層1のitemを書けない。根が許しを与える道はないので、助けはない
+    let core_prelude = format!(
+        "{}\nextern \"C\" pure labs : Int -> Int\n",
+        eml_hir::PRELUDE_SOURCE
+    );
+    let core = [("Prelude.em", core_prelude.as_str())];
+    let (loaded, diagnostics, _) = load_packages(
+        &core,
+        eml_hir::STD,
+        "main : Unit -> Unit\nmain () = ()",
+        &MemorySource(&[]),
+    );
+    let refused: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.code == eml_hir::codes::UNSAFE_NOT_PERMITTED)
+        .cloned()
+        .collect();
+    insta::assert_snapshot!(full_with_paths(&loaded.files, &refused), @r#"
+    E1065 <core>/Prelude.em 361:1 the package `core` does not have the `unsafe` permission
+      <core>/Prelude.em 361:1 `extern "C"` needs the `unsafe` permission
+    "#);
+}
+
+#[test]
+fn unsafe_permission_changes_nothing_but_the_diagnostic() {
+    // 層1のitemのない依存では、許しのあるなしでHIRが同じである
+    let dump = |unsafe_ok: bool| {
+        let packages = Packages::new(
+            vec![
+                package(None, "", vec![dependency("dep", 1)], false),
+                package(Some("dep"), "dep/", Vec::new(), unsafe_ok),
+            ],
+            Vec::new(),
+        )
+        .unwrap();
+        let (_, program, diagnostics) = load_graph(
+            &packages,
+            "import dep.Base.Vec\n\nmain : Unit -> Int\nmain () = Vec.len (Vec.Vec 3)",
+            false,
+            &[(
+                PackageId::new(1),
+                "Base/Vec.em",
+                "pub data Vec =\n  | Vec Int\n\npub len : Vec -> Int\nlen (Vec n) = n\n",
+            )],
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        eml_hir::pretty(&program)
+    };
+    let held = dump(true);
+    assert!(held.contains("dep.Base.Vec"), "{held}");
+    assert_eq!(held, dump(false));
+}
+
+#[test]
+fn an_unknown_package_names_the_key_of_a_visible_package() {
+    // 助け(2): 見えるキーが名前`k`のパッケージに届くなら、そのキーで書いたimportを示し、fixが`k`を置き換える
+    let packages = Packages::new(
+        vec![
+            package(None, "", vec![dependency("cc", 1)], false),
+            package(Some("compiler"), "compiler/", Vec::new(), false),
+        ],
+        Vec::new(),
+    )
+    .unwrap();
+    let (loaded, _, diagnostics) = load_graph(
+        &packages,
+        "import compiler.Base as B",
+        false,
+        &[(PackageId::new(1), "Base.em", "")],
+    );
+    insta::assert_snapshot!(full_with_paths(&loaded.files, &diagnostics), @"
+    E1064 test.em 1:8 cannot find package `compiler`
+      test.em 1:8 this package has no dependency `compiler`
+      help: this package names the package `compiler` as `cc`; write `import cc.Base`
+    ");
+    insta::assert_snapshot!(eml_test_support::fixes(&loaded.files, &diagnostics), @r#"
+    E1064 1:8 write `cc`
+      1:8..1:16 "cc"
+    "#);
+}
+
+#[test]
+fn an_unknown_package_names_a_test_only_dependency_in_the_root_package() {
+    // 助け(3)は根のパッケージの場所だけに出る。依存のモジュールでは、見えないパッケージの名前として助け(4)になる
+    let packages = Packages::new(
+        vec![
+            package(None, "", vec![dependency("dep", 1)], false),
+            package(Some("dep"), "dep/", Vec::new(), false),
+            package(Some("helper"), "helper/", Vec::new(), false),
+        ],
+        vec![dependency("helper", 2)],
+    )
+    .unwrap();
+    let (loaded, _, diagnostics) = load_graph(
+        &packages,
+        "import Lib\nimport dep.M",
+        false,
+        &[
+            (PackageId::ROOT, "Lib.em", "import helper.Gen\n"),
+            (PackageId::new(1), "M.em", "import helper.Gen\n"),
+            (PackageId::new(2), "Gen.em", ""),
+        ],
+    );
+    insta::assert_snapshot!(full_with_paths(&loaded.files, &diagnostics), @"
+    E1064 Lib.em 1:8 cannot find package `helper`
+      Lib.em 1:8 this package has no dependency `helper`
+      help: `helper` is a test-only dependency of this package, which this module cannot import
+    E1064 dep/M.em 1:8 cannot find package `helper`
+      dep/M.em 1:8 this package has no dependency `helper`
+      help: the package `helper` is not a dependency of this package; add it to this package's dependencies
+    ");
+}
+
+#[test]
+fn an_unknown_package_names_a_package_that_is_not_a_dependency() {
+    // 助け(4): 要求の表にある見えないパッケージの名前。根が依存に持つだけでは、依存のモジュールには見えない
+    let packages = Packages::new(
+        vec![
+            package(
+                None,
+                "",
+                vec![dependency("a", 1), dependency("b", 2)],
+                false,
+            ),
+            package(Some("a"), "a/", Vec::new(), false),
+            package(Some("b"), "b/", Vec::new(), false),
+        ],
+        Vec::new(),
+    )
+    .unwrap();
+    let (loaded, _, diagnostics) = load_graph(
+        &packages,
+        "import a.M\nimport b.N",
+        false,
+        &[
+            (PackageId::new(1), "M.em", "import b.N\n"),
+            (PackageId::new(2), "N.em", ""),
+        ],
+    );
+    insta::assert_snapshot!(full_with_paths(&loaded.files, &diagnostics), @"
+    E1064 a/M.em 1:8 cannot find package `b`
+      a/M.em 1:8 this package has no dependency `b`
+      help: the package `b` is not a dependency of this package; add it to this package's dependencies
+    ");
+}
+
+/// 根のほかのパッケージ`name`。依存も許しもない。
+fn leaf(name: &str) -> Package {
+    package(Some(name), "", Vec::new(), false)
+}
+
+/// 規則ごとに、それだけを破る表が断られる (docs/spec/modules.mdの「パッケージ」)。
+#[test]
+fn a_malformed_package_table_is_refused() {
+    let root = |deps| package(None, "", deps, false);
+    let refused = |list: Vec<Package>, dev: Vec<Dependency>| Packages::new(list, dev).unwrap_err();
+    let key = |key: &str| key.to_string();
+    // 根がない
+    assert_eq!(refused(Vec::new(), Vec::new()), Malformed::Empty);
+    // 表にないパッケージを指すキー
+    assert_eq!(
+        refused(vec![root(vec![dependency("a", 1)])], Vec::new()),
+        Malformed::OutOfTable {
+            key: key("a"),
+            package: PackageId::new(1),
+        }
+    );
+    assert_eq!(
+        refused(vec![root(Vec::new())], vec![dependency("t", 2)]),
+        Malformed::OutOfTable {
+            key: key("t"),
+            package: PackageId::new(2),
+        }
+    );
+    // 名無しの依存先
+    assert_eq!(
+        refused(
+            vec![root(Vec::new()), package(None, "", Vec::new(), false)],
+            Vec::new()
+        ),
+        Malformed::Unnamed(PackageId::new(1))
+    );
+    // 名前の形
+    for (name, error) in [
+        ("Dep", NameError::Invalid),
+        ("a.b", NameError::Invalid),
+        ("data", NameError::Invalid),
+        ("std", NameError::Reserved),
+    ] {
+        assert_eq!(
+            refused(vec![root(Vec::new()), leaf(name)], Vec::new()),
+            Malformed::InvalidName {
+                name: key(name),
+                error,
+            },
+            "{name}"
+        );
+    }
+    // 重なる名前
+    assert_eq!(
+        refused(vec![root(Vec::new()), leaf("dep"), leaf("dep")], Vec::new()),
+        Malformed::SharedName(key("dep"))
+    );
+    // キーの形
+    for (name, error) in [("core", NameError::Reserved), ("K", NameError::Invalid)] {
+        assert_eq!(
+            refused(
+                vec![root(vec![dependency(name, 1)]), leaf("dep")],
+                Vec::new()
+            ),
+            Malformed::InvalidKey {
+                key: key(name),
+                error,
+            },
+            "{name}"
+        );
+    }
+    // キーの順と、根の依存とテストだけの依存の両方にあるキー
+    let order = |deps: Vec<Dependency>, dev: Vec<Dependency>| {
+        refused(vec![root(deps), leaf("one"), leaf("two")], dev)
+    };
+    let out_of_order = Malformed::KeyOrder { key: key("a") };
+    assert_eq!(
+        order(vec![dependency("b", 1), dependency("a", 2)], Vec::new()),
+        out_of_order
+    );
+    assert_eq!(
+        order(vec![dependency("a", 1), dependency("a", 2)], Vec::new()),
+        out_of_order
+    );
+    assert_eq!(
+        order(Vec::new(), vec![dependency("b", 1), dependency("a", 2)]),
+        out_of_order
+    );
+    assert_eq!(
+        order(vec![dependency("a", 1)], vec![dependency("a", 2)]),
+        out_of_order
+    );
+    // 1つのモジュールに見える2つのキーが同じパッケージに届く
+    let shared = Malformed::SharedPackage {
+        key: key("b"),
+        package: PackageId::new(1),
+    };
+    assert_eq!(
+        order(vec![dependency("a", 1), dependency("b", 1)], Vec::new()),
+        shared
+    );
+    assert_eq!(
+        order(vec![dependency("a", 1)], vec![dependency("b", 1)]),
+        shared
+    );
+    // 根の許しのビット
+    assert_eq!(
+        refused(vec![package(None, "", Vec::new(), true)], Vec::new()),
+        Malformed::RootUnsafe
+    );
+}
+
+/// 名無しの依存先は、根のパスと同じ正式な名前をモジュールに与えるので、表を作れない。
+#[test]
+fn an_unnamed_dependency_is_refused() {
+    let error = Packages::new(
+        vec![
+            package(None, "", vec![dependency("k", 1)], false),
+            package(None, "dep/", Vec::new(), false),
+        ],
+        Vec::new(),
+    )
+    .unwrap_err();
+    assert_eq!(error, Malformed::Unnamed(PackageId::new(1)));
+    insta::assert_snapshot!(error, @"package 1 is not the root and has no name");
+}
+
+/// 2つのパッケージが1つの名前を持つと、同じパスのモジュールが1つの正式な名前を持つので、表を作れない。
+#[test]
+fn packages_with_one_name_are_refused() {
+    let error = Packages::new(
+        vec![
+            package(
+                None,
+                "",
+                vec![dependency("a", 1), dependency("b", 2)],
+                false,
+            ),
+            package(Some("dep"), "a/", Vec::new(), false),
+            package(Some("dep"), "b/", Vec::new(), false),
+        ],
+        Vec::new(),
+    )
+    .unwrap_err();
+    assert_eq!(error, Malformed::SharedName("dep".to_string()));
+    insta::assert_snapshot!(error, @"two packages have the name `dep`");
+}
+
+/// 1回の読み込みで2つのモジュールが同じ正式な名前を持てば、どのビルドでもpanicする (docs/spec/modules.mdの「モジュール」)。
+#[test]
+#[should_panic(expected = "two modules have the name `A.B`")]
+fn library_paths_with_one_name_panic() {
+    let packages = Packages::single("lib/");
+    let modules = [
+        (ModulePath(vec!["A.B".to_string()]), ""),
+        (ModulePath(vec!["A".to_string(), "B".to_string()]), ""),
+    ];
+    let request = Request {
+        packages: Cow::Borrowed(&packages),
+        target: Target::Library(&modules),
+    };
+    eml_hir::load(&request, &MemorySource(&[]));
+}
+
+/// パッケージの名前とキーは、字句解析で1つの`LIDENT`になり、予約した名前でないものである。
+#[test]
+fn package_name_follows_the_lexer() {
+    for text in ["a", "a_1", "json5"] {
+        assert_eq!(eml_hir::package_name(text), Ok(()), "{text}");
+    }
+    for text in [
+        "A", "a.b", "1a", "", "_a", "a'", "aB", "data", "let", "import",
+    ] {
+        assert_eq!(
+            eml_hir::package_name(text),
+            Err(NameError::Invalid),
+            "{text}"
+        );
+    }
+    for text in ["core", "std", "alloc"] {
+        assert_eq!(
+            eml_hir::package_name(text),
+            Err(NameError::Reserved),
+            "{text}"
+        );
+    }
 }

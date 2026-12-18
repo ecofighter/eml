@@ -93,6 +93,8 @@ pub struct LinkDecl {
     pub framework: Option<TextRange>,
     /// ライブラリの道か framework の名前と、その文字列の位置。
     pub library: (String, TextRange),
+    /// itemの全体。
+    pub range: TextRange,
 }
 
 #[derive(Debug)]
@@ -652,6 +654,7 @@ fn link_of(item: &ast::LinkItem) -> Option<LinkDecl> {
         os: (os.text().to_string(), os.text_range()),
         framework: item.framework().map(|word| word.text_range()),
         library,
+        range: item.range(),
     })
 }
 

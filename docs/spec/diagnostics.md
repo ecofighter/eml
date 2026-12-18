@@ -131,6 +131,7 @@ struct Fix {
 | E1062 | `OR_PATTERN_BINDINGS` | orパターンの2つ目以降の選択肢が、最初の選択肢と違う名前を束縛する。違う選択肢ごとに1つ出す ([式](expressions.md)の「orパターンと`as`パターン」) |
 | E1063 | `SELF_IMPORT` | 自分をimportするモジュール ([モジュールと名前解決](modules.md)の「import の循環」) |
 | E1064 | `UNKNOWN_PACKAGE` | importのパッケージのセグメントが、importするモジュールに見えるキーでない ([モジュールと名前解決](modules.md)の「import」) |
+| E1065 | `UNSAFE_NOT_PERMITTED` | `unsafe`の許しのないパッケージのモジュールの、`extern "C"`の宣言か`link`のitem ([宣言](declarations.md)の「`unsafe`の許し」) |
 | E2001 | `TYPE_MISMATCH` | 型の不一致。呼び出しの row のエフェクトの型引数が今の row と一致しない場合を含む |
 | E2002 | `EFFECT_NOT_IN_ROW` | シグネチャの row に含まれないエフェクトを起こした。ラムダの本体の場合を含む |
 | E2003 | `MISSING_MAIN` | エントリのモジュールに `main` がない。import した `main` は数えない。`eml run` のときだけ出す |

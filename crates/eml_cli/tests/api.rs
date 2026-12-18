@@ -1595,3 +1595,122 @@ fn set_width_formats_results_at_that_width() {
     })
     .unwrap();
 }
+
+/// 根の依存`m`だけを持ち、`m`のビットが`unsafe_ok`の表。
+fn granted(unsafe_ok: bool) -> eml_hir::Packages {
+    eml_hir::Packages::new(
+        vec![
+            eml_hir::Package {
+                name: None,
+                shown: String::new(),
+                deps: vec![eml_hir::Dependency {
+                    key: "m".to_string(),
+                    package: PackageId::new(1),
+                }],
+                unsafe_ok: false,
+            },
+            eml_hir::Package {
+                name: Some("cmath".to_string()),
+                shown: "cmath/".to_string(),
+                deps: Vec::new(),
+                unsafe_ok,
+            },
+        ],
+        Vec::new(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn unsafe_permission_lets_a_granted_dependency_call_c() {
+    // 根が許しを与えた依存は、Cのライブラリを開いてCの関数を宣言でき、根のエントリがそれを呼べる
+    const ABS: &str = "link on linux \"libm.so.6\"\nlink on macos \"m\"\nlink on windows \"ucrtbase\"\n\npub extern \"C\" pure fabs : Float -> Float\n";
+    const ENTRY: &str = "import std.Float\nimport m.Abs\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (Float.truncate (Abs.fabs (0.0 - 3.0))))";
+    let packages = granted(true);
+    let files = [(PackageId::new(1), "Abs.em", ABS)];
+    let (out, result) = eml_cli::on_the_run_thread(|| {
+        eml_test_support::run(eml_test_support::with_packages(ENTRY, &packages, &files))
+    })
+    .unwrap();
+    assert_eq!((out.as_str(), result), ("3\n", Ok(())));
+}
+
+#[test]
+fn unsafe_permission_changes_no_type_or_core_ir() {
+    // 層1のitemのない依存では、許しのあるなしで型とCore IRのダンプが同じである
+    const VEC: &str = "pub data Vec =\n  | Vec Int\n\npub len : Vec -> Int\nlen (Vec n) = n\n";
+    const ENTRY: &str = "import m.Base.Vec\n\nmain : Unit -> <IO> Unit\nmain () = println (show (Vec.len (Vec.Vec 3)))";
+    let files = [(PackageId::new(1), "Base/Vec.em", VEC)];
+    let dumps = |unsafe_ok: bool| {
+        let packages = granted(unsafe_ok);
+        let sources = eml_test_support::with_packages(ENTRY, &packages, &files);
+        let checked = eml_test_support::check(sources);
+        assert!(
+            !has_errors(&checked.diagnostics),
+            "{:?}",
+            checked.diagnostics
+        );
+        let types = eml_types::dump(&checked.program, &checked.typed);
+        // 名前はTranslateの直後に見る。後のパスが`len`を開くためである。比べるのは最後のLIRまでのすべてである
+        let core = eml_core_ir::pretty(&eml_test_support::core_until(
+            sources,
+            eml_core_ir::Pass::Translate,
+        ));
+        let lir = eml_lir::pretty(&eml_test_support::lir(sources));
+        (types, core, lir)
+    };
+    let (types, core, lir) = dumps(true);
+    assert!(types.contains("cmath.Base.Vec"), "{types}");
+    assert!(core.contains("cmath.Base.Vec.len"), "{core}");
+    assert_eq!((types, core, lir), dumps(false));
+}
+
+#[test]
+fn two_packages_with_the_same_module_path_keep_their_names() {
+    // 根と依存`other`がどちらも`M`を持ち、`T`の構成子の形が違う。2つのモジュールの正式な名前は違い、構成子を値として
+    // 渡す包みも2つある (docs/spec/modules.mdの「パッケージ」)
+    const ROOT_M: &str = "pub data Ints =\n  | I Int Int\n  | NI\n\npub data Strs =\n  | P String String\n  | NP\n\npub data T =\n  | T Ints\n  | W Strs\n\npub mk : Unit -> Ints\nmk () = I 1 2\n\npub get : T -> String\nget (T _) = \"t\"\nget (W (P a _)) = a\nget (W NP) = \"np\"\n";
+    const OTHER_M: &str = "pub data Bx =\n  | BX String\n  | NB\n\npub data T =\n  | X String\n  | T Bx\n\npub get : T -> String\nget (X s) = s\nget (T _) = \"bt\"\n";
+    const ENTRY: &str = "import M as A\nimport k.M as B\n\ncall1 : Int -> (a -> b, a) -> <Panic> b\ncall1 n (f, x) = if n <= 0 then f x else call1 (n - 1) (f, x)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  println (B.get (call1 3 (B.T, B.NB)))\n  println (A.get (call1 3 (A.T, A.mk ())))\n";
+    let packages = eml_hir::Packages::new(
+        vec![
+            eml_hir::Package {
+                name: None,
+                shown: String::new(),
+                deps: vec![eml_hir::Dependency {
+                    key: "k".to_string(),
+                    package: PackageId::new(1),
+                }],
+                unsafe_ok: false,
+            },
+            eml_hir::Package {
+                name: Some("other".to_string()),
+                shown: "other/".to_string(),
+                deps: Vec::new(),
+                unsafe_ok: false,
+            },
+        ],
+        Vec::new(),
+    )
+    .unwrap();
+    let files = [
+        (PackageId::ROOT, "M.em", ROOT_M),
+        (PackageId::new(1), "M.em", OTHER_M),
+    ];
+    let session = eml_test_support::with_packages(ENTRY, &packages, &files).session();
+    let names: Vec<&str> = session
+        .module_names()
+        .filter(|name| name.ends_with('M'))
+        .collect();
+    assert_eq!(names, ["M", "other.M"]);
+    let lir = eml_lir::pretty(&eml_test_support::lir(eml_test_support::with_packages(
+        ENTRY, &packages, &files,
+    )));
+    assert!(lir.contains("$con$M.T"), "{lir}");
+    assert!(lir.contains("$con$other.M.T"), "{lir}");
+    let (out, result) = eml_cli::on_the_run_thread(|| {
+        eml_test_support::run(eml_test_support::with_packages(ENTRY, &packages, &files))
+    })
+    .unwrap();
+    assert_eq!((out.as_str(), result), ("bt\nt\n", Ok(())));
+}

@@ -86,7 +86,7 @@ Fableの見直しで利用者が承認したこと (上の表に入れた分を�
   - パッケージPのモジュールに見えるキー: (1) Pの依存のキー、(2) エントリとセッションの入力で、`EntryPlace.test`のときは`Packages.dev`、(3) Pが`core`でなければ`core`、(4) Pが`core`でも`std`でもなければ`std`
   - 見えないキーはE1064で、決まった順の助けを持つ (付録`errors.md`)。自分へのimportは今のとおりE1063である
 - 理由: `import_item`は`import`の後に`UIDENT`を求め、`path()`は`UIDENT`の修飾子だけを取るので、先頭の`LIDENT`は空いていてLL(1)で読める (`crates/eml_syntax/src/grammar/items.rs:756-760`、`grammar/mod.rs:386-398`)。最初のセグメントで1つのパッケージに決まるので、名前空間の衝突も分かれた検査も起きない
-- 採らなかった案: パッケージのセグメントを`PATH`の中に入れる (`Path`が2つの意味を持つ)。フロントエンドでパッケージの名前の形を検査する (Sが検査し、キーでなければE1064になる)。間接の依存のための別のコード (1つのコードと順のある助けで足りる)。`import Std.X`に向けたE1026の助け (なくした形の説明になる)
+- 採らなかった案: パッケージのセグメントを`PATH`の中に入れる (`Path`が2つの意味を持つ)。フロントエンドでパッケージの名前の形を検査する (Sが検査し、キーでなければE1064になる)。ここで言うのは診断としての検査である。要求の表を作る`Packages::new`は名前とキーの形を確かめ、満たさない表を断る (D-3)。Sの検査が利用者への誤りを持つ。間接の依存のための別のコード (1つのコードと順のある助けで足りる)。`import Std.X`に向けたE1026の助け (なくした形の説明になる)
 - 見直す条件: `pub import`か版で、1つのキーが2つのパッケージを指しうる形が要るとき (`packages`)
 - 適合: G-N1、G-N2、G-N10
 - リポジトリに残す所: docs/spec/grammar.md、docs/spec/lexical.md、docs/spec/modules.mdの「import」(SP-3)、modules.mdの「パッケージ」(MR-N1)
@@ -105,7 +105,7 @@ Fableの見直しで利用者が承認したこと (上の表に入れた分を�
     | エントリ | `Main` |
     | REPLの入力N | `<input N>` |
 
-    この写像は単射である。パッケージの前置きは小文字で、名無しの根のパスは大文字で始まる。エントリの名前は素の小文字の識別子か演算子で、局所は`$let$`、ラムダは`$lambdaN`を使い、パッケージの下の2つ目のセグメントは大文字である。`Main`と`Prelude`は予約したパスで、セッションの名前は`<`を含む。パッケージの名前は一意で、`core`、`std`、`alloc`を含まない
+    この写像は単射である。パッケージの前置きは小文字で、名無しの根のパスは大文字で始まる。エントリの名前は素の小文字の識別子か演算子で、局所は`$let$`、ラムダは`$lambdaN`を使い、パッケージの下の2つ目のセグメントは大文字である。`Main`と`Prelude`は予約したパスで、セッションの名前は`<`を含む。パッケージの名前は一意で、`core`、`std`、`alloc`を含まない。これを保証するのは要求の型である。`Packages`は`Packages::new`でしか作れず、根のほかのパッケージが名前を持つこと、名前とキーが1つの`LIDENT`で予約した名前でないこと、名前が重ならないこと、見えるキーがパッケージと1対1であることを確かめる。読み込みの段は、1回の読み込みで2つのモジュールが同じ正式な名前を持たないことをどのビルドでも確かめる
   - 名前は`[package] name`か組み込みの名前からだけ決め、キー、パス、どのパッケージが根かからは決めない (根で検査しても依存として読んでも同じ名前)
   - どの層も正式な名前を使う: Core IRとLIRの名前と本文、externの行と`RuntimeEntry`の名前、レイアウトとエフェクトの表の名前、出どころ、ネイティブのシンボル、プロファイルの名前、実行時の文、`eml_hir::pretty`の値の参照、`eml_types::dump`のモジュールの見出し。例: `core.Prelude.not`、`core.Prelude.Bool`、`std.Prelude.println`、`std.Prelude.IO`、`std.List.map`、`compiler.Base.f`。エントリのitemは素の名前である
   - ネイティブのシンボルの作り方 (`eml$`に、`[A-Za-z0-9_.]`を残した名前をつなぐ) とイメージの`tag`の行は変えない。`Source { name, kind, std, span }`の`std`は「組み込みのパッケージ」を意味し、プロファイルの`--user`は`core`も隠す
@@ -191,7 +191,7 @@ Fableの見直しで利用者が承認したこと (上の表に入れた分を�
 
 - 決めたこと:
   - F (`eml_hir`、後のemlのフロントエンド) は`std::fs`を使わず、ディレクトリを一覧せず、manifestを読まない
-  - 要求: `Packages { list: Vec<Package>, dev: Vec<Dependency> }` (添字がPackageId)、`Package { name: Option<String>, shown: String, deps: Vec<Dependency>, unsafe_ok: bool }` (`name`の`None`は名無しの根、`shown`は表示するライブラリのディレクトリで`/`で終わるか空、`deps`はキーの順)、`Dependency { key, package }`、`EntryPlace { library_file: Option<&str>, test: bool }`、`Target::Entry { path, text, place } | Target::Library(&[(ModulePath, &str)])`、`Request { packages, target }`。`core`と`std`は`Packages`に入らない
+  - 要求: `Packages` (`Packages::new(list: Vec<Package>, dev: Vec<Dependency>)`で作る。添字がPackageIdで、欄は非公開)、`Package { name: Option<String>, shown: String, deps: Vec<Dependency>, unsafe_ok: bool }` (`name`の`None`は名無しの根、`shown`は表示するライブラリのディレクトリで`/`で終わるか空、`deps`はキーの順)、`Dependency { key, package }`、`EntryPlace { library_file: Option<&str>, test: bool }`、`Target::Entry { path, text, place } | Target::Library(&[(ModulePath, &str)])`、`Request { packages, target }`。`core`と`std`は`Packages`に入らない
   - `ModuleSource::read(&self, package: PackageId, path: &ModulePath) -> Result<String, ReadError>`、`ReadError = NotFound | CaseMismatch { actual } | Unreadable(Unreadable)`、`Unreadable = NotUtf8 | NotAFile | Denied | Other`。答えに文を持たせず、E1026の文はどれもFが種類から書く (`CaseMismatch.actual`は最初に違うセグメントのディスクの上の名前)。OSの誤りの細部は捨てる。種類を足すことは継ぎ目の変更である
   - Fは1回の読み込みで1つの鍵を高々1度だけ問い合わせる。成功は`by_path`のモジュールとして、失敗は鍵から`ReadError`への表として覚え、同じ鍵の後のimportは答えを使い回す (それでも各importが自分のE1026を持つ)。Fの出力は(要求、答え)の関数で、答えの来る順と時に依らない (基準16)
   - Fは、問い合わせたどの鍵も答えの種類 (見つかった、見つからない、大文字と小文字の外れ、読めないとその種類) とともに記録し、`Session`がそれを出す (selfhostの基準49の「探したどの鍵も答えの種類とともに記録する」。今のRustのFが満たす)。見つかったモジュールの本文は`Session::read_modules()`が出す
@@ -210,10 +210,10 @@ Fableの見直しで利用者が承認したこと (上の表に入れた分を�
   - 持つパッケージは、コマンドの引数、根のパッケージのmanifest、コンパイラの組み込みだけから決まる。パッケージの名前、ディレクトリの名前、自分のmanifestは許しを足さない。与えた許しは、与えたパッケージの依存には及ばない。ほかのパッケージのmanifestの`unsafe`はスキーマを検査するだけで効かない
   - 依存の項目の`unsafe`は真偽値で、既定はfalseである。グラフのどのmanifestでも真偽値でなければS-10である。文字列`"true"`は真偽値ではない。許しを与えるには表の形が要る (後の`"1.0"`の略記でも同じ)
   - 層1の構文は、今は`extern "C"`の関数の宣言、`extern "C"`の`data`の宣言、`link`のitemである。ABIを書かずにCの属性か`drop`を書いた`extern` (E0018) と`extern "Rust"` (E1059) はCの宣言として読むので、これにも数える。`ffi-core`は`trust`と`std.Unsafe`、`std.Ffi`のimportを、同じ検査と同じコードに足す
-  - 要求は許しをパッケージごとに1つの真偽値`Package.unsafe_ok`で運ぶ。ROOTではいつもfalseで、どの構築子もfalseを入れる。trueを書くのはSの`graph.rs`だけである。Fは組み込み、根、セッションの許しを自分で決め、ビットはそれを言わない
-  - Fの規則`holds(origin, packages)`は、出どころが`Builtin(Std)`、`Session(_)`、`Package(PackageId::ROOT)`、または`packages.list[p].unsafe_ok`の`Package(p)`のとき、ちょうど真である。`Builtin(Core)`では偽である
+  - 要求は許しをパッケージごとに1つの真偽値`Package.unsafe_ok`で運ぶ。ROOTではいつもfalseで、どの構築子もfalseを入れる。trueを書くのはSの`graph.rs`だけである。Fは組み込み、根、セッションの許しを自分で決め、ビットはそれを表さない
+  - Fの規則`holds(origin, packages)`は、出どころが`Builtin(Std)`、`Session(_)`、`Package(PackageId::ROOT)`、または`Packages::new`に渡した`Package.unsafe_ok`が真の`Package(p)`のとき、ちょうど真である。`Builtin(Core)`では偽である
   - Fの検査は読み込みの段で、`ItemTree`を作った後にモジュールごとに1度行う。`holds`が偽なら、そのモジュールの層1のitemのうち開始の位置がいちばん小さいものに、E1065を1つだけ出す。itemは今のとおり読んで検査し、ほかの診断は足しも消しも変えもしない。パーサが断った`link`のitemは`ItemTree.links`になく、数えない。E1065の文はFが要求だけから組み立てる (付録`errors.md`)
-  - ビットとE1065の存在のほかに、どの名前、コード、ダンプ、番号、診断もビットと`holds`に依らない。検査は`Loaded`にも`Program`にも何も残さない
+  - ビットとE1065の存在のほかに、どの名前、コード、ダンプ、番号、診断もビットと`holds`に依らない。検査は`Loaded`にも`Program`にも何も残さない。`Loaded`より後が持つ表の写し (`PackageNames`) はビットを持たない
   - 強制は`module-root`で始める。`module-root`のどのコミットも、ROOTでも`std`でもないパッケージのビットが偽のモジュールの層1のitemを受け入れない (ビットとE1065は、2つ目のパッケージを初めて読むMR-N1で一緒に入る)
 - 理由: 持つものが引数、根のmanifest、組み込みだけの関数になり、どの依存も自分に許しを与えたり、与え先を操ったりできない。`link`のitemはモジュールの中に閉じない (Cのシンボルの名前空間はプログラムに1つで、シンボルはどのモジュールの`link`のitemからもまとめて探し、ライブラリを開くとその初期化のコードが走る。docs/spec/declarations.mdの「`extern "C"`」) ので、`extern "C"`と一緒に制限する。後の段で許しを取り上げることがなく (言語を固めた後に成否の変更が起きない)、許しのためのRustのSの変更が凍結の期間に入らない。リポジトリのどのパッケージも影響を受けない (`bench/compiler`に`extern "C"`はなく、`bench/pfib_cos.em`と`tests/ui`のffiの例は1つの根のプログラムである)。先例: JavaのJEP 472はネイティブのアクセスを起動する側かJARのmanifestで与える。GHCのパッケージの信頼は使う側が与える。docs/future/ffi.mdが退ける「許しだけの守り」ではなく、約束は今も`Unsafe`のエフェクトが運ぶ。許しはサンドボックスではなく (依存はstdで処理を起こしファイルを書ける)、未定義の振る舞いの出どころを絞る監査の境界である
 - 採らなかった案: ディレクトリの木の規則 (依存がディレクトリの名前でまねられる)。`runtime`と`driver`の名前で決める (名前は予約しない)。依存が自分のmanifestで`[package] unsafe = true`と書く (自分への許し)。根の`[package]`に名前の一覧を書く (名前がどのディレクトリに解決するかをほかのmanifestが決められ、依存が与え先を操れる)。推移する許し (根が名指していないパッケージに及ぶ)。`unsafe`を`toolchain`の能力にする (2つ目の与え方になる)。ROOTのビットをSがtrueにする (間違ったビットが根の振る舞いを変える)。`ffi-core`で初めて強制する (言語を固めた後に許しを取り上げ、Sの凍結した読み手を変える)。強制を2つの段に分ける。`ffi-core`まで与え方を持たない。itemごとのE1065 (1つの事実を繰り返す。基準77の形に合わせて1つにする)。loweringでのE1065か`LoadedModule`の`holds`のビット (許しが読み込みの段より先へ運ばれ、何も読まないことの証しが要る)。助けにmanifestの断片`{name} = { path = "…", unsafe = true }`を書く (Fは根からそのパッケージへのパスを知らず、仮のパスが写す文に見える)。真偽値でない`unsafe`に新しいSの誤りの番号 (スキーマの普通の型の誤りS-10で足りる)
@@ -262,7 +262,7 @@ Fableの見直しで利用者が承認したこと (上の表に入れた分を�
 |---|---|---|---|
 | G-N1 | importの文法はちょうど`'import' (LIDENT '.')? UIDENT ('.' UIDENT)* ('as' UIDENT)? list?`である。小文字のセグメントを持てるのは`import_item`だけである | SP-3 | パーサのテスト。`path()`を変えていない |
 | G-N2 | importは、importするモジュールに見えるキーに対して最初のセグメントだけで解決し、代替しない | SP-3、SP-5、MR-N1 | SP-5の試しのプログラム。SP-5の完了の条件1 |
-| G-N3 | モジュールの正式な名前は鍵だけの関数である | SP-1、SP-2、MR-N1 | SC-7のテスト。モジュールの名前の並びのテスト |
+| G-N3 | モジュールの正式な名前は鍵だけの関数である | SP-1、SP-2、MR-N1 | SC-7のテスト。モジュールの名前の並びのテスト。`a_malformed_package_table_is_refused`、`library_paths_with_one_name_panic`、`session_inputs_with_one_number_panic` |
 | G-N4 | 内部の名前は`PackageId`の値、キー、パス、どれが根かに依らない | MR-N1 | SC-7のテスト |
 | G-N5 | どの層も組み込みのモジュールを正式な名前 (`core.Prelude`、`std.Prelude`、`std.X`) で綴る。表示は`spell`を使い、Preludeの例外を持たない | SP-1、SP-2、SP-5 | SP-5の完了の条件1、2、4。スナップショットのレビュー |
 | G-N6 | `NameTable`は`core.Prelude`と`std.Prelude`の型、エフェクト、クラスを素のままにし、ほかのエントリでないitemを正式な名前で修飾する。素のPreludeの名前と同じエントリかセッションのitemは`Main.T`である | SP-1 | debugの一意さの検査 |
@@ -309,8 +309,8 @@ Fableの見直しで利用者が承認したこと (上の表に入れた分を�
 | G-U1 | 許しを持つパッケージの集合は、コマンドの引数、根のパッケージのmanifest、コンパイラの組み込みだけから計算する。パッケージの名前、ディレクトリの名前、自分のmanifestは許しを足さず、許しは与えたパッケージの依存に及ばない | MR-N1、M-5 | UP-1、UP-3、`graph_grants_only_the_root_entries`、`a_helper_does_not_hold_the_permission_of_the_package_under_test`、`a_dependency_without_the_grant_cannot_declare_c_functions`、`a_grant_in_a_dependency_manifest_does_not_reach_further`。`git grep -n "unsafe_ok: true\|unsafe_ok = true" crates/eml_cli/src`が`package/graph.rs`の行だけを出す |
 | G-U2 | 持つのはちょうど、組み込みの`std`、ROOT (テストのエントリ、名無しの根、セッションを含む)、`unsafe = true`の根の項目が届くパッケージである。`core`は持たない。`holds`は`Builtin(Std)`、`Session(_)`、`Package(ROOT)`、`unsafe_ok`の`Package(p)`でちょうど真で、`Builtin(Core)`で偽である | MR-N1 | UP-2、UP-4、UP-5、UP-7 |
 | G-U3 | `extern "C"`の関数と`data`の宣言、`link`のitemをどれも制限する。後の層1の構文も同じ検査とコードに入れる | MR-N1 | UP-1。`ffi-core`のレビュー |
-| G-U4 | 要求は許しをパッケージごとに1つの真偽値`Package.unsafe_ok`で運び、ROOTではどの形 (manifest、1つのファイル、REPL、ライブラリの検査) でもfalseである。Sは組み込みと根の許しを書かず、Fが自分で決める | MR-N1、M-5 | `graph_grants_only_the_root_entries` (ROOTがfalse、`Packages::single`がfalse)。`ui::`のffiのテストと`repl::transcripts`が変わらずに通る |
-| G-U5 | E1065があるかないかのほかに、どの出力もビットと`holds`に依らない | MR-N1 | UP-8。MR-N1の`unsafe_ok`のgrep |
+| G-U4 | 要求は許しをパッケージごとに1つの真偽値`Package.unsafe_ok`で運び、ROOTではどの形 (manifest、1つのファイル、REPL、ライブラリの検査) でもfalseである。Sは組み込みと根の許しを書かず、Fが自分で決める | MR-N1、M-5 | `graph_grants_only_the_root_entries` (ROOTがfalse、`Packages::single`がfalse)。`Packages::new`がROOTの真のビットを断る。`ui::`のffiのテストと`repl::transcripts`が変わらずに通る |
+| G-U5 | E1065があるかないかのほかに、どの出力もビットと`holds`に依らない | MR-N1 | UP-8。MR-N1の`unsafe_ok`のgrepと`holds(`のgrep |
 | G-U6 | E1065はモジュールごとに高々1つで、層1のitemのうちソースの順で最初のものに出す。Fは要求だけから文を組み立てる | MR-N1 | UP-1、UP-3 |
 | G-U7 | `module-root`のどのコミットも、ROOTでも`std`でもないパッケージの、ビットが偽のモジュールの層1のitemを受け入れない | MR-N1〜 | UP-1がMR-N1からある。M-5より前のどの本番のコードもビットをtrueにしない |
 | G-U8 | docs/futureは、ディレクトリの名前、パッケージの名前、名前の一覧、自分のmanifestが与える許しを書かない | SP-R | SP-Rの完了の条件2 |

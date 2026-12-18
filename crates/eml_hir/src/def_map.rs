@@ -12,9 +12,10 @@ use crate::hir::{ExternIndex, LangItems, ParamSort};
 use crate::item_tree::{Fixity, ImportName, InputItemKind, ItemTree, duplicate, first_item_start};
 use crate::load::{ImportTarget, Loaded, LoadedModule, PRELUDE_QUALIFIER};
 use crate::names::{Definer, DisplayNames};
+use crate::package::{PackageNames, Place};
 use crate::program::{
     BindingId, Builtin, ClassId, ConstructorId, EffectId, FunctionId, ItemId, ModuleId,
-    ModuleOrigin, OperationId, TypeDefId, TypeItem, ValueItem, spell,
+    ModuleOrigin, OperationId, TypeDefId, TypeItem, ValueItem,
 };
 
 /// 名前の参照。修飾子は1つのセグメントとは限らない (2つ以上は E1031)。
@@ -232,6 +233,10 @@ pub struct DefMap {
     lang: LangItems,
     externs: ExternIndex,
     names: DisplayNames,
+    /// 要求のパッケージの表の、許しのビットを除いた写し (`Loaded::packages`)。診断がモジュールの名前を場所から綴るのに使う。
+    packages: PackageNames,
+    /// `Loaded::test`。
+    test: bool,
 }
 
 /// モジュール0を`core.Prelude`、1を`std.Prelude`として読む。エントリは`Loaded::entry`のファイルのモジュールである。値と型の名前空間の重複
@@ -259,12 +264,20 @@ pub fn def_map(loaded: &Loaded) -> (DefMap, Vec<Diagnostic>) {
     // 並びの名前は取り込む先のモジュールの表から引くので、すべてのモジュールの表を作ってから組む
     let imports: Vec<Imports> = modules
         .iter()
-        .map(|module| Imports::new(module, &scopes, &mut diagnostics))
+        .map(|module| {
+            let place = Place::new(
+                &loaded.packages,
+                module.origin,
+                module.path.is_none(),
+                loaded.test,
+            );
+            Imports::new(module, place, &scopes, &mut diagnostics)
+        })
         .collect();
     for (scope, imports) in scopes.iter_mut().zip(imports) {
         scope.imports = imports;
     }
-    crate::cycles::check_cycles(modules, &mut diagnostics);
+    crate::cycles::check_cycles(loaded, &mut diagnostics);
     let lang = lang_items(&scopes);
     let externs = extern_index(&scopes);
     let unit = externs
@@ -280,6 +293,8 @@ pub fn def_map(loaded: &Loaded) -> (DefMap, Vec<Diagnostic>) {
             lang,
             externs,
             names,
+            packages: loaded.packages.clone(),
+            test: loaded.test,
         },
         diagnostics,
     )
@@ -591,7 +606,7 @@ impl ModuleScope {
         &self,
         name: &str,
         (file, range): (FileId, TextRange),
-        place: ModuleOrigin,
+        place: Place<'_>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<ValueItem> {
         let mut unusable = false;
@@ -635,7 +650,7 @@ impl ModuleScope {
                 range,
                 what,
                 name,
-                &[spell(&self.name, self.origin, place)],
+                &[place.spell(&self.name, self.path.as_deref(), self.origin)],
             ));
         }
         None
@@ -648,7 +663,7 @@ impl ModuleScope {
         &self,
         name: &str,
         (file, range): (FileId, TextRange),
-        place: ModuleOrigin,
+        place: Place<'_>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<(TypeItem, bool)> {
         let Some(definition) =
@@ -665,7 +680,7 @@ impl ModuleScope {
                 range,
                 "type or effect",
                 name,
-                &[spell(&self.name, self.origin, place)],
+                &[place.spell(&self.name, self.path.as_deref(), self.origin)],
             );
             // コンストラクタは型と一緒に `T(..)` で取り込む (docs/spec/modules.md の「import」)
             diagnostics.push(match self.constructor_owner(name) {
@@ -689,7 +704,7 @@ impl ModuleScope {
     }
 
     /// 抽象型か抽象エフェクトの部品の定義から、E1058 に書く情報を作る。`place`は診断の場所のモジュールの出どころである。
-    fn hidden<V: Namespace>(&self, definition: &Definition<V>, place: ModuleOrigin) -> Hidden {
+    fn hidden<V: Namespace>(&self, definition: &Definition<V>, place: Place<'_>) -> Hidden {
         let owner = definition.item.owner(self);
         let name = owner.and_then(|owner| {
             self.types.iter().find_map(|(name, definitions)| {
@@ -704,7 +719,9 @@ impl ModuleScope {
             range: definition.range,
             owner: name.unwrap_or_default(),
             effect: matches!(owner, Some(TypeItem::Effect(_))),
-            module: spell(&self.name, self.origin, place).to_string(),
+            module: place
+                .spell(&self.name, self.path.as_deref(), self.origin)
+                .into_owned(),
         }
     }
 
@@ -736,6 +753,7 @@ impl Imports {
     /// 診断を出さずに誤りになる (docs/implementation/architecture.md の「名前解決の回復」)。
     fn new(
         module: &LoadedModule,
+        place: Place<'_>,
         scopes: &[ModuleScope],
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Imports {
@@ -759,18 +777,14 @@ impl Imports {
                 match listed {
                     ImportName::Value { name, range } => {
                         let item = target_scope.and_then(|scope| {
-                            scope.export_value(name, (file, *range), module.origin, diagnostics)
+                            scope.export_value(name, (file, *range), place, diagnostics)
                         });
                         push_source(&mut imports.values, name, item, import.range);
                     }
                     ImportName::Type { name, range, all } => {
                         let Some((scope, (item, public))) = target_scope.and_then(|scope| {
-                            let item = scope.export_type(
-                                name,
-                                (file, *range),
-                                module.origin,
-                                diagnostics,
-                            )?;
+                            let item =
+                                scope.export_type(name, (file, *range), place, diagnostics)?;
                             Some((scope, item))
                         }) else {
                             push_source(&mut imports.types, name, None, import.range);
@@ -878,9 +892,12 @@ pub(crate) fn not_in_module(
     range: TextRange,
     what: &str,
     name: &str,
-    modules: &[&str],
+    modules: &[impl AsRef<str>],
 ) -> Diagnostic {
-    let names: Vec<String> = modules.iter().map(|module| format!("`{module}`")).collect();
+    let names: Vec<String> = modules
+        .iter()
+        .map(|module| format!("`{}`", module.as_ref()))
+        .collect();
     let (place, label) = match names.len() {
         1 => ("module", "not found in this module"),
         _ => ("modules", "not found in these modules"),
@@ -1370,12 +1387,15 @@ impl<'a> Resolver<'a> {
 
     /// 修飾子が指すモジュールの、このモジュールでの綴り (`Report.Csv`、`std.Fs`)。壊れたimportは数えない。E1001と
     /// E1002の「in module」に使う。
-    pub fn qualifier_modules(&self, qualifier: &str) -> Vec<&'a str> {
-        let mut names: Vec<&'a str> = Vec::new();
+    pub fn qualifier_modules(&self, qualifier: &str) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        let place = self.place();
         for (target, _) in self.targets(qualifier) {
             if let ImportTarget::Module(module) = target {
                 let scope = self.def_map.scope(module);
-                let name = spell(&scope.name, scope.origin, self.own().origin);
+                let name = place
+                    .spell(&scope.name, scope.path.as_deref(), scope.origin)
+                    .into_owned();
                 if !names.contains(&name) {
                     names.push(name);
                 }
@@ -1387,8 +1407,8 @@ impl<'a> Resolver<'a> {
     /// パッケージの中のパスが`qualifier`であるモジュールを、このモジュールのimportが別の修飾子でimportしていれば、
     /// そのモジュールのこのモジュールでの綴りと、importが与えた修飾子。importの順で最初のもの。E1031のhelpが、使える
     /// 修飾子を示すのに使う (docs/spec/modules.mdの「名前の解決」)。
-    pub fn alias_of(&self, qualifier: &str) -> Option<(&'a str, &'a str)> {
-        let place = self.own().origin;
+    pub fn alias_of(&self, qualifier: &str) -> Option<(String, &'a str)> {
+        let place = self.place();
         self.import_scopes()
             .flat_map(|scope| &scope.imports.qualifiers)
             .find_map(|bound| {
@@ -1398,7 +1418,9 @@ impl<'a> Resolver<'a> {
                 let target = self.def_map.scope(target);
                 (target.path.as_deref() == Some(qualifier)).then(|| {
                     (
-                        spell(&target.name, target.origin, place),
+                        place
+                            .spell(&target.name, target.path.as_deref(), target.origin)
+                            .into_owned(),
                         bound.name.as_str(),
                     )
                 })
@@ -1419,9 +1441,20 @@ impl<'a> Resolver<'a> {
             .map(|&(builtin, _)| builtin)
     }
 
-    /// このモジュールの出どころ。診断がモジュールの名前を綴る場所である。
+    /// このモジュールの出どころ。
     pub fn origin(&self) -> ModuleOrigin {
         self.own().origin
+    }
+
+    /// 診断がモジュールの名前を綴る場所としての、このモジュール。
+    pub(crate) fn place(&self) -> Place<'a> {
+        let own = self.own();
+        Place::new(
+            &self.def_map.packages,
+            own.origin,
+            own.path.is_none(),
+            self.def_map.test,
+        )
     }
 
     /// このモジュールに import を挿入する位置。import を書けない REPL の入力では `None` である。
@@ -1573,7 +1606,7 @@ impl<'a> Resolver<'a> {
                     // (docs/spec/modules.md の「公開の範囲」)
                     Visibility::Abstract => {
                         if hidden.is_none() {
-                            hidden = Some(scope.hidden(definition, self.own().origin));
+                            hidden = Some(scope.hidden(definition, self.place()));
                         }
                     }
                     // 標準ライブラリの `pub` でない item は、定義がないものとして扱う (docs/spec/modules.md の「標準ライブラリ」)

@@ -150,4 +150,5 @@ pub mod codes {
     pub const OR_PATTERN_BINDINGS: ErrorCode = ErrorCode(1062);
     pub const SELF_IMPORT: ErrorCode = ErrorCode(1063);
     pub const UNKNOWN_PACKAGE: ErrorCode = ErrorCode(1064);
+    pub const UNSAFE_NOT_PERMITTED: ErrorCode = ErrorCode(1065);
 }

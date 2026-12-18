@@ -11,7 +11,8 @@ use crate::codes;
 use crate::def_map::module_id;
 use crate::item_tree::{ImportItem, ItemTree, ModulePath, PackageRef, item_tree};
 use crate::package::{
-    EntryPlace, Lookup, ModuleSource, PackageId, Packages, ReadError, Request, Target, Unreadable,
+    EntryPlace, Lookup, ModuleSource, PackageId, PackageNames, Packages, Place, Reach, ReadError,
+    Request, Target, Unreadable, holds, module_name,
 };
 use crate::program::{Builtin, ModuleId, ModuleOrigin};
 use crate::{CORE, STD};
@@ -61,6 +62,10 @@ pub struct Loaded {
     pub builtin_paths: Vec<(Builtin, String)>,
     /// ソースに問い合わせたどの鍵も、答えの種類とともに問い合わせた順に並ぶ。
     pub lookups: Vec<Lookup>,
+    /// 要求のパッケージの表の、許しのビットを除いた写し。後の段がキーと名前の綴りを引く。
+    pub packages: PackageNames,
+    /// エントリがテストのエントリか (`EntryPlace::test`)。エントリとセッションの入力に、根のテストだけの依存が見える。
+    pub test: bool,
 }
 
 impl Loaded {
@@ -191,6 +196,11 @@ pub fn load_with_std(
 /// (docs/spec/modules.mdの「REPL のセッション」)。セッションのモジュールは根のパッケージのモジュールと同じくimportする。
 /// `place.library_file`は`:load`のファイルで、依存先と後の入力がそれをimportするとE1030になる。前の入力が読んだものを
 /// 固定するのは呼ぶ側で、`ImportCache::over`で固定を重ねたソースを渡す。
+///
+/// # Panics
+///
+/// 2つの入力が同じ番号を持つとき。番号が入力のモジュールの正式な名前を決め、1回の読み込みで名前は重ならない
+/// (docs/spec/modules.mdの「モジュール」)。
 pub fn load_session(
     core: &[(&str, &str)],
     std: &[(&str, &str)],
@@ -255,6 +265,9 @@ struct Loader<'a> {
     /// ソースが本文を返さなかった鍵と、その答え。同じ鍵の後のimportは問い合わせずにこれを使う。
     failed: FxHashMap<(ModuleOrigin, ModulePath), ReadError>,
     lookups: Vec<Lookup>,
+    /// 与えた正式な名前。1回の読み込みで名前が重なれば、後の段で2つの定義が1つの名前を持つ
+    /// (docs/spec/modules.mdの「モジュール」)。
+    names: FxHashSet<String>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -289,6 +302,7 @@ impl<'a> Loader<'a> {
             by_path: FxHashMap::default(),
             failed: FxHashMap::default(),
             lookups: Vec::new(),
+            names: FxHashSet::default(),
             diagnostics: Vec::new(),
         }
     }
@@ -299,11 +313,7 @@ impl<'a> Loader<'a> {
 
     /// パッケージの表示のパス。ライブラリのディレクトリにモジュールのファイルのパスをつなぐ。
     fn shown(&self, package: PackageId, path: &ModulePath) -> String {
-        format!(
-            "{}{}",
-            self.packages.list[package.index()].shown,
-            path.file_path()
-        )
+        format!("{}{}", self.packages.shown(package), path.file_path())
     }
 
     /// `core.Prelude`をモジュール0に、`std.Prelude`をモジュール1に置き、`core.Prelude`のファイルを返す
@@ -358,7 +368,8 @@ impl<'a> Loader<'a> {
             self.by_path
                 .insert((origin, path.clone()), module_id(self.modules.len()));
             let shown = self.shown(PackageId::ROOT, path);
-            let file = self.add(&path.dotted(), Some(path.clone()), shown, text, origin);
+            let name = module_name(self.packages.names(), PackageId::ROOT, path);
+            let file = self.add(&name, Some(path.clone()), shown, text, origin);
             if is_prelude(path) || is_main(path) {
                 self.diagnostics.push(reserved_file(file, path));
             }
@@ -384,6 +395,8 @@ impl<'a> Loader<'a> {
             })
             .collect();
         let Loader {
+            packages,
+            place,
             files,
             modules,
             lookups,
@@ -397,6 +410,8 @@ impl<'a> Loader<'a> {
             modules,
             builtin_paths,
             lookups,
+            packages: packages.names().clone(),
+            test: place.test,
         };
         (loaded, diagnostics)
     }
@@ -443,11 +458,22 @@ impl<'a> Loader<'a> {
         origin: ModuleOrigin,
         parse: fn(FileId, &str) -> (Parse, Vec<Diagnostic>),
     ) -> FileId {
+        // 名前はコードとABIを決めるので、名前が重なると、後の段が別の定義を1つとして扱う。どのビルドでも止める
+        // (docs/spec/lir.mdの「エンジンの約束」)
+        let inserted = self.names.insert(name.to_string());
+        assert!(inserted, "two modules have the name `{name}`");
         let file = self.files.add(path, text);
         let (parse, errors) = parse(file, self.files.text(file));
         self.diagnostics.extend(errors);
         let (tree, stage) = item_tree(file, &parse);
         self.diagnostics.extend(stage);
+        // 許しの検査はモジュールごとに1度で、itemはいつもどおり読む。ほかの診断も読み込みの結果も許しに依らない
+        // (docs/spec/declarations.mdの「`unsafe`の許し」)
+        if !holds(origin, self.packages)
+            && let Some(diagnostic) = unsafe_not_permitted(&tree, origin, self.packages.names())
+        {
+            self.diagnostics.push(diagnostic);
+        }
         self.modules.push(LoadedModule {
             name: name.to_string(),
             origin,
@@ -464,58 +490,55 @@ impl<'a> Loader<'a> {
         let imports = std::mem::take(&mut self.modules[index].tree.imports);
         let file = self.modules[index].tree.file;
         let origin = self.modules[index].origin;
+        // エントリとセッションの入力だけがパスを持たない
+        let entry = self.modules[index].path.is_none();
+        let place = Place::new(self.packages.names(), origin, entry, self.place.test);
         let targets: Vec<ImportTarget> = imports
             .iter()
-            .map(|import| self.target(file, origin, import))
+            .map(|import| self.target(file, place, import))
             .collect();
         let module = &mut self.modules[index];
         module.tree.imports = imports;
         module.targets = targets;
     }
 
-    fn target(&mut self, file: FileId, origin: ModuleOrigin, import: &ImportItem) -> ImportTarget {
+    fn target(&mut self, file: FileId, place: Place<'a>, import: &ImportItem) -> ImportTarget {
         // パスの後ろの構文の誤りはパーサが報告済みである。読めた部分のパスで読むと、書いたつもりと違うモジュールを
         // 黙って取り込むか、E1026 を連鎖させる
         if import.malformed {
             return ImportTarget::Broken;
         }
-        // 1つのimportには診断を1つだけ出す。パッケージ、予約、読み込みの順に調べる (docs/spec/modules.mdの「import」)
-        let package = match &import.package {
-            Some(package) => match visible_package(origin, &package.name) {
-                Some(builtin) => Some(builtin),
+        // 1つのimportには診断を1つだけ出す。パッケージ、予約、読み込みの順に調べる。パッケージのセグメントがなければ
+        // importするモジュールの自分のパッケージを探し、ほかへ代替しない (docs/spec/modules.mdの「import」)
+        let reach = match &import.package {
+            Some(package) => match place.resolve(&package.name) {
+                Some(reach) => reach,
                 None => {
                     let text = self.files.text(file);
                     self.diagnostics
-                        .push(unknown_package(file, text, origin, import, package));
+                        .push(unknown_package(file, text, place, import, package));
                     return ImportTarget::Broken;
                 }
             },
-            None => None,
+            None => Reach::own(place.origin),
         };
-        if let Some(reserved) = self.reserved(origin, import) {
-            // ラベルは、importが届くパッケージのライブラリの表示のパスを示す
-            let target = match origin {
-                ModuleOrigin::Package(own) => own,
-                // 組み込みのパッケージにはエントリがなく、表示のパスを使う予約はない
-                ModuleOrigin::Session(_) | ModuleOrigin::Builtin(_) => PackageId::ROOT,
+        if let Some(reserved) = self.reserved(reach, import) {
+            // ラベルは、importが届くパッケージの表示のパスを示す
+            let shown = match reach {
+                Reach::Package(package) => self.shown(package, &import.path),
+                Reach::Builtin(builtin) => builtin_shown(builtin, &import.path.file_path()),
             };
-            let shown = self.shown(target, &import.path);
             self.diagnostics
                 .push(reserved_import(file, import, reserved, &shown));
             return ImportTarget::Broken;
         }
-        // パッケージのセグメントがなければ、importするモジュールの自分のパッケージを探し、ほかへ代替しない
-        // (docs/spec/modules.mdの「import」)
-        match (package, origin) {
-            (Some(builtin), _) | (None, ModuleOrigin::Builtin(builtin)) => {
-                self.builtin_target(builtin, file, import, &import.path)
-            }
-            (None, ModuleOrigin::Package(own)) => self.package_target(own, file, import),
-            (None, ModuleOrigin::Session(_)) => self.package_target(PackageId::ROOT, file, import),
+        match reach {
+            Reach::Builtin(builtin) => self.builtin_target(builtin, file, import, &import.path),
+            Reach::Package(package) => self.package_target(package, file, import),
         }
     }
 
-    /// パッケージ`package`のモジュールを指す、パッケージのセグメントのないimport。そのパッケージのライブラリだけを探す。
+    /// パッケージ`package`のモジュールを指すimport。そのパッケージのライブラリだけを探す。
     fn package_target(
         &mut self,
         package: PackageId,
@@ -543,13 +566,8 @@ impl<'a> Loader<'a> {
                         let id = module_id(self.modules.len());
                         self.by_path.insert(key, id);
                         let shown = self.shown(package, &import.path);
-                        self.add(
-                            &import.path.dotted(),
-                            Some(import.path.clone()),
-                            shown,
-                            &text,
-                            origin,
-                        );
+                        let name = module_name(self.packages.names(), package, &import.path);
+                        self.add(&name, Some(import.path.clone()), shown, &text, origin);
                         return ImportTarget::Module(id);
                     }
                     Err(error) => {
@@ -561,9 +579,14 @@ impl<'a> Loader<'a> {
         };
         let shown = self.shown(package, &import.path);
         let diagnostic = unreadable(file, import, &error, &shown);
-        let diagnostic = match (&error, self.builtin_with_path(&import.path)) {
-            (ReadError::NotFound, Some(builtin)) => builtin_help(diagnostic, file, import, builtin),
-            _ => diagnostic,
+        // パッケージのセグメントを書いたimportには、組み込みのパッケージを勧めない
+        let builtin = match (&error, &import.package) {
+            (ReadError::NotFound, None) => self.builtin_with_path(&import.path),
+            _ => None,
+        };
+        let diagnostic = match builtin {
+            Some(builtin) => builtin_help(diagnostic, file, import, builtin),
+            None => diagnostic,
         };
         self.diagnostics.push(diagnostic);
         ImportTarget::Broken
@@ -599,22 +622,15 @@ impl<'a> Loader<'a> {
         }
     }
 
-    /// 標準ライブラリのモジュールもPreludeを暗黙に取り込むので、予約した名前の規則は出どころによらない。エントリの
-    /// ファイルは根のライブラリにあるので、エントリの検査は根のパッケージに届くimportだけにかける。セッションの入力は
-    /// 根のパッケージのモジュールと同じくimportする。
-    fn reserved(&self, origin: ModuleOrigin, import: &ImportItem) -> Option<Reserved> {
+    /// 標準ライブラリのモジュールもPreludeを暗黙に取り込むので、予約した名前の規則はパッケージによらない。エントリの
+    /// ファイルは根のライブラリにあるので、エントリの検査は根のパッケージに届くimportだけにかける。
+    fn reserved(&self, reach: Reach, import: &ImportItem) -> Option<Reserved> {
         let name = import.path.dotted();
-        // パッケージのセグメントのあるimportは組み込みのパッケージを指すので、エントリのファイルに届かない
-        let bare = import.package.is_none();
         if name == PRELUDE || name == MAIN {
             Some(Reserved::Name)
         } else if import.qualifier == PRELUDE_QUALIFIER {
             Some(Reserved::PreludeQualifier)
-        } else if bare
-            && matches!(
-                origin,
-                ModuleOrigin::Package(PackageId::ROOT) | ModuleOrigin::Session(_)
-            )
+        } else if reach == Reach::Package(PackageId::ROOT)
             && self.place.library_file == Some(import.path.file_path().as_str())
         {
             Some(Reserved::Entry)
@@ -630,31 +646,18 @@ fn builtin_name(builtin: Builtin, path: &ModulePath) -> String {
     format!("{}.{}", builtin.name(), path.dotted())
 }
 
-/// importするモジュールに見えるパッケージのキーなら、その組み込みのパッケージ。`core`は`core`のほかのどのモジュール
-/// にも、`std`は`core`と`std`のほかのどのモジュールにも見える。組み込みのパッケージの中では、自分の名前はキーでない
-/// (docs/spec/modules.mdの「import」)。
-fn visible_package(origin: ModuleOrigin, name: &str) -> Option<Builtin> {
-    let builtin = [Builtin::Core, Builtin::Std]
-        .into_iter()
-        .find(|builtin| builtin.name() == name)?;
-    let visible = match origin {
-        ModuleOrigin::Builtin(Builtin::Core) => false,
-        ModuleOrigin::Builtin(Builtin::Std) => builtin == Builtin::Core,
-        ModuleOrigin::Package(_) | ModuleOrigin::Session(_) => true,
-    };
-    visible.then_some(builtin)
-}
-
-/// E1064。セグメントが自分のパッケージの名前なら、前置きを外したimportを示し、fixが`k.`を消す。別名と並びはそのまま
-/// 残る (docs/implementation/diagnostics.mdの「番号ごとの出し方」)。`text`はimportするモジュールの本文である。
+/// E1064。助けは当たる最初の1つで、(1) セグメントが場所の自分のパッケージの名前、(2) 見えるキーが届くパッケージの
+/// 名前、(3) 根のパッケージの場所から見えないテストだけの依存のキー、(4) 見えないパッケージの名前、の順に調べる
+/// (docs/implementation/diagnostics.mdの「番号ごとの出し方」)。`text`はimportするモジュールの本文である。
 fn unknown_package(
     file: FileId,
     text: &str,
-    origin: ModuleOrigin,
+    place: Place,
     import: &ImportItem,
     package: &PackageRef,
 ) -> Diagnostic {
-    let name = &package.name;
+    let name = package.name.as_str();
+    let path = import.path.dotted();
     let diagnostic = Diagnostic::error(
         codes::UNKNOWN_PACKAGE,
         format!("cannot find package `{name}`"),
@@ -664,26 +667,121 @@ fn unknown_package(
             format!("this package has no dependency `{name}`"),
         ),
     );
-    match origin {
-        ModuleOrigin::Builtin(builtin) if builtin.name() == name => {
-            let path = import.path.dotted();
-            let diagnostic = diagnostic.with_help(format!(
-                "`{name}` is this package; import its modules without the prefix: `import {path}`"
-            ));
-            // `.`の前に空白があればパーサがE0010を出しており、`k.`だけを消す範囲が決まらないので、fixを付けない
-            let end = package.range.end();
-            if !text[usize::from(end)..].starts_with('.') {
-                return diagnostic;
-            }
-            let edit = TextEdit {
-                file,
-                range: TextRange::new(package.range.start(), end + TextSize::of('.')),
-                replacement: String::new(),
-            };
-            diagnostic.with_fix(format!("remove the prefix `{name}.`"), vec![edit])
+    let own = Reach::own(place.origin);
+    if place.name(own) == Some(name) {
+        let diagnostic = diagnostic.with_help(format!(
+            "`{name}` is this package; import its modules without the prefix: `import {path}`"
+        ));
+        // `.`の前に空白があればパーサがE0010を出しており、`k.`だけを消す範囲が決まらないので、fixを付けない
+        let end = package.range.end();
+        if !text[usize::from(end)..].starts_with('.') {
+            return diagnostic;
         }
-        _ => diagnostic,
+        let edit = TextEdit {
+            file,
+            range: TextRange::new(package.range.start(), end + TextSize::of('.')),
+            replacement: String::new(),
+        };
+        return diagnostic.with_fix(format!("remove the prefix `{name}.`"), vec![edit]);
     }
+    if let Some((key, _)) = place
+        .keys()
+        .find(|&(_, reach)| place.name(reach) == Some(name))
+    {
+        let edit = TextEdit {
+            file,
+            range: package.range,
+            replacement: key.to_string(),
+        };
+        return diagnostic
+            .with_help(format!(
+                "this package names the package `{name}` as `{key}`; write `import {key}.{path}`"
+            ))
+            .with_fix(format!("write `{key}`"), vec![edit]);
+    }
+    let packages = place.packages;
+    if own == Reach::Package(PackageId::ROOT)
+        && packages
+            .dev()
+            .iter()
+            .any(|dependency| dependency.key == name)
+    {
+        return diagnostic.with_help(format!(
+            "`{name}` is a test-only dependency of this package, which this module cannot import"
+        ));
+    }
+    if (0..packages.len()).any(|index| packages.name(PackageId::new(index)) == Some(name)) {
+        return diagnostic.with_help(format!(
+            "the package `{name}` is not a dependency of this package; add it to this package's dependencies"
+        ));
+    }
+    diagnostic
+}
+
+/// E1065。許しのないパッケージのモジュールの、Cの宣言 (`extern "C"`の関数と`data`) と`link`のitemのうち、ソースの順で
+/// 最初のものに1つだけ出す。文は要求だけから組み立てる (docs/implementation/diagnostics.mdの「番号ごとの出し方」)。
+fn unsafe_not_permitted(
+    tree: &ItemTree,
+    origin: ModuleOrigin,
+    packages: &PackageNames,
+) -> Option<Diagnostic> {
+    // 宣言のラベルは`extern`からABIの文字列の終わりまでである
+    let declaration = |keyword: Option<TextRange>, (_, abi): &(String, TextRange)| {
+        keyword.map_or(*abi, |keyword| keyword.cover(*abi))
+    };
+    let declarations = tree
+        .functions
+        .iter()
+        .filter_map(|function| function.signature.as_ref())
+        .filter_map(|signature| {
+            let abi = signature.abi.as_ref()?;
+            Some(declaration(signature.extern_keyword, abi))
+        })
+        .chain(tree.data.iter().filter_map(|data| {
+            let abi = data.abi.as_ref()?;
+            Some(declaration(data.extern_keyword, abi))
+        }))
+        .map(|range| (range, "`extern \"C\"` needs the `unsafe` permission"));
+    let links = tree
+        .links
+        .iter()
+        .map(|link| (link.range, "`link` needs the `unsafe` permission"));
+    let (range, label) = declarations
+        .chain(links)
+        .min_by_key(|(range, _)| range.start())?;
+    let (name, help) = match origin {
+        ModuleOrigin::Builtin(builtin) => (builtin.name(), None),
+        ModuleOrigin::Package(package) => {
+            let name = packages
+                .name(package)
+                .expect("a package other than the root has a name");
+            let help = match packages
+                .deps(PackageId::ROOT)
+                .iter()
+                .chain(packages.dev())
+                .find(|dependency| dependency.package == package)
+            {
+                Some(dependency) => format!(
+                    "the root package grants it with `unsafe = true` on its dependency `{}`",
+                    dependency.key
+                ),
+                None => format!(
+                    "the root package grants it by listing `{name}` among its dependencies with `unsafe = true`"
+                ),
+            };
+            (name, Some(help))
+        }
+        ModuleOrigin::Session(_) => unreachable!("a session holds the `unsafe` permission"),
+    };
+    let diagnostic = Diagnostic::error(
+        codes::UNSAFE_NOT_PERMITTED,
+        format!("the package `{name}` does not have the `unsafe` permission"),
+        Label::new(tree.file, range, label),
+    );
+    Some(match help {
+        Some(help) => diagnostic.with_help(help),
+        None => diagnostic,
+    })
 }
 
 fn is_prelude(path: &ModulePath) -> bool {

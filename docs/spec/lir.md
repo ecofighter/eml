@@ -102,6 +102,7 @@ R1 と R2 から、ブロックの番号の順は辺の向きに沿った順 (�
 
 - 関数のスコープの表 (`scopes`) は空でなく、`scopes[0]`が関数そのものの根である。スコープ (`Scope`) は、ソースの番号 (`source`) と、そのスコープが展開された地点の出どころ (`parent`) を持つ
 - プログラムのソースの表 (`sources`) は、ソース (`Source`) を値で1つずつ持つ。ソースは、道具が関数として表示する名前 (`name`)、種類 (`kind`)、標準ライブラリから来たかの印 (`std`)、ソースの範囲 (`span`。ないこともある) を持つ。範囲 (`Span`) は、ファイルの番号と、始めと終わりの行と列である
+- 関数とソースの名前は、Core IRの名前の規則 ([Core IR](core-ir.md)の「変換の規則」) のとおり、宣言したモジュールの正式な名前で修飾する。名前のあるパッケージのモジュールでは、パッケージの前置きを持つ (`fn compiler.Base.Vec.len`、`switch x.0 std.Prelude.Bool`)。印`std`は組み込みのパッケージ`core`と`std`のモジュールにだけ立ち、要求の表にあるパッケージのモジュールには立たない
 - ソースの種類は、関数 (`function`)、局所の関数 (`local`。その名前を持つ)、ラムダ (`lambda`)、handler (`handle`)、節 (`clause`。操作の名前を持つ)、`return`の節 (`return`)、`match`の腕のガードを持ち上げた関数 (`guard`)、コンパイラが作った関数 (`generated`) のどれかである
 - `At::NONE`は、根のスコープの、位置のない出どころである。`At::unplaced(s)`はスコープ`s`の位置のない出どころで、`At::at(loc, s)`は位置を持つ出どころである。`At::NONE`はテキストを読むときとテストのためのもので、IRのパスは使わない。パスが作る文と終端の出どころは、下の規則で決める
 - 実行時エラーの位置は、失敗した文の出どころの位置である (下の「実行時エラー」)。Core IRの文と終端も出どころを持ち、Core IRからLIRへの変換は、出どころ、関数の表、ソースの表をそのまま写す ([Core IR](core-ir.md)の「位置」)
@@ -1003,7 +1004,7 @@ verifierは命令ごとに所有、Repr、印を確かめるが、値を作っ�
 
 ## エンジンの約束
 
-エンジンはプログラムを`eml_lir::Trusted`としてだけ受け取る。`Trusted`は`Program`をその関数ごとの巻き戻しの表 (「巻き戻しの地点」) と一緒に包み、構築子は`unsafe fn Trusted::new`と`unsafe fn Trusted::unverified`の2つである。`Trusted::new`は、どのビルドでも所有の段のverifierを走らせてその走査の表を持ち、verifierが拒むプログラムにはその`VerifyError`を返す。その約束 (P1) は、渡す`Program`が上の「実行の前提」のうちverifierが確かめられない前提をすべて満たすことである。`Trusted`は中の`Program`を書き換える道を持たない。テストの外で`Trusted`を作るのは`eml_cli`だけで (`Session`が、1つの関数を通して作る)、検査を通ったプログラムから自分のパイプラインで作ったLIRだけを包む ([アーキテクチャ](../implementation/architecture.md)の「CLIとlib API」)。`eml_cli`は、断られることをコンパイラの内部の誤りとしてpanicする。テストは手書きのLIRを包み、まず検査モードで実行する。
+エンジンはプログラムを`eml_lir::Trusted`としてだけ受け取る。`Trusted`は`Program`をその関数ごとの巻き戻しの表 (「巻き戻しの地点」) と一緒に包み、構築子は`unsafe fn Trusted::new`と`unsafe fn Trusted::unverified`の2つである。`Trusted::new`は、どのビルドでも所有の段のverifierを走らせてその走査の表を持ち、verifierが拒むプログラムにはその`VerifyError`を返す。その約束 (P1) は、渡す`Program`が上の「実行の前提」のうちverifierが確かめられない前提をすべて満たすことである。`Trusted`は中の`Program`を書き換える道を持たない。テストの外で`Trusted`を作るのは`eml_cli`だけで (`Session`が、1つの関数を通して作る)、検査を通ったプログラムから自分のパイプラインで作ったLIRだけを包む ([アーキテクチャ](../implementation/architecture.md)の「CLIとlib API」)。名前が1つの定義を指すことは、パッケージの表の規則と読み込みの段の検査による ([モジュールと名前解決](modules.md)の「パッケージ」)。`eml_cli`は、断られることをコンパイラの内部の誤りとしてpanicする。テストは手書きのLIRを包み、まず検査モードで実行する。
 
 エンジンのエントリ (`eml_jit::execute`、`NativeMachine::load`、`NativeSession::extend`) と、組んだアプリのobjectを書く`eml_aot::object`は`&Trusted`を取る。`eml_aot::object`はコードを動かさず、objectのバイトを返すだけである ([ネイティブの実行系](native.md)の「AOTのobject」)。
 

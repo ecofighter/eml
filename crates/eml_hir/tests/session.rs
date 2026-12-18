@@ -789,3 +789,15 @@ fn a_session_input_imports_through_a_package_segment() {
     );
     assert!(read_modules(&loaded).is_empty());
 }
+
+/// 入力の番号が入力のモジュールの正式な名前を決めるので、2つの入力が同じ番号を持てば読み込みの段はpanicする
+/// (docs/spec/modules.mdの「モジュール」)。
+#[test]
+#[should_panic(expected = "two modules have the name `<input 2>`")]
+fn session_inputs_with_one_number_panic() {
+    load(
+        &[(1, "x = 1"), (2, "y = 2"), (2, "z = 3"), (3, "w = 4")],
+        &[],
+        &ImportCache::default(),
+    );
+}

@@ -25,7 +25,7 @@ use crate::def_map::{
 use crate::hir::*;
 use crate::item_tree::{FunctionItem, InputItemKind, ItemTree, LinkDecl, SignatureItem};
 use crate::load::LoadedModule;
-use crate::program::{ItemId, Items, Module, ModuleId, ModuleOrigin, Program, spell};
+use crate::program::{ItemId, Items, Module, ModuleId, ModuleOrigin, Program};
 use class::ContextScope;
 use expr::BodyLowering;
 use types::{TypeLowering, Vars};
@@ -877,7 +877,9 @@ fn unknown_qualifier(
         return diagnostic;
     };
     let module = format!("{}.{qualifier}", builtin.name());
-    let module = spell(&module, ModuleOrigin::Builtin(builtin), items.origin());
+    let module = items
+        .place()
+        .spell(&module, Some(qualifier), ModuleOrigin::Builtin(builtin));
     let Some(at) = items.import_at() else {
         // 式、`let`、`:type` の入力は import を書けないので、先に import を入力してもらう
         return diagnostic.with_help(format!("enter `import {module}` as an input first"));

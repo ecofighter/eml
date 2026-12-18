@@ -115,7 +115,15 @@
 
   ```rust
   pub struct PackageId(u32);                        // PackageId::ROOT = 0。ほかの定数はない
-  pub struct Packages { pub list: Vec<Package>, pub dev: Vec<Dependency> }   // 添字 = PackageId。dev = 根のテストだけの辺
+  pub struct Packages { /* 非公開: names: PackageNames, shown: Vec<String>, unsafe_ok: Vec<bool> */ }   // 添字 = PackageId
+  impl Packages {
+      pub fn new(list: Vec<Package>, dev: Vec<Dependency>) -> Result<Packages, Malformed>;   // dev = 根のテストだけの辺
+      pub fn single(shown: impl Into<String>) -> Packages;
+      pub fn names(&self) -> &PackageNames;
+  }
+  pub struct PackageNames { /* 非公開: 名前、依存、dev。ビットはない */ }   // len、name、deps、dev。作るのはPackages::namesだけ
+  pub enum Malformed { /* W1〜W9の規則ごとに1つ。破った番号、名前、キーを持つ */ }
+  pub fn package_name(text: &str) -> Result<(), NameError>;   // NameError { Invalid, Reserved }
   pub struct Package { pub name: Option<String>, pub shown: String, pub deps: Vec<Dependency>, pub unsafe_ok: bool }
   pub struct Dependency { pub key: String, pub package: PackageId }
   pub struct EntryPlace<'a> { pub library_file: Option<&'a str>, pub test: bool }
@@ -128,6 +136,9 @@
   ```
 
   - `name`が`None`なのは名無しの根である。`shown`は表示するライブラリのディレクトリで、`/`で終わるか空である。`deps`はキーで並べる。`core`と`std`は`list`に入れない
+  - `Packages::new`は次の規則を確かめ、破れを`Err(Malformed)`で返し、panicしない。W1: `list`が空でない。W2: どの`Dependency.package`も (`deps`でも`dev`でも) `list.len()`より小さい。W3: 根のほかのパッケージは名前を持つ。W4: 名前は`package_name`を通る。W5: 名前は重ならない。W6: キーは`package_name`を通る。W7: 各`deps`と`dev`はキーの狭義の昇順で、根の`deps`と`dev`に同じキーはない。W8: 1つのモジュールに見えるキー (パッケージの`deps`、根では`deps`と`dev`) の2つが同じパッケージに届くことはない。W9: 根の`unsafe_ok`は偽。`package_name`は、字句解析で1つの`LIDENT`になる`[a-z][a-z0-9_]*`を通し、キーワードは`Invalid`、`core`、`std`、`alloc`は`Reserved`である。`shown`の形は確かめない
+  - 読み込みの段は与えた正式な名前を覚え、1回の読み込みで2つのモジュールに同じ名前を与えれば、どのビルドでもpanicする (`assert!`)。表の規則が覆わないセッションの番号とライブラリのパスも、これが覆う。`eml_hir::load_session`、`Session::load_session`、`Target::Library`の`# Panics`に書く
+  - `Loaded`と`DefMap`は`PackageNames`を持つ。`holds`は`Packages`を取るので、読み込みの段の後の段は許しを引けない
   - `library_file`は、エントリが根のライブラリの中にあるとき、ライブラリのディレクトリからのエントリのパスである (E1030 (c) の規則)
   - M-2は`ModuleOrigin::User`を`Package(PackageId)`に替える。MR-N1までは、組み込みでないどのモジュールも`Package(ROOT)`である。鍵は`(ModuleOrigin, ModulePath)`のままである
   - `Packages::single(shown_dir)`は依存のない名無しの根を作る。`Request::file(entry_path, text)`は今と同じ1つのファイルの形を作り (`split_path`)、main.rsの本番が使う
@@ -328,6 +339,7 @@
 - **MF-6** (M-3): `.entry()`と`program.entry`を`Option`にすること (約37のテストの箇所。うち19は`def_map.rs`の`map.resolver(map.entry())`)
 - **MF-7** (MR-N1): どのテストの`Package`のリテラルにも`unsafe_ok: false`
 - **MF-8** (RT-1): 移動と改名
+- **MF-9** (MR-N1): テストの`Packages { list, dev }`のリテラル (`crates/eml_hir/tests/load.rs`、`crates/eml_cli/tests/api.rs`) を`Packages::new(list, dev).unwrap()`にすること。成否も期待値も変わらない
 
 **新しいテスト:** 各単位の完了の条件に挙げる。`crates/eml_cli/tests/packages.rs` (M-4で作り、`tests/main.rs`に宣言する) は`temp_project`の固定を使い、固定した作業ディレクトリで`CARGO_BIN_EXE_eml`を流す。
 
@@ -401,14 +413,14 @@
   - 名前のあるパッケージの`module_name`、`Packages`と`dev`と`EntryPlace.test`の上の解決 (見えるキーの表は付録`guidelines.md`のD-2)、E1064の助け(2)〜(4) ((3)は根の場所だけ)、見えるキーの上の`spell`、鍵の上の`cycles::directory` (`(ModuleOrigin, &[String])`)
   - `unsafe`の許しのF側: `Package`に`pub unsafe_ok: bool`を足す (`Packages::single`、`Request::file`、`eml_test_support`の組み立て、どのテストのリテラルもfalse。手で許したパッケージを作るのはUPのテストだけ)。`pub fn holds(origin: ModuleOrigin, packages: &Packages) -> bool`は、出どころが`Builtin(Std)`、`Session(_)`、`Package(ROOT)`、ビットが真の`Package(p)`のときちょうど真で、`Builtin(Core)`ではいつも偽である。読み込みの段が、各モジュールの`ItemTree`を作った後に1度検査し、`holds`が偽なら層1のitem (`abi.is_some()`の`FunctionItem.signature`と`DataItem`、どの`LinkDecl`も) のうち開始の位置が最小のものに1つだけE1065を出す。`LinkDecl`に`range: TextRange`を足す。`codes::UNSAFE_NOT_PERMITTED = ErrorCode(1065)`。文は付録`errors.md`の1.2。ビットは要求だけを越え、`FsProvider`と`MemoryPackages`は見ない。本番のどのコードもM-5までビットをtrueにしない
   - spec:
-    - modules.md: importのパッケージ、名前、鍵の上の循環。パッケージの節に「パッケージは1つの許しで違い、それがCの宣言を書ける所を決める (declarations.mdの「`unsafe`の許し」)」
+    - modules.md: importのパッケージ、名前、鍵の上の循環。パッケージの節に「パッケージには`unsafe`の許しを持つものと持たないものがあり、許しがCの宣言を書ける所を決める (declarations.mdの「`unsafe`の許し」)」と、表の規則 (D-20のW1〜W9)。「モジュール」の節に、1回の読み込みで正式な名前が重ならず、読み込みの段がどのビルドでも確かめること
     - core-ir.md: パッケージを持つ名前
     - lir.mdとnative.md: パッケージの前置きを持つ関数の名前と出どころの文と例 (`compiler.Base.Vec.f`の形が、LIRの本文、シンボル、出どころの表に入ること)
     - declarations.md: 「`extern`」の118行目の「`extern "C"`はどのモジュールにも書ける」を「`unsafe`の許しを持つパッケージのモジュールに書ける (下の「`unsafe`の許し」)」に、「`extern "C"`」の156行目の箇条を「許しを持つパッケージのモジュールに書け、E1033を受けない」にする。`link`の段落 (176-183) に「`link`のitemも`extern "C"`と同じく、許しを持つパッケージのモジュールにだけ書ける。Cのシンボルの名前空間はプログラム全体で共有されるためである」を足す。「`extern "C"`」の終わりに新しい小節「`unsafe`の許し」を置き、次を書く。関数と`data`の`extern "C"`の宣言と`link`のitemはエンジンが信じる約束で、許しを持つパッケージだけが書ける。持つのは組み込みのパッケージ`std`と根のパッケージ (そのライブラリ、テストのエントリを含むエントリ、1つのファイルの名無しの根、REPLのセッション) で、組み込みのパッケージ`core`は持たない。許しのないパッケージのモジュールでは、ソースの順で最初のそのitemがモジュールごとに1度E1065を受け、itemはいつもどおり読まれる。名前、コード、ほかの診断は許しのあるなしで同じである (付与で持つパッケージの文はM-5が足す)
     - docs/spec/diagnostics.md: E1065の行 (`UNSAFE_NOT_PERMITTED`、許しのないパッケージの`extern "C"`の宣言か`link`のitem、declarations.mdの「`unsafe`の許し」)
     - docs/implementation/diagnostics.mdの「番号ごとの出し方」: E1064の行 (助け(2)〜(4)) とE1065の行 (ラベル、助け)
   - MF-7
-- 新しいテスト (`crates/eml_hir/tests/load.rs`、`MemoryPackages`と手で組んだ`Packages`、名前は`unsafe_permission_`で始める。ほかに断りがなければ):
+- 新しいテスト (`crates/eml_hir/tests/load.rs`、`MemoryPackages`と`Packages::new`で組んだ表、名前は`unsafe_permission_`で始める。ほかに断りがなければ):
   - **UP-1**: 2つの`extern "C"`の宣言と1つの`link`のitemを持つ依存`dep`、ビットは偽。ちょうど1つのE1065が、ソースの順で最初のitemに、そのitemの種類のラベルと、根のキーを名指す助けつきで出る。モジュールのほかの診断は、同じモジュールを根にしたときと等しい
   - **UP-2**: 同じ依存でビットが真なら受け入れ、そのC関数を呼ぶプログラムが流れる。`crates/eml_cli/tests/api.rs`で`eml_test_support::with_packages`を通し、`link on linux "libm.so.6"`、`link on macos "m"`、`link on windows "ucrtbase"`、`extern "C" pure fabs : Float -> Float`を、`a_later_input_does_not_rebind_a_c_symbol`と同じく`on_the_run_thread`で流す
   - **UP-3**: 根 → B → C、ビットはBが真でCが偽。E1065はCにだけ、2つ目の形の助けで出る (根はCの項目を持たない)
@@ -416,8 +428,15 @@
   - **UP-5**: 根のパッケージに依存するdevの補助H。`extern "C"`を持つ根のライブラリのモジュールにE1065はなく、`extern "C"`を持ちビットが偽のHのモジュールに1つ出る
   - **UP-6**: 真偽値でない`unsafe`はSのテストである (M-4、M-5)
   - **UP-7**: `load_with_std`に渡すテストの`core`の木で、`Prelude`が`extern "C"`の宣言を持つ。`core`を名指し、助けのないE1065が出る
-  - **UP-8**: 層1のitemのない依存で、HIRの整形、型、Core IRのダンプがビットの真と偽でバイトごとに等しい
+  - **UP-8**: 層1のitemのない依存で、HIRの整形、型、Core IRのダンプがビットの真と偽でバイトごとに等しい。名前はTranslateの直後のCore IRで確かめ、最後のLIRのダンプも比べる
   - E1064の助け(2)〜(4)のテスト。(3)が依存のモジュールでは出ないこと、(3)の文 (`` `k` is a test-only dependency of this package, which this module cannot import ``) を含む
+  - 表と名前の規則のテスト:
+    - `a_malformed_package_table_is_refused`: W1〜W9を1つずつ破る表が、その`Malformed`の種類で断られる。W4は大文字の名前、`.`を持つ名前、キーワード、`std`を含み、W6はキー`core`を含む
+    - `an_unnamed_dependency_is_refused` (W3)、`packages_with_one_name_are_refused` (W5)
+    - `package_name_follows_the_lexer`: `a`、`a_1`は通り、`A`、`a.b`、`1a`、空、キーワードは`Invalid`、`core`、`std`、`alloc`は`Reserved`
+    - `library_paths_with_one_name_panic`: `Target::Library`の`ModulePath(vec!["A.B"])`と`ModulePath(vec!["A", "B"])`
+    - `session_inputs_with_one_number_panic` (`crates/eml_hir/tests/session.rs`): 番号2の2つの入力で`#[should_panic(expected = "two modules have the name")]`
+    - `two_packages_with_the_same_module_path_keep_their_names` (`crates/eml_cli/tests/api.rs`): 根と依存`other`がどちらも構成子の形の違う`M`を持つ。正しく出力して終わり、モジュールの名前は`M`と`other.M`で、LIRは`$con$M.T`と`$con$other.M.T`の2つの包みを持つ
 - 完了の条件:
   - `cargo nextest run -p eml_hir --test integration -E 'test(unsafe_permission)'` → UP-1、UP-3、UP-4、UP-5、UP-7、UP-8が通る
   - `cargo nextest run -p eml_cli --test integration -E 'test(unsafe_permission)'` → UP-2が通る
@@ -425,6 +444,9 @@
   - `git grep -n 'unsafe_ok' -- 'crates/*.rs' | grep -v '/tests/'` → 欄、`holds`、組み立て、E1065の助けの引きだけ。名前、ダンプ、下ろしのコードは読まない
   - `git grep -nE 'unsafe_ok: true|unsafe_ok = true' -- crates/eml_cli/src crates/eml_hir/src` → 何も出ない
   - `cargo nextest run -p eml_cli --test integration -E 'test(ui::)'` → ffiの固定を変えずに通る
+  - `git grep -nE '\bholds\(' -- crates/eml_hir crates/eml_types crates/eml_core_ir crates/eml_cli crates/eml_test_support` → `package.rs`と`load.rs`だけ (`eml_hir`に依存するcrateを見る。ほかのcrateの`holds`は別の関数である)
+  - `git grep -n 'unsafe_ok' -- 'crates/*.rs' | grep -v '/tests/'` → `package.rs`だけ
+  - `git grep -nE 'Packages \{' -- crates | grep -v -- '-> '` → `package.rs`だけ (戻り値の型の行を除く)
   - CG → 通る
 - 落とし穴: 本番の`Package`の組み立てでビットをtrueにすると、M-5の前に許しが入る。テストのリテラル以外はfalseにする
 
@@ -435,6 +457,7 @@
   - `eml_hir`と`eml_types`の診断の組み立てのうち表示の名前を使うものに場所を通す (`Diagnostic::`の行は`eml_hir/src`に86、`eml_types/src`に57)。場所は主なラベルを持つモジュールで、ファイルのない診断とREPLの出力はエントリの場所を使う
   - `spell(M, place)`の表は付録`guidelines.md`のD-3。修飾は1回の実行で1度決め、修飾子の文は`spell(定義元, 場所)`である
   - spec: modules.mdの表示の規則とSC-7の範囲
+  - 表は`Program`がすでに持つ`DisplayNames`に置く。`DisplayNames`が`PackageNames`と`test`の旗を持ち、`DefMap.packages`はこの単位でそこへ移る。`DisplayNames::view`は主なラベルのモジュール (`ModuleId`かエントリの場所) を受け取り、`Place`を`eml_hir`の中で作る。`Place`と`Reach`はcrateの中だけのままで、`eml_types`は表を見ない
 - 完了の条件 (プロセスの中のテスト、`MemoryPackages`):
   - パッケージ`a`と`b`がそれぞれ`data Vec`を持つ`Base.Vec`を持つと、根の診断は`a.Base.Vec.Vec`と`b.Base.Vec.Vec`を示す
   - `a`の中の診断は`Base.Vec.Vec`を示す
@@ -451,6 +474,7 @@
   - `bash nix/third-party-licenses.sh`で`THIRD-PARTY-LICENSES.md`を作り直す。flakeは変えない
   - spec: architecture.mdの「外部 crate」、modules.mdの新しい節「manifest」(`unsafe`のフィールドを含む。どのmanifestでも検査し、根のmanifestでだけ効き、許すものはdeclarations.mdの「`unsafe`の許し」を引く)
   - `DepEntry.unsafe_ok`はまだ誰も読まない。この単位ではmanifestからどのパッケージにも許しを与えない
+  - S-11とS-12は`eml_hir::package_name`を使う。`NameError::Invalid`がS-11、`Reserved`がS-12である
 - 完了の条件:
   - `bash nix/crate-graph.sh --check`と`bash nix/third-party-licenses.sh --check` → 0で終わる
   - `crates/eml_cli/tests/packages.rs`をこの単位で作り、`tests/main.rs`に宣言する。`cargo nextest run -p eml_cli --test integration -E 'test(/^packages::manifest_/)'` → S-5〜S-17を1つずつ覆って通る。テストは読み手を直接呼び、返った誤りを`error:`の行にした文をちょうど確かめる。S-6だけは前置き`` error: `{m}`: ``と部分の文字列`line `を確かめる。`manifest_dependency_unsafe_must_be_a_boolean` (`[dependencies]`と`[dev-dependencies]`で、`unsafe = "true"`と`unsafe = 1`がS-10) と`manifest_dependency_unsafe_defaults_to_false` (ないとき偽、`unsafe = true`で真) を含む
@@ -459,7 +483,7 @@
 ### M-5: 探し方、グラフ、旗、許しの付与、ライブラリの検査 (G-P3、G-P4、G-P6〜G-P10、G-P14、G-U1、G-U4)
 
 - 対象:
-  - `crates/eml_cli/src/package/{discover.rs,paths.rs,graph.rs}`: `Project`、`ManifestArg`、`for_entry`、`for_manifest`、`library_modules`、`source`。`graph.rs`がD-22の付与の規則で`unsafe_ok`を書き、本番でtrueを書くただ1つの所である
+  - `crates/eml_cli/src/package/{discover.rs,paths.rs,graph.rs}`: `Project`、`ManifestArg`、`for_entry`、`for_manifest`、`library_modules`、`source`。`graph.rs`がD-22の付与の規則で`unsafe_ok`を書き、本番でtrueを書くただ1つの所である。`graph.rs`は利用者への誤りを持つSの検査の後で`Packages::new(list, dev).expect("the graph checks admit only well-formed tables")`を呼ぶ。trueを書くのは`Package`のリテラルのままなので、G-U1のgrepは効く
   - main.rs: `check`、`run`、`build`に`--manifest`。`check`のFILEは任意 (`required_unless_present = "manifest"`)
   - S-1〜S-28 (付録`errors.md`の2)
   - spec:
@@ -484,7 +508,7 @@
     - `a_grant_on_a_dev_dependency_holds`: 根の`[dev-dependencies] cm = { path = "../cm", unsafe = true }`。`eml run tests/t.em`が`cm`を通して呼び`3`を出す。本番のエントリの`eml check main.em`は0で終わる
     - `a_helper_does_not_hold_the_permission_of_the_package_under_test`: 根のライブラリのモジュールが`extern "C"`を宣言し、補助`testing` (`unsafe`のないdevの依存) が根に依存して`extern "C"`も宣言する。`eml check tests/t.em`は1で終わり、`testing`のモジュールにちょうど1つの`E1065`
     - `a_non_boolean_unsafe_in_a_dependency_manifest_is_refused`: 根でないmanifestの`unsafe = "yes"`で、終了コード2と、そのmanifestと`dependencies.{key}.unsafe`を名指すS-10の行
-    - `graph_grants_only_the_root_entries` (プロセスの中、`temp_project`の上): 根の依存`b` (`unsafe = true`) と`x`、`b`は自分のmanifestで`unsafe = true`の`c`に依存し、devの`d`は`unsafe = true`。名前ごとの`unsafe_ok`はROOTが偽、`b`が真、`c`が偽、`x`が偽、`d`が真。`Packages::single("").list[0].unsafe_ok`も偽
+    - `graph_grants_only_the_root_entries` (プロセスの中、`temp_project`の上): 根の依存`b` (`unsafe = true`) と`x`、`b`は自分のmanifestで`unsafe = true`の`c`に依存し、devの`d`は`unsafe = true`。名前ごとの`unsafe_ok`はROOTが偽、`b`が真、`c`が偽、`x`が偽、`d`が真 (`Packages`の欄は非公開なので、`graph.rs`が`Packages::new`に渡す`Package`の並びで確かめる)。根のビットが偽であることは`Packages::new`のW9と`Packages::single`が保証する
 - 完了の条件:
   - `cargo nextest run --profile timing -j 1 -p eml_cli --test integration -E 'test(packages::)'` → 上のどのテストも通る
   - `git ls-files | grep -E '(^|/)eml\.toml$' | grep -E '^(eml\.toml|tests/)'` → 何も出ない
@@ -511,7 +535,8 @@
 - 対象:
   - `crates/eml_cli/src/terminal.rs`: `--manifest`、手順2'、引数のない`:load`、`:reload` (D-24)
   - `repl.rs`: `Repl::new`と`with_file`が`Packages`、`EntryPlace`、ソースを受け取る
-  - spec: repl.mdの「コマンドライン」と「ファイルの読み込み」、modules.mdの「REPL のセッション」、`CLAUDE.md`のCommandsの`repl`の行に`--manifest`
+  - `Repl`は`Packages`を1つ所有し、1つの`NativeSession`が生きている間持ち続ける。取り替える関数はない。`:load`と`:reload`は、表、`ImportCache`、`NativeSession`を一緒に取り替える。`extend`のSAFETYの注釈はP2のためにこれを引く
+  - spec: repl.mdの「コマンドライン」と「ファイルの読み込み」、modules.mdの「REPL のセッション」 (「セッションのパッケージの表は、機械が生きている間は変わらない」を含む)、`CLAUDE.md`のCommandsの`repl`の行に`--manifest`
 - 新しいテスト: `packages::repl_reads_a_dependency_module` (標準入力`import dep.Util`と`Util.x`)、`packages::repl_load_with_a_manifest_error_keeps_the_session`、`packages::repl_test_file_sees_dev_dependencies`
 - 完了の条件:
   - `cargo nextest run --profile timing -j 1 -p eml_cli --test integration -E 'test(/^packages::repl_/)'` → 3つ通る
@@ -643,3 +668,4 @@ MR-0 → M-1 → M-2 → M-3 → MR-N1 → MR-N2 → M-4 → M-5 → M-6 → M-7
 - 同じ事実を2か所で確かめないよう、助け(3)の文はプロセスの中のテストだけが確かめるようにした
 - SC-3の`eml build`を、断りのテストのほかに、依存を持つパッケージを組んで流す`aot`のテストで確かめるようにした
 - 試しのプログラムのメモリの上限を`ulimit -v`から`systemd-run`に替えた
+- MR-N1のレビューで、壊れたパッケージの表 (名無しの依存、重なる名前) が安全なコードから2つのモジュールに1つの正式な名前を与え、releaseで誤ったコードに届くと分かった。Fableの裁定で、`Packages`の欄を隠して`Packages::new`が規則W1〜W9を確かめ、読み込みの段がどのビルドでも名前の重なりを止め、`Loaded`と`DefMap`は許しのビットを持たない`PackageNames`を持つようにした。後ろの段を名前の重なりに強くする案は採らなかった
