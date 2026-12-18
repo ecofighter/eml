@@ -1,10 +1,10 @@
 -- `.|` は段の標準出力を次の段の標準入力に pipe でつなぎ、全部の段を1回で起動する (docs/spec/stdlib.md の「`Proc`」)。
 -- 段はこのファイルを引数で流した eml である。最後の段が先に終わっても、前の段は書き込みの誤りで終わり、`capture` は
 -- 待ち終える。その段の終了コードと標準エラーは、いつ書き込みが断られるかで変わるので、表示しない
-import Env
-import Proc ((.|))
-import Stdin
-import String
+import std.Env
+import std.Proc ((.|))
+import std.Stdin
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =

@@ -1,6 +1,6 @@
 -- `Child` は `FileIn` と別の型で、`FileIn` の関数には渡せない (docs/spec/stdlib.md の「ハンドル」)
-import Proc
-import FileIn
+import std.Proc
+import std.FileIn
 
 main : Unit -> <IO, Panic> Unit
 main () =

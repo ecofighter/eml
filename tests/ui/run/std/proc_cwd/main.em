@@ -1,9 +1,9 @@
 -- `Proc.cwd` の相対パスは `FileIn.open` と同じ基準である (docs/spec/stdlib.md の「`Proc`」)。子はこのファイルを
 -- `child` の引数で流した eml で、引数のパスのファイルを、子の作業ディレクトリから読んで書く
-import Env
-import Proc
-import Fs
-import Stdout
+import std.Env
+import std.Proc
+import std.Fs
+import std.Stdout
 
 main : Unit -> <IO, Panic> Unit
 main () =

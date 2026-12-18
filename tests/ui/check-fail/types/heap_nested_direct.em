@@ -1,5 +1,5 @@
 -- E2001: 外の領域のセルを中の`run_heap`の中で直接読むと、`get`の`Heap h1`がいちばん内側の`Heap h2`と組になる
-import Heap (run_heap, new, get)
+import std.Heap (run_heap, new, get)
 
 main : Unit -> <IO, Panic> Unit
 main () =

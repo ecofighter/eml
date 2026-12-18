@@ -1,5 +1,5 @@
 -- E3006: a file kept alive across a `multi` operation would be closed again by each resumption.
-import FileIn
+import std.FileIn
 
 effect Choice where
   multi choose : Unit -> Bool

@@ -1,7 +1,7 @@
 -- `FileOut` writes a string, a line and bytes into one file; `close` writes them out
-import Bytes
-import FileOut
-import Fs
+import std.Bytes
+import std.FileOut
+import std.Fs
 
 main : Unit -> <IO> Unit
 main () =

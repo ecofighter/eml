@@ -1,7 +1,7 @@
 -- 操作の型変数を節の中だけで使う節は通る (docs/spec/types.mdの「操作の型変数の範囲」)。`k`に渡すだけの節、節の
 -- 中の局所変数と、節の中で入れ子にしたhandlerの状態に入れる節、エフェクトの型引数で`Err`を作る`ctl`の節を動かす。
-import Std.List
-import Std.State
+import std.List
+import std.State
 
 effect Choose where
   choose : a -> a -> a

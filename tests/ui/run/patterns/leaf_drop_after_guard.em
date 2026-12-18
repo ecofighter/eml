@@ -1,6 +1,6 @@
 -- ガードが偽なら、後の`match`が組み直した`Lin`の値を分ける。`None`の葉は、受け取らない欄`o`を`drop`で手放す。
 -- 手放さないと、最適化が組み直した`con`を開いた後に、`o`を手放す命令がない (docs/spec/core-ir.mdの「決定木の葉の`drop`」)。
-import FileIn
+import std.FileIn
 
 data Job =
   | Read Int FileIn.FileIn (Option FileIn.FileIn)

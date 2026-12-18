@@ -2,8 +2,8 @@
 -- `open`でないので、呼ぶ側は文字列を持ったまま末尾呼び出しを通常の呼び出しに降格する (docs/spec/lir.mdの「借用の推論」)。
 -- 呼ばれる関数は再開できる操作も行う。降格した呼び出しにはyieldの確認がなく、後に続くのはRCの命令と`return`だけなので、
 -- 呼ばれる関数が待つと、呼ぶ側のフレームは文字列を手放して戻る (docs/spec/lir.mdの「借用の推論」)。`span`はoptimizeが展開しない長さにしてある。
-import Float
-import String
+import std.Float
+import std.String
 
 effect Tick where
   tick : Unit -> Int

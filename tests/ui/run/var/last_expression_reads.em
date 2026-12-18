@@ -1,6 +1,6 @@
 -- 最後の式も変数の handler の中で動くので、`Unr` の変数は最後の式でも今の値を読む
-import Array
-import MutArray
+import std.Array
+import std.MutArray
 
 pair : Int -> <Panic> (Array Int, Int)
 pair n =

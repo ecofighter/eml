@@ -3,7 +3,7 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/par/root_closure_runs_par.repl
 ---
-> import Std.Par
+> import std.Par
 > let f : (Unit -> <Panic> Int) -> <Panic> (Int, Int) = fn h -> Par.par h h
 > effect Stop where
 .   never stop : Unit -> a

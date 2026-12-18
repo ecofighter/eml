@@ -1,7 +1,7 @@
 -- `Proc.capture` の 0 でない終了は、`kind` が `Other` の IO の失敗で、`try_io` が捕まえる (docs/spec/stdlib.md の
 -- 「`try_io`」)。子はこのファイルを `child` の引数で流した eml である
-import Env
-import Proc
+import std.Env
+import std.Proc
 
 main : Unit -> <IO, Panic> Unit
 main () =

@@ -1,9 +1,9 @@
 -- `uf.em`と同じunion-findで、`parent`と`sizes`の表をそれぞれ1つのセル`Ref h (Array Int)`に持つ。読みはセルの配列を
 -- 引き、書きは`swap`で配列を穴と入れ替えてから書き戻す。穴はループの前で1度だけ作る
-import Array
-import Env
-import Heap (Heap, Ref, run_heap, new, get, set, swap)
-import String
+import std.Array
+import std.Env
+import std.Heap (Heap, Ref, run_heap, new, get, set, swap)
+import std.String
 
 uf : Int -> Int -> <Panic> Int
 uf n m = run_heap (fn () ->

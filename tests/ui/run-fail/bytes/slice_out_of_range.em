@@ -1,5 +1,5 @@
 -- 範囲の外の切り出しは `Panic` を起こし、捕まえなければ実行時エラーになる。
-import Bytes
+import std.Bytes
 
 main : Unit -> <IO, Panic> Unit
 main () =

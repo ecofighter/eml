@@ -1,10 +1,10 @@
 -- 改行のないまま 1 MiB を超えた行は、`Net.read_line` と同じ上限の失敗になる (docs/spec/stdlib.md の「`std.Tls`」)
-import Async (Async)
-import Async
-import Bytes
-import Fs
-import Net
-import Tls
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Fs
+import std.Net
+import std.Tls
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =

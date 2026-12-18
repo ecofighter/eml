@@ -1,6 +1,6 @@
 -- `var` で書いたエラトステネスのふるい。2000 より小さい素数の数を書く
-import Array
-import MutArray
+import std.Array
+import std.MutArray
 
 sieve : Int -> <Panic> Array Bool
 sieve n =

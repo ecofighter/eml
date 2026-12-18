@@ -1,7 +1,7 @@
 -- `shield` の中で開いたスコープには、外の取り消しが届かない。そのスコープ自身の旗は、`shield` の中でも本体と子に
 -- 届く。タスクのビットが `shield` の中でスコープを開く前に立っていても、同じである。`shield` を出た後の最初の
 -- 取り消しの地点が、外の取り消しで投げる (docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

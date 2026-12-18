@@ -1,5 +1,5 @@
 -- Reading a directory stops the program with a runtime error: a directory does not open, on every OS.
-import FileIn
+import std.FileIn
 
 main : Unit -> <IO> Unit
 main () =

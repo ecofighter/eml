@@ -1,6 +1,6 @@
 -- extern のエフェクトは mask されないので、子の `Panic` は `foo` の row によらず、いちばん内側の `try_panic` に届く
 -- (docs/spec/types.md の「推論」)。外側の `try_panic` は内側の結果を値として受け取る。
-import Std.Par
+import std.Par
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

@@ -1,4 +1,4 @@
-import String
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =

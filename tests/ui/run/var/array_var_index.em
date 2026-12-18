@@ -1,5 +1,5 @@
 -- 型が `Array` の変数の添字は、変数を読んでから `Array.get` で読む
-import Array
+import std.Array
 
 main : Unit -> <IO, Panic> Unit
 main () =

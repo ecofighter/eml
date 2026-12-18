@@ -1,9 +1,9 @@
 -- 待っている送り手を取り消すと、送るはずだった値は巻き戻しが落とし、受け手には届かない。取り消しを受けたタスクは
 -- channel の待ちの一覧から外れるので、後から来た受け手が起こすこともない (docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
-import Async
-import Chan
-import MutArray
+import std.Async (Async)
+import std.Async
+import std.Chan
+import std.MutArray
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

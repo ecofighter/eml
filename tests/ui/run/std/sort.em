@@ -1,5 +1,5 @@
 -- 安定な並べ替え (docs/spec/stdlib.md の「`List`」)。等しい要素は元の順に残る
-import List
+import std.List
 
 main : Unit -> <IO, Panic> Unit
 main () =

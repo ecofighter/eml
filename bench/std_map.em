@@ -1,7 +1,7 @@
 -- std の `Map.upsert` で 20000 個の文字列のキーを数え、`List.sort_by` で件数の降順に並べる (`upsert.em` と同じ入力)。
 -- 釣り合いを直す関数が受け取った節の箱を使い回すことと、並べ替えが手放すセルを使い回すことを数える
-import Std.List
-import Map
+import std.List
+import std.Map
 
 increment : Option Int -> <Panic> Int
 increment old =

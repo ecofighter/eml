@@ -3,7 +3,7 @@ link on linux "libm.so.6"
 link on macos "m"
 link on windows "ucrtbase"
 
-import Float
+import std.Float
 
 extern "C" pure sqrt : Float -> Float
 

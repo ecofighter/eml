@@ -1,5 +1,5 @@
 -- `x` を読む閉包を外側の `State` の状態に入れると、次の回の本体がそれを取り出して次の回の `x` を読む。E2019
-import Std.State
+import std.State
 
 main : Unit -> <IO, Panic> Unit
 main () =

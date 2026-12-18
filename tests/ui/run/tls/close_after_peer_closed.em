@@ -1,13 +1,13 @@
 -- 相手が close_notify を送って閉じ、server のタスクが終わった後でも、`Tls.close` は正常に戻る。テストの driver の
 -- 終端器は暗号文の端を閉じずに送る側だけを閉じるので、ここでは close_notify の書きは失敗しない (docs/spec/io.md の
 -- 「時計と driver」)
-import Async (Async)
-import Async
-import Bytes
-import Fs
-import Net
-import String
-import Tls
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Fs
+import std.Net
+import std.String
+import std.Tls
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =

@@ -1,12 +1,12 @@
 -- リダイレクトの連鎖。`POST` の後の 303 は本文のない `GET` にして `Content-Type` を落とし、同じオリジンの
 -- `Authorization` は残す。`localhost` から `127.0.0.1` へはオリジンが変わるので、`Authorization` と `Cookie` を
 -- 落とす。`Location` のない 302 は、そのまま応答として返す (docs/spec/stdlib.md の「`std.Http`」)
-import Async (Async)
-import Async
-import Bytes
-import Net
-import String
-import Http
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
+import std.Http
 
 -- 要求の行を印字し、`Content-Length` の本文を読んで印字してから、応答を書いて閉じる
 serve : String -> Net.TcpListener -> <IO, Panic, Async> Net.TcpListener

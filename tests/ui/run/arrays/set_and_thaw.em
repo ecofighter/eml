@@ -1,5 +1,5 @@
-import Array
-import MutArray
+import std.Array
+import std.MutArray
 
 main : Unit -> <IO, Panic> Unit
 main () =

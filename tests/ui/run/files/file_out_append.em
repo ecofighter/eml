@@ -1,6 +1,6 @@
 -- `FileOut.append` keeps what the file already holds and writes after it
-import FileOut
-import Fs
+import std.FileOut
+import std.Fs
 
 main : Unit -> <IO> Unit
 main () =

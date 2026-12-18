@@ -1,6 +1,6 @@
 # 前の入力の `std.State` のループを、後の入力で1つの handler の下と、2つの handler を重ねた下で回す。状態を渡す形の
 # 複製は追記の「同じ名前なら同じコード」の確かめを通る (docs/spec/lir.md の「追記」)
-> import Std.State (State(..))
+> import std.State (State(..))
 # 末尾でない `put` のループ (`bench/state_loop.em`)。複製の名前とコードは、handle と経路の関数だけで決まる
 > bump : Int -> <State Int, Panic> Unit
 . bump i = put (get () + i)

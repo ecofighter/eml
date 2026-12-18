@@ -1,7 +1,7 @@
 -- 3万語の文字列の語を数える。語ごとに、呼んだ側が持ち続ける文字列を、展開されない再帰の関数2つへ渡す。
 -- 呼ばれる側が文字列を読むだけなら、渡すたびのRCが`rc_increments`に出ない。
-import Byte
-import String
+import std.Byte
+import std.String
 
 grow : Int -> String -> <Panic> String
 grow n acc = if n == 0 then acc else grow (n - 1) (acc ++ " ab")

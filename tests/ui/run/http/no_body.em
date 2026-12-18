@@ -1,11 +1,11 @@
 -- `HEAD` の応答と、204 と 304 の応答は、`Content-Length` があっても本文を読まない。1xx の中間の応答は読んで捨て、
 -- 次の応答を返す (docs/spec/stdlib.md の「`std.Http`」)
-import Async (Async)
-import Async
-import Bytes
-import List
-import Net
-import Http
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.List
+import std.Net
+import std.Http
 
 skip_request : Net.TcpStream -> <IO, Panic, Async> Net.TcpStream
 skip_request s =

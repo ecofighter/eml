@@ -1,6 +1,6 @@
 -- スコープの本体の`Cancelled`は、ほかのIOの失敗と同じくスコープから出る。捕まえなければ実行時エラーになる
 -- (docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

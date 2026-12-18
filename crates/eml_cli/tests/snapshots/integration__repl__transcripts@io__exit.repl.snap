@@ -3,7 +3,7 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/io/exit.repl
 ---
-> import Fs
+> import std.Fs
 > println "a"
 a
 > exit 3

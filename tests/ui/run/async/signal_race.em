@@ -1,8 +1,8 @@
 -- signal: terminate at 10
 -- 予定した `Terminate` が `sleep_ms 1000` より先に来るので、`race` は `Signal.wait` の側を勝たせる
 -- (docs/spec/stdlib.md の「`std.Signal`」)。
-import Async
-import Signal
+import std.Async
+import std.Signal
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

@@ -1,5 +1,5 @@
 -- A list of linear files is linear: it is taken apart with a list pattern and every file is closed.
-import FileIn
+import std.FileIn
 
 main : Unit -> <IO> Unit
 main () =

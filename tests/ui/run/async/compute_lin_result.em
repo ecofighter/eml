@@ -1,6 +1,6 @@
 -- 仕事の `Lin` の結果は、呼んだタスクに移って届く。検査モードで漏れが出ない (docs/spec/stdlib.md の「`compute`」)。
-import Async (Async)
-import MutArray
+import std.Async (Async)
+import std.MutArray
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

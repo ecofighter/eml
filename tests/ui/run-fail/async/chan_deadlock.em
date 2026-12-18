@@ -1,7 +1,7 @@
 -- 誰も送らない channel の `recv` は待ち続け、どのタスクも進めなくなると実行時エラー `deadlock` で止まる
 -- (docs/spec/stdlib.md の「`std.Chan`」、docs/spec/io.md の「時計と driver」)。
-import Async
-import Chan
+import std.Async
+import std.Chan
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

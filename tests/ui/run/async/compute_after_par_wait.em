@@ -1,7 +1,7 @@
 -- worker が1つでも、`par` の join で待つタスクと、ほかのタスクが出した仕事は、同じ実行待ちに並んで動く
 -- (docs/spec/stdlib.md の「`compute`」)。
-import Async (Async)
-import Std.Par
+import std.Async (Async)
+import std.Par
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

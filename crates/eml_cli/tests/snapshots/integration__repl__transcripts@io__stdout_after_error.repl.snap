@@ -3,7 +3,7 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/io/stdout_after_error.repl
 ---
-> import Stdout
+> import std.Stdout
 > boom : Int -> <IO, Panic> Unit
 . boom n =
 .   let out = Stdout.open ()

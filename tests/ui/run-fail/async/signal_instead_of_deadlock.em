@@ -2,8 +2,8 @@
 -- 誰も送らない `Chan.recv` で待つ run は、予定したシグナルがあるのでデッドロックにならず、時計が予定の時刻まで
 -- 進む。待つタスクのいない `Terminate` が run を `terminated` で止める (docs/spec/tasks.md の「時間の待ち」)。2つの
 -- タスクがどちらも `Chan.recv` で待つので、止まる位置はどのタスクが最後に待ったかによらない
-import Async
-import Chan
+import std.Async
+import std.Chan
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

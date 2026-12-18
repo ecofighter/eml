@@ -1,6 +1,6 @@
 -- 種類 `Cancelled` の IO の失敗で終わったタスクは、スコープの失敗にならない。待たないタスクなら報告されず、`await` は
 -- 種類と文言のまま起こし直す (docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

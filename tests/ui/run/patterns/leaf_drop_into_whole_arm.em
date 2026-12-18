@@ -1,6 +1,6 @@
 -- ガードが偽の辺と、ガードのない`K 0 f o`の残りの辺が、値全体を受ける腕へ進む。その腕が呼ぶ`fin`の葉は、
 -- `None`と照合した欄を`drop`で手放す (docs/spec/core-ir.mdの「決定木の葉の`drop`」)。
-import FileIn
+import std.FileIn
 
 data Job =
   | K Int FileIn.FileIn (Option FileIn.FileIn)

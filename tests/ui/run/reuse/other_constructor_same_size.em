@@ -1,5 +1,5 @@
 -- `List.map` が cons の箱を、同じ語の数の組の箱に使い回す。配置が違うので、ヘッダを書き直す。
-import List
+import std.List
 
 main : Unit -> <IO, Panic> Unit
 main () =

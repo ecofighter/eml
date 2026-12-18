@@ -1,4 +1,4 @@
-> import Fs
+> import std.Fs
 > println "a"
 > exit 3
 > let x : Int = exit 4

@@ -1,6 +1,6 @@
 -- `FileIn` を捕まえたローカル関数を呼ばずに `fail` する枝では、持ち上げたローカル関数の捕まえる `FileIn` を手放す。
-import Fail (Fail(..))
-import FileIn
+import std.Fail (Fail(..))
+import std.FileIn
 
 close_or_fail : Bool -> <Fail String, IO> Unit
 close_or_fail c =

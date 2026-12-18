@@ -1,7 +1,7 @@
 -- `Solve`と同じ算法を、同じ添字の置き場で走らせる。違うのは置き場に届く道だけで、束縛の配列を`Ref`のセルではなく
 -- handlerの状態に持ち、エフェクトの操作で読み書きする。比べるものはdocs/implementation/benchmarks.mdの「小さなコンパイラ」にある
-import Array
-import List
+import std.Array
+import std.List
 import Syntax (Diag)
 import Core (Ty(..), Constraint(..), failure)
 

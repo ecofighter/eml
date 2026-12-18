@@ -1,6 +1,6 @@
 -- 同じ形の `Some []` が2つあっても、`Option (List FileIn)` の値は `lin` なので、それぞれ別の `con` で作る
 -- (docs/spec/core-ir.md の「translate が決める印」)。
-import FileIn
+import std.FileIn
 
 close_opt : Option (List FileIn.FileIn) -> <IO> Unit
 close_opt o =

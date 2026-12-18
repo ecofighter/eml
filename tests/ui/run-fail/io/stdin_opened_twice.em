@@ -1,4 +1,4 @@
-import Stdin
+import std.Stdin
 
 main : Unit -> <IO, Panic> Unit
 main () =

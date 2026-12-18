@@ -1,6 +1,6 @@
 -- 旗を立てたスコープに `start_in` で加えたタスクは、作るときに取り消される。最初の取り消しの地点で投げる
 -- (docs/spec/stdlib.md の「スコープ」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

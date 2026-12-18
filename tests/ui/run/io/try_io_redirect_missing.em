@@ -1,6 +1,6 @@
 -- リダイレクトのファイルを開けなければ、子を起動せずに起動の誤りになる。種類はファイルを開いた誤りのもので、
 -- `try_io` が捕まえる (docs/spec/stdlib.md の「`Proc`」)
-import Proc
+import std.Proc
 
 main : Unit -> <IO, Panic> Unit
 main () =

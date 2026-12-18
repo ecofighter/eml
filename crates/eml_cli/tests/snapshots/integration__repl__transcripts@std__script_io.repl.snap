@@ -3,8 +3,8 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/std/script_io.repl
 ---
-> import Env
-> import Stdin
+> import std.Env
+> import std.Stdin
 > Env.args ()
 []
 > Stdin.read_text ()

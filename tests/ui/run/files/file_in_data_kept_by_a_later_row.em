@@ -1,5 +1,5 @@
 -- `FileIn` を持つ `H` を入れ子のパターンで分解し、後の行がその `H` を `h` として束縛する。
-import FileIn
+import std.FileIn
 
 data H =
   | H FileIn.FileIn String

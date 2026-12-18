@@ -1,5 +1,5 @@
 -- E2023: `blocking` の行は `IO` と `Async` をいつも持ち、狭める `Int as` の引数かハンドルの結果があれば `Panic` も持つ。
-import Async (Async)
+import std.Async (Async)
 
 extern "C" data Solver
 

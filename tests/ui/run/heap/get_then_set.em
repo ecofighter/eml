@@ -1,6 +1,6 @@
 -- 読んだ値はセルと別に持つ。読んだ後の`set`は前に読んだ値を変えず、`set r (get r)`と`swap r (get r)`は同じ値を置き直す。
 -- セルは自分自身を指す値を持てる
-import Heap (Ref, run_heap, new, get, set, swap)
+import std.Heap (Ref, run_heap, new, get, set, swap)
 
 data Link h = | Link (Option (Ref h (Link h)))
 

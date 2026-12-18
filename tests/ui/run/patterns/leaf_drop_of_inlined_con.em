@@ -1,6 +1,6 @@
 -- 関数を展開して現れた`con`と、3つの違う`con`が合流する値を分ける。`None`の葉は欄を`drop`で手放す
 -- (docs/spec/core-ir.mdの「既知のコンストラクタ」)。
-import FileIn
+import std.FileIn
 
 data Job =
   | K Int FileIn.FileIn (Option FileIn.FileIn)

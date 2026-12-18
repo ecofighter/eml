@@ -1,5 +1,5 @@
 -- `try_panic` は IO の失敗を捕まえない。内側の `try_panic` を通り抜けて、外の `try_io` が捕まえる。
-import FileIn
+import std.FileIn
 
 inner : Unit -> <IO> String
 inner () =

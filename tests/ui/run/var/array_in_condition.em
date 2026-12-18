@@ -1,6 +1,6 @@
 -- ループの条件が `Int` の変数と配列の変数を `&&` で読む (`short_circuit_condition.em` と同じ形で、状態の1つが配列)
-import Array
-import MutArray
+import std.Array
+import std.MutArray
 
 main : Unit -> <IO, Panic> Unit
 main () =

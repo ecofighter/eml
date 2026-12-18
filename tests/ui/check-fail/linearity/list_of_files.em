@@ -1,5 +1,5 @@
 -- E3003: a list of files is linear, so it must not be left unused.
-import FileIn
+import std.FileIn
 
 open_both : Unit -> <IO> Unit
 open_both () =

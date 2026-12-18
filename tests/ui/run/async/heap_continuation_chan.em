@@ -1,9 +1,9 @@
 -- 領域を持つ`once`の継続をchannelで送り、受け手のタスクが再開する。送りは継続と一緒に領域とchunkを受け手へ移す
 -- ので、受け手は前に作ったセルを読み、40個の`new`でchunkの境をまたいで書ける。領域は受け手の上で終わり、どの
 -- chunkも漏れない (docs/spec/object-model.mdの「領域とchunk」、docs/future/multicore.mdの「不変条件」)
-import Async (Async)
-import Chan
-import Heap (Heap, Ref, run_heap, new, get, set)
+import std.Async (Async)
+import std.Chan
+import std.Heap (Heap, Ref, run_heap, new, get, set)
 
 effect Pause where
   pause : Unit -> Unit

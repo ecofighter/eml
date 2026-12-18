@@ -1,6 +1,6 @@
 -- 内側の `Yield Int` の handler の `fn` の節が、外側の `yield` を起こす。節を展開した後も、その `yield` は外側の
 -- `Yield.for_each` に届く (docs/spec/core-ir.md の「handler の特殊化で意味が変わらない理由」)。
-import Yield (Yield(..))
+import std.Yield (Yield(..))
 
 nums : Unit -> <Yield Int, Panic> Unit
 nums () =

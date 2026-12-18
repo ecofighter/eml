@@ -1,9 +1,9 @@
 -- カットオフ2の`pfib`の葉を、Cの`cos`の呼び出しに替えたもの。Cを呼ぶ前に輪のforkをすべて昇格するので、この行は、
 -- 昇格したforkの道の費用を測る (docs/implementation/benchmarks.mdの「基準のプログラム」)。引数がなければ大きさ20
 -- (回数のテストと`bench/run.sh`の大きさ)、引数があれば何であれ大きさ30で動く。
-import Std.Par
-import Std.Float
-import Env
+import std.Par
+import std.Float
+import std.Env
 
 link on linux "libm.so.6"
 link on macos "m"

@@ -1,8 +1,8 @@
 -- 名前の解決までを逐次に走らせ、関数の検査と印刷を塊ごとに`par`の子で走らせる (docs/implementation/benchmarks.mdの「小さなコンパイラ」)。
 -- 塊の結果は添字の順に結ぶので、出力も診断も塊の大きさとworkerの数によらず基と同じになる
-import Array
-import List
-import Par
+import std.Array
+import std.List
+import std.Par
 import Syntax (Diag, Item)
 import Driver (Out(..), front, check)
 import Solve

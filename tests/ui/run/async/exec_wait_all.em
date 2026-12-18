@@ -2,14 +2,14 @@
 -- `Exec.wait_all` はすべての段を先頭から待ち、終了コードを先頭から並べる。`Exec.output` は、標準出力を
 -- リダイレクトしたとき `Proc.output` と同じく何も読まず、空の文字列を返す。書いたファイルはテストの Host が持つ
 -- (docs/spec/stdlib.md の「`std.Exec`」)。段はこのファイルを引数で流した eml である
-import Async (Async)
-import Env
-import Exec
-import Proc ((.|))
-import Proc
-import Stdin
-import Stream
-import String
+import std.Async (Async)
+import std.Env
+import std.Exec
+import std.Proc ((.|))
+import std.Proc
+import std.Stdin
+import std.Stream
+import std.String
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =

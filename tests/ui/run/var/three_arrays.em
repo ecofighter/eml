@@ -1,6 +1,6 @@
 -- 配列の変数を3本使い、最後の式でそれぞれを `freeze` する
-import Array
-import MutArray
+import std.Array
+import std.MutArray
 
 build : Int -> <Panic> (Array Int, Array Int, Array Int)
 build n =

@@ -1,6 +1,6 @@
 -- `if`の両方の枝が作る`con`を、後の`match`が分ける。最適化がその`con`を開くので、`None`の葉は欄を`drop`で手放す
 -- (docs/spec/core-ir.mdの「既知のコンストラクタ」)。
-import FileIn
+import std.FileIn
 
 data Job =
   | Read Int FileIn.FileIn (Option FileIn.FileIn)

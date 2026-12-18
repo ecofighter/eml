@@ -1,5 +1,5 @@
 -- `with_capacity` は空のバイト列を返し、`push` で長さが伸びる。容量は長さに出ない
-import Bytes
+import std.Bytes
 
 main : Unit -> <IO, Panic> Unit
 main () =

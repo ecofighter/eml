@@ -1,6 +1,6 @@
 -- 子が `cancel_scope` でスコープを取り消すと、待っている本体も旗で取り消され、`Cancelled` が `scope` から出る。
 -- `scope` を囲む `try_io` で捕まえれば、スコープを出たタスクはもう取り消されていない (docs/spec/stdlib.md の「スコープ」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

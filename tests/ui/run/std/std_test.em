@@ -1,6 +1,6 @@
 -- 通るテストだけの列。`Test.run`は戻るので、検査モードの終わりの確かめがこのファイルにかかる
-import Std.Test
-import Heap (run_heap, new, get, set)
+import std.Test
+import std.Heap (run_heap, new, get, set)
 
 render : List Int -> String
 render xs = match xs with

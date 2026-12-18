@@ -1,8 +1,8 @@
 -- An IO failure under `try_io` releases the handles on the way: the file whose read failed is closed by the
 -- unwinding, and the `Stdout` handle is released without losing what it wrote
-import Bytes
-import FileIn
-import Stdout
+import std.Bytes
+import std.FileIn
+import std.Stdout
 
 read_bad : Stdout.Stdout -> <IO, Panic> Stdout.Stdout
 read_bad out =

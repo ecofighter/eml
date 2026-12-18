@@ -1,6 +1,6 @@
 -- `par` は値としても使える。値の `par` は `$externN` の包みで、その本体も `par` の命令である
 -- (docs/spec/core-ir.md の「`par` の呼び出し」)。
-import Std.Par
+import std.Par
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

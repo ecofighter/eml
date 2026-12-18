@@ -1,7 +1,7 @@
 -- 文字列を読むだけの関数の中でpanicする。呼ぶ側が貸している文字列は巻き戻しが手放し、検査モードは
 -- 漏れを見つけない (docs/spec/native.mdの「巻き戻しの地点」)。
-import Byte
-import String
+import std.Byte
+import std.String
 
 find_bang : String -> Int -> <Panic> Int
 find_bang s i =

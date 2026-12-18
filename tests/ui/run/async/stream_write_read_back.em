@@ -1,9 +1,9 @@
 -- `std.Stream` で書いたファイルを読み直す。`create` は切り詰め、`append` は末尾に足す。書き手は buffer を持たないので、
 -- 書き終えた操作の後はすぐ読める。書いたファイルは `--- written:` に出る (docs/spec/stdlib.md の「`std.Stream`」)。
-import Async (Async)
-import Async
-import Bytes
-import Stream
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Stream
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

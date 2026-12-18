@@ -1,8 +1,8 @@
 # `run_heap`の中で待つタスクを取り消しても、入力の失敗で待つタスクごとrunを捨てても、次の入力は`run_heap`を使える。
 # 閉じるときに漏れがない (docs/spec/stdlib.mdの「取り消し」、docs/spec/object-model.mdの「回復」)
-> import Async
-> import Chan
-> import Heap (run_heap)
+> import std.Async
+> import std.Chan
+> import std.Heap (run_heap)
 > waiting : Chan.Chan Int -> Chan.Chan Int -> <IO, Panic, Async.Async> Int
 . waiting ready idle = run_heap (fn () ->
 .   let r = Heap.new "kept"

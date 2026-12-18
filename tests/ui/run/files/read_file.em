@@ -1,5 +1,5 @@
 -- Reads a file next to this test. The second `read_all` starts where the first stopped, so it reads nothing.
-import FileIn
+import std.FileIn
 
 main : Unit -> <IO> Unit
 main () =

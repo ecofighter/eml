@@ -1,5 +1,5 @@
 -- `start`と`await`。待つ順はタスクが終わる順によらず、スコープは本体の値を返す (docs/spec/stdlib.mdの「`std.Async`」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

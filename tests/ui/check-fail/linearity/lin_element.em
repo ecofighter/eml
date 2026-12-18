@@ -1,6 +1,6 @@
 -- 配列の変数の要素は `Unr` でなければならない。`FileIn` を書き込むと E3001
-import FileIn
-import MutArray
+import std.FileIn
+import std.MutArray
 
 main : Unit -> <IO, Panic> Unit
 main () =

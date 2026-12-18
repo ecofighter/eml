@@ -1,12 +1,12 @@
 -- https の要求。`tls.localhost` の終端器が平文を同じリスナーに渡す。http から https へのリダイレクトは追い、
 -- EOF までの本文は close_notify で終わる (docs/spec/stdlib.md の「`std.Http`」、docs/spec/io.md の「時計と driver」)
-import Async (Async)
-import Async
-import Bytes
-import Fs
-import Net
-import String
-import Http
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Fs
+import std.Net
+import std.String
+import std.Http
 
 -- 要求の行を空の行まで印字する。閉じる前に読むので、終端器は handshake を終えてから close_notify を送る
 print_request : Net.TcpStream -> <IO, Panic, Async> Net.TcpStream

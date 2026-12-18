@@ -1,7 +1,7 @@
 -- `multi` の操作の `k` を2回再開し、2回目に再開した区間が `FileIn` を持ったまま外側の `Fail.to_result` へ中断する。
 -- 再開した区間のフレームも普通のフレームとして巻き戻す。
-import Fail (Fail(..))
-import FileIn
+import std.Fail (Fail(..))
+import std.FileIn
 
 effect Choice where
   multi choose : Unit -> Bool

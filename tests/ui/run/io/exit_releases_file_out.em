@@ -1,5 +1,5 @@
 -- `exit` releases a `FileOut` that is never closed, and the release writes out its buffer
-import FileOut
+import std.FileOut
 
 main : Unit -> <IO> Unit
 main () =

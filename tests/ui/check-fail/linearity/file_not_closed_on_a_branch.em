@@ -1,5 +1,5 @@
 -- E3003: every branch must consume a file; the `else` branch forgets to close it.
-import FileIn
+import std.FileIn
 
 main : Unit -> <IO> Unit
 main () =

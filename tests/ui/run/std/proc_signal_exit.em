@@ -1,6 +1,6 @@
 -- windows: skip (シグナルで終わる子は unix にだけある)
 -- シグナルで終わった子の終了コードは、シェルと同じく 128 + シグナルの番号である (docs/spec/stdlib.md の「`Proc`」)
-import Proc
+import std.Proc
 
 main : Unit -> <IO, Panic> Unit
 main () =

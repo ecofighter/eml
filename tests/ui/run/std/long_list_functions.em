@@ -1,5 +1,5 @@
 -- 末尾再帰で書いた List の関数は、長いリストでも呼び出しの深さの上限に当たらない (docs/spec/stdlib.md の「`List`」)
-import List
+import std.List
 
 count_down : Int -> List Int -> <Panic> List Int
 count_down n acc = if n == 0 then acc else count_down (n - 1) (n :: acc)

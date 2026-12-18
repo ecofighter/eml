@@ -3,8 +3,8 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/ffi/blocking_rows.repl
 ---
-> import Async (Async)
-> import Async
+> import std.Async (Async)
+> import std.Async
 > extern "C" blocking symbol "fixture_add_i32" add : Int as int -> Int as int -> <IO, Panic, Async> Int as int
 .
 > g : Bool -> Int -> <IO, Panic, Async> Int

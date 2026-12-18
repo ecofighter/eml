@@ -1,8 +1,8 @@
 -- `Bytes` reads accept any bytes; `read_chunk` appends to the given `Bytes`
-import Bytes
-import FileIn
-import Fs
-import String
+import std.Bytes
+import std.FileIn
+import std.Fs
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =

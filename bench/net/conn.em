@@ -2,12 +2,12 @@
 -- 受けたらすぐ閉じ、クライアントは EOF を読んでから閉じる。EOF を待つのは、クライアントが backlog を埋めて SYN の
 -- 再送 (1 秒) を待つのを避けるためで、同時に張る接続は `par` 本までになる
 -- 引数: n par [port]。port が 0 なら同じ run の中でサーバーを動かす。正ならクライアントだけで 127.0.0.1:port へ
-import Async (Async)
-import Async
-import Bytes
-import Env
-import Net
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Env
+import std.Net
+import std.String
 
 accept_loop : Int -> Net.TcpListener -> <IO, Panic, Async> Unit
 accept_loop n l =

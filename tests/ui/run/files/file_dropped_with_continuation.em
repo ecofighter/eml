@@ -1,5 +1,5 @@
 -- A file kept alive across a `once` operation is released with the continuation when the clause drops it.
-import FileIn
+import std.FileIn
 
 effect Ask where
   ask : Unit -> Int

@@ -1,7 +1,7 @@
 -- ガードが偽なら、後の`match`が組み直した値を入れ子のパターンで分ける。葉は、受け取らない欄を、入れ子の深さに
 -- 関わらず`drop`で手放す。`None`、`Some None`、`[]`と照合した欄がそうである (docs/spec/core-ir.mdの
 -- 「決定木の葉の`drop`」)。
-import FileIn
+import std.FileIn
 
 -- 2段の持ち主`W (K ..)`と、`Option (Option ..)`とリストの欄
 data Job =

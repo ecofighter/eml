@@ -1,8 +1,8 @@
 -- `Tls.connect_with_ca`に渡したCAがPEMとして読めないと、バイトを送る前に固定の文言でTLSの設定が失敗する
 -- (docs/spec/stdlib.mdの「`std.Tls`」)
-import Async
-import Net
-import Tls
+import std.Async
+import std.Net
+import std.Tls
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =

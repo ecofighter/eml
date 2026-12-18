@@ -1,10 +1,10 @@
 -- `Net.shutdown_write` は送る側だけを閉じる。相手は残りを読みきってから EOF を受け、まだ書いて返せる。閉じた側の
 -- 書きは種類 `ConnectionReset` の IO の失敗になる (docs/spec/stdlib.md の「`std.Net`」)。
-import Async (Async)
-import Async
-import Bytes
-import Net
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

@@ -6,8 +6,8 @@ link on linux "libm.so.6"
 link on macos "m"
 link on windows "ucrtbase"
 
-import Std.Par
-import Float
+import std.Par
+import std.Float
 
 extern "C" pure symbol "cos" ccos : Float -> Float
 

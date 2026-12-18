@@ -1,6 +1,6 @@
 -- スコープの子の失敗は本体を取り消す。本体の `Cancelled` は記録しないので、`scope` は子の失敗を起こし直す。スコープを
 -- 出たタスクは取り消されておらず、続けて動く (docs/spec/stdlib.md の「スコープ」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

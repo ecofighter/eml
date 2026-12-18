@@ -1,5 +1,5 @@
 -- E3003: a method whose result is the class variable may return a value, so its call does not end the path.
-import FileIn
+import std.FileIn
 
 class Make a where
   make : Unit -> a

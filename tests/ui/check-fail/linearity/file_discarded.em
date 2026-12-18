@@ -1,5 +1,5 @@
 -- E3004: a file cannot be discarded with `_`.
-import FileIn
+import std.FileIn
 
 main : Unit -> <IO> Unit
 main () =

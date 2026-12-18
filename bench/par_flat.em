@@ -1,8 +1,8 @@
 -- 定数の2つの子を持つ平らな`par`を回すループ。子にはほとんど仕事がなく、この行はforkとjoinの道そのものの費用になる
 -- (docs/implementation/benchmarks.mdの「基準のプログラム」)。引数がなければ100,000回 (回数のテストと`bench/run.sh`の
 -- 大きさ)、引数があれば何であれ1,000,000回回す。
-import Std.Par
-import Env
+import std.Par
+import std.Env
 
 loop : Int -> Int -> <Panic> Int
 loop i acc =

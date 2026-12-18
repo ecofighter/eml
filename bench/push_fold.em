@@ -1,5 +1,5 @@
 -- `Yield.fold` に畳み込みのラムダを渡して、`Yield` の生産者を合計する。
-import Yield (Yield(..))
+import std.Yield (Yield(..))
 
 nums : Int -> Unit -> <Yield Int, Panic> Unit
 nums n () =

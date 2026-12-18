@@ -1,6 +1,6 @@
 -- `String.truncate n s`は前の`n`バイトを返す。一意ならその場で長さだけを書き換え、共有していれば元は変わらない。
 -- 範囲の外と文字の境界でない位置は`Panic`である。数える文字列も、`Panic`のときに参照を1回だけ手放す。
-import String
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =

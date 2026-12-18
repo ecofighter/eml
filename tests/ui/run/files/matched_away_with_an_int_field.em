@@ -1,6 +1,6 @@
 -- `(n, [])` の葉は `unr` の `n` だけを束縛するので、`(Int, List FileIn)` の値を drop してから `n` を返す
 -- (docs/spec/core-ir.md の「決定木の葉の `drop`」)。
-import FileIn
+import std.FileIn
 
 close_all : List FileIn.FileIn -> <IO> Unit
 close_all [] = println "closed"

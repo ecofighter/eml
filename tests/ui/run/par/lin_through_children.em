@@ -3,9 +3,9 @@
 -- `MutArray` は、親の持ち物のまま動かない。3つ目では、右の子が捕まえた `MutArray` が fork で右の子へ移り、右の子が
 -- 書いて返すと join で親へ戻る。4つ目では、右の子が作って返した `MutArray` が join で親へ戻る。親は戻った
 -- `MutArray` をその場で書く。所有者を移し損ねると、検査モードが `WrongOwner` か `LinShared` で断る。
-import Std.Par
-import Std.MutArray
-import Std.Array
+import std.Par
+import std.MutArray
+import std.Array
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

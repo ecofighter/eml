@@ -3,7 +3,7 @@
 -- 範囲の外の `Int as int` の引数は、`blocking` の呼び出しでも仕事を積む前に `Panic` を上げる。捕まえないと、その文言と
 -- 呼び出しの位置を持つ実行時エラーになる。
 
-import Async (Async)
+import std.Async (Async)
 
 extern "C" blocking symbol "fixture_add_i32" add : Int as int -> Int as int -> <IO, Panic, Async> Int as int
 

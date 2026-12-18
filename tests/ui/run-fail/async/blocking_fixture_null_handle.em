@@ -3,7 +3,7 @@
 -- ハンドルを返す `blocking` の C の関数が NULL を返すと、取り出しの行が物体を作らずに `Panic` を上げる。捕まえないので
 -- 実行時エラーになり、`frees` は読まない。
 
-import Async (Async)
+import std.Async (Async)
 
 extern "C" data Handle drop "fixture_handle_free"
 extern "C" blocking symbol "fixture_handle_new" handle_new : Int -> Int -> <IO, Panic, Async> Handle

@@ -1,8 +1,8 @@
 -- 制約を作る側の推論。関数を1つ受け、変数の数と、作った順の制約を返す。規則はdocs/implementation/benchmarks.md の
 -- 「小さなコンパイラ」にある。解くのは別のモジュールで、同じ制約を2つの解く側で解けるようにするためである
-import Heap (Heap, Ref, run_heap, new, get, set)
-import List
-import String
+import std.Heap (Heap, Ref, run_heap, new, get, set)
+import std.List
+import std.String
 import Syntax (Pos(..))
 import Core (Ty(..), Constraint(..), RPat(..), RExpr(..), RDecl(..), arrow, con0)
 import Buf (Buf, buf, push, freeze)

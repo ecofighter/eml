@@ -1,5 +1,5 @@
 -- `drop` releases a file like `close` does.
-import FileIn
+import std.FileIn
 
 main : Unit -> <IO> Unit
 main () =

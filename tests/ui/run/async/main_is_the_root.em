@@ -1,7 +1,7 @@
 -- rowに`Async`を持つ`main`は、runの根のタスクである。runは、始めたタスクが待たれていない子も含めてすべて終わってから
 -- 終わる (docs/spec/stdlib.md の「`std.Async`」)。
-import Async (Async)
-import Async
+import std.Async (Async)
+import std.Async
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =

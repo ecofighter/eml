@@ -1,8 +1,8 @@
 # `blocking`のCの関数の行は、その`c:`のslotを定義した入力のimageにだけある (docs/spec/native.mdの「`Image`」)。
 # `g False 1`の入力は、最適化が呼び出しを消すので、Cの関数を知るがslotを定義しない。次の入力がslotと行を定義し、
 # その次の入力は前の入力のimageの行を使う
-> import Async (Async)
-> import Async
+> import std.Async (Async)
+> import std.Async
 > extern "C" blocking symbol "fixture_add_i32" add : Int as int -> Int as int -> <IO, Panic, Async> Int as int
 .
 > g : Bool -> Int -> <IO, Panic, Async> Int

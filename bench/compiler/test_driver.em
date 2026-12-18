@@ -1,8 +1,8 @@
 -- コンパイラ全体のテスト。正規の形の見本は印刷しても同じ文に戻り、出力の数が決めた値になる。誤りは診断の文で比べる。
 -- effの組み立ては解く側だけが違い、parの組み立ては塊ごとに子で走らせるだけなので、どの場合も基と同じ出力を返さなければならない。
 -- parの塊は1つか5つの項目と小さくし、見本の大きさでもforkが起きるようにする
-import Std.Test
-import Std.List
+import std.Test
+import std.List
 import Syntax (Diag)
 import Driver (Out(..), compile, compile_with, show_diag, summary)
 import SolveEff

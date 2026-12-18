@@ -1,5 +1,5 @@
 -- E3006: rowの変数を通しても同じである。`twice`の`e`に`multi`の操作が入ると、`run_heap`の領域が2度使われる
-import Heap (run_heap, new, get)
+import std.Heap (run_heap, new, get)
 
 effect Choose where
   multi choose : Unit -> Bool

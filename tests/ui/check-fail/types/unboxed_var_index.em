@@ -1,5 +1,5 @@
 -- 添字への書き込みは変数の型を `MutArray` と合わせるので、`UnboxedArray` の変数では E2001
-import UnboxedArray
+import std.UnboxedArray
 
 main : Unit -> <IO, Panic> Unit
 main () =

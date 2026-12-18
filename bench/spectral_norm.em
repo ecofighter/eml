@@ -2,10 +2,10 @@
 -- ことを10回行って、スペクトルノルムを書く。ベクトルは要素が生の語の `UnboxedArray Float` なので、要素の
 -- `Float` は箱に入らない (docs/implementation/benchmarks.md の「配列の `Float` の要素の箱」)。bench/numeric/spectral_norm.py は、
 -- 同じ順で浮動小数の演算を行う Python の実装である
-import Env
-import Float
-import String
-import UnboxedArray
+import std.Env
+import std.Float
+import std.String
+import std.UnboxedArray
 
 a : Int -> Int -> <Panic> Float
 a i j = 1.0 / Float.of_int ((i + j) * (i + j + 1) / 2 + i + 1)

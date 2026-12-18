@@ -1,6 +1,6 @@
 -- `sieve_var.em` のふるいを、`MutArray` を末尾再帰のループに線形に受け渡して手で書いたもの
-import Array
-import MutArray
+import std.Array
+import std.MutArray
 
 cross : Int -> Int -> Int -> MutArray Bool -> <Panic> MutArray Bool
 cross step n j marks =

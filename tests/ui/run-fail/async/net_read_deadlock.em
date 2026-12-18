@@ -1,10 +1,10 @@
 -- 誰も書かないストリームの読みは待ち続け、どのタスクも進めなくなると実行時エラー `deadlock` で止まる。driver に
 -- 保留の操作があっても、テストの driver は外からの入力なしに終わる操作がなければ進まないと答える
 -- (docs/spec/io.md の「時計と driver」)。
-import Async (Async)
-import Async
-import Bytes
-import Net
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

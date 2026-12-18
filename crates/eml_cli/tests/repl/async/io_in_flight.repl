@@ -1,9 +1,9 @@
 # 読みを待ったまま `deadlock` で止まった run は、driver の保留の操作と記録を残さずに回復し、次の入力の run は driver の
 # 読みと書きを使える (docs/spec/io.md の「時計と driver」)
-> import Async
-> import Net
-> import Bytes
-> import String
+> import std.Async
+> import std.Net
+> import std.Bytes
+> import std.String
 > connected : Unit -> <IO, Panic, Async.Async> (Net.TcpStream, Net.TcpStream)
 . connected () =
 .   let l = Net.listen "127.0.0.1" 0

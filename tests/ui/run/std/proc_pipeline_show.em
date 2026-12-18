@@ -1,6 +1,6 @@
 -- パイプラインの `show` は前の段を `StdinFrom` に入れ子にし、`display` は段を先頭から ` | ` でつなぐ。入力の設定は
 -- 先頭の段に、ほかの設定は最後の段に当たる (docs/spec/stdlib.md の「`Cmd`」)。子は起動しない
-import Proc ((.|))
+import std.Proc ((.|))
 
 main : Unit -> <IO> Unit
 main () =

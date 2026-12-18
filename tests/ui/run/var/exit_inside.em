@@ -1,5 +1,5 @@
 -- 配列の変数の範囲の中で `exit` を呼ぶ。検査モードでも物体が残らない
-import MutArray
+import std.MutArray
 
 main : Unit -> <IO, Panic> Unit
 main () =

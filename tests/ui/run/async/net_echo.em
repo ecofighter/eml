@@ -1,10 +1,10 @@
 -- `Net.write` が書いたバイトを、相手のストリームの `Net.read_chunk` が読んで buffer の後ろに足す。書き手が閉じた後の
 -- 読みは EOF で、何も足さない (docs/spec/stdlib.md の「`std.Net`」)。
-import Async (Async)
-import Async
-import Bytes
-import Net
-import String
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

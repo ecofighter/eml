@@ -1,6 +1,6 @@
 -- A file can be kept alive across a `once` operation of an effect that also has a `multi` operation, because only
 -- the `multi` operations copy the continuation.
-import FileIn
+import std.FileIn
 
 effect Mixed where
   single : Unit -> Int

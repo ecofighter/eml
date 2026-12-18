@@ -1,5 +1,5 @@
 -- E3003: a call through a `let`-bound value does not end the path, even when the value is `die`.
-import FileIn
+import std.FileIn
 
 die : String -> <IO> a
 die message =

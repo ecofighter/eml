@@ -1,7 +1,7 @@
 -- ファイルの書き込みと読み (docs/spec/stdlib.md)。テストの Host は書いたファイルをメモリに持ち、スナップショットに
 -- 書き出す
-import Fs
-import String
+import std.Fs
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =

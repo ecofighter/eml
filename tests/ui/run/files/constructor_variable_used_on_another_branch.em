@@ -1,6 +1,6 @@
 -- `v` を `if` の両方の枝で使うので、`match v` は `v` の唯一の使用でない。決定木は `v` を開かずに分解し、`xs` を2か所で
 -- 使わない (docs/spec/core-ir.md の「translate が決める印」)。
-import FileIn
+import std.FileIn
 
 close_all : List FileIn.FileIn -> <IO> Unit
 close_all [] = println "closed"

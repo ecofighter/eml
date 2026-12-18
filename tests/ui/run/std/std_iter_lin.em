@@ -1,6 +1,6 @@
 -- `Iter` の変換は `Lin` の要素にも使える (docs/spec/stdlib.md)。`zip` は右が先に終わると、左から引いた要素と左の残りを
 -- 捨てる。左が先に終わると右の残りを捨てる。どちらも checked mode の漏れの検査で確かめる
-import Iter (Iter)
+import std.Iter (Iter)
 
 data Ticket : Lin =
   | Ticket Int

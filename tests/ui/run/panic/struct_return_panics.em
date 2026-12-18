@@ -1,8 +1,8 @@
 -- 構造体を返す関数の中の戻らない呼び出し (`panic` と `fail`)。戻らない呼び出しが構造体を束縛しても、葉はダミーの値で
 -- 定義され、実行は届かない。`try_panic` と `Fail.to_result` が中断を受ける
 -- (docs/spec/lir.md の「開く」)。
-import Fail (Fail(..))
-import Float
+import std.Fail (Fail(..))
+import std.Float
 
 data Vec2 =
   | Vec2 Float Float

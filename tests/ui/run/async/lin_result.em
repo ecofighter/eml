@@ -1,6 +1,6 @@
 -- `Lin`の値は`await`とスコープを通って呼んだ側に届く (docs/spec/stdlib.mdの「`std.Async`」)。
-import Async
-import MutArray
+import std.Async
+import std.MutArray
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

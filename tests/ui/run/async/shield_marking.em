@@ -1,7 +1,7 @@
 -- `shield` の中で開いたスコープは、開いた後に外から届いた取り消しでも印を付けられない。属するスコープを取り消すと
 -- タスクのビットからの印付けも、スコープからたどる印付けも、`shield` の境目で止まる。`shield` を出た後の最初の
 -- 取り消しの地点が、外の取り消しで投げる (docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

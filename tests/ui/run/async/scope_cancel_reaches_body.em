@@ -1,7 +1,7 @@
 -- 本体がスコープの外のタスクを待っていても、子が `cancel_scope` でスコープを取り消すと、本体の待ちは旗で外れ、
 -- `Cancelled` が `scope` から出る。待たれていたタスクは、包みがハンドルを落とすので取り消される
 -- (docs/spec/stdlib.md の「スコープ」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

@@ -1,6 +1,6 @@
 -- 子の中の`Panic`は、子の中の`try_panic`か、親の`try_panic`に届く。親に届く`Panic`は、`par`が
 -- 両方の子が終わった後で起こし直す (docs/spec/stdlib.mdの「`std.Par`」)。
-import Std.Par
+import std.Par
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

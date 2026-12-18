@@ -3,7 +3,7 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/errors/diagnostics.repl
 ---
-> import FileIn
+> import std.FileIn
 > bad : Int -> <Panic> Int
 . bad x = x + "s"
 .

@@ -1,7 +1,7 @@
 -- テストの driver の run では、予定のないシグナルは来ないので、シグナルだけを待つ run はデッドロックになる
 -- (docs/spec/io.md の「時計と driver」)。
-import Async
-import Signal
+import std.Async
+import std.Signal
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

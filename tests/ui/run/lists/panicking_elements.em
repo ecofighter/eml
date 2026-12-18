@@ -1,6 +1,6 @@
 -- A list literal of 300 calls, each of which may panic: a panic in the middle of the literal unwinds the elements built
 -- so far, and a literal whose calls all return keeps its order.
-import List
+import std.List
 
 f : Int -> <Panic> Int
 f x = if x == 150 then panic "boom" else x

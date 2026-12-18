@@ -1,10 +1,10 @@
 -- https から http へのリダイレクトは断る。リダイレクトの先には接続しない (docs/spec/stdlib.md の「`std.Http`」)
-import Async (Async)
-import Async
-import Bytes
-import Fs
-import Net
-import Http
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Fs
+import std.Net
+import std.Http
 
 skip_request : Net.TcpStream -> <IO, Panic, Async> Net.TcpStream
 skip_request s =

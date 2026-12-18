@@ -1,6 +1,6 @@
 -- `byte_loop` と同じ 10 万バイトの文字列を、`char_at` で1文字ずつ読んで足し上げる。
-import Char
-import String
+import std.Char
+import std.String
 
 grow : Int -> String -> <Panic> String
 grow n acc = if n == 0 then acc else grow (n - 1) (acc ++ "x")

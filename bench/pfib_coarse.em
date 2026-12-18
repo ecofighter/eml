@@ -1,8 +1,8 @@
 -- `pfib.em`と同じ`par`の再帰を、カットオフ20で動かす。forkするのは20以上の呼び出しだけで、子はそれぞれ`fib`の
 -- 逐次の仕事を持つ。釣り合った再帰の速さの伸びを測る行である (docs/implementation/benchmarks.mdの「基準のプログラム」)。
 -- 引数がなければ大きさ20 (回数のテストと`bench/run.sh`の大きさ)、引数があれば何であれ大きさ30で動く。
-import Std.Par
-import Env
+import std.Par
+import std.Env
 
 fib : Int -> <Panic> Int
 fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)

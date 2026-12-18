@@ -2,8 +2,8 @@
 -- 捕まえる`Panic`、`drop k`する外の`ctl`のhandler、2つのセルが互いを指す循環、セルを捕まえて逃げ、後で読まずに
 -- 呼ばれる閉包を並べる。セルには箱に入った値を入れ、20個作ってchunkの境をまたぐ。解放し損ねれば検査モードが
 -- 漏れを報告する (docs/spec/object-model.mdの「領域とchunk」)
-import Heap (Heap, Ref, run_heap, new, get, set)
-import List
+import std.Heap (Heap, Ref, run_heap, new, get, set)
+import std.List
 
 data Link h = | Link String (Option (Ref h (Link h)))
 

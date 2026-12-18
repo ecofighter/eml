@@ -1,10 +1,10 @@
 -- ファイルを読み続けるタスクを取り消す。走っているファイルの仕事は取り消せないので、読みのタスクは仕事が終わるのを
 -- 待ってから `Cancelled` を投げ、包みが読み手を落として閉じる。検査モードで漏れが出ない
 -- (docs/spec/stdlib.md の「`std.Stream`」、docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
-import Async
-import Bytes
-import Stream
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Stream
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

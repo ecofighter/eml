@@ -1,8 +1,8 @@
-import Bytes
-import Env
-import Proc
-import Stdin
-import String
+import std.Bytes
+import std.Env
+import std.Proc
+import std.Stdin
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =

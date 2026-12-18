@@ -1,8 +1,8 @@
 -- 容量 0 の channel は待ち合わせである。待つ受け手がいなければ `try_send` は `Full` を返し、`send` は受け手が来るまで
 -- 待ってから `Sent` を返す (docs/spec/stdlib.md の「`std.Chan`」)。
-import Async (Async)
-import Async
-import Chan
+import std.Async (Async)
+import std.Async
+import std.Chan
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

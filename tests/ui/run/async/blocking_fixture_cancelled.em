@@ -4,7 +4,7 @@
 -- 走っている `blocking` の呼び出しは、取り消しても止まらない。C の関数が戻ってから、タスクは `Cancelled` で終わり、
 -- 引数のハンドルは dtor で1回だけ壊れる。取り消した後に譲っても、鍵を開けるまで `a:` の行は出ない (docs/spec/declarations.md の「`extern "C"`」)。
 
-import Async (Async)
+import std.Async (Async)
 
 extern "C" data Handle drop "fixture_handle_free"
 extern "C" symbol "fixture_handle_new" handle_new : Int -> Int -> <IO, Panic> Handle

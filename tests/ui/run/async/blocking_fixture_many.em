@@ -4,8 +4,8 @@
 -- 40 のタスクが、それぞれ別の鍵を `blocking` の呼び出しの中で待つ。プールが同時に走らせる数を超えても、41 番目のタスクが
 -- 開けた鍵の順によらず、すべてが終わる。
 
-import Async (Async, Task)
-import List
+import std.Async (Async, Task)
+import std.List
 
 extern "C" blocking symbol "fixture_gate_wait" gate_wait : Int -> <IO, Async> Int
 extern "C" symbol "fixture_gate_open" gate_open : Int -> <IO> Unit

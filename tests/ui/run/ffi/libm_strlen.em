@@ -3,7 +3,7 @@ link on linux "libm.so.6"
 link on macos "m"
 link on windows "ucrtbase"
 
-import Bytes
+import std.Bytes
 
 extern "C" pure strlen : Bytes -> Int as size_t
 

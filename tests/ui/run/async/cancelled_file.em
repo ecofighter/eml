@@ -1,7 +1,7 @@
 -- 取り消したタスクが持っていた `FileIn` は、巻き戻しが落として閉じる。検査モードで漏れが出ない
 -- (docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
-import FileIn
+import std.Async (Async)
+import std.FileIn
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

@@ -1,7 +1,7 @@
 -- どの塊も最後まで、または自分の`Panic`まで動き、添字がいちばん小さい塊の`Panic`が起こし直される。
 -- `par`は左の子の`Panic`を先に起こし、左の子は分割のどちらの段でも小さい添字を持つためである。
 -- 空の範囲は何も呼ばない (docs/spec/stdlib.mdの「`std.Par`」)
-import Std.Par
+import std.Par
 
 main : Unit -> <IO, Panic> Unit
 main () =

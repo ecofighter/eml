@@ -1,6 +1,6 @@
 -- いくつものタスクがそれぞれ `compute` で待つ間も、worker はほかのタスクと仕事を動かす
 -- (docs/spec/stdlib.md の「`compute`」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

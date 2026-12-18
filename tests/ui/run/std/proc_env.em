@@ -1,7 +1,7 @@
 -- `Proc.env` は環境変数を1つ上書きし、同じ名前を2回設定したら後の値が勝つ。空の名前と `=` を含む名前は起動の誤りで
 -- ある (docs/spec/stdlib.md の「`Proc`」)。子はこのファイルを `child` の引数で流した eml で、`FOO` と `BAR` を書く
-import Env
-import Proc
+import std.Env
+import std.Proc
 
 main : Unit -> <IO, Panic> Unit
 main () =

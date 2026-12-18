@@ -2,13 +2,13 @@
 -- 動かす。計算のタスクは待ちの操作をせず、1歩ごとに呼ぶ`Async.yield_now`でだけ切り替わる。計算のタスクと同じ
 -- workerにあるとき、往復が切り替えの間隔をどれだけ待つかを見る (docs/spec/io.md の「時計と driver」)
 -- 引数: n
-import Async (Async)
-import Async
-import Atomic
-import Bytes
-import Env
-import Net
-import String
+import std.Async (Async)
+import std.Async
+import std.Atomic
+import std.Bytes
+import std.Env
+import std.Net
+import std.String
 
 serve : Bytes -> Net.TcpStream -> <IO, Panic, Async> Unit
 serve b s =

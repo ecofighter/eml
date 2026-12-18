@@ -1,5 +1,5 @@
 -- A file held as the state of an inner handler is released when an outer `never` operation aborts the body.
-import FileIn
+import std.FileIn
 
 effect Fail where
   never fail : Unit -> a

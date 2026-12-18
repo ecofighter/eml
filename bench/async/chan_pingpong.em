@@ -1,9 +1,9 @@
 -- 独立した4組の ping と pong が、容量 0 の channel 2本で 20000 回往復する。pong は受けた値を足し、ping が閉じたら
 -- 返しの channel を閉じて和を返す。worker の数を変えて、worker をまたぐ channel の費用を見る
 -- (docs/implementation/benchmarks.md の「ネットワークの計測」の `bench/async/scale.sh`)
-import Async (Async)
-import Async
-import Chan
+import std.Async (Async)
+import std.Async
+import std.Chan
 
 ping : Int -> Int -> Chan.Chan Int -> Chan.Chan Int -> <IO, Panic, Async> Unit
 ping i n req rep =

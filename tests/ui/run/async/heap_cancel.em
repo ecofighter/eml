@@ -1,9 +1,9 @@
 -- `run_heap`の中で待つタスクを取り消すと、巻き戻しが領域を持つフレームを抜け、領域とセルの値を解放する。1つ目の
 -- タスクは取り消しを捕まえずに終わり、2つ目は`run_heap`の外の`try_io`で捕まえる。どちらも検査モードで漏れが出ない
 -- (docs/spec/stdlib.mdの「取り消し」、docs/spec/object-model.mdの「領域とchunk」)
-import Async (Async)
-import Chan
-import Heap (Heap, Ref, run_heap, new, get)
+import std.Async (Async)
+import std.Chan
+import std.Heap (Heap, Ref, run_heap, new, get)
 
 fill : Int -> List (Ref h String) -> <Heap h, Panic> List (Ref h String)
 fill i acc =

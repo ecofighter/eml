@@ -1,9 +1,9 @@
 -- `uf.em`と同じだが、セルの読み書きをどれもrow多相のトップレベルの関数`rd`と`wr`に通す。`Heap h`をrowに持つ
 -- 補助を呼ぶ形の費用を測る
-import Array
-import Env
-import Heap (Heap, Ref, run_heap, new, get, set)
-import String
+import std.Array
+import std.Env
+import std.Heap (Heap, Ref, run_heap, new, get, set)
+import std.String
 
 rd : Ref h Int -> <Heap h | e> Int
 rd r = get r

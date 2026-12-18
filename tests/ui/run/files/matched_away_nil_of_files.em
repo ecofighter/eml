@@ -1,6 +1,6 @@
 -- `Option (List FileIn)` の `Some []` を検査する葉は、`FileIn` を何も束縛しないので、調べた値を drop する。`Some []` は
 -- `lin` の値なので、`lin` の受け手に渡せる (docs/spec/core-ir.md の「決定木の葉の `drop`」)。
-import FileIn
+import std.FileIn
 
 close_all : List FileIn.FileIn -> <IO> Unit
 close_all [] = println "closed"

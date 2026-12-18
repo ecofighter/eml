@@ -1,9 +1,9 @@
 -- gui: stub (筋書きのイベントはchoose.guiにある)
-import Async (Async)
-import Async
-import Gui (Gui(..), Track(..))
-import Gui
-import List
+import std.Async (Async)
+import std.Async
+import std.Gui (Gui(..), Track(..))
+import std.Gui
+import std.List
 
 data Msg =
   | Pick Int

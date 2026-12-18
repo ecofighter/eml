@@ -1,7 +1,7 @@
 -- 上書きする、参照を数えるフィールドを読む更新は、古い値を分けて読む。レコードは葉が7語で、構造体にならない。
 -- 同じフィールドを2回読む形、更新の後で元の値を使う形、分岐のある形、同じ道の入れ子の更新、元の値をそのまま渡す形、
 -- 閉包に捕まえる形、型引数を持つ形、`match`を通して読む形の出力を確かめる。分けても値は分けない更新と同じである。
-import Std.List as List
+import std.List as List
 
 data S =
   | S { name : String, items : List Int, n : Int, tag : String, p1 : Int, p2 : Int, p3 : Int }

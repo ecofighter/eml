@@ -1,5 +1,5 @@
 -- String の関数 (docs/spec/stdlib.md)。位置は UTF-8 のバイトの位置である
-import String
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =

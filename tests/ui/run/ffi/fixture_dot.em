@@ -2,7 +2,7 @@
 -- fixture ids: 5..6
 -- `UnboxedArray` の引数は、借りた配列の要素 0 へのポインタとして渡り、C の関数は読むだけである。
 
-import UnboxedArray
+import std.UnboxedArray
 
 extern "C" pure symbol "fixture_dot" dot : UnboxedArray Float -> UnboxedArray Float -> Int -> Float
 

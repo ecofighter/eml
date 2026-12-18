@@ -1,9 +1,9 @@
 -- 終端器がクライアントのバイトを1つも受けないうちに server が閉じると、TLS のバイトは届かず、handshake は途中の
 -- EOF で失敗する。受けと閉じを1つのタスクで済ませ、ClientHello より先に閉じる (docs/spec/io.md の「時計と driver」)
-import Async
-import Fs
-import Net
-import Tls
+import std.Async
+import std.Fs
+import std.Net
+import std.Tls
 
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () =

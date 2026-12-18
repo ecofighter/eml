@@ -1,12 +1,12 @@
 -- 子の標準入出力のリダイレクト (docs/spec/stdlib.md の「`Cmd`」)。`stdin_file` は `< in`、`stdout_file` は `> out`、
 -- `stdout_append` は `>> out` で、相対パスは `FileIn.open` と同じ基準である。標準出力をリダイレクトした `output` は
 -- 何も読まない。子はこのファイルを `child` の引数で流した eml で、標準入力の各行に `> ` を付けて書く
-import Env
-import FileIn
-import List
-import Proc
-import Stdin
-import String
+import std.Env
+import std.FileIn
+import std.List
+import std.Proc
+import std.Stdin
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =

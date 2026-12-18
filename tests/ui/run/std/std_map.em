@@ -1,6 +1,6 @@
 -- `std.Map` の関数 (docs/spec/stdlib.md の「`std.Map`」)
-import List
-import Map
+import std.List
+import std.Map
 
 count : Option Int -> <Panic> Int
 count old =

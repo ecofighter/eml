@@ -1,5 +1,5 @@
 -- E3004: a pattern that leaves out a linear field discards it.
-import FileIn
+import std.FileIn
 
 data Job = | Job { name : String, log : FileIn.FileIn }
 

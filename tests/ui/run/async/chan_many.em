@@ -1,8 +1,8 @@
 -- 複数の送り手と受け手が1つの channel を分け合う。品物はどれも1回だけ、どれか1つの受け手に届く。受け手ごとの数は
 -- スケジュールで決まるので、合計だけを出力する (docs/spec/stdlib.md の「`std.Chan`」)。
-import Async (Async)
-import Async
-import Chan
+import std.Async (Async)
+import std.Async
+import std.Chan
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

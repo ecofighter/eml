@@ -1,9 +1,9 @@
 -- `Array` とリストとの変換は、空の配列でも `Panic` を起こさない。`Float` の要素は生のビットのまま往復するので、
 -- `-0.0` と無限大も変わらない。
-import Array
-import Float
-import MutUnboxedArray
-import UnboxedArray
+import std.Array
+import std.Float
+import std.MutUnboxedArray
+import std.UnboxedArray
 
 no_floats : List Float
 no_floats = []

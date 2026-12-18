@@ -1,6 +1,6 @@
 -- `cancel t` は、t が開いているスコープの子も取り消す。t が子を待つ `scope` の終わりは shield の中の待ちだが、
 -- 子が取り消されるので終わる。ビットを立てた後に開くスコープも、開くときに取り消す (docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

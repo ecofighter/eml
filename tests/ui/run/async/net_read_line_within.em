@@ -1,8 +1,8 @@
 -- `Net.read_line_within` の期限は1行の全体に付く。期限までに改行が来なければ `None` を返し、読んだ途中の行は
 -- ストリームの buffer に残って、次の読みが続きと合わせて1行にする (docs/spec/stdlib.md の「`std.Net`」)。
-import Async (Async)
-import Async
-import Net
+import std.Async (Async)
+import std.Async
+import std.Net
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

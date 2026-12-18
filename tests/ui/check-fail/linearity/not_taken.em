@@ -1,5 +1,5 @@
 -- ブロックが `()` で終わり、どこでも `a` を取り出さないので E3003
-import MutArray
+import std.MutArray
 
 main : Unit -> <IO, Panic> Unit
 main () =

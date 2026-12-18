@@ -1,5 +1,5 @@
 -- E2001: `par`の子は`IO`を起こせない。
-import Std.Par
+import std.Par
 
 noisy : Unit -> <IO> Int
 noisy () =

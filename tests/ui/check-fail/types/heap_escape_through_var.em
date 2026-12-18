@@ -1,5 +1,5 @@
 -- E2024: セルを外の`var`に入れると、`run_heap`の後で変数から読める
-import Heap (run_heap, new)
+import std.Heap (run_heap, new)
 
 main : Unit -> <IO, Panic> Unit
 main () =

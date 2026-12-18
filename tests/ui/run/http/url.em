@@ -1,11 +1,11 @@
 -- URL の読み方と、接続の前に投げる要求の誤り。scheme と host は大文字小文字を区別せず小文字にし、空の path は `/`
 -- にし、fragment は送らない。既定のポートでなければ `Host` にポートを書く (docs/spec/stdlib.md の「`std.Http`」)
-import Async (Async)
-import Async
-import Bytes
-import List
-import Net
-import Http
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.List
+import std.Net
+import std.Http
 
 -- 要求の行と `Host` の行を印字し、空の本文で応える
 serve : Net.TcpListener -> <IO, Panic, Async> Net.TcpListener

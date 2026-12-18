@@ -3,7 +3,7 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/par/root_in_child.repl
 ---
-> import Std.Par (par)
+> import std.Par (par)
 > upto : Int -> List Int -> <Panic> List Int
 . upto n acc = if n == 0 then acc else upto (n - 1) (n :: acc)
 .

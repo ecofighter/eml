@@ -1,6 +1,6 @@
 -- 取り消しは続く。最初の `Cancelled` を `try_io` で捕まえても、次の取り消しの地点がまた投げる
 -- (docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

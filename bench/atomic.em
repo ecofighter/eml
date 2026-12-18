@@ -1,6 +1,6 @@
 -- 1つの`Counter`に`Atomic.add`で足すことを10万回繰り返す末尾再帰のループ。ネイティブのコードでは、速いモードの
 -- `add`はCPUのアトミック命令1つになる (docs/implementation/benchmarks.mdの「基準のプログラム」)。
-import Std.Atomic
+import std.Atomic
 
 count : Int -> Atomic.Counter -> <IO, Panic> Int
 count i c =

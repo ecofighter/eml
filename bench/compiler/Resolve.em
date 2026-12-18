@@ -1,9 +1,9 @@
 -- 名前の解決。規則とメッセージはdocs/implementation/benchmarks.mdの「小さなコンパイラ」にある。大域の表を先に作り、
 -- 次に項目を1つずつ解決する。誤りがあっても止まらずに集め、最後に位置の順に並べる。2つの段で見つけた誤りをソースの順に返すためである
-import Heap (Heap, Ref, run_heap, new, get, set)
-import Map
-import List
-import Array
+import std.Heap (Heap, Ref, run_heap, new, get, set)
+import std.Map
+import std.List
+import std.Array
 import Syntax (Diag(..), Pos(..), Type(..), Pat(..), Expr(..), Arm(..), Stmt(..), Ctor(..), Item(..), fixity)
 import Core (Ty(..), RPat(..), RExpr(..), RDecl(..), arrow, con0)
 import Buf (Buf, buf, push, size, freeze)

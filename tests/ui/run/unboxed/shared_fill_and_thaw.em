@@ -1,7 +1,7 @@
 -- 共有された配列の `thaw` は写すので、その後の `fill` で元の配列は変わらない。一意な配列の `thaw` は写さず、`fill` は
 -- その場で書く。
-import MutUnboxedArray
-import UnboxedArray
+import std.MutUnboxedArray
+import std.UnboxedArray
 
 main : Unit -> <IO, Panic> Unit
 main () =

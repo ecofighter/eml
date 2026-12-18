@@ -1,6 +1,6 @@
 -- 各段が `FileIn` を持ったまま、いちばん深い所で無いファイルを開き、IO の失敗が `try_io` へ中断する。どの段の
 -- `FileIn` も巻き戻しで1回ずつ閉じる。
-import FileIn
+import std.FileIn
 
 missing : Unit -> <IO> Int
 missing () =

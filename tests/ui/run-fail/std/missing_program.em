@@ -1,4 +1,4 @@
-import Proc
+import std.Proc
 
 main : Unit -> <IO, Panic> Unit
 main () =

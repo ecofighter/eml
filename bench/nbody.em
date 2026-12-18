@@ -2,12 +2,12 @@
 -- ベクトルは `Vec3` の値で書く。計算の途中の `Vec3` は構造体なので確保しない。配列に書く `Vec3` は箱に入る
 -- (docs/implementation/benchmarks.md の「配列に書く構造体の箱」)。質量は要素が生の語の `UnboxedArray Float` で持ち、読むたびに
 -- 箱を開けない。bench/numeric/nbody.py は、同じ順で浮動小数の演算を行う Python の実装である
-import Array
-import Env
-import Float
-import MutArray
-import String
-import UnboxedArray
+import std.Array
+import std.Env
+import std.Float
+import std.MutArray
+import std.String
+import std.UnboxedArray
 
 data Vec3 =
   | Vec3 Float Float Float

@@ -1,8 +1,8 @@
 -- `Net.write` は buffer をすべて書いてストリームを返す。相手が閉じた後の書きは、種類 `ConnectionReset` の IO の
 -- 失敗になる (docs/spec/stdlib.md の「`std.Net`」)。
-import Async (Async)
-import Async
-import Net
+import std.Async (Async)
+import std.Async
+import std.Net
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

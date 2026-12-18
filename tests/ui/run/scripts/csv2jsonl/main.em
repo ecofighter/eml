@@ -1,14 +1,14 @@
 -- csv2jsonl: ヘッダ付きの CSV の選んだ列を JSON Lines に変換する。
 -- `csv2jsonl --columns NAME,NAME... INPUT OUTPUT`。引用符の欄は `,`、改行、`""` を含められる。誤りは終了コードと文言の
 -- 組を `fail` に渡して中断し、全体を組み立ててから書くので、誤りがあれば何も書かない
-import Yield (Yield(..))
-import Fail (Fail(..))
-import Env
-import FileIn
-import Fs
-import Byte
-import List
-import String
+import std.Yield (Yield(..))
+import std.Fail (Fail(..))
+import std.Env
+import std.FileIn
+import std.Fs
+import std.Byte
+import std.List
+import std.String
 
 -- 1つの行の欄と、その行が始まる入力の行の番号
 data Row =

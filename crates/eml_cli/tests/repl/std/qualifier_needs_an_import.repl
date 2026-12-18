@@ -6,5 +6,5 @@
 > n : Int
 . n = List.length [1, 2]
 .
-> import List
+> import std.List
 > List.length [1, 2]

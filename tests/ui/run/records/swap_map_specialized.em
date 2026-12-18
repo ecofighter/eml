@@ -2,8 +2,8 @@
 -- 葉の単位の覗き穴が`Float`の要素を箱のフィールドのまま渡し、手放す組の箱をreuseで使い回すので、確保とreuseの
 -- 数は組が構造体になる前と同じである。数は`crates/eml_cli/tests/bench.rs`の`trade_offs`が固定する
 -- (docs/spec/lir.mdの「開く」)。
-import Float
-import List
+import std.Float
+import std.List
 
 main : Unit -> <IO, Panic> Unit
 main () =

@@ -1,6 +1,6 @@
 -- `run_on_main`はメインのworkerで動かした関数の値を返す。値は待つ側のタスクに戻る
 -- (docs/spec/stdlib.mdの「`std.Async`」の「メインのworker」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

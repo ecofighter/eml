@@ -1,5 +1,5 @@
 -- 末尾でない `put` を `std.State` の handler の下で回すループ。`bump` の呼び出しは末尾でない
-import Std.State (State(..))
+import std.State (State(..))
 
 bump : Int -> <State Int, Panic> Unit
 bump i = put (get () + i)

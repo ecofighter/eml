@@ -1,7 +1,7 @@
 -- 文字列を読むだけの関数を、操作を2回再開するhandlerの下で呼ぶ。文字列は継続の中で生き残り、
 -- 読むだけの関数は再開のたびにその文字列をもう一度読む。関数の値はデータに通し、handlerの特殊化で
 -- handleが消えないようにする。
-import String
+import std.String
 
 effect Choice where
   multi choose : Unit -> Bool

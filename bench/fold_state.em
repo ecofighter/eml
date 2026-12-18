@@ -1,6 +1,6 @@
 -- State.run の中で Yield.fold に純粋なラムダを渡す。fold の節がその場で動き、yield しないことを固定する
-import Yield (Yield(..))
-import Std.State (State(..))
+import std.Yield (Yield(..))
+import std.State (State(..))
 
 count_to : Int -> Unit -> <Yield Int, Panic> Unit
 count_to n () =

@@ -1,6 +1,6 @@
 -- 字句。部分集合の字句はdocs/implementation/benchmarks.mdの「小さなコンパイラ」にある。回復はせず、最初の誤りで止まる
-import Heap (Heap, run_heap)
-import String
+import std.Heap (Heap, run_heap)
+import std.String
 import Syntax (Kind(..), Tok(..), Diag(..))
 import Buf (Buf, buf, push, freeze)
 

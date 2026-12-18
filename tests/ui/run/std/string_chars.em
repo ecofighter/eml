@@ -1,7 +1,7 @@
 -- String の文字の読みと走査 (docs/spec/stdlib.md の「`String`」)。位置は UTF-8 のバイトの位置である
-import Iter
-import List
-import String
+import std.Iter
+import std.List
+import std.String
 
 grow : Int -> String -> <Panic> String
 grow n acc = if n == 0 then acc else grow (n - 1) (String.push 'é' acc)

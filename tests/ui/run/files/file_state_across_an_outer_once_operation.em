@@ -1,6 +1,6 @@
 -- 内側の handler の状態が `FileIn` で、本体が外側の once の操作を起こす。`prompt$` はほかの宛先の yield (状態 3) として状態を
 -- 取り出し、`rewind$` のクロージャに入れる。再開すれば `return` の節が閉じ、`drop k` ならクロージャの解放で閉じる。
-import FileIn
+import std.FileIn
 
 effect Tick where
   tick : Unit -> Unit

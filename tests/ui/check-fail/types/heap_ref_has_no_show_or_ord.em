@@ -1,5 +1,5 @@
 -- E2006: `Ref`は`Eq`だけを持ち、`Show`も`Ord`も持たない
-import Heap
+import std.Heap
 
 shown : Heap.Ref h Int -> String
 shown r = show r

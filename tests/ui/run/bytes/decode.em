@@ -1,6 +1,6 @@
 -- `String.from_utf8` は妥当な UTF-8 だけを `String` にし、そうでなければ `None` を返す。
-import Bytes
-import String
+import std.Bytes
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =

@@ -1,5 +1,5 @@
 -- 5000のセルを作り、早いほうのセルをどれも読み戻す。セルは領域が終わるまで残り、chunkの境をいくつもまたぐ
-import Heap (Heap, Ref, run_heap, new, get)
+import std.Heap (Heap, Ref, run_heap, new, get)
 
 build : Int -> List (Ref h Int) -> <Heap h, Panic> List (Ref h Int)
 build i acc = if i == 0 then acc else build (i - 1) (new i :: acc)

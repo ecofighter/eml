@@ -1,5 +1,5 @@
 -- E3006: `run_heap`の状態の領域は`Lin`なので、中で起こして外で扱う`multi`の操作は、領域を2度使う
-import Heap (run_heap, new, get)
+import std.Heap (run_heap, new, get)
 
 effect Choose where
   multi choose : Unit -> Bool

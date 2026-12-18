@@ -1,6 +1,6 @@
 -- 両方の子が`Panic`を起こしたときは、右の子が先に終わっても、左の子の`Panic`を起こし直す
 -- (docs/spec/stdlib.mdの「`std.Par`」)。
-import Std.Par
+import std.Par
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

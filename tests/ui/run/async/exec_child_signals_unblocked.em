@@ -4,10 +4,10 @@
 -- 2つは同じ集合で外すので、SIGTERMで確かめる。子のシェルは自分にSIGTERMを送り、既定の動作で終わる。塞いだまま
 -- 始まった子は生き残り、`survived`を書く。
 -- 2つ以上のworkerでは、`Async.start`のタスクはworker 1で、`Async.start_on_main`のタスクはメインのworkerで動く
-import Async (Async)
-import Async
-import Exec
-import Proc
+import std.Async (Async)
+import std.Async
+import std.Exec
+import std.Proc
 
 report : String -> Unit -> <IO, Async> Unit
 report name () =

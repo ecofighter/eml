@@ -1,12 +1,12 @@
 -- 読めない応答と読めない `Location` の IO の失敗。接続ごとに1つの壊れた応答を書き、クライアントは失敗の種類と文言を印字する
 -- (docs/spec/stdlib.md の「`std.Http`」)
-import Async (Async)
-import Async
-import Bytes
-import List
-import Net
-import String
-import Http
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.List
+import std.Net
+import std.String
+import std.Http
 
 skip_request : Net.TcpStream -> <IO, Panic, Async> Net.TcpStream
 skip_request s =

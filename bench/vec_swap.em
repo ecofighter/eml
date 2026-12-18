@@ -2,10 +2,10 @@
 -- `vec_mut.em`と同じくループの添字で渡し、2つの行の違いは配列の置き場所だけにする。pushは`swap`で配列を穴と入れ替えて
 -- 取り出し、満ちていれば2倍の配列に写してから書き戻す。最後に長さと、添字0、N/2、N - 1の要素を書く。読み出しはO(1)で、
 -- 配列を通して読まない
-import Array
-import Env
-import Heap (Heap, Ref, run_heap, new, get, set, swap)
-import String
+import std.Array
+import std.Env
+import std.Heap (Heap, Ref, run_heap, new, get, set, swap)
+import std.String
 
 grow : Array Int -> Int -> <Panic> Array Int
 grow a cap =

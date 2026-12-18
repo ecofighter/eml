@@ -1,6 +1,6 @@
 -- つないだ長さを確保できなければ、`UnboxedArray.make`と同じくメモリの上限の誤りで実行が終わる。`try_panic`は捕まえない (docs/spec/stdlib.mdの「`std.UnboxedArray`」)。
-import Array
-import UnboxedArray
+import std.Array
+import std.UnboxedArray
 
 main : Unit -> <IO, Panic> Unit
 main () =

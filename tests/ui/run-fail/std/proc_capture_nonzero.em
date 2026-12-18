@@ -1,7 +1,7 @@
 -- `try_io` で捕まえない `Proc.capture` の 0 でない終了は、実行時エラーになる (docs/spec/stdlib.md の「実行時エラー」)。
 -- 子はこのファイルを `child` の引数で流した eml である
-import Env
-import Proc
+import std.Env
+import std.Proc
 
 main : Unit -> <IO, Panic> Unit
 main () =

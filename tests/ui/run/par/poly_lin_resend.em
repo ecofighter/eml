@@ -3,9 +3,9 @@
 -- `outer`と`inner`の中の子の閉包も、引数の関数のKindが決まらないので`poly`の印で作る。外のforkは閉包に
 -- 共有の印を付け、中の`MutArray`を子へ移す。内のforkでは、閉包はrc == -1で届き、検査モードは中の`MutArray`
 -- を2つ目の受け手の持ち物にする (docs/spec/object-model.mdの「`share`」)。子が書いて返した`MutArray`を親がまた書く。
-import Std.Par
-import Std.MutArray
-import Std.Array
+import std.Par
+import std.MutArray
+import std.Array
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

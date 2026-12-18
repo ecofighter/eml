@@ -1,7 +1,7 @@
 -- `println` and `Stdout` handles write into one buffer, so the output keeps the program order
-import Bytes
-import Stderr
-import Stdout
+import std.Bytes
+import std.Stderr
+import std.Stdout
 
 main : Unit -> <IO, Panic> Unit
 main () =

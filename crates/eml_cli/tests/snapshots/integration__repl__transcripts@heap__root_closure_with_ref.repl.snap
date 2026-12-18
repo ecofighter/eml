@@ -3,7 +3,7 @@ source: crates/eml_cli/tests/repl.rs
 expression: checked.render()
 input_file: crates/eml_cli/tests/repl/heap/root_closure_with_ref.repl
 ---
-> import Heap (run_heap)
+> import std.Heap (run_heap)
 > let f = run_heap (fn () ->
 .   let r = Heap.new "cell"
 .   fn () -> if r == r then 7 else 0)

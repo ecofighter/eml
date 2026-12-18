@@ -1,6 +1,6 @@
 -- A list literal with a `multi` operation among its calls: the continuation resumed twice copies the elements
 -- built so far, and each resumption finishes its own list.
-import List
+import std.List
 
 effect Pick where
   multi pick : Unit -> Int

@@ -1,5 +1,5 @@
 -- A `data` value with a file field is linear and is taken apart to reach the file.
-import FileIn
+import std.FileIn
 
 data Handle =
   | Handle String FileIn.FileIn

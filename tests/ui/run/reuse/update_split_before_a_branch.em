@@ -1,6 +1,6 @@
 -- 分ける位置より後のフィールドの式が分岐する。tokenは合流へ流れないので、古い箱は空き、`con`は新しく確保する。
 -- 分けることの引き換えとして受け入れる形である。
-import Std.String as String
+import std.String as String
 data Stats =
   | Stats { name : String, tag : String, count : Int, p1 : Int, p2 : Int, p3 : Int, p4 : Int }
 

@@ -1,9 +1,9 @@
 -- `FileIn.read_line` は行の終わり (`\n` か `\r\n`) を除いた1行を返し、終わりなら `None` を返す (docs/spec/stdlib.md)。
 -- 入力はテストの Host がメモリに持つファイルで、`Fs.write_text` で書いてから読む
-import FileIn
-import Fs
-import List
-import String
+import std.FileIn
+import std.Fs
+import std.List
+import std.String
 
 print_lines : FileIn.FileIn -> <IO, Panic> Unit
 print_lines file =

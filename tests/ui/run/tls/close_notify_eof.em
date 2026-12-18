@@ -1,12 +1,12 @@
 -- server が閉じると終端器は close_notify を送り、クライアントの `read_chunk` は届いた平文の後で空の読みを返す。
 -- EOF の後の読みも空で、`close` は正常に終わる (docs/spec/stdlib.md の「`std.Tls`」)
-import Async (Async)
-import Async
-import Bytes
-import Fs
-import Net
-import String
-import Tls
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Fs
+import std.Net
+import std.String
+import std.Tls
 
 main : Unit -> <IO, Panic, Async> Unit
 main () =

@@ -1,5 +1,5 @@
 -- std の `List.map` に渡した関数で誤りが起きる。`List.map` の row 変数が `Panic` を運び、`try_panic` が捕まえる。
-import List
+import std.List
 
 main : Unit -> <IO> Unit
 main () =

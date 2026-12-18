@@ -1,7 +1,7 @@
 -- `await`の周りで失敗を捕まえても、スコープの失敗は残り、スコープが起こし直す。IOの失敗の種類は`await`を通っても
 -- 残る。失敗した子が本体も取り消すので、`shield` の中で待ち、待ち始めが子の失敗の前か後かによらず子の失敗を受け取る
 -- (docs/spec/stdlib.md の「取り消し」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

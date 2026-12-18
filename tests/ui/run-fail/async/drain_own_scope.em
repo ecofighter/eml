@@ -1,6 +1,6 @@
 -- `s` に属するタスクが `shield` の中で `drain_within` を呼ぶと、自分の終わりを待つことになり、どのタスクも進めない。
 -- 実行時エラー `deadlock` で止まる (docs/spec/stdlib.md の「時間」、docs/spec/io.md の「時計と driver」)。
-import Async (Async)
+import std.Async (Async)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

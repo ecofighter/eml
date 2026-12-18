@@ -1,7 +1,7 @@
 -- 誰も接続しないリスナーの `accept` は待ち続け、どのタスクも進めなくなると実行時エラー `deadlock` で止まる
 -- (docs/spec/io.md の「時計と driver」)。
-import Async
-import Net
+import std.Async
+import std.Net
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

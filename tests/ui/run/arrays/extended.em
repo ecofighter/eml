@@ -1,8 +1,8 @@
 -- 配列の専用の命令 (`get` / `length` / `set` / `read` / `write`) を、ループ、共有された要素、入れ子の配列、
 -- 失敗の後の巻き戻しで使う。
-import Array
-import List
-import MutArray
+import std.Array
+import std.List
+import std.MutArray
 
 sum_to : Array Int -> Int -> Int -> <Panic> Int
 sum_to a i acc =

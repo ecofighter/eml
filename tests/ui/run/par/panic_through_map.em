@@ -1,7 +1,7 @@
 -- `Par.map`のコールバックの算術の`Panic`は、背骨の`par`を1段ずつ起こし直されて、`Par.map`を呼んだ側の`try_panic`に
 -- 届く (docs/spec/stdlib.mdの「`std.Par`」)。
-import Std.Array
-import Std.Par
+import std.Array
+import std.Par
 
 main : Unit -> <IO, Panic> Unit
 main () =

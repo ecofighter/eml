@@ -1,4 +1,4 @@
 # 入力は`Heap`を起こせない (E2015)。`Heap`はhandleできないので、helpは`run_heap`を勧める
-> import Heap (run_heap)
+> import std.Heap (run_heap)
 > Heap.new 1
 > run_heap (fn () -> Heap.get (Heap.new 2))

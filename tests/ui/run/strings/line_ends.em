@@ -1,6 +1,6 @@
 -- 行の終わりを除く関数と`to_int`の結果。どれも`Panic`を起こさない。
-import List
-import String
+import std.List
+import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =

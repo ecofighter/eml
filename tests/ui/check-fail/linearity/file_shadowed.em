@@ -1,5 +1,5 @@
 -- E3003: shadowing a file that was not consumed leaves it unconsumed.
-import FileIn
+import std.FileIn
 
 main : Unit -> <IO> Unit
 main () =

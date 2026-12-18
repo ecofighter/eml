@@ -2,8 +2,8 @@
 -- signal: interrupt at 10
 -- 起こされたタスクは次の `wait` で次のシグナルを待てる。2つの予定はそれぞれ1回の待ちを起こす
 -- (docs/spec/stdlib.md の「`std.Signal`」)。
-import Async
-import Signal
+import std.Async
+import std.Signal
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

@@ -1,8 +1,8 @@
 -- `Net` の失敗の種類。拒まれた接続は `ConnectionRefused`、解決できない名前は `NotFound`、使用中のポートは
 -- `AddrInUse` である。`listen` の名前と範囲の外のポートは、操作を出す前に種類 `Other` で断る
 -- (docs/spec/stdlib.md の「`std.Net`」)。
-import Async
-import Net
+import std.Async
+import std.Net
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

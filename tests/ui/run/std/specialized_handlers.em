@@ -1,5 +1,5 @@
 -- 同じ `Yield.for_each` を、生産者と消費者の違う2組で呼ぶ。特殊化した2つの複製は、それぞれ自分の節の関数を持つ
-import Yield (Yield(..))
+import std.Yield (Yield(..))
 
 nums : Int -> Unit -> <Yield Int, Panic> Unit
 nums n () =

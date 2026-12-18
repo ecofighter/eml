@@ -2,8 +2,8 @@
 -- forkあたりの仕事は数命令で、この行はforkとjoinそのものの費用になる
 -- (docs/implementation/benchmarks.mdの「基準のプログラム」)。引数がなければ大きさ20 (回数のテストと`bench/run.sh`の
 -- 大きさ)、引数があれば何であれ大きさ30で動く。
-import Std.Par
-import Env
+import std.Par
+import std.Env
 
 fib : Int -> <Panic> Int
 fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)

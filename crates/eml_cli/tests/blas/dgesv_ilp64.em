@@ -2,9 +2,9 @@
 -- Fortran の引数はすべてポインタで渡すので、スカラーは長さ 1 の配列にする。ILP64 の整数は 64 bit の `Int` である。
 link on macos framework "Accelerate"
 
-import Float
-import MutUnboxedArray
-import UnboxedArray
+import std.Float
+import std.MutUnboxedArray
+import std.UnboxedArray
 
 extern "C" symbol "dgesv$NEWLAPACK$ILP64" dgesv : UnboxedArray Int -> UnboxedArray Int -> MutUnboxedArray Float -> UnboxedArray Int -> MutUnboxedArray Int -> MutUnboxedArray Float -> UnboxedArray Int -> MutUnboxedArray Int -> <IO> (Unit, MutUnboxedArray Float, MutUnboxedArray Int, MutUnboxedArray Float, MutUnboxedArray Int)
 

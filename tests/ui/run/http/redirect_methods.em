@@ -1,12 +1,12 @@
 -- 307 と 308 は同じメソッドと本文で送り直す。301 と 302 は `GET` にするが、`HEAD` は `HEAD` のままにする。
 -- 回数は `max_redirects` まで追え、`max_redirects` が 0 ならリダイレクトの応答をそのまま返す
 -- (docs/spec/stdlib.md の「`std.Http`」)
-import Async (Async)
-import Async
-import Bytes
-import Net
-import String
-import Http
+import std.Async (Async)
+import std.Async
+import std.Bytes
+import std.Net
+import std.String
+import std.Http
 
 serve : String -> Net.TcpListener -> <IO, Panic, Async> Net.TcpListener
 serve response l =
