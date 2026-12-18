@@ -100,7 +100,7 @@ struct Fix {
 | E1030 | `RESERVED_MODULE` | 修飾子が`Prelude`になるimport、どのパッケージでもパスが`Prelude`か`Main`のimport (`import core.Prelude`、`import std.Prelude`)、エントリのファイル (REPLでは`:load`のファイル) を指すimport |
 | E1031 | `UNKNOWN_QUALIFIER` | 修飾子がどのimportにもない。2つ以上のセグメントの修飾子 (`Report.Csv.parse`) を含む。別名でimportしたモジュールのパスには使える修飾子を、importしていない標準ライブラリのモジュールのパスには足すimportを示す ([モジュールと名前解決](modules.md)の「名前の解決」) |
 | E1032 | `PRIVATE_IN_PUBLIC` | `pub` の item の型に、同じモジュールの `pub` でない型かエフェクトが現れた ([モジュールと名前解決](modules.md) の「公開の範囲」) |
-| E1033 | `EXTERN_OUTSIDE_STD` | ユーザーのモジュールに `extern` を書いた。instance の中の `extern` の行を含む。標準ライブラリ (`std/`) のモジュールだけが書ける ([宣言](declarations.md) の「`extern`」) |
+| E1033 | `EXTERN_OUTSIDE_STD` | ユーザーのモジュールに`extern`を書いた。instanceの中の`extern`の行を含む。標準ライブラリのモジュールだけが書ける ([宣言](declarations.md) の「`extern`」) |
 | E1034 | `ORPHAN_INSTANCE` | クラスも頭の型も定義していないモジュールの instance ([モジュールと名前解決](modules.md) の「instance の一貫性」) |
 | E1035 | `DUPLICATE_INSTANCE` | 同じ (クラス, 型) の2つ目の instance。`deriving` との重なりと、同じ `deriving` に2回書いたクラスを含む |
 | E1036 | `MISSING_METHOD` | 既定のないメソッドを、instance が定義していない |

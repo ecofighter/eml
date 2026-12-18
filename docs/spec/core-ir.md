@@ -256,7 +256,7 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
   | `std.Gui.close_window_raw` | `Unr`、`Lin` | `Lin` (同じ`Ui`) |
   | ほかのすべての行 | すべて `Unr` | `Unr` |
 
-  `with_args` の行 (`std.FileIn`、`std.Stdin`、`std.Proc` のそれぞれ5つの読み、`std.MutArray.length`、`read`、`std.MutUnboxedArray.length` と2つの `read`、`std.Async.task_cell`、`op_ready`、`job_cell`、`std.Net.op_listener`、`op_stream`、`op_outcome`、`op_done`、`local_port`、`peer_addr`、`std.Tls.pull_tls`、`read_plain`、`status`、`error_message`、`line_ready`、`take_line`) の結果の列は、組の最初の要素の Kind である (下の「組を返す extern」)。`std/` のシグネチャとの結び付けは、Repr と同じテスト (`crates/eml_core_ir/tests/externs.rs`) で、`TypeStore::linearity_or_poly` を使って確かめる。型変数に依存する宣言の型 (`Array a`、`a`) は `Poly` と読めるが、固定される位置の行は `unr` で、固定しない位置の行は `poly` なので、`Poly` はどちらの行とも合うものとして比べる。`MutArray a` は型変数によらず `Lin` と読める。戻らない extern の結果は、テストも行と比べない ([LIR](lir.md) の「戻らない extern」)
+  `with_args`の行 (`std.FileIn`、`std.Stdin`、`std.Proc`のそれぞれ5つの読み、`std.MutArray.length`、`read`、`std.MutUnboxedArray.length`と2つの`read`、`std.Async.task_cell`、`op_ready`、`job_cell`、`std.Net.op_listener`、`op_stream`、`op_outcome`、`op_done`、`local_port`、`peer_addr`、`std.Tls.pull_tls`、`read_plain`、`status`、`error_message`、`line_ready`、`take_line`) の結果の列は、組の最初の要素のKindである (下の「組を返す extern」)。標準ライブラリのシグネチャとの結び付けは、Reprと同じテスト (`crates/eml_core_ir/tests/externs.rs`) で、`TypeStore::linearity_or_poly`を使って確かめる。型変数に依存する宣言の型 (`Array a`、`a`) は`Poly`と読めるが、固定される位置の行は`unr`で、固定しない位置の行は`poly`なので、`Poly`はどちらの行とも合うものとして比べる。`MutArray a`は型変数によらず`Lin`と読める。戻らないexternの結果は、テストも行と比べない ([LIR](lir.md) の「戻らない extern」)
 - 基本操作の表の印の列は [LIR](lir.md) の「基本操作」にある。EP が自分の変数に付ける印と同じなので、`prim` の V2 が EP 自身を確かめる
 - 操作の表 (`OperationInfo`) は、Repr の `params` と `ret` と並べて、引数と戻り値の印の列 (`param_marks`、`ret_mark`) を持つ。操作の宣言の型を、相対的な型も読める読み方で読み、`Rigid` と `Var` に依存する値を `poly` にする。呼ぶ側から節へ渡る位置の矢印は宣言で `Unr` に固定されている ([エフェクトと handler](effects.md) の「handler の意味」) ので `unr` になる。V2 は `clause` の呼び出しと、`clause` の印の付いた関数の引数と戻り値を、この列と比べる。テキストの形では、効果の宣言が列を書く ([テスト戦略](../implementation/testing.md) の「LIR のテキストの形」)
 
@@ -457,7 +457,7 @@ row は「yield しうるか」だけで単相化する。handler を使わな�
 
 - translate は、関数の型の「引数の数番目の矢印」の row が yield しうるとき (`RowYield` をその instance のビットで解いて立つとき) に立てる。本体はその矢印の row で動くためである ([型と Kind](types.md) の「推論」)。`f : Int -> <State> (Int -> Int)` の `f x = …` では1番目の矢印である。引数のない値は純粋なので立てない
 - トップレベルの関数は宣言の型から、ラムダとローカル関数は外側の instance の代入をかけた自分の型から決める。row が閉じたローカル関数は、最後の矢印のラベルだけで決まる。末尾が開いたままのものは、ラムダと同じく外側の instance の row のビットで分類する
-- エントリの関数`entry$<名前>`の印と、その中の`apply f(())`の印は、エントリの関数の宣言の型の最初の矢印から決める。等式に引数のないエントリ (`main = fn () -> ..`) では、エントリの関数のinstanceの印 (引数の数が0なので立たない) が使えないためである。型検査が記録したその矢印の分類 (`BodyTypes::first_arrow_yield`、[型とKind](types.md)の「row の具体化の記録」) を、エントリのinstanceのビットで解く。始めの関数と、根の`Task`を受けるエントリの関数は印を立てない。`root_start`と`root_result`のrowにyieldしうるラベルがないためである
+- エントリの関数`entry$<名前>`の印と、その中の`apply f(())`の印は、エントリの関数の宣言の型の最初の矢印から決める。等式に引数のないエントリ (`main = fn () -> ..`) では、エントリの関数のinstanceの印 (引数の数が0なので立たない) が使えないためである。型検査が記録したその矢印の分類 (`BodyTypes::first_arrow_yield`、[型と Kind](types.md)の「row の具体化の記録」) を、エントリのinstanceのビットで解く。始めの関数と、根の`Task`を受けるエントリの関数は印を立てない。`root_start`と`root_result`のrowにyieldしうるラベルがないためである
 - handle の本体はいつも立てる。本体の row は扱うエフェクトのラベルを含むので、多くの場合は yield しうる。扱うエフェクトのすべての操作が `never` のとき (`Fail.to_result` の handle など) は、そのラベルは yield しうるラベルでなく ([型と Kind](types.md) の「row の具体化の記録」)、本体の row が yield しないこともあるが、それでも立てる。印が保守的なだけで、本体に置いた yield の確かめは yield を見つけないので、意味は変わらない (この節の最後の項)。費用は、そうした本体の末尾でない呼び出しに残る確かめと、本体の中で設けた handler の節が印を写して `yields` になることだけである。印は本体の row の分類では決めない
 - 操作の節と `return` の節は、handle を含む関数の印と同じにする。節は handle の外側の row で動き、その row は handle を含む関数が動いている row である
 - `$guardN`は、ガードの節点を本体に持つ関数 (instance、ラムダ、ローカル関数、handleの本体、節、`var`の範囲) の印と同じにする。ガードはその関数のrowで動くためである
@@ -573,7 +573,7 @@ V2 は、`lin` の値を `unr` の受け手に渡すことだけを拒む。`unr
 
 2つの型の比べ方は `TypeStore::lin_compatible` である。2つの型を構造をそろえてたどり、対応する線形性 (矢印の `lin`、`Flexible` と `OpVar` の Kind) の一方が `Unr`、他方が `Lin` なら食い違いとする。`Poly` はどちらとも食い違わない。片方が `Flexible(k)` か `OpVar(_, k)` で他方が別の形の型 `T` なら、`k` と `linearity(T)` を比べる。`Rigid` はどの型とも合う。形が一致しない所 (誤りの跡) は比べない。
 
-- 参照の検査: instance を集めた後に、各関数の instance の中の参照 (関数を指す式) ごとに、代入した参照の型と、呼ばれる instance の型を比べる。比べ方は、参照の一番外側の矢印を飛ばす `lin_compatible_inner` である。その矢印は参照ごとの変数で、宣言の矢印と比べる相手ではないためである ([型と Kind](types.md) の「値を読む式の矢印の線形性」)。飽和した呼び出しだけでなく、部分適用と値としての関数の参照も入る。導出とタプルの生成器の instance と extern の関数は、比べる型を持たないので比べない。extern は行の印の列で確かめる (`FunctionRow::param_marks` と `ret_mark`。`std/` のシグネチャとの結び付けは `crates/eml_core_ir/tests/externs.rs`)
+- 参照の検査: instanceを集めた後に、各関数のinstanceの中の参照 (関数を指す式) ごとに、代入した参照の型と、呼ばれるinstanceの型を比べる。比べ方は、参照の一番外側の矢印を飛ばす`lin_compatible_inner`である。その矢印は参照ごとの変数で、宣言の矢印と比べる相手ではないためである ([型と Kind](types.md) の「値を読む式の矢印の線形性」)。飽和した呼び出しだけでなく、部分適用と値としての関数の参照も入る。導出とタプルの生成器のinstanceとexternの関数は、比べる型を持たないので比べない。externは行の印の列で確かめる (`FunctionRow::param_marks`と`ret_mark`。標準ライブラリのシグネチャとの結び付けは`crates/eml_core_ir/tests/externs.rs`)
 - 操作の検査: 各 `perform` の参照の型を、その参照の具体化の `kind_values` で評価した操作の宣言の型と、`lin_compatible_inner` で比べる。参照の一番外側の矢印は、参照の検査と同じく参照ごとの変数なので比べない。handler の節の引数のパターンの型と `k` の型は、操作の宣言の型と、`Rigid` をどの型とも合う型、`Var` を `Poly` として比べる。節の具体化は記録されていないので、`kind_values` は求めない。この比べ方で確かめられるのは、引数の型の矢印と、結果の型の中で呼ぶ側から節へ渡る位置の矢印が、節の側でも宣言の `Unr` と食い違わないことである
 - 捕獲の検査: 両側が同じに誤った印 (`Lin` の値を持つ `unr` のクロージャ) は、比べ方では見つけられない。そこでクロージャを作る所で、矢印が `Unr` なら、捕まえた値の型の `linearity` がすべて `Unr` であることを確かめる
 
@@ -603,7 +603,7 @@ V2 は、`lin` の値を `unr` の受け手に渡すことだけを拒む。`unr
 
 REPLの入力から作る関数`input$N` (Nは入力の番号) は、`()`を1つ受ける関数である。`entry$input$N`は、`main`と同じくそれを`()`で呼ぶか、入力のrowに`Async`があれば始めの関数`root$input$N`が返した根の`Task`から`root_result`で結果を取る ([LIR](lir.md)の「エンジンの約束」)。入力の関数は普通の関数のまま入力の値を返し、入力の種類ごとの扱いは`entry$input$N`に置く。
 
-- 入力の関数の宣言の型のrowに`Async`があれば ([型とKind](types.md)の「REPL の入力」)、包みを`main`の包み (上の「変換の規則」) と同じく2つに分ける。始めの関数`root$input$N`は、`input$N`を`std.Async.bottom@[T]`の閉包に包んで`root_start`に渡し、根の`Task`を返す。`entry$input$N`はその`Task`を1つの引数に受けて`root_result`で結果を取り、その結果を下のとおり入力の種類ごとに扱う。エントリの名前は`entry$input$N`のままなので、根の捕まえられなかった失敗には`input$N`の名前が付く ([標準ライブラリ](stdlib.md)の「`std.Async`」)
+- 入力の関数の宣言の型のrowに`Async`があれば ([型と Kind](types.md)の「REPL の入力」)、包みを`main`の包み (上の「変換の規則」) と同じく2つに分ける。始めの関数`root$input$N`は、`input$N`を`std.Async.bottom@[T]`の閉包に包んで`root_start`に渡し、根の`Task`を返す。`entry$input$N`はその`Task`を1つの引数に受けて`root_result`で結果を取り、その結果を下のとおり入力の種類ごとに扱う。エントリの名前は`entry$input$N`のままなので、根の捕まえられなかった失敗には`input$N`の名前が付く ([標準ライブラリ](stdlib.md)の「`std.Async`」)
 - 式の入力の `entry$input$N` は、型検査が記録した表示の仕方 ([型と Kind](types.md) の「REPL の入力」) に従う。`Unit` なら、結果をそのまま返す。`Value` と `Typed` なら、`println` を呼ばずに、値を書いた文字列 (型の ` : T` を含まない) を返す。`ret` は `obj` である。`Repl` がその文字列を整形し、`Typed` なら ` : T` を付けて書く ([REPL の端末](repl.md) の「結果の表示」)
   - 入力の値の型を構造で書くなら、表示関数 `display$N$0("", 300, 0, 0, v)` を呼び、結果の組の文字列を返す (下の「表示関数」)
   - `show_prec` で書く型なら、`show` を呼んだ結果を返す。`show` は補間の穴と同じく `LangItems` (`show_method`) で引くので、利用者が同じ名前を定義しても変わらない

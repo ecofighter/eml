@@ -479,8 +479,8 @@ impl<'a> ItemLowering<'a> {
         Some(CLink { os, library })
     }
 
-    /// extern の宣言が指す表の行。標準ライブラリでは正式な名前 (`core.Prelude.++`) で表を引き、ない名前は `std/` の誤りなので
-    /// panic する。ユーザーのモジュールでは E1033 を出して `None` にする。宣言は extern として読むので、E1005 や E1025 は
+    /// externの宣言が指す表の行。標準ライブラリでは正式な名前 (`core.Prelude.++`) で表を引き、ない名前は標準ライブラリの誤りなので
+    /// panicする。ユーザーのモジュールではE1033を出して`None`にする。宣言はexternとして読むので、E1005やE1025は
     /// 重ねない。
     fn extern_row<T>(
         &mut self,

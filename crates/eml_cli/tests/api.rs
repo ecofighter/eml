@@ -147,7 +147,7 @@ fn a_session_registers_the_prelude_for_rendering() {
     let session = single("main : Unit -> <IO> Unit\nmain () = println \"x\"");
     assert!(session.check().diagnostics.is_empty());
     let prelude = session.prelude();
-    assert_eq!(session.files().path(prelude), eml_hir::PRELUDE_PATH);
+    assert_eq!(session.files().path(prelude), "<core>/Prelude.em");
     assert_eq!(session.files().text(prelude), eml_hir::PRELUDE_SOURCE);
     // Prelude の範囲を指す診断を表示しても panic しない
     let label =

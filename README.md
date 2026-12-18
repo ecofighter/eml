@@ -152,7 +152,8 @@ crate の依存と各 crate の中身は [docs/implementation/architecture.md](d
 
 | ディレクトリ | 中身 |
 |---|---|
-| [std/](std/) | 標準ライブラリのモジュール (`.em`)。処理系に埋め込む |
+| [core/](core/) | 標準ライブラリのパッケージ`core`のモジュール (`.em`)。処理系に埋め込む |
+| [std/](std/) | 標準ライブラリのパッケージ`std`のモジュール (`.em`)。処理系に埋め込む |
 | [tests/ui/](tests/ui/) | UI テスト。`run/` は最後まで実行できるプログラム、`run-fail/` は実行時エラーで終わるプログラム、`check-fail/` は検査でエラーになるプログラムである |
 | [bench/](bench/) | 計測のプログラムとスクリプト。数値は [docs/implementation/benchmarks.md](docs/implementation/benchmarks.md) にある |
 | [docs/](docs/) | 仕様、処理系の構成、将来の設計 (下の「文書」) |

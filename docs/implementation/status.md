@@ -25,7 +25,7 @@
 - `extern`の宣言と`eml_extern`の表。ユーザーは`IO`をhandleできず (Preludeの`try_io`だけがhandleする)、ABIのない`extern`を書けない (E1033) ([エフェクトとhandler](../spec/effects.md)の「組み込みの `IO`」、[エフェクトとhandler](../spec/effects.md)の「組み込みの `Panic`」)
 - Cの関数の呼び出し: ユーザーのモジュールに`extern "C"`でCの関数と不透明なハンドルの型 (`extern "C" data T drop "f"`) を宣言して呼ぶ。ネイティブのコードは、`blocking`でない関数を直接呼び、`blocking`の関数をプールの仕事として呼ぶ ([宣言](../spec/declarations.md)の「`extern "C"`」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「`blocking`の呼び出し」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[オブジェクトモデル](../spec/object-model.md)の「ページの留め」)
 - IOの失敗と終了: Preludeの`try_io`、`fail_io`、`exit` ([標準ライブラリ](../spec/stdlib.md)の「`try_io`」、[標準ライブラリ](../spec/stdlib.md)の「`fail_io`」、[標準ライブラリ](../spec/stdlib.md)の「`exit`」)
-- 標準ライブラリのツリー: リポジトリの`std/`をバイナリに埋め込む。Preludeはいつも読み込み、ほかのモジュールはimportしたものだけを読み込む ([モジュールと名前解決](../spec/modules.md)の「標準ライブラリ」)
+- 標準ライブラリのツリー: リポジトリの`core/`と`std/`をバイナリに埋め込む。2つのPreludeはいつも読み込み、ほかのモジュールはimportしたものだけを読み込む ([モジュールと名前解決](../spec/modules.md)の「標準ライブラリ」)
 - stdのエフェクトと`Iter`: エフェクトのモジュール`Yield`、`Fail`、`State`と、`once`の継続で作る引いて使うジェネレータ`Iter` ([標準ライブラリ](../spec/stdlib.md)の「エフェクトのモジュール」、[標準ライブラリ](../spec/stdlib.md)の「`FileIn`」)
 - 標準入出力とファイルのハンドル: 線形な型`Stdin`、`Stdout`、`Stderr`、`FileIn.FileIn`、`FileOut.FileOut` ([標準ライブラリ](../spec/stdlib.md)の「ハンドル」)
 - 子のプロセス: `std.Proc`が、`Cmd`をシェルを介さずに起動する。演算子`.|`は`Cmd`をつないだパイプラインを作る ([標準ライブラリ](../spec/stdlib.md)の「`Proc`」)

@@ -404,7 +404,7 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
   - 消費する引数は、extern の行と同じく所有権を受け取る。文脈か物体に入れる引数がこれに当たる
   - 借用の引数は、`unbox`のオペランドと同じく読む使いである (上の「ブロックの列」)。借りた変数をそのまま渡せる。`ev_take_state`、`ev_last_state`、`ev_set_state`は借りたevidenceの状態の欄を、`ev_take_evv`は外側の`evv`の欄を書き換える (上の「evidence」)
   - 表は引数ごとの借用の印 (`PrimRow::borrowed`) を `params` と並べて持ち、長さは `params` と同じである
-- 表は `eml_lir` に置き (`Prim::row`)、`eml_extern` には入れない。`eml_extern` の表は `std/` と1対1に結び付けるテストを持ち、基本操作はソースに現れないためである。Core IR も同じ `Prim` を使う
+- 表は`eml_lir`に置き (`Prim::row`)、`eml_extern`には入れない。`eml_extern`の表は標準ライブラリの宣言と1対1に結び付けるテストを持ち、基本操作はソースに現れないためである。Core IRも同じ`Prim`を使う
 - 基本操作は純粋でないとみなし、縮約は消さない。例外は `root_get` と `empty_mut_array` で、根か定数を読むだけなので、結果を使わなければ消す
 - `eml_heap`の`Ctx`は、`dummy`、`empty_mut_array`を除く基本操作をメソッドとして実装し、動作をVerusで証明する ([オブジェクトモデル](object-model.md)の「実行文脈`Ctx`」)。`ev_last_state`は`ev_take_state`を走らせる。即値はメソッドの引数になる
 

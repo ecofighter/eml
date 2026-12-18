@@ -214,7 +214,7 @@ fn the_prelude_and_the_entry_are_separate_modules() {
     let entry = &program.modules[program.entry];
     assert_eq!(prelude.name, "core.Prelude");
     assert_eq!(entry.name, "Main");
-    assert_eq!(lowered.files().path(prelude.file), eml_hir::PRELUDE_PATH);
+    assert_eq!(lowered.files().path(prelude.file), "<core>/Prelude.em");
     assert_eq!(entry.file, lowered.file());
     // Prelude の item は Prelude のモジュールに、ユーザーの関数はエントリのモジュールにある
     let (concat, _) = program.functions().find(|(_, f)| f.name == "++").unwrap();

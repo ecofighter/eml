@@ -82,13 +82,6 @@ pub const PRELUDE_SOURCE: &str = CORE[0].1;
 /// `std.Prelude`のソース。
 pub const STD_PRELUDE_SOURCE: &str = STD[0].1;
 
-/// 診断の表示に使う`core.Prelude`のパス。標準ライブラリのパスは`<core>/`か`<std>/`で始め、手元の相対パスと見誤らない
-/// ようにする。
-pub const PRELUDE_PATH: &str = "<core>/Prelude.em";
-
-/// 診断の表示に使う`std.Prelude`のパス。
-pub const STD_PRELUDE_PATH: &str = "<std>/Prelude.em";
-
 pub mod codes {
     use eml_diagnostics::ErrorCode;
 
