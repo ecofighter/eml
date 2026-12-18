@@ -848,7 +848,7 @@ fn decide<T>(mut found: Vec<(T, ImportAt)>, broken: bool) -> Option<Resolved<T>>
     }
 }
 
-fn index(module: ModuleId) -> usize {
+pub(crate) fn index(module: ModuleId) -> usize {
     u32::from(module.into_raw()) as usize
 }
 

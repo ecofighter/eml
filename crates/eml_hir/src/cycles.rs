@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use eml_diagnostics::{Diagnostic, Label};
 
 use crate::codes;
+use crate::def_map::index;
 use crate::load::{ImportTarget, LoadedModule};
 
 /// まだ番号を振っていないことを表す値。
@@ -16,7 +17,7 @@ fn directory(name: &str) -> &str {
     name.rsplit_once('.').map_or("", |(prefix, _)| prefix)
 }
 
-/// ラベルに書くディレクトリ (`directory `Types``、`the top level`)。
+/// ラベルに書くディレクトリ。``directory `Types` ``か、トップレベルなら`the top level`。
 fn describe(directory: &str) -> String {
     if directory.is_empty() {
         "the top level".to_string()
@@ -34,7 +35,7 @@ fn edges(modules: &[LoadedModule], module: usize) -> impl Iterator<Item = (usize
         .enumerate()
         .filter_map(move |(import, target)| match target {
             ImportTarget::Module(target) => {
-                let target = u32::from(target.into_raw()) as usize;
+                let target = index(*target);
                 (target != module).then_some((import, target))
             }
             ImportTarget::Broken => None,
@@ -140,11 +141,14 @@ fn shortest_path(
     path
 }
 
+/// 自分をimportするモジュール (E1063) と、2つ以上のディレクトリにまたがる強連結成分 (E1027) を報告する。E1027は
+/// 成分ごとに1つで、プログラムの順で最初の、ディレクトリをまたぐ成分の中のimportを指す。報告した後も名前解決を続ける
+/// (docs/implementation/architecture.mdの「名前解決の回復」)。
 pub(crate) fn check_cycles(modules: &[LoadedModule], diagnostics: &mut Vec<Diagnostic>) {
     for (module, loaded) in modules.iter().enumerate() {
         for (import, target) in loaded.targets.iter().enumerate() {
             if let ImportTarget::Module(target) = target
-                && u32::from(target.into_raw()) as usize == module
+                && index(*target) == module
             {
                 diagnostics.push(
                     Diagnostic::error(
@@ -178,6 +182,7 @@ pub(crate) fn check_cycles(modules: &[LoadedModule], diagnostics: &mut Vec<Diagn
             }
             reported[component[module]] = true;
             let back = shortest_path(modules, &component, &mut previous, target, module);
+            let two_modules = back.len() == 2;
             let cycle: Vec<String> = [module]
                 .into_iter()
                 .chain(back)
@@ -185,8 +190,11 @@ pub(crate) fn check_cycles(modules: &[LoadedModule], diagnostics: &mut Vec<Diagn
                 .collect();
             let source = loaded.name.as_str();
             let target = modules[target].name.as_str();
-            // 主なimportが親と直下の子を結ぶときだけ、その組に向けたhelpにする
-            let pair = if there == source {
+            // 親と子に向けたhelpは、親から子へと子から親への2つのimportを名指す。循環がその2つのモジュールだけのとき
+            // でないと、名指したimportがないことがある
+            let pair = if !two_modules {
+                None
+            } else if there == source {
                 Some((source, target))
             } else if here == target {
                 Some((target, source))

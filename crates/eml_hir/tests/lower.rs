@@ -502,6 +502,23 @@ fn a_parent_and_its_child_away_from_the_reported_import_get_the_general_help() {
 }
 
 #[test]
+fn a_child_and_its_parent_in_a_longer_cycle_get_the_general_help() {
+    // 親と子に向けたhelpは2つのimportを名指すので、循環がその2つのモジュールだけのときに限る。ここで`Format`は
+    // `Format.Json`をimportしない
+    let modules = [
+        ("Format/Json.em", "import Format\n\npub j : Int\nj = 1"),
+        ("Format.em", "import Lexer\n\npub f : Int\nf = 1"),
+        ("Lexer.em", "import Format.Json\n\npub l : Int\nl = 1"),
+    ];
+    insta::assert_snapshot!(module_report("import Format.Json\n\nf : Int\nf = 1", &modules), @"
+    E1027 Format/Json.em 1:1 importing `Format` makes an import cycle across directories
+      Format/Json.em 1:1 this import goes from directory `Format` to the top level
+      note: the cycle is `Format.Json` -> `Format` -> `Lexer` -> `Format.Json`
+      help: modules that import each other must lie in one directory; move them into one directory, or move what both use out of the cycle
+    ");
+}
+
+#[test]
 fn two_cycles_across_directories_are_reported_separately() {
     let modules = [
         ("X/A.em", "import Y.B\n\npub a : Int\na = 1"),
