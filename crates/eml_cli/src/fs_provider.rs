@@ -25,6 +25,11 @@ impl FsProvider {
             libraries: vec![Some(root)],
         }
     }
+
+    /// パッケージのグラフのソース。`libraries`は添字が`PackageId`の、各パッケージのライブラリのディレクトリである。
+    pub(crate) fn with_libraries(libraries: Vec<Option<PathBuf>>) -> FsProvider {
+        FsProvider { libraries }
+    }
 }
 
 impl ModuleSource for FsProvider {

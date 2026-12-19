@@ -42,13 +42,15 @@ E1033 (組み込みの外のABIのない`extern`) は変えない。`core`はR-c
 
 ## 2. SのCLIの誤り (S-1〜S-28)
 
+単独で示す`{D}`が空のとき (S-19、S-20、S-23、S-25の`{D}`)、文には`./`と書く (M-5で決めた)。
+
 どれも`error: `で始まる1行 (S-6だけは複数行) を標準エラーに書き、終了コード2で終わる。`Diagnostic`にしない。`{m}`は表示するmanifestのパス、`{D}`は表示するパッケージのディレクトリ、`{L}`は表示するライブラリのディレクトリである。テストは終了コード2と最初の行をそのまま確かめる (S-6は接頭辞`` error: `{m}`: ``と部分文字列`line `だけ)。S-28は`#[cfg(unix)]`だけで確かめる。
 
 ### 引数
 
 - S-1: ``cannot read the manifest `{PATH}`: {os error}``
 - S-2: ``` `{PATH}` is not a manifest; `--manifest` takes the path of a file named `eml.toml`, or `none` ```
-- S-3: ``{where}: `{written}` does not match `{on_disk}` on disk; paths match the case of file names exactly``。`{where}`は `` `--manifest` ``、`` `{m}`: `{table}.{key}.path` ``、`` `{m}`: `lib.path` ``のどれか。`{table}`は項目のある表で、`dependencies`か`dev-dependencies`である (S-14と同じ綴り)
+- S-3: ``{where}: `{written}` does not match `{on_disk}` on disk; paths match the case of file names exactly``。`{written}`と`{on_disk}`は、書いたパスのうち最初に違う1つの要素の、書いた名前とディスクの上の名前である (M-5で決めた)。`{where}`は `` `--manifest` ``、`` `{m}`: `{table}.{key}.path` ``、`` `{m}`: `lib.path` ``のどれか。`{table}`は項目のある表で、`dependencies`か`dev-dependencies`である (S-14と同じ綴り)
 - S-4: ``` `eml check` without a FILE needs `--manifest PATH` ```
 
 ### manifest (S-6〜S-17は`` `{m}`: ``を前に付ける)
@@ -71,10 +73,10 @@ E1033 (組み込みの外のABIのない`extern`) は変えない。`core`はR-c
 
 - S-18: ``` `{k1}` and `{k2}` reach the same package `{name}` ```
 - S-19: ``the dependency `{key}` at `{D}` does not exist``、または ``the dependency `{key}` at `{D}` has no `eml.toml` ``
-- S-20: ``the dependency `{key}` at `{D}` is the package `{name}`; write `{key} = { path = "{path}", package = "{name}" }` to use another key``、または ``` `dependencies.{key}.package` is `{x}`, but the package at `{D}` is named `{name}` ```
+- S-20: ``the dependency `{key}` at `{D}` is the package `{name}`; write `{key} = { path = "{path}", package = "{name}" }` to use another key``、または ``` `{table}.{key}.package` is `{x}`, but the package at `{D}` is named `{name}` ```。`{table}`は項目のある表で、`dependencies`か`dev-dependencies`である (S-3、S-14と同じ。M-5で改めた)
 - S-21: ``the dependency `{key}` is this package itself``
-- S-22: ``the dependency `{key}` has no library: `{D}src/` does not exist``
-- S-23: ``two packages are named `{name}`: `{D1}` and `{D2}` ``
+- S-22: ``the dependency `{key}` has no library: `{D}{lib.path}/` does not exist``。書いた`lib.path`はS-15がもう確かめているので、実際に出るのは既定の`src`のときだけである (M-5で改めた)
+- S-23: ``two packages are named `{name}`: `{D1}` and `{D2}` ``。報告する組は、番号の組 (i, j) (i < j) が辞書順でいちばん小さいものである (M-5で決めた)
 - S-24: ``the dependencies form a cycle: `a` -> `b` -> `a` ``
 
 ### エントリとライブラリの検査
@@ -91,8 +93,11 @@ E1033 (組み込みの外のABIのない`extern`) は変えない。`core`はR-c
 
 最初の誤りが勝ち、Sは`error:`の行を1つ書いて終了コード2で終わる。
 
-1. manifestごとに、初めて読んだとき: 構文 (S-6)、部分集合 (S-7)、スキーマ (どの`unsafe`の型も含む。S-8〜S-10)、名前 (S-11)、予約した名前 (S-12)、S-16、S-17、明示した`lib.path`があること (S-13〜S-15)
-2. 辺ごとに、幅優先の順で: 行き先があってmanifestを持つ (S-19)、名前がキーと`package`に合う (S-20)、依存するパッケージ自身でない (S-21)、ライブラリを持つ (S-22)、同じmanifestのほかのキーが届かない (S-18)
+0. `--manifest PATH`: 最後の要素が`eml.toml`である (S-2)、書いた要素の大文字と小文字 (S-3)、読める普通のファイルである (S-1、S-2)
+1. manifestごとに、初めて読んだとき: 構文 (S-6)、部分集合 (S-7)、スキーマ (どの`unsafe`の型も含む。S-8〜S-10)、名前 (S-11)、予約した名前 (S-12)、S-16、S-17、明示した`lib.path`の形 (S-13)、依存の`path`の`\` (S-14)、明示した`lib.path`の大文字と小文字 (S-3)、明示した`lib.path`があること (S-15)
+2. 辺ごとに、幅優先の順で: `path`の大文字と小文字 (S-3)、行き先があってmanifestを持つ (S-19)、名前がキーと`package`に合う (S-20)、依存するパッケージ自身でない (S-21)、ライブラリを持つ (S-22)、同じmanifestのほかのキーが届かない (S-18)
 3. 歩き終えた後: 同じ名前の2つのパッケージ (S-23。番号のいちばん小さい組を報告する)
 4. 普通の辺の循環 (S-24。番号のいちばん小さいものからの深さ優先で、辺はキーの順)
 5. 許しの付与 (失敗しない。module-rootの計画のD-22)
+
+S-3を存在の検査 (S-1、S-15、S-19) より先に置くのはM-5で決めた。大文字と小文字を区別するファイルシステムでは、綴りの違うパスはないものに見え、後に置くとS-3に届かないためである。

@@ -10,6 +10,7 @@ use eml_hir::{NameError, package_name};
 use toml::{Table, Value};
 
 use super::Error;
+use super::paths::case_mismatch;
 
 /// manifestのファイルの名前。
 pub const MANIFEST: &str = "eml.toml";
@@ -50,13 +51,21 @@ impl Manifest {
         let text = String::from_utf8(bytes)
             .map_err(|_| Error::new(format!("cannot read `{m}`: not valid UTF-8")))?;
         let manifest = parse(&text).map_err(|message| Error::new(format!("`{m}`: {message}")))?;
-        // 書いた`lib.path`だけを確かめる。既定の`src`がないのは、ライブラリのないパッケージである
-        if let Some(lib) = &manifest.lib_path
-            && !fs::metadata(dir.join(lib)).is_ok_and(|meta| meta.is_dir())
-        {
-            return Err(Error::new(format!(
-                "`{m}`: `lib.path` names `{shown}{lib}/`, which is not a directory"
-            )));
+        // 書いた`lib.path`だけを確かめる。既定の`src`がないのは、ライブラリのないパッケージである。大文字と小文字の
+        // 違いを先に見るのは、大文字と小文字を区別するファイルシステムでも、ないディレクトリでなく違いとして示すためである
+        if let Some(lib) = &manifest.lib_path {
+            if let Some((written, actual)) = case_mismatch(dir, Path::new(lib)) {
+                return Err(Error::case(
+                    &format!("`{m}`: `lib.path`"),
+                    &written,
+                    &actual,
+                ));
+            }
+            if !fs::metadata(dir.join(lib)).is_ok_and(|meta| meta.is_dir()) {
+                return Err(Error::new(format!(
+                    "`{m}`: `lib.path` names `{shown}{lib}/`, which is not a directory"
+                )));
+            }
         }
         Ok(manifest)
     }

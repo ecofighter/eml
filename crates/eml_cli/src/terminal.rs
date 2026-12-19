@@ -35,7 +35,7 @@ pub fn run(debug_heap: bool, link: Vec<(String, String)>, file: Option<PathBuf>)
     let file = match file {
         None => None,
         Some(path) => {
-            let shown = crate::entry_name(&path);
+            let shown = eml_cli::package::entry_name(&path);
             match fs::read_to_string(&shown) {
                 Ok(text) => Some((shown, text)),
                 Err(error) => {
@@ -169,7 +169,7 @@ impl Terminal {
 
     /// 読めなければ、セッションも覚えたファイルも変えない (docs/spec/repl.md の「ファイルの読み込み」)。
     fn load(&mut self, path: &str) -> Flow {
-        let shown = crate::entry_name(Path::new(path));
+        let shown = eml_cli::package::entry_name(Path::new(path));
         match fs::read_to_string(&shown) {
             Ok(text) => self.load_text(&shown, &text),
             Err(error) => {

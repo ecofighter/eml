@@ -1,12 +1,17 @@
 //! パッケージのテスト。`manifest_`のテストはmanifestの読み手を直接呼び、返った誤りを`error:`の行にした文を確かめる
-//! (docs/spec/modules.mdの「manifest」)。
+//! (docs/spec/modules.mdの「manifest」)。ほかのテストは一時のディレクトリにパッケージを置き、そこで`eml`を子として
+//! 流して、終了コードと標準エラーを確かめる (docs/spec/modules.mdの「パッケージ」「manifestの探し方」)。1つのテストが
+//! 流す子は高々3つである。
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::Duration;
 
-use eml_cli::package::{DepEntry, Manifest};
+use eml_cli::package::{self, DepEntry, Manifest};
 
-use crate::common::temp_project;
+use crate::common::{collect_within, temp_project};
 
 /// 表示するパッケージのディレクトリ。誤りの文はmanifestを`app/eml.toml`と示す。
 const SHOWN: &str = "app/";
@@ -450,4 +455,777 @@ fn manifest_key_is_not_in_both_tables() {
         ),
         ["error: `app/eml.toml`: `abi` is both in `[dependencies]` and in `[dev-dependencies]`"]
     );
+}
+
+/// 一時のディレクトリに置いたファイルの木。落とすときに消す。
+struct Tree(PathBuf);
+
+impl Tree {
+    fn new(label: &str, files: &[(&str, &str)]) -> Tree {
+        Tree(temp_project(&format!("pkg-{label}"), files))
+    }
+
+    fn at(&self, relative: &str) -> PathBuf {
+        self.0.join(relative)
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `dir`を作業ディレクトリにして`eml`を流す。
+fn eml(dir: &Path, args: &[&str]) -> Output {
+    collect_within(
+        Command::new(env!("CARGO_BIN_EXE_eml"))
+            .args(args)
+            .current_dir(dir),
+        Duration::from_secs(30),
+    )
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// 終了コードが`code`であることを確かめ、標準エラーを返す。
+fn ends(output: Output, code: i32) -> String {
+    let stderr = stderr(&output);
+    assert_eq!(output.status.code(), Some(code), "stderr: {stderr}");
+    stderr
+}
+
+/// 終了コード2で終わったことを確かめ、標準エラーの最初の行を返す。
+fn refused(dir: &Path, args: &[&str]) -> String {
+    let stderr = ends(eml(dir, args), 2);
+    stderr.lines().next().unwrap_or_default().to_string()
+}
+
+/// 0で終わったことを確かめ、標準出力を返す。
+fn succeeds(dir: &Path, args: &[&str]) -> String {
+    let output = eml(dir, args);
+    ends(output.clone(), 0);
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// 名前が`name`で、`rest`を後ろに続けたmanifest。
+fn manifest(name: &str, rest: &str) -> String {
+    format!("[package]\nname = \"{name}\"\n{rest}")
+}
+
+const UTIL: &str = "pub twice : Int -> <Panic> Int\ntwice x = x + x\n";
+
+const MAIN: &str =
+    "import dep.Util\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (Util.twice 4))\n";
+
+const SINGLE: &str = "main : Unit -> <IO> Unit\nmain () = println \"single\"\n";
+
+/// 依存`dep`を持つパッケージ`app`。
+fn with_dep(label: &str, extra: &[(&str, &str)]) -> Tree {
+    let app = manifest("app", "[dependencies]\ndep = { path = \"../dep\" }\n");
+    let dep = manifest("dep", "");
+    let mut files = vec![
+        ("app/eml.toml", app.as_str()),
+        ("app/main.em", MAIN),
+        ("dep/eml.toml", dep.as_str()),
+        ("dep/src/Util.em", UTIL),
+    ];
+    files.extend_from_slice(extra);
+    Tree::new(label, &files)
+}
+
+#[test]
+fn check_reads_a_dependency_module() {
+    let tree = with_dep(
+        "check-dep",
+        &[(
+            "dep/src/Util.em",
+            "pub twice : Int -> <Panic> Int\ntwice x = x + True\n",
+        )],
+    );
+    let stderr = ends(eml(&tree.at("app"), &["check", "main.em"]), 1);
+    assert!(stderr.contains("../dep/src/Util.em:2:"), "{stderr}");
+}
+
+#[test]
+fn run_reads_a_dependency_module() {
+    let tree = with_dep("run-dep", &[]);
+    assert_eq!(succeeds(&tree.at("app"), &["run", "main.em"]), "8\n");
+}
+
+#[test]
+fn library_check_reports_errors_in_unimported_modules() {
+    let app = manifest("app", "");
+    let tree = Tree::new(
+        "lib-errors",
+        &[
+            ("eml.toml", &app),
+            ("main.em", SINGLE),
+            ("src/A.em", "pub a : Int\na = 1\n"),
+            ("src/B/C.em", "pub c : Int\nc = True\n"),
+        ],
+    );
+    let stderr = ends(eml(&tree.0, &["check", "--manifest", "eml.toml"]), 1);
+    assert!(stderr.contains("src/B/C.em:2:"), "{stderr}");
+}
+
+#[test]
+fn library_check_needs_no_main() {
+    let app = manifest("app", "");
+    let tree = Tree::new(
+        "lib-no-main",
+        &[("eml.toml", &app), ("src/A.em", "pub a : Int\na = 1\n")],
+    );
+    let output = eml(&tree.0, &["check", "--manifest", "eml.toml"]);
+    assert_eq!(ends(output.clone(), 0), "");
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn two_dependencies_with_one_module_path() {
+    let app = manifest(
+        "app",
+        "[dependencies]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
+    );
+    let (a, b) = (manifest("a", ""), manifest("b", ""));
+    const VEC: &str = "pub data Vec = | Vec Int\n";
+    const MAIN: &str = "import a.Base.Vec as A\nimport b.Base.Vec as B\n\nwrong : A.Vec\nwrong = B.Vec 1\n\nmain : Unit -> Unit\nmain () = ()\n";
+    let tree = Tree::new(
+        "two-paths",
+        &[
+            ("eml.toml", &app),
+            ("main.em", MAIN),
+            ("a/eml.toml", &a),
+            ("a/src/Base/Vec.em", VEC),
+            ("b/eml.toml", &b),
+            ("b/src/Base/Vec.em", VEC),
+        ],
+    );
+    let stderr = ends(eml(&tree.0, &["check", "main.em"]), 1);
+    assert!(
+        stderr.contains("expected `a.Base.Vec.Vec`, found `b.Base.Vec.Vec`"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_manifest_in_the_working_directory_is_not_used() {
+    let tree = Tree::new(
+        "cwd",
+        &[
+            ("work/eml.toml", "not a manifest"),
+            ("single/main.em", SINGLE),
+        ],
+    );
+    assert_eq!(
+        succeeds(&tree.at("work"), &["run", "../single/main.em"]),
+        "single\n"
+    );
+}
+
+#[test]
+fn a_wrongly_cased_manifest_is_not_a_manifest() {
+    let tree = Tree::new(
+        "cased",
+        &[("Eml.toml", "not a manifest"), ("main.em", SINGLE)],
+    );
+    assert_eq!(succeeds(&tree.0, &["run", "main.em"]), "single\n");
+}
+
+#[test]
+fn an_unrelated_eml_toml_directory_is_ignored() {
+    // 名前が`eml.toml`のディレクトリはmanifestでない
+    let tree = Tree::new(
+        "toml-dir",
+        &[("eml.toml/note", ""), ("app/main.em", SINGLE)],
+    );
+    assert_eq!(succeeds(&tree.0, &["run", "app/main.em"]), "single\n");
+}
+
+#[test]
+fn manifest_none_forces_single_file() {
+    let app = manifest("app", "");
+    let tree = Tree::new("none", &[("eml.toml", &app), ("other/main.em", SINGLE)]);
+    refused(&tree.0, &["run", "other/main.em"]);
+    assert_eq!(
+        succeeds(&tree.0, &["run", "--manifest", "none", "other/main.em"]),
+        "single\n"
+    );
+}
+
+#[test]
+fn an_entry_outside_the_targets_is_refused() {
+    let app = manifest("app", "");
+    let tree = Tree::new(
+        "outside",
+        &[
+            ("app/eml.toml", &app),
+            ("app/other/main.em", SINGLE),
+            ("app/src/Tool.em", SINGLE),
+            ("elsewhere/main.em", SINGLE),
+        ],
+    );
+    assert_eq!(
+        refused(&tree.0, &["check", "app/other/main.em"]),
+        "error: `app/other/main.em` is not an entry of the package `app` (`app/eml.toml`): an entry lies directly in `app/`, under `app/tests/`, `app/examples/` or `app/benches/`, or is a file of `app/src/` that is not a module; pass `--manifest none` to use it as a single file"
+    );
+    assert_eq!(
+        refused(&tree.0, &["check", "app/src/Tool.em"]),
+        "error: `app/src/Tool.em` is not an entry of the package `app` (`app/eml.toml`): it is the module `Tool` of the library; pass `--manifest none` to use it as a single file"
+    );
+    assert_eq!(
+        refused(
+            &tree.0,
+            &["check", "--manifest", "app/eml.toml", "elsewhere/main.em"]
+        ),
+        "error: `elsewhere/main.em` is not an entry of the package `app` (`app/eml.toml`): it is not inside `app/`; pass `--manifest none` to use it as a single file"
+    );
+}
+
+#[test]
+fn an_entry_beside_a_nested_library_is_refused() {
+    let app = manifest("app", "[lib]\npath = \"code/lib\"\n");
+    let tree = Tree::new(
+        "nested-lib",
+        &[
+            ("eml.toml", &app),
+            ("code/lib/A.em", "pub a : Int\na = 1\n"),
+            ("code/main.em", SINGLE),
+        ],
+    );
+    assert_eq!(
+        refused(&tree.0, &["check", "code/main.em"]),
+        "error: `code/main.em` is not an entry of the package `app` (`eml.toml`): an entry lies directly in `./`, under `tests/`, `examples/` or `benches/`, or is a file of `code/lib/` that is not a module; pass `--manifest none` to use it as a single file"
+    );
+}
+
+/// テストだけの依存`testing`を持つパッケージ`app`。`helper`は`testing/src/Gen.em`の本文、`testing`は補助のmanifestの
+/// 後ろに続けるものである。
+fn with_helper(label: &str, testing: &str, helper: &str, extra: &[(&str, &str)]) -> Tree {
+    let app = manifest(
+        "app",
+        "[dev-dependencies]\ntesting = { path = \"testing\" }\n",
+    );
+    let testing = manifest("testing", testing);
+    let mut files = vec![
+        ("eml.toml", app.as_str()),
+        ("testing/eml.toml", testing.as_str()),
+        ("testing/src/Gen.em", helper),
+    ];
+    files.extend_from_slice(extra);
+    Tree::new(label, &files)
+}
+
+const GEN: &str = "pub seed : Int\nseed = 7\n";
+
+#[test]
+fn a_test_entry_sees_dev_dependencies() {
+    const TEST: &str =
+        "import testing.Gen\n\nmain : Unit -> <IO> Unit\nmain () = println (show Gen.seed)\n";
+    let tree = with_helper("dev-test", "", GEN, &[("tests/t.em", TEST)]);
+    assert_eq!(succeeds(&tree.0, &["run", "tests/t.em"]), "7\n");
+}
+
+#[test]
+fn a_library_module_does_not_see_dev_dependencies_from_a_test_entry() {
+    const LIB: &str = "import testing.Gen\n\npub seed : Int\nseed = Gen.seed\n";
+    const TEST: &str =
+        "import Lib\n\nmain : Unit -> <IO> Unit\nmain () = println (show Lib.seed)\n";
+    let tree = with_helper(
+        "dev-lib",
+        "",
+        GEN,
+        &[("src/Lib.em", LIB), ("tests/t.em", TEST)],
+    );
+    let stderr = ends(eml(&tree.0, &["check", "tests/t.em"]), 1);
+    assert_eq!(stderr.matches("[E1064]").count(), 1, "{stderr}");
+}
+
+#[test]
+fn a_helper_may_depend_on_the_package_under_test() {
+    const LIB: &str = "pub base : Int\nbase = 5\n";
+    const HELPER: &str = "import app.Lib\n\npub seed : Int\nseed = Lib.base\n";
+    const TEST: &str = "import Lib\nimport testing.Gen\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (Gen.seed + Lib.base))\n";
+    let tree = with_helper(
+        "dev-cycle",
+        "[dependencies]\napp = { path = \"..\" }\n",
+        HELPER,
+        &[("src/Lib.em", LIB), ("tests/t.em", TEST)],
+    );
+    assert_eq!(succeeds(&tree.0, &["run", "tests/t.em"]), "10\n");
+}
+
+#[test]
+fn a_broken_dev_dependency_fails_a_production_run() {
+    let app = manifest(
+        "app",
+        "[dev-dependencies]\ntesting = { path = \"testing\" }\n",
+    );
+    let tree = Tree::new("dev-broken", &[("eml.toml", &app), ("main.em", SINGLE)]);
+    assert_eq!(
+        refused(&tree.0, &["run", "main.em"]),
+        "error: `eml.toml`: the dependency `testing` at `testing/` does not exist"
+    );
+}
+
+#[test]
+fn a_dependency_reached_twice_is_one_package() {
+    let app = manifest(
+        "app",
+        "[dependencies]\ndep = { path = \"../dep\" }\nmid = { path = \"../mid\" }\n",
+    );
+    let mid = manifest("mid", "[dependencies]\ndep = { path = \"../x/../dep\" }\n");
+    let dep = manifest("dep", "");
+    const BOX: &str = "pub data Box = | Box Int\n\npub unbox : Box -> Int\nunbox b = match b with\n  | Box n -> n\n";
+    const M: &str = "import dep.Util\n\npub boxed : Util.Box\nboxed = Util.Box 3\n";
+    const MAIN: &str = "import dep.Util\nimport mid.M\n\nmain : Unit -> <IO> Unit\nmain () = println (show (Util.unbox M.boxed))\n";
+    let tree = Tree::new(
+        "twice",
+        &[
+            ("app/eml.toml", &app),
+            ("app/main.em", MAIN),
+            ("mid/eml.toml", &mid),
+            ("mid/src/M.em", M),
+            ("dep/eml.toml", &dep),
+            ("dep/src/Util.em", BOX),
+        ],
+    );
+    assert_eq!(succeeds(&tree.at("app"), &["run", "main.em"]), "3\n");
+}
+
+#[test]
+fn two_packages_with_one_name_are_refused() {
+    let app = manifest(
+        "app",
+        "[dependencies]\na = { path = \"one\", package = \"x\" }\nb = { path = \"two\", package = \"x\" }\n",
+    );
+    let x = manifest("x", "");
+    let tree = Tree::new(
+        "same-name",
+        &[
+            ("eml.toml", &app),
+            ("main.em", SINGLE),
+            ("one/eml.toml", &x),
+            ("one/src/A.em", ""),
+            ("two/eml.toml", &x),
+            ("two/src/A.em", ""),
+        ],
+    );
+    assert_eq!(
+        refused(&tree.0, &["check", "main.em"]),
+        "error: two packages are named `x`: `one/` and `two/`"
+    );
+}
+
+#[test]
+fn a_dependency_cycle_is_refused() {
+    let app = manifest("app", "[dependencies]\na = { path = \"a\" }\n");
+    let a = manifest("a", "[dependencies]\nb = { path = \"../b\" }\n");
+    let b = manifest("b", "[dependencies]\na = { path = \"../a\" }\n");
+    let tree = Tree::new(
+        "cycle",
+        &[
+            ("eml.toml", &app),
+            ("main.em", SINGLE),
+            ("a/eml.toml", &a),
+            ("a/src/A.em", ""),
+            ("b/eml.toml", &b),
+            ("b/src/B.em", ""),
+        ],
+    );
+    assert_eq!(
+        refused(&tree.0, &["check", "main.em"]),
+        "error: the dependencies form a cycle: `a` -> `b` -> `a`"
+    );
+}
+
+#[test]
+fn core_and_std_are_reserved_keys() {
+    for key in ["core", "std"] {
+        let app = manifest(
+            "app",
+            &format!("[dependencies]\n{key} = {{ path = \"x\" }}\n"),
+        );
+        let tree = Tree::new(
+            &format!("reserved-{key}"),
+            &[("eml.toml", &app), ("main.em", SINGLE)],
+        );
+        assert_eq!(
+            refused(&tree.0, &["check", "main.em"]),
+            format!(
+                "error: `eml.toml`: the dependency key `{key}` is reserved; `core` and `std` are always available"
+            )
+        );
+    }
+}
+
+#[test]
+fn manifest_that_cannot_be_found_is_refused() {
+    // S-1。OSの誤りの文はOSごとに違うので、同じパスを読んだ誤りから作る
+    let tree = Tree::new("s1", &[("main.em", SINGLE)]);
+    let error = fs::metadata(tree.at("nope/eml.toml")).unwrap_err();
+    assert_eq!(
+        refused(
+            &tree.0,
+            &["check", "--manifest", "nope/eml.toml", "main.em"]
+        ),
+        format!("error: cannot read the manifest `nope/eml.toml`: {error}")
+    );
+}
+
+#[test]
+fn manifest_path_must_name_eml_toml() {
+    // S-2
+    let tree = Tree::new("s2", &[("main.em", SINGLE), ("dir/eml.toml/x", "")]);
+    assert_eq!(
+        refused(&tree.0, &["check", "--manifest", "main.em", "main.em"]),
+        "error: `main.em` is not a manifest; `--manifest` takes the path of a file named `eml.toml`, or `none`"
+    );
+    assert_eq!(
+        refused(&tree.0, &["check", "--manifest", "dir/eml.toml"]),
+        "error: `dir/eml.toml` is not a manifest; `--manifest` takes the path of a file named `eml.toml`, or `none`"
+    );
+}
+
+#[test]
+fn written_paths_must_match_the_case_on_disk() {
+    // S-3の3つの書いた所: `--manifest`、依存の`path`、`lib.path`
+    let app = manifest("app", "");
+    let wrong_dep = manifest("app", "[dev-dependencies]\ndep = { path = \"../Dep\" }\n");
+    let wrong_lib = manifest("lib", "[lib]\npath = \"Code\"\n");
+    let dep = manifest("dep", "");
+    let tree = Tree::new(
+        "s3",
+        &[
+            ("app/eml.toml", &app),
+            ("app/main.em", SINGLE),
+            ("deps/eml.toml", &wrong_dep),
+            ("deps/main.em", SINGLE),
+            ("dep/eml.toml", &dep),
+            ("dep/src/A.em", ""),
+            ("lib/eml.toml", &wrong_lib),
+            ("lib/code/A.em", ""),
+        ],
+    );
+    assert_eq!(
+        refused(
+            &tree.0,
+            &["check", "--manifest", "App/eml.toml", "app/main.em"]
+        ),
+        "error: `--manifest`: `App` does not match `app` on disk; paths match the case of file names exactly"
+    );
+    assert_eq!(
+        refused(&tree.0, &["check", "deps/main.em"]),
+        "error: `deps/eml.toml`: `dev-dependencies.dep.path`: `Dep` does not match `dep` on disk; paths match the case of file names exactly"
+    );
+    assert_eq!(
+        refused(&tree.0, &["check", "--manifest", "lib/eml.toml"]),
+        "error: `lib/eml.toml`: `lib.path`: `Code` does not match `code` on disk; paths match the case of file names exactly"
+    );
+}
+
+#[test]
+fn check_without_a_file_needs_a_manifest_path() {
+    // S-4
+    let tree = Tree::new("s4", &[("main.em", SINGLE)]);
+    assert_eq!(
+        refused(&tree.0, &["check", "--manifest", "none"]),
+        "error: `eml check` without a FILE needs `--manifest PATH`"
+    );
+}
+
+#[test]
+fn two_keys_reaching_one_package_are_refused() {
+    // S-18
+    let tree = with_dep(
+        "s18",
+        &[(
+            "app/eml.toml",
+            "[package]\nname = \"app\"\n[dependencies]\ndep = { path = \"../dep\" }\nother = { path = \"../dep\", package = \"dep\" }\n",
+        )],
+    );
+    assert_eq!(
+        refused(&tree.at("app"), &["check", "main.em"]),
+        "error: `eml.toml`: `dep` and `other` reach the same package `dep`"
+    );
+}
+
+#[test]
+fn a_dependency_must_exist_and_have_a_manifest() {
+    // S-19
+    let app = manifest("app", "[dependencies]\ndep = { path = \"../dep\" }\n");
+    let tree = Tree::new("s19", &[("app/eml.toml", &app), ("app/main.em", SINGLE)]);
+    assert_eq!(
+        refused(&tree.at("app"), &["check", "main.em"]),
+        "error: `eml.toml`: the dependency `dep` at `../dep/` does not exist"
+    );
+    fs::create_dir_all(tree.at("dep/src")).unwrap();
+    assert_eq!(
+        refused(&tree.at("app"), &["check", "main.em"]),
+        "error: `eml.toml`: the dependency `dep` at `../dep/` has no `eml.toml`"
+    );
+}
+
+#[test]
+fn a_dependency_key_must_match_the_package_name() {
+    // S-20
+    let tree = with_dep(
+        "s20",
+        &[(
+            "app/eml.toml",
+            "[package]\nname = \"app\"\n[dependencies]\nutil = { path = \"../dep\" }\n",
+        )],
+    );
+    assert_eq!(
+        refused(&tree.at("app"), &["check", "main.em"]),
+        "error: `eml.toml`: the dependency `util` at `../dep/` is the package `dep`; write `util = { path = \"../dep\", package = \"dep\" }` to use another key"
+    );
+    fs::write(
+        tree.at("app/eml.toml"),
+        "[package]\nname = \"app\"\n[dependencies]\nutil = { path = \"../dep\", package = \"tools\" }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        refused(&tree.at("app"), &["check", "main.em"]),
+        "error: `eml.toml`: `dependencies.util.package` is `tools`, but the package at `../dep/` is named `dep`"
+    );
+}
+
+#[test]
+fn a_package_cannot_depend_on_itself() {
+    // S-21
+    let app = manifest(
+        "app",
+        "[dependencies]\nme = { path = \".\", package = \"app\" }\n",
+    );
+    let tree = Tree::new("s21", &[("eml.toml", &app), ("main.em", SINGLE)]);
+    assert_eq!(
+        refused(&tree.0, &["check", "main.em"]),
+        "error: `eml.toml`: the dependency `me` is this package itself"
+    );
+}
+
+#[test]
+fn a_dependency_needs_a_library() {
+    // S-22
+    let tree = with_dep("s22", &[]);
+    fs::remove_dir_all(tree.at("dep/src")).unwrap();
+    assert_eq!(
+        refused(&tree.at("app"), &["check", "main.em"]),
+        "error: `eml.toml`: the dependency `dep` has no library: `../dep/src/` does not exist"
+    );
+}
+
+#[test]
+fn library_check_needs_a_library() {
+    // S-26
+    let app = manifest("app", "");
+    let tree = Tree::new("s26", &[("eml.toml", &app), ("main.em", SINGLE)]);
+    assert_eq!(
+        refused(&tree.0, &["check", "--manifest", "eml.toml"]),
+        "error: the package `app` (`eml.toml`) has no library: `src/` does not exist"
+    );
+}
+
+#[test]
+fn library_check_refuses_an_unreadable_module() {
+    // S-27
+    let app = manifest("app", "");
+    let tree = Tree::new("s27", &[("eml.toml", &app)]);
+    fs::create_dir_all(tree.at("src/A")).unwrap();
+    fs::write(tree.at("src/A/B.em"), [0xff, 0xfe]).unwrap();
+    assert_eq!(
+        refused(&tree.0, &["check", "--manifest", "eml.toml"]),
+        "error: cannot read `src/A/B.em`: not valid UTF-8"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn library_check_refuses_a_directory_loop() {
+    // S-28
+    let app = manifest("app", "");
+    let tree = Tree::new("s28", &[("eml.toml", &app), ("src/A/B.em", "")]);
+    std::os::unix::fs::symlink("..", tree.at("src/A/Loop")).unwrap();
+    assert_eq!(
+        refused(&tree.0, &["check", "--manifest", "eml.toml"]),
+        "error: `src/A/Loop/` leads back to `src/`; the library's directories form a loop"
+    );
+}
+
+/// `sqrt`をCのライブラリから宣言するモジュール (`tests/ui/run/ffi/libm_sqrt.em`と同じ`link`の行)。
+const LIBM: &str = "link on linux \"libm.so.6\"\nlink on macos \"m\"\nlink on windows \"ucrtbase\"\n\npub extern \"C\" pure sqrt : Float -> Float\npub extern \"C\" pure cbrt : Float -> Float\n";
+
+const CALLS_LIBM: &str = "import std.Float\nimport cm.Libm\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (Float.truncate (Libm.sqrt 9.0)))\n";
+
+/// `unsafe`の許しを`grant`で与えた依存`cm`を持つパッケージ`app`。
+fn with_libm(label: &str, grant: &str) -> Tree {
+    let app = manifest(
+        "app",
+        &format!("[dependencies]\ncm = {{ path = \"../cm\"{grant} }}\n"),
+    );
+    let cm = manifest("cm", "");
+    Tree::new(
+        label,
+        &[
+            ("app/eml.toml", &app),
+            ("app/main.em", CALLS_LIBM),
+            ("cm/eml.toml", &cm),
+            ("cm/src/Libm.em", LIBM),
+        ],
+    )
+}
+
+#[test]
+fn a_dependency_without_the_grant_cannot_declare_c_functions() {
+    let tree = with_libm("ungranted", "");
+    let stderr = ends(eml(&tree.at("app"), &["check", "main.em"]), 1);
+    assert_eq!(stderr.matches("[E1065]").count(), 1, "{stderr}");
+    assert!(stderr.contains("../cm/src/Libm.em:1:1"), "{stderr}");
+}
+
+#[test]
+fn a_granted_dependency_calls_a_c_function() {
+    let tree = with_libm("granted", ", unsafe = true");
+    assert_eq!(succeeds(&tree.at("app"), &["run", "main.em"]), "3\n");
+}
+
+#[test]
+fn a_grant_in_a_dependency_manifest_does_not_reach_further() {
+    let app = manifest(
+        "app",
+        "[dependencies]\nb = { path = \"../b\", unsafe = true }\n",
+    );
+    let b = manifest(
+        "b",
+        "[dependencies]\nc = { path = \"../c\", unsafe = true }\n",
+    );
+    let c = manifest("c", "");
+    const B: &str = "import c.Libm\n\npub root : Float -> Float\nroot x = Libm.sqrt x\n";
+    const MAIN: &str = "import std.Float\nimport b.B\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (Float.truncate (B.root 9.0)))\n";
+    let tree = Tree::new(
+        "further",
+        &[
+            ("app/eml.toml", &app),
+            ("app/main.em", MAIN),
+            ("b/eml.toml", &b),
+            ("b/src/B.em", B),
+            ("c/eml.toml", &c),
+            ("c/src/Libm.em", LIBM),
+        ],
+    );
+    let stderr = ends(eml(&tree.at("app"), &["check", "main.em"]), 1);
+    assert_eq!(stderr.matches("[E1065]").count(), 1, "{stderr}");
+    assert!(stderr.contains("the package `c`"), "{stderr}");
+}
+
+#[test]
+fn a_grant_on_a_dev_dependency_holds() {
+    let app = manifest(
+        "app",
+        "[dev-dependencies]\ncm = { path = \"../cm\", unsafe = true }\n",
+    );
+    let cm = manifest("cm", "");
+    let tree = Tree::new(
+        "dev-grant",
+        &[
+            ("app/eml.toml", &app),
+            ("app/main.em", SINGLE),
+            ("app/tests/t.em", CALLS_LIBM),
+            ("cm/eml.toml", &cm),
+            ("cm/src/Libm.em", LIBM),
+        ],
+    );
+    assert_eq!(succeeds(&tree.at("app"), &["run", "tests/t.em"]), "3\n");
+    assert_eq!(succeeds(&tree.at("app"), &["check", "main.em"]), "");
+}
+
+#[test]
+fn a_helper_does_not_hold_the_permission_of_the_package_under_test() {
+    const LIB: &str = "link on linux \"libm.so.6\"\nlink on macos \"m\"\nlink on windows \"ucrtbase\"\n\npub extern \"C\" pure sqrt : Float -> Float\n";
+    const HELPER: &str = "import app.Lib\n\npub extern \"C\" pure cbrt : Float -> Float\n\npub root : Float -> Float\nroot x = Lib.sqrt x\n";
+    const TEST: &str = "import std.Float\nimport testing.Gen\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (Float.truncate (Gen.root 9.0)))\n";
+    let tree = with_helper(
+        "helper-grant",
+        "[dependencies]\napp = { path = \"..\" }\n",
+        HELPER,
+        &[("src/Lib.em", LIB), ("tests/t.em", TEST)],
+    );
+    let stderr = ends(eml(&tree.0, &["check", "tests/t.em"]), 1);
+    assert_eq!(stderr.matches("E1065").count(), 1, "{stderr}");
+    assert!(stderr.contains("testing/src/Gen.em"), "{stderr}");
+}
+
+#[test]
+fn a_non_boolean_unsafe_in_a_dependency_manifest_is_refused() {
+    let app = manifest("app", "[dependencies]\nb = { path = \"../b\" }\n");
+    let b = manifest(
+        "b",
+        "[dependencies]\nc = { path = \"../c\", unsafe = \"yes\" }\n",
+    );
+    let tree = Tree::new(
+        "unsafe-yes",
+        &[
+            ("app/eml.toml", &app),
+            ("app/main.em", SINGLE),
+            ("b/eml.toml", &b),
+            ("b/src/B.em", ""),
+        ],
+    );
+    assert_eq!(
+        refused(&tree.at("app"), &["check", "main.em"]),
+        "error: `../b/eml.toml`: `dependencies.c.unsafe` must be a boolean"
+    );
+}
+
+#[test]
+fn graph_grants_only_the_root_entries() {
+    let app = manifest(
+        "app",
+        "[dependencies]\nb = { path = \"b\", unsafe = true }\nx = { path = \"x\" }\n[dev-dependencies]\nd = { path = \"d\", unsafe = true }\n",
+    );
+    let b = manifest(
+        "b",
+        "[dependencies]\nc = { path = \"../c\", unsafe = true }\n",
+    );
+    let (c, d, x) = (manifest("c", ""), manifest("d", ""), manifest("x", ""));
+    let tree = Tree::new(
+        "grants",
+        &[
+            ("eml.toml", &app),
+            ("b/eml.toml", &b),
+            ("b/src/B.em", ""),
+            ("c/eml.toml", &c),
+            ("c/src/C.em", ""),
+            ("d/eml.toml", &d),
+            ("d/src/D.em", ""),
+            ("x/eml.toml", &x),
+            ("x/src/X.em", ""),
+        ],
+    );
+    let project = package::for_manifest(&tree.at("eml.toml")).unwrap();
+    let grants: BTreeMap<&str, bool> = project
+        .list()
+        .iter()
+        .map(|package| (package.name.as_deref().unwrap(), package.unsafe_ok))
+        .collect();
+    assert_eq!(
+        grants,
+        BTreeMap::from([
+            ("app", false),
+            ("b", true),
+            ("c", false),
+            ("d", true),
+            ("x", false),
+        ])
+    );
+    // 番号は根から幅優先で、根の依存をキーの順に、次に根のテストだけの依存を並べる
+    let names: Vec<&str> = project
+        .list()
+        .iter()
+        .map(|package| package.name.as_deref().unwrap())
+        .collect();
+    assert_eq!(names, ["app", "b", "x", "d", "c"]);
 }

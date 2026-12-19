@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
@@ -6,9 +7,10 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use eml_cli::build;
+use eml_cli::package::{self, ManifestArg};
 use eml_cli::prof::{self, Profile, Profiled};
 use eml_cli::{
-    Finished, FsProvider, Limits, LinkError, Linker, Masked, Options, Request, Session,
+    Finished, Limits, LinkError, Linker, Masked, ModulePath, Options, Request, Session, Target,
     default_limits, execute, on_the_run_thread, script_host,
 };
 use eml_diagnostics::{has_errors, render};
@@ -26,8 +28,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Check a file and print diagnostics
-    Check { file: PathBuf },
+    /// Check a file and print diagnostics; without FILE, check every module of the library of the package of `--manifest`
+    Check {
+        /// The package's `eml.toml`, or `none` to check FILE as a single file (default: the nearest `eml.toml` above FILE)
+        #[arg(long, value_name = "PATH|none", value_parser = parse_manifest)]
+        manifest: Option<ManifestArg>,
+        #[arg(required_unless_present = "manifest")]
+        file: Option<PathBuf>,
+    },
     /// Check a file and run it if there are no errors (`eml FILE` does the same); the ARGS after FILE go to the script
     #[command(override_usage = "eml run [OPTIONS] <FILE> [ARGS]...")]
     Run {
@@ -55,6 +63,9 @@ enum Command {
         /// How many samples a second `--prof` takes of each running worker: 1 to 1000 (default: 1000)
         #[arg(long, value_name = "N", requires = "prof", value_parser = clap::value_parser!(u32).range(1..=i64::from(eml_prof::MAX_HZ)))]
         prof_hz: Option<u32>,
+        /// The package's `eml.toml`, or `none` to run FILE as a single file (default: the nearest `eml.toml` above FILE)
+        #[arg(long, value_name = "PATH|none", value_parser = parse_manifest)]
+        manifest: Option<ManifestArg>,
         file: PathBuf,
     },
     /// Compile a file into a native executable, linked with the system linker against the runtime library
@@ -74,6 +85,9 @@ enum Command {
         /// Pass ARG to the linker as is, after every other argument (repeatable)
         #[arg(long = "link-arg", value_name = "ARG", allow_hyphen_values = true)]
         link_arg: Vec<String>,
+        /// The package's `eml.toml`, or `none` to build FILE as a single file (default: the nearest `eml.toml` above FILE)
+        #[arg(long, value_name = "PATH|none", value_parser = parse_manifest)]
+        manifest: Option<ManifestArg>,
         file: PathBuf,
     },
     /// Read a profile that `eml run --prof` recorded
@@ -145,8 +159,16 @@ fn main() -> ExitCode {
     let (argv, script_args) = split_script_args(with_run(std::env::args_os().collect()));
     let cli = Cli::parse_from(argv);
     match cli.command {
-        Command::Check { file } => {
-            let Some(session) = load(&file) else {
+        Command::Check { manifest, file } => {
+            let session = match (file, manifest) {
+                (Some(file), manifest) => load(&file, manifest.as_ref()),
+                (None, Some(ManifestArg::Path(manifest))) => load_library(&manifest),
+                (None, _) => {
+                    eprintln!("error: `eml check` without a FILE needs `--manifest PATH`");
+                    None
+                }
+            };
+            let Some(session) = session else {
                 return ExitCode::from(2);
             };
             let diagnostics = session.check().diagnostics;
@@ -163,6 +185,7 @@ fn main() -> ExitCode {
             link,
             linker,
             link_arg,
+            manifest,
             file,
         } => {
             let output =
@@ -174,7 +197,7 @@ fn main() -> ExitCode {
                 linker,
                 link_args: link_arg,
             };
-            build_file(&file, &options)
+            build_file(&file, manifest.as_ref(), &options)
         }
         Command::Prof {
             command:
@@ -242,6 +265,7 @@ fn main() -> ExitCode {
             gui,
             prof,
             prof_hz,
+            manifest,
             file,
         } => {
             // 既定のビルドの`--prof`は、コンパイルとリンクの前に使い方の誤りとして断る (docs/spec/profile.mdの「コマンド」)
@@ -282,7 +306,7 @@ fn main() -> ExitCode {
                 },
                 Mode::Run,
             );
-            let Some(session) = load(&file) else {
+            let Some(session) = load(&file, manifest.as_ref()) else {
                 return ExitCode::from(2);
             };
             let config = process
@@ -352,8 +376,8 @@ fn main() -> ExitCode {
 }
 
 /// `eml build`。診断に誤りがあれば1で、`eml build`の誤りは2で終わる (docs/spec/build.mdの「誤りと終了コード」)。
-fn build_file(file: &Path, options: &build::Options) -> ExitCode {
-    let Some(session) = load(file) else {
+fn build_file(file: &Path, manifest: Option<&ManifestArg>, options: &build::Options) -> ExitCode {
+    let Some(session) = load(file, manifest) else {
         return ExitCode::from(2);
     };
     let compiled = session.compile();
@@ -549,63 +573,48 @@ fn run_value_flags() -> Vec<String> {
 }
 
 /// エントリが読めないことは、読み込みの段に入る前に使い方の誤りとして報告する。依存先が読めないことは E1026 である。
-fn load(path: &Path) -> Option<Session> {
-    match fs::read_to_string(path) {
-        Ok(text) => {
-            let shown = entry_name(path);
-            // 根はエントリのファイルのディレクトリである
-            let root = Path::new(&shown).parent().unwrap_or(Path::new(""));
-            let source = FsProvider::new(root);
-            Some(Session::load(&Request::file(&shown, &text), &source))
-        }
+/// パッケージの誤りも、読み込みの段に入る前に報告する (docs/spec/modules.mdの「manifestの探し方」)。
+fn load(path: &Path, manifest: Option<&ManifestArg>) -> Option<Session> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
         Err(error) => {
             eprintln!("error: cannot read `{}`: {error}", path.display());
+            return None;
+        }
+    };
+    match package::for_entry(path, manifest) {
+        Ok(entry) => Some(Session::load(&entry.request(&text), &entry.source())),
+        Err(error) => {
+            eprintln!("error: {error}");
             None
         }
     }
 }
 
-/// エントリの表示のパス。モジュールの名前は `/` で区切るので、Windows では `\` を `/` に替える
-/// (docs/spec/modules.md の「モジュール」)。
-fn entry_name(path: &Path) -> String {
-    let shown = exact_spelling(path).display().to_string();
-    if cfg!(windows) {
-        shown.replace('\\', "/")
-    } else {
-        shown
-    }
+/// ライブラリの検査のセッション。根のライブラリのどのモジュールも読む (docs/spec/modules.mdの「ライブラリの検査」)。
+fn load_library(manifest: &Path) -> Option<Session> {
+    let read = package::for_manifest(manifest).and_then(|project| {
+        let modules = project.library_modules()?;
+        Ok((project, modules))
+    });
+    let (project, modules) = match read {
+        Ok(read) => read,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return None;
+        }
+    };
+    let modules: Vec<(ModulePath, &str)> = modules
+        .iter()
+        .map(|(path, text)| (path.clone(), text.as_str()))
+        .collect();
+    let request = Request {
+        packages: Cow::Borrowed(project.packages()),
+        target: Target::Library(&modules),
+    };
+    Some(Session::load(&request, &project.source()))
 }
 
-/// エントリのファイル名を、ディレクトリの一覧にある綴りに直す。大文字小文字を区別しないファイルシステムでは
-/// `t/server.em` で `t/Server.em` を開ける。渡された綴りのままでは、依存先の `import Server` がエントリを指すと分からず、
-/// エントリを別のモジュールとしてもう1回読んでしまう (docs/spec/modules.md の「モジュール」)。一覧を読めないか一致する
-/// 名前がなければ、渡されたパスをそのまま使う。
-fn exact_spelling(path: &Path) -> PathBuf {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-        return path.to_path_buf();
-    };
-    let dir = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    let Ok(entries) = fs::read_dir(dir) else {
-        return path.to_path_buf();
-    };
-    let lowered = name.to_lowercase();
-    let mut differently_cased = None;
-    for entry in entries.flatten() {
-        let Ok(actual) = entry.file_name().into_string() else {
-            continue;
-        };
-        if actual == name {
-            return path.to_path_buf();
-        }
-        if actual.to_lowercase() == lowered {
-            differently_cased = Some(actual);
-        }
-    }
-    match differently_cased {
-        Some(actual) => path.with_file_name(actual),
-        None => path.to_path_buf(),
-    }
+fn parse_manifest(text: &str) -> Result<ManifestArg, String> {
+    Ok(ManifestArg::parse(text))
 }

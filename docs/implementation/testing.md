@@ -694,6 +694,8 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 
 `run`が持たないフラグも、ファイルより後ろならスクリプトに渡す。`flags_after_the_file_go_to_the_script`がこれを確かめる。`RunConfig::new`が時計を持つことは`crates/eml_sched/tests/config.rs`が確かめる。`eml`のバイナリを起こすテストは本物の時計で動くので、タイマーを使うプログラムは実際の時間を眠る。UIテストとプロセス内のテストは`RunConfig::new(Clock::virtual_time())`の仮想の時計で動く
 
+パッケージのテストは`crates/eml_cli/tests/packages.rs`にある。パッケージの固定は追跡せず、テストが`common::temp_project`で一時のディレクトリに置き、そこを作業ディレクトリにして`eml`を子として流す。大文字と小文字の違い、読めないファイル、シンボリックリンクの輪は、追跡するファイルでは持ち運べないためである。リポジトリは、根と`tests/`の下に`eml.toml`を置かない。置くと、その下のUIテストのファイルがパッケージのエントリとして読まれる。1つのテストが流す子は高々3つにして、1秒の規則に収める。CLIのテストは終了コードと`error:`の行、診断のコードを確かめ、E1064の助けの文はプロセスの中の読み込みの段のテストが確かめる。
+
 `eml run`のSIGINTのテストは`cfg(unix)`で組む。どれも`libc::kill`でSIGINTを送り、子が書く行か子の終わりを待つ。待ちはどれも子自身の出来事で戻り、時間は測らない。止まりの見張り (`HangGuard`) は、45秒たっても終わらない子を殺してテストを失敗にする。止まったテストが自分のメッセージで終わるためである。45秒はnextestがテストを止める60秒より短いので、メッセージはCIのログにも届く。各テストが何を送って何を確かめるかと、その理由は、`cli.rs`のdocコメントにある。監視のスレッドはSIGINTとSIGTERMを塞いで始まるので、SIGINTはworker 0のスレッドに届く。
 
 `eml run`のSIGTERMのテストも`cfg(unix)`で組み、`libc::kill`でSIGTERMを送るほかはSIGINTのテストと同じ形である。

@@ -7,13 +7,14 @@
 ## コマンド
 
 ```
-eml build [--profile console|gui] [-o|--output PATH] [--link KEY=VALUE]... [--linker PROGRAM] [--link-arg ARG]... <FILE>
+eml build [--manifest PATH|none] [--profile console|gui] [-o|--output PATH] [--link KEY=VALUE]... [--linker PROGRAM] [--link-arg ARG]... <FILE>
 ```
 
 - `--profile`: アプリのプロファイル。既定は`console`である (「プロファイルと変種」)
 - `-o`、`--output`: 実行ファイルのパス。既定は、FILEの名前から拡張子を1つ外した名前で、作業ディレクトリに置く。Windowsでは`.exe`を付ける
 - `--link KEY=VALUE`: `link`の項目にKEYと書いたライブラリの代わりに、VALUEをリンクする。値の読み方と意味は`eml run`と同じである ([ネイティブの実行系](native.md)の「`--link`」)
 - `--linker PROGRAM`: 見つけたリンカの代わりにPROGRAMを使う (「リンカ」)。PROGRAMは、対象のリンカと同じ書き方の引数を受け付けなければならない。Unixでは`cc`のようなCのコンパイラのドライバ、Windowsでは`link.exe`の書き方である
+- `--manifest PATH|none`: エントリのパッケージのmanifestを選ぶ。`eml run`と同じである ([モジュールと名前解決](modules.md)の「manifestの探し方」)
 - `--link-arg ARG`: ARGをそのまま、リンカの引数の最後に足す。何度でも書けて、書いた順に並ぶ。リンカに生のオプションを渡す方法は、これだけである
 
 対象を選ぶフラグはなく、コンパイラ自身の対象のアプリだけを組む。スクリプトの引数も、`--debug-heap`、`--workers`、`--gui`、`--prof`もない。アプリは速いモードでだけ動き、設定として読むのは環境変数`EML_WORKERS`だけだからである ([ネイティブの実行系](native.md)の「アプリの始まり」)。出力の記号は取り除かず、取り除くフラグもない。`eml build`はシグナルのハンドラを入れない。
