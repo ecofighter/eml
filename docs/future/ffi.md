@@ -16,7 +16,7 @@
 
 | # | 領域 | 決定 |
 |---|---|---|
-| 1 | 宣言の場所 | 利用者のモジュールに `extern "C"` を書ける。利用者のモジュールの extern を拒む E1033 は、ABI も属性もない素の `extern` だけに狭める |
+| 1 | 宣言の場所 | `unsafe`の許しを持つパッケージ (根のパッケージ、根が`unsafe = true`で許した依存、`std`) のモジュールに`extern "C"`を書ける。利用者のモジュールのexternを拒むE1033は、ABIも属性もない素の`extern`だけに狭める |
 | 2 | 属性 | ABI の文字列と名前の間に `pure`、`blocking`、`symbol "<C の名前>"` を書ける。どれも文脈で決まる語で、識別子を奪わない |
 | 3 | 整数の幅 | C の整数の幅は `Int as int` のように型の後に書く。C の型の名前は `int`、`int32_t`、`int64_t`、`size_t` の4つで、`long` は入れない。ただの `Int` は `int64_t` である |
 | 4 | ライブラリ | `link on linux "openblas"`、`link on macos framework "Accelerate"`のようにOSごとに書く。Cの記号の名前空間はプログラムに1つで、記号はプログラムのすべての`link`を初めて現れた順に並べたものから探す。CLIの`--link KEY=VALUE`は、`link`に書いた文字列がKEYのitemを、プログラム全体でVALUEに替える |
