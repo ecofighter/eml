@@ -251,7 +251,7 @@ impl BodyCheck<'_, '_> {
                 {
                     diagnostic = diagnostic.with_help(format!(
                         "add `{leaf_shown} =>` to the signature of `{}`",
-                        self.function.name
+                        self.function_name()
                     ));
                 }
                 Some(diagnostic)

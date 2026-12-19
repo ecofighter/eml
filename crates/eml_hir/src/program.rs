@@ -1,6 +1,7 @@
 //! プログラム全体の HIR と、プログラム全体で一意な item の ID
 //! (docs/implementation/architecture.md の「`eml_hir` の内部」)。
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::fmt;
@@ -18,7 +19,7 @@ use crate::hir::{
     InstanceDef, LangItems, Method, Operation, Signature, TypeDef,
 };
 use crate::item_tree::ModulePath;
-use crate::names::DisplayNames;
+use crate::names::{DisplayNames, NamesView};
 use crate::package::PackageId;
 
 pub type ModuleId = Idx<Module>;
@@ -440,6 +441,20 @@ impl Program {
             ValueItem::Constructor(id) => &self[id].name,
             ValueItem::Method(id) => &self[id].name,
             ValueItem::Binding(id) => &self[id].name,
+        }
+    }
+
+    /// 診断が書く関数の名前。instanceのメソッドは、HIRの名前 (ダンプのための正式な名前) でなく、クラスと頭の型を
+    /// `names`の場所から綴る (docs/spec/modules.mdの「標準ライブラリ」)。
+    pub fn shown_function_name<'a>(&'a self, id: FunctionId, names: NamesView<'a>) -> Cow<'a, str> {
+        match self[id].kind {
+            FunctionKind::InstanceMethod(instance, method) => Cow::Owned(format!(
+                "{} {}.{}",
+                names.class(self[instance].class),
+                names.ty(self[instance].head),
+                self[method].name
+            )),
+            _ => Cow::Borrowed(&self[id].name),
         }
     }
 

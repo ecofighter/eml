@@ -232,7 +232,7 @@ pub struct DefMap {
     builtin_paths: Vec<(Builtin, String)>,
     lang: LangItems,
     externs: ExternIndex,
-    /// 表示名と、診断がモジュールの名前を場所から綴るのに使うパッケージの表 (`Loaded::packages`、`Loaded::test`)。
+    /// 表示名と、診断がモジュールの名前を場所から綴るのに使うパッケージの表 (`Loaded::packages`) とテストの旗 (`Loaded::test`)。
     names: DisplayNames,
 }
 

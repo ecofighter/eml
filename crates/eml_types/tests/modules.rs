@@ -295,3 +295,47 @@ fn a_qualified_effect_is_not_inserted_by_a_fix_or_a_help() {
     ---
     ");
 }
+
+/// 診断がinstanceのメソッドを名指すときは、クラスと頭の型を場所から綴る。`a`の中では`Base.Vec.Vec`、根からは
+/// パッケージの名前と違うキー`k`で`k.Base.Vec.Vec`である。根も`Vec`を定義するので、どちらも修飾する
+/// (docs/spec/modules.mdの「標準ライブラリ」)。
+#[test]
+fn an_instance_method_is_named_from_the_place() {
+    let a_vec = "pub data Vec = | V Int\n\ninstance Show Vec where\n  show _ = 1\n";
+    let entry = "import k.Base.Vec as V\n\ndata Vec = | R\n\nclass Size t where\n  size : t -> Int\n\ninstance Size V.Vec where\n  size _ = \"x\"\n";
+    let packages = eml_hir::Packages::new(
+        vec![
+            eml_hir::Package {
+                name: None,
+                shown: String::new(),
+                deps: vec![eml_hir::Dependency {
+                    key: "k".to_string(),
+                    package: eml_hir::PackageId::new(1),
+                }],
+                unsafe_ok: false,
+            },
+            eml_hir::Package {
+                name: Some("a".to_string()),
+                shown: "a/".to_string(),
+                deps: Vec::new(),
+                unsafe_ok: false,
+            },
+        ],
+        Vec::new(),
+    )
+    .unwrap();
+    let files = [(eml_hir::PackageId::new(1), "Base/Vec.em", a_vec)];
+    let checked =
+        eml_test_support::check(eml_test_support::with_packages(entry, &packages, &files));
+    insta::assert_snapshot!(
+        eml_test_support::full_with_paths(checked.files(), &checked.diagnostics),
+        @"
+    E2001 test.em 9:12 mismatched types
+      test.em 9:12 expected `Int`, found `String`
+      test.em 9:3 expected because of the signature of `Size k.Base.Vec.Vec.size`
+    E2001 a/Base/Vec.em 4:12 mismatched types
+      a/Base/Vec.em 4:12 expected `String`, found `Int`
+      a/Base/Vec.em 4:3 expected because of the signature of `Show Base.Vec.Vec.show`
+    "
+    );
+}

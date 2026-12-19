@@ -101,8 +101,8 @@ impl ItemLowering<'_> {
         let context = self.lower_context(node.context(), &generics, ContextScope::Instance, None);
         let names = self.def_map.display_names().view(Some(self.module));
         let (class_name, ty_name) = (names.class(class), names.ty(head.ty));
-        // HIRの関数の名前はダンプが見せるので、ダンプと同じく正式な名前で修飾する。Core IRの名前はこれを使わず、
-        // 名前のための表で書く (docs/spec/core-ir.mdの「メソッドの解決」)
+        // HIRの関数の名前は、ダンプと同じく正式な名前で修飾する。診断は`Program::shown_function_name`で場所から綴り、
+        // Core IRの名前は名前のための表で書くので、どちらもこの名前を使わない (docs/spec/core-ir.mdの「メソッドの解決」)
         let canonical = NamesView::canonical(self.def_map.display_names());
         let method_prefix = format!("{} {}", canonical.class(class), canonical.ty(head.ty));
         // セッションのモジュールどうしは同じモジュールとみなす (`DefMap::same_scope`)

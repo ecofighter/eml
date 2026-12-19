@@ -123,7 +123,7 @@ impl BodyCheck<'_, '_> {
             codes::TYPE_MISMATCH,
             format!(
                 "`{}` has {} but its signature has {}",
-                self.function.name,
+                self.function_name(),
                 count(self.body.params.len(), "parameter"),
                 count(index, "arrow"),
             ),
@@ -301,7 +301,7 @@ impl BodyCheck<'_, '_> {
         let file = self.file();
         match &self.ambient_source {
             AmbientSource::Signature => {
-                let function = &self.function.name;
+                let function = &self.function_name();
                 let method = match self.function.kind {
                     FunctionKind::InstanceMethod(_, method)
                     | FunctionKind::DefaultMethod(method) => Some(&self.program[method]),
@@ -472,7 +472,7 @@ impl BodyCheck<'_, '_> {
                         self.signature_range(),
                         format!(
                             "the signature of `{}` does not allow it",
-                            self.function.name
+                            self.function_name()
                         ),
                     )),
                     _ => diagnostic,
@@ -519,7 +519,8 @@ impl BodyCheck<'_, '_> {
     }
 
     /// どのエフェクトも、表示名が宣言の名前と同じか。修飾した表示名と`E#1`はソースに書ける綴りでないので、helpの例と
-    /// fixに挿さない (docs/implementation/diagnostics.mdのE2002)。
+    /// fixに挿さない。型検査の段は名前の表を持たないので、宣言の名前が場所で引けるかは確かめない
+    /// (docs/implementation/diagnostics.mdのE2002)。
     fn writable(&self, effects: &[EffectId]) -> bool {
         let names = self.names();
         effects
@@ -648,7 +649,7 @@ impl BodyCheck<'_, '_> {
                 self.signature_range(),
                 format!(
                     "expected because of the signature of `{}`",
-                    self.function.name
+                    self.function_name()
                 ),
             )),
             Origin::Annotation(annotation) => diagnostic.with_secondary(Label::new(

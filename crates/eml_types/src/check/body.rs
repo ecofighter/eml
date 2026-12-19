@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use eml_diagnostics::{Diagnostic, FileId, Label, SourceFiles, TextRange};
 use eml_hir::{
     Body, Closure, ConstructorId, ExprId, ExprKind, Function, FunctionId, Literal, LocalFunction,
@@ -186,6 +188,12 @@ impl BodyCheck<'_, '_> {
     /// (docs/spec/modules.mdの「名前の解決」)。
     pub(super) fn names(&self) -> NamesView<'_> {
         self.program.names.view(Some(self.function_id.module))
+    }
+
+    /// 診断の文に書く本体の関数の名前。instanceのメソッドは場所から綴る。
+    pub(super) fn function_name(&self) -> Cow<'_, str> {
+        self.program
+            .shown_function_name(self.function_id, self.names())
     }
 
     pub(super) fn signature_range(&self) -> TextRange {
