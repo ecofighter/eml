@@ -1181,6 +1181,35 @@ mod app {
     }
 }
 
+/// 依存のパッケージのモジュールを読むエントリも、組んだアプリとして動く。
+#[test]
+#[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+fn a_package_with_a_dependency_builds_and_runs() {
+    let dir = crate::common::temp_project(
+        "aot-package",
+        &[
+            (
+                "app/eml.toml",
+                "[package]\nname = \"app\"\n[dependencies]\ndep = { path = \"../dep\" }\n",
+            ),
+            (
+                "app/main.em",
+                "import dep.Util\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (Util.twice 4))\n",
+            ),
+            ("dep/eml.toml", "[package]\nname = \"dep\"\n"),
+            (
+                "dep/src/Util.em",
+                "pub twice : Int -> <Panic> Int\ntwice x = x + x\n",
+            ),
+        ],
+    );
+    let app = app::App::build(&dir.join("app/main.em"), "console", &[]);
+    let output = app.run(&[], &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", app::stderr(&output));
+    assert_eq!(app::stdout(&output), "8\n");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// 組んだアプリのリンクの検査。残るエントリ、依存する共有ライブラリ、形式の事実、大きさ、通知、Cの関数の呼び出しを
 /// 確かめる (docs/spec/build.md)。
 mod link {

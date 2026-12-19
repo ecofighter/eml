@@ -65,6 +65,11 @@ impl Project {
         FsProvider::with_libraries(self.graph.libraries.clone())
     }
 
+    /// グラフの各パッケージのmanifestのファイル (正規のパス)。
+    pub(crate) fn manifests(&self) -> &[PathBuf] {
+        &self.graph.manifests
+    }
+
     fn name(&self) -> &str {
         &self.graph.root.name
     }
@@ -184,6 +189,22 @@ impl Entry {
                 },
             },
         }
+    }
+
+    /// このエントリのファイルと、`session`が読んだモジュールのファイルと、グラフのmanifestのファイル。1つのファイルの形には
+    /// manifestがない。`eml build`が出力の上書きを断るのに使う (docs/spec/build.mdの「コマンド」)。
+    pub fn read_files(&self, session: &crate::Session) -> Vec<PathBuf> {
+        let source = self.source();
+        let mut files = vec![PathBuf::from(&self.shown)];
+        files.extend(
+            session
+                .read_modules()
+                .filter_map(|(package, path, _)| source.file(package, path)),
+        );
+        if let Some(project) = &self.project {
+            files.extend(project.manifests().iter().cloned());
+        }
+        files
     }
 
     /// モジュールを読むソース。

@@ -16,6 +16,8 @@ pub(super) struct Graph {
     pub(super) packages: Packages,
     /// 各パッケージのライブラリのディレクトリ。ライブラリのないパッケージは`None`である。
     pub(super) libraries: Vec<Option<PathBuf>>,
+    /// 各パッケージのmanifestのファイル (正規のパス)。
+    pub(super) manifests: Vec<PathBuf>,
     /// 根のmanifest。
     pub(super) root: Manifest,
 }
@@ -109,6 +111,10 @@ pub(super) fn read(dir: PathBuf, shown: String) -> Result<Graph, Error> {
     same_names(&nodes)?;
     cycle(&nodes, &deps)?;
     let libraries = nodes.iter().map(Node::library).collect();
+    let manifests = nodes
+        .iter()
+        .map(|node| node.canonical.join(MANIFEST))
+        .collect();
     let mut list: Vec<Package> = nodes
         .iter()
         .zip(deps)
@@ -133,6 +139,7 @@ pub(super) fn read(dir: PathBuf, shown: String) -> Result<Graph, Error> {
         list,
         packages,
         libraries,
+        manifests,
         root,
     })
 }

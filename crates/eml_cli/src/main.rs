@@ -377,7 +377,7 @@ fn main() -> ExitCode {
 
 /// `eml build`。診断に誤りがあれば1で、`eml build`の誤りは2で終わる (docs/spec/build.mdの「誤りと終了コード」)。
 fn build_file(file: &Path, manifest: Option<&ManifestArg>, options: &build::Options) -> ExitCode {
-    let Some(session) = load(file, manifest) else {
+    let Some((entry, session)) = open(file, manifest) else {
         return ExitCode::from(2);
     };
     let compiled = session.compile();
@@ -385,7 +385,9 @@ fn build_file(file: &Path, manifest: Option<&ManifestArg>, options: &build::Opti
     let Some(program) = compiled.program else {
         return ExitCode::from(1);
     };
-    match build::build(&session, &program, &compiled.link_keys, options) {
+    // 出力が上書きしてはならないソース。エントリと、読んだモジュールと、グラフのmanifest
+    let sources = entry.read_files(&session);
+    match build::build(&session, &program, &compiled.link_keys, &sources, options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
@@ -575,6 +577,11 @@ fn run_value_flags() -> Vec<String> {
 /// エントリが読めないことは、読み込みの段に入る前に使い方の誤りとして報告する。依存先が読めないことは E1026 である。
 /// パッケージの誤りも、読み込みの段に入る前に報告する (docs/spec/modules.mdの「manifestの探し方」)。
 fn load(path: &Path, manifest: Option<&ManifestArg>) -> Option<Session> {
+    open(path, manifest).map(|(_, session)| session)
+}
+
+/// `load`と同じで、エントリのパッケージも返す。
+fn open(path: &Path, manifest: Option<&ManifestArg>) -> Option<(package::Entry, Session)> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) => {
@@ -583,7 +590,10 @@ fn load(path: &Path, manifest: Option<&ManifestArg>) -> Option<Session> {
         }
     };
     match package::for_entry(path, manifest) {
-        Ok(entry) => Some(Session::load(&entry.request(&text), &entry.source())),
+        Ok(entry) => {
+            let session = Session::load(&entry.request(&text), &entry.source());
+            Some((entry, session))
+        }
         Err(error) => {
             eprintln!("error: {error}");
             None

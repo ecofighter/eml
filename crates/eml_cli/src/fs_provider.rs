@@ -26,6 +26,12 @@ impl FsProvider {
         }
     }
 
+    /// `package`のモジュール`path`のファイル。ライブラリのないパッケージにはない。
+    pub(crate) fn file(&self, package: PackageId, path: &ModulePath) -> Option<PathBuf> {
+        let library = self.libraries.get(package.index())?.as_ref()?;
+        Some(library.join(path.file_path()))
+    }
+
     /// パッケージのグラフのソース。`libraries`は添字が`PackageId`の、各パッケージのライブラリのディレクトリである。
     pub(crate) fn with_libraries(libraries: Vec<Option<PathBuf>>) -> FsProvider {
         FsProvider { libraries }
