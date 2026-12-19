@@ -1,12 +1,13 @@
 //! `extern "C"` の関数のシグネチャの検査。型の対応と効果の行は docs/spec/declarations.md の「型の対応」にある。
 
+use std::borrow::Cow;
 use std::fmt::Write;
 
 use eml_diagnostics::{Diagnostic, FileId, Label, TextRange};
 use eml_extern::{CInt, ExternType, c_faults};
 use eml_hir::{
-    Builtin, CDecl, EffectId, FunctionId, FunctionKind, ModuleOrigin, Program, RowRef, Signature,
-    TypeDefId, TypeDefKind, TypeRefId, TypeRefKind,
+    Builtin, CDecl, EffectId, FunctionId, FunctionKind, ModuleOrigin, NamesView, Program, RowRef,
+    Signature, TypeDefId, TypeDefKind, TypeRefId, TypeRefKind,
 };
 use rustc_hash::FxHashSet;
 
@@ -71,6 +72,7 @@ pub(crate) fn check(program: &Program, function: FunctionId) -> Result<CShape, V
     };
     let mut checker = Checker {
         program,
+        names: program.names.view(Some(function.module)),
         signature,
         decl: program.c_decl(decl),
         file: program.file(function.module),
@@ -103,6 +105,8 @@ struct Spine<'s> {
 
 struct Checker<'a> {
     program: &'a Program,
+    /// 宣言のモジュールから見た表示名。診断は宣言を指す。
+    names: NamesView<'a>,
     signature: &'a Signature,
     decl: &'a CDecl,
     file: FileId,
@@ -555,11 +559,11 @@ impl<'a> Checker<'a> {
     }
 
     fn show_effects(&self, effects: &[Expected]) -> String {
-        let names: Vec<&str> = effects
+        let names: Vec<Cow<'_, str>> = effects
             .iter()
             .map(|effect| match effect {
-                Expected::Effect(id) => self.program.names.effect(*id),
-                Expected::Async => "Async",
+                Expected::Effect(id) => self.names.effect(*id),
+                Expected::Async => Cow::Borrowed("Async"),
             })
             .collect();
         format!("<{}>", names.join(", "))
@@ -570,7 +574,7 @@ impl<'a> Checker<'a> {
             effects
                 .iter()
                 .map(|effect| {
-                    let mut text = self.program.names.effect(effect.effect).to_string();
+                    let mut text = self.names.effect(effect.effect).to_string();
                     for &arg in &effect.args {
                         write!(text, " {}", self.atom(arg)).unwrap();
                     }
@@ -598,7 +602,7 @@ impl<'a> Checker<'a> {
         match &self.signature.types[id].kind {
             TypeRefKind::Error => "<error>".to_string(),
             TypeRefKind::Con(def, args, rows) => {
-                let mut text = self.program.names.ty(*def).to_string();
+                let mut text = self.names.ty(*def).to_string();
                 for &arg in args {
                     write!(text, " {}", self.atom(arg)).unwrap();
                 }

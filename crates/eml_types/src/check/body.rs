@@ -1,8 +1,8 @@
 use eml_diagnostics::{Diagnostic, FileId, Label, SourceFiles, TextRange};
 use eml_hir::{
     Body, Closure, ConstructorId, ExprId, ExprKind, Function, FunctionId, Literal, LocalFunction,
-    LocalId, MatchArm, OperationId, PatId, PatKind, Program, Res, Segment, Stmt, TypeRefId,
-    TypeRefKind, ValueItem, VarId,
+    LocalId, MatchArm, NamesView, OperationId, PatId, PatKind, Program, Res, Segment, Stmt,
+    TypeRefId, TypeRefKind, ValueItem, VarId,
 };
 use la_arena::ArenaMap;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -180,6 +180,12 @@ pub(super) enum Arrow {
 impl BodyCheck<'_, '_> {
     pub(super) fn file(&self) -> FileId {
         self.file
+    }
+
+    /// 診断の文に書く表示名。主のラベルは本体のモジュールにあるので、そのモジュールから綴る
+    /// (docs/spec/modules.mdの「名前の解決」)。
+    pub(super) fn names(&self) -> NamesView<'_> {
+        self.program.names.view(Some(self.function_id.module))
     }
 
     pub(super) fn signature_range(&self) -> TextRange {
@@ -1124,7 +1130,7 @@ impl BodyCheck<'_, '_> {
             this.table.unify(ty, expected)
         });
         if unified.is_err() {
-            let names = &self.program.names;
+            let names = self.names();
             let origin = Origin::ConstructorPattern {
                 constructor: names.constructor(ctor).to_string(),
                 ty: names.ty(self.program[ctor].ty).to_string(),

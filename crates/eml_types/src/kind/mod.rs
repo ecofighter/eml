@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use eml_diagnostics::{FileId, TextRange, TextSize};
-use eml_hir::{DisplayNames, OperationId, VarId};
+use eml_hir::{DisplayNames, NamesView, OperationId, VarId};
 
 use crate::store::{TypeId, TypeStore};
 use crate::table::Row;
@@ -288,9 +288,10 @@ impl DiscardSite {
 impl KindReason {
     /// 同じ範囲の由来を並べる順。種類は宣言の順で、同じ種類は中身の名前と位置を順に比べる。中身の違う由来は鍵も違うので、
     /// 同じ値の持ち越しの違反から報告する1件を、制約が並んだ順に左右されずに選べる
-    /// (docs/implementation/diagnostics.md の E3006)。型は表示した文字列で比べる。ID は検査の順で決まるので、鍵に
-    /// すると並びが検査の順に左右される。
+    /// (docs/implementation/diagnostics.mdのE3006)。型は表示した文字列で比べる。IDは検査の順で決まるので、鍵に
+    /// すると並びが検査の順に左右される。名前は場所によらない正式な名前で書く (`NamesView::canonical`)。
     pub fn order_key(&self, types: &TypeStore, names: &DisplayNames) -> (u8, Vec<KeyPart>) {
+        let names = NamesView::canonical(names);
         match self {
             KindReason::UsedMoreThanOnce {
                 name,
@@ -348,7 +349,7 @@ impl KindReason {
             }
             KindReason::OmittedReturn { ty } => (
                 10,
-                vec![KeyPart::Text(types.display(*ty, names).to_string())],
+                vec![KeyPart::Text(types.display(*ty, &names).to_string())],
             ),
             KindReason::DiscardedField { name, site } => {
                 (11, vec![text(name), number(site.order_key())])

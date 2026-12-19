@@ -2,12 +2,12 @@
 
 use std::fmt::Write;
 
-use eml_hir::{DisplayNames, ModuleId, Program, ValueItem};
+use eml_hir::{ModuleId, NamesView, Program, ValueItem};
 
 use crate::kind::Bound;
 use crate::kind::problem::KindScheme;
 use crate::shape::Shape;
-use crate::store::{TypeId, TypeStore};
+use crate::store::{TypeId, TypeNames, TypeStore};
 use crate::ty::{KindConstraint, KindTerm, Linearity, Multiplicity, RowTerm};
 use crate::{DeclType, TypedProgram};
 
@@ -26,7 +26,8 @@ pub fn dump_linear(program: &Program, typed: &TypedProgram) -> String {
 }
 
 fn write_dump(program: &Program, typed: &TypedProgram, linear: bool) -> String {
-    let names = &program.names;
+    // ダンプは場所によらない正式な名前で修飾する (docs/spec/modules.mdの「標準ライブラリ」)
+    let names = &NamesView::canonical(&program.names);
     // `Shape::kind_names` が表示のために作る型を登録するので、型検査の結果の表は変えずに複製する
     let mut types = typed.types.clone();
     let modules: Vec<ModuleId> = program
@@ -82,7 +83,7 @@ fn write_dump(program: &Program, typed: &TypedProgram, linear: bool) -> String {
     out
 }
 
-fn show(types: &TypeStore, ty: TypeId, names: &DisplayNames, linear: bool) -> String {
+fn show(types: &TypeStore, ty: TypeId, names: &dyn TypeNames, linear: bool) -> String {
     if linear {
         types.display_kinds(ty, names).to_string()
     } else {
@@ -102,7 +103,7 @@ fn write_decl(
     let Some(declared) = typed.decls.get(&decl) else {
         return;
     };
-    let names = &program.names;
+    let names = &NamesView::canonical(&program.names);
     let ty = show(types, declared.ty, names, linear);
     writeln!(out, "{} : {ty}", program.value_name(decl)).unwrap();
     write_kinds(out, types, names, declared);
@@ -121,7 +122,12 @@ fn write_decl(
     }
 }
 
-fn write_kinds(out: &mut String, types: &mut TypeStore, names: &DisplayNames, declared: &DeclType) {
+fn write_kinds(
+    out: &mut String,
+    types: &mut TypeStore,
+    names: &dyn TypeNames,
+    declared: &DeclType,
+) {
     let constraints = kind_constraints(types, &declared.shape, &declared.kinds);
     if !constraints.is_empty() {
         let kinds: Vec<String> = constraints

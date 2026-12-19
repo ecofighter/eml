@@ -18,7 +18,7 @@ pub use hir::*;
 pub use item_tree::*;
 pub use load::*;
 pub use lower::{lower, visit_row_type_vars, visit_type_vars};
-pub use names::DisplayNames;
+pub use names::{DisplayNames, NamesView};
 pub use package::*;
 pub use pretty::pretty;
 pub use program::*;

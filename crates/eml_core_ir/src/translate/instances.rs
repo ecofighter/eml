@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use eml_extern::{Extern, RuntimeEntry};
 use eml_hir::{
     CoreMethod, ExprId, ExprKind, FunctionId, FunctionKind, InputKind, InstanceOrigin, MethodId,
-    MethodImpl, ModuleOrigin, Program as HirProgram, TypeDefId, TypeDefKind, ValueItem,
+    MethodImpl, ModuleOrigin, NamesView, Program as HirProgram, TypeDefId, TypeDefKind, ValueItem,
 };
 use eml_types::{
     BodyTypes, InputDisplay, InstanceNode, Instantiation, Lin, Resolution, RowYield, TypeId,
@@ -730,7 +730,7 @@ impl Collector<'_> {
                 format!(
                     "`{}` at `{}`",
                     hir[function].name,
-                    store.display_linear(found.signature, &hir.names)
+                    store.display_linear(found.signature, &NamesView::canonical(&hir.names))
                 )
             };
             for (expr, &target) in found.targets.iter() {
@@ -747,9 +747,9 @@ impl Collector<'_> {
                     store.lin_compatible_inner(types.exprs[expr], callee.signature),
                     "internal error: in {}, a reference of type `{}` meets unr with lin in its callee `{}` at `{}`",
                     instance(store),
-                    store.display_linear(types.exprs[expr], &hir.names),
+                    store.display_linear(types.exprs[expr], &NamesView::canonical(&hir.names)),
                     hir[callee.function].name,
-                    store.display_linear(callee.signature, &hir.names),
+                    store.display_linear(callee.signature, &NamesView::canonical(&hir.names)),
                 );
             }
             for (expr, instantiation) in types.instantiations.iter() {
@@ -762,9 +762,9 @@ impl Collector<'_> {
                     store.lin_compatible_inner(types.exprs[expr], declared),
                     "internal error: in {}, a reference of type `{}` meets unr with lin in operation `{}` at `{}`",
                     instance(store),
-                    store.display_linear(types.exprs[expr], &hir.names),
+                    store.display_linear(types.exprs[expr], &NamesView::canonical(&hir.names)),
                     hir[op].name,
-                    store.display_linear(declared, &hir.names),
+                    store.display_linear(declared, &NamesView::canonical(&hir.names)),
                 );
             }
             let body = hir
@@ -797,8 +797,8 @@ impl Collector<'_> {
                             "internal error: in {}, a clause of `{}` takes `{}`, which meets unr with lin in the declared `{}`",
                             instance(store),
                             hir[clause.op].name,
-                            store.display_linear(clause_ty, &hir.names),
-                            store.display_linear(declared_ty, &hir.names),
+                            store.display_linear(clause_ty, &NamesView::canonical(&hir.names)),
+                            store.display_linear(declared_ty, &NamesView::canonical(&hir.names)),
                         );
                     }
                 }
@@ -1054,16 +1054,13 @@ fn generated_base(hir: &HirProgram, names: &NameTable, generated: &Generated) ->
     }
 }
 
-/// HIR の関数の、鍵を付ける前の名前。セッションの instance のメソッドは、HIR の名前でなく、型とクラスの中段の名前で
-/// 書く。HIR の名前は利用者向けの表示名で、型を定義し直すと古い instance のメソッドの名前が `Show Color#1.show` に
-/// 変わり、新しい instance のメソッドが古い名前を受け継ぐためである
-/// (docs/spec/core-ir.md の「REPL の入力」)。
+/// HIRの関数の、鍵を付ける前の名前。instanceのメソッドは、HIRの名前でなく、名前のための表 (`NameTable`) で型とクラスを
+/// 書く。HIRの名前は表示名の表で修飾するので、修飾するかどうかが読み込んだプログラムのほかの部分で変わり、REPLでは
+/// 型を定義し直すと`Show Color#1.show`に変わるためである (docs/spec/core-ir.mdの「メソッドの解決」)。
 pub(super) fn function_base(hir: &HirProgram, names: &NameTable, function: FunctionId) -> String {
     let module = function.module;
     match hir[function].kind {
-        FunctionKind::InstanceMethod(instance, method)
-            if matches!(hir.modules[module].origin, ModuleOrigin::Session(_)) =>
-        {
+        FunctionKind::InstanceMethod(instance, method) => {
             let class = names.class(hir[instance].class);
             let name = format!(
                 "{class} {}.{}",

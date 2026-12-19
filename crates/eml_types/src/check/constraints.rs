@@ -3,7 +3,7 @@
 //! instance を引き直す。
 
 use eml_diagnostics::{Diagnostic, Label};
-use eml_hir::{ClassId, ExprId, FunctionKind, Program, TypeVarId, ValueItem};
+use eml_hir::{ClassId, ExprId, FunctionKind, NamesView, Program, TypeVarId, ValueItem};
 use rustc_hash::FxHashSet;
 
 use crate::codes;
@@ -224,14 +224,15 @@ impl BodyCheck<'_, '_> {
                 if self.types.contains_error(root_ty) || self.types.contains_error(leaf_ty) {
                     return None;
                 }
-                let root_shown = show_constraint(self.program, self.types, root.0, root_ty);
-                let leaf_shown = show_constraint(self.program, self.types, leaf.0, leaf_ty);
+                let names = self.names();
+                let root_shown = show_constraint(names, self.types, root.0, root_ty);
+                let leaf_shown = show_constraint(names, self.types, leaf.0, leaf_ty);
                 let mut diagnostic = Diagnostic::error(
                     codes::NO_INSTANCE,
                     format!(
                         "no instance of `{}` for `{}`",
-                        self.program.names.class(leaf.0),
-                        self.types.display(leaf_ty, &self.program.names)
+                        names.class(leaf.0),
+                        self.types.display(leaf_ty, &names)
                     ),
                     Label::new(
                         self.file(),
@@ -265,7 +266,7 @@ impl BodyCheck<'_, '_> {
                         codes::AMBIGUOUS_CONSTRAINT,
                         format!(
                             "cannot decide which instance of `{}` to use for `{name}`",
-                            self.program.names.class(class)
+                            self.names().class(class)
                         ),
                         Label::new(self.file(), range, "the type here is never decided"),
                     )
@@ -279,13 +280,12 @@ impl BodyCheck<'_, '_> {
 /// 制約 `C T` の表示。`T` が引数のある型構成子 (row の引数だけでもよい) か関数型なら、括弧で囲む (`Same (Box (Int -> Int))`)。タプルは
 /// 自分の括弧を持つ。文字列の空白で決めないのは、`(Int, Int) -> Int` のように括弧で始まる関数型があるためである。
 pub(super) fn show_constraint(
-    program: &Program,
+    names: NamesView<'_>,
     types: &TypeStore,
     class: ClassId,
     ty: TypeId,
 ) -> String {
-    let names = &program.names;
-    let shown = types.display(ty, names);
+    let shown = types.display(ty, &names);
     let class = names.class(class);
     match types.kind(ty) {
         TypeKind::Fn { .. } => format!("{class} ({shown})"),

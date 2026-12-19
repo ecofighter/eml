@@ -11,8 +11,8 @@ use crate::codes;
 use crate::hir::{ExternIndex, LangItems, ParamSort};
 use crate::item_tree::{Fixity, ImportName, InputItemKind, ItemTree, duplicate, first_item_start};
 use crate::load::{ImportTarget, Loaded, LoadedModule, PRELUDE_QUALIFIER};
-use crate::names::{Definer, DisplayNames};
-use crate::package::{PackageNames, Place};
+use crate::names::{Definer, DisplayNames, NamesView, Spelling};
+use crate::package::Place;
 use crate::program::{
     BindingId, Builtin, ClassId, ConstructorId, EffectId, FunctionId, ItemId, ModuleId,
     ModuleOrigin, OperationId, TypeDefId, TypeItem, ValueItem,
@@ -232,11 +232,8 @@ pub struct DefMap {
     builtin_paths: Vec<(Builtin, String)>,
     lang: LangItems,
     externs: ExternIndex,
+    /// 表示名と、診断がモジュールの名前を場所から綴るのに使うパッケージの表 (`Loaded::packages`、`Loaded::test`)。
     names: DisplayNames,
-    /// 要求のパッケージの表の、許しのビットを除いた写し (`Loaded::packages`)。診断がモジュールの名前を場所から綴るのに使う。
-    packages: PackageNames,
-    /// `Loaded::test`。
-    test: bool,
 }
 
 /// モジュール0を`core.Prelude`、1を`std.Prelude`として読む。エントリは`Loaded::entry`のファイルのモジュールである。値と型の名前空間の重複
@@ -283,7 +280,7 @@ pub fn def_map(loaded: &Loaded) -> (DefMap, Vec<Diagnostic>) {
     let unit = externs
         .ty(ExternType::Unit)
         .expect("the Prelude declares `Unit`");
-    let names = display_names(&scopes, unit);
+    let names = display_names(&scopes, unit, loaded);
     (
         DefMap {
             modules: scopes,
@@ -293,8 +290,6 @@ pub fn def_map(loaded: &Loaded) -> (DefMap, Vec<Diagnostic>) {
             lang,
             externs,
             names,
-            packages: loaded.packages.clone(),
-            test: loaded.test,
         },
         diagnostics,
     )
@@ -1109,21 +1104,20 @@ fn extern_index(scopes: &[ModuleScope]) -> ExternIndex {
 
 /// 名前の表から表示名の表を作る。HIR の診断は `lower` の途中で出るので、`Program` より先に作る。重複した宣言の部品も
 /// ID を持つので、使えるかによらず入れる。
-fn display_names(scopes: &[ModuleScope], unit: TypeDefId) -> DisplayNames {
+fn display_names(scopes: &[ModuleScope], unit: TypeDefId, loaded: &Loaded) -> DisplayNames {
     let mut types = Vec::new();
     let mut effects = Vec::new();
     let mut constructors = Vec::new();
     let mut classes = Vec::new();
-    for scope in scopes {
+    for (index, scope) in scopes.iter().enumerate() {
+        let id = module_id(index);
         let module = match scope.origin {
             ModuleOrigin::Session(number) => Definer::Session(number),
-            ModuleOrigin::Builtin(_) | ModuleOrigin::Package(_) => Definer::Module(&scope.name),
+            ModuleOrigin::Builtin(_) | ModuleOrigin::Package(_) => Definer::Module(id),
         };
         // 抽象型のコンストラクタも名前は外から見える (E1058 が名指す) ので、`pub` の部品と同じに数える
         let definer = |visibility: Visibility| match scope.origin {
-            ModuleOrigin::Builtin(_) if visibility == Visibility::Private => {
-                Definer::Hidden(&scope.name)
-            }
+            ModuleOrigin::Builtin(_) if visibility == Visibility::Private => Definer::Hidden(id),
             _ => module,
         };
         for (name, definitions) in &scope.types {
@@ -1144,7 +1138,24 @@ fn display_names(scopes: &[ModuleScope], unit: TypeDefId) -> DisplayNames {
             }
         }
     }
-    DisplayNames::new(types, effects, constructors, classes, unit)
+    let modules = scopes
+        .iter()
+        .map(|scope| Spelling {
+            name: scope.name.clone(),
+            path: scope.path.clone(),
+            origin: scope.origin,
+        })
+        .collect();
+    DisplayNames::new(
+        types,
+        effects,
+        constructors,
+        classes,
+        unit,
+        modules,
+        loaded.packages.clone(),
+        loaded.test,
+    )
 }
 
 impl DefMap {
@@ -1234,9 +1245,9 @@ impl<'a> Resolver<'a> {
         self.module
     }
 
-    /// HIR の診断が型、エフェクト、コンストラクタを書くときの表示名。
-    pub fn names(&self) -> &'a DisplayNames {
-        &self.def_map.names
+    /// HIRの診断が型、エフェクト、コンストラクタを書くときの、このモジュールから見た表示名。
+    pub fn names(&self) -> NamesView<'a> {
+        self.def_map.names.view(Some(self.module))
     }
 
     pub fn externs(&self) -> &'a ExternIndex {
@@ -1448,13 +1459,7 @@ impl<'a> Resolver<'a> {
 
     /// 診断がモジュールの名前を綴る場所としての、このモジュール。
     pub(crate) fn place(&self) -> Place<'a> {
-        let own = self.own();
-        Place::new(
-            &self.def_map.packages,
-            own.origin,
-            own.path.is_none(),
-            self.def_map.test,
-        )
+        self.def_map.names.place(self.module)
     }
 
     /// このモジュールに import を挿入する位置。import を書けない REPL の入力では `None` である。

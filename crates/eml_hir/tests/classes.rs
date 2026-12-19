@@ -288,23 +288,27 @@ fn deriving_makes_instances_with_a_context_per_parameter() {
     let program = &lowered.program;
     let (instance, def) = program
         .instances()
-        .find(|(_, def)| program.names.ty(def.head) == "Pair")
+        .find(|(_, def)| program.names.view(None).ty(def.head) == "Pair")
         .expect("the derived instance");
     assert_eq!(def.class, program.lang.eq);
     assert!(matches!(def.origin, InstanceOrigin::Derived(_)));
     assert!(def.methods.is_empty());
     assert_eq!(program.instance(program.lang.eq, def.head), Some(instance));
-    let context: Vec<(&str, &str)> = def
+    let context: Vec<(String, &str)> = def
         .context
         .iter()
         .map(|constraint| {
             (
-                program.names.class(constraint.class),
+                program
+                    .names
+                    .view(None)
+                    .class(constraint.class)
+                    .into_owned(),
                 def.generics.type_vars[constraint.var].name.as_str(),
             )
         })
         .collect();
-    assert_eq!(context, [("Eq", "a"), ("Eq", "b")]);
+    assert_eq!(context, [("Eq".to_string(), "a"), ("Eq".to_string(), "b")]);
 }
 
 #[test]
@@ -314,7 +318,7 @@ fn every_deriving_clause_is_derived() {
     let program = &lowered.program;
     let derived: Vec<&str> = program
         .instances()
-        .filter(|(_, def)| program.names.ty(def.head) == "T")
+        .filter(|(_, def)| program.names.view(None).ty(def.head) == "T")
         .map(|(_, def)| program[def.class].name.as_str())
         .collect();
     assert_eq!(derived, ["Eq", "Show"]);

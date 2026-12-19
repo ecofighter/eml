@@ -1,6 +1,7 @@
 //! 型検査が後の段階に渡す型の表。型は部分を共有するので、木ではなく同じ形を1つにまとめた表に置き、`TypeId` で指す
 //! (docs/implementation/architecture.md の「`eml_types` の内部」)。
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::{BuildHasher, BuildHasherDefault, Hasher};
@@ -8,7 +9,7 @@ use std::sync::Arc;
 
 use eml_extern::ExternType;
 use eml_hir::{
-    DisplayNames, EffectId, ItemMap, Program, SortedArg, TypeDef, TypeDefId, in_declaration_order,
+    EffectId, ItemMap, NamesView, Program, SortedArg, TypeDef, TypeDefId, in_declaration_order,
 };
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
@@ -75,7 +76,7 @@ impl TypeId {
     }
 }
 
-/// 外に出す型の row のラベル。表示名は `display` が `DisplayNames` から引く。
+/// 外に出す型のrowのラベル。表示名は`display`が場所の表示名の表 (`NamesView`) から引く。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EffectLabel {
     pub id: EffectId,
@@ -86,7 +87,7 @@ impl EffectLabel {
     pub fn display<'a>(
         &'a self,
         types: &'a TypeStore,
-        names: &'a DisplayNames,
+        names: &'a dyn TypeNames,
     ) -> impl fmt::Display + 'a {
         LabelDisplay {
             label: self,
@@ -101,7 +102,7 @@ impl EffectLabel {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TypeKind {
     /// 型構成子とその型引数。`Int` などの組み込みの型は引数を持たない。型の同一性は ID で決まり、表示名は `display` が
-    /// `DisplayNames` から引く。型の型引数 `args` と row の型引数 `rows` は、それぞれの種類の中の順で分けて持つ
+    /// 場所の表示名の表 (`NamesView`) から引く。型の型引数`args`とrowの型引数`rows`は、それぞれの種類の中の順で分けて持つ
     /// (docs/spec/types.md の「row の型引数」)。
     Con {
         id: TypeDefId,
@@ -654,7 +655,7 @@ impl TypeStore {
     pub(crate) fn display_bounded(
         &self,
         id: TypeId,
-        names: &DisplayNames,
+        names: &dyn TypeNames,
         limit: usize,
     ) -> Option<String> {
         self.bounded(self.display(id, names), limit)
@@ -684,7 +685,7 @@ impl TypeStore {
     pub fn display_linear<'a>(
         &'a self,
         id: TypeId,
-        names: &'a DisplayNames,
+        names: &'a dyn TypeNames,
     ) -> impl fmt::Display + 'a {
         TypeDisplay {
             id,
@@ -698,7 +699,7 @@ impl TypeStore {
     pub(crate) fn display_kinds<'a>(
         &'a self,
         id: TypeId,
-        names: &'a DisplayNames,
+        names: &'a dyn TypeNames,
     ) -> impl fmt::Display + 'a {
         TypeDisplay {
             id,
@@ -718,7 +719,7 @@ impl TypeStore {
         Some(out.text)
     }
 
-    pub fn display<'a>(&'a self, id: TypeId, names: &'a DisplayNames) -> impl fmt::Display + 'a {
+    pub fn display<'a>(&'a self, id: TypeId, names: &'a dyn TypeNames) -> impl fmt::Display + 'a {
         TypeDisplay {
             id,
             types: self,
@@ -752,25 +753,26 @@ impl TypeStore {
     }
 }
 
-/// 型の表示が型、エフェクト、`Unit` の名前を引く表。診断は `DisplayNames` を使い、instance の名前は、後の入力で
-/// 変わらない別の表を使う (docs/spec/core-ir.md の「変換の規則」)。
+/// 型の表示が型、エフェクト、`Unit`の名前を引く表。診断は場所から見た表示名 (`NamesView`) を、ダンプは正式な名前で
+/// 修飾する表示名を使い、instanceの名前は、後の入力で変わらない別の表を使う (docs/spec/core-ir.mdの「変換の規則」)。
+/// 修飾した名前だけを場所ごとに綴るので、`Cow`で返す。
 pub trait TypeNames {
-    fn ty(&self, id: TypeDefId) -> &str;
-    fn effect(&self, id: EffectId) -> &str;
-    fn unit(&self) -> &str;
+    fn ty(&self, id: TypeDefId) -> Cow<'_, str>;
+    fn effect(&self, id: EffectId) -> Cow<'_, str>;
+    fn unit(&self) -> Cow<'_, str>;
 }
 
-impl TypeNames for DisplayNames {
-    fn ty(&self, id: TypeDefId) -> &str {
-        DisplayNames::ty(self, id)
+impl TypeNames for NamesView<'_> {
+    fn ty(&self, id: TypeDefId) -> Cow<'_, str> {
+        NamesView::ty(self, id)
     }
 
-    fn effect(&self, id: EffectId) -> &str {
-        DisplayNames::effect(self, id)
+    fn effect(&self, id: EffectId) -> Cow<'_, str> {
+        NamesView::effect(self, id)
     }
 
-    fn unit(&self) -> &str {
-        DisplayNames::unit(self)
+    fn unit(&self) -> Cow<'_, str> {
+        NamesView::unit(self)
     }
 }
 
@@ -815,7 +817,7 @@ struct LabelDisplay<'a> {
 
 impl fmt::Display for LabelDisplay<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.names.effect(self.label.id))?;
+        f.write_str(&self.names.effect(self.label.id))?;
         for &arg in &self.label.args {
             write!(f, " {}", atomic(self.types, arg, self.names, self.show))?;
         }
@@ -878,7 +880,7 @@ impl fmt::Display for TypeDisplay<'_> {
         let (types, names, show) = (self.types, self.names, self.show);
         match types.kind(self.id) {
             TypeKind::Con { id, args, rows } => {
-                f.write_str(names.ty(*id))?;
+                f.write_str(&names.ty(*id))?;
                 let sorts = &types.data_kinds[*id].sorts;
                 for arg in in_declaration_order(sorts, args, rows) {
                     match arg {
@@ -893,7 +895,7 @@ impl fmt::Display for TypeDisplay<'_> {
                 }
                 Ok(())
             }
-            TypeKind::Tuple(elements) if elements.is_empty() => f.write_str(names.unit()),
+            TypeKind::Tuple(elements) if elements.is_empty() => f.write_str(&names.unit()),
             TypeKind::Tuple(elements) => {
                 f.write_str("(")?;
                 for (index, &ty) in elements.iter().enumerate() {
@@ -1041,7 +1043,7 @@ mod tests {
             tail: None,
             ret: unit,
         });
-        let names = &program.names;
+        let names = &program.names.view(None);
         assert_eq!(types.display(pure, names).to_string(), "Int -> Bool");
         assert_eq!(
             types.display(io, names).to_string(),
@@ -1079,7 +1081,7 @@ mod tests {
             ret: int,
         });
         assert_eq!(
-            types.display(ty, &program.names).to_string(),
+            types.display(ty, &program.names.view(None)).to_string(),
             "Unit -> <State Int, State (Int -> Int) | e> Int"
         );
     }
@@ -1174,7 +1176,9 @@ mod tests {
         );
         let substituted = types.substitute(ty, &mut subst);
         assert_eq!(
-            types.display(substituted, &program.names).to_string(),
+            types
+                .display(substituted, &program.names.view(None))
+                .to_string(),
             "(Int, String) -> <State Int | e> Int"
         );
         // 同じ形の型は同じ ID になる
@@ -1232,16 +1236,24 @@ mod tests {
         let int = types.int();
         let short = function(&mut types, int, int);
         assert_eq!(
-            types.display_bounded(short, &program.names, 64).as_deref(),
+            types
+                .display_bounded(short, &program.names.view(None), 64)
+                .as_deref(),
             Some("Int -> Int")
         );
-        assert_eq!(types.display_bounded(short, &program.names, 9), None);
+        assert_eq!(
+            types.display_bounded(short, &program.names.view(None), 9),
+            None
+        );
         // 表示が 2^200 の長さになる型でも、上限で止まる
         let mut ty = int;
         for _ in 0..200 {
             ty = function(&mut types, ty, ty);
         }
-        assert_eq!(types.display_bounded(ty, &program.names, 64), None);
+        assert_eq!(
+            types.display_bounded(ty, &program.names.view(None), 64),
+            None
+        );
     }
 
     fn con(types: &mut TypeStore, id: TypeDefId, args: Vec<TypeId>) -> TypeId {
@@ -1267,7 +1279,7 @@ mod tests {
         let program = program();
         let mut types = TypeStore::for_program(&program);
         let int = types.int();
-        let names = &program.names;
+        let names = &program.names.view(None);
         let show = |types: &TypeStore, ty| types.display_name_bounded(ty, names, 64).unwrap();
         let unr = arrow(&mut types, Lin::Unr, int, int);
         let lin = arrow(&mut types, Lin::Lin, int, int);

@@ -535,6 +535,15 @@ impl Program {
         self.modules[module].file
     }
 
+    /// ファイル`file`のモジュール。どのモジュールのファイルでもなければ`None`である。診断が主のラベルのファイルから
+    /// 表示の場所を決めるのに使う (`DisplayNames::view`)。
+    pub fn module_of(&self, file: FileId) -> Option<ModuleId> {
+        self.modules
+            .iter()
+            .find(|(_, module)| module.file == file)
+            .map(|(id, _)| id)
+    }
+
     pub fn origin(&self, module: ModuleId) -> ModuleOrigin {
         self.modules[module].origin
     }

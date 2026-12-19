@@ -239,10 +239,7 @@ impl BodyCheck<'_, '_> {
                     [] => return None,
                     _ => {}
                 }
-                let note = format!(
-                    "`{}` has more than one constructor",
-                    self.program.names.ty(def)
-                );
+                let note = format!("`{}` has more than one constructor", self.names().ty(def));
                 self.no_such_field(base_ty, key, field, |diagnostic| {
                     diagnostic
                         .with_note(note)

@@ -481,7 +481,7 @@ fn an_import_qualified_as_prelude_does_not_merge_with_the_implicit_qualifier() {
 fn shown_names(lowered: &eml_test_support::Lowered) -> Vec<String> {
     let program = &lowered.program;
     let outside = |module| module != program.prelude && module != program.std_prelude;
-    let names = &program.names;
+    let names = &program.names.view(None);
     let module = |id: eml_hir::ModuleId| program.modules[id].name.clone();
     let mut out = Vec::new();
     for (id, def) in program.types().filter(|(id, _)| outside(id.module)) {
@@ -542,7 +542,7 @@ fn names_defined_by_two_modules_are_qualified() {
         ]
     );
     let program = &lowered.program;
-    let names = &program.names;
+    let names = &program.names.view(None);
     assert_eq!(names.ty(program.lang.bool), "core.Prelude.Bool");
     assert_eq!(names.ty(program.extern_type(ExternType::Int)), "Int");
     assert_eq!(names.effect(program.io()), "IO");
@@ -571,7 +571,7 @@ fn a_user_unit_qualifies_the_empty_tuple() {
         shown_names(&lowered),
         ["type Main.Unit -> Main.Unit", "constructor Main.U -> U"]
     );
-    assert_eq!(lowered.program.names.unit(), "core.Prelude.Unit");
+    assert_eq!(lowered.program.names.view(None).unit(), "core.Prelude.Unit");
 }
 
 #[test]

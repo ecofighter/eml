@@ -19,8 +19,8 @@ use std::num::NonZeroU32;
 use eml_diagnostics::{FileId, SourceFiles, TextRange, TextSize};
 use eml_extern::Extern;
 use eml_hir::{
-    Body, Closure, ExprId, ExprKind, FunctionId, FunctionKind, InputKind, LocalId, MatchArm, PatId,
-    PatKind, Program as HirProgram, Res, Stmt as HirStmt, ValueItem,
+    Body, Closure, ExprId, ExprKind, FunctionId, FunctionKind, InputKind, LocalId, MatchArm,
+    NamesView, PatId, PatKind, Program as HirProgram, Res, Stmt as HirStmt, ValueItem,
 };
 use eml_types::{
     BodyTypes, CShape, InputDisplay, Lin, RowYield, TypeId, TypeKind, TypeStore, TypedProgram,
@@ -750,8 +750,8 @@ impl BodyCtx<'_> {
                 linearity == Lin::Unr,
                 "internal error: in `{}`, an unr {what} of type `{}` captures a value of type `{}`, whose linearity is {:?}",
                 self.root_name,
-                store.display_linear(closure_ty, &self.hir.names),
-                store.display_linear(ty, &self.hir.names),
+                store.display_linear(closure_ty, &NamesView::canonical(&self.hir.names)),
+                store.display_linear(ty, &NamesView::canonical(&self.hir.names)),
                 linearity,
             );
         }

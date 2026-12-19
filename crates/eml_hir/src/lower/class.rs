@@ -376,7 +376,6 @@ pub(super) fn check_superclass_cycles(
                 .map(move |(local, _)| ItemId::new(module, local))
         })
         .collect();
-    let names = def_map.display_names();
     let mut visited: FxHashSet<ClassId> = FxHashSet::default();
     let mut open: FxHashSet<ClassId> = FxHashSet::default();
     let mut cut = Vec::new();
@@ -400,6 +399,8 @@ pub(super) fn check_superclass_cycles(
                     .iter()
                     .position(|&(on_path, _)| on_path == superclass)
                     .expect("an open class is on the path");
+                // 主のラベルは循環を閉じるクラスにあるので、そのモジュールから綴る
+                let names = def_map.display_names().view(Some(current.module));
                 let cycle: Vec<String> = path[first..]
                     .iter()
                     .map(|&(id, _)| id)

@@ -209,3 +209,89 @@ fn try_io_wraps_an_io_action() {
         ""
     );
 }
+
+/// 根が依存`a`と`b`を持ち、どちらも`Base.Vec`に`data Vec`を持つ表。
+fn two_vec_packages() -> eml_hir::Packages {
+    let dependency = |key: &str, index| eml_hir::Dependency {
+        key: key.to_string(),
+        package: eml_hir::PackageId::new(index),
+    };
+    let package = |name: &str| eml_hir::Package {
+        name: Some(name.to_string()),
+        shown: format!("{name}/"),
+        deps: Vec::new(),
+        unsafe_ok: false,
+    };
+    eml_hir::Packages::new(
+        vec![
+            eml_hir::Package {
+                name: None,
+                shown: String::new(),
+                deps: vec![dependency("a", 1), dependency("b", 2)],
+                unsafe_ok: false,
+            },
+            package("a"),
+            package("b"),
+        ],
+        Vec::new(),
+    )
+    .unwrap()
+}
+
+/// 表示の修飾子は、診断の主のラベルを持つモジュールから定義元を綴ったものである。根からは`a.Base.Vec`と
+/// `b.Base.Vec`で、`a`の中からは自分のパッケージのパス`Base.Vec`である。ダンプは場所によらず正式な名前で書く。
+#[test]
+fn a_qualifier_is_spelled_from_the_module_of_the_diagnostic() {
+    let a_vec = "pub data Vec = | V Int\n\npub bad : Vec -> Int\nbad v = v\n";
+    let b_vec = "pub data Vec = | W Int\n";
+    let entry = "import a.Base.Vec as A\nimport b.Base.Vec as B\n\nf : A.Vec -> Int\nf _ = 1\n\ng : Int\ng = f (B.W 1)\n";
+    let packages = two_vec_packages();
+    let files = [
+        (eml_hir::PackageId::new(1), "Base/Vec.em", a_vec),
+        (eml_hir::PackageId::new(2), "Base/Vec.em", b_vec),
+    ];
+    let checked =
+        eml_test_support::check(eml_test_support::with_packages(entry, &packages, &files));
+    insta::assert_snapshot!(eml_test_support::with_diagnostics(
+        eml_types::dump(&checked.program, &checked.typed),
+        &eml_test_support::full_with_paths(checked.files(), &checked.diagnostics),
+    ), @"
+    -- Main
+    f : a.Base.Vec.Vec -> Int
+    g : Int
+    -- a.Base.Vec
+    bad : a.Base.Vec.Vec -> Int
+      v#0 : a.Base.Vec.Vec
+    -- b.Base.Vec
+    ---
+    E2001 test.em 8:8 mismatched types
+      test.em 8:8 expected `a.Base.Vec.Vec`, found `b.Base.Vec.Vec`
+      test.em 8:5 argument 1 of `f`
+    E2001 a/Base/Vec.em 4:9 mismatched types
+      a/Base/Vec.em 4:9 expected `Int`, found `Base.Vec.Vec`
+      a/Base/Vec.em 3:11 expected because of the signature of `bad`
+    ");
+}
+
+/// 足りないエフェクトの表示名が修飾した名前なら、ソースに書ける綴りでないので、シグネチャに足すfixを付けず、helpにも
+/// 書く例を挙げない (docs/implementation/diagnostics.mdのE2002)。
+#[test]
+fn a_qualified_effect_is_not_inserted_by_a_fix_or_a_help() {
+    let log = "pub effect Log where\n  log : String -> Unit\n";
+    let entry = "import a.Log as L\n\neffect Log where\n  note : Unit -> Unit\n\nf : Unit -> Int\nf () =\n  L.log \"x\"\n  1\n";
+    let packages = two_vec_packages();
+    let files = [(eml_hir::PackageId::new(1), "Log.em", log)];
+    let checked =
+        eml_test_support::check(eml_test_support::with_packages(entry, &packages, &files));
+    insta::assert_snapshot!(format!(
+        "{}---\n{}",
+        eml_test_support::full(checked.files(), &checked.diagnostics),
+        eml_test_support::fixes(checked.files(), &checked.diagnostics),
+    ), @"
+    E2002 8:3 `log` performs `a.Log.Log`, which the signature of `f` does not allow
+      8:3 this call performs `a.Log.Log`
+      6:5 the row of this signature does not include it
+      help: add `a.Log.Log` to the row of the signature of `f`
+    ---
+    ");
+}

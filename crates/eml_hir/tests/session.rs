@@ -1,5 +1,7 @@
 //! REPL のセッションの読み込みと名前解決 (docs/spec/modules.md の「REPL のセッション」)。
 
+use std::borrow::Cow;
+
 use eml_diagnostics::sort_diagnostics;
 use eml_hir::{
     Assoc, Builtin, ConstructorId, DefMap, EntryPlace, Fixity, FunctionKind, ImportCache,
@@ -138,14 +140,14 @@ impl Lowered {
     }
 
     /// `module` の `index` 番の型の表示名。
-    fn type_name(&self, module: &str, index: u32) -> &str {
+    fn type_name(&self, module: &str, index: u32) -> Cow<'_, str> {
         let id = TypeDefId::new(self.module(module), Idx::from_raw(RawIdx::from(index)));
-        self.program.names.ty(id)
+        self.program.names.view(None).ty(id)
     }
 
-    fn constructor_name(&self, module: &str, index: u32) -> &str {
+    fn constructor_name(&self, module: &str, index: u32) -> Cow<'_, str> {
         let id = ConstructorId::new(self.module(module), Idx::from_raw(RawIdx::from(index)));
-        self.program.names.constructor(id)
+        self.program.names.view(None).constructor(id)
     }
 }
 
@@ -508,7 +510,10 @@ fn a_session_name_is_unqualified_and_the_other_module_is_qualified() {
     assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
     assert_eq!(lowered.type_name("<input 1>", 0), "Bool");
     let prelude_bool = lowered.program.lang.bool;
-    assert_eq!(lowered.program.names.ty(prelude_bool), "core.Prelude.Bool");
+    assert_eq!(
+        lowered.program.names.view(None).ty(prelude_bool),
+        "core.Prelude.Bool"
+    );
 }
 
 #[test]

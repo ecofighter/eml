@@ -648,7 +648,10 @@ impl Constrained {
             module: instance.module,
             file: program.file(instance.module),
             range: def.head_range,
-            name: format!("{} {head}", program.names.class(def.class)),
+            name: format!(
+                "{} {head}",
+                program.names.view(Some(instance.module)).class(def.class)
+            ),
             class,
         }
     }
@@ -664,7 +667,7 @@ impl Constrained {
             format!(
                 "`{}` would need an instance of `{}` at infinitely many types",
                 self.name,
-                program.names.class(self.class)
+                program.names.view(Some(self.module)).class(self.class)
             ),
             Label::new(
                 self.file,

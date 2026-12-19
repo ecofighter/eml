@@ -144,7 +144,7 @@ fn a_var_makes_one_effect_per_site() {
             assert!(effect.generics.type_vars.is_empty());
             (
                 effect.name.clone(),
-                program.names.effect(id).to_string(),
+                program.names.view(None).effect(id).to_string(),
                 program[function].name.clone(),
                 body.vars[var].name.clone(),
             )
