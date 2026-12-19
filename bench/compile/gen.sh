@@ -101,7 +101,7 @@ string)
 compiler)
   # 小さなコンパイラの写しをN個並べ、プログラム全体の伸びを見る (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。
   # `main`が届かないコードはコンパイルされないので、どの写しの3つの変種も呼ぶ。写しの中の兄弟のimportだけを`C<iii>.`で修飾し直す
-  src="$(cd "$(dirname "${BASH_SOURCE[0]}")/../compiler" && pwd)"
+  src="$(cd "$(dirname "${BASH_SOURCE[0]}")/../compiler/src" && pwd)"
   mods=$(cd "$src" && for f in [A-Z]*.em; do echo "${f%.em}"; done | paste -sd'|')
   for ((i = 0; i < n; i++)); do
     c=$(printf 'C%03d' "$i")

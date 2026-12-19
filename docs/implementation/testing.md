@@ -530,6 +530,7 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
 - `run/`と`run-fail/`の`par/`と`async/`のエントリの`.em`は、先頭の印の行に`-- workers: skip (<理由>)`を書いて、workerの数N = 2以上のrunから外せる (下の「workerとseed」)
 - `run/`と`run-fail/`の`async/`のエントリの`.em`は、先頭の印の行に`-- clock: real (<理由>)`を書いて、本物の時計 (`Clock::real()`) で流せる。子のプロセスを起こすテストと、Cの関数の中でほかのタスクを待つ`blocking`の呼び出しのテストのための印である。テストのdriverは子を扱わず、ほかのタスクを待つ`blocking`の呼び出しではworker 0を止めるためである ([I/O](../spec/io.md)の「時計とdriver」、[宣言](../spec/declarations.md)の「`extern "C"`」)。理由は空にしない。印のあるファイルは検査モードと速いモードのrunだけを流し、seedのrunもworkerの数N = 2以上のrunも流さない。本物の時計の上では、シグナルの予定は壁時計で満ちるので、そのときにタスクが待っているかは機械の速さにより、出力が決まらない。そのため`-- signal:`の印とは一緒に書けない。印のあるファイルは次の決まりを守る。子のプロセスを起こすのは3回までで、子はどれも`eml`自身にする (`sh`などは機械によって無いことがあり、合否が機械で変わるため)。`sleep_ms`、`timeout`、`_within`、`drain_within`を使わない (`a_real_clock_file_does_not_wait_on_time`が印のあるファイルを調べる)。どの子が先に終わるかに結果を預けない。出力は、子がどれだけ時間をかけるかにも、どの子が先に終わるかにも依らないので、本物の時計でも決まる。この印を`async/`の外に書いた場合と、`signal:`と一緒に書いた場合と、`check-fail/`のファイルとトランスクリプトの中に書いた場合はpanicする。印のあるファイルは`git grep -n '^-- clock: real (' -- tests/ui`で挙げる。対象を決める規則は`a_real_clock_file_has_no_seed_or_workers_runs`が確かめる
 - `run/`と`run-fail/`のエントリの`.em`は、先頭の印の行に`-- gui: stub (<理由>)`を書いて、メインのworkerにGUIのstubの`Park`を置いて流せる ([ネイティブの実行系](../spec/native.md)の「GUIのPark」)。`std.Gui`を使うテストのための印で、印のないファイルには`Park`を置かないので`Gui.run`が`NotAvailable`で失敗する。筋書きは`<名前>.gui`に1行に1つのイベントで書く (`click W:S`、`text W:S <rest>`、`toggle W:S true|false`、`select W:S <int>`、`close W:S`、`quit`。`W:S`はウィジェットのidの`(window_no, seq)`で、`1:0`が最初のウィンドウである。空の行と`#`で始まる行は飛ばす)。ファイルがないか空なら、stubは表示したウィンドウごとに閉じる要求を1回送る。理由は空にしない。印のあるファイルのrunは、検査モードと速いモードの両方で`eml_cli::gui_park`のstubを置く。`gui/`はseedのrunもworkerの数N = 2以上のrunも流さない (`gui_files_have_no_seed_or_workers_runs`)。nativeのbackendはどのテストでも開かない。形の合わない`-- gui:`の行、`check-fail/`のファイルとトランスクリプトの中のGUIの印はpanicする。`eml_cli`の`gui`を外した組み合わせでは、印のあるファイルを流すとpanicする
+- UIのファイルとトランスクリプトには`-- ignore: <理由>`の印を書けない。この印を読むのはパッケージのテストだけで (下の「パッケージのテスト」)、UIのテストは`ignore marks are not supported here`で失敗にする
 - handlerのevidenceの扱いを確かめるテストは、handleの本体を最適化が解けない閉包 (引数で選ぶ関数など) で渡し、handlerの特殊化でhandleが消えない形で書く。handleが消えると`evidence`のないプログラムになり、確かめたいことを通らないためである。テストを足すときに、EPの後のCore IRに`evidence`と、確かめたい基本操作 (`ev_set_state`など) が残っていることを確かめる (`run/par/continuation_reaches_live_handler.em`)
 - 成功すべきか失敗すべきかは最上位のディレクトリで決める。そのため、スナップショットの承認を誤っても、成功と失敗の入れ替わりは検出できる
 - スナップショットの中のパスは`tests/ui`からの相対パスにして、実行する環境に依存しないようにする。依存先のファイルのパスも同じく`tests/ui`からの相対パスになる (`check-fail/names/import_cycle_across_directories/Hir/Lower.em`)
@@ -694,7 +695,7 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 
 `run`が持たないフラグも、ファイルより後ろならスクリプトに渡す。`flags_after_the_file_go_to_the_script`がこれを確かめる。`RunConfig::new`が時計を持つことは`crates/eml_sched/tests/config.rs`が確かめる。`eml`のバイナリを起こすテストは本物の時計で動くので、タイマーを使うプログラムは実際の時間を眠る。UIテストとプロセス内のテストは`RunConfig::new(Clock::virtual_time())`の仮想の時計で動く
 
-パッケージのテストは`crates/eml_cli/tests/packages.rs`にある。パッケージの固定は追跡せず、テストが`common::temp_project`で一時のディレクトリに置き、そこを作業ディレクトリにして`eml`を子として流す。大文字と小文字の違い、読めないファイル、シンボリックリンクの輪は、追跡するファイルでは持ち運べないためである。リポジトリは、根と`tests/`の下に`eml.toml`を置かない。置くと、その下のUIテストのファイルがパッケージのエントリとして読まれる。1つのテストが流す子は高々3つにして、1秒の規則に収める。CLIのテストは終了コードと`error:`の行、診断のコードを確かめ、E1064の助けの文はプロセスの中の読み込みの段のテストが確かめる。
+パッケージの機能 (manifest、探し方、依存、許し) のCLIのテストは`crates/eml_cli/tests/packages.rs`にある。パッケージの固定は追跡せず、テストが`common::temp_project`で一時のディレクトリに置き、そこを作業ディレクトリにして`eml`を子として流す。大文字と小文字の違い、読めないファイル、シンボリックリンクの輪は、追跡するファイルでは持ち運べないためである。リポジトリは、根と`tests/`の下に`eml.toml`を置かない。置くと、その下のUIテストのファイルがパッケージのエントリとして読まれる。1つのテストが流す子は高々3つにして、1秒の規則に収める。CLIのテストは終了コードと`error:`の行、診断のコードを確かめ、E1064の助けの文はプロセスの中の読み込みの段のテストが確かめる。
 
 `eml run`のSIGINTのテストは`cfg(unix)`で組む。どれも`libc::kill`でSIGINTを送り、子が書く行か子の終わりを待つ。待ちはどれも子自身の出来事で戻り、時間は測らない。止まりの見張り (`HangGuard`) は、45秒たっても終わらない子を殺してテストを失敗にする。止まったテストが自分のメッセージで終わるためである。45秒はnextestがテストを止める60秒より短いので、メッセージはCIのログにも届く。各テストが何を送って何を確かめるかと、その理由は、`cli.rs`のdocコメントにある。監視のスレッドはSIGINTとSIGTERMを塞いで始まるので、SIGINTはworker 0のスレッドに届く。
 
@@ -723,6 +724,39 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 `:load`と`:reload`のテストは、カレントディレクトリを選んで`eml repl`を起動し、相対パスのファイルと、そのディレクトリをimportの根にする様子を確かめる。
 
 `crates/eml_cli/tests/tls.rs`は、本物のdriverの上で`std.Tls`を動かす唯一のテストである。テストのスレッドがループバックに`eml_tls::Conn`のサーバーを立て (クライアントは`127.0.0.1`に接続し、証明書のIPの名前で照合する)、`Clock::real()`のrunで`ca.pem`を渡した`Tls.connect_with_ca`が、証明書の拒否の固定の文言で失敗することを確かめる。このrunは本番の検証器で現実の時刻に確かめ、その時刻ではテスト用の証明書は期限切れなので、拒否はこれから先のどの日付でも成り立つ。本物のdriverのrunがテストの世界の信頼を使えば、このテストは失敗する。`cfg(feature = "tls")`の下で組む。`eml_tls`には、dev-dependencyでなくfeature `tls`が足す依存として届く (「OS ごとのテスト」)。
+
+## パッケージのテスト
+
+リポジトリのパッケージが`tests/`の下に置いたテストのファイルは、`crates/eml_cli/tests/runner.rs`の走らせ手が流す。パッケージは`package_tests!`に1行ずつ並べる。
+
+```rust
+package_tests! {
+    bench_compiler = "bench/compiler", flags ["--debug-heap", "--workers", "2"], groups [top], ignore [];
+}
+```
+
+1行には、パッケージの名前、ディレクトリのワークスペースからの相対パス、`eml run`に渡すフラグ、組、ふだんの実行から外すテストを書く。組は`top`か`<名前> = "<ディレクトリ>"`である。`top`は`tests/`の直下の`.em`で、`<名前> = "<ディレクトリ>"`は`tests/<ディレクトリ>/`の下の`.em`を再帰で集める。テストのファイルのないパッケージは`groups []`と書く。`ignore [...]`には`library`か`entries`か両方を書き、名指したテストに`#[ignore]`を付ける。1秒の規則に収まらないパッケージのためである。
+
+並べたパッケージ`p`ごとに、次のテストができる。
+
+- `runner::p::<組>::run`: 組の中で印のないファイルを流す
+- `runner::p::<組>::ignored`: 組の中で`-- ignore: <理由>`の印のあるファイルを流す。`#[ignore]`が付いているので、`--run-ignored only`で流したときだけ動く
+- `runner::p::library`: パッケージのディレクトリで`eml check --manifest eml.toml`を流し、終了コードが0で、標準出力も標準エラーも空であることを確かめる
+- `runner::p::entries`: `tests/`の外のエントリを1つずつ`eml check <相対パス>`にかけ、どれも終了コードが0で、出力が空であることを確かめる。エントリは、エントリを置ける場所にあるライブラリのモジュールでない`.em`である ([モジュールと名前解決](../spec/modules.md)の「パッケージ」)。一番近いmanifestで決めるので、`eml.toml`を持つサブディレクトリ (中に置いたテストの補助のパッケージなど) の`.em`は外のパッケージのエントリではない
+
+テストのファイルは、パッケージのディレクトリを作業ディレクトリにして、`eml run <フラグ> <パッケージのディレクトリからの相対パス>`として子のプロセスで流す。プログラムの引数は渡さない。ファイルが通るのは、終了コードが0で、標準出力の最後の行が要約の行`test result: ok. <n> passed; 0 failed`のときだけである。この条件は[標準ライブラリ](../spec/stdlib.md)の「`std.Test`」が定める。ほかの終了コード、シグナルによる終わり、30秒の上限を超えたときは落とし、標準出力と標準エラーを書く。ファイルは`tests/common`の`run_all`で並べて流し、子のプロセスは`collect_within`で動かすので、どのOSでも流れる。`run`と`ignored`はファイルを集めて流すテストで、`library`と`entries`は普通の1秒のテストである (下の「性能のテスト」)。
+
+テストのファイルの先頭の印の行で読むのは、`-- ignore: <理由>`と`-- windows: skip (<理由>)`の2つだけである。ほかの印があれば`only the ignore and windows marks are read in package tests`で失敗にする。`ignore:`の理由は空にできない。印を2度書くことも、形の崩れた`-- ignore`の行も誤りである。Windowsでは、`windows: skip`のファイルを`run`からも`ignored`からも外す。`-- ignore`の後が行の終わりか識別子に使わない文字の行は、どれもignoreの印として読む。綴りを誤った印が黙って消え、外したはずのファイルがふだんの実行で流れないようにするためである。
+
+ふだんの実行から外したテスト (`ignored`と、`ignore [...]`で名指したテスト) は、「よく使うコマンド」の`--run-ignored only`の行で流す。そのパッケージのソースかテストのファイルを変えたときと、パッケージが使う言語の機能かstdを変えたときに流す。
+
+並べたものとディスクの上のものが合うことは、3つのテストが確かめる。
+
+- `every_package_test_group_is_listed`: ディスクの上の組が、並べた組と順まで等しい。ディスクの上の組は、`tests/`の直下に`.em`があれば`top`、その後に`tests/`のサブディレクトリをバイト順に並べたものである。どの組も`.em`を1つ以上持ち、`tests/`は`.em`とディレクトリだけを持つ
+- `every_manifest_is_a_listed_package`: リポジトリの中のどの`eml.toml`も並べたパッケージのもので、並べたどのパッケージも`eml.toml`を持つ。リポジトリを歩くときは、`target`と、`.`か`result`で始まる名前を飛ばす
+- `no_other_program_lies_under_a_manifest`: `eml.toml`を持つディレクトリの下の`.em`は、一番近いmanifestが並べたパッケージのもので、そのパッケージのテストのファイルか、エントリか、ライブラリのモジュールである。エントリを置けない場所にあってモジュールでもない`.em`は、どのテストも流さず検査もしないので誤りにする
+
+パッケージ`bench_compiler` (`bench/compiler/`) は、検査モードとworker 2つで流す ([計測の基準](benchmarks.md)の「小さなコンパイラ」)。検査モードにするのは、通ったファイルのrunが普通に終わるので、不変条件と漏れの検査がかかるためである。workerを2つにするのは、`par`の子をほかのworkerが実際に取れるようにするためである。出力はスケジュールによらない。
 
 ## 組んだアプリのテスト
 
@@ -905,7 +939,7 @@ git grep -n -A1 -e 'cfg(unix)\]' -e 'cfg(all(test, unix))\]' -- 'crates/*/tests/
 
 本物の時計を使うテストは、時間の下限 (「以上」) と終わることだけを確かめる。上限は確かめず、止まらないときのための見張りだけを置く。見張りの長さは、測った時間の10倍以上にする。刻みに依って合否が決まるテストは置かない。
 
-ファイルを集めて流すテスト (`ui::run::<分類>`、`ui::run_workers::<分類>`、`ui::run_seeds::r#async`、`ui::run_counts`、`ui::run_fail`、`ui::run_fail_workers`、`ui::run_fail_seeds`、`ui::check_fail`、`repl::transcripts`、`lowering::every_program_lowers_to_the_same_text`、`bench_compiler::test_files`) は、1つのファイルが1秒以内で、テスト全体が5秒以内であればよい。`run/`のファイルを流すテストは、この条件を守るために分類ごとに分けてある (上の「UIテスト」)。これらのテストはテストの中でファイルを並べて流すので、`.config/nextest.toml`で単独で流し、ほかのテストとコアを取り合わないようにする。テストの中に壁時計の上限を置くのは、止まったことを見つけるためだけにする。上限は測った時間の10倍以上にする。2つの条件に当たらないテストには`#[ignore = "<理由>"]`を付ける。流すコマンドを「よく使うコマンド」に書き、流す時 (何を変えたときか) をそのテストを説明する節に書く。
+ファイルを集めて流すテスト (`ui::run::<分類>`、`ui::run_workers::<分類>`、`ui::run_seeds::r#async`、`ui::run_counts`、`ui::run_fail`、`ui::run_fail_workers`、`ui::run_fail_seeds`、`ui::check_fail`、`repl::transcripts`、`lowering::every_program_lowers_to_the_same_text`、`runner::<パッケージ>::<組>::run`、`runner::<パッケージ>::<組>::ignored`) は、1つのファイルが1秒以内で、テスト全体が5秒以内であればよい。5秒は、テストの中でファイルを並べて流したときの壁時計の時間である。`run/`のファイルを流すテストは、この条件を守るために分類ごとに分けてある (上の「UIテスト」)。これらのテストはテストの中でファイルを並べて流すので、`.config/nextest.toml`で単独で流し、ほかのテストとコアを取り合わないようにする。テストの中に壁時計の上限を置くのは、止まったことを見つけるためだけにする。上限は測った時間の10倍以上にする。2つの条件に当たらないテストには`#[ignore = "<理由>"]`を付ける。流すコマンドを「よく使うコマンド」に書き、流す時 (何を変えたときか) をそのテストを説明する節に書く。
 
 nextestは2秒を超えて走るテストを`SLOW`と表示し、60秒で止めて失敗にする。集めて流すテストは10秒ごとに表示し、同じく60秒で止める。`eml_steps`の網羅のexplorerの行は`.config/nextest.toml`に自分のoverrideを持ち、テストを60秒ごとに`SLOW`と表示し、止まったときの備えとして行の上限の15分を過ぎてから止める。止めたテストの標準エラーは要約に出る。
 
@@ -935,7 +969,7 @@ macOSでは、プロセスで最初にOSの検証器(`SecPolicyCreateSSL`)を通
 
 `crates/eml_cli/tests/bench.rs`は、基準のプログラム (リポジトリの`bench/`) を検査モードのネイティブのコードで走らせ、出力を確かめ、`RunStats`の全項目をインラインスナップショットで固定する。プログラムごとに1つのテストにして、並列に走らせる。`bench/`のファイルの一覧とテストのプログラムの一覧が一致することも確かめる。回数は決定的なので、段の前後の回数はこのスナップショットの差分で残る。回数を変える変更は、段の設計 (`docs/plans/`) に期待値の変更として書く。プログラムの中身と命令の数の測り方は[計測の基準](benchmarks.md)にある。
 
-`crates/eml_cli/tests/bench_compiler.rs`の`test_files`は、小さなコンパイラ`bench/compiler/`のテストのファイル`test_*.em`を名前の順に集め、`eml run --debug-heap --workers 2`で1つずつ流す ([計測の基準](benchmarks.md)の「小さなコンパイラ」)。作業ディレクトリは`bench/compiler`で、プログラムの引数は渡さない。ファイルが通るのは、終了コードが0で、標準出力の最後の行が要約の行`test result: ok. <n> passed; 0 failed`のときだけである。この条件は[標準ライブラリ](../spec/stdlib.md)の「`std.Test`」が定める。ほかの終了コード、シグナルによる終わり、30秒の上限を超えたときは落とし、標準出力と標準エラーを書く。検査モードで流すのは、通ったファイルのrunが普通に終わるので、不変条件と漏れの検査がかかるためである。workerを2つにするのは、`par`の子をほかのworkerが実際に取れるようにするためである。出力はスケジュールによらない。`bench/compiler/`に、テストのファイル、エントリのファイル (`compiler.em`、`compiler_eff.em`、`compiler_par.em`)、大文字で始まる本番のモジュールのどれでもない`.em`があれば失敗する。子のプロセスは`tests/common`の`collect_within`で動かすので、どのOSでも流れる。同じファイルの`entries_check`は、エントリのファイルに`eml check`をかけ、どれも終了コード0で、標準出力も標準エラーも空であることを確かめる。エントリのファイルはどのテストのファイルからも読まれないためである。
+小さなコンパイラ`bench/compiler/`はパッケージ`bench_compiler`で、そのテストのファイルは上の「パッケージのテスト」の走らせ手がふだんの実行で流す ([計測の基準](benchmarks.md)の「小さなコンパイラ」)。
 
 `SourceFiles::line_col` の表のテスト (`eml_diagnostics` の `source.rs`)、verifier の大きな IR のテスト (`eml_lir` の `tests/verify.rs` の、長い `switch` の連鎖、借りたフィールドへの長い `switch` の連鎖、1つのブロックに深さの違う辺が多く合流する形と、`eml_core_ir` の `tests/verify.rs` の、長い文の `if` の列) は、数えられる仕事の回数がないので時間を測る。2乗の実装だけが超える緩い上限 (5 秒と 10 秒) を置く。ふだんの実行に入る。
 
@@ -1076,6 +1110,7 @@ cargo build --features eml_cli/gui-native         # nativeのGUIのbackend (macO
 EML_UI_FILTER=basics/hello.em cargo nextest run -p eml_cli --test integration -E 'test(ui::)'   # 1つの UI テストだけ流す
 EML_UI_FILTER=/par/ cargo nextest run -p eml_cli --test integration -E 'test(=ui::run::par) | test(=ui::run_workers::par) | test(=ui::run_fail) | test(=ui::run_fail_workers)'   # parのUIテスト (逐次とworkerの数N = 2と8。workerとseed)
 EML_UI_FILTER=async/race.em cargo nextest run -p eml_cli --test integration -E 'test(=ui::run_seeds::r#async) | test(=ui::run_fail_seeds)'   # seedのrunの食い違いを再現する
+cargo nextest run -p eml_cli --test integration --run-ignored only -E 'test(/^runner::/)'   # パッケージのテストのうち、ふだんの実行から外したもの (`-- ignore:`の印のあるファイルと、`ignore [...]`で名指したテスト。「パッケージのテスト」)
 cargo insta review                                   # スナップショットの承認
 cargo insta test --test-runner nextest --accept      # テストを流し、スナップショットを受け入れる
 cargo clippy --all-targets -- -D warnings && cargo fmt

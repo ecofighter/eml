@@ -1370,6 +1370,12 @@ fn fixture_ids_are_disjoint_across_files() {
 }
 
 #[test]
+#[should_panic(expected = "ignore marks are not supported here")]
+fn ui_files_refuse_the_ignore_mark() {
+    marks_of("x.em", "-- ignore: slow\nmain () = ()\n", "--", true);
+}
+
+#[test]
 #[should_panic(expected = "clock marks are not supported here")]
 fn a_clock_mark_in_a_transcript_fails() {
     marks_of("x.repl", "# clock: real (x)\n> 1\n", "#", false);
@@ -1434,6 +1440,7 @@ fn the_workers_mark_needs_a_reason() {
             stack: None,
             max_bytes: None,
             gui_stub: false,
+            ignore: None,
         })
     );
 }
@@ -1589,6 +1596,7 @@ fn signal_marks_are_parsed_in_order() {
             stack: None,
             max_bytes: None,
             gui_stub: false,
+            ignore: None,
         })
     );
 }

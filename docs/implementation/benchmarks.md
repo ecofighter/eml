@@ -93,7 +93,7 @@
 
 `bench/compiler/`は、emlの部分集合を受ける小さなコンパイラである。コンパイラの大きさのemlのプログラムを、Rustの処理系がどれだけ速くコンパイルし、実行時エラーや上限に当たらずに走らせられるかを測るために置く。フェーズはどれもemlだけで書き、テストは`std.Test`で書く ([標準ライブラリ](../spec/stdlib.md)の「`std.Test`」)。`bench/`の直下のプログラムと違って、回数のテストと`bench/run.sh`は`bench/compiler/`を読まない。
 
-ファイルはどれも`bench/compiler/`の直下に置く。大文字で始まるファイルが本番のモジュールで、`test_<領域>.em`がテストのファイルである。本番のモジュールは`std.Test`をimportせず、エントリのファイルもimportしない。本番のモジュールはstdを`import std.List`のようにimportする。テストの補助は、モジュールにせずテストのファイルの中に書く。テストのファイルは`import std.Test`と書く。どのフェーズも自分の`run_heap`を走らせ、どのフェーズのインターフェースにもヒープの型変数`h`は出ない。`h`が出るのは、フェーズが自分の`run_heap`の中で使う補助の`Buf`だけである。
+`bench/compiler/`はパッケージ`bench_compiler`で、manifestの`eml.toml`は`[package]`の`name`だけを持つ ([モジュールと名前解決](../spec/modules.md)の「パッケージ」)。本番のモジュールはライブラリの`src/`に、テストのファイルは`tests/<領域>.em`に、エントリのファイルはパッケージのディレクトリの直下に置く。エントリとテストのファイルは、本番のモジュールを前置きなしでimportする。本番のモジュールは`std.Test`をimportせず、エントリのファイルもimportしない。本番のモジュールはstdを`import std.List`のようにimportする。テストの補助は、モジュールにせずテストのファイルの中に書く。テストのファイルは`import std.Test`と書く。どのフェーズも自分の`run_heap`を走らせ、どのフェーズのインターフェースにもヒープの型変数`h`は出ない。`h`が出るのは、フェーズが自分の`run_heap`の中で使う補助の`Buf`だけである。
 
 | モジュール | 中身 |
 |---|---|
@@ -111,9 +111,9 @@
 | `Driver` | 出力`Out`、フェーズをつなぐ`front`と`compile_with`、`compile = compile_with Solve.solve`、コマンド行の`cli` |
 | `DriverPar` | `compile_par_chunked : Int -> String -> <Panic> Result (List Diag) Out`と`compile_par = compile_par_chunked 64`。名前の解決までを逐次に走らせ、関数の検査と印刷を、最初の引数の個数ずつの塊ごとに`par`の子で走らせる |
 
-エントリのファイルは組み立てごとに1つある。`compiler.em`は`main () = Driver.cli Driver.compile (Env.args ())`だけを持つ。変種の`compiler_eff.em`は解く側だけを替え、`main () = Driver.cli (Driver.compile_with SolveEff.solve) (Env.args ())`だけを持つ。算法も出力も基と同じで、違うのは推論の状態を`Ref`に持つかhandlerに持つかだけである。`SolveEff`のhandleは自然な形で書いてあり、最適化の「handlerへの特殊化」([Core IR](../spec/core-ir.md)の「handler への特殊化」) がそれを消す。`look`と`bind`は、特殊化した関数の写しを通る状態の受け渡しになり、evidenceを通らない。そのため2つの組み立てを比べると、自然に書いたエフェクトの状態が特殊化されたときの費用と、`Ref`のセルをexternの`get`と`set`で読み書きする費用の差がわかる。特殊化が効いていることは、`eml run --stats`の`evidence_steps`で確かめられる。この値は2つの組み立てで同じになり、関数の数に比例して増える (関数1つあたり約3)。`look`と`bind`の操作の数よりはるかに少ない。たとえば`gen.sh 400`の入力 (関数は2,001個、型変数は83,591個) では、どちらの組み立てでも6,016になる。handleが特殊化されずに残れば、`look`と`bind`の操作のたびに数が増え、2つの組み立ての値が離れる。`test_infer.em`と`test_driver.em`は、どの場合もeffの組み立てが基と同じ結果を返すことを確かめる。もう1つの変種の`compiler_par.em`は`main () = Driver.cli DriverPar.compile_par (Env.args ())`だけを持ち、走らせ方だけを替える。字句から名前の解決までは基と同じく逐次に走る。その後、関数を64個ずつの塊に分け、塊ごとに子が推論して`Solve.solve`を走らせる。`run_heap`は基と同じく関数ごとに1つである。印刷も、項目を64個ずつの塊に分けて子で`Pretty.items`を呼ぶ。子は`Par.reduce_range_grain`を粒度1で使って作る。`Par.map`は粒度の1024個以下を逐次に回すので、それより少ない塊では子を作らないためである ([標準ライブラリ](../spec/stdlib.md)の「`std.Par`」)。塊の結果は添字の順に結ぶ。診断の列と変数の数はそのままつなぎ、印刷した文字列は空行でつないで最後に改行を足す。そのため、出力と診断は塊の大きさにもworkerの数にもよらず、基と同じになる。この組み立てで測るのは、`par`のforkとjoinの費用と、forkが昇格するときに子が捕まえた`items`と`decls`のグラフを共有する費用 (`eml run --stats`の`promotions`と`shared_objects`)、workerの数に対する速さの伸びである。字句から名前の解決までは逐次で、時間の多くを占めるので、伸びは1倍に近い。`test_driver.em`は、塊の大きさを1にした`compile_par_chunked 1`がforkを起こす形で、基と同じ結果を返すことを確かめる。本番のモジュールとエントリのファイルの行の数は、いまの13のモジュールと3つのエントリのファイルで1,569行である。
+エントリのファイルは組み立てごとに1つある。`compiler.em`は`main () = Driver.cli Driver.compile (Env.args ())`だけを持つ。変種の`compiler_eff.em`は解く側だけを替え、`main () = Driver.cli (Driver.compile_with SolveEff.solve) (Env.args ())`だけを持つ。算法も出力も基と同じで、違うのは推論の状態を`Ref`に持つかhandlerに持つかだけである。`SolveEff`のhandleは自然な形で書いてあり、最適化の「handlerへの特殊化」([Core IR](../spec/core-ir.md)の「handler への特殊化」) がそれを消す。`look`と`bind`は、特殊化した関数の写しを通る状態の受け渡しになり、evidenceを通らない。そのため2つの組み立てを比べると、自然に書いたエフェクトの状態が特殊化されたときの費用と、`Ref`のセルをexternの`get`と`set`で読み書きする費用の差がわかる。特殊化が効いていることは、`eml run --stats`の`evidence_steps`で確かめられる。この値は2つの組み立てで同じになり、関数の数に比例して増える (関数1つあたり約3)。`look`と`bind`の操作の数よりはるかに少ない。たとえば`gen.sh 400`の入力 (関数は2,001個、型変数は83,591個) では、どちらの組み立てでも6,016になる。handleが特殊化されずに残れば、`look`と`bind`の操作のたびに数が増え、2つの組み立ての値が離れる。`tests/infer.em`と`tests/driver.em`は、どの場合もeffの組み立てが基と同じ結果を返すことを確かめる。もう1つの変種の`compiler_par.em`は`main () = Driver.cli DriverPar.compile_par (Env.args ())`だけを持ち、走らせ方だけを替える。字句から名前の解決までは基と同じく逐次に走る。その後、関数を64個ずつの塊に分け、塊ごとに子が推論して`Solve.solve`を走らせる。`run_heap`は基と同じく関数ごとに1つである。印刷も、項目を64個ずつの塊に分けて子で`Pretty.items`を呼ぶ。子は`Par.reduce_range_grain`を粒度1で使って作る。`Par.map`は粒度の1024個以下を逐次に回すので、それより少ない塊では子を作らないためである ([標準ライブラリ](../spec/stdlib.md)の「`std.Par`」)。塊の結果は添字の順に結ぶ。診断の列と変数の数はそのままつなぎ、印刷した文字列は空行でつないで最後に改行を足す。そのため、出力と診断は塊の大きさにもworkerの数にもよらず、基と同じになる。この組み立てで測るのは、`par`のforkとjoinの費用と、forkが昇格するときに子が捕まえた`items`と`decls`のグラフを共有する費用 (`eml run --stats`の`promotions`と`shared_objects`)、workerの数に対する速さの伸びである。字句から名前の解決までは逐次で、時間の多くを占めるので、伸びは1倍に近い。`tests/driver.em`は、塊の大きさを1にした`compile_par_chunked 1`がforkを起こす形で、基と同じ結果を返すことを確かめる。本番のモジュールとエントリのファイルの行の数は、いまの13のモジュールと3つのエントリのファイルで1,569行である。
 
-テストのファイルは`test_lex.em`、`test_layout.em`、`test_parse.em`、`test_resolve.em`、`test_infer.em`、`test_driver.em`で、`crates/eml_cli/tests/bench_compiler.rs`がふだんの実行で流す ([テスト戦略](testing.md)の「性能のテスト」)。
+テストのファイルは`tests/`の下の`lex.em`、`layout.em`、`parse.em`、`resolve.em`、`infer.em`、`driver.em`で、`crates/eml_cli/tests/runner.rs`の走らせ手がふだんの実行で流す ([テスト戦略](testing.md)の「パッケージのテスト」)。
 
 部分集合の字句は次のとおりである。
 
@@ -421,12 +421,12 @@ bench/compile.sh [--only REGEX]
 | `generic` | N個の違う型での`Cont`の操作と`List.reverse`である | 50、100、200、400 |
 | `type_params` | N個の型引数を持つ1つの`data`を、N個の違う型で使う | 50、100 |
 | `string` | N KiBの文字列のリテラルである | 1024、2048、4096 |
-| `compiler` | `bench/compiler/`の13個の本番のモジュール (「小さなコンパイラ」) の写しをN個並べる。写しごとに兄弟のimportを`C<iii>.`で修飾し直し、`main`が写しごとに3つの変種 (`compiler`、`compiler_eff`、`compiler_par`の組み立て) を呼ぶ | 11、22、44 (写しの数) |
+| `compiler` | `bench/compiler/src/`の13個の本番のモジュール (「小さなコンパイラ」) の写しをN個並べる。写しごとに兄弟のimportを`C<iii>.`で修飾し直し、`main`が写しごとに3つの変種 (`compiler`、`compiler_eff`、`compiler_par`の組み立て) を呼ぶ | 11、22、44 (写しの数) |
 
 行の大きさには、次の理由がある。
 
 - `p`は640から始める。1つのモジュールの中の伸びを、より大きな単位の数で見るためである。2560はvalgrindの下で80秒ほどかかる
-- `compiler`の写しの数は、`bench/compiler/[A-Z]*.em`の行の数Lから、T = 4·round(70,000 / (4·L))で決める。最大の大きさTは44個で、約68,000行になる。Lが変わったら、行の数の範囲の確かめ ([50,000, 90,000]) に合わせて決め直す
+- `compiler`の写しの数は、`bench/compiler/src/[A-Z]*.em`の行の数Lから、T = 4·round(70,000 / (4·L))で決める。最大の大きさTは44個で、約68,000行になる。Lが変わったら、行の数の範囲の確かめ ([50,000, 90,000]) に合わせて決め直す
 - `match_int`は512から始める。256から512への比は、判定木を直す前も門を通るので、見張りにならない
 - `match_con`は2048で止める。4096は約1.8e11命令かかり、1回の数えの上限に近づく
 - `match_guard_wild`は、構築子の腕より下のガードを持つワイルドカードの行が、残りのすべての場合に写る費用の悪い側を測る。行の数wを4に固め、費用をO(N·w)に保つので、ほかの`match`の行と同じ大きさで同じ時間に終わる
@@ -464,7 +464,7 @@ bench/compiler/gen.sh nest (paren|concat) D
 bench/compiler.sh [--only REGEX]
 ```
 
-`bench/compiler.sh`は、3つの組み立て (`compiler`、`compiler_eff`、`compiler_par`) を生成した入力で走らせ、規模を門と比べる。`--only REGEX`のときは、名前がREGEXに合う組み立てだけを測る。合う組み立てがなければ、何も測らずに1で終わる。測る前に、releaseの`eml`と、プロファイル用のビルドの`eml` (`target/prof/release/eml`) を作る。入力は`target/bench-compiler/`に作る。長さの形は`len-<単位>.em`、入れ子の形は`nest-<形>-<D>.em`、空の入力は0バイトの`empty.em`である。どのrunも`EML_WORKERS=1`で流し、`compiler_par`だけは`EML_WORKERS=8`でも流す。1回のrunの上限は1800秒である。LinuxのflakeのdevShellの中だけで動き、CIでは流さない。ふだんの実行では、`bench_compiler::`のテストがコンパイラを守る ([テスト戦略](testing.md)の「性能のテスト」)。
+`bench/compiler.sh`は、3つの組み立て (`compiler`、`compiler_eff`、`compiler_par`) を生成した入力で走らせ、規模を門と比べる。`--only REGEX`のときは、名前がREGEXに合う組み立てだけを測る。合う組み立てがなければ、何も測らずに1で終わる。測る前に、releaseの`eml`と、プロファイル用のビルドの`eml` (`target/prof/release/eml`) を作る。入力は`target/bench-compiler/`に作る。長さの形は`len-<単位>.em`、入れ子の形は`nest-<形>-<D>.em`、空の入力は0バイトの`empty.em`である。どのrunも`EML_WORKERS=1`で流し、`compiler_par`だけは`EML_WORKERS=8`でも流す。1回のrunの上限は1800秒である。LinuxのflakeのdevShellの中だけで動き、CIでは流さない。ふだんの実行では、パッケージ`bench_compiler`のテスト (`runner::bench_compiler::`) がコンパイラを守る ([テスト戦略](testing.md)の「パッケージのテスト」)。
 
 長さの形は、400、800、1,600単位で測る。どの組み立てのどの大きさでも、次のものを取る。
 

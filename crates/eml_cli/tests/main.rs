@@ -6,7 +6,6 @@ mod common;
 mod aot;
 mod api;
 mod bench;
-mod bench_compiler;
 mod build;
 mod citations;
 mod cli;
@@ -17,6 +16,7 @@ mod pretty;
 #[cfg(feature = "run")]
 mod prof;
 mod repl;
+mod runner;
 mod scaling;
 mod spawns;
 mod std_invariants;

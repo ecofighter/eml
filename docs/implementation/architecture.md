@@ -66,6 +66,7 @@ eml/
     run-fail/
     check-fail/
   bench/                # 基準のプログラムと測るスクリプト ([ベンチマーク](benchmarks.md))
+    compiler/           # 小さなコンパイラのパッケージ`bench_compiler` (`eml.toml`、ライブラリの`src/`、テストの`tests/`。[テスト戦略](testing.md)の「パッケージのテスト」)
   docs/
   flake.nix
   .cargo/prof.toml      # プロファイル用のビルドの設定。`--config`で名指したときだけ読まれる
