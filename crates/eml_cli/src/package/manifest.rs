@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Component, Path};
+use std::path::Path;
 
 use eml_hir::{NameError, package_name};
 use toml::{Table, Value};
@@ -19,8 +19,9 @@ pub const MANIFEST: &str = "eml.toml";
 pub struct Manifest {
     /// `package.name`。
     pub name: String,
-    /// `lib.path`。書いていなければ`src`である。
-    pub lib_path: String,
+    /// 書いた`lib.path`。書いていなければ`None`で、ライブラリのディレクトリは`src`である (`Manifest::library`)。
+    /// 書いた値と既定を分けて持つのは、書いた値だけが、ディレクトリがあることと大文字と小文字の一致を求められるからである。
+    pub lib_path: Option<String>,
     /// `[dependencies]`。キーの順に並ぶ。
     pub dependencies: BTreeMap<String, DepEntry>,
     /// `[dev-dependencies]`。キーの順に並ぶ。
@@ -50,15 +51,19 @@ impl Manifest {
             .map_err(|_| Error::new(format!("cannot read `{m}`: not valid UTF-8")))?;
         let manifest = parse(&text).map_err(|message| Error::new(format!("`{m}`: {message}")))?;
         // 書いた`lib.path`だけを確かめる。既定の`src`がないのは、ライブラリのないパッケージである
-        if manifest.lib_path != DEFAULT_LIB
-            && !fs::metadata(dir.join(&manifest.lib_path)).is_ok_and(|meta| meta.is_dir())
+        if let Some(lib) = &manifest.lib_path
+            && !fs::metadata(dir.join(lib)).is_ok_and(|meta| meta.is_dir())
         {
             return Err(Error::new(format!(
-                "`{m}`: `lib.path` names `{shown}{}/`, which is not a directory",
-                manifest.lib_path
+                "`{m}`: `lib.path` names `{shown}{lib}/`, which is not a directory"
             )));
         }
         Ok(manifest)
+    }
+
+    /// パッケージのディレクトリから見たライブラリのディレクトリ。書いた`lib.path`か、既定の`src`である。
+    pub fn library(&self) -> &str {
+        self.lib_path.as_deref().unwrap_or(DEFAULT_LIB)
     }
 }
 
@@ -74,7 +79,7 @@ fn parse(text: &str) -> Result<Manifest, String> {
             "`{key}` is a date or time, which a manifest cannot hold"
         ));
     }
-    let (manifest, lib_written) = schema(&table)?;
+    let manifest = schema(&table)?;
     names(&manifest)?;
     for key in manifest
         .dependencies
@@ -94,7 +99,11 @@ fn parse(text: &str) -> Result<Manifest, String> {
             ));
         }
     }
-    if lib_written && !library_path(&manifest.lib_path) {
+    if manifest
+        .lib_path
+        .as_deref()
+        .is_some_and(|lib| !library_path(lib))
+    {
         return Err("`lib.path` must be one or more directory names joined by `/`, without `.` or `..`, outside `tests`, `examples` and `benches`".to_string());
     }
     for (section, entries) in sections(&manifest) {
@@ -137,8 +146,8 @@ fn datetime_at(value: &Value, path: String) -> Option<String> {
 }
 
 /// スキーマの歩き。各表のキーを順に見て、知らないキーと型の違いを最初に見つけたところで断り、表を見終えてから
-/// 欠けたフィールドを断る。返す真偽値は`lib.path`を書いたかどうかである。
-fn schema(top: &Table) -> Result<(Manifest, bool), String> {
+/// 欠けたフィールドを断る。
+fn schema(top: &Table) -> Result<Manifest, String> {
     let mut name = None;
     let mut lib_path = None;
     let mut dependencies = BTreeMap::new();
@@ -154,14 +163,12 @@ fn schema(top: &Table) -> Result<(Manifest, bool), String> {
         }
     }
     let name = name.ok_or_else(|| missing("package"))?;
-    let lib_written = lib_path.is_some();
-    let manifest = Manifest {
+    Ok(Manifest {
         name,
-        lib_path: lib_path.unwrap_or_else(|| DEFAULT_LIB.to_string()),
+        lib_path,
         dependencies,
         dev_dependencies,
-    };
-    Ok((manifest, lib_written))
+    })
 }
 
 fn package(table: &Table, parent: &str) -> Result<String, String> {
@@ -302,18 +309,15 @@ fn names(manifest: &Manifest) -> Result<(), String> {
     Ok(())
 }
 
-/// `lib.path`の形: `/`で継いだ1つ以上の普通の要素で、`tests`、`examples`、`benches`の下にない。`\`はどのOSでも
-/// 誤りで、絶対パスとWindowsのドライブの前置きも断る。
+/// `lib.path`の形: `/`で継いだ1つ以上の普通の要素で、`tests`、`examples`、`benches`の下にない。判定はOSに依らない。
+/// 先頭の`/`は空の要素になるので絶対パスを断り、`\`と`:`はどのOSでも断るので、Windowsのドライブの前置き (`C:`) と
+/// 区切りもどこでも誤りになる。
 fn library_path(text: &str) -> bool {
     let segments_ok = text
         .split('/')
         .all(|segment| !segment.is_empty() && segment != "." && segment != "..");
-    let normal = Path::new(text)
-        .components()
-        .all(|component| matches!(component, Component::Normal(_)));
     let first = text.split('/').next();
     segments_ok
-        && normal
-        && !text.contains('\\')
+        && !text.contains(['\\', ':'])
         && !matches!(first, Some("tests" | "examples" | "benches"))
 }

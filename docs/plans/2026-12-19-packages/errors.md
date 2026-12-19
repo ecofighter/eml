@@ -48,7 +48,7 @@ E1033 (組み込みの外のABIのない`extern`) は変えない。`core`はR-c
 
 - S-1: ``cannot read the manifest `{PATH}`: {os error}``
 - S-2: ``` `{PATH}` is not a manifest; `--manifest` takes the path of a file named `eml.toml`, or `none` ```
-- S-3: ``{where}: `{written}` does not match `{on_disk}` on disk; paths match the case of file names exactly``。`{where}`は `` `--manifest` ``、`` `{m}`: `dependencies.{key}.path` ``、`` `{m}`: `lib.path` ``のどれか
+- S-3: ``{where}: `{written}` does not match `{on_disk}` on disk; paths match the case of file names exactly``。`{where}`は `` `--manifest` ``、`` `{m}`: `{table}.{key}.path` ``、`` `{m}`: `lib.path` ``のどれか。`{table}`は項目のある表で、`dependencies`か`dev-dependencies`である (S-14と同じ綴り)
 - S-4: ``` `eml check` without a FILE needs `--manifest PATH` ```
 
 ### manifest (S-6〜S-17は`` `{m}`: ``を前に付ける)
@@ -62,7 +62,7 @@ E1033 (組み込みの外のABIのない`extern`) は変えない。`core`はR-c
 - S-11: ``` `{s}` is not a valid {package name|dependency key}: it matches `[a-z][a-z0-9_]*` and is not a keyword ```
 - S-12: ``the {package name|dependency key} `{s}` is reserved``。`core`か`std`のときは``; `core` and `std` are always available``を足す
 - S-13: ``` `lib.path` must be one or more directory names joined by `/`, without `.` or `..`, outside `tests`, `examples` and `benches` ```
-- S-14: ``` `dependencies.{key}.path` must use `/` between directory names ```
+- S-14: ``` `{table}.{key}.path` must use `/` between directory names ```。`{table}`は`dependencies`か`dev-dependencies`で、S-10のキーのパスと同じく項目のある表を書く
 - S-15: ``` `lib.path` names `{shown}`, which is not a directory ```
 - S-16: ``the dependency key `{key}` is this package's own name``
 - S-17: ``` `{key}` is both in `[dependencies]` and in `[dev-dependencies]` ```

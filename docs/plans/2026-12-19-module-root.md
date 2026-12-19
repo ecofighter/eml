@@ -469,7 +469,7 @@
 - 対象:
   - 根の`Cargo.toml`の`[workspace.dependencies] toml`と`crates/eml_cli/Cargo.toml`
   - `crates/eml_cli/src/package/{mod.rs,manifest.rs}` (D-21)。依存の項目のスキーマは`path` (文字列、必須)、`package` (文字列、任意)、`unsafe` (真偽値、任意、既定false) で、どのmanifestの両方の表でも`DepEntry { path, package, unsafe_ok }`に読む
-  - `eml_syntax::is_keyword`: 非公開の`lexer::keyword` (`crates/eml_syntax/src/lexer/mod.rs:651`) を包む (`forall`はもう含む)
+  - `eml_syntax::is_keyword`は足さない。共有の`eml_hir::package_name`が字句解析で1つの`LIDENT`を求めるので、キーワードはもう`Invalid`になる (実装で改めた)
   - `nix/crate-patterns.sh`: TOOLに`toml|toml_parser|toml_datetime|serde_spanned|winnow`を足す。`cargo tree -p eml_cli -e normal -i serde_core`が`toml`を`eml`へのただ1つの道と示すなら`serde_core`も足す
   - `bash nix/third-party-licenses.sh`で`THIRD-PARTY-LICENSES.md`を作り直す。flakeは変えない
   - spec: architecture.mdの「外部 crate」、modules.mdの新しい節「manifest」(`unsafe`のフィールドを含む。どのmanifestでも検査し、根のmanifestでだけ効き、許すものはdeclarations.mdの「`unsafe`の許し」を引く)

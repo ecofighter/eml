@@ -66,7 +66,7 @@ testing = { path = "testing" }
         manifest,
         Manifest {
             name: "compiler".to_string(),
-            lib_path: "code/lib".to_string(),
+            lib_path: Some("code/lib".to_string()),
             dependencies: BTreeMap::from([
                 ("abi".to_string(), entry("../abi", None, false)),
                 ("cm".to_string(), entry("/opt/cmath", None, true)),
@@ -83,7 +83,8 @@ testing = { path = "testing" }
 #[test]
 fn manifest_without_a_library_or_dependencies_has_the_default_library_path() {
     let manifest = read("minimal", &[("eml.toml", "[package]\nname = \"app\"\n")]).unwrap();
-    assert_eq!(manifest.lib_path, "src");
+    assert_eq!(manifest.lib_path, None);
+    assert_eq!(manifest.library(), "src");
     assert!(manifest.dependencies.is_empty());
     assert!(manifest.dev_dependencies.is_empty());
 }
@@ -339,6 +340,10 @@ fn manifest_library_path_is_plain_directory_names() {
         "tests/lib",
         "examples",
         "benches/x",
+        // ドライブの前置きと`:`は、どのOSでも誤りである
+        "C:/lib",
+        "c:lib",
+        "src/a:b",
     ]
     .map(|path| {
         format!(
@@ -365,7 +370,7 @@ fn manifest_library_path_is_plain_directory_names() {
         ],
     )
     .unwrap();
-    assert_eq!(manifest.lib_path, "testsuite/lib");
+    assert_eq!(manifest.library(), "testsuite/lib");
 }
 
 #[test]
@@ -396,13 +401,25 @@ fn manifest_written_library_path_must_be_a_directory() {
         read("lib-file", &[("eml.toml", text), ("code", "")]).unwrap_err(),
         "error: `app/eml.toml`: `lib.path` names `app/code/`, which is not a directory"
     );
+    // 既定と同じ`src`でも、書いたならディレクトリがなければならない
+    assert_eq!(
+        read(
+            "lib-src-written",
+            &[(
+                "eml.toml",
+                "[package]\nname = \"app\"\n[lib]\npath = \"src\"\n"
+            )]
+        )
+        .unwrap_err(),
+        "error: `app/eml.toml`: `lib.path` names `app/src/`, which is not a directory"
+    );
     // 既定の`src`がないのはライブラリのないパッケージで、読み手は断らない
     let manifest = read(
         "lib-default",
         &[("eml.toml", "[package]\nname = \"app\"\n")],
     )
     .unwrap();
-    assert_eq!(manifest.lib_path, "src");
+    assert_eq!(manifest.lib_path, None);
 }
 
 #[test]
