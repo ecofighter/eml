@@ -93,11 +93,11 @@ struct Fix {
 | E1023 | `INVALID_SECTION` | 優先順位の合わないセクション (`(* a + b)` や `(+ a + b)`) |
 | E1024 | `USE_AT_END_OF_BLOCK` | ブロックの最後の文が `use` である (包む残りがない) |
 | E1025 | `MISSING_CONSTRUCTORS` | `data` にコンストラクタがない (`=` のない `data`)。`extern data` は対象にならない。どのモジュールでも同じである |
-| E1026 | `MODULE_NOT_FOUND` | importしたモジュールのファイルがない、または読めない (UTF-8でない、IOの誤り)。`import std.Nope`のように組み込みのパッケージにモジュールがない場合を含む。パッケージのセグメントのない利用者のimportが標準ライブラリのモジュールのパスを名指すときは、パッケージのセグメントを足すhelpとfixを付ける ([モジュールと名前解決](modules.md)の「import」) |
+| E1026 | `MODULE_NOT_FOUND` | importしたモジュールのソースの答えが本文でない (ファイルがない、大文字小文字だけが違う、読めない。[モジュールと名前解決](modules.md)の「モジュール」)。`import std.Nope`のように組み込みのパッケージにモジュールがない場合を含む。パッケージのセグメントのない利用者のimportが標準ライブラリのモジュールのパスを名指すときは、パッケージのセグメントを足すhelpとfixを付ける ([モジュールと名前解決](modules.md)の「import」) |
 | E1027 | `IMPORT_CYCLE` | 1つのディレクトリに収まらないimportの循環 ([モジュールと名前解決](modules.md)の「import の循環」) |
 | E1028 | `AMBIGUOUS_NAME` | 修飾しない名前、または合流した修飾子の名前が、別々の定義を指して曖昧である |
 | E1029 | `PRIVATE_NAME` | ユーザーのモジュールの `pub` でない名前を、修飾か import の並びで使った |
-| E1030 | `RESERVED_MODULE` | 修飾子が`Prelude`になるimport、どのパッケージでもパスが`Prelude`か`Main`のimport (`import core.Prelude`、`import std.Prelude`)、エントリのファイル (REPLでは`:load`のファイル) を指すimport |
+| E1030 | `RESERVED_MODULE` | 修飾子が`Prelude`になるimport、どのパッケージでもパスが`Prelude`か`Main`のimport (`import core.Prelude`、`import std.Prelude`)、エントリのファイル (REPLでは`:load`のファイル) を指すimport、ライブラリの検査で一覧したファイルのうち、パスが`Main`か`Prelude`のもの |
 | E1031 | `UNKNOWN_QUALIFIER` | 修飾子がどのimportにもない。2つ以上のセグメントの修飾子 (`Report.Csv.parse`) を含む。別名でimportしたモジュールのパスには使える修飾子を、importしていない標準ライブラリのモジュールのパスには足すimportを示す ([モジュールと名前解決](modules.md)の「名前の解決」) |
 | E1032 | `PRIVATE_IN_PUBLIC` | `pub` の item の型に、同じモジュールの `pub` でない型かエフェクトが現れた ([モジュールと名前解決](modules.md) の「公開の範囲」) |
 | E1033 | `EXTERN_OUTSIDE_STD` | ユーザーのモジュールに`extern`を書いた。instanceの中の`extern`の行を含む。標準ライブラリのモジュールだけが書ける ([宣言](declarations.md) の「`extern`」) |
@@ -131,6 +131,7 @@ struct Fix {
 | E1062 | `OR_PATTERN_BINDINGS` | orパターンの2つ目以降の選択肢が、最初の選択肢と違う名前を束縛する。違う選択肢ごとに1つ出す ([式](expressions.md)の「orパターンと`as`パターン」) |
 | E1063 | `SELF_IMPORT` | 自分をimportするモジュール ([モジュールと名前解決](modules.md)の「import の循環」) |
 | E1064 | `UNKNOWN_PACKAGE` | importのパッケージのセグメントが、importするモジュールに見えるキーでない ([モジュールと名前解決](modules.md)の「import」) |
+| E1065 | `UNSAFE_NOT_PERMITTED` | `unsafe`の許しのないパッケージのモジュールの、`extern "C"`の宣言か`link`のitem ([宣言](declarations.md)の「`unsafe`の許し」) |
 | E2001 | `TYPE_MISMATCH` | 型の不一致。呼び出しの row のエフェクトの型引数が今の row と一致しない場合を含む |
 | E2002 | `EFFECT_NOT_IN_ROW` | シグネチャの row に含まれないエフェクトを起こした。ラムダの本体の場合を含む |
 | E2003 | `MISSING_MAIN` | エントリのモジュールに `main` がない。import した `main` は数えない。`eml run` のときだけ出す |

@@ -1,8 +1,6 @@
 use std::fmt;
 
-use eml_hir::DisplayNames;
-
-use crate::store::{TypeId, TypeKind, TypeStore};
+use crate::store::{TypeId, TypeKind, TypeNames, TypeStore};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Linearity {
@@ -53,7 +51,7 @@ impl fmt::Display for RowTerm {
 }
 
 impl KindTerm {
-    fn show(&self, types: &TypeStore, names: &DisplayNames) -> String {
+    fn show(&self, types: &TypeStore, names: &dyn TypeNames) -> String {
         match *self {
             KindTerm::Unr => "Unr".to_string(),
             KindTerm::Lin => "Lin".to_string(),
@@ -67,7 +65,7 @@ impl KindTerm {
 
 impl KindConstraint {
     /// テストの表示。型の名前は表示名の表から引く。
-    pub(crate) fn show(&self, types: &TypeStore, names: &DisplayNames) -> String {
+    pub(crate) fn show(&self, types: &TypeStore, names: &dyn TypeNames) -> String {
         match self {
             KindConstraint::Linearity { lower, upper } => {
                 format!(

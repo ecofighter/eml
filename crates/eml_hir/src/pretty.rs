@@ -3,6 +3,7 @@
 use std::fmt::Write;
 
 use crate::hir::*;
+use crate::names::NamesView;
 use crate::program::{Module, ModuleId, Program};
 
 /// ユーザーのモジュールを番号の順に表示する。標準ライブラリのモジュールはどのプログラムにもあるので、テストの表示に
@@ -181,7 +182,7 @@ impl Printer<'_> {
     /// エントリの外のモジュールの item への参照に、そのモジュールの名前を付ける。名前の解決のテストで、同じ名前の
     /// どの定義に解決したかを読み分けるため。
     fn qualified(&self, module: ModuleId, name: &str) -> String {
-        if module == self.program.entry {
+        if Some(module) == self.program.entry {
             name.to_string()
         } else {
             format!("{}.{name}", self.program.modules[module].name)
@@ -684,7 +685,9 @@ impl Printer<'_> {
         match &types[id].kind {
             TypeRefKind::Error => "<error>".to_string(),
             TypeRefKind::Con(def, args, rows) => {
-                let mut text = self.program.names.ty(*def).to_string();
+                let mut text = NamesView::canonical(&self.program.names)
+                    .ty(*def)
+                    .to_string();
                 for arg in in_declaration_order(&self.program[*def].params, args, rows) {
                     match arg {
                         SortedArg::Type(&arg) => write!(text, " {}", self.ty_atom(types, arg)),
@@ -734,7 +737,9 @@ impl Printer<'_> {
             effects
                 .iter()
                 .map(|effect| {
-                    let mut text = self.program.names.effect(effect.effect).to_string();
+                    let mut text = NamesView::canonical(&self.program.names)
+                        .effect(effect.effect)
+                        .to_string();
                     for &arg in &effect.args {
                         write!(text, " {}", self.ty_atom(types, arg)).unwrap();
                     }

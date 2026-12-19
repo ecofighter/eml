@@ -3,7 +3,7 @@
 //! 束縛の走査が決め (`table/level.rs`)、ここは範囲の出入り、範囲の記録、脱出の診断、debugビルドの確かめを持つ。
 
 use eml_diagnostics::{Diagnostic, FileId, Label as DiagnosticLabel, TextRange};
-use eml_hir::{Body, ExprId, ExprKind, IndexBase, OperationId, Program, Res, VarId};
+use eml_hir::{Body, ExprId, ExprKind, IndexBase, NamesView, OperationId, Program, Res, VarId};
 
 use crate::codes;
 use crate::kind::KindReason;
@@ -94,6 +94,7 @@ pub(super) fn report(
         let scope = &typing.scopes[index];
         let render = Render {
             program,
+            names: program.names.view(program.module_of(file)),
             file,
             body,
             table,
@@ -108,6 +109,8 @@ pub(super) fn report(
 /// 1件の脱出の診断を作る。
 struct Render<'r, 't> {
     program: &'r Program,
+    /// 本体のモジュールから見た表示名。診断の主のラベルは本体にある。
+    names: NamesView<'r>,
     file: FileId,
     body: &'r Body,
     table: &'r Table<'t>,
@@ -227,12 +230,12 @@ impl Render<'_, '_> {
 
     fn show(&self, types: &mut TypeStore, ty: Ty) -> String {
         let id = Exporter::diagnostic(self.table, types).export(ty);
-        types.display(id, &self.program.names).to_string()
+        types.display(id, &self.names).to_string()
     }
 
     fn show_label(&self, types: &mut TypeStore, label: &Label) -> String {
         let shown = Exporter::diagnostic(self.table, types).label(label);
-        shown.display(types, &self.program.names).to_string()
+        shown.display(types, &self.names).to_string()
     }
 
     /// 主なラベルの文と、名指した範囲の外の束縛の名前と位置。束縛した変数が範囲の値か範囲の外の束縛の型にあれば、
@@ -401,7 +404,7 @@ impl Render<'_, '_> {
                         "if every `perform` of `{}` uses one type, make `{}` a parameter of the effect `{}`",
                         self.program[*op].name,
                         self.token_text(),
-                        self.program.names.effect(effect.effect),
+                        self.names.effect(effect.effect),
                     )
                 })
             }

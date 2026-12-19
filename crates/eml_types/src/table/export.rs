@@ -203,6 +203,6 @@ impl Table<'_> {
     pub fn show(&self, ty: Ty, program: &eml_hir::Program) -> String {
         let mut types = TypeStore::for_program(program);
         let id = Exporter::diagnostic(self, &mut types).export(ty);
-        types.display(id, &program.names).to_string()
+        types.display(id, &program.names.view(None)).to_string()
     }
 }

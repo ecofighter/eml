@@ -716,7 +716,7 @@ fn link_items_are_kept_in_source_order() {
         library: CLibrary::Named(name.to_string()),
     };
     assert_eq!(
-        program.links(program.entry),
+        program.links(program.entry.unwrap()),
         [
             named(Os::Linux, "libm.so.6"),
             CLink {
@@ -853,7 +853,7 @@ fn an_unknown_os_is_e1060() {
     let lowered = eml_test_support::lower(text);
     let program = &lowered.program;
     assert_eq!(
-        program.links(program.entry),
+        program.links(program.entry.unwrap()),
         [CLink {
             os: Os::Linux,
             library: CLibrary::Named("liby.so".to_string()),
@@ -873,7 +873,7 @@ fn a_framework_outside_macos_is_e1060() {
     );
     let lowered = eml_test_support::lower(text);
     let program = &lowered.program;
-    assert!(program.links(program.entry).is_empty());
+    assert!(program.links(program.entry.unwrap()).is_empty());
 }
 
 #[test]

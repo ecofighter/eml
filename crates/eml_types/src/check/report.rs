@@ -2,8 +2,8 @@ use eml_diagnostics::{
     Diagnostic, FileId, Label, SourceFiles, TextEdit, TextRange, TextSize, count,
 };
 use eml_hir::{
-    Body, ConstructorId, EffectId, ExprId, ExprKind, FunctionKind, OperationId, PatId, Program,
-    Res, RowRef, Signature, TypeRefKind,
+    Body, ConstructorId, EffectId, ExprId, ExprKind, FunctionKind, NamesView, OperationId, PatId,
+    Program, Res, RowRef, Signature, TypeRefKind,
 };
 use rustc_hash::FxHashSet;
 
@@ -109,12 +109,12 @@ impl BodyCheck<'_, '_> {
     /// 残っても、後の段階は ID で引かないので害はない。
     pub(super) fn show(&mut self, ty: Ty) -> String {
         let id = Exporter::diagnostic(self.table, self.types).export(ty);
-        self.types.display(id, &self.program.names).to_string()
+        self.types.display(id, &self.names()).to_string()
     }
 
     fn show_label(&mut self, label: &RowLabel) -> String {
         let label = Exporter::diagnostic(self.table, self.types).label(label);
-        label.display(self.types, &self.program.names).to_string()
+        label.display(self.types, &self.names()).to_string()
     }
 
     /// 等式の引数が、シグネチャの矢印より多い。
@@ -123,7 +123,7 @@ impl BodyCheck<'_, '_> {
             codes::TYPE_MISMATCH,
             format!(
                 "`{}` has {} but its signature has {}",
-                self.function.name,
+                self.function_name(),
                 count(self.body.params.len(), "parameter"),
                 count(index, "arrow"),
             ),
@@ -226,7 +226,7 @@ impl BodyCheck<'_, '_> {
                 fixable = Some(effects.clone());
                 effects
                     .iter()
-                    .map(|e| self.program.names.effect(*e).to_string())
+                    .map(|e| self.names().effect(*e).to_string())
                     .collect()
             }
             Err(UnifyError::MissingRowVar(var)) => vec![var],
@@ -287,10 +287,21 @@ impl BodyCheck<'_, '_> {
         let quoted = quote(missing);
         let (added, fixable) = self.labels_to_add(missing, fixable);
         let added_quoted = quote(&added);
+        // 書ける綴りでない表示名は、helpの例にもfixにも挿さない (docs/implementation/diagnostics.mdのE2002)
+        let writable = fixable
+            .as_ref()
+            .is_none_or(|effects| self.writable(effects));
+        let example = |text: String| {
+            if writable {
+                format!(", as in {text}")
+            } else {
+                String::new()
+            }
+        };
         let file = self.file();
         match &self.ambient_source {
             AmbientSource::Signature => {
-                let function = &self.function.name;
+                let function = &self.function_name();
                 let method = match self.function.kind {
                     FunctionKind::InstanceMethod(_, method)
                     | FunctionKind::DefaultMethod(method) => Some(&self.program[method]),
@@ -306,7 +317,7 @@ impl BodyCheck<'_, '_> {
                     // 直す先はクラスのシグネチャである。標準ライブラリのクラスは書き換えられず、矢印のないメソッドには
                     // row がないので、help を出さない
                     Some(method) => {
-                        match allowing_arrow(self.program, &method.signature, self.body.params.len(), &added) {
+                        match allowing_arrow(self.names(), &method.signature, self.body.params.len(), &added) {
                             Some(arrow) => {
                                 let count = arrow + 1;
                                 let noun = if count == 1 { "parameter" } else { "parameters" };
@@ -316,7 +327,7 @@ impl BodyCheck<'_, '_> {
                                 ))
                             }
                             None if self.program.origin(method.class.module).is_builtin() => {
-                                let class = self.program.names.class(method.class);
+                                let class = self.names().class(method.class);
                                 Some(if added == ["Panic"] {
                                     format!("methods of `{class}` cannot perform {added_quoted}; catch it inside the body with `try_panic`")
                                 } else {
@@ -325,10 +336,10 @@ impl BodyCheck<'_, '_> {
                             }
                             None => (method.signature.arity() > 0).then(|| {
                                 format!(
-                                    "the signature of `{}` comes from the class `{}`; add {added_quoted} to its row there, as in `-> <{}> ...`",
+                                    "the signature of `{}` comes from the class `{}`; add {added_quoted} to its row there{}",
                                     method.name,
-                                    self.program.names.class(method.class),
-                                    added.join(", ")
+                                    self.names().class(method.class),
+                                    example(format!("`-> <{}> ...`", added.join(", ")))
                                 )
                             }),
                         }
@@ -336,18 +347,21 @@ impl BodyCheck<'_, '_> {
                     // 引数のない関数は矢印を持たず、row を足す先がない。`()` を取る関数にする規則を案内する
                     // (docs/spec/declarations.md)
                     None if self.body.params.is_empty() => Some(format!(
-                        "`{function}` takes no parameters, so it cannot perform {added_quoted}; make it a function taking `()`, as in `{function} : Unit -> <{}> ...` with `{function} () = ...`",
-                        added.join(", ")
+                        "`{function}` takes no parameters, so it cannot perform {added_quoted}; make it a function taking `()`{}",
+                        example(format!(
+                            "`{function} : Unit -> <{}> ...` with `{function} () = ...`",
+                            added.join(", ")
+                        ))
                     )),
                     None => Some(format!(
-                        "add {added_quoted} to the row of the signature of `{function}`, as in `-> <{}> ...`",
-                        added.join(", ")
+                        "add {added_quoted} to the row of the signature of `{function}`{}",
+                        example(format!("`-> <{}> ...`", added.join(", ")))
                     )),
                 };
                 let secondary = match method {
                     Some(method) => format!(
                         "the class `{}` fixes the row of `{}`",
-                        self.program.names.class(method.class),
+                        self.names().class(method.class),
                         method.name
                     ),
                     None => "the row of this signature does not include it".to_string(),
@@ -400,7 +414,7 @@ impl BodyCheck<'_, '_> {
                 });
                 let handled: Vec<String> = match heap {
                     Some(heap) => {
-                        let shown = self.program.names.effect(heap).to_string();
+                        let shown = self.names().effect(heap).to_string();
                         added
                             .iter()
                             .filter(|&name| *name != shown)
@@ -458,7 +472,7 @@ impl BodyCheck<'_, '_> {
                         self.signature_range(),
                         format!(
                             "the signature of `{}` does not allow it",
-                            self.function.name
+                            self.function_name()
                         ),
                     )),
                     _ => diagnostic,
@@ -496,7 +510,7 @@ impl BodyCheck<'_, '_> {
                 effects.retain(|&e| e != effect);
                 let added = effects
                     .iter()
-                    .map(|&e| self.program.names.effect(e).to_string())
+                    .map(|&e| self.names().effect(e).to_string())
                     .collect();
                 (added, Some(effects))
             }
@@ -504,9 +518,19 @@ impl BodyCheck<'_, '_> {
         }
     }
 
-    /// 本体の row を持つ矢印の row に `effects` のラベルを足す編集 (docs/implementation/diagnostics.md の E2002)。書いた
-    /// row があれば `>` か `|` の前に、なければ `->` の後ろに `<…> ` を入れる。矢印のない本体と、型引数か row の
-    /// 引数を持つエフェクトには作らない。
+    /// どのエフェクトも、表示名が宣言の名前と同じか。修飾した表示名と`E#1`はソースに書ける綴りでないので、helpの例と
+    /// fixに挿さない。型検査の段は名前の表を持たないので、宣言の名前が場所で引けるかは確かめない
+    /// (docs/implementation/diagnostics.mdのE2002)。
+    fn writable(&self, effects: &[EffectId]) -> bool {
+        let names = self.names();
+        effects
+            .iter()
+            .all(|&effect| names.effect(effect) == self.program[effect].name.as_str())
+    }
+
+    /// 本体のrowを持つ矢印のrowに`effects`のラベルを足す編集 (docs/implementation/diagnostics.mdのE2002)。書いた
+    /// rowがあれば`>`か`|`の前に、なければ`->`の後ろに`<…> `を入れる。矢印のない本体と、型引数かrowの引数を
+    /// 持つエフェクトと、表示名が宣言の名前と違うエフェクトには作らない。
     fn row_edit(&self, effects: &[EffectId]) -> Option<TextEdit> {
         let parameterized = |&effect: &EffectId| {
             let generics = &self.program[effect].generics;
@@ -515,9 +539,13 @@ impl BodyCheck<'_, '_> {
         if effects.is_empty() || effects.iter().any(parameterized) {
             return None;
         }
+        if !self.writable(effects) {
+            return None;
+        }
+        let names = self.names();
         let labels: Vec<String> = effects
             .iter()
-            .map(|&effect| self.program.names.effect(effect).to_string())
+            .map(|&effect| names.effect(effect).into_owned())
             .collect();
         let labels = labels.join(", ");
         let signature = self.function.signature.as_ref()?;
@@ -579,7 +607,7 @@ impl BodyCheck<'_, '_> {
         let text = format!(
             "field `{}` of `{}`",
             declared.name,
-            self.program.names.constructor(ctor)
+            self.names().constructor(ctor)
         );
         (file, declared.range, text)
     }
@@ -590,7 +618,7 @@ impl BodyCheck<'_, '_> {
         let expected = self.show(expected);
         let found = self.show(found);
         // 注記の Prelude の型も、同じ名前のユーザーの型と区別できるよう表示名で書く
-        let names = &self.program.names;
+        let names = self.names();
         let unit = names.unit();
         let bool = names.ty(self.program.lang.bool);
         let mut diagnostic = Diagnostic::error(
@@ -621,7 +649,7 @@ impl BodyCheck<'_, '_> {
                 self.signature_range(),
                 format!(
                     "expected because of the signature of `{}`",
-                    self.function.name
+                    self.function_name()
                 ),
             )),
             Origin::Annotation(annotation) => diagnostic.with_secondary(Label::new(
@@ -804,6 +832,8 @@ pub(super) fn linear_misuse(
 ) -> Diagnostic {
     let file = origin.span.file;
     let range = origin.span.range;
+    // 主のラベルは由来の位置にあるので、そのファイルのモジュールから綴る (docs/spec/modules.mdの「名前の解決」)
+    let names = program.names.view(program.module_of(file));
     match &origin.reason {
         KindReason::CarriedAcross {
             value,
@@ -893,7 +923,7 @@ pub(super) fn linear_misuse(
                 range,
                 format!(
                     "this state has a linear type `{}`",
-                    types.display(*ty, &program.names)
+                    types.display(*ty, &names)
                 ),
             ),
         )
@@ -988,7 +1018,7 @@ pub(super) fn linear_misuse(
             codes::VAR_KIND,
             format!(
                 "the variable `{name}` has the linear type `{}`",
-                types.display(*ty, &program.names)
+                types.display(*ty, &names)
             ),
             Label::new(
                 file,
@@ -1297,7 +1327,7 @@ fn carried_through(span: Span, name: &str, inner: Option<&CarriedInner>) -> Diag
 /// 本体の引数の数 `params` より後ろの矢印のうち、row が `missing` をすべて許す最初の矢印の番号 (0 から数える)。
 /// 開いた row は、row 変数を通してどのエフェクトも許すとみなす。
 fn allowing_arrow(
-    program: &Program,
+    names: NamesView<'_>,
     signature: &Signature,
     params: usize,
     missing: &[String],
@@ -1310,7 +1340,7 @@ fn allowing_arrow(
             RowRef::Closed { effects, .. } => missing.iter().all(|name| {
                 effects
                     .iter()
-                    .any(|listed| program.names.effect(listed.effect) == name.as_str())
+                    .any(|listed| names.effect(listed.effect) == name.as_str())
             }),
             RowRef::Omitted | RowRef::Error => false,
         };

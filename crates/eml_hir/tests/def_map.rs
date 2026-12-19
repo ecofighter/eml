@@ -24,7 +24,7 @@ fn the_first_definition_of_a_name_wins_and_later_ones_are_duplicates() {
     // 不具合2: 操作の後の同じ名前の関数が、操作を上書きしていた
     let (map, diagnostics) = def_map("effect E where\n  get : Unit -> Int\n\nget : Int\nget = 1");
     assert_eq!(diagnostics, ["E1003 4:1 `get` is defined more than once"]);
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     assert!(matches!(
         resolver.value(Plain("get")),
         Resolved::Found(ValueItem::Operation(_))
@@ -39,7 +39,7 @@ fn the_first_definition_of_a_name_wins_and_later_ones_are_duplicates() {
 fn a_clause_finds_an_operation_defined_after_a_function_of_the_same_name() {
     let (map, diagnostics) = def_map("get : Int\nget = 1\n\neffect E where\n  get : Unit -> Int");
     assert_eq!(diagnostics, ["E1003 5:3 `get` is defined more than once"]);
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     assert!(matches!(
         resolver.value(Plain("get")),
         Resolved::Found(ValueItem::Function(_))
@@ -62,7 +62,7 @@ fn parts_of_a_duplicate_declaration_are_unusable() {
             "E1003 5:8 `E` is defined more than once",
         ]
     );
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     assert_eq!(
         resolver.value(Plain("B")),
         Resolved::Silent(Silence::Unusable)
@@ -84,7 +84,7 @@ fn parts_of_a_duplicate_declaration_are_unusable() {
 #[test]
 fn the_entry_sees_only_public_prelude_names() {
     let (map, _) = def_map("f : Int\nf = 1");
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     assert!(matches!(
         resolver.value(Plain("println")),
         Resolved::Found(_)
@@ -111,7 +111,7 @@ fn fixities_belong_to_the_definition_a_name_resolves_to() {
         diagnostics,
         ["E1022 6:10 `++` is not defined in this module"]
     );
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     let fixity = |precedence, assoc| Some(Fixity { precedence, assoc });
     // ユーザーの `+` は Prelude の `+` を隠すので、Prelude の `infixl 6` は効かない
     assert_eq!(resolver.fixity(Plain("+")), fixity(9, Assoc::Left));
@@ -135,7 +135,7 @@ fn prelude_fixities_follow_the_standard_table() {
     ];
     let (map, diagnostics) = def_map("");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     for (ops, precedence, assoc) in table {
         for op in *ops {
             assert_eq!(
@@ -162,18 +162,18 @@ fn prelude_fixities_follow_the_standard_table() {
 fn entry_definitions_shadow_prelude_names() {
     let (map, diagnostics) = def_map("not : Bool -> Bool\nnot b = b");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     let Resolved::Found(ValueItem::Function(user)) = resolver.value(Plain("not")) else {
         panic!("`not` is a function");
     };
-    assert_eq!(user.module, map.entry());
+    assert_eq!(user.module, map.entry().unwrap());
     assert_eq!(resolver.value(Plain("nope")), Resolved::NotFound);
 }
 
 #[test]
 fn types_and_effects_share_the_type_namespace() {
     let (map, _) = def_map("");
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     assert_eq!(
         resolver.type_item(Plain("Int")),
         Resolved::Found(TypeItem::Type(map.externs().ty(ExternType::Int).unwrap()))
@@ -196,7 +196,7 @@ fn plain_names_resolve_own_then_imported_then_prelude() {
         &modules,
     ));
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     assert_eq!(found_in(&map, resolver.value(Plain("x"))), Some("A"));
     // 並びの名前は Prelude の名前を、自分の定義は並びの名前を、どちらも診断なしで隠す
     assert_eq!(found_in(&map, resolver.value(Plain("show"))), Some("A"));
@@ -214,7 +214,7 @@ fn qualified_names_look_only_in_the_qualifier_modules() {
         "import A\nimport A as B\n\nnot : Bool -> Bool\nnot b = b",
         &modules,
     ));
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     assert_eq!(
         found_in(&map, resolver.value(qualified("A", "x"))),
         Some("A")
@@ -263,7 +263,7 @@ fn merged_qualifiers_and_imported_names_count_distinct_definitions() {
     let entry = "import A as Q\nimport B as Q\nimport A (x, z)\nimport B (z)\nimport A as R (x)\n\nf : Int\nf = 1";
     let (map, diagnostics) = def_map(with_modules(entry, &modules));
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     assert_eq!(
         found_in(&map, resolver.value(qualified("Q", "x"))),
         Some("A")
@@ -300,7 +300,7 @@ fn kind_filtered_positions_count_only_their_kind() {
         &modules,
     ));
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     assert!(matches!(
         resolver.value(Plain("get")),
         Resolved::Ambiguous(_)
@@ -331,7 +331,7 @@ fn an_uppercase_name_without_dots_imports_only_the_type() {
         "pub data T = | Mk Int\n\npub effect E where\n  get : Unit -> Int",
     )];
     let (map, _) = def_map(with_modules("import B (T, E)\n\nf : Int\nf = 1", &modules));
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     assert!(matches!(resolver.type_item(Plain("T")), Resolved::Found(_)));
     assert_eq!(resolver.constructor(Plain("Mk")), Resolved::NotFound);
     assert_eq!(resolver.operation(Plain("get")), Resolved::NotFound);
@@ -357,7 +357,7 @@ fn import_lists_report_missing_and_private_names_once() {
             "E1002 1:53 cannot find type or effect `S` in module `A`",
         ]
     );
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     assert_eq!(found_in(&map, resolver.value(Plain("x"))), Some("A"));
     // 並びで報告した名前は、本体で使っても診断を重ねない
     assert_eq!(
@@ -395,7 +395,7 @@ fn broken_imports_answer_unknown_without_diagnostics() {
         "import Missing (show)\nimport Missing as M\nimport A as M\n\nf : Int\nf = 1",
         &modules,
     ));
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     // 壊れた import の並びの名前も、Prelude の名前を隠す
     assert_eq!(
         resolver.value(Plain("show")),
@@ -418,7 +418,7 @@ fn unusable_operators_take_the_default_fixity() {
     // 重複した宣言の部品は E1003 で報告済みなので、組み直しは既定の fixity で続ける。壊れた import の演算子とは違い、
     // 列を誤りにしない
     let (map, _) = def_map("data T = | A\ndata T = | Int :+ Int");
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     let resolved = resolver.value(Plain(":+"));
     assert_eq!(resolved, Resolved::Silent(Silence::Unusable));
     assert_eq!(resolver.fixity_of(&resolved), Some(Fixity::DEFAULT));
@@ -435,7 +435,7 @@ fn imported_operators_carry_public_fixities() {
     ];
     let entry = "import A ((<+>), (<^>), (<%>))\nimport B ((<%>))\nimport Missing ((<*>))\n\nf : Int\nf = 1";
     let (map, _) = def_map(with_modules(entry, &modules));
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     assert_eq!(
         resolver.fixity(Plain("<+>")),
         Some(Fixity {
@@ -458,7 +458,7 @@ fn an_import_qualified_as_prelude_does_not_merge_with_the_implicit_qualifier() {
         "import Prelude\nimport Util.Prelude\nimport A as Prelude\n\nnot : Bool -> Bool\nnot b = b",
         &modules,
     ));
-    let resolver = map.resolver(map.entry());
+    let resolver = map.resolver(map.entry().unwrap());
     assert_eq!(
         found_in(&map, resolver.value(qualified("Prelude", "not"))),
         Some("core.Prelude")
@@ -481,7 +481,7 @@ fn an_import_qualified_as_prelude_does_not_merge_with_the_implicit_qualifier() {
 fn shown_names(lowered: &eml_test_support::Lowered) -> Vec<String> {
     let program = &lowered.program;
     let outside = |module| module != program.prelude && module != program.std_prelude;
-    let names = &program.names;
+    let names = &program.names.view(None);
     let module = |id: eml_hir::ModuleId| program.modules[id].name.clone();
     let mut out = Vec::new();
     for (id, def) in program.types().filter(|(id, _)| outside(id.module)) {
@@ -542,7 +542,7 @@ fn names_defined_by_two_modules_are_qualified() {
         ]
     );
     let program = &lowered.program;
-    let names = &program.names;
+    let names = &program.names.view(None);
     assert_eq!(names.ty(program.lang.bool), "core.Prelude.Bool");
     assert_eq!(names.ty(program.extern_type(ExternType::Int)), "Int");
     assert_eq!(names.effect(program.io()), "IO");
@@ -571,7 +571,7 @@ fn a_user_unit_qualifies_the_empty_tuple() {
         shown_names(&lowered),
         ["type Main.Unit -> Main.Unit", "constructor Main.U -> U"]
     );
-    assert_eq!(lowered.program.names.unit(), "core.Prelude.Unit");
+    assert_eq!(lowered.program.names.view(None).unit(), "core.Prelude.Unit");
 }
 
 #[test]
@@ -635,7 +635,11 @@ struct Chain {
 }
 
 impl eml_hir::ModuleSource for Chain {
-    fn read(&self, path: &eml_hir::ModulePath) -> Result<String, eml_hir::ReadError> {
+    fn read(
+        &self,
+        _: eml_hir::PackageId,
+        path: &eml_hir::ModulePath,
+    ) -> Result<String, eml_hir::ReadError> {
         if path.dotted() == "X.Back" {
             return Ok("import M0\n".to_string());
         }
@@ -657,7 +661,8 @@ fn a_long_import_chain_does_not_overflow_the_stack() {
         length: 100_000,
         back: false,
     };
-    let (loaded, diagnostics) = eml_hir::load("test.em", "import M0\n", &chain);
+    let (loaded, diagnostics) =
+        eml_hir::load(&eml_hir::Request::file("test.em", "import M0\n"), &chain);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let (_, diagnostics) = eml_hir::def_map(&loaded);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -671,7 +676,8 @@ fn a_long_import_cycle_across_directories_is_reported_in_linear_time() {
         length: 30_000,
         back: true,
     };
-    let (loaded, diagnostics) = eml_hir::load("test.em", "import M0\n", &chain);
+    let (loaded, diagnostics) =
+        eml_hir::load(&eml_hir::Request::file("test.em", "import M0\n"), &chain);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let (_, diagnostics) = eml_hir::def_map(&loaded);
     let codes: Vec<String> = diagnostics.iter().map(|d| d.code.to_string()).collect();

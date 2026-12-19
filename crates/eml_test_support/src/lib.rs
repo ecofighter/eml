@@ -61,7 +61,7 @@ impl<T> WithSession<T> {
     }
 
     pub fn file(&self) -> FileId {
-        self.session.entry()
+        self.session.entry().expect("a test program has an entry")
     }
 
     /// 段階の結果の欄を手放して使うテストのため。
@@ -104,15 +104,27 @@ pub type Checked = WithSession<eml_cli::Checked>;
 pub const ENTRY_PATH: &str = "test.em";
 
 /// パイプラインに通すソースの集まり。エントリの本文だけ (`&str` から作る)、依存先のモジュールを足したもの (`with_modules`)、
-/// 標準ライブラリを差し替えたもの (`with_std`) の3つがある。段階の関数はどれもこれを受け取るので、ソースの組み方と
-/// 止める段階を別々に選べる。
+/// いくつものパッケージを読むもの (`with_packages`)、標準ライブラリを差し替えたもの (`with_std`) がある。段階の関数は
+/// どれもこれを受け取るので、ソースの組み方と止める段階を別々に選べる。
 #[cfg(feature = "hir")]
 #[derive(Clone, Copy)]
 pub struct Sources<'a> {
     /// 差し替えた`core`と`std`の木。
     builtins: Option<[&'a [(&'a str, &'a str)]; 2]>,
     entry: &'a str,
-    modules: &'a [(&'a str, &'a str)],
+    modules: Modules<'a>,
+}
+
+#[cfg(feature = "hir")]
+#[derive(Clone, Copy)]
+enum Modules<'a> {
+    /// 名無しの根1つのライブラリの (パス, 本文)。
+    Root(&'a [(&'a str, &'a str)]),
+    /// パッケージの表と、(パッケージ, パス, 本文)。
+    Packages(
+        &'a eml_hir::Packages,
+        &'a [(eml_hir::PackageId, &'a str, &'a str)],
+    ),
 }
 
 #[cfg(feature = "hir")]
@@ -135,7 +147,22 @@ pub fn with_modules<'a>(entry: &'a str, modules: &'a [(&'a str, &'a str)]) -> So
     Sources {
         builtins: None,
         entry,
-        modules,
+        modules: Modules::Root(modules),
+    }
+}
+
+/// エントリの本文と、`packages`のパッケージのモジュール。`files`は (パッケージ, ライブラリのディレクトリからのパス,
+/// 本文) の組である。エントリは根のライブラリの`ENTRY_PATH`に置く。
+#[cfg(feature = "hir")]
+pub fn with_packages<'a>(
+    entry: &'a str,
+    packages: &'a eml_hir::Packages,
+    files: &'a [(eml_hir::PackageId, &'a str, &'a str)],
+) -> Sources<'a> {
+    Sources {
+        builtins: None,
+        entry,
+        modules: Modules::Packages(packages, files),
     }
 }
 
@@ -151,20 +178,31 @@ pub fn with_std<'a>(
     Sources {
         builtins: Some([core, std]),
         entry,
-        modules: &[],
+        modules: Modules::Root(&[]),
     }
 }
 
 #[cfg(feature = "hir")]
 impl Sources<'_> {
     pub fn session(self) -> Session {
-        let source = eml_hir::MemorySource(self.modules);
+        let file = eml_cli::Request::file(ENTRY_PATH, self.entry);
+        match self.modules {
+            Modules::Root(files) => self.load(&file, &eml_hir::MemorySource(files)),
+            Modules::Packages(packages, files) => {
+                let request = eml_cli::Request {
+                    packages: std::borrow::Cow::Borrowed(packages),
+                    ..file
+                };
+                self.load(&request, &eml_hir::MemoryPackages(files))
+            }
+        }
+    }
+
+    fn load(self, request: &eml_cli::Request, source: &dyn eml_cli::ModuleSource) -> Session {
         match self.builtins {
             // SAFETY: P5: テストが差し替える標準ライブラリは、表の型を宣言する
-            Some([core, std]) => unsafe {
-                Session::load_with_std(core, std, ENTRY_PATH, self.entry, &source)
-            },
-            None => Session::load(ENTRY_PATH, self.entry, &source),
+            Some([core, std]) => unsafe { Session::load_with_std(core, std, request, source) },
+            None => Session::load(request, source),
         }
     }
 }
@@ -252,11 +290,11 @@ pub fn check<'a>(sources: impl Into<Sources<'a>>) -> Checked {
 /// REPL のセッションの入力を読み、型検査までを通す。入力の関数をエントリにした Core IR を見るテストのため。
 #[cfg(feature = "types")]
 pub fn check_inputs(inputs: &[eml_hir::SessionInput]) -> Checked {
-    let (session, _) = Session::load_session(
+    let session = Session::load_session(
+        &eml_hir::Packages::single(""),
         inputs,
-        None,
+        eml_hir::EntryPlace::default(),
         &eml_hir::MemorySource(&[]),
-        &eml_hir::ImportCache::default(),
     );
     checked_session(session)
 }

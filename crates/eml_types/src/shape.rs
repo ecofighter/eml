@@ -1171,7 +1171,7 @@ mod tests {
     fn signature(program: &Program) -> &Signature {
         program
             .functions()
-            .find(|(id, _)| id.module == program.entry)
+            .find(|(id, _)| id.module == program.entry.unwrap())
             .and_then(|(_, function)| function.signature.as_ref())
             .unwrap()
     }
@@ -1179,7 +1179,7 @@ mod tests {
     fn exported(shape: &Shape, program: &Program) -> String {
         let mut types = TypeStore::for_program(program);
         let ty = shape.export(&mut types, None);
-        types.display(ty, &program.names).to_string()
+        types.display(ty, &program.names.view(None)).to_string()
     }
 
     const TWICE: &str = "twice : (a -> <e> a) -> a -> <e> a\ntwice f x = f (f x)";

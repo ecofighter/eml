@@ -1130,7 +1130,9 @@ pub(super) fn effect_index(hir: &HirProgram, effect: EffectId) -> u32 {
 pub(super) fn core_name(hir: &HirProgram, module: ModuleId, name: &str) -> String {
     match hir.modules[module].origin {
         ModuleOrigin::Session(_) => versioned(hir, module, name),
-        _ if module == hir.entry => name.to_string(),
+        _ if module == hir.entry.expect("Core IR takes a program with an entry") => {
+            name.to_string()
+        }
         _ => format!("{}.{name}", hir.modules[module].name),
     }
 }

@@ -245,7 +245,7 @@ mod tests {
         let kinds = data_kinds(&program);
         let (id, _) = program
             .types()
-            .find(|(id, def)| id.module == program.entry && def.name == name)
+            .find(|(id, def)| id.module == program.entry.unwrap() && def.name == name)
             .unwrap();
         kinds[id].variance.clone()
     }

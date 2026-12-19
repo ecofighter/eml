@@ -1,5 +1,7 @@
 //! `:type` の問い合わせの型を書く (docs/spec/types.md の「REPL の入力」)。
 
+use std::borrow::Cow;
+
 use eml_hir::{ClassId, Program};
 use rustc_hash::FxHashSet;
 
@@ -138,7 +140,8 @@ pub(super) fn render(
     }
     let mut types = TypeStore::new(program, table.data_kinds().clone());
     let id = Exporter::named(table, &mut types, &names).export(ty);
-    let shown = types.display(id, &program.names).to_string();
+    // 問い合わせの答えはREPLの出力なので、エントリの場所から綴る (docs/spec/modules.mdの「標準ライブラリ」)
+    let shown = types.display(id, &program.names.view(None)).to_string();
     let constraints = context_text(program, table, &found.types, &names, context);
     match constraints.as_slice() {
         [] => shown,
@@ -167,13 +170,14 @@ fn context_text(
             other_var == var && other != class && program.superclasses(other).contains(&class)
         })
     };
-    let mut kept: Vec<(usize, &str, ClassId, Ty)> = pairs
+    let names_view = program.names.view(None);
+    let mut kept: Vec<(usize, Cow<'_, str>, ClassId, Ty)> = pairs
         .iter()
         .filter(|pair| !implied(pair))
         .map(|&(class, var)| {
             let position = order.iter().position(|&seen| seen == var);
             let position = position.expect("a constraint of the context is on a shown variable");
-            (position, program.names.class(class), class, var)
+            (position, names_view.class(class), class, var)
         })
         .collect();
     kept.sort();

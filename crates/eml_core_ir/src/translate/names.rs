@@ -2,6 +2,7 @@
 //! 名前は、同じ名前の関数がいつも同じコードになるように、型引数と item だけで決める。診断の表示名 (`DisplayNames`) は
 //! 名前が重なるときだけ修飾するので、後の入力が同じ名前を定義すると表示が変わり、ここには使えない。
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 
 use eml_hir::{ClassId, EffectId, ModuleId, ModuleOrigin, Program as HirProgram, TypeDefId};
@@ -73,16 +74,16 @@ impl NameTable {
 }
 
 impl TypeNames for NameTable {
-    fn ty(&self, id: TypeDefId) -> &str {
-        &self.types[&id]
+    fn ty(&self, id: TypeDefId) -> Cow<'_, str> {
+        Cow::Borrowed(&self.types[&id])
     }
 
-    fn effect(&self, id: EffectId) -> &str {
-        &self.effects[&id]
+    fn effect(&self, id: EffectId) -> Cow<'_, str> {
+        Cow::Borrowed(&self.effects[&id])
     }
 
-    fn unit(&self) -> &str {
-        &self.unit
+    fn unit(&self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.unit)
     }
 }
 
@@ -94,7 +95,7 @@ fn qualified(hir: &HirProgram, prelude: &FxHashSet<&str>, module: ModuleId, name
         return name.to_string();
     }
     let session = matches!(hir.modules[module].origin, ModuleOrigin::Session(_));
-    if module != hir.entry && !session {
+    if module != hir.entry.expect("Core IR takes a program with an entry") && !session {
         return format!("{}.{name}", hir.modules[module].name);
     }
     let local = versioned(hir, module, name);
@@ -148,7 +149,7 @@ impl Hasher<'_> {
                 rows,
             } => {
                 state.number(0);
-                state.text(self.names.ty(*def));
+                state.text(&self.names.ty(*def));
                 self.children(&mut state, args);
                 // row の型引数の数は型の名前で決まるので混ぜない
                 for row in rows {
@@ -196,7 +197,7 @@ impl Hasher<'_> {
     fn row(&mut self, state: &mut Fnv, effects: &[EffectLabel], tail: &Option<RowTail>) {
         state.number(effects.len() as u64);
         for label in effects {
-            state.text(self.names.effect(label.id));
+            state.text(&self.names.effect(label.id));
             self.children(state, &label.args);
         }
         match tail {
@@ -242,7 +243,8 @@ mod tests {
     #[test]
     fn a_shared_hash_memo_gives_the_same_hash_as_a_fresh_one() {
         let text = "ident : a -> a\nident x = x\n\npair : a -> b -> (a, b)\npair x y = (x, y)\n\nmain : Unit -> <IO> Unit\nmain () = println (show (ident 5))";
-        let (loaded, _) = eml_hir::load("main.em", text, &MemorySource(&[]));
+        let (loaded, _) =
+            eml_hir::load(&eml_hir::Request::file("main.em", text), &MemorySource(&[]));
         let (def_map, _) = eml_hir::def_map(&loaded);
         let (hir, _) = eml_hir::lower(&def_map, &loaded.modules);
         let (typed, diagnostics) = eml_types::check(&hir, &loaded.files);

@@ -26,7 +26,7 @@ fn collect(dir: &Path, extension: &str, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn workspace() -> PathBuf {
+pub fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -150,6 +150,9 @@ pub struct Marks {
     pub max_bytes: Option<usize>,
     /// GUIのstubの`Park`を置いて流す。筋書きは`<名前>.gui`に書く (docs/implementation/testing.mdの「UI テスト」)。
     pub gui_stub: bool,
+    /// パッケージのテストでふだんの実行から外す理由。読むのはパッケージのテストだけで、UIのファイルには書けない
+    /// (docs/implementation/testing.mdの「パッケージのテスト」)。
+    pub ignore: Option<String>,
 }
 
 /// テストのエントリか。分類の直下のファイルか、ディレクトリのテストの `main.<extension>` である。ディレクトリの
@@ -166,7 +169,7 @@ pub fn is_entry(root: &Path, path: &Path, extension: &str) -> bool {
 
 /// `leading_marks`の誤りと、許さない場所のシグナルの印とworkerの印と時計の印とスタックの印と確保量の印とGUIの印で
 /// panicする。`shown`は文言に出すファイルの名前である。この6つの印を許すのは、`run_entry`が真のとき (`run/`と`run-fail/`の
-/// エントリ) だけである。
+/// エントリ) だけである。ignoreの印はパッケージのテストだけが読むので、UIのファイルとトランスクリプトではどこでもpanicする。
 pub fn marks_of(shown: &str, text: &str, leader: &str, run_entry: bool) -> Marks {
     let marks = leading_marks(text, leader).unwrap_or_else(|message| panic!("{shown}: {message}"));
     if !run_entry && !marks.signals.is_empty() {
@@ -187,13 +190,16 @@ pub fn marks_of(shown: &str, text: &str, leader: &str, run_entry: bool) -> Marks
     if !run_entry && marks.gui_stub {
         panic!("{shown}: gui marks are not supported here");
     }
+    if marks.ignore.is_some() {
+        panic!("{shown}: ignore marks are not supported here");
+    }
     marks
 }
 
 /// 先頭の印の行を読む。印の行は、shebang の行があればその後ろから続く、`<leader> windows:`、`<leader> signal:`、
-/// `<leader> workers:`、`<leader> clock:`、`<leader> stack:`、`<leader> max-bytes:`、`<leader> gui:`で始まる行の並びで、
-/// 7種類をどの順に混ぜてもよい。
-/// スタックの印と確保量の印は1つずつしか書けない。後ろの印が黙って前の印を上書きしないよう、重ねて書くと誤りにする。
+/// `<leader> workers:`、`<leader> clock:`、`<leader> stack:`、`<leader> max-bytes:`、`<leader> gui:`で始まる行と
+/// ignoreの印の行 (`is_ignore_line`) の並びで、8種類をどの順に混ぜてもよい。
+/// スタックの印と確保量の印とignoreの印は1つずつしか書けない。後ろの印が黙って前の印を上書きしないよう、重ねて書くと誤りにする。
 /// shebang は1行目にしか書けないので、印はその後ろに置く。
 pub fn leading_marks(text: &str, leader: &str) -> Result<Marks, String> {
     let mut lines = text.lines().peekable();
@@ -224,6 +230,11 @@ pub fn leading_marks(text: &str, leader: &str) -> Result<Marks, String> {
             }
         } else if starts(line, " gui:") {
             marks.gui_stub |= gui_stub(line, leader)?;
+        } else if is_ignore_line(line, leader) {
+            let reason = ignore_mark(line, leader)?;
+            if marks.ignore.replace(reason).is_some() {
+                return Err(format!("the ignore mark is written twice, at `{line}`"));
+            }
         } else {
             break;
         }
@@ -304,6 +315,29 @@ pub fn signal_mark(line: &str, leader: &str) -> Result<VirtualSignal, String> {
                 "the signal mark is `{leader} signal: <interrupt|terminate> at <ms>`, not `{line}`"
             )
         })
+}
+
+/// `<leader> ignore`の後が行の終わりか、識別子に使わない文字 (`:`や空白) である行はignoreの印の行である。`<leader> ignored`
+/// のような別の語は印でない。
+fn is_ignore_line(line: &str, leader: &str) -> bool {
+    line.strip_prefix(leader)
+        .and_then(|rest| rest.strip_prefix(" ignore"))
+        .is_some_and(|rest| {
+            rest.chars()
+                .next()
+                .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+        })
+}
+
+/// `<leader> ignore: <理由>`の印を読み、空白を除いた理由を返す。綴りの誤りと空の理由は誤りにする。印が黙って
+/// 消え、外したはずのファイルがふだんの実行で流れないようにするためである。
+pub fn ignore_mark(line: &str, leader: &str) -> Result<String, String> {
+    line.strip_prefix(leader)
+        .and_then(|rest| rest.strip_prefix(" ignore: "))
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| format!("the ignore mark is `{leader} ignore: <reason>`, not `{line}`"))
 }
 
 /// `<leader> stack: <bytes>`の印を読む。`bytes`は正の10進の数字だけで、空白は1つである。

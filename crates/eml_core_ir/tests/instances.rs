@@ -9,7 +9,7 @@ fn instances_of(text: &str, name: &str) -> Vec<String> {
     instances_of_files(text, &[], name)
 }
 
-/// `instances_of` の、import するモジュールを持つ形。`modules` は根からの相対パスと本文の組である。
+/// `instances_of`の、importするモジュールを持つ形。`modules`はライブラリのディレクトリからの相対パスと本文の組である。
 fn instances_of_files(text: &str, modules: &[(&str, &str)], name: &str) -> Vec<String> {
     let program = eml_test_support::core_until(
         eml_test_support::with_modules(text, modules),

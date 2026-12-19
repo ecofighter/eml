@@ -93,6 +93,8 @@ pub struct LinkDecl {
     pub framework: Option<TextRange>,
     /// ライブラリの道か framework の名前と、その文字列の位置。
     pub library: (String, TextRange),
+    /// itemの全体。
+    pub range: TextRange,
 }
 
 #[derive(Debug)]
@@ -192,8 +194,9 @@ pub struct FixityItem {
     pub operators: Vec<(String, TextRange)>,
 }
 
-/// モジュールのパス。`Report.Csv` は ["Report", "Csv"]。
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// モジュールのパス。`Report.Csv`は["Report", "Csv"]。順序はモジュールのパスの順で、セグメントを前から比べ、各セグメントは
+/// バイトで比べ、片方のパスがもう片方の先頭の部分と等しければ短いほうを先にする (docs/spec/modules.mdの「モジュール」)。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ModulePath(pub Vec<String>);
 
 impl ModulePath {
@@ -201,7 +204,7 @@ impl ModulePath {
         self.0.join(".")
     }
 
-    /// 根からの相対パス。モジュール名とパスは大文字小文字まで一致させる (docs/spec/modules.md の「モジュール」)。
+    /// ライブラリのディレクトリからの相対パス。モジュール名とパスは大文字小文字まで一致させる (docs/spec/modules.mdの「モジュール」)。
     pub fn file_path(&self) -> String {
         format!("{}.em", self.0.join("/"))
     }
@@ -651,6 +654,7 @@ fn link_of(item: &ast::LinkItem) -> Option<LinkDecl> {
         os: (os.text().to_string(), os.text_range()),
         framework: item.framework().map(|word| word.text_range()),
         library,
+        range: item.range(),
     })
 }
 

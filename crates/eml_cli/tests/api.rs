@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use eml_cli::{
     Control, FsProvider, HostRef, Limits, Linker, MemorySource, ModulePath, ModuleSource, Options,
-    Outcome, ReadError, Repl, RunConfig, RunFault, RuntimeError, Session, SourceLocation, Stop,
-    execute,
+    Outcome, PackageId, Packages, ReadError, Repl, ReplFile, Request, RunConfig, RunFault,
+    RuntimeError, Session, SourceLocation, Stop, execute,
 };
 use eml_diagnostics::{Diagnostic, has_errors};
 use eml_heap::{Fault, Host, Opened, Stream};
@@ -16,7 +16,7 @@ use crate::common::temp_project;
 
 /// import のないエントリだけのセッション。
 fn single(text: &str) -> Session {
-    Session::load("a.em", text, &MemorySource(&[]))
+    Session::load(&Request::file("a.em", text), &MemorySource(&[]))
 }
 
 fn codes(diagnostics: &[Diagnostic]) -> Vec<String> {
@@ -32,7 +32,7 @@ fn each_stage_collects_the_diagnostics_of_the_stages_before_it() {
     // `nope` は def_map の段の E1001、`h` は型の E2001、`g` は HIR の E1001、`€` は字句の E0001 になる
     let source = MemorySource(&[("Util.em", "")]);
     let text = "import Util (nope)\n\nh : Int\nh = \"s\"\n\nf : Int -> Int\nf x = g x\n€";
-    let session = Session::load("a.em", text, &source);
+    let session = Session::load(&Request::file("a.em", text), &source);
     assert_eq!(codes(&session.def_map().diagnostics), ["E1001", "E0001"]);
     assert_eq!(
         codes(&session.lower().diagnostics),
@@ -52,8 +52,7 @@ fn load_with_std_reads_the_given_standard_library() {
         Session::load_with_std(
             &[("Prelude.em", &prelude)],
             &[eml_hir::STD[0], eml_hir::STD[1]],
-            "a.em",
-            "f : Int\nf = extra",
+            &Request::file("a.em", "f : Int\nf = extra"),
             &MemorySource(&[]),
         )
     };
@@ -166,7 +165,7 @@ fn the_prelude_alone_has_no_diagnostics() {
 #[test]
 fn user_module_names_leave_out_the_standard_library() {
     let source = MemorySource(&[("Util.em", "")]);
-    let session = Session::load("main.em", "import Util\n", &source);
+    let session = Session::load(&Request::file("main.em", "import Util\n"), &source);
     assert_eq!(session.module_names().next(), Some("core.Prelude"));
     assert_eq!(
         session.user_module_names().collect::<Vec<_>>(),
@@ -177,30 +176,39 @@ fn user_module_names_leave_out_the_standard_library() {
 #[test]
 fn a_session_registers_a_dependency_under_the_entry_directory() {
     let source = MemorySource(&[("Report/Csv.em", "x : Int\nx = y")]);
-    let session = Session::load("app/main.em", "import Report.Csv\n", &source);
+    let session = Session::load(
+        &Request::file("app/main.em", "import Report.Csv\n"),
+        &source,
+    );
     let diagnostics = session.check().diagnostics;
     assert_eq!(codes(&diagnostics), ["E1001"]);
     assert_eq!(
         session.files().path(diagnostics[0].primary.file),
         "app/Report/Csv.em"
     );
-    assert_eq!(session.files().path(session.entry()), "app/main.em");
+    assert_eq!(
+        session.files().path(session.entry().unwrap()),
+        "app/main.em"
+    );
 }
 
 #[test]
 fn a_missing_main_points_at_the_entry() {
     let source = MemorySource(&[("Util.em", "pub x : Int\nx = 1")]);
-    let session = Session::load("app/main.em", "import Util\n", &source);
+    let session = Session::load(&Request::file("app/main.em", "import Util\n"), &source);
     let compiled = session.compile();
     assert_eq!(codes(&compiled.diagnostics), ["E2003"]);
-    assert_eq!(compiled.diagnostics[0].primary.file, session.entry());
+    assert_eq!(
+        compiled.diagnostics[0].primary.file,
+        session.entry().unwrap()
+    );
 }
 
 #[test]
 fn an_imported_main_does_not_start_the_program() {
     // `main` はエントリのモジュールからだけ探すので、import した `main` があっても E2003 にする (docs/spec/types.md)
     let source = MemorySource(&[("Util.em", "pub main : Unit -> <IO> Unit\nmain () = ()")]);
-    let session = Session::load("main.em", "import Util (main)\n", &source);
+    let session = Session::load(&Request::file("main.em", "import Util (main)\n"), &source);
     let compiled = session.compile();
     assert_eq!(codes(&compiled.diagnostics), ["E2003"]);
     assert_eq!(
@@ -212,7 +220,7 @@ fn an_imported_main_does_not_start_the_program() {
 #[test]
 fn fs_provider_reads_a_module_under_the_root() {
     let dir = temp_project("fs-read", &[("Report/Csv.em", "pub x : Int\nx = 1\n")]);
-    let read = FsProvider::new(&dir).read(&module_path(&["Report", "Csv"]));
+    let read = FsProvider::new(&dir).read(PackageId::ROOT, &module_path(&["Report", "Csv"]));
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(read, Ok("pub x : Int\nx = 1\n".to_string()));
 }
@@ -221,23 +229,21 @@ fn fs_provider_reads_a_module_under_the_root() {
 fn fs_provider_matches_the_case_of_every_segment() {
     let dir = temp_project("fs-case", &[("report/Csv.em", ""), ("Util/csv.em", "")]);
     let provider = FsProvider::new(&dir);
-    let directory = provider.read(&module_path(&["Report", "Csv"]));
-    let file = provider.read(&module_path(&["Util", "Csv"]));
-    let missing = provider.read(&module_path(&["Util", "Json"]));
+    let directory = provider.read(PackageId::ROOT, &module_path(&["Report", "Csv"]));
+    let file = provider.read(PackageId::ROOT, &module_path(&["Util", "Csv"]));
+    let missing = provider.read(PackageId::ROOT, &module_path(&["Util", "Json"]));
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(
         directory,
-        Err(ReadError::Unreadable(
-            "the file is named `report`, and module paths match the case of file names exactly"
-                .to_string()
-        ))
+        Err(ReadError::CaseMismatch {
+            actual: "report".to_string()
+        })
     );
     assert_eq!(
         file,
-        Err(ReadError::Unreadable(
-            "the file is named `csv.em`, and module paths match the case of file names exactly"
-                .to_string()
-        ))
+        Err(ReadError::CaseMismatch {
+            actual: "csv.em".to_string()
+        })
     );
     assert_eq!(missing, Err(ReadError::NotFound));
 }
@@ -245,7 +251,10 @@ fn fs_provider_matches_the_case_of_every_segment() {
 #[test]
 fn a_module_in_a_differently_cased_directory_is_not_found() {
     let dir = temp_project("case", &[("report/Csv.em", "pub x : Int\nx = 1\n")]);
-    let session = Session::load("main.em", "import Report.Csv\n", &FsProvider::new(&dir));
+    let session = Session::load(
+        &Request::file("main.em", "import Report.Csv\n"),
+        &FsProvider::new(&dir),
+    );
     std::fs::remove_dir_all(&dir).unwrap();
     let diagnostics = session.check().diagnostics;
     assert_eq!(codes(&diagnostics), ["E1026"]);
@@ -259,32 +268,68 @@ fn a_module_in_a_differently_cased_directory_is_not_found() {
 fn a_dependency_that_is_not_utf8_cannot_be_read() {
     let dir = temp_project("utf8", &[]);
     std::fs::write(dir.join("Bad.em"), [0x66, 0x6e, 0xff, 0xfe]).unwrap();
-    let session = Session::load("main.em", "import Bad\n", &FsProvider::new(&dir));
+    let session = Session::load(
+        &Request::file("main.em", "import Bad\n"),
+        &FsProvider::new(&dir),
+    );
     std::fs::remove_dir_all(&dir).unwrap();
     let diagnostics = session.check().diagnostics;
     assert_eq!(codes(&diagnostics), ["E1026"]);
-    assert!(
-        diagnostics[0]
-            .message
-            .contains("stream did not contain valid UTF-8"),
-        "{}",
-        diagnostics[0].message
+    assert_eq!(
+        diagnostics[0].message,
+        "cannot read module `Bad`: the file is not valid UTF-8"
     );
 }
 
 #[test]
 fn a_directory_named_like_a_module_file_cannot_be_read() {
     let dir = temp_project("dir-module", &[("Csv.em/x.em", "")]);
-    let session = Session::load("main.em", "import Csv\n", &FsProvider::new(&dir));
+    let session = Session::load(
+        &Request::file("main.em", "import Csv\n"),
+        &FsProvider::new(&dir),
+    );
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(codes(&session.check().diagnostics), ["E1026"]);
+    let diagnostics = session.check().diagnostics;
+    assert_eq!(codes(&diagnostics), ["E1026"]);
+    assert_eq!(
+        diagnostics[0].message,
+        "cannot read module `Csv`: it is not a regular file"
+    );
+}
+
+/// 読み込みは、問い合わせたどの鍵も答えの種類とともに問い合わせた順に記録する (docs/spec/modules.mdの「モジュール」)。
+#[test]
+fn session_lookups_record_each_key_with_its_answer() {
+    let source = MemorySource(&[("Util.em", "")]);
+    let session = Session::load(
+        &Request::file("main.em", "import Util\nimport Missing\n"),
+        &source,
+    );
+    let lookups: Vec<_> = session
+        .lookups()
+        .map(|(package, path, answer)| (package, path.dotted(), answer.map_err(Clone::clone)))
+        .collect();
+    assert_eq!(
+        lookups,
+        [
+            (PackageId::ROOT, "Util".to_string(), Ok(())),
+            (
+                PackageId::ROOT,
+                "Missing".to_string(),
+                Err(ReadError::NotFound)
+            )
+        ]
+    );
 }
 
 #[test]
 fn files_that_are_not_imported_are_not_read() {
     // 根の下の .em をすべて読むのではなく、import をたどる (docs/spec/modules.md)
     let dir = temp_project("unrelated", &[("Broken.em", "€")]);
-    let session = Session::load("main.em", "f : Int\nf = 1\n", &FsProvider::new(&dir));
+    let session = Session::load(
+        &Request::file("main.em", "f : Int\nf = 1\n"),
+        &FsProvider::new(&dir),
+    );
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(session.check().diagnostics.is_empty());
 }
@@ -414,7 +459,7 @@ impl Console {
     fn with_source(config: &RunConfig, source: Box<dyn ModuleSource + Send>) -> Console {
         let (host, out) = capture_host(Default::default());
         Console {
-            repl: Repl::new(config, source, host),
+            repl: Repl::new(config, Packages::single(""), source, host),
             out,
             read: 0,
         }
@@ -449,6 +494,7 @@ fn diagnostics_point_into_the_files_of_their_evaluation() {
         let (host, _) = capture_host(Default::default());
         let mut repl = Repl::new(
             &RunConfig::new(Clock::virtual_time()),
+            Packages::single(""),
             Box::new(MemorySource(&[])),
             host,
         );
@@ -466,6 +512,7 @@ fn an_input_of_only_comments_does_nothing() {
         let (host, _) = capture_host(Default::default());
         let mut repl = Repl::new(
             &RunConfig::new(Clock::virtual_time()),
+            Packages::single(""),
             Box::new(MemorySource(&[])),
             host,
         );
@@ -568,7 +615,7 @@ impl Changing {
 }
 
 impl ModuleSource for Changing {
-    fn read(&self, path: &ModulePath) -> Result<String, ReadError> {
+    fn read(&self, _: PackageId, path: &ModulePath) -> Result<String, ReadError> {
         let files = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         files
             .iter()
@@ -756,6 +803,7 @@ fn an_interrupted_input_fails_and_the_session_continues() {
             });
             let mut repl = Repl::new(
                 &config,
+                Packages::single(""),
                 Box::new(MemorySource(&[])),
                 HostRef::new(host.clone()),
             );
@@ -848,6 +896,7 @@ fn a_file_left_open_by_an_interrupt_is_closed_by_recovery() {
             };
             let mut repl = Repl::new(
                 &config,
+                Packages::single(""),
                 Box::new(MemorySource(&[])),
                 HostRef::new(Arc::new(host)),
             );
@@ -910,7 +959,7 @@ struct InterruptingSource {
 }
 
 impl ModuleSource for InterruptingSource {
-    fn read(&self, path: &ModulePath) -> Result<String, ReadError> {
+    fn read(&self, _: PackageId, path: &ModulePath) -> Result<String, ReadError> {
         self.control.interrupt();
         if path.0 == ["Util"] {
             Ok("pub two : Int -> <Panic> Int\ntwo x = x + 2\n".to_string())
@@ -1101,8 +1150,7 @@ fn a_file_reports_its_errors_under_its_path() {
         let (host, _) = capture_host(Default::default());
         let (_, evaluated) = Repl::with_file(
             &RunConfig::new(Clock::virtual_time()),
-            "app/main.em",
-            "f : Int\nf = nope\n",
+            ReplFile::single("app/main.em", "f : Int\nf = nope\n"),
             Box::new(MemorySource(&[])),
             host,
             Linker::new(Vec::new()),
@@ -1124,8 +1172,7 @@ fn an_empty_file_leaves_an_empty_session() {
         let (host, _) = capture_host(Default::default());
         let (_, evaluated) = Repl::with_file(
             &RunConfig::new(Clock::virtual_time()),
-            "empty.em",
-            "-- nothing\n",
+            ReplFile::single("empty.em", "-- nothing\n"),
             Box::new(MemorySource(&[])),
             host,
             Linker::new(Vec::new()),
@@ -1146,8 +1193,7 @@ fn later_inputs_keep_the_file_path_and_its_warnings_once() {
         let (host, _) = capture_host(Default::default());
         let (mut repl, evaluated) = Repl::with_file(
             &RunConfig::new(Clock::virtual_time()),
-            "lib/half.em",
-            file,
+            ReplFile::single("lib/half.em", file),
             Box::new(MemorySource(&[])),
             host,
             Linker::new(Vec::new()),
@@ -1171,8 +1217,7 @@ fn a_rejected_file_still_cannot_be_imported() {
         let (host, _) = capture_host(Default::default());
         let (mut repl, evaluated) = Repl::with_file(
             &RunConfig::new(Clock::virtual_time()),
-            "Tool.em",
-            "f : Int\nf = nope\n",
+            ReplFile::single("Tool.em", "f : Int\nf = nope\n"),
             Box::new(MemorySource(&[("Tool.em", "pub g : Int\ng = 1\n")])),
             host,
             Linker::new(Vec::new()),
@@ -1192,8 +1237,10 @@ fn an_interrupted_file_is_not_accepted() {
         let (host, _) = capture_host(Default::default());
         let (mut repl, evaluated) = Repl::with_file(
             &config,
-            "main.em",
-            "import Util\none : Int -> <Panic> Int\none x = Util.two x - 1\n",
+            ReplFile::single(
+                "main.em",
+                "import Util\none : Int -> <Panic> Int\none x = Util.two x - 1\n",
+            ),
             Box::new(InterruptingSource { control }),
             host,
             Linker::new(Vec::new()),
@@ -1398,6 +1445,7 @@ fn a_result_that_cannot_be_written_fails_at_the_input() {
     eml_cli::on_the_run_thread(|| {
         let mut repl = Repl::new(
             &RunConfig::new(Clock::virtual_time()),
+            Packages::single(""),
             Box::new(MemorySource(&[])),
             HostRef::new(Arc::new(Unwritable)),
         );
@@ -1549,4 +1597,123 @@ fn set_width_formats_results_at_that_width() {
         );
     })
     .unwrap();
+}
+
+/// 根の依存`m`だけを持ち、`m`のビットが`unsafe_ok`の表。
+fn granted(unsafe_ok: bool) -> eml_hir::Packages {
+    eml_hir::Packages::new(
+        vec![
+            eml_hir::Package {
+                name: None,
+                shown: String::new(),
+                deps: vec![eml_hir::Dependency {
+                    key: "m".to_string(),
+                    package: PackageId::new(1),
+                }],
+                unsafe_ok: false,
+            },
+            eml_hir::Package {
+                name: Some("cmath".to_string()),
+                shown: "cmath/".to_string(),
+                deps: Vec::new(),
+                unsafe_ok,
+            },
+        ],
+        Vec::new(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn unsafe_permission_lets_a_granted_dependency_call_c() {
+    // 根が許しを与えた依存は、Cのライブラリを開いてCの関数を宣言でき、根のエントリがそれを呼べる
+    const ABS: &str = "link on linux \"libm.so.6\"\nlink on macos \"m\"\nlink on windows \"ucrtbase\"\n\npub extern \"C\" pure fabs : Float -> Float\n";
+    const ENTRY: &str = "import std.Float\nimport m.Abs\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (Float.truncate (Abs.fabs (0.0 - 3.0))))";
+    let packages = granted(true);
+    let files = [(PackageId::new(1), "Abs.em", ABS)];
+    let (out, result) = eml_cli::on_the_run_thread(|| {
+        eml_test_support::run(eml_test_support::with_packages(ENTRY, &packages, &files))
+    })
+    .unwrap();
+    assert_eq!((out.as_str(), result), ("3\n", Ok(())));
+}
+
+#[test]
+fn unsafe_permission_changes_no_type_or_core_ir() {
+    // 層1のitemのない依存では、許しのあるなしで型とCore IRのダンプが同じである
+    const VEC: &str = "pub data Vec =\n  | Vec Int\n\npub len : Vec -> Int\nlen (Vec n) = n\n";
+    const ENTRY: &str = "import m.Base.Vec\n\nmain : Unit -> <IO> Unit\nmain () = println (show (Vec.len (Vec.Vec 3)))";
+    let files = [(PackageId::new(1), "Base/Vec.em", VEC)];
+    let dumps = |unsafe_ok: bool| {
+        let packages = granted(unsafe_ok);
+        let sources = eml_test_support::with_packages(ENTRY, &packages, &files);
+        let checked = eml_test_support::check(sources);
+        assert!(
+            !has_errors(&checked.diagnostics),
+            "{:?}",
+            checked.diagnostics
+        );
+        let types = eml_types::dump(&checked.program, &checked.typed);
+        // 名前はTranslateの直後に見る。後のパスが`len`を開くためである。比べるのは最後のLIRまでのすべてである
+        let core = eml_core_ir::pretty(&eml_test_support::core_until(
+            sources,
+            eml_core_ir::Pass::Translate,
+        ));
+        let lir = eml_lir::pretty(&eml_test_support::lir(sources));
+        (types, core, lir)
+    };
+    let (types, core, lir) = dumps(true);
+    assert!(types.contains("cmath.Base.Vec"), "{types}");
+    assert!(core.contains("cmath.Base.Vec.len"), "{core}");
+    assert_eq!((types, core, lir), dumps(false));
+}
+
+#[test]
+fn two_packages_with_the_same_module_path_keep_their_names() {
+    // 根と依存`other`がどちらも`M`を持ち、`T`の構成子の形が違う。2つのモジュールの正式な名前は違い、構成子を値として
+    // 渡す包みも2つある (docs/spec/modules.mdの「パッケージ」)
+    const ROOT_M: &str = "pub data Ints =\n  | I Int Int\n  | NI\n\npub data Strs =\n  | P String String\n  | NP\n\npub data T =\n  | T Ints\n  | W Strs\n\npub mk : Unit -> Ints\nmk () = I 1 2\n\npub get : T -> String\nget (T _) = \"t\"\nget (W (P a _)) = a\nget (W NP) = \"np\"\n";
+    const OTHER_M: &str = "pub data Bx =\n  | BX String\n  | NB\n\npub data T =\n  | X String\n  | T Bx\n\npub get : T -> String\nget (X s) = s\nget (T _) = \"bt\"\n";
+    const ENTRY: &str = "import M as A\nimport k.M as B\n\ncall1 : Int -> (a -> b, a) -> <Panic> b\ncall1 n (f, x) = if n <= 0 then f x else call1 (n - 1) (f, x)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  println (B.get (call1 3 (B.T, B.NB)))\n  println (A.get (call1 3 (A.T, A.mk ())))\n";
+    let packages = eml_hir::Packages::new(
+        vec![
+            eml_hir::Package {
+                name: None,
+                shown: String::new(),
+                deps: vec![eml_hir::Dependency {
+                    key: "k".to_string(),
+                    package: PackageId::new(1),
+                }],
+                unsafe_ok: false,
+            },
+            eml_hir::Package {
+                name: Some("other".to_string()),
+                shown: "other/".to_string(),
+                deps: Vec::new(),
+                unsafe_ok: false,
+            },
+        ],
+        Vec::new(),
+    )
+    .unwrap();
+    let files = [
+        (PackageId::ROOT, "M.em", ROOT_M),
+        (PackageId::new(1), "M.em", OTHER_M),
+    ];
+    let session = eml_test_support::with_packages(ENTRY, &packages, &files).session();
+    let names: Vec<&str> = session
+        .module_names()
+        .filter(|name| name.ends_with('M'))
+        .collect();
+    assert_eq!(names, ["M", "other.M"]);
+    let lir = eml_lir::pretty(&eml_test_support::lir(eml_test_support::with_packages(
+        ENTRY, &packages, &files,
+    )));
+    assert!(lir.contains("$con$M.T"), "{lir}");
+    assert!(lir.contains("$con$other.M.T"), "{lir}");
+    let (out, result) = eml_cli::on_the_run_thread(|| {
+        eml_test_support::run(eml_test_support::with_packages(ENTRY, &packages, &files))
+    })
+    .unwrap();
+    assert_eq!((out.as_str(), result), ("bt\nt\n", Ok(())));
 }

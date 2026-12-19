@@ -560,7 +560,7 @@ fn extern_schemes_are_exported() {
             .types
             .display(
                 checked.typed.decls[&ValueItem::Function(id)].ty,
-                &checked.program.names,
+                &checked.program.names.view(None),
             )
             .to_string()
     };
@@ -574,7 +574,7 @@ fn extern_schemes_are_exported() {
             .types
             .display(
                 checked.typed.decls[&ValueItem::Constructor(checked.program.lang.true_ctor)].ty,
-                &checked.program.names
+                &checked.program.names.view(None)
             )
             .to_string(),
         "Bool"
@@ -596,7 +596,7 @@ fn operation_types_are_exported() {
             .types
             .display(
                 checked.typed.decls[&ValueItem::Operation(id)].ty,
-                &checked.program.names,
+                &checked.program.names.view(None),
             )
             .to_string()
     };

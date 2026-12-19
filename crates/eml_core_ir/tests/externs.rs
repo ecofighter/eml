@@ -1137,7 +1137,7 @@ fn only_address_rows_name_an_address_type() {
             .collect();
         let mut named = Vec::new();
         for (&item, decl) in &checked.typed.decls {
-            if item.module() == program.entry || !mentions(types, decl.ty, head) {
+            if item.module() == program.entry.unwrap() || !mentions(types, decl.ty, head) {
                 continue;
             }
             let wrapper = |name: &str| {

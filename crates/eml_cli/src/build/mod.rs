@@ -39,11 +39,13 @@ pub struct Options {
 
 /// `program`を実行ファイルにする。`link_keys`はプログラムの`link`の項目に書いた文字列である。手順は
 /// docs/spec/build.mdの「コマンド」のとおりで、リンカを決めてからobjectを作る。リンカが見つからなければ、
-/// コード生成をせずに止まる。成功すると、実行ファイルとその隣の通知の2つを書く。
+/// コード生成をせずに止まる。成功すると、実行ファイルとその隣の通知の2つを書く。`sources`は出力が上書きしてはならない
+/// ファイルで、エントリと読んだモジュールとグラフのmanifestである (`Entry::read_files`)。
 pub fn build(
     session: &Session,
     program: &eml_lir::Trusted,
     link_keys: &BTreeSet<String>,
+    sources: &[PathBuf],
     options: &Options,
 ) -> Result<(), Error> {
     let target = Target::HOST.ok_or(Error::Unsupported)?;
@@ -58,7 +60,7 @@ pub fn build(
     let runtime = Runtime::locate(variant)?;
     let output = &options.output;
     let notice = notice_path(target, output);
-    check_outputs(session, &runtime, [output, &notice])?;
+    check_outputs(sources, &runtime, [output, &notice])?;
     let linker = SystemLinker::find(target, options.linker.as_deref())?;
     let object = eml_aot::object(program).map_err(|error| match error {
         eml_aot::BuildError::Unsupported => Error::Unsupported,
@@ -102,14 +104,14 @@ pub fn build(
     copy_notice(&runtime, output, &notice)
 }
 
-// 出力と通知のどちらかが、このビルドで読んだソースのファイルか、実行系のディレクトリ (変種のディレクトリを並べた
+// 出力と通知のどちらかが、このビルドで読んだソースのファイル (エントリ、読んだモジュール、グラフのmanifest。
+// `sources`が渡す) か、実行系のディレクトリ (変種のディレクトリを並べた
 // ディレクトリ) とその隣の`{名前}-prof`の中を指すなら断る。後者はプロファイル用のビルドの実行系のディレクトリで、
 // どちらもほかのビルドとテストが読む。シンボリックリンクを解いたパスで比べる。まだないファイルは、ディレクトリを
 // 解いたパスに名前をつないで比べる
-fn check_outputs(session: &Session, runtime: &Runtime, paths: [&Path; 2]) -> Result<(), Error> {
-    let sources: Vec<PathBuf> = session
-        .files()
-        .paths()
+fn check_outputs(sources: &[PathBuf], runtime: &Runtime, paths: [&Path; 2]) -> Result<(), Error> {
+    let sources: Vec<PathBuf> = sources
+        .iter()
         .filter_map(|path| fs::canonicalize(path).ok())
         .collect();
     let root = runtime.dir.parent().unwrap_or(&runtime.dir);

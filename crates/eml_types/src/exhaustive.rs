@@ -6,8 +6,8 @@ use std::iter;
 
 use eml_diagnostics::{Diagnostic, ErrorCode, FileId, Label, TextRange, TextSize};
 use eml_hir::{
-    Body, Closure, ConstructorId, ExprId, ExprKind, Function, Literal, MatchArm, MatchSource,
-    PatId, PatKind, Program, Stmt, TypeDefId, TypeDefKind,
+    Body, Closure, ConstructorId, ExprId, ExprKind, Function, FunctionId, Literal, MatchArm,
+    MatchSource, NamesView, PatId, PatKind, Program, Stmt, TypeDefId, TypeDefKind,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -29,13 +29,14 @@ pub(crate) fn check(program: &Program, typed: &TypedProgram) -> Vec<Diagnostic> 
         };
         let mut pass = Exhaustive {
             program,
+            names: program.names.view(Some(id.module)),
             file: program.file(id.module),
             body,
             store: &typed.types,
             types,
             diagnostics: Vec::new(),
         };
-        pass.equation(function);
+        pass.equation(id, function);
         pass.positions();
         diagnostics.extend(pass.diagnostics);
     }
@@ -188,6 +189,8 @@ enum Parent {
 
 struct Exhaustive<'a> {
     program: &'a Program,
+    /// 本体のモジュールから見た表示名。診断は本体を指す。
+    names: NamesView<'a>,
     /// 検査している本体のモジュールのファイル。診断が指す。
     file: FileId,
     body: &'a Body,
@@ -199,7 +202,7 @@ struct Exhaustive<'a> {
 impl<'a> Exhaustive<'a> {
     /// 等式の引数の並びを行列の行にして調べる。等式が1つなら引数のパターンを1行に、2つ以上なら脱糖した `match` の
     /// 枝を1行ずつにする。spec の「引数のタプルに対する `match`」と同じ結果になる (docs/spec/exhaustiveness.md)。
-    fn equation(&mut self, function: &Function) {
+    fn equation(&mut self, id: FunctionId, function: &Function) {
         let Some(signature_name) = function.signature_name_range else {
             return;
         };
@@ -253,11 +256,11 @@ impl<'a> Exhaustive<'a> {
         if missing.is_empty() || unknown_guard {
             return;
         }
-        let name = &function.name;
+        let name = self.program.shown_function_name(id, self.names);
         let examples: Vec<String> = missing
             .iter()
             .map(|args| {
-                iter::once(name.clone())
+                iter::once(name.to_string())
                     .chain(args.iter().map(|arg| self.atomic(arg)))
                     .collect::<Vec<_>>()
                     .join(" ")
@@ -777,7 +780,7 @@ impl<'a> Exhaustive<'a> {
                 self.show_record(*ctor, args)
             }
             Pat::Con(Ctor::Data(ctor), args) => {
-                let name = self.program.names.constructor(*ctor);
+                let name = self.names.constructor(*ctor);
                 // 中置のコンストラクタは `:` で始まる演算子である (docs/spec/declarations.md の「`data` と `type`」)。
                 // 表示名は修飾されうるので、宣言の名前で見分ける
                 let infix = self.program[*ctor].name.starts_with(':');
@@ -808,7 +811,7 @@ impl<'a> Exhaustive<'a> {
     /// フィールドを省けるので、例が `_` のフィールドは書かない。すべて `_` なら `Circle {}` と書く
     /// (docs/spec/exhaustiveness.md の「検査パス」)。
     fn show_record(&self, ctor: ConstructorId, args: &[Pat]) -> String {
-        let name = self.program.names.constructor(ctor);
+        let name = self.names.constructor(ctor);
         let fields: Vec<String> = self.program[ctor]
             .field_names
             .iter()

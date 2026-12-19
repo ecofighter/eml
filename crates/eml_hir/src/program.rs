@@ -1,6 +1,7 @@
 //! プログラム全体の HIR と、プログラム全体で一意な item の ID
 //! (docs/implementation/architecture.md の「`eml_hir` の内部」)。
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::fmt;
@@ -18,7 +19,8 @@ use crate::hir::{
     InstanceDef, LangItems, Method, Operation, Signature, TypeDef,
 };
 use crate::item_tree::ModulePath;
-use crate::names::DisplayNames;
+use crate::names::{DisplayNames, NamesView, instance_method_name};
+use crate::package::PackageId;
 
 pub type ModuleId = Idx<Module>;
 
@@ -28,7 +30,8 @@ pub type ModuleId = Idx<Module>;
 pub enum ModuleOrigin {
     /// 埋め込んだ標準ライブラリのパッケージのモジュール。
     Builtin(Builtin),
-    User,
+    /// 要求のパッケージのモジュール。
+    Package(PackageId),
     /// REPL のセッションの入力のモジュール。値は入力の番号である
     /// (docs/spec/modules.md の「REPL のセッション」)。
     Session(u32),
@@ -62,21 +65,8 @@ impl ModuleOrigin {
     pub fn session(self) -> Option<u32> {
         match self {
             ModuleOrigin::Session(number) => Some(number),
-            ModuleOrigin::Builtin(_) | ModuleOrigin::User => None,
+            ModuleOrigin::Builtin(_) | ModuleOrigin::Package(_) => None,
         }
-    }
-}
-
-/// 正式な名前が`name`で出どころが`origin`のモジュールを、`place`のモジュールから見て綴った名前。同じ組み込みの
-/// パッケージの中では前置きを外したパス (`Fs`) で、ほかは正式な名前 (`std.Fs`、`Report.Csv`、`Main`) である。診断の文が
-/// モジュールを名指すときに使う (docs/spec/modules.mdの「名前の解決」)。
-pub(crate) fn spell(name: &str, origin: ModuleOrigin, place: ModuleOrigin) -> &str {
-    match origin {
-        ModuleOrigin::Builtin(builtin) if origin == place => name
-            .strip_prefix(builtin.name())
-            .and_then(|rest| rest.strip_prefix('.'))
-            .expect("a builtin module's name starts with its package"),
-        ModuleOrigin::Builtin(_) | ModuleOrigin::User | ModuleOrigin::Session(_) => name,
     }
 }
 
@@ -283,8 +273,8 @@ pub struct Program {
     pub prelude: ModuleId,
     /// `std.Prelude`。`IO`とコマンドリテラルのlang itemを宣言する。
     pub std_prelude: ModuleId,
-    /// `eml check` と `eml run` に渡したファイルのモジュール。`main` はここから探す。
-    pub entry: ModuleId,
+    /// `eml check`と`eml run`に渡したファイルのモジュール。`main`はここから探す。ライブラリの検査では`None`である。
+    pub entry: Option<ModuleId>,
     pub lang: LangItems,
     pub externs: ExternIndex,
     /// 型、エフェクト、コンストラクタ、クラスの表示名。診断、`dump`、`pretty` が引く。
@@ -454,6 +444,20 @@ impl Program {
         }
     }
 
+    /// 診断が書く関数の名前。instanceのメソッドは、HIRの名前 (ダンプのための正式な名前) でなく、クラスと頭の型を
+    /// `names`の場所から綴る (docs/spec/modules.mdの「標準ライブラリ」)。
+    pub fn shown_function_name<'a>(&'a self, id: FunctionId, names: NamesView<'a>) -> Cow<'a, str> {
+        match self[id].kind {
+            FunctionKind::InstanceMethod(instance, method) => Cow::Owned(instance_method_name(
+                names,
+                self[instance].class,
+                self[instance].head,
+                &self[method].name,
+            )),
+            _ => Cow::Borrowed(&self[id].name),
+        }
+    }
+
     pub fn body(&self, id: FunctionId) -> Option<&Body> {
         self.modules[id.module].bodies.get(id.local)
     }
@@ -546,33 +550,45 @@ impl Program {
         self.modules[module].file
     }
 
+    /// ファイル`file`のモジュール。どのモジュールのファイルでもなければ`None`である。診断が主のラベルのファイルから
+    /// 表示の場所を決めるのに使う (`DisplayNames::view`)。
+    pub fn module_of(&self, file: FileId) -> Option<ModuleId> {
+        self.modules
+            .iter()
+            .find(|(_, module)| module.file == file)
+            .map(|(id, _)| id)
+    }
+
     pub fn origin(&self, module: ModuleId) -> ModuleOrigin {
         self.modules[module].origin
     }
 
-    /// `eml run` が実行を始める関数。エントリのモジュールだけから探し、Prelude には置かない
-    /// (docs/implementation/architecture.md の「CLI と lib API」)。同じ名前の関数が重複したときは、最初の定義である。
-    /// REPL のセッションは `main` から始めないので、エントリがセッションのモジュールなら `None` である。
+    /// `eml run`が実行を始める関数。エントリのモジュールだけから探し、Preludeには置かない
+    /// (docs/implementation/architecture.mdの「CLI と lib API」)。同じ名前の関数が重複したときは、最初の定義である。
+    /// REPLのセッションは`main`から始めないので、エントリがセッションのモジュールなら`None`である。エントリのない
+    /// ライブラリの検査でも`None`である。
     pub fn main(&self) -> Option<FunctionId> {
-        if self.origin(self.entry).session().is_some() {
+        let entry = self.entry?;
+        if self.origin(entry).session().is_some() {
             return None;
         }
-        self.modules[self.entry]
+        self.modules[entry]
             .items
             .functions
             .iter()
             .find(|(_, function)| function.name == "main")
-            .map(|(local, _)| ItemId::new(self.entry, local))
+            .map(|(local, _)| ItemId::new(entry, local))
     }
 
     /// REPL が実行する関数。エントリのモジュール (今の入力) の `input$N` で、item の並びの入力とファイルは持たない。
     pub fn input(&self) -> Option<FunctionId> {
-        self.modules[self.entry]
+        let entry = self.entry?;
+        self.modules[entry]
             .items
             .functions
             .iter()
             .find(|(_, function)| matches!(function.kind, FunctionKind::Input(_)))
-            .map(|(local, _)| ItemId::new(self.entry, local))
+            .map(|(local, _)| ItemId::new(entry, local))
     }
 }
 

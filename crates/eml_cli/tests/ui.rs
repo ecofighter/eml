@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use eml_cli::{
-    Clock, Control, Finished, FsProvider, Limits, RunConfig, RunFault, RunStats, RuntimeError,
-    Sched, Session, Signal, Stop, VirtualSignal, default_limits, execute,
+    Clock, Control, Finished, FsProvider, Limits, Request, RunConfig, RunFault, RunStats,
+    RuntimeError, Sched, Session, Signal, Stop, VirtualSignal, default_limits, execute,
 };
 use eml_diagnostics::{has_errors, render};
 use eml_extern::{Extern, ExternRef};
@@ -42,8 +42,7 @@ fn load(path: &Path, suffix: &str) -> Session {
         .replace('\\', "/");
     let root = path.parent().expect("a test file has a directory");
     let session = Session::load(
-        &relative,
-        &fs::read_to_string(path).unwrap(),
+        &Request::file(&relative, &fs::read_to_string(path).unwrap()),
         &FsProvider::new(root),
     );
     // ディレクトリのテストの接尾辞は `.em` で終わらない (`classify`)
@@ -1014,8 +1013,7 @@ fn run_counts() {
 fn a_seed_reorders_two_ready_tasks() {
     let source = "import std.Async (Async)\n\nmain : Unit -> <IO, Panic, Async> Unit\nmain () =\n  let a = Async.start (fn () -> println \"a\")\n  let b = Async.start (fn () -> println \"b\")\n  Async.await a\n  Async.await b\n";
     let session = Session::load(
-        "run/async/two_ready.em",
-        source,
+        &Request::file("run/async/two_ready.em", source),
         &eml_cli::MemorySource(&[]),
     );
     let program = session.compile().program.expect("the program compiles");
@@ -1372,6 +1370,12 @@ fn fixture_ids_are_disjoint_across_files() {
 }
 
 #[test]
+#[should_panic(expected = "ignore marks are not supported here")]
+fn ui_files_refuse_the_ignore_mark() {
+    marks_of("x.em", "-- ignore: slow\nmain () = ()\n", "--", true);
+}
+
+#[test]
 #[should_panic(expected = "clock marks are not supported here")]
 fn a_clock_mark_in_a_transcript_fails() {
     marks_of("x.repl", "# clock: real (x)\n> 1\n", "#", false);
@@ -1436,6 +1440,7 @@ fn the_workers_mark_needs_a_reason() {
             stack: None,
             max_bytes: None,
             gui_stub: false,
+            ignore: None,
         })
     );
 }
@@ -1445,7 +1450,10 @@ fn the_workers_mark_needs_a_reason() {
 #[should_panic(expected = "placed no task on another worker")]
 fn an_async_file_that_places_no_task_fails() {
     let source = "import std.Async\n\nmain : Unit -> <IO, Panic, Async.Async> Unit\nmain () = println (show (Async.scope (fn _ -> 1)))\n";
-    let session = Session::load("run/async/short.em", source, &eml_cli::MemorySource(&[]));
+    let session = Session::load(
+        &Request::file("run/async/short.em", source),
+        &eml_cli::MemorySource(&[]),
+    );
     let program = session.compile().program.expect("the program compiles");
     let root = ui_root().join("run/async");
     let path = root.join("short.em");
@@ -1507,7 +1515,10 @@ fn a_module_without_main_fails() {
 
 #[test]
 fn a_single_file_test_may_use_the_standard_library() {
-    let session = Session::load("run/basics/hello.em", "", &eml_cli::MemorySource(&[]));
+    let session = Session::load(
+        &Request::file("run/basics/hello.em", ""),
+        &eml_cli::MemorySource(&[]),
+    );
     assert!(session.module_names().count() > session.user_module_names().count());
     assert_single_file(&session, "basics/hello.em");
 }
@@ -1516,7 +1527,10 @@ fn a_single_file_test_may_use_the_standard_library() {
 #[should_panic(expected = "basics/imports.em imports Util")]
 fn a_single_file_test_that_imports_a_module_fails() {
     let source = eml_cli::MemorySource(&[("Util.em", "")]);
-    let session = Session::load("run/basics/imports.em", "import Util\n", &source);
+    let session = Session::load(
+        &Request::file("run/basics/imports.em", "import Util\n"),
+        &source,
+    );
     assert_single_file(&session, "basics/imports.em");
 }
 
@@ -1582,6 +1596,7 @@ fn signal_marks_are_parsed_in_order() {
             stack: None,
             max_bytes: None,
             gui_stub: false,
+            ignore: None,
         })
     );
 }
@@ -1661,7 +1676,10 @@ fn the_stack_mark_sets_the_stack() {
 
     let program = {
         let source = "main : Unit -> <IO, Panic> Unit\nmain () = println (show (deep 100000))\n\ndeep : Int -> <Panic> Int\ndeep n = if n == 0 then 0 else 1 + deep (n - 1)\n";
-        let session = Session::load("run/basics/deep.em", source, &eml_cli::MemorySource(&[]));
+        let session = Session::load(
+            &Request::file("run/basics/deep.em", source),
+            &eml_cli::MemorySource(&[]),
+        );
         session.compile().program.expect("the program compiles")
     };
     let root = ui_root().join("run/basics");
@@ -1743,7 +1761,10 @@ fn the_max_bytes_mark_sets_the_limit() {
     // 8 MiB の上限の下で、標準の上限なら通るプログラムを流す
     let program = {
         let source = "main : Unit -> <IO, Panic> Unit\nmain () = println (show (length (build 3000000 [])))\n\nbuild : Int -> List Int -> <Panic> List Int\nbuild n acc = if n == 0 then acc else build (n - 1) (n :: acc)\n\nlength : List Int -> <Panic> Int\nlength xs = count xs 0\n\ncount : List Int -> Int -> <Panic> Int\ncount xs n = match xs with\n  | [] -> n\n  | _ :: rest -> count rest (n + 1)\n";
-        let session = Session::load("run/basics/big.em", source, &eml_cli::MemorySource(&[]));
+        let session = Session::load(
+            &Request::file("run/basics/big.em", source),
+            &eml_cli::MemorySource(&[]),
+        );
         session.compile().program.expect("the program compiles")
     };
     let root = ui_root().join("run/basics");

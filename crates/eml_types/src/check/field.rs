@@ -122,7 +122,7 @@ impl BodyCheck<'_, '_> {
             return false;
         }
         let ty = &self.program[def].name;
-        let outside = &self.program.modules[def.module].name;
+        let outside = self.names().module(def.module);
         let message = match site {
             Site::Projection => {
                 format!(
@@ -239,10 +239,7 @@ impl BodyCheck<'_, '_> {
                     [] => return None,
                     _ => {}
                 }
-                let note = format!(
-                    "`{}` has more than one constructor",
-                    self.program.names.ty(def)
-                );
+                let note = format!("`{}` has more than one constructor", self.names().ty(def));
                 self.no_such_field(base_ty, key, field, |diagnostic| {
                     diagnostic
                         .with_note(note)

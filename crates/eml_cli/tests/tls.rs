@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use eml_cli::{Clock, Control, MemorySource, RunConfig, Session, default_limits};
+use eml_cli::{Clock, Control, MemorySource, Request, RunConfig, Session, default_limits};
 use eml_test_support::capture_host;
 use eml_tls::{Conn, FAILED, fixtures};
 
@@ -63,7 +63,7 @@ main () =
       println e.message
 "#
     );
-    let compiled = Session::load("tls.em", &src, &MemorySource(&[])).compile();
+    let compiled = Session::load(&Request::file("tls.em", &src), &MemorySource(&[])).compile();
     assert!(
         compiled.diagnostics.is_empty(),
         "{:?}",

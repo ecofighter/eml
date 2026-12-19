@@ -110,7 +110,7 @@ fn a_derived_nested_type_is_a_growing_instance_node() {
     let program = &checked.program;
     let (instance, _) = program
         .instances()
-        .find(|(_, def)| program.names.ty(def.head) == "Nested")
+        .find(|(_, def)| program.names.view(None).ty(def.head) == "Nested")
         .expect("the derived instance");
     assert!(
         checked

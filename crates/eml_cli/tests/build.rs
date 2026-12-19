@@ -446,7 +446,10 @@ fn the_variant_follows_the_profile_and_std_tls() {
 /// `std.Http`は`std.Tls`を読むので、`std.Http`だけをimportするプログラムも`tls`をリンクする。
 #[test]
 fn std_tls_through_std_http() {
-    let session = Session::load("main.em", "import std.Http\n", &MemorySource(&[]));
+    let session = Session::load(
+        &eml_cli::Request::file("main.em", "import std.Http\n"),
+        &MemorySource(&[]),
+    );
     assert_eq!(
         variant(Profile::Console, session.module_names()).unwrap(),
         ALL[1]

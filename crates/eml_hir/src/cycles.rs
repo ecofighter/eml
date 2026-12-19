@@ -7,14 +7,22 @@ use eml_diagnostics::{Diagnostic, Label};
 
 use crate::codes;
 use crate::def_map::index;
-use crate::load::{ImportTarget, LoadedModule};
-use crate::program::spell;
+use crate::load::{ImportTarget, Loaded, LoadedModule};
+use crate::package::Place;
+use crate::program::ModuleOrigin;
 
 /// まだ番号を振っていないことを表す値。
 const NONE: usize = usize::MAX;
 
-/// モジュールのディレクトリ: 名前から最後のセグメントを除いたもの。トップレベルは空。
-fn directory(name: &str) -> &str {
+/// モジュールのディレクトリ: 出どころと、パスから最後のセグメントを除いたもの。パッケージが違えば、同じパスでも別の
+/// ディレクトリである。エントリとセッションの入力はパスを持たず、importされないので、どの循環にも入らない。
+fn directory(module: &LoadedModule) -> Option<(ModuleOrigin, &[String])> {
+    let path = &module.path.as_ref()?.0;
+    Some((module.origin, &path[..path.len() - 1]))
+}
+
+/// 綴った名前から最後のセグメントを除いたもの。ラベルに書く。トップレベルは空。
+fn shown_directory(name: &str) -> &str {
     name.rsplit_once('.').map_or("", |(prefix, _)| prefix)
 }
 
@@ -145,8 +153,19 @@ fn shortest_path(
 /// 自分をimportするモジュール (E1063) と、2つ以上のディレクトリにまたがる強連結成分 (E1027) を報告する。E1027は
 /// 成分ごとに1つで、プログラムの順で最初の、ディレクトリをまたぐ成分の中のimportを指す。報告した後も名前解決を続ける
 /// (docs/implementation/architecture.mdの「名前解決の回復」)。
-pub(crate) fn check_cycles(modules: &[LoadedModule], diagnostics: &mut Vec<Diagnostic>) {
+pub(crate) fn check_cycles(loaded: &Loaded, diagnostics: &mut Vec<Diagnostic>) {
+    let modules = &loaded.modules;
+    // 自分のモジュールは、どの場所から綴っても正式な名前かパスである
+    let place = |module: &LoadedModule| {
+        Place::new(
+            &loaded.packages,
+            module.origin,
+            module.path.is_none(),
+            loaded.test,
+        )
+    };
     for (module, loaded) in modules.iter().enumerate() {
+        let path = loaded.path.as_ref().map(|path| path.dotted());
         for (import, target) in loaded.targets.iter().enumerate() {
             if let ImportTarget::Module(target) = target
                 && index(*target) == module
@@ -156,7 +175,7 @@ pub(crate) fn check_cycles(modules: &[LoadedModule], diagnostics: &mut Vec<Diagn
                         codes::SELF_IMPORT,
                         format!(
                             "module `{}` imports itself",
-                            spell(&loaded.name, loaded.origin, loaded.origin)
+                            place(loaded).spell(&loaded.name, path.as_deref(), loaded.origin)
                         ),
                         Label::new(
                             loaded.tree.file,
@@ -175,14 +194,19 @@ pub(crate) fn check_cycles(modules: &[LoadedModule], diagnostics: &mut Vec<Diagn
     let mut reported = vec![false; modules.len()];
     let mut previous = vec![NONE; modules.len()];
     for (module, loaded) in modules.iter().enumerate() {
-        // 名前とディレクトリは、importするモジュールから見た綴りで書く (docs/spec/modules.mdの「名前の解決」)。1つの
-        // パッケージの中では、前置きを外しても2つのディレクトリが等しいかは変わらない
-        let spelled = |m: usize| spell(&modules[m].name, modules[m].origin, loaded.origin);
-        let here = directory(spelled(module));
+        let Some(here) = directory(loaded) else {
+            continue;
+        };
+        // 名前とディレクトリは、importするモジュールから見た綴りで書く (docs/spec/modules.mdの「名前の解決」)
+        let spelled = |m: usize| {
+            let path = modules[m].path.as_ref().map(|path| path.dotted());
+            place(loaded)
+                .spell(&modules[m].name, path.as_deref(), modules[m].origin)
+                .into_owned()
+        };
         for (import, target) in edges(modules, module) {
-            let there = directory(spelled(target));
             if component[target] != component[module]
-                || here == there
+                || directory(&modules[target]) == Some(here)
                 || reported[component[module]]
             {
                 continue;
@@ -197,14 +221,16 @@ pub(crate) fn check_cycles(modules: &[LoadedModule], diagnostics: &mut Vec<Diagn
                 .collect();
             let source = spelled(module);
             let target = spelled(target);
+            let here = shown_directory(&source);
+            let there = shown_directory(&target);
             // 親と子に向けたhelpは、親から子へと子から親への2つのimportを名指す。循環がその2つのモジュールだけのとき
             // でないと、名指したimportがないことがある
             let pair = if !two_modules {
                 None
             } else if there == source {
-                Some((source, target))
+                Some((source.as_str(), target.as_str()))
             } else if here == target {
-                Some((target, source))
+                Some((target.as_str(), source.as_str()))
             } else {
                 None
             };

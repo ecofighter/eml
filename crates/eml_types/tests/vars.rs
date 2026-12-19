@@ -28,7 +28,10 @@ fn vars(text: &str) -> String {
                 "{}: var {} : {} ({:?})\n",
                 function.name,
                 data.name,
-                checked.typed.types.display(var_type.ty, &program.names),
+                checked
+                    .typed
+                    .types
+                    .display(var_type.ty, &program.names.view(None)),
                 var_type.class,
             ));
         }

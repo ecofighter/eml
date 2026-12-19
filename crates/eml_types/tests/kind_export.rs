@@ -184,7 +184,10 @@ fn std_public_functions_keep_their_schemes() {
         let ty = checked.typed.decls[&item].ty;
         shown.push_str(&format!(
             "{module}.{name} : {}\n",
-            checked.typed.types.display_linear(ty, &program.names)
+            checked
+                .typed
+                .types
+                .display_linear(ty, &program.names.view(None))
         ));
     }
     insta::assert_snapshot!(shown, @"

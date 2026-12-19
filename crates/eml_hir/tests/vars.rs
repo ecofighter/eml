@@ -133,7 +133,7 @@ fn a_var_makes_one_effect_per_site() {
     let program = &lowered.program;
     let effects: Vec<(String, String, String, String)> = program
         .effects()
-        .filter(|(id, _)| id.module == program.entry)
+        .filter(|(id, _)| id.module == program.entry.unwrap())
         .map(|(id, effect)| {
             let EffectKind::Var { function, var } = effect.kind else {
                 panic!("a synthetic effect");
@@ -144,7 +144,7 @@ fn a_var_makes_one_effect_per_site() {
             assert!(effect.generics.type_vars.is_empty());
             (
                 effect.name.clone(),
-                program.names.effect(id).to_string(),
+                program.names.view(None).effect(id).to_string(),
                 program[function].name.clone(),
                 body.vars[var].name.clone(),
             )

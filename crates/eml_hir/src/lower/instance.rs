@@ -18,6 +18,7 @@ use crate::hir::{
     TypeDefKind, TypeRef, TypeRefId, TypeRefKind, TypeVarDecl, TypeVarId,
 };
 use crate::item_tree::{InstanceItem, ItemTree, MemberItem};
+use crate::names::{NamesView, instance_method_name};
 use crate::program::{Module, TypeItem};
 
 /// 検査した instance の頭。
@@ -98,8 +99,11 @@ impl ItemLowering<'_> {
             generics.type_vars.alloc(TypeVarDecl { name: var.clone() });
         }
         let context = self.lower_context(node.context(), &generics, ContextScope::Instance, None);
-        let names = self.def_map.display_names();
+        let names = self.def_map.display_names().view(Some(self.module));
         let (class_name, ty_name) = (names.class(class), names.ty(head.ty));
+        // HIRの関数の名前は、ダンプと同じく正式な名前で修飾する。診断は`Program::shown_function_name`で場所から綴り、
+        // Core IRの名前は名前のための表で書くので、どちらもこの名前を使わない (docs/spec/core-ir.mdの「メソッドの解決」)
+        let canonical = NamesView::canonical(self.def_map.display_names());
         // セッションのモジュールどうしは同じモジュールとみなす (`DefMap::same_scope`)
         if !self.def_map.same_scope(class.module, self.module)
             && !self.def_map.same_scope(head.ty.module, self.module)
@@ -147,7 +151,7 @@ impl ItemLowering<'_> {
             let signature = &modules[method.module].items.methods[method.local].signature;
             planned.push(Planned::Function {
                 method,
-                name: format!("{class_name} {ty_name}.{}", member.name),
+                name: instance_method_name(canonical, class, head.ty, &member.name),
                 signature: instance_signature(
                     signature,
                     head.ty,
@@ -255,7 +259,10 @@ impl ItemLowering<'_> {
                         codes::NOT_DERIVABLE,
                         format!(
                             "`{}` cannot be derived",
-                            self.def_map.display_names().class(class)
+                            self.def_map
+                                .display_names()
+                                .view(Some(self.module))
+                                .class(class)
                         ),
                         Label::new(
                             self.file,
@@ -332,7 +339,7 @@ impl ItemLowering<'_> {
         let Some(first) = index.get(&(class, ty)) else {
             return false;
         };
-        let names = self.def_map.display_names();
+        let names = self.def_map.display_names().view(Some(self.module));
         let first_module = &modules[first.module];
         let first_range = first_module.items.instances[first.local].head_range;
         self.diagnostics.push(

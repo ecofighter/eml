@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use eml_diagnostics::{Diagnostic, Label, SourceFiles};
 use eml_hir::{
     Binding, ClassId, Constructor, ExprId, Function, FunctionId, FunctionKind, Generics,
@@ -272,8 +274,9 @@ fn check_instances(
     types: &mut TypeStore,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let names = &program.names;
     for (id, instance) in program.instances() {
+        // 診断の主のラベルはinstanceの頭にあるので、instanceのモジュールから綴る
+        let names = program.names.view(Some(id.module));
         let class = instance.class;
         let vars: Vec<&str> = instance
             .generics
@@ -414,7 +417,7 @@ fn check_derived_fields(
             if types.contains_error(field) {
                 continue;
             }
-            let names = &program.names;
+            let names = program.names.view(Some(id.module));
             let class = names.class(instance.class);
             return Some(
                 Diagnostic::error(
@@ -422,7 +425,7 @@ fn check_derived_fields(
                     format!(
                         "no instance of `{}` for `{}`",
                         names.class(leaf.0),
-                        types.display(leaf_ty, names)
+                        types.display(leaf_ty, &names)
                     ),
                     Label::new(
                         program.file(id.module),
@@ -435,8 +438,8 @@ fn check_derived_fields(
                 )
                 .with_note(format!(
                     "the field of type `{}` needs `{}`",
-                    types.display(field, names),
-                    show_constraint(program, types, root.0, field)
+                    types.display(field, &names),
+                    show_constraint(names, types, root.0, field)
                 )),
             );
         }
@@ -449,16 +452,16 @@ fn check_derived_fields(
 /// (docs/spec/types.md の「`Unr` のクラス」)。
 const METHOD_ARROWS: Arrows = Arrows::Method { outermost: true };
 
-/// instance の頭の型の表示 (`Box a`)。
+/// instanceの頭の型の表示 (`Box a`)。これを書く診断はinstanceの中を指すので、instanceのモジュールから綴る。
 pub(crate) fn instance_head(program: &Program, id: InstanceId) -> String {
     let instance = &program[id];
-    std::iter::once(program.names.ty(instance.head))
+    std::iter::once(program.names.view(Some(id.module)).ty(instance.head))
         .chain(
             instance
                 .generics
                 .type_vars
                 .values()
-                .map(|var| var.name.as_str()),
+                .map(|var| Cow::Borrowed(var.name.as_str())),
         )
         .collect::<Vec<_>>()
         .join(" ")
@@ -1187,13 +1190,16 @@ fn check_main(
             codes::INVALID_MAIN_TYPE,
             format!(
                 "`main` must have type `{}`, with {} label optional",
-                types.display(expected, &program.names),
+                types.display(expected, &program.names.view(Some(id.module))),
                 if allowed.len() == 2 { "either" } else { "each" }
             ),
             Label::new(
                 program.file(id.module),
                 signature.range,
-                format!("found `{}`", types.display(found, &program.names)),
+                format!(
+                    "found `{}`",
+                    types.display(found, &program.names.view(Some(id.module)))
+                ),
             ),
         ));
     }
@@ -1236,7 +1242,7 @@ mod tests {
         // 範囲が同じでも、ファイルが違えば別の値である
         let (program, files) = crate::test_program_with_files("");
         let prelude = program.file(program.prelude);
-        let entry = program.file(program.entry);
+        let entry = program.file(program.entry.unwrap());
         let range = TextRange::new(0.into(), 1.into());
         let origin = |file| KindOrigin {
             span: Span { file, range },

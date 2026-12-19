@@ -23,7 +23,7 @@ fn masks(text: &str, name: &str) -> String {
             let names: Vec<String> = items
                 .iter()
                 .map(|item| {
-                    let mut name = program.names.effect(item.effect).to_string();
+                    let mut name = program.names.view(None).effect(item.effect).to_string();
                     if item.keep != 0 {
                         name.push_str(&format!("@{}", item.keep));
                     }

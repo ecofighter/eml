@@ -11,6 +11,7 @@
 pub mod build;
 mod fs_provider;
 pub mod lines;
+pub mod package;
 pub mod pretty;
 #[cfg(feature = "run")]
 pub mod prof;
@@ -26,7 +27,10 @@ use eml_diagnostics::{Diagnostic, FileId, SourceFiles, sort_diagnostics};
 
 #[cfg(feature = "run")]
 pub use eml_clink::{LinkError, Linked, Linker};
-pub use eml_hir::{MemorySource, ModulePath, ModuleSource, ReadError};
+pub use eml_hir::{
+    Dependency, EntryPlace, MemoryPackages, MemorySource, ModulePath, ModuleSource, Package,
+    PackageId, Packages, ReadError, Request, Target, Unreadable,
+};
 #[cfg(feature = "run")]
 pub use eml_io::Clock;
 #[cfg(feature = "run")]
@@ -52,7 +56,7 @@ pub use eml_sched::{Control, HostRef, Limits, Stop};
 pub use eml_syntax::{InputStatus, input_status};
 pub use fs_provider::FsProvider;
 #[cfg(feature = "run")]
-pub use repl::{Closed, Evaluated, Outcome, Repl, Typed};
+pub use repl::{Closed, Evaluated, Outcome, Repl, ReplFile, Typed};
 
 /// `DefMap` と、読み込みの段と def_map の段の診断。
 pub struct DefMapped {
@@ -99,8 +103,8 @@ pub struct Session {
 
 impl Session {
     /// ファイルはここで読み終える。段階のメソッドはどれも同じ読み込みの結果を使う。
-    pub fn load(entry_path: &str, entry_text: &str, source: &dyn ModuleSource) -> Session {
-        Session::new(eml_hir::load(entry_path, entry_text, source))
+    pub fn load(request: &Request<'_>, source: &dyn ModuleSource) -> Session {
+        Session::new(eml_hir::load(request, source))
     }
 
     /// 標準ライブラリの2つの木`core`と`std`を、それぞれ`(ファイル名, 本文)`の並びに差し替えて読む。標準ライブラリの
@@ -114,28 +118,33 @@ impl Session {
     pub unsafe fn load_with_std(
         core: &[(&str, &str)],
         std: &[(&str, &str)],
-        entry_path: &str,
-        entry_text: &str,
+        request: &Request<'_>,
         source: &dyn ModuleSource,
     ) -> Session {
-        Session::new(eml_hir::load_with_std(
-            core, std, entry_path, entry_text, source,
-        ))
+        Session::new(eml_hir::load_with_std(core, std, request, source))
     }
 
     /// セッションの受け付けた入力と今の入力を、入力ごとのモジュールとして読む
-    /// (docs/spec/modules.mdの「REPL のセッション」)。`file`は`:load`のファイル名で、なければ`None`である。
-    /// 返す`ImportCache`は、この読み込みで新しく読んだモジュールで、入力を受け付けなかったときも、その入力のプログラムを
-    /// 実行系に読み込んだなら、呼ぶ側は足す。
+    /// (docs/spec/modules.mdの「REPL のセッション」)。`place`は`:load`のファイルの置き場所である。前の入力が読んだ
+    /// モジュールを固定するのは呼ぶ側で、`ImportCache::over`で固定を重ねたソースを渡す。
+    ///
+    /// # Panics
+    ///
+    /// 2つの入力が同じ番号を持つとき (`eml_hir::load_session`)。
     pub fn load_session(
+        packages: &Packages,
         inputs: &[eml_hir::SessionInput],
-        file: Option<&str>,
+        place: EntryPlace<'_>,
         source: &dyn ModuleSource,
-        cache: &eml_hir::ImportCache,
-    ) -> (Session, eml_hir::ImportCache) {
-        let (loaded, diagnostics, read) =
-            eml_hir::load_session(eml_hir::CORE, eml_hir::STD, inputs, file, source, cache);
-        (Session::new((loaded, diagnostics)), read)
+    ) -> Session {
+        Session::new(eml_hir::load_session(
+            eml_hir::CORE,
+            eml_hir::STD,
+            packages,
+            inputs,
+            place,
+            source,
+        ))
     }
 
     fn new((loaded, load_diagnostics): (eml_hir::Loaded, Vec<Diagnostic>)) -> Session {
@@ -160,13 +169,33 @@ impl Session {
         self.loaded.prelude
     }
 
-    /// エントリのファイルの番号。`main` がないことの診断はここを指す。
-    pub fn entry(&self) -> FileId {
+    /// エントリのファイルの番号。`main`がないことの診断はここを指す。ライブラリの検査では`None`である。
+    pub fn entry(&self) -> Option<FileId> {
         self.loaded.entry
     }
 
+    /// この読み込みがソースから読めたモジュールの鍵とテキスト。見つけた順に並ぶ。REPLはこれで`ImportCache`を広げる。
+    pub fn read_modules(&self) -> impl Iterator<Item = (PackageId, &ModulePath, &str)> {
+        self.loaded.read_modules()
+    }
+
+    /// この読み込みがソースに問い合わせたどの鍵も、答えの種類 (読めたら`Ok`) とともに問い合わせた順に返す
+    /// (docs/spec/modules.mdの「モジュール」)。
+    pub fn lookups(
+        &self,
+    ) -> impl Iterator<Item = (PackageId, &ModulePath, Result<(), &ReadError>)> {
+        self.loaded.lookups.iter().map(|lookup| {
+            (
+                lookup.package,
+                &lookup.path,
+                lookup.answer.as_ref().copied(),
+            )
+        })
+    }
+
     /// 読み込んだモジュールの名前。番号の順で、2つのPrelude、エントリ (`Main`) の後に、importを幅優先でたどって見つけた順の
-    /// モジュールが並ぶ。
+    /// モジュールが並ぶ。ライブラリの検査にはエントリがなく、2からライブラリのモジュールがモジュールのパスの順に並び、その後に
+    /// 見つけた順のモジュールが続く (`eml_hir::Loaded::modules`)。
     pub fn module_names(&self) -> impl Iterator<Item = &str> {
         self.loaded
             .modules
@@ -174,13 +203,13 @@ impl Session {
             .map(|module| module.name.as_str())
     }
 
-    /// 出どころがユーザーのモジュールの名前。エントリ (`Main`) と、import でたどった依存先である。標準ライブラリはいつも
+    /// 出どころがパッケージのモジュールの名前。エントリ (`Main`) と、importでたどった依存先である。標準ライブラリはいつも
     /// 読み込むので、UI テストの harness は 1ファイルのテストが import していないことをこれで確かめる。
     pub fn user_module_names(&self) -> impl Iterator<Item = &str> {
         self.loaded
             .modules
             .iter()
-            .filter(|module| module.origin == eml_hir::ModuleOrigin::User)
+            .filter(|module| matches!(module.origin, eml_hir::ModuleOrigin::Package(_)))
             .map(|module| module.name.as_str())
     }
 
@@ -225,17 +254,26 @@ impl Session {
         }
     }
 
-    /// reuse の後の LIR を作る。
+    /// reuseの後のLIRを作る。
+    ///
+    /// # Panics
+    ///
+    /// ライブラリの検査のセッションで呼ぶとpanicする (`compile_with`と同じ)。
     #[cfg(feature = "core")]
     pub fn compile(&self) -> Compiled<eml_lir::Trusted> {
         // SAFETY: `compile_with`は、このセッションのプログラムで診断に誤りがないものにだけ`lower`を呼ぶ
         self.compile_with(|input| unsafe { lower_trusted(input) })
     }
 
-    /// 検査が通れば、`lower` で IR を作る。パスの順番は `eml_core_ir` と `eml_lir` だけが知るので、IR を作る関数を
-    /// 受け取る。テストは `eml_core_ir::lower_until` や `core_until` を渡して、確かめたいパスの直後で止める。
+    /// 検査が通れば、`lower`でIRを作る。パスの順番は`eml_core_ir`と`eml_lir`だけが知るので、IRを作る関数を
+    /// 受け取る。テストは`eml_core_ir::lower_until`や`core_until`を渡して、確かめたいパスの直後で止める。
+    ///
+    /// # Panics
+    ///
+    /// ライブラリの検査のセッションで呼ぶとpanicする。CLIはライブラリを検査するだけでコンパイルしない。
     #[cfg(feature = "core")]
     pub fn compile_with<P>(&self, lower: impl FnOnce(eml_core_ir::Input) -> P) -> Compiled<P> {
+        let entry = self.loaded.entry.expect("a library session has no entry");
         let Checked {
             program,
             typed,
@@ -250,7 +288,7 @@ impl Session {
         // `main` がないことは実行するときだけ誤りにする。`main` を持たないファイルも検査できるようにするため (docs/spec/types.md)
         let main = program.main();
         if main.is_none() {
-            diagnostics.push(eml_types::missing_main(self.loaded.entry));
+            diagnostics.push(eml_types::missing_main(entry));
         }
         sort_diagnostics(&mut diagnostics);
         // Core IR は誤りのないプログラムだけを受け取る (docs/implementation/architecture.md)
@@ -282,7 +320,9 @@ impl Session {
 pub(crate) unsafe fn lower_trusted(input: eml_core_ir::Input) -> eml_lir::Trusted {
     let program = eml_core_ir::lower(input);
     // SAFETY: 呼ぶ側がこの関数の約束を守り、LIRはコンパイラ自身のパイプラインが作る。verifierが確かめられない
-    // 「実行の前提」はこのパイプラインが守る (docs/spec/lir.mdの「エンジンの約束」)
+    // 「実行の前提」はこのパイプラインが守る (docs/spec/lir.mdの「エンジンの約束」)。1つの名前が1つの定義を指す
+    // ことは、`Packages::new`が確かめるパッケージの表の規則と、読み込みの段のどのビルドでも働くassertによる
+    // (docs/spec/modules.mdの「パッケージ」)
     unsafe { eml_lir::Trusted::new(program) }
         .unwrap_or_else(|error| panic!("internal error: invalid LIR: {error}"))
 }

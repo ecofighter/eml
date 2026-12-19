@@ -230,7 +230,10 @@ pub(super) fn finish_input(
         }
         InputKind::Expr if ty == types.unit() => InputDisplay::Unit,
         InputKind::Expr if satisfies(program, types, program.lang.show, ty) => InputDisplay::Value,
-        InputKind::Expr => InputDisplay::Typed(types.display(ty, &program.names).to_string()),
+        // REPLの出力はエントリの場所から綴る (docs/spec/modules.mdの「標準ライブラリ」)
+        InputKind::Expr => {
+            InputDisplay::Typed(types.display(ty, &program.names.view(None)).to_string())
+        }
     };
     Some(InputType { ty, display })
 }
@@ -243,7 +246,9 @@ fn linear_input(
     ty: TypeId,
     types: &TypeStore,
 ) -> Diagnostic {
-    let shown = types.display(ty, &program.names).to_string();
+    let shown = types
+        .display(ty, &program.names.view(Some(id.module)))
+        .to_string();
     let file = program.file(id.module);
     match kind {
         InputKind::Let(binding) => {
@@ -403,7 +408,10 @@ mod tests {
 
     fn shown_input(program: &Program, typed: &TypedProgram) -> (String, InputDisplay) {
         let input = last_input(program, typed);
-        let ty = typed.types.display(input.ty, &program.names).to_string();
+        let ty = typed
+            .types
+            .display(input.ty, &program.names.view(None))
+            .to_string();
         (ty, input.display.clone())
     }
 
@@ -421,7 +429,10 @@ mod tests {
             .map(|(id, _)| id)
             .expect("the binding exists");
         let ty = typed.decls[&ValueItem::Binding(id)].ty;
-        typed.types.display(ty, &program.names).to_string()
+        typed
+            .types
+            .display(ty, &program.names.view(None))
+            .to_string()
     }
 
     #[test]
@@ -507,7 +518,10 @@ mod tests {
             .input()
             .expect("the last input is an input function");
         let ty = typed.decls[&ValueItem::Function(input)].ty;
-        typed.types.display(ty, &program.names).to_string()
+        typed
+            .types
+            .display(ty, &program.names.view(None))
+            .to_string()
     }
 
     #[test]

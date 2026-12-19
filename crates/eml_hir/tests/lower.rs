@@ -1129,7 +1129,7 @@ fn the_outermost_arrow_of_a_declaration_cannot_be_once() {
 fn local_groups(text: &str) -> Vec<String> {
     let lowered = eml_test_support::lower(text);
     let program = &lowered.program;
-    let module = &program.modules[program.entry];
+    let module = &program.modules[program.entry.unwrap()];
     let (_, body) = module.bodies.iter().next().expect("one function body");
     body.local_groups
         .iter()

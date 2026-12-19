@@ -2889,6 +2889,67 @@ mod build {
         let _ = fs::remove_dir_all(dir);
     }
 
+    /// 読んだ依存のモジュールのファイルも、書き換えない。
+    #[test]
+    fn the_output_may_not_overwrite_a_dependency_file() {
+        let util = "pub text : String\ntext = \"hi\"\n";
+        let main = "import dep.Util\nmain : Unit -> <IO> Unit\nmain () = println Util.text\n";
+        let files = [
+            (
+                "app/eml.toml",
+                "[package]\nname = \"app\"\n[dependencies]\ndep = { path = \"../dep\" }\n",
+            ),
+            ("app/main.em", main),
+            ("dep/eml.toml", "[package]\nname = \"dep\"\n"),
+            ("dep/src/Util.em", util),
+        ];
+        let dir = temp_project("build-overwrite-dep", &files);
+        let runtime = fake_runtime(&dir, |text| text);
+        let app = dir.join("app");
+        let output = build_in(&app, &runtime, &["-o", "../dep/src/Util.em", "main.em"]);
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(
+            stderr(&output),
+            "error: the output `../dep/src/Util.em` would overwrite the source file (pass -o)\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("dep/src/Util.em")).unwrap(),
+            util
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// グラフのどのmanifestも、書き換えない。
+    #[test]
+    fn the_output_may_not_overwrite_a_manifest() {
+        let root = "[package]\nname = \"app\"\n[dependencies]\ndep = { path = \"../dep\" }\n";
+        let dep = "[package]\nname = \"dep\"\n";
+        let main = "import dep.Util\nmain : Unit -> <IO> Unit\nmain () = println Util.text\n";
+        let files = [
+            ("app/eml.toml", root),
+            ("app/main.em", main),
+            ("dep/eml.toml", dep),
+            ("dep/src/Util.em", "pub text : String\ntext = \"hi\"\n"),
+        ];
+        let dir = temp_project("build-overwrite-manifest", &files);
+        let runtime = fake_runtime(&dir, |text| text);
+        let app = dir.join("app");
+        for (path, file, text) in [
+            ("eml.toml", "app/eml.toml", root),
+            ("../dep/eml.toml", "dep/eml.toml", dep),
+        ] {
+            let output = build_in(&app, &runtime, &["-o", path, "main.em"]);
+            assert_eq!(output.status.code(), Some(2), "{path}");
+            assert_eq!(
+                stderr(&output),
+                format!("error: the output `{path}` would overwrite the source file (pass -o)\n"),
+                "{path}"
+            );
+            assert_eq!(fs::read_to_string(dir.join(file)).unwrap(), text);
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
     /// 出力は、実行系のディレクトリのどの変種にも、隣のプロファイル用の実行系のディレクトリにも書かない。
     #[test]
     fn the_output_may_not_go_into_the_runtime_library() {

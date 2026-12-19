@@ -403,7 +403,10 @@ pub(crate) fn test_program(text: &str) -> eml_hir::Program {
 /// `test_program` と、そのソース。診断を作るテストが使う。
 #[cfg(test)]
 pub(crate) fn test_program_with_files(text: &str) -> (eml_hir::Program, SourceFiles) {
-    let (loaded, _) = eml_hir::load("test.em", text, &eml_hir::MemorySource(&[]));
+    let (loaded, _) = eml_hir::load(
+        &eml_hir::Request::file("test.em", text),
+        &eml_hir::MemorySource(&[]),
+    );
     let (def_map, _) = eml_hir::def_map(&loaded);
     let program = eml_hir::lower(&def_map, &loaded.modules).0;
     (program, loaded.files)
@@ -421,13 +424,13 @@ pub(crate) fn test_session(inputs: &[&str]) -> (eml_hir::Program, SourceFiles) {
             form: eml_hir::InputForm::Typed,
         })
         .collect();
-    let (loaded, _, _) = eml_hir::load_session(
+    let (loaded, _) = eml_hir::load_session(
         eml_hir::CORE,
         eml_hir::STD,
+        &eml_hir::Packages::single(""),
         &inputs,
-        None,
+        eml_hir::EntryPlace::default(),
         &eml_hir::MemorySource(&[]),
-        &eml_hir::ImportCache::default(),
     );
     let (def_map, _) = eml_hir::def_map(&loaded);
     let program = eml_hir::lower(&def_map, &loaded.modules).0;
@@ -452,13 +455,13 @@ pub(crate) fn test_query(inputs: &[&str], query: &str) -> (eml_hir::Program, Sou
         text: query,
         form: eml_hir::InputForm::Query,
     });
-    let (loaded, _, _) = eml_hir::load_session(
+    let (loaded, _) = eml_hir::load_session(
         eml_hir::CORE,
         eml_hir::STD,
+        &eml_hir::Packages::single(""),
         &session,
-        None,
+        eml_hir::EntryPlace::default(),
         &eml_hir::MemorySource(&[]),
-        &eml_hir::ImportCache::default(),
     );
     let (def_map, _) = eml_hir::def_map(&loaded);
     let program = eml_hir::lower(&def_map, &loaded.modules).0;

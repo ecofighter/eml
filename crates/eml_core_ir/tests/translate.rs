@@ -4982,3 +4982,132 @@ fn a_long_chain_of_guarded_catch_alls_is_emitted_without_deep_recursion() {
         .count();
     assert_eq!(switches, COUNT);
 }
+
+/// パッケージ`a`のモジュールの関数の名前は、`a`を根にしても依存にしても同じである。名前は鍵だけで決まり、キーにも
+/// どれが根かにも依らない (docs/spec/modules.mdの「パッケージ」)。`a`はキー`q`で`c`のクラスに届く。instanceの
+/// メソッドの名前はクラスを`c`の正式な名前で書き、キーでは綴らない。名前はtranslateで決まるので、その直後を比べる。
+#[test]
+fn a_package_has_the_same_function_names_as_the_root_and_as_a_dependency() {
+    let vec = "import q.Cls\n\npub data Vec = | V Int | E\n\npub len : Vec -> Int\nlen v = match v with\n  | V n -> n\n  | E -> 0\n\npub twice : (x -> x) -> x -> x\ntwice f x = f (f x)\n\npub wrap : (Int -> Vec) -> Int -> Vec\nwrap f n = f n\n\ninstance Cls.Size Vec where\n  size v = len v\n\npub measure : Vec -> Int\nmeasure v = Cls.size v\n";
+    let cls = "pub class Size t where\n  size : t -> Int\n";
+    let body = "main : Unit -> <IO> Unit\nmain () = println (show (Vec.measure (Vec.twice (fn v -> v) (Vec.wrap Vec.V 1))))\n";
+    let dependency = |key: &str, index| eml_hir::Dependency {
+        key: key.to_string(),
+        package: eml_hir::PackageId::new(index),
+    };
+    let package = |name: Option<&str>, deps| eml_hir::Package {
+        name: name.map(str::to_string),
+        shown: String::new(),
+        deps,
+        unsafe_ok: false,
+    };
+    let names =
+        |entry: &str, packages: &eml_hir::Packages, files: &[(eml_hir::PackageId, &str, &str)]| {
+            let program = eml_test_support::core_until(
+                eml_test_support::with_packages(entry, packages, files),
+                Pass::Translate,
+            );
+            let mut names: Vec<String> = program
+                .functions
+                .iter()
+                .map(|function| function.name.clone())
+                .filter(|name| name.contains("a.Base.Vec"))
+                .collect();
+            names.sort();
+            names
+        };
+    let as_root = names(
+        &format!("import Base.Vec\n\n{body}"),
+        &eml_hir::Packages::new(
+            vec![
+                package(Some("a"), vec![dependency("q", 1)]),
+                package(Some("c"), Vec::new()),
+            ],
+            Vec::new(),
+        )
+        .unwrap(),
+        &[
+            (eml_hir::PackageId::ROOT, "Base/Vec.em", vec),
+            (eml_hir::PackageId::new(1), "Cls.em", cls),
+        ],
+    );
+    let as_dependency = names(
+        &format!("import k.Base.Vec\n\n{body}"),
+        &eml_hir::Packages::new(
+            vec![
+                package(None, vec![dependency("k", 1)]),
+                package(Some("a"), vec![dependency("q", 2)]),
+                package(Some("c"), Vec::new()),
+            ],
+            Vec::new(),
+        )
+        .unwrap(),
+        &[
+            (eml_hir::PackageId::new(1), "Base/Vec.em", vec),
+            (eml_hir::PackageId::new(2), "Cls.em", cls),
+        ],
+    );
+    assert_eq!(as_root, as_dependency);
+    insta::assert_debug_snapshot!(as_root, @r#"
+    [
+        "$con$a.Base.Vec.V",
+        "a.Base.Vec.c.Cls.Size a.Base.Vec.Vec.size",
+        "a.Base.Vec.len",
+        "a.Base.Vec.measure",
+        "a.Base.Vec.twice@[a.Base.Vec.Vec]",
+        "a.Base.Vec.wrap",
+    ]
+    "#);
+}
+
+/// instanceのメソッドの名前は、読み込んだプログラムのほかの部分に依らない。根が同じ名前の型`Vec`を定義して表示名の
+/// 修飾が変わっても、`a`のinstanceのメソッドの名前は変わらない (docs/spec/core-ir.mdの「メソッドの解決」)。
+#[test]
+fn an_instance_method_name_does_not_depend_on_the_rest_of_the_program() {
+    let vec = "pub data Vec = | V Int\n\ninstance Show Vec where\n  show _ = \"v\"\n";
+    let packages = eml_hir::Packages::new(
+        vec![
+            eml_hir::Package {
+                name: None,
+                shown: String::new(),
+                deps: vec![eml_hir::Dependency {
+                    key: "k".to_string(),
+                    package: eml_hir::PackageId::new(1),
+                }],
+                unsafe_ok: false,
+            },
+            eml_hir::Package {
+                name: Some("a".to_string()),
+                shown: "a/".to_string(),
+                deps: Vec::new(),
+                unsafe_ok: false,
+            },
+        ],
+        Vec::new(),
+    )
+    .unwrap();
+    let files = [(eml_hir::PackageId::new(1), "Base/Vec.em", vec)];
+    let names = |entry: &str| {
+        let program = eml_test_support::core_until(
+            eml_test_support::with_packages(entry, &packages, &files),
+            Pass::Translate,
+        );
+        let mut names: Vec<String> = program
+            .functions
+            .iter()
+            .map(|function| function.name.clone())
+            .filter(|name| name.starts_with("a.Base.Vec."))
+            .collect();
+        names.sort();
+        names
+    };
+    let main = "main : Unit -> <IO> Unit\nmain () = println (show (Vec.V 1))\n";
+    let alone = names(&format!("import k.Base.Vec\n\n{main}"));
+    let shadowed = names(&format!("import k.Base.Vec\n\ndata Vec = | R\n\n{main}"));
+    assert_eq!(alone, shadowed);
+    insta::assert_debug_snapshot!(alone, @r#"
+    [
+        "a.Base.Vec.Show a.Base.Vec.Vec.show",
+    ]
+    "#);
+}

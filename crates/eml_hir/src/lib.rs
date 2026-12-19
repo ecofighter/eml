@@ -8,6 +8,7 @@ mod item_tree;
 mod load;
 mod lower;
 mod names;
+mod package;
 mod pretty;
 mod program;
 
@@ -17,7 +18,8 @@ pub use hir::*;
 pub use item_tree::*;
 pub use load::*;
 pub use lower::{lower, visit_row_type_vars, visit_type_vars};
-pub use names::DisplayNames;
+pub use names::{DisplayNames, NamesView};
+pub use package::*;
 pub use pretty::pretty;
 pub use program::*;
 
@@ -148,4 +150,5 @@ pub mod codes {
     pub const OR_PATTERN_BINDINGS: ErrorCode = ErrorCode(1062);
     pub const SELF_IMPORT: ErrorCode = ErrorCode(1063);
     pub const UNKNOWN_PACKAGE: ErrorCode = ErrorCode(1064);
+    pub const UNSAFE_NOT_PERMITTED: ErrorCode = ErrorCode(1065);
 }
