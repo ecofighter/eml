@@ -53,6 +53,7 @@ eml_syntax.workspace = true
 eml_tls = { workspace = true, optional = true }
 eml_types = { workspace = true, optional = true }
 rustyline = { workspace = true, optional = true }
+toml.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true, optional = true }

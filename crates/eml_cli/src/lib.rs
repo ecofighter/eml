@@ -11,6 +11,7 @@
 pub mod build;
 mod fs_provider;
 pub mod lines;
+pub mod package;
 pub mod pretty;
 #[cfg(feature = "run")]
 pub mod prof;

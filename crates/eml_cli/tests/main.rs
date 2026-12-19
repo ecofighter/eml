@@ -12,6 +12,7 @@ mod citations;
 mod cli;
 mod lines;
 mod origins;
+mod packages;
 mod pretty;
 #[cfg(feature = "run")]
 mod prof;

@@ -2,7 +2,7 @@
 
 位置づけ: 規範。
 
-モジュールの単位と置き場所、import の書き方、標準ライブラリ、名前の解決の順序、名前空間、公開の範囲を定める。
+モジュールの単位と置き場所、パッケージとmanifest、importの書き方、標準ライブラリ、名前の解決の順序、名前空間、公開の範囲を定める。
 
 ## モジュール
 
@@ -37,6 +37,46 @@ app/
 - 要求のパッケージの表は次を満たす。根のほかのパッケージは名前を持つ。名前とキーは`[a-z][a-z0-9_]*`の形の1つの`LIDENT` (キーワードでない) で、`core`、`std`、`alloc`ではない。名前は表の中で重ならない。1つのモジュールに見えるキーは重ならず、2つのキーが同じパッケージに届くことはない。根の`unsafe`の許しのビットは偽である。これを満たさない表は作れない (`Packages::new`が断る)。モジュールの正式な名前が鍵ごとに違うことは、この規則による
 - テストだけの依存は、エントリがテストのエントリのとき、そのエントリとセッションの入力にだけ見える。根のライブラリのモジュールにも、依存のモジュールにも見えない
 - パッケージには`unsafe`の許しを持つものと持たないものがあり、許しがCの宣言を書ける所を決める ([宣言](declarations.md)の「`unsafe`の許し」)。ビットを書くのは要求を作る側である。読み込みの段は`std`、根のパッケージ、セッションの許しを自分で決め、ビットはそれらの許しを表さない
+
+## manifest
+
+パッケージのディレクトリは、名前がちょうど`eml.toml`のmanifestを持つ。manifestは日付と時刻の値を除いたTOML 1.1で書き、次の形をとる。
+
+```toml
+[package]
+name = "compiler"                              # 必須
+[lib]
+path = "src"                                   # 任意。既定は"src"
+[dependencies]
+abi = { path = "../abi" }                      # pathは必須
+rt  = { path = "../x", package = "runtime" }   # 手元の別名
+cm  = { path = "../cmath", unsafe = true }     # unsafeの許しを与える (根のmanifestでだけ効く)
+[dev-dependencies]
+testing = { path = "testing" }
+```
+
+- `package.name`はパッケージの名前である。名前と依存のキーは上の「パッケージ」の規則に従い、`[a-z][a-z0-9_]*`の形の1つの`LIDENT`で、キーワードでなく、`core`、`std`、`alloc`でもない
+- `lib.path`は、パッケージのディレクトリから見たライブラリのディレクトリである。`/`で継いだ1つ以上の普通のディレクトリの名前で、`.`、`..`、空の要素、絶対パスを含まず、`tests`、`examples`、`benches`でもその下でもない。書いたときは、そのディレクトリがなければならない。書かなければ`src`で、`src`のないパッケージはライブラリを持たない
+- `[dependencies]`は依存で、`[dev-dependencies]`はテストだけの依存 (上の「パッケージ」) である。どちらの項目も、`path` (文字列、必須)、`package` (文字列、任意)、`unsafe` (真偽値、任意、既定は偽) を持つ表である。インラインの表でも表の見出しでも書ける
+- `path`は、依存する側のパッケージのディレクトリからの相対パスか絶対パスである。要素の区切りは`/`だけで、`\`はどのOSでも誤りである
+- `package`のない項目のキーは、相手のパッケージの名前と同じでなければならない。`package = "X"`を書いた項目は名前`X`のパッケージを指し、キーはその手元の別名である。依存する側のソースはキーを書き、モジュールの正式な名前は相手の名前を使う (上の「パッケージ」)
+- `unsafe = true`は、その項目が届くパッケージに`unsafe`の許しを与える。許しで書けるものは[宣言](declarations.md)の「`unsafe`の許し」にある。値はどのmanifestでも真偽値でなければならないが、許しを与えるのは根のパッケージのmanifestの項目だけである
+- 1つのmanifestの中で、依存のキーはパッケージ自身の名前でなく、`[dependencies]`と`[dev-dependencies]`の両方には現れない
+- スキーマにないフィールドは、どの深さでも、インラインの表の中でも誤りである (`version`、`edition`、`[workspace]`、`[[bin]]`も)。日付と時刻の値も、どこにあっても誤りである。後でフィールドや値に意味を足しても、今のmanifestの意味が変わらないようにするためである
+
+manifestの誤りは診断にせず、`error: `で始まる行を標準エラーに書く。`{m}`は表示するmanifestのパスで、読めないときのほかは文の前に`` `{m}`: ``を付ける。キーは`dev-dependencies.cm.unsafe`のようにキーのパスで示し、TOMLの裸のキーに書けないキーは引用符で囲む。検査は次の順に行い、最初の誤りだけを報告する。
+
+1. ファイルを読む: ``cannot read `{m}`: {reason}``。`{reason}`はOSの誤りの文か`not valid UTF-8`である
+2. TOMLの構文: `toml`のcrateの文 (複数行で、行と列を含む)
+3. 日付と時刻: 木の全体をキーの順に歩き、最初の値を``` `{key}` is a date or time, which a manifest cannot hold ```にする。配列の要素は`stamps[1]`のように示す
+4. スキーマ: 各表をキーの順に歩き、知らないフィールド (``unknown field `{key}` ``) と型の違い (``` `{key}` must be a {string|table|boolean} ```) を見つけたところで止める。表を見終えてから、欠けたフィールド (``missing field `{key}` ``) を断る
+5. 名前の形: パッケージの名前、`[dependencies]`のキー、`[dev-dependencies]`のキーの順に、``` `{s}` is not a valid {package name|dependency key}: it matches `[a-z][a-z0-9_]*` and is not a keyword ```
+6. 予約した名前: 同じ順に、``the {package name|dependency key} `{s}` is reserved``。`core`と`std`には``; `core` and `std` are always available``を足す
+7. 自分の名前のキー: ``the dependency key `{key}` is this package's own name``
+8. 両方の表のキー: ``` `{key}` is both in `[dependencies]` and in `[dev-dependencies]` ```
+9. `lib.path`の形: ``` `lib.path` must be one or more directory names joined by `/`, without `.` or `..`, outside `tests`, `examples` and `benches` ```
+10. 依存の`path`の`\`: ``` `{dependencies|dev-dependencies}.{key}.path` must use `/` between directory names ```
+11. 書いた`lib.path`のディレクトリ: ``` `lib.path` names `{L}`, which is not a directory ```。`{L}`は表示するパッケージのディレクトリに`lib.path`と`/`を継いだものである
 
 ## import
 
