@@ -9,7 +9,7 @@ use eml_clink::{LinkError, Linker, SessionSymbols};
 use eml_diagnostics::{Diagnostic, SourceFiles, TextSize, has_errors};
 use eml_hir::{
     EntryPlace, FunctionId, FunctionKind, ImportCache, InputForm, InputKind, ModuleSource,
-    Packages, SessionInput, split_path,
+    Packages, SessionInput,
 };
 use eml_jit::{NativeSession, Options};
 use eml_sched::config::RunConfig;
@@ -26,9 +26,13 @@ const MIN_WIDTH: usize = 20;
 /// REPL のセッション。端末は `eml repl` で、`terminal.rs` が使う。
 pub struct Repl {
     control: Arc<Control>,
+    /// セッションのパッケージの表。`NativeSession`と同じだけ生き、取り替える関数はない。表が変わらないので、モジュールの
+    /// 鍵は入力をまたいで同じ正式な名前を持ち、`cache`の固定がその名前のテキストを決める
+    /// (docs/spec/modules.mdの「REPL のセッション」)。
+    packages: Packages,
     source: Box<dyn ModuleSource + Send>,
-    /// `:load` のファイルの表示のパス。ファイルを受け付けたかによらず持つ。
-    file: Option<String>,
+    /// `:load`のファイル。ファイルを受け付けたかによらず持つ。
+    file: Option<File>,
     session: NativeSession,
     /// 整形した結果の行を書くHost。セッションのrunと同じHostである。
     host: HostRef,
@@ -50,6 +54,41 @@ pub struct Repl {
     broken: bool,
     /// 結果を整形する幅。
     width: usize,
+}
+
+/// `:load`のファイルのセッションを作るもの。`eml run`がこのファイルをエントリとして読むときと同じ表と置き場所を持つ
+/// (docs/spec/repl.mdの「ファイルの読み込み」)。
+#[derive(Debug, Clone)]
+pub struct ReplFile<'a> {
+    /// セッションのパッケージの表。
+    pub packages: Packages,
+    /// ファイルの表示のパス。
+    pub path: &'a str,
+    pub text: &'a str,
+    /// ファイルの置き場所。根のライブラリの中のファイルか、テストのエントリか。
+    pub place: EntryPlace<'a>,
+}
+
+impl<'a> ReplFile<'a> {
+    /// 1つのファイルの形。表と置き場所は`eml_hir::single_file`が決める。
+    pub fn single(path: &'a str, text: &'a str) -> ReplFile<'a> {
+        let (packages, place) = eml_hir::single_file(path);
+        ReplFile {
+            packages,
+            path,
+            text,
+            place,
+        }
+    }
+}
+
+/// `:load`のファイルの表示のパスと置き場所。
+struct File {
+    path: String,
+    /// `EntryPlace::library_file`。
+    library_file: Option<String>,
+    /// `EntryPlace::test`。
+    test: bool,
 }
 
 struct Accepted {
@@ -130,9 +169,16 @@ pub struct Closed {
 }
 
 impl Repl {
-    pub fn new(config: &RunConfig, source: Box<dyn ModuleSource + Send>, host: HostRef) -> Repl {
+    /// 空のセッション。モジュールは`packages`の表で引き、`source`から読む。
+    pub fn new(
+        config: &RunConfig,
+        packages: Packages,
+        source: Box<dyn ModuleSource + Send>,
+        host: HostRef,
+    ) -> Repl {
         Repl {
             control: Arc::clone(&config.control),
+            packages,
             source,
             file: None,
             session: NativeSession::new(config, host.clone()),
@@ -149,23 +195,26 @@ impl Repl {
         }
     }
 
-    /// ファイルを最初の入力とする新しいセッションを作り、ファイルを評価する。`path` は表示のパスで、import の根はその
-    /// 最後の `/` までである。`source` はそのディレクトリを読む。ファイルを途中の入力として足す API は作らない。前の入力が
-    /// import したモジュールとファイルが同じになる場合や、根とファイルのディレクトリが食い違う場合が出るためである
-    /// (docs/spec/repl.md の「ファイルの読み込み」)。
+    /// ファイルを最初の入力とする新しいセッションを作り、ファイルを評価する。セッションは`file`の表と置き場所を使い、
+    /// `source`はその表のモジュールを読む。
+    /// ファイルを途中の入力として足すAPIは作らない。前の入力がimportしたモジュールとファイルが同じになる場合や、表と
+    /// ファイルの置き場所が食い違う場合が出るためである (docs/spec/repl.mdの「ファイルの読み込み」)。
     ///
-    /// `linker` は、ファイルの入力より前に入れておかないと `--link` の上書きがファイルに効かないので、引数で受ける。
+    /// `linker`は、ファイルの入力より前に入れておかないと`--link`の上書きがファイルに効かないので、引数で受ける。
     pub fn with_file(
         config: &RunConfig,
-        path: &str,
-        text: &str,
+        file: ReplFile<'_>,
         source: Box<dyn ModuleSource + Send>,
         host: HostRef,
         linker: Linker,
     ) -> (Repl, Evaluated) {
-        let mut repl = Repl::new(config, source, host).with_linker(linker);
-        repl.file = Some(path.to_string());
-        let evaluated = repl.evaluate(text, Form::File);
+        let mut repl = Repl::new(config, file.packages, source, host).with_linker(linker);
+        repl.file = Some(File {
+            path: file.path.to_string(),
+            library_file: file.place.library_file.map(str::to_string),
+            test: file.place.test,
+        });
+        let evaluated = repl.evaluate(file.text, Form::File);
         (repl, evaluated)
     }
 
@@ -212,22 +261,18 @@ impl Repl {
         }
     }
 
-    /// セッションを読む。根は名無しのパッケージで、ライブラリは`:load`のファイルのディレクトリ (なければ空) である
+    /// セッションを読む。入力は根のパッケージのモジュールで、置き場所は`:load`のファイルのものである
     /// (docs/spec/modules.mdの「REPL のセッション」)。
     fn load(&self, inputs: &[SessionInput]) -> Session {
-        let (dir, file) = match self.file.as_deref() {
-            Some(path) => {
-                let (dir, file) = split_path(path);
-                (dir, Some(file))
-            }
-            None => ("", None),
-        };
-        let place = EntryPlace {
-            library_file: file,
-            test: false,
+        let place = match &self.file {
+            Some(file) => EntryPlace {
+                library_file: file.library_file.as_deref(),
+                test: file.test,
+            },
+            None => EntryPlace::default(),
         };
         let source = self.cache.over(&*self.source);
-        Session::load_session(&Packages::single(dir), inputs, place, &source)
+        Session::load_session(&self.packages, inputs, place, &source)
     }
 
     fn evaluate(&mut self, text: &str, form: Form) -> Evaluated {
@@ -252,7 +297,7 @@ impl Repl {
             form: match form {
                 Form::Typed => InputForm::Typed,
                 Form::File => InputForm::File {
-                    path: self.file.as_deref().expect("a file input has a path"),
+                    path: &self.file.as_ref().expect("a file input has a path").path,
                 },
             },
         });
@@ -338,7 +383,7 @@ impl Repl {
                     text: text.to_string(),
                     path: match form {
                         Form::Typed => None,
-                        Form::File => self.file.clone(),
+                        Form::File => self.file.as_ref().map(|file| file.path.clone()),
                     },
                 });
             }
@@ -395,9 +440,10 @@ impl Repl {
                 Ok(linked) => linked,
                 Err(error) => return Outcome::Unlinked(error),
             };
-        // SAFETY: P2: どの入力のプログラムも、このセッションの受け付けた入力とキャッシュしたimportから同じloweringで
-        // 作る。読み込んだ入力が読んだモジュールのテキストと一様な位置は、受け付けたかによらず後の入力に残すので、
-        // 後の入力の同じ名前の関数は同じコードになる。`let`の入力も同じく検査し直すので、根は書いたときの型のまま
+        // SAFETY: P2: どの入力のプログラムも、このセッションの受け付けた入力とキャッシュしたimportから、同じパッケージの
+        // 表のもとで同じloweringで作る。表は`self.session`と同じだけ生きて変わらないので、モジュールの鍵ごとの正式な
+        // 名前も変わらない。読み込んだ入力が読んだモジュールのテキストと一様な位置は、受け付けたかによらず後の入力に
+        // 残すので、後の入力の同じ名前の関数は同じコードになる。`let`の入力も同じく検査し直すので、根は書いたときの型のまま
         // 読む (docs/spec/modules.mdの「REPLのセッション」)。最初の入力でも`extend`を使う。空のマシンへの`extend`は
         // `load`と同じである
         let loaded = match unsafe { self.session.extend(program, &linked) } {

@@ -175,19 +175,36 @@ pub struct Entry {
 impl Entry {
     /// エントリの本文`text`を読む要求。
     pub fn request<'a>(&'a self, text: &'a str) -> Request<'a> {
-        match &self.project {
-            None => Request::file(&self.shown, text),
-            Some(project) => Request {
-                packages: Cow::Borrowed(project.packages()),
-                target: Target::Entry {
-                    path: &self.shown,
-                    text,
-                    place: EntryPlace {
-                        library_file: self.library_file.as_deref(),
-                        test: self.test,
-                    },
-                },
+        let (packages, place) = self.place();
+        Request {
+            packages,
+            target: Target::Entry {
+                path: &self.shown,
+                text,
+                place,
             },
+        }
+    }
+
+    /// エントリの表示のパス。
+    pub fn shown(&self) -> &str {
+        &self.shown
+    }
+
+    /// エントリを読む表と、エントリの置き場所。
+    pub fn place(&self) -> (Cow<'_, Packages>, EntryPlace<'_>) {
+        match &self.project {
+            None => {
+                let (packages, place) = eml_hir::single_file(&self.shown);
+                (Cow::Owned(packages), place)
+            }
+            Some(project) => (
+                Cow::Borrowed(project.packages()),
+                EntryPlace {
+                    library_file: self.library_file.as_deref(),
+                    test: self.test,
+                },
+            ),
         }
     }
 
@@ -248,8 +265,8 @@ pub fn for_entry(path: &Path, manifest: Option<&ManifestArg>) -> Result<Entry, E
     };
     let project = Project::read(dir, root_shown)?;
     let refuse = |reason: String| {
-        Error::new(format!(
-            "`{shown}` is not an entry of the package `{}` (`{}`): {reason}; pass `--manifest none` to use it as a single file",
+        Error::not_an_entry(format!(
+            "`{shown}` is not an entry of the package `{}` (`{}`): {reason}",
             project.name(),
             project.shown_manifest()
         ))

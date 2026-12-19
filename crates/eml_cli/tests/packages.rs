@@ -5,13 +5,16 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-use std::time::Duration;
+use std::process::{ChildStdin, Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use eml_cli::package::{self, DepEntry, Manifest};
 
-use crate::common::{collect_within, temp_project};
+use crate::common::{Guard, collect_within, drain, temp_project};
 
 /// 表示するパッケージのディレクトリ。誤りの文はmanifestを`app/eml.toml`と示す。
 const SHOWN: &str = "app/";
@@ -1228,4 +1231,229 @@ fn graph_grants_only_the_root_entries() {
         .map(|package| package.name.as_deref().unwrap())
         .collect();
     assert_eq!(names, ["app", "b", "x", "d", "c"]);
+}
+
+/// `dir`を作業ディレクトリにして`eml repl`を流し、`input`を標準入力から読ませる。標準入力はファイルなので、行は
+/// `rustyline`を通らず、プロンプトも書かれない。
+fn repl(tree: &Tree, dir: &str, args: &[&str], input: &str) -> Output {
+    let stdin = tree.at("stdin.txt");
+    fs::write(&stdin, input).unwrap();
+    collect_within(
+        Command::new(env!("CARGO_BIN_EXE_eml"))
+            .arg("repl")
+            .args(args)
+            .current_dir(tree.at(dir))
+            .stdin(fs::File::open(&stdin).unwrap()),
+        Duration::from_secs(30),
+    )
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn repl_reads_a_dependency_module() {
+    let tree = with_dep("repl-dep", &[]);
+    // `--manifest`の空のセッションでも、エントリから探したパッケージのファイルのセッションでも、入力は依存を読む
+    for args in [&["--manifest", "eml.toml"][..], &["main.em"]] {
+        let output = repl(&tree, "app", args, "import dep.Util\nUtil.twice 4\n");
+        let stderr = ends(output.clone(), 0);
+        assert_eq!(stdout(&output), "8\n", "{args:?}: {stderr}");
+        assert_eq!(stderr, "", "{args:?}");
+    }
+}
+
+/// 標準入力をパイプにした`eml repl`。入力を書き、出力を待ってから、ファイルを書き換えて次の入力を書ける。
+struct LiveRepl {
+    child: Guard,
+    stdin: Option<ChildStdin>,
+    stdout: Arc<Mutex<Vec<u8>>>,
+    stderr: Arc<Mutex<Vec<u8>>>,
+}
+
+impl LiveRepl {
+    fn start(tree: &Tree, dir: &str, args: &[&str]) -> LiveRepl {
+        let mut child = Guard::spawn(
+            Command::new(env!("CARGO_BIN_EXE_eml"))
+                .arg("repl")
+                .args(args)
+                .current_dir(tree.at(dir))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        );
+        let stdin = child.0.stdin.take();
+        let (stdout, _) = drain(child.0.stdout.take().unwrap());
+        let (stderr, _) = drain(child.0.stderr.take().unwrap());
+        LiveRepl {
+            child,
+            stdin,
+            stdout,
+            stderr,
+        }
+    }
+
+    fn send(&mut self, text: &str) {
+        self.stdin
+            .as_mut()
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    }
+
+    /// 標準出力が`expected`になるまで待つ。
+    fn wait_for(&self, expected: &str) {
+        let start = Instant::now();
+        while *self.stdout.lock().unwrap() != expected.as_bytes() {
+            assert!(
+                start.elapsed() < Duration::from_secs(30),
+                "stdout: {}\nstderr: {}",
+                String::from_utf8_lossy(&self.stdout.lock().unwrap()),
+                String::from_utf8_lossy(&self.stderr.lock().unwrap())
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// 標準入力を閉じ、EOFで0で終わったことを確かめて、標準出力と標準エラーを返す。
+    fn finish(mut self) -> (String, String) {
+        drop(self.stdin.take());
+        let status = self.child.wait_for(Duration::from_secs(30));
+        // 読み手が残りを読み終えるのを待つ
+        thread::sleep(Duration::from_millis(20));
+        let take = |bytes: &Arc<Mutex<Vec<u8>>>| {
+            String::from_utf8_lossy(&bytes.lock().unwrap()).into_owned()
+        };
+        let (stdout, stderr) = (take(&self.stdout), take(&self.stderr));
+        assert_eq!(status.and_then(|status| status.code()), Some(0), "{stderr}");
+        (stdout, stderr)
+    }
+}
+
+#[test]
+fn repl_load_with_a_manifest_error_keeps_the_session() {
+    const BROKEN: &str = "[package]\nname = 1\n";
+    let tree = with_dep(
+        "repl-broken",
+        &[("app/broken/eml.toml", BROKEN), ("app/broken/x.em", SINGLE)],
+    );
+    let mut live = LiveRepl::start(&tree, "app", &["main.em"]);
+    // パッケージの誤りの`:load`は`k`を残し、覚えたファイルも`main.em`のままにする
+    live.send("let k = 5\n:load broken/x.em\nk\n");
+    live.wait_for("5\n");
+    // `:reload`の間のパッケージの誤りも`k`を残す
+    let good = fs::read_to_string(tree.at("app/eml.toml")).unwrap();
+    fs::write(tree.at("app/eml.toml"), BROKEN).unwrap();
+    live.send(":reload\nk\n");
+    live.wait_for("5\n5\n");
+    // 直した後の`:reload`は`main.em`を読み直すので、`k`は消える
+    fs::write(tree.at("app/eml.toml"), good).unwrap();
+    live.send(":reload\nk\n");
+    let (stdout, stderr) = live.finish();
+    assert_eq!(stdout, "5\n5\n", "{stderr}");
+    let errors: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.starts_with("error: "))
+        .collect();
+    assert_eq!(
+        errors,
+        [
+            "error: `broken/eml.toml`: `package.name` must be a string",
+            "error: `eml.toml`: `package.name` must be a string",
+        ],
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("[E1001]").count(), 1, "{stderr}");
+}
+
+#[test]
+fn repl_bare_load_with_a_manifest_error_changes_nothing() {
+    let tree = with_dep("repl-bare", &[]);
+    let mut live = LiveRepl::start(&tree, "app", &["--manifest", "eml.toml"]);
+    live.send("import dep.Util\nlet k = Util.twice 3\nk\n");
+    live.wait_for("6\n");
+    let good = fs::read_to_string(tree.at("app/eml.toml")).unwrap();
+    fs::write(tree.at("app/eml.toml"), "[package]\n").unwrap();
+    live.send(":load\nk\n");
+    live.wait_for("6\n6\n");
+    // 直した後の引数のない`:load`は、空のセッションを作る
+    fs::write(tree.at("app/eml.toml"), good).unwrap();
+    live.send(":load\nk\n");
+    let (stdout, stderr) = live.finish();
+    assert_eq!(stdout, "6\n6\n", "{stderr}");
+    assert_eq!(
+        stderr.lines().next().unwrap_or_default(),
+        "error: `eml.toml`: missing field `package.name`",
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("[E1001]").count(), 1, "{stderr}");
+}
+
+#[test]
+fn repl_start_up_package_errors_are_usage_errors() {
+    let tree = with_dep(
+        "repl-start",
+        &[
+            ("app/broken/eml.toml", "[package]\nname = 1\n"),
+            ("app/broken/x.em", SINGLE),
+        ],
+    );
+    for (args, first) in [
+        (
+            &["broken/x.em"][..],
+            "error: `broken/eml.toml`: `package.name` must be a string",
+        ),
+        (
+            &["--manifest", "broken/eml.toml"],
+            "error: `broken/eml.toml`: `package.name` must be a string",
+        ),
+    ] {
+        let output = repl(&tree, "app", args, "1\n");
+        let stderr = ends(output.clone(), 2);
+        assert_eq!(stderr.lines().next().unwrap_or_default(), first, "{args:?}");
+        assert_eq!(stdout(&output), "", "{args:?}");
+    }
+}
+
+#[test]
+fn repl_load_outside_the_package_suggests_a_restart() {
+    let tree = with_dep("repl-outside", &[("other/o.em", SINGLE)]);
+    let output = repl(
+        &tree,
+        "app",
+        &["--manifest", "eml.toml"],
+        ":load ../other/o.em\n",
+    );
+    let stderr = ends(output, 0);
+    assert_eq!(
+        stderr.lines().next().unwrap_or_default(),
+        "error: `../other/o.em` is not an entry of the package `app` (`eml.toml`): it is not inside `./`; start `eml repl` with `--manifest none` to load it as a single file"
+    );
+}
+
+#[test]
+fn repl_test_file_sees_dev_dependencies() {
+    const TEST: &str =
+        "import testing.Gen\n\nmain : Unit -> <IO> Unit\nmain () = println (show Gen.seed)\n";
+    let tree = with_helper(
+        "repl-dev",
+        "",
+        GEN,
+        &[
+            ("testing/src/More.em", "pub more : Int\nmore = 8\n"),
+            ("tests/t.em", TEST),
+            ("main.em", SINGLE),
+        ],
+    );
+    // テストのエントリのセッションでは後の入力もテストだけの依存をimportでき、ほかのファイルのセッションではできない
+    let output = repl(
+        &tree,
+        ".",
+        &["tests/t.em"],
+        "Gen.seed\nimport testing.More\nMore.more\n:load main.em\nimport testing.Gen\n",
+    );
+    let stderr = ends(output.clone(), 0);
+    assert_eq!(stdout(&output), "7\n8\n", "{stderr}");
+    assert_eq!(stderr.matches("[E1064]").count(), 1, "{stderr}");
 }

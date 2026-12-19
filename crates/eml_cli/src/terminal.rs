@@ -8,9 +8,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use eml_cli::lines::{Command, Lines, Step};
+use eml_cli::package::{self, Entry, ManifestArg};
 use eml_cli::{
-    Control, Evaluated, FsProvider, HostRef, Linker, Outcome, Repl, RunConfig, repl_limits,
-    stdio_host,
+    Control, Evaluated, FsProvider, HostRef, Linker, Outcome, Packages, Repl, ReplFile, RunConfig,
+    repl_limits, stdio_host,
 };
 use eml_diagnostics::render;
 use eml_io::interrupt::Mode;
@@ -28,41 +29,55 @@ Commands:
   :{             start an input of several lines, blank lines included; a line `:}` ends it
 A command may be shortened to any prefix of its name (`:q`, `:l`, `:r`, `:t`).";
 
-pub fn run(debug_heap: bool, link: Vec<(String, String)>, file: Option<PathBuf>) -> ExitCode {
+pub fn run(
+    debug_heap: bool,
+    link: Vec<(String, String)>,
+    manifest: Option<ManifestArg>,
+    file: Option<PathBuf>,
+) -> ExitCode {
     let process = Process::install(repl_limits(), Mode::Repl);
     let control = Arc::clone(process.control());
     let config = process.config().with_debug_heap(debug_heap);
-    let file = match file {
-        None => None,
-        Some(path) => {
-            let shown = eml_cli::package::entry_name(&path);
-            match fs::read_to_string(&shown) {
-                Ok(text) => Some((shown, text)),
-                Err(error) => {
-                    // `eml run` のエントリと同じく、読めないファイルは使い方の誤りにする
-                    eprintln!("error: cannot read `{}`: {error}", path.display());
-                    return ExitCode::from(2);
-                }
-            }
-        }
-    };
-    // Host の相対パスは、`eml run` と同じくカレントディレクトリを基準にする
+    // Hostの相対パスは、`eml run`と同じくカレントディレクトリを基準にする
     let host = stdio_host(PathBuf::new());
-    // 端末の大きさの変更は追わない (docs/spec/repl.md の「結果の表示」)
-    let width = stdout_width();
-    let repl = empty_session(&config, &host, width, &link);
-    let mut terminal = Terminal {
+    let maker = Maker {
         config,
-        control,
         host,
-        width,
+        // 端末の大きさの変更は追わない (docs/spec/repl.mdの「結果の表示」)
+        width: stdout_width(),
         link,
+        manifest,
+    };
+    // 起動時のファイルが読めないことも、そのパッケージの誤りも、`eml run`と同じく使い方の誤りにする
+    // (docs/spec/repl.mdの「コマンドライン」)
+    let (repl, file, evaluated) = match file {
+        Some(path) => match maker.open(&path) {
+            Ok(opened) => {
+                let (repl, evaluated) = maker.file_session(&opened);
+                (repl, Some(opened.shown), Some(evaluated))
+            }
+            Err(message) => {
+                eprintln!("{message}");
+                return ExitCode::from(2);
+            }
+        },
+        None => match maker.empty_session() {
+            Ok(repl) => (repl, None, None),
+            Err(error) => {
+                eprintln!("error: {error}");
+                return ExitCode::from(2);
+            }
+        },
+    };
+    let mut terminal = Terminal {
+        maker,
+        control,
         repl,
-        file: None,
+        file,
         close_failed: false,
     };
-    if let Some((shown, text)) = file {
-        match terminal.load_text(&shown, &text) {
+    if let Some(evaluated) = evaluated {
+        match show(evaluated) {
             Flow::Broken => return ExitCode::from(1),
             Flow::Continue | Flow::Quit | Flow::Interrupted => {}
         }
@@ -102,23 +117,6 @@ pub fn run(debug_heap: bool, link: Vec<(String, String)>, file: Option<PathBuf>)
     }
 }
 
-/// import の根はカレントディレクトリである (docs/spec/repl.md の「コマンドライン」)。
-fn empty_session(
-    config: &RunConfig,
-    host: &HostRef,
-    width: usize,
-    link: &[(String, String)],
-) -> Repl {
-    let mut repl = Repl::new(
-        config,
-        Box::new(FsProvider::new(Path::new(""))),
-        host.clone(),
-    )
-    .with_linker(Linker::new(link.to_vec()));
-    repl.set_width(width);
-    repl
-}
-
 /// 標準出力の端末の列の数。端末でないか、読めないか、0 なら 80 である (docs/spec/repl.md の「結果の表示」)。
 #[cfg(unix)]
 fn stdout_width() -> usize {
@@ -145,16 +143,92 @@ fn stdout_width() -> usize {
     80
 }
 
-/// 端末のセッション。`:load` はセッションを作り直すので、作るのに要る `RunConfig` と `HostRef` を持つ
-/// (docs/spec/repl.md の「ファイルの読み込み」)。
-struct Terminal {
+/// セッションを作るのに要るもの。`:load`と`:reload`はセッションを作り直すので、端末が持ち続ける
+/// (docs/spec/repl.mdの「ファイルの読み込み」)。
+struct Maker {
     config: RunConfig,
-    control: Arc<Control>,
     host: HostRef,
-    /// 結果を整形する幅。`:load` で作り直すセッションにも渡す。
+    /// 結果を整形する幅。
     width: usize,
-    /// `--link` の上書き。`:load` と `:reload` で作り直すセッションにも渡す (docs/spec/repl.md の「C の関数」)。
+    /// `--link`の上書き。作り直すどのセッションにも渡す (docs/spec/repl.mdの「C の関数」)。
     link: Vec<(String, String)>,
+    /// 起動時の`--manifest`。ファイルのパッケージの探し方を上書きし、ファイルのない空のセッションの表も決める。
+    manifest: Option<ManifestArg>,
+}
+
+/// 読めたファイルと、そのパッケージ。
+struct Opened {
+    /// 表示のパス。
+    shown: String,
+    text: String,
+    entry: Entry,
+}
+
+impl Maker {
+    /// ファイルのない空のセッション。`--manifest PATH`ならそのパッケージを根にし、ほかは作業ディレクトリを名無しの根の
+    /// ライブラリにする。上へmanifestを探さない (docs/spec/repl.mdの「コマンドライン」)。manifestはこのたびに読み直す。
+    fn empty_session(&self) -> Result<Repl, package::Error> {
+        let (packages, source) = match &self.manifest {
+            Some(ManifestArg::Path(manifest)) => {
+                let project = package::for_manifest(manifest)?;
+                (project.packages().clone(), project.source())
+            }
+            Some(ManifestArg::None) | None => {
+                (Packages::single(""), FsProvider::new(Path::new("")))
+            }
+        };
+        let mut repl = Repl::new(&self.config, packages, Box::new(source), self.host.clone())
+            .with_linker(Linker::new(self.link.clone()));
+        repl.set_width(self.width);
+        Ok(repl)
+    }
+
+    /// 古いセッションを閉じる間だけ置く、使わないセッション。
+    fn placeholder(&self) -> Repl {
+        Repl::new(
+            &self.config,
+            Packages::single(""),
+            Box::new(FsProvider::new(Path::new(""))),
+            self.host.clone(),
+        )
+    }
+
+    /// ファイルを読み、`eml run`と同じくそのパッケージを決める。誤りは標準エラーに書く行で返す
+    /// (docs/spec/repl.mdの「ファイルの読み込み」の手順1から3)。
+    fn open(&self, path: &Path) -> Result<Opened, String> {
+        let shown = package::entry_name(path);
+        let text = fs::read_to_string(&shown)
+            .map_err(|error| format!("error: cannot read `{}`: {error}", path.display()))?;
+        let entry = package::for_entry(path, self.manifest.as_ref())
+            .map_err(|error| format!("error: {}", error.in_repl()))?;
+        Ok(Opened { shown, text, entry })
+    }
+
+    /// ファイルを最初の入力とする新しいセッション。表、置き場所、ソースは`eml run`がそのファイルを読むものと同じである。
+    fn file_session(&self, opened: &Opened) -> (Repl, Evaluated) {
+        let (packages, place) = opened.entry.place();
+        let file = ReplFile {
+            packages: packages.into_owned(),
+            path: opened.entry.shown(),
+            text: &opened.text,
+            place,
+        };
+        let (mut repl, evaluated) = Repl::with_file(
+            &self.config,
+            file,
+            Box::new(opened.entry.source()),
+            self.host.clone(),
+            Linker::new(self.link.clone()),
+        );
+        repl.set_width(self.width);
+        (repl, evaluated)
+    }
+}
+
+/// 端末のセッション (docs/spec/repl.mdの「ファイルの読み込み」)。
+struct Terminal {
+    maker: Maker,
+    control: Arc<Control>,
     repl: Repl,
     /// `:reload` で読み直すファイルの表示のパス。
     file: Option<String>,
@@ -167,46 +241,40 @@ impl Terminal {
         show(self.repl.eval(text))
     }
 
-    /// 読めなければ、セッションも覚えたファイルも変えない (docs/spec/repl.md の「ファイルの読み込み」)。
+    /// 読めないか、パッケージの誤りがあれば、セッションも覚えたファイルも変えない。読めれば、結果によらずファイルを
+    /// 覚えるので、誤りを直してから`:reload`で読める (docs/spec/repl.mdの「ファイルの読み込み」)。
     fn load(&mut self, path: &str) -> Flow {
-        let shown = eml_cli::package::entry_name(Path::new(path));
-        match fs::read_to_string(&shown) {
-            Ok(text) => self.load_text(&shown, &text),
-            Err(error) => {
-                eprintln!("error: cannot read `{path}`: {error}");
-                Flow::Continue
+        let opened = match self.maker.open(Path::new(path)) {
+            Ok(opened) => opened,
+            Err(message) => {
+                eprintln!("{message}");
+                return Flow::Continue;
             }
-        }
-    }
-
-    /// 結果によらずファイルを覚えるので、誤りを直してから `:reload` で読める。
-    fn load_text(&mut self, shown: &str, text: &str) -> Flow {
-        self.replace_with_empty();
-        // import の根は、`eml run` のエントリと同じくファイルのディレクトリである
-        let dir = Path::new(shown)
-            .parent()
-            .filter(|dir| !dir.as_os_str().is_empty())
-            .unwrap_or(Path::new(""));
-        let (mut repl, evaluated) = Repl::with_file(
-            &self.config,
-            shown,
-            text,
-            Box::new(FsProvider::new(dir)),
-            self.host.clone(),
-            Linker::new(self.link.clone()),
-        );
-        repl.set_width(self.width);
+        };
+        self.replace(self.maker.placeholder());
+        let (repl, evaluated) = self.maker.file_session(&opened);
         self.repl = repl;
-        self.file = Some(shown.to_string());
+        self.file = Some(opened.shown);
         show(evaluated)
     }
 
-    /// 古いセッションを先に閉じるのは、閉じる誤りがファイルの診断より前に出るようにするためである。
-    fn replace_with_empty(&mut self) {
-        let old = std::mem::replace(
-            &mut self.repl,
-            empty_session(&self.config, &self.host, self.width, &self.link),
-        );
+    /// 引数のない`:load`。起動時と同じ空のセッションにし、覚えたファイルを忘れる。`--manifest`のmanifestを読めなければ、
+    /// `:load`のパッケージの誤りと同じく何も変えない。
+    fn load_empty(&mut self) -> Flow {
+        match self.maker.empty_session() {
+            Ok(repl) => {
+                self.replace(repl);
+                self.file = None;
+            }
+            Err(error) => eprintln!("error: {error}"),
+        }
+        Flow::Continue
+    }
+
+    /// 古いセッションを閉じて`repl`に替える。新しいセッションの入力より前に閉じるのは、閉じる誤りがファイルの診断より
+    /// 前に出るようにするためである。
+    fn replace(&mut self, repl: Repl) {
+        let old = std::mem::replace(&mut self.repl, repl);
         if let Some(error) = old.close().leaks {
             eprintln!("runtime error: {error}");
             self.close_failed = true;
@@ -263,11 +331,7 @@ fn steps(terminal: &mut Terminal, steps: impl IntoIterator<Item = Step>) -> Flow
                 Flow::Continue
             }
             Step::Command(Command::Load(Some(path))) => terminal.load(&path),
-            Step::Command(Command::Load(None)) => {
-                terminal.replace_with_empty();
-                terminal.file = None;
-                Flow::Continue
-            }
+            Step::Command(Command::Load(None)) => terminal.load_empty(),
             Step::Command(Command::Reload) => match terminal.file.clone() {
                 Some(path) => terminal.load(&path),
                 None => {

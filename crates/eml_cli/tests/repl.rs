@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use eml_cli::lines::{Command, Lines, Step};
 use eml_cli::{
-    Clock, Control, Evaluated, FsProvider, HostRef, InputStatus, Limits, Linker, Outcome, Repl,
-    RunConfig, RuntimeError, default_limits, input_status,
+    Clock, Control, Evaluated, FsProvider, HostRef, InputStatus, Limits, Linker, Outcome, Packages,
+    Repl, ReplFile, RunConfig, RuntimeError, default_limits, input_status,
 };
 use eml_test_support::CaptureHost;
 
@@ -205,6 +205,7 @@ impl Runner<'_> {
     fn empty_session(&self) -> Repl {
         Repl::new(
             &self.config,
+            Packages::single(""),
             Box::new(FsProvider::new(self.root)),
             self.host.clone(),
         )
@@ -235,8 +236,7 @@ impl Runner<'_> {
         let dir = Path::new(path).parent().unwrap_or(Path::new(""));
         let (repl, evaluated) = Repl::with_file(
             &self.config,
-            path,
-            &text,
+            ReplFile::single(path, &text),
             Box::new(FsProvider::new(self.root.join(dir))),
             self.host.clone(),
             linker(),
@@ -317,8 +317,13 @@ fn run(inputs: &[Input], root: &Path, directory: bool, debug_heap: bool) -> Tran
                 max_bytes: crate::ui::HARNESS_MAX_BYTES,
                 ..default_limits()
             })));
-        let repl =
-            Repl::new(&config, Box::new(FsProvider::new(root)), host.clone()).with_linker(linker());
+        let repl = Repl::new(
+            &config,
+            Packages::single(""),
+            Box::new(FsProvider::new(root)),
+            host.clone(),
+        )
+        .with_linker(linker());
         let mut runner = Runner {
             config,
             host,
@@ -453,8 +458,13 @@ fn the_session_continues_after_an_input_that_abandoned_a_job() {
         let root = repl_root();
         let host = CaptureHost::new(root.clone()).without_stdin().into_ref();
         let config = RunConfig::new(Clock::real()).with_job_budget(Duration::from_millis(20));
-        let mut repl =
-            Repl::new(&config, Box::new(FsProvider::new(&root)), host).with_linker(linker());
+        let mut repl = Repl::new(
+            &config,
+            Packages::single(""),
+            Box::new(FsProvider::new(&root)),
+            host,
+        )
+        .with_linker(linker());
         let declared = repl.eval(
             "\
 import std.Async (Async)

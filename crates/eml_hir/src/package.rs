@@ -489,25 +489,25 @@ impl<'a> Request<'a> {
     /// 1つのファイルの形。根は名無しで、ライブラリはエントリのファイルのディレクトリである
     /// (docs/spec/modules.mdの「モジュール」)。
     pub fn file(path: &'a str, text: &'a str) -> Request<'a> {
-        let (dir, file) = split_path(path);
+        let (packages, place) = single_file(path);
         Request {
-            packages: Cow::Owned(Packages::single(dir)),
-            target: Target::Entry {
-                path,
-                text,
-                place: EntryPlace {
-                    library_file: Some(file),
-                    test: false,
-                },
-            },
+            packages: Cow::Owned(packages),
+            target: Target::Entry { path, text, place },
         }
     }
 }
 
-/// 表示のパスを、ディレクトリ (最後の`/`まで。なければ空) とファイル名に分ける。1つのファイルの形で、根のライブラリの
-/// ディレクトリとエントリの置き場所を決める。
-pub fn split_path(path: &str) -> (&str, &str) {
-    path.split_at(path.rfind('/').map_or(0, |slash| slash + 1))
+/// 表示のパスが`path`のエントリの、1つのファイルの形の表と置き場所。根は名無しで、ライブラリはパスの最後の`/`までの
+/// ディレクトリ (なければ空) で、エントリはそのライブラリの中のファイルである (docs/spec/modules.mdの「モジュール」)。
+pub fn single_file(path: &str) -> (Packages, EntryPlace<'_>) {
+    let (dir, file) = path.split_at(path.rfind('/').map_or(0, |slash| slash + 1));
+    (
+        Packages::single(dir),
+        EntryPlace {
+            library_file: Some(file),
+            test: false,
+        },
+    )
 }
 
 /// (パッケージ、パス) の鍵でモジュールの本文を読む。IOは実装だけが持つ。

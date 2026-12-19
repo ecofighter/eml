@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use eml_cli::{
     Control, FsProvider, HostRef, Limits, Linker, MemorySource, ModulePath, ModuleSource, Options,
-    Outcome, PackageId, ReadError, Repl, Request, RunConfig, RunFault, RuntimeError, Session,
-    SourceLocation, Stop, execute,
+    Outcome, PackageId, Packages, ReadError, Repl, ReplFile, Request, RunConfig, RunFault,
+    RuntimeError, Session, SourceLocation, Stop, execute,
 };
 use eml_diagnostics::{Diagnostic, has_errors};
 use eml_heap::{Fault, Host, Opened, Stream};
@@ -459,7 +459,7 @@ impl Console {
     fn with_source(config: &RunConfig, source: Box<dyn ModuleSource + Send>) -> Console {
         let (host, out) = capture_host(Default::default());
         Console {
-            repl: Repl::new(config, source, host),
+            repl: Repl::new(config, Packages::single(""), source, host),
             out,
             read: 0,
         }
@@ -494,6 +494,7 @@ fn diagnostics_point_into_the_files_of_their_evaluation() {
         let (host, _) = capture_host(Default::default());
         let mut repl = Repl::new(
             &RunConfig::new(Clock::virtual_time()),
+            Packages::single(""),
             Box::new(MemorySource(&[])),
             host,
         );
@@ -511,6 +512,7 @@ fn an_input_of_only_comments_does_nothing() {
         let (host, _) = capture_host(Default::default());
         let mut repl = Repl::new(
             &RunConfig::new(Clock::virtual_time()),
+            Packages::single(""),
             Box::new(MemorySource(&[])),
             host,
         );
@@ -801,6 +803,7 @@ fn an_interrupted_input_fails_and_the_session_continues() {
             });
             let mut repl = Repl::new(
                 &config,
+                Packages::single(""),
                 Box::new(MemorySource(&[])),
                 HostRef::new(host.clone()),
             );
@@ -893,6 +896,7 @@ fn a_file_left_open_by_an_interrupt_is_closed_by_recovery() {
             };
             let mut repl = Repl::new(
                 &config,
+                Packages::single(""),
                 Box::new(MemorySource(&[])),
                 HostRef::new(Arc::new(host)),
             );
@@ -1146,8 +1150,7 @@ fn a_file_reports_its_errors_under_its_path() {
         let (host, _) = capture_host(Default::default());
         let (_, evaluated) = Repl::with_file(
             &RunConfig::new(Clock::virtual_time()),
-            "app/main.em",
-            "f : Int\nf = nope\n",
+            ReplFile::single("app/main.em", "f : Int\nf = nope\n"),
             Box::new(MemorySource(&[])),
             host,
             Linker::new(Vec::new()),
@@ -1169,8 +1172,7 @@ fn an_empty_file_leaves_an_empty_session() {
         let (host, _) = capture_host(Default::default());
         let (_, evaluated) = Repl::with_file(
             &RunConfig::new(Clock::virtual_time()),
-            "empty.em",
-            "-- nothing\n",
+            ReplFile::single("empty.em", "-- nothing\n"),
             Box::new(MemorySource(&[])),
             host,
             Linker::new(Vec::new()),
@@ -1191,8 +1193,7 @@ fn later_inputs_keep_the_file_path_and_its_warnings_once() {
         let (host, _) = capture_host(Default::default());
         let (mut repl, evaluated) = Repl::with_file(
             &RunConfig::new(Clock::virtual_time()),
-            "lib/half.em",
-            file,
+            ReplFile::single("lib/half.em", file),
             Box::new(MemorySource(&[])),
             host,
             Linker::new(Vec::new()),
@@ -1216,8 +1217,7 @@ fn a_rejected_file_still_cannot_be_imported() {
         let (host, _) = capture_host(Default::default());
         let (mut repl, evaluated) = Repl::with_file(
             &RunConfig::new(Clock::virtual_time()),
-            "Tool.em",
-            "f : Int\nf = nope\n",
+            ReplFile::single("Tool.em", "f : Int\nf = nope\n"),
             Box::new(MemorySource(&[("Tool.em", "pub g : Int\ng = 1\n")])),
             host,
             Linker::new(Vec::new()),
@@ -1237,8 +1237,10 @@ fn an_interrupted_file_is_not_accepted() {
         let (host, _) = capture_host(Default::default());
         let (mut repl, evaluated) = Repl::with_file(
             &config,
-            "main.em",
-            "import Util\none : Int -> <Panic> Int\none x = Util.two x - 1\n",
+            ReplFile::single(
+                "main.em",
+                "import Util\none : Int -> <Panic> Int\none x = Util.two x - 1\n",
+            ),
             Box::new(InterruptingSource { control }),
             host,
             Linker::new(Vec::new()),
@@ -1443,6 +1445,7 @@ fn a_result_that_cannot_be_written_fails_at_the_input() {
     eml_cli::on_the_run_thread(|| {
         let mut repl = Repl::new(
             &RunConfig::new(Clock::virtual_time()),
+            Packages::single(""),
             Box::new(MemorySource(&[])),
             HostRef::new(Arc::new(Unwritable)),
         );

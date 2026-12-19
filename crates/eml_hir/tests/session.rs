@@ -638,21 +638,15 @@ fn lower_forms(
     file: Option<&str>,
     modules: &[(&str, &str)],
 ) -> (Loaded, Program, Vec<String>) {
-    let (dir, library_file) = match file {
-        Some(path) => {
-            let (dir, file) = eml_hir::split_path(path);
-            (dir, Some(file))
-        }
-        None => ("", None),
-    };
-    let place = EntryPlace {
-        library_file,
-        test: false,
+    // `:load`のファイルは、1つのファイルの形のエントリと同じ表と置き場所で読む
+    let (packages, place) = match file {
+        Some(path) => eml_hir::single_file(path),
+        None => (Packages::single(""), EntryPlace::default()),
     };
     let (loaded, mut diagnostics) = eml_hir::load_session(
         eml_hir::CORE,
         eml_hir::STD,
-        &Packages::single(dir),
+        &packages,
         inputs,
         place,
         &MemorySource(modules),

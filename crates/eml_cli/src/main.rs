@@ -103,6 +103,9 @@ enum Command {
         /// Open VALUE in place of the library written as KEY in a `link` item (repeatable)
         #[arg(long = "link", value_name = "KEY=VALUE", value_parser = parse_link)]
         link: Vec<(String, String)>,
+        /// The package's `eml.toml`, or `none` to load files as single files (default: the nearest `eml.toml` above each loaded file; without FILE, the working directory as a single file)
+        #[arg(long, value_name = "PATH|none", value_parser = parse_manifest)]
+        manifest: Option<ManifestArg>,
         /// A file to load first, as with `:load`
         file: Option<PathBuf>,
     },
@@ -248,8 +251,9 @@ fn main() -> ExitCode {
         Command::Repl {
             debug_heap,
             link,
+            manifest,
             file,
-        } => match on_the_run_thread(|| terminal::run(debug_heap, link, file)) {
+        } => match on_the_run_thread(|| terminal::run(debug_heap, link, manifest, file)) {
             Ok(code) => code,
             Err(error) => {
                 eprintln!("error: cannot start the run's thread: {error}");
