@@ -262,7 +262,7 @@ Fableの見直しで利用者が承認したこと (上の表に入れた分を�
 |---|---|---|---|
 | G-N1 | importの文法はちょうど`'import' (LIDENT '.')? UIDENT ('.' UIDENT)* ('as' UIDENT)? list?`である。小文字のセグメントを持てるのは`import_item`だけである | SP-3 | パーサのテスト。`path()`を変えていない |
 | G-N2 | importは、importするモジュールに見えるキーに対して最初のセグメントだけで解決し、代替しない | SP-3、SP-5、MR-N1 | SP-5の試しのプログラム。SP-5の完了の条件1 |
-| G-N3 | モジュールの正式な名前は鍵だけの関数である | SP-1、SP-2、MR-N1 | SC-7のテスト。モジュールの名前の並びのテスト。`a_malformed_package_table_is_refused`、`library_paths_with_one_name_panic`、`session_inputs_with_one_number_panic` |
+| G-N3 | モジュールの正式な名前は鍵だけの関数である | SP-1、SP-2、MR-N1 | SC-7のテスト。モジュールの名前の並びのテスト。`a_malformed_package_table_is_refused`、`malformed_library_paths_panic` (形の正しいライブラリのパスどうしは名前が重ならない)、`session_inputs_with_one_number_panic` |
 | G-N4 | 内部の名前は`PackageId`の値、キー、パス、どれが根かに依らない | MR-N1 | SC-7のテスト |
 | G-N5 | どの層も組み込みのモジュールを正式な名前 (`core.Prelude`、`std.Prelude`、`std.X`) で綴る。表示は`spell`を使い、Preludeの例外を持たない | SP-1、SP-2、SP-5 | SP-5の完了の条件1、2、4。スナップショットのレビュー |
 | G-N6 | `NameTable`は`core.Prelude`と`std.Prelude`の型、エフェクト、クラスを素のままにし、ほかのエントリでないitemを正式な名前で修飾する。素のPreludeの名前と同じエントリかセッションのitemは`Main.T`である | SP-1 | debugの一意さの検査 |
@@ -306,10 +306,10 @@ Fableの見直しで利用者が承認したこと (上の表に入れた分を�
 
 | ID | 規則 | 単位 | 確かめ方 |
 |---|---|---|---|
-| G-U1 | 許しを持つパッケージの集合は、コマンドの引数、根のパッケージのmanifest、コンパイラの組み込みだけから計算する。パッケージの名前、ディレクトリの名前、自分のmanifestは許しを足さず、許しは与えたパッケージの依存に及ばない | MR-N1、M-5 | UP-1、UP-3、`graph_grants_only_the_root_entries`、`a_helper_does_not_hold_the_permission_of_the_package_under_test`、`a_dependency_without_the_grant_cannot_declare_c_functions`、`a_grant_in_a_dependency_manifest_does_not_reach_further`。`git grep -n "unsafe_ok: true\|unsafe_ok = true" crates/eml_cli/src`が`package/graph.rs`の行だけを出す |
+| G-U1 | 許しを持つパッケージの集合は、コマンドの引数、根のパッケージのmanifest、コンパイラの組み込みだけから計算する。パッケージの名前、ディレクトリの名前、自分のmanifestは許しを足さず、許しは与えたパッケージの依存に及ばない | MR-N1、M-5 | UP-1、UP-3、`a_helper_does_not_hold_the_permission_of_the_package_under_test`、`a_dependency_without_the_grant_cannot_declare_c_functions`、`a_grant_in_a_dependency_manifest_does_not_reach_further`、`a_grant_on_a_dev_dependency_holds`。`eml_cli`の中で`Package`を作るのは`package/graph.rs`だけで、その`unsafe_ok`は根のmanifestの項目だけから決まる |
 | G-U2 | 持つのはちょうど、組み込みの`std`、ROOT (テストのエントリ、名無しの根、セッションを含む)、`unsafe = true`の根の項目が届くパッケージである。`core`は持たない。`holds`は`Builtin(Std)`、`Session(_)`、`Package(ROOT)`、`unsafe_ok`の`Package(p)`でちょうど真で、`Builtin(Core)`で偽である | MR-N1 | UP-2、UP-4、UP-5、UP-7 |
 | G-U3 | `extern "C"`の関数と`data`の宣言、`link`のitemをどれも制限する。後の層1の構文も同じ検査とコードに入れる | MR-N1 | UP-1。`ffi-core`のレビュー |
-| G-U4 | 要求は許しをパッケージごとに1つの真偽値`Package.unsafe_ok`で運び、ROOTではどの形 (manifest、1つのファイル、REPL、ライブラリの検査) でもfalseである。Sは組み込みと根の許しを書かず、Fが自分で決める | MR-N1、M-5 | `graph_grants_only_the_root_entries` (ROOTがfalse、`Packages::single`がfalse)。`Packages::new`がROOTの真のビットを断る。`ui::`のffiのテストと`repl::transcripts`が変わらずに通る |
+| G-U4 | 要求は許しをパッケージごとに1つの真偽値`Package.unsafe_ok`で運び、ROOTではどの形 (manifest、1つのファイル、REPL、ライブラリの検査) でもfalseである。Sは組み込みと根の許しを書かず、Fが自分で決める | MR-N1、M-5 | `Packages::new`がROOTの真のビットを断り、`Packages::single`はfalseを書く。`ui::`のffiのテストと`repl::transcripts`が変わらずに通る |
 | G-U5 | E1065があるかないかのほかに、どの出力もビットと`holds`に依らない | MR-N1 | UP-8。MR-N1の`unsafe_ok`のgrepと`holds(`のgrep |
 | G-U6 | E1065はモジュールごとに高々1つで、層1のitemのうちソースの順で最初のものに出す。Fは要求だけから文を組み立てる | MR-N1 | UP-1、UP-3 |
 | G-U7 | `module-root`のどのコミットも、ROOTでも`std`でもないパッケージの、ビットが偽のモジュールの層1のitemを受け入れない | MR-N1〜 | UP-1がMR-N1からある。M-5より前のどの本番のコードもビットをtrueにしない |

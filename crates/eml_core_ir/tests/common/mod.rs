@@ -7,7 +7,7 @@ pub fn core_text(text: &str, last: Pass) -> String {
     core_text_files(text, &[], last)
 }
 
-/// `modules` は根からの相対パスと本文の組である (`eml_test_support::with_modules`)。
+/// `modules`はライブラリのディレクトリからの相対パスと本文の組である (`eml_test_support::with_modules`)。
 pub fn core_text_files(entry: &str, modules: &[(&str, &str)], last: Pass) -> String {
     let shown = pretty(&eml_test_support::core_until(
         eml_test_support::with_modules(entry, modules),
@@ -51,7 +51,7 @@ pub fn lir_text(text: &str, last: eml_lir::Pass) -> String {
     lir_text_files(text, &[], last)
 }
 
-/// `modules` は根からの相対パスと本文の組である (`eml_test_support::with_modules`)。
+/// `modules`はライブラリのディレクトリからの相対パスと本文の組である (`eml_test_support::with_modules`)。
 pub fn lir_text_files(entry: &str, modules: &[(&str, &str)], last: eml_lir::Pass) -> String {
     let shown = eml_lir::pretty(&eml_test_support::lir_until(
         eml_test_support::with_modules(entry, modules),

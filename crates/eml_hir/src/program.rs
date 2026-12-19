@@ -19,7 +19,7 @@ use crate::hir::{
     InstanceDef, LangItems, Method, Operation, Signature, TypeDef,
 };
 use crate::item_tree::ModulePath;
-use crate::names::{DisplayNames, NamesView};
+use crate::names::{DisplayNames, NamesView, instance_method_name};
 use crate::package::PackageId;
 
 pub type ModuleId = Idx<Module>;
@@ -448,11 +448,11 @@ impl Program {
     /// `names`の場所から綴る (docs/spec/modules.mdの「標準ライブラリ」)。
     pub fn shown_function_name<'a>(&'a self, id: FunctionId, names: NamesView<'a>) -> Cow<'a, str> {
         match self[id].kind {
-            FunctionKind::InstanceMethod(instance, method) => Cow::Owned(format!(
-                "{} {}.{}",
-                names.class(self[instance].class),
-                names.ty(self[instance].head),
-                self[method].name
+            FunctionKind::InstanceMethod(instance, method) => Cow::Owned(instance_method_name(
+                names,
+                self[instance].class,
+                self[instance].head,
+                &self[method].name,
             )),
             _ => Cow::Borrowed(&self[id].name),
         }

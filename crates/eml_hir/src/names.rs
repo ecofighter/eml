@@ -146,6 +146,16 @@ impl DisplayNames {
     }
 }
 
+/// instanceのメソッドの名前 (`Show Int.show`)。HIRの名前と診断の表示が同じ形を使う (docs/spec/core-ir.mdの「メソッドの解決」)。
+pub(crate) fn instance_method_name(
+    names: NamesView<'_>,
+    class: ClassId,
+    ty: TypeDefId,
+    method: &str,
+) -> String {
+    format!("{} {}.{method}", names.class(class), names.ty(ty))
+}
+
 fn module_index(module: ModuleId) -> usize {
     u32::from(module.into_raw()) as usize
 }
@@ -185,16 +195,20 @@ impl<'a> NamesView<'a> {
         self.ty(self.names.unit)
     }
 
+    /// モジュール`module`の名前。場所から見た綴りで、ダンプでは正式な名前である (docs/spec/modules.mdの「名前の解決」)。
+    pub fn module(&self, module: ModuleId) -> Cow<'a, str> {
+        let own = &self.names.modules[module_index(module)];
+        match self.place {
+            Some(place) => place.spell(&own.name, own.path.as_deref(), own.origin),
+            None => Cow::Borrowed(own.name.as_str()),
+        }
+    }
+
     fn show(&self, shown: &'a Shown) -> Cow<'a, str> {
         match shown {
             Shown::Plain(text) => Cow::Borrowed(text),
             Shown::Qualified { module, name } => {
-                let own = &self.names.modules[module_index(*module)];
-                let qualifier = match self.place {
-                    Some(place) => place.spell(&own.name, own.path.as_deref(), own.origin),
-                    None => Cow::Borrowed(own.name.as_str()),
-                };
-                Cow::Owned(format!("{qualifier}.{name}"))
+                Cow::Owned(format!("{}.{name}", self.module(*module)))
             }
         }
     }

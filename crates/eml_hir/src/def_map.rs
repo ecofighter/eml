@@ -190,6 +190,7 @@ impl Namespace for TypeItem {
 
 #[derive(Debug)]
 struct ModuleScope {
+    id: ModuleId,
     name: String,
     origin: ModuleOrigin,
     /// パッケージの中のパス (`Fs`、`Report.Csv`)。エントリとセッションの入力では`None`。E1031の助けが修飾子と比べる。
@@ -258,29 +259,30 @@ pub fn def_map(loaded: &Loaded) -> (DefMap, Vec<Diagnostic>) {
             scope
         })
         .collect();
+    let lang = lang_items(&scopes);
+    let externs = extern_index(&scopes);
+    let unit = externs
+        .ty(ExternType::Unit)
+        .expect("the Prelude declares `Unit`");
+    // 表示名は定義だけから決まる。並びの診断がモジュールを場所から綴れるように、importより先に作る
+    let names = display_names(&scopes, unit, loaded);
     // 並びの名前は取り込む先のモジュールの表から引くので、すべてのモジュールの表を作ってから組む
     let imports: Vec<Imports> = modules
         .iter()
-        .map(|module| {
-            let place = Place::new(
-                &loaded.packages,
-                module.origin,
-                module.path.is_none(),
-                loaded.test,
-            );
-            Imports::new(module, place, &scopes, &mut diagnostics)
+        .enumerate()
+        .map(|(index, module)| {
+            Imports::new(
+                module,
+                names.view(Some(module_id(index))),
+                &scopes,
+                &mut diagnostics,
+            )
         })
         .collect();
     for (scope, imports) in scopes.iter_mut().zip(imports) {
         scope.imports = imports;
     }
     crate::cycles::check_cycles(loaded, &mut diagnostics);
-    let lang = lang_items(&scopes);
-    let externs = extern_index(&scopes);
-    let unit = externs
-        .ty(ExternType::Unit)
-        .expect("the Prelude declares `Unit`");
-    let names = display_names(&scopes, unit, loaded);
     (
         DefMap {
             modules: scopes,
@@ -322,6 +324,7 @@ impl ModuleScope {
             | InputItemKind::Query(_) => None,
         });
         let mut scope = ModuleScope {
+            id: module,
             name: loaded.name.clone(),
             origin: loaded.origin,
             path: loaded.path.as_ref().map(|path| path.dotted()),
@@ -601,7 +604,7 @@ impl ModuleScope {
         &self,
         name: &str,
         (file, range): (FileId, TextRange),
-        place: Place<'_>,
+        names: NamesView<'_>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<ValueItem> {
         let mut unusable = false;
@@ -615,7 +618,7 @@ impl ModuleScope {
                 // 抽象エフェクトの操作は、標準ライブラリのものも「定義がない」とせず E1058 にする
                 // (docs/spec/modules.md の「公開の範囲」)
                 Visibility::Abstract => {
-                    let hidden = self.hidden(definition, place);
+                    let hidden = self.hidden(definition, names);
                     diagnostics.push(abstract_member(file, range, name, &hidden));
                     return None;
                 }
@@ -645,7 +648,7 @@ impl ModuleScope {
                 range,
                 what,
                 name,
-                &[place.spell(&self.name, self.path.as_deref(), self.origin)],
+                &[names.module(self.id)],
             ));
         }
         None
@@ -658,7 +661,7 @@ impl ModuleScope {
         &self,
         name: &str,
         (file, range): (FileId, TextRange),
-        place: Place<'_>,
+        names: NamesView<'_>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<(TypeItem, bool)> {
         let Some(definition) =
@@ -675,7 +678,7 @@ impl ModuleScope {
                 range,
                 "type or effect",
                 name,
-                &[place.spell(&self.name, self.path.as_deref(), self.origin)],
+                &[names.module(self.id)],
             );
             // コンストラクタは型と一緒に `T(..)` で取り込む (docs/spec/modules.md の「import」)
             diagnostics.push(match self.constructor_owner(name) {
@@ -698,8 +701,8 @@ impl ModuleScope {
         Some((definition.item, public))
     }
 
-    /// 抽象型か抽象エフェクトの部品の定義から、E1058 に書く情報を作る。`place`は診断の場所のモジュールの出どころである。
-    fn hidden<V: Namespace>(&self, definition: &Definition<V>, place: Place<'_>) -> Hidden {
+    /// 抽象型か抽象エフェクトの部品の定義から、E1058に書く情報を作る。`names`は診断の場所から見た表示名である。
+    fn hidden<V: Namespace>(&self, definition: &Definition<V>, names: NamesView<'_>) -> Hidden {
         let owner = definition.item.owner(self);
         let name = owner.and_then(|owner| {
             self.types.iter().find_map(|(name, definitions)| {
@@ -714,9 +717,7 @@ impl ModuleScope {
             range: definition.range,
             owner: name.unwrap_or_default(),
             effect: matches!(owner, Some(TypeItem::Effect(_))),
-            module: place
-                .spell(&self.name, self.path.as_deref(), self.origin)
-                .into_owned(),
+            module: names.module(self.id).into_owned(),
         }
     }
 
@@ -748,7 +749,7 @@ impl Imports {
     /// 診断を出さずに誤りになる (docs/implementation/architecture.md の「名前解決の回復」)。
     fn new(
         module: &LoadedModule,
-        place: Place<'_>,
+        names: NamesView<'_>,
         scopes: &[ModuleScope],
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Imports {
@@ -772,14 +773,14 @@ impl Imports {
                 match listed {
                     ImportName::Value { name, range } => {
                         let item = target_scope.and_then(|scope| {
-                            scope.export_value(name, (file, *range), place, diagnostics)
+                            scope.export_value(name, (file, *range), names, diagnostics)
                         });
                         push_source(&mut imports.values, name, item, import.range);
                     }
                     ImportName::Type { name, range, all } => {
                         let Some((scope, (item, public))) = target_scope.and_then(|scope| {
                             let item =
-                                scope.export_type(name, (file, *range), place, diagnostics)?;
+                                scope.export_type(name, (file, *range), names, diagnostics)?;
                             Some((scope, item))
                         }) else {
                             push_source(&mut imports.types, name, None, import.range);
@@ -1400,13 +1401,10 @@ impl<'a> Resolver<'a> {
     /// E1002の「in module」に使う。
     pub fn qualifier_modules(&self, qualifier: &str) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
-        let place = self.place();
+        let view = self.names();
         for (target, _) in self.targets(qualifier) {
             if let ImportTarget::Module(module) = target {
-                let scope = self.def_map.scope(module);
-                let name = place
-                    .spell(&scope.name, scope.path.as_deref(), scope.origin)
-                    .into_owned();
+                let name = view.module(module).into_owned();
                 if !names.contains(&name) {
                     names.push(name);
                 }
@@ -1419,22 +1417,15 @@ impl<'a> Resolver<'a> {
     /// そのモジュールのこのモジュールでの綴りと、importが与えた修飾子。importの順で最初のもの。E1031のhelpが、使える
     /// 修飾子を示すのに使う (docs/spec/modules.mdの「名前の解決」)。
     pub fn alias_of(&self, qualifier: &str) -> Option<(String, &'a str)> {
-        let place = self.place();
+        let names = self.names();
         self.import_scopes()
             .flat_map(|scope| &scope.imports.qualifiers)
             .find_map(|bound| {
                 let ImportTarget::Module(target) = bound.target else {
                     return None;
                 };
-                let target = self.def_map.scope(target);
-                (target.path.as_deref() == Some(qualifier)).then(|| {
-                    (
-                        place
-                            .spell(&target.name, target.path.as_deref(), target.origin)
-                            .into_owned(),
-                        bound.name.as_str(),
-                    )
-                })
+                (self.def_map.scope(target).path.as_deref() == Some(qualifier))
+                    .then(|| (names.module(target).into_owned(), bound.name.as_str()))
             })
     }
 
@@ -1611,7 +1602,7 @@ impl<'a> Resolver<'a> {
                     // (docs/spec/modules.md の「公開の範囲」)
                     Visibility::Abstract => {
                         if hidden.is_none() {
-                            hidden = Some(scope.hidden(definition, self.place()));
+                            hidden = Some(scope.hidden(definition, self.names()));
                         }
                     }
                     // 標準ライブラリの `pub` でない item は、定義がないものとして扱う (docs/spec/modules.md の「標準ライブラリ」)

@@ -204,7 +204,7 @@ impl ModulePath {
         self.0.join(".")
     }
 
-    /// 根からの相対パス。モジュール名とパスは大文字小文字まで一致させる (docs/spec/modules.md の「モジュール」)。
+    /// ライブラリのディレクトリからの相対パス。モジュール名とパスは大文字小文字まで一致させる (docs/spec/modules.mdの「モジュール」)。
     pub fn file_path(&self) -> String {
         format!("{}.em", self.0.join("/"))
     }

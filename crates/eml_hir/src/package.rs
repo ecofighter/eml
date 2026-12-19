@@ -225,6 +225,14 @@ pub fn package_name(text: &str) -> Result<(), NameError> {
     Ok(())
 }
 
+/// `text`がモジュールのパスのセグメント、つまり1つの`UIDENT` (`[A-Z][A-Za-z0-9_']*`) か。ライブラリのファイルの
+/// 一覧と`Target::Library`のパスの検査が、同じ規則を使う (docs/spec/lexical.mdの「識別子」)。
+pub fn module_segment(text: &str) -> bool {
+    let mut bytes = text.bytes();
+    bytes.next().is_some_and(|first| first.is_ascii_uppercase())
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'\'')
+}
+
 /// パッケージの名前とキーに使えない名前。
 const RESERVED: [&str; 3] = ["core", "std", "alloc"];
 
@@ -473,8 +481,8 @@ pub enum Target<'a> {
     ///
     /// # Panics
     ///
-    /// 2つのパスが同じ正式な名前になるとき (`A.B`の1つのセグメントと、`A`と`B`の2つのセグメント)、読み込みの段は
-    /// panicする。1回の読み込みで名前は重ならない (docs/spec/modules.mdの「モジュール」)。
+    /// パスが空のとき、パスのセグメントがモジュールの名前 (1つの`UIDENT`) でないとき、同じパスが2回あるとき、読み込みの
+    /// 段はpanicする。形の正しいパスどうしは同じ正式な名前にならない (docs/spec/modules.mdの「モジュール」)。
     Library(&'a [(ModulePath, &'a str)]),
 }
 

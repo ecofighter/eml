@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use eml_cli::package::{self, DepEntry, Manifest};
+use eml_cli::package::{DepEntry, Manifest};
 
 use crate::common::{Guard, collect_within, drain, temp_project};
 
@@ -1181,56 +1181,6 @@ fn a_non_boolean_unsafe_in_a_dependency_manifest_is_refused() {
         refused(&tree.at("app"), &["check", "main.em"]),
         "error: `../b/eml.toml`: `dependencies.c.unsafe` must be a boolean"
     );
-}
-
-#[test]
-fn graph_grants_only_the_root_entries() {
-    let app = manifest(
-        "app",
-        "[dependencies]\nb = { path = \"b\", unsafe = true }\nx = { path = \"x\" }\n[dev-dependencies]\nd = { path = \"d\", unsafe = true }\n",
-    );
-    let b = manifest(
-        "b",
-        "[dependencies]\nc = { path = \"../c\", unsafe = true }\n",
-    );
-    let (c, d, x) = (manifest("c", ""), manifest("d", ""), manifest("x", ""));
-    let tree = Tree::new(
-        "grants",
-        &[
-            ("eml.toml", &app),
-            ("b/eml.toml", &b),
-            ("b/src/B.em", ""),
-            ("c/eml.toml", &c),
-            ("c/src/C.em", ""),
-            ("d/eml.toml", &d),
-            ("d/src/D.em", ""),
-            ("x/eml.toml", &x),
-            ("x/src/X.em", ""),
-        ],
-    );
-    let project = package::for_manifest(&tree.at("eml.toml")).unwrap();
-    let grants: BTreeMap<&str, bool> = project
-        .list()
-        .iter()
-        .map(|package| (package.name.as_deref().unwrap(), package.unsafe_ok))
-        .collect();
-    assert_eq!(
-        grants,
-        BTreeMap::from([
-            ("app", false),
-            ("b", true),
-            ("c", false),
-            ("d", true),
-            ("x", false),
-        ])
-    );
-    // 番号は根から幅優先で、根の依存をキーの順に、次に根のテストだけの依存を並べる
-    let names: Vec<&str> = project
-        .list()
-        .iter()
-        .map(|package| package.name.as_deref().unwrap())
-        .collect();
-    assert_eq!(names, ["app", "b", "x", "d", "c"]);
 }
 
 /// `dir`を作業ディレクトリにして`eml repl`を流し、`input`を標準入力から読ませる。標準入力はファイルなので、行は

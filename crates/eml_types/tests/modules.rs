@@ -339,3 +339,43 @@ fn an_instance_method_is_named_from_the_place() {
     "
     );
 }
+
+/// E2021はE1058と同じく、定義元のモジュールを場所から綴る。根からは、パッケージの名前`a`と違うキー`k`で`k.Lib`である
+/// (docs/spec/modules.mdの「名前の解決」)。
+#[test]
+fn an_abstract_field_names_its_module_from_the_place() {
+    let lib = "pub abstract data Config = | Config { name : String }\n\npub config : String -> Config\nconfig n = Config { name = n }\n";
+    let entry =
+        "import k.Lib\n\nf : Unit -> String\nf () =\n  let c = Lib.config \"a\"\n  c.name\n";
+    let packages = eml_hir::Packages::new(
+        vec![
+            eml_hir::Package {
+                name: None,
+                shown: String::new(),
+                deps: vec![eml_hir::Dependency {
+                    key: "k".to_string(),
+                    package: eml_hir::PackageId::new(1),
+                }],
+                unsafe_ok: false,
+            },
+            eml_hir::Package {
+                name: Some("a".to_string()),
+                shown: "a/".to_string(),
+                deps: Vec::new(),
+                unsafe_ok: false,
+            },
+        ],
+        Vec::new(),
+    )
+    .unwrap();
+    let files = [(eml_hir::PackageId::new(1), "Lib.em", lib)];
+    let checked =
+        eml_test_support::check(eml_test_support::with_packages(entry, &packages, &files));
+    insta::assert_snapshot!(
+        eml_test_support::full_with_paths(checked.files(), &checked.diagnostics),
+        @"
+    E2021 test.em 6:5 field `name` of the abstract type `Config` is not visible outside `k.Lib`
+      test.em 6:5 hidden by `abstract`
+    "
+    );
+}

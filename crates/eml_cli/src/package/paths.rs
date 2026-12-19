@@ -4,6 +4,8 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use eml_hir::module_segment;
+
 use super::{Error, MANIFEST};
 
 /// パスを字句の上で正規化する。`.`を落とし、普通の要素の後の`..`をその要素と一緒に落とす。根の後の`..`は落とし、
@@ -143,13 +145,6 @@ pub(super) fn has_manifest(dir: &Path) -> bool {
         return true;
     };
     entries.flatten().any(|entry| entry.file_name() == MANIFEST)
-}
-
-/// モジュールの名前のセグメント (`[A-Z][A-Za-z0-9_']*`)。
-pub(super) fn module_segment(text: &str) -> bool {
-    let mut bytes = text.bytes();
-    bytes.next().is_some_and(|first| first.is_ascii_uppercase())
-        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'\'')
 }
 
 /// ライブラリのディレクトリからの相対パス (`/`区切り) がモジュールのファイルなら、そのモジュールのパスのセグメント。

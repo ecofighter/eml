@@ -10,9 +10,8 @@ use eml_hir::{Dependency, Package, PackageId, Packages};
 use super::paths::{case_mismatch, has_manifest, normalize, shown_join};
 use super::{DepEntry, Error, MANIFEST, Manifest};
 
-/// 読んだグラフ。`list`は`Packages::new`に渡した並びで、添字が`PackageId`である。
+/// 読んだグラフ。
 pub(super) struct Graph {
-    pub(super) list: Vec<Package>,
     pub(super) packages: Packages,
     /// 各パッケージのライブラリのディレクトリ。ライブラリのないパッケージは`None`である。
     pub(super) libraries: Vec<Option<PathBuf>>,
@@ -115,28 +114,27 @@ pub(super) fn read(dir: PathBuf, shown: String) -> Result<Graph, Error> {
         .iter()
         .map(|node| node.canonical.join(MANIFEST))
         .collect();
-    let mut list: Vec<Package> = nodes
+    // 許しの付与。根のmanifestの`unsafe = true`の項目が届くパッケージだけに与え、推移させない。ほかのmanifestの
+    // `unsafe`は読まない (docs/spec/modules.mdの「パッケージ」)。本番のコードで許しを書くのはここだけである
+    let mut granted = vec![false; nodes.len()];
+    for (target, unsafe_ok) in grants {
+        granted[target] |= unsafe_ok;
+    }
+    let list = nodes
         .iter()
         .zip(deps)
-        .map(|(node, deps)| Package {
+        .zip(granted)
+        .map(|((node, deps), unsafe_ok)| Package {
             name: Some(node.manifest.name.clone()),
             shown: format!("{}{}/", node.shown, node.manifest.library()),
             deps,
-            unsafe_ok: false,
+            unsafe_ok,
         })
         .collect();
-    // 許しの付与。根のmanifestの`unsafe = true`の項目が届くパッケージだけに与え、推移させない。ほかのmanifestの
-    // `unsafe`は読まない (docs/spec/modules.mdの「パッケージ」)。本番のコードで許しを書くのはここだけである
-    for (target, granted) in grants {
-        if granted {
-            list[target].unsafe_ok = true;
-        }
-    }
     let packages =
-        Packages::new(list.clone(), dev).expect("the graph checks admit only well-formed tables");
+        Packages::new(list, dev).expect("the graph checks admit only well-formed tables");
     let root = nodes.swap_remove(0).manifest;
     Ok(Graph {
-        list,
         packages,
         libraries,
         manifests,

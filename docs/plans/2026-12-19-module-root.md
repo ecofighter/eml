@@ -322,15 +322,17 @@
 
 ### 7.0 テストの変更 (種類ごと)
 
-**成否の変更 (1つずつ):** どれもRT-1で起きる。SC-14は今あるどのテストも動かさない (リポジトリのどのプログラムも依存を持たず、`bench/compiler`は`extern "C"`を持たず、`tests/ui`のffiの固定は1つの根のプログラムである)。
+**成否の変更 (1つずつ):** PF-5とPF-6はRT-1で、PF-7は最終のレビューの直しで起きる。SC-14は今あるどのテストも動かさない (リポジトリのどのプログラムも依存を持たず、`bench/compiler`は`extern "C"`を持たず、`tests/ui`のffiの固定は1つの根のプログラムである)。
 
 - **PF-5**: `bench_compiler::test_files`を消す。`runner::bench_compiler::top::run`が、同じファイル、同じ旗、同じ通る条件で置き換える
 - **PF-6**: `bench_compiler::entries_check`を消す。`runner::bench_compiler::entries`が置き換える
+- **PF-7**: `graph_grants_only_the_root_entries`を消す。このテストだけが`Project::list()`と`Graph.list`を読んでいた。2つはテストだけが使う関数で、`holds`のほかに許しのビットを公開の面で見せるので、最終のレビューの直しで消した。許しの規則は振る舞いのテスト (`a_dependency_without_the_grant_cannot_declare_c_functions`、`a_granted_dependency_calls_a_c_function`、`a_grant_in_a_dependency_manifest_does_not_reach_further`、`a_grant_on_a_dev_dependency_holds`、`a_helper_does_not_hold_the_permission_of_the_package_under_test`) が確かめる。根のビットが偽であることは`Packages::new`のW9が保証する
 
 **期待値の変更 (範囲):**
 
 - **EV-5** (M-2): 読めないファイルのE1026の理由が、Fが種類ごとに書く文になり、OSの細部をわざと落とす (付録`errors.md`の1.2)。`crates/eml_cli/tests/api.rs::a_dependency_that_is_not_utf8_cannot_be_read`と`crates/eml_hir/tests/load.rs::an_unreadable_module_reports_the_reason` (偽のソースが種類を返す) が変わる。`crates/eml_cli/tests/api.rs::fs_provider_matches_the_case_of_every_segment`は、文字列の代わりに`ReadError::CaseMismatch { actual }`と`NotFound`を確かめる。大文字と小文字の近い外れのE1026はバイトごとに変わらない
 - **EV-6** (起きたときだけ。前もって合意しない): 上の範囲の外で期待値が変わる。起きたら止め、種類を添えて計画を改める (H-5)。番号のずれ (`core.Prelude` 0、`std.Prelude` 1、エントリ2) は`std-prefix`の変更で、この段の変更ではない
+- **EV-7** (最終のレビューの直し): `crates/eml_hir/tests/load.rs::library_paths_with_one_name_panic`を`malformed_library_paths_panic`に置き換える。`Target::Library`のパスの形を`add_library`で1度確かめるので、panicは名前の重なりでなく、形の崩れたパスを名指す文になる。形の正しいライブラリのパスどうしは同じ正式な名前にならない。`add_parsed`の表明は、セッションの番号の名前を引き続き守る。新しいテストは、空のパス、`"A.B"`のセグメント、2回書いたパスでpanicの文を確かめる
 
 **機械的な追随 (期待値はバイトごとに同じ):**
 
@@ -434,7 +436,7 @@
     - `a_malformed_package_table_is_refused`: W1〜W9を1つずつ破る表が、その`Malformed`の種類で断られる。W4は大文字の名前、`.`を持つ名前、キーワード、`std`を含み、W6はキー`core`を含む
     - `an_unnamed_dependency_is_refused` (W3)、`packages_with_one_name_are_refused` (W5)
     - `package_name_follows_the_lexer`: `a`、`a_1`は通り、`A`、`a.b`、`1a`、空、キーワードは`Invalid`、`core`、`std`、`alloc`は`Reserved`
-    - `library_paths_with_one_name_panic`: `Target::Library`の`ModulePath(vec!["A.B"])`と`ModulePath(vec!["A", "B"])`
+    - `malformed_library_paths_panic`: `Target::Library`の空のパス、`"A.B"`のセグメント、2回書いたパスがそれぞれのpanicの文で落ちる。形の正しいライブラリのパスどうしは同じ正式な名前にならない (EV-7)
     - `session_inputs_with_one_number_panic` (`crates/eml_hir/tests/session.rs`): 番号2の2つの入力で`#[should_panic(expected = "two modules have the name")]`
     - `two_packages_with_the_same_module_path_keep_their_names` (`crates/eml_cli/tests/api.rs`): 根と依存`other`がどちらも構成子の形の違う`M`を持つ。正しく出力して終わり、モジュールの名前は`M`と`other.M`で、LIRは`$con$M.T`と`$con$other.M.T`の2つの包みを持つ
 - 完了の条件:
@@ -508,7 +510,7 @@
     - `a_grant_on_a_dev_dependency_holds`: 根の`[dev-dependencies] cm = { path = "../cm", unsafe = true }`。`eml run tests/t.em`が`cm`を通して呼び`3`を出す。本番のエントリの`eml check main.em`は0で終わる
     - `a_helper_does_not_hold_the_permission_of_the_package_under_test`: 根のライブラリのモジュールが`extern "C"`を宣言し、補助`testing` (`unsafe`のないdevの依存) が根に依存して`extern "C"`も宣言する。`eml check tests/t.em`は1で終わり、`testing`のモジュールにちょうど1つの`E1065`
     - `a_non_boolean_unsafe_in_a_dependency_manifest_is_refused`: 根でないmanifestの`unsafe = "yes"`で、終了コード2と、そのmanifestと`dependencies.{key}.unsafe`を名指すS-10の行
-    - `graph_grants_only_the_root_entries` (プロセスの中、`temp_project`の上): 根の依存`b` (`unsafe = true`) と`x`、`b`は自分のmanifestで`unsafe = true`の`c`に依存し、devの`d`は`unsafe = true`。名前ごとの`unsafe_ok`はROOTが偽、`b`が真、`c`が偽、`x`が偽、`d`が真 (`Packages`の欄は非公開なので、`graph.rs`が`Packages::new`に渡す`Package`の並びで確かめる)。根のビットが偽であることは`Packages::new`のW9と`Packages::single`が保証する
+    - 許しのビットを直に読むテストは置かない。`Packages`の欄は非公開で、ビットを読むのは`holds`だけである。許しの規則は上のCLIのテストが振る舞いで確かめ、根のビットが偽であることは`Packages::new`のW9と`Packages::single`が保証する (PF-7)
 - 完了の条件:
   - `cargo nextest run --profile timing -j 1 -p eml_cli --test integration -E 'test(packages::)'` → 上のどのテストも通る
   - `git ls-files | grep -E '(^|/)eml\.toml$' | grep -E '^(eml\.toml|tests/)'` → 何も出ない

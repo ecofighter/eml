@@ -194,7 +194,8 @@ impl Session {
     }
 
     /// 読み込んだモジュールの名前。番号の順で、2つのPrelude、エントリ (`Main`) の後に、importを幅優先でたどって見つけた順の
-    /// モジュールが並ぶ。
+    /// モジュールが並ぶ。ライブラリの検査にはエントリがなく、2からライブラリのモジュールがモジュールのパスの順に並び、その後に
+    /// 見つけた順のモジュールが続く (`eml_hir::Loaded::modules`)。
     pub fn module_names(&self) -> impl Iterator<Item = &str> {
         self.loaded
             .modules

@@ -1810,6 +1810,96 @@ fn unsafe_permission_changes_nothing_but_the_diagnostic() {
     assert_eq!(held, dump(false));
 }
 
+/// 根と、許しのない依存`dep`の表。
+fn ungranted_dep() -> Packages {
+    Packages::new(
+        vec![
+            package(None, "lib/", vec![dependency("dep", 1)], false),
+            package(Some("dep"), "dep/", Vec::new(), false),
+        ],
+        Vec::new(),
+    )
+    .unwrap()
+}
+
+/// 層1のitemを1つだけ持つ`dep`のモジュール。
+const DEP_FFI: &str = "pub extern \"C\" pure fabs : Float -> Float\n";
+
+#[test]
+fn unsafe_permission_is_checked_for_a_session_input() {
+    // セッションの入力が届く依存も、エントリと同じく許しを確かめる
+    let packages = ungranted_dep();
+    let inputs = [eml_hir::SessionInput {
+        number: 1,
+        text: "import dep.Ffi",
+        form: eml_hir::InputForm::Typed,
+    }];
+    let (loaded, mut diagnostics) = eml_hir::load_session(
+        eml_hir::CORE,
+        eml_hir::STD,
+        &packages,
+        &inputs,
+        EntryPlace::default(),
+        &MemoryPackages(&[(PackageId::new(1), "Ffi.em", DEP_FFI)]),
+    );
+    sort_diagnostics(&mut diagnostics);
+    insta::assert_snapshot!(full_with_paths(&loaded.files, &diagnostics), @r#"
+    E1065 dep/Ffi.em 1:5 the package `dep` does not have the `unsafe` permission
+      dep/Ffi.em 1:5 `extern "C"` needs the `unsafe` permission
+      help: the root package grants it with `unsafe = true` on its dependency `dep`
+    "#);
+}
+
+#[test]
+fn unsafe_permission_is_checked_for_a_library_check() {
+    // ライブラリの検査では、根のモジュールは許しを持ち、閉包で届いた依存はビットのとおりである
+    let packages = ungranted_dep();
+    let modules = [(
+        ModulePath(vec!["A".to_string()]),
+        "import dep.Ffi\n\npub extern \"C\" pure fmin : Float -> Float -> Float\n",
+    )];
+    let request = Request {
+        packages: Cow::Borrowed(&packages),
+        target: Target::Library(&modules),
+    };
+    let (loaded, mut diagnostics) = eml_hir::load(
+        &request,
+        &MemoryPackages(&[(PackageId::new(1), "Ffi.em", DEP_FFI)]),
+    );
+    sort_diagnostics(&mut diagnostics);
+    insta::assert_snapshot!(full_with_paths(&loaded.files, &diagnostics), @r#"
+    E1065 dep/Ffi.em 1:5 the package `dep` does not have the `unsafe` permission
+      dep/Ffi.em 1:5 `extern "C"` needs the `unsafe` permission
+      help: the root package grants it with `unsafe = true` on its dependency `dep`
+    "#);
+}
+
+#[test]
+fn unsafe_permission_counts_the_malformed_c_forms() {
+    // E0018とE1059の形もCの宣言として数えるので、許しのない依存ではその最初にE1065が出る
+    let packages = ungranted_dep();
+    let (loaded, _, diagnostics) = load_graph(
+        &packages,
+        "import dep.Ffi",
+        false,
+        &[(
+            PackageId::new(1),
+            "Ffi.em",
+            "pub extern pure f : Float -> Float\n\npub extern \"Rust\" g : Float -> Float\n",
+        )],
+    );
+    insta::assert_snapshot!(full_with_paths(&loaded.files, &diagnostics), @r#"
+    E1065 dep/Ffi.em 1:5 the package `dep` does not have the `unsafe` permission
+      dep/Ffi.em 1:5 `extern "C"` needs the `unsafe` permission
+      help: the root package grants it with `unsafe = true` on its dependency `dep`
+    E0018 dep/Ffi.em 1:12 attributes need `extern "C"`
+      dep/Ffi.em 1:12 write `extern "C"` before the attributes
+    E1059 dep/Ffi.em 3:12 the ABI `Rust` is not supported
+      dep/Ffi.em 3:12 only `"C"` is supported
+      help: write `extern "C"`
+    "#);
+}
+
 #[test]
 fn an_unknown_package_names_the_key_of_a_visible_package() {
     // 助け(2): 見えるキーが名前`k`のパッケージに届くなら、そのキーで書いたimportを示し、fixが`k`を置き換える
@@ -2051,20 +2141,35 @@ fn packages_with_one_name_are_refused() {
     insta::assert_snapshot!(error, @"two packages have the name `dep`");
 }
 
-/// 1回の読み込みで2つのモジュールが同じ正式な名前を持てば、どのビルドでもpanicする (docs/spec/modules.mdの「モジュール」)。
+/// ライブラリのパスは空でなく、どのセグメントもモジュールの名前で、同じパスは2回ない。そうでなければどのビルドでも
+/// panicする。形の正しいパスどうしは同じ正式な名前にならない (docs/spec/modules.mdの「モジュール」)。
 #[test]
-#[should_panic(expected = "two modules have the name `A.B`")]
-fn library_paths_with_one_name_panic() {
+fn malformed_library_paths_panic() {
     let packages = Packages::single("lib/");
-    let modules = [
-        (ModulePath(vec!["A.B".to_string()]), ""),
-        (ModulePath(vec!["A".to_string(), "B".to_string()]), ""),
+    let path = |segments: &[&str]| ModulePath(segments.iter().map(|s| s.to_string()).collect());
+    let shape = "every library path is a non-empty sequence of module names";
+    let cases = [
+        (vec![path(&[])], shape),
+        (vec![path(&["A.B"])], shape),
+        (
+            vec![path(&["A"]), path(&["A"])],
+            "a library lists each module once",
+        ),
     ];
-    let request = Request {
-        packages: Cow::Borrowed(&packages),
-        target: Target::Library(&modules),
-    };
-    eml_hir::load(&request, &MemorySource(&[]));
+    for (paths, message) in cases {
+        let modules: Vec<(ModulePath, &str)> = paths.iter().map(|p| (p.clone(), "")).collect();
+        let request = Request {
+            packages: Cow::Borrowed(&packages),
+            target: Target::Library(&modules),
+        };
+        let panic = std::panic::catch_unwind(|| eml_hir::load(&request, &MemorySource(&[])))
+            .expect_err("a malformed library list panics");
+        assert_eq!(
+            panic.downcast_ref::<&str>().copied(),
+            Some(message),
+            "{paths:?}"
+        );
+    }
 }
 
 /// パッケージの名前とキーは、字句解析で1つの`LIDENT`になり、予約した名前でないものである。

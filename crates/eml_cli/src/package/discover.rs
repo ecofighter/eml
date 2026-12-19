@@ -5,12 +5,11 @@ use std::borrow::Cow;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use eml_hir::{EntryPlace, ModulePath, Package, Packages, Request, Target};
+use eml_hir::{EntryPlace, ModulePath, Packages, Request, Target, module_segment};
 
 use super::graph::{self, Graph, standalone};
 use super::paths::{
-    absolute, case_mismatch, has_manifest, module_file, module_segment, shown_ancestor, shown_dir,
-    slashes,
+    absolute, case_mismatch, has_manifest, module_file, shown_ancestor, shown_dir, slashes,
 };
 use super::{Error, MANIFEST};
 use crate::FsProvider;
@@ -53,11 +52,6 @@ impl Project {
     /// 読み込みの段への表。
     pub fn packages(&self) -> &Packages {
         &self.graph.packages
-    }
-
-    /// `Packages::new`に渡したパッケージの並び。添字が`PackageId`である。
-    pub fn list(&self) -> &[Package] {
-        &self.graph.list
     }
 
     /// 各パッケージのライブラリのディレクトリから読むソース。

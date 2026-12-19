@@ -122,7 +122,7 @@ impl BodyCheck<'_, '_> {
             return false;
         }
         let ty = &self.program[def].name;
-        let outside = &self.program.modules[def.module].name;
+        let outside = self.names().module(def.module);
         let message = match site {
             Site::Projection => {
                 format!(

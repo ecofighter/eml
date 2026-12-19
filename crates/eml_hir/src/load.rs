@@ -12,7 +12,7 @@ use crate::def_map::module_id;
 use crate::item_tree::{ImportItem, ItemTree, ModulePath, PackageRef, item_tree};
 use crate::package::{
     EntryPlace, Lookup, ModuleSource, PackageId, PackageNames, Packages, Place, Reach, ReadError,
-    Request, Target, Unreadable, holds, module_name,
+    Request, Target, Unreadable, holds, module_name, module_segment,
 };
 use crate::program::{Builtin, ModuleId, ModuleOrigin};
 use crate::{CORE, STD};
@@ -357,6 +357,12 @@ impl<'a> Loader<'a> {
     /// ためである。importをたどる前に登録するので、ライブラリの中のimportはソースに問い合わせない。パスが`Main`か
     /// `Prelude`のファイルはどのimportも届かないが、読んで検査し、E1030を出す (docs/spec/modules.mdの「ライブラリの検査」)。
     fn add_library(&mut self, modules: &[(ModulePath, &str)]) {
+        assert!(
+            modules
+                .iter()
+                .all(|(path, _)| !path.0.is_empty() && path.0.iter().all(|s| module_segment(s))),
+            "every library path is a non-empty sequence of module names"
+        );
         let mut sorted: Vec<&(ModulePath, &str)> = modules.iter().collect();
         sorted.sort_by(|(left, _), (right, _)| left.cmp(right));
         assert!(
