@@ -10,7 +10,6 @@ autotests = false
 doctest = false
 
 [dependencies]
-ariadne.workspace = true
 text-size.workspace = true
 
 [[test]]

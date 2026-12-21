@@ -688,7 +688,6 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 | `rowan` | 0.17 | CST |
 | `logos` | 0.16 | lexer |
 | `text-size` | 1.1 | `TextRange` |
-| `ariadne` | 0.6 | 診断の表示 |
 | `clap` | 4.6 (`derive`) | CLI の引数 |
 | `insta` | 1.49 | スナップショットテスト |
 | `la-arena` | 0.3 | HIR の ID とアリーナ、型検査の別テーブル (`ArenaMap`) |
