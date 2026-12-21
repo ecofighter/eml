@@ -105,8 +105,8 @@ mod tests {
 
     #[test]
     fn every_scalar_value_has_the_width_of_the_table() {
-        // 表を素朴に展開したものと、二分探索で引いたものを、すべてのスカラー値で比べる (docs/implementation/diagnostics.md
-        // の「文字の幅」のW-6)。展開は表の文字列をここで読み直し、`Widths`の読み方に頼らない。
+        // 表を素朴に展開したものと、二分探索で引いたものを、すべてのスカラー値で比べる
+        // (docs/implementation/diagnostics.mdの「文字の幅」のW-6)。展開は表の文字列をここで読み直し、`Widths`の読み方に頼らない。
         let mut expanded = vec![1u8; 0x11_0000];
         let mut previous_last = None;
         for line in TABLE.split('\n') {

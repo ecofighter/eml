@@ -469,7 +469,7 @@ error[E1058]: constructor `Handle` of the abstract type `Handle` is not visible 
     3. 2つの入力のURLとSHA-256
     4. 作り方の3行
     5. 行の形の1行
-    6. 文「This file is derived from the Unicode Character Database and is covered by the following licence.」
+    6. `#`だけの行、文「This file is derived from the Unicode Character Database and is covered by the following licence.」、`#`だけの行
     7. `license.txt` (W-1) の全文。どの行にも`# `を前に付け、空の行は`#`と書く
   - 表は固定した版を変えるときだけ作り直し、同じコミットでどの見本も確かめ直す。
 - **W-5 大きさ。** データの行は506 (幅0が379、幅2が127)、見出しは50行である。

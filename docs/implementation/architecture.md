@@ -37,7 +37,7 @@ eml/
   CLAUDE.md             # 作業の決まりと docs/ への案内
   crates/
     eml_diagnostics/
-    eml_extern/         # 依存を持たない extern の表
+    eml_extern/         # 依存を持たないexternの表。`unsafe`を持たない
     eml_syntax/
     eml_hir/
     eml_types/
