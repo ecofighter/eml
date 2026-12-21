@@ -75,7 +75,7 @@ error[E3003]: `f` must be used exactly once, but it is not used
 cargo build                                  # すべてのcrateをビルドする
 cargo test --workspace -q                    # すべてのテストを実行する (CIは同じテストをcargo nextest runで流す)
 cargo run -p eml_cli -- check <file.em>      # 検査だけを行う
-cargo run -p eml_cli -- run <file.em>        # 実行する (--debug-heapでヒープの検査を有効にし、--workers Nでworkerの数を選ぶ)
+cargo run -p eml_cli -- run <file.em>        # 実行する (--debugでdebugモードにし (ヒープの検査も有効になる)、--workers Nでworkerの数を選ぶ)
 bash nix/runtime.sh                          # eml buildがリンクする実行系のライブラリを、target/lib/eml/runtimeに組む
 cargo run -p eml_cli -- build <file.em>      # ネイティブの実行ファイルと、その通知のファイルを組む (--profile guiでGUIのアプリにする)
 nix build                                    # emlのバイナリと実行系のライブラリをビルドする

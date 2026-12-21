@@ -247,7 +247,7 @@
 ### プロファイラ
 
 - 採取できるのは、LinuxとmacOSのx86_64とaarch64だけである。Windowsでは、プロファイル用のビルドでも`--prof`は使い方の誤りになる。採取の質と費用を測ったのはx86_64のLinuxとaarch64のmacOSで、aarch64のLinuxでは測っていない。x86_64のmacOSは試していない ([計測の基準](benchmarks.md)の「`bench/prof.sh`: プロファイラの採取と費用」)
-- 記録できるのは、速いモードの`eml run`だけである。`--debug-heap`と`--stats`のrun、`eml repl`のセッション、組んだアプリは記録できない。`blocking`のCの関数とプールの仕事は、採取しないスレッドで動く ([プロファイラ](../spec/profile.md)の「制限」)
+- 記録できるのは、releaseモードの`eml run`だけである。`--debug`と`--stats`のrun、`eml repl`のセッション、組んだアプリは記録できない。`blocking`のCの関数とプールの仕事は、採取しないスレッドで動く ([プロファイラ](../spec/profile.md)の「制限」)
 - 測るのは、状態`run`にいるworkerの壁時計の時間だけである。呼び出しや確保の回数、タスクごとの表、ヒープの内訳はない ([ロードマップ](../future/roadmap.md)の「ネイティブ化」)
 - Linuxでは、記録を始めた後に読み込まれたライブラリの中の採取は`[untrusted]`になる。Qtはプラットフォームのプラグインを後から読み込むので、GUIのプログラムのメインのworkerの採取は、ほとんどが`[untrusted]`になる ([プロファイラの使い方](profiling.md)の「限り」)
 - `--prof`の下のGUIのプログラムは、WSLgの上で、`nix build .#eml-prof`で組んだ`eml`を使って手で確かめた。macOSでは確かめていない ([テスト戦略](testing.md)の「GUIの手での確認」)
@@ -259,7 +259,7 @@
 - 呼び出しの深さの上限はworkerのスタックの大きさで、語の数で決まる決定的な深さではない。どの深さで上限に届くかは、対象とコードの形で変わる ([ネイティブの実行系](../spec/native.md)の「安全点」)
 - ネイティブのコード生成器を持たない対象と、実行できる記憶を確保できない環境では、`eml run`は動かない。`eml check`は動く ([ネイティブの実行系](../spec/native.md)の「対象」)
 - 検査モードは、verifierが拒むLIRのうち次の2つの形を監査しない。`release unboxed`が構造体の箱としてダミーでない`BigInt`を受ける形と、関数と組にして詰めた捕獲の数が合わない形である。どちらもエンジンの約束の外にある ([LIR](../spec/lir.md)の「エンジンの約束」)
-- 組んだアプリは速いモードでだけ動き、検査モードのアプリはない。`Imports::Linked`の道 (`colocated`のimportの呼び出し、objectに定義する橋渡し、リンカが結ぶ再配置) だけで起きる誤りは、検査モードでは再現できない。同じプログラムを`eml run --debug-heap`で動かすのが、その調べ方である ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)
+- 組んだアプリはreleaseモードでだけ動き、debugモードのアプリはない。`Imports::Linked`の道 (`colocated`のimportの呼び出し、objectに定義する橋渡し、リンカが結ぶ再配置) だけで起きる誤りは、debugモードでは再現できない。同じプログラムを`eml run --debug`で動かすのが、その調べ方である ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)
 - aarch64の`bl`は128 MiBまでしか届かない。それを超える大きさのコードを持つアプリでは、リンカが中継 (veneer) を置くはずだが、これを確かめるプログラムはまだ動かしていない。aarch64のアプリのコードが128 MiBを超えたときに正しく動くかは、確かめていない ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)
 
 ### 組んだアプリ
