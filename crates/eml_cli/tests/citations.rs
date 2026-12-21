@@ -2,7 +2,7 @@
 //! 文書のリンクの行き先があることと、`docs/reports/`の見出しを引いていないことと、文書の「用語」が借りる行が
 //! 持ち主の行と等しいことと、仕様のどの文書も文書の地図と同じ群を書くことを確かめる。節を移したときに引用だけが
 //! 古いまま残るのを防ぎ、持ち主が用語を直したときに借りた行だけが古いまま残るのを防ぎ、群の文と地図が食い違わない
-//! ようにするため (docs/implementation/testing.md の「文書の引用の検査」)。
+//! ようにするため (docs/implementation/testing.mdの「文書の引用の検査」)。
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -562,7 +562,7 @@ fn unclosed_code_is_an_error() {
     );
 }
 
-/// 仕様の4つの群 (docs/README.md の「文書の扱い」)。
+/// 仕様の4つの群 (docs/README.mdの「文書の扱い」)。
 const GROUPS: [&str; 4] = ["言語", "unsafe", "internal", "ツールチェーン"];
 
 /// 仕様の文書が自分で書く群。3行目の`位置づけ:`の行で、最初の文 (規範か説明) の次の文が`<群>の群`で始まるとき、
@@ -663,7 +663,7 @@ fn group_mismatches(root: &Path) -> Vec<String> {
 }
 
 /// 仕様のどの文書も自分の群を1文で書き、それが「文書の地図」の群と同じである。群の名前が古いまま残るのを防ぐため
-/// (docs/implementation/testing.md の「文書の引用の検査」)。
+/// (docs/implementation/testing.mdの「文書の引用の検査」)。
 #[test]
 fn every_spec_file_states_its_group() {
     let mismatches = group_mismatches(&repo_root());

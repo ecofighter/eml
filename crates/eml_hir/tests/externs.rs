@@ -35,7 +35,7 @@ fn canonical(program: &Program, module: eml_hir::ModuleId, name: &str) -> String
 
 /// instance の `extern` で結んだメソッドの行と、行の名前 (`core.Prelude.Eq Int.==`) とシグネチャ。シグネチャはクラスの
 /// メソッドのもので、矢印の数と row は instance の頭によらない
-/// (docs/spec/internal.md の「`extern`」)。
+/// (docs/spec/internal.mdの「`extern`」)。
 fn instance_externs(program: &Program) -> Vec<(eml_extern::Extern, String, &Signature)> {
     let mut found = Vec::new();
     for (id, instance) in program.instances() {
@@ -80,7 +80,7 @@ fn every_extern_type_is_declared_once_in_std() {
 #[test]
 fn every_extern_function_is_declared_once_in_std() {
     // どの行も、std の extern の関数か instance の `extern` のちょうど1つから指される
-    // (docs/spec/internal.md の「`extern`」)
+    // (docs/spec/internal.mdの「`extern`」)
     let program = std_program();
     let instance_externs = instance_externs(&program);
     for &e in Extern::ALL {
@@ -123,7 +123,7 @@ fn every_extern_function_is_declared_once_in_std() {
         assert_eq!(row.held.len(), row.params.len(), "{}", row.name);
         let held_arrows = held_arrows(signature, row.held);
         // 子と仕事の底が`Panic`を運ぶ`std.Par.par`と`std.Async.fork_job`だけが、コールバックに`Panic`を書いてよい
-        // (docs/spec/internal.md の「`extern`」)
+        // (docs/spec/internal.mdの「`extern`」)
         let callbacks = if matches!(e, Extern::Par | Extern::AsyncForkJob) {
             callback_arrows(signature, row.held)
         } else {
@@ -206,7 +206,7 @@ fn every_extern_function_is_declared_once_in_std() {
 }
 
 /// 預かる引数の型の中の矢印。処理系は預かった閉包を呼ばず、名前で呼ぶ std のエントリが後で呼ぶので、その row はエントリの
-/// 型が決める (docs/spec/internal.md の「`extern`」)。
+/// 型が決める (docs/spec/internal.mdの「`extern`」)。
 fn held_arrows(signature: &Signature, held: &[bool]) -> Vec<eml_hir::TypeRefId> {
     fn arrows_in(signature: &Signature, ty: eml_hir::TypeRefId, out: &mut Vec<eml_hir::TypeRefId>) {
         match &signature.types[ty].kind {

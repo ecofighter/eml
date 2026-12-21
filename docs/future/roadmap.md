@@ -228,7 +228,7 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - 範囲外の添字で `Option` を返す `Array` と `MutArray` の読み: 今は範囲外の添字は `Panic` で、`Option` を返す関数はない ([標準ライブラリ](../spec/stdlib.md) の「`std.Array`」)
   - 後に回した理由: eml で書くと `Array.get` の `<Panic>` が型に残る。除くには、範囲を確かめない取り出しの extern が要る。スクリプトに使う所がない。
   - 見直す条件: 添字の範囲外を値で扱うプログラムが出たとき。または、`Option` を返す関数の方針を std 全体で決めるとき。
-- `Lin` の要素の `Array` と `MutArray` の API: extern の関数の引数の型変数は `Unr` に固定している ([内部の機能](../spec/internal.md) の「`extern`」) ので、今は `Lin` の要素の配列にどの関数も使えない
+- `Lin`の要素の`Array`と`MutArray`のAPI: externの関数の引数の型変数は`Unr`に固定している ([内部の機能](../spec/internal.md)の「`extern`」) ので、今は`Lin`の要素の配列にどの関数も使えない
   - 後に回した理由: この固定を、行ごとに緩める仕組みが要る。
   - 見直す条件: 複数のリソースを配列に持つプログラムが出たとき。または「Kind の宣言化」に着手するとき。
 - `Array` の並べ替え: 並べ替えは `List.sort` と `List.sort_by` だけにある ([標準ライブラリ](../spec/stdlib.md) の「`List`」)
@@ -774,7 +774,7 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
   - 後に回した理由: Rustの処理をプールで動かすstdの行の族は1つ (`std.Tls`) しかなく、手で書く3つ組は2つの行とemlの3行で済む。属性には、`ExternRef`のstdの行の受け付けと取り出しの変種、`eml_extern`の2つ目の導出、行の下ろし方の分割、translateの変更が要る。
   - 見直す条件: プラグインのような、`blocking`のCの呼び出しと`std.Tls`に次ぐ3つ目の仕事の行の族が現れたとき。`std.Gui`の行はメインのスレッドで動き、プールの仕事ではないので、この族に当たらない。
 - 32 ビットの要素とバイトの要素の生の配列: `Unboxed` と `MutUnboxed` の新しい instance (`Byte` や 32 ビットの型) として足す。`Raw` の物体の要素はいつも 8 バイトで、`tag` は幅のために空けてある ([オブジェクトモデル](../spec/object-model.md) の「種類」)。幅に依る操作 (`length`、`set` と `thaw` の写す道、回復) は、物体の `tag` に幅を書くか、幅に依る関数をクラスに移すかのどちらかで決める。`Bytes` は名前を変えず、この族にも入れない。C に `uint8_t*` を書かせる API が要るときは `instance MutUnboxed Byte` を足すので、バイトの列の型が `Bytes` と `UnboxedArray Byte` の2つになり、変換の関数2つでつなぐ
-  - 後に回した理由: 生の要素の配列の要素は 8 バイトで、バイトの並びには `Bytes` がある。利用者の `extern "C"` が C に貸せる配列も、要素が 64 ビットのものだけである ([unsafeの機能](../spec/unsafe.md) の「型の対応」)。BLAS と ILP64 の Fortran の LAPACK はこれで呼べる。
+  - 後に回した理由: 生の要素の配列の要素は8バイトで、バイトの並びには`Bytes`がある。利用者の`extern "C"`がCに貸せる配列も、要素が64ビットのものだけである ([unsafeの機能](../spec/unsafe.md)の「型の対応」)。BLASとILP64のFortranのLAPACKはこれで呼べる。
   - 見直す条件: LP64 の LAPACK、LAPACKE の `ipiv`、`float` の buffer のように、32 ビットの要素の buffer を渡す C の API が要るとき。または、C の API が可変のバイトの buffer を求めたとき。
 
 ### GUI

@@ -102,7 +102,7 @@ workerのループは、1回ごとに次の順に見る。
 - 空いたworkerは自分を眠るworkerとして数え、ほかのworkerの欄を、回して選んだ所から1回ずつ訪れて、何も取れなかったときだけ待つ。仕事を公開した側は、探しているworkerがいなければ、眠るworkerを1つ起こす。worker 0がデッドロックの判定に進むのは、動いているworkerがなく、開いた一覧にもdeckにも仕事がなく、届く途中の起こしもないときだけである。これらの規則は`eml_steps`のステップの関数である (下の「テスト」)
 - 実行待ちは再開を待つタスクの継続の列である。項目は `{ タスクのセル, 継続 k, 渡す値 }` で、渡す値は `Wake` のような即値か数えた参照の語である
 - 実行待ちの継続はエントリ`resume_task`で`k`に値を渡して再開する。受け箱で届いた新しいタスクはエントリ`start_task`で始める。ネイティブのコードはこの2つの関数をネイティブのエントリから呼ぶ
-- `start_task : (Unit -> <IO, Async> Unit) -> <IO> Unit` と `resume_task : (once Wake -> <IO> Unit) -> Wake -> <IO> Unit` は、名前で ABI が決まる単相の std の関数である。`start_task` はタスクごとの handler をかぶせ、その節は `k` をランタイムに預けて (待ちに入れるか、実行待ちに戻す) そのまま戻る。`start_task` が受け取る閉包は、std がタスクの本体にかぶせた底である。底は `Panic` と IO の失敗を捕まえ、本体の結果を値のまま、引数を預かる extern (`finish_ok`) に渡す。ランタイムはその値を写さず中身を見ず、待つ側に1回返す ([内部の機能](../spec/internal.md) の「stdのモジュールをまたぐ面」、[非同期の設計](async.md) の「`Async` のエフェクト」)
+- `start_task : (Unit -> <IO, Async> Unit) -> <IO> Unit`と`resume_task : (once Wake -> <IO> Unit) -> Wake -> <IO> Unit`は、名前でABIが決まる単相のstdの関数である。`start_task`はタスクごとのhandlerをかぶせ、その節は`k`をランタイムに預けて (待ちに入れるか、実行待ちに戻す) そのまま戻る。`start_task`が受け取る閉包は、stdがタスクの本体にかぶせた底である。底は`Panic`とIOの失敗を捕まえ、本体の結果を値のまま、引数を預かるextern (`finish_ok`) に渡す。ランタイムはその値を写さず中身を見ず、待つ側に1回返す ([内部の機能](../spec/internal.md)の「stdのモジュールをまたぐ面」、[非同期の設計](async.md)の「`Async`のエフェクト」)
 - タスクはループに戻るとき、エントリの関数から普通に戻る
 - メインのworkerは、ほかのworkerの仕事を取らない。その待ちは`Park`で、toolkitのコールバックが`run_pending`を呼ぶ (下の「固定したタスク」)
 

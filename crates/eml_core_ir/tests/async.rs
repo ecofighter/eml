@@ -1,5 +1,5 @@
 //! `std.Async` の預かる行を、`Lin` と `Int` の結果の instance で LIR まで下ろす。下ろした後の verifier が、預かる引数の
-//! 印と Perceus の規則を確かめる (docs/spec/internal.md の「`extern`」)。出力は長いので、スナップショットにせず、
+//! 印とPerceusの規則を確かめる (docs/spec/internal.mdの「`extern`」)。出力は長いので、スナップショットにせず、
 //! 預かる行の呼び出しと結果の束縛だけを見る。
 
 use crate::common::{core_text, function};

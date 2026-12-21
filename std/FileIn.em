@@ -9,7 +9,7 @@ pub extern open : String -> <IO> FileIn
 -- 読みは `FileIn` を借りて、結果を先に、`FileIn` を後に返す (docs/spec/effects.md の「組み込みの `IO`」)
 pub extern read_all : FileIn -> <IO> (String, FileIn)
 -- 行の終わりを含む1行で、終わりなら空の文字列である。extern は `Option` を作らないので、`read_line` が包む
--- (docs/spec/internal.md の「extern の境界」)
+-- (docs/spec/internal.mdの「externの境界」)
 extern read_line_raw : FileIn -> <IO> (String, FileIn)
 pub extern close : FileIn -> <IO> Unit
 

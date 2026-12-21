@@ -122,7 +122,7 @@ The crate-to-spec reading map is in `docs/README.md` (「読む順」). Topics t
 | `std.Http` | docs/spec/stdlib.md の「`std.Http`」 |
 | `std.Test` (tests written in eml) | docs/spec/stdlib.md の「`std.Test`」 |
 | `std.Gui` | docs/spec/stdlib.md の「`std.Gui`」, docs/spec/native.md の「GUIのPark」, docs/spec/scheduler.md の「メインのworkerの待ち」, docs/implementation/architecture.md の「`eml_gui`の内部」, docs/implementation/distribution.md (prerequisites, licensing, AOT rules), docs/implementation/testing.md の「GUIの手での確認」, docs/future/ffi.md の「GUI」 (design and rejected alternatives) |
-| User C functions (`extern "C"`, `link`, `--link`) | docs/spec/unsafe.md の「`extern "C"`」, docs/spec/native.md の「C の関数の呼び出し」 |
+| User C functions (`extern "C"`, `link`, `--link`) | docs/spec/unsafe.md (the whole file; 「`extern "C"`」, 「`link`」), docs/spec/native.md の「C の関数の呼び出し」 |
 | `blocking` C calls | docs/spec/unsafe.md の「`blocking`の宣言」, docs/spec/native.md の「`blocking` の呼び出し」 |
 | Unwinding, limits | docs/spec/native.mdの「巻き戻しの地点」, docs/spec/native.mdの「タスクの上限」, docs/spec/scheduler.mdの「上限と割り込み」 |
 | Native runtime entries | docs/spec/native.md の「エントリ」 |

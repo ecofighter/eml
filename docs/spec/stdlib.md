@@ -38,7 +38,7 @@ Preludeは2つのモジュールからなる。`core.Prelude` (`core/Prelude.em`
 - `println : String -> <IO> Unit` は、標準出力に1行を書く。`Stdout.write_line` と同じく、Host が持つ標準出力の buffer に書く。`Stdout` のハンドルが生きている間も使え、ハンドルの書き込みと同じ buffer に書くので、出力はプログラムの順に並ぶ (下の「`Stdout` と `Stderr`」)
 - `eprintln : String -> <IO> Unit` は、標準エラーに1行を書く。`Stderr.write_line` と同じく、書くたびに書き出す。C の stdio と同じく、標準出力は書き出さない。標準出力をまとめて書いているとき (端末でないとき) は、`eprintln` の行が先に出ることがある
 
-`core.Prelude`の中だけのexternは、[内部の機能](internal.md)の「`core.Prelude`の行」にある。
+`core.Prelude`の中だけのexternである`check_index`は、[内部の機能](internal.md)の「`core.Prelude`の行」にある。
 
 ## `core`の境界
 
@@ -796,7 +796,7 @@ pub abstract data Set a =
 
 この順は、`output` の本体 `let child = spawn_from … c; if piped c then (let (out, child) = read_all child; (out, wait child)) else ("", wait child)` (`piped c` は標準出力の向きが `DefaultStdout` であること) と、それを呼ぶ `capture` の本体 `let (out, code) = output c; if code == 0 then out else exited c.program code` の順そのものである。そのため、UTF-8 でない出力を出して 0 でなく終わった子は、`NotUtf8` で失敗する。読みの失敗で巻き戻るときは、`Child` の破棄処理が子を kill する (下の「`Child`」)。
 
-std の中だけの extern は次の6つである。
+stdの中だけのexternと、それと並ぶ関数は次のとおりである。
 
 - `spawn_raw : String -> Int -> String -> Int -> String -> <IO> Child` は、どの起動の形も呼ぶ。引数は次の5つである
   1. 段の列。段ごとに、プログラム、引数の列、環境の列、作業ディレクトリ (空なら設定しない)、標準エラーの向き (十進の文字列で、0 は受け継ぐ、1 は標準出力に合わせる、2 は捨てる、3 は pipe) の5つの要素を並べる。3 は `std.Exec.spawn_raw` の最後の段だけが使え、`Proc.spawn_raw` とほかの段では起動の誤り (`I/O error`) である
@@ -1512,7 +1512,7 @@ main () =
 - `read_all_bytes r` は `read_chunk` を1つの `Bytes` に繰り返し、何も足さない読みで終える。`read_all r` はそれを UTF-8 の文字列にし、UTF-8 でなければ読み手を落として、種類 `NotUtf8` の IO の失敗 ``cannot read `<path>`: the text is not valid UTF-8`` にする
 - `write_bytes b w` は `b` をすべて書き、`b` と書き手の組を返す。返す `b` は渡した物体そのもので、共有の `Bytes` でも写さない。`write s w` は `s` の UTF-8 のバイトを書き、`write_line s w` は `s` と改行を書く。どれも1回の操作ですべてを書き、書いた後のファイルは、同じ run のほかの読み手からすぐ読める
 - 走り出したファイルの仕事は取り消せない。読みか書きを待つタスクが取り消されると、そのタスクは仕事が終わるまで待ち、終わってから読み手か書き手を落として種類 `Cancelled` の失敗を投げる。読みの仕事が読んだバイトは確定してから捨てる。`Async.timeout ms (fn () -> Stream.read_chunk b r)` も、期限が来たときに仕事が走っていれば、仕事が終わってから戻る。テストの driver は待ちの区切りでファイルの仕事を終え、仮想の時計はそれを待ってから進むので、仮想の時計の期限が走っている仕事より先に来ることはない ([I/O](io.md) の「時計と driver」)
-- ファイルの読み書きはdriverのプールの仕事で、`blocking`のCの呼び出しと同じプールを使う。`blocking`の呼び出しは、タスクを置いたworkerのdriverのプールで走る。1つのdriverで同時に走る`blocking`の呼び出しは24までで、この上限は`std.Tls`の仕事と分け合う。それを超えた呼び出しは順に待つ。ファイルの読み書きのために、別に8本を残す。workerをN個使うrunでは上限はdriverごとにあり、タスクをどのworkerに置くかはランタイムが決める。仮想の時計 (テスト) では、仕事はworker 0の上でその場で動き、上限はない。`blocking`の呼び出しの中で、同じrunのほかの`blocking`の呼び出しの結果を待つCの関数は、上限に達するとデッドロックする ([unsafeの機能](unsafe.md)の「`blocking`の宣言」)
+- ファイルの読み書きはdriverのプールの仕事で、`blocking`のCの呼び出しも同じプールを使う。プールの上限は[I/O](io.md)の「時計と driver」にあり、`blocking`の宣言が何に頼ってよいかは[unsafeの機能](unsafe.md)の「`blocking`の宣言」にある
 - 待つ関数の包みは `std.Net` と同じ形で、結果の番号も同じ 0 から 6 である (上の「`std.Net`」の表)。番号 2 (OS の誤りの種類が ConnectionReset、BrokenPipe、ConnectionAborted) は、種類 `ConnectionReset` の ``<prefix>: broken pipe`` にする。番号 3 から 5 は `std.Net` と同じ種類と文言である。番号 6 は `finish` が投げ、種類は `std.Net` と同じく OS の誤りから最初の5つに写す。文言は prefix と OS の誤りの表示を `: ` でつないだもので、OS の文言を保つ。そのため、ディスクの満杯や読み取り専用の書き先は `Other`、書く権限のないファイルは `PermissionDenied` である。prefix は、開くことでは ``cannot open `<path>` ``、読みでは ``cannot read `<path>` ``、書きでは ``cannot write to `<path>` `` で、パスは開いたときに渡したままのものである。番号 2 から 5 の文言の prefix は、包みが `op_prefix` で記録から読む
 
 この節が名指す`pub`でない関数はexternの行で、[内部の機能](internal.md)の「`std.Stream`の行」にある。

@@ -886,7 +886,7 @@ fn param_type_vars(
         let TypeRefKind::Fn { param, ret, .. } = &signature.types[spine].kind else {
             break;
         };
-        // 預かる引数の値を処理系は写さず、高々1回返すか落とすだけである (docs/spec/internal.md の「`extern`」)
+        // 預かる引数の値を処理系は写さず、高々1回返すか落とすだけである (docs/spec/internal.mdの「`extern`」)
         if held.get(index).copied().unwrap_or(false) {
             spine = *ret;
             continue;
@@ -899,7 +899,7 @@ fn param_type_vars(
         let mut callback = *param;
         if matches!(signature.types[callback].kind, TypeRefKind::Fn { .. }) {
             // コールバックの最後の結果は extern が受け取る値で、extern はそれを高々1回使う。
-            // そこにだけ現れる型変数は `Unr` に固定しない (docs/spec/internal.md の「`extern`」)
+            // そこにだけ現れる型変数は`Unr`に固定しない (docs/spec/internal.mdの「`extern`」)
             while let TypeRefKind::Fn {
                 param, row, ret, ..
             } = &signature.types[callback].kind
@@ -917,7 +917,7 @@ fn param_type_vars(
 }
 
 /// `visit_type_vars` と同じだが、型引数が Kind に効かないハンドルの型 (`Chan a`) の中には下りない。処理系はハンドルの
-/// 即値だけを読み、中身の値に触れないためである (docs/spec/internal.md の「`extern`」)。
+/// 即値だけを読み、中身の値に触れないためである (docs/spec/internal.mdの「`extern`」)。
 fn visit_outside_handles(
     signature: &Signature,
     id: eml_hir::TypeRefId,

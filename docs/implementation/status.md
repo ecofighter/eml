@@ -237,10 +237,10 @@
 ### C の関数の呼び出し
 
 - `extern "C"`と`link`を書けるのは、根のパッケージ、組み込みのパッケージ`std`、根のパッケージのmanifestが`unsafe = true`を付けた依存だけである。ほかのパッケージではE1065になる ([unsafeの機能](../spec/unsafe.md)の「`unsafe`の許し」)
-- 1つの driver で同時に走る `blocking` の呼び出しは24までで、ファイルの読み書きのために8本を残す。戻らない呼び出しを run の終わりに待つ予算は、run 全体で1秒である。どちらも測らずに決めた値で、`eml` からは変えられない ([unsafeの機能](../spec/unsafe.md) の「`blocking`の宣言」、[ロードマップ](../future/roadmap.md) の「非同期」)
+- 1つのdriverで同時に走る`blocking`の呼び出しは24までで、ファイルの読み書きのために8本を残す。戻らない呼び出しをrunの終わりに待つ予算は、run全体で1秒である。どちらも測らずに決めた値で、`eml`からは変えられない ([I/O](../spec/io.md)の「時計と driver」、[ロードマップ](../future/roadmap.md)の「非同期」)
 - 走っている`blocking`の呼び出しは止められない。戻らない呼び出しを抱えたrunは、`exit`やCtrl-Cで止めると予算だけ終わりが遅れる。その後runはほかと同じく終わってヒープを放すが、呼び出しはdriverの`Op::Job`のスレッド1本と、引数の写しと、大きい引数のページを持ち続け、そのハンドルのdtorは呼び出しが戻ったときに走る ([I/O](../spec/io.md)の「時計とdriver」)
 - 失敗したスコープの中の`blocking`の呼び出しは、取り消されてもCの関数が戻るまで待つ。戻らない呼び出しを抱えて失敗した`scope`と根のスコープは戻らず、Ctrl-Cでしか終わらない。Ctrl-Cの後は予算が効く([unsafeの機能](../spec/unsafe.md)の「`blocking`の宣言」)
-- 仮想の時計のrun (テストのハーネスが選ぶ) では、`blocking`の仕事はworker 0の上でその場で動く。戻らない呼び出しは`exit`でもCtrl-Cでも止まらず、runは終わらない。ほかのタスクを待つCの関数も、worker 0を止めたまま戻らない ([unsafeの機能](../spec/unsafe.md)の「`blocking`の宣言」、[テスト戦略](testing.md)の「UI テスト」)
+- 仮想の時計のrun (テストのハーネスが選ぶ) では、`blocking`の仕事はworker 0の上でその場で動く。戻らない呼び出しは`exit`でもCtrl-Cでも止まらず、runは終わらない。ほかのタスクを待つCの関数も、worker 0を止めたまま戻らない ([ネイティブの実行系](../spec/native.md)の「`blocking`の呼び出し」、[テスト戦略](testing.md)の「UIテスト」)
 - コールバック、C の構造体、可変長の引数は渡せない。型の対応は表にある形だけである ([FFI と拡張の設計](../future/ffi.md) の「未決の論点と将来の拡張」)
 - C に貸せる配列は、要素が 64 bit の `UnboxedArray` と `MutUnboxedArray` (`Float` と `Int`) だけである。`float` や 32 bit の整数の buffer を求める API (LP64 の LAPACK など) は呼べない
 - 橋渡しのコードは`MAP_JIT`を使わずに確保するので、macOSのhardened runtimeの下では、entitlement `com.apple.security.cs.allow-unsigned-executable-memory`が要る。リリースの`eml`はこれを付けて署名するが、Developer IDの署名の下ではまだ確かめていない ([配布とGUIの前提](distribution.md)の「macOSの署名と公証」)

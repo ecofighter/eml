@@ -2,7 +2,7 @@
 -- fixtures: only runnable through the test harness
 -- fixture ids: 1030..1032
 -- 走っている `blocking` の呼び出しは、取り消しても止まらない。C の関数が戻ってから、タスクは `Cancelled` で終わり、
--- 引数のハンドルは dtor で1回だけ壊れる。取り消した後に譲っても、鍵を開けるまで `a:` の行は出ない (docs/spec/unsafe.md の「ハンドルの型」)。
+-- 引数のハンドルはdtorで1回だけ壊れる。取り消した後に譲っても、鍵を開けるまで`a:`の行は出ない (docs/spec/unsafe.mdの「ハンドルの型」)。
 
 import std.Async (Async)
 

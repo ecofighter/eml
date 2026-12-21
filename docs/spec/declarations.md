@@ -2,7 +2,7 @@
 
 位置づけ: 規範。言語の群に属する。
 
-トップレベルに書く宣言 (シグネチャと等式、`data`と`type`、`effect`、fixity、クラスとinstance、`pub`) の構文と、HIRで行う検査と脱糖を定める。文法は[文法](grammar.md)にある。stdのモジュールだけが書く`extern`は[内部の機能](internal.md)の「`extern`」に、`unsafe`の許しを持つパッケージが書く`extern "C"`と`link`は[unsafeの機能](unsafe.md)にある。
+トップレベルに書く宣言 (シグネチャと等式、`data`と`type`、`effect`、fixity、クラスとinstance、`pub`) の構文と、HIRで行う検査と脱糖を定める。文法は[文法](grammar.md)にある。標準ライブラリのモジュールだけが書く`extern`は[内部の機能](internal.md)の「`extern`」に、`unsafe`の許しを持つパッケージが書く`extern "C"`と`link`は[unsafeの機能](unsafe.md)にある。
 
 ## シグネチャと等式
 

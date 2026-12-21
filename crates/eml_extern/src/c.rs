@@ -256,7 +256,7 @@ impl CFunction {
     }
 
     /// 呼び出しが `Panic` で中断しうるか。狭める `Int as` の引数は範囲を外れうるし、ハンドルの結果は null になりうる
-    /// (docs/spec/unsafe.md の「型の対応」)。
+    /// (docs/spec/unsafe.mdの「型の対応」)。
     pub fn faults(&self) -> bool {
         faults(&self.params, self.ret)
     }
@@ -333,7 +333,7 @@ fn faults(params: &[CParam], ret: CRet) -> bool {
 
 /// `Int` の引数の幅 `ints` と、結果がハンドルか (`handle_result`) から、呼び出しが `Panic` で中断しうるかを決める。
 /// 型検査は行を作る前にこれで期待する行を決めるので、行の `faults` と食い違わない
-/// (docs/spec/unsafe.md の「型の対応」)。
+/// (docs/spec/unsafe.mdの「型の対応」)。
 pub fn c_faults(ints: impl IntoIterator<Item = CInt>, handle_result: bool) -> bool {
     ints.into_iter().any(CInt::narrows) || handle_result
 }

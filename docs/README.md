@@ -29,7 +29,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [spec/internal.md](spec/internal.md) | 規範 | 内部の機能: 範囲、`extern`、組み込みの表、externの境界、stdのexternの行、stdのモジュールをまたぐ面、隠したexternの操作 |
 | **ツールチェーンの群** | 規範 | ツールチェーンの部品の間の約束と道具。言語の凍結の外にある |
 | [spec/build.md](spec/build.md) | 規範 | `eml build`: コマンド、プロファイルと変種、リンクの引数、利用者のライブラリ、実行系のディレクトリ、manifest、リンカ、通知のコピー、誤りと終了コード |
-| [spec/repl.md](spec/repl.md) | 規範 | REPL の端末: `eml repl` のコマンド、行のまとめ方、結果の表示、割り込み |
+| [spec/repl.md](spec/repl.md) | 規範 | REPLの端末: `eml repl`のコマンド、行のまとめ方、結果の表示、割り込み |
 | [spec/profile.md](spec/profile.md) | 規範 | プロファイラ: 目的と範囲、登録の表、ハンドラ、鎖のたどり方、samplerのスレッド、workerの状態、ファイル、読み込みの記録、コマンド、数え方、道具の表示、制限、割り込まれる呼び出し、信頼の一覧 |
 | [spec/core-ir.md](spec/core-ir.md) | 規範 | Core IR の命令、型の Repr、translate の配置、変換の規則 (単相化と row のビット、`yields` の印、メソッドの解決、導出の生成器)、パス (translate と evidence passing)、LIR への変換、Core IR の verifier |
 | [spec/lir.md](spec/lir.md) | 規範 | LIRの命令、2つのIRに共通する規則 (ブロックの列と構造の規則、出どころ、値の表現、データの配置、位置の規則、末尾の位置の呼び出し)、基本操作と実行の文脈、LIRのパス (boxの挿入、開くパス、縮約、借用のパス、Perceus、reuse) とその境界の不変条件、LIRのverifier、実行の意味、実行の前提、エンジンの約束、追記、実行時エラー |
@@ -68,8 +68,8 @@ eml を実装するエージェントとプログラマのための文書群で�
 |---|---|
 | `eml_syntax` | lexical、layout、grammar |
 | `eml_hir` | declarations、internal、unsafe、expressions、records、modules |
-| `eml_types` | types、linearity、effects、exhaustiveness、records、unsafe |
-| `eml_core_ir` | core-ir、lir、effects |
+| `eml_types` | types、linearity、effects、exhaustiveness、records、internal、unsafe |
+| `eml_core_ir` | core-ir、lir、effects、internal |
 | `eml_lir` | lir |
 | `eml_heap` | object-model |
 | `eml_sched` | [scheduler](spec/scheduler.md)、[tasks](spec/tasks.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_sched`の内部」 |
@@ -79,7 +79,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | `eml_aot` | [native](spec/native.md)の「AOTのobject」と「アプリの始まり」。crateの中は[architecture](implementation/architecture.md)の「`eml_aot`の内部」 |
 | `eml_rtlib` | [native](spec/native.md)の「アプリの始まり」と「実行系のライブラリ」。組み方は[distribution](implementation/distribution.md)の「配布物の配置」 |
 | `eml_cli`の`build` | [build](spec/build.md)、[native](spec/native.md)の「実行系のライブラリ」 |
-| `eml_cli`の`package` | [modules](spec/modules.md)の「パッケージ」「manifest」「manifestの探し方」「パスの扱い」「ライブラリの検査」、[unsafe](spec/unsafe.md)の「`unsafe`の許し」。テストは[testing](implementation/testing.md)の「CLI のテスト」と「パッケージのテスト」 |
+| `eml_cli`の`package` | [modules](spec/modules.md)の「パッケージ」「manifest」「manifestの探し方」「パスの扱い」「ライブラリの検査」、[unsafe](spec/unsafe.md)の「`unsafe`の許し」。テストは[testing](implementation/testing.md)の「CLIのテスト」と「パッケージのテスト」 |
 | `eml_runtime` | [native](spec/native.md)、[tasks](spec/tasks.md)、[internal](spec/internal.md)の「externの境界」。crateの中は[architecture](implementation/architecture.md)の「`eml_runtime`の内部」 |
 | `eml_tls` | [stdlib](spec/stdlib.md)の「`std.Tls`」。crateの中は[architecture](implementation/architecture.md)の「`eml_tls`の内部」 |
 | `eml_gui` | [stdlib](spec/stdlib.md)の「`std.Gui`」。crateの中は[architecture](implementation/architecture.md)の「`eml_gui`の内部」。配布とライセンスは[distribution](implementation/distribution.md) |
@@ -89,7 +89,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 ## 文書の扱い
 
 - `spec/` が実装の規範である。仕様を変えるときは、`spec/` の該当文書を、規則を実装するコミットと同じコミットで直す。どのコミットでも、`spec/` が書く規則はそのコミットのコードが満たす。コードのコメントは `spec/` の節を引く。
-- `spec/`のどのファイルも、言語、unsafe、internal、ツールチェーンの4つの群のどれか1つに属し、3行目の`位置づけ:`の行の2つ目の文でそれを書く。「文書の地図」は、群ごとの太字の行の下にその群のファイルを並べ、2つは一致する ([テスト戦略](implementation/testing.md)の「文書の引用の検査」)。群をまたぐ文は、節ごとに印を付けず、文を動かして群を分ける。
+- `spec/`のどのファイルも、言語、unsafe、internal、ツールチェーンの4つの群のどれか1つに属し、3行目の`位置づけ:`の行の2つ目の文でそれを書く。「文書の地図」は、群ごとの太字の行の下にその群のファイルを並べ、2つは一致する ([テスト戦略](implementation/testing.md)の「文書の引用の検査」)。群をまたぐ文は、節ごとに印を付けず、文を動かして群を分ける。群をディレクトリで分けないのは、引用が名指すのはファイルのパスで、ファイルが群を移るとパスが変わるためである。
 - `docs/` の文書は、今の状態を書く。段の名前と時期、前の状態との対比、決定の日付は書かない。経緯は git の履歴に任せる。例外は `reports/` で、書いた時点のまま残す。コミットのハッシュを書くのは `implementation/benchmarks.md` だけである。
 - 規則の理由と、採らなかった案は、その規則を定める文書の隣に書く。時期は書かず、「〜にすると〜になるため採らない」のように今の形の理由として書く。
 - 制限の置き場所は、診断で検査するか意味を定めた制限なら `spec/`、まだ作っていないことと遅いことなら `implementation/status.md` である。未対応の構文は、どの段階が E0004 を出すかを `spec/` に書き、`status.md` の「まだないもの」は機能を1行で挙げて `future/roadmap.md` の項目を引く。`status.md` は `spec/` の制限を1行で挙げてリンクする。

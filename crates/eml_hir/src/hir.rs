@@ -84,7 +84,7 @@ pub enum TypeDefKind {
     /// 宣言した順のコンストラクタ。
     Data { constructors: Vec<ConstructorId> },
     /// `extern "C" data T drop "f"`。型引数のない不透明な `Lin` のハンドルで、`dtor` は物体を解放するときに呼ぶ C の
-    /// 関数の記号である (docs/spec/unsafe.md の「ハンドルの型」)。
+    /// 関数の記号である (docs/spec/unsafe.mdの「ハンドルの型」)。
     CHandle { dtor: Option<String> },
 }
 
@@ -262,7 +262,7 @@ pub enum FunctionKind {
     /// シグネチャを持たず、引数 `()` を1つ受ける。名前の表には入らない (docs/spec/modules.md の「REPL のセッション」)。
     Input(InputKind),
     /// `extern "C"` のシグネチャ。本体を持たず、宣言したモジュールの `link` から解決する C の関数を呼ぶ
-    /// (docs/spec/unsafe.md の「`extern "C"`」)。
+    /// (docs/spec/unsafe.mdの「`extern "C"`」)。
     C(CDeclId),
 }
 

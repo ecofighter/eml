@@ -63,7 +63,7 @@ start_task f =
 resume_task : (once Wake -> <IO> Unit) -> Wake -> <IO> Unit
 resume_task k w = k w
 
--- タスクの底。値は預かる行にそのまま渡す (docs/spec/internal.md の「`extern`」)
+-- タスクの底。値は預かる行にそのまま渡す (docs/spec/internal.mdの「`extern`」)
 bottom : (Unit -> <IO, Panic, Async> a) -> Unit -> <IO, Async> Unit
 bottom f () =
   match try_all f with
@@ -323,7 +323,7 @@ io_wait op =
   else await_io op
 
 -- 外の取り消しで外れない `io_wait`。`wait_closed` と同じく shield の中で待つので、いつも `Woke` で戻る。`shield` は
--- 本体の行に `Panic` を求めるので、`std.Net` の `<IO, Async>` の包みのためにここで包む (docs/spec/internal.md の「stdのモジュールをまたぐ面」)
+-- 本体の行に`Panic`を求めるので、`std.Net`の`<IO, Async>`の包みのためにここで包む (docs/spec/internal.mdの「stdのモジュールをまたぐ面」)
 pub io_wait_shielded : OpId -> <IO, Async> OpId
 io_wait_shielded op =
   shield_enter ()
