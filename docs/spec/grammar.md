@@ -1,6 +1,6 @@
 # 文法
 
-位置づけ: 規範。
+位置づけ: 規範。言語の群に属する。`extern`と`link`のitemの規則は、[内部の機能](internal.md)と[unsafeの機能](unsafe.md)にある。
 
 parser が受け付ける文法と、文法だけでは表しきれない補足の規則を定める。各構文の意味と脱糖は [宣言](declarations.md)、[式](expressions.md)、[直積型とレコード](records.md)、[モジュールと名前解決](modules.md) で扱う。
 

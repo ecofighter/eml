@@ -1,6 +1,6 @@
 # エフェクトと handler
 
-位置づけ: 規範。
+位置づけ: 規範。言語の群に属する。
 
 エフェクト操作の多重度、`Lin` 値の持ち越し規則、handler の意味、extern のエフェクトである組み込みの `IO` と、標準ライブラリの `FileIn` を定める。`effect` 宣言と handler の構文は [宣言](declarations.md) と [式](expressions.md) で扱い、この文書では意味を定める。
 
