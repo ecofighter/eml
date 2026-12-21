@@ -48,7 +48,7 @@ Qtは、`eml`でも、これから作るネイティブの出力でも、LGPL-3.
 emlの配布物は、次の4つを`share/doc/eml/`に入れる。`nix/dist.sh`が置く (下の「配布物の配置」)。
 
 - `LICENSE.txt`: emlのライセンス (MIT)
-- `THIRD-PARTY-LICENSES.md`: バイナリに入る他者のクレートとRustの標準ライブラリの一覧と全文に、クレートでないGUIのtoolkitを書く「System libraries」の節が続く。`nix/third-party-licenses.sh`が生成するので手では直さない (下の「他者のクレートのライセンス」)
+- `THIRD-PARTY-LICENSES.md`: バイナリに入る他者のクレート、Rustの標準ライブラリ、Unicodeの文字のデータの一覧と全文に、クレートでないGUIのtoolkitを書く「System libraries」の節が続く。`nix/third-party-licenses.sh`が生成するので手では直さない (下の「他者のクレートのライセンス」)
 - `GPL-3.0.txt`と`LGPL-3.0.txt`: FSFの文面をそのまま置いたもの。リポジトリでは`licenses/`にある。LGPLv3はGNU GPLv3に許可を足す形で、4節のbが両方の全文を添えることを求める
 
 誰が何を配るかは、次の3つの場合で決まる。
@@ -186,7 +186,7 @@ GUIのbackendが使うクレート (`taffy`、`slotmap`、`smallvec`、serdeの�
 
 通知のファイルは5つあり、どれも`nix/third-party-licenses.sh`がcargo-aboutで生成してコミットする。手では直さない。
 
-- `THIRD-PARTY-LICENSES.md`: `eml`バイナリの通知。`eml_cli`のクレート、Rustの標準ライブラリ、システムのライブラリの3つの節からなる
+- `THIRD-PARTY-LICENSES.md`: `eml`バイナリの通知。`eml_cli`のクレート、Rustの標準ライブラリ、Unicodeの文字のデータ、システムのライブラリの4つの節からなる。Unicodeの文字のデータの節は、診断の表示が使う文字の幅の表`crates/eml_diagnostics/width.txt`の見出しにあるライセンスの文を、スクリプトがそのまま写したものである ([診断の出し方](diagnostics.md)の「文字の幅」)
 - `licenses/runtime/<変種>.md`: 実行系のライブラリの変種ごとの通知。アプリと一緒に配るので、このファイルだけで足りるように書く。emlの実行系と標準ライブラリ自身のMITの文面 (`LICENSE.txt`)、その変種のfeatureで`eml_rtlib`をcargo-aboutにかけたクレート、Rustの標準ライブラリの節からなる。`gui`の変種では、システムのライブラリの節と、GPL-3.0とLGPL-3.0の全文が続く
 
 変種の名前と`eml_rtlib`のfeatureは`nix/variants.sh`の表から取る。変種の名前を書くスクリプトはこのファイルだけで、ほかのスクリプトはこれを読み込んで表を回る。クレートの一覧は、どの通知もCIの4つのtargetを合わせたものである。

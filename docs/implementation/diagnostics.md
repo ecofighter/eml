@@ -8,6 +8,40 @@
 
 E0xxx は `eml_syntax::codes` (E0004 だけは `eml_diagnostics`)、E1xxx は `eml_hir::codes`、E2xxx、E3xxx、E4xxx は `eml_types::codes` に置く。
 
+## 文字の幅
+
+診断の表示が使う、文字の幅の表である。表はRustの実装とemlの実装が同じファイルを読み、端末やcrateの版に左右されない。
+
+- **W-1 固定した入力 (Unicode 18.0.0)。**
+  - `https://www.unicode.org/Public/18.0.0/ucd/EastAsianWidth.txt`、SHA-256 `a0cf29eacd00cfcaec4381c6b7c281685f18dbb4e7ff82b4076ccb342ca839aa`
+  - `https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedGeneralCategory.txt`、SHA-256 `d6b151d2d40ee9b1876d26f417980f45ffae47b6055ccf7203cb31f07a030f94`
+  - `https://www.unicode.org/license.txt`、SHA-256 `e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96` (39行。「Copyright © 1991-2026 Unicode, Inc.」)
+- **W-2 作り方。** 各行のデータの部分`RANGE ; VALUE`だけを読み、`#`より後は落とす。コードポイントcpについて、
+  - General_CategoryがMn、Me、Cfなら幅0
+  - そうでなく、East_Asian_WidthがWかFなら幅2
+  - ほかは幅1 (A、N、Na、Hと、どの行にもないコードポイント。`@missing`の既定はNである)
+
+  WでもMnでもある7つのコードポイント (U+302A〜U+302D、U+3099〜U+309A、U+16FE4) では、幅0の規則が勝つ。
+
+  この表が約束するのは、実装どうしが一致することで、端末で揃うことではない。揃わない場合として、見える前置の書式の文字 (Cf: U+0600〜U+0605、U+06DD、U+070F、U+08E2) は0と数え、ハングルの字母の中声と終声 (U+1160〜U+11FF) は1と数え、テキストの表示の基底の文字にVS16が続くと1と数える。
+- **W-4 ファイル`crates/eml_diagnostics/width.txt`と読み方。**
+  - UTF-8で、行の終わりはLFだけで、ファイルはLFで終わる。空の行も、終わりの空白もない。
+  - `#`で始まる行は注釈で、読み手は飛ばす。
+  - ほかの行はデータの行`FIRST..LAST W`である。FIRSTとLASTは4桁以上の大文字の16進で、両端を含む (1つのコードポイントは`X..X`と書く)。空白1つの後にWを書き、Wは0か2である。
+  - データの行は、U+0000..U+10FFFFの上で幅の等しい最大の連なりで、昇順に並ぶ。挙げないコードポイントの幅は1である。
+  - 見出しの注釈が先に来る。作ったとおり、次の順である。
+    1. 手で直さないことを書く行
+    2. Unicodeの版
+    3. 2つの入力のURLとSHA-256
+    4. 作り方の3行
+    5. 行の形の1行
+    6. 文「This file is derived from the Unicode Character Database and is covered by the following licence.」
+    7. `license.txt` (W-1) の全文。どの行にも`# `を前に付け、空の行は`#`と書く
+  - 表は固定した版を変えるときだけ作り直し、同じコミットでどの見本も確かめ直す。
+- **W-5 大きさ。** データの行は506 (幅0が379、幅2が127)、見出しは50行である。
+
+表を作り直すには、W-1の3つのファイルを1つのディレクトリDIRに落とし、`python3 -I nix/width-table.py DIR`を流す。`--check`を付けると何も書かずに比べ、違えば1で終わる。入力のハッシュがW-1と違えば、どちらの形でも2で終わる。表かスクリプトを変えたときは、`--check`で確かめる。
+
 ## 番号ごとの出し方
 
 番号の意味は [診断](../spec/diagnostics.md) の「割り当て済みの番号」が定める。この表は、表示の決まりがある番号について、今の行の全体を写したものである。

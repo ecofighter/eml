@@ -60,6 +60,24 @@ about() {
   fi
 }
 
+# 診断の表示が使う文字の幅の表はUnicodeの文字のデータから作るので、emlのバイナリはそのデータを含む。ライセンスの文は
+# 表の見出しにあるものを写し、写しを2つ持たない (docs/implementation/distribution.mdの「他者のクレートのライセンス」)
+width_table=crates/eml_diagnostics/width.txt
+grep -qx '# UNICODE LICENSE V3' "$width_table" || fail "${width_table}の見出しにUnicode License v3の文がない"
+unicode_section() {
+  cat <<'EOF'
+## Unicode character data
+
+The `eml` binary contains a table of character display widths derived from the
+Unicode Character Database (`EastAsianWidth.txt` and
+`DerivedGeneralCategory.txt`). The data is used under the Unicode License v3:
+
+````text
+EOF
+  sed -n -e '/^[^#]/q' -e '/^# UNICODE LICENSE V3$/,$p' "$width_table" | sed -e 's/^# //' -e 's/^#$//'
+  printf '````\n'
+}
+
 # 標準ライブラリの節は、devShellのtoolchainのrust-srcから作る。rust-srcは`library/Cargo.lock`と`vendor`を持つので、
 # crates.ioをvendorに差し替えてネットワークなしで解決できる。木の中のcrateが使うnightlyの機能を読むために
 # RUSTC_BOOTSTRAPが要る
@@ -109,13 +127,15 @@ std_about "$work/std-all.md" --all-features
 extra=$(comm -13 <(listed "$work/std.md") <(listed "$work/std-all.md"))
 [ -z "$extra" ] || fail "stdのほかのfeatureが通知にないcrateを足す: $extra"
 
-# ツールの通知: eml_cliのcrate、標準ライブラリ、システムのライブラリ。feature gui-nativeが足すnativeのGUIのbackendの
+# ツールの通知: eml_cliのcrate、標準ライブラリ、Unicodeの文字のデータ、システムのライブラリ。feature gui-nativeが足すnativeのGUIのbackendの
 # crateも数える
 about "$work/tool-crates.md" --features gui-native -m crates/eml_cli/Cargo.toml about.hbs
 {
   cat "$work/tool-crates.md"
   printf '\n'
   cat "$work/std.md"
+  printf '\n'
+  unicode_section
   printf '\n'
   cat licenses/system-libraries.md
 } >"$work/THIRD-PARTY-LICENSES.md"
