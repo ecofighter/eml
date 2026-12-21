@@ -3,12 +3,9 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/types/compute_performs_async.em
 ---
-[E2002] Error: `yield_now` performs `IO`, `Async`, which this lambda does not allow
-   ╭─[ check-fail/types/compute_performs_async.em:6:27 ]
-   │
- 6 │   Async.compute (fn () -> Async.yield_now ())
-   │   ──────┬──────           ─────────┬────────  
-   │         ╰───────────────────────────────────── argument 1 of `compute` does not allow it
-   │                                    │          
-   │                                    ╰────────── this call performs `IO`, `Async`
-───╯
+error[E2002]: `yield_now` performs `IO`, `Async`, which this lambda does not allow
+ --> check-fail/types/compute_performs_async.em:6:27
+  |
+6 |   Async.compute (fn () -> Async.yield_now ())
+  |   ------------- argument 1 of `compute` does not allow it
+  |                           ^^^^^^^^^^^^^^^^^^ this call performs `IO`, `Async`

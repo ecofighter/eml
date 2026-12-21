@@ -3,19 +3,16 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/names/unknown_qualifier/main.em
 ---
-[E1031] Error: unknown module qualifier `Report.Csv`
-   ╭─[ check-fail/names/unknown_qualifier/main.em:7:18 ]
-   │
- 7 │   println (show (Report.Csv.parse "a"))
-   │                  ─────┬────  
-   │                       ╰────── no import gives this qualifier
-   │ 
-   │ Help: the import of `Report.Csv` gives the qualifier `Csv`; write `Csv.parse`
-───╯
-[E1031] Error: unknown module qualifier `Json`
-   ╭─[ check-fail/names/unknown_qualifier/main.em:8:18 ]
-   │
- 8 │   println (show (Json.parse "b"))
-   │                  ──┬─  
-   │                    ╰─── no import gives this qualifier
-───╯
+error[E1031]: unknown module qualifier `Report.Csv`
+ --> check-fail/names/unknown_qualifier/main.em:7:18
+  |
+7 |   println (show (Report.Csv.parse "a"))
+  |                  ^^^^^^^^^^ no import gives this qualifier
+  |
+  = help: the import of `Report.Csv` gives the qualifier `Csv`; write `Csv.parse`
+
+error[E1031]: unknown module qualifier `Json`
+ --> check-fail/names/unknown_qualifier/main.em:8:18
+  |
+8 |   println (show (Json.parse "b"))
+  |                  ^^^^ no import gives this qualifier

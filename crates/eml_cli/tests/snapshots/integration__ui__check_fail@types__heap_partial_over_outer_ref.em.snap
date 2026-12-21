@@ -3,24 +3,15 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/types/heap_partial_over_outer_ref.em
 ---
-[E2001] Error: mismatched types
-    ╭─[ check-fail/types/heap_partial_over_outer_ref.em:11:15 ]
-    │
- 11 │     run_heap (go r1))
-    │     ────┬───  ──┬──  
-    │         ╰──────────── argument 1 of `run_heap`
-    │                 │    
-    │                 ╰──── expected `Unit -> <Heap h2 | _> _`, found `Unit -> <Heap h1 | _> Int`
-    │
-    ├─[ check-fail/types/heap_partial_over_outer_ref.em:11:15 ]
-    │
-  9 │   let n = run_heap (fn () ->
-    │           ────┬───  
-    │               ╰───── `h1` is the region of this `run_heap`
-    │ 
- 11 │     run_heap (go r1))
-    │     ────┬───  
-    │         ╰───── `h2` is the region of this `run_heap`
-    │ 
-    │ Note: a `Ref` of one `run_heap` cannot be used directly inside another
-────╯
+error[E2001]: mismatched types
+  --> check-fail/types/heap_partial_over_outer_ref.em:11:15
+   |
+ 9 |   let n = run_heap (fn () ->
+   |           -------- `h1` is the region of this `run_heap`
+10 |     let r1 = new 1
+11 |     run_heap (go r1))
+   |     -------- argument 1 of `run_heap`
+   |     -------- `h2` is the region of this `run_heap`
+   |               ^^^^^ expected `Unit -> <Heap h2 | _> _`, found `Unit -> <Heap h1 | _> Int`
+   |
+   = note: a `Ref` of one `run_heap` cannot be used directly inside another

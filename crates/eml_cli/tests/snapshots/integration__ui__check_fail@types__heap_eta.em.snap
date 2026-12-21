@@ -3,18 +3,13 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/types/heap_eta.em
 ---
-[E2024] Error: a value of the region `h1` can escape its `run_heap`
-   ╭─[ check-fail/types/heap_eta.em:6:30 ]
-   │
- 6 │   let run = fn f -> run_heap f
-   │                ┬    ────┬─── ┬  
-   │                ╰──────────────── `f` is bound outside `run_heap`
-   │                         │    │  
-   │                         ╰─────── the region `h1` of this `run_heap`
-   │                              │  
-   │                              ╰── here the type of `f` becomes `Unit -> <Heap h1> Int`, which mentions `h1`
-   │ 
-   │ Help: write the function as a lambda in the argument, or as a top-level function with a signature
-   │ 
-   │ Note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it
-───╯
+error[E2024]: a value of the region `h1` can escape its `run_heap`
+ --> check-fail/types/heap_eta.em:6:30
+  |
+6 |   let run = fn f -> run_heap f
+  |                - `f` is bound outside `run_heap`
+  |                     -------- the region `h1` of this `run_heap`
+  |                              ^ here the type of `f` becomes `Unit -> <Heap h1> Int`, which mentions `h1`
+  |
+  = note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it
+  = help: write the function as a lambda in the argument, or as a top-level function with a signature

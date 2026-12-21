@@ -3,10 +3,8 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/names/handle_io.em
 ---
-[E1009] Error: `IO` cannot be handled
-   ╭─[ check-fail/names/handle_io.em:5:11 ]
-   │
- 5 │     | ctl println text k -> k ()
-   │           ───┬───  
-   │              ╰───── `println` is an extern function with the effect `IO`
-───╯
+error[E1009]: `IO` cannot be handled
+ --> check-fail/names/handle_io.em:5:11
+  |
+5 |     | ctl println text k -> k ()
+  |           ^^^^^^^ `println` is an extern function with the effect `IO`

@@ -3,23 +3,14 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/types/heap_local_function_argument.em
 ---
-[E2024] Error: a value of the region `h1` can escape its `run_heap`
-   ╭─[ check-fail/types/heap_local_function_argument.em:7:27 ]
-   │
- 7 │   println (show (run_heap body))
-   │                           ──┬─  
-   │                             ╰─── here the type of `body` comes to mention `h1`
-   │
-   ├─[ check-fail/types/heap_local_function_argument.em:7:27 ]
-   │
- 6 │   let body () = get (new 1)
-   │       ──┬─  
-   │         ╰─── `body` is bound outside `run_heap`
- 7 │   println (show (run_heap body))
-   │                  ────┬───  
-   │                      ╰───── the region `h1` of this `run_heap`
-   │ 
-   │ Help: write the function as a lambda in the argument, or as a top-level function with a signature
-   │ 
-   │ Note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it
-───╯
+error[E2024]: a value of the region `h1` can escape its `run_heap`
+ --> check-fail/types/heap_local_function_argument.em:7:27
+  |
+6 |   let body () = get (new 1)
+  |       ---- `body` is bound outside `run_heap`
+7 |   println (show (run_heap body))
+  |                  -------- the region `h1` of this `run_heap`
+  |                           ^^^^ here the type of `body` comes to mention `h1`
+  |
+  = note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it
+  = help: write the function as a lambda in the argument, or as a top-level function with a signature

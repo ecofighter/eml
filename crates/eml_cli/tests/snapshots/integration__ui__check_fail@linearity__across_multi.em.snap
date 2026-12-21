@@ -3,28 +3,18 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/linearity/across_multi.em
 ---
-[E3006] Error: the array variable `a` must be used exactly once, but it is kept alive across a call that may resume more than once
-    ╭─[ check-fail/linearity/across_multi.em:10:3 ]
-    │
- 10 │ ╭─▶   var a = MutArray.make 2 0
-    ┆ ┆   
- 12 │ ├─▶   Array.get (MutArray.freeze a) 0
-    │ │                                       
-    │ ╰─────────────────────────────────────── the scope of this `var` may perform `choose`, a `multi` operation
-    │
-    ├─[ check-fail/linearity/across_multi.em:10:3 ]
-    │
- 10 │   var a = MutArray.make 2 0
-    │   ────────────┬────────────  
-    │               ╰────────────── `a` holds its array until the end of its scope
-    │
-    ├─[ check-fail/linearity/across_multi.em:10:3 ]
-    │
-  6 │   multi choose : Unit -> Bool
-    │         ───┬──  
-    │            ╰──── `choose` is declared `multi` here
-    │ 
-    │ Help: perform the `multi` operation outside the scope of `a`
-    │ 
-    │ Note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
-────╯
+error[E3006]: the array variable `a` must be used exactly once, but it is kept alive across a call that may resume more than once
+  --> check-fail/linearity/across_multi.em:10:3
+   |
+ 6 |   multi choose : Unit -> Bool
+   |         ------ `choose` is declared `multi` here
+...
+10 |   var a = MutArray.make 2 0
+   |   ------------------------- `a` holds its array until the end of its scope
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^ the scope of this `var` may perform `choose`, a `multi` operation
+11 |   a[0] <- if choose () then 1 else 2
+12 |   Array.get (MutArray.freeze a) 0
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the scope of this `var` may perform `choose`, a `multi` operation
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+   = help: perform the `multi` operation outside the scope of `a`

@@ -3,33 +3,28 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/syntax/invalid_char_literals.em
 ---
-[E0016] Error: empty character literal
-   ╭─[ check-fail/syntax/invalid_char_literals.em:2:9 ]
-   │
- 2 │ empty = ''
-   │         ─┬  
-   │          ╰── a character literal holds exactly one character
-───╯
-[E0016] Error: character literal `'ab'` has more than one character
-   ╭─[ check-fail/syntax/invalid_char_literals.em:5:8 ]
-   │
- 5 │ many = 'ab'
-   │        ──┬─  
-   │          ╰─── a character literal holds exactly one character
-   │ 
-   │ Help: write a string: `"ab"`
-───╯
-[E0008] Error: unknown escape sequence `\q`
-   ╭─[ check-fail/syntax/invalid_char_literals.em:8:12 ]
-   │
- 8 │ unknown = '\q'
-   │            ─┬  
-   │             ╰── not a valid escape
-───╯
-[E0008] Error: invalid unicode escape `\u{D800}`
-    ╭─[ check-fail/syntax/invalid_char_literals.em:11:14 ]
-    │
- 11 │ surrogate = '\u{D800}'
-    │              ────┬───  
-    │                  ╰───── expected `\u{` followed by 1 to 6 hex digits and `}`
-────╯
+error[E0016]: empty character literal
+ --> check-fail/syntax/invalid_char_literals.em:2:9
+  |
+2 | empty = ''
+  |         ^^ a character literal holds exactly one character
+
+error[E0016]: character literal `'ab'` has more than one character
+ --> check-fail/syntax/invalid_char_literals.em:5:8
+  |
+5 | many = 'ab'
+  |        ^^^^ a character literal holds exactly one character
+  |
+  = help: write a string: `"ab"`
+
+error[E0008]: unknown escape sequence `\q`
+ --> check-fail/syntax/invalid_char_literals.em:8:12
+  |
+8 | unknown = '\q'
+  |            ^^ not a valid escape
+
+error[E0008]: invalid unicode escape `\u{D800}`
+  --> check-fail/syntax/invalid_char_literals.em:11:14
+   |
+11 | surrogate = '\u{D800}'
+   |              ^^^^^^^^ expected `\u{` followed by 1 to 6 hex digits and `}`

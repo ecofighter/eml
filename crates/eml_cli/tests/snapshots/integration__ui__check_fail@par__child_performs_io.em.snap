@@ -3,12 +3,9 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/par/child_performs_io.em
 ---
-[E2001] Error: mismatched types
-    ╭─[ check-fail/par/child_performs_io.em:11:24 ]
-    │
- 11 │   let (a, b) = Par.par noisy (fn () -> 2)
-    │                ───┬─── ──┬──  
-    │                   ╰─────────── argument 1 of `par`
-    │                          │    
-    │                          ╰──── expected `Unit -> <Panic> _`, found `Unit -> <IO | _> Int`
-────╯
+error[E2001]: mismatched types
+  --> check-fail/par/child_performs_io.em:11:24
+   |
+11 |   let (a, b) = Par.par noisy (fn () -> 2)
+   |                ------- argument 1 of `par`
+   |                        ^^^^^ expected `Unit -> <Panic> _`, found `Unit -> <IO | _> Int`

@@ -971,7 +971,7 @@ U0 → U1 → U2 → U3 → Closeの一直線である。U1の表がないとU2�
 | F-4 | 表示はD-19を守る | G-7とG-12の`grep`。`src/render`を読む |
 | F-5 | 表とライセンスの節はG-6とG-11を満たす | U1の完了の条件を流し直す |
 | F-6 | スナップショットは1回だけ変わる | Closeの完了の条件 |
-| F-7 | `docs/`とコードが段の名前、日付、`docs/plans/`、この計画の番号を書かない | Closeの1のgrep。`git grep -nE '\b(D|G|U)-[0-9]+\b' -- crates/eml_diagnostics nix/width-table.py` → 空 |
+| F-7 | `docs/`とコードが段の名前、日付、`docs/plans/`、この計画の番号を書かない | Closeの1のgrep。`LC_ALL=C git grep -nP '(?<!」の)\b(D|G|U|R)-[0-9]+\b' -- crates/eml_diagnostics nix/width-table.py` → 空 (文書の規則の番号は`「表示」のD-6`の形で引く) |
 | F-8 | 新しい日本語は9.の決まりに従う | 足した行で、日本語とバッククォートやラテン文字の間の空白を探す |
 
 - 利用者が手で確かめること: なし。見た目の変化は14.の例で承認する

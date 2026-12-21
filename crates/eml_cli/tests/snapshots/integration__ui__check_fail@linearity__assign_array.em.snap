@@ -3,20 +3,13 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/linearity/assign_array.em
 ---
-[E3008] Error: the array variable `a` cannot be assigned with `<-`
-   ╭─[ check-fail/linearity/assign_array.em:7:3 ]
-   │
- 7 │   a <- MutArray.make 4 0
-   │   ───────────┬──────────  
-   │              ╰──────────── this assigns to `a`
-   │
-   ├─[ check-fail/linearity/assign_array.em:7:3 ]
-   │
- 6 │   var a = MutArray.make 3 0
-   │   ────────────┬────────────  
-   │               ╰────────────── `a` is declared here
-   │ 
-   │ Help: write the elements with `a[i] <- e`, or keep the new array in another `var`
-   │ 
-   │ Note: assigning would discard the old array, which is a linear value
-───╯
+error[E3008]: the array variable `a` cannot be assigned with `<-`
+ --> check-fail/linearity/assign_array.em:7:3
+  |
+6 |   var a = MutArray.make 3 0
+  |   ------------------------- `a` is declared here
+7 |   a <- MutArray.make 4 0
+  |   ^^^^^^^^^^^^^^^^^^^^^^ this assigns to `a`
+  |
+  = note: assigning would discard the old array, which is a linear value
+  = help: write the elements with `a[i] <- e`, or keep the new array in another `var`

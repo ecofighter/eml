@@ -92,6 +92,8 @@
 | RC | すべての実行テストを検査モードで流す。違反があればテストを失敗させる |
 | ランタイム (`eml_heap`) | 下の「`eml_heap` の検証」 |
 
+診断の表示は、言語に依らない見本でも確かめる。`crates/eml_diagnostics/tests/samples.rs`は`tests/diag/samples.txt`を読み、どの見本も表示して、期待する出力とバイト単位で比べる。どの出力にも禁じた文字がないことと、読み手が形の誤った入力を断ることも、誤りの種類ごとの短い入力で確かめる。期待する出力は規則から手で書き、出力を写して受け入れる手段は持たない ([診断の出し方](diagnostics.md)の「表示の見本」)。文字の幅は、`crates/eml_diagnostics/src/render/width.rs`のテストが、どのスカラー値でも引いた幅が`width.txt`と等しいことを確かめる。表を作り直すスクリプトは`nix/width-table.py`で、表かスクリプトを変えたときに`--check`で流す ([診断の出し方](diagnostics.md)の「文字の幅」)。
+
 ## `eml_heap` の検証
 
 `eml_heap` ([オブジェクトモデル](../spec/object-model.md)) は、Verus、単体テスト、期待値の表、Miriで確かめる。`eml run`のネイティブのコードは`eml_heap`の上で動くので、ソースのプログラムで`eml_heap`を通すのは、UIテスト (下の「モード」)、`crates/eml_cli/tests/bench.rs`と`scaling.rs`、`crates/eml_cli/tests/cli.rs`の`eml run`のテスト、`crates/eml_cli/tests/std_invariants.rs`である。メモリの安全と核の正しさはVerusの証明が受け持ち、単体テストは動作を、期待値の表はexternの結果が変わらないことを、MiriはVerusで確かめない部分 (信頼の一覧) を確かめる。速いモードの命令の数は`bench/heap.sh`で測る ([計測の基準](benchmarks.md)の「命令の数の測り方」)。

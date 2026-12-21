@@ -3,25 +3,20 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/types/heap_qualified_value.em
 ---
-[E2025] Error: `run_heap` must be applied to its argument
-   ╭─[ check-fail/types/heap_qualified_value.em:7:11 ]
-   │
- 7 │   let f = H.run_heap
-   │           ─────┬────  
-   │                ╰────── `run_heap` is used here as a value
-   │ 
-   │ Help: apply it directly, as in `run_heap (fn () -> ...)`, or write `use run_heap` before the rest of the block
-   │ 
-   │ Note: each application of `run_heap` makes a new region; as a value it could run two regions under one type
-───╯
-[E2025] Error: `run_heap` must be applied to its argument
-   ╭─[ check-fail/types/heap_qualified_value.em:8:11 ]
-   │
- 8 │   let g = run_heap
-   │           ────┬───  
-   │               ╰───── `run_heap` is used here as a value
-   │ 
-   │ Help: apply it directly, as in `run_heap (fn () -> ...)`, or write `use run_heap` before the rest of the block
-   │ 
-   │ Note: each application of `run_heap` makes a new region; as a value it could run two regions under one type
-───╯
+error[E2025]: `run_heap` must be applied to its argument
+ --> check-fail/types/heap_qualified_value.em:7:11
+  |
+7 |   let f = H.run_heap
+  |           ^^^^^^^^^^ `run_heap` is used here as a value
+  |
+  = note: each application of `run_heap` makes a new region; as a value it could run two regions under one type
+  = help: apply it directly, as in `run_heap (fn () -> ...)`, or write `use run_heap` before the rest of the block
+
+error[E2025]: `run_heap` must be applied to its argument
+ --> check-fail/types/heap_qualified_value.em:8:11
+  |
+8 |   let g = run_heap
+  |           ^^^^^^^^ `run_heap` is used here as a value
+  |
+  = note: each application of `run_heap` makes a new region; as a value it could run two regions under one type
+  = help: apply it directly, as in `run_heap (fn () -> ...)`, or write `use run_heap` before the rest of the block

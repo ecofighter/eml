@@ -37,13 +37,11 @@ fn stray_tokens_are_one_error_until_the_next_item() {
         WHITESPACE@3..4 " "
         INT@4..5 "3"
     ---
-    [E0003] Error: expected an item
-       ╭─[ test.em:1:1 ]
-       │
-     1 │ 1 2 3
-       │ ┬  
-       │ ╰── not the start of an item
-    ───╯
+    error[E0003]: expected an item
+     --> test.em:1:1
+      |
+    1 | 1 2 3
+      | ^ not the start of an item
     "#);
 }
 

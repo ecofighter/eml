@@ -3,21 +3,13 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/types/heap_escape_through_var.em
 ---
-[E2024] Error: a value of the region `h1` can escape its `run_heap`
-   ╭─[ check-fail/types/heap_escape_through_var.em:7:30 ]
-   │
- 7 │   run_heap (fn () -> cell <- Some (new 1))
-   │                              ──────┬─────  
-   │                                    ╰─────── here the type of `cell` comes to mention `h1`
-   │
-   ├─[ check-fail/types/heap_escape_through_var.em:7:30 ]
-   │
- 6 │   var cell = None
-   │   ───────┬───────  
-   │          ╰───────── `cell` is bound outside `run_heap`
- 7 │   run_heap (fn () -> cell <- Some (new 1))
-   │   ────┬───  
-   │       ╰───── the region `h1` of this `run_heap`
-   │ 
-   │ Note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it
-───╯
+error[E2024]: a value of the region `h1` can escape its `run_heap`
+ --> check-fail/types/heap_escape_through_var.em:7:30
+  |
+6 |   var cell = None
+  |   --------------- `cell` is bound outside `run_heap`
+7 |   run_heap (fn () -> cell <- Some (new 1))
+  |   -------- the region `h1` of this `run_heap`
+  |                              ^^^^^^^^^^^^ here the type of `cell` comes to mention `h1`
+  |
+  = note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it

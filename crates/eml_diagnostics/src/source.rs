@@ -1,4 +1,5 @@
 use std::fmt;
+use std::ops::Range;
 
 use text_size::TextSize;
 
@@ -28,11 +29,9 @@ pub struct SourceFiles {
 struct SourceFile {
     path: String,
     text: String,
-    /// 各行の先頭の位置で、最初はいつも 0 である。`line_col` と `char_index` は1つのファイルに何度も呼ばれるので、
+    /// 各行の先頭の位置で、最初はいつも0である。`line_col`と表示の行の探索は1つのファイルに何度も呼ばれるので、
     /// 呼ばれるたびにファイルの先頭から数えずに済むよう、読み込み時に1回だけ作る。
     line_starts: Vec<TextSize>,
-    /// 各行の先頭までの文字の数。`line_starts` と同じ長さである。
-    line_char_starts: Vec<usize>,
 }
 
 impl SourceFiles {
@@ -49,19 +48,16 @@ impl SourceFiles {
             text.drain(..'\u{feff}'.len_utf8());
         }
         let mut line_starts = vec![TextSize::from(0)];
-        let mut line_char_starts = vec![0];
-        for (chars, (offset, c)) in text.char_indices().enumerate() {
-            if c == '\n' {
+        for (offset, byte) in text.bytes().enumerate() {
+            if byte == b'\n' {
                 let start = TextSize::try_from(offset + 1).expect("source file too large");
                 line_starts.push(start);
-                line_char_starts.push(chars + 1);
             }
         }
         self.files.push(SourceFile {
             path: path.into(),
             text,
             line_starts,
-            line_char_starts,
         });
         id
     }
@@ -79,13 +75,6 @@ impl SourceFiles {
         self.files.iter().map(|file| file.path.as_str())
     }
 
-    /// 位置を、ファイルの先頭からの文字の番号にする。`offset` は、このファイルのテキストの中の文字の境界でなければならない。
-    pub fn char_index(&self, id: FileId, offset: TextSize) -> usize {
-        let file = &self.files[id.0 as usize];
-        let (line, column) = file.locate(offset);
-        file.line_char_starts[line] + column
-    }
-
     /// 位置を行と列にする。`offset` は、このファイルのテキストの中の文字の境界でなければならない。
     pub fn line_col(&self, id: FileId, offset: TextSize) -> LineCol {
         let (line, column) = self.files[id.0 as usize].locate(offset);
@@ -94,13 +83,39 @@ impl SourceFiles {
             column: u32::try_from(column + 1).expect("line too long"),
         }
     }
+
+    /// 位置を含む行の、0から数える番号。行の始まりと等しい位置はその行に属する。`offset`は文字の境界でなくてよい
+    /// (docs/implementation/diagnostics.mdの「表示」のD-4)。
+    pub(crate) fn line_index(&self, id: FileId, offset: TextSize) -> usize {
+        self.files[id.0 as usize].line_of(offset)
+    }
+
+    /// 0から数える行`line`の文のバイトの範囲。終わりのLFとその直前のCRを除く。最後の行は終わりの印を持たないので、
+    /// ファイルの終わりのCRは文に入る (docs/implementation/diagnostics.mdの「表示」のD-5)。
+    pub(crate) fn line_text_range(&self, id: FileId, line: usize) -> Range<usize> {
+        let file = &self.files[id.0 as usize];
+        let start = usize::from(file.line_starts[line]);
+        let Some(&next) = file.line_starts.get(line + 1) else {
+            return start..file.text.len();
+        };
+        let mut end = usize::from(next) - 1;
+        if end > start && file.text.as_bytes()[end - 1] == b'\r' {
+            end -= 1;
+        }
+        start..end
+    }
 }
 
 impl SourceFile {
-    /// 位置を、0 始まりの行の番号と、行の先頭からの文字の数にする。
+    /// 位置を含む行の、0から数える番号。
+    fn line_of(&self, offset: TextSize) -> usize {
+        // `line_starts`の最初は0なので、`offset`以下の先頭は少なくとも1つある
+        self.line_starts.partition_point(|&start| start <= offset) - 1
+    }
+
+    /// 位置を、0始まりの行の番号と、行の先頭からの文字の数にする。
     fn locate(&self, offset: TextSize) -> (usize, usize) {
-        // `line_starts` の最初は 0 なので、`offset` 以下の先頭は少なくとも1つある
-        let line = self.line_starts.partition_point(|&start| start <= offset) - 1;
+        let line = self.line_of(offset);
         let line_start = usize::from(self.line_starts[line]);
         let column = self.text[line_start..usize::from(offset)].chars().count();
         (line, column)
@@ -182,37 +197,5 @@ mod tests {
                 column: 1
             }
         );
-    }
-
-    #[test]
-    fn char_index_counts_characters_from_the_file_start() {
-        let mut files = SourceFiles::new();
-        let file = files.add("a.em", "αβ x\nγ y");
-        let at = |offset: u32| files.char_index(file, offset.into());
-        assert_eq!(at(0), 0);
-        // `α` と `β` は2バイトずつなので、`x` はバイト位置 5、文字の番号 3 にある
-        assert_eq!(at(5), 3);
-        assert_eq!(at(7), 5);
-        // 2行目の `y` はバイト位置 10、文字の番号 7 にある
-        assert_eq!(at(10), 7);
-        assert_eq!(at(11), 8);
-    }
-
-    #[test]
-    fn char_index_finds_every_line_of_a_large_file() {
-        // 描画はラベルごとに文字の番号を引く。呼ぶたびにファイルの先頭から数えると、ラベルの数とファイルの大きさの積の
-        // 時間がかかる。行ごとの文字数の表を引く実装なら debug ビルドでも1秒かからない。上限を超えたところで失敗にする。
-        const LINE: &str = "αβ x\n";
-        const LIMIT: Duration = Duration::from_secs(5);
-        let lines = 400_000;
-        let mut files = SourceFiles::new();
-        let file = files.add("a.em", LINE.repeat(lines));
-        let start = Instant::now();
-        for index in 0..lines {
-            let offset = TextSize::try_from(index * LINE.len() + 5).unwrap();
-            assert_eq!(files.char_index(file, offset), index * 5 + 3);
-            let elapsed = start.elapsed();
-            assert!(elapsed < LIMIT, "took {elapsed:?} up to line {index}");
-        }
     }
 }

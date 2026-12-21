@@ -3,21 +3,18 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/names/std_without_import.em
 ---
-[E1031] Error: unknown module qualifier `String`
-   ╭─[ check-fail/names/std_without_import.em:5:18 ]
-   │
- 5 │   println (show (String.byte_length "ab"))
-   │                  ───┬──  
-   │                     ╰──── no import gives this qualifier
-   │ 
-   │ Help: add `import std.String` to use the standard module `std.String`
-───╯
-[E1031] Error: unknown module qualifier `String`
-   ╭─[ check-fail/names/std_without_import.em:6:18 ]
-   │
- 6 │   println (show (String.byte_length "cd"))
-   │                  ───┬──  
-   │                     ╰──── no import gives this qualifier
-   │ 
-   │ Help: add `import std.String` to use the standard module `std.String`
-───╯
+error[E1031]: unknown module qualifier `String`
+ --> check-fail/names/std_without_import.em:5:18
+  |
+5 |   println (show (String.byte_length "ab"))
+  |                  ^^^^^^ no import gives this qualifier
+  |
+  = help: add `import std.String` to use the standard module `std.String`
+
+error[E1031]: unknown module qualifier `String`
+ --> check-fail/names/std_without_import.em:6:18
+  |
+6 |   println (show (String.byte_length "cd"))
+  |                  ^^^^^^ no import gives this qualifier
+  |
+  = help: add `import std.String` to use the standard module `std.String`

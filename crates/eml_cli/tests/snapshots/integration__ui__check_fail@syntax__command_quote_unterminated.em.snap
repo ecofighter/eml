@@ -3,24 +3,20 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/syntax/command_quote_unterminated.em
 ---
-[E0017] Error: unterminated `'` in a command literal
-   ╭─[ check-fail/syntax/command_quote_unterminated.em:2:28 ]
-   │
- 2 │ before_backtick = `git log 'a b`
-   │                            ┬  
-   │                            ╰── missing closing '
-───╯
-[E0002] Error: unterminated command literal
-   ╭─[ check-fail/syntax/command_quote_unterminated.em:5:18 ]
-   │
- 5 │ at_end_of_line = `git log 'a b
-   │                  ──────┬──────  
-   │                        ╰──────── missing closing backtick
-───╯
-[E0017] Error: unterminated `'` in a command literal
-   ╭─[ check-fail/syntax/command_quote_unterminated.em:5:27 ]
-   │
- 5 │ at_end_of_line = `git log 'a b
-   │                           ┬  
-   │                           ╰── missing closing '
-───╯
+error[E0017]: unterminated `'` in a command literal
+ --> check-fail/syntax/command_quote_unterminated.em:2:28
+  |
+2 | before_backtick = `git log 'a b`
+  |                            ^ missing closing '
+
+error[E0002]: unterminated command literal
+ --> check-fail/syntax/command_quote_unterminated.em:5:18
+  |
+5 | at_end_of_line = `git log 'a b
+  |                  ^^^^^^^^^^^^^ missing closing backtick
+
+error[E0017]: unterminated `'` in a command literal
+ --> check-fail/syntax/command_quote_unterminated.em:5:27
+  |
+5 | at_end_of_line = `git log 'a b
+  |                           ^ missing closing '

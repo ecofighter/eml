@@ -3,17 +3,14 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/names/command_spread_quoted.em
 ---
-[E1055] Error: a `\{..}` hole must be a whole argument after the program
-   ╭─[ check-fail/names/command_spread_quoted.em:3:13 ]
-   │
- 3 │ f xs = `ls '\{..xs}' ''\{..xs}`
-   │             ───┬───  
-   │                ╰───── a quoted hole is not spread
-───╯
-[E1055] Error: a `\{..}` hole must be a whole argument after the program
-   ╭─[ check-fail/names/command_spread_quoted.em:3:24 ]
-   │
- 3 │ f xs = `ls '\{..xs}' ''\{..xs}`
-   │                        ───┬───  
-   │                           ╰───── a quoted hole is not spread
-───╯
+error[E1055]: a `\{..}` hole must be a whole argument after the program
+ --> check-fail/names/command_spread_quoted.em:3:13
+  |
+3 | f xs = `ls '\{..xs}' ''\{..xs}`
+  |             ^^^^^^^ a quoted hole is not spread
+
+error[E1055]: a `\{..}` hole must be a whole argument after the program
+ --> check-fail/names/command_spread_quoted.em:3:24
+  |
+3 | f xs = `ls '\{..xs}' ''\{..xs}`
+  |                        ^^^^^^^ a quoted hole is not spread

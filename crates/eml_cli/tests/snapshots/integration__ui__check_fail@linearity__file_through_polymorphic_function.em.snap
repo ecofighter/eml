@@ -3,18 +3,13 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/linearity/file_through_polymorphic_function.em
 ---
-[E3006] Error: `keep` keeps a linear value alive across a call that may resume more than once
-    ╭─[ check-fail/linearity/file_through_polymorphic_function.em:21:11 ]
-    │
- 21 │   let g = keep f chooser
-    │           ──┬─  
-    │             ╰─── `keep` is used here
-    │
-    ├─[ check-fail/linearity/file_through_polymorphic_function.em:21:11 ]
-    │
- 10 │   action ()
-    │   ────┬────  
-    │       ╰────── `x` is kept alive across this call
-    │ 
-    │ Note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
-────╯
+error[E3006]: `keep` keeps a linear value alive across a call that may resume more than once
+  --> check-fail/linearity/file_through_polymorphic_function.em:21:11
+   |
+10 |   action ()
+   |   --------- `x` is kept alive across this call
+...
+21 |   let g = keep f chooser
+   |           ^^^^ `keep` is used here
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again

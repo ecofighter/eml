@@ -3,16 +3,13 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/names/heap_handle_alloc.em
 ---
-[E1058] Error: operation `alloc` of the abstract effect `Heap` is not visible outside `std.Heap`
-    ╭─[ check-fail/names/heap_handle_alloc.em:8:10 ]
-    │
-  8 │     | fn Heap.alloc x -> x
-    │          ─────┬────  
-    │               ╰────── hidden by `abstract`
-    │
-    ├─[ <std>/Heap.em:12:3 ]
-    │
- 12 │   alloc : a -> Ref h a
-    │   ──┬──  
-    │     ╰──── declared here
-────╯
+error[E1058]: operation `alloc` of the abstract effect `Heap` is not visible outside `std.Heap`
+  --> check-fail/names/heap_handle_alloc.em:8:10
+   |
+ 8 |     | fn Heap.alloc x -> x
+   |          ^^^^^^^^^^ hidden by `abstract`
+   |
+  ::: <std>/Heap.em:12:3
+   |
+12 |   alloc : a -> Ref h a
+   |   ----- declared here

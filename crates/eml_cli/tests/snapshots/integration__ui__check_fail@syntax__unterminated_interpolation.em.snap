@@ -3,21 +3,17 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/syntax/unterminated_interpolation.em
 ---
-[E0002] Error: unterminated string interpolation
-   ╭─[ check-fail/syntax/unterminated_interpolation.em:5:20 ]
-   │
- 5 │ broken n = "count: \{n
-   │                    ─┬  
-   │                     ╰── missing closing `}`
-   │ 
-   │ Note: an interpolation must be closed on the same line
-───╯
-[E0002] Error: unterminated string literal
-   ╭─[ check-fail/syntax/unterminated_interpolation.em:8:21 ]
-   │
- 8 │ typo n = "count: \{n"
-   │                  ─┬ ┬  
-   │                   ╰──── this interpolation is not closed; a `"` inside `\{…}` starts a new string
-   │                     │  
-   │                     ╰── missing closing `"`
-───╯
+error[E0002]: unterminated string interpolation
+ --> check-fail/syntax/unterminated_interpolation.em:5:20
+  |
+5 | broken n = "count: \{n
+  |                    ^^ missing closing `}`
+  |
+  = note: an interpolation must be closed on the same line
+
+error[E0002]: unterminated string literal
+ --> check-fail/syntax/unterminated_interpolation.em:8:21
+  |
+8 | typo n = "count: \{n"
+  |                  -- this interpolation is not closed; a `"` inside `\{…}` starts a new string
+  |                     ^ missing closing `"`

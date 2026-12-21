@@ -3,18 +3,14 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/linearity/not_taken.em
 ---
-[E3003] Error: the array variable `a` is not taken on this path
-   ╭─[ check-fail/linearity/not_taken.em:7:3 ]
-   │
- 7 │   var a = MutArray.make 3 0
-   │   ────────────┬────────────  
-   │               ╰────────────── `a` is declared here
-   │ 
- 9 │   ()
-   │   ─┬  
-   │    ╰── this last expression does not take `a`
-   │ 
-   │ Help: end the block with an expression that takes `a`, such as `MutArray.freeze a` or `drop a`
-   │ 
-   │ Note: taking an array variable hands over its array, so every path of the last expression takes it exactly once
-───╯
+error[E3003]: the array variable `a` is not taken on this path
+ --> check-fail/linearity/not_taken.em:7:3
+  |
+7 |   var a = MutArray.make 3 0
+  |   ^^^^^^^^^^^^^^^^^^^^^^^^^ `a` is declared here
+8 |   a[0] <- 1
+9 |   ()
+  |   -- this last expression does not take `a`
+  |
+  = note: taking an array variable hands over its array, so every path of the last expression takes it exactly once
+  = help: end the block with an expression that takes `a`, such as `MutArray.freeze a` or `drop a`

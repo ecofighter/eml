@@ -3,21 +3,18 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/types/command_hole_not_string.em
 ---
-[E2001] Error: mismatched types
-   ╭─[ check-fail/types/command_hole_not_string.em:3:16 ]
-   │
- 3 │ f xs = `echo \{1} \{xs}`
-   │                ┬  
-   │                ╰── expected `String`, found `Int`
-   │ 
-   │ Note: a hole in a command literal must have type `String`; write `\{show e}`, or `\{..xs}` to spread a `List String`
-───╯
-[E2001] Error: mismatched types
-   ╭─[ check-fail/types/command_hole_not_string.em:3:21 ]
-   │
- 3 │ f xs = `echo \{1} \{xs}`
-   │                     ─┬  
-   │                      ╰── expected `String`, found `List String`
-   │ 
-   │ Note: a hole in a command literal must have type `String`; write `\{show e}`, or `\{..xs}` to spread a `List String`
-───╯
+error[E2001]: mismatched types
+ --> check-fail/types/command_hole_not_string.em:3:16
+  |
+3 | f xs = `echo \{1} \{xs}`
+  |                ^ expected `String`, found `Int`
+  |
+  = note: a hole in a command literal must have type `String`; write `\{show e}`, or `\{..xs}` to spread a `List String`
+
+error[E2001]: mismatched types
+ --> check-fail/types/command_hole_not_string.em:3:21
+  |
+3 | f xs = `echo \{1} \{xs}`
+  |                     ^^ expected `String`, found `List String`
+  |
+  = note: a hole in a command literal must have type `String`; write `\{show e}`, or `\{..xs}` to spread a `List String`
