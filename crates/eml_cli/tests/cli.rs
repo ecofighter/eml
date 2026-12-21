@@ -49,7 +49,7 @@ fn check_fails_with_diagnostics() {
 
 #[test]
 fn run_succeeds_on_a_valid_file() {
-    let output = eml(&["run", "--debug-heap", "run/basics/comments_only.em"]);
+    let output = eml(&["run", "--debug", "run/basics/comments_only.em"]);
     assert_eq!(output.status.code(), Some(0));
 }
 
@@ -97,7 +97,7 @@ fn run_fails_without_main_but_check_succeeds() {
 
 #[test]
 fn runtime_errors_exit_with_one() {
-    let output = eml(&["run", "--debug-heap", "run-fail/basics/division_by_zero.em"]);
+    let output = eml(&["run", "--debug", "run-fail/basics/division_by_zero.em"]);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -110,7 +110,7 @@ fn runtime_errors_exit_with_one() {
 
 #[test]
 fn run_prints_the_program_output() {
-    let output = eml(&["run", "--debug-heap", "run/basics/hello.em"]);
+    let output = eml(&["run", "--debug", "run/basics/hello.em"]);
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&output.stdout), "Hello, world!\n");
 }
@@ -128,7 +128,7 @@ fn run_opens_an_absolute_path_as_is() {
         input.display().to_string().replace('\\', "\\\\")
     );
     std::fs::write(&program, source).unwrap();
-    let output = eml(&["run", "--debug-heap", program.to_str().unwrap()]);
+    let output = eml(&["run", "--debug", program.to_str().unwrap()]);
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(
@@ -181,7 +181,7 @@ fn stream_open_refuses_a_named_pipe() {
         name.replace('\\', "\\\\")
     );
     std::fs::write(&program, source).unwrap();
-    let output = eml(&["run", "--debug-heap", program.to_str().unwrap()]);
+    let output = eml(&["run", "--debug", program.to_str().unwrap()]);
     drop(server);
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -193,7 +193,7 @@ fn stream_open_refuses_a_named_pipe() {
 
 #[test]
 fn exit_ends_with_its_code_modulo_256() {
-    let output = eml(&["run", "--debug-heap", "run/io/exit_code.em"]);
+    let output = eml(&["run", "--debug", "run/io/exit_code.em"]);
     assert_eq!(output.status.code(), Some(3));
     assert_eq!(String::from_utf8_lossy(&output.stdout), "before\n");
     let dir = temp_project(
@@ -226,7 +226,7 @@ fn modules_are_read_from_the_entry_directory() {
             ("app/Report/Csv.em", "pub x : Int\nx = 1\n"),
         ],
     );
-    let nested = eml_in(&dir, &["run", "--debug-heap", "app/main.em"]);
+    let nested = eml_in(&dir, &["run", "--debug", "app/main.em"]);
     // ディレクトリのないエントリのパスでは、根が作業ディレクトリになる
     let bare = eml_in(&dir.join("app"), &["check", "main.em"]);
     let dotted = eml_in(&dir, &["check", "./app/main.em"]);
@@ -679,10 +679,7 @@ main () = println (show (Env.args ()))
 fn a_file_runs_directly_with_its_arguments() {
     let dir = temp_project("cli-args", &[("main.em", SHOW_ARGS)]);
     let direct = eml_in(&dir, &["main.em", "a", "-b", "--c"]);
-    let run = eml_in(
-        &dir,
-        &["run", "--debug-heap", "main.em", "x", "--debug-heap"],
-    );
+    let run = eml_in(&dir, &["run", "--debug", "main.em", "x", "--debug"]);
     let check = eml_in(&dir, &["check", "main.em", "--", "x"]);
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(direct.status.code(), Some(0));
@@ -693,7 +690,7 @@ fn a_file_runs_directly_with_its_arguments() {
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&run.stdout),
-        "[\"x\", \"--debug-heap\"]\n"
+        "[\"x\", \"--debug\"]\n"
     );
     // サブコマンドの名前はファイルとして読まない
     assert_eq!(check.status.code(), Some(2));
@@ -705,9 +702,9 @@ fn a_hyphen_led_first_argument_reaches_the_script() {
     let dir = temp_project("cli-hyphen", &[("main.em", SHOW_ARGS)]);
     let cases: [(&[&str], &str); 4] = [
         (&["main.em", "--help"], "[\"--help\"]\n"),
-        (&["main.em", "--debug-heap"], "[\"--debug-heap\"]\n"),
+        (&["main.em", "--debug"], "[\"--debug\"]\n"),
         (&["main.em", "--", "x"], "[\"--\", \"x\"]\n"),
-        (&["run", "--debug-heap", "main.em", "-h"], "[\"-h\"]\n"),
+        (&["run", "--debug", "main.em", "-h"], "[\"-h\"]\n"),
     ];
     let outputs: Vec<_> = cases.iter().map(|(args, _)| eml_in(&dir, args)).collect();
     std::fs::remove_dir_all(&dir).unwrap();
@@ -745,7 +742,7 @@ fn workers_flag_is_accepted_and_rejected() {
         ),
         (&["run", "--workers=8", "main.em"], None, 0, "[]\n"),
         (
-            &["run", "--debug-heap", "--workers", "3", "main.em"],
+            &["run", "--debug", "--workers", "3", "main.em"],
             None,
             0,
             "[]\n",
@@ -767,7 +764,7 @@ fn workers_flag_is_accepted_and_rejected() {
         (&["run", "main.em"], Some("many"), 2, ""),
         (&["repl", "--workers", "2"], None, 2, ""),
         (
-            &["run", "--workers", "1", "--debug-heap", "main.em"],
+            &["run", "--workers", "1", "--debug", "main.em"],
             None,
             0,
             "[]\n",
@@ -1903,7 +1900,7 @@ fn load_only_loads_without_running_main() {
     let outputs = isolated_each(
         &[
             (&["run", "--load-only", "a.em"], &[]),
-            (&["run", "--load-only", "--debug-heap", "a.em"], &[]),
+            (&["run", "--load-only", "--debug", "a.em"], &[]),
         ],
         &dir,
     );
@@ -2231,26 +2228,47 @@ fn assert_prof_usage_error(args: &[&str], profile: &Path, wanted: &[&str]) {
     assert!(!profile.exists(), "{} was created", profile.display());
 }
 
-/// `--debug-heap`のrunは検査モードで、samplerの採取は速いモードのコードを見る。だから組み合わせは使い方の誤りである
+/// `eml repl --debug`はdebugモードのセッションで入力を評価する (docs/spec/repl.mdの「コマンドライン」)。
+#[test]
+fn repl_accepts_debug() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_eml"))
+        .args(["repl", "--debug"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"1\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains('1'),
+        "{output:?}"
+    );
+}
+
+/// `--debug`のrunはdebugモードで、samplerの採取はreleaseモードのコードを見る。だから組み合わせは使い方の誤りである
 /// (docs/spec/profile.mdの「コマンド」)。
 #[test]
-fn prof_is_refused_with_debug_heap() {
-    let profile = unwritten_profile("prof-debug-heap");
+fn prof_is_refused_with_debug() {
+    let profile = unwritten_profile("prof-debug");
     let file = profile.to_str().unwrap();
     assert_prof_usage_error(
         &[
             "run",
             "--prof",
             file,
-            "--debug-heap",
+            "--debug",
             "run/basics/comments_only.em",
         ],
         &profile,
-        &["--prof", "--debug-heap"],
+        &["--prof", "--debug"],
     );
 }
 
-/// `--stats`は検査モードで動かすので、`--prof`とは組み合わせられない。
+/// `--stats`はdebugモードで動かすので、`--prof`とは組み合わせられない。
 #[test]
 fn prof_is_refused_with_stats() {
     let profile = unwritten_profile("prof-stats");

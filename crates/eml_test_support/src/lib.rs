@@ -35,7 +35,7 @@ use eml_runtime::image::{Census, Options};
 #[cfg(feature = "run")]
 use eml_sched::HostRef;
 #[cfg(feature = "run")]
-use eml_sched::config::{Finished, RunConfig, RunStats};
+use eml_sched::config::{CompileMode, Finished, RunConfig, RunStats};
 #[cfg(feature = "run")]
 use eml_sched::error::RuntimeError;
 
@@ -440,16 +440,16 @@ pub fn run_stats_on<'a>(
 ) -> (String, Result<RunStats, RuntimeError>) {
     let program = lir(sources);
     let out = host.output();
-    let result = execute(&program, &link(&program), &checked(), host.into_ref())
+    let result = execute(&program, &link(&program), &debug(), host.into_ref())
         .map(|finished| finished.stats);
     (out.contents(), result)
 }
 
-/// 上限のない新しい `Control` を持つ、検査モードの設定。止める理由のビットは `Control::clear` でしか下りないので、
+/// 上限のない新しい `Control` を持つ、debugモードの設定。止める理由のビットは `Control::clear` でしか下りないので、
 /// 設定を使い回すと前の実行で立ったビットで次の実行が止まる。そのため実行ごとに作る。
 #[cfg(feature = "run")]
-fn checked() -> RunConfig {
-    RunConfig::new(Clock::virtual_time()).with_debug_heap(true)
+fn debug() -> RunConfig {
+    RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug)
 }
 
 /// 出力をメモリに捕まえ、相対パスをカレントディレクトリを基準にする Host。

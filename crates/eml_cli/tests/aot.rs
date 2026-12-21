@@ -1,6 +1,7 @@
 //! 実行系のライブラリと組んだアプリのテスト (docs/implementation/testing.mdの「組んだアプリのテスト」)。どれも
 //! `nix/runtime.sh`が組んだ実行系のディレクトリを読むので`#[ignore]`にし、CIのジョブ`aot`が流す。
 
+use eml_cli::CompileMode;
 use std::path::{Path, PathBuf};
 
 use eml_cli::build::{Runtime, Variant, runtime_dir};
@@ -2066,13 +2067,13 @@ fn run_fail() {
             &test.path,
             &root,
             &test.marks,
-            true,
+            CompileMode::Debug,
             eml_cli::Sched::InOrder,
             1,
         );
         let Err(error) = &checked.result else {
             panic!(
-                "{}: the checked mode ended without a runtime error",
+                "{}: the debug mode ended without a runtime error",
                 test.name
             );
         };
@@ -2083,9 +2084,9 @@ fn run_fail() {
             "{}: {} `{error}`, so CHECKED_ONLY must {} it",
             test.name,
             if fast {
-                "the fast mode also reports"
+                "the release mode also reports"
             } else {
-                "only the checked mode reports"
+                "only the debug mode reports"
             },
             if fast { "not list" } else { "list" }
         );

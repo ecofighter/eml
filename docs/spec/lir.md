@@ -378,7 +378,7 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
 
 書き換えるのは状態の欄と外側の `evv` の欄だけである。状態の欄を書き換えるのは、その evidence の実行が動いている間の、in-place の節 (`ev_take_state`、`ev_set_state`) と `prompt$` (状態の取り出し) と、その実行を中断で外す巻き戻し (状態の取り出し) だけである。外側の `evv` の欄を書き換えるのは、`prompt$` の取り出し (`ev_take_evv`) だけである ([Core IR](core-ir.md) の「handle と `prompt$`」)。別の実行は別の evidence を持つので、欄を共有しない。handle 1回につき evidence を1つにして状態を yield と再開で出し入れする形は採らない。handler の実行中にその handler 自身の継続を再開すると ([Core IR](core-ir.md) の「再開と状態」の例)、2つの実行が状態の欄と外側の `evv` の欄を共有して壊し、外側の `evv` がその evidence 自身を指す参照の輪もできるためである。
 
-状態の欄を通る参照の輪はできない。状態は値で、値から届くevidenceは退いたものだけであり、退いたevidenceの状態と外側の欄は`()`である ([オブジェクトモデル](object-model.md)の「evidenceの3つの物体」)。そのため、evidenceを通る輪はない。`prompt$`が、どの道 ([Core IR](core-ir.md)の「handleと`prompt$`」の0〜3) でも状態の欄を空にすることは、evidenceを退かせることの一部である。外側のhandler Oの本体の中で内側のhandler Iを動かし、Iの継続`k_I`をデータに包んでOの状態に入れても、`k_I`が捕まえるIのevidenceは退いていて、Oのevidenceに届かない。これを`debug_heap`付きのUIテスト (`tests/ui/run/effects/continuation_in_outer_state.em`) で確かめる。Oの外の宛先への中断と`exit`は`prompt$`を通らない。Oのhandleのフレームを着地せずに外すときに、巻き戻しがOのevidenceの状態を取り出して手放すのは、状態を早く解放するためだけである ([ネイティブの実行系](native.md)の「巻き戻しの地点」)。この場合もUIテスト (`tests/ui/run/unwind/state_holding_inner_continuation_exit.em`、`state_holding_inner_continuation_fail.em`) で確かめる。
+状態の欄を通る参照の輪はできない。状態は値で、値から届くevidenceは退いたものだけであり、退いたevidenceの状態と外側の欄は`()`である ([オブジェクトモデル](object-model.md)の「evidenceの3つの物体」)。そのため、evidenceを通る輪はない。`prompt$`が、どの道 ([Core IR](core-ir.md)の「handleと`prompt$`」の0〜3) でも状態の欄を空にすることは、evidenceを退かせることの一部である。外側のhandler Oの本体の中で内側のhandler Iを動かし、Iの継続`k_I`をデータに包んでOの状態に入れても、`k_I`が捕まえるIのevidenceは退いていて、Oのevidenceに届かない。これをdebugモードのUIテスト (`tests/ui/run/effects/continuation_in_outer_state.em`) で確かめる。Oの外の宛先への中断と`exit`は`prompt$`を通らない。Oのhandleのフレームを着地せずに外すときに、巻き戻しがOのevidenceの状態を取り出して手放すのは、状態を早く解放するためだけである ([ネイティブの実行系](native.md)の「巻き戻しの地点」)。この場合もUIテスト (`tests/ui/run/unwind/state_holding_inner_continuation_exit.em`、`state_holding_inner_continuation_fail.em`) で確かめる。
 
 ### evidence を作る
 
@@ -1088,7 +1088,7 @@ R-13: プログラムのCの宣言が正しいことは、プログラムを書�
 - 標準のストリームのハンドルが生きている間に、同じストリームをもう一度 `open` したとき (`the standard input is already open`、`the standard output is already open`、`the standard error is already open`) ([標準ライブラリ](stdlib.md) の「ハンドル」)
 - `println` と `eprintln` が書けないとき (``cannot write the output: <e>``)。`e` は書き込みの誤りの `io::Error` の文言である
 - 実行を止めたとき。割り込み (`interrupted`)、確保量の上限 (`the memory limit is exceeded`)、深さの上限 (`the call depth limit is exceeded`) である ([オブジェクトモデル](object-model.md) の「実行の制御」)
-- 検査モード (`eml run --debug-heap`) のヒープの誤り。解放済みの物体の使用 (`use of a freed object`)、`lin` ビットの立った物体の `dup` (`a Lin object is shared`)、終わりに残った物体 (リーク) などである ([オブジェクトモデル](object-model.md) の「報告する誤り」)。どれもコンパイラの誤りでしか起きない。速いモードはこれらを確かめない ([オブジェクトモデル](object-model.md) の「受け入れる制約」)
+- 検査モード (`eml run --debug`) のヒープの誤り。解放済みの物体の使用 (`use of a freed object`)、`lin` ビットの立った物体の `dup` (`a Lin object is shared`)、終わりに残った物体 (リーク) などである ([オブジェクトモデル](object-model.md) の「報告する誤り」)。どれもコンパイラの誤りでしか起きない。速いモードはこれらを確かめない ([オブジェクトモデル](object-model.md) の「受け入れる制約」)
 - 内部の誤り (`internal error: …`)。verifierを通ったIRでは起きないはずの形を、エンジンの見張りが見つけたときである ([スケジューラ](scheduler.md)の「誤り、止めること、終わり」)
 - 利用者の`panic s`、または`par`の子と`compute`の仕事の底が運んだ`Panic` (組み込みの誤りも含む)を捕まえる`try_panic`がないとき (`panicked: <s>`)
 

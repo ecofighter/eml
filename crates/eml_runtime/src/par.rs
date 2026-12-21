@@ -1569,7 +1569,8 @@ mod stands {
                             std::path::PathBuf::new(),
                             Buffering::Block,
                         )));
-                        let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+                        let config = RunConfig::new(Clock::virtual_time())
+                            .with_mode(crate::CompileMode::Debug);
                         let mut session = Session::<Checked>::new(&config, host.clone());
                         let loads = Loads::new();
                         let mut argv = [Word::UNIT.bits() as u64];

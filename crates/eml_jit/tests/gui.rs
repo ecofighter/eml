@@ -5,6 +5,7 @@
 //! テストは`eml_runtime`の`tests/gui_native.rs`にある。JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 
+use eml_runtime::CompileMode;
 use std::sync::Arc;
 use std::thread::ThreadId;
 
@@ -45,7 +46,7 @@ fn run_with(src: &str, config: RunConfig) -> Ran {
     let result = eml_jit::execute(
         &program,
         &link(&program),
-        &config.with_debug_heap(true),
+        &config.with_mode(CompileMode::Debug),
         host.host_ref(),
         options(),
     );
@@ -606,7 +607,7 @@ main () =
         let (host, _) = RecordingHost::new(None);
         let program = eml_test_support::lir(src);
         let mut machine =
-            eml_jit::NativeMachine::new(&config.with_debug_heap(true), host.host_ref());
+            eml_jit::NativeMachine::new(&config.with_mode(CompileMode::Debug), host.host_ref());
         let loaded = machine
             .load(&program, &link(&program))
             .unwrap_or_else(|error| panic!("{error:?}"));

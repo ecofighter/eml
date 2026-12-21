@@ -13,6 +13,7 @@
 //! タスクは`gate_open`で合図の鍵を開けてから、開かない鍵を`gate_wait`で待つ。2つの呼び出しの間に安全点はないので、
 //! 合図を受けてからrunを終わらせても、その前に仕事はもう出ている。
 #![cfg(not(miri))]
+use eml_runtime::CompileMode;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -48,7 +49,7 @@ fn control(workers: usize) -> Arc<Control> {
 /// 本物の時計で`control`を使う、検査モードの設定。
 fn config(control: &Arc<Control>) -> RunConfig {
     RunConfig::new(Clock::real())
-        .with_debug_heap(true)
+        .with_mode(CompileMode::Debug)
         .with_job_budget(BUDGET)
         .with_control(Arc::clone(control))
 }

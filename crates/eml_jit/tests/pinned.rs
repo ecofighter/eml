@@ -5,6 +5,7 @@
 //! Miriでは流さない。
 #![cfg(not(miri))]
 
+use eml_runtime::CompileMode;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -44,7 +45,7 @@ fn run_with(
     let (host, _) = RecordingHost::new(None);
     let result = execute(
         &eml_test_support::lir(src),
-        &config.with_debug_heap(true),
+        &config.with_mode(CompileMode::Debug),
         host.host_ref(),
     );
     (host.lines(), result)
@@ -545,7 +546,7 @@ main () =
             })
         };
         let config = RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(true)
+            .with_mode(CompileMode::Debug)
             .with_control(limits(1))
             .with_main_park(factory);
         let result = execute(&eml_test_support::lir(src), &config, host.host_ref());
@@ -646,7 +647,7 @@ main () =
             })
         };
         let config = RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(true)
+            .with_mode(CompileMode::Debug)
             .with_control(limits(1))
             .with_main_park(factory);
         let result = execute(&eml_test_support::lir(src), &config, host.host_ref());
@@ -742,7 +743,7 @@ main () =
                 })
             };
             let config = RunConfig::new(Clock::virtual_time())
-                .with_debug_heap(true)
+                .with_mode(CompileMode::Debug)
                 .with_control(limits(1))
                 .with_main_park(factory);
             let result = execute(&eml_test_support::lir(src), &config, host.host_ref());
@@ -1350,7 +1351,7 @@ main () =
 ";
             let config = RunConfig::new(Clock::real())
                 .with_control(limits(1))
-                .with_debug_heap(true);
+                .with_mode(CompileMode::Debug);
             let options = Options {
                 stack: (4 << 20) + (256 << 10),
                 ..options()

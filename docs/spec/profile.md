@@ -151,7 +151,7 @@ SIGPROFのハンドラ`eml_prof_on_sigprof`は、最初の`Recording::start`で�
 |---|---|
 | 既定のビルドの`--prof` | 2 |
 | プロファイル用のビルドで、samplerのないtarget (Windowsなど、`Refused::Unsupported`) | 2 |
-| `--prof`と`--debug-heap`、`--prof`と`--stats` (どちらも検査モードで動かすが、採取するのは速いモードのコードである) | 2 |
+| `--prof`と`--debug`、`--prof`と`--stats` (どちらもdebugモードで動かすが、採取するのはreleaseモードのコードである) | 2 |
 | `--prof`のない`--prof-hz`、範囲の外の`--prof-hz` | 2 |
 | `FILE`を作れない | 2 |
 | SIGPROFにほかのハンドラがある (`Refused::Owned`) | 2 |

@@ -110,7 +110,7 @@ impl NativeSession {
         // `main`と`root_result`の関数の引数と結果ごとにslotを持ち、少なくとも1語である。Cの行は`load`が`Linked::fits`で
         // 宣言と比べた`Linked`のもので、プロセスが終わるまで有効なコードを指す (`run`のK-5)。`entrances`のthunkと、コードが
         // 呼ぶエントリは、ヒープと同じモードのものである。`new`が1つの設定からヒープ (`SessionHeap::new`) とマシンを
-        // 作り、どちらも設定の`debug_heap`でモードを選ぶので、マシンの下ろし方と引くエントリの表はヒープのモードに合う。
+        // 作り、どちらも設定の`mode`でモードを選ぶので、マシンの下ろし方と引くエントリの表はヒープのモードに合う。
         // `shown`があれば、入口が数える語で返す結果は文字列である (呼ぶ側の約束P4)。数える語で返さない入口は、
         // `Session::run`が何も動かす前に断る
         unsafe { self.heap.run(loads, &entrances, config, host) }

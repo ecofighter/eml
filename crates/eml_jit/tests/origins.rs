@@ -9,6 +9,7 @@ use eml_jit::NativeMachine;
 use eml_lir::{Call, Prim, Program, Rhs, StmtKind, TermKind, Trusted};
 use eml_native::rows::{self, Lowering};
 use eml_native::{Callee, Frame, Origins, Role, SourceKind};
+use eml_runtime::CompileMode;
 use eml_runtime::RunConfig;
 use eml_test_support::{link, lir};
 
@@ -16,9 +17,9 @@ use crate::common::native::{host, program};
 
 /// 速いモードと検査モードの、`origins`を`origins`にした設定。
 fn configs(origins: bool) -> [RunConfig; 2] {
-    [false, true].map(|checked| {
+    [CompileMode::Release, CompileMode::Debug].map(|mode| {
         RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(checked)
+            .with_mode(mode)
             .with_origins(origins)
     })
 }
@@ -697,7 +698,10 @@ fn entry$main() -> unit {
 }
 ",
     );
-    for (checked, config) in [false, true].into_iter().zip(configs(true)) {
+    for (mode, config) in [CompileMode::Release, CompileMode::Debug]
+        .into_iter()
+        .zip(configs(true))
+    {
         let machine = loaded(&program, &config);
         let dup = parts_at(&machine, "f:entry$main", 3, 1);
         assert!(dup.contains(&(Role::Rc, None, Some((3, 1)))), "{dup:?}");
@@ -712,7 +716,10 @@ fn entry$main() -> unit {
             };
             assert_eq!(*role, expected, "{dup:?}");
         }
-        assert_eq!(dup.iter().any(|part| part.1 == audit), checked);
+        assert_eq!(
+            dup.iter().any(|part| part.1 == audit),
+            mode == CompileMode::Debug
+        );
         machine.close();
     }
 }
@@ -817,7 +824,10 @@ fn the_entry_safepoint_is_check() {
 #[test]
 fn audits_are_check_in_checked_mode() {
     for (name, program) in programs() {
-        for (checked, config) in [false, true].into_iter().zip(configs(true)) {
+        for (mode, config) in [CompileMode::Release, CompileMode::Debug]
+            .into_iter()
+            .zip(configs(true))
+        {
             let machine = loaded(&program, &config);
             let mut audits = 0;
             for function in machine.origins()[0].functions() {
@@ -830,7 +840,7 @@ fn audits_are_check_in_checked_mode() {
                     }
                 }
             }
-            assert_eq!(audits > 0, checked, "{name}");
+            assert_eq!(audits > 0, mode == CompileMode::Debug, "{name}");
             machine.close();
         }
     }

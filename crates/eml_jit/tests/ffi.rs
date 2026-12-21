@@ -5,6 +5,7 @@
 //! (docs/spec/native.mdの「実行の始めと終わり」)。Cの関数は`common::c`のRustの呼ばれる関数で、`Linked`は手で作る。
 //! JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
+use eml_runtime::CompileMode;
 use std::io;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -28,13 +29,13 @@ fn linked_all(program: &Program) -> Linked {
 /// 1つのモードで1回流し、出力と結果を返す。
 fn run_mode(
     program: &Trusted,
-    debug_heap: bool,
+    mode: CompileMode,
     control: Arc<Control>,
 ) -> (String, Result<Finished, RuntimeError>) {
     let host = capture();
     let out = host.output();
     let config = RunConfig::new(Clock::virtual_time())
-        .with_debug_heap(debug_heap)
+        .with_mode(mode)
         .with_control(control);
     let result = execute(program, &linked_all(program), &config, host.into_ref());
     (out.contents(), result)
@@ -43,19 +44,19 @@ fn run_mode(
 /// 検査モード、次に速いモードで流し、どちらも通って同じ出力になることを確かめる。出力と、2つのrunの`Finished`
 /// を返す。
 fn run_both_on(program: &Trusted, workers: usize) -> (String, Vec<Finished>) {
-    let (outputs, finished): (Vec<String>, Vec<Finished>) = [true, false]
-        .into_iter()
-        .map(|debug_heap| {
-            let control = Arc::new(Control::new(Limits {
-                workers,
-                ..Limits::default()
-            }));
-            let (out, result) = run_mode(program, debug_heap, control);
-            let finished =
-                result.unwrap_or_else(|error| panic!("debug_heap {debug_heap}: {error}"));
-            (out, finished)
-        })
-        .unzip();
+    let (outputs, finished): (Vec<String>, Vec<Finished>) =
+        [CompileMode::Debug, CompileMode::Release]
+            .into_iter()
+            .map(|mode| {
+                let control = Arc::new(Control::new(Limits {
+                    workers,
+                    ..Limits::default()
+                }));
+                let (out, result) = run_mode(program, mode, control);
+                let finished = result.unwrap_or_else(|error| panic!("{mode:?}: {error}"));
+                (out, finished)
+            })
+            .unzip();
     assert_eq!(
         outputs[0], outputs[1],
         "the fast mode printed something else"
@@ -295,7 +296,7 @@ fn run_counting(main: &str, refuse: bool) -> (String, (usize, usize)) {
     let (driver, log) = Jobs::new(refuse);
     let host = capture();
     let out = host.output();
-    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
     // SAFETY: R-3: `Jobs`は仕事を受け付けで断るか、操作と完了を`TestDriver`にそのまま渡す
     let result = unsafe {
         run_driven_linked(
@@ -507,7 +508,7 @@ fn run_real(src: &str, workers: usize) -> (String, Finished) {
     let host = capture();
     let out = host.output();
     let config = RunConfig::new(Clock::real())
-        .with_debug_heap(true)
+        .with_mode(CompileMode::Debug)
         .with_control(control)
         .with_job_budget(Duration::from_millis(20));
     let finished = execute(&program, &linked_all(&program), &config, host.into_ref())
@@ -685,11 +686,11 @@ main () = body ()
 /// 確かめ、その出力を返す。
 fn run_real_both(src: &str, workers: usize) -> String {
     let program = eml_test_support::lir(src);
-    let outputs: Vec<String> = [true, false]
+    let outputs: Vec<String> = [CompileMode::Debug, CompileMode::Release]
         .into_iter()
-        .map(|debug_heap| {
+        .map(|mode| {
             let config = RunConfig::new(Clock::real())
-                .with_debug_heap(debug_heap)
+                .with_mode(mode)
                 .with_control(Arc::new(Control::new(Limits {
                     workers,
                     ..Limits::default()
@@ -698,7 +699,7 @@ fn run_real_both(src: &str, workers: usize) -> String {
             let host = capture();
             let out = host.output();
             execute(&program, &linked_all(&program), &config, host.into_ref())
-                .unwrap_or_else(|error| panic!("debug_heap {debug_heap}: {error}"));
+                .unwrap_or_else(|error| panic!("{mode:?}: {error}"));
             out.contents()
         })
         .collect();
@@ -875,17 +876,17 @@ main () =
     | Err e -> println (show e.kind)
 ";
     let program = eml_test_support::lir(src);
-    for debug_heap in [true, false] {
+    for mode in [CompileMode::Debug, CompileMode::Release] {
         let control = RunConfig::new(Clock::virtual_time()).control;
-        let (out, result) = run_mode(&program, debug_heap, control);
-        result.unwrap_or_else(|error| panic!("debug_heap {debug_heap}: {error}"));
-        assert_eq!(out, "Cancelled\n", "debug_heap {debug_heap}");
+        let (out, result) = run_mode(&program, mode, control);
+        result.unwrap_or_else(|error| panic!("{mode:?}: {error}"));
+        assert_eq!(out, "Cancelled\n", "{mode:?}");
         let at = published(100133).expect("the synchronous call did not publish");
         assert!(
             !eml_heap::PagePin::parked(at as usize),
-            "debug_heap {debug_heap}: the dropped job left its page parked"
+            "{mode:?}: the dropped job left its page parked"
         );
-        assert_eq!(published(100134), None, "debug_heap {debug_heap}: C ran");
+        assert_eq!(published(100134), None, "{mode:?}: C ran");
     }
 }
 
@@ -979,15 +980,15 @@ main () = println (show (add 1 2147483648))
 "
         );
         let program = eml_test_support::lir(&src);
-        for debug_heap in [true, false] {
+        for mode in [CompileMode::Debug, CompileMode::Release] {
             let control = RunConfig::new(Clock::virtual_time()).control;
-            let (out, result) = run_mode(&program, debug_heap, control);
+            let (out, result) = run_mode(&program, mode, control);
             assert_eq!(out, "");
             let error = result.expect_err("the panic is not caught");
             assert_eq!(
                 error.to_string(),
                 "panicked: argument 2 of `Main.add` does not fit in C `int32_t`: 2147483648\n  at test.em:4:26",
-                "debug_heap {debug_heap}"
+                "{mode:?}"
             );
         }
     }
@@ -1029,7 +1030,7 @@ main () = body ()
         let host = capture();
         let out = host.output();
         let config = RunConfig::new(Clock::real())
-            .with_debug_heap(true)
+            .with_mode(CompileMode::Debug)
             .with_job_budget(Duration::from_millis(20));
         on_run_thread(|| {
             let mut machine = NativeMachine::new(&config, host.into_ref());
@@ -1071,16 +1072,16 @@ fn extend_linked(
 /// 確かめる。セッションは呼ぶスレッドの上で動くので、`on_run_thread`のスレッドで作る。
 fn with_sessions(f: impl Fn(&mut eml_jit::NativeSession, &eml_test_support::Capture) + Sync) {
     eml_test_support::on_run_thread(|| {
-        for debug_heap in [true, false] {
+        for mode in [CompileMode::Debug, CompileMode::Release] {
             let host = capture();
             let out = host.output();
-            let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(debug_heap);
+            let config = RunConfig::new(Clock::virtual_time()).with_mode(mode);
             let mut session = eml_jit::NativeSession::new(&config, host.into_ref());
             f(&mut session, &out);
             assert_eq!(
                 session.close(eml_runtime::image::Census::Check),
                 Ok(()),
-                "debug_heap {debug_heap}"
+                "{mode:?}"
             );
         }
     });

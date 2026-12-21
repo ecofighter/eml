@@ -16,7 +16,9 @@ use eml_runtime::image::{App, Door, Doors, Entrances, Image, Options};
 use eml_runtime::loads::Loads;
 use eml_runtime::mode::{Checked, Engine, Fast};
 use eml_runtime::session::Session;
-use eml_runtime::{Finished, HostRef, Kind, RunConfig, RunFault, RuntimeError, Seat, Thunk};
+use eml_runtime::{
+    CompileMode, Finished, HostRef, Kind, RunConfig, RunFault, RuntimeError, Seat, Thunk,
+};
 
 use eml_native::abi::Imports;
 use eml_native::{Origins, OriginsBuilder, Value, names};
@@ -983,9 +985,10 @@ impl NativeMachine {
         self.state.is_poisoned()
     }
 
-    /// 検査モードか。マシンの`RunConfig`から読むこの1つの印が、下ろし方、エントリの表、runを選ぶ。
+    /// debugモードか。debugモードは検査モードのコードを走らせる (docs/spec/native.mdの「コンパイルモード」)。
+    /// マシンの`RunConfig`の`mode`から読むこの1つの印が、下ろし方、エントリの表、runを選ぶ。
     pub(crate) fn checked(&self) -> bool {
-        self.config.debug_heap
+        self.config.mode == CompileMode::Debug
     }
 }
 
@@ -1028,7 +1031,7 @@ unsafe fn run_in<M: Engine>(
     unsafe { eml_runtime::run::run::<M>(loads, entrances, config, host, options, driver) }
 }
 
-/// セッションのヒープ。モードは、マシンと同じく設定の`debug_heap`が選ぶ。モードを名指すのはこのファイルだけなので、
+/// セッションのヒープ。モードは、マシンと同じく設定の`mode`が選ぶ。モードを名指すのはこのファイルだけなので、
 /// ここに置く (docs/implementation/architecture.mdの「`eml_jit`の内部」)。
 pub(crate) enum SessionHeap {
     Fast(Session<Fast>),
@@ -1037,7 +1040,7 @@ pub(crate) enum SessionHeap {
 
 impl SessionHeap {
     pub(crate) fn new(config: &RunConfig, host: HostRef) -> SessionHeap {
-        if config.debug_heap {
+        if config.mode == CompileMode::Debug {
             SessionHeap::Checked(Session::new(config, host))
         } else {
             SessionHeap::Fast(Session::new(config, host))
@@ -1206,8 +1209,8 @@ mod tests {
     use eml_cabi::Linked;
     use eml_io::Clock;
     use eml_lir::Trusted;
-    use eml_runtime::RunConfig;
     use eml_runtime::mode::{Checked, Engine, Fast};
+    use eml_runtime::{CompileMode, RunConfig};
 
     use super::{LoadError, NativeMachine, entry_address, load_error};
     use eml_native::Failure;
@@ -1492,7 +1495,7 @@ fn entry$main() -> unit {
         );
         let checked = loaded(
             EMPTY,
-            &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+            &RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug),
         );
         assert_eq!(declared(&checked), named(&checked));
     }

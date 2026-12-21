@@ -19,7 +19,7 @@ eml build [--manifest PATH|none] [--profile console|gui] [-o|--output PATH] [--l
 - `--manifest PATH|none`: エントリのパッケージのmanifestを選ぶ。`eml run`と同じである ([モジュールと名前解決](modules.md)の「manifestの探し方」)
 - `--link-arg ARG`: ARGをそのまま、リンカの引数の最後に足す。何度でも書けて、書いた順に並ぶ。リンカに生のオプションを渡す方法は、これだけである
 
-対象を選ぶフラグはなく、コンパイラ自身の対象のアプリだけを組む。スクリプトの引数も、`--debug-heap`、`--workers`、`--gui`、`--prof`もない。アプリは速いモードでだけ動き、設定として読むのは環境変数`EML_WORKERS`だけだからである ([ネイティブの実行系](native.md)の「アプリの始まり」)。出力の記号は取り除かず、取り除くフラグもない。`eml build`はシグナルのハンドラを入れない。
+対象を選ぶフラグはなく、コンパイラ自身の対象のアプリだけを組む。スクリプトの引数も、`--debug`、`--workers`、`--gui`、`--prof`もない。アプリはreleaseモードでだけ動き、設定として読むのは環境変数`EML_WORKERS`だけだからである ([ネイティブの実行系](native.md)の「アプリの始まり」)。出力の記号は取り除かず、取り除くフラグもない。`eml build`はシグナルのハンドラを入れない。
 
 `eml build`は次の順に進む。
 

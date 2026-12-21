@@ -3,6 +3,7 @@
 //! workerのスタックで起こし、子の誤りの規則 (docs/spec/stdlib.mdの「`std.Par`」) をネイティブのコードの値で確かめる
 //! テストもある。JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
+use eml_runtime::CompileMode;
 use std::sync::Arc;
 
 use eml_heap::{Control, Fault, HeapError, Limits};
@@ -522,19 +523,19 @@ fn set(c.0: int, p.1: unit) -> tobj {
 ",
     );
     let program = program(&text);
-    for debug_heap in [true, false] {
+    for mode in [CompileMode::Debug, CompileMode::Release] {
         let host = capture();
         let out = host.output();
         let config = RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(debug_heap)
+            .with_mode(mode)
             .with_control(Arc::new(Control::new(Limits {
                 workers: 2,
                 ..Limits::default()
             })));
         let result = execute(&program, &link(&program), &config, host.into_ref());
         let finished: Result<Finished, RuntimeError> = result;
-        assert!(finished.is_ok(), "{debug_heap}: {finished:?}");
-        assert_eq!(out.contents(), "1\n2\n", "{debug_heap}");
+        assert!(finished.is_ok(), "{mode:?}: {finished:?}");
+        assert_eq!(out.contents(), "1\n2\n", "{mode:?}");
     }
 }
 
@@ -605,11 +606,11 @@ fn first(c.0: int, f.1: tobj, p.2: unit) -> tobj {
 /// 出力と結果が同じことを確かめて、それを返す。検査モードのrunは、終わりにヒープに残った物体を誤りにする。
 fn run_carried(main: &str, workers: usize) -> (String, Result<(), String>) {
     let program = program(&with_prelude(&format!("{main}{CARRY}")));
-    let [checked, fast] = [true, false].map(|debug_heap| {
+    let [checked, fast] = [CompileMode::Debug, CompileMode::Release].map(|mode| {
         let host = capture();
         let out = host.output();
         let config = RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(debug_heap)
+            .with_mode(mode)
             .with_control(Arc::new(Control::new(Limits {
                 workers,
                 ..Limits::default()
@@ -904,9 +905,9 @@ fn noisy(p.0: unit) -> tobj {
     /// `sched`の方針で流す。2つのモードの出力と誤りの文が同じことを確かめて、それを返す。
     fn run_deep(main: &str, sched: Sched) -> (String, String) {
         let program = program(&with_prelude(&format!("{main}{DEEP}")));
-        let [checked, fast] = [true, false].map(|debug_heap| {
+        let [checked, fast] = [CompileMode::Debug, CompileMode::Release].map(|mode| {
             let config = RunConfig::new(Clock::virtual_time())
-                .with_debug_heap(debug_heap)
+                .with_mode(mode)
                 .with_sched(sched);
             let (out, result) = run_shallow(&program, &config);
             (out, error_text(result.map(|_| ())))
@@ -1006,18 +1007,18 @@ fn again(p.0: unit) -> tobj {{
             )));
             // 上限に当たる関数は、いちばん深い段で先に呼ばれる子とスタックの余裕で決まり、モードでもフレームの大きさが
             // 違うので、名前は決め打ちせず、2つのモードの一致も求めない
-            for debug_heap in [true, false] {
+            for mode in [CompileMode::Debug, CompileMode::Release] {
                 let config = RunConfig::new(Clock::virtual_time())
-                    .with_debug_heap(debug_heap)
+                    .with_mode(mode)
                     .with_sched(Sched::InOrder);
                 let (out, result) = run_shallow(&program, &config);
                 let error = error_text(result.map(|_| ()));
-                assert_eq!(out, "", "{left}, {right}, {debug_heap}");
+                assert_eq!(out, "", "{left}, {right}, {mode:?}");
                 assert!(
                     [left, right]
                         .map(|function| format!("the call depth limit is exceeded in `{function}`"))
                         .contains(&error),
-                    "{left}, {right}, {debug_heap}: {error}"
+                    "{left}, {right}, {mode:?}: {error}"
                 );
             }
         }
@@ -1043,14 +1044,14 @@ main () =
 ";
         for main in ["  body ()\n", "  Async.await (Async.start body)\n"] {
             let program = eml_test_support::lir(&format!("{head}{main}"));
-            for debug_heap in [true, false] {
-                let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(debug_heap);
+            for mode in [CompileMode::Debug, CompileMode::Release] {
+                let config = RunConfig::new(Clock::virtual_time()).with_mode(mode);
                 let (out, result) = run_shallow(&program, &config);
-                assert_eq!(out, "before\n", "{main}, {debug_heap}");
+                assert_eq!(out, "before\n", "{main}, {mode:?}");
                 assert_eq!(
                     error_text(result.map(|_| ())),
                     "the call depth limit is exceeded in `deep_right`",
-                    "{main}, {debug_heap}"
+                    "{main}, {mode:?}"
                 );
             }
         }
@@ -1157,22 +1158,22 @@ fn forever(n.0: int) -> tobj {
 }
 ",
         ));
-        for debug_heap in [true, false] {
+        for mode in [CompileMode::Debug, CompileMode::Release] {
             let control = Arc::new(Control::new(Limits {
                 workers: 2,
                 ..Limits::default()
             }));
             let (host, out) = interrupting_host(&control);
             let config = RunConfig::new(Clock::virtual_time())
-                .with_debug_heap(debug_heap)
+                .with_mode(mode)
                 .with_control(control);
             let result = execute(&program, &link(&program), &config, host);
             assert_eq!(
                 result.map(|_| ()).map_err(|error| error.to_string()),
                 Err("interrupted in `<native code>`".to_string()),
-                "{debug_heap}"
+                "{mode:?}"
             );
-            assert_eq!(out.lock().unwrap().as_slice(), b"left\n", "{debug_heap}");
+            assert_eq!(out.lock().unwrap().as_slice(), b"left\n", "{mode:?}");
         }
     }
 
@@ -1237,17 +1238,17 @@ fn quit(c.0: int, p.1: unit) -> tobj {
         ];
         for (text, workers) in cases {
             let program = program(&with_prelude(&text));
-            for debug_heap in [true, false] {
+            for mode in [CompileMode::Debug, CompileMode::Release] {
                 let host = capture();
                 let out = host.output();
                 let config = RunConfig::new(Clock::virtual_time())
-                    .with_debug_heap(debug_heap)
+                    .with_mode(mode)
                     .with_control(Arc::new(Control::new(Limits {
                         workers,
                         ..Limits::default()
                     })));
                 let result = execute(&program, &link(&program), &config, host.into_ref());
-                assert_eq!(out.contents(), "", "{text}, {debug_heap}");
+                assert_eq!(out.contents(), "", "{text}, {mode:?}");
                 assert_eq!(
                     result.map(|_| ()).map_err(|error| error.to_string()),
                     Err(
@@ -1255,7 +1256,7 @@ fn quit(c.0: int, p.1: unit) -> tobj {
                          in `<native code>`"
                             .to_string()
                     ),
-                    "{text}, {debug_heap}"
+                    "{text}, {mode:?}"
                 );
             }
         }
@@ -1285,7 +1286,7 @@ fn noisy(p.0: unit) -> tobj {
             let host = capture();
             let out = host.output();
             let config = RunConfig::new(Clock::virtual_time())
-                .with_debug_heap(true)
+                .with_mode(CompileMode::Debug)
                 .with_control(control)
                 .with_sched(sched);
             let result = execute(&program, &link(&program), &config, host.into_ref());
@@ -1321,19 +1322,19 @@ fn noisy(p.0: unit) -> tobj {
 }
 ",
         ));
-        for debug_heap in [true, false] {
+        for mode in [CompileMode::Debug, CompileMode::Release] {
             let control = Arc::new(Control::new(Limits::default()));
             let (host, out) = interrupting_host(&control);
             let config = RunConfig::new(Clock::virtual_time())
-                .with_debug_heap(debug_heap)
+                .with_mode(mode)
                 .with_control(control);
             let result = execute(&program, &link(&program), &config, host);
             assert_eq!(
                 result.map(|_| ()).map_err(|error| error.to_string()),
                 Err("interrupted in `noisy`".to_string()),
-                "{debug_heap}"
+                "{mode:?}"
             );
-            assert_eq!(out.lock().unwrap().as_slice(), b"left\n", "{debug_heap}");
+            assert_eq!(out.lock().unwrap().as_slice(), b"left\n", "{mode:?}");
         }
     }
 }

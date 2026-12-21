@@ -1,3 +1,4 @@
+use eml_cli::CompileMode;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -345,7 +346,7 @@ fn session_is_send_and_sync() {
 fn execute_counts_its_work() {
     let program = single(TWICE).compile().program.unwrap();
     let (host, output) = capture_host(std::path::PathBuf::new());
-    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
     let stats: eml_cli::RunStats = execute(
         &program,
         &eml_cli::Linked::default(),
@@ -545,13 +546,13 @@ fn each_input_clears_the_stop_bits() {
 #[test]
 fn the_session_continues_after_the_memory_limit() {
     eml_cli::on_the_run_thread(|| {
-        for debug_heap in [true, false] {
+        for mode in [CompileMode::Debug, CompileMode::Release] {
             let control = Arc::new(Control::new(Limits {
                 max_bytes: 1 << 22,
                 ..Limits::default()
             }));
             let config = RunConfig::new(Clock::virtual_time())
-                .with_debug_heap(debug_heap)
+                .with_mode(mode)
                 .with_control(control);
             let mut console = Console::new(&config);
             let build = "build : Int -> List Int -> <Panic> List Int\n\
@@ -559,7 +560,7 @@ fn the_session_continues_after_the_memory_limit() {
             assert_eq!(console.eval(build).0, Outcome::Accepted);
             let (outcome, _, _) = console.eval("let big = build 1000000 []");
             let Outcome::Failed(error) = outcome else {
-                panic!("expected the memory limit, got {outcome:?} (debug_heap = {debug_heap})");
+                panic!("expected the memory limit, got {outcome:?} (mode = {mode:?})");
             };
             assert!(
                 error
@@ -567,15 +568,11 @@ fn the_session_continues_after_the_memory_limit() {
                     .starts_with("the memory limit is exceeded"),
                 "{error}"
             );
-            assert_eq!(
-                console.eval("()").0,
-                Outcome::Accepted,
-                "debug_heap = {debug_heap}"
-            );
+            assert_eq!(console.eval("()").0, Outcome::Accepted, "mode = {mode:?}");
             assert_eq!(
                 console.eval("let kept = build 50000 []").0,
                 Outcome::Accepted,
-                "debug_heap = {debug_heap}"
+                "mode = {mode:?}"
             );
             assert_eq!(console.repl.close().leaks, None);
         }
@@ -587,7 +584,7 @@ fn the_session_continues_after_the_memory_limit() {
 fn close_finds_no_leaks_after_clean_inputs() {
     eml_cli::on_the_run_thread(|| {
         let mut console =
-            Console::new(&RunConfig::new(Clock::virtual_time()).with_debug_heap(true));
+            Console::new(&RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug));
         for input in [
             "pair : Int -> (Int, String)\npair n = (n, \"x\")",
             "let p = pair 1",
@@ -687,7 +684,7 @@ fn a_runtime_error_inside_a_handler_leaves_no_handler_behind() {
     eml_cli::on_the_run_thread(|| {
         for config in [
             RunConfig::new(Clock::virtual_time()),
-            RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+            RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug),
         ] {
             let mut console = Console::new(&config);
             let (outcome, _, codes) = console.eval("effect Counter where\n  tick : Unit -> Int");
@@ -791,10 +788,10 @@ impl Host for Interrupting {
 #[test]
 fn an_interrupted_input_fails_and_the_session_continues() {
     eml_cli::on_the_run_thread(|| {
-        for debug_heap in [true, false] {
+        for mode in [CompileMode::Debug, CompileMode::Release] {
             let control = Arc::new(Control::new(Limits::default()));
             let config = RunConfig::new(Clock::virtual_time())
-                .with_debug_heap(debug_heap)
+                .with_mode(mode)
                 .with_control(Arc::clone(&control));
             let host = Arc::new(Interrupting {
                 control,
@@ -816,13 +813,13 @@ fn an_interrupted_input_fails_and_the_session_continues() {
             host.armed.store(true, Ordering::SeqCst);
             let outcome = repl.eval("forever []").outcome;
             let Outcome::Failed(error) = outcome else {
-                panic!("expected an interrupt, got {outcome:?} (debug_heap = {debug_heap})");
+                panic!("expected an interrupt, got {outcome:?} (mode = {mode:?})");
             };
             assert!(error.interrupted(), "{error}");
             host.out.lock().unwrap().clear();
             assert_eq!(repl.eval("kept").outcome, Outcome::Accepted);
             assert_eq!(*host.out.lock().unwrap(), "[1, 2, 3]\n");
-            assert_eq!(repl.close().leaks, None, "debug_heap = {debug_heap}");
+            assert_eq!(repl.close().leaks, None, "mode = {mode:?}");
         }
     })
     .unwrap();
@@ -884,10 +881,10 @@ impl Host for InterruptingOpen {
 #[test]
 fn a_file_left_open_by_an_interrupt_is_closed_by_recovery() {
     eml_cli::on_the_run_thread(|| {
-        for debug_heap in [true, false] {
+        for mode in [CompileMode::Debug, CompileMode::Release] {
             let control = Arc::new(Control::new(Limits::default()));
             let config = RunConfig::new(Clock::virtual_time())
-                .with_debug_heap(debug_heap)
+                .with_mode(mode)
                 .with_control(Arc::clone(&control));
             let drops = Arc::new(AtomicUsize::new(0));
             let host = InterruptingOpen {
@@ -918,7 +915,7 @@ fn a_file_left_open_by_an_interrupt_is_closed_by_recovery() {
             let mut interrupted = |input: &str| {
                 let outcome = repl.eval(input).outcome;
                 let Outcome::Failed(error) = outcome else {
-                    panic!("expected an interrupt, got {outcome:?} (debug_heap = {debug_heap})");
+                    panic!("expected an interrupt, got {outcome:?} (mode = {mode:?})");
                 };
                 assert!(error.interrupted(), "{error}");
                 error
@@ -934,7 +931,7 @@ fn a_file_left_open_by_an_interrupt_is_closed_by_recovery() {
                 ),
                 "{error:?}"
             );
-            assert_eq!(drops.load(Ordering::SeqCst), 1, "debug_heap = {debug_heap}");
+            assert_eq!(drops.load(Ordering::SeqCst), 1, "mode = {mode:?}");
             let error = interrupted("read_kept ()");
             assert!(
                 matches!(
@@ -946,8 +943,8 @@ fn a_file_left_open_by_an_interrupt_is_closed_by_recovery() {
                 ),
                 "{error:?}"
             );
-            assert_eq!(drops.load(Ordering::SeqCst), 2, "debug_heap = {debug_heap}");
-            assert_eq!(repl.close().leaks, None, "debug_heap = {debug_heap}");
+            assert_eq!(drops.load(Ordering::SeqCst), 2, "mode = {mode:?}");
+            assert_eq!(repl.close().leaks, None, "mode = {mode:?}");
         }
     })
     .unwrap();
@@ -998,20 +995,20 @@ const TOTAL: &str = "total : List Int -> Int -> <Panic> Int\n\
 const HOLDING: &str = "total (build 100 []) (1 / 0)";
 
 /// 2つのモードの `Console` に `inputs` を流し、どれも受け付けられることを確かめる。
-fn consoles_with(inputs: &[&str]) -> Vec<(Console, Arc<Control>, bool)> {
-    [true, false]
+fn consoles_with(inputs: &[&str]) -> Vec<(Console, Arc<Control>, CompileMode)> {
+    [CompileMode::Debug, CompileMode::Release]
         .into_iter()
-        .map(|debug_heap| {
+        .map(|mode| {
             let control = Arc::new(Control::new(Limits::default()));
             let config = RunConfig::new(Clock::virtual_time())
-                .with_debug_heap(debug_heap)
+                .with_mode(mode)
                 .with_control(Arc::clone(&control));
             let mut console = Console::new(&config);
             for input in inputs {
                 let (outcome, _, codes) = console.eval(input);
                 assert_eq!(outcome, Outcome::Accepted, "{input}: {codes:?}");
             }
-            (console, control, debug_heap)
+            (console, control, mode)
         })
         .collect()
 }
@@ -1029,7 +1026,7 @@ fn assert_failed(console: &mut Console, input: &str) {
 #[test]
 fn repeated_failures_keep_the_bindings_and_the_memory() {
     eml_cli::on_the_run_thread(|| {
-        for (mut console, control, debug_heap) in
+        for (mut console, control, mode) in
             consoles_with(&[BUILD, TOTAL, "let kept = build 1000 []"])
         {
             let fail = "total (build 20000 []) (1 / 0)";
@@ -1040,15 +1037,11 @@ fn repeated_failures_keep_the_bindings_and_the_memory() {
             }
             assert!(
                 control.bytes() <= after_first,
-                "{} > {after_first} (debug_heap = {debug_heap})",
+                "{} > {after_first} (mode = {mode:?})",
                 control.bytes()
             );
             assert_eq!(console.eval("total kept 0").1, "500500\n");
-            assert_eq!(
-                console.repl.close().leaks,
-                None,
-                "debug_heap = {debug_heap}"
-            );
+            assert_eq!(console.repl.close().leaks, None, "mode = {mode:?}");
         }
     })
     .unwrap();
@@ -1059,20 +1052,14 @@ fn repeated_failures_keep_the_bindings_and_the_memory() {
 #[test]
 fn a_long_list_survives_recovery() {
     eml_cli::on_the_run_thread(|| {
-        for (mut console, _, debug_heap) in
-            consoles_with(&[BUILD, TOTAL, "let xs = build 200000 []"])
-        {
+        for (mut console, _, mode) in consoles_with(&[BUILD, TOTAL, "let xs = build 200000 []"]) {
             assert_failed(&mut console, HOLDING);
             assert_eq!(
                 console.eval("total xs 0").1,
                 "20000100000\n",
-                "debug_heap = {debug_heap}"
+                "mode = {mode:?}"
             );
-            assert_eq!(
-                console.repl.close().leaks,
-                None,
-                "debug_heap = {debug_heap}"
-            );
+            assert_eq!(console.repl.close().leaks, None, "mode = {mode:?}");
         }
     })
     .unwrap();
@@ -1083,17 +1070,13 @@ fn a_long_list_survives_recovery() {
 #[test]
 fn objects_shared_between_roots_survive_recovery() {
     eml_cli::on_the_run_thread(|| {
-        for (mut console, _, debug_heap) in
+        for (mut console, _, mode) in
             consoles_with(&[BUILD, TOTAL, "let a = [1, 2, 3]", "let b = (a, a)"])
         {
             assert_failed(&mut console, HOLDING);
             assert_eq!(console.eval("b").1, "([1, 2, 3], [1, 2, 3])\n");
             assert_eq!(console.eval("a").1, "[1, 2, 3]\n");
-            assert_eq!(
-                console.repl.close().leaks,
-                None,
-                "debug_heap = {debug_heap}"
-            );
+            assert_eq!(console.repl.close().leaks, None, "mode = {mode:?}");
         }
     })
     .unwrap();
@@ -1104,16 +1087,12 @@ fn objects_shared_between_roots_survive_recovery() {
 #[test]
 fn a_failed_let_leaves_no_leak() {
     eml_cli::on_the_run_thread(|| {
-        for (mut console, _, debug_heap) in consoles_with(&[BUILD, TOTAL]) {
+        for (mut console, _, mode) in consoles_with(&[BUILD, TOTAL]) {
             assert_failed(&mut console, "let x = total (build 10 []) (1 / 0)");
             assert_failed(&mut console, "let x = 1 / 0");
             assert_eq!(console.eval("let x = build 3 []").0, Outcome::Accepted);
             assert_eq!(console.eval("x").1, "[1, 2, 3]\n");
-            assert_eq!(
-                console.repl.close().leaks,
-                None,
-                "debug_heap = {debug_heap}"
-            );
+            assert_eq!(console.repl.close().leaks, None, "mode = {mode:?}");
         }
     })
     .unwrap();
@@ -1124,7 +1103,7 @@ fn a_failed_let_leaves_no_leak() {
 #[test]
 fn strings_and_big_integers_survive_recovery() {
     eml_cli::on_the_run_thread(|| {
-        for (mut console, _, debug_heap) in consoles_with(&[
+        for (mut console, _, mode) in consoles_with(&[
             BUILD,
             TOTAL,
             "let n = 4611686018427387903 + 1",
@@ -1133,11 +1112,7 @@ fn strings_and_big_integers_survive_recovery() {
             assert_failed(&mut console, HOLDING);
             assert_eq!(console.eval("n").1, "4611686018427387904\n");
             assert_eq!(console.eval("s").1, "\"日本語 4611686018427387904 文字\"\n");
-            assert_eq!(
-                console.repl.close().leaks,
-                None,
-                "debug_heap = {debug_heap}"
-            );
+            assert_eq!(console.repl.close().leaks, None, "mode = {mode:?}");
         }
     })
     .unwrap();
@@ -1357,7 +1332,7 @@ fn type_of_clears_a_stale_interrupt() {
 fn a_long_list_of_functions_is_cut_by_the_budget() {
     eml_cli::on_the_run_thread(|| {
         let mut console =
-            Console::new(&RunConfig::new(Clock::virtual_time()).with_debug_heap(true));
+            Console::new(&RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug));
         let fns = "fns : Int -> List (Int -> Int) -> <Panic> List (Int -> Int)\n\
                    fns n acc = if n == 0 then acc else fns (n - 1) ((fn x -> x) :: acc)";
         assert_eq!(console.eval(fns).0, Outcome::Accepted);
@@ -1378,13 +1353,13 @@ fn a_long_list_of_functions_is_cut_by_the_budget() {
 #[test]
 fn a_display_stopped_by_the_memory_limit_leaves_the_session_usable() {
     eml_cli::on_the_run_thread(|| {
-        for debug_heap in [true, false] {
+        for mode in [CompileMode::Debug, CompileMode::Release] {
             let control = Arc::new(Control::new(Limits {
                 max_bytes: 1 << 22,
                 ..Limits::default()
             }));
             let config = RunConfig::new(Clock::virtual_time())
-                .with_debug_heap(debug_heap)
+                .with_mode(mode)
                 .with_control(control);
             let mut console = Console::new(&config);
             for input in [
@@ -1397,7 +1372,7 @@ fn a_display_stopped_by_the_memory_limit_leaves_the_session_usable() {
             }
             let (outcome, output, _) = console.eval("(Grow, fn x -> x + 1)");
             let Outcome::Failed(error) = outcome else {
-                panic!("expected the memory limit, got {outcome:?} (debug_heap = {debug_heap})");
+                panic!("expected the memory limit, got {outcome:?} (mode = {mode:?})");
             };
             assert!(
                 error
@@ -1406,12 +1381,8 @@ fn a_display_stopped_by_the_memory_limit_leaves_the_session_usable() {
                 "{error}"
             );
             assert_eq!(output, "");
-            assert_eq!(console.eval("1 + 1").1, "2\n", "debug_heap = {debug_heap}");
-            assert_eq!(
-                console.repl.close().leaks,
-                None,
-                "debug_heap = {debug_heap}"
-            );
+            assert_eq!(console.eval("1 + 1").1, "2\n", "mode = {mode:?}");
+            assert_eq!(console.repl.close().leaks, None, "mode = {mode:?}");
         }
     })
     .unwrap();
@@ -1478,9 +1449,8 @@ fn a_result_that_cannot_be_written_fails_at_the_input() {
 #[test]
 fn units_and_fieldless_constructors_are_written() {
     eml_cli::on_the_run_thread(|| {
-        for debug_heap in [true, false] {
-            let mut console =
-                Console::new(&RunConfig::new(Clock::virtual_time()).with_debug_heap(debug_heap));
+        for mode in [CompileMode::Debug, CompileMode::Release] {
+            let mut console = Console::new(&RunConfig::new(Clock::virtual_time()).with_mode(mode));
             assert_eq!(console.eval("[(), ()]").1, "[(), ()]\n");
             assert_eq!(
                 console.eval("((), fn x -> x + 1)").1,
@@ -1491,11 +1461,7 @@ fn units_and_fieldless_constructors_are_written() {
                 console.eval("(E {}, F, fn x -> x + 1)").1,
                 "(E {}, F, <fn>) : (E, E, Int -> <Panic> Int)\n"
             );
-            assert_eq!(
-                console.repl.close().leaks,
-                None,
-                "debug_heap = {debug_heap}"
-            );
+            assert_eq!(console.repl.close().leaks, None, "mode = {mode:?}");
         }
     })
     .unwrap();
@@ -1507,13 +1473,13 @@ fn units_and_fieldless_constructors_are_written() {
 #[test]
 fn a_runtime_error_in_a_show_inside_a_display_fails_the_input() {
     eml_cli::on_the_run_thread(|| {
-        for debug_heap in [true, false] {
+        for mode in [CompileMode::Debug, CompileMode::Release] {
             let control = Arc::new(Control::new(Limits {
                 max_bytes: 1 << 22,
                 ..Limits::default()
             }));
             let config = RunConfig::new(Clock::virtual_time())
-                .with_debug_heap(debug_heap)
+                .with_mode(mode)
                 .with_control(control);
             let mut console = Console::new(&config);
             for input in [
@@ -1536,11 +1502,7 @@ fn a_runtime_error_in_a_show_inside_a_display_fails_the_input() {
             );
             assert_eq!(output, "");
             assert_eq!(console.eval("1 + 1").1, "2\n");
-            assert_eq!(
-                console.repl.close().leaks,
-                None,
-                "debug_heap = {debug_heap}"
-            );
+            assert_eq!(console.repl.close().leaks, None, "mode = {mode:?}");
         }
     })
     .unwrap();

@@ -15,6 +15,7 @@ use eml_cli::{
 };
 use eml_diagnostics::render;
 use eml_io::interrupt::Mode;
+use eml_runtime::CompileMode;
 use eml_runtime::process::Process;
 use rustyline::error::ReadlineError;
 use rustyline::{Behavior, Config, DefaultEditor};
@@ -30,14 +31,14 @@ Commands:
 A command may be shortened to any prefix of its name (`:q`, `:l`, `:r`, `:t`).";
 
 pub fn run(
-    debug_heap: bool,
+    mode: CompileMode,
     link: Vec<(String, String)>,
     manifest: Option<ManifestArg>,
     file: Option<PathBuf>,
 ) -> ExitCode {
     let process = Process::install(repl_limits(), Mode::Repl);
     let control = Arc::clone(process.control());
-    let config = process.config().with_debug_heap(debug_heap);
+    let config = process.config().with_mode(mode);
     // Hostの相対パスは、`eml run`と同じくカレントディレクトリを基準にする
     let host = stdio_host(PathBuf::new());
     let maker = Maker {

@@ -1,4 +1,5 @@
 //! LIRのテキストをJITのホストで動かすテストの補助 (docs/implementation/testing.mdの「ネイティブのコードの検証」)。
+use eml_runtime::CompileMode;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
@@ -130,7 +131,7 @@ pub fn clif_linked(text: &str, function: &str, linked: &Linked) -> String {
 pub fn clif_checked(text: &str, function: &str) -> String {
     let program = program(text);
     clif_with(
-        &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+        &RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug),
         text,
         function,
         &eml_test_support::link(&program),
@@ -376,7 +377,7 @@ fn run_stand_in<V>(
     }
 }
 
-/// `text`のプログラムを読み込んだ速いマシン。代役は`Ctx<Fast>`の上で動くので、マシンはここで`debug_heap`のない設定から
+/// `text`のプログラムを読み込んだ速いマシン。代役は`Ctx<Fast>`の上で動くので、マシンはここでdebugモードでない設定から
 /// 作り、速いコードを下ろす。
 fn loaded(text: &str) -> NativeMachine {
     let program = program(text);
@@ -487,7 +488,7 @@ pub fn agree_lowered(text: &str) {
 /// 速いモードのrunの終了コードか誤りの文を返す。
 pub fn agree_on(text: &str, host: impl Fn() -> HostRef) -> Result<Option<i64>, String> {
     let program = program(text);
-    let checked = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+    let checked = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
     let checked = execute_linked(&program, &checked, host())
         .map(|finished| finished.exit)
         .map_err(|error| error.to_string());
@@ -528,7 +529,7 @@ fn ended(program: &Trusted) -> (String, Result<Option<i64>, String>) {
 fn agree_program(program: &Trusted) {
     let checked_host = capture();
     let checked_out = checked_host.output();
-    let checked_config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+    let checked_config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
     let checked = execute_linked(program, &checked_config, checked_host.into_ref());
     let host = capture();
     let out = host.output();
@@ -583,7 +584,7 @@ pub fn unverified(text: &str) -> Trusted {
 fn run_checked(program: &Trusted) -> (String, Result<Finished, RuntimeError>) {
     let host = capture();
     let out = host.output();
-    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
     let result = execute_linked(program, &config, host.into_ref());
     (out.contents(), result)
 }
@@ -736,7 +737,7 @@ pub fn run<'a>(sources: impl Into<Sources<'a>>) -> (String, Result<(), RuntimeEr
 pub fn run_stats<'a>(sources: impl Into<Sources<'a>>) -> (String, Result<RunStats, RuntimeError>) {
     execute(
         &lir(sources),
-        &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+        &RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug),
     )
 }
 

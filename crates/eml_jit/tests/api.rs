@@ -5,6 +5,7 @@
 //! `io::an_op_record_left_at_an_exit_does_not_leak`は漏れを確かめない (docs/spec/native.mdの「実行の始めと終わり」)。
 //! JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
+use eml_runtime::CompileMode;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,10 +29,10 @@ fn main() -> unit {
 /// (docs/spec/scheduler.mdの「runの終わり」)。
 #[test]
 fn an_exit_is_written_to_the_end_field() {
-    for debug_heap in [true, false] {
+    for mode in [CompileMode::Debug, CompileMode::Release] {
         let control = Arc::new(Control::new(Limits::default()));
         let config = RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(debug_heap)
+            .with_mode(mode)
             .with_control(Arc::clone(&control));
         let host = capture().into_ref();
         let finished = execute(&trusted(EXIT), &Linked::default(), &config, host).unwrap();
@@ -89,7 +90,7 @@ main () = Async.sleep_ms 100000
     let doorbell = eml_io::Doorbell::new().unwrap();
     let runner = {
         let config = RunConfig::new(Clock::real())
-            .with_debug_heap(true)
+            .with_mode(CompileMode::Debug)
             .with_control(Arc::clone(&control))
             .with_sched(Sched::InOrder)
             .with_doorbell(Arc::clone(&doorbell));
@@ -204,7 +205,7 @@ main () = Async.sleep_ms 50
     let result = unsafe {
         run_driven(
             &eml_test_support::lir(src),
-            &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+            &RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug),
             capture().into_ref(),
             move || Box::new(driver),
         )
@@ -254,7 +255,7 @@ unsafe fn run_real_on(
     let program = eml_test_support::lir(src);
     let control = Arc::new(Control::new(Limits::default()));
     let config = RunConfig::new(Clock::real())
-        .with_debug_heap(true)
+        .with_mode(CompileMode::Debug)
         .with_control(Arc::clone(&control));
     let host = capture();
     let out = host.output();
@@ -676,7 +677,7 @@ fn run_on_files(src: &str, root: &std::path::Path, workers: usize) -> String {
         eml_heap::Buffering::Block,
     );
     let config = RunConfig::new(Clock::real())
-        .with_debug_heap(true)
+        .with_mode(CompileMode::Debug)
         .with_control(control);
     execute(
         &eml_test_support::lir(src),
@@ -814,7 +815,7 @@ main () = spin 0
     let control = Arc::new(Control::new(Limits::default()));
     let runner = {
         let config = RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(true)
+            .with_mode(CompileMode::Debug)
             .with_control(Arc::clone(&control));
         std::thread::spawn(move || {
             // SAFETY: R-3: `TestDriver`は自分がしたことだけを報告し、貸されたbufferにはその操作の間だけ触れる

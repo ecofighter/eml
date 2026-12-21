@@ -73,8 +73,8 @@ fn repl_ends_at_eof_after_the_last_line() {
 
 /// 実行時エラーの後の回復が残った物体を消すので、検査モードの `close` はリークを報告しない。
 #[test]
-fn debug_heap_reports_no_leaks() {
-    let output = repl_with(&["--debug-heap"], b"let xs = [1, 2, 3]\nxs\n1 / 0\nxs\n");
+fn debug_mode_reports_no_leaks() {
+    let output = repl_with(&["--debug"], b"let xs = [1, 2, 3]\nxs\n1 / 0\nxs\n");
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stdout(&output), "[1, 2, 3]\n[1, 2, 3]\n");
 }
@@ -547,7 +547,7 @@ mod interrupts {
         let fifo = dir.join("fifo");
         let path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
-        let mut repl = LiveRepl::start(&dir, &["--debug-heap"]);
+        let mut repl = LiveRepl::start(&dir, &["--debug"]);
         repl.send(
             "import std.FileIn\nslurp : Unit -> <IO> String\nslurp () =\n  let f = FileIn.open \"fifo\"\n  \
              let (text, f) = FileIn.read_all f\n  FileIn.close f\n  text\n\n\"defined\"",

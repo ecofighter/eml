@@ -10,7 +10,7 @@
 
 ```sh
 eml wc.em -l input.txt          # eml run wc.em -l input.txt と同じ
-eml run --debug-heap wc.em -l input.txt
+eml run --debug wc.em -l input.txt
 eml run --workers 4 wc.em -l input.txt
 eml run --gui stub counter.em
 eml run --link openblas=/opt/lib/libopenblas.so solve.em
@@ -18,8 +18,8 @@ eml run --link openblas=/opt/lib/libopenblas.so solve.em
 ```
 
 - 最初の引数が`-`で始まらず、サブコマンドの名前 (`check`、`run`、`repl`、`help`) でもなければ、`run`として扱う。`run`という名前のファイルを動かすときは`eml run run`と書く。`-`で始まる最初の引数はフラグとして読むので、`eml --verison`は使い方の誤り (終了コード2) である
-- `run`の後のファイルは、値を取るフラグの値でない、`-`で始まらない最初の引数である。値を取るフラグ (`--workers`、`--link`、`--gui`、`--manifest`) と同じ引数は、次の引数を値として取る。そのほかの`-`で始まる引数 (`--debug-heap`、`--stats`、`--workers=4`) は、その引数だけでフラグになる。値を取るフラグはclapの`run`の定義から読む
-- ファイルより後ろの引数は、`-`で始まるものも含めてそのままスクリプトに渡す。`--debug-heap`、`--stats`、`--workers`、`--link`、`--gui`はファイルより前にだけ書ける。`eml run main.em --workers 4`は、スクリプトに`--workers`と`4`を渡す
+- `run`の後のファイルは、値を取るフラグの値でない、`-`で始まらない最初の引数である。値を取るフラグ (`--workers`、`--link`、`--gui`、`--manifest`) と同じ引数は、次の引数を値として取る。そのほかの`-`で始まる引数 (`--debug`、`--stats`、`--workers=4`) は、その引数だけでフラグになる。値を取るフラグはclapの`run`の定義から読む
+- ファイルより後ろの引数は、`-`で始まるものも含めてそのままスクリプトに渡す。`--debug`、`--stats`、`--workers`、`--link`、`--gui`はファイルより前にだけ書ける。`eml run main.em --workers 4`は、スクリプトに`--workers`と`4`を渡す
 - `--manifest <PATH|none>`は、エントリのパッケージのmanifestを選ぶ。`check`、`run`、`build`が持つ。旗がなければ、エントリのディレクトリから上へ`eml.toml`を探し、`none`は1つのファイルの形にする ([モジュールと名前解決](modules.md)の「manifestの探し方」)。`eml check --manifest PATH`はFILEなしで書け、ライブラリの検査になる。manifestとパッケージの誤りは`error: `の1行で、終了コード2である
 - `eml run`は、タスクを切り替える方針をいつも`InOrder`にする。タスクは`Async`の操作でだけ切り替わる ([スケジューラ](scheduler.md)の「操作の予算」)
 - `--workers <N>`は、`par`の右の子と`Async`のタスクと`compute`の仕事を走らせるworkerのスレッドの数 (worker 0を含む) を選ぶ ([スケジューラ](scheduler.md)の「runの手順」)。`N`は1以上1024以下の整数である。runはworkerごとに止める語と欄を確保するので、上限を置いて、大きすぎる数を確保の失敗でなく使い方の誤りにする。`--workers`がなければ環境変数`EML_WORKERS`を同じ規則で読み、それもなければ`available_parallelism()`の値にする (読めなければ1、1024を超えれば1024)。0と1024を超える数と数でない値は、フラグでも`EML_WORKERS`でも使い方の誤り (終了コード2) で、2回書いた`--workers`も同じである。`run`だけが持ち、`repl`と`check`は持たない。`repl`は常に1である ([REPLの端末](repl.md)の「コマンドライン」)。ライブラリの`Limits::default()`と`eml_cli::default_limits()`も1で、UIテストは1で走らせる。`par/`と`async/`のUIテストは2と8でも走らせる ([テスト戦略](../implementation/testing.md)の「workerとseed」)
@@ -1894,7 +1894,7 @@ test result: FAILED. 1 passed; 1 failed
   - テストごとに、`Check`のhandlerを`try_panic`の外に置く。panicの前に書いた記録は残り、失敗の数に入る。捕まえた`Panic`は`FAIL <名前>: panicked: <文言>`と書き、次のテストに進む
   - 名前、ラベル、詳しい行、panicの文言の中の改行は、2文字の`\n`にして書く。記録がいつも下の約束の形の行になり、要約の行を偽れないようにするためである
   - 最後に要約の行を書く。失敗がなければ`()`を返し、あれば`exit 1`する。`run []`は`test result: ok. 0 passed; 0 failed`を書いて戻る。rowの`Panic`は、数の`+`と`Env.args`のためである
-  - 成功で`exit 0`しないのは、通ったテストのファイルのrunを、普通に成功したrunとして終わらせるためである。`exit`で終わるrunは終わりの確かめをしない ([ネイティブの実行系](native.md)の「実行の始めと終わり」)。成功でも`exit`すると、検査モード (`eml run --debug-heap`とUIテスト) の不変条件と漏れの検査が、テストのファイルにかからなくなる。`main`は`Test.run [...]`で終わり、その後に何もしない。`run`の後に標準出力へ書いたファイルは、要約の行が最後でなくなり、下の通る条件で落ちる
+  - 成功で`exit 0`しないのは、通ったテストのファイルのrunを、普通に成功したrunとして終わらせるためである。`exit`で終わるrunは終わりの確かめをしない ([ネイティブの実行系](native.md)の「実行の始めと終わり」)。成功でも`exit`すると、debugモード (`eml run --debug`とUIテスト) の不変条件と漏れの検査が、テストのファイルにかからなくなる。`main`は`Test.run [...]`で終わり、その後に何もしない。`run`の後に標準出力へ書いたファイルは、要約の行が最後でなくなり、下の通る条件で落ちる
   - `run`が捕まえないものは、`try_panic`と同じである (上の「`try_panic`」)。IOの失敗、`exit`、深さとメモリの上限は、そのテストの中でrunを終える
 - `--uncaught`は予約した引数である。`Env.args ()`にちょうど`--uncaught`があれば、`run`は`try_panic`を使わない。最初の`Panic`が位置つきの実行時エラーとしてrunを終える。終了コードは1で、要約の行は書かない。ほかの引数は無視するので、テストのファイルは自分の引数を取れるが、`--uncaught`という文字列は使えない。引数にしたのは、ファイルを書き換えずに`eml run x.em --uncaught`で走らせ直せるようにするためである
 - まとまりを作る関数はない。テストのエントリのファイル1つが1つのまとまりで、列は`List.append`でつなぐ

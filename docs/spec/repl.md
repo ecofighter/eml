@@ -6,7 +6,7 @@
 
 ## コマンドライン
 
-- `eml repl [--manifest PATH|none] [--debug-heap] [--link KEY=VALUE]... [file]`でセッションを始める。`--link`は「C の関数」にある。`--debug-heap`は`eml run`と同じく検査モードにする。スケジュールの方針も`eml run`と同じで、いつも`InOrder`である。`file`を渡すと、最初に`:load file`と同じことをする。ただし`file`を読めないときと、そのパッケージに誤りがあるとき (「ファイルの読み込み」の手順2と3) は、`eml run`と同じく使い方の誤り (`error: `で始まる行、終了コード2) にする
+- `eml repl [--manifest PATH|none] [--debug] [--link KEY=VALUE]... [file]`でセッションを始める。`--link`は「C の関数」にある。`--debug`は`eml run`と同じくdebugモードにする。スケジュールの方針も`eml run`と同じで、いつも`InOrder`である。`file`を渡すと、最初に`:load file`と同じことをする。ただし`file`を読めないときと、そのパッケージに誤りがあるとき (「ファイルの読み込み」の手順2と3) は、`eml run`と同じく使い方の誤り (`error: `で始まる行、終了コード2) にする
 - `--manifest`は`eml run`と同じく、ファイルのパッケージの探し方を上書きする ([モジュールと名前解決](modules.md)の「manifestの探し方」)。起動時の`file`にも、後の`:load`と`:reload`のファイルにも効く。ファイルのないセッション (`file`のない起動と、引数のない`:load`) では、`--manifest PATH`ならそのパッケージを根にし、入力は根のライブラリのモジュールを前置きなしで、依存のモジュールをキーで読む。`--manifest`がないときと`none`のときは、作業ディレクトリを名無しの根のライブラリにし、上へmanifestを探さない。起動時の`--manifest PATH`のmanifestに誤りがあれば、使い方の誤り (終了コード2) にする
 - `eml repl`は`--workers`を持たず、渡すと使い方の誤り (終了コード2) である。REPLの`Limits::workers`は1で、`par`の子はほかのworkerに置かない ([スケジューラ](scheduler.md)の「runの手順」)
 - `eml repl`は本物の時計で動く。テストのハーネスが仮想の時計で作るセッション (REPLのトランスクリプト) では、仮想の時計の時刻はセッションの間は入力をまたいで続く。時計はセッションが持つので、`:load`で新しいセッションを作ると0に戻る。タイマーは入力ごとのrunのものなので、入力をまたいで残らない ([I/O](io.md)の「時計とdriver」)

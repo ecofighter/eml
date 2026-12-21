@@ -4,6 +4,7 @@
 //! `common::native`にある (docs/implementation/testing.mdの「ネイティブのコードの検証」)。JITしたコードを動かすので、
 //! Miriでは流さない。
 #![cfg(not(miri))]
+use eml_runtime::CompileMode;
 use std::sync::Arc;
 
 use eml_cabi::Linked;
@@ -17,10 +18,10 @@ use crate::common::native::{execute, run, run_stats};
 /// 検査モードと速いモードで流し、どちらも成功して同じ標準出力を返すことを確かめて、その出力を返す。
 fn run_both(src: &str) -> String {
     let (checked, result) = run(src);
-    result.unwrap_or_else(|error| panic!("the checked run failed: {error}"));
+    result.unwrap_or_else(|error| panic!("the debug run failed: {error}"));
     let (fast, result) = execute(&lir(src), &RunConfig::new(Clock::virtual_time()));
-    result.unwrap_or_else(|error| panic!("the fast run failed: {error}"));
-    assert_eq!(fast, checked, "the fast mode printed something else");
+    result.unwrap_or_else(|error| panic!("the release run failed: {error}"));
+    assert_eq!(fast, checked, "the release mode printed something else");
     checked
 }
 
@@ -345,30 +346,26 @@ main () =
 /// (docs/spec/native.mdの「タスク」)。
 fn run_at(src: &str, workers: usize) -> (String, Finished) {
     let program = lir(src);
-    let config = |debug_heap: bool| {
+    let config = |mode: CompileMode| {
         RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(debug_heap)
+            .with_mode(mode)
             .with_control(Arc::new(Control::new(Limits {
                 workers,
                 ..Limits::default()
             })))
     };
-    let run = |debug_heap: bool| {
+    let run = |mode: CompileMode| {
         let host = capture();
         let out = host.output();
-        let result = eml_test_support::execute(
-            &program,
-            &Linked::default(),
-            &config(debug_heap),
-            host.into_ref(),
-        );
+        let result =
+            eml_test_support::execute(&program, &Linked::default(), &config(mode), host.into_ref());
         (out.contents(), result)
     };
-    let (checked, result) = run(true);
-    let finished = result.unwrap_or_else(|error| panic!("the checked run failed: {error}"));
-    let (fast, result) = run(false);
-    result.unwrap_or_else(|error| panic!("the fast run failed: {error}"));
-    assert_eq!(fast, checked, "the fast mode printed something else");
+    let (checked, result) = run(CompileMode::Debug);
+    let finished = result.unwrap_or_else(|error| panic!("the debug run failed: {error}"));
+    let (fast, result) = run(CompileMode::Release);
+    result.unwrap_or_else(|error| panic!("the release run failed: {error}"));
+    assert_eq!(fast, checked, "the release mode printed something else");
     (checked, finished)
 }
 

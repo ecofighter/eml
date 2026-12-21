@@ -36,7 +36,7 @@ pub use arch::{JmpBuf, SUPPORTED};
 pub use eml_heap as __rt;
 // `IoDriver`は`run::run`の公開のシグネチャの型である。JITのホストはこれを通して名指し、`eml_heap`に依存しない
 pub use eml_heap::{HostRef, IoDriver};
-pub use eml_sched::config::{Finished, RunConfig, RunStats, Seat};
+pub use eml_sched::config::{CompileMode, Finished, RunConfig, RunStats, Seat};
 pub use eml_sched::error::{RunFault, RuntimeError};
 pub use enter::{
     FATAL_FAULT, FATAL_PANICKED, FATAL_RECORDED, Fatal, Raise, Thunk, detached, eml_enter,

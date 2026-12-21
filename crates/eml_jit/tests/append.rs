@@ -6,6 +6,7 @@ use eml_heap::{ArithFault, Fault};
 use eml_io::Clock;
 use eml_jit::{LoadError, Loaded, NativeSession};
 use eml_lir::Trusted;
+use eml_runtime::CompileMode;
 use eml_runtime::image::Census;
 use eml_runtime::{RunConfig, RunFault, RuntimeError};
 use eml_sched::config::Sched;
@@ -17,7 +18,7 @@ use crate::common::native::{program, unverified};
 /// 検査モードと速いモードの設定。設定はrunの止めるビットを持つので、テストごとに作る。
 fn configs() -> [RunConfig; 2] {
     [
-        RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+        RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug),
         RunConfig::new(Clock::virtual_time()),
     ]
 }

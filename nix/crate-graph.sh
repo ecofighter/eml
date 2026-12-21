@@ -82,7 +82,7 @@ crates/eml_lir/src/lib.rs: pub use eml_extern::{FloatBits, Mark, OpRet, Repr, St
 crates/eml_runtime/src/gui.rs: pub use eml_gui::{Backend, Script};
 crates/eml_runtime/src/lib.rs: pub use eml_heap as __rt;
 crates/eml_runtime/src/lib.rs: pub use eml_heap::{HostRef, IoDriver};
-crates/eml_runtime/src/lib.rs: pub use eml_sched::config::{Finished, RunConfig, RunStats, Seat};
+crates/eml_runtime/src/lib.rs: pub use eml_sched::config::{CompileMode, Finished, RunConfig, RunStats, Seat};
 crates/eml_runtime/src/lib.rs: pub use eml_sched::error::{RunFault, RuntimeError};
 crates/eml_runtime/src/mode.rs: pub use eml_heap::{Checked, Fast};
 crates/eml_runtime/src/rows/handle.rs: pub use eml_cabi::Dtor;

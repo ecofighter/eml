@@ -2,6 +2,7 @@
 //! トランスクリプトをそれぞれ別の`Repl`に流し、入力ごとの表示、診断、実行時エラーと、`close`の結果を
 //! スナップショットにする。入力の終わりの規則は、端末と同じ形で行ごとに確かめる。
 
+use eml_cli::CompileMode;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -305,14 +306,14 @@ impl Runner<'_> {
 /// `eml run`と同じ既定の上限で流す。ただし確保量の上限は`crate::ui::HARNESS_MAX_BYTES`である。止める理由のビットは
 /// `eval`が入力ごとに下ろすので、1つの`Control`をトランスクリプト全体で使う。`directory`は`<名前>/main.repl`の形の
 /// トランスクリプトかである。
-fn run(inputs: &[Input], root: &Path, directory: bool, debug_heap: bool) -> Transcript {
+fn run(inputs: &[Input], root: &Path, directory: bool, mode: CompileMode) -> Transcript {
     eml_cli::on_the_run_thread(|| {
         // REPL は標準入力から入力を読むので、プログラムには標準入力を渡さない (docs/spec/repl.md)
         let host = CaptureHost::new(root.to_path_buf()).without_stdin();
         let out = host.output();
         let host = host.into_ref();
         let config = RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(debug_heap)
+            .with_mode(mode)
             .with_control(Arc::new(Control::new(Limits {
                 max_bytes: crate::ui::HARNESS_MAX_BYTES,
                 ..default_limits()
@@ -375,16 +376,16 @@ fn transcripts() {
         }
         let root = path.parent().expect("a transcript has a directory");
         let directory = path.file_name().is_some_and(|name| name == "main.repl");
-        let checked = run(&inputs, root, directory, true);
+        let checked = run(&inputs, root, directory, CompileMode::Debug);
         let mut settings = insta::Settings::clone_current();
         settings.set_input_file(path);
         settings.set_snapshot_suffix(&suffix);
         settings.bind(|| insta::assert_snapshot!(checked.render()));
         if !checked.broken {
-            let fast = run(&inputs, root, directory, false);
+            let fast = run(&inputs, root, directory, CompileMode::Release);
             assert_eq!(
                 fast.inputs, checked.inputs,
-                "{suffix}: the fast mode printed or ended otherwise"
+                "{suffix}: the release mode printed or ended otherwise"
             );
         }
     });

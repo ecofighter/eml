@@ -6,6 +6,7 @@ use eml_heap::{Fault, HeapError};
 use eml_io::Clock;
 use eml_jit::NativeMachine;
 use eml_lir::Trusted;
+use eml_runtime::CompileMode;
 use eml_runtime::{Finished, RunConfig, RunFault, RuntimeError};
 
 use crate::common::native::{
@@ -50,7 +51,7 @@ fn f(n.0: int) -> unit {
 /// `first`を検査モードの1つのマシンで2回流し、それから`CLEAN`を同じ`RunConfig`で`eml_jit::execute`に通す。3つのrunは
 /// 1つの`Control`を分け合う。
 fn run_twice(first: &Trusted) -> [Result<Finished, RuntimeError>; 3] {
-    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
     let mut machine = NativeMachine::new(&config, host());
     let loaded = machine.load(first, &eml_test_support::link(first)).unwrap();
     let a = machine.run(loaded, options());

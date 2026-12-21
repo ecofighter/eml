@@ -1,6 +1,7 @@
 //! 基準のプログラム (`bench/`) の実行の仕事の回数を、検査モードのネイティブのコードで固定する
 //! (docs/implementation/benchmarks.md の「回数のテスト」)。
 
+use eml_cli::CompileMode;
 use std::path::{Path, PathBuf};
 
 use eml_cli::{RunConfig, RunStats, Sched};
@@ -91,7 +92,7 @@ fn bench_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench")
 }
 
-/// `debug_heap` 付きで走らせ、出力を確かめてから回数を返す。リークと実行時エラーは panic にする。
+/// debugモードで走らせ、出力を確かめてから回数を返す。リークと実行時エラーは panic にする。
 fn stats(name: &str, expected: &str) -> RunStats {
     stats_at(&bench_dir().join(format!("{name}.em")), expected)
 }
@@ -2152,7 +2153,7 @@ fn par_tree() {
     let program = lir(&text);
     for seed in [1, 2026] {
         let config = RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(true)
+            .with_mode(CompileMode::Debug)
             .with_sched(Sched::Seeded(seed));
         let host = capture();
         let out = host.output();
@@ -3054,9 +3055,9 @@ fn origins_do_not_change_the_code() {
             .iter()
             .map(|function| function.scopes.len())
             .sum();
-        for checked in [false, true] {
+        for mode in [CompileMode::Release, CompileMode::Debug] {
             let config = RunConfig::new(Clock::virtual_time())
-                .with_debug_heap(checked)
+                .with_mode(mode)
                 .with_origins(true);
             let mut machine = eml_jit::NativeMachine::new(&config, capture().into_ref());
             machine
@@ -3102,7 +3103,7 @@ fn origins_do_not_change_the_code() {
             let ratio_all = encoded.len() as f64 / all as f64;
             let figures = [rows, points, code, statements, largest_scopes, scopes];
             println!(
-                "{name} checked={checked}: rows {rows}, points {points}, code bytes {code}, statements {statements}, largest scope table {largest_scopes}, scope tables {scopes}, table bytes {}, table/code {ratio:.3}, all code bytes {all}, table/all code {ratio_all:.3}",
+                "{name} mode={mode:?}: rows {rows}, points {points}, code bytes {code}, statements {statements}, largest scope table {largest_scopes}, scope tables {scopes}, table bytes {}, table/code {ratio:.3}, all code bytes {all}, table/all code {ratio_all:.3}",
                 encoded.len()
             );
             for (max, figure) in maxima.iter_mut().zip(figures) {

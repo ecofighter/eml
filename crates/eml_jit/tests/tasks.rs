@@ -6,6 +6,7 @@
 use eml_cabi::Linked;
 use eml_io::Clock;
 use eml_jit::{LoadError, NativeMachine};
+use eml_runtime::CompileMode;
 use eml_runtime::RunConfig;
 use eml_sched::config::Sched;
 use eml_test_support::{lir, schedule_independent};
@@ -176,7 +177,7 @@ fn entry$main() -> unit {{
 /// 流す。runはcensusで終わり、検査モードでは終わりの検査が参照の数を確かめる。出力と結果を返す。
 fn run_on_stack(
     source: &str,
-    checked: bool,
+    mode: CompileMode,
     stack: usize,
 ) -> (
     String,
@@ -185,7 +186,7 @@ fn run_on_stack(
     let program = eml_test_support::lir(source);
     let host = eml_test_support::capture();
     let out = host.output();
-    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(checked);
+    let config = RunConfig::new(Clock::virtual_time()).with_mode(mode);
     let mut machine = NativeMachine::new(&config, host.into_ref());
     let loaded = machine
         .load(&program, &Linked::default())
@@ -255,12 +256,12 @@ main () =
 /// 着地で`Task`に戻った類の下で、ふつうの失敗をそのまま受ける。
 #[test]
 fn a_raise_at_a_clause_entry_nests() {
-    for checked in [true, false] {
-        let (out, finished) = run_on_stack(NEST, checked, 8 << 20);
-        finished.unwrap_or_else(|error| panic!("checked {checked}: {error}"));
+    for mode in [CompileMode::Debug, CompileMode::Release] {
+        let (out, finished) = run_on_stack(NEST, mode, 8 << 20);
+        finished.unwrap_or_else(|error| panic!("{mode:?}: {error}"));
         assert_eq!(
             out, "shallow Other\ndeepest True ResourceLimit\nafter Other\n",
-            "checked {checked}"
+            "{mode:?}"
         );
     }
 }
@@ -360,7 +361,7 @@ fn an_async_expression_input_runs_on_a_one_shot_machine() {
             entry.contains("extern std.Async.root_result(") && entry.contains("prim root_set[2](");
         assert_eq!(stores, input.starts_with("let "), "{entry}");
         for config in [
-            RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+            RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug),
             RunConfig::new(Clock::virtual_time()),
         ] {
             let (out, result) = execute(&program, &config);
@@ -510,7 +511,7 @@ fn run_waits_for_the_tasks_started_in_its_scope() {
 #[test]
 fn the_seeded_runs_agree_with_the_sequential_run() {
     let program = lir(TWO_CHILDREN);
-    let checked = || RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+    let checked = || RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
     let (out, sequential) = execute(&program, &checked());
     let sequential = sequential.expect("the sequential run");
     for seed in [1, 2026] {
@@ -657,7 +658,7 @@ main () =
   println (Async.await b)
 ";
     let program = lir(src);
-    let checked = || RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+    let checked = || RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
     let (out, sequential) = execute(&program, &checked());
     let sequential = sequential.expect("the sequential run");
     assert_eq!(out, "a1\nb2\n");
@@ -768,7 +769,7 @@ main () =
 ";
     assert_eq!(run_both(src), "50\n70\n100\n");
     let program = lir(src);
-    let checked = || RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+    let checked = || RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
     for sched in [Sched::InOrder, Sched::Seeded(1), Sched::Seeded(2026)] {
         let (out, result) = execute(&program, &checked().with_sched(sched));
         result.unwrap_or_else(|error| panic!("{sched:?}: {error}"));
@@ -903,7 +904,7 @@ fn timeout_runs_the_body_in_the_calling_task() {
     for (src, out, counts) in programs {
         let program = lir(src);
         let config = RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(true)
+            .with_mode(CompileMode::Debug)
             .with_sched(Sched::InOrder);
         let (got, result) = execute(&program, &config);
         let s = result.expect("the checked run");
@@ -930,7 +931,7 @@ fn race_decides_the_winner_in_one_claim() {
     for (src, out, counts) in programs {
         let program = lir(src);
         let config = RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(true)
+            .with_mode(CompileMode::Debug)
             .with_sched(Sched::InOrder);
         let (got, result) = execute(&program, &config);
         let s = result.expect("the checked run");
@@ -967,7 +968,7 @@ fn drain_within_waits_until_the_scope_has_no_task() {
     for (src, out, counts) in programs {
         let program = lir(src);
         let config = RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(true)
+            .with_mode(CompileMode::Debug)
             .with_sched(Sched::InOrder);
         let (got, result) = execute(&program, &config);
         let s = result.expect("the checked run");
@@ -1051,12 +1052,12 @@ main () =
     // 同じプログラムで`compute`を呼ばずに配列を作るrunと比べ、`compute`の待ちが`parks`をちょうど1つ足すことを確かめる
     let (_, without) = execute(
         &lir(src("MutArray.make 2 (spin 40)").as_str()),
-        &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+        &RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug),
     );
     let without = without.unwrap_or_else(|error| panic!("the run without compute: {error}"));
     let checked = |sched| {
         RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(true)
+            .with_mode(CompileMode::Debug)
             .with_sched(sched)
     };
     let (out, sequential) = execute(&program, &checked(Sched::InOrder));
@@ -1094,16 +1095,16 @@ main () =
   Async.await t1
 ";
     let program = lir(src);
-    for debug_heap in [false, true] {
+    for mode in [CompileMode::Release, CompileMode::Debug] {
         let host = eml_test_support::capture();
         let out = host.output();
         let config = RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(debug_heap)
+            .with_mode(mode)
             .with_sched(Sched::InOrder);
         let finished =
             eml_test_support::execute(&program, &Linked::default(), &config, host.into_ref());
-        finished.unwrap_or_else(|error| panic!("{debug_heap}: {error}"));
-        assert_eq!(out.contents(), "t1\n1\nt2\n", "{debug_heap}");
+        finished.unwrap_or_else(|error| panic!("{mode:?}: {error}"));
+        assert_eq!(out.contents(), "t1\n1\nt2\n", "{mode:?}");
     }
 }
 
@@ -1121,7 +1122,7 @@ main () =
     let host = eml_test_support::capture();
     let out = host.output();
     let config = RunConfig::new(Clock::virtual_time())
-        .with_debug_heap(true)
+        .with_mode(CompileMode::Debug)
         .with_sched(Sched::InOrder);
     let finished =
         eml_test_support::execute(&lir(src), &Linked::default(), &config, host.into_ref()).unwrap();
@@ -1134,7 +1135,7 @@ main () =
 mod fatal {
     use eml_cabi::Linked;
     use eml_io::Clock;
-    use eml_runtime::RunConfig;
+    use eml_runtime::{CompileMode, RunConfig};
     use eml_test_support::lir;
 
     use crate::common::native::{execute, program as trusted, run};
@@ -1162,13 +1163,13 @@ main () = println (show (Async.compute (fn () -> 41)))
             "fn main$lambda0(p.0: unit) -> tobj {\n  let z.9: unit = extern std.Prelude.exit(3)\n  let b.1: tobj = box 41",
         );
         let program = trusted(&text);
-        for debug_heap in [true, false] {
+        for mode in [CompileMode::Debug, CompileMode::Release] {
             let host = eml_test_support::capture();
             let out = host.output();
-            let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(debug_heap);
+            let config = RunConfig::new(Clock::virtual_time()).with_mode(mode);
             let result =
                 eml_test_support::execute(&program, &Linked::default(), &config, host.into_ref());
-            assert_eq!(out.contents(), "", "{debug_heap}");
+            assert_eq!(out.contents(), "", "{mode:?}");
             assert_eq!(
                 result.map(|f| f.exit).map_err(|error| error.to_string()),
                 Err(
@@ -1176,7 +1177,7 @@ main () = println (show (Async.compute (fn () -> 41)))
                      in `<native code>`"
                         .to_string()
                 ),
-                "{debug_heap}"
+                "{mode:?}"
             );
         }
     }
