@@ -11,12 +11,14 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [spec/lexical.md](spec/lexical.md) | 規範 | 字句 (識別子、キーワード、演算子、リテラル、文字列、コマンドリテラル) |
 | [spec/layout.md](spec/layout.md) | 規範 | レイアウト規則 (仮想トークン `OPEN` / `SEP` / `CLOSE`) |
 | [spec/grammar.md](spec/grammar.md) | 規範 | 文法と文法上の補足 |
-| [spec/declarations.md](spec/declarations.md) | 規範 | シグネチャと等式、`data`と`type`、`effect`、`extern`と`extern "C"` (型の対応、宣言する側の約束、`unsafe`の許し)、fixityと標準の演算子表、クラスとinstanceと`deriving`、Preludeのクラス、`pub` |
+| [spec/declarations.md](spec/declarations.md) | 規範 | シグネチャと等式、`data`と`type`、`effect`、fixityと標準の演算子表、クラスとinstanceと`deriving`、Preludeのクラス、`pub` |
+| [spec/internal.md](spec/internal.md) | 規範 | 内部の機能: 範囲、`extern`、組み込みの表、externの境界、stdのexternの行、stdのモジュールをまたぐ面、隠したexternの操作 |
+| [spec/unsafe.md](spec/unsafe.md) | 規範 | unsafeの機能: 範囲、`unsafe`の許し、`extern "C"`、`link`、ハンドルの型、Cの名前の規則、型の対応、範囲とnull、`pure`の約束、`blocking`の宣言、宣言する側の約束、道具との関係 |
 | [spec/expressions.md](spec/expressions.md) | 規範 | 式と脱糖 (`let`、ラムダ、`if`、`match`、演算子の列、セクション、`use`、handler の構文)、ローカル関数、リスト、レコード、補間、コマンドリテラル、`var`、並行処理、型の明示 |
 | [spec/records.md](spec/records.md) | 規範 | 直積型とレコード (タプルと Unit を含む) |
 | [spec/modules.md](spec/modules.md) | 規範 | モジュール、パッケージ、manifest (`eml.toml`) とその探し方、パスの扱い、import (パッケージのセグメント)、importの循環、2つのPrelude、組み込みのパッケージ`core`と`std`、ライブラリの検査、名前の解決、名前空間、instanceの一貫性、公開の範囲、REPLのセッション |
 | [spec/repl.md](spec/repl.md) | 規範 | REPL の端末: `eml repl` のコマンド、行のまとめ方、結果の表示、割り込み |
-| [spec/stdlib.md](spec/stdlib.md) | 規範 | 標準ライブラリ: スクリプトの起動、externの境界、`List`、`String`、`Env`、ハンドル、`Stdin`、`Stdout`と`Stderr`、`FileIn`、`FileOut`、`Fs`、`Proc`、エフェクトのモジュール (`Yield`、`Fail`、`State`、`Iter`)、実行時エラー、`Prelude`、`core`の境界、`try_io`、`try_panic`、`exit`、`for`と`while`、`std.Float`、`std.Char`、`std.Byte`、`Bytes`、`std.Array`、`std.MutArray`、`std.UnboxedArray`、`std.MutUnboxedArray`、`std.Map`、`std.Set`、`std.Par`、`std.Async` (タスクの上限、取り消し、時間、`compute`を含む)、`std.Chan`、`std.Atomic`、`std.Heap`、`std.Net`、`std.Tls`、`std.Http`、`std.Signal`、`std.Stream`、`std.Exec`、`std.Test` |
+| [spec/stdlib.md](spec/stdlib.md) | 規範 | 標準ライブラリ: スクリプトの起動、`List`、`String`、`Env`、ハンドル、`Stdin`、`Stdout`と`Stderr`、`FileIn`、`FileOut`、`Fs`、`Proc`、エフェクトのモジュール (`Yield`、`Fail`、`State`、`Iter`)、実行時エラー、`Prelude`、`core`の境界、`try_io`、`try_panic`、`exit`、`for`と`while`、`std.Float`、`std.Char`、`std.Byte`、`Bytes`、`std.Array`、`std.MutArray`、`std.UnboxedArray`、`std.MutUnboxedArray`、`std.Map`、`std.Set`、`std.Par`、`std.Async` (タスクの上限、取り消し、時間、`compute`を含む)、`std.Chan`、`std.Atomic`、`std.Heap`、`std.Net`、`std.Tls`、`std.Http`、`std.Signal`、`std.Stream`、`std.Exec`、`std.Test` |
 | [spec/types.md](spec/types.md) | 規範 | Kind、関数型、型推論、型クラスの制約、数の型、フィールドの解決、`var`の変数 (範囲の外へ出る閉包を含む)、操作の型変数の範囲、`run_heap`の適用、REPLの入力 |
 | [spec/linearity.md](spec/linearity.md) | 規範 | 線形性と `drop`、線形性の検査パス、暗黙の後始末、レコードとタプル、配列の変数 |
 | [spec/effects.md](spec/effects.md) | 規範 | 操作の多重度、持ち越し規則、handler の意味、extern のエフェクトの `IO`、標準ライブラリの `FileIn`、組み込みの `Panic`、抽象エフェクト、`var` のエフェクト、健全性 |
@@ -61,8 +63,8 @@ eml を実装するエージェントとプログラマのための文書群で�
 | 段階 (crate) | 主に読む spec |
 |---|---|
 | `eml_syntax` | lexical、layout、grammar |
-| `eml_hir` | declarations、expressions、records、modules |
-| `eml_types` | types、linearity、effects、exhaustiveness、records |
+| `eml_hir` | declarations、internal、unsafe、expressions、records、modules |
+| `eml_types` | types、linearity、effects、exhaustiveness、records、unsafe |
 | `eml_core_ir` | core-ir、lir、effects |
 | `eml_lir` | lir |
 | `eml_heap` | object-model |
@@ -73,8 +75,8 @@ eml を実装するエージェントとプログラマのための文書群で�
 | `eml_aot` | [native](spec/native.md)の「AOTのobject」と「アプリの始まり」。crateの中は[architecture](implementation/architecture.md)の「`eml_aot`の内部」 |
 | `eml_rtlib` | [native](spec/native.md)の「アプリの始まり」と「実行系のライブラリ」。組み方は[distribution](implementation/distribution.md)の「配布物の配置」 |
 | `eml_cli`の`build` | [build](spec/build.md)、[native](spec/native.md)の「実行系のライブラリ」 |
-| `eml_cli`の`package` | [modules](spec/modules.md)の「パッケージ」「manifest」「manifestの探し方」「パスの扱い」「ライブラリの検査」、[declarations](spec/declarations.md)の「`unsafe`の許し」。テストは[testing](implementation/testing.md)の「CLI のテスト」と「パッケージのテスト」 |
-| `eml_runtime` | [native](spec/native.md)、[tasks](spec/tasks.md)、[stdlib](spec/stdlib.md)の「externの境界」。crateの中は[architecture](implementation/architecture.md)の「`eml_runtime`の内部」 |
+| `eml_cli`の`package` | [modules](spec/modules.md)の「パッケージ」「manifest」「manifestの探し方」「パスの扱い」「ライブラリの検査」、[unsafe](spec/unsafe.md)の「`unsafe`の許し」。テストは[testing](implementation/testing.md)の「CLI のテスト」と「パッケージのテスト」 |
+| `eml_runtime` | [native](spec/native.md)、[tasks](spec/tasks.md)、[internal](spec/internal.md)の「externの境界」。crateの中は[architecture](implementation/architecture.md)の「`eml_runtime`の内部」 |
 | `eml_tls` | [stdlib](spec/stdlib.md)の「`std.Tls`」。crateの中は[architecture](implementation/architecture.md)の「`eml_tls`の内部」 |
 | `eml_gui` | [stdlib](spec/stdlib.md)の「`std.Gui`」。crateの中は[architecture](implementation/architecture.md)の「`eml_gui`の内部」。配布とライセンスは[distribution](implementation/distribution.md) |
 | `eml_prof` | [profile](spec/profile.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_prof`の内部」、検証は[testing](implementation/testing.md)の「`eml_prof`の検証」、使い方は[profiling](implementation/profiling.md) |

@@ -474,7 +474,7 @@ impl<'a> Loader<'a> {
         let (tree, stage) = item_tree(file, &parse);
         self.diagnostics.extend(stage);
         // 許しの検査はモジュールごとに1度で、itemはいつもどおり読む。ほかの診断も読み込みの結果も許しに依らない
-        // (docs/spec/declarations.mdの「`unsafe`の許し」)
+        // (docs/spec/unsafe.mdの「`unsafe`の許し」)
         if !holds(origin, self.packages)
             && let Some(diagnostic) = unsafe_not_permitted(&tree, origin, self.packages.names())
         {

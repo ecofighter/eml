@@ -325,7 +325,7 @@ impl BodyLowering<'_> {
             return false;
         };
         // ユーザーのモジュールの extern は E1033 を報告済みなので、節を捨てて診断を重ねない
-        // (docs/spec/declarations.md の「`extern`」)
+        // (docs/spec/internal.md の「`extern`」)
         if self.function(function).kind == FunctionKind::Extern(None) {
             return true;
         }

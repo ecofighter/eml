@@ -23,7 +23,7 @@
 - エフェクトの宣言 (`never` / `once` / `multi`、型引数)、`handle` (deep)、`k`の呼び出しによる再開、`drop k`、パラメータ付きhandler (`handle ... from ... with`)、`ctl`の節と`fn`の節 ([式](../spec/expressions.md)の「handler」)
 - 位置つきの`mask`: `Yield Int`を受けて`Yield String`を出すような、型を変換するhandlerを書ける ([エフェクトとhandler](../spec/effects.md)の「handler の意味」、[型とKind](../spec/types.md)の「推論」)
 - `extern`の宣言と`eml_extern`の表。ユーザーは`IO`をhandleできず (`std.Prelude`の`try_io`だけがhandleする)、ABIのない`extern`を書けない (E1033) ([エフェクトとhandler](../spec/effects.md)の「組み込みの `IO`」、[エフェクトとhandler](../spec/effects.md)の「組み込みの `Panic`」)
-- Cの関数の呼び出し: ユーザーのモジュールに`extern "C"`でCの関数と不透明なハンドルの型 (`extern "C" data T drop "f"`) を宣言して呼ぶ。ネイティブのコードは、`blocking`でない関数を直接呼び、`blocking`の関数をプールの仕事として呼ぶ ([宣言](../spec/declarations.md)の「`extern "C"`」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「`blocking`の呼び出し」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[オブジェクトモデル](../spec/object-model.md)の「ページの留め」)
+- Cの関数の呼び出し: ユーザーのモジュールに`extern "C"`でCの関数と不透明なハンドルの型 (`extern "C" data T drop "f"`) を宣言して呼ぶ。ネイティブのコードは、`blocking`でない関数を直接呼び、`blocking`の関数をプールの仕事として呼ぶ ([unsafeの機能](../spec/unsafe.md)の「`extern "C"`」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「`blocking`の呼び出し」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[オブジェクトモデル](../spec/object-model.md)の「ページの留め」)
 - IOの失敗と終了: `std.Prelude`の`try_io`、`fail_io`、`exit` ([標準ライブラリ](../spec/stdlib.md)の「`try_io`」、[標準ライブラリ](../spec/stdlib.md)の「`fail_io`」、[標準ライブラリ](../spec/stdlib.md)の「`exit`」)
 - 標準ライブラリのツリー: 組み込みのパッケージ`core`と`std`として、リポジトリの`core/`と`std/`をバイナリに埋め込む。2つのPreludeはいつも読み込み、ほかのモジュールは`import std.Fs`のようにimportしたものだけを読み込む ([モジュールと名前解決](../spec/modules.md)の「標準ライブラリ」)
 - stdのエフェクトと`Iter`: エフェクトのモジュール`Yield`、`Fail`、`State`と、`once`の継続で作る引いて使うジェネレータ`Iter` ([標準ライブラリ](../spec/stdlib.md)の「エフェクトのモジュール」、[標準ライブラリ](../spec/stdlib.md)の「`FileIn`」)
@@ -236,11 +236,11 @@
 
 ### C の関数の呼び出し
 
-- `extern "C"`と`link`を書けるのは、根のパッケージ、組み込みのパッケージ`std`、根のパッケージのmanifestが`unsafe = true`を付けた依存だけである。ほかのパッケージではE1065になる ([宣言](../spec/declarations.md)の「`unsafe`の許し」)
-- 1つの driver で同時に走る `blocking` の呼び出しは24までで、ファイルの読み書きのために8本を残す。戻らない呼び出しを run の終わりに待つ予算は、run 全体で1秒である。どちらも測らずに決めた値で、`eml` からは変えられない ([宣言](../spec/declarations.md) の「`extern "C"`」、[ロードマップ](../future/roadmap.md) の「非同期」)
+- `extern "C"`と`link`を書けるのは、根のパッケージ、組み込みのパッケージ`std`、根のパッケージのmanifestが`unsafe = true`を付けた依存だけである。ほかのパッケージではE1065になる ([unsafeの機能](../spec/unsafe.md)の「`unsafe`の許し」)
+- 1つの driver で同時に走る `blocking` の呼び出しは24までで、ファイルの読み書きのために8本を残す。戻らない呼び出しを run の終わりに待つ予算は、run 全体で1秒である。どちらも測らずに決めた値で、`eml` からは変えられない ([unsafeの機能](../spec/unsafe.md) の「`blocking`の宣言」、[ロードマップ](../future/roadmap.md) の「非同期」)
 - 走っている`blocking`の呼び出しは止められない。戻らない呼び出しを抱えたrunは、`exit`やCtrl-Cで止めると予算だけ終わりが遅れる。その後runはほかと同じく終わってヒープを放すが、呼び出しはdriverの`Op::Job`のスレッド1本と、引数の写しと、大きい引数のページを持ち続け、そのハンドルのdtorは呼び出しが戻ったときに走る ([I/O](../spec/io.md)の「時計とdriver」)
-- 失敗したスコープの中の`blocking`の呼び出しは、取り消されてもCの関数が戻るまで待つ。戻らない呼び出しを抱えて失敗した`scope`と根のスコープは戻らず、Ctrl-Cでしか終わらない。Ctrl-Cの後は予算が効く([宣言](../spec/declarations.md)の「`extern "C"`」)
-- 仮想の時計のrun (テストのハーネスが選ぶ) では、`blocking`の仕事はworker 0の上でその場で動く。戻らない呼び出しは`exit`でもCtrl-Cでも止まらず、runは終わらない。ほかのタスクを待つCの関数も、worker 0を止めたまま戻らない ([宣言](../spec/declarations.md)の「`extern "C"`」、[テスト戦略](testing.md)の「UI テスト」)
+- 失敗したスコープの中の`blocking`の呼び出しは、取り消されてもCの関数が戻るまで待つ。戻らない呼び出しを抱えて失敗した`scope`と根のスコープは戻らず、Ctrl-Cでしか終わらない。Ctrl-Cの後は予算が効く([unsafeの機能](../spec/unsafe.md)の「`blocking`の宣言」)
+- 仮想の時計のrun (テストのハーネスが選ぶ) では、`blocking`の仕事はworker 0の上でその場で動く。戻らない呼び出しは`exit`でもCtrl-Cでも止まらず、runは終わらない。ほかのタスクを待つCの関数も、worker 0を止めたまま戻らない ([unsafeの機能](../spec/unsafe.md)の「`blocking`の宣言」、[テスト戦略](testing.md)の「UI テスト」)
 - コールバック、C の構造体、可変長の引数は渡せない。型の対応は表にある形だけである ([FFI と拡張の設計](../future/ffi.md) の「未決の論点と将来の拡張」)
 - C に貸せる配列は、要素が 64 bit の `UnboxedArray` と `MutUnboxedArray` (`Float` と `Int`) だけである。`float` や 32 bit の整数の buffer を求める API (LP64 の LAPACK など) は呼べない
 - 橋渡しのコードは`MAP_JIT`を使わずに確保するので、macOSのhardened runtimeの下では、entitlement `com.apple.security.cs.allow-unsigned-executable-memory`が要る。リリースの`eml`はこれを付けて署名するが、Developer IDの署名の下ではまだ確かめていない ([配布とGUIの前提](distribution.md)の「macOSの署名と公証」)
@@ -268,9 +268,9 @@
 - `eml build`は、コンパイラ自身の対象のアプリだけを組む。対象は、x86_64とaarch64のLinux (glibc)、aarch64のmacOS、x86_64のWindowsの4つで、`--target`はない ([ビルド](../spec/build.md)の「リンクの引数」)。アプリのobjectは巻き戻しの表もデバッグの情報も持たず、アプリが読む設定は`EML_WORKERS`だけである ([ネイティブの実行系](../spec/native.md)の「AOTのobject」「アプリの始まり」)
 - `eml build`で組んだアプリは、4つの対象のどれでも、CIのジョブ`aot`のテスト`aot::`で動かしている。テストが動かす`gui`の変種のアプリは、どれも窓を開かないので、toolkitのbackendは動かない ([テスト戦略](testing.md)の「組んだアプリのテスト」)
 - `link`の項目のライブラリは、ローダーでなくリンカが探す。Windowsでは取り込みのライブラリ (`.lib`) が要り、macOSでは`lib*.dylib`の形でない`.`を含む名前はパスでなければならず、名指したが使わないライブラリもリンクの時に要る ([ビルド](../spec/build.md)の「利用者のライブラリ」)
-- 宣言したプラットフォームの名前を実行系のライブラリが定義していれば、組んだアプリはその定義を呼び、`eml run`は利用者のライブラリを呼ぶ。結果が違いうるのは、Cが結果を処理系に任せるところだけである。`errno`を置かないこと、浮動小数点の例外のフラグ、正しく丸めると決まっていない関数 (`cbrt`、`lgamma_r`、`lgammaf_r`) の最後の桁、`fmax`と`fmin`の符号付きのゼロとsignalling NaNの扱いである。また、`eml run`が見つからないと報告する名前 (`f16`と`f128`の形、Windowsの`lgamma_r`、`tls`の変種のヘッダーの中のCRTの名前) が、組んだアプリでは見つかることがあり、見つかるかは変種によりうる ([宣言](../spec/declarations.md)の「Cの名前の規則」)
+- 宣言したプラットフォームの名前を実行系のライブラリが定義していれば、組んだアプリはその定義を呼び、`eml run`は利用者のライブラリを呼ぶ。結果が違いうるのは、Cが結果を処理系に任せるところだけである。`errno`を置かないこと、浮動小数点の例外のフラグ、正しく丸めると決まっていない関数 (`cbrt`、`lgamma_r`、`lgammaf_r`) の最後の桁、`fmax`と`fmin`の符号付きのゼロとsignalling NaNの扱いである。また、`eml run`が見つからないと報告する名前 (`f16`と`f128`の形、Windowsの`lgamma_r`、`tls`の変種のヘッダーの中のCRTの名前) が、組んだアプリでは見つかることがあり、見つかるかは変種によりうる ([unsafeの機能](../spec/unsafe.md)の「Cの名前の規則」)
 - `link`の項目がほかのRustのstaticlibを名指すことには対応せず、`eml build`はそれを見つけない。リンクが失敗するか、2つのstdが黙って混ざりうる ([ネイティブの実行系](../spec/native.md)の「実行系のライブラリ」)
-- 宣言する側の2つの約束 (プラットフォームの名前はプラットフォームの関数を意味すること、リンクの行のスタティックライブラリが予約した名前を定義も参照もしないこと) を、`eml build`は確かめない ([宣言](../spec/declarations.md)の「Cの名前の規則」)
+- 宣言する側の2つの約束 (プラットフォームの名前はプラットフォームの関数を意味すること、リンクの行のスタティックライブラリが予約した名前を定義も参照もしないこと) を、`eml build`は確かめない ([unsafeの機能](../spec/unsafe.md)の「Cの名前の規則」)
 
 ### Windows
 

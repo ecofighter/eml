@@ -68,7 +68,7 @@ pub(crate) fn data_kinds(program: &Program) -> ItemMap<TypeDef, DataKind> {
                     TypeDefKind::Extern(Some(ty)) => ty.row().linearity == Linearity::Lin,
                     TypeDefKind::Extern(None) => false,
                     TypeDefKind::Data { constructors: _ } => def.lin,
-                    // C のハンドルは型引数のない `Lin` の型である (docs/spec/declarations.md の「`extern "C"`」)
+                    // C のハンドルは型引数のない `Lin` の型である (docs/spec/unsafe.md の「ハンドルの型」)
                     TypeDefKind::CHandle { .. } => true,
                 },
                 // 行のない extern の型の型引数は誤り (E1033) の跡で、使われ方が分からないので、安全な側の両方向にする。

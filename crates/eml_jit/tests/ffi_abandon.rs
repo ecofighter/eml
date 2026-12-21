@@ -256,7 +256,7 @@ fn a_large_array_lent_to_an_abandoned_call_keeps_its_page() {
 }
 
 /// 見捨てた呼び出しが後で返すハンドルは、誰も受け取らない。仕事の答えを落とすところで、型のdtorが1回だけ壊す。
-/// Cが戻るのはrunと`close`の後なので、それはプールのスレッドである (docs/spec/declarations.mdの「`extern "C"`」)。
+/// Cが戻るのはrunと`close`の後なので、それはプールのスレッドである (docs/spec/unsafe.mdの「ハンドルの型」)。
 #[test]
 fn a_handle_returned_by_an_abandoned_call_is_destroyed_after_it_returns() {
     let src = format!(

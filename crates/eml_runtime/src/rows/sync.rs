@@ -345,7 +345,7 @@ rows! {
     }
     // channelの即値をそのまま`Cell`の即値にする (docs/spec/tasks.mdの「命令」)
     [plain] fn ChanToCell | AsyncJobCell(_, a: int) -> int { Ok(a) }
-    // TLSの状態の行。待たないので普通のexternである (docs/spec/stdlib.mdの「`std.Tls`」)
+    // TLSの状態の行。待たないので普通のexternである (docs/spec/internal.mdの「`std.Tls`の行」)
     [plain] fn TlsPushTls(ctx, bytes: obj, conn: obj) -> obj { tls::push_tls(ctx, bytes, conn) }
     [plain] fn TlsWritePlain(ctx, bytes: obj, conn: obj) -> obj {
         tls::write_plain(ctx, bytes, conn)
@@ -358,7 +358,7 @@ rows! {
     [plain] fn TlsErrorMessage(ctx, conn: obj) -> obj { tls::error_message(ctx, conn) }
     [plain] fn TlsLineReady(ctx, conn: obj) -> int { tls::line_ready(ctx, conn) }
     [plain] fn TlsTakeLine(ctx, conn: obj) -> obj { tls::take_line(ctx, conn) }
-    // toolkitに触れる行。待たないので普通のexternである (docs/spec/stdlib.mdの「`std.Gui`」)
+    // toolkitに触れる行。待たないので普通のexternである (docs/spec/internal.mdの「`std.Gui`の行」)
     [plain] fn GuiCloseUi(ctx, ui: obj) -> unit {
         gui::arm(ctx, Extern::GuiCloseUi, &[ui])?;
         Ok(())

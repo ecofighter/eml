@@ -496,7 +496,7 @@ fn c_drop(p: &mut Parser, abi: bool) {
     m.complete(p, C_DROP);
 }
 
-/// `extern effect` は名前の後に `where` と操作を書ける。型引数と `=` は書けない (docs/spec/declarations.md の
+/// `extern effect` は名前の後に `where` と操作を書ける。型引数と `=` は書けない (docs/spec/internal.md の
 /// 「`extern`」)。誤って書いた型引数も名前として読む。
 fn extern_effect(p: &mut Parser, m: Marker) {
     p.bump(EFFECT_KW);
@@ -521,7 +521,7 @@ fn extern_effect(p: &mut Parser, m: Marker) {
     m.complete(p, EFFECT_ITEM);
 }
 
-/// extern の `data` に `=`、`where`、Kind の注釈は書けない (docs/spec/declarations.md の「`extern`」)。
+/// extern の `data` に `=`、`where`、Kind の注釈は書けない (docs/spec/internal.md の「`extern`」)。
 fn reject_extern_tail(p: &mut Parser, keyword: &str) {
     if p.at(COLON) || p.at(EQ) || p.at(PIPE) || p.at(WHERE_KW) {
         p.error(

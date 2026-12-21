@@ -100,7 +100,7 @@ struct Fix {
 | E1030 | `RESERVED_MODULE` | 修飾子が`Prelude`になるimport、どのパッケージでもパスが`Prelude`か`Main`のimport (`import core.Prelude`、`import std.Prelude`)、エントリのファイル (REPLでは`:load`のファイル) を指すimport、ライブラリの検査で一覧したファイルのうち、パスが`Main`か`Prelude`のもの |
 | E1031 | `UNKNOWN_QUALIFIER` | 修飾子がどのimportにもない。2つ以上のセグメントの修飾子 (`Report.Csv.parse`) を含む。別名でimportしたモジュールのパスには使える修飾子を、importしていない標準ライブラリのモジュールのパスには足すimportを示す ([モジュールと名前解決](modules.md)の「名前の解決」) |
 | E1032 | `PRIVATE_IN_PUBLIC` | `pub` の item の型に、同じモジュールの `pub` でない型かエフェクトが現れた ([モジュールと名前解決](modules.md) の「公開の範囲」) |
-| E1033 | `EXTERN_OUTSIDE_STD` | ユーザーのモジュールに`extern`を書いた。instanceの中の`extern`の行を含む。標準ライブラリのモジュールだけが書ける ([宣言](declarations.md) の「`extern`」) |
+| E1033 | `EXTERN_OUTSIDE_STD` | ユーザーのモジュールに`extern`を書いた。instanceの中の`extern`の行を含む。標準ライブラリのモジュールだけが書ける ([内部の機能](internal.md) の「`extern`」) |
 | E1034 | `ORPHAN_INSTANCE` | クラスも頭の型も定義していないモジュールの instance ([モジュールと名前解決](modules.md) の「instance の一貫性」) |
 | E1035 | `DUPLICATE_INSTANCE` | 同じ (クラス, 型) の2つ目の instance。`deriving` との重なりと、同じ `deriving` に2回書いたクラスを含む |
 | E1036 | `MISSING_METHOD` | 既定のないメソッドを、instance が定義していない |
@@ -125,13 +125,13 @@ struct Fix {
 | E1055 | `SPREAD_NOT_AN_ARGUMENT` | コマンドリテラルの `\{..}` の穴が、プログラムの後の引数の全体でない ([式](expressions.md) の「コマンドリテラル」) |
 | E1056 | `COMMAND_WITHOUT_PROGRAM` | コマンドリテラルに引数が1つもなく、プログラムがない ([式](expressions.md) の「コマンドリテラル」) |
 | E1058 | `ABSTRACT_MEMBER` | 抽象型 (`pub abstract data`) のコンストラクタか、抽象エフェクト (`pub abstract effect`) の操作を、宣言したモジュールの外で作る式、パターン、perform、handler の節、import の並び (`T(..)`、`E(..)`、操作の名前) に書いた ([モジュールと名前解決](modules.md) の「公開の範囲」) |
-| E1059 | `INVALID_EXTERN_C` | `extern "C"` の宣言の誤り。`"C"` でない ABI の文字列、`as` の後の知らない C の整数の型の名前、空の `symbol` か `drop` の文字列、C の関数のシグネチャに続く等式 ([宣言](declarations.md) の「`extern "C"`」) |
-| E1060 | `INVALID_LINK` | `link` の item の誤り。知らない OS の名前、`macos` でない OS の `framework`、空のライブラリの名前 ([宣言](declarations.md) の「`extern "C"`」) |
-| E1061 | `INVALID_C_SYMBOL` | Cの名前の規則に反する`symbol`か`drop`の名前か、`symbol`を書かないCの関数の名前。`[A-Za-z0-9_$.]`の外のバイトを持つか、空か、数字で始まる名前 (`` `{name}` is not a C symbol name``)、`main`か、`eml_`、`eml$`、`rust_eh_`、`__rust_`で始まる名前か、実行系のライブラリの内部の名前 (``the C name `{name}` is reserved for the eml runtime``。内部の名前は、`anon.`、`DW.ref.`、`.weak.`、`_aarch64_`、`aws_lc_0_`、`mldsa_`、`sha3_keccak`、`aes_xts_`、`cxxbridge1$`で始まる名前、`_NULL_THUNK_DATA`で終わる名前、`rust_link_cplusplus`、`qt_version_tag_use`)。書いた名前は、書かなかったものとして読む ([宣言](declarations.md)の「Cの名前の規則」) |
+| E1059 | `INVALID_EXTERN_C` | `extern "C"` の宣言の誤り。`"C"` でない ABI の文字列、`as` の後の知らない C の整数の型の名前、空の `symbol` か `drop` の文字列、C の関数のシグネチャに続く等式 ([unsafeの機能](unsafe.md) の「`extern "C"`」) |
+| E1060 | `INVALID_LINK` | `link` の item の誤り。知らない OS の名前、`macos` でない OS の `framework`、空のライブラリの名前 ([unsafeの機能](unsafe.md) の「`link`」) |
+| E1061 | `INVALID_C_SYMBOL` | Cの名前の規則に反する`symbol`か`drop`の名前か、`symbol`を書かないCの関数の名前。`[A-Za-z0-9_$.]`の外のバイトを持つか、空か、数字で始まる名前 (`` `{name}` is not a C symbol name``)、`main`か、`eml_`、`eml$`、`rust_eh_`、`__rust_`で始まる名前か、実行系のライブラリの内部の名前 (``the C name `{name}` is reserved for the eml runtime``。内部の名前は、`anon.`、`DW.ref.`、`.weak.`、`_aarch64_`、`aws_lc_0_`、`mldsa_`、`sha3_keccak`、`aes_xts_`、`cxxbridge1$`で始まる名前、`_NULL_THUNK_DATA`で終わる名前、`rust_link_cplusplus`、`qt_version_tag_use`)。書いた名前は、書かなかったものとして読む ([unsafeの機能](unsafe.md)の「Cの名前の規則」) |
 | E1062 | `OR_PATTERN_BINDINGS` | orパターンの2つ目以降の選択肢が、最初の選択肢と違う名前を束縛する。違う選択肢ごとに1つ出す ([式](expressions.md)の「orパターンと`as`パターン」) |
 | E1063 | `SELF_IMPORT` | 自分をimportするモジュール ([モジュールと名前解決](modules.md)の「import の循環」) |
 | E1064 | `UNKNOWN_PACKAGE` | importのパッケージのセグメントが、importするモジュールに見えるキーでない ([モジュールと名前解決](modules.md)の「import」) |
-| E1065 | `UNSAFE_NOT_PERMITTED` | `unsafe`の許しのないパッケージのモジュールの、`extern "C"`の宣言か`link`のitem ([宣言](declarations.md)の「`unsafe`の許し」) |
+| E1065 | `UNSAFE_NOT_PERMITTED` | `unsafe`の許しのないパッケージのモジュールの、`extern "C"`の宣言か`link`のitem ([unsafeの機能](unsafe.md)の「`unsafe`の許し」) |
 | E2001 | `TYPE_MISMATCH` | 型の不一致。呼び出しの row のエフェクトの型引数が今の row と一致しない場合を含む |
 | E2002 | `EFFECT_NOT_IN_ROW` | シグネチャの row に含まれないエフェクトを起こした。ラムダの本体の場合を含む |
 | E2003 | `MISSING_MAIN` | エントリのモジュールに `main` がない。import した `main` は数えない。`eml run` のときだけ出す |
@@ -150,8 +150,8 @@ struct Fix {
 | E2018 | `INPUT_CHANGES_UNIFORM` | REPL の入力が、前の入力の関数か instance の一様な位置を変える。`eml_cli` の `Repl` が `eml_types::input_changes_uniform` で作る |
 | E2019 | `VAR_ESCAPES` | `var`の変数を使う関数が範囲の外へ出うる。範囲の外の深さの推論の変数を、変数のエフェクトを含む型かrowに束縛した ([型と Kind](types.md)の「範囲の外へ出る閉包」) |
 | E2021 | `PRIVATE_FIELD` | 抽象型のフィールドを、宣言したモジュールの外で射影か更新した ([モジュールと名前解決](modules.md) の「公開の範囲」) |
-| E2022 | `FFI_UNSUPPORTED_TYPE` | `extern "C"` の関数のシグネチャの型が、C の型に対応しない。表にない型、引数の `Int` と結果 `R` の `Int` のほかに書いた `as`、借りた引数を返さない結果の組 ([宣言](declarations.md) の「型の対応」) |
-| E2023 | `FFI_EFFECTS` | `extern "C"` の関数の行が、`pure`、狭める引数、ハンドルの結果、`blocking` から決まる行と違う。内側の矢印の行を含む ([宣言](declarations.md) の「型の対応」) |
+| E2022 | `FFI_UNSUPPORTED_TYPE` | `extern "C"` の関数のシグネチャの型が、C の型に対応しない。表にない型、引数の `Int` と結果 `R` の `Int` のほかに書いた `as`、借りた引数を返さない結果の組 ([unsafeの機能](unsafe.md) の「型の対応」) |
+| E2023 | `FFI_EFFECTS` | `extern "C"` の関数の行が、`pure`、狭める引数、ハンドルの結果、`blocking` から決まる行と違う。内側の矢印の行を含む ([unsafeの機能](unsafe.md) の「型の対応」) |
 | E2024 | `REGION_ESCAPES` | `run_heap`の領域の値が適用の外へ出うる。引数の範囲の外の深さの推論の変数を、地点の領域の定数`h`を含む型かrowに束縛した ([型と Kind](types.md)の「`run_heap`の適用」) |
 | E2025 | `RUN_HEAP_UNAPPLIED` | `run_heap`を、引数への適用の頭でない所で使った ([型と Kind](types.md)の「`run_heap`の適用」) |
 | E2026 | `OPERATION_VAR_ESCAPES` | handlerの節の操作ごとの型変数かrow変数が節の外へ出うる。節の外の深さの推論の変数を、その変数を含む型かrowに束縛した ([型と Kind](types.md)の「操作の型変数の範囲」) |

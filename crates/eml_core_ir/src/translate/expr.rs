@@ -602,7 +602,7 @@ impl FnLowering<'_> {
             }
             Callee::Extern { row, callee } => {
                 // externの矢印のrowはどれも閉じているので、型検査は呼び出しに`mask`を記録しない
-                // (docs/spec/declarations.mdの「`extern`」)
+                // (docs/spec/internal.mdの「`extern`」)
                 debug_assert!(
                     args.is_empty() || self.mask(id, args.len() - 1).is_empty(),
                     "a call of an extern has no mask"

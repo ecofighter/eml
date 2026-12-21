@@ -72,7 +72,7 @@ impl Drop for Made {
             // SAFETY: `submit`が`dtor`をこの関数の`CRow.dtor`から取り、`ptr`は橋渡しがその呼び出しの結果として返した
             // nullでない値である。`run`の`# Safety`のK-5により、`dtor`は結果のハンドルの型のdtorで、プロセスが終わるまで
             // 呼べるので、runの後にプールのスレッドで落ちてもよい。`extern "C"`の宣言は、それをこの結果に対してどの
-            // スレッドでも1回走らせてよいことを約束する (docs/spec/declarations.mdの「`extern "C"`」)。`Made`はこの結果から
+            // スレッドでも1回走らせてよいことを約束する (docs/spec/unsafe.mdの「ハンドルの型」)。`Made`はこの結果から
             // 作る唯一のもので、`into_raw`の後はここに来ない。作ったセルは誰にも渡さずにここで落とす
             drop(unsafe {
                 CHandle::new(ptr::without_provenance_mut(self.ptr as usize), self.dtor)

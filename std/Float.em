@@ -37,7 +37,7 @@ is_nan x = x != x
 
 -- 前後の空白を除き、符号、10進と指数の形、`inf`、`infinity`、`nan` (大文字小文字を問わない) を読む。`_` は受けない。
 -- extern は `Option` を作らないので、読めない文字列は `parse_raw` が NaN で返す。読めた結果も NaN になりうる
--- (`nan`) ので、NaN のときだけ `can_parse` で読めたかを確かめる (docs/spec/stdlib.md の「extern の境界」)
+-- (`nan`) ので、NaN のときだけ `can_parse` で読めたかを確かめる (docs/spec/internal.md の「extern の境界」)
 pub parse : String -> Option Float
 parse s =
   let x = parse_raw s

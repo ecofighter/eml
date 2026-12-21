@@ -994,7 +994,7 @@ main () = println (show (add 1 2147483648))
 
     /// `b`の`Panic`でスコープが失敗すると、`run`は`a`を取り消し、`a`の仕事が終わるまで待ってから`Panic`を起こし直す。
     /// runは止まらないので静止にも予算にも届かない。鍵を外から開けなければ、このrunは終わらない
-    /// (docs/spec/declarations.mdの「`extern "C"`」)。取り消しと完了のどちらが先に当たっても、ハンドルは1回だけ壊れる。
+    /// (docs/spec/unsafe.mdの「`blocking`の宣言」)。取り消しと完了のどちらが先に当たっても、ハンドルは1回だけ壊れる。
     #[test]
     fn a_failing_scope_waits_for_its_cancelled_blocking_call() {
         let src = format!(

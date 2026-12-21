@@ -138,7 +138,7 @@ data Handler msg =
 data State msg : Lin =
   | State { ui : Ui, chan : Chan.Chan msg, gate : Async.Cell, has_sink : Bool, handlers : Map.Map Int (Handler msg) }
 
--- `create_raw`の種類の番号と`set_int_raw`の性質の番号 (docs/spec/stdlib.mdの「`std.Gui`」)
+-- `create_raw`の種類の番号と`set_int_raw`の性質の番号 (docs/spec/internal.mdの「`std.Gui`の行」)
 label_kind : Int
 label_kind = 1
 button_kind : Int

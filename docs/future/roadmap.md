@@ -47,7 +47,7 @@ emlのコンパイラをemlで書き、そのコンパイラで自分自身を�
 
 Rustの処理系に、emlで書くコンパイラが要る言語の機能と道具を入れ、それを使うemlのプログラムで規模を確かめる。第1部の段がすべて閉じ、3,000行以上のemlのプログラムが`Ref`と`Heap h`、新しいパターン、モジュールの循環とパッケージ (パスで指す依存と、テストだけの依存を持つ`tests/`の入りのファイル) を使い、計画で決めた目標を満たしたとき、`bench-compiler-v2`のmergeのコミットにタグ`language-cut`を打ち、言語を固める ([セルフホストの設計](selfhost.md)の「言語の凍結と移植の間の規則」)。最初の段は、既定では`front-seam`にする。
 
-- `spec-groups`: 仕様を、言語、unsafe、internal、ツールチェーンの4つの群に分ける。順は問わない。決めたこと: `docs/spec/internal.md`と`docs/spec/unsafe.md`を新しく書き、今ある機能と振る舞いだけを書く (E1033、引数を持ち続けるABIのない`extern`、隠したexternの操作、stdのモジュールをまたぐ面、組み込みの表の役目。`extern "C"`と`link`は、[宣言](../spec/declarations.md)の「`unsafe`の許し」のとおり、許しを持つパッケージに開いている)。仕様のどのファイルも自分の群を1文で書き、[文書の地図](../README.md)の「文書の地図」を群ごとに並べ直す。見出しを動かすので、`crates/`、`std/`、`tests/`の83行と、`docs/`と`CLAUDE.md`の71行の引用を同じコミットで直す (機械的な追随)。コード、診断、stdは変えない。例外は、コメントの中の引用の追随と、群の文を確かめるテストである。側は文書。前提: なし。設計: [セルフホストの設計](selfhost.md)の「層とFFIの規則」
+- `spec-groups`: 仕様を、言語、unsafe、internal、ツールチェーンの4つの群に分ける。順は問わない。決めたこと: `docs/spec/internal.md`と`docs/spec/unsafe.md`を新しく書き、今ある機能と振る舞いだけを書く (E1033、引数を持ち続けるABIのない`extern`、隠したexternの操作、stdのモジュールをまたぐ面、組み込みの表の役目。`extern "C"`と`link`は、[unsafeの機能](../spec/unsafe.md)の「`unsafe`の許し」のとおり、許しを持つパッケージに開いている)。仕様のどのファイルも自分の群を1文で書き、[文書の地図](../README.md)の「文書の地図」を群ごとに並べ直す。見出しを動かすので、`crates/`、`std/`、`tests/`の83行と、`docs/`と`CLAUDE.md`の71行の引用を同じコミットで直す (機械的な追随)。コード、診断、stdは変えない。例外は、コメントの中の引用の追随と、群の文を確かめるテストである。側は文書。前提: なし。設計: [セルフホストの設計](selfhost.md)の「層とFFIの規則」
 - `diag-render`: 診断の表示を、ariadneの既定の配置からemlの自分の表示に替える。決めたこと: 表示の規則 (文字の幅の表を含む) を[診断の出し方](../implementation/diagnostics.md)に書く。どのUIのスナップショットの表示も1度変わる (期待値の変更として計画に範囲を書く)。診断の番号と範囲は変わらず、スクリプトがそれを確かめる。ariadneを`Cargo.lock`から除き、ライセンスのファイルを直す。側はstage 0、優先は(1)。前提: なし。設計: [診断の出し方](../implementation/diagnostics.md)
 - `native-backtrace`: 実行時エラーが、呼び出しの連なり (backtrace) と、stdの中の誤りに最も近い利用者のフレームを書く。順は問わない。決めたこと: 実行時エラーは、誤りを置いたときに64個までの戻り先の番地を記録し、出どころの表から`at f (file:l:c)`の行を書く。深い`Panic`でも行と最も近い利用者のフレームが出ることを確かめる。`extern`の文の位置は[LIR](../spec/lir.md)の「出どころ」による。論点: 表をいつも作るか。側はSとR、優先は(1)。前提: なし。設計: [ネイティブの実行系](../spec/native.md)の「出どころの表」
 - `front-seam`: LIRのテキストの継ぎ目と、フロントエンドの扉を作る。決めたこと: `eml lir`、`FrontEnd::at`、`--front PATH`、見出し`eml-lir <要約値>`を入れ、`check`、`run`、`build`の要求の手順と、終了コードと診断のバイト列の受け渡しを決める。要求は、パッケージのグラフ (各パッケージの名前、表示するライブラリのディレクトリ、依存の鍵、`unsafe`の許しのビットと、根のパッケージのテストだけの依存) と、対象 (入りのファイルか、ライブラリのモジュールの一覧) を運ぶ。モジュールの本文は、(パッケージ、モジュールのパス) を鍵にした答えとして返る。答えは、本文、見つからない、大文字と小文字だけが違う近いもの (実際の名前つき)、読めない (種類つき) の4種類である。LIRの文法を[LIR](../spec/lir.md)に移し、比べるためのdump (`eml debug cst`、`debug types`、`debug core --after translate|optimize|ep`、`debug lir --after <パス>`と`--origins`) の形を[テスト戦略](../implementation/testing.md)の「LIRのテキストの形」と「Core IRのテキストの形」の隣に書く。出力のどの番号と順番も仕様が決めることを確かめ、「実装の順」と印の付いた項を残さない。読み戻しはコーパスで、出どころとリンクの表を含めて正確である。2回の実行と、workerが1つとNのときで、出力のバイトが等しい。扉の約束 (Sのverifierは頑健さのためで安全の境界ではない) を仕様に書く。論点: 答えを問いごとに1回のコールバックで渡すか、Fが足りない鍵を返し、Sが文を足して要求を繰り返すか。Fは1回の読み込みで各鍵を高々1度しか問わないので、どちらでも出力は同じである。側はstage 0からS、優先は(1)。前提: なし。設計: [セルフホストの設計](selfhost.md)の「継ぎ目」
@@ -85,7 +85,7 @@ Rustのフロントエンドを層ごとにFへ移し、コード生成器との
 
 - `pir-seam`: Sの中でPortable IRを作り、`eml_native`を下ろしと読み手に分ける。順は問わない (言語を固めた後ならいつでもよい)。決めたこと: `docs/spec/portable-ir.md`を「機械の型を持ち、対象に依らない」という定義で始めて書き、crate `eml_pir`、`eml debug pir`、テキスト`.pir`と見出し`eml-pir <要約値>`を入れる。スナップショットとAOTのobjectはバイトごとに変わらない (機械的な追随)。読み手は変異のテストで誤りを返し、panicしない。`--load-only`は5%以内に収まる。テキストの費用を測り、2進の形を足す条件を記録する。Craneliftのverifierをどのビルドでも動かすかを決める。この段が閉じると、Rustの下ろしの作業は終わる。Portable IRの名前は、この段が閉じるまでは改めてよい。側はS、優先は(1)。前提: `bench-compiler-v2`。設計: [セルフホストの設計](selfhost.md)の「IRの層と名前」
 - `abi-export`: 実行系のABIの定数を、Rustからパッケージ`abi` (`abi/eml.toml`。モジュールは`abi/src/`の`abi.X`) に生成する。決めたこと: `compiler`はそれをパスの依存`abi`として読む。CIの`--check`が古いものを落とす。生成したモジュールから作る`abi_text()`はRustのものと等しい。側はS、優先は(1)。前提: `interface-export`。設計: [セルフホストの設計](selfhost.md)の「移植の構成」
-- `driver-std`: CLIをemlで書くのに要るstdの行を足す。決めたこと: `Fs`のメタデータ、`Fs.canonicalize`、`Env.current_dir`、`list_dir`、`create_dir_all`、`remove_file`、`rename`、`temp_dir`、`Env.exe_path`、`FileOut.create_new`、`Char.from_int`と`Char.is_scalar`、SHA-256、ファイルのlockを足す。各行は「なぜFFIの上のemlでないか」を書く (今はFFIがない)。側はFとR、優先は(1)。前提: `front-retire`。設計: [標準ライブラリ](../spec/stdlib.md)の「externの境界」
+- `driver-std`: CLIをemlで書くのに要るstdの行を足す。決めたこと: `Fs`のメタデータ、`Fs.canonicalize`、`Env.current_dir`、`list_dir`、`create_dir_all`、`remove_file`、`rename`、`temp_dir`、`Env.exe_path`、`FileOut.create_new`、`Char.from_int`と`Char.is_scalar`、SHA-256、ファイルのlockを足す。各行は「なぜFFIの上のemlでないか」を書く (今はFFIがない)。側はFとR、優先は(1)。前提: `front-retire`。設計: [内部の機能](../spec/internal.md)の「externの境界」
 - `port-lower`: LIRからPortable IRへの下ろしをFに移す。決めたこと: Portable IRのテキストは今の文字列の組み立てで書く。4つの対象で、FのPortable IRのテキストがRustの下ろしのものとバイトごとに等しい。emlのverifierは、Rustのverifierのどの負の見本も断り、下ろしは検証したLIRからだけ作る。テストをPortable IRの継ぎ目で流し、読み込みの時間を本物の道で測る。F2とF3が等しい。Rustの下ろしと、Sの実行の道のLIRの読み手、verifier、`Trusted`を消し、`eml_lir`と`eml_extern`はSの実行の道から外れる。エンジンの約束を[LIR](../spec/lir.md)に書き直す。閉じるときに「その後の項目」の「ネイティブ化」を「コード生成」に改め、下ろしの項目をemlの下ろしの項目に書き直す。裁定: SがLIRを確かめないこと。bump: 後に1つ (勧めるだけ)。側はF、優先は(1)。前提: `front-retire`、`pir-seam`、`abi-export`。設計: [セルフホストの設計](selfhost.md)の「継ぎ目」
 - `cg-upgrade`: Craneliftの版を1つ上げる。条件つきで、繰り返す。決めたこと: 要るときだけ1段で1つ上げ、4つの対象でコード生成器に求めることを確かめ、費用の表に1行足す。閉じるときに、自前のコード生成器の引き金を確かめる。側はS。前提: `pir-seam`。設計: [セルフホストの設計](selfhost.md)の「全体の形」
 
@@ -228,7 +228,7 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - 範囲外の添字で `Option` を返す `Array` と `MutArray` の読み: 今は範囲外の添字は `Panic` で、`Option` を返す関数はない ([標準ライブラリ](../spec/stdlib.md) の「`std.Array`」)
   - 後に回した理由: eml で書くと `Array.get` の `<Panic>` が型に残る。除くには、範囲を確かめない取り出しの extern が要る。スクリプトに使う所がない。
   - 見直す条件: 添字の範囲外を値で扱うプログラムが出たとき。または、`Option` を返す関数の方針を std 全体で決めるとき。
-- `Lin` の要素の `Array` と `MutArray` の API: extern の関数の引数の型変数は `Unr` に固定している ([宣言](../spec/declarations.md) の「`extern`」) ので、今は `Lin` の要素の配列にどの関数も使えない
+- `Lin` の要素の `Array` と `MutArray` の API: extern の関数の引数の型変数は `Unr` に固定している ([内部の機能](../spec/internal.md) の「`extern`」) ので、今は `Lin` の要素の配列にどの関数も使えない
   - 後に回した理由: この固定を、行ごとに緩める仕組みが要る。
   - 見直す条件: 複数のリソースを配列に持つプログラムが出たとき。または「Kind の宣言化」に着手するとき。
 - `Array` の並べ替え: 並べ替えは `List.sort` と `List.sort_by` だけにある ([標準ライブラリ](../spec/stdlib.md) の「`List`」)
@@ -747,9 +747,9 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - エントリの後始末のTLSの読み方: 実行系のライブラリは位置独立のコードなので、巻き戻しの後始末がパニックの数を減らすときに`__tls_get_addr`を呼ぶ。そのため、後始末を持つエントリは通常の道でも、呼び出しごとに4命令増える ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)。直すなら、ライブラリのTLSのモデルをinitial-execにするか、後始末でパニックの数のTLSに触れない形にする
   - 後に回した理由: rustcでTLSのモデルを選ぶ`-Z tls-model`は、安定版にない。`bench/aot.sh`でこの分が目立つのは`iter_pipeline`と`iter_pipeline_by_hand`の約3%で、ほかの行は1.02以下である ([計測の基準](../implementation/benchmarks.md)の「`bench/aot.sh`」)。
   - 見直す条件: TLSのモデルを選ぶ方法が安定版に入ったとき。または、この分が組んだアプリの熱い道で目立つとき。Rustの実行系のライブラリがある間の項目で、`rust-kernel-retire`を閉じるときに消す。
-- 宣言したCの記号のうち、リンクする変種が予約した名前の外で定義するものを断ること: 今は断らず、宣言する側の約束にしている ([宣言](../spec/declarations.md)の「Cの名前の規則」)
+- 宣言したCの記号のうち、リンクする変種が予約した名前の外で定義するものを断ること: 今は断らず、宣言する側の約束にしている ([unsafeの機能](../spec/unsafe.md)の「Cの名前の規則」)
   - 後に回した理由: `eml build`だけで断ると、`eml build`と`eml run`が受け付けるプログラムが違い、変種ごとの表が要る。`link`したライブラリを調べるには、リンカと同じ探し方、どの形のライブラリも読む読み手、リンカのスクリプト、推移的な依存が要り、見落としたものは確かめた扱いになる。Mach-OとCOFFでアーカイブの記号を局所にする形は、COFFに当たるものがなく、そこでは何もexportしないので要らない。Cの数学のライブラリの名前を断ると、対象によってはCの数学の関数を呼ぶプログラムが組めなくなる。
-  - 見直す条件: 宣言する側の約束の残りに当たる利用者が出たとき。または、組んだアプリと`eml run`の結果の違い ([宣言](../spec/declarations.md)の「Cの名前の規則」) が問題になるプログラムが出たとき。そのときは、`nix/runtime.sh`がアーカイブのマングルしていない大域の名前をmanifestに書き、`eml build`がそれと比べる形から考える。
+  - 見直す条件: 宣言する側の約束の残りに当たる利用者が出たとき。または、組んだアプリと`eml run`の結果の違い ([unsafeの機能](../spec/unsafe.md)の「Cの名前の規則」) が問題になるプログラムが出たとき。そのときは、`nix/runtime.sh`がアーカイブのマングルしていない大域の名前をmanifestに書き、`eml build`がそれと比べる形から考える。
 - Windowsで、取り込みのライブラリ (`.lib`) なしに配られるDLLを`link`で名指すこと: DLLのexportの表から取り込みのライブラリを作る
   - 後に回した理由: `eml build`はリンカに取り込みのライブラリを渡すので、それのないDLLはリンクできない ([ビルド](../spec/build.md)の「利用者のライブラリ」)。そのようなDLLをリンクする利用者はまだいない。
   - 見直す条件: 利用者がそのようなDLLをリンクしなければならないとき。
@@ -774,7 +774,7 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
   - 後に回した理由: Rustの処理をプールで動かすstdの行の族は1つ (`std.Tls`) しかなく、手で書く3つ組は2つの行とemlの3行で済む。属性には、`ExternRef`のstdの行の受け付けと取り出しの変種、`eml_extern`の2つ目の導出、行の下ろし方の分割、translateの変更が要る。
   - 見直す条件: プラグインのような、`blocking`のCの呼び出しと`std.Tls`に次ぐ3つ目の仕事の行の族が現れたとき。`std.Gui`の行はメインのスレッドで動き、プールの仕事ではないので、この族に当たらない。
 - 32 ビットの要素とバイトの要素の生の配列: `Unboxed` と `MutUnboxed` の新しい instance (`Byte` や 32 ビットの型) として足す。`Raw` の物体の要素はいつも 8 バイトで、`tag` は幅のために空けてある ([オブジェクトモデル](../spec/object-model.md) の「種類」)。幅に依る操作 (`length`、`set` と `thaw` の写す道、回復) は、物体の `tag` に幅を書くか、幅に依る関数をクラスに移すかのどちらかで決める。`Bytes` は名前を変えず、この族にも入れない。C に `uint8_t*` を書かせる API が要るときは `instance MutUnboxed Byte` を足すので、バイトの列の型が `Bytes` と `UnboxedArray Byte` の2つになり、変換の関数2つでつなぐ
-  - 後に回した理由: 生の要素の配列の要素は 8 バイトで、バイトの並びには `Bytes` がある。利用者の `extern "C"` が C に貸せる配列も、要素が 64 ビットのものだけである ([宣言](../spec/declarations.md) の「型の対応」)。BLAS と ILP64 の Fortran の LAPACK はこれで呼べる。
+  - 後に回した理由: 生の要素の配列の要素は 8 バイトで、バイトの並びには `Bytes` がある。利用者の `extern "C"` が C に貸せる配列も、要素が 64 ビットのものだけである ([unsafeの機能](../spec/unsafe.md) の「型の対応」)。BLAS と ILP64 の Fortran の LAPACK はこれで呼べる。
   - 見直す条件: LP64 の LAPACK、LAPACKE の `ipiv`、`float` の buffer のように、32 ビットの要素の buffer を渡す C の API が要るとき。または、C の API が可変のバイトの buffer を求めたとき。
 
 ### GUI

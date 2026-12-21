@@ -334,7 +334,7 @@ pub struct Items {
     pub bindings: Arena<Binding>,
     /// `extern "C"` の関数の記号と属性。`FunctionKind::C` が指す。
     pub c_decls: Arena<CDecl>,
-    /// `link` の item。書いた順で、E1060 にしたものを除いて持つ (docs/spec/declarations.md の「`extern "C"`」)。
+    /// `link` の item。書いた順で、E1060 にしたものを除いて持つ (docs/spec/unsafe.md の「`link`」)。
     pub links: Vec<CLink>,
 }
 

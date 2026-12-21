@@ -1307,7 +1307,7 @@ table! {
             Purity::Panics,
         ),
         // `std.Async`の行は実行系のタスクのエントリが実行する (docs/spec/tasks.mdの「`Async`のタスク」)。預かる
-        // 引数の型変数は`Unr`に固定せず、その矢印には閉じたrowを書ける (docs/spec/stdlib.mdの「`std.Async`」)
+        // 引数の型変数は`Unr`に固定せず、その矢印には閉じたrowを書ける (docs/spec/internal.mdの「`std.Async`の行」)
         AsyncStartRaw => holding(
             &[true],
             kinded(
@@ -1584,13 +1584,13 @@ table! {
                 )
             },
         ),
-        // 仕事の行 (docs/spec/stdlib.md の「`std.Async`」)。token は即値で、RC を持たない。`fork_job` は引数の閉包を
+        // 仕事の行 (docs/spec/internal.md の「`std.Async`の行」)。token は即値で、RC を持たない。`fork_job` は引数の閉包を
         // 預からない
         AsyncForkJob => kinded("std.Async.fork_job", &[TObj], &[Poly], Int, Unr, Purity::Effectful),
         AsyncJobCell => borrowing(&[true], FunctionRow { with_args: &[0], ..row("std.Async.job_cell", &[Int], Int, Purity::Pure) }),
         AsyncTakeJob => kinded("std.Async.take_job", &[Int], &[Unr], TObj, Poly, Purity::Effectful),
         AsyncDropJob => row("std.Async.drop_job", &[Int], Unit, Purity::Effectful),
-        // channel の行 (docs/spec/stdlib.md の「`std.Chan`」)。channel の引数は即値で、RC を持たない
+        // channel の行 (docs/spec/internal.md の「`std.Chan`の行」)。channel の引数は即値で、RC を持たない
         ChanNewRaw => row("std.Chan.new_raw", &[Int], Int, Purity::Effectful),
         ChanToCell => row("std.Chan.chan_cell", &[Int], Int, Purity::Pure),
         ChanReserveSend => row("std.Chan.reserve_send", &[Int, Enum], Int, Purity::Effectful),
@@ -1637,7 +1637,7 @@ table! {
         HeapSwap => kinded("std.Heap.swap", &[Int, TObj], &[Unr, Unr], TObj, Unr, Purity::Stateful),
         // 2つの番地を比べるだけで、記憶を読まない
         HeapRefEq => row("std.Heap.Eq Ref.==", &[Int, Int], Enum, Purity::Pure),
-        // TCP の操作の記録のインターフェース (docs/spec/stdlib.md の「`std.Net`」)。受け付けの行は引数を消費して記録に
+        // TCP の操作の記録のインターフェース (docs/spec/internal.md の「`std.Net`の行」)。受け付けの行は引数を消費して記録に
         // 移し、`op_*` は token を借りて記録が持つものを読み、取り出しの行と `finish` が token を消費して記録を放す
         NetSubmitListen => kinded(
             "std.Net.submit_listen",
@@ -1828,7 +1828,7 @@ table! {
             Unr,
             Purity::Effectful,
         ),
-        // ファイルの操作の記録のインターフェース (docs/spec/stdlib.md の「`std.Stream`」)。形は `std.Net` の行と同じで、
+        // ファイルの操作の記録のインターフェース (docs/spec/internal.md の「`std.Stream`の行」)。形は `std.Net` の行と同じで、
         // `op_prefix` は終わった記録の誤りの文言の前に付ける語を読む
         StreamSubmitOpen => kinded(
             "std.Stream.submit_open",
@@ -1981,7 +1981,7 @@ table! {
                 )
             },
         ),
-        // 非同期の子のインターフェース (docs/spec/stdlib.md の「`std.Exec`」)。`spawn_raw` の引数は `std.Proc.spawn_raw`
+        // 非同期の子のインターフェース (docs/spec/internal.md の「`std.Exec`の行」)。`spawn_raw` の引数は `std.Proc.spawn_raw`
         // と同じで、待ちの記録の行の形は `std.Stream` の行と同じである
         ExecSpawnRaw => kinded(
             "std.Exec.spawn_raw",
@@ -2119,7 +2119,7 @@ table! {
                 )
             },
         ),
-        // TLSの状態のインターフェース (docs/spec/stdlib.mdの「`std.Tls`」)。どの行も自分では待たない。`submit_client`、
+        // TLSの状態のインターフェース (docs/spec/internal.mdの「`std.Tls`の行」)。どの行も自分では待たない。`submit_client`、
         // `submit_push`、`take_conn`はプールの仕事の行 (docs/spec/scheduler.mdの「プールの仕事」) で`Async`の命令として動き、
         // 投げるのは`take_conn`だけである。ほかの行は普通のexternの行である。組を返す行は`Conn`を借りる
         TlsSubmitClient => borrowing(
@@ -2341,7 +2341,7 @@ impl Extern {
 }
 
 /// ランタイムか処理系が名前で呼ぶ std の eml の関数。どれも単相なので、名前がそのまま instance の名前になり、引数の
-/// Repr が名前で決まる (docs/spec/stdlib.md の「`std.Async`」)。
+/// Repr が名前で決まる (docs/spec/internal.md の「stdのモジュールをまたぐ面」)。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RuntimeEntry {
     /// タスクを始める。引数はタスクの本体の閉包である。
@@ -2427,7 +2427,7 @@ pub struct FunctionRow<'a> {
     pub with_args: &'a [usize],
     /// 引数ごとの預かる印。長さは `params` と同じで、借用の印とは独立である。印の立つ引数の型引数の値を、処理系は
     /// 写さず中身を見ない。消費する引数なら持って後で高々1回返すか落とし、借りる引数なら読むだけで持たない。その型に
-    /// 現れる型変数は `Unr` に固定せず、矢印の row も問わない (docs/spec/declarations.md の「`extern`」)。
+    /// 現れる型変数は `Unr` に固定せず、矢印の row も問わない (docs/spec/internal.md の「`extern`」)。
     pub held: &'a [bool],
 }
 
@@ -2567,7 +2567,7 @@ const fn borrowing<const N: usize>(
     }
 }
 
-/// 印の立つ引数を預かる行。長さは引数の数と同じである (docs/spec/declarations.md の「`extern`」)。
+/// 印の立つ引数を預かる行。長さは引数の数と同じである (docs/spec/internal.md の「`extern`」)。
 const fn holding<const N: usize>(
     mask: &'static [bool; N],
     row: FunctionRow<'static>,

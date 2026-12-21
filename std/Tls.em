@@ -36,7 +36,7 @@ wrap_with_ca ca host sock =
   handshake host conn sock
 
 -- `Conn`を作る。根を作るときにOSのファイルを読むことがあるので、ブロックする呼び出しのプールで作る。名前とPEMの
--- 誤りは取り出しが投げる (docs/spec/stdlib.mdの「`std.Tls`」)
+-- 誤りは取り出しが投げる (docs/spec/internal.mdの「`std.Tls`の行」)
 client : String -> String -> <IO, Async> Conn
 client host ca =
   let (w, op) = Async.io_wait (submit_client host ca)

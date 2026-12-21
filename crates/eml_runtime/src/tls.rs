@@ -1,4 +1,4 @@
-//! `std.Tls` の extern の腕 (docs/spec/stdlib.md の「`std.Tls`」)。TLS の状態は `eml_tls::Conn` が持ち、それを `lin`
+//! `std.Tls` の extern の腕 (docs/spec/internal.md の「`std.Tls`の行」)。TLS の状態は `eml_tls::Conn` が持ち、それを `lin`
 //! の `Foreign` に入れる。ソケットの I/O は `std/Tls.em` が `std.Net` で行うので、ここには待ちも driver もない。
 //!
 //! feature `tls`を外した処理系では、`Conn`を値のない型にし、`client_conn`がいつも`not available`で失敗する。値を

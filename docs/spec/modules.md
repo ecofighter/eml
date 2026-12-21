@@ -36,7 +36,7 @@ app/
 - モジュールの正式な名前は鍵だけで決まる。組み込みのパッケージ`b`のパス`P`は`b.P` (`std.Fs`)、名前`n`のパッケージのパス`P`は`n.P` (`compiler.Base.Vec`)、名無しの根のパス`P`は`P` (`Report.Csv`) である。エントリは`Main`、REPLの入力Nは`<input N>`である。名前は依存のキーにも、ディレクトリにも、どのパッケージが根かにも依らない。そのため、パッケージのモジュールは、根として検査しても依存として読んでも同じ名前を持つ。パッケージの名前は小文字で、名無しの根のパスは大文字で始まり、`Main`は予約したパスで、セッションの名前は`<`を含むので、2つのモジュールが同じ名前を持つことはない
 - 要求のパッケージの表は次を満たす。根のほかのパッケージは名前を持つ。名前とキーは`[a-z][a-z0-9_]*`の形の1つの`LIDENT` (キーワードでない) で、`core`、`std`、`alloc`ではない。名前は表の中で重ならない。1つのモジュールに見えるキーは重ならず、2つのキーが同じパッケージに届くことはない。根の`unsafe`の許しのビットは偽である。これを満たさない表は作れない (`Packages::new`が断る)。モジュールの正式な名前が鍵ごとに違うことは、この規則による
 - テストだけの依存は、エントリがテストのエントリのとき、そのエントリとセッションの入力にだけ見える。根のライブラリのモジュールにも、依存のモジュールにも見えない
-- パッケージには`unsafe`の許しを持つものと持たないものがあり、許しがCの宣言を書ける所を決める ([宣言](declarations.md)の「`unsafe`の許し」)。ビットを書くのは要求を作る側である。読み込みの段は`std`、根のパッケージ、セッションの許しを自分で決め、ビットはそれらの許しを表さない
+- パッケージには`unsafe`の許しを持つものと持たないものがあり、許しがCの宣言を書ける所を決める ([unsafeの機能](unsafe.md)の「`unsafe`の許し」)。ビットを書くのは要求を作る側である。読み込みの段は`std`、根のパッケージ、セッションの許しを自分で決め、ビットはそれらの許しを表さない
 
 CLIは、manifest (下の「manifest」) を持つディレクトリをパッケージとして読み、この表を作る。
 
@@ -45,7 +45,7 @@ CLIは、manifest (下の「manifest」) を持つディレクトリをパッケ
 - 依存の番号は、根を0にした幅優先で振る。番号の小さいパッケージから順に、その`[dependencies]`の項目をキーの順にたどり、根だけは続けて`[dev-dependencies]`の項目もキーの順にたどる。項目の`path`は、依存する側のディレクトリに字句の上で継ぐ (下の「パスの扱い」)。同じディレクトリに届く項目は、同じパッケージを指す。どの出力も番号の値には依らない
 - 根のテストだけの依存は、どのコマンドでも解決して検査する。壊れたテストだけの依存は、テストでないエントリの`run`、`build`、`check`も落とす。根でないパッケージの`[dev-dependencies]`は、スキーマだけを検査して解決しない。テストの補助は、テストしているパッケージに依存してよい。その`path`は根のディレクトリに届くので、根と同じパッケージになる
 - 依存のグラフは、普通の依存の辺に循環を持たない。テストだけの依存の辺は循環の検査に入れない
-- 許しの付与: 根のパッケージのmanifestの`[dependencies]`か`[dev-dependencies]`の項目で`unsafe = true`のものが、その項目の届くパッケージにビットを立てる。ほかのパッケージのビットは、根も含めて偽である。付与は推移しないので、許したパッケージの依存には届かない。ビットは辺ではなくパッケージのものなので、どちらの表の項目で与えても、グラフのどの読み込みでもそのパッケージに付く。根でないmanifestの`unsafe`の値はスキーマの検査にだけ使い、許しには使わない。許しで書けるものは[宣言](declarations.md)の「`unsafe`の許し」にある
+- 許しの付与: 根のパッケージのmanifestの`[dependencies]`か`[dev-dependencies]`の項目で`unsafe = true`のものが、その項目の届くパッケージにビットを立てる。ほかのパッケージのビットは、根も含めて偽である。付与は推移しないので、許したパッケージの依存には届かない。ビットは辺ではなくパッケージのものなので、どちらの表の項目で与えても、グラフのどの読み込みでもそのパッケージに付く。根でないmanifestの`unsafe`の値はスキーマの検査にだけ使い、許しには使わない。許しで書けるものは[unsafeの機能](unsafe.md)の「`unsafe`の許し」にある
 
 グラフの誤りは診断にせず、manifestの誤り (下の「manifest」) と同じく、`error: `で始まる1行を標準エラーに書いて終了コード2で終わる。`{m}`は依存する側のmanifestの表示のパス、`{D}`は表示するパッケージのディレクトリで、空のときは`./`と書く。検査は次の順に行い、最初の誤りだけを報告する。
 
@@ -85,7 +85,7 @@ testing = { path = "testing" }
 - `[dependencies]`は依存で、`[dev-dependencies]`はテストだけの依存 (上の「パッケージ」) である。どちらの項目も、`path` (文字列、必須)、`package` (文字列、任意)、`unsafe` (真偽値、任意、既定は偽) を持つ表である。インラインの表でも表の見出しでも書ける
 - `path`は、依存する側のパッケージのディレクトリからの相対パスか絶対パスである。要素の区切りは`/`だけで、`\`はどのOSでも誤りである
 - `package`のない項目のキーは、相手のパッケージの名前と同じでなければならない。`package = "X"`を書いた項目は名前`X`のパッケージを指し、キーはその手元の別名である。依存する側のソースはキーを書き、モジュールの正式な名前は相手の名前を使う (上の「パッケージ」)
-- `unsafe = true`は、その項目が届くパッケージに`unsafe`の許しを与える。許しで書けるものは[宣言](declarations.md)の「`unsafe`の許し」にある。値はどのmanifestでも真偽値でなければならないが、許しを与えるのは根のパッケージのmanifestの項目だけである
+- `unsafe = true`は、その項目が届くパッケージに`unsafe`の許しを与える。許しで書けるものは[unsafeの機能](unsafe.md)の「`unsafe`の許し」にある。値はどのmanifestでも真偽値でなければならないが、許しを与えるのは根のパッケージのmanifestの項目だけである
 - 1つのmanifestの中で、依存のキーはパッケージ自身の名前でなく、`[dependencies]`と`[dev-dependencies]`の両方には現れない
 - スキーマにないフィールドは、どの深さでも、インラインの表の中でも誤りである (`version`、`edition`、`[workspace]`、`[[bin]]`も)。日付と時刻の値も、どこにあっても誤りである。後でフィールドや値に意味を足しても、今のmanifestの意味が変わらないようにするためである
 
@@ -216,7 +216,7 @@ app/
 
 ## 標準ライブラリ
 
-標準ライブラリは、リポジトリの2つのツリー`core/`と`std/`のモジュールで、処理系のバイナリに埋め込まれている。`core/`は`Prelude.em`だけからなり、`std/`は`Prelude.em`、`FileIn.em`、`FileOut.em`、`Fs.em`、`List.em`、`String.em`、`Env.em`、`Stdin.em`、`Stdout.em`、`Stderr.em`、`Proc.em`、`Yield.em`、`Fail.em`、`State.em`、`Iter.em`、`Float.em`、`Char.em`、`Byte.em`、`Bytes.em`、`Array.em`、`MutArray.em`、`UnboxedArray.em`、`MutUnboxedArray.em`、`Map.em`、`Set.em`、`Par.em`、`Async.em`、`Chan.em`、`Atomic.em`、`Heap.em`、`Net.em`、`Stream.em`、`Exec.em`、`Signal.em`、`Tls.em`、`Http.em`、`Gui.em`、`Test.em`からなる。各モジュールの関数は[標準ライブラリ](stdlib.md)にある。標準ライブラリのモジュールだけが`extern`を書ける ([宣言](declarations.md)の「`extern`」)。
+標準ライブラリは、リポジトリの2つのツリー`core/`と`std/`のモジュールで、処理系のバイナリに埋め込まれている。`core/`は`Prelude.em`だけからなり、`std/`は`Prelude.em`、`FileIn.em`、`FileOut.em`、`Fs.em`、`List.em`、`String.em`、`Env.em`、`Stdin.em`、`Stdout.em`、`Stderr.em`、`Proc.em`、`Yield.em`、`Fail.em`、`State.em`、`Iter.em`、`Float.em`、`Char.em`、`Byte.em`、`Bytes.em`、`Array.em`、`MutArray.em`、`UnboxedArray.em`、`MutUnboxedArray.em`、`Map.em`、`Set.em`、`Par.em`、`Async.em`、`Chan.em`、`Atomic.em`、`Heap.em`、`Net.em`、`Stream.em`、`Exec.em`、`Signal.em`、`Tls.em`、`Http.em`、`Gui.em`、`Test.em`からなる。各モジュールの関数は[標準ライブラリ](stdlib.md)にある。標準ライブラリのモジュールだけが`extern`を書ける ([内部の機能](internal.md)の「`extern`」)。
 
 - 標準ライブラリのモジュールの正式な名前は、ツリーの名前を前に付けたものである。2つのPreludeは`core.Prelude`と`std.Prelude`で、`std/Fs.em`は`std.Fs`である。IR、instanceとexternの名前、実行系の行の名前、表示、診断のどの層でも、この名前を使う。診断に出すパスは`<core>/Prelude.em`、`<std>/Prelude.em`、`<std>/Fs.em`のように書き、手元の相対パスと区別する
 - 利用者のモジュールは、標準ライブラリのモジュールをパッケージのセグメントを付けてimportする (`import std.Fs`、`import std.Fs as F`、`import std.Fs (read_text)`)。パッケージのセグメントのない`import Fs`は、利用者の根の`Fs.em`だけを探す (上の「import」)

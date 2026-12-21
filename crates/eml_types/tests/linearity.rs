@@ -1179,7 +1179,7 @@ fn a_diverging_call_with_a_multi_row_drops_before_carrying() {
 }
 
 /// コールバックの最後の結果はexternが受け取る値で、`par`は組に1回だけ入れるか、落とす。そのため、結果に
-/// `Lin`の値を返す子も受け付ける (docs/spec/declarations.mdの「`extern`」)。
+/// `Lin`の値を返す子も受け付ける (docs/spec/internal.mdの「`extern`」)。
 #[test]
 fn a_par_child_may_return_a_lin_value() {
     let text = "import std.Par\nimport std.MutArray\nimport std.Array\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (m, n) = Par.par (fn () -> MutArray.make 3 4) (fn () -> 3)\n  let (x, m) = MutArray.read m 0\n  println (show (x + n + Array.length (MutArray.freeze m)))";

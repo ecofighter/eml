@@ -103,7 +103,7 @@ pub struct TypedProgram {
     /// (docs/spec/types.md の「REPL の入力」)。
     pub query: Option<String>,
     /// 検査を通った `extern "C"` の関数の形。translate はこれだけを読んで C の行を作る
-    /// (docs/spec/declarations.md の「型の対応」)。
+    /// (docs/spec/unsafe.md の「型の対応」)。
     pub c_shapes: FxHashMap<FunctionId, CShape>,
 }
 

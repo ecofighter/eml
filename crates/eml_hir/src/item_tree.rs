@@ -68,7 +68,7 @@ pub struct FunctionItem {
 pub struct SignatureItem {
     pub ptr: AstPtr<ast::Signature>,
     pub name_range: TextRange,
-    /// `extern` はシグネチャにだけ書ける (docs/spec/declarations.md の「`extern`」)。
+    /// `extern` はシグネチャにだけ書ける (docs/spec/internal.md の「`extern`」)。
     pub extern_keyword: Option<TextRange>,
     /// `extern "C"` の ABI の文字列と、その位置。
     pub abi: Option<(String, TextRange)>,
@@ -803,7 +803,7 @@ fn check_order(
         equations,
     } = definition;
     // extern のシグネチャに続く等式は、lower が診断なしで読み捨てる。E1033 のほかに置き場所の誤りを重ねない
-    // (docs/spec/declarations.md の「`extern`」)
+    // (docs/spec/internal.md の「`extern`」)
     let external = signature
         .as_ref()
         .is_some_and(|(_, signature)| signature.extern_keyword.is_some());

@@ -1,4 +1,4 @@
-//! `std.Gui`のexternの腕と、メインのworkerの`Park`であるGUIの`Park` (docs/spec/stdlib.mdの「`std.Gui`」、
+//! `std.Gui`のexternの腕と、メインのworkerの`Park`であるGUIの`Park` (docs/spec/internal.mdの「`std.Gui`の行」、
 //! docs/spec/native.mdの「GUIのPark」)。toolkitはメインのスレッドのスロット`GUI_SLOT`にあり、腕はそこからだけ触れる。
 //! ネイティブのループは1回の`Park::wait`の中で動き、実行系には`Pending`とwakerを通してだけ入る。
 //!

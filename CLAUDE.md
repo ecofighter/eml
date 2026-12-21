@@ -103,9 +103,9 @@ The crate-to-spec reading map is in `docs/README.md` (「読む順」). Topics t
 |---|---|
 | Crate internals, CLI and lib API | docs/implementation/architecture.md の「CLI と lib API」 and the per-crate sections |
 | Module loading, the std modules, REPL sessions | docs/spec/modules.md の「標準ライブラリ」, docs/spec/modules.md の「REPL のセッション」 |
-| Packages (manifest, discovery, path dependencies, the `unsafe` permission) | docs/spec/modules.md の「パッケージ」, docs/spec/modules.md の「manifest」, docs/spec/modules.md の「manifestの探し方」, docs/spec/modules.md の「ライブラリの検査」, docs/spec/declarations.md の「`unsafe`の許し」, docs/implementation/testing.md の「パッケージのテスト」 (the runner of the tests inside packages), docs/implementation/testing.md の「CLI のテスト」 (the CLI tests of packages) |
+| Packages (manifest, discovery, path dependencies, the `unsafe` permission) | docs/spec/modules.md の「パッケージ」, docs/spec/modules.md の「manifest」, docs/spec/modules.md の「manifestの探し方」, docs/spec/modules.md の「ライブラリの検査」, docs/spec/unsafe.md の「`unsafe`の許し」, docs/implementation/testing.md の「パッケージのテスト」 (the runner of the tests inside packages), docs/implementation/testing.md の「CLI のテスト」 (the CLI tests of packages) |
 | The REPL (`eml repl`, `Repl`, `NativeSession`) | docs/spec/repl.md, docs/spec/native.md の「セッション」, docs/spec/object-model.md の「セッションの根」, docs/spec/object-model.md の「回復」, docs/implementation/testing.md の「REPL のセッションのテスト」 |
-| Externs, the std signatures, runtime errors | docs/spec/stdlib.md の「extern の境界」, docs/spec/stdlib.md の「実行時エラー」 |
+| Externs, the std signatures, runtime errors | docs/spec/internal.md の「extern の境界」, docs/spec/stdlib.md の「実行時エラー」 |
 | `IO` and `Panic` | docs/spec/effects.mdの「組み込みの`IO`」, docs/spec/effects.mdの「組み込みの`Panic`」, docs/spec/native.mdの「externの失敗」 |
 | Inference, inclusions, Kind export | docs/spec/types.md の「推論」, docs/spec/types.md の「呼び出しの包含を解く」, docs/spec/types.md の「Kind の書き出し」 |
 | Linearity, implicit drops, array `var`s | docs/spec/linearity.md の「暗黙の後始末」, docs/spec/linearity.md の「配列の変数」 |
@@ -113,7 +113,7 @@ The crate-to-spec reading map is in `docs/README.md` (「読む順」). Topics t
 | Translate, instance names, optimize | docs/spec/core-ir.md の「変換の規則」, docs/spec/core-ir.md の「最適化」 |
 | Evidence passing | docs/spec/core-ir.md の「evidence passing」 |
 | Reprs, marks, the LIR passes, verifiers | docs/spec/lir.md の「値の表現」, docs/spec/lir.md の「Kind の印」, docs/spec/lir.md の「パスの順番」, docs/spec/lir.md の「verifier」 |
-| `std.Async` tasks | docs/spec/stdlib.md の「`std.Async`」, docs/spec/stdlib.md の「取り消し」, docs/spec/stdlib.md の「時間」, docs/spec/stdlib.md の「`compute`」, docs/spec/stdlib.md の「タスクの上限」, docs/spec/tasks.md の「`Async` のタスク」, docs/spec/scheduler.md の「`compute` の仕事」, docs/spec/native.md の「タスクの上限」, docs/spec/tasks.md の「取り消しの届け方」, docs/spec/io.md の「時計と driver」, docs/spec/declarations.md の「`extern`」 (held arguments) |
+| `std.Async` tasks | docs/spec/stdlib.md の「`std.Async`」, docs/spec/stdlib.md の「取り消し」, docs/spec/stdlib.md の「時間」, docs/spec/stdlib.md の「`compute`」, docs/spec/stdlib.md の「タスクの上限」, docs/spec/tasks.md の「`Async` のタスク」, docs/spec/scheduler.md の「`compute` の仕事」, docs/spec/native.md の「タスクの上限」, docs/spec/tasks.md の「取り消しの届け方」, docs/spec/io.md の「時計と driver」, docs/spec/internal.md の「`extern`」 (held arguments) |
 | `std.Chan` and `std.Atomic` | docs/spec/stdlib.md の「`std.Chan`」, docs/spec/stdlib.md の「`std.Atomic`」, docs/spec/tasks.md の「channel」, docs/spec/object-model.md の「論理的な worker ID」 |
 | Mutable references (`std.Heap`, `run_heap`) | docs/spec/stdlib.md の「`std.Heap`」, docs/spec/types.md の「`run_heap`の適用」, docs/spec/object-model.md の「ページの表」, docs/spec/lir.md の「実行の前提」 |
 | `std.Stream` and `std.Exec` | docs/spec/stdlib.md の「`std.Stream`」, docs/spec/stdlib.md の「`std.Exec`」, docs/spec/stdlib.md の「パイプライン」 (`.|`), docs/spec/io.md の「時計と driver」 (pipes, waits, file jobs), docs/spec/object-model.md の「`unsafe` の核」 (lent memory) |
@@ -122,8 +122,8 @@ The crate-to-spec reading map is in `docs/README.md` (「読む順」). Topics t
 | `std.Http` | docs/spec/stdlib.md の「`std.Http`」 |
 | `std.Test` (tests written in eml) | docs/spec/stdlib.md の「`std.Test`」 |
 | `std.Gui` | docs/spec/stdlib.md の「`std.Gui`」, docs/spec/native.md の「GUIのPark」, docs/spec/scheduler.md の「メインのworkerの待ち」, docs/implementation/architecture.md の「`eml_gui`の内部」, docs/implementation/distribution.md (prerequisites, licensing, AOT rules), docs/implementation/testing.md の「GUIの手での確認」, docs/future/ffi.md の「GUI」 (design and rejected alternatives) |
-| User C functions (`extern "C"`, `link`, `--link`) | docs/spec/declarations.md の「`extern "C"`」, docs/spec/native.md の「C の関数の呼び出し」 |
-| `blocking` C calls | docs/spec/declarations.md の「`extern "C"`」, docs/spec/native.md の「`blocking` の呼び出し」 |
+| User C functions (`extern "C"`, `link`, `--link`) | docs/spec/unsafe.md の「`extern "C"`」, docs/spec/native.md の「C の関数の呼び出し」 |
+| `blocking` C calls | docs/spec/unsafe.md の「`blocking`の宣言」, docs/spec/native.md の「`blocking` の呼び出し」 |
 | Unwinding, limits | docs/spec/native.mdの「巻き戻しの地点」, docs/spec/native.mdの「タスクの上限」, docs/spec/scheduler.mdの「上限と割り込み」 |
 | Native runtime entries | docs/spec/native.md の「エントリ」 |
 | Origins | docs/spec/lir.md の「出どころ」, docs/spec/core-ir.md の「位置」, docs/spec/native.md の「出どころの表」 |

@@ -331,7 +331,7 @@ pub struct Dependency {
 }
 
 /// 出どころが`origin`のモジュールが`unsafe`の許しを持つか。持つのは`std`、根のパッケージ、セッションと、根が許しを
-/// 与えたパッケージで、`core`は持たない (docs/spec/declarations.mdの「`unsafe`の許し」)。
+/// 与えたパッケージで、`core`は持たない (docs/spec/unsafe.mdの「`unsafe`の許し」)。
 pub fn holds(origin: ModuleOrigin, packages: &Packages) -> bool {
     match origin {
         ModuleOrigin::Builtin(Builtin::Std) | ModuleOrigin::Session(_) => true,

@@ -58,7 +58,7 @@ impl HandleCell {
 }
 
 // SAFETY: このcrateは`ptr`を参照外ししない。dtorは最後の参照を落としたスレッドで1回走り、`CHandle::new`の約束は
-// どのスレッドも許す (docs/spec/declarations.mdの「`extern "C"`」)。
+// どのスレッドも許す (docs/spec/unsafe.mdの「ハンドルの型」)。
 unsafe impl Send for HandleCell {}
 // SAFETY: `HandleCell`は内側の可変性を持たず、`&self`は`ptr`と`dtor`を読むだけである
 unsafe impl Sync for HandleCell {}
