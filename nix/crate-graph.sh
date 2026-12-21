@@ -289,13 +289,10 @@ for name in $closure_table; do
   fi
 done
 
-if grep -rn unsafe crates/eml_extern/src; then
-  fail "crates/eml_extern/src has unsafe"
-fi
-
-# コード生成器はコードを実行できるようにする道を持たず、`unsafe`を書かない。`lib.rs`が`#![forbid(unsafe_code)]`を持ち、
-# どのファイルも`allow(unsafe_code)`を書かない (docs/spec/lir.mdの「エンジンの約束」のR-18)
-FORBID='eml_native eml_aot'
+# externの表の葉のcrateと、コードを実行できるようにする道を持たないコード生成器は`unsafe`を書かない。
+# `lib.rs`が`#![forbid(unsafe_code)]`を持ち、どのファイルも`allow(unsafe_code)`を書かない
+# (コード生成器はdocs/spec/lir.mdの「エンジンの約束」のR-18)
+FORBID='eml_extern eml_native eml_aot'
 for name in $FORBID; do
   if ! grep -q '^#!\[forbid(unsafe_code)\]$' "crates/$name/src/lib.rs"; then
     fail "crates/$name/src/lib.rs lacks #![forbid(unsafe_code)]"
