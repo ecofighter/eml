@@ -198,7 +198,7 @@ fn declared(checked: &Checked, wanted: impl Fn(&Function) -> bool) -> TypeId {
 
 /// 行 `e` の std のシグネチャの型。extern の関数なら宣言の型で、instance の `extern` で結んだメソッドなら、クラスの
 /// メソッドの宣言の型のクラスの型変数を instance の頭の型に置き換えた型である
-/// (docs/spec/declarations.md の「`extern`」)。置き換えた型は
+/// (docs/spec/internal.mdの「`extern`」)。置き換えた型は
 /// `types` に足す。
 fn row_type(checked: &Checked, types: &mut TypeStore, e: Extern) -> TypeId {
     let program = &checked.program;
@@ -761,7 +761,7 @@ fn only_the_listed_rows_carry_a_lin_or_poly_mark() {
 }
 
 /// 表の値そのもの。引数を預かる行は`std.Async`の20行と`std.Chan.push_raw`だけである。預かる引数は型変数を`Unr`に固定しない位置なので、
-/// その印は`Unr`でない (docs/spec/declarations.mdの「`extern`」)。
+/// その印は`Unr`でない (docs/spec/internal.mdの「`extern`」)。
 #[test]
 fn only_the_listed_rows_hold_an_argument() {
     let holding: Vec<&str> = Extern::ALL
@@ -809,7 +809,7 @@ fn only_the_listed_rows_hold_an_argument() {
 }
 
 /// ランタイムが名前で呼ぶエントリは、std の単相の関数である。単相なので instance の名前が正式な名前のままになり、
-/// 引数の Repr が宣言の型から決まる (docs/spec/stdlib.md の「`std.Async`」)。
+/// 引数のReprが宣言の型から決まる (docs/spec/internal.mdの「stdのモジュールをまたぐ面」)。
 #[test]
 fn every_runtime_entry_is_a_monomorphic_std_function() {
     let checked = checked();

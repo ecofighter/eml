@@ -38,7 +38,7 @@ rows! {
 
     /// 段の列`stages`の子を起動し、`Child`を返す。引数は`std.Proc.spawn_raw`と同じで、3つの文字列は読んでから手放す。
     /// テストのdriverは子を扱わないので、どのworkerでもdriverに触れる前に断る。pipeの向きは、このworkerのdriverが
-    /// pipeを作る。登録表には触れない (docs/spec/stdlib.mdの「`std.Exec`」)。
+    /// pipeを作る。登録表には触れない (docs/spec/internal.mdの「`std.Exec`の行」)。
     fn ExecSpawnRaw(cx, stages: obj, stdin: int, payload: obj, stdout: int, path: obj) -> obj {
         // SAFETY: C1は`TaskCx`の約束による。C2: 3つの語は、生成したコードが渡す文字列の参照である
         let (stages, payload, path) = unsafe {

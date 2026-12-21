@@ -1,8 +1,10 @@
 # 標準ライブラリ
 
-位置づけ: 規範。
+位置づけ: 規範。言語の群に属する。
 
 スクリプトの起動と、標準ライブラリの関数を定める。モジュールの置き場所と読み込みの規則は [モジュールと名前解決](modules.md) の「標準ライブラリ」に、extern の実装は [オブジェクトモデル](object-model.md) の「extern」にある。
+
+文字列の位置は UTF-8 のバイトの位置 (`Int`) で表す。引数の順は、対象を最後に置く。`line |> String.split ","` と部分適用で使えるようにするためである。
 
 ## 起動
 
@@ -29,29 +31,14 @@ eml run --link openblas=/opt/lib/libopenblas.so solve.em
 - shebang は `#!/usr/bin/env eml` と書く。Linux の `env` は `#!` の行の残りを1つの引数として渡すので、`#!/usr/bin/env eml run` は動かない
 - ファイルの相対パスと子のプロセスの作業ディレクトリは、プロセスの今のディレクトリである
 
-## extern の境界
-
-標準ライブラリの extern は小さい核にとどめ、便利な関数は eml で書く。extern の境界では、スカラー (`Int`、`Float`、`Char`、`Byte`、`Bool`、`Unit`)、文字列、バイト列、`Foreign` だけを受け渡し、`List` と `Option` は eml の側で組む。`eml_heap` がデータの配置を知らないで済むようにするためである ([Core IR](core-ir.md) の「translate の配置」)。結果が `Char` の extern の行はスカラー値を、結果が `Byte` の extern の行は 0..=255 を返す ([LIR](lir.md) の「値の表現」)。そのため、`pub` でない extern は番兵 (見つからない位置の -1、終わりの空の文字列など) を返すことがある。番兵は標準ライブラリの中に閉じ込め、利用者には `Option` で見せる。
-
-externの行の名前は、宣言をモジュールの正式な名前で修飾したもの (`core.Prelude.Int`、`std.Prelude.println`、`std.String.find_from`) である ([宣言](declarations.md)の「`extern`」)。
-
-例外は`std.Par.par`である (公開のexternである)。`par`は閉包を2つ受け取って呼ぶが、externはemlのコードを呼び返さない。そのため、`par`の行はstdの宣言を型検査に結ぶためだけにあり、引数をそろえた呼び出しはexternの命令でなく`par`の命令になる ([Core IR](core-ir.md) の「`par`の呼び出し」)。
-
-extern の行は、どの位置の引数も借用にできる ([LIR](lir.md) の「extern の借用」)。`String` を読む行 (`byte_length`、`byte_at`、`char_at`、`slice`、`find_from`、`String` の `==`、`!=`、`compare`、`show`、`Float` の `can_parse` と `parse_raw`) は文字列を借りる。`Bytes` を読む行 (`length`、`get`、`slice`、`find_from`、`find_byte_from`、`append_slice` の `src`、`Bytes` の `==`、`!=`、`compare`) もバイト列を借りる。借りた値は、行が失敗しても呼ぶ側が持ったままである。
-
-externの行は引数を預かることがある (`FunctionRow::held`。[宣言](declarations.md)の「`extern`」)。預かる行は`std.Async`の`start_raw`、`start_main_raw`、`start_off_main_raw`、`root_start`、`park`、`ready`、`finish_ok`、`task_cell`、`take_result`、`root_result`、`detach`、`cancel_raw`、`start_in_raw`、`park_time`、`park_drain`、`park_send`、`park_recv`、`park_io`、`park_io_until`、`park_signal`の20行と、`std.Chan`の`push_raw`の1行で、`task_cell`だけは借りて預かる。預からない引数の型変数は、同じ節の規則のとおり`Unr`に固定するか、コールバックの結果なら固定しない。
-
-stdの行は、`submit_*`、`Async.io_wait`、`take_*`の3つ組で、Rustの処理をdriverのブロックする呼び出しのプールで走らせられる。受け付けの行が消費した`Lin`の`Foreign`の引数は仕事へ移り、取り出しの行が新しい物体として返す ([スケジューラ](scheduler.md) の「プールの仕事」)。
-
-文字列の位置は UTF-8 のバイトの位置 (`Int`) で表す。引数の順は、対象を最後に置く。`line |> String.split ","` と部分適用で使えるようにするためである。
-
 ## `Prelude`
 
 Preludeは2つのモジュールからなる。`core.Prelude` (`core/Prelude.em`) は、組み込みの型、標準の演算子とそのクラス、`List`、`Option`、`Result`、`Either`、`Panic`、`panic`、`try_panic`を持ち、下の「`core`の境界」を守る。`std.Prelude` (`std/Prelude.em`) は、`IO`、`println`、`eprintln`、`exit`、`fail_io`、`try_io`、`IOError`、`IOErrorKind`と、処理の起動の`Cmd`とそのモードの型を持つ。どちらの`extern`も、正式な名前 (`core.Prelude.panic`、`std.Prelude.println`) で組み込みの表の行を指す。どのモジュールが2つをどの順に取り込むかは、[モジュールと名前解決](modules.md)の「Prelude」にある。
 
 - `println : String -> <IO> Unit` は、標準出力に1行を書く。`Stdout.write_line` と同じく、Host が持つ標準出力の buffer に書く。`Stdout` のハンドルが生きている間も使え、ハンドルの書き込みと同じ buffer に書くので、出力はプログラムの順に並ぶ (下の「`Stdout` と `Stderr`」)
 - `eprintln : String -> <IO> Unit` は、標準エラーに1行を書く。`Stderr.write_line` と同じく、書くたびに書き出す。C の stdio と同じく、標準出力は書き出さない。標準出力をまとめて書いているとき (端末でないとき) は、`eprintln` の行が先に出ることがある
-- `check_index : Int -> Int -> <Panic> Unit`は`core.Prelude`の中だけのexternで、利用者は名前で呼べない。translateが`var`の配列の変数の添字に呼び、添字が長さの範囲の外なら`std.MutArray.read`と同じ文言 ("array index {index} is out of range for length {len}") の`Panic`を起こす ([Core IR](core-ir.md)の「`var`の変換」)
+
+`core.Prelude`の中だけのexternである`check_index`は、[内部の機能](internal.md)の「`core.Prelude`の行」にある。
 
 ## `core`の境界
 
@@ -306,7 +293,7 @@ pub while : (Unit -> <e> Bool) -> (Unit -> <e> Unit) -> <e> Unit
 - `is_nan x` は `x != x` である。NaN だけが自分と等しくない
 - `to_fixed n x` は、小数点以下 `n` 桁の文字列で、Python の `f"{x:.{n}f}"` と同じである。10進の値を正しく丸め、ちょうど中間なら偶数の側を選ぶ (`to_fixed 0 2.5` は `"2"`、`to_fixed 2 1.005` は `"1.00"`)。特別な値は `inf`、`-inf`、`nan` と書き、`-0.0` は `-` を付ける。`n` が 0 から 100 の外なら `Panic` を起こす
 - `parse s` は、前後の Unicode の空白を除き、Rust の `f64::from_str` が受ける形を読む。符号、10進と指数の形 (`1.5`、`.5`、`5.`、`1E-5`、`1e+16`)、大文字小文字を問わない `inf`、`infinity`、`nan` である。Python の `float` と違い、数字の間の `_` は受けない。読めなければ `None` で、大きすぎる値は無限大になる。`parse (show x)` は、どの `x` でも同じ値を返す
-- `parse` は、std の中だけの2つの `Pure` の extern で書いてある。`can_parse : String -> Bool` が読めるかを返し、`parse_raw : String -> Float` が値を返す (読めなければ NaN。読めた `nan` と区別するため、`parse` は NaN のときだけ `can_parse` を呼ぶ) (上の「extern の境界」)
+- `parse` は、std の中だけの2つの `Pure` の extern で書いてある。`can_parse : String -> Bool` が読めるかを返し、`parse_raw : String -> Float` が値を返す (読めなければ NaN。読めた `nan` と区別するため、`parse` は NaN のときだけ `can_parse` を呼ぶ) ([内部の機能](internal.md)の「extern の境界」)
 
 ## `std.Char`
 
@@ -413,7 +400,7 @@ pub while : (Unit -> <e> Bool) -> (Unit -> <e> Unit) -> <e> Unit
 
 型 `Array a` と `MutArray a` は Prelude の extern の型で、関数は `std.Array` と `std.MutArray` に置く。`std.Float` と同じく、モジュールで修飾して使う (`Array.length a`)。
 
-- `Array` は意味の上で書き換わらない。`Array a` の Kind は要素の Kind に従うが、extern の関数の引数の型変数は `Unr` に固定される ([宣言](declarations.md) の「`extern`」) ので、`Lin` の要素の配列にはどの関数も使えない
+- `Array` は意味の上で書き換わらない。`Array a` の Kind は要素の Kind に従うが、extern の関数の引数の型変数は `Unr` に固定される ([内部の機能](internal.md) の「`extern`」) ので、`Lin` の要素の配列にはどの関数も使えない
 - `make n x` は、長さ `n` で、どの要素も `x` の配列である。`n` が負なら `Panic` を起こす。`n` が 0 なら `x` を手放して空の配列を返す
 - `tabulate n f` は、`i` 番目の要素を `f i` にした配列である。`f` を添字の順に呼ぶ。`n` が負なら、`f` を呼ばずに `make` と同じ `Panic` を起こす
 - `tabulate` は `Lin` の `MutArray` の上に作ってあるので、`e` に `multi` の操作が含まれると E3006 になる。`List.map` はそのような `f` も受け付ける
@@ -634,7 +621,7 @@ pub abstract data Set a =
 
 - `read_text ()` は、ハンドルを開いて標準入力の残りをすべて読み、閉じる。`open`、`read_all`、`close` で書いた関数である
 - 読む関数は、同じ名前の `FileIn` の関数と同じ意味である (下の「`FileIn`」)。`read_all` は残りをすべて読み、`read_line` は1行を読んで行の終わり (`\n` か `\r\n`) を `String.trim_line_end` で除き、終わりなら `None` を返す。行の終わりのない最後の行も1行として返す。`read_all_bytes`、`read_line_bytes`、`read_chunk` はバイト列の読みで、どのバイトも受ける
-- `read_line` と `read_line_bytes` は、std の中だけの extern `read_line_raw` と `read_line_bytes_raw` の上に書いてある。どちらも行の終わりを含む1行を返し、終わりなら空を返す (上の「extern の境界」の番兵)
+- `read_line` と `read_line_bytes` は、std の中だけの extern `read_line_raw` と `read_line_bytes_raw` の上に書いてある。どちらも行の終わりを含む1行を返し、終わりなら空を返す ([内部の機能](internal.md)の「extern の境界」の番兵)
 - 読みは `FileIn` と同じく、64 KiB ずつ読みながら割り込みと確保量の上限を見る
 - REPL では、標準入力を REPL 自身が読むので、どの読みも I/O の失敗 (`cannot read the standard input: not available`) にする
 
@@ -674,7 +661,7 @@ pub abstract data Set a =
 
 - `open` はディレクトリを開かない。どの OS でも、権限で開けないディレクトリも含めて ``cannot open `<path>`: I/O error`` になる
 - `read_line file` は、今の位置から1行を読み、行の終わり (`\n` か `\r\n`) を `String.trim_line_end` で除いて、結果を先に、同じ `FileIn` を後に置いた組で返す。終わりなら `None` を返す。行の終わりのない最後の行も1行として返す。`Stdin.read_line` と同じである
-- `read_line`は、stdの中だけのextern `read_line_raw : FileIn -> <IO> (String, FileIn)`の上に書いてある。`read_line_raw`は行の終わりを含む1行を返し、終わりなら空の文字列を返す (上の「extern の境界」の番兵)。読み方は`read_all`と同じく`FileIn`の読み手から読み、64 KiBを超える行も、割り込みと確保量の上限を見ながら読む ([オブジェクトモデル](object-model.md)の「読み手」)。行はRustのbufferに読んでからヒープの文字列に1回写し、`string_bytes_copied`に数えるのはこの写しだけである。`read_line_raw`は新しい文字列を返すので、`trim_line_end`は長さを書き換えるだけで写さない
+- `read_line`は、stdの中だけのextern `read_line_raw : FileIn -> <IO> (String, FileIn)`の上に書いてある。`read_line_raw`は行の終わりを含む1行を返し、終わりなら空の文字列を返す ([内部の機能](internal.md)の「extern の境界」の番兵)。読み方は`read_all`と同じく`FileIn`の読み手から読み、64 KiBを超える行も、割り込みと確保量の上限を見ながら読む ([オブジェクトモデル](object-model.md)の「読み手」)。行はRustのbufferに読んでからヒープの文字列に1回写し、`string_bytes_copied`に数えるのはこの写しだけである。`read_line_raw`は新しい文字列を返すので、`trim_line_end`は長さを書き換えるだけで写さない
 - 読めないときと UTF-8 でない行の誤りは、文言も `try_io` での捕まえ方も `read_all` と同じである ([LIR](lir.md) の「実行時エラー」)。誤りのときも `read_all` と同じく、extern は `FileIn` を手放さない。`try_io` の下では巻き戻しが手放して閉じ、実行時エラーなら実行がそこで止まる
 - バイト列の読み (`read_all_bytes`、`read_line_bytes`、`read_chunk`) は、どのバイトも受け、UTF-8 を確かめないので、`NotUtf8` で失敗しない。ほかは文字列の読みと同じで、`FileIn` を借りて、結果を先に、同じ `FileIn` を後に置いた組で返す。読めないときの誤りと、割り込みと確保量の上限の扱いも同じである
 - `read_all_bytes file` は、今の位置から終わりまでをバイト列として読む。`read_all` と同じく Rust の buffer に読んでから1回写す
@@ -809,7 +796,7 @@ pub abstract data Set a =
 
 この順は、`output` の本体 `let child = spawn_from … c; if piped c then (let (out, child) = read_all child; (out, wait child)) else ("", wait child)` (`piped c` は標準出力の向きが `DefaultStdout` であること) と、それを呼ぶ `capture` の本体 `let (out, code) = output c; if code == 0 then out else exited c.program code` の順そのものである。そのため、UTF-8 でない出力を出して 0 でなく終わった子は、`NotUtf8` で失敗する。読みの失敗で巻き戻るときは、`Child` の破棄処理が子を kill する (下の「`Child`」)。
 
-std の中だけの extern は次の6つである。
+stdの中だけのexternと、それと並ぶ関数は次のとおりである。
 
 - `spawn_raw : String -> Int -> String -> Int -> String -> <IO> Child` は、どの起動の形も呼ぶ。引数は次の5つである
   1. 段の列。段ごとに、プログラム、引数の列、環境の列、作業ディレクトリ (空なら設定しない)、標準エラーの向き (十進の文字列で、0 は受け継ぐ、1 は標準出力に合わせる、2 は捨てる、3 は pipe) の5つの要素を並べる。3 は `std.Exec.spawn_raw` の最後の段だけが使え、`Proc.spawn_raw` とほかの段では起動の誤り (`I/O error`) である
@@ -818,7 +805,7 @@ std の中だけの extern は次の6つである。
   4. 標準出力の向き (0 は受け継ぐ、1 は空、2 は pipe、3 はファイルに書く、4 はファイルに足す)
   5. 標準出力のファイルのパス (向きが 3 か 4 のときだけ読む)
 - 列は各要素を「バイト長の十進、NUL、本文」の順に並べた1つの文字列である。段の列の中の引数の列と環境の列は、それ自身が1つの要素になる。環境の列は名前と値を交互に置く。組み立ては `++` と `String.byte_length` だけで書くので、`Panic` を起こさない。NUL を含む要素は OS に渡せないので、起動の誤り (`I/O error`) にする。向きの値が範囲の外のときと、段が1つもないときも同じである。段は先頭から並べる
-- `launch_args : Int -> Int -> Bool -> Cmd -> <IO> (String, Int, String, Int, String)` は `std.Exec` のためのインターフェースで、`Async.io_wait` と同じ理由で `pub` である。`Cmd` の `StdinFrom` の鎖をたどって段を先頭から並べ、`spawn_raw` の5つの引数にする。標準入力は先頭の段の、標準出力は最後の段の向きで、`Cmd` が設定していない向きは、渡した2つの向きにする。起動の形の既定は、この2つの値で決まる。最後でない段の標準出力の設定は、ここで起動の誤りにする (上の「パイプライン」)。`Bool` は、最後の段が標準エラーを pipe にしてよいかを表し、`True` を渡すのは `Exec.spawn` だけである。許さない段の `PipeStderr` も、ここで起動の誤りにする
+- `launch_args`は`std.Exec`のための`pub`の関数で、[内部の機能](internal.md)の「stdのモジュールをまたぐ面」にある
 - `stage_count : Child -> (Int, Child)` は段の数を返し、`wait_stage : Int -> Child -> <IO> (Int, Child)` は、標準入力を閉じてから段 0 から段 `k` までを先頭から待ち、段 `k` の終了コードを返す。どちらもハンドルを借りる。`wait_all` は、この2つと `wait` の上の eml の関数である
 - `exited : String -> Int -> <IO> a` は `Proc` の中だけの eml の関数で、`fail_io Other` で ``command `<program>` exited with code <code>`` の IO の失敗を起こす。戻らない。`capture` と `capture_bytes` が使う
 - `read_line_raw` と `read_line_bytes_raw` は、`Stdin` の同じ名前の extern と同じく、行の終わりを含む1行か、終わりなら空を返す
@@ -1011,7 +998,7 @@ main () =
 
 - `par f g`は、`f ()`と`g ()`を2つの子として動かし、両方が終わるのを待って結果の組を返す。右の子は自分のworkerのdeckに載り、空いたworkerが取る。どのworkerも取らなければ、joinが親のフレームで動かす ([スケジューラ](scheduler.md)の「`par`のforkとjoin」、[ネイティブの実行系](native.md)の「`par`」)。`par`の意味は[マルチコア対応の設計](../future/multicore.md)の「`par`の意味」にある
 - 子のrowは`<Panic>`である。子が起こせるのは`Panic`だけで、`IO`、`Async`、`var`のエフェクト、ユーザーのエフェクトを子が起こしうる呼び出しは、呼び出しの所で型エラー (E2001かE2002) になる。子の中のhandlerは、子の中で起こした操作を捕まえる。エフェクトは`par`をまたげず、どの操作も`never`のエフェクトも同じである
-- `par : (Unit -> <Panic> a) -> (Unit -> <Panic> b) -> <Panic> (a, b)`は、stdの公開のexternである。子が捕まえない`Panic`は、子の底が運び ([ネイティブの実行系](native.md)の「`par`」)、joinが親の`par`の位置で起こし直す。両方の子は最後まで走り、起こし直すのは左の子の`Panic`である。左の子が値を返していれば右の子のものを起こし直し、もう一方の結果は手放す。位置は、子で`Panic`が起きたもののままである。親で捕まえなければ、組み込みの誤りの`Panic` (`1 / 0`など) も`panicked: <文言>` (`panicked: division by zero`) と表示する。子を通らずに根まで届いた同じ誤りは、文言だけ (`division by zero`) を表示する。子は`Lin`の値を捕まえても返してもよい。結果は組に一度入るか、`Panic`のときに一度手放される ([宣言](declarations.md)の「`extern`」)
+- `par : (Unit -> <Panic> a) -> (Unit -> <Panic> b) -> <Panic> (a, b)`は、stdの公開のexternである。子が捕まえない`Panic`は、子の底が運び ([ネイティブの実行系](native.md)の「`par`」)、joinが親の`par`の位置で起こし直す。両方の子は最後まで走り、起こし直すのは左の子の`Panic`である。左の子が値を返していれば右の子のものを起こし直し、もう一方の結果は手放す。位置は、子で`Panic`が起きたもののままである。親で捕まえなければ、組み込みの誤りの`Panic` (`1 / 0`など) も`panicked: <文言>` (`panicked: division by zero`) と表示する。子を通らずに根まで届いた同じ誤りは、文言だけ (`division by zero`) を表示する。子は`Lin`の値を捕まえても返してもよい。結果は組に一度入るか、`Panic`のときに一度手放される ([内部の機能](internal.md)の「`extern`」)
 - 子で起こりうる`Panic`以外の失敗は、runを終わらせる実行時エラーである。ヒープの誤りと内部の誤り、呼び出しの深さの上限、メモリの上限、停止がそれにあたる。`exit`と`fail_io`は`IO`を要し、子のrowに`IO`はない
 - 子の実行時エラーはrunをすぐに終わらせ、もう一方の子が走っている間も同じである。呼んだ側の`try_panic`や`try_all`はそれを見ない。両方の子がこのように失敗したときは、最初に書かれた誤りを報告する。どちらの子の誤りが先かは、タイミングで変わりうる ([スケジューラ](scheduler.md) の「子の誤り」)
 - すべての子は、runを終わらせる上限の状態で動く。`Async`のタスクの中でも、呼び出しの深さの上限を超えた子は`ResourceLimit`を起こさず、runを終わらせる ([ネイティブの実行系](native.md)の「タスクの上限」)
@@ -1093,7 +1080,7 @@ main () = println (show (body ()))
 - `yield_now ()` は、呼んだタスクを実行待ちの列の後ろへ回す。取り消しの地点である
 - `sleep_ms ms` は、呼んだタスクを `ms` ミリ秒眠らせる取り消しの地点である (下の「時間」)
 - タスクは閉じた row `<IO, Panic, Async>` で始まる。始めた側の handler と `var` はタスクから見えない。`var` を捕まえた閉包を `start` や `spawn` に渡すと型の誤り (E2002) になる
-- `Async` は抽象エフェクトで、操作 `await_cell`、`reschedule`、`await_time`、`await_drain`、`await_send`、`await_recv`、`await_io`、`await_io_until`、`await_signal` は `std.Async` の外から perform も handle もできない (E1058。[エフェクトと handler](effects.md) の「抽象エフェクト」)。利用者は `await`、`yield_now` などの包む関数を呼ぶ。channel の待ちは `chan_wait_send` と `chan_wait_recv` が包む (下の「`std.Chan`」)
+- `Async` は抽象エフェクトで、操作 `await_cell`、`reschedule`、`await_time`、`await_drain`、`await_send`、`await_recv`、`await_io`、`await_io_until`、`await_signal` は `std.Async` の外から perform も handle もできない (E1058。[エフェクトと handler](effects.md) の「抽象エフェクト」)。利用者は `await`、`yield_now` などの包む関数を呼ぶ。channel の待ちは `chan_wait_send` と `chan_wait_recv` が包む ([内部の機能](internal.md)の「stdのモジュールをまたぐ面」)
 
 `Async` のエフェクト、ランタイムが名前で呼ぶエントリ、extern の行は、eml とランタイムの間の ABI である。形を変えるときはランタイムも合わせて変える。
 
@@ -1130,65 +1117,8 @@ pub data Failure =
 - `Cell` は登録表の添字 `(generation << 32) | index` を持つ即値で、Kind は `Unr`、Repr は `int` である。`Scope` は `Cell` と同じ形の即値で、Kind は `Unr`、Repr は `int` である。`Task a` はランタイムのタスクのハンドルを中身に持つ `Foreign` で、Kind は型引数によらず `Lin` である
 - `OpId` は driver に出した操作の記録の番号 `(generation << 32) | index` を持つ token の即値で、Kind は `Lin`、Repr は `int` である。受け付けの行が作り、取り出しの行が消費する。即値なので RC を持たず、1回だけ使うことは型検査が守る。待つ間は継続だけをランタイムが預かり、再開のときに token を継続へ返す。受け付けから取り出しまでを1つの包みの関数の中で行うので、利用者のコードは `OpId` を持たず、`Chan` でも送れない。記録に触れるのは受け付けたタスクだけで、ほかのタスクが token を渡すと内部の誤り `an op is used by another task` になる。放した記録の古い token と、2度目の取り出しは内部の誤り `an op names no record` になる。std の包みからはどちらも起きない ([タスク](tasks.md) の「操作の記録」)
 - `Job a` は仕事の token の即値 `(generation << 32) | index` を持つ型で、Kind は `a` によらず `Lin`、Repr は `int` である。`Chan a` と同じく型引数は `Unr` に固定しないが、`Chan a` と違って `Lin` なので、1回だけ使うことは型検査が守る
-- ランタイムが名前で呼ぶエントリは、std の3つの関数 `start_task : (Unit -> <IO, Async> Unit) -> <IO> Unit`、`resume_task : (once Wake -> <IO> Unit) -> Wake -> <IO> Unit`、`resume_io : (once (Wake, OpId) -> <IO> Unit) -> Wake -> OpId -> <IO> Unit` である (`eml_extern::RuntimeEntry`)。どれも単相なので、名前で ABI が決まり、instance の名前が正式な名前のままになる。`start_task` はタスクの本体に handler をかぶせ、`await_cell` の節は継続を `park` に、`reschedule` の節は継続を `ready` に、`await_time` の節は継続を `park_time` に、`await_drain` の節は継続を `park_drain` に、`await_send` の節は継続を `park_send` に、`await_recv` の節は継続を `park_recv` に、`await_io` の節は token と継続を `park_io` に、`await_io_until` の節は token と期限と継続を `park_io_until` に、`await_signal` の節はシグナルの番号と継続を `park_signal` に預けて戻る。`resume_task k w` は預けた継続 `k` に `w` を渡す。`resume_io k w op` は `k` に組 `(w, op)` を渡す。extern は組を作らない ([Core IR](core-ir.md) の「translate の配置」) ので、組は eml のエントリが作る。`Panic` はタスクの底で捕まえるので、継続の row は `<IO>` である。3つのエントリが単相の std の関数であることもテストで確かめる
-- タスクの底 (`bottom`) は、`try_all` で本体の失敗を捕まえ、成功した結果を `finish_ok` に、IO の失敗を種類と文言のまま `finish_io` に、`Panic` を文言のまま `finish_panic` に渡す
-- externの行は次の38行である。どれも`pub`でない。`job_cell`は、`chan_cell`と同じく即値を写すだけで、インラインの移しに下ろす普通のexternである ([ネイティブの実行系](native.md)の「タスク」)
 
-| 行 | 型 | 預かる引数 |
-|---|---|---|
-| `start_raw` | `(Unit -> <IO, Async> Unit) -> <IO> Task a` | 閉包 |
-| `start_main_raw` | `(Unit -> <IO, Async> Unit) -> <IO> Task a` | 閉包 |
-| `start_off_main_raw` | `(Unit -> <IO, Async> Unit) -> <IO> Task a` | 閉包 |
-| `root_start` | `(Unit -> <IO, Async> Unit) -> <IO> Task a` | 閉包 |
-| `start_in_raw` | `Scope -> (Unit -> <IO, Async> Unit) -> <IO, Panic> Task a` | 閉包 (2つ目の引数) |
-| `park` | `Cell -> (once Wake -> <IO> Unit) -> <IO> Unit` | 継続 (2つ目の引数) |
-| `park_time` | `Int -> (once Wake -> <IO> Unit) -> <IO> Unit` | 継続 (2つ目の引数) |
-| `park_drain` | `Scope -> (once Wake -> <IO> Unit) -> <IO> Unit` | 継続 (2つ目の引数) |
-| `park_send` | `Cell -> (once Wake -> <IO> Unit) -> <IO> Unit` | 継続 (2つ目の引数) |
-| `park_recv` | `Cell -> (once Wake -> <IO> Unit) -> <IO> Unit` | 継続 (2つ目の引数) |
-| `park_io` | `OpId -> (once (Wake, OpId) -> <IO> Unit) -> <IO> Unit` | 継続 (2つ目の引数) |
-| `park_io_until` | `OpId -> Int -> (once (Wake, OpId) -> <IO> Unit) -> <IO> Unit` | 継続 (3つ目の引数) |
-| `park_signal` | `Int -> (once Wake -> <IO> Unit) -> <IO> Unit` | 継続 (2つ目の引数) |
-| `ready` | `(once Wake -> <IO> Unit) -> <IO> Unit` | 継続 |
-| `finish_ok` | `a -> <IO> Unit` | 結果の値 |
-| `finish_io` | `IOErrorKind -> String -> <IO> Unit` | なし |
-| `finish_panic` | `String -> <IO> Unit` | なし |
-| `task_cell` | `Task a -> (Cell, Task a)` | ハンドル (借りて預かる) |
-| `take_result` | `Task a -> <IO, Panic> a` | ハンドル |
-| `root_result` | `Task a -> <IO, Panic> a` | ハンドル |
-| `detach` | `Task a -> <IO> Unit` | ハンドル |
-| `cancel_raw` | `Task a -> <IO> Unit` | ハンドル |
-| `open_scope` | `Unit -> <IO> Scope` | なし |
-| `close_scope` | `Scope -> <IO> Cell` | なし |
-| `leave_scope` | `Scope -> <IO, Panic> Unit` | なし |
-| `cancel_scope_raw` | `Scope -> <IO> Unit` | なし |
-| `fail_scope_io` | `Scope -> IOErrorKind -> String -> <IO> Unit` | なし |
-| `fail_scope_panic` | `Scope -> String -> <IO> Unit` | なし |
-| `shield_enter` | `Unit -> <IO> Unit` | なし |
-| `shield_leave` | `Unit -> <IO> Unit` | なし |
-| `cancel_point` | `Unit -> <IO> Bool` | なし |
-| `spend_budget` | `Unit -> <IO> Bool` | なし |
-| `claim_scope` | `Scope -> <IO> Bool` | なし |
-| `cancel_members` | `Scope -> <IO> Unit` | なし |
-| `op_ready` | `OpId -> Int -> <IO> (Int, OpId)` | なし (token を借りる) |
-| `fork_job` | `(Unit -> <Panic> a) -> <IO> Job a` | なし |
-| `job_cell` | `Job a -> (Cell, Job a)` | なし (token を借りる) |
-| `take_job` | `Job a -> <IO, Panic> a` | なし |
-| `drop_job` | `Job a -> <IO> Unit` | なし |
-
-- タスクの結果は値のまま渡す。`finish_ok`が結果の値を預かってタスクのセルに持ち、`take_result`と`root_result`がハンドルを消費して、同じセルに持っていた値を1回返す。ランタイムは預かった値を写さず、中身も見ない。返さないままセルを放すときは、その値を落とす。預かる引数の型変数は`Unr`に固定しないので、`Lin`の結果もthunkに包まずに渡せる ([宣言](declarations.md)の「`extern`」)
-- `take_result`と`root_result`が返す値の型が、`finish_ok`に預けた値の型と合うことは、処理系は確かめない。生の行を`pub`にせず、`start`、`start_in`、`start_on_main`、`await`、`compute`のシグネチャと、translateが`main`と入力に作る始めの関数とエントリだけが本体の結果の型`a`とハンドルの`Task a`を結ぶことで、標準ライブラリと処理系が保つ。`take_job`が返す値の型が`fork_job`に渡した閉包の結果の型と合うことも、同じく`compute`のシグネチャが保つ
-- 預かる引数の矢印 (`start_raw`、`start_main_raw`、`start_off_main_raw`、`root_start`、`start_in_raw`の閉包、`park`、`park_time`、`park_drain`、`park_send`、`park_recv`、`park_io`、`park_io_until`、`park_signal`、`ready`の継続) には、閉じたrowを書く。ランタイムはそれを呼ばず、エントリの`start_task`、`resume_task`、`resume_io`が呼ぶので、rowはエントリの型が決める
-- `park_io` と `park_io_until` は継続だけを預かり、token は預からずに消費する。token は即値の番号なので、再開の仕事が記録の番号から作り直して `resume_io` に渡す
-- `op_ready op ms` は token を借りて、待たずに続けてよいかを 0 (続ける)、1 (待つ)、2 (先に譲る) で返し、宣言の型では結果と token の組を返す ([Core IR](core-ir.md) の「組を返す extern」)。どの呼び出しも、操作が終わっていたかによらず操作の予算を使い、書きの操作は長さに応じて多く使う (下の「操作の予算」)。記録が終わっていて取り消しの地点が投げなければ、予算が残れば待ちを1つ数えて 0 を返す。切れれば OS を1回見て集め、走れるタスクがあれば数えずに 2 を返し、なければ予算を戻し、待ちを1つ数えて 0 を返す。2 の待ちは、続く `reschedule ()` が数える。ほかは 1 で、何も数えない。待つ側の `await_io` が数える ([タスク](tasks.md) の「操作の記録」)
-- `task_cell` はハンドルを借りてセルを返し、宣言の型ではセルとハンドルの組を返す ([Core IR](core-ir.md) の「組を返す extern」)
-- `job_cell` は token を借りてセルを返し、宣言の型ではセルと token の組を返す ([Core IR](core-ir.md) の「組を返す extern」)。`fork_job` は引数の閉包を預からない
-- `fork_job f`は`f`を仕事として出し、仕事のtokenを返す。仕事がどこで待つかは実行系が決める ([スケジューラ](scheduler.md)の「`compute`の仕事」、[スケジューラ](scheduler.md)の「仕事の一覧」)。閉包は仕事として動き、`fork_job`が消費する。`take_job j`はtokenを消費して、終わった仕事の結果を返す。仕事が捕まえない`Panic`で終わっていれば、結果の代わりにその`Panic`を起こす。`drop_job j`はtokenを消費して、終わった仕事の終わりを落とす。どちらも、仕事を出したタスクが仕事の終わった後に呼ぶ。stdの`compute`は`job_cell`で借りたセルを`await_cell`で待ってから呼ぶ ([スケジューラ](scheduler.md)の「`compute`の仕事」)
-- `chan_wait_send` と `chan_wait_recv` (`Cell -> <IO, Async> Wake`) は `std.Chan` のためのインターフェースで、`pub` である。`Async` の操作は外のモジュールから perform できないためである ([エフェクトと handler](effects.md) の「抽象エフェクト」)。`Cell` を返すか渡す公開の関数はないので、利用者は呼べない。`Cell` を公開の関数に出すときは、この2つを見直す。channel でないセルか放したセルを渡すと、すぐ `Woke` で戻る
-- `io_wait` (`OpId -> <IO, Async> (Wake, OpId)`) と `io_wait_until` (`OpId -> Int -> <IO, Async> (Wake, OpId)`) は `std.Net` のためのインターフェースで、同じ理由で `pub` である。処理系も、`blocking` の C の関数の呼び出しの受け付けと取り出しの間で `io_wait` を呼ぶ ([ネイティブの実行系](native.md) の「`blocking` の呼び出し」)。`OpId` を作る公開の関数はないので、利用者は呼べない (下の「`std.Net`」)。どちらも先に `op_ready` を呼ぶ。0 なら perform せずに `(Woke, op)` を返し、2 なら `reschedule ()` で列の後ろへ回ってから、その `Wake` を見ずに `(Woke, op)` を返す。1 のときだけ `await_io` か `await_io_until` を perform して待つ。回る間に届いた取り消しは、次の取り消しの地点で投げる
-- `gui_wait` (`Cell -> <IO, Async> Wake`) は`std.Gui`のためのインターフェースで、同じ理由で`pub`である。ゲートのセルで待つ取り消しの地点である。ゲートは旗と高々1つの待ち手を持つ登録表のセルで、前の待ちの後に知らせが届いていれば旗を下ろしてすぐ`Woke`で戻る。取り消しは旗より先に見る ([タスク](tasks.md) の「セルと登録表」、下の「`std.Gui`」)。ゲートを作る公開の関数はないので、利用者は呼べない
-- `io_wait_shielded` (`OpId -> <IO, Async> OpId`) も `std.Net` のためのインターフェースである。`shield` と同じ深さの印の中で `io_wait` を呼び、`Wake` を捨てて token を返す。中の待ちは外の取り消しで外れず、いつも操作が終わってから戻る。`shield` は本体の行に `Panic` を求めるので、`Panic` を持たない `std.Net` の包みのためにこの形にする
-- `signal_wait` (`Int -> <IO, Async> Wake`) は `std.Signal` のためのインターフェースで、同じ理由で `pub` である。0 と 1 のほかの番号は、待たずに種類 `NotAvailable` の IO の失敗 (`no such signal`) にする。利用者が呼んでも、`Signal.wait` と同じ待ちになるだけである (下の「`std.Signal`」)
+この節が名指す`pub`でない関数は、externの行か、実行系が名前で呼ぶエントリか、ほかのstdのモジュールのための関数で、[内部の機能](internal.md)の「`std.Async`の行」と「stdのモジュールをまたぐ面」にある。
 
 ### スコープ
 
@@ -1224,7 +1154,7 @@ body () =
 - `scope` の本体を動かすタスクは、そのスコープの中にいる間だけ旗で取り消される (ビットは立てない)。スコープを出た後は、外の旗かビットが立っていなければ取り消されていない
 - 取り消しの地点は `await`、`yield_now`、`sleep_ms`、`drain_within`、`check_cancelled`、`compute` と、`std.Chan` の `send` と `recv` と、`std.Net`、`std.Stream`、`std.Exec` の待つ関数である。取り消しの地点は、`shield` の外では、タスクのビットかタスクの今のスコープの旗が立っていれば (`shield` の中の規則は下の `shield` の箇条にある)、種類 `std.Prelude.Cancelled`、文言 `task was cancelled` の IO の失敗を投げる。待つ前に立っていれば待たずに投げ、待っている間に立てば待ちを外して投げる。`yield_now` で実行待ちの列にいる間に立てば、その `yield_now` が投げる。待っていた相手が終わって起こされた後に立ったときは、`await` は結果を受け取り、次の取り消しの地点が投げる。`compute` はこの規則の例外である。仕事の前や途中に立った取り消しは待ちを外さず、仕事が終わって起こされた後、再開するまでに立った取り消しでも、`compute` は結果を落として投げる (下の「`compute`」)
 - `send` と `recv` は、待つ前と待っている間に取り消しが立てば投げる。起こされた後は、`await` と同じく、まず操作をやり直し (枠か品物があれば送るか受け取る)、次の取り消しの地点が投げる。やり直しで待ち直すときは、待つ前の規則で投げる
-- `std.Net`の待つ関数は、待つ前に取り消しが立っていれば、何も受け付けずにストリームかリスナーを落として投げる。待っている間に立てば、driverに取り消しを頼み、操作の完了を待ってから、完了が作ったハンドル、記録のbuffer、渡したストリームかリスナーを落として投げる。driverがbufferを使い終わるまで返せないためである (下の「`std.Net`」)。ただし、取り消しがタスクに届く前に操作の完了が当たれば、`await`と同じく結果を返し、次の取り消しの地点が投げる。どちらになるかは、スケジュールによる。`std.Stream`の待つ関数も同じで、走っているファイルの仕事は取り消せないので、仕事の完了を待つ (下の「`std.Stream`」)。`blocking`のCの関数の呼び出しも同じである ([宣言](declarations.md)の「`extern "C"`」)。`std.Exec`の待つ関数も同じで、子の待ちの取り消しはdriverがその場で終える。取り消しで落とす`Child`は、まだ待っていない段をkillしてから待つ (下の「`std.Exec`」)
+- `std.Net`の待つ関数は、待つ前に取り消しが立っていれば、何も受け付けずにストリームかリスナーを落として投げる。待っている間に立てば、driverに取り消しを頼み、操作の完了を待ってから、完了が作ったハンドル、記録のbuffer、渡したストリームかリスナーを落として投げる。driverがbufferを使い終わるまで返せないためである (下の「`std.Net`」)。ただし、取り消しがタスクに届く前に操作の完了が当たれば、`await`と同じく結果を返し、次の取り消しの地点が投げる。どちらになるかは、スケジュールによる。`std.Stream`の待つ関数も同じで、走っているファイルの仕事は取り消せないので、仕事の完了を待つ (下の「`std.Stream`」)。`blocking`のCの関数の呼び出しも同じである ([unsafeの機能](unsafe.md)の「`blocking`の宣言」)。`std.Exec`の待つ関数も同じで、子の待ちの取り消しはdriverがその場で終える。取り消しで落とす`Child`は、まだ待っていない段をkillしてから待つ (下の「`std.Exec`」)
 - 失敗したタスクを同じスコープの中から`await`で待つタスクは、失敗が記録されたときにもう待っていればその失敗を受け取り、まだ待っていなければスコープの取り消しを受けて`Cancelled`を受け取る。どちらになるかはスケジュールで決まる。スコープの最初の失敗はどちらでも同じなので、`scope`と`root`が起こし直す失敗は変わらない。相手のスコープを`shield`の外で開いたときは、`await`を`shield`で囲めば、待つ相手の失敗を確かに受け取る
 - 取り消しは協調的で、取り消しの地点を通らないコードは止まらない。待たないループを取り消せるようにするには、ループの中で `check_cancelled ()` を呼ぶ
 - `cancel_requested ()` は、取り消しの地点が投げるときだけ真を返す。`shield` の中では、今のスコープを今の `shield` の中で自分が開いたときだけ、その旗を読む。タスクの外では偽である。`await` から出た `Cancelled` を捕まえたタスクは、`cancel_requested ()` で自分が取り消されたかを確かめられる
@@ -1386,55 +1316,7 @@ body () =
 - `merge srcs` は容量 0 の出力を作り、入力ごとに転送のタスクを1つと、終わりを集めて出力を閉じるタスクを1つ、呼んだタスクの今のスコープに `spawn` する。空の並びなら閉じた出力を返し、タスクを作らない。出力の順はスケジュールで決まる。入力がすべて閉じて空になると出力を閉じる。`merge` の結果をそのスコープの外へ出すと、スコープが閉じるときに転送は取り消される。出力を先に閉じると、転送のタスクは次に受け取った品物を落として終わる。閉じない入力を待つ転送は、入力が閉じるかスコープが取り消されるまで待つ。転送の終わりは容量 0 の `Chan Unit` で集め、終わった後にその channel も閉じるので、`merge` は run の終わりまで残る資源を作らない
 - REPL の入力をまたいだ channel の扱いは、[モジュールと名前解決](modules.md) の「REPL のセッション」にある
 
-`std.Chan` の extern の行は次の7行で、どれも `pub` でない。`chan_cell` のほかの6行は `Async` の命令で実行する ([タスク](tasks.md) の「channel」)。
-
-| 行 | 型 | 預かる引数 |
-|---|---|---|
-| `new_raw` | `Int -> <IO> Chan a` | なし |
-| `chan_cell` | `Chan a -> Async.Cell` | なし |
-| `reserve_send` | `Chan a -> Bool -> <IO> Int` | なし |
-| `push_raw` | `a -> Chan a -> <IO> Unit` | 品物 (1つ目の引数) |
-| `reserve_recv` | `Chan a -> Bool -> <IO> Int` | なし |
-| `pop_raw` | `Chan a -> <IO> a` | なし |
-| `close_raw` | `Chan a -> <IO> Unit` | なし |
-
-- `reserve_send` と `reserve_recv` は、0 (予約した。続けて確定する)、1 (待つ)、2 (閉じている。受け取りでは閉じて空)、3 (先に譲る。2つ目の引数が真のときだけ) を返す
-- `reserve_*` が 0 を返すと、枠か品物を1つ予約し、続く `push_raw` か `pop_raw` が確定する。間には安全点も、タスクの切り替えも、失敗しうる命令も置かない (`Int` の比べと分岐と、積む品物の箱詰めは置いてよい)。予約を持ったまま切り替えたり抜けたりしないためである。標準ライブラリがこの形を保ち、処理系は予約があることだけを確かめる ([タスク](tasks.md) の「channel」)
-- 待ちは `std.Async` の `chan_wait_send` と `chan_wait_recv` (`Cell -> <IO, Async> Wake`) を通す
-
-```haskell
-send : a -> Chan a -> <IO, Async> SendResult a
-send x c = if Async.cancel_requested () then raise_cancelled () else send_loop x c True
-
-recv : Chan a -> <IO, Async> Option a
-recv c = if Async.cancel_requested () then raise_cancelled () else recv_loop c True
-
-send_loop : a -> Chan a -> Bool -> <IO, Async> SendResult a
-send_loop x c yields =
-  let r = reserve_send c yields
-  if r == 0 then
-    push_raw x c
-    Sent
-  else if r == 2 then Rejected x
-  else if r == 3 then
-    Async.yield_now ()
-    send_loop x c True
-  else match Async.chan_wait_send (chan_cell c) with
-    | Async.Woke -> send_loop x c False
-    | Async.Cancelled -> raise_cancelled ()
-
-recv_loop : Chan a -> Bool -> <IO, Async> Option a
-recv_loop c yields =
-  let r = reserve_recv c yields
-  if r == 0 then Some (pop_raw c)
-  else if r == 2 then None
-  else if r == 3 then
-    Async.yield_now ()
-    recv_loop c True
-  else match Async.chan_wait_recv (chan_cell c) with
-    | Async.Woke -> recv_loop c False
-    | Async.Cancelled -> raise_cancelled ()
-```
+この節が名指す`pub`でない関数はexternの行で、[内部の機能](internal.md)の「`std.Chan`の行」にある。
 
 ## `std.Atomic`
 
@@ -1492,7 +1374,7 @@ main () =
 | `swap` | `Ref h a -> a -> <Heap h> a` | extern |
 | `Eq (Ref h a)`の`==` | `Ref h a -> Ref h a -> Bool` | extern |
 
-- `Ref h a`は、領域`h`の1つのslotの番地を語に持つ即値である。`a`によらず`Unr`で、型引数は両方の変位である。`get`、`set`、`swap`の行は`a`を`Unr`に固定するので、`Lin`の値はセルに入らない ([宣言](declarations.md)の「`extern`」)
+- `Ref h a`は、領域`h`の1つのslotの番地を語に持つ即値である。`a`によらず`Unr`で、型引数は両方の変位である。`get`、`set`、`swap`の行は`a`を`Unr`に固定するので、`Lin`の値はセルに入らない ([内部の機能](internal.md)の「`extern`」)
 - `get r`はセルの値を返す。セルは値を持ったままである。`set r x`はセルの値を`x`に替え、古い値を手放す。`swap r x`は`x`をセルに入れ、古い値を写さずに返す。その場の更新は、仮の値`hole`で`let v = swap r hole`とし、`set r (f v)`で戻す
 - 2つの`Ref`は、同じセルを指すときに等しい。`Ref`は`Show`も`Ord`も持たない。`extern "C"`の宣言は`Ref`を受け渡せない (E2022)
 - `Heap h`は抽象エフェクトで、`std.Heap`の外からは操作をperformできない ([エフェクト](effects.md)の「抽象エフェクト」)。領域の型`Region`と、領域を作る`region_new`、セルを作る`region_alloc`は`pub`でない
@@ -1567,7 +1449,7 @@ main () =
 - 拒まれた接続は種類 `ConnectionRefused`、reset と EPIPE と ECONNABORTED は `ConnectionReset`、使用中の番地は `AddrInUse`、OS の時間切れは `TimedOut` である。この4つは包みが `fail_io` で投げる。ほかの誤りは extern が投げ、種類は最初の5つから OS の誤りで決める。解決できない名前は `NotFound`、権限のない操作 (1024 より小さいポートの `listen` など) は `PermissionDenied`、扱えない操作は `NotAvailable`、残りは `Other` である (上の「`try_io`」)
 - 文言は prefix と理由を `: ` でつないだものである。prefix は `cannot listen on {host}:{port}`、`cannot connect to {host}:{port}`、`cannot accept a connection`、`cannot read the stream`、`cannot write to the stream` のどれかである。理由は、包みが投げる4つの種類では `connection refused`、`connection reset`、`address in use`、`timed out` で、ほかは driver の誤りの表示である。テストの driver では、解決できない名前の理由は `unknown host` になり、相手が閉じたストリームへの書きは `cannot write to the stream: connection reset` (種類 `ConnectionReset`) になる
 - `listen` の `host` が IP アドレスの綴りでないときと、`listen` と `connect` の `port` が範囲の外のときは、操作を出さずに種類 `Other` の IO の失敗を起こす。理由はそれぞれ `the host is not an IP address` と `the port is out of range` である
-- 待つ関数の包みは同じ形である。取り消しの地点が投げるなら、渡すリスナーかストリームがあれば落とし、何も受け付けずに種類 `Cancelled` の失敗を投げる。そうでなければ、受け付けの行で token を作り、`Async.io_wait` (`_within` は `Async.io_wait_until`) で待つ。操作がもう終わっていて取り消しの地点が投げなければ、待たずに続ける (上の「`std.Async`」の `io_wait`)。driver が受け付けの時点で決められる操作は、受け付けで終わる。`accept` と `accept_within` は `op_listener` でリスナーを、読みと書きは `op_stream` でストリームを取り戻す。続けて `op_outcome` で結果の番号を読む。再開の `Wake` が `Cancelled` なら、`finish` で記録を放し、リスナーかストリームがあれば落として `Cancelled` を投げる。`Woke` なら次の表で分ける。表は上の行から順に見て、最初に合う行を使う
+- 待つ関数の包みは同じ形である。取り消しの地点が投げるなら、渡すリスナーかストリームがあれば落とし、何も受け付けずに種類 `Cancelled` の失敗を投げる。そうでなければ、受け付けの行で token を作り、`Async.io_wait` (`_within` は `Async.io_wait_until`) で待つ。操作がもう終わっていて取り消しの地点が投げなければ、待たずに続ける ([内部の機能](internal.md)の「stdのモジュールをまたぐ面」の `io_wait`)。driver が受け付けの時点で決められる操作は、受け付けで終わる。`accept` と `accept_within` は `op_listener` でリスナーを、読みと書きは `op_stream` でストリームを取り戻す。続けて `op_outcome` で結果の番号を読む。再開の `Wake` が `Cancelled` なら、`finish` で記録を放し、リスナーかストリームがあれば落として `Cancelled` を投げる。`Woke` なら次の表で分ける。表は上の行から順に見て、最初に合う行を使う
 
 | 記録の状態 | 番号 | 包みがすること |
 |---|---|---|
@@ -1580,34 +1462,8 @@ main () =
 | ほかの誤り | 6 | `finish` が、driver の誤りの種類を最初の5つに写して投げる |
 
 - 期限と競った本物の誤りは、期限に負けたとせずに報告する。誤りはそれを報告した syscall が消費するので、後の操作は同じ誤りを見られない。番号 1 は期限があるときだけ出るので、見るのは `_within` の包みだけである
-- externの行は次の19行である。`local_port`と`peer_addr`のほかは`pub`でない
 
-| 行 | 型 | 借りる引数 |
-|---|---|---|
-| `submit_listen` | `String -> Int -> <IO> Async.OpId` | なし |
-| `submit_accept` | `TcpListener -> <IO> Async.OpId` | なし |
-| `submit_connect` | `String -> Int -> <IO> Async.OpId` | なし |
-| `submit_read` | `Bytes -> TcpStream -> <IO> Async.OpId` | なし |
-| `submit_read_line` | `TcpStream -> <IO> Async.OpId` | なし |
-| `submit_write` | `Bytes -> TcpStream -> <IO> Async.OpId` | なし |
-| `submit_shutdown_write` | `TcpStream -> <IO> Async.OpId` | なし |
-| `submit_set_nodelay` | `Bool -> TcpStream -> <IO> Async.OpId` | なし |
-| `op_listener` | `Async.OpId -> <IO> (TcpListener, Async.OpId)` | token |
-| `op_stream` | `Async.OpId -> <IO> (TcpStream, Async.OpId)` | token |
-| `op_outcome` | `Async.OpId -> <IO> (Int, Async.OpId)` | token |
-| `op_done` | `Async.OpId -> <IO> (Bool, Async.OpId)` | token |
-| `take_listener` | `Async.OpId -> <IO> TcpListener` | なし |
-| `take_stream` | `Async.OpId -> <IO> TcpStream` | なし |
-| `take_bytes` | `Async.OpId -> <IO> Bytes` | なし |
-| `take_line` | `Async.OpId -> <IO> String` | なし |
-| `finish` | `Async.OpId -> <IO> Unit` | なし |
-| `local_port` | `TcpListener -> (Int, TcpListener)` | リスナー |
-| `peer_addr` | `TcpStream -> (String, TcpStream)` | ストリーム |
-
-- 受け付けの行は引数を消費して記録に移し、token を返す。`submit_listen` と `submit_connect` は `host` を写して手放し、文言の prefix を記録に持たせる。`submit_read` と `submit_write` は受け付けで buffer を写さない。`submit_read` は一意でない buffer (共有、不死、ほかの参照) を広げるときに1回だけ写し、`submit_write` は一意でない buffer もそのまま貸す。その場で書き換える操作はどれも一意を求めるので、driver が読む間に書き換わらない ([タスク](tasks.md) の「操作の記録」)。`submit_read` は、ストリームの buffer に `read_line` が残したバイトがあれば、それを buffer に足して、driver の操作を出さずに終わった記録を作る。`submit_read_line` はストリームだけを記録に移す
-- `op_listener` と `op_stream` は、終わった記録から受け付けに渡したものを移し出す。`op_outcome` は結果の番号を返す。`op_done` は記録が終わったかを返し、予算を使わず、取り消しの地点も読まない
-- `take_listener` と `take_stream` は token を消費して記録を放し、完了から作ったリスナーかストリームを返す。`take_bytes` は token を消費して記録を放し、記録の buffer を返す。読みでは読んだバイトを足した buffer、書きでは書いた buffer そのものである。`take_line` は token を消費して記録を放し、記録が切り出した行を終わりの改行を含めて返す。残りのない EOF では空の文字列を返し、包みがそれを `None` にする。どれも、番号が 0 でない記録では内部の誤り `an op is taken after it failed` になる
-- `finish` は token を消費して記録を放し、記録がまだ持つもの (完了から作ったハンドルを含む) を落とす。番号 6 の誤りは、取り消しを頼んだ記録でなければ IO の失敗にする
+この節が名指す`pub`でない関数はexternの行で、[内部の機能](internal.md)の「`std.Net`の行」にある。
 
 ## `std.Stream`
 
@@ -1656,30 +1512,10 @@ main () =
 - `read_all_bytes r` は `read_chunk` を1つの `Bytes` に繰り返し、何も足さない読みで終える。`read_all r` はそれを UTF-8 の文字列にし、UTF-8 でなければ読み手を落として、種類 `NotUtf8` の IO の失敗 ``cannot read `<path>`: the text is not valid UTF-8`` にする
 - `write_bytes b w` は `b` をすべて書き、`b` と書き手の組を返す。返す `b` は渡した物体そのもので、共有の `Bytes` でも写さない。`write s w` は `s` の UTF-8 のバイトを書き、`write_line s w` は `s` と改行を書く。どれも1回の操作ですべてを書き、書いた後のファイルは、同じ run のほかの読み手からすぐ読める
 - 走り出したファイルの仕事は取り消せない。読みか書きを待つタスクが取り消されると、そのタスクは仕事が終わるまで待ち、終わってから読み手か書き手を落として種類 `Cancelled` の失敗を投げる。読みの仕事が読んだバイトは確定してから捨てる。`Async.timeout ms (fn () -> Stream.read_chunk b r)` も、期限が来たときに仕事が走っていれば、仕事が終わってから戻る。テストの driver は待ちの区切りでファイルの仕事を終え、仮想の時計はそれを待ってから進むので、仮想の時計の期限が走っている仕事より先に来ることはない ([I/O](io.md) の「時計と driver」)
-- ファイルの読み書きはdriverのプールの仕事で、`blocking`のCの呼び出しと同じプールを使う。`blocking`の呼び出しは、タスクを置いたworkerのdriverのプールで走る。1つのdriverで同時に走る`blocking`の呼び出しは24までで、この上限は`std.Tls`の仕事と分け合う。それを超えた呼び出しは順に待つ。ファイルの読み書きのために、別に8本を残す。workerをN個使うrunでは上限はdriverごとにあり、タスクをどのworkerに置くかはランタイムが決める。仮想の時計 (テスト) では、仕事はworker 0の上でその場で動き、上限はない。`blocking`の呼び出しの中で、同じrunのほかの`blocking`の呼び出しの結果を待つCの関数は、上限に達するとデッドロックする ([宣言](declarations.md) の「`extern "C"`」)
+- ファイルの読み書きはdriverのプールの仕事で、`blocking`のCの呼び出しも同じプールを使う。プールの上限は[I/O](io.md)の「時計と driver」にあり、`blocking`の宣言が何に頼ってよいかは[unsafeの機能](unsafe.md)の「`blocking`の宣言」にある
 - 待つ関数の包みは `std.Net` と同じ形で、結果の番号も同じ 0 から 6 である (上の「`std.Net`」の表)。番号 2 (OS の誤りの種類が ConnectionReset、BrokenPipe、ConnectionAborted) は、種類 `ConnectionReset` の ``<prefix>: broken pipe`` にする。番号 3 から 5 は `std.Net` と同じ種類と文言である。番号 6 は `finish` が投げ、種類は `std.Net` と同じく OS の誤りから最初の5つに写す。文言は prefix と OS の誤りの表示を `: ` でつないだもので、OS の文言を保つ。そのため、ディスクの満杯や読み取り専用の書き先は `Other`、書く権限のないファイルは `PermissionDenied` である。prefix は、開くことでは ``cannot open `<path>` ``、読みでは ``cannot read `<path>` ``、書きでは ``cannot write to `<path>` `` で、パスは開いたときに渡したままのものである。番号 2 から 5 の文言の prefix は、包みが `op_prefix` で記録から読む
-- externの行は次の15行で、どれも`pub`でない
 
-| 行 | 型 | 借りる引数 |
-|---|---|---|
-| `submit_open` | `String -> Int -> <IO> Async.OpId` | なし |
-| `submit_read` | `Bytes -> Reader -> <IO> Async.OpId` | なし |
-| `submit_read_line` | `Reader -> <IO> Async.OpId` | なし |
-| `submit_write` | `Bytes -> Writer -> <IO> Async.OpId` | なし |
-| `op_reader` | `Async.OpId -> <IO> (Reader, Async.OpId)` | token |
-| `op_writer` | `Async.OpId -> <IO> (Writer, Async.OpId)` | token |
-| `op_outcome` | `Async.OpId -> <IO> (Int, Async.OpId)` | token |
-| `op_prefix` | `Async.OpId -> <IO> (String, Async.OpId)` | token |
-| `take_reader` | `Async.OpId -> <IO> Reader` | なし |
-| `take_writer` | `Async.OpId -> <IO> Writer` | なし |
-| `take_bytes` | `Async.OpId -> <IO> Bytes` | なし |
-| `take_line` | `Async.OpId -> <IO> String` | なし |
-| `take_line_bytes` | `Async.OpId -> <IO> Bytes` | なし |
-| `finish` | `Async.OpId -> <IO> Unit` | なし |
-| `source` | `Reader -> (String, Reader)` | 読み手 |
-
-- `submit_open path mode` は、`mode` が 0 なら読むために、1 なら作るか切り詰めて、2 なら作るか末尾に足す形で開く。開けなければ記録を作らずに失敗を投げる。開けたファイルの取り込みは host の driver が受け付けで終えるので、開くタスクが待つのは、host がほかの worker のとき (仮想の時計の worker 1 以降) の知らせの往復の間だけである
-- `op_reader` と `op_writer` は `std.Net.op_stream` と同じく、終わった記録から受け付けに渡した読み手か書き手を移し出す。`op_prefix` は終わった記録の誤りの文言の prefix を返す。`take_reader` と `take_writer` は、`open` と、`create` か `append` の記録から作った読み手か書き手を返す。`take_line_bytes` は、`take_line` と同じ行の記録から、行を UTF-8 かどうかによらず `Bytes` で返す。ほかの行は `std.Net` の同じ名前の行と同じである。`source` は、読み手を開いたパスを `` ` `` で囲んだ文字列 (子の pipe の読み手では ``the output of `<program>` ``) を返し、`read_all` が UTF-8 の失敗の文言に使う。借りて組で返し、効果を持たない
+この節が名指す`pub`でない関数はexternの行で、[内部の機能](internal.md)の「`std.Stream`の行」にある。
 
 ## `std.Exec`
 
@@ -1728,25 +1564,8 @@ main () =
 - pidfd のない Linux (5.3 より前のカーネル) では、driver が子の終わりを待てないので、`wait` が種類 `NotAvailable` で失敗する
 - 起動の誤りは `Proc` と同じ文言と、4つの理由の語を使う (上の「失敗」)。driver の読み、書き、待ちの番号 6 の誤りは、`std.Stream` と同じく OS の文言を保つ。待ちの prefix は ``cannot wait for `<program>` `` で、名前は待てなかった段のプログラムである。知らせの後の回収が失敗したときは、`Proc` と同じく理由の語を使う (``cannot wait for `sort`: I/O error``)
 - 待つ関数の包みは `std.Stream` と同じ形で、結果の番号も同じ 0 から 6 である。`wait_all` は段ごとに `submit_wait`、`Async.io_wait`、`op_child`、`op_outcome` の順に呼び、番号 0 なら `finish` で記録を放してから `reap` で回収する。`wait` は `wait_all` の最後の要素である。`+` は `Panic` を持つので、段の番号は `try_panic` で包んで数える
-- externの行は次の11行で、`stdin`、`stdout`、`stderr`のほかは`pub`でない
 
-| 行 | 型 | 借りる引数 |
-|---|---|---|
-| `spawn_raw` | `String -> Int -> String -> Int -> String -> <IO> Child` | なし |
-| `stdin` | `Child -> <IO> (Stream.Writer, Child)` | 子 |
-| `stdout` | `Child -> <IO> (Stream.Reader, Child)` | 子 |
-| `stderr` | `Child -> <IO> (Stream.Reader, Child)` | 子 |
-| `stage_count` | `Child -> (Int, Child)` | 子 |
-| `submit_wait` | `Int -> Child -> <IO> Async.OpId` | なし |
-| `op_child` | `Async.OpId -> <IO> (Child, Async.OpId)` | token |
-| `op_outcome` | `Async.OpId -> <IO> (Int, Async.OpId)` | token |
-| `op_prefix` | `Async.OpId -> <IO> (String, Async.OpId)` | token |
-| `finish` | `Async.OpId -> <IO> Unit` | なし |
-| `reap` | `Int -> Child -> <IO> (Int, Child)` | 子 |
-
-- `spawn_raw` の引数は `Proc.spawn_raw` と同じ5つで、`Proc.launch_args` が作る (上の「起動」)。pipe の向き (標準入力と標準出力の 2、標準エラーの 3) の端は、Host の pipe でなく driver の `pipe` が作ったものを渡す
-- `submit_wait k c` は、取り出していない標準入力の端を閉じ、段 `k` の終わりを待つ記録を作る。記録の持ち主と host は、待つタスクの worker である。回収した段と、OS の子を持たない Host の段の記録は、driver に何も出さずに受け付けで終わる。driver も、もう終わった子の待ちを受け付けで終えうる
-- `reap k c` は段 `k` を回収して、その終了コードを返す。知らせの後なので止まらない。回収した段は、覚えた終了コードを返す。`op_child` は終わった記録から子を移し出し、`stage_count` は段の数を返す。ほかの行は `std.Stream` の同じ名前の行と同じである
+この節が名指す`pub`でない関数はexternの行で、[内部の機能](internal.md)の「`std.Exec`の行」にある。
 
 ## `std.Tls`
 
@@ -1830,25 +1649,8 @@ main () =
 - 押し込みは、呼び手が直前に読んだ`status`のhandshakingで行を選ぶ。handshakingが立っていれば`submit_push`と`take_conn`で、立っていなければ`push_tls`で押し込む
 - 押し込みの後に failed が立てば、`error_message` で理由を読み、alert を `try_io` の中で書き出してから、種類 `Other` の IO の失敗を投げる。alert を書けなくても TLS の誤りのほうを報告する。書き出しが `Cancelled` で失敗したときだけは `Cancelled` を投げる。failed が立たなければ、書き出すもの (TLS 1.3 の KeyUpdate への応答など) を書き出す
 - `line_ready` は、`Conn` の平文の先頭の行の状態を 0 (行も EOF もまだない)、1 (行がある)、2 (中身が上限を超えた)、3 (UTF-8 でない) で返す。EOF とみなすのは peer_closed のときだけである。`Conn` は前の `line_ready` が探し終えた位置を持ち、次は新しく届いた平文だけを探す。平文を返すと位置を先頭に戻す。1 のときだけ `take_line` を呼び、行を終わりの改行ごと文字列にして返す。残りのない EOF では空の文字列で、包みがそれを `None` にする
-- externの行は次の13行で、どれも`pub`でない。`submit_client`、`submit_push`、`take_conn`はプールの仕事の行である ([スケジューラ](scheduler.md)の「プールの仕事」)。ほかの行は待たず、普通のexternの行として実行する。投げるのは`take_conn`だけで、ほかの行のTLSの誤りは`status`のfailedと`error_message`に残る
 
-| 行 | 型 | 借りる引数 |
-|---|---|---|
-| `submit_client` | `String -> String -> <IO> Async.OpId` | 両方 |
-| `submit_push` | `Bytes -> Conn -> <IO> Async.OpId` | バイト列 |
-| `take_conn` | `Async.OpId -> Async.Wake -> <IO> Conn` | なし |
-| `push_tls` | `Bytes -> Conn -> <IO> Conn` | バイト列 |
-| `push_eof` | `Conn -> <IO> Conn` | なし |
-| `pull_tls` | `Conn -> <IO> (Bytes, Conn)` | `Conn` |
-| `write_plain` | `Bytes -> Conn -> <IO> Conn` | バイト列 |
-| `read_plain` | `Bytes -> Conn -> <IO> (Bytes, Conn)` | `Conn` |
-| `status` | `Conn -> <IO> (Int, Conn)` | `Conn` |
-| `error_message` | `Conn -> <IO> (String, Conn)` | `Conn` |
-| `send_close_notify` | `Conn -> <IO> Conn` | なし |
-| `line_ready` | `Conn -> <IO> (Int, Conn)` | `Conn` |
-| `take_line` | `Conn -> <IO> (String, Conn)` | `Conn` |
-
-- `submit_client host ca`は`host`と`ca`を写し、仕事の中で`Conn`を作る。信頼する根はrunのdriverの種類で決まる ([I/O](io.md)の「時計と driver」)。`submit_push b conn`は`b`を写し、`conn`の中身を仕事へ移して、そこで暗号文を押し込む。`take_conn`はどちらの仕事の`Conn`も新しい物体として返すか、接続の設定の誤りを投げる。`push_tls`はhandshakeの後の暗号文を押し込み、handshakeの間に呼ぶと内部の誤り`std.Tls.push_tls runs during the handshake`になる。`push_eof`はEOFを記録する。`pull_tls`は書き出す暗号文をすべて新しい`Bytes`にする。failedの後もalertはここから出る。`write_plain`は平文を暗号にして積む。failedの後は捨てる。`read_plain`は平文の先頭の65 536バイトまでを`Bytes`の後ろに足して返す。`send_close_notify`は1度だけclose_notifyを積む。致命的なalertの後は何もしない。`take_line`を行のそろっていないときに呼ぶと、内部の誤りになる
+この節が名指す`pub`でない関数はexternの行で、[内部の機能](internal.md)の「`std.Tls`の行」にある。
 
 ## `std.Http`
 
@@ -1970,8 +1772,6 @@ main () = Gui.run counter
 
 ウィジェットのidは`(window_no << 32) | seq`である。`window_no`はプログラムのrunを通して、その中で開いたどの`Ui`のウィンドウも続けて1から数え、`seq`の0はウィンドウ自身である。idは使い回さない。閉じたウィジェットのidは`NotFound`で失敗し、閉じたウィジェットのイベントは捨てる。`close_window`は、idの上位32ビットがそのウィンドウと同じウィジェットのhandlerをすべて忘れる。
 
-行が1つのイベントで渡すのは`Int`と多くても1つの`String`だけで、`msg`の値はemlの側で作る。`poll_raw`は次のイベントのウィジェットのidを返し、イベントがなければ0を返す。`event_int_raw`と`event_text_raw`はそのイベントの中身を読み、どちらを読むかはそのidに登録したhandlerが決める。`create_raw`の種類の番号はLabel 1、Button 2、TextField 3、CheckBox 4、Choice 5、ProgressBar 6、`set_int_raw`の性質の番号はvalue 1、checked 2、enabled 3、揃えの番号はStart 0、Center 1、End 2、Stretch 3である。trackは`a`、`f<n>`、`p<n>`を`,`でつないだ文字列で渡す。正でない`Fr`と負の`Px`は範囲の外である。
-
 | 性質 | ウィジェット | 値 |
 |---|---|---|
 | text | Window (題名)、Label、Button、TextField、CheckBox | どの文字列も |
@@ -1997,27 +1797,7 @@ main () = Gui.run counter
 
 配置はTaffyが置くgridで、置き方は自動だけである。gridはtrack (`Auto | Fr n | Px n`) の列と行を持ち、`rows = []`は暗黙の`Auto`の行である。子は行の順に埋める。子は直前の`cell`の`col_span`、`row_span`、`halign`、`valign` (なければ`default_cell`) を持ち、gridは入れ子にできる。間隔は8、ウィンドウの余白は12の論理pxで、どちらも固定である。ウィンドウは自然な大きさで開き、最小の幅はmin-contentの幅である。座標、大きさ、DPIの値はemlに渡らない。
 
-externの行は次の20行で、どれも`pub`でない。`want_gui_raw`、`open_ui_raw`、`poke_raw`、`abandon_raw`は登録表のゲートのセルに触れ、`is_gui_task_raw`は今のタスクを読む ([ネイティブの実行系](native.md)の「GUIのPark」)。`is_gui_task_raw g`が真になるのは、呼んだタスクが、ゲートが`g`の開いている`Ui`を開いたタスクのときだけである。ほかの行は待たず、普通のexternの行としてメインのスレッドのtoolkitに触れる。`Ui`を消費して返す行は、失敗するときは`Ui`を手放してから投げる。
-
-| 行 | 型 |
-|---|---|
-| `want_gui_raw` | `Unit -> <IO> Async.Cell` |
-| `open_ui_raw` | `Async.Cell -> <IO> Ui` |
-| `close_ui` | `Ui -> <IO> Unit` |
-| `begin_window_raw` | `String -> Ui -> <IO> (Int, Ui)` |
-| `begin_grid_raw` | `String -> String -> Ui -> <IO> (Int, Ui)` |
-| `end_raw`、`flush_raw` | `Ui -> <IO> Ui` |
-| `next_cell_raw` | `Int -> Int -> Int -> Int -> Ui -> <IO> Ui` |
-| `create_raw` | `Int -> String -> Int -> Ui -> <IO> (Int, Ui)` |
-| `add_item_raw`、`set_text_raw` | `Int -> String -> Ui -> <IO> Ui` |
-| `set_int_raw` | `Int -> Int -> Int -> Ui -> <IO> Ui` |
-| `close_window_raw` | `Int -> Ui -> <IO> Ui` |
-| `open_windows_raw`、`poll_raw`、`event_int_raw` | `Ui -> <IO> (Int, Ui)` |
-| `event_text_raw` | `Ui -> <IO> (String, Ui)` |
-| `poke_raw`、`abandon_raw` | `Async.Cell -> <IO> Unit` |
-| `is_gui_task_raw` | `Async.Cell -> <IO> Bool` |
-
-放したゲートで待つのは、ほかのセルと同じく内部の誤りである。stdはそうしない。`Ui`はどれも自分のゲートを持ち、`abandon_raw`は開かなかったゲートを放し、runより長く残るゲートの値は`Sink`の中のものだけで、それを使うのは`poke_raw`と`is_gui_task_raw`だけであり、放したゲートへの知らせは何もせず、`is_gui_task_raw`は登録表に触れないからである。
+この節が名指す`pub`でない関数はexternの行で、[内部の機能](internal.md)の「`std.Gui`の行」にある。
 
 ## `std.Signal`
 
@@ -2039,7 +1819,7 @@ main () =
 | `wait` | `Signal -> <IO, Async> Unit` | eml |
 
 - `Interrupt` は Ctrl-C で、unix の SIGINT と Windows の `CTRL_C_EVENT` である。`Terminate` は unix の SIGTERM と、Windows の `CTRL_CLOSE_EVENT` と `CTRL_SHUTDOWN_EVENT` で、どれも `eml run` だけが受ける。`CTRL_LOGOFF_EVENT` は写さない。Windows では、`Terminate` を受けたプログラムは OS の待ち時間 (閉じるは既定で 5 秒) のうちに終わらなければならない。OS がシャットダウンを送るのはサービスなど一部のプロセスだけである ([スケジューラ](scheduler.md) の「上限と割り込み」)
-- `wait s` は、シグナル `s` が来るまでタスクを待たせる。取り消しの地点で、取り消されると IO の失敗 `std.Prelude.Cancelled` を投げる。取り消された待ちは待ち手から外れる。待ちは `std.Async` の `signal_wait` を通す (上の「`std.Async`」)
+- `wait s` は、シグナル `s` が来るまでタスクを待たせる。取り消しの地点で、取り消されると IO の失敗 `std.Prelude.Cancelled` を投げる。取り消された待ちは待ち手から外れる。待ちは `std.Async` の `signal_wait` を通す ([内部の機能](internal.md)の「stdのモジュールをまたぐ面」)
 - シグナルが来ると、そのとき同じシグナルを待つタスクをすべて、待ち始めた順に起こす。起こしたタスクは実行待ちの列の後ろに入る。シグナルは貯めない。待つタスクがなければ既定の動きをする。`Interrupt` は run を止めて終了コードを 130 にし、`Terminate` も同じ止め方で 143 にする ([スケジューラ](scheduler.md) の「上限と割り込み」)。起こされてから次の `wait` までに来たシグナルも既定の動きをする
 - 届ける前に同じシグナルが続けて来ると、1つにまとまる。`eml run` では、前の同じシグナルをまだ届けていない間か、それがもう run を止めている間に来たシグナルは、その場でプロセスを終わらせる。unix では Ctrl-C は `_exit(130)`、SIGTERM は `_exit(143)` で、Windows の Ctrl-C は `TerminateProcess` で 130 である。Windows の閉じることとシャットダウンは続けて来ても終わらせず、OS の待ち時間に任せる。届けた後のシグナルは1回目として扱う。2つの種類は互いを数えない ([スケジューラ](scheduler.md) の「上限と割り込み」)
 - worker が別のタスクを動かしていても、シグナルは次の安全点で届く。届けるのは最初に安全点に着くか起こされた worker で、待つタスクはそのタスクを動かす worker の実行待ちの列の後ろに入る。どの worker も標準入力、`FileIn`、`Child` の同期の読みで止まっている間に来たシグナルは、読みが戻ってから届く

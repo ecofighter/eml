@@ -59,7 +59,7 @@ pub data Wake = | Woke | Cancelled
 - 9つの生の操作はすべて実装してある ([標準ライブラリ](../spec/stdlib.md) の「`std.Async`」)
 - `Async` は extern のエフェクトにしない。extern のエフェクトは yield しうるラベルでなく ([型と Kind](../spec/types.md) の「row の具体化の記録」)、`Async` の操作は継続を取り出して待つためである
 - 生の操作は eml とランタイムの間の ABI である。`Async` は抽象エフェクトで、名前は見えるが操作は見えない。操作はランタイムの ABI として文書に書く。利用者は下の節の包みの関数を呼ぶ。`Cell` は登録表の添字を持つ `Unr` の即値 (`Repr::Int`) で、`OpId` は操作の記録の番号を持つ token の即値 (`Repr::Int`) である。どれも std の中で使う。`OpId` は `Lin` で、待つ間はランタイムが継続を預かり、再開するときに token を `Wake` と組にして返す
-- ランタイムが名前で呼ぶエントリは、単相の`start_task : (Unit -> <IO, Async> Unit) -> <IO> Unit`と`resume_task : (once Wake -> <IO> Unit) -> Wake -> <IO> Unit`である。単相なので、名前でABIが決まり、instanceの名前が正式な名前のままになる。`start_task`は、生の操作ごとに節を1つ持つhandlerをタスクの本体にかぶせる。節は継続`k`をランタイムに預けて(待ちに入れるか、実行待ちに戻す)そのまま戻る。ランタイムは後で`resume_task`で`k`に`Wake`の値を渡し、タスクを再開する([マルチコア対応の設計](multicore.md)の「スケジューラ」)。タスクの本体はstdの底の関数で包む。底は`Panic`とIOの失敗を捕まえ、結果を値のまま、引数を預かるextern (`finish_ok`)に渡す。`await`と`root`は預けた値を`take_result`と`root_result`で1回受け取る。`Lin`の結果もthunkに包まずに渡せる([標準ライブラリ](../spec/stdlib.md)の「`std.Async`」)
+- ランタイムが名前で呼ぶエントリは、単相の`start_task : (Unit -> <IO, Async> Unit) -> <IO> Unit`と`resume_task : (once Wake -> <IO> Unit) -> Wake -> <IO> Unit`である。単相なので、名前でABIが決まり、instanceの名前が正式な名前のままになる。`start_task`は、生の操作ごとに節を1つ持つhandlerをタスクの本体にかぶせる。節は継続`k`をランタイムに預けて(待ちに入れるか、実行待ちに戻す)そのまま戻る。ランタイムは後で`resume_task`で`k`に`Wake`の値を渡し、タスクを再開する([マルチコア対応の設計](multicore.md)の「スケジューラ」)。タスクの本体はstdの底の関数で包む。底は`Panic`とIOの失敗を捕まえ、結果を値のまま、引数を預かるextern (`finish_ok`)に渡す。`await`と`root`は預けた値を`take_result`と`root_result`で1回受け取る。`Lin`の結果もthunkに包まずに渡せる([内部の機能](../spec/internal.md)の「`std.Async`の行」)
 - 生の操作の結果はどれも `Wake` を持つ (`Wake` そのものか、`Wake` と預けた token の組)。そのため、ランタイムはどの待ちのタスクにも即値の `Cancelled` (`await_io` と `await_io_until` では預かった token との組) を渡して再開でき、型が合う。これは std の約束で、テストで確かめる
 - 待ちうる包みの関数はどれも取り消しの地点である。取り消しはここで届く ([標準ライブラリ](../spec/stdlib.md) の「取り消し」)
 - 操作の予算: 待たずに済む速い道 (channelの送りと受け取り) と`std.Net`の待ちは、`check_cancelled`と同じくタスクのセルの予算 ([標準ライブラリ](../spec/stdlib.md)の「操作の予算」) を使う。`std.Net`の待ちは操作が終わっていたかによらず1回ごとに使い、書きの待ちは長さに応じて多く使う。予算を使い切ると速い道は先に譲るよう答え、包みは`reschedule`を通ってほかのタスクにworkerを渡す。終わった操作の待ちは、先にOSを1回見て完了を集め、走れるタスクがなければ予算を戻して譲らずに続ける。`try_send`と`try_recv`は予算を使っても譲らず、`send`、`recv`、`check_cancelled`が譲る。ネイティブのコードも同じ核のエントリで予算を使う。予算はworkerの止める語に触れず、速い道の連続を抑える
@@ -209,7 +209,7 @@ std の非同期の操作はどれも次の3段で行う。extern は yield し�
 2. 待ち: `io_wait` は、操作がもう終わっていれば perform せずに続け、終わっていなければ生の操作 `await_io` でタスクを待たせる。token は `Wake` と組で戻る
 3. 取り出し (`take_*`): token を消費して、結果 (buffer とハンドル) を返すか、操作の IO の失敗を投げる extern。取り消した後も buffer とハンドルを返す。取り消したことは `Wake` で分かる
 
-ソケット、シグナル、ブロックする呼び出しのプールの仕事は、どれもこの形で待つ。GUIは操作の記録を持たず、ゲートのセルを`Async.gui_wait`で待つ ([標準ライブラリ](../spec/stdlib.md)の「`std.Gui`」)。例外は`std.Net`のストリームの設定 (`shutdown_write`、`set_nodelay`) で、取り消しの地点にしないために`io_wait`を通さない。記録が終わったかを`op_done`で読み、受け付けで終わっていれば待たずに取り出し、別のworkerのdriverに回したときだけ`Async.io_wait_shielded`でhostの受け付けを待つ ([標準ライブラリ](../spec/stdlib.md)の「`std.Net`」)。時間は`await_time`で待つ。
+ソケット、シグナル、ブロックする呼び出しのプールの仕事は、どれもこの形で待つ。GUIは操作の記録を持たず、ゲートのセルを`Async.gui_wait`で待つ ([内部の機能](../spec/internal.md)の「stdのモジュールをまたぐ面」)。例外は`std.Net`のストリームの設定 (`shutdown_write`、`set_nodelay`) で、取り消しの地点にしないために`io_wait`を通さない。記録が終わったかを`op_done`で読み、受け付けで終わっていれば待たずに取り出し、別のworkerのdriverに回したときだけ`Async.io_wait_shielded`でhostの受け付けを待つ ([標準ライブラリ](../spec/stdlib.md)の「`std.Net`」)。時間は`await_time`で待つ。
 
 ```haskell
 pub read_chunk : Bytes -> TcpStream -> <IO, Async> (Bytes, TcpStream)

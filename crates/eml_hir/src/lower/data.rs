@@ -19,7 +19,7 @@ impl ItemLowering<'_> {
     pub(super) fn declare_data(&mut self, items: &[DataItem], types: &mut Arena<TypeDef>) {
         for (k, item) in items.iter().enumerate() {
             let mut generics = Generics::default();
-            // extern の型に書いた型引数はパーサが E0011 にした (docs/spec/declarations.md の「`extern`」)。それでも型引数として置き、使う位置の型引数の数 (E1015) と
+            // externの型に書いた型引数はパーサがE0011にした (docs/spec/internal.mdの「`extern`」)。それでも型引数として置き、使う位置の型引数の数 (E1015) と
             // 型検査の Kind を書いたとおりにそろえて、誤りを連鎖させない
             for (name, _, sort) in &item.params {
                 let name = name.clone();

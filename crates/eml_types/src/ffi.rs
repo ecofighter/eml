@@ -1,4 +1,4 @@
-//! `extern "C"` の関数のシグネチャの検査。型の対応と効果の行は docs/spec/declarations.md の「型の対応」にある。
+//! `extern "C"`の関数のシグネチャの検査。型の対応と効果の行はdocs/spec/unsafe.mdの「型の対応」にある。
 
 use std::borrow::Cow;
 use std::fmt::Write;

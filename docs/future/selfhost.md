@@ -29,8 +29,8 @@ emlのコンパイラと実行系をemlで書き、そのコンパイラで自�
 | 性能の目標 | [計測の基準](../implementation/benchmarks.md) |
 | 道具 | `docs/spec/`と`docs/implementation/` |
 | パッケージ、ビルドの道具、stdの層 | [モジュールと名前解決](../spec/modules.md)と[ビルド](../spec/build.md) |
-| 層とFFIの規則 | `docs/spec/internal.md`、`docs/spec/unsafe.md`、[宣言](../spec/declarations.md) |
-| 実行系の移植 | [オブジェクトモデル](../spec/object-model.md)、[スケジューラ](../spec/scheduler.md)、`docs/spec/internal.md` |
+| 層とFFIの規則 | [内部の機能](../spec/internal.md)、[unsafeの機能](../spec/unsafe.md)、[宣言](../spec/declarations.md) |
+| 実行系の移植 | [オブジェクトモデル](../spec/object-model.md)、[スケジューラ](../spec/scheduler.md)、[内部の機能](../spec/internal.md) |
 | 1つの実行ファイルへ | [ネイティブの実行系](../spec/native.md)と[REPL](../spec/repl.md) |
 | 未決の論点 | 残る。裁定を受けた論点は、その論点を使う節へ移す |
 

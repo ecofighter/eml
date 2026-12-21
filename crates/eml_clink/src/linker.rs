@@ -157,7 +157,7 @@ impl Linker {
         let calls = functions.iter().cloned().zip(callees).collect();
         // SAFETY: 呼ばれる関数とdtorは、組にした宣言の記号を、プログラムの`link`を合わせた1つの並び`libraries`か、
         // REPLでは前の入力がそこから解決したアドレス (`session`) から得たもので、同じ記号はどの宣言でも同じアドレス
-        // である。ライブラリの記号は宣言が境目として保証し (docs/spec/declarations.mdの「宣言する側の約束」)、登録した
+        // である。ライブラリの記号は宣言が境目として保証し (docs/spec/unsafe.mdの「宣言する側の約束」)、登録した
         // 記号は`with_symbols`の呼び手が保証する。ライブラリはプロセスの間外さない (docs/spec/native.mdの
         // 「ライブラリと記号」)
         Ok(unsafe { Linked::new(calls, dtors) })

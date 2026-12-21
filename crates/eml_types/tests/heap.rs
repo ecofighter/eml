@@ -3,7 +3,7 @@
 use crate::common::{check_short, kinds};
 
 /// ハンドルの型 (`Chan a`) の型引数は、番地の型の規則のあとも`Unr`に縛られない
-/// (docs/spec/declarations.mdの「`extern`」)。
+/// (docs/spec/internal.mdの「`extern`」)。
 #[test]
 fn handle_types_still_hold_linear_values() {
     let text = "\

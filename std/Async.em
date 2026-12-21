@@ -63,7 +63,7 @@ start_task f =
 resume_task : (once Wake -> <IO> Unit) -> Wake -> <IO> Unit
 resume_task k w = k w
 
--- タスクの底。値は預かる行にそのまま渡す (docs/spec/declarations.md の「`extern`」)
+-- タスクの底。値は預かる行にそのまま渡す (docs/spec/internal.mdの「`extern`」)
 bottom : (Unit -> <IO, Panic, Async> a) -> Unit -> <IO, Async> Unit
 bottom f () =
   match try_all f with
@@ -323,7 +323,7 @@ io_wait op =
   else await_io op
 
 -- 外の取り消しで外れない `io_wait`。`wait_closed` と同じく shield の中で待つので、いつも `Woke` で戻る。`shield` は
--- 本体の行に `Panic` を求めるので、`std.Net` の `<IO, Async>` の包みのためにここで包む (docs/spec/stdlib.md の「`std.Net`」)
+-- 本体の行に`Panic`を求めるので、`std.Net`の`<IO, Async>`の包みのためにここで包む (docs/spec/internal.mdの「stdのモジュールをまたぐ面」)
 pub io_wait_shielded : OpId -> <IO, Async> OpId
 io_wait_shielded op =
   shield_enter ()
@@ -356,7 +356,7 @@ resume_io k w op = k (w, op)
 -- 処理系はこの対応を確かめない。表で預かる印を付ける引数は、`start_raw`、`start_main_raw`、`start_off_main_raw`、`root_start`、`ready`、`finish_ok`、
 -- `take_result`、`root_result`、`detach`、`cancel_raw`の引数、`park`、`park_time`、`park_drain`、`park_send`、
 -- `park_recv`、`park_io`、`park_signal`、`start_in_raw`の2つ目の引数、`park_io_until`の3つ目の引数、`task_cell`の引数
--- (`task_cell`だけは借りて預かる) である。預かる引数の型変数は`Unr`に固定せず、その矢印には閉じたrowを書ける (docs/spec/stdlib.mdの「`std.Async`」)
+-- (`task_cell`だけは借りて預かる) である。預かる引数の型変数は`Unr`に固定せず、その矢印には閉じたrowを書ける (docs/spec/internal.mdの「`std.Async`の行」)
 extern start_raw        : (Unit -> <IO, Async> Unit) -> <IO> Task a
 extern root_start       : (Unit -> <IO, Async> Unit) -> <IO> Task a
 extern start_in_raw     : Scope -> (Unit -> <IO, Async> Unit) -> <IO, Panic> Task a

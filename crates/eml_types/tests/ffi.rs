@@ -1,4 +1,4 @@
-//! `extern "C"` の型の対応と効果の行 (docs/spec/declarations.md の「型の対応」)。
+//! `extern "C"`の型の対応と効果の行 (docs/spec/unsafe.mdの「型の対応」)。
 
 use eml_extern::CInt;
 use eml_test_support::check;

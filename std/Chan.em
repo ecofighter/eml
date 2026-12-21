@@ -141,7 +141,7 @@ raise_cancelled : Unit -> <IO> a
 raise_cancelled () = fail_io Prelude.Cancelled "task was cancelled"
 
 -- ランタイムのインターフェース。生の行を `pub` にせず、品物の型の `a` は包む関数のシグネチャが結ぶ。`push_raw` の1つ目の引数は
--- 預かる引数で、`pop_raw` がそれを1回返す (docs/spec/declarations.md の「`extern`」)。`reserve_send` と
+-- 預かる引数で、`pop_raw`がそれを1回返す (docs/spec/internal.mdの「`extern`」)。`reserve_send`と
 -- `reserve_recv` は、0 なら予約したので続けて確定し、1 なら待ち、2 なら閉じている (受け取りは閉じて空)、3 なら
 -- 先に譲る。3 は2つ目の引数が真のときだけ返す
 extern new_raw      : Int -> <IO> Chan a

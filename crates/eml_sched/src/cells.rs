@@ -3683,7 +3683,7 @@ impl Registry {
 
     /// `std.Net.op_done`。借りた token の記録が終わっているか。待ちの地点を通らずに読むだけで、予算も取り消しも
     /// 見ない。受け付けで終わる操作の包みが、持ち主が host のときに待たずに続けるためである
-    /// (docs/spec/stdlib.md の「`std.Net`」)。
+    /// (docs/spec/internal.mdの「`std.Net`の行」)。
     pub fn op_done(&mut self, token: i64, worker: u32) -> Result<bool, CellFault> {
         let op = self.op_of(token, worker)?;
         Ok(matches!(self.op_mut(op)?.phase, OpPhase::Done(..)))
@@ -3704,7 +3704,7 @@ impl Registry {
     }
 
     /// `std.Stream.op_prefix`。借りた token の終わった記録が、誤りの文言の前に付ける語。包みは番号 2 から 5 の失敗の
-    /// 文言にこれを使う (docs/spec/stdlib.md の「`std.Stream`」)。
+    /// 文言にこれを使う (docs/spec/internal.mdの「`std.Stream`の行」)。
     pub fn op_prefix(&mut self, token: i64, worker: u32) -> Result<String, CellFault> {
         let op = self.op_of(token, worker)?;
         let record = self.op_mut(op)?;
@@ -3809,7 +3809,7 @@ pub unsafe fn take_made<M: Mode>(
 
 /// `std.Net.take_bytes`。token を消費して記録を放し、記録の buffer を返す。読みなら読んだバイトを足した buffer、
 /// 書きなら書いた buffer そのものである。結果の番号が `OUTCOME_OK` の読みか書きの記録だけを取り出す
-/// (docs/spec/stdlib.md の「`std.Net`」)。
+/// (docs/spec/internal.mdの「`std.Net`の行」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -3832,7 +3832,7 @@ pub unsafe fn take_bytes<M: Mode>(
 
 /// `std.Net.take_line`。token を消費して記録を放し、完了の時点で写した行 (終わりの改行を含み、残りのない EOF なら空)
 /// の文字列を返す。行が UTF-8 でなければ、写した `Bytes` を落として IO の失敗の文言を返す。結果の番号が `OUTCOME_OK`
-/// の行の記録だけを取り出す (docs/spec/stdlib.md の「`std.Net`」)。
+/// の行の記録だけを取り出す (docs/spec/internal.mdの「`std.Net`の行」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -3853,7 +3853,7 @@ pub unsafe fn take_line<M: Mode>(
 }
 
 /// `std.Stream.take_line_bytes`。`take_line` と同じ行を、UTF-8 かどうかによらず `Bytes` で返す
-/// (docs/spec/stdlib.md の「`std.Stream`」)。
+/// (docs/spec/internal.mdの「`std.Stream`の行」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4056,7 +4056,7 @@ pub unsafe fn submit_read_line<M: Mode>(
 
 /// `std.Net.submit_listen`。`host` と `port` は呼ぶ側から移ってきた参照と即値で、`host` は読んでから手放す。
 /// `host` が IP アドレスの綴りでないか `port` が範囲の外なら、操作を出さずに IO の失敗の文言を返す
-/// (docs/spec/stdlib.md の「`std.Net`」)。
+/// (docs/spec/internal.mdの「`std.Net`の行」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2、C3とC4を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4117,7 +4117,7 @@ pub unsafe fn submit_accept<M: Mode>(
 }
 
 /// `std.Net.submit_connect`。`submit_listen` と同じく `host` を読んで手放す。`host` は名前でもよく、driver が解決する。
-/// `port` が 1 から 65535 の外なら、操作を出さずに IO の失敗の文言を返す (docs/spec/stdlib.md の「`std.Net`」)。
+/// `port`が1から65535の外なら、操作を出さずにIOの失敗の文言を返す (docs/spec/internal.mdの「`std.Net`の行」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2、C3とC4を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4560,7 +4560,7 @@ pub unsafe fn peer_addr<M: Mode>(ctx: &mut Ctx<M>, stream: Word) -> Result<Word,
 }
 
 /// `std.Stream.source`。借りた読み手を開いたパスを、引用符で囲んだ新しい文字列にする。包みが読みの誤りの文言に使う
-/// (docs/spec/stdlib.md の「`std.Stream`」)。
+/// (docs/spec/internal.mdの「`std.Stream`の行」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC2を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4670,7 +4670,7 @@ pub unsafe fn submit_wait<M: Mode>(
 
 /// `std.Exec.reap`。借りた子 `child` の段 `k` を回収し、終了コードを返す。`Op::Wait` の知らせの後なので待たずに済む。
 /// OS の子を持たない Host の段は、ここで止まって待つ。回収した段はその終了コードを返す。回収できなければ、IO の失敗の
-/// 誤りと文言を返す (docs/spec/stdlib.md の「`std.Exec`」)。
+/// 誤りと文言を返す (docs/spec/internal.mdの「`std.Exec`の行」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC2を守る (docs/spec/lir.md の「エンジンの約束」)。

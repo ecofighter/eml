@@ -200,7 +200,7 @@ rows! {
     }
 
     /// `token`の行の記録を消費し、行の文字列を返す。UTF-8でない行は、`Stdin.read_line`と同じく種類`NotUtf8`の
-    /// IOの失敗にする (docs/spec/stdlib.mdの「`std.Net`」)。
+    /// IOの失敗にする (docs/spec/internal.mdの「`std.Net`の行」)。
     [spends] fn StreamTakeLine(cx, token: int) -> obj {
         let worker = caller(cx);
         // SAFETY: `StreamTakeBytes`と同じ

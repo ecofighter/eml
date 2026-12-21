@@ -83,7 +83,7 @@ rows! {
 
     /// サーバーの名前`host`と、信頼するCAのPEM`pem`で、クライアントの接続を作る仕事を出し、tokenを返す。2つの文字列は
     /// 借りるので、写して手放さない。仕事はプールのスレッドで走るので、根はここでrunのdriverの種類から選ぶ
-    /// (docs/spec/stdlib.mdの「`std.Tls`」)。
+    /// (docs/spec/internal.mdの「`std.Tls`の行」)。
     [spends] fn TlsSubmitClient(cx, host: obj, pem: obj) -> int {
         // SAFETY: C2: 2つの語は生成したコードが貸す文字列で、写す間生きている
         let (host, pem) = unsafe {

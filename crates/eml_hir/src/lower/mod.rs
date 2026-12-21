@@ -264,7 +264,7 @@ impl<'a> ItemLowering<'a> {
                 None => FunctionKind::Defined,
             };
             // extern のシグネチャに続く等式は読み捨てる。ABI のない extern は E1033 のほかに診断を重ねないためで、
-            // C の関数は本体を持てないことを最初の等式に E1059 で知らせる (docs/spec/declarations.md の「`extern "C"`」)
+            // Cの関数は本体を持てないことを最初の等式にE1059で知らせる (docs/spec/unsafe.mdの「`extern "C"`」)
             if let (FunctionKind::C(_), Some((_, range))) = (kind, equations.first()) {
                 self.diagnostics.push(Diagnostic::error(
                     codes::INVALID_EXTERN_C,
@@ -375,7 +375,7 @@ impl<'a> ItemLowering<'a> {
         }
     }
 
-    /// `C` でない ABI は E1059 にする。宣言は C として読み、型の検査を続ける (docs/spec/declarations.md の
+    /// `C`でないABIはE1059にする。宣言はCとして読み、型の検査を続ける (docs/spec/unsafe.mdの
     /// 「`extern "C"`」)。
     fn check_abi(&mut self, (abi, range): &(String, TextRange)) {
         if abi != "C" {
@@ -391,7 +391,7 @@ impl<'a> ItemLowering<'a> {
     }
 
     /// `symbol`と`drop`のCの名前。空の名前はE1059に、Cの記号の規則に反する名前はE1061にして、書かなかったものとして
-    /// 扱う (docs/spec/declarations.mdの「`extern "C"`」)。
+    /// 扱う (docs/spec/unsafe.mdの「Cの名前の規則」)。
     fn c_name(&mut self, written: Option<&(String, TextRange)>) -> Option<String> {
         let (name, range) = written?;
         if name.is_empty() {

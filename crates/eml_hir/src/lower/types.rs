@@ -109,7 +109,7 @@ impl TypeLowering<'_> {
         id
     }
 
-    /// `as` の後の C の整数の型の名前 (docs/spec/declarations.md の「`extern "C"`」)。名前がなければパーサが
+    /// `as`の後のCの整数の型の名前 (docs/spec/unsafe.mdの「`extern "C"`」)。名前がなければパーサが
     /// 報告済みである。
     fn c_width(&mut self, ty: TypeRefId, width: &ast::CWidth) {
         let Some(name) = width.name() else {

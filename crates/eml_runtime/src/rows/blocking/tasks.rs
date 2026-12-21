@@ -235,7 +235,7 @@ mod stands {
     }
 
     /// 取り消しで取る取り出しは、仕事の答えをタスクのworkerの上で落とし、Cが返したハンドルはそのとき型のdtorで1回だけ
-    /// 壊れる。タスクは取り消しの失敗を受ける (docs/spec/declarations.mdの「`extern "C"`」)。
+    /// 壊れる。タスクは取り消しの失敗を受ける (docs/spec/unsafe.mdの「`blocking`の宣言」)。
     #[test]
     fn a_cancelled_take_destroys_the_returned_handle_on_the_workers_thread() {
         let table = Table::new(vec![made_def()]);
