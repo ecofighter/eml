@@ -24,7 +24,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [spec/diagnostics.md](spec/diagnostics.md) | 規範 | 診断のデータ構造、診断の順、番号の範囲と各番号の意味、連鎖する診断の抑止、他の言語の書き方へのヒント |
 | [spec/examples.md](spec/examples.md) | 説明 | 本番の構文で書いたプログラム例。実装していない構文を含む |
 | **unsafeの群** | 規範 | `unsafe`の許しを持つパッケージが書けるものと、その作者の約束。言語とともに凍る |
-| [spec/unsafe.md](spec/unsafe.md) | 規範 | unsafeの機能: 範囲、`unsafe`の許し、`extern "C"`、`link`、ハンドルの型、Cの名前の規則、型の対応、範囲とnull、`pure`の約束、`blocking`の宣言、宣言する側の約束、道具との関係 |
+| [spec/unsafe.md](spec/unsafe.md) | 規範 | unsafeの機能: 範囲、`unsafe`の許し、`extern "C"`、`link`、ハンドルの型、Cの名前の規則、型の対応、範囲とnull、`pure`の約束、`blocking`の宣言、扱わないもの、宣言する側の約束、安全なAPIで包む、道具との関係 |
 | **internalの群** | 規範 | ツールチェーンのパッケージ (今は`core`と`std`) にだけ開く面。どの項目も使う側を名指し、凍らない |
 | [spec/internal.md](spec/internal.md) | 規範 | 内部の機能: 範囲、`extern`、組み込みの表、externの境界、stdのexternの行、stdのモジュールをまたぐ面、隠したexternの操作 |
 | **ツールチェーンの群** | 規範 | ツールチェーンの部品の間の約束と道具。言語の凍結の外にある |
