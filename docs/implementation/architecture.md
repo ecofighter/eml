@@ -65,6 +65,7 @@ eml/
     run/
     run-fail/
     check-fail/
+  tests/diag/samples.txt  # 診断の表示の見本 ([診断の出し方](diagnostics.md)の「表示の見本」)
   bench/                # 基準のプログラムと測るスクリプト ([ベンチマーク](benchmarks.md))
     compiler/           # 小さなコンパイラのパッケージ`bench_compiler` (`eml.toml`、ライブラリの`src/`、テストの`tests/`。[テスト戦略](testing.md)の「パッケージのテスト」)
   docs/
@@ -112,7 +113,7 @@ eml_lir          LIR (box、RC、末尾呼び出しを明示する基本ブロ�
 eml_types        Kind・型・row の推論、線形性・多重度の検査、match の網羅性検査
 eml_hir          モジュールの読み込み、CST → HIR の変換、名前解決、脱糖
 eml_syntax       SyntaxKind、lexer、レイアウト段、イベント方式のパーサ、rowan、型付き AST ラッパ
-eml_diagnostics  Diagnostic 型、FileId と SourceFiles、行と列、ariadne による表示
+eml_diagnostics  Diagnostic 型、FileId と SourceFiles、行と列、規則に従う表示と文字の幅の表
 eml_extern       externの表 (型、エフェクト、関数)。依存を持たず、HIR、型検査、Core IR、LIR、ネイティブのコード生成器と実行系が引く
 ```
 

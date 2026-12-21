@@ -77,7 +77,7 @@ eml_lir          LIR (leaf crate on `eml_extern` only): types both IRs share, bo
 eml_types        Kind / type / row inference, class constraints; linearity, multiplicity, and exhaustiveness checks
 eml_hir          module loading, CST -> HIR, name resolution
 eml_syntax       logos lexer, layout stage, event-based parser, rowan CST, typed AST wrappers
-eml_diagnostics  Diagnostic, FileId / SourceFiles, ariadne rendering
+eml_diagnostics  Diagnostic, FileId / SourceFiles, the renderer that follows docs/implementation/diagnostics.md の「表示」
 eml_extern       dependency-free extern row types, the built-in table and the description of user C functions
 ```
 
