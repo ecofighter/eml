@@ -313,7 +313,8 @@ pub struct NativeMachine {
     symbols: Vec<Symbol>,
     /// 下ろしの呼び出しをまたいで残るもの。moduleとともに、追記をまたいで持つ。
     state: eml_native::State,
-    /// 読み込みごとの出どころの表。設定が求めたときだけ、成功した読み込みの順に足す。
+    /// 読み込みごとの出どころの表。debugモードはどの読み込みでも、releaseモードは`origins`が求めたときだけ、成功した
+    /// 読み込みの順に足す (docs/spec/native.mdの「出どころの表」)。
     origins: Vec<Origins>,
     /// `with_driver`が渡したworker 0のdriver。次のrunが持っていく。
     driver: Option<Box<dyn IoDriver>>,
@@ -435,7 +436,8 @@ impl NativeMachine {
             .expect("the module is made before writing");
         let lowering = eml_native::Lowering {
             checked,
-            origins: self.config.origins,
+            origins: self.config.builds_origins(),
+            compare: self.config.origins,
             keep_clif: self.keep_clif,
             imports: Imports::Absolute,
         };
@@ -563,7 +565,10 @@ impl NativeMachine {
             let address = module.get_finalized_function(raise.id);
             new.push((name.clone(), name, raise.clif, address, raise.size));
         }
-        let mut origins = self.config.origins.then(|| OriginsBuilder::new(program));
+        let mut origins = self
+            .config
+            .builds_origins()
+            .then(|| OriginsBuilder::new(program));
         for (function, lowered) in program.functions.iter().zip(lowered.functions) {
             let Some(defined) = lowered else {
                 continue;
@@ -825,8 +830,9 @@ impl NativeMachine {
         &self.symbols
     }
 
-    /// 読み込みごとの出どころの表。読み込みの順で、設定が表を求めたときだけ、成功した読み込みごとに1つある。後の
-    /// 読み込みは前の表を変えない (docs/spec/native.mdの「出どころの表」)。
+    /// 読み込みごとの出どころの表。読み込みの順で、debugモードならどの読み込みでも、releaseモードなら`origins`が
+    /// 求めたときだけ、成功した読み込みごとに1つある。後の読み込みは前の表を変えない
+    /// (docs/spec/native.mdの「出どころの表」)。
     pub fn origins(&self) -> &[Origins] {
         &self.origins
     }
@@ -1421,6 +1427,7 @@ fn entry$main() -> unit {
         let lowering = Lowering {
             checked: false,
             origins: false,
+            compare: false,
             keep_clif: true,
             imports: Imports::Absolute,
         };
@@ -1610,6 +1617,7 @@ fn entry$main() -> unit {
         const LOWERING: Lowering = Lowering {
             checked: false,
             origins: false,
+            compare: false,
             keep_clif: false,
             imports: Imports::Absolute,
         };

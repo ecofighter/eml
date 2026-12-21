@@ -179,6 +179,9 @@ pub struct Lowering {
     pub checked: bool,
     /// 出どころの表を作るか (docs/spec/native.mdの「出どころの表」)。
     pub origins: bool,
+    /// 表がコードを変えないことを、Rustのdebugビルドで2回目のコンパイルで確かめるか。表を明示して求めた読み込みだけが
+    /// 立てる。`origins`が偽なら効かない (docs/spec/native.mdの「出どころの表」)。
+    pub compare: bool,
     /// 定義した関数のコンパイルの前のCLIFを`Defined.clif`に残すか。
     pub keep_clif: bool,
     /// importを誰が結ぶか。importの呼び出しを`colocated`にするかと、橋渡しの関数をmoduleに定義するかを決める
@@ -389,6 +392,8 @@ struct Definer<'s> {
     state: &'s mut State,
     keep_clif: bool,
     imports: abi::Imports,
+    /// 出どころの表の2回目のコンパイルをするか。thunkは点を持たないので偽である。
+    compare: bool,
     /// この呼び出しで定義した名前。呼び出しの終わりに`state.defined`に足す。
     fresh: Vec<String>,
 }
@@ -444,9 +449,10 @@ impl Definer<'_> {
         if let (Some(hash), Some(hashes)) = (hash, &mut self.state.hashes) {
             hashes.insert(name.to_string(), hash);
         }
-        // ソースの位置はコードを変えないはずだが、debugビルドでは位置を消した写しもコンパイルして確かめる
-        // (docs/spec/native.mdの「出どころの表」)。写しは、コンパイルが関数を書き換える前に取る
-        let bare = (cfg!(debug_assertions) && points.is_some())
+        // ソースの位置はコードを変えないはずだが、Rustのdebugビルドでは位置を消した写しもコンパイルして確かめる
+        // (docs/spec/native.mdの「出どころの表」)。読む者がいるのは、表を明示して求めた読み込みだけである。
+        // 写しは、コンパイルが関数を書き換える前に取る
+        let bare = (cfg!(debug_assertions) && self.compare && points.is_some())
             .then(|| origin::without_origins(&ctx.func));
         module.define_function(id, ctx).map_err(Box::new)?;
         self.fresh.push(name.to_string());
@@ -603,6 +609,7 @@ fn lower_program<M: Module>(
         state,
         keep_clif: lowering.keep_clif,
         imports: lowering.imports,
+        compare: lowering.compare,
         fresh: Vec::new(),
     };
     let symbols = &mut definer.state.symbols;
@@ -1043,6 +1050,7 @@ pub fn lower_thunk<M: Module>(
             state,
             keep_clif: false,
             imports,
+            compare: false,
             fresh: Vec::new(),
         };
         defined = definer.settle(module, &mut ctx, &name, &name, id, Placed::default())?;

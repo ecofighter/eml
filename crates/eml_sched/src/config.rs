@@ -184,8 +184,9 @@ pub struct RunConfig {
     pub mode: CompileMode,
     /// 読み込みまでして`main`を実行せずに戻る。実行系の`execute`が見る (docs/spec/native.mdの「`--load-only`」)。
     pub load_only: bool,
-    /// 読み込みごとに出どころの表を作る。既定は偽で、偽ならネイティブのコードは表を作らず、コードはどちらでも同じである。
-    /// JITのホストの`eml_jit`だけが見る (docs/spec/native.mdの「出どころの表」)。
+    /// 表を明示して求める。releaseモードでは表を作らせ、Rustのdebugビルドでは、どのモードでも、表がコードを変えないことを
+    /// 2回目のコンパイルで確かめさせる。debugモードは、これがなくても表を作る。JITのホストの`eml_jit`だけが見る
+    /// (docs/spec/native.mdの「出どころの表」)。
     pub origins: bool,
     /// workerが自分を登録する記録。既定は`None`である。写した設定は、同じ`Control`と同じように同じ記録を分け合う。
     /// スケジューラは型を名指すだけで、呼ぶのはエンジンだけである (docs/spec/native.mdの「プロファイルの登録」)。

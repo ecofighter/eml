@@ -1,4 +1,4 @@
-//! 出どころの表 (docs/spec/native.mdの「出どころの表」)。設定が求めたときだけ、読み込みごとに表を1つ作る。表はコードを
+//! 出どころの表 (docs/spec/native.mdの「出どころの表」)。debugモードはどの読み込みでも、releaseモードは`origins`が求めたときだけ、読み込みごとに表を1つ作る。表はコードを
 //! 変えず、文と終端ごとの点を、コードのオフセットの範囲から引ける。JITしたコードを動かさず、読み込むだけである。
 #![cfg(not(miri))]
 use std::collections::BTreeSet;
@@ -382,15 +382,25 @@ fn the_programs_cover_every_kind() {
     assert!(missing.is_empty(), "{missing:?}");
 }
 
-/// 表を求めない読み込みは表を作らない。
+/// releaseモードで表を求めない読み込みは表を作らない。
 #[test]
 fn no_tables_without_the_request() {
     for (name, program) in programs() {
-        for config in configs(false) {
-            let machine = loaded(&program, &config);
-            assert!(machine.origins().is_empty(), "{name}");
-            machine.close();
-        }
+        let [release, _] = configs(false);
+        let machine = loaded(&program, &release);
+        assert!(machine.origins().is_empty(), "{name}");
+        machine.close();
+    }
+}
+
+/// debugモードは表を求めなくても、読み込みごとに表を1つ作る。
+#[test]
+fn debug_mode_builds_a_table_without_the_request() {
+    for (name, program) in programs() {
+        let [_, debug] = configs(false);
+        let machine = loaded(&program, &debug);
+        assert_eq!(machine.origins().len(), 1, "{name}");
+        machine.close();
     }
 }
 
@@ -414,8 +424,9 @@ fn one_origins_per_load() {
     }
 }
 
-/// 表を作る読み込みは、debugビルドではコードを2回コンパイルして比べる。それを通り、どの関数のCLIFも表を作らない
-/// 読み込みのものと同じである。
+/// 表を明示して求めた読み込みは、Rustのdebugビルドではコードを2回コンパイルして比べ、呼び出しの地点も確かめる。
+/// それをどちらのモードでも通る。releaseモードでは、どの関数のCLIFも表を作らない読み込みのものと同じである。
+/// debugモードの比べる相手も表を作るので、CLIFの一致は表の有無の確かめにならず、同じ文を保つだけである。
 #[test]
 fn a_load_with_origins_passes_the_code_check() {
     for (name, program) in programs() {
