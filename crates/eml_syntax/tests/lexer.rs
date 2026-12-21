@@ -403,13 +403,11 @@ fn unterminated_string_becomes_string_with_error() {
     WHITESPACE@4..5 "\n"
     LIDENT@5..6 "x"
     ---
-    [E0002] Error: unterminated string literal
-       ╭─[ test.em:1:1 ]
-       │
-     1 │ "abc
-       │ ──┬─  
-       │   ╰─── missing closing `"`
-    ───╯
+    error[E0002]: unterminated string literal
+     --> test.em:1:1
+      |
+    1 | "abc
+      | ^^^^ missing closing `"`
     "#);
 }
 
@@ -463,20 +461,17 @@ fn unexpected_characters_are_merged_into_one_error() {
     WHITESPACE@10..11 " "
     ERROR_TOKEN@11..13 "é"
     ---
-    [E0001] Error: unexpected character `€€`
-       ╭─[ test.em:1:3 ]
-       │
-     1 │ a €€ b é
-       │   ─┬  
-       │    ╰── not valid in eml source
-    ───╯
-    [E0001] Error: unexpected character `é`
-       ╭─[ test.em:1:8 ]
-       │
-     1 │ a €€ b é
-       │        ┬  
-       │        ╰── not valid in eml source
-    ───╯
+    error[E0001]: unexpected character `€€`
+     --> test.em:1:3
+      |
+    1 | a €€ b é
+      |   ^^ not valid in eml source
+
+    error[E0001]: unexpected character `é`
+     --> test.em:1:8
+      |
+    1 | a €€ b é
+      |        ^ not valid in eml source
     "#);
 }
 
@@ -643,15 +638,13 @@ fn an_unclosed_hole_ends_at_the_newline_with_an_empty_interp_end() {
     WHITESPACE@6..7 "\n"
     LIDENT@7..8 "y"
     ---
-    [E0002] Error: unterminated string interpolation
-       ╭─[ test.em:1:4 ]
-       │
-     1 │ "a \{x
-       │    ─┬  
-       │     ╰── missing closing `}`
-       │ 
-       │ Note: an interpolation must be closed on the same line
-    ───╯
+    error[E0002]: unterminated string interpolation
+     --> test.em:1:4
+      |
+    1 | "a \{x
+      |    ^^ missing closing `}`
+      |
+      = note: an interpolation must be closed on the same line
     "#);
 }
 

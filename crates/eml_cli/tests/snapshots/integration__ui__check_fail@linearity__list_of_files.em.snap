@@ -3,17 +3,13 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/linearity/list_of_files.em
 ---
-[E3003] Error: `files` must be used exactly once, but it is not used
-   ╭─[ check-fail/linearity/list_of_files.em:6:7 ]
-   │
- 6 │   let files = [FileIn.open "a.txt", FileIn.open "b.txt"]
-   │       ──┬──  
-   │         ╰──── `files` is bound here
- 7 │   println "opened"
-   │                   │ 
-   │                   ╰─ `files` is not used before the end of this scope
-   │ 
-   │ Help: pass `files` to `drop`
-   │ 
-   │ Note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
-───╯
+error[E3003]: `files` must be used exactly once, but it is not used
+ --> check-fail/linearity/list_of_files.em:6:7
+  |
+6 |   let files = [FileIn.open "a.txt", FileIn.open "b.txt"]
+  |       ^^^^^ `files` is bound here
+7 |   println "opened"
+  |                   - `files` is not used before the end of this scope
+  |
+  = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+  = help: pass `files` to `drop`

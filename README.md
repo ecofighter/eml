@@ -53,20 +53,16 @@ main () =
 
 ```sh
 $ eml check leak.em
-[E3003] Error: `f` must be used exactly once, but it is not used
-   ╭─[ leak.em:6:14 ]
-   │
- 6 │   let (text, f) = FileIn.read_all f
-   │              ┬
-   │              ╰── `f` is bound here
- 7 │   println text
-   │               │
-   │               ╰─ `f` is not used before the end of this scope
-   │
-   │ Help: pass `f` to `drop`
-   │
-   │ Note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
-───╯
+error[E3003]: `f` must be used exactly once, but it is not used
+ --> leak.em:6:14
+  |
+6 |   let (text, f) = FileIn.read_all f
+  |              ^ `f` is bound here
+7 |   println text
+  |               - `f` is not used before the end of this scope
+  |
+  = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+  = help: pass `f` to `drop`
 ```
 
 ほかのプログラム例は [docs/spec/examples.md](docs/spec/examples.md) と [tests/ui/](tests/ui/) にある。

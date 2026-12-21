@@ -1,15 +1,13 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{stderr}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
 input_file: tests/ui/run/functions/unreachable_equation.em
 ---
 --- stdout ---
 any
 --- stderr ---
-[E4005] Warning: unreachable equation
-   ╭─[ run/functions/unreachable_equation.em:4:10 ]
-   │
- 4 │ classify 0 = "zero"
-   │          ┬  
-   │          ╰── the equations above already match these arguments
-───╯
+warning[E4005]: unreachable equation
+ --> run/functions/unreachable_equation.em:4:10
+  |
+4 | classify 0 = "zero"
+  |          ^ the equations above already match these arguments

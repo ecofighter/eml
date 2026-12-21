@@ -3,17 +3,13 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/linearity/stdout_not_used.em
 ---
-[E3003] Error: `out` must be used exactly once, but it is not used
-   ╭─[ check-fail/linearity/stdout_not_used.em:6:7 ]
-   │
- 6 │   let out = Stdout.open ()
-   │       ─┬─  
-   │        ╰─── `out` is bound here
- 7 │   println "x"
-   │              │ 
-   │              ╰─ `out` is not used before the end of this scope
-   │ 
-   │ Help: pass `out` to `drop`
-   │ 
-   │ Note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
-───╯
+error[E3003]: `out` must be used exactly once, but it is not used
+ --> check-fail/linearity/stdout_not_used.em:6:7
+  |
+6 |   let out = Stdout.open ()
+  |       ^^^ `out` is bound here
+7 |   println "x"
+  |              - `out` is not used before the end of this scope
+  |
+  = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+  = help: pass `out` to `drop`

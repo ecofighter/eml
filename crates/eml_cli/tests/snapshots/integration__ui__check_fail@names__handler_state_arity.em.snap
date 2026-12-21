@@ -3,37 +3,32 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/names/handler_state_arity.em
 ---
-[E1010] Error: the clause for `ask` takes 3 parameters, but this one has 2
-    ╭─[ check-fail/names/handler_state_arity.em:11:11 ]
-    │
- 11 │     | ctl ask () k -> k 1 0
-    │           ─┬─  
-    │            ╰─── this clause
-    │ 
-    │ Note: the clause takes the arguments of `ask`, the continuation `k`, and then the state
-────╯
-[E1010] Error: the clause for `fail` takes 2 parameters, but this one has 1
-    ╭─[ check-fail/names/handler_state_arity.em:17:11 ]
-    │
- 17 │     | ctl fail () -> 0
-    │           ──┬─  
-    │             ╰─── this clause
-    │ 
-    │ Note: `fail` is a `never` operation, so its clause takes the arguments of the operation and then the state
-────╯
-[E1010] Error: the `return` clause takes 2 parameters, but this one has 1
-    ╭─[ check-fail/names/handler_state_arity.em:24:5 ]
-    │
- 24 │     | return x -> x
-    │     ───────┬───────  
-    │            ╰───────── this clause
-    │ 
-    │ Note: the second parameter receives the state of the handler
-────╯
-[E2001] Error: `k` takes 2 arguments but 3 were given
-    ╭─[ check-fail/names/handler_state_arity.em:29:33 ]
-    │
- 29 │     | ctl ask () k st -> k 1 st st
-    │                                 ─┬  
-    │                                  ╰── unexpected argument
-────╯
+error[E1010]: the clause for `ask` takes 3 parameters, but this one has 2
+  --> check-fail/names/handler_state_arity.em:11:11
+   |
+11 |     | ctl ask () k -> k 1 0
+   |           ^^^ this clause
+   |
+   = note: the clause takes the arguments of `ask`, the continuation `k`, and then the state
+
+error[E1010]: the clause for `fail` takes 2 parameters, but this one has 1
+  --> check-fail/names/handler_state_arity.em:17:11
+   |
+17 |     | ctl fail () -> 0
+   |           ^^^^ this clause
+   |
+   = note: `fail` is a `never` operation, so its clause takes the arguments of the operation and then the state
+
+error[E1010]: the `return` clause takes 2 parameters, but this one has 1
+  --> check-fail/names/handler_state_arity.em:24:5
+   |
+24 |     | return x -> x
+   |     ^^^^^^^^^^^^^^^ this clause
+   |
+   = note: the second parameter receives the state of the handler
+
+error[E2001]: `k` takes 2 arguments but 3 were given
+  --> check-fail/names/handler_state_arity.em:29:33
+   |
+29 |     | ctl ask () k st -> k 1 st st
+   |                                 ^^ unexpected argument

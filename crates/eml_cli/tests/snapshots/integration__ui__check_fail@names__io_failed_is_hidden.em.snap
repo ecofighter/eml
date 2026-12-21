@@ -3,24 +3,20 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/names/io_failed_is_hidden.em
 ---
-[E1001] Error: cannot find value `io_failed`
-   ╭─[ check-fail/names/io_failed_is_hidden.em:3:8 ]
-   │
- 3 │ f () = io_failed NotFound "x"
-   │        ────┬────  
-   │            ╰────── not found in this scope
-───╯
-[E1001] Error: cannot find value `io_failed` in modules `core.Prelude`, `std.Prelude`
-   ╭─[ check-fail/names/io_failed_is_hidden.em:6:8 ]
-   │
- 6 │ g () = Prelude.io_failed NotFound "x"
-   │        ────────┬────────  
-   │                ╰────────── not found in these modules
-───╯
-[E1001] Error: cannot find effect operation `io_failed`
-    ╭─[ check-fail/names/io_failed_is_hidden.em:11:11 ]
-    │
- 11 │     | ctl io_failed kind message -> 0
-    │           ────┬────  
-    │               ╰────── not an operation of any effect
-────╯
+error[E1001]: cannot find value `io_failed`
+ --> check-fail/names/io_failed_is_hidden.em:3:8
+  |
+3 | f () = io_failed NotFound "x"
+  |        ^^^^^^^^^ not found in this scope
+
+error[E1001]: cannot find value `io_failed` in modules `core.Prelude`, `std.Prelude`
+ --> check-fail/names/io_failed_is_hidden.em:6:8
+  |
+6 | g () = Prelude.io_failed NotFound "x"
+  |        ^^^^^^^^^^^^^^^^^ not found in these modules
+
+error[E1001]: cannot find effect operation `io_failed`
+  --> check-fail/names/io_failed_is_hidden.em:11:11
+   |
+11 |     | ctl io_failed kind message -> 0
+   |           ^^^^^^^^^ not an operation of any effect

@@ -37,7 +37,7 @@ eml/
   CLAUDE.md             # 作業の決まりと docs/ への案内
   crates/
     eml_diagnostics/
-    eml_extern/         # 依存を持たない extern の表
+    eml_extern/         # 依存を持たないexternの表。`unsafe`を持たない
     eml_syntax/
     eml_hir/
     eml_types/
@@ -65,6 +65,7 @@ eml/
     run/
     run-fail/
     check-fail/
+  tests/diag/samples.txt  # 診断の表示の見本 ([診断の出し方](diagnostics.md)の「表示の見本」)
   bench/                # 基準のプログラムと測るスクリプト ([ベンチマーク](benchmarks.md))
     compiler/           # 小さなコンパイラのパッケージ`bench_compiler` (`eml.toml`、ライブラリの`src/`、テストの`tests/`。[テスト戦略](testing.md)の「パッケージのテスト」)
   docs/
@@ -112,7 +113,7 @@ eml_lir          LIR (box、RC、末尾呼び出しを明示する基本ブロ�
 eml_types        Kind・型・row の推論、線形性・多重度の検査、match の網羅性検査
 eml_hir          モジュールの読み込み、CST → HIR の変換、名前解決、脱糖
 eml_syntax       SyntaxKind、lexer、レイアウト段、イベント方式のパーサ、rowan、型付き AST ラッパ
-eml_diagnostics  Diagnostic 型、FileId と SourceFiles、行と列、ariadne による表示
+eml_diagnostics  Diagnostic 型、FileId と SourceFiles、行と列、規則に従う表示と文字の幅の表
 eml_extern       externの表 (型、エフェクト、関数)。依存を持たず、HIR、型検査、Core IR、LIR、ネイティブのコード生成器と実行系が引く
 ```
 
@@ -135,7 +136,7 @@ eml_extern       externの表 (型、エフェクト、関数)。依存を持た
 - 成果物でないcrateがfeatureを宣言するのは、自分の`src/`か`tests/`にそのfeatureの`cfg`があるときだけで、中身がほかのcrateのfeatureだけのfeatureを宣言するのは成果物のcrateだけである。`eml_runtime`が`tls`、`gui`、`gui-native`を宣言し、`eml_cli`が有効にする。`eml_rtlib`の`tls`と`gui`は、`eml_runtime`の`tls`と`gui-native`を有効にする。`eml_sched`はこれらを持たず、どのcrateもこれらを中継しない。例外は`eml_test_support`の段階のfeatureだけである
 - workspaceのcrateは3つの層に分かれる。実行系の閉包は、配布するネイティブのアプリがリンクするもので、`eml_heap`、`eml_extern`、`eml_io`、`eml_cabi`、`eml_sched`、`eml_steps`、`eml_runtime`と、featureの下の`eml_tls`、`eml_gui`と、プロファイル用のビルドの`eml_prof`である。コンパイラとエンジンは、フロントエンド、`eml_lir`、`eml_core_ir`、コード生成器の`eml_native`、JITのホストの`eml_jit`、AOTのホストの`eml_aot`と、Cの関数をつなぐ`eml_clink`である。成果物は、ツールの`eml_cli`と、アプリがリンクする実行系のライブラリ`eml_rtlib`で、`eml_test_support`は開発専用である。実行系の閉包からコンパイラやエンジンのcrateへ向かう辺は作らない。`eml_sched`、`eml_runtime`、`eml_io`の`src/`にある`#[cfg(test)]`のコードは、エンジンのcrateと`eml_test_support`を名指さない。dev-dependencyの循環で、テスト対象のcrateの2つ目のコピーがリンクされるためで、そのようなテストは`tests/`の結合テストにする
 - crateがworkspaceのほかのcrateから再公開するのは、自分の公開のシグネチャに現れる型と、自分の公開の総称な関数を具体化する型だけで、関数、module、定数、マクロは再公開しない。例外は`eml_runtime`の隠した名前`__rt`だけで、ほかのcrateで展開した`entries!`がこれを名指す。ほかの項目は、使う側がそれを定義するcrateから名指す。項目の置き場所を変えると、ファサードの裏でなく使う側のimportに表れる。成果物の`eml_cli`と開発専用の`eml_test_support`はこの規則の外にある
-- `nix/crate-graph.sh`は、workspaceのcrate間の直接の辺の表、`[features]`の節の表、`eml_cli`と`eml_test_support`の外にあるほかのcrateからの再公開 (`pub use eml_…`) の表を持ち、cargoが解決した結果とソースの行と比べる。辺の表は`--target all`で解くので、プロファイル用のビルドにだけある辺も持つ。`--check`は、`eml_prof`に直接依存するcrateを既定のビルドとプロファイル用のビルド (`--config .cargo/prof.toml`) で別に求め、スクリプトの2つの一覧と比べる。`--check`はさらに`cargo tree`の行を数えて、`eml_lir`が`eml_heap`に届かないこと、`eml_sched`が自分より上のcrateに届かないこと、`eml_steps`がworkspaceのどのcrateにも届かないこと、`eml_runtime`の実行系の閉包にコンパイラ、エンジン、ツールのcrateがなくCのツールチェーンも要らないこと、featureなし、`eml_runtime/tls`、`eml_runtime/gui-native`、その両方の閉包にコンパイラ、エンジン、ツールのcrateがなく、featureなしの閉包にTlsとGuiのcrateがなく、`tls`の閉包にGuiの、`gui-native`の閉包にTlsのcrateがないことを確かめる。`eml_rtlib`の4つの変種 (featureなし、`tls`、`gui`、その両方) も同じように確かめ、どの変種も`eml_io`の`tls`を有効にしないことも確かめる。さらに、`eml_rtlib`の`src/lib.rs`が`extern "C"`を2つ (宣言のblockと`main`)、`no_mangle`か`export_name`を1つだけ持つこと、`eml_extern`の`src/`に`unsafe`がないことと、スクリプトの一覧`FORBID`のcrate (`eml_native`、`eml_aot`) の`lib.rs`が`#![forbid(unsafe_code)]`を持ち、その`src/`がどこにも`allow(unsafe_code)`を書かないことと、`eml_sched`の`src/`が`eml_fatal`を名指さず、`extern "C"`の関数も`asm!`も持たないことも確かめる。ABIの識別子の要約については、`crates/eml_runtime/build.rs`の表`CLOSURE`が、すべてのfeatureで、既定のビルドとプロファイル用のビルドのどちらでも`eml_rtlib`からnormalとbuildの辺で届くworkspaceのcrateと同じこと、閉包のcrateの要約が読むファイルが`../tests/`、`../examples/`、`../benches/`の下を取り込まないこと、閉包のcrateが`build.rs`を持つのは`Cargo.toml`に`build = "build.rs"`の行があるときだけであることを確かめる ([ネイティブの実行系](../spec/native.md)の「ABIの識別子」)。引数なしで流すと、いまの表の文面を書き出すので、スクリプトの表へ貼る。辺、feature、再公開を足したり消したりする変更は、同じコミットで表を直す。CIのtestのjobの手順`crate graph`が`--check`を流す。ツール、Tls、Guiのcrateの組の正規表現は`nix/crate-patterns.sh`に置き、変種の通知を確かめる`nix/third-party-licenses.sh`も同じファイルを読み込む
+- `nix/crate-graph.sh`は、workspaceのcrate間の直接の辺の表、`[features]`の節の表、`eml_cli`と`eml_test_support`の外にあるほかのcrateからの再公開 (`pub use eml_…`) の表を持ち、cargoが解決した結果とソースの行と比べる。辺の表は`--target all`で解くので、プロファイル用のビルドにだけある辺も持つ。`--check`は、`eml_prof`に直接依存するcrateを既定のビルドとプロファイル用のビルド (`--config .cargo/prof.toml`) で別に求め、スクリプトの2つの一覧と比べる。`--check`はさらに`cargo tree`の行を数えて、`eml_lir`が`eml_heap`に届かないこと、`eml_sched`が自分より上のcrateに届かないこと、`eml_steps`がworkspaceのどのcrateにも届かないこと、`eml_runtime`の実行系の閉包にコンパイラ、エンジン、ツールのcrateがなくCのツールチェーンも要らないこと、featureなし、`eml_runtime/tls`、`eml_runtime/gui-native`、その両方の閉包にコンパイラ、エンジン、ツールのcrateがなく、featureなしの閉包にTlsとGuiのcrateがなく、`tls`の閉包にGuiの、`gui-native`の閉包にTlsのcrateがないことを確かめる。`eml_rtlib`の4つの変種 (featureなし、`tls`、`gui`、その両方) も同じように確かめ、どの変種も`eml_io`の`tls`を有効にしないことも確かめる。さらに、`eml_rtlib`の`src/lib.rs`が`extern "C"`を2つ (宣言のblockと`main`)、`no_mangle`か`export_name`を1つだけ持つこと、スクリプトの一覧`FORBID`のcrate (`eml_extern`、`eml_native`、`eml_aot`) の`lib.rs`が`#![forbid(unsafe_code)]`を持ち、その`src/`がどこにも`allow(unsafe_code)`を書かないことと、`eml_sched`の`src/`が`eml_fatal`を名指さず、`extern "C"`の関数も`asm!`も持たないことも確かめる。ABIの識別子の要約については、`crates/eml_runtime/build.rs`の表`CLOSURE`が、すべてのfeatureで、既定のビルドとプロファイル用のビルドのどちらでも`eml_rtlib`からnormalとbuildの辺で届くworkspaceのcrateと同じこと、閉包のcrateの要約が読むファイルが`../tests/`、`../examples/`、`../benches/`の下を取り込まないこと、閉包のcrateが`build.rs`を持つのは`Cargo.toml`に`build = "build.rs"`の行があるときだけであることを確かめる ([ネイティブの実行系](../spec/native.md)の「ABIの識別子」)。引数なしで流すと、いまの表の文面を書き出すので、スクリプトの表へ貼る。辺、feature、再公開を足したり消したりする変更は、同じコミットで表を直す。CIのtestのjobの手順`crate graph`が`--check`を流す。ツール、Tls、Guiのcrateの組の正規表現は`nix/crate-patterns.sh`に置き、変種の通知を確かめる`nix/third-party-licenses.sh`も同じファイルを読み込む
 - `eml_diagnostics`は、診断を出すcrateのすべてから使う。`eml_core_ir`、`eml_lir`、`eml_native`、`eml_jit`、`eml_sched`、`eml_heap`が診断を出さず、`eml_extern`は何にも依存しない。`eml_core_ir`だけは、externの呼び出しの位置を行と列にするために`SourceFiles`を使うので依存する。残りの6つは依存しない
 - `eml_extern`は表だけを持つ。`eml_hir`、`eml_types`、`eml_core_ir`、`eml_lir`、`eml_native`、`eml_runtime`が引く。`eml_extern`を一番下に置くのは、どの段階も実装を表の行で引くようにして、名前の文字列で実装を探す処理をなくすためである。表 (`Extern`、`ExternType`、`ExternEffect`) は`table!`が1つの並びから変種、`ALL`、静的な行を作り、`row`は行への参照を返す。Cの関数に由来する`ExternRef` (`C`、`CSubmit`、`CTake`) の変種を`match`で照合してよいのは、`eml_extern`の`src/`、`eml_core_ir`の`translate/program.rs`、`eml_lir`の`src/syntax.rs` (IRのテキストの読み書き)、`eml_native`の`lower/function.rs`だけである。ほかのコードは`ExternRef::row`、`std`、`from_name`を通して引く。`ExternRef::Std(..)`をその場で分解して`C`の変種を見落とす書き方もしない
 - `eml_cli`は`eml_diagnostics`と`eml_hir`に常に依存し、下流の段階をfeatureで足す。`types`は`eml_types`、`core`は`eml_core_ir`と`eml_lir`、`run`は、実行のインタフェースの型を持つ`eml_sched`と、本物のHostを作る`eml_io`と、実行系を持つ`eml_runtime`と、Cの関数をつなぐ`eml_clink`と、ネイティブのコードを作る`eml_native`と、それを動かすJITのホスト`eml_jit`と、端末の行の編集の`rustyline`と、unixでは端末の列の数を読む`libc`を、Windowsでは結合テストが名前付きパイプを作る`windows-sys`を足す。`eml_lir`はフロントエンドに依存しないので、段階のfeatureは増やさない。既定は`run`、`tls`、`gui`で、`tls`は`eml_runtime/tls`、`eml_io/tls`の順にfeatureを有効にし、`gui`は`eml_runtime/gui`を有効にし、既定に入れない`gui-native`は`eml_gui`への依存を足して`eml_runtime/gui-native`を有効にする。バイナリ`eml`は`run`がなければ作らない (`required-features`)。ワークスペースの`eml_cli`の依存は既定のfeatureを外してあり、依存する側が段階を選ぶ
@@ -688,7 +689,6 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 | `rowan` | 0.17 | CST |
 | `logos` | 0.16 | lexer |
 | `text-size` | 1.1 | `TextRange` |
-| `ariadne` | 0.6 | 診断の表示 |
 | `clap` | 4.6 (`derive`) | CLI の引数 |
 | `insta` | 1.49 | スナップショットテスト |
 | `la-arena` | 0.3 | HIR の ID とアリーナ、型検査の別テーブル (`ArenaMap`) |

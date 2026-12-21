@@ -3,12 +3,9 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/names/duplicate_clause_binding.em
 ---
-[E1017] Error: `n` is bound more than once
-    ╭─[ check-fail/names/duplicate_clause_binding.em:11:17 ]
-    │
- 11 │     | ctl ask n n -> n 1
-    │               ┬ ┬  
-    │               ╰──── first bound here
-    │                 │  
-    │                 ╰── bound again here
-────╯
+error[E1017]: `n` is bound more than once
+  --> check-fail/names/duplicate_clause_binding.em:11:17
+   |
+11 |     | ctl ask n n -> n 1
+   |               - first bound here
+   |                 ^ bound again here

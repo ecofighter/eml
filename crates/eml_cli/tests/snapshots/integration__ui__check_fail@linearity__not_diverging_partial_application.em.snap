@@ -3,18 +3,14 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/linearity/not_diverging_partial_application.em
 ---
-[E3003] Error: `f` must be used exactly once, but it is not used
-    ╭─[ check-fail/linearity/not_diverging_partial_application.em:11:7 ]
-    │
- 11 │   let f = FileIn.open "input.txt"
-    │       ┬  
-    │       ╰── `f` is bound here
-    │ 
- 13 │   d "no"
-    │         │ 
-    │         ╰─ `f` is not used before the end of this scope
-    │ 
-    │ Help: pass `f` to `drop`
-    │ 
-    │ Note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
-────╯
+error[E3003]: `f` must be used exactly once, but it is not used
+  --> check-fail/linearity/not_diverging_partial_application.em:11:7
+   |
+11 |   let f = FileIn.open "input.txt"
+   |       ^ `f` is bound here
+12 |   let d = die
+13 |   d "no"
+   |         - `f` is not used before the end of this scope
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: pass `f` to `drop`

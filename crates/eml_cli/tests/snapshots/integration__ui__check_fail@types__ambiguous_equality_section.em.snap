@@ -3,12 +3,10 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/types/ambiguous_equality_section.em
 ---
-[E2009] Error: cannot decide which instance of `Eq` to use for `==`
-   ╭─[ check-fail/types/ambiguous_equality_section.em:4:13 ]
-   │
- 4 │   let eq = (==)
-   │             ─┬  
-   │              ╰── the type here is never decided
-   │ 
-   │ Help: add a type annotation
-───╯
+error[E2009]: cannot decide which instance of `Eq` to use for `==`
+ --> check-fail/types/ambiguous_equality_section.em:4:13
+  |
+4 |   let eq = (==)
+  |             ^^ the type here is never decided
+  |
+  = help: add a type annotation

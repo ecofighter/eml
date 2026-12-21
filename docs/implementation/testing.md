@@ -42,6 +42,8 @@
 
 プロファイル用のビルド (`cfg(eml_prof)`。「よく使うコマンド」) でだけ意味を持つテスト、つまり記録を要するテストと、そのビルドにだけあるitemを名指すテストは、`mod`の行を`#[cfg(all(unix, eml_prof))]` (unixを要らないものは`#[cfg(eml_prof)]`) で囲んだモジュールに置く。補助の関数とimportもそのモジュールの中に置いて、一緒に外す。そのため、このテストは全target、プロファイル用のビルドにだけあり、ふだんの実行 (`cargo test --workspace -q`、`cargo nextest run`) には1つも入らない。流すのはCIの`prof`のジョブと、`--config .cargo/prof.toml --target-dir target/prof`を付けた実行である。どちらの実行器でも通す。`cargo test`はテストのバイナリごとに1つのプロセスで、`cargo nextest run`はテストごとに1つのプロセスなので、プロセスに残る状態に頼らない。`cfg`は、それを名指すRustのコードを持つcrateの`[lints.rust]`の`check-cfg`に宣言する
 
+診断の表示の細部 (区画、印、行の間、幅、置き換える文字) は、上の表によらず`tests/diag/samples.txt`の見本に置く ([診断の出し方](diagnostics.md)の「表示の見本」)。見本は言語によらないので、表示のどの実装も同じ組で確かめられる。
+
 ### 重複させない
 
 1つの事実は、上の表で選んだ1か所だけで確かめる。UIテストは機能ごとの代表的な筋書きを確かめ、段階の端のケースを繰り返さない。例えば診断なら、端のケースは段階のcrateのテストに置き、代表的な表示を`check-fail/`に1つ置く。
@@ -91,6 +93,8 @@
 | CLI | `eml run` / `eml check` の終了コードと引数の誤りを数件確認する |
 | RC | すべての実行テストを検査モードで流す。違反があればテストを失敗させる |
 | ランタイム (`eml_heap`) | 下の「`eml_heap` の検証」 |
+
+診断の表示は、言語に依らない見本でも確かめる。`crates/eml_diagnostics/tests/samples.rs`は`tests/diag/samples.txt`を読み、どの見本も表示して、期待する出力とバイト単位で比べる。どの出力にも禁じた文字がないことと、読み手が形の誤った入力を断ることも、誤りの種類ごとの短い入力で確かめる。期待する出力は規則から手で書き、出力を写して受け入れる手段は持たない ([診断の出し方](diagnostics.md)の「表示の見本」)。文字の幅は、`crates/eml_diagnostics/src/render/width.rs`のテストが、どのスカラー値でも引いた幅が`width.txt`と等しいことを確かめる。表を作り直すスクリプトは`nix/width-table.py`で、表かスクリプトを変えたときに`--check`で流す ([診断の出し方](diagnostics.md)の「文字の幅」)。
 
 ## `eml_heap` の検証
 

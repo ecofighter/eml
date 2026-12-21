@@ -3,12 +3,9 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/types/compute_in_par_child.em
 ---
-[E2002] Error: `compute` performs `IO`, `Async`, which this lambda does not allow
-   ╭─[ check-fail/types/compute_in_par_child.em:7:34 ]
-   │
- 7 │   let (a, b) = Par.par (fn () -> Async.compute (fn () -> 1)) (fn () -> 2)
-   │                ───┬───           ─────────────┬────────────  
-   │                   ╰────────────────────────────────────────── argument 1 of `par` does not allow it
-   │                                               │              
-   │                                               ╰────────────── this call performs `IO`, `Async`
-───╯
+error[E2002]: `compute` performs `IO`, `Async`, which this lambda does not allow
+ --> check-fail/types/compute_in_par_child.em:7:34
+  |
+7 |   let (a, b) = Par.par (fn () -> Async.compute (fn () -> 1)) (fn () -> 2)
+  |                ------- argument 1 of `par` does not allow it
+  |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `IO`, `Async`

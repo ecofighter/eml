@@ -3,10 +3,15 @@ name = "eml_diagnostics"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# 結合テストは1つのバイナリにまとめる (docs/implementation/testing.mdの「crate の中の置き方」)
+autotests = false
 
 [lib]
 doctest = false
 
 [dependencies]
-ariadne.workspace = true
 text-size.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

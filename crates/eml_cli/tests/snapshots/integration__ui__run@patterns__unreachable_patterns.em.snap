@@ -8,17 +8,14 @@ green
 red
 yellow
 --- stderr ---
-[E4004] Warning: unreachable `match` arm
-    ╭─[ run/patterns/unreachable_patterns.em:12:5 ]
-    │
- 12 │   | Yellow when True -> Yellow
-    │     ───┬──  
-    │        ╰──── the arms above already match every value of this pattern
-────╯
-[E4004] Warning: unreachable alternative of an or-pattern
-    ╭─[ run/patterns/unreachable_patterns.em:17:14 ]
-    │
- 17 │   | Yellow | Red -> "yellow"
-    │              ─┬─  
-    │               ╰─── this alternative is never reached
-────╯
+warning[E4004]: unreachable `match` arm
+  --> run/patterns/unreachable_patterns.em:12:5
+   |
+12 |   | Yellow when True -> Yellow
+   |     ^^^^^^ the arms above already match every value of this pattern
+
+warning[E4004]: unreachable alternative of an or-pattern
+  --> run/patterns/unreachable_patterns.em:17:14
+   |
+17 |   | Yellow | Red -> "yellow"
+   |              ^^^ this alternative is never reached

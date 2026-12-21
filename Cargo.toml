@@ -30,7 +30,6 @@ eml_tls = { path = "crates/eml_tls" }
 eml_gui = { path = "crates/eml_gui" }
 eml_cli = { path = "crates/eml_cli", default-features = false }
 eml_test_support = { path = "crates/eml_test_support", default-features = false }
-ariadne = "0.6"
 clap = { version = "4.6", features = ["derive"] }
 cranelift-codegen = "0.138"
 cranelift-frontend = "0.138"

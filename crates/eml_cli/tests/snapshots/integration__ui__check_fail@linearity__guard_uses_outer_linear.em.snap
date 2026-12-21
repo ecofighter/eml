@@ -3,16 +3,12 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/linearity/guard_uses_outer_linear.em
 ---
-[E3009] Error: `f` is used in a guard, but it is not `Unr`
-    ╭─[ check-fail/linearity/guard_uses_outer_linear.em:13:20 ]
-    │
- 13 │     | 0 when ready f -> FileIn.close f
-    │              ───┬──┬  
-    │                 ╰───── this guard may be false
-    │                    │  
-    │                    ╰── `f` is used here
-    │ 
-    │ Help: use `f` in the body of the arm instead
-    │ 
-    │ Note: when a guard is false, the next arms still need the values it used, so a guard can only use values that may be used any number of times
-────╯
+error[E3009]: `f` is used in a guard, but it is not `Unr`
+  --> check-fail/linearity/guard_uses_outer_linear.em:13:20
+   |
+13 |     | 0 when ready f -> FileIn.close f
+   |              ------- this guard may be false
+   |                    ^ `f` is used here
+   |
+   = note: when a guard is false, the next arms still need the values it used, so a guard can only use values that may be used any number of times
+   = help: use `f` in the body of the arm instead

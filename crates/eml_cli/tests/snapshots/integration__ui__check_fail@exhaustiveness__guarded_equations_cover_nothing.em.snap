@@ -3,34 +3,26 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/exhaustiveness/guarded_equations_cover_nothing.em
 ---
-[E4002] Error: the equations of `sign` do not cover every argument
-   ╭─[ check-fail/exhaustiveness/guarded_equations_cover_nothing.em:2:1 ]
-   │
- 2 │ sign : Int -> Int
-   │ ──┬─  
-   │   ╰─── `sign` is not defined for some arguments
- 3 │ sign n when n > 0 = 1
-   │ ──┬─  
-   │   ╰─── an equation of `sign`
- 4 │ sign n when n <= 0 = 0
-   │ ──┬─  
-   │   ╰─── an equation of `sign`
-   │ 
-   │ Note 1: not covered: `sign _`
-   │ 
-   │ Note 2: an arm with a guard does not count toward covering a value
-───╯
-[E4002] Error: the equation of `positive` does not cover every argument
-   ╭─[ check-fail/exhaustiveness/guarded_equations_cover_nothing.em:7:1 ]
-   │
- 7 │ positive : Int -> Int
-   │ ────┬───  
-   │     ╰───── `positive` is not defined for some arguments
- 8 │ positive n when n > 0 = n
-   │ ────┬───  
-   │     ╰───── this equation does not match every argument
-   │ 
-   │ Note 1: not covered: `positive _`
-   │ 
-   │ Note 2: an arm with a guard does not count toward covering a value
-───╯
+error[E4002]: the equations of `sign` do not cover every argument
+ --> check-fail/exhaustiveness/guarded_equations_cover_nothing.em:2:1
+  |
+2 | sign : Int -> Int
+  | ^^^^ `sign` is not defined for some arguments
+3 | sign n when n > 0 = 1
+  | ---- an equation of `sign`
+4 | sign n when n <= 0 = 0
+  | ---- an equation of `sign`
+  |
+  = note: not covered: `sign _`
+  = note: an arm with a guard does not count toward covering a value
+
+error[E4002]: the equation of `positive` does not cover every argument
+ --> check-fail/exhaustiveness/guarded_equations_cover_nothing.em:7:1
+  |
+7 | positive : Int -> Int
+  | ^^^^^^^^ `positive` is not defined for some arguments
+8 | positive n when n > 0 = n
+  | -------- this equation does not match every argument
+  |
+  = note: not covered: `positive _`
+  = note: an arm with a guard does not count toward covering a value

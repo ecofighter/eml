@@ -3,12 +3,9 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/types/pipe_into_function_parameter.em
 ---
-[E2002] Error: `println` performs `IO`, which this lambda does not allow
-   ╭─[ check-fail/types/pipe_into_function_parameter.em:6:20 ]
-   │
- 6 │ main () = (fn s -> println s) |> each
-   │                    ────┬────  ─┬  
-   │                        ╰────────── this call performs `IO`
-   │                                │  
-   │                                ╰── argument 1 of `|>` does not allow it
-───╯
+error[E2002]: `println` performs `IO`, which this lambda does not allow
+ --> check-fail/types/pipe_into_function_parameter.em:6:20
+  |
+6 | main () = (fn s -> println s) |> each
+  |                    ^^^^^^^^^ this call performs `IO`
+  |                               -- argument 1 of `|>` does not allow it

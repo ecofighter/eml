@@ -3,10 +3,8 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/syntax/or_trailing_pipe.em
 ---
-[E0011] Error: expected a pattern
-   ╭─[ check-fail/syntax/or_trailing_pipe.em:7:13 ]
-   │
- 7 │     | Red | -> True
-   │             ─┬  
-   │              ╰── found `->`
-───╯
+error[E0011]: expected a pattern
+ --> check-fail/syntax/or_trailing_pipe.em:7:13
+  |
+7 |     | Red | -> True
+  |             ^^ found `->`

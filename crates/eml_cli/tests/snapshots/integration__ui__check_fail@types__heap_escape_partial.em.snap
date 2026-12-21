@@ -3,18 +3,13 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/types/heap_escape_partial.em
 ---
-[E2024] Error: a value of the region `h1` can escape its `run_heap`
-   ╭─[ check-fail/types/heap_escape_partial.em:8:5 ]
-   │
- 8 │     set r)
-   │     ──┬──  
-   │       ╰──── here the value of `run_heap` becomes `Int -> <Heap h1 | _> Unit`, which mentions `h1`
-   │
-   ├─[ check-fail/types/heap_escape_partial.em:8:5 ]
-   │
- 6 │   let put = run_heap (fn () ->
-   │             ────┬───  
-   │                 ╰───── the region `h1` of this `run_heap`
-   │ 
-   │ Note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it
-───╯
+error[E2024]: a value of the region `h1` can escape its `run_heap`
+ --> check-fail/types/heap_escape_partial.em:8:5
+  |
+6 |   let put = run_heap (fn () ->
+  |             -------- the region `h1` of this `run_heap`
+7 |     let r = new 1
+8 |     set r)
+  |     ^^^^^ here the value of `run_heap` becomes `Int -> <Heap h1 | _> Unit`, which mentions `h1`
+  |
+  = note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it

@@ -3,12 +3,10 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/linearity/heap_unr_new.em
 ---
-[E3001] Error: a linear value is passed to `keep`, which may use it more than once or not at all
-   ╭─[ check-fail/linearity/heap_unr_new.em:9:11 ]
-   │
- 9 │ keeps f = keep f
-   │           ──┬─  
-   │             ╰─── `keep` is used here
-   │ 
-   │ Note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
-───╯
+error[E3001]: a linear value is passed to `keep`, which may use it more than once or not at all
+ --> check-fail/linearity/heap_unr_new.em:9:11
+  |
+9 | keeps f = keep f
+  |           ^^^^ `keep` is used here
+  |
+  = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once

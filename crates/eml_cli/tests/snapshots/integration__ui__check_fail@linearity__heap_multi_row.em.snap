@@ -3,18 +3,13 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/linearity/heap_multi_row.em
 ---
-[E3006] Error: `twice` keeps a linear value alive across a call that may resume more than once
-    ╭─[ check-fail/linearity/heap_multi_row.em:14:18 ]
-    │
- 14 │   let n = handle twice (fn () -> if choose () then 1 else 2) with
-    │                  ──┬──  
-    │                    ╰──── `twice` is used here
-    │
-    ├─[ check-fail/linearity/heap_multi_row.em:14:18 ]
-    │
-  8 │ twice f = run_heap (fn () ->
-    │           ────┬───  
-    │               ╰───── through this use of `run_heap`
-    │ 
-    │ Note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
-────╯
+error[E3006]: `twice` keeps a linear value alive across a call that may resume more than once
+  --> check-fail/linearity/heap_multi_row.em:14:18
+   |
+ 8 | twice f = run_heap (fn () ->
+   |           -------- through this use of `run_heap`
+...
+14 |   let n = handle twice (fn () -> if choose () then 1 else 2) with
+   |                  ^^^^^ `twice` is used here
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again

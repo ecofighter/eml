@@ -3,24 +3,18 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/linearity/return_clause_across_multi.em
 ---
-[E3006] Error: `f` must be used exactly once, but it is kept alive across a call that may resume more than once
-    ╭─[ check-fail/linearity/return_clause_across_multi.em:14:3 ]
-    │
- 14 │ ╭─▶   handle (if choose () then ask () else 0) with
-    ┆ ┆   
- 16 │ ├─▶     | return n -> FileIn.close f
-    │ │       ──────────────┬─────────────   
-    │ │                     ╰──────────────── the `return` clause captures `f`
-    │ │                                      
-    │ ╰────────────────────────────────────── this handle may perform `choose`, a `multi` operation
-    │
-    ├─[ check-fail/linearity/return_clause_across_multi.em:14:3 ]
-    │
-  6 │   multi choose : Unit -> Bool
-    │         ───┬──  
-    │            ╰──── `choose` is declared `multi` here
-    │ 
-    │ Help: do not capture `f` in the `return` clause
-    │ 
-    │ Note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
-────╯
+error[E3006]: `f` must be used exactly once, but it is kept alive across a call that may resume more than once
+  --> check-fail/linearity/return_clause_across_multi.em:14:3
+   |
+ 6 |   multi choose : Unit -> Bool
+   |         ------ `choose` is declared `multi` here
+...
+14 |   handle (if choose () then ask () else 0) with
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this handle may perform `choose`, a `multi` operation
+15 |     | ctl ask () k -> k 1
+16 |     | return n -> FileIn.close f
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this handle may perform `choose`, a `multi` operation
+   |     ---------------------------- the `return` clause captures `f`
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+   = help: do not capture `f` in the `return` clause

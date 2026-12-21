@@ -3,69 +3,48 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/linearity/local_function_like_lambda.em
 ---
-[E3002] Error: `finish` must be used exactly once, but it is used more than once
-    ╭─[ check-fail/linearity/local_function_like_lambda.em:13:3 ]
-    │
- 13 │   finish ()
-    │   ───┬──  
-    │      ╰──── used again here
-    │
-    ├─[ check-fail/linearity/local_function_like_lambda.em:13:3 ]
-    │
- 12 │   finish ()
-    │   ───┬──  
-    │      ╰──── first used here
-    │ 
-    │ Note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
-────╯
-[E3003] Error: `finish` must be used exactly once, but it is not used
-    ╭─[ check-fail/linearity/local_function_like_lambda.em:18:7 ]
-    │
- 18 │   let finish () = FileIn.close f
-    │       ───┬──  
-    │          ╰──── `finish` is bound here
- 19 │   println "forgot"
-    │                   │ 
-    │                   ╰─ `finish` is not used before the end of this scope
-    │ 
-    │ Help: pass `finish` to `drop`
-    │ 
-    │ Note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
-────╯
-[E3003] Error: `finish` must be used exactly once, but some paths do not use it
-    ╭─[ check-fail/linearity/local_function_like_lambda.em:24:7 ]
-    │
- 24 │   let finish () = FileIn.close f
-    │       ───┬──  
-    │          ╰──── `finish` is bound here
- 25 │   if b then finish () else println "kept"
-    │                            ───────┬──────  
-    │                                   ╰──────── this branch does not use `finish`
-    │ 
-    │ Help: pass `finish` to `drop`
-    │ 
-    │ Note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
-────╯
-[E3006] Error: `finish` must be used exactly once, but it is kept alive across a call that may resume more than once
-    ╭─[ check-fail/linearity/local_function_like_lambda.em:31:11 ]
-    │
- 31 │   let b = choose ()
-    │           ────┬────  
-    │               ╰────── this call may perform `choose`, a `multi` operation
-    │
-    ├─[ check-fail/linearity/local_function_like_lambda.em:31:11 ]
-    │
- 30 │   let finish () = FileIn.close f
-    │       ───┬──  
-    │          ╰──── `finish` is bound here
-    │
-    ├─[ check-fail/linearity/local_function_like_lambda.em:31:11 ]
-    │
-  6 │   multi choose : Unit -> Bool
-    │         ───┬──  
-    │            ╰──── `choose` is declared `multi` here
-    │ 
-    │ Help: finish using `finish` before this call
-    │ 
-    │ Note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
-────╯
+error[E3002]: `finish` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/local_function_like_lambda.em:13:3
+   |
+12 |   finish ()
+   |   ------ first used here
+13 |   finish ()
+   |   ^^^^^^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3003]: `finish` must be used exactly once, but it is not used
+  --> check-fail/linearity/local_function_like_lambda.em:18:7
+   |
+18 |   let finish () = FileIn.close f
+   |       ^^^^^^ `finish` is bound here
+19 |   println "forgot"
+   |                   - `finish` is not used before the end of this scope
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: pass `finish` to `drop`
+
+error[E3003]: `finish` must be used exactly once, but some paths do not use it
+  --> check-fail/linearity/local_function_like_lambda.em:24:7
+   |
+24 |   let finish () = FileIn.close f
+   |       ^^^^^^ `finish` is bound here
+25 |   if b then finish () else println "kept"
+   |                            -------------- this branch does not use `finish`
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: pass `finish` to `drop`
+
+error[E3006]: `finish` must be used exactly once, but it is kept alive across a call that may resume more than once
+  --> check-fail/linearity/local_function_like_lambda.em:31:11
+   |
+ 6 |   multi choose : Unit -> Bool
+   |         ------ `choose` is declared `multi` here
+...
+30 |   let finish () = FileIn.close f
+   |       ------ `finish` is bound here
+31 |   let b = choose ()
+   |           ^^^^^^^^^ this call may perform `choose`, a `multi` operation
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+   = help: finish using `finish` before this call

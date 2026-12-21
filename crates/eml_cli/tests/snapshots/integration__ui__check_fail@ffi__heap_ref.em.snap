@@ -3,17 +3,14 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/ffi/heap_ref.em
 ---
-[E2022] Error: `Ref Unit Int` cannot cross to C here
-   ╭─[ check-fail/ffi/heap_ref.em:4:19 ]
-   │
- 4 │ extern "C" take : Heap.Ref Unit Int -> <IO> Int
-   │                   ────────┬────────  
-   │                           ╰────────── this type has no C counterpart
-───╯
-[E2022] Error: `Ref Unit Int` cannot cross to C here
-   ╭─[ check-fail/ffi/heap_ref.em:5:31 ]
-   │
- 5 │ extern "C" give : Int -> <IO> Heap.Ref Unit Int
-   │                               ────────┬────────  
-   │                                       ╰────────── this type has no C counterpart
-───╯
+error[E2022]: `Ref Unit Int` cannot cross to C here
+ --> check-fail/ffi/heap_ref.em:4:19
+  |
+4 | extern "C" take : Heap.Ref Unit Int -> <IO> Int
+  |                   ^^^^^^^^^^^^^^^^^ this type has no C counterpart
+
+error[E2022]: `Ref Unit Int` cannot cross to C here
+ --> check-fail/ffi/heap_ref.em:5:31
+  |
+5 | extern "C" give : Int -> <IO> Heap.Ref Unit Int
+  |                               ^^^^^^^^^^^^^^^^^ this type has no C counterpart
