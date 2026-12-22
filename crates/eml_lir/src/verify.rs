@@ -345,8 +345,8 @@ fn distinct_effects(program: &Program) -> Result<(), VerifyError> {
 }
 
 /// プログラムが宣言する並びの長さは`MAX_LIST`以下である。エンジンはそれらをブロックの引数と命令の結果にし、16ビットで
-/// 番号を振る。ほかの並び(`jump`と呼び出しの引数と結果、捕獲、`con`、`switch`、`unpack`、`unbox`のフィールド)は、
-/// 本体の検査が数を比べるので、この上限を受け継ぐ。並びの要素を1つずつ見る検査より前に走る(docs/spec/lir.mdの「verifier」)。
+/// 番号を振る。操作と`cfn`の引数も同じ上限で抑える。ほかの並び(`jump`と呼び出しの引数と結果、捕獲、`con`、`switch`、`unpack`、`unbox`のフィールド、`clause`と
+/// `extern`の引数)は、本体の検査が数を比べるので、この上限を受け継ぐ。並びの要素を1つずつ見る検査より前に走る(docs/spec/lir.mdの「verifier」)。
 fn list_lengths(program: &Program) -> Result<(), VerifyError> {
     for layout in &program.layouts {
         for (tag, ctor) in layout.constructors.iter().enumerate() {
@@ -358,6 +358,26 @@ fn list_lengths(program: &Program) -> Result<(), VerifyError> {
                 }
             })?;
         }
+    }
+    for effect in &program.effects {
+        for operation in &effect.operations {
+            let what = || format!("`{}.{}`", effect.name, operation.name);
+            bounded(what, operation.params.len(), "parameters", "an operation").map_err(
+                |message| VerifyError {
+                    function: effect.name.clone(),
+                    message,
+                },
+            )?;
+        }
+    }
+    for cfn in &program.c_functions {
+        let what = || format!("`{}`", cfn.name);
+        bounded(what, cfn.params.len(), "parameters", "a C function").map_err(|message| {
+            VerifyError {
+                function: cfn.name.clone(),
+                message,
+            }
+        })?;
     }
     for function in &program.functions {
         function_lists(function).map_err(|message| VerifyError {

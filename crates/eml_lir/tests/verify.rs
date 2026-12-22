@@ -5483,7 +5483,7 @@ fn a_struct_shape_of_an_unknown_layout_with_a_context_leaf_is_rejected() {
     );
 }
 
-/// 宣言する5つの並びのそれぞれで、長さ`n`のものだけを持つプログラムと、`MAX_LIST`を超えたときの誤りの文。
+/// 宣言する7つの並びのそれぞれで、長さ`n`のものだけを持つプログラムと、`MAX_LIST`を超えたときの誤りの文。
 fn long_lists(n: usize) -> Vec<(String, String)> {
     let ints = |prefix: &str| -> String {
         (0..n)
@@ -5525,11 +5525,22 @@ fn long_lists(n: usize) -> Vec<(String, String)> {
             ),
             format!("an apply has {n} arguments, but an apply has at most 32768 in `h`"),
         ),
+        (
+            format!("effect E {{ op({}) -> int }}\n{main}", many("int")),
+            format!("`E.op` has {n} parameters, but an operation has at most 32768 in `E`"),
+        ),
+        (
+            format!(
+                "cfn \"M.f\" symbol \"c_f\" link [] ({}) -> i64\n{main}",
+                many("i64")
+            ),
+            format!("`M.f` has {n} parameters, but a C function has at most 32768 in `M.f`"),
+        ),
     ]
 }
 
-/// 関数の引数と`rets`、ブロックの引数、コンストラクタのフィールド、`apply`の引数は、どれも`MAX_LIST`個まで受け、
-/// 1つ多ければ断る(docs/spec/lir.mdの「verifier」)。
+/// 関数の引数と`rets`、ブロックの引数、コンストラクタのフィールド、`apply`の引数、操作の引数、`cfn`の引数は、
+/// どれも`MAX_LIST`個まで受け、1つ多ければ断る(docs/spec/lir.mdの「verifier」)。
 #[test]
 fn declared_lists_are_bounded() {
     assert_eq!(eml_lir::MAX_LIST, 32_768);

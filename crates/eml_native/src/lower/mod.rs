@@ -570,8 +570,8 @@ fn hash(text: &str, origins: Option<u64>) -> u64 {
 
 /// 何も宣言する前の、プログラムと`state`だけで決まる確かめ。`program`も最初にこれを呼ぶ。ホストは、moduleを作る
 /// ことやプロセスの表に足すことの前にこれを呼ぶ。返す失敗はどれも`Failure::changed_nothing`で、`state`は元のままである。
-/// 順は、使えない`state` (`Poisoned`)、関数の名前の重なり (`Duplicate`)、`Prelude`の形、入口と始めの関数の結果、
-/// タスクの項が入る関数の形、Cの記号の規則、知っているCの宣言である (docs/spec/lir.mdの「追記」)。
+/// 順は、使えない`state`(`Poisoned`)、関数の名前の重なり(`Duplicate`)、エフェクトの数(`Effects`)、`Prelude`の形、
+/// 入口と始めの関数の結果、タスクの項が入る関数の形、Cの記号の規則、知っているCの宣言である(docs/spec/lir.mdの「追記」)。
 pub fn check(program: &Program, state: &State) -> Result<(), Failure> {
     if state.poisoned {
         return Err(Failure::Poisoned);
