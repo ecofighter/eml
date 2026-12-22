@@ -1,10 +1,11 @@
 //! `Trusted`の2つの構築子と、それが作る表 (docs/spec/lir.mdの「エンジンの約束」、docs/spec/lir.mdの「巻き戻しの地点」)。
 
+use eml_lir::text;
 use eml_lir::unwind::{UnwindPoint, Unwinds};
-use eml_lir::{BlockId, Program, Trusted, VarId, parse};
+use eml_lir::{BlockId, Program, Trusted, VarId};
 
 fn read(text: &str) -> Program {
-    parse(text).unwrap_or_else(|error| panic!("{error}"))
+    text::read(text).unwrap_or_else(|error| panic!("{error}"))
 }
 
 fn point(block: u32, stmt: usize, owned: &[(u32, u32)], landing: Option<u32>) -> UnwindPoint {
@@ -34,6 +35,7 @@ fn unwinds_of<'a>(trusted: &'a Trusted, name: &str) -> &'a Unwinds {
 #[test]
 fn new_refuses_what_the_verifier_refuses() {
     let refused = "\
+entry main
 fn main() -> unit {
   let s.0: obj = const \"kept\"
   return ()
@@ -49,6 +51,7 @@ fn main() -> unit {
     // 関数ごとの走査だけでは当てないプログラム全体の規則。`clause`の印の関数のABIである
     let program_wide = "\
 effect E { op(unit) -> unit }
+entry main
 fn main() -> unit {
   return ()
 }
@@ -61,6 +64,7 @@ internal clause E.op fn g(e.0: cev, x.1: float) -> unit {
     let error = unsafe { Trusted::new(read(program_wide)) }.unwrap_err();
     assert_eq!(error.function, "g", "{error}");
     let accepted = "\
+entry main
 fn main(x.0: obj) -> obj {
   let z.1: obj = extern std.Prelude.exit(1)
   decref x.0
@@ -84,6 +88,7 @@ fn main(x.0: obj) -> obj {
 fn an_unverified_program_has_a_row_at_every_point() {
     let text = "\
 effect Land { land(unit) -> tobj }
+entry entry$main
 fn entry$main() -> unit {
   return ()
 }

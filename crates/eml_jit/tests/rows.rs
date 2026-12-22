@@ -9,7 +9,7 @@ use eml_runtime::{Kind, RunFault};
 
 use crate::common::native::{agree, clif, machine, native, options, program};
 
-const MAIN: &str = "fn entry$main() -> unit {\n  return ()\n}\n";
+const MAIN: &str = "entry entry$main\nfn entry$main() -> unit {\n  return ()\n}\n";
 
 fn kind_of(repr: Repr) -> Kind {
     match repr {
@@ -70,6 +70,7 @@ fn the_rows_are_partitioned() {
 #[test]
 fn println_of_a_shown_int() {
     let text = "\
+entry entry$main
 fn entry$main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(42)
   let u.1: unit = extern std.Prelude.println(s.0) @\"main.em\":1:1
@@ -98,6 +99,7 @@ fn entry$main() -> unit {
 #[test]
 fn float_show_and_float_mod() {
     let text = "\
+entry entry$main
 fn entry$main() -> unit {
   let x.0: float = extern \"core.Prelude.Div Float.%\"(7.5, 2.0)
   let s.1: obj = extern \"core.Prelude.Show Float.show\"(x.0)
@@ -131,6 +133,7 @@ fn string_rows_borrow_their_arguments() {
     let text = "\
 layout core.Prelude.Bool { False, True }
 layout core.Prelude.Ordering { LT, EQ, GT }
+entry entry$main
 fn entry$main() -> unit {
   let a.0: obj = extern \"core.Prelude.Show Int.show\"(12)
   let b.1: obj = extern \"core.Prelude.Show Int.show\"(3)
@@ -352,6 +355,7 @@ mod fatal {
     #[test]
     fn an_overflow_reports_its_position() {
         let text = "\
+entry entry$main
 fn entry$main() -> unit {
   let n.0: int = extern \"core.Prelude.Num Int.+\"(9223372036854775806, 1) @\"main.em\":2:3
   let m.1: int = extern \"core.Prelude.Num Int.+\"(n.0, 1) @\"main.em\":3:7
@@ -372,6 +376,7 @@ fn entry$main() -> unit {
     #[test]
     fn a_fault_without_a_position_names_the_function() {
         let text = "\
+entry entry$main
 fn f(a.0: int, b.1: int) -> int {
   let q.2: int = extern \"core.Prelude.Div Int./\"(a.0, b.1)
   return q.2
@@ -392,6 +397,7 @@ fn entry$main() -> unit {
         // `s.1`は算術の地点をまたいで持つ文字列で、地点は後始末でそれを手放す。致命的な誤りの後はcensusを流さないので、
         // 確かめるのは誤りだけである
         let text = "\
+entry entry$main
 fn f(n.0: int) -> int {
   let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
   let m.2: int = extern \"core.Prelude.Num Int.*\"(n.0, n.0) @\"f.em\":4:9
@@ -449,6 +455,7 @@ fn entry$main() -> unit {
         };
         let result = agree_on(
             "\
+entry entry$main
 fn entry$main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
   let t.1: obj = extern \"core.Prelude.Show Int.show\"(2)

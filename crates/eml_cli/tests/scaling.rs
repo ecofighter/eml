@@ -732,7 +732,7 @@ hide n x = if n <= 0 then Box x else hide (n - 1) x
 /// 関数の名前、関数の値への`apply`は`apply`である。名前の中のハッシュ (`@#`の後) は`…`にまとめる。ループを閉じる
 /// 呼び出しが末尾呼び出しなら、反復の数によらずスタックは伸びない (docs/spec/lir.mdの「末尾の位置の呼び出し」)。
 fn tail_edges(text: &str, function: &str) -> Vec<String> {
-    let shown = eml_lir::pretty(&lir(text));
+    let shown = eml_lir::text::write(&eml_test_support::erase_origins(&lir(text)));
     let mut found = 0;
     let mut edges = Vec::new();
     let mut inside = false;
@@ -1751,7 +1751,7 @@ main () =
 "
         )
     };
-    let shown = eml_lir::pretty(&lir(&program(1)));
+    let shown = eml_lir::text::write(&eml_test_support::erase_origins(&lir(&program(1))));
     assert!(shown.contains("{H="), "{shown}");
     assert_flat(peaks(|n| (program(n), format!("{}\n", n * (n + 1) / 2))));
     assert_eq!(

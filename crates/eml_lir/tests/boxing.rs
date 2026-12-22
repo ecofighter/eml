@@ -1,17 +1,18 @@
 //! box の挿入のパス (docs/spec/lir.md の「box の挿入」)。手で書いた LIR を入力にする。ソースからパイプラインを通す
 //! テストは `eml_core_ir` の tests/boxing.rs にある。
 
-use crate::common::function;
-use eml_lir::{Pass, boxing, parse, passes_until, pretty, verify_lowered, verify_scopes};
+use crate::common::{erase_origins, function};
+use eml_lir::text::{read, write};
+use eml_lir::{Pass, boxing, passes_until, verify_lowered, verify_scopes};
 
 /// 入力がエントリの段の verifier を、出力が範囲の段の verifier を通ることも確かめる。
 fn boxing_text(text: &str) -> String {
-    let mut program = parse(text).unwrap_or_else(|error| panic!("{error}"));
+    let mut program = read(text).unwrap_or_else(|error| panic!("{error}"));
     if let Err(error) = verify_lowered(&program) {
         panic!("the input must verify: {error}\n{text}");
     }
     boxing(&mut program);
-    let shown = pretty(&program);
+    let shown = write(&erase_origins(&program));
     if let Err(error) = verify_scopes(&program) {
         panic!("the output must verify: {error}\n{shown}");
     }
@@ -23,6 +24,7 @@ fn a_value_boxed_by_the_pass_is_passed_on_without_a_new_unbox() {
     // `int` の結果を受け直して `box` した変数を `int` の位置へ渡すときは、`unbox` を作らずに受け直した変数を渡す。
     // translate の出力には現れない形なので、IR のテキストで確かめる
     let text = "\
+entry g
 fn g() -> int {
   return 1
 }
@@ -49,6 +51,7 @@ fn f() -> int {
 fn an_apply_boxes_constant_arguments_like_variables() {
     // `apply` の引数はどれも `tobj` なので、変数の引数も定数の引数も `box` する (docs/spec/lir.md の「box の挿入」)
     let text = "\
+entry f
 fn f(c.0: tobj, n.1: int) -> int {
   let r.2: int = apply c.0(n.1, 5)
   let s.3: int = extern \"core.Prelude.Num Int.+\"(r.2, 1)
@@ -56,6 +59,7 @@ fn f(c.0: tobj, n.1: int) -> int {
 }
 ";
     insta::assert_snapshot!(boxing_text(text), @r#"
+    entry f
     fn f(c.0: tobj, n.1: int) -> int {
       let n.4: tobj = box n.1
       let b.5: tobj = box 5
@@ -72,6 +76,7 @@ fn an_apply_converts_its_arguments_and_result() {
     // `apply` は引数も結果も `tobj` である。結果を `tobj` の新しい変数で受け、元の変数を直後の `unbox` で定義する。
     // 使う所の変数は書き換えない
     let text = "\
+entry f
 fn f(c.0: tobj, n.1: int) -> int {
   let r.2: int = apply c.0(n.1)
   let s.3: int = extern \"core.Prelude.Num Int.+\"(r.2, 1)
@@ -79,6 +84,7 @@ fn f(c.0: tobj, n.1: int) -> int {
 }
 ";
     insta::assert_snapshot!(boxing_text(text), @r#"
+    entry f
     fn f(c.0: tobj, n.1: int) -> int {
       let n.4: tobj = box n.1
       let r.5: tobj = apply c.0(n.4)
@@ -94,6 +100,7 @@ fn a_direct_call_to_a_lambda_converts_nothing() {
     // 内部の関数も型どおりの ABI を持つので、展開しないラムダを直接呼ぶ所に `box` も `unbox` も入らない
     // (docs/spec/lir.md の「関数の ABI」)
     let text = "\
+entry main$lambda0
 internal fn main$lambda0(x.0: float) -> float {
   let y.1: float = extern \"core.Prelude.Num Float.+\"(x.0, 1.0)
   return y.1
@@ -105,6 +112,7 @@ fn main(x.0: float) -> float {
 }
 ";
     insta::assert_snapshot!(boxing_text(text), @r#"
+    entry main$lambda0
     internal fn main$lambda0(x.0: float) -> float {
       let y.1: float = extern "core.Prelude.Num Float.+"(x.0, 1.0)
       return y.1
@@ -122,6 +130,7 @@ fn a_split_boxes_only_its_uniform_positions() {
     // 節の関数は `k` と状態と結果だけが一様である。捕まえた `n` と操作の引数 `x` は `int` のまま受ける
     // (docs/spec/lir.md の「関数の ABI」)
     let text = "\
+entry g
 internal uniform from 2 fn g(n.0: int, x.1: int, k.2: tobj, s.3: int) -> int {
   let t.4: int = extern \"core.Prelude.Num Int.+\"(n.0, x.1)
   let r.5: int = extern \"core.Prelude.Num Int.+\"(t.4, s.3)
@@ -129,6 +138,7 @@ internal uniform from 2 fn g(n.0: int, x.1: int, k.2: tobj, s.3: int) -> int {
 }
 ";
     insta::assert_snapshot!(boxing_text(text), @r#"
+    entry g
     internal uniform from 2 fn g(n.0: int, x.1: int, k.2: tobj, s.6: tobj) -> tobj {
       let s.3: int = unbox s.6
       let t.4: int = extern "core.Prelude.Num Int.+"(n.0, x.1)
@@ -144,6 +154,7 @@ fn closure_arguments_convert_to_the_callee_params() {
     // 型どおりの関数の `closure` は一様な変種 `depth@[_]$uniform` を指し、引数を変種の一様な引数へ変換する。`_` の instance
     // の部分適用では、`int` の `5` を `box` して捕まえる (docs/spec/lir.md の「関数の ABI」)
     let text = "\
+entry \"depth@[_]\"
 fn \"depth@[_]\"(x.0: tobj, n.1: int) -> int {
   return n.1
 }
@@ -170,6 +181,7 @@ fn an_incompatible_tail_position_call_is_not_a_tail_call() {
     // `g` は `tobj` を返し、`f` は `int` を返す。末尾の位置の呼び出しの結果もほかの呼び出しと同じく `unbox` するので、
     // 縮約は末尾呼び出しにしない (docs/spec/lir.md の「末尾の位置の呼び出し」)
     let text = "\
+entry g
 fn g(x.0: tobj) -> tobj {
   return x.0
 }
@@ -178,9 +190,9 @@ fn f(n.0: int) -> int {
   return r.1
 }
 ";
-    let mut program = parse(text).unwrap_or_else(|error| panic!("{error}"));
+    let mut program = read(text).unwrap_or_else(|error| panic!("{error}"));
     passes_until(&mut program, Pass::Contract);
-    insta::assert_snapshot!(function(&pretty(&program), "f"), @"
+    insta::assert_snapshot!(function(&write(&erase_origins(&program)), "f"), @"
     fn f(n.0: int) -> int {
       let n.2: tobj = box n.0
       let r.3: tobj = call g(n.2)
@@ -196,6 +208,7 @@ fn a_constant_that_cannot_go_to_its_position_is_an_internal_error() {
     // 変換の段は直接の呼び出しの引数を比べないので、`obj` の引数に渡す `Int` の定数は box の挿入まで届く。型からは
     // 起きない変換なので、パスはパニックする (docs/spec/lir.md の「box の挿入」)
     let text = "\
+entry h
 fn h(x.0: obj) -> int {
   return 1
 }
@@ -210,7 +223,7 @@ fn f() -> int {
 #[test]
 fn prim_operands_are_converted_like_call_arguments() {
     // `evidence`は状態を`tobj`で受けるので、`int`の状態は`box`して渡す
-    let text = "effect State { get(unit) -> tobj, put(tobj) -> unit }\nfn f(n.0: int) -> unit {\n  let w.1: evv = prim evv_get()\n  let e.2: ev lin = evidence State(n.0, w.1) [&g, &p]\n  let u.5: unit = drop e.2\n  return ()\n}\ninternal clause State.get fn g(e.0: cev, u.1: unit) -> tobj {\n  return ()\n}\ninternal clause State.put fn p(e.0: cev, x.1: tobj) -> unit {\n  return ()\n}\n";
+    let text = "effect State { get(unit) -> tobj, put(tobj) -> unit }\nentry f\nfn f(n.0: int) -> unit {\n  let w.1: evv = prim evv_get()\n  let e.2: ev lin = evidence State(n.0, w.1) [&g, &p]\n  let u.5: unit = drop e.2\n  return ()\n}\ninternal clause State.get fn g(e.0: cev, u.1: unit) -> tobj {\n  return ()\n}\ninternal clause State.put fn p(e.0: cev, x.1: tobj) -> unit {\n  return ()\n}\n";
     insta::assert_snapshot!(function(&boxing_text(text), "f"), @"
     fn f(n.0: int) -> unit {
       let w.1: evv = prim evv_get()
@@ -225,7 +238,7 @@ fn prim_operands_are_converted_like_call_arguments() {
 #[test]
 fn a_prim_result_is_rebound_to_its_row_repr() {
     // `yielding` の結果は `int` なので、`tobj` の変数で受けるなら `int` の新しい変数で受けて `box` する
-    let text = "fn f() -> tobj {\n  let y.0: tobj = prim yielding()\n  return y.0\n}\n";
+    let text = "entry f\nfn f() -> tobj {\n  let y.0: tobj = prim yielding()\n  return y.0\n}\n";
     insta::assert_snapshot!(function(&boxing_text(text), "f"), @"
     fn f() -> tobj {
       let y.1: int = prim yielding()
@@ -239,7 +252,7 @@ fn a_prim_result_is_rebound_to_its_row_repr() {
 fn a_clause_call_uses_the_reprs_of_its_operation() {
     // `put` の `int` の引数へ `tobj` の n.2 を `unbox` して渡す。`get` の結果は末尾の位置でも操作の `int` で受け直し、
     // `box` して返す
-    let text = "effect Counter { get(unit) -> int, put(int) -> unit }\nfn f(n.2: tobj) -> tobj {\n  let u.3: unit = clause Counter.put(n.2)\n  let m.5: tobj = clause Counter.get(())\n  return m.5\n}\n";
+    let text = "effect Counter { get(unit) -> int, put(int) -> unit }\nentry f\nfn f(n.2: tobj) -> tobj {\n  let u.3: unit = clause Counter.put(n.2)\n  let m.5: tobj = clause Counter.get(())\n  return m.5\n}\n";
     insta::assert_snapshot!(function(&boxing_text(text), "f"), @"
     fn f(n.2: tobj) -> tobj {
       let n.6: int = unbox n.2
@@ -254,7 +267,7 @@ fn a_clause_call_uses_the_reprs_of_its_operation() {
 #[test]
 fn a_clause_function_takes_the_reprs_of_its_operation() {
     // 引数 n は `put` の `int` になり、エントリで元の `tobj` の変数を `box` で定義する。`ret` は `unit` になる
-    let text = "effect Counter { get(unit) -> int, put(int) -> unit }\nfn main() -> unit {\n  let w.0: evv = prim evv_get()\n  let e.1: ev lin = evidence Counter(0, w.0) [&h, &g]\n  return ()\n}\ninternal yields clause Counter.put fn g(e.0: cev, n.1: tobj) -> tobj {\n  return ()\n}\ninternal clause Counter.get fn h(e.0: cev, u.1: unit) -> int {\n  return 0\n}\n";
+    let text = "effect Counter { get(unit) -> int, put(int) -> unit }\nentry main\nfn main() -> unit {\n  let w.0: evv = prim evv_get()\n  let e.1: ev lin = evidence Counter(0, w.0) [&h, &g]\n  return ()\n}\ninternal yields clause Counter.put fn g(e.0: cev, n.1: tobj) -> tobj {\n  return ()\n}\ninternal clause Counter.get fn h(e.0: cev, u.1: unit) -> int {\n  return 0\n}\n";
     let shown = boxing_text(text);
     insta::assert_snapshot!(function(&shown, "g"), @"
     internal yields clause Counter.put fn g(e.0: cev, n.2: int) -> unit {
@@ -276,7 +289,7 @@ fn a_clause_function_takes_the_reprs_of_its_operation() {
 fn a_clause_function_keeps_its_captures_uniform() {
     // `int` の捕獲は `tobj` で受けてエントリで `unbox` し、`closure` は捕獲を `box` して渡す。evidence と `get` の引数と
     // `ret` はすでに操作の表と合っている
-    let text = "effect Counter { get(unit) -> int, put(int) -> unit }\nfn main(k.0: int) -> unit {\n  let w.1: evv = prim evv_get()\n  let e.2: ev lin = evidence Counter((), w.1) [closure g(k.0), &p]\n  return ()\n}\ninternal yields clause Counter.get fn g(k.0: int, e.1: cev, u.2: unit) -> int {\n  return k.0\n}\ninternal clause Counter.put fn p(e.0: cev, n.1: int) -> unit {\n  return ()\n}\n";
+    let text = "effect Counter { get(unit) -> int, put(int) -> unit }\nentry main\nfn main(k.0: int) -> unit {\n  let w.1: evv = prim evv_get()\n  let e.2: ev lin = evidence Counter((), w.1) [closure g(k.0), &p]\n  return ()\n}\ninternal yields clause Counter.get fn g(k.0: int, e.1: cev, u.2: unit) -> int {\n  return k.0\n}\ninternal clause Counter.put fn p(e.0: cev, n.1: int) -> unit {\n  return ()\n}\n";
     let shown = boxing_text(text);
     insta::assert_snapshot!(function(&shown, "g"), @"
     internal yields clause Counter.get fn g(k.3: tobj, e.1: cev, u.2: unit) -> int {
@@ -297,7 +310,7 @@ fn a_clause_function_keeps_its_captures_uniform() {
 #[test]
 fn a_never_clause_call_is_not_rebound() {
     // `never` の操作の節の呼び出しは戻らないので、`int` の束縛を受け直さず、`return` にも変換を入れない
-    let text = "effect Fail { never fail(tobj) -> never }\nyields fn f(s.2: obj) -> int {\n  let r.3: int = clause Fail.fail(s.2)\n  return r.3\n}\n";
+    let text = "effect Fail { never fail(tobj) -> never }\nentry f\nyields fn f(s.2: obj) -> int {\n  let r.3: int = clause Fail.fail(s.2)\n  return r.3\n}\n";
     insta::assert_snapshot!(function(&boxing_text(text), "f"), @"
     yields fn f(s.2: obj) -> int {
       let r.3: int = clause Fail.fail(s.2)
@@ -310,7 +323,7 @@ fn a_never_clause_call_is_not_rebound() {
 fn the_uses_of_a_never_clause_binder_are_not_converted() {
     // `int` の束縛を `tobj` の位置 (一様な `apply` の引数と `tobj` の `ret` の `return`) へ渡しても `box` しない。使いには制御が
     // 届かないからである
-    let text = "effect Fail { never fail(tobj) -> never }\nyields fn f(s.2: obj, k.3: tobj) -> tobj {\n  let r.4: int = clause Fail.fail(s.2)\n  let t.5: tobj = apply k.3(r.4)\n  return t.5\n}\nyields fn g(s.2: obj) -> tobj {\n  let r.3: int = clause Fail.fail(s.2)\n  return r.3\n}\n";
+    let text = "effect Fail { never fail(tobj) -> never }\nentry f\nyields fn f(s.2: obj, k.3: tobj) -> tobj {\n  let r.4: int = clause Fail.fail(s.2)\n  let t.5: tobj = apply k.3(r.4)\n  return t.5\n}\nyields fn g(s.2: obj) -> tobj {\n  let r.3: int = clause Fail.fail(s.2)\n  return r.3\n}\n";
     let shown = boxing_text(text);
     insta::assert_snapshot!(function(&shown, "f"), @"
     yields fn f(s.2: obj, k.3: tobj) -> tobj {
@@ -330,7 +343,7 @@ fn the_uses_of_a_never_clause_binder_are_not_converted() {
 #[test]
 fn the_result_of_exit_is_not_converted() {
     // 戻らない extern の `int` の束縛を `tobj` を返す `return` に渡しても、受け直さず `box` もしない
-    let text = "fn f(n.0: int) -> tobj {\n  let t.1: int = extern std.Prelude.exit(n.0)\n  return t.1\n}\n";
+    let text = "entry f\nfn f(n.0: int) -> tobj {\n  let t.1: int = extern std.Prelude.exit(n.0)\n  return t.1\n}\n";
     insta::assert_snapshot!(function(&boxing_text(text), "f"), @"
     fn f(n.0: int) -> tobj {
       let t.1: int = extern std.Prelude.exit(n.0)
@@ -342,7 +355,7 @@ fn the_result_of_exit_is_not_converted() {
 #[test]
 fn a_clause_function_unboxes_its_return_to_a_scalar_operation_result() {
     // `Counter.get` の結果は `int` なので、節の関数の `ret` を `int` にし、`tobj` の値を返す `return` の前で `unbox` する
-    let text = "effect Counter { get(unit) -> int, put(int) -> unit }\nfn main() -> unit {\n  let w.0: evv = prim evv_get()\n  let e.1: ev lin = evidence Counter((), w.0) [&g, &p]\n  return ()\n}\ninternal yields clause Counter.get fn g(e.0: cev, u.1: unit) -> tobj {\n  let s.2: tobj = prim ev_take_state(e.0)\n  return s.2\n}\ninternal clause Counter.put fn p(e.0: cev, n.1: int) -> unit {\n  return ()\n}\n";
+    let text = "effect Counter { get(unit) -> int, put(int) -> unit }\nentry main\nfn main() -> unit {\n  let w.0: evv = prim evv_get()\n  let e.1: ev lin = evidence Counter((), w.0) [&g, &p]\n  return ()\n}\ninternal yields clause Counter.get fn g(e.0: cev, u.1: unit) -> tobj {\n  let s.2: tobj = prim ev_take_state(e.0)\n  return s.2\n}\ninternal clause Counter.put fn p(e.0: cev, n.1: int) -> unit {\n  return ()\n}\n";
     insta::assert_snapshot!(function(&boxing_text(text), "g"), @"
     internal yields clause Counter.get fn g(e.0: cev, u.1: unit) -> int {
       let s.2: tobj = prim ev_take_state(e.0)
@@ -355,7 +368,7 @@ fn a_clause_function_unboxes_its_return_to_a_scalar_operation_result() {
 #[test]
 fn a_never_clause_function_returns_obj() {
     // `never` の操作の節のエントリはダミーの物体を返すので、`ret` は `obj` になる
-    let text = "effect Fail { never fail(tobj) -> never }\nfn main() -> unit {\n  let w.0: evv = prim evv_get()\n  let e.1: ev lin = evidence Fail((), w.0) [&g]\n  return ()\n}\ninternal yields clause Fail.fail fn g(e.0: cev, s.1: tobj) -> tobj {\n  let d.2: obj = prim dummy()\n  return d.2\n}\n";
+    let text = "effect Fail { never fail(tobj) -> never }\nentry main\nfn main() -> unit {\n  let w.0: evv = prim evv_get()\n  let e.1: ev lin = evidence Fail((), w.0) [&g]\n  return ()\n}\ninternal yields clause Fail.fail fn g(e.0: cev, s.1: tobj) -> tobj {\n  let d.2: obj = prim dummy()\n  return d.2\n}\n";
     insta::assert_snapshot!(function(&boxing_text(text), "g"), @"
     internal yields clause Fail.fail fn g(e.0: cev, s.1: tobj) -> obj {
       let d.2: obj = prim dummy()
@@ -376,6 +389,7 @@ fn case_field_in_branches(both: bool) -> String {
         "\
 layout core.Prelude.Bool {{ False, True }}
 layout Option {{ None, Some(tobj) }}
+entry f
 fn f(o.0: tobj, c.1: enum) -> tobj {{
   switch o.0 Option {{ #0 -> b1, #1(y.2: int) -> b2 }}
 b1:
@@ -445,6 +459,7 @@ fn a_case_field_used_as_a_scalar_in_two_branches_is_unboxed_at_their_common_domi
 fn a_case_field_never_used_as_a_scalar_is_not_unboxed() {
     let text = "\
 layout Option { None, Some(tobj) }
+entry f
 fn f(o.0: tobj) -> tobj {
   switch o.0 Option { #0 -> b1, #1(y.1: int) -> b2 }
 b1:
@@ -473,6 +488,7 @@ fn case_field_before_a_join(arg5: &str, join: &str) -> String {
         "\
 layout core.Prelude.Bool {{ False, True }}
 layout Option {{ None, Some(tobj) }}
+entry f
 fn f(o.0: tobj, c.1: enum, d.2: enum) -> int {{
   switch o.0 Option {{ #0 -> b1, #1(y.3: int) -> b2 }}
 b1:
@@ -555,6 +571,7 @@ fn boxing_converts_extern_tobj_boundaries() {
     // 型変数の位置の引数と結果は `tobj` である。`int` の結果は受け直して `unbox` し、`int` の引数は `box` する
     // (docs/spec/lir.md の「box の挿入」)
     let text = "\
+entry read
 fn read(a.0: obj, i.1: int) -> int {
   let x.2: int = extern \"std.Array.get\"(a.0, i.1)
   return x.2
@@ -593,6 +610,7 @@ fn a_struct_passed_to_a_uniform_position_is_boxed() {
 layout (,) { (,)(tobj, tobj) }
 layout Option { None, Some(tobj) }
 layout P { P(tobj, tobj) }
+entry f
 fn f(c.0: tobj, v.1: P{int, obj lin} lin) -> obj lin {
   let r.2: P{int, obj lin} lin = apply c.0(v.1)
   let o.3: tobj lin = con Option #1(r.2)
@@ -604,6 +622,7 @@ fn f(c.0: tobj, v.1: P{int, obj lin} lin) -> obj lin {
     layout (,) { (,)(tobj, tobj) }
     layout Option { None, Some(tobj) }
     layout P { P(tobj, tobj) }
+    entry f
     fn f(c.0: tobj, v.1: P{int, obj lin} lin) -> obj lin {
       let v.5: obj lin = box v.1
       let r.6: tobj lin = apply c.0(v.5)
@@ -623,6 +642,7 @@ fn a_struct_parameter_in_a_uniform_position_is_unboxed_at_entry() {
     let text = "\
 layout P { P(tobj, tobj) }
 effect Put { put(obj) -> unit }
+entry g
 internal uniform from 1 fn g(c.0: P{int, float}, k.1: tobj, s.2: P{int, float}) -> P{int, float} {
   unpack c.0 P #0(a.3: int, b.4: float)
   unpack s.2 P #0(x.5: int, y.6: float)
@@ -667,6 +687,7 @@ fn a_struct_bound_to_a_par_is_unboxed_from_its_obj_pair() {
     // (docs/spec/lir.mdの「boxの挿入」)
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry f
 fn f(a.0: tobj, b.1: tobj) -> float {
   let t.2: (,){float, int} = par (,) #0(a.0, b.1)
   unpack t.2 (,) #0(x.3: float, y.4: int)
@@ -679,6 +700,7 @@ fn g(a.0: tobj, b.1: tobj) -> obj {
 ";
     insta::assert_snapshot!(boxing_text(text), @"
     layout (,) { (,)(tobj, tobj) }
+    entry f
     fn f(a.0: tobj, b.1: tobj) -> float {
       let t.5: obj = par (,) #0(a.0, b.1)
       let t.2: (,){float, int} = unbox t.5

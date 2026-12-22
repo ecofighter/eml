@@ -905,6 +905,7 @@ main () =
         let text = "\
 layout (,) { (,)(tobj, tobj) }
 effect core.Prelude.Panic { never panicked(obj) -> never }
+entry main
 fn main() -> unit {
   let t.0: obj = par (,) #0(&forever, &twice)
   decref t.0
@@ -1057,6 +1058,7 @@ main () =
                 "\
 layout (,) {{ (,)(tobj, tobj) }}
 effect core.Prelude.Panic {{ never panicked(obj) -> never }}
+entry main
 fn main() -> unit {{
   let t.0: obj = par (,) #0(&{left}, &{right})
   decref t.0

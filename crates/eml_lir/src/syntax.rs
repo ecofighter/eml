@@ -1,13 +1,14 @@
-//! Core IR と LIR のテキスト形式が共有する部品 (docs/implementation/testing.md の「LIR のテキストの形」と
-//! 「Core IR のテキストの形」)。
-//! 2つの IR に共通する命令は同じ表示になるので、表示と読み込みの部品をここに1つずつ置く。
-//! 部品はどちらの IR の型も名前で使わない。命令の列を読んで書く所 (ブロックの文と終端、右辺、呼び出し) だけを、
-//! IR ごとに書く (docs/implementation/testing.md の「Core IR のテキストの形」)。
+//! Core IRとLIRのテキストの形が共有する部品(docs/spec/lir.mdの「テキストの形」、docs/spec/core-ir.mdの
+//! 「テキストの形」)。
+//! 2つのIRに共通する命令は同じに書くので、書き手と読み手の部品をここに1つずつ置く。
+//! 部品はどちらのIRの型も名前で使わない。命令の列を読んで書く所(ブロックの文と終端、右辺、呼び出し)だけを、
+//! IRごとに書く。
 
 use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::num::NonZeroU32;
 
+use eml_extern::text::{quote, read_float, unquote};
 use eml_extern::{
     CFnId, CFunction, CHandleId, CHandleType, CInt, CLibrary, CLink, CParam, CRet, ExternRef, Os,
 };
@@ -16,11 +17,11 @@ use rustc_hash::FxHashMap;
 use crate::origins::{self, At, Scope, ScopeId, Source, SourceId, SourceKind, Span};
 use crate::{
     Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, FloatBits, FnIdx, Immediates, Layout,
-    LayoutCtor, LayoutId, Loc, Mark, MaskItem, OpRet, OperationInfo, ParseError, Prim, Repr,
+    LayoutCtor, LayoutId, Loc, Mark, MaskItem, OpRet, OperationInfo, Prim, ReadError, Repr,
     StructShape, Structs, VarId, VarInfo,
 };
 
-/// エフェクトの名前。表にない番号は `#N` で書く。誤りを含む IR も表示でき、`parse` が読み戻せて、verifier がその番号を
+/// エフェクトの名前。表にない番号は`#N`で書く。誤りを含むIRも書けて、`read`が読み戻せて、verifierがその番号を
 /// 報告できるようにするためである。
 pub fn effect_text(effects: &[EffectInfo], effect: u32) -> String {
     effects
@@ -73,18 +74,23 @@ pub fn prim_text(effects: &[EffectInfo], prim: &Prim) -> String {
     }
 }
 
-/// 関数と extern の行の名前。単相化の instance の名前 (`id@[Int, String]`) と instance の extern の行の名前
-/// (`core.Prelude.Eq Int.==`) は、テキストの形の字句の区切りを含むので、文字列と同じ逃がし方で引用符で囲む
-/// (docs/implementation/testing.md の「LIR のテキストの形」)。row のビットを書いた名前 (`twice<e>`) も同じく
-/// 囲む (docs/spec/core-ir.md の「row のビットと instance の鍵」)。バージョンの名前 (`f#3`) とハッシュの名前 (`f@#…`) は
-/// タグの字 `#` を含むので、これも囲む (docs/spec/core-ir.md の「変換の規則」)。
+/// 関数、extern、`cfn`、`chandle`の名前。空でなく、どの字も0x21〜0x7Eにあり、字句を区切る字と`< > #`のどれも
+/// 持たない名前だけを素で書き、ほかは`quote`で引用する(docs/spec/lir.mdの「字句」)。名前はいつも決まった語の後に
+/// 来るので、キーワードや数と同じ名前も素のままで曖昧にならない。
 pub fn function_name(name: &str) -> Cow<'_, str> {
-    let separates = |c: char| c.is_whitespace() || "(){}[],\"<>#".contains(c);
-    if name.is_empty() || name.contains(separates) {
-        format!("{name:?}").into()
-    } else {
+    if is_bare_name(name) {
         name.into()
+    } else {
+        quote(name).into()
     }
+}
+
+/// 素で書く名前。読み手は、素で書ける名前の引用と、素で書けない名前の素の綴りを断る。
+fn is_bare_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| (0x21..=0x7e).contains(&byte) && !b"(){}[],\"<>#".contains(&byte))
 }
 
 /// 配置の名前。表にない番号は、エフェクトと同じく `#N` で書く。
@@ -163,92 +169,73 @@ pub(crate) const REPRS: [Repr; 10] = [
     Repr::Unit,
 ];
 
-pub fn lex(text: &str) -> Result<Vec<Token>, ParseError> {
+/// テキストを字句に分ける。字句はASCIIで決める。文字列の外は0x21〜0x7Eの字、空白、LFだけで、ほか(TAB、CR、
+/// 非ASCII)は読みの誤りである。文字列は`eml_extern::text::unquote`が読むので、綴りは`quote`が書くものだけである
+/// (docs/spec/lir.mdの「字句」)。
+pub fn lex(text: &str) -> Result<Vec<Token>, ReadError> {
     let mut tokens = Vec::new();
     let mut line = 1;
-    let mut chars = text.chars().peekable();
-    while let Some(&c) = chars.peek() {
-        if c == '\n' {
-            line += 1;
-            chars.next();
-        } else if c.is_whitespace() {
-            chars.next();
-        } else if PUNCTS.contains(&c) {
-            chars.next();
-            tokens.push(Token {
-                tok: Tok::Punct(c),
-                line,
-            });
-        } else if c == '"' {
-            chars.next();
-            let value = string_literal(&mut chars, line)?;
-            tokens.push(Token {
-                tok: Tok::Str(value),
-                line,
-            });
-        } else {
-            let mut word = String::new();
-            while let Some(&c) = chars.peek() {
-                if c.is_whitespace() || PUNCTS.contains(&c) || c == '"' {
-                    break;
-                }
-                word.push(c);
-                chars.next();
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        match byte {
+            b'\n' => {
+                line += 1;
+                at += 1;
             }
-            tokens.push(Token {
-                tok: Tok::Word(word),
-                line,
-            });
+            b' ' => at += 1,
+            b'"' => {
+                let (value, used) = unquote(&text[at..]).ok_or_else(|| {
+                    error(
+                        line,
+                        "a string is not closed or is not written as `quote` writes it",
+                    )
+                })?;
+                tokens.push(Token {
+                    tok: Tok::Str(value),
+                    line,
+                });
+                at += used;
+            }
+            _ if PUNCTS.contains(&(byte as char)) => {
+                tokens.push(Token {
+                    tok: Tok::Punct(byte as char),
+                    line,
+                });
+                at += 1;
+            }
+            0x21..=0x7e => {
+                let start = at;
+                while let Some(&byte) = bytes.get(at) {
+                    if !(0x21..=0x7e).contains(&byte)
+                        || byte == b'"'
+                        || PUNCTS.contains(&(byte as char))
+                    {
+                        break;
+                    }
+                    at += 1;
+                }
+                tokens.push(Token {
+                    tok: Tok::Word(text[start..at].to_string()),
+                    line,
+                });
+            }
+            _ => {
+                let c = text[at..]
+                    .chars()
+                    .next()
+                    .expect("a byte starts a character");
+                return Err(error(
+                    line,
+                    format!(
+                        "{} outside a string; only printable ASCII, spaces and newlines are allowed there",
+                        quote(&c.to_string())
+                    ),
+                ));
+            }
         }
     }
     Ok(tokens)
-}
-
-/// `pretty` は文字列定数とパスを Rust の `{:?}` で書くので、その逃がし方を戻す。
-fn string_literal(
-    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
-    line: usize,
-) -> Result<String, ParseError> {
-    let error = |message: &str| ParseError {
-        line,
-        message: message.to_string(),
-    };
-    let mut value = String::new();
-    loop {
-        match chars.next() {
-            None | Some('\n') => return Err(error("a string is not closed")),
-            Some('"') => return Ok(value),
-            Some('\\') => match chars.next() {
-                Some('"') => value.push('"'),
-                Some('\'') => value.push('\''),
-                Some('\\') => value.push('\\'),
-                Some('n') => value.push('\n'),
-                Some('r') => value.push('\r'),
-                Some('t') => value.push('\t'),
-                Some('0') => value.push('\0'),
-                Some('u') => {
-                    if chars.next() != Some('{') {
-                        return Err(error("`\\u` needs `{`"));
-                    }
-                    let mut hex = String::new();
-                    loop {
-                        match chars.next() {
-                            Some('}') => break,
-                            Some(c) if c.is_ascii_hexdigit() => hex.push(c),
-                            _ => return Err(error("a `\\u{…}` escape is not closed")),
-                        }
-                    }
-                    let c = u32::from_str_radix(&hex, 16)
-                        .ok()
-                        .and_then(char::from_u32)
-                        .ok_or_else(|| error("a `\\u{…}` escape is not a character"))?;
-                    value.push(c);
-                }
-                _ => return Err(error("an unknown escape in a string")),
-            },
-            Some(c) => value.push(c),
-        }
-    }
 }
 
 /// C の整数の幅の字。引数と結果で同じ字を使う。
@@ -327,7 +314,7 @@ fn is_digits(digits: &str) -> bool {
 
 /// 整数の定数の書き方。`-` と数字だけでできた語のうち、表示と同じ形のものを `Ok(true)` にする。同じ理由で `-0` も
 /// 読まない。数字でできているのに表示と違う形の語は、変数の形の誤りにせず、ここで報告する。
-fn int_word(word: &str, line: usize) -> Result<bool, ParseError> {
+fn int_word(word: &str, line: usize) -> Result<bool, ReadError> {
     let digits = word.strip_prefix('-').unwrap_or(word);
     if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
         return Ok(false);
@@ -341,23 +328,22 @@ fn int_word(word: &str, line: usize) -> Result<bool, ParseError> {
     Ok(true)
 }
 
-/// 浮動小数の定数の書き方。`inf`、`-inf`、`NaN` と、数字か `-` と数字で始まる整数でない語を浮動小数の定数として
-/// 読み、Rust の `{:?}` で表示し直すと同じ語になるものだけを受ける。変数の名前は数字で始まらないので、`x.0` は変数の
-/// ままである。数字で始まるのに表示と違う形の語 (`1.50`、`1e+16`、`2x`) は、変数の形の誤りにせず、ここで報告する。
-/// 整数の語は先に `int_word` が取る。
-fn float_word(word: &str, line: usize) -> Result<Option<FloatBits>, ParseError> {
+/// 浮動小数の定数の書き方。`inf`、`-inf`、`NaN`と、数字か`-`と数字で始まる整数でない語を浮動小数の定数として
+/// 読み、`eml_extern::text::write_float`が書く綴りだけを受ける。変数の名前は数字で始まらないので、`x.0`は変数の
+/// ままである。数字で始まるのに綴りの違う語(`1.50`、`1e+16`、`2x`)は、変数の形の誤りにせず、ここで報告する。
+/// 整数の語は先に`int_word`が取る。
+fn float_word(word: &str, line: usize) -> Result<Option<FloatBits>, ReadError> {
     let digits = word.strip_prefix('-').unwrap_or(word);
     let numeric = digits.starts_with(|c: char| c.is_ascii_digit());
     if !numeric && !matches!(word, "inf" | "-inf" | "NaN") {
         return Ok(None);
     }
-    match word.parse::<f64>() {
-        Ok(value) if format!("{value:?}") == word => Ok(Some(FloatBits::new(value))),
-        _ => Err(error(
+    read_float(word).map(Some).ok_or_else(|| {
+        error(
             line,
-            format!("`{word}` is not a float constant in Rust `{{:?}}` form"),
-        )),
-    }
+            format!("`{word}` is not written as a float constant prints"),
+        )
+    })
 }
 
 /// 関数の中で読んだ変数。番号を名前から切り出すので、同じ番号の変数が同じ名前で書かれているかを確かめる。
@@ -428,6 +414,8 @@ pub struct Reader<'t> {
     effects: Vec<EffectInfo>,
     effect_ids: FxHashMap<String, u32>,
     functions: FxHashMap<String, FnIdx>,
+    /// `entry`の行が指すエントリの関数。
+    entry: Option<FnIdx>,
     /// `root`の行が指す始めの関数。
     root: Option<FnIdx>,
     strings: Vec<String>,
@@ -452,6 +440,7 @@ impl<'t> Reader<'t> {
             effects: Vec::new(),
             effect_ids: FxHashMap::default(),
             functions: FxHashMap::default(),
+            entry: None,
             root: None,
             strings: Vec::new(),
             string_ids: FxHashMap::default(),
@@ -464,8 +453,9 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// 関数の前の、配置、エフェクト、Cのハンドルの型とCの関数の宣言と、`root`の行。続けて関数の名前に番号を振る。
-    pub fn declarations(&mut self) -> Result<(), ParseError> {
+    /// 関数の前の、配置、エフェクト、Cのハンドルの型とCの関数の宣言と、`entry`と`root`の行。続けて関数の名前に番号を
+    /// 振る。`entry`の行は必ずあり、`cfn`の行の後、`root`の行の前に置く(docs/spec/lir.mdの「文法」)。
+    pub fn declarations(&mut self) -> Result<(), ReadError> {
         while self.at_word("layout") {
             self.layout()?;
         }
@@ -478,6 +468,11 @@ impl<'t> Reader<'t> {
         while self.at_word("cfn") {
             self.c_function()?;
         }
+        if !self.at_word("entry") {
+            return Err(self.error_here("expected the `entry` line after the declarations"));
+        }
+        let entry_line = self.expect_word("entry")?;
+        let entry = self.name()?;
         let root = if self.at_word("root") {
             let line = self.expect_word("root")?;
             Some((self.name()?, line))
@@ -485,7 +480,8 @@ impl<'t> Reader<'t> {
             None
         };
         self.declare_functions()?;
-        // `root`の行は関数より前にあるので、名前は関数に番号を振ってから引く
+        // `entry`と`root`の行は関数より前にあるので、名前は関数に番号を振ってから引く
+        self.entry = Some(self.resolve_function(&entry, entry_line)?);
         if let Some((name, line)) = root {
             self.root = Some(self.resolve_function(&name, line)?);
         }
@@ -496,17 +492,12 @@ impl<'t> Reader<'t> {
         self.peek().is_none()
     }
 
-    /// 関数を読み終えた後の表。エントリは `entry$main` という名前の関数で、なければ最初の関数である。
-    pub fn finish(self) -> Result<Tables, ParseError> {
-        // 読めた関数は、どれも `declare_functions` が番号を振っている
-        if self.functions.is_empty() {
-            return Err(self.error_here("a program needs a function"));
-        }
-        let entry = self
-            .functions
-            .get("entry$main")
-            .copied()
-            .unwrap_or(FnIdx(0));
+    /// 関数を読み終えた後の表。
+    pub fn finish(self) -> Result<Tables, ReadError> {
+        // `entry`の行は関数の名前を引くので、関数のないテキストは`declarations`が断っている
+        let Some(entry) = self.entry else {
+            return Err(self.error_here("a program needs an `entry` line"));
+        };
         Ok(Tables {
             entry,
             root: self.root,
@@ -522,7 +513,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `layout Name { Ctor, Ctor(repr, ..) }`。配置は書いた順に番号が付く。
-    fn layout(&mut self) -> Result<(), ParseError> {
+    fn layout(&mut self) -> Result<(), ReadError> {
         let line = self.expect_word("layout")?;
         let name = self.layout_name()?;
         // 参照の `#N` は表の番号と読むので、`#` で始まる名前の配置は名前で引けない
@@ -534,7 +525,7 @@ impl<'t> Reader<'t> {
             let fields = if p.at_punct('(') {
                 let line = p.line();
                 let fields = p.list('(', ')', |p| p.repr())?;
-                // `pretty` はフィールドのないコンストラクタに括弧を書かない
+                // 書き手はフィールドのないコンストラクタに括弧を書かない
                 if fields.is_empty() {
                     return Err(error(line, "an empty field list"));
                 }
@@ -568,7 +559,7 @@ impl<'t> Reader<'t> {
     }
 
     /// 配置とコンストラクタの名前。語か、タプルの名前 `(,)`、`(,,)` である。
-    fn layout_name(&mut self) -> Result<String, ParseError> {
+    fn layout_name(&mut self) -> Result<String, ReadError> {
         if self.at_tuple_name() {
             self.pos += 1;
             let mut name = String::from("(");
@@ -584,7 +575,7 @@ impl<'t> Reader<'t> {
 
     /// 配置の名前か `#N`。`#N` は、`mask` と操作の番号と同じく表の番号で、表にない番号も書ける。表にない番号は、
     /// 誤りを含む IR を verifier に渡すテストのためにある。
-    pub fn layout_ref(&mut self) -> Result<LayoutId, ParseError> {
+    pub fn layout_ref(&mut self) -> Result<LayoutId, ReadError> {
         let line = self.line();
         let tuple = self.at_tuple_name();
         if !(tuple || matches!(self.peek(), Some(Tok::Word(_)))) {
@@ -592,6 +583,13 @@ impl<'t> Reader<'t> {
         }
         let name = self.layout_name()?;
         if let Some(number) = tag_number(&name) {
+            // 綴りを1つにするため、表の中の配置は名前で書く
+            if let Some(layout) = self.layouts.get(number as usize) {
+                return Err(error(
+                    line,
+                    format!("write the layout `{}` by name, not `{name}`", layout.name),
+                ));
+            }
             return Ok(LayoutId(number));
         }
         self.layout_ids
@@ -600,13 +598,13 @@ impl<'t> Reader<'t> {
             .ok_or_else(|| error(line, format!("unknown layout `{name}`")))
     }
 
-    pub fn ctor(&mut self) -> Result<Ctor, ParseError> {
+    pub fn ctor(&mut self) -> Result<Ctor, ReadError> {
         let layout = self.layout_ref()?;
         let tag = self.tag()?;
         Ok(Ctor { layout, tag })
     }
 
-    fn effect(&mut self) -> Result<(), ParseError> {
+    fn effect(&mut self) -> Result<(), ReadError> {
         let line = self.expect_word("effect")?;
         let name = self.word()?;
         let declared = self.list('{', '}', |p| {
@@ -633,13 +631,13 @@ impl<'t> Reader<'t> {
     }
 
     /// `chandle "T" [drop "symbol"] link [..]`。
-    fn c_handle(&mut self) -> Result<(), ParseError> {
+    fn c_handle(&mut self) -> Result<(), ReadError> {
         let line = self.expect_word("chandle")?;
         let name = self.quoted("a C handle type name")?;
         if self.c_handles.iter().any(|handle| handle.name == name) {
             return Err(error(
                 line,
-                format!("C handle type {name:?} is declared twice"),
+                format!("C handle type {} is declared twice", quote(&name)),
             ));
         }
         let dtor = if self.at_word("drop") {
@@ -654,7 +652,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `cfn "M.f" symbol "f" [pure] [blocking] link [..] (param, ..) -> ret`。
-    fn c_function(&mut self) -> Result<(), ParseError> {
+    fn c_function(&mut self) -> Result<(), ReadError> {
         let line = self.expect_word("cfn")?;
         let name = self.quoted("a C function name")?;
         if self
@@ -664,7 +662,7 @@ impl<'t> Reader<'t> {
         {
             return Err(error(
                 line,
-                format!("C function {name:?} is declared twice"),
+                format!("C function {} is declared twice", quote(&name)),
             ));
         }
         self.expect_word("symbol")?;
@@ -688,7 +686,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `link [linux "name", macos framework "name", ..]`。
-    fn c_links(&mut self) -> Result<Vec<CLink>, ParseError> {
+    fn c_links(&mut self) -> Result<Vec<CLink>, ReadError> {
         self.expect_word("link")?;
         self.list('[', ']', |p| {
             let line = p.line();
@@ -708,7 +706,7 @@ impl<'t> Reader<'t> {
         })
     }
 
-    fn c_param(&mut self) -> Result<CParam, ParseError> {
+    fn c_param(&mut self) -> Result<CParam, ReadError> {
         let line = self.line();
         let word = self.word()?;
         if let Some(int) = c_int(&word) {
@@ -725,7 +723,7 @@ impl<'t> Reader<'t> {
         }
     }
 
-    fn c_ret(&mut self) -> Result<CRet, ParseError> {
+    fn c_ret(&mut self) -> Result<CRet, ReadError> {
         let line = self.line();
         let word = self.word()?;
         if let Some(int) = c_int(&word) {
@@ -740,18 +738,18 @@ impl<'t> Reader<'t> {
     }
 
     /// `handle` の後のハンドルの型の名前。先に書いた `chandle` を引く。
-    fn c_handle_ref(&mut self) -> Result<CHandleId, ParseError> {
+    fn c_handle_ref(&mut self) -> Result<CHandleId, ReadError> {
         let line = self.line();
         let name = self.quoted("a C handle type name after `handle`")?;
         self.c_handles
             .iter()
             .position(|handle| handle.name == name)
             .map(|index| CHandleId(index as u32))
-            .ok_or_else(|| error(line, format!("unknown C handle type {name:?}")))
+            .ok_or_else(|| error(line, format!("unknown C handle type {}", quote(&name))))
     }
 
     /// 引用符で囲んだ文字列。`what` は無いときの誤りに書く。
-    fn quoted(&mut self, what: &str) -> Result<String, ParseError> {
+    fn quoted(&mut self, what: &str) -> Result<String, ReadError> {
         match self.peek() {
             Some(Tok::Str(value)) => {
                 self.pos += 1;
@@ -762,7 +760,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `[never] operation(repr, ..) -> ret`。`ret` は repr か `never` で、`never` の印と一致しなければならない。
-    fn operation_decl(&mut self) -> Result<OperationInfo, ParseError> {
+    fn operation_decl(&mut self) -> Result<OperationInfo, ReadError> {
         let never = self.eat_never();
         let line = self.line();
         let name = self.word()?;
@@ -796,7 +794,7 @@ impl<'t> Reader<'t> {
     }
 
     /// 呼び出しは後に書いた関数も指すので、先に `fn` の名前だけを拾って番号を振る。
-    fn declare_functions(&mut self) -> Result<(), ParseError> {
+    fn declare_functions(&mut self) -> Result<(), ReadError> {
         let mut depth = 0usize;
         let mut index = self.pos;
         while index < self.tokens.len() {
@@ -827,7 +825,7 @@ impl<'t> Reader<'t> {
 
     /// `[internal] [yields] [clause E.op] [uniform from N] fn name(params) -> repr {` を読む。エントリのブロックとラベルの付いた
     /// ブロックの列が続く。
-    pub fn function_header(&mut self, state: &mut FnState) -> Result<FnHeader, ParseError> {
+    pub fn function_header(&mut self, state: &mut FnState) -> Result<FnHeader, ReadError> {
         let internal = self.at_word("internal");
         if internal {
             self.pos += 1;
@@ -881,7 +879,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `(`から`)`までの引数の並び。貸された引数は束縛の前に`borrowed`と書く。引数と、そのうちの貸された引数を返す。
-    pub fn params(&mut self, state: &mut FnState) -> Result<(Vec<VarId>, Vec<VarId>), ParseError> {
+    pub fn params(&mut self, state: &mut FnState) -> Result<(Vec<VarId>, Vec<VarId>), ReadError> {
         let binders = self.list('(', ')', |p| {
             let lent = p.at_word("borrowed");
             if lent {
@@ -898,7 +896,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `uniform from` の後の番号。
-    fn split_start(&mut self) -> Result<u32, ParseError> {
+    fn split_start(&mut self) -> Result<u32, ReadError> {
         let line = self.line();
         let word = self.word()?;
         number(&word)
@@ -907,7 +905,7 @@ impl<'t> Reader<'t> {
 
     /// `call` が読んだ語 `word` が `apply` の頭 (`[yields] apply`) なら、`apply` までを読んで `yields` を返す。
     /// ほかの語なら `None` を返す。
-    pub fn apply_head(&mut self, word: &str) -> Result<Option<bool>, ParseError> {
+    pub fn apply_head(&mut self, word: &str) -> Result<Option<bool>, ReadError> {
         let yields = word == "yields";
         if !(yields || word == "apply") {
             return Ok(None);
@@ -923,7 +921,7 @@ impl<'t> Reader<'t> {
 
     /// `apply` の後の、呼ぶ値、引数、着地の印。`apply` の引数と結果はいつも一様なので、Repr を書かない
     /// (docs/spec/lir.md の「関数の ABI」)。
-    pub fn apply(&mut self, state: &mut FnState) -> Result<ApplyParts, ParseError> {
+    pub fn apply(&mut self, state: &mut FnState) -> Result<ApplyParts, ReadError> {
         let callee = self.atom(state)?;
         let args = self.list('(', ')', |p| p.atom(state))?;
         let prompt = if self.at_word("prompt") {
@@ -940,7 +938,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `unpack` の後の、値、コンストラクタ、フィールド。
-    pub fn unpack(&mut self, state: &mut FnState) -> Result<(VarId, Ctor, Vec<VarId>), ParseError> {
+    pub fn unpack(&mut self, state: &mut FnState) -> Result<(VarId, Ctor, Vec<VarId>), ReadError> {
         let value = self.var(state)?;
         let ctor = self.ctor()?;
         let fields = self.list('(', ')', |p| p.binder(state))?;
@@ -948,7 +946,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `jump` の後の、行き先と実引数。
-    pub fn jump(&mut self, state: &mut FnState) -> Result<(BlockId, Vec<Atom>), ParseError> {
+    pub fn jump(&mut self, state: &mut FnState) -> Result<(BlockId, Vec<Atom>), ReadError> {
         let target = self.target(state)?;
         let args = self.list('(', ')', |p| p.atom(state))?;
         Ok((target, args))
@@ -959,7 +957,7 @@ impl<'t> Reader<'t> {
     pub fn switch(
         &mut self,
         state: &mut FnState,
-    ) -> Result<(Atom, Option<LayoutId>, Vec<Case>, Option<BlockId>), ParseError> {
+    ) -> Result<(Atom, Option<LayoutId>, Vec<Case>, Option<BlockId>), ReadError> {
         let scrutinee = self.atom(state)?;
         let layout = if self.at_punct('{') {
             None
@@ -971,7 +969,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `closure` の後の、関数と捕まえる値。
-    pub fn closure(&mut self, state: &mut FnState) -> Result<(FnIdx, Vec<Atom>), ParseError> {
+    pub fn closure(&mut self, state: &mut FnState) -> Result<(FnIdx, Vec<Atom>), ReadError> {
         let target = self.function_name()?;
         let args = self.list('(', ')', |p| p.atom(state))?;
         Ok((target, args))
@@ -983,7 +981,7 @@ impl<'t> Reader<'t> {
     pub fn extern_call(
         &mut self,
         state: &mut FnState,
-    ) -> Result<(ExternRef, Vec<Atom>), ParseError> {
+    ) -> Result<(ExternRef, Vec<Atom>), ReadError> {
         let line = self.line();
         let split: Option<fn(CFnId) -> ExternRef> = match self.peek_word() {
             Some("submit") => Some(ExternRef::CSubmit),
@@ -1014,7 +1012,7 @@ impl<'t> Reader<'t> {
 
     /// `evidence`の後の、エフェクト、状態と外側のリスト、エントリの並び。エントリは`&g`か`closure g(..)`である。
     /// エントリの数と関数は、誤りを含むIRも読み戻すためにverifierが確かめる。
-    pub fn evidence(&mut self, state: &mut FnState) -> Result<EvidenceParts, ParseError> {
+    pub fn evidence(&mut self, state: &mut FnState) -> Result<EvidenceParts, ReadError> {
         let line = self.line();
         let word = self.word()?;
         let effect = self.effect_ref(&word, line)?;
@@ -1043,7 +1041,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `prim` の後の、基本操作と引数。引数の数は extern と同じく verifier が確かめる。
-    pub fn prim_call(&mut self, state: &mut FnState) -> Result<(Prim, Vec<Atom>), ParseError> {
+    pub fn prim_call(&mut self, state: &mut FnState) -> Result<(Prim, Vec<Atom>), ReadError> {
         let prim = self.prim()?;
         let args = self.list('(', ')', |p| p.atom(state))?;
         Ok((prim, args))
@@ -1055,7 +1053,7 @@ impl<'t> Reader<'t> {
     }
 
     /// 関数を読み終えた後に、行き先のブロックを確かめて、変数の表を作る。
-    pub fn function_vars(&self, state: FnState, blocks: usize) -> Result<Vec<VarInfo>, ParseError> {
+    pub fn function_vars(&self, state: FnState, blocks: usize) -> Result<Vec<VarInfo>, ReadError> {
         if let Some((number, line)) = state
             .targets
             .iter()
@@ -1091,7 +1089,7 @@ impl<'t> Reader<'t> {
         &mut self,
         state: &mut FnState,
         expected: u32,
-    ) -> Result<(Vec<VarId>, Vec<VarId>), ParseError> {
+    ) -> Result<(Vec<VarId>, Vec<VarId>), ReadError> {
         let line = self.line();
         let word = self.word()?;
         let (head, params) = match word.strip_suffix(':') {
@@ -1115,7 +1113,7 @@ impl<'t> Reader<'t> {
     pub fn cases(
         &mut self,
         state: &mut FnState,
-    ) -> Result<(Vec<Case>, Option<BlockId>), ParseError> {
+    ) -> Result<(Vec<Case>, Option<BlockId>), ReadError> {
         self.expect_punct('{')?;
         let mut cases = Vec::new();
         let mut default = None;
@@ -1133,7 +1131,12 @@ impl<'t> Reader<'t> {
             } else {
                 let pattern = self.case_pattern(line)?;
                 let fields = if self.at_punct('(') {
-                    self.list('(', ')', |p| p.binder(state))?
+                    let fields = self.list('(', ')', |p| p.binder(state))?;
+                    // 書き手はフィールドのない場合に括弧を書かない
+                    if fields.is_empty() {
+                        return Err(error(line, "a case without fields has no parentheses"));
+                    }
+                    fields
                 } else {
                     Vec::new()
                 };
@@ -1155,7 +1158,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `#N` はタグ、整数は `Int`、文字列は `const` と同じく文字列定数の表に入れて `String` にする。
-    pub fn case_pattern(&mut self, line: usize) -> Result<CasePattern, ParseError> {
+    pub fn case_pattern(&mut self, line: usize) -> Result<CasePattern, ReadError> {
         if let Some(Tok::Str(value)) = self.peek() {
             self.pos += 1;
             return Ok(CasePattern::String(self.intern(value.clone())));
@@ -1176,7 +1179,7 @@ impl<'t> Reader<'t> {
         ))
     }
 
-    pub fn target(&mut self, state: &mut FnState) -> Result<BlockId, ParseError> {
+    pub fn target(&mut self, state: &mut FnState) -> Result<BlockId, ReadError> {
         let line = self.line();
         let word = self.word()?;
         let number = block_number(&word)
@@ -1186,7 +1189,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `const` の後の文字列。文字列定数の表に入れて、その番号を返す。
-    pub fn const_string(&mut self) -> Result<u32, ParseError> {
+    pub fn const_string(&mut self) -> Result<u32, ReadError> {
         let value = match self.next() {
             Some(Tok::Str(value)) => value.clone(),
             _ => return Err(self.error_before("expected a string after `const`")),
@@ -1195,7 +1198,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `@"path":line:column`。パスは現れた順に `Program.files` に入れる。
-    fn position(&mut self) -> Result<Option<Loc>, ParseError> {
+    fn position(&mut self) -> Result<Option<Loc>, ReadError> {
         if !self.at_word("@") {
             return Ok(None);
         }
@@ -1232,12 +1235,12 @@ impl<'t> Reader<'t> {
     }
 
     /// 文か終端の後置きの出どころ。なければ `At::NONE` である (docs/spec/lir.mdの「出どころ」)。
-    pub fn origin(&mut self) -> Result<At, ParseError> {
+    pub fn origin(&mut self) -> Result<At, ReadError> {
         Ok(self.origin_part()?.unwrap_or(At::NONE))
     }
 
     /// `@"path":line:column`、`@"path":line:column sN`、`@sN` のどれか。位置だけならスコープは根である。
-    fn origin_part(&mut self) -> Result<Option<At>, ParseError> {
+    fn origin_part(&mut self) -> Result<Option<At>, ReadError> {
         if let Some(loc) = self.position()? {
             let scope = match self.peek_word().and_then(scope_number) {
                 Some(scope) => {
@@ -1262,7 +1265,7 @@ impl<'t> Reader<'t> {
 
     /// 関数の頭の後の、スコープの行の並び。行がなければ、関数と同じ名前の`Generated`のソースだけを持つ既定の表である
     /// (docs/spec/lir.mdの「出どころ」)。
-    pub fn scopes(&mut self, name: &str) -> Result<Vec<Scope>, ParseError> {
+    pub fn scopes(&mut self, name: &str) -> Result<Vec<Scope>, ReadError> {
         let mut scopes = Vec::new();
         while self.at_word("scope") {
             scopes.push(self.scope(scopes.len())?);
@@ -1277,7 +1280,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `scope sN: [std] kind "name" [span] [<- origin]`。
-    fn scope(&mut self, index: usize) -> Result<Scope, ParseError> {
+    fn scope(&mut self, index: usize) -> Result<Scope, ReadError> {
         let line = self.expect_word("scope")?;
         let label = self.word()?;
         if label.strip_suffix(':').and_then(scope_number) != Some(index as u32) {
@@ -1326,7 +1329,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `@"path":line:column..line:column`。
-    fn span(&mut self) -> Result<Span, ParseError> {
+    fn span(&mut self) -> Result<Span, ReadError> {
         self.expect_word("@")?;
         let path = match self.next() {
             Some(Tok::Str(path)) => path.clone(),
@@ -1363,7 +1366,7 @@ impl<'t> Reader<'t> {
     }
 
     /// 引用符で囲んだ文字列。
-    fn string(&mut self, what: &str) -> Result<String, ParseError> {
+    fn string(&mut self, what: &str) -> Result<String, ReadError> {
         match self.peek() {
             Some(Tok::Str(value)) => {
                 let value = value.clone();
@@ -1383,19 +1386,28 @@ impl<'t> Reader<'t> {
         never
     }
 
-    pub fn effect_id(&self, name: &str, line: usize) -> Result<u32, ParseError> {
+    pub fn effect_id(&self, name: &str, line: usize) -> Result<u32, ReadError> {
         self.effect_ids
             .get(name)
             .copied()
             .ok_or_else(|| error(line, format!("unknown effect `{name}`")))
     }
 
-    /// 操作の名前か、表にない番号も書ける `#N`。`#N` は、誤りを含む IR を verifier に渡すテストのためにある。
-    pub fn operation(&self, effect: u32, op: &str, line: usize) -> Result<u32, ParseError> {
+    /// 操作の名前か、表にない番号を書く `#N`。`#N` は、誤りを含む IR を verifier に渡すテストのためにある。
+    pub fn operation(&self, effect: u32, op: &str, line: usize) -> Result<u32, ReadError> {
+        let info = &self.effects[effect as usize];
         if let Some(number) = tag_number(op) {
+            if let Some(operation) = info.operations.get(number as usize) {
+                return Err(error(
+                    line,
+                    format!(
+                        "write the operation `{}` by name, not `{op}`",
+                        operation.name
+                    ),
+                ));
+            }
             return Ok(number);
         }
-        let info = &self.effects[effect as usize];
         info.operations
             .iter()
             .position(|other| other.name == op)
@@ -1403,17 +1415,23 @@ impl<'t> Reader<'t> {
             .ok_or_else(|| error(line, format!("`{}` has no operation `{op}`", info.name)))
     }
 
-    /// エフェクトの名前か、表にない番号も書ける `#N`。
-    pub fn effect_ref(&self, word: &str, line: usize) -> Result<u32, ParseError> {
+    /// エフェクトの名前か、表にない番号を書く `#N`。
+    pub fn effect_ref(&self, word: &str, line: usize) -> Result<u32, ReadError> {
         match tag_number(word) {
-            Some(index) => Ok(index),
+            Some(index) => match self.effects.get(index as usize) {
+                Some(effect) => Err(error(
+                    line,
+                    format!("write the effect `{}` by name, not `{word}`", effect.name),
+                )),
+                None => Ok(index),
+            },
             None => self.effect_id(word, line),
         }
     }
 
     /// `E`、`E@n`、`E*m`、`E@n*m` の形の `mask` の項目。表示が最短の形を書くので、`@0` と `*1` は、読み直した表示が
     /// 元と変わらないよう誤りにする。`*0` は何も飛ばさない項目なので、これも誤りにする (docs/spec/core-ir.md)。
-    pub fn mask_item(&self, word: &str, line: usize) -> Result<MaskItem, ParseError> {
+    pub fn mask_item(&self, word: &str, line: usize) -> Result<MaskItem, ReadError> {
         let count = |digits: &str| {
             number(digits).ok_or_else(|| {
                 error(
@@ -1448,13 +1466,13 @@ impl<'t> Reader<'t> {
     }
 
     /// `E.op`。表にないエフェクト `#N` の操作は、名前で引けないので `#N` で書く。
-    pub fn operation_ref(&mut self) -> Result<(u32, u32), ParseError> {
+    pub fn operation_ref(&mut self) -> Result<(u32, u32), ReadError> {
         let line = self.line();
         let word = self.word()?;
         self.operation_word(&word, line)
     }
 
-    fn operation_word(&self, word: &str, line: usize) -> Result<(u32, u32), ParseError> {
+    fn operation_word(&self, word: &str, line: usize) -> Result<(u32, u32), ReadError> {
         let (effect, op) = word
             .rsplit_once('.')
             .ok_or_else(|| error(line, format!("expected `Effect.operation`, found `{word}`")))?;
@@ -1473,7 +1491,7 @@ impl<'t> Reader<'t> {
 
     /// `prim` の後の、基本操作の名前と `[…]` の即値。即値の要る基本操作と要らない基本操作は名前で決まるので、
     /// 名前に合わない即値は構文の誤りにする。
-    pub fn prim(&mut self) -> Result<Prim, ParseError> {
+    pub fn prim(&mut self) -> Result<Prim, ReadError> {
         let line = self.line();
         let name = self.word()?;
         let immediates = if self.at_punct('[') {
@@ -1526,20 +1544,20 @@ impl<'t> Reader<'t> {
         }
     }
 
-    pub fn function_name(&mut self) -> Result<FnIdx, ParseError> {
+    pub fn function_name(&mut self) -> Result<FnIdx, ReadError> {
         let line = self.line();
         let name = self.name()?;
         self.resolve_function(&name, line)
     }
 
-    pub fn resolve_function(&self, name: &str, line: usize) -> Result<FnIdx, ParseError> {
+    pub fn resolve_function(&self, name: &str, line: usize) -> Result<FnIdx, ReadError> {
         self.functions
             .get(name)
             .copied()
             .ok_or_else(|| error(line, format!("unknown function `{name}`")))
     }
 
-    pub fn tag(&mut self) -> Result<u32, ParseError> {
+    pub fn tag(&mut self) -> Result<u32, ReadError> {
         // 配置のない古い形 `con #1(x)` は `#1` を配置と読んでここに来る。名前がないという誤りより、タグがないと言う
         if !matches!(self.peek(), Some(Tok::Word(_))) {
             return Err(self.error_here("expected a tag `#N`"));
@@ -1549,7 +1567,7 @@ impl<'t> Reader<'t> {
         tag_number(&word).ok_or_else(|| error(line, format!("expected a tag `#N`, found `{word}`")))
     }
 
-    pub fn atom(&mut self, state: &mut FnState) -> Result<Atom, ParseError> {
+    pub fn atom(&mut self, state: &mut FnState) -> Result<Atom, ReadError> {
         if self.at_punct('(') {
             self.pos += 1;
             self.expect_punct(')')?;
@@ -1557,20 +1575,18 @@ impl<'t> Reader<'t> {
         }
         let line = self.line();
         let word = self.word()?;
-        if word == "&"
-            && let Some(Tok::Str(name)) = self.peek()
-        {
-            let name = name.clone();
-            self.pos += 1;
+        if word == "&" && matches!(self.peek(), Some(Tok::Str(_))) {
+            let name = self.name()?;
             return Ok(Atom::Fn(self.resolve_function(&name, line)?));
         }
         self.atom_word(state, &word, line)
     }
 
     /// 1つの語で書いたアトム。
-    fn atom_word(&self, state: &mut FnState, word: &str, line: usize) -> Result<Atom, ParseError> {
+    fn atom_word(&self, state: &mut FnState, word: &str, line: usize) -> Result<Atom, ReadError> {
         if let Some(name) = word.strip_prefix('&') {
-            return Ok(Atom::Fn(self.resolve_function(name, line)?));
+            let name = bare_name(name.to_string(), line)?;
+            return Ok(Atom::Fn(self.resolve_function(&name, line)?));
         }
         if let Some(tag) = tag_number(word) {
             return Ok(Atom::Tag(tag));
@@ -1588,7 +1604,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `con` の引数。`reuse` を持つ `con` が書かない引数は、`=name.N` と書く。
-    pub fn con_arg(&mut self, state: &mut FnState) -> Result<(Atom, bool), ParseError> {
+    pub fn con_arg(&mut self, state: &mut FnState) -> Result<(Atom, bool), ReadError> {
         if let Some(name) = self.peek_word().and_then(|word| word.strip_prefix('='))
             && !name.is_empty()
         {
@@ -1599,14 +1615,14 @@ impl<'t> Reader<'t> {
         Ok((self.atom(state)?, false))
     }
 
-    pub fn var(&mut self, state: &mut FnState) -> Result<VarId, ParseError> {
+    pub fn var(&mut self, state: &mut FnState) -> Result<VarId, ReadError> {
         let line = self.line();
         let word = self.word()?;
         self.var_named(state, &word, None, line)
     }
 
     /// 束縛の位置の `name.N: repr`。
-    pub fn binder(&mut self, state: &mut FnState) -> Result<VarId, ParseError> {
+    pub fn binder(&mut self, state: &mut FnState) -> Result<VarId, ReadError> {
         let line = self.line();
         let word = self.word()?;
         let name = word
@@ -1618,7 +1634,7 @@ impl<'t> Reader<'t> {
     }
 
     /// Repr の後の省略できる `lin` / `poly`。`unr` は書かない (書き方を1つにするため)。
-    fn mark(&mut self) -> Result<Mark, ParseError> {
+    fn mark(&mut self) -> Result<Mark, ReadError> {
         let line = self.line();
         if self.at_word("unr") {
             return Err(error(
@@ -1635,7 +1651,7 @@ impl<'t> Reader<'t> {
         Ok(Mark::Unr)
     }
 
-    pub fn repr(&mut self) -> Result<Repr, ParseError> {
+    pub fn repr(&mut self) -> Result<Repr, ReadError> {
         if self.at_struct() {
             return self.struct_repr();
         }
@@ -1665,7 +1681,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `L{repr mark, ..}`。形は読んだ順に表に入れ、同じ中身の形は同じ番号にする。
-    fn struct_repr(&mut self) -> Result<Repr, ParseError> {
+    fn struct_repr(&mut self) -> Result<Repr, ReadError> {
         let layout = self.layout_ref()?;
         let fields = self.list('{', '}', |p| Ok((p.repr()?, p.mark()?)))?;
         Ok(Repr::Struct(
@@ -1679,7 +1695,7 @@ impl<'t> Reader<'t> {
         word: &str,
         repr: Option<(Repr, Mark)>,
         line: usize,
-    ) -> Result<VarId, ParseError> {
+    ) -> Result<VarId, ReadError> {
         let (name, digits) = split_var(word).ok_or_else(|| {
             error(
                 line,
@@ -1756,8 +1772,8 @@ impl<'t> Reader<'t> {
         &mut self,
         open: char,
         close: char,
-        mut item: impl FnMut(&mut Self) -> Result<T, ParseError>,
-    ) -> Result<Vec<T>, ParseError> {
+        mut item: impl FnMut(&mut Self) -> Result<T, ReadError>,
+    ) -> Result<Vec<T>, ReadError> {
         self.expect_punct(open)?;
         let mut items = Vec::new();
         if self.eat_punct(close) {
@@ -1836,7 +1852,7 @@ impl<'t> Reader<'t> {
         found
     }
 
-    pub fn expect_punct(&mut self, c: char) -> Result<(), ParseError> {
+    pub fn expect_punct(&mut self, c: char) -> Result<(), ReadError> {
         if self.eat_punct(c) {
             Ok(())
         } else {
@@ -1844,7 +1860,7 @@ impl<'t> Reader<'t> {
         }
     }
 
-    pub fn expect_word(&mut self, word: &str) -> Result<usize, ParseError> {
+    pub fn expect_word(&mut self, word: &str) -> Result<usize, ReadError> {
         let line = self.line();
         if self.at_word(word) {
             self.pos += 1;
@@ -1854,17 +1870,19 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// 関数と extern の行の名前。引用符で囲んだ名前 (`pretty` の `function_name`) も受け付ける。
-    pub fn name(&mut self) -> Result<String, ParseError> {
+    /// 関数と extern の行の名前。引用した名前はどれも読み、素の綴りは引用の要らない名前だけを受ける。
+    pub fn name(&mut self) -> Result<String, ReadError> {
+        let line = self.line();
         if let Some(Tok::Str(value)) = self.peek() {
             let value = value.clone();
             self.pos += 1;
             return Ok(value);
         }
-        self.word()
+        let word = self.word()?;
+        bare_name(word, line)
     }
 
-    pub fn word(&mut self) -> Result<String, ParseError> {
+    pub fn word(&mut self) -> Result<String, ReadError> {
         match self.peek() {
             Some(Tok::Word(word)) => {
                 self.pos += 1;
@@ -1874,10 +1892,10 @@ impl<'t> Reader<'t> {
         }
     }
 
-    pub fn error_here(&self, message: impl Into<String>) -> ParseError {
+    pub fn error_here(&self, message: impl Into<String>) -> ReadError {
         let found = match self.peek() {
             Some(Tok::Word(word)) => format!(", found `{word}`"),
-            Some(Tok::Str(value)) => format!(", found {value:?}"),
+            Some(Tok::Str(value)) => format!(", found {}", quote(value)),
             Some(Tok::Punct(c)) => format!(", found `{c}`"),
             None => ", found the end of the text".to_string(),
         };
@@ -1885,14 +1903,26 @@ impl<'t> Reader<'t> {
     }
 
     /// 直前に読んだ字句についての誤り。
-    pub fn error_before(&self, message: &str) -> ParseError {
+    pub fn error_before(&self, message: &str) -> ReadError {
         let line = self.tokens[self.pos.saturating_sub(1)].line;
         error(line, message.to_string())
     }
 }
 
-pub fn error(line: usize, message: impl Into<String>) -> ParseError {
-    ParseError {
+/// 素で書いた名前。引用の要る字(`< > #`)を持つ名前は引用で書く。
+fn bare_name(word: String, line: usize) -> Result<String, ReadError> {
+    if is_bare_name(&word) {
+        Ok(word)
+    } else {
+        Err(error(
+            line,
+            format!("write the name {} in quotes", quote(&word)),
+        ))
+    }
+}
+
+pub fn error(line: usize, message: impl Into<String>) -> ReadError {
+    ReadError {
         line,
         message: message.into(),
     }
@@ -1908,8 +1938,8 @@ fn c_links_text(links: &[CLink]) -> String {
                 Os::Windows => "windows",
             };
             match &link.library {
-                CLibrary::Named(name) => format!("{os} {name:?}"),
-                CLibrary::Framework(name) => format!("{os} framework {name:?}"),
+                CLibrary::Named(name) => format!("{os} {}", quote(name)),
+                CLibrary::Framework(name) => format!("{os} framework {}", quote(name)),
             }
         })
         .collect();
@@ -1928,11 +1958,9 @@ pub struct Writer<'p> {
     c_handles: &'p [CHandleType],
     /// 関数の番号の順の名前。呼び出しと関数の値の表示が引く。
     functions: Vec<&'p str>,
-    positions: bool,
 }
 
 impl<'p> Writer<'p> {
-    /// `positions` が真なら、位置と出どころを書く。
     #[expect(clippy::too_many_arguments, reason = "the tables of one program")]
     pub fn new(
         layouts: &'p [Layout],
@@ -1944,7 +1972,6 @@ impl<'p> Writer<'p> {
         c_functions: &'p [CFunction],
         c_handles: &'p [CHandleType],
         functions: Vec<&'p str>,
-        positions: bool,
     ) -> Writer<'p> {
         Writer {
             layouts,
@@ -1956,7 +1983,6 @@ impl<'p> Writer<'p> {
             c_functions,
             c_handles,
             functions,
-            positions,
         }
     }
 
@@ -2028,11 +2054,11 @@ impl<'p> Writer<'p> {
             let dtor = handle
                 .dtor
                 .as_ref()
-                .map_or_else(String::new, |dtor| format!(" drop {dtor:?}"));
+                .map_or_else(String::new, |dtor| format!(" drop {}", quote(dtor)));
             writeln!(
                 out,
-                "chandle {:?}{dtor} link {}",
-                handle.name,
+                "chandle {}{dtor} link {}",
+                quote(&handle.name),
                 c_links_text(&handle.links)
             )
             .unwrap();
@@ -2051,9 +2077,9 @@ impl<'p> Writer<'p> {
             };
             writeln!(
                 out,
-                "cfn {:?} symbol {:?}{}{} link {} ({}) -> {ret}",
-                function.name,
-                function.symbol,
+                "cfn {} symbol {}{}{} link {} ({}) -> {ret}",
+                quote(&function.name),
+                quote(&function.symbol),
                 if function.pure { " pure" } else { "" },
                 if function.blocking { " blocking" } else { "" },
                 c_links_text(&function.links),
@@ -2063,8 +2089,9 @@ impl<'p> Writer<'p> {
         }
     }
 
-    /// 始めの関数を指す`root`の行。エントリは名前で決まるので書かない (`Reader::finish`)。
-    pub fn root(&self, root: Option<FnIdx>, out: &mut String) {
+    /// エントリの関数を指す`entry`の行と、始めの関数を指す省ける`root`の行。
+    pub fn entry_and_root(&self, entry: FnIdx, root: Option<FnIdx>, out: &mut String) {
+        writeln!(out, "entry {}", self.callee(entry)).unwrap();
         if let Some(root) = root {
             writeln!(
                 out,
@@ -2088,7 +2115,7 @@ impl<'p> Writer<'p> {
     }
 
     fn c_handle_text(&self, id: CHandleId) -> String {
-        format!("handle {:?}", self.c_handles[id.0 as usize].name)
+        format!("handle {}", quote(&self.c_handles[id.0 as usize].name))
     }
 
     /// `[internal] [yields] [clause E.op] [uniform from N] fn name(params) -> rets {` の行。
@@ -2189,13 +2216,13 @@ impl<'p> Writer<'p> {
     fn path(&self, file: u32) -> String {
         self.files
             .get(file as usize)
-            .map_or_else(|| format!("#{file}"), |path| format!("{path:?}"))
+            .map_or_else(|| format!("#{file}"), |path| quote(path))
     }
 
-    /// 出どころを書く表示なら、文か終端の後置きの ` @"path":line:column sN`。根のスコープは書かず、位置のない
-    /// 根の出どころ (`At::NONE`) は何も書かない (docs/spec/lir.mdの「出どころ」)。
+    /// 文か終端の後置きの ` @"path":line:column sN`。根のスコープは書かず、位置のない根の出どころ (`At::NONE`) は
+    /// 何も書かない (docs/spec/lir.mdの「出どころ」)。
     pub fn origin(&self, at: At) -> String {
-        if self.positions && at != At::NONE {
+        if at != At::NONE {
             format!(" {}", self.origin_text(at))
         } else {
             String::new()
@@ -2211,9 +2238,9 @@ impl<'p> Writer<'p> {
         }
     }
 
-    /// 出どころを書く表示なら、関数のスコープの行。読み込みが作る既定の表は書かない (docs/spec/lir.mdの「出どころ」)。
+    /// 関数のスコープの行。読み込みが作る既定の表は書かない (docs/spec/lir.mdの「出どころ」)。
     pub fn scopes(&self, name: &str, scopes: &[Scope], out: &mut String) {
-        if !self.positions || origins::is_default(self.sources, name, scopes) {
+        if origins::is_default(self.sources, name, scopes) {
             return;
         }
         for (index, scope) in scopes.iter().enumerate() {
@@ -2232,10 +2259,10 @@ impl<'p> Writer<'p> {
     fn source(&self, source: &Source) -> String {
         let kind = match &source.kind {
             SourceKind::Function => "function".to_string(),
-            SourceKind::Local(name) => format!("local {name:?}"),
+            SourceKind::Local(name) => format!("local {}", quote(name)),
             SourceKind::Lambda => "lambda".to_string(),
             SourceKind::Handle => "handle".to_string(),
-            SourceKind::Clause(operation) => format!("clause {operation:?}"),
+            SourceKind::Clause(operation) => format!("clause {}", quote(operation)),
             SourceKind::Return => "return".to_string(),
             SourceKind::Guard => "guard".to_string(),
             SourceKind::Generated => "generated".to_string(),
@@ -2251,15 +2278,15 @@ impl<'p> Writer<'p> {
             )
         });
         format!(
-            "{}{kind} {:?}{span}",
+            "{}{kind} {}{span}",
             if source.std { "std " } else { "" },
-            source.name
+            quote(&source.name)
         )
     }
 
     /// 文字列定数の表の項目。
     pub fn string(&self, index: u32) -> String {
-        format!("{:?}", self.strings[index as usize])
+        quote(&self.strings[index as usize])
     }
 
     /// 呼ぶ関数の名前。

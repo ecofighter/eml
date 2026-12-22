@@ -1,7 +1,8 @@
 //! translateが付ける出どころと、本体を別の関数へ写すパスがスコープを継ぐこと (docs/spec/core-ir.mdの「位置」、
 //! docs/spec/lir.mdの「出どころ」)。
 
-use eml_core_ir::{Pass, Program, parse, pretty_with_origins, verify_placed, verify_translated};
+use eml_core_ir::text::{read, write};
+use eml_core_ir::{Pass, Program, verify_placed, verify_translated};
 use eml_lir::origins::{At, Scope, ScopeId, SourceKind};
 
 use crate::common::{
@@ -231,19 +232,20 @@ main () =
 #[test]
 fn a_user_function_without_a_position_is_refused() {
     let text = "\
+entry f
 fn f(x.0: int) -> int {
   scope s0: function \"Main.f\" @\"main.em\":1:1..3:5
   let t.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 1) @\"main.em\":2:3
   return t.1
 }
 ";
-    let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
+    let program = read(text).unwrap_or_else(|error| panic!("{error}"));
     verify_translated(&program).unwrap_or_else(|error| panic!("{error}"));
     let error = verify_placed(&program).expect_err("the return has no position");
     insta::assert_snapshot!(error, @"a statement or terminator of a function with a source range has no position in `f`");
     // 範囲のないソースの関数は、位置のない文を持ってよい
-    let generated = parse(&text.replace(" @\"main.em\":1:1..3:5", ""))
-        .unwrap_or_else(|error| panic!("{error}"));
+    let generated =
+        read(&text.replace(" @\"main.em\":1:1..3:5", "")).unwrap_or_else(|error| panic!("{error}"));
     verify_placed(&generated).unwrap_or_else(|error| panic!("{error}"));
 }
 
@@ -516,8 +518,8 @@ main () =
   println (show ys)";
     for last in [Pass::Translate, Pass::Optimize] {
         let shown = core_text_with_origins_until(text, &[], last);
-        let program = parse(&shown).unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(pretty_with_origins(&program), shown);
+        let program = read(&shown).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(write(&program), shown);
         assert!(
             shown.contains("scope s1:") == (last == Pass::Optimize),
             "{shown}"

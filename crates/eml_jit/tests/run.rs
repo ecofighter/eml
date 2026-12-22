@@ -13,6 +13,7 @@ use eml_test_support::capture;
 use crate::common::native::{options, program};
 
 const HELLO: &str = "\
+entry entry$main
 fn entry$main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
   let u.1: unit = extern std.Prelude.println(s.0)

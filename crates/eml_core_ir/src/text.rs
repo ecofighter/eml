@@ -1,16 +1,21 @@
-//! Core IR のテキストを読む (docs/implementation/testing.md の「Core IR のテキストの形」)。`pretty` の表示をそのまま
-//! 読むので、表示したものを読み直すと同じ表示に戻る。出どころの表示(`pretty_with_origins`)も同じく読み直せる
-//! (docs/spec/lir.mdの「出どころ」)。手で書くIRのテストもこの形で書く。
-//! 構文だけを検査する。後ろ向きの `jump`、引数の数の誤り、見えない変数の使用などは verifier に報告させるため読める。
-//! ブロックも文も平らに並ぶので、プログラムの大きさに比例して再帰しない (docs/spec/core-ir.md)。
-//! 字句解析と、2つの IR に共通する形の読み方は `eml_lir::syntax` の部品を使い、ここは命令の列だけを読む。
+//! Core IR のテキストの書き手と読み手 (docs/spec/core-ir.mdの「テキストの形」)。LIRと同じ字句と正規形を使い、
+//! 書いたものを読むと同じプログラムに戻り、書き直すと同じテキストになる。出どころはいつも書く。手で書くIRのテストも
+//! この形で書く。読み手は構文だけを検査する。後ろ向きの `jump`、引数の数の誤り、見えない変数の使用などは verifier に
+//! 報告させるため読める。ブロックも文も平らに並ぶので、書くのも読むのもループだけで、プログラムの大きさに比例して
+//! 再帰しない。字句と、2つの IR に共通する形は `eml_lir::syntax` の部品で書いて読み、ここは命令の列だけを扱う。
+
+use std::fmt::Write as _;
 
 use crate::{Block, Call, CoreFn, Program, Rhs, Stmt, StmtKind, Term, TermKind};
-use eml_lir::syntax::{self, FnState, Reader, error};
-use eml_lir::{MaskItem, ParseError, VarId};
+use eml_lir::syntax::{
+    self, FnHeader, FnState, Reader, Writer, effect_text, error, mask_text, operation_name,
+    operation_text,
+};
+use eml_lir::{BlockId, MaskItem, ReadError, VarId};
 
-/// `pretty` の表示を `Program` に戻す。エントリは `entry$main` という名前の関数で、なければ最初の関数である。
-pub fn parse(text: &str) -> Result<Program, ParseError> {
+/// テキストを`Program`に読む。構文と名前だけを確かめ、プログラムの規則はverifierが確かめる
+/// (docs/spec/lir.mdの「読み戻し」)。
+pub fn read(text: &str) -> Result<Program, ReadError> {
     let tokens = syntax::lex(text)?;
     let mut parser = Parser {
         reader: Reader::new(&tokens),
@@ -36,13 +41,226 @@ pub fn parse(text: &str) -> Result<Program, ParseError> {
     })
 }
 
+/// プログラムをテキストに書く。出どころはいつも書く(docs/spec/core-ir.mdの「テキストの形」)。
+pub fn write(program: &Program) -> String {
+    Printer::new(program).program()
+}
+
+struct Printer<'p> {
+    program: &'p Program,
+    writer: Writer<'p>,
+}
+
+impl<'p> Printer<'p> {
+    fn new(program: &'p Program) -> Printer<'p> {
+        let names = program
+            .functions
+            .iter()
+            .map(|function| function.name.as_str())
+            .collect();
+        Printer {
+            program,
+            writer: Writer::new(
+                &program.layouts,
+                &program.structs,
+                &program.effects,
+                &program.strings,
+                &program.files,
+                &program.sources,
+                &program.c_functions,
+                &program.c_handles,
+                names,
+            ),
+        }
+    }
+
+    fn program(&self) -> String {
+        let mut out = String::new();
+        self.writer.declarations(&mut out);
+        self.writer
+            .entry_and_root(self.program.entry, self.program.root, &mut out);
+        for function in &self.program.functions {
+            self.function(function, &mut out);
+        }
+        out
+    }
+
+    fn function(&self, function: &CoreFn, out: &mut String) {
+        let header = FnHeader {
+            name: function.name.clone(),
+            internal: function.internal,
+            yields: function.yields,
+            clause: function.clause,
+            split: function.split,
+            params: function.params().to_vec(),
+            borrowed: Vec::new(),
+            rets: vec![(function.ret, function.ret_mark)],
+        };
+        self.writer.function_head(&header, &function.vars, out);
+        self.writer.scopes(&function.name, &function.scopes, out);
+        for (index, block) in function.blocks.iter().enumerate() {
+            if index != BlockId::ENTRY.0 as usize {
+                self.writer
+                    .label(index, &block.params, &[], &function.vars, out);
+            }
+            self.block(function, block, out);
+        }
+        out.push_str("}\n");
+    }
+
+    fn block(&self, function: &CoreFn, block: &Block, out: &mut String) {
+        let w = &self.writer;
+        let vars = &function.vars[..];
+        for stmt in &block.stmts {
+            let text = match &stmt.kind {
+                StmtKind::Let { var, rhs } => {
+                    format!("let {} = {}", w.binder(vars, *var), self.rhs(function, rhs))
+                }
+                StmtKind::Unpack {
+                    value,
+                    ctor,
+                    fields,
+                } => format!(
+                    "unpack {} {}({})",
+                    w.var(vars, *value),
+                    w.ctor(*ctor),
+                    w.binders(vars, fields)
+                ),
+            };
+            writeln!(out, "  {text}{}", w.origin(stmt.at)).unwrap();
+        }
+        let text = match &block.term.kind {
+            TermKind::Return(a) => format!("return {}", w.atom(vars, a)),
+            TermKind::Jump { target, args } => {
+                format!("jump b{}({})", target.0, w.atoms(vars, args))
+            }
+            TermKind::Switch {
+                scrutinee,
+                layout,
+                cases,
+                default,
+            } => w.switch(vars, scrutinee, *layout, cases, *default),
+        };
+        writeln!(out, "  {text}{}", w.origin(block.term.at)).unwrap();
+    }
+
+    fn rhs(&self, function: &CoreFn, rhs: &Rhs) -> String {
+        let w = &self.writer;
+        let vars = &function.vars[..];
+        match rhs {
+            Rhs::Call { call, mask } => {
+                format!("{}{}", self.mask(mask), self.call(function, call))
+            }
+            Rhs::MakeClosure(target, args) => w.closure(vars, *target, args),
+            Rhs::Extern { ext, args } => w.extern_call(vars, *ext, args),
+            Rhs::ConstString(index) => format!("const {}", w.string(*index)),
+            Rhs::Con { ctor, args } => {
+                format!("con {}({})", w.ctor(*ctor), w.atoms(vars, args))
+            }
+            Rhs::Drop(a) => format!("drop {}", w.atom(vars, a)),
+            Rhs::Prim(prim, args) => w.prim_call(vars, prim, args),
+            Rhs::Evidence {
+                effect,
+                state,
+                outer,
+                entries,
+            } => w.evidence(vars, *effect, *state, *outer, entries),
+        }
+    }
+
+    fn call(&self, function: &CoreFn, call: &Call) -> String {
+        let w = &self.writer;
+        let vars = &function.vars[..];
+        match call {
+            Call::Direct(callee, args) => {
+                format!("call {}({})", w.callee(*callee), w.atoms(vars, args))
+            }
+            Call::Apply {
+                callee,
+                args,
+                yields,
+                prompt,
+            } => w.apply(vars, (callee, args), *yields, *prompt),
+            Call::Handle {
+                effect,
+                init,
+                body,
+                clauses,
+                ret,
+            } => {
+                let clauses: Vec<String> = clauses
+                    .iter()
+                    .enumerate()
+                    .map(|(op, clause)| {
+                        format!(
+                            "{}: {}",
+                            operation_name(&self.program.effects, *effect, op as u32),
+                            w.atom(vars, clause)
+                        )
+                    })
+                    .collect();
+                let clauses = if clauses.is_empty() {
+                    "{}".to_string()
+                } else {
+                    format!("{{ {} }}", clauses.join(", "))
+                };
+                format!(
+                    "handle {}({}, {}) {clauses} return {}",
+                    effect_text(&self.program.effects, *effect),
+                    w.atom(vars, init),
+                    w.atom(vars, body),
+                    w.atom(vars, ret)
+                )
+            }
+            Call::Perform {
+                effect,
+                op,
+                resumable,
+                args,
+            } => {
+                // 再開するかどうかはテキストに書き、エフェクトの表と合うかは verifier が確かめる
+                let never = if *resumable { "" } else { "never " };
+                format!(
+                    "perform {never}{}({})",
+                    operation_text(&self.program.effects, *effect, *op),
+                    w.atoms(vars, args)
+                )
+            }
+            Call::Resume { k, arg, state } => format!(
+                "resume {}({})",
+                w.atom(vars, k),
+                w.atoms(vars, &[*arg, *state])
+            ),
+            Call::Clause { effect, op, args } => format!(
+                "clause {}({})",
+                operation_text(&self.program.effects, *effect, *op),
+                w.atoms(vars, args)
+            ),
+            Call::Par { left, right, pair } => format!(
+                "par {}({}, {})",
+                w.ctor(*pair),
+                w.atom(vars, left),
+                w.atom(vars, right)
+            ),
+        }
+    }
+
+    /// 空の `mask` は書かない。
+    fn mask(&self, mask: &[MaskItem]) -> String {
+        if mask.is_empty() {
+            return String::new();
+        }
+        format!("mask [{}] ", mask_text(&self.program.effects, mask))
+    }
+}
+
 struct Parser<'t> {
     reader: Reader<'t>,
 }
 
 impl Parser<'_> {
     /// 関数の頭に、エントリのブロックとラベルの付いたブロックの列が続く。
-    fn function(&mut self) -> Result<CoreFn, ParseError> {
+    fn function(&mut self) -> Result<CoreFn, ReadError> {
         let mut state = FnState::default();
         let line = self.reader.line();
         let header = self.reader.function_header(&mut state)?;
@@ -83,7 +301,7 @@ impl Parser<'_> {
     }
 
     /// 文の並びと、それを終える終端。文と終端はそれぞれ後置きの出どころを持てる。
-    fn block(&mut self, state: &mut FnState, params: Vec<VarId>) -> Result<Block, ParseError> {
+    fn block(&mut self, state: &mut FnState, params: Vec<VarId>) -> Result<Block, ReadError> {
         let mut stmts = Vec::new();
         let term = loop {
             let line = self.reader.line();
@@ -145,7 +363,7 @@ impl Parser<'_> {
         })
     }
 
-    fn rhs(&mut self, state: &mut FnState) -> Result<Rhs, ParseError> {
+    fn rhs(&mut self, state: &mut FnState) -> Result<Rhs, ReadError> {
         let line = self.reader.line();
         let keyword = match self.reader.peek_word() {
             Some(word) => word,
@@ -211,7 +429,7 @@ impl Parser<'_> {
 
     /// `mask [E1, E2@1*2]` を読む。項目のエフェクトはエフェクトの行の名前か `#N` で書く。`#N` は表にない番号を書いて、
     /// 誤りを含む IR を verifier に渡すためにある。並びの順は verifier が確かめる。
-    fn mask(&mut self) -> Result<Vec<MaskItem>, ParseError> {
+    fn mask(&mut self) -> Result<Vec<MaskItem>, ReadError> {
         if !self.reader.at_word("mask") {
             return Ok(Vec::new());
         }
@@ -222,7 +440,7 @@ impl Parser<'_> {
             let word = p.word()?;
             p.mask_item(&word, line)
         })?;
-        // `pretty` は空の `mask` を書かない。`mask []` を受け入れると、表示と同じ形に戻らないテキストが読めてしまう
+        // 書き手は空の`mask`を書かない。`mask []`を受け入れると、書き手が書かない綴りを読んでしまう
         if mask.is_empty() {
             return Err(error(line, "an empty mask"));
         }
@@ -230,7 +448,7 @@ impl Parser<'_> {
     }
 
     /// `mask` を前に付けてよい呼び出し。`mask` は call、apply、resume、par にだけ付く (docs/spec/core-ir.md)。
-    fn masked_call(&mut self, state: &mut FnState) -> Result<(Vec<MaskItem>, Call), ParseError> {
+    fn masked_call(&mut self, state: &mut FnState) -> Result<(Vec<MaskItem>, Call), ReadError> {
         let line = self.reader.line();
         let mask = self.mask()?;
         if !mask.is_empty()
@@ -244,7 +462,7 @@ impl Parser<'_> {
     }
 
     /// `let` の右辺の呼び出し。どれもキーワードで始まるので、関数の名前とぶつからない。
-    fn call(&mut self, state: &mut FnState) -> Result<Call, ParseError> {
+    fn call(&mut self, state: &mut FnState) -> Result<Call, ReadError> {
         let line = self.reader.line();
         let word = self.reader.word()?;
         if let Some(yields) = self.reader.apply_head(&word)? {
@@ -313,7 +531,7 @@ impl Parser<'_> {
     }
 
     /// `handle E(init, body) { op: clause, .. } return ret`。
-    fn handle(&mut self, state: &mut FnState) -> Result<Call, ParseError> {
+    fn handle(&mut self, state: &mut FnState) -> Result<Call, ReadError> {
         let line = self.reader.line();
         let name = self.reader.word()?;
         let effect = self.reader.effect_id(&name, line)?;

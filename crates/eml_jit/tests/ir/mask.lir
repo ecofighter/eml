@@ -1,6 +1,7 @@
 effect std.Prelude.IO { never io_failed(enum, obj) -> never }
 effect Ask { ask(unit) -> obj }
 effect Yield { yield(unit) -> unit }
+entry entry$main
 yields fn asker(p.0: unit) -> unit {
   let t.1: obj = clause Ask.ask(())
   let y.5: int = prim yielding()

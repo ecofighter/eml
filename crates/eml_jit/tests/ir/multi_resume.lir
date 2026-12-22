@@ -1,6 +1,7 @@
 effect std.Prelude.IO { never io_failed(enum, obj) -> never }
 effect Choose { choose(unit) -> int }
 effect Ask { ask(unit) -> int }
+entry entry$main
 yields fn main(p.0: unit) -> unit {
   let w.4: evv = prim evv_get()
   dup w.4

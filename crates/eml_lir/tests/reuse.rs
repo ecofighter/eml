@@ -1,17 +1,18 @@
 //! reuse のパス (docs/spec/lir.md の「reuse」)。入力は Perceus の後の LIR で、入力と出力の両方が所有の段の verifier を
 //! 通ることも確かめる。
 
-use eml_lir::{Pass, parse, pretty, reuse, verify};
+use eml_lir::text::{read, write};
+use eml_lir::{Pass, reuse, verify};
 
-use crate::common::{function, passes_text};
+use crate::common::{erase_origins, function, passes_text};
 
 fn reuse_text(text: &str) -> String {
-    let mut program = parse(text).unwrap_or_else(|error| panic!("{error}"));
+    let mut program = read(text).unwrap_or_else(|error| panic!("{error}"));
     if let Err(error) = verify(&program) {
         panic!("the input must verify: {error}\n{text}");
     }
     reuse(&mut program);
-    let shown = pretty(&program);
+    let shown = write(&erase_origins(&program));
     if let Err(error) = verify(&program) {
         panic!("the output must verify: {error}\n{shown}");
     }
@@ -20,7 +21,9 @@ fn reuse_text(text: &str) -> String {
 
 /// パスが何も変えないこと。入力も `pretty` を通して比べる。
 fn assert_unchanged(text: &str) {
-    let input = pretty(&parse(text).unwrap_or_else(|error| panic!("{error}")));
+    let input = write(&erase_origins(
+        &read(text).unwrap_or_else(|error| panic!("{error}")),
+    ));
     assert_eq!(reuse_text(text), input);
 }
 
@@ -30,7 +33,8 @@ const P2: &str = "layout P { P(obj, obj) }\n";
 #[test]
 fn a_release_pairs_with_a_con_of_the_same_size() {
     let text = format!(
-        "{P2}fn swap(x.0: obj) -> obj {{
+        "{P2}entry swap
+fn swap(x.0: obj) -> obj {{
   unpack x.0 P #0(a.1: obj, b.2: obj)
   release x.0 P #0(a.1, b.2)
   let d.3: obj = con P #0(b.2, a.1)
@@ -40,6 +44,7 @@ fn a_release_pairs_with_a_con_of_the_same_size() {
     );
     insta::assert_snapshot!(reuse_text(&text), @"
     layout P { P(obj, obj) }
+    entry swap
     fn swap(x.0: obj) -> obj {
       unpack x.0 P #0(a.1: obj, b.2: obj)
       let r.4: token = release x.0 P #0(a.1, b.2)
@@ -54,6 +59,7 @@ fn the_same_constructor_is_rebuilt_in_place_and_skips_unchanged_fields() {
     // 走査する語 (s) も生の語 (k) も、元と同じ位置なら書かない。m は新しい値なので書く
     let text = "\
 layout Cell { Cell(int, int, obj) }
+entry bump
 fn bump(x.0: obj) -> obj {
   unpack x.0 Cell #0(n.1: int, k.2: int, s.3: obj)
   release x.0 Cell #0(_, _, s.3)
@@ -62,16 +68,17 @@ fn bump(x.0: obj) -> obj {
   return d.5
 }
 ";
-    insta::assert_snapshot!(reuse_text(text), @"
+    insta::assert_snapshot!(reuse_text(text), @r#"
     layout Cell { Cell(int, int, obj) }
+    entry bump
     fn bump(x.0: obj) -> obj {
       unpack x.0 Cell #0(n.1: int, k.2: int, s.3: obj)
       let r.6: token = release x.0 Cell #0(_, _, s.3)
-      let m.4: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
+      let m.4: int = extern "core.Prelude.Num Int.+"(n.1, 1)
       let d.5: obj = con Cell #0(m.4, =k.2, =s.3) reuse r.6 in place
       return d.5
     }
-    ");
+    "#);
 }
 
 #[test]
@@ -80,6 +87,7 @@ fn another_constructor_of_the_same_size_rewrites_the_header() {
     let text = "\
 layout core.Prelude.List { Nil, ::(tobj, tobj) }
 layout (,) { (,)(tobj, tobj) }
+entry flip
 fn flip(xs.0: tobj) -> tobj {
   switch xs.0 core.Prelude.List { #0 -> b1, #1(h.1: tobj, t.2: tobj) -> b2 }
 b1:
@@ -93,6 +101,7 @@ b2:
     insta::assert_snapshot!(reuse_text(text), @"
     layout core.Prelude.List { Nil, ::(tobj, tobj) }
     layout (,) { (,)(tobj, tobj) }
+    entry flip
     fn flip(xs.0: tobj) -> tobj {
       switch xs.0 core.Prelude.List { #0 -> b1, #1(h.1: tobj, t.2: tobj) -> b2 }
     b1:
@@ -111,6 +120,7 @@ fn a_lin_source_rebuilt_as_poly_is_not_in_place() {
     // (docs/spec/object-model.md の「`lin` ビット」)
     let text = "\
 layout P { P(tobj, tobj) }
+entry rebuild
 fn rebuild(x.0: obj lin) -> obj poly {
   unpack x.0 P #0(a.1: tobj poly, b.2: tobj poly)
   release x.0 P #0(a.1, b.2)
@@ -120,6 +130,7 @@ fn rebuild(x.0: obj lin) -> obj poly {
 ";
     insta::assert_snapshot!(reuse_text(text), @"
     layout P { P(tobj, tobj) }
+    entry rebuild
     fn rebuild(x.0: obj lin) -> obj poly {
       unpack x.0 P #0(a.1: tobj poly, b.2: tobj poly)
       let r.4: token = release x.0 P #0(a.1, b.2)
@@ -134,6 +145,7 @@ fn a_decref_of_a_known_value_is_a_source() {
     // レコードの更新の形。フィールドがみなスカラーなので、Perceus は `release` でなく `decref` を出す
     let text = "\
 layout Stats { Stats(int, int) }
+entry count
 fn count(st.0: obj) -> obj {
   unpack st.0 Stats #0(n.1: int, k.2: int)
   decref st.0
@@ -142,16 +154,17 @@ fn count(st.0: obj) -> obj {
   return d.4
 }
 ";
-    insta::assert_snapshot!(reuse_text(text), @"
+    insta::assert_snapshot!(reuse_text(text), @r#"
     layout Stats { Stats(int, int) }
+    entry count
     fn count(st.0: obj) -> obj {
       unpack st.0 Stats #0(n.1: int, k.2: int)
       let r.5: token = release st.0 Stats #0(_, _)
-      let m.3: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
+      let m.3: int = extern "core.Prelude.Num Int.+"(n.1, 1)
       let d.4: obj = con Stats #0(m.3, =k.2) reuse r.5 in place
       return d.4
     }
-    ");
+    "#);
 }
 
 #[test]
@@ -159,6 +172,7 @@ fn a_decref_of_an_unknown_value_is_not_a_source() {
     assert_unchanged(
         "\
 layout Stats { Stats(int, int) }
+entry fresh
 fn fresh(st.0: obj) -> obj {
   decref st.0
   let d.1: obj = con Stats #0(1, 2)
@@ -171,7 +185,8 @@ fn fresh(st.0: obj) -> obj {
 #[test]
 fn a_token_flows_into_switch_targets_and_is_dropped_where_unused() {
     let text = format!(
-        "{BOOL}{P2}fn f(x.0: obj, c.1: enum) -> obj {{
+        "{BOOL}{P2}entry f
+fn f(x.0: obj, c.1: enum) -> obj {{
   unpack x.0 P #0(a.2: obj, b.3: obj)
   release x.0 P #0(a.2, b.3)
   switch c.1 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
@@ -187,6 +202,7 @@ b2:
     insta::assert_snapshot!(reuse_text(&text), @"
     layout core.Prelude.Bool { False, True }
     layout P { P(obj, obj) }
+    entry f
     fn f(x.0: obj, c.1: enum) -> obj {
       unpack x.0 P #0(a.2: obj, b.3: obj)
       let r.6: token = release x.0 P #0(a.2, b.3)
@@ -206,7 +222,8 @@ b2:
 fn a_token_unused_below_a_switch_target_is_dropped_once() {
     // b2 より下のどこでも使わないので、b2 のエントリで1回だけ手放す。b3 と b4 は手放さない
     let text = format!(
-        "{BOOL}{P2}fn f(x.0: obj, c.1: enum, e.2: enum) -> obj {{
+        "{BOOL}{P2}entry f
+fn f(x.0: obj, c.1: enum, e.2: enum) -> obj {{
   unpack x.0 P #0(a.3: obj, b.4: obj)
   release x.0 P #0(a.3, b.4)
   switch c.1 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
@@ -248,7 +265,8 @@ b4:
 #[test]
 fn a_token_is_not_passed_through_a_jump() {
     assert_unchanged(&format!(
-        "{P2}fn f(x.0: obj) -> obj {{
+        "{P2}entry f
+fn f(x.0: obj) -> obj {{
   unpack x.0 P #0(a.1: obj, b.2: obj)
   release x.0 P #0(a.1, b.2)
   jump b1(a.1, b.2)
@@ -264,6 +282,7 @@ b1(p.3: obj, q.4: obj):
 fn a_source_no_path_uses_stays_a_release() {
     assert_unchanged(&format!(
         "{BOOL}{P2}layout Box {{ Box(obj) }}
+entry f
 fn f(x.0: obj, c.1: enum) -> obj {{
   unpack x.0 P #0(a.2: obj, b.3: obj)
   release x.0 P #0(a.2, b.3)
@@ -283,7 +302,8 @@ b2:
 #[test]
 fn a_token_crosses_a_non_yielding_call() {
     let text = format!(
-        "{P2}fn g(s.0: obj) -> obj {{
+        "{P2}entry g
+fn g(s.0: obj) -> obj {{
   return s.0
 }}
 fn f(x.0: obj) -> obj {{
@@ -310,7 +330,8 @@ fn f(x.0: obj) -> obj {{
 fn a_token_does_not_cross_a_yielding_call() {
     // 継続を2回再開すると、同じ箱に2つの値を作ってしまう (docs/spec/core-ir.md の「yield の地点」)
     assert_unchanged(&format!(
-        "{P2}yields fn g(s.0: obj) -> obj {{
+        "{P2}entry g
+yields fn g(s.0: obj) -> obj {{
   return s.0
 }}
 yields fn f(x.0: obj) -> obj {{
@@ -330,6 +351,7 @@ fn three_tokens_go_to_the_cons_with_the_most_skips() {
     // 書かないフィールドがなくなる
     let text = "\
 layout Tree { Leaf, Node(int, tobj, tobj, tobj, tobj) }
+entry split
 fn split(t.13: tobj) -> tobj {
   switch t.13 Tree { #1(level.37: int, a.38: tobj, k.39: obj, v.96: tobj, x.41: tobj) -> b1, _ -> b2 }
 b1:
@@ -385,7 +407,7 @@ const LIST: &str = "layout core.Prelude.List { Nil, ::(tobj, tobj) }\n";
 /// 後にある。`g` は `yields` の印で選ぶ自分を呼ぶ関数である。
 fn map_loop(yields: &str, body: &str) -> String {
     format!(
-        "{LIST}{yields}fn go(acc.1: tobj, ys.2: tobj) -> tobj {{
+        "{LIST}entry go\n{yields}fn go(acc.1: tobj, ys.2: tobj) -> tobj {{
   switch ys.2 core.Prelude.List {{ #0 -> b1, #1(x.12: tobj, rest.4: tobj) -> b2 }}
 b1:
   decref ys.2
@@ -483,6 +505,7 @@ fn two_moves(blocker: &str) -> String {
     format!(
         "layout P {{ P(tobj, tobj) }}
 layout T {{ T(tobj, tobj, tobj, int) }}
+entry f
 fn f(x.0: obj, y.1: obj, p.2: tobj, q.3: tobj) -> obj {{
   unpack x.0 P #0(a.4: tobj, b.5: tobj)
   unpack y.1 P #0(c.6: tobj, d.7: tobj)
@@ -540,6 +563,7 @@ fn a_moved_decref_source() {
     // レコードの更新の形で、`decref` が新しい `con` の後にある
     let text = "\
 layout Stats { Stats(int, int) }
+entry bump
 fn bump(st.0: obj) -> obj {
   unpack st.0 Stats #0(n.1: int, k.2: int)
   let m.3: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
@@ -548,23 +572,25 @@ fn bump(st.0: obj) -> obj {
   return d.4
 }
 ";
-    insta::assert_snapshot!(reuse_text(text), @"
+    insta::assert_snapshot!(reuse_text(text), @r#"
     layout Stats { Stats(int, int) }
+    entry bump
     fn bump(st.0: obj) -> obj {
       unpack st.0 Stats #0(n.1: int, k.2: int)
-      let m.3: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
+      let m.3: int = extern "core.Prelude.Num Int.+"(n.1, 1)
       let r.5: token = release st.0 Stats #0(_, _)
       let d.4: obj = con Stats #0(m.3, 0) reuse r.5 in place
       return d.4
     }
-    ");
+    "#);
 }
 
 #[test]
 fn a_moved_source_keeps_its_skips() {
     // 残すフィールド a.2 は、上げた `release` の後に所有になるので、`con` は元と同じ位置の a.2 を書かない
     let text = format!(
-        "{P2}fn f(x.0: obj, q.1: obj) -> obj {{
+        "{P2}entry f
+fn f(x.0: obj, q.1: obj) -> obj {{
   unpack x.0 P #0(a.2: obj, b.3: obj)
   dup a.2
   let d.4: obj = con P #0(a.2, q.1)
@@ -576,6 +602,7 @@ fn a_moved_source_keeps_its_skips() {
     );
     insta::assert_snapshot!(reuse_text(&text), @"
     layout P { P(obj, obj) }
+    entry f
     fn f(x.0: obj, q.1: obj) -> obj {
       unpack x.0 P #0(a.2: obj, b.3: obj)
       dup a.2
@@ -609,8 +636,8 @@ fn h(y.0: obj, z.1: obj) -> obj {
   return k.8
 }
 ";
-    let alone = reuse_text(&format!("{P2}{f}"));
-    let together = reuse_text(&format!("{P2}{other}{f}"));
+    let alone = reuse_text(&format!("{P2}entry f\n{f}"));
+    let together = reuse_text(&format!("{P2}entry h\n{other}{f}"));
     assert_eq!(function(&alone, "f"), function(&together, "f"));
 }
 
@@ -621,6 +648,7 @@ fn swapping_tuple_elements_still_reuses_the_box() {
     // (docs/spec/lir.md の「reuse の元」)
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry swap
 internal uniform from 0 fn swap(p.0: (,){float, float}) -> (,){float, float} {
   unpack p.0 (,) #0(a.1: float, b.2: float)
   let q.3: (,){float, float} = con (,) #0(b.2, a.1)
@@ -643,6 +671,7 @@ fn a_decref_of_an_unboxed_box_becomes_a_marked_token() {
     // なり、token を作る `release` にも印を付ける。箱がダミーなら空の token を作るためである
     let text = "\
 layout Tok { Tok(int, float) }
+entry bump
 internal uniform from 0 fn bump(t.0: Tok{int, float}) -> Tok{int, float} {
   unpack t.0 Tok #0(n.1: int, x.2: float)
   let m.3: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)

@@ -121,25 +121,23 @@ const TWICE: &str = "twice : String -> String\ntwice s = s ++ s\n\nmain : Unit -
 #[test]
 fn core_until_stops_after_the_named_pass() {
     // translate の直後には、contract が消す前の使われない `let` が残り、Perceus の入れる `dup` はまだない
-    let pretty = |text, last| eml_core_ir::pretty(&core_until(text, last));
-    assert!(pretty(UNUSED, eml_core_ir::Pass::Translate).contains("const \"unused\""));
-    assert!(!pretty(TWICE, eml_core_ir::Pass::Translate).contains("dup"));
+    let written = |text, last| eml_core_ir::text::write(&core_until(text, last));
+    assert!(written(UNUSED, eml_core_ir::Pass::Translate).contains("const \"unused\""));
+    assert!(!written(TWICE, eml_core_ir::Pass::Translate).contains("dup"));
 }
 
 #[cfg(feature = "core")]
 #[test]
 fn lir_until_stops_after_the_named_pass() {
-    use eml_lir::{Pass, pretty};
+    use eml_lir::Pass;
+    use eml_lir::text::write;
     // contract は、使われない純粋な `let` を消す
-    assert!(!pretty(&lir_until(UNUSED, Pass::Contract)).contains("\"unused\""));
+    assert!(!write(&lir_until(UNUSED, Pass::Contract)).contains("\"unused\""));
     // `s` を2回使うので、Perceus の後にだけ `dup` が入る。`twice` は小さいので `main` に展開され、`s` の番号は
     // 展開した先で決まる
-    assert!(!pretty(&lir_until(TWICE, Pass::Contract)).contains("dup"));
-    assert!(pretty(&lir_until(TWICE, Pass::Perceus)).contains("dup s."));
-    assert_eq!(
-        pretty(&lir_until(TWICE, Pass::Perceus)),
-        pretty(&lir(TWICE))
-    );
+    assert!(!write(&lir_until(TWICE, Pass::Contract)).contains("dup"));
+    assert!(write(&lir_until(TWICE, Pass::Perceus)).contains("dup s."));
+    assert_eq!(write(&lir_until(TWICE, Pass::Perceus)), write(&lir(TWICE)));
 }
 
 #[test]

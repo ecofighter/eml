@@ -16,6 +16,7 @@ fn strings_are_dupped_and_decreffed() {
     layout core.Prelude.Bool { False, True }
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn twice(s.0: obj) -> obj {
       dup s.0
       let t.1: obj = extern core.Prelude.++(s.0, s.0)
@@ -46,6 +47,7 @@ fn shadowed_and_discarded_strings() {
     insta::assert_snapshot!(lir_text(text, eml_lir::Pass::Perceus), @r#"
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn entry$main() -> unit {
       let s.1: obj = const "x"
       let s.2: obj = const "y"
@@ -233,6 +235,7 @@ fn a_discarded_call_result_is_released() {
     layout core.Prelude.Bool { False, True }
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn f(n.0: int) -> obj {
       let t.1: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
       switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
@@ -274,7 +277,10 @@ fn interpolation_keeps_only_the_accumulator_live_across_holes() {
         "data Box a = | Box a\n\nhide : Int -> a -> <Panic> Box a\nhide n x = if n <= 0 then Box x else hide (n - 1) x\n\n{text}"
     );
     let program = eml_test_support::lir(&text);
-    let shown = function(&eml_lir::pretty(&program), "f");
+    let shown = function(
+        &eml_lir::text::write(&eml_test_support::erase_origins(&program)),
+        "f",
+    );
     let f = program
         .functions
         .iter()

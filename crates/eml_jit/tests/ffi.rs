@@ -1090,6 +1090,7 @@ fn with_sessions(f: impl Fn(&mut eml_jit::NativeSession, &eml_test_support::Capt
 /// `Main.abs`で-5の絶対値を出力する`first`。
 const ABS_FIRST: &str = "\
 cfn \"Main.abs\" symbol \"rs_abs\" pure link [] (i64) -> i64
+entry first
 fn first() -> unit {
   let n.0: int = extern \"core.Prelude.Num Int.-\"(0, 5)
   let a.1: int = extern Main.abs(n.0)
@@ -1102,6 +1103,7 @@ fn first() -> unit {
 /// `Main.abs`で-7の絶対値を出力する`second`。
 const ABS_SECOND: &str = "\
 cfn \"Main.abs\" symbol \"rs_abs\" pure link [] (i64) -> i64
+entry second
 fn second() -> unit {
   let n.0: int = extern \"core.Prelude.Num Int.-\"(0, 7)
   let a.1: int = extern Main.abs(n.0)
@@ -1138,6 +1140,7 @@ fn loading_the_same_c_function_twice_keeps_one_entry() {
 fn a_redeclared_c_function_with_another_signature_is_a_mismatch() {
     let other = "\
 cfn \"Main.abs\" symbol \"rs_abs\" pure link [] (i32) -> i32
+entry other
 fn other() -> unit {
   let a.0: int = extern Main.abs(5)
   let s.1: obj = extern \"core.Prelude.Show Int.show\"(a.0)
@@ -1151,6 +1154,7 @@ fn other() -> unit {
             "\
 chandle \"Main.Handle\"{drop} link []
 cfn \"Main.new\" symbol \"rs_handle_new\" link [] (i64, i64) -> handle \"Main.Handle\"
+entry {f}
 fn {f}() -> unit {{
   let h.0: obj lin = extern Main.new(100040, 1)
   let u.1: unit = drop h.0
@@ -1227,6 +1231,7 @@ fn a_reserved_c_symbol_in_a_trusted_program_is_refused() {
     let program = crate::common::native::program(
         "\
 cfn \"Main.f\" symbol \"eml_fatal\" pure link [] (i64) -> i64
+entry entry$main
 fn entry$main() -> unit {
   let a.0: int = extern Main.f(5)
   return ()
@@ -1284,6 +1289,7 @@ fn a_c_symbol_bound_to_two_addresses_is_refused() {
     let two = "\
 cfn \"Main.abs\" symbol \"rs_abs\" pure link [] (i64) -> i64
 cfn \"Main.again\" symbol \"rs_abs\" pure link [] (i64) -> i64
+entry two
 fn two() -> unit {
   let a.0: int = extern Main.abs(5)
   let b.1: int = extern Main.again(a.0)
@@ -1292,6 +1298,7 @@ fn two() -> unit {
 ";
     let again = "\
 cfn \"Main.again\" symbol \"rs_abs\" pure link [] (i64) -> i64
+entry again
 fn again() -> unit {
   let a.0: int = extern Main.again(5)
   return ()
@@ -1348,6 +1355,7 @@ fn a_later_append_runs_after_a_c_mismatch() {
     let other = crate::common::native::program(&ABS_SECOND.replace("(i64) -> i64", "(i32) -> i32"));
     let fresh = crate::common::native::program(
         "\
+entry fresh
 fn fresh() -> unit {
   let s.0: obj = const \"fresh\"
   let u.1: unit = extern std.Prelude.println(s.0)

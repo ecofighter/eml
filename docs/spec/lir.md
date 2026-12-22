@@ -24,7 +24,7 @@ EPの後のCore IRから写すLIRと、その実行の意味を定める。LIR�
   - エフェクトの命令 (`perform`、`handle`、`resume`) と、呼び出しの `mask` を持たない。LIR の型にないので、EP の後に残っていないことを verifier でなく型で保証する
   - RCの命令 (`dup`、`decref`、`release`)、`box`と`unbox`、末尾呼び出し`tail`を持つ。どれもLIRのパス (boxの挿入、縮約、借用のパス、Perceus) だけが入れる。複数の値の`let`と`return`は開くパスと借用のパスの降格だけが、構造体の`unbox`は開くパスだけが入れる (下の「開く」と「借用の推論」)。tokenの命令はreuseのパスだけが入れる (下の「reuse」)。変換の直後のLIRはこれらを持たず、`passes_until`のエントリのverifierがそれを確かめる (下の「パスの順番」)
 - 関数は、名前、内部の関数かどうかの印 (`internal`)、一様な位置の始まり (`split`)、yieldしうるかの印 (`yields`)、エントリの関数の印 (`clause`)、変数の表、結果の並び (`rets`)、ブロックの列、スコープの表 (`scopes`。下の「出どころ」) を持つ。印と`split`はCore IRと同じ意味である ([Core IR](core-ir.md)の「`yields`の印」、下の「関数のABI」と「エントリの関数の印」)。boxの挿入は`split`と`clause`を読み、`internal`は読まない。`internal`はABIを決めない
-- プログラムは、関数、エントリ、始めの関数 (`root`。ないこともある。[Core IR](core-ir.md)の「変換の規則」)、文字列の表、配置の表、構造体の形の表、エフェクトの表、ファイルの表、ソースの表 (`sources`。下の「出どころ」)、Cの関数の表、Cのハンドルの型の表を持つ。Core IRのプログラムと同じ欄である。テキストの形では、Cの関数の行の後に`root <名前>`の行を書いて始めの関数を指す。テキストの形が名前で指すのは始めの関数で、エントリは指さない。エントリは`entry$main`という名前の関数で、なければ最初の関数である ([テスト戦略](../implementation/testing.md)の「LIR のテキストの形」)。LIRのパスはCの2つの表を変えずに写す。エフェクトの表は、`clause`のABI (操作のRepr) と、`evidence`のエントリの数と、`evv_mask`の項目のために持つ
+- プログラムは、関数、エントリ、始めの関数 (`root`。ないこともある。[Core IR](core-ir.md)の「変換の規則」)、文字列の表、配置の表、構造体の形の表、エフェクトの表、ファイルの表、ソースの表 (`sources`。下の「出どころ」)、Cの関数の表、Cのハンドルの型の表を持つ。Core IRのプログラムと同じ欄である。テキストの形では、`entry <名前>`の行がエントリを、続く`root <名前>`の行が始めの関数を指す(下の「テキストの形」)。LIRのパスはCの2つの表を変えずに写す。エフェクトの表は、`clause`のABI (操作のRepr) と、`evidence`のエントリの数と、`evv_mask`の項目のために持つ
 - `Call::Par { left, right, pair }`は`par`のforkとjoinである。テキストの形は`par (,) #0(f.1, g.2)`である。`extern`と同じく、位置は命令でなく文の出どころが持ち、出どころの表示では後ろに書く (`par (,) #0(f.1, g.2) @"main.em":3:5`。下の「出どころ」)
   - `left` と `right` は `()` を受ける関数の値で、`apply` の呼ぶ値と同じく `tobj` の位置である。どちらも消費する
   - 結果は、2つの子の値を `pair` の構築子に入れた組で、`obj` である。`pair` は `tobj` のフィールドをちょうど2つ持つ構築子である
@@ -122,20 +122,7 @@ R1 と R2 から、ブロックの番号の順は辺の向きに沿った順 (�
 - 写しでも切り出しでもなく、パスが新しく作る関数は、根だけの表と位置のない出どころを持つ。薄い形の`<f>$uniform`は、`f`の根のソースを根に持つ
 - パスが関数や終端を取り出している間に置く代わりのものは、根のスコープの位置のない出どころを持ち、パスを出る前に置き換わる
 
-既定の表示 (`pretty`) は、出どころもスコープの行も書かない。`pretty_with_origins`は、関数の見出しの後にスコープの行を、文と終端の後ろに出どころを書き、`parse`はどちらも読む ([テスト戦略](../implementation/testing.md)の「LIR のテキストの形」)。
-
-```
-scope  := "scope" "s"N ":" ["std"] kind <文字列> [span] ["<-" origin]
-kind   := "function" | "local" <文字列> | "lambda" | "handle" | "clause" <文字列> | "return" | "guard" | "generated"
-span   := "@" <パス> ":" 行 ":" 列 ".." 行 ":" 列
-origin := "@" [<パス> ":" 行 ":" 列] ["s"N]
-```
-
-- スコープの行は`s0`から順に番号を書き、`s0`は`<-`を持たない。スコープの行は、ソースを番号でなく値で書く
-- 出どころの位置の行は`Loc`と同じく1から数えるので、`parse`は0行目の位置を拒む
-- 出どころは、位置とスコープの番号の少なくとも一方を書く。根のスコープの番号は書かず、`At::NONE`は何も書かない。`switch`の出どころは閉じ括弧の後に書く
-- 出どころを書かない文と終端は`At::NONE`を持つ。スコープの行のない関数は、関数と同じ名前の`generated`のソースだけを持つ表を受ける。ちょうどその表を持つ関数は、スコープの行を書かない
-- そのため、`extern`と`par`の文の後ろに`@"main.em":3:5`の形の位置だけを書いたテキストは、その位置を根のスコープの位置として読み、出どころの表示で同じテキストに戻る
+テキストの形では、関数の見出しの後にスコープの行を、文と終端の後ろに出どころを書く。その文法と規則は下の「テキストの形」にある。
 
 ### 値の表現
 
@@ -209,7 +196,7 @@ origin := "@" [<パス> ":" 行 ":" 列] ["s"N]
 - 定数 (`#N`、`()`、`Int`、`&f`) はどの印の位置にも渡せる。`None` を `lin` の引数に渡すことはよくある
 - 値の流れの比べでは、送り手と受け手を取り違えない。変数を別の変数に替える置き換え (展開の引数、`jump` の転送、複製の引数) は、渡すのでなく替えるので、印が等しいこと (または `at_least`) を求める
 - 印を使う検査は、V1、V2、作る所の検査の3つである (下の「Kind の印の検査」)。`unpack` と case で得たフィールドの印は、配置の表がフィールドの Kind を持たないので verifier は確かめず、translate を信用する。ヘッダの `lin` ビットが実行時に覆う ([オブジェクトモデル](object-model.md) の「`lin` ビット」)
-- テキストの形は、Repr の後に `unr` でないときだけ印を書く (`x.1: tobj lin`、`-> tobj poly`)。読み手は、書かなければ `unr` にし、`unr` と書いたら誤りにする。書き方を1つにするためである ([テスト戦略](../implementation/testing.md) の「LIR のテキストの形」)
+- テキストの形は、Repr の後に `unr` でないときだけ印を書く (`x.1: tobj lin`、`-> tobj poly`)。読み手は、書かなければ `unr` にし、`unr` と書いたら誤りにする。書き方を1つにするためである(下の「テキストの形」)
 
 ### データの配置
 
@@ -280,7 +267,7 @@ origin := "@" [<パス> ":" 行 ":" 列] ["s"N]
   - 薄い形の `call f` には yield の確認がない。yield 中は `f` がダミーを返し、変種はそれを箱に入れて返す (下の「ダミーの値」)。変種のフレームは κ に入らず、再開した値は κ を通って `apply` に一様な値として届く ([Core IR](core-ir.md) の「yield の確認のない呼び出しの後」)
   - 元の関数は、値としてしか参照されなくても残す。名前で追記する REPL が、名前で関数を引くためである
 - エントリの関数の印 (`clause`) を持つ関数は、`split`でなく操作のABIに合わせる (下の「box の挿入」)。捕獲は一様なReprで持つ。`evidence`のエントリとして参照されるが、`apply`では呼ばれないので、変種を作らない
-- 内部の関数かどうかの印 (`internal`) は ABI を決めない。`optimize` が包む関数を形で見分けるときと、複製の印を写すときにだけ読む ([Core IR](core-ir.md) の「包む関数」と「鍵と名前」)。テキストの形では、内部の関数を `internal fn main$lambda3(..)` と書く ([テスト戦略](../implementation/testing.md) の「LIR のテキストの形」)
+- 内部の関数かどうかの印 (`internal`) は ABI を決めない。`optimize` が包む関数を形で見分けるときと、複製の印を写すときにだけ読む ([Core IR](core-ir.md) の「包む関数」と「鍵と名前」)。テキストの形では、内部の関数を `internal fn main$lambda3(..)` と書く(下の「テキストの形」)
 - テキストの形では、`split` を `fn` の直前に `uniform from N` と書く。`split` のない関数には書かない (`internal uniform from 0 fn main$handle1(..)`)
 - ABIは具体化した型と`split`だけで決まり、どちらも名前で決まる。そのため、名前が同じ関数はいつも同じABIになる。`split`を外す規則は、ラムダを参照しうるコード (親の関数と、名前を引く`optimize`の複製) だけを見るので、そのコードも名前で決まる。変種の形も`f`と、`f`から末尾でたどる関数のコードだけで決まる。`optimize`はほかの定義に本体を展開し、既知の閉包への`apply`を直接の呼び出しにするので、ある関数を直接呼ぶ定義と値として使う定義は、プログラムごとに変わる。プログラム全体の使い方でABIを決めると、名前が同じ関数のABIがプログラムによって変わる。名前で追記するREPLでは、古い入力の関数と食い違う (下の「追記」)。ネイティブ化では、翻訳した関数を使い回せなくなる
 - クロージャの呼び出しの規約は変えない。共有されたクロージャへの `apply` は、中身を写す (Lean の `pap` と同じ)
@@ -351,6 +338,127 @@ origin := "@" [<パス> ":" 行 ":" 列] ["s"N]
 - 保証は IR の形についての文である。呼び出しの値が、文を持つ合流のブロックを通って `return` に届く形 (`let r = if n == 0 then 0 else f (n - 1) in let s = "unused" in r`) は、末尾の位置の呼び出しでなく、保証の外にある ([実装の現在地](../implementation/status.md) の「実行の費用」)
 - 後のパスも、この例外のほかはこの保証を保つ。借用のパスが降格するのは、呼ばれる関数が`open`でない末尾呼び出しだけである。元の関数の末尾呼び出しの輪の中の末尾呼び出しは降格を要さず、`open`な関数への末尾呼び出しは代わりに写しへ向ける (下の「借用の推論」)
 
+### テキストの形
+
+LIRのプログラムは、書き手`eml_lir::text::write`と読み手`eml_lir::text::read`の組で、テキストに書き、テキストから読む。どちらもIRごとに1つで、Core IRの組は`eml_core_ir::text::{write, read}`である([Core IR](core-ir.md)の「テキストの形」)。字句と、アトム、Repr、配置、エフェクトの宣言、関数の名前の読み書きは、2つのIRが`eml_lir::syntax`の部品を共有する。書き手は出どころをいつも書き、どの値も綴りは1つである。読み手は書き手が書く綴りだけを受け、書き手が書かない綴りを、下の「字句」と「文法」が挙げる所で断る。
+
+```
+layout core.Prelude.Bool { False, True }
+entry f
+fn f(x.0: int) -> int {
+  let c.1: enum = extern "core.Prelude.Ord Int.<"(x.0, 10)
+  switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+b1:
+  jump b3(x.0)
+b2:
+  let t.2: int = extern "core.Prelude.Num Int.+"(x.0, 1) @"main.em":2:20
+  jump b3(t.2)
+b3(t.3: int):
+  return t.3
+}
+```
+
+#### 字句
+
+- 字句はASCIIで決める。文字列の外のテキストは、ASCIIの0x21〜0x7Eの字、空白、LFだけからなる。ほかの字(TAB、CR、非ASCIIの字)は読みの誤りである(``"\t" outside a string; only printable ASCII, spaces and newlines are allowed there``)。語は空白とLFで区切る。`( ) { } [ ] ,`と、文字列を始める`"`も語を終える
+- 文字列は`eml_extern::text::quote`が書き、`eml_extern::text::unquote`が読む。文字列の定数、引用した名前、パス、`cfn`と`chandle`の欄、ソースの名前は、どれもこの綴りを使う。`quote`は`"`を`\"`に、`\`を`\\`に、LFを`\n`に、CRを`\r`に、TABを`\t`に、NULを`\0`に、ほかのU+0001〜U+001FとU+007Fを`\u{h}`(小文字の16進で、先頭に0を書かない)にし、ほかのどのスカラー値もそのまま書く。`unquote`はちょうどこの逃がしを受け、生の制御文字、`\'`、そのまま書ける字の`\u{…}`を断る(`a string is not closed or is not written as `quote` writes it`)
+- 関数、extern、`cfn`、`chandle`の名前は、空でなく、どの字も0x21〜0x7Eにあり、`( ) { } [ ] , " < > #`のどれも持たないときだけ素で書き、ほかは`quote`で引用する(`fn "f@[Int]"(x.0: int) -> int {`、`extern "core.Prelude.Eq Int.=="(a.0, b.1)`)。単相化のinstanceの名前(`map@[Int, String]`、rowのビットを書いた`twice<e>`)と、instanceのメソッドの関数の名前(`Show Color.show`)がこれに当たる。名前はいつも`fn`、`call`、`tail call`、`closure`、`&`、`entry`、`root`、`extern`の後に来るので、キーワードや数と同じ名前(`let`、`obj`、`1`、`inf`、`NaN`)も素のままで曖昧にならない。読み手は引用した名前をどれも読み、素で書いた名前は引用の要らないものだけを受ける(``write the name "f<g>" in quotes``)
+- 変数は名前と番号を`.`でつないで書く(`x.0`)。名前は数字で始まらず、英数字、`_`、`$`、`'`からなる。読み手は最後の`.`の後を番号とする
+- 整数は先頭に0を書かず、`-0`を書かない。浮動小数は、同じビットに読み戻る最も短い10進の桁で書く。同じ長さの桁が複数あれば、最も近いものを選ぶ。大きさが1e-4以上1e16未満なら、小数部を1桁以上持つ小数点の形(`0.0001`、`1.5`、`1000000000000000.0`)で、ほかは`d[.ddd]e<exp>`の形(`1e-5`、`1e16`、`-2.5e-7`)で書く。指数には`+`も先頭の0も書かない。特別な値は`-0.0`、`inf`、`-inf`、`NaN`である。NaNはどのペイロードも`NaN`と書き、読み直すと`f64::NAN`のビット列になる。読み手は`inf`、`-inf`、`NaN`と、数字か`-`と数字で始まる整数でない語を浮動小数として読み、ちょうどこの綴りだけを受ける(``` `1.50` is not written as a float constant prints ```)。`eml_extern::text::write_float`と`read_float`がこの規則を持つ
+- 表の中の配置、エフェクト、操作は名前で書く。`#N`は表の外の番号だけを表す綴りで、誤りを含むIRをverifierに渡すテストのためにある。読み手は表の中の番号の`#N`を断る(``write the layout `Option` by name, not `#0` ``)
+
+#### 文法
+
+```
+program  := layout* effect* chandle* cfn* entry [root] function+
+entry    := "entry" fname
+root     := "root" fname
+layout   := "layout" lname "{" [ctor ("," ctor)*] "}"
+ctor     := cname ["(" repr ("," repr)* ")"]
+effect   := "effect" ename "{" [op ("," op)*] "}"
+op       := ["never"] oname "(" [repr [mark] ("," repr [mark])*] ")" "->" (repr [mark] | "never")
+chandle  := "chandle" str ["drop" str] "link" links
+cfn      := "cfn" str "symbol" str ["pure"] ["blocking"] "link" links "(" [ctype ("," ctype)*] ")" "->" cret
+links    := "[" [link ("," link)*] "]"
+link     := ("linux" | "macos" | "windows") ["framework"] str
+function := ["internal"] ["yields"] ["clause" ename "." oname] ["uniform" "from" nat]
+            "fn" fname "(" [param ("," param)*] ")" "->" rets "{" scope* stmt* term (label stmt* term)* "}"
+param    := ["borrowed"] binder
+label    := "b" nat ["(" param ("," param)* ")"] ":"
+binder   := var ":" repr [mark]
+var      := vname "." nat
+mark     := "lin" | "poly"
+rets     := repr [mark] | "(" repr [mark] ("," repr [mark])+ ")"
+repr     := "obj" | "tobj" | "int" | "float" | "enum" | "unit" | "token" | "ev" | "cev" | "rev" | "evv"
+          | lname "{" repr [mark] ("," repr [mark])* "}"
+atom     := var | int | float | "()" | "#" nat | "&" fname
+stmt     := (let | unpack | dup | decref | release | drop_token) [origin]
+term     := (return | "tail" call | jump | switch) [origin]
+scope    := "scope" "s" nat ":" ["std"] kind str [span] ["<-" origin]
+kind     := "function" | "local" str | "lambda" | "handle" | "clause" str | "return" | "guard" | "generated"
+span     := "@" str ":" nat ":" nat ".." nat ":" nat
+origin   := "@" [str ":" nat ":" nat] ["s" nat]
+```
+
+`str`は`quote`が書く文字列、`fname`は関数の名前(上の「字句」)、`nat`は先頭に0のない10進の数である。文と終端の形は下の箇条にある。
+
+- 宣言、スコープの行、文、終端、ブロックの札は、どれも1行である。文、終端、スコープの行は空白2つで字下げし、札は行頭に書く。行はLFで終わり、行末の空白も空行もない。テキストは`}\n`で終わる。読み手は行の字下げを読まない
+- 先頭に、データの配置を、配置の表の順に1行ずつ書く(`layout Option { None, Some(tobj) }`)。コンストラクタはタグの順に並べ、フィールドのあるコンストラクタには、宣言したフィールドのreprを括弧で書く。フィールドのないコンストラクタには括弧を書かず、空の括弧(`None()`)は読みの誤りである(`an empty field list`)。コンストラクタのない配置は`layout Void {}`と書く。組の配置は`layout (,) { (,)(tobj, tobj) }`のように、名前と同じ名前のコンストラクタを1つ持つ。読み手は配置にこの行の順で番号を振る
+  - 同じ名前の配置が2つある(``layout `Option` is declared twice``)、`#`で始まる名前(``a layout name cannot be `#N` ``)、形の違う組の配置(``the tuple layout `(,)` must have one constructor `(,)` with 2 tobj fields``)は、読みの誤りである。組の配置は、コンストラクタが1つで、その名前が配置と同じで、フィールドがカンマの数より1多く、すべて`tobj`でなければならない
+- 配置の行の後に、エフェクトを、エフェクトの表の順に1行ずつ書く(`effect Counter { get(unit) -> int, put(int) -> unit }`、`effect Fail { never fail(tobj poly) -> never }`)。操作は、関数の引数と`ret`に合わせて、名前の後に引数のreprの並びと`->`と結果のreprを書き、印は`unr`でないときだけreprの後に書く(`effect Ask { ask(unit) -> tobj poly }`)。再開しない操作には`never`を付け、結果を`never`と書く。`never`の操作が`never`以外を返す形(``a `never` operation returns `never` ``)と、ほかの操作が`never`を返す形(``only a `never` operation returns `never` ``)は読みの誤りである。操作のないエフェクトは`effect E {}`と書く。externのエフェクト(`IO`)もエフェクトの表にあるので、ほかのエフェクトと同じく1行に書く。読み手はエフェクトにこの行の順で番号を振る
+- エフェクトの行の後に、Cのハンドルの型(`Program.c_handles`)とCの関数(`Program.c_functions`)を表の順に1行ずつ書く。ハンドルの型の行を先に書く。Cの関数の行の`handle "T"`は、前に書いたハンドルの型を名前で引くためである
+
+  ```
+  chandle "Main.Solver" drop "solver_free" link [linux "openblas", macos framework "Accelerate"]
+  cfn "Main.dgemm" symbol "cblas_dgemm" pure link [linux "openblas"] (i32, f64, array, mut_array, i32) -> void
+  cfn "Main.open" symbol "solver_new" link [] (i64) -> handle "Main.Solver"
+  ```
+
+  - 名前、記号、ライブラリは文字列で書く。`drop`の記号のないハンドルの型は`drop`を書かない。`cfn`の属性は`pure`、`blocking`の順に、立っているものだけを書く。項目のない`link`は`link []`と書く
+  - 引数の型は`i64`、`i32`、`size_t`、`f64`、`array`、`mut_array`、`text`、`handle "T"`、`unit`のどれかで、結果の型は`void`、`i64`、`i32`、`size_t`、`f64`、`handle "T"`のどれかである。表にないハンドルの型(`unknown C handle type "M.Missing"`)、同じ名前のハンドルの型やCの関数を2度書くこと、知らないOS、知らない引数や結果の型は読みの誤りである
+  - 行のRepr、印、借用、`purity`などは書かない。読み手はCの関数を`CFunction::new`で作り、行はCの引数と結果の型から決まる(上の「extern の行」)
+- 宣言の後に、エントリを指す`entry <名前>`の行を必ず1つ書く。始めの関数(`Program.root`)を持つプログラムは、その後に`root <名前>`の行を書く。読み手は関数に番号を振ってから名前を引くので、後で定義する関数を書ける。どの関数の名前でもなければ読みの誤りである(``unknown function `start` ``)。`entry`の行がないか、ほかの位置にあれば、それも読みの誤りである(``expected the `entry` line after the declarations, found `fn` ``)。配置の行をエフェクトの行の後に書いた形も、同じ誤りになる
+- 関数は`fn 名前(引数) -> repr { … }`と書く。`fn`の前に、内部の関数(`internal`)なら`internal`を、yieldしうる関数(`yields`)なら`yields`を、in-placeのエントリの関数(`clause`)なら`clause <エフェクト>.<操作>`を、一様な位置を持つ関数なら`uniform from N`を、この順に書く(`internal fn main$lambda0(..)`、`internal yields clause State.get fn g$entry(..)`、`internal uniform from 0 fn main$handle1(..)`。上の「関数の ABI」)。`->`の後のreprが`ret`で、`unr`でないときはその後に`ret_mark`を書く(`-> tobj poly`)。開いた後のLIRでは、2つ以上の値を返す関数の結果を`-> (float, float)`と書く。関数の番号は`fn`を書いた順で、呼び出しは関数を名前で引くので、後で定義する関数も書ける。文字列の定数の表と、位置のパスの表(`Program.files`)は、現れた順に作る
+- 呼び出した側が貸す引数は、`fn`の引数の並びとブロックの札で、束縛の前に`borrowed`と書く(`fn skip(borrowed s.0: obj, i.1: int) -> int {`、`b4(borrowed u.7: obj):`)。読み手は`Block::borrowed`に読む
+- エントリのブロックには札を付けない。ほかのブロックは`bN:`か`bN(引数):`の行で始め、`N`はエントリを除いて書いた順に1から数える。順が違えば読みの誤りである。読み手は終端の後を札として読む
+- 束縛する位置(関数とブロックの引数、`let`、`unpack`とcaseのフィールド)では、変数に`x.0: int`のようにreprを付け、`unr`でないときはその後にKindの印を付ける(`x.1: tobj lin`、`x.2: tobj poly`)。使う位置(値、`dup`、`decref`、`release`の値と残すフィールド)には付けない。`unr`と書いた束縛は読みの誤りである(`` `unr` is the default mark and is not written ``)。表示に現れない番号は、名前が空でreprが`unit`の変数で埋める。束縛のない変数も読み、reprを`unit`にする。同じ番号を違うreprか違う印で束縛すると読みの誤りである(`` `x.1` is bound with two different marks ``)
+- 構造体のreprは、形の中身を`配置{フィールドのrepr, ..}`と書く(`Vec3{float, float, float}`、`(,){int, obj lin}`)。フィールドの印はreprの後に書く。入れ子の構造体も同じ書き方である(上の「構造体の形」)
+- 値は、変数、整数、浮動小数、`()`、タグ`#N`、関数の値(`&`に関数の名前を続ける。`&main$lambda0`、`&"f@[Int]"`)で書く
+- 命令は配置を名前で指す。エントリのモジュールの型は修飾せず(`Option`)、ほかのモジュールの型は修飾する(`core.Prelude.Bool`)。表にない名前(``unknown layout `Optoin` ``)と、配置を書くべき所に名前も`#N`もない形(``expected a layout, found `(` ``)は、読みの誤りである。配置を書かない形`con #1(x.1)`は、`#1`を表にない配置と読んだ後、``expected a tag `#N`, found `(` ``で誤りになる
+- 文は`let x.N: r = <右辺>`、`unpack v.N L #t(f.N: r, ..)`、`dup v.N`、`decref v.N`、`release`、`drop_token r.N`である。`unpack`は、フィールドがなくても括弧を書く(`unpack p.0 Box #0()`)。verifierのテストで、フィールドのない`unpack`を書くためである。複数の値の`let`は`let (a.1: float, b.2: float) = call f(x.0)`、構造体の`unbox`は`let (x.4: float, _) = unbox w.3 Vec3`、その箱の`release`は`release unboxed w.3 Vec3 #0(..)`と書く(上の「開く」)
+- `release`は`release p.0 (,) #0(a.1, _)`と書く。`unpack`と同じくタグとフィールドごとの項目を書き、項目は参照を引き継ぐ変数(reprを付けない)か`_`である。すべて`_`の`release`(`release p.0 Box #0()`を含む)と、変数でも`_`でもない項目は読みの誤りである
+- reuseのtoken(reprが`token`)は、tokenを定義する`release`(`let r.4: token = release x.0 P #0(a.1, b.2)`)、tokenを受ける`con`(`let d.3: obj = con P #0(=a.1, b.2) reuse r.4`。`=`を付けた引数は書かない印で、末尾に`in place`を付けるとヘッダを書かない)、使わなかったtokenを手放す`drop_token r.4`の3つの形で書く(下の「reuse」)
+- 右辺は、`call f(..)`、`apply c(..)`、`yields apply c(..)`、`clause E.op(..)`、`par L #t(a, b)`、`closure f(..)`、`con L #t(..)`、`const ".."`、`extern X.y(..)`、`prim name[..](..)`、`evidence E(..) [..]`、`drop a`、`box a`、`unbox a`のどれかである
+  - 呼び出しの引数は値だけを書き、reprを付けない。`apply`はいつも一様なので(上の「関数の ABI」)、引数と結果のreprは`tobj`と決まっている。`apply ()(…)`は、呼ばれる値が`()`の`apply`である。誤りを含むIRの表示も読み戻すためである
+  - 着地の印のある`apply`は、呼び出しの後に`prompt`と印の変数を書く(`yields apply b.4(()) prompt ev.2`。下の「着地の印」)
+  - 基本操作は`prim`の後に名前と即値と引数を書く(`prim evv_get()`、`prim evv_mask[State*2](w.1)`、`prim root_get[3]()`)。即値は、`evv_mask`なら`mask`の項目を1つ以上、`root_get`と`root_set`なら根の番号を1つ、`[…]`に書く。項目の書き方はCore IRの呼び出しの`mask`と同じである([Core IR](core-ir.md)の「テキストの形」)。ほかの基本操作は即値を書かない。即値の形の誤り(``line 3: `root_get` needs an immediate `[Root]` ``、``line 3: `evv_get` takes no immediate``)と、表にない名前(``unknown primitive `ev_frob` ``)は読みの誤りである
+  - evidenceは、`evidence`の後にエフェクト、括弧の中に状態と外側のリスト、角括弧の中にエントリを書く(`let e.3: ev lin = evidence State(s.1, w.2) [closure get$entry(a.0), &put$entry]`)。エントリは`&g`か`closure g(..)`で、ほかの形は読みの誤りである(``line 3: an entry is `&g` or `closure g(..)` ``)
+  - 節の呼び出しは`clause State.get(())`と書く。括弧の中は操作の引数だけで、evidenceは実行するときに探す
+  - `par`は`par (,) #0(f.1, g.2)`と書く。組の構築子の後の括弧に、左の子と右の子をちょうど2つ書く。2つでない形は読みの誤りである(``line 3: expected `,`, found `)` ``)
+  - `box`と`unbox`は、`drop`と同じく1つの値を読む(`let b.3: tobj = box n.2`、`let n.2: int = unbox b.3`)。スカラーの種類は、`box`ではオペランドのreprから、`unbox`では束縛のreprから決まるので書かない
+  - externの呼び出しは`extern <正式な名前>(…)`と書く(`extern std.Prelude.println(s.1)`、`extern "core.Prelude.Eq Int.=="(a.0, b.1)`)。読み手は正式な名前を`eml_extern`の表で引き、なければCの関数の表で引く(`extern Main.dgemm(..)`)。引数はいくつでも読む
+- 終端は、`return a`、`tail <呼び出し>`、`jump bN(..)`、`switch`のどれかである。開いた後の`return`は`return (a.1, b.2)`と書く。`jump`は、引数がなくても括弧を書く(`jump b1()`)。末尾呼び出しの後には何も書かない。`tail`の後の`mask`は、ほかの知らない語と同じく読みの誤りである(``line 3: expected a call, found `mask` ``)
+- `switch`は`switch o.0 Option { #0 -> b1, #1(n.2: tobj) -> b2 }`や`switch n.0 { 1 -> b1, 2 -> b2, _ -> b3 }`と書き、`String`のcaseは`"a" -> b1`と書く。タグのcaseを持つ`switch`は、scrutineeと`{`の間に配置を書く。リテラルの`switch`と、caseのない`switch`には書かない。フィールドのないcaseは`#0`と書き、`#0()`は読みの誤りである(`a case without fields has no parentheses`)。caseのない`switch`は`switch a {}`と書く
+- 操作は名前で書く。エフェクトにない番号の操作は`#N`で書く
+- 出どころは、文と終端の後ろに書き、`switch`では閉じ括弧の後に書く。スコープの行は関数の見出しの後に書く(上の「出どころ」)
+  - スコープの行は`s0`から順に番号を書き、`s0`は`<-`を持たない。スコープの行は、ソースを番号でなく値で書く
+  - 出どころの位置の行は`Loc`と同じく1から数えるので、読み手は0行目の位置を断る
+  - 出どころは、位置とスコープの番号の少なくとも一方を書く。根のスコープの番号は書かず、`At::NONE`は何も書かない
+  - 出どころを書かない文と終端は`At::NONE`を持つ。スコープの行のない関数は、関数と同じ名前の`generated`のソースだけを持つ表を受ける。ちょうどその表を持つ関数は、スコープの行を書かない。そのため、`extern`と`par`の文の後ろに`@"main.em":3:5`の形の位置だけを書いたテキストは、その位置を根のスコープの位置として読み、書き直すと同じテキストに戻る
+
+#### 読み戻し
+
+`read`は構文を確かめ、名前を解く。`read`が`Ok`で返すプログラムについて、次のことが成り立つ。
+
+- 名前で引くどの参照も解けている。関数、配置の名前、エフェクトと操作の名前、`cfn`、`chandle`、ブロックの札、変数がそうである
+- 名前の表ごとに、名前が重ならない
+- 関数が1つ以上あり、`entry`の行がある
+- スコープの親は、自分より小さい番号のスコープを指す
+
+数で書く`#N`の形(表の外の配置、エフェクト、操作の番号)と、後ろ向きの`jump`、引数の数の誤り、見えない変数の使用のような不正なIRは、`read`は確かめず、verifierが断る(下の「verifier」)。そのため、こうしたIRも書いてverifierのテストに使える。`read`と`write`は、ブロックと文の並びをループでたどり、プログラムの大きさに比例して再帰しない。
+
+往復: `write`の書いたテキストを`read`で読んで`write`で書くと、配置の名前が重ならないプログラムでは同じテキストに戻り、読み直したプログラムは同じverifierを通る。
+
 ## 基本操作と実行の文脈
 
 EP ([Core IR](core-ir.md)の「evidence passing」) の出力は、普通の呼び出しと分岐、節の呼び出し、決まった表の基本操作だけになる。この節は、その基本操作と節の呼び出しの意味と、それが読み書きする実行時のモデルを定める。`eml_heap`の`Ctx`とネイティブの実行系が実装する。
@@ -397,7 +505,7 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
 
 ### 基本操作
 
-右辺`Rhs::Prim(Prim, Vec<Atom>)`は基本操作である。`Prim`は基本操作の種類と、その即値 (`mask`の項目の並び、根の番号) を持つ。テキストの形は`prim evv_mask[State*2, Yield@1](w.3)`、`prim root_get[3]()`のように、即値を`[…]`に書く。`evv_mask`の項目はCore IRの呼び出しの`mask`と同じ型 (`eml_lir::MaskItem`) で、書き方も同じである ([テスト戦略](../implementation/testing.md)の「Core IR のテキストの形」)。
+右辺`Rhs::Prim(Prim, Vec<Atom>)`は基本操作である。`Prim`は基本操作の種類と、その即値 (`mask`の項目の並び、根の番号) を持つ。テキストの形は`prim evv_mask[State*2, Yield@1](w.3)`、`prim root_get[3]()`のように、即値を`[…]`に書く。`evv_mask`の項目はCore IRの呼び出しの`mask`と同じ型 (`eml_lir::MaskItem`) で、書き方も同じである([Core IR](core-ir.md)の「テキストの形」)。
 
 - 引数と結果の Repr は、次の表で決まる。引数と結果は、直接の呼び出しの引数と結果と同じく互換の位置で、合わなければ box の挿入が変換を入れる。状態とクロージャの引数には、translate が決めた Repr の値 (`State Int` の状態なら `int`、状態のない handler なら `()`) が来るためである
 - 引数は、表の借用の列が「借用」のものを読み、ほかを消費する。結果は所有した参照である
@@ -732,7 +840,6 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
 - `let r: token = release x L #t(p1, .., pn)` は、`release` と同じく x を手放し、token `r` を定義する。x が一意なら、`_` の位置のフィールドを `decref` して、x の箱を token にする。そうでなければ `release` と同じに振る舞い、空の token を定義する。名前を1つも書かない `release x L #t(_, .., _)` は、token を定義する形でだけ書ける
 - `let d = con L #k(a1, .., an) reuse r` は、token `r` を受け取る `con` である。token が空なら、普通の `con` と同じく確保する。空でなければ、その箱にヘッダを書き直して作る。`reuse r in place` と書いた `con` は、ヘッダを書かない。引数の前の `=` (`con L #k(=a1, a2) reuse r`) は、その引数を書かない印である。token が空のときは、書かない印の引数も書く
 - `drop_token r` は、使わなかった token を手放す文である
-- テキストの形は `eml_lir::parse` と `pretty` の両方で扱う
 
 #### token の流れ
 

@@ -16,6 +16,7 @@ fn a_static_function_value_takes_no_rc() {
     // `&inc`は不死の静的なクロージャで、`twice`はそれを`dup`して2回適用し、`main`はそれを落とす。runは漏れなく終わる。
     // 不死の物体の数の操作は0の数の枝を通るので、このテストは数の動きそのものは見ない。見るのは下の`Image`の行である
     let text = "\
+entry entry$main
 fn inc(x.0: tobj) -> tobj {
   let n.1: int = unbox x.0
   decref x.0
@@ -85,6 +86,7 @@ fn a_tail_apply_runs_in_constant_stack() {
     // 深さの上限に当たる
     let text = "\
 layout core.Prelude.Bool { False, True }
+entry entry$main
 fn count(n.0: tobj, acc.1: tobj) -> tobj {
   let k.2: int = unbox n.0
   decref n.0
@@ -153,6 +155,7 @@ fn an_apply_result_is_checked_for_an_abort() {
     // `leave`の`exit`が始めた中断を`apply`の後の確かめが見て、`apply`をまたいで持つ`s.0`を手放す。漏れればcensusが
     // 誤りにする
     let text = "\
+entry entry$main
 fn leave(x.0: tobj) -> tobj {
   let z.1: unit = extern std.Prelude.exit(3)
   return x.0
@@ -175,6 +178,7 @@ fn an_entry_named_only_by_function_value_code_resolves() {
     // `eml_rt_pap`を名指すのは、プログラムのすべての関数の後で下ろす`eml$apply$1`だけなので、エントリはそこで宣言する。
     // runはそれを解決してPAPを作り、`eml$pap$1`が2つの引数で`add`を呼ぶ (docs/spec/native.mdの「関数の形」)
     let text = "\
+entry entry$main
 fn add(a.0: tobj, b.1: tobj) -> tobj {
   let x.2: int = unbox a.0
   decref a.0
@@ -238,6 +242,7 @@ fn excess(callee: &str, ending: Ending) -> String {
     };
     format!(
         "\
+entry entry$main
 {MAKE}fn entry$main() -> unit {{
   let a.0: obj = const \"sum\"
   let b.1: obj = const \" \"
@@ -297,6 +302,7 @@ fn greet(s.0: obj, n.1: int, t.2: tobj, b.3: tobj) -> unit {
 fn greeting(mark: &str) -> String {
     format!(
         "\
+entry entry$main
 {GREET}fn entry$main() -> unit {{
   let a.0: obj = const \"n=\"
   let b.1: obj = extern \"core.Prelude.Show Int.show\"(4)
@@ -327,6 +333,7 @@ fn a_closure_is_freed_on_its_last_use() {
     }
     // クロージャの`lin`ビットは、束縛する変数の印である
     let text = "\
+entry entry$main
 fn k(n.0: int, b.1: tobj) -> tobj {
   return b.1
 }
@@ -373,6 +380,7 @@ fn raw_captures_keep_their_bits() {
     // 物体を指す語のように見えるので、エントリがそれを数えれば、共有の道の`dup`がそこを読む
     let text = "\
 layout R { R(int, float, enum) }
+entry entry$main
 fn pack(n.0: int, s.1: obj, x.2: float, u.3: unit, c.4: enum, b.5: tobj) -> obj {
   decref s.1
   decref b.5
@@ -432,7 +440,7 @@ fn a_function_value_waits_for_at_most_65535_arguments() {
     // (docs/spec/native.md の「関数の値」)
     let params: Vec<String> = (0..65536).map(|i| format!("x.{i}: unit")).collect();
     let text = format!(
-        "fn entry$main() -> unit {{\n  let u.0: unit = call sink(&wide)\n  return u.0\n}}\n\
+        "entry entry$main\nfn entry$main() -> unit {{\n  let u.0: unit = call sink(&wide)\n  return u.0\n}}\n\
          fn sink(f.0: tobj) -> unit {{\n  let u.1: unit = drop f.0\n  return u.1\n}}\n\
          fn wide({}) -> unit {{\n  return x.0\n}}\n",
         params.join(", ")
@@ -448,7 +456,7 @@ fn wide(count: usize) -> String {
     let last = count - 1;
     let params: Vec<String> = (0..count).map(|i| format!("s{i}.{i}: obj")).collect();
     let mut text = format!(
-        "fn wide({}, b.{count}: tobj) -> unit {{\n  decref b.{count}\n",
+        "entry entry$main\nfn wide({}, b.{count}: tobj) -> unit {{\n  decref b.{count}\n",
         params.join(", ")
     );
     for i in (1..count).filter(|&i| i != mid && i != last) {
@@ -493,6 +501,7 @@ fn the_fewer_arm_never_raises() {
     // 根の項としてだけ動くので、どれもサービスの答えを持たず、失敗を上げる道も後始末の道も持たない
     // (docs/spec/native.mdの「安全点」、「関数の値」)
     let text = "\
+entry entry$main
 fn entry$main(s.0: obj) -> unit {
   decref s.0
   return ()
@@ -554,6 +563,7 @@ fn g(a.0: tobj, b.1: tobj) -> tobj {
 #[test]
 fn a_function_named_after_the_entry_can_raise() {
     let text = "\
+entry entry$main
 fn entry$main() -> unit {
   return ()
 }
@@ -703,7 +713,7 @@ fn printing(calls: &[(&str, usize, usize)]) -> String {
 fn counts_through(k: usize, m: usize, total: usize) {
     let callee = format!("closure g{k}(0, {total})");
     let text = format!(
-        "{BOOL}{}{}{}{}",
+        "{BOOL}entry entry$main\n{}{}{}{}",
         counter(k),
         site("plain", &callee, m, false),
         site("last", &callee, m, true),
@@ -748,6 +758,7 @@ fn a_wide_over_application_applies_in_chunks() {
     let ids = vec!["&id"; 39].join(", ");
     let text = format!(
         "\
+entry entry$main
 fn id(x.0: tobj) -> tobj {{
   return x.0
 }}
@@ -797,7 +808,7 @@ fn a_wide_under_application_makes_one_pap() {
     // 結果は、50個の和である
     counts_through(50, 40, 50);
     let text = format!(
-        "{BOOL}{}{}{}",
+        "{BOOL}entry entry$main\n{}{}{}",
         counter(50),
         site("plain", "closure g50(0, 50)", 40, false),
         printing(&[("plain", 40, 50)])
@@ -873,7 +884,7 @@ fn catching(runs: &[(&str, &str)], stop: i64) -> String {
     }
     body.line("return ()");
     format!(
-        "{BOOL}effect core.Prelude.Panic {{ never panicked(obj) -> never }}\nfn main() -> unit {{\n{}}}\n{TICK}{}",
+        "{BOOL}effect core.Prelude.Panic {{ never panicked(obj) -> never }}\nentry main\nfn main() -> unit {{\n{}}}\n{TICK}{}",
         body.text,
         crate::raise::TRY_PANIC
     )
@@ -1015,12 +1026,12 @@ fn entry$main() -> unit {
             Ending::Let => format!("  let u.6: unit = {apply}\n  return u.6\n}}\n"),
             Ending::Tail => format!("  tail {apply}\n}}\n"),
         };
-        let text = format!("{JOIN3}{head}{made}{first}{tail}");
+        let text = format!("entry entry$main\n{JOIN3}{head}{made}{first}{tail}");
         agree(&text);
         assert_eq!(native(&text), ("abc1\n".to_string(), Ok(None)));
     }
     let text = format!(
-        "{JOIN3}{head}{made}  dup p.3\n{first}  let u.6: unit = apply p.3(c.4, x.5)\n{second}"
+        "entry entry$main\n{JOIN3}{head}{made}  dup p.3\n{first}  let u.6: unit = apply p.3(c.4, x.5)\n{second}"
     );
     agree(&text);
     assert_eq!(native(&text), ("abc1\nabd2\n".to_string(), Ok(None)));
@@ -1033,7 +1044,7 @@ fn entry$main() -> unit {
 ";
     let main = |shared: &str, rest: &str| {
         format!(
-            "{GREET}{}{closure}{shared}  let x.6: tobj = box 5\n  let u.7: unit = apply p.5(x.6)\n{rest}",
+            "entry entry$main\n{GREET}{}{closure}{shared}  let x.6: tobj = box 5\n  let u.7: unit = apply p.5(x.6)\n{rest}",
             head.replace("const \"a\"", "const \"n=\"")
                 .replace("const \"b\"", "const \"4\"")
         )
@@ -1103,7 +1114,8 @@ fn entry$main() -> unit {
         (twos, "", "", "abcd!1\nabcd!2\n"),
     ] {
         let text = format!(
-            "{JOIN4}{head}{made}{}",
+            "entry entry$main
+{JOIN4}{head}{made}{}",
             tail.replace("{first}", first).replace("{second}", second)
         );
         agree(&text);
@@ -1117,6 +1129,7 @@ fn a_lin_closure_stays_lin_through_a_partial_application() {
     // 外から順に、最後にクロージャのものを記録する。`lin`のクロージャから作ったどのPAPも`lin`のままで、`lin`でない
     // ものはそうでない
     let text = "\
+entry entry$main
 fn k(n.0: int, a.1: tobj, b.2: tobj, c.3: tobj) -> tobj {
   decref a.1
   decref b.2
@@ -1167,6 +1180,7 @@ fn both(n.0: int) -> tobj lin {
     }
     // `lin`のPAPを最後まで適用すると、`k`の結果が返る
     let text = "\
+entry entry$main
 fn k(s.0: obj, a.1: tobj, b.2: obj) -> unit {
   decref a.1
   let r.3: obj = extern \"core.Prelude.++\"(s.0, b.2)
@@ -1230,6 +1244,7 @@ fn show(x.0: float) -> unit {
 fn a_closure_keeps_a_float_capture_raw() {
     let text = format!(
         "\
+entry main
 fn main() -> unit {{
   let c.0: tobj = closure scale(2.5)
   let b.1: tobj = box 4.0
@@ -1271,6 +1286,7 @@ fn a_closure_over_a_struct_capture_takes_a_float_argument() {
     let text = format!(
         "\
 layout V {{ V(float, float) }}
+entry main
 fn main() -> unit {{
   let v.0: V{{float, float}} = con V #0(3.0, 4.0)
   let c.1: tobj = closure dot(v.0)
@@ -1318,6 +1334,7 @@ fn add(a.0: int, s.1: obj, b.2: tobj) -> unit {
 fn apply_rest_releases_its_reference_arguments_on_unwinding() {
     let text = format!(
         "\
+entry main
 fn main() -> unit {{
   let s.0: obj = const \"sum \"
   let a.1: tobj = box 1
@@ -1333,6 +1350,7 @@ fn main() -> unit {{
 
     let exiting = format!(
         "\
+entry main
 fn main() -> unit {{
   let a.0: obj = const \"sum\"
   let b.1: obj = const \" \"

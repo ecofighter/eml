@@ -2,7 +2,8 @@
 //! (docs/spec/core-ir.md の「Core IR から LIR への変換」)。2つの IR に共通する命令は
 //! 同じ表示になるので、EP の後の Core IR と、それを変換した LIR の表示は同じ文字列になる。
 
-use eml_core_ir::{Pass, parse, pretty_with_origins, to_lir};
+use eml_core_ir::text::{read, write};
+use eml_core_ir::{Pass, to_lir};
 
 use std::num::NonZeroUsize;
 use std::sync::Mutex;
@@ -35,23 +36,19 @@ fn lowers_to_the_same_text(program: &UiProgram) {
         eml_test_support::with_modules(&program.entry, &program.module_refs()),
         Pass::Evidence,
     );
-    let shown = pretty_with_origins(&core);
+    let shown = write(&core);
     let lir = to_lir(core);
-    assert_eq!(
-        eml_lir::pretty_with_origins(&lir),
-        shown,
-        "{}",
-        program.name
-    );
+    assert_eq!(eml_lir::text::write(&lir), shown, "{}", program.name);
     if let Err(error) = eml_lir::verify_lowered(&lir) {
         panic!("{}: {error}", program.name);
     }
     // 出どころの表示は、どのプログラムでも読み直して同じ表示に戻る (docs/spec/lir.mdの「出どころ」)。2つのIRの表示は
     // 同じなので、同じテキストを両方の`parse`で読む
-    read_back(&shown, Pass::Evidence, pretty_with_origins);
-    let parsed = eml_lir::parse(&shown).unwrap_or_else(|error| panic!("{}: {error}", program.name));
+    read_back(&shown, Pass::Evidence);
+    let parsed =
+        eml_lir::text::read(&shown).unwrap_or_else(|error| panic!("{}: {error}", program.name));
     assert_eq!(
-        eml_lir::pretty_with_origins(&parsed),
+        eml_lir::text::write(&parsed),
         shown,
         "{}: the printed LIR must read back",
         program.name
@@ -123,10 +120,11 @@ fn fault_lines(program: &str, lir: &eml_lir::Program) -> Vec<String> {
 
 #[test]
 fn lowering_keeps_names_marks_and_tables() {
-    let core = parse(
+    let core = read(
         "\
 layout Option { None, Some(tobj) }
 effect State { get(unit) -> tobj, put(tobj) -> unit }
+entry entry$main
 fn entry$main() -> unit {
   let t.0: tobj = call f(())
   let s.1: obj = const \"x\"
@@ -178,9 +176,10 @@ internal yields clause State.get fn g(e.0: obj, u.1: unit) -> tobj {
 #[test]
 #[should_panic(expected = "internal error: an effect instruction reaches the lowering to LIR")]
 fn lowering_rejects_a_perform() {
-    let core = parse(
+    let core = read(
         "\
 effect State { get(unit) -> tobj }
+entry f
 fn f() -> tobj {
   let p.0: tobj = perform State.get(())
   return p.0
@@ -194,9 +193,10 @@ fn f() -> tobj {
 #[test]
 #[should_panic(expected = "internal error: a mask reaches the lowering to LIR")]
 fn lowering_rejects_a_mask() {
-    let core = parse(
+    let core = read(
         "\
 effect State { get(unit) -> tobj }
+entry f
 fn f(c.0: tobj) -> tobj {
   let t.1: tobj = mask [State] apply c.0(())
   return t.1

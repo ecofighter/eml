@@ -3,7 +3,8 @@
 use crate::common::{
     core_text, core_text_files, core_text_with_origins, function, if_switches, lir_text,
 };
-use eml_core_ir::{Pass, parse, pretty_with_origins};
+use eml_core_ir::Pass;
+use eml_core_ir::text::{read, write};
 use eml_lir::{Mark, StmtKind, TermKind};
 
 #[test]
@@ -11,6 +12,7 @@ fn hello_world() {
     insta::assert_snapshot!(core_text("main : Unit -> <IO> Unit\nmain () = println \"hi\"", Pass::Translate), @r#"
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn main(p.0: unit) -> unit {
       let s.1: obj = const "hi"
       let t.2: unit = extern std.Prelude.println(s.1)
@@ -217,6 +219,7 @@ fn each_reference_to_an_extern_as_a_value_gets_its_own_wrapper() {
     insta::assert_snapshot!(core_text_with_origins(text), @r#"
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn "apply@[String, Unit]"(f.0: tobj poly, x.1: obj) -> unit {
       scope s0: function "apply" @"test.em":2:7..2:16
       let t.2: unit = apply f.0(x.1) @"test.em":2:13
@@ -254,7 +257,7 @@ fn the_file_table_holds_only_the_paths_that_positions_use() {
         "main : Unit -> <IO> Unit\nmain () = if not True then println \"a\" else println \"b\"";
     let program = eml_test_support::core_until(text, Pass::Translate);
     assert_eq!(program.files, ["<core>/Prelude.em", "test.em"]);
-    let read = parse(&pretty_with_origins(&program)).unwrap_or_else(|error| panic!("{error}"));
+    let read = read(&write(&program)).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(read.files, program.files);
 }
 
@@ -320,6 +323,7 @@ fn the_entry_applies_a_point_free_main_to_unit() {
     insta::assert_snapshot!(core_text(text, Pass::Translate), @r#"
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn main() -> tobj {
       return &main$lambda0
     }
@@ -343,6 +347,7 @@ fn handlers_are_lifted_with_their_return_reprs() {
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     effect Ask { ask(obj) -> int }
+    entry entry$main
     fn main(p.0: unit) -> unit {
       let s.1: obj = const "n = "
       let t.2: int = handle Ask((), &main$handle0) { ask: &main$handle0$ask } return &main$handle0$return
@@ -863,6 +868,7 @@ fn user_effects_are_numbered_after_io() {
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     effect A { ask(unit) -> int }
     effect B { tell(int) -> unit }
+    entry entry$main
     yields fn "needs_a<e>"(f.0: tobj poly) -> int {
       let t.1: int = perform A.ask(())
       let t.2: int = mask [A] yields apply f.0(())
@@ -921,9 +927,10 @@ fn the_entry_function_is_chosen_by_the_caller() {
         .map(|(id, _)| id)
         .expect("alt");
     let program = eml_core_ir::core_until(checked.input(alt), Pass::Translate);
-    insta::assert_snapshot!(eml_core_ir::pretty(&program), @r#"
+    insta::assert_snapshot!(eml_core_ir::text::write(&eml_test_support::erase_core_origins(&program)), @r#"
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$alt
     fn alt(p.0: unit) -> unit {
       let s.1: obj = const "alt"
       let t.2: unit = extern std.Prelude.println(s.1)
@@ -947,6 +954,7 @@ fn names_outside_the_entry_are_qualified_with_their_module() {
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     effect Report.Csv.Parse { next(unit) -> int }
+    entry entry$main
     fn "apply@[String, Unit]"(f.0: tobj poly, x.1: obj) -> unit {
       let t.2: unit = apply f.0(x.1)
       return t.2
@@ -1030,6 +1038,7 @@ fn recursion_and_top_level_values() {
     layout core.Prelude.Bool { False, True }
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn answer() -> int {
       return 42
     }
@@ -1063,6 +1072,7 @@ fn partial_and_extra_arguments_use_closures() {
     insta::assert_snapshot!(core_text(text, Pass::Translate), @r#"
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn add(a.0: int, b.1: int) -> int {
       let t.2: int = extern "core.Prelude.Num Int.+"(a.0, b.1)
       return t.2
@@ -1095,6 +1105,7 @@ fn builtins_used_as_values_are_wrapped() {
     layout core.Prelude.Bool { False, True }
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn core.Prelude.not($0.0: enum) -> enum {
       switch $0.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
@@ -1138,6 +1149,7 @@ fn lambdas_are_lifted_with_their_captures_first() {
     insta::assert_snapshot!(core_text(text, Pass::Translate), @r#"
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn "apply@[String, String]"(f.0: tobj poly, x.1: obj) -> obj {
       let t.2: obj = apply f.0(x.1)
       return t.2
@@ -1168,6 +1180,7 @@ fn a_zero_arity_callee_is_evaluated_before_its_arguments() {
     insta::assert_snapshot!(core_text(text, Pass::Translate), @r#"
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn k(a.0: int, b.1: int) -> int {
       return a.0
     }
@@ -1569,6 +1582,7 @@ fn a_handler_with_a_state_passes_its_initial_value_and_takes_the_state_from_its_
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     effect Ask { ask(unit) -> int }
+    entry entry$main
     fn main(p.0: unit) -> unit {
       let t.1: int = handle Ask(10, &main$handle0) { ask: &main$handle0$ask } return &main$handle0$return
       let t.2: obj = extern "core.Prelude.Show Int.show"(t.1)
@@ -1623,6 +1637,7 @@ fn effects_are_numbered_in_declaration_order() {
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     effect A { a(unit) -> int }
     effect B { b(unit) -> int }
+    entry entry$main
     fn main(p.0: unit) -> unit {
       let t.1: int = handle A((), &main$handle0) { a: &main$handle0$a } return &main$handle0$return
       let t.2: int = handle B((), &main$handle1) { b: &main$handle1$b } return &main$handle1$return
@@ -1696,6 +1711,7 @@ fn an_arm_reached_by_one_leaf_sits_at_the_leaf() {
     layout Shape { Dot, Box(int, int) }
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn area(s.0: tobj) -> int {
       switch s.0 Shape { #0 -> b1, #1(w.1: int, h.2: int) -> b2 }
     b1:
@@ -1760,6 +1776,7 @@ fn each_comparison_picks_the_instruction_of_its_operand_type() {
     layout (,,,,,) { (,,,,,)(tobj, tobj, tobj, tobj, tobj, tobj) }
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn compare(n.0: int, s.1: obj, b.2: enum) -> (,,,,,){enum, enum, enum, enum, enum, enum} {
       let t.3: enum = extern "core.Prelude.Eq Int.=="(n.0, 1)
       let t.4: enum = extern "core.Prelude.Eq Int.!="(n.0, 2)
@@ -3607,7 +3624,7 @@ fn a_linear_constructor_variable_used_on_another_path_is_not_opened() {
                                 "decref"
                             },
                             info.name,
-                            eml_lir::pretty(&program)
+                            eml_lir::text::write(&eml_test_support::erase_origins(&program))
                         );
                     }
                 }
@@ -4015,6 +4032,7 @@ fn a_var_lowers_to_a_handle() {
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     effect var$0$x { get(unit) -> int, set(int) -> unit }
+    entry entry$main
     fn main(p.0: unit) -> unit {
       let t.1: unit = handle var$0$x(1, &main$var0) { get: &main$var0$get, set: &main$var0$set } return &main$var0$return
       return t.1
@@ -4050,7 +4068,7 @@ fn a_var_lowers_to_a_handle() {
 /// 一様になる。トップレベルの関数は `split` を持たない (docs/spec/lir.md の「関数の ABI」)。
 #[test]
 fn lambda_and_handler_splits() {
-    use eml_core_ir::pretty;
+    use eml_core_ir::text::write;
     let text = "\
 effect Tick where
   tick : Int -> Unit
@@ -4081,7 +4099,12 @@ main () =
             .functions
             .iter()
             .find(|function| function.name == name)
-            .unwrap_or_else(|| panic!("no `{name}` in\n{}", pretty(&program)));
+            .unwrap_or_else(|| {
+                panic!(
+                    "no `{name}` in\n{}",
+                    write(&eml_test_support::erase_core_origins(&program))
+                )
+            });
         function
             .split
             .map(|at| function.params().len() - at as usize)
@@ -4100,7 +4123,12 @@ main () =
         ("main$handle1", Some(1)),
         ("main$handle1$fail", Some(2)),
     ] {
-        assert_eq!(uniform_tail(name), expected, "{name}\n{}", pretty(&program));
+        assert_eq!(
+            uniform_tail(name),
+            expected,
+            "{name}\n{}",
+            write(&eml_test_support::erase_core_origins(&program))
+        );
     }
 }
 

@@ -16,6 +16,7 @@ const MAIN: &str = "fn entry$main() -> unit {\n  return ()\n}\n";
 #[test]
 fn a_direct_call_returns_its_result() {
     let text = "\
+entry entry$main
 fn show(n.0: int) -> obj {
   let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
   return s.1
@@ -31,7 +32,7 @@ fn entry$main() -> unit {
     agree(text);
     assert_eq!(native(text), ("7\n-12\n".to_string(), Ok(None)));
     let text = format!(
-        "{MAIN}\
+        "entry entry$main\n{MAIN}\
          fn id(x.0: int) -> int {{\n  return x.0\n}}\n\
          fn f(x.0: int) -> int {{\n  let y.1: int = call id(x.0)\n  let z.2: int = call id(y.1)\n  return z.2\n}}\n"
     );
@@ -44,6 +45,7 @@ fn entry$main() -> unit {
 fn many_values_come_back() {
     // 呼んだ側は、呼び出しの結果の葉をすべて、値の順に束縛する
     let text = "\
+entry entry$main
 fn two(a.0: int, b.1: int) -> (obj, int, obj) {
   let s.2: obj = extern \"core.Prelude.Show Int.show\"(a.0)
   let t.3: obj = extern \"core.Prelude.Show Int.show\"(b.1)
@@ -61,7 +63,7 @@ fn entry$main() -> unit {
     agree(text);
     assert_eq!(native(text), ("2\n1\n1\n".to_string(), Ok(None)));
     let text = format!(
-        "{MAIN}\
+        "entry entry$main\n{MAIN}\
          fn g(a.0: int) -> (enum, int, tobj) {{\n  return (#2, a.0, #3)\n}}\n\
          fn f(a.0: int) -> (int, tobj, enum) {{\n  \
          let (e.1: enum, b.2: int, t.3: tobj) = call g(a.0)\n  return (b.2, t.3, e.1)\n}}\n"
@@ -77,7 +79,7 @@ fn a_tail_call_to_a_callee_with_more_stack_arguments() {
     // 呼ぶ先は呼ぶ側より多くの引数をスタックで受けるので、末尾呼び出しは呼ぶ側の引数の領域を広げる
     let params: Vec<String> = (0..12).map(|i| format!("p.{i}: int")).collect();
     let text = format!(
-        "{MAIN}\
+        "entry entry$main\n{MAIN}\
          fn g({}) -> (int, int, int, int) {{\n  return (p.0, p.6, p.10, p.11)\n}}\n\
          fn f(a.0: int, b.1: int) -> (int, int, int, int) {{\n  \
          tail call g(a.0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, b.1)\n}}\n",
@@ -95,6 +97,7 @@ fn a_self_tail_call_runs_in_constant_stack() {
     // 積み重なれば数十万回で深さの上限に当たる
     let text = format!(
         "layout core.Prelude.Bool {{ False, True }}\n\
+         entry entry$main\n\
          {MAIN}\
          fn count(n.0: int, acc.1: int) -> int {{\n  \
          let z.2: enum = extern \"core.Prelude.Eq Int.==\"(n.0, 0)\n  \
@@ -125,7 +128,7 @@ fn a_self_tail_call_runs_in_constant_stack() {
 #[test]
 fn float_parameters_and_results() {
     let text = format!(
-        "{MAIN}\
+        "entry entry$main\n{MAIN}\
          fn g(x.0: float, n.1: int, y.2: float) -> (float, int, float) {{\n  return (y.2, n.1, x.0)\n}}\n\
          fn h(x.0: float, y.1: float) -> float {{\n  \
          let z.2: float = extern \"core.Prelude.Div Float.%\"(x.0, y.1)\n  return z.2\n}}\n\
@@ -148,6 +151,7 @@ fn an_exit_in_a_callee_unwinds_the_caller() {
     // `exit`する。呼び出しの後の確かめが後始末へ進み、`s.0`と`t.1`だけを手放す。漏れても二重に手放しても
     // censusかヒープが誤りにする
     let text = "\
+entry entry$main
 fn stop(m.0: obj) -> unit {
   let u.1: unit = extern std.Prelude.println(m.0)
   let z.2: unit = extern std.Prelude.exit(5)
@@ -173,6 +177,7 @@ fn an_exit_in_a_callee_releases_a_value_held_twice() {
     // 見つける。1回多ければ、速いモードのネイティブでは解放した物体の使用で、ヒープは誤りにしない。`agree`の検査モードの
     // ネイティブのrunが確かめるのは、LIRの参照の釣り合いである
     let text = "\
+entry entry$main
 fn stop(m.0: obj) -> unit {
   let u.1: unit = extern std.Prelude.println(m.0)
   let z.2: unit = extern std.Prelude.exit(5)
@@ -196,6 +201,7 @@ fn entry$main() -> unit {
 fn an_exit_in_a_callee_that_borrows_an_argument() {
     // `look`は`s.0`を借りるだけなので、呼んだ側は呼び出しの後も`s.0`を持ち、後始末がそれを手放す
     let text = "\
+entry entry$main
 fn look(borrowed s.0: obj) -> unit {
   let q.1: obj = extern \"core.Prelude.Show String.show\"(s.0)
   let u.2: unit = extern std.Prelude.println(q.1)
@@ -218,6 +224,7 @@ fn an_exit_below_a_tail_call() {
     // `middle`は`stop`を末尾で呼ぶので、その後に確かめはない。`stop`が戻ると、`middle`の呼び手の`entry$main`が
     // 中断を見て、自分の持つ`s.0`を手放す
     let text = "\
+entry entry$main
 fn stop(n.0: int) -> unit {
   let z.1: unit = extern std.Prelude.exit(n.0)
   return z.1
@@ -240,6 +247,7 @@ fn entry$main() -> unit {
 fn an_exit_two_frames_down() {
     // 中断は2つのフレームを抜け、どちらのフレームも自分の持つ文字列を手放す
     let text = "\
+entry entry$main
 fn stop(n.0: int) -> unit {
   let z.1: unit = extern std.Prelude.exit(n.0)
   return z.1
@@ -282,13 +290,13 @@ fn h(s.0: obj, n.1: int) -> unit {
 fn a_function_with_calls_has_the_same_code_in_two_programs() {
     // 2つ目のプログラムでは、呼ぶ先の宣言の番号がほかの関数10個の分だけずれる。コードは呼ぶ先を記号で名指すので、
     // CLIFの文は変わらない
-    let alone = format!("{MAIN}{CALLER}");
+    let alone = format!("entry entry$main\n{MAIN}{CALLER}");
     let others: String = (0..10)
         .map(|i| {
             format!("fn k{i}(n.0: int) -> int {{\n  let m.1: int = call g(n.0)\n  return m.1\n}}\n")
         })
         .collect();
-    let after = format!("{MAIN}{others}{CALLER}");
+    let after = format!("entry entry$main\n{MAIN}{others}{CALLER}");
     assert_eq!(clif(&alone, "f"), clif(&after, "f"));
 }
 
@@ -297,6 +305,7 @@ fn a_function_with_calls_has_the_same_code_in_two_programs() {
 #[test]
 fn a_returned_function_can_still_wait_for_more_arguments() {
     let text = "\
+entry main
 fn main() -> unit {
   let a.0: tobj = box 5
   let b.1: tobj = box 6
@@ -346,6 +355,7 @@ fn a_function_value_is_applied_like_a_closure_without_arguments() {
     // 変数に入った関数の値で、等しい、足りない、余るの3つの場合を確かめる (docs/spec/core-ir.mdのeval/apply)
     let text = format!(
         "\
+entry main
 fn main() -> unit {{
   tail call each(&first, &make)
 }}
@@ -380,6 +390,7 @@ fn each(f.0: tobj, m.1: tobj) -> unit {{
 fn a_tail_apply_with_too_few_arguments_returns_a_closure() {
     let text = format!(
         "\
+entry main
 fn main() -> unit {{
   let a.0: tobj = box 5
   let f.1: tobj = call partial(a.0)
@@ -408,6 +419,7 @@ fn cons_loop(n: u32) -> String {
         "\
 layout Bool {{ False, True }}
 layout List {{ Nil, Cons(tobj, tobj) }}
+entry main
 fn main() -> unit {{
   let r.0: unit = call build({n}, #0)
   return r.0

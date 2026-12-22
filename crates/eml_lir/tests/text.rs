@@ -1,25 +1,27 @@
-//! LIR のテキストの形 (docs/implementation/testing.md の「LIR のテキストの形」)。`parse` が読んだものを
-//! `pretty` で表示すると元のテキストに戻ることと、構文の誤りの報告を確かめる。
+//! LIRのテキストの形(docs/spec/lir.mdの「テキストの形」)。`read`が読んだものを`write`で書くと元のテキストに
+//! 戻ることと、読みの誤りの報告を確かめる。
 
 use std::num::NonZeroU32;
 
 use eml_lir::Lends;
+use eml_lir::text::{read, write};
 use eml_lir::{At, Call, Program, Rhs, ScopeId, Stmt, StmtKind, Term, TermKind};
 use eml_lir::{Atom, CasePattern, Ctor, FloatBits, FnIdx, LayoutId, MaskItem, OpRet, Prim, VarId};
-use eml_lir::{BlockId, Loc, Mark, ParseError, Repr, Reuse, StructShape, verify};
+use eml_lir::{BlockId, Loc, Mark, ReadError, Repr, Reuse, StructShape, verify};
 use eml_lir::{Scope, Source, SourceId, SourceKind, Span};
-use eml_lir::{parse, pretty, pretty_with_origins};
+
+use crate::common::erase_origins;
 
 /// 読んで表示し直すと元に戻ることを確かめ、読んだプログラムを返す。
 fn round_trip(text: &str) -> Program {
-    let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(pretty(&program), text);
+    let program = read(text).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(write(&program), text);
     program
 }
 
-fn parse_error(text: &str) -> ParseError {
-    match parse(text) {
-        Ok(program) => panic!("expected an error, read:\n{}", pretty(&program)),
+fn parse_error(text: &str) -> ReadError {
+    match read(text) {
+        Ok(program) => panic!("expected an error, read:\n{}", write(&program)),
         Err(error) => error,
     }
 }
@@ -30,6 +32,7 @@ fn v(n: u32) -> Atom {
 
 const SPEC_EXAMPLE: &str = "\
 layout core.Prelude.Bool { False, True }
+entry f
 fn f(x.0: int) -> int {
   let c.1: enum = extern \"core.Prelude.Ord Int.<\"(x.0, 10)
   switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
@@ -43,45 +46,22 @@ b3(t.3: int):
 }
 ";
 
+/// 出どころを消したプログラムは、スコープの行も後置きの出どころも書かない(docs/spec/lir.mdの「テキストの形」)。
 #[test]
-fn positions_are_printed_only_on_request() {
-    let program = parse(SPEC_EXAMPLE).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(pretty_with_origins(&program), SPEC_EXAMPLE);
-    assert_eq!(
-        pretty(&program),
-        SPEC_EXAMPLE.replace(" @\"main.em\":2:20", "")
-    );
+fn an_erased_program_prints_no_origins() {
+    let program = read(SPEC_EXAMPLE).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(write(&program), SPEC_EXAMPLE);
     assert_eq!(program.files, ["main.em"]);
-    let f = &program.functions[0];
-    assert_eq!(f.params(), [VarId(0)]);
-    assert_eq!(f.rets[0].0, Repr::Int);
-    assert_eq!(f.blocks.len(), 4);
-    assert_eq!(f.block(BlockId(3)).params, [VarId(3)]);
     assert_eq!(
-        f.block(BlockId(2)).stmts[0],
-        Stmt::new(
-            At::at(
-                Loc {
-                    file: 0,
-                    line: NonZeroU32::new(2).unwrap(),
-                    column: 20,
-                },
-                ScopeId::ROOT,
-            ),
-            StmtKind::Let {
-                var: VarId(2),
-                rhs: Rhs::Extern {
-                    ext: eml_extern::Extern::IntAdd.into(),
-                    args: vec![v(0), Atom::Int(1)],
-                },
-            },
-        )
+        write(&erase_origins(&program)),
+        SPEC_EXAMPLE.replace(" @\"main.em\":2:20", "")
     );
 }
 
 #[test]
 fn paths_are_numbered_in_order_of_appearance() {
     let text = "\
+entry f
 fn f(x.0: int) -> int {
   let a.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 1) @\"b.em\":1:1
   let b.2: int = extern \"core.Prelude.Num Int.+\"(a.1, 1) @\"a.em\":3:4
@@ -89,8 +69,8 @@ fn f(x.0: int) -> int {
   return c.3
 }
 ";
-    let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(pretty_with_origins(&program), text);
+    let program = read(text).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(write(&program), text);
     assert_eq!(program.files, ["b.em", "a.em"]);
 }
 
@@ -98,6 +78,7 @@ fn f(x.0: int) -> int {
 fn every_repr_round_trips() {
     let program = round_trip(
         "\
+entry f
 fn f(a.0: obj, b.1: tobj, c.2: int, d.3: enum, e.4: unit) -> unit {
   return e.4
 }
@@ -124,6 +105,7 @@ fn struct_text_round_trips() {
         "\
 layout Vec3 { Vec3(float, float, float) }
 layout (,) { (,)(tobj, tobj) }
+entry f
 fn f(a.0: Vec3{float, float, float}, p.1: (,){int, obj lin} lin) -> Vec3{float, float, float} {
   let b.2: Vec3{float, float, float} = con Vec3 #0(1.5, 2.5, 3.5)
   let q.3: (,){Vec3{float, float, float}, unit} = con (,) #0(b.2, ())
@@ -166,9 +148,9 @@ fn f(a.0: Vec3{float, float, float}, p.1: (,){int, obj lin} lin) -> Vec3{float, 
     assert!(Repr::Struct(vec3).needs_box() && !Repr::Struct(vec3).is_rc());
     // 構造体の配置は宣言した配置でなければならない
     assert_eq!(
-        parse_error("fn f(a.0: Vec3{float}) -> unit {\n  return ()\n}\n"),
-        ParseError {
-            line: 1,
+        parse_error("entry f\nfn f(a.0: Vec3{float}) -> unit {\n  return ()\n}\n"),
+        ReadError {
+            line: 2,
             message: "unknown layout `Vec3`".to_string(),
         }
     );
@@ -179,6 +161,7 @@ fn a_let_round_trips() {
     let program = round_trip(
         "\
 layout P { P(obj, int) }
+entry f
 fn f(x.0: obj) -> obj {
   let y.1: obj = con P #0(x.0, 2)
   return y.1
@@ -209,6 +192,7 @@ fn an_unpack_round_trips() {
     let program = round_trip(
         "\
 layout (,) { (,)(tobj, tobj) }
+entry f
 fn f(p.0: obj) -> int {
   unpack p.0 (,) #0(a.1: int, s.2: obj)
   decref s.2
@@ -231,13 +215,14 @@ fn f(p.0: obj) -> int {
         )
     );
     // フィールドのない `Unpack` と表にない配置は verifier が拒む。テキストには書ける
-    round_trip("fn f(p.0: obj) -> unit {\n  unpack p.0 #0 #3()\n  return ()\n}\n");
+    round_trip("entry f\nfn f(p.0: obj) -> unit {\n  unpack p.0 #0 #3()\n  return ()\n}\n");
 }
 
 #[test]
 fn a_dup_round_trips() {
     let program = round_trip(
         "\
+entry f
 fn f(s.0: obj) -> obj {
   dup s.0
   let t.1: obj = extern core.Prelude.++(s.0, s.0)
@@ -253,7 +238,7 @@ fn f(s.0: obj) -> obj {
 
 #[test]
 fn a_decref_round_trips() {
-    let program = round_trip("fn f(s.0: obj) -> unit {\n  decref s.0\n  return ()\n}\n");
+    let program = round_trip("entry f\nfn f(s.0: obj) -> unit {\n  decref s.0\n  return ()\n}\n");
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
         Stmt::new(At::NONE, StmtKind::Decref(VarId(0)))
@@ -265,6 +250,7 @@ fn a_release_round_trips() {
     let program = round_trip(
         "\
 layout (,) { (,)(tobj, tobj) }
+entry f
 fn f(p.0: obj) -> obj {
   unpack p.0 (,) #0(a.1: obj, b.2: obj)
   release p.0 (,) #0(a.1, _)
@@ -300,19 +286,21 @@ fn f(p.0: obj) -> obj {
 fn a_release_that_keeps_nothing_does_not_parse() {
     for fields in ["_, _", ""] {
         let error = parse_error(&format!(
-            "fn f(p.0: obj) -> unit {{\n  release p.0 #0 #0({fields})\n  return ()\n}}\n"
+            "entry f\nfn f(p.0: obj) -> unit {{\n  release p.0 #0 #0({fields})\n  return ()\n}}\n"
         ));
-        assert_eq!(error.line, 2);
+        assert_eq!(error.line, 3);
         assert_eq!(error.message, "a release keeps no field; write `decref`");
     }
 }
 
 #[test]
 fn a_release_names_variables_without_reprs() {
-    let error = parse_error("fn f(p.0: obj) -> unit {\n  release p.0 #0 #0(1)\n  return ()\n}\n");
-    assert_eq!(error.message, "expected a variable `name.N`, found `1`");
     let error =
-        parse_error("fn f(p.0: obj) -> unit {\n  release p.0 #0 #0(a.1: obj)\n  return ()\n}\n");
+        parse_error("entry f\nfn f(p.0: obj) -> unit {\n  release p.0 #0 #0(1)\n  return ()\n}\n");
+    assert_eq!(error.message, "expected a variable `name.N`, found `1`");
+    let error = parse_error(
+        "entry f\nfn f(p.0: obj) -> unit {\n  release p.0 #0 #0(a.1: obj)\n  return ()\n}\n",
+    );
     assert_eq!(error.message, "expected a variable `name.N`, found `a.1:`");
 }
 
@@ -320,6 +308,7 @@ fn a_release_names_variables_without_reprs() {
 fn a_return_round_trips() {
     let program = round_trip(
         "\
+entry f
 fn f() -> tobj {
   return &g
 }
@@ -342,6 +331,7 @@ fn g(x.0: int) -> int {
 fn a_tail_call_round_trips() {
     let program = round_trip(
         "\
+entry f
 fn f(c.0: tobj) -> int {
   tail apply c.0(1)
 }
@@ -365,15 +355,16 @@ fn f(c.0: tobj) -> int {
 #[test]
 fn a_tail_call_takes_no_mask() {
     let error = parse_error(
-        "effect State { get(tobj) -> tobj }\nfn f(c.0: tobj) -> int {\n  tail mask [State] apply c.0(1)\n}\n",
+        "effect State { get(tobj) -> tobj }\nentry f\nfn f(c.0: tobj) -> int {\n  tail mask [State] apply c.0(1)\n}\n",
     );
-    assert_eq!(error.to_string(), "line 3: expected a call, found `mask`");
+    assert_eq!(error.to_string(), "line 4: expected a call, found `mask`");
 }
 
 #[test]
 fn a_jump_round_trips() {
     let program = round_trip(
         "\
+entry f
 fn f(x.0: int, s.1: obj) -> obj {
   jump b1()
 b1:
@@ -412,6 +403,7 @@ fn a_switch_on_tags_round_trips() {
     let program = round_trip(
         "\
 layout List { Nil, Cons(tobj, tobj) }
+entry f
 fn f(o.0: tobj) -> int {
   switch o.0 List { #0 -> b1, #1(x.1: int, r.2: tobj) -> b2 }
 b1:
@@ -449,6 +441,7 @@ b2:
 fn a_switch_on_literals_round_trips() {
     let program = round_trip(
         "\
+entry f
 fn f(n.0: int, s.1: obj) -> int {
   switch n.0 { 1 -> b1, -2 -> b2, _ -> b3 }
 b1:
@@ -482,6 +475,7 @@ b4:
 fn a_closure_round_trips() {
     let program = round_trip(
         "\
+entry f
 fn f(x.0: int) -> tobj {
   let c.1: tobj = closure g(x.0)
   return c.1
@@ -509,6 +503,7 @@ fn a_function_name_with_a_hash_sign_is_quoted() {
     // (docs/spec/core-ir.md の「変換の規則」)
     let program = round_trip(
         "\
+entry \"f#3\"
 fn \"f#3\"(x.0: int) -> int {
   let y.1: int = call \"g@#0123456789abcdef\"(x.0)
   return y.1
@@ -524,10 +519,10 @@ fn \"g@#0123456789abcdef\"(x.0: int) -> int {
 
 #[test]
 fn quoted_function_names_round_trip() {
-    // 単相化の instance の名前は空白と括弧を含むので、引用符で囲んで書く (docs/implementation/testing.md の
-    // 「LIR のテキストの形」)
+    // 単相化のinstanceの名前は空白と括弧を含むので、引用符で囲んで書く(docs/spec/lir.mdの「字句」)
     let program = round_trip(
         "\
+entry \"id@[Int, String]\"
 fn \"id@[Int, String]\"(x.0: int) -> int {
   let c.1: tobj = closure \"id@[Int, String]\"(x.0)
   let r.2: tobj = apply c.1(&\"id@[Int, String]\")
@@ -553,6 +548,7 @@ fn \"id@[Int, String]\"(x.0: int) -> int {
 fn an_extern_round_trips() {
     let program = round_trip(
         "\
+entry f
 fn f(s.0: obj) -> unit {
   let t.1: unit = extern std.Prelude.println(s.0)
   return t.1
@@ -574,8 +570,8 @@ fn f(s.0: obj) -> unit {
     );
     // 位置のない extern は、位置付きの表示でも位置を出さない
     assert_eq!(
-        pretty_with_origins(&program),
-        pretty(&program),
+        write(&program),
+        write(&program),
         "an extern without a position"
     );
 }
@@ -586,6 +582,7 @@ fn an_extern_with_a_quoted_name_round_trips() {
     // (docs/spec/core-ir.md の「メソッドの解決」)
     let program = round_trip(
         "\
+entry f
 fn f(a.0: int, b.1: int) -> enum {
   let t.2: enum = extern \"core.Prelude.Eq Int.==\"(a.0, b.1)
   return t.2
@@ -611,6 +608,7 @@ fn f(a.0: int, b.1: int) -> enum {
 fn a_const_round_trips() {
     let program = round_trip(
         "\
+entry f
 fn f() -> obj {
   let s.0: obj = const \"hi\"
   let t.1: obj = const \"hi\"
@@ -636,6 +634,7 @@ fn a_con_round_trips() {
     let program = round_trip(
         "\
 layout T { A, B, C(int, enum, unit, tobj) }
+entry f
 fn f(x.0: int) -> obj {
   let p.1: obj = con T #2(x.0, #1, (), &f)
   return p.1
@@ -665,6 +664,7 @@ fn f(x.0: int) -> obj {
 fn a_drop_round_trips() {
     let program = round_trip(
         "\
+entry f
 fn f(s.0: obj) -> unit {
   let u.1: unit = drop s.0
   return u.1
@@ -687,6 +687,7 @@ fn f(s.0: obj) -> unit {
 fn a_box_and_an_unbox_round_trip() {
     let program = round_trip(
         "\
+entry f
 fn f(n.0: int) -> int {
   let b.1: tobj = box n.0
   let c.2: tobj = box 5
@@ -744,6 +745,7 @@ fn f(n.0: int) -> int {
 fn an_internal_function_round_trips() {
     let program = round_trip(
         "\
+entry f
 fn f() -> tobj {
   return &f$lambda0
 }
@@ -758,8 +760,10 @@ internal fn f$lambda0(x.0: tobj) -> tobj {
         .map(|function| function.internal)
         .collect();
     assert_eq!(internal, [false, true]);
-    let error = parse_error("internal f() -> int {\n  return 1\n}\n");
-    assert_eq!(error.line, 1);
+    let error = parse_error(
+        "entry g\nfn g() -> int {\n  return 1\n}\ninternal f() -> int {\n  return 1\n}\n",
+    );
+    assert_eq!(error.line, 5);
     assert_eq!(error.message, "expected `fn`, found `f`");
 }
 
@@ -767,6 +771,7 @@ internal fn f$lambda0(x.0: tobj) -> tobj {
 fn a_direct_call_round_trips() {
     let program = round_trip(
         "\
+entry f
 fn f(x.0: int) -> int {
   let y.1: int = call f(x.0)
   tail call f(y.1)
@@ -786,6 +791,7 @@ fn f(x.0: int) -> int {
 fn an_apply_round_trips() {
     let program = round_trip(
         "\
+entry f
 fn f(c.0: tobj) -> int {
   let t.1: int = apply c.0(1, 2)
   tail apply ()(t.1)
@@ -825,21 +831,21 @@ fn f(c.0: tobj) -> int {
 /// エントリのブロックを除いて、ブロックは書いた順に `b1`、`b2`、… と番号が付く。
 #[test]
 fn labels_follow_the_order_of_the_blocks() {
-    let error = parse_error("fn f() -> int {\n  jump b2()\nb2:\n  return 1\n}\n");
-    assert_eq!(error.line, 3);
+    let error = parse_error("entry f\nfn f() -> int {\n  jump b2()\nb2:\n  return 1\n}\n");
+    assert_eq!(error.line, 4);
     assert_eq!(error.message, "expected the label `b1`, found `b2:`");
 
     let error = parse_error(
-        "fn f() -> int {\n  jump b1()\nb1:\n  return 1\nb1(x.0: int):\n  return x.0\n}\n",
+        "entry f\nfn f() -> int {\n  jump b1()\nb1:\n  return 1\nb1(x.0: int):\n  return x.0\n}\n",
     );
-    assert_eq!(error.line, 5);
+    assert_eq!(error.line, 6);
     assert_eq!(error.message, "expected the label `b2`, found `b1`");
 }
 
 #[test]
 fn a_jump_to_an_unknown_block_is_an_error() {
-    let error = parse_error("fn f() -> int {\n  jump b1()\nb1:\n  jump b5(1)\n}\n");
-    assert_eq!(error.line, 4);
+    let error = parse_error("entry f\nfn f() -> int {\n  jump b1()\nb1:\n  jump b5(1)\n}\n");
+    assert_eq!(error.line, 5);
     assert_eq!(error.message, "unknown block `b5`");
 }
 
@@ -849,6 +855,7 @@ fn a_jump_to_an_unknown_block_is_an_error() {
 fn ill_formed_blocks_parse() {
     round_trip(
         "\
+entry f
 fn f(x.0: int) -> int {
   switch x.0 { 1 -> b1, _ -> b2 }
 b1:
@@ -862,30 +869,31 @@ b2(z.1: int):
 
 #[test]
 fn a_right_hand_side_needs_a_keyword() {
-    let error = parse_error("fn f(x.0: int) -> int {\n  let y.1: int = x.0\n  return y.1\n}\n");
-    assert_eq!(error.line, 2);
+    let error =
+        parse_error("entry f\nfn f(x.0: int) -> int {\n  let y.1: int = x.0\n  return y.1\n}\n");
+    assert_eq!(error.line, 3);
     assert_eq!(error.message, "expected a right-hand side, found `x.0`");
 }
 
 #[test]
 fn a_binder_needs_a_repr() {
-    let error = parse_error("fn f(x.0) -> int {\n  return x.0\n}\n");
-    assert_eq!(error.line, 1);
+    let error = parse_error("entry f\nfn f(x.0) -> int {\n  return x.0\n}\n");
+    assert_eq!(error.line, 2);
     assert_eq!(error.message, "expected `name.N:`, found `x.0`");
 
-    let error = parse_error("fn f(x.0: boxed) -> int {\n  return x.0\n}\n");
+    let error = parse_error("entry f\nfn f(x.0: boxed) -> int {\n  return x.0\n}\n");
     assert_eq!(
         error.message,
         "expected a repr (obj, tobj, ev, cev, rev, evv, int, float, enum or unit), found `boxed`"
     );
 
-    let error = parse_error("fn f(x.0: int) {\n  return x.0\n}\n");
+    let error = parse_error("entry f\nfn f(x.0: int) {\n  return x.0\n}\n");
     assert_eq!(error.message, "expected `->`, found `{`");
 }
 
 #[test]
 fn names_may_end_with_digits() {
-    let program = round_trip("fn f(x10.3: int, $0.0: int) -> int {\n  return x10.3\n}\n");
+    let program = round_trip("entry f\nfn f(x10.3: int, $0.0: int) -> int {\n  return x10.3\n}\n");
     let vars = &program.functions[0].vars;
     assert_eq!(vars[3].name, "x10");
     assert_eq!(vars[0].name, "$0");
@@ -895,14 +903,15 @@ fn names_may_end_with_digits() {
 fn string_escapes_round_trip() {
     // `{:?}` は表示できる文字 (絵文字) をそのまま書き、表示できない文字 (DEL) を `\u{…}` で書く
     round_trip(
-        "fn f() -> obj {\n  let s.0: obj = const \"a\\\"b\\\\c\\nd\u{1f600}\\u{7f}\"\n  return s.0\n}\n",
+        "entry f\nfn f() -> obj {\n  let s.0: obj = const \"a\\\"b\\\\c\\nd\u{1f600}\\u{7f}\"\n  return s.0\n}\n",
     );
 }
 
 #[test]
 fn an_operation_needs_its_reprs() {
     let program =
-        parse("effect E { a/b(int, tobj) -> unit }\nfn f() -> int {\n  return 1\n}\n").unwrap();
+        read("effect E { a/b(int, tobj) -> unit }\nentry f\nfn f() -> int {\n  return 1\n}\n")
+            .unwrap();
     let operation = &program.effects[0].operations[0];
     assert_eq!(operation.name, "a/b");
     assert_eq!(operation.params, [Repr::Int, Repr::TObj]);
@@ -927,8 +936,8 @@ fn an_operation_needs_its_reprs() {
 
 #[test]
 fn an_unknown_function_is_an_error_with_its_line() {
-    let error = parse_error("fn f() -> int {\n  tail call g(1)\n}\n");
-    assert_eq!(error.line, 2);
+    let error = parse_error("entry f\nfn f() -> int {\n  tail call g(1)\n}\n");
+    assert_eq!(error.line, 3);
     assert_eq!(error.message, "unknown function `g`");
 }
 
@@ -936,6 +945,7 @@ fn an_unknown_function_is_an_error_with_its_line() {
 fn a_function_value_round_trips_even_before_its_definition() {
     round_trip(
         "\
+entry f
 fn f() -> int {
   let c.0: tobj = closure g()
   tail apply &g(1)
@@ -949,22 +959,22 @@ fn g(x.0: int) -> int {
 
 #[test]
 fn a_function_value_of_an_unknown_function_is_an_error_with_its_line() {
-    let error = parse_error("fn f() -> tobj {\n  return &g\n}\n");
-    assert_eq!(error.line, 2);
+    let error = parse_error("entry f\nfn f() -> tobj {\n  return &g\n}\n");
+    assert_eq!(error.line, 3);
     assert_eq!(error.message, "unknown function `g`");
 }
 
 #[test]
 fn a_variable_number_beyond_the_limit_is_an_error_with_its_line() {
-    let error = parse_error("fn f() -> int {\n  return x.4000000000\n}\n");
-    assert_eq!(error.line, 2);
+    let error = parse_error("entry f\nfn f() -> int {\n  return x.4000000000\n}\n");
+    assert_eq!(error.line, 3);
     assert_eq!(error.message, "variable number 4000000000 is too large");
 }
 
 #[test]
 fn a_variable_number_beyond_u32_is_too_large() {
-    let error = parse_error("fn f(x.4294967296: int) -> int {\n  return 1\n}\n");
-    assert_eq!(error.line, 1);
+    let error = parse_error("entry f\nfn f(x.4294967296: int) -> int {\n  return 1\n}\n");
+    assert_eq!(error.line, 2);
     assert_eq!(error.message, "variable number 4294967296 is too large");
 }
 
@@ -972,30 +982,31 @@ fn a_variable_number_beyond_u32_is_too_large() {
 #[test]
 fn integers_are_written_as_they_print() {
     for (text, word) in [
-        ("fn f() -> int {\n  return 007\n}\n", "007"),
-        ("fn f() -> int {\n  return -0\n}\n", "-0"),
+        ("entry f\nfn f() -> int {\n  return 007\n}\n", "007"),
+        ("entry f\nfn f() -> int {\n  return -0\n}\n", "-0"),
         (
-            "fn f(n.0: int) -> int {\n  switch n.0 { 01 -> b1, _ -> b2 }\nb1:\n  return 1\nb2:\n  return 0\n}\n",
+            "entry f\nfn f(n.0: int) -> int {\n  switch n.0 { 01 -> b1, _ -> b2 }\nb1:\n  return 1\nb2:\n  return 0\n}\n",
             "01",
         ),
     ] {
         let error = parse_error(text);
-        assert_eq!(error.line, 2, "{text}");
+        assert_eq!(error.line, 3, "{text}");
         assert_eq!(
             error.message,
             format!("`{word}` is not written as an integer prints (no leading 0, no `-0`)")
         );
     }
-    round_trip("fn f() -> int {\n  return -10\n}\n");
+    round_trip("entry f\nfn f() -> int {\n  return -10\n}\n");
 }
 
-/// `float` の定数は Rust の `{:?}` の形で書く。`inf`、`-inf`、`NaN` と、数字か `-` と数字で始まる整数でない語が定数
-/// である。`x.0` は名前が数字で始まらないので、変数のままである。
+/// `float`の定数は`inf`、`-inf`、`NaN`と、数字か`-`と数字で始まる整数でない語である。`x.0`は名前が数字で
+/// 始まらないので、変数のままである(docs/spec/lir.mdの「字句」)。
 #[test]
 fn float_constants_round_trip() {
     let program = round_trip(
         "\
 layout F { F(float, float, float, float, float, float, float) }
+entry f
 fn f(x.0: float) -> obj {
   let y.1: obj = con F #0(1.5, -0.0, 1e16, inf, -inf, NaN, x.0)
   return y.1
@@ -1026,15 +1037,17 @@ fn f(x.0: float) -> obj {
     assert!(!Repr::Float.is_rc() && Repr::Float.needs_box());
 }
 
-/// 数字か `-` と数字で始まり、整数でも表示と同じ形の浮動小数でもない語は、浮動小数の書き方の誤りにする。
+/// 数字か`-`と数字で始まり、整数でも書き手と同じ綴りの浮動小数でもない語は、浮動小数の書き方の誤りにする。
 #[test]
 fn floats_are_written_as_they_print() {
     for word in ["1.50", "-1.50", "1e+16", "1.0e16", "1E16", "1.", "2x"] {
-        let error = parse_error(&format!("fn f() -> float {{\n  return {word}\n}}\n"));
-        assert_eq!(error.line, 2, "{word}");
+        let error = parse_error(&format!(
+            "entry f\nfn f() -> float {{\n  return {word}\n}}\n"
+        ));
+        assert_eq!(error.line, 3, "{word}");
         assert_eq!(
             error.message,
-            format!("`{word}` is not a float constant in Rust `{{:?}}` form"),
+            format!("`{word}` is not written as a float constant prints"),
         );
     }
 }
@@ -1043,34 +1056,34 @@ fn floats_are_written_as_they_print() {
 fn malformed_declarations_names_and_strings_are_errors_with_their_lines() {
     let cases = [
         (
-            "effect A { a(tobj) -> tobj }\neffect A { b(tobj) -> tobj }\nfn f() -> int {\n  return 1\n}\n",
+            "effect A { a(tobj) -> tobj }\neffect A { b(tobj) -> tobj }\nentry f\nfn f() -> int {\n  return 1\n}\n",
             2,
             "effect `A` is declared twice",
         ),
         (
-            "effect A { a(tobj) -> tobj,\n  a(tobj, tobj) -> tobj }\nfn f() -> int {\n  return 1\n}\n",
+            "effect A { a(tobj) -> tobj,\n  a(tobj, tobj) -> tobj }\nentry f\nfn f() -> int {\n  return 1\n}\n",
             2,
             "operation `a` is declared twice",
         ),
         (
-            "fn f() -> int {\n  return 1\n}\nfn f() -> int {\n  return 2\n}\n",
-            4,
+            "entry f\nfn f() -> int {\n  return 1\n}\nfn f() -> int {\n  return 2\n}\n",
+            5,
             "function `f` is defined twice",
         ),
         (
-            "fn f() -> int {\n  let x.0: int = extern core.Prelude.nope(1)\n  return x.0\n}\n",
-            2,
+            "entry f\nfn f() -> int {\n  let x.0: int = extern core.Prelude.nope(1)\n  return x.0\n}\n",
+            3,
             "unknown extern `core.Prelude.nope`",
         ),
         (
-            "fn f() -> obj {\n  let s.0: obj = const \"abc\n  return s.0\n}\n",
-            2,
-            "a string is not closed",
+            "entry f\nfn f() -> obj {\n  let s.0: obj = const \"abc\n  return s.0\n}\n",
+            3,
+            "a string is not closed or is not written as `quote` writes it",
         ),
         (
-            "fn f() -> obj {\n  let s.0: obj = const \"\\u{110000}\"\n  return s.0\n}\n",
-            2,
-            "a `\\u{…}` escape is not a character",
+            "entry f\nfn f() -> obj {\n  let s.0: obj = const \"\\u{110000}\"\n  return s.0\n}\n",
+            3,
+            "a string is not closed or is not written as `quote` writes it",
         ),
     ];
     for (text, line, message) in cases {
@@ -1083,18 +1096,43 @@ fn malformed_declarations_names_and_strings_are_errors_with_their_lines() {
     }
 }
 
+/// エントリは`entry`の行が名前で指す関数である。どこに書いた関数でもよく、名前が`entry$main`である必要もない。
 #[test]
-fn the_entry_is_entry_main_wherever_it_is_written() {
-    let program =
-        parse("fn f() -> unit {\n  return ()\n}\nfn entry$main() -> unit {\n  tail call f()\n}\n")
-            .unwrap_or_else(|error| panic!("{error}"));
+fn the_entry_line_names_the_entry() {
+    let text = "entry g\nfn f() -> unit {\n  return ()\n}\nfn g() -> unit {\n  tail call f()\n}\n";
+    let program = round_trip(text);
     assert_eq!(program.entry, FnIdx(1));
+    let error = parse_error("entry h\nfn f() -> unit {\n  return ()\n}\n");
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (1, "unknown function `h`")
+    );
+}
+
+#[test]
+fn a_text_without_an_entry_line_is_an_error() {
+    let error = parse_error("fn f() -> unit {\n  return ()\n}\n");
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (
+            1,
+            "expected the `entry` line after the declarations, found `fn`"
+        )
+    );
+    // `entry`の行は宣言の後、関数の前に1つだけ書く
+    let error = parse_error("entry f\nlayout A { A }\nfn f() -> unit {\n  return ()\n}\n");
+    assert_eq!(error.line, 2);
+    let error = parse_error(
+        "entry f\nfn f() -> unit {\n  return ()\n}\nentry f\nfn g() -> unit {\n  return ()\n}\n",
+    );
+    assert_eq!(error.line, 5);
 }
 
 /// どの呼び出しもキーワードで始まるので、キーワードと同じ名前の関数も `call` で呼べる。
 #[test]
 fn a_function_named_like_a_keyword_is_called_with_call() {
     let text = "\
+entry apply
 fn apply(x.0: int) -> int {
   return x.0
 }
@@ -1118,8 +1156,8 @@ fn f() -> int {
 
 #[test]
 fn one_variable_number_with_two_names_is_an_error() {
-    let error = parse_error("fn f(x.0: int) -> int {\n  return y.0\n}\n");
-    assert_eq!(error.line, 2);
+    let error = parse_error("entry f\nfn f(x.0: int) -> int {\n  return y.0\n}\n");
+    assert_eq!(error.line, 3);
     assert_eq!(
         error.message,
         "variable 0 is written both as `x.0` and `y.0`"
@@ -1128,23 +1166,25 @@ fn one_variable_number_with_two_names_is_an_error() {
 
 #[test]
 fn one_variable_bound_with_two_reprs_is_an_error() {
-    let error =
-        parse_error("fn f(x.0: obj) -> int {\n  let x.0: int = con #0 #0(1)\n  return x.0\n}\n");
-    assert_eq!(error.line, 2);
+    let error = parse_error(
+        "entry f\nfn f(x.0: obj) -> int {\n  let x.0: int = con #0 #0(1)\n  return x.0\n}\n",
+    );
+    assert_eq!(error.line, 3);
     assert_eq!(error.message, "`x.0` is bound both as `obj` and `int`");
 }
 
 #[test]
 fn one_variable_bound_with_two_marks_is_an_error() {
-    let error =
-        parse_error("fn f(x.0: obj lin) -> obj {\n  let x.0: obj = const \"a\"\n  return x.0\n}\n");
-    assert_eq!(error.line, 2);
+    let error = parse_error(
+        "entry f\nfn f(x.0: obj lin) -> obj {\n  let x.0: obj = const \"a\"\n  return x.0\n}\n",
+    );
+    assert_eq!(error.line, 3);
     assert_eq!(error.message, "`x.0` is bound with two different marks");
 }
 
 #[test]
 fn variable_numbers_that_do_not_appear_are_filled() {
-    let program = round_trip("fn f(x.0: int, y.3: obj) -> int {\n  return x.0\n}\n");
+    let program = round_trip("entry f\nfn f(x.0: int, y.3: obj) -> int {\n  return x.0\n}\n");
     let vars = &program.functions[0].vars;
     assert_eq!(vars.len(), 4);
     for filler in &vars[1..3] {
@@ -1155,31 +1195,32 @@ fn variable_numbers_that_do_not_appear_are_filled() {
 
 #[test]
 fn an_unclosed_brace_is_an_error_at_the_end() {
-    let error = parse_error("fn f() -> int {\n  return 1\n");
-    assert_eq!(error.line, 2);
+    let error = parse_error("entry f\nfn f() -> int {\n  return 1\n");
+    assert_eq!(error.line, 3);
     assert_eq!(error.message, "expected `}`, found the end of the text");
 }
 
 #[test]
 fn a_block_without_a_terminator_is_an_error() {
-    let error = parse_error("fn f() -> int {\n  let x.0: obj = const \"a\"\n}\n");
-    assert_eq!(error.line, 3);
+    let error = parse_error("entry f\nfn f() -> int {\n  let x.0: obj = const \"a\"\n}\n");
+    assert_eq!(error.line, 4);
     assert_eq!(
         error.message,
         "expected a statement; a block ends with return, tail, jump or switch, found `}`"
     );
 
     let error = parse_error(
-        "fn f() -> int {\n  jump b1()\nb1:\n  let x.0: obj = const \"a\"\nb2:\n  return 1\n}\n",
+        "entry f\nfn f() -> int {\n  jump b1()\nb1:\n  let x.0: obj = const \"a\"\nb2:\n  return 1\n}\n",
     );
-    assert_eq!(error.line, 5);
+    assert_eq!(error.line, 6);
     assert_eq!(error.message, "expected a statement, found `b2:`");
 }
 
 #[test]
 fn lir_successors_and_atoms_come_in_a_fixed_order() {
-    let program = parse(
+    let program = read(
         "\
+entry f
 fn f(o.0: tobj, i.1: int, b.2: tobj, a.3: tobj, r.4: tobj) -> int {
   let t.5: int = call g(i.1)
   unpack o.0 #0 #0(x.6: int)
@@ -1238,7 +1279,7 @@ fn g(i.0: int) -> int {
 fn twenty_thousand_conditions_round_trip() {
     const CONDITIONS: u32 = 20_000;
     let mut text = String::from(
-        "layout core.Prelude.Bool { False, True }\nfn entry$main(b.0: enum) -> unit {\n",
+        "layout core.Prelude.Bool { False, True }\nentry entry$main\nfn entry$main(b.0: enum) -> unit {\n",
     );
     for n in 0..CONDITIONS {
         let base = 3 * n;
@@ -1273,6 +1314,7 @@ layout (,) { (,)(tobj, tobj) }
 layout (,,) { (,,)(tobj, tobj, tobj) }
 layout Void {}
 effect Ask { ask(tobj) -> tobj }
+entry f
 fn f(p.0: obj, t.1: obj, b.2: enum) -> int {
   unpack p.0 Pair #0(x.3: tobj, n.4: int)
   unpack t.1 (,,) #0(a.5: tobj, b.6: tobj, c.7: tobj)
@@ -1303,6 +1345,7 @@ fn layouts_outside_the_table_round_trip() {
     let program = round_trip(
         "\
 layout core.Prelude.Bool { False, True }
+entry f
 fn f(p.0: obj, b.1: tobj) -> tobj {
   unpack p.0 #1 #0(x.2: tobj)
   release p.0 #2 #0(x.2)
@@ -1335,50 +1378,48 @@ b2:
     assert_eq!(*layout, Some(LayoutId(4)));
 }
 
-/// 表にある配置も、エフェクトや操作の番号と同じく `#N` で書ける。表示すると名前に戻る。
+/// 表にある配置、エフェクト、操作は名前で書く。`#N`は表にない番号だけの綴りである(docs/spec/lir.mdの「字句」)。
 #[test]
-fn a_layout_number_in_the_table_reads_as_that_layout() {
-    let program = parse(
-        "layout Option { None, Some(tobj) }\nfn f(x.0: tobj) -> tobj {\n  let d.1: tobj = con #0 #1(x.0)\n  return d.1\n}\n",
-    )
-    .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(
-        program.functions[0].blocks[0].stmts[0],
-        Stmt::new(
-            At::NONE,
-            StmtKind::Let {
-                var: VarId(1),
-                rhs: Rhs::Con {
-                    ctor: Ctor {
-                        layout: LayoutId(0),
-                        tag: 1,
-                    },
-                    args: vec![v(0)],
-                    reuse: None,
-                },
-            }
-        )
+fn an_in_table_layout_number_is_an_error() {
+    let error = parse_error(
+        "layout Option { None, Some(tobj) }\nentry f\nfn f(x.0: tobj) -> tobj {\n  let d.1: tobj = con #0 #1(x.0)\n  return d.1\n}\n",
     );
     assert_eq!(
-        pretty(&program),
-        "layout Option { None, Some(tobj) }\nfn f(x.0: tobj) -> tobj {\n  let d.1: tobj = con Option #1(x.0)\n  return d.1\n}\n"
+        (error.line, error.message.as_str()),
+        (4, "write the layout `Option` by name, not `#0`")
+    );
+    let error = parse_error(
+        "effect A { a(tobj) -> tobj }\nentry f\nfn f(e.0: cev) -> tobj {\n  let t.1: tobj = clause #0.a(e.0)\n  return t.1\n}\n",
+    );
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (4, "write the effect `A` by name, not `#0`")
+    );
+    let error = parse_error(
+        "effect A { a(tobj) -> tobj }\nentry f\nfn f(e.0: cev) -> tobj {\n  let t.1: tobj = clause A.#0(e.0)\n  return t.1\n}\n",
+    );
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (4, "write the operation `a` by name, not `#0`")
     );
 }
 
 #[test]
 fn malformed_layouts_are_errors_with_their_lines() {
     let error = parse_error(
-        "layout Option { None }\nlayout Option { None }\nfn f() -> unit {\n  return ()\n}\n",
+        "layout Option { None }\nlayout Option { None }\nentry f\nfn f() -> unit {\n  return ()\n}\n",
     );
     assert_eq!(error.line, 2);
     assert_eq!(error.message, "layout `Option` is declared twice");
 
-    let error =
-        parse_error("layout Option { None(), Some(tobj) }\nfn f() -> unit {\n  return ()\n}\n");
+    let error = parse_error(
+        "layout Option { None(), Some(tobj) }\nentry f\nfn f() -> unit {\n  return ()\n}\n",
+    );
     assert_eq!(error.line, 1);
     assert_eq!(error.message, "an empty field list");
 
-    let error = parse_error("layout Option { Some(tob) }\nfn f() -> unit {\n  return ()\n}\n");
+    let error =
+        parse_error("layout Option { Some(tob) }\nentry f\nfn f() -> unit {\n  return ()\n}\n");
     assert_eq!(error.line, 1);
     assert_eq!(
         error.message,
@@ -1386,16 +1427,19 @@ fn malformed_layouts_are_errors_with_their_lines() {
     );
 
     // 参照の `#0` は表の番号と読むので、この名前の配置は名前で引けない
-    let error = parse_error("layout #0 { A(tobj) }\nfn f() -> unit {\n  return ()\n}\n");
+    let error = parse_error("layout #0 { A(tobj) }\nentry f\nfn f() -> unit {\n  return ()\n}\n");
     assert_eq!(error.line, 1);
     assert_eq!(error.message, "a layout name cannot be `#N`");
 
     // 配置の行はエフェクトの行より前に書く
     let error = parse_error(
-        "effect Ask { ask(tobj) -> tobj }\nlayout Option { None }\nfn f() -> unit {\n  return ()\n}\n",
+        "effect Ask { ask(tobj) -> tobj }\nlayout Option { None }\nentry f\nfn f() -> unit {\n  return ()\n}\n",
     );
     assert_eq!(error.line, 2);
-    assert_eq!(error.message, "expected `fn`, found `layout`");
+    assert_eq!(
+        error.message,
+        "expected the `entry` line after the declarations, found `layout`"
+    );
 }
 
 /// 組の配置の名前は形を決める。コンストラクタは配置と同じ名前の1つで、フィールドはカンマの数より1つ多い `tobj` である。
@@ -1417,7 +1461,9 @@ fn a_tuple_layout_has_the_shape_of_its_name() {
             "the tuple layout `(,)` must have one constructor `(,)` with 2 tobj fields"
         );
     }
-    let error = parse_error("layout (,,) { (,,)(tobj, tobj) }\nfn f() -> unit {\n  return ()\n}\n");
+    let error = parse_error(
+        "layout (,,) { (,,)(tobj, tobj) }\nentry f\nfn f() -> unit {\n  return ()\n}\n",
+    );
     assert_eq!(
         error.message,
         "the tuple layout `(,,)` must have one constructor `(,,)` with 3 tobj fields"
@@ -1427,27 +1473,29 @@ fn a_tuple_layout_has_the_shape_of_its_name() {
 #[test]
 fn an_instruction_names_a_layout() {
     let error = parse_error(
-        "layout Option { None, Some(tobj) }\nfn f(x.0: tobj) -> tobj {\n  let d.1: tobj = con Optoin #1(x.0)\n  return d.1\n}\n",
+        "layout Option { None, Some(tobj) }\nentry f\nfn f(x.0: tobj) -> tobj {\n  let d.1: tobj = con Optoin #1(x.0)\n  return d.1\n}\n",
     );
-    assert_eq!(error.line, 3);
+    assert_eq!(error.line, 4);
     assert_eq!(error.message, "unknown layout `Optoin`");
 
-    let error =
-        parse_error("fn f(x.0: tobj) -> obj {\n  let d.1: obj = con (x.0)\n  return d.1\n}\n");
-    assert_eq!(error.line, 2);
+    let error = parse_error(
+        "entry f\nfn f(x.0: tobj) -> obj {\n  let d.1: obj = con (x.0)\n  return d.1\n}\n",
+    );
+    assert_eq!(error.line, 3);
     assert_eq!(error.message, "expected a layout, found `(`");
 
     // 配置のない古い形 `con #1(..)` は、`#1` を表にない配置と読み、タグがないことを報告する
-    let error =
-        parse_error("fn f(x.0: tobj) -> obj {\n  let d.1: obj = con #1(x.0)\n  return d.1\n}\n");
-    assert_eq!(error.line, 2);
+    let error = parse_error(
+        "entry f\nfn f(x.0: tobj) -> obj {\n  let d.1: obj = con #1(x.0)\n  return d.1\n}\n",
+    );
+    assert_eq!(error.line, 3);
     assert_eq!(error.message, "expected a tag `#N`, found `(`");
 }
 
 #[test]
 fn operation_reprs_round_trip() {
     round_trip(
-        "effect Counter { get(unit) -> int, put(int) -> unit }\neffect Fail { never fail(tobj) -> never }\neffect Done {}\nfn f() -> int {\n  return 1\n}\n",
+        "effect Counter { get(unit) -> int, put(int) -> unit }\neffect Fail { never fail(tobj) -> never }\neffect Done {}\nentry f\nfn f() -> int {\n  return 1\n}\n",
     );
 }
 
@@ -1466,7 +1514,7 @@ fn a_never_operation_returns_never() {
 #[test]
 fn prims_and_clauses_round_trip() {
     let program = round_trip(
-        "effect State { get(unit) -> tobj, put(tobj) -> unit }\nyields fn f(s.0: tobj) -> tobj {\n  let w.1: evv = prim evv_get()\n  let e.2: ev lin = evidence State(s.0, w.1) [&g, &p]\n  let m.4: evv = prim evv_mask[State*2](w.1)\n  let r.6: tobj = clause State.get(())\n  return r.6\n}\ninternal yields clause State.get fn g(e.0: cev, u.1: unit) -> tobj {\n  let s.2: tobj = prim ev_take_state(e.0)\n  return s.2\n}\ninternal clause State.put fn p(e.0: cev, x.1: tobj) -> unit {\n  return ()\n}\n",
+        "effect State { get(unit) -> tobj, put(tobj) -> unit }\nentry f\nyields fn f(s.0: tobj) -> tobj {\n  let w.1: evv = prim evv_get()\n  let e.2: ev lin = evidence State(s.0, w.1) [&g, &p]\n  let m.4: evv = prim evv_mask[State*2](w.1)\n  let r.6: tobj = clause State.get(())\n  return r.6\n}\ninternal yields clause State.get fn g(e.0: cev, u.1: unit) -> tobj {\n  let s.2: tobj = prim ev_take_state(e.0)\n  return s.2\n}\ninternal clause State.put fn p(e.0: cev, x.1: tobj) -> unit {\n  return ()\n}\n",
     );
     let f = &program.functions[0];
     assert_eq!(f.clause, None);
@@ -1526,7 +1574,7 @@ fn prims_and_clauses_round_trip() {
 #[test]
 fn a_clause_names_its_operation_and_arguments() {
     let program = round_trip(
-        "effect State { get(unit) -> tobj, put(tobj) -> unit }\nfn f(s.0: tobj) -> tobj {\n  let u.1: unit = clause State.put(s.0)\n  tail clause State.get(())\n}\n",
+        "effect State { get(unit) -> tobj, put(tobj) -> unit }\nentry f\nfn f(s.0: tobj) -> tobj {\n  let u.1: unit = clause State.put(s.0)\n  tail clause State.get(())\n}\n",
     );
     let f = &program.functions[0];
     assert_eq!(
@@ -1555,9 +1603,9 @@ fn a_clause_names_its_operation_and_arguments() {
         )
     );
     let error = parse_error(
-        "effect State { get(unit) -> tobj }\nfn f(c.0: tobj) -> tobj {\n  tail clause State.get c.0(())\n}\n",
+        "effect State { get(unit) -> tobj }\nentry f\nfn f(c.0: tobj) -> tobj {\n  tail clause State.get c.0(())\n}\n",
     );
-    assert_eq!(error.line, 3);
+    assert_eq!(error.line, 4);
 }
 
 /// evidenceはエントリとともに1つの命令で作る。捕獲のないエントリは`&g`、ほかは`closure g(..)`と書く
@@ -1565,7 +1613,7 @@ fn a_clause_names_its_operation_and_arguments() {
 #[test]
 fn an_evidence_round_trips() {
     let program = round_trip(
-        "effect State { get(unit) -> tobj, put(tobj) -> unit }\nfn f(s.0: tobj, w.1: evv, a.2: tobj) -> unit {\n  let e.3: ev lin = evidence State(s.0, w.1) [closure g(a.2, ()), &p]\n  let u.4: unit = drop e.3\n  return u.4\n}\ninternal clause State.get fn g(a.0: tobj, b.1: tobj, e.2: cev, u.3: unit) -> tobj {\n  return ()\n}\ninternal clause State.put fn p(e.0: cev, x.1: tobj) -> unit {\n  return ()\n}\n",
+        "effect State { get(unit) -> tobj, put(tobj) -> unit }\nentry f\nfn f(s.0: tobj, w.1: evv, a.2: tobj) -> unit {\n  let e.3: ev lin = evidence State(s.0, w.1) [closure g(a.2, ()), &p]\n  let u.4: unit = drop e.3\n  return u.4\n}\ninternal clause State.get fn g(a.0: tobj, b.1: tobj, e.2: cev, u.3: unit) -> tobj {\n  return ()\n}\ninternal clause State.put fn p(e.0: cev, x.1: tobj) -> unit {\n  return ()\n}\n",
     );
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
@@ -1584,22 +1632,22 @@ fn an_evidence_round_trips() {
     );
     // 表にないエフェクトは`#N`で書き、エントリの数と関数はverifierが確かめる
     round_trip(
-        "effect State { get(unit) -> tobj }\nfn f(w.0: evv) -> unit {\n  let e.1: ev lin = evidence #3((), w.0) []\n  let u.2: unit = drop e.1\n  return u.2\n}\n",
+        "effect State { get(unit) -> tobj }\nentry f\nfn f(w.0: evv) -> unit {\n  let e.1: ev lin = evidence #3((), w.0) []\n  let u.2: unit = drop e.1\n  return u.2\n}\n",
     );
     let entry = |entries: &str| {
         parse_error(&format!(
-            "effect State {{ get(unit) -> tobj }}\nfn f(w.0: evv) -> unit {{\n  let e.1: ev lin = evidence State((), w.0) [{entries}]\n  return ()\n}}\n"
+            "effect State {{ get(unit) -> tobj }}\nentry f\nfn f(w.0: evv) -> unit {{\n  let e.1: ev lin = evidence State((), w.0) [{entries}]\n  return ()\n}}\n"
         ))
         .to_string()
     };
-    assert_eq!(entry("w.0"), "line 3: an entry is `&g` or `closure g(..)`");
-    assert_eq!(entry("&h"), "line 3: unknown function `h`");
+    assert_eq!(entry("w.0"), "line 4: an entry is `&g` or `closure g(..)`");
+    assert_eq!(entry("&h"), "line 4: unknown function `h`");
 }
 
 #[test]
 fn every_prim_round_trips() {
     round_trip(
-        "effect State { get(unit) -> tobj, put(tobj) -> unit }\nfn f(w.0: tobj, e.1: obj, s.2: tobj, c.3: tobj) -> unit {\n  let v.20: evv = prim evv_get()\n  let x.21: evv = prim evv_mask[State, #4](w.0)\n  let z.23: tobj = prim ev_take_state(e.1)\n  let a.4: unit = prim evv_set(w.0)\n  let b.5: evv = prim evv_enter(w.0, e.1)\n  let d.6: ev lin = prim ev_renew(e.1, s.2)\n  let h.8: evv = prim ev_evv(e.1)\n  let i.9: unit = prim ev_set_state(e.1, s.2)\n  let j.10: int = prim yielding()\n  let k.11: int = prim yield_status(e.1)\n  let l.12: unit = prim yield_to(e.1, c.3, s.2)\n  let m.13: unit = prim yield_abort(e.1, c.3)\n  let n.14: tobj = prim yield_cont_take()\n  let o.15: unit = prim yield_cont_set(n.14)\n  let p.16: tobj = prim yield_finish()\n  let q.17: obj = prim dummy()\n  tail clause State.put(s.2)\n}\n",
+        "effect State { get(unit) -> tobj, put(tobj) -> unit }\nentry f\nfn f(w.0: tobj, e.1: obj, s.2: tobj, c.3: tobj) -> unit {\n  let v.20: evv = prim evv_get()\n  let x.21: evv = prim evv_mask[State, #4](w.0)\n  let z.23: tobj = prim ev_take_state(e.1)\n  let a.4: unit = prim evv_set(w.0)\n  let b.5: evv = prim evv_enter(w.0, e.1)\n  let d.6: ev lin = prim ev_renew(e.1, s.2)\n  let h.8: evv = prim ev_evv(e.1)\n  let i.9: unit = prim ev_set_state(e.1, s.2)\n  let j.10: int = prim yielding()\n  let k.11: int = prim yield_status(e.1)\n  let l.12: unit = prim yield_to(e.1, c.3, s.2)\n  let m.13: unit = prim yield_abort(e.1, c.3)\n  let n.14: tobj = prim yield_cont_take()\n  let o.15: unit = prim yield_cont_set(n.14)\n  let p.16: tobj = prim yield_finish()\n  let q.17: obj = prim dummy()\n  tail clause State.put(s.2)\n}\n",
     );
 }
 
@@ -1607,54 +1655,54 @@ fn every_prim_round_trips() {
 fn a_prim_has_the_immediates_of_its_kind() {
     let prim = |rhs: &str| {
         parse_error(&format!(
-            "effect State {{ get(unit) -> tobj }}\nfn f(w.0: tobj) -> tobj {{\n  let x.1: tobj = prim {rhs}\n  return x.1\n}}\n"
+            "effect State {{ get(unit) -> tobj }}\nentry f\nfn f(w.0: tobj) -> tobj {{\n  let x.1: tobj = prim {rhs}\n  return x.1\n}}\n"
         ))
         .to_string()
     };
     assert_eq!(
         prim("evv_get[State]()"),
-        "line 3: `evv_get` takes no immediate"
+        "line 4: `evv_get` takes no immediate"
     );
     assert_eq!(
         prim("root_get()"),
-        "line 3: `root_get` needs an immediate `[Root]`"
+        "line 4: `root_get` needs an immediate `[Root]`"
     );
     assert_eq!(
         prim("root_get[1, 2]()"),
-        "line 3: `root_get` takes one root"
+        "line 4: `root_get` takes one root"
     );
     assert_eq!(
         prim("root_get[State]()"),
-        "line 3: expected a root number, found `State`"
+        "line 4: expected a root number, found `State`"
     );
     assert_eq!(
         prim("evv_mask(w.0)"),
-        "line 3: `evv_mask` needs an immediate `[Effect, ..]`"
+        "line 4: `evv_mask` needs an immediate `[Effect, ..]`"
     );
-    assert_eq!(prim("ev_frob()"), "line 3: unknown primitive `ev_frob`");
+    assert_eq!(prim("ev_frob()"), "line 4: unknown primitive `ev_frob`");
 }
 
 /// 空の項目の並びは、表示と同じ形に戻らないので読まない。
 #[test]
 fn an_evv_mask_masks_some_effect() {
     let error = parse_error(
-        "effect State { get(unit) -> tobj }\nfn f(w.0: tobj) -> tobj {\n  let x.1: evv = prim evv_mask[](w.0)\n  return x.1\n}\n",
+        "effect State { get(unit) -> tobj }\nentry f\nfn f(w.0: tobj) -> tobj {\n  let x.1: evv = prim evv_mask[](w.0)\n  return x.1\n}\n",
     );
-    assert_eq!(error.to_string(), "line 3: `evv_mask` masks no effect");
+    assert_eq!(error.to_string(), "line 4: `evv_mask` masks no effect");
 }
 
 /// 表にないエフェクトの操作は名前で引けないので、番号で書く。
 #[test]
 fn an_operation_of_an_unknown_effect_is_written_by_number() {
     let error = parse_error(
-        "effect State { get(unit) -> tobj }\nfn f(c.1: tobj) -> unit {\n  let u.2: unit = clause #3.get(c.1)\n  return u.2\n}\n",
+        "effect State { get(unit) -> tobj }\nentry f\nfn f(c.1: tobj) -> unit {\n  let u.2: unit = clause #3.get(c.1)\n  return u.2\n}\n",
     );
     assert_eq!(
         error.to_string(),
-        "line 3: an operation of the unknown effect #3 is written `#N`"
+        "line 4: an operation of the unknown effect #3 is written `#N`"
     );
     round_trip(
-        "effect State { get(unit) -> tobj }\nfn f(c.1: tobj) -> unit {\n  let u.2: unit = clause #3.#0(c.1)\n  return u.2\n}\n",
+        "effect State { get(unit) -> tobj }\nentry f\nfn f(c.1: tobj) -> unit {\n  let u.2: unit = clause #3.#0(c.1)\n  return u.2\n}\n",
     );
 }
 
@@ -1662,23 +1710,23 @@ fn an_operation_of_an_unknown_effect_is_written_by_number() {
 fn effect_instructions_are_not_lir() {
     for (text, line, message) in [
         (
-            "effect Ask { ask(tobj) -> tobj }\nfn f() -> tobj {\n  let t.0: tobj = perform Ask.ask(())\n  return t.0\n}\n",
-            3,
+            "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f() -> tobj {\n  let t.0: tobj = perform Ask.ask(())\n  return t.0\n}\n",
+            4,
             "expected a right-hand side, found `perform`",
         ),
         (
-            "fn f(k.0: tobj) -> tobj {\n  let t.1: tobj = resume k.0((), ())\n  return t.1\n}\n",
-            2,
+            "entry f\nfn f(k.0: tobj) -> tobj {\n  let t.1: tobj = resume k.0((), ())\n  return t.1\n}\n",
+            3,
             "expected a right-hand side, found `resume`",
         ),
         (
-            "effect Ask { ask(tobj) -> tobj }\nfn f(c.0: tobj) -> tobj {\n  let t.1: tobj = mask [Ask] apply c.0(())\n  return t.1\n}\n",
-            3,
+            "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f(c.0: tobj) -> tobj {\n  let t.1: tobj = mask [Ask] apply c.0(())\n  return t.1\n}\n",
+            4,
             "expected a right-hand side, found `mask`",
         ),
         (
-            "effect Ask { ask(tobj) -> tobj }\nfn f(b.0: tobj, c.1: tobj, r.2: tobj) -> tobj {\n  let t.3: tobj = handle Ask((), b.0) { ask: c.1 } return r.2\n  return t.3\n}\n",
-            3,
+            "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f(b.0: tobj, c.1: tobj, r.2: tobj) -> tobj {\n  let t.3: tobj = handle Ask((), b.0) { ask: c.1 } return r.2\n  return t.3\n}\n",
+            4,
             "expected a right-hand side, found `handle`",
         ),
     ] {
@@ -1694,6 +1742,7 @@ fn effect_instructions_are_not_lir() {
 const MARKED: &str = "\
 layout (,) { (,)(tobj, tobj) }
 layout O { A, B(tobj) }
+entry f
 fn f(x.0: obj lin, p.1: obj, y.2: tobj poly) -> tobj poly {
   let a.3: tobj lin = apply y.2(x.0)
   unpack p.1 (,) #0(l.4: tobj lin, r.5: tobj poly)
@@ -1730,9 +1779,9 @@ fn marks_round_trip_through_the_text_form() {
 
 #[test]
 fn a_written_unr_mark_is_an_error() {
-    let error = parse_error("fn f(x.0: tobj unr) -> tobj {\n  return x.0\n}\n");
+    let error = parse_error("entry f\nfn f(x.0: tobj unr) -> tobj {\n  return x.0\n}\n");
     assert!(error.message.contains("unr"), "{error}");
-    let error = parse_error("fn f(x.0: tobj) -> tobj unr {\n  return x.0\n}\n");
+    let error = parse_error("entry f\nfn f(x.0: tobj) -> tobj unr {\n  return x.0\n}\n");
     assert!(error.message.contains("unr"), "{error}");
 }
 
@@ -1766,7 +1815,7 @@ fn marks_have_a_join_a_compatibility_and_an_order() {
 #[test]
 fn root_primitives_round_trip() {
     round_trip(
-        "fn f(x.0: tobj) -> tobj {\n  let u.1: unit = prim root_set[0](x.0)\n  let y.2: tobj = prim root_get[4294967295]()\n  return y.2\n}\n",
+        "entry f\nfn f(x.0: tobj) -> tobj {\n  let u.1: unit = prim root_set[0](x.0)\n  let y.2: tobj = prim root_get[4294967295]()\n  return y.2\n}\n",
     );
 }
 
@@ -1774,28 +1823,28 @@ fn root_primitives_round_trip() {
 fn a_root_primitive_takes_one_root_number() {
     let prim = |rhs: &str| {
         parse_error(&format!(
-            "fn f(x.0: tobj) -> tobj {{\n  let y.1: tobj = prim {rhs}\n  return y.1\n}}\n"
+            "entry f\nfn f(x.0: tobj) -> tobj {{\n  let y.1: tobj = prim {rhs}\n  return y.1\n}}\n"
         ))
         .to_string()
     };
     assert_eq!(
         prim("root_get()"),
-        "line 2: `root_get` needs an immediate `[Root]`"
+        "line 3: `root_get` needs an immediate `[Root]`"
     );
     assert_eq!(
         prim("root_get[0, 1]()"),
-        "line 2: `root_get` takes one root"
+        "line 3: `root_get` takes one root"
     );
     assert_eq!(
         prim("root_set[x](x.0)"),
-        "line 2: expected a root number, found `x`"
+        "line 3: expected a root number, found `x`"
     );
 }
 
 #[test]
 fn a_mask_item_reads_back() {
     let program = round_trip(
-        "effect A { a(unit) -> tobj }\neffect B { b(unit) -> tobj }\neffect C { c(unit) -> tobj }\neffect D { d(unit) -> tobj }\nfn f(w.0: tobj) -> tobj {\n  let m.1: evv = prim evv_mask[A, B@1, C*2, D@1*2](w.0)\n  return m.1\n}\n",
+        "effect A { a(unit) -> tobj }\neffect B { b(unit) -> tobj }\neffect C { c(unit) -> tobj }\neffect D { d(unit) -> tobj }\nentry f\nfn f(w.0: tobj) -> tobj {\n  let m.1: evv = prim evv_mask[A, B@1, C*2, D@1*2](w.0)\n  return m.1\n}\n",
     );
     let item = |effect, keep, skip| MaskItem { effect, keep, skip };
     assert_eq!(
@@ -1821,7 +1870,7 @@ fn a_mask_item_reads_back() {
 #[test]
 fn a_mask_item_may_name_an_effect_missing_from_the_table() {
     round_trip(
-        "effect Log#3 { l(unit) -> tobj }\nfn f(w.0: tobj) -> tobj {\n  let m.1: evv = prim evv_mask[#3@1, Log#3@1](w.0)\n  return m.1\n}\n",
+        "effect Log#3 { l(unit) -> tobj }\nentry f\nfn f(w.0: tobj) -> tobj {\n  let m.1: evv = prim evv_mask[#3@1, Log#3@1](w.0)\n  return m.1\n}\n",
     );
 }
 
@@ -1829,27 +1878,27 @@ fn a_mask_item_may_name_an_effect_missing_from_the_table() {
 fn a_mask_item_in_its_longer_form_is_an_error() {
     let item = |item: &str| {
         parse_error(&format!(
-            "effect A {{ a(unit) -> tobj }}\nfn f(w.0: tobj) -> tobj {{\n  let x.1: evv = prim evv_mask[{item}](w.0)\n  return x.1\n}}\n"
+            "effect A {{ a(unit) -> tobj }}\nentry f\nfn f(w.0: tobj) -> tobj {{\n  let x.1: evv = prim evv_mask[{item}](w.0)\n  return x.1\n}}\n"
         ))
         .to_string()
     };
-    assert_eq!(item("A@0"), "line 3: write `A` for `A@0`");
-    assert_eq!(item("A*1"), "line 3: write `A` for `A*1`");
-    assert_eq!(item("A@1*1"), "line 3: write `A@1` for `A@1*1`");
+    assert_eq!(item("A@0"), "line 4: write `A` for `A@0`");
+    assert_eq!(item("A*1"), "line 4: write `A` for `A*1`");
+    assert_eq!(item("A@1*1"), "line 4: write `A@1` for `A@1*1`");
 }
 
 #[test]
 fn a_mask_item_that_skips_nothing_is_an_error() {
     let error = parse_error(
-        "effect A { a(unit) -> tobj }\nfn f(w.0: tobj) -> tobj {\n  let x.1: evv = prim evv_mask[A*0](w.0)\n  return x.1\n}\n",
+        "effect A { a(unit) -> tobj }\nentry f\nfn f(w.0: tobj) -> tobj {\n  let x.1: evv = prim evv_mask[A*0](w.0)\n  return x.1\n}\n",
     );
-    assert_eq!(error.to_string(), "line 3: `A*0` skips no handler");
+    assert_eq!(error.to_string(), "line 4: `A*0` skips no handler");
 }
 
 #[test]
 fn prompt_marker_round_trips() {
     let program = round_trip(
-        "fn f(b.1: tobj, ev.2: obj) -> obj {\n  let x.3: tobj poly = yields apply b.1(()) prompt ev.2\n  return ev.2\n}\n",
+        "entry f\nfn f(b.1: tobj, ev.2: obj) -> obj {\n  let x.3: tobj poly = yields apply b.1(()) prompt ev.2\n  return ev.2\n}\n",
     );
     let StmtKind::Let {
         rhs: Rhs::Call(call),
@@ -1870,6 +1919,7 @@ fn token_instructions_round_trip() {
         "\
 layout Tree { Leaf, Node(int, tobj, obj, tobj, tobj) }
 layout P { P(obj, obj) }
+entry f
 fn f(x.0: tobj, y.1: obj) -> tobj {
   switch x.0 Tree { #0 -> b1, #1(c.2: int, l.3: tobj, k.4: obj, v.5: tobj, r.6: tobj) -> b2 }
 b1:
@@ -1947,12 +1997,14 @@ b2:
 
 #[test]
 fn a_release_without_kept_fields_needs_a_token() {
-    let error =
-        parse_error("fn f(p.0: obj) -> unit {\n  release p.0 #0 #0(_, _)\n  return ()\n}\n");
+    let error = parse_error(
+        "entry f\nfn f(p.0: obj) -> unit {\n  release p.0 #0 #0(_, _)\n  return ()\n}\n",
+    );
     assert_eq!(error.message, "a release keeps no field; write `decref`");
     let program = round_trip(
         "\
 layout P { P(obj, obj) }
+entry f
 fn f(p.0: obj) -> unit {
   let r.1: token = release p.0 P #0(_, _)
   drop_token r.1
@@ -1983,6 +2035,7 @@ fn f(p.0: obj) -> unit {
 fn splits_and_sites_round_trip() {
     let program = round_trip(
         "\
+entry f
 fn f(c.0: tobj, x.1: int) -> tobj {
   let t.2: tobj = apply c.0(#1, x.1)
   tail apply t.2(x.1, ())
@@ -2016,6 +2069,7 @@ fn multi_value_forms_read_back() {
     let program = round_trip(
         "\
 layout P { P(tobj, float) }
+entry g
 fn g(x.0: float) -> (obj lin, float) {
   let d.1: obj lin = prim dummy()
   return (d.1, x.0)
@@ -2043,19 +2097,19 @@ fn f(w.0: tobj, x.1: float) -> (obj lin, float) {
     // 書き方を1つにするため、値が1つの結果と `return` と呼び出しの束縛は括弧で書かない
     for (text, message) in [
         (
-            "fn f(x.0: int) -> (int) {\n  return x.0\n}\n",
+            "entry f\nfn f(x.0: int) -> (int) {\n  return x.0\n}\n",
             "a function with one result writes it without parentheses",
         ),
         (
-            "fn f(x.0: int) -> int {\n  return (x.0)\n}\n",
+            "entry f\nfn f(x.0: int) -> int {\n  return (x.0)\n}\n",
             "one value is returned without parentheses",
         ),
         (
-            "fn g() -> int {\n  return 1\n}\nfn f() -> int {\n  let (x.0: int) = call g()\n  return x.0\n}\n",
+            "entry g\nfn g() -> int {\n  return 1\n}\nfn f() -> int {\n  let (x.0: int) = call g()\n  return x.0\n}\n",
             "one value is bound without parentheses",
         ),
         (
-            "fn g() -> (int, int) {\n  return (1, 2)\n}\nfn f() -> int {\n  let (x.0: int, _) = call g()\n  return x.0\n}\n",
+            "entry g\nfn g() -> (int, int) {\n  return (1, 2)\n}\nfn f() -> int {\n  let (x.0: int, _) = call g()\n  return x.0\n}\n",
             "a call binds every value; only an unbox skips one",
         ),
     ] {
@@ -2065,9 +2119,9 @@ fn f(w.0: tobj, x.1: float) -> (obj lin, float) {
 
 #[test]
 fn par_round_trips() {
-    let text = "layout (,) { (,)(tobj, tobj) }\nfn f(a.0: tobj, b.1: tobj) -> obj {\n  let t.2: obj = par (,) #0(a.0, b.1) @\"main.em\":3:5\n  return t.2\n}\n";
-    let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(pretty_with_origins(&program), text);
+    let text = "layout (,) { (,)(tobj, tobj) }\nentry f\nfn f(a.0: tobj, b.1: tobj) -> obj {\n  let t.2: obj = par (,) #0(a.0, b.1) @\"main.em\":3:5\n  return t.2\n}\n";
+    let program = read(text).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(write(&program), text);
     round_trip(&text.replace(" @\"main.em\":3:5", ""));
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
@@ -2098,9 +2152,9 @@ fn par_round_trips() {
 #[test]
 fn a_par_has_two_children() {
     let error = parse_error(
-        "layout (,) { (,)(tobj, tobj) }\nfn f(a.0: tobj) -> obj {\n  let t.1: obj = par (,) #0(a.0)\n  return t.1\n}\n",
+        "layout (,) { (,)(tobj, tobj) }\nentry f\nfn f(a.0: tobj) -> obj {\n  let t.1: obj = par (,) #0(a.0)\n  return t.1\n}\n",
     );
-    assert_eq!(error.to_string(), "line 3: expected `,`, found `)`");
+    assert_eq!(error.to_string(), "line 4: expected `,`, found `)`");
 }
 
 const C_TABLES: &str = "\
@@ -2109,6 +2163,7 @@ chandle \"Main.Plain\" link []
 cfn \"Main.dgemm\" symbol \"cblas_dgemm\" pure link [linux \"openblas\"] (i32, f64, array, mut_array, i32) -> void
 cfn \"Main.open\" symbol \"solver_new\" blocking link [windows \"solver\"] (i64, size_t, text, handle \"Main.Plain\", unit) -> handle \"Main.Solver\"
 cfn \"Main.half\" symbol \"half\" pure blocking link [] (f64) -> f64
+entry f
 fn f(x.0: float) -> float {
   let y.1: float = extern Main.half(x.0)
   return y.1
@@ -2177,6 +2232,7 @@ fn c_tables_read_back() {
 const BLOCKING_CALLS: &str = "\
 cfn \"Main.count\" symbol \"count\" blocking link [] (text, i64) -> i64
 cfn \"Main.sync\" symbol \"sync\" link [] (i64) -> i64
+entry f
 fn f(s.0: obj, w.1: enum) -> int {
   let op.2: int = extern submit Main.count(s.0, 3)
   let t.3: int = extern take Main.count(op.2, w.1, s.0)
@@ -2208,14 +2264,14 @@ fn c_tables_with_blocking_calls_read_back() {
     let error = parse_error(&BLOCKING_CALLS.replace("submit Main.count", "submit Main.sync"));
     assert_eq!(
         error.to_string(),
-        "line 4: `Main.sync` is not a `blocking` C function"
+        "line 5: `Main.sync` is not a `blocking` C function"
     );
 }
 
 #[test]
 fn an_unknown_c_handle_type_is_a_parse_error() {
     let error = parse_error(
-        "cfn \"M.open\" symbol \"open\" link [] (i64) -> handle \"M.Missing\"\nfn f(x.0: int) -> int {\n  return x.0\n}\n",
+        "cfn \"M.open\" symbol \"open\" link [] (i64) -> handle \"M.Missing\"\nentry f\nfn f(x.0: int) -> int {\n  return x.0\n}\n",
     );
     assert_eq!(
         error.to_string(),
@@ -2227,6 +2283,7 @@ fn an_unknown_c_handle_type_is_a_parse_error() {
 fn borrowed_parameters_round_trip() {
     let program = round_trip(
         "\
+entry skip
 fn skip(borrowed s.0: obj, i.1: int) -> int {
   switch i.1 { 0 -> b1, _ -> b2 }
 b1:
@@ -2247,8 +2304,8 @@ b3(borrowed u.2: obj, j.3: int):
 
 #[test]
 fn a_borrowed_without_a_binder_is_an_error() {
-    let error = parse_error("fn f(borrowed) -> int {\n  return 0\n}\n");
-    assert_eq!(error.line, 1);
+    let error = parse_error("entry f\nfn f(borrowed) -> int {\n  return 0\n}\n");
+    assert_eq!(error.line, 2);
 }
 
 /// `root`の行は始めの関数を名前で指す。エントリは名前で決まるので書かない (docs/spec/lir.mdの「LIR の命令」)。
@@ -2258,6 +2315,7 @@ fn a_root_round_trips() {
     let program = round_trip(
         "\
 layout core.Prelude.Bool { False, True }
+entry entry$main
 root root$main
 fn root$main() -> obj {
   let s.0: obj = const \"t\"
@@ -2271,10 +2329,10 @@ fn entry$main(t.0: obj) -> unit {
     );
     assert_eq!(program.root, Some(FnIdx(0)));
     assert_eq!(program.entry, FnIdx(1));
-    let program = round_trip("fn f() -> unit {\n  return ()\n}\n");
+    let program = round_trip("entry f\nfn f() -> unit {\n  return ()\n}\n");
     assert_eq!(program.root, None);
-    let error = parse_error("root g\nfn f() -> unit {\n  return ()\n}\n");
-    assert_eq!(error.line, 1);
+    let error = parse_error("entry f\nroot g\nfn f() -> unit {\n  return ()\n}\n");
+    assert_eq!(error.line, 2);
     assert_eq!(error.message, "unknown function `g`");
 }
 
@@ -2282,14 +2340,15 @@ fn entry$main(t.0: obj) -> unit {
 #[test]
 fn a_guard_scope_round_trips() {
     let text = "\
+entry f
 fn f() -> int {
   scope s0: guard \"Main.f\" @\"main.em\":2:3..2:9
   scope s1: lambda \"Main.f\" <- @\"main.em\":2:5
   return 1 @s1
 }
 ";
-    let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(pretty_with_origins(&program), text);
+    let program = read(text).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(write(&program), text);
     let root = &program.functions[0].scopes[0];
     assert_eq!(
         program.sources[root.source.0 as usize].kind,
@@ -2298,11 +2357,12 @@ fn f() -> int {
 }
 
 /// 出どころの表示は、スコープの行を種類ごとに、後置きの出どころを文と終端の形ごとに書き、読み直すと同じ表示に戻る。
-/// 既定の表示は出どころを書かない (docs/spec/lir.mdの「出どころ」)。
+/// 出どころを消したプログラムは何も書かない(docs/spec/lir.mdの「テキストの形」)。
 #[test]
 fn origins_round_trip() {
     let text = "\
 layout Option { None, Some(tobj) }
+entry g
 fn g(a.0: int) -> int {
   return a.0
 }
@@ -2330,9 +2390,9 @@ fn h(x.0: int) -> (int, int) {
   return (x.0, x.0) @\"main.em\":9:1
 }
 ";
-    let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(pretty_with_origins(&program), text);
-    let shown = pretty(&program);
+    let program = read(text).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(write(&program), text);
+    let shown = write(&erase_origins(&program));
     assert!(!shown.contains("scope") && !shown.contains('@'), "{shown}");
     let f = &program.functions[1];
     let kinds: Vec<&SourceKind> = f
@@ -2380,12 +2440,12 @@ fn h(x.0: int) -> (int, int) {
     assert_eq!(f.blocks[2].term.at.loc.map(|loc| loc.line.get()), Some(5));
     assert_eq!(program.files, ["main.em", "lib/Std.em"]);
     // 根の出どころだけを持つ文は後置きを書かない。`@s0` は読めるが、表示は何も書かない
-    let rooted =
-        parse("fn f() -> unit {\n  return () @s0\n}\n").unwrap_or_else(|error| panic!("{error}"));
+    let rooted = read("entry f\nfn f() -> unit {\n  return () @s0\n}\n")
+        .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(rooted.functions[0].blocks[0].term.at, At::NONE);
     assert_eq!(
-        pretty_with_origins(&rooted),
-        "fn f() -> unit {\n  return ()\n}\n"
+        write(&rooted),
+        "entry f\nfn f() -> unit {\n  return ()\n}\n"
     );
 }
 
@@ -2393,9 +2453,9 @@ fn h(x.0: int) -> (int, int) {
 /// その表を行で書いたものも同じに読む (docs/spec/lir.mdの「出どころ」)。
 #[test]
 fn a_function_without_scope_lines_prints_none() {
-    let text = "fn f() -> unit {\n  return ()\n}\nfn g() -> unit {\n  return ()\n}\n";
-    let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(pretty_with_origins(&program), text);
+    let text = "entry f\nfn f() -> unit {\n  return ()\n}\nfn g() -> unit {\n  return ()\n}\n";
+    let program = read(text).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(write(&program), text);
     assert_eq!(
         program.sources,
         [Source::generated("f"), Source::generated("g")]
@@ -2407,27 +2467,28 @@ fn a_function_without_scope_lines_prints_none() {
             parent: None,
         }]
     );
-    let written = parse("fn f() -> unit {\n  scope s0: generated \"f\"\n  return ()\n}\n")
+    let written = read("entry f\nfn f() -> unit {\n  scope s0: generated \"f\"\n  return ()\n}\n")
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(
-        pretty_with_origins(&written),
-        "fn f() -> unit {\n  return ()\n}\n"
+        write(&written),
+        "entry f\nfn f() -> unit {\n  return ()\n}\n"
     );
     // 名前の違う `generated` のソースは既定の表でないので、行を書く
-    let renamed = "fn f$owned() -> unit {\n  scope s0: generated \"f\"\n  return ()\n}\n";
-    let program = parse(renamed).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(pretty_with_origins(&program), renamed);
+    let renamed =
+        "entry f$owned\nfn f$owned() -> unit {\n  scope s0: generated \"f\"\n  return ()\n}\n";
+    let program = read(renamed).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(write(&program), renamed);
     for (text, message) in [
         (
-            "fn f() -> unit {\n  scope s1: function \"f\"\n  return ()\n}\n",
+            "entry f\nfn f() -> unit {\n  scope s1: function \"f\"\n  return ()\n}\n",
             "expected `s0:`, found `s1:`",
         ),
         (
-            "fn f() -> unit {\n  scope s0: method \"f\"\n  return ()\n}\n",
+            "entry f\nfn f() -> unit {\n  scope s0: method \"f\"\n  return ()\n}\n",
             "unknown source kind `method`",
         ),
         (
-            "fn f() -> unit {\n  scope s0: function \"f\"\n  scope s1: lambda \"f\" <-\n  return ()\n}\n",
+            "entry f\nfn f() -> unit {\n  scope s0: function \"f\"\n  scope s1: lambda \"f\" <-\n  return ()\n}\n",
             "expected an origin after `<-`, found `return`",
         ),
     ] {
@@ -2441,6 +2502,7 @@ fn a_function_without_scope_lines_prints_none() {
 fn todays_position_trailers_read_back() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry f
 fn f(a.0: tobj, b.1: tobj, s.2: obj) -> obj {
   let t.3: obj = par (,) #0(a.0, b.1) @\"main.em\":3:5
   let u.4: unit = extern std.Prelude.println(s.2) @\"lib/Util.em\":7:1
@@ -2448,8 +2510,8 @@ fn f(a.0: tobj, b.1: tobj, s.2: obj) -> obj {
   return t.3
 }
 ";
-    let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(pretty_with_origins(&program), text);
+    let program = read(text).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(write(&program), text);
     let ats: Vec<At> = program.functions[0].ats().collect();
     let at = |file, line, column| {
         At::at(
@@ -2469,12 +2531,170 @@ fn f(a.0: tobj, b.1: tobj, s.2: obj) -> obj {
 #[test]
 fn a_position_on_line_zero_is_rejected() {
     let text = "\
+entry f
 fn f(s.0: obj) -> unit {
   let u.1: unit = extern std.Prelude.println(s.0) @\"main.em\":0:1
   return u.1
 }
 ";
-    let error = parse(text).expect_err("line 0 is not a position");
-    assert_eq!(error.line, 2);
+    let error = read(text).expect_err("line 0 is not a position");
+    assert_eq!(error.line, 3);
     assert_eq!(error.message, "expected `:line:column`, found `:0:1`");
+}
+
+/// 浮動小数は値ごとに綴りが1つある。最短で元に戻る桁を、1e-4以上1e16未満の大きさなら小数点の形で、ほかは指数の形で
+/// 書く(docs/spec/lir.mdの「字句」)。
+#[test]
+fn floats_have_one_spelling() {
+    let program = round_trip(
+        "\
+layout F { F(float, float, float, float, float, float, float, float) }
+entry f
+fn f() -> obj {
+  let y.0: obj = con F #0(0.0001, 1e-5, 1000000000000000.0, 1e16, 0.1, -2.5e-7, 1.7976931348623157e308, 5e-324)
+  return y.0
+}
+",
+    );
+    let StmtKind::Let {
+        rhs: Rhs::Con { args, .. },
+        ..
+    } = &program.functions[0].blocks[0].stmts[0].kind
+    else {
+        panic!("expected a con");
+    };
+    let bits = |x: f64| Atom::Float(FloatBits(x.to_bits()));
+    assert_eq!(
+        args[..],
+        [
+            bits(1e-4),
+            bits(1e-5),
+            bits(1e15),
+            bits(1e16),
+            bits(0.1),
+            bits(-2.5e-7),
+            bits(f64::MAX),
+            bits(5e-324),
+        ]
+    );
+    for word in [
+        "0.00001",
+        "1e15",
+        "10000000000000000.0",
+        "1e-4",
+        "1e-05",
+        "0.10",
+    ] {
+        let error = parse_error(&format!(
+            "entry f\nfn f() -> float {{\n  return {word}\n}}\n"
+        ));
+        assert_eq!(
+            (error.line, error.message),
+            (
+                3,
+                format!("`{word}` is not written as a float constant prints")
+            ),
+            "{word}"
+        );
+    }
+}
+
+/// 文字列の中の制御文字は`quote`が書くエスケープだけで書く。生のTABやCRは読みの誤りである。
+#[test]
+fn a_raw_control_character_in_a_string_is_an_error() {
+    for raw in ["\t", "\r", "\u{1}"] {
+        let error = parse_error(&format!(
+            "entry f\nfn f() -> obj {{\n  let s.0: obj = const \"a{raw}b\"\n  return s.0\n}}\n"
+        ));
+        assert_eq!(
+            (error.line, error.message.as_str()),
+            (
+                3,
+                "a string is not closed or is not written as `quote` writes it"
+            ),
+            "{raw:?}"
+        );
+    }
+    let program = round_trip(
+        "entry f\nfn f() -> obj {\n  let s.0: obj = const \"a\\tb\\u{1}\\u{7f}é\"\n  return s.0\n}\n",
+    );
+    assert_eq!(program.strings, ["a\tb\u{1}\u{7f}é"]);
+}
+
+/// 文字列の外は、印字できるASCIIと空白とLFだけで書く。TAB、CR、非ASCIIの字は行の番号とともに断る。
+#[test]
+fn a_tab_or_non_ascii_character_outside_strings_is_an_error() {
+    for (text, line, found) in [
+        ("entry f\nfn f() -> int {\n\treturn 1\n}\n", 3, "\"\\t\""),
+        ("entry f\r\nfn f() -> int {\n  return 1\n}\n", 1, "\"\\r\""),
+        ("entry fé\nfn fé() -> int {\n  return 1\n}\n", 1, "\"é\""),
+    ] {
+        let error = parse_error(text);
+        assert_eq!(
+            (error.line, error.message),
+            (
+                line,
+                format!(
+                    "{found} outside a string; only printable ASCII, spaces and newlines are allowed there"
+                )
+            ),
+            "{text:?}"
+        );
+    }
+}
+
+/// 名前はいつもキーワードの後に来るので、キーワードや数と同じ名前も素で書く。素で書けない名前だけを引用する
+/// (docs/spec/lir.mdの「字句」)。
+#[test]
+fn function_names_like_keywords_and_numbers_stay_bare() {
+    let program = round_trip(
+        "\
+entry let
+fn let() -> int {
+  let a.0: int = call obj()
+  let b.1: int = call \"a b\"(a.0)
+  let c.2: int = call \"café\"(b.1)
+  let d.3: int = call inf(c.2)
+  tail call 1(d.3)
+}
+fn obj() -> int {
+  return 1
+}
+fn \"a b\"(x.0: int) -> int {
+  return x.0
+}
+fn \"café\"(x.0: int) -> int {
+  return x.0
+}
+fn inf(x.0: int) -> int {
+  return x.0
+}
+fn 1(x.0: int) -> int {
+  return x.0
+}
+",
+    );
+    let names: Vec<&str> = program
+        .functions
+        .iter()
+        .map(|function| function.name.as_str())
+        .collect();
+    assert_eq!(names, ["let", "obj", "a b", "café", "inf", "1"]);
+    let error = parse_error("entry f<g>\nfn f() -> int {\n  return 1\n}\n");
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (1, "write the name \"f<g>\" in quotes")
+    );
+}
+
+/// フィールドのない場合は括弧を書かない。`#0()`は書き手が書かない綴りなので断る。
+#[test]
+fn a_case_with_empty_parentheses_is_an_error() {
+    let error = parse_error(
+        "layout Option { None, Some(tobj) }\nentry f\nfn f(o.0: tobj) -> int {\n  switch o.0 Option { #0() -> b1, _ -> b2 }\nb1:\n  return 1\nb2:\n  return 0\n}\n",
+    );
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (4, "a case without fields has no parentheses")
+    );
 }

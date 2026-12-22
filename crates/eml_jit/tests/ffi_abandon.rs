@@ -416,6 +416,7 @@ main () = println (show (Async.await (Async.start (fn () -> hang {ready} {gate})
     fn again() -> Trusted {
         crate::common::native::program(
             "\
+entry again
 fn again() -> unit {
   let s.0: obj = const \"again\"
   let u.1: unit = extern std.Prelude.println(s.0)

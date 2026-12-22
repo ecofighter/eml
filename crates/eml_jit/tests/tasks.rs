@@ -149,6 +149,7 @@ fn a_door_function_of_another_shape_is_refused() {
     let resume = |wake: &str| {
         format!(
             "\
+entry entry$main
 fn \"std.Async.resume_task\"(k.0: tobj, w.1: {wake}) -> unit {{
   decref k.0
   return ()
@@ -292,6 +293,7 @@ main () =
 #[test]
 fn an_entry_with_parameters_is_refused_without_a_root() {
     let text = "\
+entry entry$main
 fn entry$main(borrowed s.0: obj) -> unit {
   let z.1: unit = extern std.Prelude.exit(3)
   return z.1
@@ -319,6 +321,7 @@ fn entry$main(borrowed s.0: obj) -> unit {
 #[test]
 fn an_exit_in_the_start_function_skips_the_entry() {
     let text = "\
+entry entry$main
 root start
 fn start() -> obj {
   let s.0: obj = const \"start\"
@@ -356,7 +359,7 @@ fn an_async_expression_input_runs_on_a_one_shot_machine() {
         let program = eml_test_support::lir_inputs(&["import std.Async", input]);
         assert!(program.root.is_some(), "{input}");
         // `let`の入力のエントリは、根の`Task`から取った値を根に置く
-        let entry = eml_lir::pretty(&program);
+        let entry = eml_lir::text::write(&eml_test_support::erase_origins(&program));
         let stores =
             entry.contains("extern std.Async.root_result(") && entry.contains("prim root_set[2](");
         assert_eq!(stores, input.starts_with("let "), "{entry}");
@@ -1156,7 +1159,7 @@ main : Unit -> <IO, Panic, Async> Unit
 main () = println (show (Async.compute (fn () -> 41)))
 ";
         let body = "fn main$lambda0(p.0: unit) -> tobj {\n  let b.1: tobj = box 41";
-        let text = eml_lir::pretty(&lir(src));
+        let text = eml_lir::text::write(&eml_test_support::erase_origins(&lir(src)));
         assert!(text.contains(body), "the job's body is not found:\n{text}");
         let text = text.replace(
             body,

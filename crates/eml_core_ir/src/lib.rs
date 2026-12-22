@@ -15,9 +15,8 @@ mod liveness;
 mod lowering;
 mod optimize;
 mod pipeline;
-mod pretty;
 mod tail;
-mod text;
+pub mod text;
 mod translate;
 mod verify;
 
@@ -25,8 +24,6 @@ pub use evidence::evidence;
 pub use lowering::to_lir;
 pub use optimize::optimize;
 pub use pipeline::{Input, Pass, core_until, lower, lower_until};
-pub use pretty::{pretty, pretty_with_origins};
-pub use text::parse;
 pub use translate::boxed_repr;
 pub use verify::{verify_evidence, verify_placed, verify_translated};
 

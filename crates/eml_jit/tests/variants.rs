@@ -16,7 +16,7 @@ hide n x = if n <= 0 then Box x else hide (n - 1) x
 
 /// LIRの表示の中の関数`name`の本体。
 fn function(program: &eml_lir::Program, name: &str) -> String {
-    let shown = eml_lir::pretty(program);
+    let shown = eml_lir::text::write(&eml_test_support::erase_origins(program));
     let function = program
         .functions
         .iter()

@@ -907,6 +907,7 @@ mod tests {
     fn threading_gives_the_split_blocks_jumps_their_origins() {
         let text = "\
 layout Option { None, Some(tobj) }
+entry switched
 fn switched(x.0: tobj) -> tobj {
   scope s0: function \"switched\" @\"main.em\":1:1..9:9
   let d.1: tobj = con Option #1(x.0) @\"main.em\":2:3
@@ -940,7 +941,7 @@ b1(p.2: tobj):
   return z.4 @\"main.em\":7:5
 }
 ";
-        let mut program = crate::parse(text).unwrap_or_else(|error| panic!("{error}"));
+        let mut program = crate::text::read(text).unwrap_or_else(|error| panic!("{error}"));
         for function in &mut program.functions {
             assert!(
                 thread_jumps(function, &program.structs),
@@ -948,8 +949,9 @@ b1(p.2: tobj):
                 function.name
             );
         }
-        insta::assert_snapshot!(crate::pretty_with_origins(&program), @r#"
+        insta::assert_snapshot!(crate::text::write(&program), @r#"
         layout Option { None, Some(tobj) }
+        entry switched
         fn switched(x.0: tobj) -> tobj {
           scope s0: function "switched" @"main.em":1:1..9:9
           jump b4(x.0) @"main.em":3:3

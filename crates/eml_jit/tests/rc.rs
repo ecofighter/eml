@@ -67,6 +67,7 @@ struct Probe {
 }
 
 const TEXT: &str = "\
+entry entry$main
 fn entry$main() -> unit {
   return ()
 }
@@ -303,6 +304,7 @@ fn a_last_decref_frees() {
     // 速いモードのネイティブでは解放した物体の使用で、ヒープは誤りにしない。`agree`の検査モードのネイティブのrunが確かめるのは、
     // LIRの参照の釣り合いである
     let text = "\
+entry entry$main
 fn give(x.0: obj) -> unit {
   decref x.0
   return ()
@@ -325,6 +327,7 @@ fn entry$main() -> unit {
 fn drop_releases_one_reference() {
     // `drop`はちょうど1つの参照を手放す。1つ目の`drop`の後も文字列は表示でき、2つ目が解放する
     let text = "\
+entry entry$main
 fn entry$main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(7)
   dup s.0

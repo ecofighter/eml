@@ -25,6 +25,7 @@ fn entry_c_and_handle_calls_are_colocated() {
 chandle \"M.H\" drop \"c_close\" link []
 cfn \"M.make\" symbol \"c_make\" link [] (i64) -> handle \"M.H\"
 cfn \"M.add\" symbol \"c_add\" pure link [] (i64) -> i64
+entry entry$main
 fn entry$main() -> unit {
   let a.0: int = extern M.add(2)
   let h.1: obj lin = extern M.make(a.0) @\"main.em\":2:3
@@ -192,6 +193,7 @@ fn two_blocking_functions_of_one_c_signature_define_one_bridge() {
 cfn \"M.one\" symbol \"c_one\" blocking link [] (i64) -> i64
 cfn \"M.two\" symbol \"c_two\" blocking link [] (i64) -> i64
 cfn \"M.three\" symbol \"c_three\" blocking link [] (f64) -> i64
+entry entry$main
 fn entry$main() -> unit {
   let a.0: int = extern submit M.one(1)
   let b.1: int = extern submit M.two(2)

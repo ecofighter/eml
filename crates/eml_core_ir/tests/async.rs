@@ -24,7 +24,7 @@ fn assert_held_calls(text: &str) {
 #[test]
 fn held_rows_lower_for_a_lin_instance() {
     let lir = eml_test_support::lir(&program("MutArray.empty ()", "import std.MutArray"));
-    let text = eml_lir::pretty(&lir);
+    let text = eml_lir::text::write(&eml_test_support::erase_origins(&lir));
     assert_held_calls(&text);
     assert!(
         text.contains(": obj lin = extern std.Async.take_result("),
@@ -54,7 +54,7 @@ fn the_entry_of_an_async_main_takes_the_root_task() {
 #[test]
 fn held_rows_lower_for_an_int_instance() {
     let lir = eml_test_support::lir(&program("1", ""));
-    let text = eml_lir::pretty(&lir);
+    let text = eml_lir::text::write(&eml_test_support::erase_origins(&lir));
     assert_held_calls(&text);
     assert!(
         text.contains(": tobj = extern std.Async.take_result("),

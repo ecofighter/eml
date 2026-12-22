@@ -13,6 +13,7 @@ use eml_runtime::{Kind, RunConfig};
 use crate::common::native::{clif, clif_checked, host, options, program};
 
 const ADD: &str = "\
+entry f
 fn f(c.0: int) -> int {
   let r.1: int = extern std.Atomic.add(3, c.0)
   return r.1
@@ -20,6 +21,7 @@ fn f(c.0: int) -> int {
 ";
 
 const LOAD_AND_STORE: &str = "\
+entry f
 fn f(c.0: int) -> int {
   let v.1: int = extern std.Atomic.load(c.0)
   let u.2: unit = extern std.Atomic.store(v.1, c.0)
@@ -322,6 +324,7 @@ fn checked_calls_the_entry() {
 
 /// 3つの行をそれぞれ1つずつ持つ関数。`store`の関数は書いた後の欄を読まずに0を返すので、書いた値はRustのエントリで読む。
 const RUN: &str = "\
+entry add
 fn add(n.0: int, c.1: int) -> int {
   let r.2: int = extern std.Atomic.add(n.0, c.1)
   return r.2

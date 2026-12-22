@@ -179,6 +179,7 @@ fn error_text(result: Result<(), RuntimeError>) -> String {
 fn the_sequence_checks_the_fault_word_once_after_the_join() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry f
 fn f(g.0: tobj) -> obj {
   let t.1: obj = par (,) #0(&one, g.0)
   return t.1
@@ -291,6 +292,7 @@ fn one(p.0: unit) -> tobj {
 fn the_par_statement_has_a_site_row_at_its_origin() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry f
 fn f(g.0: tobj, a.1: int) -> obj {
   let n.2: int = extern \"core.Prelude.Num Int.+\"(a.1, 1) @\"main.em\":2:3
   let t.3: obj = par (,) #0(&one, g.0) @\"main.em\":3:5
@@ -335,6 +337,7 @@ fn one(p.0: unit) -> tobj {
 fn both_children_return_values() {
     let (out, result) = run_par(
         "\
+entry main
 fn main() -> unit {
   let t.0: obj = par (,) #0(&one, &two)
   tail call show_pair(t.0)
@@ -351,6 +354,7 @@ fn a_child_panic_is_caught_by_the_child_try_panic() {
     for (left, right, expected) in [("catches", "two", "42\n2\n"), ("one", "catches", "1\n42\n")] {
         let (out, result) = run_par(&format!(
             "\
+entry main
 fn main() -> unit {{
   let t.0: obj = par (,) #0(&{left}, &{right})
   tail call show_pair(t.0)
@@ -371,6 +375,7 @@ fn catches(p.0: unit) -> tobj {{
 fn nested_pars_return_nested_pairs() {
     let (out, result) = run_par(
         "\
+entry main
 fn main() -> unit {
   let t.0: obj = par (,) #0(&left, &right)
   let (a.1: tobj, b.2: tobj) = unbox t.0 (,)
@@ -400,6 +405,7 @@ fn right(p.0: unit) -> tobj {
 fn a_transferred_mut_array_is_written_by_both() {
     let (out, result) = run_par(
         "\
+entry main
 fn main() -> unit {
   let z.0: tobj = box 0
   let a.1: obj lin = extern std.MutArray.make(2, z.0)
@@ -433,6 +439,7 @@ fn writer(a.0: obj lin, p.1: unit) -> tobj lin {
 fn a_captured_value_the_parent_keeps_is_marked_and_shared() {
     let (out, result) = run_par(
         "\
+entry main
 fn main() -> unit {
   let a.0: obj = con (,) #0(#5, #6)
   dup a.0
@@ -463,6 +470,7 @@ fn swap(a.0: obj, p.1: unit) -> tobj {
 fn a_lin_result_moves_back_to_the_parent() {
     let (out, result) = run_par(
         "\
+entry main
 fn main() -> unit {
   let z.0: tobj = box 3
   let a.1: obj lin = extern std.MutArray.make(2, z.0)
@@ -499,6 +507,7 @@ fn print(s.0: obj) -> unit {
 fn a_right_child_taken_by_another_worker_enters_the_job_door() {
     let text = with_prelude(
         "\
+entry main
 fn main() -> unit {
   let c.0: int = extern std.Atomic.new(0)
   let f.1: tobj = closure wait(c.0)
@@ -546,6 +555,7 @@ fn set(c.0: int, p.1: unit) -> tobj {
 fn a_taken_right_child_lists_its_frames_a_gap_and_its_parents() {
     let text = with_prelude(
         "\
+entry main
 fn main() -> unit {
   let r.0: tobj = call body(()) @\"main.em\":1:1
   tail call show_pair(r.0)
@@ -700,7 +710,8 @@ fn main() -> unit {
 /// `par`の左と右の子を`left`と`right`にする`body`。
 fn in_place(left: &str, right: &str) -> String {
     format!(
-        "{CAUGHT}\
+        "entry main
+{CAUGHT}\
 fn body(p.0: unit) -> tobj {{
   let t.1: obj = par (,) #0(&{left}, &{right})
   return t.1
@@ -712,7 +723,8 @@ fn body(p.0: unit) -> tobj {{
 /// `in_place`と同じだが、右の子は2つのworkerのworker 1が取る。左の子は、右の子が動き始めてから`left`を呼ぶ。
 fn taken(left: &str, right: &str) -> String {
     format!(
-        "{CAUGHT}\
+        "entry main
+{CAUGHT}\
 fn body(p.0: unit) -> tobj {{
   let c.1: int = extern std.Atomic.new(0)
   let f.2: tobj = closure after(c.1, &{left})
@@ -779,7 +791,8 @@ fn outer(c.0: int, p.1: unit) -> tobj {
 }
 ";
     let in_place = format!(
-        "{CAUGHT}\
+        "entry main
+{CAUGHT}\
 fn body(p.0: unit) -> tobj {{
   let c.1: int = extern std.Atomic.new(1)
   let f.2: tobj = closure outer(c.1)
@@ -789,7 +802,8 @@ fn body(p.0: unit) -> tobj {{
 {nested}"
     );
     let taken = format!(
-        "{CAUGHT}\
+        "entry main
+{CAUGHT}\
 fn body(p.0: unit) -> tobj {{
   let c.1: int = extern std.Atomic.new(0)
   let f.2: tobj = closure after(c.1, &inner)
@@ -870,7 +884,7 @@ b2:
         ),
     ];
     for (par, workers, expected) in cases {
-        let main = format!("{CAUGHT}{array}{par}  return t.4\n}}\n{lin}");
+        let main = format!("entry main\n{CAUGHT}{array}{par}  return t.4\n}}\n{lin}");
         assert_eq!(
             run_carried(&main, workers),
             (format!("{expected}\n"), Ok(())),
@@ -896,6 +910,7 @@ fn a_childs_arithmetic_panic_carries_its_text() {
         );
     }
     let main = "\
+entry main
 fn main() -> unit {
   let t.0: obj = par (,) #0(&one, &divide)
   tail call show_pair(t.0)
@@ -917,7 +932,8 @@ fn a_std_shaped_par_reaches_the_callers_try_panic() {
     for workers in [1, 2] {
         for (left, right) in [("f.1", "&two"), ("&one", "f.1")] {
             let main = format!(
-                "{CAUGHT}\
+                "entry main
+{CAUGHT}\
 fn body(p.0: unit) -> tobj {{
   let f.1: tobj = closure overflow(9223372036854775807)
   let t.2: obj = call pair({left}, {right})
@@ -987,6 +1003,7 @@ fn noisy(p.0: unit) -> tobj {
         for (left, right) in [("fail7", "two"), ("one", "fail7")] {
             let (out, result) = run_par(&format!(
                 "\
+entry main
 fn main() -> unit {{
   let t.0: tobj = call with_outer(&body)
   tail call show_pair(t.0)
@@ -1013,6 +1030,7 @@ fn body(p.0: unit) -> tobj {{
     #[test]
     fn a_depth_error_in_either_child_ends_the_run() {
         let right_in_right = "\
+entry main
 fn main() -> unit {
   let t.0: obj = par (,) #0(&noisy, &right)
   tail call show_pair(t.0)
@@ -1025,6 +1043,7 @@ fn right(p.0: unit) -> tobj {
         let pair = |left: &str, right: &str| {
             format!(
                 "\
+entry main
 fn main() -> unit {{
   let t.0: obj = par (,) #0(&{left}, &{right})
   tail call show_pair(t.0)
@@ -1059,6 +1078,7 @@ fn main() -> unit {{
         for (left, right) in [("again", "two"), ("one", "again")] {
             let program = program(&with_prelude(&format!(
                 "\
+entry main
 fn main() -> unit {{
   let t.0: tobj = call again(())
   tail call show_pair(t.0)
@@ -1129,6 +1149,7 @@ main () =
     fn a_leak_in_a_child_fails_its_join_in_native_code() {
         let (out, result) = run_unverified(&with_prelude(
             "\
+entry main
 fn main() -> unit {
   let t.0: obj = par (,) #0(&long_one, &leaky)
   decref t.0
@@ -1174,6 +1195,7 @@ fn leaky(p.0: unit) -> tobj {
         for (left, right) in [("boom", "two"), ("one", "boom")] {
             let (out, result) = run_par(&format!(
                 "\
+entry main
 fn main() -> unit {{
   let t.0: obj = par (,) #0(&{left}, &{right})
   tail call show_pair(t.0)
@@ -1196,6 +1218,7 @@ fn main() -> unit {{
     fn an_interrupt_stops_the_wait_for_a_taken_child() {
         let program = program(&with_prelude(
             "\
+entry main
 fn main() -> unit {
   let c.0: int = extern std.Atomic.new(0)
   let f.1: tobj = closure wait(c.0)
@@ -1265,6 +1288,7 @@ fn loud(p.0: unit) -> tobj {
         let par = |left: &str, right: &str| {
             format!(
                 "\
+entry main
 fn main() -> unit {{
   let t.0: obj = par (,) #0(&{left}, &{right})
   tail call show_pair(t.0)
@@ -1273,6 +1297,7 @@ fn main() -> unit {{
             )
         };
         let taken = "\
+entry main
 fn main() -> unit {
   let c.0: int = extern std.Atomic.new(0)
   let f.1: tobj = closure wait(c.0)
@@ -1333,6 +1358,7 @@ fn quit(c.0: int, p.1: unit) -> tobj {
     fn an_interrupt_stops_the_run_before_the_right_child_runs() {
         let program = program(&with_prelude(
             "\
+entry main
 fn main() -> unit {
   let t.0: obj = par (,) #0(&one, &noisy)
   tail call show_pair(t.0)
@@ -1369,6 +1395,7 @@ fn noisy(p.0: unit) -> tobj {
     fn an_interrupt_raised_in_the_left_child_stops_at_the_entry_of_the_right_child() {
         let program = program(&with_prelude(
             "\
+entry main
 fn main() -> unit {
   let t.0: obj = par (,) #0(&loud, &noisy)
   tail call show_pair(t.0)
@@ -1441,6 +1468,7 @@ fn long_one(p.0: unit) -> tobj {
         for (left, promotions) in [("long_one", 1), ("one", 0)] {
             let (out, stats) = stats(&format!(
                 "\
+entry main
 fn main() -> unit {{
   let t.0: obj = par (,) #0(&{left}, &two)
   tail call show_pair(t.0)
@@ -1457,6 +1485,7 @@ fn main() -> unit {{
     fn a_short_fork_in_a_promoted_right_child_stays_latent() {
         let (out, stats) = stats(
             "\
+entry main
 fn main() -> unit {
   let t.0: obj = par (,) #0(&long_one, &inner)
   tail call show_pair(t.0)
@@ -1484,6 +1513,7 @@ fn inner(p.0: unit) -> tobj {
         let program = |n: u32| {
             format!(
                 "\
+entry main
 fn main() -> unit {{
   let x.0: obj = con (,) #0(#1, #2)
   let f.1: tobj = closure keep(x.0)
@@ -1548,6 +1578,7 @@ fn keep(x.0: obj, p.1: unit) -> tobj {{
             .map(|k| {
                 let (out, stats) = stats(&format!(
                     "\
+entry main
 fn main() -> unit {{
   let t.0: obj = par (,) #0(&catches, &two)
   tail call show_pair(t.0)

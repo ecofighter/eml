@@ -1,8 +1,9 @@
 //! 開くパス (docs/spec/lir.md の「開く」)。構造体はまだソースから作られない
 //! ので、手で書いた構造体の LIR を box の挿入から開くパスまで通す。
 
-use crate::common::function;
-use eml_lir::{Pass, parse, passes_until, pretty, verify_flattened};
+use crate::common::{erase_origins, function};
+use eml_lir::text::{read, write};
+use eml_lir::{Pass, passes_until, verify_flattened};
 
 const VEC3: &str = "layout Vec3 { Vec3(float, float, float) }\n";
 const PAIR: &str = "layout (,) { (,)(tobj, tobj) }\n";
@@ -10,11 +11,15 @@ const OPTION: &str = "layout Option { None, Some(tobj) }\n";
 
 /// 開いた後の表示。表示を読み直すと同じ表示に戻り、読み直したものが開いた後の段の verifier を通ることも確かめる。
 fn flatten_text(text: &str) -> String {
-    let mut program = parse(text).unwrap_or_else(|error| panic!("{error}\n{text}"));
+    let mut program = read(text).unwrap_or_else(|error| panic!("{error}\n{text}"));
     passes_until(&mut program, Pass::Flatten);
-    let shown = pretty(&program);
-    let parsed = parse(&shown).unwrap_or_else(|error| panic!("{error}\n{shown}"));
-    assert_eq!(pretty(&parsed), shown, "the printed LIR must read back");
+    let shown = write(&erase_origins(&program));
+    let parsed = read(&shown).unwrap_or_else(|error| panic!("{error}\n{shown}"));
+    assert_eq!(
+        write(&erase_origins(&parsed)),
+        shown,
+        "the printed LIR must read back"
+    );
     if let Err(error) = verify_flattened(&parsed) {
         panic!("the LIR read back must verify: {error}\n{shown}");
     }
@@ -26,7 +31,8 @@ fn con_and_unpack_of_a_struct_vanish() {
     // 構造体の `con` は消え、束縛した変数の葉は `con` の引数になる。定数の引数はそのまま定数の葉になる。`unpack` も
     // 消え、フィールドの変数は値の葉に置き換わる
     let text = format!(
-        "{VEC3}fn f(x.0: float, y.1: float) -> float {{
+        "{VEC3}entry f
+fn f(x.0: float, y.1: float) -> float {{
   let v.2: Vec3{{float, float, float}} = con Vec3 #0(x.0, y.1, 1.5)
   unpack v.2 Vec3 #0(a.3: float, b.4: float, c.5: float)
   let s.6: float = extern \"core.Prelude.Num Float.+\"(a.3, c.5)
@@ -50,6 +56,7 @@ fn box_builds_the_layout_con() {
     // (docs/spec/lir.md の「開く」)
     let text = format!(
         "{VEC3}{PAIR}{OPTION}layout Ball {{ Ball(tobj, float) }}
+entry f
 fn f(b.0: Ball{{Vec3{{float, float, float}}, float}}, p.1: (,){{int, float}}) -> obj {{
   let o.2: tobj = con Option #1(b.0)
   let q.3: tobj = con Option #1(p.1)
@@ -79,7 +86,8 @@ fn a_leaf_from_an_unbox_is_not_reboxed() {
     // 組の要素を入れ替えて箱に戻すとき、要素ごとに `Float` の箱を作らないためである。取り出した葉はほかに使われない
     // ので、`unbox` も残らない
     let text = format!(
-        "{PAIR}internal uniform from 0 fn swap(p.0: (,){{float, float}}) -> (,){{float, float}} {{
+        "{PAIR}entry swap
+internal uniform from 0 fn swap(p.0: (,){{float, float}}) -> (,){{float, float}} {{
   unpack p.0 (,) #0(a.1: float, b.2: float)
   let q.3: (,){{float, float}} = con (,) #0(b.2, a.1)
   return q.3
@@ -99,7 +107,8 @@ fn a_leaf_from_an_unbox_is_not_reboxed() {
 fn unbox_becomes_a_multi_def_with_unused_leaves_skipped() {
     // 構造体の `unbox` は箱のフィールドを読んで葉を定義する1つの文になる。使わない葉は `_` と書き、読まない
     let text = format!(
-        "{VEC3}internal uniform from 0 fn f(v.0: Vec3{{float, float, float}}) -> float {{
+        "{VEC3}entry f
+internal uniform from 0 fn f(v.0: Vec3{{float, float, float}}) -> float {{
   unpack v.0 Vec3 #0(x.1: float, y.2: float, z.3: float)
   return y.2
 }}
@@ -120,6 +129,7 @@ fn unit_leaves_make_no_variables() {
     // 引数と結果は一様なので、`int` の箱でなく `P` の箱で受け渡す
     let text = "\
 layout P { P(tobj, int) }
+entry g
 fn g(p.0: P{unit, int}) -> P{unit, int} {
   return p.0
 }
@@ -157,7 +167,8 @@ fn calls_applies_and_returns_carry_leaves() {
     // `closure` の引数は一様なので、構造体の箱で渡す
     let vec3 = "Vec3{float, float, float}";
     let text = format!(
-        "{VEC3}fn add(a.0: {vec3}, b.1: {vec3}) -> {vec3} {{
+        "{VEC3}entry add
+fn add(a.0: {vec3}, b.1: {vec3}) -> {vec3} {{
   unpack a.0 Vec3 #0(x.2: float, y.3: float, z.4: float)
   unpack b.1 Vec3 #0(u.5: float, v.6: float, w.7: float)
   let p.8: float = extern \"core.Prelude.Num Float.+\"(x.2, u.5)
@@ -210,6 +221,7 @@ fn a_call_that_never_returns_binds_a_struct_to_a_dummy_obj() {
     // なる。`t` は使われないが、縮約の前なので残る。制御が届かないので、どれも実行されない
     let text = format!(
         "{VEC3}{PAIR}{OPTION}effect Fail {{ never fail(tobj) -> never }}
+entry f
 yields fn f(s.2: obj) -> Vec3{{float, float, float}} {{
   let v.3: Vec3{{float, float, float}} = clause Fail.fail(s.2)
   let o.4: tobj = con Option #1(v.3)
@@ -247,14 +259,15 @@ fn the_dummy_leaves_of_a_call_that_never_returns_are_unr() {
     // 手放す命令は実行されない (docs/spec/lir.md の「開く」)
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry h
 fn h(n.0: int) -> unit {
   let p.1: (,){obj lin, int} lin = extern std.Prelude.exit(n.0)
   return ()
 }
 ";
-    let mut program = parse(text).unwrap_or_else(|error| panic!("{error}"));
+    let mut program = read(text).unwrap_or_else(|error| panic!("{error}"));
     passes_until(&mut program, Pass::Perceus);
-    insta::assert_snapshot!(function(&pretty(&program), "h"), @"
+    insta::assert_snapshot!(function(&write(&erase_origins(&program)), "h"), @"
     fn h(n.0: int) -> unit {
       let p.2: obj = extern std.Prelude.exit(n.0)
       decref p.2
@@ -270,6 +283,7 @@ fn a_struct_drop_drops_each_rc_leaf() {
     // 構造体の `drop` は、RC の対象の葉ごとの `drop` になる。結果の `unit` の変数は `()` に置き換わる
     let text = "\
 layout T { T(tobj, tobj, tobj) }
+entry f
 fn f(t.0: T{obj lin, int, tobj poly} lin) -> unit {
   let u.1: unit = drop t.0
   return u.1
@@ -291,6 +305,7 @@ fn a_nested_struct_is_unboxed_from_its_tobj_field() {
     let ball = "Ball{Vec3{float, float, float}, float}";
     let text = format!(
         "{VEC3}layout Ball {{ Ball(tobj, float) }}
+entry inner
 internal uniform from 0 fn inner(b.0: {ball}) -> float {{
   unpack b.0 Ball #0(v.1: Vec3{{float, float, float}}, r.2: float)
   unpack v.1 Vec3 #0(x.3: float, y.4: float, z.5: float)
@@ -328,6 +343,7 @@ fn a_struct_unbox_leaves_the_lin_box_to_perceus() {
     // 道ごとに手放すのは Perceus である (docs/spec/lir.md の「開く」)
     let text = "\
 layout Tok { Tok(int, float) }
+entry f
 internal uniform from 0 fn f(t.0: Tok{int, float} lin) -> int {
   unpack t.0 Tok #0(a.1: int, b.2: float)
   return a.1
@@ -360,6 +376,7 @@ fn a_box_taken_from_a_struct_leaf_is_unboxed_from_the_leaf() {
     // 構造体の葉にある箱から構造体を取り出すと、`unbox` は葉の変数から読む
     let text = format!(
         "{VEC3}layout W {{ W(tobj, int) }}
+entry g
 fn g(v.0: Vec3{{float, float, float}} lin) -> float {{
   unpack v.0 Vec3 #0(x.1: float, y.2: float, z.3: float)
   return x.1
@@ -388,6 +405,7 @@ fn a_box_used_in_two_branches_is_unboxed_in_each() {
     let text = format!(
         "{VEC3}layout W {{ W(tobj, int) }}
 layout core.Prelude.Bool {{ False, True }}
+entry g
 fn g(v.0: Vec3{{float, float, float}} lin) -> float {{
   unpack v.0 Vec3 #0(x.1: float, y.2: float, z.3: float)
   return x.1
@@ -427,6 +445,7 @@ fn a_box_from_a_tail_position_apply_is_opened_to_its_leaves() {
     // 縮約は末尾呼び出しにしない (docs/spec/lir.md の「末尾の位置の呼び出し」)
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry f
 fn f(k.0: obj) -> (,){float, float} {
   let p.1: (,){float, float} = apply k.0(1)
   return p.1
@@ -450,6 +469,7 @@ fn a_switch_on_a_constant_leaf_becomes_a_jump() {
     // ジャンプにし、辺の入らなくなったブロックを落として番号を振り直す
     let text = format!(
         "{OPTION}layout Color {{ Red, Green }}
+entry f
 fn f(o.0: tobj) -> int {{
   let p.1: (,){{enum, tobj}} = con (,) #0(#1, o.0)
   unpack p.1 (,) #0(c.2: enum, x.3: tobj)

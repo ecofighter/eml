@@ -18,11 +18,10 @@ pub mod liveness;
 pub mod origins;
 mod perceus;
 mod pipeline;
-mod pretty;
 mod prim;
 pub mod reuse;
 pub mod syntax;
-mod text;
+pub mod text;
 mod trusted;
 pub mod unwind;
 mod variants;
@@ -35,10 +34,8 @@ pub use flatten::flatten;
 pub use origins::{At, Scope, ScopeId, Source, SourceId, SourceKind, Span};
 pub use perceus::perceus;
 pub use pipeline::{Pass, passes_until};
-pub use pretty::{pretty, pretty_with_origins};
 pub use prim::{Immediates, Prim, PrimRow, Step};
 pub use reuse::reuse;
-pub use text::parse;
 pub use trusted::Trusted;
 pub use verify::{verify, verify_borrowed, verify_flattened, verify_lowered, verify_scopes};
 
@@ -1333,19 +1330,19 @@ impl fmt::Display for VerifyError {
 impl std::error::Error for VerifyError {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseError {
+pub struct ReadError {
     /// 1 から数える行の番号。
     pub line: usize,
     pub message: String,
 }
 
-impl fmt::Display for ParseError {
+impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "line {}: {}", self.line, self.message)
     }
 }
 
-impl std::error::Error for ParseError {}
+impl std::error::Error for ReadError {}
 
 #[cfg(test)]
 mod tests {

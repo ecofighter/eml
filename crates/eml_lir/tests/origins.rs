@@ -5,10 +5,10 @@ use eml_lir::origins::{compact, digest, graft};
 use std::num::NonZeroU32;
 
 use crate::common::function;
+use eml_lir::text::{read, write};
 use eml_lir::{
-    At, Loc, Pass, Program, Scope, ScopeId, SourceId, VerifyError, borrow, boxing, parse,
-    passes_until, perceus, pretty_with_origins, reuse, verify, verify_borrowed, verify_flattened,
-    verify_scopes,
+    At, Loc, Pass, Program, Scope, ScopeId, SourceId, VerifyError, borrow, boxing, passes_until,
+    perceus, reuse, verify, verify_borrowed, verify_flattened, verify_scopes,
 };
 
 fn loc(line: u32) -> Loc {
@@ -97,18 +97,14 @@ type Check = fn(&Program) -> Result<(), VerifyError>;
 /// 手で書いた出どころつきのLIRに`pass`をかけ、出どころつきで表示する。表示は読み直すと同じ表示に戻り、出力と
 /// 読み直したものはどちらも`check`を通る。
 fn after(text: &str, pass: fn(&mut Program), check: Check) -> String {
-    let mut program = parse(text).unwrap_or_else(|error| panic!("{error}\n{text}"));
+    let mut program = read(text).unwrap_or_else(|error| panic!("{error}\n{text}"));
     pass(&mut program);
-    let shown = pretty_with_origins(&program);
+    let shown = write(&program);
     if let Err(error) = check(&program) {
         panic!("the output must verify: {error}\n{shown}");
     }
-    let parsed = parse(&shown).unwrap_or_else(|error| panic!("{error}\n{shown}"));
-    assert_eq!(
-        pretty_with_origins(&parsed),
-        shown,
-        "the printed LIR must read back"
-    );
+    let parsed = read(&shown).unwrap_or_else(|error| panic!("{error}\n{shown}"));
+    assert_eq!(write(&parsed), shown, "the printed LIR must read back");
     if let Err(error) = check(&parsed) {
         panic!("the LIR read back must verify: {error}\n{shown}");
     }
@@ -130,6 +126,7 @@ fn a_conversion_takes_the_origin_of_its_consumer() {
     let text = format!(
         "\
 layout Option {{ None, Some(tobj) }}
+entry g
 fn g(x.0: tobj) -> tobj {{
   return x.0
 }}
@@ -169,6 +166,7 @@ fn a_conversion_at_the_entry_of_a_block_without_statements_takes_its_terminators
     let text = format!(
         "\
 layout Option {{ None, Some(tobj) }}
+entry g
 internal uniform from 0 fn g(n.0: int) -> int {{
 {}  return n.0 @\"m.em\":2:3
 }}
@@ -185,6 +183,7 @@ b2:
     );
     insta::assert_snapshot!(after(&text, boxing, verify_scopes), @r#"
     layout Option { None, Some(tobj) }
+    entry g
     internal uniform from 0 fn g(n.1: tobj) -> tobj {
       scope s0: function "g" @"m.em":1:1..40:80
       let n.0: int = unbox n.1 @"m.em":2:3
@@ -208,6 +207,7 @@ fn the_copy_form_keeps_origins_and_the_thin_form_is_unplaced() {
     // 根のソースを根に持ち、位置を持たない
     let text = format!(
         "\
+entry thin
 fn thin(n.0: int) -> int {{
 {}  let r.1: int = extern \"core.Prelude.Num Int.+\"(n.0, 1) @\"m.em\":2:3
   return r.1 @\"m.em\":3:3
@@ -255,6 +255,7 @@ fn the_leaves_of_a_statement_share_its_origin() {
         "\
 layout Vec3 {{ Vec3(float, float, float) }}
 layout Option {{ None, Some(tobj) }}
+entry f
 fn f(v.0: Vec3{{float, float, float}}, x.1: float) -> tobj {{
 {}  let w.2: Vec3{{float, float, float}} = con Vec3 #0(x.1, x.1, 1.5) @\"m.em\":2:3
   let o.3: tobj = con Option #1(w.2) @\"m.em\":3:3
@@ -284,6 +285,7 @@ fn a_tail_call_takes_the_calls_origin() {
     // 末尾呼び出しは呼び出しの文から作る終端なので、`return`でなく呼び出しの文の出どころを受ける
     let text = format!(
         "\
+entry g
 fn g(x.0: int) -> int {{
   return x.0
 }}
@@ -308,6 +310,7 @@ fn an_owned_copy_keeps_origins() {
     // `$owned`の写しは、元の関数のスコープの表と出どころをそのまま写す
     let text = format!(
         "\
+entry g
 fn g(s.0: obj, k.1: tobj) -> tobj {{
 {}  let n.2: int = {LENGTH}(s.0) @\"m.em\":2:3
   let t.3: obj = {SHOW}(n.2) @\"m.em\":3:3
@@ -335,6 +338,7 @@ fn a_demoted_tail_call_gives_both_statements_its_origin() {
     // 降格した末尾呼び出しの`let`と`return`は、どちらも末尾呼び出しの出どころを受ける
     let text = format!(
         "\
+entry reader
 fn reader(s.0: obj) -> int {{
   let k.1: int = {LENGTH}(s.0)
   return k.1
@@ -363,6 +367,7 @@ fn rc_statements_take_the_origin_they_are_inserted_for() {
     let text = format!(
         "\
 layout core.Prelude.Bool {{ False, True }}
+entry take
 fn take(s.0: obj) -> int {{
   let k.1: int = {LENGTH}(s.0)
   return k.1
@@ -408,6 +413,7 @@ fn a_drop_token_takes_the_next_origin() {
         "\
 layout core.Prelude.Bool {{ False, True }}
 layout P {{ P(obj, obj) }}
+entry f
 fn f(x.0: obj, c.1: enum) -> obj {{
 {}  unpack x.0 P #0(a.2: obj, b.3: obj) @\"m.em\":2:3
   release x.0 P #0(a.2, b.3) @\"m.em\":3:3
@@ -441,7 +447,7 @@ b2:
 
 /// `name`の関数のダイジェスト。
 fn digest_of(text: &str, name: &str) -> u64 {
-    let program = parse(text).unwrap_or_else(|error| panic!("{error}\n{text}"));
+    let program = read(text).unwrap_or_else(|error| panic!("{error}\n{text}"));
     verify_scopes(&program).unwrap_or_else(|error| panic!("{error}\n{text}"));
     let function = program
         .functions
@@ -455,6 +461,7 @@ fn digest_of(text: &str, name: &str) -> u64 {
 #[test]
 fn the_digest_ignores_numbering() {
     let first = "\
+entry g
 fn g() -> int {
   scope s0: function \"g\" @\"b.em\":1:1..9:9
   return 1 @\"b.em\":2:1
@@ -470,6 +477,7 @@ fn f() -> int {
 ";
     // 関数の順が逆で、`files`と`sources`の順が変わる。s1 と s2 は逆の順で足し、どの文も届かないスコープが1つある
     let second = "\
+entry f
 fn f() -> int {
   scope s0: function \"f\" @\"a.em\":1:1..9:9
   scope s1: local \"h\" \"f\" @\"a.em\":4:1..5:9 <- @\"a.em\":4:1
@@ -493,6 +501,7 @@ fn g() -> int {
 #[test]
 fn the_digest_sees_a_moved_statement() {
     let base = "\
+entry f
 fn f() -> int {
   scope s0: function \"f\" @\"a.em\":1:1..9:9
   scope s1: lambda \"f\" @\"a.em\":2:1..3:9 <- @\"a.em\":2:1

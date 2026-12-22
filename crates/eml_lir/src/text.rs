@@ -1,18 +1,20 @@
-//! LIR のテキストを読む (docs/implementation/testing.md の「LIR のテキストの形」)。`pretty` の表示をそのまま
-//! 読むので、表示したものを読み直すと同じ表示に戻る。出どころの表示 (`pretty_with_origins`) も同じく読み直せる
-//! (docs/spec/lir.mdの「出どころ」)。手で書く IR のテストもこの形で書く。
-//! 構文だけを検査する。後ろ向きの `jump`、引数の数の誤り、見えない変数の使用などは verifier に報告させるため読める。
-//! ブロックも文も平らに並ぶので、プログラムの大きさに比例して再帰しない (docs/spec/lir.md)。
-//! 字句解析と、2つの IR に共通する形の読み方は `syntax` の部品を使い、ここは命令の列だけを読む。
+//! LIR のテキストの書き手と読み手 (docs/spec/lir.mdの「テキストの形」)。書き手と読み手は1つずつで、書いたものを
+//! 読むと同じプログラムに戻り、書き直すと同じテキストになる。出どころはいつも書く。手で書く IR のテストもこの形で書く。
+//! 読み手は構文だけを検査する。後ろ向きの `jump`、引数の数の誤り、見えない変数の使用などは verifier に報告させるため
+//! 読める。ブロックも文も平らに並ぶので、書くのも読むのもループだけで、プログラムの大きさに比例して再帰しない。
+//! 字句と、2つの IR に共通する形は `syntax` の部品で書いて読み、ここは命令の列だけを扱う。
 
-use crate::syntax::{self, FnState, Reader, error};
+use std::fmt::Write as _;
+
+use crate::syntax::{self, FnHeader, FnState, Reader, Writer, error, operation_text};
 use crate::{
-    Atom, Block, Call, Ctor, LirFn, ParseError, Program, Reuse, Rhs, Stmt, StmtKind, Term,
+    Atom, Block, BlockId, Call, Ctor, LirFn, Program, ReadError, Reuse, Rhs, Stmt, StmtKind, Term,
     TermKind, VarId,
 };
 
-/// `pretty` の表示を `Program` に戻す。エントリは `entry$main` という名前の関数で、なければ最初の関数である。
-pub fn parse(text: &str) -> Result<Program, ParseError> {
+/// テキストを`Program`に読む。構文と名前だけを確かめ、プログラムの規則はverifierが確かめる
+/// (docs/spec/lir.mdの「読み戻し」)。
+pub fn read(text: &str) -> Result<Program, ReadError> {
     let tokens = syntax::lex(text)?;
     let mut parser = Parser {
         reader: Reader::new(&tokens),
@@ -38,13 +40,240 @@ pub fn parse(text: &str) -> Result<Program, ParseError> {
     })
 }
 
+/// プログラムをテキストに書く。出どころはいつも書く(docs/spec/lir.mdの「テキストの形」)。
+pub fn write(program: &Program) -> String {
+    Printer::new(program).program()
+}
+
+struct Printer<'p> {
+    program: &'p Program,
+    writer: Writer<'p>,
+}
+
+impl<'p> Printer<'p> {
+    fn new(program: &'p Program) -> Printer<'p> {
+        let names = program
+            .functions
+            .iter()
+            .map(|function| function.name.as_str())
+            .collect();
+        Printer {
+            program,
+            writer: Writer::new(
+                &program.layouts,
+                &program.structs,
+                &program.effects,
+                &program.strings,
+                &program.files,
+                &program.sources,
+                &program.c_functions,
+                &program.c_handles,
+                names,
+            ),
+        }
+    }
+
+    fn program(&self) -> String {
+        let mut out = String::new();
+        self.writer.declarations(&mut out);
+        self.writer
+            .entry_and_root(self.program.entry, self.program.root, &mut out);
+        for function in &self.program.functions {
+            self.function(function, &mut out);
+        }
+        out
+    }
+
+    fn function(&self, function: &LirFn, out: &mut String) {
+        let header = FnHeader {
+            name: function.name.clone(),
+            internal: function.internal,
+            yields: function.yields,
+            clause: function.clause,
+            split: function.split,
+            params: function.params().to_vec(),
+            borrowed: function.blocks[BlockId::ENTRY.0 as usize].borrowed.clone(),
+            rets: function.rets.clone(),
+        };
+        self.writer.function_head(&header, &function.vars, out);
+        self.writer.scopes(&function.name, &function.scopes, out);
+        for (index, block) in function.blocks.iter().enumerate() {
+            if index != BlockId::ENTRY.0 as usize {
+                self.writer
+                    .label(index, &block.params, &block.borrowed, &function.vars, out);
+            }
+            self.block(function, block, out);
+        }
+        out.push_str("}\n");
+    }
+
+    fn block(&self, function: &LirFn, block: &Block, out: &mut String) {
+        let w = &self.writer;
+        let vars = &function.vars[..];
+        for stmt in &block.stmts {
+            let text = match &stmt.kind {
+                StmtKind::Let { var, rhs } => {
+                    format!("let {} = {}", w.binder(vars, *var), self.rhs(function, rhs))
+                }
+                StmtKind::LetMany { vars: bound, call } => format!(
+                    "let ({}) = {}",
+                    w.binders(vars, bound),
+                    self.call(function, call)
+                ),
+                StmtKind::UnboxStruct {
+                    value,
+                    ctor,
+                    fields,
+                } => {
+                    let fields: Vec<String> = fields
+                        .iter()
+                        .map(|field| field.map_or_else(|| "_".to_string(), |v| w.binder(vars, v)))
+                        .collect();
+                    format!(
+                        "let ({}) = unbox {} {}",
+                        fields.join(", "),
+                        w.var(vars, *value),
+                        w.layout(ctor.layout)
+                    )
+                }
+                StmtKind::Unpack {
+                    value,
+                    ctor,
+                    fields,
+                } => format!(
+                    "unpack {} {}({})",
+                    w.var(vars, *value),
+                    w.ctor(*ctor),
+                    w.binders(vars, fields)
+                ),
+                StmtKind::Dup(v) => format!("dup {}", w.var(vars, *v)),
+                StmtKind::Decref(v) => format!("decref {}", w.var(vars, *v)),
+                StmtKind::Release {
+                    value,
+                    ctor,
+                    fields,
+                    token,
+                    unboxed,
+                } => {
+                    let kept: Vec<String> = fields
+                        .iter()
+                        .map(|field| field.map_or_else(|| "_".to_string(), |v| w.var(vars, v)))
+                        .collect();
+                    let binder =
+                        token.map_or_else(String::new, |r| format!("let {} = ", w.binder(vars, r)));
+                    format!(
+                        "{binder}release {}{} {}({})",
+                        if *unboxed { "unboxed " } else { "" },
+                        w.var(vars, *value),
+                        w.ctor(*ctor),
+                        kept.join(", ")
+                    )
+                }
+                StmtKind::DropToken(r) => format!("drop_token {}", w.var(vars, *r)),
+            };
+            writeln!(out, "  {text}{}", w.origin(stmt.at)).unwrap();
+        }
+        let text = match &block.term.kind {
+            TermKind::Return(a) => format!("return {}", w.atom(vars, a)),
+            TermKind::ReturnMany(values) => format!("return ({})", w.atoms(vars, values)),
+            TermKind::TailCall(call) => format!("tail {}", self.call(function, call)),
+            TermKind::Jump { target, args } => {
+                format!("jump b{}({})", target.0, w.atoms(vars, args))
+            }
+            TermKind::Switch {
+                scrutinee,
+                layout,
+                cases,
+                default,
+            } => w.switch(vars, scrutinee, *layout, cases, *default),
+        };
+        writeln!(out, "  {text}{}", w.origin(block.term.at)).unwrap();
+    }
+
+    fn rhs(&self, function: &LirFn, rhs: &Rhs) -> String {
+        let w = &self.writer;
+        let vars = &function.vars[..];
+        match rhs {
+            Rhs::Call(call) => self.call(function, call),
+            Rhs::MakeClosure(target, args) => w.closure(vars, *target, args),
+            Rhs::Evidence {
+                effect,
+                state,
+                outer,
+                entries,
+            } => w.evidence(vars, *effect, *state, *outer, entries),
+            Rhs::Extern { ext, args } => w.extern_call(vars, *ext, args),
+            Rhs::ConstString(index) => format!("const {}", w.string(*index)),
+            Rhs::Con {
+                ctor,
+                args,
+                reuse: None,
+            } => format!("con {}({})", w.ctor(*ctor), w.atoms(vars, args)),
+            Rhs::Con {
+                ctor,
+                args,
+                reuse: Some(reuse),
+            } => {
+                // 印の数が引数の数と違う IR も、verifier が報告する前に表示できるように、引数をすべて書く
+                let args: Vec<String> = args
+                    .iter()
+                    .enumerate()
+                    .map(|(index, arg)| {
+                        let skip = reuse.skip.get(index) == Some(&true);
+                        format!("{}{}", if skip { "=" } else { "" }, w.atom(vars, arg))
+                    })
+                    .collect();
+                format!(
+                    "con {}({}) reuse {}{}",
+                    w.ctor(*ctor),
+                    args.join(", "),
+                    w.var(vars, reuse.token),
+                    if reuse.in_place { " in place" } else { "" }
+                )
+            }
+            Rhs::Drop(a) => format!("drop {}", w.atom(vars, a)),
+            Rhs::Box(a) => format!("box {}", w.atom(vars, a)),
+            Rhs::Unbox(a) => format!("unbox {}", w.atom(vars, a)),
+            Rhs::Prim(prim, args) => w.prim_call(vars, prim, args),
+        }
+    }
+
+    /// `let` の右辺と `tail` の後で同じ書き方をする。
+    fn call(&self, function: &LirFn, call: &Call) -> String {
+        let w = &self.writer;
+        let vars = &function.vars[..];
+        match call {
+            Call::Direct(callee, args) => {
+                format!("call {}({})", w.callee(*callee), w.atoms(vars, args))
+            }
+            Call::Apply {
+                callee,
+                args,
+                yields,
+                prompt,
+            } => w.apply(vars, (callee, args), *yields, *prompt),
+            Call::Clause { effect, op, args } => format!(
+                "clause {}({})",
+                operation_text(&self.program.effects, *effect, *op),
+                w.atoms(vars, args)
+            ),
+            Call::Par { left, right, pair } => format!(
+                "par {}({}, {})",
+                w.ctor(*pair),
+                w.atom(vars, left),
+                w.atom(vars, right)
+            ),
+        }
+    }
+}
+
 struct Parser<'t> {
     reader: Reader<'t>,
 }
 
 impl Parser<'_> {
     /// 関数の頭に、エントリのブロックとラベルの付いたブロックの列が続く。
-    fn function(&mut self) -> Result<LirFn, ParseError> {
+    fn function(&mut self) -> Result<LirFn, ReadError> {
         let mut state = FnState::default();
         let header = self.reader.function_header(&mut state)?;
         let scopes = self.reader.scopes(&header.name)?;
@@ -76,7 +305,7 @@ impl Parser<'_> {
         state: &mut FnState,
         params: Vec<VarId>,
         borrowed: Vec<VarId>,
-    ) -> Result<Block, ParseError> {
+    ) -> Result<Block, ReadError> {
         let mut stmts = Vec::new();
         let term = loop {
             let line = self.reader.line();
@@ -136,7 +365,7 @@ impl Parser<'_> {
         state: &mut FnState,
         keyword: &str,
         line: usize,
-    ) -> Result<TermKind, ParseError> {
+    ) -> Result<TermKind, ReadError> {
         Ok(match keyword {
             // `()` は `unit` の値なので、括弧の中に値があるときだけ値の並びと読む
             "return" if self.reader.at_punct('(') && !self.reader.at_unit() => {
@@ -172,7 +401,7 @@ impl Parser<'_> {
 
     /// `let (..) =` の後の、複数の値の呼び出しか構造体の `unbox`。`unbox` は読まないフィールドを `_` と書き、配置の
     /// 名前だけを書く。構造体の配置のコンストラクタは1つだからである。
-    fn let_many(&mut self, state: &mut FnState, line: usize) -> Result<StmtKind, ParseError> {
+    fn let_many(&mut self, state: &mut FnState, line: usize) -> Result<StmtKind, ReadError> {
         let binders = self.reader.list('(', ')', |p| {
             if p.at_word("_") {
                 p.bump();
@@ -214,7 +443,7 @@ impl Parser<'_> {
         state: &mut FnState,
         line: usize,
         token: Option<VarId>,
-    ) -> Result<StmtKind, ParseError> {
+    ) -> Result<StmtKind, ReadError> {
         let unboxed = self.reader.at_word("unboxed");
         if unboxed {
             self.reader.bump();
@@ -243,7 +472,7 @@ impl Parser<'_> {
 
     /// `con` の後のコンストラクタと引数と、省略できる `reuse r` (`in place`)。書かない引数の印 `=` は `reuse` の
     /// 後でしか意味を持たない。
-    fn con(&mut self, state: &mut FnState) -> Result<Rhs, ParseError> {
+    fn con(&mut self, state: &mut FnState) -> Result<Rhs, ReadError> {
         let ctor = self.reader.ctor()?;
         let line = self.reader.line();
         let (args, skip): (Vec<Atom>, Vec<bool>) = self
@@ -272,7 +501,7 @@ impl Parser<'_> {
         Ok(Rhs::Con { ctor, args, reuse })
     }
 
-    fn rhs(&mut self, state: &mut FnState) -> Result<Rhs, ParseError> {
+    fn rhs(&mut self, state: &mut FnState) -> Result<Rhs, ReadError> {
         let line = self.reader.line();
         let keyword = match self.reader.peek_word() {
             Some(word) => word,
@@ -321,7 +550,7 @@ impl Parser<'_> {
     }
 
     /// `let` の右辺と `tail` の後の呼び出し。どれもキーワードで始まるので、関数の名前とぶつからない。
-    fn call(&mut self, state: &mut FnState) -> Result<Call, ParseError> {
+    fn call(&mut self, state: &mut FnState) -> Result<Call, ReadError> {
         let line = self.reader.line();
         let word = self.reader.word()?;
         if let Some(yields) = self.reader.apply_head(&word)? {

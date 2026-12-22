@@ -69,7 +69,9 @@ fn compile_with_core_until_stops_after_the_named_pass() {
     let session = single(TWICE);
     let shown = |last| {
         let compiled = session.compile_with(|input| eml_core_ir::core_until(input, last));
-        eml_core_ir::pretty(&compiled.program.unwrap())
+        eml_core_ir::text::write(&eml_test_support::erase_core_origins(
+            &compiled.program.unwrap(),
+        ))
     };
     assert!(shown(eml_core_ir::Pass::Translate).contains("\"unused\""));
 }
@@ -80,14 +82,16 @@ fn compile_with_lower_until_stops_after_the_named_pass() {
     let session = single(TWICE);
     let shown = |last| {
         let compiled = session.compile_with(|input| eml_core_ir::lower_until(input, last));
-        eml_lir::pretty(&compiled.program.unwrap())
+        eml_lir::text::write(&eml_test_support::erase_origins(&compiled.program.unwrap()))
     };
     assert!(!shown(eml_lir::Pass::Contract).contains("\"unused\""));
     assert!(!shown(eml_lir::Pass::Contract).contains("dup"));
     assert!(shown(eml_lir::Pass::Perceus).contains("dup"));
     assert_eq!(
         shown(eml_lir::Pass::Perceus),
-        eml_lir::pretty(&session.compile().program.unwrap())
+        eml_lir::text::write(&eml_test_support::erase_origins(
+            &session.compile().program.unwrap()
+        ))
     );
 }
 
@@ -1618,11 +1622,12 @@ fn unsafe_permission_changes_no_type_or_core_ir() {
         );
         let types = eml_types::dump(&checked.program, &checked.typed);
         // 名前はTranslateの直後に見る。後のパスが`len`を開くためである。比べるのは最後のLIRまでのすべてである
-        let core = eml_core_ir::pretty(&eml_test_support::core_until(
-            sources,
-            eml_core_ir::Pass::Translate,
+        let core = eml_core_ir::text::write(&eml_test_support::erase_core_origins(
+            &eml_test_support::core_until(sources, eml_core_ir::Pass::Translate),
         ));
-        let lir = eml_lir::pretty(&eml_test_support::lir(sources));
+        let lir = eml_lir::text::write(&eml_test_support::erase_origins(&eml_test_support::lir(
+            sources,
+        )));
         (types, core, lir)
     };
     let (types, core, lir) = dumps(true);
@@ -1669,8 +1674,8 @@ fn two_packages_with_the_same_module_path_keep_their_names() {
         .filter(|name| name.ends_with('M'))
         .collect();
     assert_eq!(names, ["M", "other.M"]);
-    let lir = eml_lir::pretty(&eml_test_support::lir(eml_test_support::with_packages(
-        ENTRY, &packages, &files,
+    let lir = eml_lir::text::write(&eml_test_support::erase_origins(&eml_test_support::lir(
+        eml_test_support::with_packages(ENTRY, &packages, &files),
     )));
     assert!(lir.contains("$con$M.T"), "{lir}");
     assert!(lir.contains("$con$other.M.T"), "{lir}");

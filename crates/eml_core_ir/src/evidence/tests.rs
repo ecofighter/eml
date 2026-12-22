@@ -1,7 +1,8 @@
 //! 結合テストの入力 (translate の出力の形) からは作れないものを確かめる。handle と perform の変換が使う補助の関数と、
 //! その変換が付ける `Annotations` と、節の呼び出しの地点である。
 
-use crate::{Program, Rhs, StmtKind, TermKind, parse, pretty, verify_evidence};
+use crate::text::{read, write};
+use crate::{Program, Rhs, StmtKind, TermKind, verify_evidence};
 use eml_lir::{BlockId, FnIdx, MaskItem, Prim};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -9,11 +10,42 @@ use super::Helpers;
 use super::split::{Annotations, split};
 
 fn program(text: &str) -> Program {
-    parse(text).unwrap_or_else(|error| panic!("{error}\n{text}"))
+    read(text).unwrap_or_else(|error| panic!("{error}\n{text}"))
+}
+
+/// 出どころを消したプログラム。書き手は出どころをいつも書くので、出どころを見ないテストはこれを書く。`src/`の
+/// テストは`eml_test_support`を使えない(docs/implementation/testing.md)。
+fn erase_origins(program: &Program) -> Program {
+    let mut program = program.clone();
+    for function in &mut program.functions {
+        for block in &mut function.blocks {
+            for stmt in &mut block.stmts {
+                stmt.at = eml_lir::At::NONE;
+            }
+            block.term.at = eml_lir::At::NONE;
+        }
+        let generated = eml_lir::Source::generated(&function.name);
+        let index = match program
+            .sources
+            .iter()
+            .position(|source| *source == generated)
+        {
+            Some(index) => index,
+            None => {
+                program.sources.push(generated);
+                program.sources.len() - 1
+            }
+        };
+        function.scopes = vec![eml_lir::Scope {
+            source: eml_lir::SourceId(index as u32),
+            parent: None,
+        }];
+    }
+    program
 }
 
 fn shown(program: &Program) -> String {
-    let shown = pretty(program);
+    let shown = write(&erase_origins(program));
     if let Err(error) = verify_evidence(program) {
         panic!("the output must verify: {error}\n{shown}");
     }
@@ -37,8 +69,9 @@ fn split_named(program: &mut Program, name: &str, annotations: &Annotations) {
 #[test]
 fn helpers_have_their_final_form() {
     // `prompt$` は `resume$` と `rewind$` を参照するので、まとめて作られる。同じ項目の `mask$` は1つである
-    let mut program =
-        program("effect State { get(unit) -> tobj }\nfn main() -> unit {\n  return ()\n}\n");
+    let mut program = program(
+        "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
+    );
     let mut helpers = Helpers::default();
     let id = helpers.id(&mut program);
     let prompt = helpers.prompt(&mut program);
@@ -48,6 +81,7 @@ fn helpers_have_their_final_form() {
     assert_eq!(helpers.mask(&mut program, &[item(0, 0, 1)]), mask);
     insta::assert_snapshot!(shown(&program), @r#"
     effect State { get(unit) -> tobj }
+    entry main
     fn main() -> unit {
       return ()
     }
@@ -132,7 +166,7 @@ fn item(effect: u32, keep: u32, skip: u32) -> MaskItem {
 #[test]
 fn a_mask_with_kept_handlers_is_named_by_its_items() {
     let mut program = program(
-        "effect State { get(unit) -> tobj }\neffect Yield { y(unit) -> tobj }\nfn main() -> unit {\n  return ()\n}\n",
+        "effect State { get(unit) -> tobj }\neffect Yield { y(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
     );
     let mut helpers = Helpers::default();
     let mask = helpers.mask(&mut program, &[item(1, 1, 1)]);
@@ -146,8 +180,9 @@ fn a_mask_with_kept_handlers_is_named_by_its_items() {
 
 #[test]
 fn a_mask_names_its_items() {
-    let mut program =
-        program("effect State { get(unit) -> tobj }\nfn main() -> unit {\n  return ()\n}\n");
+    let mut program = program(
+        "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
+    );
     let mut helpers = Helpers::default();
     let once = helpers.mask(&mut program, &[item(0, 0, 1)]);
     let twice = helpers.mask(&mut program, &[item(0, 0, 2)]);
@@ -163,6 +198,7 @@ fn a_masked_point_wraps_the_continuation_and_resumes_after_restoring_the_evv() {
     let mut program = program(
         "\
 effect State { get(unit) -> tobj }
+entry p
 fn p() -> int {
   return 2
 }
@@ -187,6 +223,7 @@ yields fn f(a.0: int, h.1: tobj) -> int {
     split_named(&mut program, "f", &annotations);
     insta::assert_snapshot!(shown(&program), @r#"
     effect State { get(unit) -> tobj }
+    entry p
     fn p() -> int {
       return 2
     }
@@ -256,6 +293,7 @@ fn a_clause_call_is_a_yield_point_unless_it_is_in_tail_position() {
     let mut program = program(
         "\
 effect State { get(unit) -> tobj }
+entry f
 yields fn f() -> tobj {
   let v.2: tobj = clause State.get(())
   let w.3: tobj = clause State.get(())
@@ -266,6 +304,7 @@ yields fn f() -> tobj {
     split_named(&mut program, "f", &Annotations::default());
     insta::assert_snapshot!(shown(&program), @"
     effect State { get(unit) -> tobj }
+    entry f
     yields fn f() -> tobj {
       let v.2: tobj = clause State.get(())
       let y.4: int = prim yielding()
@@ -340,6 +379,7 @@ fn a_slow_path_drops_a_non_unr_yield_result() {
 effect Src { take(unit) -> tobj lin }
 effect Ask { ask(unit) -> int }
 effect Get { get(unit) -> tobj }
+entry keep
 fn keep(v.0: tobj lin, n.1: int, w.2: tobj) -> tobj lin {
   return v.0
 }
@@ -370,10 +410,11 @@ fn prompt_drops_x_on_its_yield_paths_and_ret_on_abort() {
     // 状態 1、2、3 の道の `x` はいつもダミーで、状態 2 (中断) の道では `return` の節のクロージャ `ret` も使われない。
     // どれも`poly`なので、Perceusの`decref`でなくEPのdropで道の先頭で手放す。`lin`の`ev`は、状態0と2の道で
     // 状態を読んだ後にdropし、ほかの道では退かせる (docs/spec/core-ir.mdの「EP の明示の `drop`」)
-    let mut program =
-        program("effect State { get(unit) -> tobj }\nfn main() -> unit {\n  return ()\n}\n");
+    let mut program = program(
+        "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
+    );
     Helpers::default().prompt(&mut program);
-    let shown = pretty(&program);
+    let shown = write(&erase_origins(&program));
     assert_eq!(
         drops(&block_lines(&shown, "prompt$", "b1")),
         ["ev.0"],
@@ -405,8 +446,9 @@ fn prompt_calls_nothing_before_yield_finish() {
     // ネイティブのコードは呼び出しの後で`abort`のバイトだけを確かめるので、yieldと中断の道では、`prompt$`は
     // `yield_finish`がyieldの状態を消すまで、呼び出しもexternの行も`yield_to`も`yield_abort`も走らせない。着地から
     // `prompt$`の呼び出しまでの呼ぶ側と同じ規則である (docs/spec/core-ir.mdの「handle と `prompt$`」)
-    let mut program =
-        program("effect State { get(unit) -> tobj }\nfn main() -> unit {\n  return ()\n}\n");
+    let mut program = program(
+        "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
+    );
     Helpers::default().prompt(&mut program);
     let prompt = program
         .functions
@@ -445,7 +487,7 @@ fn prompt_calls_nothing_before_yield_finish() {
                 }
             )),
             "case {status} calls, runs an extern row or yields before `yield_finish`\n{}",
-            pretty(&program)
+            write(&erase_origins(&program))
         );
     }
 }
@@ -453,12 +495,13 @@ fn prompt_calls_nothing_before_yield_finish() {
 #[test]
 fn compose_and_mask_drop_r_on_their_slow_paths() {
     // 遅い道の `r` は κ が yield したときのダミーである
-    let mut program =
-        program("effect State { get(unit) -> tobj }\nfn main() -> unit {\n  return ()\n}\n");
+    let mut program = program(
+        "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
+    );
     let mut helpers = Helpers::default();
     helpers.compose(&mut program);
     helpers.mask(&mut program, &[item(0, 0, 1)]);
-    let shown = pretty(&program);
+    let shown = write(&erase_origins(&program));
     for name in ["compose$", "mask$[State]"] {
         let slow = block_lines(&shown, name, "b1");
         assert_eq!(
@@ -486,6 +529,7 @@ layout (,) { (,)(tobj, tobj) }
 effect Ask { ask(tobj) -> tobj }
 effect Log { log(tobj) -> tobj }
 effect Fail { never fail(tobj) -> never }
+entry g
 fn g(x.0: tobj) -> tobj {
   return x.0
 }

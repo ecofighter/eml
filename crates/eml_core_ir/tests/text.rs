@@ -1,19 +1,23 @@
-//! Core IR のテキストの形 (docs/implementation/testing.md の「Core IR のテキストの形」)。`parse` が読んだものを
-//! `pretty` で表示すると元のテキストに戻ることと、構文の誤りの報告を確かめる。
+//! Core IRのテキストの形(docs/spec/core-ir.mdの「テキストの形」)。`read`が読んだものを`write`で書くと元の
+//! テキストに戻ることと、読みの誤りの報告を確かめる。
 
-use eml_core_ir::{Call, Program, Rhs, Stmt, StmtKind, parse, pretty};
-use eml_lir::{At, Atom, BlockId, Mark, MaskItem, ParseError, Repr, ScopeId, VarId};
+use eml_core_ir::text::{read, write};
+use eml_core_ir::{Call, Program, Rhs, Stmt, StmtKind};
+use eml_lir::{At, Atom, BlockId, Mark, MaskItem, ReadError, Repr, ScopeId, VarId};
 
 /// 読んで表示し直すと元に戻ることを確かめ、読んだプログラムを返す。
 fn round_trip(text: &str) -> Program {
-    let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(pretty(&program), text);
+    let program = read(text).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(write(&eml_test_support::erase_core_origins(&program)), text);
     program
 }
 
-fn parse_error(text: &str) -> ParseError {
-    match parse(text) {
-        Ok(program) => panic!("expected an error, read:\n{}", pretty(&program)),
+fn parse_error(text: &str) -> ReadError {
+    match read(text) {
+        Ok(program) => panic!(
+            "expected an error, read:\n{}",
+            write(&eml_test_support::erase_core_origins(&program))
+        ),
         Err(error) => error,
     }
 }
@@ -28,6 +32,7 @@ fn a_handle_round_trips() {
         "\
 effect Ask { ask(tobj) -> tobj, never stop(tobj) -> never }
 effect Done {}
+entry h
 fn h(s.0: int, b.1: tobj, a.2: tobj, x.3: tobj, r.4: tobj) -> int {
   let t.5: int = handle Ask(s.0, b.1) { ask: a.2, stop: x.3 } return r.4
   let t.6: int = handle Done((), b.1) {} return r.4
@@ -64,6 +69,7 @@ fn struct_text_round_trips() {
     let program = round_trip(
         "\
 layout Vec3 { Vec3(float, float, float) }
+entry f
 fn f(a.0: Vec3{float, float, float}, x.1: float) -> Vec3{float, float, float} {
   unpack a.0 Vec3 #0(p.2: float, q.3: float, r.4: float)
   let b.5: Vec3{float, float, float} = con Vec3 #0(x.1, q.3, r.4)
@@ -87,6 +93,7 @@ fn a_perform_round_trips() {
     let program = round_trip(
         "\
 effect Ask { ask(tobj) -> tobj, never stop(tobj) -> never }
+entry f
 fn f(x.0: int) -> int {
   let t.1: int = perform Ask.ask(x.0)
   let t.2: int = perform never Ask.stop(t.1)
@@ -133,7 +140,7 @@ fn f(x.0: int) -> int {
         )
     );
     round_trip(
-        "effect Ask { ask(tobj) -> tobj }\nfn f() -> int {\n  let t.0: int = perform never Ask.ask(1)\n  return t.0\n}\n",
+        "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f() -> int {\n  let t.0: int = perform never Ask.ask(1)\n  return t.0\n}\n",
     );
 }
 
@@ -142,6 +149,7 @@ fn the_marks_of_an_operation_round_trip() {
     let program = round_trip(
         "\
 effect Ask { ask(unit) -> tobj poly, put(tobj poly) -> unit, never fail(tobj poly) -> never, open(unit) -> obj lin }
+entry f
 fn f() -> int {
   return 0
 }
@@ -161,9 +169,11 @@ fn an_operation_mark_of_unr_is_an_error() {
 
 #[test]
 fn the_effect_table_of_a_translated_program_writes_the_marks() {
-    let text = pretty(&eml_test_support::core_until(
-        "import std.FileIn\n\neffect Ask a where\n  ask : Unit -> a\n  put : a -> Unit\n  open : Unit -> FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () = println \"x\"\n",
-        eml_core_ir::Pass::Translate,
+    let text = write(&eml_test_support::erase_core_origins(
+        &eml_test_support::core_until(
+            "import std.FileIn\n\neffect Ask a where\n  ask : Unit -> a\n  put : a -> Unit\n  open : Unit -> FileIn.FileIn\n\nmain : Unit -> <IO> Unit\nmain () = println \"x\"\n",
+            eml_core_ir::Pass::Translate,
+        ),
     ));
     assert!(text.contains("ask(unit) -> tobj poly"), "{text}");
     assert!(text.contains("put(tobj poly) -> unit"), "{text}");
@@ -175,6 +185,7 @@ fn a_resume_round_trips() {
     let program = round_trip(
         "\
 effect State { get(tobj) -> tobj, put(tobj) -> tobj }
+entry f
 fn f(k.0: tobj, s.1: int) -> int {
   let t.2: int = mask [State] resume k.0(1, s.1)
   let t.3: int = resume ()(t.2, ())
@@ -211,6 +222,7 @@ fn a_mask_reads_back() {
     round_trip(
         "\
 effect Main.State { get(tobj) -> tobj, put(tobj) -> tobj }
+entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
   let t.1: tobj = mask [Main.State*2] apply c.0(())
   let t.2: tobj = mask [Main.State] apply t.1(())
@@ -221,6 +233,7 @@ fn entry$main(c.0: tobj) -> tobj {
     round_trip(
         "\
 effect Main.State { get(tobj) -> tobj, put(tobj) -> tobj }
+entry f
 fn f(c.0: tobj, k.1: tobj) -> int {
   let t.2: int = mask [#3] call f(c.0, k.1)
   let t.3: int = mask [Main.State] resume k.1(t.2, ())
@@ -236,6 +249,7 @@ fn an_effect_of_a_nested_module_round_trips() {
     round_trip(
         "\
 effect A.B.E { op() -> tobj }
+entry f
 fn f() -> int {
   let t.0: int = perform A.B.E.op()
   return t.0
@@ -249,6 +263,7 @@ fn the_return_after_the_return_clause_is_the_terminator() {
     round_trip(
         "\
 effect Ask { ask(tobj) -> tobj }
+entry h
 fn h(b.0: tobj, a.1: tobj, r.2: tobj) -> int {
   let t.3: int = handle Ask((), b.0) { ask: a.1 } return r.2
   return t.3
@@ -260,9 +275,9 @@ fn h(b.0: tobj, a.1: tobj, r.2: tobj) -> int {
 #[test]
 fn a_handle_without_a_return_clause_is_an_error() {
     let error = parse_error(
-        "effect Ask { ask(tobj) -> tobj }\nfn h(b.0: tobj, a.1: tobj) -> int {\n  let t.2: int = handle Ask((), b.0) { ask: a.1 }\n  return t.2\n}\n",
+        "effect Ask { ask(tobj) -> tobj }\nentry h\nfn h(b.0: tobj, a.1: tobj) -> int {\n  let t.2: int = handle Ask((), b.0) { ask: a.1 }\n  return t.2\n}\n",
     );
-    assert_eq!(error.line, 3);
+    assert_eq!(error.line, 4);
     assert_eq!(
         error.message,
         "expected `return` after the clauses of `handle`"
@@ -273,13 +288,13 @@ fn a_handle_without_a_return_clause_is_an_error() {
 fn malformed_declarations_names_and_strings_are_errors_with_their_lines() {
     let cases = [
         (
-            "fn f() -> int {\n  let t.0: int = perform B.b(1)\n  return t.0\n}\n",
-            2,
+            "entry f\nfn f() -> int {\n  let t.0: int = perform B.b(1)\n  return t.0\n}\n",
+            3,
             "unknown effect `B`",
         ),
         (
-            "effect A { a(tobj) -> tobj, b(tobj) -> tobj }\nfn f(x.0: tobj, y.1: tobj, r.2: tobj) -> int {\n  let t.3: int = handle A((), x.0) { b: y.1, a: y.1 } return r.2\n  return t.3\n}\n",
-            3,
+            "effect A { a(tobj) -> tobj, b(tobj) -> tobj }\nentry f\nfn f(x.0: tobj, y.1: tobj, r.2: tobj) -> int {\n  let t.3: int = handle A((), x.0) { b: y.1, a: y.1 } return r.2\n  return t.3\n}\n",
+            4,
             "the clause for `b` is out of order; clauses follow the operations of `A`",
         ),
     ];
@@ -298,6 +313,7 @@ fn an_operation_number_outside_the_effect_round_trips() {
     round_trip(
         "\
 effect Ask { ask() -> tobj }
+entry f
 fn f(b.0: tobj, a.1: tobj, c.2: tobj, r.3: tobj) -> int {
   let t.4: int = perform never Ask.#3()
   let t.5: int = handle Ask((), b.0) { ask: a.1, #1: c.2 } return r.3
@@ -310,27 +326,27 @@ fn f(b.0: tobj, a.1: tobj, c.2: tobj, r.3: tobj) -> int {
 #[test]
 fn a_mask_on_handle_perform_or_a_non_call_is_an_error() {
     let error = parse_error(
-        "effect Ask { ask(tobj) -> tobj }\nfn f(b.0: tobj, a.1: tobj, r.2: tobj) -> int {\n  let t.3: int = mask [Ask] handle Ask((), b.0) { ask: a.1 } return r.2\n  return t.3\n}\n",
+        "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f(b.0: tobj, a.1: tobj, r.2: tobj) -> int {\n  let t.3: int = mask [Ask] handle Ask((), b.0) { ask: a.1 } return r.2\n  return t.3\n}\n",
     );
-    assert_eq!(error.line, 3);
+    assert_eq!(error.line, 4);
     assert_eq!(
         error.message,
         "a mask is only on call, apply, resume and par"
     );
 
     let error = parse_error(
-        "effect Ask { ask(tobj) -> tobj }\nfn f() -> int {\n  let t.0: int = mask [Ask] perform Ask.ask(1)\n  return t.0\n}\n",
+        "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f() -> int {\n  let t.0: int = mask [Ask] perform Ask.ask(1)\n  return t.0\n}\n",
     );
-    assert_eq!(error.line, 3);
+    assert_eq!(error.line, 4);
     assert_eq!(
         error.message,
         "a mask is only on call, apply, resume and par"
     );
 
     let error = parse_error(
-        "effect Ask { ask(tobj) -> tobj }\nfn f() -> obj {\n  let s.0: obj = mask [Ask] const \"a\"\n  return s.0\n}\n",
+        "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f() -> obj {\n  let s.0: obj = mask [Ask] const \"a\"\n  return s.0\n}\n",
     );
-    assert_eq!(error.line, 3);
+    assert_eq!(error.line, 4);
     assert_eq!(
         error.message,
         "a mask is only on call, apply, resume and par"
@@ -341,46 +357,48 @@ fn a_mask_on_handle_perform_or_a_non_call_is_an_error() {
 #[test]
 fn an_empty_mask_is_an_error() {
     let error = parse_error(
-        "fn g(x.0: int) -> int {\n  let y.1: int = mask [] call g(1)\n  return y.1\n}\n",
+        "entry g\nfn g(x.0: int) -> int {\n  let y.1: int = mask [] call g(1)\n  return y.1\n}\n",
     );
-    assert_eq!(error.line, 2);
+    assert_eq!(error.line, 3);
     assert_eq!(error.message, "an empty mask");
 }
 
 #[test]
 fn tag_block_variable_and_operation_numbers_are_plain_digits() {
-    let error = parse_error("fn f() -> int {\n  return #+1\n}\n");
-    assert_eq!(error.line, 2);
+    let error = parse_error("entry f\nfn f() -> int {\n  return #+1\n}\n");
+    assert_eq!(error.line, 3);
     assert_eq!(error.message, "expected a variable `name.N`, found `#+1`");
 
-    let error = parse_error("fn f() -> obj {\n  let x.0: obj = con #0 #+1(2)\n  return x.0\n}\n");
-    assert_eq!(error.line, 2);
+    let error =
+        parse_error("entry f\nfn f() -> obj {\n  let x.0: obj = con #0 #+1(2)\n  return x.0\n}\n");
+    assert_eq!(error.line, 3);
     assert_eq!(error.message, "expected a tag `#N`, found `#+1`");
 
-    let error = parse_error("fn f() -> int {\n  jump b+0()\n}\n");
-    assert_eq!(error.line, 2);
+    let error = parse_error("entry f\nfn f() -> int {\n  jump b+0()\n}\n");
+    assert_eq!(error.line, 3);
     assert_eq!(error.message, "expected a block `bN`, found `b+0`");
 
     let error = parse_error(
-        "effect Ask { ask() -> tobj }\nfn f() -> int {\n  let t.0: int = perform Ask.#+0()\n  return t.0\n}\n",
+        "effect Ask { ask() -> tobj }\nentry f\nfn f() -> int {\n  let t.0: int = perform Ask.#+0()\n  return t.0\n}\n",
     );
-    assert_eq!(error.line, 3);
+    assert_eq!(error.line, 4);
     assert_eq!(error.message, "`Ask` has no operation `#+0`");
 
     // 先頭の 0 を許すと、表示し直したときに元のテキストに戻らない
-    let error = parse_error("fn f(x.01: int) -> int {\n  return x.01\n}\n");
-    assert_eq!(error.line, 1);
+    let error = parse_error("entry f\nfn f(x.01: int) -> int {\n  return x.01\n}\n");
+    assert_eq!(error.line, 2);
     assert_eq!(error.message, "expected a variable `name.N`, found `x.01`");
 
-    let error = parse_error("fn f() -> int {\n  jump b01()\nb1:\n  return 1\n}\n");
+    let error = parse_error("entry f\nfn f() -> int {\n  jump b01()\nb1:\n  return 1\n}\n");
     assert_eq!(error.message, "expected a block `bN`, found `b01`");
 }
 
 #[test]
 fn successors_and_atoms_come_in_a_fixed_order() {
-    let program = parse(
+    let program = read(
         "\
 effect Ask { ask(tobj) -> tobj }
+entry f
 fn f(o.0: tobj, i.1: int, b.2: tobj, a.3: tobj, r.4: tobj) -> int {
   let t.5: int = handle Ask(i.1, b.2) { ask: a.3 } return r.4
   unpack o.0 #0 #0(x.6: int)
@@ -435,27 +453,29 @@ b3:
 #[test]
 fn yields_marks_round_trip() {
     round_trip(
-        "yields fn f(c.0: tobj) -> tobj {\n  let t.1: tobj = yields apply c.0(())\n  return t.1\n}\n",
+        "entry f\nyields fn f(c.0: tobj) -> tobj {\n  let t.1: tobj = yields apply c.0(())\n  return t.1\n}\n",
     );
     round_trip(
-        "effect Ask { ask(unit) -> tobj }\ninternal yields fn g(c.0: tobj) -> tobj {\n  let t.1: tobj = mask [Ask] yields apply c.0(())\n  return t.1\n}\n",
+        "effect Ask { ask(unit) -> tobj }\nentry g\ninternal yields fn g(c.0: tobj) -> tobj {\n  let t.1: tobj = mask [Ask] yields apply c.0(())\n  return t.1\n}\n",
     );
 }
 
 /// `yields` の印は `apply` にだけ付く。`mask` の後でも同じである。
 #[test]
 fn a_yields_mark_on_anything_but_apply_is_an_error() {
-    let error = parse_error("fn f() -> int {\n  let t.0: int = yields call f()\n  return t.0\n}\n");
-    assert_eq!(error.line, 2);
+    let error = parse_error(
+        "entry f\nfn f() -> int {\n  let t.0: int = yields call f()\n  return t.0\n}\n",
+    );
+    assert_eq!(error.line, 3);
     assert_eq!(
         error.message,
         "expected `apply` after `yields`, found `call`"
     );
 
     let error = parse_error(
-        "effect Ask { ask(unit) -> tobj }\nfn f(k.0: tobj) -> int {\n  let t.1: int = mask [Ask] yields resume k.0(1, ())\n  return t.1\n}\n",
+        "effect Ask { ask(unit) -> tobj }\nentry f\nfn f(k.0: tobj) -> int {\n  let t.1: int = mask [Ask] yields resume k.0(1, ())\n  return t.1\n}\n",
     );
-    assert_eq!(error.line, 3);
+    assert_eq!(error.line, 4);
     assert_eq!(
         error.message,
         "expected `apply` after `yields`, found `resume`"
@@ -466,10 +486,10 @@ fn a_yields_mark_on_anything_but_apply_is_an_error() {
 fn a_clause_call_takes_no_mask() {
     assert_eq!(
         parse_error(
-            "effect State { get(unit) -> tobj }\nfn f() -> tobj {\n  let t.2: tobj = mask [State] clause State.get(())\n  return t.2\n}\n"
+            "effect State { get(unit) -> tobj }\nentry f\nfn f() -> tobj {\n  let t.2: tobj = mask [State] clause State.get(())\n  return t.2\n}\n"
         )
         .to_string(),
-        "line 3: a mask is only on call, apply, resume and par"
+        "line 4: a mask is only on call, apply, resume and par"
     );
 }
 
@@ -477,18 +497,18 @@ fn a_clause_call_takes_no_mask() {
 fn lir_instructions_are_not_core_ir() {
     for (text, line, message) in [
         (
-            "fn f(x.0: int) -> int {\n  tail call f(x.0)\n}\n",
-            2,
+            "entry f\nfn f(x.0: int) -> int {\n  tail call f(x.0)\n}\n",
+            3,
             "expected a statement, found `tail`",
         ),
         (
-            "fn f(s.0: obj) -> obj {\n  dup s.0\n  return s.0\n}\n",
-            2,
+            "entry f\nfn f(s.0: obj) -> obj {\n  dup s.0\n  return s.0\n}\n",
+            3,
             "expected a statement, found `dup`",
         ),
         (
-            "fn f(n.0: int) -> tobj {\n  let b.1: tobj = box n.0\n  return b.1\n}\n",
-            2,
+            "entry f\nfn f(n.0: int) -> tobj {\n  let b.1: tobj = box n.0\n  return b.1\n}\n",
+            3,
             "expected a right-hand side, found `box`",
         ),
     ] {
@@ -503,7 +523,7 @@ fn lir_instructions_are_not_core_ir() {
 
 #[test]
 fn a_block_without_a_terminator_names_the_core_ir_terminators() {
-    let error = parse_error("fn f() -> int {\n");
+    let error = parse_error("entry f\nfn f() -> int {\n");
     assert_eq!(
         error.message,
         "expected a statement; a block ends with return, jump or switch, found the end of the text"
@@ -517,6 +537,7 @@ fn every_core_ir_instruction_round_trips() {
 layout Option { None, Some(tobj) }
 effect State { get(unit) -> tobj, put(tobj) -> unit }
 effect Fail { never fail(tobj) -> never }
+entry f
 yields fn f(s.0: tobj, o.1: tobj, c.2: tobj, k.3: tobj) -> tobj {
   let w.4: tobj = prim evv_get()
   let e.5: obj = evidence State(s.0, w.4) [&g, closure g(o.1)]
@@ -554,6 +575,7 @@ internal yields clause State.get fn g(e.0: obj, u.1: unit) -> tobj {
 fn marks_round_trip_through_the_text_form() {
     let program = round_trip(
         "\
+entry f
 fn f(x.0: tobj lin, y.1: tobj poly) -> tobj poly {
   let a.2: tobj lin = apply y.1(x.0)
   jump b1(a.2)
@@ -565,7 +587,7 @@ b1(j.3: tobj poly):
     let f = &program.functions[0];
     assert_eq!(f.ret_mark, eml_lir::Mark::Poly);
     assert_eq!(f.vars[0].mark, eml_lir::Mark::Lin);
-    assert!(parse("fn f(x.0: tobj unr) -> tobj {\n  return x.0\n}\n").is_err());
+    assert!(read("entry f\nfn f(x.0: tobj unr) -> tobj {\n  return x.0\n}\n").is_err());
 }
 
 #[test]
@@ -573,6 +595,7 @@ fn field_marks_round_trip_through_the_text_form() {
     let program = round_trip(
         "\
 layout Option { None, Some(tobj) }
+entry f
 fn f(o.0: tobj lin) -> tobj poly {
   switch o.0 Option { #0 -> b1, #1(y.1: tobj lin) -> b2 }
 b1:
@@ -594,6 +617,7 @@ fn a_mask_with_two_items_reads_back() {
         "\
 effect State { get(unit) -> tobj }
 effect Yield { y(unit) -> tobj }
+entry f
 fn f(c.0: tobj) -> tobj {
   let t.2: tobj = mask [State, Yield@1] yields apply c.0(())
   return t.2
@@ -618,7 +642,7 @@ fn f(c.0: tobj) -> tobj {
 #[test]
 fn prompt_marker_round_trips() {
     let program = round_trip(
-        "fn f(b.1: tobj, ev.2: obj) -> obj {\n  let x.3: tobj poly = yields apply b.1(()) prompt ev.2\n  return ev.2\n}\n",
+        "entry f\nfn f(b.1: tobj, ev.2: obj) -> obj {\n  let x.3: tobj poly = yields apply b.1(()) prompt ev.2\n  return ev.2\n}\n",
     );
     let StmtKind::Let {
         rhs: Rhs::Call { call, .. },
@@ -639,6 +663,7 @@ fn prompt_marker_round_trips() {
 fn splits_and_sites_round_trip() {
     let program = round_trip(
         "\
+entry f
 fn f(c.0: tobj, x.1: int) -> tobj {
   let t.2: tobj = apply c.0(#1, x.1)
   let t.3: tobj = apply t.2(x.1, ())
@@ -670,13 +695,14 @@ fn a_masked_par_round_trips() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
 effect Main.State { get(unit) -> tobj }
+entry f
 fn f(a.0: tobj, b.1: tobj) -> obj {
   let t.2: obj = mask [Main.State] par (,) #0(a.0, b.1) @\"main.em\":4:7
   return t.2
 }
 ";
-    let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(eml_core_ir::pretty_with_origins(&program), text);
+    let program = read(text).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(eml_core_ir::text::write(&program), text);
     round_trip(&text.replace(" @\"main.em\":4:7", ""));
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
@@ -718,6 +744,7 @@ fn c_tables_with_blocking_calls_read_back() {
     let program = round_trip(
         "\
 cfn \"Main.count\" symbol \"count\" blocking link [] (text, i64) -> i64
+entry f
 fn f(s.0: obj, w.1: enum) -> int {
   let op.2: int = extern submit Main.count(s.0, 3)
   let t.3: int = extern take Main.count(op.2, w.1, s.0)
@@ -762,6 +789,7 @@ fn c_tables_read_back_in_core_ir() {
 chandle \"Main.Solver\" drop \"solver_free\" link [linux \"openblas\", macos framework \"Accelerate\"]
 cfn \"Main.dgemm\" symbol \"cblas_dgemm\" pure link [linux \"openblas\"] (i32, f64, array, mut_array, i32) -> void
 cfn \"Main.open\" symbol \"solver_new\" blocking link [] (size_t, text, unit) -> handle \"Main.Solver\"
+entry f
 fn f(x.0: int, s.1: obj) -> obj {
   let h.2: obj lin = extern Main.open(x.0, s.1, ())
   return h.2
@@ -787,11 +815,12 @@ fn f(x.0: int, s.1: obj) -> obj {
 
 #[test]
 fn borrowed_parameters_are_an_error() {
-    let function = parse_error("fn f(borrowed s.0: obj) -> int {\n  return 0\n}\n");
-    assert_eq!(function.line, 1);
+    let function = parse_error("entry f\nfn f(borrowed s.0: obj) -> int {\n  return 0\n}\n");
+    assert_eq!(function.line, 2);
     assert!(function.message.contains("borrowed"), "{function}");
     let label = parse_error(
         "\
+entry f
 fn f(x.0: obj) -> int {
   jump b1(x.0)
 b1(borrowed y.1: obj):
@@ -799,7 +828,7 @@ b1(borrowed y.1: obj):
 }
 ",
     );
-    assert_eq!(label.line, 3);
+    assert_eq!(label.line, 4);
     assert!(label.message.contains("borrowed"), "{label}");
 }
 
@@ -809,6 +838,7 @@ b1(borrowed y.1: obj):
 fn a_root_round_trips() {
     let program = round_trip(
         "\
+entry entry$main
 root start
 fn start() -> obj lin {
   let s.0: obj lin = const \"t\"
@@ -821,16 +851,17 @@ fn entry$main(t.0: obj lin) -> obj lin {
     );
     assert_eq!(program.root, Some(eml_lir::FnIdx(0)));
     assert_eq!(program.entry, eml_lir::FnIdx(1));
-    let program = round_trip("fn f() -> unit {\n  return ()\n}\n");
+    let program = round_trip("entry f\nfn f() -> unit {\n  return ()\n}\n");
     assert_eq!(program.root, None);
 }
 
-/// 文と終端の出どころと、関数のスコープの表を`pretty_with_origins`で書いて読み戻す。`pretty`はどちらも書かない。
-/// 書き方はLIRと同じである(docs/spec/lir.mdの「出どころ」)。
+/// 文と終端の出どころと、関数のスコープの表を書いて読み戻す。出どころを消したプログラムはどちらも書かない。
+/// 書き方はLIRと同じである(docs/spec/lir.mdの「テキストの形」)。
 #[test]
 fn origins_round_trip() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry g
 fn g(a.0: int) -> int {
   return a.0
 }
@@ -848,9 +879,9 @@ b2:
   return t.4 @\"lib/Std.em\":4:1 s1
 }
 ";
-    let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(eml_core_ir::pretty_with_origins(&program), text);
-    let shown = pretty(&program);
+    let program = read(text).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(write(&program), text);
+    let shown = write(&eml_test_support::erase_core_origins(&program));
     assert!(!shown.contains("scope") && !shown.contains('@'), "{shown}");
     let f = &program.functions[1];
     assert_eq!(f.scopes.len(), 3);

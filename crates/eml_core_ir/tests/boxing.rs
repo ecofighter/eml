@@ -91,9 +91,9 @@ fn a_top_level_function_used_as_a_value_keeps_its_typed_abi() {
             .iter()
             .all(|function| !function.name.ends_with("$boxed")),
         "{}",
-        eml_lir::pretty(&program)
+        eml_lir::text::write(&eml_test_support::erase_origins(&program))
     );
-    let shown = eml_lir::pretty(&program);
+    let shown = eml_lir::text::write(&eml_test_support::erase_origins(&program));
     insta::assert_snapshot!(function(&shown, "inc"), @r#"
     fn inc(n.0: int) -> int {
       let t.1: int = extern "core.Prelude.Num Int.+"(n.0, 1)

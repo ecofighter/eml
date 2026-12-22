@@ -14,6 +14,7 @@ fn an_arith_row() {
     // 割り算の地点は`s.0`を持つ。0除算と桁あふれの冷たいブロックは、それぞれ失敗を置いて上げ、1つの後始末へ進む。後始末は
     // `s.0`を手放してから仮の値を返す
     let text = "\
+entry f
 fn f(s.0: obj, a.1: int, b.2: int) -> obj {
   let q.3: int = extern \"core.Prelude.Div Int./\"(a.1, b.2) @\"main.em\":1:1
   return s.0
@@ -102,6 +103,7 @@ fn f(s.0: obj, a.1: int, b.2: int) -> obj {
 fn a_faulting_row() {
     // 1つ目の`println`の地点は`t.1`を持つので、後始末はそれを手放してから仮の値を返す
     let text = "\
+entry f
 fn f(s.0: obj, t.1: obj) -> unit {
   let u.2: unit = extern std.Prelude.println(s.0) @\"main.em\":1:1
   let v.3: unit = extern std.Prelude.println(t.1)
@@ -193,6 +195,7 @@ fn f(s.0: obj, t.1: obj) -> unit {
 #[test]
 fn a_row_that_does_not_fault() {
     let text = "\
+entry f
 fn f(n.0: int) -> obj {
   let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
   return s.1
@@ -250,6 +253,7 @@ fn f(n.0: int) -> obj {
 fn a_never_row() {
     // `exit`の後の続きは届かないブロックに下ろし、その変数には仮の値を置く
     let text = "\
+entry f
 fn f(s.0: obj) -> unit {
   let z.1: unit = extern std.Prelude.exit(3)
   let u.2: unit = extern std.Prelude.println(s.0)
@@ -339,6 +343,7 @@ fn a_call_and_its_unwind_check() {
     // 呼び出しの後で`abort`のバイトを確かめ、中断なら持っている`s.0`を手放して仮の値を返す。呼ぶ先はどれも
     // moduleの中の記号なので、`colocated`と出る
     let text = "\
+entry g
 fn g(n.0: int) -> int {
   return n.0
 }
@@ -419,6 +424,7 @@ fn the_entry_safepoint() {
     // 入口の地点 (`ENTRY_SITE`、`PURITY_EFFECTFUL`) で置いた失敗を`eml$raise`で上げ、入口で持つ`s.0`を手放してから
     // 仮の値を返す
     let text = "\
+entry entry$main
 fn entry$main() -> unit {
   return ()
 }
@@ -507,7 +513,7 @@ fn f(n.0: int) -> int {
     ];
     for text in programs {
         let clif = clif(
-            &format!("fn entry$main() -> unit {{\n  return ()\n}}\n{text}"),
+            &format!("entry entry$main\nfn entry$main() -> unit {{\n  return ()\n}}\n{text}"),
             "f",
         );
         // 注釈 (`; v13 = ..`) を除いた各行の語
@@ -578,6 +584,7 @@ fn inline_dup_and_decref() {
     // 速い道は、即値の確かめ (`tobj`の`y.1`だけで、`obj`の`x.0`にはない)、数のロード1つ、範囲の確かめ1つ、ストア1つで
     // ある。0の数 (不死) は何も呼ばず、ほかの数は遅い道のエントリを呼ぶ
     let text = "\
+entry f
 fn f(x.0: obj, borrowed y.1: tobj) -> tobj {
   decref x.0
   dup y.1
@@ -689,6 +696,7 @@ fn a_tag_switch() {
     // ずれのロード1つで読む
     let text = "\
 layout Opt { None, Some(int, float) }
+entry f
 fn f(borrowed o.0: tobj) -> int {
   switch o.0 Opt { #0 -> b1, #1(n.1: int, x.2: float) -> b2 }
 b1:
@@ -782,6 +790,7 @@ b2:
 fn an_int_switch_on_two_adjacent_keys() {
     // 隣り合う2つの鍵の`int`の`switch`は、`I64`の`icmp_imm`と分岐を鍵の順に2回出し、`default`の辺で終わる
     let text = "\
+entry f
 fn f(n.0: int) -> int {
   switch n.0 { 0 -> b1, 1 -> b2, _ -> b3 }
 b1:
@@ -860,6 +869,7 @@ b3:
 fn a_switch_on_two_keys_apart() {
     // 離れた2つの鍵は`Switch`のままで、比較と分岐の組が鍵ごとに並ぶ
     let text = "\
+entry f
 fn f(n.0: int) -> int {
   switch n.0 { 0 -> b1, 2 -> b2, _ -> b3 }
 b1:
@@ -936,6 +946,7 @@ b3:
 fn a_switch_on_three_adjacent_keys() {
     // 3つの隣り合う鍵は`Switch`のままで、飛び先の表の分岐になる
     let text = "\
+entry f
 fn f(n.0: int) -> int {
   switch n.0 { 0 -> b1, 1 -> b2, 2 -> b3, _ -> b4 }
 b1:
@@ -1020,6 +1031,7 @@ fn an_apply_site() {
     // 呼ぶ値のタグが引数の数と等しければ、コードの語を読んでそのエントリを間接に呼び、そうでなければ`eml$apply$1`を
     // 呼ぶ。2つの道は結果を持って合流し、そこで中断を確かめる。後始末は`apply`をまたいで持つ`s.0`を手放す
     let text = "\
+entry f
 fn f(s.0: obj, c.1: tobj, x.2: tobj) -> obj {
   let r.3: tobj = apply c.1(x.2)
   decref r.3
@@ -1151,6 +1163,7 @@ fn an_over_application() {
     // ブロックが最後の引数を手放す。熱い側では`yielding.target`をロードし、Unitでなければtrapする。1つの`apply`の
     // うちyieldしうるのは最後の部分だけだからである
     let text = "\
+entry f
 fn f(x.0: tobj) -> tobj {
   return x.0
 }
@@ -1264,6 +1277,7 @@ fn a_c_row() {
     let text = "\
 chandle \"M.H\" drop \"test_c_pin_free\" link []
 cfn \"M.make\" symbol \"test_c_pin\" link [] (i32, text) -> handle \"M.H\"
+entry f
 fn f(n.0: int, borrowed s.1: obj) -> obj lin {
   let h.2: obj lin = extern M.make(n.0, s.1) @\"main.em\":1:1
   return h.2
@@ -1392,6 +1406,7 @@ fn an_effect_lookup() {
     // コードを、evidenceと操作の引数で呼ぶ (docs/spec/native.mdの「関数の値」)
     let text = "\
 effect Counter { get(unit) -> tobj }
+entry f
 fn f() -> tobj {
   let r.0: tobj = clause Counter.get(())
   return r.0
@@ -1482,6 +1497,7 @@ fn a_yield_point_call() {
     // yieldしうる関数の呼び出しの後は、`abort`のバイトだけを確かめる。オフセット24の8ビットのロード1つと分岐1つである。
     // 再開できるyieldは熱い道で戻り、LIR自身の`yielding`が`target` (オフセット0) をロードして遅い道へ進む
     let text = "\
+entry g
 yields fn g(x.0: tobj) -> tobj {
   return x.0
 }
@@ -1601,6 +1617,7 @@ fn a_landing_point() {
     // handlerの状態を取り出して手放し、フレームが持つものを手放して戻る。熱い道はほかの呼び出しと同じである
     let text = "\
 effect Land { land(unit) -> tobj }
+entry g
 yields fn g(u.0: tobj) -> tobj {
   return u.0
 }
@@ -1789,7 +1806,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
 /// `abort`のバイトが立っていなければtrapする。ほかの類では何も呼ばずに戻る (docs/spec/native.mdの「externの失敗」)。
 #[test]
 fn the_raise_helper() {
-    let text = "fn main() -> unit {\n  return ()\n}\n";
+    let text = "entry main\nfn main() -> unit {\n  return ()\n}\n";
     insta::assert_snapshot!(clif(text, "eml$raise"), @"
     function %eml$raise(i64, i64, i64) -> i64 tail {
         ss0 = explicit_slot 32, align = 8
@@ -1889,6 +1906,7 @@ fn the_raise_helper() {
 /// 欄0を残し欄1を手放す`release`。`f`はtokenを作らない形で、`g`はtokenを作る形である。
 const RELEASES: &str = "\
 layout P { P(obj, obj, int) }
+entry f
 fn f(x.0: obj) -> obj {
   unpack x.0 P #0(a.1: obj, b.2: obj, n.3: int)
   release x.0 P #0(a.1, _, _)
@@ -2105,6 +2123,7 @@ fn an_exit_point_drops_its_live_token() {
     // しないので、tokenを手放すことは、runでなくこの固定が確かめる
     let text = "\
 layout P { P(obj, obj) }
+entry main
 fn main() -> unit {
   let a.0: obj = const \"1\"
   let b.1: obj = const \"2\"
@@ -2334,6 +2353,7 @@ fn a_con() {
     // ストアする。検査モードのコードは、各ストアの前に同じ語のストアの監査を置く
     let text = "\
 layout P { P(obj, int, float) }
+entry f
 fn f(s.0: obj, n.1: int, x.2: float) -> obj {
   let p.3: obj = con P #0(s.0, n.1, x.2)
   return p.3
@@ -2476,6 +2496,7 @@ fn a_reused_con() {
     let text = "\
 layout P { P(obj, obj, int) }
 layout T { A(obj, int), B(int, obj) }
+entry f
 fn f(x.0: obj, c.1: obj) -> obj {
   unpack x.0 P #0(a.2: obj, b.3: obj, n.4: int)
   let r.5: token = release x.0 P #0(a.2, _, _)
@@ -3141,6 +3162,7 @@ fn an_unpack() {
     // 監査する
     let text = "\
 layout P { P(obj, int) }
+entry f
 fn f(borrowed p.0: obj) -> int {
   unpack p.0 P #0(s.1: obj, n.2: int)
   return n.2
@@ -3262,6 +3284,7 @@ fn a_box_and_an_unbox() {
     // する。`float`の`unbox`は箱をロードする。検査モードのコードは、各`box`と`unbox`をその頭で数え、箱のロードをそれぞれ
     // 監査する
     let text = "\
+entry f
 fn f(n.0: int, x.1: float) -> int {
   let a.2: tobj = box n.0
   let b.3: tobj = box x.1
@@ -3574,6 +3597,7 @@ fn a_struct_unbox() {
     // 検査モードのコードは、ダミーの確かめの前にヘッダを、葉の前に形を監査する
     let text = "\
 layout Named { Named(obj, float) }
+entry main
 fn main() -> unit {
   return ()
 }
@@ -3860,6 +3884,7 @@ fn a_closure_entry_and_a_pap_adapter() {
     // 呼ぶ値と引数をロードし、箱を手放して、呼ぶ値のコードを末尾で間接に呼ぶ。検査モードのコードは、どのロードも一意かの
     // 確かめも監査し、共有の腕のインラインの数の操作の前に数の監査を置き、呼ぶ値のコードを呼び出しの署名で監査する
     let text = "\
+entry k
 fn k(s.0: obj, n.1: int, a.2: tobj, b.3: tobj) -> tobj {
   decref s.0
   decref a.2
@@ -4308,6 +4333,7 @@ mod checked {
     #[test]
     fn inline_dup_and_decref() {
         let text = "\
+entry f
 fn f(x.0: obj, borrowed y.1: tobj) -> tobj {
   decref x.0
   dup y.1
@@ -4428,6 +4454,7 @@ fn f(x.0: obj, borrowed y.1: tobj) -> tobj {
     fn a_tag_switch() {
         let text = "\
 layout Opt { None, Some(int, float) }
+entry f
 fn f(borrowed o.0: tobj) -> int {
   switch o.0 Opt { #0 -> b1, #1(n.1: int, x.2: float) -> b2 }
 b1:
@@ -4540,6 +4567,7 @@ b2:
     #[test]
     fn an_apply_site() {
         let text = "\
+entry f
 fn f(s.0: obj, c.1: tobj, x.2: tobj) -> obj {
   let r.3: tobj = apply c.1(x.2)
   decref r.3
@@ -4682,6 +4710,7 @@ fn f(s.0: obj, c.1: tobj, x.2: tobj) -> obj {
     #[test]
     fn an_over_application() {
         let text = "\
+entry f
 fn f(x.0: tobj) -> tobj {
   return x.0
 }
@@ -4794,6 +4823,7 @@ fn g(a.0: tobj, b.1: tobj) -> tobj {
     fn a_landing_point() {
         let text = "\
 effect Land { land(unit) -> tobj }
+entry g
 yields fn g(u.0: tobj) -> tobj {
   return u.0
 }
@@ -4997,6 +5027,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
     #[test]
     fn a_yield_point_call() {
         let text = "\
+entry g
 yields fn g(x.0: tobj) -> tobj {
   return x.0
 }
@@ -5121,7 +5152,7 @@ b2:
 
     #[test]
     fn the_raise_helper() {
-        let text = "fn main() -> unit {\n  return ()\n}\n";
+        let text = "entry main\nfn main() -> unit {\n  return ()\n}\n";
 
         insta::assert_snapshot!(twin(text, "eml$raise"), @"
         function %eml$raise(i64, i64, i64) -> i64 tail {
@@ -5492,6 +5523,7 @@ b2:
     fn an_effect_lookup() {
         let text = "\
 effect Counter { get(unit) -> tobj }
+entry f
 fn f() -> tobj {
   let r.0: tobj = clause Counter.get(())
   return r.0
@@ -5597,6 +5629,7 @@ fn f() -> tobj {
         let text = format!(
             "\
 effect Wide {{ op({}, float) -> tobj }}
+entry f
 fn f({}, x.48: float) -> tobj {{
   let r.49: tobj = clause Wide.op({}, x.48)
   return r.49

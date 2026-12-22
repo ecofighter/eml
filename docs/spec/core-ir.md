@@ -258,7 +258,7 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
 
   `with_args`の行 (`std.FileIn`、`std.Stdin`、`std.Proc`のそれぞれ5つの読み、`std.MutArray.length`、`read`、`std.MutUnboxedArray.length`と2つの`read`、`std.Async.task_cell`、`op_ready`、`job_cell`、`std.Net.op_listener`、`op_stream`、`op_outcome`、`op_done`、`local_port`、`peer_addr`、`std.Tls.pull_tls`、`read_plain`、`status`、`error_message`、`line_ready`、`take_line`) の結果の列は、組の最初の要素のKindである (下の「組を返す extern」)。標準ライブラリのシグネチャとの結び付けは、Reprと同じテスト (`crates/eml_core_ir/tests/externs.rs`) で、`TypeStore::linearity_or_poly`を使って確かめる。型変数に依存する宣言の型 (`Array a`、`a`) は`Poly`と読めるが、固定される位置の行は`unr`で、固定しない位置の行は`poly`なので、`Poly`はどちらの行とも合うものとして比べる。`MutArray a`は型変数によらず`Lin`と読める。戻らないexternの結果は、テストも行と比べない ([LIR](lir.md) の「戻らない extern」)
 - 基本操作の表の印の列は [LIR](lir.md) の「基本操作」にある。EP が自分の変数に付ける印と同じなので、`prim` の V2 が EP 自身を確かめる
-- 操作の表 (`OperationInfo`) は、Repr の `params` と `ret` と並べて、引数と戻り値の印の列 (`param_marks`、`ret_mark`) を持つ。操作の宣言の型を、相対的な型も読める読み方で読み、`Rigid` と `Var` に依存する値を `poly` にする。呼ぶ側から節へ渡る位置の矢印は宣言で `Unr` に固定されている ([エフェクトと handler](effects.md) の「handler の意味」) ので `unr` になる。V2 は `clause` の呼び出しと、`clause` の印の付いた関数の引数と戻り値を、この列と比べる。テキストの形では、効果の宣言が列を書く ([テスト戦略](../implementation/testing.md) の「LIR のテキストの形」)
+- 操作の表 (`OperationInfo`) は、Repr の `params` と `ret` と並べて、引数と戻り値の印の列 (`param_marks`、`ret_mark`) を持つ。操作の宣言の型を、相対的な型も読める読み方で読み、`Rigid` と `Var` に依存する値を `poly` にする。呼ぶ側から節へ渡る位置の矢印は宣言で `Unr` に固定されている ([エフェクトと handler](effects.md) の「handler の意味」) ので `unr` になる。V2 は `clause` の呼び出しと、`clause` の印の付いた関数の引数と戻り値を、この列と比べる。テキストの形では、効果の宣言が列を書く([LIR](lir.md)の「テキストの形」)
 
 ### translate の配置
 
@@ -355,7 +355,7 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
   - 型変数を持たない関数の名前は、元の名前のままである。立ったビットのrow変数は、名前の後ろに`<e>`の形で書く (下の「rowのビットとinstanceの鍵」)。ラムダ、handleの本体と節、`var`の範囲と節、`$externN`、`$guardN`の名前は、instanceの名前を根にする (`twice@[Int]$lambda0`、下の「`var`の変換」)。ローカル関数の名前は`<instance の名前>$let$<ローカル関数の名前>`で、同じinstanceの中で名前が重なるときは、HIRの順で2つ目から`#2`、`#3`を付ける (`map@[Int, Int]$let$go`、`$let$go#2`。下の「ローカル関数の持ち上げ」)。エントリを呼ぶ関数の名前は、instanceの名前でなく元の名前から作る (`entry$first`)。`eml_lir::entry_function`は、この名前とREPLの入力の`entry$input$N`でプログラムのエントリの関数を見分ける ([LIR](lir.md)の「verifier」)。位置を持たない実行時エラー ([LIR](lir.md)の「実行時エラー」) は、instanceの名前を出す
   - instanceの本体は、本体の型 (式、局所変数、パターン、参照の型引数) にinstanceの代入をかけた型で変換する。代入をかけた後には型変数もKind変数も残らない (debugビルドで確かめる)。型変数を持たず、定数に畳まれない宣言自身のKind変数も持たない関数は、本体の型を写さずに型検査の表をそのまま使う。このとき本体の型に現れる変数は節の`OpVar`だけで、そのKindは定数である。写さない関数の本体にKind変数が残っていないことも、debugビルドで確かめる。トップレベルの関数の引数と`ret`のReprは、宣言の型に代入をかけた型から決める。メソッドの解決も、代入をかけた型引数から行う。ラムダ、ローカル関数、handleの本体、節は、外側のinstanceの型を使う。節の型変数は`Flexible`になるので、節の中のコードは一様なままである
   - データの配置は、instanceによらずスキームから作る。データの配置まで型ごとに分けると、一様な位置を通るコードと配置が食い違うためである (上の「translateの配置」)。`$op$`、`$con$`、`$cont$`、`$cont$state`は、参照か`k`の型ごとのinstanceである (`$op$read@[Int]`、`$cont$state@[Int, Int, Int]`)。`$list$reverse`は、リストのリテラルの型の引数ごとのinstanceである (`$list$reverse@[Int]`)。`$list$reverse@[T]`の`T`は、リテラルの型`List T`の引数であり、要素の型からは取らない。名前が同じ関数のコードが同じになるようにするためである。型変数のないスキームでは名前に型引数を書かない
-- テキストの形 ([テスト戦略](../implementation/testing.md)の「Core IR のテキストの形」) は関数とエフェクトを名前で引くので、モジュールをまたいで名前が重なってはいけない。エントリ以外のモジュールでは、関数、操作を包む関数、コンストラクタを包む関数、エフェクトの表の名前に`モジュール名.`を付ける (`Report.Csv.parse`、`$con$Report.Csv.Row`)。標準ライブラリのモジュールもこの規則に含め、正式な名前を使う (`core.Prelude.not`、ラムダは`core.Prelude.>>$lambda0`)。エントリのモジュールの名前には付けない (`parse`、`$op$get`)。externの呼び出し (`extern <正式な名前>(…)`) は、正式な名前をそのまま使う (`extern std.FileIn.open`)。名前のあるパッケージのモジュールの正式な名前はパッケージの名前で始まるので、その関数の名前も`compiler.Base.Vec.len`、`$con$compiler.Base.Vec.Vec`の形になる ([モジュールと名前解決](modules.md)の「パッケージ」)。モジュールの名前は鍵だけで決まるので、パッケージのモジュールの関数は、そのパッケージを根として検査しても依存として読んでも同じ名前を持つ。
+- テキストの形(下の「テキストの形」)は関数とエフェクトを名前で引くので、モジュールをまたいで名前が重なってはいけない。エントリ以外のモジュールでは、関数、操作を包む関数、コンストラクタを包む関数、エフェクトの表の名前に`モジュール名.`を付ける (`Report.Csv.parse`、`$con$Report.Csv.Row`)。標準ライブラリのモジュールもこの規則に含め、正式な名前を使う (`core.Prelude.not`、ラムダは`core.Prelude.>>$lambda0`)。エントリのモジュールの名前には付けない (`parse`、`$op$get`)。externの呼び出し (`extern <正式な名前>(…)`) は、正式な名前をそのまま使う (`extern std.FileIn.open`)。名前のあるパッケージのモジュールの正式な名前はパッケージの名前で始まるので、その関数の名前も`compiler.Base.Vec.len`、`$con$compiler.Base.Vec.Vec`の形になる ([モジュールと名前解決](modules.md)の「パッケージ」)。モジュールの名前は鍵だけで決まるので、パッケージのモジュールの関数は、そのパッケージを根として検査しても依存として読んでも同じ名前を持つ。
 - 持ち上げた関数の番号 (`$lambdaN`、`$handleN`、`$externN`、`$guardN`のN) は、外側の関数の本体の中で、HIRの式のIDの順に振る。変換の順に依らないようにするためである。ローカル関数の定義のラムダは`$lambdaN`の番号を使わない。
 - 変換は、`main`を`()`で呼ぶエントリの関数を作る。等式に引数のない`main`は関数値を返すので、エントリの関数が返った値に`()`を適用する。エントリの宣言の型の最初の矢印のrowに`Async`があれば、この包みを根を待つ所で2つの関数に分ける。始めの関数`root$<名前>`は引数を取らず、エントリの値 (等式に引数のない`main`では、それが返す関数値) を`std.Async.bottom@[T]`の閉包に包んで`root_start`に渡し、`root_start`が返す根の`Task`を返す (`root$main () = root_start (bottom main)`)。`Program.root`がこの関数を指す。エントリの関数`entry$<名前>`はその`Task`を1つの引数に受け、`root_result`で結果を取る (`entry$main t = <after> (root_result t)`)。REPLの入力も同じく`root$input$N`と`entry$input$N`に分ける (下の「REPLの入力」)。どちらのエンジンも始めの関数を先に呼び、その結果を持って、同じrunのうちにエントリの関数へ渡す ([LIR](lir.md)の「エンジンの約束」、[標準ライブラリ](stdlib.md)の「`std.Async`」)。`entry$main`が引数を1つ取るのは`main`のrowに`Async`があるときだけで、それは`main`の型だけで決まる。名前が同じ関数は同じコードになるという規則 ([LIR](lir.md)の「追記」) は、そのまま成り立つ。エントリの関数が結果をどう扱うかは、どの形でも同じである。
 - `handle`、`perform`、`resume` は、translate の出力では呼び出しの一種である。表面の構文に `resume` はなく、`resume` は変換が作る Core IR の内部の命令 (`Call::Resume`) である。EP がどれも基本操作と普通の呼び出しに置き換える (下の「evidence passing」)。
@@ -449,7 +449,7 @@ row は「yield しうるか」だけで単相化する。handler を使わな�
 - メソッドの参照の row 変数は、メソッドのシグネチャの row 変数である。instance のメソッドの関数と既定のメソッドの関数は、メソッドのシグネチャをそのまま row 変数に持つので、ビットを同じ順に写す。導出とタプルの生成器が作る関数は row 変数を持たない
 - エントリの instance のビットは、すべて立てる。安全側の選び方で、`main` は row 変数を持たないので影響しない
 - ビットの組は、row 変数が k 個なら 2^k 通りなので、instance を集める手順は止まる。一様な位置の議論 (下の「一様な位置と制約付きの多相再帰」) は型変数だけのもので、row には当てはめない
-- 名前: 立ったビットの row 変数だけを、`@[…]` の後ろに `<e>` の形で書く。`map@[Int, String]<e>`、型引数のない関数なら `twice<e>`、ハッシュの形なら `ident@#3fa91c0d5e2b7a10<e>` である。2つ立てば `<e, f>` とシグネチャの順に書く。ビットがすべて立たない instance の名前は、ビットのない形のままである。`<` と `>` はテキストの形の名前の文字でないので、こういう名前は空白を含む名前と同じく引用符で囲む ([テスト戦略](../implementation/testing.md) の「LIR のテキストの形」)
+- 名前: 立ったビットの row 変数だけを、`@[…]` の後ろに `<e>` の形で書く。`map@[Int, String]<e>`、型引数のない関数なら `twice<e>`、ハッシュの形なら `ident@#3fa91c0d5e2b7a10<e>` である。2つ立てば `<e, f>` とシグネチャの順に書く。ビットがすべて立たない instance の名前は、ビットのない形のままである。`<` と `>` はテキストの形の名前の文字でないので、こういう名前は空白を含む名前と同じく引用符で囲む([LIR](lir.md)の「字句」)
 
 ### `yields` の印
 
@@ -615,10 +615,23 @@ REPLの入力から作る関数`input$N` (Nは入力の番号) は、`()`を1つ
 - `:type` の問い合わせの入力の関数 (`InputKind::Query`) は translate に渡らない。`Repl` が lowering しないためで、渡れば内部の誤りである
 - 変換の段の verifier は、translate が出す基本操作として `root_get` と `root_set` と、`var` の節の `empty_mut_array` だけを受ける (下の「verifier」)
 - セッションの item は、種類 (型、コンストラクタ、エフェクト、操作、クラス、メソッド、instance、関数) によらず中段の名前を持つ。前の入力が同じ名前の item を (名前空間によらず) 定義していなければ名前そのもの、定義していれば定義した入力の番号を付けた `名前#N` である。前の入力は変わらないので、前のバージョンの名前は後の入力で変わらない。名前空間の違う同じ名前の item (型とそのコンストラクタ) は IR の別の表に入るので重ならない。エフェクトの名前、`$op$E.op`、`$con$A`、配置の名前、`mask$[E]` も中段の名前から作る。セッションのモジュールの名前 (`<input N>`) は接頭辞にしない
-- `#` を含む関数の名前は、テキストの形では空白を含む名前と同じく引用符で囲む ([テスト戦略](../implementation/testing.md) の「LIR のテキストの形」)。エフェクトと配置の名前は、`#` を含んでも1つの語として読めるので囲まない
+- `#`を含む関数の名前は、テキストの形では空白を含む名前と同じく引用符で囲む([LIR](lir.md)の「字句」)。エフェクトと配置の名前は、`#` を含んでも1つの語として読めるので囲まない
 - `$op$`、`$con$`、`$cont$`、`$cont$state` は複数の定義が値として使う `internal` の関数である。どれも値と部分適用でだけ使われ、直接は呼ばれない。ABI は名前の型引数で決まる。`optimize` もこれらを直接呼ばない。引数のそろった `apply` は包んでいる命令に戻し、これらを複製しない (下の「最適化」の「包む関数」)。どのプログラムでも同じコードになるので、REPL の追記と食い違わない。直接は呼ばれないことを、テストで固定する
 - `optimize` の複製の名前は、呼び出し先の instance の名前と、閉包の関数の名前と捕獲の数から作る (下の「最適化」の「鍵と名前」)。前の入力の高階関数に後の入力のラムダを渡すと、後の入力の関数の名前を含む複製ができる。名前が同じ複製はどの入力でも同じコードになるので、追記の確かめを通る。handler の複製 `<f>{H=<ret>}`、継続の関数 `<f{H}>$h<N>`、節の写し `<g>{k}` の名前も、経路の関数と handle の節の関数の名前だけから決まる (下の「最適化」の「handler の複製」)
 - 構造で書く型を表示する入力のたびに、その入力の表示関数が実行のコードに増える。`entry$input$N`が入力ごとに増えるのと同じで、受け入れる
+
+### テキストの形
+
+Core IRのテキストは`eml_core_ir::text::write`が書き、`eml_core_ir::text::read`が読む。字句、文法、読み戻しの規則は[LIR](lir.md)の「テキストの形」と同じで、ここにはその差分だけを書く。2つのIRに共通する命令は同じに書くので、EPの後のCore IRのテキストは、`to_lir`で写したLIRのテキストと同じ文字列になる(下の「Core IR から LIR への変換」)。
+
+- `dup`、`decref`、`release`、`box`、`unbox`、`tail`、`borrowed`はない。終端は`return`、`jump`、`switch`のどれかで、ブロックが終端なしに終わると読みの誤りになる(``expected a statement; a block ends with return, jump or switch``。テキストが終わったときは、その後に``, found the end of the text``が続く)。`borrowed`は``Core IR has no `borrowed` parameters``で断る
+- 右辺は、LIRの右辺から`box`と`unbox`を除き、`perform E.op(..)`、`perform never E.op(..)`、`resume k(v, s)`、`handle E(init, body) { 節 } return r`を足したものである
+- `perform`は`perform <エフェクト名>.<操作名>(…)`と書く。エフェクトの名前は`.`を含みうるが、操作の名前は含まないので、読み手は最後の`.`でエフェクトの名前と操作の名前に分ける(`perform Report.Csv.Parse.next(t.1)`)。再開しない操作の`perform`には`never`を付ける。読み手は`never`を書いたとおりに読み、エフェクトの表と合うかはverifierが確かめる
+- `handle`は`handle Ask(s.0, b.1) { ask: c.2 } return r.3`と書く。括弧の中は、状態の初期値と本体の関数である。節は`操作の名前: 値`をエフェクトの操作の順に並べ、節がなければ`{}`と書く。`resume`は`resume k.1(v.2, s.3)`と書き、括弧の中は値と次の状態である。`resume ()(…)`は、呼ばれる値が`()`の`resume`である
+- 呼び出しの`mask`は、`let`の右辺の呼び出しの前に`mask [...]`で書く(`let t.2: tobj = mask [State] yields apply c.0(())`、`let t.3: tobj = mask [State] resume k.1(t.2, ())`、`let t.4: int = mask [Report.Csv.Parse] call f(c.0)`、`let t.5: obj = mask [State] par (,) #0(f.1, g.2)`)。項目は番号の順に並べ、エフェクトの名前の後に、残す数nが0でなければ`@n`を、飛ばす数mが1でなければ`*m`を続けて書く(`mask [State]`はn = 0、m = 1、`mask [Yield@1*2]`はn = 1、m = 2)。LIRの`evv_mask`の即値も同じ書き方である。表の外のエフェクトは`#N`で書く
+- 印の立った`apply`に`mask`があれば、`mask [State] yields apply …`の順に書く。`handle`、`perform`、`clause`の前の`mask`は読みの誤りである(`a mask is only on call, apply, resume and par`)
+- 空の`mask []`と、項目の`@0`、`*1`、0で始まる数は、書き手が書かない綴りなので読みの誤りである(``write `A` for `A@0` ``、``write `A@1` for `A@1*1` ``)。`*0`は何も飛ばさない項目なので、これも誤りにする(``line 3: `A*0` skips no handler``)
+- 相手のIRにしかない命令の語は、ほかの知らない語と同じ形の誤りになる。Core IRでは``expected a statement, found `tail` ``、``expected a right-hand side, found `box` ``など、LIRでは``expected a right-hand side, found `perform` ``、``expected a right-hand side, found `mask` ``などである
 
 ## パス
 
@@ -683,7 +696,7 @@ translate の包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`) は、�
 
 - 捕獲の Repr と印は、捕獲した値でなく、閉包の関数の捕獲の位置の引数からとる。そのため、捕獲の形は閉包の関数と捕獲の数で決まる。値の Repr と引数の Repr の違いは、呼び出しの所で box の挿入が1回だけ直す
 - 開いた引数の印は、閉包の関数の引数の印と、呼び出し先のもとの引数の印のうち、小さい方 (`unr` < `poly` < `lin`) にする。開いた引数の印がもとの引数の印を超えないので、開いた引数を捕まえて作り直す閉包も、組み立ての検査を通る。たとえば `Yield.for_each` は生産者を `poly` で受けるので、`FileIn` を捕まえた生産者を開いた引数も `poly` になる
-- 名前は、呼び出し先の instance の名前の後ろに、引数の位置と閉包の関数を書く (`"std.List.map@[Int, Int]{0=main$lambda0}"`)。捕獲のある閉包は、関数の後ろに捕獲の数を書く (`{0=main$lambda0/1}`)。同じ関数の部分適用でも、捕獲の数が違えば複製の引数が違うためである。64字を超えた名前は、呼び出し先の名前の、鍵の `{…}` の外にある最初の `@` より前の部分に、捕獲の数を含む名前全体の 64 ビットのハッシュを付けて `<base>@#<16 hex>` にする。鍵の中の `@` で切ると、`{` の閉じない名前になるためである。名前は `{` と `=` を含むので、テキストの形ではいつも引用符で囲む ([テスト戦略](../implementation/testing.md) の「LIR のテキストの形」)
+- 名前は、呼び出し先の instance の名前の後ろに、引数の位置と閉包の関数を書く (`"std.List.map@[Int, Int]{0=main$lambda0}"`)。捕獲のある閉包は、関数の後ろに捕獲の数を書く (`{0=main$lambda0/1}`)。同じ関数の部分適用でも、捕獲の数が違えば複製の引数が違うためである。64字を超えた名前は、呼び出し先の名前の、鍵の `{…}` の外にある最初の `@` より前の部分に、捕獲の数を含む名前全体の 64 ビットのハッシュを付けて `<base>@#<16 hex>` にする。鍵の中の `@` で切ると、`{` の閉じない名前になるためである。名前は `{` と `=` を含むので、テキストの形ではいつも引用符で囲む([LIR](lir.md)の「字句」)
 - 打ち切り: 特殊化で生まれた閉包をまた鍵にする連鎖 (CPS 風に閉包が育つ形) は、鍵の入れ子の深さで打ち切る。translate の関数の深さは 0 で、複製の深さは、鍵の閉包の関数の深さの最大に1を足した値である。引数の位置ごとに、閉包の関数の深さに1を足した値が `MAX_KEY_DEPTH` (4) を超える位置だけを特殊化せず、閉包を作り直して渡す。位置ごとに決めるので、ある位置で閉包を開くかどうかは、その閉包と使う所だけで決まる。`unr` でない閉包の判断 (上の「既知の閉包」) が、呼び出しのほかの引数に依らないようにするためである
 - 決定性: 複製は呼び出し先のtranslateの出力から作り、そのあと同じ規則で書き換える。特殊化するか、どこで打ち切るかの判断は、鍵とtranslateのコードだけで決まり、プログラム全体の大きさの予算は使わない。作業リストの順でほかの関数をどこまで書き換えたかが変わっても、複製のコードは変わらない。こうして、名前が同じ関数はいつも同じコードになる ([LIR](lir.md)の「追記」)
 - 複製は呼び出し先の `internal` の印と一様な引数の数を写す。値として生まれた関数 (ラムダ、handle の本体、節と `return` の節) の複製は内部の関数で、ほかの関数の複製は内部の関数でない。ABI は型と `split` で決まり、複製がプログラムによって直接呼ばれても値として使われても変わらない。値の参照が型どおりの位置を指せば、box の挿入が変種を作る ([LIR](lir.md) の「関数の ABI」)。もとの関数の印は変えない
@@ -1170,7 +1183,7 @@ b_fast:
 - `to_lir(eml_core_ir::Program) -> eml_lir::Program`は、関数、ブロック、変数の表、配置の表、文字列の表、エフェクトの表、ファイルの表、Cの関数とハンドルの型の表を、番号と名前を変えずに写す。エントリと始めの関数も同じ関数を指す。関数の印 (`internal`、`yields`、`clause`)、`split`、構造体の形の表、文と終端の出どころ、関数のスコープの表、ソースの表も写す。Core IRの`ret`と`ret_mark`は、LIRの値1つの`rets`になる
 - 写すだけで、命令を足しも消しもしない。`handle`、`perform`、`resume` か空でない `mask` が残っていれば、内部の誤りとしてパニックする。EP の段の verifier が先に拒む形なので、捨てて先へ進むことはしない
 - 配置の表は、変換で LIR に移る。変換の直後の LIR は、RC の命令、`box`、`unbox`、`tail` を持たない。LIR のパスがそれを入れる ([LIR](lir.md) の「パスの順番」)
-- 変数の名前と番号が変わらないので、EP の後の Core IR の表示と、それを写した LIR の表示は同じ文字列になる。2つのテキスト形式は、共通の命令を同じに書く ([テスト戦略](../implementation/testing.md) の「Core IR のテキストの形」)。`crates/eml_core_ir/tests/lowering.rs` が、UI テストのすべてのプログラムでこれを確かめる
+- 変数の名前と番号が変わらないので、EP の後の Core IR の表示と、それを写した LIR の表示は同じ文字列になる。2つのテキストの形は、共通の命令を同じに書く(上の「テキストの形」)。`crates/eml_core_ir/tests/lowering.rs` が、UI テストのすべてのプログラムでこれを確かめる
 
 ## verifier
 

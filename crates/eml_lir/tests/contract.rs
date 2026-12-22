@@ -2,17 +2,18 @@
 //! 末尾呼び出しの規則を当てることを、IR のテキストで確かめる。ソースから縮約までを通すテストは `eml_core_ir` の
 //! tests/contract.rs にある。
 
-use crate::common::{function, passes_text};
-use eml_lir::{Pass, contract, parse, pretty, verify_flattened, verify_scopes};
+use crate::common::{erase_origins, function, passes_text};
+use eml_lir::text::{read, write};
+use eml_lir::{Pass, contract, verify_flattened, verify_scopes};
 
 /// 入力と出力が、どちらも scope の段の verifier を通ることも確かめる。
 fn contract_text(text: &str) -> String {
-    let mut program = parse(text).unwrap_or_else(|error| panic!("{error}"));
+    let mut program = read(text).unwrap_or_else(|error| panic!("{error}"));
     if let Err(error) = verify_scopes(&program) {
         panic!("the input must verify: {error}\n{text}");
     }
     contract(&mut program);
-    let shown = pretty(&program);
+    let shown = write(&erase_origins(&program));
     if let Err(error) = verify_scopes(&program) {
         panic!("the output must verify: {error}\n{shown}");
     }
@@ -23,6 +24,7 @@ fn contract_text(text: &str) -> String {
 fn unused_bindings_that_cannot_fail_are_removed() {
     let text = "\
 layout Pair { Pair(int, int) }
+entry f
 fn f(x.0: int) -> int {
   let p.1: obj = con Pair #0(x.0, x.0)
   let s.2: obj = const \"unused\"
@@ -35,6 +37,7 @@ fn g(x.0: unit, y.1: tobj) -> tobj {
 ";
     insta::assert_snapshot!(contract_text(text), @"
     layout Pair { Pair(int, int) }
+    entry f
     fn f(x.0: int) -> int {
       return 1
     }
@@ -48,6 +51,7 @@ fn g(x.0: unit, y.1: tobj) -> tobj {
 fn unused_bindings_that_can_fail_or_act_are_kept() {
     // `/` はゼロ除算で止まりうる。extern のエフェクト、呼び出し、`drop` も、使われなくても消さない
     let text = "\
+entry f
 fn f(x.0: int, s.1: obj, t.2: obj) -> int {
   let q.3: int = extern \"core.Prelude.Div Int./\"(x.0, 0)
   let u.4: unit = extern std.Prelude.println(s.1)
@@ -66,6 +70,7 @@ fn g(x.0: int) -> int {
 fn unused_pure_extern_bindings_are_removed() {
     // 行が `Pure` の extern は止まらないので、使われなければ消す
     let text = "\
+entry f
 fn f(x.0: int, s.1: obj) -> int {
   let t.2: obj = extern \"core.Prelude.Show Int.show\"(x.0)
   let b.3: enum = extern \"core.Prelude.Ord Int.<\"(x.0, 0)
@@ -74,6 +79,7 @@ fn f(x.0: int, s.1: obj) -> int {
 }
 ";
     insta::assert_snapshot!(contract_text(text), @"
+    entry f
     fn f(x.0: int, s.1: obj) -> int {
       return 1
     }
@@ -84,6 +90,7 @@ fn f(x.0: int, s.1: obj) -> int {
 fn unused_boxes_and_unboxes_are_removed() {
     // `box` を消すと確保が1つ減るだけで、`unbox` は読むだけなので、どちらも純粋である
     let text = "\
+entry f
 fn f(n.0: int, b.1: tobj) -> int {
   let c.2: tobj = box n.0
   let m.3: int = unbox b.1
@@ -91,6 +98,7 @@ fn f(n.0: int, b.1: tobj) -> int {
 }
 ";
     insta::assert_snapshot!(contract_text(text), @"
+    entry f
     fn f(n.0: int, b.1: tobj) -> int {
       return n.0
     }
@@ -105,6 +113,7 @@ fn bindings_used_only_by_removed_bindings_go_in_the_same_pass() {
 layout core.Prelude.Bool { False, True }
 layout Pair { Pair(tobj, int) }
 layout Either { Left(tobj), Right(tobj) }
+entry f
 fn f(x.0: int, c.1: enum) -> int {
   let s.2: obj = extern \"core.Prelude.Show Int.show\"(x.0)
   let p.3: obj = con Pair #0(s.2, x.0)
@@ -120,6 +129,7 @@ b2:
     layout core.Prelude.Bool { False, True }
     layout Pair { Pair(tobj, int) }
     layout Either { Left(tobj), Right(tobj) }
+    entry f
     fn f(x.0: int, c.1: enum) -> int {
       switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
@@ -135,6 +145,7 @@ fn a_call_returned_at_the_end_of_an_unchanged_block_becomes_a_tail_call() {
     // `f` は使われない `let` を消してから、`h` は何も消さずに、どちらも末尾呼び出しになる。translate は末尾呼び出しを
     // 作らないので、縮約は文を消したかに関わらずすべてのブロックに規則を当てる
     let text = "\
+entry f
 fn f(x.0: int) -> int {
   let r.1: int = call g(x.0)
   let s.2: obj = const \"unused\"
@@ -149,6 +160,7 @@ fn h(x.0: int) -> int {
 }
 ";
     insta::assert_snapshot!(contract_text(text), @"
+    entry f
     fn f(x.0: int) -> int {
       tail call g(x.0)
     }
@@ -167,6 +179,7 @@ fn every_kind_of_call_returned_at_the_end_becomes_a_tail_call() {
     // 結果を返さない呼び出しは残す
     let text = "\
 effect Ask { ask(tobj) -> tobj }
+entry by_call
 fn by_call(x.0: int) -> int {
   let r.1: int = call by_call(x.0)
   return r.1
@@ -186,6 +199,7 @@ fn not_returned(x.0: int) -> int {
 ";
     insta::assert_snapshot!(contract_text(text), @"
     effect Ask { ask(tobj) -> tobj }
+    entry by_call
     fn by_call(x.0: int) -> int {
       tail call by_call(x.0)
     }
@@ -206,6 +220,7 @@ fn not_returned(x.0: int) -> int {
 fn an_incompatible_tail_position_call_is_not_made_tail() {
     // `g` の `unit` は `f` の `obj` と互換でないので、縮約は末尾呼び出しにしない (docs/spec/lir.md の「縮約」)
     let text = "\
+entry f
 fn f() -> obj {
   let r.0: tobj = call g()
   return r.0
@@ -215,6 +230,7 @@ fn g() -> unit {
 }
 ";
     insta::assert_snapshot!(contract_text(text), @"
+    entry f
     fn f() -> obj {
       let r.0: tobj = call g()
       return r.0
@@ -231,6 +247,7 @@ fn a_clause_call_returned_at_the_end_becomes_a_tail_call() {
     // `obj` の `ret` と互換でないので、末尾呼び出しにしない
     let text = "\
 effect Counter { get(unit) -> int, put(int) -> unit }
+entry f
 yields fn f() -> int {
   let m.2: int = clause Counter.get(())
   return m.2
@@ -242,6 +259,7 @@ yields fn g(n.2: int) -> obj {
 ";
     insta::assert_snapshot!(contract_text(text), @"
     effect Counter { get(unit) -> int, put(int) -> unit }
+    entry f
     yields fn f() -> int {
       tail clause Counter.get(())
     }
@@ -257,6 +275,7 @@ fn a_never_clause_returned_at_the_end_becomes_a_tail_call_in_any_function() {
     // `never` の操作の節の呼び出しは戻らないので、結果はどの `ret` とも互換である
     let text = "\
 effect Fail { never fail(tobj) -> never }
+entry f
 yields fn f(s.2: obj) -> int {
   let r.3: int = clause Fail.fail(s.2)
   return r.3
@@ -264,6 +283,7 @@ yields fn f(s.2: obj) -> int {
 ";
     insta::assert_snapshot!(contract_text(text), @"
     effect Fail { never fail(tobj) -> never }
+    entry f
     yields fn f(s.2: obj) -> int {
       tail clause Fail.fail(s.2)
     }
@@ -277,6 +297,7 @@ fn a_call_whose_result_mark_is_not_compatible_with_the_ret_mark_is_not_a_tail_ca
     // (docs/spec/lir.md の「縮約」と「Kind の印」)
     let text = "\
 effect L { take(tobj lin) -> tobj lin }
+entry f
 fn f(s.0: obj) -> obj {
   let r.1: obj poly = call h(s.0)
   return r.1
@@ -296,6 +317,7 @@ fn k(c.0: tobj) -> tobj lin {
 ";
     insta::assert_snapshot!(contract_text(text), @"
     effect L { take(tobj lin) -> tobj lin }
+    entry f
     fn f(s.0: obj) -> obj {
       let r.1: obj poly = call h(s.0)
       return r.1
@@ -318,6 +340,7 @@ fn k(c.0: tobj) -> tobj lin {
 #[test]
 fn an_unused_root_get_is_removed_and_a_root_set_is_kept() {
     let text = "\
+entry f
 fn f(x.0: tobj) -> unit {
   let y.1: tobj = prim root_get[0]()
   let u.2: unit = prim root_set[1](x.0)
@@ -325,6 +348,7 @@ fn f(x.0: tobj) -> unit {
 }
 ";
     insta::assert_snapshot!(contract_text(text), @"
+    entry f
     fn f(x.0: tobj) -> unit {
       let u.2: unit = prim root_set[1](x.0)
       return ()
@@ -340,7 +364,8 @@ fn a_multi_value_call_returned_in_order_becomes_tail() {
     // `apply` の結果は `tobj` なので、構造体を返す `h` の `apply` は葉に開いて返し、末尾呼び出しにならない
     // (docs/spec/lir.md の「縮約」)
     let text = format!(
-        "{VEC3}fn g(x.0: float) -> Vec3{{float, float, float}} {{
+        "{VEC3}entry g
+fn g(x.0: float) -> Vec3{{float, float, float}} {{
   let v.1: Vec3{{float, float, float}} = con Vec3 #0(x.0, x.0, 1.0)
   return v.1
 }}
@@ -374,7 +399,8 @@ fn h(k.0: obj, x.1: float) -> Vec3{{float, float, float}} {{
 fn a_reordered_return_is_not_tail() {
     // 値の順を入れ替えて返すなら、呼び出しの結果をそのまま返すのではないので、末尾呼び出しにしない
     let text = format!(
-        "{VEC3}fn g(x.0: float) -> Vec3{{float, float, float}} {{
+        "{VEC3}entry g
+fn g(x.0: float) -> Vec3{{float, float, float}} {{
   let v.1: Vec3{{float, float, float}} = con Vec3 #0(x.0, x.0, 1.0)
   return v.1
 }}
@@ -401,6 +427,7 @@ fn an_unused_struct_unbox_is_removed_and_the_call_becomes_tail() {
     // その後の呼び出しは末尾呼び出しになる
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry g
 internal uniform from 1 fn g(k.0: obj, p.1: (,){float, float}) -> tobj {
   let r.2: tobj = apply k.0(p.1)
   return r.2
@@ -432,6 +459,7 @@ fn an_unused_unbox_of_a_lin_box_after_a_tail_position_call_is_removed() {
     // では、この `unbox` を箱が `lin` でも消す。箱は呼び出しの結果として返るので、Perceus が手放す所はない
     let text = "\
 layout Tok { Tok(int, float) }
+entry f
 internal uniform from 1 fn f(k.0: obj, u.1: unit) -> Tok{int, float} lin {
   let t.2: Tok{int, float} lin = apply k.0(1)
   unpack t.2 Tok #0(n.3: int, x.4: float)
@@ -454,6 +482,7 @@ fn an_unused_unbox_of_another_box_after_a_tail_position_call_is_kept() {
     // ならない (docs/spec/lir.md の「縮約」)
     let text = "\
 layout Tok { Tok(int, float) }
+entry g
 fn g(k.0: obj) -> int {
   return 1
 }
@@ -463,7 +492,7 @@ fn f(k.0: obj, w.1: obj lin) -> int {
   return r.2
 }
 ";
-    let mut program = parse(text).unwrap_or_else(|error| panic!("{error}"));
+    let mut program = read(text).unwrap_or_else(|error| panic!("{error}"));
     if let Err(error) = verify_flattened(&program) {
         panic!("the input must verify: {error}\n{text}");
     }
@@ -471,7 +500,7 @@ fn f(k.0: obj, w.1: obj lin) -> int {
     if let Err(error) = verify_flattened(&program) {
         panic!("the output must verify: {error}");
     }
-    insta::assert_snapshot!(function(&pretty(&program), "f"), @"
+    insta::assert_snapshot!(function(&write(&erase_origins(&program)), "f"), @"
     fn f(k.0: obj, w.1: obj lin) -> int {
       let r.2: int = call g(k.0)
       let (_, _) = unbox w.1 Tok
@@ -486,6 +515,7 @@ fn a_multi_value_call_that_would_pass_lin_to_unr_is_not_tail() {
     // `tail` にすると `lin` を `unr` に直接つなぐので、値の数が同じなら印を値ごとに比べて `let` と `return` のまま残す
     let text = "\
 layout P { P(obj, obj) }
+entry g
 fn g(a.0: obj lin, b.1: obj) -> P{obj lin, obj} lin {
   let v.2: P{obj lin, obj} lin = con P #0(a.0, b.1)
   return v.2
@@ -507,6 +537,7 @@ fn f(a.0: obj lin, b.1: obj) -> P{obj, obj} {
 fn a_multi_value_call_that_passes_unr_to_lin_is_tail() {
     let text = "\
 layout P { P(obj, obj) }
+entry g
 fn g(a.0: obj, b.1: obj) -> P{obj, obj} {
   let v.2: P{obj, obj} = con P #0(a.0, b.1)
   return v.2
@@ -528,6 +559,7 @@ fn a_par_whose_result_is_returned_stays_a_let() {
     // join に親のフレームが要るので、`par` は末尾呼び出しにしない (docs/spec/lir.md の「末尾の位置の呼び出し」)
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry f
 fn f(a.0: tobj, b.1: tobj) -> obj {
   let t.2: obj = par (,) #0(a.0, b.1)
   return t.2
@@ -540,6 +572,7 @@ fn f(a.0: tobj, b.1: tobj) -> obj {
 fn an_unused_pure_c_call_is_removed() {
     let text = "\
 cfn \"M.half\" symbol \"half\" pure link [] (f64) -> f64
+entry f
 fn f(x.0: float) -> float {
   let h.1: float = extern M.half(x.0)
   return x.0
@@ -547,6 +580,7 @@ fn f(x.0: float) -> float {
 ";
     insta::assert_snapshot!(contract_text(text), @r#"
     cfn "M.half" symbol "half" pure link [] (f64) -> f64
+    entry f
     fn f(x.0: float) -> float {
       return x.0
     }
@@ -558,6 +592,7 @@ fn a_pure_c_call_that_writes_an_array_is_kept() {
     // C は借りた配列に書き込む。書き込みは IR のデータの依存に現れないので、結果を使わなくても消さない
     let text = "\
 cfn \"M.fill\" symbol \"fill\" pure link [] (mut_array, i64, f64) -> void
+entry f
 fn f(a.0: obj lin, n.1: int, x.2: float) -> obj lin {
   let u.3: unit = extern M.fill(a.0, n.1, x.2)
   return a.0
@@ -571,6 +606,7 @@ fn f(a.0: obj lin, n.1: int, x.2: float) -> obj lin {
 #[test]
 fn unused_heap_rows_are_kept_in_order() {
     let text = "\
+entry f
 fn f(r.0: int, q.1: int) -> int {
   let a.2: tobj = extern std.Heap.get(r.0)
   let b.3: tobj = extern std.Heap.get(q.1)

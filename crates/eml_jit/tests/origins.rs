@@ -256,6 +256,7 @@ main () = println (show (add 2 3))
 /// 構造体の箱を開く文と、複数の値を返す終端。
 const STRUCTS: &str = "\
 layout V { V(float, obj, int, enum) }
+entry entry$main
 fn entry$main() -> unit {
   return ()
 }
@@ -273,6 +274,7 @@ fn f(x.0: float, n.1: int, c.2: enum) -> (float, enum, enum) {
 
 /// 複数の値を返す直接の呼び出し。
 const MANY: &str = "\
+entry entry$main
 fn entry$main() -> unit {
   let (a.0: int, b.1: int) = call pair(1)
   return ()
@@ -285,6 +287,7 @@ fn pair(n.0: int) -> (int, int) {
 /// 箱を手放してtokenにし、使わずに捨てる。
 const TOKEN: &str = "\
 layout P { P(obj, int) }
+entry entry$main
 fn entry$main() -> unit {
   let s.0: obj = const \"x\"
   let p.1: obj = con P #0(s.0, 1)
@@ -302,6 +305,7 @@ fn first(x.0: obj) -> int {
 
 /// 値を捨てる文。
 const DROP: &str = "\
+entry entry$main
 fn entry$main() -> unit {
   let s.0: obj = const \"x\"
   let u.1: unit = drop s.0
@@ -453,6 +457,7 @@ fn a_load_with_origins_passes_the_code_check() {
 fn a_statement_resolves_to_its_position_and_scope() {
     let program = program(
         "\
+entry entry$main
 fn entry$main() -> unit {
   scope s0: function \"main\" @\"a.em\":1:1..9:9
   scope s1: lambda \"main\" @\"a.em\":2:1..5:9 <- @\"a.em\":2:3
@@ -561,6 +566,7 @@ fn helpers_have_no_origins() {
 fn only_referenced_scopes_are_kept() {
     let program = program(
         "\
+entry entry$main
 fn entry$main() -> unit {
   scope s0: function \"main\" @\"a.em\":1:1..9:9
   scope s1: lambda \"main\" @\"a.em\":2:1..5:9 <- @\"a.em\":2:3
@@ -636,6 +642,7 @@ fn a_case_field_read_belongs_to_its_switch() {
     let program = program(
         "\
 layout T { A(int, int), B(int) }
+entry entry$main
 fn entry$main() -> unit {
   return ()
 }
@@ -699,6 +706,7 @@ fn a_dup_is_rc() {
     let program = program(
         "\
 layout P { P(int) }
+entry entry$main
 fn entry$main() -> unit {
   scope s0: function \"main\" @\"a.em\":1:1..9:9
   let p.0: obj = con P #0(1) @\"a.em\":2:1
@@ -741,6 +749,7 @@ fn an_allocation_is_alloc_with_its_entry() {
     let program = program(
         "\
 layout P { P(obj, int) }
+entry entry$main
 fn entry$main() -> unit {
   scope s0: function \"main\" @\"a.em\":1:1..9:9
   let s.0: obj = const \"x\" @\"a.em\":2:1
@@ -788,6 +797,7 @@ fn a_c_call_names_its_function() {
 fn the_yield_test_is_yield() {
     let program = program(
         "\
+entry entry$main
 fn entry$main() -> unit {
   scope s0: function \"main\" @\"a.em\":1:1..9:9
   let (a.0: int, b.1: int) = call pair(1) @\"a.em\":2:1
@@ -863,6 +873,7 @@ fn audits_are_check_in_checked_mode() {
 fn a_guarded_get_dups_under_rc() {
     let program = program(
         "\
+entry entry$main
 fn entry$main() -> unit {
   scope s0: function \"main\" @\"a.em\":1:1..9:9
   return () @\"a.em\":2:1
@@ -909,6 +920,7 @@ fn get(borrowed a.0: obj, i.1: int) -> tobj {
 fn a_guarded_set_decrefs_under_rc() {
     let program = program(
         "\
+entry entry$main
 fn entry$main() -> unit {
   scope s0: function \"main\" @\"a.em\":1:1..9:9
   return () @\"a.em\":2:1
@@ -954,6 +966,7 @@ fn set(a.0: obj, i.1: int, x.2: tobj) -> obj {
 fn a_cell_get_dups_under_rc() {
     let program = program(
         "\
+entry entry$main
 fn entry$main() -> unit {
   scope s0: function \"main\" @\"a.em\":1:1..9:9
   return () @\"a.em\":2:1
@@ -993,6 +1006,7 @@ fn get(r.0: int) -> tobj {
 fn a_cell_set_decrefs_under_rc() {
     let program = program(
         "\
+entry entry$main
 fn entry$main() -> unit {
   scope s0: function \"main\" @\"a.em\":1:1..9:9
   return () @\"a.em\":2:1
@@ -1051,6 +1065,7 @@ fn swap(r.0: int, x.1: tobj) -> tobj {
 fn the_failing_branch_of_an_inline_row_is_check() {
     let program = program(
         "\
+entry entry$main
 fn entry$main() -> unit {
   scope s0: function \"main\" @\"a.em\":1:1..9:9
   let n.0: int = call add(1, 2) @\"a.em\":2:1

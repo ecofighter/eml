@@ -1,6 +1,7 @@
 //! `optimize` パスの骨組み (docs/spec/core-ir.md)。
 
-use eml_core_ir::{Call, Pass, Rhs, StmtKind, optimize, parse, pretty};
+use eml_core_ir::text::{read, write};
+use eml_core_ir::{Call, Pass, Rhs, StmtKind, optimize};
 use eml_lir::Atom;
 
 use crate::common::{core_text, function, lir_text};
@@ -21,8 +22,9 @@ fn optimize_keeps_a_first_order_program() {
 
 #[test]
 fn unreachable_functions_are_dropped() {
-    let mut program = parse(
-        "fn unused(a.0: int) -> int {
+    let mut program = read(
+        "entry entry$main
+fn unused(a.0: int) -> int {
   return a.0
 }
 fn helper(a.0: int) -> int {
@@ -37,7 +39,7 @@ fn entry$main() -> int {
     )
     .unwrap_or_else(|error| panic!("{error}"));
     optimize(&mut program);
-    let shown = pretty(&program);
+    let shown = write(&eml_test_support::erase_core_origins(&program));
     assert!(!shown.contains("unused"), "{shown}");
     assert!(shown.contains("call helper(1)"), "{shown}");
     assert_eq!(program.functions.len(), 2);
@@ -161,7 +163,12 @@ fn a_caller_without_yield_points_stops_yielding() {
             .functions
             .iter()
             .find(|function| function.name == "f")
-            .unwrap_or_else(|| panic!("no `f` in\n{}", pretty(&program)));
+            .unwrap_or_else(|| {
+                panic!(
+                    "no `f` in\n{}",
+                    write(&eml_test_support::erase_core_origins(&program))
+                )
+            });
         f.yields
     };
     assert!(yields(Pass::Translate));
@@ -389,8 +396,13 @@ main () = println (show (Iter.to_list (Iter.generate (nums 3))))
                 .starts_with("std.Iter.generate@[Int]$handle0{")
         })
         .collect();
-    assert_eq!(bodies.len(), 1, "{}", pretty(&program));
-    let shown = pretty(&program);
+    assert_eq!(
+        bodies.len(),
+        1,
+        "{}",
+        write(&eml_test_support::erase_core_origins(&program))
+    );
+    let shown = write(&eml_test_support::erase_core_origins(&program));
     let body = function(&shown, &bodies[0].name);
     // `nums` と `emit` は小さいので、本体に展開される
     assert!(body.contains("perform std.Yield.Yield.yield("), "{body}");
@@ -507,9 +519,19 @@ main () =
             }
         }
     }
-    assert_eq!(clauses.len(), 4, "{}", pretty(&program));
+    assert_eq!(
+        clauses.len(),
+        4,
+        "{}",
+        write(&eml_test_support::erase_core_origins(&program))
+    );
     let distinct: rustc_hash::FxHashSet<_> = clauses.iter().collect();
-    assert_eq!(distinct.len(), 4, "{}", pretty(&program));
+    assert_eq!(
+        distinct.len(),
+        4,
+        "{}",
+        write(&eml_test_support::erase_core_origins(&program))
+    );
     eml_test_support::core_until(&text, Pass::Evidence);
 }
 
@@ -540,8 +562,12 @@ main () =
         .functions
         .iter()
         .find(|function| function.name == "main$handle0$yield{0=main$lambda0}")
-        .unwrap_or_else(|| panic!("{}", pretty(&program)));
-    assert!(copy.internal, "{}", pretty(&program));
+        .unwrap_or_else(|| panic!("{}", write(&eml_test_support::erase_core_origins(&program))));
+    assert!(
+        copy.internal,
+        "{}",
+        write(&eml_test_support::erase_core_origins(&program))
+    );
 }
 
 /// 同じ関数の閉包でも、捕獲の数が違えば鍵が違う。名前にも捕獲の数を書き、同じ名前の関数が2つにならないようにする
@@ -1705,7 +1731,7 @@ main () =
 /// 自分を直接呼ぶ関数 (融合した後のループ) の表示。
 fn loops(text: &str) -> Vec<String> {
     let program = eml_test_support::core_until(text, Pass::Optimize);
-    let shown = pretty(&program);
+    let shown = write(&eml_test_support::erase_core_origins(&program));
     program
         .functions
         .iter()
@@ -2022,9 +2048,9 @@ main () =
 
 /// IR のテキストを読み、`optimize` の後の表示を返す。変換の段の verifier を通ることも確かめる。
 fn optimized(text: &str) -> String {
-    let mut program = parse(text).unwrap_or_else(|error| panic!("{error}"));
+    let mut program = read(text).unwrap_or_else(|error| panic!("{error}"));
     optimize(&mut program);
-    let shown = pretty(&program);
+    let shown = write(&eml_test_support::erase_core_origins(&program));
     eml_core_ir::verify_translated(&program).unwrap_or_else(|error| panic!("{error}\n{shown}"));
     shown
 }
@@ -2037,6 +2063,7 @@ fn a_resume_value_of_another_repr_keeps_the_handle() {
     let shown = optimized(
         "\
 effect Ask { ask(unit) -> tobj }
+entry entry$main
 internal yields fn body(p.0: unit) -> int {
   let t.1: int = perform Ask.ask(())
   return t.1
@@ -2067,6 +2094,7 @@ fn a_tail_call_across_result_shapes_is_adapted() {
     let shown = optimized(
         "\
 effect Count { tick(unit) -> unit }
+entry entry$main
 internal yields fn body(p.0: unit) -> tobj {
   let t.1: unit = call f(3)
   return t.1
@@ -2392,6 +2420,7 @@ fn threading_an_unpack_keeps_fields_used_past_the_join() {
         "layout core.Prelude.Bool { False, True }
 layout Triple { T(int, int, int) }
 layout Pair { P(int, int) }
+entry entry$main
 fn entry$main(a.0: enum, n.1: int) -> int {
   switch a.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
@@ -2414,6 +2443,7 @@ b3(p.4: obj):
     layout core.Prelude.Bool { False, True }
     layout Triple { T(int, int, int) }
     layout Pair { P(int, int) }
+    entry entry$main
     fn entry$main(a.0: enum, n.1: int) -> int {
       switch a.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
@@ -2435,6 +2465,7 @@ fn threading_a_switch_keeps_fields_used_past_the_case() {
         "layout core.Prelude.Bool { False, True }
 layout Opt { None, Some(int, int, int) }
 layout Pair { P(int, int) }
+entry entry$main
 fn entry$main(a.0: enum, n.1: int) -> int {
   switch a.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
@@ -2460,6 +2491,7 @@ b5:
     layout core.Prelude.Bool { False, True }
     layout Opt { None, Some(int, int, int) }
     layout Pair { P(int, int) }
+    entry entry$main
     fn entry$main(a.0: enum, n.1: int) -> int {
       switch a.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
@@ -2481,7 +2513,7 @@ b5:
 fn handler_specialization_functions_are_typed() {
     let program =
         eml_test_support::core_until(include_str!("../../../bench/state_loop.em"), Pass::Optimize);
-    let shown = pretty(&program);
+    let shown = write(&eml_test_support::erase_core_origins(&program));
     let copies: Vec<&eml_core_ir::CoreFn> = program
         .functions
         .iter()
@@ -2494,7 +2526,7 @@ fn handler_specialization_functions_are_typed() {
     );
 
     let program = eml_test_support::core_until(CLAUSE_WITH_K, Pass::Optimize);
-    let shown = pretty(&program);
+    let shown = write(&eml_test_support::erase_core_origins(&program));
     let copy = program
         .functions
         .iter()
@@ -2554,7 +2586,7 @@ main () =
 #[test]
 fn a_clause_copy_is_copied_for_each_continuation() {
     let program = eml_test_support::core_until(TWO_ASKS, Pass::Optimize);
-    let shown = pretty(&program);
+    let shown = write(&eml_test_support::erase_core_origins(&program));
     let copies: Vec<&eml_core_ir::CoreFn> = program
         .functions
         .iter()
@@ -2586,7 +2618,7 @@ fn a_clause_copy_is_copied_for_each_continuation() {
 fn a_continuation_called_only_by_its_clause_copy_is_typed() {
     let continuations = |text: &str| {
         let program = eml_test_support::core_until(text, Pass::Optimize);
-        let shown = pretty(&program);
+        let shown = write(&eml_test_support::erase_core_origins(&program));
         let found: Vec<Option<u32>> = program
             .functions
             .iter()
@@ -2670,7 +2702,7 @@ main () =
 #[test]
 fn a_clause_copy_with_a_handle_is_not_copied_for_its_continuation() {
     let program = eml_test_support::core_until(HANDLE_IN_CLAUSE, Pass::Optimize);
-    let shown = pretty(&program);
+    let shown = write(&eml_test_support::erase_core_origins(&program));
     assert!(
         program
             .functions
@@ -2712,9 +2744,10 @@ quiet () =
 /// 引数の増減だけずらす (docs/spec/core-ir.md の「`con` の値の形についての特殊化」)。
 #[test]
 fn a_con_copy_keeps_the_uniform_parameters_after_the_opened_ones() {
-    let mut program = parse(
+    let mut program = read(
         "\
 layout Box { Box(tobj, int) }
+entry entry$main
 fn inc(x.0: int) -> int {
   return x.0
 }
@@ -2741,7 +2774,7 @@ fn entry$main(k.0: tobj) -> int {
     )
     .unwrap_or_else(|error| panic!("{error}"));
     optimize(&mut program);
-    let shown = pretty(&program);
+    let shown = write(&eml_test_support::erase_core_origins(&program));
     let uniform_tail = |prefix: &str| {
         let copy = program
             .functions
@@ -2865,6 +2898,7 @@ fn a_compatible_return_value_reaches_the_tuple_through_a_block() {
     let shown = optimized(
         "\
 effect Count { tick(unit) -> unit }
+entry entry$main
 internal yields fn body(p.0: unit) -> tobj {
   let t.1: tobj = call g(3)
   return t.1
@@ -2942,6 +2976,7 @@ fn a_tail_call_to_a_copy_with_another_tuple_shape_is_received() {
     let shown = optimized(
         "\
 effect Count { tick(unit) -> unit }
+entry entry$main
 internal yields fn body(p.0: unit) -> tobj {
   let t.1: obj = call f(3)
   return t.1
@@ -3006,12 +3041,12 @@ fn entry$main() -> int {
 fn inlining_passes_unr_to_lin_but_not_lin_to_unr() {
     let callee = "fn g(a.0: obj) -> obj poly {\n  return a.0\n}\n";
     let passing = optimized(&format!(
-        "{callee}fn entry$main(s.0: obj) -> obj lin {{\n  let r.1: obj lin = call g(s.0)\n  return r.1\n}}\n"
+        "entry entry$main\n{callee}fn entry$main(s.0: obj) -> obj lin {{\n  let r.1: obj lin = call g(s.0)\n  return r.1\n}}\n"
     ));
     assert!(!passing.contains("call g("), "{passing}");
     let callee = "fn g(a.0: obj lin) -> obj poly {\n  return a.0\n}\n";
     let rejected = optimized(&format!(
-        "{callee}fn entry$main(s.0: obj lin) -> obj {{\n  let r.1: obj = call g(s.0)\n  return r.1\n}}\n"
+        "entry entry$main\n{callee}fn entry$main(s.0: obj lin) -> obj {{\n  let r.1: obj = call g(s.0)\n  return r.1\n}}\n"
     ));
     assert!(rejected.contains("call g("), "{rejected}");
 }
@@ -3021,6 +3056,7 @@ fn inlining_passes_unr_to_lin_but_not_lin_to_unr() {
 fn opening_a_known_con_passes_unr_to_lin_but_not_lin_to_unr() {
     let passing = optimized(
         "layout Box { B(obj) }
+entry entry$main
 fn entry$main(a.0: obj) -> obj lin {
   let p.1: obj = con Box #0(a.0)
   unpack p.1 Box #0(x.2: obj lin)
@@ -3031,6 +3067,7 @@ fn entry$main(a.0: obj) -> obj lin {
     assert!(!passing.contains("con Box"), "{passing}");
     let rejected = optimized(
         "layout Box { B(obj) }
+entry entry$main
 fn entry$main(a.0: obj lin) -> obj {
   let p.1: obj lin = con Box #0(a.0)
   unpack p.1 Box #0(x.2: obj)
@@ -3045,8 +3082,9 @@ fn entry$main(a.0: obj lin) -> obj {
 /// (docs/spec/core-ir.md の「鍵と名前」)。
 #[test]
 fn a_known_closure_copy_keeps_its_uniform_tail() {
-    let mut program = parse(
+    let mut program = read(
         "\
+entry entry$main
 internal fn h(a.0: int, b.1: int, x.2: int) -> int {
   let t.3: int = extern \"core.Prelude.Num Int.+\"(a.0, b.1)
   let t.4: int = extern \"core.Prelude.Num Int.+\"(t.3, x.2)
@@ -3070,7 +3108,7 @@ fn entry$main() -> tobj {
     )
     .unwrap_or_else(|error| panic!("{error}"));
     optimize(&mut program);
-    let shown = pretty(&program);
+    let shown = write(&eml_test_support::erase_core_origins(&program));
     let copy = program
         .functions
         .iter()
@@ -3116,8 +3154,19 @@ main () = match hide 0 user with
             .functions
             .iter()
             .find(|function| function.name == "user$lambda0")
-            .unwrap_or_else(|| panic!("no `user$lambda0` in\n{}", pretty(&program)));
-        (lambda.split, function(&pretty(&program), "user$lambda0"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "no `user$lambda0` in\n{}",
+                    write(&eml_test_support::erase_core_origins(&program))
+                )
+            });
+        (
+            lambda.split,
+            function(
+                &write(&eml_test_support::erase_core_origins(&program)),
+                "user$lambda0",
+            ),
+        )
     };
     let (split, code) = lambda(&direct);
     assert_eq!(split, None, "{code}");
@@ -3145,7 +3194,12 @@ main () = match hide 0 Some with
         .functions
         .iter()
         .find(|function| function.name == "$con$core.Prelude.Some@[Int]")
-        .unwrap_or_else(|| panic!("no constructor wrapper in\n{}", pretty(&program)));
+        .unwrap_or_else(|| {
+            panic!(
+                "no constructor wrapper in\n{}",
+                write(&eml_test_support::erase_core_origins(&program))
+            )
+        });
     assert_eq!(wrapper.split, Some(0));
 }
 

@@ -3,15 +3,16 @@
 //! ソースから EP の直後までを通した Core IR で確かめる。
 
 use crate::common::{core_text, function};
-use eml_core_ir::{Pass, evidence, parse, pretty, verify_evidence, verify_translated};
+use eml_core_ir::text::{read, write};
+use eml_core_ir::{Pass, evidence, verify_evidence, verify_translated};
 
 fn evidence_text(text: &str) -> String {
-    let mut program = parse(text).unwrap_or_else(|error| panic!("{error}"));
+    let mut program = read(text).unwrap_or_else(|error| panic!("{error}"));
     if let Err(error) = verify_translated(&program) {
         panic!("the input must verify: {error}\n{text}");
     }
     evidence(&mut program);
-    let shown = pretty(&program);
+    let shown = write(&eml_test_support::erase_core_origins(&program));
     if let Err(error) = verify_evidence(&program) {
         panic!("the output must verify: {error}\n{shown}");
     }
@@ -20,13 +21,16 @@ fn evidence_text(text: &str) -> String {
 
 #[test]
 fn a_function_that_does_not_yield_is_unchanged() {
-    let text = "fn g() -> int {\n  return 1\n}\nfn f() -> int {\n  let x.0: int = call g()\n  let y.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 1)\n  return y.1\n}\n";
-    assert_eq!(evidence_text(text), pretty(&parse(text).unwrap()));
+    let text = "entry g\nfn g() -> int {\n  return 1\n}\nfn f() -> int {\n  let x.0: int = call g()\n  let y.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 1)\n  return y.1\n}\n";
+    assert_eq!(
+        evidence_text(text),
+        write(&eml_test_support::erase_core_origins(&read(text).unwrap()))
+    );
 }
 
 #[test]
 fn a_yield_point_continues_in_a_continuation_function() {
-    let text = "yields fn g() -> int {\n  return 1\n}\nyields fn f(a.0: int) -> int {\n  let x.1: int = call g()\n  let y.2: int = extern \"core.Prelude.Num Int.+\"(x.1, a.0)\n  return y.2\n}\n";
+    let text = "entry g\nyields fn g() -> int {\n  return 1\n}\nyields fn f(a.0: int) -> int {\n  let x.1: int = call g()\n  let y.2: int = extern \"core.Prelude.Num Int.+\"(x.1, a.0)\n  return y.2\n}\n";
     let shown = evidence_text(text);
     insta::assert_snapshot!(function(&shown, "f"), @"
     yields fn f(a.0: int) -> int {
@@ -56,6 +60,7 @@ fn a_yield_point_continues_in_a_continuation_function() {
 fn a_tail_position_call_is_not_a_yield_point() {
     // 後ろに純粋な `let` だけが続く呼び出しも末尾の位置にある。呼ばれた側の yield はそのまま呼び出し元へ返る
     let text = "\
+entry g
 yields fn g() -> int {
   return 1
 }
@@ -72,13 +77,17 @@ fn k(a.0: tobj, b.1: tobj) -> tobj {
   return a.0
 }
 ";
-    assert_eq!(evidence_text(text), pretty(&parse(text).unwrap()));
+    assert_eq!(
+        evidence_text(text),
+        write(&eml_test_support::erase_core_origins(&read(text).unwrap()))
+    );
 }
 
 #[test]
 fn a_continuation_ends_at_the_next_yield_point() {
     // `f$k0` の中の2つ目の地点は `f$k1` で続く。`f$k0` の速い道は `f$k1` を直接呼び、続きを写さない
     let text = "\
+entry g
 yields fn g(n.0: int) -> int {
   return n.0
 }
@@ -146,6 +155,7 @@ fn a_continuation_copies_nested_switches_and_their_case_fields() {
     // は `f$k0` の中で定義されるので、`f$k0` の引数にならない。b4 の中の2つ目の地点は `f$k1` で続く
     let text = "\
 layout Option { None, Some(int) }
+entry g
 yields fn g(n.0: int) -> int {
   return n.0
 }
@@ -202,6 +212,7 @@ fn a_continuation_calls_a_join_block_function() {
     // yield の地点の後の if の2つの枝が、合流のブロック b3 に jump する。`f$k0` の2つの jump は `f$j3` の呼び出しに
     // なり、`f$j3` は b3 のエントリで生きている `a.0` と、b3 の引数を受ける。元の `f` の jump はそのまま残る
     let text = "\
+entry g
 yields fn g() -> int {
   return 1
 }
@@ -266,6 +277,7 @@ b3(v.3: int):
 fn a_join_block_function_ends_at_its_yield_point() {
     // 合流のブロック b3 の中の地点は `f$k1` で続く。`f$j3` は b3 の写しで、その地点の速い道は `f$k1` を呼ぶ
     let text = "\
+entry g
 yields fn g(n.0: int) -> int {
   return n.0
 }
@@ -322,6 +334,7 @@ b3(v.2: int):
 fn an_apply_without_the_yields_mark_is_not_a_yield_point() {
     // 印のない `apply` は確認を持たず、`yields apply` は持つ。継続の関数の中の印のない `apply` も同じである
     let text = "\
+entry f
 yields fn f(h.0: tobj, a.1: tobj) -> tobj {
   let x.2: tobj = apply h.0(a.1)
   let y.3: tobj = yields apply h.0(x.2)
@@ -360,6 +373,7 @@ yields fn f(h.0: tobj, a.1: tobj) -> tobj {
 fn the_dummy_follows_the_return_repr() {
     // `obj` と `tobj` の `ret` には `prim dummy()` の物体を、`int`、`enum`、`unit` には定数を返す
     let text = "\
+entry g
 yields fn g() -> unit {
   return ()
 }
@@ -477,6 +491,7 @@ fn a_struct_ret_returns_a_dummy_bound_to_a_struct_variable() {
     // (docs/spec/lir.md の「ダミーの値」)
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry g
 yields fn g() -> unit {
   return ()
 }
@@ -510,6 +525,7 @@ fn helpers_are_made_once_in_their_final_form() {
     // 2つの関数が yield の地点を持っても `compose$` は1つで、その中の `apply` は分けられない。`id$` は yield を
     // 始める節のエントリだけが使うので、まだ作られない
     let text = "\
+entry g
 yields fn g() -> int {
   return 1
 }
@@ -552,6 +568,7 @@ fn the_slow_path_drops_a_struct_result_with_non_unr_rc_leaves() {
     // しない (docs/spec/lir.md の「構造体の形」)
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry g
 yields fn g(s.0: obj lin) -> (,){int, obj lin} lin {
   let p.1: (,){int, obj lin} lin = con (,) #0(1, s.0)
   return p.1
@@ -1370,7 +1387,7 @@ main () =
   println (show (r + s))"
     );
     let program = eml_test_support::core_until(&text, Pass::Evidence);
-    let shown = pretty(&program);
+    let shown = write(&eml_test_support::erase_core_origins(&program));
     let function = |name: &str| -> &CoreFn {
         program
             .functions
@@ -1426,6 +1443,7 @@ fn a_masked_par_is_wrapped_but_is_not_a_yield_point() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
 effect Ask { ask(unit) -> int }
+entry f
 yields fn f(a.0: tobj, b.1: tobj) -> obj {
   let t.2: obj = mask [Ask] par (,) #0(a.0, b.1)
   return t.2
@@ -1462,7 +1480,7 @@ fn g(a.0: tobj, b.1: tobj) -> obj {
 /// 末尾の位置の呼び出しにもならない (docs/spec/core-ir.md の「Core IR の命令」)。
 #[test]
 fn an_unmasked_par_is_not_a_yield_point() {
-    let text = "layout (,) { (,)(tobj, tobj) }\nyields fn f(a.0: tobj, b.1: tobj) -> obj {\n  let t.2: obj = par (,) #0(a.0, b.1)\n  return t.2\n}\n";
+    let text = "layout (,) { (,)(tobj, tobj) }\nentry f\nyields fn f(a.0: tobj, b.1: tobj) -> obj {\n  let t.2: obj = par (,) #0(a.0, b.1)\n  return t.2\n}\n";
     assert_eq!(evidence_text(text), text);
 }
 
@@ -1473,6 +1491,7 @@ fn a_par_in_an_immediate_clause_runs_it_under_the_handler() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
 effect Ask { ask(unit) -> obj }
+entry main
 fn main(b.0: tobj, l.1: tobj, r.2: tobj) -> obj {
   let c.3: tobj = closure h$ask(l.1, r.2)
   let t.4: obj = handle Ask((), b.0) { ask: c.3 } return &h$return
