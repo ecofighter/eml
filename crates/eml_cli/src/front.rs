@@ -7,6 +7,7 @@
 //! (docs/spec/seam.mdの「`--front`」)。
 
 use std::fs::{self, File};
+use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
@@ -42,11 +43,11 @@ impl FrontEnd {
     ///
     /// # Safety
     ///
-    /// `program`は、このビルドの継ぎ目(docs/spec/seam.md)を話すフロントエンドの実行ファイルである。(i) それが最後の
-    /// 答えとして返すどのLIRのプログラムも、docs/spec/lir.mdの「実行の前提」のうちverifierが確かめられない前提を
-    /// 満たす。(ii) そのプログラムが持つCの関数、ハンドルの型、`link`の項目は、要求のビットが`unsafe`であるパッケージの
-    /// ソースが宣言したものだけである。(iii) この約束は、`FrontEnd`が生きている間、Sがそのパスのファイルを走らせる
-    /// たびに成り立つ。
+    /// 以下のSは、`FrontEnd`を作ったバックエンドの`eml`のプロセスである。`program`は、このビルドの継ぎ目
+    /// (docs/spec/seam.md)を話すフロントエンドの実行ファイルである。(i) それが最後の答えとして返すどのLIRの
+    /// プログラムも、docs/spec/lir.mdの「実行の前提」のうちverifierが確かめられない前提を満たす。(ii) そのプログラムが
+    /// 持つCの関数、ハンドルの型、`link`の項目は、要求のビットが`unsafe`であるパッケージのソースが宣言したもの
+    /// だけである。(iii) この約束は、`FrontEnd`が生きている間、Sがそのパスのファイルを走らせるたびに成り立つ。
     pub unsafe fn at(program: PathBuf) -> FrontEnd {
         FrontEnd { program }
     }
@@ -94,15 +95,18 @@ impl FrontEnd {
     }
 
     /// 1つの回。要求を書き切り、出力の2つのファイルを新しく作って子を起こし、終わりを待ってからファイルを読む。
-    /// 長さが`MAX_OUTPUT`を超えるファイルは読まずに`Over`にし、断るかどうかは`exchange`に任せる。
+    /// 長さが`MAX_OUTPUT`を超えるファイルは読まずに`Over`にし、断るかどうかは`exchange`に任せる。3つのファイルは回ごとに
+    /// 消してから作り直す。前の回の子が残したプロセスは消したファイルを持つだけで、この回の出力に書けない。
     fn round(&self, dir: &Path, bytes: &[u8]) -> Result<Reply, SeamError> {
         let request = dir.join("request");
         let stdout = dir.join("stdout");
         let stderr = dir.join("stderr");
-        fs::write(&request, bytes).map_err(|error| write_error(&request, &error))?;
+        fresh(&request)
+            .and_then(|mut file| file.write_all(bytes))
+            .map_err(|error| write_error(&request, &error))?;
         let input = File::open(&request).map_err(|error| read_error(&request, &error))?;
-        let output = File::create(&stdout).map_err(|error| write_error(&stdout, &error))?;
-        let errors = File::create(&stderr).map_err(|error| write_error(&stderr, &error))?;
+        let output = fresh(&stdout).map_err(|error| write_error(&stdout, &error))?;
+        let errors = fresh(&stderr).map_err(|error| write_error(&stderr, &error))?;
         let mut command = Command::new(&self.program);
         command
             .arg("lir")
@@ -162,17 +166,41 @@ pub fn request(
     })
 }
 
-/// 出力のファイル。長さを先に測り、上限を超えていれば読まない。
+/// 前の回のファイルを消し、同じ名前の新しいファイルを書くために作る。
+fn fresh(path: &Path) -> std::io::Result<File> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+}
+
+/// 出力のファイル。長さを先に測り、上限を超えていれば読まない。子が残したプロセスが測った後も書き足しうるので、
+/// 読むのも上限までにする。
 fn captured(path: &Path) -> Result<Captured, SeamError> {
-    let length = fs::metadata(path)
+    let file = File::open(path).map_err(|error| read_error(path, &error))?;
+    let length = file
+        .metadata()
         .map_err(|error| read_error(path, &error))?
         .len();
     if length > MAX_OUTPUT {
         return Ok(Captured::Over);
     }
-    fs::read(path)
-        .map(Captured::Bytes)
-        .map_err(|error| read_error(path, &error))
+    bounded(file, MAX_OUTPUT).map_err(|error| read_error(path, &error))
+}
+
+/// `reader`を`cap`バイトまで読む。それより長ければ、読んだ分を捨てて`Over`にする。
+fn bounded(reader: impl Read, cap: u64) -> std::io::Result<Captured> {
+    let mut bytes = Vec::new();
+    reader.take(cap.saturating_add(1)).read_to_end(&mut bytes)?;
+    Ok(if bytes.len() as u64 > cap {
+        Captured::Over
+    } else {
+        Captured::Bytes(bytes)
+    })
 }
 
 // SIGINTとSIGTERMの番号は、POSIXが2と15に決めている。`libc`は`run`のfeatureにだけある
@@ -209,5 +237,20 @@ fn read_error(path: &Path, error: &std::io::Error) -> SeamError {
     SeamError::Read {
         path: path.to_path_buf(),
         error: error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bounded;
+    use crate::seam::Captured;
+
+    /// 終わらない書き手の出力も、上限を1バイト超えたところで読むのをやめる。
+    #[test]
+    fn reading_stops_past_the_cap() {
+        let over = bounded(std::io::repeat(b'y'), 16).unwrap();
+        assert_eq!(over, Captured::Over);
+        let within = bounded(&b"0123456789abcdef"[..], 16).unwrap();
+        assert_eq!(within, Captured::Bytes(b"0123456789abcdef".to_vec()));
     }
 }

@@ -726,4 +726,55 @@ mod totality {
         assert!(sent(&run_log) == sent(&build_log), "the requests differ");
         let _ = fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn lir_with_errors() {
+        refused(
+            "front-lir-with-errors",
+            "run",
+            &format!("{}\necho error >&2\nexit 1", header_and("entry f\\n")),
+            "",
+            "an answer with errors has LIR",
+        );
+    }
+
+    /// モジュールのパスでない鍵は、足りない鍵の応答の形の誤りである。位置は標準出力の頭から数える。
+    #[test]
+    fn not_a_module_path() {
+        let body = "missing\nkey 0 \"a b\"\n";
+        let eml_cli::seam::FrameError::At { offset, expected } =
+            eml_cli::seam::read_missing(body.as_bytes()).unwrap_err()
+        else {
+            panic!("not an `At` error");
+        };
+        let offset = offset + eml_cli::seam::header().len();
+        refused(
+            "front-not-a-module-path",
+            "check",
+            &header_and("missing\\nkey 0 \"a b\"\\n"),
+            "",
+            &format!("malformed response: byte {offset}: expected {expected}"),
+        );
+    }
+
+    /// 自分の標準出力のファイルを消すフロントエンド。Sはそのファイルを読めない。Linuxの`/proc`でファイルを見つける。
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn cannot_read_the_output() {
+        let (output, dir, front) = with_front(
+            "front-cannot-read",
+            "check",
+            "rm \"$(readlink /proc/$$/fd/1)\"",
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let line = format!("error: front end `{}`: cannot read `", front.display());
+        assert!(
+            stderr.starts_with(&line)
+                && stderr.ends_with("/stdout`: No such file or directory (os error 2)\n")
+                && stderr.lines().count() == 1,
+            "{stderr}"
+        );
+        assert_eq!(output.status.code(), Some(2));
+        let _ = fs::remove_dir_all(dir);
+    }
 }
