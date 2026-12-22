@@ -888,7 +888,7 @@ Fableの検証の条件(G-n)を、実行の計画で次のように読み替え�
    - `grep -rn "最初に使った順\|使った順に並び\|実装の順\|段階が出した順を保つ" docs/spec docs/implementation` → 空
    - `grep -rn "pretty_with_origins\|--origins\|positions: bool" crates docs/spec docs/implementation` → 空
    - `git grep -n 'front-seam' -- docs/spec docs/implementation crates nix tests CLAUDE.md` → 空
-   - FS5の`canonical(`のgrepと、FS13の`Trusted::new\(`の数 → 2
+   - FS5の`eml_lir::canonical(`のgrepと、FS13の`Trusted::new\(`の数 → 2
 2. 計測する。この段は`eml_syntax`、`eml_hir`、`eml_types`、`eml_core_ir`、`eml_lir`、`eml_jit`、`eml_runtime`(`abi.rs`)を変える
    - まず`bash bench/scripts.sh`を流し、実時間が範囲を外れた行があれば大きさを変えて別のコミット`Resize bench rows`にする。次に`bash bench/run.sh`、`bash bench/heap.sh`、`bash bench/scripts.sh`をコードの最後のコミットの作業ツリーで流す
    - `bash bench/compile.sh` → 終了コード0

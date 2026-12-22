@@ -554,7 +554,8 @@ impl Visit for Canon<'_> {
     }
 }
 
-/// 参照した項目に印を付けるだけの`Visit`。何も書き換えない。
+/// 参照した項目に印を付ける`Visit`。番号は書き換えない。ブロックの引数をたどる`params`は貸された引数を引数の順に
+/// 並べ直すが、振り直す段も同じ順に並べるので、結果は変わらない。
 struct Collect<'a> {
     structs: &'a Structs,
     vars: &'a [VarInfo],

@@ -441,7 +441,7 @@ cargo test -p eml_steps --release --test integration -- --ignored --test-threads
 
 ## Core IR のテキストの形
 
-Core IRのテキストは`eml_core_ir::text::write`が書き、手で書くIRもこの形で書く。LIRとの違いは[Core IR](../spec/core-ir.md)の「テキストの形」にある。出どころを消すのは`eml_test_support::erase_core_origins`である。`crates/eml_core_ir/tests/lowering.rs`は、EPの後のCore IRのテキストと、それを写したLIRのテキストが同じ文字列になることを、UIテストのすべてのプログラムで確かめる。同じテストが、reuseの後の生のLIRを書いて読むと`lower`の出力にちょうど戻ることも確かめる([LIR](../spec/lir.md)の「正規形」)。
+Core IRのテキストは`eml_core_ir::text::write`が書き、手で書くIRもこの形で書く。LIRとの違いは[Core IR](../spec/core-ir.md)の「テキストの形」にある。出どころを消すのは`eml_test_support::erase_core_origins`である。`crates/eml_core_ir/tests/lowering.rs`は、EPの後のCore IRのテキストと、それを写したLIRのテキストが同じ文字列になることを、UIテストのすべてのプログラムと`bench/compiler`の入りのファイルで確かめる。同じテストが、reuseの後の生のLIRを書いて読むと`lower`の出力にちょうど戻ることも確かめる([LIR](../spec/lir.md)の「正規形」)。
 
 ## UI テスト
 

@@ -1,5 +1,5 @@
-//! パイプラインを通して比べるテストが使う、プログラムの一覧。UI テストの `run` と `run-fail` のすべてのテストと、
-//! `bench/` のプログラムである (docs/implementation/testing.md の「UI テスト」)。`bench/compiler`の入りのファイルは
+//! パイプラインを通して比べるテストが使う、プログラムの一覧。UIテストの`run`と`run-fail`のすべてのテストと、
+//! `bench/`のプログラムである(docs/implementation/testing.mdの「UI テスト」)。`bench/compiler`の入りのファイルは
 //! 別の一覧にする。
 
 use std::fs;

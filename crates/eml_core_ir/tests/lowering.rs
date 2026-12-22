@@ -1,7 +1,6 @@
-//! Core IR から LIR への変換は、構造を写すだけである
-//! (docs/spec/core-ir.md の「Core IR から LIR への変換」)。2つの IR に共通する命令は
-//! 同じ表示になるので、EP の後の Core IR と、それを変換した LIR の表示は同じ文字列になる。LIRのパイプラインは
-//! 最後にプログラムを正規形にする(docs/spec/lir.mdの「パスの順番」)。
+//! Core IRからLIRへの変換は、構造を写すだけである(docs/spec/core-ir.mdの「Core IR から LIR への変換」)。2つのIRに
+//! 共通する命令は同じ表示になるので、EPの後のCore IRと、それを変換したLIRの表示は同じ文字列になる。LIRの
+//! パイプラインは最後にプログラムを正規形にする(docs/spec/lir.mdの「パスの順番」)。
 
 use eml_core_ir::text::{read, write};
 use eml_core_ir::{Pass, to_lir};

@@ -53,8 +53,8 @@ pub struct Program {
     /// 文字列リテラルの定数表。`ConstString`と`CasePattern::String`が添字で引く。コード生成は項目ごとに
     /// 凍結した領域の物体を1つ作り、`ConstString`はその物体の参照を1つ作る (docs/spec/native.mdの「値と定数」)。
     pub strings: Vec<String>,
-    /// データの配置の表。`con`、`switch`、`unpack`、`release` が `LayoutId` で引く。translate は最初に使った順に入れる
-    /// (docs/spec/core-ir.md の「translate の配置」)。
+    /// データの配置の表。`con`、`switch`、`unpack`、`release`が`LayoutId`で引く。表の順は作業のためのもので、
+    /// `eml_core_ir::lower`の出力では正規形の順である(docs/spec/lir.mdの「正規形」)。
     pub layouts: Vec<Layout>,
     /// 構造体の形の表。`Repr::Struct` の番号が引く。
     pub structs: Structs,
