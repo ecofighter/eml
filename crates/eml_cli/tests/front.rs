@@ -218,7 +218,7 @@ fn the_categories_are_those_of_ui() {
 }
 
 /// `eml`のプロセスを`dir`で走らせて出力を集める。`env`は足す環境変数である。
-fn eml_in(dir: &Path, args: &[&str], env: &[(&str, &Path)]) -> std::process::Output {
+pub(crate) fn eml_in(dir: &Path, args: &[&str], env: &[(&str, &Path)]) -> std::process::Output {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_eml"));
     command.args(args).current_dir(dir);
     for (key, value) in env {
@@ -230,7 +230,7 @@ fn eml_in(dir: &Path, args: &[&str], env: &[(&str, &Path)]) -> std::process::Out
 /// 本物のプロセスで、`eml --front eml`が`--front`なしの`eml`と同じ標準出力、標準エラー、終了コードを返すこと
 /// (docs/implementation/testing.mdの「継ぎ目のテスト」)。どのテストも直接の`eml`を1つと、Sの`eml`を1つ起こし、Sは
 /// Fの`eml lir`を回の数だけ起こす。
-mod process {
+pub(crate) mod process {
     use std::path::Path;
     use std::process::Output;
 
@@ -239,7 +239,7 @@ mod process {
     use crate::ui::ui_root;
 
     /// `command`を、`--front`なしとありで`dir`で走らせる。`--front`はコマンドの直後に置く。
-    fn both(dir: &Path, command: &str, args: &[&str]) -> (Output, Output) {
+    pub(crate) fn both(dir: &Path, command: &str, args: &[&str]) -> (Output, Output) {
         let direct: Vec<&str> = [command].into_iter().chain(args.iter().copied()).collect();
         let fronted: Vec<&str> = [command, "--front", env!("CARGO_BIN_EXE_eml")]
             .into_iter()
@@ -248,7 +248,7 @@ mod process {
         (eml_in(dir, &direct, &[]), eml_in(dir, &fronted, &[]))
     }
 
-    fn agree(what: &str, (direct, fronted): (Output, Output)) -> Output {
+    pub(crate) fn agree(what: &str, (direct, fronted): (Output, Output)) -> Output {
         assert_eq!(
             String::from_utf8_lossy(&fronted.stderr),
             String::from_utf8_lossy(&direct.stderr),
@@ -360,7 +360,7 @@ mod process {
 
     /// `.o`か`.obj`の引数を`-o`の次の引数のファイルへ写すリンカ。
     #[cfg(unix)]
-    const COPIES_THE_OBJECT: &str = "while [ $# -gt 0 ]; do\n  case \"$1\" in\n    -o) out=$2; shift ;;\n    *.o|*.obj) object=$1 ;;\n  esac\n  shift\ndone\ncp \"$object\" \"$out\"";
+    pub(crate) const COPIES_THE_OBJECT: &str = "while [ $# -gt 0 ]; do\n  case \"$1\" in\n    -o) out=$2; shift ;;\n    *.o|*.obj) object=$1 ;;\n  esac\n  shift\ndone\ncp \"$object\" \"$out\"";
 }
 
 /// どんなフロントエンドの振る舞いにも、Sは決めた1行を書いて2で終わり、Fが割り込まれたら何も書かずに130か143で

@@ -31,6 +31,12 @@ slow-timeout = { period = "60s", terminate-after = 15 }
 filter = 'package(eml_cli) & test(=ui::stress::par_at_eight_workers_checked)'
 slow-timeout = { period = "60s", terminate-after = 10 }
 
+# 継ぎ目の大きなコーパス。CIの`stress`のジョブでreleaseで流し、プロセスを何千も立てる。止まったときの備えとして10分で止め、
+# ジョブの上限の45分より前に終える (docs/implementation/testing.mdの「CI」)
+[[profile.default.overrides]]
+filter = 'package(eml_cli) & test(/^front_corpus::/)'
+slow-timeout = { period = "60s", terminate-after = 10 }
+
 # 組んだアプリのテスト。実行系のライブラリを読み、アプリを組んで流すので、CIの自分のジョブ`aot`で流す。ライブラリの
 # 大きなアーカイブを読むテストもあるので、1分ごとに`SLOW`と出し、20分で止める (docs/implementation/testing.mdの
 # 「組んだアプリのテスト」)
