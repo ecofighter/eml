@@ -415,9 +415,13 @@ impl<'a> Checker<'a> {
     }
 
     fn has_error(&self, id: TypeRefId) -> bool {
-        self.subtree(id)
-            .iter()
-            .any(|&id| matches!(self.signature.types[id].kind, TypeRefKind::Error))
+        let subtree = self.subtree(id);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "部分木のどれかが誤りかを見るだけで、回る順は結果に届かない"
+        )]
+        let mut ids = subtree.iter();
+        ids.any(|&id| matches!(self.signature.types[id].kind, TypeRefKind::Error))
     }
 
     /// 2つの型の注釈が同じ型を書いているか。幅は比べない (返す位置の `as` は `widths` が報告する)。

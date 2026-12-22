@@ -1,0 +1,5 @@
+error[E1026]: cannot read module `Util`: the file is named `UTIL`, and module paths match the case of file names exactly
+ --> run/x.em:1:8
+  |
+1 | import Util
+  |        ^^^^ `run/Util.em` cannot be read

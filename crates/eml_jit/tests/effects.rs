@@ -123,6 +123,7 @@ fn show_boxed(s.0: tobj) -> unit {
 fn yield_status_reads_as_the_runtime_does() {
     let text = format!(
         "{COUNTER}{ASK}\
+entry main
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -187,6 +188,7 @@ fn prompt$(ev.0: ev lin, x.1: tobj) -> int {{
 fn yielding_is_one_while_a_yield_is_in_flight() {
     let text = format!(
         "{ASK}\
+entry main
 fn main() -> unit {{
   let a.0: int = prim yielding()
   let w.1: evv = prim evv_get()
@@ -235,6 +237,7 @@ fn main() -> unit {{
 fn a_handler_is_installed_and_found() {
     let text = format!(
         "{COUNTER}\
+entry main
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -301,6 +304,7 @@ fn a_mask_skips_the_named_evidence() {
     let text = format!(
         "{COUNTER}\
 effect Other {{ ask(unit) -> tobj }}
+entry main
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -347,6 +351,7 @@ fn main() -> unit {{
     let text = format!(
         "{COUNTER}\
 effect Other {{ ask(unit) -> tobj }}
+entry main
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -418,6 +423,7 @@ fn a_mask_datum_holds_its_items_in_effect_order() {
     let text = "\
 effect A { a(unit) -> tobj }
 effect B { b(unit) -> tobj }
+entry main
 fn main() -> unit {
   return ()
 }
@@ -471,6 +477,7 @@ fn two_item_orders_share_one_mask_datum() {
     let text = "\
 effect B { b(unit) -> tobj }
 effect A { a(unit) -> tobj }
+entry main
 fn main() -> unit {
   return ()
 }
@@ -533,6 +540,7 @@ fn two_effects(first: &str, second: &str) -> String {
     format!(
         "effect {first} {{ {}(unit) -> tobj }}
 effect {second} {{ {}(unit) -> tobj }}
+entry f
 fn f() -> int {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -616,6 +624,7 @@ unsafe fn with_roots(ctx: *mut Ctx<Fast>, visit: &mut Visit<Roots>) {
 fn root_set_then_root_get_round_trips() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry probe
 fn probe() -> tobj {
   let a.0: obj = con (,) #0(#5, #6)
   let u.1: unit = prim root_set[3](a.0)
@@ -646,6 +655,7 @@ const ROOT_MISUSE: RunFault = RunFault::Extern(Fault::Heap(HeapError::RootMisuse
 #[test]
 fn root_get_of_an_empty_root_ends_with_root_misuse() {
     let text = "\
+entry probe
 fn probe() -> tobj {
   let t.0: tobj = prim root_get[0]()
   return t.0
@@ -657,6 +667,7 @@ fn probe() -> tobj {
     // 根のない表では、根0は表の外である
     let (_, result) = native(
         "\
+entry main
 fn main() -> unit {
   let t.0: tobj = prim root_get[0]()
   decref t.0
@@ -675,6 +686,7 @@ fn main() -> unit {
 #[test]
 fn root_set_of_a_set_root_ends_with_root_misuse() {
     let text = "\
+entry probe
 fn probe() -> tobj {
   let u.0: unit = prim root_set[1](#2)
   return ()
@@ -684,6 +696,7 @@ fn probe() -> tobj {
     assert_eq!(fault_of(finished), ROOT_MISUSE);
     let (_, result) = native(
         "\
+entry main
 fn main() -> unit {
   let u.0: unit = prim root_set[0](#1)
   let u.1: unit = prim root_set[0](#2)
@@ -701,6 +714,7 @@ fn main() -> unit {
 fn run_get(value: &str, rest: &str) -> String {
     format!(
         "{COUNTER}\
+entry main
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -757,6 +771,7 @@ fn an_in_place_clause_returns_its_value() {
 fn an_under_clause_runs_with_its_handlers_evv() {
     let text = format!(
         "{COUNTER}\
+entry main
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -802,6 +817,7 @@ internal clause Counter.get fn under(e.0: cev, u.1: unit) -> tobj {{
 fn a_tail_clause_call() {
     let text = format!(
         "{COUNTER}\
+entry main
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -840,6 +856,7 @@ internal clause Counter.get fn captured(n.0: tobj, e.1: cev, u.2: unit) -> tobj 
 fn a_clause_with_a_float_operand() {
     let text = "\
 effect Scale { scale(float) -> float }
+entry main
 fn main() -> unit {
   let w.0: evv = prim evv_get()
   dup w.0
@@ -881,6 +898,7 @@ fn a_clause_finds_its_evidence() {
     let text = format!(
         "{COUNTER}\
 effect Other {{ ask(unit) -> tobj }}
+entry main
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -943,6 +961,7 @@ internal clause Fail.fail fn quit(e.0: cev, a.1: tobj) -> obj {
 fn run_fail(bind: &str, rest: &str) -> String {
     format!(
         "{FAIL}\
+entry main
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -1131,6 +1150,7 @@ fn an_abort_unwinds_three_frames_and_lands() {
         "\
 layout P {{ P(obj, int) }}
 {FAIL}\
+entry main
 fn main() -> unit {{
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(9)
   let w.1: evv = prim evv_get()
@@ -1353,6 +1373,7 @@ fn an_abort_through_a_handler_frame_releases_its_state() {
     let text = "\
 effect Fail { never fail(unit) -> never }
 effect Inner { op(unit) -> tobj }
+entry make
 fn make() -> obj {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(12345)
   return s.0
@@ -1450,6 +1471,7 @@ unsafe fn state_released(ctx: *mut Ctx<Fast>, visit: &mut Visits<Option<bool>>) 
 fn an_abort_through_a_never_clause_entry_across_a_never_clause_call() {
     let text = format!(
         "{FAIL}\
+entry main
 fn main() -> unit {{
   let a.0: obj = call run(&in_place)
   let u.1: unit = extern std.Prelude.println(a.0)

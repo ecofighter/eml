@@ -17,6 +17,10 @@ rustc-hash.workspace = true
 [dev-dependencies]
 insta.workspace = true
 
+[lints.clippy]
+iter_over_hash_type = "deny"
+disallowed_methods = "deny"
+
 [[test]]
 name = "integration"
 path = "tests/main.rs"

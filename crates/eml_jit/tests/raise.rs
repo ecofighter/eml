@@ -47,7 +47,7 @@ fn agree_fails(source: &str, expected: &str) {
 
 /// `effects`の宣言を持つプログラムの`load`の結果。
 fn load_with(effects: &str) -> Result<(), LoadError> {
-    let text = format!("{effects}fn main() -> unit {{\n  return ()\n}}\n");
+    let text = format!("{effects}entry main\nfn main() -> unit {{\n  return ()\n}}\n");
     let program = program(&text);
     let mut machine = machine();
     let loaded = machine.load(&program, &eml_test_support::link(&program));
@@ -112,6 +112,7 @@ main () =
 #[test]
 fn an_overflow_without_prelude_panic_ends_with_the_pinned_text() {
     let text = "\
+entry main
 fn main() -> unit {
   let n.0: int = extern \"core.Prelude.Num Int.+\"(9223372036854775807, 1) @\"main.em\":2:3
   let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
@@ -354,6 +355,7 @@ fn an_effectful_rows_panic_fault_is_caught_by_try_panic() {
     let text = format!(
         "\
 effect core.Prelude.Panic {{ never panicked(obj) -> never }}
+entry main
 fn main() -> unit {{
   let c.0: tobj = box 42
   let r.1: tobj = call try_panic(&boom, c.0)
@@ -363,7 +365,7 @@ fn main() -> unit {{
   return u.3
 }}
 fn boom(p.0: unit) -> tobj {{
-  let s.1: obj = extern \"std.Env.arg\"(99) @\"main.em\":2:3
+  let s.1: obj = extern std.Env.arg(99) @\"main.em\":2:3
   return s.1
 }}
 {TRY_PANIC}"
@@ -380,13 +382,14 @@ fn a_first_append_refused_by_its_shape_leaves_the_session_usable() {
         "\
 effect core.Prelude.Panic { never panicked(obj) -> never, never again(obj) -> never }
 cfn \"Main.abs\" symbol \"rs_abs\" pure link [] (i64) -> i64
+entry main
 fn main() -> unit {
   let a.0: int = extern Main.abs(5)
   return ()
 }
 ",
     );
-    let good = program("fn main() -> unit {\n  return ()\n}\n");
+    let good = program("entry main\nfn main() -> unit {\n  return ()\n}\n");
     let mut session =
         eml_jit::NativeSession::new(&RunConfig::new(Clock::virtual_time()), capture().into_ref());
     // SAFETY: P2はテストが負う。どのプログラムも根を使わず、どれも動かさない

@@ -16,4 +16,4 @@ pub use eml_cabi::Linked;
 pub use eml_extern::{CFunction, CHandleType, CLibrary, Os};
 pub use error::LinkError;
 pub use library::{candidates, running_os};
-pub use linker::{Linker, SessionSymbols, library_order, link_overrides};
+pub use linker::{Linker, SessionSymbols, check_override_keys, library_order, link_overrides};

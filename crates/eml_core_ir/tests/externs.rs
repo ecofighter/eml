@@ -238,6 +238,10 @@ fn method_bound(checked: &Checked, e: Extern) -> bool {
 fn head_type(checked: &Checked, head: TypeDefId) -> TypeId {
     let types = &checked.typed.types;
     let generic = !checked.program[head].params.is_empty();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "見つけた実体のどれを使っても、ReprとKindの印は同じである"
+    )]
     let mut pending: Vec<TypeId> = checked.typed.decls.values().map(|decl| decl.ty).collect();
     while let Some(ty) = pending.pop() {
         match types.kind(ty) {
@@ -926,8 +930,10 @@ fn every_extern_type_row_has_the_repr_of_its_type() {
 /// タグで作る。そのタグが、translate が std の宣言から作る配置の添字と合うことを確かめる。
 #[test]
 fn the_tags_externs_build_name_the_constructors_of_their_layouts() {
-    let program = eml_test_support::lir(
+    // 正規形はどの命令も参照しない配置を落とすので、translateが作った表をパスの生の出力で見る
+    let program = eml_test_support::lir_until(
         "import std.FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  let (text, f) = FileIn.read_all f\n  FileIn.close f\n  if text == \"\" then println \"empty\" else println text",
+        eml_lir::Pass::Reuse,
     );
     let constructors = |name: &str| -> Vec<&str> {
         let layout = program
@@ -1136,6 +1142,7 @@ fn only_address_rows_name_an_address_type() {
             .filter(|&row| !method_bound(&checked, row))
             .collect();
         let mut named = Vec::new();
+        #[expect(clippy::iter_over_hash_type, reason = "集めた行は直後に整列して比べる")]
         for (&item, decl) in &checked.typed.decls {
             if item.module() == program.entry.unwrap() || !mentions(types, decl.ty, head) {
                 continue;

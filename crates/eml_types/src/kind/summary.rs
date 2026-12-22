@@ -52,12 +52,17 @@ impl<'s> BodyKinds<'s> {
         lin_vars: usize,
     ) -> BodyKinds<'s> {
         let kept = kept_components(&solution.graph, member);
+        #[expect(clippy::disallowed_methods, reason = "直後に整列する")]
         let mut kept_inert: Vec<usize> = kept
             .keys()
             .copied()
             .filter(|&component| solution.graph.downward.inert[component])
             .collect();
         kept_inert.sort_unstable();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "最大を取るだけで、回る順は結果に届かない"
+        )]
         let last_kept = kept.keys().copied().max().unwrap_or(0);
         BodyKinds {
             solution,

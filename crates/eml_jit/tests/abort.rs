@@ -13,6 +13,7 @@ use crate::common::native::{agree, native, program};
 #[test]
 fn exit_in_the_entry_gives_its_code() {
     let text = "\
+entry entry$main
 fn entry$main() -> unit {
   let z.0: unit = extern std.Prelude.exit(3)
   return z.0
@@ -26,6 +27,7 @@ fn entry$main() -> unit {
 fn exit_drops_what_the_frame_owns() {
     // `s.1`は`exit`をまたいで持つ文字列で、地点の後始末が手放す。漏れればcensusが誤りにする
     let text = "\
+entry entry$main
 fn entry$main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(5)
   let t.1: obj = extern \"core.Prelude.Show Int.show\"(6)
@@ -73,6 +75,7 @@ fn exit_unwinds_two_frames_holding_owned_values_and_a_token() {
     // `call f`をまたいで文字列を持つ。後始末が参照かtokenの箱を残せば、censusが漏れを見つける
     let text = "\
 layout P { P(obj, int) }
+entry entry$main
 fn g() -> unit {
   let z.0: unit = extern std.Prelude.exit(3)
   return z.0
@@ -113,6 +116,7 @@ fn exit_inside_an_over_application_releases_the_last_argument() {
     // `exit`が始めた中断を見る。その冷たいブロックは最後の引数`s.1`を1回手放す。文字列が漏れればcensusが誤りにする。
     // 最後の引数を文字列にするのは、小さな整数の箱は即値で、censusに見えないからである
     let text = "\
+entry entry$main
 fn f(x.0: tobj) -> tobj {
   let z.1: unit = extern std.Prelude.exit(3)
   return x.0
@@ -249,6 +253,7 @@ mod fatal {
     #[test]
     fn an_uncaught_panic_reports_the_message() {
         let text = "\
+entry entry$main
 fn entry$main() -> unit {
   let m.0: obj = const \"boom\"
   let r.1: unit = extern core.Prelude.panic(m.0) @\"main.em\":3:5

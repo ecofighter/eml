@@ -3,11 +3,12 @@ use crate::common::{check_full, check_short, check_text};
 #[test]
 fn operations_have_the_row_of_their_effect() {
     let text = "effect Log where\n  log : String -> String -> Unit\n  never fail : String -> a\n\nwarn : String -> <Log> Unit\nwarn m = log \"warn\" m\n\nstop : Unit -> <Log> Int\nstop () = fail \"no\"";
-    insta::assert_snapshot!(check_text(text), @r"
-    log : String -> String -> <Log> Unit
+    insta::assert_snapshot!(check_text(text), @"
+    -- Main
+    log : String -> poly0 String -> <Log> Unit
     fail : String -> <Log> a
     warn : String -> <Log> Unit
-      m#0 : String
+      m@6:6 : String
     stop : Unit -> <Log> Int
     ");
 }
@@ -16,6 +17,7 @@ fn operations_have_the_row_of_their_effect() {
 fn an_unhandled_operation_is_not_in_the_row() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\nmain : Unit -> <IO> Unit\nmain () = println (show (ask ()))";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
     main : Unit -> <IO> Unit
     ---
@@ -29,12 +31,13 @@ fn an_unhandled_operation_is_not_in_the_row() {
 #[test]
 fn operations_are_values_and_can_be_partially_applied() {
     let text = "effect Log where\n  log : String -> String -> Unit\n\neach : (String -> <e> Unit) -> <e> Unit\neach f = f \"a\"\n\nrun : Unit -> <Log> Unit\nrun () =\n  let info = log \"info\"\n  each info\n  each (log \"warn\")";
-    insta::assert_snapshot!(check_text(text), @r"
-    log : String -> String -> <Log> Unit
-    each : (String -> <e> Unit) -> <e> Unit
-      f#0 : String -> <e> Unit
+    insta::assert_snapshot!(check_text(text), @"
+    -- Main
+    log : String -> poly0 String -> <Log> Unit
+    each : (poly0 String -> <e> Unit) -> <e> Unit
+      f@5:6 : poly0 String -> <e> Unit
     run : Unit -> <Log> Unit
-      info#0 : String -> <Log> Unit
+      info@9:7 : String -> <Log> Unit
     ");
 }
 
@@ -42,14 +45,15 @@ fn operations_are_values_and_can_be_partially_applied() {
 fn a_handler_removes_its_effect_and_types_the_continuation() {
     let text = "effect Ask where\n  ask : String -> Int\n\nrun : Unit -> <Ask, IO, Panic> Int\nrun () =\n  let n = ask \"n\"\n  println \"asked\"\n  n + 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let total =\n    handle run () with\n      | ctl ask key k -> k 41\n      | return x -> show x\n  println total";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : String -> <Ask> Int
     run : Unit -> <Ask, IO, Panic> Int
-      n#0 : Int
+      n@6:7 : Int
     main : Unit -> <IO, Panic> Unit
-      key#0 : String
-      k#1 : once Int -> <IO, Panic> String
-      x#2 : Int
-      total#3 : String
+      total@12:7 : String
+      key@14:17 : String
+      k@14:21 : once Int -> <IO, Panic> String
+      x@15:16 : Int
     ");
 }
 
@@ -59,17 +63,19 @@ fn a_continuation_is_a_function() {
     let stateless = "effect Ask where\n  ask : Unit -> Int\n\nrun : Unit -> <IO> String\nrun () =\n  handle ask () with\n    | ctl ask () k -> k 1\n    | return x -> show x";
     let stateful = "effect Tick where\n  tick : Unit -> Int\n\nrun : Unit -> <Panic> Int\nrun () =\n  handle tick () from \"s\" with\n    | ctl tick () k st -> k 1 st\n    | return x _ -> x";
     insta::assert_snapshot!(check_text(stateless), @"
+    -- Main
     ask : Unit -> <Ask> Int
     run : Unit -> <IO> String
-      k#0 : once Int -> <IO> String
-      x#1 : Int
+      k@7:18 : once Int -> <IO> String
+      x@8:14 : Int
     ");
     insta::assert_snapshot!(check_text(stateful), @"
+    -- Main
     tick : Unit -> <Tick> Int
     run : Unit -> <Panic> Int
-      k#0 : once Int -> once String -> <Panic> Int
-      st#1 : String
-      x#2 : Int
+      k@7:19 : once Int -> once String -> <Panic> Int
+      st@7:21 : String
+      x@8:14 : Int
     ");
 }
 
@@ -78,12 +84,13 @@ fn a_continuation_is_a_function() {
 fn a_partial_continuation_capturing_a_linear_value_is_linear() {
     let text = "import std.FileIn\neffect Pick where\n  multi pick : Unit -> FileIn.FileIn\n\nrun : Unit -> <IO> Unit\nrun () =\n  handle pick () from () with\n    | ctl pick () k st ->\n        let g = k (FileIn.open \"a\")\n        g st\n        g st\n    | return f _ -> FileIn.close f";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     pick : Unit -> <Pick> FileIn
     run : Unit -> <IO> Unit
-      k#0 : FileIn -> once Unit -> <IO> Unit
-      st#1 : Unit
-      g#2 : once Unit -> <IO> Unit
-      f#3 : FileIn
+      k@8:19 : FileIn -> once Unit -> <IO> Unit
+      st@8:21 : Unit
+      g@9:13 : once Unit -> <IO> Unit
+      f@12:14 : FileIn
     ---
     E3002 11:9 `g` must be used exactly once, but it is used more than once
       11:9 used again here
@@ -98,14 +105,15 @@ fn a_partial_continuation_capturing_a_linear_value_is_linear() {
 fn a_partial_continuation_of_a_once_operation_with_a_state_is_linear() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\nrun : Unit -> <Panic> Int\nrun () =\n  handle ask () from 0 with\n    | ctl ask () k st ->\n        let g = k 1\n        let a = g st\n        let b = g st\n        a + b\n    | return x _ -> x";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
     run : Unit -> <Panic> Int
-      k#0 : once Int -> once Int -> <Panic> Int
-      st#1 : Int
-      g#2 : once Int -> <Panic> Int
-      a#3 : Int
-      b#4 : Int
-      x#5 : Int
+      k@7:18 : once Int -> once Int -> <Panic> Int
+      st@7:20 : Int
+      g@8:13 : once Int -> <Panic> Int
+      a@9:13 : Int
+      b@10:13 : Int
+      x@12:14 : Int
     ---
     E3002 10:17 `g` must be used exactly once, but it is used more than once
       10:17 used again here
@@ -118,18 +126,19 @@ fn a_partial_continuation_of_a_once_operation_with_a_state_is_linear() {
 fn type_variables_of_an_operation_are_rigid_in_its_clause() {
     let text = "effect Pick where\n  pick : a -> a -> a\n\nfirst : Unit -> Int\nfirst () =\n  handle pick 1 2 with\n    | ctl pick x y k -> k x\n\nwrong : Unit -> Int\nwrong () =\n  handle pick 1 2 with\n    | ctl pick x y k -> k 0";
     insta::assert_snapshot!(check_text(text), @"
-    pick : a -> a -> <Pick> a
+    -- Main
+    pick : a -> poly1 a -> <Pick> a
       kinds: a <= Unr
     first : Unit -> Int
-      x#0 : a
-      y#1 : a
-      k#2 : once a -> Int
-      $r#3 : Int
+      $r@6:3 : Int
+      x@7:16 : a
+      y@7:18 : a
+      k@7:20 : once a -> Int
     wrong : Unit -> Int
-      x#0 : a
-      y#1 : a
-      k#2 : once a -> Int
-      $r#3 : Int
+      $r@11:3 : Int
+      x@12:16 : a
+      y@12:18 : a
+      k@12:20 : once a -> Int
     ---
     E2001 12:27 mismatched types
       12:27 expected `a`, found `Int`
@@ -141,8 +150,9 @@ fn type_variables_of_an_operation_are_rigid_in_its_clause() {
 fn drop_takes_any_value_and_a_non_function_cannot_be_called() {
     let text = "f : Int -> Int\nf n =\n  drop n\n  n 1";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     f : Int -> Int
-      n#0 : Int
+      n@2:3 : Int
     ---
     E2001 4:5 `n` is not a function
       4:5 unexpected argument
@@ -153,11 +163,12 @@ fn drop_takes_any_value_and_a_non_function_cannot_be_called() {
 fn the_body_of_a_handler_may_perform_only_the_handled_effect_and_the_outer_row() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\nnoisy : Unit -> <IO> Int\nnoisy () =\n  println \"x\"\n  1\n\nf : Unit -> Int\nf () =\n  handle noisy () with\n    | ctl ask () k -> k 1";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
     noisy : Unit -> <IO> Int
     f : Unit -> Int
-      k#0 : once Int -> Int
-      $r#1 : Int
+      $r@11:3 : Int
+      k@12:18 : once Int -> Int
     ---
     E2002 11:10 `noisy` performs `IO`, which the signature of `f` does not allow
       11:10 this call performs `IO`
@@ -170,20 +181,21 @@ fn the_body_of_a_handler_may_perform_only_the_handled_effect_and_the_outer_row()
 fn a_continuation_of_a_once_operation_must_be_used_exactly_once() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\ntwice : Unit -> <Panic> Int\ntwice () =\n  handle ask () with\n    | ctl ask () k -> k 1 + k 2\n\nunused : Unit -> Int\nunused () =\n  handle ask () with\n    | ctl ask () k -> 0\n\ndiscarded : Unit -> Int\ndiscarded () =\n  handle ask () with\n    | ctl ask () _ -> 0\n\ncaptured : Unit -> <Ask> Int\ncaptured () =\n  handle ask () with\n    | ctl ask () k ->\n        handle ask () with\n          | ctl ask () inner -> k (inner 1)";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
     twice : Unit -> <Panic> Int
-      k#0 : once Int -> <Panic> Int
-      $r#1 : Int
+      $r@6:3 : Int
+      k@7:18 : once Int -> <Panic> Int
     unused : Unit -> Int
-      k#0 : once Int -> Int
-      $r#1 : Int
+      $r@11:3 : Int
+      k@12:18 : once Int -> Int
     discarded : Unit -> Int
-      $r#0 : Int
+      $r@16:3 : Int
     captured : Unit -> <Ask> Int
-      k#0 : once Int -> <Ask> Int
-      inner#1 : once Int -> <Ask> Int
-      $r#2 : Int
-      $r#3 : Int
+      $r@21:3 : Int
+      k@22:18 : once Int -> <Ask> Int
+      $r@23:9 : Int
+      inner@24:24 : once Int -> <Ask> Int
     ---
     E3002 7:29 `k` must be used exactly once, but it is used more than once
       7:29 used again here
@@ -209,14 +221,15 @@ fn a_continuation_of_a_once_operation_must_be_used_exactly_once() {
 fn a_closure_capturing_a_continuation_cannot_be_used_twice() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\ntwice : (Int -> Int) -> Int\ntwice f = f (f 0)\n\ng : Unit -> Int\ng () =\n  handle ask () with\n    | ctl ask () k -> twice (fn n -> k n)";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
     twice : (Int -> Int) -> Int
       kinds: (Int -> Int) <= Unr
-      f#0 : Int -> Int
+      f@5:7 : Int -> Int
     g : Unit -> Int
-      k#0 : once Int -> Int
-      n#1 : Int
-      $r#2 : Int
+      $r@9:3 : Int
+      k@10:18 : once Int -> Int
+      n@10:33 : Int
     ---
     E3001 10:23 a linear value is passed to `twice`, which may use it more than once or not at all
       10:23 `twice` is used here
@@ -228,10 +241,11 @@ fn a_closure_capturing_a_continuation_cannot_be_used_twice() {
 fn a_body_with_a_reported_error_does_not_report_linear_values() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\nf : Unit -> Int\nf () =\n  handle ask () with\n    | ctl ask () k -> k";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
     f : Unit -> Int
-      k#0 : once Int -> Int
-      $r#1 : Int
+      $r@6:3 : Int
+      k@7:18 : once Int -> Int
     ---
     E2001 7:23 mismatched types
       7:23 expected `Int`, found `once Int -> Int`
@@ -243,21 +257,22 @@ fn a_body_with_a_reported_error_does_not_report_linear_values() {
 fn a_continuation_cannot_pass_through_a_polymorphic_operation_parameter() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\neffect Sink where\n  sink : a -> Unit\n\neffect Pair where\n  pair : a -> (a -> a -> b) -> b\n\nsunk : Unit -> <Sink> Int\nsunk () =\n  handle ask () with\n    | ctl ask () k ->\n        sink k\n        0\n\npaired : Unit -> <Pair, Panic> Int\npaired () =\n  handle ask () with\n    | ctl ask () k ->\n        let f = pair 1 (fn x y -> fn u -> k (x + y))\n        f ()";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
     sink : a -> <Sink> Unit
       kinds: a <= Unr
-    pair : a -> (a -> a -> b) -> <Pair> b
+    pair : a -> poly1 (a -> a -> b) -> <Pair> b
       kinds: a <= Unr, (a -> a -> b) <= Unr, (a -> b) <= Unr, b <= Unr
     sunk : Unit -> <Sink> Int
-      k#0 : once Int -> <Sink> Int
-      $r#1 : Int
+      $r@12:3 : Int
+      k@13:18 : once Int -> <Sink> Int
     paired : Unit -> <Pair, Panic> Int
-      k#0 : once Int -> <Pair, Panic> Int
-      x#1 : Int
-      y#2 : Int
-      u#3 : Unit
-      f#4 : once Unit -> <Panic, Pair> Int
-      $r#5 : Int
+      $r@19:3 : Int
+      k@20:18 : once Int -> <Pair, Panic> Int
+      f@21:13 : once Unit -> <Panic, Pair> Int
+      x@21:28 : Int
+      y@21:30 : Int
+      u@21:38 : Unit
     ---
     E3001 14:9 a linear value is passed to `sink`, which may use it more than once or not at all
       14:9 `sink` is used here
@@ -272,14 +287,15 @@ fn a_continuation_cannot_pass_through_a_polymorphic_operation_parameter() {
 fn a_clause_dropped_by_an_error_does_not_cause_linear_misuse() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\neffect Log where\n  log : String -> Unit\n\nf : Unit -> Int\nf () =\n  handle ask () with\n    | ctl ask () k ->\n        handle 1 with\n          | ctl log m k2 -> k2 ()\n          | return x -> x\n          | return y -> k y";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
     log : String -> <Log> Unit
     f : Unit -> Int
-      k#0 : once Int -> Int
-      m#1 : String
-      k2#2 : once Unit -> Int
-      x#3 : Int
-      $r#5 : Int
+      $r@9:3 : Int
+      k@10:18 : once Int -> Int
+      m@12:21 : String
+      k2@12:23 : once Unit -> Int
+      x@13:20 : Int
     ---
     E1014 14:11 this handler has more than one `return` clause
       14:11 another `return` clause
@@ -290,10 +306,11 @@ fn a_clause_dropped_by_an_error_does_not_cause_linear_misuse() {
 #[test]
 fn type_parameters_of_an_effect_are_not_fixed_to_unr() {
     let text = "effect State s where\n  get : Unit -> s\n  put : s -> Unit\n\neffect Store s where\n  store : a -> s -> Unit\n\ncounter : Unit -> <State Int, Panic> Int\ncounter () =\n  put (get () + 1)\n  get ()";
-    insta::assert_snapshot!(check_text(text), @r"
+    insta::assert_snapshot!(check_text(text), @"
+    -- Main
     get : Unit -> <State s> s
     put : s -> <State s> Unit
-    store : a -> s -> <Store s> Unit
+    store : a -> poly1 s -> <Store s> Unit
       kinds: a <= Unr
     counter : Unit -> <State Int, Panic> Int
     ");
@@ -302,7 +319,8 @@ fn type_parameters_of_an_effect_are_not_fixed_to_unr() {
 #[test]
 fn type_arguments_of_a_performed_effect_must_match_the_row() {
     let text = "effect State s where\n  get : Unit -> s\n  put : s -> Unit\n\nwrong : Unit -> <State Int> Unit\nwrong () = put \"text\"";
-    insta::assert_snapshot!(check_text(text), @r"
+    insta::assert_snapshot!(check_text(text), @"
+    -- Main
     get : Unit -> <State s> s
     put : s -> <State s> Unit
     wrong : Unit -> <State Int> Unit
@@ -317,14 +335,15 @@ fn type_arguments_of_a_performed_effect_must_match_the_row() {
 fn a_handler_takes_the_type_arguments_of_its_effect_from_the_body() {
     let text = "effect Reader r where\n  ask : Unit -> r\n\ngreeting : Unit -> <Reader String> String\ngreeting () = ask ()\n\nrun : Unit -> String\nrun () =\n  handle greeting () with\n    | ctl ask () k -> k \"x\"\n\nwrong : Unit -> String\nwrong () =\n  handle greeting () with\n    | ctl ask () k -> k 1";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Reader r> r
     greeting : Unit -> <Reader String> String
     run : Unit -> String
-      k#0 : once String -> String
-      $r#1 : String
+      $r@9:3 : String
+      k@10:18 : once String -> String
     wrong : Unit -> String
-      k#0 : once String -> String
-      $r#1 : String
+      $r@14:3 : String
+      k@15:18 : once String -> String
     ---
     E2001 15:25 mismatched types
       15:25 expected `String`, found `Int`
@@ -336,10 +355,11 @@ fn a_handler_takes_the_type_arguments_of_its_effect_from_the_body() {
 fn a_function_type_with_other_effect_arguments_is_a_mismatch() {
     // `f` を `drop` するのは、使わない引数の `Unr` の制約を `kinds:` の行に出さないため
     let text = "effect Reader r where\n  ask : Unit -> r\n\nrun : (Unit -> <Reader String> Int) -> Int\nrun f =\n  drop f\n  0\n\nnumber : Unit -> <Reader Int> Int\nnumber () = ask ()\n\napply_it : Unit -> Int\napply_it () = run number";
-    insta::assert_snapshot!(check_text(text), @r"
+    insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Reader r> r
-    run : (Unit -> <Reader String> Int) -> Int
-      f#0 : Unit -> <Reader String> Int
+    run : (poly0 Unit -> <Reader String> Int) -> Int
+      f@5:5 : poly0 Unit -> <Reader String> Int
     number : Unit -> <Reader Int> Int
     apply_it : Unit -> Int
     ---
@@ -353,10 +373,11 @@ fn a_function_type_with_other_effect_arguments_is_a_mismatch() {
 fn a_continuation_of_a_multi_operation_may_be_called_twice() {
     let text = "effect Choice where\n  multi choose : Unit -> Bool\n\nboth : Unit -> <Panic> Int\nboth () =\n  handle (if choose () then 1 else 2) with\n    | ctl choose () k -> k True + k False";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     choose : Unit -> <Choice> Bool
     both : Unit -> <Panic> Int
-      k#0 : Bool -> <Panic> Int
-      $r#1 : Int
+      $r@6:3 : Int
+      k@7:21 : Bool -> <Panic> Int
     ");
 }
 
@@ -364,13 +385,14 @@ fn a_continuation_of_a_multi_operation_may_be_called_twice() {
 fn the_return_clause_of_a_multi_handler_cannot_capture_a_linear_value() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\neffect Choice where\n  multi choose : Unit -> Bool\n\ncaptured : Unit -> <Panic> Int\ncaptured () =\n  handle ask () with\n    | ctl ask () k ->\n        handle (if choose () then 1 else 2) with\n          | ctl choose () c -> c True + c False\n          | return n -> k n";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
     choose : Unit -> <Choice> Bool
     captured : Unit -> <Panic> Int
-      k#0 : once Int -> <Panic> Int
-      c#1 : Bool -> <Panic> Int
-      n#2 : Int
-      $r#3 : Int
+      $r@9:3 : Int
+      k@10:18 : once Int -> <Panic> Int
+      c@12:27 : Bool -> <Panic> Int
+      n@13:20 : Int
     ---
     E3006 11:9 `k` must be used exactly once, but it is kept alive across a call that may resume more than once
       11:9 this handle may perform `choose`, a `multi` operation
@@ -388,13 +410,14 @@ fn the_return_clause_of_a_multi_handler_cannot_capture_a_linear_value() {
 fn a_linear_value_may_be_kept_across_an_io_call_in_a_multi_clause() {
     let text = "import std.FileIn\neffect Choice where\n  multi choose : Unit -> Bool\n\nsay : String -> <IO> Unit\nsay s = println s\n\nboth : Unit -> <IO, Panic> Int\nboth () =\n  handle (if choose () then 1 else 2) with\n    | ctl choose () k ->\n        let file = FileIn.open \"a\"\n        say \"x\"\n        FileIn.close file\n        k True + k False";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     choose : Unit -> <Choice> Bool
     say : String -> <IO> Unit
-      s#0 : String
+      s@6:5 : String
     both : Unit -> <IO, Panic> Int
-      k#0 : Bool -> <IO, Panic> Int
-      file#1 : FileIn
-      $r#2 : Int
+      $r@10:3 : Int
+      k@11:21 : Bool -> <IO, Panic> Int
+      file@12:13 : FileIn
     ");
 }
 
@@ -402,11 +425,12 @@ fn a_linear_value_may_be_kept_across_an_io_call_in_a_multi_clause() {
 fn the_return_clause_of_a_multi_handler_may_capture_an_unrestricted_value() {
     let text = "effect Choice where\n  multi choose : Unit -> Bool\n\ncaptured : Int -> <Panic> Int\ncaptured base =\n  handle (if choose () then 1 else 2) with\n    | ctl choose () c -> c True + c False\n    | return n -> n + base";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     choose : Unit -> <Choice> Bool
     captured : Int -> <Panic> Int
-      base#0 : Int
-      c#1 : Bool -> <Panic> Int
-      n#2 : Int
+      base@5:10 : Int
+      c@7:21 : Bool -> <Panic> Int
+      n@8:14 : Int
     ");
 }
 
@@ -415,7 +439,7 @@ fn continuations_of_handlers_with_a_state_carry_the_state() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\nf : Unit -> Int\nf () =\n  handle ask () from \"s\" with\n    | ctl ask () k st -> k 1 st\n    | return x st -> x\n\ng : Unit -> Int\ng () =\n  handle ask () from () with\n    | ctl ask () k st -> k 1 st\n    | return x st -> x";
     let dump = check_text(text);
     assert!(
-        dump.contains("k#") && dump.contains(": once Int -> once String -> Int"),
+        dump.contains("k@") && dump.contains(": once Int -> once String -> Int"),
         "{dump}"
     );
     assert!(dump.contains(": once Int -> once Unit -> Int"), "{dump}");
@@ -433,15 +457,16 @@ fn a_continuation_with_a_state_is_called_through_a_lambda_and_more_than_once() {
 fn the_arity_of_a_continuation_follows_the_state_of_its_handler() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\nmissing : Unit -> Int\nmissing () =\n  handle ask () from 0 with\n    | ctl ask () k st -> k st\n    | return x st -> x\n\nextra : Unit -> Int\nextra () =\n  handle ask () with\n    | ctl ask () k -> k 1 2";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
     missing : Unit -> Int
-      k#0 : once Int -> once Int -> Int
-      st#1 : Int
-      x#2 : Int
-      st#3 : Int
+      k@7:18 : once Int -> once Int -> Int
+      st@7:20 : Int
+      x@8:14 : Int
+      st@8:16 : Int
     extra : Unit -> Int
-      k#0 : once Int -> Int
-      $r#1 : Int
+      $r@12:3 : Int
+      k@13:18 : once Int -> Int
     ---
     E2001 7:26 mismatched types
       7:26 expected `Int`, found `once Int -> Int`
@@ -493,14 +518,15 @@ fn operations_of_a_duplicate_effect_do_not_cascade() {
 fn a_linear_arrow_is_displayed_as_once() {
     let text = "data Box =\n  | Box (Int -> Int)\n  | Done\n\neffect Ask where\n  ask : Unit -> Int\n\npick : Bool -> Box -> Int\npick c b =\n  match b with\n    | Box g ->\n        handle ask () with\n          | ctl ask () k ->\n              match Box k with\n                | Box h -> h 1\n                | Done -> 0\n          | return x -> x\n    | Done -> 0";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
-    pick : Bool -> Box -> Int
-      c#0 : Bool
-      b#1 : Box
-      g#2 : Int -> Int
-      k#3 : once Int -> Int
-      h#4 : Int -> Int
-      x#5 : Int
+    pick : Bool -> poly0 Box -> Int
+      c@9:6 : Bool
+      b@9:8 : Box
+      g@11:11 : Int -> Int
+      k@13:24 : once Int -> Int
+      h@15:23 : Int -> Int
+      x@17:20 : Int
     ---
     E2001 14:25 mismatched types
       14:25 expected `Int -> Int`, found `once Int -> Int`
@@ -513,15 +539,16 @@ fn a_linear_arrow_is_displayed_as_once() {
 fn a_linear_arrow_nested_in_a_tuple_is_displayed_as_once() {
     let text = "data Box =\n  | Box (Int -> Int)\n  | Done\n\ndata Pair =\n  | Pair (Int -> Int, Int)\n\neffect Ask where\n  ask : Unit -> Int\n\npick : Bool -> Box -> Int\npick c b =\n  match b with\n    | Box g ->\n        handle ask () with\n          | ctl ask () k ->\n              match Pair (k, 1) with\n                | Pair (f, n) -> f n\n          | return x -> x\n    | Done -> 0";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
-    pick : Bool -> Box -> Int
-      c#0 : Bool
-      b#1 : Box
-      g#2 : Int -> Int
-      k#3 : once Int -> Int
-      f#4 : Int -> Int
-      n#5 : Int
-      x#6 : Int
+    pick : Bool -> poly0 Box -> Int
+      c@12:6 : Bool
+      b@12:8 : Box
+      g@14:11 : Int -> Int
+      k@16:24 : once Int -> Int
+      f@18:25 : Int -> Int
+      n@18:28 : Int
+      x@19:20 : Int
     ---
     E2001 17:26 mismatched types
       17:26 expected `(Int -> Int, Int)`, found `(once Int -> Int, Int)`
@@ -533,12 +560,13 @@ fn a_linear_arrow_nested_in_a_tuple_is_displayed_as_once() {
 fn once_arrows_in_argument_position_are_parenthesized() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\nkeep : ((once Int -> Int) -> Int) -> Int\nkeep g = handle ask () with\n  | ctl ask () k -> g k\n  | return x -> x";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
     keep : ((once Int -> Int) -> Int) -> Int
       kinds: ((once Int -> Int) -> Int) <= Unr
-      g#0 : (once Int -> Int) -> Int
-      k#1 : once Int -> Int
-      x#2 : Int
+      g@5:6 : (once Int -> Int) -> Int
+      k@6:16 : once Int -> Int
+      x@7:12 : Int
     ");
 }
 
@@ -552,11 +580,12 @@ fn a_clause_cannot_copy_a_value_of_a_result_only_operation_variable() {
         "{BOX}effect Mk where\n  mk : Unit -> Box a\n\nmain : Unit -> <IO> Unit\nmain () =\n  handle (match mk () with\n    | Box _ -> ()) with\n    | ctl mk () k -> k (Box (fn x -> (x, x)))"
     );
     insta::assert_snapshot!(check_text(&text), @"
+    -- Main
     mk : Unit -> <Mk> Box a
     main : Unit -> <IO> Unit
-      k#0 : once Box a -> <IO> Unit
-      x#1 : a
-      $r#2 : Unit
+      $r@12:3 : Unit
+      k@14:17 : once Box a:poly -> <IO> Unit
+      x@14:33 : a:poly
     ---
     E3002 14:42 `x` must be used exactly once, but it is used more than once
       14:42 used again here
@@ -571,10 +600,11 @@ fn a_clause_cannot_discard_a_value_of_a_result_only_operation_variable() {
         "{BOX}effect Mk where\n  sink : Unit -> Sink a\n\nmain : Unit -> <IO> Unit\nmain () =\n  handle (match sink () with\n    | Sink _ -> ()) with\n    | ctl sink () k -> k (Sink (fn _ -> ()))"
     );
     insta::assert_snapshot!(check_text(&text), @"
+    -- Main
     sink : Unit -> <Mk> Sink a
     main : Unit -> <IO> Unit
-      k#0 : once Sink a -> <IO> Unit
-      $r#1 : Unit
+      $r@12:3 : Unit
+      k@14:19 : once Sink a:poly -> <IO> Unit
     ---
     E3004 14:36 a linear value cannot be discarded with `_`
       14:36 this pattern discards it
@@ -587,13 +617,14 @@ fn a_clause_cannot_discard_a_value_of_a_result_only_operation_variable() {
 fn a_clause_may_copy_a_value_of_an_operation_variable_in_a_parameter() {
     let text = "effect Put where\n  put : a -> Unit\n\nmain : Unit -> <IO> Unit\nmain () =\n  handle put 1 with\n    | ctl put x k ->\n        let p = (x, x)\n        k ()";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     put : a -> <Put> Unit
       kinds: a <= Unr
     main : Unit -> <IO> Unit
-      x#0 : a
-      k#1 : once Unit -> <IO> Unit
-      p#2 : (a, a)
-      $r#3 : Unit
+      $r@6:3 : Unit
+      x@7:15 : a
+      k@7:17 : once Unit -> <IO> Unit
+      p@8:13 : (a, a)
     ");
 }
 
@@ -606,13 +637,14 @@ const REF: &str = "data Ref a =\n  | Ref (a -> Unit) a\n\n";
 fn a_linear_closure_cannot_enter_a_contravariant_argument_of_data_in_the_result() {
     let text = "import std.FileIn\ndata Sink a =\n  | Sink (a -> <IO> Unit)\n\neffect Mk where\n  mk : Unit -> Sink (Unit -> <IO> Unit)\n\nmain : Unit -> <IO> Unit\nmain () =\n  let h = FileIn.open \"a\"\n  handle (match mk () with\n    | Sink put -> put (fn () -> FileIn.close h)) with\n    | ctl mk () k ->\n        k (Sink (fn f ->\n          f ()\n          f ()))";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     mk : Unit -> <Mk> Sink (Unit -> <IO> Unit)
     main : Unit -> <IO> Unit
-      h#0 : FileIn
-      put#1 : (Unit -> <IO> Unit) -> <IO> Unit
-      k#2 : once Sink (Unit -> <IO> Unit) -> <IO> Unit
-      f#3 : Unit -> <IO> Unit
-      $r#4 : Unit
+      h@10:7 : FileIn
+      $r@11:3 : Unit
+      put@12:12 : (Unit -> <IO> Unit) -> <IO> Unit
+      k@13:17 : once Sink (Unit -> <IO> Unit) -> <IO> Unit
+      f@14:21 : Unit -> <IO> Unit
     ---
     E3001 12:24 a lambda that captures a linear value is used where it may be called any number of times
       12:24 this lambda
@@ -624,11 +656,12 @@ fn a_linear_closure_cannot_enter_a_contravariant_argument_of_data_in_the_result(
 fn the_performer_may_call_a_function_the_clause_gives_more_than_once() {
     let text = "effect Mk where\n  mk : Unit -> (Unit -> <IO> Unit, Int)\n\nmain : Unit -> <IO> Unit\nmain () =\n  handle (match mk () with\n    | (g, _) ->\n        g ()\n        g ()) with\n    | ctl mk () k -> k (fn () -> println \"g\", 1)";
     insta::assert_snapshot!(check_text(text), @"
-    mk : Unit -> <Mk> (Unit -> <IO> Unit, Int)
+    -- Main
+    mk : Unit -> <Mk> (poly0 Unit -> <IO> Unit, Int)
     main : Unit -> <IO> Unit
-      g#0 : Unit -> <IO> Unit
-      k#1 : once (Unit -> <IO> Unit, Int) -> <IO> Unit
-      $r#2 : Unit
+      $r@6:3 : Unit
+      g@7:8 : Unit -> <IO> Unit
+      k@10:17 : once (Unit -> <IO> Unit, Int) -> <IO> Unit
     ");
 }
 
@@ -636,15 +669,16 @@ fn the_performer_may_call_a_function_the_clause_gives_more_than_once() {
 fn a_clause_cannot_give_a_linear_closure_through_two_contravariant_data_arguments() {
     let text = "import std.FileIn\ndata Sink a =\n  | Sink (a -> <IO> Unit)\n\neffect Mk where\n  mk : Unit -> (Sink (Sink (Unit -> <IO> Unit)), Int)\n\nmain : Unit -> <IO> Unit\nmain () =\n  handle (match mk () with\n    | (Sink s, _) -> s (Sink (fn g -> g ()))) with\n    | ctl mk () k -> k (Sink (fn sk ->\n        let f = FileIn.open \"a\"\n        match sk with\n          | Sink h -> h (fn () -> FileIn.close f)), 0)";
     insta::assert_snapshot!(check_text(text), @"
-    mk : Unit -> <Mk> (Sink (Sink (Unit -> <IO> Unit)), Int)
+    -- Main
+    mk : Unit -> <Mk> (Sink (Sink (poly0 Unit -> <IO> Unit)), Int)
     main : Unit -> <IO> Unit
-      s#0 : Sink (Unit -> <IO> Unit) -> <IO> Unit
-      g#1 : Unit -> <IO> Unit
-      k#2 : once (Sink (Sink (once Unit -> <IO> Unit)), Int) -> <IO> Unit
-      sk#3 : Sink (once Unit -> <IO> Unit)
-      f#4 : FileIn
-      h#5 : (once Unit -> <IO> Unit) -> <IO> Unit
-      $r#6 : Unit
+      $r@10:3 : Unit
+      s@11:13 : Sink (Unit -> <IO> Unit) -> <IO> Unit
+      g@11:34 : Unit -> <IO> Unit
+      k@12:17 : once (Sink (Sink (once Unit -> <IO> Unit)), Int) -> <IO> Unit
+      sk@12:34 : Sink (once Unit -> <IO> Unit)
+      f@13:13 : FileIn
+      h@15:18 : (once Unit -> <IO> Unit) -> <IO> Unit
     ---
     E3001 12:5 a linear value is used where the type of `mk` requires a value that may be used any number of times
       12:5 this clause handles `mk`
@@ -659,14 +693,15 @@ fn a_twice_flipped_arrow_is_produced_by_the_clause() {
     // `inner` は、呼ぶ側の関数の引数の引数なので、向きが2回反転して節が作って渡す位置にある
     let text = "import std.FileIn\neffect Mk where\n  mk : Unit -> (((Unit -> <IO> Unit) -> <IO> Unit) -> <IO> Unit, Int)\n\nmain : Unit -> <IO> Unit\nmain () =\n  handle (match mk () with\n    | (run, _) -> run (fn inner ->\n        inner ()\n        inner ())) with\n    | ctl mk () k ->\n        let h = FileIn.open \"a\"\n        k (fn cb -> cb (fn () -> FileIn.close h), 0)";
     insta::assert_snapshot!(check_text(text), @"
-    mk : Unit -> <Mk> (((Unit -> <IO> Unit) -> <IO> Unit) -> <IO> Unit, Int)
+    -- Main
+    mk : Unit -> <Mk> (poly0 ((poly1 Unit -> <IO> Unit) -> <IO> Unit) -> <IO> Unit, Int)
     main : Unit -> <IO> Unit
-      run#0 : ((Unit -> <IO> Unit) -> <IO> Unit) -> <IO> Unit
-      inner#1 : Unit -> <IO> Unit
-      k#2 : once (once ((once Unit -> <IO> Unit) -> <IO> Unit) -> <IO> Unit, Int) -> <IO> Unit
-      h#3 : FileIn
-      cb#4 : (once Unit -> <IO> Unit) -> <IO> Unit
-      $r#5 : Unit
+      $r@7:3 : Unit
+      run@8:8 : ((Unit -> <IO> Unit) -> <IO> Unit) -> <IO> Unit
+      inner@8:27 : Unit -> <IO> Unit
+      k@11:17 : once (once ((once Unit -> <IO> Unit) -> <IO> Unit) -> <IO> Unit, Int) -> <IO> Unit
+      h@12:13 : FileIn
+      cb@13:15 : (once Unit -> <IO> Unit) -> <IO> Unit
     ---
     E3001 11:5 a linear value is used where the type of `mk` requires a value that may be used any number of times
       11:5 this clause handles `mk`
@@ -687,18 +722,19 @@ fn a_linear_closure_cannot_enter_an_arrow_in_a_row_label_of_the_result() {
     // の答えに線形なクロージャは渡せない
     let text = "import std.FileIn\neffect Ask a where\n  ask : Unit -> a\n\neffect Mk where\n  mk : Unit -> (Unit -> <Ask (Unit -> <IO> Unit), IO> Unit, Int)\n\ntwice : Unit -> <Ask (Unit -> <IO> Unit), IO> Unit\ntwice () =\n  let f = ask ()\n  f ()\n  f ()\n\nmain : Unit -> <IO> Unit\nmain () =\n  handle (match mk () with\n    | (g, _) ->\n        handle g () with\n          | ctl ask () k ->\n              let h = FileIn.open \"a\"\n              k (fn () -> FileIn.close h)) with\n    | ctl mk () k -> k (twice, 0)";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask a> a
-    mk : Unit -> <Mk> (Unit -> <Ask (Unit -> <IO> Unit), IO> Unit, Int)
+    mk : Unit -> <Mk> (poly0 Unit -> <Ask (Unit -> <IO> Unit), IO> Unit, Int)
     twice : Unit -> <Ask (Unit -> <IO> Unit), IO> Unit
       kinds: (Unit -> <IO> Unit) <= Unr
-      f#0 : Unit -> <IO> Unit
+      f@10:7 : Unit -> <IO> Unit
     main : Unit -> <IO> Unit
-      g#0 : Unit -> <Ask (Unit -> <IO> Unit), IO> Unit
-      k#1 : once (Unit -> <IO> Unit) -> <Mk, IO> Unit
-      h#2 : FileIn
-      $r#3 : Unit
-      k#4 : once (Unit -> <Ask (Unit -> <IO> Unit), IO> Unit, Int) -> <IO> Unit
-      $r#5 : Unit
+      $r@16:3 : Unit
+      g@17:8 : Unit -> <Ask (Unit -> <IO> Unit), IO> Unit
+      $r@18:9 : Unit
+      k@19:24 : once (Unit -> <IO> Unit) -> <Mk, IO> Unit
+      h@20:19 : FileIn
+      k@22:17 : once (Unit -> <Ask (Unit -> <IO> Unit), IO> Unit, Int) -> <IO> Unit
     ---
     E3001 21:18 a lambda that captures a linear value is used where it may be called any number of times
       21:18 this lambda
@@ -710,14 +746,15 @@ fn a_linear_closure_cannot_enter_an_arrow_in_a_row_label_of_the_result() {
 fn a_clause_cannot_keep_a_file_across_a_function_with_an_operation_row_variable() {
     let text = "import std.FileIn\neffect Mk where\n  mk : Unit -> ((Unit -> <IO | e> Int) -> <IO | e> Int, Int)\n\nmain : Unit -> <IO> Unit\nmain () =\n  handle (match mk () with\n    | (run, _) -> println (show (run (fn () -> 1)))) with\n    | ctl mk () k ->\n        k (fn g ->\n          let h = FileIn.open \"a\"\n          let x = g ()\n          FileIn.close h\n          x, 0)";
     insta::assert_snapshot!(check_text(text), @"
-    mk : Unit -> <Mk> ((Unit -> <IO | e> Int) -> <IO | e> Int, Int)
+    -- Main
+    mk : Unit -> <Mk> (poly0 (Unit -> <IO | e> Int) -> <IO | e> Int, Int)
     main : Unit -> <IO> Unit
-      run#0 : (Unit -> <IO> Int) -> <IO> Int
-      k#1 : once ((Unit -> <IO | e> Int) -> <IO | e> Int, Int) -> <IO> Unit
-      g#2 : Unit -> <IO | e> Int
-      h#3 : FileIn
-      x#4 : Int
-      $r#5 : Unit
+      $r@7:3 : Unit
+      run@8:8 : (Unit -> <IO> Int) -> <IO> Int
+      k@9:17 : once ((Unit -> <IO | e> Int) -> <IO | e> Int, Int) -> <IO> Unit
+      g@10:15 : Unit -> <IO | e> Int
+      h@11:15 : FileIn
+      x@12:15 : Int
     ---
     E3006 12:19 `h` must be used exactly once, but it is kept alive across a call that may resume more than once
       12:19 this call may perform `multi` operations
@@ -731,12 +768,13 @@ fn a_clause_cannot_keep_a_file_across_a_function_with_an_operation_row_variable(
 fn a_clause_cannot_resume_with_a_linear_closure_where_the_result_has_an_arrow() {
     let text = "import std.FileIn\neffect Mk where\n  mk : Unit -> (Unit -> <IO> Unit, Int)\n\nmain : Unit -> <IO> Unit\nmain () =\n  handle (match mk () with\n    | (g, _) -> g ()) with\n    | ctl mk () k ->\n        let h = FileIn.open \"a\"\n        k (fn () -> FileIn.close h, 1)";
     insta::assert_snapshot!(check_text(text), @"
-    mk : Unit -> <Mk> (Unit -> <IO> Unit, Int)
+    -- Main
+    mk : Unit -> <Mk> (poly0 Unit -> <IO> Unit, Int)
     main : Unit -> <IO> Unit
-      g#0 : Unit -> <IO> Unit
-      k#1 : once (once Unit -> <IO> Unit, Int) -> <IO> Unit
-      h#2 : FileIn
-      $r#3 : Unit
+      $r@7:3 : Unit
+      g@8:8 : Unit -> <IO> Unit
+      k@9:17 : once (once Unit -> <IO> Unit, Int) -> <IO> Unit
+      h@10:13 : FileIn
     ---
     E3001 9:5 a linear value is used where the type of `mk` requires a value that may be used any number of times
       9:5 this clause handles `mk`
@@ -750,18 +788,19 @@ fn a_clause_cannot_resume_with_a_linear_closure_where_the_result_has_an_arrow() 
 fn a_clause_may_use_a_parameter_arrow_as_a_linear_one() {
     let text = "import std.FileIn\neffect Op where\n  op : (Unit -> <IO> Unit) -> Unit\n\nsame : a -> a -> (a, a)\nsame x y = (x, y)\n\nmain : Unit -> <IO> Unit\nmain () =\n  handle op (fn () -> ()) with\n    | ctl op x k ->\n        let h = FileIn.open \"a\"\n        let (p, q) = same x (fn () -> FileIn.close h)\n        p ()\n        q ()\n        k ()";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     op : (Unit -> <IO> Unit) -> <Op> Unit
       kinds: (Unit -> <IO> Unit) <= Unr
-    same : a -> a -> (a, a)
-      x#0 : a
-      y#1 : a
+    same : a -> poly1 a -> (a, a)
+      x@6:6 : a
+      y@6:8 : a
     main : Unit -> <IO> Unit
-      x#0 : Unit -> <IO> Unit
-      k#1 : once Unit -> <IO> Unit
-      h#2 : FileIn
-      p#3 : once Unit -> <IO> Unit
-      q#4 : once Unit -> <IO> Unit
-      $r#5 : Unit
+      $r@10:3 : Unit
+      x@11:14 : Unit -> <IO> Unit
+      k@11:16 : once Unit -> <IO> Unit
+      h@12:13 : FileIn
+      p@13:14 : once Unit -> <IO> Unit
+      q@13:17 : once Unit -> <IO> Unit
     ");
 }
 
@@ -769,13 +808,14 @@ fn a_clause_may_use_a_parameter_arrow_as_a_linear_one() {
 fn a_clause_may_call_a_closure_it_receives_through_the_result_more_than_once() {
     let text = "effect Mk where\n  mk : Unit -> ((Unit -> <IO> Unit) -> <IO> Unit, Int)\n\nmain : Unit -> <IO> Unit\nmain () =\n  handle (match mk () with\n    | (run, _) -> run (fn () -> ())) with\n    | ctl mk () k ->\n        let run = fn g ->\n          g ()\n          g ()\n        k (run, 1)";
     insta::assert_snapshot!(check_text(text), @"
-    mk : Unit -> <Mk> ((Unit -> <IO> Unit) -> <IO> Unit, Int)
+    -- Main
+    mk : Unit -> <Mk> (poly0 (Unit -> <IO> Unit) -> <IO> Unit, Int)
     main : Unit -> <IO> Unit
-      run#0 : (Unit -> <IO> Unit) -> <IO> Unit
-      k#1 : once ((Unit -> <IO> Unit) -> <IO> Unit, Int) -> <IO> Unit
-      g#2 : Unit -> <IO> Unit
-      run#3 : (Unit -> <IO> Unit) -> <IO> Unit
-      $r#4 : Unit
+      $r@6:3 : Unit
+      run@7:8 : (Unit -> <IO> Unit) -> <IO> Unit
+      k@8:17 : once ((Unit -> <IO> Unit) -> <IO> Unit, Int) -> <IO> Unit
+      run@9:13 : (Unit -> <IO> Unit) -> <IO> Unit
+      g@9:22 : Unit -> <IO> Unit
     ");
 }
 
@@ -783,13 +823,14 @@ fn a_clause_may_call_a_closure_it_receives_through_the_result_more_than_once() {
 fn a_linear_closure_cannot_be_passed_to_a_function_from_the_result() {
     let text = "import std.FileIn\neffect Mk where\n  mk : Unit -> ((Unit -> <IO> Unit) -> <IO> Unit, Int)\n\nmain : Unit -> <IO> Unit\nmain () =\n  let h = FileIn.open \"a\"\n  handle (match mk () with\n    | (run, _) -> run (fn () -> FileIn.close h)) with\n    | ctl mk () k -> k (fn g -> g (), 1)";
     insta::assert_snapshot!(check_text(text), @"
-    mk : Unit -> <Mk> ((Unit -> <IO> Unit) -> <IO> Unit, Int)
+    -- Main
+    mk : Unit -> <Mk> (poly0 (Unit -> <IO> Unit) -> <IO> Unit, Int)
     main : Unit -> <IO> Unit
-      h#0 : FileIn
-      run#1 : (Unit -> <IO> Unit) -> <IO> Unit
-      k#2 : once ((Unit -> <IO> Unit) -> <IO> Unit, Int) -> <IO> Unit
-      g#3 : Unit -> <IO> Unit
-      $r#4 : Unit
+      h@7:7 : FileIn
+      $r@8:3 : Unit
+      run@9:8 : (Unit -> <IO> Unit) -> <IO> Unit
+      k@10:17 : once ((Unit -> <IO> Unit) -> <IO> Unit, Int) -> <IO> Unit
+      g@10:28 : Unit -> <IO> Unit
     ---
     E3001 9:24 a lambda that captures a linear value is used where it may be called any number of times
       9:24 this lambda
@@ -803,13 +844,14 @@ fn a_linear_closure_cannot_enter_an_arrow_in_both_directions_of_the_result() {
         "import std.FileIn\n{REF}effect Mk where\n  mk : Unit -> Ref (Unit -> <IO> Unit)\n\nmain : Unit -> <IO> Unit\nmain () =\n  let h = FileIn.open \"a\"\n  handle (match mk () with\n    | Ref put v ->\n        put (fn () -> FileIn.close h)\n        v ()) with\n    | ctl mk () k -> k (Ref (fn _ -> ()) (fn () -> ()))"
     );
     insta::assert_snapshot!(check_text(&text), @"
+    -- Main
     mk : Unit -> <Mk> Ref (Unit -> <IO> Unit)
     main : Unit -> <IO> Unit
-      h#0 : FileIn
-      put#1 : (Unit -> <IO> Unit) -> Unit
-      v#2 : Unit -> <IO> Unit
-      k#3 : once Ref (Unit -> <IO> Unit) -> <IO> Unit
-      $r#4 : Unit
+      h@10:7 : FileIn
+      $r@11:3 : Unit
+      put@12:11 : (Unit -> <IO> Unit) -> Unit
+      v@12:15 : Unit -> <IO> Unit
+      k@15:17 : once Ref (Unit -> <IO> Unit) -> <IO> Unit
     ---
     E3001 13:14 a lambda that captures a linear value is used where it may be called any number of times
       13:14 this lambda
@@ -868,13 +910,14 @@ fn a_stateful_fn_clause_body_mismatch_names_the_pair() {
 fn a_group_effect_reaches_every_member() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\nrun : Int -> <Ask, Panic> Int\nrun n =\n  let f x = if x == 0 then 0 else g (x - 1)\n  and g y = ask () + f y\n  f n";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
     run : Int -> <Ask, Panic> Int
-      n#0 : Int
-      f#1 : Int -> <Panic, Ask> Int
-      g#2 : Int -> <Ask, Panic> Int
-      x#3 : Int
-      y#4 : Int
+      n@5:5 : Int
+      f@6:7 : Int -> <Panic, Ask> Int
+      x@6:9 : Int
+      g@7:7 : Int -> <Ask, Panic> Int
+      y@7:9 : Int
     ");
 }
 
@@ -883,16 +926,17 @@ fn a_group_effect_reaches_every_member() {
 fn a_handler_inside_a_group_keeps_its_effect_inside() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\nrun : Int -> <Panic> Int\nrun m =\n  let f n = handle g n with\n    | fn ask () -> 1\n  and g n = if n == 0 then ask () else f (n - 1)\n  f m";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
     run : Int -> <Panic> Int
-      m#0 : Int
-      f#1 : Int -> <Panic> Int
-      g#2 : Int -> <Ask, Panic> Int
-      n#3 : Int
-      $k#4 : once Int -> <Panic> Int
-      $r#5 : Int
-      $r#6 : Int
-      n#7 : Int
+      m@5:5 : Int
+      f@6:7 : Int -> <Panic> Int
+      n@6:9 : Int
+      $r@6:13 : Int
+      $k@7:5 : once Int -> <Panic> Int
+      $r@7:20 : Int
+      g@8:7 : Int -> <Ask, Panic> Int
+      n@8:9 : Int
     ");
 }
 
@@ -901,15 +945,16 @@ fn a_handler_inside_a_group_keeps_its_effect_inside() {
 fn a_three_member_fixpoint() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\nrun : Int -> <Ask, Panic> Int\nrun n =\n  let f x = if x == 0 then 0 else g (x - 1)\n  and g x = h x\n  and h x = ask () + f x\n  f n";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
     run : Int -> <Ask, Panic> Int
-      n#0 : Int
-      f#1 : Int -> <Panic, Ask> Int
-      g#2 : Int -> <Ask, Panic> Int
-      h#3 : Int -> <Ask, Panic> Int
-      x#4 : Int
-      x#5 : Int
-      x#6 : Int
+      n@5:5 : Int
+      f@6:7 : Int -> <Panic, Ask> Int
+      x@6:9 : Int
+      g@7:7 : Int -> <Ask, Panic> Int
+      x@7:9 : Int
+      h@8:7 : Int -> <Ask, Panic> Int
+      x@8:9 : Int
     ");
 }
 
@@ -927,15 +972,16 @@ fn a_rigid_ambient_takes_the_labels_of_a_group_first() {
 fn a_nested_group_calls_the_enclosing_recursive_function() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\nrun : Int -> <Ask, Panic> Int\nrun m =\n  let walk n =\n    let even k = if k == 0 then walk (n - 1) else odd (k - 1)\n    and odd k = if k == 0 then 0 else even (k - 1)\n    if n == 0 then ask () else even n\n  walk m";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
     run : Int -> <Ask, Panic> Int
-      m#0 : Int
-      walk#1 : Int -> <Ask, Panic> Int
-      n#2 : Int
-      even#3 : Int -> <Panic, Ask> Int
-      odd#4 : Int -> <Panic, Ask> Int
-      k#5 : Int
-      k#6 : Int
+      m@5:5 : Int
+      walk@6:7 : Int -> <Ask, Panic> Int
+      n@6:12 : Int
+      even@7:9 : Int -> <Panic, Ask> Int
+      k@7:14 : Int
+      odd@8:9 : Int -> <Panic, Ask> Int
+      k@8:13 : Int
     ");
 }
 
@@ -992,18 +1038,18 @@ fn linear_scrutinee_held_across_a_multi_guard_is_e3006() {
         "{GUARD_OPS}held : Unit -> <Choice, IO> Unit\nheld () =\n  let h = FileIn.open \"a\"\n  match h with\n    | g when choose () -> FileIn.close g\n    | g -> FileIn.close g"
     );
     insta::assert_snapshot!(check_full(&text), @"
-    E3006 12:14 `h` must be used exactly once, but it is kept alive across a call that may resume more than once
-      12:14 this call may perform `choose`, a `multi` operation
-      10:7 `h` is bound here
-      3:9 `choose` is declared `multi` here
-      note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
-      help: finish using `h` before this call
     E3006 12:14 `g` must be used exactly once, but it is kept alive across a call that may resume more than once
       12:14 this call may perform `choose`, a `multi` operation
       12:7 `g` is bound here
       3:9 `choose` is declared `multi` here
       note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
       help: finish using `g` before this call
+    E3006 12:14 `h` must be used exactly once, but it is kept alive across a call that may resume more than once
+      12:14 this call may perform `choose`, a `multi` operation
+      10:7 `h` is bound here
+      3:9 `choose` is declared `multi` here
+      note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+      help: finish using `h` before this call
     ");
 }
 

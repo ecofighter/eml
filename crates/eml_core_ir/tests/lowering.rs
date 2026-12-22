@@ -1,64 +1,115 @@
-//! Core IR から LIR への変換は、構造を写すだけである
-//! (docs/spec/core-ir.md の「Core IR から LIR への変換」)。2つの IR に共通する命令は
-//! 同じ表示になるので、EP の後の Core IR と、それを変換した LIR の表示は同じ文字列になる。
+//! Core IRからLIRへの変換は、構造を写すだけである(docs/spec/core-ir.mdの「Core IR から LIR への変換」)。2つのIRに
+//! 共通する命令は同じ表示になるので、EPの後のCore IRと、それを変換したLIRの表示は同じ文字列になる。LIRの
+//! パイプラインは最後にプログラムを正規形にする(docs/spec/lir.mdの「パスの順番」)。
 
-use eml_core_ir::{Pass, parse, pretty_with_origins, to_lir};
+use eml_core_ir::text::{read, write};
+use eml_core_ir::{Pass, to_lir};
 
 use std::num::NonZeroUsize;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use crate::common::programs::{UiProgram, ui_programs};
+use crate::common::programs::{UiProgram, compiler_programs, ui_programs};
 use crate::common::{core_text, function, read_back};
 
+/// 書き手と読み手が印刷しながら振る番号と、`eml_lir::canonical`がメモリの上で振る番号は、同じ正規形の2つの
+/// 独立な実装である(docs/spec/lir.mdの「正規形」)。どのプログラムでも、パスの生の出力を書いて読むと`lower`の
+/// 出力にちょうど戻る。EPの後のCore IRは書いて読むと同じテキストに戻り、`to_lir`で写したLIRと同じテキストになる。
+///
 /// プログラムどうしは独立なので、コアの数のスレッドで分けて流す。`Session` は `Send + Sync` である
 /// (docs/implementation/architecture.md の「CLI と lib API」)。
 #[test]
-fn every_program_lowers_to_the_same_text() {
-    let programs = ui_programs();
+fn every_program_reads_back_exactly() {
+    let programs: Vec<UiProgram> = ui_programs()
+        .into_iter()
+        .chain(compiler_programs())
+        .collect();
     let next = AtomicUsize::new(0);
     let workers = thread::available_parallelism().map_or(1, NonZeroUsize::get);
     thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
                 while let Some(program) = programs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    lowers_to_the_same_text(program);
+                    reads_back_exactly(program);
                 }
             });
         }
     });
 }
 
-fn lowers_to_the_same_text(program: &UiProgram) {
-    let core = eml_test_support::core_until(
-        eml_test_support::with_modules(&program.entry, &program.module_refs()),
-        Pass::Evidence,
-    );
-    let shown = pretty_with_origins(&core);
+fn reads_back_exactly(program: &UiProgram) {
+    let name = &program.name;
+    let (core, raw, lowered) =
+        eml_test_support::with_modules(&program.entry, &program.module_refs())
+            .session()
+            .compile_with(|input| {
+                (
+                    eml_core_ir::core_until(input, Pass::Evidence),
+                    eml_core_ir::lower_until(input, eml_lir::Pass::Reuse),
+                    eml_core_ir::lower(input),
+                )
+            })
+            .program
+            .unwrap_or_else(|| panic!("{name}: the program has errors"));
+
+    // EPの後のCore IR: 書いて読むと同じテキストに戻り、読んだIRはverifierを通る。写したLIRも同じテキストになる
+    let shown = write(&core);
+    read_back(&shown, Pass::Evidence);
     let lir = to_lir(core);
-    assert_eq!(
-        eml_lir::pretty_with_origins(&lir),
-        shown,
-        "{}",
-        program.name
-    );
+    assert_eq!(eml_lir::text::write(&lir), shown, "{name}");
     if let Err(error) = eml_lir::verify_lowered(&lir) {
-        panic!("{}: {error}", program.name);
+        panic!("{name}: {error}");
     }
-    // 出どころの表示は、どのプログラムでも読み直して同じ表示に戻る (docs/spec/lir.mdの「出どころ」)。2つのIRの表示は
-    // 同じなので、同じテキストを両方の`parse`で読む
-    read_back(&shown, Pass::Evidence, pretty_with_origins);
-    let parsed = eml_lir::parse(&shown).unwrap_or_else(|error| panic!("{}: {error}", program.name));
+
+    // reuseの後のLIR: 生の出力を書いて読むと、`lower`が正規形にしたプログラムにちょうど戻る
+    let text = eml_lir::text::write(&raw);
+    let read = eml_lir::text::read(&text).unwrap_or_else(|error| panic!("{name}: {error}"));
     assert_eq!(
-        eml_lir::pretty_with_origins(&parsed),
-        shown,
-        "{}: the printed LIR must read back",
-        program.name
+        eml_lir::text::write(&read),
+        text,
+        "{name}: the printed LIR must read back"
     );
-    if let Err(error) = eml_lir::verify_lowered(&parsed) {
-        panic!("{}: the LIR read back must verify: {error}", program.name);
+    if read != lowered {
+        panic!("{name}: {}", first_difference(&read, &lowered));
     }
+    if let Err(error) = eml_lir::verify(&read) {
+        panic!("{name}: the LIR read back must verify: {error}");
+    }
+}
+
+/// 2つのプログラムの最初の違い。プログラムは大きいので、全体を並べずに違う欄か関数だけを挙げる。
+fn first_difference(read: &eml_lir::Program, lowered: &eml_lir::Program) -> String {
+    if let Some((a, b)) = read
+        .functions
+        .iter()
+        .zip(&lowered.functions)
+        .find(|(a, b)| a != b)
+    {
+        return format!(
+            "function `{}` differs:\nread: {a:?}\nlowered: {b:?}",
+            a.name
+        );
+    }
+    let tables = [
+        ("functions", read.functions.len() == lowered.functions.len()),
+        ("entry", read.entry == lowered.entry),
+        ("root", read.root == lowered.root),
+        ("strings", read.strings == lowered.strings),
+        ("layouts", read.layouts == lowered.layouts),
+        ("structs", read.structs == lowered.structs),
+        ("effects", read.effects == lowered.effects),
+        ("files", read.files == lowered.files),
+        ("sources", read.sources == lowered.sources),
+        ("c_functions", read.c_functions == lowered.c_functions),
+        ("c_handles", read.c_handles == lowered.c_handles),
+    ];
+    let differ: Vec<&str> = tables
+        .iter()
+        .filter(|(_, same)| !same)
+        .map(|(table, _)| *table)
+        .collect();
+    format!("the tables {differ:?} differ")
 }
 
 /// 失敗しうる行の extern の文の位置は、実行時エラーの報告の位置になる (docs/spec/native.md の「externの失敗」)。
@@ -123,10 +174,11 @@ fn fault_lines(program: &str, lir: &eml_lir::Program) -> Vec<String> {
 
 #[test]
 fn lowering_keeps_names_marks_and_tables() {
-    let core = parse(
+    let core = read(
         "\
 layout Option { None, Some(tobj) }
 effect State { get(unit) -> tobj, put(tobj) -> unit }
+entry entry$main
 fn entry$main() -> unit {
   let t.0: tobj = call f(())
   let s.1: obj = const \"x\"
@@ -178,9 +230,10 @@ internal yields clause State.get fn g(e.0: obj, u.1: unit) -> tobj {
 #[test]
 #[should_panic(expected = "internal error: an effect instruction reaches the lowering to LIR")]
 fn lowering_rejects_a_perform() {
-    let core = parse(
+    let core = read(
         "\
 effect State { get(unit) -> tobj }
+entry f
 fn f() -> tobj {
   let p.0: tobj = perform State.get(())
   return p.0
@@ -194,9 +247,10 @@ fn f() -> tobj {
 #[test]
 #[should_panic(expected = "internal error: a mask reaches the lowering to LIR")]
 fn lowering_rejects_a_mask() {
-    let core = parse(
+    let core = read(
         "\
 effect State { get(unit) -> tobj }
+entry f
 fn f(c.0: tobj) -> tobj {
   let t.1: tobj = mask [State] apply c.0(())
   return t.1

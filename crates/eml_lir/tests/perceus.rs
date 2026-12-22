@@ -3,18 +3,19 @@
 //! 確かめる。ソースからパイプラインを通すテストは `eml_core_ir` の tests/perceus.rs にある。
 
 use eml_lir::liveness::live_in;
+use eml_lir::text::{read, write};
 use eml_lir::verify_borrowed;
-use eml_lir::{Pass, VarId, parse, perceus, pretty, verify, verify_scopes};
+use eml_lir::{Pass, VarId, perceus, verify, verify_scopes};
 
-use crate::common::{ENTRY, function, passes_text};
+use crate::common::{ENTRY, erase_origins, function, passes_text};
 
 fn perceus_text(text: &str) -> String {
-    let mut program = parse(text).unwrap_or_else(|error| panic!("{error}"));
+    let mut program = read(text).unwrap_or_else(|error| panic!("{error}"));
     if let Err(error) = verify_scopes(&program) {
         panic!("the input must verify: {error}\n{text}");
     }
     perceus(&mut program);
-    let shown = pretty(&program);
+    let shown = write(&erase_origins(&program));
     if let Err(error) = verify(&program) {
         panic!("the output must verify: {error}\n{shown}");
     }
@@ -24,10 +25,11 @@ fn perceus_text(text: &str) -> String {
 #[test]
 fn live_in_holds_every_variable_used_later() {
     // RCの対象でない変数も入る。jumpの引数とcaseのフィールドは行き先のエントリで生きている
-    let program = parse(
+    let program = read(
         "\
 layout core.Prelude.Bool { False, True }
 layout Option { None, Some(tobj) }
+entry f
 fn f(x.0: int, o.1: tobj) -> int {
   let c.2: enum = extern \"core.Prelude.Ord Int.<\"(x.0, 10)
   switch c.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
@@ -56,12 +58,14 @@ b5:
 #[test]
 fn a_second_use_is_dupped() {
     let text = "\
+entry twice
 fn twice(s.0: obj) -> obj {
   let t.1: obj = extern core.Prelude.++(s.0, s.0)
   return t.1
 }
 ";
     insta::assert_snapshot!(perceus_text(text), @"
+    entry twice
     fn twice(s.0: obj) -> obj {
       dup s.0
       let t.1: obj = extern core.Prelude.++(s.0, s.0)
@@ -74,11 +78,13 @@ fn twice(s.0: obj) -> obj {
 fn unused_parameters_are_released_at_the_start() {
     // RC の対象でない引数は数えない
     let text = "\
+entry first
 fn first(a.0: obj, b.1: tobj, n.2: int) -> obj {
   return a.0
 }
 ";
     insta::assert_snapshot!(perceus_text(text), @"
+    entry first
     fn first(a.0: obj, b.1: tobj, n.2: int) -> obj {
       decref b.1
       return a.0
@@ -91,6 +97,7 @@ fn a_variable_that_dies_on_one_edge_is_released_in_that_block() {
     // `b1` は `s.1` を使わずに `b3` へ行くので、エントリで捨てる。`b2` は `s.1` を引数で渡す
     let text = "\
 layout core.Prelude.Bool { False, True }
+entry pick
 fn pick(c.0: enum, s.1: obj) -> obj {
   switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
@@ -104,6 +111,7 @@ b3(r.3: obj):
 ";
     insta::assert_snapshot!(perceus_text(text), @r#"
     layout core.Prelude.Bool { False, True }
+    entry pick
     fn pick(c.0: enum, s.1: obj) -> obj {
       switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
@@ -122,6 +130,7 @@ b3(r.3: obj):
 fn an_unused_parameter_of_a_merge_block_is_released_at_its_start() {
     let text = "\
 layout core.Prelude.Bool { False, True }
+entry ignore
 fn ignore(c.0: enum, s.1: obj) -> int {
   switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
@@ -135,6 +144,7 @@ b3(r.3: obj):
 ";
     insta::assert_snapshot!(perceus_text(text), @"
     layout core.Prelude.Bool { False, True }
+    entry ignore
     fn ignore(c.0: enum, s.1: obj) -> int {
       switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
@@ -154,6 +164,7 @@ b3(r.3: obj):
 fn an_unused_unpack_field_is_released_after_the_unpack() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry first
 fn first(p.0: obj) -> obj {
   unpack p.0 (,) #0(a.1: obj, b.2: obj)
   return a.1
@@ -161,6 +172,7 @@ fn first(p.0: obj) -> obj {
 ";
     insta::assert_snapshot!(perceus_text(text), @"
     layout (,) { (,)(tobj, tobj) }
+    entry first
     fn first(p.0: obj) -> obj {
       unpack p.0 (,) #0(a.1: obj, b.2: obj)
       release p.0 (,) #0(a.1, _)
@@ -174,6 +186,7 @@ fn a_live_unpacked_value_dups_the_fields_used_later() {
     // `unpack` は値を読むだけなので、後でも使う `p` は複製しない。借りたフィールドのうち使う `b` だけを複製する
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry again
 fn again(p.0: obj) -> obj {
   unpack p.0 (,) #0(a.1: tobj, b.2: obj)
   let r.3: obj = con (,) #0(p.0, b.2)
@@ -182,6 +195,7 @@ fn again(p.0: obj) -> obj {
 ";
     insta::assert_snapshot!(perceus_text(text), @"
     layout (,) { (,)(tobj, tobj) }
+    entry again
     fn again(p.0: obj) -> obj {
       unpack p.0 (,) #0(a.1: tobj, b.2: obj)
       dup b.2
@@ -197,6 +211,7 @@ fn a_dead_scrutinee_is_released_where_its_fields_are_needed() {
     // 返す。b2 は `t` を返す所で、死んだ scrutinee を `release` で解いて `t` だけを受け取る
     let text = "\
 layout List { Nil, Cons(tobj, tobj) }
+entry describe
 fn describe(xs.0: tobj) -> tobj {
   switch xs.0 List { #0 -> b1, #1(h.1: obj, t.2: tobj) -> b2 }
 b1:
@@ -207,6 +222,7 @@ b2:
 ";
     insta::assert_snapshot!(perceus_text(text), @"
     layout List { Nil, Cons(tobj, tobj) }
+    entry describe
     fn describe(xs.0: tobj) -> tobj {
       switch xs.0 List { #0 -> b1, #1(h.1: obj, t.2: tobj) -> b2 }
     b1:
@@ -222,6 +238,7 @@ b2:
 fn a_field_used_twice_is_dupped_after_the_release() {
     let text = "\
 layout Option { None, Some(tobj) }
+entry twice
 fn twice(o.0: tobj) -> obj {
   switch o.0 Option { #0 -> b1, #1(s.1: obj) -> b2 }
 b1:
@@ -234,6 +251,7 @@ b2:
 ";
     insta::assert_snapshot!(perceus_text(text), @r#"
     layout Option { None, Some(tobj) }
+    entry twice
     fn twice(o.0: tobj) -> obj {
       switch o.0 Option { #0 -> b1, #1(s.1: obj) -> b2 }
     b1:
@@ -254,6 +272,7 @@ fn a_retained_owner_is_resolved_before_a_call() {
     // `o.0` は呼び出しの後で使わず、`s.1` だけが生きているので、呼び出しの前に `o.0` を解いて `s.1` を受け取る
     let text = "\
 layout Option { None, Some(tobj) }
+entry keep
 fn keep(o.0: tobj) -> obj {
   switch o.0 Option { #0 -> b1, #1(s.1: obj) -> b2 }
 b1:
@@ -269,6 +288,10 @@ fn k(a.0: int) -> int {
 ";
     insta::assert_snapshot!(perceus_text(text), @r#"
     layout Option { None, Some(tobj) }
+    entry keep
+    fn k(a.0: int) -> int {
+      return a.0
+    }
     fn keep(o.0: tobj) -> obj {
       switch o.0 Option { #0 -> b1, #1(s.1: obj) -> b2 }
     b1:
@@ -280,15 +303,13 @@ fn k(a.0: int) -> int {
       let n.3: int = call k(1)
       return s.1
     }
-    fn k(a.0: int) -> int {
-      return a.0
-    }
     "#);
 }
 
 #[test]
 fn an_unused_call_result_is_released() {
     let text = "\
+entry run
 fn run(s.0: obj, n.1: int) -> int {
   let r.2: obj = call echo(s.0)
   let m.3: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
@@ -298,22 +319,24 @@ fn echo(s.0: obj) -> obj {
   return s.0
 }
 ";
-    insta::assert_snapshot!(perceus_text(text), @"
-    fn run(s.0: obj, n.1: int) -> int {
-      let r.2: obj = call echo(s.0)
-      decref r.2
-      let m.3: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
-      return m.3
-    }
+    insta::assert_snapshot!(perceus_text(text), @r#"
+    entry run
     fn echo(s.0: obj) -> obj {
       return s.0
     }
-    ");
+    fn run(s.0: obj, n.1: int) -> int {
+      let r.2: obj = call echo(s.0)
+      decref r.2
+      let m.3: int = extern "core.Prelude.Num Int.+"(n.1, 1)
+      return m.3
+    }
+    "#);
 }
 
 #[test]
 fn an_argument_used_after_the_call_is_dupped() {
     let text = "\
+entry around
 fn around(s.0: obj) -> obj {
   let t.1: obj = call echo(s.0)
   let u.2: obj = extern core.Prelude.++(t.1, s.0)
@@ -324,6 +347,7 @@ fn echo(s.0: obj) -> obj {
 }
 ";
     insta::assert_snapshot!(perceus_text(text), @"
+    entry around
     fn around(s.0: obj) -> obj {
       dup s.0
       let t.1: obj = call echo(s.0)
@@ -344,6 +368,7 @@ fn a_field_passed_to_an_arm_and_used_after_it_is_dupped_before_the_jump() {
 layout Option { None, Some(tobj) }
 layout core.Prelude.Bool { False, True }
 layout (,) { (,)(tobj, tobj) }
+entry pair
 fn pair(o.0: tobj, c.1: enum) -> obj {
   switch o.0 Option { #0 -> b1, #1(v.2: obj) -> b2 }
 b1:
@@ -362,9 +387,10 @@ b5(x.5: obj):
 }
 ";
     insta::assert_snapshot!(perceus_text(text), @r#"
+    layout (,) { (,)(tobj, tobj) }
     layout Option { None, Some(tobj) }
     layout core.Prelude.Bool { False, True }
-    layout (,) { (,)(tobj, tobj) }
+    entry pair
     fn pair(o.0: tobj, c.1: enum) -> obj {
       switch o.0 Option { #0 -> b1, #1(v.2: obj) -> b2 }
     b1:
@@ -391,6 +417,7 @@ b5(x.5: obj):
 #[test]
 fn a_tail_call_that_passes_a_variable_twice_dups_it_once() {
     let text = "\
+entry both
 fn both(s.0: obj) -> obj {
   tail call join(s.0, s.0)
 }
@@ -400,6 +427,7 @@ fn join(a.0: obj, b.1: obj) -> obj {
 }
 ";
     insta::assert_snapshot!(perceus_text(text), @"
+    entry both
     fn both(s.0: obj) -> obj {
       dup s.0
       tail call join(s.0, s.0)
@@ -415,25 +443,28 @@ fn join(a.0: obj, b.1: obj) -> obj {
 fn an_unboxed_value_that_dies_is_released_after_the_unbox() {
     // `unbox` は値を読むだけなので、最後の使いなら読んだ直後に手放す
     let text = "\
+entry f
 fn f(b.0: tobj) -> int {
   let n.1: int = unbox b.0
   let m.2: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
   return m.2
 }
 ";
-    insta::assert_snapshot!(perceus_text(text), @"
+    insta::assert_snapshot!(perceus_text(text), @r#"
+    entry f
     fn f(b.0: tobj) -> int {
       let n.1: int = unbox b.0
       decref b.0
-      let m.2: int = extern \"core.Prelude.Num Int.+\"(n.1, 1)
+      let m.2: int = extern "core.Prelude.Num Int.+"(n.1, 1)
       return m.2
     }
-    ");
+    "#);
 }
 
 #[test]
 fn an_unboxed_value_used_later_is_neither_dupped_nor_released() {
     let text = "\
+entry f
 fn f(b.0: tobj) -> tobj {
   let n.1: int = unbox b.0
   let s.2: obj = extern \"core.Prelude.Show Int.show\"(n.1)
@@ -450,6 +481,7 @@ fn an_unboxed_field_stays_borrowed_and_its_owner_is_decrefed_after_it() {
     // 持ち主の `o` を `decref` する
     let text = "\
 layout Option { None, Some(tobj) }
+entry f
 fn f(o.0: tobj) -> int {
   switch o.0 Option { #0 -> b1, #1(x.1: tobj) -> b2 }
 b1:
@@ -461,6 +493,7 @@ b2:
 ";
     insta::assert_snapshot!(perceus_text(text), @"
     layout Option { None, Some(tobj) }
+    entry f
     fn f(o.0: tobj) -> int {
       switch o.0 Option { #0 -> b1, #1(x.1: tobj) -> b2 }
     b1:
@@ -481,7 +514,7 @@ b2:
 fn twenty_thousand_conditions_are_rewritten() {
     const CONDITIONS: u32 = 20_000;
     let mut text = String::from(
-        "layout core.Prelude.Bool { False, True }\nfn entry$main(b.0: enum, s.1: obj) -> obj {\n",
+        "layout core.Prelude.Bool { False, True }\nentry entry$main\nfn entry$main(b.0: enum, s.1: obj) -> obj {\n",
     );
     for n in 0..CONDITIONS {
         let base = 3 * n;
@@ -512,6 +545,7 @@ fn a_field_of_a_live_scrutinee_is_dupped_where_it_is_consumed() {
     let text = "\
 layout Option { None, Some(tobj) }
 layout (,) { (,)(tobj, tobj) }
+entry f
 fn f(o.0: tobj, y.1: obj) -> obj {
   switch o.0 Option { #0 -> b1, #1(s.2: obj) -> b2 }
 b1:
@@ -522,8 +556,9 @@ b2:
 }
 ";
     insta::assert_snapshot!(perceus_text(text), @"
-    layout Option { None, Some(tobj) }
     layout (,) { (,)(tobj, tobj) }
+    layout Option { None, Some(tobj) }
+    entry f
     fn f(o.0: tobj, y.1: obj) -> obj {
       switch o.0 Option { #0 -> b1, #1(s.2: obj) -> b2 }
     b1:
@@ -542,8 +577,8 @@ b2:
 #[should_panic(expected = "a switch with tag cases has a layout")]
 fn a_tag_switch_without_a_layout_stops_perceus() {
     // `release` に写す `Ctor` が決まらない。黙って飛ばすと、フィールドを所有にする `release` が抜ける
-    let mut program = parse(
-        "fn f(d.0: tobj) -> obj {\n  switch d.0 { #0 -> b1, #1(x.1: obj) -> b2 }\nb1:\n  let e.2: obj = const \"e\"\n  return e.2\nb2:\n  return x.1\n}\n",
+    let mut program = read(
+        "entry f\nfn f(d.0: tobj) -> obj {\n  switch d.0 { #0 -> b1, #1(x.1: obj) -> b2 }\nb1:\n  let e.2: obj = const \"e\"\n  return e.2\nb2:\n  return x.1\n}\n",
     )
     .unwrap_or_else(|error| panic!("{error}"));
     perceus(&mut program);
@@ -555,14 +590,14 @@ fn prims_read_borrowed_arguments_and_consume_the_rest() {
     // 入らない。`ev_retire`は引数を消費する (docs/spec/lir.mdの「基本操作」)
     let text = format!(
         "\
-fn f(e.0: ev lin) -> tobj poly {{
+{ENTRY}fn f(e.0: ev lin) -> tobj poly {{
   let w.1: evv = prim ev_take_evv(e.0)
   let u.2: unit = prim evv_set(w.1)
   let s.3: tobj poly = prim ev_last_state(e.0)
   let h.4: rev = prim ev_retire(e.0)
   return s.3
 }}
-{ENTRY}"
+"
     );
     insta::assert_snapshot!(function(&perceus_text(&text), "f"), @"
     fn f(e.0: ev lin) -> tobj poly {
@@ -583,12 +618,12 @@ fn a_borrowed_prim_argument_is_read() {
     // 渡す基本操作はない
     let shown = perceus_text(&format!(
         "\
-fn f(e.0: cev) -> unit {{
+{ENTRY}fn f(e.0: cev) -> unit {{
   let s.1: tobj poly = prim ev_take_state(e.0)
   let u.2: unit = prim ev_set_state(e.0, s.1)
   return u.2
 }}
-{ENTRY}"
+"
     ));
     assert!(!shown.contains("dup e.0"), "{shown}");
     insta::assert_snapshot!(function(&shown, "f"), @"
@@ -608,6 +643,7 @@ fn a_field_is_released_from_a_dead_owner_without_a_dup() {
     let shown = perceus_text(
         "\
 layout W { W(obj, int) }
+entry f
 fn f(w.0: obj lin) -> unit {
   unpack w.0 W #0(h.1: obj lin, n.2: int)
   let u.3: unit = extern std.FileIn.close(h.1)
@@ -618,6 +654,7 @@ fn f(w.0: obj lin) -> unit {
     assert!(!shown.contains("dup h.1"), "{shown}");
     insta::assert_snapshot!(shown, @"
     layout W { W(obj, int) }
+    entry f
     fn f(w.0: obj lin) -> unit {
       unpack w.0 W #0(h.1: obj lin, n.2: int)
       release w.0 W #0(h.1, _)
@@ -634,6 +671,7 @@ fn an_intermediate_target_leaves_the_fields_borrowed() {
         "\
 layout core.Prelude.Bool { False, True }
 layout Option { None, Some(tobj) }
+entry f
 fn f(o.0: tobj, c.1: enum) -> tobj {
   switch o.0 Option { #0 -> b1, #1(x.2: tobj) -> b2 }
 b1:
@@ -649,8 +687,9 @@ b4:
     );
     assert!(!shown.contains("dup x.2"), "{shown}");
     insta::assert_snapshot!(shown, @"
-    layout core.Prelude.Bool { False, True }
     layout Option { None, Some(tobj) }
+    layout core.Prelude.Bool { False, True }
+    entry f
     fn f(o.0: tobj, c.1: enum) -> tobj {
       switch o.0 Option { #0 -> b1, #1(x.2: tobj) -> b2 }
     b1:
@@ -672,6 +711,7 @@ fn a_field_that_is_only_read_gets_no_rc_instruction() {
     let shown = perceus_text(
         "\
 layout Box { Box(tobj) }
+entry f
 fn f(b.0: obj) -> int {
   unpack b.0 Box #0(t.1: tobj)
   let n.2: int = unbox t.1
@@ -683,6 +723,7 @@ fn f(b.0: obj) -> int {
     assert!(!shown.contains("dup"), "{shown}");
     insta::assert_snapshot!(shown, @"
     layout Box { Box(tobj) }
+    entry f
     fn f(b.0: obj) -> int {
       unpack b.0 Box #0(t.1: tobj)
       let n.2: int = unbox t.1
@@ -699,6 +740,7 @@ fn a_field_stays_borrowed_across_a_call_while_its_owner_is_needed() {
     let shown = perceus_text(
         "\
 layout Pair { Pair(obj, obj) }
+entry g
 fn g(s.0: obj) -> obj {
   return s.0
 }
@@ -717,15 +759,16 @@ fn live_owner(p.0: obj) -> obj {
     );
     insta::assert_snapshot!(shown, @"
     layout Pair { Pair(obj, obj) }
-    fn g(s.0: obj) -> obj {
-      return s.0
-    }
+    entry g
     fn dead_owner(p.0: obj) -> obj {
       unpack p.0 Pair #0(a.1: obj, b.2: obj)
       release p.0 Pair #0(a.1, b.2)
       let r.3: obj = call g(a.1)
       decref r.3
       return b.2
+    }
+    fn g(s.0: obj) -> obj {
+      return s.0
     }
     fn live_owner(p.0: obj) -> obj {
       unpack p.0 Pair #0(a.1: obj, b.2: obj)
@@ -746,6 +789,7 @@ fn a_field_live_at_a_join_is_owned_before_the_jump() {
         "\
 layout core.Prelude.Bool { False, True }
 layout Pair { Pair(obj, obj) }
+entry f
 fn f(p.0: obj, c.1: enum) -> obj {
   unpack p.0 Pair #0(a.2: obj, b.3: obj)
   switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
@@ -761,8 +805,9 @@ b3(r.5: obj):
 ",
     );
     insta::assert_snapshot!(shown, @r#"
-    layout core.Prelude.Bool { False, True }
     layout Pair { Pair(obj, obj) }
+    layout core.Prelude.Bool { False, True }
+    entry f
     fn f(p.0: obj, c.1: enum) -> obj {
       unpack p.0 Pair #0(a.2: obj, b.3: obj)
       switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
@@ -789,6 +834,7 @@ fn a_field_live_after_its_owner_is_consumed_is_dupped_before() {
 layout Box { Box(obj) }
 layout Option { None, Some(tobj) }
 layout (,) { (,)(tobj, tobj) }
+entry g
 fn g(b.0: obj) -> obj {
   unpack b.0 Box #0(s.1: obj)
   let d.2: tobj = con Option #1(b.0)
@@ -802,9 +848,10 @@ fn g(b.0: obj) -> obj {
         "{shown}"
     );
     insta::assert_snapshot!(shown, @"
+    layout (,) { (,)(tobj, tobj) }
     layout Box { Box(obj) }
     layout Option { None, Some(tobj) }
-    layout (,) { (,)(tobj, tobj) }
+    entry g
     fn g(b.0: obj) -> obj {
       unpack b.0 Box #0(s.1: obj)
       dup s.1
@@ -821,6 +868,7 @@ fn nested_values_are_released_from_the_parent_down() {
         "\
 layout Outer { Outer(obj) }
 layout Inner { Inner(obj, int) }
+entry f
 fn f(o.0: obj) -> obj {
   unpack o.0 Outer #0(c.1: obj)
   unpack c.1 Inner #0(g.2: obj, n.3: int)
@@ -834,8 +882,9 @@ fn f(o.0: obj) -> obj {
         "{shown}"
     );
     insta::assert_snapshot!(shown, @"
-    layout Outer { Outer(obj) }
     layout Inner { Inner(obj, int) }
+    layout Outer { Outer(obj) }
+    entry f
     fn f(o.0: obj) -> obj {
       unpack o.0 Outer #0(c.1: obj)
       unpack c.1 Inner #0(g.2: obj, n.3: int)
@@ -855,6 +904,7 @@ fn a_descendant_under_a_needed_field_is_dupped_before_the_release() {
 layout Outer { Outer(obj) }
 layout Inner { Inner(obj, int) }
 layout Pair { Pair(obj, obj) }
+entry f
 fn f(o.0: obj) -> obj {
   unpack o.0 Outer #0(c.1: obj)
   unpack c.1 Inner #0(g.2: obj, n.3: int)
@@ -868,9 +918,10 @@ fn f(o.0: obj) -> obj {
         "{shown}"
     );
     insta::assert_snapshot!(shown, @"
-    layout Outer { Outer(obj) }
     layout Inner { Inner(obj, int) }
+    layout Outer { Outer(obj) }
     layout Pair { Pair(obj, obj) }
+    entry f
     fn f(o.0: obj) -> obj {
       unpack o.0 Outer #0(c.1: obj)
       unpack c.1 Inner #0(g.2: obj, n.3: int)
@@ -889,6 +940,7 @@ fn two_variables_of_one_slot_keep_one_name_in_the_release() {
     let shown = perceus_text(
         "\
 layout P { P(obj, int) }
+entry f
 fn f(p.0: obj) -> obj {
   unpack p.0 P #0(a.1: obj, n.2: int)
   unpack p.0 P #0(b.3: obj, m.4: int)
@@ -901,6 +953,7 @@ fn f(p.0: obj) -> obj {
     assert!(shown.contains("release p.0 P #0(a.1, _)"), "{shown}");
     insta::assert_snapshot!(shown, @"
     layout P { P(obj, int) }
+    entry f
     fn f(p.0: obj) -> obj {
       unpack p.0 P #0(a.1: obj, n.2: int)
       unpack p.0 P #0(b.3: obj, m.4: int)
@@ -920,6 +973,7 @@ fn the_owner_of_a_borrowed_scrutinee_is_kept_at_the_target() {
         "\
 layout Option { None, Some(tobj) }
 layout W { W(tobj) }
+entry f
 fn f(x.0: obj) -> tobj {
   unpack x.0 W #0(h.1: tobj)
   switch h.1 Option { #0 -> b1, #1(v.2: tobj) -> b2 }
@@ -933,6 +987,7 @@ b2:
     insta::assert_snapshot!(shown, @"
     layout Option { None, Some(tobj) }
     layout W { W(tobj) }
+    entry f
     fn f(x.0: obj) -> tobj {
       unpack x.0 W #0(h.1: tobj)
       switch h.1 Option { #0 -> b1, #1(v.2: tobj) -> b2 }
@@ -956,6 +1011,7 @@ fn a_field_of_another_constructor_of_the_parent_is_dupped() {
         "\
 layout E { L(tobj), R(tobj, tobj) }
 layout P { P(tobj, tobj) }
+entry f
 fn f(x.0: obj) -> obj {
   switch x.0 E { #0(a.1: tobj) -> b1, #1(b.2: tobj, c.3: tobj) -> b3 }
 b1:
@@ -975,6 +1031,7 @@ b4:
     insta::assert_snapshot!(shown, @"
     layout E { L(tobj), R(tobj, tobj) }
     layout P { P(tobj, tobj) }
+    entry f
     fn f(x.0: obj) -> obj {
       switch x.0 E { #0(a.1: tobj) -> b1, #1(b.2: tobj, c.3: tobj) -> b3 }
     b1:
@@ -1002,6 +1059,7 @@ fn a_descendant_under_an_owned_field_is_dupped_when_the_owner_is_resolved() {
 layout Outer { Outer(obj) }
 layout Inner { Inner(obj, int) }
 layout Pair { Pair(obj, obj) }
+entry f
 fn f(o.0: obj, k.1: obj) -> obj {
   unpack o.0 Outer #0(c.2: obj)
   unpack c.2 Inner #0(g.3: obj, n.4: int)
@@ -1016,9 +1074,10 @@ fn f(o.0: obj, k.1: obj) -> obj {
     assert!(shown.contains("dup g.3"), "{shown}");
     assert!(!shown.contains("release"), "{shown}");
     insta::assert_snapshot!(shown, @"
-    layout Outer { Outer(obj) }
     layout Inner { Inner(obj, int) }
+    layout Outer { Outer(obj) }
     layout Pair { Pair(obj, obj) }
+    entry f
     fn f(o.0: obj, k.1: obj) -> obj {
       unpack o.0 Outer #0(c.2: obj)
       unpack c.2 Inner #0(g.3: obj, n.4: int)
@@ -1040,7 +1099,8 @@ fn a_long_chain_of_borrowed_switches_is_rewritten_in_linear_time() {
     // 借りたフィールドへの `switch` が深く連なる形。行き先に写す状態は、所有と持ち主ごとの生きている借りた変数
     // だけなので、時間は深さに比例する (spec の「時間」)
     const DEPTH: usize = 20000;
-    let mut text = String::from("layout Option { None, Some(tobj) }\nfn f(v.0: tobj) -> tobj {\n");
+    let mut text =
+        String::from("layout Option { None, Some(tobj) }\nentry f\nfn f(v.0: tobj) -> tobj {\n");
     // ブロック b(2k+1) は `None` の行き先で `()` を返し、b(2k+2) は次のフィールドへの `switch` を続ける
     for k in 0..DEPTH {
         if k > 0 {
@@ -1085,7 +1145,7 @@ fn assert_linear_in_live_variables(generate: fn(usize) -> String) {
 /// n 個の引数が使う所まで生き、各文が死ぬ累積を消費する。フィールドはない。
 fn many_live_parameters(n: usize) -> String {
     let params: Vec<String> = (0..n).map(|i| format!("a.{i}: obj")).collect();
-    let mut text = format!("fn f({}) -> obj {{\n", params.join(", "));
+    let mut text = format!("entry f\nfn f({}) -> obj {{\n", params.join(", "));
     let mut acc = "a.0".to_string();
     for i in 1..n {
         let var = format!("s.{}", n + i);
@@ -1100,7 +1160,7 @@ fn many_live_parameters(n: usize) -> String {
 
 /// 1つの持ち主から同じスロットを n 回借り、1つずつ `unbox` で読む。読むたびに、持ち主に属する変数が残るかを確かめる。
 fn many_reads_of_one_owner(n: usize) -> String {
-    let mut text = String::from("layout Box { Box(tobj) }\nfn f(b.0: obj) -> int {\n");
+    let mut text = String::from("layout Box { Box(tobj) }\nentry f\nfn f(b.0: obj) -> int {\n");
     for i in 1..=n {
         text.push_str(&format!("  unpack b.0 Box #0(t.{i}: tobj)\n"));
     }
@@ -1115,7 +1175,7 @@ fn many_reads_of_one_owner(n: usize) -> String {
 fn many_owners_resolved_one_by_one(n: usize) -> String {
     let params: Vec<String> = (0..n).map(|i| format!("p.{i}: obj")).collect();
     let mut text = format!(
-        "layout Box {{ Box(obj) }}\nfn f({}) -> obj {{\n",
+        "layout Box {{ Box(obj) }}\nentry f\nfn f({}) -> obj {{\n",
         params.join(", ")
     );
     for i in 0..n {
@@ -1155,6 +1215,7 @@ fn a_field_live_after_a_call_that_consumes_its_owner_is_dupped_before_it() {
     let shown = perceus_text(
         "\
 layout Pair { Pair(obj, obj) }
+entry g
 fn g(s.0: obj) -> obj {
   return s.0
 }
@@ -1168,15 +1229,16 @@ fn f(p.0: obj) -> obj {
     );
     insta::assert_snapshot!(shown, @"
     layout Pair { Pair(obj, obj) }
-    fn g(s.0: obj) -> obj {
-      return s.0
-    }
+    entry g
     fn f(p.0: obj) -> obj {
       unpack p.0 Pair #0(a.1: obj, b.2: obj)
       dup b.2
       let r.3: obj = call g(p.0)
       let q.4: obj = con Pair #0(r.3, b.2)
       return q.4
+    }
+    fn g(s.0: obj) -> obj {
+      return s.0
     }
     ");
 }
@@ -1187,6 +1249,7 @@ fn a_field_live_after_a_call_that_consumes_its_parent_is_owned_by_resolving_the_
     let shown = perceus_text(
         "\
 layout Pair { Pair(obj, obj) }
+entry g
 fn g(s.0: obj) -> obj {
   return s.0
 }
@@ -1201,6 +1264,7 @@ fn h(p.0: obj) -> obj {
     );
     insta::assert_snapshot!(shown, @"
     layout Pair { Pair(obj, obj) }
+    entry g
     fn g(s.0: obj) -> obj {
       return s.0
     }
@@ -1223,18 +1287,20 @@ fn a_variable_lent_and_consumed_by_one_statement_is_dupped() {
     // (docs/spec/lir.mdの「extern の借用」)。基本操作は、借りる引数と消費する引数が同じReprを持たない
     let shown = perceus_text(
         "\
+entry f
 fn f(b.0: obj) -> obj {
-  let r.1: obj = extern \"std.Bytes.append_slice\"(0, 1, b.0, b.0)
+  let r.1: obj = extern std.Bytes.append_slice(0, 1, b.0, b.0)
   return r.1
 }
 fn g(b.0: obj) -> obj {
-  let r.1: obj = extern \"std.Bytes.append_slice\"(0, 1, b.0, b.0)
-  let s.2: obj = extern \"std.Bytes.append_slice\"(0, 1, b.0, r.1)
+  let r.1: obj = extern std.Bytes.append_slice(0, 1, b.0, b.0)
+  let s.2: obj = extern std.Bytes.append_slice(0, 1, b.0, r.1)
   return s.2
 }
 ",
     );
     insta::assert_snapshot!(shown, @"
+    entry f
     fn f(b.0: obj) -> obj {
       dup b.0
       let r.1: obj = extern std.Bytes.append_slice(0, 1, b.0, b.0)
@@ -1257,19 +1323,21 @@ fn perceus_leaves_a_borrowed_extern_argument_owned() {
     // 直後で `decref` する (docs/spec/lir.md の「extern の借用」)
     let shown = perceus_text(
         "\
+entry again
 fn again(a.0: obj) -> obj {
-  let x.1: tobj = extern \"std.Array.get\"(a.0, 0)
-  let b.2: obj = extern \"std.Array.set\"(a.0, 1, x.1)
+  let x.1: tobj = extern std.Array.get(a.0, 0)
+  let b.2: obj = extern std.Array.set(a.0, 1, x.1)
   return b.2
 }
 fn last(a.0: obj) -> tobj {
-  let x.1: tobj = extern \"std.Array.get\"(a.0, 0)
+  let x.1: tobj = extern std.Array.get(a.0, 0)
   return x.1
 }
 ",
     );
     assert!(!shown.contains("dup a.0"), "{shown}");
     insta::assert_snapshot!(shown, @"
+    entry again
     fn again(a.0: obj) -> obj {
       let x.1: tobj = extern std.Array.get(a.0, 0)
       let b.2: obj = extern std.Array.set(a.0, 1, x.1)
@@ -1290,6 +1358,7 @@ fn an_unboxed_box_is_released_with_its_named_leaves() {
     // (docs/spec/lir.md の「Perceus」)
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry g
 fn g(a.0: obj) -> obj {
   return a.0
 }
@@ -1301,11 +1370,11 @@ internal uniform from 0 fn f(p.0: (,){obj, obj}) -> obj {
 }
 ";
     insta::assert_snapshot!(function(&passes_text(text, Pass::Perceus), "f"), @"
-    internal uniform from 0 fn f(p.5: tobj) -> obj {
-      let (p.0.6: obj, p.1.7: obj) = unbox p.5 (,)
-      release unboxed p.5 (,) #0(p.0.6, p.1.7)
-      let c.3: obj = call g(p.0.6)
-      let d.4: obj = extern core.Prelude.++(c.3, p.1.7)
+    internal uniform from 0 fn f(p.0: tobj) -> obj {
+      let (p.0.1: obj, p.1.2: obj) = unbox p.0 (,)
+      release unboxed p.0 (,) #0(p.0.1, p.1.2)
+      let c.3: obj = call g(p.0.1)
+      let d.4: obj = extern core.Prelude.++(c.3, p.1.2)
       return d.4
     }
     ");
@@ -1319,6 +1388,7 @@ fn a_lin_box_unboxed_before_a_switch_is_dropped_only_where_it_is_not_consumed() 
     let text = "\
 layout Tok { Tok(int, float) }
 layout core.Prelude.Bool { False, True }
+entry g
 fn g(n.0: int) -> int {
   return n.0
 }
@@ -1336,17 +1406,17 @@ b2:
 ";
     insta::assert_snapshot!(function(&passes_text(text, Pass::Perceus), "f"), @"
     internal uniform from 2 fn f(k.0: obj, c.1: enum, u.2: unit) -> tobj lin {
-      let b.8: tobj = box 1
-      let t.9: tobj lin = apply k.0(b.8)
-      let (t.0.11: int, t.1.12: float) = unbox t.9 Tok
+      let b.3: tobj = box 1
+      let t.4: tobj lin = apply k.0(b.3)
+      let (t.0.5: int, t.1.6: float) = unbox t.4 Tok
       switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let u.13: unit = drop t.9
-      let m.6: int = call g(t.0.11)
-      let s.10: obj lin = con Tok #0(m.6, t.1.12)
-      return s.10
+      let u.7: unit = drop t.4
+      let m.8: int = call g(t.0.5)
+      let s.9: obj lin = con Tok #0(m.8, t.1.6)
+      return s.9
     b2:
-      return t.9
+      return t.4
     }
     ");
 }
@@ -1360,6 +1430,7 @@ fn a_borrowed_leaf_word_is_named_or_dupped_around_its_lin_box() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
 layout Option { None, Some(tobj) }
+entry named
 internal uniform from 0 fn named(p.0: (,){float, float} lin) -> tobj {
   unpack p.0 (,) #0(a.1: float, b.2: float)
   let q.3: (,){float, float} = con (,) #0(a.1, a.1)
@@ -1376,24 +1447,24 @@ internal uniform from 0 fn dupped(p.0: (,){float, float} lin) -> obj lin {
 ";
     let shown = passes_text(text, Pass::Perceus);
     insta::assert_snapshot!(function(&shown, "named"), @"
-    internal uniform from 0 fn named(p.5: tobj lin) -> tobj {
-      let (p.0.7: tobj, _) = unbox p.5 (,)
-      release unboxed p.5 (,) #0(p.0.7, _)
-      dup p.0.7
-      let q.6: obj = con (,) #0(p.0.7, p.0.7)
-      let o.4: tobj = con Option #1(q.6)
-      return o.4
+    internal uniform from 0 fn named(p.0: tobj lin) -> tobj {
+      let (p.0.1: tobj, _) = unbox p.0 (,)
+      release unboxed p.0 (,) #0(p.0.1, _)
+      dup p.0.1
+      let q.2: obj = con (,) #0(p.0.1, p.0.1)
+      let o.3: tobj = con Option #1(q.2)
+      return o.3
     }
     ");
     insta::assert_snapshot!(function(&shown, "dupped"), @"
-    internal uniform from 0 fn dupped(p.6: tobj lin) -> obj lin {
-      let (p.0.8: tobj, _) = unbox p.6 (,)
-      dup p.0.8
-      dup p.0.8
-      let q.7: obj = con (,) #0(p.0.8, p.0.8)
-      let o.4: tobj = con Option #1(q.7)
-      let r.5: obj lin = con (,) #0(o.4, p.6)
-      return r.5
+    internal uniform from 0 fn dupped(p.0: tobj lin) -> obj lin {
+      let (p.0.1: tobj, _) = unbox p.0 (,)
+      dup p.0.1
+      dup p.0.1
+      let q.2: obj = con (,) #0(p.0.1, p.0.1)
+      let o.3: tobj = con Option #1(q.2)
+      let r.4: obj lin = con (,) #0(o.3, p.0)
+      return r.4
     }
     ");
 }
@@ -1405,6 +1476,7 @@ fn a_lin_box_whose_leaves_are_unused_is_still_dropped_on_its_path() {
     let text = "\
 layout Tok { Tok(int, float) }
 layout core.Prelude.Bool { False, True }
+entry f
 internal uniform from 2 fn f(k.0: obj, c.1: enum, u.2: unit) -> Tok{int, float} lin {
   let t.3: Tok{int, float} lin = apply k.0(1)
   unpack t.3 Tok #0(n.4: int, x.5: float)
@@ -1418,16 +1490,16 @@ b2:
 ";
     insta::assert_snapshot!(function(&passes_text(text, Pass::Perceus), "f"), @"
     internal uniform from 2 fn f(k.0: obj, c.1: enum, u.2: unit) -> tobj lin {
-      let b.7: tobj = box 1
-      let t.8: tobj lin = apply k.0(b.7)
-      let (_, _) = unbox t.8 Tok
+      let b.3: tobj = box 1
+      let t.4: tobj lin = apply k.0(b.3)
+      let (_, _) = unbox t.4 Tok
       switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let u.12: unit = drop t.8
-      let s.9: obj lin = con Tok #0(1, 2.0)
-      return s.9
+      let u.5: unit = drop t.4
+      let s.6: obj lin = con Tok #0(1, 2.0)
+      return s.6
     b2:
-      return t.8
+      return t.4
     }
     ");
 }
@@ -1439,6 +1511,7 @@ fn a_lin_box_unboxed_before_a_switch_is_released_with_the_leaf_its_path_uses() {
     let text = "\
 layout Tok { Tok(tobj, float) }
 layout core.Prelude.Bool { False, True }
+entry g
 fn g(s.0: obj) -> int {
   return 1
 }
@@ -1457,19 +1530,19 @@ b2:
 ";
     insta::assert_snapshot!(function(&passes_text(text, Pass::Perceus), "f"), @r#"
     internal uniform from 2 fn f(k.0: obj, c.1: enum, u.2: unit) -> tobj lin {
-      let b.9: tobj = box 1
-      let t.10: tobj lin = apply k.0(b.9)
-      let (t.0.12: obj, t.1.13: float) = unbox t.10 Tok
+      let b.3: tobj = box 1
+      let t.4: tobj lin = apply k.0(b.3)
+      let (t.0.5: obj, t.1.6: float) = unbox t.4 Tok
       switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      release unboxed t.10 Tok #0(t.0.12, _)
-      let m.6: int = call g(t.0.12)
-      decref t.0.12
-      let o.7: obj = const "x"
-      let r.11: obj lin = con Tok #0(o.7, t.1.13)
-      return r.11
+      release unboxed t.4 Tok #0(t.0.5, _)
+      let m.7: int = call g(t.0.5)
+      decref t.0.5
+      let o.8: obj = const "x"
+      let r.9: obj lin = con Tok #0(o.8, t.1.6)
+      return r.9
     b2:
-      return t.10
+      return t.4
     }
     "#);
 }
@@ -1480,6 +1553,7 @@ fn a_par_consumes_its_children() {
     // (docs/spec/lir.md の「Kind の印の検査」)
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry f
 fn f(c.0: tobj, l.1: tobj lin) -> obj {
   let t.2: obj = par (,) #0(c.0, l.1)
   let u.3: obj = con (,) #0(t.2, c.0)
@@ -1488,6 +1562,7 @@ fn f(c.0: tobj, l.1: tobj lin) -> obj {
 ";
     insta::assert_snapshot!(perceus_text(text), @"
     layout (,) { (,)(tobj, tobj) }
+    entry f
     fn f(c.0: tobj, l.1: tobj lin) -> obj {
       dup c.0
       let t.2: obj = par (,) #0(c.0, l.1)
@@ -1500,12 +1575,12 @@ fn f(c.0: tobj, l.1: tobj lin) -> obj {
 /// 入力は貸された引数の印を持つので、借用の段のverifier (`verify_borrowed`) を通ることを確かめる。出力は所有の段の
 /// verifierを通る。所有の段は、貸された引数の静的な規則も確かめる。
 fn perceus_borrowed_text(text: &str) -> String {
-    let mut program = parse(text).unwrap_or_else(|error| panic!("{error}"));
+    let mut program = read(text).unwrap_or_else(|error| panic!("{error}"));
     if let Err(error) = verify_borrowed(&program) {
         panic!("the input must verify: {error}\n{text}");
     }
     perceus(&mut program);
-    let shown = pretty(&program);
+    let shown = write(&erase_origins(&program));
     if let Err(error) = verify(&program) {
         panic!("the output must verify: {error}\n{shown}");
     }
@@ -1517,8 +1592,9 @@ fn a_reader_of_a_borrowed_parameter_gets_no_rc_instruction() {
     // 貸された引数を読むだけの関数にはRCの命令が付かない。ほかの読む関数や末尾呼び出しに貸しても、何も足さない
     let shown = perceus_borrowed_text(
         "\
+entry len
 fn len(borrowed s.0: obj) -> int {
-  let n.1: int = extern \"std.String.byte_length\"(s.0)
+  let n.1: int = extern std.String.byte_length(s.0)
   return n.1
 }
 fn twice(borrowed s.0: obj) -> int {
@@ -1536,6 +1612,10 @@ fn last(borrowed s.0: obj) -> int {
 ",
     );
     insta::assert_snapshot!(shown, @r#"
+    entry len
+    fn last(borrowed s.0: obj) -> int {
+      tail call len(s.0)
+    }
     fn len(borrowed s.0: obj) -> int {
       let n.1: int = extern std.String.byte_length(s.0)
       return n.1
@@ -1549,9 +1629,6 @@ fn last(borrowed s.0: obj) -> int {
     fn unused(borrowed s.0: obj) -> int {
       return 0
     }
-    fn last(borrowed s.0: obj) -> int {
-      tail call len(s.0)
-    }
     "#);
 }
 
@@ -1560,6 +1637,7 @@ fn a_consumed_borrowed_parameter_is_dupped_once_per_use() {
     // 貸された引数は所有にならない。消費する使いごとに、最後の使いでも、命令の直前に`dup`を1つ置く
     let shown = perceus_borrowed_text(
         "\
+entry twice
 fn twice(borrowed s.0: obj) -> obj {
   let t.1: obj = extern core.Prelude.++(s.0, s.0)
   let u.2: obj = extern core.Prelude.++(s.0, t.1)
@@ -1571,6 +1649,11 @@ fn same(borrowed s.0: obj) -> obj {
 ",
     );
     insta::assert_snapshot!(shown, @"
+    entry twice
+    fn same(borrowed s.0: obj) -> obj {
+      dup s.0
+      return s.0
+    }
     fn twice(borrowed s.0: obj) -> obj {
       dup s.0
       dup s.0
@@ -1578,10 +1661,6 @@ fn same(borrowed s.0: obj) -> obj {
       dup s.0
       let u.2: obj = extern core.Prelude.++(s.0, t.1)
       return u.2
-    }
-    fn same(borrowed s.0: obj) -> obj {
-      dup s.0
-      return s.0
     }
     ");
 }
@@ -1594,9 +1673,10 @@ fn a_field_of_a_borrowed_parameter_is_borrowed_from_the_caller() {
         "\
 layout Pair { Pair(obj, obj) }
 layout Option { None, Some(tobj) }
+entry first
 fn first(borrowed p.0: obj) -> obj {
   unpack p.0 Pair #0(a.1: obj, b.2: obj)
-  let n.3: int = extern \"std.String.byte_length\"(b.2)
+  let n.3: int = extern std.String.byte_length(b.2)
   return a.1
 }
 fn get(borrowed o.0: tobj, d.1: tobj) -> tobj {
@@ -1609,8 +1689,9 @@ b2:
 ",
     );
     insta::assert_snapshot!(shown, @"
-    layout Pair { Pair(obj, obj) }
     layout Option { None, Some(tobj) }
+    layout Pair { Pair(obj, obj) }
+    entry first
     fn first(borrowed p.0: obj) -> obj {
       unpack p.0 Pair #0(a.1: obj, b.2: obj)
       let n.3: int = extern std.String.byte_length(b.2)
@@ -1637,6 +1718,7 @@ fn a_borrowed_merge_parameter_is_not_owned() {
     let shown = perceus_borrowed_text(
         "\
 layout core.Prelude.Bool { False, True }
+entry pick
 fn pick(c.0: enum, borrowed s.1: obj, borrowed t.2: obj) -> int {
   switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
@@ -1644,8 +1726,8 @@ b1:
 b2:
   jump b3(t.2)
 b3(borrowed u.3: obj):
-  let n.4: int = extern \"std.String.byte_length\"(u.3)
-  let m.5: int = extern \"std.String.byte_length\"(s.1)
+  let n.4: int = extern std.String.byte_length(u.3)
+  let m.5: int = extern std.String.byte_length(s.1)
   let r.6: int = extern \"core.Prelude.Num Int.+\"(n.4, m.5)
   return r.6
 }
@@ -1663,6 +1745,18 @@ b3(u.3: obj):
     );
     insta::assert_snapshot!(shown, @r#"
     layout core.Prelude.Bool { False, True }
+    entry pick
+    fn own(c.0: enum, borrowed s.1: obj) -> obj {
+      switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      dup s.1
+      jump b3(s.1)
+    b2:
+      let t.2: obj = const "none"
+      jump b3(t.2)
+    b3(u.3: obj):
+      return u.3
+    }
     fn pick(c.0: enum, borrowed s.1: obj, borrowed t.2: obj) -> int {
       switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
@@ -1675,17 +1769,6 @@ b3(u.3: obj):
       let r.6: int = extern "core.Prelude.Num Int.+"(n.4, m.5)
       return r.6
     }
-    fn own(c.0: enum, borrowed s.1: obj) -> obj {
-      switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
-    b1:
-      dup s.1
-      jump b3(s.1)
-    b2:
-      let t.2: obj = const "none"
-      jump b3(t.2)
-    b3(u.3: obj):
-      return u.3
-    }
     "#);
 }
 
@@ -1696,8 +1779,9 @@ fn a_field_lent_by_a_call_that_consumes_its_owner_is_dupped() {
     let shown = perceus_borrowed_text(
         "\
 layout Pair { Pair(obj, obj) }
+entry g
 fn g(p.0: obj, borrowed s.1: obj) -> int {
-  let n.2: int = extern \"std.String.byte_length\"(s.1)
+  let n.2: int = extern std.String.byte_length(s.1)
   return n.2
 }
 fn f(p.0: obj) -> int {
@@ -1709,17 +1793,18 @@ fn f(p.0: obj) -> int {
     );
     insta::assert_snapshot!(shown, @"
     layout Pair { Pair(obj, obj) }
-    fn g(p.0: obj, borrowed s.1: obj) -> int {
-      decref p.0
-      let n.2: int = extern std.String.byte_length(s.1)
-      return n.2
-    }
+    entry g
     fn f(p.0: obj) -> int {
       unpack p.0 Pair #0(a.1: obj, b.2: obj)
       dup a.1
       let n.3: int = call g(p.0, a.1)
       decref a.1
       return n.3
+    }
+    fn g(p.0: obj, borrowed s.1: obj) -> int {
+      decref p.0
+      let n.2: int = extern std.String.byte_length(s.1)
+      return n.2
     }
     ");
 }
@@ -1730,8 +1815,9 @@ fn a_call_lending_an_owned_variable_is_followed_by_a_decref() {
     // `dup`しない
     let shown = perceus_borrowed_text(
         "\
+entry len
 fn len(borrowed s.0: obj) -> int {
-  let n.1: int = extern \"std.String.byte_length\"(s.0)
+  let n.1: int = extern std.String.byte_length(s.0)
   return n.1
 }
 fn last(t.0: obj) -> int {
@@ -1745,18 +1831,19 @@ fn again(t.0: obj) -> obj {
 ",
     );
     insta::assert_snapshot!(shown, @"
-    fn len(borrowed s.0: obj) -> int {
-      let n.1: int = extern std.String.byte_length(s.0)
-      return n.1
+    entry len
+    fn again(t.0: obj) -> obj {
+      let n.1: int = call len(t.0)
+      return t.0
     }
     fn last(t.0: obj) -> int {
       let n.1: int = call len(t.0)
       decref t.0
       return n.1
     }
-    fn again(t.0: obj) -> obj {
-      let n.1: int = call len(t.0)
-      return t.0
+    fn len(borrowed s.0: obj) -> int {
+      let n.1: int = extern std.String.byte_length(s.0)
+      return n.1
     }
     ");
 }
@@ -1769,8 +1856,9 @@ fn a_held_owner_of_a_field_lent_to_a_call_is_resolved_before_it() {
     let shown = perceus_borrowed_text(
         "\
 layout Pair { Pair(obj, obj) }
+entry len
 fn len(borrowed s.0: obj) -> int {
-  let n.1: int = extern \"std.String.byte_length\"(s.0)
+  let n.1: int = extern std.String.byte_length(s.0)
   return n.1
 }
 fn f(o.0: obj) -> int {
@@ -1782,16 +1870,17 @@ fn f(o.0: obj) -> int {
     );
     insta::assert_snapshot!(shown, @"
     layout Pair { Pair(obj, obj) }
-    fn len(borrowed s.0: obj) -> int {
-      let n.1: int = extern std.String.byte_length(s.0)
-      return n.1
-    }
+    entry len
     fn f(o.0: obj) -> int {
       unpack o.0 Pair #0(a.1: obj, b.2: obj)
       release o.0 Pair #0(a.1, _)
       let r.3: int = call len(a.1)
       decref a.1
       return r.3
+    }
+    fn len(borrowed s.0: obj) -> int {
+      let n.1: int = extern std.String.byte_length(s.0)
+      return n.1
     }
     ");
 }

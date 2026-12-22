@@ -22,6 +22,11 @@
 //! すべてを比べる。`con` と `closure` が束縛する変数の印が引数の印の結び以上であることはどの段でも確かめ (作る所の
 //! 検査)、`dup` と `decref` の対象が `unr` であることは所有の段で確かめる (V1)。段の分け方は
 //! docs/spec/lir.md の「Kind の印の検査」による。
+//!
+//! verifierは`text::read`が返すどのプログラムにも`Ok`か`Err`を返し、panicしない(docs/spec/lir.mdの「verifier」)。
+//! 変数、関数、ブロックの番号でスライスを引く所は、`read`が名前の参照をすべて解くことに頼る。数で書く配置、エフェクト、
+//! 操作の番号は`read`が確かめないので、表を引く所はどれも`Result`を返す。このモジュールと部品の`check`の
+//! `expect`と`unreachable!`は、どれも頼る前の検査をその場所に書く。
 
 use std::collections::BTreeMap;
 
@@ -37,8 +42,8 @@ use crate::reuse;
 use crate::syntax::{effect_text, layout_text, operation_text, prim_text, repr_text, rets_text};
 use crate::unwind::{self, UnwindPoint, Unwinds};
 use crate::{
-    Atom, Block, BlockId, Call, CasePattern, Ctor, EP_PROMPT, FnIdx, Lends, LirFn, Mark, OpRet,
-    Prim, Program, Repr, Reuse, Rhs, Stmt, StmtKind, Term, TermKind, VarId, VerifyError,
+    Atom, Block, BlockId, Call, CasePattern, Ctor, EP_PROMPT, FnIdx, Lends, LirFn, MAX_LIST, Mark,
+    OpRet, Prim, Program, Repr, Reuse, Rhs, Stmt, StmtKind, Term, TermKind, VarId, VerifyError,
     entry_function, operation,
 };
 use eml_extern::{CFunction, ExternRef, RuntimeEntry};
@@ -94,6 +99,7 @@ pub(crate) fn unwind_points(program: &Program) -> Vec<Result<Unwinds, VerifyErro
             .functions
             .iter()
             .map(|function| {
+                // `record`を立てて走らせたので、通った関数の欄はどれも表を持つ
                 walk(program, tables, &callees, function, Level::Ownership, true)
                     .map(|table| table.expect("the walk was given a recorder"))
             })
@@ -104,6 +110,7 @@ pub(crate) fn unwind_points(program: &Program) -> Vec<Result<Unwinds, VerifyErro
 /// `verify`と同じ検査を走らせ、同じ走査で関数ごとの巻き戻しの表も求める (`unwind::verified`)。
 pub(crate) fn verified(program: &Program) -> Result<Vec<Unwinds>, VerifyError> {
     verify_at(program, Level::Ownership, true).map(|unwinds| {
+        // `record`を立てて走らせたので、どの欄も表を持つ
         unwinds
             .into_iter()
             .map(|table| table.expect("the walk was given a recorder"))
@@ -119,6 +126,8 @@ fn verify_at(
     record: bool,
 ) -> Result<Vec<Option<Unwinds>>, VerifyError> {
     distinct_effects(program)?;
+    // 並びの長さは、並びの要素を1つずつ見るほかの検査より前に確かめる
+    list_lengths(program)?;
     root_abi(program)?;
     no_named_entry(program)?;
     if level >= Level::Flattened {
@@ -331,6 +340,102 @@ fn distinct_effects(program: &Program) -> Result<(), VerifyError> {
                 message: format!("the effect `{}` is declared twice", info.name),
             });
         }
+    }
+    Ok(())
+}
+
+/// プログラムが宣言する並びの長さは`MAX_LIST`以下である。エンジンはそれらをブロックの引数と命令の結果にし、16ビットで
+/// 番号を振る。操作と`cfn`の引数も同じ上限で抑える。ほかの並び(`jump`と呼び出しの引数と結果、捕獲、`con`、`switch`、`unpack`、`unbox`のフィールド、`clause`と
+/// `extern`の引数)は、本体の検査が数を比べるので、この上限を受け継ぐ。並びの要素を1つずつ見る検査より前に走る(docs/spec/lir.mdの「verifier」)。
+fn list_lengths(program: &Program) -> Result<(), VerifyError> {
+    for layout in &program.layouts {
+        for (tag, ctor) in layout.constructors.iter().enumerate() {
+            let what = || format!("`{}` #{tag}", layout.name);
+            bounded(what, ctor.fields.len(), "fields", "a constructor").map_err(|message| {
+                VerifyError {
+                    function: layout.name.clone(),
+                    message,
+                }
+            })?;
+        }
+    }
+    for effect in &program.effects {
+        for operation in &effect.operations {
+            let what = || format!("`{}.{}`", effect.name, operation.name);
+            bounded(what, operation.params.len(), "parameters", "an operation").map_err(
+                |message| VerifyError {
+                    function: effect.name.clone(),
+                    message,
+                },
+            )?;
+        }
+    }
+    for cfn in &program.c_functions {
+        let what = || format!("`{}`", cfn.name);
+        bounded(what, cfn.params.len(), "parameters", "a C function").map_err(|message| {
+            VerifyError {
+                function: cfn.name.clone(),
+                message,
+            }
+        })?;
+    }
+    for function in &program.functions {
+        function_lists(function).map_err(|message| VerifyError {
+            function: function.name.clone(),
+            message,
+        })?;
+    }
+    Ok(())
+}
+
+/// 関数の引数、`rets`、ブロックごとの引数、`apply`と`tail apply`の引数の長さを確かめる。
+fn function_lists(function: &LirFn) -> Result<(), String> {
+    let name = || format!("`{}`", function.name);
+    bounded(name, function.params().len(), "parameters", "a function")?;
+    bounded(name, function.rets.len(), "results", "a function")?;
+    for (index, block) in function.blocks.iter().enumerate() {
+        bounded(
+            || format!("b{index}"),
+            block.params.len(),
+            "parameters",
+            "a block",
+        )?;
+        let calls = block
+            .stmts
+            .iter()
+            .filter_map(|stmt| match &stmt.kind {
+                StmtKind::Let {
+                    rhs: Rhs::Call(call),
+                    ..
+                }
+                | StmtKind::LetMany { call, .. } => Some(("an apply", call)),
+                _ => None,
+            })
+            .chain(match &block.term.kind {
+                TermKind::TailCall(call) => Some(("a tail apply", call)),
+                _ => None,
+            });
+        for (what, call) in calls {
+            if let Call::Apply { args, .. } = call {
+                bounded(|| what.to_string(), args.len(), "arguments", "an apply")?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `what`の並びの長さ`len`が`MAX_LIST`以下か。誤りの文は`` `g` has 40000 parameters, but a function has at most 32768 ``の形である。
+fn bounded(
+    what: impl FnOnce() -> String,
+    len: usize,
+    items: &str,
+    holder: &str,
+) -> Result<(), String> {
+    if len > MAX_LIST {
+        return Err(format!(
+            "{} has {len} {items}, but {holder} has at most {MAX_LIST}",
+            what()
+        ));
     }
     Ok(())
 }
@@ -835,6 +940,8 @@ impl<'a> Checker<'a> {
             let mut owned = if index == 0 {
                 Owned::new()
             } else {
+                // `walk`はこの走査の前に`shape`でR3とR4を確かめる。前のブロックはどれも、誤りで止まらなければ
+                // 辺の行き先に状態を置いてある
                 self.pending
                     .remove(&index)
                     .expect("R3 and R4 give every block an edge from an earlier block")
@@ -1159,6 +1266,8 @@ impl<'a> Checker<'a> {
         let token = reuse.token;
         self.rc_allowed(token, "reused")?;
         self.use_token(owned, token)?;
+        // `use_token`は`owned`にあるtokenだけを通し、tokenを`owned`に入れるのは`define_token`だけである。
+        // 引数やほかの右辺で束縛したtokenは`define`が断る
         let (source, from) = self.token_sources[token.0 as usize]
             .expect("only a release defines a token, and it records the source");
         // どちらのコンストラクタも、`check_con` と `release` が配置で確かめてある
@@ -1494,6 +1603,7 @@ impl<'a> Checker<'a> {
                 _ => format!("`{}` is {what} after it was moved", self.cx.name(var)),
             });
         }
+        // 持っていなければ、上で誤りを返している
         Ok(owned.get_mut(&var).expect("checked above"))
     }
 
@@ -1946,6 +2056,8 @@ impl<'a> Checker<'a> {
             Rhs::Prim(prim, _) => {
                 format!("lent to `prim {}`", prim_text(&self.program.effects, prim))
             }
+            // 呼び出しは`check_rhs`の頭で`check_call`へ分かれ、ほかの右辺の`for_each_lent`は何も貸さないので、
+            // 文を作るのは貸す引数のあるexternとprimだけである
             _ => unreachable!("outside calls only externs and prims lend"),
         })
     }
@@ -2096,6 +2208,7 @@ impl<'a> Checker<'a> {
                 self.cx.name(marker)
             )
         };
+        // LIRの`with_tables`は、どの関数の要約にも`landed`を求めて入れる。`None`はCore IRの要約だけである
         match callee
             .landed
             .expect("the LIR verifier finds the landed form of every function")
@@ -2153,6 +2266,7 @@ impl<'a> Checker<'a> {
                 ))
             };
         };
+        // `test`は`let … = prim yielding()`の文を探した位置である
         let StmtKind::Let { var: tested, .. } = &rest[test].kind else {
             unreachable!("the position is a `let`")
         };

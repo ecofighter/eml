@@ -431,6 +431,11 @@ impl<'a> Planner<'a> {
     fn finish(self) -> Plan {
         let blocks = self.function.blocks.len();
         let mut kept = vec![false; self.tokens.len()];
+        #[expect(
+            clippy::iter_over_hash_type,
+            clippy::disallowed_methods,
+            reason = "`kept`の旗を立てるだけで、回る順は結果に届かない"
+        )]
         for pairing in self.pairings.values() {
             kept[pairing.token] = true;
         }
@@ -577,6 +582,10 @@ impl Plan {
                 }
             }
         }
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "鍵(ブロック、位置)ごとに別の文の`reuse`を書くだけで、回る順は結果に届かない"
+        )]
         for ((block, at), pairing) in self.pairings {
             let reuse = Reuse {
                 token: vars[pairing.token].expect("a paired token is kept"),
@@ -600,6 +609,10 @@ impl Plan {
                     .push((target, token.at.1));
             }
         }
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "ブロックごとに別々に文を並べ替えるだけで、回る順は結果に届かない"
+        )]
         for (block, moves) in moves {
             let targets: FxHashMap<usize, usize> = moves.iter().copied().collect();
             let mut old: Vec<Option<Stmt>> = std::mem::take(&mut function.blocks[block].stmts)

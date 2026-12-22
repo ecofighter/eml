@@ -292,6 +292,10 @@ impl State {
     }
 }
 
+/// 1つのセッションのエフェクトの数の上限。番号は0から65534である。`lower::check`がこれを超えるプログラムを断るので、
+/// `effect_number`の`expect`は届かない(docs/spec/object-model.mdの「evidenceの3つの物体」)。
+pub(crate) const MAX_EFFECTS: usize = u16::MAX as usize;
+
 /// `next`番目のエフェクトの番号。
 fn effect_number(next: usize) -> u16 {
     u16::try_from(next)
@@ -300,7 +304,7 @@ fn effect_number(next: usize) -> u16 {
         .expect("effect numbers are below 65535 (docs/spec/object-model.md)")
 }
 
-/// 下ろしの失敗。始めの8つ (`Prelude`から`Duplicate`まで) は、何も宣言する前の確かめの失敗で、moduleと`State`は
+/// 下ろしの失敗。始めの9つ (`Prelude`から`Effects`まで) は、何も宣言する前の確かめの失敗で、moduleと`State`は
 /// 元のままである (`changed_nothing`)。
 #[derive(Debug)]
 pub enum Failure {
@@ -334,6 +338,11 @@ pub enum Failure {
     Poisoned,
     /// プログラムが同じ名前の関数を2つ持つ。テキストのLIRは断るが、lib APIで作った`Trusted`は通りうる。
     Duplicate(String),
+    /// プログラムのエフェクトを足すと、セッションのエフェクトが65535個を超える。`total`は足した後の数である
+    /// (docs/spec/object-model.mdの「evidenceの3つの物体」)。
+    Effects {
+        total: usize,
+    },
     Module(Box<ModuleError>),
     /// すでにある名前の関数か補助の関数が、別のシグネチャか、比べる`State`では別のコードを持つ。名前はLIRの関数なら
     /// LIRの名前で、補助の関数ならその名前である。補助の関数のシグネチャは決まっているので、別のシグネチャはLIRの関数
@@ -351,6 +360,9 @@ pub enum Failure {
 }
 
 impl Failure {
+    /// `Failure::Effects`の文。JITのホストもobjectを書くホストも、この文で報告する。
+    pub const TOO_MANY_EFFECTS: &str = "the program takes the session past 65535 effects";
+
     /// 何も宣言する前の確かめの失敗か。そうなら、moduleと`State`は元のままで、後の追記もできる
     /// (docs/spec/lir.mdの「追記」)。
     pub fn changed_nothing(&self) -> bool {
@@ -362,7 +374,8 @@ impl Failure {
             | Failure::CSymbol { .. }
             | Failure::CMismatch(_)
             | Failure::Poisoned
-            | Failure::Duplicate(_) => true,
+            | Failure::Duplicate(_)
+            | Failure::Effects { .. } => true,
             Failure::Module(_)
             | Failure::Mismatch(_)
             | Failure::Origins(_)
@@ -557,8 +570,8 @@ fn hash(text: &str, origins: Option<u64>) -> u64 {
 
 /// 何も宣言する前の、プログラムと`state`だけで決まる確かめ。`program`も最初にこれを呼ぶ。ホストは、moduleを作る
 /// ことやプロセスの表に足すことの前にこれを呼ぶ。返す失敗はどれも`Failure::changed_nothing`で、`state`は元のままである。
-/// 順は、使えない`state` (`Poisoned`)、関数の名前の重なり (`Duplicate`)、`Prelude`の形、入口と始めの関数の結果、
-/// タスクの項が入る関数の形、Cの記号の規則、知っているCの宣言である (docs/spec/lir.mdの「追記」)。
+/// 順は、使えない`state`(`Poisoned`)、関数の名前の重なり(`Duplicate`)、エフェクトの数(`Effects`)、`Prelude`の形、
+/// 入口と始めの関数の結果、タスクの項が入る関数の形、Cの記号の規則、知っているCの宣言である(docs/spec/lir.mdの「追記」)。
 pub fn check(program: &Program, state: &State) -> Result<(), Failure> {
     if state.poisoned {
         return Err(Failure::Poisoned);

@@ -1188,13 +1188,18 @@ fn order(
         },
         "two instances have the same name"
     );
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "`runtime`は鍵が`RuntimeEntry`の表なので、写した表の中身は回る順によらない"
+    )]
+    let runtime = runtime
+        .iter()
+        .map(|(&entry, &index)| (entry, InstanceId(renumbered[index])))
+        .collect();
     Instances {
         list,
         entry: InstanceId(renumbered[entry]),
-        runtime: runtime
-            .iter()
-            .map(|(&entry, &index)| (entry, InstanceId(renumbered[index])))
-            .collect(),
+        runtime,
         bottom: bottom.map(|index| InstanceId(renumbered[index])),
         display: display.map(|part| part.renumber(&renumbered)),
         store,

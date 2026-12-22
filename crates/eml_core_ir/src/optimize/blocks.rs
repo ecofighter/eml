@@ -360,6 +360,7 @@ mod tests {
     fn a_folded_switch_leaves_a_jump_with_its_origin() {
         let text = "\
 layout core.Prelude.Bool { False, True }
+entry f
 fn f() -> int {
   scope s0: function \"f\" @\"main.em\":1:1..4:9
   switch #1 core.Prelude.Bool { #0 -> b1, #1 -> b2 } @\"main.em\":2:3
@@ -369,10 +370,10 @@ b2:
   return 1 @\"main.em\":4:5
 }
 ";
-        let mut program = crate::parse(text).unwrap_or_else(|error| panic!("{error}"));
+        let mut program = crate::text::read(text).unwrap_or_else(|error| panic!("{error}"));
         assert!(fold_constant_switches(&mut program.functions[0]));
-        insta::assert_snapshot!(crate::pretty_with_origins(&program), @r#"
-        layout core.Prelude.Bool { False, True }
+        insta::assert_snapshot!(crate::text::write(&program), @r#"
+        entry f
         fn f() -> int {
           scope s0: function "f" @"main.em":1:1..4:9
           jump b2() @"main.em":2:3

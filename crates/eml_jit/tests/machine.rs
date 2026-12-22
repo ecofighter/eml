@@ -15,11 +15,11 @@ use crate::common::native::{
     unverified,
 };
 
-const MAIN: &str = "fn entry$main() -> unit {\n  return ()\n}\n";
+const MAIN: &str = "entry entry$main\nfn entry$main() -> unit {\n  return ()\n}\n";
 
 #[test]
 fn a_function_returns_its_argument() {
-    let text = "fn f(x.0: int) -> int {\n  return x.0\n}\n";
+    let text = "entry f\nfn f(x.0: int) -> int {\n  return x.0\n}\n";
     for n in [0, 42, -7, i64::MIN, i64::MAX] {
         assert_eq!(call(text, "f", &[Arg::I64(n)]), [Arg::I64(n)]);
     }
@@ -65,6 +65,7 @@ fn a_jump_passes_block_arguments() {
 fn an_int_switch_takes_the_default() {
     let text = "\
 layout core.Prelude.Bool { False, True }
+entry f
 fn f(n.0: int) -> int {
   switch n.0 { -3 -> b1, 1 -> b2, 2 -> b3, _ -> b4 }
 b1:
@@ -110,8 +111,8 @@ b2:
 #[test]
 fn an_entry_with_two_results_is_refused() {
     for text in [
-        "fn entry$main() -> (int, int) {\n  return (1, 2)\n}\n",
-        "fn entry$main() -> float {\n  return 1.5\n}\n",
+        "entry entry$main\nfn entry$main() -> (int, int) {\n  return (1, 2)\n}\n",
+        "entry entry$main\nfn entry$main() -> float {\n  return 1.5\n}\n",
     ] {
         let mut m = machine();
         assert_eq!(
@@ -128,6 +129,7 @@ fn an_entry_with_two_results_is_refused() {
 #[test]
 fn a_start_function_with_two_results_is_refused() {
     let text = "\
+entry entry$main
 root start
 fn start() -> (int, int) {
   return (1, 2)
@@ -178,7 +180,9 @@ fn a_second_load_is_refused() {
 
     // 失敗した読み込みも、マシンの1回の読み込みである
     let mut m = machine();
-    let refused = crate::common::native::program("fn entry$main() -> float {\n  return 1.5\n}\n");
+    let refused = crate::common::native::program(
+        "entry entry$main\nfn entry$main() -> float {\n  return 1.5\n}\n",
+    );
     assert!(matches!(
         m.load(&refused, &Linked::default()),
         Err(LoadError::Entry { .. })
@@ -270,6 +274,7 @@ fn symbols_cover_every_function() {
 #[test]
 fn symbols_cover_adapters_and_helpers() {
     let text = "\
+entry entry$main
 fn make(x.0: tobj) -> tobj {
   decref x.0
   return &add
@@ -427,6 +432,7 @@ mod fatal {
         // 末尾でない自分への呼び出しは、workerのスタックを使い切るまで深くなる。深さの上限はスタックなので、64 MiBの
         // スタックではおよそ10^6のフレームで止まる
         let text = "\
+entry entry$main
 fn f(n.0: int) -> int {
   let r.1: int = call f(n.0)
   return r.1
@@ -454,6 +460,7 @@ fn entry$main() -> unit {
         // 止めるビットはrunの始めでも下りない。ループは根の項を開く前にそれを読んで止まりを記録するので、どのコードも
         // 動かず、誤りはコードのアドレスを持たない`<native code>`を名指す (docs/spec/scheduler.mdの「誤り、止めること、終わり」)
         let text = "\
+entry entry$main
 fn entry$main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
   let u.1: unit = extern std.Prelude.println(s.0)
@@ -477,6 +484,7 @@ fn entry$main() -> unit {
         // `eml run`と同じ分かれた席で流す。メインのworkerのループが先に止まりを記録しても、誤りは安全点で
         // 止まったworkerの関数を名指す (docs/spec/native.mdの「実行の始めと終わり」)
         let text = "\
+entry entry$main
 fn entry$main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
   let u.1: unit = extern std.Prelude.println(s.0)
@@ -504,6 +512,7 @@ fn f() -> unit {
 }
 
 const PRINTS: &str = "\
+entry entry$main
 fn entry$main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
   let u.1: unit = extern std.Prelude.println(s.0)
@@ -574,7 +583,7 @@ fn execute_with_calls_back_once_under_load_only() {
 #[test]
 fn execute_with_does_not_call_back_when_the_load_fails() {
     // 結果が2語の入口は、ロードが断る
-    let text = "fn entry$main() -> (int, int) {\n  return (1, 2)\n}\n";
+    let text = "entry entry$main\nfn entry$main() -> (int, int) {\n  return (1, 2)\n}\n";
     let (calls, out, finished) =
         execute_with_seen(text, &RunConfig::new(Clock::virtual_time()), |_| {
             panic!("the machine is not shown when the load fails")

@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 
 use eml_diagnostics::SourceFiles;
+use eml_extern::text::quote;
 use eml_syntax::SyntaxKind;
 use rustc_hash::FxHashSet;
 
@@ -34,7 +35,7 @@ pub struct Packages {
     names: PackageNames,
     /// 各パッケージの表示のライブラリのディレクトリ。`/`で終わるか空である。
     shown: Vec<String>,
-    /// 各パッケージに根が`unsafe`の許しを与えたか。読むのは`holds`だけである。
+    /// 各パッケージに根が`unsafe`の許しを与えたか。読むのは`holds`と`parts`だけである。
     unsafe_ok: Vec<bool>,
 }
 
@@ -61,16 +62,40 @@ impl Packages {
     }
 
     /// 依存のない名無しの根だけの表。`shown`は根のライブラリの表示のディレクトリで、`/`で終わるか空である。
+    /// `new`を通すので、どの表も`new`の規則を満たし、継ぎ目の要求の書き手と読み手が逆になる
+    /// (docs/spec/seam.mdの「フレーム」)。
+    ///
+    /// # Panics
+    ///
+    /// `shown`が`/`で終わらず空でもないとき。
     pub fn single(shown: impl Into<String>) -> Packages {
-        Packages {
-            names: PackageNames {
-                names: vec![None],
-                deps: vec![Vec::new()],
-                dev: Vec::new(),
-            },
-            shown: vec![shown.into()],
-            unsafe_ok: vec![false],
-        }
+        let root = Package {
+            name: None,
+            shown: shown.into(),
+            deps: Vec::new(),
+            unsafe_ok: false,
+        };
+        Packages::new(vec![root], Vec::new())
+            .unwrap_or_else(|error| panic!("a single-file table: {error}"))
+    }
+
+    /// `new`に渡す部品に戻したもの。`Packages::new(list, dev)`は`self`に等しい表を返す。継ぎ目の要求の書き手が、
+    /// 表示のディレクトリと許しのビットを含めて表を書き出すのに使う(docs/spec/seam.mdの「フレーム」)。
+    pub fn parts(&self) -> (Vec<Package>, Vec<Dependency>) {
+        let PackageNames { names, deps, dev } = &self.names;
+        let list = names
+            .iter()
+            .zip(deps)
+            .zip(&self.shown)
+            .zip(&self.unsafe_ok)
+            .map(|(((name, deps), shown), &unsafe_ok)| Package {
+                name: name.clone(),
+                shown: shown.clone(),
+                deps: deps.clone(),
+                unsafe_ok,
+            })
+            .collect();
+        (list, dev.clone())
     }
 
     /// 許しのビットを除いた写し。読み込みの段より後の段は、これだけを持つ。
@@ -140,15 +165,30 @@ pub enum Malformed {
     SharedPackage { key: String, package: PackageId },
     /// 根が`unsafe`の許しのビットを持つ。
     RootUnsafe,
+    /// パッケージ`package`の表示のディレクトリ`shown`が、空でも`/`で終わってもいない。
+    Shown { package: PackageId, shown: String },
+    /// キー`key`が初めて届くパッケージ`package`が、根を0にした幅優先の順の次の番号`next`でない。
+    Numbering {
+        key: String,
+        package: PackageId,
+        next: PackageId,
+    },
+    /// パッケージ`package`に、根からどの依存もたどり着かない。
+    Unreachable(PackageId),
+    /// パッケージ`package`が、普通の依存の辺をたどって自分に戻る。自分自身への依存もこれである。
+    Cycle(PackageId),
 }
 
+/// `Packages::new`はどんな文字列も受け取るので、名前、キー、ディレクトリは`quote`で書く。`quote`はLF、CRを含む
+/// U+0000〜U+001FとU+007Fを逃がすので、そうした文字を持つ名前でも文は1行になる(docs/spec/lir.mdの「字句」)。
 impl std::fmt::Display for Malformed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Malformed::Empty => write!(f, "the table has no root package"),
             Malformed::OutOfTable { key, package } => write!(
                 f,
-                "the key `{key}` names package {}, which is not in the table",
+                "the key {} names package {}, which is not in the table",
+                quote(key),
                 package.index()
             ),
             Malformed::Unnamed(package) => {
@@ -159,20 +199,47 @@ impl std::fmt::Display for Malformed {
                 )
             }
             Malformed::InvalidName { name, error } => {
-                write!(f, "the package name `{name}` {error}")
+                write!(f, "the package name {} {error}", quote(name))
             }
-            Malformed::SharedName(name) => write!(f, "two packages have the name `{name}`"),
-            Malformed::InvalidKey { key, error } => write!(f, "the key `{key}` {error}"),
+            Malformed::SharedName(name) => {
+                write!(f, "two packages have the name {}", quote(name))
+            }
+            Malformed::InvalidKey { key, error } => write!(f, "the key {} {error}", quote(key)),
             Malformed::KeyOrder { key } => write!(
                 f,
-                "the key `{key}` is out of order or is both a dependency and a test-only dependency"
+                "the key {} is out of order or is both a dependency and a test-only dependency",
+                quote(key)
             ),
             Malformed::SharedPackage { key, package } => write!(
                 f,
-                "the key `{key}` reaches package {}, which another key of the same module reaches",
+                "the key {} reaches package {}, which another key of the same module reaches",
+                quote(key),
                 package.index()
             ),
             Malformed::RootUnsafe => write!(f, "the root package has the `unsafe` permission bit"),
+            Malformed::Shown { package, shown } => write!(
+                f,
+                "package {} has the directory {}, which is neither empty nor ends with `/`",
+                package.index(),
+                quote(shown)
+            ),
+            Malformed::Numbering { key, package, next } => write!(
+                f,
+                "the key {} first reaches package {}, but breadth-first numbering gives it {}",
+                quote(key),
+                package.index(),
+                next.index()
+            ),
+            Malformed::Unreachable(package) => write!(
+                f,
+                "package {} is not reached from the root",
+                package.index()
+            ),
+            Malformed::Cycle(package) => write!(
+                f,
+                "package {} depends on itself through its dependencies",
+                package.index()
+            ),
         }
     }
 }
@@ -306,7 +373,79 @@ fn check(list: &[Package], dev: &[Dependency]) -> Result<(), Malformed> {
     if list[0].unsafe_ok {
         return Err(Malformed::RootUnsafe);
     }
+    if let Some((index, package)) = list
+        .iter()
+        .enumerate()
+        .find(|(_, package)| !(package.shown.is_empty() || package.shown.ends_with('/')))
+    {
+        return Err(Malformed::Shown {
+            package: PackageId::new(index),
+            shown: package.shown.clone(),
+        });
+    }
+    numbered(list, dev)?;
+    acyclic(list)
+}
+
+/// 番号は根を0にした幅優先の順に振り、どのパッケージにも根から届く。依存をパッケージの番号の順に、根では普通の依存に
+/// 続けてテストだけの依存をたどり、初めて届いたパッケージが次の番号を持つ(docs/spec/modules.mdの「パッケージ」)。
+fn numbered(list: &[Package], dev: &[Dependency]) -> Result<(), Malformed> {
+    let mut next = 1;
+    for (index, package) in list.iter().enumerate() {
+        if index >= next {
+            return Err(Malformed::Unreachable(PackageId::new(index)));
+        }
+        let root_dev: &[Dependency] = if index == 0 { dev } else { &[] };
+        for dependency in package.deps.iter().chain(root_dev) {
+            let target = dependency.package.index();
+            if target > next {
+                return Err(Malformed::Numbering {
+                    key: dependency.key.clone(),
+                    package: dependency.package,
+                    next: PackageId::new(next),
+                });
+            }
+            if target == next {
+                next += 1;
+            }
+        }
+    }
     Ok(())
+}
+
+/// 普通の依存の辺は循環を持たない。テストだけの依存の辺は数えない(docs/spec/modules.mdの「パッケージ」)。表は
+/// 信頼しない要求からも来るので、再帰しない。入る辺のないパッケージを外していき、残れば循環がある。
+fn acyclic(list: &[Package]) -> Result<(), Malformed> {
+    let mut entering = vec![0usize; list.len()];
+    let mut from: Vec<Vec<usize>> = vec![Vec::new(); list.len()];
+    for (index, package) in list.iter().enumerate() {
+        for dependency in &package.deps {
+            entering[dependency.package.index()] += 1;
+            from[dependency.package.index()].push(index);
+        }
+    }
+    let mut ready: Vec<usize> = (0..list.len()).filter(|&i| entering[i] == 0).collect();
+    while let Some(index) = ready.pop() {
+        for dependency in &list[index].deps {
+            let target = dependency.package.index();
+            entering[target] -= 1;
+            if entering[target] == 0 {
+                ready.push(target);
+            }
+        }
+    }
+    let Some(mut at) = entering.iter().position(|&count| count > 0) else {
+        return Ok(());
+    };
+    // 残ったパッケージはどれも、残ったパッケージからの入る辺を持つ。その辺を表の大きさの回数だけ逆にたどると、
+    // 循環の上のパッケージに着く
+    for _ in 0..list.len() {
+        match from[at].iter().find(|&&source| entering[source] > 0) {
+            Some(&source) => at = source,
+            None => break,
+        }
+    }
+    Err(Malformed::Cycle(PackageId::new(at)))
 }
 
 /// `Packages::new`に渡す1つのパッケージ。

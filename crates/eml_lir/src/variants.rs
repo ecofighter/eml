@@ -255,6 +255,7 @@ impl Maker {
     /// 変種がそれぞれ、元の関数から作り直したものと同じであることを確かめる。変種のコードが名前で決まることの確かめで、
     /// 作った順や作業の列の状態に左右されないことを見る。
     fn check(&mut self, program: &mut Program) {
+        #[expect(clippy::disallowed_methods, reason = "直後に`source`の番号で整列する")]
         let mut variants: Vec<(FnIdx, FnIdx)> = self
             .variants
             .iter()

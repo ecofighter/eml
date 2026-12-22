@@ -17,23 +17,24 @@ fn methods_and_constrained_functions_check() {
         "{SAME}{COLOR}instance Same Color where\n  same Red Red = True\n  same Green Green = True\n  same _ _ = False\n\nboth : Same a => a -> a -> a -> Bool\nboth x y z = same x y && same y z\n\nmain : Unit -> <IO> Unit\nmain () = if both Red Red Green then println \"y\" else println \"n\""
     );
     insta::assert_snapshot!(check_text(&text), @"
-    same : a -> a -> Bool
+    -- Main
+    same : a -> poly1 a -> Bool
       kinds: a <= Unr
-    differ : a -> a -> Bool
+    differ : a -> poly1 a -> Bool
       kinds: a <= Unr
-    both : a -> a -> a -> Bool
+    both : a -> poly1 a -> poly2 a -> Bool
       kinds: a <= Unr
-      x#0 : a
-      y#1 : a
-      z#2 : a
+      x@16:6 : a
+      y@16:8 : a
+      z@16:10 : a
     main : Unit -> <IO> Unit
-    differ : a -> a -> Bool
+    differ : a -> poly1 a -> Bool
       kinds: a <= Unr
-      x#0 : a
-      y#1 : a
-    Same Color.same : Color -> Color -> Bool
-      $0#0 : Color
-      $1#1 : Color
+      x@4:10 : a
+      y@4:12 : a
+    Same Color.same : Color -> poly0 Color -> Bool
+      $0@11:8 : Color
+      $1@11:12 : Color
     ");
 }
 

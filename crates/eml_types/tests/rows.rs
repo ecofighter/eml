@@ -6,12 +6,13 @@ use crate::common::{check_full, check_short, check_text};
 
 #[test]
 fn main_with_an_erroneous_row_is_not_reported_again() {
-    insta::assert_snapshot!(check_text("main : Unit -> <Console> Unit\nmain () = ()"), @r"
-        main : Unit -> <{error}> Unit
-        ---
-        E1002 1:17 cannot find effect `Console`
-          1:17 not found in this scope
-        ");
+    insta::assert_snapshot!(check_text("main : Unit -> <Console> Unit\nmain () = ()"), @"
+    -- Main
+    main : Unit -> <{error}> Unit
+    ---
+    E1002 1:17 cannot find effect `Console`
+      1:17 not found in this scope
+    ");
 }
 
 #[test]
@@ -19,11 +20,12 @@ fn a_call_reports_a_missing_effect_once() {
     let text =
         "f : Int -> <IO> Int -> <IO> Unit\nf a b = println \"x\"\n\ng : Int -> Unit\ng n = f 1 2";
     insta::assert_snapshot!(check_text(text), @"
-    f : Int -> <IO> Int -> <IO> Unit
-      a#0 : Int
-      b#1 : Int
+    -- Main
+    f : Int -> <IO> poly0 Int -> <IO> Unit
+      a@2:3 : Int
+      b@2:5 : Int
     g : Int -> Unit
-      n#0 : Int
+      n@5:3 : Int
     ---
     E2002 5:7 `f` performs `IO`, which the signature of `g` does not allow
       5:7 this call performs `IO`
@@ -36,6 +38,7 @@ fn a_call_reports_a_missing_effect_once() {
 fn a_value_cannot_perform_effects() {
     let text = "v : Unit\nv = println \"x\"";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     v : Unit
     ---
     E2002 2:5 `println` performs `IO`, which the signature of `v` does not allow
@@ -48,14 +51,15 @@ fn a_value_cannot_perform_effects() {
 #[test]
 fn row_variables_pass_effects_through() {
     let text = "apply : (a -> <e> b) -> a -> <e> b\napply f x = f x\n\nshout : String -> <IO> Unit\nshout s = apply println s\n\nquiet : String -> Unit\nquiet s = apply println s";
-    insta::assert_snapshot!(check_text(text), @r"
-    apply : (a -> <e> b) -> a -> <e> b
-      f#0 : a -> <e> b
-      x#1 : a
+    insta::assert_snapshot!(check_text(text), @"
+    -- Main
+    apply : (poly0 a -> <e> b) -> poly3 a -> <e> b
+      f@2:7 : poly0 a -> <e> b
+      x@2:9 : a
     shout : String -> <IO> Unit
-      s#0 : String
+      s@5:7 : String
     quiet : String -> Unit
-      s#0 : String
+      s@8:7 : String
     ---
     E2002 8:11 `apply` performs `IO`, which the signature of `quiet` does not allow
       8:11 this call performs `IO`
@@ -67,9 +71,10 @@ fn row_variables_pass_effects_through() {
 #[test]
 fn a_rigid_row_variable_must_be_in_the_ambient_row() {
     let text = "run : (Unit -> <e> Unit) -> Unit\nrun f = f ()";
-    insta::assert_snapshot!(check_text(text), @r"
-    run : (Unit -> <e> Unit) -> Unit
-      f#0 : Unit -> <e> Unit
+    insta::assert_snapshot!(check_text(text), @"
+    -- Main
+    run : (poly0 Unit -> <e> Unit) -> Unit
+      f@2:5 : poly0 Unit -> <e> Unit
     ---
     E2002 2:9 `f` performs `e`, which the signature of `run` does not allow
       2:9 this call performs `e`
@@ -81,11 +86,12 @@ fn a_rigid_row_variable_must_be_in_the_ambient_row() {
 #[test]
 fn a_lambda_cannot_perform_effects_its_expected_type_does_not_allow() {
     let text = "each : (String -> Unit) -> Unit\neach f = f \"a\"\n\nmain : Unit -> <IO> Unit\nmain () = each (fn s -> println s)";
-    insta::assert_snapshot!(check_text(text), @r"
-    each : (String -> Unit) -> Unit
-      f#0 : String -> Unit
+    insta::assert_snapshot!(check_text(text), @"
+    -- Main
+    each : (poly0 String -> Unit) -> Unit
+      f@2:6 : poly0 String -> Unit
     main : Unit -> <IO> Unit
-      s#0 : String
+      s@5:20 : String
     ---
     E2002 5:25 `println` performs `IO`, which this lambda does not allow
       5:25 this call performs `IO`
@@ -97,8 +103,9 @@ fn a_lambda_cannot_perform_effects_its_expected_type_does_not_allow() {
 fn an_undefined_effect_row_is_fresh_at_each_call() {
     let text = "run : (Unit -> <Console> Unit) -> <Console> Unit\nrun f = f ()\n\nloud : Unit -> <IO> Unit\nloud () = run (fn () -> println \"x\")\n\nquiet : Unit -> Unit\nquiet () = run (fn () -> ())";
     insta::assert_snapshot!(check_text(text), @"
-    run : (Unit -> <{error}> Unit) -> <{error}> Unit
-      f#0 : Unit -> <{error}> Unit
+    -- Main
+    run : (poly0 Unit -> <{error}> Unit) -> <{error}> Unit
+      f@2:5 : poly0 Unit -> <{error}> Unit
     loud : Unit -> <IO> Unit
     quiet : Unit -> Unit
     ---
@@ -115,6 +122,7 @@ fn an_undefined_effect_row_does_not_pass_the_body_effects_to_callers() {
     // (docs/spec/types.md の「エラーの扱い」)
     let text = "g : Unit -> <Console> Unit\ng () = println \"x\"\n\nh : Unit -> Unit\nh () = g ()";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     g : Unit -> <{error}> Unit
     h : Unit -> Unit
     ---
@@ -129,9 +137,10 @@ fn a_missing_effect_points_at_the_arrow_of_the_body() {
     // (docs/implementation/diagnostics.md の E2002)
     let text = "f : Int -> Int -> Unit\nf a b = println \"x\"";
     insta::assert_snapshot!(check_text(text), @"
-    f : Int -> Int -> Unit
-      a#0 : Int
-      b#1 : Int
+    -- Main
+    f : Int -> poly0 Int -> Unit
+      a@2:3 : Int
+      b@2:5 : Int
     ---
     E2002 2:9 `println` performs `IO`, which the signature of `f` does not allow
       2:9 this call performs `IO`
@@ -159,6 +168,7 @@ fn an_unknown_qualifier_in_a_row_is_reported_once() {
     // も誤りにならない (docs/spec/types.md の「エラーの扱い」)
     let text = "f : Unit -> <Log.State Int> Unit\nf () = println \"x\"\n\nmain : Unit -> <IO> Unit\nmain () = f ()";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     f : Unit -> <{error}> Unit
     main : Unit -> <IO> Unit
     ---
@@ -199,11 +209,12 @@ fn a_row_reached_only_from_a_capture_closes() {
     // `h` と `go` の row を `<>` に閉じる。呼ばれない `g` の row は開いたまま残る
     let text = "f : Unit -> Int\nf () =\n  let g = fn h -> (let go x = h x in go 1)\n  0";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     f : Unit -> Int
-      h#0 : Int -> _
-      go#1 : Int -> _
-      x#2 : Int
-      g#3 : (Int -> _) -> <_> _
+      g@3:7 : (Int -> _) -> <_> _
+      h@3:14 : Int -> _
+      go@3:24 : Int -> _
+      x@3:27 : Int
     ");
 }
 
@@ -212,13 +223,14 @@ fn a_deferred_self_call_reports_against_the_row_at_the_call() {
     // 自分への呼び出しの包含は本体の後で確かめるが、診断は呼び出しの位置の今の row (純粋なラムダ) を指す
     let text = "effect Ask where\n  ask : Unit -> Int\n\npure_apply : (Unit -> <Panic> Int) -> <Panic> Int\npure_apply f = f ()\n\ng : Int -> <Ask, Panic> Int\ng n =\n  let go k = if k == 0 then ask () else pure_apply (fn () -> go (k - 1))\n  go n";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     ask : Unit -> <Ask> Int
-    pure_apply : (Unit -> <Panic> Int) -> <Panic> Int
-      f#0 : Unit -> <Panic> Int
+    pure_apply : (poly0 Unit -> <Panic> Int) -> <Panic> Int
+      f@5:12 : poly0 Unit -> <Panic> Int
     g : Int -> <Ask, Panic> Int
-      n#0 : Int
-      go#1 : Int -> <Ask, Panic> Int
-      k#2 : Int
+      n@8:3 : Int
+      go@9:7 : Int -> <Ask, Panic> Int
+      k@9:10 : Int
     ---
     E2002 9:62 `go` performs `Ask`, which this lambda does not allow
       9:62 this call performs `Ask`
@@ -232,9 +244,10 @@ fn a_row_reached_only_from_a_parameter_closes() {
     // 閉じる。呼ばれない `app` の row は開いたまま残る
     let text = "f : Unit -> Int\nf () =\n  let app g = g ()\n  0";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     f : Unit -> Int
-      app#0 : (Unit -> _) -> <_> _
-      g#1 : Unit -> _
+      app@3:7 : (Unit -> _) -> <_> _
+      g@3:11 : Unit -> _
     ");
 }
 
@@ -264,13 +277,14 @@ fn a_let_bound_lambda_is_called_inside_and_outside_a_handler_in_any_order() {
 fn row_arguments_unify_as_rows() {
     let text = "data Iter <e> a =\n  | Done\n  | More a (once Unit -> <e> Iter <e> a)\n\nnext : Iter <e> a -> <e> Option a\nnext it =\n  match it with\n    | Done -> None\n    | More x k ->\n        drop (k ())\n        Some x\n\nuse_io : Iter <IO> Int -> <IO> Option Int\nuse_io it = next it";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     next : Iter <e> a -> <e> Option a
       kinds: carry(a, <e>)
-      it#0 : Iter <e> a
-      x#1 : a
-      k#2 : once Unit -> <e> Iter <e> a
+      it@6:6 : Iter <e> a
+      x@9:12 : a
+      k@9:14 : once Unit -> <e> Iter <e> a
     use_io : Iter <IO> Int -> <IO> Option Int
-      it#0 : Iter <IO> Int
+      it@14:8 : Iter <IO> Int
     ");
 }
 
@@ -279,8 +293,9 @@ fn row_arguments_are_displayed_in_declaration_order() {
     let text =
         "data P a <e> b =\n  | P a b (Unit -> <e> Unit)\n\nf : P Int <IO> Bool -> Int\nf p = p";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     f : P Int <IO> Bool -> Int
-      p#0 : P Int <IO> Bool
+      p@5:3 : P Int <IO> Bool
     ---
     E2001 5:7 mismatched types
       5:7 expected `Int`, found `P Int <IO> Bool`

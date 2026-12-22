@@ -84,6 +84,9 @@ pub enum LoadError {
     /// プログラムが同じ名前の関数を2つ持つ。lib APIで作った`Trusted`だけに起こる。何も書く前に断るので、マシンは
     /// 元のままである。
     Duplicate(String),
+    /// プログラムのエフェクトを足すと、セッションのエフェクトが65535個を超える。何も書く前に断るので、マシンは元のままである
+    /// (docs/spec/object-model.mdの「evidenceの3つの物体」)。
+    Effects,
     /// debugビルドで、出どころの表を作る読み込みのコードが表を作らない読み込みのコードと違ったか、戻りアドレスが
     /// 呼び出しの点の行になかった。名前は関数の名前である。マシンは使えなくなる (docs/spec/native.mdの「出どころの表」)。
     OriginCheck(String),
@@ -126,6 +129,7 @@ impl LoadError {
             LoadError::CMismatch(_) => "a C function or handle type changed between loads",
             LoadError::CodeMismatch(_) => "the code changed between loads",
             LoadError::Duplicate(_) => "the program defines a function twice",
+            LoadError::Effects => eml_native::Failure::TOO_MANY_EFFECTS,
             LoadError::OriginCheck(_) => "the origin tables failed their check",
             LoadError::SymbolClash { .. } => "two names have one symbol",
             LoadError::CSymbol { .. } => "the C symbol of a declaration is reserved or malformed",
@@ -151,6 +155,7 @@ impl LoadError {
             | LoadError::Prelude { .. }
             | LoadError::Heap(_)
             | LoadError::Unusable
+            | LoadError::Effects
             | LoadError::SymbolClash { .. } => None,
         }
     }
@@ -1147,6 +1152,7 @@ fn load_error(failure: eml_native::Failure) -> LoadError {
         eml_native::Failure::Door { function } => LoadError::Door { function },
         eml_native::Failure::CMismatch(name) => LoadError::CMismatch(name),
         eml_native::Failure::Duplicate(name) => LoadError::Duplicate(name),
+        eml_native::Failure::Effects { .. } => LoadError::Effects,
         // ホストは使えない`State`のマシンを`is_spent`で先に断るので、ここに来ない
         eml_native::Failure::Poisoned => LoadError::Unusable,
         eml_native::Failure::Module(error) => module_error(*error),
@@ -1244,7 +1250,7 @@ mod tests {
 
     /// `text`を読み込み、どの関数のCLIFも残したマシン。
     fn loaded(text: &str, config: &RunConfig) -> NativeMachine {
-        let program = eml_lir::parse(text).unwrap_or_else(|error| panic!("{error}"));
+        let program = eml_lir::text::read(text).unwrap_or_else(|error| panic!("{error}"));
         // SAFETY: 手書きのLIRの約束はテストが負う。ここのプログラムは読み込むだけで、動かさない
         let program = unsafe { Trusted::new(program) }.unwrap_or_else(|error| panic!("{error}"));
         let host = eml_io::stdio_host(std::path::PathBuf::new());
@@ -1289,6 +1295,7 @@ mod tests {
     }
 
     const EMPTY: &str = "\
+entry entry$main
 fn entry$main() -> unit {
   return ()
 }
@@ -1304,9 +1311,10 @@ fn entry$main() -> unit {
     #[test]
     fn a_job_door_once_needed_is_written_by_every_later_load() {
         let texts = [
-            "fn first() -> unit {\n  return ()\n}\n",
+            "entry first\nfn first() -> unit {\n  return ()\n}\n",
             "\
 layout (,) { (,)(tobj, tobj) }
+entry second
 fn second() -> obj {
   let t.0: obj = par (,) #0(&one, &one)
   return t.0
@@ -1316,7 +1324,7 @@ fn one(p.0: unit) -> tobj {
   return n.1
 }
 ",
-            "fn third() -> unit {\n  return ()\n}\n",
+            "entry third\nfn third() -> unit {\n  return ()\n}\n",
         ];
         let host = eml_io::stdio_host(std::path::PathBuf::new());
         let mut machine = NativeMachine::new(&RunConfig::new(Clock::virtual_time()), host);
@@ -1324,7 +1332,7 @@ fn one(p.0: unit) -> tobj {
         let linked = unsafe { Linked::new(vec![], vec![]) };
         let mut jobs = Vec::new();
         for text in texts {
-            let program = eml_lir::parse(text).unwrap_or_else(|error| panic!("{error}"));
+            let program = eml_lir::text::read(text).unwrap_or_else(|error| panic!("{error}"));
             // SAFETY: 手書きのLIRの約束はテストが負う。ここのプログラムは読み込むだけで、動かさない
             let program =
                 unsafe { Trusted::new(program) }.unwrap_or_else(|error| panic!("{error}"));
@@ -1353,12 +1361,13 @@ fn one(p.0: unit) -> tobj {
     fn a_bridge_is_only_imported() {
         let text = "\
 cfn \"Main.twice\" symbol \"rs_twice\" blocking link [] (i64) -> i64
+entry entry$main
 fn entry$main() -> unit {
   let t.0: int = extern submit Main.twice(1)
   return ()
 }
 ";
-        let program = eml_lir::parse(text).unwrap_or_else(|error| panic!("{error}"));
+        let program = eml_lir::text::read(text).unwrap_or_else(|error| panic!("{error}"));
         // SAFETY: 手書きのLIRの約束はテストが負う。ここのプログラムは読み込むだけで、動かさない
         let program = unsafe { Trusted::new(program) }.unwrap_or_else(|error| panic!("{error}"));
         let function = program.c_functions[0].clone();
@@ -1427,13 +1436,14 @@ fn entry$main() -> unit {
         let text = "\
 cfn \"Main.twice\" symbol \"rs_twice\" blocking link [] (i64) -> i64
 cfn \"Main.add\" symbol \"rs_add\" pure link [] (i64) -> i64
+entry entry$main
 fn entry$main() -> unit {
   let t.0: int = extern submit Main.twice(1)
   let a.1: int = extern Main.add(2)
   return ()
 }
 ";
-        let program = eml_lir::parse(text).unwrap_or_else(|error| panic!("{error}"));
+        let program = eml_lir::text::read(text).unwrap_or_else(|error| panic!("{error}"));
         // SAFETY: 手書きのLIRの約束はテストが負う。ここのプログラムは下ろすだけで、動かさない
         let program = unsafe { Trusted::new(program) }.unwrap_or_else(|error| panic!("{error}"));
         let signature = program.c_functions[0].c_signature();
@@ -1532,6 +1542,7 @@ fn entry$main() -> unit {
         // `apply &add(a.0)`は2つを待つ値に1つを渡すので、`eml$apply$1`が`eml_rt_pap`でPAPを作る。そのエントリを
         // 名指すのは、プログラムのすべての関数の後で下ろす`apply`の補助の関数だけである
         let text = "\
+entry entry$main
 fn add(a.0: tobj, b.1: tobj) -> tobj {
   let x.2: int = unbox a.0
   decref a.0
@@ -1627,7 +1638,7 @@ fn entry$main() -> unit {
         }
 
         fn parsed(text: &str) -> eml_lir::Program {
-            eml_lir::parse(text).unwrap_or_else(|error| panic!("{error}"))
+            eml_lir::text::read(text).unwrap_or_else(|error| panic!("{error}"))
         }
 
         fn module() -> JITModule {
@@ -1654,6 +1665,7 @@ fn entry$main() -> unit {
         const BASE: &str = "\
 effect Main.Base { never fail(obj) -> never }
 cfn \"Main.base\" symbol \"rs_base\" pure link [] (i64) -> i64
+entry base
 fn base() -> unit {
   let a.0: int = extern Main.base(1)
   return ()
@@ -1661,7 +1673,7 @@ fn base() -> unit {
 ";
 
         /// 断られるプログラムに足すエフェクトとCの関数の宣言。`State`がこれを覚えれば、確かめの前に覚えたことになる。
-        /// テキストのLIRはエフェクト、Cの宣言、`root`と関数の順に置く。
+        /// テキストのLIRはエフェクト、Cの宣言、`entry`と`root`の行、関数の順に置く。
         const EXTRA_EFFECT: &str = "effect Main.Extra { never fail(obj) -> never }\n";
         const EXTRA_C: &str = "cfn \"Main.extra\" symbol \"rs_extra\" pure link [] (i64) -> i64\n";
 
@@ -1679,7 +1691,7 @@ fn base() -> unit {
             let (mut module, mut state) = based();
             let declared = module.declarations().get_functions().count();
             let before = format!("{state:?}");
-            // Cの宣言は`root`と関数の最初の行の前に足す
+            // Cの宣言は`entry`の行の前に足す
             let first = text
                 .split_inclusive('\n')
                 .scan(0, |at, line| {
@@ -1687,9 +1699,9 @@ fn base() -> unit {
                     *at += line.len();
                     Some((start, line))
                 })
-                .find(|(_, line)| line.starts_with("fn ") || line.starts_with("root "))
+                .find(|(_, line)| line.starts_with("entry "))
                 .map(|(start, _)| start)
-                .expect("the program has a function");
+                .expect("the program has an `entry` line");
             let text = format!(
                 "{EXTRA_EFFECT}{}{EXTRA_C}{}",
                 &text[..first],
@@ -1709,6 +1721,7 @@ fn base() -> unit {
         fn prelude() {
             let text = "\
 effect core.Prelude.Panic { never panicked(obj) -> never, never again(obj) -> never }
+entry main
 fn main() -> unit {
   return ()
 }
@@ -1720,7 +1733,7 @@ fn main() -> unit {
 
         #[test]
         fn entry() {
-            let text = "fn entry$main() -> float {\n  return 1.5\n}\n";
+            let text = "entry entry$main\nfn entry$main() -> float {\n  return 1.5\n}\n";
             assert!(
                 matches!(refused(text), Failure::Entry { function } if function == "entry$main")
             );
@@ -1729,6 +1742,7 @@ fn main() -> unit {
         #[test]
         fn start() {
             let text = "\
+entry entry$main
 root start
 fn start() -> (int, int) {
   return (1, 2)
@@ -1743,7 +1757,8 @@ fn entry$main(t.0: int) -> unit {
         #[test]
         fn door() {
             let text = "\
-fn \"std.Async.resume_task\"(k.0: tobj, w.1: int) -> unit {
+entry entry$main
+fn std.Async.resume_task(k.0: tobj, w.1: int) -> unit {
   decref k.0
   return ()
 }
@@ -1761,6 +1776,7 @@ fn entry$main() -> unit {
         fn c_symbol() {
             let text = "\
 cfn \"Main.f\" symbol \"eml_fatal\" pure link [] (i64) -> i64
+entry entry$main
 fn entry$main() -> unit {
   let a.0: int = extern Main.f(5)
   return ()
@@ -1778,6 +1794,7 @@ fn entry$main() -> unit {
         fn c_mismatch() {
             let other = "\
 cfn \"Main.base\" symbol \"rs_base\" pure link [] (i32) -> i32
+entry other
 fn other() -> unit {
   let a.0: int = extern Main.base(1)
   return ()
@@ -1790,6 +1807,7 @@ fn other() -> unit {
         #[test]
         fn mismatch() {
             let first = "\
+entry entry$main
 fn entry$main() -> unit {
   let n.0: int = call one()
   return ()
@@ -1799,6 +1817,7 @@ fn one() -> int {
 }
 ";
             let second = "\
+entry second
 fn second() -> unit {
   let n.0: int = call one(2)
   return ()
@@ -1832,7 +1851,7 @@ fn one(n.0: int) -> int {
             let before = format!("{state:?}");
             let failure = lower(
                 &mut module,
-                "fn f() -> unit {\n  return ()\n}\n",
+                "entry f\nfn f() -> unit {\n  return ()\n}\n",
                 &mut state,
             )
             .err()
@@ -1850,6 +1869,7 @@ fn one(n.0: int) -> int {
         fn duplicate() {
             let mut program = parsed(
                 "\
+entry entry$main
 fn entry$main() -> unit {
   let n.0: int = call one(1)
   return ()

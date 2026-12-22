@@ -1,6 +1,6 @@
-//! 書き出した型の線形性 (docs/spec/types.md の「書き出す型の形」
-//! 「宣言の Kind 変数の番号」「書き出すときの規則」「`Flexible` と `OpVar` の Kind」)。`dump_linear` は矢印の `Lin` を `once`、
-//! `Poly` を `poly`、`Var(i)` を `poly{i}` と頭に書き、`Unr` は書かない。`Flexible` と `OpVar` は名前の後に `:lin` / `:poly` で Kind を書く。
+//! 書き出した型の線形性(docs/spec/types.mdの「書き出す型の形」「宣言のKind変数の番号」「書き出すときの規則」
+//! 「`Flexible`と`OpVar`のKind」)。型のdumpは矢印の`Lin`を`once`、`Poly`を`poly`、`Var(i)`を`poly{i}`と頭に書き、
+//! `Unr`は書かない。`Flexible`と`OpVar`は名前の後に`:lin`/`:poly`でKindを書く。
 //! 番号は宣言の `Shape` の番号 (型変数の `μ` と矢印の `m` を外側から数えた順) で、トップレベルの関数のシグネチャの一番外の
 //! 矢印は `Unr` に固定されていて番号を持たない。
 
@@ -14,7 +14,7 @@ fn exported(text: &str) -> String {
         "{}",
         short_text(checked.files(), &checked.diagnostics)
     );
-    eml_types::dump_linear(&checked.program, &checked.typed)
+    checked.user_types()
 }
 
 #[test]
@@ -22,9 +22,10 @@ fn a_lambda_that_captures_nothing_is_unr() {
     // `main` は宣言自身の変数を持たないので、`f` の矢印は SCC の最小解をそのまま使う。下限がないので `Unr` になる
     let text = "main : Unit -> <IO, Panic> Unit\nmain () =\n  let f = fn x -> x + 1\n  println (show (f 1))";
     insta::assert_snapshot!(exported(text), @"
+    -- Main
     main : Unit -> <IO, Panic> Unit
-      x#0 : Int
-      f#1 : Int -> <Panic> Int
+      f@3:7 : Int -> <Panic> Int
+      x@3:14 : Int
     ");
 }
 
@@ -33,9 +34,10 @@ fn a_lambda_that_captures_a_file_is_lin() {
     // `g` の矢印は `FileIn` の `h` を捕まえて下限 `Lin` を持つので、最小解が `Lin` になる
     let text = "import std.FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let h = FileIn.open \"a.txt\"\n  let g = fn () -> FileIn.close h\n  g ()";
     insta::assert_snapshot!(exported(text), @"
+    -- Main
     main : Unit -> <IO> Unit
-      h#0 : FileIn
-      g#1 : once Unit -> <IO> Unit
+      h@4:7 : FileIn
+      g@5:7 : once Unit -> <IO> Unit
     ");
 }
 
@@ -47,13 +49,14 @@ fn a_body_variable_below_own_variables_joins_them() {
     // 使うので、定数には畳まれない
     let text = "pair : (Int -> Int) -> (Int -> Int) -> Int -> Int\npair f g x =\n  let h = fn y -> f (g y)\n  h x";
     insta::assert_snapshot!(exported(text), @"
+    -- Main
     pair : (poly0 Int -> Int) -> poly1 (poly2 Int -> Int) -> poly3 Int -> Int
       joins: poly4 = poly0 | poly2
-      f#0 : poly0 Int -> Int
-      g#1 : poly2 Int -> Int
-      x#2 : Int
-      y#3 : Int
-      h#4 : poly4 Int -> Int
+      f@2:6 : poly0 Int -> Int
+      g@2:8 : poly2 Int -> Int
+      x@2:10 : Int
+      h@3:7 : poly4 Int -> Int
+      y@3:14 : Int
     ");
 }
 
@@ -67,15 +70,16 @@ fn a_body_variable_in_an_own_variable_component_takes_its_var() {
     // 等しいので、同じ成分の `poly0` になる
     let text = "f : (a -> <IO> Unit) -> a -> Int -> <IO, Panic> Unit\nf eat x n = if n == 0 then eat x else f (fn g -> eat (g ())) (fn () -> x) (n - 1)\n\nuse_g : (Int -> Int) -> Int -> Int\nuse_g g x =\n  let h = (g : Int -> Int)\n  h x";
     insta::assert_snapshot!(exported(text), @"
+    -- Main
     f : (poly0 a -> <IO> Unit) -> poly2 a -> poly3 Int -> <IO, Panic> Unit
-      eat#0 : poly0 a -> <IO> Unit
-      x#1 : a
-      n#2 : Int
-      g#3 : poly1 Unit -> a
+      eat@2:3 : poly0 a -> <IO> Unit
+      x@2:7 : a
+      n@2:9 : Int
+      g@2:45 : poly1 Unit -> a
     use_g : (poly0 Int -> Int) -> poly1 Int -> Int
-      g#0 : poly0 Int -> Int
-      x#1 : Int
-      h#2 : poly0 Int -> Int
+      g@5:7 : poly0 Int -> Int
+      x@5:9 : Int
+      h@6:7 : poly0 Int -> Int
     ");
 }
 
@@ -85,10 +89,11 @@ fn an_own_variable_fixed_by_constants_is_folded() {
     // 型でも `Unr` に畳む。1 は定数の境界を持たないので `poly1` のまま残る
     let text = "twice : (Int -> Int) -> Int -> Int\ntwice f x = f (f x)";
     insta::assert_snapshot!(exported(text), @"
+    -- Main
     twice : (Int -> Int) -> poly1 Int -> Int
       kinds: (Int -> Int) <= Unr
-      f#0 : Int -> Int
-      x#1 : Int
+      f@2:7 : Int -> Int
+      x@2:9 : Int
     ");
 }
 
@@ -99,19 +104,20 @@ fn joins_are_numbered_in_export_order() {
     // 下にたどって同じ集合 {4, 6} に届き、同じ番号 `poly8` を共有する
     let text = "four : (Int -> Int) -> (Int -> Int) -> (Int -> Int) -> (Int -> Int) -> Int -> Int\nfour f g h k x =\n  let p = fn y -> h (k y)\n  let q = fn y -> f (g y)\n  let r = fn y -> p y\n  r (q x)";
     insta::assert_snapshot!(exported(text), @"
+    -- Main
     four : (poly0 Int -> Int) -> poly1 (poly2 Int -> Int) -> poly3 (poly4 Int -> Int) -> poly5 (poly6 Int -> Int) -> poly7 Int -> Int
       joins: poly8 = poly4 | poly6, poly9 = poly0 | poly2
-      f#0 : poly0 Int -> Int
-      g#1 : poly2 Int -> Int
-      h#2 : poly4 Int -> Int
-      k#3 : poly6 Int -> Int
-      x#4 : Int
-      y#5 : Int
-      p#6 : poly8 Int -> Int
-      y#7 : Int
-      q#8 : poly9 Int -> Int
-      y#9 : Int
-      r#10 : poly8 Int -> Int
+      f@2:6 : poly0 Int -> Int
+      g@2:8 : poly2 Int -> Int
+      h@2:10 : poly4 Int -> Int
+      k@2:12 : poly6 Int -> Int
+      x@2:14 : Int
+      p@3:7 : poly8 Int -> Int
+      y@3:14 : Int
+      q@4:7 : poly9 Int -> Int
+      y@4:14 : Int
+      r@5:7 : poly8 Int -> Int
+      y@5:14 : Int
     ");
 }
 
@@ -123,17 +129,18 @@ fn a_clause_in_main_keeps_its_operation_variable_kinds() {
     // (`once`) である
     let text = "effect Put where\n  put : a -> Unit\n  mk : Unit -> List a\n\nbody : Unit -> <Put> Int\nbody () =\n  put 1\n  let xs = (mk () : List Int)\n  0\n\nmain : Unit -> <IO> Unit\nmain () =\n  let n = handle body () with\n            | ctl put x k -> k ()\n            | ctl mk () k -> k []\n  println (show n)";
     insta::assert_snapshot!(exported(text), @"
+    -- Main
     put : a -> <Put> Unit
       kinds: a <= Unr
     mk : Unit -> <Put> List a
     body : Unit -> <Put> Int
-      xs#0 : List Int
+      xs@8:7 : List Int
     main : Unit -> <IO> Unit
-      x#0 : a
-      k#1 : once Unit -> <IO> Int
-      k#2 : once List a:poly -> <IO> Int
-      $r#3 : Int
-      n#4 : Int
+      n@13:7 : Int
+      $r@13:11 : Int
+      x@14:23 : a
+      k@14:25 : once Unit -> <IO> Int
+      k@15:25 : once List a:poly -> <IO> Int
     ");
 }
 
@@ -143,10 +150,11 @@ fn an_unresolved_variable_takes_the_least_value() {
     // その `μ` は下限を持たないので、最小値の `Unr` の `Flexible` になり `_` と書く
     let text = "import std.FileIn\neffect Fail where\n  never fail : Unit -> a\n\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"input.txt\"\n  handle fail () with\n    | ctl fail () -> println \"aborted\"\n    | return x -> FileIn.close f";
     insta::assert_snapshot!(exported(text), @"
+    -- Main
     fail : Unit -> <Fail> a
     main : Unit -> <IO> Unit
-      f#0 : FileIn
-      x#1 : _
+      f@7:7 : FileIn
+      x@10:14 : _
     ");
 }
 
@@ -211,6 +219,7 @@ fn a_returned_top_level_function_keeps_a_declaration_variable() {
     // (docs/spec/types.md の「値を読む式の矢印の線形性」)
     let text = "worker : Unit -> <IO> Unit\nworker () = println \"work\"\n\nget_worker : Unit -> (Unit -> <IO> Unit)\nget_worker () = worker\n\nmain : Unit -> <IO> Unit\nmain () = get_worker () ()";
     insta::assert_snapshot!(exported(text), @"
+    -- Main
     worker : Unit -> <IO> Unit
     get_worker : Unit -> poly0 Unit -> <IO> Unit
     main : Unit -> <IO> Unit

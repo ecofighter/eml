@@ -4,12 +4,13 @@ use crate::common::{check_short, check_text};
 fn applied_types_are_displayed_with_their_arguments() {
     let text = "data Option a =\n  | None\n  | Some a\n\ndata List a =\n  | Nil\n  | Cons a (List a)\n\nwrap : Int -> Option Int\nwrap n = Some n\n\nkeep : List (Option a) -> List (Option a)\nkeep xs = xs\n\nfuns : Option (Int -> Int) -> Option (Int -> Int)\nfuns f = f";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     wrap : Int -> Main.Option Int
-      n#0 : Int
+      n@10:6 : Int
     keep : Main.List (Main.Option a) -> Main.List (Main.Option a)
-      xs#0 : Main.List (Main.Option a)
-    funs : Main.Option (Int -> Int) -> Main.Option (Int -> Int)
-      f#0 : Main.Option (Int -> Int)
+      xs@13:6 : Main.List (Main.Option a)
+    funs : Main.Option (poly0 Int -> Int) -> Main.Option (poly1 Int -> Int)
+      f@16:6 : Main.Option (poly0 Int -> Int)
     ");
 }
 
@@ -19,20 +20,21 @@ fn the_kind_of_a_data_type_is_the_kind_of_its_effective_arguments() {
     // よらず、フィールドのない `Tag a` も `a` によらない
     let text = "data Option a =\n  | None\n  | Some a\n\ndata List a =\n  | Nil\n  | Cons a (List a)\n\ndata Fun a =\n  | Fun (a -> a)\n\ndata Tag a =\n  | Tag\n\nopt : Option a -> (Option a -> Option a -> b) -> b\nopt x g = g x x\n\nlist : List a -> (List a -> List a -> b) -> b\nlist x g = g x x\n\nfun : Fun a -> (Fun a -> Fun a -> b) -> b\nfun x g = g x x\n\ntag : Tag a -> (Tag a -> Tag a -> b) -> b\ntag x g = g x x";
     insta::assert_snapshot!(check_text(text), @"
-    opt : Main.Option a -> (Main.Option a -> Main.Option a -> b) -> b
+    -- Main
+    opt : Main.Option a -> poly1 (poly2 Main.Option a -> poly3 Main.Option a -> b) -> b
       kinds: a <= Unr
-      x#0 : Main.Option a
-      g#1 : Main.Option a -> Main.Option a -> b
-    list : Main.List a -> (Main.List a -> Main.List a -> b) -> b
+      x@16:5 : Main.Option a
+      g@16:7 : poly2 Main.Option a -> poly3 Main.Option a -> b
+    list : Main.List a -> poly1 (poly2 Main.List a -> poly3 Main.List a -> b) -> b
       kinds: a <= Unr
-      x#0 : Main.List a
-      g#1 : Main.List a -> Main.List a -> b
-    fun : Fun a -> (Fun a -> Fun a -> b) -> b
-      x#0 : Fun a
-      g#1 : Fun a -> Fun a -> b
-    tag : Tag a -> (Tag a -> Tag a -> b) -> b
-      x#0 : Tag a
-      g#1 : Tag a -> Tag a -> b
+      x@19:6 : Main.List a
+      g@19:8 : poly2 Main.List a -> poly3 Main.List a -> b
+    fun : Fun a -> poly1 (poly2 Fun a -> poly3 Fun a -> b) -> b
+      x@22:5 : Fun a
+      g@22:7 : poly2 Fun a -> poly3 Fun a -> b
+    tag : Tag a -> poly1 (poly2 Tag a -> poly3 Tag a -> b) -> b
+      x@25:5 : Tag a
+      g@25:7 : poly2 Tag a -> poly3 Tag a -> b
     ");
 }
 
@@ -40,9 +42,10 @@ fn the_kind_of_a_data_type_is_the_kind_of_its_effective_arguments() {
 fn a_constructor_pattern_of_another_type_is_a_mismatch() {
     let text = "data Option a =\n  | None\n  | Some a\n\ndata List a =\n  | Nil\n  | Cons a (List a)\n\nfirst : Option Int -> Int\nfirst o = match o with\n  | Cons x _ -> x\n  | _ -> 0";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     first : Main.Option Int -> Int
-      o#0 : Main.Option Int
-      x#1 : {error}
+      o@10:7 : Main.Option Int
+      x@11:10 : {error}
     ---
     E2001 11:5 mismatched types
       11:5 expected `Main.Option Int`, found `Main.List _`
@@ -53,12 +56,13 @@ fn a_constructor_pattern_of_another_type_is_a_mismatch() {
 #[test]
 fn match_arms_have_one_type() {
     let text = "data Color =\n  | Red\n  | Green\n\nname : Color -> String\nname c = match c with\n  | Red -> \"red\"\n  | Green -> 2\n\nsize : Color -> Int\nsize c =\n  let n = match c with\n    | Red -> 1\n    | Green -> \"two\"\n  n";
-    insta::assert_snapshot!(check_text(text), @r#"
+    insta::assert_snapshot!(check_text(text), @"
+    -- Main
     name : Color -> String
-      c#0 : Color
+      c@6:6 : Color
     size : Color -> Int
-      c#0 : Color
-      n#1 : Int
+      c@11:6 : Color
+      n@12:7 : Int
     ---
     E2001 8:14 mismatched types
       8:14 expected `String`, found `Int`
@@ -66,20 +70,21 @@ fn match_arms_have_one_type() {
     E2001 14:16 mismatched types
       14:16 expected `Int`, found `String`
       13:14 the first arm has this type
-    "#);
+    ");
 }
 
 #[test]
 fn constructors_are_values_and_can_be_partially_applied() {
     let text = "data Option a =\n  | None\n  | Some a\n\ndata Pair a b =\n  | Pair a b\n\napply : (a -> b) -> a -> b\napply f x = f x\n\nboxed : Int -> Option Int\nboxed n = apply Some n\n\npairs : Unit -> Pair Int String\npairs () =\n  let make = Pair 1\n  make \"one\"";
     insta::assert_snapshot!(check_text(text), @"
-    apply : (a -> b) -> a -> b
-      f#0 : a -> b
-      x#1 : a
+    -- Main
+    apply : (poly0 a -> b) -> poly3 a -> b
+      f@9:7 : poly0 a -> b
+      x@9:9 : a
     boxed : Int -> Main.Option Int
-      n#0 : Int
+      n@12:7 : Int
     pairs : Unit -> Pair Int String
-      make#0 : String -> Pair Int String
+      make@16:7 : String -> Pair Int String
     ");
 }
 
@@ -89,21 +94,22 @@ fn match_arms_are_paths_and_discarded_fields_are_unrestricted() {
     // も `Unr` になる。各枝で1回ずつ使う `x` は制約を作らない
     let text = "data Option a =\n  | None\n  | Some a\n\ndata Box a =\n  | Box a\n\nskip : Box a -> Int\nskip b = match b with\n  | Box _ -> 1\n\nunused : Box a -> Int\nunused b = match b with\n  | Box x -> 1\n\npick : Option a -> a -> a\npick o d = match o with\n  | Some x -> x\n  | None -> d\n\nsame : Option a -> Option a\nsame o = match o with\n  | Some x -> Some x\n  | None -> None";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     skip : Box a -> Int
       kinds: a <= Unr
-      b#0 : Box a
+      b@9:6 : Box a
     unused : Box a -> Int
       kinds: a <= Unr
-      b#0 : Box a
-      x#1 : a
-    pick : Main.Option a -> a -> a
+      b@13:8 : Box a
+      x@14:9 : a
+    pick : Main.Option a -> poly1 a -> a
       kinds: a <= Unr
-      o#0 : Main.Option a
-      d#1 : a
-      x#2 : a
+      o@17:6 : Main.Option a
+      d@17:8 : a
+      x@18:10 : a
     same : Main.Option a -> Main.Option a
-      o#0 : Main.Option a
-      x#1 : a
+      o@22:6 : Main.Option a
+      x@23:10 : a
     ");
 }
 
@@ -111,9 +117,10 @@ fn match_arms_are_paths_and_discarded_fields_are_unrestricted() {
 fn user_constructors_shadow_the_prelude() {
     // `True` はユーザーの `Answer` のコンストラクタを指す。`||` の脱糖は Prelude の `True` を使うので、条件は `Bool` のまま。名前で引くと `Answer` になり、lang item で引くと `Bool` になる
     let text = "data Answer =\n  | True\n  | No\n\nreply : Bool -> Answer\nreply b = if b || b then True else No";
-    insta::assert_snapshot!(check_text(text), @r"
+    insta::assert_snapshot!(check_text(text), @"
+    -- Main
     reply : Bool -> Answer
-      b#0 : Bool
+      b@6:7 : Bool
     ");
 }
 
@@ -121,6 +128,7 @@ fn user_constructors_shadow_the_prelude() {
 fn constructors_of_a_duplicate_data_type_do_not_cascade() {
     let text = "data T = | A\n\ndata T = | B\n\nf : T\nf = B";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     f : T
     ---
     E1003 3:6 `T` is defined more than once

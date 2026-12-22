@@ -92,6 +92,28 @@ impl WithSession<eml_cli::Checked> {
     }
 }
 
+/// 利用者のモジュールの型のdump。`eml_types::dump`と同じ見出しつきの塊で、組み込みのモジュールを除く。どのテストの
+/// 期待値にも標準ライブラリのすべての型が並ばないようにするため。
+#[cfg(feature = "types")]
+impl WithSession<eml_cli::Checked> {
+    pub fn user_types(&self) -> String {
+        let mut out = String::new();
+        for (module, data) in self.program.modules.iter() {
+            if self.program.origin(module).is_builtin() {
+                continue;
+            }
+            out.push_str(&format!("-- {}\n", data.name));
+            out.push_str(&eml_types::dump_module(
+                &self.program,
+                &self.typed,
+                self.files(),
+                module,
+            ));
+        }
+        out
+    }
+}
+
 /// HIR と、読み込み、構文、def_map、HIR の診断を、表示と同じ順 (`sort_diagnostics`) に並べたもの。
 #[cfg(feature = "hir")]
 pub type Lowered = WithSession<eml_cli::Lowered>;
@@ -364,6 +386,57 @@ pub fn core_until<'a>(
             .session()
             .compile_with(|input| eml_core_ir::core_until(input, last)),
     )
+}
+
+/// 出どころを消したLIR。テキストの書き手は出どころをいつも書くので、出どころを見ないテストはこれを書く
+/// (docs/implementation/testing.mdの「LIR のテキストの形」)。文と終端の出どころを`At::NONE`にし、スコープの表を
+/// 既定の表にする。どちらも書き手が何も書かない形である。
+#[cfg(feature = "core")]
+pub fn erase_origins(program: &eml_lir::Program) -> eml_lir::Program {
+    let mut program = program.clone();
+    for function in &mut program.functions {
+        for block in &mut function.blocks {
+            for stmt in &mut block.stmts {
+                stmt.at = eml_lir::At::NONE;
+            }
+            block.term.at = eml_lir::At::NONE;
+        }
+        function.scopes = vec![default_scope(&mut program.sources, &function.name)];
+    }
+    program
+}
+
+/// `erase_origins`のCore IRの版。
+#[cfg(feature = "core")]
+pub fn erase_core_origins(program: &eml_core_ir::Program) -> eml_core_ir::Program {
+    let mut program = program.clone();
+    for function in &mut program.functions {
+        for block in &mut function.blocks {
+            for stmt in &mut block.stmts {
+                stmt.at = eml_lir::At::NONE;
+            }
+            block.term.at = eml_lir::At::NONE;
+        }
+        function.scopes = vec![default_scope(&mut program.sources, &function.name)];
+    }
+    program
+}
+
+/// 関数の名前の`Generated`のソースだけを持つ既定の表の根(docs/spec/lir.mdの「出どころ」)。
+#[cfg(feature = "core")]
+fn default_scope(sources: &mut Vec<eml_lir::Source>, name: &str) -> eml_lir::Scope {
+    let generated = eml_lir::Source::generated(name);
+    let index = match sources.iter().position(|source| *source == generated) {
+        Some(index) => index,
+        None => {
+            sources.push(generated);
+            sources.len() - 1
+        }
+    };
+    eml_lir::Scope {
+        source: eml_lir::SourceId(index as u32),
+        parent: None,
+    }
 }
 
 /// `eml run` と同じく、エラーがあれば IR を作らない。`main` がないこともエラーである。

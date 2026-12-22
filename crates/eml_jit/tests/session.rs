@@ -25,6 +25,7 @@ const DIVISION_BY_ZERO: RunFault = RunFault::Extern(Fault::Arith(ArithFault::Div
 
 /// 1を表示するLIR。
 const PRINT_ONE: &str = "\
+entry entry$main
 fn entry$main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
   let u.1: unit = extern std.Prelude.println(s.0)
@@ -132,6 +133,7 @@ fn close_releases_roots_without_a_leak() {
     on_run_thread(|| {
         let program = program(
             "\
+entry entry$main
 fn entry$main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(56)
   let u.1: unit = prim root_set[0](s.0)
@@ -156,6 +158,7 @@ fn a_leak_is_reported_at_close_not_per_input() {
         let program = unverified(
             "\
 layout P { P(int) }
+entry entry$main
 fn entry$main() -> unit {
   let u.0: unit = call f(1)
   return u.0
@@ -258,6 +261,7 @@ fn refusals_leave_the_session_usable() {
     // 根の項がなく、入口が引数を取るrunは断る (R-17)。読み込みは1つなので、ほかに動かす`Loaded`はない
     let with_parameters = self::program(
         "\
+entry entry$main
 fn entry$main(n.0: int) -> unit {
   return ()
 }
@@ -286,6 +290,7 @@ fn a_run_ended_by_an_error_leaves_no_heap() {
     on_run_thread(|| {
         let misuse = program(
             "\
+entry entry$main
 fn entry$main() -> unit {
   let t.0: obj = prim root_get[0]()
   decref t.0
@@ -342,6 +347,7 @@ main () = println (show (1 / zero 3))
 
 /// 根0に文字列`56`を置く入力。
 const KEEP_56: &str = "\
+entry keep
 fn keep() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(56)
   let u.1: unit = prim root_set[0](s.0)
@@ -351,6 +357,7 @@ fn keep() -> unit {
 
 /// 根0の文字列を出力する入力。
 const READ_ROOT_0: &str = "\
+entry read
 fn read() -> unit {
   let t.0: obj = prim root_get[0]()
   let u.1: unit = extern std.Prelude.println(t.0)
@@ -396,6 +403,7 @@ fn a_root_with_other_arities_is_refused() {
     let start = |params: &str| {
         format!(
             "\
+entry entry$main
 root start
 fn start({params}) -> obj {{
   let s.1: obj = const \"start\"
@@ -440,6 +448,7 @@ fn entry$main({params}) -> unit {{
     ];
     let after = program(&format!(
         "\
+entry after
 fn after() -> unit {{
   let s.0: obj = const \"after\"
   tail call say(s.0)
@@ -469,6 +478,7 @@ fn after() -> unit {{
 fn a_root_persists_across_runs() {
     let keep = program(
         "\
+entry entry$main
 fn entry$main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(56)
   let u.1: unit = prim root_set[0](s.0)
@@ -478,6 +488,7 @@ fn entry$main() -> unit {
     );
     let read = program(
         "\
+entry read
 fn read() -> unit {
   let t.0: obj = prim root_get[0]()
   let u.1: unit = extern std.Prelude.println(t.0)
@@ -665,6 +676,7 @@ fn a_continuable_error_recovers_the_heap_for_the_next_run() {
     let first = program(
         "\
 effect A { a(unit) -> unit }
+entry main
 fn main() -> unit {
   let w.0: evv = prim evv_get()
   dup w.0
@@ -683,6 +695,7 @@ internal clause A.a fn a$entry(e.0: cev, u.1: unit) -> unit {
     );
     let second = program(
         "\
+entry second
 fn second() -> unit {
   let s.0: obj = const \"after\"
   let u.1: unit = extern std.Prelude.println(s.0)
@@ -713,6 +726,7 @@ fn recovery_work_is_not_counted_in_run_stats() {
     let first = program(
         "\
 layout (,) { (,)(tobj, tobj) }
+entry first
 fn first() -> unit {
   let s.0: obj = const \"leaf\"
   dup s.0
@@ -730,6 +744,7 @@ fn first() -> unit {
     );
     let fail = program(
         "\
+entry fail
 fn fail() -> unit {
   let n.0: int = extern \"core.Prelude.Div Int.%\"(1, 0)
   return ()
@@ -738,6 +753,7 @@ fn fail() -> unit {
     );
     let third = program(
         "\
+entry third
 fn third() -> unit {
   return ()
 }
@@ -779,9 +795,10 @@ fn a_failed_recovery_breaks_the_session() {
     // 根に`lin`の値を置くのはわざと入れた誤りで、回復が断る
     let text = unverified(
         "\
+entry main
 fn main() -> unit {
   let p.0: obj = const \"a.txt\"
-  let h.1: obj lin = extern \"std.FileIn.open\"(p.0)
+  let h.1: obj lin = extern std.FileIn.open(p.0)
   let u.2: unit = prim root_set[1](h.1)
   let n.3: int = extern \"core.Prelude.Div Int.%\"(1, 0)
   return ()
@@ -825,6 +842,7 @@ fn main() -> unit {
 
 /// `exit 3`で終わるプログラム。
 const EXIT: &str = "\
+entry main
 fn main() -> unit {
   let z.0: unit = extern std.Prelude.exit(3)
   return z.0
@@ -837,6 +855,7 @@ fn main() -> unit {
 fn a_session_runs_again_after_an_exit() {
     let quiet = program(
         "\
+entry second
 fn second() -> unit {
   return ()
 }
@@ -883,6 +902,7 @@ main () =
 ";
     let quiet = program(
         "\
+entry second
 fn second() -> unit {
   return ()
 }
@@ -937,6 +957,7 @@ fn show_pair(t.0: tobj) -> unit {
 
 /// REPLの`let`のように、組を根0に置く入力。
 const KEEP_PAIR: &str = "\
+entry keep
 fn keep() -> unit {
   let b.0: tobj = box 5
   let c.1: tobj = box 6
@@ -949,6 +970,7 @@ fn keep() -> unit {
 /// 右の子が根0を読んでから、深さの上限で止まる入力。`Panic`でない子の誤りなので、forkを開いたまま子の中でrunを
 /// 終える (docs/spec/scheduler.mdの「子の誤り」)。
 const FAIL_IN_A_CHILD: &str = "\
+entry fail
 fn fail() -> unit {
   let t.0: obj = par (,) #0(&first, &sink)
   tail call show_pair(t.0)
@@ -967,6 +989,7 @@ fn deeper(p.0: unit) -> tobj {
 
 /// 両方の子が根0を読む入力。右の子は子のIDで読む。
 const READ_PAIR: &str = "\
+entry read
 fn read() -> unit {
   let t.0: obj = par (,) #0(&first, &first)
   tail call show_pair(t.0)
@@ -1038,10 +1061,11 @@ fn shown(
 
 /// 文字列を返す入口。表示するrunが結果を写して手放すので、検査モードの`close`は漏れを報告しない。
 const SHOWN: &str = "\
+entry shown
 fn shown() -> obj {
   let s.0: obj = const \"x = \"
   let n.1: obj = extern \"core.Prelude.Show Int.show\"(42)
-  let t.2: obj = extern \"core.Prelude.++\"(s.0, n.1)
+  let t.2: obj = extern core.Prelude.++(s.0, n.1)
   let u.3: obj = const \"printed\"
   let v.4: unit = extern std.Prelude.println(u.3)
   return t.2
@@ -1104,6 +1128,7 @@ fn a_shown_entry_must_return_an_object() {
 fn a_shown_run_ended_by_exit_copies_nothing() {
     let exits = program(
         "\
+entry exits
 fn exits() -> tobj {
   let x.0: tobj = extern std.Prelude.exit(3)
   return x.0
@@ -1130,6 +1155,7 @@ fn exits() -> tobj {
 fn a_shown_result_from_a_child_is_released_before_the_checks() {
     let program = program(&format!(
         "{LAYOUT}\
+entry shown
 fn shown() -> obj {{
   let t.0: obj = par (,) #0(&one, &text)
   let (x.1: tobj, s.2: tobj) = unbox t.0 (,)
@@ -1163,10 +1189,11 @@ fn one(p.0: unit) -> tobj {{
 fn a_shown_entry_copies_its_result() {
     let program = program(
         "\
+entry shown
 fn shown() -> obj {
   let s.0: obj = const \"é\"
   let n.1: obj = extern \"core.Prelude.Show Int.show\"(7)
-  let t.2: obj = extern \"core.Prelude.++\"(s.0, n.1)
+  let t.2: obj = extern core.Prelude.++(s.0, n.1)
   return t.2
 }
 ",
@@ -1213,12 +1240,14 @@ fn a_checked_shown_run_of_a_non_string_drops_the_heap() {
     let entries = [
         "\
 layout P { P(int) }
+entry shown
 fn shown() -> obj {
   let d.0: obj = con P #0(1)
   return d.0
 }
 ",
         "\
+entry shown
 fn shown() -> tobj {
   let n.0: tobj = box 1
   return n.0
@@ -1258,6 +1287,7 @@ fn shown() -> tobj {
 #[test]
 fn each_extend_adds_its_own_origins() {
     let first = "\
+entry entry$main
 fn entry$main() -> unit {
   let n.0: int = call one()
   return ()
@@ -1267,6 +1297,7 @@ fn one() -> int {
 }
 ";
     let second = "\
+entry entry$two
 fn entry$two() -> unit {
   let n.0: int = call one()
   let m.1: int = call two()

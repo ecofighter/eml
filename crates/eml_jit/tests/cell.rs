@@ -5,6 +5,7 @@
 use crate::common::native::{clif, clif_checked};
 
 const GET: &str = "\
+entry f
 fn f(r.0: int) -> tobj {
   let v.1: tobj = extern std.Heap.get(r.0)
   return v.1
@@ -12,6 +13,7 @@ fn f(r.0: int) -> tobj {
 ";
 
 const SET: &str = "\
+entry f
 fn f(r.0: int, x.1: tobj) -> unit {
   let u.2: unit = extern std.Heap.set(r.0, x.1)
   return u.2
@@ -19,6 +21,7 @@ fn f(r.0: int, x.1: tobj) -> unit {
 ";
 
 const SWAP: &str = "\
+entry f
 fn f(r.0: int, x.1: tobj) -> tobj {
   let v.2: tobj = extern std.Heap.swap(r.0, x.1)
   return v.2
@@ -28,6 +31,7 @@ fn f(r.0: int, x.1: tobj) -> tobj {
 /// `get`を値として使うときに、変換が作る包む関数の形。型`Ref h Int -> Int`の参照なので、結果を`unbox`する
 /// (docs/spec/core-ir.mdの「変換の規則」)。
 const GET_VALUE: &str = "\
+entry main$extern0
 fn main$extern0(p.0: int) -> int {
   let t.1: tobj = extern std.Heap.get(p.0)
   let n.2: int = unbox t.1
@@ -506,7 +510,9 @@ main () =
     List.fold (fn a b -> a + b) direct (List.map read refs))
   println (show total)
 ";
-    let text = eml_lir::pretty(&eml_test_support::lir(source));
+    let text = eml_lir::text::write(&eml_test_support::erase_origins(&eml_test_support::lir(
+        source,
+    )));
     let getters: Vec<&str> = text
         .split("\n}\n")
         .filter(|function| function.contains("extern std.Heap.get("))

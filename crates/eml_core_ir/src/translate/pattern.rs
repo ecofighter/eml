@@ -816,6 +816,7 @@ impl FnLowering<'_> {
                 Head::Or(_) => unreachable!("or-patterns are expanded before the column is read"),
             }
         }
+        #[expect(clippy::disallowed_methods, reason = "直後に整列する")]
         let mut tags: Vec<u32> = by_tag.keys().copied().collect();
         tags.sort_unstable();
         let mut cases = Vec::new();

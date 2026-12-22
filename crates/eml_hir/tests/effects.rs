@@ -535,9 +535,9 @@ fn a_fn_clause_lowers_to_a_resuming_clause() {
     } | return $r#2 -> $r#2)
     g : Unit -> Int
     g () = {
-      (handle (@Ask.ask ()) from 0 with | ask () $k#1 st#0 -> {
-        let ($v#2, $st#3) = (st#0, (@core.Prelude.+ st#0 1))
-        ($k#1 $v#2 $st#3)
+      (handle (@Ask.ask ()) from 0 with | ask () $k#0 st#1 -> {
+        let ($v#2, $st#3) = (st#1, (@core.Prelude.+ st#1 1))
+        ($k#0 $v#2 $st#3)
       } | return x#4 st#5 -> (@core.Prelude.+ x#4 st#5))
     }
     ");

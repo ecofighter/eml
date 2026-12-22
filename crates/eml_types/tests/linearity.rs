@@ -1099,6 +1099,7 @@ fn implicit_drops(text: &str) -> String {
             continue;
         };
         let file = program.file(id.module);
+        #[expect(clippy::iter_over_hash_type, reason = "行は位置で整列してから返す")]
         for (&call, locals) in &types.implicit_drops {
             let start = body.exprs[call].range.start();
             let names: Vec<&str> = locals

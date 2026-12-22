@@ -105,7 +105,7 @@ fn a_carry_over_through_a_composition_points_into_the_prelude() {
 fn check_modules(entry: &str, modules: &[(&str, &str)]) -> String {
     let checked = eml_test_support::check(eml_test_support::with_modules(entry, modules));
     eml_test_support::with_diagnostics(
-        eml_types::dump(&checked.program, &checked.typed),
+        checked.user_types(),
         &eml_test_support::full(checked.files(), &checked.diagnostics),
     )
 }
@@ -114,15 +114,15 @@ fn check_modules(entry: &str, modules: &[(&str, &str)]) -> String {
 fn the_dump_shows_every_module_but_the_prelude() {
     let entry = "import Report\n\nmain : Unit -> <IO> Unit\nmain () = println (Report.render (Report.parse \"x\"))";
     let report = "pub data Row = | Row Int\n\npub parse : String -> Row\nparse s = Row 1\n\npub render : Row -> String\nrender r = match r with\n  | Row n -> show n";
-    insta::assert_snapshot!(check_modules(entry, &[("Report.em", report)]), @r"
+    insta::assert_snapshot!(check_modules(entry, &[("Report.em", report)]), @"
     -- Main
     main : Unit -> <IO> Unit
     -- Report
     parse : String -> Row
-      s#0 : String
+      s@4:7 : String
     render : Row -> String
-      r#0 : Row
-      n#1 : Int
+      r@7:8 : Row
+      n@8:9 : Int
     ");
 }
 
@@ -130,10 +130,10 @@ fn the_dump_shows_every_module_but_the_prelude() {
 fn types_of_the_same_name_are_qualified_with_their_module() {
     let entry =
         "import Report\n\ndata Row = | Row Int\n\nconvert : Report.Row -> Row\nconvert r = r";
-    insta::assert_snapshot!(check_modules(entry, &[("Report.em", "pub data Row = | Row Int")]), @r"
+    insta::assert_snapshot!(check_modules(entry, &[("Report.em", "pub data Row = | Row Int")]), @"
     -- Main
     convert : Report.Row -> Main.Row
-      r#0 : Report.Row
+      r@6:9 : Report.Row
     -- Report
     ---
     E2001 6:13 mismatched types
@@ -147,14 +147,15 @@ fn a_user_unit_is_told_apart_from_the_builtin_one() {
     // 要素のないタプルは Prelude の `Unit` の表示名で書く。継続は普通の関数型で表示するので、ユーザーの `Cont` は修飾しない
     let text = "data Unit = | U\n\ndata Cont = | C\n\neffect Ask where\n  ask : Int -> Int\n\nf : Cont -> Unit\nf c = ()\n\ng : Int -> Int\ng n =\n  handle ask n with\n    | ctl ask x k -> k x";
     insta::assert_snapshot!(crate::common::check_text(text), @"
+    -- Main
     ask : Int -> <Ask> Int
     f : Cont -> Main.Unit
-      c#0 : Cont
+      c@9:3 : Cont
     g : Int -> Int
-      n#0 : Int
-      x#1 : Int
-      k#2 : once Int -> Int
-      $r#3 : Int
+      n@12:3 : Int
+      $r@13:3 : Int
+      x@14:15 : Int
+      k@14:17 : once Int -> Int
     ---
     E2001 9:7 mismatched types
       9:7 expected `Main.Unit`, found `core.Prelude.Unit`
@@ -253,7 +254,7 @@ fn a_qualifier_is_spelled_from_the_module_of_the_diagnostic() {
     let checked =
         eml_test_support::check(eml_test_support::with_packages(entry, &packages, &files));
     insta::assert_snapshot!(eml_test_support::with_diagnostics(
-        eml_types::dump(&checked.program, &checked.typed),
+        checked.user_types(),
         &eml_test_support::full_with_paths(checked.files(), &checked.diagnostics),
     ), @"
     -- Main
@@ -261,7 +262,7 @@ fn a_qualifier_is_spelled_from_the_module_of_the_diagnostic() {
     g : Int
     -- a.Base.Vec
     bad : a.Base.Vec.Vec -> Int
-      v#0 : a.Base.Vec.Vec
+      v@4:5 : a.Base.Vec.Vec
     -- b.Base.Vec
     ---
     E2001 test.em 8:8 mismatched types

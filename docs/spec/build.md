@@ -9,7 +9,7 @@
 ## コマンド
 
 ```
-eml build [--manifest PATH|none] [--profile console|gui] [-o|--output PATH] [--link KEY=VALUE]... [--linker PROGRAM] [--link-arg ARG]... <FILE>
+eml build [--manifest PATH|none] [--front PROGRAM] [--profile console|gui] [-o|--output PATH] [--link KEY=VALUE]... [--linker PROGRAM] [--link-arg ARG]... <FILE>
 ```
 
 - `--profile`: アプリのプロファイル。既定は`console`である (「プロファイルと変種」)
@@ -17,16 +17,17 @@ eml build [--manifest PATH|none] [--profile console|gui] [-o|--output PATH] [--l
 - `--link KEY=VALUE`: `link`の項目にKEYと書いたライブラリの代わりに、VALUEをリンクする。値の読み方と意味は`eml run`と同じである ([ネイティブの実行系](native.md)の「`--link`」)
 - `--linker PROGRAM`: 見つけたリンカの代わりにPROGRAMを使う (「リンカ」)。PROGRAMは、対象のリンカと同じ書き方の引数を受け付けなければならない。Unixでは`cc`のようなCのコンパイラのドライバ、Windowsでは`link.exe`の書き方である
 - `--manifest PATH|none`: エントリのパッケージのmanifestを選ぶ。`eml run`と同じである ([モジュールと名前解決](modules.md)の「manifestの探し方」)
+- `--front PROGRAM`: FILEを、PROGRAMを子のフロントエンドとして起こしてコンパイルする。`eml run`と同じである([継ぎ目](seam.md)の「`--front`」)
 - `--link-arg ARG`: ARGをそのまま、リンカの引数の最後に足す。何度でも書けて、書いた順に並ぶ。リンカに生のオプションを渡す方法は、これだけである
 
 対象を選ぶフラグはなく、コンパイラ自身の対象のアプリだけを組む。スクリプトの引数も、`--debug`、`--workers`、`--gui`、`--prof`もない。アプリはreleaseモードでだけ動き、設定として読むのは環境変数`EML_WORKERS`だけだからである ([ネイティブの実行系](native.md)の「アプリの始まり」)。出力の記号は取り除かず、取り除くフラグもない。`eml build`はシグナルのハンドラを入れない。
 
 `eml build`は次の順に進む。
 
-1. FILEを読み、検査してコンパイルする。誤りの診断があれば、診断を表示して1で終わる
+1. FILEを読み、検査してコンパイルする。`--front`があれば、子のフロントエンドとの回でLIRを受け取る。継ぎ目の誤りは、ほかの手順の前に終了コード2か、子が割り込まれたときの130か143で終わり、出力のファイルを作らない([継ぎ目](seam.md)の「誤りと終了コード」)。誤りの診断があれば、診断を表示して1で終わる
 2. コンパイラの対象が組める対象かを確かめる (「リンクの引数」)
-3. `--link`のKEYを、プログラムの`link`の項目と比べる
-4. プロファイルと読み込んだモジュールから、変種を決める (「プロファイルと変種」)
+3. `--link`のKEYを、プログラムが残したCの宣言の`link`の項目と比べる
+4. プロファイルとプログラムが呼ぶexternの行から、変種を決める(「プロファイルと変種」)
 5. 実行系のディレクトリから変種のライブラリを開いて確かめる (「実行系のディレクトリ」「manifest」)
 6. 出力と通知のパスを確かめる (下の段落)
 7. リンカを決める (「リンカ」)。リンカが見つからなければ、objectを作る前にここで止まる
@@ -41,19 +42,19 @@ eml build [--manifest PATH|none] [--profile console|gui] [-o|--output PATH] [--l
 
 ## プロファイルと変種
 
-アプリのプロファイルは`console`と`gui`の2つで、既定は`console`である。プロファイルと、プログラムが読み込むモジュールから、リンクする実行系のライブラリの変種が1つに決まる。変種は`base`、`tls`、`gui`、`tls+gui`の4つで、それぞれが持つものは[ネイティブの実行系](native.md)の「実行系のライブラリ」にある。
+アプリのプロファイルは`console`と`gui`の2つで、既定は`console`である。プロファイルと、プログラムが呼ぶexternの行から、リンクする実行系のライブラリの変種が1つに決まる。変種は`base`、`tls`、`gui`、`tls+gui`の4つで、それぞれが持つものは[ネイティブの実行系](native.md)の「実行系のライブラリ」にある。
 
 - プロファイルが`gui`なら`gui`を含む変種に、`console`なら含まない変種にする
-- プログラムが`std.Tls`を読み込めば、`tls`を含む変種にする。読み込むモジュールは、importでたどれるものだけである。`std.Http`は`std.Tls`を読むので、`std.Http`だけをimportするプログラムも`tls`を含む変種になる
+- プログラムが、名前が`std.Tls.`で始まるexternの行を呼べば、`tls`を含む変種にする。`std.Http`のhttpsの道はこの行を呼ぶので、`Http.get`を呼ぶプログラムは`tls`を含む変種になる。`std.Tls`や`std.Http`をimportするだけで行を呼ばないプログラムは、`tls`を含まない
 - `std.Gui`を読み込むプログラムを`console`で組もうとすると、``error: `std.Gui` needs the gui profile (eml build --profile gui)``で止まる
 
-`gui`の軸をプロファイルで決めるのは、Windowsのsubsystemや後のバンドルが、プログラムの事実でなく作者の選択だからである。`tls`の軸をモジュールのグラフで決めるのは、`std.Tls`のないプログラムはTLSのコードを動かさず、外して変わるのは大きさとライセンスだけだからである。
+`gui`の軸をプロファイルで決めるのは、Windowsのsubsystemや後のバンドルが、プログラムの事実でなく作者の選択だからである。`tls`の軸を呼ぶ行で決めるのは、`std.Tls`の行を呼ばないプログラムはTLSのコードを動かさず、外して変わるのは大きさとライセンスだけだからである。`base`の実行系も`std.Tls`と`std.Gui`の行の本体を持つが、TLSとツールキットのコードには届かない形なので、行を呼ぶ変種を取り違えても起きるのは実行時の誤りだけである。
 
-`console`での`std.Gui`の誤りは、`eml build`がリンクの前に報告するモジュールの依存の事実である。`--link`の失敗と同じく終了コード2の機械の事実の誤りで、ソースの診断ではない。プログラムは妥当なemlで、`eml run`は動かすからである。`std.Gui`を`console`で許してGUIの実行系をつなぐ形は、プロファイルが`gui`の軸を決めなくなるので採らない。`console`で組めて実行のときに失敗する形は、動かないビルドを成功させるので採らない。
+`console`での`std.Gui`の誤りは、プログラムが名前が`std.Gui.`で始まるexternの行を呼ぶときに、`eml build`がリンクの前に報告する事実である。`--link`の失敗と同じく終了コード2の機械の事実の誤りで、ソースの診断ではない。プログラムは妥当なemlで、`eml run`は動かすからである。`std.Gui`を`console`で許してGUIの実行系をつなぐ形は、プロファイルが`gui`の軸を決めなくなるので採らない。`console`で組めて実行のときに失敗する形は、動かないビルドを成功させるので採らない。
 
 TLSとtoolkitのコードは、リンカが使わないコードを落とすことに頼らず、変種の選び方で入れない。`tls`のライブラリをリンクすると、aws-lcのコンストラクタがどのELFのアプリにも残るからである。
 
-変種を決めるのは`eml_cli::build::variant`の1つの関数だけである。変種の名前は実行系のディレクトリの中のディレクトリの名前で、Rustのコードでは`Variant::name`だけに、スクリプトとワークフローでは`nix/variants.sh`だけに書く。2つの書き方が同じであることは、テスト`build::the_variant_names_are_the_scripts`が確かめる。
+変種を決めるのは`eml_cli::build::variant`の1つの関数だけで、LIRのプログラムだけを読む。変種の名前は実行系のディレクトリの中のディレクトリの名前で、Rustのコードでは`Variant::name`だけに、スクリプトとワークフローでは`nix/variants.sh`だけに書く。2つの書き方が同じであることは、テスト`build::the_variant_names_are_the_scripts`が確かめる。
 
 プロファイルがリンクの引数を変えるのは、Windowsだけである (次の節)。
 
@@ -189,7 +190,7 @@ emlはリンカを同梱しない。リンカはシェルを通さずに、引�
 | `console`で`std.Gui`を読み込む | ``error: `std.Gui` needs the gui profile (eml build --profile gui)`` |
 | コンパイラの対象が組める対象でない | `error: eml build is not supported on this machine` |
 | 実行系のライブラリがない、合わない、manifestの形が違う、読めない | 「実行系のディレクトリ」と「manifest」に挙げた行 |
-| `--link`のKEYがどの`link`の項目にも合わない | `link error: --link names no library "{key}"` |
+| `--link`のKEYが、プログラムが残したCの宣言のどの`link`の項目にも合わない | `link error: --link names no library "{key}" linked by a C declaration the compiled program keeps` |
 | リンカが見つからない (Unixと、Windowsで`--linker`があるとき) | ``link error: no linker found: `{name}` is not on PATH (pass --linker)`` |
 | リンカが見つからない (Windowsで`--linker`がないとき) | `link error: no linker found: install the Visual Studio Build Tools with the C++ workload, or pass --linker` |
 | リンカを起動できない | ``link error: cannot run the linker `{program}`: {os error}`` |

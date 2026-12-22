@@ -25,6 +25,7 @@ fn con_and_unpack_round_trip_every_field_kind() {
     let text = format!(
         "\
 layout R {{ R(int, obj, float, tobj, enum) }}
+entry entry$main
 {MAIN}fn f(n.0: int, x.1: float, c.2: enum) -> (int, float, enum, int, enum) {{
   let s.3: obj = extern \"core.Prelude.Show Int.show\"(n.0)
   let b.4: tobj = box n.0
@@ -65,7 +66,7 @@ fn a_constructor_with_255_scanned_fields() {
     // 「語の位置」)
     let mut text = "layout W { W(".to_string();
     text += &vec!["tobj"; 255].join(", ");
-    text += &format!(", int) }}\n{MAIN}");
+    text += &format!(", int) }}\nentry entry$main\n{MAIN}");
     text += "fn f(n.0: int, m.1: int) -> (int, int, int, int) {\n";
     text += "  let a.2: tobj = box n.0\n  let z.3: tobj = box n.0\n";
     for i in 1..254 {
@@ -99,6 +100,7 @@ fn switch_on_enum_obj_and_tobj() {
 layout Color {{ Red, Green, Blue }}
 layout Shape {{ Dot(int), Pair(int, float) }}
 layout Opt {{ None, Some(int), Both(int, obj) }}
+entry entry$main
 {MAIN}fn color(c.0: enum) -> int {{
   switch c.0 Color {{ #0 -> b1, #2 -> b2, _ -> b3 }}
 b1:
@@ -170,7 +172,8 @@ b7:
 #[test]
 fn box_and_unbox_int_float_enum() {
     let text = format!(
-        "{MAIN}\
+        "entry entry$main
+{MAIN}\
 fn f(n.0: int, x.1: float, c.2: enum) -> (int, float, enum) {{
   let a.3: tobj = box n.0
   let b.4: tobj = box x.1
@@ -265,7 +268,7 @@ unsafe fn box_each(ctx: *mut Ctx<Fast>, visit: &mut Visit<Boxes>) {
 #[test]
 fn boxing_an_int_agrees_with_the_heap() {
     let text = format!(
-        "{MAIN}fn box_int(n.0: int) -> tobj {{\n  let b.1: tobj = box n.0\n  return b.1\n}}\n"
+        "entry entry$main\n{MAIN}fn box_int(n.0: int) -> tobj {{\n  let b.1: tobj = box n.0\n  return b.1\n}}\n"
     );
     let ints = vec![
         MAX_IMM,
@@ -320,7 +323,8 @@ fn data_rows(text: &str) -> Vec<(u32, u64, String)> {
 fn a_big_int_constant_and_a_float_box_constant() {
     // 63ビットに収まらない`int`と`float`の箱の定数は、凍結した領域の不死の物体である。`decref`はそれを解放しない
     let text = format!(
-        "{MAIN}\
+        "entry entry$main
+{MAIN}\
 fn f() -> (int, int, float, int) {{
   let a.0: tobj = box 4611686018427387904
   let b.1: tobj = box -9223372036854775808
@@ -363,7 +367,8 @@ fn f() -> (int, int, float, int) {{
 #[test]
 fn equal_constants_share_a_symbol() {
     let text = format!(
-        "{MAIN}\
+        "entry entry$main
+{MAIN}\
 fn f() -> enum {{
   let s.0: obj = const \"hi\"
   let t.1: obj = const \"there\"
@@ -424,7 +429,7 @@ fn f() -> unit {
 
 #[test]
 fn a_function_with_constants_has_the_same_code_in_two_programs() {
-    let alone = format!("{MAIN}{SAME}");
+    let alone = format!("entry entry$main\n{MAIN}{SAME}");
     // ほかの関数は、それぞれ自分の定数を持つので、`f`の記号はmoduleの中で後に宣言される
     let others: String = (0..10)
         .map(|i| {
@@ -440,7 +445,7 @@ fn a_function_with_constants_has_the_same_code_in_two_programs() {
             )
         })
         .collect();
-    let after = format!("{MAIN}{others}{SAME}");
+    let after = format!("entry entry$main\n{MAIN}{others}{SAME}");
     assert_eq!(clif(&alone, "f"), clif(&after, "f"));
 }
 
@@ -450,6 +455,7 @@ fn two_adjacent_keys_take_each_edge() {
     // (docs/spec/native.mdの「関数の形」)
     let text = "\
 layout C { A, B, D }
+entry entry$main
 fn low(n.0: int) -> int {
   switch n.0 { -1 -> b1, 0 -> b2, _ -> b3 }
 b1:
@@ -515,6 +521,7 @@ fn entry$main() -> unit {
 fn a_string_switch_compares_in_order() {
     // 比べるのは中身なので、実行時に作った`"ab"`も定数の`"ab"`のcaseに合う
     let text = "\
+entry entry$main
 fn pick(borrowed s.0: obj) -> int {
   switch s.0 { \"a\" -> b1, \"ab\" -> b2, \"\" -> b3, _ -> b4 }
 b1:
@@ -545,7 +552,7 @@ fn entry$main() -> unit {
   let w.5: unit = call try(c.4)
   let d.6: obj = const \"b\"
   let x.7: unit = call try(d.6)
-  let e.8: obj = extern \"core.Prelude.++\"(a.0, d.6)
+  let e.8: obj = extern core.Prelude.++(a.0, d.6)
   let y.9: unit = call try(e.8)
   decref b.2
   decref c.4
@@ -567,6 +574,7 @@ fn entry$main() -> unit {
 
 const LINS: &str = "\
 layout P { P(int) }
+entry entry$main
 fn entry$main() -> unit {
   return ()
 }
@@ -613,7 +621,8 @@ unsafe fn inspect_empty(ctx: *mut Ctx<Fast>, visit: &mut Visit<Empty>) {
 fn an_empty_mut_array_is_one_immortal_datum() {
     // 2つの関数が同じ語を返す。語は凍結した領域の不死の物体で、長さは0である。`decref`は解放せず、runはcensusで終わる
     let text = format!(
-        "{MAIN}\
+        "entry entry$main
+{MAIN}\
 fn f() -> (obj lin, obj lin) {{
   let a.0: obj lin = prim empty_mut_array()
   let b.1: obj lin = call g()
@@ -668,7 +677,10 @@ fn keep_patterns(n: usize) -> Vec<Vec<bool>> {
 /// 残した子は`println`が消費するので、出力が残した子の並びである。
 fn keep_program(n: usize) -> String {
     let fields: Vec<&str> = std::iter::repeat_n("obj", n).chain(["int"]).collect();
-    let mut text = format!("layout W {{ W({}) }}\n", fields.join(", "));
+    let mut text = format!(
+        "layout W {{ W({}) }}\nentry entry$main\n",
+        fields.join(", ")
+    );
     text += "fn make(k.0: int) -> obj {\n";
     for i in 0..n {
         text += &format!(
@@ -793,7 +805,9 @@ fn the_yielding_struct_program_releases_the_dummy() {
     // `release unboxed`で手放す。最適化が形を変えてこの道がなくなれば、このテストが落ちる (docs/spec/lir.md の
     // 「ダミーの値」)
     let source = include_str!("../../../tests/ui/run/effects/struct_result_while_yielding.em");
-    let text = eml_lir::pretty(&eml_test_support::lir(source));
+    let text = eml_lir::text::write(&eml_test_support::erase_origins(&eml_test_support::lir(
+        source,
+    )));
     let body: Vec<&str> = text
         .split("\nyields fn pair_of(")
         .nth(1)
@@ -838,6 +852,7 @@ fn the_yielding_struct_program_releases_the_dummy() {
 fn a_value_with_fields_that_goes_to_the_default_is_released() {
     let text = "\
 layout Option { None, Some(tobj) }
+entry main
 fn main() -> unit {
   let s.0: obj = const \"field\"
   let d.1: tobj = con Option #1(s.0)
@@ -864,6 +879,7 @@ b2:
 fn a_release_keeps_one_value_in_two_fields_twice() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry main
 fn main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(7)
   dup s.0
@@ -884,6 +900,7 @@ fn main() -> unit {
 #[test]
 fn a_drop_of_a_raw_value_does_nothing() {
     let text = "\
+entry main
 fn main() -> unit {
   let n.0: int = extern \"core.Prelude.Num Int.+\"(1, 1)
   let u.1: unit = drop n.0
@@ -902,6 +919,7 @@ fn an_int_variable_switch_matches_negative_and_wide_keys() {
     fn pick(n: i64) -> String {
         let text = format!(
             "\
+entry main
 fn main() -> unit {{
   let n.0: int = extern \"core.Prelude.Num Int.+\"({n}, 0)
   switch n.0 {{ -3 -> b1, 5000000000 -> b2, _ -> b3 }}
@@ -931,6 +949,7 @@ b3:
 /// 同じ箱を2回`unpack`する。`unpack`は箱を取らずにフィールドを読むので、2回目も同じフィールドを読む。
 const UNPACK_TWICE: &str = "\
 layout Pair { Pair(tobj, int) }
+entry main
 fn main() -> unit {
   let s.0: obj = const \"first\"
   let p.1: obj = con Pair #0(s.0, 2)

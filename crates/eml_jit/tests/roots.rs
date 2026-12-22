@@ -61,7 +61,9 @@ peek n = if n == 0 then \"\" else peek (n - 1)
 
 /// `MARKERS`に`main`を足したソースを下ろし、`stash`を根0に置く関数に、`peek`を根0を読む関数に書き換える。
 fn with_roots(main: &str) -> Trusted {
-    let lowered = eml_lir::pretty(&eml_test_support::lir(format!("{MARKERS}{main}").as_str()));
+    let lowered = eml_lir::text::write(&eml_test_support::erase_origins(&eml_test_support::lir(
+        format!("{MARKERS}{main}").as_str(),
+    )));
     let text = replace_function(
         &lowered,
         "fn stash(n.0: int, borrowed s.1: obj) -> unit {",
@@ -152,6 +154,7 @@ fn is_root_misuse(result: &Result<Finished, RuntimeError>) -> bool {
 fn par_children_read_a_root_of_their_worker() {
     let program = par_program(
         "\
+entry main
 fn main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(56)
   let u.1: unit = prim root_set[0](s.0)
@@ -208,6 +211,7 @@ main () =
 fn a_root_set_after_the_first_fork_is_marked_at_the_next() {
     let program = par_program(
         "\
+entry main
 fn main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(5)
   let u.1: unit = prim root_set[0](s.0)
@@ -232,6 +236,7 @@ fn main() -> unit {
 fn a_root_set_below_the_count_is_marked_again() {
     let program = par_program(
         "\
+entry main
 fn main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(6)
   let u.1: unit = prim root_set[1](s.0)
@@ -257,6 +262,7 @@ fn main() -> unit {
 fn two_workers_read_a_root_or_report_root_misuse() {
     let program = par_program(
         "\
+entry main
 fn main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(56)
   let u.1: unit = prim root_set[0](s.0)

@@ -1,0 +1,5 @@
+library
+package "lib" "" safe
+module "A" "a = 1"
+module "A.C" "c = 3"
+module "B" "b = 2"

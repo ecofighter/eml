@@ -10,7 +10,7 @@ use object::{
 
 /// 手書きのLIRのプログラム。
 pub fn program(text: &str) -> Trusted {
-    let program = eml_lir::parse(text).unwrap_or_else(|error| panic!("{error}"));
+    let program = eml_lir::text::read(text).unwrap_or_else(|error| panic!("{error}"));
     // SAFETY: 手書きのLIRの約束はテストが負う。ここのプログラムはobjectに書くだけで、動かさない
     unsafe { Trusted::new(program) }.unwrap_or_else(|error| panic!("{error}"))
 }
@@ -21,6 +21,7 @@ pub const SMALL: &str = "\
 chandle \"M.H\" drop \"c_close\" link []
 cfn \"M.open\" symbol \"c_open\" blocking link [] (i64) -> handle \"M.H\"
 cfn \"M.add\" symbol \"c_add\" pure link [] (i64) -> i64
+entry entry$main
 fn entry$main() -> unit {
   let t.0: int = extern submit M.open(1)
   let a.1: int = extern M.add(2)
@@ -40,6 +41,7 @@ chandle \"M.H\" drop \"c_close\" link []
 cfn \"M.open\" symbol \"c_open\" blocking link [] (i64) -> handle \"M.H\"
 cfn \"M.make\" symbol \"c_make\" link [] (i64) -> handle \"M.H\"
 cfn \"M.add\" symbol \"c_add\" pure link [] (i64) -> i64
+entry entry$main
 fn {long}(n.0: int) -> int {{
   return n.0
 }}
@@ -64,6 +66,7 @@ fn entry$main() -> unit {{
 /// `eml$pap$..`の補助の関数と、関数の値のslotを生む。
 pub const SHAPES: &str = "\
 layout (,) { (,)(tobj, tobj) }
+entry entry$main
 fn one(p.0: unit) -> tobj {
   let n.1: tobj = box 1
   return n.1

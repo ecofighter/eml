@@ -1984,6 +1984,7 @@ fn say(s.0: obj) -> unit {
 fn says_ran() -> eml_lir::Trusted {
     native::program(&format!(
         "\
+entry main
 fn main() -> unit {{
   let s.0: obj = const \"ran\"
   tail call say(s.0)
@@ -1996,6 +1997,7 @@ fn main() -> unit {{
 fn divides_by_zero() -> eml_lir::Trusted {
     native::program(
         "\
+entry main
 fn main() -> unit {
   let n.0: int = extern \"core.Prelude.Div Int.%\"(1, 0)
   return ()

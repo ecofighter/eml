@@ -40,7 +40,7 @@ pub fn program(text: &str) -> Trusted {
 }
 
 fn parsed(text: &str) -> eml_lir::Program {
-    eml_lir::parse(text).unwrap_or_else(|error| panic!("{error}"))
+    eml_lir::text::read(text).unwrap_or_else(|error| panic!("{error}"))
 }
 
 pub fn trust(program: eml_lir::Program) -> Trusted {

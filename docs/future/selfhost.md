@@ -21,7 +21,7 @@ emlのコンパイラと実行系をemlで書き、そのコンパイラで自�
 | 用語 | `docs/implementation/bootstrap.md` (Rustのフロントエンドを消すときに作る) |
 | 全体の形 | 理由は[ネイティブ化の設計](native.md)、形は[コンパイラの構成](../implementation/architecture.md) |
 | IRの層と名前 | `docs/spec/portable-ir.md`と[コンパイラの構成](../implementation/architecture.md) |
-| 継ぎ目 | [LIR](../spec/lir.md)、`docs/spec/portable-ir.md`、[ネイティブの実行系](../spec/native.md) |
+| 継ぎ目 | [継ぎ目](../spec/seam.md)、[LIR](../spec/lir.md)、`docs/spec/portable-ir.md`、[ネイティブの実行系](../spec/native.md) |
 | ブートストラップ | `docs/implementation/bootstrap.md`。`bootstrap/REV`の形は[ビルド](../spec/build.md) |
 | 言語の凍結と移植の間の規則 | Rustのフロントエンドを消すときに消す |
 | Rustの作業 | Rustのコードが残る間は[コンパイラの構成](../implementation/architecture.md) |
@@ -114,7 +114,7 @@ LLVMはコード生成器にしない。依存が最も重く、C++のツール�
 
 ## 継ぎ目
 
-Rustのフロントエンドがある間、継ぎ目はLIRのテキストである。Sは`--front PATH`でFを子のプロセスとして起こし、Fは要求 (`check`、`run`、`build`、REPLの入力) に答えてLIRのテキストか診断のバイト列を返す。Sは`FrontEnd::at`の扉を通してそれを読み、verifierに通してから機械語にする。Fは信頼する部分に入っているので、Sのverifierは頑健さのためで、safe Rustを守る境界ではない ([LIR](../spec/lir.md)の「エンジンの約束」)。LIRの文法は[LIR](../spec/lir.md)が持ち、比べるためのdump (`eml debug cst`、`debug types`、`debug core`、`debug lir`) の形は[テスト戦略](../implementation/testing.md)の「LIRのテキストの形」と「Core IRのテキストの形」の隣に書く。
+Rustのフロントエンドがある間、継ぎ目はLIRのテキストである。今の継ぎ目(要求と応答、足りない鍵の回、`--front`、`FrontEnd::at`の扉)は[継ぎ目](../spec/seam.md)に、LIRの文法と扉の約束は[LIR](../spec/lir.md)の「テキストの形」と「エンジンの約束」に、比べるためのdumpの形は[テスト戦略](../implementation/testing.md)の「dumpの形」にある。
 
 下ろしをemlに移した後、継ぎ目はPortable IRのテキストになる。SはPortable IRを読むだけで、下ろし、LIRの読み手、verifier、`Trusted`を持たない。CLIをemlで書いた後は、emlの`eml`がshimを同じプロセスで呼ぶ。そのときのエンジンの約束の書き方は、下の「未決の論点」にある。
 

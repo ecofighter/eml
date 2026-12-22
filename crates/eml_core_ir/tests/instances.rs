@@ -339,9 +339,8 @@ fn core_text_with_entry(text: &str, name: &str) -> String {
         .functions()
         .find(|(_, function)| function.name == name)
         .unwrap();
-    eml_core_ir::pretty(&eml_core_ir::core_until(
-        checked.input(entry),
-        Pass::Translate,
+    eml_core_ir::text::write(&eml_test_support::erase_core_origins(
+        &eml_core_ir::core_until(checked.input(entry), Pass::Translate),
     ))
 }
 
@@ -353,12 +352,13 @@ fn a_row_polymorphic_entry_may_yield() {
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     effect Ask { ask(unit) -> int }
-    yields fn "go<e>"(p.0: unit) -> int {
-      return 1
-    }
+    entry entry$go
     yields fn entry$go() -> int {
       let t.0: int = call "go<e>"(())
       return t.0
+    }
+    yields fn "go<e>"(p.0: unit) -> int {
+      return 1
     }
     "#);
 }
@@ -669,7 +669,8 @@ fn a_closure_with_a_file_passed_as_a_type_variable_lowers() {
     // 検査がこのプログラムを拒まないことも確かめる。`k` は `FileIn` を捕まえうるので `unr` にならない
     // (docs/spec/core-ir.md の「食い違いがないことの検査」)
     let text = F_EXAMPLE;
-    let program = eml_test_support::lir(text);
+    // 関数の並びは、正規形の名前の順でなく、パスが作った順で見る
+    let program = eml_test_support::lir_until(text, eml_lir::Pass::Reuse);
     let names: Vec<&str> = program
         .functions
         .iter()

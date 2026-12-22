@@ -1,0 +1,14 @@
+check
+package "" "app/" safe
+dep "net" 1
+dev "spec" 2
+package "net" "../net/src/" unsafe
+package "spec" "../spec/" safe
+test "tests/t.em" "" "import spec.Spec\nmain = ()"
+found 0 "A" "x = 1\r\t\u{7f}é"
+notfound 0 "A.B"
+unreadable 0 "AB" notutf8
+case 1 "Net" "net"
+unreadable 1 "Net.Tcp" notafile
+unreadable 2 "Spec" denied
+unreadable 2 "Spec'" other

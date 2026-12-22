@@ -1,10 +1,11 @@
 //! `Trusted`の2つの構築子と、それが作る表 (docs/spec/lir.mdの「エンジンの約束」、docs/spec/lir.mdの「巻き戻しの地点」)。
 
+use eml_lir::text;
 use eml_lir::unwind::{UnwindPoint, Unwinds};
-use eml_lir::{BlockId, Program, Trusted, VarId, parse};
+use eml_lir::{BlockId, Program, Trusted, VarId};
 
 fn read(text: &str) -> Program {
-    parse(text).unwrap_or_else(|error| panic!("{error}"))
+    text::read(text).unwrap_or_else(|error| panic!("{error}"))
 }
 
 fn point(block: u32, stmt: usize, owned: &[(u32, u32)], landing: Option<u32>) -> UnwindPoint {
@@ -34,6 +35,7 @@ fn unwinds_of<'a>(trusted: &'a Trusted, name: &str) -> &'a Unwinds {
 #[test]
 fn new_refuses_what_the_verifier_refuses() {
     let refused = "\
+entry main
 fn main() -> unit {
   let s.0: obj = const \"kept\"
   return ()
@@ -49,6 +51,7 @@ fn main() -> unit {
     // 関数ごとの走査だけでは当てないプログラム全体の規則。`clause`の印の関数のABIである
     let program_wide = "\
 effect E { op(unit) -> unit }
+entry main
 fn main() -> unit {
   return ()
 }
@@ -61,6 +64,7 @@ internal clause E.op fn g(e.0: cev, x.1: float) -> unit {
     let error = unsafe { Trusted::new(read(program_wide)) }.unwrap_err();
     assert_eq!(error.function, "g", "{error}");
     let accepted = "\
+entry main
 fn main(x.0: obj) -> obj {
   let z.1: obj = extern std.Prelude.exit(1)
   decref x.0
@@ -84,6 +88,7 @@ fn main(x.0: obj) -> obj {
 fn an_unverified_program_has_a_row_at_every_point() {
     let text = "\
 effect Land { land(unit) -> tobj }
+entry entry$main
 fn entry$main() -> unit {
   return ()
 }
@@ -92,13 +97,13 @@ fn g(x.0: obj) -> obj {
   decref x.0
   return z.1
 }
-yields fn f(b.0: tobj, w.5: evv, k.6: obj) -> tobj {
-  let u.4: unit = extern std.Prelude.println(k.6)
-  let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
-  let x.2: tobj = yields apply b.0(()) prompt ev.1
-  let r.3: tobj = call prompt$(ev.1, x.2)
+yields fn f(b.0: tobj, w.1: evv, k.2: obj) -> tobj {
+  let u.3: unit = extern std.Prelude.println(k.2)
+  let ev.4: ev lin = evidence Land((), w.1) [&land$entry]
+  let x.5: tobj = yields apply b.0(()) prompt ev.4
+  let r.6: tobj = call prompt$(ev.4, x.5)
   let s.7: obj = const \"kept\"
-  return r.3
+  return r.6
 }
 yields fn prompt$(ev.0: ev lin, x.1: tobj poly) -> tobj poly {
   let u.2: unit = drop ev.0
@@ -122,7 +127,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
             entry: Vec::new(),
             points: vec![
                 point(0, 0, &[], None),
-                point(0, 2, &[], Some(1)),
+                point(0, 2, &[], Some(4)),
                 point(0, 3, &[], None),
             ],
         }

@@ -3,7 +3,8 @@
 use crate::common::{
     core_text, core_text_files, core_text_with_origins, function, if_switches, lir_text,
 };
-use eml_core_ir::{Pass, parse, pretty_with_origins};
+use eml_core_ir::Pass;
+use eml_core_ir::text::{read, write};
 use eml_lir::{Mark, StmtKind, TermKind};
 
 #[test]
@@ -11,14 +12,15 @@ fn hello_world() {
     insta::assert_snapshot!(core_text("main : Unit -> <IO> Unit\nmain () = println \"hi\"", Pass::Translate), @r#"
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
+    fn entry$main() -> unit {
+      let t.0: unit = call main(())
+      return t.0
+    }
     fn main(p.0: unit) -> unit {
       let s.1: obj = const "hi"
       let t.2: unit = extern std.Prelude.println(s.1)
       return t.2
-    }
-    fn entry$main() -> unit {
-      let t.0: unit = call main(())
-      return t.0
     }
     "#);
 }
@@ -93,13 +95,13 @@ fn or_branches_without_building_a_bool() {
     b2:
       jump b5()
     b3:
-      let s.5: obj = const "in"
-      return s.5
+      let s.4: obj = const "in"
+      return s.4
     b4:
       jump b5()
     b5:
-      let s.4: obj = const "out"
-      return s.4
+      let s.5: obj = const "out"
+      return s.5
     }
     "#);
 }
@@ -119,11 +121,11 @@ fn a_nested_if_in_a_condition_meets_at_one_switch() {
     b3(c.3: enum):
       switch c.3 core.Prelude.Bool { #0 -> b4, #1 -> b5 }
     b4:
-      let s.5: obj = const "no"
-      return s.5
-    b5:
-      let s.4: obj = const "yes"
+      let s.4: obj = const "no"
       return s.4
+    b5:
+      let s.5: obj = const "yes"
+      return s.5
     }
     "#);
 }
@@ -176,23 +178,23 @@ fn a_chain_of_returned_continuations_folds_in_one_pass() {
     // 内側の続き `z` は外側の続き `y` へ jump するだけで、外側の続きは `return y` だけである。番号の大きい外側を先に
     // たたむと、内側も `return` だけのブロックになり、同じループでたたまれる
     let text = "f : Int -> <Panic> Int\nf x = x + 1\n\ng : Int -> <Panic> Int\ng x = x - 1\n\nh : Bool -> Bool -> Int -> <Panic> Int\nh a b x =\n  let y =\n    if a then\n      let z = if b then f x else g x\n      z\n    else f (x + 2)\n  y\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (h True False 1))";
-    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "h"), @"
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "h"), @r#"
     fn h(a.0: enum, b.1: enum, x.2: int) -> int {
       switch a.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.6: int = extern \"core.Prelude.Num Int.+\"(x.2, 2)
-      let t.7: int = call f(t.6)
-      return t.7
+      let t.3: int = extern "core.Prelude.Num Int.+"(x.2, 2)
+      let t.4: int = call f(t.3)
+      return t.4
     b2:
       switch b.1 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b3:
-      let t.4: int = call g(x.2)
-      return t.4
+      let t.5: int = call g(x.2)
+      return t.5
     b4:
-      let t.3: int = call f(x.2)
-      return t.3
+      let t.6: int = call f(x.2)
+      return t.6
     }
-    ");
+    "#);
 }
 
 #[test]
@@ -217,10 +219,15 @@ fn each_reference_to_an_extern_as_a_value_gets_its_own_wrapper() {
     insta::assert_snapshot!(core_text_with_origins(text), @r#"
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn "apply@[String, Unit]"(f.0: tobj poly, x.1: obj) -> unit {
       scope s0: function "apply" @"test.em":2:7..2:16
       let t.2: unit = apply f.0(x.1) @"test.em":2:13
       return t.2 @"test.em":2:13
+    }
+    fn entry$main() -> unit {
+      let t.0: unit = call main(())
+      return t.0
     }
     fn main(p.0: unit) -> unit {
       scope s0: function "main" @"test.em":5:6..8:10
@@ -238,10 +245,6 @@ fn each_reference_to_an_extern_as_a_value_gets_its_own_wrapper() {
       let t.1: unit = extern std.Prelude.println(p.0) @"test.em":7:13
       return t.1
     }
-    fn entry$main() -> unit {
-      let t.0: unit = call main(())
-      return t.0
-    }
     "#);
 }
 
@@ -254,7 +257,7 @@ fn the_file_table_holds_only_the_paths_that_positions_use() {
         "main : Unit -> <IO> Unit\nmain () = if not True then println \"a\" else println \"b\"";
     let program = eml_test_support::core_until(text, Pass::Translate);
     assert_eq!(program.files, ["<core>/Prelude.em", "test.em"]);
-    let read = parse(&pretty_with_origins(&program)).unwrap_or_else(|error| panic!("{error}"));
+    let read = read(&write(&program)).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(read.files, program.files);
 }
 
@@ -278,16 +281,16 @@ fn lambdas_and_handlers_are_numbered_in_expression_order() {
         .map(|line| &line[..line.find('(').expect("a parameter list")])
         .collect();
     insta::assert_snapshot!(names.join("\n"), @"
+    entry$main
     main
-    main$lambda1
-    main$lambda0
-    main$handle1
     main$handle0
     main$handle0$ask
     main$handle0$return
-    main$handle1$tell
+    main$handle1
     main$handle1$return
-    entry$main
+    main$handle1$tell
+    main$lambda0
+    main$lambda1
     ");
     insta::assert_snapshot!(function(&shown, "main$lambda1"), @"
     internal uniform from 0 fn main$lambda1(x.0: int) -> tobj {
@@ -320,6 +323,12 @@ fn the_entry_applies_a_point_free_main_to_unit() {
     insta::assert_snapshot!(core_text(text, Pass::Translate), @r#"
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
+    fn entry$main() -> unit {
+      let f.0: tobj = call main()
+      let t.1: unit = apply f.0(())
+      return t.1
+    }
     fn main() -> tobj {
       return &main$lambda0
     }
@@ -327,11 +336,6 @@ fn the_entry_applies_a_point_free_main_to_unit() {
       let s.1: obj = const "point-free"
       let t.2: unit = extern std.Prelude.println(s.1)
       return t.2
-    }
-    fn entry$main() -> unit {
-      let f.0: tobj = call main()
-      let t.1: unit = apply f.0(())
-      return t.1
     }
     "#);
 }
@@ -343,6 +347,11 @@ fn handlers_are_lifted_with_their_return_reprs() {
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     effect Ask { ask(obj) -> int }
+    entry entry$main
+    fn entry$main() -> unit {
+      let t.0: unit = call main(())
+      return t.0
+    }
     fn main(p.0: unit) -> unit {
       let s.1: obj = const "n = "
       let t.2: int = handle Ask((), &main$handle0) { ask: &main$handle0$ask } return &main$handle0$return
@@ -363,10 +372,6 @@ fn handlers_are_lifted_with_their_return_reprs() {
     internal uniform from 0 fn main$handle0$return(x.0: int, p.1: unit) -> int {
       let t.2: int = extern "core.Prelude.Num Int.+"(x.0, 1)
       return t.2
-    }
-    fn entry$main() -> unit {
-      let t.0: unit = call main(())
-      return t.0
     }
     "#);
 }
@@ -409,25 +414,25 @@ fn lower_until_stops_after_the_named_pass() {
     "#);
     insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Contract), "entry$main"), @r#"
     fn entry$main() -> unit {
-      let s.1: obj = const "used"
-      let t.2: int = extern "core.Prelude.Num Int.+"(1, 1)
-      let t.3: unit = extern std.Prelude.println(s.1)
-      let t.4: obj = extern "core.Prelude.Show Int.show"(t.2)
-      let t.5: obj = extern core.Prelude.++(s.1, t.4)
-      let t.6: unit = extern std.Prelude.println(t.5)
-      return t.6
+      let s.0: obj = const "used"
+      let t.1: int = extern "core.Prelude.Num Int.+"(1, 1)
+      let t.2: unit = extern std.Prelude.println(s.0)
+      let t.3: obj = extern "core.Prelude.Show Int.show"(t.1)
+      let t.4: obj = extern core.Prelude.++(s.0, t.3)
+      let t.5: unit = extern std.Prelude.println(t.4)
+      return t.5
     }
     "#);
     insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Perceus), "entry$main"), @r#"
     fn entry$main() -> unit {
-      let s.1: obj = const "used"
-      let t.2: int = extern "core.Prelude.Num Int.+"(1, 1)
-      dup s.1
-      let t.3: unit = extern std.Prelude.println(s.1)
-      let t.4: obj = extern "core.Prelude.Show Int.show"(t.2)
-      let t.5: obj = extern core.Prelude.++(s.1, t.4)
-      let t.6: unit = extern std.Prelude.println(t.5)
-      return t.6
+      let s.0: obj = const "used"
+      let t.1: int = extern "core.Prelude.Num Int.+"(1, 1)
+      dup s.0
+      let t.2: unit = extern std.Prelude.println(s.0)
+      let t.3: obj = extern "core.Prelude.Show Int.show"(t.1)
+      let t.4: obj = extern core.Prelude.++(s.0, t.3)
+      let t.5: unit = extern std.Prelude.println(t.4)
+      return t.5
     }
     "#);
 }
@@ -487,11 +492,11 @@ fn a_value_matched_right_after_its_let_goes_straight_to_its_arm() {
       let t.1: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
       switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let s.3: obj = const "none"
-      return s.3
+      let s.2: obj = const "none"
+      return s.2
     b2:
-      let t.2: obj = extern "core.Prelude.Show Int.show"(n.0)
-      return t.2
+      let t.3: obj = extern "core.Prelude.Show Int.show"(n.0)
+      return t.3
     }
     "#);
 }
@@ -506,15 +511,15 @@ fn an_arm_that_uses_the_matched_variable_receives_it() {
     fn pick(c.0: enum, k.1: int) -> int {
       switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.3: tobj = call lookup(k.1)
-      switch t.3 Option { #0 -> b3, #1(x.4: int) -> b4 }
+      let t.2: tobj = call lookup(k.1)
+      switch t.2 Option { #0 -> b3, #1(x.3: int) -> b4 }
     b2:
-      let d.2: tobj = con Option #1(1)
-      jump b5(d.2)
+      let d.4: tobj = con Option #1(1)
+      jump b5(d.4)
     b3:
       return 0
     b4:
-      jump b5(t.3)
+      jump b5(t.2)
     b5(found.5: tobj):
       let t.6: int = call size(found.5)
       return t.6
@@ -530,11 +535,11 @@ fn a_match_on_an_if_takes_each_known_arm() {
       let t.1: enum = extern "core.Prelude.Ord Int.<"(n.0, 0)
       switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.3: obj = extern "core.Prelude.Show Int.show"(n.0)
-      return t.3
+      let t.2: obj = extern "core.Prelude.Show Int.show"(n.0)
+      return t.2
     b2:
-      let s.2: obj = const "negative"
-      return s.2
+      let s.3: obj = const "negative"
+      return s.3
     }
     "#);
 }
@@ -550,11 +555,11 @@ fn two_unknown_values_meet_at_one_switch() {
     fn pick(c.0: enum) -> int {
       switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.2: tobj = call lookup(2)
-      jump b3(t.2)
-    b2:
-      let t.1: tobj = call lookup(1)
+      let t.1: tobj = call lookup(2)
       jump b3(t.1)
+    b2:
+      let t.2: tobj = call lookup(1)
+      jump b3(t.2)
     b3(found.3: tobj):
       switch found.3 Option { #0 -> b4, #1(v.4: int) -> b5 }
     b4:
@@ -576,15 +581,15 @@ fn an_arm_that_binds_the_whole_value_builds_it_only_at_its_leaf() {
     fn pick(c.0: enum, k.1: int) -> int {
       switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.3: tobj = call lookup(k.1)
-      switch t.3 Option { #0 -> b3, _ -> b4 }
+      let t.2: tobj = call lookup(k.1)
+      switch t.2 Option { #0 -> b3, _ -> b4 }
     b2:
-      let d.2: tobj = con Option #1(1)
-      jump b5(d.2)
+      let d.3: tobj = con Option #1(1)
+      jump b5(d.3)
     b3:
       return 0
     b4:
-      jump b5(t.3)
+      jump b5(t.2)
     b5(x.4: tobj):
       let t.5: int = call size(x.4)
       return t.5
@@ -622,11 +627,11 @@ fn a_match_in_a_condition_branches_without_a_bool() {
     fn has(o.0: tobj) -> obj {
       switch o.0 Option { #0 -> b1, #1(x.1: int) -> b2 }
     b1:
-      let s.3: obj = const "no"
-      return s.3
-    b2:
-      let s.2: obj = const "yes"
+      let s.2: obj = const "no"
       return s.2
+    b2:
+      let s.3: obj = const "yes"
+      return s.3
     }
     "#);
 }
@@ -649,10 +654,10 @@ fn a_constructor_bound_by_let_is_known_later() {
     "#);
     insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Contract), "unwrap"), @r#"
     fn unwrap(x.0: int) -> int {
-      let s.2: obj = const "built"
-      let t.3: unit = extern std.Prelude.println(s.2)
-      let t.4: int = extern "core.Prelude.Num Int.+"(x.0, 1)
-      return t.4
+      let s.1: obj = const "built"
+      let t.2: unit = extern std.Prelude.println(s.1)
+      let t.3: int = extern "core.Prelude.Num Int.+"(x.0, 1)
+      return t.3
     }
     "#);
 }
@@ -863,25 +868,16 @@ fn user_effects_are_numbered_after_io() {
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     effect A { ask(unit) -> int }
     effect B { tell(int) -> unit }
-    yields fn "needs_a<e>"(f.0: tobj poly) -> int {
-      let t.1: int = perform A.ask(())
-      let t.2: int = mask [A] yields apply f.0(())
-      let t.3: int = extern "core.Prelude.Num Int.+"(t.1, t.2)
-      return t.3
-    }
-    yields fn told(p.0: unit) -> int {
-      let t.1: unit = perform B.tell(1)
-      return 2
+    entry entry$main
+    fn entry$main() -> unit {
+      let t.0: unit = call main(())
+      return t.0
     }
     fn main(p.0: unit) -> unit {
       let t.1: int = handle B((), &main$handle1) { tell: &main$handle1$tell } return &main$handle1$return
       let t.2: obj = extern "core.Prelude.Show Int.show"(t.1)
       let t.3: unit = extern std.Prelude.println(t.2)
       return t.3
-    }
-    internal yields uniform from 0 fn main$handle1(p.0: unit) -> int {
-      let t.1: int = handle A((), &main$handle0) { ask: &main$handle0$ask } return &main$handle0$return
-      return t.1
     }
     internal yields uniform from 0 fn main$handle0(p.0: unit) -> int {
       let t.1: int = call "needs_a<e>"(&told)
@@ -894,16 +890,26 @@ fn user_effects_are_numbered_after_io() {
     internal yields uniform from 0 fn main$handle0$return($r.0: int, p.1: unit) -> int {
       return $r.0
     }
-    internal uniform from 0 fn main$handle1$tell(m.0: int, k.1: tobj lin, p.2: unit) -> int {
-      let t.3: int = resume k.1((), ())
-      return t.3
+    internal yields uniform from 0 fn main$handle1(p.0: unit) -> int {
+      let t.1: int = handle A((), &main$handle0) { ask: &main$handle0$ask } return &main$handle0$return
+      return t.1
     }
     internal uniform from 0 fn main$handle1$return($r.0: int, p.1: unit) -> int {
       return $r.0
     }
-    fn entry$main() -> unit {
-      let t.0: unit = call main(())
-      return t.0
+    internal uniform from 0 fn main$handle1$tell(m.0: int, k.1: tobj lin, p.2: unit) -> int {
+      let t.3: int = resume k.1((), ())
+      return t.3
+    }
+    yields fn "needs_a<e>"(f.0: tobj poly) -> int {
+      let t.1: int = perform A.ask(())
+      let t.2: int = mask [A] yields apply f.0(())
+      let t.3: int = extern "core.Prelude.Num Int.+"(t.1, t.2)
+      return t.3
+    }
+    yields fn told(p.0: unit) -> int {
+      let t.1: unit = perform B.tell(1)
+      return 2
     }
     "#);
 }
@@ -921,9 +927,10 @@ fn the_entry_function_is_chosen_by_the_caller() {
         .map(|(id, _)| id)
         .expect("alt");
     let program = eml_core_ir::core_until(checked.input(alt), Pass::Translate);
-    insta::assert_snapshot!(eml_core_ir::pretty(&program), @r#"
+    insta::assert_snapshot!(eml_core_ir::text::write(&eml_test_support::erase_core_origins(&program)), @r#"
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$alt
     fn alt(p.0: unit) -> unit {
       let s.1: obj = const "alt"
       let t.2: unit = extern std.Prelude.println(s.1)
@@ -947,9 +954,27 @@ fn names_outside_the_entry_are_qualified_with_their_module() {
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     effect Report.Csv.Parse { next(unit) -> int }
+    entry entry$main
+    internal uniform from 0 fn $con$Report.Csv.Row(p.0: int) -> Report.Csv.Row{int} {
+      let d.1: Report.Csv.Row{int} = con Report.Csv.Row #0(p.0)
+      return d.1
+    }
+    internal yields uniform from 0 fn $op$Report.Csv.next(p.0: unit) -> int {
+      let t.1: int = perform Report.Csv.Parse.next(p.0)
+      return t.1
+    }
+    yields fn Report.Csv.parse(p.0: unit) -> Report.Csv.Row{int} {
+      let t.1: int = yields apply &$op$Report.Csv.next(())
+      let t.2: Report.Csv.Row{int} = apply &$con$Report.Csv.Row(t.1)
+      return t.2
+    }
     fn "apply@[String, Unit]"(f.0: tobj poly, x.1: obj) -> unit {
       let t.2: unit = apply f.0(x.1)
       return t.2
+    }
+    fn entry$main() -> unit {
+      let t.0: unit = call main(())
+      return t.0
     }
     fn main(p.0: unit) -> unit {
       let t.1: Report.Csv.Row{int} = handle Report.Csv.Parse((), &main$handle0) { next: &main$handle0$next } return &main$handle0$return
@@ -958,10 +983,9 @@ fn names_outside_the_entry_are_qualified_with_their_module() {
       let t.4: unit = call "apply@[String, Unit]"(&main$extern0, t.3)
       return t.4
     }
-    yields fn Report.Csv.parse(p.0: unit) -> Report.Csv.Row{int} {
-      let t.1: int = yields apply &$op$Report.Csv.next(())
-      let t.2: Report.Csv.Row{int} = apply &$con$Report.Csv.Row(t.1)
-      return t.2
+    internal uniform from 0 fn main$extern0(p.0: obj) -> unit {
+      let t.1: unit = extern std.Prelude.println(p.0)
+      return t.1
     }
     internal yields uniform from 0 fn main$handle0(p.0: unit) -> Report.Csv.Row{int} {
       let t.1: Report.Csv.Row{int} = call Report.Csv.parse(())
@@ -973,22 +997,6 @@ fn names_outside_the_entry_are_qualified_with_their_module() {
     }
     internal uniform from 0 fn main$handle0$return(r.0: Report.Csv.Row{int}, p.1: unit) -> Report.Csv.Row{int} {
       return r.0
-    }
-    internal uniform from 0 fn main$extern0(p.0: obj) -> unit {
-      let t.1: unit = extern std.Prelude.println(p.0)
-      return t.1
-    }
-    internal yields uniform from 0 fn $op$Report.Csv.next(p.0: unit) -> int {
-      let t.1: int = perform Report.Csv.Parse.next(p.0)
-      return t.1
-    }
-    internal uniform from 0 fn $con$Report.Csv.Row(p.0: int) -> Report.Csv.Row{int} {
-      let d.1: Report.Csv.Row{int} = con Report.Csv.Row #0(p.0)
-      return d.1
-    }
-    fn entry$main() -> unit {
-      let t.0: unit = call main(())
-      return t.0
     }
     "#);
 }
@@ -1030,6 +1038,7 @@ fn recursion_and_top_level_values() {
     layout core.Prelude.Bool { False, True }
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn answer() -> int {
       return 42
     }
@@ -1037,22 +1046,22 @@ fn recursion_and_top_level_values() {
       let t.1: enum = extern "core.Prelude.Eq Int.=="(n.0, 0)
       switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.3: int = extern "core.Prelude.Num Int.-"(n.0, 1)
-      let t.4: int = call count(t.3)
-      return t.4
+      let t.2: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      let t.3: int = call count(t.2)
+      return t.3
     b2:
-      let answer.2: int = call answer()
-      return answer.2
+      let answer.4: int = call answer()
+      return answer.4
+    }
+    fn entry$main() -> unit {
+      let t.0: unit = call main(())
+      return t.0
     }
     fn main(p.0: unit) -> unit {
       let t.1: int = call count(3)
       let t.2: obj = extern "core.Prelude.Show Int.show"(t.1)
       let t.3: unit = extern std.Prelude.println(t.2)
       return t.3
-    }
-    fn entry$main() -> unit {
-      let t.0: unit = call main(())
-      return t.0
     }
     "#);
 }
@@ -1063,6 +1072,7 @@ fn partial_and_extra_arguments_use_closures() {
     insta::assert_snapshot!(core_text(text, Pass::Translate), @r#"
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn add(a.0: int, b.1: int) -> int {
       let t.2: int = extern "core.Prelude.Num Int.+"(a.0, b.1)
       return t.2
@@ -1070,6 +1080,10 @@ fn partial_and_extra_arguments_use_closures() {
     fn adder(x.0: int) -> tobj poly {
       let c.1: tobj = closure add(x.0)
       return c.1
+    }
+    fn entry$main() -> unit {
+      let t.0: unit = call main(())
+      return t.0
     }
     fn main(p.0: unit) -> unit {
       let c.1: tobj = closure add(1)
@@ -1081,10 +1095,6 @@ fn partial_and_extra_arguments_use_closures() {
       let t.7: unit = extern std.Prelude.println(t.6)
       return t.7
     }
-    fn entry$main() -> unit {
-      let t.0: unit = call main(())
-      return t.0
-    }
     "#);
 }
 
@@ -1095,6 +1105,20 @@ fn builtins_used_as_values_are_wrapped() {
     layout core.Prelude.Bool { False, True }
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
+    fn "apply@[String, Unit]"(f.0: tobj poly, x.1: obj) -> unit {
+      let t.2: unit = apply f.0(x.1)
+      return t.2
+    }
+    fn "core.Prelude.>>@[Bool, Bool, Bool]"(f.0: tobj poly, g.1: tobj poly) -> tobj poly {
+      let c.2: tobj poly = closure "core.Prelude.>>@[Bool, Bool, Bool]$lambda0"(f.0, g.1)
+      return c.2
+    }
+    internal uniform from 2 fn "core.Prelude.>>@[Bool, Bool, Bool]$lambda0"(f.0: tobj poly, g.1: tobj poly, x.2: enum) -> enum {
+      let t.3: enum = apply f.0(x.2)
+      let t.4: enum = apply g.1(t.3)
+      return t.4
+    }
     fn core.Prelude.not($0.0: enum) -> enum {
       switch $0.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
@@ -1102,13 +1126,9 @@ fn builtins_used_as_values_are_wrapped() {
     b2:
       return #0
     }
-    fn "core.Prelude.>>@[Bool, Bool, Bool]"(f.0: tobj poly, g.1: tobj poly) -> tobj poly {
-      let c.2: tobj poly = closure "core.Prelude.>>@[Bool, Bool, Bool]$lambda0"(f.0, g.1)
-      return c.2
-    }
-    fn "apply@[String, Unit]"(f.0: tobj poly, x.1: obj) -> unit {
-      let t.2: unit = apply f.0(x.1)
-      return t.2
+    fn entry$main() -> unit {
+      let t.0: unit = call main(())
+      return t.0
     }
     fn main(p.0: unit) -> unit {
       let t.1: tobj = call "core.Prelude.>>@[Bool, Bool, Bool]"(&core.Prelude.not, &core.Prelude.not)
@@ -1116,18 +1136,9 @@ fn builtins_used_as_values_are_wrapped() {
       let t.3: unit = call "apply@[String, Unit]"(&main$extern0, t.2)
       return t.3
     }
-    internal uniform from 2 fn "core.Prelude.>>@[Bool, Bool, Bool]$lambda0"(f.0: tobj poly, g.1: tobj poly, x.2: enum) -> enum {
-      let t.3: enum = apply f.0(x.2)
-      let t.4: enum = apply g.1(t.3)
-      return t.4
-    }
     internal uniform from 0 fn main$extern0(p.0: obj) -> unit {
       let t.1: unit = extern std.Prelude.println(p.0)
       return t.1
-    }
-    fn entry$main() -> unit {
-      let t.0: unit = call main(())
-      return t.0
     }
     "#);
 }
@@ -1138,9 +1149,14 @@ fn lambdas_are_lifted_with_their_captures_first() {
     insta::assert_snapshot!(core_text(text, Pass::Translate), @r#"
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn "apply@[String, String]"(f.0: tobj poly, x.1: obj) -> obj {
       let t.2: obj = apply f.0(x.1)
       return t.2
+    }
+    fn entry$main() -> unit {
+      let t.0: unit = call main(())
+      return t.0
     }
     fn main(p.0: unit) -> unit {
       let s.1: obj = const "!"
@@ -1155,10 +1171,6 @@ fn lambdas_are_lifted_with_their_captures_first() {
       let t.2: obj = extern core.Prelude.++(t.1, s.0)
       return t.2
     }
-    fn entry$main() -> unit {
-      let t.0: unit = call main(())
-      return t.0
-    }
     "#);
 }
 
@@ -1168,12 +1180,17 @@ fn a_zero_arity_callee_is_evaluated_before_its_arguments() {
     insta::assert_snapshot!(core_text(text, Pass::Translate), @r#"
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
-    fn k(a.0: int, b.1: int) -> int {
-      return a.0
+    entry entry$main
+    fn entry$main() -> unit {
+      let t.0: unit = call main(())
+      return t.0
     }
     fn five() -> tobj {
       let c.0: tobj = closure k(5)
       return c.0
+    }
+    fn k(a.0: int, b.1: int) -> int {
+      return a.0
     }
     fn main(p.0: unit) -> unit {
       let five.1: tobj = call five()
@@ -1182,10 +1199,6 @@ fn a_zero_arity_callee_is_evaluated_before_its_arguments() {
       let t.4: obj = extern "core.Prelude.Show Int.show"(t.3)
       let t.5: unit = extern std.Prelude.println(t.4)
       return t.5
-    }
-    fn entry$main() -> unit {
-      let t.0: unit = call main(())
-      return t.0
     }
     "#);
 }
@@ -1199,11 +1212,11 @@ fn a_tail_if_returns_from_each_arm() {
       let t.1: enum = extern "core.Prelude.Ord Int.<"(n.0, 0)
       switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let s.3: obj = const "non-negative"
-      return s.3
-    b2:
-      let s.2: obj = const "negative"
+      let s.2: obj = const "non-negative"
       return s.2
+    b2:
+      let s.3: obj = const "negative"
+      return s.3
     }
     "#);
 }
@@ -1222,12 +1235,12 @@ fn nested_value_ifs_meet_in_their_own_merge_blocks() {
     b2:
       switch b.1 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b3:
-      let s.5: obj = const "plain"
-      jump b5(s.5)
+      let s.3: obj = const "plain"
+      jump b5(s.3)
     b4:
-      let s.3: obj = const "!"
-      let t.4: obj = extern core.Prelude.++(s.2, s.3)
-      jump b5(t.4)
+      let s.4: obj = const "!"
+      let t.5: obj = extern core.Prelude.++(s.2, s.4)
+      jump b5(t.5)
     b5(t.6: obj):
       let s.7: obj = const "?"
       let t.8: obj = extern core.Prelude.++(t.6, s.7)
@@ -1569,6 +1582,11 @@ fn a_handler_with_a_state_passes_its_initial_value_and_takes_the_state_from_its_
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     effect Ask { ask(unit) -> int }
+    entry entry$main
+    fn entry$main() -> unit {
+      let t.0: unit = call main(())
+      return t.0
+    }
     fn main(p.0: unit) -> unit {
       let t.1: int = handle Ask(10, &main$handle0) { ask: &main$handle0$ask } return &main$handle0$return
       let t.2: obj = extern "core.Prelude.Show Int.show"(t.1)
@@ -1589,10 +1607,6 @@ fn a_handler_with_a_state_passes_its_initial_value_and_takes_the_state_from_its_
     internal uniform from 0 fn main$handle0$return(x.0: int, st.1: int) -> int {
       let t.2: int = extern "core.Prelude.Num Int.*"(x.0, st.1)
       return t.2
-    }
-    fn entry$main() -> unit {
-      let t.0: unit = call main(())
-      return t.0
     }
     "#);
 }
@@ -1623,6 +1637,11 @@ fn effects_are_numbered_in_declaration_order() {
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     effect A { a(unit) -> int }
     effect B { b(unit) -> int }
+    entry entry$main
+    fn entry$main() -> unit {
+      let t.0: unit = call main(())
+      return t.0
+    }
     fn main(p.0: unit) -> unit {
       let t.1: int = handle A((), &main$handle0) { a: &main$handle0$a } return &main$handle0$return
       let t.2: int = handle B((), &main$handle1) { b: &main$handle1$b } return &main$handle1$return
@@ -1652,10 +1671,6 @@ fn effects_are_numbered_in_declaration_order() {
     }
     internal uniform from 0 fn main$handle1$return($r.0: int, p.1: unit) -> int {
       return $r.0
-    }
-    fn entry$main() -> unit {
-      let t.0: unit = call main(())
-      return t.0
     }
     "#);
 }
@@ -1696,6 +1711,7 @@ fn an_arm_reached_by_one_leaf_sits_at_the_leaf() {
     layout Shape { Dot, Box(int, int) }
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn area(s.0: tobj) -> int {
       switch s.0 Shape { #0 -> b1, #1(w.1: int, h.2: int) -> b2 }
     b1:
@@ -1703,6 +1719,19 @@ fn an_arm_reached_by_one_leaf_sits_at_the_leaf() {
     b2:
       let t.3: int = extern "core.Prelude.Num Int.*"(w.1, h.2)
       return t.3
+    }
+    fn entry$main() -> unit {
+      let t.0: unit = call main(())
+      return t.0
+    }
+    fn main(p.0: unit) -> unit {
+      let d.1: tobj = con Shape #1(2, 3)
+      let t.2: int = call area(d.1)
+      let t.3: int = call pick(0, 1)
+      let t.4: int = extern "core.Prelude.Num Int.+"(t.2, t.3)
+      let t.5: obj = extern "core.Prelude.Show Int.show"(t.4)
+      let t.6: unit = extern std.Prelude.println(t.5)
+      return t.6
     }
     fn pick(a.0: int, b.1: int) -> int {
       switch a.0 { 0 -> b1, _ -> b2 }
@@ -1717,19 +1746,6 @@ fn an_arm_reached_by_one_leaf_sits_at_the_leaf() {
     b5(n.2: int):
       let t.3: int = extern "core.Prelude.Num Int.*"(n.2, 2)
       return t.3
-    }
-    fn main(p.0: unit) -> unit {
-      let d.1: tobj = con Shape #1(2, 3)
-      let t.2: int = call area(d.1)
-      let t.3: int = call pick(0, 1)
-      let t.4: int = extern "core.Prelude.Num Int.+"(t.2, t.3)
-      let t.5: obj = extern "core.Prelude.Show Int.show"(t.4)
-      let t.6: unit = extern std.Prelude.println(t.5)
-      return t.6
-    }
-    fn entry$main() -> unit {
-      let t.0: unit = call main(())
-      return t.0
     }
     "#);
 }
@@ -1760,6 +1776,7 @@ fn each_comparison_picks_the_instruction_of_its_operand_type() {
     layout (,,,,,) { (,,,,,)(tobj, tobj, tobj, tobj, tobj, tobj) }
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+    entry entry$main
     fn compare(n.0: int, s.1: obj, b.2: enum) -> (,,,,,){enum, enum, enum, enum, enum, enum} {
       let t.3: enum = extern "core.Prelude.Eq Int.=="(n.0, 1)
       let t.4: enum = extern "core.Prelude.Eq Int.!="(n.0, 2)
@@ -1772,14 +1789,14 @@ fn each_comparison_picks_the_instruction_of_its_operand_type() {
       let d.11: (,,,,,){enum, enum, enum, enum, enum, enum} = con (,,,,,) #0(t.3, t.4, t.6, t.8, t.9, t.10)
       return d.11
     }
+    fn entry$main() -> unit {
+      let t.0: unit = call main(())
+      return t.0
+    }
     fn main(p.0: unit) -> unit {
       let s.1: obj = const "a"
       let t.2: (,,,,,){enum, enum, enum, enum, enum, enum} = call compare(1, s.1, #1)
       return ()
-    }
-    fn entry$main() -> unit {
-      let t.0: unit = call main(())
-      return t.0
     }
     "#);
 }
@@ -2322,10 +2339,10 @@ fn layouts_hold_the_declared_field_reprs_in_order_of_first_use() {
     // 配置を持たない。タプルは要素の数ごとに1つの配置で、フィールドはどれも `tobj` である
     let text = "data Pair a =\n  | Pair a Int\n\ndata Unused =\n  | Unused Int\n\ndata Option a =\n  | None\n  | Some a\n\nfirst : Pair a -> a\nfirst (Pair x _) = x\n\npick : Option Int -> Option String -> Int\npick a b = match (a, b) with\n  | (Some n, _) -> n\n  | (None, Some _) -> 1\n  | (None, None) -> 0\n\nmain : Unit -> <IO> Unit\nmain () =\n  let t = ((1, 2), 3, 4)\n  drop t\n  println (show (first (Pair (pick (Some 1) None) 2)))";
     insta::assert_snapshot!(layouts(&core_text(text, Pass::Translate)), @"
-    layout Pair { Pair(tobj, int) }
-    layout Option { None, Some(tobj) }
     layout (,) { (,)(tobj, tobj) }
     layout (,,) { (,,)(tobj, tobj, tobj) }
+    layout Option { None, Some(tobj) }
+    layout Pair { Pair(tobj, int) }
     ");
 }
 
@@ -2349,8 +2366,8 @@ fn a_type_named_like_a_type_of_another_module_gets_its_own_layout() {
     let csv = "pub data Row = | Row Int\n\npub row : Int -> Row\nrow n = Row n";
     let main = "import Report.Csv\n\ndata Row =\n  | Row String\n\nrow : String -> Row\nrow s = Row s\n\nmain : Unit -> <IO> Unit\nmain () =\n  let Row s = row \"a\"\n  let Csv.Row n = Csv.row 1\n  println s\n  println (show n)";
     insta::assert_snapshot!(layouts(&core_text_files(main, &[("Report/Csv.em", csv)], Pass::Translate)), @"
-    layout Row { Row(obj) }
     layout Report.Csv.Row { Row(int) }
+    layout Row { Row(obj) }
     ");
 }
 
@@ -2396,13 +2413,13 @@ fn a_method_call_resolves_to_the_instance_function() {
       let t.1: enum = call "Same Color.same"(#0, #1)
       switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let s.4: obj = const "n"
-      let t.5: unit = extern std.Prelude.println(s.4)
-      return t.5
-    b2:
-      let s.2: obj = const "y"
+      let s.2: obj = const "n"
       let t.3: unit = extern std.Prelude.println(s.2)
       return t.3
+    b2:
+      let s.4: obj = const "y"
+      let t.5: unit = extern std.Prelude.println(s.4)
+      return t.5
     }
     "#);
     insta::assert_snapshot!(function(&shown, "Same Color.same"), @r#"
@@ -2569,16 +2586,16 @@ fn derived_instances_generate_their_methods() {
     b1:
       switch y.1 Option { #0 -> b3, _ -> b4 }
     b2:
-      switch y.1 Option { #1(b.6: int) -> b5, _ -> b6 }
+      switch y.1 Option { #1(b.3: int) -> b5, _ -> b6 }
     b3:
       return #1
     b4:
-      let t.3: int = call tag$Option(x.0)
-      let t.4: int = call tag$Option(y.1)
-      let t.5: enum = extern "core.Prelude.Ord Int.compare"(t.3, t.4)
-      return t.5
+      let t.4: int = call tag$Option(x.0)
+      let t.5: int = call tag$Option(y.1)
+      let t.6: enum = extern "core.Prelude.Ord Int.compare"(t.4, t.5)
+      return t.6
     b5:
-      let t.7: enum = extern "core.Prelude.Ord Int.compare"(a.2, b.6)
+      let t.7: enum = extern "core.Prelude.Ord Int.compare"(a.2, b.3)
       return t.7
     b6:
       let t.8: int = call tag$Option(x.0)
@@ -3447,10 +3464,10 @@ fn a_leaf_that_takes_part_of_v_drops_a_field_matched_away() {
     b1:
       switch x.2 core.Prelude.Option { #0 -> b3, #1(g.3: obj lin) -> b4 }
     b2:
-      let u.5: unit = drop job.0
+      let u.4: unit = drop job.0
       return 2
     b3:
-      let u.4: unit = drop x.2
+      let u.5: unit = drop x.2
       let t.6: unit = extern std.FileIn.close(h.1)
       return 0
     b4:
@@ -3537,14 +3554,14 @@ fn a_linear_constructor_variable_received_by_an_arm_is_taken_apart() {
     );
     insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Perceus), "go"), @r#"
     fn go(xs.0: tobj lin, ys.1: tobj lin) -> unit {
-      let s.3: obj = const "between"
-      let t.4: unit = extern std.Prelude.println(s.3)
+      let s.2: obj = const "between"
+      let t.3: unit = extern std.Prelude.println(s.2)
       switch xs.0 core.Prelude.List { #0 -> b1, _ -> b2 }
     b1:
-      let u.7: unit = drop xs.0
+      let u.4: unit = drop xs.0
       tail call close_all(ys.1)
     b2:
-      let t.12: unit = call close_all(xs.0)
+      let t.5: unit = call close_all(xs.0)
       tail call close_all(ys.1)
     }
     "#);
@@ -3607,7 +3624,7 @@ fn a_linear_constructor_variable_used_on_another_path_is_not_opened() {
                                 "decref"
                             },
                             info.name,
-                            eml_lir::pretty(&program)
+                            eml_lir::text::write(&eml_test_support::erase_origins(&program))
                         );
                     }
                 }
@@ -3621,25 +3638,25 @@ fn a_linear_constructor_variable_used_on_another_path_is_not_opened() {
       let t.4: unit = extern std.Prelude.println(s.3)
       switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b4 }
     b1:
-      switch d.2 core.Prelude.Option { #0 -> b2, #1(l.11: tobj lin) -> b3 }
+      switch d.2 core.Prelude.Option { #0 -> b2, #1(l.5: tobj lin) -> b3 }
     b2:
-      let u.12: unit = drop d.2
-      let s.13: obj = const "none"
-      let t.14: unit = extern std.Prelude.println(s.13)
-      return t.14
-    b3:
-      release d.2 core.Prelude.Option #1(l.11)
-      tail call close_all(l.11)
-    b4:
-      switch d.2 core.Prelude.Option { #0 -> b5, #1(l.5: tobj lin) -> b6 }
-    b5:
       let u.6: unit = drop d.2
-      let s.8: obj = const "none"
-      let t.9: unit = extern std.Prelude.println(s.8)
-      return t.9
-    b6:
+      let s.7: obj = const "none"
+      let t.8: unit = extern std.Prelude.println(s.7)
+      return t.8
+    b3:
       release d.2 core.Prelude.Option #1(l.5)
       tail call close_all(l.5)
+    b4:
+      switch d.2 core.Prelude.Option { #0 -> b5, #1(l.9: tobj lin) -> b6 }
+    b5:
+      let u.10: unit = drop d.2
+      let s.11: obj = const "none"
+      let t.12: unit = extern std.Prelude.println(s.11)
+      return t.12
+    b6:
+      release d.2 core.Prelude.Option #1(l.9)
+      tail call close_all(l.9)
     }
     "#);
 }
@@ -3659,18 +3676,18 @@ fn a_linear_constructor_variable_destructured_in_both_branches_is_taken_apart_in
       let t.4: unit = extern std.Prelude.println(s.3)
       switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      unpack d.2 (,) #0(b.10: tobj lin, m.11: int)
-      let t.12: int = extern "core.Prelude.Num Int.+"(m.11, 1)
-      let t.13: obj = extern "core.Prelude.Show Int.show"(t.12)
-      let t.14: unit = extern std.Prelude.println(t.13)
-      let t.15: unit = call close_all(b.10)
-      return t.15
+      unpack d.2 (,) #0(b.5: tobj lin, m.6: int)
+      let t.7: int = extern "core.Prelude.Num Int.+"(m.6, 1)
+      let t.8: obj = extern "core.Prelude.Show Int.show"(t.7)
+      let t.9: unit = extern std.Prelude.println(t.8)
+      let t.10: unit = call close_all(b.5)
+      return t.10
     b2:
-      unpack d.2 (,) #0(a.5: tobj lin, n.6: int)
-      let t.7: obj = extern "core.Prelude.Show Int.show"(n.6)
-      let t.8: unit = extern std.Prelude.println(t.7)
-      let t.9: unit = call close_all(a.5)
-      return t.9
+      unpack d.2 (,) #0(a.11: tobj lin, n.12: int)
+      let t.13: obj = extern "core.Prelude.Show Int.show"(n.12)
+      let t.14: unit = extern std.Prelude.println(t.13)
+      let t.15: unit = call close_all(a.11)
+      return t.15
     }
     "#);
 }
@@ -3878,12 +3895,12 @@ fn a_lin_enum_variable_is_unr() {
     ");
     let lir = lir_text(text, eml_lir::Pass::Perceus);
     insta::assert_snapshot!(function(&lir, "hold$k0"), @r#"
-    internal yields uniform from 1 fn hold$k0(t.0: enum, t.4: tobj) -> tobj {
-      let t.1: int = unbox t.4
-      decref t.4
+    internal yields uniform from 1 fn hold$k0(t.0: enum, t.1: tobj) -> tobj {
+      let t.2: int = unbox t.1
+      decref t.1
       let t.3: int = call spend_after(0, t.0)
-      let t.2: int = extern "core.Prelude.Num Int.+"(t.3, t.1)
-      let t.5: tobj = box t.2
+      let t.4: int = extern "core.Prelude.Num Int.+"(t.3, t.2)
+      let t.5: tobj = box t.4
       return t.5
     }
     "#);
@@ -3995,13 +4012,13 @@ main () =
     assert!(!optimized.contains("con"), "{optimized}");
     insta::assert_snapshot!(optimized, @r#"
     fn entry$main() -> unit {
-      let t.1: obj lin = extern std.MutArray.make(3, 7)
-      let t.2: int = extern std.MutArray.read(t.1, 0)
-      let t.3: int = extern "core.Prelude.Num Int.+"(t.2, 1)
-      let t.4: obj = extern std.MutArray.freeze(t.1)
-      let t.5: obj = extern "core.Prelude.Show Int.show"(t.3)
-      let t.6: unit = extern std.Prelude.println(t.5)
-      return t.6
+      let t.0: obj lin = extern std.MutArray.make(3, 7)
+      let t.1: int = extern std.MutArray.read(t.0, 0)
+      let t.2: int = extern "core.Prelude.Num Int.+"(t.1, 1)
+      let t.3: obj = extern std.MutArray.freeze(t.0)
+      let t.4: obj = extern "core.Prelude.Show Int.show"(t.2)
+      let t.5: unit = extern std.Prelude.println(t.4)
+      return t.5
     }
     "#);
 }
@@ -4015,6 +4032,11 @@ fn a_var_lowers_to_a_handle() {
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     effect var$0$x { get(unit) -> int, set(int) -> unit }
+    entry entry$main
+    fn entry$main() -> unit {
+      let t.0: unit = call main(())
+      return t.0
+    }
     fn main(p.0: unit) -> unit {
       let t.1: unit = handle var$0$x(1, &main$var0) { get: &main$var0$get, set: &main$var0$set } return &main$var0$return
       return t.1
@@ -4032,16 +4054,12 @@ fn a_var_lowers_to_a_handle() {
       let t.3: unit = resume k.1(st.2, st.2)
       return t.3
     }
-    internal uniform from 0 fn main$var0$set(v.0: int, k.1: tobj lin, st.2: int) -> unit {
-      let t.3: unit = resume k.1((), v.0)
-      return t.3
-    }
     internal uniform from 0 fn main$var0$return(x.0: unit, st.1: int) -> unit {
       return x.0
     }
-    fn entry$main() -> unit {
-      let t.0: unit = call main(())
-      return t.0
+    internal uniform from 0 fn main$var0$set(v.0: int, k.1: tobj lin, st.2: int) -> unit {
+      let t.3: unit = resume k.1((), v.0)
+      return t.3
     }
     "#);
 }
@@ -4050,7 +4068,7 @@ fn a_var_lowers_to_a_handle() {
 /// 一様になる。トップレベルの関数は `split` を持たない (docs/spec/lir.md の「関数の ABI」)。
 #[test]
 fn lambda_and_handler_splits() {
-    use eml_core_ir::pretty;
+    use eml_core_ir::text::write;
     let text = "\
 effect Tick where
   tick : Int -> Unit
@@ -4081,7 +4099,12 @@ main () =
             .functions
             .iter()
             .find(|function| function.name == name)
-            .unwrap_or_else(|| panic!("no `{name}` in\n{}", pretty(&program)));
+            .unwrap_or_else(|| {
+                panic!(
+                    "no `{name}` in\n{}",
+                    write(&eml_test_support::erase_core_origins(&program))
+                )
+            });
         function
             .split
             .map(|at| function.params().len() - at as usize)
@@ -4100,7 +4123,12 @@ main () =
         ("main$handle1", Some(1)),
         ("main$handle1$fail", Some(2)),
     ] {
-        assert_eq!(uniform_tail(name), expected, "{name}\n{}", pretty(&program));
+        assert_eq!(
+            uniform_tail(name),
+            expected,
+            "{name}\n{}",
+            write(&eml_test_support::erase_core_origins(&program))
+        );
     }
 }
 
@@ -4166,6 +4194,39 @@ fn seven_words_are_not() {
         "Six{int, int, int, int, int, int}"
     );
     assert_eq!(repr_of(&shown, "seven", "p"), "obj");
+}
+
+/// 構造体の形は16段(`MAX_STRUCT_DEPTH`)まで入れ子にする。17段目の型は構造体にせず、外の型の1語の`obj`の葉に
+/// なり、その上で深さを1から数え直す(docs/spec/core-ir.mdの「構造体にする型」)。
+#[test]
+fn seventeen_levels_are_not() {
+    let mut text = String::new();
+    let mut value = "W1 1".to_string();
+    for level in 1..=18 {
+        let field = if level == 1 {
+            "Int".to_string()
+        } else {
+            format!("W{}", level - 1)
+        };
+        text += &format!("data W{level} = | W{level} {field}\n");
+        if level > 1 {
+            value = format!("W{level} ({value})");
+        }
+    }
+    text += &format!("\nmain : Unit -> <IO> Unit\nmain () =\n  drop ({value})\n  println \"ok\"");
+    let shown = lir_text(&text, eml_lir::Pass::Boxing);
+    let main = function(&shown, "entry$main");
+    let tail: Vec<&str> = main
+        .lines()
+        .skip_while(|line| !line.contains("con W16"))
+        .take_while(|line| !line.contains("drop"))
+        .collect();
+    insta::assert_snapshot!(tail.join("\n"), @"
+    let d.15: W16{W15{W14{W13{W12{W11{W10{W9{W8{W7{W6{W5{W4{W3{W2{W1{int}}}}}}}}}}}}}}}} = con W16 #0(d.14)
+    let d.16: obj = box d.15
+    let d.17: obj = con W17 #0(d.16)
+    let d.18: W18{obj} = con W18 #0(d.17)
+    ");
 }
 
 /// 一様な位置の型変数 (`_`) の葉を持つ型は構造体にしない。呼ぶ側と呼ばれる側で形が違い、形どうしの変換が要るため
@@ -4360,27 +4421,27 @@ fn or_pattern_inside_a_constructor() {
     b3:
       switch xs.1 core.Prelude.List { #1(n.3: int, x.4: tobj) -> b6, _ -> b7 }
     b4:
-      switch xs.1 core.Prelude.List { #1(n.7: int, x.8: tobj) -> b12, _ -> b13 }
+      switch xs.1 core.Prelude.List { #1(n.5: int, x.6: tobj) -> b12, _ -> b13 }
     b5:
       jump b18()
     b6:
-      switch x.4 core.Prelude.List { #0 -> b8, #1(n.5: int, x.6: tobj) -> b9 }
+      switch x.4 core.Prelude.List { #0 -> b8, #1(n.7: int, x.8: tobj) -> b9 }
     b7:
       jump b18()
     b8:
       return n.3
     b9:
-      switch x.6 core.Prelude.List { #0 -> b10, _ -> b11 }
+      switch x.8 core.Prelude.List { #0 -> b10, _ -> b11 }
     b10:
-      return n.5
+      return n.7
     b11:
       jump b18()
     b12:
-      switch x.8 core.Prelude.List { #0 -> b14, #1(n.9: int, x.10: tobj) -> b15 }
+      switch x.6 core.Prelude.List { #0 -> b14, #1(n.9: int, x.10: tobj) -> b15 }
     b13:
       jump b18()
     b14:
-      return n.7
+      return n.5
     b15:
       switch x.10 core.Prelude.List { #0 -> b16, _ -> b17 }
     b16:
@@ -4416,22 +4477,22 @@ fn an_or_alternative_that_receives_a_con_is_not_opened() {
       switch d.2 core.Prelude.Option { #0 -> b4, #1(l.5: tobj lin) -> b5 }
     b4:
       let u.6: unit = drop d.2
-      let s.13: obj = const "none"
-      let t.14: unit = extern std.Prelude.println(s.13)
-      return t.14
+      let s.7: obj = const "none"
+      let t.8: unit = extern std.Prelude.println(s.7)
+      return t.8
     b5:
       switch l.5 core.Prelude.List { #0 -> b6, _ -> b7 }
     b6:
-      let u.7: unit = drop d.2
+      let u.9: unit = drop d.2
       let s.10: obj = const "empty"
       let t.11: unit = extern std.Prelude.println(s.10)
       return t.11
     b7:
       let t.12: unit = call close_all(l.5)
       return t.12
-    b8(o.8: tobj lin):
-      let t.9: unit = call close_opt(o.8)
-      return t.9
+    b8(o.13: tobj lin):
+      let t.14: unit = call close_opt(o.13)
+      return t.14
     }
     "#);
 }
@@ -4770,10 +4831,10 @@ fn a_struct_value_is_opened_like_a_boxed_one() {
       switch c.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let d.4: (,){obj lin, int} lin = con (,) #0(h.1, n.2)
-      let t.6: int = call finish(d.4)
-      return t.6
+      let t.5: int = call finish(d.4)
+      return t.5
     b2:
-      let t.5: unit = extern std.FileIn.close(h.1)
+      let t.6: unit = extern std.FileIn.close(h.1)
       return n.2
     }
     ");
@@ -4946,13 +5007,13 @@ fn a_value_and_its_copy_in_two_columns_are_switched_twice() {
     let text = "data T = | A Int | B Int\n\nboth : T -> <Panic> Int\nboth t =\n  let u = t\n  match (t, u) with\n    | (A a, A b) -> a + b\n    | (B a, _) -> a\n    | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (both (A 2)))";
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "both"), @r#"
     fn both(t.0: obj) -> int {
-      switch t.0 T { #0(a.1: int) -> b1, #1(a.3: int) -> b2 }
+      switch t.0 T { #0(a.1: int) -> b1, #1(a.2: int) -> b2 }
     b1:
-      switch t.0 T { #0(b.2: int) -> b3, _ -> b4 }
+      switch t.0 T { #0(b.3: int) -> b3, _ -> b4 }
     b2:
-      return a.3
+      return a.2
     b3:
-      let t.4: int = extern "core.Prelude.Num Int.+"(a.1, b.2)
+      let t.4: int = extern "core.Prelude.Num Int.+"(a.1, b.3)
       return t.4
     b4:
       return 0

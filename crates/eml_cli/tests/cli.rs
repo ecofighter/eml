@@ -1747,7 +1747,7 @@ fn an_unknown_link_key_is_a_link_error() {
         assert_eq!(String::from_utf8_lossy(&output.stdout), "", "{file}");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
-            "link error: --link names no library \"eml_unwritten\"\n",
+            "link error: --link names no library \"eml_unwritten\" linked by a C declaration the compiled program keeps\n",
             "{file}"
         );
     }
@@ -2732,7 +2732,7 @@ main () = println (show (spin 0))
 
 /// `eml build`の誤りと、リンカを動かした後の振る舞い (docs/spec/build.mdの「誤りと終了コード」)。どのテストも、
 /// 本物のリンカも本物の実行系のライブラリも要らない。リンカを動かすテストは、unixで偽のリンカのシェルスクリプトを渡す。
-mod build {
+pub(crate) mod build {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Output};
@@ -2760,7 +2760,7 @@ mod build {
     }
 
     /// `base`の変種を持つ形の正しい実行系のディレクトリ。アーカイブは空のファイルである。`edit`でmanifestを変える。
-    fn fake_runtime(project: &Path, edit: impl Fn(String) -> String) -> PathBuf {
+    pub(crate) fn fake_runtime(project: &Path, edit: impl Fn(String) -> String) -> PathBuf {
         let host = Target::HOST.expect("the test machine is a target of eml build");
         let manifest = format!(
             "format 1\ntarget {}\nvariant base\nabi {}\narchive librt.a\nlink -lc\n",
@@ -2792,8 +2792,8 @@ mod build {
 
     #[test]
     fn std_gui_needs_the_gui_profile() {
-        let source = format!("import std.Gui\n{HELLO}");
-        let dir = temp_project("build-gui", &[("main.em", &source)]);
+        let source = "import std.Async (Async)\nimport std.Gui\n\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Gui.run (fn () -> ())\n";
+        let dir = temp_project("build-gui", &[("main.em", source)]);
         let output = build_in(&dir, &dir, &["main.em"]);
         assert_eq!(output.status.code(), Some(2));
         assert_eq!(
@@ -2863,7 +2863,7 @@ mod build {
         assert_eq!(output.status.code(), Some(2));
         assert_eq!(
             stderr(&output),
-            "link error: --link names no library \"nope\"\n"
+            "link error: --link names no library \"nope\" linked by a C declaration the compiled program keeps\n"
         );
         let _ = fs::remove_dir_all(dir);
     }
@@ -3078,7 +3078,7 @@ mod build {
     /// `dir/name`に、`body`を本体とするシェルスクリプトを書く。unixでは実行できるようにする。実行するファイルは
     /// 子のプロセスの`cp`に書かせる。このプロセスがそのファイルを書くために開くと、ほかのテストのスレッドの`fork`が
     /// その記述子を`exec`まで持ち、スクリプトの起動がETXTBSYで失敗しうるからである。
-    fn fake_linker(dir: &Path, name: &str, body: &str) -> PathBuf {
+    pub(crate) fn fake_linker(dir: &Path, name: &str, body: &str) -> PathBuf {
         let path = dir.join(name);
         let text = dir.join(format!("{name}.txt"));
         fs::write(&text, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -3261,4 +3261,217 @@ mod build {
         assert_eq!(fs::read_dir(dir.join("somedir")).unwrap().count(), 0);
         let _ = fs::remove_dir_all(dir);
     }
+}
+
+/// `eml debug`の4つのコマンド(docs/implementation/testing.mdの「dumpの形」)。
+fn debug_in(name: &str, text: &str, args: &[&str]) -> Output {
+    let dir = temp_project(name, &[("main.em", text)]);
+    let mut all = vec!["debug"];
+    all.extend_from_slice(args);
+    all.push("main.em");
+    let output = eml_in(&dir, &all);
+    let _ = std::fs::remove_dir_all(dir);
+    output
+}
+
+#[test]
+fn debug_cst_prints_the_tree_and_parse_errors() {
+    // 結合文字U+0301は逃がさずにそのまま書く(docs/spec/lir.mdの「字句」の`quote`)
+    let output = debug_in("debug-cst", "x = (\"\u{301}\"\n", &["cst"]);
+    let out = String::from_utf8(output.stdout).unwrap();
+    insta::assert_snapshot!(out, @r#"
+    SOURCE_FILE@0..10
+      EQUATION@0..9
+        NAME@0..1
+          LIDENT@0..1 "x"
+        WHITESPACE@1..2 " "
+        EQ@2..3 "="
+        WHITESPACE@3..4 " "
+        PAREN_EXPR@4..9
+          L_PAREN@4..5 "("
+          STRING_LIT@5..9
+            STRING_START@5..6 "\""
+            STRING_TEXT@6..8 "́"
+            STRING_END@8..9 "\""
+      WHITESPACE@9..10 "\n"
+    "#);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("error[E0"));
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn debug_types_prints_with_errors() {
+    let text = "f : Int -> Int\nf x = \"a\"\n";
+    let output = debug_in("debug-types", text, &["types", "--manifest", "none"]);
+    let out = String::from_utf8(output.stdout).unwrap();
+    assert!(out.starts_with("-- core.Prelude\n"), "{out}");
+    let main = &out[out.find("-- Main\n").expect("the entry's block")..];
+    insta::assert_snapshot!(main, @"
+    -- Main
+    f : Int -> Int
+      x@2:3 : Int
+    ");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("error[E2001]"));
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn debug_core_with_errors_prints_only_diagnostics() {
+    let text = "main : Unit -> <IO> Unit\nmain () = println 1\n";
+    let output = debug_in("debug-core", text, &["core", "--after", "translate"]);
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("error[E2001]"));
+    assert_eq!(output.status.code(), Some(1));
+    let fine = "main : Unit -> <IO> Unit\nmain () = println \"hi\"\n";
+    for after in ["translate", "optimize", "ep"] {
+        let output = debug_in("debug-core-fine", fine, &["core", "--after", after]);
+        assert_eq!(output.status.code(), Some(0), "{after}");
+        assert!(output.stderr.is_empty(), "{after}");
+        let out = String::from_utf8(output.stdout).unwrap();
+        assert!(out.contains("\nentry entry$main\n"), "{after}: {out}");
+    }
+}
+
+#[test]
+fn debug_lir_needs_after() {
+    let fine = "main : Unit -> <IO> Unit\nmain () = println \"hi\"\n";
+    for args in [
+        &["lir"][..],
+        &["core"],
+        &["lir", "--after", "lower"],
+        &["core", "--after", "reuse"],
+    ] {
+        let output = debug_in("debug-lir-usage", fine, args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+    }
+    for after in [
+        "boxing", "flatten", "contract", "borrow", "perceus", "reuse",
+    ] {
+        let output = debug_in("debug-lir", fine, &["lir", "--after", after]);
+        assert_eq!(output.status.code(), Some(0), "{after}");
+        assert!(output.stderr.is_empty(), "{after}");
+        let out = String::from_utf8(output.stdout).unwrap();
+        assert!(out.contains("\nentry entry$main\n"), "{after}: {out}");
+    }
+}
+
+/// `eml lir`は引数を取らない。引数があれば使い方の誤りで2で終え、なければ標準入力を要求として読む
+/// (docs/spec/seam.mdの「`eml lir`」)。
+#[test]
+fn eml_lir_takes_no_arguments() {
+    for args in [&["lir", "x.em"][..], &["lir", "--manifest", "none"]] {
+        let output = eml(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+    }
+    let output = eml_with_stdin(Path::new("."), &["lir"], b"");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "error: the input does not start with an `eml-lir <digest>` line\n"
+    );
+}
+
+/// `--front`は`check`、`run`、`build`だけの旗で、`eml repl`と`eml debug`は使い方の誤りとして2で断る
+/// (docs/spec/seam.mdの「`--front`」)。
+#[test]
+fn front_is_refused_by_repl_and_debug() {
+    let eml_path = env!("CARGO_BIN_EXE_eml");
+    for args in [
+        &["repl", "--front", eml_path][..],
+        &["debug", "cst", "--front", eml_path, "run/basics/hello.em"],
+        &["debug", "types", "--front", eml_path, "run/basics/hello.em"],
+        &[
+            "debug",
+            "lir",
+            "--after",
+            "reuse",
+            "--front",
+            eml_path,
+            "run/basics/hello.em",
+        ],
+        &["prof", "report", "--front", eml_path, "x.prof"],
+    ] {
+        let output = eml(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("--front"),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+/// `input`を標準入力に渡して`eml`を走らせる。
+fn eml_with_stdin(dir: &Path, args: &[&str], input: &[u8]) -> Output {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_eml"))
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // 子が出力を書き終える前に入力を書き切る。`eml lir`は標準入力を読み終えてから書く
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// `lir`の要求が成功したときの`eml lir`の標準出力は、見出しと`eml debug lir --after reuse`の標準出力である
+/// (docs/spec/seam.mdの「応答」)。
+#[test]
+fn debug_lir_after_reuse_is_the_seam_body() {
+    // 到達しない等式の警告を持つので、標準エラーも比べられる
+    let text = "classify : Int -> String\nclassify _ = \"any\"\nclassify 0 = \"zero\"\n\nmain : Unit -> <IO> Unit\nmain () = println (classify 0)\n";
+    let dir = temp_project("debug-lir-seam", &[("main.em", text)]);
+    let debug = eml_in(
+        &dir,
+        &[
+            "debug",
+            "lir",
+            "--after",
+            "reuse",
+            "--manifest",
+            "none",
+            "main.em",
+        ],
+    );
+    let (packages, place) = eml_hir::single_file("main.em");
+    let request = eml_cli::Request {
+        packages: std::borrow::Cow::Owned(packages),
+        target: eml_cli::Target::Entry {
+            path: "main.em",
+            text,
+            place,
+        },
+    };
+    let mut bytes = eml_cli::seam::header().into_bytes();
+    bytes.extend_from_slice(
+        eml_cli::seam::write_request(
+            eml_cli::seam::Kind::Lir,
+            &request,
+            &eml_cli::seam::Answers::new(),
+        )
+        .as_bytes(),
+    );
+    let lir = eml_with_stdin(&dir, &["lir"], &bytes);
+    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(debug.status.code(), Some(0));
+    assert_eq!(lir.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&debug.stderr).contains("warning[E4005]"));
+    assert_eq!(
+        String::from_utf8_lossy(&lir.stderr),
+        String::from_utf8_lossy(&debug.stderr)
+    );
+    let expected = [eml_cli::seam::header().as_bytes(), &debug.stdout].concat();
+    assert!(
+        lir.stdout == expected,
+        "{}",
+        String::from_utf8_lossy(&lir.stdout)
+    );
 }

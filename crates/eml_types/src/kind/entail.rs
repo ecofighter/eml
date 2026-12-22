@@ -95,12 +95,17 @@ impl<T: Level> Lattice<T> {
     fn upper(&self, bound: Bound<T>) -> T {
         match bound {
             Bound::Const(c) => c,
-            Bound::Var(v) => self
-                .reachable(v, true)
-                .iter()
-                .filter_map(|var| self.upper.get(var).copied())
-                .min()
-                .unwrap_or(T::TOP),
+            Bound::Var(v) => {
+                let reachable = self.reachable(v, true);
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "届く定数の最小を取るだけで、回る順は結果に届かない"
+                )]
+                let vars = reachable.iter();
+                vars.filter_map(|var| self.upper.get(var).copied())
+                    .min()
+                    .unwrap_or(T::TOP)
+            }
         }
     }
 
@@ -108,12 +113,17 @@ impl<T: Level> Lattice<T> {
     fn lower(&self, bound: Bound<T>) -> T {
         match bound {
             Bound::Const(c) => c,
-            Bound::Var(v) => self
-                .reachable(v, false)
-                .iter()
-                .filter_map(|var| self.lower.get(var).copied())
-                .max()
-                .unwrap_or(T::BOTTOM),
+            Bound::Var(v) => {
+                let reachable = self.reachable(v, false);
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "届く定数の最大を取るだけで、回る順は結果に届かない"
+                )]
+                let vars = reachable.iter();
+                vars.filter_map(|var| self.lower.get(var).copied())
+                    .max()
+                    .unwrap_or(T::BOTTOM)
+            }
         }
     }
 

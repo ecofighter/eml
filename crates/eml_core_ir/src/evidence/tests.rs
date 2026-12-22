@@ -1,7 +1,8 @@
 //! 結合テストの入力 (translate の出力の形) からは作れないものを確かめる。handle と perform の変換が使う補助の関数と、
 //! その変換が付ける `Annotations` と、節の呼び出しの地点である。
 
-use crate::{Program, Rhs, StmtKind, TermKind, parse, pretty, verify_evidence};
+use crate::text::{read, write};
+use crate::{Program, Rhs, StmtKind, TermKind, verify_evidence};
 use eml_lir::{BlockId, FnIdx, MaskItem, Prim};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -9,11 +10,42 @@ use super::Helpers;
 use super::split::{Annotations, split};
 
 fn program(text: &str) -> Program {
-    parse(text).unwrap_or_else(|error| panic!("{error}\n{text}"))
+    read(text).unwrap_or_else(|error| panic!("{error}\n{text}"))
+}
+
+/// 出どころを消したプログラム。書き手は出どころをいつも書くので、出どころを見ないテストはこれを書く。`src/`の
+/// テストは`eml_test_support`を使えない(docs/implementation/testing.md)。
+fn erase_origins(program: &Program) -> Program {
+    let mut program = program.clone();
+    for function in &mut program.functions {
+        for block in &mut function.blocks {
+            for stmt in &mut block.stmts {
+                stmt.at = eml_lir::At::NONE;
+            }
+            block.term.at = eml_lir::At::NONE;
+        }
+        let generated = eml_lir::Source::generated(&function.name);
+        let index = match program
+            .sources
+            .iter()
+            .position(|source| *source == generated)
+        {
+            Some(index) => index,
+            None => {
+                program.sources.push(generated);
+                program.sources.len() - 1
+            }
+        };
+        function.scopes = vec![eml_lir::Scope {
+            source: eml_lir::SourceId(index as u32),
+            parent: None,
+        }];
+    }
+    program
 }
 
 fn shown(program: &Program) -> String {
-    let shown = pretty(program);
+    let shown = write(&erase_origins(program));
     if let Err(error) = verify_evidence(program) {
         panic!("the output must verify: {error}\n{shown}");
     }
@@ -37,8 +69,9 @@ fn split_named(program: &mut Program, name: &str, annotations: &Annotations) {
 #[test]
 fn helpers_have_their_final_form() {
     // `prompt$` は `resume$` と `rewind$` を参照するので、まとめて作られる。同じ項目の `mask$` は1つである
-    let mut program =
-        program("effect State { get(unit) -> tobj }\nfn main() -> unit {\n  return ()\n}\n");
+    let mut program = program(
+        "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
+    );
     let mut helpers = Helpers::default();
     let id = helpers.id(&mut program);
     let prompt = helpers.prompt(&mut program);
@@ -48,11 +81,30 @@ fn helpers_have_their_final_form() {
     assert_eq!(helpers.mask(&mut program, &[item(0, 0, 1)]), mask);
     insta::assert_snapshot!(shown(&program), @r#"
     effect State { get(unit) -> tobj }
+    entry main
+    yields fn id$(x.0: tobj poly) -> tobj poly {
+      return x.0
+    }
     fn main() -> unit {
       return ()
     }
-    yields fn id$(x.0: tobj poly) -> tobj poly {
-      return x.0
+    yields fn "mask$[State]"(k.0: tobj poly, v.1: tobj poly) -> tobj poly {
+      let w.2: evv = prim evv_get()
+      let m.3: evv = prim evv_mask[State](w.2)
+      let u.4: unit = prim evv_set(m.3)
+      let r.5: tobj poly = yields apply k.0(v.1)
+      let y.6: int = prim yielding()
+      switch y.6 { 0 -> b2, _ -> b1 }
+    b1:
+      let u.7: unit = drop r.5
+      let k.8: tobj poly = prim yield_cont_take()
+      let k.9: tobj poly = closure "mask$[State]"(k.8)
+      let u.10: unit = prim yield_cont_set(k.9)
+      let d.11: obj poly = prim dummy()
+      return d.11
+    b2:
+      let u.12: unit = prim evv_set(w.2)
+      return r.5
     }
     yields fn prompt$(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
       let w.3: evv = prim ev_take_evv(ev.0)
@@ -104,24 +156,6 @@ fn helpers_have_their_final_form() {
       let r.5: tobj poly = call resume$(h.0, ret.1, k.3, v.4, s.2)
       return r.5
     }
-    yields fn "mask$[State]"(k.0: tobj poly, v.1: tobj poly) -> tobj poly {
-      let w.2: evv = prim evv_get()
-      let m.3: evv = prim evv_mask[State](w.2)
-      let u.4: unit = prim evv_set(m.3)
-      let r.5: tobj poly = yields apply k.0(v.1)
-      let y.6: int = prim yielding()
-      switch y.6 { 0 -> b2, _ -> b1 }
-    b1:
-      let u.7: unit = drop r.5
-      let k.8: tobj poly = prim yield_cont_take()
-      let k.9: tobj poly = closure "mask$[State]"(k.8)
-      let u.10: unit = prim yield_cont_set(k.9)
-      let d.11: obj poly = prim dummy()
-      return d.11
-    b2:
-      let u.12: unit = prim evv_set(w.2)
-      return r.5
-    }
     "#);
 }
 
@@ -132,7 +166,7 @@ fn item(effect: u32, keep: u32, skip: u32) -> MaskItem {
 #[test]
 fn a_mask_with_kept_handlers_is_named_by_its_items() {
     let mut program = program(
-        "effect State { get(unit) -> tobj }\neffect Yield { y(unit) -> tobj }\nfn main() -> unit {\n  return ()\n}\n",
+        "effect State { get(unit) -> tobj }\neffect Yield { y(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
     );
     let mut helpers = Helpers::default();
     let mask = helpers.mask(&mut program, &[item(1, 1, 1)]);
@@ -146,8 +180,9 @@ fn a_mask_with_kept_handlers_is_named_by_its_items() {
 
 #[test]
 fn a_mask_names_its_items() {
-    let mut program =
-        program("effect State { get(unit) -> tobj }\nfn main() -> unit {\n  return ()\n}\n");
+    let mut program = program(
+        "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
+    );
     let mut helpers = Helpers::default();
     let once = helpers.mask(&mut program, &[item(0, 0, 1)]);
     let twice = helpers.mask(&mut program, &[item(0, 0, 2)]);
@@ -163,6 +198,7 @@ fn a_masked_point_wraps_the_continuation_and_resumes_after_restoring_the_evv() {
     let mut program = program(
         "\
 effect State { get(unit) -> tobj }
+entry p
 fn p() -> int {
   return 2
 }
@@ -187,28 +223,41 @@ yields fn f(a.0: int, h.1: tobj) -> int {
     split_named(&mut program, "f", &annotations);
     insta::assert_snapshot!(shown(&program), @r#"
     effect State { get(unit) -> tobj }
-    fn p() -> int {
-      return 2
+    entry p
+    yields fn compose$(k.0: tobj poly, c.1: tobj poly, x.2: tobj poly) -> tobj poly {
+      let r.3: tobj poly = yields apply k.0(x.2)
+      let y.4: int = prim yielding()
+      switch y.4 { 0 -> b2, _ -> b1 }
+    b1:
+      let u.5: unit = drop r.3
+      let k.6: tobj poly = prim yield_cont_take()
+      let k.7: tobj poly = closure compose$(k.6, c.1)
+      let u.8: unit = prim yield_cont_set(k.7)
+      let d.9: obj poly = prim dummy()
+      return d.9
+    b2:
+      let t.10: tobj poly = yields apply c.1(r.3)
+      return t.10
     }
     yields fn f(a.0: int, h.1: tobj) -> int {
       let w.2: tobj = prim evv_get()
       let m.3: tobj = prim evv_mask[State](w.2)
       let u.4: unit = prim evv_set(m.3)
       let x.5: int = call p()
-      let y.9: int = prim yielding()
-      switch y.9 { 0 -> b2, _ -> b1 }
+      let y.6: int = prim yielding()
+      switch y.6 { 0 -> b2, _ -> b1 }
     b1:
-      let k.10: tobj poly = prim yield_cont_take()
-      let k.11: tobj poly = closure "mask$[State]"(k.10)
-      let c.12: tobj = closure f$k0(a.0, h.1)
-      let k.13: tobj poly = closure compose$(k.11, c.12)
-      let u.14: unit = prim yield_cont_set(k.13)
+      let k.7: tobj poly = prim yield_cont_take()
+      let k.8: tobj poly = closure "mask$[State]"(k.7)
+      let c.9: tobj = closure f$k0(a.0, h.1)
+      let k.10: tobj poly = closure compose$(k.8, c.9)
+      let u.11: unit = prim yield_cont_set(k.10)
       return 0
     b2:
-      let u.6: unit = prim evv_set(w.2)
-      let r.7: tobj = yields apply h.1(())
-      let s.8: int = extern "core.Prelude.Num Int.+"(x.5, a.0)
-      return s.8
+      let u.12: unit = prim evv_set(w.2)
+      let r.13: tobj = yields apply h.1(())
+      let s.14: int = extern "core.Prelude.Num Int.+"(x.5, a.0)
+      return s.14
     }
     internal yields uniform from 2 fn f$k0(a.0: int, h.1: tobj, x.2: int) -> int {
       let r.3: tobj = yields apply h.1(())
@@ -233,20 +282,8 @@ yields fn f(a.0: int, h.1: tobj) -> int {
       let u.12: unit = prim evv_set(w.2)
       return r.5
     }
-    yields fn compose$(k.0: tobj poly, c.1: tobj poly, x.2: tobj poly) -> tobj poly {
-      let r.3: tobj poly = yields apply k.0(x.2)
-      let y.4: int = prim yielding()
-      switch y.4 { 0 -> b2, _ -> b1 }
-    b1:
-      let u.5: unit = drop r.3
-      let k.6: tobj poly = prim yield_cont_take()
-      let k.7: tobj poly = closure compose$(k.6, c.1)
-      let u.8: unit = prim yield_cont_set(k.7)
-      let d.9: obj poly = prim dummy()
-      return d.9
-    b2:
-      let t.10: tobj poly = yields apply c.1(r.3)
-      return t.10
+    fn p() -> int {
+      return 2
     }
     "#);
 }
@@ -256,6 +293,7 @@ fn a_clause_call_is_a_yield_point_unless_it_is_in_tail_position() {
     let mut program = program(
         "\
 effect State { get(unit) -> tobj }
+entry f
 yields fn f() -> tobj {
   let v.2: tobj = clause State.get(())
   let w.3: tobj = clause State.get(())
@@ -266,24 +304,7 @@ yields fn f() -> tobj {
     split_named(&mut program, "f", &Annotations::default());
     insta::assert_snapshot!(shown(&program), @"
     effect State { get(unit) -> tobj }
-    yields fn f() -> tobj {
-      let v.2: tobj = clause State.get(())
-      let y.4: int = prim yielding()
-      switch y.4 { 0 -> b2, _ -> b1 }
-    b1:
-      let k.5: tobj poly = prim yield_cont_take()
-      let k.6: tobj poly = closure compose$(k.5, &f$k0)
-      let u.7: unit = prim yield_cont_set(k.6)
-      let d.8: obj poly = prim dummy()
-      return d.8
-    b2:
-      let w.3: tobj = clause State.get(())
-      return w.3
-    }
-    internal yields uniform from 0 fn f$k0(v.0: tobj) -> tobj {
-      let w.1: tobj = clause State.get(())
-      return w.1
-    }
+    entry f
     yields fn compose$(k.0: tobj poly, c.1: tobj poly, x.2: tobj poly) -> tobj poly {
       let r.3: tobj poly = yields apply k.0(x.2)
       let y.4: int = prim yielding()
@@ -298,6 +319,24 @@ yields fn f() -> tobj {
     b2:
       let t.10: tobj poly = yields apply c.1(r.3)
       return t.10
+    }
+    yields fn f() -> tobj {
+      let v.0: tobj = clause State.get(())
+      let y.1: int = prim yielding()
+      switch y.1 { 0 -> b2, _ -> b1 }
+    b1:
+      let k.2: tobj poly = prim yield_cont_take()
+      let k.3: tobj poly = closure compose$(k.2, &f$k0)
+      let u.4: unit = prim yield_cont_set(k.3)
+      let d.5: obj poly = prim dummy()
+      return d.5
+    b2:
+      let w.6: tobj = clause State.get(())
+      return w.6
+    }
+    internal yields uniform from 0 fn f$k0(v.0: tobj) -> tobj {
+      let w.1: tobj = clause State.get(())
+      return w.1
     }
     ");
 }
@@ -340,6 +379,7 @@ fn a_slow_path_drops_a_non_unr_yield_result() {
 effect Src { take(unit) -> tobj lin }
 effect Ask { ask(unit) -> int }
 effect Get { get(unit) -> tobj }
+entry keep
 fn keep(v.0: tobj lin, n.1: int, w.2: tobj) -> tobj lin {
   return v.0
 }
@@ -355,8 +395,8 @@ yields fn f() -> tobj lin {
     split_named(&mut program, "f", &Annotations::default());
     let shown = shown(&program);
     let slow = block_lines(&shown, "f", "b1");
-    assert_eq!(drops(&slow), ["v.4"], "{shown}");
-    assert!(slow[0].ends_with("= drop v.4"), "{shown}");
+    assert_eq!(drops(&slow), ["v.0"], "{shown}");
+    assert!(slow[0].ends_with("= drop v.0"), "{shown}");
     for label in ["b3", "b5"] {
         assert!(
             drops(&block_lines(&shown, "f", label)).is_empty(),
@@ -370,10 +410,11 @@ fn prompt_drops_x_on_its_yield_paths_and_ret_on_abort() {
     // 状態 1、2、3 の道の `x` はいつもダミーで、状態 2 (中断) の道では `return` の節のクロージャ `ret` も使われない。
     // どれも`poly`なので、Perceusの`decref`でなくEPのdropで道の先頭で手放す。`lin`の`ev`は、状態0と2の道で
     // 状態を読んだ後にdropし、ほかの道では退かせる (docs/spec/core-ir.mdの「EP の明示の `drop`」)
-    let mut program =
-        program("effect State { get(unit) -> tobj }\nfn main() -> unit {\n  return ()\n}\n");
+    let mut program = program(
+        "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
+    );
     Helpers::default().prompt(&mut program);
-    let shown = pretty(&program);
+    let shown = write(&erase_origins(&program));
     assert_eq!(
         drops(&block_lines(&shown, "prompt$", "b1")),
         ["ev.0"],
@@ -405,8 +446,9 @@ fn prompt_calls_nothing_before_yield_finish() {
     // ネイティブのコードは呼び出しの後で`abort`のバイトだけを確かめるので、yieldと中断の道では、`prompt$`は
     // `yield_finish`がyieldの状態を消すまで、呼び出しもexternの行も`yield_to`も`yield_abort`も走らせない。着地から
     // `prompt$`の呼び出しまでの呼ぶ側と同じ規則である (docs/spec/core-ir.mdの「handle と `prompt$`」)
-    let mut program =
-        program("effect State { get(unit) -> tobj }\nfn main() -> unit {\n  return ()\n}\n");
+    let mut program = program(
+        "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
+    );
     Helpers::default().prompt(&mut program);
     let prompt = program
         .functions
@@ -445,7 +487,7 @@ fn prompt_calls_nothing_before_yield_finish() {
                 }
             )),
             "case {status} calls, runs an extern row or yields before `yield_finish`\n{}",
-            pretty(&program)
+            write(&erase_origins(&program))
         );
     }
 }
@@ -453,12 +495,13 @@ fn prompt_calls_nothing_before_yield_finish() {
 #[test]
 fn compose_and_mask_drop_r_on_their_slow_paths() {
     // 遅い道の `r` は κ が yield したときのダミーである
-    let mut program =
-        program("effect State { get(unit) -> tobj }\nfn main() -> unit {\n  return ()\n}\n");
+    let mut program = program(
+        "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
+    );
     let mut helpers = Helpers::default();
     helpers.compose(&mut program);
     helpers.mask(&mut program, &[item(0, 0, 1)]);
-    let shown = pretty(&program);
+    let shown = write(&erase_origins(&program));
     for name in ["compose$", "mask$[State]"] {
         let slow = block_lines(&shown, name, "b1");
         assert_eq!(
@@ -486,6 +529,7 @@ layout (,) { (,)(tobj, tobj) }
 effect Ask { ask(tobj) -> tobj }
 effect Log { log(tobj) -> tobj }
 effect Fail { never fail(tobj) -> never }
+entry g
 fn g(x.0: tobj) -> tobj {
   return x.0
 }

@@ -57,6 +57,7 @@ b2:
 fn a_struct_comes_back_in_registers() {
     let text = format!(
         "{LAYOUTS}\
+entry main
 fn main() -> unit {{
   let v.0: {V} = con Vec3 #0(1.0, 2.0, 3.0)
   let w.1: {V} = con Vec3 #0(4.0, 5.0, 6.0)
@@ -78,6 +79,7 @@ fn main() -> unit {{
 fn a_tail_call_returns_multiple_values_through_the_callers_frame() {
     let text = format!(
         "{LAYOUTS}\
+entry main
 fn main() -> unit {{
   let v.0: {V} = con Vec3 #0(1.0, 2.0, 3.0)
   let r.1: {V} = call twice(v.0)
@@ -103,6 +105,7 @@ fn twice(v.0: {V}) -> {V} {{
 fn apply_rest_returns_multiple_values_to_the_original_apply() {
     let text = format!(
         "{LAYOUTS}\
+entry main
 fn main() -> unit {{
   let v.0: {V} = con Vec3 #0(1.0, 2.0, 3.0)
   let r.1: {V} = apply &scale(2.0, v.0)
@@ -136,6 +139,7 @@ fn times(k.0: float, v.1: {V}) -> {V} {{
 fn a_struct_result_crosses_an_apply_in_a_box() {
     let text = format!(
         "{LAYOUTS}\
+entry main
 fn main() -> unit {{
   let r.0: {V} = apply &make(())
   let u.1: unit = call check(r.0)
@@ -160,6 +164,7 @@ fn make(u.0: unit) -> {V} {{
 fn struct_arguments_cross_an_apply_in_boxes() {
     let text = format!(
         "{LAYOUTS}\
+entry main
 fn main() -> unit {{
   let v.0: {V} = con Vec3 #0(1.0, 2.0, 3.0)
   let x.1: float = apply &first(v.0)
@@ -192,6 +197,7 @@ fn a_one_leaf_struct_crosses_an_apply_in_a_box() {
     let text = format!(
         "\
 layout M {{ M(float) }}
+entry main
 fn main() -> unit {{
   let m.0: {m} = con M #0(2.5)
   let r.1: {m} = apply &twice(m.0)
@@ -225,6 +231,7 @@ fn show(x.0: float) -> unit {{
 fn partial_application_captures_a_struct_box() {
     let text = format!(
         "{LAYOUTS}\
+entry main
 fn main() -> unit {{
   let v.0: {V} = con Vec3 #0(1.0, 2.0, 3.0)
   let c.1: tobj = apply &add(v.0)
@@ -248,10 +255,11 @@ fn main() -> unit {{
 fn an_abort_releases_the_struct_box_held_by_apply_rest() {
     let text = "\
 layout Named { Named(obj, float) }
+entry main
 fn main() -> unit {
   let a.0: obj = const \"held\"
   let b.1: obj = const \" here\"
-  let s.2: obj = extern \"core.Prelude.++\"(a.0, b.1)
+  let s.2: obj = extern core.Prelude.++(a.0, b.1)
   let n.3: Named{obj, float} = con Named #0(s.2, 2.5)
   let r.4: Named{obj, float} = apply &stop(3, n.3)
   unpack r.4 Named #0(t.5: obj, x.6: float)
@@ -308,6 +316,7 @@ fn a_struct_unbox_on_a_dummy_gives_leaf_dummies() {
             "\
 layout Named {{ Named(obj, float) }}
 effect E {{ op(unit) -> unit }}
+entry main
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -352,6 +361,7 @@ fn a_shared_box_gives_its_scalar_leaves_twice() {
     let text = format!(
         "\
 layout (,,) {{ (,,)(tobj, tobj, tobj) }}
+entry main
 fn main() -> unit {{
   let w.0: tobj = apply &make(())
   let x.1: int = apply &first(w.0)
@@ -364,7 +374,7 @@ fn main() -> unit {{
 fn make(u.0: unit) -> {t} {{
   let a.1: obj = const \"he\"
   let b.2: obj = const \"llo\"
-  let s.3: obj = extern \"core.Prelude.++\"(a.1, b.2)
+  let s.3: obj = extern core.Prelude.++(a.1, b.2)
   let p.4: {t} = con (,,) #0(4611686018427387904, 2.5, s.3)
   return p.4
 }}
@@ -395,6 +405,7 @@ fn a_nested_struct_boxes_and_unboxes_its_inner_struct() {
         "\
 layout Vec2 {{ Vec2(float, float) }}
 layout Seg {{ Seg(tobj, int) }}
+entry main
 fn main() -> unit {{
   let w.0: tobj = apply &make(())
   let x.1: float = apply &sum(w.0)

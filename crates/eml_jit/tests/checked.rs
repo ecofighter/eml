@@ -18,6 +18,7 @@ fn a_leak() {
     // `f`は作った物体を手放さずに捨てる。verifierはこれを断り、runの終わりがリークを報告する
     let text = "\
 layout P { P(int) }
+entry entry$main
 fn entry$main() -> unit {
   let u.0: unit = call f(1)
   return u.0
@@ -37,6 +38,7 @@ fn f(n.0: int) -> unit {
 /// 物体を1つ確保して手放すプログラム。検査モードのrunは、終わりの検査をすべて通る。
 const CLEAN: &str = "\
 layout P { P(int) }
+entry entry$main
 fn entry$main() -> unit {
   let u.0: unit = call f(1)
   return u.0
@@ -73,6 +75,7 @@ fn a_run_after_a_leak_reports_its_own_leak() {
     // runはどれも自分の所有者の表で数えるので、1回目のrunのリークを、2回目のrunも、同じ`RunConfig`のrunも数え直さない
     let text = "\
 layout P { P(int) }
+entry entry$main
 fn entry$main() -> unit {
   let u.0: unit = call f(1)
   return u.0
@@ -169,7 +172,8 @@ fn through_leaky(effects: &str, leaky: &str) -> String {
     format!(
         "\
 effect core.Prelude.Panic {{ never panicked(obj) -> never }}
-{effects}fn main() -> unit {{
+{effects}entry main
+fn main() -> unit {{
   let c.0: tobj = box 0
   let r.1: tobj = call try_panic(&leaky, c.0)
   decref r.1
@@ -240,6 +244,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
 fn the_counters_follow_the_statements() {
     let text = "\
 layout P { P(obj, int) }
+entry entry$main
 fn f(x.0: tobj) -> tobj {
   let z.1: unit = extern std.Prelude.exit(3)
   return x.0
@@ -292,6 +297,7 @@ fn a_clause_call_passes_its_audit() {
     // 語である
     let text = "\
 effect Counter { get(unit) -> tobj }
+entry entry$main
 fn entry$main() -> unit {
   let w.0: evv = prim evv_get()
   dup w.0
@@ -330,6 +336,7 @@ fn a_wide_clause_call_passes_its_audit() {
     let text = format!(
         "\
 effect Wide {{ op({}, float) -> tobj }}
+entry entry$main
 fn entry$main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -368,6 +375,7 @@ internal clause Wide.op fn op$entry(e.0: cev, {}, f.48: float) -> tobj {{
 fn a_fast_run_ignores_a_leak() {
     let text = "\
 layout P { P(int) }
+entry entry$main
 fn entry$main() -> unit {
   let u.0: unit = call f(1)
   return u.0
@@ -411,7 +419,7 @@ mod fatal {
     /// `entry$main`が`f(1)`を呼んでその結果を捨てるプログラム。`f`の本体は`body`である。
     fn calling_f(layouts: &str, ret: &str, body: &str) -> String {
         format!(
-            "{layouts}fn entry$main() -> unit {{\n  let r.0: {ret} = call f(1)\n  return ()\n}}\nfn f(n.0: int) -> {ret} {{\n{body}}}\n"
+            "{layouts}entry entry$main\nfn entry$main() -> unit {{\n  let r.0: {ret} = call f(1)\n  return ()\n}}\nfn f(n.0: int) -> {ret} {{\n{body}}}\n"
         )
     }
 
@@ -486,6 +494,7 @@ mod fatal {
     fn a_float_unbox_of_an_int_box() {
         // verifierは箱が持つ値を追わない。`float`の`unbox`の`box`の監査は、ダミーでない`BigInt`の物体を断る
         let text = "\
+entry entry$main
 fn entry$main() -> unit {
   let b.0: tobj = box 4611686018427387904
   let x.1: float = unbox b.0
@@ -501,6 +510,7 @@ fn entry$main() -> unit {
         // `release`の`data`の監査は、値を作ったのでない構築子について、内部の誤りを報告する
         let text = "\
 layout T { A(int), B(int, int) }
+entry entry$main
 fn entry$main() -> unit {
   let d.0: obj = con T #0(1)
   let u.1: unit = call f(d.0)
@@ -529,6 +539,7 @@ fn f(x.0: obj) -> unit {
 layout C {{ Z(tobj), C(tobj) }}
 layout W {{ W(obj) }}
 layout F {{ F(tobj) }}
+entry entry$main
 fn entry$main() -> unit {{
 {field}  let c.1: obj = con C #1(v.0)
   let w.2: obj = con W #0(c.1)
@@ -571,6 +582,7 @@ fn g(borrowed w.0: obj) -> tobj {{
         let text = format!(
             "\
 effect Wide {{ op({op}, float) -> tobj, other({other}, float) -> tobj }}
+entry entry$main
 fn entry$main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -610,6 +622,7 @@ internal clause Wide.other fn other$entry(e.0: cev, {other_params}, f.49: float)
 layout W { W(tobj) }
 layout F { F(tobj) }
 effect Land { land(unit) -> tobj }
+entry entry$main
 fn entry$main() -> unit {
   let w.0: obj = con W #0(&land$entry)
   let r.1: tobj = call g(w.0)
@@ -657,6 +670,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
         let text = "\
 layout List { Nil, Cons(tobj, tobj) }
 layout Option { None, Some(tobj) }
+entry main
 fn main() -> unit {
   let s.0: obj = const \"field\"
   let d.1: tobj = con Option #1(s.0)
@@ -682,6 +696,7 @@ b2:
         let text = "\
 layout List { Nil, Cons(tobj, tobj) }
 layout Option { None, Some(tobj) }
+entry main
 fn main() -> unit {
   let s.0: obj = const \"field\"
   let d.1: tobj = con Option #1(s.0)
@@ -708,6 +723,7 @@ b2:
         unverified_error(&format!(
             "\
 layout Option {{ None, Some(tobj) }}
+entry main
 fn main() -> unit {{
   let s.0: obj = const \"field\"
   let p.1: obj = con Option #1(s.0)
@@ -731,6 +747,7 @@ fn main() -> unit {{
         // verifierはR7で`obj`でない値の`unpack`を拒むので、通さずに流す
         let text = "\
 layout Box { Box(tobj) }
+entry main
 fn main() -> unit {
   let n.0: int = extern \"core.Prelude.Num Int.+\"(1, 2)
   unpack n.0 Box #0(a.1: obj)
@@ -748,6 +765,7 @@ fn main() -> unit {
         // 文字列も`obj`なのでverifierは通すが、構築子の値ではない
         let text = "\
 layout Box { Box(tobj) }
+entry main
 fn main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
   unpack s.0 Box #0(a.1: obj)
@@ -765,6 +783,7 @@ fn main() -> unit {
     fn a_release_of_a_value_that_is_not_an_object_is_an_internal_error() {
         let text = "\
 layout Box { Box(tobj) }
+entry main
 fn main() -> unit {
   let n.0: int = extern \"core.Prelude.Num Int.+\"(1, 2)
   release n.0 Box #0(n.0)
@@ -781,6 +800,7 @@ fn main() -> unit {
     fn an_unbox_of_a_data_object_is_a_heap_error() {
         let text = "\
 layout Box { Box(obj) }
+entry main
 fn main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
   let b.1: tobj = con Box #0(s.0)

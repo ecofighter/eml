@@ -1,12 +1,13 @@
 //! 巻き戻しの点 (`Trusted::unwinds()`)。入力は所有の段のverifierを通る、Perceusの後のLIRのテキストである
 //! (docs/spec/lir.mdの「巻き戻しの地点」)。
 
+use eml_lir::text::read;
 use eml_lir::unwind::{UnwindPoint, Unwinds};
-use eml_lir::{BlockId, Trusted, VarId, parse};
+use eml_lir::{BlockId, Trusted, VarId};
 
 /// `name` の関数の巻き戻しの表。入力が所有の段の verifier を通ることも確かめる。
 fn unwinds_of(text: &str, name: &str) -> Unwinds {
-    let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
+    let program = read(text).unwrap_or_else(|error| panic!("{error}"));
     // SAFETY: プログラムは実行しない。テストは表だけを読む
     let trusted = unsafe { Trusted::new(program) }
         .unwrap_or_else(|error| panic!("the input must verify: {error}\n{text}"));
@@ -49,6 +50,7 @@ fn point(block: u32, stmt: usize, owned: &[(u32, u32)], landing: Option<u32>) ->
 fn call_lists_the_owned_variables_live_after_it() {
     // 呼び出しの束縛 `r` は、呼び出しが戻らなければまだないので数えない
     let text = "\
+entry g
 fn g(x.0: obj) -> obj {
   let z.1: obj = extern std.Prelude.exit(1)
   decref x.0
@@ -67,6 +69,7 @@ fn f(a.0: obj, b.1: obj) -> obj {
 #[test]
 fn a_dupped_variable_is_listed_with_its_count() {
     let text = "\
+entry g
 fn g(x.0: obj) -> obj {
   let z.1: obj = extern std.Prelude.exit(1)
   decref x.0
@@ -90,6 +93,7 @@ fn a_borrowed_field_crossing_a_call_is_not_listed() {
     // `s` は `p` から借りているので、巻き戻しで手放すのは持ち主の `p` だけである
     let text = "\
 layout P { P(obj) }
+entry g
 fn g(x.0: obj) -> obj {
   let z.1: obj = extern std.Prelude.exit(1)
   decref x.0
@@ -111,6 +115,7 @@ b1:
 #[test]
 fn effectful_extern_and_yield_abort_are_points() {
     let text = "\
+entry g
 fn g(t.0: obj) -> obj {
   let z.1: obj = extern std.Prelude.exit(1)
   decref t.0
@@ -135,6 +140,7 @@ fn f(s.0: obj, t.1: obj, e.2: cev, c.3: tobj) -> obj {
 #[test]
 fn pure_extern_and_tail_call_are_not() {
     let text = "\
+entry g
 fn g(x.0: obj) -> obj {
   return x.0
 }
@@ -152,6 +158,7 @@ fn f(n.0: int, s.1: obj) -> obj {
 #[test]
 fn panicking_extern_is_a_point() {
     let text = "\
+entry f
 fn f(n.0: int, s.1: obj) -> obj {
   let q.2: int = extern \"core.Prelude.Num Int.+\"(n.0, 2)
   let t.3: obj = extern core.Prelude.panic(s.1)
@@ -168,14 +175,15 @@ fn f(n.0: int, s.1: obj) -> obj {
 fn landing_is_the_prompt_variable() {
     let text = "\
 effect Land { land(unit) -> tobj }
+entry entry$main
 fn entry$main() -> unit {
   return ()
 }
-yields fn f(b.0: tobj, w.5: evv) -> tobj {
-  let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
-  let x.2: tobj = yields apply b.0(()) prompt ev.1
-  let r.3: tobj = call prompt$(ev.1, x.2)
-  return r.3
+yields fn f(b.0: tobj, w.1: evv) -> tobj {
+  let ev.2: ev lin = evidence Land((), w.1) [&land$entry]
+  let x.3: tobj = yields apply b.0(()) prompt ev.2
+  let r.4: tobj = call prompt$(ev.2, x.3)
+  return r.4
 }
 yields fn prompt$(ev.0: ev lin, x.1: tobj poly) -> tobj poly {
   let u.2: unit = drop ev.0
@@ -188,7 +196,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
 ";
     assert_eq!(
         points_of(text, "f"),
-        [point(0, 1, &[(1, 1)], Some(1)), point(0, 2, &[], None)]
+        [point(0, 1, &[(2, 1)], Some(2)), point(0, 2, &[], None)]
     );
 }
 
@@ -196,21 +204,22 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
 fn clause_call_is_a_point() {
     let text = "\
 effect Ask { ask(unit) -> tobj }
-fn f(k.2: obj) -> obj {
-  let x.3: tobj = clause Ask.ask(())
-  decref x.3
-  return k.2
+entry f
+fn f(k.0: obj) -> obj {
+  let x.1: tobj = clause Ask.ask(())
+  decref x.1
+  return k.0
 }
 ";
-    assert_eq!(points_of(text, "f"), [point(0, 0, &[(2, 1)], None)]);
+    assert_eq!(points_of(text, "f"), [point(0, 0, &[(0, 1)], None)]);
 }
 
 /// 所有の段のverifierが拒む関数は、自分の表を持たない。`Trusted::new`はその誤りでプログラムを断り、
 /// `Trusted::unverified`はその関数に何も手放さない表を与える。
 #[test]
 fn a_refused_function_has_a_table_that_releases_nothing() {
-    let text = "fn f(a.0: obj) -> unit {\n  return ()\n}\n";
-    let read = || parse(text).unwrap_or_else(|error| panic!("{error}"));
+    let text = "entry f\nfn f(a.0: obj) -> unit {\n  return ()\n}\n";
+    let read = || read(text).unwrap_or_else(|error| panic!("{error}"));
     // SAFETY: プログラムは実行しない。テストは誤りと表だけを読む
     let error = unsafe { Trusted::new(read()) }.unwrap_err();
     assert_eq!(
@@ -233,6 +242,7 @@ fn a_live_token_is_listed_apart_from_owned() {
     // token は RC の対象でないので `owned` に入れず、巻き戻しで `drop_token` するものとして別に並べる
     let text = "\
 layout P { P(obj, obj) }
+entry g
 fn g(s.0: obj) -> obj {
   let z.1: obj = extern std.Prelude.exit(1)
   decref s.0
@@ -260,6 +270,7 @@ fn f(x.0: obj) -> obj {
 #[test]
 fn apply_is_always_a_point() {
     let text = "\
+entry g
 fn g(x.0: tobj) -> tobj {
   return x.0
 }
@@ -281,6 +292,7 @@ fn leaves_of_a_multi_value_call_are_not_owned() {
     // 複数の値を返す呼び出しの結果は、呼び出しが戻らなければまだないので、どの葉も数えない
     // (docs/spec/lir.mdの「巻き戻しの地点」)
     let text = "\
+entry g
 fn g(x.0: obj) -> (obj, obj) {
   let z.1: obj = extern std.Prelude.exit(1)
   return (x.0, z.1)
@@ -301,6 +313,7 @@ fn f(a.0: obj, b.1: obj) -> obj {
 fn par_is_a_point_with_no_landing() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry f
 fn f(a.0: tobj, b.1: tobj, s.2: obj) -> obj {
   let t.3: obj = par (,) #0(a.0, b.1)
   decref t.3
@@ -314,6 +327,7 @@ fn f(a.0: tobj, b.1: tobj, s.2: obj) -> obj {
 #[test]
 fn every_direct_call_is_a_point() {
     let text = "\
+entry g
 fn g(x.0: obj) -> obj {
   return x.0
 }
@@ -331,6 +345,7 @@ fn f(a.0: obj, b.1: obj) -> obj {
 #[test]
 fn the_entry_row_owns_the_rc_parameters() {
     let text = "\
+entry f
 fn f(a.0: obj, n.1: int, t.2: tobj) -> int {
   decref a.0
   decref t.2
@@ -345,6 +360,7 @@ fn an_io_c_row_without_narrowing_is_no_unwind_point() {
     // `pure` でない C の行は `Effectful` だが、`IO` を上げない。中断しない行は地点にならない
     let text = "\
 cfn \"M.tick\" symbol \"tick\" link [] (i64) -> i64
+entry f
 fn f(n.0: int, b.1: obj) -> obj {
   let r.2: int = extern M.tick(n.0)
   return b.1
@@ -358,6 +374,7 @@ fn a_narrowing_c_row_is_an_unwind_point() {
     // `i32` の引数は範囲を外れると `Panic` を上げるので、行の `faults` が立ち、地点になる
     let text = "\
 cfn \"M.tick\" symbol \"tick\" link [] (i32) -> i64
+entry f
 fn f(n.0: int, b.1: obj) -> obj {
   let r.2: int = extern M.tick(n.0)
   return b.1
@@ -371,6 +388,7 @@ fn a_submit_without_narrowing_is_no_unwind_point() {
     // 受け付けは範囲を確かめる引数がなければ中断しない。IO の失敗と取り消しは取り出しで起こす
     let text = "\
 cfn \"M.tick\" symbol \"tick\" blocking link [] (i64) -> i64
+entry f
 fn f(n.0: int, b.1: obj) -> obj {
   let r.2: int = extern submit M.tick(n.0)
   return b.1
@@ -384,6 +402,7 @@ fn a_submit_with_narrowing_is_an_unwind_point() {
     // 範囲の確かめは記録を作る前に走り、外れると `Panic` を上げる
     let text = "\
 cfn \"M.tick\" symbol \"tick\" blocking link [] (i32) -> i64
+entry f
 fn f(n.0: int, b.1: obj) -> obj {
   let r.2: int = extern submit M.tick(n.0)
   return b.1
@@ -397,6 +416,7 @@ fn a_take_is_an_unwind_point() {
     // 取り出しは IO の失敗と取り消しをいつも起こしうるので、引数の幅によらず地点になる
     let text = "\
 cfn \"M.tick\" symbol \"tick\" blocking link [] (i64) -> i64
+entry f
 fn f(op.0: int, w.1: enum, b.2: obj) -> obj {
   let r.3: int = extern take M.tick(op.0, w.1)
   return b.2
@@ -409,6 +429,7 @@ fn f(op.0: int, w.1: enum, b.2: obj) -> obj {
 fn the_entry_row_omits_a_borrowed_parameter() {
     // 貸された引数は呼んだ側が生かしておくので、エントリの行も呼ばれる側の地点も、それを手放さない
     let text = "\
+entry len
 fn len(borrowed s.0: obj) -> int {
   let n.1: int = extern std.String.byte_length(s.0)
   return n.1

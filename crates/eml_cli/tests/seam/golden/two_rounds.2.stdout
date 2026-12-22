@@ -1,0 +1,15 @@
+effect core.Prelude.Panic { never panicked(obj) -> never }
+effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+entry entry$main
+fn entry$main() -> unit {
+  scope s0: generated "entry$main"
+  scope s1: function "main" @"run/x.em":4:6..4:37 <- @s0
+  scope s2: function "Util.greet" @"run/Util.em":2:7..2:31 <- @"run/x.em":4:20 s1
+  let s.0: obj = const "eml" @"run/x.em":4:31 s1
+  let s.1: obj = const "hello " @"run/Util.em":2:11 s2
+  let s.2: obj = const "!" @"run/Util.em":2:28 s2
+  let t.3: obj = extern core.Prelude.++(s.0, s.2) @"run/Util.em":2:25 s2
+  let t.4: obj = extern core.Prelude.++(s.1, t.3) @"run/Util.em":2:20 s2
+  let t.5: unit = extern std.Prelude.println(t.4) @"run/x.em":4:11 s1
+  return t.5 @"run/x.em":4:11 s1
+}

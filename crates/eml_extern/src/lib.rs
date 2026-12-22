@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 mod c;
+pub mod text;
 
 pub use c::{
     CFnId, CFunction, CHandleId, CHandleType, CInt, CLibrary, CLink, CParam, CRet, CSignature,
@@ -146,11 +147,10 @@ impl FloatBits {
     }
 }
 
-/// IR のテキストの形。Rust の `{:?}` の形 (`1.5`、`1e16`、`-0.0`、`inf`、`NaN`) で、`parse` が読み戻す
-/// (docs/implementation/testing.md の「LIR のテキストの形」)。
+/// IRのテキストの綴り(`text::write_float`、docs/spec/lir.mdの「字句」)。
 impl std::fmt::Display for FloatBits {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}", self.value())
+        f.write_str(&text::write_float(*self))
     }
 }
 
@@ -236,7 +236,7 @@ impl Repr {
             )
     }
 
-    /// テキストの形での名前 (docs/implementation/testing.md の「LIR のテキストの形」)。構造体は `struct` を返す。形の
+    /// テキストの形での名前(docs/spec/lir.mdの「文法」)。構造体は`struct`を返す。形の
     /// 中身は表を引かないと書けないので、構造体のテキストの形は `eml_lir` が書く。
     pub fn name(self) -> &'static str {
         match self {

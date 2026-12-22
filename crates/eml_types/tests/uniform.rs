@@ -78,10 +78,10 @@ fn growing_components_at_one_instance_head_are_reported_in_a_fixed_order() {
         assert_eq!(render(), first);
     }
     insta::assert_snapshot!(first, @"
-    E2012 17:29 `Sh (N a b)` would need an instance of `Sh` at infinitely many types
+    E2012 17:29 `Sh (N a b)` would need an instance of `Eq` at infinitely many types
       17:29 a constrained type variable grows on each recursive call
       note: instances are chosen at compile time, so a constraint cannot follow polymorphic recursion
-    E2012 17:29 `Sh (N a b)` would need an instance of `Eq` at infinitely many types
+    E2012 17:29 `Sh (N a b)` would need an instance of `Sh` at infinitely many types
       17:29 a constrained type variable grows on each recursive call
       note: instances are chosen at compile time, so a constraint cannot follow polymorphic recursion
     ");

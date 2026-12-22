@@ -166,9 +166,12 @@ impl Namespace for ValueItem {
     }
 
     fn owner(self, scope: &ModuleScope) -> Option<TypeItem> {
-        scope
-            .parts
-            .iter()
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "部品は1つの持ち主にしか属さないので、見つかる持ち主は回る順によらない"
+        )]
+        let mut parts = scope.parts.iter();
+        parts
             .find(|(_, parts)| parts.iter().any(|&(_, part)| part == self))
             .map(|(&owner, _)| owner)
     }
@@ -384,10 +387,19 @@ impl ModuleScope {
                 true,
             );
         }
+        #[expect(
+            clippy::iter_over_hash_type,
+            clippy::disallowed_methods,
+            reason = "名前ごとに別々に整列するだけで、回る順は結果に届かない"
+        )]
         for names in self.types.values_mut() {
             names.sort_by_key(|definition| definition.range.start());
         }
         // 重複した宣言 (名前の2つ目以降の定義) の部品は使えない (規則2)
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "集合に集めるだけで、回る順は結果に届かない"
+        )]
         let duplicates: FxHashSet<TypeItem> = self
             .types
             .values()
@@ -488,6 +500,11 @@ impl ModuleScope {
                 true,
             );
         }
+        #[expect(
+            clippy::iter_over_hash_type,
+            clippy::disallowed_methods,
+            reason = "名前ごとに別々に整列するだけで、回る順は結果に届かない"
+        )]
         for names in self.values.values_mut() {
             names.sort_by_key(|definition| definition.range.start());
         }
@@ -519,6 +536,10 @@ impl ModuleScope {
                 }
             }
         };
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "診断の並びは`sort_diagnostics`が(ファイル、位置、コード)で決め、重複の診断は宣言ごとに位置が違うので、回る順は出力に届かない"
+        )]
         for (name, definitions) in &self.types {
             report(
                 name,
@@ -528,6 +549,10 @@ impl ModuleScope {
                     .collect(),
             );
         }
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "診断の並びは`sort_diagnostics`が(ファイル、位置、コード)で決め、重複の診断は宣言ごとに位置が違うので、回る順は出力に届かない"
+        )]
         for (name, definitions) in &self.values {
             report(
                 name,
@@ -704,6 +729,10 @@ impl ModuleScope {
     /// 抽象型か抽象エフェクトの部品の定義から、E1058に書く情報を作る。`names`は診断の場所から見た表示名である。
     fn hidden<V: Namespace>(&self, definition: &Definition<V>, names: NamesView<'_>) -> Hidden {
         let owner = definition.item.owner(self);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "1つのitemを持つ名前は1つだけなので、見つかる名前は回る順によらない"
+        )]
         let name = owner.and_then(|owner| {
             self.types.iter().find_map(|(name, definitions)| {
                 definitions
@@ -729,12 +758,20 @@ impl ModuleScope {
             .iter()
             .find(|definition| matches!(definition.item, ValueItem::Constructor(_)))?
             .item;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "部品の持ち主と、持ち主の名前はそれぞれ1つだけなので、回る順によらない"
+        )]
         let (&owner, _) = self
             .parts
             .iter()
             .find(|(_, parts)| parts.iter().any(|&(_, part)| part == constructor))?;
-        self.types
-            .iter()
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "部品の持ち主と、持ち主の名前はそれぞれ1つだけなので、回る順によらない"
+        )]
+        let mut types = self.types.iter();
+        types
             .find(|(_, definitions)| {
                 definitions
                     .iter()
@@ -1121,6 +1158,10 @@ fn display_names(scopes: &[ModuleScope], unit: TypeDefId, loaded: &Loaded) -> Di
             ModuleOrigin::Builtin(_) if visibility == Visibility::Private => Definer::Hidden(id),
             _ => module,
         };
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "`DisplayNames::new`が(ID、定義元、名前)から作る表は、IDを鍵にした表と定義元ごとの数で、並びによらない"
+        )]
         for (name, definitions) in &scope.types {
             for definition in definitions {
                 let module = definer(definition.visibility);
@@ -1131,6 +1172,10 @@ fn display_names(scopes: &[ModuleScope], unit: TypeDefId, loaded: &Loaded) -> Di
                 }
             }
         }
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "`DisplayNames::new`が(ID、定義元、名前)から作る表は、IDを鍵にした表と定義元ごとの数で、並びによらない"
+        )]
         for (name, definitions) in &scope.values {
             for definition in definitions {
                 if let ValueItem::Constructor(id) = definition.item {
@@ -1330,7 +1375,12 @@ impl<'a> Resolver<'a> {
         if self.own().origin.session().is_some() {
             return None;
         }
-        self.own().types.iter().find_map(|(name, definitions)| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "1つのitemを持つ名前は1つだけなので、見つかる名前は回る順によらない"
+        )]
+        let mut types = self.own().types.iter();
+        types.find_map(|(name, definitions)| {
             definitions
                 .iter()
                 .find(|definition| {

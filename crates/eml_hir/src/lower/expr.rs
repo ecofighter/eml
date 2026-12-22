@@ -44,7 +44,7 @@ pub(super) struct BodyLowering<'a> {
     /// 内側の束縛ほど後ろにある。後の `let` や `var` が前の同じ名前を隠す (docs/spec/expressions.md)。
     pub(super) scope: Vec<(String, Binding)>,
     /// 今変換しているパターンの組が `scope` に積み始めた位置。組の中で同じ名前を2回束縛したら E1017 にする。
-    group_start: usize,
+    pub(super) group_start: usize,
     /// 今下ろしているorパターンの選択肢。入れ子のorパターンほど後ろにある。
     or_frames: Vec<OrFrame>,
     vars: Arena<Var>,
@@ -204,6 +204,9 @@ impl<'a> BodyLowering<'a> {
             .collect();
         local_groups.sort_by_key(|group| group.members[0]);
         body.local_groups = local_groups;
+        if cfg!(debug_assertions) {
+            super::numbering::assert_post_order(&body);
+        }
         body
     }
 
@@ -327,6 +330,13 @@ impl<'a> BodyLowering<'a> {
 
     /// 脱糖で作る引数。名前は `$` で始まり、ソースの名前とぶつからない。スコープに積まないので、ソースからは引けない。
     pub(super) fn hidden_param(&mut self, name: &str, range: TextRange) -> (PatId, ExprId) {
+        let (pat, local) = self.hidden_bind(name, range);
+        (pat, self.local_path(local, range))
+    }
+
+    /// 脱糖で作る引数のパターンだけを作る。参照は、本体の中の後順の位置で`local_path`が作る
+    /// (docs/spec/modules.mdの「本体の番号」)。
+    pub(super) fn hidden_bind(&mut self, name: &str, range: TextRange) -> (PatId, LocalId) {
         let local = self.locals.alloc(Local {
             name: name.to_string(),
             range,
@@ -335,8 +345,11 @@ impl<'a> BodyLowering<'a> {
             kind: PatKind::Bind(local),
             range,
         });
-        let path = self.alloc(ExprKind::Path(Res::Local(local)), range);
-        (pat, path)
+        (pat, local)
+    }
+
+    pub(super) fn local_path(&mut self, local: LocalId, range: TextRange) -> ExprId {
+        self.alloc(ExprKind::Path(Res::Local(local)), range)
     }
 
     pub(super) fn lower_expr(&mut self, expr: Option<ast::Expr>, fallback: TextRange) -> ExprId {
@@ -1247,11 +1260,6 @@ impl<'a> BodyLowering<'a> {
                 }
             }
         }
-        // 変数は左から順に束縛する。E1017 の組と局所変数の番号を、ソースの順にそろえるため
-        let operands: Vec<PatId> = operands
-            .into_iter()
-            .map(|pat| self.lower_pat_in_group(pat, range))
-            .collect();
         // fixity は値として引く。`:` で始まる演算子はコンストラクタにしかならないので、式と同じ fixity になる。
         // コンストラクタは `constructor_pat` が引き直す
         let mut fixities = Vec::new();
@@ -1267,28 +1275,32 @@ impl<'a> BodyLowering<'a> {
             }
         }
         if undecided {
+            // 組まないパターンでも、変数は束縛して枝の本体の名前の誤りを連鎖させない
+            for pat in operands {
+                self.lower_pat_in_group(pat, range);
+            }
             return self.pats.alloc(Pat {
                 kind: PatKind::Missing,
                 range,
             });
         }
         let mut position = 0;
-        self.climb_pat(&operands, &operators, &fixities, &mut position, 0, None)
+        let tree = self.climb_pat(&operators, &fixities, &mut position, 0, None);
+        self.lower_pat_tree(&tree, &operands, &operators, range)
     }
 
-    /// 式の `climb` と同じ優先順位の上昇法である。`fixities` は `operators` と添字が揃っている。ユーザーは `:` で始まる演算子に fixity を宣言できるので、
-    /// 同じ優先順位で結合の向きが違う並びも起きる。その場合は式と同じく E1006 を報告し、パターンを `Missing` にする。
-    /// `previous` は直前に組んだ演算子、または囲む演算子の添字である。
+    /// 式の`climb`と同じ優先順位の上昇法で、被演算子の位置の木を組む。`fixities`は`operators`と添字が揃っている。
+    /// ユーザーは`:`で始まる演算子にfixityを宣言できるので、同じ優先順位で結合の向きが違う並びも起きる。その場合は式と
+    /// 同じくE1006を報告し、パターンを`Missing`にする。`previous`は直前に組んだ演算子、または囲む演算子の添字である。
     fn climb_pat(
         &mut self,
-        operands: &[PatId],
         operators: &[SyntaxToken],
         fixities: &[Fixity],
         position: &mut usize,
         min_precedence: u8,
         mut previous: Option<usize>,
-    ) -> PatId {
-        let mut lhs = operands[*position];
+    ) -> PatTree {
+        let mut lhs = PatTree::Operand(*position);
         while let Some(operator) = operators.get(*position) {
             let fixity = fixities[*position];
             if fixity.precedence < min_precedence {
@@ -1296,16 +1308,8 @@ impl<'a> BodyLowering<'a> {
             }
             let at = *position;
             *position += 1;
-            let rhs = self.climb_pat(
-                operands,
-                operators,
-                fixities,
-                position,
-                fixity.right_min(),
-                Some(at),
-            );
-            let whole = self.pats[lhs].range.cover(self.pats[rhs].range);
-            let kind = match previous {
+            let rhs = self.climb_pat(operators, fixities, position, fixity.right_min(), Some(at));
+            let conflict = match previous {
                 Some(before) if fixities[before].conflicts_with(fixity) => {
                     self.diagnostics.push(non_associative(
                         self.file,
@@ -1313,18 +1317,53 @@ impl<'a> BodyLowering<'a> {
                         operator.text(),
                         operator.text_range(),
                     ));
-                    PatKind::Missing
+                    true
                 }
-                _ => self.constructor_pat(
-                    &NameUse::plain(operator.text(), operator.text_range()),
-                    vec![lhs, rhs],
-                    whole,
-                ),
+                _ => false,
             };
-            lhs = self.pats.alloc(Pat { kind, range: whole });
+            lhs = PatTree::Con {
+                at,
+                conflict,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            };
             previous = Some(at);
         }
         lhs
+    }
+
+    /// 組んだ木を後順に下ろす。被演算子は左から順に下ろすので、変数もソースの順に束縛する(E1017の組と
+    /// docs/spec/modules.mdの「本体の番号」)。
+    fn lower_pat_tree(
+        &mut self,
+        tree: &PatTree,
+        operands: &[Option<ast::Pat>],
+        operators: &[SyntaxToken],
+        range: TextRange,
+    ) -> PatId {
+        let (at, conflict, lhs, rhs) = match tree {
+            PatTree::Operand(at) => return self.lower_pat_in_group(operands[*at].clone(), range),
+            PatTree::Con {
+                at,
+                conflict,
+                lhs,
+                rhs,
+            } => (*at, *conflict, lhs, rhs),
+        };
+        let lhs = self.lower_pat_tree(lhs, operands, operators, range);
+        let rhs = self.lower_pat_tree(rhs, operands, operators, range);
+        let whole = self.pats[lhs].range.cover(self.pats[rhs].range);
+        let operator = &operators[at];
+        let kind = if conflict {
+            PatKind::Missing
+        } else {
+            self.constructor_pat(
+                &NameUse::plain(operator.text(), operator.text_range()),
+                vec![lhs, rhs],
+                whole,
+            )
+        };
+        self.pats.alloc(Pat { kind, range: whole })
     }
 
     /// 引数のパターンは呼び出し側が先に変換する。コンストラクタが決まらなくても引数の変数を束縛し、枝の本体で名前の
@@ -1463,19 +1502,27 @@ impl<'a> BodyLowering<'a> {
         if !self.check_command(&words, range) {
             return self.alloc(ExprKind::Missing, range);
         }
+        // 呼び出しの頭は引数より先に、リストの`Nil`は最後の語の後に作る(docs/spec/modules.mdの「本体の番号」)
+        let new = self.alloc(
+            ExprKind::Path(Res::Item(ValueItem::Function(self.lang.cmd_new))),
+            range,
+        );
         let mut words = words.into_iter();
         let program = words.next().expect("checked to have a program");
         let program = self.lower_command_word(program);
-        // 引数を書いた順に lower してから、リストを後ろから組む
         let args: Vec<_> = words
             .map(|word| match spread_hole(&word) {
                 Some(hole) => {
+                    let callee = ValueItem::Function(self.lang.cmd_spread);
+                    let callee = self.alloc(ExprKind::Path(Res::Item(callee)), hole.range());
                     let list = self.lower_expr(hole.expr(), hole.range());
-                    (CommandArg::Spread(list), hole.range())
+                    (callee, list, hole.range())
                 }
                 None => {
                     let word_range = word.range;
-                    (CommandArg::Word(self.lower_command_word(word)), word_range)
+                    let callee = ValueItem::Constructor(self.lang.cons);
+                    let callee = self.alloc(ExprKind::Path(Res::Item(callee)), word_range);
+                    (callee, self.lower_command_word(word), word_range)
                 }
             })
             .collect();
@@ -1483,12 +1530,7 @@ impl<'a> BodyLowering<'a> {
             ExprKind::Path(Res::Item(ValueItem::Constructor(self.lang.nil))),
             range,
         );
-        for (arg, arg_range) in args.into_iter().rev() {
-            let (callee, head) = match arg {
-                CommandArg::Word(word) => (ValueItem::Constructor(self.lang.cons), word),
-                CommandArg::Spread(spread) => (ValueItem::Function(self.lang.cmd_spread), spread),
-            };
-            let callee = self.alloc(ExprKind::Path(Res::Item(callee)), arg_range);
+        for (callee, head, arg_range) in args.into_iter().rev() {
             list = self.alloc(
                 ExprKind::Call {
                     callee,
@@ -1497,13 +1539,9 @@ impl<'a> BodyLowering<'a> {
                 arg_range,
             );
         }
-        let callee = self.alloc(
-            ExprKind::Path(Res::Item(ValueItem::Function(self.lang.cmd_new))),
-            range,
-        );
         self.alloc(
             ExprKind::Call {
-                callee,
+                callee: new,
                 args: vec![program, list],
             },
             range,
@@ -1604,16 +1642,21 @@ impl<'a> BodyLowering<'a> {
     }
 }
 
+/// 中置のコンストラクタのパターンを組んだ木。葉は被演算子の位置で、まだ下ろしていない。
+enum PatTree {
+    Operand(usize),
+    Con {
+        at: usize,
+        conflict: bool,
+        lhs: Box<PatTree>,
+        rhs: Box<PatTree>,
+    },
+}
+
 /// 文字列とコマンドリテラルの引数の部分。穴は式と `\{…}` 全体の範囲を持つ。
 enum Piece {
     Text(String),
     Hole(Option<ast::Expr>, TextRange),
-}
-
-/// コマンドリテラルの、プログラムの後の引数。
-enum CommandArg {
-    Word(ExprId),
-    Spread(ExprId),
 }
 
 /// 引用のない、spread の穴1つだけの引数なら、その穴。プログラムの位置かは呼び出し側が見る。

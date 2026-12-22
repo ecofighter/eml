@@ -44,7 +44,8 @@ fn shared_wrappers_are_never_called_directly() {
     // `$op$`、`$con$`、`$cont$` は値と部分適用でだけ使われ、直接は呼ばれない。どのプログラムでも同じコードになるので、
     // 名前で照らす追記で使い回せる (docs/spec/core-ir.md の「REPL の入力」)
     let text = "data Pair = | P Int Int\n\ndata Box a = | Box a\n\neffect Ask where\n  ask : Int -> Int\n\nhide : Int -> a -> <Panic> Box a\nhide n x = if n <= 0 then Box x else hide (n - 1) x\n\nfirst : Pair -> Int\nfirst p = match p with\n  | P a _ -> a\n\nrun : Unit -> <Ask, Panic> Int\nrun () =\n  let Box g = hide 0 ask\n  let Box f = hide 0 P\n  let Box h = hide 0 (P 3)\n  first (f 1 2) + first (h 4) + g 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let r = handle run () with\n            | ctl ask n k ->\n              let Box resume = hide 0 k\n              resume (n + 1)\n  println (show r)";
-    let program = eml_test_support::lir(text);
+    // 関数の並びは、正規形の名前の順でなく、パスが作った順で見る
+    let program = eml_test_support::lir_until(text, eml_lir::Pass::Reuse);
     let names: Vec<&str> = program
         .functions
         .iter()
@@ -91,9 +92,9 @@ fn a_top_level_function_used_as_a_value_keeps_its_typed_abi() {
             .iter()
             .all(|function| !function.name.ends_with("$boxed")),
         "{}",
-        eml_lir::pretty(&program)
+        eml_lir::text::write(&eml_test_support::erase_origins(&program))
     );
-    let shown = eml_lir::pretty(&program);
+    let shown = eml_lir::text::write(&eml_test_support::erase_origins(&program));
     insta::assert_snapshot!(function(&shown, "inc"), @r#"
     fn inc(n.0: int) -> int {
       let t.1: int = extern "core.Prelude.Num Int.+"(n.0, 1)
@@ -109,17 +110,17 @@ fn fields_are_rebound_at_the_head_of_the_case_target_and_after_an_unpack() {
     let text = "data Option a =\n  | None\n  | Some a\n\nget : Option Int -> <Panic> Int\nget o = match o with\n  | Some v -> v + 1\n  | None -> 0\n\nsum : (Int, Int) -> <Panic> Int\nsum p =\n  let (a, b) = p\n  a + b\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box get = hide 0 get\n  let Box sum = hide 0 sum\n  println (show (get (Some 1) + sum (1, 2)))";
     let text = format!("{HIDE}{text}");
     let shown = lir_text(&text, eml_lir::Pass::Boxing);
-    insta::assert_snapshot!(function(&shown, "get"), @"
+    insta::assert_snapshot!(function(&shown, "get"), @r#"
     fn get(o.0: tobj) -> int {
-      switch o.0 Option { #0 -> b1, #1(v.3: tobj) -> b2 }
+      switch o.0 Option { #0 -> b1, #1(v.1: tobj) -> b2 }
     b1:
       return 0
     b2:
-      let v.1: int = unbox v.3
-      let t.2: int = extern \"core.Prelude.Num Int.+\"(v.1, 1)
-      return t.2
+      let v.2: int = unbox v.1
+      let t.3: int = extern "core.Prelude.Num Int.+"(v.2, 1)
+      return t.3
     }
-    ");
+    "#);
     insta::assert_snapshot!(function(&shown, "sum"), @r#"
     fn sum(p.0: (,){int, int}) -> int {
       unpack p.0 (,) #0(a.1: int, b.2: int)
@@ -136,15 +137,15 @@ fn int_constants_are_boxed_and_other_constants_pass_as_they_are() {
     let text = format!("{HIDE}{text}");
     insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Boxing), "entry$main"), @r#"
     fn entry$main() -> unit {
-      let t.1: Box{tobj} = call "hide@#29c654b2da42db65"(0)
-      unpack t.1 Box #0(count.2: tobj)
-      let d.3: Four{int, unit, enum, tobj} = con Four #0(5, (), #1, &"id@[_]")
-      let d.7: obj = box d.3
-      let t.8: tobj = apply count.2(d.7)
-      let t.4: int = unbox t.8
-      let t.5: obj = extern "core.Prelude.Show Int.show"(t.4)
-      let t.6: unit = extern std.Prelude.println(t.5)
-      return t.6
+      let t.0: Box{tobj} = call "hide@#29c654b2da42db65"(0)
+      unpack t.0 Box #0(count.1: tobj)
+      let d.2: Four{int, unit, enum, tobj} = con Four #0(5, (), #1, &"id@[_]")
+      let d.3: obj = box d.2
+      let t.4: tobj = apply count.1(d.3)
+      let t.5: int = unbox t.4
+      let t.6: obj = extern "core.Prelude.Show Int.show"(t.5)
+      let t.7: unit = extern std.Prelude.println(t.6)
+      return t.7
     }
     "#);
 }
@@ -157,15 +158,15 @@ fn a_value_unboxed_by_the_pass_is_passed_on_without_a_new_box() {
         "effect Ask where\n  ask : Unit -> Int\n\n{HIDE}pick : Int -> <Ask, Panic> Int\npick n =\n  let x = ask ()\n  if x > n then x else n\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box body = hide 0 (fn () -> pick 1)\n  let r =\n    handle body () with\n      | ctl ask () k -> k 2\n  println (show r)"
     );
     insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Boxing), "main$lambda0$k0"), @r#"
-    internal yields uniform from 0 fn main$lambda0$k0(t.2: tobj) -> tobj {
-      let t.0: int = unbox t.2
-      let t.1: enum = extern "core.Prelude.Ord Int.>"(t.0, 1)
-      switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    internal yields uniform from 0 fn main$lambda0$k0(t.0: tobj) -> tobj {
+      let t.1: int = unbox t.0
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(t.1, 1)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let b.3: tobj = box 1
       return b.3
     b2:
-      return t.2
+      return t.0
     }
     "#);
 }
@@ -179,13 +180,13 @@ fn an_apply_result_goes_to_the_next_apply_in_its_box() {
     );
     insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Boxing), "twice_plus"), @r#"
     fn twice_plus(f.0: tobj, x.1: int) -> int {
-      let x.5: tobj = box x.1
-      let t.6: tobj = apply f.0(x.5)
-      let t.2: int = unbox t.6
-      let t.7: tobj = apply f.0(t.6)
-      let t.3: int = unbox t.7
-      let t.4: int = extern "core.Prelude.Num Int.+"(t.3, 1)
-      return t.4
+      let x.2: tobj = box x.1
+      let t.3: tobj = apply f.0(x.2)
+      let t.4: int = unbox t.3
+      let t.5: tobj = apply f.0(t.3)
+      let t.6: int = unbox t.5
+      let t.7: int = extern "core.Prelude.Num Int.+"(t.6, 1)
+      return t.7
     }
     "#);
 }
@@ -301,41 +302,41 @@ fn a_chain_of_tail_calls_keeps_its_typed_rets() {
       let t.2: enum = extern "core.Prelude.Ord Int.>"(x.1, 9)
       switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let x.6: tobj = box x.1
-      let t.7: tobj = apply f.0(x.6)
-      let t.5: int = unbox t.7
+      let x.3: tobj = box x.1
+      let t.4: tobj = apply f.0(x.3)
+      let t.5: int = unbox t.4
       return t.5
     b2:
-      let t.3: int = extern "core.Prelude.Num Int.-"(x.1, 1)
-      tail call apply_to(f.0, t.3)
+      let t.6: int = extern "core.Prelude.Num Int.-"(x.1, 1)
+      tail call apply_to(f.0, t.6)
     }
     "#);
     insta::assert_snapshot!(function(&shown, "via"), @r#"
     fn via(x.0: int) -> int {
-      let t.0.4: tobj = call "hide@[Int -> Int]{1=via$lambda0}"(0)
-      tail call apply_to(t.0.4, x.0)
+      let t.0.1: tobj = call "hide@[Int -> Int]{1=via$lambda0}"(0)
+      tail call apply_to(t.0.1, x.0)
     }
     "#);
     insta::assert_snapshot!(function(&shown, "through"), @"
     fn through(f.0: tobj poly, x.1: int) -> int {
-      let x.4: tobj = box x.1
-      let t.5: tobj = apply f.0(x.4)
-      let t.2: int = unbox t.5
-      return t.2
+      let x.2: tobj = box x.1
+      let t.3: tobj = apply f.0(x.2)
+      let t.4: int = unbox t.3
+      return t.4
     }
     ");
     insta::assert_snapshot!(function(&shown, "entry$main"), @r#"
     fn entry$main() -> unit {
-      let t.0.16: tobj = call "hide@[Int -> Int]{1=main$lambda0}"(0)
-      let t.0.17: tobj = call "hide@[Int -> <Panic> Int]{1=via}"(0)
-      let t.0.18: tobj = call "hide@[(Int -> Int) -> Int -> Int]{1=through}"(0)
-      let b.12: tobj = box 1
-      let t.13: tobj = apply t.0.17(b.12)
-      let t.7: int = unbox t.13
-      let b.14: tobj = box 2
-      let t.15: tobj = apply t.0.18(t.0.16, b.14)
-      let t.8: int = unbox t.15
-      let t.9: int = extern "core.Prelude.Num Int.+"(t.7, t.8)
+      let t.0.0: tobj = call "hide@[Int -> Int]{1=main$lambda0}"(0)
+      let t.0.1: tobj = call "hide@[Int -> <Panic> Int]{1=via}"(0)
+      let t.0.2: tobj = call "hide@[(Int -> Int) -> Int -> Int]{1=through}"(0)
+      let b.3: tobj = box 1
+      let t.4: tobj = apply t.0.1(b.3)
+      let t.5: int = unbox t.4
+      let b.6: tobj = box 2
+      let t.7: tobj = apply t.0.2(t.0.0, b.6)
+      let t.8: int = unbox t.7
+      let t.9: int = extern "core.Prelude.Num Int.+"(t.5, t.8)
       let t.10: obj = extern "core.Prelude.Show Int.show"(t.9)
       let t.11: unit = extern std.Prelude.println(t.10)
       return t.11
@@ -352,8 +353,8 @@ fn a_body_ending_in_a_typed_call_tail_calls_its_uniform_variant() {
     );
     insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Contract), "main$handle0"), @"
     internal yields uniform from 0 fn main$handle0(p.0: unit) -> tobj {
-      let b.2: tobj = box 0
-      tail call answer$uniform(b.2)
+      let b.1: tobj = box 0
+      tail call answer$uniform(b.1)
     }
     ");
 }
@@ -369,12 +370,12 @@ fn the_result_of_exit_is_not_compared_with_positions() {
       let t.1: enum = extern "core.Prelude.Eq Int.=="(n.0, 0)
       switch t.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let d.4: (,){int, int} = con (,) #0(n.0, n.0)
-      return d.4
+      let d.2: (,){int, int} = con (,) #0(n.0, n.0)
+      return d.2
     b2:
-      let t.2: int = extern std.Prelude.exit(3)
-      let d.3: (,){int, int} = con (,) #0(t.2, n.0)
-      return d.3
+      let t.3: int = extern std.Prelude.exit(3)
+      let d.4: (,){int, int} = con (,) #0(t.3, n.0)
+      return d.4
     }
     "#);
 }

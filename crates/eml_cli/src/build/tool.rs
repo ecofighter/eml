@@ -1,13 +1,12 @@
-//! リンカを探して動かし、objectを置く一時ディレクトリを作る。OSで分かれる`cfg`は`eml build`の部品の中でこのファイルだけに
-//! ある。
+//! リンカを探して動かす。OSで分かれる`cfg`は`eml build`の部品の中でこのファイルだけにある。objectを置く一時
+//! ディレクトリは`crate::scratch`が作る。
 
 use std::ffi::{OsStr, OsString};
-use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use eml_clink::Os;
 
@@ -130,59 +129,6 @@ fn msvc() -> Option<(PathBuf, Vec<(OsString, OsString)>)> {
 #[cfg(not(windows))]
 fn msvc() -> Option<(PathBuf, Vec<(OsString, OsString)>)> {
     None
-}
-
-/// objectを置く一時ディレクトリ。ほかの利用者が読めないように作り、手放すときに中身ごと消す
-/// (docs/spec/build.mdの「コマンド」)。
-pub(crate) struct Scratch {
-    dir: PathBuf,
-}
-
-impl Scratch {
-    /// 作れなければ、最後に作ろうとしたディレクトリを`Error::Write`で返す。
-    pub(crate) fn new() -> Result<Scratch, Error> {
-        let base = std::env::temp_dir();
-        let pid = std::process::id();
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_nanos());
-        let mut counter = 0;
-        loop {
-            let name = match counter {
-                0 => format!("eml-build-{pid}-{nanos}"),
-                _ => format!("eml-build-{pid}-{nanos}-{counter}"),
-            };
-            let dir = base.join(name);
-            match private_dir(&dir) {
-                Ok(()) => return Ok(Scratch { dir }),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists && counter < 100 => {
-                    counter += 1;
-                }
-                Err(error) => return Err(Error::Write { path: dir, error }),
-            }
-        }
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        &self.dir
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
-    }
-}
-
-#[cfg(unix)]
-fn private_dir(dir: &Path) -> io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    fs::DirBuilder::new().mode(0o700).create(dir)
-}
-
-#[cfg(not(unix))]
-fn private_dir(dir: &Path) -> io::Result<()> {
-    fs::create_dir(dir)
 }
 
 /// `name`を、起動するファイルに決める (docs/spec/build.mdの「リンカ」)。パスの区切りかドライブの接頭辞を含む

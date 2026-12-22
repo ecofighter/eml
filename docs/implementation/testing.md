@@ -2,7 +2,7 @@
 
 位置づけ: 手引き。
 
-テストの書き方、テストの変更の運用、テストの置き場所、層ごとの方法、`eml_heap`の検証、`eml_sched`のテスト、`eml_runtime`の行の層のテスト、LIRとCore IRのテキストの形、UIテストの仕組みを定める。
+テストの書き方、テストの変更の運用、テストの置き場所、層ごとの方法、`eml_heap`の検証、`eml_sched`のテスト、`eml_runtime`の行の層のテスト、LIRとCore IRのテキストの形のテストでの使い方、UIテストの仕組みを定める。
 
 ## 方針
 
@@ -36,7 +36,7 @@
 |---|---|---|
 | 1 | 機能ごとの代表的なプログラムを `eml check` / `eml run` にかけたときにユーザーが見るもの。stdout、実行時エラー、プログラム全体が通るか落ちるか、代表的な診断の表示 | UI テスト (`tests/ui/`) |
 | 2 | 1つの段階の出力 (CST、HIR、推論したシグネチャ、Core IR、LIR) と、その段階の診断の細部 (位置、回復、端のケース) | その段階の crate の結合テスト (`crates/<段階>/tests/`)。ソースから `eml_test_support` で組み立てる |
-| 3 | フロントエンドからは作れない状態 (壊れたIR、`decref`の抜けたIRなど) と、テストの中で生成した大きなソース | `eml_lir/tests/`、`eml_core_ir/tests/verify.rs`、`eml_jit/tests/`。LIRはIRのテキストで書いて`eml_lir::parse`で読み、Core IRは`eml_core_ir::parse`で読む |
+| 3 | フロントエンドからは作れない状態(壊れたIR、`decref`の抜けたIRなど)と、テストの中で生成した大きなソース | `eml_lir/tests/`、`eml_core_ir/tests/verify.rs`、`eml_jit/tests/`。LIRはIRのテキストで書いて`eml_lir::text::read`で読み、Core IRは`eml_core_ir::text::read`で読む |
 | 4 | 公開の API から届かないか、内部の状態を直接組まないと確かめにくい部品の振る舞い。レイアウト段、パーサのマーカー、単一化の表、Kind の制約の解消、ヒープ、`eml_io` の driver の核など | `src/` の単体テスト。`eml_io` の核は `src/driver/tests/` で偽の backend の上で確かめる (「`eml_io` の検証」の「核の Miri」)。epoll と kqueue の backend は `src/sys/unix.rs` の `mod tests` で本物のソケットの上で確かめ、Miri では流さない。IOCP の backend は `src/sys/iocp.rs` の `mod tests` で本物のソケットの上で確かめる。そこには、backend が頼るのに文書に書かれていない OS の振る舞い (長さ 0 の `WSARecv`、`OVERLAPPED` なしの呼び出しが packet を積まないこと、`accept` と `AcceptEx` の併用、ループバックで SYN を送り直さないこと) を確かめるテストも置く |
 | 5 | lib API の流れ、CLI の終了コード、テスト補助そのもの | `eml_cli/tests/api.rs`、`eml_cli/tests/cli.rs`、`eml_test_support/tests/` |
 
@@ -70,7 +70,7 @@
 - テストのrunは、`eml_test_support::execute`か、UIテストの`execute_in`を通す。この2つは設定を`eml_test_support::sampled`に通してから流す。スイートをsamplerの下で流す入口をここに1つだけ置くためで、runごとに設定を作るテストが自分でsamplerを足すことはない (「`eml_prof`の検証」)
 - libには`doctest = false`を付ける。docコメントは説明だけで、実行する例を書かない。単体テストのないlib (`eml_extern`、`eml_hir`、`eml_test_support`) には`test = false`も付け、空のテストのバイナリを作らない。単体テストを足すときは`test = false`を外す
 - crate の結合テストが使う表示の関数は `tests/common/mod.rs` に置き、`tests/main.rs` で1回だけ宣言して、各ファイルから `crate::common` で使う。複数の crate で使う部品は `eml_test_support` に置く
-- IRの結合テストは、確かめるパスごとのファイルに置く。LIRのパスとverifierのテストのうち、手で書いたLIRを入力にするものは`crates/eml_lir/tests` (`boxing.rs`、`flatten.rs`、`contract.rs`、`perceus.rs`、`verify.rs`、`text.rs`など) に置き、`boxing`、`flatten`、`contract`、`perceus`を直接呼ぶ。`eml_lir`のdev-dependencyにフロントエンドを入れないためである。生存解析のテストは`perceus.rs`に置く。ソースからパイプラインを通すテストは、パイプラインをつなぐ`eml_core_ir`の`crates/eml_core_ir/tests` (`translate.rs`、`evidence.rs`、`boxing.rs`、`contract.rs`、`perceus.rs`、`verify.rs`、`text.rs`) に置く。translateのテストはほとんどが`Pass::Translate`の直後のCore IRを、boxの挿入のテストはほとんどが`eml_lir::Pass::Boxing`の直後のLIRを見る。パスごとに見るのは、後のパスの書き換えやRCの命令を、確かめたいことと一緒に期待値に入れないためである。Core IRのverifierの段と、Core IRだけの命令 (`handle`、`perform`、`resume`、`mask`) のテストは`eml_core_ir`に、LIRの段とLIRだけの命令 (`tail`、`box`、`unbox`、RCの命令) のテストは`eml_lir`に置く。2つのIRに共通する文法だけのテキスト形式のテストは`eml_lir`に置く。EPの後のCore IRの表示と、それを`to_lir`で写したLIRの表示が同じ文字列であることは、UIテストのすべてのプログラムで`lowering.rs`が確かめる (UIテストのプログラムを集めるのは`tests/common/programs.rs`)。externの表との結び付けは`externs.rs`で確かめる。単相化のinstanceの数と名前は`instances.rs`で確かめる。一様な位置そのものは型検査が計算するので、位置の集合とE2012は`eml_types`の`uniform.rs`で確かめる。メソッドの解決の行き先と生成した関数のCore IRは、`translate.rs`で確かめる
+- IRの結合テストは、確かめるパスごとのファイルに置く。LIRのパスとverifierのテストのうち、手で書いたLIRを入力にするものは`crates/eml_lir/tests` (`boxing.rs`、`flatten.rs`、`contract.rs`、`perceus.rs`、`verify.rs`、`text.rs`など)に置き、`boxing`、`flatten`、`contract`、`perceus`を直接呼ぶ。`eml_lir`のdev-dependencyにフロントエンドを入れないためである。生存解析のテストは`perceus.rs`に置く。ソースからパイプラインを通すテストは、パイプラインをつなぐ`eml_core_ir`の`crates/eml_core_ir/tests` (`translate.rs`、`evidence.rs`、`boxing.rs`、`contract.rs`、`perceus.rs`、`verify.rs`、`text.rs`)に置く。translateのテストはほとんどが`Pass::Translate`の直後のCore IRを、boxの挿入のテストはほとんどが`eml_lir::Pass::Boxing`の直後のLIRを見る。パスごとに見るのは、後のパスの書き換えやRCの命令を、確かめたいことと一緒に期待値に入れないためである。Core IRのverifierの段と、Core IRだけの命令(`handle`、`perform`、`resume`、`mask`)のテストは`eml_core_ir`に、LIRの段とLIRだけの命令(`tail`、`box`、`unbox`、RCの命令)のテストは`eml_lir`に置く。2つのIRに共通する文法だけのテキスト形式のテストは`eml_lir`に置く。EPの後のCore IRの表示と、それを`to_lir`で写したLIRの表示が同じ文字列であることと、reuseの後の生のLIRを書いて読むと`lower`の正規形の出力にちょうど戻ることは、UIテストのすべてのプログラムと`bench/compiler`の入りのファイルで`lowering.rs`が確かめる(プログラムを集めるのは`tests/common/programs.rs`)。正規形の規則ごとのテストは`canonical.rs`にある。externの表との結び付けは`externs.rs`で確かめる。単相化のinstanceの数と名前は`instances.rs`で確かめる。一様な位置そのものは型検査が計算するので、位置の集合とE2012は`eml_types`の`uniform.rs`で確かめる。メソッドの解決の行き先と生成した関数のCore IRは、`translate.rs`で確かめる
 - 単体テストは、ファイルの末尾の`#[cfg(test)] mod tests`に置く。テストが300行を超え、ファイルの半分ほどを占めるようになったら、`eml_types/src/table/tests.rs`のように隣の`tests.rs`に分ける。例外は`rows!`が作る予算の印の表で、[アーキテクチャ](architecture.md)の「`eml_runtime`の内部」に書く
 - `crates/eml_test_support/`は、結合テストのためにパイプラインを組む関数、診断のないことを確かめて組む関数、診断を文字列にする関数、埋め込んだ標準ライブラリのモジュールの組を返す関数、fixを文字列にする関数、段階の表示に診断を足す関数を持つ。開発専用のcrateで、各crateの`tests/`からだけ使う。`src/`の`#[cfg(test)]`から使うと、テストするcrateが2つ別々にリンクされて型が合わなくなる。同じ理由で`eml_types`の単体テストは`eml_cli::Session`も使えないので、`src/lib.rs`の`#[cfg(test)]`の関数`test_program_with_files`が、読み込み、def_map、lowerの段を直接つなぐ
 - `parse`のほかの組む関数は、メモリ上の`(パス, 本文)`の並びを読む`eml_hir::MemorySource` (いくつものパッケージを読む`with_packages`では`(パッケージ, パス, 本文)`の並びを読む`eml_hir::MemoryPackages`) から`eml_cli::Session`を作り、対応するメソッドを呼ぶ薄い包みである。CLIと同じ経路で段階をつなぎ、同じ診断を集めるためである。`run`と`run_stats`は検査モードで、上限のない新しい`Control`を持つ`RunConfig`で走らせる。上限の値に頼るテストは、`RunConfig`を自分で作って`execute`に渡す。スクリプトの引数や標準入力を与えるテストは、`capture()`に`with_args`や`with_stdin`を足して`run_stats_on`に渡すか、`into_ref`で`execute`に渡す。`execute`は`on_run_thread`のスレッドで、`options()`の`Options`でrunを呼ぶ。出力を受け取る側は、`eml_test_support`の1か所で組み立てる。標準ライブラリを差し替えたプログラムは、`with_std(core, std, entry)`の集まりで変換する。標準ライブラリのモジュールの中だけで確かめられる不変条件 (抽象型の木の形など) は、そのモジュールの本文の後ろに確かめる`pub`の関数を足した標準ライブラリに差し替え、公開の関数で組んだ値をその関数で確かめる (`std_invariants.rs`)
@@ -431,91 +431,87 @@ cargo test -p eml_steps --release --test integration -- --ignored --test-threads
 
 ## LIR のテキストの形
 
-テストは、LIR を `eml_lir::pretty` の表示で確かめる。`eml_lir::parse` はこの表示を読んで `Program` に戻し、読み直した IR を表示すると、下の往復の項の条件のもとで元の表示と同じになる。手で書く IR のテストもこの形で書く。`pretty`は文と終端の出どころとスコープの行を書かず、`pretty_with_origins`が書く ([LIR](../spec/lir.md)の「出どころ」)。
+テストは、LIRを`eml_lir::text::write`の書くテキストで確かめ、手で書くIRもこの形で書く。形と規則は[LIR](../spec/lir.md)の「テキストの形」にある。
 
-```
-layout core.Prelude.Bool { False, True }
-fn f(x.0: int) -> int {
-  let c.1: enum = extern core.Prelude.<(x.0, 10)
-  switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
-b1:
-  jump b3(x.0)
-b2:
-  let t.2: int = extern "core.Prelude.Num Int.+"(x.0, 1) @"main.em":2:20
-  jump b3(t.2)
-b3(t.3: int):
-  return t.3
-}
-```
-
-- 先頭に、データの配置を、配置の表の順に1行ずつ書く (`layout Option { None, Some(tobj) }`)。コンストラクタはタグの順に並べ、フィールドのあるコンストラクタには、宣言したフィールドの repr を括弧で書く。フィールドのないコンストラクタには括弧を書かない。空の括弧 (`None()`) は `parse` が誤りにする (`an empty field list`)。コンストラクタのない配置は `layout Void {}` と書く。組の配置は `layout (,) { (,)(tobj, tobj) }` のように、名前と同じ名前のコンストラクタを1つ持つ。`parse` は、配置にこの行の順で番号を振る
-  - 同じ名前の配置が2つある (``layout `Option` is declared twice``)、`#` で始まる名前 (``a layout name cannot be `#N` ``)、形の違う組の配置 (``the tuple layout `(,)` must have one constructor `(,)` with 2 tobj fields``) は、`parse` が誤りにする。組の配置は、コンストラクタが1つで、その名前が配置と同じで、フィールドがカンマの数より1多く、すべて `tobj` でなければならない
-  - 配置の行は、エフェクトの行より前に書く。エフェクトの行の後の配置の行は、関数の位置の誤り (``expected `fn` ``) になる
-- 配置の行の後に、エフェクトを、エフェクトの表の順に1行ずつ書く (`effect Counter { get(unit) -> int, put(int) -> unit }`、`effect Fail { never fail(tobj poly) -> never }`)。操作の表の印も、引数と結果の repr の後に `unr` でないときだけ書く (`effect Ask { ask(unit) -> tobj poly }`)。操作は、関数の引数と `ret` に合わせて、名前の後に引数の repr の並びと `->` と結果の repr を書く。再開しない操作には `never` を付け、結果を `never` と書く。`never` の操作が `never` 以外を返す形 (``a `never` operation returns `never` ``) と、ほかの操作が `never` を返す形 (``only a `never` operation returns `never` ``) は、`parse` が誤りにする。操作のないエフェクトは `effect E {}` と書く。extern のエフェクト (`IO`) もエフェクトの表にあるので、ほかのエフェクトと同じく1行に書く。`parse` は、エフェクトにこの行の順で番号を振り、操作の引数と結果の repr と、操作が再開するかどうかを戻す。
-- エフェクトの行の後、関数の前に、C のハンドルの型 (`Program.c_handles`) と C の関数 (`Program.c_functions`) を表の順に1行ずつ書く。ハンドルの型の行を先に書く。C の関数の行の `handle "T"` は、前に書いたハンドルの型を名前で引くためである
-
-  ```
-  chandle "Main.Solver" drop "solver_free" link [linux "openblas", macos framework "Accelerate"]
-  cfn "Main.dgemm" symbol "cblas_dgemm" pure link [linux "openblas"] (i32, f64, array, mut_array, i32) -> void
-  cfn "Main.open" symbol "solver_new" link [] (i64) -> handle "Main.Solver"
-  ```
-
-  - 名前、記号、ライブラリは文字列で書く。`drop` の記号のないハンドルの型は `drop` を書かない。`cfn` の属性は `pure`、`blocking` の順に、立っているものだけを書く。`link` の項目は `<OS> "名前"` か `<OS> framework "名前"` で、OS は `linux`、`macos`、`windows` のどれかである。項目がなければ `link []` と書く
-  - 引数の型は `i64`、`i32`、`size_t`、`f64`、`array`、`mut_array`、`text`、`handle "T"`、`unit` のどれかで、結果の型は `void`、`i64`、`i32`、`size_t`、`f64`、`handle "T"` のどれかである。`handle` は前に書いたハンドルの型を名前で引き、表にない名前 (`unknown C handle type "M.Missing"`) は `parse` が誤りにする。同じ名前のハンドルの型や C の関数を2度書くこと、知らない OS、知らない引数や結果の型も誤りである
-  - 行の Repr、印、借用、`purity` などは書かない。`parse` は C の関数を `CFunction::new` で作り、行は C の引数と結果の型から決まる ([LIR](../spec/lir.md) の「extern の行」)
-- Cの関数の行の後、関数の前に、始めの関数 (`Program.root`) を持つプログラムは`root <名前>`の行を1つ書く。`parse`は関数に番号を振ってから名前を引くので、後で定義する関数を書ける。どの関数の名前でもなければ誤りにする (``unknown function `start` ``)。テキストが名前で指すのは始めの関数で、エントリは指さない ([LIR](../spec/lir.md)の「LIR の命令」)
-- 関数は`fn名前(引数) -> repr { … }`と書く。`fn`の前に、内部の関数 (`internal`) なら`internal`を、yieldしうる関数 (`yields`) なら`yields`を、in-placeのエントリの関数 (`clause`) なら`clause <エフェクト>.<操作>`を、この順に書く (`internal fn main$lambda0(..)`、`internal yields clause State.get fn g$entry(..)`)。reprは`obj`、`tobj`、`int`、`float`、`enum`、`unit`、`token`、文脈のRepr`ev`、`cev`、`rev`、`evv`のどれかで、`->`の後のreprが`ret`で、`unr`でないときはその後に`ret_mark`を書く (`-> tobj poly`)。関数の番号は`fn`を書いた順で、呼び出しは関数を名前で引くので、後で定義する関数も書ける。エントリは`entry$main`という名前の関数で、なければ最初の関数である。ランタイムが入るエントリは文脈のReprを受けないので、最初の関数が文脈のReprを受けるテストは、`fn entry$main() -> unit { return () }`を先に書く (`crates/eml_lir/tests/common/mod.rs`の`ENTRY`)。`()`は`evv`に収まらないので、リストは`prim evv_get()`から取る。文字列定数の表と、位置のパスの表 (`Program.files`) は、現れた順に作る。
-- 呼び出した側が貸す引数は、`fn`の引数の並びとブロックのラベルで、束縛の前に`borrowed`と書く (`fn skip(borrowed s.0: obj, i.1: int) -> int {`、`b4(borrowed u.7: obj):`)。`parse`は`Block::borrowed`に読み、`pretty`が同じ形で書くので往復する。Core IRのテキストは読まず、誤りにする (``Core IR has no `borrowed` parameters``)
-- 一様な位置を持つ関数は、`fn` の直前に `uniform from N` と一様な位置の始まりを書く (`internal uniform from 0 fn main$handle1(..)`)。持たない関数には書かない ([LIR](../spec/lir.md) の「関数の ABI」)
-- reuse の token (repr が `token`) は次の3つの形で書く ([LIR](../spec/lir.md) の「reuse」。例は `crates/eml_lir/tests/reuse.rs`)
-  - token を定義する `release`: `let r.4: token = release x.0 P #0(a.1, b.2)`
-  - token を受ける `con`: `let d.3: obj = con P #0(=a.1, b.2) reuse r.4`。`=` を付けた引数は書かない印で、末尾に `in place` を付けるとヘッダを書かない
-  - 使わなかった token を手放す文: `drop_token r.4`
-- 構造体の repr は、形の中身を `配置{フィールドの repr, ..}` と書く (`Vec3{float, float, float}`、`(,){int, obj lin}`)。フィールドの印は repr の後に書く。入れ子の構造体も同じ書き方である ([LIR](../spec/lir.md) の「構造体の形」)
-- 開いた後の LIR では、2つ以上の値を返す関数の結果を `-> (float, float)` と書く。複数の値の `let` は `let (a.1: float, b.2: float) = call f(x.0)`、`return` は `return (a.1, b.2)`、構造体の `unbox` は `let (x.4: float, _) = unbox w.3 Vec3`、その箱の `release` は `release unboxed w.3 Vec3 #0(..)` である ([LIR](../spec/lir.md) の「開く」)
-- 関数の名前が空のとき、または空白、`(`、`)`、`{`、`}`、`[`、`]`、`,`、`"`、`<`、`>` のどれかを含むとき、`pretty` はその名前を文字列と同じ逃がし方 (Rust の `{:?}`) で引用符で囲んで書く (`fn "f@[Int]"(x.0: int) -> int {`、`call "f@[Int]"(n.1)`)。lexer がこれらの文字で語を切るためである。単相化の instance の名前 (`map@[Int, String]`、row のビットを書いた `twice<e>`) と、instance のメソッドの関数の名前 (`Show Color.show`) がこれに当たる。関数の値は `&` の後に文字列を続ける (`&"f@[Int]"`)。`parse` は、関数の名前が来るすべての位置 (`fn` の見出し、`call`、`tail`、`closure`、`&`) で、語の代わりに文字列も読む。`apply` と節のオペランドの関数の値も `&` の規則に従う
-- エントリのブロックにはラベルを付けない。ほかのブロックは `bN:` か `bN(引数):` の行で始め、`N` はエントリを除いて書いた順に 1 から数える。順が違えば `parse` が誤りにする。`parse` は終端の後をラベルとして読み、行の字下げは読まない。`pretty` はラベルを行頭に、文と終端を2字下げて書く。
-- 変数は名前と番号を `.` でつないで書く (`x.0`)。束縛する位置 (関数とブロックの引数、`let`、`unpack` と case のフィールド) では `x.0: int` のように repr を付け、`unr` でないときは repr の後に Kind の印を付け (`x.1: tobj lin`、`x.2: tobj poly`)、使う位置 (値、`dup`、`decref`、`release` の値と残すフィールド) には付けない。`parse` は最後の `.` の後を番号とする。名前は数字で始まらず、英数字、`_`、`$`、`'` からなる。番号の先頭に 0 は書かない。表示に現れない番号は、名前が空で repr が `unit` の変数で埋める。束縛のない変数も読み、repr を `unit` にする。見えない変数の使用は verifier が報告する。同じ番号を違う repr か違う印で束縛すると、`parse` が誤りにする (`` `x.1` is bound with two different marks ``)。
-- 印は、省略した束縛を `unr` と読む。`unr` と書いた束縛は、書き方を1つにするために `parse` が誤りにする (`` `unr` is the default mark and is not written ``)。`pretty` は `unr` を書かず、読み直した表示は元と同じになる。印を書かない手書きの LIR は、すべて `unr` として読める
-- 値は、変数、整数、浮動小数、`()`、タグ `#N`、関数の値 (`&` に関数の名前を続ける。`&main$lambda0`) で書く。浮動小数は Rust の `{:?}` の形 (`1.5`、`1e16`、`-0.0`、`inf`、`-inf`、`NaN`) で書く。`parse` は、`inf`、`-inf`、`NaN` と、数字か `-` と数字で始まる整数でない語を浮動小数として読む。変数の名前は数字で始まらないので、`x.0` は変数のままである。NaN はどのペイロードも `NaN` と表示され、読み直すと `f64::NAN` のビット列になる。
-- 命令は配置を名前で指す。エントリのモジュールの型は修飾せず (`Option`)、ほかのモジュールの型は修飾する (`core.Prelude.Bool`)。表にある配置も表にない配置も `#N` (配置の番号) で書ける。`pretty` は表にある配置を名前で、表にない配置を `#N` で書くので、表にある配置を `#N` で書いた IR は、読み直すと名前で表示される。表にない番号は、誤りを含む IR を verifier に渡すテストのためにある。表にない名前 (``unknown layout `Optoin` ``) と、配置を書くべき所に名前も `#N` もない形 (``expected a layout, found `(` ``) は、`parse` が誤りにする。配置を書かない形 `con #1(x.1)` は、`#1` を表にない配置と読んだ後、``expected a tag `#N`, found `(` `` で誤りになる
-- 文は `let x.N: r = <右辺>`、`unpack v.N L #t(f.N: r, ..)`、`dup v.N`、`decref v.N` と書く (`unpack p.0 (,) #0(a.1: obj, b.2: obj)`)。`unpack` は、フィールドがなくても括弧を書く (`unpack p.0 Box #0()`)。verifier のテストで、フィールドのない `unpack` を書くためである。
-- `release` は `release p.0 (,) #0(a.1, _)` と書く。`unpack` と同じくタグとフィールドごとの項目を書き、項目は参照を引き継ぐ変数 (repr を付けない) か `_` である。すべて `_` の `release` (`release p.0 Box #0()` を含む) と、変数でも `_` でもない項目は、`parse` が誤りにする。
-- 右辺は、`call f(..)`、`apply c(..)`、`yields apply c(..)`、`clause E.op(..)`、`par L #t(a, b)`、`closure f(..)`、`con L #t(..)`、`const ".."`、`extern X.y(..)`、`prim name[..](..)`、`evidence E(..) [..]`、`drop a`、`box a`、`unbox a`のどれかである。
-- 印の立った `apply` (`Call::Apply::yields`) は `yields apply c.0(x.1)` と書く。
-- `apply` の引数は、ほかの呼び出しと同じく値だけを書き、repr を付けない (`apply c.0(b.2, x.1)`)。`apply` はいつも一様なので ([LIR](../spec/lir.md) の「関数の ABI」)、引数と結果の repr は `tobj` と決まっている
-- 着地の印のある `apply` は、呼び出しの後に `prompt` と印の変数を書く (`yields apply b.4(()) prompt ev.2`)。印の意味と verifier の規則は [LIR](../spec/lir.md) の「着地の印」にある。
-- 基本操作は`prim`の後に名前と即値と引数を書く (`prim evv_get()`、`prim evv_mask[State*2](w.1)`、`prim root_get[3]()`)。即値は、`evv_mask`なら`mask`の項目を1つ以上、`root_get`と`root_set`なら根の番号を1つ、`[…]`に書く。項目の書き方は、下の「Core IR のテキストの形」の呼び出しの`mask`と同じである (`prim evv_mask[Yield@1](w.3)`)。ほかの基本操作は即値を書かない。即値の形の誤り (``line 3: `root_get` needs an immediate `[Root]` ``、``line 3: `evv_get` takes no immediate``) と、表にない名前 (``unknown primitive `ev_frob` ``) は`parse`が誤りにする。エフェクトの表にない番号は、`mask`と同じく`#N`で書ける。`evv_mask`の項目の順と番号と重なりはverifierが確かめる。
-- evidenceは、`evidence`の後にエフェクト、括弧の中に状態と外側のリスト、角括弧の中にエントリを書く (`let e.3: ev lin = evidence State(s.1, w.2) [closure get$entry(a.0), &put$entry]`)。エントリは`&g`か`closure g(..)`で、ほかの形は`parse`が誤りにする (``line 3: an entry is `&g` or `closure g(..)` ``)。表にないエフェクトは`mask`と同じく`#N`で書ける (`evidence #3((), w.0) []`)。
-- 節の呼び出しは`clause State.get(())`と書く。括弧の中は操作の引数だけで、evidenceは実行するときに探す。
-- `par` は `par (,) #0(f.1, g.2)` と書く。組の構築子の後の括弧に、左の子と右の子をちょうど2つ書く。2つでない形は `parse` が誤りにする (``line 3: expected `,`, found `)` ``)。位置はexternと同じく、出どころの表示で後ろに`@"パス":行:列`と書く ([LIR](../spec/lir.md)の「LIR の命令」)
-- `box` と `unbox` は、`drop` と同じく1つの値を読む (`let b.3: tobj = box n.2`、`let b.4: tobj = box 5`、`let n.2: int = unbox b.3`)。スカラーの種類は、`box` ではオペランドの repr から、`unbox` では束縛の repr から決まるので書かない。repr の誤りは `parse` でなく verifier が報告する。誤りを含む IR も読み戻して verifier に渡すためである。
-- 終端は、`return a`、`tail <呼び出し>`、`jump bN(..)`、`switch a L { .. }` (タグの case を持つとき) か `switch a { .. }` のどれかである。`jump` は、引数がなくても括弧を書く (`jump b1()`)。
-- `switch` は `switch o.0 Option { #0 -> b1, #1(n.2: tobj) -> b2 }` や `switch n.0 { 1 -> b1, 2 -> b2, _ -> b3 }` と書き、`String` の case は `"a" -> b1` と書く。タグの case を持つ `switch` は、scrutinee と `{` の間に配置を書く。リテラルの `switch` と、case のない `switch` には書かない。フィールドのない case は `#0` と書く。`#0()` も読むが、表示は `#0` になる。case の書き方で、読み直して表示が変わる形はこれだけである。case のない `switch` は `switch a {}` と書く。行き先のない `switch` は verifier が誤りにする。
-- `apply ()(…)` は、呼ばれる値が `()` の `apply` である。誤りを含む IR の表示も読み戻すためである。
-- extern の呼び出しは `extern <正式な名前>(…)` と書く (`let t.2: unit = extern std.Prelude.println(s.1)`、`extern core.Prelude.++(a.0, b.1)`、`extern std.FileIn.open(p.0)`)。空白などを含む正式な名前は、関数の名前と同じ規則で引用符で囲む (`extern "core.Prelude.Eq Int.=="(a.0, b.1)`)。instance の `extern` の行の名前がこれに当たる。`parse` は `extern` の後でも、語の代わりに文字列を読む。`parse` は正式な名前を `eml_extern` の表で引き、なければ C の関数の表で引く (`extern Main.dgemm(..)`)。引数はいくつでも読む。引数の数と、引数と結果の repr が表と合うかは verifier が確かめる。誤りを含む IR も読み戻して verifier に報告させるためである。位置は文の出どころが持ち、出どころの表示で呼び出しの後に`@"パス":行:列`と書く。
-- 文字列は `"` で囲み、エスケープ `\"`、`\'`、`\\`、`\n`、`\r`、`\t`、`\0`、`\u{…}` を読む。
-- 末尾呼び出しの後には何も書かない。`tail` の後の `mask` は、ほかの未知の語と同じく `parse` が誤りにする (``line 3: expected a call, found `mask` ``)
-- 操作は名前のほかに `#N` (操作の番号) でも書ける。エフェクトにない番号も書けるので、誤りを含む IR を verifier に渡すテストに使う。`pretty` も、エフェクトにない番号の操作を `#N` で表示する。
-- `parse` は構文だけを検査する。後ろ向きの `jump`、引数の数の誤り、見えない変数の使用などの不正な IR を書け、verifier のテストに使う。空の `evv_mask[]`、末尾のカンマ、0 で始まる番号と整数、`-0`、表示と違う形の浮動小数 (`1.50`、`1e+16`、`1.`) は誤りにする。どれも、読み直して表示すると表示が変わる形だからである。
-- 往復 (pretty → parse → pretty) は、配置の名前が重ならない Program で同じテキストに戻る。
-- 出どころの表示も往復する。`pretty_with_origins`の表示を`parse`で読んで`pretty_with_origins`で表示すると同じテキストに戻り、読み直したプログラムは同じverifierを通る。出どころとスコープの行の形は[LIR](../spec/lir.md)の「出どころ」にある
-- `parse` と `pretty` は、ブロックと文の並びをループでたどり、プログラムの大きさに比例して再帰しない。
+- 手で書く入力も、宣言の後に`entry`の行を書く。ランタイムが入るエントリは文脈のReprを受けないので、文脈のReprを受ける関数を試すテストは、`crates/eml_lir/tests/common/mod.rs`の`ENTRY`(`entry entry$main`の行と、何もしない`entry$main`)を先に書く。`()`は`evv`に収まらないので、リストは`prim evv_get()`から取る
+- 表の外の番号を書く`#N`(配置、エフェクト、操作)は、誤りを含むIRをverifierに渡すテストのためにある
+- `read`は構文を確かめて名前を解くだけなので([LIR](../spec/lir.md)の「読み戻し」)、後ろ向きの`jump`、引数の数の誤り、見えない変数の使用のような不正なIRも書いて、verifierのテストに使える
+- 書き手は出どころをいつも書く。出どころを比べないテストは、`eml_test_support::erase_origins`で出どころを消してから書く。`eml_lir`のテストは`eml_test_support`を使えないので、`crates/eml_lir/tests/common/mod.rs`の同じ名前の関数を使う。消したプログラムは、スコープの行も後置きの出どころも書かない
+- 読みの誤りは、行の番号と文で確かめる(``line 3: expected a call, found `mask` ``)
 
 ## Core IR のテキストの形
 
-Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse` が読む。文法は上の「LIR のテキストの形」から LIR だけの命令を除き、エフェクトの命令と `mask` を足したものである。2つの IR に共通する命令は同じ表示になる。字句解析と、アトム、Repr、配置、エフェクトの宣言、関数の名前の読み書きは、`eml_lir::syntax` の部品を共有する。そのため、EP の後の Core IR の表示は、それを写した LIR の表示と同じ文字列になる ([Core IR](../spec/core-ir.md) の「Core IR から LIR への変換」)。上の項目のうち、ここに書かないものは Core IR でも同じである。
+Core IRのテキストは`eml_core_ir::text::write`が書き、手で書くIRもこの形で書く。LIRとの違いは[Core IR](../spec/core-ir.md)の「テキストの形」にある。出どころを消すのは`eml_test_support::erase_core_origins`である。`crates/eml_core_ir/tests/lowering.rs`は、EPの後のCore IRのテキストと、それを写したLIRのテキストが同じ文字列になることを、UIテストのすべてのプログラムと`bench/compiler`の入りのファイルで確かめる。同じテストが、reuseの後の生のLIRを書いて読むと`lower`の出力にちょうど戻ることも確かめる([LIR](../spec/lir.md)の「正規形」)。
 
-- `dup`、`decref`、`release`、`box`、`unbox`、`tail` はない。終端は `return`、`jump`、`switch` のどれかで、ブロックが終端なしに終わると、`parse` は ``expected a statement; a block ends with return, jump or switch`` で誤りにする。テキストが終わったときは、その後に ``, found the end of the text`` が続く
-- 右辺は、LIR の右辺から `box` と `unbox` を除き、`perform E.op(..)`、`perform never E.op(..)`、`resume k(v, s)`、`handle E(init, body) { 節 } return r` を足したものである
-- `perform` は `perform <エフェクト名>.<操作名>(…)` と書く。エフェクトの名前は `.` を含みうるが、操作の名前は含まないので、`parse` は最後の `.` でエフェクトの名前と操作の名前に分ける (`perform Report.Csv.Parse.next(t.1)`)。再開しない操作の `perform` には `never` を付ける。`parse` は `never` を書いたとおりに読み、エフェクトの表と合うかは verifier が確かめる。
-- `handle` は `handle Ask(s.0, b.1) { ask: c.2 } return r.3` と書く。括弧の中は、状態の初期値と本体の関数である。節は `操作の名前: 値` をエフェクトの操作の順に並べ、節がなければ `{}` と書く。`resume` は `resume k.1(v.2, s.3)` と書き、括弧の中は値と次の状態である。
-- 呼び出しの `mask` は、`let` の右辺の呼び出しの前に、`mask [...]` で書く (`let t.2: tobj = mask [State] yields apply c.0(())`、`let t.3: tobj = mask [State] resume k.1(t.2, ())`、`let t.4: int = mask [Report.Csv.Parse] call f(c.0)`、`let t.5: obj = mask [State] par (,) #0(f.1, g.2)`)。エフェクトは先頭のエフェクトの行の名前で書き、エントリのモジュールのエフェクトは修飾せず (`State`)、ほかのモジュールのエフェクトは修飾する (`Report.Csv.Parse`)。項目は番号の順に並べ、エフェクトの名前の後に、残す数 n が 0 でなければ `@n` を、飛ばす数 m が 1 でなければ `*m` を続けて書く (`mask [State]` は n = 0、m = 1、`mask [State*2]` は n = 0、m = 2、`mask [Yield@1]` は n = 1、m = 1、`mask [Yield@1*2]` は n = 1、m = 2)。補助の関数の名前 `mask$[Yield@1]` と基本操作の即値 `prim evv_mask[Yield@1](w.3)` も同じ書き方である。エフェクトの表にない番号は、操作と同じく `#N` で書き (`#3@1`)、`pretty` も `#N` で表示する。IR の字句解析は `Yield@1*2`、`#3@1`、REPL のセッションの中段の名前の `Log#3@1` を1つの語として読み、`parse` は語の末尾の `*m` と `@n` を外してから、エフェクトの名前か番号として引く。エフェクトの名前は `@` と `*` を含まないので、この読み方は一意に決まる。並びの順と、同じエフェクトの項目の重なりは、`parse` ではなく verifier が確かめる。`mask` のない呼び出しには何も書かない。`handle`、`perform`、`clause` の前の `mask` は、`parse` が誤りにする。
-- 印の立った `apply` に `mask` があれば、`mask [State] yields apply …` の順に書く。`handle`、`perform`、`clause` の前の `mask` の誤りの文言は `a mask is only on call, apply, resume and par` である
-- `resume ()(…)` は、呼ばれる値が `()` の `resume` である。`handle` と節のオペランドの関数の値も、`&` の規則に従う。`handle` の中で `#N` と書いた節は、`N` がその節の 0 から数えた位置と同じでなければならない
-- 空の `mask []` と、項目の `@0`、`*1`、0 で始まる数は誤りにする (``write `A` for `A@0` ``、``write `A@1` for `A@1*1` ``)。読み直して表示すると表示が変わる形だからである。`*0` は何も飛ばさない項目なので、これも誤りにする (``line 3: `A*0` skips no handler``)。`mask` と `evv_mask` の即値の項目に共通の規則である
-- Core IRの文と終端も、LIRと同じく出どころを持つ ([LIR](../spec/lir.md)の「出どころ」)。`pretty_with_origins`はLIRと同じ形でスコープの行と出どころを書き、`parse`はどちらも読む。往復の規則は上の「LIR のテキストの形」と同じで、読み直したプログラムはその段のverifierを通る。`extern`と`par`の位置は文の出どころの位置で、命令は位置を持たない ([Core IR](../spec/core-ir.md)の「位置」)
-- 相手の IR にしかない命令の語は、ほかの未知の語と同じ形の誤りになる。Core IR では ``expected a statement, found `tail` ``、``expected a right-hand side, found `box` `` など、LIR では ``expected a right-hand side, found `perform` ``、``expected a right-hand side, found `mask` `` などである
+## dumpの形
+
+dumpは、コンパイラの段階の出力をバイトごとに比べるためのテキストである。どのdumpも番号と順を仕様が決めるので、プロセス、環境、今のディレクトリ、workerの数が違っても同じバイトになる。`crates/eml_cli/tests/determinism.rs`は、dumpとプログラムの組ごとに2つのプロセスを流す。2つは`EML_WORKERS`、`LANG`、`TZ`と、写したプログラムの置き場所の深さが違い、FILEはどちらも写しからの相対で書く。テストは標準出力、標準エラー、終了コードが等しいことを確かめる。プログラムは、エフェクトのhandlerを子に持つ`tests/ui/run/par`の1ファイル、複数のモジュールからなる`tests/ui/run/modules`のプログラム、manifestを持つ`bench/compiler`である。`determinism::lir_request_*`は、同じ3つのプログラムの最後の回の`lir`の要求を同じプロセスで組み、同じ2つの環境の`eml lir`のプロセスに標準入力で渡して、応答が等しいことを確かめる。
+
+### コマンド
+
+```
+eml debug cst FILE
+eml debug types [--manifest PATH|none] [FILE]
+eml debug core --after translate|optimize|ep [--manifest PATH|none] FILE
+eml debug lir  --after boxing|flatten|contract|borrow|perceus|reuse [--manifest PATH|none] FILE
+```
+
+- dumpは標準出力に、診断は`eml check`と同じ描画で標準エラーに書く。ファイルやmanifestが読めないときと引数の誤りは終了コード2、誤りの診断があれば1、ほかは0である。`core`と`lir`には`--after`が要る
+- `types`でFILEを省けるのは`--manifest PATH`のときだけで、そのときは根のライブラリを読む(`eml check`と同じ)
+- `core`と`lir`は、誤りのあるプログラムでは診断だけを書いて1で終わる。誤りがなければ、名指したパスの直後のプログラムを`eml_core_ir::text::write`か`eml_lir::text::write`で書く。形は[Core IR](../spec/core-ir.md)の「テキストの形」と[LIR](../spec/lir.md)の「テキストの形」にある。パスの前のLIRは`core --after ep`のテキストと同じなので、`lir`はパスの前を書かない。番号と順は書き手が決めるので、`lir --after reuse`のテキストは、エンジンに渡す正規形のプログラムのテキストに等しい
+
+### CSTのdump
+
+- FILEだけを読み、manifestもimportも見ない。先頭のBOMは読み込みと同じく除く。構文の誤りがあっても木を書き、そのファイルのE0xxxの診断を出す
+- 要素ごとに1行で、深さごとに空白2つで字下げする。ノードは`KIND@start..end`、トークンは`KIND@start..end <quote(text)>`と書く。`KIND`は`eml_syntax::SyntaxKind`の値の名前(`SyntaxKind::name`)で、ずれはBOMを除いた後のUTF-8のバイトである。トークンの文は[LIR](../spec/lir.md)の「字句」の`quote`で書く
+- 構文のテストが木を比べる期待値も、同じ`eml_syntax::debug_tree`の形である。`crates/eml_syntax/tests/std_cst.rs`は、標準ライブラリのどのファイルのdumpもこの形の行からなり、トークンの文をつなぐとファイルに戻ることを確かめる
+
+### 型のdump
+
+- 誤りのあるプログラムでもいつも書き、誤りの型は`{error}`と書く
+- 読み込んだどのモジュールも、組み込みのものを含めてモジュールの番号の順に書く。各モジュールの塊は`-- <モジュールの名前>`の行で始まる。`eml_types::dump`が全体を書き、`eml_types::dump_module`が見出しのない1つの塊を書く
+- 塊の中は、操作、メソッド、関数の順で、それぞれ宣言の順に並ぶ。各項目は`name : type`の行と、あれば`  kinds:`と`  joins:`の行である。型は線形性を書く形で、矢印の`Lin`を`once`、`Poly`を`poly`、宣言のKind変数`Var(i)`を`poly{i}`と頭に書き、`Unr`は書かない。`Flexible`と`OpVar`のKindは、名前の後に`:lin`か`:poly`と書く([型](../spec/types.md)の「書き出す型の形」)
+- 各関数のすぐ下に、その局所を`  <name>@<line>:<col> : <type>`と書く。位置は局所のHIRの範囲の始まりで、行と列は1から数え、列は診断と同じく文字で数える。脱糖が作った`$`の局所も範囲を持つ。局所は(行、列、名前のバイト、型の文のバイト)の順に並べ、HIRの局所の番号は見せない
+- テストは、`eml_test_support`の`Checked::user_types`で組み込みでないモジュールの塊だけを見る
+
+## 継ぎ目のテスト
+
+LIRのテキストがどんなバイト列でも、`eml_lir::text::read`と`Trusted::new`はpanicしない。verifierを通ったプログラムは、`eml_aot::object`でもpanicしない([LIR](../spec/lir.md)の「verifier」)。これを、コンパイルしたプログラムのテキストを変えて確かめる。`crates/eml_cli/tests/seam.rs`の`mutate_and_lower`は、プログラムのテキストを書き、次の演算子で変え、変えたテキストを`read`、`Trusted::new`、`eml_aot::object`の順に流す。どれかが誤りを返せば、その変異はそこで終わる。
+
+- バイト: 1バイトを消す、1バイトを重ねる、1バイトの1ビットを反転する。UTF-8でなくなったバイト列は置き換え文字で読む
+- 行: 関数の中の隣り合う2行を入れ替える、隣り合う2つの宣言(関数か表の行)を入れ替える、1行を消す
+- トークン: 変数、repr、呼ばれる関数、ブロックの札、`#N`と変数の`.N`の数を、同じ種類のほかのものか大きな数に替える。reprは、表の外の配置の構造体`#N{…}`にも替える
+
+演算子ごとに、当てられる地点をテキストの頭から並べ、そこから等しい間隔でk個を選ぶ。変異はプログラムとkだけで決まる。
+
+変えたプログラムは、[LIR](../spec/lir.md)の「実行の前提」のうちverifierが確かめられない前提を満たすとは限らない。そのためテストは、`Trusted`をobjectに書くだけで捨て、実行するエンジンには渡さない。`eml_aot`と`eml_native`は`unsafe`を持たないので、未定義の動作に届かない。
+
+大きさは2つある。
+
+- `seam::no_text_panics`はふだんの実行に入る。プログラムは`tests/ui/run/ffi/libm_sqrt.em`(Cの表)、`tests/ui/run/effects/effect_parameters.em`(節とエフェクト)、`tests/ui/run/par/pair_of_values.em`(浮動小数点数と文字列を返す`par`)の3つで、k = 4である。1つのプログラムでおよそ40の変異を流す。panicを捕まえないので、panicはその位置でテストを落とす
+- `front_corpus::no_text_panics`は`#[ignore]`を持ち、releaseで流す(`cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^front_corpus::/)'`)。プログラムは同じ3つと、`bench/*.em`のすべてと、`bench/compiler/compiler.em`で、k = 20である。panicの扱いを替えてpanicの位置を記録し、`catch_unwind`で次の変異へ進み、最後に違う位置ごとに1つの変異を挙げて落ちる。大域のpanicの扱いを替えるので、テストごとにプロセスを立てるnextestでだけ流す
+
+`front_corpus::`には、`--front`の道を本物のプロセスでコーパス全体に当てるテストも入る。どれも`#[ignore = "release corpus: …"]`を持ち、上のコマンドで流す。コーパスは`tests/ui`、`bench/`、`bench/compiler`で、stdだけを対象にしたプログラムは置かない。stdは、これらのプログラムが使う範囲で確かめる。
+
+- `front_corpus::check_ui`: `tests/ui`のどのテストの入り(`ui::classify`がテストの入りと決めるものすべて)も、今のディレクトリを`tests/ui`にして、`--front`ありとなしの`eml check`で、標準出力、標準エラー、終了コードが等しい
+- `front_corpus::run_bench`: どの`bench/*.em`も、`--front`ありとなしの`eml run`で、同じ出力と終了コード0を返す
+- `front_corpus::bench_compiler`: パッケージのテストの走らせ手(`runner::bench_compiler`)と同じ旗`--debug --workers 2`で、`bench/compiler/tests`の6つと入りの3つを、`--front`ありとなしの`eml run`にかける。テストは終了コード0を求め、入りのファイルは引数がなく使い方の誤りで終わるので、両方の道で同じ出力と終了コードであることだけを求める
+- `front_corpus::build_objects`(unix): `tests/ui/run`の`basics/hello.em`、`ffi/libm_sqrt.em`、`par/handlers_inside_children.em`を、偽の実行系とobjectを`-o`へ写すリンカで組み、`--front`ありとなしでobjectのバイトと出力が等しい
+- `aot::front::builds_match`は、同じ3つのプログラムを本物の実行系とリンカで組み、実行ファイルと、それを走らせた出力が`--front`ありとなしで等しいことを確かめる。Windowsでは`--link-arg /Brepro`を渡す。まず同じプログラムを直接2回組み、実行ファイルがバイトで等しいときだけ`--front`の実行ファイルのバイトを比べる。直接の2回が違うOSでは、組みの出力と実行した出力だけを比べ、バイトは比べないと標準エラーに書く。そのOSのobjectの一致は、同じプロセスの比べ(`front::equivalence`)が担う
+
+継ぎ目の要約値は`seam::the_digest_is_the_hash_of_the_seam`、`seam::every_sample_file_is_a_fixpoint`、`seam::the_samples_cover_every_primitive_and_extern_form`、`seam::the_header_is_checked_first`が確かめる。サンプルは`crates/eml_cli/tests/seam/sample/`の`.lir`、`.request`、`.missing`のファイルで、どのファイルも書き手の不動点である。`.lir`のファイルは[LIR](../spec/lir.md)の「文法」のどの生成規則も、どの基本操作の名前も、`extern submit`と`extern take`も覆い、フレームのファイルはどの要求の種類、対象、答えの種類も覆う。ほかの拡張子のファイルがあれば、不動点のテストは落ちる。サンプルか`eml_extern::text::rows()`か`LIR_VERSION`を変えると要約値が変わり、テストは貼る値を書いて落ちる([継ぎ目](../spec/seam.md)の「要約値」)。
+
+フレームは`seam::frames_read_back`と`seam::the_reader_rejects_each_non_canonical_form`が確かめる。前者は要求と足りない鍵の応答を書いて読み戻し、書いたバイトと読んだ中身を固定する。後者は、読み手が断る形([継ぎ目](../spec/seam.md)の「フレーム」)ごとに1つの例を流し、断った位置と期待したものを固定する。
+
+フロントエンドの応答([継ぎ目](../spec/seam.md)の「応答」)は、`seam::golden`の各テストが確かめる。`crates/eml_cli/tests/seam/golden/`の`NAME.request`は見出しのない要求の本文である。テストは見出しを前に付けて`seam::answer`に渡し、標準出力の見出しの後を`NAME.stdout`と、標準エラーを`NAME.stderr`と比べ、終了コードはテストの中で比べる。要約値が変わってもファイルを取り直さずに済むように、ファイルは見出しを持たない。組は、1つのファイルの`lir`の要求、2つの回、答え`case`、`unreadable`、`notfound`を持つ要求、`library`の要求である。`seam::an_unused_answer_changes_no_byte`は、問われない鍵の答えを足しても応答のバイトが変わらないことを、`seam::a_refused_request_prints_one_line`は断りの応答の形を確かめる。`cli::debug_lir_after_reuse_is_the_seam_body`は、`eml lir`の標準出力が、見出しと`eml debug lir --after reuse`の標準出力をつないだものに等しいことを、本物のプロセスで確かめる。
+
+回([継ぎ目](../spec/seam.md)の「回」)は`seam::exchange_reads_each_key_once`、`seam::each_round_extends_the_last_request`、`seam::exchange_refuses::*`が確かめる。前の2つは、importが3段に連なる`tests/ui/run/modules/directories_without_cycle`を`seam::answer`との4回の回で流す。1つ目は、各鍵をソースから1度だけ読み、読んだ鍵が直接の読み込みの問うた鍵に等しいことを、2つ目は、次の回の要求が前の要求に問われた鍵の答えだけを足したものであることを確かめる。`seam::exchange_refuses::*`は、決めた応答を返す閉包をフロントエンドにして、`SeamError`ごとに断る応答とその文を固定する。上限を超えた出力は`Captured::Over`で表すので、大きなバイト列を作らない。
+
+`front::equivalence::*`は、継ぎ目を通したコンパイルが直接のコンパイルに等しいことを、コーパスのどのファイルでも同じプロセスで確かめる。テストは`run/`の分類ごと(`front::equivalence::run::<分類>`)と、`run_fail`、`check_fail`、`bench`、`bench_compiler`の40である。分類の並びは`ui::run_categories!`と同じで、`front::the_categories_are_those_of_ui`が比べる。各ファイルを、`eml run`と同じ探し方で読み、`seam::exchange`に`|bytes| Ok(seam::answer(bytes))`を渡した結果と、`Session::load`の後の`compile_with(eml_core_ir::lower)`か`check()`の結果を比べる。要求の種類は、`run/`、`run-fail/`、`bench/*.em`、`bench/compiler`の入りのファイルとテストが`lir`、`check-fail/`が`check`、`bench/compiler/eml.toml`が`library`である。誤りの旗、診断のバイト、LIRの本文が直接のプログラムの`eml_lir::text::write`に等しいこと、本文を`read`したプログラムが直接のプログラムに等しいこと、答えた鍵が直接の読み込みの`lookups`の鍵に等しいこと、各回の足りない鍵の応答が、その回の鍵を直接の読み込みが問うた順に並べていることを求める。プロセスを起こさないので、どのOSでもふだんの実行で流れる。
+
+本物のプロセスの継ぎ目([継ぎ目](../spec/seam.md)の「`--front`」)は、`front::process::*`と`front::totality::*`が確かめる。`front::process::*`は、`--front`なしの`eml`と、`eml`自身を子のフロントエンドにした`eml --front eml`を同じ引数で走らせ、標準出力、標準エラー、終了コードが等しいことを求める。`check_two_rounds`と`run_two_rounds`はimportを1つ持つプログラムで足りない鍵の回を1つ挟み、`run_with_errors`は誤りのあるモジュールをimportするプログラムで、`unknown_link_key`は`--link`の知らないKEYで確かめる。unixだけの`build_object`は、偽の実行系のディレクトリと、`.o`の引数を`-o`のファイルへ写すシェルスクリプトのリンカで組み、objectのバイトも比べる。`front::totality::*`はunixだけで流れ、決めた標準出力と標準エラーを書いて決めたコードで終わる`#!/bin/sh`のフロントエンドで、`SeamError`の各行、終了コード3、SIGKILL、SIGINTとSIGTERM(何も書かずに130と143)、繰り返した鍵、標準入力を読む前に標準出力へ1 MiBを書くフロントエンドを確かめる。宣言する並びが`MAX_LIST`を超えるLIR(引数が100,000個の関数、引数が70,000個のブロック、結果が70,000個の関数、フィールドが70,000個の配置)を`run --load-only`と`build`がverifierの1行で断ること、エフェクトが65,536個のLIRが下ろしの前の確かめの誤りで終わること、引数が`MAX_LIST`個のブロックがpanicせずに下ろせることも確かめる。`build`の下の違う要約値が`-o`のファイルを残さないことと、標準入力を写すフロントエンドで`run`と`build`が同じ要求を送ることも確かめる。`front::totality::output_over_the_cap`はLinuxだけで流れる。スクリプトは`truncate -s 1073741825 /dev/stdout`を流し、上限を1バイト超える標準出力を作る。一時ディレクトリのファイルシステムが疎なファイルを作れること(ext4、tmpfs、overlayfs)を前提にし、ディスクを使わない。
+
+panicが見つかったら、verifierの規則か誤りの戻りで直し、小さくした手書きの例を`crates/eml_lir/tests/verify.rs`か`crates/eml_aot/tests/`に足す。本番のコードでは`catch_unwind`を使わない。
 
 ## UI テスト
 
@@ -769,7 +765,7 @@ package_tests! {
 
 ## 組んだアプリのテスト
 
-`crates/eml_cli/tests/aot.rs`の`aot::`のテストは、実行系のライブラリと、`eml build`が組むアプリを確かめる。実行系のディレクトリを読むので、どれも`#[ignore]`を付ける。CIのジョブ`aot`が、`bash nix/runtime.sh`と、unixでは`bash nix/runtime.sh --prof`の後に流す (「CI」)。手元では`nix develop`の中で同じ2つを流してから、`cargo nextest run -p eml_cli --run-ignored only --no-tests fail -E 'test(/^aot::/)'`で流す。`.config/nextest.toml`は、このテストを60秒ごとに`SLOW`と表示し、20分で止める。
+`crates/eml_cli/tests/aot.rs`の`aot::`のテストは、実行系のライブラリと、`eml build`が組むアプリを確かめる。実行系のディレクトリを読むので、どれも`#[ignore]`を付ける。CIのジョブ`aot`が、`bash nix/runtime.sh`と、unixでは`bash nix/runtime.sh --prof`の後に流す(「CI」)。手元では`nix develop`の中で同じ2つを流してから、`cargo nextest run -p eml_cli --run-ignored only --no-tests fail -E 'test(/^aot::/)'`で流す。`.config/nextest.toml`は、このテストを60秒ごとに`SLOW`と表示し、20分で止める。`aot::front::builds_match`は、`--front`で組んだアプリが直接組んだものと同じであることを確かめる(「継ぎ目のテスト」)。
 
 テストは、実行系のディレクトリを`eml build`と同じ規則で求める。このテストのビルドの`eml` (`CARGO_BIN_EXE_eml`) と`EML_RUNTIME_DIR`を`runtime_dir`に渡し、変種を`Runtime::open`で開く。プロファイル用の双子は、その隣の`runtime-prof`にある。ディレクトリがないときや、manifestがこの`eml`と合わないときは、組み直すコマンドを添えて失敗にし、飛ばさない。閉包のcrateのソース、根の`Cargo.toml`、`Cargo.lock`を変えたら、ABIの識別子の後半が変わるので、`nix/runtime.sh`を流し直してからテストを流す。
 
@@ -948,7 +944,7 @@ git grep -n -A1 -e 'cfg(unix)\]' -e 'cfg(all(test, unix))\]' -- 'crates/*/tests/
 
 本物の時計を使うテストは、時間の下限 (「以上」) と終わることだけを確かめる。上限は確かめず、止まらないときのための見張りだけを置く。見張りの長さは、測った時間の10倍以上にする。刻みに依って合否が決まるテストは置かない。
 
-ファイルを集めて流すテスト (`ui::run::<分類>`、`ui::run_workers::<分類>`、`ui::run_seeds::r#async`、`ui::run_counts`、`ui::run_fail`、`ui::run_fail_workers`、`ui::run_fail_seeds`、`ui::check_fail`、`repl::transcripts`、`lowering::every_program_lowers_to_the_same_text`、`runner::<パッケージ>::<組>::run`、`runner::<パッケージ>::<組>::ignored`) は、1つのファイルが1秒以内で、テスト全体が5秒以内であればよい。5秒は、テストの中でファイルを並べて流したときの壁時計の時間である。`run/`のファイルを流すテストは、この条件を守るために分類ごとに分けてある (上の「UIテスト」)。これらのテストはテストの中でファイルを並べて流すので、`.config/nextest.toml`で単独で流し、ほかのテストとコアを取り合わないようにする。テストの中に壁時計の上限を置くのは、止まったことを見つけるためだけにする。上限は測った時間の10倍以上にする。2つの条件に当たらないテストには`#[ignore = "<理由>"]`を付ける。流すコマンドを「よく使うコマンド」に書き、流す時 (何を変えたときか) をそのテストを説明する節に書く。
+ファイルを集めて流すテスト(`ui::run::<分類>`、`ui::run_workers::<分類>`、`ui::run_seeds::r#async`、`ui::run_counts`、`ui::run_fail`、`ui::run_fail_workers`、`ui::run_fail_seeds`、`ui::check_fail`、`repl::transcripts`、`lowering::every_program_reads_back_exactly`、`numbering::every_ui_program_numbers_in_post_order`、`seam::no_text_panics`、`front::equivalence::<…>`、`runner::<パッケージ>::<組>::run`、`runner::<パッケージ>::<組>::ignored`)は、1つのファイルが1秒以内で、テスト全体が5秒以内であればよい。5秒は、テストの中でファイルを並べて流したときの壁時計の時間である。`run/`のファイルを流すテストは、この条件を守るために分類ごとに分けてある(上の「UIテスト」)。これらのテストはテストの中でファイルを並べて流すので、`.config/nextest.toml`で単独で流し、ほかのテストとコアを取り合わないようにする。テストの中に壁時計の上限を置くのは、止まったことを見つけるためだけにする。上限は測った時間の10倍以上にする。2つの条件に当たらないテストには`#[ignore = "<理由>"]`を付ける。流すコマンドを「よく使うコマンド」に書き、流す時(何を変えたときか)をそのテストを説明する節に書く。
 
 nextestは2秒を超えて走るテストを`SLOW`と表示し、60秒で止めて失敗にする。集めて流すテストは10秒ごとに表示し、同じく60秒で止める。`eml_steps`の網羅のexplorerの行は`.config/nextest.toml`に自分のoverrideを持ち、テストを60秒ごとに`SLOW`と表示し、止まったときの備えとして行の上限の15分を過ぎてから止める。止めたテストの標準エラーは要約に出る。
 
@@ -966,7 +962,7 @@ macOSでは、プロセスで最初にOSの検証器(`SecPolicyCreateSSL`)を通
 
 `crates/eml_cli/tests/scaling.rs`は、時間ではなく、仕事の回数と、同時に生きていたヒープの物体の数の最大 (`RunStats`の`peak_objects`) を、検査モードのネイティブのコードで上限と比べる。handlerの下の非末尾の再帰 (handlerが1つ、内側に別のエフェクトのhandlerが1つ、`mask`付きのコールバックの中) は`evidence_steps`を、n = 2000でそれぞれn以下、2n以下、n + 8以下と比べる。リテラルから始めて一意な左辺に`"x"`をn回つなぐ連結は`string_bytes_copied`を4n以下と比べる。2乗の実装では上限を超える。一意な文字列に`String.push`で`Char`をn回足すテストは、2nのときの`string_bytes_copied`がnのときの2倍に8を足した値以下であることと、`rc_increments`がnによらないことを確かめる。64バイトのリテラルをn回評価するテストは、`string_bytes_copied`が64未満であること (1回でも写せば超える) を確かめる。リストをたどるテストは`rc_increments`を確かめる。一意なリストを長さ1000と2000でたどったときに数が同じであること (セルごとの`dup`がない) と、共有されたリストを長さnでたどったときに数がn + 2以下であること (セルごとの`dup`は1回まで) である。`String.byte_at`で1000バイトと2000バイトの文字列を先頭から読むループも、`rc_increments`が同じであること (1バイトごとの`dup`がない) を確かめる。`Bytes`とハンドルのテストも仕事の回数を比べる。一意な`Bytes`に`push`でnバイト足すテストは、`string_bytes_copied`を4n以下と、確保の回数をlog2(n) + 3以下と比べる。`Bytes.get`で読むループ、`Show Bytes`、`FileIn.read_line_bytes`の行のループ、`Stdin.read_line_bytes`の行のループ、`Stdout.write_line`の書き込みのループは、大きさ1000と2000で`rc_increments`が同じであること (1バイト、1要素、1行、1回の書き込みごとの`dup`がない) を確かめる。`UnboxedArray.tabulate`で`Float`の要素を作って`get`で足すループは、長さ1000と2000で`boxes`が0であることと、`allocations`と`unboxes`が長さによらないことを確かめる。要素が生の語で、`tabulate`に渡した閉包の結果も箱に入らないからである。次の3つは、`string_bytes_copied`を上限ではなく等号で比べる。写しが1回増えても数が変わるので、写しの回数そのものを固定できるためである。`FileIn.read_line_bytes`で行を終わりまで読むループは、写したバイトの合計がファイルの長さに等しい (1行に1回写し、行末の切り詰めは写さない)。1 MiBの`FileIn.read_all_bytes`の結果を`String.decode`に渡すと、一意なら1 MiB、共有なら2 MiBになる。`Bytes.of_string`は、一意な文字列では写さず、共有の文字列とリテラルでは写す。呼び出しを要素に持つリストのリテラルの2つのテストは、実行せずにLIRの中の数を比べる。1000要素のリテラルでは、巻き戻しの地点が持つ値 (`owned`) の合計が要素の数に比例することを、yieldしうる200要素のリテラルでは、継続の閉包 (`g$k…`) が捕まえる値の合計が要素の数に比例することを確かめる ([Core IR](../spec/core-ir.md)の「変換の規則」)。
 
-ループの形ごとに、ループを閉じる呼び出しがLIRの末尾呼び出し (`tail`) であることと、継続渡しの鎖を除いてn = 1000とn = 2000の`peak_objects`が同じであることを確かめるテストがある。`Int`、`Bool`、`Unit`を返す関数の値を通るループ、呼び出しと結果の間に使われない`let`があるループ、節が末尾で再開する操作のループ、handlerの下でyieldしうる関数の値を通るループ、直接の自己末尾呼び出し、結果が一様な関数と型どおりの関数の間の末尾の位置の呼び出しを通るループ (`incompatible_tail_calls_keep_the_stack_flat`。結果が一様なコードが変種への末尾呼び出しで輪を閉じることを確かめる)、データに隠した関数の値から入る`Float`と構造体の累積のループ、継続渡しの`Int`の鎖、節の写しの中で`k`を`apply`で再開するループ (`a_resume_loop_through_a_clause_copy_stays_flat`)、特殊化しないhandlerの節が末尾で再開するループ (`an_unspecialized_clause_resuming_in_tail_position_keeps_the_stack_flat`) である。末尾呼び出しを失うとスタックが反復の数に比例して伸び、反復ごとに物体を残すとヒープが伸びるためである。末尾呼び出しの辺は、ファイルの中の補助の関数`tail_edges`が`eml_lir::pretty`の出力から読む。LIRの末尾呼び出しがネイティブのスタックを伸ばさないことは、`eml_jit`の`calls::a_self_tail_call_runs_in_constant_stack`と`apply::a_tail_apply_runs_in_constant_stack`が確かめる。次の形は、同じではなく伸びの大きさを確かめる。
+ループの形ごとに、ループを閉じる呼び出しがLIRの末尾呼び出し(`tail`)であることと、継続渡しの鎖を除いてn = 1000とn = 2000の`peak_objects`が同じであることを確かめるテストがある。`Int`、`Bool`、`Unit`を返す関数の値を通るループ、呼び出しと結果の間に使われない`let`があるループ、節が末尾で再開する操作のループ、handlerの下でyieldしうる関数の値を通るループ、直接の自己末尾呼び出し、結果が一様な関数と型どおりの関数の間の末尾の位置の呼び出しを通るループ(`incompatible_tail_calls_keep_the_stack_flat`。結果が一様なコードが変種への末尾呼び出しで輪を閉じることを確かめる)、データに隠した関数の値から入る`Float`と構造体の累積のループ、継続渡しの`Int`の鎖、節の写しの中で`k`を`apply`で再開するループ(`a_resume_loop_through_a_clause_copy_stays_flat`)、特殊化しないhandlerの節が末尾で再開するループ(`an_unspecialized_clause_resuming_in_tail_position_keeps_the_stack_flat`)である。末尾呼び出しを失うとスタックが反復の数に比例して伸び、反復ごとに物体を残すとヒープが伸びるためである。末尾呼び出しの辺は、ファイルの中の補助の関数`tail_edges`が`eml_lir::text::write`の出力から読む。LIRの末尾呼び出しがネイティブのスタックを伸ばさないことは、`eml_jit`の`calls::a_self_tail_call_runs_in_constant_stack`と`apply::a_tail_apply_runs_in_constant_stack`が確かめる。次の形は、同じではなく伸びの大きさを確かめる。
 
 - 深さnの非末尾の再帰の各段ですぐに再開する操作を行うと、`peak_objects`は定数しか増えない
 - 隠したクロージャを通る線形合同法は、1回の反復の確保が2以下である (`an_lcg_through_a_hidden_closure_allocates_at_most_two_objects_per_step`)。値を 2^62 以上に置き、一様な位置の箱を `BigInt` の物体にする。eml の `Int` は桁あふれで `Panic` を起こすので、法は 2^32 である
@@ -1049,7 +1045,7 @@ Windows 11では、Microsoftから入れたWindows App SDK 2のruntime (`Get-App
 - `test`: macOS (macos-15)、Linux (ubuntu-24.04と、aarch64のubuntu-24.04-arm)、Windows (windows-2025) のそれぞれで、`cargo nextest run`、`cargo clippy --all-targets -- -D warnings`、`tls`と`gui`を外した`tls_off::`と`gui_off::`のテスト、既定でないfeatureのclippy (「feature の組み合わせの確認」の14個) と、段「feature resolution of tls」、4つのOSで`eml_runtime`のTlsの実行時の閉包を組む段「cargo build of the Tls runtime closure」 (`cargo build -p eml_runtime --features eml_runtime/tls`)、段「crate graph」、段「dependency edges of eml_gui」の検査を流す。段「crate graph」は`nix/crate-graph.sh --check`を流し、crate間の直接の辺とfeatureの表、crateの木の閉包を守る ([アーキテクチャ](architecture.md)の「crate の依存関係」)。段「dependency edges of eml_gui」は、`eml_gui`がワークスペースのどのcrateにも依存しないことと、`eml_cli`の既定の依存の木にnativeのtoolkitのcrate (`cxx`、`objc2`、`qt-build-utils`と、生成したWinUIのbindingだけが使う`windows-collections`、`windows-reference`、`windows-time`) が入らないことを`cargo tree`で守る。`gui-native`を足した木 (`--target all`) は1度書き出し、`cxx v`、`objc2 v`、WinUIの印の`windows-collections v`、`qt-build-utils v`がそれぞれ出ることを、crateごとの`grep -q`で確かめる。まとめて数えると、1つのtoolkitのcrateだけでも数が足りてしまうからである。LinuxとmacOSでは、段「fast-only code has no checked symbol」が、`cargo build --release -p eml_runtime --example fast_only`で組んだ実行ファイルを`nm -C`で調べ、記号に`Checked`を含むものが1つもないことを確かめる (「`eml_runtime`の検証」)。ubuntu-24.04では、同じビルドで時間の検査 (「性能のテスト」) も流す
 - `prof`: Linux (ubuntu-24.04と、aarch64のubuntu-24.04-arm) とmacOS (macos-15) で、プロファイル用のビルド (`--config .cargo/prof.toml --target-dir target/prof`。[コンパイラの構成](architecture.md)の「リポジトリ」) の`cargo clippy --all-targets -- -D warnings`と、`eml_prof`、`eml_sched`、`eml_runtime`、`eml_native`、`eml_jit`、`eml_cli`、`eml_test_support`の`cargo nextest run`を流す。`cfg(eml_prof)`のときだけあるテストはここで流れ、`test`のジョブには入らない。`gui-native`とQtは使わない。ubuntu-24.04では、段「frame pointers of the profiling build」が、既定とプロファイル用の`cargo build --release -p eml_cli`の`eml`を`objdump -d`で調べ、フレームの記録を作る`mov    %rsp,%rbp`の数が既定で5000未満、プロファイル用で15000以上であることを確かめる。同じビルドで時間の検査 (「性能のテスト」) も流す。どのOSでも、段「handler path of eml_prof」がプロファイル用のreleaseの`eml`で`nix/prof-handler.sh`を流す (「`eml_prof`の検証」)。段「separation of the two builds」は、既定とプロファイル用の`cargo build --release -p eml_cli`の`eml`を`nm`で調べ、プロファイル用のものだけがハンドラ`eml_prof_on_sigprof`を持つことを確かめる。段「sampled suites」は、`EML_TEST_PROF`を渡して`eml_jit`と`eml_cli`の`ui::`のテストを`cargo test`で流し、残ったサンプルを`the_sampled_runs_left_samples`で確かめる。どのOSでも流す (「`eml_prof`の検証」)。`test`のジョブを待たない
 - `explore`: Linux (ubuntu-24.04)で、`eml_steps`の網羅のexplorerの行 (「`eml_steps`の検証」) を、分けずに1つのrunnerで流す。`test`のジョブを待たないので、ふだんのテストが落ちてもexplorerは流れる
-- `stress`: Linux (ubuntu-24.04)で、`run/par/`をネイティブのコードで繰り返し流すstressのテストの行を流す。`test`のジョブを待たない
+- `stress`: Linux (ubuntu-24.04)で、`run/par/`をネイティブのコードで繰り返し流すstressのテストの行と、継ぎ目の大きなコーパスの行を流す。`test`のジョブを待たない
 - `gui-native`: macOS (macos-15)、Linux (ubuntu-24.04)、Windows (windows-2025) で、`eml_cli`の`gui-native` (`eml_runtime`の`gui-native`を有効にする) を足した`cargo clippy --all-targets -- -D warnings`と`cargo nextest run`を流す。`eml_runtime`の`gui-native`は、`crates/eml_runtime/tests/gui_native.rs`のうちnativeのbackendの下でだけ組むテストを流す。nativeのGUIのbackendを組んでつなぐことを確かめるジョブで、テストはどれもstubで流れ、画面を開かない (「GUIの手での確認」)。テストは開発機と同じくプロセスのメインのスレッドで走らないので、AppKit、Qt、WinUIのbackendはテストの中では作れない。WindowsではWindows App SDKのファイルなしに組み、`eml_gui`のbootstrapのテストは、runnerにruntimeがなければ文言がMicrosoftの配布のページを示すことを確かめ、あれば`skipped: the Windows App SDK 2 runtime is installed`と書いて通る。Windowsでは、この行をログに出すため、別の段でこのテストだけを`--no-capture`でもう1度流す。全体の実行には`--no-capture`を付けない。nextestがテストを1つずつ流すようになるからである。Linuxでは、Qt 6の入ったdevShell `.#base`を通して流す。rustcはx86_64のLinuxで既定に自分のLLDでリンクし、nixのldのラッパーを通らないので、Qtとlibstdc++へのRUNPATHが付かない。そこでdevShellと`nix build`は`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-Clinker-features=-lld`でラッパーのldに戻し、ラッパーがRUNPATHを付ける
 - `aot`: `test`と同じ4つのrunnerで、実行系のライブラリを組むprofile `rtlib` (fat LTO。[ネイティブの実行系](../spec/native.md)の「実行系のライブラリ」) を使い、ABIの識別子のテスト`cargo test -p eml_runtime --profile rtlib --lib abi::`を、ライブラリの4つの変種のfeature (なし、`tls`、`gui-native`、`tls,gui-native`) で1段ずつ流す。`--lib`を付けるのは、`abi::`のテストがlibの単体テストにあり、結合テストのバイナリは1つも流さないのに、fat LTOでコンパイラ全体をリンクするためである。ふつうのテストとプロファイル用のビルドのテストは、どちらもdevプロファイルなので、最適化したビルドで`abi::text()`がリテラルと合うことは、ここで確かめる。続けて`bash nix/runtime.sh`で実行系のディレクトリを組み、unixでは`bash nix/runtime.sh --prof`で双子も組んでから、`aot::`のテストをnextestで流す (「組んだアプリのテスト」)。キャッシュのない実行では、`nix/runtime.sh`の手順の時間が、ライブラリを冷えた状態から組む時間である。キャッシュは`target/`を戻すので、mainがキャッシュを保存した後の実行では冷えた状態にならない。dep-infoの入力の確かめも、macOSとWindowsではここで流れる。LinuxではQt 6をaptの`qt6-base-dev`で入れ、devShellを通さない。fat LTOのビルドは遅いので、ジョブの時間の上限は90分にする。ubuntu-24.04では、最後の段「gui link without development packages」が、新しい`ubuntu:24.04`のコンテナで、リポジトリの根を読むだけの作業ディレクトリにして`nix/gui-link-check.sh`を流す。スクリプトは`gcc`、`libc6-dev`、`libqt6widgets6`だけを入れ、前の段が組んだ`target/debug/eml`で`tests/ui/run/gui/counter.em`を`--profile gui`で組む。リンクが成功し、組んだアプリの`ldd`に`not found`がなく、`libQt6Widgets.so.6`があることを求める。Qtの開発用のパッケージがない機械で、toolkitを呼ぶアプリのQtの参照が解けることを確かめる。コンテナの中ではcargoを流さない。ソースの時刻の変わった写しの上で`target/`を組み直すと、ABIの識別子の後半がソースと合わなくなりうるためである
 - `nix-build`: Linux (ubuntu-24.04) で`nix build -L`を流す。パッケージは`nix/dist.sh`で`eml_cli`を`gui-native`を足したreleaseで組み、実行系のライブラリも組んで置き、組み立ての中でテストを流す (「nix build の中で流さないテスト」)。入れた後の検査で、入れた`eml`でhello worldを組んで動かす ([配布とGUIの前提](distribution.md)の「配布物の配置」)。10分を超えるので、ほかのジョブと並べて自分のジョブで流す。`-L`は組み立ての出力をログに出す。続けて、プロファイル用のパッケージ`.#eml-prof`を組み、`result-prof/bin/.eml-wrapped`の`mov    %rsp,%rbp`の数が15000以上であることを確かめる。さらに、`result/bin/.eml-wrapped`が`libQt6Widgets.so.6`に動的にリンクすること (`readelf -d`) と、`result`と`result-prof`に`libQt6*`、`*.dll`、`*.msix`、`runtime-prof`がないことを確かめる
@@ -1062,7 +1058,7 @@ Windows 11では、Microsoftから入れたWindows App SDK 2のruntime (`Get-App
 
 `.github/workflows/release.yml`は、リリースのアーカイブを組むワークフローで、`ci.yml`とは別に流れる ([配布とGUIの前提](distribution.md)の「リリース」)。pull requestで流れるのは、ワークフロー、`nix/dist.sh`、`nix/runtime.sh`、`nix/dist-check.sh`、`nix/eml.entitlements`、`nix/variants.sh`、`.cargo/rtlib.toml`、`licenses/runtime/`の下、`rust-toolchain.toml`のどれかを変えたときだけである。そのときは4つのtargetで配布物を新しいチェックアウトから組み、`nix/dist-check.sh`で確かめてartifactに残す。Linuxでは、`ubuntu:22.04`のコンテナで組み、`gcc`、`libc6-dev`、`libqt6widgets6`だけの新しいコンテナで確かめるので、ジョブ`aot`の`nix/gui-link-check.sh`と同じく、Qtの開発用のパッケージのない機械で`gui`のアプリをリンクできることも確かめる。キャッシュは使わない。リリースを作るのは、`v*`のtagのpush (下書き) と、mainで毎日流れるnightly (prerelease) である。
 
-CIが時間を見るのは、時間の検査 (「性能のテスト」) だけである。テストの1秒の条件とMiriのCPU時間の予算は開発機で確かめ、runnerの速さに合わせて緩めない。ほかの手順では、nextestがテストを止める60秒 (自分のoverrideを持つ網羅のexplorerとstressの行のテストを除く。「性能のテスト」) が1秒の条件より十分に長い。落ちたテストは流し直さない。合否が速さや順序で変わるテストは、流し直しで隠さずに直す。CIが`#[ignore]`を付けたテストを流すのは、ここに挙げる行だけである。行ごとにコマンド、ジョブ、時間を書く: `eml_steps`の網羅のexplorer (`cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)'`。ubuntu-24.04の`explore`のジョブで、分けずに1つのrunnerで流す。テストは`exhaustive_the_end_stays_reachable`と`exhaustive_three_workers_keep_progress_past_a_stop`の2つで、開発機ではnextestがそれらを並べて流し、全体で15秒かかる。nextestは`.config/nextest.toml`のoverrideで1つのテストを15分で止め、ジョブの時間の上限は30分)。`run/par/`のstressのテスト (`cargo nextest run -p eml_cli --release --run-ignored only -E 'test(stress::par_at_eight_workers_checked)'`。ubuntu-24.04の`stress`のジョブで、開発機で9秒、2コアに絞ると20秒。nextestは`.config/nextest.toml`のoverrideで10分で止め、ジョブの時間の上限は30分) は、`-- workers: skip`の印のない`run/par/`の各ファイルを、2つと8つのworkerの検査モードと速いモードで20回ずつ流し、1つのworkerの逐次の検査モードのrunと比べる。比べるのは出力、標準エラー、書いたファイル、終わり方で、検査モードのrunは`ui::run_workers`と同じ`RunStats`の欄も比べる (「workerとseed」)。検査モードのrunは終わりの検査で、速いモードのrunはcensusで終わる。`bench/`の計測はCIで流さない。`nix/winui-bindings.sh`はメタデータとcrateをネットワークから取るので、CIで流さない。WinUIのbackendが使うAPIかメタデータの版を変えたときに手で流し、`--check`で比べる ([コンパイラの構成](architecture.md)の「`eml_gui`の内部」)。`nix build`は`nix-build`のジョブ (x86_64のLinux) でだけ流し、aarch64-darwinの`nix build`は手で確かめる。
+CIが時間を見るのは、時間の検査(「性能のテスト」)だけである。テストの1秒の条件とMiriのCPU時間の予算は開発機で確かめ、runnerの速さに合わせて緩めない。ほかの手順では、nextestがテストを止める60秒(自分のoverrideを持つ網羅のexplorerとstressの行のテストを除く。「性能のテスト」)が1秒の条件より十分に長い。落ちたテストは流し直さない。合否が速さや順序で変わるテストは、流し直しで隠さずに直す。CIが`#[ignore]`を付けたテストを流すのは、ここに挙げる行だけである。行ごとにコマンド、ジョブ、時間を書く: `eml_steps`の網羅のexplorer (`cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)'`。ubuntu-24.04の`explore`のジョブで、分けずに1つのrunnerで流す。テストは`exhaustive_the_end_stays_reachable`と`exhaustive_three_workers_keep_progress_past_a_stop`の2つで、開発機ではnextestがそれらを並べて流し、全体で15秒かかる。nextestは`.config/nextest.toml`のoverrideで1つのテストを15分で止め、ジョブの時間の上限は30分)。`run/par/`のstressのテスト(`cargo nextest run -p eml_cli --release --run-ignored only -E 'test(stress::par_at_eight_workers_checked)'`。ubuntu-24.04の`stress`のジョブで、開発機で9秒、2コアに絞ると20秒。nextestは`.config/nextest.toml`のoverrideで10分で止める)は、`-- workers: skip`の印のない`run/par/`の各ファイルを、2つと8つのworkerの検査モードと速いモードで20回ずつ流し、1つのworkerの逐次の検査モードのrunと比べる。比べるのは出力、標準エラー、書いたファイル、終わり方で、検査モードのrunは`ui::run_workers`と同じ`RunStats`の欄も比べる(「workerとseed」)。検査モードのrunは終わりの検査で、速いモードのrunはcensusで終わる。継ぎ目の大きなコーパス(`cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^front_corpus::/)'`。同じ`stress`のジョブで、開発機で16秒。nextestは`.config/nextest.toml`のoverrideで10分で止め、ジョブの時間の上限は45分)は、`front_corpus::`のテストを1つずつ別のプロセスで流す。`bench/`の計測はCIで流さない。`nix/winui-bindings.sh`はメタデータとcrateをネットワークから取るので、CIで流さない。WinUIのbackendが使うAPIかメタデータの版を変えたときに手で流し、`--check`で比べる([コンパイラの構成](architecture.md)の「`eml_gui`の内部」)。`nix build`は`nix-build`のジョブ(x86_64のLinux)でだけ流し、aarch64-darwinの`nix build`は手で確かめる。
 
 アクションはcommitのSHAで固定し、バージョンの名前をコメントに書く。runnerのimageは名前で固定し、上げるのは手で行う。nixのストアはキャッシュしない。devShell `.#base`は、ふだんのdevShellからVerusとverusfmtを除いたものである。Verusのreleaseのzip (約490 MB) はflakeのinputで、それを使うshellに入るときだけ取るので、Verusを使わないジョブは`.#base`を通して取得を省く。install-nix-actionには`GITHUB_TOKEN`を渡し、`github:`のinputの取得が率の制限に当たらないようにする。tokenはnix.confに入ってジョブの中で動くものから読めるが、権限は`contents: read`だけで、ジョブとともに切れるので受け入れる。cargoの依存のビルドをキャッシュするのは、`test`と`prof`と`explore`と`stress`と`aot`のジョブと、devShellを通さない`gui-native`のジョブ (macOSとWindows) だけで、保存するのはmainの実行だけである。ワークフローは`CARGO_PROFILE_DEV_DEBUG=line-tables-only`を置き、devプロファイルのdebug情報を行の表だけにする。CIは変数の単位のdebug情報を使わず、ビルドの時間と`target`の大きさが減るからである。panicのbacktraceはファイルと行を保つ。ワークフローを変えたら、`nix shell nixpkgs#shellcheck -c nix run nixpkgs#actionlint -- .github/workflows/ci.yml .github/workflows/release.yml`で検査する。
 
@@ -1145,6 +1141,7 @@ cargo nextest run --release -p eml_types --test integration --run-ignored ignore
 cargo nextest run --release -p eml_hir --test integration --run-ignored ignored-only scaling::     # 名前の表を作る時間の伸び (性能のテスト)
 cargo nextest run --release -p eml_core_ir --test integration --run-ignored ignored-only instances::   # 単相化の lower の時間の伸び (性能のテスト)
 cargo nextest run --release -p eml_lir --test integration --run-ignored ignored-only borrow::   # 借用のパスの時間 (性能のテスト)
+cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^front_corpus::/)'   # 継ぎ目の大きなコーパス (1テスト1プロセスで流す。継ぎ目のテスト)
 cargo nextest run -p eml_core_ir --test integration --run-ignored only --no-capture -E 'test(=lowering::faulting_extern_positions)' 2>/dev/null | grep '^fault '   # UIプログラムごとの、reuseの後のLIRで失敗しうるexternの文の関数、extern、位置。各行は`fault <プログラム>`、関数、extern、`パス:行:列`(位置がなければ`-`)をタブで区切る。文の位置の持ち方を変えたときに、変える前と後の出力を比べる (`| sha256sum`で比べやすい)
 cargo nextest run -p eml_cli --test integration --run-ignored only --no-capture -E 'test(=bench::origins_do_not_change_the_code)'   # `bench/`のどのプログラムも両方のモードで出どころの表を求めて読み込み、表がコードを変えないことと、符号にした表がコード全体の0.6倍以下であることを確かめて、数を書く。dev profileで流す (ネイティブのコードの検証)
 bench/run.sh                                                                   # 基準のプログラムのプロセス全体とロードの命令の数、実行の分、実時間、--statsの仕事の数 (Linux、valgrind、release。計測の基準の「命令の数の測り方」)

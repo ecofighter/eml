@@ -163,6 +163,10 @@ pub(crate) fn rewrite(
         Some(_) => handled_closures(function),
         None => FxHashSet::default(),
     };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "集合に集めるだけで、回る順は結果に届かない"
+    )]
     let mut rewriter = Rewriter {
         uses: uses(function),
         virtuals: opened.keys().copied().collect(),

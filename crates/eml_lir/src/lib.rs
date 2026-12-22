@@ -9,8 +9,13 @@ use eml_extern::{CFunction, CHandleType, ExternRef, FunctionRow};
 pub use eml_extern::{FloatBits, Mark, OpRet, Repr, StructId};
 use rustc_hash::FxHashMap;
 
+/// LIRのテキストの継ぎ目の版。継ぎ目の要約値が名指す。サンプルのテキストに見えない変更、つまりLIRの構文の意味、読み手が
+/// 受け付けるテキスト、継ぎ目の手順を変えるときに手で上げる(docs/spec/lir.mdの「テキストの形」、docs/spec/seam.mdの「要約値」)。
+pub const LIR_VERSION: u32 = 1;
+
 mod borrow;
 mod boxing;
+mod canon;
 pub mod check;
 mod contract;
 mod flatten;
@@ -18,11 +23,10 @@ pub mod liveness;
 pub mod origins;
 mod perceus;
 mod pipeline;
-mod pretty;
 mod prim;
 pub mod reuse;
 pub mod syntax;
-mod text;
+pub mod text;
 mod trusted;
 pub mod unwind;
 mod variants;
@@ -30,15 +34,14 @@ mod verify;
 
 pub use borrow::borrow;
 pub use boxing::boxing;
+pub use canon::canonical;
 pub use contract::contract;
 pub use flatten::flatten;
 pub use origins::{At, Scope, ScopeId, Source, SourceId, SourceKind, Span};
 pub use perceus::perceus;
 pub use pipeline::{Pass, passes_until};
-pub use pretty::{pretty, pretty_with_origins};
 pub use prim::{Immediates, Prim, PrimRow, Step};
 pub use reuse::reuse;
-pub use text::parse;
 pub use trusted::Trusted;
 pub use verify::{verify, verify_borrowed, verify_flattened, verify_lowered, verify_scopes};
 
@@ -54,8 +57,8 @@ pub struct Program {
     /// 文字列リテラルの定数表。`ConstString`と`CasePattern::String`が添字で引く。コード生成は項目ごとに
     /// 凍結した領域の物体を1つ作り、`ConstString`はその物体の参照を1つ作る (docs/spec/native.mdの「値と定数」)。
     pub strings: Vec<String>,
-    /// データの配置の表。`con`、`switch`、`unpack`、`release` が `LayoutId` で引く。translate は最初に使った順に入れる
-    /// (docs/spec/core-ir.md の「translate の配置」)。
+    /// データの配置の表。`con`、`switch`、`unpack`、`release`が`LayoutId`で引く。表の順は作業のためのもので、
+    /// `eml_core_ir::lower`の出力では正規形の順である(docs/spec/lir.mdの「正規形」)。
     pub layouts: Vec<Layout>,
     /// 構造体の形の表。`Repr::Struct` の番号が引く。
     pub structs: Structs,
@@ -991,7 +994,18 @@ pub struct Structs {
     /// 形ごとの葉 (`leaves`)。入れ子の形は外の形より先に登録するので、登録するときに求めておける。開くパスと
     /// translate が変数ごとに引くので、引くたびに並びを作らないためである。
     leaves: Vec<Vec<(Repr, Mark)>>,
+    /// 形ごとの深さ。`leaves`と同じく、入れ子の形が先に登録されているので登録するときに求まる。
+    depths: Vec<usize>,
 }
+
+/// 構造体の形の入れ子の深さの上限。形を作る所はこれを守り、パスとverifierの形の深さについての再帰はこれで
+/// 抑えられる(docs/spec/lir.mdの「構造体の形」)。
+pub const MAX_STRUCT_DEPTH: usize = 16;
+
+/// プログラムが宣言するか自由に書ける並び(関数の引数と`rets`、ブロックの引数、配置のコンストラクタのフィールド、
+/// `apply`の引数)の長さの上限。エンジンはこれらをブロックの引数と命令の結果にし、16ビットで番号を振る。下ろしが
+/// 自分の引数を足すので、その半分にする(docs/spec/lir.mdの「verifier」)。
+pub const MAX_LIST: usize = 32_768;
 
 impl Structs {
     pub fn intern(&mut self, shape: StructShape) -> StructId {
@@ -1000,17 +1014,23 @@ impl Structs {
         }
         let id = StructId(self.shapes.len() as u32);
         let mut leaves = Vec::new();
+        let mut depth = 1;
         for &(repr, mark) in &shape.fields {
             match repr {
-                Repr::Struct(inner) => leaves.extend(
-                    self.leaves(inner)
-                        .iter()
-                        .map(|&(leaf, inner_mark)| (leaf, inner_mark.meet(mark))),
-                ),
+                Repr::Struct(inner) => {
+                    depth = depth.max(1 + self.depth(inner));
+                    leaves.extend(
+                        self.leaves(inner)
+                            .iter()
+                            .map(|&(leaf, inner_mark)| (leaf, inner_mark.meet(mark))),
+                    )
+                }
                 _ => leaves.push((repr, mark)),
             }
         }
+        debug_assert!(depth <= MAX_STRUCT_DEPTH, "struct shape nests {depth} deep");
         self.leaves.push(leaves);
+        self.depths.push(depth);
         self.shapes.push(shape.clone());
         self.ids.insert(shape, id);
         id
@@ -1030,6 +1050,12 @@ impl Structs {
     /// 当てたものである (docs/spec/lir.md の「構造体の形」)。
     pub fn leaves(&self, id: StructId) -> &[(Repr, Mark)] {
         &self.leaves[id.0 as usize]
+    }
+
+    /// 形の入れ子の深さ。構造体のフィールドがなければ1で、あれば構造体のフィールドの深さの最大に1を足す
+    /// (docs/spec/lir.mdの「構造体の形」)。
+    pub fn depth(&self, id: StructId) -> usize {
+        self.depths[id.0 as usize]
     }
 
     /// 開いた後の葉の語の数。`unit` の葉は語を持たないので数えない。
@@ -1333,19 +1359,19 @@ impl fmt::Display for VerifyError {
 impl std::error::Error for VerifyError {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseError {
+pub struct ReadError {
     /// 1 から数える行の番号。
     pub line: usize,
     pub message: String,
 }
 
-impl fmt::Display for ParseError {
+impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "line {}: {}", self.line, self.message)
     }
 }
 
-impl std::error::Error for ParseError {}
+impl std::error::Error for ReadError {}
 
 #[cfg(test)]
 mod tests {

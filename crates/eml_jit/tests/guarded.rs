@@ -15,6 +15,7 @@ use crate::common::native::{self as common, agree, called_in_checked, clif, nati
 #[test]
 fn a_text_length() {
     let text = "\
+entry f
 fn f(borrowed s.0: obj) -> int {
   let n.1: int = extern std.String.byte_length(s.0)
   return n.1
@@ -120,6 +121,7 @@ fn f(borrowed s.0: obj) -> int {
 #[test]
 fn an_array_length() {
     let text = "\
+entry f
 fn f(borrowed a.0: obj) -> int {
   let n.1: int = extern std.Array.length(a.0)
   return n.1
@@ -225,6 +227,7 @@ fn f(borrowed a.0: obj) -> int {
 #[test]
 fn an_unboxed_length() {
     let text = "\
+entry f
 fn f(borrowed a.0: obj) -> int {
   let n.1: int = extern std.UnboxedArray.length(a.0)
   return n.1
@@ -331,6 +334,7 @@ fn f(borrowed a.0: obj) -> int {
 #[test]
 fn a_byte() {
     let text = "\
+entry f
 fn f(i.0: int, borrowed s.1: obj) -> int {
   let b.2: int = extern std.String.byte_at(i.0, s.1) @\"main.em\":1:1
   return b.2
@@ -482,6 +486,7 @@ fn f(i.0: int, borrowed s.1: obj) -> int {
 #[test]
 fn a_char() {
     let text = "\
+entry f
 fn f(i.0: int, borrowed s.1: obj) -> int {
   let c.2: int = extern std.String.char_at(i.0, s.1) @\"main.em\":1:1
   return c.2
@@ -637,6 +642,7 @@ fn f(i.0: int, borrowed s.1: obj) -> int {
 #[test]
 fn an_index() {
     let text = "\
+entry f
 fn f(i.0: int, n.1: int) -> unit {
   let u.2: unit = extern core.Prelude.check_index(i.0, n.1) @\"main.em\":1:1
   return u.2
@@ -788,6 +794,7 @@ fn f(i.0: int, n.1: int) -> unit {
 #[test]
 fn an_int_get() {
     let text = "\
+entry f
 fn f(borrowed a.0: obj, i.1: int) -> int {
   let x.2: int = extern \"std.UnboxedArray.Unboxed Int.get\"(a.0, i.1) @\"main.em\":1:1
   return x.2
@@ -941,6 +948,7 @@ fn f(borrowed a.0: obj, i.1: int) -> int {
 #[test]
 fn a_float_get() {
     let text = "\
+entry main
 fn main() -> unit {
   return ()
 }
@@ -1096,6 +1104,7 @@ fn f(borrowed a.0: obj, i.1: int) -> float {
 #[test]
 fn a_boxed_get() {
     let text = "\
+entry f
 fn f(borrowed a.0: obj, i.1: int) -> tobj {
   let x.2: tobj = extern std.Array.get(a.0, i.1) @\"main.em\":1:1
   return x.2
@@ -1276,6 +1285,7 @@ fn f(borrowed a.0: obj, i.1: int) -> tobj {
 #[test]
 fn an_int_set() {
     let text = "\
+entry f
 fn f(a.0: obj, i.1: int, x.2: int) -> obj {
   let b.3: obj = extern \"std.UnboxedArray.Unboxed Int.set\"(a.0, i.1, x.2) @\"main.em\":1:1
   return b.3
@@ -1440,6 +1450,7 @@ fn f(a.0: obj, i.1: int, x.2: int) -> obj {
 #[test]
 fn a_float_set() {
     let text = "\
+entry f
 fn f(a.0: obj, i.1: int, x.2: float) -> obj {
   let b.3: obj = extern \"std.UnboxedArray.Unboxed Float.set\"(a.0, i.1, x.2) @\"main.em\":1:1
   return b.3
@@ -1604,6 +1615,7 @@ fn f(a.0: obj, i.1: int, x.2: float) -> obj {
 #[test]
 fn a_boxed_set() {
     let text = "\
+entry f
 fn f(a.0: obj, i.1: int, x.2: tobj) -> obj {
   let b.3: obj = extern std.Array.set(a.0, i.1, x.2) @\"main.em\":1:1
   return b.3
@@ -1993,6 +2005,7 @@ fn program(body: &Body, functions: &str) -> String {
     format!(
         "\
 layout (,) {{ (,)(tobj, tobj) }}
+entry entry$main
 {functions}
 fn entry$main() -> unit {{
 {}
@@ -2758,6 +2771,7 @@ fn call_in(mode: CompileMode, text: &str, name: &str, args: &[Arg]) -> Vec<Arg> 
 #[test]
 fn float_gets_keep_nan_payloads() {
     let text = "\
+entry main
 fn main() -> unit {
   return ()
 }
@@ -3197,6 +3211,7 @@ fn a_set_through_one_of_two_references_keeps_the_other() {
 #[test]
 fn float_sets_keep_nan_payloads() {
     let text = "\
+entry main
 fn main() -> unit {
   return ()
 }

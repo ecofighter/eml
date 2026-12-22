@@ -41,6 +41,10 @@ impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             BuildError::Unsupported => f.write_str("native code is not supported on this machine"),
+            // セッションのエフェクトの数は、検査を通ったプログラムでも超えうるので、文で書く
+            BuildError::Shape(Failure::Effects { .. }) => {
+                write!(f, "cannot lower the program: {}", Failure::TOO_MANY_EFFECTS)
+            }
             // 検査を通ったプログラムでは起きない内部の誤りなので、`Failure`の形をそのまま書く
             BuildError::Shape(failure) => write!(f, "cannot lower the program: {failure:?}"),
             BuildError::Module(message) => f.write_str(message),

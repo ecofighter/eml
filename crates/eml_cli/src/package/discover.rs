@@ -202,15 +202,15 @@ impl Entry {
         }
     }
 
-    /// このエントリのファイルと、`session`が読んだモジュールのファイルと、グラフのmanifestのファイル。1つのファイルの形には
-    /// manifestがない。`eml build`が出力の上書きを断るのに使う (docs/spec/build.mdの「コマンド」)。
-    pub fn read_files(&self, session: &crate::Session) -> Vec<PathBuf> {
+    /// このエントリのファイルと、答えた鍵`read`のモジュールのファイルと、グラフのmanifestのファイル。1つのファイルの形には
+    /// manifestがない。`eml build`が出力の上書きを断るのに使う(docs/spec/build.mdの「コマンド」)。`read`は直接の道でも
+    /// `--front`の道でもバックエンド自身の答えの表なので、どちらの道でも同じファイルを守る。
+    pub fn read_files(&self, read: &[super::Key]) -> Vec<PathBuf> {
         let source = self.source();
         let mut files = vec![PathBuf::from(&self.shown)];
         files.extend(
-            session
-                .read_modules()
-                .filter_map(|(package, path, _)| source.file(package, path)),
+            read.iter()
+                .filter_map(|key| source.file(key.package, &key.path)),
         );
         if let Some(project) = &self.project {
             files.extend(project.manifests().iter().cloned());

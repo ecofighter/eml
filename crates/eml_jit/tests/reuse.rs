@@ -22,6 +22,7 @@ use crate::common::native::{
 /// 箱の番地では2つの道を見分けられないためである
 const TEXT: &str = "\
 layout P { P(obj, obj, int) }
+entry entry$main
 fn entry$main() -> unit {
   return ()
 }
@@ -465,6 +466,7 @@ fn release_frees_a_last_reference_and_drops_children() {
     let text = format!(
         "\
 layout P {{ P(obj, obj, int) }}
+entry entry$main
 {SHOW}fn take(x.0: obj) -> obj {{
   unpack x.0 P #0(a.1: obj, b.2: obj, n.3: int)
   release x.0 P #0(a.1, _, _)
@@ -533,6 +535,7 @@ fn a_token_is_reused_in_place() {
     let text = format!(
         "\
 layout P {{ P(obj, obj, int) }}
+entry entry$main
 {SHOW}{DUMP}{SWAP}fn entry$main() -> unit {{
 {make}  let q.10: obj = call swap(p.0)
   let u.11: unit = call dump(q.10)
@@ -574,6 +577,7 @@ fn a_token_of_another_constructor_is_rewritten() {
     let text = format!(
         "\
 layout T {{ A(obj, int), B(int, obj) }}
+entry entry$main
 {SHOW}fn flip(x.0: obj) -> obj {{
   switch x.0 T {{ #0(a.1: obj, n.2: int) -> b1, #1(m.3: int, c.4: obj) -> b2 }}
 b1:
@@ -618,6 +622,7 @@ fn an_empty_token_allocates() {
     let text = format!(
         "\
 layout P {{ P(obj, obj, int) }}
+entry entry$main
 {SHOW}{DUMP}{SWAP}fn entry$main() -> unit {{
 {make}  dup p.0
   let q.10: obj = call swap(p.0)
@@ -638,6 +643,7 @@ fn skipped_fields_keep_their_words() {
     let text = format!(
         "\
 layout P {{ P(obj, obj, int) }}
+entry entry$main
 {SHOW}{DUMP}fn repl(x.0: obj, c.1: obj) -> obj {{
   unpack x.0 P #0(a.2: obj, b.3: obj, n.4: int)
   let r.5: token = release x.0 P #0(a.2, _, _)
@@ -672,6 +678,7 @@ fn drop_token_frees_the_box() {
     let text = format!(
         "\
 layout P {{ P(obj, obj, int) }}
+entry entry$main
 {SHOW}{DUMP}fn first(x.0: obj) -> obj {{
   unpack x.0 P #0(a.1: obj, b.2: obj, n.3: int)
   let r.4: token = release x.0 P #0(a.1, _, _)
@@ -701,6 +708,7 @@ fn entry$main() -> unit {{
 fn unbox_struct_reads_leaves() {
     let text = "\
 layout V { V(float, obj, int, enum) }
+entry entry$main
 fn entry$main() -> unit {
   return ()
 }
@@ -731,6 +739,7 @@ fn release_unboxed_releases() {
     let text = format!(
         "\
 layout V {{ V(float, obj, int) }}
+entry entry$main
 {SHOW}fn entry$main() -> unit {{
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(5)
   let w.1: obj = con V #0(1.5, s.0, 7)
@@ -757,6 +766,7 @@ layout V {{ V(float, obj, int) }}
 /// 構造体の箱を受ける関数。`leaves`は借りた箱の葉を返し、`gone`は箱を`release unboxed`で手放す。
 const DUMMY: &str = "\
 layout V { V(float, obj, int) }
+entry entry$main
 fn entry$main() -> unit {
   return ()
 }
@@ -869,7 +879,7 @@ fn main() -> unit {
 
 #[test]
 fn a_unique_box_is_reused() {
-    let text = format!("{P}{SWAPPED}");
+    let text = format!("{P}entry main\n{SWAPPED}");
     assert_eq!(run_lir(&text), ("2\n1\n".to_string(), Ok(())));
     let stats = checked_stats(&text);
     // ダミーと最初の`P`の2回で、2つ目の`P`は確保しない
@@ -880,7 +890,8 @@ fn a_unique_box_is_reused() {
 #[test]
 fn a_shared_box_gives_an_empty_token() {
     let text = format!(
-        "{P}fn main() -> unit {{
+        "{P}entry main
+fn main() -> unit {{
   let a.0: obj = const \"1\"
   let b.1: obj = const \"2\"
   let p.2: obj = con P #0(a.0, b.1)
@@ -911,7 +922,8 @@ fn a_shared_box_gives_an_empty_token() {
 #[test]
 fn a_skipped_field_keeps_its_value() {
     let text = format!(
-        "{P}fn main() -> unit {{
+        "{P}entry main
+fn main() -> unit {{
   let a.0: obj = const \"1\"
   let b.1: obj = const \"2\"
   let p.2: obj = con P #0(a.0, b.1)
@@ -937,7 +949,8 @@ fn a_skipped_field_keeps_its_value() {
 #[test]
 fn a_skipped_field_is_written_when_the_token_is_empty() {
     let text = format!(
-        "{P}fn main() -> unit {{
+        "{P}entry main
+fn main() -> unit {{
   let a.0: obj = const \"1\"
   let b.1: obj = const \"2\"
   let p.2: obj = con P #0(a.0, b.1)
@@ -971,6 +984,7 @@ fn a_skipped_field_is_written_when_the_token_is_empty() {
 fn another_constructor_rewrites_the_header() {
     let text = format!(
         "{P}layout E {{ L(obj), R(obj, obj) }}
+entry main
 fn main() -> unit {{
   let a.0: obj = const \"1\"
   let b.1: obj = const \"2\"
@@ -1004,7 +1018,8 @@ b2:
 #[test]
 fn a_live_token_is_dropped_on_exit() {
     let text = format!(
-        "{P}fn main() -> unit {{
+        "{P}entry main
+fn main() -> unit {{
   let a.0: obj = const \"1\"
   let b.1: obj = const \"2\"
   let p.2: obj = con P #0(a.0, b.1)

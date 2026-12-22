@@ -23,8 +23,8 @@ EPの後のCore IRから写すLIRと、その実行の意味を定める。LIR�
 - LIR は、EP の後の Core IR を写したものである ([Core IR](core-ir.md) の「Core IR から LIR への変換」)。Core IR との違いは次の2つである
   - エフェクトの命令 (`perform`、`handle`、`resume`) と、呼び出しの `mask` を持たない。LIR の型にないので、EP の後に残っていないことを verifier でなく型で保証する
   - RCの命令 (`dup`、`decref`、`release`)、`box`と`unbox`、末尾呼び出し`tail`を持つ。どれもLIRのパス (boxの挿入、縮約、借用のパス、Perceus) だけが入れる。複数の値の`let`と`return`は開くパスと借用のパスの降格だけが、構造体の`unbox`は開くパスだけが入れる (下の「開く」と「借用の推論」)。tokenの命令はreuseのパスだけが入れる (下の「reuse」)。変換の直後のLIRはこれらを持たず、`passes_until`のエントリのverifierがそれを確かめる (下の「パスの順番」)
-- 関数は、名前、内部の関数かどうかの印 (`internal`)、一様な位置の始まり (`split`)、yieldしうるかの印 (`yields`)、エントリの関数の印 (`clause`)、変数の表、結果の並び (`rets`)、ブロックの列、スコープの表 (`scopes`。下の「出どころ」) を持つ。印と`split`はCore IRと同じ意味である ([Core IR](core-ir.md)の「`yields`の印」、下の「関数のABI」と「エントリの関数の印」)。boxの挿入は`split`と`clause`を読み、`internal`は読まない。`internal`はABIを決めない
-- プログラムは、関数、エントリ、始めの関数 (`root`。ないこともある。[Core IR](core-ir.md)の「変換の規則」)、文字列の表、配置の表、構造体の形の表、エフェクトの表、ファイルの表、ソースの表 (`sources`。下の「出どころ」)、Cの関数の表、Cのハンドルの型の表を持つ。Core IRのプログラムと同じ欄である。テキストの形では、Cの関数の行の後に`root <名前>`の行を書いて始めの関数を指す。テキストの形が名前で指すのは始めの関数で、エントリは指さない。エントリは`entry$main`という名前の関数で、なければ最初の関数である ([テスト戦略](../implementation/testing.md)の「LIR のテキストの形」)。LIRのパスはCの2つの表を変えずに写す。エフェクトの表は、`clause`のABI (操作のRepr) と、`evidence`のエントリの数と、`evv_mask`の項目のために持つ
+- 関数は、名前、内部の関数かどうかの印(`internal`)、一様な位置の始まり(`split`)、yieldしうるかの印(`yields`)、エントリの関数の印(`clause`)、変数の表、結果の並び(`rets`)、ブロックの列、スコープの表(`scopes`。下の「出どころ」)を持つ。印と`split`はCore IRと同じ意味である([Core IR](core-ir.md)の「`yields`の印」、下の「関数の ABI」と「エントリの関数の印」)。boxの挿入は`split`と`clause`を読み、`internal`は読まない。`internal`はABIを決めない
+- プログラムは、関数、エントリ、始めの関数(`root`。ないこともある。[Core IR](core-ir.md)の「変換の規則」)、文字列の表、配置の表、構造体の形の表、エフェクトの表、ファイルの表、ソースの表(`sources`。下の「出どころ」)、Cの関数の表、Cのハンドルの型の表を持つ。Core IRのプログラムと同じ欄である。テキストの形では、`entry <名前>`の行がエントリを、続く`root <名前>`の行が始めの関数を指す(下の「テキストの形」)。LIRのパスはCの2つの表を変えずに写す。エフェクトの表は、`clause`のABI (操作のRepr)と、`evidence`のエントリの数と、`evv_mask`の項目のために持つ
 - `Call::Par { left, right, pair }`は`par`のforkとjoinである。テキストの形は`par (,) #0(f.1, g.2)`である。`extern`と同じく、位置は命令でなく文の出どころが持ち、出どころの表示では後ろに書く (`par (,) #0(f.1, g.2) @"main.em":3:5`。下の「出どころ」)
   - `left` と `right` は `()` を受ける関数の値で、`apply` の呼ぶ値と同じく `tobj` の位置である。どちらも消費する
   - 結果は、2つの子の値を `pair` の構築子に入れた組で、`obj` である。`pair` は `tobj` のフィールドをちょうど2つ持つ構築子である
@@ -122,20 +122,7 @@ R1 と R2 から、ブロックの番号の順は辺の向きに沿った順 (�
 - 写しでも切り出しでもなく、パスが新しく作る関数は、根だけの表と位置のない出どころを持つ。薄い形の`<f>$uniform`は、`f`の根のソースを根に持つ
 - パスが関数や終端を取り出している間に置く代わりのものは、根のスコープの位置のない出どころを持ち、パスを出る前に置き換わる
 
-既定の表示 (`pretty`) は、出どころもスコープの行も書かない。`pretty_with_origins`は、関数の見出しの後にスコープの行を、文と終端の後ろに出どころを書き、`parse`はどちらも読む ([テスト戦略](../implementation/testing.md)の「LIR のテキストの形」)。
-
-```
-scope  := "scope" "s"N ":" ["std"] kind <文字列> [span] ["<-" origin]
-kind   := "function" | "local" <文字列> | "lambda" | "handle" | "clause" <文字列> | "return" | "guard" | "generated"
-span   := "@" <パス> ":" 行 ":" 列 ".." 行 ":" 列
-origin := "@" [<パス> ":" 行 ":" 列] ["s"N]
-```
-
-- スコープの行は`s0`から順に番号を書き、`s0`は`<-`を持たない。スコープの行は、ソースを番号でなく値で書く
-- 出どころの位置の行は`Loc`と同じく1から数えるので、`parse`は0行目の位置を拒む
-- 出どころは、位置とスコープの番号の少なくとも一方を書く。根のスコープの番号は書かず、`At::NONE`は何も書かない。`switch`の出どころは閉じ括弧の後に書く
-- 出どころを書かない文と終端は`At::NONE`を持つ。スコープの行のない関数は、関数と同じ名前の`generated`のソースだけを持つ表を受ける。ちょうどその表を持つ関数は、スコープの行を書かない
-- そのため、`extern`と`par`の文の後ろに`@"main.em":3:5`の形の位置だけを書いたテキストは、その位置を根のスコープの位置として読み、出どころの表示で同じテキストに戻る
+テキストの形では、関数の見出しの後にスコープの行を、文と終端の後ろに出どころを書く。その文法と規則は下の「テキストの形」にある。
 
 ### 値の表現
 
@@ -209,7 +196,7 @@ origin := "@" [<パス> ":" 行 ":" 列] ["s"N]
 - 定数 (`#N`、`()`、`Int`、`&f`) はどの印の位置にも渡せる。`None` を `lin` の引数に渡すことはよくある
 - 値の流れの比べでは、送り手と受け手を取り違えない。変数を別の変数に替える置き換え (展開の引数、`jump` の転送、複製の引数) は、渡すのでなく替えるので、印が等しいこと (または `at_least`) を求める
 - 印を使う検査は、V1、V2、作る所の検査の3つである (下の「Kind の印の検査」)。`unpack` と case で得たフィールドの印は、配置の表がフィールドの Kind を持たないので verifier は確かめず、translate を信用する。ヘッダの `lin` ビットが実行時に覆う ([オブジェクトモデル](object-model.md) の「`lin` ビット」)
-- テキストの形は、Repr の後に `unr` でないときだけ印を書く (`x.1: tobj lin`、`-> tobj poly`)。読み手は、書かなければ `unr` にし、`unr` と書いたら誤りにする。書き方を1つにするためである ([テスト戦略](../implementation/testing.md) の「LIR のテキストの形」)
+- テキストの形は、Reprの後に`unr`でないときだけ印を書く(`x.1: tobj lin`、`-> tobj poly`)。読み手は、書かなければ`unr`にし、`unr`と書いたら誤りにする。書き方を1つにするためである(下の「テキストの形」)
 
 ### データの配置
 
@@ -230,6 +217,7 @@ origin := "@" [<パス> ":" 行 ":" 列] ["s"N]
 - `Program.structs` は形の表で、`StructId` で引く。形 (`StructShape`) は、配置と、フィールドごとの Repr と Kind の印の組の列を持つ。フィールドの Repr は具体化した型から決まる。入れ子の構造体は、フィールドの Repr が `struct` になる。テキストの形では番号でなく中身を書く (`Vec3{float, float, float}`、`(,){int, obj lin}`)
 - 同じ中身の形は同じ番号にする (`Structs::intern`)。形は具体化した型から決まり、型はinstanceの名前に入っているので、名前が同じ関数はいつも同じABIになる。番号は1つのProgramの中だけで意味を持つ。配置の番号と同じである。形の番号はコードに残らないので、追記は引き直さない (下の「追記」)
 - 形の葉は、フィールドを深さ優先に順に並べたものである (`Structs::leaves`)。`unit` の葉も位置を保つために並びに入れ、語の数には数えない (`Structs::words`)。入れ子の構造体の葉の印は、葉の印とそれを含むフィールドの印の小さいほう (`Mark::meet`) である
+- 形の深さ(`Structs::depth`)は、構造体のフィールドがなければ1で、あれば構造体のフィールドの深さの最大に1を足したものである。表のどの形も、深さが16(`MAX_STRUCT_DEPTH`)以下である。形を作る所(translateと`read`)はこれを守り、`Structs::intern`はデバッグビルドで確かめる。パスとverifierの、形の深さについての再帰はこの上限で抑えられる
 - 互換 (`Structs::compatible`) は、形の骨組み (配置と、葉の Repr) が同じときだけ真である。正確な位置の比べ (`Structs::same`) も骨組みで比べる。印は Repr の比べに入れず、葉ごとに印の規則 (上の「Kind の印」) で比べる。状態を渡す形の複製が値の印から作る形と、型から作る形とで、印だけが違うことがあるためである ([Core IR](core-ir.md) の「handler の複製」)
 - 構造体は `tobj` とも `obj` とも命令なしで行き来しない。一様な位置へは、構造体の型の配置の箱に入れて渡す。箱はいつもヒープの物体なので、箱の Repr は `obj` である。箱のフィールドは配置の宣言した Repr を持つ。`(Int, Float)` の箱のフィールドはどちらも `tobj` なので葉を `box` してから入れ、`Vec3` の箱のフィールドは宣言どおり `float` なので葉をそのまま入れる
 - 構造体は extern の行と操作の表に現れない。どちらも構造体の型の位置を `obj` にする
@@ -280,7 +268,7 @@ origin := "@" [<パス> ":" 行 ":" 列] ["s"N]
   - 薄い形の `call f` には yield の確認がない。yield 中は `f` がダミーを返し、変種はそれを箱に入れて返す (下の「ダミーの値」)。変種のフレームは κ に入らず、再開した値は κ を通って `apply` に一様な値として届く ([Core IR](core-ir.md) の「yield の確認のない呼び出しの後」)
   - 元の関数は、値としてしか参照されなくても残す。名前で追記する REPL が、名前で関数を引くためである
 - エントリの関数の印 (`clause`) を持つ関数は、`split`でなく操作のABIに合わせる (下の「box の挿入」)。捕獲は一様なReprで持つ。`evidence`のエントリとして参照されるが、`apply`では呼ばれないので、変種を作らない
-- 内部の関数かどうかの印 (`internal`) は ABI を決めない。`optimize` が包む関数を形で見分けるときと、複製の印を写すときにだけ読む ([Core IR](core-ir.md) の「包む関数」と「鍵と名前」)。テキストの形では、内部の関数を `internal fn main$lambda3(..)` と書く ([テスト戦略](../implementation/testing.md) の「LIR のテキストの形」)
+- 内部の関数かどうかの印(`internal`)はABIを決めない。`optimize`が包む関数を形で見分けるときと、複製の印を写すときにだけ読む([Core IR](core-ir.md)の「包む関数」と「鍵と名前」)。テキストの形では、内部の関数を`internal fn main$lambda3(..)`と書く(下の「テキストの形」)
 - テキストの形では、`split` を `fn` の直前に `uniform from N` と書く。`split` のない関数には書かない (`internal uniform from 0 fn main$handle1(..)`)
 - ABIは具体化した型と`split`だけで決まり、どちらも名前で決まる。そのため、名前が同じ関数はいつも同じABIになる。`split`を外す規則は、ラムダを参照しうるコード (親の関数と、名前を引く`optimize`の複製) だけを見るので、そのコードも名前で決まる。変種の形も`f`と、`f`から末尾でたどる関数のコードだけで決まる。`optimize`はほかの定義に本体を展開し、既知の閉包への`apply`を直接の呼び出しにするので、ある関数を直接呼ぶ定義と値として使う定義は、プログラムごとに変わる。プログラム全体の使い方でABIを決めると、名前が同じ関数のABIがプログラムによって変わる。名前で追記するREPLでは、古い入力の関数と食い違う (下の「追記」)。ネイティブ化では、翻訳した関数を使い回せなくなる
 - クロージャの呼び出しの規約は変えない。共有されたクロージャへの `apply` は、中身を写す (Lean の `pap` と同じ)
@@ -351,6 +339,148 @@ origin := "@" [<パス> ":" 行 ":" 列] ["s"N]
 - 保証は IR の形についての文である。呼び出しの値が、文を持つ合流のブロックを通って `return` に届く形 (`let r = if n == 0 then 0 else f (n - 1) in let s = "unused" in r`) は、末尾の位置の呼び出しでなく、保証の外にある ([実装の現在地](../implementation/status.md) の「実行の費用」)
 - 後のパスも、この例外のほかはこの保証を保つ。借用のパスが降格するのは、呼ばれる関数が`open`でない末尾呼び出しだけである。元の関数の末尾呼び出しの輪の中の末尾呼び出しは降格を要さず、`open`な関数への末尾呼び出しは代わりに写しへ向ける (下の「借用の推論」)
 
+### テキストの形
+
+LIRのプログラムは、書き手`eml_lir::text::write`と読み手`eml_lir::text::read`の組で、テキストに書き、テキストから読む。どちらもIRごとに1つで、Core IRの組は`eml_core_ir::text::{write, read}`である([Core IR](core-ir.md)の「テキストの形」)。字句と、アトム、Repr、配置、エフェクトの宣言、関数の名前の読み書きは、2つのIRが`eml_lir::syntax`の部品を共有する。書き手は出どころをいつも書き、どの値も綴りは1つである。読み手は書き手が書く綴りだけを受け、書き手が書かない綴りを、下の「字句」と「文法」が挙げる所で断る。
+
+```
+layout core.Prelude.Bool { False, True }
+entry f
+fn f(x.0: int) -> int {
+  let c.1: enum = extern "core.Prelude.Ord Int.<"(x.0, 10)
+  switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+b1:
+  jump b3(x.0)
+b2:
+  let t.2: int = extern "core.Prelude.Num Int.+"(x.0, 1) @"main.em":2:20
+  jump b3(t.2)
+b3(t.3: int):
+  return t.3
+}
+```
+
+`eml_lir::LIR_VERSION`は、継ぎ目の版である。サンプルのテキストに見えない変更、つまりLIRの構文の意味、読み手が受け付けるテキスト、継ぎ目の手順を変えるときに手で上げる。文法と正規形の見える変更は、継ぎ目の要約値が捕まえる([継ぎ目](seam.md)の「要約値」)。
+
+#### 字句
+
+- 字句はASCIIで決める。文字列の外のテキストは、ASCIIの0x21〜0x7Eの字、空白、LFだけからなる。ほかの字(TAB、CR、非ASCIIの字)は読みの誤りである(``"\t" outside a string; only printable ASCII, spaces and newlines are allowed there``)。語は空白とLFで区切る。`( ) { } [ ] ,`と、文字列を始める`"`も語を終える
+- 文字列は`eml_extern::text::quote`が書き、`eml_extern::text::unquote`が読む。文字列の定数、引用した名前、パス、`cfn`と`chandle`の欄、ソースの名前は、どれもこの綴りを使う。`quote`は`"`を`\"`に、`\`を`\\`に、LFを`\n`に、CRを`\r`に、TABを`\t`に、NULを`\0`に、ほかのU+0001〜U+001FとU+007Fを`\u{h}`(小文字の16進で、先頭に0を書かない)にし、ほかのどのスカラー値もそのまま書く。`unquote`はちょうどこの逃がしを受け、生の制御文字、`\'`、そのまま書ける字の`\u{…}`を断る(`a string is not closed or is not written as `quote` writes it`)
+- 関数の名前と、`extern`の後に書くexternと`cfn`の名前は、空でなく、どの字も0x21〜0x7Eにあり、`( ) { } [ ] , " < > #`のどれも持たないときだけ素で書き、ほかは`quote`で引用する(`fn "f@[Int]"(x.0: int) -> int {`、`extern "core.Prelude.Eq Int.=="(a.0, b.1)`)。単相化のinstanceの名前(`map@[Int, String]`、rowのビットを書いた`twice<e>`)と、instanceのメソッドの関数の名前(`Show Color.show`)がこれに当たる。名前はいつも`fn`、`call`、`tail call`、`closure`、`&`、`entry`、`root`、`extern`の後に来るので、キーワードや数と同じ名前(`let`、`obj`、`1`、`inf`、`NaN`)も素のままで曖昧にならない。読み手は、素で書ける名前の引用(``write the name `f` without quotes``)と、素で書けない名前の素の綴り(``write the name "f<g>" in quotes``)を断る。`cfn`と`chandle`の宣言の名前と`handle "T"`の型の名前は、文法が文字列と決めているので、いつも引用する
+- 変数は名前と番号を`.`でつないで書く(`x.0`)。名前は数字で始まらず、英数字、`_`、`$`、`'`からなる。読み手は最後の`.`の後を番号とする
+- 整数は先頭に0を書かず、`-0`を書かない。浮動小数は、同じビットに読み戻る最も短い10進の桁で書く。同じ長さの桁が複数あれば、最も近いものを選ぶ。大きさが1e-4以上1e16未満なら、小数部を1桁以上持つ小数点の形(`0.0001`、`1.5`、`1000000000000000.0`)で、ほかは`d[.ddd]e<exp>`の形(`1e-5`、`1e16`、`-2.5e-7`)で書く。指数には`+`も先頭の0も書かない。特別な値は`-0.0`、`inf`、`-inf`、`NaN`である。NaNはどのペイロードも`NaN`と書き、読み直すと`f64::NAN`のビット列になる。読み手は`inf`、`-inf`、`NaN`と、数字か`-`と数字で始まる整数でない語を浮動小数として読み、ちょうどこの綴りだけを受ける(``` `1.50` is not written as a float constant prints ```)。`eml_extern::text::write_float`と`read_float`がこの規則を持つ
+- 表の中の配置、エフェクト、操作は名前で書く。`#N`は表の外の番号だけを表す綴りで、誤りを含むIRをverifierに渡すテストのためにある。読み手は表の中の番号の`#N`を断る(``write the layout `Option` by name, not `#0` ``)
+
+#### 文法
+
+```
+program  := layout* effect* chandle* cfn* entry [root] function+
+entry    := "entry" fname
+root     := "root" fname
+layout   := "layout" lname "{" [ctor ("," ctor)*] "}"
+ctor     := cname ["(" repr ("," repr)* ")"]
+effect   := "effect" ename "{" [op ("," op)*] "}"
+op       := ["never"] oname "(" [repr [mark] ("," repr [mark])*] ")" "->" (repr [mark] | "never")
+chandle  := "chandle" str ["drop" str] "link" links
+cfn      := "cfn" str "symbol" str ["pure"] ["blocking"] "link" links "(" [ctype ("," ctype)*] ")" "->" cret
+links    := "[" [link ("," link)*] "]"
+link     := ("linux" | "macos" | "windows") ["framework"] str
+function := ["internal"] ["yields"] ["clause" ename "." oname] ["uniform" "from" nat]
+            "fn" fname "(" [param ("," param)*] ")" "->" rets "{" scope* stmt* term (label stmt* term)* "}"
+param    := ["borrowed"] binder
+label    := "b" nat ["(" param ("," param)* ")"] ":"
+binder   := var ":" repr [mark]
+var      := vname "." nat
+mark     := "lin" | "poly"
+rets     := repr [mark] | "(" repr [mark] ("," repr [mark])+ ")"
+repr     := "obj" | "tobj" | "int" | "float" | "enum" | "unit" | "token" | "ev" | "cev" | "rev" | "evv"
+          | lname "{" repr [mark] ("," repr [mark])* "}"
+atom     := var | int | float | "()" | "#" nat | "&" fname
+stmt     := (let | unpack | dup | decref | release | drop_token) [origin]
+term     := (return | "tail" call | jump | switch) [origin]
+scope    := "scope" "s" nat ":" ["std"] kind str [span] ["<-" origin]
+kind     := "function" | "local" str | "lambda" | "handle" | "clause" str | "return" | "guard" | "generated"
+span     := "@" str ":" nat ":" nat ".." nat ":" nat
+origin   := "@" [str ":" nat ":" nat] ["s" nat]
+```
+
+`str`は`quote`が書く文字列、`fname`は関数の名前(上の「字句」)、`nat`は先頭に0のない10進の数である。文と終端の形は下の箇条にある。
+
+- 宣言、スコープの行、文、終端、ブロックの札は、どれも1行である。文、終端、スコープの行は空白2つで字下げし、札は行頭に書く。行はLFで終わり、行末の空白も空行もない。テキストは`}\n`で終わる。読み手は行の字下げを読まない
+- 先頭に、データの配置を1行ずつ書く(`layout Option { None, Some(tobj) }`)。書く配置と順は下の「正規形」が決める。コンストラクタはタグの順に並べ、フィールドのあるコンストラクタには、宣言したフィールドのreprを括弧で書く。フィールドのないコンストラクタには括弧を書かず、空の括弧(`None()`)は読みの誤りである(`an empty field list`)。コンストラクタのない配置は`layout Void {}`と書く。組の配置は`layout (,) { (,)(tobj, tobj) }`のように、名前と同じ名前のコンストラクタを1つ持つ。読み手は配置にこの行の順で番号を振る
+  - 同じ名前の配置が2つある(``layout `Option` is declared twice``)、`#`で始まる名前(``a layout name cannot be `#N` ``)、形の違う組の配置(``the tuple layout `(,)` must have one constructor `(,)` with 2 tobj fields``)は、読みの誤りである。組の配置は、コンストラクタが1つで、その名前が配置と同じで、フィールドがカンマの数より1多く、すべて`tobj`でなければならない
+- 配置の行の後に、エフェクトを、エフェクトの表の順に1行ずつ書く(`effect Counter { get(unit) -> int, put(int) -> unit }`、`effect Fail { never fail(tobj poly) -> never }`)。操作は、関数の引数と`ret`に合わせて、名前の後に引数のreprの並びと`->`と結果のreprを書き、印は`unr`でないときだけreprの後に書く(`effect Ask { ask(unit) -> tobj poly }`)。再開しない操作には`never`を付け、結果を`never`と書く。`never`の操作が`never`以外を返す形(``a `never` operation returns `never` ``)と、ほかの操作が`never`を返す形(``only a `never` operation returns `never` ``)は読みの誤りである。操作のないエフェクトは`effect E {}`と書く。externのエフェクト(`IO`)もエフェクトの表にあるので、ほかのエフェクトと同じく1行に書く。読み手はエフェクトにこの行の順で番号を振る
+- エフェクトの行の後に、Cのハンドルの型(`Program.c_handles`)とCの関数(`Program.c_functions`)を1行ずつ書く。書く行と順は下の「正規形」が決める。ハンドルの型の行を先に書く。Cの関数の行の`handle "T"`は、前に書いたハンドルの型を名前で引くためである
+
+  ```
+  chandle "Main.Solver" drop "solver_free" link [linux "openblas", macos framework "Accelerate"]
+  cfn "Main.dgemm" symbol "cblas_dgemm" pure link [linux "openblas"] (i32, f64, array, mut_array, i32) -> void
+  cfn "Main.open" symbol "solver_new" link [] (i64) -> handle "Main.Solver"
+  ```
+
+  - 名前、記号、ライブラリは文字列で書く。`drop`の記号のないハンドルの型は`drop`を書かない。`cfn`の属性は`pure`、`blocking`の順に、立っているものだけを書く。項目のない`link`は`link []`と書く
+  - 引数の型は`i64`、`i32`、`size_t`、`f64`、`array`、`mut_array`、`text`、`handle "T"`、`unit`のどれかで、結果の型は`void`、`i64`、`i32`、`size_t`、`f64`、`handle "T"`のどれかである。表にないハンドルの型(`unknown C handle type "M.Missing"`)、同じ名前のハンドルの型やCの関数を2度書くこと、知らないOS、知らない引数や結果の型は読みの誤りである
+  - 行のRepr、印、借用、`purity`などは書かない。読み手はCの関数を`CFunction::new`で作り、行はCの引数と結果の型から決まる(上の「extern の行」)
+- 宣言の後に、エントリを指す`entry <名前>`の行を必ず1つ書く。始めの関数(`Program.root`)を持つプログラムは、その後に`root <名前>`の行を書く。読み手は関数に番号を振ってから名前を引くので、後で定義する関数を書ける。どの関数の名前でもなければ読みの誤りである(``unknown function `start` ``)。`entry`の行がないか、ほかの位置にあれば、それも読みの誤りである(``expected the `entry` line after the declarations, found `fn` ``)。配置の行をエフェクトの行の後に書いた形も、同じ誤りになる
+- 関数は`fn 名前(引数) -> repr { … }`と書く。`fn`の前に、内部の関数(`internal`)なら`internal`を、yieldしうる関数(`yields`)なら`yields`を、in-placeのエントリの関数(`clause`)なら`clause <エフェクト>.<操作>`を、一様な位置を持つ関数なら`uniform from N`を、この順に書く(`internal fn main$lambda0(..)`、`internal yields clause State.get fn g$entry(..)`、`internal uniform from 0 fn main$handle1(..)`。上の「関数の ABI」)。`->`の後のreprが`ret`で、`unr`でないときはその後に`ret_mark`を書く(`-> tobj poly`)。開いた後のLIRでは、2つ以上の値を返す関数の結果を`-> (float, float)`と書く。読み手は`fn`を書いた順に関数の番号を振る。呼び出しは関数を名前で引くので、後で定義する関数も書ける。文字列の定数の表と、位置のパスの表(`Program.files`)は、現れた順に作る
+- 呼び出した側が貸す引数は、`fn`の引数の並びとブロックの札で、束縛の前に`borrowed`と書く(`fn skip(borrowed s.0: obj, i.1: int) -> int {`、`b4(borrowed u.7: obj):`)。読み手は`Block::borrowed`に読む
+- エントリのブロックには札を付けない。ほかのブロックは`bN:`か`bN(引数):`の行で始め、`N`はエントリを除いて書いた順に1から数える。順が違えば読みの誤りである。読み手は終端の後を札として読む
+- 束縛する位置(関数とブロックの引数、`let`、`unpack`とcaseのフィールド)では、変数に`x.0: int`のようにreprを付け、`unr`でないときはその後にKindの印を付ける(`x.1: tobj lin`、`x.2: tobj poly`)。使う位置(値、`dup`、`decref`、`release`の値と残すフィールド)には付けない。`unr`と書いた束縛は読みの誤りである(`` `unr` is the default mark and is not written ``)。読み手は書いた番号を変数の番号にせず、下の「正規形」の規則で振り直す。書いた番号は、同じ名前の変数を区別するだけである。束縛のない変数も読み、reprを`unit`にする。同じ番号を違うreprか違う印で束縛すると読みの誤りである(`` `x.1` is bound with two different marks ``)
+- 構造体のreprは、形の中身を`配置{フィールドのrepr, ..}`と書く(`Vec3{float, float, float}`、`(,){int, obj lin}`)。フィールドの印はreprの後に書く。入れ子の構造体も同じ書き方である(上の「構造体の形」)
+- 構造体のreprの入れ子は16段(`MAX_STRUCT_DEPTH`)までである。17段目は読みの誤りである(`a struct repr nests more than 16 deep`)
+- 値は、変数、整数、浮動小数、`()`、タグ`#N`、関数の値(`&`に関数の名前を続ける。`&main$lambda0`、`&"f@[Int]"`)で書く
+- 命令は配置を名前で指す。エントリのモジュールの型は修飾せず(`Option`)、ほかのモジュールの型は修飾する(`core.Prelude.Bool`)。表にない名前(``unknown layout `Optoin` ``)と、配置を書くべき所に名前も`#N`もない形(``expected a layout, found `(` ``)は、読みの誤りである。配置を書かない形`con #1(x.1)`は、`#1`を表にない配置と読んだ後、``expected a tag `#N`, found `(` ``で誤りになる
+- 文は`let x.N: r = <右辺>`、`unpack v.N L #t(f.N: r, ..)`、`dup v.N`、`decref v.N`、`release`、`drop_token r.N`である。`unpack`は、フィールドがなくても括弧を書く(`unpack p.0 Box #0()`)。verifierのテストで、フィールドのない`unpack`を書くためである。複数の値の`let`は`let (a.1: float, b.2: float) = call f(x.0)`、構造体の`unbox`は`let (x.4: float, _) = unbox w.3 Vec3`、その箱の`release`は`release unboxed w.3 Vec3 #0(..)`と書く(上の「開く」)
+- `release`は`release p.0 (,) #0(a.1, _)`と書く。`unpack`と同じくタグとフィールドごとの項目を書き、項目は参照を引き継ぐ変数(reprを付けない)か`_`である。すべて`_`の`release`(`release p.0 Box #0()`を含む)と、変数でも`_`でもない項目は読みの誤りである
+- reuseのtoken(reprが`token`)は、tokenを定義する`release`(`let r.4: token = release x.0 P #0(a.1, b.2)`)、tokenを受ける`con`(`let d.3: obj = con P #0(=a.1, b.2) reuse r.4`。`=`を付けた引数は書かない印で、末尾に`in place`を付けるとヘッダを書かない)、使わなかったtokenを手放す`drop_token r.4`の3つの形で書く(下の「reuse」)
+- 右辺は、`call f(..)`、`apply c(..)`、`yields apply c(..)`、`clause E.op(..)`、`par L #t(a, b)`、`closure f(..)`、`con L #t(..)`、`const ".."`、`extern X.y(..)`、`extern submit X.y(..)`、`extern take X.y(..)`、`prim name[..](..)`、`evidence E(..) [..]`、`drop a`、`box a`、`unbox a`のどれかである
+  - 呼び出しの引数は値だけを書き、reprを付けない。`apply`はいつも一様なので(上の「関数の ABI」)、引数と結果のreprは`tobj`と決まっている。`apply ()(…)`は、呼ばれる値が`()`の`apply`である。誤りを含むIRの表示も読み戻すためである
+  - 着地の印のある`apply`は、呼び出しの後に`prompt`と印の変数を書く(`yields apply b.4(()) prompt ev.2`。下の「着地の印」)
+  - 基本操作は`prim`の後に名前と即値と引数を書く(`prim evv_get()`、`prim evv_mask[State*2](w.1)`、`prim root_get[3]()`)。即値は、`evv_mask`なら`mask`の項目を1つ以上、`root_get`と`root_set`なら根の番号を1つ、`[…]`に書く。項目の書き方はCore IRの呼び出しの`mask`と同じである([Core IR](core-ir.md)の「テキストの形」)。ほかの基本操作は即値を書かない。即値の形の誤り(``line 3: `root_get` needs an immediate `[Root]` ``、``line 3: `evv_get` takes no immediate``)と、表にない名前(``unknown primitive `ev_frob` ``)は読みの誤りである
+  - evidenceは、`evidence`の後にエフェクト、括弧の中に状態と外側のリスト、角括弧の中にエントリを書く(`let e.3: ev lin = evidence State(s.1, w.2) [closure get$entry(a.0), &put$entry]`)。エントリは`&g`か`closure g(..)`で、ほかの形は読みの誤りである(``line 3: an entry is `&g` or `closure g(..)` ``)
+  - 節の呼び出しは`clause State.get(())`と書く。括弧の中は操作の引数だけで、evidenceは実行するときに探す
+  - `par`は`par (,) #0(f.1, g.2)`と書く。組の構築子の後の括弧に、左の子と右の子をちょうど2つ書く。2つでない形は読みの誤りである(``line 3: expected `,`, found `)` ``)
+  - `box`と`unbox`は、`drop`と同じく1つの値を読む(`let b.3: tobj = box n.2`、`let n.2: int = unbox b.3`)。スカラーの種類は、`box`ではオペランドのreprから、`unbox`では束縛のreprから決まるので書かない
+  - externの呼び出しは`extern <正式な名前>(…)`と書く(`extern std.Prelude.println(s.1)`、`extern "core.Prelude.Eq Int.=="(a.0, b.1)`)。読み手は正式な名前を`eml_extern`の表で引き、なければCの関数の表で引く(`extern Main.dgemm(..)`)。引数はいくつでも読む
+  - `blocking`のCの関数の受け付けと取り出しは、名前の前に`submit`と`take`を書く(`extern submit Main.open(a.1)`、`extern take Main.open(o.9, b.2)`)。どちらも修飾のない語なので、externの名前と取り違えない。`blocking`でないCの関数と表のexternの前に書くと、読みの誤りになる(``` `Main.plain` is not a `blocking` C function ```)
+- 終端は、`return a`、`tail <呼び出し>`、`jump bN(..)`、`switch`のどれかである。開いた後の`return`は`return (a.1, b.2)`と書く。`jump`は、引数がなくても括弧を書く(`jump b1()`)。末尾呼び出しの後には何も書かない。`tail`の後の`mask`は、ほかの知らない語と同じく読みの誤りである(``line 3: expected a call, found `mask` ``)
+- `switch`は`switch o.0 Option { #0 -> b1, #1(n.2: tobj) -> b2 }`や`switch n.0 { 1 -> b1, 2 -> b2, _ -> b3 }`と書き、`String`のcaseは`"a" -> b1`と書く。タグのcaseを持つ`switch`は、scrutineeと`{`の間に配置を書く。リテラルの`switch`と、caseのない`switch`には書かない。フィールドのないcaseは`#0`と書き、`#0()`は読みの誤りである(`a case without fields has no parentheses`)。caseのない`switch`は`switch a {}`と書く
+- 操作は名前で書く。エフェクトにない番号の操作は`#N`で書く
+- 出どころは、文と終端の後ろに書き、`switch`では閉じ括弧の後に書く。スコープの行は関数の見出しの後に書く(上の「出どころ」)
+  - スコープの行は`s0`から順に番号を書き、`s0`は`<-`を持たない。`<-`の親は前の行のスコープで、ほかは読みの誤りである(``the parent `s2` of `s1` is not an earlier scope``)。スコープの行は、ソースを番号でなく値で書く
+  - 出どころの位置の行は`Loc`と同じく1から数えるので、読み手は0行目の位置を断る
+  - 出どころは、位置とスコープの番号の少なくとも一方を書く。根のスコープの番号は書かず、`At::NONE`は何も書かない
+  - 出どころを書かない文と終端は`At::NONE`を持つ。スコープの行のない関数は、関数と同じ名前の`generated`のソースだけを持つ表を受ける。ちょうどその表を持つ関数は、スコープの行を書かない。そのため、`extern`と`par`の文の後ろに`@"main.em":3:5`の形の位置だけを書いたテキストは、その位置を根のスコープの位置として読み、書き直すと同じテキストに戻る
+
+#### 読み戻し
+
+`read`は構文を確かめ、名前を解く。`read`が`Ok`で返すプログラムについて、次のことが成り立つ。
+
+- 名前で引くどの参照も解けている。関数、配置の名前、エフェクトと操作の名前、`cfn`、`chandle`、ブロックの札、変数がそうである
+- 名前の表ごとに、名前が重ならない
+- 関数が1つ以上あり、`entry`の行がある
+- スコープの親は、自分より小さい番号のスコープを指す
+- どの構造体の形も、深さが16(`MAX_STRUCT_DEPTH`)以下である。`read`はそれより深い入れ子を、中へ降りる前に断る(上の「構造体の形」)
+
+数で書く`#N`の形(表の外の配置、エフェクト、操作の番号)と、後ろ向きの`jump`、引数の数の誤り、見えない変数の使用のような不正なIRは、`read`は確かめず、verifierが断る(下の「verifier」)。そのため、こうしたIRも書いてverifierのテストに使える。`read`と`write`は、ブロックと文の並びをループでたどり、プログラムの大きさに比例して再帰しない。再帰するのは構造体の入れ子だけで、その深さは`MAX_STRUCT_DEPTH`で抑えられる。`read`が作る形の表の大きさは、テキストの大きさに比例する。
+
+往復: `write`の書いたテキストを`read`で読んで`write`で書くと、名前の表ごとに名前が重ならないプログラムでは同じテキストに戻り、読み直したプログラムは同じverifierを通る。`read`が受けるテキストは正規形でなくてよく、読んだプログラムを`write`で書くと正規形になる。
+
+#### 正規形
+
+`write`は表の番号も表の並びも書かない。テキストに現れる順と番号は、どれもテキストそのものの規則で決まるので、番号と表の並びだけが違うプログラムは同じテキストになる。`write`はプログラムを写さず、`&Program`の上でこの規則を当てながら書く。`read`は同じ規則で番号を振る。
+
+- 関数は、名前のバイトの順に書く。`entry`と`root`の行は関数を名前で指す
+- 配置、`chandle`、`cfn`は、それぞれ名前のバイトの順に書く。書くのはテキストが参照するものだけである。配置は関数の本文とエフェクトの行が参照するものと、書いた配置のフィールドが参照するもの、`cfn`は関数の本文が呼ぶもの、`chandle`は書いた`cfn`が受けるか返すものである
+- エフェクトは、プログラムのエフェクトの表の順に、すべて書く。エフェクトの番号には意味がある。`Panic`が0、`IO`が1で([Core IR](core-ir.md)の「IO の extern」)、`mask`の項目の順と`mask$[…]`の名前がこの番号に依る
+- 文字列の定数、構造体の形、位置のファイル、ソースの表は、テキストに番号を書かない。読み手は、テキストを頭から読んで最初に現れた順にこれらの表を作る。構造体の形は閉じる`}`を読んだときに表に入るので、内側の形が先になる。スコープの行のない関数は、見出しの所で`generated "<名前>"`のソースが現れたものと数える
+- 変数は、関数ごとに、その関数のテキストに最初に現れた順に0、1、…と番号を書く。名前は保ち、番号だけを書き直す。同じ名前の変数は番号で区別する。開いた葉の名前`p.0`のような接尾は名前の一部で、変数は`p.0.7`と書く。テキストに現れない変数は書かない
+- スコープは、根を`s0`とし、ほかのスコープには、文と終端の出どころが最初に参照した順に番号を振る。参照したとき、まだ番号のない祖先には、外側のものから先に番号を振る。どの出どころも参照しないスコープは書かない。読み手は参照しないスコープの行も落とさず、参照したスコープの後に書いた順で残す
+- ブロックは並べ替えない。ブロックの順はIRの中身で、各パスが決める。`bN`はブロックの位置である
+
+IRの変数と関数の番号は、パスが作業に使う番号である。translateはたどった順に番号を振り、後のパスは作ったものを後ろに足す。テキストはこの番号を見せないが、次のパスは、作業の番号の順で出力の中身の順を決める。Perceusが足すRCの命令の順、reuseが組にする`release`と`con`、EPの継続の関数の引数の順([Core IR](core-ir.md)の「継続の関数」)、`optimize`の節の領域、借用の推論が呼ばれる側を調べる順、融合の順である。そのため、中身が同じでも作業の番号が違えば、パスの出力のテキストは違いうる。テキストを読んだプログラムでは、作業の番号はテキストの順になる。
+
+`eml_lir::canonical(&mut Program)`は、同じ規則をメモリの上で当てて、プログラムを正規形にする。テキストが参照しない配置、`cfn`、`chandle`、文字列、構造体の形、ファイル、ソース、スコープ、変数を落とし、残ったものの表を上の順に並べ、番号を振り直す。関数はすべて残し、エフェクトの表は変えない。書き手は書きながら、読み手は読みながら番号を振り、どちらもこの関数を呼ばない。だから正規形の実装は2つある。`eml_core_ir::lower`はパイプラインの最後でこの関数を呼び、パスの生の出力`raw`について`read(&write(&raw))`が`lower`の出力に等しいことを、テストが2つの実装の照らし合わせとして確かめる。正規形はテキストを比べるための形で、プログラムを受け入れる条件ではない。verifierとエンジンは、表の順や参照しない項目のないことを前提にしない。
+
 ## 基本操作と実行の文脈
 
 EP ([Core IR](core-ir.md)の「evidence passing」) の出力は、普通の呼び出しと分岐、節の呼び出し、決まった表の基本操作だけになる。この節は、その基本操作と節の呼び出しの意味と、それが読み書きする実行時のモデルを定める。`eml_heap`の`Ctx`とネイティブの実行系が実装する。
@@ -397,7 +527,7 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
 
 ### 基本操作
 
-右辺`Rhs::Prim(Prim, Vec<Atom>)`は基本操作である。`Prim`は基本操作の種類と、その即値 (`mask`の項目の並び、根の番号) を持つ。テキストの形は`prim evv_mask[State*2, Yield@1](w.3)`、`prim root_get[3]()`のように、即値を`[…]`に書く。`evv_mask`の項目はCore IRの呼び出しの`mask`と同じ型 (`eml_lir::MaskItem`) で、書き方も同じである ([テスト戦略](../implementation/testing.md)の「Core IR のテキストの形」)。
+右辺`Rhs::Prim(Prim, Vec<Atom>)`は基本操作である。`Prim`は基本操作の種類と、その即値(`mask`の項目の並び、根の番号)を持つ。テキストの形は`prim evv_mask[State*2, Yield@1](w.3)`、`prim root_get[3]()`のように、即値を`[…]`に書く。`evv_mask`の項目はCore IRの呼び出しの`mask`と同じ型(`eml_lir::MaskItem`)で、書き方も同じである([Core IR](core-ir.md)の「テキストの形」)。
 
 - 引数と結果の Repr は、次の表で決まる。引数と結果は、直接の呼び出しの引数と結果と同じく互換の位置で、合わなければ box の挿入が変換を入れる。状態とクロージャの引数には、translate が決めた Repr の値 (`State Int` の状態なら `int`、状態のない handler なら `()`) が来るためである
 - 引数は、表の借用の列が「借用」のものを読み、ほかを消費する。結果は所有した参照である
@@ -524,7 +654,7 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
 - 6つのパスは、テストが直接呼べるように、それぞれ公開する (`boxing`、`flatten`、`contract`、`borrow`、`perceus`、`reuse`)
 - boxの挿入を開くパスより先に置くのは、一様な位置との変換と覗き穴を、構造体を1つの変数のまま今の規則で済ませるためである。開くパスを縮約より先に置くのは、開くパスが残す使われない読み出しを縮約が消すためである
 - 借用のパスを縮約の後に置くのは、縮約が作る末尾呼び出しを読むためで、Perceusの前に置くのは、Perceusがその印の下でRCの命令を置くためである
-- `eml_core_ir::lower` は reuse まで、`lower_until` は指定したパスまでかける
+- `eml_core_ir::lower`はreuseまでかけてから、最後にプログラムを正規形にする(`eml_lir::canonical`、上の「正規形」)。正規形にするのはこの全体のパイプラインの最後だけで、`Pass`の値ではない。正規形にした後も、パスの後と同じくdebugビルドでは所有の段(`verify`)をかけ、誤りを`internal error: invalid LIR after canonical: {error}`と報告する。`lower_until`は指定したパスまでかけ、そのパスの生の出力を返す。パスの間では正規形にしないので、どのパスも正規形の入力を前提にしない
 
 | パス | 受け取る IR | 渡す IR |
 |---|---|---|
@@ -546,7 +676,7 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
 - 構造体は箱を要する Repr として、スカラーと同じ手順に乗る。構造体を1つの変数のまま扱い、葉に開くのは次の開くパスである
 - 縮約の前に置くので、パスは変換を位置ごとに素朴に入れればよい。使われなくなった `box` と `unbox` は、縮約がほかの使われない純粋な `let` と一緒に消す
 - 手順は次の順である
-  1. `split`による一様化: 各関数を、`split`が一様にする位置 (上の「関数のABI」) で一様なReprにする。互換でない引数を、同じ名前の新しい一様なReprの引数に替え、エントリのブロックの先頭で、引数の順に`let p = unbox p'`を置く。`ret`は一様なReprにし、`return`の変換は2.が入れる。`clause`の印の関数は、`split`でなく操作のABIに合わせる。捕獲は一様なRepr、evidenceは`cev`、残りの引数と`ret`は操作の表のRepr (`never`の操作の`ret`は`obj`) である。操作の表は構造体の型の位置を`obj`にするので、構造体の引数もエントリで受け直す。入力に`tail`、`box`、`unbox`、RCの命令はない (エントリの段のverifierが拒む)
+  1. `split`による一様化: 各関数を、`split`が一様にする位置(上の「関数の ABI」)で一様なReprにする。互換でない引数を、同じ名前の新しい一様なReprの引数に替え、エントリのブロックの先頭で、引数の順に`let p = unbox p'`を置く。`ret`は一様なReprにし、`return`の変換は2.が入れる。`clause`の印の関数は、`split`でなく操作のABIに合わせる。捕獲は一様なRepr、evidenceは`cev`、残りの引数と`ret`は操作の表のRepr (`never`の操作の`ret`は`obj`)である。操作の表は構造体の型の位置を`obj`にするので、構造体の引数もエントリで受け直す。入力に`tail`、`box`、`unbox`、RCの命令はない(エントリの段のverifierが拒む)
   2. 変種の形: 書き換える前のプログラムで、関数ごとの末尾の位置の呼び出しを集め、`needs_copy` を求める (上の「関数の ABI」)
   3. 変種の作成と向け直し: 関数を順に見て、値の参照 (`&f` と `closure f(..)`) のうち、捕獲より後ろの引数と結果が一様でない関数を指すものを、その変種に向ける。変種がなければ作って関数の並びの末尾に足す。変種も並びに足されるので、同じ順で見る
   4. 末尾の振り替え: 3. と同じ順で、結果が一様な関数 (薄い形の変種を除く) の、結果が型どおりの関数への末尾の位置の直接の呼び出しを、その関数の変種に向ける。3. と 4. は新しい変種が出なくなるまで続く。デバッグビルドでは、変種をそれぞれ元の関数から作り直し、同じ関数になることを確かめる。変種が名前だけで決まることの確かめである
@@ -581,10 +711,10 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
 - 構造体の `drop` は、`unr` でない RC の対象の葉ごとの `drop` にする。結果の `unit` の変数は `()` に置き換える
 - 戻らない呼び出し (`never` の操作の `clause`、戻らない extern) が構造体を束縛するときは、結果を `unr` の `obj` の変数 r で受け、葉をダミーの値で定義する。参照の葉のダミーは構造体の印によらず `unr` にする。使われない葉は Perceus が `decref` で手放し、V1 は `unr` でない変数の `decref` を拒むからである (下の「verifier」の V1)。box の挿入は戻らない呼び出しの束縛の使いに変換を入れないので、1語の位置 (`tobj` のフィールド、`obj` の引数、`return` の1つの値) の使いが残りうる。開くパスはその使いを r に置き換える。制御が届かないので、どちらも実行されない
 - 消した構造体の変数は、変数の表に、名前が空で Repr が `unit` で印が `unr` の項目として残す。変数の番号を変えないためである
-- 開いた後の関数は、開く前のABIを持たない。`apply`の引数と結果は一様な1語で、捕まえた値はクロージャの中で開いた葉の語のまま並ぶので、関数の値のABIは開いた後の引数と`rets`だけで決まる (上の「関数のABI」、[ネイティブの実行系](native.md)の「関数の値」)
+- 開いた後の関数は、開く前のABIを持たない。`apply`の引数と結果は一様な1語で、捕まえた値はクロージャの中で開いた葉の語のまま並ぶので、関数の値のABIは開いた後の引数と`rets`だけで決まる(上の「関数の ABI」、[ネイティブの実行系](native.md)の「関数の値」)
 - 開いた後の LIR には構造体の Repr が残らない。extern、`prim`、`clause` の引数と結果には、box の挿入の後に構造体が来ない
 - 構造体の値は葉の並びとして移る。`Lin` のフィールドを持つ構造体も `Lin` のまま移すので、`Lin` の葉は1回だけ消費される
-- パスはブロックと文のループだけで、IR の大きさに比例して再帰しない。再帰は入れ子の構造体の形の深さ (語の数の上限で抑えられる) だけである
+- パスはブロックと文のループだけで、IRの大きさに比例して再帰しない。再帰は入れ子の構造体の形の深さだけで、深さは`MAX_STRUCT_DEPTH`で抑えられる(上の「構造体の形」)
 - 1つの文か終端の代わりに置く文は、どれもその文か終端の出どころを受ける。構造体の箱は使う文か終端の所で作るので、その出どころを受ける (上の「出どころ」)
 
 ### 縮約
@@ -732,7 +862,6 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
 - `let r: token = release x L #t(p1, .., pn)` は、`release` と同じく x を手放し、token `r` を定義する。x が一意なら、`_` の位置のフィールドを `decref` して、x の箱を token にする。そうでなければ `release` と同じに振る舞い、空の token を定義する。名前を1つも書かない `release x L #t(_, .., _)` は、token を定義する形でだけ書ける
 - `let d = con L #k(a1, .., an) reuse r` は、token `r` を受け取る `con` である。token が空なら、普通の `con` と同じく確保する。空でなければ、その箱にヘッダを書き直して作る。`reuse r in place` と書いた `con` は、ヘッダを書かない。引数の前の `=` (`con L #k(=a1, a2) reuse r`) は、その引数を書かない印である。token が空のときは、書かない印の引数も書く
 - `drop_token r` は、使わなかった token を手放す文である
-- テキストの形は `eml_lir::parse` と `pretty` の両方で扱う
 
 #### token の流れ
 
@@ -772,8 +901,19 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
   - 借用の段 (`verify_borrowed`) は借用のパスの後にかける。開いた後の段に加えて、下の貸された引数の静的な規則を確かめる。これより前の段は`borrowed`の印を拒む (上の「ブロックの列」)
   - 所有の段 (`verify`) はPerceusとreuseの後にかけ、借用の段に加えて、RCの対象の所有の多重集合 (R6)、V1、tokenの規則、`release unboxed`の印、下の貸された引数の所有の規則を確かめる
   - エントリの段のほかの5つの段を、境界の段と呼ぶ。境界の検査 (下) は境界の段で走る
+- verifierは、`read`が返すどのプログラムにも`Ok`か誤りを返し、panicしない。だから`Trusted::new`は、`read`が返すどのプログラムにも返る。verifierが変数、関数、ブロックの番号で表を引けるのは、`read`が名前の参照をすべて解いているからである(上の「読み戻し」)。`read`が確かめない数の`#N`の形(表の外の配置、エフェクト、操作の番号)は、表を引く前に確かめて断るか、`#N`の綴りのまま誤りの文に書く。verifierを通ったプログラムは、objectに下ろすとき(`eml_aot::object`)もpanicしない。テキストを変えた変異でこれを確かめる([テスト戦略](../implementation/testing.md)の「継ぎ目のテスト」)
 - Kind の印の検査 (V1、V2、作る所の検査) は、下の「Kind の印の検査」にある。V2 と作る所の検査は Repr を比べる所と同じ所で、V1 は所有の段で走る
 - 出どころの3つの不変条件 (上の「出どころ」) は、6つの段のすべてで、関数をたどる前に`origins::check`が確かめる (`` scope s2 has no parent in `f` ``、`` the position 3:10 in scope s1 is outside its source in `f` ``)。ほかの検査とネイティブのコードが、出どころの番号で表を引くためである。どのスコープも指さないソースの範囲も確かめ、誤りはそのソースの名前で報告する
+- 次の並びの長さは、どれも32,768(`MAX_LIST`)以下である。この検査は6つの段のすべてで、並びの要素を1つずつ見るほかの検査より前に走る
+  - 関数の引数(`` `g` has 100000 parameters, but a function has at most 32768 ``)
+  - 関数の`rets`(`` `g` has 70000 results, but a function has at most 32768 ``)
+  - ブロックの引数(`b3 has 70000 parameters, but a block has at most 32768`)
+  - 配置のコンストラクタのフィールド(`` `W` #0 has 70000 fields, but a constructor has at most 32768 ``。誤りは配置の名前で報告する)
+  - `apply`の引数(`an apply has 70000 arguments, but an apply has at most 32768`。`tail apply`では`a tail apply`と書く)
+  - エフェクトの操作の引数(`` `E.op` has 70000 parameters, but an operation has at most 32768 ``。誤りはエフェクトの名前で報告する)
+  - `cfn`の引数(`` `M.f` has 70000 parameters, but a C function has at most 32768 ``)
+
+  エンジンは関数、ブロック、コンストラクタ、`apply`の並びをブロックの引数と命令の結果にし、16ビットで番号を振る。上限をその半分にするのは、下ろしが自分の引数(文脈の語など)を足すためである。操作と`cfn`の引数は呼び出しの引数にしかならないが、同じ上限で抑える。ほかの並びは、本体の検査が数を比べるので、この上限を受け継ぐ。`jump`の引数、直接の呼び出しの引数と結果、`closure`の捕獲、`con`、`switch`、`unpack`、`unbox`のフィールド、`clause`と`extern`の引数がこれに当たる。エフェクトの数の上限はセッションのものなので、verifierでなくエンジンが確かめる(下の「追記」)
 - エフェクトの表の名前はどれも違う。この検査は6つの段のすべてで走る (`` the effect `E` is declared twice ``)。実行系はエフェクトに名前で番号を振り、ネイティブの読み込みは組み込みの`Panic`と`IO`の操作の形を名前で引いて確かめるので、同じ名前の2つ目のエフェクトはその確かめを逃れるためである ([ネイティブの実行系](native.md)の「関数の形」)
 - プログラムが`root`を持てば、`root`が指す関数は引数を取らずに`obj`を1つ返し、エントリは貸されない`obj`の引数をちょうど1つ取る (`the start function takes parameters`、`` the start function does not return one `obj` ``、`` the entry function does not take one `obj` from the start function ``、`the entry function borrows the result of the start function`)。この検査は6つの段のすべてで走る。`root`がなければ、verifierはエントリの引数に規則を持たない。エンジンが確かめる (下の「エンジンの約束」のR-17)
 - どの直接の呼び出しも末尾呼び出しも関数の値 (`&f`、`closure f(..)`、`evidence`の項目) も、プログラムのエントリの関数を名指さない。プログラムのエントリの関数は、変換が`entry$<名前>`か`entry$input$N`と名付ける関数である (`eml_lir::entry_function`)。`<名前>`は`$`を含まず、`N`は数字だけなので、EPとLIRのパスがその名前に`$`と続きを足して作る関数 (`entry$main$k0`など) は当たらない。最適化の複製 (`{…}`や`@…`を足す名前) は、呼び出しや関数の値が名指す関数からだけ作る ([Core IR](core-ir.md)の「複製」)。変換はエントリの関数を`Program.entry`からだけ指すので、その複製はできない。この検査は6つの段のすべてで走る (`` `entry$main` is an entry function, but it is named ``)。実行系はエントリの関数に根の項としてだけ入るので、ネイティブのコードはその入口に失敗を起こさない安全点を置く ([ネイティブの実行系](native.md)の「安全点」)
@@ -971,7 +1111,7 @@ LIRを実行する[ネイティブのコード](native.md)は、次の意味に�
 - 巻き戻しの地点は、次の文のうち末尾でないものである。呼ばれる側が中断するかは問わない
   - 直接の呼び出し
   - `apply` と `clause` の呼び出し。すぐに再開する節は、操作を起こしたフレームの上でその場で動く (上の「節の呼び出し」)。そのため row が `<State>` のような閉包の呼び出しにも、節の本体の `panic` や IO の失敗が通る
-  - `faults`のextern。`faults` (`FunctionRow::faults`) の行は、失敗して中断を始めうる行で、stdの行では`Panics`と`Effectful`の行と同じである。Cの行の`faults`は`purity`でなくCの型から決まる (上の「externの行」)。狭める引数もハンドルの結果もない`pure`でないCの行は、`Effectful`でも`IO`を上げないので、地点にならない
+  - `faults`のextern。`faults`(`FunctionRow::faults`)の行は、失敗して中断を始めうる行で、stdの行では`Panics`と`Effectful`の行と同じである。Cの行の`faults`は`purity`でなくCの型から決まる(上の「extern の行」)。狭める引数もハンドルの結果もない`pure`でないCの行は、`Effectful`でも`IO`を上げないので、地点にならない
   - `blocking` の C の行の受け付け (`extern submit`) は、狭める引数があるときだけ地点になる。範囲の確かめは記録を作る前に走り、IO の失敗と取り消しは起こさないためである。取り出し (`extern take`) は、null のハンドル、IO の失敗、取り消しをどれも起こしうるので、いつも地点である ([ネイティブの実行系](native.md) の「`blocking` の呼び出し」)
   - `par`。着地の印を持たない。子の中断は親に届かない。親で上げる失敗は、joinの後にfaultの語として届く ([ネイティブの実行系](native.md)の「巻き戻しの地点」)
   - `prim yield_abort`
@@ -1004,7 +1144,7 @@ verifierは命令ごとに所有、Repr、印を確かめるが、値を作っ�
 
 ## エンジンの約束
 
-エンジンはプログラムを`eml_lir::Trusted`としてだけ受け取る。`Trusted`は`Program`をその関数ごとの巻き戻しの表 (「巻き戻しの地点」) と一緒に包み、構築子は`unsafe fn Trusted::new`と`unsafe fn Trusted::unverified`の2つである。`Trusted::new`は、どのビルドでも所有の段のverifierを走らせてその走査の表を持ち、verifierが拒むプログラムにはその`VerifyError`を返す。その約束 (P1) は、渡す`Program`が上の「実行の前提」のうちverifierが確かめられない前提をすべて満たすことである。`Trusted`は中の`Program`を書き換える道を持たない。テストの外で`Trusted`を作るのは`eml_cli`だけで (`Session`が、1つの関数を通して作る)、検査を通ったプログラムから自分のパイプラインで作ったLIRだけを包む ([アーキテクチャ](../implementation/architecture.md)の「CLIとlib API」)。名前が1つの定義を指すことは、パッケージの表の規則と読み込みの段の検査による ([モジュールと名前解決](modules.md)の「パッケージ」)。`eml_cli`は、断られることをコンパイラの内部の誤りとしてpanicする。テストは手書きのLIRを包み、まず検査モードで実行する。
+エンジンはプログラムを`eml_lir::Trusted`としてだけ受け取る。`Trusted`は`Program`をその関数ごとの巻き戻しの表(「巻き戻しの地点」)と一緒に包み、構築子は`unsafe fn Trusted::new`と`unsafe fn Trusted::unverified`の2つである。`Trusted::new`は、どのビルドでも所有の段のverifierを走らせてその走査の表を持ち、verifierが拒むプログラムにはその`VerifyError`を返す。その約束(P1)は、渡す`Program`が上の「実行の前提」のうちverifierが確かめられない前提をすべて満たすことである。`Trusted`は中の`Program`を書き換える道を持たない。テストの外で`Trusted`を作るのは`eml_cli`だけで、`eml_cli`は2か所で`Trusted`を作る。`lower_trusted`は自分のLIRを扱い、拒まれたらpanicする。`FrontEnd`は子のLIRを扱い、拒まれたら継ぎ目の誤りとして返す([アーキテクチャ](../implementation/architecture.md)の「CLIとlib API」、[継ぎ目](seam.md)の「`--front`」)。`lower_trusted`は、検査を通ったプログラムから自分のパイプラインで作ったLIRだけを包み、名前が1つの定義を指すことは、パッケージの表の規則と読み込みの段の検査による([モジュールと名前解決](modules.md)の「パッケージ」)。テストは手書きのLIRを包み、まず検査モードで実行する。
 
 エンジンのエントリ (`eml_jit::execute`、`NativeMachine::load`、`NativeSession::extend`) と、組んだアプリのobjectを書く`eml_aot::object`は`&Trusted`を取る。`eml_aot::object`はコードを動かさず、objectのバイトを返すだけである ([ネイティブの実行系](native.md)の「AOTのobject」)。
 
@@ -1017,6 +1157,7 @@ verifierは命令ごとに所有、Repr、印を確かめるが、値を作っ�
 - P4: コードを追記するエンジンの`unsafe fn run_shown`に渡す`Loaded`のエントリの関数が結果をRCのReprで返すなら、その結果は文字列である。速いモードは、確かめずに結果を文字列として写す。結果がRCのReprでないエントリは約束に入らず、`run_shown`はどのビルドでも、実行する前に内部の誤りで断る
 - P5: `unsafe fn Session::load_with_std`は標準ライブラリを差し替える。差し替えた標準ライブラリのどの`extern`の宣言も、組み込みの表の行が前提にする型を持つ。埋め込んだ標準ライブラリはテストが表と結び付けるが、差し替えたものを確かめるものはない (上の「実行の前提」の最後の項目)
 - P6: `unsafe fn Trusted::unverified`は、verifierを走らせずにプログラムを包む。プログラムは、呼ぶ側がわざと入れた違反を除き、verifierが確かめる規則を含めて「実行の前提」をすべて満たす。わざと入れた違反はどれも、値を読み込むエンジンとモードが、操作がそれに頼る前に報告するもの ([オブジェクトモデル](object-model.md)の「報告する誤り」の誤りと、エンジンの内部の誤り) か、物体を手放さずに残すだけのものである。所有の段の走査を通る関数はその表を持ち、走査が拒む関数は、空のエントリの行と、巻き戻しの地点ごとに何も手放さず文の着地の印を持つ行を持つ。そのため、そのフレームを中断が通ると、フレームが持っていたものは手放されずに残る (「巻き戻しの地点」)。呼ぶのはテストだけである
+- P7: 以下のSは、`FrontEnd`を作ったバックエンドの`eml`のプロセスである。`unsafe fn FrontEnd::at`の`program`は、このビルドの継ぎ目([継ぎ目](seam.md))を話すフロントエンドの実行ファイルである。(i)それが最後の答えとして返すどのLIRのプログラムも、上の「実行の前提」のうちverifierが確かめられない前提を満たす。(ii)そのプログラムが持つCの関数、ハンドルの型、`link`の項目は、要求のビットが`unsafe`であるパッケージのソースが宣言したものだけである。(iii)この約束は、`FrontEnd`が生きている間、Sがそのパスのファイルを走らせるたびに成り立つ。Sはテキストを読み、コードを作る前に違う要約値を断り、verifierを流す。読み手とverifierは、Sを`Trusted::new`まで全域にする([継ぎ目](seam.md)の「`--front`」)。それは安全なRustを健全に保つ境界ではない。`eml --front`は、`--link`が信頼するライブラリを名指すのと同じく、利用者の言葉で`at`を呼ぶ。このビルドのコンパイラと同じLIRを返すことは約束に入らない
 - R-2: 呼ぶ側の約束ではない。追記が何も書く前に返す誤り (形の誤り、`LinkMismatch`、`CMismatch`) の後、マシンは元のままで、後の`extend`も受け付ける。書く段 (エフェクトの番号を振ることから始まる) が返す誤りは、マシンを使えなくする。moduleと表が書きかけで残るためである。moduleを作れない誤りは書く段の前に返り、何も書かないので、マシンを使えなくしない。その後の`extend`は、どのビルドでもpanicせずに`LoadError::Unusable`を返し、`run`は何も動かさずに内部の誤りで断り、`is_usable`は偽を返す (下の「追記」)
 - R-3: エンジンが作っていないdriverは、`unsafe fn`を通してエンジンに届く。`NativeMachine::with_driver`と、`eml_sched::sequence::run`の`Start.driver`である。エンジンが自分で作るdriverは、どれも`eml_io`の封じたtrait`Timebase`が作る。`Timebase`の値を作るのは`eml_io::Clock::start`だけなので、安全なコードはほかのdriverをこの道でrunに入れられず、テストのdriverを本物と偽れない ([I/O](io.md)の「時計とdriver」)。driverは自分がしたことだけを報告する。`Op::Read`の完了`Ok(Done::Size(n))`は、driverがその前に`buf.ptr()`から`n`バイトを書いたことを表し、`n`は`buf.cap()`以下である。`Submit::Pending`で受け付けた鍵には、完了を高々1つ返す。driverが貸されたbufferを読み書きするのは、それを貸した`submit`からその操作の完了までの間だけで、`Submit::Done`の後、完了の後、`pending()`を0にした`quiesce`の後、落とされた後には触れない。driverは、bufferもその写しも、その間の外で使うものに渡さない。`Op::Write`のbufferも、完了の後はプログラムに戻るためである。保留の鍵か、完了をまだ集めていない鍵での`submit`は断られる。driverは新しい操作の何も貸さず、保留の操作は自分の完了と`pending()`の中の場所を保つ。`eml_io`のdriverはどのビルドでもpanicする ([I/O](io.md)の「時計とdriver」)。ほかのエントリはdriverを自分で作る。`NativeSession`もdriverを受け取らず、セッションのrunは`Start.driver`を渡さない ([ネイティブの実行系](native.md)の「セッション」)
 - R-5: コード生成器のテストのための`unsafe fn NativeMachine::call`は、読み込んだ関数を、空の`evv`を持つ新しいrunの先頭で動かす。関数は、空の`evv`と渡した引数で入っても「実行の前提」を満たす。番地を読む行に届く`int`の引数は、`std.Atomic.new`が返した語である。引数はスカラーだが、型の範囲の外の`enum`はコンパイルした`switch`のコードに届き、`clause`は関数が自分で入れないevidenceを見つけない。`entry_of`は`unsafe`の関数ポインタを返し、その呼び出しも同じ約束を負う
@@ -1051,7 +1192,7 @@ R-13: プログラムのCの宣言が正しいことは、プログラムを書�
 
 ## 追記
 
-コードを追記するエンジンは`NativeSession`である ([ネイティブの実行系](native.md)の「セッション」)。REPLは、入力ごとにプログラム全体をloweringし直し、同じマシンにコードを追記する。定義ごとにIRを保存して総称な定義のinstanceをキャッシュする形にしないのは、中段の各パスを純粋な関数のまま保つためである。その代わりに、名前が同じ関数はいつも同じコードになることを、全パスが守る規則にした ([Core IR](core-ir.md)の「変換の規則」)。クロージャは関数のコードを指す語を物体の中に持つので、追記は前の入力の関数のコードを動かさない。REPLのセッションの組み立ては[モジュールと名前解決](modules.md)の「REPLのセッション」に、入力の変換は[Core IR](core-ir.md)の「REPLの入力」に、エンジンが受け取る約束は上の「エンジンの約束」のP2とP4にある。
+コードを追記するエンジンは`NativeSession`である([ネイティブの実行系](native.md)の「セッション」)。REPLは、入力ごとにプログラム全体をloweringし直し、同じマシンにコードを追記する。定義ごとにIRを保存して総称な定義のinstanceをキャッシュする形にしないのは、中段の各パスを純粋な関数のまま保つためである。その代わりに、名前が同じ関数はいつも同じコードになることを、全パスが守る規則にした([Core IR](core-ir.md)の「変換の規則」)。クロージャは関数のコードを指す語を物体の中に持つので、追記は前の入力の関数のコードを動かさない。REPLのセッションの組み立ては[モジュールと名前解決](modules.md)の「REPLのセッション」に、入力の変換は[Core IR](core-ir.md)の「REPL の入力」に、エンジンが受け取る約束は上の「エンジンの約束」のP2とP4にある。
 
 - `NativeSession::extend`と`NativeMachine::load`は、1つの内部の追記を使う。`load`は1回だけ読み込み、最初の呼び出しが失敗しても、後の呼び出しを`LoadError::Loaded`で断る。`extend`にはこの決まりがなく、`LoadError::Loaded`を返さない。セッションは、追記のたびに、その読み込みの`Image`の新しい値をヒープに作る (`Session::attach`)
 - マシンは、名前で引く状態を、増やすだけで持つ。関数の記録、定義した記号 (関数、関数の値のエントリ、`eml$apply$<m>`、`eml$pap$<r>`、`eml$raise`、データ)、エフェクトの番号、Cの関数とハンドルの型の表、Cの記号の表、`Async`のタスクのエントリ、読み込みの列`Loads`である。追記は、すでに定義した名前の記号を定義し直さず、新しい名前のものだけを下ろして定義する。生成したコードは、どれも記号の名前で名指す。そのため、新しいコードの中の、プログラムごとに振る番号と値は、次のように引く
@@ -1059,12 +1200,12 @@ R-13: プログラムのCの宣言が正しいことは、プログラムを書�
   - 読み込み時の値 (文字列の定数、`box`の整数と浮動小数の定数、生の整数と浮動小数の定数、空の`MutArray`、静的なクロージャ、署名の語): 記号の名前は中身で決まるので、前の読み込みが定義した値は、その読み込みが書いたslotを使う。浮動小数はビット列で引くので、`0.0`と`-0.0`は別の定数になる。セッションは、新しい値があるときだけ、前の塊を親に持つ新しい塊を作るので、鎖が伸びる ([オブジェクトモデル](object-model.md)の「塊の鎖」)。新しい値のない読み込みでは塊を作らない
   - エフェクトの番号: 名前で引き、なければ次の番号を振る。`Program.effects`の添字はHIRの順で決まり、セッションにエフェクトを足すと後ろのエフェクトの添字がずれるためである。コードは番号を`e:<エフェクトの名前>`の記号から読む。`evv_mask`の記号は、項目をエフェクトの名前で並べてから名付けるので、エフェクトを別の順に宣言したプログラムでも同じ名前になる。そのslotの行は、項目 (エフェクト、n、m) を1つの単位として、マシンのエフェクトの番号の昇順に並べる。並べ替えは安定である
   - 位置のファイル: 読み込みごとの`Image.files`にあり、関数の地点はその読み込みの`files`を引く。ほかの読み込みの番号には付け直さない
-  - Cの関数とハンドルの型: 名前で引き、なければ足す。プログラムのCの表は使った順に並び、入力ごとに番号が違うためである。名前ごとの宣言 (ハンドルの型は名前で書く) は下ろしの`State`が、呼ぶ先とdtorのアドレスはマシンが持つ。橋渡しは署名ごとにJITのホストの表に1つなので、マシンは持たない。すでにある名前で値のどれかが前と違えば、どのビルドでも、何も書く前に`LoadError::CMismatch`で断る (P2)。新しい名前でも、その記号が前の追記でマシンのCの記号の表に入り、別のアドレスに結んであれば、同じく`LoadError::CMismatch`で断る。生成したコードはCの関数とdtorを記号でだけ名指し、マシンは記号をビルダーに渡した1つの関数で、追記が足していく1つの表から引く ([ネイティブの実行系](native.md)の「Cの関数の呼び出し」)
+  - Cの関数とハンドルの型: 名前で引き、なければ足す。プログラムのCの表の番号は、入力ごとに違うためである。名前ごとの宣言(ハンドルの型は名前で書く)は下ろしの`State`が、呼ぶ先とdtorのアドレスはマシンが持つ。橋渡しは署名ごとにJITのホストの表に1つなので、マシンは持たない。すでにある名前で値のどれかが前と違えば、どのビルドでも、何も書く前に`LoadError::CMismatch`で断る(P2)。新しい名前でも、その記号が前の追記でマシンのCの記号の表に入り、別のアドレスに結んであれば、同じく`LoadError::CMismatch`で断る。生成したコードはCの関数とdtorを記号でだけ名指し、マシンは記号をビルダーに渡した1つの関数で、追記が足していく1つの表から引く([ネイティブの実行系](native.md)の「Cの関数の呼び出し」)
   - 配置と構造体の形の番号は、コードを作るときに形を引くだけで、コードに残らないので引き直さない
   - `Async`のタスクのエントリ: まだなければ、追記ごとに名前で引く。`std.Async`はimportしたときだけ読み込むので、最初に`std.Async`を読み込んだ入力で引ける ([タスク](tasks.md)の「`Async`のタスク」)
 - 読み込みごとの表: 追記は、新しく定義したものだけから、その読み込みの表と`Image`を作り、マシンの`Loads`に足す。表は後で変わらず、動かない。実行系は、コードのアドレスから関数を、`rest`からPAPのアダプタを、番地からCの関数の行を、マシンのすべての読み込みにわたって引く ([ネイティブの実行系](native.md)の「`Image`」)
 - 生成した補助の関数: マシンの持つ下ろしの`State`は2つの数を持つ。`applies`は定義した`eml$apply$<m>`の`m`の最大で、`adapters`は定義した`eml$pap$<r>`の`r`の最大である。どちらも最初の追記の前は0である。`apply`の引数の数の最大と16 (`apply::MAX_APPLY`) の小さい方が`a` (1以上) で、関数の値のエントリが待つ引数の数の最大が`n` (なければ0) のプログラムの追記は、`applies < m <= a`の`eml$apply$<m>`と、`adapters < r <= n - 1`の`eml$pap$<r>`を定義し、2つの数を上げる。数以下のものは定義し直さないので、どちらの組もいつも1から数までである。そのため、次のことが成り立つ。マシンが定義した、`n`個の引数を待つどの関数の値のエントリも、`adapters`を`n - 1`以上にした追記が宣言したものである。PAPはその`callee`より少ない引数を待つので、`callee`を作った読み込みがどれでも、適用するコードの読み込みがどれでも、実行系が求めうるどの`rest`にもアダプタがある。実行系は、そのアダプタを、マシン全体の1つの表`Loads::pap`から引く
-- 追記は2つの段に分かれる。何も書く前の段では、まず、すでに読み込んだマシンの`load` (`LoadError::Loaded`) と、使えないマシンかヒープを失ったセッション (`LoadError::Unusable`) を断る。次に下ろしの確かめ (`lower::check`) が、プログラムと下ろしの`State`だけで決まることを、次の順に確かめる。`State`が使えること (使えなければ`LoadError::Unusable`)、関数の名前が重ならないこと (`LoadError::Duplicate`。lib APIで作ったプログラムにだけ起こる)、`Prelude`の形 (`LoadError::Prelude`)、入口と始めの関数の結果 (`LoadError::Entry`、`LoadError::Start`)、`Async`のタスクのエントリの形 (`LoadError::Door`)、Cの記号の規則 (`LoadError::CSymbol`)、知っている名前のCの宣言 (`LoadError::CMismatch`) である。組んだアプリのobjectを書くときも、下ろし (`lower::program`) は何かを宣言する前に同じ確かめをする。続いてJITのホストが、`Linked::fits`と、プログラムの中で1つの記号が1つのアドレスに結んであること (どちらも`LoadError::LinkMismatch`)、知っている名前のCの関数とハンドルの型の呼ぶ先とdtorのアドレス、Cの記号の表 (どちらも`LoadError::CMismatch`) を確かめる。橋渡しをプロセスの表から取ってmoduleを作るのは、その後である。ここでの誤りは、どれもマシンを元のままにする。最初の追記がmoduleを作れない誤り (`LoadError::Module`) も、何も書かないので同じである。書く段は下ろしがエフェクトの番号を振ることから始まり、その誤り (`LoadError::CodeMismatch`、領域が尽きたことなど) は、マシンを使えなくする。下ろしの中の誤りとpanicでは下ろしが、その後のホストの誤り (finalize、thunkの定義など) ではホストが`State`に印を付ける。マシンが使えるかは、この印だけで決まる。印のある`State`には、後の`lower::program`も何も変えずに断る。その後の`extend`は`LoadError::Unusable`を返し、`run`は内部の誤り`the machine failed in an earlier load`で断る (上の「エンジンの約束」のR-2)
+- 追記は2つの段に分かれる。何も書く前の段では、まず、すでに読み込んだマシンの`load`(`LoadError::Loaded`)と、使えないマシンかヒープを失ったセッション(`LoadError::Unusable`)を断る。次に下ろしの確かめ(`lower::check`)が、プログラムと下ろしの`State`だけで決まることを、次の順に確かめる。`State`が使えること(使えなければ`LoadError::Unusable`)、関数の名前が重ならないこと(`LoadError::Duplicate`。lib APIで作ったプログラムにだけ起こる)、エフェクトの数(`LoadError::Effects`。番号はセッションで振るので、まだない名前のエフェクトを足した後のセッションのエフェクトが65535個以下であること)、`Prelude`の形(`LoadError::Prelude`)、入口と始めの関数の結果(`LoadError::Entry`、`LoadError::Start`)、`Async`のタスクのエントリの形(`LoadError::Door`)、Cの記号の規則(`LoadError::CSymbol`)、知っている名前のCの宣言(`LoadError::CMismatch`)である。組んだアプリのobjectを書くときも、下ろし(`lower::program`)は何かを宣言する前に同じ確かめをする。続いてJITのホストが、`Linked::fits`と、プログラムの中で1つの記号が1つのアドレスに結んであること(どちらも`LoadError::LinkMismatch`)、知っている名前のCの関数とハンドルの型の呼ぶ先とdtorのアドレス、Cの記号の表(どちらも`LoadError::CMismatch`)を確かめる。橋渡しをプロセスの表から取ってmoduleを作るのは、その後である。ここでの誤りは、どれもマシンを元のままにする。最初の追記がmoduleを作れない誤り(`LoadError::Module`)も、何も書かないので同じである。書く段は下ろしがエフェクトの番号を振ることから始まり、その誤り(`LoadError::CodeMismatch`、領域が尽きたことなど)は、マシンを使えなくする。下ろしの中の誤りとpanicでは下ろしが、その後のホストの誤り(finalize、thunkの定義など)ではホストが`State`に印を付ける。マシンが使えるかは、この印だけで決まる。印のある`State`には、後の`lower::program`も何も変えずに断る。その後の`extend`は`LoadError::Unusable`を返し、`run`は内部の誤り`the machine failed in an earlier load`で断る(上の「エンジンの約束」のR-2)
 - 名前が同じ関数を別のシグネチャで宣言するプログラムは、どのビルドでも、その名前の`LoadError::CodeMismatch`で断る。debugのビルドでは、プログラムが定義するもののうち、すでにある名前の関数 (LIRの関数、関数の値のエントリ、`eml$raise`、`eml$apply$<m>`、`eml$pap$<r>`) も下ろし、名前で書いたCLIFのハッシュを、前の追記が残したハッシュと比べる。一致しなければ、その名前の`LoadError::CodeMismatch`で断る。文は``the code of `<name>` changed between loads``である。比べた写しは定義せずに消す。releaseのビルドは、すでにある名前の記号を下ろさない
 - 比べるハッシュは、プログラムの関数については、CLIFの文と出どころのダイジェスト (`eml_lir::origins::digest`) の組から求める。補助の関数はCLIFの文だけから求める。出どころはコードを変えないが、名前が同じ関数は出どころも同じなので ([Core IR](core-ir.md)の「最適化」)、出どころが違えばコードが違うときと同じく断る。ダイジェストは、文と終端を順に、出どころのフレームの列を値で畳む。フレームはソース (種類、名前、`std`、範囲とそのパス) と位置 (パス、行、列) の組で、スコープの親をたどって鎖にする。ファイル、ソース、スコープの番号は畳まないので、`files`と`sources`の順、スコープを足した順、どの文も届かないスコープの有無には依らない。鎖はスコープごとに1回だけ求めるので、長さは文とスコープの数の和に比例する。releaseのビルドと、1回だけ読み込むマシンは、ダイジェストを求めない
 - セッションが読み込みの値をヒープに作れなければ、セッションはヒープを落とし、`LoadError::Heap`を返す。その後の`extend`は`LoadError::Unusable`を返す

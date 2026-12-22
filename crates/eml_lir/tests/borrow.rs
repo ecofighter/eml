@@ -1,12 +1,13 @@
 //! 借用のパス (docs/spec/lir.mdの「借用の推論」)。入力は縮約の後の手書きのLIRである。出力はどれも、
 //! verifierの借用の段を通り、読み直すと同じ表示に戻り、Perceusの後に所有の段を通らなければならない。
 
-use eml_lir::{Program, borrow, parse, perceus, pretty, verify, verify_borrowed, verify_flattened};
+use eml_lir::text::{self, write};
+use eml_lir::{Program, borrow, perceus, verify, verify_borrowed, verify_flattened};
 
-use crate::common::function;
+use crate::common::{erase_origins, function};
 
 fn read(text: &str) -> Program {
-    let program = parse(text).unwrap_or_else(|error| panic!("{error}\n{text}"));
+    let program = text::read(text).unwrap_or_else(|error| panic!("{error}\n{text}"));
     if let Err(error) = verify_flattened(&program) {
         panic!("the input must verify: {error}\n{text}");
     }
@@ -17,17 +18,21 @@ fn read(text: &str) -> Program {
 fn borrow_text(text: &str) -> String {
     let mut program = read(text);
     borrow(&mut program);
-    let shown = pretty(&program);
+    let shown = write(&erase_origins(&program));
     if let Err(error) = verify_borrowed(&program) {
         panic!("the output must verify: {error}\n{shown}");
     }
-    let parsed = parse(&shown).unwrap_or_else(|error| panic!("{error}\n{shown}"));
-    assert_eq!(pretty(&parsed), shown, "the printed LIR must read back");
+    let parsed = text::read(&shown).unwrap_or_else(|error| panic!("{error}\n{shown}"));
+    assert_eq!(
+        write(&erase_origins(&parsed)),
+        shown,
+        "the printed LIR must read back"
+    );
     perceus(&mut program);
     if let Err(error) = verify(&program) {
         panic!(
             "the output must verify after Perceus: {error}\n{}",
-            pretty(&program)
+            write(&erase_origins(&program))
         );
     }
     shown
@@ -42,6 +47,7 @@ fn only_unr_reference_counted_parameters_of_functions_called_directly_are_borrow
     // 値として生まれる関数) のエントリの引数は所有のままである
     let text = format!(
         "\
+entry f
 fn f(s.0: obj, n.1: int, h.2: obj lin, t.3: tobj) -> int {{
   let k.4: int = {LENGTH}(s.0)
   let u.5: unit = drop h.2
@@ -62,6 +68,7 @@ uniform from 0 fn main$lambda1(s.0: obj) -> obj {{
 "
     );
     insta::assert_snapshot!(borrow_text(&text), @r#"
+    entry f
     fn f(borrowed s.0: obj, n.1: int, h.2: obj lin, borrowed t.3: tobj) -> int {
       let k.4: int = extern std.String.byte_length(s.0)
       let u.5: unit = drop h.2
@@ -89,6 +96,7 @@ fn a_consumed_parameter_or_field_owns_its_root() {
     let text = format!(
         "\
 layout Box {{ Box(tobj) }}
+entry reader
 fn reader(s.0: obj) -> int {{
   let k.1: int = {LENGTH}(s.0)
   return k.1
@@ -113,13 +121,7 @@ uniform from 1 fn g(d.0: obj, v.1: tobj) -> tobj {{
     );
     insta::assert_snapshot!(borrow_text(&text), @"
     layout Box { Box(tobj) }
-    fn reader(borrowed s.0: obj) -> int {
-      let k.1: int = extern std.String.byte_length(s.0)
-      return k.1
-    }
-    fn keeper(s.0: obj) -> obj {
-      return s.0
-    }
+    entry reader
     fn f(borrowed a.0: obj, b.1: obj, c.2: obj, d.3: obj, borrowed e.4: obj) -> tobj {
       let k.5: int = call reader(a.0)
       let t.6: obj = call keeper(b.1)
@@ -133,6 +135,13 @@ uniform from 1 fn g(d.0: obj, v.1: tobj) -> tobj {{
     uniform from 1 fn g(d.0: obj, v.1: tobj) -> tobj {
       return v.1
     }
+    fn keeper(s.0: obj) -> obj {
+      return s.0
+    }
+    fn reader(borrowed s.0: obj) -> int {
+      let k.1: int = extern std.String.byte_length(s.0)
+      return k.1
+    }
     ");
 }
 
@@ -141,6 +150,7 @@ fn a_consumed_scalar_field_leaves_its_root_borrowed() {
     // スカラーのフィールドを消費しても`dup`は要らないので、根は所有にならない
     let text = "\
 layout Pair { Pair(int, int) }
+entry getx
 fn getx(p.0: obj) -> int {
   unpack p.0 Pair #0(a.1: int, b.2: int)
   return a.1
@@ -148,6 +158,7 @@ fn getx(p.0: obj) -> int {
 ";
     insta::assert_snapshot!(borrow_text(text), @"
     layout Pair { Pair(int, int) }
+    entry getx
     fn getx(borrowed p.0: obj) -> int {
       unpack p.0 Pair #0(a.1: int, b.2: int)
       return a.1
@@ -176,20 +187,22 @@ b4:
 "
         )
     };
-    let text = merge("constant", "  jump b3(())")
+    let text = "entry constant\n".to_string()
+        + &merge("constant", "  jump b3(())")
         + &merge(
             "fresh",
             &format!("  let t.2: obj = {SHOW}(c.1)\n  jump b3(t.2)"),
         );
     insta::assert_snapshot!(borrow_text(&text), @r#"
+    entry constant
     fn constant(borrowed s.0: tobj, c.1: int) -> int {
       switch c.1 { 0 -> b1, _ -> b2 }
     b1:
       jump b3(s.0)
     b2:
       jump b3(())
-    b3(borrowed u.3: tobj):
-      switch u.3 { _ -> b4 }
+    b3(borrowed u.2: tobj):
+      switch u.2 { _ -> b4 }
     b4:
       return 0
     }
@@ -216,6 +229,7 @@ fn a_value_taken_apart_before_a_constructor_of_the_same_size_is_owned() {
 layout List { Nil, Cons(int, tobj) }
 layout Pair { Pair(int, int) }
 layout Box { Box(int) }
+entry relist
 fn relist(xs.0: tobj) -> tobj {
   switch xs.0 List { #0 -> b1, #1(h.1: int, t.2: tobj) -> b2 }
 b1:
@@ -244,16 +258,14 @@ fn before(p.0: obj) -> obj {
 }
 ";
     insta::assert_snapshot!(borrow_text(text), @"
+    layout Box { Box(int) }
     layout List { Nil, Cons(int, tobj) }
     layout Pair { Pair(int, int) }
-    layout Box { Box(int) }
-    fn relist(xs.0: tobj) -> tobj {
-      switch xs.0 List { #0 -> b1, #1(h.1: int, t.2: tobj) -> b2 }
-    b1:
-      return #0
-    b2:
-      let c.3: tobj = con List #1(h.1, #0)
-      return c.3
+    entry relist
+    fn before(borrowed p.0: obj) -> obj {
+      let q.1: obj = con Pair #0(1, 2)
+      unpack p.0 Pair #0(a.2: int, b.3: int)
+      return q.1
     }
     fn rebox(borrowed xs.0: tobj) -> tobj {
       switch xs.0 List { #0 -> b1, #1(h.1: int, t.2: tobj) -> b2 }
@@ -263,15 +275,18 @@ fn before(p.0: obj) -> obj {
       let c.3: obj = con Box #0(h.1)
       return c.3
     }
+    fn relist(xs.0: tobj) -> tobj {
+      switch xs.0 List { #0 -> b1, #1(h.1: int, t.2: tobj) -> b2 }
+    b1:
+      return #0
+    b2:
+      let c.3: tobj = con List #1(h.1, #0)
+      return c.3
+    }
     fn swap(p.0: obj) -> obj {
       unpack p.0 Pair #0(a.1: int, b.2: int)
       let q.3: obj = con Pair #0(b.2, a.1)
       return q.3
-    }
-    fn before(borrowed p.0: obj) -> obj {
-      let q.1: obj = con Pair #0(1, 2)
-      unpack p.0 Pair #0(a.2: int, b.3: int)
-      return q.1
     }
     ");
 }
@@ -295,18 +310,11 @@ b2:
 "
         )
     };
-    let text = looping("passes", "s.0", "")
+    let text = "entry passes\n".to_string()
+        + &looping("passes", "s.0", "")
         + &looping("fresh", "t.4", &format!("  let t.4: obj = {SHOW}(m.3)\n"));
     insta::assert_snapshot!(borrow_text(&text), @r#"
-    fn passes(borrowed s.0: obj, n.1: int) -> int {
-      switch n.1 { 0 -> b1, _ -> b2 }
-    b1:
-      let k.2: int = extern std.String.byte_length(s.0)
-      return k.2
-    b2:
-      let m.3: int = extern "core.Prelude.Num Int.-"(n.1, 1)
-      tail call passes(s.0, m.3)
-    }
+    entry passes
     fn fresh(s.0: obj, n.1: int) -> int {
       switch n.1 { 0 -> b1, _ -> b2 }
     b1:
@@ -317,6 +325,15 @@ b2:
       let t.4: obj = extern "core.Prelude.Show Int.show"(m.3)
       tail call fresh(t.4, m.3)
     }
+    fn passes(borrowed s.0: obj, n.1: int) -> int {
+      switch n.1 { 0 -> b1, _ -> b2 }
+    b1:
+      let k.2: int = extern std.String.byte_length(s.0)
+      return k.2
+    b2:
+      let m.3: int = extern "core.Prelude.Num Int.-"(n.1, 1)
+      tail call passes(s.0, m.3)
+    }
     "#);
 }
 
@@ -325,6 +342,7 @@ fn a_value_reference_goes_to_the_owned_copy() {
     // `&f`と`closure f(..)`は`f$owned`へ向く。直接の呼び出しはそのままである
     let text = format!(
         "\
+entry reader
 fn reader(s.0: obj, t.1: tobj) -> obj {{
   let k.2: int = {LENGTH}(s.0)
   let u.3: unit = drop t.1
@@ -340,7 +358,14 @@ fn user(x.0: obj, y.1: obj) -> tobj {{
 "
     );
     insta::assert_snapshot!(borrow_text(&text), @r#"
+    entry reader
     fn reader(borrowed s.0: obj, t.1: tobj) -> obj {
+      let k.2: int = extern std.String.byte_length(s.0)
+      let u.3: unit = drop t.1
+      let v.4: obj = extern "core.Prelude.Show Int.show"(k.2)
+      return v.4
+    }
+    fn reader$owned(s.0: obj, t.1: tobj) -> obj {
       let k.2: int = extern std.String.byte_length(s.0)
       let u.3: unit = drop t.1
       let v.4: obj = extern "core.Prelude.Show Int.show"(k.2)
@@ -352,12 +377,6 @@ fn user(x.0: obj, y.1: obj) -> tobj {{
       let p.4: tobj = apply c.3(&reader$owned)
       return t.2
     }
-    fn reader$owned(s.0: obj, t.1: tobj) -> obj {
-      let k.2: int = extern std.String.byte_length(s.0)
-      let u.3: unit = drop t.1
-      let v.4: obj = extern "core.Prelude.Show Int.show"(k.2)
-      return v.4
-    }
     "#);
 }
 
@@ -367,6 +386,7 @@ fn a_tail_call_lending_a_fresh_value_is_demoted() {
     // 貸された値を渡す末尾呼び出しはそのままである
     let text = format!(
         "\
+entry reader
 fn reader(s.0: obj) -> int {{
   let k.1: int = {LENGTH}(s.0)
   return k.1
@@ -381,10 +401,7 @@ fn passes(s.0: obj) -> int {{
 "
     );
     insta::assert_snapshot!(borrow_text(&text), @r#"
-    fn reader(borrowed s.0: obj) -> int {
-      let k.1: int = extern std.String.byte_length(s.0)
-      return k.1
-    }
+    entry reader
     fn caller(n.0: int) -> int {
       let s.1: obj = extern "core.Prelude.Show Int.show"(n.0)
       let r.2: int = call reader(s.1)
@@ -392,6 +409,10 @@ fn passes(s.0: obj) -> int {{
     }
     fn passes(borrowed s.0: obj) -> int {
       tail call reader(s.0)
+    }
+    fn reader(borrowed s.0: obj) -> int {
+      let k.1: int = extern std.String.byte_length(s.0)
+      return k.1
     }
     "#);
 }
@@ -401,6 +422,7 @@ fn a_tail_call_into_an_open_callee_goes_to_the_owned_copy() {
     // 呼ばれる関数が`tail apply`で終わるので、末尾呼び出しは代わりにその写しへ向き、スタックを一定に保つ
     let text = format!(
         "\
+entry g
 fn g(s.0: obj, k.1: tobj) -> tobj {{
   let n.2: int = {LENGTH}(s.0)
   let t.3: obj = {SHOW}(n.2)
@@ -413,7 +435,13 @@ fn h(n.0: int, k.1: tobj) -> tobj {{
 "
     );
     insta::assert_snapshot!(borrow_text(&text), @r#"
+    entry g
     fn g(borrowed s.0: obj, k.1: tobj) -> tobj {
+      let n.2: int = extern std.String.byte_length(s.0)
+      let t.3: obj = extern "core.Prelude.Show Int.show"(n.2)
+      tail apply k.1(t.3)
+    }
+    fn g$owned(s.0: obj, k.1: tobj) -> tobj {
       let n.2: int = extern std.String.byte_length(s.0)
       let t.3: obj = extern "core.Prelude.Show Int.show"(n.2)
       tail apply k.1(t.3)
@@ -421,11 +449,6 @@ fn h(n.0: int, k.1: tobj) -> tobj {{
     fn h(n.0: int, k.1: tobj) -> tobj {
       let s.2: obj = extern "core.Prelude.Show Int.show"(n.0)
       tail call g$owned(s.2, k.1)
-    }
-    fn g$owned(s.0: obj, k.1: tobj) -> tobj {
-      let n.2: int = extern std.String.byte_length(s.0)
-      let t.3: obj = extern "core.Prelude.Show Int.show"(n.2)
-      tail apply k.1(t.3)
     }
     "#);
 }
@@ -441,6 +464,7 @@ fn cycle(open: bool) -> String {
     format!(
         "\
 layout List {{ Nil, Cons(tobj, tobj) }}
+entry a
 fn a(s.0: obj, l.1: tobj{k_param}) -> tobj {{
   switch l.1 List {{ #0 -> b1, #1(h.3: tobj, t.4: tobj) -> b2 }}
 b1:
@@ -468,31 +492,32 @@ fn the_owned_copy_of_a_closed_tail_cycle_demotes_into_the_original() {
     // `a$owned`の引数は所有なので、`b`への呼び出しは降格する。その後は元の輪が回る
     insta::assert_snapshot!(borrow_text(&cycle(false)), @"
     layout List { Nil, Cons(tobj, tobj) }
+    entry a
     fn a(borrowed s.0: obj, borrowed l.1: tobj) -> tobj {
-      switch l.1 List { #0 -> b1, #1(h.3: tobj, t.4: tobj) -> b2 }
+      switch l.1 List { #0 -> b1, #1(h.2: tobj, t.3: tobj) -> b2 }
     b1:
       return ()
     b2:
-      tail call b(s.0, t.4)
+      tail call b(s.0, t.3)
+    }
+    fn a$owned(s.0: obj, l.1: tobj) -> tobj {
+      switch l.1 List { #0 -> b1, #1(h.2: tobj, t.3: tobj) -> b2 }
+    b1:
+      return ()
+    b2:
+      let r.4: tobj = call b(s.0, t.3)
+      return r.4
     }
     fn b(borrowed s.0: obj, borrowed l.1: tobj) -> tobj {
-      switch l.1 List { #0 -> b1, #1(h.3: tobj, t.4: tobj) -> b2 }
+      switch l.1 List { #0 -> b1, #1(h.2: tobj, t.3: tobj) -> b2 }
     b1:
       return ()
     b2:
-      let n.5: int = extern std.String.byte_length(s.0)
-      tail call a(s.0, t.4)
+      let n.4: int = extern std.String.byte_length(s.0)
+      tail call a(s.0, t.3)
     }
     fn user(borrowed x.0: obj) -> tobj {
       return &a$owned
-    }
-    fn a$owned(s.0: obj, l.1: tobj) -> tobj {
-      switch l.1 List { #0 -> b1, #1(h.3: tobj, t.4: tobj) -> b2 }
-    b1:
-      return ()
-    b2:
-      let r.5: tobj = call b(s.0, t.4)
-      return r.5
     }
     ");
 }
@@ -502,12 +527,20 @@ fn the_owned_copies_of_an_open_tail_cycle_form_their_own_cycle() {
     // `b`は`open`なので、`a$owned`は`b$owned`を末尾で呼び、写しどうしで輪を作る
     insta::assert_snapshot!(borrow_text(&cycle(true)), @"
     layout List { Nil, Cons(tobj, tobj) }
+    entry a
     fn a(borrowed s.0: obj, borrowed l.1: tobj, k.2: tobj) -> tobj {
       switch l.1 List { #0 -> b1, #1(h.3: tobj, t.4: tobj) -> b2 }
     b1:
       return ()
     b2:
       tail call b(s.0, t.4, k.2)
+    }
+    fn a$owned(s.0: obj, l.1: tobj, k.2: tobj) -> tobj {
+      switch l.1 List { #0 -> b1, #1(h.3: tobj, t.4: tobj) -> b2 }
+    b1:
+      return ()
+    b2:
+      tail call b$owned(s.0, t.4, k.2)
     }
     fn b(borrowed s.0: obj, borrowed l.1: tobj, k.2: tobj) -> tobj {
       switch l.1 List { #0 -> b1, #1(h.3: tobj, t.4: tobj) -> b2 }
@@ -517,16 +550,6 @@ fn the_owned_copies_of_an_open_tail_cycle_form_their_own_cycle() {
       let n.5: int = extern std.String.byte_length(s.0)
       tail call a(s.0, t.4, k.2)
     }
-    fn user(borrowed x.0: obj) -> tobj {
-      return &a$owned
-    }
-    fn a$owned(s.0: obj, l.1: tobj, k.2: tobj) -> tobj {
-      switch l.1 List { #0 -> b1, #1(h.3: tobj, t.4: tobj) -> b2 }
-    b1:
-      return ()
-    b2:
-      tail call b$owned(s.0, t.4, k.2)
-    }
     fn b$owned(s.0: obj, l.1: tobj, k.2: tobj) -> tobj {
       switch l.1 List { #0 -> b1, #1(h.3: tobj, t.4: tobj) -> b2 }
     b1:
@@ -534,6 +557,9 @@ fn the_owned_copies_of_an_open_tail_cycle_form_their_own_cycle() {
     b2:
       let n.5: int = extern std.String.byte_length(s.0)
       tail call a$owned(s.0, t.4, k.2)
+    }
+    fn user(borrowed x.0: obj) -> tobj {
+      return &a$owned
     }
     ");
 }
@@ -544,6 +570,7 @@ fn uniform_variants_lend_to_a_borrowing_callee() {
     // 写しの形の末尾呼び出しは所有の引数を貸すので、降格する
     let text = format!(
         "\
+entry f
 fn f(s.0: obj) -> int {{
   let k.1: int = {LENGTH}(s.0)
   return k.1
@@ -567,6 +594,7 @@ fn g$uniform(s.0: obj) -> tobj {{
 "
     );
     insta::assert_snapshot!(borrow_text(&text), @r#"
+    entry f
     fn f(borrowed s.0: obj) -> int {
       let k.1: int = extern std.String.byte_length(s.0)
       return k.1
@@ -576,17 +604,17 @@ fn g$uniform(s.0: obj) -> tobj {{
       let b.2: tobj = box r.1
       return b.2
     }
-    fn shown(borrowed s.0: obj) -> obj {
-      let k.1: int = extern std.String.byte_length(s.0)
-      let t.2: obj = extern "core.Prelude.Show Int.show"(k.1)
-      return t.2
-    }
     fn g(borrowed s.0: obj) -> obj {
       tail call shown(s.0)
     }
     fn g$uniform(s.0: obj) -> tobj {
       let r.1: obj = call shown(s.0)
       return r.1
+    }
+    fn shown(borrowed s.0: obj) -> obj {
+      let k.1: int = extern std.String.byte_length(s.0)
+      let t.2: obj = extern "core.Prelude.Show Int.show"(k.1)
+      return t.2
     }
     "#);
 }
@@ -596,6 +624,7 @@ fn a_tail_call_returning_several_values_is_demoted_to_a_call_binding_them() {
     // 複数の値を返す呼び出しを降格すると、値をすべて束縛し、順に返す
     let text = format!(
         "\
+entry pair
 fn pair(s.0: obj) -> (int, int) {{
   let k.1: int = {LENGTH}(s.0)
   return (k.1, k.1)
@@ -607,14 +636,15 @@ fn caller(n.0: int) -> (int, int) {{
 "
     );
     insta::assert_snapshot!(borrow_text(&text), @r#"
-    fn pair(borrowed s.0: obj) -> (int, int) {
-      let k.1: int = extern std.String.byte_length(s.0)
-      return (k.1, k.1)
-    }
+    entry pair
     fn caller(n.0: int) -> (int, int) {
       let s.1: obj = extern "core.Prelude.Show Int.show"(n.0)
       let (r.2: int, r.3: int) = call pair(s.1)
       return (r.2, r.3)
+    }
+    fn pair(borrowed s.0: obj) -> (int, int) {
+      let k.1: int = extern std.String.byte_length(s.0)
+      return (k.1, k.1)
     }
     "#);
 }
@@ -626,6 +656,7 @@ fn the_marks_of_a_function_do_not_depend_on_its_value_references() {
     let program = |value: &str| {
         format!(
             "\
+entry f
 fn f(s.0: obj) -> obj {{
   let k.1: int = {LENGTH}(s.0)
   let t.2: obj = {SHOW}(k.1)
@@ -657,7 +688,7 @@ fn h(n.0: int) -> tobj {{
 
 /// `length`個の関数の鎖。各関数は文字列を次の関数に渡し、自分でも読む。
 fn chain(length: usize) -> String {
-    let mut text = String::new();
+    let mut text = String::from("entry f0\n");
     for index in 0..length {
         if index + 1 == length {
             text.push_str(&format!(
@@ -674,7 +705,7 @@ fn chain(length: usize) -> String {
 }
 
 fn borrow_chain(length: usize) -> Program {
-    let mut program = parse(&chain(length)).unwrap_or_else(|error| panic!("{error}"));
+    let mut program = text::read(&chain(length)).unwrap_or_else(|error| panic!("{error}"));
     borrow(&mut program);
     program
 }
@@ -698,7 +729,7 @@ fn a_long_call_chain_borrows_every_parameter() {
 #[ignore = "timing: borrow on a 20000-function chain, release only"]
 fn borrow_is_linear_on_a_long_call_chain() {
     // 同じ鎖を20000個の関数で、releaseビルドで流す。上限はゆるく、2乗の実装だけが超える
-    let mut program = parse(&chain(20000)).unwrap_or_else(|error| panic!("{error}"));
+    let mut program = text::read(&chain(20000)).unwrap_or_else(|error| panic!("{error}"));
     let start = std::time::Instant::now();
     borrow(&mut program);
     let elapsed = start.elapsed();

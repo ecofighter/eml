@@ -38,6 +38,7 @@ fn a_yield_reaches_the_status_of_its_target() {
     let text = format!(
         "{COUNTER}\
 effect Ask {{ ask(unit) -> tobj, quit(unit) -> tobj }}
+entry main
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -119,6 +120,7 @@ fn evv_mask_skips_the_innermost_evidence_of_an_effect() {
     let text = format!(
         "{COUNTER}\
 effect Other {{ ask(unit) -> tobj }}
+entry main
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -171,6 +173,7 @@ fn main() -> unit {{
 fn evv_mask_keeps_the_innermost_evidence_and_skips_the_next() {
     let text = format!(
         "{COUNTER}\
+entry main
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -223,6 +226,7 @@ fn main() -> unit {{
 fn a_renewed_evidence_has_its_own_state_and_the_current_evv_outside() {
     let text = format!(
         "{COUNTER}\
+entry main
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -266,6 +270,7 @@ fn show(s.0: tobj) -> unit {{
 fn retiring_a_shared_evidence_copies_it() {
     let text = "\
 effect Cell { get(unit) -> tobj, put(tobj) -> unit }
+entry main
 fn main() -> unit {
   let w.0: evv = prim evv_get()
   dup w.0
@@ -313,6 +318,7 @@ internal clause Cell.put fn put(e.0: cev, n.1: tobj) -> unit {
 
 /// `make` が返すダミーを、`unbox` し、`box` し直し、`dup` と `decref` に通す。
 const DUMMY: &str = "\
+entry main
 fn main() -> unit {
   let x.0: tobj = call make()
   let n.1: int = unbox x.0
@@ -361,6 +367,7 @@ fn internal_error(what: &'static str) -> RuntimeError {
 fn a_program_that_ends_with_a_nonempty_evidence_list_is_an_error() {
     let text = format!(
         "{COUNTER}\
+entry main
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
@@ -387,6 +394,7 @@ fn main() -> unit {{
 fn a_program_that_ends_during_a_yield_is_an_error() {
     let text = format!(
         "{COUNTER}\
+entry main
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
   let e.1: ev lin = evidence Counter((), w.0) [&get$entry, &put$entry]
@@ -513,6 +521,7 @@ mod fatal {
     fn a_yield_does_not_start_during_another_yield() {
         let text = format!(
             "{COUNTER}\
+entry main
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
   let e.1: ev lin = evidence Counter((), w.0) [&get$entry, &put$entry]
@@ -535,6 +544,7 @@ fn main() -> unit {{
     fn a_lookup_without_evidence_is_an_error() {
         let text = format!(
             "{COUNTER}\
+entry main
 fn main() -> unit {{
   let s.0: tobj = clause Counter.get(())
   decref s.0

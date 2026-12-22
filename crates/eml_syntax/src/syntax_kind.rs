@@ -1,3 +1,24 @@
+/// 列挙と、値の名前を返す`name`を1つの並びから作る。CSTのdumpは値の名前を書くので、`Debug`の書式に頼らずに名前を
+/// 持つ(docs/implementation/testing.mdの「CSTのdump」)。
+macro_rules! syntax_kinds {
+    ($(#[$meta:meta])* pub enum SyntaxKind { $($(#[$vmeta:meta])* $kind:ident $(= $value:expr)?,)* }) => {
+        $(#[$meta])*
+        pub enum SyntaxKind {
+            $($(#[$vmeta])* $kind $(= $value)?,)*
+        }
+
+        impl SyntaxKind {
+            /// 値の名前。
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(SyntaxKind::$kind => stringify!($kind),)*
+                }
+            }
+        }
+    };
+}
+
+syntax_kinds! {
 /// トークン (`EOF` まで) を先に並べるのは、`TokenSet` の 128 ビットに収めるため。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u16)]
@@ -250,6 +271,7 @@ pub enum SyntaxKind {
 
     #[doc(hidden)]
     __LAST,
+}
 }
 
 impl SyntaxKind {

@@ -62,6 +62,7 @@ fn bodies(text: &str, name: &str) -> String {
         let (start, at) = at(expr);
         ((start, None), format!("{at} {row:?}\n"))
     });
+    #[expect(clippy::disallowed_methods, reason = "行は整列してから返す")]
     let arrows = types.arrow_yields.iter().map(|(&(expr, arrow), row)| {
         let (start, at) = at(expr);
         ((start, Some(arrow)), format!("{at}#{arrow} {row:?}\n"))

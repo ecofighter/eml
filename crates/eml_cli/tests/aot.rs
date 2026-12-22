@@ -717,6 +717,8 @@ mod app {
         pub(super) exe: PathBuf,
         /// `eml build`が標準エラーに書いたもの。
         pub(super) build_stderr: String,
+        /// `eml build`が標準出力に書いたもの。
+        pub(super) build_stdout: String,
     }
 
     impl Drop for App {
@@ -752,6 +754,7 @@ mod app {
                 exe: dir.join(format!("{stem}{}", std::env::consts::EXE_SUFFIX)),
                 dir,
                 build_stderr: String::new(),
+                build_stdout: String::new(),
             };
             let mut command = Command::new(env!("CARGO_BIN_EXE_eml"));
             command
@@ -772,6 +775,7 @@ mod app {
                 String::from_utf8_lossy(&output.stderr)
             );
             app.build_stderr = stderr(&output);
+            app.build_stdout = stdout(&output);
             app
         }
 
@@ -1855,7 +1859,7 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("panic", 16, 16, 0),
     ("par", 30, 30, 0),
     ("patterns", 18, 18, 0),
-    ("records", 20, 20, 0),
+    ("records", 21, 21, 0),
     ("reuse", 8, 8, 0),
     ("runtime", 15, 15, 0),
     ("scripts", 5, 5, 1),
@@ -2355,4 +2359,71 @@ fn the_backtrace_section_is_left_out() {
         without_backtrace(text),
         "--- runtime error ---\nboom\n  at a.em:1:2\n--- written: x ---\n  y\n"
     );
+}
+
+/// `--front`で組んだアプリが、直接組んだアプリと同じであること(docs/implementation/testing.mdの「組んだアプリのテスト」)。
+/// どの対象でも、同じプログラムを直接組んだ2つの実行ファイルがバイトで等しいなら、`--front`で組んだものもそれに等しい。
+/// 直接の2回がすでに違う対象では、組みの出力と、組んだ実行ファイルを走らせた出力だけを比べ、実行ファイルのバイトは
+/// 比べない。そのときはどの対象でも出力に書く。objectの一致は同じプロセスの比べ(`front::equivalence`)が担う。
+mod front {
+    use std::path::{Path, PathBuf};
+
+    use super::app::{App, show};
+
+    /// 組むときのリンカへの引数。Windowsのリンカは、実行ファイルに時刻を書かないよう`/Brepro`で求める。
+    fn args(front: bool) -> Vec<&'static str> {
+        let mut args = Vec::new();
+        if cfg!(windows) {
+            args.extend(["--link-arg", "/Brepro"]);
+        }
+        if front {
+            args.extend(["--front", env!("CARGO_BIN_EXE_eml")]);
+        }
+        args
+    }
+
+    fn programs() -> Vec<PathBuf> {
+        let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui/run");
+        vec![
+            super::app::program("hello"),
+            ui.join("ffi/libm_sqrt.em"),
+            ui.join("par/handlers_inside_children.em"),
+        ]
+    }
+
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn builds_match() {
+        for program in programs() {
+            let name = program.display().to_string();
+            let first = App::build(&program, "console", &args(false));
+            let second = App::build(&program, "console", &args(false));
+            let fronted = App::build(&program, "console", &args(true));
+            assert_eq!(
+                (&first.build_stdout, &first.build_stderr),
+                (&fronted.build_stdout, &fronted.build_stderr),
+                "{name}: the build output"
+            );
+            let (a, b) = (first.run(&[], &[]), fronted.run(&[], &[]));
+            assert_eq!(
+                (show(&a), a.status.code()),
+                (show(&b), b.status.code()),
+                "{name}: the apps run differently"
+            );
+            let (direct, other) = (
+                std::fs::read(&first.exe).unwrap(),
+                std::fs::read(&second.exe).unwrap(),
+            );
+            if direct == other {
+                assert!(
+                    direct == std::fs::read(&fronted.exe).unwrap(),
+                    "{name}: the executables differ"
+                );
+            } else {
+                eprintln!(
+                    "{name}: two direct builds differ on this OS; the executables' bytes are not compared"
+                );
+            }
+        }
+    }
 }

@@ -4,7 +4,7 @@ use eml_hir::{Program as HirProgram, TypeDefId, TypeDefKind};
 use eml_types::{Lin, TypeId, TypeKind, TypeStore, TypedProgram};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use eml_lir::{LayoutId, Mark, Repr, StructShape, Structs, data_repr};
+use eml_lir::{LayoutId, MAX_STRUCT_DEPTH, Mark, Repr, StructShape, Structs, data_repr};
 
 use super::instances::constructor_fields;
 
@@ -12,7 +12,7 @@ use super::instances::constructor_fields;
 /// (docs/spec/core-ir.md の「構造体にする型」)。
 pub(super) const MAX_STRUCT_WORDS: usize = 6;
 
-/// 型を持たない組の Repr。開いた後の葉の語の数が上限に収まれば構造体に、収まらなければ `obj` にする
+/// 型を持たない組のRepr。開いた後の葉の語の数と形の深さが上限に収まれば構造体に、収まらなければ`obj`にする
 /// (docs/spec/core-ir.md の「構造体にする型」)。translate の `var` の組と、
 /// optimize の状態を渡す形の複製が返す組が使う。
 pub(crate) fn tuple_struct(
@@ -28,7 +28,15 @@ pub(crate) fn tuple_struct(
             _ => 1,
         })
         .sum();
-    if (1..=MAX_STRUCT_WORDS).contains(&words) {
+    let depth = 1 + fields
+        .iter()
+        .map(|&(repr, _)| match repr {
+            Repr::Struct(id) => structs.depth(id),
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0);
+    if (1..=MAX_STRUCT_WORDS).contains(&words) && depth <= MAX_STRUCT_DEPTH {
         Repr::Struct(structs.intern(StructShape { layout, fields }))
     } else {
         Repr::Obj
@@ -139,8 +147,8 @@ pub(super) struct StructTypes {
     recursive: FxHashSet<TypeDefId>,
     /// 構造体にしうる `data` の型ごとの、具体化したフィールドの型。
     fields: FxHashMap<TypeId, Vec<TypeId>>,
-    /// 構造体にする型ごとの、開いた後の葉の語の数。
-    words: FxHashMap<TypeId, usize>,
+    /// 構造体にする型ごとの、開いた後の葉の語の数と形の深さ。
+    sizes: FxHashMap<TypeId, Size>,
     /// 入れ子のどこかに `_` の葉を持つので、構造体にしない型。
     uniform: FxHashSet<TypeId>,
 }
@@ -181,14 +189,14 @@ impl StructTypes {
         let mut types = StructTypes {
             recursive,
             fields,
-            words: FxHashMap::default(),
+            sizes: FxHashMap::default(),
             uniform: FxHashSet::default(),
         };
         let mut memo = FxHashMap::default();
         for ty in store.ids() {
             match types.count(hir, store, ty, &mut memo) {
-                Leaves::Struct(words) => {
-                    types.words.insert(ty, words);
+                Leaves::Struct(size) => {
+                    types.sizes.insert(ty, size);
                 }
                 Leaves::Uniform => {
                     types.uniform.insert(ty);
@@ -232,7 +240,7 @@ impl StructTypes {
         types: &'a TypeStore,
         ty: TypeId,
     ) -> Option<(Composite, &'a [TypeId])> {
-        if !self.words.contains_key(&ty) {
+        if !self.sizes.contains_key(&ty) {
             return None;
         }
         self.composite(hir, types, ty)
@@ -267,8 +275,8 @@ impl StructTypes {
         fields: &[TypeId],
     ) -> Option<usize> {
         let leaves = leaf_words(hir, types, fields, |field| {
-            if let Some(&words) = self.words.get(&field) {
-                Leaves::Struct(words)
+            if let Some(&size) = self.sizes.get(&field) {
+                Leaves::Struct(size)
             } else if self.uniform.contains(&field) {
                 Leaves::Uniform
             } else {
@@ -276,7 +284,7 @@ impl StructTypes {
             }
         });
         match leaves {
-            Leaves::Struct(words) => Some(words),
+            Leaves::Struct(size) => Some(size.words),
             Leaves::Boxed | Leaves::Uniform => None,
         }
     }
@@ -289,7 +297,7 @@ impl StructTypes {
         types: &TypeStore,
         ty: TypeId,
     ) -> Repr {
-        if self.words.contains_key(&ty) {
+        if self.sizes.contains_key(&ty) {
             Repr::TObj
         } else {
             boxed_repr(types, ty, hir)
@@ -297,20 +305,27 @@ impl StructTypes {
     }
 }
 
-/// 型の葉の判定。構造体にする型は開いた後の葉の語の数を持つ。構造体にしない型は、`_` の葉を持つためか
+/// 型の葉の判定。構造体にする型は開いた後の葉の語の数と形の深さを持つ。構造体にしない型は、`_`の葉を持つためか
 /// (`Uniform`)、それ以外の理由か (`Boxed`) を分ける。`_` の葉を持つ型を入れ子に持つ型も構造体にしないためである。
 #[derive(Clone, Copy)]
 enum Leaves {
-    Struct(usize),
+    Struct(Size),
     Boxed,
     Uniform,
+}
+
+/// 構造体にする型の、開いた後の葉の語の数と形の深さ(`eml_lir::Structs::depth`)。
+#[derive(Clone, Copy)]
+struct Size {
+    words: usize,
+    depth: usize,
 }
 
 /// フィールドの型が `fields` の値の葉の判定。`nested` は、フィールドの型の判定を答える。`unit` の葉は 0 語で、`unit`
 /// でない葉が1つ以上要る。一様な位置の型変数 (`_`) の葉を、入れ子のどこかに持てば構造体にしない。呼ぶ側の
 /// `(Int, (Float, Int))` と呼ばれる側の `(Int, (_, Int))` で形が違い、形どうしの変換が要るためである。節の型変数
 /// (`OpVar`) も、代入では `_` になるので同じに扱う。スキームの型変数 (`Rigid`) は `tobj` の葉である。大きさや `unit`
-/// の葉だけのために構造体にしないフィールドの型は、箱の1語の葉になる。
+/// の葉、深さだけのために構造体にしないフィールドの型は、箱の1語の葉になり、深さはその上で1から数え直す。
 fn leaf_words(
     hir: &HirProgram,
     types: &TypeStore,
@@ -318,6 +333,7 @@ fn leaf_words(
     mut nested: impl FnMut(TypeId) -> Leaves,
 ) -> Leaves {
     let mut words = 0;
+    let mut depth = 1;
     for &field in fields {
         if matches!(
             types.kind(field),
@@ -326,13 +342,16 @@ fn leaf_words(
             return Leaves::Uniform;
         }
         words += match nested(field) {
-            Leaves::Struct(words) => words,
+            Leaves::Struct(size) => {
+                depth = depth.max(1 + size.depth);
+                size.words
+            }
             Leaves::Boxed => usize::from(boxed_repr(types, field, hir) != Repr::Unit),
             Leaves::Uniform => return Leaves::Uniform,
         };
     }
-    if (1..=MAX_STRUCT_WORDS).contains(&words) {
-        Leaves::Struct(words)
+    if (1..=MAX_STRUCT_WORDS).contains(&words) && depth <= MAX_STRUCT_DEPTH {
+        Leaves::Struct(Size { words, depth })
     } else {
         Leaves::Boxed
     }

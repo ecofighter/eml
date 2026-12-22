@@ -46,15 +46,16 @@ main () = println (show (cos 0.0))
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     cfn "Main.cos" symbol "cos" pure link [linux "m"] (f64) -> f64
+    entry entry$main
+    fn entry$main() -> unit {
+      let t.0: unit = call main(())
+      return t.0
+    }
     fn main(p.0: unit) -> unit {
       let t.1: float = extern Main.cos(0.0)
       let t.2: obj = extern "core.Prelude.Show Float.show"(t.1)
       let t.3: unit = extern std.Prelude.println(t.2)
       return t.3
-    }
-    fn entry$main() -> unit {
-      let t.0: unit = call main(())
-      return t.0
     }
     "#);
 }

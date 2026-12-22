@@ -15,9 +15,8 @@ mod liveness;
 mod lowering;
 mod optimize;
 mod pipeline;
-mod pretty;
 mod tail;
-mod text;
+pub mod text;
 mod translate;
 mod verify;
 
@@ -25,8 +24,6 @@ pub use evidence::evidence;
 pub use lowering::to_lir;
 pub use optimize::optimize;
 pub use pipeline::{Input, Pass, core_until, lower, lower_until};
-pub use pretty::{pretty, pretty_with_origins};
-pub use text::parse;
 pub use translate::boxed_repr;
 pub use verify::{verify_evidence, verify_placed, verify_translated};
 
@@ -42,8 +39,8 @@ pub struct Program {
     /// 文字列リテラルの定数表。`ConstString`と`CasePattern::String`が添字で引く。コード生成は項目ごとに
     /// 凍結した領域の物体を1つ作り、`ConstString`はその物体の参照を1つ作る (docs/spec/native.mdの「値と定数」)。
     pub strings: Vec<String>,
-    /// データの配置の表。`con`、`switch`、`unpack` (LIR では `release` も) が `LayoutId` で引く。translate は最初に
-    /// 使った順に入れる (docs/spec/core-ir.md の「translate の配置」)。
+    /// データの配置の表。`con`、`switch`、`unpack`(LIRでは`release`も)が`LayoutId`で引く。表の順は作業のための
+    /// もので、テキストには現れない(docs/spec/core-ir.mdの「translate の配置」)。
     pub layouts: Vec<Layout>,
     /// 構造体の形の表 (`eml_lir::Structs`)。`Repr::Struct` の番号が引き、LIR へそのまま写す。
     pub structs: Structs,

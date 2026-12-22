@@ -89,7 +89,7 @@ Developer IDで署名していない配布物をブラウザで落としたと�
 
 `eml build`の振る舞いは[ビルド](../spec/build.md)にある。ここには、AOTの出力のうち、動かす機械に要るものと、ライセンスと配る人の義務につながるものを挙げる。`eml build`の機械に要るリンカは、上の「動かすのに要るもの」にある。
 
-- GUIを使うプログラムは`eml build --profile gui`で組む。プロファイルは`console` (既定) と`gui`で、リンクする実行系の静的ライブラリの変種の`gui`の軸を決める。`tls`の軸は、モジュールのグラフに`std.Tls`が (直接か`std.Http`を通して) あるかで決まる。`console`で`std.Gui`をimportするプログラムを組むと、リンクの前に失敗する
+- GUIを使うプログラムは`eml build --profile gui`で組む。プロファイルは`console` (既定)と`gui`で、リンクする実行系の静的ライブラリの変種の`gui`の軸を決める。`tls`の軸は、プログラムが`std.Tls`の行を(直接か`std.Http`を通して)呼ぶかで決まる。`console`で`std.Gui`の行を呼ぶプログラムを組むと、リンクの前に失敗する
 - 組んだアプリは、実行系のライブラリを静的にリンクする。GUIのライブラリとシステムのライブラリは、動的につなぐ。Qt 6は利用者のシステムのQtで、上の「Qtを配る規則」の2つ目の場合になる。Windows App SDKはリンクの時に名指さず、実行のときにbootstrapで探す
 - 組んだアプリを動かす機械には、次のものが要る。Linuxでは、組んだ機械のglibcと同じか新しいglibcが要り、`gui`のアプリにはさらに上の表のQtのライブラリが要る。macOSでは、対応するOSのほかに要るものはない。Windowsでは、Visual C++の再頒布可能パッケージは要らない。WindowsのCのruntimeは、VCのruntimeを静的に、UCRTを動的につなぐからである (下の「配布物の配置」)。`gui`のアプリには、上の表のWindows 11とWindows App SDKのruntimeが要る
 - 実行系の静的ライブラリは、成果物のcrate `eml_rtlib`が4つの変種 (`base`、`tls`、`gui`、`tls+gui`) に組み、emlは変種ごとに通知のファイルを1つ並べて配る。ファイルの組み立ては下の「他者のクレートのライセンス」にある。`eml build`は、リンクした変種の通知を、出力の隣に`{出力のファイル名}-THIRD-PARTY-LICENSES.md`としてコピーする ([ビルド](../spec/build.md)の「通知のコピー」)。出力を配るときは、このファイルも一緒に配る

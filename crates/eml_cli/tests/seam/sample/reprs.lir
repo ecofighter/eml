@@ -1,0 +1,8 @@
+layout (,) { (,)(tobj, tobj) }
+layout Deep { Deep(tobj) }
+layout Line { Line(Vec2{float, float}, Vec2{float, float}) }
+layout Vec2 { Vec2(float, float) }
+entry main
+fn main(r.0: rev, e.1: ev lin, c.2: cev, v.3: evv, t.4: token, b.5: enum, l.6: Line{Vec2{float, float}, Vec2{float, float}}, p.7: (,){obj lin, tobj poly}, d.8: Deep{Deep{Deep{Deep{Deep{Deep{Deep{Deep{Deep{Deep{Deep{Deep{Deep{Deep{Deep{Deep{int}}}}}}}}}}}}}}}}) -> unit {
+  return ()
+}

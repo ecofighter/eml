@@ -114,6 +114,18 @@ pub(super) struct ProgramBuilder {
 
 impl ProgramBuilder {
     pub(super) fn new(typed: &TypedProgram, struct_types: StructTypes) -> ProgramBuilder {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "IDを鍵にした表に集めるだけで、回る順は結果に届かない"
+        )]
+        let constructor_types = typed
+            .decls
+            .iter()
+            .filter_map(|(decl, declared)| match decl {
+                ValueItem::Constructor(id) => Some((*id, declared.ty)),
+                _ => None,
+            })
+            .collect();
         ProgramBuilder {
             functions: Vec::new(),
             arities: Vec::new(),
@@ -123,14 +135,7 @@ impl ProgramBuilder {
             source_ids: FxHashMap::default(),
             layouts: Vec::new(),
             layout_ids: FxHashMap::default(),
-            constructor_types: typed
-                .decls
-                .iter()
-                .filter_map(|(decl, declared)| match decl {
-                    ValueItem::Constructor(id) => Some((*id, declared.ty)),
-                    _ => None,
-                })
-                .collect(),
+            constructor_types,
             wrappers: FxHashMap::default(),
             struct_types,
             structs: Structs::default(),

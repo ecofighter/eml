@@ -28,7 +28,7 @@ required-features = ["run"]
 [features]
 default = ["run", "tls", "gui"]
 types = ["dep:eml_types"]
-core = ["types", "dep:eml_core_ir", "dep:eml_lir"]
+core = ["types", "dep:eml_core_ir", "dep:eml_extern", "dep:eml_lir"]
 run = ["core", "dep:eml_aot", "dep:eml_clink", "dep:eml_io", "dep:eml_jit", "dep:eml_native", "dep:eml_prof", "dep:eml_runtime", "dep:eml_sched", "dep:find-msvc-tools", "dep:libc", "dep:rustyline", "dep:windows-sys"]
 tls = ["run", "eml_runtime/tls", "eml_io/tls", "dep:eml_tls"]
 gui = ["run", "eml_runtime/gui"]
@@ -40,6 +40,7 @@ eml_aot = { workspace = true, optional = true }
 eml_clink = { workspace = true, optional = true }
 eml_core_ir = { workspace = true, optional = true }
 eml_diagnostics.workspace = true
+eml_extern = { workspace = true, optional = true }
 eml_gui = { workspace = true, optional = true }
 eml_hir.workspace = true
 eml_io = { workspace = true, optional = true }
@@ -64,7 +65,6 @@ find-msvc-tools = { workspace = true, optional = true }
 windows-sys = { workspace = true, optional = true, features = ["Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes"] }
 
 [dev-dependencies]
-eml_extern.workspace = true
 eml_jit.workspace = true
 eml_native.workspace = true
 eml_heap.workspace = true

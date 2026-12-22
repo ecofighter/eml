@@ -103,8 +103,9 @@ fn a_guard_source_round_trips() {
 
 /// `$guardN`の根を持つ、手書きのLIR。
 pub(crate) fn guard_program() -> eml_lir::Trusted {
-    let program = eml_lir::parse(
+    let program = eml_lir::text::read(
         "\
+entry entry$main
 fn entry$main() -> unit {
   let r.0: int = call g()
   return ()

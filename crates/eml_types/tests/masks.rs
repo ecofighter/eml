@@ -15,6 +15,7 @@ fn masks(text: &str, name: &str) -> String {
         .unwrap();
     let body = program.body(id).unwrap();
     let file = program.file(id.module);
+    #[expect(clippy::disallowed_methods, reason = "行は鍵で整列してから返す")]
     let mut rows: Vec<_> = checked.typed.bodies[id]
         .masks
         .iter()

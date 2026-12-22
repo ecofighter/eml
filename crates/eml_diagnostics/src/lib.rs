@@ -155,10 +155,32 @@ pub fn has_errors(diagnostics: &[Diagnostic]) -> bool {
     diagnostics.iter().any(Diagnostic::is_error)
 }
 
-/// 表示する順に並べる。(ファイル、primary の開始位置、番号) の順で、3つとも同じなら段階が出した順を保つ。各段階は順を
-/// 約束しないので、表示する側がこれを1回呼ぶ (docs/spec/diagnostics.md の「診断の順」)。
+/// 表示する順に並べる。各段階は順を約束しないので、表示する側がこれを1回呼ぶ。(ファイル、primaryの開始位置、番号)が
+/// 同じなら、文、ラベル、note、helpで決める。並びを段階が出した順に依らせず、内容だけで決めるため
+/// (docs/spec/diagnostics.mdの「診断の順」)。
 pub fn sort_diagnostics(diagnostics: &mut [Diagnostic]) {
-    diagnostics.sort_by_key(|d| (d.primary.file, d.primary.range.start(), d.code));
+    diagnostics.sort_by(|a, b| {
+        (a.primary.file, a.primary.range.start(), a.code)
+            .cmp(&(b.primary.file, b.primary.range.start(), b.code))
+            .then_with(|| a.message.cmp(&b.message))
+            .then_with(|| labels(a).cmp(labels(b)))
+            .then_with(|| a.notes.cmp(&b.notes))
+            .then_with(|| a.help.cmp(&b.help))
+    });
+}
+
+/// 並びの鍵にするラベルの列。primaryが先で、各ラベルは(ファイル、始まり、終わり、文)で比べる。
+fn labels(diagnostic: &Diagnostic) -> impl Iterator<Item = (FileId, TextSize, TextSize, &str)> {
+    std::iter::once(&diagnostic.primary)
+        .chain(&diagnostic.secondary)
+        .map(|label| {
+            (
+                label.file,
+                label.range.start(),
+                label.range.end(),
+                label.message.as_str(),
+            )
+        })
 }
 
 #[cfg(test)]
@@ -250,5 +272,54 @@ mod tests {
         sort_diagnostics(&mut diagnostics);
         let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
         assert_eq!(messages, ["a0", "a5-1 first", "a5-1 second", "a5-2", "b0"]);
+    }
+
+    #[test]
+    fn ties_are_ordered_by_message_then_labels() {
+        let mut files = SourceFiles::new();
+        let a = files.add("a.em", "0123456789");
+        let label = |start: u32, message: &str| {
+            Label::new(a, TextRange::new(start.into(), (start + 1).into()), message)
+        };
+        let at = |message: &str| Diagnostic::error(ErrorCode(1), message, label(0, ""));
+        let mut diagnostics = vec![
+            at("b").with_note("2"),
+            at("b").with_secondary(label(3, "")),
+            at("b").with_help("1"),
+            at("b").with_secondary(label(2, "y")),
+            at("b").with_note("1"),
+            at("b").with_secondary(label(2, "x")),
+            at("a"),
+        ];
+        sort_diagnostics(&mut diagnostics);
+        let shown: Vec<String> = diagnostics
+            .iter()
+            .map(|d| {
+                let labels: Vec<String> = d
+                    .secondary
+                    .iter()
+                    .map(|l| format!("{}{}", u32::from(l.range.start()), l.message))
+                    .collect();
+                format!(
+                    "{} [{}] {:?} {:?}",
+                    d.message,
+                    labels.join(","),
+                    d.notes,
+                    d.help
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "a [] [] []",
+                "b [] [] [\"1\"]",
+                "b [] [\"1\"] []",
+                "b [] [\"2\"] []",
+                "b [2x] [] []",
+                "b [2y] [] []",
+                "b [3] [] []",
+            ]
+        );
     }
 }

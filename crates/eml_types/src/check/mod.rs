@@ -695,11 +695,16 @@ pub(crate) fn export_body(
     for (expr, row) in typing.lambdas.iter() {
         body_types.lambda_yields.insert(expr, classify(row));
     }
-    body_types.arrow_yields = typing
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "鍵ごとに行の分類を写すだけで、回る順は結果に届かない"
+    )]
+    let arrow_yields = typing
         .arrows
         .iter()
         .map(|(&key, row)| (key, classify(row)))
         .collect();
+    body_types.arrow_yields = arrow_yields;
     body_types.masks = typing.masks;
     body_types.implicit_drops = implicit_drops;
     body_types.fields = typing.fields;

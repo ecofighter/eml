@@ -1,11 +1,12 @@
 //! Core IR のテキストで書いた IR で、verifier が正しいものを受け入れ、壊れたものを拒むことを確かめる (docs/spec/core-ir.md)。
 //! 構造の規則 R1 から R8 と、前の形の IR から引き継いだ検査を1つずつ確かめる。
 
-use eml_core_ir::{Program, Rhs, StmtKind, parse, verify_evidence, verify_translated};
-use eml_lir::{MaskItem, Prim};
+use eml_core_ir::text;
+use eml_core_ir::{Program, Rhs, StmtKind, verify_evidence, verify_translated};
+use eml_lir::{At, MaskItem, Prim, ScopeId};
 
 fn read(text: &str) -> Program {
-    parse(text).unwrap_or_else(|error| panic!("{error}"))
+    text::read(text).unwrap_or_else(|error| panic!("{error}"))
 }
 
 fn check_translated(text: &str) -> Result<(), String> {
@@ -25,7 +26,8 @@ const ASK: &str = "effect Ask { ask(tobj) -> tobj }\n";
 /// box の挿入の前なので、捕まえる `Int` と handle の結果は `int` のままである。
 fn handler_program(effects: &str) -> String {
     format!(
-        "{effects}fn main() -> int {{
+        "{effects}entry main
+fn main() -> int {{
   let c.0: tobj = closure main$handle0(1)
   let c.1: tobj = closure main$handle0$ask(2)
   let r.2: int = handle Ask((), c.0) {{ ask: c.1 }} return &main$handle0$return
@@ -50,7 +52,8 @@ fn main$handle0$return(x.0: tobj, s.1: unit) -> tobj {{
 
 /// `obj` の値と `unit` の値と `()` を、`tobj` の引数に渡す。
 fn compatible_jump() -> &'static str {
-    "fn f(s.0: obj, u.1: unit) -> tobj {
+    "entry f
+fn f(s.0: obj, u.1: unit) -> tobj {
   jump b1(s.0, u.1, ())
 b1(a.2: tobj, b.3: tobj, c.4: tobj):
   return a.2
@@ -67,6 +70,7 @@ fn a_jump_passes_values_to_compatible_parameters() {
 #[test]
 fn a_returned_value_is_compatible_with_the_function() {
     let text = "\
+entry f
 fn f() -> tobj {
   return ()
 }
@@ -88,15 +92,15 @@ fn a_returned_value_that_is_not_compatible_is_rejected() {
     // `Int` の定数は `tobj` に収まらない。`unit` は `tobj` と互換でも、`obj` とは互換でない
     for (text, message) in [
         (
-            "fn f() -> tobj {\n  return 5\n}\n",
+            "entry f\nfn f() -> tobj {\n  return 5\n}\n",
             "5 is returned from a function that returns tobj in `f`",
         ),
         (
-            "fn f() -> obj {\n  return ()\n}\n",
+            "entry f\nfn f() -> obj {\n  return ()\n}\n",
             "() is returned from a function that returns obj in `f`",
         ),
         (
-            "fn f(u.0: unit) -> obj {\n  return u.0\n}\n",
+            "entry f\nfn f(u.0: unit) -> obj {\n  return u.0\n}\n",
             "`u.0` (unit) is returned from a function that returns obj in `f`",
         ),
     ] {
@@ -112,6 +116,7 @@ fn the_uses_of_a_never_binder_are_not_compared() {
     let text = "\
 layout Option { None, Some(tobj) }
 effect Fail { never fail(tobj) -> never }
+entry f
 fn f() -> tobj {
   let t.2: int = clause Fail.fail(())
   return t.2
@@ -153,6 +158,7 @@ fn q() -> tobj {
     // translate の出力の `never` の `perform` の束縛も、`return` と `jump` で位置と比べない
     let translated = "\
 effect Fail { never fail(tobj) -> never }
+entry f
 fn f(s.0: obj) -> tobj {
   let t.1: int = perform never Fail.fail(s.0)
   return t.1
@@ -172,7 +178,8 @@ b1(a.2: tobj):
 #[test]
 fn the_translated_level_allows_a_function_value_that_is_not_uniform() {
     // translate は `if c then double else inc` を `jump b3(&double)` にする。一様にするのは box の挿入である
-    let text = format!("fn f() -> tobj {{\n  jump b1(&k)\nb1(h.0: tobj):\n  return h.0\n}}\n{K}");
+    let text =
+        format!("entry f\nfn f() -> tobj {{\n  jump b1(&k)\nb1(h.0: tobj):\n  return h.0\n}}\n{K}");
     assert_eq!(check_translated(&text), Ok(()));
 }
 
@@ -183,7 +190,7 @@ fn the_translated_level_allows_a_dropped_or_switched_function_value_that_is_not_
         "  let u.0: unit = drop &k\n  return u.0\n",
         "  switch &k { _ -> b1 }\nb1:\n  return ()\n",
     ] {
-        let text = format!("fn f() -> unit {{\n{body}}}\n{K}");
+        let text = format!("entry f\nfn f() -> unit {{\n{body}}}\n{K}");
         assert_eq!(check_translated(&text), Ok(()));
     }
 }
@@ -238,6 +245,7 @@ main () =
 #[test]
 fn a_switch_with_two_defaults_does_not_parse() {
     let text = "\
+entry main
 fn main(n.0: int) -> int {
   switch n.0 { 1 -> b1, _ -> b2, _ -> b3 }
 b1:
@@ -248,7 +256,7 @@ b3:
   return 1
 }
 ";
-    let error = parse(text).unwrap_err().to_string();
+    let error = text::read(text).unwrap_err().to_string();
     assert!(error.contains("two defaults"), "{error}");
 }
 
@@ -275,6 +283,7 @@ fn a_handler_has_a_clause_for_each_operation() {
 fn a_clause_receives_the_arguments_k_and_the_state_after_its_captures() {
     let text = "\
 effect Ask { ask(tobj) -> tobj }
+entry f
 fn f() -> int {
   let t.0: int = handle Ask((), &body) { ask: &clause } return &ret
   return t.0
@@ -300,6 +309,7 @@ fn ret(x.0: int, s.1: unit) -> int {
 fn a_clause_of_a_never_operation_receives_the_arguments_and_the_state() {
     let text = "\
 effect Fail { never fail(tobj) -> never }
+entry f
 fn f(n.0: tobj) -> int {
   let c.1: tobj = closure clause(n.0)
   let t.2: int = handle Fail((), &body) { fail: c.1 } return &ret
@@ -325,6 +335,7 @@ fn ret(x.0: int, s.1: unit) -> int {
 fn a_return_clause_receives_the_value_and_the_state_after_its_captures() {
     let text = "\
 effect Ask { ask(tobj) -> tobj }
+entry f
 fn f(n.0: tobj) -> int {
   let c.1: tobj = closure ret(n.0)
   let t.2: int = handle Ask((), &body) { ask: &clause } return c.1
@@ -353,6 +364,7 @@ fn a_clause_outside_its_scope_is_rejected_before_its_parameters_are_counted() {
     let text = "\
 layout core.Prelude.Bool { False, True }
 effect Ask { ask(tobj) -> tobj }
+entry f
 fn f(k.0: enum) -> int {
   switch k.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
 b1:
@@ -382,8 +394,9 @@ fn ret(x.0: int, s.1: unit) -> int {
 
 #[test]
 fn perform_names_an_operation_of_its_effect() {
-    let text =
-        format!("{ASK}fn f() -> tobj {{\n  let t.0: tobj = perform Ask.#1()\n  return t.0\n}}\n");
+    let text = format!(
+        "{ASK}entry f\nfn f() -> tobj {{\n  let t.0: tobj = perform Ask.#1()\n  return t.0\n}}\n"
+    );
     assert_eq!(
         check_translated(&text),
         Err("`perform` names operation 1 of `Ask`, which has 1 operations in `f`".to_string())
@@ -392,12 +405,12 @@ fn perform_names_an_operation_of_its_effect() {
 
 #[test]
 fn a_perform_must_agree_with_the_effect_on_resuming() {
-    let resumes = "effect Fail { never fail(tobj) -> never }\nfn f() -> tobj {\n  let t.0: tobj = perform Fail.fail(())\n  return t.0\n}\n";
+    let resumes = "effect Fail { never fail(tobj) -> never }\nentry f\nfn f() -> tobj {\n  let t.0: tobj = perform Fail.fail(())\n  return t.0\n}\n";
     assert_eq!(
         check_translated(resumes),
         Err("`Fail.fail` never resumes, but this perform resumes in `f`".to_string())
     );
-    let never = "effect Ask { ask(tobj) -> tobj }\nfn f() -> tobj {\n  let t.0: tobj = perform never Ask.ask(1)\n  return t.0\n}\n";
+    let never = "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f() -> tobj {\n  let t.0: tobj = perform never Ask.ask(1)\n  return t.0\n}\n";
     assert_eq!(
         check_translated(never),
         Err("`Ask.ask` resumes, but this perform never resumes in `f`".to_string())
@@ -408,8 +421,8 @@ fn a_perform_must_agree_with_the_effect_on_resuming() {
 #[test]
 fn a_mask_on_handle_or_perform_is_rejected() {
     let texts = [
-        "effect Ask { ask(tobj) -> tobj }\nfn f(b.0: tobj, c.1: tobj, r.2: tobj) -> tobj {\n  let t.3: tobj = handle Ask((), b.0) { ask: c.1 } return r.2\n  return t.3\n}\n",
-        "effect Ask { ask(tobj) -> tobj }\nfn f() -> tobj {\n  let t.0: tobj = perform Ask.ask(1)\n  return t.0\n}\n",
+        "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f(b.0: tobj, c.1: tobj, r.2: tobj) -> tobj {\n  let t.3: tobj = handle Ask((), b.0) { ask: c.1 } return r.2\n  return t.3\n}\n",
+        "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f() -> tobj {\n  let t.0: tobj = perform Ask.ask(1)\n  return t.0\n}\n",
     ];
     let errors: Vec<String> = texts
         .into_iter()
@@ -438,7 +451,7 @@ fn a_mask_on_handle_or_perform_is_rejected() {
 #[test]
 fn a_mask_on_a_clause_is_rejected() {
     let mut program = read(&format!(
-        "{COUNTER}fn f() -> int {{\n  let t.2: int = clause Counter.get(())\n  return t.2\n}}\n"
+        "{COUNTER}entry f\nfn f() -> int {{\n  let t.2: int = clause Counter.get(())\n  return t.2\n}}\n"
     ));
     let StmtKind::Let {
         var: _,
@@ -466,6 +479,7 @@ fn a_mask_on_a_clause_is_rejected() {
 fn a_mask_must_name_known_effects_in_order() {
     let unknown = "\
 effect Main.State { get(tobj) -> tobj, put(tobj) -> tobj }
+entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
   let t.1: tobj = mask [#5] apply c.0(())
   return t.1
@@ -474,6 +488,7 @@ fn entry$main(c.0: tobj) -> tobj {
     let unordered = "\
 effect Main.A { a(tobj) -> tobj }
 effect Main.B { b(tobj) -> tobj }
+entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
   let t.1: tobj = mask [Main.B, Main.A] apply c.0(())
   return t.1
@@ -493,6 +508,7 @@ fn entry$main(c.0: tobj) -> tobj {
 fn a_mask_names_each_effect_once() {
     let text = "\
 effect Main.A { a(tobj) -> tobj }
+entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
   let t.1: tobj = mask [Main.A, Main.A@1] apply c.0(())
   return t.1
@@ -508,6 +524,7 @@ fn entry$main(c.0: tobj) -> tobj {
 fn a_mask_item_skips_some_handler() {
     let text = "\
 effect Main.A { a(tobj) -> tobj }
+entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
   let t.1: tobj = mask [Main.A] apply c.0(())
   return t.1
@@ -533,6 +550,7 @@ fn a_mask_may_skip_one_effect_twice() {
     let text = "\
 effect Main.A { a(tobj) -> tobj }
 effect Main.B { b(tobj) -> tobj }
+entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
   let t.1: tobj = mask [Main.A*2, Main.B] apply c.0(())
   let t.2: tobj = mask [Main.B] apply t.1(())
@@ -580,6 +598,7 @@ const COUNTER: &str = "effect Counter { get(unit) -> int, put(int) -> unit }\n";
 /// handle の場所でエントリの表を作り、`State.get` を節の呼び出しで呼ぶ形。
 const EVIDENCE_EXAMPLE: &str = "\
 effect State { get(unit) -> tobj, put(tobj) -> unit }
+entry f
 yields fn f(s.0: tobj) -> tobj {
   let w.1: evv = prim evv_get()
   let e.2: ev lin = evidence State(s.0, w.1) [&g, &p]
@@ -610,24 +629,24 @@ fn effect_instructions() -> [(String, &'static str); 4] {
     [
         (
             format!(
-                "{ASK}fn f() -> tobj {{\n  let t.0: tobj = perform Ask.ask(())\n  return t.0\n}}\n"
+                "{ASK}entry f\nfn f() -> tobj {{\n  let t.0: tobj = perform Ask.ask(())\n  return t.0\n}}\n"
             ),
             "a perform remains after the evidence pass in `f`",
         ),
         (
             format!(
-                "{ASK}fn f(b.0: tobj, c.1: tobj, r.2: tobj) -> tobj {{\n  let t.3: tobj = handle Ask((), b.0) {{ ask: c.1 }} return r.2\n  return t.3\n}}\n"
+                "{ASK}entry f\nfn f(b.0: tobj, c.1: tobj, r.2: tobj) -> tobj {{\n  let t.3: tobj = handle Ask((), b.0) {{ ask: c.1 }} return r.2\n  return t.3\n}}\n"
             ),
             "a handler remains after the evidence pass in `f`",
         ),
         (
-            "fn f(k.0: tobj) -> tobj {\n  let t.1: tobj = resume k.0((), ())\n  return t.1\n}\n"
+            "entry f\nfn f(k.0: tobj) -> tobj {\n  let t.1: tobj = resume k.0((), ())\n  return t.1\n}\n"
                 .to_string(),
             "a resume remains after the evidence pass in `f`",
         ),
         (
             format!(
-                "{ASK}fn f(c.0: tobj) -> tobj {{\n  let t.1: tobj = mask [Ask] apply c.0(())\n  return t.1\n}}\n"
+                "{ASK}entry f\nfn f(c.0: tobj) -> tobj {{\n  let t.1: tobj = mask [Ask] apply c.0(())\n  return t.1\n}}\n"
             ),
             "a mask remains after the evidence pass in `f`",
         ),
@@ -644,18 +663,20 @@ fn the_evidence_level_rejects_effect_instructions() {
 #[test]
 fn the_translated_level_rejects_prims_and_clauses() {
     assert_eq!(
-        check_translated("fn f() -> tobj {\n  let w.0: evv = prim evv_get()\n  return w.0\n}\n"),
+        check_translated(
+            "entry f\nfn f() -> tobj {\n  let w.0: evv = prim evv_get()\n  return w.0\n}\n"
+        ),
         Err("`prim evv_get` is used before the evidence pass in `f`".to_string())
     );
     assert_eq!(
         check_translated(&format!(
-            "{COUNTER}fn f() -> int {{\n  let t.2: int = clause Counter.get(())\n  return t.2\n}}\n"
+            "{COUNTER}entry f\nfn f() -> int {{\n  let t.2: int = clause Counter.get(())\n  return t.2\n}}\n"
         )),
         Err("a clause call is used before the evidence pass in `f`".to_string())
     );
     assert_eq!(
         check_translated(&format!(
-            "{COUNTER}fn f() -> int {{\n  return 1\n}}\ninternal clause Counter.get fn g(e.0: cev, u.1: unit) -> int {{\n  return 1\n}}\n"
+            "{COUNTER}entry f\nfn f() -> int {{\n  return 1\n}}\ninternal clause Counter.get fn g(e.0: cev, u.1: unit) -> int {{\n  return 1\n}}\n"
         )),
         Err("a clause of `Counter.get` is defined before the evidence pass in `g`".to_string())
     );
@@ -664,7 +685,7 @@ fn the_translated_level_rejects_prims_and_clauses() {
 /// 根の基本操作は translate が作るので、evidence passing の前の段でも受け入れる (docs/spec/lir.md の「基本操作」)。
 #[test]
 fn the_translated_level_accepts_root_prims() {
-    let text = "fn f(x.0: tobj) -> tobj {\n  let u.1: unit = prim root_set[0](x.0)\n  let y.2: tobj = prim root_get[0]()\n  return y.2\n}\n";
+    let text = "entry f\nfn f(x.0: tobj) -> tobj {\n  let u.1: unit = prim root_set[0](x.0)\n  let y.2: tobj = prim root_get[0]()\n  return y.2\n}\n";
     assert_eq!(check_translated(text), Ok(()));
     assert_eq!(check_evidence(text), Ok(()));
 }
@@ -672,7 +693,9 @@ fn the_translated_level_accepts_root_prims() {
 #[test]
 fn a_prim_takes_its_arguments() {
     assert_eq!(
-        check_evidence("fn f() -> unit {\n  let u.0: unit = prim evv_set()\n  return u.0\n}\n"),
+        check_evidence(
+            "entry f\nfn f() -> unit {\n  let u.0: unit = prim evv_set()\n  return u.0\n}\n"
+        ),
         Err("`prim evv_set` takes 1 arguments but is given 0 in `f`".to_string())
     );
 }
@@ -681,7 +704,7 @@ fn a_prim_takes_its_arguments() {
 fn an_evidence_names_a_known_effect() {
     assert_eq!(
         check_evidence(
-            "fn f(w.0: tobj) -> unit {\n  let e.1: ev lin = evidence #2((), w.0) []\n  let u.2: unit = drop e.1\n  return u.2\n}\n"
+            "entry f\nfn f(w.0: tobj) -> unit {\n  let e.1: ev lin = evidence #2((), w.0) []\n  let u.2: unit = drop e.1\n  return u.2\n}\n"
         ),
         Err("an evidence names effect 2, which is not in the effect table in `f`".to_string())
     );
@@ -693,7 +716,7 @@ fn an_evidence_names_a_known_effect() {
 fn an_evv_mask_names_known_effects_in_order() {
     let mask = |effects: &str| {
         format!(
-            "{STATE}{COUNTER}fn f() -> unit {{\n  let w.0: evv = prim evv_get()\n  let m.1: evv = prim evv_mask[{effects}](w.0)\n  let u.2: unit = prim evv_set(m.1)\n  return u.2\n}}\n"
+            "{STATE}{COUNTER}entry f\nfn f() -> unit {{\n  let w.0: evv = prim evv_get()\n  let m.1: evv = prim evv_mask[{effects}](w.0)\n  let u.2: unit = prim evv_set(m.1)\n  return u.2\n}}\n"
         )
     };
     assert_eq!(check_evidence(&mask("State*2, Counter")), Ok(()));
@@ -731,7 +754,7 @@ fn an_evv_mask_names_known_effects_in_order() {
 fn a_clause_function_names_a_known_effect() {
     assert_eq!(
         check_evidence(&format!(
-            "{COUNTER}fn f() -> int {{\n  return 1\n}}\ninternal clause #3.#0 fn g(e.0: cev) -> unit {{\n  return ()\n}}\n"
+            "{COUNTER}entry f\nfn f() -> int {{\n  return 1\n}}\ninternal clause #3.#0 fn g(e.0: cev) -> unit {{\n  return ()\n}}\n"
         )),
         Err("`g` is a clause of effect 3, which is not in the effect table in `g`".to_string())
     );
@@ -741,13 +764,13 @@ fn a_clause_function_names_a_known_effect() {
 fn a_clause_call_names_an_operation_and_takes_its_arguments() {
     assert_eq!(
         check_evidence(&format!(
-            "{COUNTER}fn f() -> unit {{\n  let u.2: unit = clause Counter.#5(1)\n  return u.2\n}}\n"
+            "{COUNTER}entry f\nfn f() -> unit {{\n  let u.2: unit = clause Counter.#5(1)\n  return u.2\n}}\n"
         )),
         Err("a clause names operation 5 of `Counter`, which has 2 operations in `f`".to_string())
     );
     assert_eq!(
         check_evidence(&format!(
-            "{COUNTER}fn f() -> unit {{\n  let u.2: unit = clause Counter.put()\n  return u.2\n}}\n"
+            "{COUNTER}entry f\nfn f() -> unit {{\n  let u.2: unit = clause Counter.put()\n  return u.2\n}}\n"
         )),
         Err(
             "a clause of `Counter.put` is given 0 arguments, but the operation takes 1 in `f`"
@@ -760,7 +783,7 @@ fn a_clause_call_names_an_operation_and_takes_its_arguments() {
 fn the_evidence_level_does_not_compare_boundaries() {
     // box の挿入の前なので、Repr の食い違いは box の挿入が変換で埋める
     let text = format!(
-        "{COUNTER}fn f(n.1: tobj) -> tobj {{\n  let u.3: unit = clause Counter.put(n.1)\n  return u.3\n}}\n"
+        "{COUNTER}entry f\nfn f(n.1: tobj) -> tobj {{\n  let u.3: unit = clause Counter.put(n.1)\n  return u.3\n}}\n"
     );
     assert_eq!(check_evidence(&text), Ok(()));
 }
@@ -770,13 +793,13 @@ fn a_clause_function_has_the_reprs_of_its_operation() {
     // 引数の数は境界の検査でないので、evidence の段でも確かめる
     assert_eq!(
         check_evidence(&format!(
-            "{COUNTER}fn f() -> int {{\n  return 1\n}}\ninternal clause Counter.put fn g(n.0: int) -> unit {{\n  return ()\n}}\n"
+            "{COUNTER}entry f\nfn f() -> int {{\n  return 1\n}}\ninternal clause Counter.put fn g(n.0: int) -> unit {{\n  return ()\n}}\n"
         )),
         Err("`g` is a clause of `Counter.put`, so it takes the evidence and 1 arguments after its captures, but it has 1 parameters in `g`".to_string())
     );
     assert_eq!(
         check_evidence(&format!(
-            "{COUNTER}fn f() -> int {{\n  return 1\n}}\ninternal clause Counter.#4 fn g(e.0: cev) -> unit {{\n  return ()\n}}\n"
+            "{COUNTER}entry f\nfn f() -> int {{\n  return 1\n}}\ninternal clause Counter.#4 fn g(e.0: cev) -> unit {{\n  return ()\n}}\n"
         )),
         Err(
             "`g` is a clause of operation 4 of `Counter`, which has 2 operations in `g`"
@@ -792,31 +815,31 @@ fn a_clause_function_is_only_put_into_a_handler_table() {
     );
     assert_eq!(
         check_evidence(&format!(
-            "{COUNTER}fn f(c.0: tobj) -> tobj {{\n  let t.1: tobj = apply c.0(&g)\n  return t.1\n}}\n{PUT_CLAUSE}"
+            "{COUNTER}entry f\nfn f(c.0: tobj) -> tobj {{\n  let t.1: tobj = apply c.0(&g)\n  return t.1\n}}\n{PUT_CLAUSE}"
         )),
         used_as_value
     );
     assert_eq!(
         check_evidence(&format!(
-            "{COUNTER}fn f(m.0: tobj, c.1: tobj) -> tobj {{\n  let g.2: tobj = closure g(m.0)\n  let t.3: tobj = apply c.1(g.2)\n  return t.3\n}}\n{PUT_CLAUSE}"
+            "{COUNTER}entry f\nfn f(m.0: tobj, c.1: tobj) -> tobj {{\n  let g.2: tobj = closure g(m.0)\n  let t.3: tobj = apply c.1(g.2)\n  return t.3\n}}\n{PUT_CLAUSE}"
         )),
         used_as_value
     );
     assert_eq!(
         check_evidence(&format!(
-            "{COUNTER}fn f() -> tobj {{\n  return &g\n}}\n{PUT_CLAUSE}"
+            "{COUNTER}entry f\nfn f() -> tobj {{\n  return &g\n}}\n{PUT_CLAUSE}"
         )),
         used_as_value
     );
     assert_eq!(
         check_evidence(&format!(
-            "{COUNTER}fn f(m.0: tobj, e.1: obj) -> unit {{\n  let u.2: unit = call g(m.0, e.1, 1)\n  return u.2\n}}\n{PUT_CLAUSE}"
+            "{COUNTER}entry f\nfn f(m.0: tobj, e.1: obj) -> unit {{\n  let u.2: unit = call g(m.0, e.1, 1)\n  return u.2\n}}\n{PUT_CLAUSE}"
         )),
         Err("`g` is a clause of `Counter.put`, but it is called directly in `f`".to_string())
     );
     // 捕獲のある節は、evidenceのエントリに`closure`で書く
     let put = format!(
-        "{COUNTER}fn f(m.0: tobj, w.1: tobj) -> unit {{\n  let e.2: ev lin = evidence Counter((), w.1) [&h, closure g(m.0)]\n  let u.4: unit = drop e.2\n  return u.4\n}}\n{PUT_CLAUSE}internal clause Counter.get fn h(e.0: cev, u.1: unit) -> int {{\n  return 0\n}}\n"
+        "{COUNTER}entry f\nfn f(m.0: tobj, w.1: tobj) -> unit {{\n  let e.2: ev lin = evidence Counter((), w.1) [&h, closure g(m.0)]\n  let u.4: unit = drop e.2\n  return u.4\n}}\n{PUT_CLAUSE}internal clause Counter.get fn h(e.0: cev, u.1: unit) -> int {{\n  return 0\n}}\n"
     );
     assert_eq!(check_evidence(&put), Ok(()));
 }
@@ -832,6 +855,7 @@ fn v2_runs_only_on_jump_and_return_at_the_core_ir_levels() {
     };
     // 呼び出しの引数、extern の引数と結果は、box の挿入の後の LIR の段で比べる
     let calls = "\
+entry f
 fn f(s.0: obj) -> unit {
   let h.1: obj = extern std.FileIn.open(s.0)
   let u.2: unit = call g(h.1)
@@ -844,17 +868,19 @@ fn g(h.0: obj lin) -> unit {
 ";
     assert_eq!(both(calls), Ok(()));
     assert_eq!(
-        both("fn f(s.0: obj lin) -> obj {\n  jump b1(s.0)\nb1(t.1: obj):\n  return t.1\n}\n"),
+        both(
+            "entry f\nfn f(s.0: obj lin) -> obj {\n  jump b1(s.0)\nb1(t.1: obj):\n  return t.1\n}\n"
+        ),
         Err("a jump to b1 passes `s.0` (lin) to `t.1` (unr) in `f`".to_string())
     );
     assert_eq!(
-        both("fn f(s.0: obj lin) -> obj {\n  return s.0\n}\n"),
+        both("entry f\nfn f(s.0: obj lin) -> obj {\n  return s.0\n}\n"),
         Err("`s.0` (lin) is returned from a function that returns unr in `f`".to_string())
     );
     // `poly` はどちらとも、定数はどの印とも合う
     assert_eq!(
         both(
-            "fn f(s.0: obj lin) -> tobj lin {\n  jump b1(s.0, ())\nb1(t.1: tobj poly, u.2: unit lin):\n  return t.1\n}\n"
+            "entry f\nfn f(s.0: obj lin) -> tobj lin {\n  jump b1(s.0, ())\nb1(t.1: tobj poly, u.2: unit lin):\n  return t.1\n}\n"
         ),
         Ok(())
     );
@@ -864,6 +890,7 @@ fn g(h.0: obj lin) -> unit {
 fn the_build_check_runs_at_the_core_ir_levels() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
+entry f
 fn f(h.0: obj lin) -> obj {
   let p.1: obj = con (,) #0(h.0, ())
   return p.1
@@ -875,6 +902,7 @@ fn f(h.0: obj lin) -> obj {
     assert_eq!(check_translated(text), message);
     assert_eq!(check_evidence(text), message);
     let closure = "\
+entry f
 fn f(h.0: obj lin) -> tobj {
   let c.1: tobj = closure g(h.0)
   return c.1
@@ -895,18 +923,19 @@ fn g(h.0: obj lin, u.1: unit) -> tobj lin {
 // 着地の印 `prompt v`
 
 fn marked(body: &str, ev: &str, ret: &str) -> String {
-    format!("fn f(b.0: tobj, {ev}) -> {ret} {{\n{body}}}\n")
+    format!("entry f\nfn f(b.0: tobj, {ev}) -> {ret} {{\n{body}}}\n")
 }
 
 #[test]
 fn prompt_marker_is_accepted_after_the_evidence_pass() {
     let text = format!(
-        "{LAND}fn f(b.0: tobj) -> tobj {{
-  let w.5: evv = prim evv_get()
-  let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
-  let x.2: tobj = yields apply b.0(()) prompt ev.1
-  let u.7: unit = drop ev.1
-  return x.2
+        "{LAND}entry f
+fn f(b.0: tobj) -> tobj {{
+  let w.1: evv = prim evv_get()
+  let ev.2: ev lin = evidence Land((), w.1) [&land$entry]
+  let x.3: tobj = yields apply b.0(()) prompt ev.2
+  let u.4: unit = drop ev.2
+  return x.3
 }}
 {LAND_ENTRY}"
     );
@@ -919,12 +948,13 @@ const LAND: &str = "effect Land { land(unit) -> tobj }\n";
 const LAND_ENTRY: &str =
     "internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {\n  return ()\n}\n";
 
-/// 印`ev.1`をエントリとともに`evidence`で作り、`body`を続ける関数`f`。
+/// 印`ev.2`をエントリとともに`evidence`で作り、`body`を続ける関数`f`。
 fn made(body: &str, ret: &str) -> String {
     format!(
-        "{LAND}fn f(b.0: tobj) -> {ret} {{
-  let w.5: evv = prim evv_get()
-  let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
+        "{LAND}entry f
+fn f(b.0: tobj) -> {ret} {{
+  let w.1: evv = prim evv_get()
+  let ev.2: ev lin = evidence Land((), w.1) [&land$entry]
 {body}}}
 {LAND_ENTRY}"
     )
@@ -946,25 +976,25 @@ fn prompt_marker_is_rejected_before_the_evidence_pass() {
 #[test]
 fn prompt_marker_in_tail_position_is_rejected() {
     let text = made(
-        "  let x.2: tobj = yields apply b.0(()) prompt ev.1\n  return x.2\n",
+        "  let x.3: tobj = yields apply b.0(()) prompt ev.2\n  return x.3\n",
         "tobj",
     );
     assert_eq!(
         check_evidence(&text),
-        Err("an apply with the prompt marker `ev.1` is in a tail position, which leaves no frame to land on in `f`".to_string())
+        Err("an apply with the prompt marker `ev.2` is in a tail position, which leaves no frame to land on in `f`".to_string())
     );
 }
 
 #[test]
 fn prompt_marker_on_a_dead_variable_is_rejected() {
     let text = made(
-        "  let x.2: tobj = yields apply b.0(()) prompt ev.1\n  return ()\n",
+        "  let x.3: tobj = yields apply b.0(()) prompt ev.2\n  return ()\n",
         "unit",
     );
     assert_eq!(
         check_evidence(&text),
         Err(
-            "`ev.1` is the prompt marker of an apply, but it is not used after the call in `f`"
+            "`ev.2` is the prompt marker of an apply, but it is not used after the call in `f`"
                 .to_string()
         )
     );
@@ -986,23 +1016,23 @@ fn prompt_marker_on_a_non_ev_variable_is_rejected() {
 #[test]
 fn prompt_marker_used_only_in_a_sibling_branch_is_rejected() {
     let text = format!(
-        "layout core.Prelude.Bool {{ False, True }}\n{LAND}fn f(b.0: tobj, c.2: enum, e.3: obj) -> obj {{
-  let w.5: evv = prim evv_get()
-  let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
-  switch c.2 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+        "layout core.Prelude.Bool {{ False, True }}\n{LAND}entry f\nfn f(b.0: tobj, c.1: enum, e.2: obj) -> obj {{
+  let w.3: evv = prim evv_get()
+  let ev.4: ev lin = evidence Land((), w.3) [&land$entry]
+  switch c.1 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
 b1:
-  let x.4: tobj = yields apply b.0(()) prompt ev.1
-  return e.3
+  let x.5: tobj = yields apply b.0(()) prompt ev.4
+  return e.2
 b2:
-  let u.7: unit = drop ev.1
-  return e.3
+  let u.6: unit = drop ev.4
+  return e.2
 }}
 {LAND_ENTRY}"
     );
     assert_eq!(
         check_evidence(&text),
         Err(
-            "`ev.1` is the prompt marker of an apply, but it is not used after the call in `f`"
+            "`ev.4` is the prompt marker of an apply, but it is not used after the call in `f`"
                 .to_string()
         )
     );
@@ -1011,14 +1041,15 @@ b2:
 #[test]
 fn prompt_marker_passed_only_to_a_jump_is_accepted() {
     let text = format!(
-        "{LAND}fn f(b.0: tobj) -> tobj {{
-  let w.5: evv = prim evv_get()
-  let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
-  let x.2: tobj = yields apply b.0(()) prompt ev.1
-  jump b1(ev.1)
-b1(p.3: ev lin):
-  let u.7: unit = drop p.3
-  return x.2
+        "{LAND}entry f
+fn f(b.0: tobj) -> tobj {{
+  let w.1: evv = prim evv_get()
+  let ev.2: ev lin = evidence Land((), w.1) [&land$entry]
+  let x.3: tobj = yields apply b.0(()) prompt ev.2
+  jump b1(ev.2)
+b1(p.4: ev lin):
+  let u.5: unit = drop p.4
+  return x.3
 }}
 {LAND_ENTRY}"
     );
@@ -1029,7 +1060,9 @@ b1(p.3: ev lin):
 #[test]
 fn a_split_is_not_past_the_end_of_the_parameters() {
     assert_eq!(
-        check_translated("internal uniform from 2 fn g(s.0: unit) -> tobj {\n  return ()\n}\n"),
+        check_translated(
+            "entry g\ninternal uniform from 2 fn g(s.0: unit) -> tobj {\n  return ()\n}\n"
+        ),
         Err("uniform from 2 is past the end of the 1 parameters in `g`".to_string())
     );
 }
@@ -1043,7 +1076,8 @@ const VEC3: &str = "layout Vec3 { Vec3(float, float, float) }\n";
 #[test]
 fn a_struct_is_never_a_switch_scrutinee() {
     let rejected = format!(
-        "{VEC3}fn f(v.0: Vec3{{float, float, float}}) -> unit {{
+        "{VEC3}entry f
+fn f(v.0: Vec3{{float, float, float}}) -> unit {{
   switch v.0 {{ _ -> b1 }}
 b1:
   return ()
@@ -1058,7 +1092,8 @@ b1:
         )
     );
     let tagged = format!(
-        "{VEC3}fn f(v.0: Vec3{{float, float, float}}) -> unit {{
+        "{VEC3}entry f
+fn f(v.0: Vec3{{float, float, float}}) -> unit {{
   switch v.0 Vec3 {{ #0(x.1: float, y.2: float, z.3: float) -> b1 }}
 b1:
   return ()
@@ -1073,7 +1108,8 @@ b1:
         )
     );
     let unpacked = format!(
-        "{VEC3}fn f(v.0: Vec3{{float, float, float}}) -> float {{
+        "{VEC3}entry f
+fn f(v.0: Vec3{{float, float, float}}) -> float {{
   unpack v.0 Vec3 #0(x.1: float, y.2: float, z.3: float)
   return y.2
 }}
@@ -1098,7 +1134,8 @@ fn a_struct_con_is_checked_against_its_shape() {
     let pair = |n: &str, s: &str| {
         format!(
             "layout (,) {{ (,)(tobj, tobj) }}
-{VEC3}fn f(n.0: {n}, s.1: {s}) -> (,){{int, obj}} {{
+{VEC3}entry f
+fn f(n.0: {n}, s.1: {s}) -> (,){{int, obj}} {{
   let p.2: (,){{int, obj}} = con (,) #0(n.0, s.1)
   return p.2
 }}
@@ -1132,6 +1169,7 @@ fn a_struct_con_is_checked_against_its_shape() {
     );
     // 引数の印の結びは、構造体の変数の印以下である (作る所の検査)
     let lin = "layout (,) { (,)(tobj, tobj) }
+entry f
 fn f(n.0: int, s.1: obj lin) -> (,){int, obj lin} {
   let p.2: (,){int, obj lin} = con (,) #0(n.0, s.1)
   return p.2
@@ -1162,7 +1200,7 @@ fn f(n.0: int, s.1: obj lin) -> (,){int, obj lin} {
 fn a_par_is_checked_at_both_stages() {
     let text = |mask: &str, pair: &str| {
         format!(
-            "layout (,) {{ (,)(tobj, tobj) }}\nlayout Box {{ Box(tobj) }}\n{ASK}fn f(a.0: tobj, b.1: tobj) -> obj {{\n  let t.2: obj = {mask}par {pair}(a.0, b.1)\n  return t.2\n}}\n"
+            "layout (,) {{ (,)(tobj, tobj) }}\nlayout Box {{ Box(tobj) }}\n{ASK}entry f\nfn f(a.0: tobj, b.1: tobj) -> obj {{\n  let t.2: obj = {mask}par {pair}(a.0, b.1)\n  return t.2\n}}\n"
         )
     };
     assert_eq!(check_translated(&text("mask [Ask] ", "(,) #0")), Ok(()));
@@ -1186,7 +1224,7 @@ fn a_par_is_checked_at_both_stages() {
 /// (docs/spec/core-ir.md の「verifier」)。
 #[test]
 fn par_is_not_an_extern_instruction() {
-    let text = "fn f(a.0: tobj, b.1: tobj) -> obj {\n  let t.2: obj = extern std.Par.par(a.0, b.1)\n  return t.2\n}\n";
+    let text = "entry f\nfn f(a.0: tobj, b.1: tobj) -> obj {\n  let t.2: obj = extern std.Par.par(a.0, b.1)\n  return t.2\n}\n";
     let message = "`std.Par.par` is not an extern instruction in `f`";
     assert_eq!(check_translated(text), Err(message.to_string()));
     assert_eq!(check_evidence(text), Err(message.to_string()));
@@ -1194,6 +1232,7 @@ fn par_is_not_an_extern_instruction() {
 
 /// 出どころを持つ正しい関数。`s1`は範囲の中で展開されたラムダで、文はそれぞれのスコープの範囲に入る。
 const PLACED: &str = "\
+entry f
 fn f() -> int {
   scope s0: function \"Main.f\" @\"main.em\":1:1..5:9
   scope s1: lambda \"Main.f\" @\"main.em\":2:1..3:9 <- @\"main.em\":2:1
@@ -1231,12 +1270,24 @@ fn origins_name_scopes_in_order() {
         &placed("@\"main.em\":4:1\n", "@s3\n"),
         "an origin names the scope s3, which is not in the table",
     );
-    refused_at_both(
-        &placed("5:9\n", "5:9 <- @\"main.em\":1:1\n"),
-        "the root scope s0 has a parent",
-    );
-    refused_at_both(
-        &placed(" <- @s1\n", " <- @s2\n"),
+    // 読み手は前の行でない親を断るので、根の親と後ろ向きの親はメモリの上で作る
+    let refused = |scope: usize, parent: ScopeId, message: &str| {
+        let mut program = read(PLACED);
+        program.functions[0].scopes[scope].parent = Some(At::unplaced(parent));
+        let expected = Err(format!("{message} in `f`"));
+        assert_eq!(
+            verify_translated(&program).map_err(|error| error.to_string()),
+            expected
+        );
+        assert_eq!(
+            verify_evidence(&program).map_err(|error| error.to_string()),
+            expected
+        );
+    };
+    refused(0, ScopeId::ROOT, "the root scope s0 has a parent");
+    refused(
+        2,
+        ScopeId(2),
         "scope s2 has the parent scope s2, which is not before it",
     );
 }

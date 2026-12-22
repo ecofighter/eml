@@ -1,6 +1,7 @@
 pub mod programs;
 
-use eml_core_ir::{Pass, Program, parse, pretty, pretty_with_origins};
+use eml_core_ir::Pass;
+use eml_core_ir::text::{read, write};
 
 /// 誤りのないプログラムを、`last` のパスの直後の Core IR にして表示する。
 pub fn core_text(text: &str, last: Pass) -> String {
@@ -9,11 +10,10 @@ pub fn core_text(text: &str, last: Pass) -> String {
 
 /// `modules`はライブラリのディレクトリからの相対パスと本文の組である (`eml_test_support::with_modules`)。
 pub fn core_text_files(entry: &str, modules: &[(&str, &str)], last: Pass) -> String {
-    let shown = pretty(&eml_test_support::core_until(
-        eml_test_support::with_modules(entry, modules),
-        last,
+    let shown = write(&eml_test_support::erase_core_origins(
+        &eml_test_support::core_until(eml_test_support::with_modules(entry, modules), last),
     ));
-    read_back(&shown, last, pretty);
+    read_back(&shown, last);
     shown
 }
 
@@ -24,19 +24,19 @@ pub fn core_text_with_origins(text: &str) -> String {
 
 /// `last`のパスの直後のCore IRを、出どころも付けて表示する。`modules`は`core_text_files`と同じである。
 pub fn core_text_with_origins_until(entry: &str, modules: &[(&str, &str)], last: Pass) -> String {
-    let shown = pretty_with_origins(&eml_test_support::core_until(
+    let shown = write(&eml_test_support::core_until(
         eml_test_support::with_modules(entry, modules),
         last,
     ));
-    read_back(&shown, last, pretty_with_origins);
+    read_back(&shown, last);
     shown
 }
 
-/// 表示した IR を読み直し、同じ表示に戻ることと、読み直した IR が同じ段の verifier を通ることを確かめる。`pretty` と
-/// `parse` が同じ誤りをして、違うプログラムで表示だけがそろうことを見つけるためである。
-pub fn read_back(shown: &str, last: Pass, show: fn(&Program) -> String) {
-    let parsed = parse(shown).unwrap_or_else(|error| panic!("{error}\n{shown}"));
-    assert_eq!(show(&parsed), shown, "the printed Core IR must read back");
+/// 書いたIRを読み直し、同じテキストに戻ることと、読み直したIRが同じ段のverifierを通ることを確かめる。書き手と
+/// 読み手が同じ誤りをして、違うプログラムでテキストだけがそろうことを見つけるためである。
+pub fn read_back(shown: &str, last: Pass) {
+    let parsed = read(shown).unwrap_or_else(|error| panic!("{error}\n{shown}"));
+    assert_eq!(write(&parsed), shown, "the printed Core IR must read back");
     let verified = match last {
         Pass::Translate | Pass::Optimize => eml_core_ir::verify_translated(&parsed),
         Pass::Evidence => eml_core_ir::verify_evidence(&parsed),
@@ -53,28 +53,31 @@ pub fn lir_text(text: &str, last: eml_lir::Pass) -> String {
 
 /// `modules`はライブラリのディレクトリからの相対パスと本文の組である (`eml_test_support::with_modules`)。
 pub fn lir_text_files(entry: &str, modules: &[(&str, &str)], last: eml_lir::Pass) -> String {
-    let shown = eml_lir::pretty(&eml_test_support::lir_until(
-        eml_test_support::with_modules(entry, modules),
-        last,
+    let shown = eml_lir::text::write(&eml_test_support::erase_origins(
+        &eml_test_support::lir_until(eml_test_support::with_modules(entry, modules), last),
     ));
-    lir_read_back(&shown, last, eml_lir::pretty);
+    lir_read_back(&shown, last);
     shown
 }
 
 /// `last`のパスの直後のLIRを、出どころも付けて表示する。
 pub fn lir_text_with_origins_until(text: &str, last: eml_lir::Pass) -> String {
-    let shown = eml_lir::pretty_with_origins(&eml_test_support::lir_until(
+    let shown = eml_lir::text::write(&eml_test_support::lir_until(
         eml_test_support::with_modules(text, &[]),
         last,
     ));
-    lir_read_back(&shown, last, eml_lir::pretty_with_origins);
+    lir_read_back(&shown, last);
     shown
 }
 
 /// `read_back` の LIR の側。
-fn lir_read_back(shown: &str, last: eml_lir::Pass, show: fn(&eml_lir::Program) -> String) {
-    let parsed = eml_lir::parse(shown).unwrap_or_else(|error| panic!("{error}\n{shown}"));
-    assert_eq!(show(&parsed), shown, "the printed LIR must read back");
+fn lir_read_back(shown: &str, last: eml_lir::Pass) {
+    let parsed = eml_lir::text::read(shown).unwrap_or_else(|error| panic!("{error}\n{shown}"));
+    assert_eq!(
+        eml_lir::text::write(&parsed),
+        shown,
+        "the printed LIR must read back"
+    );
     let verified = match last {
         eml_lir::Pass::Boxing => eml_lir::verify_scopes(&parsed),
         eml_lir::Pass::Flatten => eml_lir::verify_flattened(&parsed),
@@ -107,8 +110,10 @@ pub fn function(shown: &str, name: &str) -> String {
 /// 表示する。
 pub fn session_core_text(inputs: &[&str], last: Pass) -> String {
     let checked = session(inputs);
-    let shown = pretty(&eml_core_ir::core_until(input(&checked), last));
-    read_back(&shown, last, pretty);
+    let shown = write(&eml_test_support::erase_core_origins(
+        &eml_core_ir::core_until(input(&checked), last),
+    ));
+    read_back(&shown, last);
     shown
 }
 
@@ -119,8 +124,8 @@ pub fn session_lir(inputs: &[&str]) -> eml_lir::Program {
 
 /// `session_core_text` の、Perceus の後の LIR の形。
 pub fn session_lir_text(inputs: &[&str]) -> String {
-    let shown = eml_lir::pretty(&session_lir(inputs));
-    lir_read_back(&shown, eml_lir::Pass::Reuse, eml_lir::pretty);
+    let shown = eml_lir::text::write(&eml_test_support::erase_origins(&session_lir(inputs)));
+    lir_read_back(&shown, eml_lir::Pass::Reuse);
     shown
 }
 

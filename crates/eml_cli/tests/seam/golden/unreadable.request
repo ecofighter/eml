@@ -1,0 +1,4 @@
+lir
+package "" "run/" safe
+entry "run/x.em" "" "import Util\n\nmain : Unit -> <IO> Unit\nmain () = println (Util.greet \"eml\")\n"
+unreadable 0 "Util" notutf8

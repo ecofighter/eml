@@ -7,6 +7,7 @@ use crate::common::native::{run_lir, run_stats};
 #[test]
 fn hello_prints_a_line() {
     let text = "\
+entry main
 fn main() -> unit {
   let s.0: obj = const \"hello\"
   let u.1: unit = extern std.Prelude.println(s.0)
@@ -19,6 +20,7 @@ fn main() -> unit {
 #[test]
 fn a_call_returns_its_result_to_the_caller() {
     let text = "\
+entry main
 fn main() -> unit {
   let n.0: int = call add(40, 2)
   let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
@@ -36,6 +38,7 @@ fn add(a.0: int, b.1: int) -> int {
 #[test]
 fn an_int_wider_than_the_immediate_is_a_constant() {
     let text = "\
+entry main
 fn main() -> unit {
   let n.0: int = extern \"core.Prelude.Num Int.+\"(4611686018427387904, 1)
   let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
@@ -49,6 +52,7 @@ fn main() -> unit {
 #[test]
 fn a_tail_call_reuses_the_frame_header() {
     let text = "\
+entry main
 fn main() -> unit {
   let s.0: obj = const \"tail\"
   tail call say(s.0)
@@ -64,6 +68,7 @@ fn say(s.0: obj) -> unit {
 #[test]
 fn an_entry_that_returns_an_object_does_not_leak() {
     let text = "\
+entry main
 fn main() -> obj {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(7)
   return s.0
@@ -75,6 +80,7 @@ fn main() -> obj {
 #[test]
 fn an_unused_call_result_does_not_overwrite_a_live_value() {
     let text = "\
+entry main
 fn main() -> unit {
   let k.0: int = extern \"core.Prelude.Num Int.+\"(1, 2)
   let r.1: int = call one()
@@ -92,6 +98,7 @@ fn one() -> int {
 #[test]
 fn swapped_block_arguments_arrive_swapped() {
     let text = "\
+entry main
 fn main() -> unit {
   let x.0: int = extern \"core.Prelude.Num Int.+\"(1, 0)
   let y.1: int = extern \"core.Prelude.Num Int.+\"(2, 0)
@@ -111,6 +118,7 @@ fn a_call_resumes_at_the_next_statement_of_its_block() {
     // エントリでないブロックの2つの呼び出しから、それぞれ次の文に戻り、呼ぶ側のスロットに残る`n.0`を合流のブロック
     // まで持ち越す
     let text = "\
+entry main
 fn main() -> unit {
   let r.0: int = call pick(1)
   let s.1: obj = extern \"core.Prelude.Show Int.show\"(r.0)
@@ -154,6 +162,7 @@ layout I2 { I2(int, int) }
 fn boxed_float_survives_a_list() {
     let text = format!(
         "{FLOAT_BITS}\
+entry main
 fn main() -> unit {{
   let b.0: tobj = box 1.5
   let l.1: tobj = con List #1(b.0, #0)
@@ -189,6 +198,7 @@ b2:
 fn zero_and_negative_zero_constants_stay_distinct() {
     let text = format!(
         "{FLOAT_BITS}\
+entry main
 fn main() -> unit {{
   let a.0: tobj = box 0.0
   let b.1: tobj = box -0.0
@@ -253,6 +263,7 @@ mod fatal {
     #[test]
     fn a_division_by_zero_carries_the_position_of_the_extern() {
         let text = "\
+entry main
 fn main() -> unit {
   let n.0: int = extern \"core.Prelude.Div Int./\"(1, 0) @\"main.em\":2:3
   let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
@@ -281,6 +292,7 @@ fn main() -> unit {
     #[test]
     fn output_before_an_error_is_flushed() {
         let text = "\
+entry main
 fn main() -> unit {
   let s.0: obj = const \"before\"
   let u.1: unit = extern std.Prelude.println(s.0)
@@ -303,6 +315,7 @@ fn main() -> unit {
         // 位置はexternの呼び出しが起こした誤りすべてに付き、ヒープの誤りも含む (docs/spec/scheduler.mdの「誤り、止めること、
         // 終わり」)
         let text = "\
+entry main
 fn main() -> unit {
   let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)
   decref s.0

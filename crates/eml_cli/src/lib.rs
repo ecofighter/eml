@@ -4,11 +4,13 @@
 //! 同じ診断を集めるためである。段階は feature (`types` < `core` < `run`) で選ぶ。`eml_test_support` がこの feature で
 //! 段階を選ぶので、各 crate のテストは自分より下流の crate を組み立てない (docs/implementation/testing.md)。
 
-// このcrateの`src/`で`unsafe`の操作を書くのは、`lower_trusted`、`Session::compile`、`Repl::evaluate`、`Repl::run`と、binの
-// `terminal.rs`の`stdout_width`だけである (docs/implementation/architecture.mdの「CLI と lib API」)。物理メモリを読む
-// 呼び出しは`eml_io`にある。
+// このcrateの`src/`で`unsafe`の操作を書くのは、`lower_trusted`、`Session::compile`、`FrontEnd::request`、`Repl::evaluate`、
+// `Repl::run`と、binの`main.rs`の`FrontEnd::at`の呼び出しと`terminal.rs`の`stdout_width`だけである
+// (docs/implementation/architecture.mdの「CLI と lib API」)。物理メモリを読む呼び出しは`eml_io`にある。
 #[cfg(feature = "run")]
 pub mod build;
+#[cfg(feature = "core")]
+pub mod front;
 mod fs_provider;
 pub mod lines;
 pub mod package;
@@ -17,9 +19,10 @@ pub mod pretty;
 pub mod prof;
 #[cfg(feature = "run")]
 mod repl;
-
 #[cfg(feature = "core")]
-use std::collections::BTreeSet;
+mod scratch;
+#[cfg(feature = "core")]
+pub mod seam;
 
 #[cfg(feature = "core")]
 use eml_diagnostics::has_errors;
@@ -84,9 +87,6 @@ pub struct Compiled<P> {
     pub diagnostics: Vec<Diagnostic>,
     /// エラーがあれば `None`。
     pub program: Option<P>,
-    /// 読み込んだすべてのモジュールの `link` の item に書いた文字列。`eml run` は、どれにも合わない `--link` の KEY を
-    /// 断る (docs/spec/native.md の「`--link`」)。
-    pub link_keys: BTreeSet<String>,
 }
 
 /// 1回の検査や実行で読むソースの集まり。読み込みの段が Prelude、エントリ、import でたどった依存先を登録する
@@ -254,11 +254,48 @@ impl Session {
         }
     }
 
+    /// 推論の結果の型のdump(`eml debug types`)。誤りがあっても、読み込んだどのモジュールも書く
+    /// (docs/implementation/testing.mdの「型のdump」)。
+    #[cfg(feature = "types")]
+    pub fn dump_types(&self) -> (String, Vec<Diagnostic>) {
+        let Checked {
+            program,
+            typed,
+            diagnostics,
+        } = self.check();
+        (eml_types::dump(&program, &typed, self.files()), diagnostics)
+    }
+
+    /// `pass`の直後のCore IRのテキスト(`eml debug core`)。誤りがあればテキストはなく、診断だけを返す。
+    ///
+    /// # Panics
+    ///
+    /// ライブラリの検査のセッションで呼ぶとpanicする(`compile_with`と同じ)。
+    #[cfg(feature = "core")]
+    pub fn dump_core(&self, pass: eml_core_ir::Pass) -> (Option<String>, Vec<Diagnostic>) {
+        let compiled = self
+            .compile_with(|input| eml_core_ir::text::write(&eml_core_ir::core_until(input, pass)));
+        (compiled.program, compiled.diagnostics)
+    }
+
+    /// `pass`の直後のLIRのテキスト(`eml debug lir`)。パスの生の出力を書くが、書き手が番号と順を決めるので、
+    /// `Reuse`の後のテキストはエンジンに渡す正規形のプログラムのテキストに等しい(docs/spec/lir.mdの「正規形」)。
+    ///
+    /// # Panics
+    ///
+    /// ライブラリの検査のセッションで呼ぶとpanicする(`compile_with`と同じ)。
+    #[cfg(feature = "core")]
+    pub fn dump_lir(&self, pass: eml_lir::Pass) -> (Option<String>, Vec<Diagnostic>) {
+        let compiled =
+            self.compile_with(|input| eml_lir::text::write(&eml_core_ir::lower_until(input, pass)));
+        (compiled.program, compiled.diagnostics)
+    }
+
     /// reuseの後のLIRを作る。
     ///
     /// # Panics
     ///
-    /// ライブラリの検査のセッションで呼ぶとpanicする (`compile_with`と同じ)。
+    /// ライブラリの検査のセッションで呼ぶとpanicする(`compile_with`と同じ)。
     #[cfg(feature = "core")]
     pub fn compile(&self) -> Compiled<eml_lir::Trusted> {
         // SAFETY: `compile_with`は、このセッションのプログラムで診断に誤りがないものにだけ`lower`を呼ぶ
@@ -279,12 +316,6 @@ impl Session {
             typed,
             mut diagnostics,
         } = self.check();
-        let link_keys = program
-            .modules
-            .iter()
-            .flat_map(|(_, module)| &module.items.links)
-            .map(|link| link.library.written().to_string())
-            .collect();
         // `main` がないことは実行するときだけ誤りにする。`main` を持たないファイルも検査できるようにするため (docs/spec/types.md)
         let main = program.main();
         if main.is_none() {
@@ -304,13 +335,22 @@ impl Session {
         Compiled {
             diagnostics,
             program,
-            link_keys,
         }
     }
 }
 
-/// エンジンに渡すLIRを作るただ1つの関数。`Trusted::new`を呼ぶのはここだけにする。
-/// verifierが拒むプログラムはコンパイラの誤りなので、どのビルドでもpanicする。
+/// 1つのファイルのCSTのdump(`eml debug cst`)と構文の診断。パイプラインを通さず、manifestもimportも見ない。
+/// `shown`は診断に出すパスで、先頭のBOMは`SourceFiles`が除く(docs/implementation/testing.mdの「CSTのdump」)。
+pub fn syntax_dump(shown: &str, text: &str) -> (String, Vec<Diagnostic>, SourceFiles) {
+    let mut files = SourceFiles::new();
+    let file = files.add(shown, text);
+    let (parse, mut diagnostics) = eml_syntax::parse(file, files.text(file));
+    sort_diagnostics(&mut diagnostics);
+    (eml_syntax::debug_tree(&parse.syntax()), diagnostics, files)
+}
+
+/// このセッションのパイプラインからエンジンに渡すLIRを作る。`eml_cli`で`Trusted::new`を呼ぶのは、ここと
+/// `FrontEnd::request`だけである。verifierが拒むプログラムはコンパイラの誤りなので、どのビルドでもpanicする。
 ///
 /// # Safety
 ///

@@ -4,10 +4,10 @@ slow-timeout = { period = "2s", terminate-after = 30 }
 fail-fast = false
 
 # テストの中でファイルを並べて流すテスト (docs/implementation/testing.mdの「性能のテスト」)。`test(=…)`は完全一致で、
-# `/^ui::run(_workers|_seeds)?::/`は`run/`の分類ごとのテストに、`/^runner::…::(run|ignored)$/`はパッケージのテストの
-# 組ごとのテストに当たる。名前を変えたらここも直す
+# `/^ui::run(_workers|_seeds)?::/`は`run/`の分類ごとのテストに、`/^front::equivalence::/`は継ぎ目の一致のテストに、
+# `/^runner::…::(run|ignored)$/`はパッケージのテストの組ごとのテストに当たる。名前を変えたらここも直す
 [[profile.default.overrides]]
-filter = 'test(/^ui::run(_workers|_seeds)?::/) | test(=ui::run_counts) | test(=ui::run_fail) | test(=ui::run_fail_workers) | test(=ui::run_fail_seeds) | test(=ui::check_fail) | test(=repl::transcripts) | test(=lowering::every_program_lowers_to_the_same_text) | test(/^runner::[a-z_]+::[a-z_]+::(run|ignored)$/)'
+filter = 'test(/^ui::run(_workers|_seeds)?::/) | test(=ui::run_counts) | test(=ui::run_fail) | test(=ui::run_fail_workers) | test(=ui::run_fail_seeds) | test(=ui::check_fail) | test(=repl::transcripts) | test(/^lowering::every_program_reads_back_exactly/) | test(=numbering::every_ui_program_numbers_in_post_order) | test(=seam::no_text_panics) | test(/^front::equivalence::/) | test(/^runner::[a-z_]+::[a-z_]+::(run|ignored)$/)'
 threads-required = "num-cpus"
 slow-timeout = { period = "10s", terminate-after = 6 }
 
@@ -16,7 +16,7 @@ slow-timeout = { period = "10s", terminate-after = 6 }
 slow-timeout = { period = "2s", terminate-after = 1 }
 
 [[profile.timing.overrides]]
-filter = 'test(/^ui::run(_workers|_seeds)?::/) | test(=ui::run_counts) | test(=ui::run_fail) | test(=ui::run_fail_workers) | test(=ui::run_fail_seeds) | test(=ui::check_fail) | test(=repl::transcripts) | test(=lowering::every_program_lowers_to_the_same_text) | test(/^runner::[a-z_]+::[a-z_]+::(run|ignored)$/)'
+filter = 'test(/^ui::run(_workers|_seeds)?::/) | test(=ui::run_counts) | test(=ui::run_fail) | test(=ui::run_fail_workers) | test(=ui::run_fail_seeds) | test(=ui::check_fail) | test(=repl::transcripts) | test(/^lowering::every_program_reads_back_exactly/) | test(=numbering::every_ui_program_numbers_in_post_order) | test(=seam::no_text_panics) | test(/^front::equivalence::/) | test(/^runner::[a-z_]+::[a-z_]+::(run|ignored)$/)'
 slow-timeout = { period = "30s", terminate-after = 1 }
 
 # eml_stepsの網羅のexplorer。CIの自分の行でreleaseで流す。テストを止めるのは、止まったときの備えとして行の上限の15分
@@ -31,6 +31,12 @@ slow-timeout = { period = "60s", terminate-after = 15 }
 filter = 'package(eml_cli) & test(=ui::stress::par_at_eight_workers_checked)'
 slow-timeout = { period = "60s", terminate-after = 10 }
 
+# 継ぎ目の大きなコーパス。CIの`stress`のジョブでreleaseで流し、プロセスを何千も立てる。止まったときの備えとして10分で止め、
+# ジョブの上限の45分より前に終える (docs/implementation/testing.mdの「CI」)
+[[profile.default.overrides]]
+filter = 'package(eml_cli) & test(/^front_corpus::/)'
+slow-timeout = { period = "60s", terminate-after = 10 }
+
 # 組んだアプリのテスト。実行系のライブラリを読み、アプリを組んで流すので、CIの自分のジョブ`aot`で流す。ライブラリの
 # 大きなアーカイブを読むテストもあるので、1分ごとに`SLOW`と出し、20分で止める (docs/implementation/testing.mdの
 # 「組んだアプリのテスト」)
@@ -40,9 +46,9 @@ slow-timeout = { period = "60s", terminate-after = 20 }
 
 # `aot::link::size`は、通ったときも測った大きさを標準エラーに書く。nextestは通ったテストの出力を既定で捨てるので、
 # ここで出させる。CIの各runnerの値を、ジョブ`aot`のログで読むためである (docs/implementation/benchmarks.mdの
-# 「組んだアプリの大きさ」)
+# 「組んだアプリの大きさ」)。`aot::front::builds_match`も、実行ファイルのバイトを比べなかったOSをログに残すために出させる
 [[profile.default.overrides]]
-filter = 'package(eml_cli) & test(=aot::link::size)'
+filter = 'package(eml_cli) & (test(=aot::link::size) | test(=aot::front::builds_match))'
 success-output = "final"
 
 # 端から端までの層。テストの中でファイルを並べて組み、流すので、ほかのテストと並べない (docs/implementation/testing.mdの

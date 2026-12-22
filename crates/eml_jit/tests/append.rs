@@ -99,6 +99,7 @@ fn say(s.0: obj) -> unit {
 fn say_one() -> Trusted {
     program(&format!(
         "\
+entry entry$main
 fn entry$main() -> unit {{
   let s.0: obj = const \"one\"
   tail call say(s.0)
@@ -112,6 +113,7 @@ fn entry$main() -> unit {{
 fn a_known_name_keeps_its_symbol_and_a_new_name_is_appended() {
     let second = program(&format!(
         "\
+entry second
 fn second() -> unit {{
   let s.0: obj = const \"two\"
   tail call say(s.0)
@@ -139,6 +141,7 @@ fn second() -> unit {{
 fn a_constant_of_load_1_is_read_after_a_new_chunk() {
     let second = program(&format!(
         "\
+entry second
 fn second() -> unit {{
   let s.0: obj = const \"one\"
   let u.1: unit = call say(s.0)
@@ -187,6 +190,7 @@ fn effects_are_numbered_by_name_across_loads() {
     let first = program(&format!(
         "\
 effect A {{ a(unit) -> tobj }}
+entry entry$main
 fn entry$main() -> unit {{
   return ()
 }}
@@ -196,6 +200,7 @@ fn entry$main() -> unit {{
         "\
 effect B {{ b(unit) -> tobj }}
 effect A {{ a(unit) -> tobj }}
+entry second
 fn second() -> unit {{
   let r.0: tobj = call under_a(&g)
   let n.1: int = unbox r.0
@@ -220,6 +225,7 @@ fn g(p.0: unit) -> tobj {{
 fn an_error_in_code_of_a_later_load_names_that_loads_file() {
     let first = program(
         "\
+entry entry$main
 fn entry$main() -> unit {
   let n.0: int = extern \"core.Prelude.Num Int.+\"(1, 2) @\"a.em\":1:1
   return ()
@@ -228,6 +234,7 @@ fn entry$main() -> unit {
     );
     let second = program(
         "\
+entry second
 fn second() -> unit {
   let n.0: int = extern \"core.Prelude.Div Int./\"(1, 0) @\"b.em\":2:3
   return ()
@@ -263,8 +270,8 @@ fn second() -> unit {
 #[cfg(debug_assertions)]
 #[test]
 fn a_known_name_with_other_code_is_a_mismatch() {
-    let first = program("fn one() -> int {\n  return 1\n}\n");
-    let second = program("fn one() -> int {\n  return 2\n}\n");
+    let first = program("entry one\nfn one() -> int {\n  return 1\n}\n");
+    let second = program("entry one\nfn one() -> int {\n  return 2\n}\n");
     on_run_thread(|| {
         let (mut session, _) = session(&RunConfig::new(Clock::virtual_time()));
         extend(&mut session, &first).unwrap();
@@ -280,6 +287,7 @@ fn a_known_name_with_other_code_is_a_mismatch() {
 fn one_with_two_signatures() -> (Trusted, Trusted) {
     let first = program(
         "\
+entry entry$main
 fn entry$main() -> unit {
   let n.0: int = call one()
   return ()
@@ -291,6 +299,7 @@ fn one() -> int {
     );
     let second = program(
         "\
+entry second
 fn second() -> unit {
   let n.0: int = call one(2)
   return ()
@@ -356,6 +365,7 @@ fn a_machine_after_a_failed_append_is_unusable() {
 fn the_same_function_at_another_position_matches() {
     let pick = "\
 layout Bool { False, True }
+entry pick
 fn pick(b.0: enum) -> int {
   switch b.0 Bool { #0 -> b1, #1 -> b2 }
 b1:
@@ -365,7 +375,10 @@ b2:
 }
 ";
     let first = program(pick);
-    let second = program(&pick.replace("fn pick", "fn other() -> int {\n  return 3\n}\nfn pick"));
+    let second = program(&pick.replace(
+        "entry pick\nfn pick",
+        "entry other\nfn other() -> int {\n  return 3\n}\nfn pick",
+    ));
     on_run_thread(|| {
         let (mut session, _) = session(&RunConfig::new(Clock::virtual_time()));
         extend(&mut session, &first).unwrap();
@@ -381,6 +394,7 @@ b2:
 fn a_root_outlives_its_run_and_is_released_at_close() {
     let first = program(
         "\
+entry entry$main
 fn entry$main() -> unit {
   let s.0: obj = const \"kept\"
   let u.1: unit = prim root_set[1](s.0)
@@ -390,6 +404,7 @@ fn entry$main() -> unit {
     );
     let second = program(
         "\
+entry second
 fn second() -> unit {
   let t.0: obj = prim root_get[1]()
   let u.1: unit = extern std.Prelude.println(t.0)
@@ -406,6 +421,7 @@ fn second() -> unit {
 fn a_second_append_attaches_a_new_chunk() {
     let first = program(
         "\
+entry entry$main
 fn entry$main() -> unit {
   let s.0: obj = const \"one\"
   let u.1: unit = extern std.Prelude.println(s.0)
@@ -415,10 +431,11 @@ fn entry$main() -> unit {
     );
     let second = program(
         "\
+entry second
 fn second() -> unit {
   let s.0: obj = const \"one\"
   let t.1: obj = const \"two\"
-  let u.2: obj = extern \"core.Prelude.++\"(s.0, t.1)
+  let u.2: obj = extern core.Prelude.++(s.0, t.1)
   let v.3: unit = extern std.Prelude.println(u.2)
   return v.3
 }
@@ -462,6 +479,7 @@ fn show_pair(t.0: tobj) -> unit {
 
 /// REPLの`let`のように、組を根0に置く入力。
 const KEEP: &str = "\
+entry keep
 fn keep() -> unit {
   let b.0: tobj = box 5
   let c.1: tobj = box 6
@@ -473,6 +491,7 @@ fn keep() -> unit {
 
 /// 根2に組を置く入力。根0より先に置く。
 const KEEP_LATER_ROOT: &str = "\
+entry keep_later
 fn keep_later() -> unit {
   let b.0: tobj = box 7
   let c.1: tobj = box 8
@@ -484,6 +503,7 @@ fn keep_later() -> unit {
 
 /// 両方の子が根2を読む入力。
 const READ_LATER_ROOT: &str = "\
+entry read_later
 fn read_later() -> unit {
   let t.0: obj = par (,) #0(&third, &third)
   tail call show_pair(t.0)
@@ -492,6 +512,7 @@ fn read_later() -> unit {
 
 /// 右の子がもう一度forkし、その2つの子が根0を読む入力。内側の右の子は、右の子のIDから出したIDで読む。
 const NESTED: &str = "\
+entry nested
 fn nested() -> unit {
   let t.0: obj = par (,) #0(&first, &inner)
   let (a.1: tobj, b.2: tobj) = unbox t.0 (,)
@@ -507,6 +528,7 @@ fn inner(p.0: unit) -> tobj {
 
 /// 両方の子が根0を読む入力。右の子は子のIDで読む。
 const READ: &str = "\
+entry read
 fn read() -> unit {
   let t.0: obj = par (,) #0(&first, &first)
   tail call show_pair(t.0)
@@ -576,8 +598,8 @@ fn an_async_input_reads_a_root_of_an_earlier_input() {
 /// 文字列を3つつないで出力する`join3`。
 const JOIN3: &str = "\
 fn join3(a.0: obj, b.1: obj, c.2: obj) -> unit {
-  let r.3: obj = extern \"core.Prelude.++\"(a.0, b.1)
-  let q.4: obj = extern \"core.Prelude.++\"(r.3, c.2)
+  let r.3: obj = extern core.Prelude.++(a.0, b.1)
+  let q.4: obj = extern core.Prelude.++(r.3, c.2)
   let u.5: unit = extern std.Prelude.println(q.4)
   return u.5
 }
@@ -587,10 +609,10 @@ fn join3(a.0: obj, b.1: obj, c.2: obj) -> unit {
 /// アダプタを持つ。
 const JOIN5: &str = "\
 fn join5(a.0: obj, b.1: obj, c.2: obj, d.3: obj, e.4: obj) -> unit {
-  let r.5: obj = extern \"core.Prelude.++\"(a.0, b.1)
-  let q.6: obj = extern \"core.Prelude.++\"(r.5, c.2)
-  let p.7: obj = extern \"core.Prelude.++\"(q.6, d.3)
-  let o.8: obj = extern \"core.Prelude.++\"(p.7, e.4)
+  let r.5: obj = extern core.Prelude.++(a.0, b.1)
+  let q.6: obj = extern core.Prelude.++(r.5, c.2)
+  let p.7: obj = extern core.Prelude.++(q.6, d.3)
+  let o.8: obj = extern core.Prelude.++(p.7, e.4)
   let u.9: unit = extern std.Prelude.println(o.8)
   return u.9
 }
@@ -598,6 +620,7 @@ fn join5(a.0: obj, b.1: obj, c.2: obj, d.3: obj, e.4: obj) -> unit {
 
 /// 何もしない入力。前の入力の値を読む入力との間に、別の読み込みをはさむ。
 const IDLE: &str = "\
+entry idle
 fn idle() -> unit {
   return ()
 }
@@ -609,6 +632,7 @@ fn idle() -> unit {
 fn a_closure_of_load_1_is_called_from_load_3() {
     let first = program(&format!(
         "\
+entry entry$main
 fn entry$main() -> unit {{
   let s.0: obj = const \"a\"
   let c.1: tobj = closure join3(s.0)
@@ -619,6 +643,7 @@ fn entry$main() -> unit {{
     ));
     let third = program(&format!(
         "\
+entry third
 fn third() -> unit {{
   let c.0: tobj = prim root_get[0]()
   let s.1: obj = const \"b\"
@@ -637,6 +662,7 @@ fn third() -> unit {{
 fn a_pap_of_load_1_is_applied_by_load_3_after_load_2_widened_the_adapters() {
     let first = program(&format!(
         "\
+entry entry$main
 fn entry$main() -> unit {{
   let s.0: obj = const \"a\"
   let p.1: tobj = apply &join3(s.0)
@@ -648,6 +674,7 @@ fn entry$main() -> unit {{
     ));
     let second = program(&format!(
         "\
+entry second
 fn second() -> unit {{
   let s.0: obj = const \"z\"
   let p.1: tobj = apply &join5(s.0)
@@ -659,6 +686,7 @@ fn second() -> unit {{
     ));
     let third = program(&format!(
         "\
+entry third
 fn third() -> unit {{
   let p.0: tobj = prim root_get[0]()
   dup p.0
@@ -699,6 +727,7 @@ fn part(f.0: tobj, x.1: obj) -> tobj {
 ";
     let first = program(&format!(
         "\
+entry entry$main
 fn entry$main() -> unit {{
   return ()
 }}
@@ -706,6 +735,7 @@ fn entry$main() -> unit {{
     ));
     let second = program(&format!(
         "\
+entry second
 fn second() -> unit {{
   let a.0: obj = const \"a\"
   let p.1: tobj = call part(&join5, a.0)
@@ -726,6 +756,7 @@ fn second() -> unit {{
 fn apply_4_first_needed_in_load_2() {
     let first = program(&format!(
         "\
+entry entry$main
 fn entry$main() -> unit {{
   let s.0: obj = const \"a\"
   let p.1: tobj = apply &join5(s.0)
@@ -737,6 +768,7 @@ fn entry$main() -> unit {{
     ));
     let second = program(
         "\
+entry second
 fn second() -> unit {
   let p.0: tobj = prim root_get[0]()
   let b.1: obj = const \"b\"
@@ -786,6 +818,7 @@ fn two_effect_orders_share_one_mask_symbol() {
         "\
 effect A {{ a(unit) -> tobj }}
 effect B {{ b(unit) -> tobj }}
+entry entry$main
 fn entry$main() -> unit {{
   return ()
 }}
@@ -796,6 +829,7 @@ fn entry$main() -> unit {{
         "\
 effect B {{ b(unit) -> tobj }}
 effect A {{ a(unit) -> tobj }}
+entry second
 fn second() -> unit {{
   let r.0: tobj = call under_a(&g)
   let n.1: int = unbox r.0
@@ -832,6 +866,7 @@ fn g(p.0: unit) -> tobj {{
 fn a_helper_with_other_code_is_a_mismatch() {
     let first = program(
         "\
+entry entry$main
 fn entry$main() -> unit {
   let c.0: tobj = closure f(1)
   decref c.0
@@ -844,6 +879,7 @@ fn f(c.0: int, x.1: tobj) -> tobj {
     );
     let second = unverified(
         "\
+entry second
 fn second(s.0: obj) -> unit {
   let c.1: tobj = closure f(s.0)
   decref c.1
@@ -869,6 +905,7 @@ fn f(borrowed c.0: obj, x.1: tobj) -> tobj {
 fn one_placed(shift: u32) -> Trusted {
     program(&format!(
         "\
+entry one
 fn one() -> int {{
   scope s0: function \"one\" @\"a.em\":1:1..99:9
   scope s1: lambda \"one\" @\"a.em\":2:1..99:9 <- @\"a.em\":2:1
@@ -904,6 +941,7 @@ fn a_function_whose_origins_changed_is_refused() {
 fn renumbered_files_sources_and_scopes_compare_equal() {
     let first = program(
         "\
+entry two
 fn two() -> int {
   scope s0: function \"two\" @\"b.em\":1:1..9:9
   return 2 @\"b.em\":2:1
@@ -920,6 +958,7 @@ fn one() -> int {
     );
     let second = program(
         "\
+entry one
 fn one() -> int {
   scope s0: function \"one\" @\"a.em\":1:1..99:9
   scope s1: local \"h\" \"one\" @\"a.em\":5:1..99:9 <- @\"a.em\":5:1
