@@ -653,25 +653,25 @@ Fableの検証の条件(G-n)を、実行の計画で次のように読み替え�
 
 #### FS2の調べの記録
 
-- 基のコミットで2つのlintが挙げた所は、`eml_hir`が`def_map.rs`の14か所、`eml_types`が21か所(`src`)と3か所(`tests`)、`eml_core_ir`が8か所(`src`)と2か所(`tests`)、`eml_lir`が8か所である。`iter_over_hash_type`が挙げるのは`eml_lir`の4か所という見込みは外れ、`eml_hir`と`eml_types`にも多くあった。回る順が出力に届く所は1つだけで、直した。`#[expect]`は49か所(下の一覧の各行)で、どれも理由を書いている。変わったスナップショットはない(スコープ(h)は空である)
+- 基のコミットで2つのlintが挙げた所は、`eml_hir`が`def_map.rs`の14件(`tests`に1件)、`eml_types`が21件(`src`)と3件(`tests`)、`eml_core_ir`が8件(`src`)と2件(`tests`)、`eml_lir`が8件である。これは挙がった診断の件数で、1つの所が2件挙がることもある。`iter_over_hash_type`が挙げるのは`eml_lir`の4か所という見込みは外れ、`eml_hir`と`eml_types`にも多くあった。回る順が出力に届く所は1つだけで、直した。`#[expect]`は50か所(`eml_hir`が13、`eml_types`が20、`eml_core_ir`が10、`eml_lir`が7)で、どれも理由を書き、関数ではなく回す文(`let`か`for`)に付けた。下の一覧の行はこの50か所である。変わったスナップショットはない(スコープ(h)は空である)
 - 直した所
   - `eml_types/src/check/scope.rs`(`row_ranges`): 呼び出しの矢印のrowをハッシュの順に`find`していたので、範囲の外に同じ印を持つrowが2つあれば、診断の場所がハッシュの順で決まった。鍵(`(ExprId, usize)`)で整列してから返す
   - `eml_types/src/uniform.rs`: `Uniform`の2つの集合を`FxHashSet`から`BTreeSet`にし、公開の`functions()`と`instances()`がハッシュの順を見せないようにした(呼び手は`eml_cli/src/repl.rs`で、`BTreeSet`に入れ直している)
 - 回る順が出力に届かない所(file:line、受け手の型、理由)。行は基のコミットに`FS2`を足した後のもので、すべて`FxHashMap`か`FxHashSet`である
-  - `eml_hir/src/def_map.rs:168`(`owner`)`parts`: 部品は1つの持ち主にしか属さないので、見つかる持ち主は順によらない
-  - `:391`、`:400`、`:504`: `types`と`values`の各値の整列、`duplicates`の集合。名前ごとに別々の処理で、集合に集めるだけである
-  - `:540`、`:553`: `types`と`values`の重複の診断。診断は`sort_diagnostics`が(ファイル、位置、コード)で並べ、重複の診断は宣言ごとに位置が違う
-  - `:731`、`:755`、`:1370`: `types`と`parts`を引いて、1つのitemを持つ名前か持ち主を探す。itemは1つの名前にしか属さない
-  - `:1158`、`:1172`: `display_names`が(ID、定義元、名前)を集める。`DisplayNames::new`はIDを鍵にした表と定義元ごとの数に直し、並びによらない
+  - `eml_hir/src/def_map.rs:169`(`owner`)`parts`: 部品は1つの持ち主にしか属さないので、見つかる持ち主は順によらない
+  - `:390`、`:399`、`:503`: `types`と`values`の各値の整列、`duplicates`の集合。名前ごとに別々の処理で、集合に集めるだけである
+  - `:539`、`:552`: `types`と`values`の重複の診断。診断は`sort_diagnostics`が(ファイル、位置、コード)で並べ、重複の診断は宣言ごとに位置が違う
+  - `:732`、`:761`、`:769`、`:1378`: `types`と`parts`を引いて、1つのitemを持つ名前か持ち主を探す。itemは1つの名前にしか属さない
+  - `:1161`、`:1175`: `display_names`が(ID、定義元、名前)を集める。`DisplayNames::new`はIDを鍵にした表と定義元ごとの数に直し、並びによらない
   - `eml_hir/tests/records.rs:238`: `use_lambdas`の要素は1つ
   - `eml_types/src/check/mod.rs:698`: `arrow_yields`の鍵ごとの写し。`classify`は表を変えない
-  - `eml_types/src/ffi.rs:417`(`has_error`): `any`
-  - `eml_types/src/kind/entail.rs:95`、`:112`: 届く定数の`min`と`max`
+  - `eml_types/src/ffi.rs:419`(`has_error`): `any`
+  - `eml_types/src/kind/entail.rs:100`、`:118`: 届く定数の`min`と`max`
   - `eml_types/src/kind/solve.rs:601`: 直後に整列する。`:667`: `residual`の制約は最後に鍵で整列して重複を除く。鍵が同じ制約は同じ値なので、順は届かない
   - `eml_types/src/kind/summary.rs:55`: 直後に整列する。`:62`: `max`
   - `eml_types/src/usage.rs:49`、`:552`、`:1016`、`:1044`: 直後に整列する(後の2つは重複も除く)。`:134`、`:190`: 名前と鍵ごとの別々の整列。`:1274`、`:1281`: 変数ごとの使い方の足し算で、変数の間に依存はない
   - `eml_types/tests/{linearity.rs:1102, masks.rs:18, yields.rs:65}`: 行を整列してから返す
-  - `eml_core_ir/src/optimize/direct.rs:59`: 族の順は`split`を外す関数の集合にしか届かない。`copies.rs:242`、`known.rs:166`、`translate/mod.rs:73`、`:363`、`program.rs:116`、`instances.rs:1078`: 表か集合に集める、または数を足すだけである。`translate/pattern.rs:819`: 直後に整列する
+  - `eml_core_ir/src/optimize/direct.rs:59`: 族の順は`split`を外す関数の集合にしか届かない。`copies.rs:242`、`known.rs:166`、`translate/mod.rs:73`、`:363`、`program.rs:117`、`instances.rs:1191`: 表か集合に集める、または数を足すだけである。`translate/pattern.rs:819`: 直後に整列する
   - `eml_core_ir/tests/externs.rs:241`: どの実体でもReprと印は同じ。`:1143`: 集めた行を整列して比べる
   - `eml_lir/src/perceus.rs:344`、`:465`: `take`は`Perceus::take`が整列と重複の除去をしてから使う。`:608`: 親ごとに整列し、`ctors`と`reps`には親(と親のスロット)ごとに1つだけ入れる
   - `eml_lir/src/reuse.rs:434`: `kept`の旗を立てるだけ。`:585`: 鍵ごとに別の文へ書く。`:612`: ブロックごとに別々に並べ替える。`eml_lir/src/variants.rs:258`: 直後に`source`で整列する

@@ -165,14 +165,13 @@ impl Namespace for ValueItem {
         matches!(self, ValueItem::Binding(_))
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "部品は1つの持ち主にしか属さないので、見つかる持ち主は回る順によらない"
-    )]
     fn owner(self, scope: &ModuleScope) -> Option<TypeItem> {
-        scope
-            .parts
-            .iter()
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "部品は1つの持ち主にしか属さないので、見つかる持ち主は回る順によらない"
+        )]
+        let mut parts = scope.parts.iter();
+        parts
             .find(|(_, parts)| parts.iter().any(|&(_, part)| part == self))
             .map(|(&owner, _)| owner)
     }
@@ -728,12 +727,12 @@ impl ModuleScope {
     }
 
     /// 抽象型か抽象エフェクトの部品の定義から、E1058に書く情報を作る。`names`は診断の場所から見た表示名である。
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "1つのitemを持つ名前は1つだけなので、見つかる名前は回る順によらない"
-    )]
     fn hidden<V: Namespace>(&self, definition: &Definition<V>, names: NamesView<'_>) -> Hidden {
         let owner = definition.item.owner(self);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "1つのitemを持つ名前は1つだけなので、見つかる名前は回る順によらない"
+        )]
         let name = owner.and_then(|owner| {
             self.types.iter().find_map(|(name, definitions)| {
                 definitions
@@ -752,10 +751,6 @@ impl ModuleScope {
     }
 
     /// コンストラクタ `name` を持つ型の名前。
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "部品の持ち主と、持ち主の名前はそれぞれ1つだけなので、回る順によらない"
-    )]
     fn constructor_owner(&self, name: &str) -> Option<&str> {
         let constructor = self
             .values
@@ -763,12 +758,20 @@ impl ModuleScope {
             .iter()
             .find(|definition| matches!(definition.item, ValueItem::Constructor(_)))?
             .item;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "部品の持ち主と、持ち主の名前はそれぞれ1つだけなので、回る順によらない"
+        )]
         let (&owner, _) = self
             .parts
             .iter()
             .find(|(_, parts)| parts.iter().any(|&(_, part)| part == constructor))?;
-        self.types
-            .iter()
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "部品の持ち主と、持ち主の名前はそれぞれ1つだけなので、回る順によらない"
+        )]
+        let mut types = self.types.iter();
+        types
             .find(|(_, definitions)| {
                 definitions
                     .iter()
@@ -1367,16 +1370,17 @@ impl<'a> Resolver<'a> {
     /// 自分のモジュールの `pub` でない型かエフェクトなら、その名前と定義の位置。公開の範囲の検査 (E1032) に使う
     /// (docs/spec/modules.md の「公開の範囲」)。ほかのモジュールの `pub` でない定義は名前で引けないので、自分の
     /// モジュールだけを見ればよい。
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "1つのitemを持つ名前は1つだけなので、見つかる名前は回る順によらない"
-    )]
     pub fn private_type_item(&self, item: TypeItem) -> Option<(&'a str, TextRange)> {
         // セッションのモジュールはどこからも import されないので、公開の範囲を検査しない
         if self.own().origin.session().is_some() {
             return None;
         }
-        self.own().types.iter().find_map(|(name, definitions)| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "1つのitemを持つ名前は1つだけなので、見つかる名前は回る順によらない"
+        )]
+        let mut types = self.own().types.iter();
+        types.find_map(|(name, definitions)| {
             definitions
                 .iter()
                 .find(|definition| {

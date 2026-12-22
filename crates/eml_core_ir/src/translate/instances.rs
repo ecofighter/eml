@@ -1075,10 +1075,6 @@ pub(super) fn function_base(hir: &HirProgram, names: &NameTable, function: Funct
 
 /// HIR の関数の instance を HIR の関数の順に並べ、同じ関数の instance は見つけた順に並べる。生成する関数と表示関数は、
 /// その後に見つけた順に並べる。`TypeId` の値の順には並べない。後の段階が `TypeId` の値に意味を持たせないためである。
-#[expect(
-    clippy::disallowed_methods,
-    reason = "`runtime`は鍵が`RuntimeEntry`の表なので、写した表の中身は回る順によらない"
-)]
 fn order(
     hir: &HirProgram,
     found: Vec<Found>,
@@ -1192,13 +1188,18 @@ fn order(
         },
         "two instances have the same name"
     );
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "`runtime`は鍵が`RuntimeEntry`の表なので、写した表の中身は回る順によらない"
+    )]
+    let runtime = runtime
+        .iter()
+        .map(|(&entry, &index)| (entry, InstanceId(renumbered[index])))
+        .collect();
     Instances {
         list,
         entry: InstanceId(renumbered[entry]),
-        runtime: runtime
-            .iter()
-            .map(|(&entry, &index)| (entry, InstanceId(renumbered[index])))
-            .collect(),
+        runtime,
         bottom: bottom.map(|index| InstanceId(renumbered[index])),
         display: display.map(|part| part.renumber(&renumbered)),
         store,
