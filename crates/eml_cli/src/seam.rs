@@ -13,7 +13,7 @@ use eml_diagnostics::{has_errors, render};
 use eml_extern::text::{quote, unquote};
 use eml_hir::{
     Dependency, EntryPlace, Malformed, ModulePath, ModuleSource, Package, PackageId, Packages,
-    ReadError, Request, Target, Unreadable, module_segment, package_name,
+    ReadError, Request, Target, Unreadable, module_segment,
 };
 
 use crate::Session;
@@ -267,15 +267,8 @@ pub fn read_request(body: &[u8]) -> Result<RequestFrame, FrameError> {
     let mut dev = Vec::new();
     while reader.next_word() == Some("package") || list.is_empty() {
         reader.keyword("package", "a `package` record")?;
-        let at = reader.at + 1;
-        let name = reader.string()?;
         // 空の名前は名無しの根で、根でないものは`Packages::new`が`Unnamed`で断る
-        if !name.is_empty() && package_name(&name).is_err() {
-            return Err(FrameError::At {
-                offset: at,
-                expected: "a package name",
-            });
-        }
+        let name = reader.string()?;
         let shown = reader.string()?;
         let unsafe_ok =
             reader.one_of("`safe` or `unsafe`", &[("safe", false), ("unsafe", true)])?;
@@ -392,14 +385,7 @@ fn read_dependencies(reader: &mut Reader<'_>, word: &str) -> Result<Vec<Dependen
     let mut deps = Vec::new();
     while reader.next_word() == Some(word) {
         reader.keyword(word, "a dependency record")?;
-        let key_at = reader.at + 1;
         let key = reader.string()?;
-        if package_name(&key).is_err() {
-            return Err(FrameError::At {
-                offset: key_at,
-                expected: "a dependency key",
-            });
-        }
         let package = reader.number()?;
         reader.end()?;
         deps.push(Dependency {

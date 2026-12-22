@@ -20,8 +20,8 @@ use eml_cli::seam::{
     read_request, write_missing, write_request,
 };
 use eml_hir::{
-    Dependency, EntryPlace, Malformed, ModulePath, Package, PackageId, Packages, ReadError,
-    Request, Target, Unreadable,
+    Dependency, EntryPlace, Malformed, ModulePath, NameError, Package, PackageId, Packages,
+    ReadError, Request, Target, Unreadable,
 };
 
 use crate::common::workspace;
@@ -896,12 +896,18 @@ fn the_reader_rejects_each_non_canonical_form() {
         (
             "a line feed in a package name",
             format!("lir\n{root}dep \"a\" 1\npackage \"a\\nb\" \"\" safe\n{entry}"),
-            at(41, "a package name"),
+            Err(FrameError::Packages(Malformed::InvalidName {
+                name: "a\nb".to_string(),
+                error: NameError::Invalid,
+            })),
         ),
         (
             "a line feed in a dependency key",
             format!("lir\n{root}dep \"a\\nb\" 1\npackage \"a\" \"\" safe\n{entry}"),
-            at(27, "a dependency key"),
+            Err(FrameError::Packages(Malformed::InvalidKey {
+                key: "a\nb".to_string(),
+                error: NameError::Invalid,
+            })),
         ),
         (
             "a directory without its slash",

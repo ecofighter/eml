@@ -533,6 +533,7 @@ Fableの検証の条件(G-n)を、実行の計画で次のように読み替え�
 - (h) FS2: 回る順が出力に届いていた所を直して変わるスナップショット。基のコミットでは1つもない見込みである。あれば、その所と変わったスナップショットを調べの追記に挙げる
 - (i) 固定の表を持つテストの行: `tests/spawns.rs`(FS13、`front.rs`のspawn)、`tests/surface.rs`(FS13、`FrontEnd`と新しい公開の項目)、`nix/crate-graph.sh`の表(FS6、辺`eml_syntax → eml_extern`)。規則を緩めず、行を足すだけである
 - (j) FS5: 正規形が参照しない`cfn`と`chandle`を落とすので、呼び出しが1つも残らないCの宣言のライブラリを、`run`は開かなくなる。これでUIのスナップショットが変わったら、FS5の完了の条件のとおり止めて報告する(範囲に入れない)
+- (k) 最終のレビューの直し(C-2): `seam::the_reader_rejects_each_non_canonical_form`の2行(パッケージの名前と依存のキーに改行を持つ形)の期待値が、`FrameError::At`から`FrameError::Packages(Malformed::InvalidName | InvalidKey)`に変わる。名前とキーの形を判じるのを`Packages::new`だけにするためで、断る文は位置を失い、引用した名前を得る
 
 理由はどれも5.の決めのとおりで、単位のコミットのメッセージに範囲と理由を書く。
 

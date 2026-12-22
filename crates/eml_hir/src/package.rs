@@ -62,16 +62,21 @@ impl Packages {
     }
 
     /// 依存のない名無しの根だけの表。`shown`は根のライブラリの表示のディレクトリで、`/`で終わるか空である。
+    /// `new`を通すので、どの表も`new`の規則を満たし、継ぎ目の要求の書き手と読み手が逆になる
+    /// (docs/spec/seam.mdの「フレーム」)。
+    ///
+    /// # Panics
+    ///
+    /// `shown`が`/`で終わらず空でもないとき。
     pub fn single(shown: impl Into<String>) -> Packages {
-        Packages {
-            names: PackageNames {
-                names: vec![None],
-                deps: vec![Vec::new()],
-                dev: Vec::new(),
-            },
-            shown: vec![shown.into()],
-            unsafe_ok: vec![false],
-        }
+        let root = Package {
+            name: None,
+            shown: shown.into(),
+            deps: Vec::new(),
+            unsafe_ok: false,
+        };
+        Packages::new(vec![root], Vec::new())
+            .unwrap_or_else(|error| panic!("a single-file table: {error}"))
     }
 
     /// `new`に渡す部品に戻したもの。`Packages::new(list, dev)`は`self`に等しい表を返す。継ぎ目の要求の書き手が、

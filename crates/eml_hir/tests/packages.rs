@@ -49,3 +49,11 @@ fn parts_rebuild_the_graph() {
     let (list, dev) = single.parts();
     assert_eq!(Packages::new(list, dev), Ok(single));
 }
+
+/// `Packages::single`も`new`の規則を通るので、`/`で終わらない表示のディレクトリでは表を作らない
+/// (docs/spec/seam.mdの「フレーム」)。
+#[test]
+#[should_panic(expected = "a single-file table")]
+fn a_single_table_follows_the_rules_of_new() {
+    let _ = Packages::single("dir");
+}
