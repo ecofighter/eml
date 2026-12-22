@@ -116,6 +116,10 @@ const APP_START: &[&str] = &[
     "eml_runtime/src/process.rs: start",
 ];
 
+/// フロントエンドの扉。子のフロントエンドが返すLIRを`Trusted`にする約束は、`FrontEnd`を作るこの関数が負うので、
+/// `unsafe fn`のままにする (docs/spec/lir.mdの「エンジンの約束」のP7)。
+const FRONT_DOOR: &[&str] = &["eml_cli/src/front.rs: FrontEnd::at"];
+
 /// 識別子全体として照らすので、`CommandWord`や`words`は当たらない。このほかに`*mut`と`*const`を照らす。
 /// 字句を名指す型の別名は`tokens_of`が足す。
 const TOKENS: &[&str] = &["Ctx", "Heap", "Word", "RawBuf", "Op", "IoDriver"];
@@ -803,6 +807,20 @@ fn the_apps_start_stays_unsafe() {
     }
     found.sort();
     assert_eq!(found, APP_START, "the app's start is not a pub unsafe fn");
+}
+
+#[test]
+fn the_front_door_stays_unsafe() {
+    let mut found = Vec::new();
+    for (path, _, s, _) in scan() {
+        for function in functions(&s) {
+            let name = format!("{path}: {}", function.name);
+            if function.public && function.unsafe_ && FRONT_DOOR.contains(&name.as_str()) {
+                found.push(name);
+            }
+        }
+    }
+    assert_eq!(found, FRONT_DOOR, "`FrontEnd::at` is not a pub unsafe fn");
 }
 
 #[test]

@@ -2732,7 +2732,7 @@ main () = println (show (spin 0))
 
 /// `eml build`の誤りと、リンカを動かした後の振る舞い (docs/spec/build.mdの「誤りと終了コード」)。どのテストも、
 /// 本物のリンカも本物の実行系のライブラリも要らない。リンカを動かすテストは、unixで偽のリンカのシェルスクリプトを渡す。
-mod build {
+pub(crate) mod build {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Output};
@@ -2760,7 +2760,7 @@ mod build {
     }
 
     /// `base`の変種を持つ形の正しい実行系のディレクトリ。アーカイブは空のファイルである。`edit`でmanifestを変える。
-    fn fake_runtime(project: &Path, edit: impl Fn(String) -> String) -> PathBuf {
+    pub(crate) fn fake_runtime(project: &Path, edit: impl Fn(String) -> String) -> PathBuf {
         let host = Target::HOST.expect("the test machine is a target of eml build");
         let manifest = format!(
             "format 1\ntarget {}\nvariant base\nabi {}\narchive librt.a\nlink -lc\n",
@@ -3078,7 +3078,7 @@ mod build {
     /// `dir/name`に、`body`を本体とするシェルスクリプトを書く。unixでは実行できるようにする。実行するファイルは
     /// 子のプロセスの`cp`に書かせる。このプロセスがそのファイルを書くために開くと、ほかのテストのスレッドの`fork`が
     /// その記述子を`exec`まで持ち、スクリプトの起動がETXTBSYで失敗しうるからである。
-    fn fake_linker(dir: &Path, name: &str, body: &str) -> PathBuf {
+    pub(crate) fn fake_linker(dir: &Path, name: &str, body: &str) -> PathBuf {
         let path = dir.join(name);
         let text = dir.join(format!("{name}.txt"));
         fs::write(&text, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -3372,6 +3372,37 @@ fn eml_lir_takes_no_arguments() {
         String::from_utf8_lossy(&output.stderr),
         "error: the input does not start with an `eml-lir <digest>` line\n"
     );
+}
+
+/// `--front`は`check`、`run`、`build`だけの旗で、`eml repl`と`eml debug`は使い方の誤りとして2で断る
+/// (docs/spec/seam.mdの「`--front`」)。
+#[test]
+fn front_is_refused_by_repl_and_debug() {
+    let eml_path = env!("CARGO_BIN_EXE_eml");
+    for args in [
+        &["repl", "--front", eml_path][..],
+        &["debug", "cst", "--front", eml_path, "run/basics/hello.em"],
+        &["debug", "types", "--front", eml_path, "run/basics/hello.em"],
+        &[
+            "debug",
+            "lir",
+            "--after",
+            "reuse",
+            "--front",
+            eml_path,
+            "run/basics/hello.em",
+        ],
+        &["prof", "report", "--front", eml_path, "x.prof"],
+    ] {
+        let output = eml(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("--front"),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 /// `input`を標準入力に渡して`eml`を走らせる。

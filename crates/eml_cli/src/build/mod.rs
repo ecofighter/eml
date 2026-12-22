@@ -56,7 +56,8 @@ pub fn build(
         eml_aot::BuildError::Unsupported => Error::Unsupported,
         error => Error::Object(error.to_string()),
     })?;
-    let scratch = tool::Scratch::new()?;
+    let scratch = crate::scratch::Scratch::new("eml-build")
+        .map_err(|(path, error)| Error::Write { path, error })?;
     let object_path = scratch.path().join(match target {
         Target::X86_64Windows => "app.obj",
         _ => "app.o",

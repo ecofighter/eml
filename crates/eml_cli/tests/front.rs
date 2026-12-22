@@ -1,6 +1,7 @@
 //! 継ぎ目を通したコンパイルが、同じプロセスの直接のコンパイルに等しいこと(docs/implementation/testing.mdの
 //! 「継ぎ目のテスト」)。`front::equivalence::*`は、コーパスのどのファイルでも、`seam::exchange`に`seam::answer`を
-//! フロントエンドとして渡した結果を、`Session`で直接コンパイルした結果と比べる。
+//! フロントエンドとして渡した結果を、`Session`で直接コンパイルした結果と比べる。`front::process::*`と
+//! `front::totality::*`は、本物のプロセスの`--front`を確かめる。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -214,4 +215,515 @@ mod equivalence {
 #[test]
 fn the_categories_are_those_of_ui() {
     assert_eq!(equivalence::RUN_CATEGORIES, crate::ui::RUN_CATEGORIES);
+}
+
+/// `eml`のプロセスを`dir`で走らせて出力を集める。`env`は足す環境変数である。
+fn eml_in(dir: &Path, args: &[&str], env: &[(&str, &Path)]) -> std::process::Output {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_eml"));
+    command.args(args).current_dir(dir);
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    crate::common::collect_within(&mut command, std::time::Duration::from_secs(20))
+}
+
+/// 本物のプロセスで、`eml --front eml`が`--front`なしの`eml`と同じ標準出力、標準エラー、終了コードを返すこと
+/// (docs/implementation/testing.mdの「継ぎ目のテスト」)。どのテストも直接の`eml`を1つと、Sの`eml`を1つ起こし、Sは
+/// Fの`eml lir`を回の数だけ起こす。
+mod process {
+    use std::path::Path;
+    use std::process::Output;
+
+    use super::eml_in;
+    use crate::common::temp_project;
+    use crate::ui::ui_root;
+
+    /// `command`を、`--front`なしとありで`dir`で走らせる。`--front`はコマンドの直後に置く。
+    fn both(dir: &Path, command: &str, args: &[&str]) -> (Output, Output) {
+        let direct: Vec<&str> = [command].into_iter().chain(args.iter().copied()).collect();
+        let fronted: Vec<&str> = [command, "--front", env!("CARGO_BIN_EXE_eml")]
+            .into_iter()
+            .chain(args.iter().copied())
+            .collect();
+        (eml_in(dir, &direct, &[]), eml_in(dir, &fronted, &[]))
+    }
+
+    fn agree(what: &str, (direct, fronted): (Output, Output)) -> Output {
+        assert_eq!(
+            String::from_utf8_lossy(&fronted.stderr),
+            String::from_utf8_lossy(&direct.stderr),
+            "{what}: the standard error"
+        );
+        assert_eq!(fronted.stdout, direct.stdout, "{what}: the standard output");
+        assert_eq!(
+            fronted.status.code(),
+            direct.status.code(),
+            "{what}: the code"
+        );
+        direct
+    }
+
+    /// importを1つ持つプログラムは、足りない鍵の回を1つ挟んで2回でコンパイルが終わる。
+    const TWO_ROUNDS: &str = "run/modules/import_list/main.em";
+
+    #[test]
+    fn check_two_rounds() {
+        let output = agree("check", both(&ui_root(), "check", &[TWO_ROUNDS]));
+        assert_eq!(output.status.code(), Some(0));
+    }
+
+    #[test]
+    fn run_two_rounds() {
+        let output = agree("run", both(&ui_root(), "run", &[TWO_ROUNDS]));
+        assert_eq!(output.status.code(), Some(0));
+        assert!(!output.stdout.is_empty());
+    }
+
+    /// 誤りのあるモジュールをimportするプログラム。診断のバイトと終了コード1が等しい。
+    #[test]
+    fn run_with_errors() {
+        let dir = temp_project(
+            "front-run-errors",
+            &[
+                (
+                    "main.em",
+                    "import Lib\n\nmain : Unit -> <IO> Unit\nmain () = println Lib.x\n",
+                ),
+                ("Lib.em", "pub x : String\nx = 1\n"),
+            ],
+        );
+        let output = agree("run", both(&dir, "run", &["main.em"]));
+        assert_eq!(output.status.code(), Some(1));
+        assert!(!output.stderr.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `--link`のKEYはLIRのCの表で確かめるので、どちらの道でも同じリンクの誤りで2で終わる。
+    #[test]
+    fn unknown_link_key() {
+        let output = agree(
+            "run",
+            both(
+                &ui_root(),
+                "run",
+                &["--link", "nope=x", "run/basics/hello.em"],
+            ),
+        );
+        assert_eq!(output.status.code(), Some(2));
+    }
+
+    /// 偽の実行系と、objectを`-o`へ写すリンカで組むと、objectのバイトと出力が等しい。
+    #[cfg(unix)]
+    #[test]
+    fn build_object() {
+        use crate::cli::build::{fake_linker, fake_runtime};
+
+        let dir = temp_project(
+            "front-build-object",
+            &[(
+                "main.em",
+                "main : Unit -> <IO> Unit\nmain () = println \"hi\"\n",
+            )],
+        );
+        let runtime = fake_runtime(&dir, |text| text);
+        let linker = fake_linker(&dir, "linker", COPIES_THE_OBJECT);
+        let linker = linker.to_str().unwrap();
+        let env = [("EML_RUNTIME_DIR", runtime.as_path())];
+        let direct = eml_in(
+            &dir,
+            &["build", "--linker", linker, "-o", "direct", "main.em"],
+            &env,
+        );
+        let fronted = eml_in(
+            &dir,
+            &[
+                "build",
+                "--front",
+                env!("CARGO_BIN_EXE_eml"),
+                "--linker",
+                linker,
+                "-o",
+                "fronted",
+                "main.em",
+            ],
+            &env,
+        );
+        agree("build", (direct, fronted));
+        let direct = std::fs::read(dir.join("direct")).unwrap();
+        assert!(!direct.is_empty());
+        assert!(
+            direct == std::fs::read(dir.join("fronted")).unwrap(),
+            "the objects differ"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `.o`か`.obj`の引数を`-o`の次の引数のファイルへ写すリンカ。
+    #[cfg(unix)]
+    const COPIES_THE_OBJECT: &str = "while [ $# -gt 0 ]; do\n  case \"$1\" in\n    -o) out=$2; shift ;;\n    *.o|*.obj) object=$1 ;;\n  esac\n  shift\ndone\ncp \"$object\" \"$out\"";
+}
+
+/// どんなフロントエンドの振る舞いにも、Sは決めた1行を書いて2で終わり、Fが割り込まれたら何も書かずに130か143で
+/// 終わる(docs/spec/seam.mdの「誤りと終了コード」)。フロントエンドは、決めた標準出力と標準エラーを書いて決めた
+/// コードで終わる`#!/bin/sh`のスクリプトである。
+#[cfg(unix)]
+mod totality {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::process::Output;
+
+    use eml_cli::seam::DIGEST;
+
+    use super::eml_in;
+    use crate::cli::build::{fake_linker, fake_runtime};
+    use crate::common::temp_project;
+
+    const HELLO: &str = "main : Unit -> <IO> Unit\nmain () = println \"hi\"\n";
+
+    /// `name`のディレクトリに`main.em`と、`body`を本体とするフロントエンド`front`を置く。
+    fn project(name: &str, body: &str) -> (PathBuf, PathBuf) {
+        let dir = temp_project(name, &[("main.em", HELLO)]);
+        let front = fake_linker(&dir, "front", body);
+        (dir, front)
+    }
+
+    /// `body`のフロントエンドで`eml COMMAND --front front main.em`を走らせる。
+    fn with_front(name: &str, command: &str, body: &str) -> (Output, PathBuf, PathBuf) {
+        let (dir, front) = project(name, body);
+        let output = eml_in(
+            &dir,
+            &[command, "--front", front.to_str().unwrap(), "main.em"],
+            &[],
+        );
+        (output, dir, front)
+    }
+
+    /// Sが`error: front end `{front}`: {text}`の1行だけを書き、2で終わる。`before`はその前に写すFの標準エラーである。
+    fn refused(name: &str, command: &str, body: &str, before: &str, text: &str) {
+        let (output, dir, front) = with_front(name, command, body);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            format!("{before}error: front end `{}`: {text}\n", front.display()),
+            "{name}"
+        );
+        assert!(output.stdout.is_empty(), "{name}");
+        assert_eq!(output.status.code(), Some(2), "{name}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 見出しの後に`body`を書く`printf`の行。
+    fn header_and(body: &str) -> String {
+        format!("printf 'eml-lir {DIGEST}\\n{body}'")
+    }
+
+    #[test]
+    fn exit_code_3() {
+        refused(
+            "front-code-3",
+            "check",
+            "echo boom >&2\nexit 3",
+            "boom\n",
+            "failed (exit code 3)",
+        );
+    }
+
+    #[test]
+    fn killed() {
+        refused(
+            "front-killed",
+            "check",
+            "kill -KILL $$",
+            "",
+            "failed (killed)",
+        );
+    }
+
+    /// Fが割り込まれたら、Sは何も書かずに、SIGINTなら130、SIGTERMなら143で終わる。
+    #[test]
+    fn interrupted() {
+        for (signal, code) in [("INT", 130), ("TERM", 143)] {
+            let (output, dir, _) =
+                with_front("front-interrupted", "run", &format!("kill -{signal} $$"));
+            assert!(output.stdout.is_empty(), "{signal}");
+            assert!(
+                output.stderr.is_empty(),
+                "{signal}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(output.status.code(), Some(code), "{signal}");
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn cannot_run() {
+        let dir = temp_project("front-cannot-run", &[("main.em", HELLO)]);
+        let missing = dir.join("no-such-front");
+        let output = eml_in(
+            &dir,
+            &["check", "--front", missing.to_str().unwrap(), "main.em"],
+            &[],
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let line = format!("error: front end `{}`: cannot run it: ", missing.display());
+        assert!(
+            stderr.starts_with(&line) && stderr.lines().count() == 1,
+            "{stderr}"
+        );
+        assert_eq!(output.status.code(), Some(2));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn digest() {
+        let other = if DIGEST == "0123456789abcdef" {
+            "fedcba9876543210"
+        } else {
+            "0123456789abcdef"
+        };
+        refused(
+            "front-digest",
+            "check",
+            &format!("printf 'eml-lir {other}\\n'"),
+            "",
+            &format!("its seam digest is {other}; this eml has {DIGEST}"),
+        );
+    }
+
+    #[test]
+    fn malformed() {
+        refused(
+            "front-malformed",
+            "check",
+            "printf 'nonsense\\n'",
+            "",
+            "malformed response: byte 0: expected an `eml-lir <digest>` line",
+        );
+    }
+
+    #[test]
+    fn unknown_package() {
+        refused(
+            "front-unknown-package",
+            "check",
+            &header_and("missing\\nkey 9 \"A\"\\n"),
+            "",
+            "asked for package 9, which is not in the graph",
+        );
+    }
+
+    /// どの回も同じ鍵を問うフロントエンド。2回目の回で、答えた鍵を繰り返したとして断る。
+    #[test]
+    fn repeated_key() {
+        refused(
+            "front-repeated-key",
+            "check",
+            &header_and("missing\\nkey 0 \"A\"\\n"),
+            "",
+            "asked for \"A\" of package 0 twice",
+        );
+    }
+
+    #[test]
+    fn missing_with_diagnostics() {
+        refused(
+            "front-missing-diagnostics",
+            "check",
+            &format!(
+                "{}\necho warning >&2",
+                header_and("missing\\nkey 0 \"A\"\\n")
+            ),
+            "",
+            "a missing-keys response has diagnostics",
+        );
+    }
+
+    #[test]
+    fn lir_for_check() {
+        refused(
+            "front-lir-for-check",
+            "check",
+            &header_and("entry f\\n"),
+            "",
+            "a check request got LIR",
+        );
+    }
+
+    #[test]
+    fn no_lir() {
+        refused(
+            "front-no-lir",
+            "run",
+            &header_and(""),
+            "",
+            "an answer without errors to a lir request has no LIR",
+        );
+    }
+
+    #[test]
+    fn diagnostics_not_utf8() {
+        refused(
+            "front-not-utf8",
+            "check",
+            &format!("{}\nprintf '\\377' >&2\nexit 1", header_and("")),
+            "",
+            "the diagnostics are not UTF-8",
+        );
+    }
+
+    #[test]
+    fn lir_does_not_read() {
+        let error = eml_lir::text::read("entry f\n").unwrap_err();
+        refused(
+            "front-unreadable",
+            "run",
+            &header_and("entry f\\n"),
+            "",
+            &format!("its LIR does not read: {error}"),
+        );
+    }
+
+    /// 読めても、`println`に渡した文字列をもう一度使うLIRは、verifierが断る。
+    #[test]
+    fn the_verifier_rejects() {
+        let lir = concat!(
+            "effect std.Prelude.IO { never io_failed(enum, obj) -> never }\n",
+            "entry entry$main\n",
+            "fn entry$main() -> unit {\n",
+            "  scope s0: generated \"entry$main\"\n",
+            "  scope s1: function \"main\" @\"main.em\":2:6..2:23 <- @s0\n",
+            "  let s.0: obj = const \"hi\" @\"main.em\":2:19 s1\n",
+            "  let t.1: unit = extern std.Prelude.println(s.0) @\"main.em\":2:11 s1\n",
+            "  let t.2: unit = extern std.Prelude.println(s.0) @\"main.em\":2:11 s1\n",
+            "  return t.2 @\"main.em\":2:11 s1\n",
+            "}\n",
+        );
+        let program = eml_lir::text::read(lir).unwrap_or_else(|error| panic!("{error}"));
+        assert!(eml_lir::verify(&program).is_err());
+        let dir = temp_project("front-rejected", &[("main.em", HELLO), ("body.lir", lir)]);
+        let body = format!(
+            "printf 'eml-lir {DIGEST}\\n'\ncat \"{}\"",
+            dir.join("body.lir").display()
+        );
+        let front = fake_linker(&dir, "front", &body);
+        let output = eml_in(
+            &dir,
+            &["run", "--front", front.to_str().unwrap(), "main.em"],
+            &[],
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let line = format!(
+            "error: front end `{}`: the verifier rejects its LIR: ",
+            front.display()
+        );
+        assert!(
+            stderr.starts_with(&line) && stderr.lines().count() == 1,
+            "{stderr}"
+        );
+        assert_eq!(output.status.code(), Some(2));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 標準入力を読む前に標準出力へ1 MiBを書くフロントエンドとも、Sは行き詰まらない。Sはパイプを持たないためである。
+    #[test]
+    fn a_mebibyte_before_reading_the_request() {
+        refused(
+            "front-mebibyte",
+            "check",
+            "head -c 1048576 /dev/zero\ncat >/dev/null",
+            "",
+            "malformed response: byte 0: expected an `eml-lir <digest>` line",
+        );
+    }
+
+    /// 上限を1バイト超える標準出力は、読まずに断る。`truncate`は疎なファイルを作るので、ディスクを使わない
+    /// (docs/implementation/testing.mdの「継ぎ目のテスト」)。
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn output_over_the_cap() {
+        refused(
+            "front-over-the-cap",
+            "check",
+            "truncate -s 1073741825 /dev/stdout",
+            "",
+            "an output exceeds 1073741824 bytes",
+        );
+    }
+
+    /// `build`の下で要約値が違えば、Sは何も作らずに2で終わり、`-o`のファイルを残さない。
+    #[test]
+    fn a_wrong_digest_leaves_no_output() {
+        let other = if DIGEST == "0123456789abcdef" {
+            "fedcba9876543210"
+        } else {
+            "0123456789abcdef"
+        };
+        let (dir, front) = project(
+            "front-build-digest",
+            &format!("printf 'eml-lir {other}\\n'"),
+        );
+        let runtime = fake_runtime(&dir, |text| text);
+        let output = eml_in(
+            &dir,
+            &[
+                "build",
+                "--front",
+                front.to_str().unwrap(),
+                "-o",
+                "app",
+                "main.em",
+            ],
+            &[("EML_RUNTIME_DIR", runtime.as_path())],
+        );
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            format!(
+                "error: front end `{}`: its seam digest is {other}; this eml has {DIGEST}\n",
+                front.display()
+            )
+        );
+        assert!(!dir.join("app").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// `run`と`build`は、同じFILEで同じ要求を送る。フロントエンドは標準入力を`FRONT_LOG`に足してから`eml lir`に渡す。
+    #[test]
+    fn run_and_build_send_the_same_request() {
+        let body = format!(
+            "tee -a \"$FRONT_LOG\" | \"{}\" lir",
+            env!("CARGO_BIN_EXE_eml")
+        );
+        let (dir, front) = project("front-same-request", &body);
+        let front = front.to_str().unwrap();
+        let runtime = fake_runtime(&dir, |text| text);
+        let log = |name: &str| -> PathBuf { dir.join(name) };
+        let run_log = log("run.log");
+        let build_log = log("build.log");
+        let run = eml_in(
+            &dir,
+            &["run", "--front", front, "main.em"],
+            &[("FRONT_LOG", &run_log)],
+        );
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        eml_in(
+            &dir,
+            &[
+                "build", "--front", front, "--linker", "true", "-o", "app", "main.em",
+            ],
+            &[
+                ("FRONT_LOG", build_log.as_path()),
+                ("EML_RUNTIME_DIR", runtime.as_path()),
+            ],
+        );
+        let sent = |path: &Path| fs::read(path).unwrap();
+        assert!(!sent(&run_log).is_empty());
+        assert!(sent(&run_log) == sent(&build_log), "the requests differ");
+        let _ = fs::remove_dir_all(dir);
+    }
 }

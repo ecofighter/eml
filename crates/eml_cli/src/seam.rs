@@ -7,6 +7,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::PathBuf;
 
 use eml_diagnostics::{has_errors, render};
 use eml_extern::text::{quote, unquote};
@@ -588,7 +589,8 @@ pub struct Exchanged {
     pub read: Vec<Key>,
 }
 
-/// 継ぎ目の誤り。回がFの応答を断る理由である(docs/spec/seam.mdの「回」)。
+/// 継ぎ目の誤り。回がFの応答を断る理由と、`FrontEnd::request`がファイルかプロセスを扱えない理由と、最後のLIRを
+/// 受け取れない理由である(docs/spec/seam.mdの「回」「誤りと終了コード」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SeamError {
     /// FがSIGINTかSIGTERMで止まった。`terminated`はSIGTERMのとき真である。
@@ -621,6 +623,16 @@ pub enum SeamError {
     NoLir,
     /// 標準エラーがUTF-8でない。
     DiagnosticsNotUtf8,
+    /// 一時ディレクトリかそのファイルを書けない。誤りは文で持つ(`std::io::Error`は比べられない)。
+    Write { path: PathBuf, error: String },
+    /// フロントエンドのプロセスを起こせないか、その終わりを待てない。
+    Run(String),
+    /// 一時ディレクトリのファイルを読めない。
+    Read { path: PathBuf, error: String },
+    /// 最後の応答のLIRの本文を`eml_lir::text::read`が断る。
+    Unreadable(eml_lir::ReadError),
+    /// 読めたLIRを`Trusted::new`のverifierが断る。
+    Rejected(eml_lir::VerifyError),
 }
 
 impl fmt::Display for SeamError {
@@ -656,6 +668,15 @@ impl fmt::Display for SeamError {
             SeamError::LirWithErrors => write!(f, "an answer with errors has LIR"),
             SeamError::NoLir => write!(f, "an answer without errors to a lir request has no LIR"),
             SeamError::DiagnosticsNotUtf8 => write!(f, "the diagnostics are not UTF-8"),
+            SeamError::Write { path, error } => {
+                write!(f, "cannot write `{}`: {error}", path.display())
+            }
+            SeamError::Run(error) => write!(f, "cannot run it: {error}"),
+            SeamError::Read { path, error } => {
+                write!(f, "cannot read `{}`: {error}", path.display())
+            }
+            SeamError::Unreadable(error) => write!(f, "its LIR does not read: {error}"),
+            SeamError::Rejected(error) => write!(f, "the verifier rejects its LIR: {error}"),
         }
     }
 }

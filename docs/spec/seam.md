@@ -2,7 +2,7 @@
 
 位置づけ: 規範。ツールチェーンの群に属する。
 
-継ぎ目は、フロントエンドとバックエンドの間でLIRをテキストとして渡す境界である。フロントエンドはソースからLIRのテキストを作り、バックエンドはそれを`eml_lir::text::read`で読んで受け取る。この文書は、継ぎ目を流れるバイト列の外側の形、つまり見出しと要約値と、要求と足りない鍵の応答を書くフレームと、フロントエンドが返す応答の形と、Rustの`eml`のフロントエンド`eml lir`と、バックエンドが足りない鍵に答えて要求を送り直す回を決める。LIRのテキストの文法と正規形は[LIR](lir.md)の「テキストの形」にある。
+継ぎ目は、フロントエンドとバックエンドの間でLIRをテキストとして渡す境界である。フロントエンドはソースからLIRのテキストを作り、バックエンドはそれを`eml_lir::text::read`で読んで受け取る。この文書は、継ぎ目を流れるバイト列の外側の形、つまり見出しと要約値と、要求と足りない鍵の応答を書くフレームと、フロントエンドが返す応答の形と、Rustの`eml`のフロントエンド`eml lir`と、バックエンドが足りない鍵に答えて要求を送り直す回と、`--front`で子のフロントエンドを起こすことと、その誤りと終了コードを決める。LIRのテキストの文法と正規形は[LIR](lir.md)の「テキストの形」にある。
 
 ## 継ぎ目
 
@@ -152,11 +152,41 @@ key 0 "Util"
 4. 応答の形。本文が`missing`で始まれば足りない鍵の応答で、終了コードが0、標準エラーが空でなければならない。鍵は`read_missing`で読み、モジュールのパスの形もそこで確かめる。LIRのテキストは配置、エフェクト、`chandle`、`cfn`、`entry`のどれかの行で始まり、`missing`では始まらないので、頭の語で応答の種類が決まる。そのほかは最後の応答で、標準エラーはUTF-8でなければならない。本文が空なのは、終了コードが1のときか、`check`か`library`の要求に0で答えたときである。本文があるのは`lir`の要求に0で答えたときだけで、本文はUTF-8でなければならない
 5. 鍵。足りない鍵の応答のどの鍵も、グラフのパッケージ(番号がパッケージの数より小さい)を名指し、表にある鍵でも、同じ応答で前に問うた鍵でもない。答えた鍵と問われた鍵を合わせた数は`MAX_KEYS`以下である。応答のどの鍵も確かめ終えてから、ソースを読む
 
-`SeamError`の文は次のとおりである。`Malformed`の位置は、標準出力の頭から数えたバイトの位置である。
+回の確かめが断ったときの`SeamError`の文と、バックエンドが書く行と終了コードは、下の「誤りと終了コード」にある。
+
+## `--front`
+
+`eml check`、`eml run`、`eml build`は`--front PROGRAM`を持つ。この旗があると、バックエンドのRustの`eml`は自分でソースをコンパイルせず、`PROGRAM`を子のフロントエンドとして起こし、回でLIRのテキストを受け取る。`eml repl`と`eml debug`はこの旗を持たず、使い方の誤りとして2で断る。
+
+- 子は`PROGRAM lir`として起こす。`PROGRAM`は`std::process::Command::new`にそのまま渡す。素の名前はPATHから、相対のパスは今のディレクトリから、OSが解き、`eml`は自分では探さない。`PROGRAM`はコマンドラインの`--front`からだけ来て、環境変数、manifestの鍵、既定値からは来ない
+- 要求の種類は、`check FILE`が`check`、`check --manifest PATH`が`library`、`run`と`build`が`lir`である。`run`と`build`は、同じFILEとmanifestで同じ要求を送る。走らせ方と組み方の旗はすべてバックエンドに残る。エントリが読めないことと、manifestとパッケージの誤りは、子を起こす前に2で終わる
+- 子の標準入力、標準出力、標準エラーはどれもファイルである。バックエンドは一時ディレクトリ`{一時ディレクトリ}/eml-front-{プロセスID}-{ナノ秒}`を作り、同じ名前があれば番号を付けて作り直す。Unixでは所有者だけが読み書きできるモード0700で作り、Windowsでは一時ディレクトリの既定のACLのままにする。中には`request`、`stdout`、`stderr`の3つを置く
+- 回ごとに、`request`を書き切り、`stdout`と`stderr`を新しく作る。`request`を読み取りだけで開いて標準入力に、2つを標準出力と標準エラーに渡し、子を1つ起こす。起こした後は自分の持つハンドルを手放し、子の終わりを待ってから2つのファイルをパスで読む。読む前に長さを測り、`MAX_OUTPUT`を超えるファイルは読まずに`Captured::Over`にする。パイプを持たないので、どんな子とも行き詰まらず、スレッドも要らない。回が終われば、成功でも失敗でもディレクトリを消す
+- 子は、バックエンドの環境、今のディレクトリ、シグナルのマスクを受け継ぎ、同じプロセスグループにいる。バックエンドは子を呼んだスレッドから起こし、マスクを変えない。端末のCtrl-Cは子にもバックエンドにも届く。回ごとの時間切れは持たない
+- 子の終わり方は、終了コードなら`Ended::Code`、SIGINTなら`Interrupted`、SIGTERMなら`Terminated`、ほかのシグナルなら`Killed`である。Windowsでは、終了コード`0xC000013A`(Ctrl-Cで止まったプロセスのコード)を`Interrupted`と数える
+
+libでは、`FrontEnd`が子のフロントエンドを名指す。欄は非公開で、`Default`も`From`も持たず、作るのは`pub unsafe fn FrontEnd::at(program: PathBuf) -> FrontEnd`だけである。その約束は[LIR](lir.md)の「エンジンの約束」のP7である。`main.rs`は、コマンドラインの値で、利用者の言葉として`at`を呼ぶ。`--link`が信頼するライブラリを名指すのと同じである。
+
+`FrontEnd::request(&self, kind, &Request, &dyn ModuleSource) -> Result<Fronted, SeamError>`は、子との回を`exchange`で流し、最後の応答のLIRの本文を`eml_lir::text::read`で読み、`Trusted::new`に渡す。読めないことは`Unreadable`、verifierが断ることは`Rejected`で、panicしない。継ぎ目のテキストが`Trusted`になるのはここだけである。テキストか`Program`から`Trusted`へ行く公開の安全な関数はなく、`.lir`のファイルや要求のファイルを走らせるプログラムとして受け取るコマンドもlibの関数もない。`Fronted`は、誤りの旗、描画した診断、`lir`の要求に誤りなく答えたときの`Trusted`のプログラム、答えた鍵の一覧を持つ。
+
+`eml_cli::front::request(Option<&FrontEnd>, kind, &Request, &dyn ModuleSource) -> Result<Fronted, SeamError>`が`main.rs`の呼ぶ形である。`None`は継ぎ目を通さずにこのプロセスで`Session`を読み込み、`check`と`library`の要求には`check()`を、`lir`の要求には`compile()`を流して診断を描画し、答えた鍵には読み込みが問うた鍵を並べる。`Fronted`から先は、どちらの道も同じコードを通る。`build`が出力の上書きを断るファイルも、`Fronted`の鍵とバックエンド自身の答えの表から決める([ビルド](build.md)の「コマンド」)。
+
+フロントエンドがどんなバイトを返しても、バックエンドは`Trusted::new`までpanicしない。`exchange`はどの応答にも`Exchanged`か`SeamError`を返す。`eml_lir::text::read`はどのテキストにも値か誤りを返し、`Trusted::new`は`read`が返すどのプログラムにも値か誤りを返す([LIR](lir.md)の「verifier」)。verifierを通ったプログラムを下ろすときにpanicすれば、それはverifierか下ろしの誤りである。変異のテスト([テスト戦略](../implementation/testing.md)の「継ぎ目のテスト」)がそれを探し、見つけたときに直す。
+
+## 誤りと終了コード
+
+継ぎ目の誤りでは、バックエンドは``error: front end `{PROGRAM}`: {SeamError}``の1行を標準エラーに書き、2で終わる。`{PROGRAM}`は`--front`の値である。例外は2つある。
+
+- `Interrupted`: 何も書かずに、子がSIGINTか`0xC000013A`で止まったなら130、SIGTERMで止まったなら143で終わる
+- `Failed`: 子の標準エラーのバイトをそのまま写してから、自分の行を書く
+
+断った応答からは、`Failed`の後の子の標準エラーのほかに何も書かない。受け入れた応答では、診断を標準エラーに書き、誤りがあれば1で終わる。誤りがなければ、`check`は0で終わり、`run`と`build`は続ける。`build`では、継ぎ目の誤りは出力のファイルを作る前に起こる。
+
+`{SeamError}`の文は次のとおりである。`Malformed`の位置は、標準出力の頭から数えたバイトの位置である。モジュールのパスは`quote`で書く。
 
 | 誤り | 文 |
 |---|---|
-| `Interrupted` | `interrupted`、SIGTERMなら`terminated` |
+| `Interrupted` | 書かない |
 | `Failed` | `failed (exit code {n})`、シグナルなら`failed (killed)` |
 | `OutputTooLarge` | `an output exceeds 1073741824 bytes` |
 | `Digest` | `its seam digest is {found}; this eml has {DIGEST}` |
@@ -169,5 +199,8 @@ key 0 "Util"
 | `LirWithErrors` | `an answer with errors has LIR` |
 | `NoLir` | `an answer without errors to a lir request has no LIR` |
 | `DiagnosticsNotUtf8` | `the diagnostics are not UTF-8` |
-
-フロントエンドがどんなバイトを返しても、バックエンドは`Trusted::new`までpanicしない。`exchange`はどの応答にも`Exchanged`か`SeamError`を返す。`eml_lir::text::read`はどのテキストにも値か誤りを返し、`Trusted::new`は`read`が返すどのプログラムにも値か誤りを返す([LIR](lir.md)の「verifier」)。verifierを通ったプログラムを下ろすときにpanicすれば、それはverifierか下ろしの誤りである。変異のテスト([テスト戦略](../implementation/testing.md)の「継ぎ目のテスト」)がそれを探し、見つけたときに直す。
+| `Write` | ``cannot write `{path}`: {os error}``。一時ディレクトリかその中のファイル |
+| `Run` | `cannot run it: {os error}` |
+| `Read` | ``cannot read `{path}`: {os error}`` |
+| `Unreadable` | `its LIR does not read: {eml_lir::ReadError}` |
+| `Rejected` | `the verifier rejects its LIR: {VerifyError}` |

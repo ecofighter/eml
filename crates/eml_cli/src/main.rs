@@ -6,11 +6,13 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use eml_cli::build;
+use eml_cli::front::{FrontEnd, Fronted};
 use eml_cli::package::{self, ManifestArg};
 use eml_cli::prof::{self, Profile, Profiled};
+use eml_cli::seam::{Kind, SeamError};
 use eml_cli::{
-    Finished, Limits, LinkError, Linker, Masked, ModulePath, Options, Request, Session, Target,
-    default_limits, execute, on_the_run_thread, script_host,
+    Finished, Limits, LinkError, Linker, Masked, ModulePath, ModuleSource, Options, Request,
+    Session, Target, default_limits, execute, on_the_run_thread, script_host,
 };
 use eml_diagnostics::{has_errors, render};
 use eml_io::interrupt::Mode;
@@ -33,6 +35,9 @@ enum Command {
         /// The package's `eml.toml`, or `none` to check FILE as a single file (default: the nearest `eml.toml` above FILE)
         #[arg(long, value_name = "PATH|none", value_parser = parse_manifest)]
         manifest: Option<ManifestArg>,
+        /// Run PROGRAM as the front end (`PROGRAM lir`) and compile the LIR it returns; eml trusts PROGRAM as it trusts a library named by `--link`
+        #[arg(long, value_name = "PROGRAM")]
+        front: Option<PathBuf>,
         #[arg(required_unless_present = "manifest")]
         file: Option<PathBuf>,
     },
@@ -66,6 +71,9 @@ enum Command {
         /// The package's `eml.toml`, or `none` to run FILE as a single file (default: the nearest `eml.toml` above FILE)
         #[arg(long, value_name = "PATH|none", value_parser = parse_manifest)]
         manifest: Option<ManifestArg>,
+        /// Run PROGRAM as the front end (`PROGRAM lir`) and compile the LIR it returns; eml trusts PROGRAM as it trusts a library named by `--link`
+        #[arg(long, value_name = "PROGRAM")]
+        front: Option<PathBuf>,
         file: PathBuf,
     },
     /// Compile a file into a native executable, linked with the system linker against the runtime library
@@ -88,6 +96,9 @@ enum Command {
         /// The package's `eml.toml`, or `none` to build FILE as a single file (default: the nearest `eml.toml` above FILE)
         #[arg(long, value_name = "PATH|none", value_parser = parse_manifest)]
         manifest: Option<ManifestArg>,
+        /// Run PROGRAM as the front end (`PROGRAM lir`) and compile the LIR it returns; eml trusts PROGRAM as it trusts a library named by `--link`
+        #[arg(long, value_name = "PROGRAM")]
+        front: Option<PathBuf>,
         file: PathBuf,
     },
     /// Answer the seam request on standard input as a front end: LIR text, missing modules or diagnostics
@@ -205,12 +216,50 @@ fn main() -> ExitCode {
     let (argv, script_args) = split_script_args(with_run(std::env::args_os().collect()));
     let cli = Cli::parse_from(argv);
     match cli.command {
-        Command::Check { manifest, file } => {
-            let Some(session) = load_checked("check", file, manifest) else {
-                return ExitCode::from(2);
+        Command::Check {
+            manifest,
+            front,
+            file,
+        } => {
+            let front = front.map(front_end);
+            let fronted = match (file, manifest) {
+                (Some(file), manifest) => {
+                    let Some((entry, text)) = open(&file, manifest.as_ref()) else {
+                        return ExitCode::from(2);
+                    };
+                    fronted(
+                        front.as_ref(),
+                        Kind::Check,
+                        &entry.request(&text),
+                        &entry.source(),
+                    )
+                }
+                (None, Some(ManifestArg::Path(manifest))) => {
+                    let Some((project, modules)) = read_library(&manifest) else {
+                        return ExitCode::from(2);
+                    };
+                    let modules: Vec<(ModulePath, &str)> = modules
+                        .iter()
+                        .map(|(path, text)| (path.clone(), text.as_str()))
+                        .collect();
+                    let request = Request {
+                        packages: Cow::Borrowed(project.packages()),
+                        target: Target::Library(&modules),
+                    };
+                    fronted(front.as_ref(), Kind::Library, &request, &project.source())
+                }
+                (None, _) => {
+                    eprintln!("error: `eml check` without a FILE needs `--manifest PATH`");
+                    return ExitCode::from(2);
+                }
             };
-            let diagnostics = session.check().diagnostics;
-            report(&diagnostics, session.files())
+            match fronted {
+                Ok(fronted) => {
+                    eprint!("{}", fronted.diagnostics);
+                    ExitCode::from(u8::from(fronted.errors))
+                }
+                Err(code) => code,
+            }
         }
         Command::Debug { command } => debug(command),
         Command::Lir => lir(),
@@ -221,8 +270,10 @@ fn main() -> ExitCode {
             linker,
             link_arg,
             manifest,
+            front,
             file,
         } => {
+            let front = front.map(front_end);
             let output =
                 output.unwrap_or_else(|| build::default_output(&file, build::Target::HOST));
             let options = build::Options {
@@ -232,7 +283,7 @@ fn main() -> ExitCode {
                 linker,
                 link_args: link_arg,
             };
-            build_file(&file, manifest.as_ref(), &options)
+            build_file(&file, manifest.as_ref(), front.as_ref(), &options)
         }
         Command::Prof {
             command:
@@ -313,8 +364,10 @@ fn main() -> ExitCode {
             prof,
             prof_hz,
             manifest,
+            front,
             file,
         } => {
+            let front = front.map(front_end);
             // 既定のビルドの`--prof`は、コンパイルとリンクの前に使い方の誤りとして断る (docs/spec/profile.mdの「コマンド」)
             if prof.is_some()
                 && let Err(refusal) = prof::usable()
@@ -353,7 +406,7 @@ fn main() -> ExitCode {
                 },
                 Mode::Run,
             );
-            let Some(session) = load(&file, manifest.as_ref()) else {
+            let Some((entry, text)) = open(&file, manifest.as_ref()) else {
                 return ExitCode::from(2);
             };
             let config = process
@@ -366,10 +419,18 @@ fn main() -> ExitCode {
                 .with_load_only(load_only);
             #[cfg(feature = "gui")]
             let config = config.with_main_park(process.gui_park(backend(gui)));
+            let fronted = match fronted(
+                front.as_ref(),
+                Kind::Lir,
+                &entry.request(&text),
+                &entry.source(),
+            ) {
+                Ok(fronted) => fronted,
+                Err(code) => return code,
+            };
             // 警告がプログラムの出力の後に出ないように、実行の前に表示する。
-            let compiled = session.compile();
-            eprint!("{}", render(&compiled.diagnostics, session.files()));
-            let Some(program) = compiled.program else {
+            eprint!("{}", fronted.diagnostics);
+            let Some(program) = fronted.program else {
                 return ExitCode::from(1);
             };
             // Cのライブラリは、SIGINTとSIGTERMを塞いで開く。ライブラリの初期化が始めるスレッドは塞ぎを受け継ぎ、
@@ -574,17 +635,25 @@ fn parse_lir_pass(text: &str) -> Result<eml_lir::Pass, String> {
 }
 
 /// `eml build`。診断に誤りがあれば1で、`eml build`の誤りは2で終わる(docs/spec/build.mdの「誤りと終了コード」)。
-fn build_file(file: &Path, manifest: Option<&ManifestArg>, options: &build::Options) -> ExitCode {
-    let Some((entry, session)) = open(file, manifest) else {
+fn build_file(
+    file: &Path,
+    manifest: Option<&ManifestArg>,
+    front: Option<&FrontEnd>,
+    options: &build::Options,
+) -> ExitCode {
+    let Some((entry, text)) = open(file, manifest) else {
         return ExitCode::from(2);
     };
-    let compiled = session.compile();
-    eprint!("{}", render(&compiled.diagnostics, session.files()));
-    let Some(program) = compiled.program else {
+    let fronted = match fronted(front, Kind::Lir, &entry.request(&text), &entry.source()) {
+        Ok(fronted) => fronted,
+        Err(code) => return code,
+    };
+    eprint!("{}", fronted.diagnostics);
+    let Some(program) = fronted.program else {
         return ExitCode::from(1);
     };
     // 出力が上書きしてはならないソース。エントリと、読んだモジュールと、グラフのmanifest
-    let sources = entry.read_files(&session);
+    let sources = entry.read_files(&fronted.read);
     match build::build(&program, &sources, options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -773,11 +842,12 @@ fn run_value_flags() -> Vec<String> {
 /// エントリが読めないことは、読み込みの段に入る前に使い方の誤りとして報告する。依存先が読めないことは E1026 である。
 /// パッケージの誤りも、読み込みの段に入る前に報告する (docs/spec/modules.mdの「manifestの探し方」)。
 fn load(path: &Path, manifest: Option<&ManifestArg>) -> Option<Session> {
-    open(path, manifest).map(|(_, session)| session)
+    let (entry, text) = open(path, manifest)?;
+    Some(Session::load(&entry.request(&text), &entry.source()))
 }
 
-/// `load`と同じで、エントリのパッケージも返す。
-fn open(path: &Path, manifest: Option<&ManifestArg>) -> Option<(package::Entry, Session)> {
+/// エントリのファイルを読み、そのパッケージを決める。誤りは`load`と同じく書く。
+fn open(path: &Path, manifest: Option<&ManifestArg>) -> Option<(package::Entry, String)> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) => {
@@ -786,10 +856,7 @@ fn open(path: &Path, manifest: Option<&ManifestArg>) -> Option<(package::Entry, 
         }
     };
     match package::for_entry(path, manifest) {
-        Ok(entry) => {
-            let session = Session::load(&entry.request(&text), &entry.source());
-            Some((entry, session))
-        }
+        Ok(entry) => Some((entry, text)),
         Err(error) => {
             eprintln!("error: {error}");
             None
@@ -799,17 +866,7 @@ fn open(path: &Path, manifest: Option<&ManifestArg>) -> Option<(package::Entry, 
 
 /// ライブラリの検査のセッション。根のライブラリのどのモジュールも読む (docs/spec/modules.mdの「ライブラリの検査」)。
 fn load_library(manifest: &Path) -> Option<Session> {
-    let read = package::for_manifest(manifest).and_then(|project| {
-        let modules = project.library_modules()?;
-        Ok((project, modules))
-    });
-    let (project, modules) = match read {
-        Ok(read) => read,
-        Err(error) => {
-            eprintln!("error: {error}");
-            return None;
-        }
-    };
+    let (project, modules) = read_library(manifest)?;
     let modules: Vec<(ModulePath, &str)> = modules
         .iter()
         .map(|(path, text)| (path.clone(), text.as_str()))
@@ -819,6 +876,54 @@ fn load_library(manifest: &Path) -> Option<Session> {
         target: Target::Library(&modules),
     };
     Some(Session::load(&request, &project.source()))
+}
+
+/// 根のライブラリのパッケージと、そのどのモジュールの本文も読む。誤りは書いて`None`を返す。
+fn read_library(manifest: &Path) -> Option<(package::Project, Vec<(ModulePath, String)>)> {
+    let read = package::for_manifest(manifest).and_then(|project| {
+        let modules = project.library_modules()?;
+        Ok((project, modules))
+    });
+    match read {
+        Ok(read) => Some(read),
+        Err(error) => {
+            eprintln!("error: {error}");
+            None
+        }
+    }
+}
+
+/// `--front`の値のフロントエンド。
+fn front_end(program: PathBuf) -> FrontEnd {
+    // SAFETY: 利用者がコマンドラインで名指した実行ファイルを、利用者の言葉で信頼する。`--link`が信頼するライブラリを
+    // 名指すのと同じである(docs/spec/unsafe.md、R-13)。
+    unsafe { FrontEnd::at(program) }
+}
+
+/// 直接か`front`の子で要求を流す。継ぎ目の誤りは`` error: front end `{p}`: {SeamError} ``の1行を書いて2で、子が
+/// 割り込まれたら何も書かずに130か143で終わる。`Failed`では子の標準エラーのバイトを先に写す
+/// (docs/spec/seam.mdの「誤りと終了コード」)。
+fn fronted(
+    front: Option<&FrontEnd>,
+    kind: Kind,
+    request: &Request<'_>,
+    source: &dyn ModuleSource,
+) -> Result<Fronted, ExitCode> {
+    use std::io::Write as _;
+    eml_cli::front::request(front, kind, request, source).map_err(|error| {
+        match &error {
+            SeamError::Interrupted { terminated } => {
+                return ExitCode::from(if *terminated { 143 } else { 130 });
+            }
+            SeamError::Failed { stderr, .. } => {
+                let _ = std::io::stderr().lock().write_all(stderr);
+            }
+            _ => {}
+        }
+        let shown = front.map_or_else(String::new, |front| front.program().display().to_string());
+        eprintln!("error: front end `{shown}`: {error}");
+        ExitCode::from(2)
+    })
 }
 
 fn parse_manifest(text: &str) -> Result<ManifestArg, String> {

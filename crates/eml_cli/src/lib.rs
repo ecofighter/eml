@@ -4,11 +4,13 @@
 //! 同じ診断を集めるためである。段階は feature (`types` < `core` < `run`) で選ぶ。`eml_test_support` がこの feature で
 //! 段階を選ぶので、各 crate のテストは自分より下流の crate を組み立てない (docs/implementation/testing.md)。
 
-// このcrateの`src/`で`unsafe`の操作を書くのは、`lower_trusted`、`Session::compile`、`Repl::evaluate`、`Repl::run`と、binの
-// `terminal.rs`の`stdout_width`だけである (docs/implementation/architecture.mdの「CLI と lib API」)。物理メモリを読む
-// 呼び出しは`eml_io`にある。
+// このcrateの`src/`で`unsafe`の操作を書くのは、`lower_trusted`、`Session::compile`、`FrontEnd::request`、`Repl::evaluate`、
+// `Repl::run`と、binの`main.rs`の`FrontEnd::at`の呼び出しと`terminal.rs`の`stdout_width`だけである
+// (docs/implementation/architecture.mdの「CLI と lib API」)。物理メモリを読む呼び出しは`eml_io`にある。
 #[cfg(feature = "run")]
 pub mod build;
+#[cfg(feature = "core")]
+pub mod front;
 mod fs_provider;
 pub mod lines;
 pub mod package;
@@ -17,6 +19,8 @@ pub mod pretty;
 pub mod prof;
 #[cfg(feature = "run")]
 mod repl;
+#[cfg(feature = "core")]
+mod scratch;
 #[cfg(feature = "core")]
 pub mod seam;
 
@@ -345,8 +349,8 @@ pub fn syntax_dump(shown: &str, text: &str) -> (String, Vec<Diagnostic>, SourceF
     (eml_syntax::debug_tree(&parse.syntax()), diagnostics, files)
 }
 
-/// エンジンに渡すLIRを作るただ1つの関数。`Trusted::new`を呼ぶのはここだけにする。
-/// verifierが拒むプログラムはコンパイラの誤りなので、どのビルドでもpanicする。
+/// このセッションのパイプラインからエンジンに渡すLIRを作る。`eml_cli`で`Trusted::new`を呼ぶのは、ここと
+/// `FrontEnd::request`だけである。verifierが拒むプログラムはコンパイラの誤りなので、どのビルドでもpanicする。
 ///
 /// # Safety
 ///

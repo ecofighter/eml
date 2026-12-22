@@ -9,7 +9,7 @@
 ## コマンド
 
 ```
-eml build [--manifest PATH|none] [--profile console|gui] [-o|--output PATH] [--link KEY=VALUE]... [--linker PROGRAM] [--link-arg ARG]... <FILE>
+eml build [--manifest PATH|none] [--front PROGRAM] [--profile console|gui] [-o|--output PATH] [--link KEY=VALUE]... [--linker PROGRAM] [--link-arg ARG]... <FILE>
 ```
 
 - `--profile`: アプリのプロファイル。既定は`console`である (「プロファイルと変種」)
@@ -17,13 +17,14 @@ eml build [--manifest PATH|none] [--profile console|gui] [-o|--output PATH] [--l
 - `--link KEY=VALUE`: `link`の項目にKEYと書いたライブラリの代わりに、VALUEをリンクする。値の読み方と意味は`eml run`と同じである ([ネイティブの実行系](native.md)の「`--link`」)
 - `--linker PROGRAM`: 見つけたリンカの代わりにPROGRAMを使う (「リンカ」)。PROGRAMは、対象のリンカと同じ書き方の引数を受け付けなければならない。Unixでは`cc`のようなCのコンパイラのドライバ、Windowsでは`link.exe`の書き方である
 - `--manifest PATH|none`: エントリのパッケージのmanifestを選ぶ。`eml run`と同じである ([モジュールと名前解決](modules.md)の「manifestの探し方」)
+- `--front PROGRAM`: FILEを、PROGRAMを子のフロントエンドとして起こしてコンパイルする。`eml run`と同じである ([継ぎ目](seam.md)の「`--front`」)
 - `--link-arg ARG`: ARGをそのまま、リンカの引数の最後に足す。何度でも書けて、書いた順に並ぶ。リンカに生のオプションを渡す方法は、これだけである
 
 対象を選ぶフラグはなく、コンパイラ自身の対象のアプリだけを組む。スクリプトの引数も、`--debug`、`--workers`、`--gui`、`--prof`もない。アプリはreleaseモードでだけ動き、設定として読むのは環境変数`EML_WORKERS`だけだからである ([ネイティブの実行系](native.md)の「アプリの始まり」)。出力の記号は取り除かず、取り除くフラグもない。`eml build`はシグナルのハンドラを入れない。
 
 `eml build`は次の順に進む。
 
-1. FILEを読み、検査してコンパイルする。誤りの診断があれば、診断を表示して1で終わる
+1. FILEを読み、検査してコンパイルする。`--front`があれば、子のフロントエンドとの回でLIRを受け取る。継ぎ目の誤りは、ほかの手順の前に終了コード2か、子が割り込まれたときの130か143で終わり、出力のファイルを作らない ([継ぎ目](seam.md)の「誤りと終了コード」)。誤りの診断があれば、診断を表示して1で終わる
 2. コンパイラの対象が組める対象かを確かめる (「リンクの引数」)
 3. `--link`のKEYを、プログラムが残したCの宣言の`link`の項目と比べる
 4. プロファイルとプログラムが呼ぶexternの行から、変種を決める (「プロファイルと変種」)
