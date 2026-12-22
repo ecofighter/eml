@@ -179,7 +179,7 @@ eml_extern       externの表 (型、エフェクト、関数)。依存を持た
 | `eml_syntax` | `parse(FileId, &str) -> (Parse, Vec<Diagnostic>)` |
 | `eml_hir` | `load(&Request, &dyn ModuleSource) -> (Loaded, Vec<Diagnostic>)`、`def_map(&Loaded) -> (DefMap, Vec<Diagnostic>)`、`lower(&DefMap, &[LoadedModule]) -> (Program, Vec<Diagnostic>)`の順に呼ぶ。`load`は要求 (パッケージの表とエントリの表示のパスと本文) を受け取り、ファイルごとに`item_tree(FileId, &Parse) -> (ItemTree, Vec<Diagnostic>)`を呼ぶ。モジュールの並びは、0番目が`core.Prelude`、1番目が`std.Prelude`、2番目がエントリのモジュールで、その後にimportをたどって見つけた順のモジュールが続く。標準ライブラリのモジュールとユーザーのモジュールは混ざって並ぶ |
 | `eml_types` | `check(&Program, &SourceFiles) -> (TypedProgram, Vec<Diagnostic>)`。`SourceFiles` は E3003 の fix の字下げを求めるのに使う |
-| `eml_core_ir` | `lower(Input) -> eml_lir::Program`。`Input` は HIR の `Program`、`TypedProgram`、エントリの `FunctionId`、`SourceFiles` の組で、どのエントリも同じものを受け取る。translate、`optimize`、EP、LIR への変換 (`to_lir`)、LIR のパス (`eml_lir::passes_until`) の順に呼ぶ。LIR のパスの途中で止める `lower_until(Input, eml_lir::Pass)` と、Core IR の段で止める `core_until(Input, Pass) -> Program` もある。エントリの関数は呼ぶ側が渡す。`SourceFiles` は extern の呼び出しの位置を行と列にするのに使う |
+| `eml_core_ir` | `lower(Input) -> eml_lir::Program`。`Input`はHIRの`Program`、`TypedProgram`、エントリの`FunctionId`、`SourceFiles`の組で、どのエントリも同じものを受け取る。translate、`optimize`、EP、LIRへの変換(`to_lir`)、LIRのパス(`eml_lir::passes_until`)の順に呼び、最後にプログラムを正規形にする(`eml_lir::canonical`)。LIRのパスの途中で止めて生の出力を返す`lower_until(Input, eml_lir::Pass)`と、Core IRの段で止める`core_until(Input, Pass) -> Program`もある。エントリの関数は呼ぶ側が渡す。`SourceFiles`はexternの呼び出しの位置を行と列にするのに使う |
 | `eml_lir` | `passes_until(&mut Program, Pass)`。変換の直後の LIR に、box の挿入から指定したパスまでをかける |
 
 ## エラーが出ても止まらない

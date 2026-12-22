@@ -488,3 +488,267 @@ fn write_ignores_numbering() {
         assert_eq!(write(&permute(&lir)), write(&lir), "{}", program.name);
     }
 }
+
+/// 番号を振り直したプログラムを正規形にすると、正規形のテキストを読んだプログラムに戻る。もう一度かけても変わらない。
+#[test]
+fn canonical_is_idempotent() {
+    let program = read(PROGRAM).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(write(&program), PROGRAM, "the fixture is canonical");
+    let mut once = permute(&program);
+    eml_lir::canonical(&mut once);
+    assert_eq!(once, program);
+    let mut twice = once.clone();
+    eml_lir::canonical(&mut twice);
+    assert_eq!(twice, once);
+    let programs = ui_programs();
+    let step = programs.len().div_ceil(20);
+    for program in programs.iter().step_by(step) {
+        let once: Program = (*eml_test_support::lir(eml_test_support::with_modules(
+            &program.entry,
+            &program.module_refs(),
+        )))
+        .clone();
+        let mut twice = once.clone();
+        eml_lir::canonical(&mut twice);
+        assert!(twice == once, "{}", program.name);
+    }
+}
+
+/// テキストが参照しない表の項目と変数は落とす。エフェクトは参照しなくても残す。テキストは変わらない。
+#[test]
+fn canonical_drops_what_the_text_does_not_reach() {
+    let text = "\
+layout M.Unused { Unused(M.Vec{float, float}) }
+layout M.Vec { Vec(float, float) }
+effect Unused {}
+chandle \"M.Handle\" link []
+chandle \"M.Unused\" link []
+cfn \"M.close\" symbol \"close\" link [] (handle \"M.Handle\") -> void
+cfn \"M.unused\" symbol \"unused\" link [] (handle \"M.Unused\") -> void
+entry main
+fn main(h.0: int) -> unit {
+  scope s0: function \"main\" @\"a.em\":1:1..9:1
+  scope s1: lambda \"unused\" @\"b.em\":2:1..3:1 <- @\"b.em\":2:1
+  let u.1: unit = extern M.close(h.0) @\"a.em\":2:1
+  return ()
+}
+";
+    let mut program = read(text).unwrap_or_else(|error| panic!("{error}"));
+    let main = &mut program.functions[0];
+    assert_eq!(
+        main.scopes.len(),
+        2,
+        "the reader keeps the unreferenced scope"
+    );
+    main.vars
+        .push(eml_lir::VarInfo::new("dead", Repr::Int, eml_lir::Mark::Unr));
+    program.strings.push("unused".to_string());
+    program.files.push("c.em".to_string());
+    program.structs.intern(StructShape {
+        layout: LayoutId(1),
+        fields: vec![(Repr::Int, eml_lir::Mark::Unr)],
+    });
+    let before = write(&program);
+    eml_lir::canonical(&mut program);
+    let names = |names: Vec<&str>| names.join(" ");
+    assert_eq!(
+        names(
+            program
+                .layouts
+                .iter()
+                .map(|layout| layout.name.as_str())
+                .collect()
+        ),
+        ""
+    );
+    assert_eq!(
+        names(
+            program
+                .effects
+                .iter()
+                .map(|effect| effect.name.as_str())
+                .collect()
+        ),
+        "Unused"
+    );
+    assert_eq!(
+        names(
+            program
+                .c_handles
+                .iter()
+                .map(|handle| handle.name.as_str())
+                .collect()
+        ),
+        "M.Handle"
+    );
+    assert_eq!(
+        names(
+            program
+                .c_functions
+                .iter()
+                .map(|function| function.name.as_str())
+                .collect()
+        ),
+        "M.close"
+    );
+    assert_eq!(program.functions[0].scopes.len(), 1);
+    assert_eq!(program.functions[0].vars.len(), 2);
+    assert!(program.strings.is_empty());
+    assert_eq!(program.files, ["a.em"]);
+    assert_eq!(program.sources.len(), 1);
+    assert!(program.structs.shapes().is_empty());
+    assert_eq!(write(&program), before);
+}
+
+/// 構造体の形は、テキストに最初に現れた順に番号を得る。入れ子の形は外の形より先で、同じ形は1つの番号になる。
+#[test]
+fn struct_shapes_are_numbered_inner_first_and_deduplicated() {
+    let text = "\
+layout P { P(float, float) }
+layout Q { Q(tobj, int) }
+layout R { R(int) }
+entry main
+fn main(a.0: Q{P{float, float}, int}, b.1: R{int}, c.2: P{float, float}) -> unit {
+  return ()
+}
+";
+    let program = read(text).unwrap_or_else(|error| panic!("{error}"));
+    let mut permuted = permute(&program);
+    let shape = |layout: u32, fields: Vec<Repr>| StructShape {
+        layout: LayoutId(layout),
+        fields: fields
+            .into_iter()
+            .map(|repr| (repr, eml_lir::Mark::Unr))
+            .collect(),
+    };
+    // 番号の逆の順にしたので、どの形も前と違う番号にある。参照しない形も足す
+    permuted.structs.intern(shape(0, vec![Repr::Unit]));
+    assert_ne!(permuted.structs.shapes(), program.structs.shapes());
+    eml_lir::canonical(&mut permuted);
+    // 配置は名前の順に P、Q、R である
+    assert_eq!(
+        permuted.structs.shapes(),
+        [
+            shape(0, vec![Repr::Float, Repr::Float]),
+            shape(1, vec![Repr::Struct(StructId(0)), Repr::Int]),
+            shape(2, vec![Repr::Int]),
+        ]
+    );
+    let reprs: Vec<Repr> = permuted.functions[0]
+        .vars
+        .iter()
+        .map(|info| info.repr)
+        .collect();
+    assert_eq!(
+        reprs,
+        [
+            Repr::Struct(StructId(1)),
+            Repr::Struct(StructId(2)),
+            Repr::Struct(StructId(0))
+        ]
+    );
+    assert_eq!(permuted, program);
+}
+
+/// スコープは、出どころが最初に参照した順に番号を得る。番号のない祖先には、外側から先に振る。参照しないスコープは
+/// 落とす。
+#[test]
+fn scopes_are_numbered_by_first_reference_ancestors_first() {
+    let text = "\
+entry main
+fn main() -> unit {
+  scope s0: function \"main\" @\"m.em\":1:1..9:1
+  scope s1: lambda \"b\" @\"m.em\":2:1..3:1 <- @\"m.em\":2:1
+  scope s2: lambda \"c\" @\"m.em\":2:2..2:9 <- @\"m.em\":2:2 s1
+  scope s3: lambda \"a\" @\"m.em\":4:1..5:1 <- @\"m.em\":4:1
+  scope s4: lambda \"unused\" @\"m.em\":6:1..6:2 <- @\"m.em\":6:1
+  let x.0: obj = const \"x\" @\"m.em\":2:3 s2
+  return () @\"m.em\":4:2 s3
+}
+";
+    let mut program = read(text).unwrap_or_else(|error| panic!("{error}"));
+    // 書いた番号を並べ替える。新しい番号は 0、4、3、1、2 である
+    renumber_scopes(&mut program.functions[0], &[0, 4, 3, 1, 2]);
+    eml_lir::canonical(&mut program);
+    let main = &program.functions[0];
+    let scopes: Vec<(&str, Option<u32>)> = main
+        .scopes
+        .iter()
+        .map(|scope| {
+            (
+                program.sources[scope.source.0 as usize].name.as_str(),
+                scope.parent.map(|parent| parent.scope.0),
+            )
+        })
+        .collect();
+    assert_eq!(
+        scopes,
+        [
+            ("main", None),
+            ("b", Some(0)),
+            ("c", Some(1)),
+            ("a", Some(0))
+        ]
+    );
+    assert_eq!(main.blocks[0].stmts[0].at.scope, ScopeId(2));
+    assert_eq!(main.blocks[0].term.at.scope, ScopeId(3));
+}
+
+/// スコープの番号を`numbers`の新しい番号に付け替える。表の順も新しい番号の順にする。
+fn renumber_scopes(function: &mut eml_lir::LirFn, numbers: &[u32]) {
+    let at = |at: At| At {
+        scope: ScopeId(numbers[at.scope.0 as usize]),
+        ..at
+    };
+    let mut scopes = vec![None; function.scopes.len()];
+    for (old, scope) in function.scopes.iter().enumerate() {
+        scopes[numbers[old] as usize] = Some(Scope {
+            source: scope.source,
+            parent: scope.parent.map(at),
+        });
+    }
+    function.scopes = scopes.into_iter().map(Option::unwrap).collect();
+    for block in &mut function.blocks {
+        for stmt in &mut block.stmts {
+            stmt.at = at(stmt.at);
+        }
+        block.term.at = at(block.term.at);
+    }
+}
+
+/// 変数は、関数のテキストに最初に現れた順に番号を得て、名前を保つ。同じ名前の変数は番号で区別し、`p.0`のような
+/// 接尾は名前の一部である。現れない変数は落とす。
+#[test]
+fn variables_keep_their_names_and_take_first_appearance_numbers() {
+    let text = "\
+entry main
+fn main(p.0.0: int, x.1: int) -> int {
+  let x.2: obj = const \"s\"
+  let y.3: int = call main(x.1, p.0.0)
+  return y.3
+}
+";
+    let program = read(text).unwrap_or_else(|error| panic!("{error}"));
+    let mut permuted = permute(&program);
+    permuted.functions[0]
+        .vars
+        .push(eml_lir::VarInfo::new("dead", Repr::Int, eml_lir::Mark::Unr));
+    eml_lir::canonical(&mut permuted);
+    let main = &permuted.functions[0];
+    let vars: Vec<(&str, Repr)> = main
+        .vars
+        .iter()
+        .map(|info| (info.name.as_str(), info.repr))
+        .collect();
+    assert_eq!(
+        vars,
+        [
+            ("p.0", Repr::Int),
+            ("x", Repr::Int),
+            ("x", Repr::Obj),
+            ("y", Repr::Int)
+        ]
+    );
+    assert_eq!(main.params(), [VarId(0), VarId(1)]);
+    assert_eq!(permuted, program);
+}

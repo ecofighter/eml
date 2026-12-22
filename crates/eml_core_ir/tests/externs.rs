@@ -930,8 +930,10 @@ fn every_extern_type_row_has_the_repr_of_its_type() {
 /// タグで作る。そのタグが、translate が std の宣言から作る配置の添字と合うことを確かめる。
 #[test]
 fn the_tags_externs_build_name_the_constructors_of_their_layouts() {
-    let program = eml_test_support::lir(
+    // 正規形はどの命令も参照しない配置を落とすので、translateが作った表をパスの生の出力で見る
+    let program = eml_test_support::lir_until(
         "import std.FileIn\nmain : Unit -> <IO> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  let (text, f) = FileIn.read_all f\n  FileIn.close f\n  if text == \"\" then println \"empty\" else println text",
+        eml_lir::Pass::Reuse,
     );
     let constructors = |name: &str| -> Vec<&str> {
         let layout = program

@@ -11,6 +11,7 @@ use rustc_hash::FxHashMap;
 
 mod borrow;
 mod boxing;
+mod canon;
 pub mod check;
 mod contract;
 mod flatten;
@@ -29,6 +30,7 @@ mod verify;
 
 pub use borrow::borrow;
 pub use boxing::boxing;
+pub use canon::canonical;
 pub use contract::contract;
 pub use flatten::flatten;
 pub use origins::{At, Scope, ScopeId, Source, SourceId, SourceKind, Span};

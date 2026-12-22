@@ -669,7 +669,8 @@ fn a_closure_with_a_file_passed_as_a_type_variable_lowers() {
     // 検査がこのプログラムを拒まないことも確かめる。`k` は `FileIn` を捕まえうるので `unr` にならない
     // (docs/spec/core-ir.md の「食い違いがないことの検査」)
     let text = F_EXAMPLE;
-    let program = eml_test_support::lir(text);
+    // 関数の並びは、正規形の名前の順でなく、パスが作った順で見る
+    let program = eml_test_support::lir_until(text, eml_lir::Pass::Reuse);
     let names: Vec<&str> = program
         .functions
         .iter()

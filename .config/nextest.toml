@@ -7,7 +7,7 @@ fail-fast = false
 # `/^ui::run(_workers|_seeds)?::/`は`run/`の分類ごとのテストに、`/^runner::…::(run|ignored)$/`はパッケージのテストの
 # 組ごとのテストに当たる。名前を変えたらここも直す
 [[profile.default.overrides]]
-filter = 'test(/^ui::run(_workers|_seeds)?::/) | test(=ui::run_counts) | test(=ui::run_fail) | test(=ui::run_fail_workers) | test(=ui::run_fail_seeds) | test(=ui::check_fail) | test(=repl::transcripts) | test(=lowering::every_program_lowers_to_the_same_text) | test(=numbering::every_ui_program_numbers_in_post_order) | test(/^runner::[a-z_]+::[a-z_]+::(run|ignored)$/)'
+filter = 'test(/^ui::run(_workers|_seeds)?::/) | test(=ui::run_counts) | test(=ui::run_fail) | test(=ui::run_fail_workers) | test(=ui::run_fail_seeds) | test(=ui::check_fail) | test(=repl::transcripts) | test(/^lowering::every_program_reads_back_exactly/) | test(=numbering::every_ui_program_numbers_in_post_order) | test(/^runner::[a-z_]+::[a-z_]+::(run|ignored)$/)'
 threads-required = "num-cpus"
 slow-timeout = { period = "10s", terminate-after = 6 }
 
@@ -16,7 +16,7 @@ slow-timeout = { period = "10s", terminate-after = 6 }
 slow-timeout = { period = "2s", terminate-after = 1 }
 
 [[profile.timing.overrides]]
-filter = 'test(/^ui::run(_workers|_seeds)?::/) | test(=ui::run_counts) | test(=ui::run_fail) | test(=ui::run_fail_workers) | test(=ui::run_fail_seeds) | test(=ui::check_fail) | test(=repl::transcripts) | test(=lowering::every_program_lowers_to_the_same_text) | test(=numbering::every_ui_program_numbers_in_post_order) | test(/^runner::[a-z_]+::[a-z_]+::(run|ignored)$/)'
+filter = 'test(/^ui::run(_workers|_seeds)?::/) | test(=ui::run_counts) | test(=ui::run_fail) | test(=ui::run_fail_workers) | test(=ui::run_fail_seeds) | test(=ui::check_fail) | test(=repl::transcripts) | test(/^lowering::every_program_reads_back_exactly/) | test(=numbering::every_ui_program_numbers_in_post_order) | test(/^runner::[a-z_]+::[a-z_]+::(run|ignored)$/)'
 slow-timeout = { period = "30s", terminate-after = 1 }
 
 # eml_stepsの網羅のexplorer。CIの自分の行でreleaseで流す。テストを止めるのは、止まったときの備えとして行の上限の15分

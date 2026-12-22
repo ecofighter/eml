@@ -1,5 +1,6 @@
 //! パイプラインを通して比べるテストが使う、プログラムの一覧。UI テストの `run` と `run-fail` のすべてのテストと、
-//! `bench/` のプログラムである (docs/implementation/testing.md の「UI テスト」)。
+//! `bench/` のプログラムである (docs/implementation/testing.md の「UI テスト」)。`bench/compiler`の入りのファイルは
+//! 別の一覧にする。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -56,6 +57,34 @@ pub fn ui_programs() -> Vec<UiProgram> {
         }
     }
     programs.sort_by(|a, b| a.name.cmp(&b.name));
+    programs
+}
+
+/// `bench/compiler`の入りのファイル。どれも`src/`のモジュールを読む(docs/implementation/benchmarks.mdの
+/// 「小さなコンパイラの計測」)。
+pub fn compiler_programs() -> Vec<UiProgram> {
+    let compiler = workspace().join("bench/compiler");
+    let mut modules = Vec::new();
+    collect_modules(&compiler.join("src"), &compiler.join("src"), &mut modules);
+    modules.sort();
+    let mut programs = Vec::new();
+    let entries = sorted_entries(&compiler)
+        .into_iter()
+        .chain(sorted_entries(&compiler.join("tests")));
+    for entry in entries {
+        if entry.extension().is_some_and(|ext| ext == "em") {
+            let relative = entry
+                .strip_prefix(&compiler)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            programs.push(UiProgram {
+                name: format!("bench/compiler/{relative}"),
+                entry: fs::read_to_string(&entry).unwrap(),
+                modules: modules.clone(),
+            });
+        }
+    }
     programs
 }
 

@@ -44,7 +44,8 @@ fn shared_wrappers_are_never_called_directly() {
     // `$op$`、`$con$`、`$cont$` は値と部分適用でだけ使われ、直接は呼ばれない。どのプログラムでも同じコードになるので、
     // 名前で照らす追記で使い回せる (docs/spec/core-ir.md の「REPL の入力」)
     let text = "data Pair = | P Int Int\n\ndata Box a = | Box a\n\neffect Ask where\n  ask : Int -> Int\n\nhide : Int -> a -> <Panic> Box a\nhide n x = if n <= 0 then Box x else hide (n - 1) x\n\nfirst : Pair -> Int\nfirst p = match p with\n  | P a _ -> a\n\nrun : Unit -> <Ask, Panic> Int\nrun () =\n  let Box g = hide 0 ask\n  let Box f = hide 0 P\n  let Box h = hide 0 (P 3)\n  first (f 1 2) + first (h 4) + g 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let r = handle run () with\n            | ctl ask n k ->\n              let Box resume = hide 0 k\n              resume (n + 1)\n  println (show r)";
-    let program = eml_test_support::lir(text);
+    // 関数の並びは、正規形の名前の順でなく、パスが作った順で見る
+    let program = eml_test_support::lir_until(text, eml_lir::Pass::Reuse);
     let names: Vec<&str> = program
         .functions
         .iter()

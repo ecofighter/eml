@@ -61,12 +61,15 @@ pub fn core_until(input: Input, last: Pass) -> Program {
     program
 }
 
-/// reuse までのすべてのパスをかけた LIR。
+/// reuse までのすべてのパスをかけ、最後に正規形にした LIR。エンジンに渡すプログラムはどれもここを通るので、
+/// 正規形にし忘れることがない (docs/spec/lir.md の「パスの順番」、docs/spec/lir.md の「正規形」)。
 pub fn lower(input: Input) -> eml_lir::Program {
-    lower_until(input, eml_lir::Pass::Reuse)
+    let mut program = lower_until(input, eml_lir::Pass::Reuse);
+    eml_lir::canonical(&mut program);
+    program
 }
 
-/// EP の後の Core IR を LIR に写し、`last` までの LIR のパスをかける。
+/// EP の後の Core IR を LIR に写し、`last` までの LIR のパスをかける。正規形にはせず、パスの生の出力を返す。
 pub fn lower_until(input: Input, last: eml_lir::Pass) -> eml_lir::Program {
     let mut program = to_lir(core_until(input, Pass::Evidence));
     eml_lir::passes_until(&mut program, last);
