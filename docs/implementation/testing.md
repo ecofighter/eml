@@ -493,7 +493,7 @@ LIRのテキストがどんなバイト列でも、`eml_lir::text::read`と`Trus
 
 `front_corpus::`には、`--front`の道を本物のプロセスでコーパス全体に当てるテストも入る。どれも`#[ignore = "release corpus: …"]`を持ち、上のコマンドで流す。
 
-- `front_corpus::check_ui`: `tests/ui`のどのテストの入り(`ui::classify`が決める1,070)も、今のディレクトリを`tests/ui`にして、`--front`ありとなしの`eml check`で、標準出力、標準エラー、終了コードが等しい
+- `front_corpus::check_ui`: `tests/ui`のどのテストの入り(`ui::classify`がテストの入りと決めるものすべて)も、今のディレクトリを`tests/ui`にして、`--front`ありとなしの`eml check`で、標準出力、標準エラー、終了コードが等しい
 - `front_corpus::run_bench`: どの`bench/*.em`も、`--front`ありとなしの`eml run`で、同じ出力と終了コード0を返す
 - `front_corpus::bench_compiler`: パッケージのテストの走らせ手(`runner::bench_compiler`)と同じ旗`--debug --workers 2`で、`bench/compiler/tests`の6つと入りの3つを、`--front`ありとなしの`eml run`にかける。テストは終了コード0を求め、入りのファイルは引数がなく使い方の誤りで終わるので、両方の道で同じ出力と終了コードであることだけを求める
 - `front_corpus::build_objects`(unix): `tests/ui/run`の`basics/hello.em`、`ffi/libm_sqrt.em`、`par/handlers_inside_children.em`を、偽の実行系とobjectを`-o`へ写すリンカで組み、`--front`ありとなしでobjectのバイトと出力が等しい

@@ -717,6 +717,8 @@ mod app {
         pub(super) exe: PathBuf,
         /// `eml build`が標準エラーに書いたもの。
         pub(super) build_stderr: String,
+        /// `eml build`が標準出力に書いたもの。
+        pub(super) build_stdout: String,
     }
 
     impl Drop for App {
@@ -752,6 +754,7 @@ mod app {
                 exe: dir.join(format!("{stem}{}", std::env::consts::EXE_SUFFIX)),
                 dir,
                 build_stderr: String::new(),
+                build_stdout: String::new(),
             };
             let mut command = Command::new(env!("CARGO_BIN_EXE_eml"));
             command
@@ -772,6 +775,7 @@ mod app {
                 String::from_utf8_lossy(&output.stderr)
             );
             app.build_stderr = stderr(&output);
+            app.build_stdout = stdout(&output);
             app
         }
 
@@ -2396,7 +2400,8 @@ mod front {
             let second = App::build(&program, "console", &args(false));
             let fronted = App::build(&program, "console", &args(true));
             assert_eq!(
-                first.build_stderr, fronted.build_stderr,
+                (&first.build_stdout, &first.build_stderr),
+                (&fronted.build_stdout, &fronted.build_stderr),
                 "{name}: the build output"
             );
             let (a, b) = (first.run(&[], &[]), fronted.run(&[], &[]));
