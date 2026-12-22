@@ -937,7 +937,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 - `LinkError` の文言は次のとおりで、OS の文言を含まない
   - `library "{name}" was not found`。`name` は開こうとした名前で、上書きしたときは VALUE である
   - `symbol "{symbol}" was not found`。2のライブラリがあれば、後ろに` in {library}`を付ける。`library`は2のライブラリの名前 (上書きした後のもの) を並びの順に引用して`", "`でつないだものである
-  - `--link names no library "{key}"`
+  - `--link names no library "{key}" linked by a C declaration the compiled program keeps`
   - `C functions cannot be called on this machine: {reason}`。`reason` は処理系が決めた固定の文で、Cranelift の誤りの文を含めない
 
 ### `blocking` の呼び出し
@@ -978,7 +978,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 
 ### `--link`
 
-- `eml run` は、コンパイルが通った後、プログラムを読み込む前につなぐ。始めに `--link` の KEY を、読み込んだすべてのモジュールの `link` の item に書いた文字列 (`Compiled::link_keys`) と比べる。どれにも合わない KEY があれば `LinkError::UnknownOverride` にする。書き誤った KEY が、黙って効かないままにならないようにするためである。C の関数を持たないプログラムでも同じく確かめる
+- `eml run` は、コンパイルが通った後、プログラムを読み込む前につなぐ。始めに `--link` の KEY を、プログラムが残した `cfn` と `chandle` の `link` の item に書いた文字列 (`CLibrary::written`) と、OS によらず比べる (`eml_clink::check_override_keys`)。どれにも合わない KEY があれば `LinkError::UnknownOverride` にする。書き誤った KEY が、黙って効かないままにならないようにするためである。呼び出しが 1 つも残らない C の宣言は正規形が落とすので、その `link` の item の KEY も誤りになる。`eml build` も同じ関数で確かめる
 - 次に、上書きを持たせた`Linker::new`で、プログラムのCの関数の表とハンドルの型の表をつなぎ、`Linked`を`execute`に渡す。`Linker`はつないだ後で捨てる。開いたライブラリはプロセスが終わるまで残るので (「ライブラリと記号」)、`Linked`のポインタはそのまま使える
 - つなげなければ、標準エラーに`link error: {e}`を書き、実行せずに終了コード2で終わる。道具の失敗なので、診断や実行時エラーの1とは分ける。診断にも実行時エラーにもしない。ライブラリや記号があるかは動かす機械の事実で、ソースの誤りではないためである。文言はOSによらないので、テストは標準エラーをバイトまで比べられる
 - REPLの`eml_cli::Repl`は、セッションに`Linker`を1つと、セッションでつないだ記号の記録を1つ持つ。入力ごとに、セッションのマシンに追記する前に、その入力のプログラムのCの関数の表とハンドルの型の表を、この`Linker`の`link_in`で記録とともにつなぐ (「ライブラリと記号」)。つなげなければ、マシンに何も書かない。`--link`の上書きはセッションの間ずっと効く。KEYを`link`のitemと比べないのは、そのKEYを書いた`link`のitemを後の入力が足せるためである ([REPLの端末](repl.md)の「C の関数」)

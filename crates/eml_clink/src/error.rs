@@ -31,7 +31,10 @@ impl fmt::Display for LinkError {
                 }
                 Ok(())
             }
-            LinkError::UnknownOverride { key } => write!(f, "--link names no library \"{key}\""),
+            LinkError::UnknownOverride { key } => write!(
+                f,
+                "--link names no library \"{key}\" linked by a C declaration the compiled program keeps"
+            ),
             LinkError::Unsupported { reason } => {
                 write!(f, "C functions cannot be called on this machine: {reason}")
             }

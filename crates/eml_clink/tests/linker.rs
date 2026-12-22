@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use eml_clink::{LinkError, Linker, candidates, library_order, link_overrides, running_os};
+use eml_clink::{
+    LinkError, Linker, candidates, check_override_keys, library_order, link_overrides, running_os,
+};
 use eml_extern::{CHandleId, CHandleType, CInt, CLibrary, CLink, CParam, CRet, Os};
 
 use crate::common::{c_library, call_f64, call_i64, function, half};
@@ -269,6 +271,50 @@ fn an_override_to_a_missing_library_is_a_library_error() {
     );
 }
 
+/// `--link`のKEYが正しいのは、プログラムが残したCの宣言(関数かハンドルの型)のどれかの`link`の項目が、そのKEYを
+/// 書いたときだけである。宣言のない表では、どのKEYも書き誤りになる。OSの違う項目も数える。
+#[test]
+fn a_key_counts_only_when_a_kept_declaration_links_it() {
+    let pair = |key: &str| vec![(key.to_owned(), "value".to_owned())];
+    let functions = [llabs(vec![named(other_os(), "written_by_function")])];
+    let handles = [handle(None, vec![named(os(), "written_by_handle")])];
+    assert_eq!(
+        check_override_keys(&pair("written_by_function"), &functions, &handles),
+        Ok(())
+    );
+    assert_eq!(
+        check_override_keys(&pair("written_by_handle"), &functions, &handles),
+        Ok(())
+    );
+    for (key, functions, handles) in [
+        ("not_written", &functions[..], &handles[..]),
+        ("written_by_function", &[][..], &handles[..]),
+        ("written_by_handle", &functions[..], &[][..]),
+        ("written_by_function", &[][..], &[][..]),
+    ] {
+        assert_eq!(
+            check_override_keys(&pair(key), functions, handles),
+            Err(LinkError::UnknownOverride {
+                key: key.to_owned()
+            }),
+            "{key}"
+        );
+    }
+    // 先に書いた誤りのKEYを報告し、KEYがなければ確かめるものがない
+    let pairs = vec![
+        ("written_by_function".to_owned(), "a".to_owned()),
+        ("second".to_owned(), "b".to_owned()),
+        ("third".to_owned(), "c".to_owned()),
+    ];
+    assert_eq!(
+        check_override_keys(&pairs, &functions, &handles),
+        Err(LinkError::UnknownOverride {
+            key: "second".to_owned()
+        })
+    );
+    assert_eq!(check_override_keys(&[], &[], &[]), Ok(()));
+}
+
 #[test]
 fn a_missing_library_is_a_link_error() {
     let mut linker = Linker::new(Vec::new());
@@ -418,7 +464,7 @@ fn link_error_texts() {
             "library \"blas\" was not found",
             "symbol \"f\" was not found",
             "symbol \"f\" was not found in \"a\", \"b\"",
-            "--link names no library \"blas\"",
+            "--link names no library \"blas\" linked by a C declaration the compiled program keeps",
             "C functions cannot be called on this machine: no JIT",
         ]
     );

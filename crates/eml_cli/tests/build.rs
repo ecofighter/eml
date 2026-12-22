@@ -427,33 +427,59 @@ fn a_malformed_manifest_names_its_line() {
     }
 }
 
+/// 手書きのLIRのプログラム。`row`の呼び出しを1つ持つ。
+fn calling(row: &str) -> eml_lir::Program {
+    let text = format!(
+        "entry f\nfn f(c.0: obj) -> obj {{\n  let t.1: obj = extern {row}(c.0)\n  return t.1\n}}\n"
+    );
+    eml_lir::text::read(&text).unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// `src`をコンパイルしたLIRのプログラム。
+fn compiled(src: &str) -> eml_lir::Trusted {
+    let session = Session::load(&eml_cli::Request::file("main.em", src), &MemorySource(&[]));
+    let compiled = session.compile();
+    assert_eq!(compiled.diagnostics, [], "{src}");
+    compiled.program.unwrap()
+}
+
 #[test]
 fn the_variant_follows_the_profile_and_std_tls() {
     let console = Profile::Console;
     let gui = Profile::Gui;
-    assert_eq!(variant(console, ["Prelude", "Main"]).unwrap(), ALL[0]);
-    assert_eq!(variant(console, ["std.Tls"]).unwrap(), ALL[1]);
-    assert_eq!(variant(gui, ["std.Gui"]).unwrap(), ALL[2]);
-    assert_eq!(variant(gui, ["std.Tls"]).unwrap(), ALL[3]);
+    let base = calling("std.Prelude.println");
+    let tls = calling("std.Tls.send_close_notify");
+    let toolkit = calling("std.Gui.close_ui");
+    assert_eq!(variant(console, &base).unwrap(), ALL[0]);
+    assert_eq!(variant(console, &tls).unwrap(), ALL[1]);
+    assert_eq!(variant(gui, &toolkit).unwrap(), ALL[2]);
+    assert_eq!(variant(gui, &tls).unwrap(), ALL[3]);
     assert_eq!(
-        variant(console, ["Main", "std.Gui"])
-            .unwrap_err()
-            .to_string(),
+        variant(console, &toolkit).unwrap_err().to_string(),
         "error: `std.Gui` needs the gui profile (eml build --profile gui)"
     );
 }
 
-/// `std.Http`は`std.Tls`を読むので、`std.Http`だけをimportするプログラムも`tls`をリンクする。
+/// 変種を決めるのは、プログラムが呼ぶexternの行である。importしただけで行を呼ばないプログラムは`base`で組める。
 #[test]
-fn std_tls_through_std_http() {
-    let session = Session::load(
-        &eml_cli::Request::file("main.em", "import std.Http\n"),
-        &MemorySource(&[]),
+fn importing_std_http_without_calling_it_is_base() {
+    let program = compiled("import std.Http\nmain : Unit -> <IO> Unit\nmain () = println \"x\"\n");
+    assert_eq!(variant(Profile::Console, &program).unwrap(), ALL[0]);
+}
+
+#[test]
+fn importing_std_gui_without_calling_it_is_base() {
+    let program = compiled("import std.Gui\nmain : Unit -> <IO> Unit\nmain () = println \"x\"\n");
+    assert_eq!(variant(Profile::Console, &program).unwrap(), ALL[0]);
+}
+
+/// `std.Http`のhttpsの道は`std.Tls`の行を呼ぶので、`Http.get`を呼ぶプログラムは`tls`をリンクする。
+#[test]
+fn std_http_calls_link_tls() {
+    let program = compiled(
+        "import std.Async (Async)\nimport std.Http\nmain : Unit -> <IO, Panic, Async> Unit\nmain () =\n  let r = Http.get \"http://localhost\"\n  println \"x\"\n",
     );
-    assert_eq!(
-        variant(Profile::Console, session.module_names()).unwrap(),
-        ALL[1]
-    );
+    assert_eq!(variant(Profile::Console, &program).unwrap(), ALL[1]);
 }
 
 #[test]

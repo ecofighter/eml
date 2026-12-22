@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -373,7 +372,7 @@ fn main() -> ExitCode {
             // (docs/spec/scheduler.md の「上限と割り込み」)
             let linked = {
                 let _blocked = Masked::new();
-                link_program(&program, &compiled.link_keys, link)
+                link_program(&program, link)
             };
             let linked = match linked {
                 Ok(linked) => linked,
@@ -547,7 +546,7 @@ fn build_file(file: &Path, manifest: Option<&ManifestArg>, options: &build::Opti
     };
     // 出力が上書きしてはならないソース。エントリと、読んだモジュールと、グラフのmanifest
     let sources = entry.read_files(&session);
-    match build::build(&session, &program, &compiled.link_keys, &sources, options) {
+    match build::build(&program, &sources, options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
@@ -617,17 +616,14 @@ fn parse_by(text: &str) -> Result<prof::By, String> {
     }
 }
 
-/// 読み込む前にCの関数をつなぐ。どの`link`のitemにも合わないKEYは、書き誤りとして断る
+/// 読み込む前にCの関数をつなぐ。プログラムが残したCの宣言のどの`link`のitemにも合わないKEYは、書き誤りとして断る
 /// (docs/spec/native.mdの「`--link`」)。`Linker`はここで捨ててよい。開いたライブラリは、プロセスの間ずっと残る
 /// (docs/spec/native.mdの「ライブラリと記号」)。
 fn link_program(
     program: &eml_lir::Program,
-    link_keys: &BTreeSet<String>,
     overrides: Vec<(String, String)>,
 ) -> Result<eml_cli::Linked, LinkError> {
-    if let Some((key, _)) = overrides.iter().find(|(key, _)| !link_keys.contains(key)) {
-        return Err(LinkError::UnknownOverride { key: key.clone() });
-    }
+    eml_clink::check_override_keys(&overrides, &program.c_functions, &program.c_handles)?;
     Linker::new(overrides).link(&program.c_functions, &program.c_handles)
 }
 

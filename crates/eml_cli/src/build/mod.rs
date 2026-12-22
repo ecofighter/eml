@@ -9,14 +9,11 @@ mod stack;
 mod target;
 mod tool;
 
-use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-
-use crate::Session;
 
 pub use plan::{LinkPlan, Request, library_args, plan};
 pub use runtime::{Manifest, Runtime, runtime_dir};
@@ -37,26 +34,22 @@ pub struct Options {
     pub link_args: Vec<String>,
 }
 
-/// `program`を実行ファイルにする。`link_keys`はプログラムの`link`の項目に書いた文字列である。手順は
+/// `program`を実行ファイルにする。変種も`--link`のKEYの確かめも、プログラムだけから決める。手順は
 /// docs/spec/build.mdの「コマンド」のとおりで、リンカを決めてからobjectを作る。リンカが見つからなければ、
 /// コード生成をせずに止まる。成功すると、実行ファイルとその隣の通知の2つを書く。`sources`は出力が上書きしてはならない
 /// ファイルで、エントリと読んだモジュールとグラフのmanifestである (`Entry::read_files`)。
 pub fn build(
-    session: &Session,
     program: &eml_lir::Trusted,
-    link_keys: &BTreeSet<String>,
     sources: &[PathBuf],
     options: &Options,
 ) -> Result<(), Error> {
     let target = Target::HOST.ok_or(Error::Unsupported)?;
-    if let Some((key, _)) = options
-        .links
-        .iter()
-        .find(|(key, _)| !link_keys.contains(key))
-    {
-        return Err(Error::UnknownLink { key: key.clone() });
-    }
-    let variant = variant(options.profile, session.module_names())?;
+    eml_clink::check_override_keys(&options.links, &program.c_functions, &program.c_handles)
+        .map_err(|error| match error {
+            eml_clink::LinkError::UnknownOverride { key } => Error::UnknownLink { key },
+            other => unreachable!("check_override_keys reports only unknown keys: {other}"),
+        })?;
+    let variant = variant(options.profile, program)?;
     let runtime = Runtime::locate(variant)?;
     let output = &options.output;
     let notice = notice_path(target, output);
@@ -243,20 +236,29 @@ impl Variant {
     }
 }
 
-/// アプリがリンクする変種。`modules`はプログラムが読み込んだモジュールの名前で、importでたどれるものだけが並ぶ
-/// (`Session::module_names`)。変種を決めるのはこの関数だけである (docs/spec/build.mdの「プロファイルと変種」)。
-pub fn variant<'a>(
-    profile: Profile,
-    modules: impl IntoIterator<Item = &'a str>,
-) -> Result<Variant, Error> {
+/// アプリがリンクする変種。`tls`と`gui`の決めは、プログラムが呼ぶexternの行の名前だけで、`std.Tls.`で始まる行を呼ぶと
+/// `tls`、`std.Gui.`で始まる行を呼ぶと`console`では誤りになる。実行系の変種は、プログラムが呼ぶ行を備えればよく、
+/// importしただけで行を呼ばないプログラムはTLSやツールキットのコードを走らせない。変種を決めるのはこの関数だけである
+/// (docs/spec/build.mdの「プロファイルと変種」)。
+pub fn variant(profile: Profile, program: &eml_lir::Program) -> Result<Variant, Error> {
     let mut tls = false;
     let mut gui = false;
-    for module in modules {
-        match module {
-            "std.Tls" => tls = true,
-            "std.Gui" => gui = true,
-            _ => {}
-        }
+    let calls = program
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.stmts)
+        .filter_map(|stmt| match &stmt.kind {
+            eml_lir::StmtKind::Let {
+                rhs: eml_lir::Rhs::Extern { ext, .. },
+                ..
+            } => ext.std(),
+            _ => None,
+        });
+    for ext in calls {
+        let name = ext.row().name;
+        tls |= name.starts_with("std.Tls.");
+        gui |= name.starts_with("std.Gui.");
     }
     if gui && profile == Profile::Console {
         return Err(Error::GuiNeedsProfile);
@@ -295,7 +297,7 @@ pub enum Error {
     OverwritesSource { output: PathBuf },
     /// 出力か通知のパスが、実行系のディレクトリかその`-prof`の付いた隣 (`dir`) の中にある。
     OverwritesRuntime { output: PathBuf, dir: PathBuf },
-    /// `--link`のKEYが、どの`link`の項目にも合わない。
+    /// `--link`のKEYが、プログラムが残したCの宣言のどの`link`の項目にも合わない。
     UnknownLink { key: String },
     /// リンカが見つからない。`name`は探した名前で、Windowsで`--linker`がなければ`None`である。
     NoLinker { name: Option<PathBuf> },
@@ -360,7 +362,11 @@ impl fmt::Display for Error {
                 dir.display()
             ),
             Error::UnknownLink { key } => {
-                write!(f, "link error: --link names no library \"{key}\"")
+                write!(
+                    f,
+                    "link error: {}",
+                    eml_clink::LinkError::UnknownOverride { key: key.clone() }
+                )
             }
             Error::NoLinker { name: Some(name) } => write!(
                 f,

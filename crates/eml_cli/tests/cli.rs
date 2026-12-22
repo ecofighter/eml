@@ -1747,7 +1747,7 @@ fn an_unknown_link_key_is_a_link_error() {
         assert_eq!(String::from_utf8_lossy(&output.stdout), "", "{file}");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
-            "link error: --link names no library \"eml_unwritten\"\n",
+            "link error: --link names no library \"eml_unwritten\" linked by a C declaration the compiled program keeps\n",
             "{file}"
         );
     }
@@ -2792,8 +2792,8 @@ mod build {
 
     #[test]
     fn std_gui_needs_the_gui_profile() {
-        let source = format!("import std.Gui\n{HELLO}");
-        let dir = temp_project("build-gui", &[("main.em", &source)]);
+        let source = "import std.Async (Async)\nimport std.Gui\n\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = Gui.run (fn () -> ())\n";
+        let dir = temp_project("build-gui", &[("main.em", source)]);
         let output = build_in(&dir, &dir, &["main.em"]);
         assert_eq!(output.status.code(), Some(2));
         assert_eq!(
@@ -2863,7 +2863,7 @@ mod build {
         assert_eq!(output.status.code(), Some(2));
         assert_eq!(
             stderr(&output),
-            "link error: --link names no library \"nope\"\n"
+            "link error: --link names no library \"nope\" linked by a C declaration the compiled program keeps\n"
         );
         let _ = fs::remove_dir_all(dir);
     }

@@ -38,6 +38,29 @@ pub fn library_order(
     order
 }
 
+/// `--link KEY=VALUE`のKEYを、プログラムが残したCの宣言の`link`の項目に書いた文字列と照らす。どのOSの項目も数える。
+/// 先に書いた誤りのKEYを`UnknownOverride`にする。書き誤ったKEYが、黙って効かないままにならないようにするためである。
+/// 参照されないCの宣言は正規形が落とすので、その`link`の項目のKEYも誤りになる。`run`と`build`が使い、REPLは使わない
+/// (docs/spec/native.mdの「`--link`」)。
+pub fn check_override_keys(
+    overrides: &[(String, String)],
+    functions: &[CFunction],
+    handles: &[CHandleType],
+) -> Result<(), LinkError> {
+    let written = functions
+        .iter()
+        .flat_map(|function| &function.links)
+        .chain(handles.iter().flat_map(|handle| &handle.links))
+        .map(|link| link.library.written());
+    match overrides
+        .iter()
+        .find(|(key, _)| !written.clone().any(|name| name == key))
+    {
+        Some((key, _)) => Err(LinkError::UnknownOverride { key: key.clone() }),
+        None => Ok(()),
+    }
+}
+
 /// REPLのセッションでつないだCの記号のアドレス。どの入力の記号も、まずここから引く。つないだ入力のときだけ、
 /// その入力が解決した記号を足す (`Linker::link_in`)。
 #[derive(Default)]
