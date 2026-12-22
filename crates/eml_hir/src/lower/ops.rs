@@ -12,7 +12,7 @@ use crate::hir::{ExprId, ExprKind, Literal, Res, ValueItem};
 use crate::item_tree::Fixity;
 
 enum Piece {
-    Operand(ExprId, bool),
+    Operand(ast::Expr),
     Operator(Operator),
 }
 
@@ -41,6 +41,19 @@ impl Cursor {
     }
 }
 
+/// 組み直した演算子の木。葉は部品の位置で、被演算子はまだ下ろしていない。木を組んでから下ろすのは、呼び出しの頭を
+/// 被演算子より先に作り、番号を後順にするためである (docs/spec/modules.md の「本体の番号」)。
+enum Tree {
+    Operand(usize),
+    Missing(TextRange),
+    /// 前置の `-` とその範囲。
+    Negate(TextRange, Box<Tree>),
+    /// 演算子の部品の位置と、2つの被演算子。
+    Binary(usize, Box<Tree>, Box<Tree>),
+    /// 同じ優先順位で結合しない並び (E1006)。被演算子は下ろして名前の誤りを報告し、全体を `Missing` にする。
+    Conflict(Box<Tree>, Box<Tree>),
+}
+
 /// 同じ優先順位で結合しない2つの演算子の E1006。式とパターンの組み直しが同じ文言にする。
 pub(super) fn non_associative(
     file: FileId,
@@ -65,19 +78,7 @@ impl BodyLowering<'_> {
         let mut undecided = Vec::new();
         for element in seq.elements() {
             match element {
-                OpSeqElement::Operand(expr) => {
-                    let expr_range = expr.range();
-                    let written_literal = matches!(expr, ast::Expr::Literal(_));
-                    let id = self.lower_expr(Some(expr), expr_range);
-                    let direct = written_literal
-                        && matches!(
-                            self.exprs[id].kind,
-                            ExprKind::Literal(
-                                Literal::Int(_) | Literal::Float(_) | Literal::Byte(_)
-                            )
-                        );
-                    pieces.push(Piece::Operand(id, direct));
-                }
+                OpSeqElement::Operand(expr) => pieces.push(Piece::Operand(expr)),
                 OpSeqElement::Operator(token) => {
                     let text = token.text().to_string();
                     let op_range = token.text_range();
@@ -98,6 +99,13 @@ impl BodyLowering<'_> {
             for (text, op_range, resolved) in &undecided {
                 self.report_undecided(text, *op_range, resolved);
             }
+            // 組まない列でも、被演算子の中の名前は引いて誤りを報告する
+            for piece in pieces {
+                if let Piece::Operand(expr) = piece {
+                    let expr_range = expr.range();
+                    self.lower_expr(Some(expr), expr_range);
+                }
+            }
             return self.alloc(ExprKind::Missing, range);
         }
         let mut cursor = Cursor {
@@ -105,7 +113,76 @@ impl BodyLowering<'_> {
             pos: 0,
             end: range.end(),
         };
-        self.climb(&mut cursor, 0, None)
+        let tree = self.climb(&mut cursor, 0, None);
+        self.lower_tree(&tree, &cursor.pieces)
+    }
+
+    fn lower_tree(&mut self, tree: &Tree, pieces: &[Piece]) -> ExprId {
+        match tree {
+            Tree::Operand(at) => {
+                let Piece::Operand(expr) = &pieces[*at] else {
+                    unreachable!("a leaf is an operand");
+                };
+                self.lower_expr(Some(expr.clone()), expr.range())
+            }
+            Tree::Missing(range) => self.alloc(ExprKind::Missing, *range),
+            Tree::Negate(minus, operand) => self.negate(*minus, operand, pieces),
+            Tree::Binary(at, lhs, rhs) => {
+                let Piece::Operator(operator) = &pieces[*at] else {
+                    unreachable!("a binary node is at an operator");
+                };
+                self.binary(
+                    &operator.text,
+                    operator.range,
+                    operator.resolved.clone(),
+                    |lowering| lowering.lower_tree(lhs, pieces),
+                    |lowering| lowering.lower_tree(rhs, pieces),
+                )
+            }
+            Tree::Conflict(lhs, rhs) => {
+                let lhs = self.lower_tree(lhs, pieces);
+                let rhs = self.lower_tree(rhs, pieces);
+                let whole = self.exprs[lhs].range.cover(self.exprs[rhs].range);
+                self.alloc(ExprKind::Missing, whole)
+            }
+        }
+    }
+
+    /// 前置の `-`。数のリテラルそのものには負の数のリテラルとして1つにまとめる。`negate` の呼び出しにしないのは、
+    /// `Panic` を起こさない定数にするため (docs/spec/expressions.md の「演算子の列と単項マイナス」)。
+    fn negate(&mut self, minus: TextRange, operand: &Tree, pieces: &[Piece]) -> ExprId {
+        if let Tree::Operand(at) = operand
+            && let Piece::Operand(ast::Expr::Literal(literal)) = &pieces[*at]
+        {
+            let whole = minus.cover(literal.range());
+            match literal.value() {
+                Some(ast::LiteralValue::Int(n)) => {
+                    return self.alloc(ExprKind::Literal(Literal::Int(-n)), whole);
+                }
+                Some(ast::LiteralValue::Float(x)) => {
+                    let negated = Literal::Float(FloatBits::new(-x));
+                    return self.alloc(ExprKind::Literal(negated), whole);
+                }
+                Some(ast::LiteralValue::Byte(_)) => {
+                    self.negative_byte_literal(whole);
+                    return self.alloc(ExprKind::Missing, whole);
+                }
+                _ => {}
+            }
+        }
+        let callee = self.alloc(
+            ExprKind::Path(Res::Item(ValueItem::Method(self.lang.negate))),
+            minus,
+        );
+        let operand = self.lower_tree(operand, pieces);
+        let whole = minus.cover(self.exprs[operand].range);
+        self.alloc(
+            ExprKind::Call {
+                callee,
+                args: vec![operand],
+            },
+            whole,
+        )
     }
 
     /// `previous` は直前に組んだ演算子、または囲む演算子の部品の位置である。同じ優先順位で結合しない並びを見つけるために
@@ -115,7 +192,7 @@ impl BodyLowering<'_> {
         cursor: &mut Cursor,
         min_precedence: u8,
         mut previous: Option<usize>,
-    ) -> ExprId {
+    ) -> Tree {
         let mut lhs = self.operand(cursor, min_precedence);
         // fixity は名前が解決した先の定義に付く (docs/spec/declarations.md の「fixity」)
         while let Some(fixity) = cursor.operator(cursor.pos).map(|operator| operator.fixity) {
@@ -126,7 +203,7 @@ impl BodyLowering<'_> {
             cursor.pos += 1;
             let rhs = self.climb(cursor, fixity.right_min(), Some(at));
             let operator = cursor.operator(at).expect("`at` is an operator");
-            match previous.and_then(|previous| cursor.operator(previous)) {
+            lhs = match previous.and_then(|previous| cursor.operator(previous)) {
                 Some(before) if before.fixity.conflicts_with(fixity) => {
                     self.diagnostics.push(non_associative(
                         self.file,
@@ -135,25 +212,16 @@ impl BodyLowering<'_> {
                         operator.range,
                     ));
                     // 組み方が決まらないので、型の誤りを連鎖させないように式全体を Missing にする
-                    let whole = self.exprs[lhs].range.cover(self.exprs[rhs].range);
-                    lhs = self.alloc(ExprKind::Missing, whole);
+                    Tree::Conflict(Box::new(lhs), Box::new(rhs))
                 }
-                _ => {
-                    lhs = self.binary(
-                        &operator.text,
-                        operator.range,
-                        operator.resolved.clone(),
-                        lhs,
-                        rhs,
-                    );
-                }
-            }
+                _ => Tree::Binary(at, Box::new(lhs), Box::new(rhs)),
+            };
             previous = Some(at);
         }
         lhs
     }
 
-    fn operand(&mut self, cursor: &mut Cursor, min_precedence: u8) -> ExprId {
+    fn operand(&mut self, cursor: &mut Cursor, min_precedence: u8) -> Tree {
         match cursor.pieces.get(cursor.pos) {
             Some(Piece::Operator(operator)) if operator.text == "-" => {
                 let range = operator.range;
@@ -165,55 +233,16 @@ impl BodyLowering<'_> {
                         Label::new(self.file, range, "put the negation in parentheses"),
                     ));
                 }
-                let literal_at = cursor.pos;
                 let operand = self.climb(cursor, NEGATE_PRECEDENCE + 1, None);
-                // 負の数のリテラルとして1つにまとめる。`negate` の呼び出しにしないのは、`Panic` を起こさない
-                // 定数にするため (docs/spec/expressions.md の「演算子の列と単項マイナス」)。
-                if cursor.pos == literal_at + 1
-                    && matches!(cursor.pieces[literal_at], Piece::Operand(_, true))
-                {
-                    let negated = match self.exprs[operand].kind {
-                        ExprKind::Literal(Literal::Int(n)) => Some(Literal::Int(-n)),
-                        ExprKind::Literal(Literal::Float(x)) => {
-                            Some(Literal::Float(FloatBits::new(-x.value())))
-                        }
-                        _ => None,
-                    };
-                    if let Some(literal) = negated {
-                        return self.alloc(
-                            ExprKind::Literal(literal),
-                            range.cover(self.exprs[operand].range),
-                        );
-                    }
-                    if matches!(
-                        self.exprs[operand].kind,
-                        ExprKind::Literal(Literal::Byte(_))
-                    ) {
-                        let whole = range.cover(self.exprs[operand].range);
-                        self.negative_byte_literal(whole);
-                        return self.alloc(ExprKind::Missing, whole);
-                    }
-                }
-                let callee = self.alloc(
-                    ExprKind::Path(Res::Item(ValueItem::Method(self.lang.negate))),
-                    range,
-                );
-                let whole = range.cover(self.exprs[operand].range);
-                self.alloc(
-                    ExprKind::Call {
-                        callee,
-                        args: vec![operand],
-                    },
-                    whole,
-                )
+                Tree::Negate(range, Box::new(operand))
             }
-            Some(&Piece::Operand(expr, _)) => {
+            Some(Piece::Operand(_)) => {
                 cursor.pos += 1;
-                expr
+                Tree::Operand(cursor.pos - 1)
             }
             // 欠けた被演算子はパーサが報告済み
-            Some(Piece::Operator(operator)) => self.alloc(ExprKind::Missing, operator.range),
-            None => self.alloc(ExprKind::Missing, TextRange::empty(cursor.end)),
+            Some(Piece::Operator(operator)) => Tree::Missing(operator.range),
+            None => Tree::Missing(TextRange::empty(cursor.end)),
         }
     }
 
@@ -224,38 +253,48 @@ impl BodyLowering<'_> {
         op: &str,
         op_range: TextRange,
         resolved: Resolved<ValueItem>,
-        lhs: ExprId,
-        rhs: ExprId,
+        lhs: impl FnOnce(&mut Self) -> ExprId,
+        rhs: impl FnOnce(&mut Self) -> ExprId,
     ) -> ExprId {
-        let range = self.exprs[lhs].range.cover(self.exprs[rhs].range);
         // 解決した先が Prelude の `&&` か `||` のときだけ、短絡評価にするため `if` に脱糖する。
         // ユーザーの定義は Prelude の演算子を隠すので、`&&` を定義すれば普通の呼び出しになる
-        // (docs/spec/declarations.md の「fixity」)
+        // (docs/spec/declarations.md の「fixity」)。ノードは後順に作る。呼び出しの頭は被演算子より先、`if` の
+        // 枝は書いた順である (docs/spec/modules.md の「本体の番号」)
         let res = match resolved {
             Resolved::Found(ValueItem::Function(id)) if id == self.lang.and => {
+                let condition = lhs(self);
+                let then_branch = rhs(self);
                 let otherwise = self.alloc(
                     ExprKind::Path(Res::Item(ValueItem::Constructor(self.lang.false_ctor))),
                     op_range,
                 );
+                let range = self.exprs[condition]
+                    .range
+                    .cover(self.exprs[then_branch].range);
                 return self.alloc(
                     ExprKind::If {
-                        condition: lhs,
-                        then_branch: rhs,
+                        condition,
+                        then_branch,
                         else_branch: Some(otherwise),
                     },
                     range,
                 );
             }
             Resolved::Found(ValueItem::Function(id)) if id == self.lang.or => {
+                let condition = lhs(self);
                 let then = self.alloc(
                     ExprKind::Path(Res::Item(ValueItem::Constructor(self.lang.true_ctor))),
                     op_range,
                 );
+                let else_branch = rhs(self);
+                let range = self.exprs[condition]
+                    .range
+                    .cover(self.exprs[else_branch].range);
                 return self.alloc(
                     ExprKind::If {
-                        condition: lhs,
+                        condition,
                         then_branch: then,
-                        else_branch: Some(rhs),
+                        else_branch: Some(else_branch),
                     },
                     range,
                 );
@@ -276,6 +315,9 @@ impl BodyLowering<'_> {
             Some(res) => self.alloc(ExprKind::Path(res), op_range),
             None => self.alloc(ExprKind::Missing, op_range),
         };
+        let lhs = lhs(self);
+        let rhs = rhs(self);
+        let range = self.exprs[lhs].range.cover(self.exprs[rhs].range);
         self.alloc(
             ExprKind::Call {
                 callee,

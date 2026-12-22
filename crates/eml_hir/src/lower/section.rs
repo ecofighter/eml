@@ -26,10 +26,16 @@ impl BodyLowering<'_> {
         let Some(op) = op_ref.operator() else {
             return self.alloc(ExprKind::Missing, range);
         };
-        let (a_pat, a) = self.hidden_param("$a", range);
-        let (b_pat, b) = self.hidden_param("$b", range);
+        let (a_pat, a) = self.hidden_bind("$a", range);
+        let (b_pat, b) = self.hidden_bind("$b", range);
         let resolved = self.items.value(NameRef::Plain(op.text()));
-        let body = self.binary(op.text(), op.text_range(), resolved, a, b);
+        let body = self.binary(
+            op.text(),
+            op.text_range(),
+            resolved,
+            |lowering| lowering.local_path(a, range),
+            |lowering| lowering.local_path(b, range),
+        );
         self.alloc(
             ExprKind::Lambda(Closure {
                 params: vec![a_pat, b_pat],
@@ -145,11 +151,13 @@ impl BodyLowering<'_> {
             return self.alloc(ExprKind::Missing, range);
         }
         let operand_range = operand.as_ref().map_or(range, |operand| operand.range());
-        let value = self.lower_expr(operand, operand_range);
-        let (pat, x) = self.hidden_param("$x", range);
+        // 隠れた引数はラムダの引数なので、被演算子より先に作る (docs/spec/modules.md の「本体の番号」)
+        let (pat, x) = self.hidden_bind("$x", range);
+        let hole_path = |lowering: &mut Self| lowering.local_path(x, range);
+        let value = |lowering: &mut Self| lowering.lower_expr(operand, operand_range);
         let body = match hole {
-            Hole::Left => self.binary(op.text(), op.text_range(), resolved, x, value),
-            Hole::Right => self.binary(op.text(), op.text_range(), resolved, value, x),
+            Hole::Left => self.binary(op.text(), op.text_range(), resolved, hole_path, value),
+            Hole::Right => self.binary(op.text(), op.text_range(), resolved, value, hole_path),
         };
         self.alloc(
             ExprKind::Lambda(Closure {

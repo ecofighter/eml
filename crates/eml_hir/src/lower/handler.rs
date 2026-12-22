@@ -98,11 +98,17 @@ impl BodyLowering<'_> {
             .filter(|keyword| keyword.kind() == SyntaxKind::FN_KW);
         // 引数のスコープは節の本体だけである
         let mark = self.scope.len();
-        // 節の引数の並び (操作の引数と `k`) は、等式の引数と同じく1つの組である (E1017)
-        let params = self.lower_param_group(clause.params(), clause.range());
         // 本体で書いた `k` に note を付けるか決めるため、本体より先に操作を引く。`never` の操作は `ctl` の節でも
         // 継続を持たないので、`ctl` を勧めない
-        let fn_body = fn_keyword.is_some() && !self.clause_never(clause);
+        let operation = self.clause_operation(clause).map(|op| self.operation(op));
+        let fn_body = fn_keyword.is_some()
+            && !operation.is_some_and(|operation| operation.multiplicity == OpMultiplicity::Never);
+        // `fn` の節の隠れた `$k` は、`ctl` の節で `k` を書く位置の引数である。番号をその位置で振るため、操作の引数の
+        // 後、状態の前で作る (docs/spec/modules.md の「本体の番号」)
+        let k_at = operation
+            .filter(|_| fn_body)
+            .map(|operation| operation.arity);
+        let (params, k) = self.lower_clause_params(clause, k_at);
         let outer = std::mem::replace(&mut self.in_fn_clause, fn_body);
         let body = self.lower_expr(clause.body(), clause.range());
         self.in_fn_clause = outer;
@@ -237,7 +243,8 @@ impl BodyLowering<'_> {
             return;
         }
         let (params, body) = if is_fn {
-            self.lower_fn_clause(params, body, arity, stateful, clause.range())
+            let k = k.expect("a `fn` clause of a resolved operation makes its `$k`");
+            self.lower_fn_clause(params, body, k, arity, stateful, clause.range())
         } else {
             (params, body)
         };
@@ -253,17 +260,38 @@ impl BodyLowering<'_> {
         });
     }
 
-    /// 節の先頭の名前が `never` の操作か。引けない名前は偽にする。
-    fn clause_never(&self, clause: &ast::OpClause) -> bool {
-        let Some(path) = clause.path() else {
-            return false;
-        };
+    /// 節の先頭の名前が引く操作。引けない名前は `None` にする。
+    fn clause_operation(&self, clause: &ast::OpClause) -> Option<OperationId> {
+        let path = clause.path()?;
         let range = path.range();
-        let name = path_name(Some(path));
-        match name.at(range).map(|at| self.items.operation(at.name)) {
-            Some(Resolved::Found(op)) => self.operation(op).multiplicity == OpMultiplicity::Never,
-            _ => false,
+        match self.items.operation(path_name(Some(path)).at(range)?.name) {
+            Resolved::Found(op) => Some(op),
+            _ => None,
         }
+    }
+
+    /// 節の引数の並び (操作の引数と `k`) は、等式の引数と同じく1つの組である (E1017)。`k_at` が `Some` なら、その数の
+    /// 引数の後に `fn` の節の隠れた `$k` を作る。書いた引数が足りなければ最後に作る。
+    fn lower_clause_params(
+        &mut self,
+        clause: &ast::OpClause,
+        k_at: Option<usize>,
+    ) -> (Vec<PatId>, Option<(PatId, LocalId)>) {
+        let range = clause.range();
+        let outer = std::mem::replace(&mut self.group_start, self.scope.len());
+        let mut params = Vec::new();
+        let mut k = None;
+        for pat in clause.params() {
+            if k.is_none() && k_at == Some(params.len()) {
+                k = Some(self.hidden_bind("$k", range));
+            }
+            params.push(self.lower_pat_in_group(Some(pat), range));
+        }
+        if k.is_none() && k_at.is_some() {
+            k = Some(self.hidden_bind("$k", range));
+        }
+        self.group_start = outer;
+        (params, k)
     }
 
     /// `fn` の節を同じ意味の `ctl` の節の引数と本体に書き換える。状態のない handler では `let $r = 本体 in $k $r`、
@@ -274,28 +302,31 @@ impl BodyLowering<'_> {
         &mut self,
         mut params: Vec<PatId>,
         body: ExprId,
+        (k_pat, k_local): (PatId, LocalId),
         arity: usize,
         stateful: bool,
         range: TextRange,
     ) -> (Vec<PatId>, ExprId) {
-        let (k_pat, k) = self.hidden_param("$k", range);
-        let PatKind::Bind(k_local) = self.pats[k_pat].kind else {
-            unreachable!("a hidden parameter binds a variable");
-        };
         params.insert(arity, k_pat);
         let body_range = self.exprs[body].range;
-        let (pat, args) = if stateful {
-            let (value_pat, value) = self.hidden_param("$v", body_range);
-            let (state_pat, state) = self.hidden_param("$st", body_range);
+        let (pat, values) = if stateful {
+            let (value_pat, value) = self.hidden_bind("$v", body_range);
+            let (state_pat, state) = self.hidden_bind("$st", body_range);
             let pat = self.pats.alloc(Pat {
                 kind: PatKind::Tuple(vec![value_pat, state_pat]),
                 range: body_range,
             });
             (pat, vec![value, state])
         } else {
-            let (pat, value) = self.hidden_param("$r", body_range);
+            let (pat, value) = self.hidden_bind("$r", body_range);
             (pat, vec![value])
         };
+        // 呼び出しの頭の `$k` を、引数の参照より先に作る (docs/spec/modules.md の「本体の番号」)
+        let k = self.local_path(k_local, range);
+        let args = values
+            .into_iter()
+            .map(|value| self.local_path(value, body_range))
+            .collect();
         let resume = self.alloc(ExprKind::Call { callee: k, args }, body_range);
         let block = self.alloc(
             ExprKind::Block {

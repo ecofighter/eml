@@ -4,6 +4,7 @@ mod effect;
 mod expr;
 mod handler;
 mod instance;
+mod numbering;
 mod ops;
 mod record;
 mod section;
@@ -11,7 +12,7 @@ mod types;
 
 pub use types::{visit_row_type_vars, visit_type_vars};
 
-use eml_diagnostics::{Diagnostic, ErrorCode, FileId, Label, TextEdit, TextRange};
+use eml_diagnostics::{Diagnostic, ErrorCode, FileId, Label, TextEdit, TextRange, TextSize};
 use eml_extern::{CLibrary, CLink, CSymbolError, Extern, Os};
 use eml_syntax::{AstPtr, SyntaxNode, SyntaxToken, ast};
 use la_arena::{Arena, ArenaMap, Idx, RawIdx};
@@ -172,6 +173,22 @@ impl<'a> ItemLowering<'a> {
     /// item を `DefMap` と同じ局所の番号の順に置く。`ItemTree` の順である。既定のメソッドの関数は、`ItemTree` の
     /// 関数の後ろに置く。
     fn lower_items(&mut self, tree: &ItemTree, items: &mut Items, pending: &mut Vec<PendingBody>) {
+        // 項目の番号は、項目の最初のシグネチャか等式の位置の順である (docs/spec/modules.md の「本体の番号」)
+        if cfg!(debug_assertions) {
+            let in_source_order = |starts: Vec<TextSize>| starts.is_sorted_by(|a, b| a < b);
+            assert!(in_source_order(
+                tree.functions
+                    .iter()
+                    .map(|f| f.first_range.start())
+                    .collect()
+            ));
+            assert!(in_source_order(
+                tree.data.iter().map(|d| d.name_range.start()).collect()
+            ));
+            assert!(in_source_order(
+                tree.effects.iter().map(|e| e.name_range.start()).collect()
+            ));
+        }
         self.declare_data(&tree.data, &mut items.types);
         self.declare_effects(&tree.effects, &mut items.effects);
         self.lower_operations(&tree.effects, items);
