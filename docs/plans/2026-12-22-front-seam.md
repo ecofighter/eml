@@ -514,6 +514,8 @@ Fableの検証の条件(G-n)を、実行の計画で次のように読み替え�
 | T-4 | `crates/eml_core_ir/tests/lowering.rs::every_program_lowers_to_the_same_text` | FS5 | `every_program_reads_back_exactly`に名前を変え、強める | G-3、G-4の照らし合わせ |
 | T-5 | `crates/eml_cli/tests/cli.rs::std_gui_needs_the_gui_profile`(:2794) | FS8 | importだけのプログラムは組めるようになる。断りを保つため、プログラムに`std.Gui`の呼び出しを足す | X-1 |
 | T-6 | `crates/eml_cli/tests/build.rs::std_tls_through_std_http`(:448) | FS8 | 確かめることが逆になる。`std.Http`をimportするだけのプログラムは`tls`(`ALL[1]`)でなく`base`(`ALL[0]`)になる。名前を`importing_std_http_without_calling_it_is_base`に変える。`tls`になる場合は新しい`build::std_http_calls_link_tls`が確かめる | X-1 |
+| T-7 | `crates/eml_lir/tests/text.rs::a_variable_number_beyond_the_limit_is_an_error_with_its_line`(:968) | FS4 | 消す。読み手は書いた番号を変数の区別にだけ使い、その番号まで詰め物の枠を作らない(NF-5)ので、u32に入る番号はどれも読め、上限の誤りはなくなる。u32を超える番号は`a_variable_number_beyond_u32_is_too_large`が引き続き確かめる | NF-5 |
+| T-8 | `crates/eml_lir/tests/text.rs::variable_numbers_that_do_not_appear_are_filled`(:1186) | FS4 | 消し、`variables_are_numbered_by_first_appearance`に替える。現れない番号を名前が空で`unit`の変数で埋める規則をなくす(NF-5) | NF-5 |
 
 - 場合の`#0()`、`\'`、そのまま書ける`\u{…}`を読むほかのテストは、基のコミットにはない(`verify.rs:551`は`unpack`で場合ではない)。この表にない成否の変更が実装中に見つかったら、変える前に計画を直して足し、コミットする
 - UIのテストは`run`、`run-fail`、`check-fail`の間を動かない
@@ -522,7 +524,7 @@ Fableの検証の条件(G-n)を、実行の計画で次のように読み替え�
 ### 8.2 期待値の変更(範囲)
 
 - (a) FS3: Core IRとLIRのテキストのどのスナップショットと印刷したfixtureも`entry`の行を得る。Rustの`{:?}`が逃がしていた文字を持つ文字列は、そのまま出る
-- (b) FS4: Core IRとLIRのテキストのどのスナップショットも(`eml_core_ir`のテストのおよそ400の呼び出しと、IRを印刷する`eml_lir`、`eml_jit`、`eml_aot`のテスト)。変わるのは関数の順、`name.N`、`sN`、文字列、構造体、ファイル、ソースの番号、配置、`cfn`、`chandle`の順と、落とした参照しない項目である。パスの中身は変わらない
+- (b) FS4: Core IRとLIRのテキストのどのスナップショットも(`eml_core_ir`のテストのおよそ400の呼び出しと、IRを印刷する`eml_lir`、`eml_jit`、`eml_aot`のテスト)。変わるのは関数の順、`name.N`、`sN`、文字列、構造体、ファイル、ソースの番号、配置、`cfn`、`chandle`の順と、落とした参照しない項目である。パスの中身は変わらない。読み手が変数とスコープの番号を振り直すので、手で書いたfixtureを読むテストの、番号を名指す期待値(verifierの文の`x.N`、`VarId`、`FnIdx`、`LayoutId`の索引、巻き戻しの地点の表)も入る。fixtureの変数の番号は関数ごとに最初に現れた順に書き直し、期待値をそれに合わせる。確かめる中身は変わらない
 - (c) FS1: HIRから来る番号(`$lambdaN`、`$handleN`、`$externN`、`$guardN`、局所の関数の`#N`、`poly{i}`)を見せるスナップショットのうち、番号の付け方が変わる構文のもの(枝Bなら、どの本体も)。Core/LIRのテキスト、`eml_types`のdump、生成した関数を名指すUIの出力を含む
 - (d) FS6: `eml_types`のdumpのスナップショット(平らな形を消し、局所の書き方と並びを変えるので、どれも取り直す)、綴りの変わる`eml_syntax`の`debug_tree`のスナップショット、(ファイル、始まり、番号)の鍵が並ぶ診断を持つスナップショット。UIでは`crates/eml_cli/tests/snapshots/integration__ui__check_fail@linearity__guard_across_multi.em.snap`だけで、ほかのcrateのテストにあればそれも入る
 - (e) FS5: エンジンの表を表の順に書く、UIでない出力(`eml_jit`、`eml_native`、`eml_aot`のCLIFとobjectのスナップショット)。番号か順だけが変わる。UIのスナップショットと`RunStats`の値は変わってはならない
