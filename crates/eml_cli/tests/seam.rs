@@ -1,10 +1,10 @@
 //! 継ぎ目のテスト(docs/implementation/testing.mdの「継ぎ目のテスト」)。4つの組がある。
 //!
 //! - 全域性: LIRのテキストがどんなバイト列でも、`eml_lir::text::read`と`Trusted::new`はpanicせず、verifierを通った
-//!   プログラムは下ろしでもpanicしない (docs/spec/lir.mdの「verifier」)。コンパイルしたプログラムのテキストを決まった
+//!   プログラムは下ろしでもpanicしない(docs/spec/lir.mdの「verifier」)。コンパイルしたプログラムのテキストを決まった
 //!   演算子で変え、`read`、`Trusted::new`、`eml_aot::object`の順に流す
 //! - 要約値と見出し: `DIGEST`が継ぎ目の文のハッシュであること、どのサンプルのファイルも書き手の不動点であること、
-//!   見出しを1か所で確かめること (docs/spec/seam.mdの「継ぎ目」「要約値」)
+//!   見出しを1か所で確かめること(docs/spec/seam.mdの「継ぎ目」「要約値」)
 //! - フレーム: 要求と足りない鍵の応答が読み戻ること、読み手が正規でない形をどれも断ること
 //!   (docs/spec/seam.mdの「フレーム」)
 //! - 応答: `seam::answer`が手で書いた要求に決まったバイトで答えること、問われない答えが応答を変えないこと、断りが
@@ -599,7 +599,7 @@ fn round_trip(
 /// 要求と足りない鍵の本文は、docs/spec/seam.mdの「フレーム」の文法で書かれ、同じ中身に読み戻る。
 #[test]
 fn frames_read_back() {
-    // 1つのファイルの形の最初の回 (docs/spec/seam.mdの「フレーム」の例)
+    // 1つのファイルの形の最初の回(docs/spec/seam.mdの「フレーム」の例)
     let text = "import Util\nmain = println (Util.greet \"eml\")";
     let request = Request::file("run/x.em", text);
     let (body, frame) = round_trip(RequestKind::Lir, &request, &Answers::new());
@@ -769,7 +769,7 @@ fn the_reader_rejects_each_non_canonical_form() {
         (
             "two spaces",
             request("notfound  0 \"A\"\n"),
-            at(64, "a number without leading zeros"),
+            at(64, "a number"),
         ),
         (
             "a space before the end",
@@ -846,7 +846,7 @@ fn the_reader_rejects_each_non_canonical_form() {
         (
             "dependencies out of key order",
             format!(
-                "lir\npackage \"\" \"\" safe\ndep \"b\" 2\ndep \"a\" 1\npackage \"a\" \"\" safe\npackage \"b\" \"\" safe\n{entry}"
+                "lir\npackage \"\" \"\" safe\ndep \"b\" 1\ndep \"a\" 2\npackage \"b\" \"\" safe\npackage \"a\" \"\" safe\n{entry}"
             ),
             Err(FrameError::Packages(Malformed::KeyOrder {
                 key: "a".to_string(),
@@ -860,10 +860,34 @@ fn the_reader_rejects_each_non_canonical_form() {
         (
             "a dependency outside the graph",
             format!("lir\n{root}dep \"a\" 1\n{entry}"),
-            Err(FrameError::Packages(Malformed::OutOfTable {
-                key: "a".to_string(),
-                package: PackageId::new(1),
-            })),
+            at(31, "a package of the graph"),
+        ),
+        (
+            "a line feed in a package name",
+            format!("lir\n{root}dep \"a\" 1\npackage \"a\\nb\" \"\" safe\n{entry}"),
+            at(41, "a package name"),
+        ),
+        (
+            "a line feed in a dependency key",
+            format!("lir\n{root}dep \"a\\nb\" 1\npackage \"a\" \"\" safe\n{entry}"),
+            at(27, "a dependency key"),
+        ),
+        (
+            "a directory without its slash",
+            format!("lir\npackage \"\" \"app\" safe\n{entry}"),
+            at(15, "a directory that is empty or ends with `/`"),
+        ),
+        (
+            "packages not numbered breadth-first",
+            format!(
+                "lir\n{root}dep \"a\" 2\ndep \"b\" 1\npackage \"b\" \"\" safe\npackage \"a\" \"\" safe\n{entry}"
+            ),
+            at(31, "the next package number in breadth-first order"),
+        ),
+        (
+            "an unreachable package",
+            format!("lir\n{root}package \"a\" \"\" safe\n{entry}"),
+            at(23, "a package that an earlier package depends on"),
         ),
         (
             "modules out of order",
@@ -1093,13 +1117,14 @@ fn a_refused_request_prints_one_line() {
     } else {
         "0123456789abcdef"
     };
-    let bad_graph =
-        "check\npackage \"\" \"a/\" safe\ndep \"b\" 7\nentry \"a/x.em\" \"\" \"main = 1\"\n";
+    let bad_graph = "check\npackage \"\" \"a/\" unsafe\nentry \"a/x.em\" \"\" \"main = 1\"\n";
+    // 制御文字を持つキーも、文に生のまま出ずに1行で断る
+    let control = "check\npackage \"\" \"a/\" safe\ndep \"a\\nb\\r\" 1\npackage \"b\" \"\" safe\nentry \"a/x.em\" \"\" \"main = 1\"\n";
     assert!(matches!(
         read_request(bad_graph.as_bytes()),
         Err(FrameError::Packages(_))
     ));
-    let cases: [(Vec<u8>, String); 4] = [
+    let cases: [(Vec<u8>, String); 5] = [
         (Vec::new(), FrameError::Header.to_string()),
         (
             format!("eml-lir {other}\nlir\n").into_bytes(),
@@ -1117,14 +1142,20 @@ fn a_refused_request_prints_one_line() {
             framed(bad_graph),
             read_request(bad_graph.as_bytes()).unwrap_err().to_string(),
         ),
+        (
+            framed(control),
+            read_request(control.as_bytes()).unwrap_err().to_string(),
+        ),
     ];
     for (request, error) in cases {
         let reply = answer(&request);
         assert_eq!(reply.ended, Ended::Code(2), "{error}");
         assert!(reply.stdout.is_empty(), "{error}");
-        assert_eq!(
-            String::from_utf8(reply.stderr).unwrap(),
-            format!("error: {error}\n")
+        let stderr = String::from_utf8(reply.stderr).unwrap();
+        assert_eq!(stderr, format!("error: {error}\n"));
+        assert!(
+            !stderr.trim_end_matches('\n').contains(char::is_control),
+            "{stderr:?}"
         );
     }
 }

@@ -1,4 +1,4 @@
-//! パッケージの表 (docs/spec/modules.mdの「パッケージ」)。
+//! パッケージの表(docs/spec/modules.mdの「パッケージ」)。
 
 use eml_hir::{Dependency, Package, PackageId, Packages};
 
@@ -10,7 +10,7 @@ fn dependency(key: &str, package: usize) -> Dependency {
 }
 
 /// `parts`は`Packages::new`に渡した部品を、許しのビットと表示のディレクトリも含めてそのまま返す。継ぎ目の要求の書き手が
-/// 表を書き出すのに使う (docs/spec/seam.mdの「フレーム」)。
+/// 表を書き出すのに使う(docs/spec/seam.mdの「フレーム」)。
 #[test]
 fn parts_rebuild_the_graph() {
     let list = vec![

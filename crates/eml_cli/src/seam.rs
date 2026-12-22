@@ -1,4 +1,4 @@
-//! LIRのテキストの継ぎ目 (docs/spec/seam.mdの「継ぎ目」)。要約値と、どの本文の外にもある見出しと、要求と足りない鍵の
+//! LIRのテキストの継ぎ目(docs/spec/seam.mdの「継ぎ目」)。要約値と、どの本文の外にもある見出しと、要求と足りない鍵の
 //! 本文を書いて読むフレーム(docs/spec/seam.mdの「フレーム」)と、フロントエンドの側で要求に答える`answer`
 //! (docs/spec/seam.mdの「応答」)を持つ。本文を書いて読む部品は、見出しを扱わない。
 
@@ -11,19 +11,19 @@ use eml_diagnostics::{has_errors, render};
 use eml_extern::text::{quote, unquote};
 use eml_hir::{
     Dependency, EntryPlace, Malformed, ModulePath, ModuleSource, Package, PackageId, Packages,
-    ReadError, Request, Target, Unreadable, module_segment,
+    ReadError, Request, Target, Unreadable, module_segment, package_name,
 };
 
 use crate::Session;
 
-/// 継ぎ目の要約値。継ぎ目の文のFNV-1a-64を、小文字の16進16桁で書いたもの (docs/spec/seam.mdの「要約値」)。
+/// 継ぎ目の要約値。継ぎ目の文のFNV-1a-64を、小文字の16進16桁で書いたもの(docs/spec/seam.mdの「要約値」)。
 /// 値は文字列リテラルで、テスト`seam::the_digest_is_the_hash_of_the_seam`が文から計算し直した値と比べる。
 pub const DIGEST: &str = "546220cf4f020123";
 
 /// 見出しの行の頭。
 const HEAD: &str = "eml-lir ";
 
-/// 見出しかフレームの断り (docs/spec/seam.mdの「継ぎ目」「フレーム」)。
+/// 見出しかフレームの断り(docs/spec/seam.mdの「継ぎ目」「フレーム」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrameError {
     /// `eml-lir <16桁の16進>\n`の形ではない。
@@ -85,7 +85,7 @@ pub fn split_header(bytes: &[u8]) -> Result<&[u8], FrameError> {
     Ok(body)
 }
 
-/// 要求の種類 (docs/spec/seam.mdの「フレーム」)。`Library`の要求だけがライブラリの検査を対象にする。
+/// 要求の種類(docs/spec/seam.mdの「フレーム」)。`Library`の要求だけがライブラリの検査を対象にする。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Check,
@@ -103,7 +103,7 @@ impl Kind {
     }
 }
 
-/// ソースに問う鍵。(パッケージの番号、モジュールのパス) の順に並ぶ。`ModulePath`の順は
+/// ソースに問う鍵。(パッケージの番号、モジュールのパス)の順に並ぶ。`ModulePath`の順は
 /// docs/spec/modules.mdの「モジュール」のモジュールのパスの順である。
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Key {
@@ -114,7 +114,7 @@ pub struct Key {
 /// 要求が運ぶ答えの表。値はソースの4種類の答えのどれかで、まだ答えていない鍵は表に入らない。
 pub type Answers = BTreeMap<Key, Result<String, ReadError>>;
 
-/// 読んだ要求の対象。`Target`の持ち主の形である。
+/// 読んだ要求の対象。`Target`を所有する形である。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrameTarget {
     Entry {
@@ -171,7 +171,7 @@ impl RequestFrame {
     }
 }
 
-/// 要求の本文を書く (docs/spec/seam.mdの「フレーム」)。ライブラリのモジュールはパスの順に並べ直して書く。
+/// 要求の本文を書く(docs/spec/seam.mdの「フレーム」)。ライブラリのモジュールはパスの順に並べ直して書く。
 ///
 /// # Panics
 ///
@@ -254,7 +254,7 @@ fn write_dependencies(out: &mut String, word: &str, deps: &[Dependency]) {
     }
 }
 
-/// 要求の本文を読む (docs/spec/seam.mdの「フレーム」)。文法と順の規則を外れるものは、どれも`FrameError`で断る。
+/// 要求の本文を読む(docs/spec/seam.mdの「フレーム」)。文法と順の規則を外れるものは、どれも`FrameError`で断る。
 /// パッケージの表は`Packages::new`で作り、許しのビットは要求が運ぶものを写す。
 pub fn read_request(body: &[u8]) -> Result<RequestFrame, FrameError> {
     let mut reader = Reader::new(body)?;
@@ -270,17 +270,39 @@ pub fn read_request(body: &[u8]) -> Result<RequestFrame, FrameError> {
 
     let mut list = Vec::new();
     let mut dev = Vec::new();
+    // 各パッケージの記録の位置と、各依存の番号の欄の位置。番号の振り方を確かめるときに、断る位置に使う
+    let mut package_at = Vec::new();
+    let mut edges_at: Vec<Vec<usize>> = Vec::new();
     while reader.next_word() == Some("package") || list.is_empty() {
+        package_at.push(reader.at);
         reader.keyword("package", "a `package` record")?;
+        let at = reader.at + 1;
         let name = reader.string()?;
+        // 空の名前は名無しの根で、根でないものは`Packages::new`が`Unnamed`で断る
+        if !name.is_empty() && package_name(&name).is_err() {
+            return Err(FrameError::At {
+                offset: at,
+                expected: "a package name",
+            });
+        }
+        let at = reader.at + 1;
         let shown = reader.string()?;
+        if !(shown.is_empty() || shown.ends_with('/')) {
+            return Err(FrameError::At {
+                offset: at,
+                expected: "a directory that is empty or ends with `/`",
+            });
+        }
         let unsafe_ok =
             reader.one_of("`safe` or `unsafe`", &[("safe", false), ("unsafe", true)])?;
         reader.end()?;
-        let deps = read_dependencies(&mut reader, "dep")?;
+        let (deps, mut at) = read_dependencies(&mut reader, "dep")?;
         if list.is_empty() {
-            dev = read_dependencies(&mut reader, "dev")?;
+            let (root_dev, dev_at) = read_dependencies(&mut reader, "dev")?;
+            dev = root_dev;
+            at.extend(dev_at);
         }
+        edges_at.push(at);
         list.push(Package {
             name: (!name.is_empty()).then_some(name),
             shown,
@@ -323,6 +345,7 @@ pub fn read_request(body: &[u8]) -> Result<RequestFrame, FrameError> {
     };
     // 表の規則を確かめるのは、パッケージの記録の後に来る記録の順を確かめ終えてからにする。`dev`が`dep`より前にある
     // ような記録の順の破れを、表の規則の破れでなく、その記録の位置で断るためである
+    numbered(&list, &dev, &package_at, &edges_at)?;
     let packages = Packages::new(list, dev).map_err(FrameError::Packages)?;
 
     let mut answers = Answers::new();
@@ -385,11 +408,24 @@ pub fn read_request(body: &[u8]) -> Result<RequestFrame, FrameError> {
     })
 }
 
-fn read_dependencies(reader: &mut Reader<'_>, word: &str) -> Result<Vec<Dependency>, FrameError> {
+/// `word`の依存の記録と、各記録の番号の欄の位置。
+fn read_dependencies(
+    reader: &mut Reader<'_>,
+    word: &str,
+) -> Result<(Vec<Dependency>, Vec<usize>), FrameError> {
     let mut deps = Vec::new();
+    let mut at = Vec::new();
     while reader.next_word() == Some(word) {
         reader.keyword(word, "a dependency record")?;
+        let key_at = reader.at + 1;
         let key = reader.string()?;
+        if package_name(&key).is_err() {
+            return Err(FrameError::At {
+                offset: key_at,
+                expected: "a dependency key",
+            });
+        }
+        at.push(reader.at + 1);
         let package = reader.number()?;
         reader.end()?;
         deps.push(Dependency {
@@ -397,10 +433,50 @@ fn read_dependencies(reader: &mut Reader<'_>, word: &str) -> Result<Vec<Dependen
             package: PackageId::new(package as usize),
         });
     }
-    Ok(deps)
+    Ok((deps, at))
 }
 
-/// 足りない鍵の応答の本文を書く (docs/spec/seam.mdの「フレーム」)。鍵は問うた順に並べる。
+/// パッケージの番号が、根を0にした幅優先の順(docs/spec/modules.mdの「パッケージ」)に振ってあり、どのパッケージにも
+/// 根から届くこと。依存の記録をパッケージの番号の順に、根では`dep`に続けて`dev`をたどり、初めて届いたパッケージが
+/// 次の番号を持つことを確かめる。番号が届いていないパッケージを指せば、その依存の番号の欄で断る。
+fn numbered(
+    list: &[Package],
+    dev: &[Dependency],
+    package_at: &[usize],
+    edges_at: &[Vec<usize>],
+) -> Result<(), FrameError> {
+    let mut next = 1;
+    for (index, package) in list.iter().enumerate() {
+        if index >= next {
+            return Err(FrameError::At {
+                offset: package_at[index],
+                expected: "a package that an earlier package depends on",
+            });
+        }
+        let root_dev: &[Dependency] = if index == 0 { dev } else { &[] };
+        for (dependency, &at) in package.deps.iter().chain(root_dev).zip(&edges_at[index]) {
+            let target = dependency.package.index();
+            if target >= list.len() {
+                return Err(FrameError::At {
+                    offset: at,
+                    expected: "a package of the graph",
+                });
+            }
+            if target > next {
+                return Err(FrameError::At {
+                    offset: at,
+                    expected: "the next package number in breadth-first order",
+                });
+            }
+            if target == next {
+                next += 1;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 足りない鍵の応答の本文を書く(docs/spec/seam.mdの「フレーム」)。鍵は問うた順に並べる。
 ///
 /// # Panics
 ///
@@ -418,7 +494,7 @@ pub fn write_missing(keys: &[Key]) -> String {
     out
 }
 
-/// 足りない鍵の応答の本文を読み、鍵を書かれた順に返す (docs/spec/seam.mdの「フレーム」)。鍵がグラフのパッケージを
+/// 足りない鍵の応答の本文を読み、鍵を書かれた順に返す(docs/spec/seam.mdの「フレーム」)。鍵がグラフのパッケージを
 /// 名指すかと、繰り返しがないかは、グラフを持つ呼び手が確かめる。
 pub fn read_missing(body: &[u8]) -> Result<Vec<Key>, FrameError> {
     let mut reader = Reader::new(body)?;
@@ -625,7 +701,10 @@ impl<'a> Reader<'a> {
             .position(|b| !b.is_ascii_digit())
             .unwrap_or(rest.len());
         let digits = &rest[..end];
-        if digits.is_empty() || (digits.len() > 1 && digits.starts_with('0')) {
+        if digits.is_empty() {
+            return Err(self.refuse("a number"));
+        }
+        if digits.len() > 1 && digits.starts_with('0') {
             return Err(self.refuse("a number without leading zeros"));
         }
         let value = digits

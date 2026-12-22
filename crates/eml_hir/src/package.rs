@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 
 use eml_diagnostics::SourceFiles;
+use eml_extern::text::quote;
 use eml_syntax::SyntaxKind;
 use rustc_hash::FxHashSet;
 
@@ -74,7 +75,7 @@ impl Packages {
     }
 
     /// `new`に渡す部品に戻したもの。`Packages::new(list, dev)`は`self`に等しい表を返す。継ぎ目の要求の書き手が、
-    /// 表示のディレクトリと許しのビットを含めて表を書き出すのに使う (docs/spec/seam.mdの「フレーム」)。
+    /// 表示のディレクトリと許しのビットを含めて表を書き出すのに使う(docs/spec/seam.mdの「フレーム」)。
     pub fn parts(&self) -> (Vec<Package>, Vec<Dependency>) {
         let PackageNames { names, deps, dev } = &self.names;
         let list = names
@@ -161,13 +162,15 @@ pub enum Malformed {
     RootUnsafe,
 }
 
+/// `Packages::new`はどんな文字列も受け取るので、名前とキーは`quote`で書き、制御文字を持つ名前でも文を1行に保つ。
 impl std::fmt::Display for Malformed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Malformed::Empty => write!(f, "the table has no root package"),
             Malformed::OutOfTable { key, package } => write!(
                 f,
-                "the key `{key}` names package {}, which is not in the table",
+                "the key {} names package {}, which is not in the table",
+                quote(key),
                 package.index()
             ),
             Malformed::Unnamed(package) => {
@@ -178,17 +181,21 @@ impl std::fmt::Display for Malformed {
                 )
             }
             Malformed::InvalidName { name, error } => {
-                write!(f, "the package name `{name}` {error}")
+                write!(f, "the package name {} {error}", quote(name))
             }
-            Malformed::SharedName(name) => write!(f, "two packages have the name `{name}`"),
-            Malformed::InvalidKey { key, error } => write!(f, "the key `{key}` {error}"),
+            Malformed::SharedName(name) => {
+                write!(f, "two packages have the name {}", quote(name))
+            }
+            Malformed::InvalidKey { key, error } => write!(f, "the key {} {error}", quote(key)),
             Malformed::KeyOrder { key } => write!(
                 f,
-                "the key `{key}` is out of order or is both a dependency and a test-only dependency"
+                "the key {} is out of order or is both a dependency and a test-only dependency",
+                quote(key)
             ),
             Malformed::SharedPackage { key, package } => write!(
                 f,
-                "the key `{key}` reaches package {}, which another key of the same module reaches",
+                "the key {} reaches package {}, which another key of the same module reaches",
+                quote(key),
                 package.index()
             ),
             Malformed::RootUnsafe => write!(f, "the root package has the `unsafe` permission bit"),

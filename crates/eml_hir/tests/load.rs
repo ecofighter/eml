@@ -2138,7 +2138,7 @@ fn packages_with_one_name_are_refused() {
     )
     .unwrap_err();
     assert_eq!(error, Malformed::SharedName("dep".to_string()));
-    insta::assert_snapshot!(error, @"two packages have the name `dep`");
+    insta::assert_snapshot!(error, @r#"two packages have the name "dep""#);
 }
 
 /// ライブラリのパスは空でなく、どのセグメントもモジュールの名前で、同じパスは2回ない。そうでなければどのビルドでも
