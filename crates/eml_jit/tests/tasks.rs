@@ -150,7 +150,7 @@ fn a_door_function_of_another_shape_is_refused() {
         format!(
             "\
 entry entry$main
-fn \"std.Async.resume_task\"(k.0: tobj, w.1: {wake}) -> unit {{
+fn std.Async.resume_task(k.0: tobj, w.1: {wake}) -> unit {{
   decref k.0
   return ()
 }}

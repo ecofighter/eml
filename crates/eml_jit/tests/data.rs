@@ -552,7 +552,7 @@ fn entry$main() -> unit {
   let w.5: unit = call try(c.4)
   let d.6: obj = const \"b\"
   let x.7: unit = call try(d.6)
-  let e.8: obj = extern \"core.Prelude.++\"(a.0, d.6)
+  let e.8: obj = extern core.Prelude.++(a.0, d.6)
   let y.9: unit = call try(e.8)
   decref b.2
   decref c.4

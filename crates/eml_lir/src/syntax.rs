@@ -30,7 +30,7 @@ pub fn effect_text(effects: &[EffectInfo], effect: u32) -> String {
         .map_or_else(|| format!("#{effect}"), |info| info.name.clone())
 }
 
-/// `mask` と `evv_mask` の項目を `, ` で区切って並べる。`keep` が 0 なら `@n` を、`skip` が 1 なら `*m` を省く。
+/// `mask`と`evv_mask`の項目を`, `で区切って並べる。`keep`が0なら`@n`を、`skip`が1なら`*m`を省く。
 pub fn mask_text(effects: &[EffectInfo], items: &[MaskItem]) -> String {
     let texts: Vec<String> = items
         .iter()
@@ -48,7 +48,7 @@ pub fn mask_text(effects: &[EffectInfo], items: &[MaskItem]) -> String {
     texts.join(", ")
 }
 
-/// エフェクトで修飾しない操作の名前。表にない操作は `#N` で書く。
+/// エフェクトで修飾しない操作の名前。表にない操作は`#N`で書く。
 pub fn operation_name(effects: &[EffectInfo], effect: u32, op: u32) -> String {
     effects
         .get(effect as usize)
@@ -56,7 +56,7 @@ pub fn operation_name(effects: &[EffectInfo], effect: u32, op: u32) -> String {
         .map_or_else(|| format!("#{op}"), |operation| operation.name.clone())
 }
 
-/// `E.op` の形。
+/// `E.op`の形。
 pub fn operation_text(effects: &[EffectInfo], effect: u32, op: u32) -> String {
     format!(
         "{}.{}",
@@ -65,7 +65,7 @@ pub fn operation_text(effects: &[EffectInfo], effect: u32, op: u32) -> String {
     )
 }
 
-/// 基本操作の名前と、`[…]`に書いた即値 (`evv_mask[State*2]`)。
+/// 基本操作の名前と、`[…]`に書いた即値(`evv_mask[State*2]`)。
 pub fn prim_text(effects: &[EffectInfo], prim: &Prim) -> String {
     let name = prim.name();
     match prim.immediates() {
@@ -75,9 +75,10 @@ pub fn prim_text(effects: &[EffectInfo], prim: &Prim) -> String {
     }
 }
 
-/// 関数、extern、`cfn`、`chandle`の名前。空でなく、どの字も0x21〜0x7Eにあり、字句を区切る字と`< > #`のどれも
-/// 持たない名前だけを素で書き、ほかは`quote`で引用する(docs/spec/lir.mdの「字句」)。名前はいつも決まった語の後に
-/// 来るので、キーワードや数と同じ名前も素のままで曖昧にならない。
+/// 関数と、`extern`の後のexternと`cfn`の名前。空でなく、どの字も0x21〜0x7Eにあり、字句を区切る字と`< > #`の
+/// どれも持たない名前だけを素で書き、ほかは`quote`で引用する(docs/spec/lir.mdの「字句」)。名前はいつも決まった語の
+/// 後に来るので、キーワードや数と同じ名前も素のままで曖昧にならない。`cfn`と`chandle`の宣言と`handle "T"`は
+/// 文法が文字列と決めているので、いつも引用する。
 pub fn function_name(name: &str) -> Cow<'_, str> {
     if is_bare_name(name) {
         name.into()
@@ -86,7 +87,7 @@ pub fn function_name(name: &str) -> Cow<'_, str> {
     }
 }
 
-/// 素で書く名前。読み手は、素で書ける名前の引用と、素で書けない名前の素の綴りを断る。
+/// 素で書く名前。読み手は、素で書ける名前の引用と、素で書けない名前の素の綴りを断る。綴りを1つにするためである。
 fn is_bare_name(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -94,15 +95,15 @@ fn is_bare_name(name: &str) -> bool {
             .all(|byte| (0x21..=0x7e).contains(&byte) && !b"(){}[],\"<>#".contains(&byte))
 }
 
-/// 配置の名前。表にない番号は、エフェクトと同じく `#N` で書く。
+/// 配置の名前。表にない番号は、エフェクトと同じく`#N`で書く。
 pub fn layout_text(layouts: &[Layout], id: LayoutId) -> String {
     layouts
         .get(id.0 as usize)
         .map_or_else(|| format!("#{}", id.0), |layout| layout.name.clone())
 }
 
-/// Repr のテキストの形。構造体は形の中身を `Vec3{float, float, float}` と書く。再帰は形の深さだけである
-/// (docs/spec/lir.md の「構造体の形」)。
+/// Reprのテキストの形。構造体は形の中身を`Vec3{float, float, float}`と書く。再帰は形の深さだけである
+/// (docs/spec/lir.mdの「構造体の形」)。
 pub fn repr_text(layouts: &[Layout], structs: &Structs, repr: Repr) -> String {
     let Repr::Struct(id) = repr else {
         return repr.name().to_string();
@@ -126,7 +127,7 @@ pub fn repr_text(layouts: &[Layout], structs: &Structs, repr: Repr) -> String {
     )
 }
 
-/// 関数の結果のテキストの形。値が1つなら `repr`、2つ以上なら `(repr, repr)` と書く。
+/// 関数の結果のテキストの形。値が1つなら`repr`、2つ以上なら`(repr, repr)`と書く。
 pub fn rets_text(layouts: &[Layout], structs: &Structs, rets: &[(Repr, Mark)]) -> String {
     let texts: Vec<String> = rets
         .iter()
@@ -140,7 +141,7 @@ pub fn rets_text(layouts: &[Layout], structs: &Structs, rets: &[(Repr, Mark)]) -
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Tok {
-    /// 空白、括弧、`,`、`"` を含まない字の並び。関数の名前は演算子の字を含むので、名前の字で区切らずに
+    /// 空白、括弧、`,`、`"`を含まない字の並び。関数の名前は演算子の字を含むので、名前の字で区切らずに
     /// まとめて取り、読む側が変数、整数、タグ、ラベルなどに分ける。
     Word(String),
     Str(String),
@@ -239,7 +240,7 @@ pub fn lex(text: &str) -> Result<Vec<Token>, ReadError> {
     Ok(tokens)
 }
 
-/// C の整数の幅の字。引数と結果で同じ字を使う。
+/// Cの整数の幅の字。引数と結果で同じ字を使う。
 fn c_int(word: &str) -> Option<CInt> {
     match word {
         "i64" => Some(CInt::I64),
@@ -261,9 +262,9 @@ fn is_name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '\''
 }
 
-/// `name.N` を名前と番号の数字に分ける。名前は数字で始まらないので、`1.5` のような語を変数と読み違えない。番号が
+/// `name.N`を名前と番号の数字に分ける。名前は数字で始まらないので、`1.5`のような語を変数と読み違えない。番号が
 /// 大きすぎるかどうかは、形とは別の誤りとして呼ぶ側が報告する。開くパスの葉の変数は、元の名前に葉の番号を
-/// 付けた名前 (`p.0`) を持つので、名前の後ろに `.N` が続いてもよい。
+/// 付けた名前(`p.0`)を持つので、名前の後ろに`.N`が続いてもよい。
 fn split_var(word: &str) -> Option<(&str, &str)> {
     let (name, digits) = word.rsplit_once('.')?;
     let mut parts = name.split('.');
@@ -285,7 +286,7 @@ fn line_column(text: &str) -> Option<(u32, u32)> {
     Some((number(line)?, number(column)?))
 }
 
-/// スコープの番号 `sN`。
+/// スコープの番号`sN`。
 fn scope_number(word: &str) -> Option<u32> {
     number(word.strip_prefix('s')?)
 }
@@ -298,7 +299,7 @@ fn block_number(word: &str) -> Option<u32> {
     number(word.strip_prefix('b')?)
 }
 
-/// 変数、タグ、ブロック、操作、根の番号。`u32::from_str` は先頭の `+` も読むので、数字の並びだけを読む。
+/// 変数、タグ、ブロック、操作、根の番号。`u32::from_str`は先頭の`+`も読むので、数字の並びだけを読む。
 fn number(digits: &str) -> Option<u32> {
     if !is_digits(digits) {
         return None;
@@ -306,14 +307,14 @@ fn number(digits: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-/// 先頭の 0 のない数字の並び。先頭の 0 を許すと、読み直した表示が元と変わるので許さない。
+/// 先頭の0のない数字の並び。先頭の0を許すと、読み直した表示が元と変わるので許さない。
 fn is_digits(digits: &str) -> bool {
     !digits.is_empty()
         && digits.chars().all(|c| c.is_ascii_digit())
         && (digits == "0" || !digits.starts_with('0'))
 }
 
-/// 整数の定数の書き方。`-` と数字だけでできた語のうち、表示と同じ形のものを `Ok(true)` にする。同じ理由で `-0` も
+/// 整数の定数の書き方。`-`と数字だけでできた語のうち、表示と同じ形のものを`Ok(true)`にする。同じ理由で`-0`も
 /// 読まない。数字でできているのに表示と違う形の語は、変数の形の誤りにせず、ここで報告する。
 fn int_word(word: &str, line: usize) -> Result<bool, ReadError> {
     let digits = word.strip_prefix('-').unwrap_or(word);
@@ -350,7 +351,7 @@ fn float_word(word: &str, line: usize) -> Result<Option<FloatBits>, ReadError> {
 /// 関数の中で読んだ変数。番号を名前から切り出すので、同じ番号の変数が同じ名前で書かれているかを確かめる。
 struct VarSlot {
     name: String,
-    /// 束縛の位置で読むまでは分からない。使用の位置には Repr を書かない。
+    /// 束縛の位置で読むまでは分からない。使用の位置にはReprを書かない。
     repr: Option<Repr>,
     mark: Mark,
 }
@@ -412,8 +413,8 @@ impl ReadScopes {
     }
 }
 
-/// `[internal] [yields] [clause E.op] [uniform from N] fn name(params) -> rets` の欄。値が1つなら `-> repr`、2つ以上なら
-/// `-> (repr, repr)` と書く。
+/// `[internal] [yields] [clause E.op] [uniform from N] fn name(params) -> rets`の欄。値が1つなら`-> repr`、2つ以上なら
+/// `-> (repr, repr)`と書く。
 pub struct FnHeader {
     pub name: String,
     pub internal: bool,
@@ -425,7 +426,7 @@ pub struct FnHeader {
     pub rets: Vec<(Repr, Mark)>,
 }
 
-/// `Reader::apply` が読んだ `apply` の部品。
+/// `Reader::apply`が読んだ`apply`の部品。
 pub struct ApplyParts {
     pub callee: Atom,
     pub args: Vec<Atom>,
@@ -454,7 +455,7 @@ pub struct Tables {
     pub c_handles: Vec<CHandleType>,
 }
 
-/// テキストの読み込みの部品。宣言と関数の頭、ラベル、アトムなど、2つの IR に共通する形を読み、表を作る。
+/// テキストの読み込みの部品。宣言と関数の頭、ラベル、アトムなど、2つのIRに共通する形を読み、表を作る。
 pub struct Reader<'t> {
     tokens: &'t [Token],
     pos: usize,
@@ -510,6 +511,7 @@ impl<'t> Reader<'t> {
     /// 関数の前の、配置、エフェクト、Cのハンドルの型とCの関数の宣言と、`entry`と`root`の行。続けて関数の名前に番号を
     /// 振る。`entry`の行は必ずあり、`cfn`の行の後、`root`の行の前に置く(docs/spec/lir.mdの「文法」)。
     pub fn declarations(&mut self) -> Result<(), ReadError> {
+        self.declare_layouts()?;
         while self.at_word("layout") {
             self.layout()?;
         }
@@ -566,14 +568,47 @@ impl<'t> Reader<'t> {
         })
     }
 
-    /// `layout Name { Ctor, Ctor(repr, ..) }`。配置は書いた順に番号が付く。
+    /// 配置の行の名前に、書いた順に番号を振る。正規形は配置を名前の順に書くので、フィールドの構造体の形が後の行の
+    /// 配置を指すことがある。フィールドを読む前にどの名前も引けるようにする(docs/spec/lir.mdの「正規形」)。
+    fn declare_layouts(&mut self) -> Result<(), ReadError> {
+        let start = self.pos;
+        while self.at_word("layout") {
+            let line = self.expect_word("layout")?;
+            let name = self.layout_name()?;
+            // 参照の`#N`は表の番号と読むので、`#`で始まる名前の配置は名前で引けない
+            if name.starts_with('#') {
+                return Err(error(line, "a layout name cannot be `#N`"));
+            }
+            let id = LayoutId(self.layouts.len() as u32);
+            if self.layout_ids.insert(name.clone(), id).is_some() {
+                return Err(error(line, format!("layout `{name}` is declared twice")));
+            }
+            self.layouts.push(Layout {
+                name,
+                constructors: Vec::new(),
+            });
+            // コンストラクタの並びは`layout`が読むので、ここでは対の`}`まで飛ばす
+            self.expect_punct('{')?;
+            let mut depth = 1usize;
+            while depth > 0 {
+                match self.peek() {
+                    Some(Tok::Punct('{')) => depth += 1,
+                    Some(Tok::Punct('}')) => depth -= 1,
+                    Some(_) => {}
+                    None => return Err(self.error_here("expected `}`")),
+                }
+                self.pos += 1;
+            }
+        }
+        self.pos = start;
+        Ok(())
+    }
+
+    /// `layout Name { Ctor, Ctor(repr, ..) }`。名前と番号は`declare_layouts`が振ってある。
     fn layout(&mut self) -> Result<(), ReadError> {
         let line = self.expect_word("layout")?;
         let name = self.layout_name()?;
-        // 参照の `#N` は表の番号と読むので、`#` で始まる名前の配置は名前で引けない
-        if name.starts_with('#') {
-            return Err(error(line, "a layout name cannot be `#N`"));
-        }
+        let id = self.layout_ids[&name];
         let constructors = self.list('{', '}', |p| {
             let name = p.layout_name()?;
             let fields = if p.at_punct('(') {
@@ -589,7 +624,7 @@ impl<'t> Reader<'t> {
             };
             Ok(LayoutCtor { name, fields })
         })?;
-        // 組の配置は要素の数だけで決まる (docs/spec/core-ir.md の「translate の配置」)。名前と形が食い違う表を読まない
+        // 組の配置は要素の数だけで決まる(docs/spec/core-ir.mdの「translate の配置」)。名前と形が食い違う表を読まない
         if name.starts_with('(') {
             let arity = name.len() - 1;
             let tuple = matches!(&constructors[..], [ctor] if ctor.name == name
@@ -604,15 +639,11 @@ impl<'t> Reader<'t> {
                 ));
             }
         }
-        let id = LayoutId(self.layouts.len() as u32);
-        if self.layout_ids.insert(name.clone(), id).is_some() {
-            return Err(error(line, format!("layout `{name}` is declared twice")));
-        }
-        self.layouts.push(Layout { name, constructors });
+        self.layouts[id.0 as usize].constructors = constructors;
         Ok(())
     }
 
-    /// 配置とコンストラクタの名前。語か、タプルの名前 `(,)`、`(,,)` である。
+    /// 配置とコンストラクタの名前。語か、タプルの名前`(,)`、`(,,)`である。
     fn layout_name(&mut self) -> Result<String, ReadError> {
         if self.at_tuple_name() {
             self.pos += 1;
@@ -627,8 +658,8 @@ impl<'t> Reader<'t> {
         self.word()
     }
 
-    /// 配置の名前か `#N`。`#N` は、`mask` と操作の番号と同じく表の番号で、表にない番号も書ける。表にない番号は、
-    /// 誤りを含む IR を verifier に渡すテストのためにある。
+    /// 配置の名前か`#N`。`#N`は、`mask`と操作の番号と同じく表の番号で、表にない番号も書ける。表にない番号は、
+    /// 誤りを含むIRをverifierに渡すテストのためにある。
     pub fn layout_ref(&mut self) -> Result<LayoutId, ReadError> {
         let line = self.line();
         let tuple = self.at_tuple_name();
@@ -791,7 +822,7 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// `handle` の後のハンドルの型の名前。先に書いた `chandle` を引く。
+    /// `handle`の後のハンドルの型の名前。先に書いた`chandle`を引く。
     fn c_handle_ref(&mut self) -> Result<CHandleId, ReadError> {
         let line = self.line();
         let name = self.quoted("a C handle type name after `handle`")?;
@@ -802,7 +833,7 @@ impl<'t> Reader<'t> {
             .ok_or_else(|| error(line, format!("unknown C handle type {}", quote(&name))))
     }
 
-    /// 引用符で囲んだ文字列。`what` は無いときの誤りに書く。
+    /// 引用符で囲んだ文字列。`what`は無いときの誤りに書く。
     fn quoted(&mut self, what: &str) -> Result<String, ReadError> {
         match self.peek() {
             Some(Tok::Str(value)) => {
@@ -813,7 +844,7 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// `[never] operation(repr, ..) -> ret`。`ret` は repr か `never` で、`never` の印と一致しなければならない。
+    /// `[never] operation(repr, ..) -> ret`。`ret`はreprか`never`で、`never`の印と一致しなければならない。
     fn operation_decl(&mut self) -> Result<OperationInfo, ReadError> {
         let never = self.eat_never();
         let line = self.line();
@@ -847,7 +878,7 @@ impl<'t> Reader<'t> {
         })
     }
 
-    /// 呼び出しは後に書いた関数も指すので、先に `fn` の名前だけを拾って番号を振る。
+    /// 呼び出しは後に書いた関数も指すので、先に`fn`の名前だけを拾って番号を振る。
     fn declare_functions(&mut self) -> Result<(), ReadError> {
         let mut depth = 0usize;
         let mut index = self.pos;
@@ -877,7 +908,7 @@ impl<'t> Reader<'t> {
         Ok(())
     }
 
-    /// `[internal] [yields] [clause E.op] [uniform from N] fn name(params) -> repr {` を読む。エントリのブロックとラベルの付いた
+    /// `[internal] [yields] [clause E.op] [uniform from N] fn name(params) -> repr {`を読む。エントリのブロックとラベルの付いた
     /// ブロックの列が続く。
     pub fn function_header(&mut self, state: &mut FnState) -> Result<FnHeader, ReadError> {
         let internal = self.at_word("internal");
@@ -949,7 +980,7 @@ impl<'t> Reader<'t> {
         Ok((binders.into_iter().map(|(var, _)| var).collect(), borrowed))
     }
 
-    /// `uniform from` の後の番号。
+    /// `uniform from`の後の番号。
     fn split_start(&mut self) -> Result<u32, ReadError> {
         let line = self.line();
         let word = self.word()?;
@@ -957,8 +988,8 @@ impl<'t> Reader<'t> {
             .ok_or_else(|| error(line, format!("expected a parameter index, found `{word}`")))
     }
 
-    /// `call` が読んだ語 `word` が `apply` の頭 (`[yields] apply`) なら、`apply` までを読んで `yields` を返す。
-    /// ほかの語なら `None` を返す。
+    /// `call`が読んだ語`word`が`apply`の頭(`[yields] apply`)なら、`apply`までを読んで`yields`を返す。
+    /// ほかの語なら`None`を返す。
     pub fn apply_head(&mut self, word: &str) -> Result<Option<bool>, ReadError> {
         let yields = word == "yields";
         if !(yields || word == "apply") {
@@ -973,8 +1004,8 @@ impl<'t> Reader<'t> {
         Ok(Some(yields))
     }
 
-    /// `apply` の後の、呼ぶ値、引数、着地の印。`apply` の引数と結果はいつも一様なので、Repr を書かない
-    /// (docs/spec/lir.md の「関数の ABI」)。
+    /// `apply`の後の、呼ぶ値、引数、着地の印。`apply`の引数と結果はいつも一様なので、Reprを書かない
+    /// (docs/spec/lir.mdの「関数の ABI」)。
     pub fn apply(&mut self, state: &mut FnState) -> Result<ApplyParts, ReadError> {
         let callee = self.atom(state)?;
         let args = self.list('(', ')', |p| p.atom(state))?;
@@ -991,7 +1022,7 @@ impl<'t> Reader<'t> {
         })
     }
 
-    /// `unpack` の後の、値、コンストラクタ、フィールド。
+    /// `unpack`の後の、値、コンストラクタ、フィールド。
     pub fn unpack(&mut self, state: &mut FnState) -> Result<(VarId, Ctor, Vec<VarId>), ReadError> {
         let value = self.var(state)?;
         let ctor = self.ctor()?;
@@ -999,14 +1030,14 @@ impl<'t> Reader<'t> {
         Ok((value, ctor, fields))
     }
 
-    /// `jump` の後の、行き先と実引数。
+    /// `jump`の後の、行き先と実引数。
     pub fn jump(&mut self, state: &mut FnState) -> Result<(BlockId, Vec<Atom>), ReadError> {
         let target = self.target(state)?;
         let args = self.list('(', ')', |p| p.atom(state))?;
         Ok((target, args))
     }
 
-    /// `switch` の後の、scrutinee、配置、case、`default`。リテラルの `switch` は配置を書かない。
+    /// `switch`の後の、scrutinee、配置、case、`default`。リテラルの`switch`は配置を書かない。
     #[expect(clippy::type_complexity, reason = "the parts of one switch")]
     pub fn switch(
         &mut self,
@@ -1022,16 +1053,16 @@ impl<'t> Reader<'t> {
         Ok((scrutinee, layout, cases, default))
     }
 
-    /// `closure` の後の、関数と捕まえる値。
+    /// `closure`の後の、関数と捕まえる値。
     pub fn closure(&mut self, state: &mut FnState) -> Result<(FnIdx, Vec<Atom>), ReadError> {
         let target = self.function_name()?;
         let args = self.list('(', ')', |p| p.atom(state))?;
         Ok((target, args))
     }
 
-    /// `extern` の後の、extern と引数。引数はいくつでも読む。誤りを含む IR も読み戻して verifier に報告させるため、
-    /// 引数の数は verifier が表の値と比べる。名前の前の `submit` と `take` は `blocking` の C の関数の受け付けと
-    /// 取り出しで、どちらも修飾のない語なので extern の名前と取り違えない。
+    /// `extern`の後の、externと引数。引数はいくつでも読む。誤りを含むIRも読み戻してverifierに報告させるため、
+    /// 引数の数はverifierが表の値と比べる。名前の前の`submit`と`take`は`blocking`のCの関数の受け付けと
+    /// 取り出しで、どちらも修飾のない語なのでexternの名前と取り違えない。
     pub fn extern_call(
         &mut self,
         state: &mut FnState,
@@ -1094,14 +1125,14 @@ impl<'t> Reader<'t> {
         })
     }
 
-    /// `prim` の後の、基本操作と引数。引数の数は extern と同じく verifier が確かめる。
+    /// `prim`の後の、基本操作と引数。引数の数はexternと同じくverifierが確かめる。
     pub fn prim_call(&mut self, state: &mut FnState) -> Result<(Prim, Vec<Atom>), ReadError> {
         let prim = self.prim()?;
         let args = self.list('(', ')', |p| p.atom(state))?;
         Ok((prim, args))
     }
 
-    /// 関数を閉じる `}`。
+    /// 関数を閉じる`}`。
     pub fn end_function(&mut self) -> bool {
         self.eat_punct('}')
     }
@@ -1154,7 +1185,7 @@ impl<'t> Reader<'t> {
         Ok(params)
     }
 
-    /// `switch` の行き先の並び `{ case -> bN, .., _ -> bN }`。
+    /// `switch`の行き先の並び`{ case -> bN, .., _ -> bN }`。
     pub fn cases(
         &mut self,
         state: &mut FnState,
@@ -1202,7 +1233,7 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// `#N` はタグ、整数は `Int`、文字列は `const` と同じく文字列定数の表に入れて `String` にする。
+    /// `#N`はタグ、整数は`Int`、文字列は`const`と同じく文字列定数の表に入れて`String`にする。
     pub fn case_pattern(&mut self, line: usize) -> Result<CasePattern, ReadError> {
         if let Some(Tok::Str(value)) = self.peek() {
             self.pos += 1;
@@ -1233,7 +1264,7 @@ impl<'t> Reader<'t> {
         Ok(BlockId(number))
     }
 
-    /// `const` の後の文字列。文字列定数の表に入れて、その番号を返す。
+    /// `const`の後の文字列。文字列定数の表に入れて、その番号を返す。
     pub fn const_string(&mut self) -> Result<u32, ReadError> {
         let value = match self.next() {
             Some(Tok::Str(value)) => value.clone(),
@@ -1242,7 +1273,7 @@ impl<'t> Reader<'t> {
         Ok(self.intern(value))
     }
 
-    /// `@"path":line:column`。パスは現れた順に `Program.files` に入れる。
+    /// `@"path":line:column`。パスは現れた順に`Program.files`に入れる。
     fn position(&mut self) -> Result<Option<Loc>, ReadError> {
         if !self.at_word("@") {
             return Ok(None);
@@ -1266,7 +1297,7 @@ impl<'t> Reader<'t> {
         }))
     }
 
-    /// パスの番号。パスは現れた順に `Program.files` に入れる。
+    /// パスの番号。パスは現れた順に`Program.files`に入れる。
     fn file(&mut self, path: String) -> u32 {
         match self.file_ids.get(&path) {
             Some(&file) => file,
@@ -1279,7 +1310,7 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// 文か終端の後置きの出どころ。なければ `At::NONE` である (docs/spec/lir.mdの「出どころ」)。スコープには参照した
+    /// 文か終端の後置きの出どころ。なければ`At::NONE`である(docs/spec/lir.mdの「出どころ」)。スコープには参照した
     /// 順に番号を振る。
     pub fn origin(&mut self) -> Result<At, ReadError> {
         Ok(match self.origin_part()? {
@@ -1291,7 +1322,7 @@ impl<'t> Reader<'t> {
         })
     }
 
-    /// `@"path":line:column`、`@"path":line:column sN`、`@sN` のどれか。位置だけならスコープは根である。
+    /// `@"path":line:column`、`@"path":line:column sN`、`@sN`のどれか。位置だけならスコープは根である。
     fn origin_part(&mut self) -> Result<Option<At>, ReadError> {
         if let Some(loc) = self.position()? {
             let scope = match self.peek_word().and_then(scope_number) {
@@ -1394,7 +1425,17 @@ impl<'t> Reader<'t> {
         let parent = if self.at_word("<-") {
             self.pos += 1;
             match self.origin_part()? {
-                Some(parent) => Some(parent),
+                // 親を前の行に限ると、親の鎖はいつも根で終わる(docs/spec/lir.mdの「読み戻し」)
+                Some(parent) if (parent.scope.0 as usize) < index => Some(parent),
+                Some(parent) => {
+                    return Err(error(
+                        line,
+                        format!(
+                            "the parent `s{}` of `s{index}` is not an earlier scope",
+                            parent.scope.0
+                        ),
+                    ));
+                }
                 None => return Err(self.error_here("expected an origin after `<-`")),
             }
         } else {
@@ -1458,7 +1499,7 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// 操作の前の `never`。後に語が続くときだけ読むので、`never` という名前の操作も書ける。
+    /// 操作の前の`never`。後に語が続くときだけ読むので、`never`という名前の操作も書ける。
     pub fn eat_never(&mut self) -> bool {
         let never = self.at_word("never") && matches!(self.peek_at(1), Some(Tok::Word(_)));
         if never {
@@ -1474,7 +1515,7 @@ impl<'t> Reader<'t> {
             .ok_or_else(|| error(line, format!("unknown effect `{name}`")))
     }
 
-    /// 操作の名前か、表にない番号を書く `#N`。`#N` は、誤りを含む IR を verifier に渡すテストのためにある。
+    /// 操作の名前か、表にない番号を書く`#N`。`#N`は、誤りを含むIRをverifierに渡すテストのためにある。
     pub fn operation(&self, effect: u32, op: &str, line: usize) -> Result<u32, ReadError> {
         let info = &self.effects[effect as usize];
         if let Some(number) = tag_number(op) {
@@ -1496,7 +1537,7 @@ impl<'t> Reader<'t> {
             .ok_or_else(|| error(line, format!("`{}` has no operation `{op}`", info.name)))
     }
 
-    /// エフェクトの名前か、表にない番号を書く `#N`。
+    /// エフェクトの名前か、表にない番号を書く`#N`。
     pub fn effect_ref(&self, word: &str, line: usize) -> Result<u32, ReadError> {
         match tag_number(word) {
             Some(index) => match self.effects.get(index as usize) {
@@ -1510,8 +1551,8 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// `E`、`E@n`、`E*m`、`E@n*m` の形の `mask` の項目。表示が最短の形を書くので、`@0` と `*1` は、読み直した表示が
-    /// 元と変わらないよう誤りにする。`*0` は何も飛ばさない項目なので、これも誤りにする (docs/spec/core-ir.md)。
+    /// `E`、`E@n`、`E*m`、`E@n*m`の形の`mask`の項目。表示が最短の形を書くので、`@0`と`*1`は、読み直した表示が
+    /// 元と変わらないよう誤りにする。`*0`は何も飛ばさない項目なので、これも誤りにする(docs/spec/core-ir.md)。
     pub fn mask_item(&self, word: &str, line: usize) -> Result<MaskItem, ReadError> {
         let count = |digits: &str| {
             number(digits).ok_or_else(|| {
@@ -1546,7 +1587,7 @@ impl<'t> Reader<'t> {
         })
     }
 
-    /// `E.op`。表にないエフェクト `#N` の操作は、名前で引けないので `#N` で書く。
+    /// `E.op`。表にないエフェクト`#N`の操作は、名前で引けないので`#N`で書く。
     pub fn operation_ref(&mut self) -> Result<(u32, u32), ReadError> {
         let line = self.line();
         let word = self.word()?;
@@ -1570,7 +1611,7 @@ impl<'t> Reader<'t> {
         Ok((effect, self.operation(effect, op, line)?))
     }
 
-    /// `prim` の後の、基本操作の名前と `[…]` の即値。即値の要る基本操作と要らない基本操作は名前で決まるので、
+    /// `prim`の後の、基本操作の名前と`[…]`の即値。即値の要る基本操作と要らない基本操作は名前で決まるので、
     /// 名前に合わない即値は構文の誤りにする。
     pub fn prim(&mut self) -> Result<Prim, ReadError> {
         let line = self.line();
@@ -1595,7 +1636,7 @@ impl<'t> Reader<'t> {
                 let immediates = immediates.ok_or_else(|| {
                     error(line, format!("`{name}` needs an immediate `[Effect, ..]`"))
                 })?;
-                // `mask` と同じく空の並びは読まない。並びの順と番号は verifier が確かめる
+                // `mask`と同じく空の並びは読まない。並びの順と番号はverifierが確かめる
                 if immediates.is_empty() {
                     return Err(error(line, format!("`{name}` masks no effect")));
                 }
@@ -1639,7 +1680,7 @@ impl<'t> Reader<'t> {
     }
 
     pub fn tag(&mut self) -> Result<u32, ReadError> {
-        // 配置のない古い形 `con #1(x)` は `#1` を配置と読んでここに来る。名前がないという誤りより、タグがないと言う
+        // 配置のない古い形`con #1(x)`は`#1`を配置と読んでここに来る。名前がないという誤りより、タグがないと言う
         if !matches!(self.peek(), Some(Tok::Word(_))) {
             return Err(self.error_here("expected a tag `#N`"));
         }
@@ -1684,7 +1725,7 @@ impl<'t> Reader<'t> {
         Ok(Atom::Var(self.var_named(state, word, None, line)?))
     }
 
-    /// `con` の引数。`reuse` を持つ `con` が書かない引数は、`=name.N` と書く。
+    /// `con`の引数。`reuse`を持つ`con`が書かない引数は、`=name.N`と書く。
     pub fn con_arg(&mut self, state: &mut FnState) -> Result<(Atom, bool), ReadError> {
         if let Some(name) = self.peek_word().and_then(|word| word.strip_prefix('='))
             && !name.is_empty()
@@ -1702,7 +1743,7 @@ impl<'t> Reader<'t> {
         self.var_named(state, &word, None, line)
     }
 
-    /// 束縛の位置の `name.N: repr`。
+    /// 束縛の位置の`name.N: repr`。
     pub fn binder(&mut self, state: &mut FnState) -> Result<VarId, ReadError> {
         let line = self.line();
         let word = self.word()?;
@@ -1714,7 +1755,7 @@ impl<'t> Reader<'t> {
         self.var_named(state, name, Some((repr, mark)), line)
     }
 
-    /// Repr の後の省略できる `lin` / `poly`。`unr` は書かない (書き方を1つにするため)。
+    /// Reprの後の省略できる`lin` / `poly`。`unr`は書かない(書き方を1つにするため)。
     fn mark(&mut self) -> Result<Mark, ReadError> {
         let line = self.line();
         if self.at_word("unr") {
@@ -1738,7 +1779,7 @@ impl<'t> Reader<'t> {
         }
         let line = self.line();
         let word = self.word()?;
-        // token は値の Repr でなく、LIR の reuse のパスだけが作るので、誤りの文の一覧には並べない
+        // tokenは値のReprでなく、LIRのreuseのパスだけが作るので、誤りの文の一覧には並べない
         REPRS
             .into_iter()
             .chain([Repr::Token])
@@ -1754,7 +1795,7 @@ impl<'t> Reader<'t> {
             })
     }
 
-    /// 構造体の Repr は、配置の名前か `#N` の直後に `{` が来る。Repr の名前の後の `{` は関数の本体の始まりである。
+    /// 構造体のReprは、配置の名前か`#N`の直後に`{`が来る。Reprの名前の後の`{`は関数の本体の始まりである。
     fn at_struct(&self) -> bool {
         let named = matches!(self.peek(), Some(Tok::Word(word))
             if !REPRS.iter().chain([&Repr::Token]).any(|repr| repr.name() == word));
@@ -1886,7 +1927,7 @@ impl<'t> Reader<'t> {
         tok
     }
 
-    /// 次の字句を読み飛ばす。`at_word` や `peek_word` で確かめた語の後に使う。
+    /// 次の字句を読み飛ばす。`at_word`や`peek_word`で確かめた語の後に使う。
     pub fn bump(&mut self) {
         self.pos += 1;
     }
@@ -1907,7 +1948,7 @@ impl<'t> Reader<'t> {
         self.peek() == Some(&Tok::Punct(c))
     }
 
-    /// `()` の値。
+    /// `()`の値。
     pub fn at_unit(&self) -> bool {
         self.at_punct('(') && self.peek_at(1) == Some(&Tok::Punct(')'))
     }
@@ -1942,10 +1983,16 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// 関数と extern の行の名前。引用した名前はどれも読み、素の綴りは引用の要らない名前だけを受ける。
+    /// 関数とexternの行の名前。引用した名前はどれも読み、素の綴りは引用の要らない名前だけを受ける。
     pub fn name(&mut self) -> Result<String, ReadError> {
         let line = self.line();
         if let Some(Tok::Str(value)) = self.peek() {
+            if is_bare_name(value) {
+                return Err(error(
+                    line,
+                    format!("write the name `{value}` without quotes"),
+                ));
+            }
             let value = value.clone();
             self.pos += 1;
             return Ok(value);
@@ -2018,7 +2065,7 @@ fn c_links_text(links: &[CLink]) -> String {
     format!("[{}]", links.join(", "))
 }
 
-/// テキストの表示の部品。宣言と関数の頭、ラベル、アトムなど、2つの IR に共通する形を書く。
+/// テキストの表示の部品。宣言と関数の頭、ラベル、アトムなど、2つのIRに共通する形を書く。
 ///
 /// 書き手は正規形を印刷しながら作る(docs/spec/lir.mdの「正規形」)。関数と名前の表は名前の順に書き、表の行は
 /// テキストが参照するものだけを書く。変数とスコープの番号は、蓄えた番号を読まずに、関数のテキストに現れた順に振る。
@@ -2158,7 +2205,7 @@ impl<'p> Writer<'p> {
         out
     }
 
-    /// 配置、エフェクト、C のハンドルの型と C の関数の宣言。エフェクトはすべてを表の順に書く。エフェクトの番号には
+    /// 配置、エフェクト、Cのハンドルの型とCの関数の宣言。エフェクトはすべてを表の順に書く。エフェクトの番号には
     /// 意味があるからである。ほかの表は、関数の本文、エフェクトの行、残した表の行が参照する項目だけを、名前の
     /// 順に書く。
     fn declarations(&self) -> String {
@@ -2353,7 +2400,7 @@ impl<'p> Writer<'p> {
         out.push_str("}\n");
     }
 
-    /// `[internal] [yields] [clause E.op] [uniform from N] fn name(params) -> rets {` の行。
+    /// `[internal] [yields] [clause E.op] [uniform from N] fn name(params) -> rets {`の行。
     fn function_head(&self, header: &FnHeader, vars: &[VarInfo], out: &mut String) {
         let clause = header.clause.map_or_else(String::new, |(effect, op)| {
             format!("clause {} ", operation_text(self.effects, effect, op))
@@ -2373,7 +2420,7 @@ impl<'p> Writer<'p> {
         .unwrap();
     }
 
-    /// エントリでないブロックの `bN:` か `bN(params):` の行。
+    /// エントリでないブロックの`bN:`か`bN(params):`の行。
     pub fn label(
         &self,
         index: usize,
@@ -2389,7 +2436,7 @@ impl<'p> Writer<'p> {
         }
     }
 
-    /// 配置の名前。表にない番号は、エフェクトと同じく `#N` で書く。
+    /// 配置の名前。表にない番号は、エフェクトと同じく`#N`で書く。
     pub fn layout(&self, id: LayoutId) -> String {
         self.use_layout(id);
         layout_text(self.layouts, id)
@@ -2433,7 +2480,7 @@ impl<'p> Writer<'p> {
         format!("{} #{}", self.layout(ctor.layout), ctor.tag)
     }
 
-    /// 文字列の case は `const` と同じく文字列定数の表を引いて書く。
+    /// 文字列のcaseは`const`と同じく文字列定数の表を引いて書く。
     pub fn case_pattern(&self, pattern: CasePattern) -> String {
         match pattern {
             CasePattern::Tag(tag) => format!("#{tag}"),
@@ -2442,7 +2489,7 @@ impl<'p> Writer<'p> {
         }
     }
 
-    /// `switch` の行き先の並び。空なら `{}` と書く。
+    /// `switch`の行き先の並び。空なら`{}`と書く。
     pub fn cases(&self, vars: &[VarInfo], cases: &[Case], default: Option<BlockId>) -> String {
         let mut arms: Vec<String> = cases
             .iter()
@@ -2474,15 +2521,15 @@ impl<'p> Writer<'p> {
         format!("{}:{}:{}", self.path(loc.file), loc.line, loc.column)
     }
 
-    /// 引用符で囲んだパス。表にない番号は、verifier が報告する前の IR も表示できるように `#N` で書く。
+    /// 引用符で囲んだパス。表にない番号は、verifierが報告する前のIRも表示できるように`#N`で書く。
     fn path(&self, file: u32) -> String {
         self.files
             .get(file as usize)
             .map_or_else(|| format!("#{file}"), |path| quote(path))
     }
 
-    /// 文か終端の後置きの ` @"path":line:column sN`。根のスコープは書かず、位置のない根の出どころ (`At::NONE`) は
-    /// 何も書かない (docs/spec/lir.mdの「出どころ」)。
+    /// 文か終端の後置きの` @"path":line:column sN`。根のスコープは書かず、位置のない根の出どころ(`At::NONE`)は
+    /// 何も書かない(docs/spec/lir.mdの「出どころ」)。
     pub fn origin(&self, at: At) -> String {
         if at != At::NONE {
             format!(" {}", self.origin_text(at))
@@ -2704,7 +2751,7 @@ impl<'p> Writer<'p> {
         format!("{name}.{number}")
     }
 
-    /// 束縛の位置では Repr を書く。使う位置には書かない。
+    /// 束縛の位置ではReprを書く。使う位置には書かない。
     pub fn binder(&self, vars: &[VarInfo], v: VarId) -> String {
         let info = &vars[v.0 as usize];
         format!(

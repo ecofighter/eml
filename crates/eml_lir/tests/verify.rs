@@ -5,7 +5,7 @@ use eml_lir::text;
 use eml_lir::{
     At, Prim, Program, Rhs, Stmt, StmtKind, verify, verify_flattened, verify_lowered, verify_scopes,
 };
-use eml_lir::{Source, SourceId, SourceKind, Span, VarId, verify_borrowed};
+use eml_lir::{ScopeId, Source, SourceId, SourceKind, Span, VarId, verify_borrowed};
 
 use crate::common::ENTRY;
 
@@ -5387,13 +5387,17 @@ fn origins_name_scopes_in_order() {
         check_lowered(&wrong),
         refused("an origin names the scope s3, which is not in the table")
     );
-    let wrong = placed("5:9\n", "5:9 <- @\"main.em\":1:1\n");
-    assert_eq!(check(&wrong), refused("the root scope s0 has a parent"));
     let wrong = placed(" <- @s1\n", "\n");
     assert_eq!(check(&wrong), refused("scope s2 has no parent"));
-    let wrong = placed(" <- @s1\n", " <- @s2\n");
+    // 読み手は前の行でない親を断るので、根の親と後ろ向きの親はメモリの上で作る
+    let error = |program: &Program| verify(program).map_err(|error| error.to_string());
+    let mut program = read(PLACED);
+    program.functions[0].scopes[0].parent = Some(At::unplaced(ScopeId::ROOT));
+    assert_eq!(error(&program), refused("the root scope s0 has a parent"));
+    let mut program = read(PLACED);
+    program.functions[0].scopes[2].parent = Some(At::unplaced(ScopeId(2)));
     assert_eq!(
-        check(&wrong),
+        error(&program),
         refused("scope s2 has the parent scope s2, which is not before it")
     );
     let mut program = read(PLACED);

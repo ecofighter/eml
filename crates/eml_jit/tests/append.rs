@@ -435,7 +435,7 @@ entry second
 fn second() -> unit {
   let s.0: obj = const \"one\"
   let t.1: obj = const \"two\"
-  let u.2: obj = extern \"core.Prelude.++\"(s.0, t.1)
+  let u.2: obj = extern core.Prelude.++(s.0, t.1)
   let v.3: unit = extern std.Prelude.println(u.2)
   return v.3
 }
@@ -598,8 +598,8 @@ fn an_async_input_reads_a_root_of_an_earlier_input() {
 /// 文字列を3つつないで出力する`join3`。
 const JOIN3: &str = "\
 fn join3(a.0: obj, b.1: obj, c.2: obj) -> unit {
-  let r.3: obj = extern \"core.Prelude.++\"(a.0, b.1)
-  let q.4: obj = extern \"core.Prelude.++\"(r.3, c.2)
+  let r.3: obj = extern core.Prelude.++(a.0, b.1)
+  let q.4: obj = extern core.Prelude.++(r.3, c.2)
   let u.5: unit = extern std.Prelude.println(q.4)
   return u.5
 }
@@ -609,10 +609,10 @@ fn join3(a.0: obj, b.1: obj, c.2: obj) -> unit {
 /// アダプタを持つ。
 const JOIN5: &str = "\
 fn join5(a.0: obj, b.1: obj, c.2: obj, d.3: obj, e.4: obj) -> unit {
-  let r.5: obj = extern \"core.Prelude.++\"(a.0, b.1)
-  let q.6: obj = extern \"core.Prelude.++\"(r.5, c.2)
-  let p.7: obj = extern \"core.Prelude.++\"(q.6, d.3)
-  let o.8: obj = extern \"core.Prelude.++\"(p.7, e.4)
+  let r.5: obj = extern core.Prelude.++(a.0, b.1)
+  let q.6: obj = extern core.Prelude.++(r.5, c.2)
+  let p.7: obj = extern core.Prelude.++(q.6, d.3)
+  let o.8: obj = extern core.Prelude.++(p.7, e.4)
   let u.9: unit = extern std.Prelude.println(o.8)
   return u.9
 }

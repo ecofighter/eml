@@ -1,8 +1,8 @@
-//! Core IR のテキストの書き手と読み手 (docs/spec/core-ir.mdの「テキストの形」)。LIRと同じ字句と正規形を使い、
+//! Core IRのテキストの書き手と読み手(docs/spec/core-ir.mdの「テキストの形」)。LIRと同じ字句と正規形を使い、
 //! 書いたものを読むと同じプログラムに戻り、書き直すと同じテキストになる。出どころはいつも書く。手で書くIRのテストも
-//! この形で書く。読み手は構文だけを検査する。後ろ向きの `jump`、引数の数の誤り、見えない変数の使用などは verifier に
+//! この形で書く。読み手は構文だけを検査する。後ろ向きの`jump`、引数の数の誤り、見えない変数の使用などはverifierに
 //! 報告させるため読める。ブロックも文も平らに並ぶので、書くのも読むのもループだけで、プログラムの大きさに比例して
-//! 再帰しない。字句と、2つの IR に共通する形は `eml_lir::syntax` の部品で書いて読み、ここは命令の列だけを扱う。
+//! 再帰しない。字句と、2つのIRに共通する形は`eml_lir::syntax`の部品で書いて読み、ここは命令の列だけを扱う。
 
 use std::fmt::Write as _;
 
@@ -220,7 +220,7 @@ impl<'p> Printer<'p> {
                 resumable,
                 args,
             } => {
-                // 再開するかどうかはテキストに書き、エフェクトの表と合うかは verifier が確かめる
+                // 再開するかどうかはテキストに書き、エフェクトの表と合うかはverifierが確かめる
                 let never = if *resumable { "" } else { "never " };
                 format!(
                     "perform {never}{}({})",
@@ -247,7 +247,7 @@ impl<'p> Printer<'p> {
         }
     }
 
-    /// 空の `mask` は書かない。
+    /// 空の`mask`は書かない。
     fn mask(&self, mask: &[MaskItem]) -> String {
         if mask.is_empty() {
             return String::new();
@@ -267,8 +267,8 @@ impl Parser<'_> {
         let line = self.reader.line();
         let header = self.reader.function_header(&mut state)?;
         self.reader.scopes(&header.name)?;
-        // Core IR の関数は値を1つ返す。構造体は1つの変数のまま扱い、葉に開くのは LIR の開くパスである
-        // (docs/spec/lir.md の「開く」)
+        // Core IRの関数は値を1つ返す。構造体は1つの変数のまま扱い、葉に開くのはLIRの開くパスである
+        // (docs/spec/lir.mdの「開く」)
         let [(ret, ret_mark)] = header.rets[..] else {
             return Err(syntax::error(line, "a Core IR function returns one value"));
         };
@@ -430,8 +430,8 @@ impl Parser<'_> {
         Ok(rhs)
     }
 
-    /// `mask [E1, E2@1*2]` を読む。項目のエフェクトはエフェクトの行の名前か `#N` で書く。`#N` は表にない番号を書いて、
-    /// 誤りを含む IR を verifier に渡すためにある。並びの順は verifier が確かめる。
+    /// `mask [E1, E2@1*2]`を読む。項目のエフェクトはエフェクトの行の名前か`#N`で書く。`#N`は表にない番号を書いて、
+    /// 誤りを含むIRをverifierに渡すためにある。並びの順はverifierが確かめる。
     fn mask(&mut self) -> Result<Vec<MaskItem>, ReadError> {
         if !self.reader.at_word("mask") {
             return Ok(Vec::new());
@@ -450,7 +450,7 @@ impl Parser<'_> {
         Ok(mask)
     }
 
-    /// `mask` を前に付けてよい呼び出し。`mask` は call、apply、resume、par にだけ付く (docs/spec/core-ir.md)。
+    /// `mask`を前に付けてよい呼び出し。`mask`はcall、apply、resume、parにだけ付く(docs/spec/core-ir.md)。
     fn masked_call(&mut self, state: &mut FnState) -> Result<(Vec<MaskItem>, Call), ReadError> {
         let line = self.reader.line();
         let mask = self.mask()?;
@@ -464,7 +464,7 @@ impl Parser<'_> {
         Ok((mask, self.call(state)?))
     }
 
-    /// `let` の右辺の呼び出し。どれもキーワードで始まるので、関数の名前とぶつからない。
+    /// `let`の右辺の呼び出し。どれもキーワードで始まるので、関数の名前とぶつからない。
     fn call(&mut self, state: &mut FnState) -> Result<Call, ReadError> {
         let line = self.reader.line();
         let word = self.reader.word()?;
@@ -488,7 +488,7 @@ impl Parser<'_> {
                 let never = self.reader.eat_never();
                 let line = self.reader.line();
                 let word = self.reader.word()?;
-                // エフェクトの名前はモジュールの名前で修飾されて `.` を含むが、操作の名前は含まない
+                // エフェクトの名前はモジュールの名前で修飾されて`.`を含むが、操作の名前は含まない
                 let (effect, op) = word.rsplit_once('.').ok_or_else(|| {
                     error(line, format!("expected `Effect.operation`, found `{word}`"))
                 })?;
@@ -553,7 +553,7 @@ impl Parser<'_> {
                     .strip_suffix(':')
                     .ok_or_else(|| error(line, format!("expected `operation:`, found `{word}`")))?;
                 let index = self.reader.operation(effect, op, line)?;
-                // 節はエフェクトの操作の順に並ぶ (`Call::Handle`)。書いた順と番号が違うと、表示し直したときに違う
+                // 節はエフェクトの操作の順に並ぶ(`Call::Handle`)。書いた順と番号が違うと、表示し直したときに違う
                 // 操作の名前が付くので、順に書かせる。
                 if index as usize != clauses.len() {
                     return Err(error(
@@ -571,7 +571,7 @@ impl Parser<'_> {
         }
         let close = self.reader.line();
         self.reader.expect_punct('}')?;
-        // 次の行の `return` は終端なので、`return` の節は `}` と同じ行にあるときだけ読む
+        // 次の行の`return`は終端なので、`return`の節は`}`と同じ行にあるときだけ読む
         if !(self.reader.at_word("return") && self.reader.line() == close) {
             return Err(error(
                 close,

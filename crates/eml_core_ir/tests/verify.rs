@@ -3,7 +3,7 @@
 
 use eml_core_ir::text;
 use eml_core_ir::{Program, Rhs, StmtKind, verify_evidence, verify_translated};
-use eml_lir::{MaskItem, Prim};
+use eml_lir::{At, MaskItem, Prim, ScopeId};
 
 fn read(text: &str) -> Program {
     text::read(text).unwrap_or_else(|error| panic!("{error}"))
@@ -1270,12 +1270,24 @@ fn origins_name_scopes_in_order() {
         &placed("@\"main.em\":4:1\n", "@s3\n"),
         "an origin names the scope s3, which is not in the table",
     );
-    refused_at_both(
-        &placed("5:9\n", "5:9 <- @\"main.em\":1:1\n"),
-        "the root scope s0 has a parent",
-    );
-    refused_at_both(
-        &placed(" <- @s1\n", " <- @s2\n"),
+    // 読み手は前の行でない親を断るので、根の親と後ろ向きの親はメモリの上で作る
+    let refused = |scope: usize, parent: ScopeId, message: &str| {
+        let mut program = read(PLACED);
+        program.functions[0].scopes[scope].parent = Some(At::unplaced(parent));
+        let expected = Err(format!("{message} in `f`"));
+        assert_eq!(
+            verify_translated(&program).map_err(|error| error.to_string()),
+            expected
+        );
+        assert_eq!(
+            verify_evidence(&program).map_err(|error| error.to_string()),
+            expected
+        );
+    };
+    refused(0, ScopeId::ROOT, "the root scope s0 has a parent");
+    refused(
+        2,
+        ScopeId(2),
         "scope s2 has the parent scope s2, which is not before it",
     );
 }

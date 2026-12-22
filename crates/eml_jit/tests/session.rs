@@ -798,7 +798,7 @@ fn a_failed_recovery_breaks_the_session() {
 entry main
 fn main() -> unit {
   let p.0: obj = const \"a.txt\"
-  let h.1: obj lin = extern \"std.FileIn.open\"(p.0)
+  let h.1: obj lin = extern std.FileIn.open(p.0)
   let u.2: unit = prim root_set[1](h.1)
   let n.3: int = extern \"core.Prelude.Div Int.%\"(1, 0)
   return ()
@@ -1065,7 +1065,7 @@ entry shown
 fn shown() -> obj {
   let s.0: obj = const \"x = \"
   let n.1: obj = extern \"core.Prelude.Show Int.show\"(42)
-  let t.2: obj = extern \"core.Prelude.++\"(s.0, n.1)
+  let t.2: obj = extern core.Prelude.++(s.0, n.1)
   let u.3: obj = const \"printed\"
   let v.4: unit = extern std.Prelude.println(u.3)
   return t.2
@@ -1193,7 +1193,7 @@ entry shown
 fn shown() -> obj {
   let s.0: obj = const \"é\"
   let n.1: obj = extern \"core.Prelude.Show Int.show\"(7)
-  let t.2: obj = extern \"core.Prelude.++\"(s.0, n.1)
+  let t.2: obj = extern core.Prelude.++(s.0, n.1)
   return t.2
 }
 ",

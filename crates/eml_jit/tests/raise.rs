@@ -365,7 +365,7 @@ fn main() -> unit {{
   return u.3
 }}
 fn boom(p.0: unit) -> tobj {{
-  let s.1: obj = extern \"std.Env.arg\"(99) @\"main.em\":2:3
+  let s.1: obj = extern std.Env.arg(99) @\"main.em\":2:3
   return s.1
 }}
 {TRY_PANIC}"

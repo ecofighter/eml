@@ -568,12 +568,6 @@ fn f(s.0: obj) -> unit {
             }
         )
     );
-    // 位置のない extern は、位置付きの表示でも位置を出さない
-    assert_eq!(
-        write(&program),
-        write(&program),
-        "an extern without a position"
-    );
 }
 
 #[test]
@@ -2673,6 +2667,23 @@ fn obj() -> int {
     );
 }
 
+/// 素で書ける名前の引用は、書き手が書かない綴りなので断る。関数の名前もexternの名前も同じである。
+#[test]
+fn a_quoted_name_that_could_be_bare_is_an_error() {
+    let error = parse_error("entry f\nfn \"f\"() -> int {\n  return 1\n}\n");
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (2, "write the name `f` without quotes")
+    );
+    let error = parse_error(
+        "entry f\nfn f(s.0: obj) -> unit {\n  let t.1: unit = extern \"std.Prelude.println\"(s.0)\n  return t.1\n}\n",
+    );
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (3, "write the name `std.Prelude.println` without quotes")
+    );
+}
+
 /// フィールドのない場合は括弧を書かない。`#0()`は書き手が書かない綴りなので断る。
 #[test]
 fn a_case_with_empty_parentheses_is_an_error() {
@@ -2873,6 +2884,49 @@ fn f(x.0: int) -> int {
 }
 "
     );
+}
+
+/// スコープの親は前の行のスコープである。読み手はほかの親を断るので、親の鎖はいつも根で終わる
+/// (docs/spec/lir.mdの「読み戻し」)。
+#[test]
+fn a_scope_whose_parent_is_not_earlier_is_an_error() {
+    for (parent, line) in ["@s1", "@s2"].into_iter().zip([4, 4]) {
+        let error = parse_error(&format!(
+            "entry f\nfn f() -> int {{\n  scope s0: function \"f\"\n  scope s1: lambda \"a\" <- {parent}\n  scope s2: lambda \"b\" <- @s0\n  return 1 @s1\n}}\n"
+        ));
+        assert_eq!(
+            (error.line, error.message.as_str()),
+            (
+                line,
+                format!(
+                    "the parent `s{}` of `s1` is not an earlier scope",
+                    &parent[2..]
+                )
+                .as_str()
+            )
+        );
+    }
+}
+
+/// 配置は名前の順に書くので、フィールドの構造体の形が後の行の配置を指すことがある。読み手は配置の行を読む前に
+/// どの配置の名前も引けるようにする(docs/spec/lir.mdの「正規形」)。
+#[test]
+fn a_layout_field_may_name_a_later_layout() {
+    let program = round_trip(
+        "\
+layout A { A(B{int, int}) }
+layout B { B(int, int) }
+entry f
+fn f(p.0: A{B{int, int}}) -> int {
+  return 1
+}
+",
+    );
+    assert_eq!(program.layouts[1].name, "B");
+    let Repr::Struct(field) = program.layouts[0].constructors[0].fields[0] else {
+        panic!("expected a struct field");
+    };
+    assert_eq!(program.structs.shape(field).layout, LayoutId(1));
 }
 
 /// 構造体の形は、テキストに最初に現れた順に番号を得る。形は閉じる`}`を読んだときに番号を得るので、内側の形が先に

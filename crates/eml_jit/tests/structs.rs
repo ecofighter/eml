@@ -259,7 +259,7 @@ entry main
 fn main() -> unit {
   let a.0: obj = const \"held\"
   let b.1: obj = const \" here\"
-  let s.2: obj = extern \"core.Prelude.++\"(a.0, b.1)
+  let s.2: obj = extern core.Prelude.++(a.0, b.1)
   let n.3: Named{obj, float} = con Named #0(s.2, 2.5)
   let r.4: Named{obj, float} = apply &stop(3, n.3)
   unpack r.4 Named #0(t.5: obj, x.6: float)
@@ -374,7 +374,7 @@ fn main() -> unit {{
 fn make(u.0: unit) -> {t} {{
   let a.1: obj = const \"he\"
   let b.2: obj = const \"llo\"
-  let s.3: obj = extern \"core.Prelude.++\"(a.1, b.2)
+  let s.3: obj = extern core.Prelude.++(a.1, b.2)
   let p.4: {t} = con (,,) #0(4611686018427387904, 2.5, s.3)
   return p.4
 }}

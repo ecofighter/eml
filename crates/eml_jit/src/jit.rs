@@ -1752,7 +1752,7 @@ fn entry$main(t.0: int) -> unit {
         fn door() {
             let text = "\
 entry entry$main
-fn \"std.Async.resume_task\"(k.0: tobj, w.1: int) -> unit {
+fn std.Async.resume_task(k.0: tobj, w.1: int) -> unit {
   decref k.0
   return ()
 }

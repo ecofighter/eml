@@ -573,11 +573,11 @@ fn boxing_converts_extern_tobj_boundaries() {
     let text = "\
 entry read
 fn read(a.0: obj, i.1: int) -> int {
-  let x.2: int = extern \"std.Array.get\"(a.0, i.1)
+  let x.2: int = extern std.Array.get(a.0, i.1)
   return x.2
 }
 fn fill(n.0: int, v.1: int) -> obj {
-  let a.2: obj = extern \"std.Array.make\"(n.0, v.1)
+  let a.2: obj = extern std.Array.make(n.0, v.1)
   return a.2
 }
 ";

@@ -273,9 +273,9 @@ fn one_row_functions() -> String {
         };
         let n = row.params.len();
         text += &format!(
-            "fn r{i}({}) -> {ret} {{\n  let r.{n}: {ret} = extern \"{}\"({})\n  return r.{n}\n}}\n",
+            "fn r{i}({}) -> {ret} {{\n  let r.{n}: {ret} = extern {}({})\n  return r.{n}\n}}\n",
             params.join(", "),
-            row.name,
+            eml_lir::syntax::function_name(row.name),
             args.join(", "),
             ret = repr_text(ret),
         );

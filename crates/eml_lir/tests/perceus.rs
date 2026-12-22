@@ -1289,12 +1289,12 @@ fn a_variable_lent_and_consumed_by_one_statement_is_dupped() {
         "\
 entry f
 fn f(b.0: obj) -> obj {
-  let r.1: obj = extern \"std.Bytes.append_slice\"(0, 1, b.0, b.0)
+  let r.1: obj = extern std.Bytes.append_slice(0, 1, b.0, b.0)
   return r.1
 }
 fn g(b.0: obj) -> obj {
-  let r.1: obj = extern \"std.Bytes.append_slice\"(0, 1, b.0, b.0)
-  let s.2: obj = extern \"std.Bytes.append_slice\"(0, 1, b.0, r.1)
+  let r.1: obj = extern std.Bytes.append_slice(0, 1, b.0, b.0)
+  let s.2: obj = extern std.Bytes.append_slice(0, 1, b.0, r.1)
   return s.2
 }
 ",
@@ -1325,12 +1325,12 @@ fn perceus_leaves_a_borrowed_extern_argument_owned() {
         "\
 entry again
 fn again(a.0: obj) -> obj {
-  let x.1: tobj = extern \"std.Array.get\"(a.0, 0)
-  let b.2: obj = extern \"std.Array.set\"(a.0, 1, x.1)
+  let x.1: tobj = extern std.Array.get(a.0, 0)
+  let b.2: obj = extern std.Array.set(a.0, 1, x.1)
   return b.2
 }
 fn last(a.0: obj) -> tobj {
-  let x.1: tobj = extern \"std.Array.get\"(a.0, 0)
+  let x.1: tobj = extern std.Array.get(a.0, 0)
   return x.1
 }
 ",
@@ -1594,7 +1594,7 @@ fn a_reader_of_a_borrowed_parameter_gets_no_rc_instruction() {
         "\
 entry len
 fn len(borrowed s.0: obj) -> int {
-  let n.1: int = extern \"std.String.byte_length\"(s.0)
+  let n.1: int = extern std.String.byte_length(s.0)
   return n.1
 }
 fn twice(borrowed s.0: obj) -> int {
@@ -1676,7 +1676,7 @@ layout Option { None, Some(tobj) }
 entry first
 fn first(borrowed p.0: obj) -> obj {
   unpack p.0 Pair #0(a.1: obj, b.2: obj)
-  let n.3: int = extern \"std.String.byte_length\"(b.2)
+  let n.3: int = extern std.String.byte_length(b.2)
   return a.1
 }
 fn get(borrowed o.0: tobj, d.1: tobj) -> tobj {
@@ -1726,8 +1726,8 @@ b1:
 b2:
   jump b3(t.2)
 b3(borrowed u.3: obj):
-  let n.4: int = extern \"std.String.byte_length\"(u.3)
-  let m.5: int = extern \"std.String.byte_length\"(s.1)
+  let n.4: int = extern std.String.byte_length(u.3)
+  let m.5: int = extern std.String.byte_length(s.1)
   let r.6: int = extern \"core.Prelude.Num Int.+\"(n.4, m.5)
   return r.6
 }
@@ -1781,7 +1781,7 @@ fn a_field_lent_by_a_call_that_consumes_its_owner_is_dupped() {
 layout Pair { Pair(obj, obj) }
 entry g
 fn g(p.0: obj, borrowed s.1: obj) -> int {
-  let n.2: int = extern \"std.String.byte_length\"(s.1)
+  let n.2: int = extern std.String.byte_length(s.1)
   return n.2
 }
 fn f(p.0: obj) -> int {
@@ -1817,7 +1817,7 @@ fn a_call_lending_an_owned_variable_is_followed_by_a_decref() {
         "\
 entry len
 fn len(borrowed s.0: obj) -> int {
-  let n.1: int = extern \"std.String.byte_length\"(s.0)
+  let n.1: int = extern std.String.byte_length(s.0)
   return n.1
 }
 fn last(t.0: obj) -> int {
@@ -1858,7 +1858,7 @@ fn a_held_owner_of_a_field_lent_to_a_call_is_resolved_before_it() {
 layout Pair { Pair(obj, obj) }
 entry len
 fn len(borrowed s.0: obj) -> int {
-  let n.1: int = extern \"std.String.byte_length\"(s.0)
+  let n.1: int = extern std.String.byte_length(s.0)
   return n.1
 }
 fn f(o.0: obj) -> int {
