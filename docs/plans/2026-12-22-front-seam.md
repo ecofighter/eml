@@ -456,6 +456,8 @@ Fableの検証の条件(G-n)を、実行の計画で次のように読み替え�
 | D-F7 | `eml_extern::text::{quote, unquote}`と`eml_extern::text()` | externの行は`eml_extern::text::rows()` | 名前がぶつかる |
 | D-F8 | G-26: 新しいcrateの辺は`eml_syntax → eml_extern`だけ | さらに`eml_cli → eml_extern`(feature `core`の下)。`nix/crate-graph.sh`の表にある | フレームの文字列を`quote`と`unquote`で書き読みする(`seam.rs`)。綴りの規則を持つ唯一のcrateから引く |
 | D-F9 | D-1: `FrontEnd::request`ごとに1つの一時ディレクトリ`{temp}/eml-front-{pid}-{nanos}[-n]` | 回ごとに1つ。同じ名前の規則、0700、3つのファイル、パイプなし、戻るときに消すことは同じ。`fresh()`(回ごとにファイルを消して作り直す)をなくす | 最後の検討のC-1。名前を使い回さないので、前の回の子が残したプロセスがこの回のファイルに届かず、Windowsで消した名前が残ってこの回の`create_new`が`Write`になることもない。利用者と決めた(2026-12-22) |
+| D-F10 | G-7: `read`はどの入力にも返り、`Trusted::new`は`read`が返すどのプログラムにも返る | 構造体の形の深さを16(`MAX_STRUCT_DEPTH`)までにする。`read`は17段目を中へ降りる前に断り、translateはそれより深い型を`obj`の箱にする(core-ir.mdの「構造体にする型」)。直接の道でも、深い型を持つプログラムの表現が変わる | 最終のレビューのN-1。形の深さについての再帰を、パスとverifierとreadで抑えるため。Fableの裁定で決めた(2026-12-22)。`eml_lir`と`eml_core_ir`に触れるので、Closeで`bench/run.sh`、`bench/heap.sh`、`bench/scripts.sh`、`bench/compile.sh`、`bench/compiler.sh`を流す |
+| D-F11 | C-2と§5の「下ろし」: 受け入れたプログラムの下ろしでpanicしない | verifierの新しい規則: 関数の引数と`rets`、ブロックの引数、配置のコンストラクタのフィールド、`apply`の引数は32,768(`MAX_LIST`)個まで(lir.mdの「verifier」)。エフェクトの数はセッションのものなので、`lower::check`が65,535個を超えるプログラムを誤り(`Failure::Effects`)で断る。D-7の2つの直し方(verifierの規則と誤りの戻り)を、それぞれ当てはまる所に使う | 再レビューのM-A。Craneliftはブロックの引数と命令の結果に16ビットで番号を振り、debugではpanicし、releaseでも結果が多すぎればpanicし、ブロックの引数の番号は黙って折り返す。下ろしが自分の引数を足すので、上限は65,536の半分にする。Fableの裁定で決めた(2026-12-22)。T-9がこれに伴うテストの変更である |
 
 ## 6. 適合の条件
 
