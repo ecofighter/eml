@@ -6,7 +6,7 @@ use std::fmt;
 use eml_heap::{ArithFault, Fault, HeapError, Stop};
 
 use crate::cells::CellFault;
-pub use crate::cells::CodeAt;
+pub use crate::cells::{CodeAt, Slot, Trace};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RunFault {
@@ -93,51 +93,6 @@ pub struct SourceLocation {
 /// 記録の枠の数。内側の`TRACE_SLOTS - TRACE_SLOTS / 4`枠と、外側の`TRACE_SLOTS / 4`枠である
 /// (docs/spec/native.mdの「バックトレース」)。
 pub const TRACE_SLOTS: usize = 64;
-
-/// 記録の枠1つ。戻り先の番地`ra`と、それが続けて現れた回数`times`である。`ra == 0`はフレームを省いた印で、コードの
-/// 番地は0にならない。番地は比べるだけで、参照外しはしない。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Slot {
-    pub ra: usize,
-    pub times: u32,
-}
-
-impl Slot {
-    /// フレームを省いた印。
-    pub const MARK: Slot = Slot { ra: 0, times: 0 };
-
-    pub fn is_mark(&self) -> bool {
-        self.ra == 0
-    }
-}
-
-/// 捕まえない失敗で記録した、まだ解いていないバックトレース。枠は内側から順に並び、印を含む。`open`は、親のフレームを
-/// まだ足していないことを表す (docs/spec/native.mdの「バックトレース」)。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Trace {
-    slots: Vec<Slot>,
-    open: bool,
-}
-
-impl Trace {
-    /// 親のフレームまで届いた記録。印でない枠がなければ`None`である。空の記録は置かない決まりのためである。
-    pub fn closed(slots: Vec<Slot>) -> Option<Trace> {
-        slots
-            .iter()
-            .any(|slot| !slot.is_mark())
-            .then_some(Trace { slots, open: false })
-    }
-
-    /// 内側から順の枠。
-    pub fn slots(&self) -> &[Slot] {
-        &self.slots
-    }
-
-    /// 親のフレームをまだ足していないか。
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-}
 
 /// 解いたバックトレースの1行。
 #[derive(Debug, Clone, PartialEq, Eq)]

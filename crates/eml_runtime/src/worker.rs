@@ -13,7 +13,7 @@ use crate::enter::{FATAL_RECORDED, Fatal};
 use crate::image::CRow;
 use crate::limits::Limits;
 use crate::loads::Loads;
-use crate::par::Latent;
+use crate::par::{Latent, Traces};
 
 /// コードの中の場所が分からない誤りの、関数の名前。
 pub(crate) const NATIVE_CODE: &str = "<native code>";
@@ -51,6 +51,15 @@ pub struct Worker<'t> {
     pub(crate) latent: Latent,
     /// 検査モードで数える昇格の数。`RunStats.promotions`になる。
     pub(crate) promotions: u64,
+    /// その場で動いた`par`の左の子のバックトレースのスタック (`par::Traces`の約束)。項の始め、昇格前のforkを残して
+    /// 戻った項の誤り (`returned`)、致命的な戻りで、検査モードのときに空にする。
+    pub(crate) traces: Traces,
+    /// 中断で戻った`par`の子か仕事のバックトレース。書くのは`par::boundary`の中断の道と、取られた右の子を待つjoin
+    /// (`wait_right`) と、左の子のトレースを取るjoin (`carry`) である。読む所 (`eml_rt_left`、`eml_rt_join`、仕事の
+    /// 項の底) は、どれも同じ道の上で先に書く所を通るので、前の値を読まない。仕事の項が`boundary`の後に内部の誤りで
+    /// 戻ると、値は次の項の始めまで残る。`traces`と同じ3つの所で、検査モードのときに空にする
+    /// (docs/spec/native.mdの「バックトレース」)。
+    pub(crate) aborted: Option<Box<Trace>>,
 }
 
 /// 底までの中断の理由 (docs/spec/native.mdの「externの失敗」)。
@@ -69,11 +78,13 @@ pub(crate) enum Bottom {
     },
 }
 
-/// 置いたpanicのメッセージの語と、それを最初に上げた位置。`at`が`None`なら、位置は上げる地点のものである。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 置いたpanicのメッセージの語と、それを最初に上げた位置。`at`が`None`なら、位置は上げる地点のものである。`trace`は
+/// `par`の子か仕事が運んできたバックトレースで、上げ直しが使う (docs/spec/native.mdの「バックトレース」)。
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Parked {
     pub(crate) message: Word,
     pub(crate) at: Option<CodeAt>,
+    pub(crate) trace: Option<Box<Trace>>,
 }
 
 /// 動いている項の冷たい状態。項の種類と、タスクの項ではそのセルと、項が預けた終わり方である
@@ -143,6 +154,8 @@ impl<'t> Worker<'t> {
             shown: None,
             latent: Latent::new(),
             promotions: 0,
+            traces: Vec::new(),
+            aborted: None,
         }
     }
 
@@ -292,17 +305,24 @@ impl Worker<'_> {
 ///   未定義の動作にはならない
 pub unsafe fn park_panic<M: Mode>(ctx: &mut Ctx<M>, message: Word) {
     // SAFETY: 呼ぶ側の約束
-    unsafe { park_carried(ctx, message, None) };
+    unsafe { park_carried(ctx, message, None, None) };
 }
 
-/// `park_panic`と同じだが、panicは`at`で最初に上がったものである。上げ直しても、その位置を保つ
-/// (docs/spec/native.mdの「externの失敗」)。
+/// `park_panic`と同じだが、panicは`at`で最初に上がったもので、`trace`はそこで記録したバックトレースである。上げ直しても、
+/// その位置を保つ (docs/spec/native.mdの「externの失敗」、「バックトレース」)。
 ///
 /// # Safety
 /// `park_panic`と同じ。
-pub unsafe fn park_carried<M: Mode>(ctx: &mut Ctx<M>, message: Word, at: Option<CodeAt>) {
+pub unsafe fn park_carried<M: Mode>(
+    ctx: &mut Ctx<M>,
+    message: Word,
+    at: Option<CodeAt>,
+    trace: Option<Box<Trace>>,
+) {
     // SAFETY: 呼ぶ側の約束
-    let previous = unsafe { of(ctx) }.panic.replace(Parked { message, at });
+    let previous = unsafe { of(ctx) }
+        .panic
+        .replace(Parked { message, at, trace });
     debug_assert!(previous.is_none(), "a panic was already parked");
     let previous = ctx.set_fault(Fault::Engine);
     debug_assert!(previous.is_none(), "a fault was already parked");

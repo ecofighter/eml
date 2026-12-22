@@ -5,13 +5,14 @@
 
 use std::mem::MaybeUninit;
 
-use eml_heap::{BEAT, Ctx, IDLE, Mode, Word, layout};
-use eml_sched::error::{CodeAt, RunFault};
+use eml_heap::{BEAT, Ctx, IDLE, Mode, Stop, Word, layout};
+use eml_sched::error::{CodeAt, RunFault, Trace};
 use eml_sched::fork;
 use eml_sched::job::End;
 
 use crate::enter::{Fatal, Raise};
 use crate::limits::{self, Limit};
+use crate::trace;
 use crate::worker::{self, Bottom, Worker};
 
 /// forkからjoinまでの記録。親の`evv`の参照を1つ持つ。昇格前の間は右の子の閉包`g`の参照も1つ持ち、昇格か
@@ -156,6 +157,31 @@ impl Latent {
     }
 }
 
+/// その場で動いた左の子のバックトレースのスタック。項目は記録のアドレスと、左の子が記録したバックトレースである。
+/// 中身は、走っている項の、左がpanicしてまだjoinしていない記録で、入れ子の順に並ぶ。トレースを持たない左の子は
+/// 積まない。生成したコードは致命的な道のほかでは同じ記録で`eml_rt_left`、`eml_rt_join`の順に呼び、項は入れ子に
+/// ならない (`Latent`の約束) ので、joinするとき自分の項目はいちばん上にある。致命的な戻りと項の始めは、`Latent`と
+/// 同じ所で検査モードのときに空にする。積むのは検査モードの記録だけなので、releaseモードではいつも空である
+/// (docs/spec/native.mdの「バックトレース」)。
+pub(crate) type Traces = Vec<(usize, Box<Trace>)>;
+
+/// joinが受けた右の子の終わり。`End`と同じ形だが、バックトレースは`worker.aborted`に置き、ここには持たない。
+/// `Drop`を持たない値にして、panicしないjoinの道に後始末の命令を足さないためである。
+#[derive(Debug, PartialEq, Eq)]
+enum Right {
+    Value(Word),
+    Panic { message: Word, at: Option<CodeAt> },
+}
+
+impl Right {
+    /// 終わりの語。値か、メッセージの語である。
+    fn word(&self) -> Word {
+        match self {
+            Right::Value(word) | Right::Panic { message: word, .. } => *word,
+        }
+    }
+}
+
 /// エントリが受け取った記録のアドレス。
 fn record_of(record: *const Word) -> *mut Record {
     record.cast::<Record>().cast_mut()
@@ -163,7 +189,7 @@ fn record_of(record: *const Word) -> *mut Record {
 
 /// 子か仕事が戻った後の境目 (docs/spec/native.mdの「`par`」)。子は空の`evv`で、yieldの途中でなく戻るか、捕まえる
 /// ハンドラのない`Panic`の底までの中断で戻る。前者では`None`を返す。後者では中断を終えて`evv`を空にし、理由を取って、
-/// メッセージの語と最初に上げた位置を返す。メッセージを持たない失敗では、その文言の文字列を今のID、つまり子が
+/// メッセージの語と最初に上げた位置を返す。記録したバックトレースは`worker.aborted`に置く。メッセージを持たない失敗では、その文言の文字列を今のID、つまり子が
 /// 動いたIDの下で作る。どちらの場合も、後の`switch_task`の前提が成り立つ。ほかの戻り (`exit`の中断、空でない
 /// `evv`) は内部の誤りで、子がその場で動いたかによらず、runを終える。手書きのLIRだけがそこへ着く。前提がこれに
 /// 頼るので、どのビルドでも確かめる。
@@ -202,7 +228,10 @@ unsafe fn aborted<M: Mode>(
 ) -> Result<Option<(Word, Option<CodeAt>)>, RunFault> {
     // 子の中の`exit`は、その場で動いた子でも取られた子でも、runを終える`exit`にしない
     let Some(Bottom::Panic {
-        fault, message, at, ..
+        fault,
+        message,
+        at,
+        trace,
     }) = worker
         .bottom
         .take_if(|bottom| matches!(bottom, Bottom::Panic { .. }))
@@ -221,6 +250,9 @@ unsafe fn aborted<M: Mode>(
     }
     // panicを捕まえる節に渡す文言と同じものを作る (`eml_rt_failed`)
     let message = message.unwrap_or_else(|| ctx.fresh_string(&fault.to_string()));
+    // バックトレースは戻り値に入れず、workerに置く。戻り値に`Drop`を持つ値を入れると、panicしないforkの道の
+    // 命令が増えるためである。置いたものは、この境目を受けた腕がすぐ取る (`Worker.aborted`)
+    worker.aborted = trace;
     Ok(Some((message, at)))
 }
 
@@ -391,6 +423,10 @@ crate::entries::table! {
                     (&raw mut (*at).left_function).write(function);
                     (&raw mut (*at).left_site).write(site);
                 }
+                // 記録に空きはないので、バックトレースはjoinまでworkerのスタックで持つ (`Traces`の約束)
+                if let Some(trace) = worker.aborted.take() {
+                    worker.traces.push((at.addr(), trace));
+                }
             }
             Err(fault) => return Err(worker.keep(worker.error_at(fault, None))),
         }
@@ -465,8 +501,9 @@ crate::entries::table! {
         // 右の子の終わりは、その場で動いた子でも取られた子でも同じ形にする。だから下の移し戻しと手放しは、子が
         // どこで動いたかによらず同じ物体に触れる (docs/spec/native.mdの「`par`」)
         let right = match (state, carried) {
-            (CHILD | PARENT, None) => End::Value(r),
-            (CHILD | PARENT, Some((message, at))) => End::Panic { message, at },
+            (CHILD | PARENT, None) => Right::Value(r),
+            // バックトレースは`boundary`が置いた`worker.aborted`に残し、`carry`の所で取る
+            (CHILD | PARENT, Some((message, at))) => Right::Panic { message, at },
             (PROMOTED, None) if r == Word::UNIT => {
                 // 右の子はほかのworkerが取った。`eml_rt_left`はIDを切り替えていない。待つ間、輪の昇格前のforkは
                 // ほかのworkerから見えないまま止まる。生成したコードの形では、そういうforkは残っていないので、
@@ -476,8 +513,8 @@ crate::entries::table! {
                 }
                 // SAFETY: 呼ぶ側の約束。昇格が書いた欄である
                 let serial = unsafe { (&raw const (*at).serial).read() };
-                match fork::wait_join(&mut worker.core, serial) {
-                    Ok(moved) => moved.into_end(),
+                match wait_right(worker, serial) {
+                    Ok(right) => right,
                     // 記録の`evv`と左の子のメッセージは、フレームとともに切られ、手放さない
                     Err(stop) => return Err(fail(worker, RunFault::Stopped(stop))),
                 }
@@ -543,11 +580,11 @@ crate::entries::table! {
             // SAFETY: 呼ぶ側の約束。左の子がpanicしたので、位置の2つの欄は`eml_rt_left`が書いた
             let from = unsafe { left_at(at) };
             // SAFETY: 呼ぶ側の約束。終わりの語は親の局所の値で、メッセージは記録が持つ左の子の文字列である
-            return unsafe { carry(ctx, word, left, from) };
+            return unsafe { carry(ctx, word, left, from, at.addr()) };
         }
-        if let End::Panic { at, .. } = right {
+        if let Right::Panic { at, .. } = right {
             // SAFETY: 呼ぶ側の約束。`l`は親のIDの下で動いた左の子の結果で、`word`は親の局所に移し戻したメッセージである
-            return unsafe { carry(ctx, l, word, at) };
+            return unsafe { carry(ctx, l, word, at, 0) };
         }
         let first = layout::data_first(2, false);
         let built = {
@@ -566,13 +603,31 @@ crate::entries::table! {
     }
 }
 
+/// ほかのworkerが取った右の子の終わりを待ち、joinの`Right`にする。バックトレースは、その場で動いた子と同じく
+/// `worker.aborted`に移す。`Drop`を持つ`End`をjoinのフレームに置かないよう、外に出す。
+#[cold]
+#[inline(never)]
+fn wait_right(worker: &mut Worker<'_>, serial: u64) -> Result<Right, Stop> {
+    let right = match fork::wait_join(&mut worker.core, serial)?.into_end() {
+        End::Value(word) => Right::Value(word),
+        End::Panic { message, at, trace } => {
+            worker.aborted = trace;
+            Right::Panic { message, at }
+        }
+    };
+    Ok(right)
+}
+
 /// 子がpanicした`par`のjoinの終わり。もう一方の子の語`other`を、何かを置く前に手放す。手放しがヒープの誤りなら、
-/// 何も置いていないので、その誤りを致命的な道へ渡せる。そのうえでメッセージを最初に上げた位置とともに置く
-/// (docs/spec/native.mdの「`par`」)。panicしないforkの道に命令を足さないよう、外に出す。
+/// 何も置いていないので、その誤りを致命的な道へ渡せる。そのうえでメッセージを最初に上げた位置とバックトレースとともに
+/// 置く。`left`が記録のアドレスなら、panicしたのは左の子で、そのバックトレースはworkerのスタックから取る。右の子も
+/// panicしていれば、そのバックトレースは捨てる。0なら右の子のもので、`worker.aborted`から取る。記録のアドレスは0に
+/// ならない (docs/spec/native.mdの「`par`」、「バックトレース」)。panicしないforkの道に命令を足さないよう、外に出す。
 ///
 /// # Safety
 /// `eml_rt_join`の呼ぶ側の約束が成り立ち、`ctx`は親のIDの下にある。`other`と`message`は親の局所の値で、ここがその
-/// 参照を1つずつ持つ。`message`は生きている文字列である。joinに入ってから何も置いていない。
+/// 参照を1つずつ持つ。`message`は生きている文字列である。joinに入ってから何も置いていない。呼ぶ側は、`ctx.runtime`
+/// から作ったworkerの借用をこの呼び出しの後に使わない。
 #[cold]
 #[inline(never)]
 unsafe fn carry<M: Mode>(
@@ -580,11 +635,22 @@ unsafe fn carry<M: Mode>(
     other: Word,
     message: Word,
     at: Option<CodeAt>,
+    left: usize,
 ) -> Result<Word, Fatal> {
     // SAFETY: 呼ぶ側の約束
     unsafe { ctx.heap_mut().decref(other) }.map_err(|error| error.park(ctx))?;
+    let trace = {
+        // SAFETY: 呼ぶ側の約束。この借用はこのブロックで終わる
+        let worker = unsafe { worker::of(ctx) };
+        if left == 0 {
+            worker.aborted.take()
+        } else {
+            worker.aborted = None;
+            trace::take_own(&mut worker.traces, left)
+        }
+    };
     // SAFETY: 呼ぶ側の約束。メッセージの参照はworkerの構造体へ移る
-    unsafe { worker::park_carried(ctx, message, at) };
+    unsafe { worker::park_carried(ctx, message, at, trace) };
     Ok(Word::UNIT)
 }
 
@@ -782,7 +848,7 @@ mod tests {
             unsafe {
                 let fault = (*c).take_fault();
                 let parked = (*(*c).runtime().cast::<Worker<'_>>()).panic.take();
-                if let Some(parked) = parked {
+                if let Some(parked) = &parked {
                     (*c).heap_mut().decref(parked.message).unwrap();
                 }
                 (fault, parked)
@@ -825,7 +891,8 @@ mod tests {
                             Some(Fault::Engine),
                             Some(Parked {
                                 message: left,
-                                at: at(2)
+                                at: at(2),
+                                trace: None
                             })
                         )
                     );
@@ -1146,6 +1213,67 @@ mod stands {
                 Word::UNIT,
                 (Some(Fault::Engine), Some(("right".to_string(), at)))
             ))
+        );
+    }
+
+    /// 2つのworkerで、worker 1が取った右の子のバックトレースは、仕事の項の底で開き、終わりに入ってjoinへ届く。joinは
+    /// それをpanicとともに置く。上げ直しが親のフレームを足す (docs/spec/native.mdの「バックトレース」)。
+    #[test]
+    fn a_stolen_child_trace_arrives_open() {
+        use eml_sched::error::{Slot, Trace};
+
+        use crate::worker::Bottom;
+
+        let slots = vec![Slot { ra: 0x40, times: 1 }];
+        let taken = crate::exec::tasks::Latch::default();
+        let seen = Mutex::new(None);
+        let main = Stand::raw(|ctx, _| {
+            let mut slot = [0u64; WORDS];
+            let record: *const Word = (&raw mut slot).cast();
+            // SAFETY: `a_left_panic_in_place`と同じ。workerの構造体の借用は文の中で終わる
+            let found = unsafe {
+                let g = (*ctx).heap_mut().alloc_data(0, 0, 0, false);
+                eml_rt_fork(ctx, g, record);
+                eml_rt_flush(ctx);
+                taken.wait();
+                let l = (*ctx).heap_mut().alloc_data(RIGHT, 0, 0, false);
+                let g2 = eml_rt_left(ctx, record);
+                let joined = eml_rt_join(ctx, l, g2, TAG, record);
+                let trace = (*(*ctx).runtime().cast::<Worker<'_>>())
+                    .panic
+                    .as_mut()
+                    .and_then(|parked| parked.trace.take());
+                let _ = parked(ctx);
+                (
+                    joined,
+                    trace.map(|trace| (trace.is_open(), trace.slots().to_vec())),
+                )
+            };
+            *seen.lock().unwrap() = Some(found);
+        });
+        let job = Stand::new(|ctx, worker, argv| {
+            let _opens = Opens(vec![&taken]);
+            // SAFETY: `job`の`Door`の`argv[0]`は仕事の閉包で、項がその参照を1つ持つ。閉包を手放し、`eml_rt_failed`の
+            // 底までの中断を始める腕の代わりに理由を置いて中断を始め、後始末の仮の値`()`を書く
+            unsafe {
+                ctx.heap_mut().decref(argv.read()).unwrap();
+                let message = ctx.fresh_string("right");
+                worker.bottom = Some(Bottom::Panic {
+                    fault: Fault::Engine,
+                    message: Some(message),
+                    at: None,
+                    trace: Trace::closed(slots.clone()).map(Box::new),
+                });
+                ctx.exit_abort().unwrap();
+                argv.write(Word::UNIT);
+            }
+        });
+        // SAFETY: 代役は今作った物体だけをエントリとrunに渡す
+        let ran = unsafe { run(main.door(), Some(job.door()), 2) };
+        assert!(ran.is_ok(), "{ran:?}");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            Some((Word::UNIT, Some((true, slots.clone()))))
         );
     }
 

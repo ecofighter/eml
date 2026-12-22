@@ -1,10 +1,14 @@
 //! debugモードの捕まえない失敗のバックトレース (docs/spec/native.mdの「バックトレース」)。JITしたコードを動かすので、
 //! Miriでは流さない。
 #![cfg(not(miri))]
+use std::sync::Arc;
+
+use eml_heap::{Control, Limits};
 use eml_io::Clock;
 use eml_jit::NativeSession;
 use eml_runtime::image::Census;
 use eml_runtime::{CompileMode, RunConfig, RuntimeError};
+use eml_sched::config::Sched;
 use eml_test_support::{ENTRY_PATH, capture, link, lir, lir_inputs, on_run_thread};
 
 use crate::common::native::execute;
@@ -153,4 +157,99 @@ main () = println (show (helper 1000))
     assert!(lines[deep + 1].starts_with("  at helper "), "{trace}");
     assert!(lines[deep + 2].starts_with("  at main "), "{trace}");
     assert!(!trace.contains("..."), "{trace}");
+}
+
+/// `source`を、workerが1つで`Sched::InOrder`のdebugモードで流し、そのバックトレース。`par`の右の子はどれもその場で動く。
+fn trace_on_one_worker(source: &str) -> String {
+    let program = lir(source);
+    let mut config = config(CompileMode::Debug).with_sched(Sched::InOrder);
+    config.control = Arc::new(Control::new(Limits {
+        workers: 1,
+        ..Limits::default()
+    }));
+    let (_, result) = execute(&program, &config);
+    result
+        .expect_err("the program fails")
+        .backtrace()
+        .expect("the error has a backtrace")
+        .to_string()
+}
+
+/// その場で動いた左の子の`Panic`は、子のフレームから親のフレームまでを書く。子の閉包の呼び出しは末尾呼び出しでないので、
+/// そのフレームも残る。
+#[test]
+fn an_in_place_left_child_lists_its_frames_and_its_parents() {
+    let source = "\
+import std.Par
+
+boom : Int -> <Panic> Int
+boom n = if n == 0 then panic \"left\" else 1 + boom (n - 1)
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let (a, b) = Par.par (fn () -> boom 3 + 1) (fn () -> 2)
+  println (show (a + b))
+";
+    let trace = trace_on_one_worker(source);
+    let lines: Vec<&str> = trace.lines().collect();
+    assert!(lines[0].starts_with("  at boom ("), "{trace}");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("  at main.<fn> (")),
+        "{trace}"
+    );
+    assert!(lines.last().unwrap().starts_with("  at main ("), "{trace}");
+}
+
+/// その場で動いた右の子の`Panic`も、子のフレームから親のフレームまでを書く。
+#[test]
+fn an_in_place_right_child_lists_its_frames_and_its_parents() {
+    let source = "\
+import std.Par
+
+boom : Int -> <Panic> Int
+boom n = if n == 0 then panic \"right\" else 1 + boom (n - 1)
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let (a, b) = Par.par (fn () -> 1) (fn () -> boom 3 + 1)
+  println (show (a + b))
+";
+    let trace = trace_on_one_worker(source);
+    let lines: Vec<&str> = trace.lines().collect();
+    assert!(lines[0].starts_with("  at boom ("), "{trace}");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("  at main.<fn> (")),
+        "{trace}"
+    );
+    assert!(lines.last().unwrap().starts_with("  at main ("), "{trace}");
+}
+
+/// 両方の子がpanicすれば左の子のものが勝ち、バックトレースも左の子のものである。
+#[test]
+fn a_left_panic_keeps_its_own_trace_when_both_children_panic() {
+    let source = "\
+import std.Par
+
+lefty : Int -> <Panic> Int
+lefty n = if n == 0 then panic \"left\" else 1 + lefty (n - 1)
+
+righty : Int -> <Panic> Int
+righty n = if n == 0 then panic \"right\" else 1 + righty (n - 1)
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let (a, b) = Par.par (fn () -> lefty 3) (fn () -> righty 3)
+  println (show (a + b))
+";
+    let trace = trace_on_one_worker(source);
+    assert!(trace.starts_with("  at lefty ("), "{trace}");
+    assert!(!trace.contains("righty"), "{trace}");
+    assert!(
+        trace.lines().last().unwrap().starts_with("  at main ("),
+        "{trace}"
+    );
 }

@@ -5,7 +5,7 @@
 
 use std::collections::VecDeque;
 
-use eml_sched::error::Slot;
+use eml_sched::error::{Slot, TRACE_SLOTS, Trace};
 
 /// たどる記録の数の上限。これより深い鎖は、印で終わる。
 pub(crate) const MAX_RECORDS: usize = 4_000_000;
@@ -121,6 +121,24 @@ impl Kept {
     }
 }
 
+/// joinする記録`record`の左の子のバックトレース。スタックのいちばん上がこの記録のものなら取り、違えば何も取らない
+/// (`par::Traces`の約束)。
+pub(crate) fn take_own(traces: &mut Vec<(usize, Box<Trace>)>, record: usize) -> Option<Box<Trace>> {
+    traces
+        .pop_if(|(key, _)| *key == record)
+        .map(|(_, trace)| trace)
+}
+
+/// 開いたトレース`trace`に親のフレームを足して閉じる。印を1つ置き、`outer`に残りの枠の数を渡してたどった枠を続ける。
+/// 残りの枠は印でない枠だけを数え、`TRACE_SLOTS`を超えた記録には0を渡す (docs/spec/native.mdの「バックトレース」)。
+pub(crate) fn close(trace: Trace, outer: impl FnOnce(usize) -> Vec<Slot>) -> Option<Trace> {
+    let kept = trace.slots().iter().filter(|slot| !slot.is_mark()).count();
+    let mut slots = trace.into_slots();
+    slots.push(Slot::MARK);
+    slots.extend(outer(TRACE_SLOTS.saturating_sub(kept)));
+    Trace::closed(slots)
+}
+
 /// 生きているスタックの範囲`[lo, hi)`の語を、1語ずつasmのロードで読む読み手。範囲の外とそろわない番地は読まない。
 #[cfg(all(
     not(miri),
@@ -169,8 +187,6 @@ impl Words for Live {
 
 #[cfg(test)]
 mod tests {
-    use eml_sched::error::{Slot, TRACE_SLOTS};
-
     use super::*;
 
     /// `base`から並ぶ語の列で読む`Words`。番地は数で、記憶を指さない。
@@ -302,6 +318,67 @@ mod tests {
                 0x40
             })
         }
+    }
+
+    /// 開いたトレース。
+    fn open(slots: Vec<Slot>) -> Trace {
+        Trace::closed(slots).unwrap().into_open()
+    }
+
+    #[test]
+    fn a_join_takes_the_trace_of_its_own_record() {
+        let mut traces = vec![
+            (0x200, Box::new(open(vec![slot(0x40)]))),
+            (0x100, Box::new(open(vec![slot(0x50)]))),
+        ];
+        let taken = take_own(&mut traces, 0x100).map(|trace| trace.slots().to_vec());
+        assert_eq!(taken, Some(vec![slot(0x50)]));
+        assert_eq!(traces.len(), 1);
+    }
+
+    /// いちばん上がほかの記録のものなら、その下に同じ記録があっても取らない。
+    #[test]
+    fn a_join_of_another_record_takes_nothing() {
+        let mut traces = vec![
+            (0x100, Box::new(open(vec![slot(0x40)]))),
+            (0x200, Box::new(open(vec![slot(0x50)]))),
+        ];
+        assert!(take_own(&mut traces, 0x100).is_none());
+        assert!(take_own(&mut Vec::new(), 0x100).is_none());
+        assert_eq!(traces.len(), 2);
+    }
+
+    #[test]
+    fn appending_to_an_open_trace_puts_a_mark_first() {
+        let stack = chain(&[0x60, 0x70]);
+        let closed = close(open(vec![slot(0x40), slot(0x50)]), |room| {
+            assert_eq!(room, TRACE_SLOTS - 2);
+            walk(&stack, BASE, BASE, STUB, room, all)
+        })
+        .unwrap();
+        assert!(!closed.is_open());
+        assert_eq!(
+            closed.slots(),
+            [slot(0x40), slot(0x50), Slot::MARK, slot(0x60), slot(0x70)]
+        );
+    }
+
+    /// 満ちた記録 (内側の48枠、印、外側の16枠、壊れた鎖の印) に足すときは、残りの枠を0として数え、引き算で溢れない。
+    /// 枠のないたどりは、親のフレームを落とした印だけを残す。
+    #[test]
+    fn appending_to_a_full_open_trace_leaves_no_room() {
+        let ras: Vec<usize> = (1..=200).map(|i| 0x100 * i).collect();
+        let mut full = walk(&chain(&ras), BASE, BASE, STUB, TRACE_SLOTS, all);
+        full.push(Slot::MARK);
+        assert_eq!(full.len(), TRACE_SLOTS + 2);
+        let stack = chain(&[0x60, 0x70]);
+        let closed = close(open(full.clone()), |room| {
+            assert_eq!(room, 0);
+            walk(&stack, BASE, BASE, STUB, room, all)
+        })
+        .unwrap();
+        full.extend([Slot::MARK, Slot::MARK]);
+        assert_eq!(closed.slots(), full);
     }
 
     #[test]

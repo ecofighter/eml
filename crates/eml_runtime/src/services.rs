@@ -2,7 +2,7 @@
 #![allow(unsafe_code)]
 
 use eml_heap::{ArithFault, BEAT, Ctx, Fault, IDLE, Mode, Raised, Stop, Word};
-use eml_sched::error::{CodeAt, RunFault, Trace, Trail};
+use eml_sched::error::{CodeAt, RunFault, Slot, TRACE_SLOTS, Trace, Trail};
 use eml_steps::limit::{self, Hit, Probe, Site};
 
 use crate::arch;
@@ -13,12 +13,13 @@ use crate::image::{
 };
 use crate::limits::{self, DEPTH_MESSAGE, IO_RESOURCE_LIMIT, Limit};
 use crate::par;
+use crate::trace;
 #[cfg(all(
     not(miri),
     any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))
 ))]
 use crate::trace::{Live, Words, walk};
-use crate::worker::{self, Bottom, Parked, Running, Worker};
+use crate::worker::{self, Bottom, Running, Worker};
 use eml_sched::error::RuntimeError;
 use eml_sched::job::Root;
 
@@ -114,15 +115,10 @@ crate::entries::table! {
             return Err(unsafe { worker::record(ctx, fault, at) });
         }
         // 上げ直したpanicは、最初に上げた位置を保つ (docs/spec/native.mdの「externの失敗」)
-        let at = match (&fault, worker.panic) {
+        let at = match (&fault, worker.panic.as_ref()) {
             (Fault::Engine, Some(parked)) => parked.at.or(at),
             _ => at,
         };
-        // 運んできた`par`の子のpanicの上げ直しは、今はたどらない (docs/spec/native.mdの「バックトレース」)
-        let carried = matches!(
-            (&fault, worker.panic),
-            (Fault::Engine, Some(Parked { at: Some(_), .. }))
-        );
         let (panic_effect, io_effect) = worker.raise_effects();
         let class = class(&fault, purity);
         let effect = match class {
@@ -143,41 +139,53 @@ crate::entries::table! {
             // SAFETY: 上と同じ。この借用は、下でバックトレースを作り終えるまでに終わる
             let (worker, inner) = unsafe { worker::split(ctx) };
             limits::settled(worker, inner);
+            // `par`の子か仕事が運んできたpanicの上げ直しは、子の記録を使う (docs/spec/native.mdの「バックトレース」)
+            let carried = match (&fault, worker.panic.as_mut()) {
+                (Fault::Engine, Some(parked)) if M::CHECKED => parked.trace.take(),
+                _ => None,
+            };
             let loads = worker.loads();
             // 捕まえないと分かるのはここだけで、フレームはまだ残り、巻き戻しは始まっていない。検査モードでだけたどり、
             // releaseモードは何も払わない (docs/spec/native.mdの「バックトレース」)
-            let trace = if M::CHECKED && !carried {
-                #[cfg(all(
-                    not(miri),
-                    any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))
-                ))]
-                {
-                    let sp = arch::stack_pointer();
-                    let lo = out.addr();
-                    if lo.is_multiple_of(8) && sp <= lo && lo.checked_add(32).is_some_and(|end| end <= jmp) {
+            let trace = if M::CHECKED {
+                // このフレームから`eml_enter`のstubまでを、`room`個の枠にたどる
+                let stack = |room: usize| -> Vec<Slot> {
+                    #[cfg(all(
+                        not(miri),
+                        any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))
+                    ))]
+                    {
+                        let sp = arch::stack_pointer();
+                        let lo = out.addr();
+                        if !(lo.is_multiple_of(8) && sp <= lo && lo.checked_add(32).is_some_and(|end| end <= jmp)) {
+                            return Vec::new();
+                        }
                         // SAFETY: `ctx.jmp`は、この呼び出しを囲む`eml_enter`の、このスレッドのバッファである (呼ぶ側の
                         // 約束で、`eml_rt_safepoint`と同じ)。だから、このスレッドのスタックの生きているフレームの中にある。
                         // `sp`は今のこのスレッドのスタックポインタである。項はスタックを切り替えないので、`[sp, jmp)`は、
                         // 今のフレームと生きている祖先の間にある、そのスタックの切れ目のない1つの部分である。`lo`がその
                         // 中にあることは確かめた
                         let live = unsafe { Live::new(lo, jmp) };
-                        live.word(lo).and_then(|start| {
-                            let stub = (jmp, jmp.saturating_add(size_of::<arch::JmpBuf>()));
-                            let keep = |ra: usize| loads.function(ra - 1).is_some();
-                            let room = eml_sched::error::TRACE_SLOTS;
-                            Trace::closed(walk(&live, start, lo + 32, stub, room, keep))
+                        let stub = (jmp, jmp.saturating_add(size_of::<arch::JmpBuf>()));
+                        let keep = |ra: usize| loads.function(ra - 1).is_some();
+                        live.word(lo).map_or_else(Vec::new, |start| {
+                            walk(&live, start, lo + 32, stub, room, keep)
                         })
-                    } else {
-                        None
                     }
-                }
-                #[cfg(not(all(
-                    not(miri),
-                    any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))
-                )))]
-                {
-                    let _ = (jmp, loads);
-                    None
+                    #[cfg(not(all(
+                        not(miri),
+                        any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))
+                    )))]
+                    {
+                        let _ = (jmp, loads, room);
+                        Vec::new()
+                    }
+                };
+                match carried {
+                    // その場で動いた子の記録は、親のフレームまで届いている
+                    Some(trace) if !trace.is_open() => Some(*trace),
+                    Some(trace) => trace::close(*trace, stack),
+                    None => Trace::closed(stack(TRACE_SLOTS)),
                 }
             } else {
                 None
@@ -508,7 +516,7 @@ mod tests {
                 // どちらの失敗でも`Ok`で戻るので、`eml_enter`の外でよい。どの借用も文の中で終わる
                 unsafe {
                     let message = (*c).fresh_string("boom");
-                    worker::park_carried(&mut *c, message, Some(carried));
+                    worker::park_carried(&mut *c, message, Some(carried), None);
                     let mut out = [Word::UNIT; 4];
                     let at = at_word(0, CAUSE_PANICS);
                     let class = eml_rt_failed::<Checked>(c, 0x80, at, out.as_mut_ptr());

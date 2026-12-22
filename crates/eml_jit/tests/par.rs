@@ -539,6 +539,70 @@ fn set(c.0: int, p.1: unit) -> tobj {
     }
 }
 
+/// ほかのworkerが取った右の子の捕まえない`Panic`のバックトレースは、子のフレーム、間を省いた印、`par`の文から上の
+/// 親のフレームの順に並ぶ。右の子を動かせるのはworker 1だけなので、取られた子の道を必ず通る。releaseモードの誤りは
+/// バックトレースを持たない (docs/spec/native.mdの「バックトレース」)。
+#[test]
+fn a_taken_right_child_lists_its_frames_a_gap_and_its_parents() {
+    let text = with_prelude(
+        "\
+fn main() -> unit {
+  let r.0: tobj = call body(()) @\"main.em\":1:1
+  tail call show_pair(r.0)
+}
+fn body(p.0: unit) -> tobj {
+  let c.1: int = extern std.Atomic.new(0)
+  let f.2: tobj = closure wait(c.1)
+  let g.3: tobj = closure set(c.1)
+  let t.4: obj = par (,) #0(f.2, g.3) @\"main.em\":2:2
+  return t.4
+}
+fn wait(c.0: int, p.1: unit) -> tobj {
+  let v.2: int = extern std.Atomic.load(c.0)
+  switch v.2 { 0 -> b1, _ -> b2 }
+b1:
+  tail call wait(c.0, ())
+b2:
+  let n.3: tobj = box 1
+  return n.3
+}
+fn set(c.0: int, p.1: unit) -> tobj {
+  let u.2: unit = extern std.Atomic.store(1, c.0)
+  let r.3: tobj = call raise_right(()) @\"main.em\":3:3
+  return r.3
+}
+fn raise_right(p.0: unit) -> tobj {
+  let m.1: obj = const \"right\"
+  let r.2: tobj = extern core.Prelude.panic(m.1) @\"main.em\":4:4
+  return r.2
+}
+",
+    );
+    let program = program(&text);
+    for mode in [CompileMode::Debug, CompileMode::Release] {
+        let config = RunConfig::new(Clock::virtual_time())
+            .with_mode(mode)
+            .with_control(Arc::new(Control::new(Limits {
+                workers: 2,
+                ..Limits::default()
+            })));
+        let error = execute(&program, &link(&program), &config, capture().into_ref())
+            .expect_err("the right child's panic is not caught");
+        let trace = error.backtrace().map(ToString::to_string);
+        let expected = (mode == CompileMode::Debug).then(|| {
+            [
+                "  at raise_right (main.em:4:4)",
+                "  at set (main.em:3:3)",
+                "  ...",
+                "  at body (main.em:2:2)",
+                "  at main (main.em:1:1)",
+            ]
+            .join("\n")
+        });
+        assert_eq!(trace, expected, "{mode:?}");
+    }
+}
+
 /// 子の`Panic`を親で上げるテストの補助の関数である。`try_message`は`f`を`Panic`のハンドラの下で呼び、捕まえたら
 /// メッセージを返す。`after`と`first`は2つのworkerで右の子を取らせる形で、`first`が`Atomic`の数を1にしてから`f`を
 /// 呼び、`after`はそれを待ってから`f`を呼ぶ。`after`を左の子にすると、右の子はworker 1が取るまで動かない。

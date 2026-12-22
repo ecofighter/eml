@@ -234,7 +234,7 @@ impl Words for Live   // addr % 8 == 0 && lo <= addr && addr + 8 <= hi のとき
 
 #### D-12: `par`の子からの運び(N6)
 
-- その場の右の子: `Bottom::Panic { .., trace }` → `par::boundary`と`aborted`は`(message, at, trace)`を返す → `End::Panic { message, at, trace }` → `carry` → `park_carried(message, at, trace)` → `Parked { message, at, trace }`。`Parked`は`Copy`でなくなるので、`eml_rt_failed`の`match (&fault, worker.panic)`は`worker.panic.as_ref()`を使う
+- その場の右の子: `Bottom::Panic { .., trace }` → `par::boundary`と`aborted`は前と同じく`(message, at)`を返し、トレースは`Worker.aborted`に置く(戻り値に`Drop`を持つ値を入れると、panicしないfork、left、joinの道に命令が増えるため) → joinは`Drop`を持たない`par.rs`の中の`Right::Panic { message, at }`を作る(取られた子の`End`は、冷たい`wait_right`が`Right`に変え、トレースを`Worker.aborted`へ移す) → `carry`が`Worker.aborted`を取る → `park_carried(message, at, trace)` → `Parked { message, at, trace }`。`Parked`は`Copy`でなくなるので、`eml_rt_failed`の`match (&fault, worker.panic)`は`worker.panic.as_ref()`を使う
 - その場の左の子: `Worker.traces: Vec<(usize, Box<Trace>)>`をスタックにする
   - `eml_rt_left`の`Panic`の腕は、トレースが`Some`なら`(記録のアドレス, trace)`を積む
   - `eml_rt_join`の左の`Panic`の腕は、いちばん上の鍵がこの記録のアドレスならそれを取り、左の文言と`at`と一緒に置く。違えば何も取らない
@@ -660,7 +660,7 @@ N6:
 ### N6: `par`の運び
 
 - 目的: `par`の子の`Panic`が、子のフレームと親のフレームを持つバックトレースを書く
-- 対象: `crates/eml_sched/src/cells.rs`(`End::Panic.trace`)、`crates/eml_runtime/src/worker.rs`(`Parked.trace`と`Copy`を外す、`park_carried(.., trace)`、`traces`)、`crates/eml_runtime/src/trace.rs`(取ることと足すこと)、`crates/eml_runtime/src/par.rs`(`boundary`、`aborted`、`carry`、`eml_rt_left`の`Panic`の腕、`eml_rt_join`の`Panic`の腕、不変条件の文)、`crates/eml_runtime/src/exec.rs`(仕事の底、`:286`、`:432`、`:596`で空にする)、`crates/eml_runtime/src/services.rs`(上げ直しの規則)、6.3のN6の文書
+- 対象: `crates/eml_sched/src/cells.rs`(`End::Panic.trace`)、`crates/eml_runtime/src/worker.rs`(`Parked.trace`と`Copy`を外す、`park_carried(.., trace)`、`traces`、`aborted`)、`crates/eml_runtime/src/trace.rs`(取ることと足すこと)、`crates/eml_runtime/src/par.rs`(`boundary`と`aborted`は`(message, at)`を返し、トレースを`Worker.aborted`に置く、joinの`Right`と`wait_right`、`carry`、`eml_rt_left`の`Panic`の腕、`eml_rt_join`の`Panic`の腕、不変条件の文)、`crates/eml_runtime/src/exec.rs`(仕事の底、`:286`、`:432`、`:596`で空にする)、`crates/eml_runtime/src/services.rs`(上げ直しの規則)、6.3のN6の文書
 - 作業: 8.4のN6のテストを先に書き、D-12のとおりに入れる
 - 実装者に任せること: 取ることと足すことの関数の形
 - 完了の条件:

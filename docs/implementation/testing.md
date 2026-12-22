@@ -44,7 +44,7 @@
 
 診断の表示の細部 (区画、印、行の間、幅、置き換える文字) は、上の表によらず`tests/diag/samples.txt`の見本に置く ([診断の出し方](diagnostics.md)の「表示の見本」)。見本は言語によらないので、表示のどの実装も同じ組で確かめられる。
 
-バックトレースのテストは、上の表で次のように分かれる ([ネイティブの実行系](../spec/native.md)の「バックトレース」)。利用者が見る形は`run-fail/`のスナップショットの`--- backtrace ---`の節が確かめる。行の畳み方と表示は`eml_sched`の`tests/backtrace.rs`が、フレームの記録のたどり方は`eml_runtime`の`src/trace.rs`の単体テストが、偽の受け渡しの語を記録しないことは`eml_runtime`の`tests/services.rs`が、記号と出どころの表での解き方は`eml_jit`の`tests/backtrace.rs`が確かめる
+バックトレースのテストは、上の表で次のように分かれる ([ネイティブの実行系](../spec/native.md)の「バックトレース」)。利用者が見る形は`run-fail/`のスナップショットの`--- backtrace ---`の節が確かめる。行の畳み方と表示は`eml_sched`の`tests/backtrace.rs`が、フレームの記録のたどり方は`eml_runtime`の`src/trace.rs`の単体テストが、偽の受け渡しの語を記録しないことは`eml_runtime`の`tests/services.rs`が、記号と出どころの表での解き方は`eml_jit`の`tests/backtrace.rs`が確かめる。`par`の子からの運びは、その場で動いた子を`eml_jit`の`tests/backtrace.rs`が、ほかのworkerが取った右の子を`eml_jit`の`tests/par.rs`の`a_taken_right_child_lists_its_frames_a_gap_and_its_parents`が確かめる。後者が手書きのLIRなのは、emlのプログラムの`par`の子は`std.Atomic`を使えず、右の子をほかのworkerに必ず取らせられないためである。位置は文の出どころに書く
 
 ### 重複させない
 

@@ -221,7 +221,7 @@ fn a_taken_childs_panic_end_is_sent_back() {
                 let (id, serial) = fork_at(core, ctx, 0);
                 taken.wait();
                 assert!(fork::take_own(core, serial).unwrap().is_none());
-                let End::Panic { message, at } = fork::wait_join(core, serial)
+                let End::Panic { message, at, .. } = fork::wait_join(core, serial)
                     .expect("the taken child sends its end")
                     .into_end()
                 else {
@@ -238,6 +238,7 @@ fn a_taken_childs_panic_end_is_sent_back() {
                 core.set_end(End::Panic {
                     message,
                     at: Some(at),
+                    trace: None,
                 });
             }
             Item::Entry(_) | Item::Root(Root::Result) => {}
