@@ -1,4 +1,4 @@
-# ハッシュの入れ物を回すと、順が出力に届きうる (docs/implementation/architecture.md の「各段階の規律」)
+# ハッシュの入れ物を回すと、順が出力に届きうる(docs/implementation/architecture.mdの「各段階の規律」)
 disallowed-methods = [
   "std::collections::HashMap::iter",
   "std::collections::HashMap::iter_mut",
