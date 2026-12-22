@@ -3262,3 +3262,96 @@ mod build {
         let _ = fs::remove_dir_all(dir);
     }
 }
+
+/// `eml debug`の4つのコマンド(docs/implementation/testing.mdの「dumpの形」)。
+fn debug_in(name: &str, text: &str, args: &[&str]) -> Output {
+    let dir = temp_project(name, &[("main.em", text)]);
+    let mut all = vec!["debug"];
+    all.extend_from_slice(args);
+    all.push("main.em");
+    let output = eml_in(&dir, &all);
+    let _ = std::fs::remove_dir_all(dir);
+    output
+}
+
+#[test]
+fn debug_cst_prints_the_tree_and_parse_errors() {
+    // 結合文字U+0301は逃がさずにそのまま書く(docs/spec/lir.mdの「字句」の`quote`)
+    let output = debug_in("debug-cst", "x = (\"\u{301}\"\n", &["cst"]);
+    let out = String::from_utf8(output.stdout).unwrap();
+    insta::assert_snapshot!(out, @r#"
+    SOURCE_FILE@0..10
+      EQUATION@0..9
+        NAME@0..1
+          LIDENT@0..1 "x"
+        WHITESPACE@1..2 " "
+        EQ@2..3 "="
+        WHITESPACE@3..4 " "
+        PAREN_EXPR@4..9
+          L_PAREN@4..5 "("
+          STRING_LIT@5..9
+            STRING_START@5..6 "\""
+            STRING_TEXT@6..8 "́"
+            STRING_END@8..9 "\""
+      WHITESPACE@9..10 "\n"
+    "#);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("error[E0"));
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn debug_types_prints_with_errors() {
+    let text = "f : Int -> Int\nf x = \"a\"\n";
+    let output = debug_in("debug-types", text, &["types", "--manifest", "none"]);
+    let out = String::from_utf8(output.stdout).unwrap();
+    assert!(out.starts_with("-- core.Prelude\n"), "{out}");
+    let main = &out[out.find("-- Main\n").expect("the entry's block")..];
+    insta::assert_snapshot!(main, @"
+    -- Main
+    f : Int -> Int
+      x@2:3 : Int
+    ");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("error[E2001]"));
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn debug_core_with_errors_prints_only_diagnostics() {
+    let text = "main : Unit -> <IO> Unit\nmain () = println 1\n";
+    let output = debug_in("debug-core", text, &["core", "--after", "translate"]);
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("error[E2001]"));
+    assert_eq!(output.status.code(), Some(1));
+    let fine = "main : Unit -> <IO> Unit\nmain () = println \"hi\"\n";
+    for after in ["translate", "optimize", "ep"] {
+        let output = debug_in("debug-core-fine", fine, &["core", "--after", after]);
+        assert_eq!(output.status.code(), Some(0), "{after}");
+        assert!(output.stderr.is_empty(), "{after}");
+        let out = String::from_utf8(output.stdout).unwrap();
+        assert!(out.contains("\nentry entry$main\n"), "{after}: {out}");
+    }
+}
+
+#[test]
+fn debug_lir_needs_after() {
+    let fine = "main : Unit -> <IO> Unit\nmain () = println \"hi\"\n";
+    for args in [
+        &["lir"][..],
+        &["core"],
+        &["lir", "--after", "lower"],
+        &["core", "--after", "reuse"],
+    ] {
+        let output = debug_in("debug-lir-usage", fine, args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+    }
+    for after in [
+        "boxing", "flatten", "contract", "borrow", "perceus", "reuse",
+    ] {
+        let output = debug_in("debug-lir", fine, &["lir", "--after", after]);
+        assert_eq!(output.status.code(), Some(0), "{after}");
+        assert!(output.stderr.is_empty(), "{after}");
+        let out = String::from_utf8(output.stdout).unwrap();
+        assert!(out.contains("\nentry entry$main\n"), "{after}: {out}");
+    }
+}

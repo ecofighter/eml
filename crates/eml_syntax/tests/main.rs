@@ -18,5 +18,6 @@ mod parser;
 mod patterns;
 mod records;
 mod repl;
+mod std_cst;
 mod strings;
 mod types;

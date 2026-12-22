@@ -443,6 +443,37 @@ cargo test -p eml_steps --release --test integration -- --ignored --test-threads
 
 Core IRのテキストは`eml_core_ir::text::write`が書き、手で書くIRもこの形で書く。LIRとの違いは[Core IR](../spec/core-ir.md)の「テキストの形」にある。出どころを消すのは`eml_test_support::erase_core_origins`である。`crates/eml_core_ir/tests/lowering.rs`は、EPの後のCore IRのテキストと、それを写したLIRのテキストが同じ文字列になることを、UIテストのすべてのプログラムと`bench/compiler`の入りのファイルで確かめる。同じテストが、reuseの後の生のLIRを書いて読むと`lower`の出力にちょうど戻ることも確かめる([LIR](../spec/lir.md)の「正規形」)。
 
+## dumpの形
+
+dumpは、コンパイラの段階の出力をバイトごとに比べるためのテキストである。どのdumpも番号と順を仕様が決めるので、プロセス、環境、今のディレクトリ、workerの数が違っても同じバイトになる。`crates/eml_cli/tests/determinism.rs`は、dumpとプログラムの組ごとに2つのプロセスを流す。2つは`EML_WORKERS`、`LANG`、`TZ`と、写したプログラムの置き場所の深さが違い、FILEはどちらも写しからの相対で書く。テストは標準出力、標準エラー、終了コードが等しいことを確かめる。プログラムは、エフェクトのhandlerを子に持つ`tests/ui/run/par`の1ファイル、複数のモジュールからなる`tests/ui/run/modules`のプログラム、manifestを持つ`bench/compiler`である。
+
+### コマンド
+
+```
+eml debug cst FILE
+eml debug types [--manifest PATH|none] [FILE]
+eml debug core --after translate|optimize|ep [--manifest PATH|none] FILE
+eml debug lir  --after boxing|flatten|contract|borrow|perceus|reuse [--manifest PATH|none] FILE
+```
+
+- dumpは標準出力に、診断は`eml check`と同じ描画で標準エラーに書く。ファイルやmanifestが読めないときと引数の誤りは終了コード2、誤りの診断があれば1、ほかは0である。`core`と`lir`には`--after`が要る
+- `types`でFILEを省けるのは`--manifest PATH`のときだけで、そのときは根のライブラリを読む(`eml check`と同じ)
+- `core`と`lir`は、誤りのあるプログラムでは診断だけを書いて1で終わる。誤りがなければ、名指したパスの直後のプログラムを`eml_core_ir::text::write`か`eml_lir::text::write`で書く。形は[Core IR](../spec/core-ir.md)の「テキストの形」と[LIR](../spec/lir.md)の「テキストの形」にある。パスの前のLIRは`core --after ep`のテキストと同じなので、`lir`はパスの前を書かない。番号と順は書き手が決めるので、`lir --after reuse`のテキストは、エンジンに渡す正規形のプログラムのテキストに等しい
+
+### CSTのdump
+
+- FILEだけを読み、manifestもimportも見ない。先頭のBOMは読み込みと同じく除く。構文の誤りがあっても木を書き、そのファイルのE0xxxの診断を出す
+- 要素ごとに1行で、深さごとに空白2つで字下げする。ノードは`KIND@start..end`、トークンは`KIND@start..end <quote(text)>`と書く。`KIND`は`eml_syntax::SyntaxKind`の値の名前(`SyntaxKind::name`)で、ずれはBOMを除いた後のUTF-8のバイトである。トークンの文は[LIR](../spec/lir.md)の「字句」の`quote`で書く
+- 構文のテストが木を比べる期待値も、同じ`eml_syntax::debug_tree`の形である。`crates/eml_syntax/tests/std_cst.rs`は、標準ライブラリのどのファイルのdumpもこの形の行からなり、トークンの文をつなぐとファイルに戻ることを確かめる
+
+### 型のdump
+
+- 誤りのあるプログラムでもいつも書き、誤りの型は`{error}`と書く
+- 読み込んだどのモジュールも、組み込みのものを含めてモジュールの番号の順に書く。各モジュールの塊は`-- <モジュールの名前>`の行で始まる。`eml_types::dump`が全体を書き、`eml_types::dump_module`が見出しのない1つの塊を書く
+- 塊の中は、操作、メソッド、関数の順で、それぞれ宣言の順に並ぶ。各項目は`name : type`の行と、あれば`  kinds:`と`  joins:`の行である。型は線形性を書く形で、矢印の`Lin`を`once`、`Poly`を`poly`、宣言のKind変数`Var(i)`を`poly{i}`と頭に書き、`Unr`は書かない。`Flexible`と`OpVar`のKindは、名前の後に`:lin`か`:poly`と書く([型](../spec/types.md)の「書き出す型の形」)
+- 各関数のすぐ下に、その局所を`  <name>@<line>:<col> : <type>`と書く。位置は局所のHIRの範囲の始まりで、行と列は1から数え、列は診断と同じく文字で数える。脱糖が作った`$`の局所も範囲を持つ。局所は(行、列、名前のバイト、型の文のバイト)の順に並べ、HIRの局所の番号は見せない
+- テストは、`eml_test_support`の`Checked::user_types`で組み込みでないモジュールの塊だけを見る
+
 ## UI テスト
 
 - `tests/ui/run/**/*.em` は、診断のエラーなしで実行が正常に終了することを確認し、stdout と stderr をスナップショットにする。スナップショットは `--- stdout ---` の節と `--- stderr ---` の節からなる。stderr の節には、コンパイルの診断 (警告) と、プログラムと子のプロセスが標準エラーに書いたものを、この順に出す。端末で `eml run` を動かしたときに見える順と同じである

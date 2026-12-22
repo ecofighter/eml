@@ -4,7 +4,7 @@ use eml_test_support::{check, full, with_diagnostics};
 pub fn check_text(text: &str) -> String {
     let checked = check(text);
     with_diagnostics(
-        eml_types::dump(&checked.program, &checked.typed),
+        checked.user_types(),
         &full(checked.files(), &checked.diagnostics),
     )
 }
@@ -12,7 +12,7 @@ pub fn check_text(text: &str) -> String {
 /// 関数のスキームに残った Kind の制約の行。なければ空にする。
 pub fn kinds(text: &str, function: &str) -> String {
     let checked = check(text);
-    let dump = eml_types::dump(&checked.program, &checked.typed);
+    let dump = checked.user_types();
     let head = format!("{function} : ");
     let mut lines = dump.lines().skip_while(|line| !line.starts_with(&head));
     lines.next();

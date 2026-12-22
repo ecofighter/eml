@@ -92,6 +92,28 @@ impl WithSession<eml_cli::Checked> {
     }
 }
 
+/// 利用者のモジュールの型のdump。`eml_types::dump`と同じ見出しつきの塊で、組み込みのモジュールを除く。どのテストの
+/// 期待値にも標準ライブラリのすべての型が並ばないようにするため。
+#[cfg(feature = "types")]
+impl WithSession<eml_cli::Checked> {
+    pub fn user_types(&self) -> String {
+        let mut out = String::new();
+        for (module, data) in self.program.modules.iter() {
+            if self.program.origin(module).is_builtin() {
+                continue;
+            }
+            out.push_str(&format!("-- {}\n", data.name));
+            out.push_str(&eml_types::dump_module(
+                &self.program,
+                &self.typed,
+                self.files(),
+                module,
+            ));
+        }
+        out
+    }
+}
+
 /// HIR と、読み込み、構文、def_map、HIR の診断を、表示と同じ順 (`sort_diagnostics`) に並べたもの。
 #[cfg(feature = "hir")]
 pub type Lowered = WithSession<eml_cli::Lowered>;

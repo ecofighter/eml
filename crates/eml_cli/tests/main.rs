@@ -9,6 +9,7 @@ mod bench;
 mod build;
 mod citations;
 mod cli;
+mod determinism;
 mod lines;
 mod origins;
 mod packages;

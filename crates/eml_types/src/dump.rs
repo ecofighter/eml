@@ -1,113 +1,110 @@
-//! テストで推論結果を確かめるための表示。
+//! 推論の結果の型のdump。`eml debug types`とテストが読む。形はdocs/implementation/testing.mdの「型のdump」にある。
 
 use std::fmt::Write;
 
+use eml_diagnostics::SourceFiles;
 use eml_hir::{ModuleId, NamesView, Program, ValueItem};
 
 use crate::kind::Bound;
 use crate::kind::problem::KindScheme;
 use crate::shape::Shape;
-use crate::store::{TypeId, TypeNames, TypeStore};
+use crate::store::{TypeNames, TypeStore};
 use crate::ty::{KindConstraint, KindTerm, Linearity, Multiplicity, RowTerm};
 use crate::{DeclType, TypedProgram};
 
-/// ユーザーのモジュールを、モジュールの番号の順に表示する。標準ライブラリのモジュールはどのプログラムにもあるので、テストの
-/// 表示を標準ライブラリに左右させないため。モジュールが2つ以上なら、`eml_hir::pretty` と同じく各モジュールの前に `-- 名前`
-/// の見出しを付ける。
-pub fn dump(program: &Program, typed: &TypedProgram) -> String {
-    write_dump(program, typed, false)
+/// 読み込んだどのモジュールも、組み込みのものを含めてモジュールの番号の順に書く。各モジュールの塊は`-- <名前>`の
+/// 見出しで始まる。
+pub fn dump(program: &Program, typed: &TypedProgram, files: &SourceFiles) -> String {
+    let mut out = String::new();
+    for (module, data) in program.modules.iter() {
+        writeln!(out, "-- {}", data.name).unwrap();
+        out.push_str(&dump_module(program, typed, files, module));
+    }
+    out
 }
 
-/// `dump` と同じ並びで、型に線形性を書く。矢印の `Lin` は `once`、`Poly` は `poly`、宣言の Kind 変数 `Var(i)` は `poly{i}` と
-/// 頭に書き、`Flexible` と `OpVar` の Kind は名前の後に `:lin` / `:poly` と書く。宣言の `joins` があれば、`joins: poly2 = poly0 | poly1` の
-/// 行を足す。書き出した線形性を単体テストで読めるようにするためのもので、診断や `dump` の出力は変えない。
-pub fn dump_linear(program: &Program, typed: &TypedProgram) -> String {
-    write_dump(program, typed, true)
-}
-
-fn write_dump(program: &Program, typed: &TypedProgram, linear: bool) -> String {
+/// 1つのモジュールの塊を、見出しなしで書く。操作、メソッド、関数の順で、それぞれ宣言の順に並ぶ。関数のすぐ下には
+/// その局所を、位置、名前、型の文の順に並べて書く。
+pub fn dump_module(
+    program: &Program,
+    typed: &TypedProgram,
+    files: &SourceFiles,
+    module: ModuleId,
+) -> String {
     // ダンプは場所によらない正式な名前で修飾する (docs/spec/modules.mdの「標準ライブラリ」)
     let names = &NamesView::canonical(&program.names);
     // `Shape::kind_names` が表示のために作る型を登録するので、型検査の結果の表は変えずに複製する
     let mut types = typed.types.clone();
-    let modules: Vec<ModuleId> = program
-        .modules
-        .iter()
-        .map(|(id, _)| id)
-        .filter(|&id| !program.origin(id).is_builtin())
-        .collect();
+    let file = program.modules[module].file;
     let mut out = String::new();
-    for &module in &modules {
-        if modules.len() > 1 {
-            writeln!(out, "-- {}", program.modules[module].name).unwrap();
-        }
-        let declarations = program
-            .operations()
-            .filter(|(id, _)| id.module == module)
-            .map(|(id, _)| ValueItem::Operation(id))
-            .chain(
-                program
-                    .methods()
-                    .filter(|(id, _)| id.module == module)
-                    .map(|(id, _)| ValueItem::Method(id)),
-            );
-        for decl in declarations {
-            write_decl(&mut out, &mut types, program, decl, typed, linear);
-        }
-        for (id, _) in program.functions().filter(|(id, _)| id.module == module) {
-            write_decl(
-                &mut out,
-                &mut types,
-                program,
-                ValueItem::Function(id),
-                typed,
-                linear,
-            );
-            let (Some(body), Some(body_types)) = (program.body(id), typed.bodies.get(id)) else {
-                continue;
-            };
-            for (local, data) in body.locals.iter() {
-                if let Some(&ty) = body_types.locals.get(local) {
-                    writeln!(
-                        out,
-                        "  {}#{} : {}",
-                        data.name,
-                        u32::from(local.into_raw()),
-                        show(&types, ty, names, linear)
-                    )
-                    .unwrap();
-                }
-            }
+    let declarations = program
+        .operations()
+        .filter(|(id, _)| id.module == module)
+        .map(|(id, _)| ValueItem::Operation(id))
+        .chain(
+            program
+                .methods()
+                .filter(|(id, _)| id.module == module)
+                .map(|(id, _)| ValueItem::Method(id)),
+        );
+    for decl in declarations {
+        write_decl(&mut out, &mut types, names, program, decl, typed);
+    }
+    for (id, _) in program.functions().filter(|(id, _)| id.module == module) {
+        write_decl(
+            &mut out,
+            &mut types,
+            names,
+            program,
+            ValueItem::Function(id),
+            typed,
+        );
+        let (Some(body), Some(body_types)) = (program.body(id), typed.bodies.get(id)) else {
+            continue;
+        };
+        // 局所の番号はHIRが割り当てた順なので見せず、ソースの位置で並べる。同じ位置の局所(脱糖が作った`$`の局所)は
+        // 名前と型の文で決める
+        let mut locals: Vec<(u32, u32, &str, String)> = body
+            .locals
+            .iter()
+            .filter_map(|(local, data)| {
+                let ty = *body_types.locals.get(local)?;
+                let at = files.line_col(file, data.range.start());
+                let shown = types.display_kinds(ty, names).to_string();
+                Some((at.line, at.column, data.name.as_str(), shown))
+            })
+            .collect();
+        locals.sort_by(|a, b| {
+            (a.0, a.1, a.2.as_bytes(), a.3.as_bytes()).cmp(&(
+                b.0,
+                b.1,
+                b.2.as_bytes(),
+                b.3.as_bytes(),
+            ))
+        });
+        for (line, column, name, ty) in locals {
+            writeln!(out, "  {name}@{line}:{column} : {ty}").unwrap();
         }
     }
     out
 }
 
-fn show(types: &TypeStore, ty: TypeId, names: &dyn TypeNames, linear: bool) -> String {
-    if linear {
-        types.display_kinds(ty, names).to_string()
-    } else {
-        types.display(ty, names).to_string()
-    }
-}
-
-/// 宣言の型と、Kind の制約があればその行を書く。`linear` なら `joins` の行も書く。型のない宣言は書かない。
+/// 宣言の型と、Kind の制約と`joins`があればその行を書く。型のない宣言は書かない。
 fn write_decl(
     out: &mut String,
     types: &mut TypeStore,
+    names: &dyn TypeNames,
     program: &Program,
     decl: ValueItem,
     typed: &TypedProgram,
-    linear: bool,
 ) {
     let Some(declared) = typed.decls.get(&decl) else {
         return;
     };
-    let names = &NamesView::canonical(&program.names);
-    let ty = show(types, declared.ty, names, linear);
+    let ty = types.display_kinds(declared.ty, names).to_string();
     writeln!(out, "{} : {ty}", program.value_name(decl)).unwrap();
     write_kinds(out, types, names, declared);
-    if linear && !declared.joins.is_empty() {
+    if !declared.joins.is_empty() {
         let first = declared.shape.lin_vars;
         let joins: Vec<String> = declared
             .joins

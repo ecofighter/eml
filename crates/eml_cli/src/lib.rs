@@ -254,6 +254,43 @@ impl Session {
         }
     }
 
+    /// 推論の結果の型のdump(`eml debug types`)。誤りがあっても、読み込んだどのモジュールも書く
+    /// (docs/implementation/testing.mdの「型のdump」)。
+    #[cfg(feature = "types")]
+    pub fn dump_types(&self) -> (String, Vec<Diagnostic>) {
+        let Checked {
+            program,
+            typed,
+            diagnostics,
+        } = self.check();
+        (eml_types::dump(&program, &typed, self.files()), diagnostics)
+    }
+
+    /// `pass`の直後のCore IRのテキスト(`eml debug core`)。誤りがあればテキストはなく、診断だけを返す。
+    ///
+    /// # Panics
+    ///
+    /// ライブラリの検査のセッションで呼ぶとpanicする (`compile_with`と同じ)。
+    #[cfg(feature = "core")]
+    pub fn dump_core(&self, pass: eml_core_ir::Pass) -> (Option<String>, Vec<Diagnostic>) {
+        let compiled = self
+            .compile_with(|input| eml_core_ir::text::write(&eml_core_ir::core_until(input, pass)));
+        (compiled.program, compiled.diagnostics)
+    }
+
+    /// `pass`の直後のLIRのテキスト(`eml debug lir`)。パスの生の出力を書くが、書き手が番号と順を決めるので、
+    /// `Reuse`の後のテキストはエンジンに渡す正規形のプログラムのテキストに等しい(docs/spec/lir.mdの「正規形」)。
+    ///
+    /// # Panics
+    ///
+    /// ライブラリの検査のセッションで呼ぶとpanicする (`compile_with`と同じ)。
+    #[cfg(feature = "core")]
+    pub fn dump_lir(&self, pass: eml_lir::Pass) -> (Option<String>, Vec<Diagnostic>) {
+        let compiled =
+            self.compile_with(|input| eml_lir::text::write(&eml_core_ir::lower_until(input, pass)));
+        (compiled.program, compiled.diagnostics)
+    }
+
     /// reuseの後のLIRを作る。
     ///
     /// # Panics
@@ -307,6 +344,16 @@ impl Session {
             link_keys,
         }
     }
+}
+
+/// 1つのファイルのCSTのdump(`eml debug cst`)と構文の診断。パイプラインを通さず、manifestもimportも見ない。
+/// `shown`は診断に出すパスで、先頭のBOMは`SourceFiles`が除く(docs/implementation/testing.mdの「CSTのdump」)。
+pub fn syntax_dump(shown: &str, text: &str) -> (String, Vec<Diagnostic>, SourceFiles) {
+    let mut files = SourceFiles::new();
+    let file = files.add(shown, text);
+    let (parse, mut diagnostics) = eml_syntax::parse(file, files.text(file));
+    sort_diagnostics(&mut diagnostics);
+    (eml_syntax::debug_tree(&parse.syntax()), diagnostics, files)
 }
 
 /// エンジンに渡すLIRを作るただ1つの関数。`Trusted::new`を呼ぶのはここだけにする。

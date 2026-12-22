@@ -1620,7 +1620,7 @@ fn unsafe_permission_changes_no_type_or_core_ir() {
             "{:?}",
             checked.diagnostics
         );
-        let types = eml_types::dump(&checked.program, &checked.typed);
+        let types = checked.user_types();
         // 名前はTranslateの直後に見る。後のパスが`len`を開くためである。比べるのは最後のLIRまでのすべてである
         let core = eml_core_ir::text::write(&eml_test_support::erase_core_origins(
             &eml_test_support::core_until(sources, eml_core_ir::Pass::Translate),

@@ -91,6 +91,11 @@ enum Command {
         manifest: Option<ManifestArg>,
         file: PathBuf,
     },
+    /// Print one stage of the compiler as text, to compare compilers byte for byte
+    Debug {
+        #[command(subcommand)]
+        command: DebugCommand,
+    },
     /// Read a profile that `eml run --prof` recorded
     Prof {
         #[command(subcommand)]
@@ -109,6 +114,40 @@ enum Command {
         manifest: Option<ManifestArg>,
         /// A file to load first, as with `:load`
         file: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum DebugCommand {
+    /// Print the syntax tree of FILE alone, without a manifest or the modules it imports
+    Cst { file: PathBuf },
+    /// Print the inferred types of every loaded module, even with errors; without FILE, of the library of the package of `--manifest`
+    Types {
+        /// The package's `eml.toml`, or `none` to read FILE as a single file (default: the nearest `eml.toml` above FILE)
+        #[arg(long, value_name = "PATH|none", value_parser = parse_manifest)]
+        manifest: Option<ManifestArg>,
+        #[arg(required_unless_present = "manifest")]
+        file: Option<PathBuf>,
+    },
+    /// Print the Core IR after a pass, if the program has no errors
+    Core {
+        /// The pass whose output to print
+        #[arg(long, value_name = "translate|optimize|ep", value_parser = parse_core_pass)]
+        after: eml_core_ir::Pass,
+        /// The package's `eml.toml`, or `none` to read FILE as a single file (default: the nearest `eml.toml` above FILE)
+        #[arg(long, value_name = "PATH|none", value_parser = parse_manifest)]
+        manifest: Option<ManifestArg>,
+        file: PathBuf,
+    },
+    /// Print the LIR after a pass, if the program has no errors
+    Lir {
+        /// The pass whose output to print
+        #[arg(long, value_name = "boxing|flatten|contract|borrow|perceus|reuse", value_parser = parse_lir_pass)]
+        after: eml_lir::Pass,
+        /// The package's `eml.toml`, or `none` to read FILE as a single file (default: the nearest `eml.toml` above FILE)
+        #[arg(long, value_name = "PATH|none", value_parser = parse_manifest)]
+        manifest: Option<ManifestArg>,
+        file: PathBuf,
     },
 }
 
@@ -153,7 +192,7 @@ enum ProfCommand {
 }
 
 /// サブコマンドの名前。最初の引数がこのどれでもなく `-` で始まらなければ、`run` のファイルとして読む。
-const SUBCOMMANDS: [&str; 6] = ["check", "run", "build", "prof", "repl", "help"];
+const SUBCOMMANDS: [&str; 7] = ["check", "run", "build", "debug", "prof", "repl", "help"];
 
 /// 道具の失敗に2を使うのは、clapが引数の誤りで返す値に合わせ、1を診断と実行時エラーに空けるため (docs/implementation/architecture.md)。
 fn main() -> ExitCode {
@@ -164,25 +203,13 @@ fn main() -> ExitCode {
     let cli = Cli::parse_from(argv);
     match cli.command {
         Command::Check { manifest, file } => {
-            let session = match (file, manifest) {
-                (Some(file), manifest) => load(&file, manifest.as_ref()),
-                (None, Some(ManifestArg::Path(manifest))) => load_library(&manifest),
-                (None, _) => {
-                    eprintln!("error: `eml check` without a FILE needs `--manifest PATH`");
-                    None
-                }
-            };
-            let Some(session) = session else {
+            let Some(session) = load_checked("check", file, manifest) else {
                 return ExitCode::from(2);
             };
             let diagnostics = session.check().diagnostics;
-            eprint!("{}", render(&diagnostics, session.files()));
-            if has_errors(&diagnostics) {
-                ExitCode::from(1)
-            } else {
-                ExitCode::SUCCESS
-            }
+            report(&diagnostics, session.files())
         }
+        Command::Debug { command } => debug(command),
         Command::Build {
             profile,
             output,
@@ -403,6 +430,112 @@ fn main() -> ExitCode {
 }
 
 /// `eml build`。診断に誤りがあれば1で、`eml build`の誤りは2で終わる (docs/spec/build.mdの「誤りと終了コード」)。
+/// `eml check`と`eml debug types`のセッション。FILEを省けるのは`--manifest PATH`のときだけで、そのときは根の
+/// ライブラリを読む。
+fn load_checked(
+    command: &str,
+    file: Option<PathBuf>,
+    manifest: Option<ManifestArg>,
+) -> Option<Session> {
+    match (file, manifest) {
+        (Some(file), manifest) => load(&file, manifest.as_ref()),
+        (None, Some(ManifestArg::Path(manifest))) => load_library(&manifest),
+        (None, _) => {
+            eprintln!("error: `eml {command}` without a FILE needs `--manifest PATH`");
+            None
+        }
+    }
+}
+
+/// 診断を標準エラーに書く。誤りがあれば1で、なければ0で終える。
+fn report(
+    diagnostics: &[eml_diagnostics::Diagnostic],
+    files: &eml_diagnostics::SourceFiles,
+) -> ExitCode {
+    eprint!("{}", render(diagnostics, files));
+    if has_errors(diagnostics) {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// `eml debug`。dumpは標準出力に、診断は`eml check`と同じ描画で標準エラーに書く。読み込みの失敗は2、誤りの診断が
+/// あれば1で終える(docs/implementation/testing.mdの「dumpの形」)。
+fn debug(command: DebugCommand) -> ExitCode {
+    let (dump, diagnostics, files) = match command {
+        DebugCommand::Cst { file } => {
+            let text = match fs::read_to_string(&file) {
+                Ok(text) => text,
+                Err(error) => {
+                    eprintln!("error: cannot read `{}`: {error}", file.display());
+                    return ExitCode::from(2);
+                }
+            };
+            let (dump, diagnostics, files) =
+                eml_cli::syntax_dump(&package::entry_name(&file), &text);
+            (Some(dump), diagnostics, files)
+        }
+        DebugCommand::Types { manifest, file } => {
+            let Some(session) = load_checked("debug types", file, manifest) else {
+                return ExitCode::from(2);
+            };
+            let (dump, diagnostics) = session.dump_types();
+            (Some(dump), diagnostics, session.into_files())
+        }
+        DebugCommand::Core {
+            after,
+            manifest,
+            file,
+        } => {
+            let Some(session) = load(&file, manifest.as_ref()) else {
+                return ExitCode::from(2);
+            };
+            let (dump, diagnostics) = session.dump_core(after);
+            (dump, diagnostics, session.into_files())
+        }
+        DebugCommand::Lir {
+            after,
+            manifest,
+            file,
+        } => {
+            let Some(session) = load(&file, manifest.as_ref()) else {
+                return ExitCode::from(2);
+            };
+            let (dump, diagnostics) = session.dump_lir(after);
+            (dump, diagnostics, session.into_files())
+        }
+    };
+    let code = report(&diagnostics, &files);
+    match dump {
+        Some(dump) if write_stdout(&dump) != ExitCode::SUCCESS => ExitCode::from(2),
+        _ => code,
+    }
+}
+
+fn parse_core_pass(text: &str) -> Result<eml_core_ir::Pass, String> {
+    match text {
+        "translate" => Ok(eml_core_ir::Pass::Translate),
+        "optimize" => Ok(eml_core_ir::Pass::Optimize),
+        "ep" => Ok(eml_core_ir::Pass::Evidence),
+        _ => Err("expected `translate`, `optimize` or `ep`".to_string()),
+    }
+}
+
+fn parse_lir_pass(text: &str) -> Result<eml_lir::Pass, String> {
+    match text {
+        "boxing" => Ok(eml_lir::Pass::Boxing),
+        "flatten" => Ok(eml_lir::Pass::Flatten),
+        "contract" => Ok(eml_lir::Pass::Contract),
+        "borrow" => Ok(eml_lir::Pass::Borrow),
+        "perceus" => Ok(eml_lir::Pass::Perceus),
+        "reuse" => Ok(eml_lir::Pass::Reuse),
+        _ => Err(
+            "expected `boxing`, `flatten`, `contract`, `borrow`, `perceus` or `reuse`".to_string(),
+        ),
+    }
+}
+
 fn build_file(file: &Path, manifest: Option<&ManifestArg>, options: &build::Options) -> ExitCode {
     let Some((entry, session)) = open(file, manifest) else {
         return ExitCode::from(2);

@@ -112,7 +112,7 @@ eml_core_ir      型付き HIR → Core IR (基本ブロックの列)。最適�
 eml_lir          LIR (box、RC、末尾呼び出しを明示する基本ブロックの列)。box/unbox の挿入、構造体を葉に開くパス、縮約、dup/decref/release の挿入、reuse のパス
 eml_types        Kind・型・row の推論、線形性・多重度の検査、match の網羅性検査
 eml_hir          モジュールの読み込み、CST → HIR の変換、名前解決、脱糖
-eml_syntax       SyntaxKind、lexer、レイアウト段、イベント方式のパーサ、rowan、型付き AST ラッパ
+eml_syntax       SyntaxKind、lexer、レイアウト段、イベント方式のパーサ、rowan、型付きASTラッパ、CSTのdump。eml_diagnosticsと、dumpの文字列の綴り`quote`のためにeml_externに依存する
 eml_diagnostics  Diagnostic 型、FileId と SourceFiles、行と列、規則に従う表示と文字の幅の表
 eml_extern       externの表 (型、エフェクト、関数)。依存を持たず、HIR、型検査、Core IR、LIR、ネイティブのコード生成器と実行系が引く
 ```
@@ -234,7 +234,7 @@ sink.rs        イベント列から rowan の木を組み立てる
 ast.rs         型付き AST ラッパ
 syntax_kind.rs SyntaxKind
 token_set.rs   トークンの集合 (u128 のビット集合)
-debug_dump.rs  木のダンプ。構文のテストとデバッグに使う
+debug_dump.rs  CSTのdump (`eml debug cst`と構文のテスト)。形はテストの文書の「CSTのdump」にある
 ```
 
 - lexer は logos で単純なトークンを切り出し、文字列、コメント、演算子の分類などを手書きの層で扱う。手書きの層は `Code`、`String`、`Command` のモードのスタックを持ち、文字列とコマンドリテラルをトークン列 ([文法](../spec/grammar.md) の `string`) に分ける ([字句](../spec/lexical.md) の「モードのスタック」)。穴の `Code` は `\{` の位置を持ち、閉じていない穴の E0002 に使う。改行かファイルの終わりで閉じていない層を閉じるのは `close_layers` の1か所で、一番内側の層だけを報告する ([字句](../spec/lexical.md) の「改行での回復」)。lexer は、位置をいつも文字の境界に置く。`&text[pos..]` で panic しないためである
@@ -645,6 +645,7 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 - 引数の解析は `clap` (derive) を使う
 - `eml FILE ARGS...`は`eml run FILE ARGS...`と同じである。`run`のファイルより後ろの引数は、`-`で始まるものも含めてclapに読ませず、`split_script_args`で切り離してスクリプトに渡す ([標準ライブラリ](../spec/stdlib.md) の「起動」)。ファイルは、値を取るフラグの値でない、`-`で始まらない最初の引数である。値を取るフラグの集まりは、`<Cli as clap::CommandFactory>::command()`の`run`の定義から読む。フラグを足しても分け方を直さずに済むためである。引数は`Env.args`で読め、`eml_io`の`script_host` (`eml_cli`が再公開する) が標準入力と一緒にHostに持たせる
 - `eml check <file>`は、診断をstderrに表示する。`eml check --manifest PATH`はFILEなしでライブラリの検査を行う。`check`、`run`、`build`は`--manifest PATH|none`を持ち、エントリのパッケージを`eml_cli::package`で決める ([モジュールと名前解決](../spec/modules.md)の「manifestの探し方」)。`eml run <file>`は、診断 (警告を含む) を先にstderrに表示し、エラーがなければ実行する。警告がプログラムの出力の後に出ないようにするため
+- `eml debug cst|types|core|lir`は、比べるためのdumpを標準出力に、診断を`eml check`と同じ描画で標準エラーに書く。コマンド、形、終了コードは[テスト](testing.md)の「dumpの形」にある。`main.rs`は、libの`eml_cli::syntax_dump` (1つのファイルの構文の段だけで、パイプラインを通さない) と、`Session::dump_types`、`Session::dump_core`、`Session::dump_lir`を呼ぶ。`dump_core`と`dump_lir`は`compile_with`に`core_until`か`lower_until`と書き手を渡し、誤りがあればテキストを返さない
 - `eml run`はreleaseモードで、速いモードのネイティブのコードを実行する。`eml run --debug`はdebugモードで、検査モードのネイティブのコードを実行する。検査モードは、RCのリーク、解放済みの物体の使用、`lin`の物体の`dup`などを見つける ([オブジェクトモデル](../spec/object-model.md)の「報告する誤り」)
 - `eml run --stats`もdebugモードで実行し、実行時エラーで終わらなかったrunの後に、標準エラーに`stats: <欄>=<値> ...`の1行を出す。欄は`RunStats::fields()`が宣言の順に返す名前そのままである。debugモードのrunなので、そのrunの時間は物差しに使えない
 - `eml run`は、ファイルを読む前にCtrl-Cと`Terminate`のシグナル (SIGTERMと、Windowsのコンソールを閉じることとシャットダウン) のハンドラを入れ、`default_limits()`の上限で実行する ([スケジューラ](../spec/scheduler.md)の「上限と割り込み」)。上限、workerの数 (`parse_workers`、`workers_from_env`)、ハンドラ (`Process::install`)、runの設定 (`Process::config`)、GUIの`Park` (`Process::gui_park`)、runの結果の終了コード (`exit_code`) は、どれも`eml_runtime::process`から取る。`eml repl`も、ハンドラとrunの設定を同じ`Process`から取る

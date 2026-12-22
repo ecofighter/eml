@@ -89,8 +89,9 @@ main () =
   println \"\\{g ()}\"
 ";
     insta::assert_snapshot!(check_text(text), @"
+    -- Main
     main : Unit -> <IO> Unit
-      g#0 : Unit -> <var x> Int
+      g@4:7 : Unit -> <var x> Int
     ");
 }
 

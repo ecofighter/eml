@@ -17,7 +17,7 @@ eml run --link openblas=/opt/lib/libopenblas.so solve.em
 ./wc.em -l input.txt            # 1行目が #!/usr/bin/env eml で、実行できるファイル
 ```
 
-- 最初の引数が`-`で始まらず、サブコマンドの名前 (`check`、`run`、`repl`、`help`) でもなければ、`run`として扱う。`run`という名前のファイルを動かすときは`eml run run`と書く。`-`で始まる最初の引数はフラグとして読むので、`eml --verison`は使い方の誤り (終了コード2) である
+- 最初の引数が`-`で始まらず、サブコマンドの名前(`check`、`run`、`build`、`debug`、`prof`、`repl`、`help`)でもなければ、`run`として扱う。`run`という名前のファイルを動かすときは`eml run run`と書く。`-`で始まる最初の引数はフラグとして読むので、`eml --verison`は使い方の誤り (終了コード2) である
 - `run`の後のファイルは、値を取るフラグの値でない、`-`で始まらない最初の引数である。値を取るフラグ (`--workers`、`--link`、`--gui`、`--manifest`) と同じ引数は、次の引数を値として取る。そのほかの`-`で始まる引数 (`--debug`、`--stats`、`--workers=4`) は、その引数だけでフラグになる。値を取るフラグはclapの`run`の定義から読む
 - ファイルより後ろの引数は、`-`で始まるものも含めてそのままスクリプトに渡す。`--debug`、`--stats`、`--workers`、`--link`、`--gui`はファイルより前にだけ書ける。`eml run main.em --workers 4`は、スクリプトに`--workers`と`4`を渡す
 - `--manifest <PATH|none>`は、エントリのパッケージのmanifestを選ぶ。`check`、`run`、`build`が持つ。旗がなければ、エントリのディレクトリから上へ`eml.toml`を探し、`none`は1つのファイルの形にする ([モジュールと名前解決](modules.md)の「manifestの探し方」)。`eml check --manifest PATH`はFILEなしで書け、ライブラリの検査になる。manifestとパッケージの誤りは`error: `の1行で、終了コード2である

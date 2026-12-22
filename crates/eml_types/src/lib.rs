@@ -30,7 +30,7 @@ use crate::kind::eval;
 use crate::kind::problem::KindScheme;
 use crate::shape::Shape;
 
-pub use dump::{dump, dump_linear};
+pub use dump::{dump, dump_module};
 pub use ffi::{CArg, CResult, CShape};
 pub use resolve::{Resolution, resolve, satisfies};
 pub use store::{
