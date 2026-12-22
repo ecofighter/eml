@@ -862,7 +862,10 @@ fn the_reader_rejects_each_non_canonical_form() {
         (
             "a dependency outside the graph",
             format!("lir\n{root}dep \"a\" 1\n{entry}"),
-            at(31, "a package of the graph"),
+            Err(FrameError::Packages(Malformed::OutOfTable {
+                key: "a".to_string(),
+                package: PackageId::new(1),
+            })),
         ),
         (
             "a line feed in a package name",
@@ -877,19 +880,33 @@ fn the_reader_rejects_each_non_canonical_form() {
         (
             "a directory without its slash",
             format!("lir\npackage \"\" \"app\" safe\n{entry}"),
-            at(15, "a directory that is empty or ends with `/`"),
+            Err(FrameError::Packages(Malformed::Shown {
+                package: PackageId::new(0),
+                shown: "app".to_string(),
+            })),
         ),
         (
             "packages not numbered breadth-first",
             format!(
                 "lir\n{root}dep \"a\" 2\ndep \"b\" 1\npackage \"b\" \"\" safe\npackage \"a\" \"\" safe\n{entry}"
             ),
-            at(31, "the next package number in breadth-first order"),
+            Err(FrameError::Packages(Malformed::Numbering {
+                key: "a".to_string(),
+                package: PackageId::new(2),
+                next: PackageId::new(1),
+            })),
         ),
         (
             "an unreachable package",
             format!("lir\n{root}package \"a\" \"\" safe\n{entry}"),
-            at(23, "a package that an earlier package depends on"),
+            Err(FrameError::Packages(Malformed::Unreachable(
+                PackageId::new(1),
+            ))),
+        ),
+        (
+            "a dependency cycle",
+            format!("lir\n{root}dep \"a\" 1\npackage \"a\" \"\" safe\ndep \"a\" 1\n{entry}"),
+            Err(FrameError::Packages(Malformed::Cycle(PackageId::new(1)))),
         ),
         (
             "modules out of order",

@@ -2105,6 +2105,78 @@ fn a_malformed_package_table_is_refused() {
     );
 }
 
+/// 表の形の規則: 表示のディレクトリ、根を0にした幅優先の番号、根から届くこと、普通の依存の辺に循環がないこと
+/// (docs/spec/modules.mdの「パッケージ」)。どれもグラフを読むCLIが作らない表で、継ぎ目の要求からは来うる。
+#[test]
+fn a_table_the_graph_does_not_make_is_refused() {
+    let root = |deps| package(None, "", deps, false);
+    let refused = |list: Vec<Package>, dev: Vec<Dependency>| Packages::new(list, dev).unwrap_err();
+    let with = |name: &str, deps| package(Some(name), "", deps, false);
+    let shown = refused(vec![package(None, "app", Vec::new(), false)], Vec::new());
+    assert_eq!(
+        shown,
+        Malformed::Shown {
+            package: PackageId::new(0),
+            shown: "app".to_string(),
+        }
+    );
+    let numbering = refused(
+        vec![
+            root(vec![dependency("a", 2), dependency("b", 1)]),
+            leaf("b"),
+            leaf("a"),
+        ],
+        Vec::new(),
+    );
+    assert_eq!(
+        numbering,
+        Malformed::Numbering {
+            key: "a".to_string(),
+            package: PackageId::new(2),
+            next: PackageId::new(1),
+        }
+    );
+    let unreachable = refused(vec![root(Vec::new()), leaf("a")], Vec::new());
+    assert_eq!(unreachable, Malformed::Unreachable(PackageId::new(1)));
+    let cycle = refused(
+        vec![
+            root(vec![dependency("a", 1)]),
+            with("a", vec![dependency("b", 2)]),
+            with("b", vec![dependency("a", 1)]),
+        ],
+        Vec::new(),
+    );
+    assert_eq!(cycle, Malformed::Cycle(PackageId::new(2)));
+    assert_eq!(
+        refused(
+            vec![
+                root(vec![dependency("a", 1)]),
+                with("a", vec![dependency("a", 1)])
+            ],
+            Vec::new()
+        ),
+        Malformed::Cycle(PackageId::new(1))
+    );
+    // テストの補助は根に依存してよい。テストだけの依存の辺は循環に数えない
+    assert!(
+        Packages::new(
+            vec![root(Vec::new()), with("t", vec![dependency("app", 0)])],
+            vec![dependency("t", 1)],
+        )
+        .is_ok()
+    );
+    let messages: Vec<String> = [shown, numbering, unreachable, cycle]
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    insta::assert_snapshot!(messages.join("\n"), @r#"
+    package 0 has the directory "app", which is neither empty nor ends with `/`
+    the key "a" first reaches package 2, but breadth-first numbering gives it 1
+    package 1 is not reached from the root
+    package 2 depends on itself through its dependencies
+    "#);
+}
+
 /// 名無しの依存先は、根のパスと同じ正式な名前をモジュールに与えるので、表を作れない。
 #[test]
 fn an_unnamed_dependency_is_refused() {

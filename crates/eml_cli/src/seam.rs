@@ -271,11 +271,7 @@ pub fn read_request(body: &[u8]) -> Result<RequestFrame, FrameError> {
 
     let mut list = Vec::new();
     let mut dev = Vec::new();
-    // 各パッケージの記録の位置と、各依存の番号の欄の位置。番号の振り方を確かめるときに、断る位置に使う
-    let mut package_at = Vec::new();
-    let mut edges_at: Vec<Vec<usize>> = Vec::new();
     while reader.next_word() == Some("package") || list.is_empty() {
-        package_at.push(reader.at);
         reader.keyword("package", "a `package` record")?;
         let at = reader.at + 1;
         let name = reader.string()?;
@@ -286,24 +282,14 @@ pub fn read_request(body: &[u8]) -> Result<RequestFrame, FrameError> {
                 expected: "a package name",
             });
         }
-        let at = reader.at + 1;
         let shown = reader.string()?;
-        if !(shown.is_empty() || shown.ends_with('/')) {
-            return Err(FrameError::At {
-                offset: at,
-                expected: "a directory that is empty or ends with `/`",
-            });
-        }
         let unsafe_ok =
             reader.one_of("`safe` or `unsafe`", &[("safe", false), ("unsafe", true)])?;
         reader.end()?;
-        let (deps, mut at) = read_dependencies(&mut reader, "dep")?;
+        let deps = read_dependencies(&mut reader, "dep")?;
         if list.is_empty() {
-            let (root_dev, dev_at) = read_dependencies(&mut reader, "dev")?;
-            dev = root_dev;
-            at.extend(dev_at);
+            dev = read_dependencies(&mut reader, "dev")?;
         }
-        edges_at.push(at);
         list.push(Package {
             name: (!name.is_empty()).then_some(name),
             shown,
@@ -346,7 +332,6 @@ pub fn read_request(body: &[u8]) -> Result<RequestFrame, FrameError> {
     };
     // 表の規則を確かめるのは、パッケージの記録の後に来る記録の順を確かめ終えてからにする。`dev`が`dep`より前にある
     // ような記録の順の破れを、表の規則の破れでなく、その記録の位置で断るためである
-    numbered(&list, &dev, &package_at, &edges_at)?;
     let packages = Packages::new(list, dev).map_err(FrameError::Packages)?;
 
     let mut answers = Answers::new();
@@ -409,13 +394,8 @@ pub fn read_request(body: &[u8]) -> Result<RequestFrame, FrameError> {
     })
 }
 
-/// `word`の依存の記録と、各記録の番号の欄の位置。
-fn read_dependencies(
-    reader: &mut Reader<'_>,
-    word: &str,
-) -> Result<(Vec<Dependency>, Vec<usize>), FrameError> {
+fn read_dependencies(reader: &mut Reader<'_>, word: &str) -> Result<Vec<Dependency>, FrameError> {
     let mut deps = Vec::new();
-    let mut at = Vec::new();
     while reader.next_word() == Some(word) {
         reader.keyword(word, "a dependency record")?;
         let key_at = reader.at + 1;
@@ -426,7 +406,6 @@ fn read_dependencies(
                 expected: "a dependency key",
             });
         }
-        at.push(reader.at + 1);
         let package = reader.number()?;
         reader.end()?;
         deps.push(Dependency {
@@ -434,47 +413,7 @@ fn read_dependencies(
             package: PackageId::new(package as usize),
         });
     }
-    Ok((deps, at))
-}
-
-/// パッケージの番号が、根を0にした幅優先の順(docs/spec/modules.mdの「パッケージ」)に振ってあり、どのパッケージにも
-/// 根から届くこと。依存の記録をパッケージの番号の順に、根では`dep`に続けて`dev`をたどり、初めて届いたパッケージが
-/// 次の番号を持つことを確かめる。番号が届いていないパッケージを指せば、その依存の番号の欄で断る。
-fn numbered(
-    list: &[Package],
-    dev: &[Dependency],
-    package_at: &[usize],
-    edges_at: &[Vec<usize>],
-) -> Result<(), FrameError> {
-    let mut next = 1;
-    for (index, package) in list.iter().enumerate() {
-        if index >= next {
-            return Err(FrameError::At {
-                offset: package_at[index],
-                expected: "a package that an earlier package depends on",
-            });
-        }
-        let root_dev: &[Dependency] = if index == 0 { dev } else { &[] };
-        for (dependency, &at) in package.deps.iter().chain(root_dev).zip(&edges_at[index]) {
-            let target = dependency.package.index();
-            if target >= list.len() {
-                return Err(FrameError::At {
-                    offset: at,
-                    expected: "a package of the graph",
-                });
-            }
-            if target > next {
-                return Err(FrameError::At {
-                    offset: at,
-                    expected: "the next package number in breadth-first order",
-                });
-            }
-            if target == next {
-                next += 1;
-            }
-        }
-    }
-    Ok(())
+    Ok(deps)
 }
 
 /// 足りない鍵の応答の本文を書く(docs/spec/seam.mdの「フレーム」)。鍵は問うた順に並べる。

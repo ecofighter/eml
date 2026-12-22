@@ -169,7 +169,7 @@ fn lir_compiler() {
 }
 
 /// 最後の回の`lir`の要求を同じプロセスで組み、環境と今のディレクトリの違う2つの`eml lir`のプロセスに渡す。標準出力、
-/// 標準エラー、終了コードが等しく、成功してLIRを書く(docs/spec/seam.mdの「応答」)。
+/// 標準エラー、終了コードが等しく、どちらも成功して読めるLIRを書く(docs/spec/seam.mdの「応答」)。
 fn same_reply(name: &str, program: &Program) {
     let file = if workspace().join(program.from).is_dir() {
         format!("{}/{}", program.from, program.file)
@@ -201,8 +201,16 @@ fn same_reply(name: &str, program: &Program) {
         String::from_utf8_lossy(&first.stderr)
     );
     let header = eml_cli::seam::header();
-    assert!(first.stdout.starts_with(header.as_bytes()));
-    assert!(first.stdout.len() > header.len());
+    // 本文は足りない鍵の応答でなく、読めるLIRである
+    let body = first
+        .stdout
+        .strip_prefix(header.as_bytes())
+        .expect("the reply starts with the header");
+    let body = std::str::from_utf8(body).unwrap();
+    assert!(
+        eml_lir::text::read(body).is_ok(),
+        "the reply is not LIR:\n{body}"
+    );
     assert_eq!(first.status.code(), second.status.code());
     assert!(first.stdout == second.stdout, "the standard outputs differ");
     assert_eq!(
