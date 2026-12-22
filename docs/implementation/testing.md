@@ -491,7 +491,9 @@ LIRのテキストがどんなバイト列でも、`eml_lir::text::read`と`Trus
 - `seam::no_text_panics`はふだんの実行に入る。プログラムは`tests/ui/run/ffi/libm_sqrt.em`(Cの表)、`tests/ui/run/effects/effect_parameters.em`(節とエフェクト)、`tests/ui/run/par/pair_of_values.em`(浮動小数点数と文字列を返す`par`)の3つで、k = 4である。1つのプログラムでおよそ40の変異を流す。panicを捕まえないので、panicはその位置でテストを落とす
 - `front_corpus::no_text_panics`は`#[ignore]`を持ち、releaseで流す(`cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^front_corpus::/)'`)。プログラムは同じ3つと、`bench/*.em`のすべてと、`bench/compiler/compiler.em`で、k = 20である。panicの扱いを替えてpanicの位置を記録し、`catch_unwind`で次の変異へ進み、最後に違う位置ごとに1つの変異を挙げて落ちる。大域のpanicの扱いを替えるので、テストごとにプロセスを立てるnextestでだけ流す
 
-継ぎ目の要約値は`seam::the_digest_is_the_hash_of_the_seam`、`seam::every_sample_file_is_a_fixpoint`、`seam::the_header_is_checked_first`が確かめる。サンプルは`crates/eml_cli/tests/seam/sample/*.lir`で、どのファイルも書き手の不動点であり、[LIR](../spec/lir.md)の「文法」のどの生成規則も覆う。サンプルか`eml_extern::text::rows()`か`LIR_VERSION`を変えると要約値が変わり、テストは貼る値を書いて落ちる([継ぎ目](../spec/seam.md)の「要約値」)。
+継ぎ目の要約値は`seam::the_digest_is_the_hash_of_the_seam`、`seam::every_sample_file_is_a_fixpoint`、`seam::the_header_is_checked_first`が確かめる。サンプルは`crates/eml_cli/tests/seam/sample/`の`.lir`、`.request`、`.missing`のファイルで、どのファイルも書き手の不動点である。`.lir`のファイルは[LIR](../spec/lir.md)の「文法」のどの生成規則も覆い、フレームのファイルはどの要求の種類、対象、答えの種類も覆う。ほかの拡張子のファイルがあれば、不動点のテストは落ちる。サンプルか`eml_extern::text::rows()`か`LIR_VERSION`を変えると要約値が変わり、テストは貼る値を書いて落ちる([継ぎ目](../spec/seam.md)の「要約値」)。
+
+フレームは`seam::frames_read_back`と`seam::the_reader_rejects_each_non_canonical_form`が確かめる。前者は要求と足りない鍵の応答を書いて読み戻し、書いたバイトと読んだ中身を固定する。後者は、読み手が断る形([継ぎ目](../spec/seam.md)の「フレーム」)ごとに1つの例を流し、断った位置と期待したものを固定する。
 
 panicが見つかったら、verifierの規則か誤りの戻りで直し、小さくした手書きの例を`crates/eml_lir/tests/verify.rs`か`crates/eml_aot/tests/`に足す。本番のコードでは`catch_unwind`を使わない。
 

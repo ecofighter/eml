@@ -1,0 +1,4 @@
+lir
+package "" "run/" safe
+entry "run/x.em" "x.em" "import Util\nmain = println (Util.greet \"eml\")"
+found 0 "Util" "greet s = \"hello \" ++ s ++ \"!\""

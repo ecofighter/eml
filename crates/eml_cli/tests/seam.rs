@@ -5,6 +5,15 @@
 
 use std::fs;
 
+use eml_cli::seam::{
+    Answers, FrameError, FrameTarget, Key, Kind as RequestKind, RequestFrame, read_missing,
+    read_request, write_missing, write_request,
+};
+use eml_hir::{
+    Dependency, EntryPlace, Malformed, ModulePath, Package, PackageId, Packages, ReadError,
+    Request, Target, Unreadable,
+};
+
 use crate::common::workspace;
 
 /// 普段のテストで変えるプログラム。Cの表を持つもの、節とエフェクトを持つもの、浮動小数点数と文字列を返す`par`を持つもの。
@@ -467,16 +476,22 @@ fn every_sample_file_is_a_fixpoint() {
     assert!(!files.is_empty());
     for (name, bytes) in files {
         let text = String::from_utf8(bytes).unwrap_or_else(|_| panic!("{name}: not UTF-8"));
-        if name.ends_with(".lir") {
+        let written = if name.ends_with(".lir") {
             let program = eml_lir::text::read(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
-            let written = eml_lir::text::write(&program);
-            assert!(
-                written == text,
-                "{name}: not canonical; the writer prints:\n{written}"
-            );
+            eml_lir::text::write(&program)
+        } else if name.ends_with(".request") {
+            let frame = read_request(text.as_bytes()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            frame.with_request(|request| write_request(frame.kind, request, &frame.answers))
+        } else if name.ends_with(".missing") {
+            let keys = read_missing(text.as_bytes()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            write_missing(&keys)
         } else {
-            panic!("{name}: unknown kind of sample");
-        }
+            panic!("{name}: a sample file ends with `.lir`, `.request` or `.missing`");
+        };
+        assert!(
+            written == text,
+            "{name}: not canonical; the writer prints:\n{written}"
+        );
     }
 }
 
@@ -517,4 +532,427 @@ fn the_header_is_checked_first() {
             found: other.to_string()
         })
     );
+}
+
+fn key(package: usize, path: &str) -> Key {
+    Key {
+        package: PackageId::new(package),
+        path: ModulePath(path.split('.').map(str::to_string).collect()),
+    }
+}
+
+/// 根と、`unsafe`の許しを持つ依存と、テストだけの依存の3つのパッケージの表。
+fn graph() -> Packages {
+    let dependency = |key: &str, package: usize| Dependency {
+        key: key.to_string(),
+        package: PackageId::new(package),
+    };
+    Packages::new(
+        vec![
+            Package {
+                name: None,
+                shown: "app/".to_string(),
+                deps: vec![dependency("net", 1)],
+                unsafe_ok: false,
+            },
+            Package {
+                name: Some("net".to_string()),
+                shown: "../net/src/".to_string(),
+                deps: Vec::new(),
+                unsafe_ok: true,
+            },
+            Package {
+                name: Some("spec".to_string()),
+                shown: "../spec/".to_string(),
+                deps: Vec::new(),
+                unsafe_ok: false,
+            },
+        ],
+        vec![dependency("spec", 2)],
+    )
+    .unwrap()
+}
+
+/// 要求を書いて読み戻す。読み戻した要求は元と同じ部品を持ち、書き直せば同じバイトになる。
+fn round_trip(
+    kind: RequestKind,
+    request: &Request<'_>,
+    answers: &Answers,
+) -> (String, RequestFrame) {
+    let body = write_request(kind, request, answers);
+    let frame = read_request(body.as_bytes()).unwrap_or_else(|e| panic!("{e}\n{body}"));
+    assert_eq!(frame.kind, kind);
+    assert_eq!(frame.packages, *request.packages);
+    assert_eq!(&frame.answers, answers);
+    let again = frame.with_request(|read| write_request(frame.kind, read, &frame.answers));
+    assert_eq!(again, body);
+    (body, frame)
+}
+
+/// 要求と足りない鍵の本文は、docs/spec/seam.mdの「フレーム」の文法で書かれ、同じ中身に読み戻る。
+#[test]
+fn frames_read_back() {
+    // 1つのファイルの形の最初の回 (docs/spec/seam.mdの「フレーム」の例)
+    let text = "import Util\nmain = println (Util.greet \"eml\")";
+    let request = Request::file("run/x.em", text);
+    let (body, frame) = round_trip(RequestKind::Lir, &request, &Answers::new());
+    assert_eq!(
+        body,
+        "lir\npackage \"\" \"run/\" safe\nentry \"run/x.em\" \"x.em\" \"import Util\\nmain = println (Util.greet \\\"eml\\\")\"\n"
+    );
+    assert_eq!(
+        frame.target,
+        FrameTarget::Entry {
+            path: "run/x.em".to_string(),
+            library_file: Some("x.em".to_string()),
+            test: false,
+            text: text.to_string(),
+        }
+    );
+    let keys = [key(0, "Util")];
+    let missing = write_missing(&keys);
+    assert_eq!(missing, "missing\nkey 0 \"Util\"\n");
+    assert_eq!(read_missing(missing.as_bytes()), Ok(keys.to_vec()));
+
+    // 2回目は答えを足す
+    let answers = Answers::from([(
+        key(0, "Util"),
+        Ok("greet s = \"hello \" ++ s ++ \"!\"".to_string()),
+    )]);
+    let (body, _) = round_trip(RequestKind::Lir, &request, &answers);
+    assert!(body.ends_with("found 0 \"Util\" \"greet s = \\\"hello \\\" ++ s ++ \\\"!\\\"\"\n"));
+
+    // グラフ、テストのエントリ、ライブラリの外のエントリ、4種類の答え
+    let packages = graph();
+    let request = Request {
+        packages: std::borrow::Cow::Borrowed(&packages),
+        target: Target::Entry {
+            path: "tests/t.em",
+            text: "main = ()",
+            place: EntryPlace {
+                library_file: None,
+                test: true,
+            },
+        },
+    };
+    let answers = Answers::from([
+        (key(0, "A"), Ok("x = 1\r\t\u{7f}é".to_string())),
+        (key(0, "A.B"), Err(ReadError::NotFound)),
+        (
+            key(0, "AB"),
+            Err(ReadError::Unreadable(Unreadable::NotUtf8)),
+        ),
+        (
+            key(1, "Net"),
+            Err(ReadError::CaseMismatch {
+                actual: "net".to_string(),
+            }),
+        ),
+        (
+            key(1, "Net.Tcp"),
+            Err(ReadError::Unreadable(Unreadable::NotAFile)),
+        ),
+        (
+            key(2, "Spec"),
+            Err(ReadError::Unreadable(Unreadable::Denied)),
+        ),
+        (
+            key(2, "Spec'"),
+            Err(ReadError::Unreadable(Unreadable::Other)),
+        ),
+    ]);
+    let (body, frame) = round_trip(RequestKind::Check, &request, &answers);
+    assert_eq!(
+        body,
+        "check
+package \"\" \"app/\" safe
+dep \"net\" 1
+dev \"spec\" 2
+package \"net\" \"../net/src/\" unsafe
+package \"spec\" \"../spec/\" safe
+test \"tests/t.em\" \"\" \"main = ()\"
+found 0 \"A\" \"x = 1\\r\\t\\u{7f}é\"
+notfound 0 \"A.B\"
+unreadable 0 \"AB\" notutf8
+case 1 \"Net\" \"net\"
+unreadable 1 \"Net.Tcp\" notafile
+unreadable 2 \"Spec\" denied
+unreadable 2 \"Spec'\" other
+"
+    );
+    assert!(matches!(
+        frame.target,
+        FrameTarget::Entry {
+            library_file: None,
+            test: true,
+            ..
+        }
+    ));
+
+    // ライブラリの検査は、モジュールをパスの順に並べ直して書く
+    let modules = [
+        (ModulePath(vec!["B".to_string()]), "b = 2"),
+        (ModulePath(vec!["A".to_string(), "C".to_string()]), "c = 3"),
+        (ModulePath(vec!["A".to_string()]), "a = 1"),
+    ];
+    let request = Request {
+        packages: std::borrow::Cow::Owned(Packages::single("lib/")),
+        target: Target::Library(&modules),
+    };
+    let (body, frame) = round_trip(RequestKind::Library, &request, &Answers::new());
+    assert_eq!(
+        body,
+        "library\npackage \"\" \"lib/\" safe\nmodule \"A\" \"a = 1\"\nmodule \"A.C\" \"c = 3\"\nmodule \"B\" \"b = 2\"\n"
+    );
+    let FrameTarget::Library(read) = frame.target else {
+        panic!("not a library target")
+    };
+    assert_eq!(read.len(), 3);
+
+    let keys = [key(0, "Util"), key(1, "Net.Tcp"), key(0, "A")];
+    let missing = write_missing(&keys);
+    assert_eq!(read_missing(missing.as_bytes()), Ok(keys.to_vec()));
+}
+
+/// 断る例: 何の例か、本文、読み手の結果。
+type Case<B, T> = (&'static str, B, Result<T, FrameError>);
+
+/// 読み手は、書き手が書かないバイトをどれも断る。どのフレームのバイトも中身の関数になる
+/// (docs/spec/seam.mdの「フレーム」)。
+#[test]
+fn the_reader_rejects_each_non_canonical_form() {
+    use eml_cli::seam::split_header;
+
+    let at = |offset: usize, expected: &'static str| Err(FrameError::At { offset, expected });
+    let entry = "entry \"x.em\" \"x.em\" \"main = ()\"\n";
+    let root = "package \"\" \"\" safe\n";
+    let request = |rest: &str| format!("lir\n{root}{entry}{rest}");
+    assert!(read_request(request("").as_bytes()).is_ok());
+
+    // 見出しがないか違う
+    let body = request("");
+    assert_eq!(split_header(body.as_bytes()), Err(FrameError::Header));
+    let other = format!("eml-lir 0000000000000000\n{body}");
+    assert!(matches!(
+        split_header(other.as_bytes()),
+        Err(FrameError::Digest { .. })
+    ));
+
+    let cases: Vec<Case<String, RequestFrame>> = vec![
+        (
+            "an empty body",
+            String::new(),
+            at(0, "a request kind (`check`, `lir` or `library`)"),
+        ),
+        (
+            "an unknown word",
+            format!("run\n{root}{entry}"),
+            at(0, "a request kind (`check`, `lir` or `library`)"),
+        ),
+        (
+            "a leading zero",
+            request("notfound 00 \"A\"\n"),
+            at(64, "a number without leading zeros"),
+        ),
+        (
+            "a number past 2^32−1",
+            request("notfound 4294967296 \"A\"\n"),
+            at(64, "a number at most 4294967295"),
+        ),
+        (
+            "two spaces",
+            request("notfound  0 \"A\"\n"),
+            at(64, "a number without leading zeros"),
+        ),
+        (
+            "a space before the end",
+            request("notfound 0 \"A\" \n"),
+            at(69, "the end of the record"),
+        ),
+        (
+            "a carriage return",
+            format!("lir\r\n{root}{entry}"),
+            at(3, "the end of the record"),
+        ),
+        (
+            "a string quote does not write",
+            request("found 0 \"A\" \"\\'\"\n"),
+            at(67, "a quoted string"),
+        ),
+        (
+            "a raw control character",
+            request("found 0 \"A\" \"\t\"\n"),
+            at(67, "a quoted string"),
+        ),
+        (
+            "an escape of a plain character",
+            request("found 0 \"A\" \"\\u{41}\"\n"),
+            at(67, "a quoted string"),
+        ),
+        (
+            "an unquoted field",
+            request("notfound 0 A\n"),
+            at(66, "a quoted string"),
+        ),
+        (
+            "an unknown answer",
+            request("lost 0 \"A\"\n"),
+            at(55, "an answer record"),
+        ),
+        (
+            "an unknown unreadable kind",
+            request("unreadable 0 \"A\" gone\n"),
+            at(72, "an unreadable kind"),
+        ),
+        (
+            "a target before the packages",
+            format!("lir\n{entry}{root}"),
+            at(4, "a `package` record"),
+        ),
+        (
+            "a package after the target",
+            request(root),
+            at(55, "an answer record"),
+        ),
+        (
+            "a module in a lir request",
+            request("module \"A\" \"\"\n"),
+            at(55, "an answer record"),
+        ),
+        (
+            "an entry in a library request",
+            format!("library\n{root}{entry}"),
+            at(27, "an answer record"),
+        ),
+        (
+            "dev after another package",
+            format!("lir\n{root}package \"a\" \"\" safe\ndev \"a\" 1\n{entry}"),
+            at(43, "an `entry` or `test` record"),
+        ),
+        (
+            "dev before dep",
+            format!(
+                "lir\npackage \"\" \"\" safe\ndev \"b\" 2\ndep \"a\" 1\npackage \"a\" \"\" safe\npackage \"b\" \"\" safe\n{entry}"
+            ),
+            at(33, "an `entry` or `test` record"),
+        ),
+        (
+            "dependencies out of key order",
+            format!(
+                "lir\npackage \"\" \"\" safe\ndep \"b\" 2\ndep \"a\" 1\npackage \"a\" \"\" safe\npackage \"b\" \"\" safe\n{entry}"
+            ),
+            Err(FrameError::Packages(Malformed::KeyOrder {
+                key: "a".to_string(),
+            })),
+        ),
+        (
+            "a malformed graph",
+            format!("lir\npackage \"\" \"\" unsafe\n{entry}"),
+            Err(FrameError::Packages(Malformed::RootUnsafe)),
+        ),
+        (
+            "a dependency outside the graph",
+            format!("lir\n{root}dep \"a\" 1\n{entry}"),
+            Err(FrameError::Packages(Malformed::OutOfTable {
+                key: "a".to_string(),
+                package: PackageId::new(1),
+            })),
+        ),
+        (
+            "modules out of order",
+            format!("library\n{root}module \"B\" \"\"\nmodule \"A\" \"\"\n"),
+            at(48, "a module path after the previous module's"),
+        ),
+        (
+            "a repeated module",
+            format!("library\n{root}module \"A\" \"\"\nmodule \"A\" \"\"\n"),
+            at(48, "a module path after the previous module's"),
+        ),
+        (
+            "a path that is not a module path",
+            request("notfound 0 \"A..B\"\n"),
+            at(66, "a module path"),
+        ),
+        (
+            "answers out of order",
+            request("notfound 0 \"B\"\nnotfound 0 \"A\"\n"),
+            at(79, "an answer key after the previous answer's"),
+        ),
+        (
+            "a repeated answer",
+            request("notfound 0 \"A\"\nnotfound 0 \"A\"\n"),
+            at(79, "an answer key after the previous answer's"),
+        ),
+        (
+            "an answer outside the graph",
+            request("notfound 1 \"A\"\n"),
+            at(64, "a package of the graph"),
+        ),
+        (
+            "bytes after the last record",
+            request("notfound 0 \"A\"\nx"),
+            at(70, "an answer record"),
+        ),
+        (
+            "a last record without its end",
+            request("notfound 0 \"A\""),
+            at(69, "the end of the record"),
+        ),
+    ];
+    for (what, body, expected) in cases {
+        assert_eq!(read_request(body.as_bytes()), expected, "{what}:\n{body}");
+    }
+    let not_utf8 = [
+        b"lir\n".as_slice(),
+        root.as_bytes(),
+        b"entry \"x.em\" \"\" \"\xff\"\n",
+    ]
+    .concat();
+    assert_eq!(read_request(&not_utf8), at(40, "UTF-8"));
+
+    let missing_cases: Vec<Case<&[u8], Vec<Key>>> = vec![
+        (
+            "no key",
+            b"missing\n",
+            Err(FrameError::At {
+                offset: 8,
+                expected: "a `key` record",
+            }),
+        ),
+        (
+            "an unknown word",
+            b"absent\nkey 0 \"A\"\n",
+            Err(FrameError::At {
+                offset: 0,
+                expected: "a `missing` record",
+            }),
+        ),
+        (
+            "a leading zero",
+            b"missing\nkey 01 \"A\"\n",
+            Err(FrameError::At {
+                offset: 12,
+                expected: "a number without leading zeros",
+            }),
+        ),
+        (
+            "bytes after the last record",
+            b"missing\nkey 0 \"A\"\n\n",
+            Err(FrameError::At {
+                offset: 18,
+                expected: "a `key` record",
+            }),
+        ),
+        (
+            "a path that is not a module path",
+            b"missing\nkey 0 \"a\"\n",
+            Err(FrameError::At {
+                offset: 14,
+                expected: "a module path",
+            }),
+        ),
+    ];
+    for (what, body, expected) in missing_cases {
+        assert_eq!(read_missing(body), expected, "{what}");
+    }
 }

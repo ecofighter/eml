@@ -2,7 +2,7 @@
 
 位置づけ: 規範。ツールチェーンの群に属する。
 
-継ぎ目は、フロントエンドとバックエンドの間でLIRをテキストとして渡す境界である。フロントエンドはソースからLIRのテキストを作り、バックエンドはそれを`eml_lir::text::read`で読んで受け取る。この文書は、継ぎ目を流れるバイト列の外側の形、つまり見出しと要約値を決める。LIRのテキストの文法と正規形は[LIR](lir.md)の「テキストの形」にある。
+継ぎ目は、フロントエンドとバックエンドの間でLIRをテキストとして渡す境界である。フロントエンドはソースからLIRのテキストを作り、バックエンドはそれを`eml_lir::text::read`で読んで受け取る。この文書は、継ぎ目を流れるバイト列の外側の形、つまり見出しと要約値と、要求と足りない鍵の応答を書くフレームを決める。LIRのテキストの文法と正規形は[LIR](lir.md)の「テキストの形」にある。
 
 ## 継ぎ目
 
@@ -14,7 +14,7 @@ eml-lir <要約値>\n
 ```
 
 - 見出しは1行で、語`eml-lir`、空白1つ、要約値、LFの順に書く。要約値は小文字の16進16桁である。見出しは本文の外にあり、本文を書いて読む部品(`eml_lir::text::{write, read}`)は見出しを扱わない
-- LIRのテキストを渡すときの本文は`eml_lir::text::write`の出力である。Core IRのテキストは見出しを持たない
+- LIRのテキストを渡すときの本文は`eml_lir::text::write`の出力である。要求と足りない鍵の応答の本文は、下の「フレーム」の文法で書く。Core IRのテキストは見出しを持たない
 - 見出しを書くのは`eml_cli::seam::header()`で、確かめるのは`eml_cli::seam::split_header(&[u8])`の1か所だけである。`split_header`は見出しを確かめて本文を返す。次のどれかなら`FrameError::Header`を返す: 見出しがない、語が違う、区切りが空白1つでない、要約値が小文字の16進16桁でない、見出しがLFで終わらない。形が合って要約値が`DIGEST`と違えば、見つけた要約値を持つ`FrameError::Digest`を返す
 - 見出しの要約値を本文より先に確かめるので、版の違う相手の本文は読まれない
 
@@ -26,12 +26,67 @@ eml-lir <要約値>\n
 2. `eml_extern::text::rows()`が書く、externの行。ABIの識別子([ネイティブの実行系](native.md)の「ABIの識別子」)の文も同じ行を使う
 3. `crates/eml_cli/tests/seam/sample/`の各ファイルを、名前のバイトの順に、名前、LF、ファイルのバイトの順でつないだもの
 
-サンプルのファイルは、手で書いた`.lir`の本文である。どれも`eml_lir::text::write`の不動点、つまり`write(read(f)) == f`を満たす正規形であり、[LIR](lir.md)の「文法」のどの生成規則も、どれかのファイルが覆う。
+サンプルのファイルは手で書いた本文で、名前の拡張子が種類を表す。`.lir`はLIRのテキスト、`.request`は要求、`.missing`は足りない鍵の応答である。どれも書き手の不動点、つまり`write(read(f)) == f`を満たす正規形である(要求は`write_request`と`read_request`、足りない鍵の応答は`write_missing`と`read_missing`)。[LIR](lir.md)の「文法」のどの生成規則も、どれかの`.lir`のファイルが覆う。フレームのファイルは、どの要求の種類、対象、答えの種類も覆い、逃がしのある文字列を持つ。
 
 要約値は、継ぎ目の外から見える変更を捕まえるためにある。
 
-- 文法、正規形、字句、`quote`の綴りの変更のうち目に見えるものは、サンプルの不動点を崩す。サンプルを直すと、継ぎ目の文が変わり、要約値が変わる
+- 文法、正規形、字句、`quote`の綴り、フレームの書き手の変更のうち目に見えるものは、サンプルの不動点を崩す。サンプルを直すと、継ぎ目の文が変わり、要約値が変わる
 - externの行の変更は、継ぎ目の文の2.を変え、要約値が変わる
 - サンプルに見えない変更、つまりLIRの構文の意味、読み手が受け付けるテキスト、継ぎ目の手順を変えるときは、`LIR_VERSION`を手で上げる
 
 テストは継ぎ目の文を組み、ハッシュを計算し直して`DIGEST`と比べる。違えば、貼る値を書いて落ちる。どのサンプルのファイルも書き手の不動点であることも、テストが確かめる。
+
+## フレーム
+
+要求と足りない鍵の応答は、1つのフレームの文法で書く。見出しはどの本文の外にもあるので、下の`request`と`missing`は見出しの後の本文である。
+
+```
+record   := word (" " field)* "\n"          field  := number | word | string
+word     := [a-z][a-z0-9]*                  number := "0" | [1-9][0-9]*   (2^32−1以下)
+string   := quote(text)                     (eml_extern::text::quote)
+request  := kind package+ target answer*
+kind     := "check" | "lir" | "library"
+package  := "package" name shown ("safe"|"unsafe") dep* [dev*]
+dep|dev  := ("dep"|"dev") key number
+target   := check と lir の後:  ("entry"|"test") path library_file text
+            library の後:       ("module" modpath text)*
+answer   := "found" number modpath text | "notfound" number modpath
+          | "case" number modpath actual | "unreadable" number modpath ("notutf8"|"notafile"|"denied"|"other")
+missing  := "missing\n" ("key" number modpath "\n")+
+```
+
+- `kind`、`package`、`dep`、`dev`、対象の`entry`、`test`、`module`、答え、`missing`、`key`は、どれも1つの記録で、1行に書く。`dep`の記録は、自分のパッケージの`package`の記録のすぐ後に続く。`dev`の記録は根のテストだけの依存で、パッケージ0の`dep`の記録の後にだけ置ける。文法は長さや個数の欄を持たない
+- 数はパッケージの番号である。パッケージの番号は`package`の記録の順で、0が根である
+- 文字の値はどれも`eml_extern::text::quote`で書いた`string`である。パッケージの名前、表示のディレクトリ、依存のキー、表示のパス、`library_file`、点でつないだモジュールのパス、本文、`actual`がそうである。空の名前は名無しの根を表す。`modpath`のどのセグメントもモジュールの名前(1つの`UIDENT`)なので、パスと文字列は1対1である
+- 対象の欄は、読み込みの段の`Target::Entry`とその`EntryPlace`を写す。語`entry`と`test`が`EntryPlace::test`を表す。`library_file`はファイルの名前を持つので空にならず、空の文字列が`None`を表す
+- `library`の要求はライブラリの検査で、対象は`Target::Library`のモジュールの一覧である。`check`と`lir`の要求の対象はエントリである
+- 答えは鍵(パッケージの番号、モジュールのパス)ごとのソースの答えで、`found`が本文、`notfound`、`case`、`unreadable`が[モジュールと名前解決](modules.md)の「モジュール」の`NotFound`、`CaseMismatch`、`Unreadable`である。まだ答えていない鍵は答えの記録を持たない。問われているがまだ答えのない鍵を表すのは足りない鍵の応答だけで、4種類の答えのどれとも別のものである
+- 要求の`unsafe`のビットは、要求が運ぶものを写す。`seam::read_request`はビットを決めず、`Packages::new`でパッケージの表を作り、表の規則([モジュールと名前解決](modules.md)の「パッケージ」)を破る表を断る
+
+順の規則は次のとおりである。
+
+- パッケージは番号の順に並ぶ
+- `dep`と`dev`は、それぞれキーのバイトの順に厳しく増える
+- ライブラリの`module`は、モジュールのパスの厳しく増える順に並ぶ。答えは、(パッケージの番号、モジュールのパス)の厳しく増える順に並ぶ。モジュールのパスの順は、[モジュールと名前解決](modules.md)の「モジュール」が決めるもの(セグメントごとにバイトで比べ、前に一致するパスが先)である
+- `key`は問うた順に並ぶ。読み込みはモジュールの番号の順にモジュールを扱い、各モジュールのimportを宣言の順に問い、各鍵を1度だけ問う
+
+読み手は厳しく、書き手が書かないバイトをどれも断る。だからフレームのバイトは中身の関数になる。断るのは、先頭の0、2^32−1を超える数、空白1つ以外の区切り、`\r`、`quote`が書かない文字列、知らない語、文法の順を外れた記録、順の規則を破るもの、最後の記録の後のバイト、UTF-8でないバイトである。誤りは`FrameError::At`で、本文の頭から数えたバイトの位置と、そこで期待したものを持つ。表の規則を破るパッケージの表は`FrameError::Packages`で断る。ライブラリの検査のモジュールのパスも確かめるので、読んだ要求から組んだ`Target::Library`で読み込みの段がpanicすることはない。読み手は記録を1つずつ読み、数の欄から容量を取らないので、割り当てる記憶は読んだバイトに比例する。
+
+書き手は`eml_cli::seam::write_request`と`write_missing`、読み手は`read_request`と`read_missing`である。`read_missing`は文法だけを確かめ、鍵がグラフのパッケージを名指すかと、鍵の繰り返しは、グラフを持つ呼び手が確かめる。
+
+次の例では、`tests/ui`の`run/x.em`が`Util`をimportする。1回目の要求の本文は次のとおりである。
+
+```
+lir
+package "" "run/" safe
+entry "run/x.em" "x.em" "import Util\nmain = println (Util.greet \"eml\")"
+```
+
+足りない鍵の応答の本文は次のとおりである。
+
+```
+missing
+key 0 "Util"
+```
+
+2回目の要求は、1回目の要求に`found 0 "Util" "greet s = \"hello \" ++ s ++ \"!\""`の記録を足したものである。

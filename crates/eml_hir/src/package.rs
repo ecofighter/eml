@@ -34,7 +34,7 @@ pub struct Packages {
     names: PackageNames,
     /// 各パッケージの表示のライブラリのディレクトリ。`/`で終わるか空である。
     shown: Vec<String>,
-    /// 各パッケージに根が`unsafe`の許しを与えたか。読むのは`holds`だけである。
+    /// 各パッケージに根が`unsafe`の許しを与えたか。読むのは`holds`と`parts`だけである。
     unsafe_ok: Vec<bool>,
 }
 
@@ -71,6 +71,25 @@ impl Packages {
             shown: vec![shown.into()],
             unsafe_ok: vec![false],
         }
+    }
+
+    /// `new`に渡す部品に戻したもの。`Packages::new(list, dev)`は`self`に等しい表を返す。継ぎ目の要求の書き手が、
+    /// 表示のディレクトリと許しのビットを含めて表を書き出すのに使う (docs/spec/seam.mdの「フレーム」)。
+    pub fn parts(&self) -> (Vec<Package>, Vec<Dependency>) {
+        let PackageNames { names, deps, dev } = &self.names;
+        let list = names
+            .iter()
+            .zip(deps)
+            .zip(&self.shown)
+            .zip(&self.unsafe_ok)
+            .map(|(((name, deps), shown), &unsafe_ok)| Package {
+                name: name.clone(),
+                shown: shown.clone(),
+                deps: deps.clone(),
+                unsafe_ok,
+            })
+            .collect();
+        (list, dev.clone())
     }
 
     /// 許しのビットを除いた写し。読み込みの段より後の段は、これだけを持つ。
