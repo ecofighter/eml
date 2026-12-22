@@ -292,6 +292,10 @@ impl State {
     }
 }
 
+/// 1つのセッションのエフェクトの数の上限。番号は0から65534である。`lower::check`がこれを超えるプログラムを断るので、
+/// `effect_number`の`expect`は届かない(docs/spec/object-model.mdの「evidenceの3つの物体」)。
+pub(crate) const MAX_EFFECTS: usize = u16::MAX as usize;
+
 /// `next`番目のエフェクトの番号。
 fn effect_number(next: usize) -> u16 {
     u16::try_from(next)
@@ -300,7 +304,7 @@ fn effect_number(next: usize) -> u16 {
         .expect("effect numbers are below 65535 (docs/spec/object-model.md)")
 }
 
-/// 下ろしの失敗。始めの8つ (`Prelude`から`Duplicate`まで) は、何も宣言する前の確かめの失敗で、moduleと`State`は
+/// 下ろしの失敗。始めの9つ (`Prelude`から`Effects`まで) は、何も宣言する前の確かめの失敗で、moduleと`State`は
 /// 元のままである (`changed_nothing`)。
 #[derive(Debug)]
 pub enum Failure {
@@ -334,6 +338,11 @@ pub enum Failure {
     Poisoned,
     /// プログラムが同じ名前の関数を2つ持つ。テキストのLIRは断るが、lib APIで作った`Trusted`は通りうる。
     Duplicate(String),
+    /// プログラムのエフェクトを足すと、セッションのエフェクトが65535個を超える。`total`は足した後の数である
+    /// (docs/spec/object-model.mdの「evidenceの3つの物体」)。
+    Effects {
+        total: usize,
+    },
     Module(Box<ModuleError>),
     /// すでにある名前の関数か補助の関数が、別のシグネチャか、比べる`State`では別のコードを持つ。名前はLIRの関数なら
     /// LIRの名前で、補助の関数ならその名前である。補助の関数のシグネチャは決まっているので、別のシグネチャはLIRの関数
@@ -351,6 +360,9 @@ pub enum Failure {
 }
 
 impl Failure {
+    /// `Failure::Effects`の文。JITのホストもobjectを書くホストも、この文で報告する。
+    pub const TOO_MANY_EFFECTS: &str = "the program takes the session past 65535 effects";
+
     /// 何も宣言する前の確かめの失敗か。そうなら、moduleと`State`は元のままで、後の追記もできる
     /// (docs/spec/lir.mdの「追記」)。
     pub fn changed_nothing(&self) -> bool {
@@ -362,7 +374,8 @@ impl Failure {
             | Failure::CSymbol { .. }
             | Failure::CMismatch(_)
             | Failure::Poisoned
-            | Failure::Duplicate(_) => true,
+            | Failure::Duplicate(_)
+            | Failure::Effects { .. } => true,
             Failure::Module(_)
             | Failure::Mismatch(_)
             | Failure::Origins(_)

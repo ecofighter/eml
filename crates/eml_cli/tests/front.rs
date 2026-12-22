@@ -667,6 +667,167 @@ mod totality {
         }
     }
 
+    /// 2つの組み込みのエフェクトと、`()`を返す入口を持つLIR。`before`は入口の前に、`after`は入口の後に置く。
+    fn program(before: &str, after: &str) -> String {
+        format!(
+            "{before}effect core.Prelude.Panic {{ never panicked(obj) -> never }}\n\
+             effect std.Prelude.IO {{ never io_failed(enum, obj) -> never }}\n\
+             entry entry$main\nfn entry$main() -> unit {{\n  return ()\n}}\n{after}"
+        )
+    }
+
+    /// `lir`を返すフロントエンドで`eml COMMAND --front front main.em`を走らせる。`build`には偽の実行系を渡す。
+    fn reply(name: &str, command: &str, lir: &str) -> (Output, PathBuf, PathBuf) {
+        let dir = temp_project(name, &[("main.em", HELLO), ("body.lir", lir)]);
+        let body = format!(
+            "printf 'eml-lir {DIGEST}\\n'\ncat \"{}\"",
+            dir.join("body.lir").display()
+        );
+        let front = fake_linker(&dir, "front", &body);
+        let runtime = fake_runtime(&dir, |text| text);
+        let args: &[&str] = match command {
+            "run" => &["run", "--load-only"],
+            _ => &[command],
+        };
+        let front_path = front.to_str().unwrap().to_string();
+        let mut all: Vec<&str> = args.to_vec();
+        all.extend(["--front", &front_path, "main.em"]);
+        let output = eml_in(&dir, &all, &[("EML_RUNTIME_DIR", runtime.as_path())]);
+        (output, dir, front)
+    }
+
+    /// 宣言する並びが`MAX_LIST`を超えるLIRは、`run`も`build`もverifierの1行で断り、下ろしの中でpanicしない。
+    /// エンジンはこれらの並びに16ビットで番号を振るためである(docs/spec/lir.mdの「verifier」)。
+    #[test]
+    fn lists_over_the_bound() {
+        let n = 70_000;
+        let ints = |prefix: &str, n: usize| -> String {
+            (0..n)
+                .map(|i| format!("{prefix}.{i}: int"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let many = |item: &str, n: usize| vec![item; n].join(", ");
+        let results = format!(
+            "fn g() -> ({}) {{\n  return ({})\n}}\n",
+            many("int", n),
+            many("0", n)
+        );
+        let cases = [
+            (
+                "params",
+                program(
+                    "",
+                    &format!("fn g({}) -> int {{\n  return 0\n}}\n", ints("x", 100_000)),
+                ),
+                "`g` has 100000 parameters, but a function has at most 32768 in `g`",
+            ),
+            (
+                "block",
+                program(
+                    "",
+                    &format!(
+                        "fn g() -> int {{\n  jump b1({})\nb1({}):\n  return 0\n}}\n",
+                        many("0", n),
+                        ints("x", n)
+                    ),
+                ),
+                "b1 has 70000 parameters, but a block has at most 32768 in `g`",
+            ),
+            (
+                "results",
+                program(
+                    "",
+                    &format!(
+                        "fn h() -> int {{\n  let ({}) = call g()\n  return r.0\n}}\n{results}",
+                        ints("r", n)
+                    ),
+                ),
+                "`g` has 70000 results, but a function has at most 32768 in `g`",
+            ),
+            (
+                "unbox",
+                program(
+                    &format!("layout W {{ W({}) }}\n", many("int", n)),
+                    &format!(
+                        "fn h(w.0: obj) -> int {{\n  let ({}) = unbox w.0 W\n  return 0\n}}\n",
+                        (1..=n)
+                            .map(|i| format!("a.{i}: int"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                ),
+                "`W` #0 has 70000 fields, but a constructor has at most 32768 in `W`",
+            ),
+        ];
+        for (name, lir, message) in cases {
+            for command in ["run", "build"] {
+                let (output, dir, front) =
+                    reply(&format!("front-list-{name}-{command}"), command, &lir);
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stderr),
+                    format!(
+                        "error: front end `{}`: the verifier rejects its LIR: {message}\n",
+                        front.display()
+                    ),
+                    "{name} {command}"
+                );
+                assert!(output.stdout.is_empty(), "{name} {command}");
+                assert_eq!(output.status.code(), Some(2), "{name} {command}");
+                let _ = fs::remove_dir_all(dir);
+            }
+        }
+    }
+
+    /// セッションのエフェクトが65535個を超えるLIRは、下ろしの前の確かめが誤りで断り、panicしない
+    /// (docs/spec/object-model.mdの「evidenceの3つの物体」)。
+    #[test]
+    fn too_many_effects() {
+        let effects: String = (0..65_534)
+            .map(|i| format!("effect E{i} {{ op() -> unit }}\n"))
+            .collect();
+        let lir = program(&effects, "");
+        for (command, text, code) in [
+            (
+                "run",
+                "runtime error: internal error: the program takes the session past 65535 effects in `entry$main`\n",
+                1,
+            ),
+            (
+                "build",
+                "error: cannot build the object: cannot lower the program: the program takes the session past 65535 effects\n",
+                2,
+            ),
+        ] {
+            let (output, dir, _) = reply(&format!("front-effects-{command}"), command, &lir);
+            assert_eq!(String::from_utf8_lossy(&output.stderr), text, "{command}");
+            assert_eq!(output.status.code(), Some(code), "{command}");
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+
+    /// 引数が`MAX_LIST`個のブロックは、検査を通り、panicせずに下ろせる。下ろしが足す引数を入れても、Craneliftの
+    /// 上限に届かない(docs/spec/lir.mdの「verifier」)。
+    #[test]
+    fn a_block_at_the_bound_lowers() {
+        let n = eml_lir::MAX_LIST;
+        let lir = program(
+            "",
+            &format!(
+                "fn g() -> int {{\n  jump b1({})\nb1({}):\n  return 0\n}}\n",
+                vec!["0"; n].join(", "),
+                (0..n)
+                    .map(|i| format!("x.{i}: int"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        );
+        let (output, dir, _) = reply("front-list-at-bound", "run", &lir);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert_eq!(output.status.code(), Some(0));
+        let _ = fs::remove_dir_all(dir);
+    }
+
     /// 標準入力を読む前に標準出力へ1 MiBを書くフロントエンドとも、バックエンドは行き詰まらない。バックエンドはパイプを持たないためである。
     #[test]
     fn a_mebibyte_before_reading_the_request() {

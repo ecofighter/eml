@@ -1002,6 +1002,11 @@ pub struct Structs {
 /// 抑えられる(docs/spec/lir.mdの「構造体の形」)。
 pub const MAX_STRUCT_DEPTH: usize = 16;
 
+/// プログラムが宣言するか自由に書ける並び(関数の引数と`rets`、ブロックの引数、配置のコンストラクタのフィールド、
+/// `apply`の引数)の長さの上限。エンジンはこれらをブロックの引数と命令の結果にし、16ビットで番号を振る。下ろしが
+/// 自分の引数を足すので、その半分にする(docs/spec/lir.mdの「verifier」)。
+pub const MAX_LIST: usize = 32_768;
+
 impl Structs {
     pub fn intern(&mut self, shape: StructShape) -> StructId {
         if let Some(&id) = self.ids.get(&shape) {

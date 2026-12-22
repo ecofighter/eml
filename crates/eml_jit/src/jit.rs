@@ -84,6 +84,9 @@ pub enum LoadError {
     /// プログラムが同じ名前の関数を2つ持つ。lib APIで作った`Trusted`だけに起こる。何も書く前に断るので、マシンは
     /// 元のままである。
     Duplicate(String),
+    /// プログラムのエフェクトを足すと、セッションのエフェクトが65535個を超える。何も書く前に断るので、マシンは元のままである
+    /// (docs/spec/object-model.mdの「evidenceの3つの物体」)。
+    Effects,
     /// debugビルドで、出どころの表を作る読み込みのコードが表を作らない読み込みのコードと違ったか、戻りアドレスが
     /// 呼び出しの点の行になかった。名前は関数の名前である。マシンは使えなくなる (docs/spec/native.mdの「出どころの表」)。
     OriginCheck(String),
@@ -126,6 +129,7 @@ impl LoadError {
             LoadError::CMismatch(_) => "a C function or handle type changed between loads",
             LoadError::CodeMismatch(_) => "the code changed between loads",
             LoadError::Duplicate(_) => "the program defines a function twice",
+            LoadError::Effects => eml_native::Failure::TOO_MANY_EFFECTS,
             LoadError::OriginCheck(_) => "the origin tables failed their check",
             LoadError::SymbolClash { .. } => "two names have one symbol",
             LoadError::CSymbol { .. } => "the C symbol of a declaration is reserved or malformed",
@@ -151,6 +155,7 @@ impl LoadError {
             | LoadError::Prelude { .. }
             | LoadError::Heap(_)
             | LoadError::Unusable
+            | LoadError::Effects
             | LoadError::SymbolClash { .. } => None,
         }
     }
@@ -1147,6 +1152,7 @@ fn load_error(failure: eml_native::Failure) -> LoadError {
         eml_native::Failure::Door { function } => LoadError::Door { function },
         eml_native::Failure::CMismatch(name) => LoadError::CMismatch(name),
         eml_native::Failure::Duplicate(name) => LoadError::Duplicate(name),
+        eml_native::Failure::Effects { .. } => LoadError::Effects,
         // ホストは使えない`State`のマシンを`is_spent`で先に断るので、ここに来ない
         eml_native::Failure::Poisoned => LoadError::Unusable,
         eml_native::Failure::Module(error) => module_error(*error),

@@ -5482,3 +5482,70 @@ fn a_struct_shape_of_an_unknown_layout_with_a_context_leaf_is_rejected() {
         Err("the struct shape of `#9` has a leaf of ev in `#9`".to_string())
     );
 }
+
+/// 宣言する5つの並びのそれぞれで、長さ`n`のものだけを持つプログラムと、`MAX_LIST`を超えたときの誤りの文。
+fn long_lists(n: usize) -> Vec<(String, String)> {
+    let ints = |prefix: &str| -> String {
+        (0..n)
+            .map(|i| format!("{prefix}.{i}: int"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let many = |item: &str| vec![item; n].join(", ");
+    let main = "entry f\nfn f() -> int {\n  return 0\n}\n";
+    vec![
+        (
+            format!("{main}fn g({}) -> int {{\n  return 0\n}}\n", ints("x")),
+            format!("`g` has {n} parameters, but a function has at most 32768 in `g`"),
+        ),
+        (
+            format!(
+                "{main}fn g() -> ({}) {{\n  return ({})\n}}\n",
+                many("int"),
+                many("0")
+            ),
+            format!("`g` has {n} results, but a function has at most 32768 in `g`"),
+        ),
+        (
+            format!(
+                "entry f\nfn f() -> int {{\n  jump b1({})\nb1({}):\n  return 0\n}}\n",
+                many("0"),
+                ints("x")
+            ),
+            format!("b1 has {n} parameters, but a block has at most 32768 in `f`"),
+        ),
+        (
+            format!("layout W {{ W({}) }}\n{main}", many("tobj")),
+            format!("`W` #0 has {n} fields, but a constructor has at most 32768 in `W`"),
+        ),
+        (
+            format!(
+                "{main}fn h(f.0: tobj) -> tobj {{\n  let r.1: tobj = apply f.0({})\n  return r.1\n}}\n",
+                many("()")
+            ),
+            format!("an apply has {n} arguments, but an apply has at most 32768 in `h`"),
+        ),
+    ]
+}
+
+/// 関数の引数と`rets`、ブロックの引数、コンストラクタのフィールド、`apply`の引数は、どれも`MAX_LIST`個まで受け、
+/// 1つ多ければ断る(docs/spec/lir.mdの「verifier」)。
+#[test]
+fn declared_lists_are_bounded() {
+    assert_eq!(eml_lir::MAX_LIST, 32_768);
+    for (text, _) in long_lists(eml_lir::MAX_LIST) {
+        let program = read(&text);
+        assert_eq!(verify(&program).map_err(|error| error.to_string()), Ok(()));
+    }
+    for (text, message) in long_lists(eml_lir::MAX_LIST + 1) {
+        let program = read(&text);
+        assert_eq!(
+            verify_lowered(&program).map_err(|error| error.to_string()),
+            Err(message.clone())
+        );
+        assert_eq!(
+            verify(&program).map_err(|error| error.to_string()),
+            Err(message)
+        );
+    }
+}

@@ -7,7 +7,7 @@ use eml_extern::{CFunction, CHandleId, CParam, CRet, ExternEffect, RuntimeEntry}
 use eml_lir::{LirFn, OpRet, Program, Repr};
 use eml_runtime::Kind;
 
-use super::{Failure, State, rets};
+use super::{Failure, MAX_EFFECTS, State, rets};
 
 /// タスクの項が入る`std.Async`の関数。`Entrances`の`start`、`resume`、`resume_io`の順である
 /// (docs/spec/native.mdの「`Image`」)。
@@ -85,6 +85,7 @@ impl CDecl {
 /// 返す。
 pub(super) fn program(program: &Program, state: &State) -> Result<(), Failure> {
     unique_names(program)?;
+    effect_count(program, state)?;
     prelude_shape(program)?;
     one_word(program)?;
     doors(program)?;
@@ -104,6 +105,23 @@ fn unique_names(program: &Program) -> Result<(), Failure> {
         Some(function) => Err(Failure::Duplicate(function.name.clone())),
         None => Ok(()),
     }
+}
+
+/// プログラムがまだない名前のエフェクトを足しても、セッションのエフェクトが65535個以下に収まるか。番号はセッションで
+/// 振るので、1つのプログラムの規則では抑えられない。evidenceのtagが番号に1を足した16ビットの値で、0を除くためである
+/// (docs/spec/object-model.mdの「evidenceの3つの物体」)。
+fn effect_count(program: &Program, state: &State) -> Result<(), Failure> {
+    let fresh: HashSet<&str> = program
+        .effects
+        .iter()
+        .map(|info| info.name.as_str())
+        .filter(|name| state.effect(name).is_none())
+        .collect();
+    let total = state.effects.len() + fresh.len();
+    if total > MAX_EFFECTS {
+        return Err(Failure::Effects { total });
+    }
+    Ok(())
 }
 
 /// プログラムの`core.Prelude.Panic`と`std.Prelude.IO`が、`eml$raise`の呼ぶ決まった形の操作をちょうど1つ持つか。`panicked`は
