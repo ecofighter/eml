@@ -447,7 +447,7 @@ Fableの検証の条件(G-n)を、実行の計画で次のように読み替え�
 
 | id | 検証の文 | この計画 | 理由 |
 |---|---|---|---|
-| D-F1 | G-5: `grep -rn "canonical(" crates/eml_cli/src crates/eml_core_ir/src`は呼び出しを出さない | `eml_cli/src`では0、`eml_core_ir/src`ではちょうど1つで、`lower`の中 | 同じ検証が`canonical`を`eml_core_ir::lower`の終わりに置く(`pipeline.rs:65-74`)ので、両方は成り立たない |
+| D-F1 | G-5: `grep -rn "eml_lir::canonical(" crates/eml_cli/src crates/eml_core_ir/src`は呼び出しを出さない | `eml_cli/src`では0、`eml_core_ir/src`ではちょうど1つで、`lower`の中 | 同じ検証が`canonical`を`eml_core_ir::lower`の終わりに置く(`pipeline.rs:65-74`)ので、両方は成り立たない |
 | D-F2 | G-26: `tests/spawns.rs`がfront.rsのspawnとdumpのテストのspawnを挙げる | `front.rs`のspawnだけ | `spawns.rs`は`crates/*/src`だけを見る(`spawns.rs:1-5`) |
 | D-F3 | G-17: `grep -rn "Trusted::new" crates/eml_cli/src \| wc -l`が2 | `grep -rnE '^[^/]*Trusted::new\(' crates/eml_cli/src \| wc -l`が2で、`lib.rs:312`のコメントを書き直す | 素のgrepはコメントを数える(`lib.rs:312`はコメント) |
 | D-F4 | 1つのテスト`seam::no_text_panics` | 1つの関数を2つの大きさで: `seam::no_text_panics`(普段、k = 4、3つのプログラム)と`front_corpus::no_text_panics`(CI、k = 20、全部の組。D-7の数はこれで数える) | 1つの大きさでは1秒の規則と網羅を両立できない。演算子と論理は1つのまま |
@@ -465,7 +465,7 @@ Fableの検証の条件(G-n)を、実行の計画で次のように読み替え�
 | G-2 | MUST NOT: `write`が蓄えた変数、スコープ、文字列、構造体、ファイル、ソースの番号や、関数、配置、`cfn`、`chandle`の蓄えた順を読むこと。`canonical`を呼ぶこと | D-9 | 両方の書き手 | `canonical::write_ignores_numbering`(並べ替えても同じテキスト)。`grep -n canonical crates/eml_lir/src/text.rs crates/eml_lir/src/syntax.rs` → 空 |
 | G-3 | MUST: コーパスのどのプログラムでも、`raw = lower_until(Reuse)`、`p = lower`として`read(&write(&raw)) == Ok(p)`。書いたどの`t`でも`write(&read(t)?) == t` | SC-2、D-9 | eml_lir | `lowering::every_program_reads_back_exactly` |
 | G-4 | MUST: EPの後のCore `c`で`write(read(write(c))) == write(c)`、`to_lir(c)`のLIRのテキストがCoreのテキストに等しい。MUST NOT: Core IRのメモリの上の`canonical` | P-5 | eml_core_ir | 同じテスト |
-| G-5 | MUST: `canonical`はLIRのパイプラインの全体の最後の段で、本番のどの`Trusted::new`も`lower`か`read`の結果を受ける | SC-1のobject、D-9 | eml_lirのパイプライン、eml_cli | `grep -rn "canonical(" crates/eml_cli/src` → 空、`grep -rn "canonical(" crates/eml_core_ir/src` → `lower`の中の1行(D-F1)。G-3 |
+| G-5 | MUST: `canonical`はLIRのパイプラインの全体の最後の段で、本番のどの`Trusted::new`も`lower`か`read`の結果を受ける | SC-1のobject、D-9 | eml_lirのパイプライン、eml_cli | `grep -rn "eml_lir::canonical(" crates/eml_cli/src` → 空、`grep -rn "eml_lir::canonical(" crates/eml_core_ir/src` → `lower`の中の1行(D-F1)。G-3 |
 | G-6 | MUST: 両方のIRのテキスト、フレーム、CSTのdumpが、1つの`quote`/`unquote`と1つの浮動小数点数の規則を使う。MUST NOT: 書き手が書かない綴りをD-8が挙げる所で受け付けること | P-5、基準16 | eml_extern、書き手、読み手 | FS3のテスト。`grep -rn '{:?}' crates/eml_lir/src/syntax.rs crates/eml_syntax/src/debug_dump.rs`がテキストの出力に使う所を出さない |
 | G-7 | MUST: `read`はどの入力にも返る。`Trusted::new`は`read`が返すどのプログラムにも返る。`eml_aot::object`は受け入れた変異でpanicしない | C-2、基準15 | eml_lir、eml_native、eml_aot | `seam::no_text_panics`と`front_corpus::no_text_panics`(D-F4)。verifierの各panicの地点が理由を持つ |
 | G-8 | MUST: どの要求もFのどの標準出力も`header()`で始まる。`.lir`のテキストは`header()`と`write(&p)`。`lir`の要求が成功したときの`eml lir`の標準出力は、`header()`と`eml debug lir --after reuse`の標準出力に等しい | 基準14、SC-2 | eml_cli::seam | `seam::golden::*`、`cli::debug_lir_after_reuse_is_the_seam_body` |
@@ -524,7 +524,7 @@ Fableの検証の条件(G-n)を、実行の計画で次のように読み替え�
 ### 8.2 期待値の変更(範囲)
 
 - (a) FS3: Core IRとLIRのテキストのどのスナップショットと印刷したfixtureも`entry`の行を得る。Rustの`{:?}`が逃がしていた文字を持つ文字列は、そのまま出る
-- (b) FS4: Core IRとLIRのテキストのどのスナップショットも(`eml_core_ir`のテストのおよそ400の呼び出しと、IRを印刷する`eml_lir`、`eml_jit`、`eml_aot`のテスト)。変わるのは関数の順、`name.N`、`sN`、文字列、構造体、ファイル、ソースの番号、配置、`cfn`、`chandle`の順と、落とした参照しない項目である。パスの中身は変わらない。読み手が変数とスコープの番号を振り直すので、手で書いたfixtureを読むテストの、番号を名指す期待値(verifierの文の`x.N`、`VarId`、`FnIdx`、`LayoutId`の索引、巻き戻しの地点の表)も入る。fixtureの変数の番号は関数ごとに最初に現れた順に書き直し、期待値をそれに合わせる。確かめる中身は変わらない
+- (b) FS4: Core IRとLIRのテキストのどのスナップショットも(`eml_core_ir`のテストのおよそ400の呼び出しと、IRを印刷する`eml_lir`、`eml_jit`、`eml_aot`のテスト)。変わるのは関数の順、`name.N`、`sN`、文字列、構造体、ファイル、ソースの番号、配置、`cfn`、`chandle`の順と、落とした参照しない項目である。パスの中身は変わらない。読み手が変数とスコープの番号を振り直すので、手で書いたfixtureを読むテストの、番号を名指す期待値(verifierの文の`x.N`、`VarId`、`FnIdx`、`LayoutId`の索引、巻き戻しの地点の表)も入る。fixtureの変数の番号は関数ごとに最初に現れた順に書き直し、期待値をそれに合わせる。確かめる中身は変わらない。`eml_jit/tests/clif.rs`の`a_landing_point`(2か所)のCLIFで、着地の道の`drop`の呼び出しの順が入れ替わるのは、読み直したfixtureのVarIdが最初に現れた順になり、着地の道の順がVarIdに従う(X-3)ためである。テストの入力の変更として、`session.rs`の`derived_functions_of_a_redefined_type_are_told_apart`(layoutが参照されるように2つ目のコンストラクタを足す)と、`optimize.rs`の`optimize_keeps_a_first_order_program`(変数の番号を除いて比べる)も入る
 - (c) FS1: HIRから来る番号(`$lambdaN`、`$handleN`、`$externN`、`$guardN`、局所の関数の`#N`、`poly{i}`)を見せるスナップショットのうち、番号の付け方が変わる構文のもの(枝Bなら、どの本体も)。Core/LIRのテキスト、`eml_types`のdump、生成した関数を名指すUIの出力を含む
 - (d) FS6: `eml_types`のdumpのスナップショット(平らな形を消し、局所の書き方と並びを変えるので、どれも取り直す)、綴りの変わる`eml_syntax`の`debug_tree`のスナップショット、(ファイル、始まり、番号)の鍵が並ぶ診断を持つスナップショット。UIでは`crates/eml_cli/tests/snapshots/integration__ui__check_fail@linearity__guard_across_multi.em.snap`だけで、ほかのcrateのテストにあればそれも入る
 - (e) FS5: エンジンの表を表の順に書く、UIでない出力(`eml_jit`、`eml_native`、`eml_aot`のCLIFとobjectのスナップショット)。番号か順だけが変わる。UIのスナップショットと`RunStats`の値は変わってはならない
@@ -729,7 +729,7 @@ Fableの検証の条件(G-n)を、実行の計画で次のように読み替え�
 - 完了の条件:
   - `cargo nextest run -p eml_core_ir --test integration -E 'test(/^lowering::every_program_reads_back_exactly/) | test(/^canonical::/)'` → 通る
   - `grep -n '_ =>' crates/eml_lir/src/canon.rs` → 空
-  - `grep -rn "canonical(" crates/eml_cli/src` → 空、`grep -rn "canonical(" crates/eml_core_ir/src` → `lower`の中のちょうど1行(D-F1)
+  - `grep -rn "eml_lir::canonical(" crates/eml_cli/src` → 空、`grep -rn "eml_lir::canonical(" crates/eml_core_ir/src` → `lower`の中のちょうど1行(D-F1)
   - `git diff --stat HEAD~ -- crates/eml_cli/tests/snapshots` → 空。UIのスナップショットか`RunStats`の値が変わったら、止めて報告する。それは時間の規則でなく、思わない設計の誤りである
   - 区切りCP-1(11.)
   - G

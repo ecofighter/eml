@@ -1206,8 +1206,8 @@ b2:
 fn a_tag_switch_is_on_a_variable_with_the_repr_of_its_layout() {
     let repr = switching(
         BOOL,
-        "c.1: int",
-        "switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }",
+        "c.0: int",
+        "switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }",
     );
     assert_eq!(
         layout_error(&repr),
@@ -2744,7 +2744,7 @@ fn an_evidence_names_one_clause_function_per_operation() {
         }
     }
     let bound = format!(
-        "{STATE}{COUNTER}{ENTRY}fn f(s.0: tobj, w.1: evv, a.2: tobj) -> unit {{\n  let e.9: obj = evidence State(s.0, w.1) [&get, closure put(a.2)]\n  return ()\n}}\n{EVIDENCE_ENTRIES}"
+        "{STATE}{COUNTER}{ENTRY}fn f(s.0: tobj, w.1: evv, a.2: tobj) -> unit {{\n  let e.3: obj = evidence State(s.0, w.1) [&get, closure put(a.2)]\n  return ()\n}}\n{EVIDENCE_ENTRIES}"
     );
     assert_eq!(check_lowered(&bound), Ok(()));
     assert_eq!(
@@ -3241,12 +3241,12 @@ fn land_before_perceus() -> String {
     LAND.replace("  decref e.0\n", "")
 }
 
-/// 印`ev.1`をエントリとともに`evidence`で作り、`body`を続ける関数`f`。`land`は`LAND`か
+/// 印`ev.2`をエントリとともに`evidence`で作り、`body`を続ける関数`f`。`land`は`LAND`か
 /// `land_before_perceus()`。
 fn made(land: &str, body: &str, ret: &str) -> String {
     format!(
-        "{land}fn f(b.0: tobj, w.5: evv) -> {ret} {{
-  let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
+        "{land}fn f(b.0: tobj, w.1: evv) -> {ret} {{
+  let ev.2: ev lin = evidence Land((), w.1) [&land$entry]
 {body}}}
 "
     )
@@ -3255,11 +3255,11 @@ fn made(land: &str, body: &str, ret: &str) -> String {
 #[test]
 fn prompt_marker_is_accepted() {
     let text = format!(
-        "{LAND}fn f(b.0: tobj, w.5: evv) -> tobj {{
-  let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
-  let x.2: tobj = yields apply b.0(()) prompt ev.1
-  let r.3: tobj = call prompt$(ev.1, x.2)
-  return r.3
+        "{LAND}fn f(b.0: tobj, w.1: evv) -> tobj {{
+  let ev.2: ev lin = evidence Land((), w.1) [&land$entry]
+  let x.3: tobj = yields apply b.0(()) prompt ev.2
+  let r.4: tobj = call prompt$(ev.2, x.3)
+  return r.4
 }}
 {PROMPT}"
     );
@@ -3270,7 +3270,7 @@ fn prompt_marker_is_accepted() {
 fn prompt_marker_in_tail_position_is_rejected() {
     let text = made(
         &land_before_perceus(),
-        "  tail yields apply b.0(()) prompt ev.1\n",
+        "  tail yields apply b.0(()) prompt ev.2\n",
         "tobj",
     );
     assert_eq!(
@@ -3286,7 +3286,7 @@ fn prompt_marker_in_tail_position_is_rejected() {
 fn prompt_marker_on_a_dead_variable_is_rejected() {
     let text = made(
         &land_before_perceus(),
-        "  let x.2: tobj = yields apply b.0(()) prompt ev.1\n  return ()\n",
+        "  let x.3: tobj = yields apply b.0(()) prompt ev.2\n  return ()\n",
         "unit",
     );
     assert_eq!(
@@ -3311,7 +3311,7 @@ fn prompt_marker_on_a_non_ev_variable_is_rejected() {
 fn prompt_marker_on_an_unowned_variable_is_rejected() {
     let text = made(
         LAND,
-        "  let u.7: unit = drop ev.1\n  let x.2: tobj = yields apply b.0(()) prompt ev.1\n  let r.3: tobj = call prompt$(ev.1, x.2)\n  return r.3\n",
+        "  let u.3: unit = drop ev.2\n  let x.4: tobj = yields apply b.0(()) prompt ev.2\n  let r.5: tobj = call prompt$(ev.2, x.4)\n  return r.5\n",
         "tobj",
     ) + PROMPT;
     assert_eq!(
@@ -3326,14 +3326,14 @@ fn prompt_marker_on_an_unowned_variable_is_rejected() {
 #[test]
 fn prompt_marker_used_only_in_a_sibling_branch_is_rejected() {
     let text = format!(
-        "{BOOL}{}fn f(b.0: tobj, w.5: evv, c.2: enum, e.3: obj) -> obj {{
-  let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
+        "{BOOL}{}fn f(b.0: tobj, w.1: evv, c.2: enum, e.3: obj) -> obj {{
+  let ev.4: ev lin = evidence Land((), w.1) [&land$entry]
   switch c.2 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
 b1:
-  let x.4: tobj = yields apply b.0(()) prompt ev.1
+  let x.5: tobj = yields apply b.0(()) prompt ev.4
   return e.3
 b2:
-  let u.7: unit = drop ev.1
+  let u.6: unit = drop ev.4
   return e.3
 }}
 ",
@@ -3352,13 +3352,13 @@ b2:
 fn prompt_marker_passed_only_to_a_jump_is_refused() {
     // 呼び出しの後で印を`jump`だけが使うなら、`apply`の後に`prompt$`の呼び出しが続かないので、verifierが拒む
     let text = format!(
-        "{}fn f(b.0: tobj, w.5: evv) -> tobj {{
-  let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
-  let x.2: tobj = yields apply b.0(()) prompt ev.1
-  jump b1(ev.1)
-b1(p.3: ev lin):
-  let u.4: unit = drop p.3
-  return x.2
+        "{}fn f(b.0: tobj, w.1: evv) -> tobj {{
+  let ev.2: ev lin = evidence Land((), w.1) [&land$entry]
+  let x.3: tobj = yields apply b.0(()) prompt ev.2
+  jump b1(ev.2)
+b1(p.4: ev lin):
+  let u.5: unit = drop p.4
+  return x.3
 }}
 ",
         land_before_perceus()
@@ -3772,15 +3772,18 @@ fn prompt_changed(from: &str, to: &str) -> String {
     TRY_PANIC.replace(from, to)
 }
 
-/// 印`ev.1`の`apply`の後に、引数`params`と本体`body`の`prompt$`を呼ぶ関数`f`。`f`は`params`を受け、そのまま
+/// 印の`apply`の後に、引数`params`と本体`body`の`prompt$`を呼ぶ関数`f`。`f`は`params`を受け、そのまま
 /// `prompt$`に渡す (`args`)。
 fn landing_on(params: &str, args: &str, body: &str) -> String {
+    // 変数の番号は関数ごとに最初に現れた順に振る。`params`の変数の分だけ後ろへずれる
+    let ev = 2 + params.matches(':').count();
+    let (x, r) = (ev + 1, ev + 2);
     format!(
-        "{LAND}fn f(b.0: tobj, w.5: evv{params}) -> tobj {{
-  let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
-  let x.2: tobj = yields apply b.0(()) prompt ev.1
-  let r.3: tobj = call prompt$(ev.1, x.2{args})
-  return r.3
+        "{LAND}fn f(b.0: tobj, w.1: evv{params}) -> tobj {{
+  let ev.{ev}: ev lin = evidence Land((), w.1) [&land$entry]
+  let x.{x}: tobj = yields apply b.0(()) prompt ev.{ev}
+  let r.{r}: tobj = call prompt$(ev.{ev}, x.{x}{args})
+  return r.{r}
 }}
 yields fn prompt$(ev.0: ev lin, x.1: tobj poly{params}) -> tobj poly {{
 {body}}}
@@ -3801,9 +3804,9 @@ fn crossing_before_finish(function: &str) -> Result<(), String> {
 fn a_landing_enters_a_function_that_finishes_first() {
     assert_eq!(check(TRY_PANIC), Ok(()));
     // 状態を読まずに`yield_finish`を走らせれば、その後は呼び出しも走らせてよい
-    let finishes = "  let c.6: tobj poly = prim yield_finish()\n  let u.7: unit = call g()\n  let u.8: unit = drop c.6\n  let u.9: unit = drop ev.0\n  return x.1\n";
+    let finishes = "  let c.2: tobj poly = prim yield_finish()\n  let u.3: unit = call g()\n  let u.4: unit = drop c.2\n  let u.5: unit = drop ev.0\n  return x.1\n";
     assert_eq!(check(&landing_on("", "", finishes)), Ok(()));
-    let returns = "  let u.9: unit = drop ev.0\n  return x.1\n";
+    let returns = "  let u.5: unit = drop ev.0\n  return x.1\n";
     assert_eq!(check(&landing_on("", "", returns)), Ok(()));
     // 状態`0`の行き先は再開の道で、yieldも中断も飛んでいないので、規則に関わらない
     let ret = "  let st.6: tobj poly = prim ev_last_state(ev.0)\n";
@@ -3837,7 +3840,7 @@ fn a_landing_enters_a_function_that_returns_in_flight_only_when_it_is_marked_yie
         Err("`prompt$` is entered at the apply with the prompt marker `ev.3`, but a path of it returns without `prim yield_finish`, and it is not marked `yields` in `try_panic`".to_string())
     );
     // どの道も`yield_finish`を走らせる相手は、yieldを飛ばしたまま戻らないので、印が要らない
-    let finishes = "  let c.6: tobj poly = prim yield_finish()\n  let u.8: unit = drop c.6\n  let u.9: unit = drop ev.0\n  return x.1\n";
+    let finishes = "  let c.2: tobj poly = prim yield_finish()\n  let u.3: unit = drop c.2\n  let u.4: unit = drop ev.0\n  return x.1\n";
     let finishing = landing_on("", "", finishes).replace("yields fn prompt$", "fn prompt$");
     assert_eq!(check(&finishing), Ok(()));
 }
@@ -3887,21 +3890,17 @@ fn a_landing_enters_yield_to_on_the_default_path_is_refused() {
     let body = "  let s.5: int = prim yield_status(ev.0)
   switch s.5 { 0 -> b1, _ -> b2 }
 b1:
-  decref e.10
-  decref c.11
-  decref k.12
+  decref e.2
+  decref c.3
+  decref k.4
   let u.6: unit = drop ev.0
   return x.1
 b2:
-  let u.7: unit = prim yield_to(e.10, c.11, k.12)
+  let u.7: unit = prim yield_to(e.2, c.3, k.4)
   let u.8: unit = drop ev.0
   return x.1
 ";
-    let text = landing_on(
-        ", e.10: cev, c.11: tobj, k.12: tobj",
-        ", e.10, c.11, k.12",
-        body,
-    );
+    let text = landing_on(", e.2: cev, c.3: tobj, k.4: tobj", ", e.2, c.3, k.4", body);
     assert_eq!(
         check(&text),
         Err("`prompt$` is entered at the apply with the prompt marker `ev.5`, but it runs an unwind point or `prim yield_to`, or a row that reads an address before `prim yield_finish` in `f`".to_string())
@@ -3910,13 +3909,13 @@ b2:
 
 #[test]
 fn a_landing_enters_a_path_that_neither_finishes_nor_returns_is_refused() {
-    let body = "  let s.5: int = prim yield_status(ev.0)
-  switch s.5 { 0 -> b1, _ -> b2 }
+    let body = "  let s.2: int = prim yield_status(ev.0)
+  switch s.2 { 0 -> b1, _ -> b2 }
 b1:
-  let u.6: unit = drop ev.0
+  let u.3: unit = drop ev.0
   return x.1
 b2:
-  let u.7: unit = drop ev.0
+  let u.4: unit = drop ev.0
   jump b3()
 b3:
   return x.1
@@ -3924,9 +3923,9 @@ b3:
     let open = Err("`prompt$` is entered at the apply with the prompt marker `ev.2`, but a path of it neither runs `prim yield_finish` nor returns in `f`".to_string());
     assert_eq!(check(&landing_on("", "", body)), open);
     // 状態の読み出しがエントリのブロックの最後の文でなければ、エントリのブロック自身が終えなければならない
-    let not_last = "  let s.5: int = prim yield_status(ev.0)
-  let u.6: unit = drop ev.0
-  switch s.5 { 0 -> b1, _ -> b2 }
+    let not_last = "  let s.2: int = prim yield_status(ev.0)
+  let u.3: unit = drop ev.0
+  switch s.2 { 0 -> b1, _ -> b2 }
 b1:
   return x.1
 b2:
@@ -3937,19 +3936,19 @@ b2:
 
 #[test]
 fn a_landing_enters_a_bad_function_at_every_level() {
-    let bad = "  let s.5: int = prim yield_status(ev.0)
-  switch s.5 { 0 -> b1, _ -> b2 }
+    let bad = "  let s.2: int = prim yield_status(ev.0)
+  switch s.2 { 0 -> b1, _ -> b2 }
 b1:
-  let u.6: unit = drop ev.0
+  let u.3: unit = drop ev.0
   return x.1
 b2:
-  let u.7: unit = call g()
-  let u.8: unit = drop ev.0
+  let u.4: unit = call g()
+  let u.5: unit = drop ev.0
   return x.1
 ";
     let message = "`prompt$` is entered at the apply with the prompt marker `ev.2`, but it runs an unwind point or `prim yield_to`, or a row that reads an address before `prim yield_finish` in `f`";
     let before_perceus = |body: &str| landing_on("", "", body).replace("  decref e.0\n", "");
-    let good = bad.replace("  let u.7: unit = call g()\n", "");
+    let good = bad.replace("  let u.4: unit = call g()\n", "");
     type Level = fn(&str) -> Result<(), String>;
     let levels: [Level; 4] = [
         check_scopes,
@@ -3966,27 +3965,24 @@ b2:
 #[test]
 fn a_landing_enters_a_status_of_another_evidence_is_refused() {
     // 2つ目の引数の状態を読むのはただの読み出しなので、エントリのブロックが自分で終えなければならず、その`switch`を拒む
-    let body = "  let s.5: int = prim yield_status(d.10)
-  switch s.5 { 0 -> b1, _ -> b2 }
+    let body = "  let s.3: int = prim yield_status(d.2)
+  switch s.3 { 0 -> b1, _ -> b2 }
 b1:
-  let u.6: unit = drop d.10
-  let u.7: unit = drop ev.0
+  let u.4: unit = drop d.2
+  let u.5: unit = drop ev.0
   return x.1
 b2:
-  let u.8: unit = drop d.10
-  let u.9: unit = drop ev.0
+  let u.6: unit = drop d.2
+  let u.7: unit = drop ev.0
   return x.1
 ";
     assert_eq!(
-        check(&landing_on(", d.10: ev lin", ", d.10", body)),
+        check(&landing_on(", d.2: ev lin", ", d.2", body)),
         Err("`prompt$` is entered at the apply with the prompt marker `ev.3`, but a path of it neither runs `prim yield_finish` nor returns in `f`".to_string())
     );
     // 最初の引数の状態なら、同じ本体を受ける
-    let first = body.replace("yield_status(d.10)", "yield_status(ev.0)");
-    assert_eq!(
-        check(&landing_on(", d.10: ev lin", ", d.10", &first)),
-        Ok(())
-    );
+    let first = body.replace("yield_status(d.2)", "yield_status(ev.0)");
+    assert_eq!(check(&landing_on(", d.2: ev lin", ", d.2", &first)), Ok(()));
 }
 
 const P2: &str = "layout P { P(obj, obj) }\n";

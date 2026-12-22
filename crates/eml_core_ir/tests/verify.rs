@@ -931,11 +931,11 @@ fn prompt_marker_is_accepted_after_the_evidence_pass() {
     let text = format!(
         "{LAND}entry f
 fn f(b.0: tobj) -> tobj {{
-  let w.5: evv = prim evv_get()
-  let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
-  let x.2: tobj = yields apply b.0(()) prompt ev.1
-  let u.7: unit = drop ev.1
-  return x.2
+  let w.1: evv = prim evv_get()
+  let ev.2: ev lin = evidence Land((), w.1) [&land$entry]
+  let x.3: tobj = yields apply b.0(()) prompt ev.2
+  let u.4: unit = drop ev.2
+  return x.3
 }}
 {LAND_ENTRY}"
     );
@@ -948,13 +948,13 @@ const LAND: &str = "effect Land { land(unit) -> tobj }\n";
 const LAND_ENTRY: &str =
     "internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {\n  return ()\n}\n";
 
-/// 印`ev.1`をエントリとともに`evidence`で作り、`body`を続ける関数`f`。
+/// 印`ev.2`をエントリとともに`evidence`で作り、`body`を続ける関数`f`。
 fn made(body: &str, ret: &str) -> String {
     format!(
         "{LAND}entry f
 fn f(b.0: tobj) -> {ret} {{
-  let w.5: evv = prim evv_get()
-  let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
+  let w.1: evv = prim evv_get()
+  let ev.2: ev lin = evidence Land((), w.1) [&land$entry]
 {body}}}
 {LAND_ENTRY}"
     )
@@ -976,7 +976,7 @@ fn prompt_marker_is_rejected_before_the_evidence_pass() {
 #[test]
 fn prompt_marker_in_tail_position_is_rejected() {
     let text = made(
-        "  let x.2: tobj = yields apply b.0(()) prompt ev.1\n  return x.2\n",
+        "  let x.3: tobj = yields apply b.0(()) prompt ev.2\n  return x.3\n",
         "tobj",
     );
     assert_eq!(
@@ -988,7 +988,7 @@ fn prompt_marker_in_tail_position_is_rejected() {
 #[test]
 fn prompt_marker_on_a_dead_variable_is_rejected() {
     let text = made(
-        "  let x.2: tobj = yields apply b.0(()) prompt ev.1\n  return ()\n",
+        "  let x.3: tobj = yields apply b.0(()) prompt ev.2\n  return ()\n",
         "unit",
     );
     assert_eq!(
@@ -1043,13 +1043,13 @@ fn prompt_marker_passed_only_to_a_jump_is_accepted() {
     let text = format!(
         "{LAND}entry f
 fn f(b.0: tobj) -> tobj {{
-  let w.5: evv = prim evv_get()
-  let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
-  let x.2: tobj = yields apply b.0(()) prompt ev.1
-  jump b1(ev.1)
-b1(p.3: ev lin):
-  let u.7: unit = drop p.3
-  return x.2
+  let w.1: evv = prim evv_get()
+  let ev.2: ev lin = evidence Land((), w.1) [&land$entry]
+  let x.3: tobj = yields apply b.0(()) prompt ev.2
+  jump b1(ev.2)
+b1(p.4: ev lin):
+  let u.5: unit = drop p.4
+  return x.3
 }}
 {LAND_ENTRY}"
     );
