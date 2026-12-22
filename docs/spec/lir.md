@@ -1088,7 +1088,7 @@ R-13: プログラムのCの宣言が正しいことは、プログラムを書�
 - 標準のストリームのハンドルが生きている間に、同じストリームをもう一度 `open` したとき (`the standard input is already open`、`the standard output is already open`、`the standard error is already open`) ([標準ライブラリ](stdlib.md) の「ハンドル」)
 - `println` と `eprintln` が書けないとき (``cannot write the output: <e>``)。`e` は書き込みの誤りの `io::Error` の文言である
 - 実行を止めたとき。割り込み (`interrupted`)、確保量の上限 (`the memory limit is exceeded`)、深さの上限 (`the call depth limit is exceeded`) である ([オブジェクトモデル](object-model.md) の「実行の制御」)
-- 検査モード (`eml run --debug`) のヒープの誤り。解放済みの物体の使用 (`use of a freed object`)、`lin` ビットの立った物体の `dup` (`a Lin object is shared`)、終わりに残った物体 (リーク) などである ([オブジェクトモデル](object-model.md) の「報告する誤り」)。どれもコンパイラの誤りでしか起きない。速いモードはこれらを確かめない ([オブジェクトモデル](object-model.md) の「受け入れる制約」)
+- 検査モード (`eml run --debug`) のヒープの誤り。解放済みの物体の使用 (`use of a freed object`)、`lin`ビットの立った物体の`dup` (`a Lin object is shared`)、終わりに残った物体 (リーク) などである ([オブジェクトモデル](object-model.md)の「報告する誤り」)。どれもコンパイラの誤りでしか起きない。速いモードはこれらを確かめない ([オブジェクトモデル](object-model.md)の「受け入れる制約」)
 - 内部の誤り (`internal error: …`)。verifierを通ったIRでは起きないはずの形を、エンジンの見張りが見つけたときである ([スケジューラ](scheduler.md)の「誤り、止めること、終わり」)
 - 利用者の`panic s`、または`par`の子と`compute`の仕事の底が運んだ`Panic` (組み込みの誤りも含む)を捕まえる`try_panic`がないとき (`panicked: <s>`)
 

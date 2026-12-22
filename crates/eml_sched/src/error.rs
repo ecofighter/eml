@@ -94,51 +94,64 @@ pub struct SourceLocation {
 /// (docs/spec/native.mdの「バックトレース」)。
 pub const TRACE_SLOTS: usize = 64;
 
+/// 解いたバックトレースのフレーム1つ。`user`は利用者のフレームであることである。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraceFrame {
+    pub name: String,
+    pub at: Option<SourceLocation>,
+    pub user: bool,
+}
+
 /// 解いたバックトレースの1行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TraceLine {
-    /// フレーム1つ。`user`は利用者のフレームであることで、`times`はそれが続けて現れた回数である。
-    Frame {
-        name: String,
-        at: Option<SourceLocation>,
-        user: bool,
-        times: u32,
-    },
+    /// 続けて`times`回現れたフレームの組。組は内側から順に並ぶ。インライン化で1つの枠に入った複数のフレームは、
+    /// 2回以上続いたときだけ組のまま残る (docs/spec/native.mdの「バックトレース」)。
+    Frames { frames: Vec<TraceFrame>, times: u32 },
     /// 省いたフレーム。
     Gap,
 }
 
-/// 解いたバックトレース。行は内側から順に並び、少なくとも1つの`Frame`を持つ。
+/// 解いたバックトレース。行は内側から順に並び、少なくとも1つのフレームを持つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Backtrace {
     lines: Vec<TraceLine>,
 }
 
 impl Backtrace {
-    /// 内側から順の行をまとめたバックトレース。同じ名前と位置の`Frame`が続けば回数を足して1行にし、続く`Gap`を1つにし、
-    /// 先頭の`Gap`を除く。`Frame`が残らなければ`None`である (docs/spec/native.mdの「バックトレース」)。
+    /// 内側から順の行をまとめたバックトレース。1回だけ現れた組は1フレームずつの行に分ける。同じフレームの組が続けば
+    /// 回数を足して1行にし、続く`Gap`を1つにし、先頭の`Gap`を除く。フレームが残らなければ`None`である
+    /// (docs/spec/native.mdの「バックトレース」)。
     pub fn new(lines: impl IntoIterator<Item = TraceLine>) -> Option<Backtrace> {
         let mut folded: Vec<TraceLine> = Vec::new();
+        let mut push = |line: TraceLine| match (folded.last_mut(), line) {
+            (None | Some(TraceLine::Gap), TraceLine::Gap) => {}
+            (_, TraceLine::Frames { frames, .. }) if frames.is_empty() => {}
+            (
+                Some(TraceLine::Frames { frames, times }),
+                TraceLine::Frames {
+                    frames: next,
+                    times: more,
+                },
+            ) if *frames == next => *times = times.saturating_add(more),
+            (_, line) => folded.push(line),
+        };
         for line in lines {
-            match (folded.last_mut(), line) {
-                (None | Some(TraceLine::Gap), TraceLine::Gap) => {}
-                (
-                    Some(TraceLine::Frame {
-                        name, at, times, ..
-                    }),
-                    TraceLine::Frame {
-                        name: next,
-                        at: next_at,
-                        times: more,
-                        ..
-                    },
-                ) if *name == next && *at == next_at => *times = times.saturating_add(more),
-                (_, line) => folded.push(line),
+            match line {
+                TraceLine::Frames { frames, times: 1 } if frames.len() > 1 => {
+                    for frame in frames {
+                        push(TraceLine::Frames {
+                            frames: vec![frame],
+                            times: 1,
+                        });
+                    }
+                }
+                line => push(line),
             }
         }
         folded
             .iter()
-            .any(|line| matches!(line, TraceLine::Frame { .. }))
+            .any(|line| matches!(line, TraceLine::Frames { .. }))
             .then_some(Backtrace { lines: folded })
     }
 
@@ -153,28 +166,41 @@ const NEAREST_USER: &str = "  <- nearest user frame";
 
 impl fmt::Display for Backtrace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let nearest = self
-            .lines
-            .iter()
-            .position(|line| matches!(line, TraceLine::Frame { user: true, .. }));
-        for (i, line) in self.lines.iter().enumerate() {
-            if i > 0 {
+        let mut rows = 0usize;
+        let mut row = |f: &mut fmt::Formatter<'_>| -> Result<usize, fmt::Error> {
+            rows += 1;
+            if rows > 1 {
                 f.write_str("\n")?;
             }
+            Ok(rows)
+        };
+        let mut marked = false;
+        for line in &self.lines {
             match line {
-                TraceLine::Gap => f.write_str("  ...")?,
-                TraceLine::Frame {
-                    name, at, times, ..
-                } => {
-                    write!(f, "  at {name}")?;
-                    if let Some(at) = at {
-                        write!(f, " ({}:{}:{})", at.path, at.line, at.column)?;
+                TraceLine::Gap => {
+                    row(f)?;
+                    f.write_str("  ...")?;
+                }
+                TraceLine::Frames { frames, times } => {
+                    for frame in frames {
+                        let at_row = row(f)?;
+                        write!(f, "  at {}", frame.name)?;
+                        if let Some(at) = &frame.at {
+                            write!(f, " ({}:{}:{})", at.path, at.line, at.column)?;
+                        }
+                        if frames.len() == 1 && *times >= 2 {
+                            write!(f, " ({times} times)")?;
+                        }
+                        if frame.user && !marked {
+                            marked = true;
+                            if at_row > 1 {
+                                f.write_str(NEAREST_USER)?;
+                            }
+                        }
                     }
-                    if *times >= 2 {
-                        write!(f, " ({times} times)")?;
-                    }
-                    if i > 0 && nearest == Some(i) {
-                        f.write_str(NEAREST_USER)?;
+                    if frames.len() > 1 && *times >= 2 {
+                        row(f)?;
+                        write!(f, "  (the {} frames above, {times} times)", frames.len())?;
                     }
                 }
             }

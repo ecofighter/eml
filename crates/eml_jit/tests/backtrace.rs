@@ -253,3 +253,31 @@ main () =
         "{trace}"
     );
 }
+
+/// インライン化で1つの枠に入った複数のフレームが繰り返されると、そのフレームを1度ずつ順に書き、続く1行で組の回数を
+/// 書く。フレームごとに回数を付けると、交互に並ぶ呼び出しが別々の再帰に見えるためである。
+#[test]
+fn a_repeated_inlined_pair_prints_as_one_group() {
+    let source = "\
+import std.Par
+
+nest : Int -> <Panic> Int
+nest d =
+  if d == 0 then panic \"bottom\" else
+    let (a, b) = Par.par (fn () -> nest (d - 1) + 1) (fn () -> 2)
+    a + b
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (nest 5))
+";
+    let expected = [
+        format!("  at nest ({ENTRY_PATH}:5:18)"),
+        format!("  at nest.<fn> ({ENTRY_PATH}:6:36)"),
+        format!("  at nest ({ENTRY_PATH}:6:18)"),
+        format!("  at nest.<fn> ({ENTRY_PATH}:6:36)"),
+        "  (the 2 frames above, 4 times)".to_string(),
+        format!("  at nest ({ENTRY_PATH}:6:18)"),
+        format!("  at main ({ENTRY_PATH}:10:26)"),
+    ];
+    assert_eq!(trace_on_one_worker(source), expected.join("\n"));
+}

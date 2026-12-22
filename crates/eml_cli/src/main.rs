@@ -565,9 +565,9 @@ fn with_run(mut argv: Vec<OsString>) -> Vec<OsString> {
     argv
 }
 
-/// `run` のファイルより後ろの引数を clap に渡さずに切り離す (docs/spec/stdlib.md の「起動」)。clap に読ませると、ファイルの直後の
-/// `--debug` や `--help` や `--` をスクリプトの引数にできない。ファイルは `run` の後の、値を取るフラグの値でない、`-` で
-/// 始まらない最初の引数である。値を取るフラグと同じ引数は次の引数も取り、`--workers=2` のような引数は自分だけを取る。
+/// `run`のファイルより後ろの引数をclapに渡さずに切り離す (docs/spec/stdlib.mdの「起動」)。clapに読ませると、ファイルの直後の
+/// `--debug`や`--help`や`--`をスクリプトの引数にできない。ファイルは`run`の後の、値を取るフラグの値でない、`-`で
+/// 始まらない最初の引数である。値を取るフラグと同じ引数は次の引数も取り、`--workers=2`のような引数は自分だけを取る。
 fn split_script_args(mut argv: Vec<OsString>) -> (Vec<OsString>, Vec<OsString>) {
     if argv.get(1).is_none_or(|command| command != "run") {
         return (argv, Vec::new());

@@ -92,7 +92,7 @@ fn bench_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench")
 }
 
-/// debugモードで走らせ、出力を確かめてから回数を返す。リークと実行時エラーは panic にする。
+/// debugモードで走らせ、出力を確かめてから回数を返す。リークと実行時エラーはpanicにする。
 fn stats(name: &str, expected: &str) -> RunStats {
     stats_at(&bench_dir().join(format!("{name}.em")), expected)
 }

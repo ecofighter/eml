@@ -136,7 +136,7 @@
 - `pub const TRACE_SLOTS: usize = 64;`
 - `pub struct Slot { pub ra: usize, pub times: u32 }`。`ra == 0`は「フレームを省いた」印である(コードのアドレスは0にならない)
 - `pub struct Trace`は生の値で、`slots`(内側から順、印を含む)と`open`(親のフレームをまだ足していない)を持つ。欄は非公開にし、作り手と読み手を置く
-- `pub enum TraceLine { Frame { name: String, at: Option<SourceLocation>, user: bool, times: u32 }, Gap }`
+- `pub struct TraceFrame { pub name: String, pub at: Option<SourceLocation>, pub user: bool }`と`pub enum TraceLine { Frames { frames: Vec<TraceFrame>, times: u32 }, Gap }`
 - `pub struct Backtrace`は解いた行だけを持ち、`Display`を実装する
 - `pub enum Trail { Raw(Trace), Lines(Backtrace) }`
 - `RuntimeError::Fault { fault, function, at, trace: Option<Box<Trail>> }`
@@ -219,7 +219,7 @@ impl Words for Live   // addr % 8 == 0 && lo <= addr && addr + 8 <= hi のとき
 - たどるのはstubの記録までで、多くとも4,000,000の記録を進む。超えたら印を置いて終わる
 - `walk(.., room, ..)`は`room`を内側`room - room / 4`と外側`room / 4`に分ける。開いたトレースに親をたどった結果を足すとき(D-12)も同じ規則を使う
 - 残すかは`keep(ra)` = `Loads::function(ra - 1).is_some()`で決める。`Loads::function`は`pub(crate)`にする
-- 解くときは、枠のどの行にもその枠の`times`を与え、続く同じ`(name, at)`の行を足し合わせて1行にする
+- 解くときは、枠のフレームを内側から並べた組を1行にし、その枠の`times`を与える。回数が1の組は1フレームずつの行に分け、続く同じ組の行を足し合わせて1行にする。だから2つ以上のフレームの組は、2回以上続いたときだけ残る。表示では、その組のフレームを1度ずつ書き、その下に`  (the {n} frames above, {times} times)`の1行を置く。フレームごとに回数を付けると、インライン化した関数どうしの再帰で、交互に並ぶ呼び出しが2つの別々の再帰に見えるためである
 - 費用: debugモードの捕まえない上げ1回につき、スタックを1回通る。`par`の子の`Panic`は、親の`try_panic`が上げ直しを捕まえても子では捕まえない上げなので、子の`Panic`ごとに1回たどる。debugモードなので受け入れる
 
 #### D-11: 解き手と名前の付け方
@@ -228,9 +228,9 @@ impl Words for Live   // addr % 8 == 0 && lo <= addr && addr + 8 <= hi のとき
 - 新しいファイル`crates/eml_jit/src/trace.rs`の`pub(crate) fn resolve(error: &mut RuntimeError, symbols: &[Symbol], origins: &[Origins])`。`NativeMachine::enter`(`jit.rs:911`)と`NativeSession::enter`(`session.rs:91`)が`Err`のときに呼び、`Unrecovered.cause`の中にも入る。記号と出どころの両方を持つのは`eml_jit`だけで、実行系の側は`eml_native`を名指せないためである
 - 枠ごとに、内側から:
   - `ra == 0`は`Gap`
-  - ほかは、`ra - 1`を含む`Symbol`を探し、`origins.iter().find_map(|o| o.function(&symbol.name))`、`resolve(ra - 1 - address)`と引く。`point.frames()`の各フレーム(内側から)を`Frame { name: source.frame_name(), at, user: source.is_user(), times: slot.times }`にする。ただし位置のない`Generated`のフレームは除く(D-8)
+  - ほかは、`ra - 1`を含む`Symbol`を探し、`origins.iter().find_map(|o| o.function(&symbol.name))`、`resolve(ra - 1 - address)`と引く。`point.frames()`のフレーム(内側から)を`TraceFrame { name: source.frame_name(), at, user: source.is_user() }`にして並べ、`Frames { frames, times: slot.times }`の1行にする。ただし位置のない`Generated`のフレームは除く(D-8)
   - 解けない`ra`は飛ばす
-- その後、同じ`(name, at)`が続く`Frame`を`times`を足して1つにし、続く`Gap`を1つにし、先頭の`Gap`を除く。`Frame`が残らなければ`trace = None`、残れば`Trail::Lines`にする
+- その後、回数が1の組を1フレームずつの行に分け、同じ組が続く行を`times`を足して1つにし、続く`Gap`を1つにし、先頭の`Gap`を除く。フレームが残らなければ`trace = None`、残れば`Trail::Lines`にする
 
 #### D-12: `par`の子からの運び(N6)
 

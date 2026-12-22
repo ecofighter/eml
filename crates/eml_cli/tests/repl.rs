@@ -155,9 +155,9 @@ fn assert_boundaries(suffix: &str, input: &Input) {
     );
 }
 
-/// 1回の流し方の結果。`inputs` は入力ごとの表示で、速いモードと比べる。`traces`は入力ごとの`backtrace:`の塊で、
+/// 1回の流し方の結果。`inputs`は入力ごとの表示で、速いモードと比べる。`traces`は入力ごとの`backtrace:`の塊で、
 /// debugモードだけが書くので`inputs`に入れず、表示では入力の後に置く (docs/spec/repl.mdの「結果の表示」)。
-/// `closes` は `:load` と `:reload` が閉じた
+/// `closes`は`:load`と`:reload`が閉じた
 /// セッションの `close` の結果で、入力の番号と組にする。リークは検査モードだけが数えるので、`inputs` に入れない。
 struct Transcript {
     inputs: Vec<String>,

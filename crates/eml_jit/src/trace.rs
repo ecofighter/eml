@@ -3,7 +3,7 @@
 
 use eml_native::{Origins, SourceKind};
 use eml_runtime::RuntimeError;
-use eml_sched::error::{Backtrace, SourceLocation, Trace, TraceLine, Trail};
+use eml_sched::error::{Backtrace, SourceLocation, Trace, TraceFrame, TraceLine, Trail};
 
 use crate::jit::Symbol;
 
@@ -21,8 +21,8 @@ pub(crate) fn resolve(error: &mut RuntimeError, symbols: &[Symbol], origins: &[O
     }
 }
 
-/// 枠ごとに、内側から行にする。印は`Gap`に、ほかは戻り先の直前の命令の点のフレームにする。解けない番地は飛ばし、
-/// 位置のない生成した関数のフレームは行にしない。
+/// 枠ごとに、内側から行にする。印は`Gap`に、ほかは戻り先の直前の命令の点のフレームの組にする。組は枠の回数を持つ。
+/// 解けない番地は飛ばし、位置のない生成した関数のフレームは組に入れない。
 fn lines(trace: &Trace, symbols: &[Symbol], origins: &[Origins]) -> Option<Backtrace> {
     let mut lines = Vec::new();
     for slot in trace.slots() {
@@ -44,11 +44,10 @@ fn lines(trace: &Trace, symbols: &[Symbol], origins: &[Origins]) -> Option<Backt
         let Some(point) = offset.and_then(|offset| function.resolve(offset)) else {
             continue;
         };
-        for frame in point.frames() {
-            if frame.source.kind == SourceKind::Generated && frame.at.is_none() {
-                continue;
-            }
-            lines.push(TraceLine::Frame {
+        let frames = point
+            .frames()
+            .filter(|frame| frame.source.kind != SourceKind::Generated || frame.at.is_some())
+            .map(|frame| TraceFrame {
                 name: frame.source.frame_name(),
                 at: frame.at.map(|at| SourceLocation {
                     path: at.path.to_string(),
@@ -56,9 +55,12 @@ fn lines(trace: &Trace, symbols: &[Symbol], origins: &[Origins]) -> Option<Backt
                     column: at.column,
                 }),
                 user: frame.source.is_user(),
-                times: slot.times,
-            });
-        }
+            })
+            .collect();
+        lines.push(TraceLine::Frames {
+            frames,
+            times: slot.times,
+        });
     }
     Backtrace::new(lines)
 }

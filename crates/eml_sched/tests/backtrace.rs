@@ -1,6 +1,6 @@
 //! 誤りのバックトレースの表示 (docs/spec/native.mdの「バックトレース」)。
 use eml_sched::error::{
-    Backtrace, RunFault, RuntimeError, Slot, SourceLocation, Trace, TraceLine, Trail,
+    Backtrace, RunFault, RuntimeError, Slot, SourceLocation, Trace, TraceFrame, TraceLine, Trail,
 };
 
 fn at(line: u32, column: u32) -> Option<SourceLocation> {
@@ -11,11 +11,17 @@ fn at(line: u32, column: u32) -> Option<SourceLocation> {
     })
 }
 
-fn frame(name: &str, at: Option<SourceLocation>, user: bool, times: u32) -> TraceLine {
-    TraceLine::Frame {
+fn one(name: &str, at: Option<SourceLocation>, user: bool) -> TraceFrame {
+    TraceFrame {
         name: name.to_string(),
         at,
         user,
+    }
+}
+
+fn frame(name: &str, at: Option<SourceLocation>, user: bool, times: u32) -> TraceLine {
+    TraceLine::Frames {
+        frames: vec![one(name, at, user)],
         times,
     }
 }
@@ -74,6 +80,48 @@ fn a_gap_prints_three_dots() {
     );
     assert_eq!(Backtrace::new([TraceLine::Gap]), None);
     assert_eq!(Backtrace::new([]), None);
+}
+
+/// 2回以上続いた組は、フレームを1度ずつ書いて、その下に組の回数の行を置く。同じ組が続けば回数を足し、1回だけの組は
+/// 1フレームずつの行に分かれて前後の行とまとまる。印は組の中のフレームにも付く。
+#[test]
+fn a_repeated_group_prints_its_frames_once_and_its_count() {
+    let pair = || {
+        vec![
+            one("nest", at(6, 18), true),
+            one("nest.<fn>", at(6, 36), true),
+        ]
+    };
+    let trace = Backtrace::new([
+        frame("std.Char.to_byte", at(13, 51), false, 1),
+        TraceLine::Frames {
+            frames: pair(),
+            times: 3,
+        },
+        TraceLine::Frames {
+            frames: pair(),
+            times: 1,
+        },
+        frame("nest.<fn>", at(6, 36), true, 2),
+        TraceLine::Frames {
+            frames: pair(),
+            times: 2,
+        },
+        TraceLine::Frames {
+            frames: pair(),
+            times: 2,
+        },
+        TraceLine::Frames {
+            frames: Vec::new(),
+            times: 1,
+        },
+        frame("main", at(10, 26), true, 1),
+    ])
+    .unwrap();
+    assert_eq!(
+        trace.to_string(),
+        "  at std.Char.to_byte (main.em:13:51)\n  at nest (main.em:6:18)  <- nearest user frame\n  at nest.<fn> (main.em:6:36)\n  (the 2 frames above, 3 times)\n  at nest (main.em:6:18)\n  at nest.<fn> (main.em:6:36) (3 times)\n  at nest (main.em:6:18)\n  at nest.<fn> (main.em:6:36)\n  (the 2 frames above, 4 times)\n  at main (main.em:10:26)"
+    );
 }
 
 /// 解いていない記録は、`backtrace`に出ない。印だけの記録は置かない。

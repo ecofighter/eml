@@ -3,14 +3,35 @@
 //! ある (docs/spec/native.mdの「バックトレース」)。
 #![allow(unsafe_code)]
 
+#[cfg(any(
+    test,
+    all(
+        not(miri),
+        any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))
+    )
+))]
 use std::collections::VecDeque;
 
 use eml_sched::error::{Slot, TRACE_SLOTS, Trace};
 
 /// たどる記録の数の上限。これより深い鎖は、印で終わる。
+#[cfg(any(
+    test,
+    all(
+        not(miri),
+        any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))
+    )
+))]
 pub(crate) const MAX_RECORDS: usize = 4_000_000;
 
 /// スタックの語を読む。読めない番地には`None`を返す。
+#[cfg(any(
+    test,
+    all(
+        not(miri),
+        any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))
+    )
+))]
 pub(crate) trait Words {
     fn word(&self, addr: usize) -> Option<usize>;
 }
@@ -20,6 +41,13 @@ pub(crate) trait Words {
 /// stubの記録で、そこで止まり、その記録は読まない。読めない記録、上へ進まない番地、`MAX_RECORDS`を超える鎖は、
 /// 印を1つ置いて終わる。枠は`room`個で、内側の`room - room / 4`個と、輪で持つ外側の`room / 4`個に分ける。枠を
 /// 落としたときは、その間に印を置く (docs/spec/native.mdの「バックトレース」)。
+#[cfg(any(
+    test,
+    all(
+        not(miri),
+        any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))
+    )
+))]
 pub(crate) fn walk(
     words: &impl Words,
     start: usize,
@@ -58,6 +86,13 @@ pub(crate) fn walk(
 }
 
 /// 残した枠。内側の枠と外側の枠の輪である。
+#[cfg(any(
+    test,
+    all(
+        not(miri),
+        any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))
+    )
+))]
 struct Kept {
     inner: Vec<Slot>,
     inner_room: usize,
@@ -67,6 +102,13 @@ struct Kept {
     dropped: bool,
 }
 
+#[cfg(any(
+    test,
+    all(
+        not(miri),
+        any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))
+    )
+))]
 impl Kept {
     fn new(room: usize) -> Kept {
         let outer_room = room / 4;

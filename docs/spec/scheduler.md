@@ -410,7 +410,7 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 - Linux のコンテナでは、物理メモリは cgroup の上限を反映しない。上限が cgroup より大きくなり、分かる誤りの前に OOM で殺されうる。cgroup を読むのは要るときに足す
 - スタックはヒープの外にあるので`max_bytes`に数えない。深さの上限はworkerのスタックである ([ネイティブの実行系](native.md)の「安全点」)
 - `Foreign` の Rust の値が別に確保するメモリも `max_bytes` に数えない。`std.Net.TcpStream` と `std.Stream.Reader` の `IoStream` の行の buffer ([タスク](tasks.md)の「操作の記録」) と、`std.Tls.Conn` の平文の列、rustls の buffer、`pull_tls` が埋める `Vec` がこれに当たる。`Foreign` の物体そのものは数える。どれも読みの規則が量を抑える。`IoStream` の buffer は、残りが1行の上限 (1 048 576 バイト) を超えると読みを誤りで終える ([タスク](tasks.md)の「操作の記録」)。`Conn` の返していない平文は1つあたり 1 048 576 + 2 × 65 536 バイトまでである ([標準ライブラリ](stdlib.md) の「`std.Tls`」)
-- 検査モードは解放したブロックを使い回さないので、debugモード (`--debug`) の長い実行は、速いモードより先に `max_bytes` に当たりうる。暴走を止める安全網という上限の役 ([オブジェクトモデル](object-model.md) の「確保と解放」) は変わらないので、受け入れる
+- 検査モードは解放したブロックを使い回さないので、debugモード (`--debug`) の長い実行は、速いモードより先に`max_bytes`に当たりうる。暴走を止める安全網という上限の役 ([オブジェクトモデル](object-model.md)の「確保と解放」) は変わらないので、受け入れる
 - 上限を変えるCLIのフラグは足さない。要るときに足す
 - `eml repl`の上限は`eml_cli::repl_limits()`が作る。確保量だけが違い、物理メモリの40%である ([REPLの端末](repl.md)の「コマンドライン」)
 - 深さか確保量の上限で止まったときは ``the call depth limit is exceeded in `f` `` か ``the memory limit is exceeded in `f` `` と表示し、終了コードは 1 である
