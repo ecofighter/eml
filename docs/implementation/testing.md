@@ -476,7 +476,7 @@ eml debug lir  --after boxing|flatten|contract|borrow|perceus|reuse [--manifest 
 
 ## 継ぎ目のテスト
 
-フロントエンドが返すテキストがどんなバイト列でも、Sは`eml_lir::text::read`と`Trusted::new`でpanicしない。verifierを通ったプログラムは、`eml_aot::object`でもpanicしない([LIR](../spec/lir.md)の「verifier」)。これを、コンパイルしたプログラムのテキストを変えて確かめる。`crates/eml_cli/tests/seam.rs`の`mutate_and_lower`は、プログラムのテキストを書き、次の演算子で変え、変えたテキストを`read`、`Trusted::new`、`eml_aot::object`の順に流す。どれかが誤りを返せば、その変異はそこで終わる。
+LIRのテキストがどんなバイト列でも、`eml_lir::text::read`と`Trusted::new`はpanicしない。verifierを通ったプログラムは、`eml_aot::object`でもpanicしない([LIR](../spec/lir.md)の「verifier」)。これを、コンパイルしたプログラムのテキストを変えて確かめる。`crates/eml_cli/tests/seam.rs`の`mutate_and_lower`は、プログラムのテキストを書き、次の演算子で変え、変えたテキストを`read`、`Trusted::new`、`eml_aot::object`の順に流す。どれかが誤りを返せば、その変異はそこで終わる。
 
 - バイト: 1バイトを消す、1バイトを重ねる、1バイトの1ビットを反転する。UTF-8でなくなったバイト列は置き換え文字で読む
 - 行: 関数の中の隣り合う2行を入れ替える、隣り合う2つの宣言(関数か表の行)を入れ替える、1行を消す

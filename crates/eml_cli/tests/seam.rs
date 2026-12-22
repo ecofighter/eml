@@ -1,5 +1,6 @@
-//! 継ぎ目のテスト (docs/implementation/testing.mdの「継ぎ目のテスト」)。フロントエンドがどんなバイトを返しても、Sは
-//! `Trusted::new`までpanicせず、verifierを通ったプログラムは下ろしでもpanicしない (docs/spec/lir.mdの「verifier」)。
+//! 継ぎ目のテスト (docs/implementation/testing.mdの「継ぎ目のテスト」)。LIRのテキストがどんなバイト列でも、
+//! `eml_lir::text::read`と`Trusted::new`はpanicせず、verifierを通ったプログラムは下ろしでもpanicしない
+//! (docs/spec/lir.mdの「verifier」)。
 //! コンパイルしたプログラムのテキストを決まった演算子で変え、`read`、`Trusted::new`、`eml_aot::object`の順に流す。
 
 use std::fs;

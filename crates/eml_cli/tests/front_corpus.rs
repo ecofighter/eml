@@ -1,5 +1,5 @@
-//! 継ぎ目の大きなコーパス。どれもreleaseで、CIのジョブ`stress`が1テスト1プロセスのnextestで流す
-//! (docs/implementation/testing.mdの「継ぎ目のテスト」)。
+//! 継ぎ目の大きなコーパス。どれも`#[ignore]`を持ち、releaseの`--run-ignored only`で、テストごとにプロセスを立てる
+//! nextestから流す (docs/implementation/testing.mdの「継ぎ目のテスト」)。
 
 use std::collections::BTreeMap;
 use std::fs;

@@ -25,8 +25,8 @@
 //!
 //! verifierは`text::read`が返すどのプログラムにも`Ok`か`Err`を返し、panicしない (docs/spec/lir.mdの「verifier」)。
 //! 変数、関数、ブロックの番号でスライスを引く所は、`read`が名前の参照をすべて解くことに頼る。数で書く配置、エフェクト、
-//! 操作の番号は`read`が確かめないので、表を引く所はどれも`Result`を返す。`expect`と`unreachable!`は、同じ走査の前の
-//! 検査に頼る理由をその場所に書く。
+//! 操作の番号は`read`が確かめないので、表を引く所はどれも`Result`を返す。このモジュールと部品の`check`の
+//! `expect`と`unreachable!`は、どれも頼る前の検査をその場所に書く。
 
 use std::collections::BTreeMap;
 

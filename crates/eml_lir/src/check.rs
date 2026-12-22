@@ -236,6 +236,8 @@ impl Dominators {
         let count = tree.idom.len();
         let mut children = vec![Vec::new(); count];
         for (block, parent) in tree.idom.iter().enumerate().skip(1) {
+            // `shape`はR4を確かめてから木を渡す。どのブロックにも番号の小さいブロックから辺が入るので、番号の順の
+            // 帰納でどのブロックもエントリから届き、支配者を持つ
             let parent = parent.expect("every block is reachable");
             children[parent as usize].push(block as u32);
         }
@@ -333,6 +335,7 @@ pub fn shape(blocks: &[BlockShape]) -> Result<Dominators, String> {
                     }
                 }
                 TermShape::Switch { targets: _ } => switches_in[to as usize] += 1,
+                // `Exit`の行き先は空の列なので、この辺の繰り返しに入らない
                 TermShape::Exit => unreachable!("a return and a tail call have no successors"),
             }
             tree.add_edge(from, to);
@@ -413,6 +416,7 @@ impl GrowingTree {
     }
 
     fn parent(&self, block: u32) -> u32 {
+        // `intersect`は、支配者を持つブロック(`add_edge`が確かめた`from`と、`to`の今の支配者)とその祖先だけを登る
         self.idom[block as usize].expect("a block in the tree has its dominator")
     }
 
@@ -1166,6 +1170,8 @@ impl<'a> Context<'a> {
             ));
         }
         for case in cases {
+            // 呼ぶ側の`check_switch`は先に`switch_cases`で種類の混ざったcaseを断る。最初のcaseがタグなので、
+            // どのcaseもタグである
             let CasePattern::Tag(tag) = case.pattern else {
                 unreachable!("`switch_cases` gives one switch one kind of cases")
             };
@@ -1630,6 +1636,8 @@ pub fn repr_names(keep: impl Fn(&Repr) -> bool, conjunction: &str) -> String {
         .filter(|repr| keep(repr))
         .map(|repr| repr.name())
         .collect();
+    // `keep`は呼ぶ側ごとに決まった述語で(`needs_box`、`is_rc`、すべて)、固定の`REPRS`のどれかを取る。
+    // 入力のプログラムには依らない
     let (last, rest) = names.split_last().expect("some named repr is kept");
     if rest.is_empty() {
         last.to_string()
