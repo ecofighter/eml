@@ -151,7 +151,7 @@ impl BodyLowering<'_> {
             return self.alloc(ExprKind::Missing, range);
         }
         let operand_range = operand.as_ref().map_or(range, |operand| operand.range());
-        // 隠れた引数はラムダの引数なので、被演算子より先に作る (docs/spec/modules.md の「本体の番号」)
+        // 隠れた引数はラムダの引数なので、被演算子より先に作る(docs/spec/modules.mdの「本体の番号」)
         let (pat, x) = self.hidden_bind("$x", range);
         let hole_path = |lowering: &mut Self| lowering.local_path(x, range);
         let value = |lowering: &mut Self| lowering.lower_expr(operand, operand_range);

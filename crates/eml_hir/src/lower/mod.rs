@@ -173,7 +173,7 @@ impl<'a> ItemLowering<'a> {
     /// item を `DefMap` と同じ局所の番号の順に置く。`ItemTree` の順である。既定のメソッドの関数は、`ItemTree` の
     /// 関数の後ろに置く。
     fn lower_items(&mut self, tree: &ItemTree, items: &mut Items, pending: &mut Vec<PendingBody>) {
-        // 項目の番号は、項目の最初のシグネチャか等式の位置の順である (docs/spec/modules.md の「本体の番号」)
+        // 項目の番号はソースの順である(docs/spec/modules.mdの「標準ライブラリ」)
         if cfg!(debug_assertions) {
             let in_source_order = |starts: Vec<TextSize>| starts.is_sorted_by(|a, b| a < b);
             assert!(in_source_order(

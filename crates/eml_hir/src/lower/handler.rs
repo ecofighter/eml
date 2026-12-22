@@ -103,8 +103,8 @@ impl BodyLowering<'_> {
         let operation = self.clause_operation(clause).map(|op| self.operation(op));
         let fn_body = fn_keyword.is_some()
             && !operation.is_some_and(|operation| operation.multiplicity == OpMultiplicity::Never);
-        // `fn` の節の隠れた `$k` は、`ctl` の節で `k` を書く位置の引数である。番号をその位置で振るため、操作の引数の
-        // 後、状態の前で作る (docs/spec/modules.md の「本体の番号」)
+        // `fn`の節の隠れた`$k`は、`ctl`の節で`k`を書く位置の引数である。番号をその位置で振るため、操作の引数の
+        // 後、状態の前で作る(docs/spec/modules.mdの「本体の番号」)
         let k_at = operation
             .filter(|_| fn_body)
             .map(|operation| operation.arity);
@@ -260,7 +260,7 @@ impl BodyLowering<'_> {
         });
     }
 
-    /// 節の先頭の名前が引く操作。引けない名前は `None` にする。
+    /// 節の先頭の名前が引く操作。引けない名前は`None`にする。
     fn clause_operation(&self, clause: &ast::OpClause) -> Option<OperationId> {
         let path = clause.path()?;
         let range = path.range();
@@ -270,8 +270,8 @@ impl BodyLowering<'_> {
         }
     }
 
-    /// 節の引数の並び (操作の引数と `k`) は、等式の引数と同じく1つの組である (E1017)。`k_at` が `Some` なら、その数の
-    /// 引数の後に `fn` の節の隠れた `$k` を作る。書いた引数が足りなければ最後に作る。
+    /// 節の引数の並び(操作の引数と`k`)は、等式の引数と同じく1つの組である(E1017)。`k_at`が`Some`なら、その数の
+    /// 引数の後に`fn`の節の隠れた`$k`を作る。書いた引数が足りなければ最後に作る。
     fn lower_clause_params(
         &mut self,
         clause: &ast::OpClause,
@@ -321,7 +321,7 @@ impl BodyLowering<'_> {
             let (pat, value) = self.hidden_bind("$r", body_range);
             (pat, vec![value])
         };
-        // 呼び出しの頭の `$k` を、引数の参照より先に作る (docs/spec/modules.md の「本体の番号」)
+        // 呼び出しの頭の`$k`を、引数の参照より先に作る(docs/spec/modules.mdの「本体の番号」)
         let k = self.local_path(k_local, range);
         let args = values
             .into_iter()

@@ -1,5 +1,5 @@
 //! 本体の番号の確かめ。下ろした本体を仕様の子の順でたどり、式、パターン、局所変数の各アリーナの番号が、たどった
-//! 後順で厳しく増えることを求める (docs/spec/modules.md の「本体の番号」)。
+//! 後順で厳しく増えることを求める(docs/spec/modules.mdの「本体の番号」)。
 
 use eml_diagnostics::TextRange;
 use la_arena::Idx;
@@ -214,7 +214,7 @@ impl Walk<'_> {
 }
 
 /// 各アリーナの番号が、たどった順で厳しく増えることを確かめる。下ろしがノードを子より先に作ると、ここで落ちる。
-/// 下ろしの途中で捨てたノード (誤りの回復で作り直した式など) はたどらないので、番号の飛びは許す。
+/// 下ろしの途中で捨てたノード(誤りの回復で作り直した式など)はたどらないので、番号の飛びは許す。
 pub(super) fn assert_post_order(body: &Body) {
     let order = order(body);
     assert_increasing("expression", &order.exprs);

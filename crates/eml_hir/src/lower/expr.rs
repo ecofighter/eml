@@ -334,8 +334,8 @@ impl<'a> BodyLowering<'a> {
         (pat, self.local_path(local, range))
     }
 
-    /// 脱糖で作る引数のパターンだけを作る。参照は、本体の中の後順の位置で `local_path` が作る
-    /// (docs/spec/modules.md の「本体の番号」)。
+    /// 脱糖で作る引数のパターンだけを作る。参照は、本体の中の後順の位置で`local_path`が作る
+    /// (docs/spec/modules.mdの「本体の番号」)。
     pub(super) fn hidden_bind(&mut self, name: &str, range: TextRange) -> (PatId, LocalId) {
         let local = self.locals.alloc(Local {
             name: name.to_string(),
@@ -1289,9 +1289,9 @@ impl<'a> BodyLowering<'a> {
         self.lower_pat_tree(&tree, &operands, &operators, range)
     }
 
-    /// 式の `climb` と同じ優先順位の上昇法で、被演算子の位置の木を組む。`fixities` は `operators` と添字が揃っている。
-    /// ユーザーは `:` で始まる演算子に fixity を宣言できるので、同じ優先順位で結合の向きが違う並びも起きる。その場合は式と
-    /// 同じく E1006 を報告し、パターンを `Missing` にする。`previous` は直前に組んだ演算子、または囲む演算子の添字である。
+    /// 式の`climb`と同じ優先順位の上昇法で、被演算子の位置の木を組む。`fixities`は`operators`と添字が揃っている。
+    /// ユーザーは`:`で始まる演算子にfixityを宣言できるので、同じ優先順位で結合の向きが違う並びも起きる。その場合は式と
+    /// 同じくE1006を報告し、パターンを`Missing`にする。`previous`は直前に組んだ演算子、または囲む演算子の添字である。
     fn climb_pat(
         &mut self,
         operators: &[SyntaxToken],
@@ -1332,8 +1332,8 @@ impl<'a> BodyLowering<'a> {
         lhs
     }
 
-    /// 組んだ木を後順に下ろす。被演算子は左から順に下ろすので、変数もソースの順に束縛する (E1017 の組と
-    /// docs/spec/modules.md の「本体の番号」)。
+    /// 組んだ木を後順に下ろす。被演算子は左から順に下ろすので、変数もソースの順に束縛する(E1017の組と
+    /// docs/spec/modules.mdの「本体の番号」)。
     fn lower_pat_tree(
         &mut self,
         tree: &PatTree,
@@ -1502,7 +1502,7 @@ impl<'a> BodyLowering<'a> {
         if !self.check_command(&words, range) {
             return self.alloc(ExprKind::Missing, range);
         }
-        // 呼び出しの頭は引数より先に、リストの`Nil`は最後の語の後に作る (docs/spec/modules.md の「本体の番号」)
+        // 呼び出しの頭は引数より先に、リストの`Nil`は最後の語の後に作る(docs/spec/modules.mdの「本体の番号」)
         let new = self.alloc(
             ExprKind::Path(Res::Item(ValueItem::Function(self.lang.cmd_new))),
             range,

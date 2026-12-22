@@ -1,4 +1,4 @@
-//! 本体の番号 (docs/spec/modules.md の「本体の番号」)。式、パターン、局所変数の番号は、仕様の子の順の後順である。
+//! 本体の番号(docs/spec/modules.mdの「本体の番号」)。式、パターン、局所変数の番号は、仕様の子の順の後順である。
 //! debugビルドの確かめが下ろすたびにそれを求めるので、ディレクトリのテストはコーパスを下ろすだけでよい。
 
 use std::fs;
@@ -43,9 +43,9 @@ fn a_lambda_numbers_its_body_first() {
 #[test]
 fn a_guard_numbers_after_its_pattern() {
     let body = body(
-        "f : Int -> Int\nf n = match n with\n  | m when (let k = m in k > 0) -> m\n  | _ -> 0\n",
+        "f : Int -> Int\nf n = match n with\n  | m when (let k = m in k > 0) -> (let j = m in j)\n  | _ -> 0\n",
     );
-    assert_eq!(locals(&body), ["n", "m", "k"]);
+    assert_eq!(locals(&body), ["n", "m", "k", "j"]);
 }
 
 #[test]

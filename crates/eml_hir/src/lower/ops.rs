@@ -42,15 +42,15 @@ impl Cursor {
 }
 
 /// 組み直した演算子の木。葉は部品の位置で、被演算子はまだ下ろしていない。木を組んでから下ろすのは、呼び出しの頭を
-/// 被演算子より先に作り、番号を後順にするためである (docs/spec/modules.md の「本体の番号」)。
+/// 被演算子より先に作り、番号を後順にするためである(docs/spec/modules.mdの「本体の番号」)。
 enum Tree {
     Operand(usize),
     Missing(TextRange),
-    /// 前置の `-` とその範囲。
+    /// 前置の`-`とその範囲。
     Negate(TextRange, Box<Tree>),
     /// 演算子の部品の位置と、2つの被演算子。
     Binary(usize, Box<Tree>, Box<Tree>),
-    /// 同じ優先順位で結合しない並び (E1006)。被演算子は下ろして名前の誤りを報告し、全体を `Missing` にする。
+    /// 同じ優先順位で結合しない並び(E1006)。被演算子は下ろして名前の誤りを報告し、全体を`Missing`にする。
     Conflict(Box<Tree>, Box<Tree>),
 }
 
@@ -148,8 +148,8 @@ impl BodyLowering<'_> {
         }
     }
 
-    /// 前置の `-`。数のリテラルそのものには負の数のリテラルとして1つにまとめる。`negate` の呼び出しにしないのは、
-    /// `Panic` を起こさない定数にするため (docs/spec/expressions.md の「演算子の列と単項マイナス」)。
+    /// 前置の`-`。数のリテラルそのものには負の数のリテラルとして1つにまとめる。`negate`の呼び出しにしないのは、
+    /// `Panic`を起こさない定数にするため(docs/spec/expressions.mdの「演算子の列と単項マイナス」)。
     fn negate(&mut self, minus: TextRange, operand: &Tree, pieces: &[Piece]) -> ExprId {
         if let Tree::Operand(at) = operand
             && let Piece::Operand(ast::Expr::Literal(literal)) = &pieces[*at]
@@ -256,10 +256,9 @@ impl BodyLowering<'_> {
         lhs: impl FnOnce(&mut Self) -> ExprId,
         rhs: impl FnOnce(&mut Self) -> ExprId,
     ) -> ExprId {
-        // 解決した先が Prelude の `&&` か `||` のときだけ、短絡評価にするため `if` に脱糖する。
-        // ユーザーの定義は Prelude の演算子を隠すので、`&&` を定義すれば普通の呼び出しになる
-        // (docs/spec/declarations.md の「fixity」)。ノードは後順に作る。呼び出しの頭は被演算子より先、`if` の
-        // 枝は書いた順である (docs/spec/modules.md の「本体の番号」)
+        // 解決した先がPreludeの`&&`か`||`のときだけ、短絡評価にするため`if`に脱糖する。ユーザーの定義は
+        // Preludeの演算子を隠すので、`&&`を定義すれば普通の呼び出しになる(docs/spec/declarations.mdの「fixity」)。ノードは後順に作る。呼び出しの頭は被演算子より先、`if`の
+        // 枝は書いた順である(docs/spec/modules.mdの「本体の番号」)
         let res = match resolved {
             Resolved::Found(ValueItem::Function(id)) if id == self.lang.and => {
                 let condition = lhs(self);
