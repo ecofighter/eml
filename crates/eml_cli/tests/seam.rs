@@ -1,7 +1,12 @@
-//! 継ぎ目のテスト (docs/implementation/testing.mdの「継ぎ目のテスト」)。LIRのテキストがどんなバイト列でも、
-//! `eml_lir::text::read`と`Trusted::new`はpanicせず、verifierを通ったプログラムは下ろしでもpanicしない
-//! (docs/spec/lir.mdの「verifier」)。
-//! コンパイルしたプログラムのテキストを決まった演算子で変え、`read`、`Trusted::new`、`eml_aot::object`の順に流す。
+//! 継ぎ目のテスト (docs/implementation/testing.mdの「継ぎ目のテスト」)。3つの組がある。
+//!
+//! - 全域性: LIRのテキストがどんなバイト列でも、`eml_lir::text::read`と`Trusted::new`はpanicせず、verifierを通った
+//!   プログラムは下ろしでもpanicしない (docs/spec/lir.mdの「verifier」)。コンパイルしたプログラムのテキストを決まった
+//!   演算子で変え、`read`、`Trusted::new`、`eml_aot::object`の順に流す
+//! - 要約値と見出し: `DIGEST`が継ぎ目の文のハッシュであること、どのサンプルのファイルも書き手の不動点であること、
+//!   見出しを1か所で確かめること (docs/spec/seam.mdの「継ぎ目」「要約値」)
+//! - フレーム: 要求と足りない鍵の応答が読み戻ること、読み手が正規でない形をどれも断ること
+//!   (docs/spec/seam.mdの「フレーム」)
 
 use std::fs;
 
