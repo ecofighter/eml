@@ -39,10 +39,10 @@ fn f() -> int {
 ";
     insta::assert_snapshot!(function(&boxing_text(text), "f"), @"
     fn f() -> int {
-      let r.2: int = call g()
-      let r.0: tobj = box r.2
-      let s.1: int = call h(r.2)
-      return s.1
+      let r.0: int = call g()
+      let r.1: tobj = box r.0
+      let s.2: int = call h(r.0)
+      return s.2
     }
     ");
 }
@@ -61,12 +61,12 @@ fn f(c.0: tobj, n.1: int) -> int {
     insta::assert_snapshot!(boxing_text(text), @r#"
     entry f
     fn f(c.0: tobj, n.1: int) -> int {
-      let n.4: tobj = box n.1
-      let b.5: tobj = box 5
-      let r.6: tobj = apply c.0(n.4, b.5)
-      let r.2: int = unbox r.6
-      let s.3: int = extern "core.Prelude.Num Int.+"(r.2, 1)
-      return s.3
+      let n.2: tobj = box n.1
+      let b.3: tobj = box 5
+      let r.4: tobj = apply c.0(n.2, b.3)
+      let r.5: int = unbox r.4
+      let s.6: int = extern "core.Prelude.Num Int.+"(r.5, 1)
+      return s.6
     }
     "#);
 }
@@ -86,11 +86,11 @@ fn f(c.0: tobj, n.1: int) -> int {
     insta::assert_snapshot!(boxing_text(text), @r#"
     entry f
     fn f(c.0: tobj, n.1: int) -> int {
-      let n.4: tobj = box n.1
-      let r.5: tobj = apply c.0(n.4)
-      let r.2: int = unbox r.5
-      let s.3: int = extern "core.Prelude.Num Int.+"(r.2, 1)
-      return s.3
+      let n.2: tobj = box n.1
+      let r.3: tobj = apply c.0(n.2)
+      let r.4: int = unbox r.3
+      let s.5: int = extern "core.Prelude.Num Int.+"(r.4, 1)
+      return s.5
     }
     "#);
 }
@@ -113,14 +113,14 @@ fn main(x.0: float) -> float {
 ";
     insta::assert_snapshot!(boxing_text(text), @r#"
     entry main$lambda0
-    internal fn main$lambda0(x.0: float) -> float {
-      let y.1: float = extern "core.Prelude.Num Float.+"(x.0, 1.0)
-      return y.1
-    }
     fn main(x.0: float) -> float {
       let r.1: float = call main$lambda0(x.0)
       let s.2: float = extern "core.Prelude.Num Float.+"(r.1, 2.0)
       return s.2
+    }
+    internal fn main$lambda0(x.0: float) -> float {
+      let y.1: float = extern "core.Prelude.Num Float.+"(x.0, 1.0)
+      return y.1
     }
     "#);
 }
@@ -139,11 +139,11 @@ internal uniform from 2 fn g(n.0: int, x.1: int, k.2: tobj, s.3: int) -> int {
 ";
     insta::assert_snapshot!(boxing_text(text), @r#"
     entry g
-    internal uniform from 2 fn g(n.0: int, x.1: int, k.2: tobj, s.6: tobj) -> tobj {
-      let s.3: int = unbox s.6
-      let t.4: int = extern "core.Prelude.Num Int.+"(n.0, x.1)
-      let r.5: int = extern "core.Prelude.Num Int.+"(t.4, s.3)
-      let r.7: tobj = box r.5
+    internal uniform from 2 fn g(n.0: int, x.1: int, k.2: tobj, s.3: tobj) -> tobj {
+      let s.4: int = unbox s.3
+      let t.5: int = extern "core.Prelude.Num Int.+"(n.0, x.1)
+      let r.6: int = extern "core.Prelude.Num Int.+"(t.5, s.4)
+      let r.7: tobj = box r.6
       return r.7
     }
     "#);
@@ -166,12 +166,12 @@ fn main() -> int {
 ";
     insta::assert_snapshot!(function(&boxing_text(text), "main"), @r#"
     fn main() -> int {
-      let b.2: tobj = box 5
-      let c.0: tobj = closure "depth@[_]$uniform"(b.2)
-      let b.3: tobj = box 2
-      let r.4: tobj = apply c.0(b.3)
-      let r.1: int = unbox r.4
-      return r.1
+      let b.0: tobj = box 5
+      let c.1: tobj = closure "depth@[_]$uniform"(b.0)
+      let b.2: tobj = box 2
+      let r.3: tobj = apply c.1(b.2)
+      let r.4: int = unbox r.3
+      return r.4
     }
     "#);
 }
@@ -194,10 +194,10 @@ fn f(n.0: int) -> int {
     passes_until(&mut program, Pass::Contract);
     insta::assert_snapshot!(function(&write(&erase_origins(&program)), "f"), @"
     fn f(n.0: int) -> int {
-      let n.2: tobj = box n.0
-      let r.3: tobj = call g(n.2)
-      let r.1: int = unbox r.3
-      return r.1
+      let n.1: tobj = box n.0
+      let r.2: tobj = call g(n.1)
+      let r.3: int = unbox r.2
+      return r.3
     }
     ");
 }
@@ -227,9 +227,9 @@ fn prim_operands_are_converted_like_call_arguments() {
     insta::assert_snapshot!(function(&boxing_text(text), "f"), @"
     fn f(n.0: int) -> unit {
       let w.1: evv = prim evv_get()
-      let n.6: tobj = box n.0
-      let e.2: ev lin = evidence State(n.6, w.1) [&g, &p]
-      let u.5: unit = drop e.2
+      let n.2: tobj = box n.0
+      let e.3: ev lin = evidence State(n.2, w.1) [&g, &p]
+      let u.4: unit = drop e.3
       return ()
     }
     ");
@@ -241,9 +241,9 @@ fn a_prim_result_is_rebound_to_its_row_repr() {
     let text = "entry f\nfn f() -> tobj {\n  let y.0: tobj = prim yielding()\n  return y.0\n}\n";
     insta::assert_snapshot!(function(&boxing_text(text), "f"), @"
     fn f() -> tobj {
-      let y.1: int = prim yielding()
-      let y.0: tobj = box y.1
-      return y.0
+      let y.0: int = prim yielding()
+      let y.1: tobj = box y.0
+      return y.1
     }
     ");
 }
@@ -254,12 +254,12 @@ fn a_clause_call_uses_the_reprs_of_its_operation() {
     // `box` して返す
     let text = "effect Counter { get(unit) -> int, put(int) -> unit }\nentry f\nfn f(n.2: tobj) -> tobj {\n  let u.3: unit = clause Counter.put(n.2)\n  let m.5: tobj = clause Counter.get(())\n  return m.5\n}\n";
     insta::assert_snapshot!(function(&boxing_text(text), "f"), @"
-    fn f(n.2: tobj) -> tobj {
-      let n.6: int = unbox n.2
-      let u.3: unit = clause Counter.put(n.6)
-      let m.7: int = clause Counter.get(())
-      let m.5: tobj = box m.7
-      return m.5
+    fn f(n.0: tobj) -> tobj {
+      let n.1: int = unbox n.0
+      let u.2: unit = clause Counter.put(n.1)
+      let m.3: int = clause Counter.get(())
+      let m.4: tobj = box m.3
+      return m.4
     }
     ");
 }
@@ -270,16 +270,16 @@ fn a_clause_function_takes_the_reprs_of_its_operation() {
     let text = "effect Counter { get(unit) -> int, put(int) -> unit }\nentry main\nfn main() -> unit {\n  let w.0: evv = prim evv_get()\n  let e.1: ev lin = evidence Counter(0, w.0) [&h, &g]\n  return ()\n}\ninternal yields clause Counter.put fn g(e.0: cev, n.1: tobj) -> tobj {\n  return ()\n}\ninternal clause Counter.get fn h(e.0: cev, u.1: unit) -> int {\n  return 0\n}\n";
     let shown = boxing_text(text);
     insta::assert_snapshot!(function(&shown, "g"), @"
-    internal yields clause Counter.put fn g(e.0: cev, n.2: int) -> unit {
-      let n.1: tobj = box n.2
+    internal yields clause Counter.put fn g(e.0: cev, n.1: int) -> unit {
+      let n.2: tobj = box n.1
       return ()
     }
     ");
     insta::assert_snapshot!(function(&shown, "main"), @"
     fn main() -> unit {
       let w.0: evv = prim evv_get()
-      let b.2: tobj = box 0
-      let e.1: ev lin = evidence Counter(b.2, w.0) [&h, &g]
+      let b.1: tobj = box 0
+      let e.2: ev lin = evidence Counter(b.1, w.0) [&h, &g]
       return ()
     }
     ");
@@ -292,16 +292,16 @@ fn a_clause_function_keeps_its_captures_uniform() {
     let text = "effect Counter { get(unit) -> int, put(int) -> unit }\nentry main\nfn main(k.0: int) -> unit {\n  let w.1: evv = prim evv_get()\n  let e.2: ev lin = evidence Counter((), w.1) [closure g(k.0), &p]\n  return ()\n}\ninternal yields clause Counter.get fn g(k.0: int, e.1: cev, u.2: unit) -> int {\n  return k.0\n}\ninternal clause Counter.put fn p(e.0: cev, n.1: int) -> unit {\n  return ()\n}\n";
     let shown = boxing_text(text);
     insta::assert_snapshot!(function(&shown, "g"), @"
-    internal yields clause Counter.get fn g(k.3: tobj, e.1: cev, u.2: unit) -> int {
-      let k.0: int = unbox k.3
-      return k.0
+    internal yields clause Counter.get fn g(k.0: tobj, e.1: cev, u.2: unit) -> int {
+      let k.3: int = unbox k.0
+      return k.3
     }
     ");
     insta::assert_snapshot!(function(&shown, "main"), @"
     fn main(k.0: int) -> unit {
       let w.1: evv = prim evv_get()
-      let k.3: tobj = box k.0
-      let e.2: ev lin = evidence Counter((), w.1) [closure g(k.3), &p]
+      let k.2: tobj = box k.0
+      let e.3: ev lin = evidence Counter((), w.1) [closure g(k.2), &p]
       return ()
     }
     ");
@@ -312,9 +312,9 @@ fn a_never_clause_call_is_not_rebound() {
     // `never` の操作の節の呼び出しは戻らないので、`int` の束縛を受け直さず、`return` にも変換を入れない
     let text = "effect Fail { never fail(tobj) -> never }\nentry f\nyields fn f(s.2: obj) -> int {\n  let r.3: int = clause Fail.fail(s.2)\n  return r.3\n}\n";
     insta::assert_snapshot!(function(&boxing_text(text), "f"), @"
-    yields fn f(s.2: obj) -> int {
-      let r.3: int = clause Fail.fail(s.2)
-      return r.3
+    yields fn f(s.0: obj) -> int {
+      let r.1: int = clause Fail.fail(s.0)
+      return r.1
     }
     ");
 }
@@ -326,16 +326,16 @@ fn the_uses_of_a_never_clause_binder_are_not_converted() {
     let text = "effect Fail { never fail(tobj) -> never }\nentry f\nyields fn f(s.2: obj, k.3: tobj) -> tobj {\n  let r.4: int = clause Fail.fail(s.2)\n  let t.5: tobj = apply k.3(r.4)\n  return t.5\n}\nyields fn g(s.2: obj) -> tobj {\n  let r.3: int = clause Fail.fail(s.2)\n  return r.3\n}\n";
     let shown = boxing_text(text);
     insta::assert_snapshot!(function(&shown, "f"), @"
-    yields fn f(s.2: obj, k.3: tobj) -> tobj {
-      let r.4: int = clause Fail.fail(s.2)
-      let t.5: tobj = apply k.3(r.4)
-      return t.5
+    yields fn f(s.0: obj, k.1: tobj) -> tobj {
+      let r.2: int = clause Fail.fail(s.0)
+      let t.3: tobj = apply k.1(r.2)
+      return t.3
     }
     ");
     insta::assert_snapshot!(function(&shown, "g"), @"
-    yields fn g(s.2: obj) -> tobj {
-      let r.3: int = clause Fail.fail(s.2)
-      return r.3
+    yields fn g(s.0: obj) -> tobj {
+      let r.1: int = clause Fail.fail(s.0)
+      return r.1
     }
     ");
 }
@@ -410,49 +410,49 @@ b3:
 fn a_case_field_is_unboxed_in_the_one_branch_that_uses_it_as_a_scalar() {
     // `y` を `int` で使うのは `b4` だけなので、`unbox` は case の行き先の `b2` でなく `b4` の先頭に置く。`b3` は
     // `tobj` のままのフィールドを渡す。`b3` を通る実行は `unbox` を踏まない (docs/spec/lir.md の「box の挿入」)
-    insta::assert_snapshot!(function(&boxing_text(&case_field_in_branches(false)), "f"), @"
+    insta::assert_snapshot!(function(&boxing_text(&case_field_in_branches(false)), "f"), @r#"
     fn f(o.0: tobj, c.1: enum) -> tobj {
-      switch o.0 Option { #0 -> b1, #1(y.7: tobj) -> b2 }
+      switch o.0 Option { #0 -> b1, #1(y.2: tobj) -> b2 }
     b1:
       return #0
     b2:
       switch c.1 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b3:
-      let u.6: tobj = con Option #1(y.7)
-      return u.6
+      let u.3: tobj = con Option #1(y.2)
+      return u.3
     b4:
-      let y.2: int = unbox y.7
-      let t.4: int = extern \"core.Prelude.Num Int.+\"(y.2, 1)
-      let t.8: tobj = box t.4
-      let v.5: tobj = con Option #1(t.8)
-      return v.5
+      let y.4: int = unbox y.2
+      let t.5: int = extern "core.Prelude.Num Int.+"(y.4, 1)
+      let t.6: tobj = box t.5
+      let v.7: tobj = con Option #1(t.6)
+      return v.7
     }
-    ");
+    "#);
 }
 
 #[test]
 fn a_case_field_used_as_a_scalar_in_two_branches_is_unboxed_at_their_common_dominator() {
     // `b3` と `b4` の共通の支配者で最も近いのは `b2` なので、`unbox` は `b2` の先頭に1つだけ置く
-    insta::assert_snapshot!(function(&boxing_text(&case_field_in_branches(true)), "f"), @"
+    insta::assert_snapshot!(function(&boxing_text(&case_field_in_branches(true)), "f"), @r#"
     fn f(o.0: tobj, c.1: enum) -> tobj {
-      switch o.0 Option { #0 -> b1, #1(y.7: tobj) -> b2 }
+      switch o.0 Option { #0 -> b1, #1(y.2: tobj) -> b2 }
     b1:
       return #0
     b2:
-      let y.2: int = unbox y.7
+      let y.3: int = unbox y.2
       switch c.1 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b3:
-      let s.3: int = extern \"core.Prelude.Num Int.+\"(y.2, 2)
-      let s.8: tobj = box s.3
-      let u.6: tobj = con Option #1(s.8)
+      let s.4: int = extern "core.Prelude.Num Int.+"(y.3, 2)
+      let s.5: tobj = box s.4
+      let u.6: tobj = con Option #1(s.5)
       return u.6
     b4:
-      let t.4: int = extern \"core.Prelude.Num Int.+\"(y.2, 1)
-      let t.9: tobj = box t.4
-      let v.5: tobj = con Option #1(t.9)
-      return v.5
+      let t.7: int = extern "core.Prelude.Num Int.+"(y.3, 1)
+      let t.8: tobj = box t.7
+      let v.9: tobj = con Option #1(t.8)
+      return v.9
     }
-    ");
+    "#);
 }
 
 #[test]
@@ -471,11 +471,11 @@ b2:
 ";
     insta::assert_snapshot!(function(&boxing_text(text), "f"), @"
     fn f(o.0: tobj) -> tobj {
-      switch o.0 Option { #0 -> b1, #1(y.3: tobj) -> b2 }
+      switch o.0 Option { #0 -> b1, #1(y.1: tobj) -> b2 }
     b1:
       return #0
     b2:
-      let u.2: tobj = con Option #1(y.3)
+      let u.2: tobj = con Option #1(y.1)
       return u.2
     }
     ");
@@ -516,15 +516,15 @@ fn a_case_field_used_after_a_join_is_unboxed_before_the_join() {
     // `y` を使う所は合流の `b7` だけである。`b7` に置くと、借りた `tobj` のフィールドが jump の行き先で生きるので、
     // Perceus が `b5` と `b6` で所有を取る (`dup`)。そのため、行き先から switch の辺だけで届く最も深い所、`b3` に置く
     // (docs/spec/lir.md の「box の挿入」)
-    insta::assert_snapshot!(function(&boxing_text(&case_field_before_a_join("1", "y.3")), "f"), @"
+    insta::assert_snapshot!(function(&boxing_text(&case_field_before_a_join("1", "y.3")), "f"), @r#"
     fn f(o.0: tobj, c.1: enum, d.2: enum) -> int {
-      switch o.0 Option { #0 -> b1, #1(y.6: tobj) -> b2 }
+      switch o.0 Option { #0 -> b1, #1(y.3: tobj) -> b2 }
     b1:
       return 0
     b2:
       switch c.1 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b3:
-      let y.3: int = unbox y.6
+      let y.4: int = unbox y.3
       switch d.2 core.Prelude.Bool { #0 -> b5, #1 -> b6 }
     b4:
       return 1
@@ -532,20 +532,20 @@ fn a_case_field_used_after_a_join_is_unboxed_before_the_join() {
       jump b7(1)
     b6:
       jump b7(2)
-    b7(t.4: int):
-      let r.5: int = extern \"core.Prelude.Num Int.+\"(t.4, y.3)
-      return r.5
+    b7(t.5: int):
+      let r.6: int = extern "core.Prelude.Num Int.+"(t.5, y.4)
+      return r.6
     }
-    ");
+    "#);
 }
 
 #[test]
 fn a_case_field_passed_as_a_jump_argument_is_unboxed_in_the_jumping_block() {
     // jump の実引数は、jump するブロックでの使いである。`b5` は合流の前なので、そこに置く
     let text = case_field_before_a_join("y.3", "1");
-    insta::assert_snapshot!(function(&boxing_text(&text), "f"), @"
+    insta::assert_snapshot!(function(&boxing_text(&text), "f"), @r#"
     fn f(o.0: tobj, c.1: enum, d.2: enum) -> int {
-      switch o.0 Option { #0 -> b1, #1(y.6: tobj) -> b2 }
+      switch o.0 Option { #0 -> b1, #1(y.3: tobj) -> b2 }
     b1:
       return 0
     b2:
@@ -555,15 +555,15 @@ fn a_case_field_passed_as_a_jump_argument_is_unboxed_in_the_jumping_block() {
     b4:
       return 1
     b5:
-      let y.3: int = unbox y.6
-      jump b7(y.3)
+      let y.4: int = unbox y.3
+      jump b7(y.4)
     b6:
       jump b7(2)
-    b7(t.4: int):
-      let r.5: int = extern \"core.Prelude.Num Int.+\"(t.4, 1)
-      return r.5
+    b7(t.5: int):
+      let r.6: int = extern "core.Prelude.Num Int.+"(t.5, 1)
+      return r.6
     }
-    ");
+    "#);
 }
 
 #[test]
@@ -584,16 +584,16 @@ fn fill(n.0: int, v.1: int) -> obj {
     let shown = boxing_text(text);
     insta::assert_snapshot!(function(&shown, "read"), @"
     fn read(a.0: obj, i.1: int) -> int {
-      let x.3: tobj = extern std.Array.get(a.0, i.1)
-      let x.2: int = unbox x.3
-      return x.2
+      let x.2: tobj = extern std.Array.get(a.0, i.1)
+      let x.3: int = unbox x.2
+      return x.3
     }
     ");
     insta::assert_snapshot!(function(&shown, "fill"), @"
     fn fill(n.0: int, v.1: int) -> obj {
-      let v.3: tobj = box v.1
-      let a.2: obj = extern std.Array.make(n.0, v.3)
-      return a.2
+      let v.2: tobj = box v.1
+      let a.3: obj = extern std.Array.make(n.0, v.2)
+      return a.3
     }
     ");
 }
@@ -624,12 +624,12 @@ fn f(c.0: tobj, v.1: P{int, obj lin} lin) -> obj lin {
     layout P { P(tobj, tobj) }
     entry f
     fn f(c.0: tobj, v.1: P{int, obj lin} lin) -> obj lin {
-      let v.5: obj lin = box v.1
-      let r.6: tobj lin = apply c.0(v.5)
-      let r.2: P{int, obj lin} lin = unbox r.6
-      let o.3: tobj lin = con Option #1(r.6)
-      let p.4: obj lin = con (,) #0(o.3, r.6)
-      return p.4
+      let v.2: obj lin = box v.1
+      let r.3: tobj lin = apply c.0(v.2)
+      let r.4: P{int, obj lin} lin = unbox r.3
+      let o.5: tobj lin = con Option #1(r.3)
+      let p.6: obj lin = con (,) #0(o.5, r.3)
+      return p.6
     }
     ");
 }
@@ -662,20 +662,20 @@ fn main() -> unit {
 ";
     let shown = boxing_text(text);
     insta::assert_snapshot!(function(&shown, "g"), @r#"
-    internal uniform from 1 fn g(c.0: P{int, float}, k.1: tobj, s.9: tobj) -> tobj {
-      let s.2: P{int, float} = unbox s.9
-      unpack c.0 P #0(a.3: int, b.4: float)
-      unpack s.2 P #0(x.5: int, y.6: float)
-      let n.7: int = extern "core.Prelude.Num Int.+"(a.3, x.5)
-      let q.8: P{int, float} = con P #0(n.7, y.6)
-      let q.10: obj = box q.8
+    internal uniform from 1 fn g(c.0: P{int, float}, k.1: tobj, s.2: tobj) -> tobj {
+      let s.3: P{int, float} = unbox s.2
+      unpack c.0 P #0(a.4: int, b.5: float)
+      unpack s.3 P #0(x.6: int, y.7: float)
+      let n.8: int = extern "core.Prelude.Num Int.+"(a.4, x.6)
+      let q.9: P{int, float} = con P #0(n.8, y.7)
+      let q.10: obj = box q.9
       return q.10
     }
     "#);
     insta::assert_snapshot!(function(&shown, "h"), @"
-    internal yields clause Put.put fn h(e.0: cev, p.4: obj) -> unit {
-      let p.1: P{int, float} = unbox p.4
-      unpack p.1 P #0(x.2: int, y.3: float)
+    internal yields clause Put.put fn h(e.0: cev, p.1: obj) -> unit {
+      let p.2: P{int, float} = unbox p.1
+      unpack p.2 P #0(x.3: int, y.4: float)
       return ()
     }
     ");
@@ -702,10 +702,10 @@ fn g(a.0: tobj, b.1: tobj) -> obj {
     layout (,) { (,)(tobj, tobj) }
     entry f
     fn f(a.0: tobj, b.1: tobj) -> float {
-      let t.5: obj = par (,) #0(a.0, b.1)
-      let t.2: (,){float, int} = unbox t.5
-      unpack t.2 (,) #0(x.3: float, y.4: int)
-      return x.3
+      let t.2: obj = par (,) #0(a.0, b.1)
+      let t.3: (,){float, int} = unbox t.2
+      unpack t.3 (,) #0(x.4: float, y.5: int)
+      return x.4
     }
     fn g(a.0: tobj, b.1: tobj) -> obj {
       let t.2: obj = par (,) #0(a.0, b.1)

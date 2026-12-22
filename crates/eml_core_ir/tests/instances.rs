@@ -353,12 +353,12 @@ fn a_row_polymorphic_entry_may_yield() {
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     effect Ask { ask(unit) -> int }
     entry entry$go
-    yields fn "go<e>"(p.0: unit) -> int {
-      return 1
-    }
     yields fn entry$go() -> int {
       let t.0: int = call "go<e>"(())
       return t.0
+    }
+    yields fn "go<e>"(p.0: unit) -> int {
+      return 1
     }
     "#);
 }

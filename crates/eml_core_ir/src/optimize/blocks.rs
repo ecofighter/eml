@@ -373,7 +373,6 @@ b2:
         let mut program = crate::text::read(text).unwrap_or_else(|error| panic!("{error}"));
         assert!(fold_constant_switches(&mut program.functions[0]));
         insta::assert_snapshot!(crate::text::write(&program), @r#"
-        layout core.Prelude.Bool { False, True }
         entry f
         fn f() -> int {
           scope s0: function "f" @"main.em":1:1..4:9

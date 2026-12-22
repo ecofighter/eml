@@ -957,9 +957,9 @@ fn the_operands_of_uniform_calls_are_compatible_with_tobj() {
             "argument 0 of an apply is `n.1` (int), but an apply takes tobj",
         ),
         (
-            "n.2: int",
-            "  let t.3: tobj = clause Ask.ask(n.2)\n  return t.3\n",
-            "argument 0 of a clause of `Ask.ask` is `n.2` (int), but the operation takes tobj",
+            "n.0: int",
+            "  let t.1: tobj = clause Ask.ask(n.0)\n  return t.1\n",
+            "argument 0 of a clause of `Ask.ask` is `n.0` (int), but the operation takes tobj",
         ),
         (
             "",
@@ -989,8 +989,8 @@ fn the_results_of_uniform_calls_are_bound_to_variables_compatible_with_tobj() {
         ),
         (
             "",
-            "  let t.2: int = clause Ask.ask(())\n  return ()\n",
-            "`t.2` (int) is bound to a clause of `Ask.ask`, which returns tobj",
+            "  let t.0: int = clause Ask.ask(())\n  return ()\n",
+            "`t.0` (int) is bound to a clause of `Ask.ask`, which returns tobj",
         ),
         (
             "",
@@ -1211,7 +1211,7 @@ fn a_tag_switch_is_on_a_variable_with_the_repr_of_its_layout() {
     );
     assert_eq!(
         layout_error(&repr),
-        "`c.1` (int) is switched on as `core.Prelude.Bool`, which is enum"
+        "`c.0` (int) is switched on as `core.Prelude.Bool`, which is enum"
     );
     let constant = switching(OPTION, "", "switch #1 Option { #0 -> b1, _ -> b2 }");
     assert_eq!(
@@ -2548,7 +2548,7 @@ fn the_boundaries_of_prims_and_clauses_are_compatible() {
         ),
         "entry f\nfn f() -> int {\n  let w.0: int = prim evv_get()\n  return w.0\n}\n".to_string(),
         format!(
-            "{COUNTER}entry f\nfn f(n.1: tobj) -> unit {{\n  let u.3: unit = clause Counter.put(n.1)\n  return u.3\n}}\n"
+            "{COUNTER}entry f\nfn f(n.0: tobj) -> unit {{\n  let u.1: unit = clause Counter.put(n.0)\n  return u.1\n}}\n"
         ),
         format!(
             "{STATE}entry f\nfn f() -> int {{\n  let t.0: int = clause State.get(())\n  return t.0\n}}\n"
@@ -2562,7 +2562,7 @@ fn the_boundaries_of_prims_and_clauses_are_compatible() {
         [
             "the state of an evidence of `State` is `n.0` (int), but the evidence takes tobj in `f`",
             "`w.0` (int) is bound to `prim evv_get`, which returns evv in `f`",
-            "argument 0 of a clause of `Counter.put` is `n.1` (tobj), but the operation takes int in `f`",
+            "argument 0 of a clause of `Counter.put` is `n.0` (tobj), but the operation takes int in `f`",
             "`t.0` (int) is bound to a clause of `State.get`, which returns tobj in `f`",
         ]
     );
@@ -2749,7 +2749,7 @@ fn an_evidence_names_one_clause_function_per_operation() {
     assert_eq!(check_lowered(&bound), Ok(()));
     assert_eq!(
         check_scopes(&bound),
-        Err("`e.9` (obj) is bound to an evidence of `State`, which is ev in `f`".to_string())
+        Err("`e.3` (obj) is bound to an evidence of `State`, which is ev in `f`".to_string())
     );
     // 束縛、状態、外側のリスト、捕獲のReprと印は、境界の段で比べる
     let boundaries = [
@@ -3056,11 +3056,11 @@ fn v2_rejects_passing_lin_to_unr_at_each_boundary() {
             "argument 0 of `prim evv_set` is `w.0` (lin), but the primitive takes unr",
         ),
         (
-            format!("{LIN_OPS}entry f\nfn f(x.2: tobj lin) -> tobj {{\n  let t.3: tobj = clause L.take(x.2)\n  return t.3\n}}\n"),
-            "`t.3` (unr) is bound to a clause of `L.take`, which returns lin",
+            format!("{LIN_OPS}entry f\nfn f(x.0: tobj lin) -> tobj {{\n  let t.1: tobj = clause L.take(x.0)\n  return t.1\n}}\n"),
+            "`t.1` (unr) is bound to a clause of `L.take`, which returns lin",
         ),
         (
-            format!("{LIN_OPS}entry f\nfn f(x.2: tobj lin) -> tobj {{\n  tail clause L.take(x.2)\n}}\n"),
+            format!("{LIN_OPS}entry f\nfn f(x.0: tobj lin) -> tobj {{\n  tail clause L.take(x.0)\n}}\n"),
             "a tail clause of `L.take` returns lin, but this function returns unr",
         ),
     ] {
@@ -3292,7 +3292,7 @@ fn prompt_marker_on_a_dead_variable_is_rejected() {
     assert_eq!(
         check_scopes(&text),
         Err(
-            "`ev.1` is the prompt marker of an apply, but it is not used after the call in `f`"
+            "`ev.2` is the prompt marker of an apply, but it is not used after the call in `f`"
                 .to_string()
         )
     );
@@ -3317,7 +3317,7 @@ fn prompt_marker_on_an_unowned_variable_is_rejected() {
     assert_eq!(
         check(&text),
         Err(
-            "`ev.1` is the prompt marker of an apply, but it is not owned after the call in `f`"
+            "`ev.2` is the prompt marker of an apply, but it is not owned after the call in `f`"
                 .to_string()
         )
     );
@@ -3342,7 +3342,7 @@ b2:
     assert_eq!(
         check_scopes(&text),
         Err(
-            "`ev.1` is the prompt marker of an apply, but it is not used after the call in `f`"
+            "`ev.4` is the prompt marker of an apply, but it is not used after the call in `f`"
                 .to_string()
         )
     );
@@ -3366,7 +3366,7 @@ b1(p.3: ev lin):
     assert_eq!(
         check_scopes(&text),
         Err(
-            "the apply with the prompt marker `ev.1` is not followed by `prompt$` in `f`"
+            "the apply with the prompt marker `ev.2` is not followed by `prompt$` in `f`"
                 .to_string()
         )
     );
@@ -3904,7 +3904,7 @@ b2:
     );
     assert_eq!(
         check(&text),
-        Err("`prompt$` is entered at the apply with the prompt marker `ev.1`, but it runs an unwind point or `prim yield_to`, or a row that reads an address before `prim yield_finish` in `f`".to_string())
+        Err("`prompt$` is entered at the apply with the prompt marker `ev.5`, but it runs an unwind point or `prim yield_to`, or a row that reads an address before `prim yield_finish` in `f`".to_string())
     );
 }
 
@@ -3921,7 +3921,7 @@ b2:
 b3:
   return x.1
 ";
-    let open = Err("`prompt$` is entered at the apply with the prompt marker `ev.1`, but a path of it neither runs `prim yield_finish` nor returns in `f`".to_string());
+    let open = Err("`prompt$` is entered at the apply with the prompt marker `ev.2`, but a path of it neither runs `prim yield_finish` nor returns in `f`".to_string());
     assert_eq!(check(&landing_on("", "", body)), open);
     // 状態の読み出しがエントリのブロックの最後の文でなければ、エントリのブロック自身が終えなければならない
     let not_last = "  let s.5: int = prim yield_status(ev.0)
@@ -3947,7 +3947,7 @@ b2:
   let u.8: unit = drop ev.0
   return x.1
 ";
-    let message = "`prompt$` is entered at the apply with the prompt marker `ev.1`, but it runs an unwind point or `prim yield_to`, or a row that reads an address before `prim yield_finish` in `f`";
+    let message = "`prompt$` is entered at the apply with the prompt marker `ev.2`, but it runs an unwind point or `prim yield_to`, or a row that reads an address before `prim yield_finish` in `f`";
     let before_perceus = |body: &str| landing_on("", "", body).replace("  decref e.0\n", "");
     let good = bad.replace("  let u.7: unit = call g()\n", "");
     type Level = fn(&str) -> Result<(), String>;
@@ -3979,7 +3979,7 @@ b2:
 ";
     assert_eq!(
         check(&landing_on(", d.10: ev lin", ", d.10", body)),
-        Err("`prompt$` is entered at the apply with the prompt marker `ev.1`, but a path of it neither runs `prim yield_finish` nor returns in `f`".to_string())
+        Err("`prompt$` is entered at the apply with the prompt marker `ev.3`, but a path of it neither runs `prim yield_finish` nor returns in `f`".to_string())
     );
     // 最初の引数の状態なら、同じ本体を受ける
     let first = body.replace("yield_status(d.10)", "yield_status(ev.0)");

@@ -6,6 +6,7 @@ mod common;
 mod r#async;
 mod boxing;
 mod c_functions;
+mod canonical;
 mod census;
 mod contract;
 mod evidence;

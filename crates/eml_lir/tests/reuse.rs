@@ -47,9 +47,9 @@ fn swap(x.0: obj) -> obj {{
     entry swap
     fn swap(x.0: obj) -> obj {
       unpack x.0 P #0(a.1: obj, b.2: obj)
-      let r.4: token = release x.0 P #0(a.1, b.2)
-      let d.3: obj = con P #0(b.2, a.1) reuse r.4 in place
-      return d.3
+      let r.3: token = release x.0 P #0(a.1, b.2)
+      let d.4: obj = con P #0(b.2, a.1) reuse r.3 in place
+      return d.4
     }
     ");
 }
@@ -73,10 +73,10 @@ fn bump(x.0: obj) -> obj {
     entry bump
     fn bump(x.0: obj) -> obj {
       unpack x.0 Cell #0(n.1: int, k.2: int, s.3: obj)
-      let r.6: token = release x.0 Cell #0(_, _, s.3)
-      let m.4: int = extern "core.Prelude.Num Int.+"(n.1, 1)
-      let d.5: obj = con Cell #0(m.4, =k.2, =s.3) reuse r.6 in place
-      return d.5
+      let r.4: token = release x.0 Cell #0(_, _, s.3)
+      let m.5: int = extern "core.Prelude.Num Int.+"(n.1, 1)
+      let d.6: obj = con Cell #0(m.5, =k.2, =s.3) reuse r.4 in place
+      return d.6
     }
     "#);
 }
@@ -99,17 +99,17 @@ b2:
 }
 ";
     insta::assert_snapshot!(reuse_text(text), @"
-    layout core.Prelude.List { Nil, ::(tobj, tobj) }
     layout (,) { (,)(tobj, tobj) }
+    layout core.Prelude.List { Nil, ::(tobj, tobj) }
     entry flip
     fn flip(xs.0: tobj) -> tobj {
       switch xs.0 core.Prelude.List { #0 -> b1, #1(h.1: tobj, t.2: tobj) -> b2 }
     b1:
       return xs.0
     b2:
-      let r.4: token = release xs.0 core.Prelude.List #1(h.1, t.2)
-      let d.3: obj = con (,) #0(t.2, h.1) reuse r.4
-      return d.3
+      let r.3: token = release xs.0 core.Prelude.List #1(h.1, t.2)
+      let d.4: obj = con (,) #0(t.2, h.1) reuse r.3
+      return d.4
     }
     ");
 }
@@ -133,9 +133,9 @@ fn rebuild(x.0: obj lin) -> obj poly {
     entry rebuild
     fn rebuild(x.0: obj lin) -> obj poly {
       unpack x.0 P #0(a.1: tobj poly, b.2: tobj poly)
-      let r.4: token = release x.0 P #0(a.1, b.2)
-      let d.3: obj poly = con P #0(=a.1, =b.2) reuse r.4
-      return d.3
+      let r.3: token = release x.0 P #0(a.1, b.2)
+      let d.4: obj poly = con P #0(=a.1, =b.2) reuse r.3
+      return d.4
     }
     ");
 }
@@ -159,10 +159,10 @@ fn count(st.0: obj) -> obj {
     entry count
     fn count(st.0: obj) -> obj {
       unpack st.0 Stats #0(n.1: int, k.2: int)
-      let r.5: token = release st.0 Stats #0(_, _)
-      let m.3: int = extern "core.Prelude.Num Int.+"(n.1, 1)
-      let d.4: obj = con Stats #0(m.3, =k.2) reuse r.5 in place
-      return d.4
+      let r.3: token = release st.0 Stats #0(_, _)
+      let m.4: int = extern "core.Prelude.Num Int.+"(n.1, 1)
+      let d.5: obj = con Stats #0(m.4, =k.2) reuse r.3 in place
+      return d.5
     }
     "#);
 }
@@ -200,20 +200,20 @@ b2:
 "
     );
     insta::assert_snapshot!(reuse_text(&text), @"
-    layout core.Prelude.Bool { False, True }
     layout P { P(obj, obj) }
+    layout core.Prelude.Bool { False, True }
     entry f
     fn f(x.0: obj, c.1: enum) -> obj {
       unpack x.0 P #0(a.2: obj, b.3: obj)
-      let r.6: token = release x.0 P #0(a.2, b.3)
+      let r.4: token = release x.0 P #0(a.2, b.3)
       switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let d.4: obj = con P #0(b.3, a.2) reuse r.6 in place
-      return d.4
+      let d.5: obj = con P #0(b.3, a.2) reuse r.4 in place
+      return d.5
     b2:
-      drop_token r.6
-      let s.5: obj = extern core.Prelude.++(a.2, b.3)
-      return s.5
+      drop_token r.4
+      let s.6: obj = extern core.Prelude.++(a.2, b.3)
+      return s.6
     }
     ");
 }
@@ -244,20 +244,20 @@ b4:
     insta::assert_snapshot!(function(&reuse_text(&text), "f"), @"
     fn f(x.0: obj, c.1: enum, e.2: enum) -> obj {
       unpack x.0 P #0(a.3: obj, b.4: obj)
-      let r.8: token = release x.0 P #0(a.3, b.4)
+      let r.5: token = release x.0 P #0(a.3, b.4)
       switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let d.5: obj = con P #0(b.4, a.3) reuse r.8 in place
-      return d.5
+      let d.6: obj = con P #0(b.4, a.3) reuse r.5 in place
+      return d.6
     b2:
-      drop_token r.8
+      drop_token r.5
       switch e.2 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b3:
-      let s.6: obj = extern core.Prelude.++(a.3, b.4)
-      return s.6
-    b4:
-      let s.7: obj = extern core.Prelude.++(b.4, a.3)
+      let s.7: obj = extern core.Prelude.++(a.3, b.4)
       return s.7
+    b4:
+      let s.8: obj = extern core.Prelude.++(b.4, a.3)
+      return s.8
     }
     ");
 }
@@ -318,10 +318,10 @@ fn f(x.0: obj) -> obj {{
     insta::assert_snapshot!(function(&reuse_text(&text), "f"), @"
     fn f(x.0: obj) -> obj {
       unpack x.0 P #0(a.1: obj, b.2: obj)
-      let r.5: token = release x.0 P #0(a.1, b.2)
-      let c.3: obj = call g(a.1)
-      let d.4: obj = con P #0(c.3, =b.2) reuse r.5 in place
-      return d.4
+      let r.3: token = release x.0 P #0(a.1, b.2)
+      let c.4: obj = call g(a.1)
+      let d.5: obj = con P #0(c.4, =b.2) reuse r.3 in place
+      return d.5
     }
     ");
 }
@@ -375,30 +375,30 @@ b6:
   return t.13
 }
 ";
-    insta::assert_snapshot!(function(&reuse_text(text), "split"), @"
-    fn split(t.13: tobj) -> tobj {
-      switch t.13 Tree { #1(level.37: int, a.38: tobj, k.39: obj, v.96: tobj, x.41: tobj) -> b1, _ -> b2 }
+    insta::assert_snapshot!(function(&reuse_text(text), "split"), @r#"
+    fn split(t.0: tobj) -> tobj {
+      switch t.0 Tree { #1(level.1: int, a.2: tobj, k.3: obj, v.4: tobj, x.5: tobj) -> b1, _ -> b2 }
     b1:
-      switch x.41 Tree { #1(right_level.42: int, b.43: tobj, rk.44: obj, rv.97: tobj, x.46: tobj) -> b3, _ -> b4 }
+      switch x.5 Tree { #1(right_level.6: int, b.7: tobj, rk.8: obj, rv.9: tobj, x.10: tobj) -> b3, _ -> b4 }
     b2:
-      return t.13
+      return t.0
     b3:
-      switch x.46 Tree { #1(grand_level.47: int, c.48: tobj, gk.49: obj, gv.98: tobj, d.51: tobj) -> b5, _ -> b6 }
+      switch x.10 Tree { #1(grand_level.11: int, c.12: tobj, gk.13: obj, gv.14: tobj, d.15: tobj) -> b5, _ -> b6 }
     b4:
-      return t.13
+      return t.0
     b5:
-      let t.53: int = extern \"core.Prelude.Num Int.+\"(right_level.42, 1)
-      let r.99: token = release t.13 Tree #1(_, a.38, k.39, v.96, x.41)
-      let r.100: token = release x.41 Tree #1(_, b.43, rk.44, rv.97, x.46)
-      let r.101: token = release x.46 Tree #1(_, c.48, gk.49, gv.98, d.51)
-      let d.54: tobj = con Tree #1(=level.37, =a.38, =k.39, =v.96, b.43) reuse r.99 in place
-      let d.55: tobj = con Tree #1(=grand_level.47, =c.48, =gk.49, =gv.98, =d.51) reuse r.101 in place
-      let d.56: tobj = con Tree #1(t.53, d.54, =rk.44, =rv.97, d.55) reuse r.100 in place
-      return d.56
+      let t.16: int = extern "core.Prelude.Num Int.+"(right_level.6, 1)
+      let r.17: token = release t.0 Tree #1(_, a.2, k.3, v.4, x.5)
+      let r.18: token = release x.5 Tree #1(_, b.7, rk.8, rv.9, x.10)
+      let r.19: token = release x.10 Tree #1(_, c.12, gk.13, gv.14, d.15)
+      let d.20: tobj = con Tree #1(=level.1, =a.2, =k.3, =v.4, b.7) reuse r.17 in place
+      let d.21: tobj = con Tree #1(=grand_level.11, =c.12, =gk.13, =gv.14, =d.15) reuse r.19 in place
+      let d.22: tobj = con Tree #1(t.16, d.20, =rk.8, =rv.9, d.21) reuse r.18 in place
+      return d.22
     b6:
-      return t.13
+      return t.0
     }
-    ");
+    "#);
 }
 
 const LIST: &str = "layout core.Prelude.List { Nil, ::(tobj, tobj) }\n";
@@ -434,22 +434,22 @@ fn a_release_after_a_con_moves_up_to_it() {
   tail call go(d.7, rest.4)
 ",
     );
-    insta::assert_snapshot!(function(&reuse_text(&text), "go"), @"
-    fn go(acc.1: tobj, ys.2: tobj) -> tobj {
-      switch ys.2 core.Prelude.List { #0 -> b1, #1(x.12: tobj, rest.4: tobj) -> b2 }
+    insta::assert_snapshot!(function(&reuse_text(&text), "go"), @r#"
+    fn go(acc.0: tobj, ys.1: tobj) -> tobj {
+      switch ys.1 core.Prelude.List { #0 -> b1, #1(x.2: tobj, rest.3: tobj) -> b2 }
     b1:
-      decref ys.2
-      return acc.1
+      decref ys.1
+      return acc.0
     b2:
-      let x.3: int = unbox x.12
-      let t.10: int = extern \"core.Prelude.Num Int.*\"(x.3, 3)
-      let t.11: int = extern \"core.Prelude.Num Int.+\"(t.10, 1)
-      let t.13: tobj = box t.11
-      let r.14: token = release ys.2 core.Prelude.List #1(_, rest.4)
-      let d.7: tobj = con core.Prelude.List #1(t.13, acc.1) reuse r.14 in place
-      tail call go(d.7, rest.4)
+      let x.4: int = unbox x.2
+      let t.5: int = extern "core.Prelude.Num Int.*"(x.4, 3)
+      let t.6: int = extern "core.Prelude.Num Int.+"(t.5, 1)
+      let t.7: tobj = box t.6
+      let r.8: token = release ys.1 core.Prelude.List #1(_, rest.3)
+      let d.9: tobj = con core.Prelude.List #1(t.7, acc.0) reuse r.8 in place
+      tail call go(d.9, rest.3)
     }
-    ");
+    "#);
 }
 
 #[test]
@@ -530,13 +530,13 @@ fn two_releases_move_up_in_one_block() {
       unpack x.0 P #0(a.4: tobj, b.5: tobj)
       unpack y.1 P #0(c.6: tobj, d.7: tobj)
       dup p.2
-      let n.9: int = unbox b.5
-      let r.12: token = release x.0 P #0(a.4, _)
-      let e.8: obj = con P #0(p.2, q.3) reuse r.12 in place
-      let r.13: token = release y.1 P #0(_, d.7)
-      let g.10: obj = con P #0(p.2, e.8) reuse r.13 in place
-      let h.11: obj = con T #0(g.10, a.4, d.7, n.9)
-      return h.11
+      let n.8: int = unbox b.5
+      let r.9: token = release x.0 P #0(a.4, _)
+      let e.10: obj = con P #0(p.2, q.3) reuse r.9 in place
+      let r.11: token = release y.1 P #0(_, d.7)
+      let g.12: obj = con P #0(p.2, e.10) reuse r.11 in place
+      let h.13: obj = con T #0(g.12, a.4, d.7, n.8)
+      return h.13
     }
     ");
     // x の残さないフィールド b.5 を2つの `con` の間で読むので、x の `release` は後ろの `con` までしか上がらない。y の
@@ -547,13 +547,13 @@ fn two_releases_move_up_in_one_block() {
       unpack x.0 P #0(a.4: tobj, b.5: tobj)
       unpack y.1 P #0(c.6: tobj, d.7: tobj)
       dup p.2
-      let r.13: token = release y.1 P #0(_, d.7)
-      let e.8: obj = con P #0(p.2, q.3) reuse r.13 in place
-      let n.9: int = unbox b.5
-      let r.12: token = release x.0 P #0(a.4, _)
-      let g.10: obj = con P #0(p.2, e.8) reuse r.12 in place
-      let h.11: obj = con T #0(g.10, a.4, d.7, n.9)
-      return h.11
+      let r.8: token = release y.1 P #0(_, d.7)
+      let e.9: obj = con P #0(p.2, q.3) reuse r.8 in place
+      let n.10: int = unbox b.5
+      let r.11: token = release x.0 P #0(a.4, _)
+      let g.12: obj = con P #0(p.2, e.9) reuse r.11 in place
+      let h.13: obj = con T #0(g.12, a.4, d.7, n.10)
+      return h.13
     }
     ");
 }
@@ -578,9 +578,9 @@ fn bump(st.0: obj) -> obj {
     fn bump(st.0: obj) -> obj {
       unpack st.0 Stats #0(n.1: int, k.2: int)
       let m.3: int = extern "core.Prelude.Num Int.+"(n.1, 1)
-      let r.5: token = release st.0 Stats #0(_, _)
-      let d.4: obj = con Stats #0(m.3, 0) reuse r.5 in place
-      return d.4
+      let r.4: token = release st.0 Stats #0(_, _)
+      let d.5: obj = con Stats #0(m.3, 0) reuse r.4 in place
+      return d.5
     }
     "#);
 }
@@ -606,10 +606,10 @@ fn f(x.0: obj, q.1: obj) -> obj {{
     fn f(x.0: obj, q.1: obj) -> obj {
       unpack x.0 P #0(a.2: obj, b.3: obj)
       dup a.2
-      let r.6: token = release x.0 P #0(a.2, _)
-      let d.4: obj = con P #0(=a.2, q.1) reuse r.6 in place
-      let e.5: obj = con P #0(d.4, a.2)
-      return e.5
+      let r.4: token = release x.0 P #0(a.2, _)
+      let d.5: obj = con P #0(=a.2, q.1) reuse r.4 in place
+      let e.6: obj = con P #0(d.5, a.2)
+      return e.6
     }
     ");
 }
@@ -656,11 +656,11 @@ internal uniform from 0 fn swap(p.0: (,){float, float}) -> (,){float, float} {
 }
 ";
     insta::assert_snapshot!(function(&passes_text(text, Pass::Reuse), "swap"), @"
-    internal uniform from 0 fn swap(p.4: tobj) -> tobj {
-      let (p.0.6: tobj, p.1.8: tobj) = unbox p.4 (,)
-      let r.10: token = release unboxed p.4 (,) #0(p.0.6, p.1.8)
-      let q.5: obj = con (,) #0(p.1.8, p.0.6) reuse r.10 in place
-      return q.5
+    internal uniform from 0 fn swap(p.0: tobj) -> tobj {
+      let (p.0.1: tobj, p.1.2: tobj) = unbox p.0 (,)
+      let r.3: token = release unboxed p.0 (,) #0(p.0.1, p.1.2)
+      let q.4: obj = con (,) #0(p.1.2, p.0.1) reuse r.3 in place
+      return q.4
     }
     ");
 }
@@ -680,12 +680,12 @@ internal uniform from 0 fn bump(t.0: Tok{int, float}) -> Tok{int, float} {
 }
 ";
     insta::assert_snapshot!(function(&passes_text(text, Pass::Reuse), "bump"), @r#"
-    internal uniform from 0 fn bump(t.5: tobj) -> tobj {
-      let (t.0.7: int, t.1.8: float) = unbox t.5 Tok
-      let r.9: token = release unboxed t.5 Tok #0(_, _)
-      let m.3: int = extern "core.Prelude.Num Int.+"(t.0.7, 1)
-      let s.6: obj = con Tok #0(m.3, =t.1.8) reuse r.9 in place
-      return s.6
+    internal uniform from 0 fn bump(t.0: tobj) -> tobj {
+      let (t.0.1: int, t.1.2: float) = unbox t.0 Tok
+      let r.3: token = release unboxed t.0 Tok #0(_, _)
+      let m.4: int = extern "core.Prelude.Num Int.+"(t.0.1, 1)
+      let s.5: obj = con Tok #0(m.4, =t.1.2) reuse r.3 in place
+      return s.5
     }
     "#);
 }

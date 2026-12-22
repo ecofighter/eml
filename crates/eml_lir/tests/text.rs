@@ -103,8 +103,8 @@ fn f(a.0: obj, b.1: tobj, c.2: int, d.3: enum, e.4: unit) -> unit {
 fn struct_text_round_trips() {
     let program = round_trip(
         "\
-layout Vec3 { Vec3(float, float, float) }
 layout (,) { (,)(tobj, tobj) }
+layout Vec3 { Vec3(float, float, float) }
 entry f
 fn f(a.0: Vec3{float, float, float}, p.1: (,){int, obj lin} lin) -> Vec3{float, float, float} {
   let b.2: Vec3{float, float, float} = con Vec3 #0(1.5, 2.5, 3.5)
@@ -123,7 +123,7 @@ fn f(a.0: Vec3{float, float, float}, p.1: (,){int, obj lin} lin) -> Vec3{float, 
     assert_eq!(
         *program.structs.shape(vec3),
         StructShape {
-            layout: LayoutId(0),
+            layout: LayoutId(1),
             fields: vec![(Repr::Float, Mark::Unr); 3],
         }
     );
@@ -133,7 +133,7 @@ fn f(a.0: Vec3{float, float, float}, p.1: (,){int, obj lin} lin) -> Vec3{float, 
     assert_eq!(
         *program.structs.shape(pair),
         StructShape {
-            layout: LayoutId(1),
+            layout: LayoutId(0),
             fields: vec![(Repr::Int, Mark::Unr), (Repr::Obj, Mark::Lin)],
         }
     );
@@ -859,9 +859,9 @@ entry f
 fn f(x.0: int) -> int {
   switch x.0 { 1 -> b1, _ -> b2 }
 b1:
-  jump b0(x.0, y.5)
-b2(z.1: int):
-  jump b1(z.1)
+  jump b0(x.0, y.1)
+b2(z.2: int):
+  jump b1(z.2)
 }
 ",
     );
@@ -893,10 +893,10 @@ fn a_binder_needs_a_repr() {
 
 #[test]
 fn names_may_end_with_digits() {
-    let program = round_trip("entry f\nfn f(x10.3: int, $0.0: int) -> int {\n  return x10.3\n}\n");
+    let program = round_trip("entry f\nfn f(x10.0: int, $0.1: int) -> int {\n  return x10.0\n}\n");
     let vars = &program.functions[0].vars;
-    assert_eq!(vars[3].name, "x10");
-    assert_eq!(vars[0].name, "$0");
+    assert_eq!(vars[0].name, "x10");
+    assert_eq!(vars[1].name, "$0");
 }
 
 #[test]
@@ -962,13 +962,6 @@ fn a_function_value_of_an_unknown_function_is_an_error_with_its_line() {
     let error = parse_error("entry f\nfn f() -> tobj {\n  return &g\n}\n");
     assert_eq!(error.line, 3);
     assert_eq!(error.message, "unknown function `g`");
-}
-
-#[test]
-fn a_variable_number_beyond_the_limit_is_an_error_with_its_line() {
-    let error = parse_error("entry f\nfn f() -> int {\n  return x.4000000000\n}\n");
-    assert_eq!(error.line, 3);
-    assert_eq!(error.message, "variable number 4000000000 is too large");
 }
 
 #[test]
@@ -1136,20 +1129,20 @@ entry apply
 fn apply(x.0: int) -> int {
   return x.0
 }
-fn mask(x.0: int) -> int {
-  return x.0
-}
 fn f() -> int {
   let t.0: int = call apply(1)
   tail call mask(t.0)
 }
+fn mask(x.0: int) -> int {
+  return x.0
+}
 ";
     let program = round_trip(text);
     assert_eq!(
-        program.functions[2].blocks[0].term,
+        program.functions[1].blocks[0].term,
         Term::new(
             At::NONE,
-            TermKind::TailCall(Call::Direct(FnIdx(1), vec![v(0)]))
+            TermKind::TailCall(Call::Direct(FnIdx(2), vec![v(0)]))
         )
     );
 }
@@ -1180,17 +1173,6 @@ fn one_variable_bound_with_two_marks_is_an_error() {
     );
     assert_eq!(error.line, 3);
     assert_eq!(error.message, "`x.0` is bound with two different marks");
-}
-
-#[test]
-fn variable_numbers_that_do_not_appear_are_filled() {
-    let program = round_trip("entry f\nfn f(x.0: int, y.3: obj) -> int {\n  return x.0\n}\n");
-    let vars = &program.functions[0].vars;
-    assert_eq!(vars.len(), 4);
-    for filler in &vars[1..3] {
-        assert_eq!((filler.name.as_str(), filler.repr), ("", Repr::Unit));
-    }
-    assert_eq!((vars[3].name.as_str(), vars[3].repr), ("y", Repr::Obj));
 }
 
 #[test]
@@ -1306,7 +1288,7 @@ fn twenty_thousand_conditions_round_trip() {
 
 #[test]
 fn layouts_round_trip() {
-    let program = round_trip(
+    let program = read(
         "\
 layout core.Prelude.Bool { False, True }
 layout Pair { Pair(tobj, int) }
@@ -1326,7 +1308,10 @@ b2:
   return 0
 }
 ",
-    );
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    // 読み手は書いた順の表を保ち、書き手は参照する配置だけを名前の順に書く
+    round_trip(&write(&program));
     assert_eq!(program.layouts.len(), 5);
     assert_eq!(program.layouts[1].name, "Pair");
     assert_eq!(
@@ -1344,7 +1329,6 @@ b2:
 fn layouts_outside_the_table_round_trip() {
     let program = round_trip(
         "\
-layout core.Prelude.Bool { False, True }
 entry f
 fn f(p.0: obj, b.1: tobj) -> tobj {
   unpack p.0 #1 #0(x.2: tobj)
@@ -1514,7 +1498,7 @@ fn a_never_operation_returns_never() {
 #[test]
 fn prims_and_clauses_round_trip() {
     let program = round_trip(
-        "effect State { get(unit) -> tobj, put(tobj) -> unit }\nentry f\nyields fn f(s.0: tobj) -> tobj {\n  let w.1: evv = prim evv_get()\n  let e.2: ev lin = evidence State(s.0, w.1) [&g, &p]\n  let m.4: evv = prim evv_mask[State*2](w.1)\n  let r.6: tobj = clause State.get(())\n  return r.6\n}\ninternal yields clause State.get fn g(e.0: cev, u.1: unit) -> tobj {\n  let s.2: tobj = prim ev_take_state(e.0)\n  return s.2\n}\ninternal clause State.put fn p(e.0: cev, x.1: tobj) -> unit {\n  return ()\n}\n",
+        "effect State { get(unit) -> tobj, put(tobj) -> unit }\nentry f\nyields fn f(s.0: tobj) -> tobj {\n  let w.1: evv = prim evv_get()\n  let e.2: ev lin = evidence State(s.0, w.1) [&g, &p]\n  let m.3: evv = prim evv_mask[State*2](w.1)\n  let r.4: tobj = clause State.get(())\n  return r.4\n}\ninternal yields clause State.get fn g(e.0: cev, u.1: unit) -> tobj {\n  let s.2: tobj = prim ev_take_state(e.0)\n  return s.2\n}\ninternal clause State.put fn p(e.0: cev, x.1: tobj) -> unit {\n  return ()\n}\n",
     );
     let f = &program.functions[0];
     assert_eq!(f.clause, None);
@@ -1538,7 +1522,7 @@ fn prims_and_clauses_round_trip() {
         Stmt::new(
             At::NONE,
             StmtKind::Let {
-                var: VarId(4),
+                var: VarId(3),
                 rhs: Rhs::Prim(
                     Prim::EvvMask(vec![MaskItem {
                         effect: 0,
@@ -1555,7 +1539,7 @@ fn prims_and_clauses_round_trip() {
         Stmt::new(
             At::NONE,
             StmtKind::Let {
-                var: VarId(6),
+                var: VarId(4),
                 rhs: Rhs::Call(Call::Clause {
                     effect: 0,
                     op: 0,
@@ -1647,7 +1631,7 @@ fn an_evidence_round_trips() {
 #[test]
 fn every_prim_round_trips() {
     round_trip(
-        "effect State { get(unit) -> tobj, put(tobj) -> unit }\nentry f\nfn f(w.0: tobj, e.1: obj, s.2: tobj, c.3: tobj) -> unit {\n  let v.20: evv = prim evv_get()\n  let x.21: evv = prim evv_mask[State, #4](w.0)\n  let z.23: tobj = prim ev_take_state(e.1)\n  let a.4: unit = prim evv_set(w.0)\n  let b.5: evv = prim evv_enter(w.0, e.1)\n  let d.6: ev lin = prim ev_renew(e.1, s.2)\n  let h.8: evv = prim ev_evv(e.1)\n  let i.9: unit = prim ev_set_state(e.1, s.2)\n  let j.10: int = prim yielding()\n  let k.11: int = prim yield_status(e.1)\n  let l.12: unit = prim yield_to(e.1, c.3, s.2)\n  let m.13: unit = prim yield_abort(e.1, c.3)\n  let n.14: tobj = prim yield_cont_take()\n  let o.15: unit = prim yield_cont_set(n.14)\n  let p.16: tobj = prim yield_finish()\n  let q.17: obj = prim dummy()\n  tail clause State.put(s.2)\n}\n",
+        "effect State { get(unit) -> tobj, put(tobj) -> unit }\nentry f\nfn f(w.0: tobj, e.1: obj, s.2: tobj, c.3: tobj) -> unit {\n  let v.4: evv = prim evv_get()\n  let x.5: evv = prim evv_mask[State, #4](w.0)\n  let z.6: tobj = prim ev_take_state(e.1)\n  let a.7: unit = prim evv_set(w.0)\n  let b.8: evv = prim evv_enter(w.0, e.1)\n  let d.9: ev lin = prim ev_renew(e.1, s.2)\n  let h.10: evv = prim ev_evv(e.1)\n  let i.11: unit = prim ev_set_state(e.1, s.2)\n  let j.12: int = prim yielding()\n  let k.13: int = prim yield_status(e.1)\n  let l.14: unit = prim yield_to(e.1, c.3, s.2)\n  let m.15: unit = prim yield_abort(e.1, c.3)\n  let n.16: tobj = prim yield_cont_take()\n  let o.17: unit = prim yield_cont_set(n.16)\n  let p.18: tobj = prim yield_finish()\n  let q.19: obj = prim dummy()\n  tail clause State.put(s.2)\n}\n",
     );
 }
 
@@ -1702,7 +1686,7 @@ fn an_operation_of_an_unknown_effect_is_written_by_number() {
         "line 4: an operation of the unknown effect #3 is written `#N`"
     );
     round_trip(
-        "effect State { get(unit) -> tobj }\nentry f\nfn f(c.1: tobj) -> unit {\n  let u.2: unit = clause #3.#0(c.1)\n  return u.2\n}\n",
+        "effect State { get(unit) -> tobj }\nentry f\nfn f(c.0: tobj) -> unit {\n  let u.1: unit = clause #3.#0(c.0)\n  return u.1\n}\n",
     );
 }
 
@@ -1898,7 +1882,7 @@ fn a_mask_item_that_skips_nothing_is_an_error() {
 #[test]
 fn prompt_marker_round_trips() {
     let program = round_trip(
-        "entry f\nfn f(b.1: tobj, ev.2: obj) -> obj {\n  let x.3: tobj poly = yields apply b.1(()) prompt ev.2\n  return ev.2\n}\n",
+        "entry f\nfn f(b.0: tobj, ev.1: obj) -> obj {\n  let x.2: tobj poly = yields apply b.0(()) prompt ev.1\n  return ev.1\n}\n",
     );
     let StmtKind::Let {
         rhs: Rhs::Call(call),
@@ -1907,18 +1891,18 @@ fn prompt_marker_round_trips() {
     else {
         panic!("expected a call");
     };
-    assert_eq!(call.prompt(), Some(VarId(2)));
+    assert_eq!(call.prompt(), Some(VarId(1)));
     let mut atoms = Vec::new();
     call.for_each_atom(|atom| atoms.push(atom));
-    assert_eq!(atoms, vec![v(1), Atom::Unit]);
+    assert_eq!(atoms, vec![v(0), Atom::Unit]);
 }
 
 #[test]
 fn token_instructions_round_trip() {
     let program = round_trip(
         "\
-layout Tree { Leaf, Node(int, tobj, obj, tobj, tobj) }
 layout P { P(obj, obj) }
+layout Tree { Leaf, Node(int, tobj, obj, tobj, tobj) }
 entry f
 fn f(x.0: tobj, y.1: obj) -> tobj {
   switch x.0 Tree { #0 -> b1, #1(c.2: int, l.3: tobj, k.4: obj, v.5: tobj, r.6: tobj) -> b2 }
@@ -1944,7 +1928,7 @@ b2:
             StmtKind::Release {
                 value: VarId(0),
                 ctor: Ctor {
-                    layout: LayoutId(0),
+                    layout: LayoutId(1),
                     tag: 1,
                 },
                 fields: vec![None, Some(VarId(3)), Some(VarId(4)), None, Some(VarId(6))],
@@ -2036,12 +2020,18 @@ fn splits_and_sites_round_trip() {
     let program = round_trip(
         "\
 entry f
+internal uniform from 1 fn a(m.0: tobj, s.1: unit) -> tobj {
+  return m.0
+}
+internal yields uniform from 0 fn b(p.0: unit) -> tobj {
+  return ()
+}
 fn f(c.0: tobj, x.1: int) -> tobj {
   let t.2: tobj = apply c.0(#1, x.1)
   tail apply t.2(x.1, ())
 }
-internal yields uniform from 0 fn b(p.0: unit) -> tobj {
-  return ()
+internal yields uniform from 1 fn f$k0(a.0: int, x.1: tobj) -> tobj {
+  return x.1
 }
 internal uniform from 1 fn g(x.0: tobj, k.1: tobj, s.2: unit) -> tobj {
   return x.0
@@ -2049,16 +2039,10 @@ internal uniform from 1 fn g(x.0: tobj, k.1: tobj, s.2: unit) -> tobj {
 internal uniform from 0 fn r(x.0: tobj, s.1: unit) -> tobj {
   return x.0
 }
-internal uniform from 1 fn a(m.0: tobj, s.1: unit) -> tobj {
-  return m.0
-}
-internal yields uniform from 1 fn f$k0(a.0: int, x.1: tobj) -> tobj {
-  return x.1
-}
 ",
     );
     let splits: Vec<Option<u32>> = program.functions.iter().map(|f| f.split).collect();
-    assert_eq!(splits, [None, Some(0), Some(1), Some(0), Some(1), Some(1)]);
+    assert_eq!(splits, [Some(1), Some(0), None, Some(1), Some(1), Some(0)]);
 }
 
 /// 開くパスが作る複数の値の形 (複数の値の結果、`let`、`return`、構造体の `unbox`、`release unboxed`) は、表示した
@@ -2070,10 +2054,6 @@ fn multi_value_forms_read_back() {
         "\
 layout P { P(tobj, float) }
 entry g
-fn g(x.0: float) -> (obj lin, float) {
-  let d.1: obj lin = prim dummy()
-  return (d.1, x.0)
-}
 fn f(w.0: tobj, x.1: float) -> (obj lin, float) {
   let (p.0.2: tobj, _) = unbox w.0 P
   let p.0.3: float = unbox p.0.2
@@ -2081,9 +2061,13 @@ fn f(w.0: tobj, x.1: float) -> (obj lin, float) {
   let (a.4: obj lin, b.5: float) = call g(p.0.3)
   return (a.4, b.5)
 }
+fn g(x.0: float) -> (obj lin, float) {
+  let d.1: obj lin = prim dummy()
+  return (d.1, x.0)
+}
 ",
     );
-    let f = &program.functions[1];
+    let f = &program.functions[0];
     assert_eq!(f.rets, [(Repr::Obj, Mark::Lin), (Repr::Float, Mark::Unr)]);
     assert_eq!(f.vars[2].name, "p.0");
     assert_eq!(
@@ -2175,7 +2159,9 @@ fn c_tables_read_back() {
     use eml_extern::{
         CFnId, CHandleId, CHandleType, CInt, CLibrary, CLink, CParam, CRet, ExternRef, Os,
     };
-    let program = round_trip(C_TABLES);
+    // 読み手は書いた順の表を保ち、書き手は参照する行だけを名前の順に書く
+    let program = read(C_TABLES).unwrap_or_else(|error| panic!("{error}"));
+    round_trip(&write(&program));
     assert_eq!(
         program.c_handles,
         [
@@ -2245,7 +2231,8 @@ fn f(s.0: obj, w.1: enum) -> int {
 #[test]
 fn c_tables_with_blocking_calls_read_back() {
     use eml_extern::{CFnId, ExternRef};
-    let program = round_trip(BLOCKING_CALLS);
+    let program = read(BLOCKING_CALLS).unwrap_or_else(|error| panic!("{error}"));
+    round_trip(&write(&program));
     let exts: Vec<ExternRef> = program.functions[0].blocks[0]
         .stmts
         .iter()
@@ -2314,21 +2301,20 @@ fn a_borrowed_without_a_binder_is_an_error() {
 fn a_root_round_trips() {
     let program = round_trip(
         "\
-layout core.Prelude.Bool { False, True }
 entry entry$main
 root root$main
-fn root$main() -> obj {
-  let s.0: obj = const \"t\"
-  return s.0
-}
 fn entry$main(t.0: obj) -> unit {
   decref t.0
   return ()
 }
+fn root$main() -> obj {
+  let s.0: obj = const \"t\"
+  return s.0
+}
 ",
     );
-    assert_eq!(program.root, Some(FnIdx(0)));
-    assert_eq!(program.entry, FnIdx(1));
+    assert_eq!(program.root, Some(FnIdx(1)));
+    assert_eq!(program.entry, FnIdx(0));
     let program = round_trip("entry f\nfn f() -> unit {\n  return ()\n}\n");
     assert_eq!(program.root, None);
     let error = parse_error("entry f\nroot g\nfn f() -> unit {\n  return ()\n}\n");
@@ -2363,9 +2349,6 @@ fn origins_round_trip() {
     let text = "\
 layout Option { None, Some(tobj) }
 entry g
-fn g(a.0: int) -> int {
-  return a.0
-}
 fn f(x.0: int, o.1: tobj) -> int {
   scope s0: function \"Main.f\" @\"main.em\":1:1..9:20
   scope s1: std local \"go\" \"Main.f\" @\"lib/Std.em\":2:3..4:5 <- @\"main.em\":3:4
@@ -2382,9 +2365,12 @@ fn f(x.0: int, o.1: tobj) -> int {
 b1:
   jump b3(b.3) @s4
 b2:
-  tail call g(b.3) @\"main.em\":5:6
+  tail call g(b.3) @\"main.em\":5:6 s6
 b3(r.6: int):
   return r.6 @\"lib/Std.em\":4:1 s1
+}
+fn g(a.0: int) -> int {
+  return a.0
 }
 fn h(x.0: int) -> (int, int) {
   return (x.0, x.0) @\"main.em\":9:1
@@ -2394,7 +2380,7 @@ fn h(x.0: int) -> (int, int) {
     assert_eq!(write(&program), text);
     let shown = write(&erase_origins(&program));
     assert!(!shown.contains("scope") && !shown.contains('@'), "{shown}");
-    let f = &program.functions[1];
+    let f = &program.functions[0];
     let kinds: Vec<&SourceKind> = f
         .scopes
         .iter()
@@ -2650,15 +2636,8 @@ fn function_names_like_keywords_and_numbers_stay_bare() {
     let program = round_trip(
         "\
 entry let
-fn let() -> int {
-  let a.0: int = call obj()
-  let b.1: int = call \"a b\"(a.0)
-  let c.2: int = call \"café\"(b.1)
-  let d.3: int = call inf(c.2)
-  tail call 1(d.3)
-}
-fn obj() -> int {
-  return 1
+fn 1(x.0: int) -> int {
+  return x.0
 }
 fn \"a b\"(x.0: int) -> int {
   return x.0
@@ -2669,8 +2648,15 @@ fn \"café\"(x.0: int) -> int {
 fn inf(x.0: int) -> int {
   return x.0
 }
-fn 1(x.0: int) -> int {
-  return x.0
+fn let() -> int {
+  let a.0: int = call obj()
+  let b.1: int = call \"a b\"(a.0)
+  let c.2: int = call \"café\"(b.1)
+  let d.3: int = call inf(c.2)
+  tail call 1(d.3)
+}
+fn obj() -> int {
+  return 1
 }
 ",
     );
@@ -2679,7 +2665,7 @@ fn 1(x.0: int) -> int {
         .iter()
         .map(|function| function.name.as_str())
         .collect();
-    assert_eq!(names, ["let", "obj", "a b", "café", "inf", "1"]);
+    assert_eq!(names, ["1", "a b", "café", "inf", "let", "obj"]);
     let error = parse_error("entry f<g>\nfn f() -> int {\n  return 1\n}\n");
     assert_eq!(
         (error.line, error.message.as_str()),
@@ -2696,5 +2682,228 @@ fn a_case_with_empty_parentheses_is_an_error() {
     assert_eq!(
         (error.line, error.message.as_str()),
         (4, "a case without fields has no parentheses")
+    );
+}
+
+/// 関数と、配置、`chandle`、`cfn`の表は名前のバイトの順に書く。読み手は書いた順に保つ(docs/spec/lir.mdの「正規形」)。
+#[test]
+fn functions_and_tables_are_written_in_name_order() {
+    let program = read(
+        "\
+layout b.B { B(int) }
+layout a.A { A(int) }
+chandle \"M.T2\" link []
+chandle \"M.T1\" link []
+cfn \"M.z\" symbol \"z\" link [] (handle \"M.T2\") -> void
+cfn \"M.y\" symbol \"y\" link [] (handle \"M.T1\") -> void
+entry main
+fn zeta(h.0: obj) -> unit {
+  let u.1: unit = extern M.z(h.0)
+  let w.2: unit = extern M.y(h.0)
+  return ()
+}
+fn main() -> unit {
+  let b.0: obj = con b.B #0(1)
+  let a.1: obj = con a.A #0(2)
+  let u.2: unit = call zeta(a.1)
+  return ()
+}
+",
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(program.functions[0].name, "zeta");
+    assert_eq!(program.layouts[0].name, "b.B");
+    assert_eq!(
+        write(&program),
+        "\
+layout a.A { A(int) }
+layout b.B { B(int) }
+chandle \"M.T1\" link []
+chandle \"M.T2\" link []
+cfn \"M.y\" symbol \"y\" link [] (handle \"M.T1\") -> void
+cfn \"M.z\" symbol \"z\" link [] (handle \"M.T2\") -> void
+entry main
+fn main() -> unit {
+  let b.0: obj = con b.B #0(1)
+  let a.1: obj = con a.A #0(2)
+  let u.2: unit = call zeta(a.1)
+  return ()
+}
+fn zeta(h.0: obj) -> unit {
+  let u.1: unit = extern M.z(h.0)
+  let w.2: unit = extern M.y(h.0)
+  return ()
+}
+"
+    );
+}
+
+/// 表は、関数の本文とエフェクトの行が参照する配置と`cfn`、残した`cfn`が参照する`chandle`だけを書く。読み手は
+/// 参照しない行も保つ(docs/spec/lir.mdの「正規形」)。
+#[test]
+fn unreferenced_table_entries_are_not_written() {
+    let program = read(
+        "\
+layout M.Dropped { D(int) }
+layout M.Kept { K(int) }
+layout M.Op { O(int) }
+effect M.E { get(M.Op{int}) -> unit }
+chandle \"M.Unused\" link []
+cfn \"M.unused\" symbol \"unused\" link [] (handle \"M.Unused\") -> void
+entry main
+fn main() -> unit {
+  let k.0: obj = con M.Kept #0(1)
+  return ()
+}
+",
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(program.layouts.len(), 3);
+    assert_eq!(program.c_functions.len(), 1);
+    assert_eq!(program.c_handles.len(), 1);
+    assert_eq!(
+        write(&program),
+        "\
+layout M.Kept { K(int) }
+layout M.Op { O(int) }
+effect M.E { get(M.Op{int}) -> unit }
+entry main
+fn main() -> unit {
+  let k.0: obj = con M.Kept #0(1)
+  return ()
+}
+"
+    );
+}
+
+/// 変数の番号は関数ごとに、テキストに最初に現れた順に振る。名前は保ち、書いた番号は変数を区別するだけである。
+/// 現れない変数は書かない(docs/spec/lir.mdの「正規形」)。
+#[test]
+fn variables_are_numbered_by_first_appearance() {
+    let program = read(
+        "\
+entry f
+fn f(b.4: int, a.9: int) -> int {
+  let a.2: int = extern \"core.Prelude.Num Int.+\"(a.9, b.4)
+  return a.2
+}
+",
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    let function = &program.functions[0];
+    let names: Vec<&str> = function.vars.iter().map(|var| var.name.as_str()).collect();
+    assert_eq!(names, ["b", "a", "a"]);
+    assert_eq!(function.params(), [VarId(0), VarId(1)]);
+    let expected = "\
+entry f
+fn f(b.0: int, a.1: int) -> int {
+  let a.2: int = extern \"core.Prelude.Num Int.+\"(a.1, b.0)
+  return a.2
+}
+";
+    assert_eq!(write(&program), expected);
+    // 現れない変数の枠は、書いたテキストに何も残さない
+    let mut padded = program.clone();
+    let function = &mut padded.functions[0];
+    function.vars.insert(0, function.vars[2].clone());
+    for block in &mut function.blocks {
+        for param in &mut block.params {
+            param.0 += 1;
+        }
+        for stmt in &mut block.stmts {
+            if let StmtKind::Let { var, rhs } = &mut stmt.kind {
+                var.0 += 1;
+                if let Rhs::Extern { args, .. } = rhs {
+                    for arg in args {
+                        if let Atom::Var(v) = arg {
+                            v.0 += 1;
+                        }
+                    }
+                }
+            }
+        }
+        if let TermKind::Return(Atom::Var(v)) = &mut block.term.kind {
+            v.0 += 1;
+        }
+    }
+    assert_eq!(write(&padded), expected);
+}
+
+/// スコープの番号は、本文の出どころが最初に参照した順に振る。初めて参照したスコープの、まだ番号のない祖先には外側
+/// から先に振る。参照しないスコープは書かない。読み手も同じ規則で振り、参照しない行は後ろに保つ
+/// (docs/spec/lir.mdの「正規形」)。
+#[test]
+fn scopes_are_numbered_by_first_reference_ancestors_first() {
+    let program = read(
+        "\
+entry f
+fn f(x.0: int) -> int {
+  scope s0: function \"f\"
+  scope s1: lambda \"a\" <- @s0
+  scope s2: lambda \"b\" <- @s0
+  scope s3: lambda \"c\" <- @s2
+  scope s4: lambda \"d\" <- @s0
+  let y.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 1) @s3
+  let z.2: int = extern \"core.Prelude.Num Int.+\"(y.1, 1) @s1
+  return z.2
+}
+",
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    let function = &program.functions[0];
+    let names: Vec<&str> = function
+        .scopes
+        .iter()
+        .map(|scope| program.sources[scope.source.0 as usize].name.as_str())
+        .collect();
+    assert_eq!(names, ["f", "b", "c", "a", "d"]);
+    assert_eq!(function.blocks[0].stmts[0].at, At::unplaced(ScopeId(2)));
+    assert_eq!(
+        write(&program),
+        "\
+entry f
+fn f(x.0: int) -> int {
+  scope s0: function \"f\"
+  scope s1: lambda \"b\" <- @s0
+  scope s2: lambda \"c\" <- @s1
+  scope s3: lambda \"a\" <- @s0
+  let y.1: int = extern \"core.Prelude.Num Int.+\"(x.0, 1) @s2
+  let z.2: int = extern \"core.Prelude.Num Int.+\"(y.1, 1) @s3
+  return z.2
+}
+"
+    );
+}
+
+/// 構造体の形は、テキストに最初に現れた順に番号を得る。形は閉じる`}`を読んだときに番号を得るので、内側の形が先に
+/// なる(docs/spec/lir.mdの「正規形」)。
+#[test]
+fn struct_shapes_are_numbered_inner_first() {
+    let program = read(
+        "\
+layout (,) { (,)(tobj, tobj) }
+entry f
+fn f(p.0: (,){int, (,){float, int}}, q.1: (,){int, int}) -> int {
+  return 1
+}
+",
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    let shapes = program.structs.shapes();
+    assert_eq!(shapes.len(), 3);
+    assert_eq!(
+        shapes[0].fields,
+        [(Repr::Float, Mark::Unr), (Repr::Int, Mark::Unr)]
+    );
+    assert_eq!(
+        shapes[1].fields,
+        [
+            (Repr::Int, Mark::Unr),
+            (Repr::Struct(eml_lir::StructId(0)), Mark::Unr)
+        ]
+    );
+    assert_eq!(
+        shapes[2].fields,
+        [(Repr::Int, Mark::Unr), (Repr::Int, Mark::Unr)]
     );
 }

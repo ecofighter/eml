@@ -32,22 +32,22 @@ fn a_function_that_does_not_yield_is_unchanged() {
 fn a_yield_point_continues_in_a_continuation_function() {
     let text = "entry g\nyields fn g() -> int {\n  return 1\n}\nyields fn f(a.0: int) -> int {\n  let x.1: int = call g()\n  let y.2: int = extern \"core.Prelude.Num Int.+\"(x.1, a.0)\n  return y.2\n}\n";
     let shown = evidence_text(text);
-    insta::assert_snapshot!(function(&shown, "f"), @"
+    insta::assert_snapshot!(function(&shown, "f"), @r#"
     yields fn f(a.0: int) -> int {
       let x.1: int = call g()
-      let y.3: int = prim yielding()
-      switch y.3 { 0 -> b2, _ -> b1 }
+      let y.2: int = prim yielding()
+      switch y.2 { 0 -> b2, _ -> b1 }
     b1:
-      let k.4: tobj poly = prim yield_cont_take()
-      let c.5: tobj = closure f$k0(a.0)
-      let k.6: tobj poly = closure compose$(k.4, c.5)
-      let u.7: unit = prim yield_cont_set(k.6)
+      let k.3: tobj poly = prim yield_cont_take()
+      let c.4: tobj = closure f$k0(a.0)
+      let k.5: tobj poly = closure compose$(k.3, c.4)
+      let u.6: unit = prim yield_cont_set(k.5)
       return 0
     b2:
-      let y.2: int = extern \"core.Prelude.Num Int.+\"(x.1, a.0)
-      return y.2
+      let y.7: int = extern "core.Prelude.Num Int.+"(x.1, a.0)
+      return y.7
     }
-    ");
+    "#);
     insta::assert_snapshot!(function(&shown, "f$k0"), @r#"
     internal yields uniform from 1 fn f$k0(a.0: int, x.1: int) -> int {
       let y.2: int = extern "core.Prelude.Num Int.+"(x.1, a.0)
@@ -99,32 +99,32 @@ yields fn f(a.0: int) -> int {
 }
 ";
     let shown = evidence_text(text);
-    insta::assert_snapshot!(function(&shown, "f"), @"
+    insta::assert_snapshot!(function(&shown, "f"), @r#"
     yields fn f(a.0: int) -> int {
       let x.1: int = call g(a.0)
-      let y.4: int = prim yielding()
-      switch y.4 { 0 -> b2, _ -> b1 }
+      let y.2: int = prim yielding()
+      switch y.2 { 0 -> b2, _ -> b1 }
     b1:
-      let k.5: tobj poly = prim yield_cont_take()
-      let c.6: tobj = closure f$k0(a.0)
-      let k.7: tobj poly = closure compose$(k.5, c.6)
-      let u.8: unit = prim yield_cont_set(k.7)
+      let k.3: tobj poly = prim yield_cont_take()
+      let c.4: tobj = closure f$k0(a.0)
+      let k.5: tobj poly = closure compose$(k.3, c.4)
+      let u.6: unit = prim yield_cont_set(k.5)
       return 0
     b2:
-      let y.2: int = call g(x.1)
-      let y.9: int = prim yielding()
-      switch y.9 { 0 -> b4, _ -> b3 }
+      let y.7: int = call g(x.1)
+      let y.8: int = prim yielding()
+      switch y.8 { 0 -> b4, _ -> b3 }
     b3:
-      let k.10: tobj poly = prim yield_cont_take()
-      let c.11: tobj = closure f$k1(a.0)
-      let k.12: tobj poly = closure compose$(k.10, c.11)
-      let u.13: unit = prim yield_cont_set(k.12)
+      let k.9: tobj poly = prim yield_cont_take()
+      let c.10: tobj = closure f$k1(a.0)
+      let k.11: tobj poly = closure compose$(k.9, c.10)
+      let u.12: unit = prim yield_cont_set(k.11)
       return 0
     b4:
-      let z.3: int = extern \"core.Prelude.Num Int.+\"(y.2, a.0)
-      return z.3
+      let z.13: int = extern "core.Prelude.Num Int.+"(y.7, a.0)
+      return z.13
     }
-    ");
+    "#);
     insta::assert_snapshot!(function(&shown, "f$k0"), @"
     internal yields uniform from 1 fn f$k0(a.0: int, x.1: int) -> int {
       let y.2: int = call g(x.1)
@@ -230,29 +230,29 @@ b3(v.3: int):
 }
 ";
     let shown = evidence_text(text);
-    insta::assert_snapshot!(function(&shown, "f"), @"
+    insta::assert_snapshot!(function(&shown, "f"), @r#"
     yields fn f(a.0: int) -> int {
       let x.1: int = call g()
-      let y.5: int = prim yielding()
-      switch y.5 { 0 -> b2, _ -> b1 }
+      let y.2: int = prim yielding()
+      switch y.2 { 0 -> b2, _ -> b1 }
     b1:
-      let k.6: tobj poly = prim yield_cont_take()
-      let c.7: tobj = closure f$k0(a.0)
-      let k.8: tobj poly = closure compose$(k.6, c.7)
-      let u.9: unit = prim yield_cont_set(k.8)
+      let k.3: tobj poly = prim yield_cont_take()
+      let c.4: tobj = closure f$k0(a.0)
+      let k.5: tobj poly = closure compose$(k.3, c.4)
+      let u.6: unit = prim yield_cont_set(k.5)
       return 0
     b2:
       switch a.0 { 0 -> b3, _ -> b4 }
     b3:
-      let p.2: int = extern \"core.Prelude.Num Int.+\"(x.1, 1)
-      jump b5(p.2)
+      let p.7: int = extern "core.Prelude.Num Int.+"(x.1, 1)
+      jump b5(p.7)
     b4:
       jump b5(x.1)
-    b5(v.3: int):
-      let w.4: int = extern \"core.Prelude.Num Int.+\"(v.3, a.0)
-      return w.4
+    b5(v.8: int):
+      let w.9: int = extern "core.Prelude.Num Int.+"(v.8, a.0)
+      return w.9
     }
-    ");
+    "#);
     insta::assert_snapshot!(function(&shown, "f$k0"), @r#"
     internal yields uniform from 1 fn f$k0(a.0: int, x.1: int) -> int {
       switch a.0 { 0 -> b1, _ -> b2 }
@@ -347,17 +347,17 @@ yields fn f(h.0: tobj, a.1: tobj) -> tobj {
     yields fn f(h.0: tobj, a.1: tobj) -> tobj {
       let x.2: tobj = apply h.0(a.1)
       let y.3: tobj = yields apply h.0(x.2)
-      let y.5: int = prim yielding()
-      switch y.5 { 0 -> b2, _ -> b1 }
+      let y.4: int = prim yielding()
+      switch y.4 { 0 -> b2, _ -> b1 }
     b1:
-      let k.6: tobj poly = prim yield_cont_take()
-      let c.7: tobj = closure f$k0(h.0, x.2)
-      let k.8: tobj poly = closure compose$(k.6, c.7)
-      let u.9: unit = prim yield_cont_set(k.8)
-      let d.10: obj poly = prim dummy()
-      return d.10
+      let k.5: tobj poly = prim yield_cont_take()
+      let c.6: tobj = closure f$k0(h.0, x.2)
+      let k.7: tobj poly = closure compose$(k.5, c.6)
+      let u.8: unit = prim yield_cont_set(k.7)
+      let d.9: obj poly = prim dummy()
+      return d.9
     b2:
-      let z.4: tobj = apply h.0(y.3)
+      let z.10: tobj = apply h.0(y.3)
       return x.2
     }
     ");
@@ -463,15 +463,15 @@ yields fn n() -> unit {
     insta::assert_snapshot!(function(&shown, "n"), @"
     yields fn n() -> unit {
       let u.0: unit = call g()
-      let y.2: int = prim yielding()
-      switch y.2 { 0 -> b2, _ -> b1 }
+      let y.1: int = prim yielding()
+      switch y.1 { 0 -> b2, _ -> b1 }
     b1:
-      let k.3: tobj poly = prim yield_cont_take()
-      let k.4: tobj poly = closure compose$(k.3, &n$k0)
-      let u.5: unit = prim yield_cont_set(k.4)
+      let k.2: tobj poly = prim yield_cont_take()
+      let k.3: tobj poly = closure compose$(k.2, &n$k0)
+      let u.4: unit = prim yield_cont_set(k.3)
       return ()
     b2:
-      let v.1: unit = call g()
+      let v.5: unit = call g()
       let y.6: int = prim yielding()
       switch y.6 { 0 -> b4, _ -> b3 }
     b3:
@@ -504,18 +504,18 @@ yields fn p(n.0: int, s.1: obj) -> (,){int, obj} {
     insta::assert_snapshot!(function(&evidence_text(text), "p"), @"
     yields fn p(n.0: int, s.1: obj) -> (,){int, obj} {
       let u.2: unit = call g()
-      let y.4: int = prim yielding()
-      switch y.4 { 0 -> b2, _ -> b1 }
+      let y.3: int = prim yielding()
+      switch y.3 { 0 -> b2, _ -> b1 }
     b1:
-      let k.5: tobj poly = prim yield_cont_take()
-      let c.6: tobj = closure p$k0(n.0, s.1)
-      let k.7: tobj poly = closure compose$(k.5, c.6)
-      let u.8: unit = prim yield_cont_set(k.7)
-      let d.9: (,){int, obj} poly = prim dummy()
-      return d.9
+      let k.4: tobj poly = prim yield_cont_take()
+      let c.5: tobj = closure p$k0(n.0, s.1)
+      let k.6: tobj poly = closure compose$(k.4, c.5)
+      let u.7: unit = prim yield_cont_set(k.6)
+      let d.8: (,){int, obj} poly = prim dummy()
+      return d.8
     b2:
-      let d.3: (,){int, obj} = con (,) #0(n.0, s.1)
-      return d.3
+      let d.9: (,){int, obj} = con (,) #0(n.0, s.1)
+      return d.9
     }
     ");
 }
@@ -595,33 +595,33 @@ yields fn k() -> (,){int, int} {
     insta::assert_snapshot!(function(&shown, "f"), @"
     yields fn f(s.0: obj lin) -> (,){int, obj lin} lin {
       let p.1: (,){int, obj lin} lin = call g(s.0)
-      let y.3: int = prim yielding()
-      switch y.3 { 0 -> b2, _ -> b1 }
+      let y.2: int = prim yielding()
+      switch y.2 { 0 -> b2, _ -> b1 }
     b1:
-      let u.4: unit = drop p.1
-      let k.5: tobj poly = prim yield_cont_take()
-      let k.6: tobj poly = closure compose$(k.5, &f$k0)
-      let u.7: unit = prim yield_cont_set(k.6)
-      let d.8: (,){int, obj lin} poly = prim dummy()
-      return d.8
+      let u.3: unit = drop p.1
+      let k.4: tobj poly = prim yield_cont_take()
+      let k.5: tobj poly = closure compose$(k.4, &f$k0)
+      let u.6: unit = prim yield_cont_set(k.5)
+      let d.7: (,){int, obj lin} poly = prim dummy()
+      return d.7
     b2:
-      let u.2: unit = call n()
+      let u.8: unit = call n()
       return p.1
     }
     ");
     insta::assert_snapshot!(function(&shown, "k"), @"
     yields fn k() -> (,){int, int} {
       let p.0: (,){int, int} = call h()
-      let y.2: int = prim yielding()
-      switch y.2 { 0 -> b2, _ -> b1 }
+      let y.1: int = prim yielding()
+      switch y.1 { 0 -> b2, _ -> b1 }
     b1:
-      let k.3: tobj poly = prim yield_cont_take()
-      let k.4: tobj poly = closure compose$(k.3, &k$k0)
-      let u.5: unit = prim yield_cont_set(k.4)
-      let d.6: (,){int, int} poly = prim dummy()
-      return d.6
+      let k.2: tobj poly = prim yield_cont_take()
+      let k.3: tobj poly = closure compose$(k.2, &k$k0)
+      let u.4: unit = prim yield_cont_set(k.3)
+      let d.5: (,){int, int} poly = prim dummy()
+      return d.5
     b2:
-      let u.1: unit = call n()
+      let u.6: unit = call n()
       return p.0
     }
     ");
@@ -648,15 +648,15 @@ fn a_handle_installs_evidence_and_calls_prompt() {
       let t.1: Box{tobj} = call "hide@[Unit -> <Ask, Panic> Int]{1=main$lambda0}"(0)
       unpack t.1 Box #0(b.2: tobj)
       let c.3: tobj = closure main$handle0(b.2)
-      let w.7: evv = prim evv_get()
-      let ev.8: ev lin = evidence Ask((), w.7) [&main$handle0$ask$entry]
-      let w.9: evv = prim evv_enter(w.7, ev.8)
-      let u.10: unit = prim evv_set(w.9)
-      let x.11: tobj poly = yields apply c.3(()) prompt ev.8
-      let t.4: int = call prompt$(ev.8, &main$handle0$return, x.11)
-      let t.5: obj = extern "core.Prelude.Show Int.show"(t.4)
-      let t.6: unit = extern std.Prelude.println(t.5)
-      return t.6
+      let w.4: evv = prim evv_get()
+      let ev.5: ev lin = evidence Ask((), w.4) [&main$handle0$ask$entry]
+      let w.6: evv = prim evv_enter(w.4, ev.5)
+      let u.7: unit = prim evv_set(w.6)
+      let x.8: tobj poly = yields apply c.3(()) prompt ev.5
+      let t.9: int = call prompt$(ev.5, &main$handle0$return, x.8)
+      let t.10: obj = extern "core.Prelude.Show Int.show"(t.9)
+      let t.11: unit = extern std.Prelude.println(t.10)
+      return t.11
     }
     "#);
 }
@@ -676,15 +676,15 @@ fn a_handle_becomes_one_evidence_instruction() {
       let t.3: Box{int} = call "hide@[Int]"(0, 41)
       unpack t.3 Box #0(m.4: int)
       let c.5: tobj = closure main$handle0(b.2)
-      let w.10: evv = prim evv_get()
-      let ev.11: ev lin = evidence Ask((), w.10) [closure main$handle0$ask$entry(m.4)]
-      let w.12: evv = prim evv_enter(w.10, ev.11)
-      let u.13: unit = prim evv_set(w.12)
-      let x.14: tobj poly = yields apply c.5(()) prompt ev.11
-      let t.7: int = call prompt$(ev.11, &main$handle0$return, x.14)
-      let t.8: obj = extern "core.Prelude.Show Int.show"(t.7)
-      let t.9: unit = extern std.Prelude.println(t.8)
-      return t.9
+      let w.6: evv = prim evv_get()
+      let ev.7: ev lin = evidence Ask((), w.6) [closure main$handle0$ask$entry(m.4)]
+      let w.8: evv = prim evv_enter(w.6, ev.7)
+      let u.9: unit = prim evv_set(w.8)
+      let x.10: tobj poly = yields apply c.5(()) prompt ev.7
+      let t.11: int = call prompt$(ev.7, &main$handle0$return, x.10)
+      let t.12: obj = extern "core.Prelude.Show Int.show"(t.11)
+      let t.13: unit = extern std.Prelude.println(t.12)
+      return t.13
     }
     "#);
 }
@@ -699,9 +699,9 @@ fn an_immediate_clause_becomes_its_entry() {
     let shown = core_text(&text, Pass::Evidence);
     assert!(!shown.contains("fn main$handle0$ask("), "{shown}");
     insta::assert_snapshot!(function(&shown, "main$handle0$ask$entry"), @"
-    internal clause Ask.ask fn main$handle0$ask$entry(e.4: cev, p.0: unit) -> int {
-      let p.2: unit = prim ev_take_state(e.4)
-      let u.5: unit = prim ev_set_state(e.4, ())
+    internal clause Ask.ask fn main$handle0$ask$entry(e.0: cev, p.1: unit) -> int {
+      let p.2: unit = prim ev_take_state(e.0)
+      let u.3: unit = prim ev_set_state(e.0, ())
       return 41
     }
     ");
@@ -755,9 +755,9 @@ fn a_clause_that_performs_another_effect_is_not_run_in_place() {
     }
     ");
     insta::assert_snapshot!(function(&shown, "main$handle1$log$entry"), @"
-    internal clause Log.log fn main$handle1$log$entry(e.4: cev, n.0: int) -> unit {
-      let p.2: unit = prim ev_take_state(e.4)
-      let u.5: unit = prim ev_set_state(e.4, ())
+    internal clause Log.log fn main$handle1$log$entry(e.0: cev, n.1: int) -> unit {
+      let p.2: unit = prim ev_take_state(e.0)
+      let u.3: unit = prim ev_set_state(e.0, ())
       return ()
     }
     ");
@@ -788,16 +788,16 @@ fn a_perform_looks_up_evidence_and_calls_its_clause() {
     insta::assert_snapshot!(function(&shown, "main$lambda0"), @r#"
     internal yields fn main$lambda0(p.0: unit) -> int {
       let t.1: int = clause Ask.ask(())
-      let y.3: int = prim yielding()
-      switch y.3 { 0 -> b2, _ -> b1 }
+      let y.2: int = prim yielding()
+      switch y.2 { 0 -> b2, _ -> b1 }
     b1:
-      let k.4: tobj poly = prim yield_cont_take()
-      let k.5: tobj poly = closure compose$(k.4, &main$lambda0$k0)
-      let u.6: unit = prim yield_cont_set(k.5)
+      let k.3: tobj poly = prim yield_cont_take()
+      let k.4: tobj poly = closure compose$(k.3, &main$lambda0$k0)
+      let u.5: unit = prim yield_cont_set(k.4)
       return 0
     b2:
-      let t.2: int = extern "core.Prelude.Num Int.+"(t.1, 1)
-      return t.2
+      let t.6: int = extern "core.Prelude.Num Int.+"(t.1, 1)
+      return t.6
     }
     "#);
 }
@@ -834,35 +834,35 @@ fn a_masked_call_restores_the_evidence_list_and_wraps_the_continuation() {
     insta::assert_snapshot!(function(&shown, &run), @r#"
     yields fn "run<e>"(cb.0: tobj poly) -> obj {
       let t.1: int = clause State.get(())
-      let y.9: int = prim yielding()
-      switch y.9 { 0 -> b2, _ -> b1 }
+      let y.2: int = prim yielding()
+      switch y.2 { 0 -> b2, _ -> b1 }
     b1:
-      let k.10: tobj poly = prim yield_cont_take()
-      let c.11: tobj poly = closure "run<e>$k0"(cb.0)
-      let k.12: tobj poly = closure compose$(k.10, c.11)
-      let u.13: unit = prim yield_cont_set(k.12)
-      let d.14: obj poly = prim dummy()
-      return d.14
+      let k.3: tobj poly = prim yield_cont_take()
+      let c.4: tobj poly = closure "run<e>$k0"(cb.0)
+      let k.5: tobj poly = closure compose$(k.3, c.4)
+      let u.6: unit = prim yield_cont_set(k.5)
+      let d.7: obj poly = prim dummy()
+      return d.7
     b2:
-      let w.5: evv = prim evv_get()
-      let w.6: evv = prim evv_mask[State](w.5)
-      let u.7: unit = prim evv_set(w.6)
-      let t.2: obj = yields apply cb.0(())
-      let y.15: int = prim yielding()
-      switch y.15 { 0 -> b4, _ -> b3 }
+      let w.8: evv = prim evv_get()
+      let w.9: evv = prim evv_mask[State](w.8)
+      let u.10: unit = prim evv_set(w.9)
+      let t.11: obj = yields apply cb.0(())
+      let y.12: int = prim yielding()
+      switch y.12 { 0 -> b4, _ -> b3 }
     b3:
-      let k.16: tobj poly = prim yield_cont_take()
-      let k.17: tobj poly = closure "mask$[State]"(k.16)
-      let c.18: tobj = closure "run<e>$k1"(t.1)
-      let k.19: tobj poly = closure compose$(k.17, c.18)
-      let u.20: unit = prim yield_cont_set(k.19)
-      let d.21: obj poly = prim dummy()
-      return d.21
+      let k.13: tobj poly = prim yield_cont_take()
+      let k.14: tobj poly = closure "mask$[State]"(k.13)
+      let c.15: tobj = closure "run<e>$k1"(t.1)
+      let k.16: tobj poly = closure compose$(k.14, c.15)
+      let u.17: unit = prim yield_cont_set(k.16)
+      let d.18: obj poly = prim dummy()
+      return d.18
     b4:
-      let u.8: unit = prim evv_set(w.5)
-      let t.3: obj = extern "core.Prelude.Show Int.show"(t.1)
-      let t.4: obj = extern core.Prelude.++(t.2, t.3)
-      return t.4
+      let u.19: unit = prim evv_set(w.8)
+      let t.20: obj = extern "core.Prelude.Show Int.show"(t.1)
+      let t.21: obj = extern core.Prelude.++(t.11, t.20)
+      return t.21
     }
     "#);
     insta::assert_snapshot!(function(&shown, &format!("{run}$k1")), @r#"
@@ -885,23 +885,23 @@ fn a_masked_call_in_a_continuation_restores_the_evidence_list_before_it_continue
     let run = instance_name(&shown, "run");
     insta::assert_snapshot!(function(&shown, &format!("{run}$k0")), @r#"
     internal yields uniform from 1 fn "run<e>$k0"(cb.0: tobj, t.1: obj) -> obj {
-      let w.3: evv = prim evv_get()
-      let w.4: evv = prim evv_mask[State](w.3)
-      let u.5: unit = prim evv_set(w.4)
-      let t.2: obj = yields apply cb.0(())
-      let y.7: int = prim yielding()
-      switch y.7 { 0 -> b2, _ -> b1 }
+      let w.2: evv = prim evv_get()
+      let w.3: evv = prim evv_mask[State](w.2)
+      let u.4: unit = prim evv_set(w.3)
+      let t.5: obj = yields apply cb.0(())
+      let y.6: int = prim yielding()
+      switch y.6 { 0 -> b2, _ -> b1 }
     b1:
-      let k.8: tobj poly = prim yield_cont_take()
-      let k.9: tobj poly = closure "mask$[State]"(k.8)
-      let c.10: tobj = closure "run<e>$k1"(t.1)
-      let k.11: tobj poly = closure compose$(k.9, c.10)
-      let u.12: unit = prim yield_cont_set(k.11)
-      let d.13: obj poly = prim dummy()
-      return d.13
+      let k.7: tobj poly = prim yield_cont_take()
+      let k.8: tobj poly = closure "mask$[State]"(k.7)
+      let c.9: tobj = closure "run<e>$k1"(t.1)
+      let k.10: tobj poly = closure compose$(k.8, c.9)
+      let u.11: unit = prim yield_cont_set(k.10)
+      let d.12: obj poly = prim dummy()
+      return d.12
     b2:
-      let u.6: unit = prim evv_set(w.3)
-      let r.14: obj = call "run<e>$k1"(t.1, t.2)
+      let u.13: unit = prim evv_set(w.2)
+      let r.14: obj = call "run<e>$k1"(t.1, t.5)
       return r.14
     }
     "#);
@@ -924,16 +924,16 @@ fn a_resume_in_a_yielding_function_becomes_a_yielding_apply() {
     insta::assert_snapshot!(function(&shown, "f$handle0$ask"), @r#"
     internal yields uniform from 0 fn f$handle0$ask(p.0: unit, k.1: tobj lin, p.2: unit) -> int {
       let t.3: int = yields apply k.1(10, ())
-      let y.5: int = prim yielding()
-      switch y.5 { 0 -> b2, _ -> b1 }
+      let y.4: int = prim yielding()
+      switch y.4 { 0 -> b2, _ -> b1 }
     b1:
-      let k.6: tobj poly = prim yield_cont_take()
-      let k.7: tobj poly = closure compose$(k.6, &f$handle0$ask$k0)
-      let u.8: unit = prim yield_cont_set(k.7)
+      let k.5: tobj poly = prim yield_cont_take()
+      let k.6: tobj poly = closure compose$(k.5, &f$handle0$ask$k0)
+      let u.7: unit = prim yield_cont_set(k.6)
       return 0
     b2:
-      let t.4: int = extern "core.Prelude.Num Int.*"(t.3, 2)
-      return t.4
+      let t.8: int = extern "core.Prelude.Num Int.*"(t.3, 2)
+      return t.8
     }
     "#);
 }
@@ -957,27 +957,27 @@ fn a_pure_instance_of_a_row_polymorphic_function_has_no_yield_check() {
     insta::assert_snapshot!(function(&shown, "twice<e>"), @r#"
     yields fn "twice<e>"(f.0: tobj) -> int {
       let t.1: int = yields apply f.0(())
-      let y.4: int = prim yielding()
-      switch y.4 { 0 -> b2, _ -> b1 }
+      let y.2: int = prim yielding()
+      switch y.2 { 0 -> b2, _ -> b1 }
     b1:
-      let k.5: tobj poly = prim yield_cont_take()
-      let c.6: tobj = closure "twice<e>$k0"(f.0)
-      let k.7: tobj poly = closure compose$(k.5, c.6)
-      let u.8: unit = prim yield_cont_set(k.7)
+      let k.3: tobj poly = prim yield_cont_take()
+      let c.4: tobj = closure "twice<e>$k0"(f.0)
+      let k.5: tobj poly = closure compose$(k.3, c.4)
+      let u.6: unit = prim yield_cont_set(k.5)
       return 0
     b2:
-      let t.2: int = yields apply f.0(())
-      let y.9: int = prim yielding()
-      switch y.9 { 0 -> b4, _ -> b3 }
+      let t.7: int = yields apply f.0(())
+      let y.8: int = prim yielding()
+      switch y.8 { 0 -> b4, _ -> b3 }
     b3:
-      let k.10: tobj poly = prim yield_cont_take()
-      let c.11: tobj = closure "twice<e>$k1"(t.1)
-      let k.12: tobj poly = closure compose$(k.10, c.11)
-      let u.13: unit = prim yield_cont_set(k.12)
+      let k.9: tobj poly = prim yield_cont_take()
+      let c.10: tobj = closure "twice<e>$k1"(t.1)
+      let k.11: tobj poly = closure compose$(k.9, c.10)
+      let u.12: unit = prim yield_cont_set(k.11)
       return 0
     b4:
-      let t.3: int = extern "core.Prelude.Num Int.+"(t.1, t.2)
-      return t.3
+      let t.13: int = extern "core.Prelude.Num Int.+"(t.1, t.7)
+      return t.13
     }
     "#);
 }
@@ -1117,16 +1117,16 @@ fn an_io_extern_is_not_a_yield_point() {
       let s.1: obj = const "a"
       let t.2: unit = extern std.Prelude.println(s.1)
       let t.3: int = clause Ask.ask(())
-      let y.5: int = prim yielding()
-      switch y.5 { 0 -> b2, _ -> b1 }
+      let y.4: int = prim yielding()
+      switch y.4 { 0 -> b2, _ -> b1 }
     b1:
-      let k.6: tobj poly = prim yield_cont_take()
-      let k.7: tobj poly = closure compose$(k.6, &f$k0)
-      let u.8: unit = prim yield_cont_set(k.7)
+      let k.5: tobj poly = prim yield_cont_take()
+      let k.6: tobj poly = closure compose$(k.5, &f$k0)
+      let u.7: unit = prim yield_cont_set(k.6)
       return 0
     b2:
-      let t.4: int = extern "core.Prelude.Num Int.+"(t.3, 1)
-      return t.4
+      let t.8: int = extern "core.Prelude.Num Int.+"(t.3, 1)
+      return t.8
     }
     "#);
 }
@@ -1144,17 +1144,17 @@ fn a_never_clause_call_is_not_a_yield_point() {
       let s.1: obj = const "x"
       let t.2: int = clause Fail.fail(s.1)
       let t.3: int = clause Ask.ask(())
-      let y.5: int = prim yielding()
-      switch y.5 { 0 -> b2, _ -> b1 }
+      let y.4: int = prim yielding()
+      switch y.4 { 0 -> b2, _ -> b1 }
     b1:
-      let k.6: tobj poly = prim yield_cont_take()
-      let c.7: tobj = closure f$k0(t.2)
-      let k.8: tobj poly = closure compose$(k.6, c.7)
-      let u.9: unit = prim yield_cont_set(k.8)
+      let k.5: tobj poly = prim yield_cont_take()
+      let c.6: tobj = closure f$k0(t.2)
+      let k.7: tobj poly = closure compose$(k.5, c.6)
+      let u.8: unit = prim yield_cont_set(k.7)
       return 0
     b2:
-      let t.4: int = extern "core.Prelude.Num Int.+"(t.2, t.3)
-      return t.4
+      let t.9: int = extern "core.Prelude.Num Int.+"(t.2, t.3)
+      return t.9
     }
     "#);
 }
@@ -1184,10 +1184,10 @@ fn an_extern_wrapper_does_not_yield() {
         .filter(|line| line.contains("fn ") && line.contains("$extern"))
         .collect();
     insta::assert_snapshot!(wrappers.join("\n"), @r#"
+    fn "hide@[String -> <IO> std.FileIn.FileIn]{1=main$extern1}"(n.0: int) -> Box{tobj} {
+    fn "hide@[std.FileIn.FileIn -> <IO> Unit]{1=main$extern0}"(n.0: int) -> Box{tobj} {
     internal fn main$extern0(p.0: obj lin) -> unit {
     internal fn main$extern1(p.0: obj) -> obj lin {
-    fn "hide@[std.FileIn.FileIn -> <IO> Unit]{1=main$extern0}"(n.0: int) -> Box{tobj} {
-    fn "hide@[String -> <IO> std.FileIn.FileIn]{1=main$extern1}"(n.0: int) -> Box{tobj} {
     "#);
 }
 
@@ -1201,13 +1201,13 @@ fn a_masked_call_in_a_non_yielding_function_has_no_slow_path() {
     let shown = core_text(&text, Pass::Evidence);
     insta::assert_snapshot!(function(&shown, "run"), @r#"
     fn run(cb.0: tobj poly) -> int {
-      let w.3: evv = prim evv_get()
-      let w.4: evv = prim evv_mask[Fail](w.3)
-      let u.5: unit = prim evv_set(w.4)
-      let t.1: int = apply cb.0(())
-      let u.6: unit = prim evv_set(w.3)
-      let t.2: int = extern "core.Prelude.Num Int.+"(t.1, 1)
-      return t.2
+      let w.1: evv = prim evv_get()
+      let w.2: evv = prim evv_mask[Fail](w.1)
+      let u.3: unit = prim evv_set(w.2)
+      let t.4: int = apply cb.0(())
+      let u.5: unit = prim evv_set(w.1)
+      let t.6: int = extern "core.Prelude.Num Int.+"(t.4, 1)
+      return t.6
     }
     "#);
 }
@@ -1264,9 +1264,9 @@ fn a_fn_clause_runs_in_place() {
         function(&ctl_clause, "run$handle0$ask$entry")
     );
     insta::assert_snapshot!(function(&fn_clause, "run$handle0$ask$entry"), @"
-    internal clause Ask.ask fn run$handle0$ask$entry(n.0: int, e.5: cev, p.1: unit) -> int {
-      let p.3: unit = prim ev_take_state(e.5)
-      let u.6: unit = prim ev_set_state(e.5, ())
+    internal clause Ask.ask fn run$handle0$ask$entry(n.0: int, e.1: cev, p.2: unit) -> int {
+      let p.3: unit = prim ev_take_state(e.1)
+      let u.4: unit = prim ev_set_state(e.1, ())
       return n.0
     }
     ");
@@ -1300,15 +1300,15 @@ fn a_fn_clause_that_prints_runs_in_place_under_the_outer_evv() {
     let entry = function(&shown, "run$handle0$ask$entry");
     assert!(!entry.contains("yield_to"), "{entry}");
     insta::assert_snapshot!(entry, @r#"
-    internal clause Ask.ask fn run$handle0$ask$entry(e.6: cev, p.0: unit) -> int {
-      let w.7: evv = prim evv_get()
-      let o.8: evv = prim ev_evv(e.6)
-      let u.11: unit = prim evv_set(o.8)
-      let p.2: unit = prim ev_take_state(e.6)
-      let s.3: obj = const "x"
-      let t.4: unit = extern std.Prelude.println(s.3)
-      let u.9: unit = prim ev_set_state(e.6, ())
-      let u.10: unit = prim evv_set(w.7)
+    internal clause Ask.ask fn run$handle0$ask$entry(e.0: cev, p.1: unit) -> int {
+      let w.2: evv = prim evv_get()
+      let o.3: evv = prim ev_evv(e.0)
+      let u.4: unit = prim evv_set(o.3)
+      let p.5: unit = prim ev_take_state(e.0)
+      let s.6: obj = const "x"
+      let t.7: unit = extern std.Prelude.println(s.6)
+      let u.8: unit = prim ev_set_state(e.0, ())
+      let u.9: unit = prim evv_set(w.2)
       return 1
     }
     "#);
@@ -1324,9 +1324,9 @@ fn a_fn_clause_that_calls_nothing_has_no_under() {
     let entry = function(&shown, "run$handle0$get$entry");
     assert!(!entry.contains("evv_get"), "{entry}");
     insta::assert_snapshot!(entry, @"
-    internal clause Get.get fn run$handle0$get$entry(e.4: cev, p.0: unit) -> int {
-      let st.2: int = prim ev_take_state(e.4)
-      let u.5: unit = prim ev_set_state(e.4, st.2)
+    internal clause Get.get fn run$handle0$get$entry(e.0: cev, p.1: unit) -> int {
+      let st.2: int = prim ev_take_state(e.0)
+      let u.3: unit = prim ev_set_state(e.0, st.2)
       return st.2
     }
     ");
@@ -1343,23 +1343,23 @@ fn a_fn_clause_that_fails_runs_in_place() {
     let entry = function(&shown, "run$handle0$ask$entry");
     assert!(!entry.contains("yield_to"), "{entry}");
     insta::assert_snapshot!(entry, @r#"
-    internal clause Ask.ask fn run$handle0$ask$entry(n.0: int, e.9: cev, p.1: unit) -> int {
-      let w.10: evv = prim evv_get()
-      let o.11: evv = prim ev_evv(e.9)
-      let u.14: unit = prim evv_set(o.11)
-      let p.3: unit = prim ev_take_state(e.9)
-      let t.4: enum = extern "core.Prelude.Eq Int.=="(n.0, 0)
-      switch t.4 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    internal clause Ask.ask fn run$handle0$ask$entry(n.0: int, e.1: cev, p.2: unit) -> int {
+      let w.3: evv = prim evv_get()
+      let o.4: evv = prim ev_evv(e.1)
+      let u.5: unit = prim evv_set(o.4)
+      let p.6: unit = prim ev_take_state(e.1)
+      let t.7: enum = extern "core.Prelude.Eq Int.=="(n.0, 0)
+      switch t.7 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       jump b3(n.0)
     b2:
-      let s.5: obj = const "zero"
-      let t.6: int = clause Fail.fail(s.5)
-      jump b3(t.6)
-    b3(t.7: int):
-      let u.12: unit = prim ev_set_state(e.9, ())
-      let u.13: unit = prim evv_set(w.10)
-      return t.7
+      let s.8: obj = const "zero"
+      let t.9: int = clause Fail.fail(s.8)
+      jump b3(t.9)
+    b3(t.10: int):
+      let u.11: unit = prim ev_set_state(e.1, ())
+      let u.12: unit = prim evv_set(w.3)
+      return t.10
     }
     "#);
 }
@@ -1456,22 +1456,22 @@ fn g(a.0: tobj, b.1: tobj) -> obj {
     let shown = evidence_text(text);
     insta::assert_snapshot!(function(&shown, "f"), @"
     yields fn f(a.0: tobj, b.1: tobj) -> obj {
-      let w.3: evv = prim evv_get()
-      let w.4: evv = prim evv_mask[Ask](w.3)
-      let u.5: unit = prim evv_set(w.4)
-      let t.2: obj = par (,) #0(a.0, b.1)
-      let u.6: unit = prim evv_set(w.3)
-      return t.2
+      let w.2: evv = prim evv_get()
+      let w.3: evv = prim evv_mask[Ask](w.2)
+      let u.4: unit = prim evv_set(w.3)
+      let t.5: obj = par (,) #0(a.0, b.1)
+      let u.6: unit = prim evv_set(w.2)
+      return t.5
     }
     ");
     insta::assert_snapshot!(function(&shown, "g"), @"
     fn g(a.0: tobj, b.1: tobj) -> obj {
-      let w.3: evv = prim evv_get()
-      let w.4: evv = prim evv_mask[Ask](w.3)
-      let u.5: unit = prim evv_set(w.4)
-      let t.2: obj = par (,) #0(a.0, b.1)
-      let u.6: unit = prim evv_set(w.3)
-      return t.2
+      let w.2: evv = prim evv_get()
+      let w.3: evv = prim evv_mask[Ask](w.2)
+      let u.4: unit = prim evv_set(w.3)
+      let t.5: obj = par (,) #0(a.0, b.1)
+      let u.6: unit = prim evv_set(w.2)
+      return t.5
     }
     ");
 }
@@ -1508,15 +1508,15 @@ internal uniform from 0 fn h$return($r.0: obj, p.1: unit) -> obj {
 ";
     let shown = evidence_text(text);
     insta::assert_snapshot!(function(&shown, "h$ask$entry"), @"
-    internal clause Ask.ask fn h$ask$entry(l.0: tobj, r.1: tobj, e.7: cev, p.2: unit) -> obj {
-      let w.8: evv = prim evv_get()
-      let o.9: evv = prim ev_evv(e.7)
-      let u.12: unit = prim evv_set(o.9)
-      let p.4: unit = prim ev_take_state(e.7)
-      let t.5: obj = par (,) #0(l.0, r.1)
-      let u.10: unit = prim ev_set_state(e.7, ())
-      let u.11: unit = prim evv_set(w.8)
-      return t.5
+    internal clause Ask.ask fn h$ask$entry(l.0: tobj, r.1: tobj, e.2: cev, p.3: unit) -> obj {
+      let w.4: evv = prim evv_get()
+      let o.5: evv = prim ev_evv(e.2)
+      let u.6: unit = prim evv_set(o.5)
+      let p.7: unit = prim ev_take_state(e.2)
+      let t.8: obj = par (,) #0(l.0, r.1)
+      let u.9: unit = prim ev_set_state(e.2, ())
+      let u.10: unit = prim evv_set(w.4)
+      return t.8
     }
     ");
 }

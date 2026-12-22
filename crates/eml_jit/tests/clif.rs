@@ -1693,8 +1693,8 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
         brif v17, block2, block3
 
     block2 cold:
-        call fn2(v0, v2)
         call fn2(v0, v1)
+        call fn2(v0, v2)
         v18 = iconst.i64 1
         return v18  ; v18 = 1
 
@@ -1755,8 +1755,8 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
     block12 cold:
         v56 = call fn7(v0, v25)
         call fn2(v0, v56)
-        call fn2(v0, v25)
         call fn2(v0, v2)
+        call fn2(v0, v25)
         v57 = iconst.i64 1
         return v57  ; v57 = 1
 
@@ -4908,8 +4908,8 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
         block2 cold:
             v18 = iconst.i64 2
             call fn2(v0, v18)  ; v18 = 2
-            call fn3(v0, v2)
             call fn3(v0, v1)
+            call fn3(v0, v2)
             v19 = iconst.i64 1
             return v19  ; v19 = 1
 
@@ -4974,8 +4974,8 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
             call fn3(v0, v58)
             v59 = iconst.i64 2
             call fn2(v0, v59)  ; v59 = 2
-            call fn3(v0, v26)
             call fn3(v0, v2)
+            call fn3(v0, v26)
             v60 = iconst.i64 1
             return v60  ; v60 = 1
 

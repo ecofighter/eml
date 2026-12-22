@@ -9,13 +9,13 @@ fn a_let_input_puts_its_value_in_a_root() {
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     entry entry$input$1
-    fn input$1(p.0: unit) -> int {
-      return 41
-    }
     fn entry$input$1() -> unit {
       let t.0: int = call input$1(())
       let u.1: unit = prim root_set[1](t.0)
       return u.1
+    }
+    fn input$1(p.0: unit) -> int {
+      return 41
     }
     ");
 }
@@ -28,15 +28,15 @@ fn a_binding_is_read_from_its_root_and_the_result_is_returned_as_text() {
     effect core.Prelude.Panic { never panicked(obj) -> never }
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     entry entry$input$2
-    fn input$2(p.0: unit) -> int {
-      let r.1: int = prim root_get[1]()
-      let t.2: int = extern "core.Prelude.Num Int.+"(r.1, 1)
-      return t.2
-    }
     fn entry$input$2() -> obj {
       let t.0: int = call input$2(())
       let s.1: obj = extern "core.Prelude.Show Int.show"(t.0)
       return s.1
+    }
+    fn input$2(p.0: unit) -> int {
+      let r.1: int = prim root_get[1]()
+      let t.2: int = extern "core.Prelude.Num Int.+"(r.1, 1)
+      return t.2
     }
     "#);
 }
@@ -46,20 +46,20 @@ fn roots_are_boxed_and_unboxed_after_the_lir_passes() {
     let stored = session_lir_text(&["let x = 41"]);
     insta::assert_snapshot!(function(&stored, "entry$input$1"), @"
     fn entry$input$1() -> unit {
-      let b.2: tobj = box 41
-      let u.1: unit = prim root_set[1](b.2)
+      let b.0: tobj = box 41
+      let u.1: unit = prim root_set[1](b.0)
       return u.1
     }
     ");
     let read = session_lir_text(&["let x = 41", "x + 1"]);
     insta::assert_snapshot!(function(&read, "entry$input$2"), @r#"
     fn entry$input$2() -> obj {
-      let r.4: tobj = prim root_get[1]()
-      let r.2: int = unbox r.4
-      decref r.4
-      let t.3: int = extern "core.Prelude.Num Int.+"(r.2, 1)
-      let s.1: obj = extern "core.Prelude.Show Int.show"(t.3)
-      return s.1
+      let r.0: tobj = prim root_get[1]()
+      let r.1: int = unbox r.0
+      decref r.0
+      let t.2: int = extern "core.Prelude.Num Int.+"(r.1, 1)
+      let s.3: obj = extern "core.Prelude.Show Int.show"(t.2)
+      return s.3
     }
     "#);
 }
@@ -115,24 +115,24 @@ fn a_structural_input_calls_its_display_function() {
       let c.5: enum = extern "core.Prelude.Eq Int.=="(budget.1, 0)
       switch c.5 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let n.9: int = extern "core.Prelude.Num Int.-"(budget.1, 1)
-      let c.10: enum = extern "core.Prelude.Ord Int.>="(depth.2, 100)
-      switch c.10 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
+      let n.6: int = extern "core.Prelude.Num Int.-"(budget.1, 1)
+      let c.7: enum = extern "core.Prelude.Ord Int.>="(depth.2, 100)
+      switch c.7 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b2:
-      let s.6: obj = const "..."
-      let s.7: obj = extern core.Prelude.++(acc.0, s.6)
-      let r.8: obj = con (,) #0(s.7, budget.1)
-      return r.8
+      let s.8: obj = const "..."
+      let s.9: obj = extern core.Prelude.++(acc.0, s.8)
+      let r.10: obj = con (,) #0(s.9, budget.1)
+      return r.10
     b3:
-      let n.14: int = extern "core.Prelude.Num Int.+"(depth.2, 1)
-      unpack x.4 B #0(a.15: tobj, a.16: int)
-      let c.17: enum = extern "core.Prelude.Ord Int.>"(prec.3, 10)
-      switch c.17 core.Prelude.Bool { #0 -> b5, #1 -> b6 }
+      let n.11: int = extern "core.Prelude.Num Int.+"(depth.2, 1)
+      unpack x.4 B #0(a.12: tobj, a.13: int)
+      let c.14: enum = extern "core.Prelude.Ord Int.>"(prec.3, 10)
+      switch c.14 core.Prelude.Bool { #0 -> b5, #1 -> b6 }
     b4:
-      let s.11: obj = const "..."
-      let s.12: obj = extern core.Prelude.++(acc.0, s.11)
-      let r.13: obj = con (,) #0(s.12, n.9)
-      return r.13
+      let s.15: obj = const "..."
+      let s.16: obj = extern core.Prelude.++(acc.0, s.15)
+      let r.17: obj = con (,) #0(s.16, n.6)
+      return r.17
     b5:
       jump b7(acc.0)
     b6:
@@ -144,47 +144,47 @@ fn a_structural_input_calls_its_display_function() {
       let s.22: obj = extern core.Prelude.++(acc.20, s.21)
       let s.23: obj = const " "
       let s.24: obj = extern core.Prelude.++(s.22, s.23)
-      let c.25: enum = extern "core.Prelude.Eq Int.=="(n.9, 0)
+      let c.25: enum = extern "core.Prelude.Eq Int.=="(n.6, 0)
       switch c.25 core.Prelude.Bool { #0 -> b8, #1 -> b9 }
     b8:
-      let n.28: int = extern "core.Prelude.Num Int.-"(n.9, 1)
-      let c.29: enum = extern "core.Prelude.Ord Int.>="(n.14, 100)
-      switch c.29 core.Prelude.Bool { #0 -> b10, #1 -> b11 }
+      let n.26: int = extern "core.Prelude.Num Int.-"(n.6, 1)
+      let c.27: enum = extern "core.Prelude.Ord Int.>="(n.11, 100)
+      switch c.27 core.Prelude.Bool { #0 -> b10, #1 -> b11 }
     b9:
-      let s.26: obj = const "..."
-      let s.27: obj = extern core.Prelude.++(s.24, s.26)
-      jump b12(s.27, n.9)
+      let s.28: obj = const "..."
+      let s.29: obj = extern core.Prelude.++(s.24, s.28)
+      jump b12(s.29, n.6)
     b10:
-      let s.32: obj = const "<fn>"
-      let s.33: obj = extern core.Prelude.++(s.24, s.32)
-      jump b12(s.33, n.28)
-    b11:
-      let s.30: obj = const "..."
+      let s.30: obj = const "<fn>"
       let s.31: obj = extern core.Prelude.++(s.24, s.30)
-      jump b12(s.31, n.28)
+      jump b12(s.31, n.26)
+    b11:
+      let s.32: obj = const "..."
+      let s.33: obj = extern core.Prelude.++(s.24, s.32)
+      jump b12(s.33, n.26)
     b12(acc.34: obj, budget.35: int):
       let s.36: obj = const " "
       let s.37: obj = extern core.Prelude.++(acc.34, s.36)
       let c.38: enum = extern "core.Prelude.Eq Int.=="(budget.35, 0)
       switch c.38 core.Prelude.Bool { #0 -> b13, #1 -> b14 }
     b13:
-      let n.41: int = extern "core.Prelude.Num Int.-"(budget.35, 1)
-      let c.42: enum = extern "core.Prelude.Ord Int.>="(n.14, 100)
-      switch c.42 core.Prelude.Bool { #0 -> b15, #1 -> b16 }
+      let n.39: int = extern "core.Prelude.Num Int.-"(budget.35, 1)
+      let c.40: enum = extern "core.Prelude.Ord Int.>="(n.11, 100)
+      switch c.40 core.Prelude.Bool { #0 -> b15, #1 -> b16 }
     b14:
-      let s.39: obj = const "..."
-      let s.40: obj = extern core.Prelude.++(s.37, s.39)
-      jump b17(s.40, budget.35)
+      let s.41: obj = const "..."
+      let s.42: obj = extern core.Prelude.++(s.37, s.41)
+      jump b17(s.42, budget.35)
     b15:
-      let t.45: obj = call "core.Prelude.Show Int.show_prec"(11, a.16)
-      let s.46: obj = extern core.Prelude.++(s.37, t.45)
-      jump b17(s.46, n.41)
+      let t.43: obj = call "core.Prelude.Show Int.show_prec"(11, a.13)
+      let s.44: obj = extern core.Prelude.++(s.37, t.43)
+      jump b17(s.44, n.39)
     b16:
-      let s.43: obj = const "..."
-      let s.44: obj = extern core.Prelude.++(s.37, s.43)
-      jump b17(s.44, n.41)
+      let s.45: obj = const "..."
+      let s.46: obj = extern core.Prelude.++(s.37, s.45)
+      jump b17(s.46, n.39)
     b17(acc.47: obj, budget.48: int):
-      switch c.17 core.Prelude.Bool { #0 -> b18, #1 -> b19 }
+      switch c.14 core.Prelude.Bool { #0 -> b18, #1 -> b19 }
     b18:
       jump b20(acc.47)
     b19:
@@ -293,17 +293,17 @@ fn derived_functions_of_a_redefined_type_are_told_apart() {
     // 導出した関数の名前は、型のバージョンを持つ。持たないと、2つの `C` の `show` が同じ名前になる
     let shown = session_core_text(
         &[
-            "data C = | A deriving (Show)",
+            "data C = | A | D deriving (Show)",
             "let a = A",
-            "data C = | B deriving (Show)",
+            "data C = | B | E deriving (Show)",
             "show (a, B)",
         ],
         Pass::Translate,
     );
     assert!(shown.contains("fn \"Show C.show_prec\"("), "{shown}");
     assert!(shown.contains("fn \"Show C#3.show_prec\"("), "{shown}");
-    assert!(shown.contains("layout C { A }"), "{shown}");
-    assert!(shown.contains("layout C#3 { B }"), "{shown}");
+    assert!(shown.contains("layout C { A, D }"), "{shown}");
+    assert!(shown.contains("layout C#3 { B, E }"), "{shown}");
 }
 
 #[test]

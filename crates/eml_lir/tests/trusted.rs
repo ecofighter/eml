@@ -97,13 +97,13 @@ fn g(x.0: obj) -> obj {
   decref x.0
   return z.1
 }
-yields fn f(b.0: tobj, w.5: evv, k.6: obj) -> tobj {
-  let u.4: unit = extern std.Prelude.println(k.6)
-  let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
-  let x.2: tobj = yields apply b.0(()) prompt ev.1
-  let r.3: tobj = call prompt$(ev.1, x.2)
+yields fn f(b.0: tobj, w.1: evv, k.2: obj) -> tobj {
+  let u.3: unit = extern std.Prelude.println(k.2)
+  let ev.4: ev lin = evidence Land((), w.1) [&land$entry]
+  let x.5: tobj = yields apply b.0(()) prompt ev.4
+  let r.6: tobj = call prompt$(ev.4, x.5)
   let s.7: obj = const \"kept\"
-  return r.3
+  return r.6
 }
 yields fn prompt$(ev.0: ev lin, x.1: tobj poly) -> tobj poly {
   let u.2: unit = drop ev.0
@@ -127,7 +127,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
             entry: Vec::new(),
             points: vec![
                 point(0, 0, &[], None),
-                point(0, 2, &[], Some(1)),
+                point(0, 2, &[], Some(4)),
                 point(0, 3, &[], None),
             ],
         }

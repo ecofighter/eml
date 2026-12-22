@@ -36,7 +36,6 @@ fn g(x.0: unit, y.1: tobj) -> tobj {
 }
 ";
     insta::assert_snapshot!(contract_text(text), @"
-    layout Pair { Pair(int, int) }
     entry f
     fn f(x.0: int) -> int {
       return 1
@@ -127,8 +126,6 @@ b2:
 ";
     insta::assert_snapshot!(contract_text(text), @"
     layout core.Prelude.Bool { False, True }
-    layout Pair { Pair(tobj, int) }
-    layout Either { Left(tobj), Right(tobj) }
     entry f
     fn f(x.0: int, c.1: enum) -> int {
       switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
@@ -200,14 +197,14 @@ fn not_returned(x.0: int) -> int {
     insta::assert_snapshot!(contract_text(text), @"
     effect Ask { ask(tobj) -> tobj }
     entry by_call
-    fn by_call(x.0: int) -> int {
-      tail call by_call(x.0)
-    }
     fn by_apply(f.0: tobj) -> tobj {
       tail apply f.0(())
     }
-    yields fn by_clause(s.2: obj) -> tobj {
-      tail clause Ask.ask(s.2)
+    fn by_call(x.0: int) -> int {
+      tail call by_call(x.0)
+    }
+    yields fn by_clause(s.0: obj) -> tobj {
+      tail clause Ask.ask(s.0)
     }
     fn not_returned(x.0: int) -> int {
       let r.1: int = call by_call(x.0)
@@ -263,9 +260,9 @@ yields fn g(n.2: int) -> obj {
     yields fn f() -> int {
       tail clause Counter.get(())
     }
-    yields fn g(n.2: int) -> obj {
-      let u.3: tobj = clause Counter.put(n.2)
-      return u.3
+    yields fn g(n.0: int) -> obj {
+      let u.1: tobj = clause Counter.put(n.0)
+      return u.1
     }
     ");
 }
@@ -284,8 +281,8 @@ yields fn f(s.2: obj) -> int {
     insta::assert_snapshot!(contract_text(text), @"
     effect Fail { never fail(tobj) -> never }
     entry f
-    yields fn f(s.2: obj) -> int {
-      tail clause Fail.fail(s.2)
+    yields fn f(s.0: obj) -> int {
+      tail clause Fail.fail(s.0)
     }
     ");
 }
@@ -322,9 +319,9 @@ fn k(c.0: tobj) -> tobj lin {
       let r.1: obj poly = call h(s.0)
       return r.1
     }
-    yields fn g(x.2: tobj lin) -> tobj {
-      let r.3: tobj poly = clause L.take(x.2)
-      return r.3
+    yields fn g(x.0: tobj lin) -> tobj {
+      let r.1: tobj poly = clause L.take(x.0)
+      return r.1
     }
     fn h(s.0: obj) -> obj lin {
       let f.1: obj lin = extern std.FileIn.open(s.0)
@@ -350,7 +347,7 @@ fn f(x.0: tobj) -> unit {
     insta::assert_snapshot!(contract_text(text), @"
     entry f
     fn f(x.0: tobj) -> unit {
-      let u.2: unit = prim root_set[1](x.0)
+      let u.1: unit = prim root_set[1](x.0)
       return ()
     }
     ");
@@ -387,10 +384,10 @@ fn h(k.0: obj, x.1: float) -> Vec3{{float, float, float}} {{
     ");
     insta::assert_snapshot!(function(&shown, "h"), @"
     fn h(k.0: obj, x.1: float) -> (float, float, float) {
-      let x.3: tobj = box x.1
-      let v.4: tobj = apply k.0(x.3)
-      let (v.0.5: float, v.1.6: float, v.2.7: float) = unbox v.4 Vec3
-      return (v.0.5, v.1.6, v.2.7)
+      let x.2: tobj = box x.1
+      let v.3: tobj = apply k.0(x.2)
+      let (v.0.4: float, v.1.5: float, v.2.6: float) = unbox v.3 Vec3
+      return (v.0.4, v.1.5, v.2.6)
     }
     ");
 }
@@ -414,8 +411,8 @@ fn f(x.0: float) -> Vec3{{float, float, float}} {{
     );
     insta::assert_snapshot!(function(&passes_text(&text, Pass::Contract), "f"), @"
     fn f(x.0: float) -> (float, float, float) {
-      let (v.0.6: float, v.1.7: float, v.2.8: float) = call g(x.0)
-      return (v.1.7, v.0.6, v.2.8)
+      let (v.0.1: float, v.1.2: float, v.2.3: float) = call g(x.0)
+      return (v.1.2, v.0.1, v.2.3)
     }
     ");
 }
@@ -440,14 +437,14 @@ fn h(k.0: obj, x.1: float) -> (,){float, float} {
 ";
     let shown = passes_text(text, Pass::Contract);
     insta::assert_snapshot!(function(&shown, "g"), @"
-    internal uniform from 1 fn g(k.0: obj, p.3: tobj) -> tobj {
-      tail apply k.0(p.3)
+    internal uniform from 1 fn g(k.0: obj, p.1: tobj) -> tobj {
+      tail apply k.0(p.1)
     }
     ");
     insta::assert_snapshot!(function(&shown, "h"), @"
     fn h(k.0: obj, x.1: float) -> (float, float) {
-      let x.4: tobj = box x.1
-      let p.5: tobj = apply k.0(x.4)
+      let x.2: tobj = box x.1
+      let p.3: tobj = apply k.0(x.2)
       tail call h(k.0, 2.0)
     }
     ");
@@ -469,8 +466,8 @@ internal uniform from 1 fn f(k.0: obj, u.1: unit) -> Tok{int, float} lin {
 ";
     insta::assert_snapshot!(function(&passes_text(text, Pass::Contract), "f"), @"
     internal uniform from 1 fn f(k.0: obj, u.1: unit) -> tobj lin {
-      let b.6: tobj = box 1
-      tail apply k.0(b.6)
+      let b.2: tobj = box 1
+      tail apply k.0(b.2)
     }
     ");
 }
@@ -527,8 +524,8 @@ fn f(a.0: obj lin, b.1: obj) -> P{obj, obj} {
 ";
     insta::assert_snapshot!(function(&passes_text(text, Pass::Contract), "f"), @"
     fn f(a.0: obj lin, b.1: obj) -> (obj, obj) {
-      let (v.0.3: obj poly, v.1.4: obj) = call g(a.0, b.1)
-      return (v.0.3, v.1.4)
+      let (v.0.2: obj poly, v.1.3: obj) = call g(a.0, b.1)
+      return (v.0.2, v.1.3)
     }
     ");
 }
@@ -578,13 +575,12 @@ fn f(x.0: float) -> float {
   return x.0
 }
 ";
-    insta::assert_snapshot!(contract_text(text), @r#"
-    cfn "M.half" symbol "half" pure link [] (f64) -> f64
+    insta::assert_snapshot!(contract_text(text), @"
     entry f
     fn f(x.0: float) -> float {
       return x.0
     }
-    "#);
+    ");
 }
 
 #[test]

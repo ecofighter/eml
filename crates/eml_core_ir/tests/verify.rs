@@ -981,7 +981,7 @@ fn prompt_marker_in_tail_position_is_rejected() {
     );
     assert_eq!(
         check_evidence(&text),
-        Err("an apply with the prompt marker `ev.1` is in a tail position, which leaves no frame to land on in `f`".to_string())
+        Err("an apply with the prompt marker `ev.2` is in a tail position, which leaves no frame to land on in `f`".to_string())
     );
 }
 
@@ -994,7 +994,7 @@ fn prompt_marker_on_a_dead_variable_is_rejected() {
     assert_eq!(
         check_evidence(&text),
         Err(
-            "`ev.1` is the prompt marker of an apply, but it is not used after the call in `f`"
+            "`ev.2` is the prompt marker of an apply, but it is not used after the call in `f`"
                 .to_string()
         )
     );
@@ -1016,23 +1016,23 @@ fn prompt_marker_on_a_non_ev_variable_is_rejected() {
 #[test]
 fn prompt_marker_used_only_in_a_sibling_branch_is_rejected() {
     let text = format!(
-        "layout core.Prelude.Bool {{ False, True }}\n{LAND}entry f\nfn f(b.0: tobj, c.2: enum, e.3: obj) -> obj {{
-  let w.5: evv = prim evv_get()
-  let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
-  switch c.2 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+        "layout core.Prelude.Bool {{ False, True }}\n{LAND}entry f\nfn f(b.0: tobj, c.1: enum, e.2: obj) -> obj {{
+  let w.3: evv = prim evv_get()
+  let ev.4: ev lin = evidence Land((), w.3) [&land$entry]
+  switch c.1 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
 b1:
-  let x.4: tobj = yields apply b.0(()) prompt ev.1
-  return e.3
+  let x.5: tobj = yields apply b.0(()) prompt ev.4
+  return e.2
 b2:
-  let u.7: unit = drop ev.1
-  return e.3
+  let u.6: unit = drop ev.4
+  return e.2
 }}
 {LAND_ENTRY}"
     );
     assert_eq!(
         check_evidence(&text),
         Err(
-            "`ev.1` is the prompt marker of an apply, but it is not used after the call in `f`"
+            "`ev.4` is the prompt marker of an apply, but it is not used after the call in `f`"
                 .to_string()
         )
     );

@@ -122,13 +122,6 @@ uniform from 1 fn g(d.0: obj, v.1: tobj) -> tobj {{
     insta::assert_snapshot!(borrow_text(&text), @"
     layout Box { Box(tobj) }
     entry reader
-    fn reader(borrowed s.0: obj) -> int {
-      let k.1: int = extern std.String.byte_length(s.0)
-      return k.1
-    }
-    fn keeper(s.0: obj) -> obj {
-      return s.0
-    }
     fn f(borrowed a.0: obj, b.1: obj, c.2: obj, d.3: obj, borrowed e.4: obj) -> tobj {
       let k.5: int = call reader(a.0)
       let t.6: obj = call keeper(b.1)
@@ -141,6 +134,13 @@ uniform from 1 fn g(d.0: obj, v.1: tobj) -> tobj {{
     }
     uniform from 1 fn g(d.0: obj, v.1: tobj) -> tobj {
       return v.1
+    }
+    fn keeper(s.0: obj) -> obj {
+      return s.0
+    }
+    fn reader(borrowed s.0: obj) -> int {
+      let k.1: int = extern std.String.byte_length(s.0)
+      return k.1
     }
     ");
 }
@@ -201,8 +201,8 @@ b4:
       jump b3(s.0)
     b2:
       jump b3(())
-    b3(borrowed u.3: tobj):
-      switch u.3 { _ -> b4 }
+    b3(borrowed u.2: tobj):
+      switch u.2 { _ -> b4 }
     b4:
       return 0
     }
@@ -258,17 +258,14 @@ fn before(p.0: obj) -> obj {
 }
 ";
     insta::assert_snapshot!(borrow_text(text), @"
+    layout Box { Box(int) }
     layout List { Nil, Cons(int, tobj) }
     layout Pair { Pair(int, int) }
-    layout Box { Box(int) }
     entry relist
-    fn relist(xs.0: tobj) -> tobj {
-      switch xs.0 List { #0 -> b1, #1(h.1: int, t.2: tobj) -> b2 }
-    b1:
-      return #0
-    b2:
-      let c.3: tobj = con List #1(h.1, #0)
-      return c.3
+    fn before(borrowed p.0: obj) -> obj {
+      let q.1: obj = con Pair #0(1, 2)
+      unpack p.0 Pair #0(a.2: int, b.3: int)
+      return q.1
     }
     fn rebox(borrowed xs.0: tobj) -> tobj {
       switch xs.0 List { #0 -> b1, #1(h.1: int, t.2: tobj) -> b2 }
@@ -278,15 +275,18 @@ fn before(p.0: obj) -> obj {
       let c.3: obj = con Box #0(h.1)
       return c.3
     }
+    fn relist(xs.0: tobj) -> tobj {
+      switch xs.0 List { #0 -> b1, #1(h.1: int, t.2: tobj) -> b2 }
+    b1:
+      return #0
+    b2:
+      let c.3: tobj = con List #1(h.1, #0)
+      return c.3
+    }
     fn swap(p.0: obj) -> obj {
       unpack p.0 Pair #0(a.1: int, b.2: int)
       let q.3: obj = con Pair #0(b.2, a.1)
       return q.3
-    }
-    fn before(borrowed p.0: obj) -> obj {
-      let q.1: obj = con Pair #0(1, 2)
-      unpack p.0 Pair #0(a.2: int, b.3: int)
-      return q.1
     }
     ");
 }
@@ -315,15 +315,6 @@ b2:
         + &looping("fresh", "t.4", &format!("  let t.4: obj = {SHOW}(m.3)\n"));
     insta::assert_snapshot!(borrow_text(&text), @r#"
     entry passes
-    fn passes(borrowed s.0: obj, n.1: int) -> int {
-      switch n.1 { 0 -> b1, _ -> b2 }
-    b1:
-      let k.2: int = extern std.String.byte_length(s.0)
-      return k.2
-    b2:
-      let m.3: int = extern "core.Prelude.Num Int.-"(n.1, 1)
-      tail call passes(s.0, m.3)
-    }
     fn fresh(s.0: obj, n.1: int) -> int {
       switch n.1 { 0 -> b1, _ -> b2 }
     b1:
@@ -333,6 +324,15 @@ b2:
       let m.3: int = extern "core.Prelude.Num Int.-"(n.1, 1)
       let t.4: obj = extern "core.Prelude.Show Int.show"(m.3)
       tail call fresh(t.4, m.3)
+    }
+    fn passes(borrowed s.0: obj, n.1: int) -> int {
+      switch n.1 { 0 -> b1, _ -> b2 }
+    b1:
+      let k.2: int = extern std.String.byte_length(s.0)
+      return k.2
+    b2:
+      let m.3: int = extern "core.Prelude.Num Int.-"(n.1, 1)
+      tail call passes(s.0, m.3)
     }
     "#);
 }
@@ -365,17 +365,17 @@ fn user(x.0: obj, y.1: obj) -> tobj {{
       let v.4: obj = extern "core.Prelude.Show Int.show"(k.2)
       return v.4
     }
-    fn user(borrowed x.0: obj, y.1: obj) -> tobj {
-      let t.2: obj = call reader(x.0, ())
-      let c.3: tobj = closure reader$owned(y.1)
-      let p.4: tobj = apply c.3(&reader$owned)
-      return t.2
-    }
     fn reader$owned(s.0: obj, t.1: tobj) -> obj {
       let k.2: int = extern std.String.byte_length(s.0)
       let u.3: unit = drop t.1
       let v.4: obj = extern "core.Prelude.Show Int.show"(k.2)
       return v.4
+    }
+    fn user(borrowed x.0: obj, y.1: obj) -> tobj {
+      let t.2: obj = call reader(x.0, ())
+      let c.3: tobj = closure reader$owned(y.1)
+      let p.4: tobj = apply c.3(&reader$owned)
+      return t.2
     }
     "#);
 }
@@ -402,10 +402,6 @@ fn passes(s.0: obj) -> int {{
     );
     insta::assert_snapshot!(borrow_text(&text), @r#"
     entry reader
-    fn reader(borrowed s.0: obj) -> int {
-      let k.1: int = extern std.String.byte_length(s.0)
-      return k.1
-    }
     fn caller(n.0: int) -> int {
       let s.1: obj = extern "core.Prelude.Show Int.show"(n.0)
       let r.2: int = call reader(s.1)
@@ -413,6 +409,10 @@ fn passes(s.0: obj) -> int {{
     }
     fn passes(borrowed s.0: obj) -> int {
       tail call reader(s.0)
+    }
+    fn reader(borrowed s.0: obj) -> int {
+      let k.1: int = extern std.String.byte_length(s.0)
+      return k.1
     }
     "#);
 }
@@ -441,14 +441,14 @@ fn h(n.0: int, k.1: tobj) -> tobj {{
       let t.3: obj = extern "core.Prelude.Show Int.show"(n.2)
       tail apply k.1(t.3)
     }
-    fn h(n.0: int, k.1: tobj) -> tobj {
-      let s.2: obj = extern "core.Prelude.Show Int.show"(n.0)
-      tail call g$owned(s.2, k.1)
-    }
     fn g$owned(s.0: obj, k.1: tobj) -> tobj {
       let n.2: int = extern std.String.byte_length(s.0)
       let t.3: obj = extern "core.Prelude.Show Int.show"(n.2)
       tail apply k.1(t.3)
+    }
+    fn h(n.0: int, k.1: tobj) -> tobj {
+      let s.2: obj = extern "core.Prelude.Show Int.show"(n.0)
+      tail call g$owned(s.2, k.1)
     }
     "#);
 }
@@ -494,30 +494,30 @@ fn the_owned_copy_of_a_closed_tail_cycle_demotes_into_the_original() {
     layout List { Nil, Cons(tobj, tobj) }
     entry a
     fn a(borrowed s.0: obj, borrowed l.1: tobj) -> tobj {
-      switch l.1 List { #0 -> b1, #1(h.3: tobj, t.4: tobj) -> b2 }
+      switch l.1 List { #0 -> b1, #1(h.2: tobj, t.3: tobj) -> b2 }
     b1:
       return ()
     b2:
-      tail call b(s.0, t.4)
+      tail call b(s.0, t.3)
+    }
+    fn a$owned(s.0: obj, l.1: tobj) -> tobj {
+      switch l.1 List { #0 -> b1, #1(h.2: tobj, t.3: tobj) -> b2 }
+    b1:
+      return ()
+    b2:
+      let r.4: tobj = call b(s.0, t.3)
+      return r.4
     }
     fn b(borrowed s.0: obj, borrowed l.1: tobj) -> tobj {
-      switch l.1 List { #0 -> b1, #1(h.3: tobj, t.4: tobj) -> b2 }
+      switch l.1 List { #0 -> b1, #1(h.2: tobj, t.3: tobj) -> b2 }
     b1:
       return ()
     b2:
-      let n.5: int = extern std.String.byte_length(s.0)
-      tail call a(s.0, t.4)
+      let n.4: int = extern std.String.byte_length(s.0)
+      tail call a(s.0, t.3)
     }
     fn user(borrowed x.0: obj) -> tobj {
       return &a$owned
-    }
-    fn a$owned(s.0: obj, l.1: tobj) -> tobj {
-      switch l.1 List { #0 -> b1, #1(h.3: tobj, t.4: tobj) -> b2 }
-    b1:
-      return ()
-    b2:
-      let r.5: tobj = call b(s.0, t.4)
-      return r.5
     }
     ");
 }
@@ -535,6 +535,13 @@ fn the_owned_copies_of_an_open_tail_cycle_form_their_own_cycle() {
     b2:
       tail call b(s.0, t.4, k.2)
     }
+    fn a$owned(s.0: obj, l.1: tobj, k.2: tobj) -> tobj {
+      switch l.1 List { #0 -> b1, #1(h.3: tobj, t.4: tobj) -> b2 }
+    b1:
+      return ()
+    b2:
+      tail call b$owned(s.0, t.4, k.2)
+    }
     fn b(borrowed s.0: obj, borrowed l.1: tobj, k.2: tobj) -> tobj {
       switch l.1 List { #0 -> b1, #1(h.3: tobj, t.4: tobj) -> b2 }
     b1:
@@ -543,16 +550,6 @@ fn the_owned_copies_of_an_open_tail_cycle_form_their_own_cycle() {
       let n.5: int = extern std.String.byte_length(s.0)
       tail call a(s.0, t.4, k.2)
     }
-    fn user(borrowed x.0: obj) -> tobj {
-      return &a$owned
-    }
-    fn a$owned(s.0: obj, l.1: tobj, k.2: tobj) -> tobj {
-      switch l.1 List { #0 -> b1, #1(h.3: tobj, t.4: tobj) -> b2 }
-    b1:
-      return ()
-    b2:
-      tail call b$owned(s.0, t.4, k.2)
-    }
     fn b$owned(s.0: obj, l.1: tobj, k.2: tobj) -> tobj {
       switch l.1 List { #0 -> b1, #1(h.3: tobj, t.4: tobj) -> b2 }
     b1:
@@ -560,6 +557,9 @@ fn the_owned_copies_of_an_open_tail_cycle_form_their_own_cycle() {
     b2:
       let n.5: int = extern std.String.byte_length(s.0)
       tail call a$owned(s.0, t.4, k.2)
+    }
+    fn user(borrowed x.0: obj) -> tobj {
+      return &a$owned
     }
     ");
 }
@@ -604,17 +604,17 @@ fn g$uniform(s.0: obj) -> tobj {{
       let b.2: tobj = box r.1
       return b.2
     }
-    fn shown(borrowed s.0: obj) -> obj {
-      let k.1: int = extern std.String.byte_length(s.0)
-      let t.2: obj = extern "core.Prelude.Show Int.show"(k.1)
-      return t.2
-    }
     fn g(borrowed s.0: obj) -> obj {
       tail call shown(s.0)
     }
     fn g$uniform(s.0: obj) -> tobj {
       let r.1: obj = call shown(s.0)
       return r.1
+    }
+    fn shown(borrowed s.0: obj) -> obj {
+      let k.1: int = extern std.String.byte_length(s.0)
+      let t.2: obj = extern "core.Prelude.Show Int.show"(k.1)
+      return t.2
     }
     "#);
 }
@@ -637,14 +637,14 @@ fn caller(n.0: int) -> (int, int) {{
     );
     insta::assert_snapshot!(borrow_text(&text), @r#"
     entry pair
-    fn pair(borrowed s.0: obj) -> (int, int) {
-      let k.1: int = extern std.String.byte_length(s.0)
-      return (k.1, k.1)
-    }
     fn caller(n.0: int) -> (int, int) {
       let s.1: obj = extern "core.Prelude.Show Int.show"(n.0)
       let (r.2: int, r.3: int) = call pair(s.1)
       return (r.2, r.3)
+    }
+    fn pair(borrowed s.0: obj) -> (int, int) {
+      let k.1: int = extern std.String.byte_length(s.0)
+      return (k.1, k.1)
     }
     "#);
 }

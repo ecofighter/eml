@@ -5,6 +5,7 @@
 //! IRごとに書く。
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::num::NonZeroU32;
 
@@ -357,8 +358,58 @@ struct VarSlot {
 /// 読んでいる関数。行き先のブロックは後に書いてよいので、関数を読み終えてから確かめる。
 #[derive(Default)]
 pub struct FnState {
-    vars: Vec<Option<VarSlot>>,
+    /// 書いた番号ごとの変数。書いた番号は変数を区別するだけで、`VarId`は関数のテキストに最初に現れた順に振る
+    /// (docs/spec/lir.mdの「正規形」)。
+    ids: FxHashMap<u32, VarId>,
+    vars: Vec<VarSlot>,
     targets: Vec<(u32, usize)>,
+}
+
+/// 読んでいる関数のスコープ。スコープの行は本文より前にあるが、番号は本文の出どころが参照した順に振るので、
+/// 書いた番号のまま持っておき、関数を読み終えてから表を作る(docs/spec/lir.mdの「正規形」)。
+#[derive(Default)]
+struct ReadScopes {
+    /// 書いた順のスコープの行。親の出どころのスコープは書いた番号のままである。
+    written: Vec<Scope>,
+    /// 書いた番号ごとに振った番号。
+    numbers: FxHashMap<u32, ScopeId>,
+    /// 番号の順の、書いた番号。
+    order: Vec<u32>,
+    /// 行のないスコープに振った番号の数。表の外の番号を振り、verifierに報告させる。
+    unknown: u32,
+}
+
+impl ReadScopes {
+    /// 書いた番号`label`のスコープに振った番号。書き手と同じく、初めて参照したとき、まだ番号のない祖先に外側から
+    /// 先に番号を振る。
+    fn number(&mut self, label: u32) -> ScopeId {
+        if let Some(&id) = self.numbers.get(&label) {
+            return id;
+        }
+        if label as usize >= self.written.len() {
+            let id = ScopeId(self.written.len() as u32 + self.unknown);
+            self.unknown += 1;
+            self.numbers.insert(label, id);
+            return id;
+        }
+        let mut chain = vec![label];
+        let mut at = label;
+        while let Some(parent) = self.written.get(at as usize).and_then(|scope| scope.parent) {
+            at = parent.scope.0;
+            if self.numbers.contains_key(&at)
+                || chain.contains(&at)
+                || at as usize >= self.written.len()
+            {
+                break;
+            }
+            chain.push(at);
+        }
+        for &outer in chain.iter().rev() {
+            self.numbers.insert(outer, ScopeId(self.order.len() as u32));
+            self.order.push(outer);
+        }
+        self.numbers[&label]
+    }
 }
 
 /// `[internal] [yields] [clause E.op] [uniform from N] fn name(params) -> rets` の欄。値が1つなら `-> repr`、2つ以上なら
@@ -427,6 +478,8 @@ pub struct Reader<'t> {
     source_ids: FxHashMap<Source, SourceId>,
     c_functions: Vec<CFunction>,
     c_handles: Vec<CHandleType>,
+    /// 読んでいる関数のスコープ。
+    scopes: ReadScopes,
 }
 
 impl<'t> Reader<'t> {
@@ -450,6 +503,7 @@ impl<'t> Reader<'t> {
             source_ids: FxHashMap::default(),
             c_functions: Vec::new(),
             c_handles: Vec::new(),
+            scopes: ReadScopes::default(),
         }
     }
 
@@ -1061,23 +1115,14 @@ impl<'t> Reader<'t> {
         {
             return Err(error(*line, format!("unknown block `b{number}`")));
         }
+        // 束縛のない変数の使用はverifierが報告するので、Reprは仮に`unit`にする
         let vars = state
             .vars
             .into_iter()
-            .map(|slot| {
-                // 表示に現れない番号は埋める。パスが消した変数の番号は飛んでよい
-                slot.map_or(
-                    VarInfo {
-                        name: String::new(),
-                        repr: Repr::Unit,
-                        mark: Mark::Unr,
-                    },
-                    |slot| VarInfo {
-                        name: slot.name,
-                        repr: slot.repr.unwrap_or(Repr::Unit),
-                        mark: slot.mark,
-                    },
-                )
+            .map(|slot| VarInfo {
+                name: slot.name,
+                repr: slot.repr.unwrap_or(Repr::Unit),
+                mark: slot.mark,
             })
             .collect();
         Ok(vars)
@@ -1234,9 +1279,16 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// 文か終端の後置きの出どころ。なければ `At::NONE` である (docs/spec/lir.mdの「出どころ」)。
+    /// 文か終端の後置きの出どころ。なければ `At::NONE` である (docs/spec/lir.mdの「出どころ」)。スコープには参照した
+    /// 順に番号を振る。
     pub fn origin(&mut self) -> Result<At, ReadError> {
-        Ok(self.origin_part()?.unwrap_or(At::NONE))
+        Ok(match self.origin_part()? {
+            Some(at) => At {
+                loc: at.loc,
+                scope: self.scopes.number(at.scope.0),
+            },
+            None => At::NONE,
+        })
     }
 
     /// `@"path":line:column`、`@"path":line:column sN`、`@sN` のどれか。位置だけならスコープは根である。
@@ -1264,19 +1316,48 @@ impl<'t> Reader<'t> {
     }
 
     /// 関数の頭の後の、スコープの行の並び。行がなければ、関数と同じ名前の`Generated`のソースだけを持つ既定の表である
-    /// (docs/spec/lir.mdの「出どころ」)。
-    pub fn scopes(&mut self, name: &str) -> Result<Vec<Scope>, ReadError> {
-        let mut scopes = Vec::new();
+    /// (docs/spec/lir.mdの「出どころ」)。表は関数を読み終えてから`function_scopes`が返す。
+    pub fn scopes(&mut self, name: &str) -> Result<(), ReadError> {
+        let mut written = Vec::new();
         while self.at_word("scope") {
-            scopes.push(self.scope(scopes.len())?);
+            written.push(self.scope(written.len())?);
         }
-        if scopes.is_empty() {
-            scopes.push(Scope {
+        if written.is_empty() {
+            written.push(Scope {
                 source: self.source(Source::generated(name)),
                 parent: None,
             });
         }
-        Ok(scopes)
+        // 根はいつも`s0`である
+        self.scopes = ReadScopes {
+            written,
+            ..ReadScopes::default()
+        };
+        self.scopes.number(0);
+        Ok(())
+    }
+
+    /// 読み終えた関数のスコープの表。本文が参照したスコープが、参照した順に並ぶ。参照しないスコープの行も、書いた
+    /// 順にその後に保つ。読み手は正規形でないテキストも受け、表の項目を落とさないからである
+    /// (docs/spec/lir.mdの「正規形」)。
+    pub fn function_scopes(&mut self) -> Vec<Scope> {
+        let mut scopes = std::mem::take(&mut self.scopes);
+        for label in 0..scopes.written.len() as u32 {
+            scopes.number(label);
+        }
+        let order = std::mem::take(&mut scopes.order);
+        order
+            .iter()
+            .map(|&label| {
+                let scope = &scopes.written[label as usize];
+                let source = scope.source;
+                let parent = scope.parent.map(|parent| At {
+                    loc: parent.loc,
+                    scope: scopes.number(parent.scope.0),
+                });
+                Scope { source, parent }
+            })
+            .collect()
     }
 
     /// `scope sN: [std] kind "name" [span] [<- origin]`。
@@ -1702,24 +1783,21 @@ impl<'t> Reader<'t> {
                 format!("expected a variable `name.N`, found `{word}`"),
             )
         })?;
-        let number: u32 = match digits.parse() {
-            Ok(number) if number as usize <= self.var_limit() => number,
-            _ => {
-                return Err(error(
-                    line,
-                    format!("variable number {digits} is too large"),
-                ));
-            }
+        let Ok(number) = digits.parse::<u32>() else {
+            return Err(error(
+                line,
+                format!("variable number {digits} is too large"),
+            ));
         };
-        let index = number as usize;
-        if state.vars.len() <= index {
-            state.vars.resize_with(index + 1, || None);
-        }
-        let slot = state.vars[index].get_or_insert_with(|| VarSlot {
-            name: name.to_string(),
-            repr: None,
-            mark: Mark::Unr,
+        let id = *state.ids.entry(number).or_insert_with(|| {
+            state.vars.push(VarSlot {
+                name: name.to_string(),
+                repr: None,
+                mark: Mark::Unr,
+            });
+            VarId(state.vars.len() as u32 - 1)
         });
+        let slot = &mut state.vars[id.0 as usize];
         if slot.name != name {
             return Err(error(
                 line,
@@ -1749,13 +1827,7 @@ impl<'t> Reader<'t> {
             }
             slot.repr = Some(repr);
         }
-        Ok(VarId(number))
-    }
-
-    /// 変数の表は番号まで伸ばすので、大きすぎる番号で確保が失敗してプロセスが落ちないように上限を置く。番号は
-    /// 飛んでよい (パスが消した変数の番号は表示に現れない) ので、上限は字句の数より緩くする。
-    fn var_limit(&self) -> usize {
-        self.tokens.len().max(1 << 16)
+        Ok(id)
     }
 
     pub fn intern(&mut self, value: String) -> u32 {
@@ -1947,6 +2019,10 @@ fn c_links_text(links: &[CLink]) -> String {
 }
 
 /// テキストの表示の部品。宣言と関数の頭、ラベル、アトムなど、2つの IR に共通する形を書く。
+///
+/// 書き手は正規形を印刷しながら作る(docs/spec/lir.mdの「正規形」)。関数と名前の表は名前の順に書き、表の行は
+/// テキストが参照するものだけを書く。変数とスコープの番号は、蓄えた番号を読まずに、関数のテキストに現れた順に振る。
+/// 文字列、構造体、ファイル、ソースはテキストに値で書くので、番号を印刷しない。`&Program`の上で動き、写しを作らない。
 pub struct Writer<'p> {
     layouts: &'p [Layout],
     structs: &'p Structs,
@@ -1958,6 +2034,71 @@ pub struct Writer<'p> {
     c_handles: &'p [CHandleType],
     /// 関数の番号の順の名前。呼び出しと関数の値の表示が引く。
     functions: Vec<&'p str>,
+    /// テキストが参照した表の項目。表の行は、関数の本文を書いた後に、参照したものだけを書く。
+    used: RefCell<Used>,
+    /// 書いている関数の変数とスコープの番号。
+    numbers: RefCell<Numbers<'p>>,
+}
+
+/// テキストが参照した配置、Cの関数、Cのハンドルの型。表にない番号は書き手が`#N`で書くので数えない。
+struct Used {
+    layouts: Vec<bool>,
+    /// 参照したがまだ行を書いていない配置。配置の行が参照する配置も残すので、行を書くたびに伸びる。
+    pending_layouts: Vec<LayoutId>,
+    c_functions: Vec<bool>,
+    c_handles: Vec<bool>,
+}
+
+/// 書いている関数で、変数とスコープに振った番号。
+#[derive(Default)]
+struct Numbers<'p> {
+    /// `VarId`ごとの番号。`u32::MAX`はまだ現れていない変数である。
+    vars: Vec<u32>,
+    next_var: u32,
+    /// 関数のスコープの表。初めて参照したスコープの祖先を引く。
+    scopes: &'p [Scope],
+    scope_numbers: FxHashMap<ScopeId, u32>,
+    /// 番号の順のスコープ。スコープの行はこの順に書く。
+    scope_order: Vec<ScopeId>,
+}
+
+impl Numbers<'_> {
+    /// 変数の番号。関数のテキストに最初に現れた順に0、1、…と振る(docs/spec/lir.mdの「正規形」)。
+    fn var(&mut self, var: VarId) -> u32 {
+        let slot = &mut self.vars[var.0 as usize];
+        if *slot == u32::MAX {
+            *slot = self.next_var;
+            self.next_var += 1;
+        }
+        *slot
+    }
+
+    /// スコープの番号。初めて参照したとき、まだ番号のない祖先に外側から先に番号を振り、続けて自分に振る
+    /// (docs/spec/lir.mdの「正規形」)。誤りを含むIRも書けるように、表にないスコープと親の輪でも止まる。
+    fn scope(&mut self, scope: ScopeId) -> u32 {
+        if let Some(&number) = self.scope_numbers.get(&scope) {
+            return number;
+        }
+        let mut chain = vec![scope];
+        let mut at = scope;
+        while let Some(parent) = self
+            .scopes
+            .get(at.0 as usize)
+            .and_then(|scope| scope.parent)
+        {
+            at = parent.scope;
+            if self.scope_numbers.contains_key(&at) || chain.contains(&at) {
+                break;
+            }
+            chain.push(at);
+        }
+        for &outer in chain.iter().rev() {
+            self.scope_numbers
+                .insert(outer, self.scope_order.len() as u32);
+            self.scope_order.push(outer);
+        }
+        self.scope_numbers[&scope]
+    }
 }
 
 impl<'p> Writer<'p> {
@@ -1983,123 +2124,183 @@ impl<'p> Writer<'p> {
             c_functions,
             c_handles,
             functions,
+            used: RefCell::new(Used {
+                layouts: vec![false; layouts.len()],
+                pending_layouts: Vec::new(),
+                c_functions: vec![false; c_functions.len()],
+                c_handles: vec![false; c_handles.len()],
+            }),
+            numbers: RefCell::new(Numbers::default()),
         }
     }
 
-    /// 配置、エフェクト、C のハンドルの型と C の関数の宣言。
-    pub fn declarations(&self, out: &mut String) {
-        for layout in self.layouts {
-            let constructors: Vec<String> = layout
-                .constructors
-                .iter()
-                .map(|ctor| {
-                    if ctor.fields.is_empty() {
-                        ctor.name.clone()
-                    } else {
-                        let fields: Vec<String> =
-                            ctor.fields.iter().map(|&repr| self.repr(repr)).collect();
-                        format!("{}({})", ctor.name, fields.join(", "))
-                    }
-                })
-                .collect();
-            if constructors.is_empty() {
-                writeln!(out, "layout {} {{}}", layout.name).unwrap();
-            } else {
-                writeln!(
-                    out,
-                    "layout {} {{ {} }}",
-                    layout.name,
-                    constructors.join(", ")
-                )
-                .unwrap();
-            }
+    /// プログラムのテキスト。`function`は、番号の関数を`Writer::function`で書く。関数は名前のバイトの順に書く。
+    /// 表の行は関数の本文が参照したものだけを書くので、本文を先に書いてから宣言を前に置く
+    /// (docs/spec/lir.mdの「正規形」)。
+    pub fn program(
+        &self,
+        entry: FnIdx,
+        root: Option<FnIdx>,
+        mut function: impl FnMut(FnIdx, &mut String),
+    ) -> String {
+        let mut order: Vec<usize> = (0..self.functions.len()).collect();
+        order.sort_by(|&a, &b| self.functions[a].cmp(self.functions[b]));
+        let mut functions = String::new();
+        for index in order {
+            function(FnIdx(index as u32), &mut functions);
         }
-        for effect in self.effects {
-            let operations: Vec<String> = effect
-                .operations
-                .iter()
-                .map(|op| {
-                    let params: Vec<String> = op
-                        .params
-                        .iter()
-                        .zip(&op.param_marks)
-                        .map(|(&repr, &mark)| format!("{}{}", self.repr(repr), mark_suffix(mark)))
-                        .collect();
-                    format!(
-                        "{}{}({}) -> {}",
-                        if op.resumable { "" } else { "never " },
-                        op.name,
-                        params.join(", "),
-                        match op.ret {
-                            OpRet::Repr(repr) =>
-                                format!("{}{}", self.repr(repr), mark_suffix(op.ret_mark)),
-                            OpRet::Never => "never".to_string(),
-                        }
-                    )
-                })
-                .collect();
-            if operations.is_empty() {
-                writeln!(out, "effect {} {{}}", effect.name).unwrap();
-            } else {
-                writeln!(
-                    out,
-                    "effect {} {{ {} }}",
-                    effect.name,
-                    operations.join(", ")
-                )
-                .unwrap();
-            }
-        }
-        for handle in self.c_handles {
-            let dtor = handle
-                .dtor
-                .as_ref()
-                .map_or_else(String::new, |dtor| format!(" drop {}", quote(dtor)));
-            writeln!(
-                out,
-                "chandle {}{dtor} link {}",
-                quote(&handle.name),
-                c_links_text(&handle.links)
-            )
-            .unwrap();
-        }
-        for function in self.c_functions {
-            let params: Vec<String> = function
-                .params
-                .iter()
-                .map(|&param| self.c_param(param))
-                .collect();
-            let ret = match function.ret {
-                CRet::Void => "void".to_string(),
-                CRet::Int(int) => c_int_text(int).to_string(),
-                CRet::Float => "f64".to_string(),
-                CRet::Handle(id) => self.c_handle_text(id),
-            };
-            writeln!(
-                out,
-                "cfn {} symbol {}{}{} link {} ({}) -> {ret}",
-                quote(&function.name),
-                quote(&function.symbol),
-                if function.pure { " pure" } else { "" },
-                if function.blocking { " blocking" } else { "" },
-                c_links_text(&function.links),
-                params.join(", ")
-            )
-            .unwrap();
-        }
-    }
-
-    /// エントリの関数を指す`entry`の行と、始めの関数を指す省ける`root`の行。
-    pub fn entry_and_root(&self, entry: FnIdx, root: Option<FnIdx>, out: &mut String) {
+        let mut out = self.declarations();
         writeln!(out, "entry {}", self.callee(entry)).unwrap();
         if let Some(root) = root {
+            writeln!(out, "root {}", self.callee(root)).unwrap();
+        }
+        out.push_str(&functions);
+        out
+    }
+
+    /// 配置、エフェクト、C のハンドルの型と C の関数の宣言。エフェクトはすべてを表の順に書く。エフェクトの番号には
+    /// 意味があるからである。ほかの表は、関数の本文、エフェクトの行、残した表の行が参照する項目だけを、名前の
+    /// 順に書く。
+    fn declarations(&self) -> String {
+        let mut effects = String::new();
+        for effect in self.effects {
+            self.effect_line(effect, &mut effects);
+        }
+        let mut layouts = Vec::new();
+        loop {
+            let next = self.used.borrow_mut().pending_layouts.pop();
+            let Some(id) = next else { break };
+            let layout = &self.layouts[id.0 as usize];
+            layouts.push((layout.name.as_str(), self.layout_line(layout)));
+        }
+        let c_functions = self.used_lines(
+            self.c_functions,
+            |used| &used.c_functions,
+            |function| (function.name.as_str(), self.c_function_line(function)),
+        );
+        let c_handles = self.used_lines(
+            self.c_handles,
+            |used| &used.c_handles,
+            |handle| (handle.name.as_str(), self.c_handle_line(handle)),
+        );
+        let mut out = String::new();
+        for (_, line) in sorted(layouts) {
+            out.push_str(&line);
+        }
+        out.push_str(&effects);
+        for (_, line) in sorted(c_handles).into_iter().chain(sorted(c_functions)) {
+            out.push_str(&line);
+        }
+        out
+    }
+
+    /// 参照した項目の行と名前。
+    fn used_lines<T>(
+        &self,
+        items: &'p [T],
+        used: impl Fn(&Used) -> &Vec<bool>,
+        line: impl Fn(&'p T) -> (&'p str, String),
+    ) -> Vec<(&'p str, String)> {
+        let mut lines = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            if used(&self.used.borrow())[index] {
+                lines.push(line(item));
+            }
+        }
+        lines
+    }
+
+    fn layout_line(&self, layout: &Layout) -> String {
+        let constructors: Vec<String> = layout
+            .constructors
+            .iter()
+            .map(|ctor| {
+                if ctor.fields.is_empty() {
+                    ctor.name.clone()
+                } else {
+                    let fields: Vec<String> =
+                        ctor.fields.iter().map(|&repr| self.repr(repr)).collect();
+                    format!("{}({})", ctor.name, fields.join(", "))
+                }
+            })
+            .collect();
+        if constructors.is_empty() {
+            format!("layout {} {{}}\n", layout.name)
+        } else {
+            format!("layout {} {{ {} }}\n", layout.name, constructors.join(", "))
+        }
+    }
+
+    fn effect_line(&self, effect: &EffectInfo, out: &mut String) {
+        let operations: Vec<String> = effect
+            .operations
+            .iter()
+            .map(|op| {
+                let params: Vec<String> = op
+                    .params
+                    .iter()
+                    .zip(&op.param_marks)
+                    .map(|(&repr, &mark)| format!("{}{}", self.repr(repr), mark_suffix(mark)))
+                    .collect();
+                format!(
+                    "{}{}({}) -> {}",
+                    if op.resumable { "" } else { "never " },
+                    op.name,
+                    params.join(", "),
+                    match op.ret {
+                        OpRet::Repr(repr) =>
+                            format!("{}{}", self.repr(repr), mark_suffix(op.ret_mark)),
+                        OpRet::Never => "never".to_string(),
+                    }
+                )
+            })
+            .collect();
+        if operations.is_empty() {
+            writeln!(out, "effect {} {{}}", effect.name).unwrap();
+        } else {
             writeln!(
                 out,
-                "root {}",
-                function_name(self.functions[root.0 as usize])
+                "effect {} {{ {} }}",
+                effect.name,
+                operations.join(", ")
             )
             .unwrap();
         }
+    }
+
+    fn c_handle_line(&self, handle: &CHandleType) -> String {
+        let dtor = handle
+            .dtor
+            .as_ref()
+            .map_or_else(String::new, |dtor| format!(" drop {}", quote(dtor)));
+        format!(
+            "chandle {}{dtor} link {}\n",
+            quote(&handle.name),
+            c_links_text(&handle.links)
+        )
+    }
+
+    fn c_function_line(&self, function: &CFunction) -> String {
+        let params: Vec<String> = function
+            .params
+            .iter()
+            .map(|&param| self.c_param(param))
+            .collect();
+        let ret = match function.ret {
+            CRet::Void => "void".to_string(),
+            CRet::Int(int) => c_int_text(int).to_string(),
+            CRet::Float => "f64".to_string(),
+            CRet::Handle(id) => self.c_handle_text(id),
+        };
+        format!(
+            "cfn {} symbol {}{}{} link {} ({}) -> {ret}\n",
+            quote(&function.name),
+            quote(&function.symbol),
+            if function.pure { " pure" } else { "" },
+            if function.blocking { " blocking" } else { "" },
+            c_links_text(&function.links),
+            params.join(", ")
+        )
     }
 
     fn c_param(&self, param: CParam) -> String {
@@ -2115,11 +2316,45 @@ impl<'p> Writer<'p> {
     }
 
     fn c_handle_text(&self, id: CHandleId) -> String {
+        if let Some(used) = self.used.borrow_mut().c_handles.get_mut(id.0 as usize) {
+            *used = true;
+        }
         format!("handle {}", quote(&self.c_handles[id.0 as usize].name))
     }
 
+    /// 1つの関数。見出しの行、スコープの行、本文の順に書く。変数の番号は見出しから振り、スコープの番号は本文の
+    /// 出どころが参照した順に振るので、本文を先に書いてから、その前にスコープの行を置く
+    /// (docs/spec/lir.mdの「正規形」)。`body`は、エントリのブロックから順にブロックを書く。
+    pub fn function(
+        &self,
+        header: &FnHeader,
+        vars: &[VarInfo],
+        scopes: &'p [Scope],
+        body: impl FnOnce(&mut String),
+        out: &mut String,
+    ) {
+        {
+            let mut numbers = self.numbers.borrow_mut();
+            numbers.vars.clear();
+            numbers.vars.resize(vars.len(), u32::MAX);
+            numbers.next_var = 0;
+            numbers.scopes = scopes;
+            numbers.scope_numbers.clear();
+            numbers.scope_order.clear();
+            // 根はいつも`s0`である
+            numbers.scope_numbers.insert(ScopeId::ROOT, 0);
+            numbers.scope_order.push(ScopeId::ROOT);
+        }
+        self.function_head(header, vars, out);
+        let mut text = String::new();
+        body(&mut text);
+        self.scopes(&header.name, scopes, out);
+        out.push_str(&text);
+        out.push_str("}\n");
+    }
+
     /// `[internal] [yields] [clause E.op] [uniform from N] fn name(params) -> rets {` の行。
-    pub fn function_head(&self, header: &FnHeader, vars: &[VarInfo], out: &mut String) {
+    fn function_head(&self, header: &FnHeader, vars: &[VarInfo], out: &mut String) {
         let clause = header.clause.map_or_else(String::new, |(effect, op)| {
             format!("clause {} ", operation_text(self.effects, effect, op))
         });
@@ -2156,14 +2391,41 @@ impl<'p> Writer<'p> {
 
     /// 配置の名前。表にない番号は、エフェクトと同じく `#N` で書く。
     pub fn layout(&self, id: LayoutId) -> String {
+        self.use_layout(id);
         layout_text(self.layouts, id)
     }
 
+    /// 参照した配置を残す。初めて参照した配置は、行を書く配置の列に入れる。
+    fn use_layout(&self, id: LayoutId) {
+        let mut used = self.used.borrow_mut();
+        if let Some(slot) = used.layouts.get_mut(id.0 as usize)
+            && !*slot
+        {
+            *slot = true;
+            used.pending_layouts.push(id);
+        }
+    }
+
     pub fn repr(&self, repr: Repr) -> String {
+        self.use_repr(repr);
         repr_text(self.layouts, self.structs, repr)
     }
 
+    /// 構造体のReprが書く配置を残す。再帰は形の深さだけである。
+    fn use_repr(&self, repr: Repr) {
+        if let Repr::Struct(id) = repr {
+            let shape = self.structs.shape(id);
+            self.use_layout(shape.layout);
+            for &(field, _) in &shape.fields {
+                self.use_repr(field);
+            }
+        }
+    }
+
     pub fn rets(&self, rets: &[(Repr, Mark)]) -> String {
+        for &(repr, _) in rets {
+            self.use_repr(repr);
+        }
         rets_text(self.layouts, self.structs, rets)
     }
 
@@ -2231,19 +2493,33 @@ impl<'p> Writer<'p> {
 
     /// 位置とスコープのうち、少なくとも1つを書く。
     fn origin_text(&self, at: At) -> String {
+        if at.scope == ScopeId::ROOT {
+            // 位置もスコープも持たない根の出どころは`At::NONE`で、ここに来ない
+            return at
+                .loc
+                .map_or_else(|| "@s0".to_string(), |loc| format!("@{}", self.loc(loc)));
+        }
+        let scope = self.numbers.borrow_mut().scope(at.scope);
         match at.loc {
-            Some(loc) if at.scope == ScopeId::ROOT => format!("@{}", self.loc(loc)),
-            Some(loc) => format!("@{} s{}", self.loc(loc), at.scope.0),
-            None => format!("@s{}", at.scope.0),
+            Some(loc) => format!("@{} s{scope}", self.loc(loc)),
+            None => format!("@s{scope}"),
         }
     }
 
-    /// 関数のスコープの行。読み込みが作る既定の表は書かない (docs/spec/lir.mdの「出どころ」)。
-    pub fn scopes(&self, name: &str, scopes: &[Scope], out: &mut String) {
-        if origins::is_default(self.sources, name, scopes) {
+    /// 関数のスコープの行。本文が参照したスコープだけを番号の順に書く。残ったのが読み込みの作る既定の表なら書かない
+    /// (docs/spec/lir.mdの「出どころ」、docs/spec/lir.mdの「正規形」)。
+    fn scopes(&self, name: &str, scopes: &[Scope], out: &mut String) {
+        let order = self.numbers.borrow().scope_order.clone();
+        if order.len() == 1
+            && origins::is_default(self.sources, name, &scopes[..scopes.len().min(1)])
+        {
             return;
         }
-        for (index, scope) in scopes.iter().enumerate() {
+        for (index, scope) in order
+            .iter()
+            .enumerate()
+            .filter_map(|(index, id)| Some((index, scopes.get(id.0 as usize)?)))
+        {
             let source = match self.sources.get(scope.source.0 as usize) {
                 Some(source) => self.source(source),
                 None => format!("#{}", scope.source.0),
@@ -2305,11 +2581,17 @@ impl<'p> Writer<'p> {
 
     /// `extern name(args)`。
     pub fn extern_call(&self, vars: &[VarInfo], ext: ExternRef, args: &[Atom]) -> String {
-        let split = match ext {
-            ExternRef::CSubmit(_) => "submit ",
-            ExternRef::CTake(_) => "take ",
-            ExternRef::Std(_) | ExternRef::C(_) => "",
+        let (split, c) = match ext {
+            ExternRef::CSubmit(id) => ("submit ", Some(id)),
+            ExternRef::CTake(id) => ("take ", Some(id)),
+            ExternRef::C(id) => ("", Some(id)),
+            ExternRef::Std(_) => ("", None),
         };
+        if let Some(id) = c
+            && let Some(used) = self.used.borrow_mut().c_functions.get_mut(id.0 as usize)
+        {
+            *used = true;
+        }
         format!(
             "extern {split}{}({})",
             function_name(ext.row(self.c_functions).name),
@@ -2326,6 +2608,13 @@ impl<'p> Writer<'p> {
         outer: Atom,
         entries: &[(FnIdx, Vec<Atom>)],
     ) -> String {
+        // 変数の番号はテキストに現れた順に振るので、書く順に作る
+        let head = format!(
+            "evidence {}({}, {})",
+            effect_text(self.effects, effect),
+            self.atom(vars, &state),
+            self.atom(vars, &outer)
+        );
         let entries: Vec<String> = entries
             .iter()
             .map(|(target, captures)| {
@@ -2336,13 +2625,7 @@ impl<'p> Writer<'p> {
                 }
             })
             .collect();
-        format!(
-            "evidence {}({}, {}) [{}]",
-            effect_text(self.effects, effect),
-            self.atom(vars, &state),
-            self.atom(vars, &outer),
-            entries.join(", ")
-        )
+        format!("{head} [{}]", entries.join(", "))
     }
 
     /// `prim op(args)`。
@@ -2416,7 +2699,9 @@ impl<'p> Writer<'p> {
     }
 
     pub fn var(&self, vars: &[VarInfo], var: VarId) -> String {
-        format!("{}.{}", vars[var.0 as usize].name, var.0)
+        let name = &vars[var.0 as usize].name;
+        let number = self.numbers.borrow_mut().var(var);
+        format!("{name}.{number}")
     }
 
     /// 束縛の位置では Repr を書く。使う位置には書かない。
@@ -2460,4 +2745,10 @@ fn mark_suffix(mark: Mark) -> String {
         Mark::Unr => String::new(),
         mark => format!(" {}", mark.name()),
     }
+}
+
+/// 名前のバイトの順に並べた行。
+fn sorted(mut lines: Vec<(&str, String)>) -> Vec<(&str, String)> {
+    lines.sort_by(|a, b| a.0.cmp(b.0));
+    lines
 }

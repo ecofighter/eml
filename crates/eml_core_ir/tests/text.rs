@@ -541,27 +541,27 @@ entry f
 yields fn f(s.0: tobj, o.1: tobj, c.2: tobj, k.3: tobj) -> tobj {
   let w.4: tobj = prim evv_get()
   let e.5: obj = evidence State(s.0, w.4) [&g, closure g(o.1)]
-  let m.7: tobj = prim evv_mask[State*2](w.4)
-  let r.9: tobj = clause State.get(())
-  let t.10: tobj = mask [State] yields apply c.2(r.9)
-  let p.11: tobj = perform State.get(())
-  let q.12: tobj = perform never Fail.fail(p.11)
-  let v.13: tobj = resume k.3(q.12, ())
-  let h.14: tobj = handle State(s.0, c.2) { get: c.2, put: c.2 } return c.2
-  let n.15: tobj = con Option #1(h.14)
-  let x.16: tobj = closure g(n.15)
-  let d.17: unit = drop x.16
-  let z.18: obj = const \"z\"
-  let l.19: unit = extern std.Prelude.println(z.18)
-  let c.23: tobj = call g(e.5, ())
-  switch o.1 Option { #0 -> b1, #1(y.20: tobj) -> b2 }
+  let m.6: tobj = prim evv_mask[State*2](w.4)
+  let r.7: tobj = clause State.get(())
+  let t.8: tobj = mask [State] yields apply c.2(r.7)
+  let p.9: tobj = perform State.get(())
+  let q.10: tobj = perform never Fail.fail(p.9)
+  let v.11: tobj = resume k.3(q.10, ())
+  let h.12: tobj = handle State(s.0, c.2) { get: c.2, put: c.2 } return c.2
+  let n.13: tobj = con Option #1(h.12)
+  let x.14: tobj = closure g(n.13)
+  let d.15: unit = drop x.14
+  let z.16: obj = const \"z\"
+  let l.17: unit = extern std.Prelude.println(z.16)
+  let c.18: tobj = call g(e.5, ())
+  switch o.1 Option { #0 -> b1, #1(y.19: tobj) -> b2 }
 b1:
-  jump b3(m.7)
+  jump b3(m.6)
 b2:
-  unpack y.20 Option #1(i.21: tobj)
-  jump b3(i.21)
-b3(j.22: tobj):
-  return j.22
+  unpack y.19 Option #1(i.20: tobj)
+  jump b3(i.20)
+b3(j.21: tobj):
+  return j.21
 }
 internal yields clause State.get fn g(e.0: obj, u.1: unit) -> tobj {
   let s.2: tobj = prim ev_take_state(e.0)
@@ -619,8 +619,8 @@ effect State { get(unit) -> tobj }
 effect Yield { y(unit) -> tobj }
 entry f
 fn f(c.0: tobj) -> tobj {
-  let t.2: tobj = mask [State, Yield@1] yields apply c.0(())
-  return t.2
+  let t.1: tobj = mask [State, Yield@1] yields apply c.0(())
+  return t.1
 }
 ",
     );
@@ -642,7 +642,7 @@ fn f(c.0: tobj) -> tobj {
 #[test]
 fn prompt_marker_round_trips() {
     let program = round_trip(
-        "entry f\nfn f(b.1: tobj, ev.2: obj) -> obj {\n  let x.3: tobj poly = yields apply b.1(()) prompt ev.2\n  return ev.2\n}\n",
+        "entry f\nfn f(b.0: tobj, ev.1: obj) -> obj {\n  let x.2: tobj poly = yields apply b.0(()) prompt ev.1\n  return ev.1\n}\n",
     );
     let StmtKind::Let {
         rhs: Rhs::Call { call, .. },
@@ -651,10 +651,10 @@ fn prompt_marker_round_trips() {
     else {
         panic!("expected a call");
     };
-    assert_eq!(call.prompt(), Some(VarId(2)));
+    assert_eq!(call.prompt(), Some(VarId(1)));
     let mut atoms = Vec::new();
     call.for_each_atom(|atom| atoms.push(atom));
-    assert_eq!(atoms, vec![v(1), Atom::Unit]);
+    assert_eq!(atoms, vec![v(0), Atom::Unit]);
 }
 
 /// 一様な位置の始まりは `fn` の前に `uniform from N` で書き、型どおりの関数は何も書かない
@@ -664,13 +664,19 @@ fn splits_and_sites_round_trip() {
     let program = round_trip(
         "\
 entry f
+internal uniform from 1 fn a(m.0: tobj, s.1: unit) -> tobj {
+  return m.0
+}
+internal yields uniform from 0 fn b(p.0: unit) -> tobj {
+  return ()
+}
 fn f(c.0: tobj, x.1: int) -> tobj {
   let t.2: tobj = apply c.0(#1, x.1)
   let t.3: tobj = apply t.2(x.1, ())
   return t.3
 }
-internal yields uniform from 0 fn b(p.0: unit) -> tobj {
-  return ()
+internal yields uniform from 1 fn f$k0(a.0: int, x.1: tobj) -> tobj {
+  return x.1
 }
 internal uniform from 1 fn g(x.0: tobj, k.1: tobj, s.2: unit) -> tobj {
   return x.0
@@ -678,16 +684,10 @@ internal uniform from 1 fn g(x.0: tobj, k.1: tobj, s.2: unit) -> tobj {
 internal uniform from 0 fn r(x.0: tobj, s.1: unit) -> tobj {
   return x.0
 }
-internal uniform from 1 fn a(m.0: tobj, s.1: unit) -> tobj {
-  return m.0
-}
-internal yields uniform from 1 fn f$k0(a.0: int, x.1: tobj) -> tobj {
-  return x.1
-}
 ",
     );
     let splits: Vec<Option<u32>> = program.functions.iter().map(|f| f.split).collect();
-    assert_eq!(splits, [None, Some(0), Some(1), Some(0), Some(1), Some(1)]);
+    assert_eq!(splits, [Some(1), Some(0), None, Some(1), Some(1), Some(0)]);
 }
 
 #[test]
@@ -784,7 +784,8 @@ fn f(s.0: obj, w.1: enum) -> int {
 #[test]
 fn c_tables_read_back_in_core_ir() {
     use eml_extern::{CFnId, ExternRef};
-    let program = round_trip(
+    // 読み手は書いた順の表を保ち、書き手は参照する行だけを書く
+    let program = read(
         "\
 chandle \"Main.Solver\" drop \"solver_free\" link [linux \"openblas\", macos framework \"Accelerate\"]
 cfn \"Main.dgemm\" symbol \"cblas_dgemm\" pure link [linux \"openblas\"] (i32, f64, array, mut_array, i32) -> void
@@ -795,7 +796,9 @@ fn f(x.0: int, s.1: obj) -> obj {
   return h.2
 }
 ",
-    );
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    round_trip(&write(&program));
     assert_eq!(program.c_handles.len(), 1);
     assert_eq!(program.c_functions.len(), 2);
     assert_eq!(
@@ -840,17 +843,17 @@ fn a_root_round_trips() {
         "\
 entry entry$main
 root start
+fn entry$main(t.0: obj lin) -> obj lin {
+  return t.0
+}
 fn start() -> obj lin {
   let s.0: obj lin = const \"t\"
   return s.0
 }
-fn entry$main(t.0: obj lin) -> obj lin {
-  return t.0
-}
 ",
     );
-    assert_eq!(program.root, Some(eml_lir::FnIdx(0)));
-    assert_eq!(program.entry, eml_lir::FnIdx(1));
+    assert_eq!(program.root, Some(eml_lir::FnIdx(1)));
+    assert_eq!(program.entry, eml_lir::FnIdx(0));
     let program = round_trip("entry f\nfn f() -> unit {\n  return ()\n}\n");
     assert_eq!(program.root, None);
 }
@@ -862,9 +865,6 @@ fn origins_round_trip() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
 entry g
-fn g(a.0: int) -> int {
-  return a.0
-}
 fn f(x.0: int, a.1: tobj, b.2: tobj) -> int {
   scope s0: function \"Main.f\" @\"main.em\":1:1..9:20
   scope s1: std local \"go\" \"Main.f\" @\"lib/Std.em\":2:3..4:5 <- @\"main.em\":3:4
@@ -878,12 +878,15 @@ b1:
 b2:
   return t.4 @\"lib/Std.em\":4:1 s1
 }
+fn g(a.0: int) -> int {
+  return a.0
+}
 ";
     let program = read(text).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(write(&program), text);
     let shown = write(&eml_test_support::erase_core_origins(&program));
     assert!(!shown.contains("scope") && !shown.contains('@'), "{shown}");
-    let f = &program.functions[1];
+    let f = &program.functions[0];
     assert_eq!(f.scopes.len(), 3);
     let main = |line, column| eml_lir::Loc {
         file: 0,
@@ -907,7 +910,7 @@ b2:
         }
     ));
     // 表を書かない関数は既定の表を持ち、出どころのない終端は何も書かない
-    let g = &program.functions[0];
+    let g = &program.functions[1];
     assert_eq!(g.scopes.len(), 1);
     assert_eq!(g.blocks[0].term.at, At::NONE);
 }

@@ -42,8 +42,8 @@ fn f(x.0: float, y.1: float) -> float {{
     );
     insta::assert_snapshot!(function(&flatten_text(&text), "f"), @r#"
     fn f(x.0: float, y.1: float) -> float {
-      let s.6: float = extern "core.Prelude.Num Float.+"(x.0, 1.5)
-      return s.6
+      let s.2: float = extern "core.Prelude.Num Float.+"(x.0, 1.5)
+      return s.2
     }
     "#);
 }
@@ -66,16 +66,16 @@ fn f(b.0: Ball{{Vec3{{float, float, float}}, float}}, p.1: (,){{int, float}}) ->
 "
     );
     insta::assert_snapshot!(function(&flatten_text(&text), "f"), @"
-    fn f(b.0.7: float, b.1.8: float, b.2.9: float, b.3.10: float, p.0.11: int, p.1.12: float) -> obj {
-      let b.13: obj = con Vec3 #0(b.0.7, b.1.8, b.2.9)
-      let b.5: obj = con Ball #0(b.13, b.3.10)
-      let o.2: tobj = con Option #1(b.5)
-      let p.14: tobj = box p.0.11
-      let p.15: tobj = box p.1.12
-      let p.6: obj = con (,) #0(p.14, p.15)
-      let q.3: tobj = con Option #1(p.6)
-      let t.4: obj = con (,) #0(o.2, q.3)
-      return t.4
+    fn f(b.0.0: float, b.1.1: float, b.2.2: float, b.3.3: float, p.0.4: int, p.1.5: float) -> obj {
+      let b.6: obj = con Vec3 #0(b.0.0, b.1.1, b.2.2)
+      let b.7: obj = con Ball #0(b.6, b.3.3)
+      let o.8: tobj = con Option #1(b.7)
+      let p.9: tobj = box p.0.4
+      let p.10: tobj = box p.1.5
+      let p.11: obj = con (,) #0(p.9, p.10)
+      let q.12: tobj = con Option #1(p.11)
+      let t.13: obj = con (,) #0(o.8, q.12)
+      return t.13
     }
     ");
 }
@@ -95,10 +95,10 @@ internal uniform from 0 fn swap(p.0: (,){{float, float}}) -> (,){{float, float}}
 "
     );
     insta::assert_snapshot!(function(&flatten_text(&text), "swap"), @"
-    internal uniform from 0 fn swap(p.4: tobj) -> tobj {
-      let (p.0.6: tobj, p.1.8: tobj) = unbox p.4 (,)
-      let q.5: obj = con (,) #0(p.1.8, p.0.6)
-      return q.5
+    internal uniform from 0 fn swap(p.0: tobj) -> tobj {
+      let (p.0.1: tobj, p.1.2: tobj) = unbox p.0 (,)
+      let q.3: obj = con (,) #0(p.1.2, p.0.1)
+      return q.3
     }
     ");
 }
@@ -115,10 +115,10 @@ internal uniform from 0 fn f(v.0: Vec3{{float, float, float}}) -> float {{
 "
     );
     insta::assert_snapshot!(function(&flatten_text(&text), "f"), @"
-    internal uniform from 0 fn f(v.4: tobj) -> tobj {
-      let (_, v.1.7: float, _) = unbox v.4 Vec3
-      let y.5: tobj = box v.1.7
-      return y.5
+    internal uniform from 0 fn f(v.0: tobj) -> tobj {
+      let (_, v.1.1: float, _) = unbox v.0 Vec3
+      let y.2: tobj = box v.1.1
+      return y.2
     }
     ");
 }
@@ -144,17 +144,17 @@ fn f(n.0: int, c.6: tobj) -> unit {
 ";
     let shown = flatten_text(text);
     insta::assert_snapshot!(function(&shown, "g"), @"
-    fn g(p.1.1: int) -> int {
-      return p.1.1
+    fn g(p.1.0: int) -> int {
+      return p.1.0
     }
     ");
     insta::assert_snapshot!(function(&shown, "f"), @"
-    fn f(n.0: int, c.6: tobj) -> unit {
-      let q.1.10: int = call g(n.0)
-      let q.8: obj = con P #0((), q.1.10)
-      let w.9: tobj = apply c.6(q.8)
-      let (_, w.1.11: int) = unbox w.9 P
-      let r.5: unit = extern core.Prelude.check_index(w.1.11, w.1.11)
+    fn f(n.0: int, c.1: tobj) -> unit {
+      let q.1.2: int = call g(n.0)
+      let q.3: obj = con P #0((), q.1.2)
+      let w.4: tobj = apply c.1(q.3)
+      let (_, w.1.5: int) = unbox w.4 P
+      let r.6: unit = extern core.Prelude.check_index(w.1.5, w.1.5)
       return ()
     }
     ");
@@ -190,26 +190,26 @@ b1(m.6: {vec3}):
     );
     let shown = flatten_text(&text);
     insta::assert_snapshot!(function(&shown, "add"), @r#"
-    fn add(a.0.12: float, a.1.13: float, a.2.14: float, b.0.15: float, b.1.16: float, b.2.17: float) -> (float, float, float) {
-      let p.8: float = extern "core.Prelude.Num Float.+"(a.0.12, b.0.15)
-      let q.9: float = extern "core.Prelude.Num Float.+"(a.1.13, b.1.16)
-      let r.10: float = extern "core.Prelude.Num Float.+"(a.2.14, b.2.17)
-      return (p.8, q.9, r.10)
+    fn add(a.0.0: float, a.1.1: float, a.2.2: float, b.0.3: float, b.1.4: float, b.2.5: float) -> (float, float, float) {
+      let p.6: float = extern "core.Prelude.Num Float.+"(a.0.0, b.0.3)
+      let q.7: float = extern "core.Prelude.Num Float.+"(a.1.1, b.1.4)
+      let r.8: float = extern "core.Prelude.Num Float.+"(a.2.2, b.2.5)
+      return (p.6, q.7, r.8)
     }
     "#);
     insta::assert_snapshot!(function(&shown, "f"), @"
-    fn f(a.0.11: float, a.1.12: float, a.2.13: float, c.1: tobj) -> (float, float, float) {
-      let (s.0.17: float, s.1.18: float, s.2.19: float) = call add(a.0.11, a.1.12, a.2.13, a.0.11, a.1.12, a.2.13)
-      let s.7: obj = con Vec3 #0(s.0.17, s.1.18, s.2.19)
-      let t.8: tobj = apply c.1(s.7)
+    fn f(a.0.0: float, a.1.1: float, a.2.2: float, c.3: tobj) -> (float, float, float) {
+      let (s.0.4: float, s.1.5: float, s.2.6: float) = call add(a.0.0, a.1.1, a.2.2, a.0.0, a.1.1, a.2.2)
+      let s.7: obj = con Vec3 #0(s.0.4, s.1.5, s.2.6)
+      let t.8: tobj = apply c.3(s.7)
       let (_, _, _) = unbox t.8 Vec3
-      let k.4: tobj = closure add$uniform(t.8)
-      let a.9: obj = con Vec3 #0(a.0.11, a.1.12, a.2.13)
-      let r.10: tobj = apply k.4(a.9)
-      let (r.0.23: float, r.1.24: float, r.2.25: float) = unbox r.10 Vec3
-      jump b1(r.0.23, r.1.24, r.2.25)
-    b1(m.0.14: float, m.1.15: float, m.2.16: float):
-      return (m.0.14, m.1.15, m.2.16)
+      let k.9: tobj = closure add$uniform(t.8)
+      let a.10: obj = con Vec3 #0(a.0.0, a.1.1, a.2.2)
+      let r.11: tobj = apply k.9(a.10)
+      let (r.0.12: float, r.1.13: float, r.2.14: float) = unbox r.11 Vec3
+      jump b1(r.0.12, r.1.13, r.2.14)
+    b1(m.0.15: float, m.1.16: float, m.2.17: float):
+      return (m.0.15, m.1.16, m.2.17)
     }
     ");
 }
@@ -236,18 +236,18 @@ fn g(n.0: int) -> (,){{obj, int}} {{
     );
     let shown = flatten_text(&text);
     insta::assert_snapshot!(function(&shown, "f"), @"
-    yields fn f(s.2: obj) -> (float, float, float) {
-      let v.6: obj = clause Fail.fail(s.2)
-      let o.4: tobj = con Option #1(v.6)
-      let t.5: obj = con (,) #0(o.4, v.6)
+    yields fn f(s.0: obj) -> (float, float, float) {
+      let v.1: obj = clause Fail.fail(s.0)
+      let o.2: tobj = con Option #1(v.1)
+      let t.3: obj = con (,) #0(o.2, v.1)
       return (0.0, 0.0, 0.0)
     }
     ");
     insta::assert_snapshot!(function(&shown, "g"), @"
     fn g(n.0: int) -> (obj, int) {
-      let p.2: obj = extern std.Prelude.exit(n.0)
-      let p.0.3: obj = prim dummy()
-      return (p.0.3, 0)
+      let p.1: obj = extern std.Prelude.exit(n.0)
+      let p.0.2: obj = prim dummy()
+      return (p.0.2, 0)
     }
     ");
 }
@@ -269,10 +269,10 @@ fn h(n.0: int) -> unit {
     passes_until(&mut program, Pass::Perceus);
     insta::assert_snapshot!(function(&write(&erase_origins(&program)), "h"), @"
     fn h(n.0: int) -> unit {
-      let p.2: obj = extern std.Prelude.exit(n.0)
-      decref p.2
-      let p.0.3: obj = prim dummy()
-      decref p.0.3
+      let p.1: obj = extern std.Prelude.exit(n.0)
+      decref p.1
+      let p.0.2: obj = prim dummy()
+      decref p.0.2
       return ()
     }
     ");
@@ -290,9 +290,9 @@ fn f(t.0: T{obj lin, int, tobj poly} lin) -> unit {
 }
 ";
     insta::assert_snapshot!(function(&flatten_text(text), "f"), @"
-    fn f(t.0.2: obj lin, t.1.3: int, t.2.4: tobj poly) -> unit {
-      let u.5: unit = drop t.0.2
-      let u.6: unit = drop t.2.4
+    fn f(t.0.0: obj lin, t.1.1: int, t.2.2: tobj poly) -> unit {
+      let u.3: unit = drop t.0.0
+      let u.4: unit = drop t.2.2
       return ()
     }
     ");
@@ -320,19 +320,19 @@ internal uniform from 0 fn outer(b.0: {ball}) -> float {{
     );
     let shown = flatten_text(&text);
     insta::assert_snapshot!(function(&shown, "inner"), @r#"
-    internal uniform from 0 fn inner(b.7: tobj) -> tobj {
-      let (b.0.9: tobj, b.3.13: float) = unbox b.7 Ball
-      let (_, b.1.11: float, _) = unbox b.0.9 Vec3
-      let s.6: float = extern "core.Prelude.Num Float.+"(b.1.11, b.3.13)
-      let s.8: tobj = box s.6
-      return s.8
+    internal uniform from 0 fn inner(b.0: tobj) -> tobj {
+      let (b.0.1: tobj, b.3.2: float) = unbox b.0 Ball
+      let (_, b.1.3: float, _) = unbox b.0.1 Vec3
+      let s.4: float = extern "core.Prelude.Num Float.+"(b.1.3, b.3.2)
+      let s.5: tobj = box s.4
+      return s.5
     }
     "#);
     insta::assert_snapshot!(function(&shown, "outer"), @"
-    internal uniform from 0 fn outer(b.3: tobj) -> tobj {
-      let (_, b.3.9: float) = unbox b.3 Ball
-      let r.4: tobj = box b.3.9
-      return r.4
+    internal uniform from 0 fn outer(b.0: tobj) -> tobj {
+      let (_, b.3.1: float) = unbox b.0 Ball
+      let r.2: tobj = box b.3.1
+      return r.2
     }
     ");
 }
@@ -356,17 +356,17 @@ internal uniform from 0 fn kept(t.0: Tok{int, float} lin) -> Tok{int, float} lin
 ";
     let shown = flatten_text(text);
     insta::assert_snapshot!(function(&shown, "f"), @"
-    internal uniform from 0 fn f(t.3: tobj lin) -> tobj {
-      let (t.0.5: int, _) = unbox t.3 Tok
-      let a.4: tobj = box t.0.5
-      return a.4
+    internal uniform from 0 fn f(t.0: tobj lin) -> tobj {
+      let (t.0.1: int, _) = unbox t.0 Tok
+      let a.2: tobj = box t.0.1
+      return a.2
     }
     ");
     insta::assert_snapshot!(function(&shown, "kept"), @"
-    internal uniform from 0 fn kept(t.4: tobj lin) -> tobj lin {
-      let (t.0.5: int, _) = unbox t.4 Tok
-      let c.3: unit = extern core.Prelude.check_index(t.0.5, t.0.5)
-      return t.4
+    internal uniform from 0 fn kept(t.0: tobj lin) -> tobj lin {
+      let (t.0.1: int, _) = unbox t.0 Tok
+      let c.2: unit = extern core.Prelude.check_index(t.0.1, t.0.1)
+      return t.0
     }
     ");
 }
@@ -390,11 +390,11 @@ fn f(s.0: W{{tobj lin, int}} lin) -> float {{
 "
     );
     insta::assert_snapshot!(function(&flatten_text(&text), "f"), @r#"
-    fn f(s.0.6: tobj lin, s.1.7: int) -> float {
-      let (t.0.8: float, t.1.9: float, t.2.10: float) = unbox s.0.6 Vec3
-      let r.3: float = call g(t.0.8, t.1.9, t.2.10)
-      let q.4: float = extern "core.Prelude.Num Float.+"(r.3, 1.0)
-      return q.4
+    fn f(s.0.0: tobj lin, s.1.1: int) -> float {
+      let (t.0.2: float, t.1.3: float, t.2.4: float) = unbox s.0.0 Vec3
+      let r.5: float = call g(t.0.2, t.1.3, t.2.4)
+      let q.6: float = extern "core.Prelude.Num Float.+"(r.5, 1.0)
+      return q.6
     }
     "#);
 }
@@ -424,17 +424,17 @@ b2:
 "
     );
     insta::assert_snapshot!(function(&flatten_text(&text), "f"), @r#"
-    fn f(s.0.9: tobj lin, s.1.10: int, c.1: enum) -> float {
-      switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    fn f(s.0.0: tobj lin, s.1.1: int, c.2: enum) -> float {
+      switch c.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let (t.0.11: float, t.1.12: float, t.2.13: float) = unbox s.0.9 Vec3
-      let r.4: float = call g(t.0.11, t.1.12, t.2.13)
-      return r.4
+      let (t.0.3: float, t.1.4: float, t.2.5: float) = unbox s.0.0 Vec3
+      let r.6: float = call g(t.0.3, t.1.4, t.2.5)
+      return r.6
     b2:
-      let (t.0.14: float, t.1.15: float, t.2.16: float) = unbox s.0.9 Vec3
-      let q.5: float = call g(t.0.14, t.1.15, t.2.16)
-      let u.6: float = extern "core.Prelude.Num Float.+"(q.5, 1.0)
-      return u.6
+      let (t.0.7: float, t.1.8: float, t.2.9: float) = unbox s.0.0 Vec3
+      let q.10: float = call g(t.0.7, t.1.8, t.2.9)
+      let u.11: float = extern "core.Prelude.Num Float.+"(q.10, 1.0)
+      return u.11
     }
     "#);
 }
@@ -453,12 +453,12 @@ fn f(k.0: obj) -> (,){float, float} {
 ";
     insta::assert_snapshot!(function(&flatten_text(text), "f"), @"
     fn f(k.0: obj) -> (float, float) {
-      let b.2: tobj = box 1
-      let p.3: tobj = apply k.0(b.2)
-      let (p.0.4: tobj, p.1.6: tobj) = unbox p.3 (,)
-      let p.0.5: float = unbox p.0.4
-      let p.1.7: float = unbox p.1.6
-      return (p.0.5, p.1.7)
+      let b.1: tobj = box 1
+      let p.2: tobj = apply k.0(b.1)
+      let (p.0.3: tobj, p.1.4: tobj) = unbox p.2 (,)
+      let p.0.5: float = unbox p.0.3
+      let p.1.6: float = unbox p.1.4
+      return (p.0.5, p.1.6)
     }
     ");
 }

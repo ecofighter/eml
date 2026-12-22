@@ -75,17 +75,13 @@ impl<'p> Printer<'p> {
     }
 
     fn program(&self) -> String {
-        let mut out = String::new();
-        self.writer.declarations(&mut out);
         self.writer
-            .entry_and_root(self.program.entry, self.program.root, &mut out);
-        for function in &self.program.functions {
-            self.function(function, &mut out);
-        }
-        out
+            .program(self.program.entry, self.program.root, |index, out| {
+                self.function(&self.program.functions[index.0 as usize], out);
+            })
     }
 
-    fn function(&self, function: &CoreFn, out: &mut String) {
+    fn function(&self, function: &'p CoreFn, out: &mut String) {
         let header = FnHeader {
             name: function.name.clone(),
             internal: function.internal,
@@ -96,16 +92,21 @@ impl<'p> Printer<'p> {
             borrowed: Vec::new(),
             rets: vec![(function.ret, function.ret_mark)],
         };
-        self.writer.function_head(&header, &function.vars, out);
-        self.writer.scopes(&function.name, &function.scopes, out);
-        for (index, block) in function.blocks.iter().enumerate() {
-            if index != BlockId::ENTRY.0 as usize {
-                self.writer
-                    .label(index, &block.params, &[], &function.vars, out);
-            }
-            self.block(function, block, out);
-        }
-        out.push_str("}\n");
+        self.writer.function(
+            &header,
+            &function.vars,
+            &function.scopes,
+            |out| {
+                for (index, block) in function.blocks.iter().enumerate() {
+                    if index != BlockId::ENTRY.0 as usize {
+                        self.writer
+                            .label(index, &block.params, &[], &function.vars, out);
+                    }
+                    self.block(function, block, out);
+                }
+            },
+            out,
+        );
     }
 
     fn block(&self, function: &CoreFn, block: &Block, out: &mut String) {
@@ -188,6 +189,13 @@ impl<'p> Printer<'p> {
                 clauses,
                 ret,
             } => {
+                // 変数の番号はテキストに現れた順に振るので、書く順に作る
+                let head = format!(
+                    "handle {}({}, {})",
+                    effect_text(&self.program.effects, *effect),
+                    w.atom(vars, init),
+                    w.atom(vars, body)
+                );
                 let clauses: Vec<String> = clauses
                     .iter()
                     .enumerate()
@@ -204,13 +212,7 @@ impl<'p> Printer<'p> {
                 } else {
                     format!("{{ {} }}", clauses.join(", "))
                 };
-                format!(
-                    "handle {}({}, {}) {clauses} return {}",
-                    effect_text(&self.program.effects, *effect),
-                    w.atom(vars, init),
-                    w.atom(vars, body),
-                    w.atom(vars, ret)
-                )
+                format!("{head} {clauses} return {}", w.atom(vars, ret))
             }
             Call::Perform {
                 effect,
@@ -264,7 +266,7 @@ impl Parser<'_> {
         let mut state = FnState::default();
         let line = self.reader.line();
         let header = self.reader.function_header(&mut state)?;
-        let scopes = self.reader.scopes(&header.name)?;
+        self.reader.scopes(&header.name)?;
         // Core IR の関数は値を1つ返す。構造体は1つの変数のまま扱い、葉に開くのは LIR の開くパスである
         // (docs/spec/lir.md の「開く」)
         let [(ret, ret_mark)] = header.rets[..] else {
@@ -286,6 +288,7 @@ impl Parser<'_> {
             blocks.push(self.block(&mut state, params)?);
         }
         let vars = self.reader.function_vars(state, blocks.len())?;
+        let scopes = self.reader.function_scopes();
         Ok(CoreFn {
             name: header.name,
             internal: header.internal,

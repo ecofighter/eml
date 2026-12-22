@@ -74,17 +74,13 @@ impl<'p> Printer<'p> {
     }
 
     fn program(&self) -> String {
-        let mut out = String::new();
-        self.writer.declarations(&mut out);
         self.writer
-            .entry_and_root(self.program.entry, self.program.root, &mut out);
-        for function in &self.program.functions {
-            self.function(function, &mut out);
-        }
-        out
+            .program(self.program.entry, self.program.root, |index, out| {
+                self.function(&self.program.functions[index.0 as usize], out);
+            })
     }
 
-    fn function(&self, function: &LirFn, out: &mut String) {
+    fn function(&self, function: &'p LirFn, out: &mut String) {
         let header = FnHeader {
             name: function.name.clone(),
             internal: function.internal,
@@ -95,16 +91,26 @@ impl<'p> Printer<'p> {
             borrowed: function.blocks[BlockId::ENTRY.0 as usize].borrowed.clone(),
             rets: function.rets.clone(),
         };
-        self.writer.function_head(&header, &function.vars, out);
-        self.writer.scopes(&function.name, &function.scopes, out);
-        for (index, block) in function.blocks.iter().enumerate() {
-            if index != BlockId::ENTRY.0 as usize {
-                self.writer
-                    .label(index, &block.params, &block.borrowed, &function.vars, out);
-            }
-            self.block(function, block, out);
-        }
-        out.push_str("}\n");
+        self.writer.function(
+            &header,
+            &function.vars,
+            &function.scopes,
+            |out| {
+                for (index, block) in function.blocks.iter().enumerate() {
+                    if index != BlockId::ENTRY.0 as usize {
+                        self.writer.label(
+                            index,
+                            &block.params,
+                            &block.borrowed,
+                            &function.vars,
+                            out,
+                        );
+                    }
+                    self.block(function, block, out);
+                }
+            },
+            out,
+        );
     }
 
     fn block(&self, function: &LirFn, block: &Block, out: &mut String) {
@@ -155,19 +161,20 @@ impl<'p> Printer<'p> {
                     token,
                     unboxed,
                 } => {
+                    // 変数の番号はテキストに現れた順に振るので、書く順に作る
+                    let binder =
+                        token.map_or_else(String::new, |r| format!("let {} = ", w.binder(vars, r)));
+                    let head = format!(
+                        "{binder}release {}{} {}",
+                        if *unboxed { "unboxed " } else { "" },
+                        w.var(vars, *value),
+                        w.ctor(*ctor)
+                    );
                     let kept: Vec<String> = fields
                         .iter()
                         .map(|field| field.map_or_else(|| "_".to_string(), |v| w.var(vars, v)))
                         .collect();
-                    let binder =
-                        token.map_or_else(String::new, |r| format!("let {} = ", w.binder(vars, r)));
-                    format!(
-                        "{binder}release {}{} {}({})",
-                        if *unboxed { "unboxed " } else { "" },
-                        w.var(vars, *value),
-                        w.ctor(*ctor),
-                        kept.join(", ")
-                    )
+                    format!("{head}({})", kept.join(", "))
                 }
                 StmtKind::DropToken(r) => format!("drop_token {}", w.var(vars, *r)),
             };
@@ -276,7 +283,7 @@ impl Parser<'_> {
     fn function(&mut self) -> Result<LirFn, ReadError> {
         let mut state = FnState::default();
         let header = self.reader.function_header(&mut state)?;
-        let scopes = self.reader.scopes(&header.name)?;
+        self.reader.scopes(&header.name)?;
         let mut blocks = vec![self.block(&mut state, header.params, header.borrowed)?];
         while !self.reader.end_function() {
             if self.reader.peek_word().is_none() {
@@ -286,6 +293,7 @@ impl Parser<'_> {
             blocks.push(self.block(&mut state, params, borrowed)?);
         }
         let vars = self.reader.function_vars(state, blocks.len())?;
+        let scopes = self.reader.function_scopes();
         Ok(LirFn {
             name: header.name,
             internal: header.internal,

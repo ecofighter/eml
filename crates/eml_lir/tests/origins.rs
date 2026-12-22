@@ -145,16 +145,16 @@ b2:
     insta::assert_snapshot!(function(&after(&text, boxing, verify_scopes), "f"), @r#"
     fn f(o.0: tobj, n.1: int) -> int {
       scope s0: function "f" @"m.em":1:1..40:80
-      let n.5: tobj = box n.1 @"m.em":2:3
-      let a.2: tobj = call g(n.5) @"m.em":2:3
-      switch o.0 Option { #0 -> b1, #1(y.6: tobj) -> b2 } @"m.em":3:3
+      let n.2: tobj = box n.1 @"m.em":2:3
+      let a.3: tobj = call g(n.2) @"m.em":2:3
+      switch o.0 Option { #0 -> b1, #1(y.4: tobj) -> b2 } @"m.em":3:3
     b1:
-      let a.7: int = unbox a.2 @"m.em":4:3
-      return a.7 @"m.em":4:3
+      let a.5: int = unbox a.3 @"m.em":4:3
+      return a.5 @"m.em":4:3
     b2:
-      let y.3: int = unbox y.6 @"m.em":5:3
-      let t.4: int = extern "core.Prelude.Num Int.+"(y.3, 1) @"m.em":5:3
-      return t.4 @"m.em":6:3
+      let y.6: int = unbox y.4 @"m.em":5:3
+      let t.7: int = extern "core.Prelude.Num Int.+"(y.6, 1) @"m.em":5:3
+      return t.7 @"m.em":6:3
     }
     "#);
 }
@@ -184,19 +184,19 @@ b2:
     insta::assert_snapshot!(after(&text, boxing, verify_scopes), @r#"
     layout Option { None, Some(tobj) }
     entry g
-    internal uniform from 0 fn g(n.1: tobj) -> tobj {
-      scope s0: function "g" @"m.em":1:1..40:80
-      let n.0: int = unbox n.1 @"m.em":2:3
-      return n.1 @"m.em":2:3
-    }
     fn f(o.0: tobj) -> int {
       scope s0: function "f" @"m.em":1:1..40:80
-      switch o.0 Option { #0 -> b1, #1(y.2: tobj) -> b2 } @"m.em":3:3
+      switch o.0 Option { #0 -> b1, #1(y.1: tobj) -> b2 } @"m.em":3:3
     b1:
       return 0 @"m.em":4:3
     b2:
-      let y.1: int = unbox y.2 @"m.em":5:3
-      return y.1 @"m.em":5:3
+      let y.2: int = unbox y.1 @"m.em":5:3
+      return y.2 @"m.em":5:3
+    }
+    internal uniform from 0 fn g(n.0: tobj) -> tobj {
+      scope s0: function "g" @"m.em":1:1..40:80
+      let n.1: int = unbox n.0 @"m.em":2:3
+      return n.0 @"m.em":2:3
     }
     "#);
 }
@@ -229,20 +229,20 @@ fn main() -> tobj {{
     );
     let shown = after(&text, boxing, verify_scopes);
     insta::assert_snapshot!(function(&shown, "thin$uniform"), @r#"
-    fn thin$uniform(n.2: tobj) -> tobj {
+    fn thin$uniform(n.0: tobj) -> tobj {
       scope s0: function "thin" @"m.em":1:1..40:80
-      let n.0: int = unbox n.2
-      let r.1: int = call thin(n.0)
-      let r.3: tobj = box r.1
+      let n.1: int = unbox n.0
+      let r.2: int = call thin(n.1)
+      let r.3: tobj = box r.2
       return r.3
     }
     "#);
     insta::assert_snapshot!(function(&shown, "copied$uniform"), @r#"
-    fn copied$uniform(n.3: tobj, c.1: tobj) -> tobj {
+    fn copied$uniform(n.0: tobj, c.1: tobj) -> tobj {
       scope s0: function "copied" @"m.em":1:1..40:80
-      let n.0: int = unbox n.3 @"m.em":11:3
-      let r.2: tobj = apply c.1(n.3) @"m.em":11:3
-      return r.2 @"m.em":12:3
+      let n.2: int = unbox n.0 @"m.em":11:3
+      let r.3: tobj = apply c.1(n.0) @"m.em":11:3
+      return r.3 @"m.em":12:3
     }
     "#);
 }
@@ -268,14 +268,14 @@ fn f(v.0: Vec3{{float, float, float}}, x.1: float) -> tobj {{
     );
     let flatten: fn(&mut Program) = |program| passes_until(program, Pass::Flatten);
     insta::assert_snapshot!(function(&after(&text, flatten, verify_flattened), "f"), @r#"
-    fn f(v.0.8: float, v.1.9: float, v.2.10: float, x.1: float) -> tobj {
+    fn f(v.0.0: float, v.1.1: float, v.2.2: float, x.3: float) -> tobj {
       scope s0: function "f" @"m.em":1:1..40:80
-      let w.6: obj = con Vec3 #0(x.1, x.1, 1.5) @"m.em":3:3
-      let o.3: tobj = con Option #1(w.6) @"m.em":3:3
-      let v.7: obj = con Vec3 #0(v.0.8, v.1.9, v.2.10) @"m.em":4:3
-      let p.4: tobj = con Option #1(v.7) @"m.em":4:3
-      let q.5: tobj = con Option #1(p.4) @"m.em":5:3
-      return q.5 @"m.em":6:3
+      let w.4: obj = con Vec3 #0(x.3, x.3, 1.5) @"m.em":3:3
+      let o.5: tobj = con Option #1(w.4) @"m.em":3:3
+      let v.6: obj = con Vec3 #0(v.0.0, v.1.1, v.2.2) @"m.em":4:3
+      let p.7: tobj = con Option #1(v.6) @"m.em":4:3
+      let q.8: tobj = con Option #1(p.7) @"m.em":5:3
+      return q.8 @"m.em":6:3
     }
     "#);
 }
@@ -432,15 +432,15 @@ b2:
     fn f(x.0: obj, c.1: enum) -> obj {
       scope s0: function "f" @"m.em":1:1..40:80
       unpack x.0 P #0(a.2: obj, b.3: obj) @"m.em":2:3
-      let r.6: token = release x.0 P #0(a.2, b.3) @"m.em":3:3
+      let r.4: token = release x.0 P #0(a.2, b.3) @"m.em":3:3
       switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 } @"m.em":4:3
     b1:
-      let d.4: obj = con P #0(b.3, a.2) reuse r.6 in place @"m.em":5:3
-      return d.4 @"m.em":6:3
+      let d.5: obj = con P #0(b.3, a.2) reuse r.4 in place @"m.em":5:3
+      return d.5 @"m.em":6:3
     b2:
-      drop_token r.6 @"m.em":7:3
-      let s.5: obj = extern core.Prelude.++(a.2, b.3) @"m.em":7:3
-      return s.5 @"m.em":8:3
+      drop_token r.4 @"m.em":7:3
+      let s.6: obj = extern core.Prelude.++(a.2, b.3) @"m.em":7:3
+      return s.6 @"m.em":8:3
     }
     "#);
 }

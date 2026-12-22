@@ -952,37 +952,37 @@ b1(p.2: tobj):
         insta::assert_snapshot!(crate::text::write(&program), @r#"
         layout Option { None, Some(tobj) }
         entry switched
-        fn switched(x.0: tobj) -> tobj {
-          scope s0: function "switched" @"main.em":1:1..9:9
+        fn bare(x.0: tobj) -> tobj {
+          scope s0: function "bare" @"main.em":1:1..9:9
           jump b4(x.0) @"main.em":3:3
-        b1(p.2: tobj):
-          switch p.2 Option { #0 -> b2, #1(y.5: tobj) -> b3 } @"main.em":4:3
+        b1(p.1: tobj):
+          switch p.1 Option { #0 -> b2, #1(y.2: tobj) -> b3 } @"main.em":4:3
         b2:
           return x.0 @"main.em":5:5
         b3:
-          jump b4(y.5) @"main.em":6:5
+          jump b4(y.2) @"main.em":7:5
+        b4(y.3: tobj):
+          return y.3 @"main.em":7:5
+        }
+        fn switched(x.0: tobj) -> tobj {
+          scope s0: function "switched" @"main.em":1:1..9:9
+          jump b4(x.0) @"main.em":3:3
+        b1(p.1: tobj):
+          switch p.1 Option { #0 -> b2, #1(y.2: tobj) -> b3 } @"main.em":4:3
+        b2:
+          return x.0 @"main.em":5:5
+        b3:
+          jump b4(y.2) @"main.em":6:5
         b4(y.3: tobj):
           let z.4: tobj = con Option #1(y.3) @"main.em":6:5
           return z.4 @"main.em":7:5
         }
-        fn bare(x.0: tobj) -> tobj {
-          scope s0: function "bare" @"main.em":1:1..9:9
-          jump b4(x.0) @"main.em":3:3
-        b1(p.2: tobj):
-          switch p.2 Option { #0 -> b2, #1(y.4: tobj) -> b3 } @"main.em":4:3
-        b2:
-          return x.0 @"main.em":5:5
-        b3:
-          jump b4(y.4) @"main.em":7:5
-        b4(y.3: tobj):
-          return y.3 @"main.em":7:5
-        }
         fn unpacked(x.0: tobj) -> tobj {
           scope s0: function "unpacked" @"main.em":1:1..9:9
           jump b2(x.0) @"main.em":3:3
-        b1(p.2: tobj):
-          unpack p.2 Option #1(y.5: tobj) @"main.em":4:3
-          jump b2(y.5) @"main.em":4:3
+        b1(p.1: tobj):
+          unpack p.1 Option #1(y.2: tobj) @"main.em":4:3
+          jump b2(y.2) @"main.em":4:3
         b2(y.3: tobj):
           let z.4: tobj = con Option #1(y.3) @"main.em":6:5
           return z.4 @"main.em":7:5

@@ -179,11 +179,11 @@ entry entry$main
 fn entry$main() -> unit {
   return ()
 }
-yields fn f(b.0: tobj, w.5: evv) -> tobj {
-  let ev.1: ev lin = evidence Land((), w.5) [&land$entry]
-  let x.2: tobj = yields apply b.0(()) prompt ev.1
-  let r.3: tobj = call prompt$(ev.1, x.2)
-  return r.3
+yields fn f(b.0: tobj, w.1: evv) -> tobj {
+  let ev.2: ev lin = evidence Land((), w.1) [&land$entry]
+  let x.3: tobj = yields apply b.0(()) prompt ev.2
+  let r.4: tobj = call prompt$(ev.2, x.3)
+  return r.4
 }
 yields fn prompt$(ev.0: ev lin, x.1: tobj poly) -> tobj poly {
   let u.2: unit = drop ev.0
@@ -196,7 +196,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
 ";
     assert_eq!(
         points_of(text, "f"),
-        [point(0, 1, &[(1, 1)], Some(1)), point(0, 2, &[], None)]
+        [point(0, 1, &[(2, 1)], Some(2)), point(0, 2, &[], None)]
     );
 }
 
@@ -205,13 +205,13 @@ fn clause_call_is_a_point() {
     let text = "\
 effect Ask { ask(unit) -> tobj }
 entry f
-fn f(k.2: obj) -> obj {
-  let x.3: tobj = clause Ask.ask(())
-  decref x.3
-  return k.2
+fn f(k.0: obj) -> obj {
+  let x.1: tobj = clause Ask.ask(())
+  decref x.1
+  return k.0
 }
 ";
-    assert_eq!(points_of(text, "f"), [point(0, 0, &[(2, 1)], None)]);
+    assert_eq!(points_of(text, "f"), [point(0, 0, &[(0, 1)], None)]);
 }
 
 /// 所有の段のverifierが拒む関数は、自分の表を持たない。`Trusted::new`はその誤りでプログラムを断り、

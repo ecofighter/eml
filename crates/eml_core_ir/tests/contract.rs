@@ -37,12 +37,12 @@ fn a_returned_match_value_becomes_tail_calls_in_each_arm() {
     let text = text.as_str();
     insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Contract), "h"), @"
     fn h(o.0: tobj) -> int {
-      switch o.0 Option { #0 -> b1, #1(v.5: tobj) -> b2 }
+      switch o.0 Option { #0 -> b1, #1(v.1: tobj) -> b2 }
     b1:
       tail call g(0)
     b2:
-      let v.1: int = unbox v.5
-      tail call f(v.1)
+      let v.2: int = unbox v.1
+      tail call f(v.2)
     }
     ");
 }
@@ -56,8 +56,8 @@ fn returning_a_field_of_a_call_result_is_not_a_tail_call() {
     let text = text.as_str();
     insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Contract), "first"), @"
     fn first(x.0: int) -> int {
-      let (t.0.4: int, t.1.5: int) = call split(x.0)
-      return t.0.4
+      let (t.0.1: int, t.1.2: int) = call split(x.0)
+      return t.0.1
     }
     ");
 }
@@ -82,11 +82,11 @@ fn calls_in_tail_position_are_tail_calls() {
     ");
     insta::assert_snapshot!(function(&shown, "call_twice"), @"
     fn call_twice(f.0: tobj, x.1: int) -> int {
-      let x.4: tobj = box x.1
-      let t.5: tobj = apply f.0(x.4)
-      let t.6: tobj = apply f.0(t.5)
-      let t.3: int = unbox t.6
-      return t.3
+      let x.2: tobj = box x.1
+      let t.3: tobj = apply f.0(x.2)
+      let t.4: tobj = apply f.0(t.3)
+      let t.5: int = unbox t.4
+      return t.5
     }
     ");
 }

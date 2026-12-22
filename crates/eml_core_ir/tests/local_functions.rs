@@ -380,7 +380,103 @@ fn normalized_std(shown: &str) -> String {
 fn std_public_functions_keep_their_lir() {
     let shown = lir_text(STD_PROGRAM, eml_lir::Pass::Perceus);
     insta::assert_snapshot!(normalized_std(&shown), @r#"
-    fn "F0"($0.0: tobj, $1.1: tobj) -> tobj {
+    fn "F0"(p.0: tobj, xs.1: tobj) -> tobj {
+      tail call "F1"(p.0, #0, xs.1)
+    }
+    fn "F1"(p.0: tobj, acc.1: tobj, ys.2: tobj) -> tobj {
+      switch ys.2 core.Prelude.List { #0 -> b1, #1(x.3: tobj, rest.4: tobj) -> b2 }
+    b1:
+      decref p.0
+      decref ys.2
+      tail call "F2"(#0, acc.1)
+    b2:
+      release ys.2 core.Prelude.List #1(x.3, rest.4)
+      dup p.0
+      dup x.3
+      let t.5: tobj = apply p.0(x.3)
+      let t.6: enum = unbox t.5
+      decref t.5
+      switch t.6 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b3:
+      decref x.3
+      tail call "F1"(p.0, acc.1, rest.4)
+    b4:
+      let d.7: tobj = con core.Prelude.List #1(x.3, acc.1)
+      tail call "F1"(p.0, d.7, rest.4)
+    }
+    fn "F3"(f.0: tobj, xs.1: tobj) -> tobj {
+      tail call "F4"(f.0, #0, xs.1)
+    }
+    fn "F4"(f.0: tobj, acc.1: tobj, ys.2: tobj) -> tobj {
+      switch ys.2 core.Prelude.List { #0 -> b1, #1(x.3: tobj, rest.4: tobj) -> b2 }
+    b1:
+      decref f.0
+      decref ys.2
+      tail call "F2"(#0, acc.1)
+    b2:
+      release ys.2 core.Prelude.List #1(x.3, rest.4)
+      dup f.0
+      let t.5: tobj = apply f.0(x.3)
+      switch t.5 core.Prelude.Option { #0 -> b3, #1(y.6: tobj) -> b4 }
+    b3:
+      decref t.5
+      tail call "F4"(f.0, acc.1, rest.4)
+    b4:
+      release t.5 core.Prelude.Option #1(y.6)
+      let d.7: tobj = con core.Prelude.List #1(y.6, acc.1)
+      tail call "F4"(f.0, d.7, rest.4)
+    }
+    fn "F5"(borrowed xs.0: tobj) -> int {
+      tail call "F6"(0, xs.0)
+    }
+    fn "F6"(n.0: int, borrowed ys.1: tobj) -> int {
+      switch ys.1 core.Prelude.List { #0 -> b1, #1(x.2: tobj, rest.3: tobj) -> b2 }
+    b1:
+      return n.0
+    b2:
+      let t.4: int = extern "core.Prelude.Num Int.+"(n.0, 1)
+      tail call "F6"(t.4, rest.3)
+    }
+    fn "F7"(xs.0: tobj) -> tobj {
+      let r.1: int = call "F5"(xs.0)
+      decref xs.0
+      let r.2: tobj = box r.1
+      return r.2
+    }
+    fn "F8"(borrowed xs.0: tobj) -> int {
+      tail call "F9"(0, xs.0)
+    }
+    fn "F9"(n.0: int, borrowed ys.1: tobj) -> int {
+      switch ys.1 core.Prelude.List { #0 -> b1, #1(x.2: obj, rest.3: tobj) -> b2 }
+    b1:
+      return n.0
+    b2:
+      let t.4: int = extern "core.Prelude.Num Int.+"(n.0, 1)
+      tail call "F9"(t.4, rest.3)
+    }
+    fn "F10"(xs.0: tobj) -> tobj {
+      let r.1: int = call "F8"(xs.0)
+      decref xs.0
+      let r.2: tobj = box r.1
+      return r.2
+    }
+    fn "F11"(f.0: tobj, xs.1: tobj) -> tobj {
+      tail call "F12"(f.0, #0, xs.1)
+    }
+    fn "F12"(f.0: tobj, acc.1: tobj, ys.2: tobj) -> tobj {
+      switch ys.2 core.Prelude.List { #0 -> b1, #1(x.3: tobj, rest.4: tobj) -> b2 }
+    b1:
+      decref f.0
+      decref ys.2
+      tail call "F2"(#0, acc.1)
+    b2:
+      release ys.2 core.Prelude.List #1(x.3, rest.4)
+      dup f.0
+      let t.5: tobj = apply f.0(x.3)
+      let d.6: tobj = con core.Prelude.List #1(t.5, acc.1)
+      tail call "F12"(f.0, d.6, rest.4)
+    }
+    fn "F2"($0.0: tobj, $1.1: tobj) -> tobj {
       switch $1.1 core.Prelude.List { #0 -> b1, #1(x.2: tobj, rest.3: tobj) -> b2 }
     b1:
       decref $1.1
@@ -388,9 +484,9 @@ fn std_public_functions_keep_their_lir() {
     b2:
       release $1.1 core.Prelude.List #1(x.2, rest.3)
       let d.4: tobj = con core.Prelude.List #1(x.2, $0.0)
-      tail call "F0"(d.4, rest.3)
+      tail call "F2"(d.4, rest.3)
     }
-    fn "F1"($0.0: tobj, $1.1: tobj) -> tobj {
+    fn "F13"($0.0: tobj, $1.1: tobj) -> tobj {
       switch $1.1 core.Prelude.List { #0 -> b1, #1(x.2: obj, rest.3: tobj) -> b2 }
     b1:
       decref $1.1
@@ -398,38 +494,7 @@ fn std_public_functions_keep_their_lir() {
     b2:
       release $1.1 core.Prelude.List #1(x.2, rest.3)
       let d.4: tobj = con core.Prelude.List #1(x.2, $0.0)
-      tail call "F1"(d.4, rest.3)
-    }
-    fn "F2"(borrowed xs.0: tobj) -> int {
-      tail call "F3"(0, xs.0)
-    }
-    fn "F4"(borrowed xs.0: tobj) -> int {
-      tail call "F5"(0, xs.0)
-    }
-    fn "F6"(f.0: tobj, xs.1: tobj) -> tobj {
-      tail call "F7"(f.0, #0, xs.1)
-    }
-    fn "F8"(p.0: tobj, xs.1: tobj) -> tobj {
-      tail call "F9"(p.0, #0, xs.1)
-    }
-    fn "F10"(f.0: tobj, xs.1: tobj) -> tobj {
-      tail call "F11"(f.0, #0, xs.1)
-    }
-    fn F12(borrowed prefix.0: obj, borrowed s.1: obj) -> enum {
-      let t.2: int = extern std.String.byte_length(prefix.0)
-      let t.3: enum = extern "core.Prelude.Ord Int.>="(0, 0)
-      switch t.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
-    b1:
-      return #0
-    b2:
-      let t.4: int = extern "core.Prelude.Num Int.+"(0, t.2)
-      let t.5: int = extern std.String.byte_length(s.1)
-      let t.6: enum = extern "core.Prelude.Ord Int.<="(t.4, t.5)
-      switch t.6 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
-    b3:
-      return #0
-    b4:
-      tail call F13(prefix.0, s.1, 0, t.2, 0)
+      tail call "F13"(d.4, rest.3)
     }
     fn F14(borrowed suffix.0: obj, borrowed s.1: obj) -> enum {
       let t.2: int = extern std.String.byte_length(s.1)
@@ -448,24 +513,16 @@ fn std_public_functions_keep_their_lir() {
     b3:
       return #0
     b4:
-      tail call F13(suffix.0, s.1, t.4, t.5, 0)
+      tail call F15(suffix.0, s.1, t.4, t.5, 0)
     }
-    fn F15(borrowed sep.0: obj, s.1: obj) -> tobj {
-      let t.2: int = extern std.String.byte_length(sep.0)
-      let t.3: enum = extern "core.Prelude.Eq Int.=="(t.2, 0)
-      switch t.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
-    b1:
-      let r.4: tobj = call F16(sep.0, s.1, 0, #0)
+    fn F16(suffix.0: obj, s.1: obj) -> tobj {
+      let r.2: enum = call F14(suffix.0, s.1)
+      decref suffix.0
       decref s.1
-      return r.4
-    b2:
-      let d.5: tobj = con core.Prelude.List #1(s.1, #0)
-      return d.5
+      let r.3: tobj = box r.2
+      return r.3
     }
-    fn F17(borrowed s.0: obj) -> tobj {
-      tail call F18(s.0, 0, #0)
-    }
-    fn F19(sep.0: obj, xs.1: tobj) -> obj {
+    fn F17(sep.0: obj, xs.1: tobj) -> obj {
       switch xs.1 core.Prelude.List { #0 -> b1, #1(x.2: obj, rest.3: tobj) -> b2 }
     b1:
       decref sep.0
@@ -474,16 +531,153 @@ fn std_public_functions_keep_their_lir() {
       return s.4
     b2:
       release xs.1 core.Prelude.List #1(x.2, rest.3)
-      tail call F20(sep.0, x.2, rest.3)
+      tail call F18(sep.0, x.2, rest.3)
     }
-    fn F21(borrowed s.0: obj) -> obj {
-      let t.1: int = extern std.String.byte_length(s.0)
-      let t.2: int = call F22(s.0, t.1, 0)
-      let t.3: int = call F23(s.0, t.2, t.1)
-      let t.4: obj = extern std.String.slice(t.2, t.3, s.0)
-      return t.4
+    fn F18(sep.0: obj, acc.1: obj, ys.2: tobj) -> obj {
+      switch ys.2 core.Prelude.List { #0 -> b1, #1(x.3: obj, rest.4: tobj) -> b2 }
+    b1:
+      decref sep.0
+      decref ys.2
+      return acc.1
+    b2:
+      dup sep.0
+      let t.5: obj = extern core.Prelude.++(acc.1, sep.0)
+      release ys.2 core.Prelude.List #1(x.3, rest.4)
+      let t.6: obj = extern core.Prelude.++(t.5, x.3)
+      tail call F18(sep.0, t.6, rest.4)
     }
-    fn F24(borrowed s.0: obj) -> tobj {
+    fn F19(borrowed s.0: obj) -> tobj {
+      tail call F20(s.0, 0, #0)
+    }
+    fn F20(borrowed s.0: obj, at.1: int, acc.2: tobj) -> tobj {
+      let t.3: int = extern std.String.byte_length(s.0)
+      let t.4: enum = extern "core.Prelude.Ord Int.>="(at.1, t.3)
+      switch t.4 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      let s.5: obj = const "\n"
+      let t.6: int = extern std.String.find_from(s.5, at.1, s.0)
+      decref s.5
+      let t.7: enum = extern "core.Prelude.Ord Int.<"(t.6, 0)
+      switch t.7 core.Prelude.Bool { #0 -> b3, #1 -> b10 }
+    b2:
+      tail call "F13"(#0, acc.2)
+    b3:
+      let t.8: int = extern "core.Prelude.Num Int.+"(t.6, 1)
+      let t.9: obj = extern std.String.slice(at.1, t.6, s.0)
+      let t.10: int = extern std.String.byte_length(t.9)
+      let t.11: enum = extern "core.Prelude.Ord Int.>"(t.10, 0)
+      switch t.11 core.Prelude.Bool { #0 -> b4, #1 -> b5 }
+    b4:
+      jump b8()
+    b5:
+      let t.12: int = extern "core.Prelude.Num Int.-"(t.10, 1)
+      let t.13: int = extern std.String.byte_at(t.12, t.9)
+      let t.14: enum = extern "core.Prelude.Eq Byte.=="(t.13, 13)
+      switch t.14 core.Prelude.Bool { #0 -> b6, #1 -> b7 }
+    b6:
+      jump b8()
+    b7:
+      let t.15: int = extern "core.Prelude.Num Int.-"(t.10, 1)
+      let t.16: obj = extern std.String.truncate(t.15, t.9)
+      jump b9(t.16)
+    b8:
+      jump b9(t.9)
+    b9(t.17: obj):
+      let d.18: tobj = con core.Prelude.List #1(t.17, acc.2)
+      tail call F20(s.0, t.8, d.18)
+    b10:
+      let t.19: obj = extern std.String.slice(at.1, t.3, s.0)
+      let d.20: tobj = con core.Prelude.List #1(t.19, acc.2)
+      tail call "F13"(#0, d.20)
+    }
+    fn F21(s.0: obj) -> tobj {
+      let r.1: tobj = call F20(s.0, 0, #0)
+      decref s.0
+      return r.1
+    }
+    fn F15(borrowed needle.0: obj, borrowed s.1: obj, at.2: int, n.3: int, i.4: int) -> enum {
+      let t.5: enum = extern "core.Prelude.Ord Int.>="(i.4, n.3)
+      switch t.5 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      let t.6: int = extern std.String.byte_at(i.4, needle.0)
+      let t.7: int = extern "core.Prelude.Num Int.+"(at.2, i.4)
+      let t.8: int = extern std.String.byte_at(t.7, s.1)
+      let t.9: enum = extern "core.Prelude.Eq Byte.=="(t.6, t.8)
+      switch t.9 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b2:
+      return #1
+    b3:
+      return #0
+    b4:
+      let t.10: int = extern "core.Prelude.Num Int.+"(i.4, 1)
+      tail call F15(needle.0, s.1, at.2, n.3, t.10)
+    }
+    fn F22(borrowed sep.0: obj, s.1: obj) -> tobj {
+      let t.2: int = extern std.String.byte_length(sep.0)
+      let t.3: enum = extern "core.Prelude.Eq Int.=="(t.2, 0)
+      switch t.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      let r.4: tobj = call F23(sep.0, s.1, 0, #0)
+      decref s.1
+      return r.4
+    b2:
+      let d.5: tobj = con core.Prelude.List #1(s.1, #0)
+      return d.5
+    }
+    fn F23(borrowed sep.0: obj, borrowed s.1: obj, at.2: int, acc.3: tobj) -> tobj {
+      let t.4: int = extern std.String.find_from(sep.0, at.2, s.1)
+      let t.5: enum = extern "core.Prelude.Ord Int.<"(t.4, 0)
+      switch t.5 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      let t.6: int = extern std.String.byte_length(sep.0)
+      let t.7: int = extern "core.Prelude.Num Int.+"(t.4, t.6)
+      let t.8: obj = extern std.String.slice(at.2, t.4, s.1)
+      let d.9: tobj = con core.Prelude.List #1(t.8, acc.3)
+      tail call F23(sep.0, s.1, t.7, d.9)
+    b2:
+      let t.10: int = extern std.String.byte_length(s.1)
+      let t.11: obj = extern std.String.slice(at.2, t.10, s.1)
+      let d.12: tobj = con core.Prelude.List #1(t.11, acc.3)
+      tail call "F13"(#0, d.12)
+    }
+    fn F24(sep.0: obj, s.1: obj) -> tobj {
+      let t.2: int = extern std.String.byte_length(sep.0)
+      let t.3: enum = extern "core.Prelude.Eq Int.=="(t.2, 0)
+      switch t.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      let r.4: tobj = call F23(sep.0, s.1, 0, #0)
+      decref sep.0
+      decref s.1
+      return r.4
+    b2:
+      decref sep.0
+      let d.5: tobj = con core.Prelude.List #1(s.1, #0)
+      return d.5
+    }
+    fn F25(borrowed prefix.0: obj, borrowed s.1: obj) -> enum {
+      let t.2: int = extern std.String.byte_length(prefix.0)
+      let t.3: enum = extern "core.Prelude.Ord Int.>="(0, 0)
+      switch t.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      return #0
+    b2:
+      let t.4: int = extern "core.Prelude.Num Int.+"(0, t.2)
+      let t.5: int = extern std.String.byte_length(s.1)
+      let t.6: enum = extern "core.Prelude.Ord Int.<="(t.4, t.5)
+      switch t.6 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b3:
+      return #0
+    b4:
+      tail call F15(prefix.0, s.1, 0, t.2, 0)
+    }
+    fn F26(prefix.0: obj, s.1: obj) -> tobj {
+      let r.2: enum = call F25(prefix.0, s.1)
+      decref prefix.0
+      decref s.1
+      let r.3: tobj = box r.2
+      return r.3
+    }
+    fn F27(borrowed s.0: obj) -> tobj {
       let t.1: int = extern std.String.byte_length(s.0)
       let t.2: enum = extern "core.Prelude.Ord Int.>"(t.1, 0)
       switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
@@ -519,226 +713,11 @@ fn std_public_functions_keep_their_lir() {
       let t.11: enum = extern "core.Prelude.Ord Int.>="(t.9, t.1)
       switch t.11 core.Prelude.Bool { #0 -> b13, #1 -> b14 }
     b13:
-      tail call F25(s.0, t.1, t.10, t.9, t.5, 0)
+      tail call F28(s.0, t.1, t.10, t.9, t.5, 0)
     b14:
       return #0
     }
-    fn "F3"(n.0: int, borrowed ys.1: tobj) -> int {
-      switch ys.1 core.Prelude.List { #0 -> b1, #1(x.2: tobj, rest.3: tobj) -> b2 }
-    b1:
-      return n.0
-    b2:
-      let t.4: int = extern "core.Prelude.Num Int.+"(n.0, 1)
-      tail call "F3"(t.4, rest.3)
-    }
-    fn "F5"(n.0: int, borrowed ys.1: tobj) -> int {
-      switch ys.1 core.Prelude.List { #0 -> b1, #1(x.2: obj, rest.3: tobj) -> b2 }
-    b1:
-      return n.0
-    b2:
-      let t.4: int = extern "core.Prelude.Num Int.+"(n.0, 1)
-      tail call "F5"(t.4, rest.3)
-    }
-    fn "F7"(f.0: tobj, acc.1: tobj, ys.2: tobj) -> tobj {
-      switch ys.2 core.Prelude.List { #0 -> b1, #1(x.3: tobj, rest.4: tobj) -> b2 }
-    b1:
-      decref f.0
-      decref ys.2
-      tail call "F0"(#0, acc.1)
-    b2:
-      release ys.2 core.Prelude.List #1(x.3, rest.4)
-      dup f.0
-      let t.5: tobj = apply f.0(x.3)
-      let d.6: tobj = con core.Prelude.List #1(t.5, acc.1)
-      tail call "F7"(f.0, d.6, rest.4)
-    }
-    fn "F9"(p.0: tobj, acc.1: tobj, ys.2: tobj) -> tobj {
-      switch ys.2 core.Prelude.List { #0 -> b1, #1(x.3: tobj, rest.4: tobj) -> b2 }
-    b1:
-      decref p.0
-      decref ys.2
-      tail call "F0"(#0, acc.1)
-    b2:
-      release ys.2 core.Prelude.List #1(x.3, rest.4)
-      dup p.0
-      dup x.3
-      let t.5: tobj = apply p.0(x.3)
-      let t.6: enum = unbox t.5
-      decref t.5
-      switch t.6 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
-    b3:
-      decref x.3
-      tail call "F9"(p.0, acc.1, rest.4)
-    b4:
-      let d.7: tobj = con core.Prelude.List #1(x.3, acc.1)
-      tail call "F9"(p.0, d.7, rest.4)
-    }
-    fn "F11"(f.0: tobj, acc.1: tobj, ys.2: tobj) -> tobj {
-      switch ys.2 core.Prelude.List { #0 -> b1, #1(x.3: tobj, rest.4: tobj) -> b2 }
-    b1:
-      decref f.0
-      decref ys.2
-      tail call "F0"(#0, acc.1)
-    b2:
-      release ys.2 core.Prelude.List #1(x.3, rest.4)
-      dup f.0
-      let t.5: tobj = apply f.0(x.3)
-      switch t.5 core.Prelude.Option { #0 -> b3, #1(y.6: tobj) -> b4 }
-    b3:
-      decref t.5
-      tail call "F11"(f.0, acc.1, rest.4)
-    b4:
-      release t.5 core.Prelude.Option #1(y.6)
-      let d.7: tobj = con core.Prelude.List #1(y.6, acc.1)
-      tail call "F11"(f.0, d.7, rest.4)
-    }
-    fn F13(borrowed needle.0: obj, borrowed s.1: obj, at.2: int, n.3: int, i.4: int) -> enum {
-      let t.5: enum = extern "core.Prelude.Ord Int.>="(i.4, n.3)
-      switch t.5 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
-    b1:
-      let t.6: int = extern std.String.byte_at(i.4, needle.0)
-      let t.7: int = extern "core.Prelude.Num Int.+"(at.2, i.4)
-      let t.8: int = extern std.String.byte_at(t.7, s.1)
-      let t.9: enum = extern "core.Prelude.Eq Byte.=="(t.6, t.8)
-      switch t.9 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
-    b2:
-      return #1
-    b3:
-      return #0
-    b4:
-      let t.10: int = extern "core.Prelude.Num Int.+"(i.4, 1)
-      tail call F13(needle.0, s.1, at.2, n.3, t.10)
-    }
-    fn F16(borrowed sep.0: obj, borrowed s.1: obj, at.2: int, acc.3: tobj) -> tobj {
-      let t.4: int = extern std.String.find_from(sep.0, at.2, s.1)
-      let t.5: enum = extern "core.Prelude.Ord Int.<"(t.4, 0)
-      switch t.5 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
-    b1:
-      let t.6: int = extern std.String.byte_length(sep.0)
-      let t.7: int = extern "core.Prelude.Num Int.+"(t.4, t.6)
-      let t.8: obj = extern std.String.slice(at.2, t.4, s.1)
-      let d.9: tobj = con core.Prelude.List #1(t.8, acc.3)
-      tail call F16(sep.0, s.1, t.7, d.9)
-    b2:
-      let t.10: int = extern std.String.byte_length(s.1)
-      let t.11: obj = extern std.String.slice(at.2, t.10, s.1)
-      let d.12: tobj = con core.Prelude.List #1(t.11, acc.3)
-      tail call "F1"(#0, d.12)
-    }
-    fn F18(borrowed s.0: obj, at.1: int, acc.2: tobj) -> tobj {
-      let t.3: int = extern std.String.byte_length(s.0)
-      let t.4: enum = extern "core.Prelude.Ord Int.>="(at.1, t.3)
-      switch t.4 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
-    b1:
-      let s.5: obj = const "\n"
-      let t.6: int = extern std.String.find_from(s.5, at.1, s.0)
-      decref s.5
-      let t.7: enum = extern "core.Prelude.Ord Int.<"(t.6, 0)
-      switch t.7 core.Prelude.Bool { #0 -> b3, #1 -> b10 }
-    b2:
-      tail call "F1"(#0, acc.2)
-    b3:
-      let t.8: int = extern "core.Prelude.Num Int.+"(t.6, 1)
-      let t.9: obj = extern std.String.slice(at.1, t.6, s.0)
-      let t.10: int = extern std.String.byte_length(t.9)
-      let t.11: enum = extern "core.Prelude.Ord Int.>"(t.10, 0)
-      switch t.11 core.Prelude.Bool { #0 -> b4, #1 -> b5 }
-    b4:
-      jump b8()
-    b5:
-      let t.12: int = extern "core.Prelude.Num Int.-"(t.10, 1)
-      let t.13: int = extern std.String.byte_at(t.12, t.9)
-      let t.14: enum = extern "core.Prelude.Eq Byte.=="(t.13, 13)
-      switch t.14 core.Prelude.Bool { #0 -> b6, #1 -> b7 }
-    b6:
-      jump b8()
-    b7:
-      let t.15: int = extern "core.Prelude.Num Int.-"(t.10, 1)
-      let t.16: obj = extern std.String.truncate(t.15, t.9)
-      jump b9(t.16)
-    b8:
-      jump b9(t.9)
-    b9(t.17: obj):
-      let d.18: tobj = con core.Prelude.List #1(t.17, acc.2)
-      tail call F18(s.0, t.8, d.18)
-    b10:
-      let t.19: obj = extern std.String.slice(at.1, t.3, s.0)
-      let d.20: tobj = con core.Prelude.List #1(t.19, acc.2)
-      tail call "F1"(#0, d.20)
-    }
-    fn F20(sep.0: obj, acc.1: obj, ys.2: tobj) -> obj {
-      switch ys.2 core.Prelude.List { #0 -> b1, #1(x.3: obj, rest.4: tobj) -> b2 }
-    b1:
-      decref sep.0
-      decref ys.2
-      return acc.1
-    b2:
-      dup sep.0
-      let t.5: obj = extern core.Prelude.++(acc.1, sep.0)
-      release ys.2 core.Prelude.List #1(x.3, rest.4)
-      let t.6: obj = extern core.Prelude.++(t.5, x.3)
-      tail call F20(sep.0, t.6, rest.4)
-    }
-    fn F22(borrowed s.0: obj, len.1: int, i.2: int) -> int {
-      let t.3: enum = extern "core.Prelude.Ord Int.<"(i.2, len.1)
-      switch t.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
-    b1:
-      jump b10()
-    b2:
-      let t.4: int = extern std.String.byte_at(i.2, s.0)
-      let t.5: enum = extern "core.Prelude.Eq Byte.=="(t.4, 32)
-      switch t.5 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
-    b3:
-      let t.6: enum = extern "core.Prelude.Ord Byte.>="(t.4, 9)
-      switch t.6 core.Prelude.Bool { #0 -> b5, #1 -> b6 }
-    b4:
-      jump b9()
-    b5:
-      jump b10()
-    b6:
-      let t.7: enum = extern "core.Prelude.Ord Byte.<="(t.4, 13)
-      switch t.7 core.Prelude.Bool { #0 -> b7, #1 -> b8 }
-    b7:
-      jump b10()
-    b8:
-      jump b9()
-    b9:
-      let t.8: int = extern "core.Prelude.Num Int.+"(i.2, 1)
-      tail call F22(s.0, len.1, t.8)
-    b10:
-      return i.2
-    }
-    fn F23(borrowed s.0: obj, start.1: int, stop.2: int) -> int {
-      let t.3: enum = extern "core.Prelude.Ord Int.>"(stop.2, start.1)
-      switch t.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
-    b1:
-      jump b10()
-    b2:
-      let t.4: int = extern "core.Prelude.Num Int.-"(stop.2, 1)
-      let t.5: int = extern std.String.byte_at(t.4, s.0)
-      let t.6: enum = extern "core.Prelude.Eq Byte.=="(t.5, 32)
-      switch t.6 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
-    b3:
-      let t.7: enum = extern "core.Prelude.Ord Byte.>="(t.5, 9)
-      switch t.7 core.Prelude.Bool { #0 -> b5, #1 -> b6 }
-    b4:
-      jump b9()
-    b5:
-      jump b10()
-    b6:
-      let t.8: enum = extern "core.Prelude.Ord Byte.<="(t.5, 13)
-      switch t.8 core.Prelude.Bool { #0 -> b7, #1 -> b8 }
-    b7:
-      jump b10()
-    b8:
-      jump b9()
-    b9:
-      let t.9: int = extern "core.Prelude.Num Int.-"(stop.2, 1)
-      tail call F23(s.0, start.1, t.9)
-    b10:
-      return stop.2
-    }
-    fn F25(borrowed s.0: obj, len.1: int, min_int.2: int, i.3: int, negative.4: enum, acc.5: int) -> tobj {
+    fn F28(borrowed s.0: obj, len.1: int, min_int.2: int, i.3: int, negative.4: enum, acc.5: int) -> tobj {
       let t.6: enum = extern "core.Prelude.Ord Int.>="(i.3, len.1)
       switch t.6 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
@@ -781,64 +760,11 @@ fn std_public_functions_keep_their_lir() {
       let t.21: int = extern "core.Prelude.Num Int.+"(i.3, 1)
       let t.22: int = extern "core.Prelude.Num Int.*"(acc.5, 10)
       let t.23: int = extern "core.Prelude.Num Int.-"(t.22, t.9)
-      tail call F25(s.0, len.1, min_int.2, t.21, negative.4, t.23)
+      tail call F28(s.0, len.1, min_int.2, t.21, negative.4, t.23)
     b13:
       return #0
     }
-    fn "F26"(xs.0: tobj) -> tobj {
-      let r.1: int = call "F2"(xs.0)
-      decref xs.0
-      let r.2: tobj = box r.1
-      return r.2
-    }
-    fn "F27"(xs.0: tobj) -> tobj {
-      let r.1: int = call "F4"(xs.0)
-      decref xs.0
-      let r.2: tobj = box r.1
-      return r.2
-    }
-    fn F28(prefix.0: obj, s.1: obj) -> tobj {
-      let r.2: enum = call F12(prefix.0, s.1)
-      decref prefix.0
-      decref s.1
-      let r.3: tobj = box r.2
-      return r.3
-    }
-    fn F29(suffix.0: obj, s.1: obj) -> tobj {
-      let r.2: enum = call F14(suffix.0, s.1)
-      decref suffix.0
-      decref s.1
-      let r.3: tobj = box r.2
-      return r.3
-    }
-    fn F30(sep.0: obj, s.1: obj) -> tobj {
-      let t.2: int = extern std.String.byte_length(sep.0)
-      let t.3: enum = extern "core.Prelude.Eq Int.=="(t.2, 0)
-      switch t.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
-    b1:
-      let r.4: tobj = call F16(sep.0, s.1, 0, #0)
-      decref sep.0
-      decref s.1
-      return r.4
-    b2:
-      decref sep.0
-      let d.5: tobj = con core.Prelude.List #1(s.1, #0)
-      return d.5
-    }
-    fn F31(s.0: obj) -> tobj {
-      let r.1: tobj = call F18(s.0, 0, #0)
-      decref s.0
-      return r.1
-    }
-    fn F32(s.0: obj) -> obj {
-      let t.1: int = extern std.String.byte_length(s.0)
-      let t.2: int = call F22(s.0, t.1, 0)
-      let t.3: int = call F23(s.0, t.2, t.1)
-      let t.4: obj = extern std.String.slice(t.2, t.3, s.0)
-      decref s.0
-      return t.4
-    }
-    fn F33(s.0: obj) -> tobj {
+    fn F29(s.0: obj) -> tobj {
       let t.1: int = extern std.String.byte_length(s.0)
       let t.2: enum = extern "core.Prelude.Ord Int.>"(t.1, 0)
       switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
@@ -874,12 +800,86 @@ fn std_public_functions_keep_their_lir() {
       let t.11: enum = extern "core.Prelude.Ord Int.>="(t.9, t.1)
       switch t.11 core.Prelude.Bool { #0 -> b13, #1 -> b14 }
     b13:
-      let r.12: tobj = call F25(s.0, t.1, t.10, t.9, t.5, 0)
+      let r.12: tobj = call F28(s.0, t.1, t.10, t.9, t.5, 0)
       decref s.0
       return r.12
     b14:
       decref s.0
       return #0
+    }
+    fn F30(borrowed s.0: obj) -> obj {
+      let t.1: int = extern std.String.byte_length(s.0)
+      let t.2: int = call F31(s.0, t.1, 0)
+      let t.3: int = call F32(s.0, t.2, t.1)
+      let t.4: obj = extern std.String.slice(t.2, t.3, s.0)
+      return t.4
+    }
+    fn F31(borrowed s.0: obj, len.1: int, i.2: int) -> int {
+      let t.3: enum = extern "core.Prelude.Ord Int.<"(i.2, len.1)
+      switch t.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      jump b10()
+    b2:
+      let t.4: int = extern std.String.byte_at(i.2, s.0)
+      let t.5: enum = extern "core.Prelude.Eq Byte.=="(t.4, 32)
+      switch t.5 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b3:
+      let t.6: enum = extern "core.Prelude.Ord Byte.>="(t.4, 9)
+      switch t.6 core.Prelude.Bool { #0 -> b5, #1 -> b6 }
+    b4:
+      jump b9()
+    b5:
+      jump b10()
+    b6:
+      let t.7: enum = extern "core.Prelude.Ord Byte.<="(t.4, 13)
+      switch t.7 core.Prelude.Bool { #0 -> b7, #1 -> b8 }
+    b7:
+      jump b10()
+    b8:
+      jump b9()
+    b9:
+      let t.8: int = extern "core.Prelude.Num Int.+"(i.2, 1)
+      tail call F31(s.0, len.1, t.8)
+    b10:
+      return i.2
+    }
+    fn F32(borrowed s.0: obj, start.1: int, stop.2: int) -> int {
+      let t.3: enum = extern "core.Prelude.Ord Int.>"(stop.2, start.1)
+      switch t.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      jump b10()
+    b2:
+      let t.4: int = extern "core.Prelude.Num Int.-"(stop.2, 1)
+      let t.5: int = extern std.String.byte_at(t.4, s.0)
+      let t.6: enum = extern "core.Prelude.Eq Byte.=="(t.5, 32)
+      switch t.6 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b3:
+      let t.7: enum = extern "core.Prelude.Ord Byte.>="(t.5, 9)
+      switch t.7 core.Prelude.Bool { #0 -> b5, #1 -> b6 }
+    b4:
+      jump b9()
+    b5:
+      jump b10()
+    b6:
+      let t.8: enum = extern "core.Prelude.Ord Byte.<="(t.5, 13)
+      switch t.8 core.Prelude.Bool { #0 -> b7, #1 -> b8 }
+    b7:
+      jump b10()
+    b8:
+      jump b9()
+    b9:
+      let t.9: int = extern "core.Prelude.Num Int.-"(stop.2, 1)
+      tail call F32(s.0, start.1, t.9)
+    b10:
+      return stop.2
+    }
+    fn F33(s.0: obj) -> obj {
+      let t.1: int = extern std.String.byte_length(s.0)
+      let t.2: int = call F31(s.0, t.1, 0)
+      let t.3: int = call F32(s.0, t.2, t.1)
+      let t.4: obj = extern std.String.slice(t.2, t.3, s.0)
+      decref s.0
+      return t.4
     }
     "#);
 }

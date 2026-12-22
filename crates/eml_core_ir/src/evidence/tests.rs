@@ -82,11 +82,29 @@ fn helpers_have_their_final_form() {
     insta::assert_snapshot!(shown(&program), @r#"
     effect State { get(unit) -> tobj }
     entry main
+    yields fn id$(x.0: tobj poly) -> tobj poly {
+      return x.0
+    }
     fn main() -> unit {
       return ()
     }
-    yields fn id$(x.0: tobj poly) -> tobj poly {
-      return x.0
+    yields fn "mask$[State]"(k.0: tobj poly, v.1: tobj poly) -> tobj poly {
+      let w.2: evv = prim evv_get()
+      let m.3: evv = prim evv_mask[State](w.2)
+      let u.4: unit = prim evv_set(m.3)
+      let r.5: tobj poly = yields apply k.0(v.1)
+      let y.6: int = prim yielding()
+      switch y.6 { 0 -> b2, _ -> b1 }
+    b1:
+      let u.7: unit = drop r.5
+      let k.8: tobj poly = prim yield_cont_take()
+      let k.9: tobj poly = closure "mask$[State]"(k.8)
+      let u.10: unit = prim yield_cont_set(k.9)
+      let d.11: obj poly = prim dummy()
+      return d.11
+    b2:
+      let u.12: unit = prim evv_set(w.2)
+      return r.5
     }
     yields fn prompt$(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
       let w.3: evv = prim ev_take_evv(ev.0)
@@ -136,24 +154,6 @@ fn helpers_have_their_final_form() {
     }
     yields fn rewind$(h.0: rev, ret.1: tobj poly, s.2: tobj poly, k.3: tobj poly, v.4: tobj poly) -> tobj poly {
       let r.5: tobj poly = call resume$(h.0, ret.1, k.3, v.4, s.2)
-      return r.5
-    }
-    yields fn "mask$[State]"(k.0: tobj poly, v.1: tobj poly) -> tobj poly {
-      let w.2: evv = prim evv_get()
-      let m.3: evv = prim evv_mask[State](w.2)
-      let u.4: unit = prim evv_set(m.3)
-      let r.5: tobj poly = yields apply k.0(v.1)
-      let y.6: int = prim yielding()
-      switch y.6 { 0 -> b2, _ -> b1 }
-    b1:
-      let u.7: unit = drop r.5
-      let k.8: tobj poly = prim yield_cont_take()
-      let k.9: tobj poly = closure "mask$[State]"(k.8)
-      let u.10: unit = prim yield_cont_set(k.9)
-      let d.11: obj poly = prim dummy()
-      return d.11
-    b2:
-      let u.12: unit = prim evv_set(w.2)
       return r.5
     }
     "#);
@@ -224,28 +224,40 @@ yields fn f(a.0: int, h.1: tobj) -> int {
     insta::assert_snapshot!(shown(&program), @r#"
     effect State { get(unit) -> tobj }
     entry p
-    fn p() -> int {
-      return 2
+    yields fn compose$(k.0: tobj poly, c.1: tobj poly, x.2: tobj poly) -> tobj poly {
+      let r.3: tobj poly = yields apply k.0(x.2)
+      let y.4: int = prim yielding()
+      switch y.4 { 0 -> b2, _ -> b1 }
+    b1:
+      let u.5: unit = drop r.3
+      let k.6: tobj poly = prim yield_cont_take()
+      let k.7: tobj poly = closure compose$(k.6, c.1)
+      let u.8: unit = prim yield_cont_set(k.7)
+      let d.9: obj poly = prim dummy()
+      return d.9
+    b2:
+      let t.10: tobj poly = yields apply c.1(r.3)
+      return t.10
     }
     yields fn f(a.0: int, h.1: tobj) -> int {
       let w.2: tobj = prim evv_get()
       let m.3: tobj = prim evv_mask[State](w.2)
       let u.4: unit = prim evv_set(m.3)
       let x.5: int = call p()
-      let y.9: int = prim yielding()
-      switch y.9 { 0 -> b2, _ -> b1 }
+      let y.6: int = prim yielding()
+      switch y.6 { 0 -> b2, _ -> b1 }
     b1:
-      let k.10: tobj poly = prim yield_cont_take()
-      let k.11: tobj poly = closure "mask$[State]"(k.10)
-      let c.12: tobj = closure f$k0(a.0, h.1)
-      let k.13: tobj poly = closure compose$(k.11, c.12)
-      let u.14: unit = prim yield_cont_set(k.13)
+      let k.7: tobj poly = prim yield_cont_take()
+      let k.8: tobj poly = closure "mask$[State]"(k.7)
+      let c.9: tobj = closure f$k0(a.0, h.1)
+      let k.10: tobj poly = closure compose$(k.8, c.9)
+      let u.11: unit = prim yield_cont_set(k.10)
       return 0
     b2:
-      let u.6: unit = prim evv_set(w.2)
-      let r.7: tobj = yields apply h.1(())
-      let s.8: int = extern "core.Prelude.Num Int.+"(x.5, a.0)
-      return s.8
+      let u.12: unit = prim evv_set(w.2)
+      let r.13: tobj = yields apply h.1(())
+      let s.14: int = extern "core.Prelude.Num Int.+"(x.5, a.0)
+      return s.14
     }
     internal yields uniform from 2 fn f$k0(a.0: int, h.1: tobj, x.2: int) -> int {
       let r.3: tobj = yields apply h.1(())
@@ -270,20 +282,8 @@ yields fn f(a.0: int, h.1: tobj) -> int {
       let u.12: unit = prim evv_set(w.2)
       return r.5
     }
-    yields fn compose$(k.0: tobj poly, c.1: tobj poly, x.2: tobj poly) -> tobj poly {
-      let r.3: tobj poly = yields apply k.0(x.2)
-      let y.4: int = prim yielding()
-      switch y.4 { 0 -> b2, _ -> b1 }
-    b1:
-      let u.5: unit = drop r.3
-      let k.6: tobj poly = prim yield_cont_take()
-      let k.7: tobj poly = closure compose$(k.6, c.1)
-      let u.8: unit = prim yield_cont_set(k.7)
-      let d.9: obj poly = prim dummy()
-      return d.9
-    b2:
-      let t.10: tobj poly = yields apply c.1(r.3)
-      return t.10
+    fn p() -> int {
+      return 2
     }
     "#);
 }
@@ -305,24 +305,6 @@ yields fn f() -> tobj {
     insta::assert_snapshot!(shown(&program), @"
     effect State { get(unit) -> tobj }
     entry f
-    yields fn f() -> tobj {
-      let v.2: tobj = clause State.get(())
-      let y.4: int = prim yielding()
-      switch y.4 { 0 -> b2, _ -> b1 }
-    b1:
-      let k.5: tobj poly = prim yield_cont_take()
-      let k.6: tobj poly = closure compose$(k.5, &f$k0)
-      let u.7: unit = prim yield_cont_set(k.6)
-      let d.8: obj poly = prim dummy()
-      return d.8
-    b2:
-      let w.3: tobj = clause State.get(())
-      return w.3
-    }
-    internal yields uniform from 0 fn f$k0(v.0: tobj) -> tobj {
-      let w.1: tobj = clause State.get(())
-      return w.1
-    }
     yields fn compose$(k.0: tobj poly, c.1: tobj poly, x.2: tobj poly) -> tobj poly {
       let r.3: tobj poly = yields apply k.0(x.2)
       let y.4: int = prim yielding()
@@ -337,6 +319,24 @@ yields fn f() -> tobj {
     b2:
       let t.10: tobj poly = yields apply c.1(r.3)
       return t.10
+    }
+    yields fn f() -> tobj {
+      let v.0: tobj = clause State.get(())
+      let y.1: int = prim yielding()
+      switch y.1 { 0 -> b2, _ -> b1 }
+    b1:
+      let k.2: tobj poly = prim yield_cont_take()
+      let k.3: tobj poly = closure compose$(k.2, &f$k0)
+      let u.4: unit = prim yield_cont_set(k.3)
+      let d.5: obj poly = prim dummy()
+      return d.5
+    b2:
+      let w.6: tobj = clause State.get(())
+      return w.6
+    }
+    internal yields uniform from 0 fn f$k0(v.0: tobj) -> tobj {
+      let w.1: tobj = clause State.get(())
+      return w.1
     }
     ");
 }
@@ -395,8 +395,8 @@ yields fn f() -> tobj lin {
     split_named(&mut program, "f", &Annotations::default());
     let shown = shown(&program);
     let slow = block_lines(&shown, "f", "b1");
-    assert_eq!(drops(&slow), ["v.4"], "{shown}");
-    assert!(slow[0].ends_with("= drop v.4"), "{shown}");
+    assert_eq!(drops(&slow), ["v.0"], "{shown}");
+    assert!(slow[0].ends_with("= drop v.0"), "{shown}");
     for label in ["b3", "b5"] {
         assert!(
             drops(&block_lines(&shown, "f", label)).is_empty(),

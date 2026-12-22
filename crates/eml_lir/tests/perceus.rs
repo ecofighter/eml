@@ -289,6 +289,9 @@ fn k(a.0: int) -> int {
     insta::assert_snapshot!(perceus_text(text), @r#"
     layout Option { None, Some(tobj) }
     entry keep
+    fn k(a.0: int) -> int {
+      return a.0
+    }
     fn keep(o.0: tobj) -> obj {
       switch o.0 Option { #0 -> b1, #1(s.1: obj) -> b2 }
     b1:
@@ -299,9 +302,6 @@ fn k(a.0: int) -> int {
       release o.0 Option #1(s.1)
       let n.3: int = call k(1)
       return s.1
-    }
-    fn k(a.0: int) -> int {
-      return a.0
     }
     "#);
 }
@@ -321,14 +321,14 @@ fn echo(s.0: obj) -> obj {
 ";
     insta::assert_snapshot!(perceus_text(text), @r#"
     entry run
+    fn echo(s.0: obj) -> obj {
+      return s.0
+    }
     fn run(s.0: obj, n.1: int) -> int {
       let r.2: obj = call echo(s.0)
       decref r.2
       let m.3: int = extern "core.Prelude.Num Int.+"(n.1, 1)
       return m.3
-    }
-    fn echo(s.0: obj) -> obj {
-      return s.0
     }
     "#);
 }
@@ -387,9 +387,9 @@ b5(x.5: obj):
 }
 ";
     insta::assert_snapshot!(perceus_text(text), @r#"
+    layout (,) { (,)(tobj, tobj) }
     layout Option { None, Some(tobj) }
     layout core.Prelude.Bool { False, True }
-    layout (,) { (,)(tobj, tobj) }
     entry pair
     fn pair(o.0: tobj, c.1: enum) -> obj {
       switch o.0 Option { #0 -> b1, #1(v.2: obj) -> b2 }
@@ -556,8 +556,8 @@ b2:
 }
 ";
     insta::assert_snapshot!(perceus_text(text), @"
-    layout Option { None, Some(tobj) }
     layout (,) { (,)(tobj, tobj) }
+    layout Option { None, Some(tobj) }
     entry f
     fn f(o.0: tobj, y.1: obj) -> obj {
       switch o.0 Option { #0 -> b1, #1(s.2: obj) -> b2 }
@@ -687,8 +687,8 @@ b4:
     );
     assert!(!shown.contains("dup x.2"), "{shown}");
     insta::assert_snapshot!(shown, @"
-    layout core.Prelude.Bool { False, True }
     layout Option { None, Some(tobj) }
+    layout core.Prelude.Bool { False, True }
     entry f
     fn f(o.0: tobj, c.1: enum) -> tobj {
       switch o.0 Option { #0 -> b1, #1(x.2: tobj) -> b2 }
@@ -760,15 +760,15 @@ fn live_owner(p.0: obj) -> obj {
     insta::assert_snapshot!(shown, @"
     layout Pair { Pair(obj, obj) }
     entry g
-    fn g(s.0: obj) -> obj {
-      return s.0
-    }
     fn dead_owner(p.0: obj) -> obj {
       unpack p.0 Pair #0(a.1: obj, b.2: obj)
       release p.0 Pair #0(a.1, b.2)
       let r.3: obj = call g(a.1)
       decref r.3
       return b.2
+    }
+    fn g(s.0: obj) -> obj {
+      return s.0
     }
     fn live_owner(p.0: obj) -> obj {
       unpack p.0 Pair #0(a.1: obj, b.2: obj)
@@ -805,8 +805,8 @@ b3(r.5: obj):
 ",
     );
     insta::assert_snapshot!(shown, @r#"
-    layout core.Prelude.Bool { False, True }
     layout Pair { Pair(obj, obj) }
+    layout core.Prelude.Bool { False, True }
     entry f
     fn f(p.0: obj, c.1: enum) -> obj {
       unpack p.0 Pair #0(a.2: obj, b.3: obj)
@@ -848,9 +848,9 @@ fn g(b.0: obj) -> obj {
         "{shown}"
     );
     insta::assert_snapshot!(shown, @"
+    layout (,) { (,)(tobj, tobj) }
     layout Box { Box(obj) }
     layout Option { None, Some(tobj) }
-    layout (,) { (,)(tobj, tobj) }
     entry g
     fn g(b.0: obj) -> obj {
       unpack b.0 Box #0(s.1: obj)
@@ -882,8 +882,8 @@ fn f(o.0: obj) -> obj {
         "{shown}"
     );
     insta::assert_snapshot!(shown, @"
-    layout Outer { Outer(obj) }
     layout Inner { Inner(obj, int) }
+    layout Outer { Outer(obj) }
     entry f
     fn f(o.0: obj) -> obj {
       unpack o.0 Outer #0(c.1: obj)
@@ -918,8 +918,8 @@ fn f(o.0: obj) -> obj {
         "{shown}"
     );
     insta::assert_snapshot!(shown, @"
-    layout Outer { Outer(obj) }
     layout Inner { Inner(obj, int) }
+    layout Outer { Outer(obj) }
     layout Pair { Pair(obj, obj) }
     entry f
     fn f(o.0: obj) -> obj {
@@ -1074,8 +1074,8 @@ fn f(o.0: obj, k.1: obj) -> obj {
     assert!(shown.contains("dup g.3"), "{shown}");
     assert!(!shown.contains("release"), "{shown}");
     insta::assert_snapshot!(shown, @"
-    layout Outer { Outer(obj) }
     layout Inner { Inner(obj, int) }
+    layout Outer { Outer(obj) }
     layout Pair { Pair(obj, obj) }
     entry f
     fn f(o.0: obj, k.1: obj) -> obj {
@@ -1230,15 +1230,15 @@ fn f(p.0: obj) -> obj {
     insta::assert_snapshot!(shown, @"
     layout Pair { Pair(obj, obj) }
     entry g
-    fn g(s.0: obj) -> obj {
-      return s.0
-    }
     fn f(p.0: obj) -> obj {
       unpack p.0 Pair #0(a.1: obj, b.2: obj)
       dup b.2
       let r.3: obj = call g(p.0)
       let q.4: obj = con Pair #0(r.3, b.2)
       return q.4
+    }
+    fn g(s.0: obj) -> obj {
+      return s.0
     }
     ");
 }
@@ -1370,11 +1370,11 @@ internal uniform from 0 fn f(p.0: (,){obj, obj}) -> obj {
 }
 ";
     insta::assert_snapshot!(function(&passes_text(text, Pass::Perceus), "f"), @"
-    internal uniform from 0 fn f(p.5: tobj) -> obj {
-      let (p.0.6: obj, p.1.7: obj) = unbox p.5 (,)
-      release unboxed p.5 (,) #0(p.0.6, p.1.7)
-      let c.3: obj = call g(p.0.6)
-      let d.4: obj = extern core.Prelude.++(c.3, p.1.7)
+    internal uniform from 0 fn f(p.0: tobj) -> obj {
+      let (p.0.1: obj, p.1.2: obj) = unbox p.0 (,)
+      release unboxed p.0 (,) #0(p.0.1, p.1.2)
+      let c.3: obj = call g(p.0.1)
+      let d.4: obj = extern core.Prelude.++(c.3, p.1.2)
       return d.4
     }
     ");
@@ -1406,17 +1406,17 @@ b2:
 ";
     insta::assert_snapshot!(function(&passes_text(text, Pass::Perceus), "f"), @"
     internal uniform from 2 fn f(k.0: obj, c.1: enum, u.2: unit) -> tobj lin {
-      let b.8: tobj = box 1
-      let t.9: tobj lin = apply k.0(b.8)
-      let (t.0.11: int, t.1.12: float) = unbox t.9 Tok
+      let b.3: tobj = box 1
+      let t.4: tobj lin = apply k.0(b.3)
+      let (t.0.5: int, t.1.6: float) = unbox t.4 Tok
       switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let u.13: unit = drop t.9
-      let m.6: int = call g(t.0.11)
-      let s.10: obj lin = con Tok #0(m.6, t.1.12)
-      return s.10
+      let u.7: unit = drop t.4
+      let m.8: int = call g(t.0.5)
+      let s.9: obj lin = con Tok #0(m.8, t.1.6)
+      return s.9
     b2:
-      return t.9
+      return t.4
     }
     ");
 }
@@ -1447,24 +1447,24 @@ internal uniform from 0 fn dupped(p.0: (,){float, float} lin) -> obj lin {
 ";
     let shown = passes_text(text, Pass::Perceus);
     insta::assert_snapshot!(function(&shown, "named"), @"
-    internal uniform from 0 fn named(p.5: tobj lin) -> tobj {
-      let (p.0.7: tobj, _) = unbox p.5 (,)
-      release unboxed p.5 (,) #0(p.0.7, _)
-      dup p.0.7
-      let q.6: obj = con (,) #0(p.0.7, p.0.7)
-      let o.4: tobj = con Option #1(q.6)
-      return o.4
+    internal uniform from 0 fn named(p.0: tobj lin) -> tobj {
+      let (p.0.1: tobj, _) = unbox p.0 (,)
+      release unboxed p.0 (,) #0(p.0.1, _)
+      dup p.0.1
+      let q.2: obj = con (,) #0(p.0.1, p.0.1)
+      let o.3: tobj = con Option #1(q.2)
+      return o.3
     }
     ");
     insta::assert_snapshot!(function(&shown, "dupped"), @"
-    internal uniform from 0 fn dupped(p.6: tobj lin) -> obj lin {
-      let (p.0.8: tobj, _) = unbox p.6 (,)
-      dup p.0.8
-      dup p.0.8
-      let q.7: obj = con (,) #0(p.0.8, p.0.8)
-      let o.4: tobj = con Option #1(q.7)
-      let r.5: obj lin = con (,) #0(o.4, p.6)
-      return r.5
+    internal uniform from 0 fn dupped(p.0: tobj lin) -> obj lin {
+      let (p.0.1: tobj, _) = unbox p.0 (,)
+      dup p.0.1
+      dup p.0.1
+      let q.2: obj = con (,) #0(p.0.1, p.0.1)
+      let o.3: tobj = con Option #1(q.2)
+      let r.4: obj lin = con (,) #0(o.3, p.0)
+      return r.4
     }
     ");
 }
@@ -1490,16 +1490,16 @@ b2:
 ";
     insta::assert_snapshot!(function(&passes_text(text, Pass::Perceus), "f"), @"
     internal uniform from 2 fn f(k.0: obj, c.1: enum, u.2: unit) -> tobj lin {
-      let b.7: tobj = box 1
-      let t.8: tobj lin = apply k.0(b.7)
-      let (_, _) = unbox t.8 Tok
+      let b.3: tobj = box 1
+      let t.4: tobj lin = apply k.0(b.3)
+      let (_, _) = unbox t.4 Tok
       switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let u.12: unit = drop t.8
-      let s.9: obj lin = con Tok #0(1, 2.0)
-      return s.9
+      let u.5: unit = drop t.4
+      let s.6: obj lin = con Tok #0(1, 2.0)
+      return s.6
     b2:
-      return t.8
+      return t.4
     }
     ");
 }
@@ -1530,19 +1530,19 @@ b2:
 ";
     insta::assert_snapshot!(function(&passes_text(text, Pass::Perceus), "f"), @r#"
     internal uniform from 2 fn f(k.0: obj, c.1: enum, u.2: unit) -> tobj lin {
-      let b.9: tobj = box 1
-      let t.10: tobj lin = apply k.0(b.9)
-      let (t.0.12: obj, t.1.13: float) = unbox t.10 Tok
+      let b.3: tobj = box 1
+      let t.4: tobj lin = apply k.0(b.3)
+      let (t.0.5: obj, t.1.6: float) = unbox t.4 Tok
       switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      release unboxed t.10 Tok #0(t.0.12, _)
-      let m.6: int = call g(t.0.12)
-      decref t.0.12
-      let o.7: obj = const "x"
-      let r.11: obj lin = con Tok #0(o.7, t.1.13)
-      return r.11
+      release unboxed t.4 Tok #0(t.0.5, _)
+      let m.7: int = call g(t.0.5)
+      decref t.0.5
+      let o.8: obj = const "x"
+      let r.9: obj lin = con Tok #0(o.8, t.1.6)
+      return r.9
     b2:
-      return t.10
+      return t.4
     }
     "#);
 }
@@ -1613,6 +1613,9 @@ fn last(borrowed s.0: obj) -> int {
     );
     insta::assert_snapshot!(shown, @r#"
     entry len
+    fn last(borrowed s.0: obj) -> int {
+      tail call len(s.0)
+    }
     fn len(borrowed s.0: obj) -> int {
       let n.1: int = extern std.String.byte_length(s.0)
       return n.1
@@ -1625,9 +1628,6 @@ fn last(borrowed s.0: obj) -> int {
     }
     fn unused(borrowed s.0: obj) -> int {
       return 0
-    }
-    fn last(borrowed s.0: obj) -> int {
-      tail call len(s.0)
     }
     "#);
 }
@@ -1650,6 +1650,10 @@ fn same(borrowed s.0: obj) -> obj {
     );
     insta::assert_snapshot!(shown, @"
     entry twice
+    fn same(borrowed s.0: obj) -> obj {
+      dup s.0
+      return s.0
+    }
     fn twice(borrowed s.0: obj) -> obj {
       dup s.0
       dup s.0
@@ -1657,10 +1661,6 @@ fn same(borrowed s.0: obj) -> obj {
       dup s.0
       let u.2: obj = extern core.Prelude.++(s.0, t.1)
       return u.2
-    }
-    fn same(borrowed s.0: obj) -> obj {
-      dup s.0
-      return s.0
     }
     ");
 }
@@ -1689,8 +1689,8 @@ b2:
 ",
     );
     insta::assert_snapshot!(shown, @"
-    layout Pair { Pair(obj, obj) }
     layout Option { None, Some(tobj) }
+    layout Pair { Pair(obj, obj) }
     entry first
     fn first(borrowed p.0: obj) -> obj {
       unpack p.0 Pair #0(a.1: obj, b.2: obj)
@@ -1746,6 +1746,17 @@ b3(u.3: obj):
     insta::assert_snapshot!(shown, @r#"
     layout core.Prelude.Bool { False, True }
     entry pick
+    fn own(c.0: enum, borrowed s.1: obj) -> obj {
+      switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      dup s.1
+      jump b3(s.1)
+    b2:
+      let t.2: obj = const "none"
+      jump b3(t.2)
+    b3(u.3: obj):
+      return u.3
+    }
     fn pick(c.0: enum, borrowed s.1: obj, borrowed t.2: obj) -> int {
       switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
@@ -1757,17 +1768,6 @@ b3(u.3: obj):
       let m.5: int = extern std.String.byte_length(s.1)
       let r.6: int = extern "core.Prelude.Num Int.+"(n.4, m.5)
       return r.6
-    }
-    fn own(c.0: enum, borrowed s.1: obj) -> obj {
-      switch c.0 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
-    b1:
-      dup s.1
-      jump b3(s.1)
-    b2:
-      let t.2: obj = const "none"
-      jump b3(t.2)
-    b3(u.3: obj):
-      return u.3
     }
     "#);
 }
@@ -1794,17 +1794,17 @@ fn f(p.0: obj) -> int {
     insta::assert_snapshot!(shown, @"
     layout Pair { Pair(obj, obj) }
     entry g
-    fn g(p.0: obj, borrowed s.1: obj) -> int {
-      decref p.0
-      let n.2: int = extern std.String.byte_length(s.1)
-      return n.2
-    }
     fn f(p.0: obj) -> int {
       unpack p.0 Pair #0(a.1: obj, b.2: obj)
       dup a.1
       let n.3: int = call g(p.0, a.1)
       decref a.1
       return n.3
+    }
+    fn g(p.0: obj, borrowed s.1: obj) -> int {
+      decref p.0
+      let n.2: int = extern std.String.byte_length(s.1)
+      return n.2
     }
     ");
 }
@@ -1832,18 +1832,18 @@ fn again(t.0: obj) -> obj {
     );
     insta::assert_snapshot!(shown, @"
     entry len
-    fn len(borrowed s.0: obj) -> int {
-      let n.1: int = extern std.String.byte_length(s.0)
-      return n.1
+    fn again(t.0: obj) -> obj {
+      let n.1: int = call len(t.0)
+      return t.0
     }
     fn last(t.0: obj) -> int {
       let n.1: int = call len(t.0)
       decref t.0
       return n.1
     }
-    fn again(t.0: obj) -> obj {
-      let n.1: int = call len(t.0)
-      return t.0
+    fn len(borrowed s.0: obj) -> int {
+      let n.1: int = extern std.String.byte_length(s.0)
+      return n.1
     }
     ");
 }
@@ -1871,16 +1871,16 @@ fn f(o.0: obj) -> int {
     insta::assert_snapshot!(shown, @"
     layout Pair { Pair(obj, obj) }
     entry len
-    fn len(borrowed s.0: obj) -> int {
-      let n.1: int = extern std.String.byte_length(s.0)
-      return n.1
-    }
     fn f(o.0: obj) -> int {
       unpack o.0 Pair #0(a.1: obj, b.2: obj)
       release o.0 Pair #0(a.1, _)
       let r.3: int = call len(a.1)
       decref a.1
       return r.3
+    }
+    fn len(borrowed s.0: obj) -> int {
+      let n.1: int = extern std.String.byte_length(s.0)
+      return n.1
     }
     ");
 }
