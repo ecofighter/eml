@@ -15,8 +15,9 @@ use eml_diagnostics::{has_errors, render};
 use eml_hir::{ModuleSource, Request};
 
 use crate::Session;
+use crate::package::Key;
 use crate::scratch::Scratch;
-use crate::seam::{Captured, Ended, Key, Kind, MAX_OUTPUT, Reply, SeamError, exchange};
+use crate::seam::{Captured, Ended, Kind, MAX_OUTPUT, Reply, SeamError, exchange};
 
 /// 子のプロセスのフロントエンド。欄を隠し、`Default`も`From`も持たないので、作る道は`FrontEnd::at`だけである。
 #[derive(Debug, Clone)]

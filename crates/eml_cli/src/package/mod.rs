@@ -9,8 +9,18 @@ mod paths;
 
 use std::fmt;
 
+use eml_hir::{ModulePath, PackageId};
+
 pub use discover::{Entry, ManifestArg, Project, entry_name, for_entry, for_manifest};
 pub use manifest::{DepEntry, MANIFEST, Manifest};
+
+/// ソースに問う鍵。(パッケージの番号、モジュールのパス)の順に並ぶ。`ModulePath`の順は
+/// docs/spec/modules.mdの「モジュール」のモジュールのパスの順である。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Key {
+    pub package: PackageId,
+    pub path: ModulePath,
+}
 
 /// パッケージを読むときの、利用者への誤り。`Diagnostic`にはせず、CLIが`error: `を前に付けた行にして終了コード2で
 /// 終わる。文は表示するパスだけを使い、OSの誤りの文はファイルを読めないときにだけ入る。

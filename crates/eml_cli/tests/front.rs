@@ -7,7 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use eml_cli::Session;
-use eml_cli::seam::{Captured, Key, Kind, answer, exchange, read_missing, split_header};
+use eml_cli::package::Key;
+use eml_cli::seam::{Captured, Kind, answer, exchange, read_missing, split_header};
 use eml_diagnostics::{has_errors, render};
 use eml_hir::{ModuleSource, Request};
 

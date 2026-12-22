@@ -17,6 +17,7 @@ use eml_hir::{
 };
 
 use crate::Session;
+use crate::package::Key;
 
 /// 継ぎ目の要約値。継ぎ目の文のFNV-1a-64を、小文字の16進16桁で書いたもの(docs/spec/seam.mdの「要約値」)。
 /// 値は文字列リテラルで、テスト`seam::the_digest_is_the_hash_of_the_seam`が文から計算し直した値と比べる。
@@ -103,14 +104,6 @@ impl Kind {
             Kind::Library => "library",
         }
     }
-}
-
-/// ソースに問う鍵。(パッケージの番号、モジュールのパス)の順に並ぶ。`ModulePath`の順は
-/// docs/spec/modules.mdの「モジュール」のモジュールのパスの順である。
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Key {
-    pub package: PackageId,
-    pub path: ModulePath,
 }
 
 /// 要求が運ぶ答えの表。値はソースの4種類の答えのどれかで、まだ答えていない鍵は表に入らない。

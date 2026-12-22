@@ -14,8 +14,9 @@
 
 use std::fs;
 
+use eml_cli::package::Key;
 use eml_cli::seam::{
-    Answers, FrameError, FrameTarget, Key, Kind as RequestKind, RequestFrame, read_missing,
+    Answers, FrameError, FrameTarget, Kind as RequestKind, RequestFrame, read_missing,
     read_request, write_missing, write_request,
 };
 use eml_hir::{
@@ -1303,8 +1304,9 @@ fn each_round_extends_the_last_request() {
 mod exchange_refuses {
     use std::cell::Cell;
 
+    use eml_cli::package::Key;
     use eml_cli::seam::{
-        Captured, DIGEST, Ended, Exchanged, Key, Kind, MAX_KEYS, Reply, SeamError, exchange, header,
+        Captured, DIGEST, Ended, Exchanged, Kind, MAX_KEYS, Reply, SeamError, exchange, header,
     };
     use eml_hir::{ModulePath, ModuleSource, PackageId, ReadError, Request};
 
