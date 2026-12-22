@@ -518,6 +518,7 @@ Fableの検証の条件(G-n)を、実行の計画で次のように読み替え�
 | T-6 | `crates/eml_cli/tests/build.rs::std_tls_through_std_http`(:448) | FS8 | 確かめることが逆になる。`std.Http`をimportするだけのプログラムは`tls`(`ALL[1]`)でなく`base`(`ALL[0]`)になる。名前を`importing_std_http_without_calling_it_is_base`に変える。`tls`になる場合は新しい`build::std_http_calls_link_tls`が確かめる | X-1 |
 | T-7 | `crates/eml_lir/tests/text.rs::a_variable_number_beyond_the_limit_is_an_error_with_its_line`(:968) | FS4 | 消す。読み手は書いた番号を変数の区別にだけ使い、その番号まで詰め物の枠を作らない(NF-5)ので、u32に入る番号はどれも読め、上限の誤りはなくなる。u32を超える番号は`a_variable_number_beyond_u32_is_too_large`が引き続き確かめる | NF-5 |
 | T-8 | `crates/eml_lir/tests/text.rs::variable_numbers_that_do_not_appear_are_filled`(:1186) | FS4 | 消し、`variables_are_numbered_by_first_appearance`に替える。現れない番号を名前が空で`unit`の変数で埋める規則をなくす(NF-5) | NF-5 |
+| T-9 | `crates/eml_jit/tests/apply.rs::a_function_value_waits_for_at_most_65535_arguments`(:436) | 最終の直し | 消す。verifierが関数の引数を32,768(`MAX_LIST`)までに抑えるので、この`should_panic`が固定していた下ろしの65,535の上限は、verifierを通るプログラムからは届かない。引数の上限は`verify::declared_lists_are_bounded`と`front::totality::lists_over_the_bound`が確かめる | M-A |
 
 - 場合の`#0()`、`\'`、そのまま書ける`\u{…}`を読むほかのテストは、基のコミットにはない(`verify.rs:551`は`unpack`で場合ではない)。この表にない成否の変更が実装中に見つかったら、変える前に計画を直して足し、コミットする
 - UIのテストは`run`、`run-fail`、`check-fail`の間を動かない
