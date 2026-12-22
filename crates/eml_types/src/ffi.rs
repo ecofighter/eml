@@ -414,6 +414,10 @@ impl<'a> Checker<'a> {
             .map(|width| width.int)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "部分木のどれかが誤りかを見るだけで、回る順は結果に届かない"
+    )]
     fn has_error(&self, id: TypeRefId) -> bool {
         self.subtree(id)
             .iter()

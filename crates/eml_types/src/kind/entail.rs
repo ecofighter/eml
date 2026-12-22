@@ -92,6 +92,10 @@ impl<T: Level> Lattice<T> {
     }
 
     /// 前提のもとでの値の上限。辺をたどって届く定数の上限の最小で、届かなければ束の最大元である。
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "届く定数の最小を取るだけで、回る順は結果に届かない"
+    )]
     fn upper(&self, bound: Bound<T>) -> T {
         match bound {
             Bound::Const(c) => c,
@@ -105,6 +109,10 @@ impl<T: Level> Lattice<T> {
     }
 
     /// 前提のもとでの値の下限。辺を逆にたどって届く定数の下限の最大で、届かなければ束の最小元である。
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "届く定数の最大を取るだけで、回る順は結果に届かない"
+    )]
     fn lower(&self, bound: Bound<T>) -> T {
         match bound {
             Bound::Const(c) => c,

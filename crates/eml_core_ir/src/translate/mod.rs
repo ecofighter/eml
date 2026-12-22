@@ -70,6 +70,10 @@ fn references(
             *counts.entry(local).or_insert(0) += 1;
         }
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "局所変数ごとに数を足すだけで、回る順は結果に届かない"
+    )]
     for &local in implicit_drops.values().flatten() {
         *counts.entry(local).or_insert(0) += 1;
     }
@@ -356,11 +360,16 @@ pub(crate) fn translate(
             InstanceKind::Display(_) => builder.reserve(5),
         })
         .collect();
-    builder.runtime = instances
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "表から表へ写すだけで、回る順は結果に届かない"
+    )]
+    let runtime = instances
         .runtime
         .iter()
         .map(|(&entry, instance)| (entry, indices[instance.0]))
         .collect();
+    builder.runtime = runtime;
     for (instance, &index) in instances.list.iter().zip(&indices) {
         let function = match &instance.kind {
             InstanceKind::Function(function) => function,

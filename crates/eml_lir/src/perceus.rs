@@ -341,6 +341,10 @@ impl Fields<'_> {
                 ..
             } | StmtKind::LetMany { .. }
         ) {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "`take`は`Perceus::take`が整列と重複の除去をしてから使う"
+            )]
             take.extend(
                 state
                     .lent
@@ -458,6 +462,10 @@ impl Fields<'_> {
             .partition(|&var| self.lent_by_caller(var));
         let mut take = consumed.clone();
         if matches!(&term.kind, TermKind::Jump { .. }) {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "`take`は`Perceus::take`が整列と重複の除去をしてから使う"
+            )]
             take.extend(
                 state
                     .lent
@@ -597,6 +605,10 @@ impl Fields<'_> {
         // 現れない) は、1つの `release` に書けないので代表にしない
         let mut ctors: FxHashMap<VarId, Ctor> = FxHashMap::default();
         let mut reps: FxHashMap<(VarId, usize), VarId> = FxHashMap::default();
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "親ごとに子を整列し、`ctors`と`reps`には親(と親のスロット)ごとに1つだけ入れるので、回る順は結果に届かない"
+        )]
         for (&parent, kids) in &mut children {
             kids.sort_unstable();
             let ctor = self.parent(kids[0]).ctor;

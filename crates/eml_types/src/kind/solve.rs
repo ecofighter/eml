@@ -598,6 +598,7 @@ impl<T: Level> Graph<T> {
         let pick = |a: T, b: T| if up { a.min(b) } else { a.max(b) };
         // 何もない成分のうち残す成分は、入らずに止まる成分として見つける。ほかの何もない成分は、入っても定数も
         // 残す成分も見つからないので見ない
+        #[expect(clippy::disallowed_methods, reason = "直後に整列する")]
         let mut kept_inert: Vec<usize> = kept.keys().copied().filter(|&c| edges.inert[c]).collect();
         kept_inert.sort_unstable();
         let mut found = Vec::new();
@@ -663,6 +664,10 @@ fn var<T>(index: usize) -> Bound<T> {
 fn residual<T: Level>(graph: &Graph<T>, member: usize) -> Vec<(Bound<T>, Bound<T>)> {
     let kept = kept_components(graph, member);
     let mut out = Vec::new();
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "制約は最後に鍵で整列して重複を除く。鍵が同じなら制約も同じなので、回る順は結果に届かない"
+    )]
     for (&component, shapes) in &kept {
         if shapes.len() >= 2 {
             for pair in shapes.windows(2) {

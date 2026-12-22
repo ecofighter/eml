@@ -2,7 +2,7 @@
 //! (docs/spec/core-ir.md の「一様な位置と制約付きの多相再帰」)。
 //! 型検査の後に、書き出した本体の表から計算する。translate は結果を読むだけである。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eml_diagnostics::{Diagnostic, FileId, Label, TextRange, TextSize};
 use eml_hir::{
@@ -19,8 +19,8 @@ use crate::{BodyTypes, DeclType, codes};
 /// 多相再帰で大きくなる型変数の位置 (docs/spec/core-ir.md の「一様な位置と制約付きの多相再帰」)。
 #[derive(Debug, Default)]
 pub struct Uniform {
-    functions: FxHashSet<(FunctionId, usize)>,
-    instances: FxHashSet<(InstanceNode, usize)>,
+    functions: BTreeSet<(FunctionId, usize)>,
+    instances: BTreeSet<(InstanceNode, usize)>,
 }
 
 impl Uniform {
@@ -45,7 +45,7 @@ impl Uniform {
 }
 
 /// 一様な位置のグラフの instance の節点。生成する関数 (導出とタプル) の鍵の位置もこれで決まる。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum InstanceNode {
     Declared(InstanceId),
     /// 要素の数ごとのタプルの instance。`Eq`、`Ord`、`Show` で1つの節点を共有する。`Unit` は位置を持たない。

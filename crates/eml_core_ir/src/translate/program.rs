@@ -113,6 +113,10 @@ pub(super) struct ProgramBuilder {
 }
 
 impl ProgramBuilder {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "IDを鍵にした表に集めるだけで、回る順は結果に届かない"
+    )]
     pub(super) fn new(typed: &TypedProgram, struct_types: StructTypes) -> ProgramBuilder {
         ProgramBuilder {
             functions: Vec::new(),

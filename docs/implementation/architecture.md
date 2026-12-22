@@ -169,6 +169,7 @@ eml_extern       externの表 (型、エフェクト、関数)。依存を持た
 - HIR 以降は ID で参照する (`la-arena`)。型などの解析結果は、`ExprId → TypeId` のような別テーブルに置く
 - HIR の各ノードは、元の構文の範囲 (`TextRange`) を持つ。演算子の列を組み直した部分式のように、対応する構文ノードのない式があるため
 - HIR が持つ位置は、ソースに書かれた名前やノードの位置に限る。行頭や字下げのような、そこから導ける見た目の情報は持たず、要る段階がソースのテキストから求める。E3003 の fix の字下げがその例である (下の「`eml_types` の内部」)
+- `eml_hir`、`eml_types`、`eml_core_ir`、`eml_lir`は、出力の順をハッシュの入れ物の回る順に任せない。各crateの`Cargo.toml`で`iter_over_hash_type`と`disallowed_methods`をdenyにし、`clippy.toml`が`HashMap`と`HashSet`を回すメソッドを挙げる。回る順が出力に届かない所だけに、理由を書いた`#[expect]`を置く。値で消費する形 (`into_iter`、`extend`、`collect`) はlintに掛からないので、書くときに受け手の型を確かめる
 - 型付き HIR は HIR を複製せず、宣言ごとと本体ごとの結果の別テーブルと、それらが指す型の表 (`TypedProgram::types`) だけを持つ。本体ごとの結果には、式、局所変数、パターンの型と、参照ごとの具体化の表 (`instantiations`) と、row が yield しうるかの分類 (`body_yield`、`lambda_yields`、`arrow_yields`、`first_arrow_yield`) がある。そのため `eml_core_ir` は HIR と `TypedProgram` の両方を受け取る
 
 現在の各段階のエントリは次のとおり。

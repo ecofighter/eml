@@ -235,6 +235,10 @@ fn use_records_the_lambdas_it_builds() {
         .filter(|(_, expr)| matches!(expr.kind, ExprKind::Lambda(_)))
         .count();
     assert_eq!(lambdas, 2);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "集合の要素は1つだけなので、回る順は結果に届かない"
+    )]
     let marked: Vec<String> = body.use_lambdas.iter().map(|&id| parameter(id)).collect();
     assert_eq!(marked, ["x"]);
 }

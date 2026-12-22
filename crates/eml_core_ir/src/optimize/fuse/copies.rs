@@ -239,6 +239,10 @@ fn sites(
     function: &CoreFn,
     cons: &FxHashMap<VarId, (Ctor, Vec<Atom>)>,
 ) -> FxHashMap<VarId, Vec<(FnIdx, usize)>> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "表に集めるだけで、回る順は結果に届かない"
+    )]
     let mut sites: FxHashMap<VarId, Vec<(FnIdx, usize)>> =
         cons.keys().map(|&var| (var, Vec::new())).collect();
     for stmt in function.blocks.iter().flat_map(|block| &block.stmts) {

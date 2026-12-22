@@ -238,6 +238,10 @@ fn method_bound(checked: &Checked, e: Extern) -> bool {
 fn head_type(checked: &Checked, head: TypeDefId) -> TypeId {
     let types = &checked.typed.types;
     let generic = !checked.program[head].params.is_empty();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "見つけた実体のどれを使っても、ReprとKindの印は同じである"
+    )]
     let mut pending: Vec<TypeId> = checked.typed.decls.values().map(|decl| decl.ty).collect();
     while let Some(ty) = pending.pop() {
         match types.kind(ty) {
@@ -1136,6 +1140,7 @@ fn only_address_rows_name_an_address_type() {
             .filter(|&row| !method_bound(&checked, row))
             .collect();
         let mut named = Vec::new();
+        #[expect(clippy::iter_over_hash_type, reason = "集めた行は直後に整列して比べる")]
         for (&item, decl) in &checked.typed.decls {
             if item.module() == program.entry.unwrap() || !mentions(types, decl.ty, head) {
                 continue;

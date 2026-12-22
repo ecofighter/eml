@@ -56,6 +56,10 @@ pub(crate) fn type_direct_only(
             .or_insert_with(|| vec![root])
             .push(function);
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "族の順は、`split`を外す関数の集合にしか届かない"
+    )]
     let families = families
         .into_values()
         .map(|members| (members[1..].to_vec(), members))

@@ -1,0 +1,19 @@
+# ハッシュの入れ物を回すと、順が出力に届きうる (docs/implementation/architecture.md の「各段階の規律」)
+disallowed-methods = [
+  "std::collections::HashMap::iter",
+  "std::collections::HashMap::iter_mut",
+  "std::collections::HashMap::keys",
+  "std::collections::HashMap::values",
+  "std::collections::HashMap::values_mut",
+  "std::collections::HashMap::into_keys",
+  "std::collections::HashMap::into_values",
+  "std::collections::HashMap::drain",
+  "std::collections::HashMap::extract_if",
+  "std::collections::HashSet::iter",
+  "std::collections::HashSet::drain",
+  "std::collections::HashSet::extract_if",
+  "std::collections::HashSet::union",
+  "std::collections::HashSet::intersection",
+  "std::collections::HashSet::difference",
+  "std::collections::HashSet::symmetric_difference",
+]

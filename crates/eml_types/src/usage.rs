@@ -46,6 +46,7 @@ impl Uses {
 
     /// 囲む関数が捕まえる局所変数。番号の順に並ぶ。
     fn captured(&self) -> Vec<LocalId> {
+        #[expect(clippy::disallowed_methods, reason = "直後に整列する")]
         let mut captured: Vec<LocalId> = self.locals.keys().copied().collect();
         captured.sort();
         captured
@@ -130,6 +131,11 @@ pub(crate) fn constrain(
         by_name.entry(data.name.as_str()).or_default().push(local);
     }
     // 後の束縛を二分探索で探すため
+    #[expect(
+        clippy::disallowed_methods,
+        clippy::iter_over_hash_type,
+        reason = "名前ごとに別々に整列するだけで、回る順は結果に届かない"
+    )]
     for locals in by_name.values_mut() {
         locals.sort_by_key(|&local| body.locals[local].range.start());
     }
@@ -181,6 +187,11 @@ pub(crate) fn constrain(
     // 記録から除く
     let recursive = usage.recursive;
     let mut implicit_drops = usage.implicit_drops;
+    #[expect(
+        clippy::disallowed_methods,
+        clippy::iter_over_hash_type,
+        reason = "鍵ごとに別々に整列するだけで、回る順は結果に届かない"
+    )]
     for locals in implicit_drops.values_mut() {
         locals.retain(|local| !recursive.contains(local));
         locals.sort();
@@ -538,6 +549,7 @@ impl<'a> Usage<'a, '_> {
         self.guards.pop();
         uses.diverges.clear();
         debug_assert_eq!(uses.captured(), body.scope_captures(guard));
+        #[expect(clippy::disallowed_methods, reason = "直後に整列する")]
         let mut used: Vec<(LocalId, Use)> = uses.locals.iter().map(|(&l, &u)| (l, u)).collect();
         used.sort_by_key(|&(local, _)| local);
         for (local, used) in used {
@@ -1001,6 +1013,7 @@ impl<'a> Usage<'a, '_> {
     /// (docs/spec/linearity.md の「戻らない経路の検査」)。使った位置は回数の多い枝から取り、使わなかった経路は前の
     /// 枝から取る。すべての枝が戻らなければ、分岐全体が戻らない。
     fn join(&mut self, branches: Vec<(Uses, Missing)>) -> Uses {
+        #[expect(clippy::disallowed_methods, reason = "直後に整列して重複を除く")]
         let mut locals: Vec<LocalId> = branches
             .iter()
             .flat_map(|(uses, _)| uses.locals.keys().copied())
@@ -1028,6 +1041,7 @@ impl<'a> Usage<'a, '_> {
                 joined.expect("a local of some branch is used on that branch"),
             );
         }
+        #[expect(clippy::disallowed_methods, reason = "直後に整列して重複を除く")]
         let mut vars: Vec<VarId> = branches
             .iter()
             .flat_map(|(uses, _)| uses.takes.keys().copied())
@@ -1257,9 +1271,17 @@ fn sequence(uses: &mut Uses, next: Uses) {
     if uses.diverges.is_empty() {
         uses.diverges = next.diverges;
     }
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "変数ごとに別々に使い方を足すだけで、回る順は結果に届かない"
+    )]
     for (local, b) in next.locals {
         then(uses.locals.entry(local).or_default(), b);
     }
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "変数ごとに別々に使い方を足すだけで、回る順は結果に届かない"
+    )]
     for (var, b) in next.takes {
         then(uses.takes.entry(var).or_default(), b);
     }
