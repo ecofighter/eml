@@ -1,0 +1,3 @@
+lir
+package "" "run/" safe
+entry "run/hello.em" "" "main : Unit -> <IO> Unit\nmain () = println \"hi\"\n"

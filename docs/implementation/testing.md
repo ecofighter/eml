@@ -445,7 +445,7 @@ Core IRのテキストは`eml_core_ir::text::write`が書き、手で書くIRも
 
 ## dumpの形
 
-dumpは、コンパイラの段階の出力をバイトごとに比べるためのテキストである。どのdumpも番号と順を仕様が決めるので、プロセス、環境、今のディレクトリ、workerの数が違っても同じバイトになる。`crates/eml_cli/tests/determinism.rs`は、dumpとプログラムの組ごとに2つのプロセスを流す。2つは`EML_WORKERS`、`LANG`、`TZ`と、写したプログラムの置き場所の深さが違い、FILEはどちらも写しからの相対で書く。テストは標準出力、標準エラー、終了コードが等しいことを確かめる。プログラムは、エフェクトのhandlerを子に持つ`tests/ui/run/par`の1ファイル、複数のモジュールからなる`tests/ui/run/modules`のプログラム、manifestを持つ`bench/compiler`である。
+dumpは、コンパイラの段階の出力をバイトごとに比べるためのテキストである。どのdumpも番号と順を仕様が決めるので、プロセス、環境、今のディレクトリ、workerの数が違っても同じバイトになる。`crates/eml_cli/tests/determinism.rs`は、dumpとプログラムの組ごとに2つのプロセスを流す。2つは`EML_WORKERS`、`LANG`、`TZ`と、写したプログラムの置き場所の深さが違い、FILEはどちらも写しからの相対で書く。テストは標準出力、標準エラー、終了コードが等しいことを確かめる。プログラムは、エフェクトのhandlerを子に持つ`tests/ui/run/par`の1ファイル、複数のモジュールからなる`tests/ui/run/modules`のプログラム、manifestを持つ`bench/compiler`である。`determinism::lir_request_*`は、同じ3つのプログラムの最後の回の`lir`の要求を同じプロセスで組み、同じ2つの環境の`eml lir`のプロセスに標準入力で渡して、応答が等しいことを確かめる。
 
 ### コマンド
 
@@ -494,6 +494,8 @@ LIRのテキストがどんなバイト列でも、`eml_lir::text::read`と`Trus
 継ぎ目の要約値は`seam::the_digest_is_the_hash_of_the_seam`、`seam::every_sample_file_is_a_fixpoint`、`seam::the_header_is_checked_first`が確かめる。サンプルは`crates/eml_cli/tests/seam/sample/`の`.lir`、`.request`、`.missing`のファイルで、どのファイルも書き手の不動点である。`.lir`のファイルは[LIR](../spec/lir.md)の「文法」のどの生成規則も覆い、フレームのファイルはどの要求の種類、対象、答えの種類も覆う。ほかの拡張子のファイルがあれば、不動点のテストは落ちる。サンプルか`eml_extern::text::rows()`か`LIR_VERSION`を変えると要約値が変わり、テストは貼る値を書いて落ちる([継ぎ目](../spec/seam.md)の「要約値」)。
 
 フレームは`seam::frames_read_back`と`seam::the_reader_rejects_each_non_canonical_form`が確かめる。前者は要求と足りない鍵の応答を書いて読み戻し、書いたバイトと読んだ中身を固定する。後者は、読み手が断る形([継ぎ目](../spec/seam.md)の「フレーム」)ごとに1つの例を流し、断った位置と期待したものを固定する。
+
+フロントエンドの応答([継ぎ目](../spec/seam.md)の「応答」)は、`seam::golden`の各テストが確かめる。`crates/eml_cli/tests/seam/golden/`の`NAME.request`は見出しのない要求の本文である。テストは見出しを前に付けて`seam::answer`に渡し、標準出力の見出しの後を`NAME.stdout`と、標準エラーを`NAME.stderr`と比べ、終了コードはテストの中で比べる。要約値が変わってもファイルを取り直さずに済むように、ファイルは見出しを持たない。組は、1つのファイルの`lir`の要求、2回の回、答え`case`、`unreadable`、`notfound`を持つ要求、`library`の要求である。`seam::an_unused_answer_changes_no_byte`は、問われない鍵の答えを足しても応答のバイトが変わらないことを、`seam::a_refused_request_prints_one_line`は断りの応答の形を確かめる。`cli::debug_lir_after_reuse_is_the_seam_body`は、`eml lir`の標準出力が、見出しと`eml debug lir --after reuse`の標準出力をつないだものに等しいことを、本物のプロセスで確かめる。
 
 panicが見つかったら、verifierの規則か誤りの戻りで直し、小さくした手書きの例を`crates/eml_lir/tests/verify.rs`か`crates/eml_aot/tests/`に足す。本番のコードでは`catch_unwind`を使わない。
 

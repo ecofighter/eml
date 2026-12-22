@@ -1,0 +1,4 @@
+library
+package "" "lib/" safe
+module "Text" "import Text.Words\n\nshout : String -> String\nshout s = Words.first s ++ \"!\"\n"
+module "Text.Words" "pub first : String -> String\nfirst s = s\n"

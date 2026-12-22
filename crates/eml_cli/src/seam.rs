@@ -1,15 +1,20 @@
 //! LIRのテキストの継ぎ目 (docs/spec/seam.mdの「継ぎ目」)。要約値と、どの本文の外にもある見出しと、要求と足りない鍵の
-//! 本文を書いて読むフレーム (docs/spec/seam.mdの「フレーム」) を持つ。本文を書いて読む部品は、見出しを扱わない。
+//! 本文を書いて読むフレーム(docs/spec/seam.mdの「フレーム」)と、フロントエンドの側で要求に答える`answer`
+//! (docs/spec/seam.mdの「応答」)を持つ。本文を書いて読む部品は、見出しを扱わない。
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
 
+use eml_diagnostics::{has_errors, render};
 use eml_extern::text::{quote, unquote};
 use eml_hir::{
-    Dependency, EntryPlace, Malformed, ModulePath, Package, PackageId, Packages, ReadError,
-    Request, Target, Unreadable, module_segment,
+    Dependency, EntryPlace, Malformed, ModulePath, ModuleSource, Package, PackageId, Packages,
+    ReadError, Request, Target, Unreadable, module_segment,
 };
+
+use crate::Session;
 
 /// 継ぎ目の要約値。継ぎ目の文のFNV-1a-64を、小文字の16進16桁で書いたもの (docs/spec/seam.mdの「要約値」)。
 /// 値は文字列リテラルで、テスト`seam::the_digest_is_the_hash_of_the_seam`が文から計算し直した値と比べる。
@@ -431,6 +436,99 @@ pub fn read_missing(body: &[u8]) -> Result<Vec<Key>, FrameError> {
         });
     }
     Ok(keys)
+}
+
+/// フロントエンドのプロセスの出力。`eml lir`の標準出力、標準エラー、終わり方である(docs/spec/seam.mdの「応答」)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub ended: Ended,
+}
+
+/// プロセスの終わり方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// 終了コードで終わった。
+    Code(i32),
+    /// SIGINTで止まったか、Windowsで`0xC000013A`で終わった。
+    Interrupted,
+    /// SIGTERMで止まった。
+    Terminated,
+    /// ほかのシグナルで止まった。
+    Killed,
+}
+
+/// 要求のバイトに答える。`eml lir`の中身で、出力は要求のバイトだけで決まり、環境もファイルも読まない
+/// (docs/spec/seam.mdの「応答」)。断った要求には、空の標準出力と`error: {FrameError}`の1行を返し、2で終える。
+pub fn answer(request: &[u8]) -> Reply {
+    match split_header(request).and_then(read_request) {
+        Ok(frame) => answer_frame(&frame),
+        Err(error) => Reply {
+            stdout: Vec::new(),
+            stderr: format!("error: {error}\n").into_bytes(),
+            ended: Ended::Code(2),
+        },
+    }
+}
+
+fn answer_frame(frame: &RequestFrame) -> Reply {
+    let source = AnswerSource {
+        answers: &frame.answers,
+        missing: RefCell::new(Vec::new()),
+    };
+    let session = frame.with_request(|request| Session::load(request, &source));
+    let mut stdout = header();
+    let missing = source.missing.into_inner();
+    // 足りない鍵の回は見つけるところだけを行い、型検査より後の段階を流さない。仮の答えで出た診断は捨てる
+    // (docs/spec/seam.mdの「応答」)
+    if !missing.is_empty() {
+        stdout.push_str(&write_missing(&missing));
+        return Reply {
+            stdout: stdout.into_bytes(),
+            stderr: Vec::new(),
+            ended: Ended::Code(0),
+        };
+    }
+    let diagnostics = match frame.kind {
+        Kind::Check | Kind::Library => session.check().diagnostics,
+        Kind::Lir => {
+            // フロントエンドはLIRをテキストにするだけで`Trusted`を作らないので、安全な`lower`を使う
+            let compiled = session.compile_with(eml_core_ir::lower);
+            if let Some(program) = &compiled.program {
+                stdout.push_str(&eml_lir::text::write(program));
+            }
+            compiled.diagnostics
+        }
+    };
+    Reply {
+        stdout: stdout.into_bytes(),
+        stderr: render(&diagnostics, session.files()).into_bytes(),
+        ended: Ended::Code(if has_errors(&diagnostics) { 1 } else { 0 }),
+    }
+}
+
+/// 要求の答えの表を引くソース。表にない鍵は問われた順に覚え、仮に`NotFound`と答える。読み込みの段は各鍵を1度だけ
+/// 問う(docs/spec/modules.mdの「モジュール」)ので、覚えた鍵は繰り返さない。
+struct AnswerSource<'a> {
+    answers: &'a Answers,
+    missing: RefCell<Vec<Key>>,
+}
+
+impl ModuleSource for AnswerSource<'_> {
+    fn read(&self, package: PackageId, path: &ModulePath) -> Result<String, ReadError> {
+        let key = Key {
+            package,
+            path: path.clone(),
+        };
+        match self.answers.get(&key) {
+            Some(answer) => answer.clone(),
+            None => {
+                self.missing.borrow_mut().push(key);
+                Err(ReadError::NotFound)
+            }
+        }
+    }
 }
 
 /// フレームの本文を記録ごとに読む。記録は`word (" " field)* "\n"`で、欄は数、語、`quote`した文字列のどれかである。

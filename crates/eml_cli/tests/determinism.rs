@@ -167,3 +167,84 @@ fn lir_modules() {
 fn lir_compiler() {
     same_bytes("lir-compiler", &["lir", "--after", "reuse"], &COMPILER);
 }
+
+/// 最後の回の`lir`の要求を同じプロセスで組み、環境と今のディレクトリの違う2つの`eml lir`のプロセスに渡す。標準出力、
+/// 標準エラー、終了コードが等しく、成功してLIRを書く(docs/spec/seam.mdの「応答」)。
+fn same_reply(name: &str, program: &Program) {
+    let file = if workspace().join(program.from).is_dir() {
+        format!("{}/{}", program.from, program.file)
+    } else {
+        program.from.to_string()
+    };
+    let request = crate::seam::final_lir_request(&file);
+    let root = std::env::temp_dir().join(format!("eml-determinism-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let a = root.join("a");
+    let b = root.join("b").join("deeper");
+    fs::create_dir_all(&a).unwrap();
+    fs::create_dir_all(&b).unwrap();
+    let first = eml_lir(&a, &request, &[("EML_WORKERS", "1"), ("LANG", "C")]);
+    let second = eml_lir(
+        &b,
+        &request,
+        &[
+            ("EML_WORKERS", "8"),
+            ("LANG", "ja_JP.UTF-8"),
+            ("TZ", "Asia/Tokyo"),
+        ],
+    );
+    let _ = fs::remove_dir_all(&root);
+    assert_eq!(
+        first.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let header = eml_cli::seam::header();
+    assert!(first.stdout.starts_with(header.as_bytes()));
+    assert!(first.stdout.len() > header.len());
+    assert_eq!(first.status.code(), second.status.code());
+    assert!(first.stdout == second.stdout, "the standard outputs differ");
+    assert_eq!(
+        String::from_utf8_lossy(&first.stderr),
+        String::from_utf8_lossy(&second.stderr)
+    );
+}
+
+fn eml_lir(dir: &Path, request: &[u8], envs: &[(&str, &str)]) -> Output {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let mut command = Command::new(env!("CARGO_BIN_EXE_eml"));
+    command
+        .arg("lir")
+        .current_dir(dir)
+        .env_remove("EML_WORKERS")
+        .env_remove("LANG")
+        .env_remove("LC_ALL")
+        .env_remove("TZ")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    let mut child = command.spawn().unwrap();
+    // `eml lir`は標準入力を読み終えてから書くので、先に書き切っても行き詰まらない
+    child.stdin.take().unwrap().write_all(request).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn lir_request_par() {
+    same_reply("lir-request-par", &PAR);
+}
+
+#[test]
+fn lir_request_modules() {
+    same_reply("lir-request-modules", &MODULES);
+}
+
+#[test]
+fn lir_request_compiler() {
+    same_reply("lir-request-compiler", &COMPILER);
+}

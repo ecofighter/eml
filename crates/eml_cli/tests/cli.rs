@@ -3355,3 +3355,92 @@ fn debug_lir_needs_after() {
         assert!(out.contains("\nentry entry$main\n"), "{after}: {out}");
     }
 }
+
+/// `eml lir`は引数を取らない。引数があれば使い方の誤りで2で終え、なければ標準入力を要求として読む
+/// (docs/spec/seam.mdの「`eml lir`」)。
+#[test]
+fn eml_lir_takes_no_arguments() {
+    for args in [&["lir", "x.em"][..], &["lir", "--manifest", "none"]] {
+        let output = eml(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+    }
+    let output = eml_with_stdin(Path::new("."), &["lir"], b"");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "error: the input does not start with an `eml-lir <digest>` line\n"
+    );
+}
+
+/// `input`を標準入力に渡して`eml`を走らせる。
+fn eml_with_stdin(dir: &Path, args: &[&str], input: &[u8]) -> Output {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_eml"))
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // 子が出力を書き終える前に入力を書き切る。`eml lir`は標準入力を読み終えてから書く
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// `lir`の要求が成功したときの`eml lir`の標準出力は、見出しと`eml debug lir --after reuse`の標準出力である
+/// (docs/spec/seam.mdの「応答」)。
+#[test]
+fn debug_lir_after_reuse_is_the_seam_body() {
+    // 到達しない等式の警告を持つので、標準エラーも比べられる
+    let text = "classify : Int -> String\nclassify _ = \"any\"\nclassify 0 = \"zero\"\n\nmain : Unit -> <IO> Unit\nmain () = println (classify 0)\n";
+    let dir = temp_project("debug-lir-seam", &[("main.em", text)]);
+    let debug = eml_in(
+        &dir,
+        &[
+            "debug",
+            "lir",
+            "--after",
+            "reuse",
+            "--manifest",
+            "none",
+            "main.em",
+        ],
+    );
+    let (packages, place) = eml_hir::single_file("main.em");
+    let request = eml_cli::Request {
+        packages: std::borrow::Cow::Owned(packages),
+        target: eml_cli::Target::Entry {
+            path: "main.em",
+            text,
+            place,
+        },
+    };
+    let mut bytes = eml_cli::seam::header().into_bytes();
+    bytes.extend_from_slice(
+        eml_cli::seam::write_request(
+            eml_cli::seam::Kind::Lir,
+            &request,
+            &eml_cli::seam::Answers::new(),
+        )
+        .as_bytes(),
+    );
+    let lir = eml_with_stdin(&dir, &["lir"], &bytes);
+    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(debug.status.code(), Some(0));
+    assert_eq!(lir.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&debug.stderr).contains("warning[E4005]"));
+    assert_eq!(
+        String::from_utf8_lossy(&lir.stderr),
+        String::from_utf8_lossy(&debug.stderr)
+    );
+    let expected = [eml_cli::seam::header().as_bytes(), &debug.stdout].concat();
+    assert!(
+        lir.stdout == expected,
+        "{}",
+        String::from_utf8_lossy(&lir.stdout)
+    );
+}

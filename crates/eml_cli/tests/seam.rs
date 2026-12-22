@@ -1,4 +1,4 @@
-//! 継ぎ目のテスト (docs/implementation/testing.mdの「継ぎ目のテスト」)。3つの組がある。
+//! 継ぎ目のテスト(docs/implementation/testing.mdの「継ぎ目のテスト」)。4つの組がある。
 //!
 //! - 全域性: LIRのテキストがどんなバイト列でも、`eml_lir::text::read`と`Trusted::new`はpanicせず、verifierを通った
 //!   プログラムは下ろしでもpanicしない (docs/spec/lir.mdの「verifier」)。コンパイルしたプログラムのテキストを決まった
@@ -7,6 +7,8 @@
 //!   見出しを1か所で確かめること (docs/spec/seam.mdの「継ぎ目」「要約値」)
 //! - フレーム: 要求と足りない鍵の応答が読み戻ること、読み手が正規でない形をどれも断ること
 //!   (docs/spec/seam.mdの「フレーム」)
+//! - 応答: `seam::answer`が手で書いた要求に決まったバイトで答えること、問われない答えが応答を変えないこと、断りが
+//!   1行であること(docs/spec/seam.mdの「応答」)
 
 use std::fs;
 
@@ -959,5 +961,170 @@ fn the_reader_rejects_each_non_canonical_form() {
     ];
     for (what, body, expected) in missing_cases {
         assert_eq!(read_missing(body), expected, "{what}");
+    }
+}
+
+/// 直接の読み込みが問うたどの鍵にも`source`から答えた、最後の回の要求のバイト(見出しつき)。問うた鍵は直接の読み込みの
+/// `lookups`の鍵に等しいので、回を流さずに組める(docs/spec/seam.mdの「応答」)。
+pub fn final_request(
+    kind: RequestKind,
+    request: &Request<'_>,
+    source: &dyn eml_hir::ModuleSource,
+) -> Vec<u8> {
+    let session = eml_cli::Session::load(request, source);
+    let answers: Answers = session
+        .lookups()
+        .map(|(package, path, _)| {
+            let key = Key {
+                package,
+                path: path.clone(),
+            };
+            (key, source.read(package, path))
+        })
+        .collect();
+    let mut bytes = eml_cli::seam::header().into_bytes();
+    bytes.extend_from_slice(write_request(kind, request, &answers).as_bytes());
+    bytes
+}
+
+/// ワークスペースからの相対パス`file`のプログラムを、`eml run`と同じ探し方で読む`lir`の要求の最後の回。
+pub fn final_lir_request(file: &str) -> Vec<u8> {
+    let path = workspace().join(file);
+    let entry = eml_cli::package::for_entry(&path, None).unwrap_or_else(|error| panic!("{error}"));
+    let text = fs::read_to_string(&path).unwrap();
+    final_request(RequestKind::Lir, &entry.request(&text), &entry.source())
+}
+
+/// 見出しを前に付けた本文。
+fn framed(body: &str) -> Vec<u8> {
+    [eml_cli::seam::header().as_bytes(), body.as_bytes()].concat()
+}
+
+/// 手で書いた要求と、`eml lir`の応答(docs/spec/seam.mdの「応答」)。ファイルは見出しのない本文を持ち、テストが
+/// 見出しを前に付ける。要約値が変わるたびにファイルを取り直さないためである。
+mod golden {
+    use std::fs;
+
+    use eml_cli::seam::{Ended, answer, header};
+
+    use super::framed;
+    use crate::common::workspace;
+
+    /// `golden/{name}.request`への応答が、`.stdout`(見出しの後)、`.stderr`、終了コード`code`に等しい。
+    fn golden(name: &str, code: i32) {
+        let dir = workspace().join("crates/eml_cli/tests/seam/golden");
+        let read = |extension: &str| {
+            fs::read_to_string(dir.join(format!("{name}.{extension}")))
+                .unwrap_or_else(|error| panic!("{name}.{extension}: {error}"))
+        };
+        let reply = answer(&framed(&read("request")));
+        let stdout = String::from_utf8(reply.stdout).unwrap();
+        let body = stdout
+            .strip_prefix(&header())
+            .unwrap_or_else(|| panic!("{name}: the reply has no header:\n{stdout}"));
+        let stderr = String::from_utf8(reply.stderr).unwrap();
+        assert!(
+            body == read("stdout"),
+            "{name}: the standard output differs:\n{body}"
+        );
+        assert!(
+            stderr == read("stderr"),
+            "{name}: the standard error differs:\n{stderr}"
+        );
+        assert_eq!(reply.ended, Ended::Code(code), "{name}");
+    }
+
+    #[test]
+    fn one_file() {
+        golden("one_file", 0);
+    }
+
+    /// 1回目は足りない鍵だけを返し、答えを足した2回目がLIRを返す。
+    #[test]
+    fn two_rounds() {
+        golden("two_rounds.1", 0);
+        golden("two_rounds.2", 0);
+    }
+
+    #[test]
+    fn case() {
+        golden("case", 1);
+    }
+
+    #[test]
+    fn unreadable() {
+        golden("unreadable", 1);
+    }
+
+    /// `check`の要求は、誤りがあってもなくてもLIRを書かない。
+    #[test]
+    fn notfound() {
+        golden("notfound", 1);
+    }
+
+    #[test]
+    fn library() {
+        golden("library", 0);
+    }
+}
+
+/// 問われない鍵の答えを足しても、応答のバイトは変わらない。足りない鍵の回でも、最後の回でも同じである。
+#[test]
+fn an_unused_answer_changes_no_byte() {
+    let dir = workspace().join("crates/eml_cli/tests/seam/golden");
+    let unused = "found 0 \"Zzz\" \"z : Int\\nz = 1\"\n";
+    for name in ["two_rounds.1", "two_rounds.2"] {
+        let body = fs::read_to_string(dir.join(format!("{name}.request"))).unwrap();
+        let more = format!("{body}{unused}");
+        assert!(read_request(more.as_bytes()).is_ok(), "{name}");
+        let plain = eml_cli::seam::answer(&framed(&body));
+        let added = eml_cli::seam::answer(&framed(&more));
+        assert_eq!(plain, added, "{name}");
+    }
+}
+
+/// 断った要求には、標準出力を空にし、標準エラーに`error: {FrameError}`の1行を書き、2で終える。
+#[test]
+fn a_refused_request_prints_one_line() {
+    use eml_cli::seam::{DIGEST, Ended, answer};
+
+    let other = if DIGEST == "0123456789abcdef" {
+        "fedcba9876543210"
+    } else {
+        "0123456789abcdef"
+    };
+    let bad_graph =
+        "check\npackage \"\" \"a/\" safe\ndep \"b\" 7\nentry \"a/x.em\" \"\" \"main = 1\"\n";
+    assert!(matches!(
+        read_request(bad_graph.as_bytes()),
+        Err(FrameError::Packages(_))
+    ));
+    let cases: [(Vec<u8>, String); 4] = [
+        (Vec::new(), FrameError::Header.to_string()),
+        (
+            format!("eml-lir {other}\nlir\n").into_bytes(),
+            format!("the request's seam digest is {other}; this front end has {DIGEST}"),
+        ),
+        (
+            framed("lir\n"),
+            FrameError::At {
+                offset: 4,
+                expected: "a `package` record",
+            }
+            .to_string(),
+        ),
+        (
+            framed(bad_graph),
+            read_request(bad_graph.as_bytes()).unwrap_err().to_string(),
+        ),
+    ];
+    for (request, error) in cases {
+        let reply = answer(&request);
+        assert_eq!(reply.ended, Ended::Code(2), "{error}");
+        assert!(reply.stdout.is_empty(), "{error}");
+        assert_eq!(
+            String::from_utf8(reply.stderr).unwrap(),
+            format!("error: {error}\n")
+        );
     }
 }

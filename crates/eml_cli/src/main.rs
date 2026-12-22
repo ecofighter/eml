@@ -90,6 +90,8 @@ enum Command {
         manifest: Option<ManifestArg>,
         file: PathBuf,
     },
+    /// Answer the seam request on standard input as a front end: LIR text, missing modules or diagnostics
+    Lir,
     /// Print one stage of the compiler as text, to compare compilers byte for byte
     Debug {
         #[command(subcommand)]
@@ -191,7 +193,9 @@ enum ProfCommand {
 }
 
 /// サブコマンドの名前。最初の引数がこのどれでもなく `-` で始まらなければ、`run` のファイルとして読む。
-const SUBCOMMANDS: [&str; 7] = ["check", "run", "build", "debug", "prof", "repl", "help"];
+const SUBCOMMANDS: [&str; 8] = [
+    "check", "run", "build", "lir", "debug", "prof", "repl", "help",
+];
 
 /// 道具の失敗に2を使うのは、clapが引数の誤りで返す値に合わせ、1を診断と実行時エラーに空けるため (docs/implementation/architecture.md)。
 fn main() -> ExitCode {
@@ -209,6 +213,7 @@ fn main() -> ExitCode {
             report(&diagnostics, session.files())
         }
         Command::Debug { command } => debug(command),
+        Command::Lir => lir(),
         Command::Build {
             profile,
             output,
@@ -508,6 +513,29 @@ fn debug(command: DebugCommand) -> ExitCode {
     match dump {
         Some(dump) if write_stdout(&dump) != ExitCode::SUCCESS => ExitCode::from(2),
         _ => code,
+    }
+}
+
+/// `eml lir`。標準入力を終わりまで読み、`seam::answer`の応答をそのまま書く。シグナルの扱いを入れず、環境を読まない
+/// (docs/spec/seam.mdの「`eml lir`」)。
+fn lir() -> ExitCode {
+    use std::io::{Read as _, Write as _};
+    let mut request = Vec::new();
+    if let Err(error) = std::io::stdin().lock().read_to_end(&mut request) {
+        eprintln!("error: cannot read the standard input: {error}");
+        return ExitCode::from(2);
+    }
+    let reply = eml_cli::seam::answer(&request);
+    let mut out = std::io::stdout().lock();
+    if let Err(error) = out.write_all(&reply.stdout).and_then(|()| out.flush()) {
+        eprintln!("error: cannot write to the standard output: {error}");
+        return ExitCode::from(2);
+    }
+    let _ = std::io::stderr().lock().write_all(&reply.stderr);
+    // `answer`は0、1、2のコードでだけ終わる
+    match reply.ended {
+        eml_cli::seam::Ended::Code(code) => ExitCode::from(u8::try_from(code).unwrap_or(2)),
+        _ => ExitCode::from(2),
     }
 }
 
