@@ -1,0 +1,69 @@
+layout (,) { (,)(tobj, tobj) }
+layout Option { None, Some(tobj) }
+layout Vec3 { Vec3(float, float, float) }
+layout Void {}
+effect Counter { get(unit) -> int, put(int) -> unit }
+effect Fail { never fail(tobj poly) -> never }
+effect Ask { ask(unit) -> tobj poly, tell(tobj lin, int) -> tobj lin }
+effect Empty {}
+chandle "Main.Plain" link []
+chandle "Main.Solver" drop "solver_free" link [linux "openblas", macos framework "Accelerate", windows "solver"]
+cfn "Main.dgemm" symbol "cblas_dgemm" pure link [linux "openblas"] (i32, f64, array, mut_array, i32) -> void
+cfn "Main.len" symbol "strlen" pure blocking link [] (text, size_t, unit, handle "Main.Plain") -> size_t
+cfn "Main.open" symbol "solver_new" blocking link [windows "solver"] (i64) -> handle "Main.Solver"
+cfn "Main.plain" symbol "plain" link [] () -> i32
+cfn "Main.scale" symbol "scale" link [macos "m"] (f64) -> f64
+cfn "Main.size" symbol "size" link [] () -> size_t
+cfn "Main.wide" symbol "wide" link [] () -> i64
+entry main
+root start
+internal fn "f@[Int]"(x.0: int) -> int {
+  return x.0
+}
+internal yields fn gy(x.0: tobj lin) -> tobj poly {
+  return x.0
+}
+internal yields clause Counter.get fn h$entry(e.0: cev, u.1: unit) -> int {
+  return 0
+}
+internal clause Counter.put fn h$put(e.0: cev, x.1: int) -> unit {
+  return ()
+}
+internal uniform from 1 fn k(m.0: tobj, s.1: unit) -> tobj {
+  return m.0
+}
+internal yields uniform from 0 fn k2(p.0: unit) -> tobj {
+  return p.0
+}
+fn main(r.0: unit) -> unit {
+  let a.1: int = extern Main.wide()
+  let b.2: int = extern Main.plain()
+  let s.3: int = extern Main.size()
+  let f.4: float = extern Main.scale(2.5)
+  let h.5: obj = extern Main.open(a.1)
+  let t.6: obj = const "x"
+  let n.7: int = extern Main.len(t.6, s.3, (), h.5)
+  let u.8: unit = extern Main.dgemm(b.2, f.4, a.1, a.1, b.2)
+  return u.8
+}
+fn opt(o.0: obj) -> unit {
+  switch o.0 Option { #0 -> b1, #1(n.1: tobj) -> b2 }
+b1:
+  return ()
+b2:
+  switch o.0 Void {}
+}
+fn pair(x.0: float) -> (float, tobj lin) {
+  return (x.0, x.0)
+}
+fn skip(borrowed s.0: obj, i.1: int) -> int {
+  jump b1(s.0)
+b1(borrowed u.2: obj):
+  return i.1
+}
+fn start() -> unit {
+  return ()
+}
+fn vec(v.0: Vec3{float, float, float}) -> (,){int, obj lin} {
+  return v.0
+}

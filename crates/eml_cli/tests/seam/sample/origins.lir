@@ -1,0 +1,30 @@
+layout Option { None, Some(tobj) }
+entry g
+fn f(x.0: int, o.1: tobj) -> int {
+  scope s0: function "Main.f" @"main.em":1:1..9:20
+  scope s1: std local "go" "Main.f" @"lib/Std.em":2:3..4:5 <- @"main.em":3:4
+  scope s2: lambda "Main.f" <- @s1
+  scope s3: handle "Main.f" <- @"lib/Std.em":3:1 s1
+  scope s4: std clause "State.get" "Main.f" <- @s0
+  scope s5: return "Main.f" <- @"main.em":6:2
+  scope s6: generated "f$k0" <- @s5
+  let a.2: int = extern "core.Prelude.Num Int.+"(x.0, 1) @"main.em":3:4
+  let b.3: int = call g(a.2) @s2
+  dup o.1 @"lib/Std.em":2:4 s1
+  unpack o.1 Option #1(v.4: tobj) @s3
+  switch o.1 Option { #0 -> b1, #1(w.5: tobj) -> b2 } @"lib/Std.em":3:2 s1
+b1:
+  jump b3(b.3) @s4
+b2:
+  tail call g(b.3) @"main.em":5:6 s6
+b3(r.6: int):
+  return r.6 @"lib/Std.em":4:1 s1
+}
+fn g(a.0: int) -> int {
+  scope s0: local "go" "Main.g" @"main.em":10:1..12:9
+  scope s1: guard "Main.g" @"main.em":10:3..10:9
+  return a.0 @"main.em":11:1 s1
+}
+fn h(x.0: int) -> (int, int) {
+  return (x.0, x.0) @"main.em":9:1
+}

@@ -7,10 +7,7 @@ use std::fmt::Write;
 use std::mem::{align_of, offset_of, size_of};
 
 use eml_cabi::CCall;
-use eml_extern::{
-    Address, CHandleId, CInt, CParam, CRet, EffectRow, Extern, ExternEffect, ExternType,
-    FunctionRow, RuntimeEntry, TypeRow,
-};
+use eml_extern::{CHandleId, CInt, CParam, CRet};
 use eml_heap::rc::{DECREF_FAST_BIAS, DECREF_FAST_SPAN, DUP_FAST_BIAS, DUP_FAST_SPAN};
 use eml_heap::{
     BEAT, CTX_CLOCK, CTX_FAULT, CTX_JMP, CTX_STACK_LIMIT, CTX_STOP, CTX_YIELD_ABORT,
@@ -55,7 +52,7 @@ pub fn text() -> String {
     encoders(&mut out);
     tags(&mut out);
     entries(&mut out);
-    externs(&mut out);
+    out.push_str(&eml_extern::text::rows());
     out
 }
 
@@ -318,65 +315,6 @@ fn entries(out: &mut String) {
     rows.sort();
     for row in rows {
         let _ = writeln!(out, "{row}");
-    }
-}
-
-/// `eml_extern`の表の行を、表の順に書く。行の型は`..`なしで分解するので、欄が増えるとコンパイルの誤りになる。
-fn externs(out: &mut String) {
-    for &item in Extern::ALL {
-        let FunctionRow {
-            name,
-            params,
-            ret,
-            param_marks,
-            ret_mark,
-            purity,
-            faults,
-            writes,
-            borrowed,
-            with_args,
-            held,
-        } = *item.row();
-        let _ = writeln!(
-            out,
-            "extern fn {name} params={params:?} ret={ret:?} param_marks={param_marks:?} \
-             ret_mark={ret_mark:?} purity={purity:?} faults={faults} writes={writes} \
-             borrowed={borrowed:?} with_args={with_args:?} held={held:?}"
-        );
-    }
-    for &item in ExternType::ALL {
-        let TypeRow {
-            name,
-            linearity,
-            params,
-            kind_follows_params,
-            repr,
-            address,
-        } = item.row();
-        let address = match address {
-            Some(Address { made_by, used_by }) => {
-                format!("made_by={made_by:?} used_by={used_by:?}")
-            }
-            None => "-".into(),
-        };
-        let _ = writeln!(
-            out,
-            "extern type {name} linearity={linearity:?} params={params} \
-             kind_follows_params={kind_follows_params} repr={repr:?} address={address}"
-        );
-    }
-    for &item in ExternEffect::ALL {
-        let EffectRow { name, multiplicity } = item.row();
-        let _ = writeln!(out, "extern effect {name} multiplicity={multiplicity:?}");
-    }
-    for &item in RuntimeEntry::ALL {
-        let _ = writeln!(
-            out,
-            "extern entry {} params={:?} ret={:?}",
-            item.name(),
-            item.params(),
-            item.ret()
-        );
     }
 }
 

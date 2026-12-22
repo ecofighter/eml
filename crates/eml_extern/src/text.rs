@@ -2,7 +2,12 @@
 //! ここの規則だけで書いて読む。値ごとに綴りが1つなので、書いたテキストのバイトを比べられる。依存のない葉のcrateに
 //! 置くのは、両方のIRとCSTのdumpが同じ規則を使うためである。
 
-use crate::FloatBits;
+use std::fmt::Write;
+
+use crate::{
+    Address, EffectRow, Extern, ExternEffect, ExternType, FloatBits, FunctionRow, RuntimeEntry,
+    TypeRow,
+};
 
 /// 文字列を`"`で囲んで書く。逃がすのは`"`、`\`、制御文字だけで、ほかのスカラー値はそのまま書く。
 pub fn quote(value: &str) -> String {
@@ -124,4 +129,66 @@ pub fn read_float(word: &str) -> Option<FloatBits> {
         FloatBits::new(value)
     };
     (write_float(bits) == word).then_some(bits)
+}
+
+/// 表の行を、表の順に1行ずつ書く。ABIの識別子(docs/spec/native.mdの「ABIの識別子」)と継ぎ目の要約値
+/// (docs/spec/seam.mdの「要約値」)が、同じ文を使う。行の型は`..`なしで分解するので、欄が増えるとコンパイルの誤りになる。
+pub fn rows() -> String {
+    let mut out = String::new();
+    for &item in Extern::ALL {
+        let FunctionRow {
+            name,
+            params,
+            ret,
+            param_marks,
+            ret_mark,
+            purity,
+            faults,
+            writes,
+            borrowed,
+            with_args,
+            held,
+        } = *item.row();
+        let _ = writeln!(
+            out,
+            "extern fn {name} params={params:?} ret={ret:?} param_marks={param_marks:?} \
+             ret_mark={ret_mark:?} purity={purity:?} faults={faults} writes={writes} \
+             borrowed={borrowed:?} with_args={with_args:?} held={held:?}"
+        );
+    }
+    for &item in ExternType::ALL {
+        let TypeRow {
+            name,
+            linearity,
+            params,
+            kind_follows_params,
+            repr,
+            address,
+        } = item.row();
+        let address = match address {
+            Some(Address { made_by, used_by }) => {
+                format!("made_by={made_by:?} used_by={used_by:?}")
+            }
+            None => "-".into(),
+        };
+        let _ = writeln!(
+            out,
+            "extern type {name} linearity={linearity:?} params={params} \
+             kind_follows_params={kind_follows_params} repr={repr:?} address={address}"
+        );
+    }
+    for &item in ExternEffect::ALL {
+        let EffectRow { name, multiplicity } = item.row();
+        let _ = writeln!(out, "extern effect {name} multiplicity={multiplicity:?}");
+    }
+    for &item in RuntimeEntry::ALL {
+        let _ = writeln!(
+            out,
+            "extern entry {} params={:?} ret={:?}",
+            item.name(),
+            item.params(),
+            item.ret()
+        );
+    }
+    out
 }

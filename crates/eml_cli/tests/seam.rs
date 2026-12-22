@@ -415,3 +415,106 @@ fn no_text_panics() {
         mutate_and_lower(&compiled_text(program), 4);
     }
 }
+
+/// 継ぎ目のサンプルのディレクトリ (docs/spec/seam.mdの「要約値」)。
+fn sample_dir() -> std::path::PathBuf {
+    workspace().join("crates/eml_cli/tests/seam/sample")
+}
+
+/// サンプルのファイルを、名前のバイトの順に(名前、中身)で返す。
+fn samples() -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<(String, Vec<u8>)> = fs::read_dir(sample_dir())
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let name = entry.file_name().into_string().unwrap();
+            (name, fs::read(entry.path()).unwrap())
+        })
+        .collect();
+    files.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    files
+}
+
+/// FNV-1a-64。ABIの識別子と同じ関数だが、`eml_runtime`はこれを公開しない。
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+/// 要約値は、継ぎ目の文(版、externの行、サンプルのファイル)のハッシュである。違えば貼る値を書いて落ちる。
+#[test]
+fn the_digest_is_the_hash_of_the_seam() {
+    let mut sentence = format!("lir {}\n", eml_lir::LIR_VERSION).into_bytes();
+    sentence.extend_from_slice(eml_extern::text::rows().as_bytes());
+    for (name, bytes) in samples() {
+        sentence.extend_from_slice(name.as_bytes());
+        sentence.push(b'\n');
+        sentence.extend_from_slice(&bytes);
+    }
+    let digest = format!("{:016x}", fnv1a64(&sentence));
+    assert_eq!(
+        eml_cli::seam::DIGEST,
+        digest,
+        "the seam changed: paste \"{digest}\" into `DIGEST` in crates/eml_cli/src/seam.rs"
+    );
+}
+
+/// どのサンプルのファイルも、書き手の不動点である。文法、正規形、`quote`の変更のうち目に見えるものがここで落ちる。
+#[test]
+fn every_sample_file_is_a_fixpoint() {
+    let files = samples();
+    assert!(!files.is_empty());
+    for (name, bytes) in files {
+        let text = String::from_utf8(bytes).unwrap_or_else(|_| panic!("{name}: not UTF-8"));
+        if name.ends_with(".lir") {
+            let program = eml_lir::text::read(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let written = eml_lir::text::write(&program);
+            assert!(
+                written == text,
+                "{name}: not canonical; the writer prints:\n{written}"
+            );
+        } else {
+            panic!("{name}: unknown kind of sample");
+        }
+    }
+}
+
+/// 見出しは本文の外にあり、`split_header`が1か所で確かめる。形が違えば`Header`、形が合って要約値が違えば`Digest`。
+#[test]
+fn the_header_is_checked_first() {
+    use eml_cli::seam::{DIGEST, FrameError, header, split_header};
+
+    assert_eq!(header(), format!("eml-lir {DIGEST}\n"));
+    let framed = [header().as_bytes(), b"body\n"].concat();
+    assert_eq!(split_header(&framed), Ok(&b"body\n"[..]));
+    assert_eq!(split_header(header().as_bytes()), Ok(&b""[..]));
+
+    for bad in [
+        &b""[..],
+        b"eml-lir",
+        b"eml-lir \n",
+        b"eml-lir 0123\n",
+        b"lir 0123456789abcdef\nrest",
+        b"eml-lir 0123456789abcdeF\nrest",
+        b"eml-lir 0123456789abcdef rest",
+        b"eml-lir 0123456789abcdef0\n",
+        b"eml-lir  0123456789abcdef\n",
+        b"\xffeml-lir 0123456789abcdef\n",
+    ] {
+        assert_eq!(split_header(bad), Err(FrameError::Header), "{bad:?}");
+    }
+
+    let other = if DIGEST == "0123456789abcdef" {
+        "fedcba9876543210"
+    } else {
+        "0123456789abcdef"
+    };
+    let wrong = format!("eml-lir {other}\nbody");
+    assert_eq!(
+        split_header(wrong.as_bytes()),
+        Err(FrameError::Digest {
+            found: other.to_string()
+        })
+    );
+}

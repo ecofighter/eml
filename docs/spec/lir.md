@@ -358,6 +358,8 @@ b3(t.3: int):
 }
 ```
 
+`eml_lir::LIR_VERSION`は、継ぎ目の版である。サンプルのテキストに見えない変更、つまりLIRの構文の意味、読み手が受け付けるテキスト、継ぎ目の手順を変えるときに手で上げる。文法と正規形の見える変更は、継ぎ目の要約値が捕まえる([継ぎ目](seam.md)の「要約値」)。
+
 #### 字句
 
 - 字句はASCIIで決める。文字列の外のテキストは、ASCIIの0x21〜0x7Eの字、空白、LFだけからなる。ほかの字(TAB、CR、非ASCIIの字)は読みの誤りである(``"\t" outside a string; only printable ASCII, spaces and newlines are allowed there``)。語は空白とLFで区切る。`( ) { } [ ] ,`と、文字列を始める`"`も語を終える

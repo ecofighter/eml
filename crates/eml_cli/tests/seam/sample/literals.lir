@@ -1,0 +1,35 @@
+effect State { get(unit) -> tobj }
+entry atoms
+fn atoms(c.0: tobj) -> tobj {
+  let f1.1: float = extern "core.Prelude.Num Float.+"(0.0, -0.0)
+  let f2.2: float = extern "core.Prelude.Num Float.+"(1.5, 0.0001)
+  let f3.3: float = extern "core.Prelude.Num Float.+"(1000000000000000.0, 1e16)
+  let f4.4: float = extern "core.Prelude.Num Float.+"(1e-5, -2.5e-7)
+  let f5.5: float = extern "core.Prelude.Num Float.+"(inf, -inf)
+  let f6.6: float = extern "core.Prelude.Num Float.+"(NaN, 0.1)
+  let n1.7: int = extern "core.Prelude.Num Int.+"(0, -9223372036854775808)
+  let n2.8: int = extern "core.Prelude.Num Int.+"(9223372036854775807, 12)
+  let s1.9: obj = const ""
+  let s2.10: obj = const "quote \" backslash \\ newline \n return \r tab \t nul \0 del \u{7f} bell \u{7}"
+  let s3.11: obj = const "unicode あ 😀 kept as written"
+  let s4.12: obj = const "core.Prelude.Num Int.+"
+  let t.13: enum = extern "core.Prelude.Eq Int.=="(#0, #12)
+  let g.14: tobj = closure atoms(&atoms)
+  tail apply c.0(s1.9, s2.10)
+}
+fn clauses(c.0: tobj, e.1: cev) -> tobj {
+  let u.2: unit = clause State.get(())
+  tail clause State.get(())
+}
+fn "f@[Int, String]"(x.0: tobj) -> tobj {
+  tail call "f@[Int, String]"(x.0)
+}
+fn plain(x.0: tobj) -> tobj {
+  return &atoms
+}
+fn "twice<e>"(x.0: tobj) -> tobj {
+  tail call "twice<e>"(x.0)
+}
+fn "weird name, \"quoted\""(x.0: tobj) -> tobj {
+  tail call "weird name, \"quoted\""(x.0)
+}

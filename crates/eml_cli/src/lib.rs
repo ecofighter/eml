@@ -17,6 +17,8 @@ pub mod pretty;
 pub mod prof;
 #[cfg(feature = "run")]
 mod repl;
+#[cfg(feature = "core")]
+pub mod seam;
 
 #[cfg(feature = "core")]
 use eml_diagnostics::has_errors;

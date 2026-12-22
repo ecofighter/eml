@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 # 直接の辺 (normal、optional、target固有)。crateごとに1行
 EDGES='eml_aot: eml_lir eml_native
 eml_cabi: eml_extern
-eml_cli: eml_aot eml_clink eml_core_ir eml_diagnostics eml_gui eml_hir eml_io eml_jit eml_lir eml_native eml_prof eml_runtime eml_sched eml_syntax eml_tls eml_types
+eml_cli: eml_aot eml_clink eml_core_ir eml_diagnostics eml_extern eml_gui eml_hir eml_io eml_jit eml_lir eml_native eml_prof eml_runtime eml_sched eml_syntax eml_tls eml_types
 eml_clink: eml_cabi eml_extern
 eml_core_ir: eml_diagnostics eml_extern eml_hir eml_lir eml_types
 eml_diagnostics:
@@ -37,7 +37,7 @@ eml_types: eml_diagnostics eml_extern eml_hir'
 FEATURES='[eml_cli]
 default = ["run", "tls", "gui"]
 types = ["dep:eml_types"]
-core = ["types", "dep:eml_core_ir", "dep:eml_lir"]
+core = ["types", "dep:eml_core_ir", "dep:eml_extern", "dep:eml_lir"]
 run = ["core", "dep:eml_aot", "dep:eml_clink", "dep:eml_io", "dep:eml_jit", "dep:eml_native", "dep:eml_prof", "dep:eml_runtime", "dep:eml_sched", "dep:find-msvc-tools", "dep:libc", "dep:rustyline", "dep:windows-sys"]
 tls = ["run", "eml_runtime/tls", "eml_io/tls", "dep:eml_tls"]
 gui = ["run", "eml_runtime/gui"]

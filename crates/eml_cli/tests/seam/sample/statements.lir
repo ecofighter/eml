@@ -1,0 +1,65 @@
+layout (,) { (,)(tobj, tobj) }
+layout Box { Box(tobj) }
+layout Tree { Leaf, Node(tobj, int, tobj) }
+layout Vec3 { Vec3(float, float, float) }
+effect State { get(unit) -> tobj, put(tobj) -> unit }
+entry main
+fn "f@[Int]"() -> tobj {
+  return ()
+}
+fn flow(x.0: tobj, n.1: int, s.2: obj) -> int {
+  switch x.0 Tree { #0 -> b1, #1(a.3: tobj, m.4: int, r.5: tobj lin) -> b2 }
+b1:
+  switch n.1 { 0 -> b3, -1 -> b3, 7 -> b4, _ -> b4 }
+b2:
+  switch s.2 { "a" -> b3, "b\n" -> b4, _ -> b3 }
+b3:
+  jump b5()
+b4:
+  jump b5()
+b5:
+  switch n.1 {}
+}
+fn helper(x.0: tobj) -> tobj {
+  return x.0
+}
+fn main(w.0: evv, x.1: tobj, c.2: tobj, n.3: int, d.4: float) -> tobj {
+  let a.5: tobj = call helper(x.1)
+  let (p.6: float, q.7: tobj lin) = call two(d.4)
+  let b.8: tobj poly = apply c.2(x.1, n.3)
+  let b.9: tobj = apply ()(x.1)
+  let y.10: tobj = yields apply c.2(a.5) prompt w.0
+  let g.11: tobj = clause State.get(())
+  let k.12: tobj = closure helper(x.1, n.3)
+  let f.13: tobj = closure "f@[Int]"()
+  let m.14: tobj = con Tree #1(x.1, n.3, a.5)
+  let e.15: tobj = con Tree #0()
+  let s.16: obj = const "text"
+  let o.17: int = extern "core.Prelude.Num Int.+"(n.3, -4)
+  let v.18: evv = prim evv_get()
+  let u.19: evv = prim evv_mask[State*2](v.18)
+  let r.20: tobj = prim root_get[3]()
+  let h.21: ev lin = evidence State(x.1, v.18) [&helper, closure helper(x.1, n.3)]
+  let z.22: unit = drop h.21
+  let t.23: tobj = box d.4
+  let l.24: float = unbox t.23
+  let pr.25: obj = par (,) #0(x.1, c.2)
+  dup x.1
+  decref x.1
+  tail call helper(x.1)
+}
+fn owner(p.0: tobj, v.1: Vec3{float, float, float}, w.2: tobj) -> tobj {
+  unpack p.0 (,) #0(a.3: tobj, b.4: tobj lin)
+  unpack p.0 Box #0()
+  release p.0 (,) #0(a.3, _)
+  let r.5: token = release p.0 (,) #0(a.3, b.4)
+  let d.6: tobj = con (,) #0(=a.3, b.4) reuse r.5
+  let e.7: tobj = con Box #0(a.3) reuse r.5 in place
+  drop_token r.5
+  let (x.8: float, _) = unbox v.1 Vec3
+  release unboxed v.1 Vec3 #0(x.8, _)
+  return d.6
+}
+fn two(d.0: float) -> (float, tobj lin) {
+  return (d.0, d.0)
+}
