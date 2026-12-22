@@ -474,6 +474,25 @@ eml debug lir  --after boxing|flatten|contract|borrow|perceus|reuse [--manifest 
 - 各関数のすぐ下に、その局所を`  <name>@<line>:<col> : <type>`と書く。位置は局所のHIRの範囲の始まりで、行と列は1から数え、列は診断と同じく文字で数える。脱糖が作った`$`の局所も範囲を持つ。局所は(行、列、名前のバイト、型の文のバイト)の順に並べ、HIRの局所の番号は見せない
 - テストは、`eml_test_support`の`Checked::user_types`で組み込みでないモジュールの塊だけを見る
 
+## 継ぎ目のテスト
+
+フロントエンドが返すテキストがどんなバイト列でも、Sは`eml_lir::text::read`と`Trusted::new`でpanicしない。verifierを通ったプログラムは、`eml_aot::object`でもpanicしない([LIR](../spec/lir.md)の「verifier」)。これを、コンパイルしたプログラムのテキストを変えて確かめる。`crates/eml_cli/tests/seam.rs`の`mutate_and_lower`は、プログラムのテキストを書き、次の演算子で変え、変えたテキストを`read`、`Trusted::new`、`eml_aot::object`の順に流す。どれかが誤りを返せば、その変異はそこで終わる。
+
+- バイト: 1バイトを消す、1バイトを重ねる、1バイトの1ビットを反転する。UTF-8でなくなったバイト列は置き換え文字で読む
+- 行: 関数の中の隣り合う2行を入れ替える、隣り合う2つの宣言(関数か表の行)を入れ替える、1行を消す
+- トークン: 変数、repr、呼ばれる関数、ブロックの札、`#N`と変数の`.N`の数を、同じ種類のほかのものか大きな数に替える。reprは、表の外の配置の構造体`#N{…}`にも替える
+
+演算子ごとに、当てられる地点をテキストの頭から並べ、そこから等しい間隔でk個を選ぶ。変異はプログラムとkだけで決まる。
+
+変えたプログラムは、[LIR](../spec/lir.md)の「実行の前提」のうちverifierが確かめられない前提を満たすとは限らない。そのためテストは、`Trusted`をobjectに書くだけで捨て、実行するエンジンには渡さない。`eml_aot`と`eml_native`は`unsafe`を持たないので、未定義の動作に届かない。
+
+大きさは2つある。
+
+- `seam::no_text_panics`はふだんの実行に入る。プログラムは`tests/ui/run/ffi/libm_sqrt.em`(Cの表)、`tests/ui/run/effects/effect_parameters.em`(節とエフェクト)、`tests/ui/run/par/pair_of_values.em`(浮動小数点数と文字列を返す`par`)の3つで、k = 4である。1つのプログラムでおよそ40の変異を流す。panicを捕まえないので、panicはその位置でテストを落とす
+- `front_corpus::no_text_panics`は`#[ignore]`を持ち、releaseで流す(`cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^front_corpus::/)'`)。プログラムは同じ3つと、`bench/*.em`のすべてと、`bench/compiler/compiler.em`で、k = 20である。panicの扱いを替えてpanicの位置を記録し、`catch_unwind`で次の変異へ進み、最後に違う位置ごとに1つの変異を挙げて落ちる。大域のpanicの扱いを替えるので、テストごとにプロセスを立てるnextestでだけ流す
+
+panicが見つかったら、verifierの規則か誤りの戻りで直し、小さくした手書きの例を`crates/eml_lir/tests/verify.rs`か`crates/eml_aot/tests/`に足す。本番のコードでは`catch_unwind`を使わない。
+
 ## UI テスト
 
 - `tests/ui/run/**/*.em` は、診断のエラーなしで実行が正常に終了することを確認し、stdout と stderr をスナップショットにする。スナップショットは `--- stdout ---` の節と `--- stderr ---` の節からなる。stderr の節には、コンパイルの診断 (警告) と、プログラムと子のプロセスが標準エラーに書いたものを、この順に出す。端末で `eml run` を動かしたときに見える順と同じである
@@ -905,7 +924,7 @@ git grep -n -A1 -e 'cfg(unix)\]' -e 'cfg(all(test, unix))\]' -- 'crates/*/tests/
 
 本物の時計を使うテストは、時間の下限 (「以上」) と終わることだけを確かめる。上限は確かめず、止まらないときのための見張りだけを置く。見張りの長さは、測った時間の10倍以上にする。刻みに依って合否が決まるテストは置かない。
 
-ファイルを集めて流すテスト(`ui::run::<分類>`、`ui::run_workers::<分類>`、`ui::run_seeds::r#async`、`ui::run_counts`、`ui::run_fail`、`ui::run_fail_workers`、`ui::run_fail_seeds`、`ui::check_fail`、`repl::transcripts`、`lowering::every_program_reads_back_exactly`、`numbering::every_ui_program_numbers_in_post_order`、`runner::<パッケージ>::<組>::run`、`runner::<パッケージ>::<組>::ignored`)は、1つのファイルが1秒以内で、テスト全体が5秒以内であればよい。5秒は、テストの中でファイルを並べて流したときの壁時計の時間である。`run/`のファイルを流すテストは、この条件を守るために分類ごとに分けてある(上の「UIテスト」)。これらのテストはテストの中でファイルを並べて流すので、`.config/nextest.toml`で単独で流し、ほかのテストとコアを取り合わないようにする。テストの中に壁時計の上限を置くのは、止まったことを見つけるためだけにする。上限は測った時間の10倍以上にする。2つの条件に当たらないテストには`#[ignore = "<理由>"]`を付ける。流すコマンドを「よく使うコマンド」に書き、流す時(何を変えたときか)をそのテストを説明する節に書く。
+ファイルを集めて流すテスト(`ui::run::<分類>`、`ui::run_workers::<分類>`、`ui::run_seeds::r#async`、`ui::run_counts`、`ui::run_fail`、`ui::run_fail_workers`、`ui::run_fail_seeds`、`ui::check_fail`、`repl::transcripts`、`lowering::every_program_reads_back_exactly`、`numbering::every_ui_program_numbers_in_post_order`、`seam::no_text_panics`、`runner::<パッケージ>::<組>::run`、`runner::<パッケージ>::<組>::ignored`)は、1つのファイルが1秒以内で、テスト全体が5秒以内であればよい。5秒は、テストの中でファイルを並べて流したときの壁時計の時間である。`run/`のファイルを流すテストは、この条件を守るために分類ごとに分けてある(上の「UIテスト」)。これらのテストはテストの中でファイルを並べて流すので、`.config/nextest.toml`で単独で流し、ほかのテストとコアを取り合わないようにする。テストの中に壁時計の上限を置くのは、止まったことを見つけるためだけにする。上限は測った時間の10倍以上にする。2つの条件に当たらないテストには`#[ignore = "<理由>"]`を付ける。流すコマンドを「よく使うコマンド」に書き、流す時(何を変えたときか)をそのテストを説明する節に書く。
 
 nextestは2秒を超えて走るテストを`SLOW`と表示し、60秒で止めて失敗にする。集めて流すテストは10秒ごとに表示し、同じく60秒で止める。`eml_steps`の網羅のexplorerの行は`.config/nextest.toml`に自分のoverrideを持ち、テストを60秒ごとに`SLOW`と表示し、止まったときの備えとして行の上限の15分を過ぎてから止める。止めたテストの標準エラーは要約に出る。
 
@@ -1102,6 +1121,7 @@ cargo nextest run --release -p eml_types --test integration --run-ignored ignore
 cargo nextest run --release -p eml_hir --test integration --run-ignored ignored-only scaling::     # 名前の表を作る時間の伸び (性能のテスト)
 cargo nextest run --release -p eml_core_ir --test integration --run-ignored ignored-only instances::   # 単相化の lower の時間の伸び (性能のテスト)
 cargo nextest run --release -p eml_lir --test integration --run-ignored ignored-only borrow::   # 借用のパスの時間 (性能のテスト)
+cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^front_corpus::/)'   # 継ぎ目の大きなコーパス (1テスト1プロセスで流す。継ぎ目のテスト)
 cargo nextest run -p eml_core_ir --test integration --run-ignored only --no-capture -E 'test(=lowering::faulting_extern_positions)' 2>/dev/null | grep '^fault '   # UIプログラムごとの、reuseの後のLIRで失敗しうるexternの文の関数、extern、位置。各行は`fault <プログラム>`、関数、extern、`パス:行:列`(位置がなければ`-`)をタブで区切る。文の位置の持ち方を変えたときに、変える前と後の出力を比べる (`| sha256sum`で比べやすい)
 cargo nextest run -p eml_cli --test integration --run-ignored only --no-capture -E 'test(=bench::origins_do_not_change_the_code)'   # `bench/`のどのプログラムも両方のモードで出どころの表を求めて読み込み、表がコードを変えないことと、符号にした表がコード全体の0.6倍以下であることを確かめて、数を書く。dev profileで流す (ネイティブのコードの検証)
 bench/run.sh                                                                   # 基準のプログラムのプロセス全体とロードの命令の数、実行の分、実時間、--statsの仕事の数 (Linux、valgrind、release。計測の基準の「命令の数の測り方」)

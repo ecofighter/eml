@@ -22,6 +22,11 @@
 //! すべてを比べる。`con` と `closure` が束縛する変数の印が引数の印の結び以上であることはどの段でも確かめ (作る所の
 //! 検査)、`dup` と `decref` の対象が `unr` であることは所有の段で確かめる (V1)。段の分け方は
 //! docs/spec/lir.md の「Kind の印の検査」による。
+//!
+//! verifierは`text::read`が返すどのプログラムにも`Ok`か`Err`を返し、panicしない (docs/spec/lir.mdの「verifier」)。
+//! 変数、関数、ブロックの番号でスライスを引く所は、`read`が名前の参照をすべて解くことに頼る。数で書く配置、エフェクト、
+//! 操作の番号は`read`が確かめないので、表を引く所はどれも`Result`を返す。`expect`と`unreachable!`は、同じ走査の前の
+//! 検査に頼る理由をその場所に書く。
 
 use std::collections::BTreeMap;
 
@@ -94,6 +99,7 @@ pub(crate) fn unwind_points(program: &Program) -> Vec<Result<Unwinds, VerifyErro
             .functions
             .iter()
             .map(|function| {
+                // `record`を立てて走らせたので、通った関数の欄はどれも表を持つ
                 walk(program, tables, &callees, function, Level::Ownership, true)
                     .map(|table| table.expect("the walk was given a recorder"))
             })
@@ -104,6 +110,7 @@ pub(crate) fn unwind_points(program: &Program) -> Vec<Result<Unwinds, VerifyErro
 /// `verify`と同じ検査を走らせ、同じ走査で関数ごとの巻き戻しの表も求める (`unwind::verified`)。
 pub(crate) fn verified(program: &Program) -> Result<Vec<Unwinds>, VerifyError> {
     verify_at(program, Level::Ownership, true).map(|unwinds| {
+        // `record`を立てて走らせたので、どの欄も表を持つ
         unwinds
             .into_iter()
             .map(|table| table.expect("the walk was given a recorder"))
@@ -835,6 +842,8 @@ impl<'a> Checker<'a> {
             let mut owned = if index == 0 {
                 Owned::new()
             } else {
+                // `walk`はこの走査の前に`shape`でR3とR4を確かめる。前のブロックはどれも、誤りで止まらなければ
+                // 辺の行き先に状態を置いてある
                 self.pending
                     .remove(&index)
                     .expect("R3 and R4 give every block an edge from an earlier block")
@@ -1159,6 +1168,8 @@ impl<'a> Checker<'a> {
         let token = reuse.token;
         self.rc_allowed(token, "reused")?;
         self.use_token(owned, token)?;
+        // `use_token`は`owned`にあるtokenだけを通し、tokenを`owned`に入れるのは`define_token`だけである。
+        // 引数やほかの右辺で束縛したtokenは`define`が断る
         let (source, from) = self.token_sources[token.0 as usize]
             .expect("only a release defines a token, and it records the source");
         // どちらのコンストラクタも、`check_con` と `release` が配置で確かめてある
@@ -1494,6 +1505,7 @@ impl<'a> Checker<'a> {
                 _ => format!("`{}` is {what} after it was moved", self.cx.name(var)),
             });
         }
+        // 持っていなければ、上で誤りを返している
         Ok(owned.get_mut(&var).expect("checked above"))
     }
 
@@ -1946,6 +1958,8 @@ impl<'a> Checker<'a> {
             Rhs::Prim(prim, _) => {
                 format!("lent to `prim {}`", prim_text(&self.program.effects, prim))
             }
+            // 呼び出しは`check_rhs`の頭で`check_call`へ分かれ、ほかの右辺の`for_each_lent`は何も貸さないので、
+            // 文を作るのは貸す引数のあるexternとprimだけである
             _ => unreachable!("outside calls only externs and prims lend"),
         })
     }
@@ -2096,6 +2110,7 @@ impl<'a> Checker<'a> {
                 self.cx.name(marker)
             )
         };
+        // LIRの`with_tables`は、どの関数の要約にも`landed`を求めて入れる。`None`はCore IRの要約だけである
         match callee
             .landed
             .expect("the LIR verifier finds the landed form of every function")
@@ -2153,6 +2168,7 @@ impl<'a> Checker<'a> {
                 ))
             };
         };
+        // `test`は`let … = prim yielding()`の文を探した位置である
         let StmtKind::Let { var: tested, .. } = &rest[test].kind else {
             unreachable!("the position is a `let`")
         };

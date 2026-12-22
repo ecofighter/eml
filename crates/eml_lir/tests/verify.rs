@@ -5472,3 +5472,13 @@ fn origins_lie_in_their_sources() {
         refused("the parent of scope s1: the position 6:1 in scope s0 is outside its source")
     );
 }
+
+/// `read`は構造体の形の配置を表の外の`#N`でも受ける。文脈のreprの葉を持つその形を、verifierは配置の表を引かずに
+/// 断る (docs/spec/lir.mdの「verifier」)。
+#[test]
+fn a_struct_shape_of_an_unknown_layout_with_a_context_leaf_is_rejected() {
+    assert_eq!(
+        check("entry f\nfn f(x.0: #9{ev}) -> unit {\n  return ()\n}\n"),
+        Err("the struct shape of `#9` has a leaf of ev in `#9`".to_string())
+    );
+}

@@ -151,7 +151,9 @@ pub fn no_context_reprs<'f>(
     for (id, shape) in structs.shapes().iter().enumerate() {
         let leaves = structs.leaves(StructId(id as u32));
         if let Some(&(repr, _)) = leaves.iter().find(|(repr, _)| repr.is_context()) {
-            let name = &layouts[shape.layout.0 as usize].name;
+            // `read`は構造体の形の配置を`#N`でも受けるので、表の外の番号もその綴りで書く
+            // (docs/spec/lir.mdの「読み戻し」)
+            let name = &layout_text(layouts, shape.layout);
             return Err(refuse(
                 name,
                 format!("the struct shape of `{name}` has a leaf of {}", repr.name()),
