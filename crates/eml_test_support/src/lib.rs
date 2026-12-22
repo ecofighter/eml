@@ -445,7 +445,7 @@ pub fn run_stats_on<'a>(
     (out.contents(), result)
 }
 
-/// 上限のない新しい `Control` を持つ、debugモードの設定。止める理由のビットは `Control::clear` でしか下りないので、
+/// 上限のない新しい`Control`を持つ、debugモードの設定。止める理由のビットは`Control::clear`でしか下りないので、
 /// 設定を使い回すと前の実行で立ったビットで次の実行が止まる。そのため実行ごとに作る。
 #[cfg(feature = "run")]
 fn debug() -> RunConfig {

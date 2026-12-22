@@ -127,6 +127,7 @@ The crate-to-spec reading map is in `docs/README.md` (「読む順」). Topics t
 | Unwinding, limits | docs/spec/native.mdの「巻き戻しの地点」, docs/spec/native.mdの「タスクの上限」, docs/spec/scheduler.mdの「上限と割り込み」 |
 | Native runtime entries | docs/spec/native.md の「エントリ」 |
 | Origins | docs/spec/lir.md の「出どころ」, docs/spec/core-ir.md の「位置」, docs/spec/native.md の「出どころの表」 |
+| Compile modes and backtraces (`--debug`) | docs/spec/native.md の「コンパイルモード」, docs/spec/native.md の「バックトレース」 |
 | The public surface and `unsafe` (the classification rule, the surface test) | docs/implementation/architecture.md の「公開の面と`unsafe`」, docs/implementation/testing.md の「公開の面の検査」 |
 | Runtime objects, `Ctx`, externs in the word ABI | docs/spec/object-model.md, and `crates/eml_heap/CLAUDE.md` |
 | The scheduler in `eml_sched` (the run sequence, the worker loop, sleep and wake, the verdict, `par` fork and join, I/O hosting, the clock, signals and the monitor, the pool, the locks' ranks, the hooks, what the kernel's proof covers, the trust list) | docs/spec/scheduler.md (the proof in docs/spec/scheduler.md の「証明すること」); its files in docs/implementation/architecture.md の「`eml_sched`の内部」, its tests in docs/implementation/testing.md の「`eml_sched`のテスト」 |

@@ -47,10 +47,9 @@ emlのコンパイラをemlで書き、そのコンパイラで自分自身を�
 
 Rustの処理系に、emlで書くコンパイラが要る言語の機能と道具を入れ、それを使うemlのプログラムで規模を確かめる。第1部の段がすべて閉じ、3,000行以上のemlのプログラムが`Ref`と`Heap h`、新しいパターン、モジュールの循環とパッケージ (パスで指す依存と、テストだけの依存を持つ`tests/`の入りのファイル) を使い、計画で決めた目標を満たしたとき、`bench-compiler-v2`のmergeのコミットにタグ`language-cut`を打ち、言語を固める ([セルフホストの設計](selfhost.md)の「言語の凍結と移植の間の規則」)。最初の段は、既定では`front-seam`にする。
 
-- `native-backtrace`: 実行時エラーが、呼び出しの連なり (backtrace) と、stdの中の誤りに最も近い利用者のフレームを書く。順は問わない。決めたこと: 実行時エラーは、誤りを置いたときに64個までの戻り先の番地を記録し、出どころの表から`at f (file:l:c)`の行を書く。深い`Panic`でも行と最も近い利用者のフレームが出ることを確かめる。`extern`の文の位置は[LIR](../spec/lir.md)の「出どころ」による。論点: 表をいつも作るか。側はSとR、優先は(1)。前提: なし。設計: [ネイティブの実行系](../spec/native.md)の「出どころの表」
 - `front-seam`: LIRのテキストの継ぎ目と、フロントエンドの扉を作る。決めたこと: `eml lir`、`FrontEnd::at`、`--front PATH`、見出し`eml-lir <要約値>`を入れ、`check`、`run`、`build`の要求の手順と、終了コードと診断のバイト列の受け渡しを決める。要求は、パッケージのグラフ (各パッケージの名前、表示するライブラリのディレクトリ、依存の鍵、`unsafe`の許しのビットと、根のパッケージのテストだけの依存) と、対象 (入りのファイルか、ライブラリのモジュールの一覧) を運ぶ。モジュールの本文は、(パッケージ、モジュールのパス) を鍵にした答えとして返る。答えは、本文、見つからない、大文字と小文字だけが違う近いもの (実際の名前つき)、読めない (種類つき) の4種類である。LIRの文法を[LIR](../spec/lir.md)に移し、比べるためのdump (`eml debug cst`、`debug types`、`debug core --after translate|optimize|ep`、`debug lir --after <パス>`と`--origins`) の形を[テスト戦略](../implementation/testing.md)の「LIRのテキストの形」と「Core IRのテキストの形」の隣に書く。出力のどの番号と順番も仕様が決めることを確かめ、「実装の順」と印の付いた項を残さない。読み戻しはコーパスで、出どころとリンクの表を含めて正確である。2回の実行と、workerが1つとNのときで、出力のバイトが等しい。扉の約束 (Sのverifierは頑健さのためで安全の境界ではない) を仕様に書く。論点: 答えを問いごとに1回のコールバックで渡すか、Fが足りない鍵を返し、Sが文を足して要求を繰り返すか。Fは1回の読み込みで各鍵を高々1度しか問わないので、どちらでも出力は同じである。側はstage 0からS、優先は(1)。前提: なし。設計: [セルフホストの設計](selfhost.md)の「継ぎ目」
 - `interface-export`: Fが使う表を、Rustから生成したemlのモジュールにする。決めたこと: この段がパッケージ`compiler` (`compiler/eml.toml`、ライブラリは`compiler/src/`) を作る。`eml interface`は、`compiler/src/Gen/Interface.em` (externとprimの行、`LIR_VERSION`) と`compiler/src/Gen/Std.em` (木`core/`と`std/`から作る、埋め込む標準ライブラリ) の2つのファイルを書く。CIの`--check`は、生成したものが古いときと、`LIR_VERSION`を上げ忘れたときに落ちる。側はS、優先は(1)。前提: なし。設計: [セルフホストの設計](selfhost.md)の「継ぎ目」
-- `port-base`: `compiler/`の土台を作る。決めたこと: ライブラリ`compiler/src/`を`Base/`、`Diag/`、`Syntax/`、`Hir/`、`Types/`、`CoreIr/`、`Lir/`、`Driver/`、`Gen/`、`Tools/`に分ける。importの循環は1つのディレクトリの中に限る ([モジュールと名前解決](../spec/modules.md)の「import の循環」) ので、各層は平らな1つのディレクトリにし、`compiler/src/`の直下にモジュールを置かない。`Ref`の上の入れ物 (列、ハッシュの表と集合、interner) を書き、`Hash`は手で書く (FNVを32ビットに切る形`(((h ^^^ b) * 16777619) &&& 4294967295)`)。`Diagnostic`のデータ、ソース、位置を書く。CIにジョブ`selfhost`を足し、フロントエンドの単位の表を[セルフホストの設計](selfhost.md)の「移植の構成」に書く。`compiler/tests/<Layer>/`の下の各ファイルは、`main`が`std.Test`の`run`を呼ぶ入りのファイルで、`pub`の項目だけをテストする。テストのファイルが共有する補助はパッケージ`compiler/testing/` (`import testing.X`) にし、`compiler`のテストだけの依存にする。これらのファイルはパッケージのテストの走らせ手が走らせ、[標準ライブラリ](../spec/stdlib.md)の「`std.Test`」の通る条件で通る。先頭のコメントの行が`-- ignore: <理由>`のファイルは、普段の実行から外れ、ジョブ`selfhost`で走る。本番のモジュールは`std.Test`をimportしない。完了は、`String`を鍵にした100万回の挿入と探索が`Map`の結果と一致し、`compiler/`がCIの4つの対象で組め、ジョブ`selfhost`で`eml check --manifest compiler/eml.toml`と`eml check --manifest compiler/testing/eml.toml`が誤りを出さないことである。側はstage 0とF、優先は(1)。前提: `native-backtrace`、`front-seam`、`interface-export`。設計: [セルフホストの設計](selfhost.md)の「移植の構成」
+- `port-base`: `compiler/`の土台を作る。決めたこと: ライブラリ`compiler/src/`を`Base/`、`Diag/`、`Syntax/`、`Hir/`、`Types/`、`CoreIr/`、`Lir/`、`Driver/`、`Gen/`、`Tools/`に分ける。importの循環は1つのディレクトリの中に限る ([モジュールと名前解決](../spec/modules.md)の「import の循環」) ので、各層は平らな1つのディレクトリにし、`compiler/src/`の直下にモジュールを置かない。`Ref`の上の入れ物 (列、ハッシュの表と集合、interner) を書き、`Hash`は手で書く (FNVを32ビットに切る形`(((h ^^^ b) * 16777619) &&& 4294967295)`)。`Diagnostic`のデータ、ソース、位置を書く。CIにジョブ`selfhost`を足し、フロントエンドの単位の表を[セルフホストの設計](selfhost.md)の「移植の構成」に書く。`compiler/tests/<Layer>/`の下の各ファイルは、`main`が`std.Test`の`run`を呼ぶ入りのファイルで、`pub`の項目だけをテストする。テストのファイルが共有する補助はパッケージ`compiler/testing/` (`import testing.X`) にし、`compiler`のテストだけの依存にする。これらのファイルはパッケージのテストの走らせ手が走らせ、[標準ライブラリ](../spec/stdlib.md)の「`std.Test`」の通る条件で通る。先頭のコメントの行が`-- ignore: <理由>`のファイルは、普段の実行から外れ、ジョブ`selfhost`で走る。本番のモジュールは`std.Test`をimportしない。完了は、`String`を鍵にした100万回の挿入と探索が`Map`の結果と一致し、`compiler/`がCIの4つの対象で組め、ジョブ`selfhost`で`eml check --manifest compiler/eml.toml`と`eml check --manifest compiler/testing/eml.toml`が誤りを出さないことである。側はstage 0とF、優先は(1)。前提: `front-seam`、`interface-export`。設計: [セルフホストの設計](selfhost.md)の「移植の構成」
 - `bench-compiler-v2`: `bench/compiler`を`compiler/`の部品の上で書き直した`compiler_ref`を作り、言語を固める前の条件を確かめる。決めたこと: 3,000行以上のemlのプログラムが`Ref`と`Heap h`、新しいパターン、モジュールの循環とパッケージ (パスで指す依存と、テストだけの依存を持つ`tests/`の入りのファイル) を使い、計画に書いた目標を満たす。`compiler_ref`は、パスでパッケージ`compiler`に依存するパッケージである。`std.Test`に、事例の一覧のファイルから実行時にテストを作る形と、変わった出力を受け入れる手段を持つファイルの期待値の形を足す。`compiler_ref`のテストを、この2つとインラインの期待値 (`check_text`) の3つの形で書く。`compiler_ref`を`bench/compiler.sh`と同じ門で測り、エフェクト、`Ref`、`par`を持つ1つのモジュールが大きくなる行を`bench/compile.sh`に足す。テストに言語の規則 (呼び出し元の位置、宣言) が要るかを、タグの条件として計画に記録する。既定では要らないとする。側はF、優先は(2)。前提: `port-base`。設計: [計測の基準](../implementation/benchmarks.md)の「小さなコンパイラ」
 
 #### 第2部: emlで書いたコンパイラ
@@ -252,7 +251,6 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 
 - 複数行のレコードの更新で、行の先頭の `|` の字下げが足りないときの E0011 (`expected |`) に、字下げの案内を付ける
 - キーワードの `from` を変数名に使ったときの E0011 (`expected =`) に、`from` がキーワードであることを示す
-- stdの関数の中で起きたexternの誤りの位置を、stdを呼んだ利用者のコードの位置で示すことは、「段の列」の`native-backtrace`に置く
 - handlerの節が、操作のrow変数をrowに持つ関数を呼び、節を囲む関数のシグネチャのrowが閉じているとき、E2002のhelpは、そのシグネチャのrowに`e`を足すよう勧める。その変数は節だけのrigidな変数なので、シグネチャには書けない ([型とKind](../spec/types.md)の「操作の型変数の範囲」)
   - 後に回した理由: 誤りの判定は正しく、helpの言い方だけが外れている。
   - 見直す条件: 利用者のプログラムでこのhelpに当たったとき。
@@ -362,8 +360,15 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - 解放の連鎖に上限を置くこと: 大きな構造の最後の参照を手放すと、`decref`が戻る前にその構造の全体を解放する ([オブジェクトモデル](../spec/object-model.md)の「核の操作」)。連鎖に1回分の量の上限を置き、残りは後の安全点で進める。破棄処理を持つ物体 (`Foreign`) は、その場で手放す。`Lin`の値の破棄処理が走る時点は、プログラムが決めるためである
   - 後に回した理由: 止まる時間を示す計測がない。解放を後に回すと、メモリを返す時点が変わるので、`max_bytes`の勘定と`RunStats`の数 (`peak_objects`) が動く。
   - 見直す条件: GUIのフレームかサーバの遅い側の応答時間で測った停止の原因が、解放の連鎖だとわかったとき。
-- 実行時エラーのbacktrace: 呼び出しの連なり(backtrace)と、stdの中の誤りに最も近い利用者のフレームは、「段の列」の`native-backtrace`に置く。位置のない誤り(externの外で起きたヒープの誤りや内部の誤り)の利用者向けの表示は、その後に足す。`Async`をrowに持つ`main`の捕まえられなかった失敗は、値として根のタスクの底を越えるので、位置を持たない。タスクの底を通るbacktraceが、その位置の出どころになる
-  - 利用者のコードからstdへの末尾呼び出しでは利用者のフレームが残らないので、そのときに何を示すかも、その項目で決める
+- 位置のない誤り(externの外で起きたヒープの誤りや内部の誤り)を、利用者に向けて表示すること
+  - 後に回した理由: これらの誤りは出どころの位置を持たず、関数の名前だけを書くので、`at`の行を書けない。利用者に何を示すかは、誤りの種類ごとに決める必要がある。
+  - 見直す条件: 利用者のプログラムで位置のない誤りに当たり、関数の名前だけでは原因の場所を探せなかったとき。
+- `Async`をrowに持つ`main`の捕まえない失敗のバックトレース
+  - 後に回した理由: 失敗は、捕まえて上げ直すことを繰り返した後、値として根のタスクの底を越える。付けるには、debugモードで捕まえた上げでもたどり、タスクの結果と`root_result`を通して運ぶ必要がある。
+  - 見直す条件: このプロジェクトが頼るプログラム(emlで書くCLIなど)が`Async`の`main`で走り、その失敗の場所を探す必要が出たとき。
+- スタックあふれ(深さの上限での停止)のバックトレース
+  - 後に回した理由: 停止は`depth_limit`から`worker::record`へ進み、捕まえない失敗の腕を通らない。`eml$raise`を通らない安全点の入口から届くので、フレームの受け渡しがない。
+  - 見直す条件: `port-base`で最初のスタックあふれに当たったとき。
 - CLIのテストが時間切れで子の`eml`を殺すこと (unixではプロセスグループ、Windowsではジョブオブジェクト、またはdropでのkill): nextestのslow-timeoutが止めたテストが、起動した`eml`を残さないようにする
   - 後に回した理由: nextestのslow-timeoutは止まったテストを終わらせるが、CLIのテストが起動した`eml`の子は動き続ける。プロセスの木を殺す方法はOSごとに違う。
   - 見直す条件: CIで残った`eml`が見つかったとき。
