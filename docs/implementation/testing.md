@@ -491,7 +491,7 @@ LIRのテキストがどんなバイト列でも、`eml_lir::text::read`と`Trus
 - `seam::no_text_panics`はふだんの実行に入る。プログラムは`tests/ui/run/ffi/libm_sqrt.em`(Cの表)、`tests/ui/run/effects/effect_parameters.em`(節とエフェクト)、`tests/ui/run/par/pair_of_values.em`(浮動小数点数と文字列を返す`par`)の3つで、k = 4である。1つのプログラムでおよそ40の変異を流す。panicを捕まえないので、panicはその位置でテストを落とす
 - `front_corpus::no_text_panics`は`#[ignore]`を持ち、releaseで流す(`cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^front_corpus::/)'`)。プログラムは同じ3つと、`bench/*.em`のすべてと、`bench/compiler/compiler.em`で、k = 20である。panicの扱いを替えてpanicの位置を記録し、`catch_unwind`で次の変異へ進み、最後に違う位置ごとに1つの変異を挙げて落ちる。大域のpanicの扱いを替えるので、テストごとにプロセスを立てるnextestでだけ流す
 
-`front_corpus::`には、`--front`の道を本物のプロセスでコーパス全体に当てるテストも入る。どれも`#[ignore = "release corpus: …"]`を持ち、上のコマンドで流す。
+`front_corpus::`には、`--front`の道を本物のプロセスでコーパス全体に当てるテストも入る。どれも`#[ignore = "release corpus: …"]`を持ち、上のコマンドで流す。コーパスは`tests/ui`、`bench/`、`bench/compiler`で、stdだけを対象にしたプログラムは置かない。stdは、これらのプログラムが使う範囲で確かめる。
 
 - `front_corpus::check_ui`: `tests/ui`のどのテストの入り(`ui::classify`がテストの入りと決めるものすべて)も、今のディレクトリを`tests/ui`にして、`--front`ありとなしの`eml check`で、標準出力、標準エラー、終了コードが等しい
 - `front_corpus::run_bench`: どの`bench/*.em`も、`--front`ありとなしの`eml run`で、同じ出力と終了コード0を返す

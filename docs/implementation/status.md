@@ -45,6 +45,8 @@
 - GUI: `std.Gui`のウィンドウとウィジェット。ネイティブのbackendはfeature `gui-native`で組み、既定のビルドは画面を開かないstubのbackendだけを持つ ([標準ライブラリ](../spec/stdlib.md)の「`std.Gui`」、[ネイティブの実行系](../spec/native.md)の「GUIのPark」、[配布とGUIの前提](distribution.md))
 - ネイティブのコード: `eml run`は、プログラムをCraneliftのJITでネイティブのコードにして走らせる。`std.Async`のタスク、`par`、`compute`、`blocking`のCの関数、GUIを含めてどのプログラムも、`--workers`で選んだどのworkerの数でも走らせる ([ネイティブの実行系](../spec/native.md)の「タスク」、[ネイティブの実行系](../spec/native.md)の「`par`」、[ネイティブの実行系](../spec/native.md)の「メインのworker」、[ネイティブの実行系](../spec/native.md)の「関数の値」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「エフェクト」)
 - AOTのコンパイル: `eml build`は、プログラムを1つのobjectにし、システムのリンカで実行系のライブラリ1つとリンクして、ネイティブの実行ファイルを作る。組んだアプリは、`eml run`と同じスレッドの構成、スタック、終了コードで動く ([ビルド](../spec/build.md)、[ネイティブの実行系](../spec/native.md)の「AOTのobject」、[ネイティブの実行系](../spec/native.md)の「アプリの始まり」)
+- LIRのテキストの継ぎ目: `eml lir`は、標準入力で受けた要求に答え、パスを通した後のLIRのテキストか診断を返すフロントエンドである。`eml check`、`eml run`、`eml build`は、`--front PROGRAM`を付けると自分でコンパイルせず、`PROGRAM`を子のフロントエンドとして起こす。足りない鍵を問われるたびにモジュールの本文を答えて要求を送り直し、最後にLIRのテキストを受け取る([継ぎ目](../spec/seam.md))。LIRのテキストを読み戻すと、出どころとリンクの表を含めて元のプログラムに戻る([LIR](../spec/lir.md)の「テキストの形」)
+- 比べるためのdump: `eml debug cst`、`debug types`、`debug core --after translate|optimize|ep`、`debug lir --after <パス>`は、形と番号と順を仕様が決めたテキストを書く。同じ入力なら、どの実行でもworkerの数によらず同じバイトになる([テスト戦略](testing.md)の「dumpの形」)
 - 出どころ: Core IRとLIRのどの文と終端も、ソースの位置と、通ってきた展開のスコープを持つ。実行時エラーの位置は、失敗した文の出どころの位置である。ネイティブのコードは、debugモードならどの読み込みでも、releaseモードなら`RunConfig.origins`が求めたときだけ、読み込みごとに出どころの表を作る。CLIが表を作らせるのは`--debug`と`--prof`である ([LIR](../spec/lir.md)の「出どころ」、[Core IR](../spec/core-ir.md)の「位置」、[ネイティブの実行系](../spec/native.md)の「出どころの表」)
 - コンパイルモードとバックトレース: `eml run`と`eml repl`は既定でreleaseモードで走り、`--debug`でdebugモードになる。debugモードは、releaseと同じ最適化をしたコードの上で検査モードのヒープの検査を走らせ、捕まえない失敗の実行時エラーにバックトレースを付ける。バックトレースは、呼び出しの連なりを内側から`at f (file:l:c)`の行で挙げ、インライン展開したフレームも1行ずつ書き、誤りに最も近い利用者のフレームに印を付ける。`par`の子の`Panic`のバックトレースは、子のフレームと親のフレームの両方を持つ ([ネイティブの実行系](../spec/native.md)の「コンパイルモード」、[ネイティブの実行系](../spec/native.md)の「バックトレース」)
 - 時間のプロファイラ: プロファイル用のビルドの`eml run --prof FILE`は、LinuxとmacOSで、ネイティブのrunのworkerを一定の間隔で採取してファイルに記録する。`eml prof report`、`eml prof folded`、`eml prof export`はどのビルドの`eml`にもあり、記録を、関数、行、展開したフレーム、役割、workerごとの表と、畳んだスタックと、Firefox ProfilerのJSONにする。既定のビルドはsamplerを持たず、`--prof`を使い方の誤りとして断る ([プロファイラ](../spec/profile.md)、[プロファイラの使い方](profiling.md))
@@ -264,6 +266,14 @@
 - 組んだアプリはreleaseモードでだけ動き、debugモードのアプリはない。`Imports::Linked`の道 (`colocated`のimportの呼び出し、objectに定義する橋渡し、リンカが結ぶ再配置) だけで起きる誤りは、debugモードでは再現できない。同じプログラムを`eml run --debug`で動かすのが、その調べ方である ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)
 - バックトレースが示さないものがある。末尾呼び出しで消えたフレームは出ない。`Async`をrowに持つ`main`の捕まえない失敗と、深さの上限での停止はバックトレースを持たない。位置のない誤り (externの外で起きたヒープの誤りや内部の誤り) は、関数の名前だけを書く。`eml build`のアプリはreleaseモードでだけ動くので、バックトレースを書かない ([ネイティブの実行系](../spec/native.md)の「バックトレース」、[ロードマップ](../future/roadmap.md)の「その後の項目」)
 - aarch64の`bl`は128 MiBまでしか届かない。それを超える大きさのコードを持つアプリでは、リンカが中継 (veneer) を置くはずだが、これを確かめるプログラムはまだ動かしていない。aarch64のアプリのコードが128 MiBを超えたときに正しく動くかは、確かめていない ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)
+
+### LIRのテキストの継ぎ目
+
+- パスが作業に使う変数と関数の番号は、translateがたどった順とパスが作った順で決まる。テキストはこの番号を見せないが、Perceusが足すRCの命令の順のように、出力の中身の順がこの番号に依るパスがある。そのため、中身が同じプログラムでも作業の番号が違えば、パスの出力のテキストは違いうる([LIR](../spec/lir.md)の「正規形」、[ロードマップ](../future/roadmap.md)の「フロントエンドとパス」)
+- `eml repl`は`--front`を持たず、REPLの入力はいつも自分のフロントエンドでコンパイルする
+- `--front`の道には、直接の道にない上限がある。1回のコンパイルで答えるモジュールは65,536個まで、子のフロントエンドの標準出力と標準エラーはそれぞれ1 GiBまでである([継ぎ目](../spec/seam.md)の「回」)
+- 足りない鍵の回は、回ごとにそれまでに知ったモジュールを構文解析し直す。回の数は利用者のimportの連なりの最長に1を足した数である([ロードマップ](../future/roadmap.md)の「セルフホスト」)
+- Windowsでは、`--front`の素の名前をPATHと`.exe`で解くことと、子が走っている間のCtrl-Cで何も書かずに130で終わることを、テストは確かめない。手で確かめる
 
 ### 組んだアプリ
 

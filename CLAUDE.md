@@ -38,11 +38,13 @@ cargo nextest run -p eml_cli --test integration -E 'test(ui::)'   # UI tests
 cargo insta review                   # accept snapshots
 cargo clippy --all-targets -- -D warnings && cargo fmt
 bash nix/crate-graph.sh [--check]    # the crate graph: --check compares the edges, the `[features]` sections and the re-exports with the script's tables (CI's step `crate graph`); without an argument it prints the tables to paste in after a change
-cargo run -p eml_cli -- check [--manifest PATH|none] <file.em>    # or: check --manifest PATH (the library check), run [--manifest PATH|none] [--debug] [--stats] [--load-only] [--workers N] [--gui native|stub] [--link KEY=VALUE]... [--prof FILE] [--prof-hz N] <file.em> [args...] (`eml <file.em>` is the same), repl [--manifest PATH|none] [--debug] [--link KEY=VALUE]... [file.em], prof report|folded|export FILE; the flags are in docs/implementation/architecture.md の「CLI と lib API」
+cargo run -p eml_cli -- check [--manifest PATH|none] [--front PROGRAM] <file.em>    # or: check --manifest PATH (the library check), run [--manifest PATH|none] [--front PROGRAM] [--debug] [--stats] [--load-only] [--workers N] [--gui native|stub] [--link KEY=VALUE]... [--prof FILE] [--prof-hz N] <file.em> [args...] (`eml <file.em>` is the same), repl [--manifest PATH|none] [--debug] [--link KEY=VALUE]... [file.em], prof report|folded|export FILE; the flags are in docs/implementation/architecture.md の「CLI と lib API」
+cargo run -p eml_cli -- debug cst FILE | debug types [--manifest PATH|none] [FILE] | debug core --after translate|optimize|ep [--manifest PATH|none] FILE | debug lir --after boxing|flatten|contract|borrow|perceus|reuse [--manifest PATH|none] FILE   # the dumps to compare: dump on stdout, diagnostics on stderr (docs/implementation/testing.md の「dumpの形」)
+cargo run -p eml_cli -- lir < REQUEST   # the front end's side of the seam: reads a request on stdin, writes the headed LIR text or a missing-keys reply (docs/spec/seam.md); `--front PROGRAM` runs PROGRAM as `PROGRAM lir` instead of compiling in-process
 bash bench/compile.sh [--only REGEX]   # the compile-time watch rows: load and check Ir per doubling; exits 1 when a load ratio exceeds 2.3, plist's RSS 200 MB or compiler's RSS 8 KiB per generated line, or compiler's largest program leaves [50,000, 90,000] lines (Linux; docs/implementation/benchmarks.md の「コンパイルの規模の測り方」)
 bash bench/compiler.sh [--only REGEX]  # the small compiler at scale: run Ir, RSS and stack per doubling, nesting rows and five profile shares; exits 1 when a gate fails (Linux; docs/implementation/benchmarks.md の「小さなコンパイラの計測」)
 bash nix/runtime.sh [--prof]         # build the four runtime libraries into target/lib/eml/runtime (with --prof, the profiling twins into runtime-prof); `eml build` needs them (docs/implementation/distribution.md の「配布物の配置」)
-cargo run -p eml_cli -- build [--manifest PATH|none] [--profile console|gui] [-o PATH] [--link KEY=VALUE]... [--linker PROGRAM] [--link-arg ARG]... <file.em>   # a native executable and its notice (docs/spec/build.md); target/prof/release/eml needs EML_RUNTIME_DIR="$PWD/target/lib/eml/runtime" (a relative value is read against the cwd)
+cargo run -p eml_cli -- build [--manifest PATH|none] [--front PROGRAM] [--profile console|gui] [-o PATH] [--link KEY=VALUE]... [--linker PROGRAM] [--link-arg ARG]... <file.em>   # a native executable and its notice (docs/spec/build.md); target/prof/release/eml needs EML_RUNTIME_DIR="$PWD/target/lib/eml/runtime" (a relative value is read against the cwd)
 cargo verus verify -p eml_heap       # Verus proofs of eml_heap
 cargo verus verify -p eml_steps      # Verus proofs of eml_steps (docs/implementation/testing.md の「`eml_steps`の検証」)
 nix build                            # build the eml binary (eml_cli) with its runtime libraries in $out/lib/eml/runtime; $out/share/doc/eml/ gets LICENSE.txt, THIRD-PARTY-LICENSES.md, GPL-3.0.txt and LGPL-3.0.txt
@@ -57,7 +59,7 @@ Cloud sessions need the setup script of docs/implementation/testing.md の「ク
 A batch pipeline whose dependencies flow strictly top to bottom. Each crate's dependencies, features and contents are in docs/implementation/architecture.md の「crate の依存関係」 and its per-crate sections.
 
 ```
-eml_cli          check / run / build / repl; the only pipeline driver (`Session`), and the REPL front end (`Repl`) over `eml_jit::NativeSession`; stage features types < core < run, plus tls and gui (default) and gui-native
+eml_cli          check / run / build / repl / debug / lir; the only pipeline driver (`Session`), the REPL front end (`Repl`) over `eml_jit::NativeSession`, and the seam's two sides (`seam`, `FrontEnd`); stage features types < core < run, plus tls and gui (default) and gui-native
 eml_rtlib        the runtime library an app links (staticlib, four variants by features tls and gui, built in profile `rtlib`): the declaration of `eml_app` and a C `main` that calls `eml_runtime::process::start`; depends on eml_runtime alone
 eml_sched        the runtime layer under native code (the task-cell core, run errors, the main worker's `Park`, run config and results) and the scheduler native code runs on (docs/spec/scheduler.md)
 eml_io           IoDriver implementations (the real driver over epoll, kqueue and IOCP, and the deterministic test driver), the driver factory (`Clock`, `Timebase`), `Doorbell`, the interrupt handlers, the physical-memory query and the real hosts
@@ -127,6 +129,7 @@ The crate-to-spec reading map is in `docs/README.md` (「読む順」). Topics t
 | Unwinding, limits | docs/spec/native.mdの「巻き戻しの地点」, docs/spec/native.mdの「タスクの上限」, docs/spec/scheduler.mdの「上限と割り込み」 |
 | Native runtime entries | docs/spec/native.md の「エントリ」 |
 | Origins | docs/spec/lir.md の「出どころ」, docs/spec/core-ir.md の「位置」, docs/spec/native.md の「出どころの表」 |
+| The LIR-text seam (`eml lir`, `--front`, `FrontEnd`, the dumps) | docs/spec/seam.md, docs/spec/lir.md の「テキストの形」, docs/spec/lir.md の「エンジンの約束」, docs/implementation/testing.md の「dumpの形」, docs/implementation/testing.md の「継ぎ目のテスト」 |
 | Compile modes and backtraces (`--debug`) | docs/spec/native.md の「コンパイルモード」, docs/spec/native.md の「バックトレース」 |
 | The public surface and `unsafe` (the classification rule, the surface test) | docs/implementation/architecture.md の「公開の面と`unsafe`」, docs/implementation/testing.md の「公開の面の検査」 |
 | Runtime objects, `Ctx`, externs in the word ABI | docs/spec/object-model.md, and `crates/eml_heap/CLAUDE.md` |

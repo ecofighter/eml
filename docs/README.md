@@ -31,7 +31,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [spec/build.md](spec/build.md) | 規範 | `eml build`: コマンド、プロファイルと変種、リンクの引数、利用者のライブラリ、実行系のディレクトリ、manifest、リンカ、通知のコピー、誤りと終了コード |
 | [spec/repl.md](spec/repl.md) | 規範 | REPLの端末: `eml repl`のコマンド、行のまとめ方、結果の表示、割り込み |
 | [spec/profile.md](spec/profile.md) | 規範 | プロファイラ: 目的と範囲、登録の表、ハンドラ、鎖のたどり方、samplerのスレッド、workerの状態、ファイル、読み込みの記録、コマンド、数え方、道具の表示、制限、割り込まれる呼び出し、信頼の一覧 |
-| [spec/seam.md](spec/seam.md) | 規範 | 継ぎ目: LIRのテキストを渡すバイト列の外側の形、見出し、要約値(継ぎ目の文、サンプル、`LIR_VERSION`)、要求と足りない鍵の応答のフレーム |
+| [spec/seam.md](spec/seam.md) | 規範 | 継ぎ目: LIRのテキストを渡すバイト列の外側の形、見出し、要約値(継ぎ目の文、サンプル、`LIR_VERSION`)、要求と足りない鍵の応答のフレーム、応答、`eml lir`、足りない鍵の回、`--front`と`FrontEnd`の扉、誤りと終了コード |
 | [spec/core-ir.md](spec/core-ir.md) | 規範 | Core IR の命令、型の Repr、translate の配置、変換の規則 (単相化と row のビット、`yields` の印、メソッドの解決、導出の生成器)、パス (translate と evidence passing)、LIR への変換、Core IR の verifier |
 | [spec/lir.md](spec/lir.md) | 規範 | LIRの命令、2つのIRに共通する規則 (ブロックの列と構造の規則、出どころ、値の表現、データの配置、位置の規則、末尾の位置の呼び出し)、基本操作と実行の文脈、LIRのパス (boxの挿入、開くパス、縮約、借用のパス、Perceus、reuse) とその境界の不変条件、LIRのverifier、実行の意味、実行の前提、エンジンの約束、追記、実行時エラー |
 | [spec/native.md](spec/native.md) | 規範 | ネイティブの実行系: 範囲 (用語)、エントリ (エントリのABI、記述子の表、包みの本体、失敗の手順、ヒープのエントリ、`eml_enter`、`eml_fatal`、対象)、`Image`、実行の始めと終わり、止める手順、関数の形、巻き戻しの地点、出どころの表、バックトレース、安全点、時計、タスクの上限、externの失敗、行の下ろし方、タスク、メインのworker、GUIのPark、`par`、エフェクト、Cの関数の呼び出し (橋渡しの関数、ライブラリと記号、`blocking`の呼び出し、`--link`、`--load-only`)、RC、値と定数、データ、関数の値、コンパイルモード、検査モード |
@@ -41,7 +41,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [spec/io.md](spec/io.md) | 規範 | I/O: 範囲 (用語)、時計とdriver |
 | **implementation/** | 手引き | どう作るか、今どこまでできているか |
 | [implementation/architecture.md](implementation/architecture.md) | 手引き | プログラム全体の構成と採らなかった形、crate の構成、各段階の規律、エラー回復、各 crate の内部、CLI と lib API、translate の組み立て、継続と evidence、構文解析と名前解決の回復、リポジトリ、ソースファイルと位置、外部 crate |
-| [implementation/testing.md](implementation/testing.md) | 手引き | テスト戦略、テストの変更の運用、テストの置き場所、`eml_heap`の検証 (Verus、単体テスト、期待値の表、Miri)、`eml_steps`の検証、`eml_io`の検証 (`unsafe`の一覧、核のMiri、AddressSanitizer、ThreadSanitizer)、ネイティブのコードの検証、`eml_runtime`の検証、`eml_sched`のテスト、`eml_prof`の検証、UIテスト (モード、workerとseed、数)、LIRとCore IRのテキストの形、文書の引用の検査、REPLのセッションのテスト、CLIのテスト、パッケージのテスト、OSごとのテスト、性能のテスト、featureの組み合わせ、CI、よく使うコマンド |
+| [implementation/testing.md](implementation/testing.md) | 手引き | テスト戦略、テストの変更の運用、テストの置き場所、`eml_heap`の検証 (Verus、単体テスト、期待値の表、Miri)、`eml_steps`の検証、`eml_io`の検証 (`unsafe`の一覧、核のMiri、AddressSanitizer、ThreadSanitizer)、ネイティブのコードの検証、`eml_runtime`の検証、`eml_sched`のテスト、`eml_prof`の検証、UIテスト (モード、workerとseed、数)、LIRとCore IRのテキストの形、dumpの形 (CSTと型)、継ぎ目のテスト、文書の引用の検査、REPLのセッションのテスト、CLIのテスト、パッケージのテスト、OSごとのテスト、性能のテスト、featureの組み合わせ、CI、よく使うコマンド |
 | [implementation/status.md](implementation/status.md) | 手引き | 今の言語の範囲 (実装したもの、まだないもの)、既知の制限 |
 | [implementation/distribution.md](implementation/distribution.md) | 手引き | 動かすのに要るもの (OSごと)、組むのに要るもの、Qtを配る規則 (通知と全文、配る側の3つの場合)、Windows App SDKのruntimeとbootstrap、macOSの署名と公証、AOTの出力の規則、配布物の配置、リリース、他者のクレートのライセンス |
 | [implementation/profiling.md](implementation/profiling.md) | 手引き | プロファイラの使い方: プロファイル用の`eml`、記録する、読む (見出し、特別な行)、費用、限り、手で確かめること |
@@ -79,7 +79,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | `eml_cabi`、`eml_clink`、`eml_native`、`eml_jit` | [native](spec/native.md)の「Cの関数の呼び出し」、[native](spec/native.md)の「関数の形」から「検査モード」まで、[lir](spec/lir.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_native`の内部」と「`eml_jit`の内部」 |
 | `eml_aot` | [native](spec/native.md)の「AOTのobject」と「アプリの始まり」。crateの中は[architecture](implementation/architecture.md)の「`eml_aot`の内部」 |
 | `eml_rtlib` | [native](spec/native.md)の「アプリの始まり」と「実行系のライブラリ」。組み方は[distribution](implementation/distribution.md)の「配布物の配置」 |
-| `eml_cli`の`seam` | [seam](spec/seam.md)、[lir](spec/lir.md)の「テキストの形」。テストは[testing](implementation/testing.md)の「継ぎ目のテスト」 |
+| `eml_cli`の`seam`と`front` | [seam](spec/seam.md)、[lir](spec/lir.md)の「テキストの形」「エンジンの約束」。テストは[testing](implementation/testing.md)の「継ぎ目のテスト」 |
 | `eml_cli`の`build` | [build](spec/build.md)、[native](spec/native.md)の「実行系のライブラリ」 |
 | `eml_cli`の`package` | [modules](spec/modules.md)の「パッケージ」「manifest」「manifestの探し方」「パスの扱い」「ライブラリの検査」、[unsafe](spec/unsafe.md)の「`unsafe`の許し」。テストは[testing](implementation/testing.md)の「CLIのテスト」と「パッケージのテスト」 |
 | `eml_runtime` | [native](spec/native.md)、[tasks](spec/tasks.md)、[internal](spec/internal.md)の「externの境界」。crateの中は[architecture](implementation/architecture.md)の「`eml_runtime`の内部」 |
