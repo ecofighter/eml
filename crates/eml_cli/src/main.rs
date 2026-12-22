@@ -429,7 +429,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// `eml build`。診断に誤りがあれば1で、`eml build`の誤りは2で終わる (docs/spec/build.mdの「誤りと終了コード」)。
 /// `eml check`と`eml debug types`のセッション。FILEを省けるのは`--manifest PATH`のときだけで、そのときは根の
 /// ライブラリを読む。
 fn load_checked(
@@ -536,6 +535,7 @@ fn parse_lir_pass(text: &str) -> Result<eml_lir::Pass, String> {
     }
 }
 
+/// `eml build`。診断に誤りがあれば1で、`eml build`の誤りは2で終わる(docs/spec/build.mdの「誤りと終了コード」)。
 fn build_file(file: &Path, manifest: Option<&ManifestArg>, options: &build::Options) -> ExitCode {
     let Some((entry, session)) = open(file, manifest) else {
         return ExitCode::from(2);

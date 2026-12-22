@@ -270,7 +270,7 @@ impl Session {
     ///
     /// # Panics
     ///
-    /// ライブラリの検査のセッションで呼ぶとpanicする (`compile_with`と同じ)。
+    /// ライブラリの検査のセッションで呼ぶとpanicする(`compile_with`と同じ)。
     #[cfg(feature = "core")]
     pub fn dump_core(&self, pass: eml_core_ir::Pass) -> (Option<String>, Vec<Diagnostic>) {
         let compiled = self
@@ -283,7 +283,7 @@ impl Session {
     ///
     /// # Panics
     ///
-    /// ライブラリの検査のセッションで呼ぶとpanicする (`compile_with`と同じ)。
+    /// ライブラリの検査のセッションで呼ぶとpanicする(`compile_with`と同じ)。
     #[cfg(feature = "core")]
     pub fn dump_lir(&self, pass: eml_lir::Pass) -> (Option<String>, Vec<Diagnostic>) {
         let compiled =
@@ -295,7 +295,7 @@ impl Session {
     ///
     /// # Panics
     ///
-    /// ライブラリの検査のセッションで呼ぶとpanicする (`compile_with`と同じ)。
+    /// ライブラリの検査のセッションで呼ぶとpanicする(`compile_with`と同じ)。
     #[cfg(feature = "core")]
     pub fn compile(&self) -> Compiled<eml_lir::Trusted> {
         // SAFETY: `compile_with`は、このセッションのプログラムで診断に誤りがないものにだけ`lower`を呼ぶ
