@@ -6,7 +6,7 @@
 //! 行き詰まらず、スレッドもシグナルの塞ぎも要らない。子は呼んだスレッドから起こし、呼び手のシグナルのマスクを受け継ぐ
 //! (docs/spec/seam.mdの「`--front`」)。
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -70,13 +70,7 @@ impl FrontEnd {
         request: &Request<'_>,
         source: &dyn ModuleSource,
     ) -> Result<Fronted, SeamError> {
-        let scratch = Scratch::new("eml-front").map_err(|(path, error)| SeamError::Write {
-            path,
-            error: error.to_string(),
-        })?;
-        let exchanged = exchange(kind, request, source, |bytes| {
-            self.round(scratch.path(), bytes)
-        })?;
+        let exchanged = exchange(kind, request, source, |bytes| self.round(bytes))?;
         let program = match exchanged.lir {
             None => None,
             Some(text) => {
@@ -95,19 +89,24 @@ impl FrontEnd {
         })
     }
 
-    /// 1つの回。要求を書き切り、出力の2つのファイルを新しく作って子を起こし、終わりを待ってからファイルを読む。
-    /// 長さが`MAX_OUTPUT`を超えるファイルは読まずに`Over`にし、断るかどうかは`exchange`に任せる。3つのファイルは回ごとに
-    /// 消してから作り直す。前の回の子が残したプロセスは消したファイルを持つだけで、この回の出力に書けない。
-    fn round(&self, dir: &Path, bytes: &[u8]) -> Result<Reply, SeamError> {
-        let request = dir.join("request");
-        let stdout = dir.join("stdout");
-        let stderr = dir.join("stderr");
-        fresh(&request)
+    /// 1つの回。この回だけの一時ディレクトリに要求を書き切り、出力の2つのファイルを作って子を起こし、終わりを待って
+    /// からファイルを読む。長さが`MAX_OUTPUT`を超えるファイルは読まずに`Over`にし、断るかどうかは`exchange`に任せる。
+    /// ディレクトリは回から戻るときに消す。名前を使い回さないので、前の回の子が残したプロセスはこの回のファイルに
+    /// 届かない(docs/spec/seam.mdの「`--front`」)。
+    fn round(&self, bytes: &[u8]) -> Result<Reply, SeamError> {
+        let scratch = Scratch::new("eml-front").map_err(|(path, error)| SeamError::Write {
+            path,
+            error: error.to_string(),
+        })?;
+        let request = scratch.path().join("request");
+        let stdout = scratch.path().join("stdout");
+        let stderr = scratch.path().join("stderr");
+        File::create_new(&request)
             .and_then(|mut file| file.write_all(bytes))
             .map_err(|error| write_error(&request, &error))?;
         let input = File::open(&request).map_err(|error| read_error(&request, &error))?;
-        let output = fresh(&stdout).map_err(|error| write_error(&stdout, &error))?;
-        let errors = fresh(&stderr).map_err(|error| write_error(&stderr, &error))?;
+        let output = File::create_new(&stdout).map_err(|error| write_error(&stdout, &error))?;
+        let errors = File::create_new(&stderr).map_err(|error| write_error(&stderr, &error))?;
         let mut command = Command::new(&self.program);
         command
             .arg("lir")
@@ -165,18 +164,6 @@ pub fn request(
         program,
         read,
     })
-}
-
-/// 前の回のファイルを消し、同じ名前の新しいファイルを書くために作る。
-fn fresh(path: &Path) -> std::io::Result<File> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
 }
 
 /// 出力のファイル。長さを先に測り、上限を超えていれば読まない。子が残したプロセスが測った後も書き足しうるので、

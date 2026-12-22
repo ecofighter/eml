@@ -455,6 +455,7 @@ Fableの検証の条件(G-n)を、実行の計画で次のように読み替え�
 | D-F6 | `aot::front::builds_match`が4つのOSで実行ファイルを比べる | そのうえで、D-23のobjectの比べ(L2、L3)と、リンクが再現しないOSのための前もって認めた代わりの道 | SC-1はobjectを名指し、ツールチェーンの時刻でCloseを止めない |
 | D-F7 | `eml_extern::text::{quote, unquote}`と`eml_extern::text()` | externの行は`eml_extern::text::rows()` | 名前がぶつかる |
 | D-F8 | G-26: 新しいcrateの辺は`eml_syntax → eml_extern`だけ | さらに`eml_cli → eml_extern`(feature `core`の下)。`nix/crate-graph.sh`の表にある | フレームの文字列を`quote`と`unquote`で書き読みする(`seam.rs`)。綴りの規則を持つ唯一のcrateから引く |
+| D-F9 | D-1: `FrontEnd::request`ごとに1つの一時ディレクトリ`{temp}/eml-front-{pid}-{nanos}[-n]` | 回ごとに1つ。同じ名前の規則、0700、3つのファイル、パイプなし、戻るときに消すことは同じ。`fresh()`(回ごとにファイルを消して作り直す)をなくす | 最後の検討のC-1。名前を使い回さないので、前の回の子が残したプロセスがこの回のファイルに届かず、Windowsで消した名前が残ってこの回の`create_new`が`Write`になることもない。利用者と決めた(2026-12-22) |
 
 ## 6. 適合の条件
 
