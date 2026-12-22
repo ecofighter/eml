@@ -9,7 +9,7 @@
 //!   (docs/spec/seam.mdの「フレーム」)
 //! - 応答: `seam::answer`が手で書いた要求に決まったバイトで答えること、問われない答えが応答を変えないこと、断りが
 //!   1行であること(docs/spec/seam.mdの「応答」)
-//! - 回: `seam::exchange`が各鍵を1度だけ読み、回ごとに前の要求を広げること、Fの応答を確かめの順に断ること
+//! - 回: `seam::exchange`が各鍵を1度だけ読み、回ごとに前の要求を広げること、フロントエンドの応答を確かめの順に断ること
 //!   (docs/spec/seam.mdの「回」)
 
 use std::fs;
@@ -59,7 +59,7 @@ pub fn lower(text: &str) {
         return;
     };
     // SAFETY: 変えたプログラムはP1を満たすとは限らない。ここのプログラムはobjectに書くだけで、動かさない。`eml_aot`と
-    // `eml_native`は`unsafe`を持たないので、未定義の動作に届かない (docs/spec/lir.mdの「エンジンの約束」)
+    // `eml_native`は`unsafe`を持たないので、未定義の動作に届かない(docs/spec/lir.mdの「エンジンの約束」)
     let Ok(trusted) = (unsafe { eml_lir::Trusted::new(program) }) else {
         return;
     };
@@ -426,7 +426,7 @@ fn replacement(
     }
 }
 
-/// 3つのプログラムの変異でpanicしない。1つのプログラムがおよそ40の変異を流す (docs/implementation/testing.mdの
+/// 3つのプログラムの変異でpanicしない。1つのプログラムがおよそ40の変異を流す(docs/implementation/testing.mdの
 /// 「継ぎ目のテスト」)。
 #[test]
 fn no_text_panics() {
@@ -435,7 +435,7 @@ fn no_text_panics() {
     }
 }
 
-/// 継ぎ目のサンプルのディレクトリ (docs/spec/seam.mdの「要約値」)。
+/// 継ぎ目のサンプルのディレクトリ(docs/spec/seam.mdの「要約値」)。
 fn sample_dir() -> std::path::PathBuf {
     workspace().join("crates/eml_cli/tests/seam/sample")
 }
@@ -1395,7 +1395,7 @@ mod exchange_refuses {
         assert_eq!(error, SeamError::Interrupted { terminated: true });
     }
 
-    /// 0と1でないコードとほかのシグナルは`Failed`で、Fの標準エラーを持つ。確かめの1は出力の形より先にある。
+    /// 0と1でないコードとほかのシグナルは`Failed`で、フロントエンドの標準エラーを持つ。確かめの1は出力の形より先にある。
     #[test]
     fn failed() {
         let error = refused(

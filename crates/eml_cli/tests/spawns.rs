@@ -23,8 +23,8 @@ use std::path::Path;
 /// スレッドは最初から非同期のシグナルをすべて塞いでいる (docs/spec/scheduler.mdの「上限と割り込み」)。`eml_cli`の
 /// `build/tool.rs`の2つは、`eml build`がリンカを子のプロセスとして作る所と、その出力を読むスレッドを作る所である。
 /// `eml build`はシグナルのハンドラを入れず、塞ぎも変えないので、子もスレッドもOSの既定のままのシグナルを受ける
-/// (docs/spec/build.mdの「コマンド」)。`eml_cli`の`front.rs`の1つは、`--front`がフロントエンドFを子のプロセスとして
-/// 作る所である。Fは呼んだスレッドから起こし、`front.rs`は`Masked`を持たず、Fは呼び手のマスクを受け継ぐ
+/// (docs/spec/build.mdの「コマンド」)。`eml_cli`の`front.rs`の1つは、`--front`がフロントエンドを子のプロセスとして
+/// 作る所である。フロントエンドは呼んだスレッドから起こし、`front.rs`は`Masked`を持たず、フロントエンドは呼び手のマスクを受け継ぐ
 /// (docs/spec/seam.mdの「`--front`」)。
 const EXPECTED: &[(&str, &str, usize)] = &[
     ("eml_cli/src/build/tool.rs", "command.spawn", 1),

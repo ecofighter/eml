@@ -625,7 +625,7 @@ fn main(a.0: Q{P{float, float}, int}, b.1: R{int}, c.2: P{float, float}) -> unit
     permuted.structs.intern(shape(0, vec![Repr::Unit]));
     assert_ne!(permuted.structs.shapes(), program.structs.shapes());
     eml_lir::canonical(&mut permuted);
-    // 配置は名前の順に P、Q、R である
+    // 配置は名前の順にP、Q、Rである
     assert_eq!(
         permuted.structs.shapes(),
         [
@@ -667,7 +667,7 @@ fn main() -> unit {
 }
 ";
     let mut program = read(text).unwrap_or_else(|error| panic!("{error}"));
-    // 書いた番号を並べ替える。新しい番号は 0、4、3、1、2 である
+    // 書いた番号を並べ替える。新しい番号は0、4、3、1、2である
     renumber_scopes(&mut program.functions[0], &[0, 4, 3, 1, 2]);
     eml_lir::canonical(&mut program);
     let main = &program.functions[0];

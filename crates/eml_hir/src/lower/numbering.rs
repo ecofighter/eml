@@ -225,7 +225,7 @@ pub(super) fn assert_post_order(body: &Body) {
 fn assert_increasing<T>(arena: &str, ids: &[Idx<T>]) {
     if let Some(pair) = ids.windows(2).find(|pair| pair[0] >= pair[1]) {
         panic!(
-            "the {arena} {:?} follows {:?} in post-order but has a smaller number (docs/spec/modules.md の「本体の番号」)",
+            "the {arena} {:?} follows {:?} in post-order but has a smaller number (docs/spec/modules.mdの「本体の番号」)",
             pair[1], pair[0]
         );
     }

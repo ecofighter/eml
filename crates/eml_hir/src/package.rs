@@ -388,7 +388,7 @@ fn check(list: &[Package], dev: &[Dependency]) -> Result<(), Malformed> {
 }
 
 /// 番号は根を0にした幅優先の順に振り、どのパッケージにも根から届く。依存をパッケージの番号の順に、根では普通の依存に
-/// 続けてテストだけの依存をたどり、初めて届いたパッケージが次の番号を持つ (docs/spec/modules.mdの「パッケージ」)。
+/// 続けてテストだけの依存をたどり、初めて届いたパッケージが次の番号を持つ(docs/spec/modules.mdの「パッケージ」)。
 fn numbered(list: &[Package], dev: &[Dependency]) -> Result<(), Malformed> {
     let mut next = 1;
     for (index, package) in list.iter().enumerate() {
@@ -413,7 +413,7 @@ fn numbered(list: &[Package], dev: &[Dependency]) -> Result<(), Malformed> {
     Ok(())
 }
 
-/// 普通の依存の辺は循環を持たない。テストだけの依存の辺は数えない (docs/spec/modules.mdの「パッケージ」)。表は
+/// 普通の依存の辺は循環を持たない。テストだけの依存の辺は数えない(docs/spec/modules.mdの「パッケージ」)。表は
 /// 信頼しない要求からも来るので、再帰しない。入る辺のないパッケージを外していき、残れば循環がある。
 fn acyclic(list: &[Package]) -> Result<(), Malformed> {
     let mut entering = vec![0usize; list.len()];

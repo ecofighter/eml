@@ -45,10 +45,10 @@ impl FrontEnd {
     /// # Safety
     ///
     /// 以下のSは、`FrontEnd`を作ったバックエンドの`eml`のプロセスである。`program`は、このビルドの継ぎ目
-    /// (docs/spec/seam.md)を話すフロントエンドの実行ファイルである。(i) それが最後の答えとして返すどのLIRの
-    /// プログラムも、docs/spec/lir.mdの「実行の前提」のうちverifierが確かめられない前提を満たす。(ii) そのプログラムが
+    /// (docs/spec/seam.md)を話すフロントエンドの実行ファイルである。(i)それが最後の答えとして返すどのLIRの
+    /// プログラムも、docs/spec/lir.mdの「実行の前提」のうちverifierが確かめられない前提を満たす。(ii)そのプログラムが
     /// 持つCの関数、ハンドルの型、`link`の項目は、要求のビットが`unsafe`であるパッケージのソースが宣言したもの
-    /// だけである。(iii) この約束は、`FrontEnd`が生きている間、Sがそのパスのファイルを走らせるたびに成り立つ。
+    /// だけである。(iii)この約束は、`FrontEnd`が生きている間、Sがそのパスのファイルを走らせるたびに成り立つ。
     pub unsafe fn at(program: PathBuf) -> FrontEnd {
         FrontEnd { program }
     }

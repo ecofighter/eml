@@ -236,7 +236,7 @@ impl Repr {
             )
     }
 
-    /// テキストの形での名前(docs/spec/lir.mdの「文法」)。構造体は `struct` を返す。形の
+    /// テキストの形での名前(docs/spec/lir.mdの「文法」)。構造体は`struct`を返す。形の
     /// 中身は表を引かないと書けないので、構造体のテキストの形は `eml_lir` が書く。
     pub fn name(self) -> &'static str {
         match self {

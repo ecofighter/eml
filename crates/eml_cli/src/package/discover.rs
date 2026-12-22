@@ -203,8 +203,8 @@ impl Entry {
     }
 
     /// このエントリのファイルと、答えた鍵`read`のモジュールのファイルと、グラフのmanifestのファイル。1つのファイルの形には
-    /// manifestがない。`eml build`が出力の上書きを断るのに使う (docs/spec/build.mdの「コマンド」)。`read`は直接の道でも
-    /// `--front`の道でもS自身の答えの表なので、どちらの道でも同じファイルを守る。
+    /// manifestがない。`eml build`が出力の上書きを断るのに使う(docs/spec/build.mdの「コマンド」)。`read`は直接の道でも
+    /// `--front`の道でもバックエンド自身の答えの表なので、どちらの道でも同じファイルを守る。
     pub fn read_files(&self, read: &[super::Key]) -> Vec<PathBuf> {
         let source = self.source();
         let mut files = vec![PathBuf::from(&self.shown)];

@@ -229,8 +229,8 @@ pub(crate) fn eml_in(dir: &Path, args: &[&str], env: &[(&str, &Path)]) -> std::p
 }
 
 /// 本物のプロセスで、`eml --front eml`が`--front`なしの`eml`と同じ標準出力、標準エラー、終了コードを返すこと
-/// (docs/implementation/testing.mdの「継ぎ目のテスト」)。どのテストも直接の`eml`を1つと、Sの`eml`を1つ起こし、Sは
-/// Fの`eml lir`を回の数だけ起こす。
+/// (docs/implementation/testing.mdの「継ぎ目のテスト」)。どのテストも直接の`eml`を1つと、バックエンドの`eml`を1つ起こし、バックエンドは
+/// フロントエンドの`eml lir`を回の数だけ起こす。
 pub(crate) mod process {
     use std::path::Path;
     use std::process::Output;
@@ -364,7 +364,7 @@ pub(crate) mod process {
     pub(crate) const COPIES_THE_OBJECT: &str = "while [ $# -gt 0 ]; do\n  case \"$1\" in\n    -o) out=$2; shift ;;\n    *.o|*.obj) object=$1 ;;\n  esac\n  shift\ndone\ncp \"$object\" \"$out\"";
 }
 
-/// どんなフロントエンドの振る舞いにも、Sは決めた1行を書いて2で終わり、Fが割り込まれたら何も書かずに130か143で
+/// どんなフロントエンドの振る舞いにも、バックエンドは決めた1行を書いて2で終わり、フロントエンドが割り込まれたら何も書かずに130か143で
 /// 終わる(docs/spec/seam.mdの「誤りと終了コード」)。フロントエンドは、決めた標準出力と標準エラーを書いて決めた
 /// コードで終わる`#!/bin/sh`のスクリプトである。
 #[cfg(unix)]
@@ -399,7 +399,7 @@ mod totality {
         (output, dir, front)
     }
 
-    /// Sが`error: front end `{front}`: {text}`の1行だけを書き、2で終わる。`before`はその前に写すFの標準エラーである。
+    /// バックエンドが`error: front end `{front}`: {text}`の1行だけを書き、2で終わる。`before`はその前に写すフロントエンドの標準エラーである。
     fn refused(name: &str, command: &str, body: &str, before: &str, text: &str) {
         let (output, dir, front) = with_front(name, command, body);
         assert_eq!(
@@ -439,7 +439,7 @@ mod totality {
         );
     }
 
-    /// Fが割り込まれたら、Sは何も書かずに、SIGINTなら130、SIGTERMなら143で終わる。
+    /// フロントエンドが割り込まれたら、バックエンドは何も書かずに、SIGINTなら130、SIGTERMなら143で終わる。
     #[test]
     fn interrupted() {
         for (signal, code) in [("INT", 130), ("TERM", 143)] {
@@ -625,7 +625,7 @@ mod totality {
         let _ = fs::remove_dir_all(dir);
     }
 
-    /// 標準入力を読む前に標準出力へ1 MiBを書くフロントエンドとも、Sは行き詰まらない。Sはパイプを持たないためである。
+    /// 標準入力を読む前に標準出力へ1 MiBを書くフロントエンドとも、バックエンドは行き詰まらない。バックエンドはパイプを持たないためである。
     #[test]
     fn a_mebibyte_before_reading_the_request() {
         refused(
@@ -651,7 +651,7 @@ mod totality {
         );
     }
 
-    /// `build`の下で要約値が違えば、Sは何も作らずに2で終わり、`-o`のファイルを残さない。
+    /// `build`の下で要約値が違えば、バックエンドは何も作らずに2で終わり、`-o`のファイルを残さない。
     #[test]
     fn a_wrong_digest_leaves_no_output() {
         let other = if DIGEST == "0123456789abcdef" {
@@ -758,7 +758,7 @@ mod totality {
         );
     }
 
-    /// 自分の標準出力のファイルを消すフロントエンド。Sはそのファイルを読めない。Linuxの`/proc`でファイルを見つける。
+    /// 自分の標準出力のファイルを消すフロントエンド。バックエンドはそのファイルを読めない。Linuxの`/proc`でファイルを見つける。
     #[cfg(target_os = "linux")]
     #[test]
     fn cannot_read_the_output() {

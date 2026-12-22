@@ -32,7 +32,7 @@ pub fn core_text_with_origins_until(entry: &str, modules: &[(&str, &str)], last:
     shown
 }
 
-/// 書いた IR を読み直し、同じテキストに戻ることと、読み直した IR が同じ段の verifier を通ることを確かめる。書き手と
+/// 書いたIRを読み直し、同じテキストに戻ることと、読み直したIRが同じ段のverifierを通ることを確かめる。書き手と
 /// 読み手が同じ誤りをして、違うプログラムでテキストだけがそろうことを見つけるためである。
 pub fn read_back(shown: &str, last: Pass) {
     let parsed = read(shown).unwrap_or_else(|error| panic!("{error}\n{shown}"));

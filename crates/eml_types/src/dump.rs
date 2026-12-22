@@ -89,7 +89,7 @@ pub fn dump_module(
     out
 }
 
-/// 宣言の型と、Kind の制約と`joins`があればその行を書く。型のない宣言は書かない。
+/// 宣言の型と、Kindの制約と`joins`があればその行を書く。型のない宣言は書かない。
 fn write_decl(
     out: &mut String,
     types: &mut TypeStore,

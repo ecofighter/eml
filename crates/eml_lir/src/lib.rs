@@ -10,7 +10,7 @@ pub use eml_extern::{FloatBits, Mark, OpRet, Repr, StructId};
 use rustc_hash::FxHashMap;
 
 /// LIRのテキストの継ぎ目の版。継ぎ目の要約値が名指す。サンプルのテキストに見えない変更、つまりLIRの構文の意味、読み手が
-/// 受け付けるテキスト、継ぎ目の手順を変えるときに手で上げる (docs/spec/lir.mdの「テキストの形」、docs/spec/seam.mdの「要約値」)。
+/// 受け付けるテキスト、継ぎ目の手順を変えるときに手で上げる(docs/spec/lir.mdの「テキストの形」、docs/spec/seam.mdの「要約値」)。
 pub const LIR_VERSION: u32 = 1;
 
 mod borrow;

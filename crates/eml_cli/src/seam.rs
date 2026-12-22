@@ -63,7 +63,7 @@ impl fmt::Display for FrameError {
 
 impl std::error::Error for FrameError {}
 
-/// 見出しの行。どの要求も、Fのどの標準出力も、これで始まる。
+/// 見出しの行。どの要求も、フロントエンドのどの標準出力も、これで始まる。
 pub fn header() -> String {
     format!("{HEAD}{DIGEST}\n")
 }
@@ -552,13 +552,13 @@ impl ModuleSource for AnswerSource<'_> {
     }
 }
 
-/// Sが答える鍵の数の上限(docs/spec/seam.mdの「回」)。どの回も鍵を1つ以上足すので、回の数は`MAX_KEYS + 1`以下である。
+/// バックエンドが答える鍵の数の上限(docs/spec/seam.mdの「回」)。どの回も鍵を1つ以上足すので、回の数は`MAX_KEYS + 1`以下である。
 pub const MAX_KEYS: usize = 65_536;
 
-/// Fの標準出力と標準エラーの、それぞれのバイト数の上限(docs/spec/seam.mdの「回」)。
+/// フロントエンドの標準出力と標準エラーの、それぞれのバイト数の上限(docs/spec/seam.mdの「回」)。
 pub const MAX_OUTPUT: u64 = 1 << 30;
 
-/// 回の結果。誤りの旗と診断はFの最後の応答のもので、`lir`は見出しを除いた本文である。`read`は答えた鍵を
+/// 回の結果。誤りの旗と診断はフロントエンドの最後の応答のもので、`lir`は見出しを除いた本文である。`read`は答えた鍵を
 /// (パッケージの番号、モジュールのパス)の順に並べたもの(docs/spec/seam.mdの「回」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exchanged {
@@ -568,14 +568,14 @@ pub struct Exchanged {
     pub read: Vec<Key>,
 }
 
-/// 継ぎ目の誤り。回がFの応答を断る理由と、`FrontEnd::request`がファイルかプロセスを扱えない理由と、最後のLIRを
+/// 継ぎ目の誤り。回がフロントエンドの応答を断る理由と、`FrontEnd::request`がファイルかプロセスを扱えない理由と、最後のLIRを
 /// 受け取れない理由である(docs/spec/seam.mdの「回」「誤りと終了コード」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SeamError {
-    /// FがSIGINTかSIGTERMで止まった。`terminated`はSIGTERMのとき真である。
+    /// フロントエンドがSIGINTかSIGTERMで止まった。`terminated`はSIGTERMのとき真である。
     Interrupted { terminated: bool },
-    /// Fが0と1以外のコードで終わったか、ほかのシグナルで止まった。`code`が`None`ならシグナルである。`stderr`は
-    /// Fの標準エラーのバイトで、Sはこれを写してから自分の行を書く。
+    /// フロントエンドが0と1以外のコードで終わったか、ほかのシグナルで止まった。`code`が`None`ならシグナルである。`stderr`は
+    /// フロントエンドの標準エラーのバイトで、バックエンドはこれを写してから自分の行を書く。
     Failed { code: Option<i32>, stderr: Vec<u8> },
     /// 標準出力か標準エラーが`MAX_OUTPUT`を超えた。
     OutputTooLarge,

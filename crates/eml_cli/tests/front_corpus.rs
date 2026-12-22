@@ -1,5 +1,5 @@
 //! 継ぎ目の大きなコーパス。どれも`#[ignore]`を持ち、releaseの`--run-ignored only`で、テストごとにプロセスを立てる
-//! nextestから流す (docs/implementation/testing.mdの「継ぎ目のテスト」)。
+//! nextestから流す(docs/implementation/testing.mdの「継ぎ目のテスト」)。
 
 use std::collections::BTreeMap;
 use std::fs;

@@ -117,7 +117,7 @@ const APP_START: &[&str] = &[
 ];
 
 /// フロントエンドの扉。子のフロントエンドが返すLIRを`Trusted`にする約束は、`FrontEnd`を作るこの関数が負うので、
-/// `unsafe fn`のままにする (docs/spec/lir.mdの「エンジンの約束」のP7)。
+/// `unsafe fn`のままにする(docs/spec/lir.mdの「エンジンの約束」のP7)。
 const FRONT_DOOR: &[&str] = &["eml_cli/src/front.rs: FrontEnd::at"];
 
 /// 識別子全体として照らすので、`CommandWord`や`words`は当たらない。このほかに`*mut`と`*const`を照らす。
