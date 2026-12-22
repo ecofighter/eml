@@ -430,7 +430,7 @@ origin   := "@" [str ":" nat ":" nat] ["s" nat]
 - 文は`let x.N: r = <右辺>`、`unpack v.N L #t(f.N: r, ..)`、`dup v.N`、`decref v.N`、`release`、`drop_token r.N`である。`unpack`は、フィールドがなくても括弧を書く(`unpack p.0 Box #0()`)。verifierのテストで、フィールドのない`unpack`を書くためである。複数の値の`let`は`let (a.1: float, b.2: float) = call f(x.0)`、構造体の`unbox`は`let (x.4: float, _) = unbox w.3 Vec3`、その箱の`release`は`release unboxed w.3 Vec3 #0(..)`と書く(上の「開く」)
 - `release`は`release p.0 (,) #0(a.1, _)`と書く。`unpack`と同じくタグとフィールドごとの項目を書き、項目は参照を引き継ぐ変数(reprを付けない)か`_`である。すべて`_`の`release`(`release p.0 Box #0()`を含む)と、変数でも`_`でもない項目は読みの誤りである
 - reuseのtoken(reprが`token`)は、tokenを定義する`release`(`let r.4: token = release x.0 P #0(a.1, b.2)`)、tokenを受ける`con`(`let d.3: obj = con P #0(=a.1, b.2) reuse r.4`。`=`を付けた引数は書かない印で、末尾に`in place`を付けるとヘッダを書かない)、使わなかったtokenを手放す`drop_token r.4`の3つの形で書く(下の「reuse」)
-- 右辺は、`call f(..)`、`apply c(..)`、`yields apply c(..)`、`clause E.op(..)`、`par L #t(a, b)`、`closure f(..)`、`con L #t(..)`、`const ".."`、`extern X.y(..)`、`prim name[..](..)`、`evidence E(..) [..]`、`drop a`、`box a`、`unbox a`のどれかである
+- 右辺は、`call f(..)`、`apply c(..)`、`yields apply c(..)`、`clause E.op(..)`、`par L #t(a, b)`、`closure f(..)`、`con L #t(..)`、`const ".."`、`extern X.y(..)`、`extern submit X.y(..)`、`extern take X.y(..)`、`prim name[..](..)`、`evidence E(..) [..]`、`drop a`、`box a`、`unbox a`のどれかである
   - 呼び出しの引数は値だけを書き、reprを付けない。`apply`はいつも一様なので(上の「関数の ABI」)、引数と結果のreprは`tobj`と決まっている。`apply ()(…)`は、呼ばれる値が`()`の`apply`である。誤りを含むIRの表示も読み戻すためである
   - 着地の印のある`apply`は、呼び出しの後に`prompt`と印の変数を書く(`yields apply b.4(()) prompt ev.2`。下の「着地の印」)
   - 基本操作は`prim`の後に名前と即値と引数を書く(`prim evv_get()`、`prim evv_mask[State*2](w.1)`、`prim root_get[3]()`)。即値は、`evv_mask`なら`mask`の項目を1つ以上、`root_get`と`root_set`なら根の番号を1つ、`[…]`に書く。項目の書き方はCore IRの呼び出しの`mask`と同じである([Core IR](core-ir.md)の「テキストの形」)。ほかの基本操作は即値を書かない。即値の形の誤り(``line 3: `root_get` needs an immediate `[Root]` ``、``line 3: `evv_get` takes no immediate``)と、表にない名前(``unknown primitive `ev_frob` ``)は読みの誤りである
@@ -439,6 +439,7 @@ origin   := "@" [str ":" nat ":" nat] ["s" nat]
   - `par`は`par (,) #0(f.1, g.2)`と書く。組の構築子の後の括弧に、左の子と右の子をちょうど2つ書く。2つでない形は読みの誤りである(``line 3: expected `,`, found `)` ``)
   - `box`と`unbox`は、`drop`と同じく1つの値を読む(`let b.3: tobj = box n.2`、`let n.2: int = unbox b.3`)。スカラーの種類は、`box`ではオペランドのreprから、`unbox`では束縛のreprから決まるので書かない
   - externの呼び出しは`extern <正式な名前>(…)`と書く(`extern std.Prelude.println(s.1)`、`extern "core.Prelude.Eq Int.=="(a.0, b.1)`)。読み手は正式な名前を`eml_extern`の表で引き、なければCの関数の表で引く(`extern Main.dgemm(..)`)。引数はいくつでも読む
+  - `blocking`のCの関数の受け付けと取り出しは、名前の前に`submit`と`take`を書く(`extern submit Main.open(a.1)`、`extern take Main.open(o.9, b.2)`)。どちらも修飾のない語なので、externの名前と取り違えない。`blocking`でないCの関数と表のexternの前に書くと、読みの誤りになる(``` `Main.plain` is not a `blocking` C function ```)
 - 終端は、`return a`、`tail <呼び出し>`、`jump bN(..)`、`switch`のどれかである。開いた後の`return`は`return (a.1, b.2)`と書く。`jump`は、引数がなくても括弧を書く(`jump b1()`)。末尾呼び出しの後には何も書かない。`tail`の後の`mask`は、ほかの知らない語と同じく読みの誤りである(``line 3: expected a call, found `mask` ``)
 - `switch`は`switch o.0 Option { #0 -> b1, #1(n.2: tobj) -> b2 }`や`switch n.0 { 1 -> b1, 2 -> b2, _ -> b3 }`と書き、`String`のcaseは`"a" -> b1`と書く。タグのcaseを持つ`switch`は、scrutineeと`{`の間に配置を書く。リテラルの`switch`と、caseのない`switch`には書かない。フィールドのないcaseは`#0`と書き、`#0()`は読みの誤りである(`a case without fields has no parentheses`)。caseのない`switch`は`switch a {}`と書く
 - 操作は名前で書く。エフェクトにない番号の操作は`#N`で書く

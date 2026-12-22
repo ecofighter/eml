@@ -499,7 +499,7 @@ LIRのテキストがどんなバイト列でも、`eml_lir::text::read`と`Trus
 - `front_corpus::build_objects`(unix): `tests/ui/run`の`basics/hello.em`、`ffi/libm_sqrt.em`、`par/handlers_inside_children.em`を、偽の実行系とobjectを`-o`へ写すリンカで組み、`--front`ありとなしでobjectのバイトと出力が等しい
 - `aot::front::builds_match`は、同じ3つのプログラムを本物の実行系とリンカで組み、実行ファイルと、それを走らせた出力が`--front`ありとなしで等しいことを確かめる。Windowsでは`--link-arg /Brepro`を渡す。まず同じプログラムを直接2回組み、実行ファイルがバイトで等しいときだけ`--front`の実行ファイルのバイトを比べる。直接の2回が違うOSでは、組みの出力と実行した出力だけを比べ、バイトは比べないと標準エラーに書く。そのOSのobjectの一致は、同じプロセスの比べ(`front::equivalence`)が担う
 
-継ぎ目の要約値は`seam::the_digest_is_the_hash_of_the_seam`、`seam::every_sample_file_is_a_fixpoint`、`seam::the_header_is_checked_first`が確かめる。サンプルは`crates/eml_cli/tests/seam/sample/`の`.lir`、`.request`、`.missing`のファイルで、どのファイルも書き手の不動点である。`.lir`のファイルは[LIR](../spec/lir.md)の「文法」のどの生成規則も覆い、フレームのファイルはどの要求の種類、対象、答えの種類も覆う。ほかの拡張子のファイルがあれば、不動点のテストは落ちる。サンプルか`eml_extern::text::rows()`か`LIR_VERSION`を変えると要約値が変わり、テストは貼る値を書いて落ちる([継ぎ目](../spec/seam.md)の「要約値」)。
+継ぎ目の要約値は`seam::the_digest_is_the_hash_of_the_seam`、`seam::every_sample_file_is_a_fixpoint`、`seam::the_samples_cover_every_primitive_and_extern_form`、`seam::the_header_is_checked_first`が確かめる。サンプルは`crates/eml_cli/tests/seam/sample/`の`.lir`、`.request`、`.missing`のファイルで、どのファイルも書き手の不動点である。`.lir`のファイルは[LIR](../spec/lir.md)の「文法」のどの生成規則も、どの基本操作の名前も、`extern submit`と`extern take`も覆い、フレームのファイルはどの要求の種類、対象、答えの種類も覆う。ほかの拡張子のファイルがあれば、不動点のテストは落ちる。サンプルか`eml_extern::text::rows()`か`LIR_VERSION`を変えると要約値が変わり、テストは貼る値を書いて落ちる([継ぎ目](../spec/seam.md)の「要約値」)。
 
 フレームは`seam::frames_read_back`と`seam::the_reader_rejects_each_non_canonical_form`が確かめる。前者は要求と足りない鍵の応答を書いて読み戻し、書いたバイトと読んだ中身を固定する。後者は、読み手が断る形([継ぎ目](../spec/seam.md)の「フレーム」)ごとに1つの例を流し、断った位置と期待したものを固定する。
 

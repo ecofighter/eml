@@ -44,6 +44,8 @@ fn main(r.0: unit) -> unit {
   let t.6: obj = const "x"
   let n.7: int = extern Main.len(t.6, s.3, (), h.5)
   let u.8: unit = extern Main.dgemm(b.2, f.4, a.1, a.1, b.2)
+  let o.9: int = extern submit Main.open(a.1)
+  let g.10: obj = extern take Main.open(o.9, b.2)
   return u.8
 }
 fn opt(o.0: obj) -> unit {

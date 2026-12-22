@@ -505,6 +505,31 @@ fn every_sample_file_is_a_fixpoint() {
     }
 }
 
+/// サンプルは、文法の語のうち表から来るものも覆う。どの基本操作の名前も、`extern submit`も`extern take`も、どれかの
+/// `.lir`のファイルに現れる。名前を変えるか足せばサンプルが変わり、要約値が変わる(docs/spec/seam.mdの「要約値」)。
+#[test]
+fn the_samples_cover_every_primitive_and_extern_form() {
+    let lir: String = samples()
+        .into_iter()
+        .filter(|(name, _)| name.ends_with(".lir"))
+        .map(|(_, bytes)| String::from_utf8(bytes).unwrap())
+        .collect();
+    let mut words: Vec<String> = eml_lir::Prim::KINDS
+        .iter()
+        .map(|kind| {
+            let immediate = match kind.immediates() {
+                eml_lir::Immediates::None => "(",
+                _ => "[",
+            };
+            format!("prim {}{immediate}", kind.name())
+        })
+        .collect();
+    words.extend(["extern submit ".to_string(), "extern take ".to_string()]);
+    for word in words {
+        assert!(lir.contains(&word), "no sample `.lir` file has `{word}`");
+    }
+}
+
 /// 見出しは本文の外にあり、`split_header`が1か所で確かめる。形が違えば`Header`、形が合って要約値が違えば`Digest`。
 #[test]
 fn the_header_is_checked_first() {
