@@ -119,7 +119,7 @@ key 0 "Util"
 
 `eml lir`は、Rustの`eml`が持つフロントエンドである。引数を取らず、標準入力を終わりまで読んで要求とし、応答の標準出力、標準エラー、終了コードをそのまま書く。シグナルの扱いを入れず、環境を読まない。標準入力を読めないか標準出力に書けなければ、`error: `に続けて理由を書き、2で終える。
 
-中身はlibの純粋な関数`eml_cli::seam::answer(&[u8]) -> Reply`である。`Reply`は、標準出力と標準エラーのバイトと、終わり方`Ended`を持つ。`Ended`は`Code(i32)`、`Interrupted`、`Terminated`、`Killed`のどれかで、`answer`はいつも`Code`で終える。`answer`は次の順に進む。
+中身はlibの純粋な関数`eml_cli::seam::answer(&[u8]) -> Reply`である。`Reply`は、受け取った標準出力と標準エラーと、終わり方`Ended`を持つ。受け取った出力は`Captured`で、バイトを持つ`Bytes`か、`MAX_OUTPUT`を超えていたことだけを表す`Over`のどちらかである。`answer`はいつも`Bytes`を返す。`Ended`は`Code(i32)`、`Interrupted`、`Terminated`、`Killed`のどれかで、`answer`はいつも`Code`で終える。`answer`は次の順に進む。
 
 1. `split_header`で見出しを確かめ、`read_request`で本文を読む。どちらかが断れば、断りの応答を返す
 2. 要求の答えの表を引くソースの上で、`Session::load`を流す
@@ -128,7 +128,7 @@ key 0 "Util"
 
 ## 回
 
-バックエンドは、足りない鍵の応答に答えては要求を送り直し、最後の応答を得る。この繰り返しを回と呼ぶ。回を流すのは、libの純粋な関数`eml_cli::seam::exchange(kind, &Request, &dyn ModuleSource, front) -> Result<Exchanged, SeamError>`である。`front`は、見出しつきの要求のバイトを受け取り、`Reply`か`SeamError`を返す閉包である。プロセスのフロントエンドにはプロセスを起こす閉包を渡し、同じプロセスで流すときは`|bytes| Ok(seam::answer(bytes))`を渡す。`exchange`はテキストを返すだけで`Trusted`を作らないので、安全な関数である。
+バックエンドは、足りない鍵の応答に答えては要求を送り直し、最後の応答を得る。この繰り返しを回と呼ぶ。回を流すのは、libの純粋な関数`eml_cli::seam::exchange(kind, &Request, &dyn ModuleSource, front) -> Result<Exchanged, SeamError>`である。`front`は、見出しつきの要求のバイトを受け取り、`Reply`か`SeamError`を返す閉包である。プロセスの出力を受け取る閉包は、出力のファイルの長さを測り、`MAX_OUTPUT`以下のときだけ読んで`Bytes`にし、超えていれば読まずに`Over`にする。上限で断るかどうかは閉包でなく`exchange`が下の確かめの順に決めるので、どの閉包にも同じ誤りを返す。プロセスのフロントエンドにはプロセスを起こす閉包を渡し、同じプロセスで流すときは`|bytes| Ok(seam::answer(bytes))`を渡す。`exchange`はテキストを返すだけで`Trusted`を作らないので、安全な関数である。
 
 回は次のように進む。
 
@@ -146,8 +146,8 @@ key 0 "Util"
 
 応答が返るたびに、次の順に確かめる。どれかに通らなければ、その`SeamError`を返して止まる。
 
-1. 終わり方。`Interrupted`と`Terminated`は`SeamError::Interrupted`である。`Killed`と、0と1以外の終了コードは`Failed`で、フロントエンドの標準エラーのバイトを持つ。ただし、その標準エラーが`MAX_OUTPUT`を超えていれば、写さずに`OutputTooLarge`にする
-2. 大きさ。標準出力と標準エラーは、それぞれ`MAX_OUTPUT = 1 << 30`バイト以下である。超えれば`OutputTooLarge`である
+1. 終わり方。`Interrupted`と`Terminated`は、出力の大きさによらず`SeamError::Interrupted`である。`Killed`と、0と1以外の終了コードは`Failed`で、フロントエンドの標準エラーのバイトを持つ。ただし、その標準エラーが`MAX_OUTPUT`を超えていれば、写さずに`OutputTooLarge`にする。`Failed`では標準出力の大きさを見ない
+2. 大きさ。終了コードが0か1なら、標準出力と標準エラーは、それぞれ`MAX_OUTPUT = 1 << 30`バイト以下である。どちらかが`Over`か、上限より長い`Bytes`なら`OutputTooLarge`である
 3. 見出し。標準出力の頭の見出しを`split_header`で確かめる。要約値が違えば`Digest`、形が違えば`Malformed`である。見出しを確かめ終えるまで、記録もLIRも読まない
 4. 応答の形。本文が`missing`で始まれば足りない鍵の応答で、終了コードが0、標準エラーが空でなければならない。鍵は`read_missing`で読み、モジュールのパスの形もそこで確かめる。LIRのテキストは配置、エフェクト、`chandle`、`cfn`、`entry`のどれかの行で始まり、`missing`では始まらないので、頭の語で応答の種類が決まる。そのほかは最後の応答で、標準エラーはUTF-8でなければならない。本文が空なのは、終了コードが1のときか、`check`か`library`の要求に0で答えたときである。本文があるのは`lir`の要求に0で答えたときだけで、本文はUTF-8でなければならない
 5. 鍵。足りない鍵の応答のどの鍵も、グラフのパッケージ(番号がパッケージの数より小さい)を名指し、表にある鍵でも、同じ応答で前に問うた鍵でもない。答えた鍵と問われた鍵を合わせた数は`MAX_KEYS`以下である。応答のどの鍵も確かめ終えてから、ソースを読む

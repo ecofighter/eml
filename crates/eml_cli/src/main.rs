@@ -519,6 +519,7 @@ fn debug(command: DebugCommand) -> ExitCode {
 /// `eml lir`。標準入力を終わりまで読み、`seam::answer`の応答をそのまま書く。シグナルの扱いを入れず、環境を読まない
 /// (docs/spec/seam.mdの「`eml lir`」)。
 fn lir() -> ExitCode {
+    use eml_cli::seam::Captured;
     use std::io::{Read as _, Write as _};
     let mut request = Vec::new();
     if let Err(error) = std::io::stdin().lock().read_to_end(&mut request) {
@@ -526,12 +527,22 @@ fn lir() -> ExitCode {
         return ExitCode::from(2);
     }
     let reply = eml_cli::seam::answer(&request);
+    // `answer`はいつもバイトを返す。`Over`はプロセスの出力を受け取る側だけが作る
+    fn bytes(captured: &Captured) -> &[u8] {
+        match captured {
+            Captured::Bytes(bytes) => bytes,
+            Captured::Over => &[],
+        }
+    }
     let mut out = std::io::stdout().lock();
-    if let Err(error) = out.write_all(&reply.stdout).and_then(|()| out.flush()) {
+    if let Err(error) = out
+        .write_all(bytes(&reply.stdout))
+        .and_then(|()| out.flush())
+    {
         eprintln!("error: cannot write to the standard output: {error}");
         return ExitCode::from(2);
     }
-    let _ = std::io::stderr().lock().write_all(&reply.stderr);
+    let _ = std::io::stderr().lock().write_all(bytes(&reply.stderr));
     // `answer`は0、1、2のコードでだけ終わる
     match reply.ended {
         eml_cli::seam::Ended::Code(code) => ExitCode::from(u8::try_from(code).unwrap_or(2)),

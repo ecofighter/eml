@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use eml_cli::Session;
-use eml_cli::seam::{Key, Kind, answer, exchange};
+use eml_cli::seam::{Captured, Key, Kind, answer, exchange, read_missing, split_header};
 use eml_diagnostics::{has_errors, render};
 use eml_hir::{ModuleSource, Request};
 
@@ -14,10 +14,21 @@ use crate::common::workspace;
 
 /// `exchange`の結果と直接のコンパイルの結果が等しい。誤りの旗、診断のバイト、LIRの本文が直接のプログラムの
 /// `write`に等しいこと、本文を読み戻したプログラムが直接のプログラムに等しいこと、読んだ鍵が直接の読み込みの問うた
-/// 鍵に等しいことを求める。`what`は失敗の文に書く。
+/// 鍵に等しいことを求める。各回の足りない鍵の応答は、直接の読み込みがその鍵を問うた順に鍵を並べる。`what`は失敗の
+/// 文に書く。
 fn agree(what: &str, kind: Kind, request: &Request<'_>, source: &dyn ModuleSource) {
-    let seam = exchange(kind, request, source, |bytes| Ok(answer(bytes)))
-        .unwrap_or_else(|error| panic!("{what}: {error}"));
+    let mut rounds: Vec<Vec<Key>> = Vec::new();
+    let seam = exchange(kind, request, source, |bytes| {
+        let reply = answer(bytes);
+        if let Captured::Bytes(stdout) = &reply.stdout
+            && let Ok(body) = split_header(stdout)
+            && body.starts_with(b"missing")
+        {
+            rounds.push(read_missing(body).unwrap());
+        }
+        Ok(reply)
+    })
+    .unwrap_or_else(|error| panic!("{what}: {error}"));
     let direct = Session::load(request, source);
     let (diagnostics, program) = match kind {
         Kind::Lir => {
@@ -55,13 +66,21 @@ fn agree(what: &str, kind: Kind, request: &Request<'_>, source: &dyn ModuleSourc
             if lir.is_some() { "some" } else { "none" }
         ),
     }
-    let mut asked: Vec<Key> = direct
+    let looked_up: Vec<Key> = direct
         .lookups()
         .map(|(package, path, _)| Key {
             package,
             path: path.clone(),
         })
         .collect();
+    for (round, keys) in rounds.iter().enumerate() {
+        let in_order: Vec<&Key> = looked_up.iter().filter(|key| keys.contains(key)).collect();
+        assert!(
+            keys.iter().eq(in_order.iter().copied()),
+            "{what}: round {round} asks {keys:?}, the direct load asked them in the order {in_order:?}"
+        );
+    }
+    let mut asked = looked_up;
     asked.sort();
     assert_eq!(seam.read, asked, "{what}: the keys read");
 }

@@ -457,9 +457,34 @@ pub fn read_missing(body: &[u8]) -> Result<Vec<Key>, FrameError> {
 /// フロントエンドのプロセスの出力。`eml lir`の標準出力、標準エラー、終わり方である(docs/spec/seam.mdの「応答」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reply {
-    pub stdout: Vec<u8>,
-    pub stderr: Vec<u8>,
+    pub stdout: Captured,
+    pub stderr: Captured,
     pub ended: Ended,
+}
+
+/// 受け取った出力の1つ。プロセスの出力を受け取る側は、ファイルの長さが`MAX_OUTPUT`を超えれば読まずに`Over`にする。
+/// 上限で断るかどうかは`exchange`が確かめの順に決める(docs/spec/seam.mdの「回」)ので、受け取る側は断らない。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Captured {
+    Bytes(Vec<u8>),
+    /// `MAX_OUTPUT`バイトを超えていた。バイトは持たない。
+    Over,
+}
+
+impl From<Vec<u8>> for Captured {
+    fn from(bytes: Vec<u8>) -> Captured {
+        Captured::Bytes(bytes)
+    }
+}
+
+impl Captured {
+    /// 上限を超えていない出力のバイト。`Bytes`も長さで比べるので、どんな閉包の値にも同じ答えになる。
+    fn into_bytes(self) -> Option<Vec<u8>> {
+        match self {
+            Captured::Bytes(bytes) if bytes.len() as u64 <= MAX_OUTPUT => Some(bytes),
+            _ => None,
+        }
+    }
 }
 
 /// プロセスの終わり方。
@@ -481,8 +506,8 @@ pub fn answer(request: &[u8]) -> Reply {
     match split_header(request).and_then(read_request) {
         Ok(frame) => answer_frame(&frame),
         Err(error) => Reply {
-            stdout: Vec::new(),
-            stderr: format!("error: {error}\n").into_bytes(),
+            stdout: Vec::new().into(),
+            stderr: format!("error: {error}\n").into_bytes().into(),
             ended: Ended::Code(2),
         },
     }
@@ -501,8 +526,8 @@ fn answer_frame(frame: &RequestFrame) -> Reply {
     if !missing.is_empty() {
         stdout.push_str(&write_missing(&missing));
         return Reply {
-            stdout: stdout.into_bytes(),
-            stderr: Vec::new(),
+            stdout: stdout.into_bytes().into(),
+            stderr: Vec::new().into(),
             ended: Ended::Code(0),
         };
     }
@@ -518,8 +543,8 @@ fn answer_frame(frame: &RequestFrame) -> Reply {
         }
     };
     Reply {
-        stdout: stdout.into_bytes(),
-        stderr: render(&diagnostics, session.files()).into_bytes(),
+        stdout: stdout.into_bytes().into(),
+        stderr: render(&diagnostics, session.files()).into_bytes().into(),
         ended: Ended::Code(if has_errors(&diagnostics) { 1 } else { 0 }),
     }
 }
@@ -705,19 +730,21 @@ enum Response {
 }
 
 /// 応答を、docs/spec/seam.mdの「回」の1〜4の順に確かめる。5の鍵の確認は、グラフと答えの表を持つ呼び手が行う。
+/// 1と2をここだけに置くので、どの閉包のフロントエンドにも同じ順で同じ誤りを返す。
 fn checked(kind: Kind, reply: Reply) -> Result<Response, SeamError> {
     let code = match reply.ended {
         Ended::Interrupted => return Err(SeamError::Interrupted { terminated: false }),
         Ended::Terminated => return Err(SeamError::Interrupted { terminated: true }),
         Ended::Code(code @ (0 | 1)) => code,
-        Ended::Code(code) => return Err(failed(Some(code), &reply.stderr)),
-        Ended::Killed => return Err(failed(None, &reply.stderr)),
+        Ended::Code(code) => return Err(failed(Some(code), reply.stderr)),
+        Ended::Killed => return Err(failed(None, reply.stderr)),
     };
-    if too_large(&reply.stdout) || too_large(&reply.stderr) {
+    let (Some(stdout), Some(stderr)) = (reply.stdout.into_bytes(), reply.stderr.into_bytes())
+    else {
         return Err(SeamError::OutputTooLarge);
-    }
+    };
     let head = header().len();
-    let body = split_header(&reply.stdout).map_err(|error| match error {
+    let body = split_header(&stdout).map_err(|error| match error {
         FrameError::Digest { found } => SeamError::Digest { found },
         _ => SeamError::Malformed {
             offset: 0,
@@ -738,12 +765,12 @@ fn checked(kind: Kind, reply: Reply) -> Result<Response, SeamError> {
     // LIRのテキストは配置、エフェクト、`chandle`、`cfn`、`entry`のどれかの行で始まり、`missing`で始まらない
     // (docs/spec/lir.mdの「テキストの形」)ので、頭の語で応答を分けられる
     if body.starts_with(b"missing") {
-        if code != 0 || !reply.stderr.is_empty() {
+        if code != 0 || !stderr.is_empty() {
             return Err(SeamError::MissingWithDiagnostics);
         }
         return read_missing(body).map(Response::Missing).map_err(malformed);
     }
-    let diagnostics = String::from_utf8(reply.stderr).map_err(|_| SeamError::DiagnosticsNotUtf8)?;
+    let diagnostics = String::from_utf8(stderr).map_err(|_| SeamError::DiagnosticsNotUtf8)?;
     let errors = code == 1;
     if body.is_empty() {
         if kind == Kind::Lir && !errors {
@@ -775,18 +802,11 @@ fn checked(kind: Kind, reply: Reply) -> Result<Response, SeamError> {
 }
 
 /// `Failed`の誤り。写す標準エラーが上限を超えていれば、写さずに上限の誤りにする。
-fn failed(code: Option<i32>, stderr: &[u8]) -> SeamError {
-    if too_large(stderr) {
-        return SeamError::OutputTooLarge;
+fn failed(code: Option<i32>, stderr: Captured) -> SeamError {
+    match stderr.into_bytes() {
+        Some(stderr) => SeamError::Failed { code, stderr },
+        None => SeamError::OutputTooLarge,
     }
-    SeamError::Failed {
-        code,
-        stderr: stderr.to_vec(),
-    }
-}
-
-fn too_large(bytes: &[u8]) -> bool {
-    bytes.len() as u64 > MAX_OUTPUT
 }
 
 /// フレームの本文を記録ごとに読む。記録は`word (" " field)* "\n"`で、欄は数、語、`quote`した文字列のどれかである。

@@ -1043,6 +1043,14 @@ fn framed(body: &str) -> Vec<u8> {
     [eml_cli::seam::header().as_bytes(), body.as_bytes()].concat()
 }
 
+/// `answer`が返す出力のバイト。`answer`は`Over`を作らない。
+fn bytes(captured: eml_cli::seam::Captured) -> Vec<u8> {
+    match captured {
+        eml_cli::seam::Captured::Bytes(bytes) => bytes,
+        eml_cli::seam::Captured::Over => panic!("`answer` returned `Over`"),
+    }
+}
+
 /// 手で書いた要求と、`eml lir`の応答(docs/spec/seam.mdの「応答」)。ファイルは見出しのない本文を持ち、テストが
 /// 見出しを前に付ける。要約値が変わるたびにファイルを取り直さないためである。
 mod golden {
@@ -1050,7 +1058,7 @@ mod golden {
 
     use eml_cli::seam::{Ended, answer, header};
 
-    use super::framed;
+    use super::{bytes, framed};
     use crate::common::workspace;
 
     /// `golden/{name}.request`への応答が、`.stdout`(見出しの後)、`.stderr`、終了コード`code`に等しい。
@@ -1061,11 +1069,11 @@ mod golden {
                 .unwrap_or_else(|error| panic!("{name}.{extension}: {error}"))
         };
         let reply = answer(&framed(&read("request")));
-        let stdout = String::from_utf8(reply.stdout).unwrap();
+        let stdout = String::from_utf8(bytes(reply.stdout)).unwrap();
         let body = stdout
             .strip_prefix(&header())
             .unwrap_or_else(|| panic!("{name}: the reply has no header:\n{stdout}"));
-        let stderr = String::from_utf8(reply.stderr).unwrap();
+        let stderr = String::from_utf8(bytes(reply.stderr)).unwrap();
         assert!(
             body == read("stdout"),
             "{name}: the standard output differs:\n{body}"
@@ -1169,8 +1177,8 @@ fn a_refused_request_prints_one_line() {
     for (request, error) in cases {
         let reply = answer(&request);
         assert_eq!(reply.ended, Ended::Code(2), "{error}");
-        assert!(reply.stdout.is_empty(), "{error}");
-        let stderr = String::from_utf8(reply.stderr).unwrap();
+        assert!(bytes(reply.stdout).is_empty(), "{error}");
+        let stderr = String::from_utf8(bytes(reply.stderr)).unwrap();
         assert_eq!(stderr, format!("error: {error}\n"));
         assert!(
             !stderr.trim_end_matches('\n').contains(char::is_control),
@@ -1253,7 +1261,7 @@ fn each_round_extends_the_last_request() {
         &entry.source(),
         |bytes| {
             let reply = answer(bytes);
-            rounds.push((bytes.to_vec(), reply.stdout.clone()));
+            rounds.push((bytes.to_vec(), crate::seam::bytes(reply.stdout.clone())));
             Ok(reply)
         },
     )
@@ -1296,8 +1304,7 @@ mod exchange_refuses {
     use std::cell::Cell;
 
     use eml_cli::seam::{
-        DIGEST, Ended, Exchanged, Key, Kind, MAX_KEYS, MAX_OUTPUT, Reply, SeamError, exchange,
-        header,
+        Captured, DIGEST, Ended, Exchanged, Key, Kind, MAX_KEYS, Reply, SeamError, exchange, header,
     };
     use eml_hir::{ModulePath, ModuleSource, PackageId, ReadError, Request};
 
@@ -1312,8 +1319,8 @@ mod exchange_refuses {
 
     fn reply(stdout: impl Into<Vec<u8>>, stderr: impl Into<Vec<u8>>, ended: Ended) -> Reply {
         Reply {
-            stdout: stdout.into(),
-            stderr: stderr.into(),
+            stdout: Captured::Bytes(stdout.into()),
+            stderr: Captured::Bytes(stderr.into()),
             ended,
         }
     }
@@ -1384,15 +1391,44 @@ mod exchange_refuses {
         );
     }
 
-    /// どちらかの出力が上限を超える。`Failed`の標準エラーも、写す前に上限で断る。
+    /// どちらかの出力が上限を超える。`Failed`の標準エラーも、写す前に上限で断る。終わり方を先に確かめるので、
+    /// 割り込みと`Failed`の標準出力は上限で断らない。
     #[test]
     fn output_too_large() {
         let text = "an output exceeds 1073741824 bytes";
-        let big = || vec![0u8; MAX_OUTPUT as usize + 1];
-        let error = refused(Kind::Lir, vec![reply(big(), "", Ended::Code(0))], text);
+        let over = |stdout: Captured, stderr: Captured, ended| Reply {
+            stdout,
+            stderr,
+            ended,
+        };
+        let empty = || Captured::Bytes(Vec::new());
+        let header = || Captured::Bytes(out(""));
+        let error = refused(
+            Kind::Lir,
+            vec![over(Captured::Over, empty(), Ended::Code(0))],
+            text,
+        );
         assert_eq!(error, SeamError::OutputTooLarge);
-        refused(Kind::Lir, vec![reply(out(""), big(), Ended::Code(1))], text);
-        refused(Kind::Lir, vec![reply("", big(), Ended::Code(3))], text);
+        refused(
+            Kind::Lir,
+            vec![over(header(), Captured::Over, Ended::Code(1))],
+            text,
+        );
+        refused(
+            Kind::Lir,
+            vec![over(empty(), Captured::Over, Ended::Code(3))],
+            text,
+        );
+        refused(
+            Kind::Lir,
+            vec![over(Captured::Over, empty(), Ended::Killed)],
+            "failed (killed)",
+        );
+        refused(
+            Kind::Lir,
+            vec![over(Captured::Over, Captured::Over, Ended::Interrupted)],
+            "interrupted",
+        );
     }
 
     #[test]
