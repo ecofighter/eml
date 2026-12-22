@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/ffi/fixture_null_handle.em
 ---
 --- stdout ---
@@ -8,3 +8,5 @@ input_file: tests/ui/run-fail/ffi/fixture_null_handle.em
 --- runtime error ---
 panicked: `Main.handle_new` returned a null handle
   at run-fail/ffi/fixture_null_handle.em:11:11
+--- backtrace ---
+  at main (run-fail/ffi/fixture_null_handle.em:11:11)

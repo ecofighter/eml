@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/bytes/index.em
 ---
 --- stdout ---
@@ -8,3 +8,5 @@ input_file: tests/ui/run-fail/bytes/index.em
 --- runtime error ---
 bytes index 5 is out of range for length 3
   at run-fail/bytes/index.em:7:18
+--- backtrace ---
+  at main (run-fail/bytes/index.em:7:18)

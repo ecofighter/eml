@@ -16,5 +16,10 @@ mod imp;
 #[path = "unsupported.rs"]
 mod imp;
 
+#[cfg(all(
+    not(miri),
+    any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))
+))]
+pub(crate) use imp::load_word;
 pub use imp::{JmpBuf, SUPPORTED, eml_enter};
 pub(crate) use imp::{longjmp, stack_pointer};

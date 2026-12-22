@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/std/proc_capture_not_utf8.em
 ---
 --- stdout ---
@@ -9,3 +9,7 @@ before
 --- runtime error ---
 the output of `eml` is not valid UTF-8
   at <std>/Proc.em:84:24
+--- backtrace ---
+  at std.Proc.output (<std>/Proc.em:84:24)
+  at std.Proc.capture (<std>/Proc.em:99:21)
+  at main (run-fail/std/proc_capture_not_utf8.em:17:16)  <- nearest user frame

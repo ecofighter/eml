@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/std/eprintln_before_fault.em
 ---
 --- stdout ---
@@ -9,3 +9,5 @@ before
 --- runtime error ---
 division by zero
   at run-fail/std/eprintln_before_fault.em:5:20
+--- backtrace ---
+  at main (run-fail/std/eprintln_before_fault.em:5:20)

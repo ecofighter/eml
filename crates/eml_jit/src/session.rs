@@ -113,7 +113,12 @@ impl NativeSession {
         // 作り、どちらも設定の`mode`でモードを選ぶので、マシンの下ろし方と引くエントリの表はヒープのモードに合う。
         // `shown`があれば、入口が数える語で返す結果は文字列である (呼ぶ側の約束P4)。数える語で返さない入口は、
         // `Session::run`が何も動かす前に断る
-        unsafe { self.heap.run(loads, &entrances, config, host) }
+        let ran = unsafe { self.heap.run(loads, &entrances, config, host) };
+        // 記号と出どころの表はマシンが持つので、バックトレースはここで解く (docs/spec/native.mdの「バックトレース」)
+        ran.map_err(|mut error| {
+            self.machine.resolve(&mut error);
+            error
+        })
     }
 
     /// セッションがヒープを持ち、マシンが使えるか。偽なら、その後のrunは断られる。

@@ -440,7 +440,12 @@ unsafe fn returned<M: Engine>(
         unsafe { par::boundary(ctx, worker) }.map_err(|f| Ended::Error(self::fault(f)))?
     } else if ctx.yielding() != 0 {
         match worker.bottom.take() {
-            Some(Bottom::Panic { fault, message, at }) => {
+            Some(Bottom::Panic {
+                fault,
+                message,
+                at,
+                trace,
+            }) => {
                 // 途中のフレームは巻き戻しで片付けてあるので、誤りを記録する前に、失敗した項の値はもう手放してある。
                 // エントリの結果は仮の値なので手放さない (docs/spec/native.mdの「実行の始めと終わり」)
                 // SAFETY: 中断の途中で、`Ctx`がevidenceの列を持つ
@@ -450,7 +455,9 @@ unsafe fn returned<M: Engine>(
                         .map_err(|e| Ended::Error(self::fault(e.into())))?;
                 }
                 // SAFETY: 呼ぶ側の約束により、メッセージの語は生きている文字列で、`take`でその参照はここへ移る
-                let error = unsafe { services::panic_error(ctx, worker, fault, message, at) };
+                let error = unsafe {
+                    services::panic_error(ctx, worker, fault, message, at, trace.map(|t| *t))
+                };
                 return Err(Ended::Error(error));
             }
             Some(Bottom::Exit(code)) => {
@@ -641,6 +648,7 @@ fn fault(fault: RunFault) -> RuntimeError {
         fault,
         function: NATIVE_CODE.to_string(),
         at: None,
+        trace: None,
     }
 }
 
@@ -1946,6 +1954,7 @@ pub(crate) mod tasks {
             fault: Fault::Engine,
             message: Some(message),
             at: None,
+            trace: None,
         });
         // SAFETY: 項の`Ctx`は中断の途中でない
         unsafe { ctx.exit_abort() }.unwrap();

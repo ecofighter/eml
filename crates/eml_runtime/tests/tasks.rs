@@ -128,6 +128,7 @@ mod fatal {
                         fault: RunFault::Internal(message),
                         function: "<native code>".to_string(),
                         at: None,
+                        trace: None,
                     },
                     "{symbol} {word:#x}"
                 );

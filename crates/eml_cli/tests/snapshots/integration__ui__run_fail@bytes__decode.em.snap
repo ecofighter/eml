@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/bytes/decode.em
 ---
 --- stdout ---
@@ -8,3 +8,5 @@ input_file: tests/ui/run-fail/bytes/decode.em
 --- runtime error ---
 invalid UTF-8 at byte 3
   at run-fail/bytes/decode.em:8:12
+--- backtrace ---
+  at main (run-fail/bytes/decode.em:8:12)

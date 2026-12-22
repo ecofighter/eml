@@ -27,6 +27,7 @@ mod services;
 pub mod session;
 mod stack;
 pub mod tls;
+mod trace;
 #[cfg(test)]
 mod trust;
 pub mod worker;

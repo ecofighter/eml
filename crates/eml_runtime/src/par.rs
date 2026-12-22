@@ -201,7 +201,9 @@ unsafe fn aborted<M: Mode>(
     worker: &mut Worker<'_>,
 ) -> Result<Option<(Word, Option<CodeAt>)>, RunFault> {
     // 子の中の`exit`は、その場で動いた子でも取られた子でも、runを終える`exit`にしない
-    let Some(Bottom::Panic { fault, message, at }) = worker
+    let Some(Bottom::Panic {
+        fault, message, at, ..
+    }) = worker
         .bottom
         .take_if(|bottom| matches!(bottom, Bottom::Panic { .. }))
     else {
@@ -1499,6 +1501,7 @@ mod stands {
                     fault: RunFault::Stopped(Stop::Interrupted),
                     function: NATIVE_CODE.to_string(),
                     at: None,
+                    trace: None,
                 })
             );
         }
@@ -1600,6 +1603,7 @@ mod stands {
                                 fault: RunFault::Stopped(Stop::Interrupted),
                                 function: NATIVE_CODE.to_string(),
                                 at: None,
+                                trace: None,
                             })
                         );
                         assert!(session.has_heap());
@@ -1654,6 +1658,7 @@ mod stands {
                     fault: RunFault::Internal("a recorded stand-in error"),
                     function: NATIVE_CODE.to_string(),
                     at: None,
+                    trace: None,
                 })
             );
         }

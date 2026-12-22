@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/io/try_io_does_not_catch_arith.em
 ---
 --- stdout ---
@@ -8,3 +8,8 @@ input_file: tests/ui/run-fail/io/try_io_does_not_catch_arith.em
 --- runtime error ---
 division by zero
   at run-fail/io/try_io_does_not_catch_arith.em:4:28
+--- backtrace ---
+  at main.<fn> (run-fail/io/try_io_does_not_catch_arith.em:4:28)
+  at std.Prelude.try_io.<handle> (<std>/Prelude.em:47:10)
+  at std.Prelude.try_io (<std>/Prelude.em:47:3)
+  at main (run-fail/io/try_io_does_not_catch_arith.em:4:9)

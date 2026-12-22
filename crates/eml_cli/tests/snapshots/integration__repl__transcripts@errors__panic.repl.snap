@@ -9,6 +9,9 @@ input_file: crates/eml_cli/tests/repl/errors/panic.repl
 > check 5
 runtime error: panicked: boom
   at <input 1>:2:25
+backtrace:
+  at check (<input 1>:2:25)
+  at input$2 (<input 2>:1:1)
 > try_panic (fn () -> check 5)
 Err "boom"
 > check 1 + 2

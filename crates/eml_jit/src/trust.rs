@@ -9,6 +9,7 @@ const FILES: &[(&str, &str)] = &[
     ("isa.rs", include_str!("isa.rs")),
     ("jit.rs", include_str!("jit.rs")),
     ("session.rs", include_str!("session.rs")),
+    ("trace.rs", include_str!("trace.rs")),
     ("walk.rs", include_str!("walk.rs")),
 ];
 

@@ -49,6 +49,7 @@ pub(crate) fn fault(fault: RunFault) -> RuntimeError {
         fault,
         function: NATIVE_CODE.to_string(),
         at: None,
+        trace: None,
     }
 }
 
@@ -912,6 +913,7 @@ mod end {
             fault,
             function: function.to_string(),
             at: None,
+            trace: None,
         }
     }
 

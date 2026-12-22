@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/files/missing_file_through_pipe.em
 ---
 --- stdout ---
@@ -8,3 +8,7 @@ input_file: tests/ui/run-fail/files/missing_file_through_pipe.em
 --- runtime error ---
 cannot open `missing.txt`: not found
   at run-fail/files/missing_file_through_pipe.em:6:28
+--- backtrace ---
+  at main$extern0 (run-fail/files/missing_file_through_pipe.em:6:28)
+  at core.Prelude.|> (<core>/Prelude.em:218:10)
+  at main (run-fail/files/missing_file_through_pipe.em:6:11)  <- nearest user frame

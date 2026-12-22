@@ -8,6 +8,7 @@ mod bridges;
 mod isa;
 mod jit;
 mod session;
+mod trace;
 #[cfg(test)]
 mod trust;
 mod walk;

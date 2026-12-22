@@ -155,10 +155,13 @@ fn assert_boundaries(suffix: &str, input: &Input) {
     );
 }
 
-/// 1回の流し方の結果。`inputs` は入力ごとの表示で、速いモードと比べる。`closes` は `:load` と `:reload` が閉じた
+/// 1回の流し方の結果。`inputs` は入力ごとの表示で、速いモードと比べる。`traces`は入力ごとの`backtrace:`の塊で、
+/// debugモードだけが書くので`inputs`に入れず、表示では入力の後に置く (docs/spec/repl.mdの「結果の表示」)。
+/// `closes` は `:load` と `:reload` が閉じた
 /// セッションの `close` の結果で、入力の番号と組にする。リークは検査モードだけが数えるので、`inputs` に入れない。
 struct Transcript {
     inputs: Vec<String>,
+    traces: Vec<String>,
     closes: Vec<(usize, Option<RuntimeError>)>,
     close: Option<RuntimeError>,
     broken: bool,
@@ -167,8 +170,9 @@ struct Transcript {
 impl Transcript {
     fn render(&self) -> String {
         let mut out = String::new();
-        for (index, input) in self.inputs.iter().enumerate() {
+        for (index, (input, trace)) in self.inputs.iter().zip(&self.traces).enumerate() {
             out.push_str(input);
+            out.push_str(trace);
             for (_, close) in self.closes.iter().filter(|(at, _)| *at == index) {
                 render_close(&mut out, "--- close (load) ---", close);
             }
@@ -200,6 +204,8 @@ struct Runner<'a> {
     file: Option<String>,
     closes: Vec<(usize, Option<RuntimeError>)>,
     broken: bool,
+    /// 今の入力の`backtrace:`の塊。
+    trace: String,
 }
 
 impl Runner<'_> {
@@ -290,10 +296,18 @@ impl Runner<'_> {
             &evaluated.diagnostics,
         ));
         match &evaluated.outcome {
-            Outcome::Failed(error) => writeln!(block, "runtime error: {error}").unwrap(),
+            Outcome::Failed(error) => {
+                writeln!(block, "runtime error: {error}").unwrap();
+                if let Some(trace) = error.backtrace() {
+                    writeln!(self.trace, "backtrace:\n{trace}").unwrap();
+                }
+            }
             Outcome::Broken(error) => {
                 self.broken = true;
                 writeln!(block, "runtime error (the session is broken): {error}").unwrap();
+                if let Some(trace) = error.backtrace() {
+                    writeln!(self.trace, "backtrace:\n{trace}").unwrap();
+                }
             }
             Outcome::Interrupted => writeln!(block, "interrupted").unwrap(),
             Outcome::Exited(code) => writeln!(block, "exited with code {code}").unwrap(),
@@ -334,9 +348,11 @@ fn run(inputs: &[Input], root: &Path, directory: bool, mode: CompileMode) -> Tra
             file: None,
             closes: Vec::new(),
             broken: false,
+            trace: String::new(),
         };
         let mut read = 0;
         let mut rendered = Vec::new();
+        let mut traces = Vec::new();
         for (index, input) in inputs.iter().enumerate() {
             let mut block = input.echo();
             let mut result = String::new();
@@ -351,9 +367,16 @@ fn run(inputs: &[Input], root: &Path, directory: bool, mode: CompileMode) -> Tra
             read = all.len();
             block.push_str(&result);
             rendered.push(block);
+            let trace = std::mem::take(&mut runner.trace);
+            assert!(
+                mode == CompileMode::Debug || trace.is_empty(),
+                "a release run has a backtrace: {trace}"
+            );
+            traces.push(trace);
         }
         Transcript {
             inputs: rendered,
+            traces,
             closes: runner.closes,
             close: runner.repl.close().leaks,
             broken: runner.broken,

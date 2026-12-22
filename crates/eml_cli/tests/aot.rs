@@ -1865,7 +1865,7 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("unboxed", 7, 7, 0),
     ("unwind", 23, 23, 0),
     ("var", 17, 17, 0),
-    ("run-fail", 86, 49, 0),
+    ("run-fail", 87, 50, 0),
 ];
 
 /// ファイルを層から外す理由。
@@ -2271,10 +2271,19 @@ fn app_agrees(test: &EndToEnd) {
     ));
     let expected = insta::Snapshot::from_file(&snapshot)
         .unwrap_or_else(|error| panic!("{}: {error}", snapshot.display()));
-    let expected = expected
-        .as_text()
-        .expect("a UI snapshot is text")
-        .to_string();
+    // アプリはreleaseモードでだけ動き、バックトレースを書かないので、スナップショットのその節を除いて比べる
+    // (docs/spec/native.mdの「バックトレース」)
+    // 除いた後で、アプリの出力と同じく末尾の改行をそろえる
+    let expected = insta::internals::TextSnapshotContents::new(
+        without_backtrace(
+            &expected
+                .as_text()
+                .expect("a UI snapshot is text")
+                .to_string(),
+        ),
+        insta::TextSnapshotKind::File,
+    )
+    .to_string();
     let (actual, code) = if test.top == "run" {
         // 終了コードの行は`exit`を呼んだときだけある。0で`exit`を呼んだのと呼ばなかったのは終了コードで区別できない
         // ので、スナップショットの行を読んで、終了コードが合えば同じ行を足す
@@ -2318,5 +2327,32 @@ fn app_agrees(test: &EndToEnd) {
         (expected.as_str(), Some(code)),
         "{}: the app (left) differs from the UI snapshot (right)",
         test.name
+    );
+}
+
+/// UIのスナップショットの文から`--- backtrace ---`の節を除く。節の行はどれも2つの空白で始まる。
+fn without_backtrace(text: &str) -> String {
+    let mut out = String::new();
+    let mut in_trace = false;
+    for line in text.split_inclusive('\n') {
+        if line.trim_end_matches('\n') == "--- backtrace ---" {
+            in_trace = true;
+            continue;
+        }
+        if in_trace && line.starts_with("  ") {
+            continue;
+        }
+        in_trace = false;
+        out.push_str(line);
+    }
+    out
+}
+
+#[test]
+fn the_backtrace_section_is_left_out() {
+    let text = "--- runtime error ---\nboom\n  at a.em:1:2\n--- backtrace ---\n  at f (a.em:1:2)\n  ...\n--- written: x ---\n  y\n";
+    assert_eq!(
+        without_backtrace(text),
+        "--- runtime error ---\nboom\n  at a.em:1:2\n--- written: x ---\n  y\n"
     );
 }

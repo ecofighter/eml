@@ -648,6 +648,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
             fault: RunFault::Internal(message),
             function: "<native code>".to_string(),
             at: None,
+            trace: None,
         }
     }
 

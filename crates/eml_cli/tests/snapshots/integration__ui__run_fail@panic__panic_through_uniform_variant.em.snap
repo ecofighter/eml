@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/panic/panic_through_uniform_variant.em
 ---
 --- stdout ---
@@ -9,3 +9,10 @@ input_file: tests/ui/run-fail/panic/panic_through_uniform_variant.em
 --- runtime error ---
 division by zero
   at run-fail/panic/panic_through_uniform_variant.em:5:19
+--- backtrace ---
+  at divide (run-fail/panic/panic_through_uniform_variant.em:5:19)
+  at divide
+  at call_at.<fn> (run-fail/panic/panic_through_uniform_variant.em:11:38) (2 times)
+  at call_at (run-fail/panic/panic_through_uniform_variant.em:9:18)
+  at call_at (run-fail/panic/panic_through_uniform_variant.em:11:11) (2 times)
+  at main (run-fail/panic/panic_through_uniform_variant.em:24:18)

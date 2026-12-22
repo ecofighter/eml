@@ -188,6 +188,7 @@ mod stands {
                 fault: RunFault::Internal("a gate is released while a task waits on it"),
                 function: NATIVE_CODE.to_string(),
                 at: None,
+                trace: None,
             })
         );
     }

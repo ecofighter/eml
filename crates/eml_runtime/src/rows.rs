@@ -416,6 +416,7 @@ mod fatal {
                     fault: RunFault::Internal("a test row failed"),
                     function: NATIVE_CODE.to_string(),
                     at: None,
+                    trace: None,
                 })
             );
         })

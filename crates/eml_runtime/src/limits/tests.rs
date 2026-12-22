@@ -197,6 +197,7 @@ mod stands {
             fault: RunFault::Stopped(eml_heap::Stop::DepthLimit),
             function: NATIVE_CODE.to_string(),
             at: None,
+            trace: None,
         }
     }
 

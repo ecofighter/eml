@@ -15,6 +15,9 @@ input_file: crates/eml_cli/tests/repl/async/counter.repl
 > bump n
 runtime error: division by zero
   at <input 4>:4:6
+backtrace:
+  at bump (<input 4>:4:6)
+  at input$5 (<input 5>:1:1)
 > Atomic.load n
 8
 > import std.Async

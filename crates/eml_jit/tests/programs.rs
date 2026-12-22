@@ -246,7 +246,7 @@ main () =
 mod fatal {
     use eml_heap::{ArithFault, Fault, HeapError};
     use eml_runtime::RuntimeError;
-    use eml_sched::error::{RunFault, SourceLocation};
+    use eml_sched::error::RunFault;
 
     use crate::common::native::{run_lir, run_unverified};
 
@@ -262,17 +262,18 @@ fn main() -> unit {
 ";
         let (_, result) = run_lir(text);
         let error = result.unwrap_err();
-        assert_eq!(
-            error,
-            RuntimeError::Fault {
-                fault: RunFault::Extern(Fault::Arith(ArithFault::DivisionByZero)),
-                function: "main".to_string(),
-                at: Some(SourceLocation {
-                    path: "main.em".to_string(),
-                    line: 2,
-                    column: 3,
-                }),
-            }
+        // debugモードの誤りはバックトレースも持つので、それ以外の欄を比べる
+        assert!(
+            matches!(
+                &error,
+                RuntimeError::Fault {
+                    fault: RunFault::Extern(Fault::Arith(ArithFault::DivisionByZero)),
+                    function,
+                    at: Some(at),
+                    ..
+                } if function == "main" && (at.path.as_str(), at.line, at.column) == ("main.em", 2, 3)
+            ),
+            "{error:?}"
         );
         assert_eq!(error.to_string(), "division by zero\n  at main.em:2:3");
     }
@@ -311,17 +312,17 @@ fn main() -> unit {
 ";
         let (_, result) = run_unverified(text);
         let error = result.unwrap_err();
-        assert_eq!(
-            error,
-            RuntimeError::Fault {
-                fault: RunFault::Extern(Fault::Heap(HeapError::UseAfterFree)),
-                function: "main".to_string(),
-                at: Some(SourceLocation {
-                    path: "main.em".to_string(),
-                    line: 2,
-                    column: 3,
-                }),
-            }
+        assert!(
+            matches!(
+                &error,
+                RuntimeError::Fault {
+                    fault: RunFault::Extern(Fault::Heap(HeapError::UseAfterFree)),
+                    function,
+                    at: Some(at),
+                    ..
+                } if function == "main" && (at.path.as_str(), at.line, at.column) == ("main.em", 2, 3)
+            ),
+            "{error:?}"
         );
         assert_eq!(error.to_string(), "use of a freed object\n  at main.em:2:3");
     }

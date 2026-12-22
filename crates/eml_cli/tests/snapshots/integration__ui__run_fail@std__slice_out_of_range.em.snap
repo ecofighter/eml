@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/std/slice_out_of_range.em
 ---
 --- stdout ---
@@ -8,3 +8,5 @@ input_file: tests/ui/run-fail/std/slice_out_of_range.em
 --- runtime error ---
 string slice 1..9 is out of range for length 3
   at run-fail/std/slice_out_of_range.em:4:20
+--- backtrace ---
+  at main (run-fail/std/slice_out_of_range.em:4:20)

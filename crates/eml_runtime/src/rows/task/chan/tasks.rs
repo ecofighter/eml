@@ -348,6 +348,7 @@ mod stands {
                 fault: RunFault::Internal("a channel reservation is left at the end"),
                 function: NATIVE_CODE.to_string(),
                 at: None,
+                trace: None,
             }
         );
     }

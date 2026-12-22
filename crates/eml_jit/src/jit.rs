@@ -26,6 +26,7 @@ use eml_runtime::IoDriver;
 
 use crate::bridges;
 use crate::isa::jit_builder;
+use crate::trace;
 use crate::walk;
 
 /// マシンが定義した関数かthunkと、そのコードの範囲`[address, address + size)`。
@@ -916,7 +917,25 @@ impl NativeMachine {
         Ok(unsafe { thunk_at(address) })
     }
 
+    /// runに入り、誤りで終われば、そのバックトレースをマシンの記号と出どころの表で解く
+    /// (docs/spec/native.mdの「バックトレース」)。
     fn enter(&mut self, entrances: &Entrances, options: Options) -> Result<Finished, RuntimeError> {
+        self.enter_raw(entrances, options).map_err(|mut error| {
+            self.resolve(&mut error);
+            error
+        })
+    }
+
+    /// `error`の記録したバックトレースを、このマシンの記号と出どころの表で解く。
+    pub(crate) fn resolve(&self, error: &mut RuntimeError) {
+        trace::resolve(error, &self.symbols, &self.origins);
+    }
+
+    fn enter_raw(
+        &mut self,
+        entrances: &Entrances,
+        options: Options,
+    ) -> Result<Finished, RuntimeError> {
         let driver = self.driver.take();
         // 席を決めるただ1つの所。runごとに、そのrunが持っていくdriverで決め、渡された設定の席は使わない。`RunConfig`の
         // 既定は合わせた席なので、driverのないrunも毎回分かれた席に置く (docs/spec/native.mdの「実行の始めと終わり」)
@@ -1164,6 +1183,7 @@ pub(crate) fn internal(function: &str, what: &'static str) -> RuntimeError {
         fault: RunFault::Internal(what),
         function: function.to_string(),
         at: None,
+        trace: None,
     }
 }
 

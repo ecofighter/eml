@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/byte/overflow.em
 ---
 --- stdout ---
@@ -8,3 +8,5 @@ input_file: tests/ui/run-fail/byte/overflow.em
 --- runtime error ---
 integer overflow
   at run-fail/byte/overflow.em:3:32
+--- backtrace ---
+  at main (run-fail/byte/overflow.em:3:32)

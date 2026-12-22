@@ -931,6 +931,7 @@ fn twice(p.0: unit) -> tobj {
                 fault: RunFault::Extern(Fault::Heap(HeapError::UseAfterFree)),
                 function: "<native code>".to_string(),
                 at: None,
+                trace: None,
             })
         );
     }

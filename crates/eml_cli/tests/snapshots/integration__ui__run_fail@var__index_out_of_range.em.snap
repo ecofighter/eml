@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/var/index_out_of_range.em
 ---
 --- stdout ---
@@ -8,3 +8,6 @@ input_file: tests/ui/run-fail/var/index_out_of_range.em
 --- runtime error ---
 array index 5 is out of range for length 3
   at run-fail/var/index_out_of_range.em:8:17
+--- backtrace ---
+  at main$var0 (run-fail/var/index_out_of_range.em:8:17)
+  at main (run-fail/var/index_out_of_range.em:6:3)  <- nearest user frame

@@ -21,6 +21,8 @@ runtime error: panicked: boom in `input$9`
 > 10 / 0
 runtime error: division by zero
   at <input 10>:1:4
+backtrace:
+  at input$10 (<input 10>:1:4)
 > effect Ask where
 .   ask : Unit -> Int
 .

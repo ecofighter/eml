@@ -124,5 +124,6 @@ fn fault(error: eml_heap::HeapError) -> RuntimeError {
         fault: RunFault::from(error),
         function: NATIVE_CODE.to_string(),
         at: None,
+        trace: None,
     }
 }

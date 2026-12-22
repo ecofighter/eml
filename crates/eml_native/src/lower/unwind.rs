@@ -101,6 +101,12 @@ pub(super) fn define_raise<M: Module>(mut b: FunctionBuilder, module: &mut M, im
     let mut glue = Glue::new(imports, ctx);
     // `eml_rt_failed`は節と引数を4語まで書く
     let (out, address) = mem::out_words(&mut b, 4);
+    if imports.checked {
+        // 検査モードでは、呼び出しの前に自分のフレームポインタを`out`の語0に置く。捕まえない失敗のサービスが、そこから
+        // フレームの記録をたどる (docs/spec/native.mdの「バックトレース」)
+        let frame = b.ins().get_frame_pointer(types::I64);
+        mem::store_out(&mut b, out, 0, frame);
+    }
     let failed = imports.entry(module, "eml_rt_failed");
     let failed = module.declare_func_in_func(failed, b.func);
     let mut args = params;

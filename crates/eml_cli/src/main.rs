@@ -40,7 +40,7 @@ enum Command {
     /// Check a file and run it if there are no errors (`eml FILE` does the same); the ARGS after FILE go to the script
     #[command(override_usage = "eml run [OPTIONS] <FILE> [ARGS]...")]
     Run {
-        /// Compile in debug mode: check the heap for reference-count leaks and use-after-free (slower)
+        /// Compile in debug mode: check the heap for reference-count leaks and use-after-free, and print a backtrace with an uncaught runtime error (slower)
         #[arg(long)]
         debug: bool,
         /// Run in debug mode and print the run's counters on stderr after it finishes
@@ -98,7 +98,7 @@ enum Command {
     },
     /// Start an interactive session
     Repl {
-        /// Compile in debug mode: check the heap for reference-count leaks and use-after-free (slower)
+        /// Compile in debug mode: check the heap for reference-count leaks and use-after-free, and print a backtrace with an uncaught runtime error (slower)
         #[arg(long)]
         debug: bool,
         /// Open VALUE in place of the library written as KEY in a `link` item (repeatable)
@@ -382,6 +382,13 @@ fn main() -> ExitCode {
                 print_stats(finished);
             }
             let code = exit_code(&result);
+            // バックトレースを解けるのはエンジンだけなので、誤りの後の塊は配布するアプリと分け合う`exit_code`でなく
+            // ここで書く (docs/spec/scheduler.mdの「誤り、止めること、終わり」)
+            if let Err(error) = &result
+                && let Some(trace) = error.backtrace()
+            {
+                eprintln!("backtrace:\n{trace}");
+            }
             // プロファイルを書けなかったことは、runがほかの理由で失敗していないときだけ終了コードにする
             // (docs/spec/profile.mdの「コマンド」)
             match written {

@@ -20,6 +20,22 @@ pub(crate) fn stack_pointer() -> usize {
     sp
 }
 
+/// `addr`の1語を、1回のロードで読む。Rustの読みにしないのは、どの語も、書いていない語やパディングでも、ただの値として
+/// 読むためである (docs/spec/native.mdの「バックトレース」)。Miriはinlineのasmを走らせないので、Miriの下では置かない。
+///
+/// # Safety
+/// `addr`は8にそろい、`[addr, addr + 8)`は読めるメモリである。中身は問わない。
+#[cfg(not(miri))]
+#[inline(always)]
+pub(crate) unsafe fn load_word(addr: usize) -> usize {
+    let word: usize;
+    // SAFETY: 呼ぶ側の約束。記憶を読むだけで、書かず、スタックにもフラグにも触れない
+    unsafe {
+        core::arch::asm!("mov {}, qword ptr [{}]", out(reg) word, in(reg) addr, options(nostack, preserves_flags, readonly))
+    };
+    word
+}
+
 /// `eml_enter`のフレームの中のバッファ。入れ子の`eml_enter`はそれぞれ自分のバッファを持ち、`prev`でつながる。
 #[repr(C, align(16))]
 pub struct JmpBuf {

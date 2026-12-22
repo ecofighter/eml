@@ -5,7 +5,7 @@ use eml_heap::{Ctx, Fault, Mode, Word};
 use eml_sched::cells::{CellRef, Hold, Outcome};
 use eml_sched::core::WorkerCore;
 use eml_sched::driver::DriverKind;
-use eml_sched::error::{CodeAt, RunFault, RuntimeError};
+use eml_sched::error::{CodeAt, RunFault, RuntimeError, Trace};
 use eml_sched::job::{Done, Root};
 use eml_sched::policy::Standard;
 
@@ -59,11 +59,13 @@ pub(crate) enum Bottom {
     /// `exit`の終了コード。
     Exit(i64),
     /// 捕まえるハンドラのない`Panic`の失敗。`message`が`Some`になるのは`fault`が`Fault::Engine`のときだけで、置いた
-    /// メッセージの語の参照を1つ持つ。`at`は失敗を最初に上げた位置である。
+    /// メッセージの語の参照を1つ持つ。`at`は失敗を最初に上げた位置である。`trace`は上げた所で記録したバックトレースで
+    /// ある (docs/spec/native.mdの「バックトレース」)。
     Panic {
         fault: Fault,
         message: Option<Word>,
         at: Option<CodeAt>,
+        trace: Option<Box<Trace>>,
     },
 }
 
@@ -142,6 +144,11 @@ impl<'t> Worker<'t> {
             latent: Latent::new(),
             promotions: 0,
         }
+    }
+
+    /// runが読む読み込みの列。
+    pub(crate) fn loads(&self) -> &'t Loads {
+        self.loads
     }
 
     /// 組み込みの`Panic`と`IO`のマシンの番号 (`Image.panic_effect`、`Image.io_effect`)。
@@ -257,6 +264,7 @@ impl Worker<'_> {
                     .strip_prefix("entry$")
                     .map_or(function.clone(), str::to_string),
                 at: None,
+                trace: None,
             },
             error => error,
         }

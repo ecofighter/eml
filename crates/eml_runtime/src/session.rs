@@ -441,6 +441,7 @@ mod tests {
             fault,
             function: "f".to_string(),
             at: None,
+            trace: None,
         }
     }
 

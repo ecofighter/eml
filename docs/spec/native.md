@@ -572,6 +572,27 @@ moduleが定義する関数とデータの物は、どれも名前を持つ。�
 - `Origins::encode()`は表をバイト列にし、`Origins::decode(bytes)`がそれを表に戻す。プロファイルのファイルのように、表を別のプロセスで読むためである。戻した表は、読み手が見るもの (関数、行、点の役割と入る先、フレーム) がどれも元の表と同じである。バイト列は版の1バイトで始まり、文字列の表、パス、ソース、入る先の名前、関数ごとのスコープと点と行を続ける。ソースの種類の番号は、`function` = 0、`local` = 1、`lambda` = 2、`handle` = 3、`clause` = 4、`return` = 5、`generated` = 6、`guard` = 7である。数はLEB128で、差はzigzagにしたLEB128で書く。`decode`は、`encode`が作らないバイト列をどれも`Malformed`で断り、panicしない。途中で切れたもの、版の違うもの、範囲の外の添字を持つもの、行が昇順でないか重なるもの、同じ表を別の形で書いたものがそれに当たる。別の形を断るのは、`encode`の決まりを読みながら確かめるからである。たとえば、文字列の表の値はどれも違い、表には初めて指された順に並ぶ。数は最も短いLEB128で書く。要素の数は、残りのバイトで抑えてから確保する。文字列の表の値はそれぞれ1つの`Arc<str>`になり、指すたびに写したり比べたりしない。だから`decode`が使うメモリと時間は、バイト列の長さにほぼ比例する。2つの関数の記号が同じでないかも、文字列の番号で確かめる。戻した表の上でも、`function`、`resolve`、`rows`、`frames`はpanicしない。`Source`の名前、`SourceKind`の名前、`SourceSpan`のパスが`Arc<str>`なのも、このためである
 - 戻りアドレス`ra`は次のように引く。`NativeMachine::symbols()`から、`[address, address + size)`が`ra - 1`を含む`Symbol`を探し、`function(symbol.name)`が`Some`を返す読み込みの表で`resolve(ra - 1 - address)`を引く。どの表の`function`も`None`なら補助の関数で、`resolve`が`None`なら前置きか後始末の命令である。標本にした命令のアドレス`pc`は`pc - address`で引く。表は記号もアドレスも持たないので、記録する側が、読み込みの表とその読み込みが足した記号を組にする
 
+## バックトレース
+
+debugモードのマシンでは、捕まえない失敗の誤り (`RuntimeError::Fault`) がバックトレースを持つ。バックトレースは、失敗した地点から根の方へ呼び出しの連なりを`at f (file:l:c)`の行で挙げ、誤りに最も近い利用者のフレームに印を付ける。releaseモードのマシンは何も記録せず、表も作らない。どちらのモードでも、誤りの`Display`はバックトレースを含まない。
+
+- 受け渡し: 検査モードの下ろし方でだけ、`eml$raise`は`eml_rt_failed`を呼ぶ前に、自分のフレームポインタ (`get_frame_pointer`) を`out`の語0に書く。CLIFでは、`out`の領域のアドレスの`stack_addr`と、そこへの`store`になる。位置の行で上げるときも`ENTRY_AT`で上げるときも同じである。速いモードの`eml$raise`はこの書き込みを持たない
+- 記録する所: サービス`eml_rt_failed`の、捕まえるハンドラのない腕である。`limits::settled`の後、底までの中断 (`to_bottom`) か記録 (`uncaught`) の前にたどる。捕まえないと分かるのはここだけで、フレームはまだ残り、巻き戻しは始まっていない。`ENTRY_AT`の上げも含む。捕まえた上げと、安全点の停止 (判断が`Err`を返すもの) はたどらないので、捕まえた失敗は何も払わない。記録はモードの型引数`M::CHECKED`で守り、Miriの下とエントリのstubのない対象ではコンパイルしない
+- 範囲: `sp`をサービスの今のスタックポインタ、`lo`を`out`のアドレス、`jmp`を`ctx.jmp`とする。`lo`が8にそろい、`sp <= lo`で、`lo + 32 <= jmp`のときだけ記録する。読み手`Live`は`[lo, jmp)`の語だけを読み、8にそろわない番地と範囲の外の番地には`None`を返す。読みは1語ずつのasmのロード (`arch::load_word`) で、Rustの読みにしない。古い値や壊れた連なりは、範囲の中でも書いていない語やパディングを読むことがあり、Rustの読みではそれが未定義の動作になるためである。asmのロードなら、どの語もただの値である
+- たどり方: 始まりの記録は`live.word(lo)`で読んだ受け渡しの語で、それが`lo + 32`より下なら何も記録しない。下端を`sp`でなく`out + 32`にするので、呼んだのが生成したコードなら、どのロードも`out`より下にある実行系のRustのフレームに触れない。3つのABIのCraneliftのフレームでは、フレームの記録がフレームのいちばん上にあるので、本物の`eml$raise`のフレームでは`out + 32 <= fp`が成り立つ。記録`fp`から、次の記録`[fp]`と戻り先`[fp + 8]`を読む。次の記録の番地が`jmp < next && next <= jmp + size_of::<JmpBuf>()`を満たせばそれは`eml_enter`のstubの記録で、そこで止まり、その記録は読まない。読めない記録と、`fp < next`を満たさない番地は壊れた連なりで、印を1つ置いて終わる。たどる記録は多くとも4,000,000で、超えたら印を置いて終わる
+- 残す枠: 戻り先`ra`は、それを含む関数がどれかの読み込みにあるとき (`Loads::function(ra - 1)`) だけ残す。前に残した`ra`と同じ`ra`は、枠を取らず回数を1つ増やす。枠は`TRACE_SLOTS` (64) 個で、内側の48と、輪で持つ外側の16である。枠を落としたときは、その間に印 (`ra == 0`) を置く。印は枠に数えない。印のほかに枠が残らなければ、何も記録しない
+- 型: 記録は`eml_sched::error::Trace`で、枠 (`Slot { ra, times }`) を内側から順に持つ。底までの中断は`Bottom::Panic`にそれを入れて運び、底が誤りを作るときに`RuntimeError::Fault.trace`へ`Trail::Raw`として入れる。根のタスクの失敗 (`root_error`) は位置を持たないので、バックトレースも持たない。語はコードの番地で、比べるだけで参照外しをしない
+- 解き方: 記号と出どころの表の両方を持つのはエンジンだけなので、`NativeMachine`と`NativeSession`がrunの誤りを返す前に解く (`eml_jit`の`trace::resolve`)。回復の失敗 (`Unrecovered`) では元の誤りを解く。枠ごとに内側から、印は`Gap`の行にし、ほかは「出どころの表」の手順で`ra - 1`の点を引き、点のフレームを内側から1つずつ`TraceLine::Frame`の行にする。行は枠の回数を持つ。位置のない生成した関数のフレーム (`entry$main`、`resume$`、`compose$`、`root$…`、`$cont$…`) は行にせず、位置のある生成した関数のフレーム (`$externN`、`var`の範囲) は自分の名前で出す。解けない番地は飛ばす。その後、同じ名前と位置の`Frame`が続けば回数を足して1行にし、続く`Gap`を1つにし、先頭の`Gap`を除く。`Frame`が残れば`Trail::Lines`の`Backtrace`になり、残らなければバックトレースを消す。`RuntimeError::backtrace()`は、解いた行のときだけ`Some`を返す
+- 名前: 行の名前と、利用者のフレームかは、プロファイラと同じ付け方 (`Source::frame_name`、`Source::is_user`。[プロファイラ](profile.md)の「道具の表示」) で決める
+- 表示: `Backtrace`の行を`\n`でつなぎ、最後に改行を付けない。行は`  at {name} ({path}:{line}:{column})`で、位置がなければ`  at {name}`である。回数が2以上なら` ({times} times)`を続け、利用者のフレームである最初の行には`  <- nearest user frame`を続ける。ただし、それが1行目なら付けない。`Gap`は`  ...`である。最初の行は、`Display`の書く`at`の位置を繰り返す。バックトレースを`Display`と別の塊にするのは、モード、workerの数、種の間の比べを誤りの文のままにし、releaseとAOTの出力を変えないためである
+- 持たないもの: 末尾呼び出しで消えたフレームは出ない。debugモードも末尾呼び出しを普通の呼び出しにしない。`Async`をrowに持つ`main`の捕まえない失敗はバックトレースを持たない。その失敗は、捕まえて上げ直すことを繰り返した後、値として根のタスクの底を越え、捕まえない上げになるのは`entry$main`の`root_result`だけだからである。深さの上限での停止もバックトレースを持たない。停止は`depth_limit`から`worker::record`へ進み、捕まえない失敗の腕を通らない。`par`の子のpanicを親で上げ直す所 (`Fault::Engine`で、置いた位置を持つもの) もたどらない
+- 対象: SysV x86_64 (LinuxとmacOS)、Win64、AArch64 (LinuxとmacOS)。`unsupported.rs`の対象はネイティブのコードを走らせない (「対象」)
+
+記録は2つの前提に頼る。
+
+- (i) 項は、`eml_enter`から、それが呼ぶどのエントリまでも、切れ目のない1つのスタックの上で走る。項の中でスタックを切り替える設計は、同じコミットで記録の取り方を変える
+- (ii) `eml$raise`とstubの間にある生成したコードのどのフレームも、フレームの記録を持つ (`preserve_frame_pointers`)。そうでない連なりは、誤りにならず、`...`で終わる短いバックトレースとして出る
+
 ## 安全点
 
 - workerのスタックは、`Options.stack`がほかの値を決めなければ`WORKER_STACK` (1 GiB) を予約する。ページはスタックが伸びるにつれて確定する。予約そのものは、メモリもコミットの量も取らない。glibcのスタックはコミットに数えられ、glibc 2.42以降をLinux 6.13以降で使うとガードを写しの中に置く (`MADV_GUARD_INSTALL`) ので、隣り合うスタックが1つの数えられた写しにまとまり、そのままではworkerの多いプロセスがforkできなくなる (`vm.overcommit_memory = 0`のLinuxのforkは、1つでRAMとswapの和より大きい数えを断る)。そこでLinuxでは、`eml_io`の`threads.rs`がスタックを`MAP_NORESERVE`で自分で写し、その下に64 KiBの`PROT_NONE`のガードの領域を置いて、`pthread_attr_setstack`でスレッドをその上で始める。ガードは予約の大きさの外にある。厳しいovercommit (`vm.overcommit_memory = 2`) のLinuxはこの印を無視し、スレッドを始めるときに予約の全体を数える。数えられなければ、下のアドレス空間の上限と同じく、runは`RunFault::Spawn`で終わる。macOSとWindowsは、もともと予約を数えない。runが始めるworkerのスレッドはどれもこの大きさを予約する。`eml run`の呼ぶスレッドはプロセスの最初のスレッドで、この予約を持たない (「メインのworker」)。だからN個のworkerのrunは、およそN GiBのアドレス空間を予約する。アドレス空間の上限 (`ulimit -v`) がそれより小さいと、workerのスレッドを始められず、runはどの項も動かさずに`RunFault::Spawn`で終わる ([スケジューラ](scheduler.md)の「runの手順」)。表示は`cannot start a worker thread: ...`である
@@ -656,7 +677,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 1. 置いたfaultを`ctx.take_fault()`で取り出す。だからサービスの後のfaultの語は0である。何も置いていなければ、誤りは内部の誤り`a failure was raised with nothing parked`である
 2. `Fault::Engine`は、中身 (`panic`の行とCの関数の呼び出しの補助が置くメッセージ) をworkerの構造体が持つことを表す。その類は純粋さによらず`Panic`である。workerの構造体がメッセージを持たなければ、誤りは内部の誤り`a parked panic has no message`である。置いたpanicが位置を持てば (`Parked.at`)、失敗の位置は上げた地点でなくその位置である。上げ直したpanicも、最初に上げた位置を保つためである
 3. ほかのfaultは、`fault.panics()`が真で純粋さが`Pure`でなければ類`Panic`、`fault.io_error_kind()`が`Some`で純粋さが`Effectful`なら類`IO`で、そうでなければ類を持たず、捕まえられない
-4. 類がないとき、類のエフェクトの`Image`の番号が`NO_EFFECT`のとき (このときevidenceを探さない)、`ctx.ev_find`がそのエフェクトのevidenceを見つけないときは、捕まえるハンドラがない。類が`Panic`なら、サービスは底までの中断を始める。理由`Bottom::Panic { fault, message, at }`をworkerの構造体に置き、`ctx.exit_abort()`で`exit`と同じ中断を始めて、`RAISE_BOTTOM` (3) を返す。`message`は`Fault::Engine`のときだけ`Some`で、workerの構造体から取り出したメッセージの語の参照を1つ持つ。`at`は上の位置である。サービスは、動いているものが根の項か、タスクの項か、`par`の子か、`compute`の仕事かを見ない。中断は動いているものの底まで巻き戻り、底が理由を取る。根とタスクの項の底は誤りにし、`par`の子と仕事の項の底はpanicを親へ運ぶ (「実行の始めと終わり」、「`par`」)。類が`Panic`でなければ、誤りを`CodeAt { function, site }`で`worker::record`により記録し、`FATAL_RECORDED`でrunを終える。だから誤りは地点の位置を持ち、地点が位置を持たなければ関数を名指す
+4. 類がないとき、類のエフェクトの`Image`の番号が`NO_EFFECT`のとき (このときevidenceを探さない)、`ctx.ev_find`がそのエフェクトのevidenceを見つけないときは、捕まえるハンドラがない。debugモードでは、サービスはまずフレームの記録をたどってバックトレースを作り、下の理由か誤りに入れる (「バックトレース」)。類が`Panic`なら、サービスは底までの中断を始める。理由`Bottom::Panic { fault, message, at }`をworkerの構造体に置き、`ctx.exit_abort()`で`exit`と同じ中断を始めて、`RAISE_BOTTOM` (3) を返す。`message`は`Fault::Engine`のときだけ`Some`で、workerの構造体から取り出したメッセージの語の参照を1つ持つ。`at`は上の位置である。サービスは、動いているものが根の項か、タスクの項か、`par`の子か、`compute`の仕事かを見ない。中断は動いているものの底まで巻き戻り、底が理由を取る。根とタスクの項の底は誤りにし、`par`の子と仕事の項の底はpanicを親へ運ぶ (「実行の始めと終わり」、「`par`」)。類が`Panic`でなければ、誤りを`CodeAt { function, site }`で`worker::record`により記録し、`FATAL_RECORDED`でrunを終える。だから誤りは地点の位置を持ち、地点が位置を持たなければ関数を名指す
 
    誤りの作り方は、上げた所で記録するときも、底で記録するときも同じである (`services::panic_error`)。`Fault::Engine`では、メッセージの語を文字列に写し (`copy_string`。語は手放す)、誤りは`RunFault::Panicked(text)`で、`panicked: <text>`と表示する。語は`park_panic`の約束により文字列なので、速いモードでは写すことは失敗しない。ほかのfaultは`RunFault::Extern(fault)`になる。根の結果の項の失敗は、根のタスクの失敗として名付ける (「実行の始めと終わり」)。だから、失敗するworkerが1つのrunでは、誤りの文と位置は、上げた所で記録したときと同じである
 5. 見つけたら、`ctx.ev_clause(ev, 0)`で節を取り、`out`に`[節, ev, 文言]` (`RAISE_PANIC`) か`[節, ev, 種類, 文言]` (`RAISE_IO`) を書いて類を返す。文言は、`Fault::Engine`ではworkerの構造体から取り出したメッセージの語、ほかではfaultの文の新しい文字列である。種類は`fault.io_error_kind()`の生の整数で、`enum`の葉の値である。どの語も参照を1つ持ち (`ev_find`と`ev_clause`が`dup`する)、それは節のエントリへ移る。エントリは`clo`と`ev`と引数を消費する。サービスは何も持たず、workerの構造体にも何も残さない
@@ -1037,7 +1058,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 
 コンパイルモードはdebugとreleaseの2つの値を持ち、`RunConfig.mode`が選ぶ。既定はreleaseである。`eml run`と`eml repl`は`--debug`でdebugモードを選ぶ。`--stats`もdebugモードで走る。`eml build`のアプリはreleaseモードでだけ動く。
 
-debugモードのマシンは検査モードのコード (1つの印が選ぶ下ろし方、エントリの表、`Ctx<Checked>`) を走らせ、releaseモードのマシンは速いモードのコードを走らせる。モードはマシン全体のもので、1つの関数のコードをプログラムのほかの部分に依らせない。マシンは生きている間モードを保ち、REPLのセッションも同じである。セッションのヒープとマシンは1つの設定から作る。debugモードのマシンは、`RunConfig.origins`によらず、どの読み込みでも出どころの表を作る (「出どころの表」)。
+debugモードのマシンは検査モードのコード (1つの印が選ぶ下ろし方、エントリの表、`Ctx<Checked>`) を走らせ、releaseモードのマシンは速いモードのコードを走らせる。モードはマシン全体のもので、1つの関数のコードをプログラムのほかの部分に依らせない。マシンは生きている間モードを保ち、REPLのセッションも同じである。セッションのヒープとマシンは1つの設定から作る。debugモードのマシンは、`RunConfig.origins`によらず、どの読み込みでも出どころの表を作る (「出どころの表」)。debugモードの捕まえない失敗はバックトレースを持ち、releaseモードは何も記録しない (「バックトレース」)。
 
 ## 検査モード
 

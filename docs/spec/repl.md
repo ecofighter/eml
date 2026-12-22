@@ -131,11 +131,11 @@ println "hi" : Unit
 |---|---|
 | 診断 | 標準エラーに書く。`Repl::eval` は実行の後で診断を返すので、その入力で初めて読んだファイルの警告は、入力の出力の後に出る |
 | `Empty`、`Accepted`、`Rejected` | 診断のほかに書くものはない。式の入力の値は、`Repl` が整形して Host の標準出力に書き、書き出す (下の「値の書き方」) |
-| `Failed` | 割り込みで止まったなら `interrupted`、ほかは `runtime error: {error}` を標準エラーに書く。位置があれば `  at path:line:column` が続く |
+| `Failed` | 割り込みで止まったなら`interrupted`、ほかは`runtime error: {error}`を標準エラーに書く。位置があれば`  at path:line:column`が続く。debugモードで誤りがバックトレースを持てば、その後に`backtrace:`の行とバックトレースの行が続く ([ネイティブの実行系](native.md)の「バックトレース」) |
 | `Interrupted` | 標準エラーに `interrupted` を書く |
 | `Exited(n)` | 標準エラーに `exited with code n` を書き、次の入力へ進む (「割り込みと実行時エラー」) |
 | `Unlinked` | 標準エラーに `link error: {error}` を書く (「C の関数」) |
-| `Broken` | 標準エラーに `runtime error: {error}` を書き、`close` を呼ばずに終了コード 1 で終わる。後の入力はどれも実行できないためである |
+| `Broken` | 標準エラーに`runtime error: {error}`を書き、`Failed`と同じくバックトレースの塊を続けて、`close`を呼ばずに終了コード1で終わる。後の入力はどれも実行できないためである |
 
 - 割り込みは、止まった所によらず`interrupted`と書く。実行系の中で止まったときの関数の名前 (`entry$`や`f@[Int]`) は、利用者が書いた名前でないので見せない
 - 実行系は実行の終わりに、誤りのときも入力の出力を書き出す。式の入力の値は、`Repl`がその後にHostに書いて書き出す。どちらも次のプロンプトと`:type`の出力より前に見え、値は入力の出力の後に出る

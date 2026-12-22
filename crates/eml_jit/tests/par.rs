@@ -1099,6 +1099,7 @@ fn leaky(p.0: unit) -> tobj {
                 })),
                 function: "<native code>".to_string(),
                 at: None,
+                trace: None,
             })
         );
     }

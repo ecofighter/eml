@@ -128,6 +128,7 @@ fn fault(fault: RunFault) -> RuntimeError {
         fault,
         function: "f".to_string(),
         at: None,
+        trace: None,
     }
 }
 

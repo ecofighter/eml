@@ -1829,6 +1829,7 @@ mod stands {
                     fault: RunFault::Internal(what),
                     function: NATIVE_CODE.to_string(),
                     at: None,
+                    trace: None,
                 })
             };
             let idle = Stand::idle();

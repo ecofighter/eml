@@ -142,6 +142,8 @@ pub(super) struct Ran {
     stderr: String,
     written: String,
     pub(super) result: Result<Option<i64>, RuntimeError>,
+    /// 誤りの解いたバックトレース。releaseモードの実行は持たない (docs/spec/native.mdの「バックトレース」)。
+    trace: Option<String>,
     finished: Option<Finished>,
 }
 
@@ -248,6 +250,16 @@ pub(super) fn execute_in(
     let outcome =
         eml_test_support::on_run_thread(|| execute(program, &linked, &config, host, options));
     let finished = outcome.as_ref().ok().copied();
+    let trace = outcome
+        .as_ref()
+        .err()
+        .and_then(RuntimeError::backtrace)
+        .map(ToString::to_string);
+    assert!(
+        mode == CompileMode::Debug || trace.is_none(),
+        "{}: a release run has a backtrace",
+        path.display()
+    );
     let result = outcome.map(|finished| finished.exit);
     let written = files
         .files()
@@ -259,6 +271,7 @@ pub(super) fn execute_in(
         stderr: err.contents(),
         written,
         result,
+        trace,
         finished,
     }
 }
@@ -625,6 +638,7 @@ fn stats_are_compared_by_cancellations_and_channels() {
             stderr: String::new(),
             written: String::new(),
             result: Ok(None),
+            trace: None,
             finished,
         }
     };
@@ -657,6 +671,7 @@ fn stats_of_driver_runs_are_compared_without_the_work_counts() {
             stderr: String::new(),
             written: String::new(),
             result: Ok(None),
+            trace: None,
             finished: Some(Finished {
                 stats,
                 exit: None,
@@ -853,12 +868,15 @@ fn run_fail_file(path: &Path, marks: &Marks) -> Option<String> {
         panic!("expected a runtime error");
     };
     let (stdout, stderr, written) = (&ran.stdout, &ran.stderr, &ran.written);
+    let trace = ran.trace.as_ref().map_or(String::new(), |trace| {
+        format!("--- backtrace ---\n{trace}\n")
+    });
     // insta は名前のないスナップショットを囲む関数の名前で呼ぶので、テストの名前 `run_fail` を書く
     snapshot_settings(path, &suffix).bind(|| {
         insta::assert_snapshot!(
             "run_fail",
             format!(
-                "--- stdout ---\n{stdout}--- stderr ---\n{diagnostics}{stderr}--- runtime error ---\n{error}\n{written}"
+                "--- stdout ---\n{stdout}--- stderr ---\n{diagnostics}{stderr}--- runtime error ---\n{error}\n{trace}{written}"
             )
         );
     });
@@ -1520,6 +1538,7 @@ fn a_seeded_mismatch_names_the_seed() {
         stderr: String::new(),
         written: String::new(),
         result: Ok(None),
+        trace: None,
         finished: None,
     };
     assert_agrees(
@@ -1918,7 +1937,9 @@ fn stopped_in(fault: RunFault, function: &str) -> Ran {
             fault,
             function: function.into(),
             at: None,
+            trace: None,
         }),
+        trace: None,
         finished: None,
     }
 }

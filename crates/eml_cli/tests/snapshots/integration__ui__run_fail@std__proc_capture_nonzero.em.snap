@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/std/proc_capture_nonzero.em
 ---
 --- stdout ---
@@ -9,3 +9,7 @@ before
 --- runtime error ---
 command `eml` exited with code 3
   at <std>/Proc.em:17:23
+--- backtrace ---
+  at std.Proc.exited (<std>/Proc.em:17:23)
+  at std.Proc.capture (<std>/Proc.em:100:30)
+  at main (run-fail/std/proc_capture_nonzero.em:14:16)  <- nearest user frame

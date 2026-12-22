@@ -1434,6 +1434,7 @@ fn a_result_that_cannot_be_written_fails_at_the_input() {
                     line: 1,
                     column: 3,
                 }),
+                trace: None,
             }
         );
         assert_eq!(

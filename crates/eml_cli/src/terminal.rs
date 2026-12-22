@@ -369,10 +369,19 @@ fn show(evaluated: Evaluated) -> Flow {
             eprintln!("interrupted");
             return Flow::Interrupted;
         }
-        Outcome::Failed(error) => eprintln!("runtime error: {error}"),
+        Outcome::Failed(error) => {
+            eprintln!("runtime error: {error}");
+            // debugモードの誤りは、解いたバックトレースを持つ (docs/spec/repl.mdの「結果の表示」)
+            if let Some(trace) = error.backtrace() {
+                eprintln!("backtrace:\n{trace}");
+            }
+        }
         Outcome::Unlinked(error) => eprintln!("link error: {error}"),
         Outcome::Broken(error) => {
             eprintln!("runtime error: {error}");
+            if let Some(trace) = error.backtrace() {
+                eprintln!("backtrace:\n{trace}");
+            }
             return Flow::Broken;
         }
     }

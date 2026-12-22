@@ -128,6 +128,7 @@ fn fault_in_f(fault: RunFault) -> RuntimeError {
         fault,
         function: "f".to_string(),
         at: None,
+        trace: None,
     }
 }
 
@@ -233,6 +234,60 @@ fn a_parked_panic_reports_its_text() {
     }
     check::<Fast>();
     check::<Checked>();
+}
+
+/// panicのメッセージを置き、`out[0]`に`argv[1]`の選ぶ偽のフレームの語を置いてから、地点0で捕まえない失敗を上げる。
+/// 0は0、1は1、2は`usize::MAX`、3は`out`そのもののアドレス、4は0で埋めた局所の配列のアドレスである。
+unsafe extern "C" fn raise_with_forged_frame(
+    ctx: *mut std::ffi::c_void,
+    _entry: *const u8,
+    argv: *mut u64,
+) {
+    let ctx = ctx.cast::<Ctx<Checked>>();
+    let decoy = std::hint::black_box([0usize; 4]);
+    let mut out = [Word::from_bits(0); 4];
+    unsafe {
+        let message = (*ctx).heap_mut().alloc_string("oh no");
+        park_panic(&mut *ctx, message);
+        let frame = match *argv.add(1) {
+            0 => 0,
+            1 => 1,
+            2 => usize::MAX,
+            3 => out.as_ptr().addr(),
+            _ => decoy.as_ptr().addr(),
+        };
+        out[0] = Word::from_bits(frame);
+        eml_rt_failed(ctx, *argv as i64, at_word(0, CAUSE_PURE), out.as_mut_ptr());
+    }
+    std::hint::black_box(&decoy);
+}
+
+/// 検査モードのサービスは、入ったときの`out[0]`をフレームポインタとして読む。どんな値でも未定義の動作にならず、
+/// フレームの記録を指さない値は何も記録しない (docs/spec/native.mdの「バックトレース」)。
+#[test]
+fn a_forged_frame_word_records_no_trace() {
+    for choice in 0..5u64 {
+        let mut argv = [code(), choice];
+        let error = crate::run::sized(|| {
+            run_f_seated::<Checked>(
+                &SITES,
+                raise_with_forged_frame,
+                &mut argv,
+                &RunConfig::new(Clock::virtual_time()),
+            )
+        })
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "panicked: oh no\n  at dir/file.em:3:16",
+            "choice {choice}"
+        );
+        assert!(
+            matches!(error, RuntimeError::Fault { trace: None, .. }),
+            "choice {choice}: {error:?}"
+        );
+        assert_eq!(error.backtrace(), None);
+    }
 }
 
 mod fatal {
@@ -423,6 +478,7 @@ mod fatal {
                 fault: RunFault::Internal("a failure was raised with nothing parked"),
                 function,
                 at: Some(_),
+                ..
             } if function == "f"
         ));
         assert!(error.is_broken());
