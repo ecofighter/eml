@@ -2,7 +2,7 @@
 
 位置づけ: 規範。ツールチェーンの群に属する。
 
-継ぎ目は、フロントエンドとバックエンドの間でLIRをテキストとして渡す境界である。フロントエンドはソースからLIRのテキストを作り、バックエンドはそれを`eml_lir::text::read`で読んで受け取る。この文書は、継ぎ目を流れるバイト列の外側の形、つまり見出しと要約値と、要求と足りない鍵の応答を書くフレームと、フロントエンドが返す応答の形と、Rustの`eml`のフロントエンド`eml lir`を決める。LIRのテキストの文法と正規形は[LIR](lir.md)の「テキストの形」にある。
+継ぎ目は、フロントエンドとバックエンドの間でLIRをテキストとして渡す境界である。フロントエンドはソースからLIRのテキストを作り、バックエンドはそれを`eml_lir::text::read`で読んで受け取る。この文書は、継ぎ目を流れるバイト列の外側の形、つまり見出しと要約値と、要求と足りない鍵の応答を書くフレームと、フロントエンドが返す応答の形と、Rustの`eml`のフロントエンド`eml lir`と、バックエンドが足りない鍵に答えて要求を送り直す回を決める。LIRのテキストの文法と正規形は[LIR](lir.md)の「テキストの形」にある。
 
 ## 継ぎ目
 
@@ -125,3 +125,49 @@ key 0 "Util"
 2. 要求の答えの表を引くソースの上で、`Session::load`を流す
 3. 足りない鍵があれば、足りない鍵の応答を返す
 4. なければ、`check`と`library`の要求には`Session::check`を、`lir`の要求には`Session::compile_with(eml_core_ir::lower)`を流す。フロントエンドはLIRをテキストにして書くだけで、`Trusted`を作らない
+
+## 回
+
+バックエンドは、足りない鍵の応答に答えては要求を送り直し、最後の応答を得る。この繰り返しを回と呼ぶ。回を流すのは、libの純粋な関数`eml_cli::seam::exchange(kind, &Request, &dyn ModuleSource, front) -> Result<Exchanged, SeamError>`である。`front`は、見出しつきの要求のバイトを受け取り、`Reply`か`SeamError`を返す閉包である。プロセスのフロントエンドにはプロセスを起こす閉包を渡し、同じプロセスで流すときは`|bytes| Ok(seam::answer(bytes))`を渡す。`exchange`はテキストを返すだけで`Trusted`を作らないので、安全な関数である。
+
+回は次のように進む。
+
+1. 答えの表を空にして始める。表は(パッケージの番号、モジュールのパス)の順に鍵を並べる`BTreeMap`で、「フレーム」の答えの順と同じである
+2. 表を持つ要求を`write_request`で書き、見出しを前に付けて`front`に渡す。`front`の誤りはそのまま返す
+3. 応答を下の順に確かめる。足りない鍵の応答なら、問われた各鍵にソースから答えて表に入れ、2.に戻る。最後の応答なら、その中身を返す
+
+`Exchanged`は、誤りの旗(終了コードが1か)、診断(標準エラーの文字列)、LIRの本文(見出しを除いたもの。なければ`None`)、答えた鍵の一覧を持つ。鍵の一覧は表の順に並ぶ。
+
+回は次の規則を守る。
+
+- 1つの要求の回の間、各鍵をソースから高々1度だけ読み、次の回からは同じ答えのバイトを送り直す。回の途中でファイルを読み直さない
+- 送るのは問われた鍵の答えだけである。だから次の回の要求は、前の要求に、前の応答が問うた鍵の答えの記録を足したものになる。前の要求の記録は、同じバイトのまま同じ順に残る
+- どの回も鍵を1つ以上足し、答える鍵は`MAX_KEYS = 65536`個までなので、回の数は`MAX_KEYS + 1`以下である
+
+応答が返るたびに、次の順に確かめる。どれかに通らなければ、その`SeamError`を返して止まる。
+
+1. 終わり方。`Interrupted`と`Terminated`は`SeamError::Interrupted`である。`Killed`と、0と1以外の終了コードは`Failed`で、フロントエンドの標準エラーのバイトを持つ。ただし、その標準エラーが`MAX_OUTPUT`を超えていれば、写さずに`OutputTooLarge`にする
+2. 大きさ。標準出力と標準エラーは、それぞれ`MAX_OUTPUT = 1 << 30`バイト以下である。超えれば`OutputTooLarge`である
+3. 見出し。標準出力の頭の見出しを`split_header`で確かめる。要約値が違えば`Digest`、形が違えば`Malformed`である。見出しを確かめ終えるまで、記録もLIRも読まない
+4. 応答の形。本文が`missing`で始まれば足りない鍵の応答で、終了コードが0、標準エラーが空でなければならない。鍵は`read_missing`で読み、モジュールのパスの形もそこで確かめる。LIRのテキストは配置、エフェクト、`chandle`、`cfn`、`entry`のどれかの行で始まり、`missing`では始まらないので、頭の語で応答の種類が決まる。そのほかは最後の応答で、標準エラーはUTF-8でなければならない。本文が空なのは、終了コードが1のときか、`check`か`library`の要求に0で答えたときである。本文があるのは`lir`の要求に0で答えたときだけで、本文はUTF-8でなければならない
+5. 鍵。足りない鍵の応答のどの鍵も、グラフのパッケージ(番号がパッケージの数より小さい)を名指し、表にある鍵でも、同じ応答で前に問うた鍵でもない。答えた鍵と問われた鍵を合わせた数は`MAX_KEYS`以下である。応答のどの鍵も確かめ終えてから、ソースを読む
+
+`SeamError`の文は次のとおりである。`Malformed`の位置は、標準出力の頭から数えたバイトの位置である。
+
+| 誤り | 文 |
+|---|---|
+| `Interrupted` | `interrupted`、SIGTERMなら`terminated` |
+| `Failed` | `failed (exit code {n})`、シグナルなら`failed (killed)` |
+| `OutputTooLarge` | `an output exceeds 1073741824 bytes` |
+| `Digest` | `its seam digest is {found}; this eml has {DIGEST}` |
+| `Malformed` | `malformed response: byte {offset}: expected {what}` |
+| `UnknownPackage` | `asked for package {n}, which is not in the graph` |
+| `AskedTwice` | `asked for {quote(path)} of package {n} twice` |
+| `TooManyKeys` | `asked for more than 65536 modules` |
+| `MissingWithDiagnostics` | `a missing-keys response has diagnostics` |
+| `LirForKind` | `a {kind} request got LIR` |
+| `LirWithErrors` | `an answer with errors has LIR` |
+| `NoLir` | `an answer without errors to a lir request has no LIR` |
+| `DiagnosticsNotUtf8` | `the diagnostics are not UTF-8` |
+
+フロントエンドがどんなバイトを返しても、バックエンドは`Trusted::new`までpanicしない。`exchange`はどの応答にも`Exchanged`か`SeamError`を返す。`eml_lir::text::read`はどのテキストにも値か誤りを返し、`Trusted::new`は`read`が返すどのプログラムにも値か誤りを返す([LIR](lir.md)の「verifier」)。verifierを通ったプログラムを下ろすときにpanicすれば、それはverifierか下ろしの誤りである。変異のテスト([テスト戦略](../implementation/testing.md)の「継ぎ目のテスト」)がそれを探し、見つけたときに直す。

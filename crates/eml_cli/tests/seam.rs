@@ -1,4 +1,4 @@
-//! 継ぎ目のテスト(docs/implementation/testing.mdの「継ぎ目のテスト」)。4つの組がある。
+//! 継ぎ目のテスト(docs/implementation/testing.mdの「継ぎ目のテスト」)。5つの組がある。
 //!
 //! - 全域性: LIRのテキストがどんなバイト列でも、`eml_lir::text::read`と`Trusted::new`はpanicせず、verifierを通った
 //!   プログラムは下ろしでもpanicしない(docs/spec/lir.mdの「verifier」)。コンパイルしたプログラムのテキストを決まった
@@ -9,6 +9,8 @@
 //!   (docs/spec/seam.mdの「フレーム」)
 //! - 応答: `seam::answer`が手で書いた要求に決まったバイトで答えること、問われない答えが応答を変えないこと、断りが
 //!   1行であること(docs/spec/seam.mdの「応答」)
+//! - 回: `seam::exchange`が各鍵を1度だけ読み、回ごとに前の要求を広げること、Fの応答を確かめの順に断ること
+//!   (docs/spec/seam.mdの「回」)
 
 use std::fs;
 
@@ -1157,5 +1159,410 @@ fn a_refused_request_prints_one_line() {
             !stderr.trim_end_matches('\n').contains(char::is_control),
             "{stderr:?}"
         );
+    }
+}
+
+/// 各鍵に答えた回数を数えるソース。
+struct Counting<'a> {
+    inner: &'a dyn eml_hir::ModuleSource,
+    reads: std::cell::RefCell<Vec<Key>>,
+}
+
+impl eml_hir::ModuleSource for Counting<'_> {
+    fn read(&self, package: PackageId, path: &ModulePath) -> Result<String, ReadError> {
+        self.reads.borrow_mut().push(Key {
+            package,
+            path: path.clone(),
+        });
+        self.inner.read(package, path)
+    }
+}
+
+/// importの連なりが3段のプログラム。`main`が`X.A`を、`X.A`が`Y.B`を、`Y.B`が`X.C`をimportするので、4回の回が要る。
+const CHAIN: &str = "tests/ui/run/modules/directories_without_cycle/main.em";
+
+/// `exchange`は各鍵をソースから1度だけ読み、読んだ鍵は直接の読み込みが問うた鍵に等しい(docs/spec/seam.mdの「回」)。
+#[test]
+fn exchange_reads_each_key_once() {
+    use eml_cli::seam::{answer, exchange};
+
+    let path = workspace().join(CHAIN);
+    let entry = eml_cli::package::for_entry(&path, None).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    let request = entry.request(&text);
+    let source = entry.source();
+    let counting = Counting {
+        inner: &source,
+        reads: Default::default(),
+    };
+    let mut rounds = 0;
+    let exchanged = exchange(RequestKind::Lir, &request, &counting, |bytes| {
+        rounds += 1;
+        Ok(answer(bytes))
+    })
+    .unwrap();
+    assert_eq!(rounds, 4);
+    let mut reads = counting.reads.into_inner();
+    let count = reads.len();
+    reads.sort();
+    reads.dedup();
+    assert_eq!(reads.len(), count, "a key was read twice");
+    assert_eq!(exchanged.read, reads);
+    let direct = eml_cli::Session::load(&request, &source);
+    let mut asked: Vec<Key> = direct
+        .lookups()
+        .map(|(package, path, _)| Key {
+            package,
+            path: path.clone(),
+        })
+        .collect();
+    asked.sort();
+    assert_eq!(exchanged.read, asked);
+}
+
+/// 次の回の要求は、前の要求に、前の応答が問うた鍵の答えだけを足したものである。前の要求のどの記録も、同じバイトの
+/// まま同じ順に残る(docs/spec/seam.mdの「回」)。
+#[test]
+fn each_round_extends_the_last_request() {
+    use eml_cli::seam::{answer, exchange, split_header};
+
+    let path = workspace().join(CHAIN);
+    let entry = eml_cli::package::for_entry(&path, None).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    let mut rounds: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    exchange(
+        RequestKind::Lir,
+        &entry.request(&text),
+        &entry.source(),
+        |bytes| {
+            let reply = answer(bytes);
+            rounds.push((bytes.to_vec(), reply.stdout.clone()));
+            Ok(reply)
+        },
+    )
+    .unwrap();
+    assert_eq!(rounds.len(), 4);
+    for pair in rounds.windows(2) {
+        let [(last, reply), (next, _)] = pair else {
+            unreachable!()
+        };
+        let last_frame = read_request(split_header(last).unwrap()).unwrap();
+        let next_frame = read_request(split_header(next).unwrap()).unwrap();
+        assert_eq!(last_frame.kind, next_frame.kind);
+        assert_eq!(last_frame.packages, next_frame.packages);
+        assert_eq!(last_frame.target, next_frame.target);
+        let asked = read_missing(split_header(reply).unwrap()).unwrap();
+        let mut added: Vec<Key> = next_frame
+            .answers
+            .keys()
+            .filter(|key| !last_frame.answers.contains_key(key))
+            .cloned()
+            .collect();
+        let mut asked_sorted = asked.clone();
+        asked_sorted.sort();
+        added.sort();
+        assert_eq!(added, asked_sorted);
+        for (key, answer) in &last_frame.answers {
+            assert_eq!(next_frame.answers.get(key), Some(answer));
+        }
+        // 前の要求の行は、次の要求の中に同じ順で残る
+        let next_text = String::from_utf8(next.clone()).unwrap();
+        let mut lines = next_text.lines();
+        for line in String::from_utf8(last.clone()).unwrap().lines() {
+            assert!(lines.any(|other| other == line), "{line} is not kept");
+        }
+    }
+}
+
+/// 閉包のフロントエンドで、`exchange`が応答を断る誤りを1つずつ確かめる(docs/spec/seam.mdの「回」)。
+mod exchange_refuses {
+    use std::cell::Cell;
+
+    use eml_cli::seam::{
+        DIGEST, Ended, Exchanged, Key, Kind, MAX_KEYS, MAX_OUTPUT, Reply, SeamError, exchange,
+        header,
+    };
+    use eml_hir::{ModulePath, ModuleSource, PackageId, ReadError, Request};
+
+    /// どの鍵にも空のモジュールを答えるソース。
+    struct Empty;
+
+    impl ModuleSource for Empty {
+        fn read(&self, _: PackageId, _: &ModulePath) -> Result<String, ReadError> {
+            Ok(String::new())
+        }
+    }
+
+    fn reply(stdout: impl Into<Vec<u8>>, stderr: impl Into<Vec<u8>>, ended: Ended) -> Reply {
+        Reply {
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+            ended,
+        }
+    }
+
+    /// 見出しの後に`body`を書いた標準出力。
+    fn out(body: &str) -> Vec<u8> {
+        format!("{}{body}", header()).into_bytes()
+    }
+
+    /// `kind`の要求に、回ごとに`replies`の次の応答を返すフロントエンドで`exchange`を流す。
+    fn run(kind: Kind, replies: Vec<Reply>) -> Result<Exchanged, SeamError> {
+        let request = Request::file("x.em", "main = 1");
+        let mut replies = replies.into_iter();
+        exchange(kind, &request, &Empty, |_| {
+            Ok(replies.next().expect("no more rounds"))
+        })
+    }
+
+    /// 断る誤りと、その文。
+    fn refused(kind: Kind, replies: Vec<Reply>, text: &str) -> SeamError {
+        let error = run(kind, replies).unwrap_err();
+        assert_eq!(error.to_string(), text);
+        error
+    }
+
+    #[test]
+    fn interrupted() {
+        let error = refused(
+            Kind::Lir,
+            vec![reply("", "", Ended::Interrupted)],
+            "interrupted",
+        );
+        assert_eq!(error, SeamError::Interrupted { terminated: false });
+        let error = refused(
+            Kind::Lir,
+            vec![reply("", "", Ended::Terminated)],
+            "terminated",
+        );
+        assert_eq!(error, SeamError::Interrupted { terminated: true });
+    }
+
+    /// 0と1でないコードとほかのシグナルは`Failed`で、Fの標準エラーを持つ。確かめの1は出力の形より先にある。
+    #[test]
+    fn failed() {
+        let error = refused(
+            Kind::Check,
+            vec![reply("junk", "boom\n", Ended::Code(3))],
+            "failed (exit code 3)",
+        );
+        assert_eq!(
+            error,
+            SeamError::Failed {
+                code: Some(3),
+                stderr: b"boom\n".to_vec()
+            }
+        );
+        let error = refused(
+            Kind::Check,
+            vec![reply("", "", Ended::Killed)],
+            "failed (killed)",
+        );
+        assert_eq!(
+            error,
+            SeamError::Failed {
+                code: None,
+                stderr: Vec::new()
+            }
+        );
+    }
+
+    /// どちらかの出力が上限を超える。`Failed`の標準エラーも、写す前に上限で断る。
+    #[test]
+    fn output_too_large() {
+        let text = "an output exceeds 1073741824 bytes";
+        let big = || vec![0u8; MAX_OUTPUT as usize + 1];
+        let error = refused(Kind::Lir, vec![reply(big(), "", Ended::Code(0))], text);
+        assert_eq!(error, SeamError::OutputTooLarge);
+        refused(Kind::Lir, vec![reply(out(""), big(), Ended::Code(1))], text);
+        refused(Kind::Lir, vec![reply("", big(), Ended::Code(3))], text);
+    }
+
+    #[test]
+    fn digest() {
+        let other = if DIGEST == "0123456789abcdef" {
+            "fedcba9876543210"
+        } else {
+            "0123456789abcdef"
+        };
+        let error = refused(
+            Kind::Check,
+            vec![reply(format!("eml-lir {other}\n"), "", Ended::Code(0))],
+            &format!("its seam digest is {other}; this eml has {DIGEST}"),
+        );
+        assert_eq!(
+            error,
+            SeamError::Digest {
+                found: other.to_string()
+            }
+        );
+    }
+
+    /// 見出しのない標準出力、文法を外れる足りない鍵の応答、UTF-8でないLIR。位置は標準出力の頭から数える。
+    #[test]
+    fn malformed() {
+        let head = header().len();
+        refused(
+            Kind::Check,
+            vec![reply("", "", Ended::Code(0))],
+            "malformed response: byte 0: expected an `eml-lir <digest>` line",
+        );
+        refused(
+            Kind::Lir,
+            vec![reply(out("missing\nkey 0 A\n"), "", Ended::Code(0))],
+            &format!(
+                "malformed response: byte {}: expected a quoted string",
+                head + 14
+            ),
+        );
+        refused(
+            Kind::Lir,
+            vec![reply(
+                [out("entry f"), vec![0xff]].concat(),
+                "",
+                Ended::Code(0),
+            )],
+            &format!("malformed response: byte {}: expected UTF-8", head + 7),
+        );
+    }
+
+    #[test]
+    fn unknown_package() {
+        let error = refused(
+            Kind::Lir,
+            vec![reply(out("missing\nkey 1 \"A\"\n"), "", Ended::Code(0))],
+            "asked for package 1, which is not in the graph",
+        );
+        assert_eq!(error, SeamError::UnknownPackage(1));
+    }
+
+    /// 同じ応答の中の繰り返しと、前の回で答えた鍵。
+    #[test]
+    fn asked_twice() {
+        let text = "asked for \"A.B\" of package 0 twice";
+        let twice = reply(
+            out("missing\nkey 0 \"A.B\"\nkey 0 \"A.B\"\n"),
+            "",
+            Ended::Code(0),
+        );
+        let error = refused(Kind::Lir, vec![twice], text);
+        assert_eq!(
+            error,
+            SeamError::AskedTwice(Key {
+                package: PackageId::new(0),
+                path: ModulePath(vec!["A".to_string(), "B".to_string()]),
+            })
+        );
+        let again = || reply(out("missing\nkey 0 \"A.B\"\n"), "", Ended::Code(0));
+        refused(Kind::Lir, vec![again(), again()], text);
+    }
+
+    /// 答えた鍵が`MAX_KEYS`を超える応答は、ソースを1度も読まずに断る。
+    #[test]
+    fn too_many_keys() {
+        let mut body = String::from("missing\n");
+        for n in 0..=MAX_KEYS {
+            body.push_str(&format!("key 0 \"M{n}\"\n"));
+        }
+        let error = refused(
+            Kind::Lir,
+            vec![reply(out(&body), "", Ended::Code(0))],
+            "asked for more than 65536 modules",
+        );
+        assert_eq!(error, SeamError::TooManyKeys);
+    }
+
+    /// 足りない鍵の応答は、標準エラーが空で0で終わる。
+    #[test]
+    fn missing_with_diagnostics() {
+        let text = "a missing-keys response has diagnostics";
+        let missing = out("missing\nkey 0 \"A\"\n");
+        let error = refused(
+            Kind::Lir,
+            vec![reply(missing.clone(), "warning\n", Ended::Code(0))],
+            text,
+        );
+        assert_eq!(error, SeamError::MissingWithDiagnostics);
+        refused(Kind::Lir, vec![reply(missing, "", Ended::Code(1))], text);
+    }
+
+    #[test]
+    fn lir_for_kind() {
+        let error = refused(
+            Kind::Check,
+            vec![reply(out("entry f\n"), "", Ended::Code(0))],
+            "a check request got LIR",
+        );
+        assert_eq!(error, SeamError::LirForKind(Kind::Check));
+    }
+
+    #[test]
+    fn lir_with_errors() {
+        let error = refused(
+            Kind::Lir,
+            vec![reply(out("entry f\n"), "error\n", Ended::Code(1))],
+            "an answer with errors has LIR",
+        );
+        assert_eq!(error, SeamError::LirWithErrors);
+    }
+
+    #[test]
+    fn no_lir() {
+        let error = refused(
+            Kind::Lir,
+            vec![reply(out(""), "", Ended::Code(0))],
+            "an answer without errors to a lir request has no LIR",
+        );
+        assert_eq!(error, SeamError::NoLir);
+    }
+
+    #[test]
+    fn diagnostics_not_utf8() {
+        let error = refused(
+            Kind::Lir,
+            vec![reply(out(""), vec![0xff], Ended::Code(1))],
+            "the diagnostics are not UTF-8",
+        );
+        assert_eq!(error, SeamError::DiagnosticsNotUtf8);
+    }
+
+    /// フロントエンドの閉包の誤りは、そのまま返る。誤りの後に回を繰り返さない。
+    #[test]
+    fn the_front_ends_error_is_returned() {
+        let request = Request::file("x.em", "main = 1");
+        let calls = Cell::new(0);
+        let error = exchange(Kind::Check, &request, &Empty, |_| {
+            calls.set(calls.get() + 1);
+            Err(SeamError::OutputTooLarge)
+        })
+        .unwrap_err();
+        assert_eq!(error, SeamError::OutputTooLarge);
+        assert_eq!(calls.get(), 1);
+    }
+
+    /// 受け入れる最後の応答の3つの形。`check`の誤りのない空の本文、誤りのある空の本文、`lir`の本文。
+    #[test]
+    fn last_answers_are_accepted() {
+        let accepted = run(Kind::Check, vec![reply(out(""), "", Ended::Code(0))]).unwrap();
+        assert_eq!(
+            accepted,
+            Exchanged {
+                errors: false,
+                diagnostics: String::new(),
+                lir: None,
+                read: Vec::new()
+            }
+        );
+        let accepted = run(Kind::Lir, vec![reply(out(""), "error\n", Ended::Code(1))]).unwrap();
+        assert!(accepted.errors);
+        assert_eq!(accepted.diagnostics, "error\n");
+        let missing = reply(out("missing\nkey 0 \"A\"\n"), "", Ended::Code(0));
+        let accepted = run(
+            Kind::Lir,
+            vec![missing, reply(out("entry f\n"), "", Ended::Code(0))],
+        )
+        .unwrap();
+        assert_eq!(accepted.lir.as_deref(), Some("entry f\n"));
+        assert_eq!(accepted.read.len(), 1);
     }
 }

@@ -497,6 +497,10 @@ LIRのテキストがどんなバイト列でも、`eml_lir::text::read`と`Trus
 
 フロントエンドの応答([継ぎ目](../spec/seam.md)の「応答」)は、`seam::golden`の各テストが確かめる。`crates/eml_cli/tests/seam/golden/`の`NAME.request`は見出しのない要求の本文である。テストは見出しを前に付けて`seam::answer`に渡し、標準出力の見出しの後を`NAME.stdout`と、標準エラーを`NAME.stderr`と比べ、終了コードはテストの中で比べる。要約値が変わってもファイルを取り直さずに済むように、ファイルは見出しを持たない。組は、1つのファイルの`lir`の要求、2回の回、答え`case`、`unreadable`、`notfound`を持つ要求、`library`の要求である。`seam::an_unused_answer_changes_no_byte`は、問われない鍵の答えを足しても応答のバイトが変わらないことを、`seam::a_refused_request_prints_one_line`は断りの応答の形を確かめる。`cli::debug_lir_after_reuse_is_the_seam_body`は、`eml lir`の標準出力が、見出しと`eml debug lir --after reuse`の標準出力をつないだものに等しいことを、本物のプロセスで確かめる。
 
+回([継ぎ目](../spec/seam.md)の「回」)は`seam::exchange_reads_each_key_once`、`seam::each_round_extends_the_last_request`、`seam::exchange_refuses::*`が確かめる。前の2つは、importが3段に連なる`tests/ui/run/modules/directories_without_cycle`を`seam::answer`との4回の回で流す。1つ目は、各鍵をソースから1度だけ読み、読んだ鍵が直接の読み込みの問うた鍵に等しいことを、2つ目は、次の回の要求が前の要求に問われた鍵の答えだけを足したものであることを確かめる。`seam::exchange_refuses::*`は、決めた応答を返す閉包をフロントエンドにして、`SeamError`ごとに断る応答とその文を固定する。
+
+`front::equivalence::*`は、継ぎ目を通したコンパイルが直接のコンパイルに等しいことを、コーパスのどのファイルでも同じプロセスで確かめる。テストは`run/`の分類ごと(`front::equivalence::run::<分類>`)と、`run_fail`、`check_fail`、`bench`、`bench_compiler`の40である。分類の並びは`ui::run_categories!`と同じで、`front::the_categories_are_those_of_ui`が比べる。各ファイルを、`eml run`と同じ探し方で読み、`seam::exchange`に`|bytes| Ok(seam::answer(bytes))`を渡した結果と、`Session::load`の後の`compile_with(eml_core_ir::lower)`か`check()`の結果を比べる。要求の種類は、`run/`、`run-fail/`、`bench/*.em`、`bench/compiler`の入りのファイルとテストが`lir`、`check-fail/`が`check`、`bench/compiler/eml.toml`が`library`である。誤りの旗、診断のバイト、LIRの本文が直接のプログラムの`eml_lir::text::write`に等しいこと、本文を`read`したプログラムが直接のプログラムに等しいこと、答えた鍵が直接の読み込みの`lookups`の鍵に等しいことを求める。プロセスを起こさないので、どのOSでもふだんの実行で流れる。
+
 panicが見つかったら、verifierの規則か誤りの戻りで直し、小さくした手書きの例を`crates/eml_lir/tests/verify.rs`か`crates/eml_aot/tests/`に足す。本番のコードでは`catch_unwind`を使わない。
 
 ## UI テスト
@@ -930,7 +934,7 @@ git grep -n -A1 -e 'cfg(unix)\]' -e 'cfg(all(test, unix))\]' -- 'crates/*/tests/
 
 本物の時計を使うテストは、時間の下限 (「以上」) と終わることだけを確かめる。上限は確かめず、止まらないときのための見張りだけを置く。見張りの長さは、測った時間の10倍以上にする。刻みに依って合否が決まるテストは置かない。
 
-ファイルを集めて流すテスト(`ui::run::<分類>`、`ui::run_workers::<分類>`、`ui::run_seeds::r#async`、`ui::run_counts`、`ui::run_fail`、`ui::run_fail_workers`、`ui::run_fail_seeds`、`ui::check_fail`、`repl::transcripts`、`lowering::every_program_reads_back_exactly`、`numbering::every_ui_program_numbers_in_post_order`、`seam::no_text_panics`、`runner::<パッケージ>::<組>::run`、`runner::<パッケージ>::<組>::ignored`)は、1つのファイルが1秒以内で、テスト全体が5秒以内であればよい。5秒は、テストの中でファイルを並べて流したときの壁時計の時間である。`run/`のファイルを流すテストは、この条件を守るために分類ごとに分けてある(上の「UIテスト」)。これらのテストはテストの中でファイルを並べて流すので、`.config/nextest.toml`で単独で流し、ほかのテストとコアを取り合わないようにする。テストの中に壁時計の上限を置くのは、止まったことを見つけるためだけにする。上限は測った時間の10倍以上にする。2つの条件に当たらないテストには`#[ignore = "<理由>"]`を付ける。流すコマンドを「よく使うコマンド」に書き、流す時(何を変えたときか)をそのテストを説明する節に書く。
+ファイルを集めて流すテスト(`ui::run::<分類>`、`ui::run_workers::<分類>`、`ui::run_seeds::r#async`、`ui::run_counts`、`ui::run_fail`、`ui::run_fail_workers`、`ui::run_fail_seeds`、`ui::check_fail`、`repl::transcripts`、`lowering::every_program_reads_back_exactly`、`numbering::every_ui_program_numbers_in_post_order`、`seam::no_text_panics`、`front::equivalence::<…>`、`runner::<パッケージ>::<組>::run`、`runner::<パッケージ>::<組>::ignored`)は、1つのファイルが1秒以内で、テスト全体が5秒以内であればよい。5秒は、テストの中でファイルを並べて流したときの壁時計の時間である。`run/`のファイルを流すテストは、この条件を守るために分類ごとに分けてある(上の「UIテスト」)。これらのテストはテストの中でファイルを並べて流すので、`.config/nextest.toml`で単独で流し、ほかのテストとコアを取り合わないようにする。テストの中に壁時計の上限を置くのは、止まったことを見つけるためだけにする。上限は測った時間の10倍以上にする。2つの条件に当たらないテストには`#[ignore = "<理由>"]`を付ける。流すコマンドを「よく使うコマンド」に書き、流す時(何を変えたときか)をそのテストを説明する節に書く。
 
 nextestは2秒を超えて走るテストを`SLOW`と表示し、60秒で止めて失敗にする。集めて流すテストは10秒ごとに表示し、同じく60秒で止める。`eml_steps`の網羅のexplorerの行は`.config/nextest.toml`に自分のoverrideを持ち、テストを60秒ごとに`SLOW`と表示し、止まったときの備えとして行の上限の15分を過ぎてから止める。止めたテストの標準エラーは要約に出る。
 

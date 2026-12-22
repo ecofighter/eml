@@ -732,7 +732,7 @@ pub(super) fn fast_mode_reports(error: &RuntimeError) -> bool {
 /// 書く。
 macro_rules! run_categories {
     ($($category:ident)*) => {
-        const RUN_CATEGORIES: &[&str] = &[$(stringify!($category)),*];
+        pub(crate) const RUN_CATEGORIES: &[&str] = &[$(stringify!($category)),*];
 
         mod run {
             $(#[test]

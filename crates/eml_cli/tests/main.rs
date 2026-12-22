@@ -10,6 +10,7 @@ mod build;
 mod citations;
 mod cli;
 mod determinism;
+mod front;
 mod front_corpus;
 mod lines;
 mod origins;

@@ -1,10 +1,11 @@
 //! LIRのテキストの継ぎ目(docs/spec/seam.mdの「継ぎ目」)。要約値と、どの本文の外にもある見出しと、要求と足りない鍵の
 //! 本文を書いて読むフレーム(docs/spec/seam.mdの「フレーム」)と、フロントエンドの側で要求に答える`answer`
-//! (docs/spec/seam.mdの「応答」)を持つ。本文を書いて読む部品は、見出しを扱わない。
+//! (docs/spec/seam.mdの「応答」)と、バックエンドの側で足りない鍵の回を流す`exchange`(docs/spec/seam.mdの「回」)を
+//! 持つ。本文を書いて読む部品は、見出しを扱わない。
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use eml_diagnostics::{has_errors, render};
@@ -605,6 +606,248 @@ impl ModuleSource for AnswerSource<'_> {
             }
         }
     }
+}
+
+/// Sが答える鍵の数の上限(docs/spec/seam.mdの「回」)。どの回も鍵を1つ以上足すので、回の数は`MAX_KEYS + 1`以下である。
+pub const MAX_KEYS: usize = 65_536;
+
+/// Fの標準出力と標準エラーの、それぞれのバイト数の上限(docs/spec/seam.mdの「回」)。
+pub const MAX_OUTPUT: u64 = 1 << 30;
+
+/// 回の結果。誤りの旗と診断はFの最後の応答のもので、`lir`は見出しを除いた本文である。`read`は答えた鍵を
+/// (パッケージの番号、モジュールのパス)の順に並べたもの(docs/spec/seam.mdの「回」)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exchanged {
+    pub errors: bool,
+    pub diagnostics: String,
+    pub lir: Option<String>,
+    pub read: Vec<Key>,
+}
+
+/// 継ぎ目の誤り。回がFの応答を断る理由である(docs/spec/seam.mdの「回」)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SeamError {
+    /// FがSIGINTかSIGTERMで止まった。`terminated`はSIGTERMのとき真である。
+    Interrupted { terminated: bool },
+    /// Fが0と1以外のコードで終わったか、ほかのシグナルで止まった。`code`が`None`ならシグナルである。`stderr`は
+    /// Fの標準エラーのバイトで、Sはこれを写してから自分の行を書く。
+    Failed { code: Option<i32>, stderr: Vec<u8> },
+    /// 標準出力か標準エラーが`MAX_OUTPUT`を超えた。
+    OutputTooLarge,
+    /// 応答の要約値が`DIGEST`と違う。
+    Digest { found: String },
+    /// 応答の標準出力が見出しかフレームの文法を外れる。`offset`は標準出力の頭から数えたバイトの位置である。
+    Malformed {
+        offset: usize,
+        expected: &'static str,
+    },
+    /// 足りない鍵の応答が、グラフにないパッケージを名指した。
+    UnknownPackage(u32),
+    /// 足りない鍵の応答が、答えた鍵か、同じ応答の中で前に問うた鍵を問うた。
+    AskedTwice(Key),
+    /// 答えた鍵が`MAX_KEYS`を超える。
+    TooManyKeys,
+    /// 足りない鍵の応答が、診断を持つか、1で終わった。
+    MissingWithDiagnostics,
+    /// `check`か`library`の要求への応答がLIRを持つ。
+    LirForKind(Kind),
+    /// 1で終わった応答がLIRを持つ。
+    LirWithErrors,
+    /// `lir`の要求への0で終わった最後の応答が、LIRを持たない。
+    NoLir,
+    /// 標準エラーがUTF-8でない。
+    DiagnosticsNotUtf8,
+}
+
+impl fmt::Display for SeamError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SeamError::Interrupted { terminated: false } => write!(f, "interrupted"),
+            SeamError::Interrupted { terminated: true } => write!(f, "terminated"),
+            SeamError::Failed {
+                code: Some(code), ..
+            } => write!(f, "failed (exit code {code})"),
+            SeamError::Failed { code: None, .. } => write!(f, "failed (killed)"),
+            SeamError::OutputTooLarge => write!(f, "an output exceeds {MAX_OUTPUT} bytes"),
+            SeamError::Digest { found } => {
+                write!(f, "its seam digest is {found}; this eml has {DIGEST}")
+            }
+            SeamError::Malformed { offset, expected } => {
+                write!(f, "malformed response: byte {offset}: expected {expected}")
+            }
+            SeamError::UnknownPackage(n) => {
+                write!(f, "asked for package {n}, which is not in the graph")
+            }
+            SeamError::AskedTwice(key) => write!(
+                f,
+                "asked for {} of package {} twice",
+                quote(&key.path.dotted()),
+                key.package.index()
+            ),
+            SeamError::TooManyKeys => write!(f, "asked for more than {MAX_KEYS} modules"),
+            SeamError::MissingWithDiagnostics => {
+                write!(f, "a missing-keys response has diagnostics")
+            }
+            SeamError::LirForKind(kind) => write!(f, "a {} request got LIR", kind.word()),
+            SeamError::LirWithErrors => write!(f, "an answer with errors has LIR"),
+            SeamError::NoLir => write!(f, "an answer without errors to a lir request has no LIR"),
+            SeamError::DiagnosticsNotUtf8 => write!(f, "the diagnostics are not UTF-8"),
+        }
+    }
+}
+
+impl std::error::Error for SeamError {}
+
+/// 足りない鍵の回を流す(docs/spec/seam.mdの「回」)。回ごとに、答えの表を持つ要求を見出しつきで`front`に渡し、
+/// 応答を1〜5の順に確かめる。足りない鍵の応答なら、各鍵に`source`から1度だけ答えて繰り返し、最後の応答なら
+/// その中身を返す。`front`の誤りはそのまま返す。テキストを返すだけで`Trusted`を作らないので、安全である。
+///
+/// # Panics
+///
+/// `kind`が`Library`であることと、対象が`Target::Library`であることが一致しないとき(`write_request`と同じ)。
+pub fn exchange(
+    kind: Kind,
+    request: &Request<'_>,
+    source: &dyn ModuleSource,
+    mut front: impl FnMut(&[u8]) -> Result<Reply, SeamError>,
+) -> Result<Exchanged, SeamError> {
+    let packages = request.packages.names().len();
+    let mut answers = Answers::new();
+    loop {
+        let mut bytes = header();
+        bytes.push_str(&write_request(kind, request, &answers));
+        let reply = front(bytes.as_bytes())?;
+        match checked(kind, reply)? {
+            Response::Missing(keys) => {
+                // 応答のどの鍵も確かめてから読む。断る応答のためにソースを読まない
+                let mut asked = BTreeSet::new();
+                for key in keys {
+                    let n = key.package.index();
+                    if n >= packages {
+                        return Err(SeamError::UnknownPackage(n as u32));
+                    }
+                    if answers.contains_key(&key) || asked.contains(&key) {
+                        return Err(SeamError::AskedTwice(key));
+                    }
+                    if answers.len() + asked.len() >= MAX_KEYS {
+                        return Err(SeamError::TooManyKeys);
+                    }
+                    asked.insert(key);
+                }
+                for key in asked {
+                    let answer = source.read(key.package, &key.path);
+                    answers.insert(key, answer);
+                }
+            }
+            Response::Last {
+                errors,
+                diagnostics,
+                lir,
+            } => {
+                return Ok(Exchanged {
+                    errors,
+                    diagnostics,
+                    lir,
+                    read: answers.into_keys().collect(),
+                });
+            }
+        }
+    }
+}
+
+/// 確かめを通った応答の中身。
+enum Response {
+    Missing(Vec<Key>),
+    Last {
+        errors: bool,
+        diagnostics: String,
+        lir: Option<String>,
+    },
+}
+
+/// 応答を、docs/spec/seam.mdの「回」の1〜4の順に確かめる。5の鍵の確認は、グラフと答えの表を持つ呼び手が行う。
+fn checked(kind: Kind, reply: Reply) -> Result<Response, SeamError> {
+    let code = match reply.ended {
+        Ended::Interrupted => return Err(SeamError::Interrupted { terminated: false }),
+        Ended::Terminated => return Err(SeamError::Interrupted { terminated: true }),
+        Ended::Code(code @ (0 | 1)) => code,
+        Ended::Code(code) => return Err(failed(Some(code), &reply.stderr)),
+        Ended::Killed => return Err(failed(None, &reply.stderr)),
+    };
+    if too_large(&reply.stdout) || too_large(&reply.stderr) {
+        return Err(SeamError::OutputTooLarge);
+    }
+    let head = header().len();
+    let body = split_header(&reply.stdout).map_err(|error| match error {
+        FrameError::Digest { found } => SeamError::Digest { found },
+        _ => SeamError::Malformed {
+            offset: 0,
+            expected: "an `eml-lir <digest>` line",
+        },
+    })?;
+    let malformed = |error: FrameError| match error {
+        FrameError::At { offset, expected } => SeamError::Malformed {
+            offset: head + offset,
+            expected,
+        },
+        // `read_missing`が返すのは`At`だけである
+        _ => SeamError::Malformed {
+            offset: head,
+            expected: "a `missing` record",
+        },
+    };
+    // LIRのテキストは配置、エフェクト、`chandle`、`cfn`、`entry`のどれかの行で始まり、`missing`で始まらない
+    // (docs/spec/lir.mdの「テキストの形」)ので、頭の語で応答を分けられる
+    if body.starts_with(b"missing") {
+        if code != 0 || !reply.stderr.is_empty() {
+            return Err(SeamError::MissingWithDiagnostics);
+        }
+        return read_missing(body).map(Response::Missing).map_err(malformed);
+    }
+    let diagnostics = String::from_utf8(reply.stderr).map_err(|_| SeamError::DiagnosticsNotUtf8)?;
+    let errors = code == 1;
+    if body.is_empty() {
+        if kind == Kind::Lir && !errors {
+            return Err(SeamError::NoLir);
+        }
+        return Ok(Response::Last {
+            errors,
+            diagnostics,
+            lir: None,
+        });
+    }
+    if kind != Kind::Lir {
+        return Err(SeamError::LirForKind(kind));
+    }
+    if errors {
+        return Err(SeamError::LirWithErrors);
+    }
+    match std::str::from_utf8(body) {
+        Ok(text) => Ok(Response::Last {
+            errors,
+            diagnostics,
+            lir: Some(text.to_string()),
+        }),
+        Err(error) => Err(SeamError::Malformed {
+            offset: head + error.valid_up_to(),
+            expected: "UTF-8",
+        }),
+    }
+}
+
+/// `Failed`の誤り。写す標準エラーが上限を超えていれば、写さずに上限の誤りにする。
+fn failed(code: Option<i32>, stderr: &[u8]) -> SeamError {
+    if too_large(stderr) {
+        return SeamError::OutputTooLarge;
+    }
+    SeamError::Failed {
+        code,
+        stderr: stderr.to_vec(),
+    }
+}
+
+fn too_large(bytes: &[u8]) -> bool {
+    bytes.len() as u64 > MAX_OUTPUT
 }
 
 /// フレームの本文を記録ごとに読む。記録は`word (" " field)* "\n"`で、欄は数、語、`quote`した文字列のどれかである。
