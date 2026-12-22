@@ -2,6 +2,7 @@
 //! トランスクリプトをそれぞれ別の`Repl`に流し、入力ごとの表示、診断、実行時エラーと、`close`の結果を
 //! スナップショットにする。入力の終わりの規則は、端末と同じ形で行ごとに確かめる。
 
+use eml_cli::CompileMode;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -154,10 +155,13 @@ fn assert_boundaries(suffix: &str, input: &Input) {
     );
 }
 
-/// 1回の流し方の結果。`inputs` は入力ごとの表示で、速いモードと比べる。`closes` は `:load` と `:reload` が閉じた
+/// 1回の流し方の結果。`inputs`は入力ごとの表示で、releaseモードと比べる。`traces`は入力ごとの`backtrace:`の塊で、
+/// debugモードだけが書くので`inputs`に入れず、表示では入力の後に置く (docs/spec/repl.mdの「結果の表示」)。
+/// `closes`は`:load`と`:reload`が閉じた
 /// セッションの `close` の結果で、入力の番号と組にする。リークは検査モードだけが数えるので、`inputs` に入れない。
 struct Transcript {
     inputs: Vec<String>,
+    traces: Vec<String>,
     closes: Vec<(usize, Option<RuntimeError>)>,
     close: Option<RuntimeError>,
     broken: bool,
@@ -166,8 +170,9 @@ struct Transcript {
 impl Transcript {
     fn render(&self) -> String {
         let mut out = String::new();
-        for (index, input) in self.inputs.iter().enumerate() {
+        for (index, (input, trace)) in self.inputs.iter().zip(&self.traces).enumerate() {
             out.push_str(input);
+            out.push_str(trace);
             for (_, close) in self.closes.iter().filter(|(at, _)| *at == index) {
                 render_close(&mut out, "--- close (load) ---", close);
             }
@@ -199,6 +204,8 @@ struct Runner<'a> {
     file: Option<String>,
     closes: Vec<(usize, Option<RuntimeError>)>,
     broken: bool,
+    /// 今の入力の`backtrace:`の塊。
+    trace: String,
 }
 
 impl Runner<'_> {
@@ -289,10 +296,18 @@ impl Runner<'_> {
             &evaluated.diagnostics,
         ));
         match &evaluated.outcome {
-            Outcome::Failed(error) => writeln!(block, "runtime error: {error}").unwrap(),
+            Outcome::Failed(error) => {
+                writeln!(block, "runtime error: {error}").unwrap();
+                if let Some(trace) = error.backtrace() {
+                    writeln!(self.trace, "backtrace:\n{trace}").unwrap();
+                }
+            }
             Outcome::Broken(error) => {
                 self.broken = true;
                 writeln!(block, "runtime error (the session is broken): {error}").unwrap();
+                if let Some(trace) = error.backtrace() {
+                    writeln!(self.trace, "backtrace:\n{trace}").unwrap();
+                }
             }
             Outcome::Interrupted => writeln!(block, "interrupted").unwrap(),
             Outcome::Exited(code) => writeln!(block, "exited with code {code}").unwrap(),
@@ -305,14 +320,14 @@ impl Runner<'_> {
 /// `eml run`と同じ既定の上限で流す。ただし確保量の上限は`crate::ui::HARNESS_MAX_BYTES`である。止める理由のビットは
 /// `eval`が入力ごとに下ろすので、1つの`Control`をトランスクリプト全体で使う。`directory`は`<名前>/main.repl`の形の
 /// トランスクリプトかである。
-fn run(inputs: &[Input], root: &Path, directory: bool, debug_heap: bool) -> Transcript {
+fn run(inputs: &[Input], root: &Path, directory: bool, mode: CompileMode) -> Transcript {
     eml_cli::on_the_run_thread(|| {
         // REPL は標準入力から入力を読むので、プログラムには標準入力を渡さない (docs/spec/repl.md)
         let host = CaptureHost::new(root.to_path_buf()).without_stdin();
         let out = host.output();
         let host = host.into_ref();
         let config = RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(debug_heap)
+            .with_mode(mode)
             .with_control(Arc::new(Control::new(Limits {
                 max_bytes: crate::ui::HARNESS_MAX_BYTES,
                 ..default_limits()
@@ -333,9 +348,11 @@ fn run(inputs: &[Input], root: &Path, directory: bool, debug_heap: bool) -> Tran
             file: None,
             closes: Vec::new(),
             broken: false,
+            trace: String::new(),
         };
         let mut read = 0;
         let mut rendered = Vec::new();
+        let mut traces = Vec::new();
         for (index, input) in inputs.iter().enumerate() {
             let mut block = input.echo();
             let mut result = String::new();
@@ -350,9 +367,16 @@ fn run(inputs: &[Input], root: &Path, directory: bool, debug_heap: bool) -> Tran
             read = all.len();
             block.push_str(&result);
             rendered.push(block);
+            let trace = std::mem::take(&mut runner.trace);
+            assert!(
+                mode == CompileMode::Debug || trace.is_empty(),
+                "a release run has a backtrace: {trace}"
+            );
+            traces.push(trace);
         }
         Transcript {
             inputs: rendered,
+            traces,
             closes: runner.closes,
             close: runner.repl.close().leaks,
             broken: runner.broken,
@@ -375,16 +399,16 @@ fn transcripts() {
         }
         let root = path.parent().expect("a transcript has a directory");
         let directory = path.file_name().is_some_and(|name| name == "main.repl");
-        let checked = run(&inputs, root, directory, true);
+        let checked = run(&inputs, root, directory, CompileMode::Debug);
         let mut settings = insta::Settings::clone_current();
         settings.set_input_file(path);
         settings.set_snapshot_suffix(&suffix);
         settings.bind(|| insta::assert_snapshot!(checked.render()));
         if !checked.broken {
-            let fast = run(&inputs, root, directory, false);
+            let fast = run(&inputs, root, directory, CompileMode::Release);
             assert_eq!(
                 fast.inputs, checked.inputs,
-                "{suffix}: the fast mode printed or ended otherwise"
+                "{suffix}: the release mode printed or ended otherwise"
             );
         }
     });

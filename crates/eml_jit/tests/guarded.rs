@@ -6,6 +6,7 @@
 use eml_io::Clock;
 use eml_jit::{Arg, NativeMachine};
 use eml_native::rows::Elem;
+use eml_runtime::CompileMode;
 use eml_runtime::RunConfig;
 
 use crate::common::native::{self as common, agree, called_in_checked, clif, native};
@@ -2737,10 +2738,10 @@ fn mut_array_read_agrees() {
     );
 }
 
-/// 関数`name`を`args`で、`checked`なら検査モードの、そうでなければ速いモードのマシンで呼ぶ。
-fn call_in(checked: bool, text: &str, name: &str, args: &[Arg]) -> Vec<Arg> {
+/// 関数`name`を`args`で、`mode`のマシンで呼ぶ。
+fn call_in(mode: CompileMode, text: &str, name: &str, args: &[Arg]) -> Vec<Arg> {
     let program = common::program(text);
-    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(checked);
+    let config = RunConfig::new(Clock::virtual_time()).with_mode(mode);
     let mut machine = NativeMachine::new(&config, common::host());
     machine
         .load(&program, &eml_test_support::link(&program))
@@ -2776,13 +2777,13 @@ fn read(x.0: float, i.1: int) -> float {
 ";
     for bits in [0x7ff8_0000_dead_beef_u64, 0xfff8_0000_0000_1234] {
         for name in ["get", "read"] {
-            for checked in [false, true] {
+            for mode in [CompileMode::Release, CompileMode::Debug] {
                 let args = [Arg::F64(f64::from_bits(bits)), Arg::I64(1)];
-                let got = call_in(checked, text, name, &args);
+                let got = call_in(mode, text, name, &args);
                 let [Arg::F64(x)] = got[..] else {
                     panic!("`{name}` returns one float: {got:?}");
                 };
-                assert_eq!(x.to_bits(), bits, "`{name}`, checked: {checked}");
+                assert_eq!(x.to_bits(), bits, "`{name}`, {mode:?}");
             }
         }
     }
@@ -2872,9 +2873,9 @@ fn a_boxed_get_passes_the_origin_check() {
         }],
     );
     let program = common::program(&text);
-    for checked in [false, true] {
+    for mode in [CompileMode::Release, CompileMode::Debug] {
         let config = RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(checked)
+            .with_mode(mode)
             .with_origins(true);
         let mut machine = NativeMachine::new(&config, common::host());
         machine
@@ -3217,13 +3218,13 @@ fn write(x.0: float, i.1: int) -> float {
 ";
     for bits in [0x7ff8_0000_dead_beef_u64, 0xfff8_0000_0000_1234] {
         for name in ["set", "write"] {
-            for checked in [false, true] {
+            for mode in [CompileMode::Release, CompileMode::Debug] {
                 let args = [Arg::F64(f64::from_bits(bits)), Arg::I64(1)];
-                let got = call_in(checked, text, name, &args);
+                let got = call_in(mode, text, name, &args);
                 let [Arg::F64(x)] = got[..] else {
                     panic!("`{name}` returns one float: {got:?}");
                 };
-                assert_eq!(x.to_bits(), bits, "`{name}`, checked: {checked}");
+                assert_eq!(x.to_bits(), bits, "`{name}`, {mode:?}");
             }
         }
     }

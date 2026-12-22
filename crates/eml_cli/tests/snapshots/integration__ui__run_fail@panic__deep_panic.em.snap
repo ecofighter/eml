@@ -1,0 +1,17 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
+input_file: tests/ui/run-fail/panic/deep_panic.em
+---
+--- stdout ---
+start
+--- stderr ---
+--- runtime error ---
+panicked: char 'あ' does not fit in `Byte`
+  at <std>/Char.em:13:51
+--- backtrace ---
+  at std.Char.to_byte (<std>/Char.em:13:51)
+  at go (run-fail/panic/deep_panic.em:6:36)  <- nearest user frame
+  at go (run-fail/panic/deep_panic.em:6:63) (5 times)
+  at helper (run-fail/panic/deep_panic.em:9:12)
+  at main (run-fail/panic/deep_panic.em:14:18)

@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/std/proc_stage_redirect.em
 ---
 --- stdout ---
@@ -8,3 +8,9 @@ input_file: tests/ui/run-fail/std/proc_stage_redirect.em
 --- runtime error ---
 cannot run `eml-first`: the standard output of a stage that is not last is redirected
   at <std>/Proc.em:151:5
+--- backtrace ---
+  at std.Proc.stages (<std>/Proc.em:151:5)
+  at std.Proc.launch_args (<std>/Proc.em:131:4)
+  at std.Proc.spawn_from (<std>/Proc.em:114:41)
+  at std.Proc.run (<std>/Proc.em:76:15)
+  at main (run-fail/std/proc_stage_redirect.em:6:19)  <- nearest user frame

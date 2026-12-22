@@ -342,6 +342,7 @@ mod tests {
             fault: RunFault::Stopped(stop),
             function: "main".to_string(),
             at: None,
+            trace: None,
         })
     }
 

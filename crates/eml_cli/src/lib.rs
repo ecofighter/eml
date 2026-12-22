@@ -44,7 +44,7 @@ pub use eml_runtime::gui::{Backend, Script, park as gui_park};
 #[cfg(feature = "run")]
 pub use eml_runtime::process::default_limits;
 #[cfg(feature = "run")]
-pub use eml_sched::config::{Finished, RunConfig, RunStats, Sched};
+pub use eml_sched::config::{CompileMode, Finished, RunConfig, RunStats, Sched};
 #[cfg(feature = "run")]
 pub use eml_sched::driver::{Signal, VirtualSignal};
 #[cfg(feature = "run")]

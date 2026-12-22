@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/chars/to_byte_out_of_range.em
 ---
 --- stdout ---
@@ -8,3 +8,6 @@ input_file: tests/ui/run-fail/chars/to_byte_out_of_range.em
 --- runtime error ---
 panicked: char 'あ' does not fit in `Byte`
   at <std>/Char.em:13:51
+--- backtrace ---
+  at std.Char.to_byte (<std>/Char.em:13:51)
+  at main (run-fail/chars/to_byte_out_of_range.em:5:26)  <- nearest user frame

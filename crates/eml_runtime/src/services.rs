@@ -2,7 +2,7 @@
 #![allow(unsafe_code)]
 
 use eml_heap::{ArithFault, BEAT, Ctx, Fault, IDLE, Mode, Raised, Stop, Word};
-use eml_sched::error::{CodeAt, RunFault};
+use eml_sched::error::{CodeAt, RunFault, Slot, TRACE_SLOTS, Trace, Trail};
 use eml_steps::limit::{self, Hit, Probe, Site};
 
 use crate::arch;
@@ -13,6 +13,12 @@ use crate::image::{
 };
 use crate::limits::{self, DEPTH_MESSAGE, IO_RESOURCE_LIMIT, Limit};
 use crate::par;
+use crate::trace;
+#[cfg(all(
+    not(miri),
+    any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))
+))]
+use crate::trace::{Live, Words, walk};
 use crate::worker::{self, Bottom, Running, Worker};
 use eml_sched::error::RuntimeError;
 use eml_sched::job::Root;
@@ -46,6 +52,9 @@ crate::entries::table! {
     /// 何も持たない。ハンドラがなく類が`Panic`なら、理由をworkerの構造体に置いて底までの中断を始め、`RAISE_BOTTOM`を
     /// 返す。底がそれを誤りにする。ほかの捕まえない失敗は、workerの構造体に記録してrunを終える
     /// (docs/spec/native.mdの「externの失敗」)。
+    ///
+    /// 検査モードでは、入ったときの`out[0]`を、呼んだ`eml$raise`のフレームポインタとして読む。どんな値でも安全で、
+    /// フレームの記録を指さない値は空か短いバックトレースになる (docs/spec/native.mdの「バックトレース」)。
     ///
     /// # Safety
     /// 前提は`at`で2つに分かれる。どちらでも`ctx.runtime()`、`ctx.jmp`、スレッドは`eml_rt_safepoint`と同じで、
@@ -106,7 +115,7 @@ crate::entries::table! {
             return Err(unsafe { worker::record(ctx, fault, at) });
         }
         // 上げ直したpanicは、最初に上げた位置を保つ (docs/spec/native.mdの「externの失敗」)
-        let at = match (&fault, worker.panic) {
+        let at = match (&fault, worker.panic.as_ref()) {
             (Fault::Engine, Some(parked)) => parked.at.or(at),
             _ => at,
         };
@@ -126,17 +135,67 @@ crate::entries::table! {
         let (Some(class), Some(ev)) = (class, found) else {
             // 上限で起こした中断がここで捕まらずに終わるなら、類を項のものに戻してから止める。上限の安全点で
             // handlerがないときと同じである (docs/spec/native.mdの「タスクの上限」)
-            {
-                // SAFETY: 上と同じ。この借用はこのブロックで終わる
-                let (worker, ctx) = unsafe { worker::split(ctx) };
-                limits::settled(worker, ctx);
-            }
+            let jmp = ctx.jmp().addr();
+            // SAFETY: 上と同じ。この借用は、下でバックトレースを作り終えるまでに終わる
+            let (worker, inner) = unsafe { worker::split(ctx) };
+            limits::settled(worker, inner);
+            // `par`の子か仕事が運んできたpanicの上げ直しは、子の記録を使う (docs/spec/native.mdの「バックトレース」)
+            let carried = match (&fault, worker.panic.as_mut()) {
+                (Fault::Engine, Some(parked)) if M::CHECKED => parked.trace.take(),
+                _ => None,
+            };
+            let loads = worker.loads();
+            // 捕まえないと分かるのはここだけで、フレームはまだ残り、巻き戻しは始まっていない。検査モードでだけたどり、
+            // releaseモードは何も払わない (docs/spec/native.mdの「バックトレース」)
+            let trace = if M::CHECKED {
+                // このフレームから`eml_enter`のstubまでを、`room`個の枠にたどる
+                let stack = |room: usize| -> Vec<Slot> {
+                    #[cfg(all(
+                        not(miri),
+                        any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))
+                    ))]
+                    {
+                        let sp = arch::stack_pointer();
+                        let lo = out.addr();
+                        if !(lo.is_multiple_of(8) && sp <= lo && lo.checked_add(32).is_some_and(|end| end <= jmp)) {
+                            return Vec::new();
+                        }
+                        // SAFETY: `ctx.jmp`は、この呼び出しを囲む`eml_enter`の、このスレッドのバッファである (呼ぶ側の
+                        // 約束で、`eml_rt_safepoint`と同じ)。だから、このスレッドのスタックの生きているフレームの中にある。
+                        // `sp`は今のこのスレッドのスタックポインタである。項はスタックを切り替えないので、`[sp, jmp)`は、
+                        // 今のフレームと生きている祖先の間にある、そのスタックの切れ目のない1つの部分である。`lo`がその
+                        // 中にあることは確かめた
+                        let live = unsafe { Live::new(lo, jmp) };
+                        let stub = (jmp, jmp.saturating_add(size_of::<arch::JmpBuf>()));
+                        let keep = |ra: usize| loads.function(ra - 1).is_some();
+                        live.word(lo).map_or_else(Vec::new, |start| {
+                            walk(&live, start, lo + 32, stub, room, keep)
+                        })
+                    }
+                    #[cfg(not(all(
+                        not(miri),
+                        any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))
+                    )))]
+                    {
+                        let _ = (jmp, loads, room);
+                        Vec::new()
+                    }
+                };
+                match carried {
+                    // その場で動いた子の記録は、親のフレームまで届いている
+                    Some(trace) if !trace.is_open() => Some(*trace),
+                    Some(trace) => trace::close(*trace, stack),
+                    None => Trace::closed(stack(TRACE_SLOTS)),
+                }
+            } else {
+                None
+            };
             if class == Some(Class::Panic) {
                 // SAFETY: 上と同じ
-                return unsafe { to_bottom(ctx, fault, at) };
+                return unsafe { to_bottom(ctx, fault, at, trace) };
             }
             // SAFETY: 上と同じ
-            return Err(unsafe { uncaught(ctx, fault, at) });
+            return Err(unsafe { uncaught(ctx, fault, at, trace) });
         };
         // 組み込みの`Panic`と`IO`の操作はどちらも1つだけである (`load`が確かめる)。evvはevidenceだけを持つ。
         // SAFETY: `ev`は`ev_find`が`dup`したevidenceで、この関数がその参照を持つ
@@ -346,6 +405,7 @@ unsafe fn to_bottom<M: Mode>(
     ctx: &mut Ctx<M>,
     fault: Fault,
     at: Option<CodeAt>,
+    trace: Option<Trace>,
 ) -> Result<i64, Fatal> {
     // SAFETY: 呼ぶ側の約束
     let worker = unsafe { worker::of(ctx) };
@@ -354,7 +414,12 @@ unsafe fn to_bottom<M: Mode>(
         _ => None,
     };
     // 理由を持つのは底までの中断の途中だけで、`eml_rt_failed`は中断の途中で上げた失敗を先に断っている
-    worker.bottom = Some(Bottom::Panic { fault, message, at });
+    worker.bottom = Some(Bottom::Panic {
+        fault,
+        message,
+        at,
+        trace: trace.map(Box::new),
+    });
     // SAFETY: 呼ぶ側の約束により`ctx`は`heap_mut`の前提を守り、yieldしていないことは上で確かめた
     unsafe { ctx.exit_abort() }.map_err(|error| error.park(ctx))?;
     Ok(RAISE_BOTTOM)
@@ -364,7 +429,12 @@ unsafe fn to_bottom<M: Mode>(
 ///
 /// # Safety
 /// `worker::of`と同じ。`fault`が`Fault::Engine`なら、workerの構造体は文言を持つ。
-unsafe fn uncaught<M: Mode>(ctx: &mut Ctx<M>, fault: Fault, at: Option<CodeAt>) -> Fatal {
+unsafe fn uncaught<M: Mode>(
+    ctx: &mut Ctx<M>,
+    fault: Fault,
+    at: Option<CodeAt>,
+    trace: Option<Trace>,
+) -> Fatal {
     // SAFETY: 呼ぶ側の約束。どちらの借用もこの関数で終わる
     let (worker, ctx) = unsafe { worker::split(ctx) };
     let message = match fault {
@@ -372,7 +442,7 @@ unsafe fn uncaught<M: Mode>(ctx: &mut Ctx<M>, fault: Fault, at: Option<CodeAt>) 
         _ => None,
     };
     // SAFETY: 置いた語は`park_panic`か`park_carried`の約束により生きている文字列で、`take`でその参照はここへ移る
-    let error = unsafe { panic_error(ctx, worker, fault, message, at) };
+    let error = unsafe { panic_error(ctx, worker, fault, message, at, trace) };
     worker.keep(error)
 }
 
@@ -389,6 +459,7 @@ pub(crate) unsafe fn panic_error<M: Mode>(
     fault: Fault,
     message: Option<Word>,
     at: Option<CodeAt>,
+    trace: Option<Trace>,
 ) -> RuntimeError {
     let fault = match (fault, message) {
         // SAFETY: 呼ぶ側の約束。`copy_string`が参照を手放す
@@ -406,10 +477,15 @@ pub(crate) unsafe fn panic_error<M: Mode>(
     // 失敗は、根のタスクの失敗である。これはverifierの規則ではなく、変換の作るエントリの形による。変換は根を待つ
     // エントリの関数を、`root_result`の呼び出しと`return`だけにする。手書きのLIRのエントリがほかの失敗を起こせば、
     // その名付けは誤るが、違うのは文言だけである (docs/spec/core-ir.mdの「変換の規則」)
+    // 根のタスクの失敗は位置を持たないので、バックトレースも持たない
     if matches!(worker.cur.kind, Running::Root(Root::Result)) {
         worker.root_error(fault, at)
     } else {
-        worker.error_at(fault, at)
+        let mut error = worker.error_at(fault, at);
+        if let RuntimeError::Fault { trace: kept, .. } = &mut error {
+            *kept = trace.map(|trace| Box::new(Trail::Raw(trace)));
+        }
+        error
     }
 }
 
@@ -440,7 +516,7 @@ mod tests {
                 // どちらの失敗でも`Ok`で戻るので、`eml_enter`の外でよい。どの借用も文の中で終わる
                 unsafe {
                     let message = (*c).fresh_string("boom");
-                    worker::park_carried(&mut *c, message, Some(carried));
+                    worker::park_carried(&mut *c, message, Some(carried), None);
                     let mut out = [Word::UNIT; 4];
                     let at = at_word(0, CAUSE_PANICS);
                     let class = eml_rt_failed::<Checked>(c, 0x80, at, out.as_mut_ptr());
@@ -456,6 +532,7 @@ mod tests {
                             fault: Fault::Engine,
                             message: Some(message),
                             at: Some(carried),
+                            trace: None,
                         })
                     );
                     (*c).yield_finish().unwrap();
@@ -472,6 +549,7 @@ mod tests {
                             fault: Fault::Arith(ArithFault::DivisionByZero),
                             message: None,
                             at: Some(raised),
+                            trace: None,
                         })
                     );
                     (*c).yield_finish().unwrap();

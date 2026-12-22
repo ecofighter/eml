@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/io/fail_io_uncaught.em
 ---
 --- stdout ---
@@ -9,3 +9,8 @@ before
 --- runtime error ---
 gave up
   at run-fail/io/fail_io_uncaught.em:5:30
+--- backtrace ---
+  at main.<fn> (run-fail/io/fail_io_uncaught.em:5:30)
+  at core.Prelude.try_panic.<handle> (<core>/Prelude.em:192:10)
+  at core.Prelude.try_panic (<core>/Prelude.em:192:3)
+  at main (run-fail/io/fail_io_uncaught.em:5:9)

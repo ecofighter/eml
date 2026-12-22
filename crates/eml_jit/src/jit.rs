@@ -16,7 +16,9 @@ use eml_runtime::image::{App, Door, Doors, Entrances, Image, Options};
 use eml_runtime::loads::Loads;
 use eml_runtime::mode::{Checked, Engine, Fast};
 use eml_runtime::session::Session;
-use eml_runtime::{Finished, HostRef, Kind, RunConfig, RunFault, RuntimeError, Seat, Thunk};
+use eml_runtime::{
+    CompileMode, Finished, HostRef, Kind, RunConfig, RunFault, RuntimeError, Seat, Thunk,
+};
 
 use eml_native::abi::Imports;
 use eml_native::{Origins, OriginsBuilder, Value, names};
@@ -24,6 +26,7 @@ use eml_runtime::IoDriver;
 
 use crate::bridges;
 use crate::isa::jit_builder;
+use crate::trace;
 use crate::walk;
 
 /// マシンが定義した関数かthunkと、そのコードの範囲`[address, address + size)`。
@@ -311,7 +314,8 @@ pub struct NativeMachine {
     symbols: Vec<Symbol>,
     /// 下ろしの呼び出しをまたいで残るもの。moduleとともに、追記をまたいで持つ。
     state: eml_native::State,
-    /// 読み込みごとの出どころの表。設定が求めたときだけ、成功した読み込みの順に足す。
+    /// 読み込みごとの出どころの表。debugモードはどの読み込みでも、releaseモードは`origins`が求めたときだけ、成功した
+    /// 読み込みの順に足す (docs/spec/native.mdの「出どころの表」)。
     origins: Vec<Origins>,
     /// `with_driver`が渡したworker 0のdriver。次のrunが持っていく。
     driver: Option<Box<dyn IoDriver>>,
@@ -433,7 +437,8 @@ impl NativeMachine {
             .expect("the module is made before writing");
         let lowering = eml_native::Lowering {
             checked,
-            origins: self.config.origins,
+            origins: self.config.builds_origins(),
+            compare: self.config.origins,
             keep_clif: self.keep_clif,
             imports: Imports::Absolute,
         };
@@ -561,7 +566,10 @@ impl NativeMachine {
             let address = module.get_finalized_function(raise.id);
             new.push((name.clone(), name, raise.clif, address, raise.size));
         }
-        let mut origins = self.config.origins.then(|| OriginsBuilder::new(program));
+        let mut origins = self
+            .config
+            .builds_origins()
+            .then(|| OriginsBuilder::new(program));
         for (function, lowered) in program.functions.iter().zip(lowered.functions) {
             let Some(defined) = lowered else {
                 continue;
@@ -823,8 +831,9 @@ impl NativeMachine {
         &self.symbols
     }
 
-    /// 読み込みごとの出どころの表。読み込みの順で、設定が表を求めたときだけ、成功した読み込みごとに1つある。後の
-    /// 読み込みは前の表を変えない (docs/spec/native.mdの「出どころの表」)。
+    /// 読み込みごとの出どころの表。読み込みの順で、debugモードならどの読み込みでも、releaseモードなら`origins`が
+    /// 求めたときだけ、成功した読み込みごとに1つある。後の読み込みは前の表を変えない
+    /// (docs/spec/native.mdの「出どころの表」)。
     pub fn origins(&self) -> &[Origins] {
         &self.origins
     }
@@ -908,7 +917,25 @@ impl NativeMachine {
         Ok(unsafe { thunk_at(address) })
     }
 
+    /// runに入り、誤りで終われば、そのバックトレースをマシンの記号と出どころの表で解く
+    /// (docs/spec/native.mdの「バックトレース」)。
     fn enter(&mut self, entrances: &Entrances, options: Options) -> Result<Finished, RuntimeError> {
+        self.enter_raw(entrances, options).map_err(|mut error| {
+            self.resolve(&mut error);
+            error
+        })
+    }
+
+    /// `error`の記録したバックトレースを、このマシンの記号と出どころの表で解く。
+    pub(crate) fn resolve(&self, error: &mut RuntimeError) {
+        trace::resolve(error, &self.symbols, &self.origins);
+    }
+
+    fn enter_raw(
+        &mut self,
+        entrances: &Entrances,
+        options: Options,
+    ) -> Result<Finished, RuntimeError> {
         let driver = self.driver.take();
         // 席を決めるただ1つの所。runごとに、そのrunが持っていくdriverで決め、渡された設定の席は使わない。`RunConfig`の
         // 既定は合わせた席なので、driverのないrunも毎回分かれた席に置く (docs/spec/native.mdの「実行の始めと終わり」)
@@ -983,9 +1010,10 @@ impl NativeMachine {
         self.state.is_poisoned()
     }
 
-    /// 検査モードか。マシンの`RunConfig`から読むこの1つの印が、下ろし方、エントリの表、runを選ぶ。
+    /// debugモードか。debugモードは検査モードのコードを走らせる (docs/spec/native.mdの「コンパイルモード」)。
+    /// マシンの`RunConfig`の`mode`から読むこの1つの印が、下ろし方、エントリの表、runを選ぶ。
     pub(crate) fn checked(&self) -> bool {
-        self.config.debug_heap
+        self.config.mode == CompileMode::Debug
     }
 }
 
@@ -1028,7 +1056,7 @@ unsafe fn run_in<M: Engine>(
     unsafe { eml_runtime::run::run::<M>(loads, entrances, config, host, options, driver) }
 }
 
-/// セッションのヒープ。モードは、マシンと同じく設定の`debug_heap`が選ぶ。モードを名指すのはこのファイルだけなので、
+/// セッションのヒープ。モードは、マシンと同じく設定の`mode`が選ぶ。モードを名指すのはこのファイルだけなので、
 /// ここに置く (docs/implementation/architecture.mdの「`eml_jit`の内部」)。
 pub(crate) enum SessionHeap {
     Fast(Session<Fast>),
@@ -1037,7 +1065,7 @@ pub(crate) enum SessionHeap {
 
 impl SessionHeap {
     pub(crate) fn new(config: &RunConfig, host: HostRef) -> SessionHeap {
-        if config.debug_heap {
+        if config.mode == CompileMode::Debug {
             SessionHeap::Checked(Session::new(config, host))
         } else {
             SessionHeap::Fast(Session::new(config, host))
@@ -1155,6 +1183,7 @@ pub(crate) fn internal(function: &str, what: &'static str) -> RuntimeError {
         fault: RunFault::Internal(what),
         function: function.to_string(),
         at: None,
+        trace: None,
     }
 }
 
@@ -1206,8 +1235,8 @@ mod tests {
     use eml_cabi::Linked;
     use eml_io::Clock;
     use eml_lir::Trusted;
-    use eml_runtime::RunConfig;
     use eml_runtime::mode::{Checked, Engine, Fast};
+    use eml_runtime::{CompileMode, RunConfig};
 
     use super::{LoadError, NativeMachine, entry_address, load_error};
     use eml_native::Failure;
@@ -1418,6 +1447,7 @@ fn entry$main() -> unit {
         let lowering = Lowering {
             checked: false,
             origins: false,
+            compare: false,
             keep_clif: true,
             imports: Imports::Absolute,
         };
@@ -1492,7 +1522,7 @@ fn entry$main() -> unit {
         );
         let checked = loaded(
             EMPTY,
-            &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+            &RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug),
         );
         assert_eq!(declared(&checked), named(&checked));
     }
@@ -1607,6 +1637,7 @@ fn entry$main() -> unit {
         const LOWERING: Lowering = Lowering {
             checked: false,
             origins: false,
+            compare: false,
             keep_clif: false,
             imports: Imports::Absolute,
         };

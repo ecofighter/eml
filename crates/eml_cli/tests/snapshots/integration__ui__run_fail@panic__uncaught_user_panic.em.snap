@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/panic/uncaught_user_panic.em
 ---
 --- stdout ---
@@ -9,3 +9,6 @@ before
 --- runtime error ---
 panicked: boom
   at run-fail/panic/uncaught_user_panic.em:3:25
+--- backtrace ---
+  at check (run-fail/panic/uncaught_user_panic.em:3:25)
+  at main (run-fail/panic/uncaught_user_panic.em:8:18)

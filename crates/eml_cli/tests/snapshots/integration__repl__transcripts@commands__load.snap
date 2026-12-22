@@ -22,6 +22,9 @@ area : Shape#1 -> <Panic> Int
 > half 0
 runtime error: division by zero
   at shapes.em:11:13
+backtrace:
+  at half (shapes.em:11:13)
+  at input$5 (<input 5>:1:1)
 > let j = 1
 > :reload
 E4004 shapes.em 16:5 unreachable `match` arm

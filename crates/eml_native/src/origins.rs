@@ -79,6 +79,28 @@ pub struct Source {
     pub span: Option<SourceSpan>,
 }
 
+impl Source {
+    /// フレームの名前は、ソースの名前に種類で決まる後ろを足したものである。プロファイラとバックトレースが
+    /// 同じ名前で関数を指すために、付け方をここに1つだけ置く (docs/spec/profile.mdの「道具の表示」)。
+    pub fn frame_name(&self) -> String {
+        let name = &self.name;
+        match &self.kind {
+            SourceKind::Function | SourceKind::Generated => name.to_string(),
+            SourceKind::Local(local) => format!("{name}.{local}"),
+            SourceKind::Lambda => format!("{name}.<fn>"),
+            SourceKind::Handle => format!("{name}.<handle>"),
+            SourceKind::Clause(op) => format!("{name}.<{op}>"),
+            SourceKind::Return => format!("{name}.<return>"),
+            SourceKind::Guard => format!("{name}.<guard>"),
+        }
+    }
+
+    /// 利用者のフレームかは、`std`と種類だけで決める (docs/spec/profile.mdの「道具の表示」)。
+    pub fn is_user(&self) -> bool {
+        !self.std && self.kind != SourceKind::Generated
+    }
+}
+
 /// ソースの種類。LIRの`SourceKind`と同じ種類を持つ。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SourceKind {

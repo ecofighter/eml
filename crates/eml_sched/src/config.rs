@@ -166,17 +166,27 @@ pub enum Seat {
     Separate,
 }
 
+/// コンパイルモード。マシンが生きている間は変わらない (docs/spec/native.mdの「コンパイルモード」)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompileMode {
+    Release,
+    Debug,
+}
+
 /// 実行の設定。上限は`Control`が持つので、ここに上限の欄は置かない。`file_root`はHostが持つ
 /// (docs/spec/scheduler.mdの「runの手順」)。写した設定は同じ`Control`を分け合うので、写した設定で2つのrunを同時に
 /// 動かさない (docs/spec/object-model.mdの「実行の制御」)。
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct RunConfig {
-    pub debug_heap: bool,
+    /// コンパイルモード。debugは検査モードのコードを走らせ、releaseは速いモードのコードを走らせる
+    /// (docs/spec/native.mdの「コンパイルモード」)。
+    pub mode: CompileMode,
     /// 読み込みまでして`main`を実行せずに戻る。実行系の`execute`が見る (docs/spec/native.mdの「`--load-only`」)。
     pub load_only: bool,
-    /// 読み込みごとに出どころの表を作る。既定は偽で、偽ならネイティブのコードは表を作らず、コードはどちらでも同じである。
-    /// JITのホストの`eml_jit`だけが見る (docs/spec/native.mdの「出どころの表」)。
+    /// 表を明示して求める。releaseモードでは表を作らせ、Rustのdebugビルドでは、どのモードでも、表がコードを変えないことを
+    /// 2回目のコンパイルで確かめさせる。debugモードは、これがなくても表を作る。JITのホストの`eml_jit`だけが見る
+    /// (docs/spec/native.mdの「出どころの表」)。
     pub origins: bool,
     /// workerが自分を登録する記録。既定は`None`である。写した設定は、同じ`Control`と同じように同じ記録を分け合う。
     /// スケジューラは型を名指すだけで、呼ぶのはエンジンだけである (docs/spec/native.mdの「プロファイルの登録」)。
@@ -211,7 +221,7 @@ impl RunConfig {
     /// `clock`で始める設定。ほかの欄は各欄の説明にある既定である。時計に既定はないので`Default`は持たない。
     pub fn new(clock: Clock) -> RunConfig {
         RunConfig {
-            debug_heap: false,
+            mode: CompileMode::Release,
             load_only: false,
             origins: false,
             #[cfg(eml_prof)]
@@ -227,9 +237,15 @@ impl RunConfig {
         }
     }
 
-    pub fn with_debug_heap(mut self, debug_heap: bool) -> RunConfig {
-        self.debug_heap = debug_heap;
+    pub fn with_mode(mut self, mode: CompileMode) -> RunConfig {
+        self.mode = mode;
         self
+    }
+
+    /// 出どころの表を作るか。決めるのはここだけで、debugモードは`origins`によらず作る
+    /// (docs/spec/native.mdの「コンパイルモード」)。
+    pub fn builds_origins(&self) -> bool {
+        self.origins || self.mode == CompileMode::Debug
     }
 
     pub fn with_load_only(mut self, load_only: bool) -> RunConfig {

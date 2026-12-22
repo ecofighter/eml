@@ -3,6 +3,7 @@
 //! 名前と`child_main`のパスを変えるときは、起こし直す引数も直す (docs/implementation/testing.mdの「ネイティブのコードの検証」)。
 //! JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
+use eml_runtime::CompileMode;
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -27,10 +28,10 @@ use crate::common::native::{self, Shared, execute, run, run_stats};
 /// `driver`はR-3の全体を守る (`NativeMachine::with_driver`の約束)。
 unsafe fn run_driven<D: IoDriver + Send + 'static>(
     program: &eml_lir::Trusted,
-    checked: bool,
+    mode: CompileMode,
     driver: Box<D>,
 ) -> (String, Finished) {
-    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(checked);
+    let config = RunConfig::new(Clock::virtual_time()).with_mode(mode);
     let host = capture();
     let out = host.output();
     // SAFETY: 呼ぶ側の約束
@@ -53,7 +54,7 @@ unsafe fn run_driven<D: IoDriver + Send + 'static>(
 fn run_plain(program: &eml_lir::Trusted) -> (String, Finished) {
     let host = capture();
     let out = host.output();
-    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
     let finished = eml_test_support::execute(program, &Linked::default(), &config, host.into_ref())
         .unwrap_or_else(|error| panic!("{error}"));
     (out.contents(), finished)
@@ -422,7 +423,7 @@ main () =
     let (out, finished) = unsafe {
         run_driven(
             &eml_test_support::lir(src),
-            true,
+            CompileMode::Debug,
             Box::new(HoldingDriver::default()),
         )
     };
@@ -469,7 +470,7 @@ main () =
     let (out, finished) = unsafe {
         run_driven(
             &eml_test_support::lir(src),
-            true,
+            CompileMode::Debug,
             Box::new(HoldingDriver::default()),
         )
     };
@@ -628,8 +629,13 @@ main () =
         log: Arc::clone(&log),
     };
     // SAFETY: R-3: `Recorder`は操作と完了を`TestDriver`にそのまま渡すので、`TestDriver`と同じく約束を守る
-    let (out, finished) =
-        unsafe { run_driven(&eml_test_support::lir(src), true, Box::new(driver)) };
+    let (out, finished) = unsafe {
+        run_driven(
+            &eml_test_support::lir(src),
+            CompileMode::Debug,
+            Box::new(driver),
+        )
+    };
     assert_eq!(out, "hi\n");
     let log = log.lock().unwrap();
     assert_eq!(log.ops, ["listen", "connect", "accept", "write", "read"]);
@@ -669,8 +675,13 @@ main () =
         log: Arc::clone(&log),
     };
     // SAFETY: R-3: `Recorder`は操作と完了を`TestDriver`にそのまま渡すので、`TestDriver`と同じく約束を守る
-    let (out, finished) =
-        unsafe { run_driven(&eml_test_support::lir(src), true, Box::new(driver)) };
+    let (out, finished) = unsafe {
+        run_driven(
+            &eml_test_support::lir(src),
+            CompileMode::Debug,
+            Box::new(driver),
+        )
+    };
     assert_eq!(out, "0\n");
     let log = log.lock().unwrap();
     assert_eq!(
@@ -826,7 +837,7 @@ main () =
         .into_iter()
         .map(|seed| {
             let config = RunConfig::new(Clock::virtual_time())
-                .with_debug_heap(true)
+                .with_mode(CompileMode::Debug)
                 .with_sched(Sched::Seeded(seed));
             let (out, stats) = execute(&program, &config);
             let s = stats.unwrap_or_else(|error| panic!("seed {seed}: {error}"));
@@ -933,8 +944,13 @@ fn a_spent_budget_yields_and_the_loop_looks_at_the_os() {
             log: Arc::clone(&log),
         };
         // SAFETY: R-3: `Recorder`は操作と完了を`TestDriver`にそのまま渡すので、`TestDriver`と同じく約束を守る
-        let (_, finished) =
-            unsafe { run_driven(&eml_test_support::lir(src.as_str()), true, Box::new(driver)) };
+        let (_, finished) = unsafe {
+            run_driven(
+                &eml_test_support::lir(src.as_str()),
+                CompileMode::Debug,
+                Box::new(driver),
+            )
+        };
         let waits = log.lock().unwrap().waits;
         (waits, finished.stats.parks, finished.stats.yields)
     };
@@ -981,7 +997,17 @@ main () =
     };
     let program = eml_test_support::lir(src.as_str());
     // SAFETY: R-3: `Recorder`は操作と完了を`TestDriver`にそのまま渡すので、`TestDriver`と同じく約束を守る
-    let (out, _) = unsafe { run_driven(&program, !fast, Box::new(driver)) };
+    let (out, _) = unsafe {
+        run_driven(
+            &program,
+            if fast {
+                CompileMode::Release
+            } else {
+                CompileMode::Debug
+            },
+            Box::new(driver),
+        )
+    };
     let log = std::mem::take(&mut *log.lock().unwrap());
     (out, log)
 }
@@ -1145,7 +1171,13 @@ impl IoDriver for FileWatch {
 /// `driver`の上で`src`を検査モードで流し、出力を返す。
 fn run_on_watch(src: &str, driver: FileWatch) -> String {
     // SAFETY: R-3: `FileWatch`が預かるのは取り込みの完了だけで、ほかの操作と完了は`TestDriver`にそのまま渡す
-    let (out, _) = unsafe { run_driven(&eml_test_support::lir(src), true, Box::new(driver)) };
+    let (out, _) = unsafe {
+        run_driven(
+            &eml_test_support::lir(src),
+            CompileMode::Debug,
+            Box::new(driver),
+        )
+    };
     out
 }
 
@@ -1272,7 +1304,7 @@ fn run_exec(src: &str, workers: usize, sched: Sched) -> (String, Finished) {
         eml_heap::Buffering::Block,
     );
     let config = RunConfig::new(Clock::real())
-        .with_debug_heap(true)
+        .with_mode(CompileMode::Debug)
         .with_sched(sched)
         .with_control(control);
     let finished = eml_test_support::execute(
@@ -1330,7 +1362,7 @@ fn run_on(src: &str, workers: usize, config: RunConfig) -> (String, Finished) {
         workers,
         ..Limits::default()
     }));
-    let config = config.with_debug_heap(true).with_control(control);
+    let config = config.with_mode(CompileMode::Debug).with_control(control);
     let host = capture();
     let out = host.output();
     let finished = eml_test_support::execute(
@@ -1976,7 +2008,7 @@ fn main() -> unit {
 #[test]
 fn a_failed_run_quiesces_its_driver() {
     let (driver, quiesces) = FakeDriver::new(true);
-    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
     // SAFETY: R-3: `FakeDriver`は完了を返さず、貸された記憶に書かない
     let (_, result) = unsafe { run_driven_with(&divides_by_zero(), &config, driver) };
     assert_eq!(
@@ -1999,7 +2031,7 @@ main () = Net.close_listener (Net.listen \"127.0.0.1\" 0)
 #[test]
 fn a_failing_driver_breaks_the_run() {
     let (driver, _) = FakeDriver::new(true);
-    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
     // SAFETY: R-3: `FakeDriver`は完了を返さず、貸された記憶に書かない
     let (_, result) =
         unsafe { run_driven_with(&eml_test_support::lir(WAITS_ON_A_LISTEN), &config, driver) };
@@ -2108,8 +2140,13 @@ fn run_on_stub(src: &str) -> (String, Finished, Vec<String>) {
     let driver = StubDriver::default();
     let log = Arc::clone(&driver.log);
     // SAFETY: R-3: `StubDriver`は貸された記憶に書かず、受け付けた鍵ごとに完了を高々1つ返す
-    let (out, finished) =
-        unsafe { run_driven(&eml_test_support::lir(src), true, Box::new(driver)) };
+    let (out, finished) = unsafe {
+        run_driven(
+            &eml_test_support::lir(src),
+            CompileMode::Debug,
+            Box::new(driver),
+        )
+    };
     let log = log.lock().unwrap().clone();
     (out, finished, log)
 }
@@ -2231,7 +2268,7 @@ impl IoDriver for BudgetDriver {
 fn every_quiesce_gets_the_job_budget() {
     let quiesced = |budget: Option<Duration>, program: &eml_lir::Trusted| {
         let (driver, jobs) = BudgetDriver::new(true);
-        let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+        let config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
         let config = match budget {
             Some(budget) => config.with_job_budget(budget),
             None => config,
@@ -2262,7 +2299,7 @@ mod kept {
         let dropped = Arc::clone(&driver.dropped);
         let program = eml_test_support::lir(WAITS_ON_A_LISTEN);
         eml_test_support::on_run_thread(|| {
-            let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+            let config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
             // SAFETY: R-3: `FakeDriver`は完了を返さず、貸された記憶に書かない
             let mut machine = unsafe {
                 eml_jit::NativeMachine::with_driver(&config, native::host(), Box::new(driver))
@@ -2288,7 +2325,7 @@ mod kept {
     /// `exit`で終わったrunは、静止の後に操作が残っても終了コードを返す (docs/spec/io.mdの「時計とdriver」)。
     fn exit_keeps_its_code(src: &str) {
         let (driver, _) = BudgetDriver::new(false);
-        let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+        let config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
         // SAFETY: R-3: `BudgetDriver`は完了を返さず、貸された記憶に書かない
         let (_, result) = unsafe { run_driven_with(&eml_test_support::lir(src), &config, driver) };
         let finished = result.unwrap_or_else(|error| panic!("{error}"));
@@ -2372,7 +2409,7 @@ main () =
             }));
             let config = RunConfig::new(eml_io::Clock::real())
                 .with_sched(Sched::InOrder)
-                .with_debug_heap(true)
+                .with_mode(CompileMode::Debug)
                 .with_control(control);
             let finished = eml_test_support::execute(
                 &eml_test_support::lir(src),

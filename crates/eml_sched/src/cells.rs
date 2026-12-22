@@ -170,14 +170,75 @@ pub struct CodeAt {
     pub site: Option<u32>,
 }
 
+/// 記録の枠1つ。戻り先の番地`ra`と、それが続けて現れた回数`times`である。`ra == 0`はフレームを省いた印で、コードの
+/// 番地は0にならない。番地は比べるだけで、参照外しはしない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Slot {
+    pub ra: usize,
+    pub times: u32,
+}
+
+impl Slot {
+    /// フレームを省いた印。
+    pub const MARK: Slot = Slot { ra: 0, times: 0 };
+
+    pub fn is_mark(&self) -> bool {
+        self.ra == 0
+    }
+}
+
+/// 捕まえない失敗で記録した、まだ解いていないバックトレース。枠は内側から順に並び、印を含む。`open`は、親のフレームを
+/// まだ足していないことを表す (docs/spec/native.mdの「バックトレース」)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trace {
+    slots: Vec<Slot>,
+    open: bool,
+}
+
+impl Trace {
+    /// 親のフレームまで届いた記録。印でない枠がなければ`None`である。空の記録は置かない決まりのためである。
+    pub fn closed(slots: Vec<Slot>) -> Option<Trace> {
+        slots
+            .iter()
+            .any(|slot| !slot.is_mark())
+            .then_some(Trace { slots, open: false })
+    }
+
+    /// 同じ枠の、親のフレームをまだ足していない記録。仕事の項の底がこうする。その項の記録は項の`eml_enter`で止まり、
+    /// 仕事を出した親のフレームを持たないためである (docs/spec/native.mdの「バックトレース」)。
+    pub fn into_open(self) -> Trace {
+        Trace { open: true, ..self }
+    }
+
+    /// 内側から順の枠を取り出す。
+    pub fn into_slots(self) -> Vec<Slot> {
+        self.slots
+    }
+
+    /// 内側から順の枠。
+    pub fn slots(&self) -> &[Slot] {
+        &self.slots
+    }
+
+    /// 親のフレームをまだ足していないか。
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+}
+
 /// 子か仕事の終わり。値か、panicのメッセージの語とその位置である (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
 /// どちらの変種も語を1つだけ持ち、その語が信頼の一覧のSM-5とSM-6の言う「終わりの語」である。
 #[derive(Debug, PartialEq, Eq)]
 pub enum End {
     /// 結果の値。
     Value(Word),
-    /// panicで終わった。`message`はメッセージの語で、`at`は最初に上がった位置である。
-    Panic { message: Word, at: Option<CodeAt> },
+    /// panicで終わった。`message`はメッセージの語で、`at`は最初に上がった位置である。`trace`は、debugモードで子か仕事が
+    /// 記録したバックトレースである (docs/spec/native.mdの「バックトレース」)。
+    Panic {
+        message: Word,
+        at: Option<CodeAt>,
+        trace: Option<Box<Trace>>,
+    },
 }
 
 impl End {

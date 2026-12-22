@@ -2,6 +2,7 @@
 //! 誤っても、成功と失敗の入れ替わりを検出できるようにするため。テストはその下の分類のサブディレクトリに置き、1つの
 //! ファイルか、`main.em` をエントリとする1つのディレクトリである (docs/implementation/testing.md の「UI テスト」)。
 
+use eml_cli::CompileMode;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
@@ -141,6 +142,8 @@ pub(super) struct Ran {
     stderr: String,
     written: String,
     pub(super) result: Result<Option<i64>, RuntimeError>,
+    /// 誤りの解いたバックトレース。releaseモードの実行は持たない (docs/spec/native.mdの「バックトレース」)。
+    trace: Option<String>,
     finished: Option<Finished>,
 }
 
@@ -209,14 +212,14 @@ pub(super) fn execute_in(
     path: &Path,
     root: &Path,
     marks: &Marks,
-    debug_heap: bool,
+    mode: CompileMode,
     sched: Sched,
     workers: usize,
 ) -> Ran {
     let host = host_for(path, root);
     let (out, err, files) = (host.output(), host.errors(), host.written());
     let config = RunConfig::new(Clock::virtual_time())
-        .with_debug_heap(debug_heap)
+        .with_mode(mode)
         .with_control(Arc::new(Control::new(Limits {
             workers,
             max_bytes: marks.max_bytes.unwrap_or(HARNESS_MAX_BYTES),
@@ -247,6 +250,16 @@ pub(super) fn execute_in(
     let outcome =
         eml_test_support::on_run_thread(|| execute(program, &linked, &config, host, options));
     let finished = outcome.as_ref().ok().copied();
+    let trace = outcome
+        .as_ref()
+        .err()
+        .and_then(RuntimeError::backtrace)
+        .map(ToString::to_string);
+    assert!(
+        mode == CompileMode::Debug || trace.is_none(),
+        "{}: a release run has a backtrace",
+        path.display()
+    );
     let result = outcome.map(|finished| finished.exit);
     let written = files
         .files()
@@ -258,6 +271,7 @@ pub(super) fn execute_in(
         stderr: err.contents(),
         written,
         result,
+        trace,
         finished,
     }
 }
@@ -323,8 +337,16 @@ fn assert_fast_mode_agrees(
     marks: &Marks,
     checked: &Ran,
 ) {
-    let fast = execute_in(program, path, root, marks, false, Sched::InOrder, 1);
-    assert_agrees(suffix, "the fast mode", &fast, checked, Compare::Nothing);
+    let fast = execute_in(
+        program,
+        path,
+        root,
+        marks,
+        CompileMode::Release,
+        Sched::InOrder,
+        1,
+    );
+    assert_agrees(suffix, "the release mode", &fast, checked, Compare::Nothing);
 }
 
 /// `-- max-bytes:`の印のないrunにハーネスが当てる確保量の上限。ファイルは並列に流すので、際限なく確保するプログラムに
@@ -362,8 +384,11 @@ fn workers_run(suffix: &str, skip: bool) -> bool {
 
 /// workerかseedのrunの名前。`what`は設定で、`checked`はモードである。シグナルの印はCLIで書けないので、印のある
 /// ファイルではそのことを添える。
-fn extra_label(what: &str, checked: bool, signals: &[VirtualSignal]) -> String {
-    let mode = if checked { "checked" } else { "fast" };
+fn extra_label(what: &str, mode: CompileMode, signals: &[VirtualSignal]) -> String {
+    let mode = match mode {
+        CompileMode::Debug => "debug",
+        CompileMode::Release => "release",
+    };
     let marks = if signals.is_empty() {
         ""
     } else {
@@ -373,7 +398,7 @@ fn extra_label(what: &str, checked: bool, signals: &[VirtualSignal]) -> String {
 }
 
 fn seeded_label(seed: u64, signals: &[VirtualSignal]) -> String {
-    extra_label(&format!("seed {seed}"), true, signals)
+    extra_label(&format!("seed {seed}"), CompileMode::Debug, signals)
 }
 
 /// 検査モードと速いモードのほかに流す run (docs/implementation/testing.mdの「workerとseed」)。
@@ -462,9 +487,9 @@ fn assert_workers_agree(
     checked: &Ran,
 ) {
     for &(workers, sched) in worker_runs(suffix) {
-        for debug_heap in [true, false] {
-            let ran = execute_in(program, path, root, marks, debug_heap, sched, workers);
-            let compare = if !debug_heap || suffix.starts_with("async/") {
+        for mode in [CompileMode::Debug, CompileMode::Release] {
+            let ran = execute_in(program, path, root, marks, mode, sched, workers);
+            let compare = if mode == CompileMode::Release || suffix.starts_with("async/") {
                 Compare::Nothing
             } else {
                 compares_stats(checked, &ran)
@@ -473,7 +498,7 @@ fn assert_workers_agree(
                 "{}; {}",
                 extra_label(
                     &format!("{workers} workers under `Sched::{sched:?}`"),
-                    debug_heap,
+                    mode,
                     &marks.signals
                 ),
                 rerun_hint(path, "run_workers")
@@ -511,24 +536,16 @@ fn assert_seeds_agree(
 ) {
     let compare_stats = !matches!(checked.result, Ok(Some(_)));
     for (seed, reordered) in SEEDS.into_iter().zip(reordered) {
-        for debug_heap in [true, false] {
-            let ran = execute_in(
-                program,
-                path,
-                root,
-                marks,
-                debug_heap,
-                Sched::Seeded(seed),
-                1,
-            );
-            let compare = if debug_heap && compare_stats {
+        for mode in [CompileMode::Debug, CompileMode::Release] {
+            let ran = execute_in(program, path, root, marks, mode, Sched::Seeded(seed), 1);
+            let compare = if mode == CompileMode::Debug && compare_stats {
                 compares_stats(checked, &ran)
             } else {
                 Compare::Nothing
             };
             let label = format!(
                 "{}; {}",
-                extra_label(&format!("seed {seed}"), debug_heap, &marks.signals),
+                extra_label(&format!("seed {seed}"), mode, &marks.signals),
                 rerun_hint(path, "run_seeds")
             );
             assert_agrees(suffix, &label, &ran, checked, Compare::Nothing);
@@ -621,6 +638,7 @@ fn stats_are_compared_by_cancellations_and_channels() {
             stderr: String::new(),
             written: String::new(),
             result: Ok(None),
+            trace: None,
             finished,
         }
     };
@@ -653,6 +671,7 @@ fn stats_of_driver_runs_are_compared_without_the_work_counts() {
             stderr: String::new(),
             written: String::new(),
             result: Ok(None),
+            trace: None,
             finished: Some(Finished {
                 stats,
                 exit: None,
@@ -779,7 +798,15 @@ fn run_file(path: &Path, marks: &Marks) {
     };
     extra_runs(&suffix, marks);
     let (program, root, diagnostics) = compile(path, &suffix);
-    let ran = execute_in(&program, path, &root, marks, true, Sched::InOrder, 1);
+    let ran = execute_in(
+        &program,
+        path,
+        &root,
+        marks,
+        CompileMode::Debug,
+        Sched::InOrder,
+        1,
+    );
     assert!(ran.result.is_ok(), "{:?}\n{diagnostics}", ran.result);
     let (stdout, stderr, written) = (&ran.stdout, &ran.stderr, &ran.written);
     let exit = match ran.result {
@@ -828,17 +855,28 @@ fn run_fail_file(path: &Path, marks: &Marks) -> Option<String> {
     };
     extra_runs(&suffix, marks);
     let (program, root, diagnostics) = compile(path, &suffix);
-    let ran = execute_in(&program, path, &root, marks, true, Sched::InOrder, 1);
+    let ran = execute_in(
+        &program,
+        path,
+        &root,
+        marks,
+        CompileMode::Debug,
+        Sched::InOrder,
+        1,
+    );
     let Err(error) = &ran.result else {
         panic!("expected a runtime error");
     };
     let (stdout, stderr, written) = (&ran.stdout, &ran.stderr, &ran.written);
+    let trace = ran.trace.as_ref().map_or(String::new(), |trace| {
+        format!("--- backtrace ---\n{trace}\n")
+    });
     // insta は名前のないスナップショットを囲む関数の名前で呼ぶので、テストの名前 `run_fail` を書く
     snapshot_settings(path, &suffix).bind(|| {
         insta::assert_snapshot!(
             "run_fail",
             format!(
-                "--- stdout ---\n{stdout}--- stderr ---\n{diagnostics}{stderr}--- runtime error ---\n{error}\n{written}"
+                "--- stdout ---\n{stdout}--- stderr ---\n{diagnostics}{stderr}--- runtime error ---\n{error}\n{trace}{written}"
             )
         );
     });
@@ -871,7 +909,15 @@ fn extra_entries(
             return;
         }
         let (program, root, _) = compile(path, &suffix);
-        let checked = execute_in(&program, path, &root, marks, true, Sched::InOrder, 1);
+        let checked = execute_in(
+            &program,
+            path,
+            &root,
+            marks,
+            CompileMode::Debug,
+            Sched::InOrder,
+            1,
+        );
         match &checked.result {
             Ok(_) => assert!(top == "run", "expected a runtime error"),
             Err(error) => {
@@ -1020,7 +1066,15 @@ fn a_seed_reorders_two_ready_tasks() {
     let root = ui_root().join("run/async");
     let path = root.join("two_ready.em");
     let run = |sched| {
-        let ran = execute_in(&program, &path, &root, &Marks::default(), true, sched, 1);
+        let ran = execute_in(
+            &program,
+            &path,
+            &root,
+            &Marks::default(),
+            CompileMode::Debug,
+            sched,
+            1,
+        );
         let finished = ran.finished.expect("the run finishes");
         (ran.stdout, finished.reorders)
     };
@@ -1462,7 +1516,7 @@ fn an_async_file_that_places_no_task_fails() {
         &path,
         &root,
         &Marks::default(),
-        true,
+        CompileMode::Debug,
         Sched::InOrder,
         1,
     );
@@ -1477,13 +1531,14 @@ fn an_async_file_that_places_no_task_fails() {
 }
 
 #[test]
-#[should_panic(expected = "seed 7 in checked mode on the virtual driver")]
+#[should_panic(expected = "seed 7 in debug mode on the virtual driver")]
 fn a_seeded_mismatch_names_the_seed() {
     let ran = |stdout: &str| Ran {
         stdout: stdout.to_string(),
         stderr: String::new(),
         written: String::new(),
         result: Ok(None),
+        trace: None,
         finished: None,
     };
     assert_agrees(
@@ -1688,14 +1743,22 @@ fn the_stack_mark_sets_the_stack() {
         stack: Some(256 << 10),
         ..Marks::default()
     };
-    let ran = execute_in(&program, &path, &root, &limited, true, Sched::InOrder, 1);
+    let ran = execute_in(
+        &program,
+        &path,
+        &root,
+        &limited,
+        CompileMode::Debug,
+        Sched::InOrder,
+        1,
+    );
     assert!(ran.result.is_err(), "the mark did not lower the stack");
     let free = execute_in(
         &program,
         &path,
         &root,
         &Marks::default(),
-        true,
+        CompileMode::Debug,
         Sched::InOrder,
         1,
     );
@@ -1773,14 +1836,22 @@ fn the_max_bytes_mark_sets_the_limit() {
         max_bytes: Some(8 << 20),
         ..Marks::default()
     };
-    let ran = execute_in(&program, &path, &root, &limited, false, Sched::InOrder, 1);
+    let ran = execute_in(
+        &program,
+        &path,
+        &root,
+        &limited,
+        CompileMode::Release,
+        Sched::InOrder,
+        1,
+    );
     assert!(ran.result.is_err(), "the mark did not lower the hard limit");
     let free = execute_in(
         &program,
         &path,
         &root,
         &Marks::default(),
-        false,
+        CompileMode::Release,
         Sched::InOrder,
         1,
     );
@@ -1866,7 +1937,9 @@ fn stopped_in(fault: RunFault, function: &str) -> Ran {
             fault,
             function: function.into(),
             at: None,
+            trace: None,
         }),
+        trace: None,
         finished: None,
     }
 }
@@ -1955,25 +2028,16 @@ mod stress {
             }
             ran.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let (program, root, _) = compile(path, &suffix);
-            let run = |debug_heap, workers| {
-                execute_in(
-                    &program,
-                    path,
-                    &root,
-                    marks,
-                    debug_heap,
-                    Sched::InOrder,
-                    workers,
-                )
+            let run = |mode, workers| {
+                execute_in(&program, path, &root, marks, mode, Sched::InOrder, workers)
             };
-            let checked = run(true, 1);
+            let checked = run(CompileMode::Debug, 1);
             for round in 0..ROUNDS {
                 for workers in [2, 8] {
-                    for debug_heap in [true, false] {
-                        let other = run(debug_heap, workers);
-                        let mode = if debug_heap { "checked" } else { "fast" };
-                        let label = format!("{workers} workers, {mode}, round {round}");
-                        let compare = if debug_heap {
+                    for mode in [CompileMode::Debug, CompileMode::Release] {
+                        let other = run(mode, workers);
+                        let label = format!("{workers} workers, {mode:?}, round {round}");
+                        let compare = if mode == CompileMode::Debug {
                             compares_stats(&checked, &other)
                         } else {
                             Compare::Nothing

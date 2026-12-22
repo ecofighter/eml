@@ -11,6 +11,12 @@ input_file: crates/eml_cli/tests/repl/heap/recovery_io_error.repl
 .   Heap.get r)
 runtime error: cannot open `missing.txt`: not found
   at <std>/Fs.em:10:36
+backtrace:
+  at std.Fs.read_text (<std>/Fs.em:10:36)
+  at input$3.<fn> (<input 3>:3:15)  <- nearest user frame
+  at std.Heap.run_heap.<handle> (<std>/Heap.em:18:10)
+  at std.Heap.run_heap (<std>/Heap.em:18:3)
+  at input$3 (<input 3>:1:1)
 > run_heap (fn () -> Heap.get (Heap.new "after"))
 "after"
 --- close ---

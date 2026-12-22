@@ -6,10 +6,10 @@ use eml_heap::{ArithFault, Fault};
 use eml_io::Clock;
 use eml_jit::{LoadError, Loaded, NativeSession};
 use eml_lir::Trusted;
+use eml_runtime::CompileMode;
 use eml_runtime::image::Census;
 use eml_runtime::{RunConfig, RunFault, RuntimeError};
 use eml_sched::config::Sched;
-use eml_sched::error::SourceLocation;
 use eml_test_support::{capture, link, on_run_thread};
 
 use crate::common::native::{program, unverified};
@@ -17,7 +17,7 @@ use crate::common::native::{program, unverified};
 /// 検査モードと速いモードの設定。設定はrunの止めるビットを持つので、テストごとに作る。
 fn configs() -> [RunConfig; 2] {
     [
-        RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+        RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug),
         RunConfig::new(Clock::virtual_time()),
     ]
 }
@@ -240,17 +240,19 @@ fn second() -> unit {
             let loaded = extend(&mut session, &first).unwrap();
             session.run(loaded).unwrap();
             let loaded = extend(&mut session, &second).unwrap();
-            assert_eq!(
-                session.run(loaded).unwrap_err(),
-                RuntimeError::Fault {
-                    fault: RunFault::Extern(Fault::Arith(ArithFault::DivisionByZero)),
-                    function: "second".to_string(),
-                    at: Some(SourceLocation {
-                        path: "b.em".to_string(),
-                        line: 2,
-                        column: 3,
-                    }),
-                }
+            // debugモードの誤りはバックトレースも持つので、それ以外の欄を比べる
+            let error = session.run(loaded).unwrap_err();
+            assert!(
+                matches!(
+                    &error,
+                    RuntimeError::Fault {
+                        fault: RunFault::Extern(Fault::Arith(ArithFault::DivisionByZero)),
+                        function,
+                        at: Some(at),
+                        ..
+                    } if function == "second" && (at.path.as_str(), at.line, at.column) == ("b.em", 2, 3)
+                ),
+                "{error:?}"
             );
             assert_eq!(session.close(Census::Check), Ok(()));
         }

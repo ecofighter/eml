@@ -481,6 +481,7 @@ impl Repl {
                         fault: RunFault::Extern(fault),
                         function: "<repl>".to_string(),
                         at: Some(shown.at),
+                        trace: None,
                     }),
                 }
             }
@@ -530,6 +531,7 @@ fn broken_session() -> RuntimeError {
         fault: RunFault::Internal("an earlier input broke the session"),
         function: "<repl>".to_string(),
         at: None,
+        trace: None,
     }
 }
 

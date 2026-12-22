@@ -3,6 +3,7 @@
 //! 終わりの検査を通らないので、ここのテストは漏れを確かめない (docs/implementation/testing.mdの「ネイティブのコードの検証」)。
 //! JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
+use eml_runtime::CompileMode;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -126,7 +127,7 @@ fn run_real_with(
     let host = capture();
     let out = host.output();
     let config = RunConfig::new(Clock::real())
-        .with_debug_heap(true)
+        .with_mode(CompileMode::Debug)
         .with_control(Arc::clone(&control))
         .with_sched(sched)
         .with_doorbell(Arc::clone(&doorbell))
@@ -266,7 +267,7 @@ main () = Signal.wait Signal.Terminate
     );
     let control = Arc::new(Control::new(Limits::default()));
     let config = RunConfig::new(Clock::real())
-        .with_debug_heap(true)
+        .with_mode(CompileMode::Debug)
         .with_control(Arc::clone(&control));
     // 番犬は失敗の条件にだけ使う。回り続ければ割り込みで止まり、下の検査が落ちる
     let (done, finished) = mpsc::channel::<()>();

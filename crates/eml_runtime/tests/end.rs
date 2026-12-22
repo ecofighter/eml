@@ -76,6 +76,7 @@ fn native_fault(fault: RunFault) -> RuntimeError {
         fault,
         function: "<native code>".to_string(),
         at: None,
+        trace: None,
     }
 }
 

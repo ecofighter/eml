@@ -15,6 +15,7 @@ use eml_cli::{
 };
 use eml_diagnostics::{has_errors, render};
 use eml_io::interrupt::Mode;
+use eml_runtime::CompileMode;
 use eml_runtime::process::{Process, exit_code, parse_workers, workers_from_env};
 
 mod terminal;
@@ -39,10 +40,10 @@ enum Command {
     /// Check a file and run it if there are no errors (`eml FILE` does the same); the ARGS after FILE go to the script
     #[command(override_usage = "eml run [OPTIONS] <FILE> [ARGS]...")]
     Run {
-        /// Detect reference-count leaks and use-after-free
+        /// Compile in debug mode: check the heap for reference-count leaks and use-after-free, and print a backtrace with an uncaught runtime error (slower)
         #[arg(long)]
-        debug_heap: bool,
-        /// Run in checked mode and print the run's counters on stderr after it finishes
+        debug: bool,
+        /// Run in debug mode and print the run's counters on stderr after it finishes
         #[arg(long)]
         stats: bool,
         /// Check, compile and load the program, then exit with 0 without running `main` (not with `--stats`)
@@ -57,8 +58,8 @@ enum Command {
         /// The backend that `std.Gui` opens windows with: `native`, or `stub`, which opens nothing and sends one close request to each window it shows (default: `EML_GUI`, else native)
         #[arg(long, value_name = "native|stub", value_parser = parse_gui)]
         gui: Option<GuiChoice>,
-        /// Record a time profile of the run into FILE (needs the profiling build of eml; not with `--debug-heap` or `--stats`)
-        #[arg(long, value_name = "FILE", conflicts_with_all = ["debug_heap", "stats"])]
+        /// Record a time profile of the run into FILE (needs the profiling build of eml; not with `--debug` or `--stats`)
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["debug", "stats"])]
         prof: Option<PathBuf>,
         /// How many samples a second `--prof` takes of each running worker: 1 to 1000 (default: 1000)
         #[arg(long, value_name = "N", requires = "prof", value_parser = clap::value_parser!(u32).range(1..=i64::from(eml_prof::MAX_HZ)))]
@@ -97,9 +98,9 @@ enum Command {
     },
     /// Start an interactive session
     Repl {
-        /// Detect reference-count leaks and use-after-free
+        /// Compile in debug mode: check the heap for reference-count leaks and use-after-free, and print a backtrace with an uncaught runtime error (slower)
         #[arg(long)]
-        debug_heap: bool,
+        debug: bool,
         /// Open VALUE in place of the library written as KEY in a `link` item (repeatable)
         #[arg(long = "link", value_name = "KEY=VALUE", value_parser = parse_link)]
         link: Vec<(String, String)>,
@@ -249,11 +250,22 @@ fn main() -> ExitCode {
             }
         }),
         Command::Repl {
-            debug_heap,
+            debug,
             link,
             manifest,
             file,
-        } => match on_the_run_thread(|| terminal::run(debug_heap, link, manifest, file)) {
+        } => match on_the_run_thread(|| {
+            terminal::run(
+                if debug {
+                    CompileMode::Debug
+                } else {
+                    CompileMode::Release
+                },
+                link,
+                manifest,
+                file,
+            )
+        }) {
             Ok(code) => code,
             Err(error) => {
                 eprintln!("error: cannot start the run's thread: {error}");
@@ -261,7 +273,7 @@ fn main() -> ExitCode {
             }
         },
         Command::Run {
-            debug_heap,
+            debug,
             stats,
             load_only,
             workers,
@@ -315,7 +327,11 @@ fn main() -> ExitCode {
             };
             let config = process
                 .config()
-                .with_debug_heap(debug_heap || stats)
+                .with_mode(if debug || stats {
+                    CompileMode::Debug
+                } else {
+                    CompileMode::Release
+                })
                 .with_load_only(load_only);
             #[cfg(feature = "gui")]
             let config = config.with_main_park(process.gui_park(backend(gui)));
@@ -366,6 +382,13 @@ fn main() -> ExitCode {
                 print_stats(finished);
             }
             let code = exit_code(&result);
+            // バックトレースを解けるのはエンジンだけなので、誤りの後の塊は配布するアプリと分け合う`exit_code`でなく
+            // ここで書く (docs/spec/scheduler.mdの「誤り、止めること、終わり」)
+            if let Err(error) = &result
+                && let Some(trace) = error.backtrace()
+            {
+                eprintln!("backtrace:\n{trace}");
+            }
             // プロファイルを書けなかったことは、runがほかの理由で失敗していないときだけ終了コードにする
             // (docs/spec/profile.mdの「コマンド」)
             match written {
@@ -542,9 +565,9 @@ fn with_run(mut argv: Vec<OsString>) -> Vec<OsString> {
     argv
 }
 
-/// `run` のファイルより後ろの引数を clap に渡さずに切り離す (docs/spec/stdlib.md の「起動」)。clap に読ませると、ファイルの直後の
-/// `--debug-heap` や `--help` や `--` をスクリプトの引数にできない。ファイルは `run` の後の、値を取るフラグの値でない、`-` で
-/// 始まらない最初の引数である。値を取るフラグと同じ引数は次の引数も取り、`--workers=2` のような引数は自分だけを取る。
+/// `run`のファイルより後ろの引数をclapに渡さずに切り離す (docs/spec/stdlib.mdの「起動」)。clapに読ませると、ファイルの直後の
+/// `--debug`や`--help`や`--`をスクリプトの引数にできない。ファイルは`run`の後の、値を取るフラグの値でない、`-`で
+/// 始まらない最初の引数である。値を取るフラグと同じ引数は次の引数も取り、`--workers=2`のような引数は自分だけを取る。
 fn split_script_args(mut argv: Vec<OsString>) -> (Vec<OsString>, Vec<OsString>) {
     if argv.get(1).is_none_or(|command| command != "run") {
         return (argv, Vec::new());

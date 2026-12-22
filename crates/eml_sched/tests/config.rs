@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use eml_heap::Fault;
 use eml_io::Clock;
-use eml_sched::config::{Finished, RunConfig, RunStats, Sched};
+use eml_sched::config::{CompileMode, Finished, RunConfig, RunStats, Sched};
 use eml_sched::error::{RunFault, RuntimeError};
 use eml_sched::park::ParkFactory;
 use eml_sched::{Control, Limits, Stop};
@@ -40,7 +40,7 @@ fn a_park_factory_moves() {
 #[test]
 fn the_default_config_is_fast_with_a_fresh_unbounded_control() {
     let config = RunConfig::new(Clock::virtual_time());
-    assert!(!config.debug_heap);
+    assert_eq!(config.mode, CompileMode::Release);
     assert_eq!(config.control.limits(), Limits::default());
     assert_eq!(config.control.stop_bits(), 0);
     assert_eq!(config.control.bytes(), 0);
@@ -51,18 +51,30 @@ fn the_default_config_is_fast_with_a_fresh_unbounded_control() {
 }
 
 #[test]
-fn with_debug_heap_sets_the_flag() {
-    assert!(
-        RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(true)
-            .debug_heap
+fn with_mode_sets_the_mode() {
+    let debug = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
+    assert_eq!(debug.mode, CompileMode::Debug);
+    assert_eq!(
+        debug.with_mode(CompileMode::Release).mode,
+        CompileMode::Release
     );
-    assert!(
-        !RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(true)
-            .with_debug_heap(false)
-            .debug_heap
-    );
+}
+
+#[test]
+fn builds_origins_follows_the_mode_and_the_request() {
+    for origins in [false, true] {
+        let config = RunConfig::new(Clock::virtual_time()).with_origins(origins);
+        assert!(
+            config
+                .clone()
+                .with_mode(CompileMode::Debug)
+                .builds_origins()
+        );
+        assert_eq!(
+            config.with_mode(CompileMode::Release).builds_origins(),
+            origins
+        );
+    }
 }
 
 #[test]
@@ -100,10 +112,10 @@ fn with_control_replaces_the_control() {
 /// runごとに新しい設定を作るのはこのためである。
 #[test]
 fn a_cloned_config_shares_its_control() {
-    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
     let copy = config.clone();
     assert!(Arc::ptr_eq(&config.control, &copy.control));
-    assert!(copy.debug_heap);
+    assert_eq!(copy.mode, CompileMode::Debug);
     config.control.interrupt();
     assert_eq!(
         copy.control.stop_bits() & Control::INTERRUPT,
@@ -116,6 +128,7 @@ fn fault(fault: RunFault) -> RuntimeError {
         fault,
         function: "f".to_string(),
         at: None,
+        trace: None,
     }
 }
 

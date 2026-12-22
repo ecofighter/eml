@@ -13,6 +13,9 @@ input_file: crates/eml_cli/tests/repl/io/stdout_after_error.repl
 > boom 0
 runtime error: division by zero
   at <input 2>:4:40
+backtrace:
+  at boom (<input 2>:4:40)
+  at input$3 (<input 3>:1:1)
 > Stdout.close (Stdout.write_line "reopened" (Stdout.open ()))
 reopened
 --- close ---

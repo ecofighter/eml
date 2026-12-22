@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/std/std_test_uncaught.em
 ---
 --- stdout ---
@@ -9,3 +9,10 @@ FAIL fails: first
 --- runtime error ---
 panicked: boom
   at run-fail/std/std_test_uncaught.em:8:36
+--- backtrace ---
+  at main.<fn> (run-fail/std/std_test_uncaught.em:8:36)
+  at std.Test.run_one.<fn> (<std>/Test.em:73:51)
+  at std.Test.run_one (<std>/Test.em:75:9)
+  at std.Test.run.go (<std>/Test.em:93:23)
+  at std.Test.run (<std>/Test.em:94:16)
+  at main (run-fail/std/std_test_uncaught.em:6:3)

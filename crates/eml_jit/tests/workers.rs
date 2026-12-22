@@ -5,6 +5,7 @@
 //! (docs/implementation/testing.mdの「ネイティブのコードの検証」)。`fatal::`は、子の誤りの規則
 //! (docs/spec/stdlib.mdの「`std.Par`」) をネイティブのコードの値で確かめる。JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
+use eml_runtime::CompileMode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -51,7 +52,7 @@ fn run_program(
     let host = capture();
     let out = host.output();
     let config = RunConfig::new(Clock::virtual_time())
-        .with_debug_heap(true)
+        .with_mode(CompileMode::Debug)
         .with_control(control);
     let result = execute(program, &Linked::default(), &config, host.into_ref());
     (out.contents(), result)
@@ -64,7 +65,7 @@ fn interrupted(src: &str, config: impl FnOnce(RunConfig) -> RunConfig) {
     let control = limits(2);
     let config = config(
         RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(true)
+            .with_mode(CompileMode::Debug)
             .with_control(Arc::clone(&control)),
     );
     let interrupter = std::thread::spawn(move || {
@@ -401,7 +402,7 @@ main () =
     let host = capture();
     let out = host.output();
     let config = RunConfig::new(Clock::real())
-        .with_debug_heap(true)
+        .with_mode(CompileMode::Debug)
         .with_sched(Sched::InOrder)
         .with_control(limits(2));
     let result = execute(
@@ -874,11 +875,11 @@ main () =
         );
         let program =
             eml_test_support::lir(&source("Array.length (Array.make 9223372036854775807 0)"));
-        for debug_heap in [true, false] {
+        for mode in [CompileMode::Debug, CompileMode::Release] {
             let control = limits(2);
             let host = capture();
             let config = RunConfig::new(Clock::virtual_time())
-                .with_debug_heap(debug_heap)
+                .with_mode(mode)
                 .with_control(Arc::clone(&control));
             let result = watched(&control, || {
                 execute(&program, &Linked::default(), &config, host.into_ref())
@@ -886,7 +887,7 @@ main () =
             let error = result.map(|_| ()).expect_err("the run fails").to_string();
             assert!(
                 error == panicked || error.starts_with("the memory limit is exceeded\n"),
-                "{debug_heap}: {error}"
+                "{mode:?}: {error}"
             );
         }
     }
@@ -930,6 +931,7 @@ fn twice(p.0: unit) -> tobj {
                 fault: RunFault::Extern(Fault::Heap(HeapError::UseAfterFree)),
                 function: "<native code>".to_string(),
                 at: None,
+                trace: None,
             })
         );
     }
@@ -953,7 +955,7 @@ main () =
         let program = eml_test_support::lir(src);
         for workers in [1, 2] {
             let config = RunConfig::new(Clock::virtual_time())
-                .with_debug_heap(true)
+                .with_mode(CompileMode::Debug)
                 .with_control(limits(workers));
             let (out, result) = run_shallow(&program, &config);
             assert_eq!(out, "before\n", "{workers}");
@@ -981,17 +983,17 @@ main () =
 "
             );
             let program = eml_test_support::lir(&src);
-            for debug_heap in [true, false] {
+            for mode in [CompileMode::Debug, CompileMode::Release] {
                 let control = limits(2);
                 let config = RunConfig::new(Clock::virtual_time())
-                    .with_debug_heap(debug_heap)
+                    .with_mode(mode)
                     .with_control(Arc::clone(&control));
                 let (out, result) = watched(&control, || run_shallow(&program, &config));
-                assert_eq!(out, "", "{left}, {right}, {debug_heap}");
+                assert_eq!(out, "", "{left}, {right}, {mode:?}");
                 assert_eq!(
                     result.map(|_| ()).map_err(|error| error.to_string()),
                     Err(depth_limit("deep")),
-                    "{left}, {right}, {debug_heap}"
+                    "{left}, {right}, {mode:?}"
                 );
             }
         }
@@ -1097,7 +1099,7 @@ b2:
                 entered: AtomicBool::new(false),
             });
             let config = RunConfig::new(Clock::virtual_time())
-                .with_debug_heap(true)
+                .with_mode(CompileMode::Debug)
                 .with_control(control);
             let options = Options {
                 stack: SHALLOW_STACK,
@@ -1158,7 +1160,7 @@ main () =
         let host = capture();
         let out = host.output();
         let config = RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(true)
+            .with_mode(CompileMode::Debug)
             .with_control(limits(2));
         let finished = execute(&program, &linked_all(&program), &config, host.into_ref())
             .unwrap_or_else(|error| panic!("{error}"));

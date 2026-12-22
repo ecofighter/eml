@@ -97,6 +97,7 @@ fn build(program: &Trusted, keep_clif: bool) -> Result<Listing, BuildError> {
     let lowering = Lowering {
         checked: false,
         origins: false,
+        compare: false,
         keep_clif,
         imports: Imports::Linked,
     };

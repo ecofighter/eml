@@ -2,6 +2,7 @@
 //! 呼び出しのないアトミックな命令1つである。検査モードのコードは、ほかの呼ぶ行と同じくエントリを1回呼び、アトミックな
 //! 命令を持たない。コンパイルしたコードを、`eml_x_AtomicNew`のエントリが作った語で動かすテストもここに置く。
 #![cfg(not(miri))]
+use eml_runtime::CompileMode;
 use std::sync::Arc;
 
 use eml_heap::{Control, Ctx, Fast, Limits};
@@ -413,6 +414,6 @@ fn the_rows_run_on_a_word_of_new() {
     runs_on("fast", &RunConfig::new(Clock::virtual_time()));
     runs_on(
         "checked",
-        &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+        &RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug),
     );
 }

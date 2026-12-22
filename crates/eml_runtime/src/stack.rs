@@ -202,6 +202,7 @@ pub(crate) mod tests {
                 fault: RunFault::Internal(TOO_SMALL),
                 function: NATIVE_CODE.to_string(),
                 at: None,
+                trace: None,
             })
         );
     }
@@ -266,6 +267,7 @@ pub(crate) mod tests {
                 fault: RunFault::Internal(TOO_SMALL),
                 function: NATIVE_CODE.to_string(),
                 at: None,
+                trace: None,
             })
         );
     }

@@ -6,9 +6,13 @@ input_file: crates/eml_cli/tests/repl/errors/runtime.repl
 > 10 / 0
 runtime error: division by zero
   at <input 1>:1:4
+backtrace:
+  at input$1 (<input 1>:1:4)
 > let x = 1 / 0
 runtime error: division by zero
   at <input 2>:1:11
+backtrace:
+  at input$2 (<input 2>:1:11)
 > x
 E1001 <input 3> 1:1 cannot find value `x`
   <input 3> 1:1 not found in this scope
@@ -29,6 +33,9 @@ E1001 <input 3> 1:1 cannot find value `x`
 > check (build 3 []) 0
 runtime error: division by zero
   at <input 8>:2:18
+backtrace:
+  at check (<input 8>:2:18)
+  at input$9 (<input 9>:1:1)
 > check (build 3 []) 50
 5
 --- close ---

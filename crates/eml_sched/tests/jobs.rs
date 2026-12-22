@@ -276,7 +276,7 @@ fn a_job_cell_keeps_a_panic_end() {
                         .unwrap();
                     let job = submitted.lock().unwrap().job();
                     match take_whole_end(core, ctx, entry.cell, job) {
-                        End::Panic { message, at } => {
+                        End::Panic { message, at, .. } => {
                             // SAFETY: メッセージの語はこのタスクのIDの下に戻り、この項がその1つの参照を持つ。
                             unsafe { ctx.heap_mut().decref(message) }.unwrap();
                             seen.lock().unwrap().push(("panic", at, wake));
@@ -296,6 +296,7 @@ fn a_job_cell_keeps_a_panic_end() {
                 core.set_end(End::Panic {
                     message,
                     at: Some(at),
+                    trace: None,
                 });
                 inside.open();
             }

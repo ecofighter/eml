@@ -10,6 +10,8 @@ input_file: crates/eml_cli/tests/repl/std/string_truncate.repl
 > String.truncate 2 s
 runtime error: string slice 0..2 is not on a character boundary
   at <input 4>:1:1
+backtrace:
+  at input$4 (<input 4>:1:1)
 > s
 "a日b"
 > let t = String.push 'x' (String.truncate 1 s)

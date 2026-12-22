@@ -183,18 +183,8 @@ impl Rows {
         if let Some(&index) = self.by_source.get(&key) {
             return index;
         }
-        let name = &source.name;
-        let name = match &source.kind {
-            SourceKind::Function | SourceKind::Generated => name.to_string(),
-            SourceKind::Local(local) => format!("{name}.{local}"),
-            SourceKind::Lambda => format!("{name}.<fn>"),
-            SourceKind::Handle => format!("{name}.<handle>"),
-            SourceKind::Clause(op) => format!("{name}.<{op}>"),
-            SourceKind::Return => format!("{name}.<return>"),
-            SourceKind::Guard => format!("{name}.<guard>"),
-        };
-        // 利用者のフレームかは、`std`と種類だけで決める (docs/spec/profile.mdの「道具の表示」)
-        let user = !source.std && source.kind != SourceKind::Generated;
+        let name = source.frame_name();
+        let user = source.is_user();
         self.functions.push(FnRow { name, user, load });
         self.by_source.insert(key, self.functions.len() - 1);
         self.functions.len() - 1

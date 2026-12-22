@@ -4,6 +4,7 @@ mod api;
 mod append;
 mod apply;
 mod atomic;
+mod backtrace;
 mod bridge;
 mod c;
 mod calls;

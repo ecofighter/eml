@@ -6,7 +6,7 @@
 
 ## コマンドライン
 
-- `eml repl [--manifest PATH|none] [--debug-heap] [--link KEY=VALUE]... [file]`でセッションを始める。`--link`は「C の関数」にある。`--debug-heap`は`eml run`と同じく検査モードにする。スケジュールの方針も`eml run`と同じで、いつも`InOrder`である。`file`を渡すと、最初に`:load file`と同じことをする。ただし`file`を読めないときと、そのパッケージに誤りがあるとき (「ファイルの読み込み」の手順2と3) は、`eml run`と同じく使い方の誤り (`error: `で始まる行、終了コード2) にする
+- `eml repl [--manifest PATH|none] [--debug] [--link KEY=VALUE]... [file]`でセッションを始める。`--link`は「C の関数」にある。`--debug`は`eml run`と同じくdebugモードにする。スケジュールの方針も`eml run`と同じで、いつも`InOrder`である。`file`を渡すと、最初に`:load file`と同じことをする。ただし`file`を読めないときと、そのパッケージに誤りがあるとき (「ファイルの読み込み」の手順2と3) は、`eml run`と同じく使い方の誤り (`error: `で始まる行、終了コード2) にする
 - `--manifest`は`eml run`と同じく、ファイルのパッケージの探し方を上書きする ([モジュールと名前解決](modules.md)の「manifestの探し方」)。起動時の`file`にも、後の`:load`と`:reload`のファイルにも効く。ファイルのないセッション (`file`のない起動と、引数のない`:load`) では、`--manifest PATH`ならそのパッケージを根にし、入力は根のライブラリのモジュールを前置きなしで、依存のモジュールをキーで読む。`--manifest`がないときと`none`のときは、作業ディレクトリを名無しの根のライブラリにし、上へmanifestを探さない。起動時の`--manifest PATH`のmanifestに誤りがあれば、使い方の誤り (終了コード2) にする
 - `eml repl`は`--workers`を持たず、渡すと使い方の誤り (終了コード2) である。REPLの`Limits::workers`は1で、`par`の子はほかのworkerに置かない ([スケジューラ](scheduler.md)の「runの手順」)
 - `eml repl`は本物の時計で動く。テストのハーネスが仮想の時計で作るセッション (REPLのトランスクリプト) では、仮想の時計の時刻はセッションの間は入力をまたいで続く。時計はセッションが持つので、`:load`で新しいセッションを作ると0に戻る。タイマーは入力ごとのrunのものなので、入力をまたいで残らない ([I/O](io.md)の「時計とdriver」)
@@ -131,11 +131,11 @@ println "hi" : Unit
 |---|---|
 | 診断 | 標準エラーに書く。`Repl::eval` は実行の後で診断を返すので、その入力で初めて読んだファイルの警告は、入力の出力の後に出る |
 | `Empty`、`Accepted`、`Rejected` | 診断のほかに書くものはない。式の入力の値は、`Repl` が整形して Host の標準出力に書き、書き出す (下の「値の書き方」) |
-| `Failed` | 割り込みで止まったなら `interrupted`、ほかは `runtime error: {error}` を標準エラーに書く。位置があれば `  at path:line:column` が続く |
+| `Failed` | 割り込みで止まったなら`interrupted`、ほかは`runtime error: {error}`を標準エラーに書く。位置があれば`  at path:line:column`が続く。debugモードで誤りがバックトレースを持てば、その後に`backtrace:`の行とバックトレースの行が続く ([ネイティブの実行系](native.md)の「バックトレース」) |
 | `Interrupted` | 標準エラーに `interrupted` を書く |
 | `Exited(n)` | 標準エラーに `exited with code n` を書き、次の入力へ進む (「割り込みと実行時エラー」) |
 | `Unlinked` | 標準エラーに `link error: {error}` を書く (「C の関数」) |
-| `Broken` | 標準エラーに `runtime error: {error}` を書き、`close` を呼ばずに終了コード 1 で終わる。後の入力はどれも実行できないためである |
+| `Broken` | 標準エラーに`runtime error: {error}`を書き、`Failed`と同じくバックトレースの塊を続けて、`close`を呼ばずに終了コード1で終わる。後の入力はどれも実行できないためである |
 
 - 割り込みは、止まった所によらず`interrupted`と書く。実行系の中で止まったときの関数の名前 (`entry$`や`f@[Int]`) は、利用者が書いた名前でないので見せない
 - 実行系は実行の終わりに、誤りのときも入力の出力を書き出す。式の入力の値は、`Repl`がその後にHostに書いて書き出す。どちらも次のプロンプトと`:type`の出力より前に見え、値は入力の出力の後に出る

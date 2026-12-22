@@ -151,7 +151,7 @@ SIGPROFのハンドラ`eml_prof_on_sigprof`は、最初の`Recording::start`で�
 |---|---|
 | 既定のビルドの`--prof` | 2 |
 | プロファイル用のビルドで、samplerのないtarget (Windowsなど、`Refused::Unsupported`) | 2 |
-| `--prof`と`--debug-heap`、`--prof`と`--stats` (どちらも検査モードで動かすが、採取するのは速いモードのコードである) | 2 |
+| `--prof`と`--debug`、`--prof`と`--stats` (どちらもdebugモードで動かすが、採取するのはreleaseモードのコードである) | 2 |
 | `--prof`のない`--prof-hz`、範囲の外の`--prof-hz` | 2 |
 | `FILE`を作れない | 2 |
 | SIGPROFにほかのハンドラがある (`Refused::Owned`) | 2 |
@@ -198,7 +198,7 @@ SIGPROFのハンドラ`eml_prof_on_sigprof`は、最初の`Recording::start`で�
   - `Callee::Entry(symbol)`は、`symbol [class]`のフレームを1つ足し、より深いランタイムのフレームをそこに畳む。`class`は`Load`の記録のエントリの行の`Class`の名前である。関数、行、役割の表では、その時間は呼び出し点の役割でのemlのフレームの自分の時間になる。`--split`は、関数の下にエントリも並べる
   - `Callee::C(name)`は、`name [C]`のフレームを1つ足し、Cのライブラリの中のフレームをそこに畳む
   - `Callee::Helper(name)` (`eml$raise`の呼び出し) はフレームを足さない。補助の関数とそれが呼ぶものの時間は、呼び出し点の役割 (`Check`) での自分の時間で、`glue`ではない
-- フレームの名前は、ソースの名前に、ソースの種類で決まる後ろを足したものである。`function`と`generated`は足さず、`local`は`.`と局所の関数の名前、`lambda`は`.<fn>`、`handle`は`.<handle>`、`clause`は`.<エフェクト.操作>`、`return`は`.<return>`、`guard`は`.<guard>`を足す
+- フレームの名前は、ソースの名前に、ソースの種類で決まる後ろを足したものである。`function`と`generated`は足さず、`local`は`.`と局所の関数の名前、`lambda`は`.<fn>`、`handle`は`.<handle>`、`clause`は`.<エフェクト.操作>`、`return`は`.<return>`、`guard`は`.<guard>`を足す。この付け方と下の利用者のフレームの決め方は、`Source::frame_name`と`Source::is_user`にあり、バックトレースも同じものを使う ([ネイティブの実行系](native.md)の「バックトレース」)
 - 末尾呼び出しは物理的なスタックのまま見せる。末尾で呼ばれた関数は、呼んだ関数を呼んだ関数のすぐ上に現れる
 - `--user`では、`std`が偽で種類が`Generated`でないソースが利用者のフレームである。採取は最も内側の利用者のフレームに付き、それがない採取は`[no user frame]`の行に付く。読むのはこの2つの欄だけである
 

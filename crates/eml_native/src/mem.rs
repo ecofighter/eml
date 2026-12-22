@@ -135,6 +135,12 @@ pub fn load_out(b: &mut FunctionBuilder, slot: StackSlot, index: usize) -> Value
     b.ins().stack_load(types::I64, types::I64, slot, offset)
 }
 
+/// `out_words`の領域の`index`番目の語に`value`を書く。CLIFでは、領域のアドレスの`stack_addr`と`store`に下りる。
+pub fn store_out(b: &mut FunctionBuilder, slot: StackSlot, index: usize, value: Value) {
+    let offset = i32::try_from(index * layout::WORD_BYTES).expect("an out area fits in 2 GiB");
+    b.ins().stack_store(types::I64, value, slot, offset);
+}
+
 /// 物体`obj`が`BigInt`なら0でない。ダミーは`BigInt`で、構造体の箱はいつも`Data`なので、構造体の箱を受ける所ではこれで
 /// ダミーを見分ける (docs/spec/object-model.md の「ダミーの値」)。
 pub fn is_big_int(b: &mut FunctionBuilder, obj: Value) -> Value {

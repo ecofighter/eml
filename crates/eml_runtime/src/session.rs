@@ -441,6 +441,7 @@ mod tests {
             fault,
             function: "f".to_string(),
             at: None,
+            trace: None,
         }
     }
 
@@ -496,6 +497,7 @@ mod tests {
     /// 時計を受け継ぐことのテスト。`eml_enter`を通るので、Miriでは流さない。
     #[cfg(not(miri))]
     mod carried {
+        use crate::CompileMode;
         use eml_heap::{Buffering, Checked, Fast, StdHost, Word};
         use eml_io::Timebase;
         use eml_sched::driver::RunClock;
@@ -534,11 +536,11 @@ mod tests {
         /// 流す。
         #[test]
         fn a_session_carries_its_clock_across_runs() {
-            carries::<Checked>(true);
-            carries::<Fast>(false);
+            carries::<Checked>(CompileMode::Debug);
+            carries::<Fast>(CompileMode::Release);
         }
 
-        fn carries<M: Engine>(debug_heap: bool) {
+        fn carries<M: Engine>(mode: CompileMode) {
             std::thread::scope(|scope| {
                 std::thread::Builder::new()
                     .stack_size(16 << 20)
@@ -549,8 +551,7 @@ mod tests {
                             std::path::PathBuf::new(),
                             Buffering::Block,
                         )));
-                        let config =
-                            RunConfig::new(Clock::virtual_time()).with_debug_heap(debug_heap);
+                        let config = RunConfig::new(Clock::virtual_time()).with_mode(mode);
                         let mut session = Session::<M>::new(&config, host.clone());
                         let first = clock(&session);
                         let mut made = first.driver(None).expect("the test driver is made");
@@ -598,6 +599,7 @@ mod tests {
     mod fatal {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
+        use crate::CompileMode;
         use eml_heap::{Buffering, Checked, Fast, StdHost, Word};
 
         use super::*;
@@ -631,18 +633,17 @@ mod tests {
         /// 16 MiBのスレッドで、2つのモードで流す。
         #[test]
         fn a_panic_on_worker_0_leaks_the_heap() {
-            leaks::<Checked>(true);
-            leaks::<Fast>(false);
+            leaks::<Checked>(CompileMode::Debug);
+            leaks::<Fast>(CompileMode::Release);
         }
 
-        fn leaks<M: Engine>(debug_heap: bool) {
+        fn leaks<M: Engine>(mode: CompileMode) {
             std::thread::scope(|scope| {
                 std::thread::Builder::new()
                     .stack_size(16 << 20)
                     .spawn_scoped(scope, || {
                         let host = sink();
-                        let config =
-                            RunConfig::new(Clock::virtual_time()).with_debug_heap(debug_heap);
+                        let config = RunConfig::new(Clock::virtual_time()).with_mode(mode);
                         let mut session = Session::<M>::new(&config, host.clone());
                         let drops = Arc::new(AtomicUsize::new(0));
                         let ctx = session.ctx.as_mut().unwrap();

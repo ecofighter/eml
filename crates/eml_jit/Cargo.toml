@@ -13,7 +13,7 @@ doctest = false
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(eml_prof)'] }
 
-# JITのホストである。workspaceのcrateではeml_native、eml_runtime、eml_lir、eml_cabi、eml_externに依存する
+# JITのホストである。workspaceのcrateではeml_native、eml_runtime、eml_sched、eml_lir、eml_cabi、eml_externに依存する
 # (docs/implementation/architecture.mdの「crateの依存関係」)
 [dependencies]
 eml_extern.workspace = true
@@ -21,6 +21,7 @@ eml_cabi.workspace = true
 eml_lir.workspace = true
 eml_native.workspace = true
 eml_runtime.workspace = true
+eml_sched.workspace = true
 cranelift-codegen.workspace = true
 cranelift-jit.workspace = true
 cranelift-module.workspace = true
@@ -33,7 +34,6 @@ eml_gui.workspace = true
 eml_heap.workspace = true
 eml_io.workspace = true
 eml_runtime = { workspace = true, features = ["gui"] }
-eml_sched.workspace = true
 eml_test_support = { workspace = true, features = ["run"] }
 insta.workspace = true
 

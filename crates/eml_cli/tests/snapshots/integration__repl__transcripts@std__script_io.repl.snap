@@ -10,6 +10,9 @@ input_file: crates/eml_cli/tests/repl/std/script_io.repl
 > Stdin.read_text ()
 runtime error: cannot read the standard input: not available
   at <std>/Stdin.em:17:19
+backtrace:
+  at std.Stdin.read_text (<std>/Stdin.em:17:19)
+  at input$4 (<input 4>:1:1)  <- nearest user frame
 > Stdin.open ()
 E2016 <input 5> 1:1 this input leaves a value of the linear type `Stdin`
   <input 5> 1:1 a linear value

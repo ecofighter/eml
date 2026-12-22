@@ -1153,6 +1153,7 @@ mod tests {
                 fault: RunFault::Internal("applying a value that is not a function"),
                 function: NATIVE_CODE.to_string(),
                 at: None,
+                trace: None,
             })
         }
 
@@ -1381,6 +1382,7 @@ mod tests {
                     ),
                     function: NATIVE_CODE.to_string(),
                     at: None,
+                    trace: None,
                 })
             );
         }

@@ -490,8 +490,9 @@ rows! {
         // SAFETY: `TaskCx`の約束による
         match unsafe { take_job(cx, j) }? {
             End::Value(word) => Ok(word),
-            // `message`は`take_job`が今のIDの局所の値に戻した語で、行がその参照を1つ持ち、`aside`へ渡す
-            End::Panic { message, at } => Err(Aside::Carried { message, at }),
+            // `message`は`take_job`が今のIDの局所の値に戻した語で、行がその参照を1つ持ち、`aside`へ渡す。仕事の
+            // バックトレースは捨てる (docs/spec/native.mdの「バックトレース」)
+            End::Panic { message, at, .. } => Err(Aside::Carried { message, at }),
         }
     }
 

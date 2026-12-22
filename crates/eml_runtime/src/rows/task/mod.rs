@@ -129,7 +129,7 @@ pub(crate) unsafe fn aside<M: Mode>(
         }
         Aside::Carried { message, at } if faults => {
             // SAFETY: 呼ぶ側の約束。語の参照はworkerの構造体へ移る
-            unsafe { worker::park_carried(ctx, message, at) };
+            unsafe { worker::park_carried(ctx, message, at, None) };
             Ok(())
         }
         // SAFETY: 呼ぶ側の約束

@@ -3,6 +3,7 @@
 //! どのテストも本体を`on_run_thread`のスレッドで動かす。JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 
+use eml_runtime::CompileMode;
 use std::sync::Arc;
 use std::thread::ThreadId;
 
@@ -40,7 +41,7 @@ fn run_with(src: &str, config: RunConfig) -> Ran {
     let result = eml_jit::execute(
         &program,
         &link(&program),
-        &config.with_debug_heap(true),
+        &config.with_mode(CompileMode::Debug),
         host.host_ref(),
         options(),
     );

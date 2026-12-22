@@ -119,7 +119,7 @@ macro_rules! package_tests {
 // 検査モードで流すのは、通ったファイルのrunが普通に終わり、不変条件と漏れの検査がかかるためである。workerを2つに
 // するのは、`par`の子をほかのworkerが実際に取れるようにするためである。出力はスケジュールによらない
 package_tests! {
-    bench_compiler = "bench/compiler", flags ["--debug-heap", "--workers", "2"], groups [top], ignore [];
+    bench_compiler = "bench/compiler", flags ["--debug", "--workers", "2"], groups [top], ignore [];
 }
 
 /// 通ったテストのファイルが標準出力に書く最後の行`^test result: ok\. [0-9]+ passed; 0 failed$`の、数の前と後。

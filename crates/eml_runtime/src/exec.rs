@@ -282,8 +282,13 @@ unsafe fn opened<M: Engine>(
         limits::of_item(matches!(kind, Running::Task(_))),
     );
     // 昇格前のforkの輪は、項の始めに中身に触れずに空にする。致命的に戻った項の輪は切られたフレームを指したままなので、
-    // これが次に読まれる前の初期化を兼ねる (docs/spec/native.mdの「`par`」)
+    // これが次に読まれる前の初期化を兼ねる (docs/spec/native.mdの「`par`」)。左の子のバックトレースのスタックも同じで、
+    // 積むのは検査モードだけである (`par::Traces`の約束)
     worker.latent.reset();
+    if M::CHECKED {
+        worker.traces.clear();
+        worker.aborted = None;
+    }
     ctx.set_clock(IDLE);
     Ok(door)
 }
@@ -430,6 +435,10 @@ unsafe fn returned<M: Engine>(
     // 空にし、時計を`IDLE`に戻してから誤りで終える (docs/spec/native.mdの「`par`」)
     if worker.latent.len() != 0 {
         worker.latent.reset();
+        if M::CHECKED {
+            worker.traces.clear();
+            worker.aborted = None;
+        }
         ctx.set_clock(IDLE);
         return Err(Ended::Error(internal(
             "an item returns with a fork it did not join",
@@ -440,7 +449,12 @@ unsafe fn returned<M: Engine>(
         unsafe { par::boundary(ctx, worker) }.map_err(|f| Ended::Error(self::fault(f)))?
     } else if ctx.yielding() != 0 {
         match worker.bottom.take() {
-            Some(Bottom::Panic { fault, message, at }) => {
+            Some(Bottom::Panic {
+                fault,
+                message,
+                at,
+                trace,
+            }) => {
                 // 途中のフレームは巻き戻しで片付けてあるので、誤りを記録する前に、失敗した項の値はもう手放してある。
                 // エントリの結果は仮の値なので手放さない (docs/spec/native.mdの「実行の始めと終わり」)
                 // SAFETY: 中断の途中で、`Ctx`がevidenceの列を持つ
@@ -450,7 +464,9 @@ unsafe fn returned<M: Engine>(
                         .map_err(|e| Ended::Error(self::fault(e.into())))?;
                 }
                 // SAFETY: 呼ぶ側の約束により、メッセージの語は生きている文字列で、`take`でその参照はここへ移る
-                let error = unsafe { services::panic_error(ctx, worker, fault, message, at) };
+                let error = unsafe {
+                    services::panic_error(ctx, worker, fault, message, at, trace.map(|t| *t))
+                };
                 return Err(Ended::Error(error));
             }
             Some(Bottom::Exit(code)) => {
@@ -528,9 +544,17 @@ unsafe fn returned<M: Engine>(
             // できる。下ろしたコードがそれを守るのは、仕事の終わりが値で、退いたevidenceにしか届かないためである
             // (docs/spec/object-model.mdの「evidence の3つの物体」)。panicのメッセージは`boundary`が仕事のIDの下で
             // 取った文字列で、evidenceに届かない。項は参照を1つ核へ渡し、その後は持たない
-            // panicした仕事の結果は後始末の仮の値なので、どこにも入れない
+            // panicした仕事の結果は後始末の仮の値なので、どこにも入れない。仕事の記録は項の`eml_enter`で止まり、仕事を
+            // 出した親のフレームを持たないので、開いたまま運ぶ (docs/spec/native.mdの「バックトレース」)
             let end = match carried {
-                Some((message, at)) => End::Panic { message, at },
+                Some((message, at)) => End::Panic {
+                    message,
+                    at,
+                    trace: worker
+                        .aborted
+                        .take()
+                        .map(|trace| Box::new(trace.into_open())),
+                },
                 None => End::Value(result),
             };
             worker.core.set_end(end);
@@ -592,8 +616,13 @@ unsafe fn fatal<M: Engine>(this: *mut NativeExec<'_, M>, code: u32) -> Result<()
     let worker = unsafe { &mut *worker_of(this) };
     // 致命的な戻りはフレームを切るので、輪の記録はもう生きていない。輪を中身に触れずにここで空にし、時計を`IDLE`に
     // 戻す。切られたフレームを指すポインタが、致命的な戻りより長く残らないようにするためである
-    // (docs/spec/native.mdの「`par`」)
+    // (docs/spec/native.mdの「`par`」)。左の子のバックトレースのスタックも、切られた記録の鍵を持つので空にする
+    // (`par::Traces`の約束)
     worker.latent.reset();
+    if M::CHECKED {
+        worker.traces.clear();
+        worker.aborted = None;
+    }
     // SAFETY: 呼ぶ側の約束。この借用はこの文で終わる
     unsafe { (*ctx_of(this)).set_clock(IDLE) };
     let error = match code {
@@ -641,6 +670,7 @@ fn fault(fault: RunFault) -> RuntimeError {
         fault,
         function: NATIVE_CODE.to_string(),
         at: None,
+        trace: None,
     }
 }
 
@@ -816,6 +846,50 @@ pub(crate) mod tests {
                 }
             },
             |worker| assert_eq!(worker.bottom, None),
+        );
+    }
+
+    /// 致命的な戻りは、その場で動いた左の子のバックトレースのスタックを空にする。積んだ鍵は切られたフレームの記録を
+    /// 指すためである。項の始めも、前の項が残したものを空にする (`par::Traces`の約束)。
+    #[test]
+    fn a_fatal_return_forgets_the_left_traces() {
+        use eml_sched::error::{Slot, Trace};
+        use eml_sched::job::Root;
+
+        use super::fatal;
+        use crate::enter::FATAL_PANICKED;
+
+        let trace = || Box::new(Trace::closed(vec![Slot { ra: 0x40, times: 1 }]).unwrap());
+        on_native_exec(
+            |this, _| {
+                // SAFETY: `this`はrunのcallbackが受け取ったポインタで、エントリの代わりにテストが`fatal`と`opened`を
+                // 呼ぶ。どの借用も文の中で終わる。`FATAL_PANICKED`の`fatal`は`Ctx`を読まない。`argv`はこのフレームの語で、
+                // 根の項の`opened`はそこに書かない
+                unsafe {
+                    (*worker_of(this)).traces.push((0x100, trace()));
+                    (*worker_of(this)).aborted = Some(trace());
+                    assert!(fatal(this, FATAL_PANICKED).is_err());
+                    assert!((*worker_of(this)).traces.is_empty());
+                    assert!((*worker_of(this)).aborted.is_none());
+                    (*worker_of(this)).error = None;
+                    (*worker_of(this)).traces.push((0x100, trace()));
+                    (*worker_of(this)).aborted = Some(trace());
+                    let mut argv = [Word::UNIT; ARGV_WORDS];
+                    // 代役の`Door`は語を取らないので、根の項だけを開ける入口にする
+                    let entrances = Entrances {
+                        start: None,
+                        resume: None,
+                        resume_io: None,
+                        job: None,
+                        ..(*this).entrances
+                    };
+                    let opened = opened(this, entrances, Item::Root(Root::Main), argv.as_mut_ptr());
+                    assert!(opened.is_ok());
+                    assert!((*worker_of(this)).traces.is_empty());
+                    assert!((*worker_of(this)).aborted.is_none());
+                }
+            },
+            |worker| assert!(worker.traces.is_empty()),
         );
     }
 
@@ -1946,6 +2020,7 @@ pub(crate) mod tasks {
             fault: Fault::Engine,
             message: Some(message),
             at: None,
+            trace: None,
         });
         // SAFETY: 項の`Ctx`は中断の途中でない
         unsafe { ctx.exit_abort() }.unwrap();

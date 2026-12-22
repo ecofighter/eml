@@ -2,6 +2,7 @@
 //! 生きる。runの終わりにヒープをどうするかは1つの表が決める (docs/spec/native.mdの「セッション」)。どのテストも
 //! `on_run_thread`のスレッドで動く。JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
+use eml_runtime::CompileMode;
 use std::sync::Arc;
 
 use eml_heap::{ArithFault, Fault, HeapError};
@@ -34,7 +35,7 @@ fn entry$main() -> unit {
 /// 検査モードと速いモードの設定。設定はrunの止めるビットを持つので、テストごとに作る。
 fn configs() -> [RunConfig; 2] {
     [
-        RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+        RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug),
         RunConfig::new(Clock::virtual_time()),
     ]
 }
@@ -84,8 +85,8 @@ fn an_interrupt_set_before_a_session_run_stops_it_before_any_code() {
                 assert_eq!(
                     result.map_err(|error| error.to_string()),
                     Err("interrupted in `<native code>`".to_string()),
-                    "before: {before}, checked: {}",
-                    config.debug_heap
+                    "before: {before}, mode: {:?}",
+                    config.mode
                 );
                 assert_eq!(out.contents(), "");
                 assert!(session.is_usable());
@@ -166,7 +167,7 @@ fn f(n.0: int) -> unit {
 ",
         );
         let (mut session, loaded, _) = loaded(
-            &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+            &RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug),
             &program,
         );
         ok(session.run(loaded));
@@ -582,13 +583,13 @@ grow k s = if k == 0 then s else grow (k - 1) (s ++ s)
     on_run_thread(|| {
         for (fail, expected) in cases {
             let programs = recovery_inputs(&prefix, fail, "println x");
-            for debug_heap in [true, false] {
+            for mode in [CompileMode::Debug, CompileMode::Release] {
                 let control = Arc::new(Control::new(Limits {
                     max_bytes: 16 << 20,
                     ..Limits::default()
                 }));
                 let config = RunConfig::new(Clock::virtual_time())
-                    .with_debug_heap(debug_heap)
+                    .with_mode(mode)
                     .with_control(Arc::clone(&control));
                 let (mut session, loaded, out) = loaded(&config, &programs[0]);
                 ok(session.run(loaded));
@@ -745,7 +746,7 @@ fn third() -> unit {
     let stats = |programs: &[&Trusted]| {
         let host = capture();
         let mut session = NativeSession::new(
-            &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+            &RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug),
             host.into_ref(),
         );
         let mut last = None;
@@ -844,7 +845,7 @@ fn second() -> unit {
     on_run_thread(|| {
         let control = Arc::new(Control::new(Limits::default()));
         let config = RunConfig::new(Clock::virtual_time())
-            .with_debug_heap(true)
+            .with_mode(CompileMode::Debug)
             .with_control(Arc::clone(&control));
         let (mut session, first, _) = loaded(&config, &program(EXIT));
         let second = extend(&mut session, &quiet).unwrap();
@@ -1010,14 +1011,14 @@ fn a_par_after_a_child_error_reads_the_roots_again() {
                     Ok(())
                 ],
                 "{} {:?}",
-                config.debug_heap,
+                config.mode == CompileMode::Debug,
                 config.sched
             );
             assert_eq!(
                 out.contents(),
                 "5\n5\n",
                 "{} {:?}",
-                config.debug_heap,
+                config.mode == CompileMode::Debug,
                 config.sched
             );
             assert_eq!(session.close(Census::Check), Ok(()));
@@ -1226,7 +1227,7 @@ fn shown() -> tobj {
     ];
     on_run_thread(|| {
         for entry in entries {
-            let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+            let config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
             let (mut session, loaded, out) = loaded(&config, &program(entry));
             // SAFETY: P4を破るが、検査モードは写す前に種類を確かめて`WrongKind`で止めるので、文字列でない語を読まない
             let error = unsafe { session.run_shown(loaded, 10) }.unwrap_err();

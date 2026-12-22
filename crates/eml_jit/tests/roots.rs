@@ -4,6 +4,7 @@
 //! runの終わりに手放さないので、検査モードは根の物体を`Leak`として報告する。速いモードは`Census::Skip`で流す。
 //! JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
+use eml_runtime::CompileMode;
 use std::sync::Arc;
 
 use eml_heap::{Fault, HeapError};
@@ -103,7 +104,7 @@ fn configs(workers: usize, seat: Seat) -> [RunConfig; 2] {
         config.seat = seat;
         config
     };
-    [config().with_debug_heap(true), config()]
+    [config().with_mode(CompileMode::Debug), config()]
 }
 
 /// 速いモードのrunは根を手放さずに終わるので、censusを数えない。
@@ -126,7 +127,7 @@ fn run(program: &Trusted, config: &RunConfig) -> (String, Result<Finished, Runti
 /// 根を読めたrunの結果。検査モードは、不変条件と持ち主の検査が通った後に、根の文字列を`Leak`として報告する。
 /// 速いモードは`Ok`で終わる。
 fn assert_read(config: &RunConfig, result: &Result<Finished, RuntimeError>) {
-    if config.debug_heap {
+    if config.mode == CompileMode::Debug {
         match result {
             Err(RuntimeError::Leak(left)) => {
                 assert!(

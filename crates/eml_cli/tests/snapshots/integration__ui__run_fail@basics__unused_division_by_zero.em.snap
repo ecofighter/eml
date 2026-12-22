@@ -1,6 +1,6 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{written}\")"
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
 input_file: tests/ui/run-fail/basics/unused_division_by_zero.em
 ---
 --- stdout ---
@@ -8,3 +8,5 @@ input_file: tests/ui/run-fail/basics/unused_division_by_zero.em
 --- runtime error ---
 division by zero
   at run-fail/basics/unused_division_by_zero.em:4:18
+--- backtrace ---
+  at main (run-fail/basics/unused_division_by_zero.em:4:18)

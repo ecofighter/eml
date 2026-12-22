@@ -1,4 +1,5 @@
 //! LIRのテキストをJITのホストで動かすテストの補助 (docs/implementation/testing.mdの「ネイティブのコードの検証」)。
+use eml_runtime::CompileMode;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
@@ -130,7 +131,7 @@ pub fn clif_linked(text: &str, function: &str, linked: &Linked) -> String {
 pub fn clif_checked(text: &str, function: &str) -> String {
     let program = program(text);
     clif_with(
-        &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+        &RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug),
         text,
         function,
         &eml_test_support::link(&program),
@@ -227,7 +228,9 @@ pub fn called_in_checked(text: &str, function: &str, symbol: &str, statements: u
 }
 
 /// `twin`が比べる命令の名前。直接の呼び出しには呼ぶ先の記号を付ける。監査のエントリの呼び出しと、`eml_rt_into_token`と
-/// `eml_rt_reuse_in_place`の呼び出し (速いコードでは箱の語の計算に当たる) は除く。
+/// `eml_rt_reuse_in_place`の呼び出し (速いコードでは箱の語の計算に当たる) は除く。検査モードの`eml$raise`がフレーム
+/// ポインタを`out`に置く書き込みも、監査と同じく除く (docs/spec/native.mdの「バックトレース」)。この書き込みは
+/// `stack_addr`と`store`に下りるので、`get_frame_pointer`の値を書く`store`の行を除く。
 fn skeleton(clif: &str) -> Vec<String> {
     let mut callees = std::collections::HashMap::new();
     for line in clif.lines().map(str::trim) {
@@ -240,8 +243,23 @@ fn skeleton(clif: &str) -> Vec<String> {
             callees.insert(name.to_string(), symbol.to_string());
         }
     }
+    let frames: Vec<&str> = clif
+        .lines()
+        .map(str::trim)
+        .filter_map(|line| {
+            let (result, rest) = line.split_once(" = ")?;
+            rest.starts_with("get_frame_pointer").then_some(result)
+        })
+        .collect();
     let mut out = Vec::new();
     for line in clif.lines().map(str::trim) {
+        if line.starts_with("store")
+            && line
+                .split_whitespace()
+                .any(|word| frames.contains(&word.trim_end_matches(',')))
+        {
+            continue;
+        }
         let instruction = match line.split_once(" = ") {
             Some((results, rest)) if results.starts_with('v') => rest,
             Some(_) => continue,
@@ -376,7 +394,7 @@ fn run_stand_in<V>(
     }
 }
 
-/// `text`のプログラムを読み込んだ速いマシン。代役は`Ctx<Fast>`の上で動くので、マシンはここで`debug_heap`のない設定から
+/// `text`のプログラムを読み込んだ速いマシン。代役は`Ctx<Fast>`の上で動くので、マシンはここでdebugモードでない設定から
 /// 作り、速いコードを下ろす。
 fn loaded(text: &str) -> NativeMachine {
     let program = program(text);
@@ -487,7 +505,7 @@ pub fn agree_lowered(text: &str) {
 /// 速いモードのrunの終了コードか誤りの文を返す。
 pub fn agree_on(text: &str, host: impl Fn() -> HostRef) -> Result<Option<i64>, String> {
     let program = program(text);
-    let checked = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+    let checked = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
     let checked = execute_linked(&program, &checked, host())
         .map(|finished| finished.exit)
         .map_err(|error| error.to_string());
@@ -528,7 +546,7 @@ fn ended(program: &Trusted) -> (String, Result<Option<i64>, String>) {
 fn agree_program(program: &Trusted) {
     let checked_host = capture();
     let checked_out = checked_host.output();
-    let checked_config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+    let checked_config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
     let checked = execute_linked(program, &checked_config, checked_host.into_ref());
     let host = capture();
     let out = host.output();
@@ -583,7 +601,7 @@ pub fn unverified(text: &str) -> Trusted {
 fn run_checked(program: &Trusted) -> (String, Result<Finished, RuntimeError>) {
     let host = capture();
     let out = host.output();
-    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
     let result = execute_linked(program, &config, host.into_ref());
     (out.contents(), result)
 }
@@ -736,7 +754,7 @@ pub fn run<'a>(sources: impl Into<Sources<'a>>) -> (String, Result<(), RuntimeEr
 pub fn run_stats<'a>(sources: impl Into<Sources<'a>>) -> (String, Result<RunStats, RuntimeError>) {
     execute(
         &lir(sources),
-        &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+        &RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug),
     )
 }
 

@@ -89,7 +89,7 @@ impl Loads {
     }
 
     /// `address`をコードに含む関数の行と、それを持つ`Image`。
-    fn function(&self, address: usize) -> Option<(&FnRow, &Image)> {
+    pub(crate) fn function(&self, address: usize) -> Option<(&FnRow, &Image)> {
         self.loads.iter().find_map(|load| {
             // SAFETY: `push`の約束
             let functions = unsafe { load.image.functions.as_slice() };
@@ -159,6 +159,7 @@ impl Loads {
                 fault,
                 function: NATIVE_CODE.to_string(),
                 at: None,
+                trace: None,
             };
         };
         // SAFETY: `push`の約束
@@ -180,6 +181,7 @@ impl Loads {
             fault,
             function: name.to_string(),
             at,
+            trace: None,
         }
     }
 }
