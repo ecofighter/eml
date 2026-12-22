@@ -18,8 +18,8 @@ use rustc_hash::FxHashMap;
 use crate::origins::{self, At, Scope, ScopeId, Source, SourceId, SourceKind, Span};
 use crate::{
     Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, FloatBits, FnIdx, Immediates, Layout,
-    LayoutCtor, LayoutId, Loc, Mark, MaskItem, OpRet, OperationInfo, Prim, ReadError, Repr,
-    StructShape, Structs, VarId, VarInfo,
+    LayoutCtor, LayoutId, Loc, MAX_STRUCT_DEPTH, Mark, MaskItem, OpRet, OperationInfo, Prim,
+    ReadError, Repr, StructShape, Structs, VarId, VarInfo,
 };
 
 /// エフェクトの名前。表にない番号は`#N`で書く。誤りを含むIRも書けて、`read`が読み戻せて、verifierがその番号を
@@ -102,8 +102,8 @@ pub fn layout_text(layouts: &[Layout], id: LayoutId) -> String {
         .map_or_else(|| format!("#{}", id.0), |layout| layout.name.clone())
 }
 
-/// Reprのテキストの形。構造体は形の中身を`Vec3{float, float, float}`と書く。再帰は形の深さだけである
-/// (docs/spec/lir.mdの「構造体の形」)。
+/// Reprのテキストの形。構造体は形の中身を`Vec3{float, float, float}`と書く。再帰は形の深さだけで、深さは
+/// `MAX_STRUCT_DEPTH`で抑えられる(docs/spec/lir.mdの「構造体の形」)。
 pub fn repr_text(layouts: &[Layout], structs: &Structs, repr: Repr) -> String {
     let Repr::Struct(id) = repr else {
         return repr.name().to_string();
@@ -463,6 +463,8 @@ pub struct Reader<'t> {
     layout_ids: FxHashMap<String, LayoutId>,
     /// 読んだ構造体の形。同じ中身の形は読んだ所によらず1つの番号になる。
     structs: Structs,
+    /// 読んでいる構造体のReprの入れ子の深さ。
+    struct_depth: usize,
     effects: Vec<EffectInfo>,
     effect_ids: FxHashMap<String, u32>,
     functions: FxHashMap<String, FnIdx>,
@@ -491,6 +493,7 @@ impl<'t> Reader<'t> {
             layouts: Vec::new(),
             layout_ids: FxHashMap::default(),
             structs: Structs::default(),
+            struct_depth: 0,
             effects: Vec::new(),
             effect_ids: FxHashMap::default(),
             functions: FxHashMap::default(),
@@ -1802,10 +1805,21 @@ impl<'t> Reader<'t> {
         (named && self.peek_at(1) == Some(&Tok::Punct('{'))) || self.at_tuple_name()
     }
 
-    /// `L{repr mark, ..}`。形は読んだ順に表に入れ、同じ中身の形は同じ番号にする。
+    /// `L{repr mark, ..}`。形は読んだ順に表に入れ、同じ中身の形は同じ番号にする。深さの上限を超える入れ子は、
+    /// 中へ降りる前に断る。閉じる`}`で数えたのでは、それまでの再帰でスタックが尽きうるためである
+    /// (docs/spec/lir.mdの「構造体の形」)。
     fn struct_repr(&mut self) -> Result<Repr, ReadError> {
         let layout = self.layout_ref()?;
-        let fields = self.list('{', '}', |p| Ok((p.repr()?, p.mark()?)))?;
+        if self.struct_depth == MAX_STRUCT_DEPTH {
+            return Err(error(
+                self.line(),
+                format!("a struct repr nests more than {MAX_STRUCT_DEPTH} deep"),
+            ));
+        }
+        self.struct_depth += 1;
+        let fields = self.list('{', '}', |p| Ok((p.repr()?, p.mark()?)));
+        self.struct_depth -= 1;
+        let fields = fields?;
         Ok(Repr::Struct(
             self.structs.intern(StructShape { layout, fields }),
         ))

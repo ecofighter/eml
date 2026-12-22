@@ -62,6 +62,7 @@
 - コンストラクタが1つでフィールドを持つ `data` (レコードを含む) か、要素のあるタプルである
 - `data` は、宣言が再帰の組に入らない。自分自身を、直接か、ほかの宣言のフィールドを通して含む型は外す。`Iter` は `Option (a, Iter e a)` を通して自分を含むので外れ、融合の規則は `Iter` に当たる。タプルは宣言を持たないので、この条件は当たらない。要素が再帰する型でも、その要素は `obj` の葉になるだけである
 - 開いた後の葉の語の数が 6 (`MAX_STRUCT_WORDS`) 以下である。`unit` の葉は 0 語と数え、`unit` でない葉が1つ以上要る。上限は計測のプログラムから決めたもので、ABI から決めたものではない
+- 形の深さが16(`MAX_STRUCT_DEPTH`)以下である([LIR](lir.md)の「構造体の形」)
 - 葉に一様な位置の型変数 (`_`) と節の操作ごとの型変数 (`OpVar`) を含まない。入れ子のタプルや `data` の中の葉も数えるので、`(Int, (_, Int))` も構造体にしない。含むと、呼ぶ側の `Pair Float Int` と呼ばれる側の `Pair _ Int` で形が違い、形どうしの変換が要るためである
 - 型スキームの型変数 (具体化していない型変数) は `tobj` の葉と数える
 - `Lin` のフィールドを許す。ふるいの差の組 `(j, marks)` が `MutArray` を持つためである。構造体の値は `Lin` のまま移す
@@ -69,13 +70,13 @@
 
 構造体は flatten まで1つの変数のまま扱い、translate では葉に開かない。開くと式と pattern の結果がすべて値の並びになり、boxing が葉からまとまりを組み直すための情報を、optimize と evidence passing の間ずっと持つことになるためである。
 
-語の数か `unit` の条件だけで構造体にしない入れ子の型は、外側の型の `obj` の1語の葉になる。構造体にしない単一コンストラクタの型は、`obj` である。状態を渡す形の複製が返す組は、型を持たないので、語の数と `unit` の条件だけを当てる (下の「handler の複製」)。
+語の数、`unit`、深さの条件だけで構造体にしない入れ子の型は、外側の型の`obj`の1語の葉になる。そのため、外側の型の深さはその葉の上で1から数え直す。構造体にしない単一コンストラクタの型は、`obj`である。状態を渡す形の複製が返す組は、型を持たないので、語の数、`unit`、深さの条件だけを当てる(下の「handler の複製」)。
 
 - 構造体の型の `con` は `struct(S)` の変数を束縛する。引数は形のフィールドの Repr と比べる正確な位置で、配置の宣言した Repr とは比べない
 - 構造体の値を分けるのは、いつも `unpack` である。束縛するフィールドの Repr と印は、形のものになる。構造体の変数はタグの `switch` の scrutinee にならない
 - `with_args` の extern (`std.FileIn`、`std.Stdin`、`std.Proc` のそれぞれ5つの読み、`std.MutArray.read`、`length`、`std.MutUnboxedArray.length` と2つの `read`、`std.Async.task_cell`、`op_ready`、`job_cell`、`std.Net.op_listener`、`op_stream`、`op_outcome`、`op_done`、`local_port`、`peer_addr`、`std.Tls.pull_tls`、`read_plain`、`status`、`error_message`、`line_ready`、`take_line`) が作る組も、条件を満たせば構造体になる (下の「組を返す extern」)
 - エントリの関数`entry$<名前>`の`ret`は値1つにする。エントリの値の型が構造体なら`ret`を`obj`にし、boxの挿入が箱に入れる。実行系のエントリは値を1つだけ返すためである ([スケジューラ](scheduler.md)の「誤り、止めること、終わり」)
-- 型から決める構造体 (`StructTypes`) と、型を持たない組 (`with_args` の組と、`optimize` の状態を渡す形の複製が返す組) は、同じ語の数と `unit` の条件 (`MAX_STRUCT_WORDS`) で決める。型を持たない組の形は `tuple_struct` が作る
+- 型から決める構造体(`StructTypes`)と、型を持たない組(`with_args`の組と、`optimize`の状態を渡す形の複製が返す組)は、同じ語の数、`unit`、深さの条件(`MAX_STRUCT_WORDS`、`MAX_STRUCT_DEPTH`)で決める。型を持たない組の形は`tuple_struct`が作る
 
 ### Kind の印
 

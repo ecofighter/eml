@@ -994,7 +994,13 @@ pub struct Structs {
     /// 形ごとの葉 (`leaves`)。入れ子の形は外の形より先に登録するので、登録するときに求めておける。開くパスと
     /// translate が変数ごとに引くので、引くたびに並びを作らないためである。
     leaves: Vec<Vec<(Repr, Mark)>>,
+    /// 形ごとの深さ。`leaves`と同じく、入れ子の形が先に登録されているので登録するときに求まる。
+    depths: Vec<usize>,
 }
+
+/// 構造体の形の入れ子の深さの上限。形を作る所はこれを守り、パスとverifierの形の深さについての再帰はこれで
+/// 抑えられる(docs/spec/lir.mdの「構造体の形」)。
+pub const MAX_STRUCT_DEPTH: usize = 16;
 
 impl Structs {
     pub fn intern(&mut self, shape: StructShape) -> StructId {
@@ -1003,17 +1009,23 @@ impl Structs {
         }
         let id = StructId(self.shapes.len() as u32);
         let mut leaves = Vec::new();
+        let mut depth = 1;
         for &(repr, mark) in &shape.fields {
             match repr {
-                Repr::Struct(inner) => leaves.extend(
-                    self.leaves(inner)
-                        .iter()
-                        .map(|&(leaf, inner_mark)| (leaf, inner_mark.meet(mark))),
-                ),
+                Repr::Struct(inner) => {
+                    depth = depth.max(1 + self.depth(inner));
+                    leaves.extend(
+                        self.leaves(inner)
+                            .iter()
+                            .map(|&(leaf, inner_mark)| (leaf, inner_mark.meet(mark))),
+                    )
+                }
                 _ => leaves.push((repr, mark)),
             }
         }
+        debug_assert!(depth <= MAX_STRUCT_DEPTH, "struct shape nests {depth} deep");
         self.leaves.push(leaves);
+        self.depths.push(depth);
         self.shapes.push(shape.clone());
         self.ids.insert(shape, id);
         id
@@ -1033,6 +1045,12 @@ impl Structs {
     /// 当てたものである (docs/spec/lir.md の「構造体の形」)。
     pub fn leaves(&self, id: StructId) -> &[(Repr, Mark)] {
         &self.leaves[id.0 as usize]
+    }
+
+    /// 形の入れ子の深さ。構造体のフィールドがなければ1で、あれば構造体のフィールドの深さの最大に1を足す
+    /// (docs/spec/lir.mdの「構造体の形」)。
+    pub fn depth(&self, id: StructId) -> usize {
+        self.depths[id.0 as usize]
     }
 
     /// 開いた後の葉の語の数。`unit` の葉は語を持たないので数えない。

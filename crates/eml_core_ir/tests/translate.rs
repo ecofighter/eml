@@ -4196,6 +4196,39 @@ fn seven_words_are_not() {
     assert_eq!(repr_of(&shown, "seven", "p"), "obj");
 }
 
+/// 構造体の形は16段(`MAX_STRUCT_DEPTH`)まで入れ子にする。17段目の型は構造体にせず、外の型の1語の`obj`の葉に
+/// なり、その上で深さを1から数え直す(docs/spec/core-ir.mdの「構造体にする型」)。
+#[test]
+fn seventeen_levels_are_not() {
+    let mut text = String::new();
+    let mut value = "W1 1".to_string();
+    for level in 1..=18 {
+        let field = if level == 1 {
+            "Int".to_string()
+        } else {
+            format!("W{}", level - 1)
+        };
+        text += &format!("data W{level} = | W{level} {field}\n");
+        if level > 1 {
+            value = format!("W{level} ({value})");
+        }
+    }
+    text += &format!("\nmain : Unit -> <IO> Unit\nmain () =\n  drop ({value})\n  println \"ok\"");
+    let shown = lir_text(&text, eml_lir::Pass::Boxing);
+    let main = function(&shown, "entry$main");
+    let tail: Vec<&str> = main
+        .lines()
+        .skip_while(|line| !line.contains("con W16"))
+        .take_while(|line| !line.contains("drop"))
+        .collect();
+    insta::assert_snapshot!(tail.join("\n"), @"
+    let d.15: W16{W15{W14{W13{W12{W11{W10{W9{W8{W7{W6{W5{W4{W3{W2{W1{int}}}}}}}}}}}}}}}} = con W16 #0(d.14)
+    let d.16: obj = box d.15
+    let d.17: obj = con W17 #0(d.16)
+    let d.18: W18{obj} = con W18 #0(d.17)
+    ");
+}
+
 /// 一様な位置の型変数 (`_`) の葉を持つ型は構造体にしない。呼ぶ側と呼ばれる側で形が違い、形どうしの変換が要るため
 /// である。`depth` の `a` は多相再帰で一様な位置になる。
 #[test]

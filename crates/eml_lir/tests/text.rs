@@ -156,6 +156,36 @@ fn f(a.0: Vec3{float, float, float}, p.1: (,){int, obj lin} lin) -> Vec3{float, 
     );
 }
 
+/// `depth`段入れ子にした構造体のReprを引数に持つ関数のテキスト。
+fn nested_struct(depth: usize) -> String {
+    format!(
+        "layout A {{ A(tobj) }}\nentry f\nfn f(x.0: {}int{}) -> unit {{\n  return ()\n}}\n",
+        "A{".repeat(depth),
+        "}".repeat(depth)
+    )
+}
+
+/// 構造体のReprの入れ子は16段(`MAX_STRUCT_DEPTH`)まで読める。17段目は中へ降りる前に断るので、どれほど深い
+/// テキストもスタックを使い切らずに同じ1行の誤りになる(docs/spec/lir.mdの「読み戻し」)。
+#[test]
+fn struct_reprs_nest_at_most_sixteen_deep() {
+    let program = round_trip(&nested_struct(eml_lir::MAX_STRUCT_DEPTH));
+    let Repr::Struct(outer) = program.functions[0].vars[0].repr else {
+        panic!("expected a struct");
+    };
+    assert_eq!(program.structs.depth(outer), eml_lir::MAX_STRUCT_DEPTH);
+    for depth in [17, 20_000, 1_000_000] {
+        assert_eq!(
+            parse_error(&nested_struct(depth)),
+            ReadError {
+                line: 3,
+                message: "a struct repr nests more than 16 deep".to_string(),
+            },
+            "{depth}"
+        );
+    }
+}
+
 #[test]
 fn a_let_round_trips() {
     let program = round_trip(

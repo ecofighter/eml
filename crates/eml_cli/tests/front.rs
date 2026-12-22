@@ -625,6 +625,48 @@ mod totality {
         let _ = fs::remove_dir_all(dir);
     }
 
+    /// 構造体のReprを20,000段入れ子にしたLIRも、`run`と`build`は読めないLIRの1行で断る。読み手は深さの上限を超える
+    /// 前に断るので、スタックを使い切らない(docs/spec/lir.mdの「読み戻し」)。
+    #[test]
+    fn a_deep_struct_repr() {
+        let depth = 20_000;
+        let lir = format!(
+            "layout A {{ A(tobj) }}\nentry f\nfn f(x.0: {}int{}) -> int {{\n  return 0\n}}\n",
+            "A{".repeat(depth),
+            "}".repeat(depth)
+        );
+        let error = eml_lir::text::read(&lir).unwrap_err();
+        for command in ["run", "build"] {
+            let dir = temp_project(
+                &format!("front-deep-{command}"),
+                &[("main.em", HELLO), ("body.lir", &lir)],
+            );
+            let body = format!(
+                "printf 'eml-lir {DIGEST}\\n'\ncat \"{}\"",
+                dir.join("body.lir").display()
+            );
+            let front = fake_linker(&dir, "front", &body);
+            let runtime = fake_runtime(&dir, |text| text);
+            let output = eml_in(
+                &dir,
+                &[command, "--front", front.to_str().unwrap(), "main.em"],
+                &[("EML_RUNTIME_DIR", runtime.as_path())],
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                format!(
+                    "error: front end `{}`: its LIR does not read: {error}\n",
+                    front.display()
+                ),
+                "{command}"
+            );
+            assert!(output.stdout.is_empty(), "{command}");
+            assert_eq!(output.status.code(), Some(2), "{command}");
+            assert!(!dir.join("main").exists(), "{command}");
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+
     /// 標準入力を読む前に標準出力へ1 MiBを書くフロントエンドとも、バックエンドは行き詰まらない。バックエンドはパイプを持たないためである。
     #[test]
     fn a_mebibyte_before_reading_the_request() {
