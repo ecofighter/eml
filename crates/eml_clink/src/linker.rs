@@ -39,14 +39,14 @@ pub fn library_order(
 }
 
 /// `--link KEY=VALUE`のKEYを、プログラムが残したCの宣言の`link`の項目に書いた文字列と照らす。どのOSの項目も数える。
-/// 先に書いた誤りのKEYを`UnknownOverride`にする。書き誤ったKEYが、黙って効かないままにならないようにするためである。
+/// 合わない最初のKEYを`Err`で返す。呼び手が自分の誤りに包む。書き誤ったKEYが、黙って効かないままにならないようにするためである。
 /// 参照されないCの宣言は正規形が落とすので、その`link`の項目のKEYも誤りになる。`run`と`build`が使い、REPLは使わない
 /// (docs/spec/native.mdの「`--link`」)。
 pub fn check_override_keys(
     overrides: &[(String, String)],
     functions: &[CFunction],
     handles: &[CHandleType],
-) -> Result<(), LinkError> {
+) -> Result<(), String> {
     let written = functions
         .iter()
         .flat_map(|function| &function.links)
@@ -56,7 +56,7 @@ pub fn check_override_keys(
         .iter()
         .find(|(key, _)| !written.clone().any(|name| name == key))
     {
-        Some((key, _)) => Err(LinkError::UnknownOverride { key: key.clone() }),
+        Some((key, _)) => Err(key.clone()),
         None => Ok(()),
     }
 }

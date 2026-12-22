@@ -294,9 +294,7 @@ fn a_key_counts_only_when_a_kept_declaration_links_it() {
     ] {
         assert_eq!(
             check_override_keys(&pair(key), functions, handles),
-            Err(LinkError::UnknownOverride {
-                key: key.to_owned()
-            }),
+            Err(key.to_owned()),
             "{key}"
         );
     }
@@ -308,9 +306,7 @@ fn a_key_counts_only_when_a_kept_declaration_links_it() {
     ];
     assert_eq!(
         check_override_keys(&pairs, &functions, &handles),
-        Err(LinkError::UnknownOverride {
-            key: "second".to_owned()
-        })
+        Err("second".to_owned())
     );
     assert_eq!(check_override_keys(&[], &[], &[]), Ok(()));
 }

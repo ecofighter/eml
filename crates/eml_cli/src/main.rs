@@ -623,7 +623,8 @@ fn link_program(
     program: &eml_lir::Program,
     overrides: Vec<(String, String)>,
 ) -> Result<eml_cli::Linked, LinkError> {
-    eml_clink::check_override_keys(&overrides, &program.c_functions, &program.c_handles)?;
+    eml_clink::check_override_keys(&overrides, &program.c_functions, &program.c_handles)
+        .map_err(|key| LinkError::UnknownOverride { key })?;
     Linker::new(overrides).link(&program.c_functions, &program.c_handles)
 }
 

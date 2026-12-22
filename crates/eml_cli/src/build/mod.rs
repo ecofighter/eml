@@ -45,10 +45,7 @@ pub fn build(
 ) -> Result<(), Error> {
     let target = Target::HOST.ok_or(Error::Unsupported)?;
     eml_clink::check_override_keys(&options.links, &program.c_functions, &program.c_handles)
-        .map_err(|error| match error {
-            eml_clink::LinkError::UnknownOverride { key } => Error::UnknownLink { key },
-            other => unreachable!("check_override_keys reports only unknown keys: {other}"),
-        })?;
+        .map_err(|key| Error::UnknownLink { key })?;
     let variant = variant(options.profile, program)?;
     let runtime = Runtime::locate(variant)?;
     let output = &options.output;
