@@ -12,7 +12,7 @@
   - regalloc2の`inter_block_sources`の2乗の時間は、regalloc2の上流で直すのが根本の直し方である(助言。決めたのは利用者で、P-14)
 - 利用者が決めたこと(3.1): P-1〜P-11、P-14、P-15。P-12とP-13はP-14に置き換わった
 - bump: なし(`bootstrap/REV`はまだない)
-- 単位のコミットの上限: 46(S1が4、S2が15、S3が17、S4が10。10.2)とClose。この文書を入れる段の最初のコミットと、計画の追記と、レビューの指摘の直しのコミットは数えない。単位が分かれるときは、止めずに上限を上げる
+- 単位のコミットの上限: 48(S1が5、S2が15、S3が17、S4が11。10.2)とClose。この文書を入れる段の最初のコミットと、計画の追記と、レビューの指摘の直しのコミットは数えない。単位が分かれるときは、止めずに上限を上げる
 - 付録: `docs/plans/2026-12-22-front-stack/`。`S1.md`(深さの規則の文書、lint、深さのコーパス、伸び方の門、CI)、`S2.md`(`eml_types`の型の歩き、表示、occursの検査、Shape)、`S3.md`(幅と鎖の形、`var`、名前の表、持ち越し、`residual`、パッケージ)、`S4.md`(`eml_core_ir`、`eml_lir`、`eml_native`)、`rulings.md`(言語と仕様の規則の変更と、その文の中身)。この計画の段は1つなので、付録はCloseで消す
 
 ## 1. 目的と成功の条件
@@ -478,10 +478,12 @@ S4-5が一覧を作り、S2-7とS3-5より前に入る。後の単位は、上�
 |---|---|---|---|---|---|
 | S1-1 | lint `nix/recursion.sh`とCIの手順、深さの規則の文書 | D-1〜D-5、D-7 | 計画のコミット | なし | hard |
 | S1-2 | 深さのハーネス、上限の場合、`generators_agree` | D-7、D-8、D-23 | S1-1 | なし | standard |
+| S1-2b | 入れ子の上限のフレームを小さく(`use`の上限の場合) | D-1、D-7 | S1-2 | なし | standard |
 | S1-3 | `bench/compile.sh`の門2と門3、`cat_`の行の仕組み | D-6 | S1-2 | なし | standard |
 | S4-1 | `data`の鎖: SCCの`recursive_types`と繰り返しの`count`、CIのジョブ`scale` | D-22、D-6 | S1-3 | `cat_data_chain` | standard |
 | S4-2 | `evidence::Helpers`を再帰なしに | D-22 | S1-3 | なし | standard |
 | S4-3 | `fuse`をフレームに | D-22 | S1-3 | `cat_fuse_chain` | hard |
+| S4-3b | 埋め込みの深さの予算`MAX_INLINE_DEPTH` | D-22 | S4-3 | `cat_call_chain` | hard |
 | S4-4 | `decide`/`emit`/`guards`をIDの形に | D-5、D-22 | S1-3 | なし | hard |
 | S4-5 | LIRの上限の1つの規則と「上限」の一覧 | D-8、D-24 | S1-3 | なし | standard |
 | S3-0a | コマンドのリテラルを平らに、属性の繰り返しを1回の報告に | D-2 | S1-2 | なし | standard |
@@ -556,10 +558,12 @@ S4-5が一覧を作り、S2-7とS3-5より前に入る。後の単位は、上�
 1. 計画のコミット(`Plan front-stack`): この文書、付録、7.3のロードマップの編集
 2. S1-1
 3. S1-2(S1-1)
+3b. S1-2b(S1-2)
 4. S1-3(S1-2)
 5. S4-1(S1-3)
 6. S4-2(S1-3)
 7. S4-3(S1-3)
+7b. S4-3b(S4-3)
 8. S4-4(S1-3)
 9. S4-5(S1-3)
 10. S3-0a(S1-2)
@@ -602,7 +606,7 @@ S4-5が一覧を作り、S2-7とS3-5より前に入る。後の単位は、上�
 46. S1-4(すべて)
 47. Close(S1-4)
 
-S1-2の後、そのコミットをpushし、CIのジョブ`test`が4つのOSのどれでも通ってからS1-3を始める(付録`S1.md`のS1-2、13.のQ-11)。
+S1-2とS1-2bの後、そのコミットをpushし、CIのジョブ`test`が4つのOSのどれでも通ってからS1-3を始める(付録`S1.md`のS1-2、13.のQ-11)。
 
 区切り(CP)では、ゲートGに加えて次を流す。
 
@@ -676,4 +680,5 @@ S1-2の後、そのコミットをpushし、CIのジョブ`test`が4つのOSの�
 
 - 2026-12-23、S1-1: 最初の表に、どの単位も挙げない`open`の行が36個見つかった(S1-1の作業7.の止まる規則)。`<eml_syntax::lexer::Raw as logos::Logos>::lex::state0`〜`state34`の35行(logos 0.16.2は字句解析を互いに呼び合う状態の関数で生成し、1つのトークンの長さだけ呼び出しが深くなる。今は最適化が跳びに変えているので通るが、D-4はそれに頼ることを禁じる)と、`eml_syntax::lexer::number_kind`の1行(`u8`の接尾辞ごとに1段再帰する。`x = 1u8u8…`を100,000個つなぐと、devの`eml check`があふれて終了コード134になる)である。新しい単位S3-0bがこの36行を消す。S1-1はこれらを`open`として入れる。あわせて、S1-1の作業2.の`.ll`の扱いを変えた。cargo 1.100は`.ll`を`debug/build/<crate>/<hash>/out/`に書き、消した`.ll`は作り直さないので、スクリプトはcargoのJSONの出力からcrateのrmetaの隣の`.ll`を取り、なければ`cargo clean -p <crate>`して組み直す
 - 2026-12-23、S1-1のレビュー: (1)HIRの歩きの行(`BodyCheck::*`、`Usage::*`、`Carrying::*`、`FnLowering::*`、`BodyLowering::*`、`numbering::Walk::*`、`pretty::Printer::*`)は作業7.の文のとおり`E0013`にした。ただし、コマンドのリテラルの穴は今HIRでn段の入れ子になるので、その印はS3-0aが入るまで真でない。S3-0aは、その印を真にする単位である。完了の条件に、8,192の穴の`command_holes`が512 KiBのスレッドで通ることを加える(S3-0のコーパスの形と同じ)。(2)S2-2が消す行に`TypeKind::for_each_child`を、S2-4が消す行に`TyShape::{for_each_child, any_child}`を加える。これらは自分では再帰しない補助の関数で、再帰する呼び手(`uniform::vars_in`、`LevelWalk::ty`、`reaches_ty`、S2-1の出現の歩き)がループになると循環から外れる。S2-7が挙げる`SpecWriteFmt`の行は表にない(`Self`が`&mut`で始まるので鍵にしない)。同じ循環の`Bounded::write_fmt`の行が代わりに消える
+- 2026-12-23、S1-2: (1)REPLの場合。`Repl::eval`はネイティブのコードを走らせ、実行系は4 MiB以下のスタックの呼び手を拒む(`crates/eml_runtime/src/run.rs:43`)。上限の場合の`Repl`の入力は`Repl::type_of`で2 MiBのスレッドで流し、`depth::measure`に入れる。加えて同じ入力の`Repl::eval`を、実行系の要る大きさのスレッドで流す場合を置き、`depth::measure`からは外す(G-4のREPLの入力も同じ形にする)。(2)`use`の入れ子の上限253は、`depth::measure`でdev 1,344 KiB、release 1,440 KiBを要り、余裕の規則(1 MiB以下)を破る。E0013が抑える歩きのフレームが大きいためで(型の段の`Usage::expr_kind`が1段に1,488バイトを3つ、translateの`FnLowering::atom_here`が1,808と1,760バイト。`lower_use`は1段をBlock、Call、Lambdaの3つの節にする)、D-1には反しない。新しい単位S1-2bが重い腕を`#[inline(never)]`のメソッドに分けて小さくする。S1-2は`use`の上限の場合を入れず(D-26)、S1-2bが入れる。(3)`top_functions`は、互いに呼ばない関数を`main`から呼ぶ形にする。呼び出しの鎖`f{i} x = f{i-1} x`は、optimizeのメモリが2乗で伸びる(1,024〜8,192で31、75、236、853 MB)。`fuse`が呼ばれる関数を埋め込むたびに`origins::graft`が呼ばれる関数の位置の表を呼ぶ所の下に足すので、`f{i}`はi段の埋め込みの位置の鎖を持つ。新しい単位S4-3bが埋め込みの深さの予算を入れる。(4)`small::top_functions`は2,048で流す(devで4,096が1.15 s)。`.config/nextest.toml`に、守りの大きさと`effects_limit`と`measure`の時間の上限を足す
 
