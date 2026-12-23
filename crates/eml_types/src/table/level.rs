@@ -6,6 +6,7 @@
 use crate::kind::Span;
 use crate::walk::{PostOrder, Step, any_preorder};
 
+use super::unify::Meet;
 use super::*;
 
 /// 束縛する変数と、束縛しようとした型かrow。
@@ -126,20 +127,23 @@ impl LevelWalk<'_, '_> {
 }
 
 impl Table<'_> {
-    /// `binding`の束縛を確かめ、実際に束縛する型かrowを返す。束縛する変数が中に現れれば`Occurs`を返す。変数より
+    /// `binding`の束縛を確かめ、実際に束縛する型かrowと、定数を消したかを返す。束縛する変数が中に現れれば`Occurs`を返す。変数より
     /// 深い定数があれば、脱出を記録し、その定数を誤りの跡に置き換えて返す。定数のほかの部分は残すので、推論は続き、
-    /// 脱出の後の診断は誤りの跡からは出ない (docs/spec/types.mdの「範囲の外へ出る閉包」)。
-    pub(super) fn escape_checked(&mut self, binding: Binding) -> Result<Binding, UnifyError> {
+    /// 脱出の後の診断は誤りの跡からは出ない(docs/spec/types.mdの「範囲の外へ出る閉包」)。
+    pub(super) fn escape_checked(
+        &mut self,
+        binding: Binding,
+    ) -> Result<(Binding, Meet), UnifyError> {
         let escaped = self.check_binding(&binding)?;
         if escaped.is_empty() {
-            return Ok(binding);
+            return Ok((binding, Meet::Equal));
         }
         let scrubbed = match &binding {
             Binding::Ty(var, ty) => Binding::Ty(*var, self.scrub(*ty, &escaped)),
             Binding::Row(var, row) => Binding::Row(*var, self.scrub_row(row, &escaped)),
         };
         self.record_escapes(escaped, binding);
-        Ok(scrubbed)
+        Ok((scrubbed, Meet::Scrubbed))
     }
 
     /// `ty`の中の`tokens`を誤りの跡に置き換える。型の定数は`Error`にする。rowでは、定数を持つラベル (`var`の

@@ -1389,3 +1389,431 @@ fn a_diagnostic_export_of_a_cyclic_type_ends_with_an_error_inside() {
     // 書き出した`Rigid`と矢印だけが増え、閉路のために型を作らない
     assert_eq!(types.ids().count() - before, 2);
 }
+
+/// `bottom`を深さ`DEEP`に包む。矢印の戻り、型構成子の引数、rowのラベルの引数の辺を順に通る
+fn deep_unify_chain(table: &mut Table, bottom: Ty) -> Ty {
+    let io = table.context.externs.io;
+    let list = table.lang.list;
+    let int = table.int;
+    let mut ty = bottom;
+    for level in 0..DEEP {
+        ty = match level % 3 {
+            0 => table.function(int, Row::pure(), ty),
+            1 => table.alloc(TyShape::Con(list, vec![ty], Vec::new())),
+            _ => {
+                let labels = vec![Label {
+                    effect: io,
+                    args: vec![ty],
+                }];
+                table.function(int, Row::closed(labels), int)
+            }
+        };
+    }
+    ty
+}
+
+#[test]
+fn deep_unify_does_not_recurse() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let int = table.int;
+    let x = table.fresh_var();
+    let left = deep_unify_chain(&mut table, x);
+    let right = deep_unify_chain(&mut table, int);
+    assert_eq!(table.unify(left, right), Ok(()));
+    assert_eq!(table.resolve(x), int);
+}
+
+/// 由来を区別するための、位置だけを持つ由来。
+fn origin_at(file: eml_diagnostics::FileId, start: u32) -> Provenance {
+    Provenance::Unattributed(crate::kind::Span {
+        file,
+        range: eml_diagnostics::TextRange::new(start.into(), (start + 1).into()),
+    })
+}
+
+#[test]
+fn a_pair_unified_at_two_origins_reports_its_kind_violation_at_the_first() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let int = table.int;
+    let m = table.fresh_lin_var();
+    table.require_lin(Bound::Const(Linearity::Lin), Bound::Var(m));
+    let f = table.function_with(int, ArrowLin::Var(m), Row::pure(), int);
+    let g = table.function(int, Row::pure(), int);
+    let file = eml_diagnostics::SourceFiles::new().add("test.em", "");
+    table.set_kind_origin(origin_at(file, 0));
+    assert_eq!(table.unify(f, g), Ok(()));
+    table.set_kind_origin(origin_at(file, 1));
+    assert_eq!(table.unify(f, g), Ok(()));
+    let (_, violated) = solve(&table.linearity);
+    let origins: Vec<Provenance> = violated
+        .iter()
+        .map(|&index| table.linearity.origins[index].clone())
+        .collect();
+    assert_eq!(origins, vec![origin_at(file, 0)]);
+}
+
+#[test]
+fn a_pair_unified_once_adds_no_constraint_the_second_time() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let int = table.int;
+    let m = table.fresh_arrow_lin();
+    let f = table.function_with(int, m, Row::pure(), int);
+    let g = table.function(int, Row::pure(), int);
+    let (f, g) = (table.tuple(vec![f, int]), table.tuple(vec![g, int]));
+    assert_eq!(table.unify(f, g), Ok(()));
+    let constraints = table.linearity.constraints.len();
+    assert_eq!(table.unify(f, g), Ok(()));
+    assert_eq!(table.unify(g, f), Ok(()));
+    assert_eq!(table.linearity.constraints.len(), constraints);
+}
+
+#[test]
+fn types_equal_through_a_third_add_no_constraint() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let int = table.int;
+    let mut arrow = || {
+        let m = table.fresh_arrow_lin();
+        table.function_with(int, m, Row::pure(), int)
+    };
+    let (a, b, c) = (arrow(), arrow(), arrow());
+    assert_eq!(table.unify(a, c), Ok(()));
+    assert_eq!(table.unify(b, c), Ok(()));
+    let constraints = table.linearity.constraints.len();
+    assert_eq!(table.unify(a, b), Ok(()));
+    assert_eq!(table.linearity.constraints.len(), constraints);
+}
+
+#[test]
+fn a_failed_unification_unites_nothing() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (int, string) = (table.int, table.string);
+    let f = table.function(int, Row::pure(), int);
+    let g = table.function(int, Row::pure(), int);
+    let a = table.tuple(vec![f, int]);
+    let b = table.tuple(vec![g, string]);
+    assert_eq!(table.unify(a, b), Err(UnifyError::Mismatch));
+    let classes = &table.classes;
+    assert!(classes.trail.is_empty());
+    assert!(
+        classes
+            .parent
+            .iter()
+            .enumerate()
+            .all(|(index, &parent)| parent as usize == index)
+    );
+    assert!(classes.size.iter().all(|&size| size == 1));
+    // 何も結ばなかったので、同じ組はまた同じ所で失敗する
+    assert_eq!(table.unify(a, b), Err(UnifyError::Mismatch));
+}
+
+/// 長さ`len`の閉路。各節点は`Int -> 次の節点`で、戻りは次の節点に束ねた型変数である。
+fn cycle(table: &mut Table, len: usize) -> Ty {
+    let int = table.int;
+    let vars: Vec<Ty> = (0..len).map(|_| table.fresh_var()).collect();
+    let nodes: Vec<Ty> = vars
+        .iter()
+        .map(|&var| table.function(int, Row::pure(), var))
+        .collect();
+    for (index, &var) in vars.iter().enumerate() {
+        let TyShape::Var(id) = table.shapes[var.0 as usize] else {
+            unreachable!("a fresh variable")
+        };
+        table.ty_vars[id.0 as usize].binding = Some(nodes[(index + 1) % len]);
+    }
+    nodes[0]
+}
+
+#[test]
+fn unifying_two_cyclic_types_ends() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let five = cycle(&mut table, 5);
+    let seven = cycle(&mut table, 7);
+    assert_eq!(table.unify(five, seven), Ok(()));
+    let united = table
+        .classes
+        .parent
+        .iter()
+        .enumerate()
+        .filter(|&(index, &parent)| parent as usize != index)
+        .count();
+    assert!(united <= 12, "{united} nodes left their own class");
+}
+
+#[test]
+fn an_error_inside_nested_rows_names_the_outermost_label() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let io = table.context.externs.io;
+    let (int, string) = (table.int, table.string);
+    let label = |args: Vec<Ty>| Label { effect: io, args };
+    let inner_left = table.function(int, Row::closed(vec![label(vec![int])]), int);
+    let inner_right = table.function(int, Row::closed(vec![label(vec![string])]), int);
+    let left = label(vec![inner_left]);
+    let right = label(vec![inner_right]);
+    assert_eq!(
+        table.unify_row(
+            &Row::closed(vec![left.clone()]),
+            &Row::closed(vec![right.clone()])
+        ),
+        Err(UnifyError::EffectArgs { left, right })
+    );
+}
+
+#[test]
+fn occurs_inside_a_row_stays_occurs() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let io = table.context.externs.io;
+    let int = table.int;
+    let x = table.fresh_var();
+    let label = |args: Vec<Ty>| Label { effect: io, args };
+    let f = table.function(int, Row::closed(vec![label(vec![x])]), int);
+    let inner_left = table.function(int, Row::closed(vec![label(vec![x])]), int);
+    let inner_right = table.function(int, Row::closed(vec![label(vec![f])]), int);
+    assert_eq!(
+        table.unify_row(
+            &Row::closed(vec![label(vec![inner_left])]),
+            &Row::closed(vec![label(vec![inner_right])])
+        ),
+        Err(UnifyError::Occurs)
+    );
+}
+
+/// どの節点も自分の類にいる。
+fn unites_nothing(table: &Table) -> bool {
+    table
+        .classes
+        .parent
+        .iter()
+        .enumerate()
+        .all(|(index, &parent)| parent as usize == index)
+}
+
+#[test]
+fn error_does_not_make_two_types_equal_through_it() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (int, string, error) = (table.int, table.string, table.error);
+    let a = table.tuple(vec![error, int]);
+    let b = table.tuple(vec![int, int]);
+    let d = table.tuple(vec![string, int]);
+    assert_eq!(table.unify(a, b), Ok(()));
+    assert!(unites_nothing(&table));
+    assert_eq!(table.unify(a, d), Ok(()));
+    assert_eq!(table.unify(b, d), Err(UnifyError::Mismatch));
+}
+
+#[test]
+fn error_does_not_make_two_types_equal_within_one_call() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (int, string, error) = (table.int, table.string, table.error);
+    let x = table.tuple(vec![error]);
+    let ti = table.tuple(vec![int]);
+    let ts = table.tuple(vec![string]);
+    let left = table.tuple(vec![x, x, ti]);
+    let right = table.tuple(vec![ti, ts, ts]);
+    assert_eq!(table.unify(left, right), Err(UnifyError::Mismatch));
+}
+
+#[test]
+fn an_error_row_tail_does_not_make_two_rows_equal_through_it() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let program = crate::test_program("");
+    let panic = effect_named(&program, "Panic");
+    let io = effect_named(&program, "IO");
+    let int = table.int;
+    let row = |labels: Vec<Label>, tail| Row { labels, tail };
+    let e = table.function(int, row(vec![], Tail::Error), int);
+    let p = table.function(int, row(vec![Label::plain(panic)], Tail::Closed), int);
+    let i = table.function(int, row(vec![Label::plain(io)], Tail::Closed), int);
+    assert_eq!(table.unify(e, p), Ok(()));
+    assert_eq!(table.unify(e, i), Ok(()));
+    assert!(table.unify(p, i).is_err());
+}
+
+/// `Panic`を深さ1の範囲のエフェクトにし、深さ0の`Int -> <Panic | ρ> Int`と`ρ`を返す。外の変数をこの型に束縛
+/// すると、`escape_checked`が`Panic`を消す。
+fn scoped_panic_arrow(table: &mut Table) -> (Ty, RowVar) {
+    let program = crate::test_program("");
+    let panic = effect_named(&program, "Panic");
+    table.level = 1;
+    table.scope_effect(panic);
+    table.level = 0;
+    let int = table.int;
+    let rho = table.fresh_row_var();
+    let row = Row {
+        labels: vec![Label::plain(panic)],
+        tail: Tail::Var(rho),
+    };
+    (table.function(int, row, int), rho)
+}
+
+fn resolved_tail_of(table: &Table, var: RowVar) -> Tail {
+    table
+        .resolve_row(&Row {
+            labels: Vec::new(),
+            tail: Tail::Var(var),
+        })
+        .tail
+}
+
+#[test]
+fn a_scrubbed_binding_does_not_unite_its_pair() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (t, rho) = scoped_panic_arrow(&mut table);
+    let v = table.fresh_var();
+    let left = table.tuple(vec![v]);
+    let right = table.tuple(vec![t]);
+    assert_eq!(table.unify(left, right), Ok(()));
+    assert_eq!(table.take_escapes().len(), 1);
+    // 2度目の歩きは消した写しの`{| Error}`と`{Panic | ρ}`をまた単一化し、`ρ`を`Error`の末尾に束縛する
+    assert_eq!(table.unify(left, right), Ok(()));
+    assert_eq!(resolved_tail_of(&table, rho), Tail::Error);
+}
+
+#[test]
+fn a_pair_above_a_scrubbed_binding_is_walked_once_in_its_call() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (t, rho) = scoped_panic_arrow(&mut table);
+    let v = table.fresh_var();
+    let x = table.tuple(vec![v]);
+    let y = table.tuple(vec![t]);
+    let left = table.tuple(vec![x, x]);
+    let right = table.tuple(vec![y, y]);
+    assert_eq!(table.unify(left, right), Ok(()));
+    // 2つ目の`(x, y)`はこの呼び出しの中では飛ばすので、`ρ`は束縛されない
+    assert_eq!(resolved_tail_of(&table, rho), Tail::Var(rho));
+    assert!(!table.settled.contains(&(x, y)));
+}
+
+#[test]
+fn a_pair_met_through_error_is_remembered() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (mut a, mut b) = (table.error, table.int);
+    let mut pairs = Vec::new();
+    for k in 1..=1_000 {
+        a = table.tuple(vec![a]);
+        b = table.tuple(vec![b]);
+        pairs.push((a, b));
+        assert_eq!(table.unify(a, b), Ok(()));
+        assert_eq!(table.settled.len(), k);
+        assert!(unites_nothing(&table));
+    }
+    for (a, b) in pairs {
+        assert_eq!(table.unify(a, b), Ok(()));
+    }
+    assert_eq!(table.settled.len(), 1_000);
+}
+
+#[test]
+fn a_pair_skipped_as_settled_does_not_unite_its_parent() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (int, string, error) = (table.int, table.string, table.error);
+    let t1 = table.tuple(vec![error]);
+    let t2 = table.tuple(vec![int]);
+    let t3 = table.tuple(vec![string]);
+    let twice = |table: &mut Table, ty: Ty| {
+        let once = table.tuple(vec![ty]);
+        table.tuple(vec![once])
+    };
+    assert_eq!(table.unify(t1, t2), Ok(()));
+    let (outer1, outer2) = (twice(&mut table, t1), twice(&mut table, t2));
+    assert_eq!(table.unify(outer1, outer2), Ok(()));
+    assert!(unites_nothing(&table));
+    let (outer2, outer3) = (twice(&mut table, t2), twice(&mut table, t3));
+    assert_eq!(table.unify(outer2, outer3), Err(UnifyError::Mismatch));
+}
+
+#[test]
+fn an_equal_pair_beneath_an_absorbed_pair_is_remembered_as_a_pair() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (int, error) = (table.int, table.error);
+    let absorbing = table.tuple(vec![error]);
+    let plain = table.tuple(vec![int]);
+    let c = table.tuple(vec![int]);
+    let d = table.tuple(vec![int]);
+    let left = table.tuple(vec![absorbing, c]);
+    let right = table.tuple(vec![plain, d]);
+    assert_eq!(table.unify(left, right), Ok(()));
+    assert!(table.settled.contains(&(c, d)));
+    assert_ne!(table.classes.find(c), table.classes.find(d));
+}
+
+#[test]
+fn unifying_two_cyclic_types_through_error_ends() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (int, error) = (table.int, table.error);
+    let five = cycle(&mut table, 5);
+    let seven = cycle(&mut table, 7);
+    let left = table.tuple(vec![error, five]);
+    let right = table.tuple(vec![int, seven]);
+    assert_eq!(table.unify(left, right), Ok(()));
+    assert!(
+        table.settled.len() <= 13,
+        "{} settled pairs",
+        table.settled.len()
+    );
+    assert!(unites_nothing(&table));
+}
+
+#[test]
+fn a_failed_inclusion_unites_nothing() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let io = table.context.externs.io;
+    let int = table.int;
+    let f = table.function(int, Row::pure(), int);
+    let g = table.function(int, Row::pure(), int);
+    let rigid = table.fresh_rigid_row("e");
+    let callee = Row {
+        labels: vec![Label {
+            effect: io,
+            args: vec![f],
+        }],
+        tail: Tail::Var(rigid),
+    };
+    let ambient = Row::closed(vec![Label {
+        effect: io,
+        args: vec![g],
+    }]);
+    // rowの単一化は`f`と`g`を結んで成功し、その後で閉じた今のrowが`e`を持たないので失敗する
+    assert_eq!(
+        table.include_row(&callee, &ambient),
+        Err(UnifyError::MissingRowVar("e".to_string()))
+    );
+    assert!(unites_nothing(&table));
+}
+
+#[test]
+fn an_error_from_the_outer_tails_keeps_its_own_kind() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let program = crate::test_program("");
+    let panic = effect_named(&program, "Panic");
+    let io = table.context.externs.io;
+    let int = table.int;
+    let with_int = Label {
+        effect: io,
+        args: vec![int],
+    };
+    let left = Row::closed(vec![with_int.clone(), Label::plain(panic)]);
+    let right = Row::closed(vec![with_int]);
+    assert_eq!(
+        table.unify_row(&left, &right),
+        Err(UnifyError::MissingEffects(vec![panic]))
+    );
+}

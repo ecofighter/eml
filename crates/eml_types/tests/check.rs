@@ -302,6 +302,29 @@ fn name_errors_do_not_cascade() {
     ");
 }
 
+/// `Error`を通して合った組は類にならないので、`Error`を持たない2つの型の後の違いを報告する。
+#[test]
+fn an_error_does_not_hide_a_later_mismatch() {
+    let text = "f : Bool -> (Int, Int) -> (String, Int) -> Int\nf c b d =\n  let a = (oops, 1)\n  let x = if c then a else b\n  let y = if c then a else d\n  let z = if c then b else d\n  0";
+    insta::assert_snapshot!(check_text(text), @"
+    -- Main
+    f : Bool -> poly0 (Int, Int) -> poly1 (String, Int) -> Int
+      c@2:3 : Bool
+      b@2:5 : (Int, Int)
+      d@2:7 : (String, Int)
+      a@3:7 : ({error}, Int)
+      x@4:7 : ({error}, Int)
+      y@5:7 : ({error}, Int)
+      z@6:7 : (Int, Int)
+    ---
+    E1001 3:12 cannot find value `oops`
+      3:12 not found in this scope
+    E2001 6:28 mismatched types
+      6:28 expected `(Int, Int)`, found `(String, Int)`
+      6:21 the `then` branch has this type
+    ");
+}
+
 #[test]
 fn too_many_arguments_and_non_functions() {
     let text =

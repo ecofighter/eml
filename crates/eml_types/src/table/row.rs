@@ -1,6 +1,6 @@
 use rustc_hash::FxHashSet;
 
-use super::unify::Unified;
+use super::unify::Meet;
 use super::*;
 use crate::walk::any_preorder;
 
@@ -158,51 +158,36 @@ impl Table<'_> {
         true
     }
 
-    /// Leijen の scoped labels の書き換えで単一化する (docs/spec/types.md)。
-    pub fn unify_row(&mut self, a: &Row, b: &Row) -> Result<(), UnifyError> {
-        self.unify_row_in(a, b, &mut Unified::default())
+    /// 単一化の機械の`Tails`の仕事。ラベルの組の型引数を単一化した後で、解決した2つの末尾と相手の側にないラベルを
+    /// 合わせる。どちらかの末尾が`Error`なら、違いを`Error`が吸う。
+    pub(super) fn unify_tails(
+        &mut self,
+        a: Tail,
+        b: Tail,
+        only_a: Vec<Label>,
+        only_b: Vec<Label>,
+    ) -> Result<Meet, UnifyError> {
+        let absorbed = if a == Tail::Error || b == Tail::Error {
+            Meet::Absorbed
+        } else {
+            Meet::Equal
+        };
+        self.match_tails(a, b, only_a, only_b)
+            .map(|meet| meet.max(absorbed))
     }
 
-    /// ラベルの型引数も型の中の部分なので、関数型を単一化している途中なら、その記録 `done` を使う。
-    pub(super) fn unify_row_in(
+    fn match_tails(
         &mut self,
-        a: &Row,
-        b: &Row,
-        done: &mut Unified,
-    ) -> Result<(), UnifyError> {
-        let a = self.resolve_row(a);
-        let b = self.resolve_row(b);
-        let mut only_b = b.labels.clone();
-        let mut only_a = Vec::new();
-        let mut pairs = Vec::new();
-        // 同じエフェクトのラベルが複数あれば、それぞれの row の中の順で対にする (scoped labels)
-        for label in &a.labels {
-            match only_b.iter().position(|other| other.effect == label.effect) {
-                Some(index) => pairs.push((label.clone(), only_b.remove(index))),
-                None => only_a.push(label.clone()),
-            }
-        }
-        for (left, right) in pairs {
-            let args: Vec<(Ty, Ty)> = left
-                .args
-                .iter()
-                .copied()
-                .zip(right.args.iter().copied())
-                .collect();
-            for (x, y) in args {
-                match self.unify_in(x, y, done) {
-                    Ok(()) => {}
-                    // 無限の型は型引数の不一致ではないので、E2005 として報告させる (docs/spec/diagnostics.md)
-                    Err(UnifyError::Occurs) => return Err(UnifyError::Occurs),
-                    Err(_) => return Err(UnifyError::EffectArgs { left, right }),
-                }
-            }
-        }
-        match (a.tail, b.tail) {
-            // 末尾 `Error` は相手の側にしかないラベルを受け入れ、それについては診断を出さない (docs/spec/types.md の
+        a: Tail,
+        b: Tail,
+        only_a: Vec<Label>,
+        only_b: Vec<Label>,
+    ) -> Result<Meet, UnifyError> {
+        match (a, b) {
+            // 末尾`Error`は相手の側にしかないラベルを受け入れ、それについては診断を出さない(docs/spec/types.mdの
             // 「エラーの扱い」)。自分の側の既知のラベルは受け入れない。綴り誤りと無関係なエフェクトの誤りを隠さないため。
-            // 推論用の row 変数は、型の `unify(Var, Error)` と同じく、相手にしかないラベルと末尾 `Error` に束縛する
-            (Tail::Error, Tail::Error) => Ok(()),
+            // 推論用のrow変数は、型の`unify(Var, Error)`と同じく、相手にしかないラベルと末尾`Error`に束縛する
+            (Tail::Error, Tail::Error) => Ok(Meet::Equal),
             (Tail::Error, Tail::Var(y)) if !self.is_rigid_row(y) => self.bind_row(
                 y,
                 Row {
@@ -217,15 +202,15 @@ impl Table<'_> {
                     tail: Tail::Error,
                 },
             ),
-            // 閉じた末尾と rigid な末尾は、相手の側の既知のラベルを受け入れられない
+            // 閉じた末尾とrigidな末尾は、相手の側の既知のラベルを受け入れられない
             (Tail::Error, _) if !only_a.is_empty() => Err(missing(&only_a)),
             (_, Tail::Error) if !only_b.is_empty() => Err(missing(&only_b)),
-            (Tail::Error, _) | (_, Tail::Error) => Ok(()),
+            (Tail::Error, _) | (_, Tail::Error) => Ok(Meet::Equal),
             (Tail::Closed, Tail::Closed) => {
                 let mut rest = only_a;
                 rest.extend(only_b);
                 if rest.is_empty() {
-                    Ok(())
+                    Ok(Meet::Equal)
                 } else {
                     Err(missing(&rest))
                 }
@@ -246,7 +231,7 @@ impl Table<'_> {
                 let mut rest = only_a;
                 rest.extend(only_b);
                 if rest.is_empty() {
-                    Ok(())
+                    Ok(Meet::Equal)
                 } else {
                     Err(missing(&rest))
                 }
@@ -254,22 +239,23 @@ impl Table<'_> {
             (Tail::Var(x), Tail::Var(y)) => match (self.is_rigid_row(x), self.is_rigid_row(y)) {
                 (false, false) => {
                     let rest = self.fresh_row_var();
-                    self.bind_row(
+                    let first = self.bind_row(
                         x,
                         Row {
                             labels: only_b,
                             tail: Tail::Var(rest),
                         },
                     )?;
-                    self.bind_row(
+                    let second = self.bind_row(
                         y,
                         Row {
                             labels: only_a,
                             tail: Tail::Var(rest),
                         },
-                    )
+                    )?;
+                    Ok(first.max(second))
                 }
-                // rigid な側は束縛できないので、推論用の側に残りを入れる
+                // rigidな側は束縛できないので、推論用の側に残りを入れる
                 (false, true) => {
                     if !only_a.is_empty() {
                         return Err(missing(&only_a));
@@ -301,11 +287,12 @@ impl Table<'_> {
 
     /// row変数に入る操作は、そのKind `Row<σ>`の上限`σ`を超えてはならない (docs/spec/types.md)。範囲を持つ定数は
     /// `bind_var`と同じく扱う。
-    fn bind_row(&mut self, var: RowVar, row: Row) -> Result<(), UnifyError> {
+    fn bind_row(&mut self, var: RowVar, row: Row) -> Result<Meet, UnifyError> {
         if self.is_rigid_row(var) {
             return Err(UnifyError::Mismatch);
         }
-        let row = self.escape_checked(Binding::Row(var, row))?.row();
+        let (binding, meet) = self.escape_checked(Binding::Row(var, row))?;
+        let row = binding.row();
         let sigma = self.row_vars[var.0 as usize].multiplicity;
         for label in &row.labels {
             self.require_mult(
@@ -318,7 +305,7 @@ impl Table<'_> {
             self.require_mult(Bound::Var(inner), Bound::Var(sigma));
         }
         self.row_vars[var.0 as usize].binding = Some(row);
-        Ok(())
+        Ok(meet)
     }
 
     /// row 変数 `var` が `row` の中に現れるかを調べる。ラベルの型引数は関数型を持てるので、その row の
@@ -416,15 +403,29 @@ impl Table<'_> {
         callee: &Row,
         ambient: &Row,
     ) -> Result<Vec<MaskItem>, UnifyError> {
+        debug_assert!(
+            self.classes.trail.is_empty(),
+            "a unification inside another"
+        );
+        let included = self.include_row_unsettled(callee, ambient);
+        self.settle(included)
+    }
+
+    /// `include_row`の本体。rowの単一化の後で束縛に失敗しても類を戻せるよう、`settle`は呼び出しの終わりに1度だけする。
+    fn include_row_unsettled(
+        &mut self,
+        callee: &Row,
+        ambient: &Row,
+    ) -> Result<Vec<MaskItem>, UnifyError> {
         let callee = self.resolve_row(callee);
         match callee.tail {
             Tail::Var(tail) if !self.is_rigid_row(tail) => {
-                self.unify_row(&callee, ambient)?;
+                self.unify_row_unsettled(&callee, ambient)?;
                 Ok(Vec::new())
             }
             tail => {
                 let rest = self.fresh_row_var();
-                self.unify_row(
+                self.unify_row_unsettled(
                     &Row {
                         labels: callee.labels.clone(),
                         tail: Tail::Var(rest),
@@ -442,13 +443,15 @@ impl Table<'_> {
                     Tail::Var(open) if open == rigid => {}
                     // 今の row の末尾が `Error` なら、rigid な変数も受け入れる
                     Tail::Error => return Ok(Vec::new()),
-                    Tail::Var(open) if !self.is_rigid_row(open) => self.bind_row(
-                        open,
-                        Row {
-                            labels: Vec::new(),
-                            tail: Tail::Var(rigid),
-                        },
-                    )?,
+                    Tail::Var(open) if !self.is_rigid_row(open) => {
+                        self.bind_row(
+                            open,
+                            Row {
+                                labels: Vec::new(),
+                                tail: Tail::Var(rigid),
+                            },
+                        )?;
+                    }
                     _ => {
                         let name = self.row_vars[rigid.0 as usize].rigid.clone();
                         return Err(UnifyError::MissingRowVar(name.unwrap_or_default()));
@@ -549,6 +552,7 @@ impl Table<'_> {
     /// 通すためである。それ以外は単一化と同じ (docs/spec/types.md の「値を読む式の矢印の線形性」)。
     pub fn flow_into(&mut self, found: Ty, expected: Ty) -> Result<(), UnifyError> {
         let (found, expected) = (self.resolve(found), self.resolve(expected));
+        // 形は参照で確かめ、写すのは矢印の4つの欄だけにする
         if let (
             TyShape::Var(_),
             TyShape::Fn {
@@ -557,8 +561,9 @@ impl Table<'_> {
                 row,
                 ret,
             },
-        ) = (self.shape(found).clone(), self.shape(expected).clone())
+        ) = (self.shape(found), self.shape(expected))
         {
+            let (param, lin, row, ret) = (*param, *lin, row.clone(), *ret);
             let fresh = self.fresh_arrow_lin();
             self.require_lin(arrow_bound(fresh), arrow_bound(lin));
             let copy = self.function_with(param, fresh, row, ret);

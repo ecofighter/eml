@@ -236,8 +236,6 @@ ROWS=$(
 <eml_types::store::TypeDisplay as core::fmt::Display>::fmt open
 <eml_types::store::TypeDisplay>::row open
 <eml_types::table::Table>::push_kind_bounds open
-<eml_types::table::Table>::unify_in open
-<eml_types::table::Table>::unify_row_in open
 <eml_types::table::TyShape>::any_child open
 <eml_types::table::TyShape>::for_each_child open
 <eml_types::table::level::LevelWalk>::row open

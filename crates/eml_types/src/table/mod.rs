@@ -7,7 +7,7 @@ use crate::store::{EffectLabel, Lin, RowTail, RowType, TypeId, TypeKind, TypeSto
 use crate::ty::{Linearity, Multiplicity};
 use eml_extern::ExternType;
 use eml_hir::{EffectId, ItemMap, LangItems, OperationId, TypeDef, TypeDefId};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
@@ -23,6 +23,7 @@ mod yields;
 pub(crate) use export::{Exporter, VarNames};
 pub(crate) use level::{Binding, Escape};
 pub(crate) use row::Token;
+use unify::Classes;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Ty(u32);
@@ -260,6 +261,10 @@ pub(crate) struct Table<'c> {
     effect_levels: FxHashMap<EffectId, u32>,
     /// 束縛の走査が見つけた脱出。本体の検査の後で`finish_body`が診断にする。
     escapes: Vec<Escape>,
+    /// 単一化が結んだ複合の型の節点の類。表の一生のあいだ持つ(`unify.rs`)。
+    classes: Classes,
+    /// `Error`越しに合った組。類に入れず、組のまま覚える。鍵で引くだけで、回して読まない(`unify.rs`)。
+    settled: FxHashSet<(Ty, Ty)>,
 }
 
 impl<'c> Table<'c> {
@@ -335,6 +340,8 @@ impl<'c> Table<'c> {
             level: 0,
             effect_levels: FxHashMap::default(),
             escapes: Vec::new(),
+            classes: Classes::default(),
+            settled: FxHashSet::default(),
         };
         table.int = table.alloc(TyShape::Con(
             table.extern_type(ExternType::Int),
