@@ -175,6 +175,14 @@ flat_forms! {
     match_arms => Case::flat(flat::match_arms),
     let_calls => Case::flat(flat::let_calls),
     constructors => Case::flat(flat::constructors),
+    data_chain_one_asc_use => Case::flat(flat::data_chain_one_asc_use),
+    data_chain_one_asc_nouse => Case::flat(flat::data_chain_one_asc_nouse),
+    data_chain_one_desc_use => Case { row: Some("cat_data_chain"), ..Case::flat(flat::data_chain_one_desc_use) },
+    data_chain_one_desc_nouse => Case::flat(flat::data_chain_one_desc_nouse),
+    data_chain_two_use => Case::flat(flat::data_chain_two_use),
+    data_chain_two_nouse => Case::flat(flat::data_chain_two_nouse),
+    data_chain_record_use => Case::flat(flat::data_chain_record_use),
+    data_chain_record_nouse => Case::flat(flat::data_chain_record_nouse),
 }
 
 mod cap {

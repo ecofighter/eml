@@ -107,7 +107,6 @@ ROWS=$(
 <eml_core_ir::translate::pattern::Occ as core::clone::Clone>::clone open
 <eml_core_ir::translate::program::ProgramBuilder>::repr const:MAX_STRUCT_DEPTH
 <eml_core_ir::translate::program::ProgramBuilder>::struct_repr const:MAX_STRUCT_DEPTH
-<eml_core_ir::translate::types::StructTypes>::count open
 <eml_hir::hir::Body>::collect_bindings E0013
 <eml_hir::hir::Body>::walk_child_exprs E0013
 <eml_hir::lower::expr::BodyLowering>::binary E0013
@@ -339,7 +338,6 @@ eml_core_ir::translate::pattern::destructures E0013
 eml_core_ir::translate::pattern::first_binder E0013
 eml_core_ir::translate::pattern::flatten_alternatives E0013
 eml_core_ir::translate::pattern::split_or E0013
-eml_core_ir::translate::types::leaf_words open
 eml_hir::lower::types::visit_row_type_vars E0013
 eml_hir::lower::types::visit_type_vars E0013
 eml_lir::syntax::repr_text const:MAX_STRUCT_DEPTH

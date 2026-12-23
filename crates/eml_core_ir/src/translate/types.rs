@@ -207,7 +207,8 @@ impl StructTypes {
         types
     }
 
-    /// `ty` の葉の判定。`memo` は求め終えた型の答えである。再帰は型の深さだけである。
+    /// `ty`の葉の判定。`memo`は求め終えた型の答えである。型の入れ子は宣言の鎖の長さまで深くなるので、再帰せず、
+    /// フィールドの型を先に求める後順を明示のスタックでたどる。再帰の組に入る宣言は構造体にしないので、輪はない。
     fn count(
         &self,
         hir: &HirProgram,
@@ -215,17 +216,30 @@ impl StructTypes {
         ty: TypeId,
         memo: &mut FxHashMap<TypeId, Leaves>,
     ) -> Leaves {
-        if let Some(&leaves) = memo.get(&ty) {
-            return leaves;
+        // 2つ目の値は、フィールドの型をすでに積んだかである
+        let mut work = vec![(ty, false)];
+        while let Some((current, expanded)) = work.pop() {
+            if memo.contains_key(&current) {
+                continue;
+            }
+            let Some((_, fields)) = self.composite(hir, types, current) else {
+                memo.insert(current, Leaves::Boxed);
+                continue;
+            };
+            if !expanded {
+                work.push((current, true));
+                work.extend(
+                    fields
+                        .iter()
+                        .filter(|&field| !memo.contains_key(field))
+                        .map(|&field| (field, false)),
+                );
+                continue;
+            }
+            let leaves = leaf_words(hir, types, fields, |field| memo[&field]);
+            memo.insert(current, leaves);
         }
-        let leaves = match self.composite(hir, types, ty) {
-            Some((_, fields)) => leaf_words(hir, types, fields, |field| {
-                self.count(hir, types, field, memo)
-            }),
-            None => Leaves::Boxed,
-        };
-        memo.insert(ty, leaves);
-        leaves
+        memo[&ty]
     }
 
     /// 構造体にしうる `data` の型の宣言か。

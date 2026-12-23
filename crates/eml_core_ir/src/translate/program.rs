@@ -22,6 +22,7 @@ use eml_lir::{
 };
 
 use crate::builder::FnBuilder;
+use crate::scc::components;
 
 use super::display::BUDGET;
 use super::expr::ExternTarget;
@@ -1078,40 +1079,43 @@ pub(super) enum ShowTarget {
     Extern(Extern),
 }
 
-/// `rhs` の結果を新しい変数 `info` に束縛する。
+/// `rhs`の結果を新しい変数`info`に束縛する。
 /// 再帰の組に入る型の宣言。宣言のフィールドの型の注釈が、型引数や関数型の中を含めてどこかで名指す型の宣言へ辺を引き、
-/// 自分へ戻れる宣言を集める。自分を直接か、ほかの宣言のフィールドを通して含む型は、構造体にしない。`Iter` は
-/// `Option (a, Iter e a)` を通して自分を含む
-/// (docs/spec/core-ir.md の「構造体にする型」)。構造体にしうるのはコンストラクタが
-/// 1つの宣言だけなので、それらからだけたどる。プログラムに1回だけ求める。
+/// 自分へ戻れる宣言を集める。自分を直接か、ほかの宣言のフィールドを通して含む型は、構造体にしない。`Iter`は
+/// `Option (a, Iter e a)`を通して自分を含む
+/// (docs/spec/core-ir.mdの「構造体にする型」)。自分へ戻れるのは、強連結成分のメンバーが2つ以上あるか自分への辺を持つ
+/// ときである。構造体にしうるのはコンストラクタが1つの宣言だけなので、それだけを集める。宣言の鎖の長さに依らずに
+/// スタックを使わないよう、1回の強連結成分の分解で求める。プログラムに1回だけ求める。
 pub(super) fn recursive_types(hir: &HirProgram) -> FxHashSet<TypeDefId> {
-    let mentions = |id: TypeDefId| {
-        hir[id]
-            .types
-            .iter()
-            .filter_map(|(_, reference)| match reference.kind {
-                TypeRefKind::Con(target, _, _) => Some(target),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    };
+    let ids: Vec<TypeDefId> = hir.types().map(|(id, _)| id).collect();
+    let index: FxHashMap<TypeDefId, usize> = ids
+        .iter()
+        .enumerate()
+        .map(|(position, &id)| (id, position))
+        .collect();
+    let edges: Vec<Vec<usize>> = ids
+        .iter()
+        .map(|&id| {
+            hir[id]
+                .types
+                .iter()
+                .filter_map(|(_, reference)| match reference.kind {
+                    TypeRefKind::Con(target, _, _) => Some(index[&target]),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect();
     let single = |id: TypeDefId| matches!(&hir[id].kind, TypeDefKind::Data { constructors } if constructors.len() == 1);
-    let mut edges: FxHashMap<TypeDefId, Vec<TypeDefId>> = FxHashMap::default();
     let mut recursive = FxHashSet::default();
-    for (start, _) in hir.types().filter(|&(id, _)| single(id)) {
-        let mut seen = FxHashSet::default();
-        let mut work = vec![start];
-        while let Some(id) = work.pop() {
-            for &next in edges.entry(id).or_insert_with(|| mentions(id)).iter() {
-                if next == start {
-                    recursive.insert(start);
-                    work.clear();
-                    break;
-                }
-                if seen.insert(next) {
-                    work.push(next);
-                }
-            }
+    for members in components(&edges) {
+        if members.len() > 1 || edges[members[0]].contains(&members[0]) {
+            recursive.extend(
+                members
+                    .iter()
+                    .map(|&member| ids[member])
+                    .filter(|&id| single(id)),
+            );
         }
     }
     recursive

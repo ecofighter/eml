@@ -267,6 +267,22 @@ jobs:
       - name: cargo nextest run of the depth corpus
         run: cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^depth::/) - test(=depth::measure)'
 
+  # `bench/compile.sh`のカタログの行は、フロントエンドの伸び方の門を命令の数と最大のRSSで見るので、CIでも流す。
+  # 実時間の列は参考で、門にしない(docs/implementation/testing.mdの「CI」)
+  scale:
+    name: scale
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: the growth gates of the catalogue rows
+        run: nix develop .#base -c bash bench/compile.sh --only '^cat_'
+
   # nativeのGUIのbackendを組み、stubのテストを流す。画面を開くテストはない (docs/implementation/testing.mdの「CI」)
   gui-native:
     name: gui-native (${{ matrix.os }})

@@ -38,9 +38,10 @@ rows=(
   "type_params 50 100"
   "string 1024 2048 4096"
   "compiler 11 22 44"
+  "cat_data_chain 16384 32768 65536"
 )
 # カタログの行の最大の大きさの、最大のRSSの上限 (KiB)
-declare -A rss_cap=()
+declare -A rss_cap=([cat_data_chain]=591872)
 
 # カタログの行の書き方の誤りは、長い計測を始める前に落とす。増分の比は3つの倍々の大きさを前提にし、上限のない行は
 # RSSを見張れず、行の名前が`gen.sh`とずれると深さのコーパスが同じ形を確かめなくなる。`--only`で外す行も確かめる

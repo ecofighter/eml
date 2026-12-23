@@ -71,3 +71,56 @@ pub fn effects(n: usize) -> Source {
     text.push_str("main : Unit -> <IO> Unit\nmain () = println \"ok\"\n");
     program(text)
 }
+
+/// `data`の鎖の形。各宣言は1つ前の宣言をフィールドに持つ。`body`は`W{k}`の本体を書き、`use_top`は鎖の先頭の型を
+/// 署名に持つ関数を足す。宣言の関係をたどる歩きが、鎖の長さだけ深くならないことを見る。
+fn data_chain(n: usize, ascending: bool, body: fn(usize) -> String, use_top: bool) -> Source {
+    let mut text = String::new();
+    for i in 0..=n {
+        let k = if ascending { i } else { n - i };
+        let body = if k == 0 {
+            "W0 Int".to_string()
+        } else {
+            body(k)
+        };
+        writeln!(text, "data W{k} =\n  | {body}\n").unwrap();
+    }
+    if use_top {
+        writeln!(text, "g : W{n} -> W{n}\ng x = x\n").unwrap();
+    }
+    text.push_str("main : Unit -> <IO> Unit\nmain () = println \"ok\"\n");
+    program(text)
+}
+
+fn one_field(k: usize) -> String {
+    format!("W{k} W{}", k - 1)
+}
+
+fn two_fields(k: usize) -> String {
+    format!("W{k} W{} W{}", k - 1, k - 1)
+}
+
+fn record_field(k: usize) -> String {
+    format!("W{k} {{ prev : W{} }}", k - 1)
+}
+
+macro_rules! data_chains {
+    ($($name:ident => ($ascending:expr, $body:expr, $use_top:expr),)*) => {
+        $(
+            pub fn $name(n: usize) -> Source {
+                data_chain(n, $ascending, $body, $use_top)
+            }
+        )*
+    };
+}
+
+data_chains! {
+    data_chain_one_asc_use => (true, one_field, true),
+    data_chain_one_asc_nouse => (true, one_field, false),
+    data_chain_one_desc_use => (false, one_field, true),
+    data_chain_one_desc_nouse => (false, one_field, false),
+    data_chain_two_use => (false, two_fields, true),
+    data_chain_two_nouse => (false, two_fields, false),
+    data_chain_record_use => (false, record_field, true),
+    data_chain_record_nouse => (false, record_field, false),
+}

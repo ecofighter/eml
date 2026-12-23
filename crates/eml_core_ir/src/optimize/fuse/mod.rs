@@ -19,6 +19,7 @@ mod copies;
 mod inline;
 mod known_con;
 
+use crate::scc::components;
 use crate::tail::pure;
 use crate::{CoreFn, FnRef, Program, Rhs, StmtKind};
 use eml_extern::CFunction;
@@ -421,63 +422,4 @@ fn references(function: &CoreFn, values: bool) -> Vec<usize> {
     targets.sort_unstable();
     targets.dedup();
     targets
-}
-
-/// SCC を Tarjan の方法で求める。Tarjan の方法は SCC を、そこから届く SCC より後に見つけるので、見つけた順に並べれば
-/// 呼ばれる関数が先に来る。プログラムの大きさに比例する手間で済み、深い呼び出しの連なりでもスタックを溢れさせない
-/// ように、再帰を使わずに書く。
-fn components(successors: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    let count = successors.len();
-    const UNSEEN: usize = usize::MAX;
-    let mut visit = vec![UNSEEN; count];
-    let mut low = vec![0; count];
-    let mut on_stack = vec![false; count];
-    let mut stack = Vec::new();
-    let mut next = 0;
-    let mut found = Vec::new();
-    for root in 0..count {
-        if visit[root] != UNSEEN {
-            continue;
-        }
-        let mut frames = vec![(root, 0usize)];
-        visit[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root);
-        on_stack[root] = true;
-        while let Some(frame) = frames.last_mut() {
-            let (function, position) = *frame;
-            if let Some(&callee) = successors[function].get(position) {
-                frame.1 += 1;
-                if visit[callee] == UNSEEN {
-                    visit[callee] = next;
-                    low[callee] = next;
-                    next += 1;
-                    stack.push(callee);
-                    on_stack[callee] = true;
-                    frames.push((callee, 0));
-                } else if on_stack[callee] {
-                    low[function] = low[function].min(visit[callee]);
-                }
-                continue;
-            }
-            frames.pop();
-            if let Some(&(caller, _)) = frames.last() {
-                low[caller] = low[caller].min(low[function]);
-            }
-            if low[function] == visit[function] {
-                let mut members = Vec::new();
-                loop {
-                    let member = stack.pop().expect("an SCC member is on the stack");
-                    on_stack[member] = false;
-                    members.push(member);
-                    if member == function {
-                        break;
-                    }
-                }
-                found.push(members);
-            }
-        }
-    }
-    found
 }

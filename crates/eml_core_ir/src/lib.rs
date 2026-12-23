@@ -15,6 +15,7 @@ mod liveness;
 mod lowering;
 mod optimize;
 mod pipeline;
+mod scc;
 mod tail;
 pub mod text;
 mod translate;

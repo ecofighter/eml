@@ -4184,6 +4184,38 @@ fn a_recursive_group_is_not() {
     assert_eq!(repr_of(&shown, "drain", "it"), "obj lin");
 }
 
+/// 自分をフィールドに持つ型は、宣言が1つだけの強連結成分でも構造体にしない。
+#[test]
+fn a_self_recursive_data_is_not() {
+    let text = "data Loop = | Loop Loop\n\nspin : Loop -> Int\nspin l =\n  drop l\n  1\n\nmake : Unit -> <Panic> Loop\nmake () = make ()\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (spin (make ())))";
+    let shown = core_text(text, Pass::Translate);
+    assert_eq!(repr_of(&shown, "spin", "l"), "obj");
+}
+
+/// コンストラクタが多い宣言は構造体にしないが、再帰の輪の一部にはなる。`Head`は`Rest`を通して自分を含む。
+#[test]
+fn recursion_through_a_data_with_two_constructors_is_not() {
+    let text = "data Head = | Head Rest\ndata Rest = | End | More Head\n\ndrain : Head -> Int\ndrain h =\n  drop h\n  1\n\nmain : Unit -> <IO> Unit\nmain () = println (show (drain (Head End)))";
+    let shown = core_text(text, Pass::Translate);
+    assert_eq!(repr_of(&shown, "drain", "h"), "obj");
+}
+
+/// 型引数の中で自分を名指すのも、自分を含むことである。
+#[test]
+fn recursion_through_option_is_not() {
+    let text = "data Node = | Node Int (Option Node)\n\nlen : Node -> Int\nlen n =\n  drop n\n  1\n\nmain : Unit -> <IO> Unit\nmain () = println (show (len (Node 1 None)))";
+    let shown = core_text(text, Pass::Translate);
+    assert_eq!(repr_of(&shown, "len", "n"), "obj");
+}
+
+/// 輪のない宣言の鎖は、宣言の順によらず構造体である。
+#[test]
+fn a_flat_chain_is_a_struct() {
+    let text = "data Outer = | Outer Middle\ndata Middle = | Middle Inner\ndata Inner = | Inner Int\n\nf : Outer -> Int\nf o =\n  drop o\n  1\n\nmain : Unit -> <IO> Unit\nmain () = println (show (f (Outer (Middle (Inner 1)))))";
+    let shown = core_text(text, Pass::Translate);
+    assert_eq!(repr_of(&shown, "f", "o"), "Outer{Middle{Inner{int}}}");
+}
+
 /// 開いた後の葉が 6 語までなら構造体で、7 語なら今のまま `obj` である。
 #[test]
 fn seven_words_are_not() {

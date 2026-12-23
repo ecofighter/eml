@@ -5,7 +5,7 @@
 #   bench/compile/gen.sh --catalogue N DIR   # その行のどれも`DIR/<名前>/`に書く
 set -euo pipefail
 # 深さのコーパスの生成器と同じプログラムを書く行 (docs/implementation/testing.mdの「深さのコーパス」)
-catalogue=()
+catalogue=(cat_data_chain)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -110,6 +110,14 @@ string)
     printf "import std.String\n\ns : String\ns = \""
     for (i = 0; i < n * 16; i++) printf "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     print "\"\n\nmain : Unit -> <IO> Unit\nmain () = println (show (String.byte_length s))"
+  }' ;;
+cat_data_chain)
+  # 降りる順に宣言した`data`の鎖と、その先頭の型を使う関数。深さのコーパスの`data_chain_one_desc_use`と同じ
+  awk -v n="$n" 'BEGIN {
+    for (k = n; k >= 1; k--) printf "data W%d =\n  | W%d W%d\n\n", k, k, k - 1
+    printf "data W0 =\n  | W0 Int\n\n"
+    printf "g : W%d -> W%d\ng x = x\n\n", n, n
+    print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
   }' ;;
 compiler)
   # 小さなコンパイラの写しをN個並べ、プログラム全体の伸びを見る (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。
