@@ -125,7 +125,7 @@ impl BodyCheck<'_, '_> {
             this.table.multiplicity_at_least_multi(&kinds.rows);
         });
         for &param in clause.args() {
-            match self.table.shape(ty).clone() {
+            match *self.table.shape(ty) {
                 TyShape::Fn {
                     param: expected,
                     ret,

@@ -641,11 +641,12 @@ impl Closer<'_, '_> {
     }
 
     fn ty(&mut self, ty: Ty) -> ShapeTy {
-        match self.table.shape(ty).clone() {
-            TyShape::Con(id, args, rows) => {
+        let table = self.table;
+        match table.shape(ty) {
+            &TyShape::Con(id, ref args, ref rows) => {
                 let rows: Vec<Row> = rows.iter().map(|row| self.table.resolve_row(row)).collect();
                 let tails: Vec<ShapeTail> = rows.iter().map(|row| self.tail(row.tail)).collect();
-                let args = args.into_iter().map(|arg| self.ty(arg)).collect();
+                let args = args.iter().map(|&arg| self.ty(arg)).collect();
                 let rows = rows
                     .into_iter()
                     .zip(tails)
@@ -656,23 +657,20 @@ impl Closer<'_, '_> {
                     .collect();
                 ShapeTy::Con(id, args, rows)
             }
-            TyShape::Tuple(elements) => ShapeTy::Tuple(
-                elements
-                    .into_iter()
-                    .map(|element| self.ty(element))
-                    .collect(),
-            ),
-            TyShape::Fn {
+            TyShape::Tuple(elements) => {
+                ShapeTy::Tuple(elements.iter().map(|&element| self.ty(element)).collect())
+            }
+            &TyShape::Fn {
                 param,
                 lin,
-                row,
+                ref row,
                 ret,
             } => {
                 let lin = match lin {
                     ArrowLin::Known(l) => ShapeLin::Known(l),
                     ArrowLin::Var(v) => ShapeLin::Var(self.lin_var(v)),
                 };
-                let row = self.table.resolve_row(&row);
+                let row = self.table.resolve_row(row);
                 let tail = self.tail(row.tail);
                 let param = self.ty(param);
                 let labels = self.labels(row.labels);
@@ -684,7 +682,7 @@ impl Closer<'_, '_> {
                     ret: Box::new(ret),
                 }
             }
-            TyShape::Rigid(rigid) => {
+            &TyShape::Rigid(rigid) => {
                 self.lin_var(self.table.rigid_linearity(rigid));
                 ShapeTy::Rigid(self.rigid_index[&rigid])
             }

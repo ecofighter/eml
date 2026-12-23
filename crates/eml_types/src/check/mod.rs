@@ -398,7 +398,7 @@ fn check_derived_fields(
             .collect();
         let mut spine = own.ty;
         for _ in 0..fields {
-            let TyShape::Fn { param, ret, .. } = table.shape(spine).clone() else {
+            let &TyShape::Fn { param, ret, .. } = table.shape(spine) else {
                 break;
             };
             spine = ret;
@@ -848,7 +848,7 @@ fn declaration_schemes(
             // 矢印は、形がすでに `Unr` に固定している (`Arrows::OperationResult`)
             let mut spine = own.ty;
             for _ in 0..operation.arity {
-                let TyShape::Fn { param, ret, .. } = table.shape(spine).clone() else {
+                let &TyShape::Fn { param, ret, .. } = table.shape(spine) else {
                     break;
                 };
                 table.unrestricted(param, &effect_kinds);

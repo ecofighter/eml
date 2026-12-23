@@ -1114,6 +1114,19 @@ fn a_read_of_a_tuple_of_functions_allocates_no_node() {
 }
 
 #[test]
+fn flow_into_of_a_wide_tuple_copies_nothing() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let tuple = table.tuple(vec![table.int; 100_000]);
+    let found: Vec<Ty> = (0..1_000).map(|_| table.fresh_var()).collect();
+    let before = table.shapes.len();
+    for &var in &found {
+        assert_eq!(table.flow_into(var, tuple), Ok(()));
+    }
+    assert_eq!(table.shapes.len(), before);
+}
+
+#[test]
 fn a_read_of_a_function_widens_its_own_arrow() {
     let context = test_context();
     let mut table = Table::new(&context);

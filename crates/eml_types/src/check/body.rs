@@ -361,7 +361,7 @@ impl BodyCheck<'_, '_> {
         let Some((list, _, _)) = instantiated else {
             return self.table.error;
         };
-        let TyShape::Con(_, args, _) = self.table.shape(list).clone() else {
+        let TyShape::Con(_, args, _) = self.table.shape(list) else {
             unreachable!("`Nil` makes a `List`")
         };
         let element = args[0];
@@ -389,7 +389,7 @@ impl BodyCheck<'_, '_> {
         let mut ty = self.path(id, Res::Item(ValueItem::Constructor(ctor)), range, false);
         let mut declared = Vec::new();
         for _ in &self.program[ctor].fields {
-            match self.table.shape(ty).clone() {
+            match *self.table.shape(ty) {
                 TyShape::Fn { param, ret, .. } => {
                     declared.push(param);
                     ty = ret;
@@ -777,10 +777,17 @@ impl BodyCheck<'_, '_> {
                 "a fresh function type always unifies with a variable"
             );
         }
-        match self.table.shape(ty).clone() {
-            TyShape::Fn {
-                param, row, ret, ..
-            } => Arrow::Fn { param, row, ret },
+        match self.table.shape(ty) {
+            &TyShape::Fn {
+                param,
+                ref row,
+                ret,
+                ..
+            } => Arrow::Fn {
+                param,
+                row: row.clone(),
+                ret,
+            },
             TyShape::Error => Arrow::Error,
             _ => Arrow::NotFunction,
         }
@@ -1139,7 +1146,7 @@ impl BodyCheck<'_, '_> {
         let mut ty = instantiated.map_or(self.table.error, |(ty, _, _)| ty);
         let mut fields = Vec::new();
         for _ in args {
-            match self.table.shape(ty).clone() {
+            match *self.table.shape(ty) {
                 TyShape::Fn { param, ret, .. } => {
                     fields.push(param);
                     ty = ret;

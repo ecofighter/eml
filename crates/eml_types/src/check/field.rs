@@ -153,7 +153,7 @@ impl BodyCheck<'_, '_> {
         base_ty: Ty,
         first: &FieldName,
     ) -> Option<(ConstructorId, Vec<Ty>)> {
-        match self.table.shape(base_ty).clone() {
+        match *self.table.shape(base_ty) {
             TyShape::Var(_) => {
                 self.unknown_record(base, Site::Update, &first.name);
                 return None;
@@ -191,7 +191,7 @@ impl BodyCheck<'_, '_> {
         site: Site,
     ) -> Option<ResolvedField> {
         let key = &field.field;
-        match self.table.shape(base_ty).clone() {
+        match self.table.shape(base_ty) {
             TyShape::Error => None,
             TyShape::Tuple(elements) => match key {
                 FieldKey::Index(index) if (*index as usize) < elements.len() => {
@@ -209,14 +209,15 @@ impl BodyCheck<'_, '_> {
                     })
                 }
                 _ => {
+                    let arity = elements.len();
                     let help = match site {
                         // `Unit` は要素のないタプルなので、示せる番号の範囲がなく、作り直すタプルもない
-                        _ if elements.is_empty() => {
+                        _ if arity == 0 => {
                             format!("`{}` has no fields", self.show(base_ty))
                         }
                         Site::Projection => format!(
                             "the elements of this tuple are numbered from `0` to `{}`",
-                            elements.len() - 1
+                            arity - 1
                         ),
                         Site::Update => {
                             "a tuple cannot be updated; build a new tuple instead".to_string()
@@ -228,7 +229,7 @@ impl BodyCheck<'_, '_> {
                     None
                 }
             },
-            TyShape::Con(def, _, _) => {
+            &TyShape::Con(def, _, _) => {
                 let TypeDefKind::Data { constructors } = &self.program[def].kind else {
                     self.no_such_field(base_ty, key, field, |diagnostic| diagnostic);
                     return None;
@@ -329,7 +330,7 @@ impl BodyCheck<'_, '_> {
             let mut ty = instantiated;
             let mut fields = Vec::new();
             for _ in &this.program[ctor].fields {
-                let TyShape::Fn { param, ret, .. } = this.table.shape(ty).clone() else {
+                let &TyShape::Fn { param, ret, .. } = this.table.shape(ty) else {
                     return None;
                 };
                 fields.push(param);
