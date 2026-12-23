@@ -2754,7 +2754,7 @@ fn unwind_points() {
     scripts/grep: 61
     scripts/logstat: 125
     scripts/csv2jsonl: 174
-    scripts/deploy: 136
+    scripts/deploy: 139
     ");
 }
 

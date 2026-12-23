@@ -126,13 +126,13 @@ command     ::= CMD_START (CMD_TEXT | CMD_QUOTE | ESCAPE | '\{' '..'? expr INTER
 - 小文字のセグメントを持てるのは`import_item`の`package`だけで、`qvar`と`qcon`の修飾のセグメントは大文字の名前だけである。`std.Fs`の字句は`LIDENT`、`.`、`UIDENT`で、CSTでは`package`を`PACKAGE`のノードにして、モジュールのパスの`PATH`の前に置く。`.`の前後に空白を置いた`import std .Fs`はE0010にする。パッケージの後に`.`がない`import std`と`import foo (x)`は、``expected `.` and a module name after the package `std` ``のE0011にする。`.`の後が大文字の名前でない`import std.fs`と`import a.b.X`は、``expected a module name``のE0011にする。どちらのimportもモジュールを読まない
 - `extern`は宣言の修飾子で、`pub`の後に書く。後ろに続けられるのは、等式のないシグネチャ、`=`とKindの宣言のない`data` (型引数は型変数の名前だけ)、型引数なしの`effect`だけである。`effect`には、普通の`effect`と同じく`where`と操作の並びを書ける。ほかの形 (`extern type`、`extern infixl`、`extern data T = …`、`extern effect E = …`、型引数のある`effect`、`extern pub`) はE0011にする。`extern`を書けるのは標準ライブラリのモジュールだけで、ユーザーのモジュールに書くとHIRでE1033になる ([内部の機能](internal.md)の「`extern`」)
 - `extern` の直後に文字列を書くと、その文字列が ABI で、C の関数か C の型の宣言 `c_decl` になる。`pub` と `abstract` の扱いは `extern` と同じである。ABI の後に書けるのは、署名と、型引数のない `data` だけである。C の型は不透明なハンドルで、型引数を持たないためである。ほかの項目 (`effect` を含む) は `extern` のトークンに E0011 を出す。`effect` は `extern effect` として読み (`where` は書かなくてよい)、ほかは `extern` のない項目として読む。`data` の名前の後の型引数は E0011 にし、名前として読んで回復する。instance の `extern` の行の後に文字列を書くと、その文字列に E0011 を出す。後ろのメソッドの名前は読み、行の残りは誤りを重ねずに読み飛ばす。HIR はそのメソッドを定義したものに数え、E1033 も E1036 も出さない
-- 属性の語 `pure`、`blocking`、`symbol` はキーワードでなく `LIDENT` で、`extern` (と ABI) の直後で、次のトークンが `:` でない間だけ属性として読む。そのため `extern "C" pure : Float -> Float` は `pure` という名前の署名で、`extern "C" pure pure : …` は属性 `pure` の付いた `pure` の署名である。次の形は E0018 にし、属性は読んで回復する
-  - 同じ属性を2回書いた (`` `pure` is written twice ``)
-  - `pure` と `blocking` を両方書いた
-  - `extern "C" data` の上の属性 (`` `pure` is only allowed on an `extern "C"` function ``)
-  - `symbol` と `drop` の後に文字列がない
-  - ABI、`symbol`、`drop`、`link` の文字列に補間を書いた (`a C name is a plain string`)。名前は C の側でそのまま使うためである
-  - ABI のない `extern` の属性と `drop` (`` attributes need `extern "C"` ``)
+- 属性の語`pure`、`blocking`、`symbol`はキーワードでなく`LIDENT`で、`extern` (とABI)の直後で、次のトークンが`:`でない間だけ属性として読む。そのため`extern "C" pure : Float -> Float`は`pure`という名前の署名で、`extern "C" pure pure : …`は属性`pure`の付いた`pure`の署名である。次の形はE0018にし、属性は読んで回復する。属性の指摘は、同じ文を宣言ごとに1回だけ、最初の所で出す
+  - 同じ属性を2回以上書いた(`` `pure` is written twice ``)。属性ごとに2度目の位置で出す
+  - `pure`と`blocking`を両方書いた。最初にぶつかる位置で出す
+  - `extern "C" data`の上の属性(`` `pure` is only allowed on an `extern "C"` function ``)
+  - `symbol`と`drop`の後に文字列がない
+  - ABI、`symbol`、`drop`、`link`の文字列に補間を書いた(`a C name is a plain string`)。名前はCの側でそのまま使うためである
+  - ABIのない`extern`の属性と`drop` (`` attributes need `extern "C"` ``)
 - `extern "C"` の署名の型の中では、`qcon` だけの原子の型 (`Int`、`Float`) の後に `'as' LIDENT` を書いて、C の側の幅を表せる (`Int as int32_t`)。`as` は前の原子の型に、`->`、`,`、row より強く結びつく。そのため `-> <IO, Panic> Int as int` と `-> <IO> (Int as int, MutUnboxedArray Float)` は曖昧でない。parser は C の署名の中の原子の型ならどの位置の `as` も読む。C の署名の外の型は `as` を読まないので、`f : Int as int` の `as` は E0011 になる
 - 最上位で `link on <LIDENT>` の後に文字列か `framework` が続く行は、`link` の item である (`link on linux "libm.so.6"`、`link on macos framework "Accelerate"`)。`link`、`on`、`framework` も `LIDENT` のままで、この並びでだけ字面で見分ける。等式より先にこの形を見るので、最上位にはこの形の等式 (`link on linux "a" = …`) を書けない。`class` と `instance` のブロックの中では、この形も等式として読む。`link` の item は、ファイルのどこにいくつ書いてもよい。宣言には数えないので、後ろに `import_item` を書ける。後ろに読み残しがあるか、`framework` の後に文字列がなければ E0018 にする。`pub`、`abstract`、`extern` は付けられない (E0011)。OS の名前は parser では検査しない
 - `extern "C"` と `link` の CST は次の節点で組む。typed AST は `ast::Abi`、`ast::CAttr` (`is_pure`、`is_blocking`、`symbol`)、`ast::CWidth` (`name`)、`ast::LinkItem` (`os`、`framework`、`library`) で、`ast::Signature::abi` と `c_attrs`、`ast::DataItem::abi` と `c_drop`、`ast::ExternMethod::abi`、`ast::PathType::c_width`、`ast::SourceFile::link_items` から引く

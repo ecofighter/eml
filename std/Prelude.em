@@ -109,6 +109,14 @@ cmd_new program args =
     stderr = InheritStderr
   }
 
-cmd_spread : List String -> List String -> List String
-cmd_spread Nil rest = rest
-cmd_spread (x :: xs) rest = x :: cmd_spread xs rest
+cmd_args : List (List String) -> List String
+cmd_args lists = cmd_reverse (cmd_gather lists Nil) Nil
+
+-- どれも末尾再帰にして、引数がいくつあってもスタックを使わないようにする。全部の要素を逆順に積んでから戻す
+cmd_gather : List (List String) -> List String -> List String
+cmd_gather Nil acc = acc
+cmd_gather (xs :: rest) acc = cmd_gather rest (cmd_reverse xs acc)
+
+cmd_reverse : List String -> List String -> List String
+cmd_reverse Nil acc = acc
+cmd_reverse (x :: xs) acc = cmd_reverse xs (x :: acc)

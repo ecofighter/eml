@@ -96,7 +96,7 @@ fn a_let_binds_a_command_literal_and_an_annotated_operator() {
     insta::assert_snapshot!(lower_text(text), @r#"
     f : Int -> Int
     f x#0 = {
-      let first#1 = (@std.Prelude.cmd_new "ls" core.Prelude.Nil)
+      let first#1 = (@std.Prelude.cmd_new "ls" (@std.Prelude.cmd_args []))
       let plus#4 : Int -> Int -> <Panic> Int = (fn $a#2 $b#3 -> (@core.Prelude.+ $a#2 $b#3))
       {
         let y#5 = x#0
@@ -354,7 +354,7 @@ fn type_declarations_are_not_supported_yet() {
 fn a_parenthesized_command_literal_lowers_to_cmd_new() {
     insta::assert_snapshot!(lower_text("x : Cmd\nx = (`ls`)"), @r#"
     x : Cmd
-    x = (@std.Prelude.cmd_new "ls" core.Prelude.Nil)
+    x = (@std.Prelude.cmd_new "ls" (@std.Prelude.cmd_args []))
     "#);
 }
 

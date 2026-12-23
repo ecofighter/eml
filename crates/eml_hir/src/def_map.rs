@@ -1002,8 +1002,8 @@ pub(crate) fn private_name(
     ))
 }
 
-/// 2つのPreludeから、処理系が役割で引くitemを名前で引く。`pub`によらない。`cmd_new`と`cmd_spread`は`std.Prelude`
-/// (モジュール1) から、ほかは`core.Prelude` (モジュール0) から引く。Preludeは処理系と一緒に配るソースなので、見つからなければ
+/// 2つのPreludeから、処理系が役割で引くitemを名前で引く。`pub`によらない。`cmd_new`と`cmd_args`は`std.Prelude`
+/// (モジュール1)から、ほかは`core.Prelude` (モジュール0)から引く。Preludeは処理系と一緒に配るソースなので、見つからなければ
 /// panicする。`run_heap`は、`std.Heap`を読み込んだときだけ引く。
 fn lang_items(scopes: &[ModuleScope]) -> LangItems {
     let prelude = &scopes[0];
@@ -1060,7 +1060,7 @@ fn lang_items(scopes: &[ModuleScope]) -> LangItems {
         show_method: method("show"),
         negate: method("negate"),
         cmd_new: std_function("cmd_new"),
-        cmd_spread: std_function("cmd_spread"),
+        cmd_args: std_function("cmd_args"),
         run_heap: scopes
             .iter()
             .find(|scope| {

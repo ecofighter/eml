@@ -38,6 +38,8 @@ pub(super) enum Origin {
     /// コマンドリテラルの穴。lowering が組んだ型の明示なので、型の明示とは呼ばない
     /// (docs/spec/expressions.md の「コマンドリテラル」)。
     CommandHole,
+    /// コマンドリテラルの広げ。脱糖が作る`cmd_args`の引数でなく、書いた`\{..xs}`を指す。
+    CommandSpread(TextRange),
     IfCondition,
     /// `match`の腕のガード。
     Guard,
@@ -657,6 +659,14 @@ impl BodyCheck<'_, '_> {
                 *annotation,
                 "expected because of this annotation",
             )),
+            Origin::CommandSpread(hole) => {
+                let string = names.ty(self.program.extern_type(ExternType::String));
+                diagnostic.with_secondary(Label::new(
+                    file,
+                    *hole,
+                    format!("a spread takes a `List {string}`"),
+                ))
+            }
             Origin::CommandHole => {
                 let string = names.ty(self.program.extern_type(ExternType::String));
                 diagnostic.with_note(format!(

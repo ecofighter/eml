@@ -2,7 +2,7 @@ use eml_diagnostics::{Diagnostic, FileId, Label, TextRange, count, was};
 use eml_extern::{ExternType, FloatBits};
 use eml_syntax::{SyntaxKind, SyntaxToken, ast};
 use la_arena::{Arena, ArenaMap, Idx, RawIdx};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::ops::non_associative;
 use super::types::{TypeLowering, Vars};
@@ -34,6 +34,7 @@ pub(super) struct BodyLowering<'a> {
     pub(super) omitted_fields: ArenaMap<PatId, (ConstructorId, u32)>,
     use_lambdas: FxHashSet<ExprId>,
     command_holes: FxHashSet<ExprId>,
+    command_spreads: FxHashMap<ExprId, TextRange>,
     local_functions: ArenaMap<LocalId, ExprId>,
     defining: ArenaMap<ExprId, LocalId>,
     groups: Vec<Vec<LocalId>>,
@@ -111,6 +112,7 @@ impl<'a> BodyLowering<'a> {
             omitted_fields: ArenaMap::default(),
             use_lambdas: FxHashSet::default(),
             command_holes: FxHashSet::default(),
+            command_spreads: FxHashMap::default(),
             local_functions: ArenaMap::default(),
             defining: ArenaMap::default(),
             groups: Vec::new(),
@@ -178,6 +180,7 @@ impl<'a> BodyLowering<'a> {
             omitted_fields: self.omitted_fields,
             use_lambdas: self.use_lambdas,
             command_holes: self.command_holes,
+            command_spreads: self.command_spreads,
             local_functions: self.local_functions,
             defining: self.defining,
             local_groups: Vec::new(),
@@ -1502,7 +1505,7 @@ impl<'a> BodyLowering<'a> {
         if !self.check_command(&words, range) {
             return self.alloc(ExprKind::Missing, range);
         }
-        // 呼び出しの頭は引数より先に、リストの`Nil`は最後の語の後に作る(docs/spec/modules.mdの「本体の番号」)
+        // 呼び出しの頭は引数より先に作る(docs/spec/modules.mdの「本体の番号」)
         let new = self.alloc(
             ExprKind::Path(Res::Item(ValueItem::Function(self.lang.cmd_new))),
             range,
@@ -1510,39 +1513,46 @@ impl<'a> BodyLowering<'a> {
         let mut words = words.into_iter();
         let program = words.next().expect("checked to have a program");
         let program = self.lower_command_word(program);
-        let args: Vec<_> = words
-            .map(|word| match spread_hole(&word) {
-                Some(hole) => {
-                    let callee = ValueItem::Function(self.lang.cmd_spread);
-                    let callee = self.alloc(ExprKind::Path(Res::Item(callee)), hole.range());
-                    let list = self.lower_expr(hole.expr(), hole.range());
-                    (callee, list, hole.range())
-                }
-                None => {
-                    let word_range = word.range;
-                    let callee = ValueItem::Constructor(self.lang.cons);
-                    let callee = self.alloc(ExprKind::Path(Res::Item(callee)), word_range);
-                    (callee, self.lower_command_word(word), word_range)
-                }
-            })
-            .collect();
-        let mut list = self.alloc(
-            ExprKind::Path(Res::Item(ValueItem::Constructor(self.lang.nil))),
+        let cmd_args = self.alloc(
+            ExprKind::Path(Res::Item(ValueItem::Function(self.lang.cmd_args))),
             range,
         );
-        for (callee, head, arg_range) in args.into_iter().rev() {
-            list = self.alloc(
-                ExprKind::Call {
-                    callee,
-                    args: vec![head, list],
-                },
-                arg_range,
-            );
+        // 語を1つずつ`::`の呼び出しにすると、HIRの深さが語の数だけ伸びる。続く語は1つのリストにまとめる
+        let mut lists = Vec::new();
+        let mut run = Vec::new();
+        let mut run_range: Option<TextRange> = None;
+        for word in words {
+            match spread_hole(&word) {
+                Some(hole) => {
+                    if let Some(run_range) = run_range.take() {
+                        let elements = std::mem::take(&mut run);
+                        lists.push(self.alloc(ExprKind::List(elements), run_range));
+                    }
+                    let spread = self.lower_expr(hole.expr(), hole.range());
+                    self.command_spreads.insert(spread, hole.range());
+                    lists.push(spread);
+                }
+                None => {
+                    run_range = Some(run_range.map_or(word.range, |range| range.cover(word.range)));
+                    run.push(self.lower_command_word(word));
+                }
+            }
         }
+        if let Some(run_range) = run_range {
+            lists.push(self.alloc(ExprKind::List(run), run_range));
+        }
+        let lists = self.alloc(ExprKind::List(lists), range);
+        let args = self.alloc(
+            ExprKind::Call {
+                callee: cmd_args,
+                args: vec![lists],
+            },
+            range,
+        );
         self.alloc(
             ExprKind::Call {
                 callee: new,
-                args: vec![program, list],
+                args: vec![program, args],
             },
             range,
         )

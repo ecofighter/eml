@@ -297,7 +297,11 @@ impl BodyCheck<'_, '_> {
             ExprKind::List(elements) => match self.list_element(expected) {
                 Some(element_ty) => {
                     for &element in elements {
-                        self.check_expr(element, element_ty, origin.clone());
+                        let origin = match self.body.command_spreads.get(&element) {
+                            Some(&hole) => Origin::CommandSpread(hole),
+                            None => origin.clone(),
+                        };
+                        self.check_expr(element, element_ty, origin);
                     }
                     self.typing.exprs.insert(id, expected);
                 }

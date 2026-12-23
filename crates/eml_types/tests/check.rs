@@ -968,3 +968,18 @@ fn a_local_function_performing_and_handling_its_effect_around_its_self_call() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\ncalled : Int -> <Ask, Panic> Int\ncalled n =\n  let go k = if k == 0 then ask () else ask () + (handle go (k - 1) with | fn ask () -> 10)\n  go n\n\nuncalled : Int -> <Ask> Int\nuncalled n =\n  let go k = if k == 0 then ask () else ask () + (handle go (k - 1) with | fn ask () -> 10)\n  n";
     assert_eq!(check_short(text), Vec::<String>::new());
 }
+
+/// 型の違う広げは、外のリストの要素の誤りとして、広げの穴を指す(docs/spec/expressions.mdの「コマンドリテラル」)。
+#[test]
+fn a_mistyped_spread_points_at_its_hole() {
+    let text = "f : List Int -> Cmd\nf xs = `echo a \\{..xs}`";
+    insta::assert_snapshot!(check_text(text), @"
+    -- Main
+    f : List Int -> Cmd
+      xs@2:3 : List Int
+    ---
+    E2001 2:20 mismatched types
+      2:20 expected `List String`, found `List Int`
+      2:16 a spread takes a `List String`
+    ");
+}

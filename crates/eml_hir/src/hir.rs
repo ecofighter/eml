@@ -219,10 +219,10 @@ pub struct LangItems {
     /// 前置の `-` の脱糖が呼ぶ `Num` のメソッド。ユーザーが同じ名前を定義しても、脱糖は Prelude のものを呼ぶ
     /// (docs/spec/expressions.md の「演算子の列と単項マイナス」)。
     pub negate: MethodId,
-    /// コマンドリテラルの脱糖が呼ぶ、`pub` でない Prelude の関数。`cmd_new` が `Cmd` を組み、`cmd_spread` が
-    /// `\{..xs}` の要素を残りの引数の前に並べる (docs/spec/expressions.md の「コマンドリテラル」)。
+    /// コマンドリテラルの脱糖が呼ぶ、`pub`でないPreludeの関数。`cmd_new`が`Cmd`を組み、`cmd_args`が
+    /// 引数の語の列と`\{..xs}`のリストを順につなぐ(docs/spec/expressions.mdの「コマンドリテラル」)。
     pub cmd_new: FunctionId,
-    pub cmd_spread: FunctionId,
+    pub cmd_args: FunctionId,
     /// `std.Heap`の`run_heap`。`std.Heap`を読み込んだときだけ`Some`である。型検査は、適用の頭でないこの関数の
     /// 出現を断り、適用ごとに領域の型を作る (docs/spec/types.mdの「`run_heap`の適用」)。
     pub run_heap: Option<FunctionId>,
@@ -480,6 +480,9 @@ pub struct Body {
     /// コマンドリテラルの穴を包んだ型の明示。型検査は、この `Annot` の E2001 を、書いていない型の明示としてではなく
     /// 穴の誤りとして報告する (docs/implementation/diagnostics.md の E2001)。
     pub command_holes: FxHashSet<ExprId>,
+    /// コマンドリテラルの広げの穴の式から、`\{..xs}`の範囲への対応。型検査は、この式のE2001で穴を指す
+    /// (docs/spec/expressions.mdの「コマンドリテラル」)。
+    pub command_spreads: FxHashMap<ExprId, TextRange>,
     /// 関数の形の `let` が定義するローカル関数の、名前の局所変数からラムダへの対応。呼び出しの引数の数を、名前だけから
     /// 引くために使う (docs/spec/expressions.md の「ローカル関数」)。
     pub local_functions: ArenaMap<LocalId, ExprId>,
