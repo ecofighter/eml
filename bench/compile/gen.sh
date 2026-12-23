@@ -5,7 +5,7 @@
 #   bench/compile/gen.sh --catalogue N DIR   # その行のどれも`DIR/<名前>/`に書く
 set -euo pipefail
 # 深さのコーパスの生成器と同じプログラムを書く行 (docs/implementation/testing.mdの「深さのコーパス」)
-catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref)
+catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup_chain)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -127,6 +127,20 @@ cat_fuse_chain | cat_fuse_backref)
     for (k = 0; k < n; k++) printf "f%d : Box -> Int -> <Panic> Int\nf%d b n = if n == 0 then f%d b 1 else f%d b (n - 1)\n\n", k, k, k + 1, (row == "cat_fuse_backref" ? 0 : k)
     printf "f%d : Box -> Int -> <Panic> Int\nf%d b n =\n  match b with\n    | Box h _ _ _ _ _ _ _ -> h n\n\n", n, n
     print "main : Unit -> <IO, Panic> Unit\nmain () = println (show (f0 (Box (fn x -> x + 1) 0 0 0 0 0 0 0) 3))"
+  }' ;;
+cat_call_chain)
+  # `f{i} x = f{i-1} x`の鎖。深さのコーパスの`call_chain`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "f0 : Int -> Int\nf0 x = x\n"
+    for (k = 1; k < n; k++) printf "f%d : Int -> Int\nf%d x = f%d x\n\n", k, k, k - 1
+    printf "main : Unit -> <IO, Panic> Unit\nmain () = println (show (f%d 3))\n", n - 1
+  }' ;;
+cat_dup_chain)
+  # `f{i}`が`f{i-1}`を2回呼び、1つ目の結果を使わない鎖。深さのコーパスの`dup_chain`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "f0 : Int -> Int\nf0 x = x\n"
+    for (k = 1; k < n; k++) printf "f%d : Int -> Int\nf%d x =\n  let a = f%d x\n  f%d x\n\n", k, k, k - 1, k - 1
+    printf "main : Unit -> <IO, Panic> Unit\nmain () = println (show (f%d 3))\n", n - 1
   }' ;;
 compiler)
   # 小さなコンパイラの写しをN個並べ、プログラム全体の伸びを見る (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。

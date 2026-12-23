@@ -41,9 +41,11 @@ rows=(
   "cat_data_chain 16384 32768 65536"
   "cat_fuse_chain 512 1024 2048"
   "cat_fuse_backref 512 1024 2048"
+  "cat_call_chain 4096 8192 16384"
+  "cat_dup_chain 1024 2048 4096"
 )
 # カタログの行の最大の大きさの、最大のRSSの上限 (KiB)
-declare -A rss_cap=([cat_data_chain]=591872 [cat_fuse_chain]=116736 [cat_fuse_backref]=140288)
+declare -A rss_cap=([cat_data_chain]=591872 [cat_fuse_chain]=116736 [cat_fuse_backref]=140288 [cat_call_chain]=287744 [cat_dup_chain]=149504)
 
 # カタログの行の書き方の誤りは、長い計測を始める前に落とす。増分の比は3つの倍々の大きさを前提にし、上限のない行は
 # RSSを見張れず、行の名前が`gen.sh`とずれると深さのコーパスが同じ形を確かめなくなる。`--only`で外す行も確かめる

@@ -156,51 +156,102 @@ pub fn graft(host: &mut Vec<Scope>, guest: &[Scope], at: At) -> Shift {
     shift
 }
 
+/// スコープの表の最も深い展開の鎖の長さ。根は0で、ほかのスコープは親のスコープより1つ深い。親の番号は自分より
+/// 小さいので、表を前から1回たどれば決まる (docs/spec/lir.mdの「出どころ」)。
+pub fn depth(scopes: &[Scope]) -> usize {
+    let mut depths = vec![0; scopes.len()];
+    for (index, scope) in scopes.iter().enumerate() {
+        // 表の外や自分より後ろを指す親はverifierが報告するので、ここでは根と同じに数える
+        depths[index] = scope.parent.map_or(0, |parent| {
+            depths[..index]
+                .get(parent.scope.0 as usize)
+                .map_or(0, |depth| depth + 1)
+        });
+    }
+    depths.into_iter().max().unwrap_or(0)
+}
+
 /// 関数の出どころ`ats`のどれも届かないスコープを表から除き、残りの番号を詰める。根と、届くスコープの親は残す。
 /// 順番を保つので、親の番号は自分より小さいままである (docs/spec/lir.mdの「出どころ」)。
 pub fn compact<'a>(scopes: &mut Vec<Scope>, ats: impl IntoIterator<Item = &'a mut At>) {
     let mut ats: Vec<&mut At> = ats.into_iter().collect();
-    // 表の外を指す番号は、印を付けずに番号もそのまま残す。詰めた後も表の外を指すので、verifierが報告する
-    let mut reached = vec![false; scopes.len()];
-    if let Some(root) = reached.first_mut() {
-        *root = true;
-    }
-    for at in &ats {
-        if let Some(mark) = reached.get_mut(at.scope.0 as usize) {
-            *mark = true;
-        }
-    }
-    // 親の番号は自分より小さいので、後ろからたどれば親へ1回で伝わる
-    for index in (1..scopes.len()).rev() {
-        if reached[index]
-            && let Some(parent) = scopes[index].parent
-            && let Some(mark) = reached.get_mut(parent.scope.0 as usize)
-        {
-            *mark = true;
-        }
-    }
-    let mut renumbered = Vec::with_capacity(scopes.len());
-    let mut next = 0;
-    for &keep in &reached {
-        renumbered.push(ScopeId(next));
-        next += u32::from(keep);
-    }
-    let renumber = |at: At| At {
-        loc: at.loc,
-        scope: renumbered
-            .get(at.scope.0 as usize)
-            .copied()
-            .unwrap_or(at.scope),
-    };
+    let renumber = Renumber::new(scopes, ats.iter().map(|at| at.scope));
     let mut index = 0;
     scopes.retain_mut(|scope| {
-        let keep = reached[index];
+        let keep = renumber.kept[index];
         index += 1;
-        scope.parent = scope.parent.map(renumber);
+        scope.parent = scope.parent.map(|parent| renumber.apply(parent));
         keep
     });
     for at in &mut ats {
-        **at = renumber(**at);
+        **at = renumber.apply(**at);
+    }
+}
+
+/// `scopes`のうち、出どころ`ats`から届くスコープだけを`compact`と同じ規則で詰めた表と、元の出どころを詰めた表の
+/// 番号に移す写しを返す。展開は写す本体の表をこの表にしてから継ぐ。本体のどの文も終端も指さないスコープを写さない
+/// ので、継いだ表の大きさは本体の生きたコードが要る分にとどまる (docs/spec/lir.mdの「出どころ」)。
+pub fn live(scopes: &[Scope], ats: impl IntoIterator<Item = At>) -> (Vec<Scope>, Renumber) {
+    let renumber = Renumber::new(scopes, ats.into_iter().map(|at| at.scope));
+    let kept = scopes
+        .iter()
+        .zip(&renumber.kept)
+        .filter(|&(_, &keep)| keep)
+        .map(|(scope, _)| Scope {
+            source: scope.source,
+            parent: scope.parent.map(|parent| renumber.apply(parent)),
+        })
+        .collect();
+    (kept, renumber)
+}
+
+/// 届くスコープだけを残した表への番号の写し (`compact`、`live`)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Renumber {
+    kept: Vec<bool>,
+    numbers: Vec<ScopeId>,
+}
+
+impl Renumber {
+    /// `reached`のスコープと根と、届くスコープの親を残す。表の外を指す番号は印を付けずにそのまま残す。詰めた後も
+    /// 表の外を指すので、verifierが報告する。
+    fn new(scopes: &[Scope], reached: impl IntoIterator<Item = ScopeId>) -> Renumber {
+        let mut kept = vec![false; scopes.len()];
+        if let Some(root) = kept.first_mut() {
+            *root = true;
+        }
+        for scope in reached {
+            if let Some(mark) = kept.get_mut(scope.0 as usize) {
+                *mark = true;
+            }
+        }
+        // 親の番号は自分より小さいので、後ろからたどれば親へ1回で伝わる
+        for index in (1..scopes.len()).rev() {
+            if kept[index]
+                && let Some(parent) = scopes[index].parent
+                && let Some(mark) = kept.get_mut(parent.scope.0 as usize)
+            {
+                *mark = true;
+            }
+        }
+        let mut numbers = Vec::with_capacity(scopes.len());
+        let mut next = 0;
+        for &keep in &kept {
+            numbers.push(ScopeId(next));
+            next += u32::from(keep);
+        }
+        Renumber { kept, numbers }
+    }
+
+    pub fn apply(&self, at: At) -> At {
+        At {
+            loc: at.loc,
+            scope: self
+                .numbers
+                .get(at.scope.0 as usize)
+                .copied()
+                .unwrap_or(at.scope),
+        }
     }
 }
 

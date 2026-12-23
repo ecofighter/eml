@@ -22,6 +22,7 @@ use std::collections::BTreeSet;
 use rustc_hash::FxHashMap;
 
 use super::blocks;
+use super::fuse::shallow;
 use super::known::{Callee, Wrapper, known_closures, wrapper};
 use super::recompute_yields;
 use super::specialize::limited;
@@ -63,7 +64,8 @@ impl ClauseForm {
         }
         let params = clause.params();
         let k = params[params.len() - 2];
-        if handles(clause) {
+        // 展開の深さの予算を超える節も展開しない (docs/spec/core-ir.mdの「融合が止まること」)
+        if handles(clause) || !shallow(clause) {
             return ClauseForm::Other;
         }
         let mut returns = 0;

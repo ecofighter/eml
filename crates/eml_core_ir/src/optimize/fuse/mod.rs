@@ -19,6 +19,8 @@ mod copies;
 mod inline;
 mod known_con;
 
+pub(super) use inline::shallow;
+
 use crate::scc::components;
 use crate::tail::pure;
 use crate::{CoreFn, FnRef, Program, Rhs, StmtKind};

@@ -3,7 +3,7 @@
 //! 入るブロックを片付ける。本体を写すときの変数の付け替え (`Renamer`) もここに置く。
 
 use crate::{Block, CoreFn, Stmt, StmtKind, Term, TermKind};
-use eml_lir::origins::{self, Scope, Shift};
+use eml_lir::origins::{self, Renumber, Scope, Shift};
 use eml_lir::{At, Atom, BlockId, CasePattern, ScopeId, VarId, VarInfo, push_var};
 
 /// エントリから届かないブロックを落とし、残ったブロックに元の順のまま番号を振り直す。展開や `switch` の畳み込みで
@@ -235,35 +235,40 @@ fn substitute(block: &mut Block, substitution: &[Option<Atom>]) {
 }
 
 /// 関数の本体を別の関数へ写すときの変数と出どころの付け替え。展開 (`fuse`) と節の写し (`handlers`) が使う。写した先の
-/// 変数は`vars`に足し、`map`は写す元の変数ごとの写した先の値である。写した文と終端の出どころは、写す元のスコープの表を
-/// 写した先の表に継いだ`shift`の分だけ番号をずらす (docs/spec/lir.mdの「出どころ」)。
+/// 変数は`vars`に足し、`map`は写す元の変数ごとの写した先の値である。写す元のスコープの表は、文と終端が届くスコープ
+/// だけに詰めて (`renumber`) 写した先の表に継ぎ、写した文と終端の出どころは、詰めた番号を`shift`の分だけずらす
+/// (docs/spec/lir.mdの「出どころ」)。
 pub(crate) struct Renamer<'a> {
     pub(crate) vars: &'a mut Vec<VarInfo>,
     source: &'a [VarInfo],
     map: Vec<Option<Atom>>,
+    renumber: Renumber,
     shift: Shift,
 }
 
 impl<'a> Renamer<'a> {
     /// `source`の関数の本体を、変数の表が`vars`でスコープの表が`scopes`の関数の文`at`に写す。`source`のスコープの
-    /// 表をここで`scopes`に継ぐ。
+    /// 表をここで`scopes`に継ぐ。消した文だけが指していたスコープを継がないのは、本体を2か所に展開して1つを使われ
+    /// ない`let`として消す鎖で、継ぐ表が段ごとに2倍になるためである (docs/spec/core-ir.mdの「融合が止まること」)。
     pub(crate) fn new(
         vars: &'a mut Vec<VarInfo>,
         scopes: &mut Vec<Scope>,
         at: At,
         source: &'a CoreFn,
     ) -> Self {
+        let (live, renumber) = origins::live(&source.scopes, source.ats());
         Renamer {
             vars,
             source: &source.vars,
             map: vec![None; source.vars.len()],
-            shift: origins::graft(scopes, &source.scopes, at),
+            renumber,
+            shift: origins::graft(scopes, &live, at),
         }
     }
 
     /// 写す元の出どころを、写した先の表の番号にする。
     pub(crate) fn at(&self, at: At) -> At {
-        self.shift.apply(at)
+        self.shift.apply(self.renumber.apply(at))
     }
 
     /// 写す元の変数 `var` を、定義を写さずに値 `atom` に置き換える。引数を実引数にするのに使う。

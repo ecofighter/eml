@@ -190,6 +190,11 @@ flat_forms! {
     // 2 GBを超える
     fuse_chain => Case { small: 1_024, guard_size: 65_536, row: Some("cat_fuse_chain"), ..Case::flat(flat::fuse_chain) },
     fuse_backref => Case { small: 1_024, guard_size: 65_536, row: Some("cat_fuse_backref"), ..Case::flat(flat::fuse_backref) },
+    // どちらも、devの1つの場合が8,192で1秒を超える
+    call_chain => Case { small: 4_096, row: Some("cat_call_chain"), ..Case::flat(flat::call_chain) },
+    call_chain_rec => Case { small: 4_096, ..Case::flat(flat::call_chain_rec) },
+    // devの1つの場合が2,048で1秒を超える
+    dup_chain => Case { small: 1_024, row: Some("cat_dup_chain"), ..Case::flat(flat::dup_chain) },
 }
 
 mod cap {

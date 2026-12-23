@@ -10,8 +10,7 @@ pub fn hello(_: usize) -> Source {
     program("main : Unit -> <IO> Unit\nmain () = println \"hello\"\n".to_string())
 }
 
-/// どの関数も`main`が呼ぶので、下ろしとLIRのパスが全部を歩く。関数を呼び合う列にしないのは、最適化が列を
-/// まとめて1つの関数にし、長さの2乗の量を使うためである。
+/// どの関数も`main`が呼ぶので、下ろしとLIRのパスが全部を歩く。関数を呼び合う列は`call_chain`である。
 pub fn top_functions(n: usize) -> Source {
     let mut text = String::new();
     for i in 0..n {
@@ -22,6 +21,58 @@ pub fn top_functions(n: usize) -> Source {
         writeln!(text, "  let _ = f{i} 0").unwrap();
     }
     text.push_str("  println \"ok\"\n");
+    program(text)
+}
+
+/// `f{i} x = f{i-1} x`の鎖。融合は展開の深さの予算ごとに呼び出しを1つ残すので、どの関数のスコープの表も予算の
+/// 深さで止まる (docs/spec/core-ir.mdの「融合が止まること」)。
+pub fn call_chain(n: usize) -> Source {
+    chain(n, "f0 : Int -> Int\nf0 x = x\n", "")
+}
+
+/// `call_chain`の鎖で、`f0`が自分を呼ぶ形。`f0`は展開されないので、呼び出しがLIRまで残る。
+pub fn call_chain_rec(n: usize) -> Source {
+    chain(
+        n,
+        "f0 : Int -> <Panic> Int\nf0 x = if x <= 0 then x else f0 (x - 1)\n",
+        " <Panic>",
+    )
+}
+
+/// `f{i}`が`f{i-1}`を2回呼び、1つ目の結果を使わない鎖。融合は両方を展開してから使われない1つ目を消すので、展開が
+/// 消したコードのスコープまで継ぐと、表が段ごとに2倍になる (docs/spec/core-ir.mdの「融合が止まること」)。
+pub fn dup_chain(n: usize) -> Source {
+    let mut text = "f0 : Int -> Int\nf0 x = x\n\n".to_string();
+    for k in 1..n {
+        writeln!(
+            text,
+            "f{k} : Int -> Int\nf{k} x =\n  let a = f{} x\n  f{} x\n",
+            k - 1,
+            k - 1
+        )
+        .unwrap();
+    }
+    writeln!(
+        text,
+        "main : Unit -> <IO, Panic> Unit\nmain () = println (show (f{} 3))",
+        n - 1
+    )
+    .unwrap();
+    program(text)
+}
+
+/// `first`の`f0`に続けて`f1`から`f{n-1}`を並べ、`main`が`f{n-1}`を呼ぶ鎖。`effects`は矢印の後ろの行である。
+fn chain(n: usize, first: &str, effects: &str) -> Source {
+    let mut text = format!("{first}\n");
+    for k in 1..n {
+        writeln!(text, "f{k} : Int ->{effects} Int\nf{k} x = f{} x\n", k - 1).unwrap();
+    }
+    writeln!(
+        text,
+        "main : Unit -> <IO, Panic> Unit\nmain () = println (show (f{} 3))",
+        n - 1
+    )
+    .unwrap();
     program(text)
 }
 

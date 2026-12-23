@@ -3262,3 +3262,36 @@ main () =
     }
     "#);
 }
+
+/// `crates/eml_core_ir/src/optimize/fuse/inline.rs`の`MAX_INLINE_DEPTH`の値。
+const MAX_INLINE_DEPTH: usize = 32;
+
+/// `f{k} x = f{k-1} x`をn個並べ、`main`が`f{n-1}`を呼ぶ鎖の、optimizeの後に残る直接の呼び出し。エントリ`entry$main`
+/// が`main`を展開するので、展開の鎖は`f0`から`main`までのn+1個の関数になる。
+fn chain_calls(n: usize) -> Vec<String> {
+    let mut text = "f0 : Int -> Int\nf0 x = x\n\n".to_string();
+    for k in 1..n {
+        text.push_str(&format!("f{k} : Int -> Int\nf{k} x = f{} x\n\n", k - 1));
+    }
+    text.push_str(&format!(
+        "main : Unit -> <IO, Panic> Unit\nmain () = println (show (f{} 3))\n",
+        n - 1
+    ));
+    core_text(&text, Pass::Optimize)
+        .lines()
+        .filter_map(|line| line.split_once("= call ").map(|(_, call)| call.to_string()))
+        .collect()
+}
+
+/// 予算と同じ数の関数の展開の鎖は、どの呼び出しも展開する。`entry$main`に`main`を展開すると、`entry$main`の
+/// スコープの鎖がちょうど予算の深さになる (docs/spec/core-ir.mdの「融合が止まること」)。
+#[test]
+fn a_chain_as_long_as_the_budget_is_inlined_fully() {
+    assert_eq!(chain_calls(MAX_INLINE_DEPTH - 1), Vec::<String>::new());
+}
+
+/// 1つ長い鎖では、スコープの鎖が予算の深さになった`main`を`entry$main`に展開せず、その呼び出しだけが残る。
+#[test]
+fn a_chain_one_longer_than_the_budget_keeps_one_call() {
+    assert_eq!(chain_calls(MAX_INLINE_DEPTH), ["main(())"]);
+}
