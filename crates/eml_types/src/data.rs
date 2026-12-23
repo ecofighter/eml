@@ -9,6 +9,9 @@ use eml_hir::{
 };
 use la_arena::Arena;
 
+#[cfg(test)]
+mod golden;
+
 /// 型構成子の Kind の決まり方。
 #[derive(Debug, Clone)]
 pub(crate) struct DataKind {
