@@ -27,6 +27,8 @@ const FLAT_STACK: usize = 512 * 1024;
 const NEST_STACK: usize = 2 * 1024 * 1024;
 /// 普段の実行で流す平らな形の大きさ。1要素64バイト以上の再帰があふれる。
 const SMALL: usize = 8_192;
+/// `SMALL`ではdevの1つの場合が長すぎる形の大きさ (docs/implementation/testing.mdの「深さのコーパス」)。
+const HALF: usize = 4_096;
 /// 守りの大きさ。1要素16バイト以上の再帰でもあふれる。
 const GUARD: usize = 131_072;
 /// `Repl::eval`の場合のスレッドの大きさ。実行系は、スタックが4 MiB以下の呼び手でコードを走らせない
@@ -166,55 +168,49 @@ macro_rules! flat_forms {
     };
 }
 
+// `small`を`SMALL`より小さくするのは、devの1つの場合が、CIの遅い機械でも時間の検査に収まるようにするためである
 flat_forms! {
     hello => Case::flat(flat::hello),
-    // devの1つの場合が4,096でも1秒を超える
-    top_functions => Case { small: 2_048, ..Case::flat(flat::top_functions) },
+    top_functions => Case { small: 1_024, ..Case::flat(flat::top_functions) },
     list_literal => Case::flat(flat::list_literal),
     match_arms => Case::flat(flat::match_arms),
-    let_calls => Case::flat(flat::let_calls),
+    let_calls => Case { small: HALF, ..Case::flat(flat::let_calls) },
     constructors => Case::flat(flat::constructors),
-    data_chain_one_asc_use => Case::flat(flat::data_chain_one_asc_use),
-    data_chain_one_asc_nouse => Case::flat(flat::data_chain_one_asc_nouse),
-    data_chain_one_desc_use => Case { row: Some("cat_data_chain"), ..Case::flat(flat::data_chain_one_desc_use) },
-    data_chain_one_desc_nouse => Case::flat(flat::data_chain_one_desc_nouse),
-    data_chain_two_use => Case::flat(flat::data_chain_two_use),
-    data_chain_two_nouse => Case::flat(flat::data_chain_two_nouse),
-    data_chain_record_use => Case::flat(flat::data_chain_record_use),
-    data_chain_record_nouse => Case::flat(flat::data_chain_record_nouse),
-    // どちらも、devの1つの場合が2,048でも1秒を超える。131,072のプログラムはソースが12.8 MBで、`--load-only`のRSSが
-    // 2 GBを超える
-    fuse_chain => Case { small: 1_024, guard_size: 65_536, row: Some("cat_fuse_chain"), ..Case::flat(flat::fuse_chain) },
-    fuse_backref => Case { small: 1_024, guard_size: 65_536, row: Some("cat_fuse_backref"), ..Case::flat(flat::fuse_backref) },
-    // どちらも、devの1つの場合が8,192で1秒を超える
-    call_chain => Case { small: 4_096, row: Some("cat_call_chain"), ..Case::flat(flat::call_chain) },
-    call_chain_rec => Case { small: 4_096, ..Case::flat(flat::call_chain_rec) },
-    // devの1つの場合が2,048で1秒を超える
-    dup_chain => Case { small: 1_024, row: Some("cat_dup_chain"), ..Case::flat(flat::dup_chain) },
+    data_chain_one_asc_use => Case { small: HALF, ..Case::flat(flat::data_chain_one_asc_use) },
+    data_chain_one_asc_nouse => Case { small: HALF, ..Case::flat(flat::data_chain_one_asc_nouse) },
+    data_chain_one_desc_use => Case { small: HALF, row: Some("cat_data_chain"), ..Case::flat(flat::data_chain_one_desc_use) },
+    data_chain_one_desc_nouse => Case { small: HALF, ..Case::flat(flat::data_chain_one_desc_nouse) },
+    data_chain_two_use => Case { small: HALF, ..Case::flat(flat::data_chain_two_use) },
+    data_chain_two_nouse => Case { small: HALF, ..Case::flat(flat::data_chain_two_nouse) },
+    data_chain_record_use => Case { small: HALF, ..Case::flat(flat::data_chain_record_use) },
+    data_chain_record_nouse => Case { small: HALF, ..Case::flat(flat::data_chain_record_nouse) },
+    // 守りの大きさを下げるのは、131,072のプログラムがソース12.8 MBになり、`--load-only`のRSSが2 GBを超えるためである
+    fuse_chain => Case { small: 512, guard_size: 65_536, row: Some("cat_fuse_chain"), ..Case::flat(flat::fuse_chain) },
+    fuse_backref => Case { small: 512, guard_size: 65_536, row: Some("cat_fuse_backref"), ..Case::flat(flat::fuse_backref) },
+    call_chain => Case { small: 2_048, row: Some("cat_call_chain"), ..Case::flat(flat::call_chain) },
+    call_chain_rec => Case { small: 2_048, ..Case::flat(flat::call_chain_rec) },
+    dup_chain => Case { small: 512, row: Some("cat_dup_chain"), ..Case::flat(flat::dup_chain) },
     long_char_escapes => Case { expected: Outcome::Diagnostics(&["E0016"]), ..Case::flat(flat::long_char_escapes) },
     long_u8_suffix => Case { expected: Outcome::Diagnostics(&["E0007"]), ..Case::flat(flat::long_u8_suffix) },
-    // devの1つの場合が8,192で1秒を超える
-    many_instances => Case { small: 4_096, ..Case::flat(flat::many_instances) },
+    many_instances => Case { small: 2_048, ..Case::flat(flat::many_instances) },
     list_lit => Case::flat(flat::list_lit),
     ctors => Case::flat(flat::ctors),
     let_stmts => Case::flat(flat::let_stmts),
-    print_stmts => Case::flat(flat::print_stmts),
-    decls => Case::flat(flat::decls),
+    print_stmts => Case { small: HALF, ..Case::flat(flat::print_stmts) },
+    decls => Case { small: HALF, ..Case::flat(flat::decls) },
     context => Case::flat(flat::context),
-    // devの1つの場合が4,096でも1秒を超える
-    if_seq => Case { small: 2_048, ..Case::flat(flat::if_seq) },
-    string_holes => Case::flat(flat::string_holes),
+    if_seq => Case { small: 1_024, ..Case::flat(flat::if_seq) },
+    string_holes => Case { small: HALF, ..Case::flat(flat::string_holes) },
     tuple_lit => Case::flat(flat::tuple_lit),
     effect_args => Case::flat(flat::effect_args),
     long_ident => Case::flat(flat::long_ident),
     long_number => Case::flat(flat::long_number),
     long_comment => Case::flat(flat::long_comment),
     long_string => Case::flat(flat::long_string),
-    // devの1つの場合が8,192で1秒を超える
-    fixity_ops => Case { small: 4_096, ..Case::flat(flat::fixity_ops) },
+    fixity_ops => Case { small: 2_048, ..Case::flat(flat::fixity_ops) },
     command_holes => Case::flat(flat::command_holes),
     // 守りの大きさはエフェクトの数の上限を超える。上限は読み込みが断る
-    row_effects => Case { guard: Some((Outcome::Limit(Limit::Effects), Via::Load)), ..Case::flat(flat::row_effects) },
+    row_effects => Case { small: HALF, guard: Some((Outcome::Limit(Limit::Effects), Via::Load)), ..Case::flat(flat::row_effects) },
     deriving_many => Case { expected: Outcome::Diagnostics(&["E1035"]), ..Case::flat(flat::deriving_many) },
     type_params_alias => Case { expected: Outcome::Diagnostics(&["E0004"]), ..Case::flat(flat::type_params_alias) },
     c_attrs => Case { expected: Outcome::Diagnostics(&["E0018"]), ..Case::flat(flat::c_attrs) },
