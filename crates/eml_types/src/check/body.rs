@@ -741,12 +741,21 @@ impl BodyCheck<'_, '_> {
             return self.table.error;
         }
         let name = self.program.value_name(item).to_string();
+        let made_from = self.table.ty_var_count();
         let instantiated = self.with_kind_origin(range, KindReason::Passed(name), |this| {
             this.instantiate(item)
         });
         let Some((ty, args, rows)) = instantiated else {
             return self.table.error;
         };
+        // 地点の`?h`は、作った直後に地点の範囲の深さにする。深さは後で上がらないので、`?h`の上のcapは初めから
+        // 範囲を数える(`table/level.rs`)
+        if let ValueItem::Function(f) = item
+            && Some(f) == self.program.lang.run_heap
+        {
+            let (region, _) = self.region_parts(ty);
+            self.table.deepen_for_region(region, made_from);
+        }
         // 宣言の参照も、局所変数の参照と同じく矢印を広げる。呼び出しの位置でも同じにする。制約がなければ `Unr` に解けるので、
         // 呼び出しの意味は変わらない。この変数は宣言の `Shape` の番号を持たないので、`Instance.lin` には入れない
         // (docs/spec/types.md の「値を読む式の矢印の線形性」)

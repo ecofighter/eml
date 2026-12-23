@@ -1817,3 +1817,292 @@ fn an_error_from_the_outer_tails_keeps_its_own_kind() {
         Err(UnifyError::MissingEffects(vec![panic]))
     );
 }
+
+/// 型変数の今の深さ。束縛は見ない。
+fn level_of(table: &Table, var: Ty) -> u32 {
+    let TyShape::Var(id) = table.shapes[var.0 as usize] else {
+        unreachable!("a type variable")
+    };
+    table.ty_vars[id.0 as usize].level.get()
+}
+
+fn var_of(table: &Table, var: Ty) -> TyVar {
+    let TyShape::Var(id) = table.shapes[var.0 as usize] else {
+        unreachable!("a type variable")
+    };
+    id
+}
+
+fn open_row(tail: RowVar) -> Row {
+    Row {
+        labels: Vec::new(),
+        tail: Tail::Var(tail),
+    }
+}
+
+/// 最後の走査の世代の印を持つ節点の数。
+fn marked(table: &Table) -> usize {
+    let marks = table.marks.borrow();
+    marks
+        .stamp
+        .iter()
+        .filter(|stamp| **stamp == marks.generation)
+        .count()
+}
+
+/// `bottom`を`List`で1,000段包む。
+fn list_chain(table: &mut Table, bottom: Ty) -> Ty {
+    let list = table.lang.list;
+    let mut ty = bottom;
+    for _ in 0..1_000 {
+        ty = table.alloc(TyShape::Con(list, vec![ty], Vec::new()));
+    }
+    ty
+}
+
+fn cap_of(table: &Table, ty: Ty) -> u64 {
+    table.caps[table.resolve(ty).0 as usize]
+}
+
+#[test]
+fn deep_bind_walk_does_not_recurse() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let io = table.context.externs.io;
+    let int = table.int;
+    let carrying = |ty| {
+        Row::closed(vec![Label {
+            effect: io,
+            args: vec![ty],
+        }])
+    };
+    table.level = 1;
+    let inner = table.fresh_var();
+    table.level = 0;
+    let chain = deep_chain(&mut table, inner);
+    let outer = table.fresh_row_var();
+    assert_eq!(table.unify_row(&open_row(outer), &carrying(chain)), Ok(()));
+    assert_eq!(level_of(&table, inner), 0);
+    // 底に束縛する変数を持つ鎖は、底まで歩いて断る
+    let binder = table.fresh_row_var();
+    let bottom = table.function(int, open_row(binder), int);
+    let chain = deep_chain(&mut table, bottom);
+    assert_eq!(
+        table.unify_row(&open_row(binder), &carrying(chain)),
+        Err(UnifyError::Occurs)
+    );
+}
+
+#[test]
+fn a_bind_stops_at_a_ground_type_and_at_a_lower_level() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let int = table.int;
+    let ground = list_chain(&mut table, int);
+    for _ in 0..2 {
+        let var = table.fresh_var();
+        let binding = Binding::Ty(var_of(&table, var), ground);
+        assert!(table.escape_checked(binding).is_ok());
+    }
+    assert!(marked(&table) <= 2, "{} nodes walked", marked(&table));
+    // 下の深さの変数だけを持つ鎖は、上の深さの束縛する変数には飛ばす
+    let bottom = table.fresh_var();
+    let chain = list_chain(&mut table, bottom);
+    let outer = table.fresh_var();
+    let binding = Binding::Ty(var_of(&table, outer), chain);
+    assert!(table.escape_checked(binding).is_ok());
+    table.level = 1;
+    let inner = table.fresh_var();
+    let binding = Binding::Ty(var_of(&table, inner), chain);
+    assert!(table.escape_checked(binding).is_ok());
+    assert!(marked(&table) <= 2, "{} nodes walked", marked(&table));
+}
+
+#[test]
+fn an_occurs_check_is_not_skipped_after_lowering() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    table.level = 1;
+    let x = table.fresh_var();
+    table.level = 0;
+    let chain = list_chain(&mut table, x);
+    let outer = table.fresh_var();
+    assert_eq!(table.unify(outer, chain), Ok(()));
+    assert_eq!(level_of(&table, x), 0);
+    // 鎖のcapは`x`の深さの重みで、`x`を束縛する変数とする走査の重みに等しいので、飛ばさずに降りる
+    assert_eq!(cap_of(&table, chain), 1);
+    assert_eq!(table.unify(x, chain), Err(UnifyError::Occurs));
+}
+
+#[test]
+fn a_lower_binder_still_lowers_a_cached_type() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    table.level = 2;
+    let x = table.fresh_var();
+    let chain = list_chain(&mut table, x);
+    table.level = 1;
+    let middle = table.fresh_var();
+    assert_eq!(table.unify(middle, chain), Ok(()));
+    assert_eq!((level_of(&table, x), cap_of(&table, chain)), (1, 3));
+    table.level = 0;
+    let outer = table.fresh_var();
+    assert_eq!(table.unify(outer, chain), Ok(()));
+    assert_eq!((level_of(&table, x), cap_of(&table, chain)), (0, 1));
+}
+
+#[test]
+fn an_escape_below_a_cached_node_is_found() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    table.level = 1;
+    let (rigid_ty, rigid) = table.fresh_rigid("a");
+    let chain = list_chain(&mut table, rigid_ty);
+    let inner = table.fresh_var();
+    assert_eq!(table.unify(inner, chain), Ok(()));
+    assert_eq!(table.escape_count(), 0);
+    assert_eq!(cap_of(&table, chain), 2);
+    table.level = 0;
+    let outer = table.fresh_var();
+    assert_eq!(table.unify(outer, chain), Ok(()));
+    let escapes = table.take_escapes();
+    assert_eq!(escapes.len(), 1);
+    assert_eq!(escapes[0].token, Token::Rigid(rigid));
+}
+
+#[test]
+fn a_cap_made_before_the_region_opens_counts_the_scope() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let h = table.fresh_var();
+    table.deepen_for_region(h, 0);
+    assert_eq!(level_of(&table, h), 1);
+    let pair = table.tuple(vec![h, table.int]);
+    table.level = 1;
+    let inner = table.fresh_var();
+    assert_eq!(table.unify(inner, pair), Ok(()));
+    assert_eq!(cap_of(&table, pair), 3);
+    assert!(table.awaits_region(h));
+    let linearity = table.var_linearity(h).unwrap();
+    let (region, rigid) = table.fresh_region_rigid("h1", linearity);
+    assert_eq!(table.unify(h, region), Ok(()));
+    assert_eq!(table.escape_count(), 0);
+    table.level = 0;
+    let outer = table.fresh_var();
+    assert_eq!(table.unify(outer, pair), Ok(()));
+    let escapes = table.take_escapes();
+    assert_eq!(escapes.len(), 1);
+    assert_eq!(escapes[0].token, Token::Rigid(rigid));
+}
+
+#[test]
+fn a_bind_that_reaches_a_region_variable_before_its_scope_is_seen_at_the_opening() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let int = table.int;
+    let outer = table.fresh_var();
+    let n = table.tuple(vec![outer, int]);
+    let w = table.fresh_var();
+    assert_eq!(table.unify(w, n), Ok(()));
+    assert_eq!(cap_of(&table, n), 1);
+    let h = table.fresh_var();
+    table.deepen_for_region(h, 0);
+    let pair = table.tuple(vec![h, int]);
+    assert_eq!(table.unify(outer, pair), Ok(()));
+    assert_eq!(level_of(&table, h), 0);
+    table.level = 1;
+    assert!(!table.awaits_region(h));
+}
+
+#[test]
+fn a_region_variable_bound_before_its_scope_is_seen_at_the_opening() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let h = table.fresh_var();
+    table.deepen_for_region(h, 0);
+    let int = table.int;
+    let chain = list_chain(&mut table, int);
+    assert_eq!(table.unify(h, chain), Ok(()));
+    table.level = 1;
+    assert!(!table.awaits_region(h));
+}
+
+#[test]
+fn the_bind_walk_ends_on_a_cycle() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let five = cycle(&mut table, 5);
+    let var = table.fresh_var();
+    let binding = Binding::Ty(var_of(&table, var), five);
+    assert!(table.escape_checked(binding).is_ok());
+    assert!(cap_of(&table, five) < OPEN);
+}
+
+#[test]
+fn a_row_bind_lowers_a_variable_under_a_capped_label_argument() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let io = table.context.externs.io;
+    table.level = 2;
+    let x = table.fresh_var();
+    let chain = list_chain(&mut table, x);
+    table.level = 1;
+    let middle = table.fresh_var();
+    assert_eq!(table.unify(middle, chain), Ok(()));
+    assert_eq!(cap_of(&table, chain), 3);
+    table.level = 0;
+    let outer = table.fresh_row_var();
+    let carrying = Row::closed(vec![Label {
+        effect: io,
+        args: vec![chain],
+    }]);
+    assert_eq!(table.unify_row(&open_row(outer), &carrying), Ok(()));
+    assert_eq!(level_of(&table, x), 0);
+}
+
+#[test]
+fn adding_a_label_lowers_under_a_capped_argument() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let io = table.context.externs.io;
+    table.level = 2;
+    let x = table.fresh_var();
+    let chain = list_chain(&mut table, x);
+    table.level = 1;
+    let middle = table.fresh_var();
+    assert_eq!(table.unify(middle, chain), Ok(()));
+    assert_eq!(cap_of(&table, chain), 3);
+    table.level = 0;
+    let outer = table.fresh_row_var();
+    let label = Label {
+        effect: io,
+        args: vec![chain],
+    };
+    assert!(table.add_labels(&open_row(outer), vec![label]));
+    assert_eq!(level_of(&table, x), 0);
+}
+
+#[test]
+#[should_panic(expected = "a var's effect gets its level before any walk weighs it")]
+fn scope_effect_after_a_walk_weighed_the_effect_panics() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let program = crate::test_program("");
+    let panic = effect_named(&program, "Panic");
+    let outer = table.fresh_row_var();
+    let with_panic = Row::closed(vec![Label::plain(panic)]);
+    assert_eq!(table.unify_row(&open_row(outer), &with_panic), Ok(()));
+    table.level = 1;
+    table.scope_effect(panic);
+}
+
+/// 具体化の前に作った変数は、領域の変数として深くできない。前に作った変数には、束縛を通して古いcapが届きうる。
+#[test]
+#[should_panic(expected = "the region variable is an unbound variable of this instantiation")]
+fn deepening_a_variable_made_before_the_instantiation_panics() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let h = table.fresh_var();
+    let made_from = table.ty_var_count();
+    table.deepen_for_region(h, made_from);
+}

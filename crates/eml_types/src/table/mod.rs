@@ -21,6 +21,9 @@ mod unify;
 mod yields;
 
 pub(crate) use export::{Exporter, VarNames};
+use level::EffectLevel;
+#[cfg(test)]
+use level::OPEN;
 pub(crate) use level::{Binding, Escape};
 pub(crate) use row::Token;
 use unify::Classes;
@@ -148,15 +151,27 @@ impl TyShape {
         }
     }
 
-    /// `f` が真を返す子があるか。見つけたら残りの子を見ない。
-    pub fn any_child<'a>(&'a self, mut f: impl FnMut(Child<'a>) -> bool) -> bool {
-        let mut found = false;
-        self.for_each_child(|child| {
-            if !found {
-                found = f(child);
-            }
-        });
-        found
+    /// `index`番目の直接の子。順は`for_each_child`と同じである。束縛の走査は、子の列を写さずに番号で進む。
+    pub fn child(&self, index: usize) -> Option<Child<'_>> {
+        match self {
+            TyShape::Con(_, args, rows) => match args.get(index) {
+                Some(&arg) => Some(Child::Ty(arg)),
+                None => rows.get(index - args.len()).map(Child::Row),
+            },
+            TyShape::Tuple(elements) => elements.get(index).map(|&element| Child::Ty(element)),
+            TyShape::Fn {
+                param,
+                lin: _,
+                row,
+                ret,
+            } => match index {
+                0 => Some(Child::Ty(*param)),
+                1 => Some(Child::Row(row)),
+                2 => Some(Child::Ty(*ret)),
+                _ => None,
+            },
+            TyShape::Var(_) | TyShape::Rigid(_) | TyShape::Error => None,
+        }
     }
 }
 
@@ -257,8 +272,11 @@ pub(crate) struct Table<'c> {
     /// 今の範囲の深さ。本体の外側は0で、範囲に入るたびに1つ深くなる。包含とクラスの制約を解く間は`u32::MAX`である
     /// (docs/spec/types.mdの「範囲の外へ出る閉包」)。
     pub level: u32,
-    /// `var`の地点のエフェクトの深さ。その`var`の範囲の中の深さである。
-    effect_levels: FxHashMap<EffectId, u32>,
+    /// エフェクトの深さ。`var`の地点のエフェクトはその範囲の中の深さを持ち、ほかは束縛の走査が初めて重みを読んだ
+    /// ときに`Weighed`になる。走査は`&self`で読むので、内側から書き換える(`level.rs`)。
+    effect_levels: RefCell<FxHashMap<EffectId, EffectLevel>>,
+    /// 複合の型の節点ごとの、下の深さの上限(`level.rs`)。`Ty`で引き、まだ歩いていない節点は`UNKNOWN`である。
+    caps: Vec<u64>,
     /// 束縛の走査が見つけた脱出。本体の検査の後で`finish_body`が診断にする。
     escapes: Vec<Escape>,
     /// 単一化が結んだ複合の型の節点の類。表の一生のあいだ持つ(`unify.rs`)。
@@ -338,7 +356,8 @@ impl<'c> Table<'c> {
             carries: Vec::new(),
             marks: RefCell::default(),
             level: 0,
-            effect_levels: FxHashMap::default(),
+            effect_levels: RefCell::default(),
+            caps: Vec::new(),
             escapes: Vec::new(),
             classes: Classes::default(),
             settled: FxHashSet::default(),
