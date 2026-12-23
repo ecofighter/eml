@@ -1557,3 +1557,93 @@ fn sibling_guards_using_one_lin_local_give_one_e3009() {
       help: use `f` in the body of the arm instead
     ");
 }
+
+#[test]
+fn a_namesake_in_a_nested_lambda_is_skipped_for_the_shadowing_let() {
+    // 入れ子のラムダの引数の`j`はそのラムダの中だけのスコープなので、外の`j`を隠すのは同じブロックの後の`let`である
+    let rest = "nested : Unit -> <Panic> Int\nnested () =\n  handle ask () with\n    | ctl ask () k ->\n        let j = k\n        let f = fn x ->\n          let g = fn j -> j + x\n          g 1\n        let j = 2\n        f j";
+    insta::assert_snapshot!(diagnostics(rest), @"
+    E3003 13:13 `j` must be used exactly once, but it is not used
+      13:13 `j` is bound here
+      17:13 `j` is shadowed here
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: pass `j` to `drop` before it is shadowed
+    ");
+    insta::assert_snapshot!(fix_text(rest), @"");
+}
+
+#[test]
+fn a_namesake_in_an_inner_block_keeps_the_fix() {
+    // 内側のブロックの`j`は、`drop j`を入れる位置では見えない
+    let rest = "inner : Unit -> <Panic> Int\ninner () =\n  handle ask () with\n    | ctl ask () k ->\n        let j = k\n        let n =\n          let j = 1\n          j + 1\n        n";
+    insta::assert_snapshot!(diagnostics(rest), @"
+    E3003 13:13 `j` must be used exactly once, but it is not used
+      13:13 `j` is bound here
+      17:10 `j` is not used before the end of this scope
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: pass `j` to `drop`
+    ");
+    insta::assert_snapshot!(fix_text(rest), @r#"
+    E3003 13:13 insert `drop j`
+      17:9..17:9 "drop j\n        "
+    "#);
+}
+
+#[test]
+fn a_namesake_let_in_the_arm_that_drops_hides_the_fix() {
+    // 使わない腕の本体の後の`let j`は、`drop j`を入れる最後の文の位置で見えている
+    let rest = "arm_let : Unit -> <Panic> Int\narm_let () =\n  handle ask () with\n    | ctl ask () k ->\n        let j = k\n        match flag () with\n          | True -> j 1\n          | False ->\n              let j = 0\n              j";
+    insta::assert_snapshot!(diagnostics(rest), @"
+    E3003 13:13 `j` must be used exactly once, but some paths do not use it
+      13:13 `j` is bound here
+      17:15 this branch does not use `j`
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: pass `j` to `drop`
+    ");
+    insta::assert_snapshot!(fix_text(rest), @"");
+}
+
+#[test]
+fn a_namesake_bound_by_the_arm_pattern_hides_the_fix() {
+    // 腕のパターンが結ぶ`j`は、その腕の本体のどこでも見えている
+    let rest = "arm_pat : Unit -> <Panic> Int\narm_pat () =\n  handle ask () with\n    | ctl ask () k ->\n        let j = k\n        match Some 1 with\n          | None -> j 2\n          | Some j ->\n              let a = j\n              a";
+    insta::assert_snapshot!(diagnostics(rest), @"
+    E3003 13:13 `j` must be used exactly once, but some paths do not use it
+      13:13 `j` is bound here
+      17:15 this branch does not use `j`
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: pass `j` to `drop`
+    ");
+    insta::assert_snapshot!(fix_text(rest), @"");
+}
+
+#[test]
+fn a_namesake_whose_scope_encloses_the_branch_hides_the_fix() {
+    // 後の`let j`のスコープは、使わない腕を含む外のブロックである。腕から先祖へたどって見つける
+    let rest = "outer : Unit -> <Panic> Int\nouter () =\n  handle ask () with\n    | ctl ask () k ->\n        let j = k\n        let j =\n          match flag () with\n            | True -> j 1\n            | False ->\n                let a = 0\n                a\n        j";
+    insta::assert_snapshot!(diagnostics(rest), @"
+    E3003 13:13 `j` must be used exactly once, but some paths do not use it
+      13:13 `j` is bound here
+      18:17 this branch does not use `j`
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: pass `j` to `drop`
+    ");
+    insta::assert_snapshot!(fix_text(rest), @"");
+}
+
+#[test]
+fn a_namesake_in_a_sibling_arm_keeps_the_fix() {
+    // 別の腕のパターンの`j`は、使わない腕の中では見えない
+    let rest = "sibling : Unit -> <Panic> Int\nsibling () =\n  handle ask () with\n    | ctl ask () k ->\n        let j = k\n        match Some 1 with\n          | Some j -> j\n          | None ->\n              let a = 0\n              a";
+    insta::assert_snapshot!(diagnostics(rest), @"
+    E3003 13:13 `j` must be used exactly once, but it is not used
+      13:13 `j` is bound here
+      18:16 `j` is not used before the end of this scope
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: pass `j` to `drop`
+    ");
+    insta::assert_snapshot!(fix_text(rest), @r#"
+    E3003 13:13 insert `drop j`
+      14:9..14:9 "drop j\n        "
+    "#);
+}

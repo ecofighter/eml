@@ -224,6 +224,15 @@ flat_forms! {
     wide_fn_reads => Case::flat(flat::wide_fn_reads),
     wide_fn_reads_err => Case { expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::wide_fn_reads_err) },
     calls_in_lambda => Case { small: HALF, ..Case::flat(flat::calls_in_lambda) },
+    and_group => Case { small: 2_048, ..Case::flat(flat::and_group) },
+    class_methods => Case { small: 2_048, row: Some("cat_class_methods"), ..Case::flat(flat::class_methods) },
+    effect_ops => Case { small: HALF, ..Case::flat(flat::effect_ops) },
+    superclass_chain => Case { small: HALF, row: Some("cat_superclass_chain"), ..Case::flat(flat::superclass_chain) },
+    unused_namesakes => Case { small: HALF, ..Case::flat(flat::unused_namesakes) },
+    heap_sites => Case { small: 1_024, ..Case::flat(flat::heap_sites) },
+    import_names => Case { small: HALF, ..Case::flat(flat::import_names) },
+    local_fns => Case { small: HALF, ..Case::flat(flat::local_fns) },
+    fn_clause_carry => Case { small: 2_048, expected: Outcome::Diagnostics(&["E3006"]), ..Case::flat(flat::fn_clause_carry) },
 }
 
 mod cap {

@@ -367,17 +367,32 @@ pub struct InstanceDef {
     pub generics: Generics,
     /// 文脈。型変数は `generics` を指す。
     pub context: Vec<Constraint>,
-    /// instance が定義したメソッド。書いた順で、省いたメソッドは入らない。
-    pub methods: Vec<(MethodId, MethodImpl)>,
+    /// instanceが定義したメソッド。`method_slots`と揃えるため、`set_methods`だけが書き換える。
+    pub(crate) methods: Vec<(MethodId, MethodImpl)>,
+    /// メソッドから`methods`の中の番号。型検査はメソッドごとにinstanceを引くので、列を端から探すとメソッドの数の
+    /// 2乗になる。
+    pub(crate) method_slots: FxHashMap<MethodId, u32>,
     pub origin: InstanceOrigin,
 }
 
 impl InstanceDef {
+    /// instanceが定義したメソッド。書いた順で、省いたメソッドは入らない。
+    pub fn methods(&self) -> &[(MethodId, MethodImpl)] {
+        &self.methods
+    }
+
     pub fn method(&self, method: MethodId) -> Option<MethodImpl> {
-        self.methods
-            .iter()
-            .find(|(m, _)| *m == method)
-            .map(|(_, implementation)| *implementation)
+        let &slot = self.method_slots.get(&method)?;
+        Some(self.methods[slot as usize].1)
+    }
+
+    pub(crate) fn set_methods(&mut self, methods: Vec<(MethodId, MethodImpl)>) {
+        let mut slots = FxHashMap::default();
+        for (slot, &(method, _)) in (0..).zip(&methods) {
+            slots.entry(method).or_insert(slot);
+        }
+        self.methods = methods;
+        self.method_slots = slots;
     }
 }
 
@@ -491,8 +506,11 @@ pub struct Body {
     /// `Stmt::Functions` ごとの組。局所変数の番号の順 (外側の組が、本体に入れ子の組より先) に並ぶ。
     /// 相互再帰の組の捕まえる変数は、メンバーの間で共有する (docs/spec/core-ir.md の「ローカル関数の持ち上げ」)。
     pub local_groups: Vec<LocalGroup>,
-    /// 下ろした `fn` の節。型検査が、本体の型の誤りを隠れた `k` の引数の誤りではなく「`fn` の節の本体」の誤りとして
-    /// 報告するために使う (docs/spec/expressions.md の「handler」)。
+    /// 組の関数の局所変数から、その組の`local_groups`の中の番号と、組の中の番号。組を引くたびに組をすべて回ると、
+    /// ローカル関数の数の2乗になるので、本体を下ろすときに1度だけ作る。
+    pub(crate) group_members: ArenaMap<LocalId, GroupMember>,
+    /// 下ろした`fn`の節。型検査が、本体の型の誤りを隠れた`k`の引数の誤りではなく「`fn`の節の本体」の誤りとして
+    /// 報告するために使う(docs/spec/expressions.mdの「handler」)。`k`の順に並ぶ。
     pub fn_clauses: Vec<FnClause>,
     /// `var` の変数。地点の順 (合成のエフェクトの番号の順) に並ぶ。
     pub vars: Arena<Var>,
@@ -529,6 +547,15 @@ pub struct FnClause {
 }
 
 impl Body {
+    /// `k`を継続に持つ`fn`の節。
+    pub fn fn_clause(&self, k: LocalId) -> Option<&FnClause> {
+        let index = self
+            .fn_clauses
+            .binary_search_by_key(&k, |clause| clause.k)
+            .ok()?;
+        Some(&self.fn_clauses[index])
+    }
+
     /// 式の直接の子を、ソースの順に `f` に渡す。子を辿る規則はここだけに置く。
     pub fn walk_child_exprs(&self, id: ExprId, mut f: impl FnMut(ExprId)) {
         match &self.exprs[id].kind {
@@ -663,9 +690,13 @@ impl Body {
     }
 
     pub fn group_of(&self, local: LocalId) -> Option<&LocalGroup> {
-        self.local_groups
-            .iter()
-            .find(|group| group.members.contains(&local))
+        let member = self.group_member(local)?;
+        Some(&self.local_groups[member.group as usize])
+    }
+
+    /// `local`が組の関数なら、その組と組の中の位置。
+    pub fn group_member(&self, local: LocalId) -> Option<GroupMember> {
+        self.group_members.get(local).copied()
     }
 
     /// closure の本体で参照する局所変数のうち、本体の中でも引数でも束縛していないもの。`LocalId` の順に並べる。
@@ -984,8 +1015,15 @@ pub enum Stmt {
     Expr(ExprId),
 }
 
-/// `let … and …` の組。`members` は定義の順で、`and` のない `let` は1つだけの組になる。`recursive` は、あるメンバーの
-/// ラムダが組のメンバー (自分を含む) を参照するときに真になる。
+/// 組の関数の居場所。`group`は`Body::local_groups`の中の番号、`position`は`LocalGroup::members`の中の番号である。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GroupMember {
+    pub group: u32,
+    pub position: u32,
+}
+
+/// `let … and …`の組。`members`は定義の順で、`and`のない`let`は1つだけの組になる。`recursive`は、あるメンバーの
+/// ラムダが組のメンバー(自分を含む)を参照するときに真になる。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalGroup {
     pub members: Vec<LocalId>,

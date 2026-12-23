@@ -4,6 +4,7 @@ use eml_diagnostics::{Diagnostic, Label};
 use eml_extern::ExternEffect;
 use eml_syntax::SyntaxKind;
 use la_arena::Arena;
+use rustc_hash::FxHashSet;
 
 use super::ItemLowering;
 use super::class::ContextScope;
@@ -59,6 +60,8 @@ impl ItemLowering<'_> {
         } = module_items;
         for (k, item) in items.iter().enumerate() {
             let effect = item_id(self.module, k);
+            // 並びに入れた操作の名前。操作ごとに並びを端から探すと、操作の数の2乗になる
+            let mut listed: FxHashSet<String> = FxHashSet::default();
             for decl in &item.operations {
                 let operation = self.lower_operation(
                     decl,
@@ -66,15 +69,11 @@ impl ItemLowering<'_> {
                     &effects[effect.local].generics,
                     item.public,
                 );
-                let name = operation.name.clone();
                 // 同じエフェクトに同じ名前の操作を重ねても、並びには最初の1つだけを入れる。節の名前は最初の操作に解決
                 // されるので、2つ目を入れると、重複 (E1003) に加えて節のない操作 (E1013) まで報告してしまう
-                let repeated = effects[effect.local]
-                    .operations
-                    .iter()
-                    .any(|&op| operations[op.local].name == name);
+                let first = listed.insert(operation.name.clone());
                 let id = ItemId::new(self.module, operations.alloc(operation));
-                if !repeated {
+                if first {
                     effects[effect.local].operations.push(id);
                 }
             }

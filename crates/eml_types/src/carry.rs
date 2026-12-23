@@ -196,12 +196,15 @@ impl Carrying<'_, '_> {
                 let group = body
                     .defining
                     .get(id)
-                    .and_then(|&own| body.group_of(own))
-                    .map_or(&[][..], |group| &group.members[..]);
+                    .and_then(|&own| body.group_member(own))
+                    .map(|member| member.group);
                 live.extend(
                     body.closure_captures(closure)
                         .into_iter()
-                        .filter(|local| !group.contains(local))
+                        .filter(|&local| {
+                            group.is_none()
+                                || body.group_member(local).map(|member| member.group) != group
+                        })
                         .map(Held::Local),
                 );
             }
@@ -560,7 +563,7 @@ impl Carrying<'_, '_> {
             Held::Local(local) => {
                 let ty = *self.typing.locals.get(local)?;
                 // 隠れた `$k` は書き手が名前を知らないので、節を指す (docs/spec/effects.md の「継続の多重度と持ち越し規則」)
-                if let Some(clause) = self.body.fn_clauses.iter().find(|c| c.k == local) {
+                if let Some(clause) = self.body.fn_clause(local) {
                     let value = CarriedValue::FnClauseContinuation {
                         clause: clause.range,
                     };

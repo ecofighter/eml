@@ -42,14 +42,16 @@ pub(super) struct BodyLowering<'a> {
     /// `fn` の節の本体 (入れ子のラムダを含む) を変換しているか。そこで `k` が見つからなければ、E1001 に `ctl` を
     /// 勧める note を付ける (docs/implementation/diagnostics.md の E1001)。
     pub(super) in_fn_clause: bool,
-    /// 内側の束縛ほど後ろにある。後の `let` や `var` が前の同じ名前を隠す (docs/spec/expressions.md)。
-    pub(super) scope: Vec<(String, Binding)>,
+    /// 後の`let`や`var`が前の同じ名前を隠す(docs/spec/expressions.md)。
+    pub(super) scope: Scope,
     /// 今変換しているパターンの組が `scope` に積み始めた位置。組の中で同じ名前を2回束縛したら E1017 にする。
     pub(super) group_start: usize,
     /// 今下ろしているorパターンの選択肢。入れ子のorパターンほど後ろにある。
     or_frames: Vec<OrFrame>,
     vars: Arena<Var>,
     heap_sites: Vec<ExprId>,
+    /// `heap_sites`の頭の集合。同じ頭を2度記録しないことを、列を端から探さずに確かめる。
+    heap_site_set: FxHashSet<ExprId>,
     /// 本体の最初の `var` の地点が使う、合成のエフェクトの番号。本体を下ろした後で `lower_bodies` が `vars` の順に
     /// この番号からエフェクトを置く。本体の変換はモジュールの表を書き換えられないためである。
     first_var_effect: EffectId,
@@ -69,6 +71,60 @@ struct OrFrame {
 pub(super) enum Binding {
     Local(LocalId),
     Var(VarId),
+}
+
+/// 局所のスコープ。内側の束縛ほど後ろにある。名前の参照ごとに列を端から探すと、本体の名前の数の2乗になるので、
+/// 名前ごとに積んだ位置の索引を列と一緒に保つ。
+#[derive(Default)]
+pub(super) struct Scope {
+    entries: Vec<(String, Binding)>,
+    /// 名前ごとの`entries`の位置。昇順に並ぶ。
+    by_name: FxHashMap<String, Vec<u32>>,
+}
+
+impl Scope {
+    pub(super) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(super) fn push(&mut self, name: String, binding: Binding) {
+        let position = u32::try_from(self.entries.len()).expect("a scope fits in u32");
+        self.by_name.entry(name.clone()).or_default().push(position);
+        self.entries.push((name, binding));
+    }
+
+    /// 束縛を`mark`の長さまで降ろす。降ろす束縛ごとに索引の項目を1つ降ろすので、積んだ回数でならすと1回の操作は
+    /// 定数の手間である。
+    pub(super) fn truncate(&mut self, mark: usize) {
+        while self.entries.len() > mark {
+            let (name, _) = self.entries.pop().expect("longer than the mark");
+            let positions = self
+                .by_name
+                .get_mut(&name)
+                .expect("a bound name is indexed");
+            positions.pop();
+            if positions.is_empty() {
+                self.by_name.remove(&name);
+            }
+        }
+    }
+
+    /// `name`のいちばん内側の束縛。
+    pub(super) fn lookup(&self, name: &str) -> Option<Binding> {
+        let &position = self.by_name.get(name)?.last()?;
+        Some(self.entries[position as usize].1)
+    }
+
+    /// 位置`start`以降で最初に積んだ`name`の位置。
+    pub(super) fn first_since(&self, start: usize, name: &str) -> Option<usize> {
+        let positions = self.by_name.get(name)?;
+        let first = positions.partition_point(|&position| (position as usize) < start);
+        positions.get(first).map(|&position| position as usize)
+    }
+
+    pub(super) fn binding(&self, position: usize) -> Binding {
+        self.entries[position].1
+    }
 }
 
 impl<'a> BodyLowering<'a> {
@@ -118,11 +174,12 @@ impl<'a> BodyLowering<'a> {
             groups: Vec::new(),
             fn_clauses: Vec::new(),
             in_fn_clause: false,
-            scope: Vec::new(),
+            scope: Scope::default(),
             group_start: 0,
             or_frames: Vec::new(),
             vars: Arena::new(),
             heap_sites: Vec::new(),
+            heap_site_set: FxHashSet::default(),
             first_var_effect,
         }
     }
@@ -184,28 +241,43 @@ impl<'a> BodyLowering<'a> {
             local_functions: self.local_functions,
             defining: self.defining,
             local_groups: Vec::new(),
+            group_members: ArenaMap::default(),
             fn_clauses: self.fn_clauses,
             vars: self.vars,
             heap_sites: self.heap_sites,
         };
         // 地点は内側の適用から記録する。頭の式は引数より先に作るので、頭の順がソースの順である
         body.heap_sites.sort();
+        // 節は本体を下ろした後で記録するので、入れ子の節が先に並ぶ。型検査は`k`で二分探索する
+        body.fn_clauses.sort_by_key(|clause| clause.k);
         // 組は名前を束縛してから本体を変換するので、局所変数の番号の順が外側の組を先にする
         let mut local_groups: Vec<LocalGroup> = groups
             .into_iter()
-            .map(|members| {
-                let recursive = members.iter().any(|&member| {
-                    let ExprKind::Lambda(closure) = &body.exprs[body.local_functions[member]].kind
-                    else {
-                        return false;
-                    };
-                    let captures = body.closure_captures(closure);
-                    members.iter().any(|other| captures.contains(other))
-                });
-                LocalGroup { members, recursive }
+            .map(|members| LocalGroup {
+                members,
+                recursive: false,
             })
             .collect();
         local_groups.sort_by_key(|group| group.members[0]);
+        for (group, members) in (0..).zip(&local_groups) {
+            for (position, &member) in (0..).zip(&members.members) {
+                body.group_members
+                    .insert(member, GroupMember { group, position });
+            }
+        }
+        for (group, local_group) in (0..).zip(&mut local_groups) {
+            local_group.recursive = local_group.members.iter().any(|&member| {
+                let ExprKind::Lambda(closure) = &body.exprs[body.local_functions[member]].kind
+                else {
+                    return false;
+                };
+                body.closure_captures(closure).iter().any(|&local| {
+                    body.group_members
+                        .get(local)
+                        .is_some_and(|other| other.group == group)
+                })
+            });
+        }
         body.local_groups = local_groups;
         if cfg!(debug_assertions) {
             super::numbering::assert_post_order(&body);
@@ -542,12 +614,7 @@ impl<'a> BodyLowering<'a> {
     /// 局所の束縛は、修飾しない名前だけが引く (docs/spec/modules.md の「名前の解決」)。
     fn scope_lookup(&self, name: NameRef<'_>) -> Option<Binding> {
         match name {
-            NameRef::Plain(text) => self
-                .scope
-                .iter()
-                .rev()
-                .find(|(bound, _)| bound == text)
-                .map(|&(_, binding)| binding),
+            NameRef::Plain(text) => self.scope.lookup(text),
             NameRef::Qualified { .. } => None,
         }
     }
@@ -610,7 +677,7 @@ impl<'a> BodyLowering<'a> {
     ) -> ExprId {
         if let ExprKind::Path(Res::Item(ValueItem::Function(f))) = self.exprs[callee].kind
             && Some(f) == self.lang.run_heap
-            && !self.heap_sites.contains(&callee)
+            && self.heap_site_set.insert(callee)
         {
             self.heap_sites.push(callee);
         }
@@ -742,7 +809,7 @@ impl<'a> BodyLowering<'a> {
         let init = self.lower_expr(stmt.init(), stmt_range);
         self.vars[var].ty = stmt.ty().map(|ty| self.lower_type(Some(ty), stmt_range));
         let mark = self.scope.len();
-        self.scope.push((name, Binding::Var(var)));
+        self.scope.push(name, Binding::Var(var));
         let wrapped = TextRange::new(stmt_range.start(), block_range.end());
         let body = match rest.first() {
             Some(first) => self.lower_stmts(
@@ -799,9 +866,10 @@ impl<'a> BodyLowering<'a> {
                 let pat = self.lower_pat_in_group(name.clone(), range);
                 // 組の中の2つ目以降の同名は E1017 にして束縛せず、参照は最初の定義を指す
                 if let PatKind::Bind(local) = self.pats[pat].kind
-                    && self.scope[group_start..before]
-                        .iter()
-                        .any(|(bound, _)| *bound == self.locals[local].name)
+                    && self
+                        .scope
+                        .first_since(group_start, &self.locals[local].name)
+                        .is_some_and(|first| first < before)
                 {
                     self.scope.truncate(before);
                 }
@@ -1015,13 +1083,10 @@ impl<'a> BodyLowering<'a> {
             return PatKind::Bind(local);
         }
         // 組の中で積むのはパターンの変数だけなので、`var` は見つからない
-        if let Some(first) =
-            self.scope[self.group_start..]
-                .iter()
-                .find_map(|&(ref bound, binding)| match binding {
-                    Binding::Local(local) if *bound == name => Some(local),
-                    _ => None,
-                })
+        if let Some(Binding::Local(first)) = self
+            .scope
+            .first_since(self.group_start, &name)
+            .map(|position| self.scope.binding(position))
         {
             let first = self.locals[first].range;
             self.duplicate_binding(&name, first, range);
@@ -1034,7 +1099,7 @@ impl<'a> BodyLowering<'a> {
             name: name.clone(),
             range,
         });
-        self.scope.push((name.clone(), Binding::Local(local)));
+        self.scope.push(name.clone(), Binding::Local(local));
         if let Some(frame) = self.or_frames.last_mut() {
             frame.bound.push((name, local, range));
         }

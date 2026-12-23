@@ -3,6 +3,7 @@
 
 use eml_diagnostics::{Diagnostic, FileId, Label, TextEdit, TextRange, count, was};
 use eml_syntax::{SyntaxKind, SyntaxToken, ast};
+use rustc_hash::FxHashMap;
 
 use super::expr::BodyLowering;
 use super::{NameKind, NameUse, path_name, unresolved};
@@ -18,7 +19,7 @@ struct Clauses {
     /// エフェクトを決めた節の先頭の修飾子。E1013 の help は、節の先頭をこの修飾子で書く。
     qualifier: Option<String>,
     /// 節を書いた操作と、その節の操作名の範囲。引数の個数を誤った節も含める。節のない操作として二重に報告しないため。
-    seen: Vec<(OperationId, TextRange)>,
+    seen: FxHashMap<OperationId, TextRange>,
     /// 操作の節を書いたか。解決できなかった節も含める。
     any_operation: bool,
     /// 先頭が曖昧か壊れた import から来た節がある。その節はどの操作を指すか分からないので、節のない操作を報告しない。
@@ -156,7 +157,7 @@ impl BodyLowering<'_> {
                 .push(fn_clause_for_never(self.file, &keyword, text));
         }
         let is_fn = fn_keyword.is_some();
-        if let Some(&(_, first)) = out.seen.iter().find(|(seen, _)| *seen == op) {
+        if let Some(&first) = out.seen.get(&op) {
             self.diagnostics.push(
                 Diagnostic::error(
                     codes::DUPLICATE_CLAUSE,
@@ -201,7 +202,7 @@ impl BodyLowering<'_> {
             }
             Some(_) => {}
         }
-        out.seen.push((op, name_range));
+        out.seen.insert(op, name_range);
         // `fn` の節は `k` を書かないので、`k` の分を数えない
         let expected = arity + usize::from(!never && !is_fn) + usize::from(stateful);
         if params.len() != expected {
@@ -520,7 +521,7 @@ impl BodyLowering<'_> {
                 let missing: Vec<&Operation> = effect
                     .operations
                     .iter()
-                    .filter(|&&op| !clauses.seen.iter().any(|(seen, _)| *seen == op))
+                    .filter(|&op| !clauses.seen.contains_key(op))
                     .map(|&op| self.operation(op))
                     .collect();
                 if missing.is_empty() {

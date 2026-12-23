@@ -212,7 +212,7 @@ fn row_type(checked: &Checked, types: &mut TypeStore, e: Extern) -> TypeId {
         .instances()
         .find_map(|(_, instance)| {
             let (method, _) = instance
-                .methods
+                .methods()
                 .iter()
                 .find(|&&(_, implementation)| implementation == MethodImpl::Extern(e))?;
             Some((instance, *method))

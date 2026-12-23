@@ -207,7 +207,7 @@ impl BodyCheck<'_, '_> {
         let PatKind::Bind(k) = self.body.pats[k].kind else {
             return false;
         };
-        self.body.fn_clauses.iter().any(|clause| clause.k == k)
+        self.body.fn_clause(k).is_some()
     }
 
     /// `fn` の節なら、書いた本体に期待する型を記録する。状態のない handler では操作の結果の型、パラメータ付き handler
@@ -217,7 +217,7 @@ impl BodyCheck<'_, '_> {
         let PatKind::Bind(k) = self.body.pats[k].kind else {
             return;
         };
-        let Some(fn_clause) = self.body.fn_clauses.iter().find(|c| c.k == k) else {
+        let Some(fn_clause) = self.body.fn_clause(k) else {
             return;
         };
         let expected = match state {

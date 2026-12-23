@@ -19,9 +19,10 @@ pub(super) struct Region {
 }
 
 impl BodyCheck<'_, '_> {
-    /// `id`の式が`run_heap`の適用の頭なら、その地点の番号を返す。
+    /// `id`の式が`run_heap`の適用の頭なら、その地点の番号を返す。地点は頭の式の順に並び、同じ頭を2度持たないので、
+    /// 二分探索の位置が地点の番号である。
     pub(super) fn heap_site(&self, id: ExprId) -> Option<usize> {
-        self.body.heap_sites.iter().position(|&head| head == id)
+        self.body.heap_sites.binary_search(&id).ok()
     }
 
     /// 適用の頭でない`run_heap`の出現 (E2025)。値として使えると、2つの領域が1つの`h`を持ち、脱出の検査が走らない。

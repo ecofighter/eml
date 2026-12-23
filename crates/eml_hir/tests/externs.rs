@@ -39,7 +39,7 @@ fn canonical(program: &Program, module: eml_hir::ModuleId, name: &str) -> String
 fn instance_externs(program: &Program) -> Vec<(eml_extern::Extern, String, &Signature)> {
     let mut found = Vec::new();
     for (id, instance) in program.instances() {
-        for &(method, implementation) in &instance.methods {
+        for &(method, implementation) in instance.methods() {
             let MethodImpl::Extern(e) = implementation else {
                 continue;
             };

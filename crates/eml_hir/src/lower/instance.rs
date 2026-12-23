@@ -5,7 +5,7 @@ use eml_diagnostics::{Diagnostic, FileId, Label, TextRange};
 use eml_extern::{Extern, ExternType};
 use eml_syntax::ast;
 use la_arena::{Arena, Idx, RawIdx};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::class::ContextScope;
 use super::types::{arity_error, class_as_type, visit_type_vars};
@@ -121,13 +121,22 @@ impl ItemLowering<'_> {
             return false;
         }
         let class_def = &modules[class.module].items.classes[class.local];
+        // メソッドの名前からメソッド。メンバーごとにクラスのメソッドの列を端から探すと、メソッドの数の2乗になる。
+        // 同じ名前のメソッドはクラスの宣言が報告済みで、最初のものを引く
+        let mut by_name: FxHashMap<&str, MethodId> = FxHashMap::default();
+        for &method in &class_def.methods {
+            by_name
+                .entry(
+                    modules[method.module].items.methods[method.local]
+                        .name
+                        .as_str(),
+                )
+                .or_insert(method);
+        }
         let mut planned = Vec::new();
-        let mut defined = Vec::new();
+        let mut defined: FxHashSet<MethodId> = FxHashSet::default();
         for member in &item.members {
-            let found = class_def.methods.iter().copied().find(|method| {
-                modules[method.module].items.methods[method.local].name == member.name
-            });
-            let Some(method) = found else {
+            let Some(&method) = by_name.get(member.name.as_str()) else {
                 self.diagnostics.push(Diagnostic::error(
                     codes::UNKNOWN_METHOD,
                     format!("`{}` is not a method of `{class_name}`", member.name),
@@ -138,7 +147,7 @@ impl ItemLowering<'_> {
             };
             // ユーザーのモジュールの `extern` は E1033 にして行を持たないが、定義したものに数えて E1036 を重ねない。
             // `extern "C"` の行はパーサの E0011 だけにする
-            defined.push(method);
+            defined.insert(method);
             if let Some(keyword) = member.extern_range {
                 let name = format!("{class_written} {}.{}", head.written, member.name);
                 if !member.c_abi
@@ -188,6 +197,7 @@ impl ItemLowering<'_> {
                 generics,
                 context: Vec::new(),
                 methods: Vec::new(),
+                method_slots: FxHashMap::default(),
                 origin: InstanceOrigin::Written,
             }),
         );
@@ -233,7 +243,7 @@ impl ItemLowering<'_> {
         }
         let def = &mut items.instances[instance.local];
         def.context = context;
-        def.methods = methods;
+        def.set_methods(methods);
         true
     }
 
@@ -318,6 +328,7 @@ impl ItemLowering<'_> {
                         generics,
                         context,
                         methods: Vec::new(),
+                        method_slots: FxHashMap::default(),
                         origin: InstanceOrigin::Derived(*range),
                     }),
                 );

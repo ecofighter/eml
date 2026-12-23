@@ -2,7 +2,8 @@
 //! `Unr` の制約が `Lin` と矛盾したときに見つかる。由来に使った位置と使わなかった経路を入れ、報告がそこを指す
 //! (docs/implementation/diagnostics.md の「線形性の診断」)。持ち越し規則は別のパス (`carry`) で検査する。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound as Edge;
 
 use eml_diagnostics::{FileId, TextRange, TextSize};
 use eml_hir::{
@@ -10,6 +11,7 @@ use eml_hir::{
     LocalFunction, LocalGroup, LocalId, MatchArm, OpClause, PatId, PatKind, Program, Res,
     ReturnClause, Segment, Stmt, VarId,
 };
+use la_arena::RawIdx;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::check::BodyTyping;
@@ -127,18 +129,9 @@ pub(crate) fn constrain(
     types: &mut TypeStore,
     reliable: bool,
 ) -> FxHashMap<ExprId, Vec<LocalId>> {
-    let mut by_name: FxHashMap<&str, Vec<LocalId>> = FxHashMap::default();
-    for (local, data) in body.locals.iter() {
-        by_name.entry(data.name.as_str()).or_default().push(local);
-    }
-    // 後の束縛を二分探索で探すため
-    #[expect(
-        clippy::disallowed_methods,
-        clippy::iter_over_hash_type,
-        reason = "名前ごとに別々に整列するだけで、回る順は結果に届かない"
-    )]
-    for locals in by_name.values_mut() {
-        locals.sort_by_key(|&local| body.locals[local].range.start());
+    let mut parents: Vec<Option<ExprId>> = vec![None; body.exprs.len()];
+    for (id, _) in body.exprs.iter() {
+        body.walk_child_exprs(id, |child| parents[expr_index(child)] = Some(id));
     }
     let mut lasts: FxHashMap<ExprId, Vec<VarId>> = FxHashMap::default();
     for (_, expr) in body.exprs.iter() {
@@ -167,8 +160,9 @@ pub(crate) fn constrain(
         table,
         types,
         reliable,
-        by_name,
         scopes: FxHashMap::default(),
+        scoped: FxHashMap::default(),
+        parents,
         omitted_states: FxHashSet::default(),
         implicit_drops: FxHashMap::default(),
         lasts,
@@ -215,11 +209,14 @@ struct Usage<'a, 'c> {
     reliable: bool,
     /// 合成した `return` の節が捨てる状態の型を、診断に書くため。
     types: &'a mut TypeStore,
-    /// 名前ごとの局所変数を、束縛の位置の順に並べたもの。消費漏れの fix と診断が、同じ名前の後の束縛を探すのに使う。
-    by_name: FxHashMap<&'a str, Vec<LocalId>>,
     /// 変数が見える範囲の式。同じ名前の後の束縛が、ある位置で前の変数を隠すかを決めるのに使う。変数を数え終える前に
-    /// 記録するので、その変数のスコープの中の束縛は、数えるときにはすべてそろっている。
+    /// 記録するので、その変数のスコープの中の束縛は、数えるときにはすべてそろっている。`set_scope`だけが書く。
     scopes: FxHashMap<LocalId, ExprId>,
+    /// `scopes`の逆の索引。(スコープ、名前)ごとに、そのスコープを持つ局所変数を束縛の始まりの位置の順に持つ。
+    /// 消費漏れの診断とfixが同じ名前の後の束縛を探すとき、本体の同じ名前の変数をすべて回らずに済む。
+    scoped: FxHashMap<(ExprId, &'a str), BTreeSet<(TextSize, LocalId)>>,
+    /// 式から、それを直接の子に持つ式。根では`None`である。
+    parents: Vec<Option<ExprId>>,
     /// HIR が合成した `return` の節で、状態を受ける `_` のパターン。捨てたのは書き手の `_` ではないので、報告を変える。
     omitted_states: FxHashSet<PatId>,
     /// 戻らない呼び出しの前で暗黙に手放す変数 (`BodyTypes::implicit_drops`)。数えられる本体でだけ記録する。
@@ -308,7 +305,7 @@ impl<'a> Usage<'a, '_> {
                 self.in_order(segments.iter().filter_map(Segment::hole))
             }
             ExprKind::Drop(value) => self.expr(*value),
-            ExprKind::Lambda(closure) => self.closure(id, closure, &[]).0,
+            ExprKind::Lambda(closure) => self.closure(id, closure, None).0,
             ExprKind::Var {
                 var,
                 init,
@@ -387,7 +384,9 @@ impl<'a> Usage<'a, '_> {
                 Stmt::Functions(functions) => {
                     // 再帰する組の関数は `local_functions` で型を `Unr` にするので、組の外の使用を数えない。
                     // 数えて誤りになるのは型が `Lin` のときだけで、そのときは E3001 がすでに出ている
-                    let counted = !self.group(functions).is_some_and(|group| group.recursive);
+                    let counted = !self
+                        .group(functions)
+                        .is_some_and(|(_, group)| group.recursive);
                     let visible = body.exprs[functions.last().expect("a function").lambda]
                         .range
                         .end();
@@ -419,7 +418,7 @@ impl<'a> Usage<'a, '_> {
         // 同じブロックの後の `let` が前の変数を隠すかを、前の変数を数えるときに調べられるようにする
         for &(pat, _, _) in &bound {
             for local in body.pat_bindings(pat) {
-                self.scopes.insert(local, id);
+                self.set_scope(local, id);
             }
         }
         for (pat, counted, visible) in bound {
@@ -712,14 +711,14 @@ impl<'a> Usage<'a, '_> {
     fn local_functions(&mut self, functions: &[LocalFunction]) -> Uses {
         let body = self.body;
         let group = self.group(functions);
-        let members = group.map_or(&[][..], |group| &group.members[..]);
+        let number = group.map(|(number, _)| number);
         let mut uses = Uses::new();
         let mut references = Vec::new();
         for function in functions {
             let ExprKind::Lambda(closure) = &body.exprs[function.lambda].kind else {
                 unreachable!("a local function is a lambda")
             };
-            let (next, reference) = self.closure(function.lambda, closure, members);
+            let (next, reference) = self.closure(function.lambda, closure, number);
             sequence(&mut uses, next);
             if let Some(&own) = body.defining.get(function.lambda) {
                 references.push((own, reference));
@@ -729,7 +728,10 @@ impl<'a> Usage<'a, '_> {
             .iter()
             .filter_map(|&(own, reference)| Some((own, reference?)))
             .min_by_key(|&(_, (_, at))| at.start());
-        debug_assert_eq!(group.is_some_and(|group| group.recursive), first.is_some());
+        debug_assert_eq!(
+            group.is_some_and(|(_, group)| group.recursive),
+            first.is_some()
+        );
         if let Some(first) = first {
             for (own, reference) in references {
                 let (referrer, (callee, at), member) = match reference {
@@ -754,22 +756,29 @@ impl<'a> Usage<'a, '_> {
         uses
     }
 
-    /// `functions` が属するローカル関数の組。
-    fn group(&self, functions: &[LocalFunction]) -> Option<&'a LocalGroup> {
+    /// `functions`が属するローカル関数の組と、`Body::local_groups`の中のその番号。
+    fn group(&self, functions: &[LocalFunction]) -> Option<(u32, &'a LocalGroup)> {
         let body = self.body;
-        functions
+        let &local = functions
             .iter()
-            .find_map(|function| body.defining.get(function.lambda))
-            .and_then(|&local| body.group_of(local))
+            .find_map(|function| body.defining.get(function.lambda))?;
+        let member = body.group_member(local)?;
+        Some((member.group, &body.local_groups[member.group as usize]))
     }
 
-    /// ラムダの使用。`group` はラムダが属するローカル関数の組の関数で、本体の中のそれらへの参照は捕まえた値に
-    /// 数えない。返すのは捕まえた変数の使用と、組の関数への最初の参照 (参照先と位置) である。
+    /// `local`が番号`group`の組の関数なら、組の中のその位置。
+    fn position_in(&self, local: LocalId, group: Option<u32>) -> Option<u32> {
+        let member = self.body.group_member(local)?;
+        (Some(member.group) == group).then_some(member.position)
+    }
+
+    /// ラムダの使用。`group`はラムダが属するローカル関数の組の`Body::local_groups`の中の番号で、本体の中の組の
+    /// 関数への参照は捕まえた値に数えない。返すのは捕まえた変数の使用と、組の関数への最初の参照(参照先と位置)である。
     fn closure(
         &mut self,
         id: ExprId,
         closure: &Closure,
-        group: &[LocalId],
+        group: Option<u32>,
     ) -> (Uses, Option<(LocalId, TextRange)>) {
         let inner = self.nested(closure.body);
         self.close_closure(id, closure, group, inner)
@@ -781,7 +790,7 @@ impl<'a> Usage<'a, '_> {
         &mut self,
         id: ExprId,
         closure: &Closure,
-        group: &[LocalId],
+        group: Option<u32>,
         mut inner: Uses,
     ) -> (Uses, Option<(LocalId, TextRange)>) {
         let body = self.body;
@@ -794,26 +803,35 @@ impl<'a> Usage<'a, '_> {
             self.check_pat(param, &inner, *lambda_body);
             remove_bound(body, param, &mut inner);
         }
-        let reference = group
-            .iter()
-            .filter_map(|member| {
-                let used = inner.locals.remove(member)?;
-                Some((
-                    *member,
-                    used.first.expect("a used variable has a first use"),
-                ))
-            })
-            .min_by_key(|&(_, at)| at.start());
+        // 組の関数への参照の位置が同じなら、組の中の順で前の関数を選ぶ
+        let mut reference: Option<(LocalId, TextRange, u32)> = None;
+        let mut captured = Vec::new();
+        for local in inner.captured() {
+            let Some(order) = self.position_in(local, group) else {
+                captured.push(local);
+                continue;
+            };
+            let used = inner
+                .locals
+                .remove(&local)
+                .expect("a captured variable is used");
+            let at = used.first.expect("a used variable has a first use");
+            if reference.is_none_or(|(_, first, first_order)| {
+                (at.start(), order) < (first.start(), first_order)
+            }) {
+                reference = Some((local, at, order));
+            }
+        }
+        let reference = reference.map(|(local, at, _)| (local, at));
         // 残りは捕まえた変数である。捕まえることは外から見て1回の使用で、本体の中で1回でなければ `Unr`
         // にする。ラムダとその部分適用の線形性は、捕まえた値の Kind 以上になる (docs/spec/linearity.md)
-        let captured = inner.captured();
         // 捕まえた変数の集合は、Core IR の変換が使う `closure_captures` から組の関数を除いたものと同じでなければ
         // ならない
         debug_assert_eq!(
             captured,
             body.closure_captures(closure)
                 .into_iter()
-                .filter(|local| !group.contains(local))
+                .filter(|&local| self.position_in(local, group).is_none())
                 .collect::<Vec<_>>()
         );
         let mut captured_types = Vec::new();
@@ -889,7 +907,7 @@ impl<'a> Usage<'a, '_> {
         // 戻らない呼び出しでの後始末は`as`の中の変数にも記録するので、`whole`によらず確かめる
         let mut dropped = true;
         if let Some((uses, scope)) = counted {
-            self.scopes.insert(local, scope);
+            self.set_scope(local, scope);
             dropped = self.dropped_at_divergence(local, uses);
         }
         match (whole, counted) {
@@ -1017,7 +1035,7 @@ impl<'a> Usage<'a, '_> {
             return self.check_pat(pat, uses, scope);
         };
         let local = *local;
-        self.scopes.insert(local, scope);
+        self.set_scope(local, scope);
         if self.dropped_at_divergence(local, uses) {
             return;
         }
@@ -1186,17 +1204,21 @@ impl<'a> Usage<'a, '_> {
         if offset < binding.range.end() {
             return None;
         }
-        // 入れる位置に近い束縛ほど、その位置を含むスコープを持ちやすいので、後ろから調べる
-        let later = self.later_namesakes(local);
-        let before_line =
-            later.partition_point(|&other| self.body.locals[other].range.start() < offset);
-        let hidden = later[..before_line].iter().rev().any(|other| {
-            self.scopes
-                .get(other)
-                .is_some_and(|&scope| self.body.exprs[scope].range.contains(offset))
-        });
-        if hidden {
-            return None;
+        // 入れた`drop`を隠しうるのは、`offset`より前に束縛し、スコープが`offset`を含む同じ名前の変数である。`target`
+        // より内側で`offset`を含むスコープは、最後の文か、その中で`offset`から始まる式なので、そこで`offset`より前に
+        // 束縛した変数はない。だから`target`とその先祖だけを調べればよい。先祖の数は式の入れ子の深さまでなので、同じ
+        // 名前の変数をすべて回るより少ない
+        let mut scope = Some(target);
+        while let Some(at) = scope {
+            if self.body.exprs[at].range.contains(offset)
+                && self
+                    .later_in(at, local)
+                    .and_then(|mut later| later.next())
+                    .is_some_and(|&(start, _)| start < offset)
+            {
+                return None;
+            }
+            scope = self.parents[expr_index(at)];
         }
         Some(offset)
     }
@@ -1216,22 +1238,35 @@ impl<'a> Usage<'a, '_> {
     /// 同じブロックの後の `let` で隠された変数は、隠された後に使えないので、スコープの終わりではなく隠した束縛を指す。
     /// 入れ子のスコープ (ラムダの引数など) の同じ名前は、その外で前の変数がまた見えるので数えない。
     fn shadowed_by(&self, local: LocalId, scope: ExprId) -> Option<LocalId> {
-        self.later_namesakes(local)
-            .iter()
-            .copied()
-            .find(|other| self.scopes.get(other) == Some(&scope))
+        self.later_in(scope, local)?.next().map(|&(_, other)| other)
     }
 
-    /// `local` より後に束縛された、同じ名前の別の変数。位置の順に並ぶ。
-    fn later_namesakes(&self, local: LocalId) -> &[LocalId] {
+    /// スコープが`scope`で、`local`より後に束縛した同じ名前の変数。始まりの位置の順に並ぶ。
+    fn later_in(
+        &self,
+        scope: ExprId,
+        local: LocalId,
+    ) -> Option<impl Iterator<Item = &(TextSize, LocalId)>> {
         let binding = &self.body.locals[local];
-        let namesakes = self
-            .by_name
-            .get(binding.name.as_str())
-            .map_or(&[][..], Vec::as_slice);
-        let first = namesakes
-            .partition_point(|&other| self.body.locals[other].range.start() <= binding.range.end());
-        &namesakes[first..]
+        let locals = self.scoped.get(&(scope, binding.name.as_str()))?;
+        let last = LocalId::from_raw(RawIdx::from_u32(u32::MAX));
+        Some(locals.range((Edge::Excluded((binding.range.end(), last)), Edge::Unbounded)))
+    }
+
+    /// 変数のスコープを記録する。前のスコープの索引からは外す。
+    fn set_scope(&mut self, local: LocalId, scope: ExprId) {
+        let binding = &self.body.locals[local];
+        let entry = (binding.range.start(), local);
+        let name = binding.name.as_str();
+        if let Some(old) = self.scopes.insert(local, scope) {
+            if old == scope {
+                return;
+            }
+            if let Some(locals) = self.scoped.get_mut(&(old, name)) {
+                locals.remove(&entry);
+            }
+        }
+        self.scoped.entry((scope, name)).or_default().insert(entry);
     }
 
     /// スコープの終わり。ブロックでは、最後の文の直後を指す。
@@ -1294,6 +1329,10 @@ impl<'a> Usage<'a, '_> {
         constrain(&mut *self.table);
         self.table.set_kind_origin(previous);
     }
+}
+
+fn expr_index(id: ExprId) -> usize {
+    u32::from(id.into_raw()) as usize
 }
 
 fn remove_bound(body: &Body, pat: PatId, uses: &mut Uses) {

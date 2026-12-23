@@ -5,7 +5,7 @@
 #   bench/compile/gen.sh --catalogue N DIR   # その行のどれも`DIR/<名前>/`に書く
 set -euo pipefail
 # 深さのコーパスの生成器と同じプログラムを書く行 (docs/implementation/testing.mdの「深さのコーパス」)
-catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup_chain cat_kind_desc cat_var_fns)
+catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup_chain cat_kind_desc cat_var_fns cat_class_methods cat_superclass_chain)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -155,6 +155,20 @@ cat_var_fns)
   awk -v n="$n" 'BEGIN {
     for (i = 0; i < n; i++) printf "f%d : Int -> <Panic> Int\nf%d x =\n  var a = x\n  a <- a + %d\n  a\n\n", i, i, i
     print "main : Unit -> <IO, Panic> Unit\nmain () ="; for (i = 0; i < n; i++) printf "  let _ = f%d 0\n", i; print "  println \"ok\""
+  }' ;;
+cat_class_methods)
+  # N個のメソッドを持つクラスと、そのどれも定義するインスタンス。深さのコーパスの`class_methods`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "class C a where"; for (i = 0; i < n; i++) printf "  m%d : a -> Int\n", i
+    print "\ninstance C Int where"; for (i = 0; i < n; i++) printf "  m%d x = %d\n", i, i
+    print "\nmain : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_superclass_chain)
+  # 前のクラスを上位クラスに持つN+1個のクラスの鎖。深さのコーパスの`superclass_chain`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "class C0 a where\n  m0 : a -> Int\n"
+    for (k = 1; k <= n; k++) printf "class C%d a => C%d a where\n  m%d : a -> Int\n\n", k - 1, k, k
+    print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
   }' ;;
 compiler)
   # 小さなコンパイラの写しをN個並べ、プログラム全体の伸びを見る (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。

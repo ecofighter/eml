@@ -2,6 +2,7 @@
 
 use eml_diagnostics::{Diagnostic, FileId, Label, TextRange};
 use eml_syntax::{SyntaxKind, SyntaxToken, ast};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::data::duplicate_field;
 use super::expr::BodyLowering;
@@ -39,14 +40,13 @@ impl BodyLowering<'_> {
                 range,
             );
         }
-        let mut seen: Vec<(u32, TextRange)> = Vec::new();
+        let mut table = FieldTable::new(declared);
         let mut values = Vec::new();
         let mut erroneous = false;
         for field in &fields {
             let (name, name_range) = field_name(field.name());
-            match self.check_field(constructor, &written, &seen, &name, name_range) {
+            match self.check_field(constructor, &written, &mut table, &name, name_range) {
                 Some(index) => {
-                    seen.push((index, name_range));
                     values.push((index, self.field_value(field)));
                 }
                 None => {
@@ -60,16 +60,17 @@ impl BodyLowering<'_> {
         if erroneous || record.has_skipped_fields() {
             return self.alloc(ExprKind::Missing, range);
         }
-        if seen.len() < declared.len() {
+        if table.seen.len() < declared.len() {
             // 足りないフィールドは名前で数える。宣言で重複した名前 (E1045) は、どれか1つに値を書けば足りる
-            let given: Vec<&str> = seen
+            let given: FxHashSet<&str> = values
                 .iter()
                 .map(|&(index, _)| declared[index as usize].name.as_str())
                 .collect();
+            let mut listed: FxHashSet<&str> = FxHashSet::default();
             let mut missing: Vec<&str> = Vec::new();
             for field in declared {
                 let name = field.name.as_str();
-                if !given.contains(&name) && !missing.contains(&name) {
+                if !given.contains(name) && listed.insert(name) {
                     missing.push(name);
                 }
             }
@@ -102,17 +103,19 @@ impl BodyLowering<'_> {
     pub(super) fn lower_update(&mut self, update: &ast::UpdateExpr, range: TextRange) -> ExprId {
         let base = self.lower_expr(update.base(), range);
         let mut fields: Vec<(FieldName, ExprId)> = Vec::new();
+        let mut firsts: FxHashMap<String, TextRange> = FxHashMap::default();
         let mut erroneous = false;
         for field in update.fields() {
             let (name, name_range) = field_name(field.name());
-            if let Some((first, _)) = fields.iter().find(|(seen, _)| seen.name == name) {
+            if let Some(&first) = firsts.get(&name) {
                 self.diagnostics
-                    .push(duplicate_field(self.file, &name, first.range, name_range));
+                    .push(duplicate_field(self.file, &name, first, name_range));
                 erroneous = true;
                 self.field_value(&field);
                 continue;
             }
             let value = self.field_value(&field);
+            firsts.insert(name.clone(), name_range);
             let name = FieldName {
                 name,
                 range: name_range,
@@ -187,19 +190,17 @@ impl BodyLowering<'_> {
             return PatKind::Missing;
         };
         let mut args: Vec<Option<PatId>> = vec![None; declared.len()];
-        let mut seen: Vec<(u32, TextRange)> = Vec::new();
+        let mut table = FieldTable::new(declared);
         let mut erroneous = false;
         for field in fields {
             let (name, name_range) = field_name(field.name());
-            match self.check_field(constructor, written, &seen, &name, name_range) {
+            match self.check_field(constructor, written, &mut table, &name, name_range) {
                 Some(index) => {
-                    seen.push((index, name_range));
                     args[index as usize] = Some(self.field_pat(field));
                 }
                 None => {
                     erroneous = true;
-                    let duplicate_pun =
-                        constructor.field_index(&name).is_some() && field.pat().is_none();
+                    let duplicate_pun = table.index(&name).is_some() && field.pat().is_none();
                     if !duplicate_pun {
                         self.field_pat(field);
                     }
@@ -274,11 +275,11 @@ impl BodyLowering<'_> {
         &mut self,
         constructor: &Constructor,
         written: &str,
-        seen: &[(u32, TextRange)],
+        table: &mut FieldTable<'_>,
         name: &str,
         name_range: TextRange,
     ) -> Option<u32> {
-        let Some(index) = constructor.field_index(name) else {
+        let Some(index) = table.index(name) else {
             let declared: Vec<&str> = constructor
                 .field_names
                 .iter()
@@ -301,12 +302,39 @@ impl BodyLowering<'_> {
             self.diagnostics.push(diagnostic);
             return None;
         };
-        if let Some(&(_, first)) = seen.iter().find(|&&(seen, _)| seen == index) {
+        if let Some(&first) = table.seen.get(&index) {
             self.diagnostics
                 .push(duplicate_field(self.file, name, first, name_range));
             return None;
         }
+        table.seen.insert(index, name_range);
         Some(index)
+    }
+}
+
+/// 1つの作る式かパターンが書いたフィールドを引く表。書いたフィールドごとに宣言の列を端から探すと、フィールドの数の
+/// 2乗になる。
+struct FieldTable<'a> {
+    /// 名前から宣言の中の番号。宣言で重複した名前(E1045)は、最初の番号を引く。
+    indices: FxHashMap<&'a str, u32>,
+    /// もう書いたフィールドの番号と、それを書いた範囲。
+    seen: FxHashMap<u32, TextRange>,
+}
+
+impl<'a> FieldTable<'a> {
+    fn new(declared: &'a [FieldName]) -> FieldTable<'a> {
+        let mut indices = FxHashMap::default();
+        for (index, field) in (0..).zip(declared) {
+            indices.entry(field.name.as_str()).or_insert(index);
+        }
+        FieldTable {
+            indices,
+            seen: FxHashMap::default(),
+        }
+    }
+
+    fn index(&self, name: &str) -> Option<u32> {
+        self.indices.get(name).copied()
     }
 }
 

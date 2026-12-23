@@ -10,7 +10,7 @@ use std::ops::{Index, IndexMut};
 
 use eml_diagnostics::FileId;
 use la_arena::{Arena, ArenaMap, Idx, RawIdx};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use eml_extern::{CLink, ExternType};
 
@@ -418,13 +418,12 @@ impl Program {
     /// 上位クラスの推移的な閉包。自分は含まない。直接の上位クラスから、宣言の順に幅優先で並べる。循環は HIR が E1042 で
     /// 切ってあるが、作業の列は訪れた印で止める。
     pub fn superclasses(&self, class: ClassId) -> Vec<ClassId> {
-        let mut seen = vec![class];
+        let mut seen: FxHashSet<ClassId> = FxHashSet::from_iter([class]);
         let mut work = VecDeque::from([class]);
         let mut out = Vec::new();
         while let Some(next) = work.pop_front() {
             for &superclass in &self[next].superclasses {
-                if !seen.contains(&superclass) {
-                    seen.push(superclass);
+                if seen.insert(superclass) {
                     out.push(superclass);
                     work.push_back(superclass);
                 }

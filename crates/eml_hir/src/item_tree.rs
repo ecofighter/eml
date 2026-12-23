@@ -719,6 +719,8 @@ fn instance_of(
     let mut members: Vec<MemberItem> = Vec::new();
     // メンバーごとの (最後の等式の並びの中の番号, 最後に捨てた等式の番号)
     let mut states: Vec<(Option<usize>, Option<usize>)> = Vec::new();
+    // 名前から`members`の番号。メンバーごとに列を端から探すと、メンバーの数の2乗になる
+    let mut slots: FxHashMap<String, usize> = FxHashMap::default();
     for (index, member) in item.members().enumerate() {
         let (name, extern_keyword) = match &member {
             ast::InstanceMember::Equation(equation) => (value_name(equation.name()), None),
@@ -732,9 +734,10 @@ fn instance_of(
             continue;
         };
         let (name, range) = (name.text(), name.text_range());
-        let slot = match members.iter().position(|member| member.name == name) {
-            Some(slot) => slot,
+        let slot = match slots.get(name) {
+            Some(&slot) => slot,
             None => {
+                slots.insert(name.to_string(), members.len());
                 members.push(MemberItem {
                     name: name.to_string(),
                     name_range: range,

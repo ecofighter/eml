@@ -525,3 +525,130 @@ pub fn command_holes(n: usize) -> Source {
         "c : String -> Cmd\nc x = `echo{holes}`\n\n{MAIN_OK}"
     ))
 }
+
+/// 1つの`let … and …`の組で、どの関数も前の関数を呼ぶ形。閉包ごとに組の関数をすべて回ると、組の大きさの2乗になる。
+pub fn and_group(n: usize) -> Source {
+    let mut text = "main : Unit -> <IO> Unit\nmain () =\n  let g0 x = x\n".to_string();
+    for i in 1..n {
+        writeln!(text, "  and g{i} x = g{} x", i - 1).unwrap();
+    }
+    writeln!(text, "  println (show (g{} 1))", n - 1).unwrap();
+    program(text)
+}
+
+/// `n`個のメソッドを持つクラスと、そのどれも定義するインスタンス。メンバーとメソッドを名前で引く。
+pub fn class_methods(n: usize) -> Source {
+    let mut text = "class C a where\n".to_string();
+    for i in 0..n {
+        writeln!(text, "  m{i} : a -> Int").unwrap();
+    }
+    text.push_str("\ninstance C Int where\n");
+    for i in 0..n {
+        writeln!(text, "  m{i} x = {i}").unwrap();
+    }
+    text.push('\n');
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// `n`個の操作を持つエフェクトと、そのどれにも節を持つhandler。操作と節を操作で引く。
+pub fn effect_ops(n: usize) -> Source {
+    let mut text = "effect E where\n".to_string();
+    for i in 0..n {
+        writeln!(text, "  op{i} : Unit -> Unit").unwrap();
+    }
+    text.push_str("\nrun : Unit -> Int\nrun () =\n  handle 1 with\n");
+    for i in 0..n {
+        writeln!(text, "    | fn op{i} () -> ()").unwrap();
+    }
+    text.push('\n');
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// 前のクラスを上位クラスに持つクラスの鎖。上位クラスの閉包を訪れた印で止める。
+pub fn superclass_chain(n: usize) -> Source {
+    let mut text = "class C0 a where\n  m0 : a -> Int\n\n".to_string();
+    for k in 1..=n {
+        writeln!(
+            text,
+            "class C{} a => C{k} a where\n  m{k} : a -> Int\n",
+            k - 1
+        )
+        .unwrap();
+    }
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// 使わない引数`u`のラムダの列。使わない変数ごとに、同じ名前の後の束縛のうち同じスコープのものを探す。
+pub fn unused_namesakes(n: usize) -> Source {
+    let mut text = "run : Unit -> Int\nrun () =\n".to_string();
+    for k in 0..n {
+        writeln!(text, "  let x{k} = {k}").unwrap();
+    }
+    for k in 0..n {
+        writeln!(text, "  let g{k} = fn u -> 0").unwrap();
+    }
+    text.push_str("  0\n\n");
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// `run_heap`の適用の列。適用ごとに、頭の式から地点の番号を引く。
+pub fn heap_sites(n: usize) -> Source {
+    let mut text =
+        "import std.Heap (Heap, run_heap, new, get)\n\nrun : Unit -> Int\nrun () =\n".to_string();
+    for i in 0..n {
+        writeln!(text, "  let r{i} = run_heap (fn () -> get (new {i}))").unwrap();
+    }
+    text.push_str("  0\n\n");
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// 1つの本体に並ぶ、互いに別の`let`のローカル関数。関数ごとに本体のすべての組を回ると、関数の数の2乗になる。
+pub fn local_fns(n: usize) -> Source {
+    let mut text = "main : Unit -> <IO> Unit\nmain () =\n".to_string();
+    for i in 0..n {
+        writeln!(text, "  let f{i} x = x").unwrap();
+    }
+    text.push_str("  println (show (f0 1))\n");
+    program(text)
+}
+
+/// どれも`k`を`multi`の操作の呼び出しの向こうへ持ち越す`fn`の節の列。持ち越した`k`ごとに、それを継続に持つ節を引く。
+pub fn fn_clause_carry(n: usize) -> Source {
+    let mut text = "effect E where\n".to_string();
+    for i in 0..n {
+        writeln!(text, "  op{i} : Unit -> Int").unwrap();
+    }
+    text.push_str("\neffect Choice where\n  multi choose : Unit -> Bool\n\n");
+    text.push_str("run : Unit -> <Choice> Int\nrun () =\n  handle 1 with\n");
+    for i in 0..n {
+        writeln!(
+            text,
+            "    | fn op{i} () ->\n        let a = {i}\n        let b = choose ()\n        a"
+        )
+        .unwrap();
+    }
+    text.push('\n');
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// `n`個の名前を並べた`import`と、それを公開するモジュール。
+pub fn import_names(n: usize) -> Source {
+    let names = joined(n, ", ", |i| format!("f{i}"));
+    let mut module = String::new();
+    for i in 0..n {
+        writeln!(module, "pub f{i} : Int -> Int\nf{i} x = x\n").unwrap();
+    }
+    vec![
+        (
+            "main.em".to_string(),
+            format!("import M ({names})\n\n{MAIN_OK}"),
+        ),
+        ("M.em".to_string(), module),
+    ]
+}
