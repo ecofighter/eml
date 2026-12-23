@@ -193,6 +193,31 @@ flat_forms! {
     dup_chain => Case { small: 1_024, row: Some("cat_dup_chain"), ..Case::flat(flat::dup_chain) },
     long_char_escapes => Case { expected: Outcome::Diagnostics(&["E0016"]), ..Case::flat(flat::long_char_escapes) },
     long_u8_suffix => Case { expected: Outcome::Diagnostics(&["E0007"]), ..Case::flat(flat::long_u8_suffix) },
+    // devの1つの場合が8,192で1秒を超える
+    many_instances => Case { small: 4_096, ..Case::flat(flat::many_instances) },
+    list_lit => Case::flat(flat::list_lit),
+    ctors => Case::flat(flat::ctors),
+    let_stmts => Case::flat(flat::let_stmts),
+    print_stmts => Case::flat(flat::print_stmts),
+    decls => Case::flat(flat::decls),
+    context => Case::flat(flat::context),
+    // devの1つの場合が4,096でも1秒を超える
+    if_seq => Case { small: 2_048, ..Case::flat(flat::if_seq) },
+    string_holes => Case::flat(flat::string_holes),
+    tuple_lit => Case::flat(flat::tuple_lit),
+    effect_args => Case::flat(flat::effect_args),
+    long_ident => Case::flat(flat::long_ident),
+    long_number => Case::flat(flat::long_number),
+    long_comment => Case::flat(flat::long_comment),
+    long_string => Case::flat(flat::long_string),
+    // devの1つの場合が8,192で1秒を超える
+    fixity_ops => Case { small: 4_096, ..Case::flat(flat::fixity_ops) },
+    command_holes => Case::flat(flat::command_holes),
+    // 守りの大きさはエフェクトの数の上限を超える。上限は読み込みが断る
+    row_effects => Case { guard: Some((Outcome::Limit(Limit::Effects), Via::Load)), ..Case::flat(flat::row_effects) },
+    deriving_many => Case { expected: Outcome::Diagnostics(&["E1035"]), ..Case::flat(flat::deriving_many) },
+    type_params_alias => Case { expected: Outcome::Diagnostics(&["E0004"]), ..Case::flat(flat::type_params_alias) },
+    c_attrs => Case { expected: Outcome::Diagnostics(&["E0018"]), ..Case::flat(flat::c_attrs) },
     // 守りの大きさは`MAX_LIST`を超える
     tuple_wide_limit => Case { small: 16_384, guard: Some((Outcome::Limit(Limit::Lir), Via::Session)), ..Case::flat(flat::tuple_wide_limit) },
 }

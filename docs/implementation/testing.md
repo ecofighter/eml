@@ -709,7 +709,7 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 
 `crates/eml_cli/tests/depth/`の`depth::`は、エラーのないプログラムも、エラーのあるプログラムも、どの段階もスタックをあふれさせずに終わることを、決まった大きさのプログラムとスレッドで確かめる。1つの場合は、`Session`の段階のメソッドと、CSTからLIRまでのどのdumpの書き手も流し、`compile()`まで進む。スタックのあふれはプロセスを止め、スレッドの名前を文に出すので、場合ごとのスレッドに場合の名前を付ける。
 
-- 平らな形(`flat.rs`): 要素が並ぶだけで入れ子を書かない形を、512 KiBのスレッドで流す。普段の実行の`depth::small::`は8,192要素である(`top_functions`は2,048、`fuse_chain`と`fuse_backref`は1,024、`call_chain`と`call_chain_rec`は4,096、`dup_chain`は1,024。devではそれぞれ4,096、2,048、8,192、2,048で1つの場合が1秒を超える)。`tuple_wide_limit`の普段の実行は16,384で、131,072ではLIRの上限の誤りになる。131,072要素の`depth::guard::`(守りの大きさ)は、`#[ignore]`を付けてreleaseで流す。`fuse_chain`と`fuse_backref`だけは守りの大きさが65,536である。131,072ではソースが12.8 MBになり、`eml run --load-only`のRSSが2 GBを超える。場合ごとの大きさは`Case`の`small`と`guard_size`が持つ。131,072要素の再帰は1つのフレームが16バイト以上なら2 MiBを要り、512 KiBを超えるので、要素ごとのどの再帰もあふれる。8,192要素では、1要素に64バイト以上を使う再帰があふれる
+- 平らな形(`flat.rs`): 要素が並ぶだけで入れ子を書かない形を、512 KiBのスレッドで流す。普段の実行の`depth::small::`は8,192要素である(`top_functions`は2,048、`fuse_chain`と`fuse_backref`は1,024、`call_chain`と`call_chain_rec`は4,096、`dup_chain`は1,024、`many_instances`と`fixity_ops`は4,096、`if_seq`は2,048。devではそれぞれ4,096、2,048、8,192、2,048、8,192、4,096で1つの場合が1秒を超える)。`tuple_wide_limit`の普段の実行は16,384で、131,072ではLIRの上限の誤りになる。131,072要素の`depth::guard::`(守りの大きさ)は、`#[ignore]`を付けてreleaseで流す。`fuse_chain`と`fuse_backref`だけは守りの大きさが65,536である。131,072ではソースが12.8 MBになり、`eml run --load-only`のRSSが2 GBを超える。場合ごとの大きさは`Case`の`small`と`guard_size`が持つ。131,072要素の再帰は1つのフレームが16バイト以上なら2 MiBを要り、512 KiBを超えるので、要素ごとのどの再帰もあふれる。8,192要素では、1要素に64バイト以上を使う再帰があふれる
 - 上限の形(`nest.rs`): 入れ子の上限(E0013、[文法](../spec/grammar.md)の「文法上の補足」)がある形を、2 MiBのスレッドで流す。`depth::cap::`は、通る最も深い`n`と、その1つ上のE0013の両方を流す。`n`はその生成器の形でE0013が出ない最も大きな値で、生成器が入れ子の外で使う段の分だけ上限の256より小さい
 - REPL: `depth::cap::repl`は、通る最も深い入力と、その1つ上のE0013を、2 MiBのスレッドで`Repl::type_of`に渡す。入力は式そのものなので、`main`の中で`let`に束縛する形より1段深い254まで通る。`depth::repl_eval`は254の深さの同じ入力を`Repl::eval`で下ろして走らせる。実行系はスタックが4 MiB以下の呼び手でコードを走らせないので、8 MiBのスレッドで流し、`cap`の外に置く
 - LIRの上限(`depth::lir_limit::`): `tuple_wide_limit_{at,over}`は32,768欄のタプルが通り、32,769欄が上限の誤りになることを、`capture_params_{at,over}`は値を7,999個捕まえるラムダが通り、8,000個が上限の誤りになることを確かめる。ラムダの関数の引数は、捕まえた値の数より1つ多い。`capture_params`の2つはdevで1秒を超えるので、`#[ignore]`を付けてreleaseで流す
@@ -751,6 +751,24 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 | 前の関数を2回呼び、1つ目の結果を捨てる関数の鎖 | `flat::dup_chain` | 通る(普段の実行は1,024) | 通る | | `cat_dup_chain` | `origins::live` |
 | 文字のリテラルに並ぶエスケープ | `flat::long_char_escapes` | E0016の診断 | E0016の診断 | | | 字句解析の状態の関数の再帰(`state_machine_codegen`) |
 | 整数のリテラルに並ぶ接尾辞`u8` | `flat::long_u8_suffix` | E0007の診断 | E0007の診断 | | | `number_kind`と字句解析の状態の関数の再帰 |
+| インスタンスの列 | `flat::many_instances` | 通る(普段の実行は4,096) | 通る | | | |
+| リストのリテラルのトップレベルの束縛 | `flat::list_lit` | 通る | 通る | | | |
+| 構成子が並ぶ`data`(使わない) | `flat::ctors` | 通る | 通る | | | |
+| `let`の文の列 | `flat::let_stmts` | 通る | 通る | | | |
+| `println`の文の列 | `flat::print_stmts` | 通る | 通る | | | |
+| `if`の文の列 | `flat::if_seq` | 通る(普段の実行は2,048) | 通る | | | |
+| 型の署名と定義の列 | `flat::decls` | 通る | 通る | | | |
+| クラスが並ぶ文脈 | `flat::context` | 通る | 通る | | | |
+| 穴が並ぶ文字列 | `flat::string_holes` | 通る | 通る | | | |
+| 欄が並ぶタプルのトップレベルの束縛 | `flat::tuple_lit` | 通る | 通る | | | |
+| 別のエフェクトが並ぶrow | `flat::row_effects` | 通る | エフェクトの数の上限の誤り | | | |
+| 同じエフェクトを型引数つきで並べるrow | `flat::effect_args` | 通る | 通る | | | |
+| クラスが並ぶ`deriving` | `flat::deriving_many` | E1035の診断 | E1035の診断 | | | |
+| 型引数が並ぶ型の別名 | `flat::type_params_alias` | E0004の診断 | E0004の診断 | | | |
+| 長い名前、数、コメント、文字列 | `flat::long_ident`、`flat::long_number`、`flat::long_comment`、`flat::long_string` | 通る | 通る | | | |
+| 演算子とそのfixityの宣言の列 | `flat::fixity_ops` | 通る(普段の実行は4,096) | 通る | | | |
+| 属性が並ぶ`extern "C"` | `flat::c_attrs` | E0018の診断 | E0018の診断 | | | 属性の誤りを宣言ごとに1回にする |
+| 穴が並ぶコマンドのリテラル | `flat::command_holes` | 通る | 通る | | | `lower_command`の脱糖 |
 | 括弧の入れ子 | `nest::parens` | | | 253 | | |
 | 演算子の列 | `nest::operators` | | | 253 | | |
 | ブロックの入れ子 | `nest::blocks` | | | 253 | | |

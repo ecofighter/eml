@@ -252,3 +252,195 @@ fn box_chain(n: usize, back: fn(usize) -> usize) -> Source {
     );
     program(text)
 }
+
+/// 以下は文法の繰り返しを覆う形である (docs/implementation/testing.mdの「深さのコーパス」)。多くの形は幅の広い値や
+/// 関数を`main`から使わないので、幅はLIRに届かず、前端の歩きだけを測る。
+const MAIN_OK: &str = "main : Unit -> <IO> Unit\nmain () = println \"ok\"\n";
+
+fn joined(n: usize, separator: &str, element: impl Fn(usize) -> String) -> String {
+    (0..n).map(element).collect::<Vec<_>>().join(separator)
+}
+
+/// `n`個のインスタンス。
+pub fn many_instances(n: usize) -> Source {
+    let mut text = "class D a where\n  d : a -> Int\n\n".to_string();
+    for k in 0..n {
+        writeln!(
+            text,
+            "data T{k} =\n  | T{k}\n\ninstance D T{k} where\n  d x = {k}\n"
+        )
+        .unwrap();
+    }
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+pub fn list_lit(n: usize) -> Source {
+    let elements = joined(n, ", ", |i| i.to_string());
+    program(format!("xs : List Int\nxs = [{elements}]\n\n{MAIN_OK}"))
+}
+
+pub fn ctors(n: usize) -> Source {
+    let mut text = "data C =\n".to_string();
+    for i in 0..n {
+        writeln!(text, "  | K{i}").unwrap();
+    }
+    text.push('\n');
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// `main`の本体に`n`個の文を並べる。
+fn statements(effects: &str, n: usize, statement: impl Fn(usize) -> String) -> Source {
+    let mut text = format!("main : Unit -> <{effects}> Unit\nmain () =\n");
+    for i in 0..n {
+        writeln!(text, "  {}", statement(i)).unwrap();
+    }
+    text.push_str("  println \"ok\"\n");
+    program(text)
+}
+
+pub fn let_stmts(n: usize) -> Source {
+    statements("IO", n, |k| format!("let x{k} = {k}"))
+}
+
+pub fn print_stmts(n: usize) -> Source {
+    statements("IO", n, |_| "println \"a\"".to_string())
+}
+
+pub fn if_seq(n: usize) -> Source {
+    statements("IO", n, |i| {
+        format!("if {i} > 0 then println \"a\" else ()")
+    })
+}
+
+pub fn decls(n: usize) -> Source {
+    let mut text = String::new();
+    for i in 0..n {
+        writeln!(text, "f{i} : Int -> Int\nf{i} x = x\n").unwrap();
+    }
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// `n`個のクラスと、その全部を文脈に持つ署名。
+pub fn context(n: usize) -> Source {
+    let mut text = String::new();
+    for i in 0..n {
+        writeln!(text, "class C{i} a\n").unwrap();
+    }
+    let constraints = joined(n, ", ", |i| format!("C{i} a"));
+    writeln!(text, "f : ({constraints}) => a -> a\nf x = x\n").unwrap();
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+pub fn string_holes(n: usize) -> Source {
+    let holes = "\\{show x}".repeat(n);
+    program(format!("s : Int -> String\ns x = \"{holes}\"\n\n{MAIN_OK}"))
+}
+
+pub fn tuple_lit(n: usize) -> Source {
+    let types = joined(n, ", ", |_| "Int".to_string());
+    let elements = joined(n, ", ", |i| i.to_string());
+    program(format!("t : ({types})\nt = ({elements})\n\n{MAIN_OK}"))
+}
+
+/// `n`個の別のエフェクトを持つrow。
+pub fn row_effects(n: usize) -> Source {
+    let mut text = String::new();
+    for i in 0..n {
+        writeln!(text, "effect E{i} where\n  op{i} : Unit -> Unit\n").unwrap();
+    }
+    let row = joined(n, ", ", |i| format!("E{i}"));
+    writeln!(text, "f : Unit -> <{row}> Unit\nf () = op0 ()\n").unwrap();
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// 同じエフェクトを型引数つきで`n`回並べるrow。
+pub fn effect_args(n: usize) -> Source {
+    let row = joined(n, ", ", |_| "E Int".to_string());
+    program(format!(
+        "effect E a where\n  op : a -> Unit\n\nf : Unit -> <{row}> Unit\nf () = op 0\n\n{MAIN_OK}"
+    ))
+}
+
+pub fn deriving_many(n: usize) -> Source {
+    let classes = joined(n, ", ", |_| "Eq".to_string());
+    program(format!(
+        "data T =\n  | A\n  deriving ({classes})\n\n{MAIN_OK}"
+    ))
+}
+
+pub fn type_params_alias(n: usize) -> Source {
+    let params: String = (0..n).map(|i| format!(" a{i}")).collect();
+    program(format!("type T{params} = Int\n\n{MAIN_OK}"))
+}
+
+pub fn long_ident(n: usize) -> Source {
+    let name = "a".repeat(n);
+    program(format!("{name} : Int\n{name} = 1\n\n{MAIN_OK}"))
+}
+
+/// 値が`Int`に収まるように、桁は`0`で埋める。
+pub fn long_number(n: usize) -> Source {
+    let digits = "0".repeat(n);
+    program(format!("x : Int\nx = {digits}\n\n{MAIN_OK}"))
+}
+
+pub fn long_comment(n: usize) -> Source {
+    let comment = "a".repeat(n);
+    program(format!("-- {comment}\n{MAIN_OK}"))
+}
+
+pub fn long_string(n: usize) -> Source {
+    let content = "a".repeat(n);
+    program(format!("x : String\nx = \"{content}\"\n\n{MAIN_OK}"))
+}
+
+/// `n`個の演算子と、そのそれぞれのfixityの宣言。fixityは同じモジュールの演算子にしか宣言できない。
+pub fn fixity_ops(n: usize) -> Source {
+    // iを下の桁から4進で書く
+    let operator = |mut i: usize| {
+        let mut name = "^".to_string();
+        loop {
+            name.push(['+', '*', '%', '&'][i % 4]);
+            i /= 4;
+            if i == 0 {
+                break;
+            }
+        }
+        name.push('^');
+        name
+    };
+    let mut text = String::new();
+    for i in 0..n {
+        let op = operator(i);
+        writeln!(text, "({op}) : Int -> Int -> Int\na {op} b = a\n").unwrap();
+    }
+    for i in 0..n {
+        writeln!(text, "infixl 6 {}", operator(i)).unwrap();
+    }
+    writeln!(
+        text,
+        "\nmain : Unit -> <IO> Unit\nmain () = println (show (1 {} 2))",
+        operator(0)
+    )
+    .unwrap();
+    program(text)
+}
+
+pub fn c_attrs(n: usize) -> Source {
+    let attrs = "pure ".repeat(n);
+    program(format!(
+        "extern \"C\" {attrs}sin : Float -> Float\n\nmain : Unit -> <IO> Unit\nmain () = println \"\\{{sin 0.0}}\"\n"
+    ))
+}
+
+pub fn command_holes(n: usize) -> Source {
+    let holes = " \\{x}".repeat(n);
+    program(format!(
+        "c : String -> Cmd\nc x = `echo{holes}`\n\n{MAIN_OK}"
+    ))
+}
