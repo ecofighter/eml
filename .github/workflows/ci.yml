@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+        os: [ubuntu-26.04, ubuntu-26.04-arm, macos-26, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -67,7 +67,7 @@ jobs:
         run: cargo nextest run -p eml_io -p eml_runtime --failure-output immediate-final -E 'test(tls_off::) | test(gui_off::)'
       # 時間の検査は runner の速さをそろえるため x86_64 の Linux だけで流す。ビルドは前の手順のものを使う
       - name: cargo nextest run --profile timing -j 1
-        if: ${{ matrix.os == 'ubuntu-24.04' && !cancelled() && steps.test.outcome != 'skipped' }}
+        if: ${{ matrix.os == 'ubuntu-26.04' && !cancelled() && steps.test.outcome != 'skipped' }}
         run: cargo nextest run --profile timing -j 1 --failure-output immediate-final
       # テストが落ちても lint の結果は見たいので、前の手順が済んでいれば流す
       - name: cargo clippy --all-targets
@@ -146,7 +146,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+        os: [ubuntu-26.04, ubuntu-26.04-arm, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -175,7 +175,7 @@ jobs:
       # フレームポインタを持つのは、プロファイル用のビルドだけである。x86_64のLinuxの`objdump`で、フレームの記録を作る
       # 命令の数を比べる (docs/spec/native.mdの「`eml_enter`」)
       - name: frame pointers of the profiling build
-        if: ${{ matrix.os == 'ubuntu-24.04' && !cancelled() && steps.test.outcome != 'skipped' }}
+        if: ${{ matrix.os == 'ubuntu-26.04' && !cancelled() && steps.test.outcome != 'skipped' }}
         run: |
           cargo build --release -p eml_cli
           cargo build --release -p eml_cli --config .cargo/prof.toml --target-dir target/prof
@@ -208,14 +208,14 @@ jobs:
           env EML_TEST_PROF="$PWD/target/sampled" cargo test --config .cargo/prof.toml --target-dir target/prof -p eml_test_support --test integration -q -- --ignored --exact sampled::the_sampled_runs_left_samples
       # 時間の検査は`test`のジョブと同じくx86_64のLinuxだけで流す。ビルドは前の手順のものを使う
       - name: cargo nextest run --profile timing -j 1 of the profiling build
-        if: ${{ matrix.os == 'ubuntu-24.04' && !cancelled() && steps.test.outcome != 'skipped' }}
+        if: ${{ matrix.os == 'ubuntu-26.04' && !cancelled() && steps.test.outcome != 'skipped' }}
         run: cargo nextest run --config .cargo/prof.toml --target-dir target/prof --profile timing -j 1 -p eml_prof -p eml_sched -p eml_runtime -p eml_native -p eml_jit -p eml_cli -p eml_test_support --failure-output immediate-final
 
   # eml_stepsの網羅のexplorerは、CIが`#[ignore]`のテストを流す行の1つで、x86_64のLinuxで自分のジョブとして流す
   # (docs/implementation/testing.mdの「CI」)
   explore:
     name: explore
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -241,7 +241,7 @@ jobs:
   # 自分のジョブとしてreleaseで流す (docs/implementation/testing.mdの「CI」)
   stress:
     name: stress
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -271,7 +271,7 @@ jobs:
   # 実時間の列は参考で、門にしない(docs/implementation/testing.mdの「CI」)
   scale:
     name: scale
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -289,7 +289,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04, windows-2025]
+        os: [macos-26, ubuntu-26.04, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -333,7 +333,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+        os: [ubuntu-26.04, ubuntu-26.04-arm, macos-26, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -384,7 +384,7 @@ jobs:
       # Qtの開発用のパッケージのない新しいコンテナで、`gui`のアプリをリンクし、lddで読み込むライブラリがそろうことを確かめる。
       # コンテナの中ではcargoを流さず、前の手順が組んだ`target/debug/eml`を動かすだけである (docs/implementation/testing.mdの「CI」)
       - name: gui link without development packages
-        if: ${{ matrix.os == 'ubuntu-24.04' && !cancelled() && steps.runtime.outcome == 'success' }}
+        if: ${{ matrix.os == 'ubuntu-26.04' && !cancelled() && steps.runtime.outcome == 'success' }}
         run: docker run --rm -v "$PWD":/w:ro -w /w ubuntu:24.04 bash nix/gui-link-check.sh
 
   # nix buildは、nix/dist.shでgui-nativeを足したemlと実行系のライブラリを組み、組み立ての中でテストを流し、入れた後の検査で
@@ -392,7 +392,7 @@ jobs:
   # 自分のジョブで流す。-Lは組み立ての出力をログに出し、組み立てと検査の段の時間を分けて見られるようにする
   # (docs/implementation/testing.md の「CI」)
   nix-build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -418,7 +418,7 @@ jobs:
           test "$(find -L result result-prof \( -name 'libQt6*' -o -name '*.dll' -o -name '*.msix' -o -name 'runtime-prof' \) | wc -l)" -eq 0
 
   fmt:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -428,7 +428,7 @@ jobs:
       - run: cargo fmt --check
 
   verus:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -458,7 +458,7 @@ jobs:
   # 同じことと、変種と双子のcrateの組を確かめる。cargo-aboutとtoolchainのバージョンをflake.lockで固め、出力を変えないよう、
   # ふだんのdevShellと同じcargo-aboutを持ちVerusを持たないdevShell `.#base`を通す (docs/implementation/testing.mdの「CI」)
   licenses:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -482,7 +482,7 @@ jobs:
             miriflags: -Zmiri-strict-provenance
           - borrows: tree
             miriflags: -Zmiri-strict-provenance -Zmiri-tree-borrows
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
       MIRIFLAGS: ${{ matrix.miriflags }}
@@ -509,7 +509,7 @@ jobs:
             miriflags: -Zmiri-strict-provenance
           - borrows: tree
             miriflags: -Zmiri-strict-provenance -Zmiri-tree-borrows
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
       MIRIFLAGS: ${{ matrix.miriflags }}
@@ -574,11 +574,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
+          - os: ubuntu-26.04
             target: x86_64-unknown-linux-gnu
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-26.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: macos-15
+          - os: macos-26
             target: aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -649,7 +649,7 @@ jobs:
   # driverのプールのスレッドが書く貸した記憶をThreadSanitizerの下で流す。
   # 合否は終了コードで決める (docs/implementation/testing.mdの「ThreadSanitizer」)
   tsan:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
       RUSTFLAGS: -Zsanitizer=thread

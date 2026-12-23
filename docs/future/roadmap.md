@@ -375,9 +375,6 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
 - CLIのテストが時間切れで子の`eml`を殺すこと (unixではプロセスグループ、Windowsではジョブオブジェクト、またはdropでのkill): nextestのslow-timeoutが止めたテストが、起動した`eml`を残さないようにする
   - 後に回した理由: nextestのslow-timeoutは止まったテストを終わらせるが、CLIのテストが起動した`eml`の子は動き続ける。プロセスの木を殺す方法はOSごとに違う。
   - 見直す条件: CIで残った`eml`が見つかったとき。
-- 対応するOSより古いCIのrunner: `macos-15`と`ubuntu-24.04`のimageは、macOS 26とLinux 6.12より古い ([テスト戦略](../implementation/testing.md)の「OSごとのテスト」)
-  - 後に回した理由: 対応するOSの版の機能に頼るテストがまだない。
-  - 見直す条件: 段が対応するOSの版の機能に頼るとき。
 - `std.Test`のプロパティテスト (値の生成器と縮小)
   - 後に回した理由: stdに乱数のモジュールがない。移植の証拠は、バイトごとの一致と変異のコーパスである。
   - 見直す条件: `compiler/`か`runtime/`の部品が、コーパスでは得られない無作為の入力が要るとき。または、stdに乱数のモジュールが入ったとき。
