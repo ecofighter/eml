@@ -3,6 +3,7 @@
 # 倍にしたときのロードの命令の数の比を門と比べる (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。
 # 表は標準出力の1行目から始まり、環境の行は表の後に出す。門を破った行と数えられなかった行は標準エラーに挙げ、1で終わる。
 # 検査の比が2.3を超えた行は警告として挙げるだけで、終了コードを変えない。
+# 名前が`cat_`で始まるカタログの行には、増分の比と最大のRSSの絶対の上限の門もかける。
 #   bench/compile.sh [--only REGEX]
 set -euo pipefail
 
@@ -38,6 +39,35 @@ rows=(
   "string 1024 2048 4096"
   "compiler 11 22 44"
 )
+# カタログの行の最大の大きさの、最大のRSSの上限 (KiB)
+declare -A rss_cap=()
+
+# カタログの行の書き方の誤りは、長い計測を始める前に落とす。増分の比は3つの倍々の大きさを前提にし、上限のない行は
+# RSSを見張れず、行の名前が`gen.sh`とずれると深さのコーパスが同じ形を確かめなくなる。`--only`で外す行も確かめる
+catalogue=()
+invalid=()
+for line in "${rows[@]}"; do
+  read -r name sizes <<<"$line"
+  [[ "$name" == cat_* ]] || continue
+  catalogue+=("$name")
+  read -ra s <<<"$sizes"
+  if (( ${#s[@]} != 3 )) || (( s[1] != 2 * s[0] || s[2] != 2 * s[1] )); then
+    invalid+=("$name: 大きさは前の2倍になる3つでなければならない ($sizes)")
+  fi
+  if [[ -z "${rss_cap[$name]:-}" ]]; then
+    invalid+=("$name: rss_capに最大のRSSの上限がない")
+  fi
+done
+listed="$(bash "$root/bench/compile/gen.sh" --list | sort)"
+expected="$(if (( ${#catalogue[@]} > 0 )); then printf '%s\n' "${catalogue[@]}" | sort; fi)"
+if [[ "$listed" != "$expected" ]]; then
+  invalid+=("rowsのカタログの行とgen.sh --listの名前が違う (<はrowsだけ、>はgen.shだけ):
+$(diff <(echo "$expected") <(echo "$listed") | grep '^[<>]' || true)")
+fi
+if (( ${#invalid[@]} > 0 )); then
+  printf 'bench/compile.sh: %s\n' "${invalid[@]}" >&2
+  exit 1
+fi
 if [[ -n "$only" ]]; then
   matched=0
   for line in "${rows[@]}"; do
@@ -95,20 +125,22 @@ over() {
   awk -v r="$1" -v m="$max_ratio" 'BEGIN { exit !(r > m) }'
 }
 
-echo "| 行 | 大きさ | ロード (Ir) | 比 | 空を引いた比 | 検査 (Ir) | 検査の比 | 最大のRSS (KiB) | 実時間 (s) | 行数 |"
-echo "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+echo "| 行 | 大きさ | ロード (Ir) | 比 | 増分の比 | 空を引いた比 | 検査 (Ir) | 検査の比 | 最大のRSS (KiB) | 実時間 (s) | 行数 |"
+echo "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
 if ! measure "$root/bench/empty.em"; then
   echo "bench/compile.sh: empty を数えられなかった" >&2
   exit 1
 fi
 empty="$LOAD"
-echo "| \`empty\` | - | $LOAD | | | $CHECK | | $RSS | $SECONDS_ | |"
+echo "| \`empty\` | - | $LOAD | | | | $CHECK | | $RSS | $SECONDS_ | |"
 for line in "${rows[@]}"; do
   read -r name sizes <<<"$line"
   if [[ -n "$only" && ! "$name" =~ $only ]]; then
     continue
   fi
   previous="" previous_check=""
+  # 直前の大きさの、そのまた前の大きさのロードの数
+  before=""
   last="${sizes##* }"
   for n in $sizes; do
     bash "$root/bench/compile/gen.sh" "$name" "$n" "$dir/$name-$n"
@@ -119,9 +151,9 @@ for line in "${rows[@]}"; do
     fi
     if ! measure "$file"; then
       failures+=("$name $n: 数えられなかった (失敗か上限の${limit}秒)")
-      echo "| \`$name\` | $n | 失敗 | | | | | | | $lines |"
+      echo "| \`$name\` | $n | 失敗 | | | | | | | | $lines |"
       # 次の大きさとは比べない
-      previous="" previous_check=""
+      previous="" previous_check="" before=""
       continue
     fi
     r="" net="" rc=""
@@ -132,6 +164,22 @@ for line in "${rows[@]}"; do
       if over "$r"; then failures+=("$name $n: ロードの比 $r が $max_ratio を超えた"); fi
       if over "$rc"; then warnings+=("$name $n: 検査の比 $rc が $max_ratio を超えた"); fi
     fi
+    growth=""
+    if [[ -n "$before" && "$n" == "$last" ]]; then
+      # 前の差が正でないと比を定められない。0で割るとawkが失敗してスクリプトが止まる
+      if (( previous > before )); then
+        growth="$(ratio "$((LOAD - previous))" "$((previous - before))")"
+        if [[ "$name" == cat_* ]] && over "$growth"; then
+          failures+=("$name $n: 増分の比 $growth が $max_ratio を超えた")
+        fi
+      elif [[ "$name" == cat_* ]]; then
+        failures+=("$name $n: ロードの命令の数が前の大きさから増えず、増分の比を出せない")
+      fi
+    fi
+    cap="${rss_cap[$name]:-0}"
+    if [[ "$n" == "$last" ]] && (( cap > 0 && RSS > cap )); then
+      failures+=("$name $n: 最大のRSS $RSS KiB がカタログの上限 $cap KiB を超えた")
+    fi
     limit_kib="${rss_limit[$name]:-0}"
     if (( limit_kib > 0 && RSS > limit_kib )); then
       failures+=("$name $n: 最大のRSS $RSS KiB が上限 $limit_kib KiB を超えた")
@@ -140,7 +188,8 @@ for line in "${rows[@]}"; do
     if (( per_line > 0 && RSS > per_line * lines )); then
       failures+=("$name $n: 最大のRSS $RSS KiB が行あたりの上限 $per_line KiB × $lines 行を超えた")
     fi
-    echo "| \`$name\` | $n | $LOAD | $r | $net | $CHECK | $rc | $RSS | $SECONDS_ | $lines |"
+    echo "| \`$name\` | $n | $LOAD | $r | $growth | $net | $CHECK | $rc | $RSS | $SECONDS_ | $lines |"
+    before="$previous"
     previous="$LOAD" previous_check="$CHECK"
   done
 done
