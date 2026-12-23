@@ -235,18 +235,11 @@ ROWS=$(
 <eml_types::store::LabelDisplay as core::fmt::Display>::fmt open
 <eml_types::store::TypeDisplay as core::fmt::Display>::fmt open
 <eml_types::store::TypeDisplay>::row open
-<eml_types::store::TypeKind>::for_each_child open
-<eml_types::store::TypeStore>::substitute open
-<eml_types::store::TypeStore>::substitute_labels open
 <eml_types::table::Table>::push_kind_bounds open
 <eml_types::table::Table>::unify_in open
 <eml_types::table::Table>::unify_row_in open
 <eml_types::table::TyShape>::any_child open
 <eml_types::table::TyShape>::for_each_child open
-<eml_types::table::export::Exporter>::export open
-<eml_types::table::export::Exporter>::export_shape open
-<eml_types::table::export::Exporter>::label open
-<eml_types::table::export::Exporter>::row open
 <eml_types::table::level::LevelWalk>::row open
 <eml_types::table::level::LevelWalk>::ty open
 <eml_types::usage::Usage>::block E0013
@@ -336,8 +329,6 @@ eml_syntax::grammar::types::type_atom E0013
 eml_syntax::grammar::types::type_in E0013
 eml_syntax::grammar::types::type_in_inner E0013
 eml_types::check::has_error E0013
-eml_types::check::query::walk open
-eml_types::check::query::walk_row open
 eml_types::check::row_has_error E0013
 eml_types::check::visit_outside_handles E0013
 eml_types::data::collect E0013
@@ -352,7 +343,6 @@ eml_types::shape::closed_ty open
 eml_types::shape::lower open
 eml_types::shape::lower_labels open
 eml_types::shape::lower_row open
-eml_types::uniform::vars_in open
 EOF
 )
 

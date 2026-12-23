@@ -14,6 +14,7 @@ use eml_hir::{
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use crate::data::DataKind;
+use crate::walk::{PostOrder, Step};
 
 /// 書き出した型の矢印の線形性と、決まらなかった型変数の Kind
 /// (docs/spec/types.md の「書き出す型の形」)。
@@ -565,88 +566,107 @@ impl TypeStore {
 
     /// `ty` の `Rigid` を `subst` の型に置き換え、`OpVar` を `Flexible` に置き換えた型。`subst` にない名前の `Rigid`
     /// は残す。row の末尾は変えない。単相化が instance の型を作るのに使う (docs/spec/core-ir.md の「変換の規則」)。
-    pub fn substitute(&mut self, ty: TypeId, subst: &mut Substitution) -> TypeId {
-        if !self.info[ty.index()].vars && !self.info[ty.index()].kind_vars {
-            return ty;
+    pub fn substitute(&mut self, root: TypeId, subst: &mut Substitution) -> TypeId {
+        if !self.has_vars(root) {
+            return root;
         }
-        if let Some(&done) = subst.done.get(&ty) {
+        if let Some(&done) = subst.done.get(&root) {
             return done;
         }
-        let kind = match self.kind(ty).clone() {
-            TypeKind::Rigid(name) => {
-                let replaced = subst.vars.get(&name).copied().unwrap_or(ty);
-                subst.done.insert(ty, replaced);
-                return replaced;
+        let mut walk = PostOrder::new(root);
+        let mut children = Vec::new();
+        while let Some(step) = walk.next() {
+            match step {
+                Step::Enter(ty) => {
+                    if !self.has_vars(ty) || subst.done.contains_key(&ty) {
+                        continue;
+                    }
+                    let lin = match self.kind(ty) {
+                        TypeKind::Rigid(name) => {
+                            let replaced = subst.vars.get(name).copied().unwrap_or(ty);
+                            subst.done.insert(ty, replaced);
+                            continue;
+                        }
+                        // 節は操作がどの型で呼ばれても動くので、関数の型引数と名前が同じでも置き換えず、一様にする
+                        TypeKind::OpVar(_, lin) => *lin,
+                        TypeKind::Flexible(lin) => subst.evaluate(*lin),
+                        kind
+                        @ (TypeKind::Con { .. } | TypeKind::Tuple(_) | TypeKind::Fn { .. }) => {
+                            kind.for_each_child(|child| children.push(child));
+                            walk.expand(ty, children.drain(..));
+                            continue;
+                        }
+                        TypeKind::Error => {
+                            unreachable!("a type without variables is returned on entry")
+                        }
+                    };
+                    let flexible = self.flexible(lin);
+                    subst.done.insert(ty, flexible);
+                }
+                Step::Leave(ty) => {
+                    let substituted = |child: TypeId| {
+                        if self.has_vars(child) {
+                            subst.done[&child]
+                        } else {
+                            child
+                        }
+                    };
+                    let labels = |labels: &[EffectLabel]| -> Vec<EffectLabel> {
+                        labels
+                            .iter()
+                            .map(|label| EffectLabel {
+                                id: label.id,
+                                args: label.args.iter().map(|&arg| substituted(arg)).collect(),
+                            })
+                            .collect()
+                    };
+                    let kind = match self.kind(ty) {
+                        TypeKind::Con { id, args, rows } => TypeKind::Con {
+                            id: *id,
+                            args: args.iter().map(|&arg| substituted(arg)).collect(),
+                            rows: rows
+                                .iter()
+                                .map(|row| RowType {
+                                    effects: labels(&row.effects),
+                                    tail: row.tail.clone(),
+                                })
+                                .collect(),
+                        },
+                        TypeKind::Tuple(elements) => TypeKind::Tuple(
+                            elements
+                                .iter()
+                                .map(|&element| substituted(element))
+                                .collect(),
+                        ),
+                        TypeKind::Fn {
+                            param,
+                            lin,
+                            effects,
+                            tail,
+                            ret,
+                        } => TypeKind::Fn {
+                            param: substituted(*param),
+                            lin: subst.evaluate(*lin),
+                            effects: labels(effects),
+                            tail: tail.clone(),
+                            ret: substituted(*ret),
+                        },
+                        TypeKind::Rigid(_)
+                        | TypeKind::OpVar(_, _)
+                        | TypeKind::Flexible(_)
+                        | TypeKind::Error => unreachable!("a leaf is substituted on entry"),
+                    };
+                    let substituted = self.intern(kind);
+                    subst.done.insert(ty, substituted);
+                }
             }
-            // 節は操作がどの型で呼ばれても動くので、関数の型引数と名前が同じでも置き換えず、一様にする
-            TypeKind::OpVar(_, lin) => {
-                let flexible = self.flexible(lin);
-                subst.done.insert(ty, flexible);
-                return flexible;
-            }
-            TypeKind::Flexible(lin) => {
-                let flexible = self.flexible(subst.evaluate(lin));
-                subst.done.insert(ty, flexible);
-                return flexible;
-            }
-            TypeKind::Con { id, args, rows } => TypeKind::Con {
-                id,
-                args: args
-                    .into_iter()
-                    .map(|arg| self.substitute(arg, subst))
-                    .collect(),
-                rows: rows
-                    .into_iter()
-                    .map(|row| RowType {
-                        effects: self.substitute_labels(row.effects, subst),
-                        tail: row.tail,
-                    })
-                    .collect(),
-            },
-            TypeKind::Tuple(elements) => TypeKind::Tuple(
-                elements
-                    .into_iter()
-                    .map(|element| self.substitute(element, subst))
-                    .collect(),
-            ),
-            TypeKind::Fn {
-                param,
-                lin,
-                effects,
-                tail,
-                ret,
-            } => TypeKind::Fn {
-                param: self.substitute(param, subst),
-                lin: subst.evaluate(lin),
-                effects: self.substitute_labels(effects, subst),
-                tail,
-                ret: self.substitute(ret, subst),
-            },
-            TypeKind::Error => {
-                unreachable!("a type without variables is returned before the match")
-            }
-        };
-        let substituted = self.intern(kind);
-        subst.done.insert(ty, substituted);
-        substituted
+        }
+        subst.done[&root]
     }
 
-    fn substitute_labels(
-        &mut self,
-        labels: Vec<EffectLabel>,
-        subst: &mut Substitution,
-    ) -> Vec<EffectLabel> {
-        labels
-            .into_iter()
-            .map(|label| EffectLabel {
-                id: label.id,
-                args: label
-                    .args
-                    .into_iter()
-                    .map(|arg| self.substitute(arg, subst))
-                    .collect(),
-            })
-            .collect()
+    /// 代入が書き換えうる型か。型変数もKind変数も含まない型は、そのまま使う。
+    fn has_vars(&self, ty: TypeId) -> bool {
+        self.info[ty.index()].vars || self.info[ty.index()].kind_vars
     }
 
     /// 表示が `limit` 文字以下ならその文字列、超えたら `None`。表示は型を木としてたどるので、部分を共有する型では
@@ -1212,6 +1232,52 @@ mod tests {
         assert!(types.contains_type_vars(a));
         let mut subst = Substitution::new([("a".to_string(), int)], Vec::new());
         assert_eq!(types.substitute(ty, &mut subst), ty);
+    }
+
+    /// テストのスレッドのスタックでは、再帰する歩きなら溢れる深さ
+    const DEEP: usize = 1 << 18;
+
+    #[test]
+    fn deep_substitute_does_not_recurse() {
+        let program = program();
+        let state = effect(&program, "State");
+        let mut types = TypeStore::for_program(&program);
+        let int = types.int();
+        let mut ty = rigid(&mut types, "a");
+        // 型の子とラベルの型引数の両方の辺を通る
+        for level in 0..DEEP {
+            ty = match level % 3 {
+                0 => function(&mut types, int, ty),
+                1 => types.intern(TypeKind::Tuple(vec![ty])),
+                _ => types.intern(TypeKind::Fn {
+                    param: int,
+                    lin: Lin::Unr,
+                    effects: vec![EffectLabel {
+                        id: state,
+                        args: vec![ty],
+                    }],
+                    tail: None,
+                    ret: int,
+                }),
+            };
+        }
+        let string = types.string();
+        let mut subst = Substitution::new([("a".to_string(), string)], Vec::new());
+        let mut substituted = types.substitute(ty, &mut subst);
+        assert!(!types.contains_type_vars(substituted));
+        let mut nodes = 0;
+        loop {
+            substituted = match types.kind(substituted) {
+                TypeKind::Fn { effects, ret, .. } => match effects.first() {
+                    Some(label) => label.args[0],
+                    None => *ret,
+                },
+                TypeKind::Tuple(elements) => elements[0],
+                _ => break,
+            };
+            nodes += 1;
+        }
+        assert_eq!((nodes, substituted), (DEEP, string));
     }
 
     #[test]

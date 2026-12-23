@@ -14,6 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::check::instance_head;
 use crate::resolve::{Resolution, resolve};
 use crate::store::{TypeId, TypeKind, TypeStore};
+use crate::walk::{PostOrder, Step};
 use crate::{BodyTypes, DeclType, codes};
 
 /// 多相再帰で大きくなる型変数の位置 (docs/spec/core-ir.md の「一様な位置と制約付きの多相再帰」)。
@@ -709,30 +710,44 @@ fn type_vars(signature: Option<&Signature>) -> Vec<String> {
 /// 型引数、関数型の引数と結果とエフェクトの型引数、タプルの要素) を見る。結果を `memo` に覚え、共有された型は1回だけたどる。
 fn vars_in(
     types: &TypeStore,
-    ty: TypeId,
+    root: TypeId,
     names: &[String],
     memo: &mut FxHashMap<TypeId, Vec<bool>>,
 ) -> Vec<bool> {
-    if !types.contains_type_vars(ty) {
+    if !types.contains_type_vars(root) {
         return vec![false; names.len()];
     }
-    if let Some(found) = memo.get(&ty) {
-        return found.clone();
-    }
-    let mut found = vec![false; names.len()];
-    let kind = types.kind(ty);
-    if let TypeKind::Rigid(name) = kind
-        && let Some(position) = names.iter().position(|n| n == name)
-    {
-        found[position] = true;
-    }
-    kind.for_each_child(|child| {
-        for (slot, child) in found.iter_mut().zip(vars_in(types, child, names, memo)) {
-            *slot |= child;
+    let mut walk = PostOrder::new(root);
+    let mut children = Vec::new();
+    while let Some(step) = walk.next() {
+        match step {
+            Step::Enter(ty) => {
+                if !types.contains_type_vars(ty) || memo.contains_key(&ty) {
+                    continue;
+                }
+                types.kind(ty).for_each_child(|child| children.push(child));
+                walk.expand(ty, children.drain(..));
+            }
+            Step::Leave(ty) => {
+                let mut found = vec![false; names.len()];
+                let kind = types.kind(ty);
+                if let TypeKind::Rigid(name) = kind
+                    && let Some(position) = names.iter().position(|n| n == name)
+                {
+                    found[position] = true;
+                }
+                kind.for_each_child(|child| {
+                    if let Some(child) = memo.get(&child) {
+                        for (slot, &occurs) in found.iter_mut().zip(child) {
+                            *slot |= occurs;
+                        }
+                    }
+                });
+                memo.insert(ty, found);
+            }
         }
-    });
-    memo.insert(ty, found.clone());
-    found
+    }
+    memo[&root].clone()
 }
 
 /// 強連結成分の番号。
@@ -742,4 +757,36 @@ fn strongly_connected(edges: &[Vec<(usize, bool)>]) -> Vec<usize> {
         .map(|out| out.iter().map(|&(to, _)| to).collect())
         .collect();
     crate::kind::graph::component_ids(&targets).0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Lin;
+
+    /// テストのスレッドのスタックでは、再帰する歩きなら溢れる深さ
+    const DEEP: usize = 1 << 18;
+
+    #[test]
+    fn deep_vars_in_does_not_recurse() {
+        let program = crate::test_program("");
+        let mut types = TypeStore::for_program(&program);
+        let int = types.int();
+        let mut ty = types.intern(TypeKind::Rigid("a".to_string()));
+        for level in 0..DEEP {
+            ty = match level % 2 {
+                0 => types.intern(TypeKind::Fn {
+                    param: int,
+                    lin: Lin::Unr,
+                    effects: Vec::new(),
+                    tail: None,
+                    ret: ty,
+                }),
+                _ => types.intern(TypeKind::Tuple(vec![int, ty])),
+            };
+        }
+        let names = ["b".to_string(), "a".to_string()];
+        let mut memo = FxHashMap::default();
+        assert_eq!(vars_in(&types, ty, &names, &mut memo), vec![false, true]);
+    }
 }

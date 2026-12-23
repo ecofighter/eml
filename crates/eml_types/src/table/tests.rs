@@ -1339,3 +1339,53 @@ fn scrub_and_open_spine_end_on_a_cycle() {
     assert!(matches!(row.tail, Tail::Var(_)));
     assert_eq!(*ret, var);
 }
+
+#[test]
+fn deep_export_does_not_recurse() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (rigid_ty, _) = table.fresh_rigid("a");
+    let chain = deep_chain(&mut table, rigid_ty);
+    let program = crate::test_program("");
+    let mut types = TypeStore::for_program(&program);
+    let mut exported = Exporter::diagnostic(&table, &mut types).export(chain);
+    // `deep_chain`の型変数の段は書き出すと消え、ほかの段は1つずつ節点になる
+    let mut nodes = 0;
+    loop {
+        exported = match types.kind(exported) {
+            TypeKind::Fn { effects, ret, .. } => match effects.first() {
+                Some(label) => label.args[0],
+                None => *ret,
+            },
+            TypeKind::Tuple(elements) => elements[0],
+            _ => break,
+        };
+        nodes += 1;
+    }
+    assert_eq!(nodes, (0..DEEP).filter(|level| level % 5 != 4).count());
+    assert_eq!(types.kind(exported), &TypeKind::Rigid("a".to_string()));
+}
+
+#[test]
+fn a_diagnostic_export_of_a_cyclic_type_ends_with_an_error_inside() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (rigid_ty, _) = table.fresh_rigid("a");
+    let var = table.fresh_var();
+    let function = table.function(rigid_ty, Row::pure(), var);
+    let TyShape::Var(id) = table.shapes[var.0 as usize] else {
+        unreachable!("a fresh variable")
+    };
+    table.ty_vars[id.0 as usize].binding = Some(function);
+    let program = crate::test_program("");
+    let mut types = TypeStore::for_program(&program);
+    let before = types.ids().count();
+    let exported = Exporter::diagnostic(&table, &mut types).export(function);
+    let TypeKind::Fn { param, ret, .. } = types.kind(exported) else {
+        panic!("a function stays a function")
+    };
+    assert_eq!(types.kind(*param), &TypeKind::Rigid("a".to_string()));
+    assert_eq!(*ret, types.error());
+    // 書き出した`Rigid`と矢印だけが増え、閉路のために型を作らない
+    assert_eq!(types.ids().count() - before, 2);
+}

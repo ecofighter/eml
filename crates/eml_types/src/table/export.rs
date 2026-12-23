@@ -2,6 +2,7 @@ use rustc_hash::FxHashMap;
 
 use super::*;
 use crate::kind::summary::BodyKinds;
+use crate::walk::{PostOrder, Step};
 
 /// 推論の表の型を型の表に書き出す。後の段階と診断の文言に渡す形で、解けていない型変数と row 変数は `_` として残す。
 ///
@@ -91,23 +92,118 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
         }
     }
 
-    pub fn export(&mut self, ty: Ty) -> TypeId {
-        if let Some(&id) = self.done.get(&ty) {
+    pub fn export(&mut self, root: Ty) -> TypeId {
+        if let Some(&id) = self.done.get(&root) {
             return id;
         }
-        let rep = self.table.resolve(ty);
-        let id = match self.done.get(&rep) {
-            Some(&id) => id,
-            None => {
-                let id = self.export_shape(rep);
-                self.done.insert(rep, id);
-                id
+        let table = self.table;
+        let mut walk = PostOrder::new(root);
+        let mut pending: Vec<Pending> = Vec::new();
+        let mut children = Vec::new();
+        while let Some(step) = walk.next() {
+            match step {
+                Step::Enter(ty) => {
+                    if let Some(&id) = self.done.get(&ty) {
+                        self.on_cycle(ty, id);
+                        continue;
+                    }
+                    let rep = table.resolve(ty);
+                    if let Some(&id) = self.done.get(&rep) {
+                        // 閉路の後ろの辺では`ty`を記録しない。開いた節点の値は、その`Leave`で替わる
+                        if !self.on_cycle(rep, id) {
+                            self.done.insert(ty, id);
+                        }
+                        continue;
+                    }
+                    let shape = &table.shapes[rep.0 as usize];
+                    let (lin, rows) = match shape {
+                        TyShape::Con(_, _, rows) => (
+                            None,
+                            rows.iter().map(|row| table.resolve_row(row)).collect(),
+                        ),
+                        TyShape::Tuple(_) => (None, Vec::new()),
+                        // `joins`は最初に現れた順に番号を付けるので、子より先にKindを引く
+                        TyShape::Fn { lin, row, .. } => {
+                            (Some(self.arrow_lin(*lin)), vec![table.resolve_row(row)])
+                        }
+                        TyShape::Var(_) | TyShape::Rigid(_) | TyShape::Error => {
+                            let id = self.leaf(rep);
+                            self.done.insert(rep, id);
+                            if ty != rep {
+                                self.done.insert(ty, id);
+                            }
+                            continue;
+                        }
+                    };
+                    let label_args = |rows: &[Row], children: &mut Vec<Ty>| {
+                        for label in rows.iter().flat_map(|row| &row.labels) {
+                            children.extend(label.args.iter().copied());
+                        }
+                    };
+                    match shape {
+                        TyShape::Con(_, args, _) => {
+                            children.extend(args.iter().copied());
+                            label_args(&rows, &mut children);
+                        }
+                        TyShape::Tuple(elements) => children.extend(elements.iter().copied()),
+                        TyShape::Fn { param, ret, .. } => {
+                            children.push(*param);
+                            label_args(&rows, &mut children);
+                            children.push(*ret);
+                        }
+                        TyShape::Var(_) | TyShape::Rigid(_) | TyShape::Error => {
+                            unreachable!("a leaf is exported on entry")
+                        }
+                    }
+                    // 開いた節点の値。新しい型を作らない
+                    self.done.insert(rep, self.types.error());
+                    pending.push(Pending { lin, rows });
+                    walk.expand(ty, children.drain(..));
+                }
+                Step::Leave(ty) => {
+                    let rep = table.resolve(ty);
+                    let Pending { lin, rows } = pending.pop().expect("an entered node is pending");
+                    let kind = match &table.shapes[rep.0 as usize] {
+                        TyShape::Con(id, args, _) => TypeKind::Con {
+                            id: *id,
+                            args: args.iter().map(|&arg| self.exported(arg)).collect(),
+                            rows: rows.iter().map(|row| self.row_type(row)).collect(),
+                        },
+                        TyShape::Tuple(elements) => TypeKind::Tuple(
+                            elements
+                                .iter()
+                                .map(|&element| self.exported(element))
+                                .collect(),
+                        ),
+                        TyShape::Fn { param, ret, .. } => {
+                            let RowType { effects, tail } = self.row_type(&rows[0]);
+                            TypeKind::Fn {
+                                param: self.exported(*param),
+                                lin: lin.expect("an arrow has its linearity"),
+                                effects,
+                                tail,
+                                ret: self.exported(*ret),
+                            }
+                        }
+                        TyShape::Var(_) | TyShape::Rigid(_) | TyShape::Error => {
+                            unreachable!("a leaf is exported on entry")
+                        }
+                    };
+                    let id = self.types.intern(kind);
+                    // 開いた節点の見分け(`on_cycle`)は、複合の節点が誤りの型に書き出されないことに頼る
+                    debug_assert_ne!(
+                        id,
+                        self.types.error(),
+                        "a compound node exports to the error type"
+                    );
+                    self.done.insert(rep, id);
+                    if ty != rep {
+                        self.done.insert(ty, id);
+                    }
+                }
             }
-        };
-        if ty != rep {
-            self.done.insert(ty, id);
         }
-        id
+        self.exported(root)
     }
 
     pub fn label(&mut self, label: &Label) -> EffectLabel {
@@ -117,68 +213,77 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
         }
     }
 
-    fn export_shape(&mut self, rep: Ty) -> TypeId {
-        // 表は `self` と別に借りているので、形を複製せずに子を書き出せる
+    /// 書き出した子の型。子は先に歩き終えている。閉路の後ろの辺の子は`ty`の記録を持たないので、代表で引く。
+    fn exported(&self, ty: Ty) -> TypeId {
+        match self.done.get(&ty) {
+            Some(&id) => id,
+            None => self.done[&self.table.resolve(ty)],
+        }
+    }
+
+    /// 記録`id`を読んだ節点`node`が、まだ`Leave`に達していない複合の節点か。複合の節点の書き出しは誤りの型に
+    /// ならないので、値で分かる。閉路を持ちうる表を書き出すのは診断のための書き出しだけである
+    /// (docs/implementation/architecture.mdの「`eml_types` の内部」)。
+    fn on_cycle(&self, node: Ty, id: TypeId) -> bool {
+        let open = id == self.types.error()
+            && matches!(
+                self.table.shapes[node.0 as usize],
+                TyShape::Con(..) | TyShape::Tuple(_) | TyShape::Fn { .. }
+            );
+        debug_assert!(
+            !open || (self.kinds.is_none() && self.names.is_none()),
+            "only a diagnostic export reads a cycle"
+        );
+        open
+    }
+
+    fn arrow_lin(&mut self, lin: ArrowLin) -> Lin {
+        match lin {
+            ArrowLin::Known(Linearity::Unr) => Lin::Unr,
+            ArrowLin::Known(Linearity::Lin) => Lin::Lin,
+            ArrowLin::Var(var) => self.kind(var),
+        }
+    }
+
+    /// 子を持たない代表を書き出す。
+    fn leaf(&mut self, rep: Ty) -> TypeId {
         let table = self.table;
-        let kind = match &table.shapes[rep.0 as usize] {
-            TyShape::Con(id, args, rows) => TypeKind::Con {
-                id: *id,
-                args: args.iter().map(|&arg| self.export(arg)).collect(),
-                rows: rows.iter().map(|row| self.row(row)).collect(),
-            },
-            TyShape::Tuple(elements) => TypeKind::Tuple(
-                elements
-                    .iter()
-                    .map(|&element| self.export(element))
-                    .collect(),
-            ),
-            TyShape::Fn {
-                param,
-                lin,
-                row,
-                ret,
-            } => {
-                let lin = match *lin {
-                    ArrowLin::Known(Linearity::Unr) => Lin::Unr,
-                    ArrowLin::Known(Linearity::Lin) => Lin::Lin,
-                    ArrowLin::Var(var) => self.kind(var),
-                };
-                let param = self.export(*param);
-                let RowType { effects, tail } = self.row(row);
-                let ret = self.export(*ret);
-                TypeKind::Fn {
-                    param,
-                    lin,
-                    effects,
-                    tail,
-                    ret,
-                }
-            }
+        match &table.shapes[rep.0 as usize] {
             TyShape::Var(var) => {
                 if let Some(name) = self.names.and_then(|names| names.types.get(&rep)) {
                     return self.types.intern(TypeKind::Rigid(name.clone()));
                 }
                 let kind = self.kind(table.ty_vars[var.0 as usize].linearity);
-                return self.types.flexible(kind);
+                self.types.flexible(kind)
             }
             TyShape::Rigid(rigid) => {
                 let info = &table.rigids[rigid.0 as usize];
                 if info.region && self.erase_regions {
                     return self.types.unit();
                 }
-                match info.operation {
+                let kind = match info.operation {
                     Some(kind) => TypeKind::OpVar(info.name.clone(), kind),
                     None => TypeKind::Rigid(info.name.clone()),
-                }
+                };
+                self.types.intern(kind)
             }
-            TyShape::Error => return self.types.error(),
-        };
-        self.types.intern(kind)
+            TyShape::Error => self.types.error(),
+            TyShape::Con(..) | TyShape::Tuple(_) | TyShape::Fn { .. } => {
+                unreachable!("a compound node is walked")
+            }
+        }
     }
 
-    fn row(&mut self, row: &Row) -> RowType {
-        let row = self.table.resolve_row(row);
-        let effects = row.labels.iter().map(|label| self.label(label)).collect();
+    /// 解決したrowを、ラベルの型引数を書き出した後で書く。
+    fn row_type(&self, row: &Row) -> RowType {
+        let effects = row
+            .labels
+            .iter()
+            .map(|label| EffectLabel {
+                id: label.effect,
+                args: label.args.iter().map(|&arg| self.exported(arg)).collect(),
+            })
+            .collect();
         let tail = match row.tail {
             Tail::Closed => None,
             Tail::Var(tail) => match self.names {
@@ -195,6 +300,12 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
         };
         RowType { effects, tail }
     }
+}
+
+/// `Enter`から`Leave`まで持つ、子より先に求めた矢印の線形性と解決したrow。
+struct Pending {
+    lin: Option<Lin>,
+    rows: Vec<Row>,
 }
 
 #[cfg(test)]

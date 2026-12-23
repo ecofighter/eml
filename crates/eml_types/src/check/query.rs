@@ -3,21 +3,25 @@
 use std::borrow::Cow;
 
 use eml_hir::{ClassId, Program};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::store::TypeStore;
 use crate::table::{Exporter, Row, RowVar, Table, Tail, Ty, TyShape, VarNames};
+use crate::walk::{PostOrder, Step};
 
-/// 型を書く順 (矢印は引数、row のラベルの型引数、row の変数、結果) にたどった、型変数の代表と row 変数の現れ。
-/// 書いた型の木の上で数えるので、共有した部分は現れるたびに数える。数える費用は書く文字列の長さに比例する。
+/// 型を書く順(矢印は引数、rowのラベルの型引数、rowの変数、結果)にたどった、型変数の代表とrow変数の現れ。
+/// 書いた型の木の上で数えるが、共有した部分を広げず、型の節点と位置の符号の組(状態)の上で求める
+/// (docs/spec/types.mdの「REPL の入力」)。
 struct Occurrences {
     types: Vec<Ty>,
+    /// 最初に現れた順。
     rows: Vec<RowOccurrence>,
 }
 
 struct RowOccurrence {
     var: RowVar,
-    count: usize,
+    /// 書いた型の木の上の現れの数。名前を付けるかは2回以上かだけで決まるので、2で止める。
+    count: u8,
     negative: bool,
 }
 
@@ -29,75 +33,113 @@ impl RowOccurrence {
     }
 }
 
-fn occurrences(table: &Table<'_>, ty: Ty) -> Occurrences {
+/// 型の節点と、それが負の位置にあるか。負の位置は矢印の引数で反転し、データ型の引数では変性を調べずに保つ。
+type State = (Ty, bool);
+
+/// 状態の子。rowの変数の現れは、木の上の順を保つために子の列の中に置く。
+#[derive(Clone, Copy)]
+enum Visit {
+    State(State),
+    /// row変数と、その現れを負の位置とみなすか。
+    Tail(RowVar, bool),
+}
+
+/// 状態の子を、型を書く順に`f`に渡す。矢印は引数、rowのラベルの型引数、rowの変数、結果の順である。rowの型引数の
+/// 変位は求めていないので、データ型のrowの変数は負の位置とみなして閉じない(docs/spec/types.mdの「row の型引数」)。
+fn each_visit(table: &Table<'_>, (ty, negative): State, mut f: impl FnMut(Visit)) {
+    let state = |ty: Ty, negative: bool| Visit::State((table.resolve(ty), negative));
+    let row = |row: &Row, tail_negative: bool, f: &mut dyn FnMut(Visit)| {
+        for label in table.resolved_labels(row) {
+            label.args.iter().for_each(|&arg| f(state(arg, negative)));
+        }
+        if let Tail::Var(var) = table.resolved_tail(row) {
+            f(Visit::Tail(var, tail_negative));
+        }
+    };
+    match table.shape(ty) {
+        TyShape::Con(_, args, rows) => {
+            args.iter().for_each(|&arg| f(state(arg, negative)));
+            rows.iter().for_each(|effects| row(effects, true, &mut f));
+        }
+        TyShape::Tuple(elements) => elements
+            .iter()
+            .for_each(|&element| f(state(element, negative))),
+        TyShape::Fn {
+            param,
+            row: effects,
+            ret,
+            ..
+        } => {
+            f(state(*param, !negative));
+            row(effects, negative, &mut f);
+            f(state(*ret, negative));
+        }
+        TyShape::Var(_) | TyShape::Rigid(_) | TyShape::Error => {}
+    }
+}
+
+/// 状態の上の1回の後順の歩きで、`Enter`の前順が型変数とrow変数の最初の現れの順を、`Leave`の後順が数える順を
+/// 与える。最初に訪ねる前順は、木の歩きの最初の現れの順に等しい。2度目に訪ねた状態の下は、どれも前に現れているから
+/// である。現れの数は、状態ごとの木の上の現れの数(2で止める)を、逆の後順で親から子へ足して求める。費用は、型の
+/// 節点の数の2倍の状態と、その辺の数に比例する。型に閉路はないので、逆の後順は親を子より先に並べる。
+fn occurrences(table: &Table<'_>, root: Ty) -> Occurrences {
     let mut found = Occurrences {
         types: Vec::new(),
         rows: Vec::new(),
     };
-    walk(table, ty, false, &mut found);
+    let mut shown_types = FxHashSet::default();
+    let mut row_index: FxHashMap<RowVar, usize> = FxHashMap::default();
+    let mut index: FxHashMap<State, usize> = FxHashMap::default();
+    let mut post = Vec::new();
+    let root = (table.resolve(root), false);
+    let mut walk = PostOrder::new(Visit::State(root));
+    let mut children = Vec::new();
+    while let Some(step) = walk.next() {
+        match step {
+            Step::Enter(Visit::Tail(var, _)) => {
+                row_index.entry(var).or_insert_with(|| {
+                    found.rows.push(RowOccurrence {
+                        var,
+                        count: 0,
+                        negative: false,
+                    });
+                    found.rows.len() - 1
+                });
+            }
+            Step::Enter(Visit::State(state)) => {
+                if index.contains_key(&state) {
+                    continue;
+                }
+                index.insert(state, index.len());
+                if let TyShape::Var(_) = table.shape(state.0)
+                    && shown_types.insert(state.0)
+                {
+                    found.types.push(state.0);
+                }
+                each_visit(table, state, |visit| children.push(visit));
+                walk.expand(Visit::State(state), children.drain(..));
+            }
+            Step::Leave(Visit::State(state)) => post.push(state),
+            Step::Leave(Visit::Tail(..)) => unreachable!("a row variable has no children"),
+        }
+    }
+    let mut counts = vec![0u8; index.len()];
+    counts[index[&root]] = 1;
+    for &state in post.iter().rev() {
+        let here = counts[index[&state]];
+        each_visit(table, state, |visit| match visit {
+            Visit::State(child) => {
+                let count = &mut counts[index[&child]];
+                *count = (*count + here).min(2);
+            }
+            Visit::Tail(var, tail_negative) => {
+                let row = &mut found.rows[row_index[&var]];
+                row.count = (row.count + here).min(2);
+                row.negative |= tail_negative;
+            }
+        });
+    }
     found
-}
-
-/// `negative` は、`ty` が負の位置にあるかである。矢印の引数で反転し、データ型の引数では変性を調べずに保つ。
-fn walk(table: &Table<'_>, ty: Ty, negative: bool, found: &mut Occurrences) {
-    let ty = table.resolve(ty);
-    match table.shape(ty) {
-        TyShape::Var(_) => {
-            if !found.types.contains(&ty) {
-                found.types.push(ty);
-            }
-        }
-        TyShape::Con(_, args, rows) => {
-            args.iter()
-                .for_each(|&arg| walk(table, arg, negative, found));
-            // row の型引数の変位は求めていないので、負の位置とみなして閉じない
-            // (docs/spec/types.md の「row の型引数」)
-            for row in rows {
-                walk_row(table, row, true, negative, found);
-            }
-        }
-        TyShape::Tuple(elements) => elements
-            .iter()
-            .for_each(|&element| walk(table, element, negative, found)),
-        TyShape::Fn {
-            param, row, ret, ..
-        } => {
-            walk(table, *param, !negative, found);
-            walk_row(table, row, negative, negative, found);
-            walk(table, *ret, negative, found);
-        }
-        TyShape::Rigid(_) | TyShape::Error => {}
-    }
-}
-
-/// row のラベルの型引数をたどり、row 変数の現れを数える。`tail_negative` は row 変数の現れを負の位置とみなすかである。
-fn walk_row(
-    table: &Table<'_>,
-    row: &Row,
-    tail_negative: bool,
-    negative: bool,
-    found: &mut Occurrences,
-) {
-    let row = table.resolve_row(row);
-    for label in &row.labels {
-        label
-            .args
-            .iter()
-            .for_each(|&arg| walk(table, arg, negative, found));
-    }
-    if let Tail::Var(var) = row.tail {
-        match found.rows.iter_mut().find(|seen| seen.var == var) {
-            Some(seen) => {
-                seen.count += 1;
-                seen.negative |= tail_negative;
-            }
-            None => found.rows.push(RowOccurrence {
-                var,
-                count: 1,
-                negative: tail_negative,
-            }),
-        }
-    }
 }
 
 /// 書く型に現れる型変数の代表。問い合わせの残りの制約を、文脈と `Unit` に分けるのに使う。
@@ -159,29 +201,120 @@ fn context_text(
     names: &VarNames,
     context: &[(ClassId, Ty)],
 ) -> Vec<String> {
+    let position: FxHashMap<Ty, usize> = order
+        .iter()
+        .enumerate()
+        .map(|(position, &var)| (var, position))
+        .collect();
     let mut pairs: Vec<(ClassId, Ty)> = context
         .iter()
         .map(|&(class, var)| (class, table.resolve(var)))
         .collect();
     pairs.sort_by_key(|&(class, var)| (var, class));
     pairs.dedup();
-    let implied = |&(class, var): &(ClassId, Ty)| {
-        pairs.iter().any(|&(other, other_var)| {
-            other_var == var && other != class && program.superclasses(other).contains(&class)
-        })
-    };
     let names_view = program.names.view(None);
-    let mut kept: Vec<(usize, Cow<'_, str>, ClassId, Ty)> = pairs
-        .iter()
-        .filter(|pair| !implied(pair))
-        .map(|&(class, var)| {
-            let position = order.iter().position(|&seen| seen == var);
-            let position = position.expect("a constraint of the context is on a shown variable");
-            (position, names_view.class(class), class, var)
-        })
-        .collect();
+    let mut kept: Vec<(usize, Cow<'_, str>, ClassId, Ty)> = Vec::new();
+    // 並べた後は同じ変数の制約が続くので、上位クラスはその続きの中だけで探す
+    for same in pairs.chunk_by(|a, b| a.1 == b.1) {
+        for &(class, var) in same {
+            let implied = same
+                .iter()
+                .any(|&(other, _)| other != class && program.superclasses(other).contains(&class));
+            if implied {
+                continue;
+            }
+            let position = *position
+                .get(&var)
+                .expect("a constraint of the context is on a shown variable");
+            kept.push((position, names_view.class(class), class, var));
+        }
+    }
     kept.sort();
     kept.into_iter()
         .map(|(_, class, _, var)| format!("{class} {}", names.types[&var]))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::test_context;
+
+    /// 木として2^64の大きさの型。木の歩きなら終わらない
+    const DOUBLINGS: usize = 64;
+
+    fn open(tail: RowVar) -> Row {
+        Row {
+            labels: Vec::new(),
+            tail: Tail::Var(tail),
+        }
+    }
+
+    fn rows(found: &Occurrences) -> Vec<(RowVar, usize, bool)> {
+        found
+            .rows
+            .iter()
+            .map(|row| (row.var, usize::from(row.count), row.negative))
+            .collect()
+    }
+
+    #[test]
+    fn occurrences_of_a_doubling_type_do_not_expand_it() {
+        let context = test_context();
+        let mut table = Table::new(&context);
+        let (a, b, tail) = (table.fresh_var(), table.fresh_var(), table.fresh_row_var());
+        let mut ty = table.function(a, open(tail), b);
+        for _ in 0..DOUBLINGS {
+            ty = table.function(ty, Row::pure(), ty);
+        }
+        let found = occurrences(&table, ty);
+        assert_eq!(found.types, vec![a, b]);
+        assert_eq!(rows(&found), vec![(tail, 2, true)]);
+    }
+
+    #[test]
+    fn a_row_reached_once_positively_stays_unnamed() {
+        let context = test_context();
+        let mut table = Table::new(&context);
+        let (a, tail) = (table.fresh_var(), table.fresh_row_var());
+        // 引数は何度も共有するが、rowは根の戻りの下に1回だけ現れる
+        let mut shared = a;
+        for _ in 0..DOUBLINGS {
+            shared = table.tuple(vec![shared, shared]);
+        }
+        let reached = table.function(table.int, open(tail), table.int);
+        let ty = table.function(shared, Row::pure(), reached);
+        let found = occurrences(&table, ty);
+        assert_eq!(found.types, vec![a]);
+        assert_eq!(rows(&found), vec![(tail, 1, false)]);
+        assert!(!found.rows[0].named());
+    }
+
+    #[test]
+    fn a_row_shared_in_positive_positions_is_named() {
+        let context = test_context();
+        let mut table = Table::new(&context);
+        let tail = table.fresh_row_var();
+        // 正の位置だけに現れ、名前は共有した節点の2回の現れだけで付く
+        let function = table.function(table.int, open(tail), table.int);
+        let ty = table.tuple(vec![function, function]);
+        let found = occurrences(&table, ty);
+        assert_eq!(rows(&found), vec![(tail, 2, false)]);
+        assert!(found.rows[0].named());
+    }
+
+    #[test]
+    fn a_row_under_a_shared_parameter_is_negative() {
+        let context = test_context();
+        let mut table = Table::new(&context);
+        let tail = table.fresh_row_var();
+        let parameter = table.function(table.int, open(tail), table.int);
+        let mut shared = table.function(parameter, Row::pure(), table.int);
+        for _ in 0..DOUBLINGS {
+            shared = table.tuple(vec![shared, shared]);
+        }
+        let found = occurrences(&table, shared);
+        assert_eq!(rows(&found), vec![(tail, 2, true)]);
+        assert!(found.rows[0].named());
+    }
 }
