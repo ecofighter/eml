@@ -1,3 +1,5 @@
+use rustc_hash::FxHashSet;
+
 use super::*;
 use crate::context::{Context, test_context};
 use crate::kind::solve::{residual_of, solve};
@@ -1125,4 +1127,218 @@ fn a_read_of_a_function_widens_its_own_arrow() {
         table.int,
     );
     assert_eq!(table.widen_outer_lin(once), once);
+}
+
+/// テストのスレッドのスタックでは、再帰する歩きなら溢れる深さ
+const DEEP: usize = 1 << 18;
+
+/// `bottom`を深さ`DEEP`に包む。型の子、ラベルの型引数、rowの束縛、型変数の束縛のどの辺も通る
+fn deep_chain(table: &mut Table, bottom: Ty) -> Ty {
+    let io = table.context.externs.io;
+    let int = table.int;
+    let mut ty = bottom;
+    for level in 0..DEEP {
+        let labels = vec![Label {
+            effect: io,
+            args: vec![ty],
+        }];
+        ty = match level % 5 {
+            0 => table.function(int, Row::closed(labels), int),
+            1 => table.function(int, Row::pure(), ty),
+            2 => table.tuple(vec![ty]),
+            3 => {
+                let row = table.fresh_row_var();
+                table.row_vars[row.0 as usize].binding = Some(Row::closed(labels));
+                let open = Row {
+                    labels: Vec::new(),
+                    tail: Tail::Var(row),
+                };
+                table.function(int, open, int)
+            }
+            _ => {
+                let var = table.fresh_var();
+                let TyShape::Var(id) = table.shapes[var.0 as usize] else {
+                    unreachable!("a fresh variable")
+                };
+                table.ty_vars[id.0 as usize].binding = Some(ty);
+                var
+            }
+        };
+    }
+    ty
+}
+
+#[test]
+fn deep_occurs_walks_do_not_recurse() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let io = table.context.externs.io;
+    let (rigid_ty, rigid) = table.fresh_rigid("a");
+    let (_, other) = table.fresh_rigid("b");
+    let row_var = table.fresh_row_var();
+    let absent = table.fresh_row_var();
+    let var = table.fresh_var();
+    let TyShape::Var(id) = table.shapes[var.0 as usize] else {
+        unreachable!("a fresh variable")
+    };
+    let open = |tail| Row {
+        labels: Vec::new(),
+        tail: Tail::Var(tail),
+    };
+    let tuple = {
+        let function = table.function(table.int, open(row_var), var);
+        table.tuple(vec![rigid_ty, function])
+    };
+    let chain = deep_chain(&mut table, tuple);
+
+    assert!(table.token_occurs(Token::Rigid(rigid), chain));
+    assert!(!table.token_occurs(Token::Rigid(other), chain));
+    assert!(table.token_occurs(Token::Effect(io), chain));
+    let carrying = Label {
+        effect: io,
+        args: vec![chain],
+    };
+    assert!(table.label_carries(Token::Row(row_var), &carrying));
+    assert!(!table.label_carries(Token::Row(absent), &carrying));
+
+    let binding = Binding::Ty(id, table.int);
+    assert!(table.reaches(chain, &binding));
+    let binding = Binding::Row(absent, Row::pure());
+    assert!(!table.reaches(chain, &binding));
+
+    let keep = [Row::closed(vec![carrying])];
+    let none = FxHashSet::default();
+    assert_eq!(table.closable_tail(&open(row_var), &none, &keep), None);
+    assert_eq!(
+        table.closable_tail(&open(absent), &none, &keep),
+        Some(absent)
+    );
+}
+
+#[test]
+fn deep_scrub_does_not_recurse() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (rigid_ty, rigid) = table.fresh_rigid("a");
+    let chain = deep_chain(&mut table, rigid_ty);
+    let before = table.shapes.len();
+    let scrubbed = table.scrub(chain, &[Token::Rigid(rigid)]);
+    assert!(table.shapes.len() - before <= 3 * DEEP);
+    assert!(!table.token_occurs(Token::Rigid(rigid), scrubbed));
+    assert!(table.token_occurs(Token::Rigid(rigid), chain));
+
+    // `deep_chain`は一番外のラベルが落ちて結果が浅くなる。組み直しを底まで確かめるため、定数をラベルの外に置く
+    let io = table.context.externs.io;
+    let int = table.int;
+    let kept = vec![Label {
+        effect: io,
+        args: vec![int],
+    }];
+    let mut chain = rigid_ty;
+    let mut nodes = 0;
+    for level in 0..DEEP {
+        chain = match level % 3 {
+            0 => table.function(int, Row::closed(kept.clone()), chain),
+            1 => table.tuple(vec![chain]),
+            _ => {
+                let var = table.fresh_var();
+                let TyShape::Var(id) = table.shapes[var.0 as usize] else {
+                    unreachable!("a fresh variable")
+                };
+                table.ty_vars[id.0 as usize].binding = Some(chain);
+                var
+            }
+        };
+        nodes += usize::from(level % 3 != 2);
+    }
+    let mut scrubbed = table.scrub(chain, &[Token::Rigid(rigid)]);
+    let mut walked = 0;
+    loop {
+        scrubbed = match table.shape(scrubbed) {
+            TyShape::Fn { row, ret, .. } => {
+                assert_eq!(*row, Row::closed(kept.clone()));
+                *ret
+            }
+            TyShape::Tuple(elements) => elements[0],
+            _ => break,
+        };
+        walked += 1;
+    }
+    assert_eq!((walked, table.resolve(scrubbed)), (nodes, table.error));
+}
+
+#[test]
+fn scrub_copies_a_shared_node_once_and_keeps_the_other_labels() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let io = table.context.externs.io;
+    let int = table.int;
+    let (rigid_ty, rigid) = table.fresh_rigid("a");
+    let shared = table.function(rigid_ty, Row::pure(), int);
+    let kept = Row::closed(vec![Label {
+        effect: io,
+        args: vec![table.string],
+    }]);
+    let function = table.function(int, kept.clone(), shared);
+    let tuple = table.tuple(vec![shared, function]);
+    let before = table.shapes.len();
+    let scrubbed = table.scrub(tuple, &[Token::Rigid(rigid)]);
+    // `shared`、`function`、`tuple`の写しが1つずつ
+    assert_eq!(table.shapes.len() - before, 3);
+    let TyShape::Tuple(elements) = table.shape(scrubbed) else {
+        panic!("a tuple stays a tuple")
+    };
+    let TyShape::Fn { row, ret, .. } = table.shape(elements[1]) else {
+        panic!("a function stays a function")
+    };
+    assert_eq!((row, *ret), (&kept, elements[0]));
+    let TyShape::Fn { param, ret, .. } = table.shape(elements[0]) else {
+        panic!("a function stays a function")
+    };
+    assert_eq!((*param, *ret), (table.error, int));
+}
+
+#[test]
+fn deep_open_spine_does_not_recurse() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let int = table.int;
+    let mut chain = int;
+    for _ in 0..DEEP {
+        chain = table.function(int, Row::pure(), chain);
+    }
+    let mut opened = table.open_spine(chain);
+    let mut arrows = 0;
+    while let TyShape::Fn { row, ret, .. } = table.shape(opened) {
+        assert!(matches!(row.tail, Tail::Var(_)));
+        opened = *ret;
+        arrows += 1;
+    }
+    assert_eq!((arrows, opened), (DEEP, int));
+}
+
+#[test]
+fn scrub_and_open_spine_end_on_a_cycle() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (rigid_ty, rigid) = table.fresh_rigid("a");
+    let var = table.fresh_var();
+    let function = table.function(rigid_ty, Row::pure(), var);
+    let TyShape::Var(id) = table.shapes[var.0 as usize] else {
+        unreachable!("a fresh variable")
+    };
+    table.ty_vars[id.0 as usize].binding = Some(function);
+
+    let scrubbed = table.scrub(function, &[Token::Rigid(rigid)]);
+    let TyShape::Fn { param, ret, .. } = table.shape(scrubbed) else {
+        panic!("a function stays a function")
+    };
+    assert_eq!((*param, table.resolve(*ret)), (table.error, function));
+
+    let opened = table.open_spine(function);
+    let TyShape::Fn { row, ret, .. } = table.shape(opened) else {
+        panic!("a function stays a function")
+    };
+    assert!(matches!(row.tail, Tail::Var(_)));
+    assert_eq!(*ret, var);
 }

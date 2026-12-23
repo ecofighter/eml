@@ -238,16 +238,7 @@ ROWS=$(
 <eml_types::store::TypeKind>::for_each_child open
 <eml_types::store::TypeStore>::substitute open
 <eml_types::store::TypeStore>::substitute_labels open
-<eml_types::table::Table>::label_carries_within open
-<eml_types::table::Table>::open_spine open
 <eml_types::table::Table>::push_kind_bounds open
-<eml_types::table::Table>::reaches_row open
-<eml_types::table::Table>::reaches_ty open
-<eml_types::table::Table>::row_occurs_in open
-<eml_types::table::Table>::row_occurs_within open
-<eml_types::table::Table>::scrub open
-<eml_types::table::Table>::token_occurs_in open
-<eml_types::table::Table>::token_occurs_within open
 <eml_types::table::Table>::unify_in open
 <eml_types::table::Table>::unify_row_in open
 <eml_types::table::TyShape>::any_child open
@@ -361,7 +352,6 @@ eml_types::shape::closed_ty open
 eml_types::shape::lower open
 eml_types::shape::lower_labels open
 eml_types::shape::lower_row open
-eml_types::shape::with_effect open
 eml_types::uniform::vars_in open
 EOF
 )

@@ -4,6 +4,7 @@
 //! `bind_var`と`bind_row`の2つだけなので、範囲の外から見える型はどれも、この走査を通って範囲の中の定数を受け取る。
 
 use crate::kind::Span;
+use crate::walk::{PostOrder, Step, any_preorder};
 
 use super::*;
 
@@ -145,48 +146,115 @@ impl Table<'_> {
     /// エフェクトか、型引数に定数を持つもの) を取り除き、そのrowの末尾を`Tail::Error`にする。末尾が定数のrowも
     /// 同じである。取り除いたラベルの先で起きることは分からないので、範囲の外の呼び出しはそれを足りないエフェクト
     /// として報告しない。残したラベルは報告する。定数を持たない部分は同じ`Ty`のまま使う。
-    fn scrub(&mut self, ty: Ty, tokens: &[Token]) -> Ty {
-        let ty = self.resolve(ty);
-        if !tokens.iter().any(|&token| self.token_occurs(token, ty)) {
-            return ty;
+    pub(super) fn scrub(&mut self, ty: Ty, tokens: &[Token]) -> Ty {
+        // 覚え書きは代表ごとに置き換えた型を持つ。`None`は下に定数がなく、そのまま使う型である。下る前に`None`を
+        // 置くので、閉路のある型でも終わる
+        let mut done: FxHashMap<Ty, Option<Ty>> = FxHashMap::default();
+        let mut walk = PostOrder::new(self.resolve(ty));
+        let mut children = Vec::new();
+        while let Some(step) = walk.next() {
+            match step {
+                Step::Enter(ty) => {
+                    if done.contains_key(&ty) {
+                        continue;
+                    }
+                    done.insert(ty, None);
+                    // ラベルが定数を持つかは型引数の結果で分かるので、型引数も子にする
+                    self.shapes[ty.0 as usize].for_each_child(|child| match child {
+                        Child::Ty(child) => children.push(self.resolve(child)),
+                        Child::Row(row) => children.extend(
+                            self.resolved_labels(row)
+                                .flat_map(|label| &label.args)
+                                .map(|&arg| self.resolve(arg)),
+                        ),
+                    });
+                    walk.expand(ty, children.drain(..));
+                }
+                Step::Leave(ty) => {
+                    if let Some(shape) = self.scrubbed_shape(ty, tokens, &done) {
+                        let scrubbed = match shape {
+                            TyShape::Rigid(_) => self.error,
+                            shape => self.alloc(shape),
+                        };
+                        done.insert(ty, Some(scrubbed));
+                    }
+                }
+            }
         }
-        let shape = match self.shapes[ty.0 as usize].clone() {
+        let ty = self.resolve(ty);
+        done[&ty].unwrap_or(ty)
+    }
+
+    /// 代表`ty`が定数を持つなら、子を`done`の結果に替えた形を返す。定数そのものはその形を返し、呼び出し元が
+    /// `Error`にする。
+    fn scrubbed_shape(
+        &self,
+        ty: Ty,
+        tokens: &[Token],
+        done: &FxHashMap<Ty, Option<Ty>>,
+    ) -> Option<TyShape> {
+        let scrubbed = |ty: Ty| done.get(&self.resolve(ty)).copied().flatten();
+        let replaced = |ty: Ty| scrubbed(ty).unwrap_or_else(|| self.resolve(ty));
+        let carries = |label: &Label| {
+            tokens.contains(&Token::Effect(label.effect))
+                || label.args.iter().any(|&arg| scrubbed(arg).is_some())
+        };
+        let shape = &self.shapes[ty.0 as usize];
+        let mut carried =
+            matches!(shape, TyShape::Rigid(rigid) if tokens.contains(&Token::Rigid(*rigid)));
+        shape.for_each_child(|child| {
+            carried |= match child {
+                Child::Ty(child) => scrubbed(child).is_some(),
+                Child::Row(row) => {
+                    matches!(
+                        self.resolved_tail(row),
+                        Tail::Var(var) if tokens.contains(&Token::Row(var))
+                    ) || self.resolved_labels(row).any(carries)
+                }
+            }
+        });
+        if !carried {
+            return None;
+        }
+        let row = |row: &Row| self.scrubbed_row(row, tokens, carries);
+        Some(match shape {
             TyShape::Con(def, args, rows) => TyShape::Con(
-                def,
-                args.into_iter()
-                    .map(|arg| self.scrub(arg, tokens))
-                    .collect(),
-                rows.iter().map(|row| self.scrub_row(row, tokens)).collect(),
+                *def,
+                args.iter().map(|&arg| replaced(arg)).collect(),
+                rows.iter().map(row).collect(),
             ),
-            TyShape::Tuple(elements) => TyShape::Tuple(
-                elements
-                    .into_iter()
-                    .map(|element| self.scrub(element, tokens))
-                    .collect(),
-            ),
+            TyShape::Tuple(elements) => {
+                TyShape::Tuple(elements.iter().map(|&element| replaced(element)).collect())
+            }
             TyShape::Fn {
                 param,
                 lin,
-                row,
+                row: effects,
                 ret,
             } => TyShape::Fn {
-                param: self.scrub(param, tokens),
-                lin,
-                row: self.scrub_row(&row, tokens),
-                ret: self.scrub(ret, tokens),
+                param: replaced(*param),
+                lin: *lin,
+                row: row(effects),
+                ret: replaced(*ret),
             },
-            TyShape::Rigid(_) => return self.error,
+            TyShape::Rigid(rigid) => TyShape::Rigid(*rigid),
             TyShape::Var(_) | TyShape::Error => {
                 unreachable!("a resolved variable or an error holds no scoped constant")
             }
-        };
-        self.alloc(shape)
+        })
     }
 
-    fn scrub_row(&mut self, row: &Row, tokens: &[Token]) -> Row {
+    fn scrub_row(&self, row: &Row, tokens: &[Token]) -> Row {
+        self.scrubbed_row(row, tokens, |label| {
+            tokens.iter().any(|&token| self.label_carries(token, label))
+        })
+    }
+
+    /// `carries`のラベルを取り除いたrow。残したラベルの型引数は替えない。
+    fn scrubbed_row(&self, row: &Row, tokens: &[Token], carries: impl Fn(&Label) -> bool) -> Row {
         let row = self.resolve_row(row);
-        let carries = |label: &Label| tokens.iter().any(|&token| self.label_carries(token, label));
-        let (dropped, labels): (Vec<Label>, Vec<Label>) = row.labels.into_iter().partition(carries);
+        let (dropped, labels): (Vec<Label>, Vec<Label>) =
+            row.labels.into_iter().partition(|label| carries(label));
         let tail = match row.tail {
             Tail::Var(var) if tokens.contains(&Token::Row(var)) => Tail::Error,
             _ if !dropped.is_empty() => Tail::Error,
@@ -279,41 +347,41 @@ impl Table<'_> {
     /// そのものを探す。
     pub fn reaches(&self, ty: Ty, binding: &Binding) -> bool {
         let _marks = self.start_walk();
-        self.reaches_ty(ty, binding)
-    }
-
-    fn reaches_ty(&self, ty: Ty, binding: &Binding) -> bool {
-        if !self.first_visit(ty) {
-            return false;
-        }
-        let shape = &self.shapes[ty.0 as usize];
-        if let TyShape::Var(var) = shape {
-            return matches!(binding, Binding::Ty(binder, _) if binder == var)
-                || self.ty_vars[var.0 as usize]
-                    .binding
-                    .is_some_and(|bound| self.reaches_ty(bound, binding));
-        }
-        shape.any_child(|child| match child {
-            Child::Ty(child) => self.reaches_ty(child, binding),
-            Child::Row(row) => self.reaches_row(row, binding),
+        // 代表を取らずに束縛の辺をたどる。探すのは変数そのものである
+        any_preorder(Child::Ty(ty), |node, work| match node {
+            Child::Ty(ty) => {
+                if !self.first_visit(ty) {
+                    return false;
+                }
+                let shape = &self.shapes[ty.0 as usize];
+                let TyShape::Var(var) = shape else {
+                    shape.for_each_child(|child| work.push(child));
+                    return false;
+                };
+                if matches!(binding, Binding::Ty(binder, _) if binder == var) {
+                    return true;
+                }
+                work.extend(self.ty_vars[var.0 as usize].binding.map(Child::Ty));
+                false
+            }
+            Child::Row(row) => {
+                for label in &row.labels {
+                    work.extend(label.args.iter().map(|&arg| Child::Ty(arg)));
+                }
+                let Tail::Var(var) = row.tail else {
+                    return false;
+                };
+                if matches!(binding, Binding::Row(binder, _) if *binder == var) {
+                    return true;
+                }
+                work.extend(
+                    self.row_vars[var.0 as usize]
+                        .binding
+                        .as_ref()
+                        .map(Child::Row),
+                );
+                false
+            }
         })
-    }
-
-    fn reaches_row(&self, row: &Row, binding: &Binding) -> bool {
-        if row
-            .labels
-            .iter()
-            .any(|label| label.args.iter().any(|&arg| self.reaches_ty(arg, binding)))
-        {
-            return true;
-        }
-        let Tail::Var(var) = row.tail else {
-            return false;
-        };
-        matches!(binding, Binding::Row(binder, _) if *binder == var)
-            || self.row_vars[var.0 as usize]
-                .binding
-                .as_ref()
-                .is_some_and(|bound| self.reaches_row(bound, binding))
     }
 }

@@ -2,6 +2,7 @@ use rustc_hash::FxHashSet;
 
 use super::unify::Unified;
 use super::*;
+use crate::walk::any_preorder;
 
 /// 範囲の外へ出るかを調べる印。`var`の地点のエフェクト、rigidな型の定数 (領域の定数と操作ごとの型変数)、
 /// 操作ごとのrigidなrow変数である。
@@ -327,24 +328,25 @@ impl Table<'_> {
         self.row_occurs_within(var, row)
     }
 
+    /// 2回目に訪れた代表は`var`を含まないので下らない。印は呼び出し元の走査と共有する。
     fn row_occurs_within(&self, var: RowVar, row: &Row) -> bool {
-        let row = self.resolve_row(row);
-        row.tail == Tail::Var(var)
-            || row
-                .labels
-                .iter()
-                .any(|label| label.args.iter().any(|&arg| self.row_occurs_in(var, arg)))
-    }
-
-    /// `occurs_in` と同じく、2回目に訪れた代表は `var` を含まない。
-    fn row_occurs_in(&self, var: RowVar, ty: Ty) -> bool {
-        let ty = self.resolve(ty);
-        if !self.first_visit(ty) {
-            return false;
-        }
-        self.shapes[ty.0 as usize].any_child(|child| match child {
-            Child::Ty(child) => self.row_occurs_in(var, child),
-            Child::Row(row) => self.row_occurs_within(var, row),
+        any_preorder(Child::Row(row), |node, work| match node {
+            Child::Row(row) => {
+                if self.resolved_tail(row) == Tail::Var(var) {
+                    return true;
+                }
+                for label in self.resolved_labels(row) {
+                    work.extend(label.args.iter().map(|&arg| Child::Ty(arg)));
+                }
+                false
+            }
+            Child::Ty(ty) => {
+                let ty = self.resolve(ty);
+                if self.first_visit(ty) {
+                    self.shapes[ty.0 as usize].for_each_child(|child| work.push(child));
+                }
+                false
+            }
         })
     }
 
@@ -353,55 +355,57 @@ impl Table<'_> {
     /// (docs/spec/types.mdの「範囲の外へ出る閉包」)。
     pub(crate) fn token_occurs(&self, token: Token, ty: Ty) -> bool {
         let _walk = self.start_walk();
-        self.token_occurs_in(token, ty)
+        self.token_occurs_within(token, Child::Ty(ty))
     }
 
     /// `token_occurs`のrow向けのもの。rowのラベルそのものと、ラベルの型引数を調べる。
     pub(crate) fn token_occurs_in_row(&self, token: Token, row: &Row) -> bool {
         let _walk = self.start_walk();
-        self.token_occurs_within(token, row)
-    }
-
-    /// rowの末尾が`token`のrow変数そのものか、ラベルが`token`を持つか。
-    fn token_occurs_within(&self, token: Token, row: &Row) -> bool {
-        let row = self.resolve_row(row);
-        matches!((token, row.tail), (Token::Row(wanted), Tail::Var(tail)) if wanted == tail)
-            || row
-                .labels
-                .iter()
-                .any(|label| self.label_carries_within(token, label))
-    }
-
-    /// ラベルが`token`のラベルそのものか、型引数の中に`token`を持つか。新しい走査を始めず、呼び出し元の
-    /// 走査の訪れの印を共有する。
-    fn label_carries_within(&self, token: Token, label: &Label) -> bool {
-        token == Token::Effect(label.effect)
-            || label
-                .args
-                .iter()
-                .any(|&arg| self.token_occurs_in(token, arg))
+        self.token_occurs_within(token, Child::Row(row))
     }
 
     /// `token_occurs_in_row`と同じ判定をラベル1つに対してする。
     pub(crate) fn label_carries(&self, token: Token, label: &Label) -> bool {
         let _walk = self.start_walk();
-        self.label_carries_within(token, label)
+        token == Token::Effect(label.effect)
+            || label
+                .args
+                .iter()
+                .any(|&arg| self.token_occurs_within(token, Child::Ty(arg)))
     }
 
-    /// `row_occurs_in`と同じく、2回目に訪れた代表は調べ終えている。rigidの判定は訪れの印より前に置く。
-    fn token_occurs_in(&self, token: Token, ty: Ty) -> bool {
-        let ty = self.resolve(ty);
-        if let (Token::Rigid(wanted), TyShape::Rigid(found)) = (token, &self.shapes[ty.0 as usize])
-            && wanted == *found
-        {
-            return true;
-        }
-        if !self.first_visit(ty) {
-            return false;
-        }
-        self.shapes[ty.0 as usize].any_child(|child| match child {
-            Child::Ty(child) => self.token_occurs_in(token, child),
-            Child::Row(row) => self.token_occurs_within(token, row),
+    /// `row_occurs_within`と同じく、2回目に訪れた代表は調べ終えている。rigidの判定は訪れの印より前に置く。
+    /// rowでは、末尾が`token`のrow変数そのものか、ラベルが`token`を持つかを見る。
+    fn token_occurs_within(&self, token: Token, root: Child<'_>) -> bool {
+        any_preorder(root, |node, work| match node {
+            Child::Row(row) => {
+                if matches!(
+                    (token, self.resolved_tail(row)),
+                    (Token::Row(wanted), Tail::Var(tail)) if wanted == tail
+                ) {
+                    return true;
+                }
+                for label in self.resolved_labels(row) {
+                    if token == Token::Effect(label.effect) {
+                        return true;
+                    }
+                    work.extend(label.args.iter().map(|&arg| Child::Ty(arg)));
+                }
+                false
+            }
+            Child::Ty(ty) => {
+                let ty = self.resolve(ty);
+                if let (Token::Rigid(wanted), TyShape::Rigid(found)) =
+                    (token, &self.shapes[ty.0 as usize])
+                    && wanted == *found
+                {
+                    return true;
+                }
+                if self.first_visit(ty) {
+                    self.shapes[ty.0 as usize].for_each_child(|child| work.push(child));
+                }
+                false
+            }
         })
     }
 
@@ -490,25 +494,36 @@ impl Table<'_> {
     /// 戻り値の側に並ぶ矢印の閉じた row を、新しい row 変数で開く。純粋な関数を、エフェクトを持つ関数型の引数に
     /// 渡せるようにするため (docs/spec/types.md の「推論」)。引数の型の中は開かない。
     pub fn open_spine(&mut self, ty: Ty) -> Ty {
-        let TyShape::Fn {
-            param,
-            lin,
-            row,
-            ret,
-        } = self.shape(ty).clone()
-        else {
-            return ty;
-        };
-        let ret = self.open_spine(ret);
-        let row = self.resolve_row(&row);
-        let row = match row.tail {
-            Tail::Closed => Row {
-                labels: row.labels,
-                tail: Tail::Var(self.fresh_row_var()),
-            },
-            Tail::Var(_) | Tail::Error => row,
-        };
-        self.function_with(param, lin, row, ret)
+        let mut arrows = Vec::new();
+        let mut ret = ty;
+        {
+            let _walk = self.start_walk();
+            // 閉路のある型では、集めた矢印に戻った所で背骨を終える
+            while let TyShape::Fn {
+                param,
+                lin,
+                row,
+                ret: next,
+            } = self.shape(ret)
+                && self.first_visit(self.resolve(ret))
+            {
+                arrows.push((*param, *lin, row.clone()));
+                ret = *next;
+            }
+        }
+        // 内側の矢印から組み直す。新しいrow変数の番号はこの順で決まる
+        for (param, lin, row) in arrows.into_iter().rev() {
+            let row = self.resolve_row(&row);
+            let row = match row.tail {
+                Tail::Closed => Row {
+                    labels: row.labels,
+                    tail: Tail::Var(self.fresh_row_var()),
+                },
+                Tail::Var(_) | Tail::Error => row,
+            };
+            ret = self.function_with(param, lin, row, ret);
+        }
+        ret
     }
 
     /// 値を読む式の型で、型自身の一番外の矢印が`Lin`でなければ、元の線形性以上の新しいKind変数に替える (規則W)。

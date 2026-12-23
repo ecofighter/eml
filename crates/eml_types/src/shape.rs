@@ -339,28 +339,29 @@ fn lower_operation(table: &mut Table, operation: &Operation, rigids: &Rigids) ->
 }
 
 fn with_effect(table: &mut Table, ty: Ty, arity: usize, label: Label) -> Ty {
-    if arity == 0 {
-        return ty;
+    let mut arrows = Vec::new();
+    let mut ret = ty;
+    while arrows.len() < arity
+        && let TyShape::Fn {
+            param,
+            lin,
+            row,
+            ret: next,
+        } = table.shape(ret)
+    {
+        arrows.push((*param, *lin, row.clone()));
+        ret = *next;
     }
-    let TyShape::Fn {
-        param,
-        lin,
-        row,
-        ret,
-    } = table.shape(ty).clone()
-    else {
-        return ty;
-    };
-    let (row, ret) = if arity == 1 {
-        let row = Row {
-            labels: vec![label],
-            tail: row.tail,
-        };
-        (row, ret)
-    } else {
-        (row, with_effect(table, ret, arity - 1, label))
-    };
-    table.function_with(param, lin, row, ret)
+    // 矢印が`arity`に足りなければ、ラベルはどこにも付かない
+    if arrows.len() == arity
+        && let Some((_, _, row)) = arrows.last_mut()
+    {
+        row.labels = vec![label];
+    }
+    for (param, lin, row) in arrows.into_iter().rev() {
+        ret = table.function_with(param, lin, row, ret);
+    }
+    ret
 }
 
 /// 宣言の閉じた型の形。
