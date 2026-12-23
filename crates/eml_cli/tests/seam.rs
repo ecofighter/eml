@@ -42,7 +42,8 @@ pub fn compiled_text(file: &str) -> String {
     let program = session
         .compile()
         .program
-        .unwrap_or_else(|| panic!("{file}: the program has errors"));
+        .unwrap_or_else(|| panic!("{file}: the program has errors"))
+        .unwrap_or_else(|error| panic!("{file}: {error}"));
     eml_lir::text::write(&program)
 }
 

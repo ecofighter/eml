@@ -648,7 +648,7 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
 ### パスの順番
 
 - LIRのパスは、boxの挿入、開く、縮約、借用、Perceus、reuseの順である。`eml_lir::Pass`は`Boxing`、`Flatten`、`Contract`、`Borrow`、`Perceus`、`Reuse`の6つで、`passes_until(&mut Program, Pass)`は、変換の直後のLIRに、boxの挿入から指定したパスまでを順にかける。LIRのパスの順番を知るのはこの関数だけである。Core IRのパスと、2つの層をつなぐ順番は[Core IR](core-ir.md)の「パス」にある
-- verifier はデバッグビルドだけでかけ、誤りはパスの名前を付けて報告する
+- verifierはデバッグビルドだけでかけ、誤りはパスの名前を付けて報告する。上限(下の「verifier」)を超えるプログラムはverifierが拒むので、`limits`が受けないプログラムには検査をかけない。パスはそのまま進み、`Trusted::new`が上限の誤りを返す
   - `passes_until` は、最初に入力にエントリの段 (`verify_lowered`) をかけ、誤りを `internal error: invalid LIR before boxing: {error}` と報告する。box の挿入の入力の約束であり、手で書いた LIR を `passes_until` に渡すテストもこの検査を通る
   - boxの挿入の後は範囲の段 (`verify_scopes`) を、開くパスと縮約の後は開いた後の段 (`verify_flattened`) を、借用のパスの後は借用の段 (`verify_borrowed`) を、Perceusとreuseの後は所有の段 (`verify`) をかけ、誤りを`internal error: invalid LIR after {pass}: {error}`と報告する
 - 6つのパスは、テストが直接呼べるように、それぞれ公開する (`boxing`、`flatten`、`contract`、`borrow`、`perceus`、`reuse`)
@@ -904,16 +904,22 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
 - verifierは、`read`が返すどのプログラムにも`Ok`か誤りを返し、panicしない。だから`Trusted::new`は、`read`が返すどのプログラムにも返る。verifierが変数、関数、ブロックの番号で表を引けるのは、`read`が名前の参照をすべて解いているからである(上の「読み戻し」)。`read`が確かめない数の`#N`の形(表の外の配置、エフェクト、操作の番号)は、表を引く前に確かめて断るか、`#N`の綴りのまま誤りの文に書く。verifierを通ったプログラムは、objectに下ろすとき(`eml_aot::object`)もpanicしない。テキストを変えた変異でこれを確かめる([テスト戦略](../implementation/testing.md)の「継ぎ目のテスト」)
 - Kind の印の検査 (V1、V2、作る所の検査) は、下の「Kind の印の検査」にある。V2 と作る所の検査は Repr を比べる所と同じ所で、V1 は所有の段で走る
 - 出どころの3つの不変条件 (上の「出どころ」) は、6つの段のすべてで、関数をたどる前に`origins::check`が確かめる (`` scope s2 has no parent in `f` ``、`` the position 3:10 in scope s1 is outside its source in `f` ``)。ほかの検査とネイティブのコードが、出どころの番号で表を引くためである。どのスコープも指さないソースの範囲も確かめ、誤りはそのソースの名前で報告する
-- 次の並びの長さは、どれも32,768(`MAX_LIST`)以下である。この検査は6つの段のすべてで、並びの要素を1つずつ見るほかの検査より前に走る
-  - 関数の引数(`` `g` has 100000 parameters, but a function has at most 32768 ``)
-  - 関数の`rets`(`` `g` has 70000 results, but a function has at most 32768 ``)
-  - ブロックの引数(`b3 has 70000 parameters, but a block has at most 32768`)
-  - 配置のコンストラクタのフィールド(`` `W` #0 has 70000 fields, but a constructor has at most 32768 ``。誤りは配置の名前で報告する)
-  - `apply`の引数(`an apply has 70000 arguments, but an apply has at most 32768`。`tail apply`では`a tail apply`と書く)
-  - エフェクトの操作の引数(`` `E.op` has 70000 parameters, but an operation has at most 32768 ``。誤りはエフェクトの名前で報告する)
-  - `cfn`の引数(`` `M.f` has 70000 parameters, but a C function has at most 32768 ``)
+- 宣言する並びの長さには上限がある。この検査は6つの段のすべてで、並びの要素を1つずつ見るほかの検査より前に走る。同じ検査を`limits(&Program) -> Result<(), LimitError>`が単独でも走らせ、`Trusted::new`はverifierより前にそれを呼ぶ
+  - 関数の引数は8,000(`MAX_PARAMS`)個まで(`` `g` has 100000 parameters, but a function has at most 8000 ``)
+  - 関数の`rets`は6(`MAX_RESULTS`)個まで(`` `g` has 70000 results, but a function has at most 6 ``)
+  - ブロックの引数は32,768(`MAX_LIST`)個まで(`b3 has 70000 parameters, but a block has at most 32768`)
+  - 配置のコンストラクタのフィールドは32,768個まで(`` `W` #0 has 70000 fields, but a constructor has at most 32768 ``。誤りは配置の名前で報告する)
+  - `apply`の引数は32,768個まで(`an apply has 70000 arguments, but an apply has at most 32768`。`tail apply`では`a tail apply`と書く)
+  - エフェクトの操作の引数は8,000個まで(`` `E.op` has 70000 parameters, but an operation has at most 8000 ``。誤りはエフェクトの名前で報告する)
+  - `cfn`の引数は32,768個まで(`` `M.f` has 70000 parameters, but a C function has at most 32768 ``)
 
-  エンジンは関数、ブロック、コンストラクタ、`apply`の並びをブロックの引数と命令の結果にし、16ビットで番号を振る。上限をその半分にするのは、下ろしが自分の引数(文脈の語など)を足すためである。操作と`cfn`の引数は呼び出しの引数にしかならないが、同じ上限で抑える。ほかの並びは、本体の検査が数を比べるので、この上限を受け継ぐ。`jump`の引数、直接の呼び出しの引数と結果、`closure`の捕獲、`con`、`switch`、`unpack`、`unbox`のフィールド、`clause`と`extern`の引数がこれに当たる。エフェクトの数の上限はセッションのものなので、verifierでなくエンジンが確かめる(下の「追記」)
+  `MAX_LIST`はエンジンの番号の幅から決まる。エンジンはブロック、コンストラクタ、`apply`の並びをブロックの引数と命令の結果にし、16ビットで番号を振る。下ろしが自分の引数(文脈の語など)を足すので、上限はその半分にする。`cfn`の引数は呼び出しの引数にしかならないが、同じ上限で抑える。
+
+  `MAX_PARAMS`はx64の`tail`の呼び出し規約から決まる。この規約は引数を8,196語までしか置けない。引数が`p`個のLIRの関数は、直の呼び出しでは`tail(ctx, p個)`の`p + 1`語、値の入り口では`tail(ctx, clo, p - 捕獲の数)`の高々`p + 2`語、節では`tail(ctx, clo, ev, 操作の引数)`の「操作の引数の数 + 3」語の署名になる。どの引数も1語である。最大の署名は`p + 3`語なので`p`は8,193以下でなければならず、8,000はそれを切り下げた値である。残りの193語は、下ろしが後で隠れた引数を足すための余裕である。aarch64の`tail`は`x2`〜`x7`に置けない引数をスタックに置き、その上限はx64より大きいので、効くのはx64の上限である。
+
+  `MAX_RESULTS`は、`tail`が整数の戻り値を置くレジスタの数の、対象の間で小さいほうである。x64は`rax`、`rcx`、`rdx`、`rsi`、`rdi`、`r8`、`r9`、`r10`の8つである。aarch64は`x0`を戻りの領域を指すポインタに、`x1`を間接呼び出しの呼び先に取っておくので、`x2`〜`x7`の6つである。どの対象でも同じ値で確かめるので、同じプログラムはどの対象でも同じように断られる。
+
+  ほかの並びは、本体の検査が数を比べるので、これらの上限を受け継ぐ。`jump`の引数、直接の呼び出しの引数と結果、`closure`の捕獲、`con`、`switch`、`unpack`、`unbox`のフィールド、`clause`と`extern`の引数がこれに当たる。エフェクトの数の上限はセッションのものなので、verifierでなくエンジンが確かめる(下の「追記」)
 - エフェクトの表の名前はどれも違う。この検査は6つの段のすべてで走る (`` the effect `E` is declared twice ``)。実行系はエフェクトに名前で番号を振り、ネイティブの読み込みは組み込みの`Panic`と`IO`の操作の形を名前で引いて確かめるので、同じ名前の2つ目のエフェクトはその確かめを逃れるためである ([ネイティブの実行系](native.md)の「関数の形」)
 - プログラムが`root`を持てば、`root`が指す関数は引数を取らずに`obj`を1つ返し、エントリは貸されない`obj`の引数をちょうど1つ取る (`the start function takes parameters`、`` the start function does not return one `obj` ``、`` the entry function does not take one `obj` from the start function ``、`the entry function borrows the result of the start function`)。この検査は6つの段のすべてで走る。`root`がなければ、verifierはエントリの引数に規則を持たない。エンジンが確かめる (下の「エンジンの約束」のR-17)
 - どの直接の呼び出しも末尾呼び出しも関数の値 (`&f`、`closure f(..)`、`evidence`の項目) も、プログラムのエントリの関数を名指さない。プログラムのエントリの関数は、変換が`entry$<名前>`か`entry$input$N`と名付ける関数である (`eml_lir::entry_function`)。`<名前>`は`$`を含まず、`N`は数字だけなので、EPとLIRのパスがその名前に`$`と続きを足して作る関数 (`entry$main$k0`など) は当たらない。最適化の複製 (`{…}`や`@…`を足す名前) は、呼び出しや関数の値が名指す関数からだけ作る ([Core IR](core-ir.md)の「複製」)。変換はエントリの関数を`Program.entry`からだけ指すので、その複製はできない。この検査は6つの段のすべてで走る (`` `entry$main` is an entry function, but it is named ``)。実行系はエントリの関数に根の項としてだけ入るので、ネイティブのコードはその入口に失敗を起こさない安全点を置く ([ネイティブの実行系](native.md)の「安全点」)
@@ -1026,7 +1032,7 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
   - `evidence`のエフェクトがエフェクトの表にあり (``an evidence names effect 7, which is not in the effect table``)、エントリの数が操作の数と同じである (``an evidence of `State` has 1 entries, but the effect has 2 operations``)。各エントリは、その位置の操作の`clause`の印を持ち、`cev`を受ける関数である (``entry 0 of an evidence of `State` is `g`, which is not a clause``、``entry 0 of an evidence of `State` is `g`, a clause of `Counter.get` ``)。各エントリは、節が捕獲する数 (関数の引数の数 - 1 - 操作の引数の数) と同じ数の値をちょうど捕獲する (``entry 0 of an evidence of `State` gives `g` 2 captures, but the clause captures 1``)。節の呼び出しは、読んだクロージャを確かめずに操作のシグネチャで呼ぶので、エントリに入るものをevidenceを作る所で決める
   - 境界の段では、束縛は`ev`で、状態は`tobj`に、外側のリストは`evv`に渡り、各捕獲はエントリの関数の対応する引数と`unr`に渡る
   - これらの規則と、節の呼び出しが自分の操作のエントリを読むことで、節の呼び出しが呼ぶクロージャは、evidenceを作った命令がその操作のエントリにしたものになり、そのコードは操作のシグネチャを持つ。下のevidenceの役の規則で`evv`はevidenceだけを持つ
-  - `Trusted::new`は、どのビルドでもプログラムを所有の段のverifierで確かめ、verifierが拒むプログラムを断る。エンジンの読み込みは確かめ直さない (下の「エンジンの約束」)
+  - `Trusted::new`は、どのビルドでもプログラムの上限と所有の段のverifierを確かめ、上限を超えるプログラムとverifierが拒むプログラムを断る。エンジンの読み込みは確かめ直さない (下の「エンジンの約束」)
   - `clause`の印の関数は、値として参照されず (`&g`、`closure g(..)`。`` `g` is a clause of `E.op`, but it is used as a function value ``)、直接も呼ばれない。名指すのは`evidence`のエントリだけである。印のエフェクトと操作が表にあり、捕獲の後にevidenceと操作の引数を受ける
 - evidenceの役の検査は次のとおりである。Core IRのEPの段と、LIRの6つの段のすべてで走る
   - 文脈のReprの変数は、関数かブロックの引数か、`evidence`か、そのReprを返す行の基本操作が束縛する。呼び出し、戻らない束縛、複数の値の`let`、フィールドはどれも束縛しない (`` `e.3` is ev, but it is not bound by a primitive that returns ev ``)
@@ -1140,11 +1146,11 @@ LIRを実行する[ネイティブのコード](native.md)は、次の意味に�
 
 verifierは命令ごとに所有、Repr、印を確かめるが、値を作ったときの配置を追わず、`poly`の印が指す物体のKindも確かめられない (上の「Kind の印の検査」)。externの引数は、Reprと印でしか比べない。そのため、verifierを通ることは、verifierが確かめる規則を保証するが、上の前提は保証しない。
 
-エンジンのエントリが受け取る約束と、残りの前提を約束するのが誰かは、次の「エンジンの約束」にある。`Trusted::new`は、どのビルドでもverifierが確かめることを確かめ、verifierが拒むプログラムを断る (上の「verifier」)。verifierが拒むIRは、「エンジンの約束」のP6の下で`unsafe fn Trusted::unverified`を通ってだけエンジンに届き、それを作るのはテストだけである ([ネイティブの実行系](native.md)の「検査モード」)。コードを持つマシンに追記するときの約束は、次の「エンジンの約束」のP2である。
+エンジンのエントリが受け取る約束と、残りの前提を約束するのが誰かは、次の「エンジンの約束」にある。`Trusted::new`は、どのビルドでも上限とverifierが確かめることを確かめ、上限を超えるプログラムとverifierが拒むプログラムを断る (上の「verifier」)。verifierが拒むIRは、「エンジンの約束」のP6の下で`unsafe fn Trusted::unverified`を通ってだけエンジンに届き、それを作るのはテストだけである ([ネイティブの実行系](native.md)の「検査モード」)。コードを持つマシンに追記するときの約束は、次の「エンジンの約束」のP2である。
 
 ## エンジンの約束
 
-エンジンはプログラムを`eml_lir::Trusted`としてだけ受け取る。`Trusted`は`Program`をその関数ごとの巻き戻しの表(「巻き戻しの地点」)と一緒に包み、構築子は`unsafe fn Trusted::new`と`unsafe fn Trusted::unverified`の2つである。`Trusted::new`は、どのビルドでも所有の段のverifierを走らせてその走査の表を持ち、verifierが拒むプログラムにはその`VerifyError`を返す。その約束(P1)は、渡す`Program`が上の「実行の前提」のうちverifierが確かめられない前提をすべて満たすことである。`Trusted`は中の`Program`を書き換える道を持たない。テストの外で`Trusted`を作るのは`eml_cli`だけで、`eml_cli`は2か所で`Trusted`を作る。`lower_trusted`は自分のLIRを扱い、拒まれたらpanicする。`FrontEnd`は子のLIRを扱い、拒まれたら継ぎ目の誤りとして返す([アーキテクチャ](../implementation/architecture.md)の「CLIとlib API」、[継ぎ目](seam.md)の「`--front`」)。`lower_trusted`は、検査を通ったプログラムから自分のパイプラインで作ったLIRだけを包み、名前が1つの定義を指すことは、パッケージの表の規則と読み込みの段の検査による([モジュールと名前解決](modules.md)の「パッケージ」)。テストは手書きのLIRを包み、まず検査モードで実行する。
+エンジンはプログラムを`eml_lir::Trusted`としてだけ受け取る。`Trusted`は`Program`をその関数ごとの巻き戻しの表(「巻き戻しの地点」)と一緒に包み、構築子は`unsafe fn Trusted::new`と`unsafe fn Trusted::unverified`の2つである。`Trusted::new`は、どのビルドでも上限を確かめてから所有の段のverifierを走らせ、その走査の表を持つ。上限を超えるプログラムには`Refusal::Limit(LimitError)`を、verifierが拒むプログラムには`Refusal::Invalid(VerifyError)`を返す。その約束(P1)は、渡す`Program`が上の「実行の前提」のうちverifierが確かめられない前提をすべて満たすことである。`Trusted`は中の`Program`を書き換える道を持たない。テストの外で`Trusted`を作るのは`eml_cli`だけで、`eml_cli`は2か所で`Trusted`を作る。`lower_trusted`は自分のLIRを扱う。上限を超えるプログラムはソースから書けるので誤りとして返し、verifierが拒めばpanicする。`FrontEnd`は子のLIRを扱う。上限を超えれば同じ誤りをプログラムの代わりに持ち、verifierが拒めば継ぎ目の誤りとして返す([アーキテクチャ](../implementation/architecture.md)の「CLIとlib API」、[継ぎ目](seam.md)の「`--front`」)。`lower_trusted`は、検査を通ったプログラムから自分のパイプラインで作ったLIRだけを包み、名前が1つの定義を指すことは、パッケージの表の規則と読み込みの段の検査による([モジュールと名前解決](modules.md)の「パッケージ」)。テストは手書きのLIRを包み、まず検査モードで実行する。
 
 エンジンのエントリ (`eml_jit::execute`、`NativeMachine::load`、`NativeSession::extend`) と、組んだアプリのobjectを書く`eml_aot::object`は`&Trusted`を取る。`eml_aot::object`はコードを動かさず、objectのバイトを返すだけである ([ネイティブの実行系](native.md)の「AOTのobject」)。
 

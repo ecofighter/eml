@@ -291,13 +291,13 @@ impl Session {
         (compiled.program, compiled.diagnostics)
     }
 
-    /// reuseの後のLIRを作る。
+    /// reuseの後のLIRを作る。LIRの上限を超えるプログラムは、その誤りを返す(docs/spec/lir.mdの「verifier」)。
     ///
     /// # Panics
     ///
     /// ライブラリの検査のセッションで呼ぶとpanicする(`compile_with`と同じ)。
     #[cfg(feature = "core")]
-    pub fn compile(&self) -> Compiled<eml_lir::Trusted> {
+    pub fn compile(&self) -> Compiled<Result<eml_lir::Trusted, eml_lir::LimitError>> {
         // SAFETY: `compile_with`は、このセッションのプログラムで診断に誤りがないものにだけ`lower`を呼ぶ
         self.compile_with(|input| unsafe { lower_trusted(input) })
     }
@@ -350,21 +350,27 @@ pub fn syntax_dump(shown: &str, text: &str) -> (String, Vec<Diagnostic>, SourceF
 }
 
 /// このセッションのパイプラインからエンジンに渡すLIRを作る。`eml_cli`で`Trusted::new`を呼ぶのは、ここと
-/// `FrontEnd::request`だけである。verifierが拒むプログラムはコンパイラの誤りなので、どのビルドでもpanicする。
+/// `FrontEnd::request`だけである。LIRの上限を超えるプログラムはソースから書けるので誤りを返し、ほかにverifierが拒む
+/// プログラムはコンパイラの誤りなので、どのビルドでもpanicする。
 ///
 /// # Safety
 ///
 /// `input`は、このセッションが自分のパイプラインで検査した、誤りのないプログラムである。呼ぶ側は、診断に誤りがない
 /// ことを確かめてから呼ぶ。
 #[cfg(feature = "core")]
-pub(crate) unsafe fn lower_trusted(input: eml_core_ir::Input) -> eml_lir::Trusted {
+pub(crate) unsafe fn lower_trusted(
+    input: eml_core_ir::Input,
+) -> Result<eml_lir::Trusted, eml_lir::LimitError> {
     let program = eml_core_ir::lower(input);
     // SAFETY: 呼ぶ側がこの関数の約束を守り、LIRはコンパイラ自身のパイプラインが作る。verifierが確かめられない
     // 「実行の前提」はこのパイプラインが守る (docs/spec/lir.mdの「エンジンの約束」)。1つの名前が1つの定義を指す
     // ことは、`Packages::new`が確かめるパッケージの表の規則と、読み込みの段のどのビルドでも働くassertによる
     // (docs/spec/modules.mdの「パッケージ」)
-    unsafe { eml_lir::Trusted::new(program) }
-        .unwrap_or_else(|error| panic!("internal error: invalid LIR: {error}"))
+    match unsafe { eml_lir::Trusted::new(program) } {
+        Ok(trusted) => Ok(trusted),
+        Err(eml_lir::Refusal::Limit(error)) => Err(error),
+        Err(eml_lir::Refusal::Invalid(error)) => panic!("internal error: invalid LIR: {error}"),
+    }
 }
 
 /// `eml repl`の上限。確保量は物理メモリの40%である。回復は写す間に古いヒープと写しを同時に持つので、合わせて

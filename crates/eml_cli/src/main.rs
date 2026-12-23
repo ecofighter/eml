@@ -430,8 +430,9 @@ fn main() -> ExitCode {
             };
             // 警告がプログラムの出力の後に出ないように、実行の前に表示する。
             eprint!("{}", fronted.diagnostics);
-            let Some(program) = fronted.program else {
-                return ExitCode::from(1);
+            let program = match admitted(fronted.program) {
+                Ok(program) => program,
+                Err(code) => return code,
             };
             // Cのライブラリは、SIGINTとSIGTERMを塞いで開く。ライブラリの初期化が始めるスレッドは塞ぎを受け継ぎ、
             // 2つのシグナルはworker 0だけに届く。その間に来たシグナルは、このスレッドが塞ぎを外したときに受ける
@@ -649,8 +650,9 @@ fn build_file(
         Err(code) => return code,
     };
     eprint!("{}", fronted.diagnostics);
-    let Some(program) = fronted.program else {
-        return ExitCode::from(1);
+    let program = match admitted(fronted.program) {
+        Ok(program) => program,
+        Err(code) => return code,
     };
     // 出力が上書きしてはならないソース。エントリと、読んだモジュールと、グラフのmanifest
     let sources = entry.read_files(&fronted.read);
@@ -924,6 +926,21 @@ fn fronted(
         eprintln!("error: front end `{shown}`: {error}");
         ExitCode::from(2)
     })
+}
+
+/// 実行かビルドに使うプログラム。診断の誤りがあれば何も書かず、LIRの上限を超えていればその1行を書いて、1で終わる
+/// (docs/implementation/status.mdの「上限」)。
+fn admitted(
+    program: Option<Result<eml_lir::Trusted, eml_lir::LimitError>>,
+) -> Result<eml_lir::Trusted, ExitCode> {
+    match program {
+        Some(Ok(program)) => Ok(program),
+        Some(Err(error)) => {
+            eprintln!("error: {error}");
+            Err(ExitCode::from(1))
+        }
+        None => Err(ExitCode::from(1)),
+    }
 }
 
 fn parse_manifest(text: &str) -> Result<ManifestArg, String> {

@@ -167,7 +167,7 @@ key 0 "Util"
 
 libでは、`FrontEnd`が子のフロントエンドを名指す。欄は非公開で、`Default`も`From`も持たず、作るのは`pub unsafe fn FrontEnd::at(program: PathBuf) -> FrontEnd`だけである。その約束は[LIR](lir.md)の「エンジンの約束」のP7である。`main.rs`は、コマンドラインの値で、利用者の言葉として`at`を呼ぶ。`--link`が信頼するライブラリを名指すのと同じである。
 
-`FrontEnd::request(&self, kind, &Request, &dyn ModuleSource) -> Result<Fronted, SeamError>`は、子との回を`exchange`で流し、最後の応答のLIRの本文を`eml_lir::text::read`で読み、`Trusted::new`に渡す。読めないことは`Unreadable`、verifierが断ることは`Rejected`で、panicしない。継ぎ目のテキストが`Trusted`になるのはここだけである。テキストか`Program`から`Trusted`へ行く公開の安全な関数はなく、`.lir`のファイルや要求のファイルを走らせるプログラムとして受け取るコマンドもlibの関数もない。そうしたコマンドか関数を後で足すなら、`FrontEnd`も安全な関数も使い回さず、それ専用の`unsafe`の扉を作る。`Fronted`は、誤りの旗、描画した診断、`lir`の要求に誤りなく答えたときの`Trusted`のプログラム、答えた鍵の一覧を持つ。
+`FrontEnd::request(&self, kind, &Request, &dyn ModuleSource) -> Result<Fronted, SeamError>`は、子との回を`exchange`で流し、最後の応答のLIRの本文を`eml_lir::text::read`で読み、`Trusted::new`に渡す。読めないことは`Unreadable`、verifierが断ることは`Rejected`で、panicしない。LIRの上限を超えることは`SeamError`にせず、直接の道と同じく`Fronted`のプログラムの代わりに`LimitError`を持つ。継ぎ目のテキストが`Trusted`になるのはここだけである。テキストか`Program`から`Trusted`へ行く公開の安全な関数はなく、`.lir`のファイルや要求のファイルを走らせるプログラムとして受け取るコマンドもlibの関数もない。そうしたコマンドか関数を後で足すなら、`FrontEnd`も安全な関数も使い回さず、それ専用の`unsafe`の扉を作る。`Fronted`は、誤りの旗、描画した診断、`lir`の要求に誤りなく答えたときの`Result<Trusted, LimitError>`、答えた鍵の一覧を持つ。
 
 `eml_cli::front::request(Option<&FrontEnd>, kind, &Request, &dyn ModuleSource) -> Result<Fronted, SeamError>`が`main.rs`の呼ぶ形である。`None`は継ぎ目を通さずにこのプロセスで`Session`を読み込み、`check`と`library`の要求には`check()`を、`lir`の要求には`compile()`を流して診断を描画し、答えた鍵には読み込みが問うた鍵を並べる。`Fronted`から先は、どちらの道も同じコードを通る。`build`が出力の上書きを断るファイルも、`Fronted`の鍵とバックエンド自身の答えの表から決める([ビルド](build.md)の「コマンド」)。
 

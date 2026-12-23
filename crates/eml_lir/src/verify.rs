@@ -36,14 +36,15 @@ use crate::check::{
     self, BlockShape, Context, Dominators, FnSummary, Landed, Site, Tables, TermShape,
     boxed_scalars, clause_function, field_count, repr_names, shape,
 };
+use crate::limits::list_lengths;
 use crate::liveness;
 use crate::origins;
 use crate::reuse;
 use crate::syntax::{effect_text, layout_text, operation_text, prim_text, repr_text, rets_text};
 use crate::unwind::{self, UnwindPoint, Unwinds};
 use crate::{
-    Atom, Block, BlockId, Call, CasePattern, Ctor, EP_PROMPT, FnIdx, Lends, LirFn, MAX_LIST, Mark,
-    OpRet, Prim, Program, Repr, Reuse, Rhs, Stmt, StmtKind, Term, TermKind, VarId, VerifyError,
+    Atom, Block, BlockId, Call, CasePattern, Ctor, EP_PROMPT, FnIdx, Lends, LirFn, Mark, OpRet,
+    Prim, Program, Repr, Reuse, Rhs, Stmt, StmtKind, Term, TermKind, VarId, VerifyError,
     entry_function, operation,
 };
 use eml_extern::{CFunction, ExternRef, RuntimeEntry};
@@ -340,102 +341,6 @@ fn distinct_effects(program: &Program) -> Result<(), VerifyError> {
                 message: format!("the effect `{}` is declared twice", info.name),
             });
         }
-    }
-    Ok(())
-}
-
-/// プログラムが宣言する並びの長さは`MAX_LIST`以下である。エンジンはそれらをブロックの引数と命令の結果にし、16ビットで
-/// 番号を振る。操作と`cfn`の引数も同じ上限で抑える。ほかの並び(`jump`と呼び出しの引数と結果、捕獲、`con`、`switch`、`unpack`、`unbox`のフィールド、`clause`と
-/// `extern`の引数)は、本体の検査が数を比べるので、この上限を受け継ぐ。並びの要素を1つずつ見る検査より前に走る(docs/spec/lir.mdの「verifier」)。
-fn list_lengths(program: &Program) -> Result<(), VerifyError> {
-    for layout in &program.layouts {
-        for (tag, ctor) in layout.constructors.iter().enumerate() {
-            let what = || format!("`{}` #{tag}", layout.name);
-            bounded(what, ctor.fields.len(), "fields", "a constructor").map_err(|message| {
-                VerifyError {
-                    function: layout.name.clone(),
-                    message,
-                }
-            })?;
-        }
-    }
-    for effect in &program.effects {
-        for operation in &effect.operations {
-            let what = || format!("`{}.{}`", effect.name, operation.name);
-            bounded(what, operation.params.len(), "parameters", "an operation").map_err(
-                |message| VerifyError {
-                    function: effect.name.clone(),
-                    message,
-                },
-            )?;
-        }
-    }
-    for cfn in &program.c_functions {
-        let what = || format!("`{}`", cfn.name);
-        bounded(what, cfn.params.len(), "parameters", "a C function").map_err(|message| {
-            VerifyError {
-                function: cfn.name.clone(),
-                message,
-            }
-        })?;
-    }
-    for function in &program.functions {
-        function_lists(function).map_err(|message| VerifyError {
-            function: function.name.clone(),
-            message,
-        })?;
-    }
-    Ok(())
-}
-
-/// 関数の引数、`rets`、ブロックごとの引数、`apply`と`tail apply`の引数の長さを確かめる。
-fn function_lists(function: &LirFn) -> Result<(), String> {
-    let name = || format!("`{}`", function.name);
-    bounded(name, function.params().len(), "parameters", "a function")?;
-    bounded(name, function.rets.len(), "results", "a function")?;
-    for (index, block) in function.blocks.iter().enumerate() {
-        bounded(
-            || format!("b{index}"),
-            block.params.len(),
-            "parameters",
-            "a block",
-        )?;
-        let calls = block
-            .stmts
-            .iter()
-            .filter_map(|stmt| match &stmt.kind {
-                StmtKind::Let {
-                    rhs: Rhs::Call(call),
-                    ..
-                }
-                | StmtKind::LetMany { call, .. } => Some(("an apply", call)),
-                _ => None,
-            })
-            .chain(match &block.term.kind {
-                TermKind::TailCall(call) => Some(("a tail apply", call)),
-                _ => None,
-            });
-        for (what, call) in calls {
-            if let Call::Apply { args, .. } = call {
-                bounded(|| what.to_string(), args.len(), "arguments", "an apply")?;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// `what`の並びの長さ`len`が`MAX_LIST`以下か。誤りの文は`` `g` has 40000 parameters, but a function has at most 32768 ``の形である。
-fn bounded(
-    what: impl FnOnce() -> String,
-    len: usize,
-    items: &str,
-    holder: &str,
-) -> Result<(), String> {
-    if len > MAX_LIST {
-        return Err(format!(
-            "{} has {len} {items}, but {holder} has at most {MAX_LIST}",
-            what()
-        ));
     }
     Ok(())
 }

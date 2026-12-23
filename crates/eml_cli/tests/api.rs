@@ -90,7 +90,7 @@ fn compile_with_lower_until_stops_after_the_named_pass() {
     assert_eq!(
         shown(eml_lir::Pass::Perceus),
         eml_lir::text::write(&eml_test_support::erase_origins(
-            &session.compile().program.unwrap()
+            &session.compile().program.unwrap().unwrap()
         ))
     );
 }
@@ -114,6 +114,7 @@ fn execute_runs_a_compiled_program() {
     let program = single("main : Unit -> <IO> Unit\nmain () = ()")
         .compile()
         .program
+        .unwrap()
         .unwrap();
     let (host, _) = capture_host(std::path::PathBuf::new());
     assert_eq!(
@@ -348,7 +349,7 @@ fn session_is_send_and_sync() {
 
 #[test]
 fn execute_counts_its_work() {
-    let program = single(TWICE).compile().program.unwrap();
+    let program = single(TWICE).compile().program.unwrap().unwrap();
     let (host, output) = capture_host(std::path::PathBuf::new());
     let config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
     let stats: eml_cli::RunStats = execute(
@@ -489,6 +490,24 @@ fn a_rejected_input_leaves_the_session_unchanged() {
             (Outcome::Rejected, String::new(), vec!["E2001".to_string()])
         );
         assert_eq!(console.eval("bad 1").2, ["E1001"]);
+    })
+    .unwrap();
+}
+
+/// LIRの上限を超える入力は断り、セッションは変わらない (docs/spec/repl.mdの「結果の表示」)。
+#[test]
+fn an_input_over_a_limit_leaves_the_session_unchanged() {
+    eml_cli::on_the_run_thread(|| {
+        let mut console = Console::new(&RunConfig::new(Clock::virtual_time()));
+        assert_eq!(console.eval("let x = 1").0, Outcome::Accepted);
+        let elements = vec!["x"; eml_lir::MAX_LIST + 1].join(", ");
+        let refused = console.eval(&format!("let t = ({elements})"));
+        let Outcome::OverLimit(error) = refused.0 else {
+            panic!("{:?}", refused.0);
+        };
+        assert!(error.to_string().contains("has at most 32768"), "{error}");
+        assert_eq!(console.eval("t").2, ["E1001"]);
+        assert_eq!(console.eval("x").1, "1\n");
     })
     .unwrap();
 }

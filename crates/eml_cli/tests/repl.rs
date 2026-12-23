@@ -312,6 +312,7 @@ impl Runner<'_> {
             Outcome::Interrupted => writeln!(block, "interrupted").unwrap(),
             Outcome::Exited(code) => writeln!(block, "exited with code {code}").unwrap(),
             Outcome::Unlinked(error) => writeln!(block, "link error: {error}").unwrap(),
+            Outcome::OverLimit(error) => writeln!(block, "error: {error}").unwrap(),
             Outcome::Empty | Outcome::Accepted | Outcome::Rejected => {}
         }
     }

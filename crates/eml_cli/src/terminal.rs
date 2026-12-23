@@ -377,6 +377,7 @@ fn show(evaluated: Evaluated) -> Flow {
             }
         }
         Outcome::Unlinked(error) => eprintln!("link error: {error}"),
+        Outcome::OverLimit(error) => eprintln!("error: {error}"),
         Outcome::Broken(error) => {
             eprintln!("runtime error: {error}");
             if let Some(trace) = error.backtrace() {

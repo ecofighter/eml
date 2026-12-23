@@ -1142,10 +1142,13 @@ fn assert_linear_in_live_variables(generate: fn(usize) -> String) {
     );
 }
 
-/// n 個の引数が使う所まで生き、各文が死ぬ累積を消費する。フィールドはない。
-fn many_live_parameters(n: usize) -> String {
-    let params: Vec<String> = (0..n).map(|i| format!("a.{i}: obj")).collect();
-    let mut text = format!("entry f\nfn f({}) -> obj {{\n", params.join(", "));
+/// n 個の値が使う所まで生き、各文が死ぬ累積を消費する。フィールドはない。値は引数でなく局所に置く。引数の数には
+/// 上限があるためである (docs/spec/lir.mdの「verifier」)。
+fn many_live_values(n: usize) -> String {
+    let mut text = String::from("entry f\nfn f() -> obj {\n");
+    for i in 0..n {
+        text.push_str(&format!("  let a.{i}: obj = const \"a\"\n"));
+    }
     let mut acc = "a.0".to_string();
     for i in 1..n {
         let var = format!("s.{}", n + i);
@@ -1173,11 +1176,11 @@ fn many_reads_of_one_owner(n: usize) -> String {
 
 /// n 個の持ち主がフィールドを1つずつ貸し、そのフィールドを1つずつ消費する。消費のたびに持ち主を1つ解く。
 fn many_owners_resolved_one_by_one(n: usize) -> String {
-    let params: Vec<String> = (0..n).map(|i| format!("p.{i}: obj")).collect();
-    let mut text = format!(
-        "layout Box {{ Box(obj) }}\nentry f\nfn f({}) -> obj {{\n",
-        params.join(", ")
-    );
+    let mut text = String::from("layout Box { Box(obj) }\nentry f\nfn f() -> obj {\n");
+    for i in 0..n {
+        text.push_str(&format!("  let c.{}: obj = const \"a\"\n", 4 * n + i));
+        text.push_str(&format!("  let p.{i}: obj = con Box #0(c.{})\n", 4 * n + i));
+    }
     for i in 0..n {
         text.push_str(&format!("  unpack p.{i} Box #0(x.{}: obj)\n", n + i));
     }
@@ -1195,8 +1198,8 @@ fn many_owners_resolved_one_by_one(n: usize) -> String {
 }
 
 #[test]
-fn many_live_parameters_are_rewritten_in_linear_time() {
-    assert_linear_in_live_variables(many_live_parameters);
+fn many_live_values_are_rewritten_in_linear_time() {
+    assert_linear_in_live_variables(many_live_values);
 }
 
 #[test]

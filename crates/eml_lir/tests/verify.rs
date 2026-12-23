@@ -5483,72 +5483,81 @@ fn a_struct_shape_of_an_unknown_layout_with_a_context_leaf_is_rejected() {
     );
 }
 
-/// 宣言する7つの並びのそれぞれで、長さ`n`のものだけを持つプログラムと、`MAX_LIST`を超えたときの誤りの文。
-fn long_lists(n: usize) -> Vec<(String, String)> {
-    let ints = |prefix: &str| -> String {
+/// 宣言する7つの並びのそれぞれで、その並びの上限より`over`だけ長いものだけを持つプログラムと、上限を超えたときの
+/// 誤りの文。
+fn long_lists(over: usize) -> Vec<(String, String)> {
+    let params = eml_lir::MAX_PARAMS + over;
+    let results = eml_lir::MAX_RESULTS + over;
+    let n = eml_lir::MAX_LIST + over;
+    let ints = |prefix: &str, n: usize| -> String {
         (0..n)
             .map(|i| format!("{prefix}.{i}: int"))
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let many = |item: &str| vec![item; n].join(", ");
+    let many = |item: &str, n: usize| vec![item; n].join(", ");
     let main = "entry f\nfn f() -> int {\n  return 0\n}\n";
     vec![
         (
-            format!("{main}fn g({}) -> int {{\n  return 0\n}}\n", ints("x")),
-            format!("`g` has {n} parameters, but a function has at most 32768 in `g`"),
+            format!(
+                "{main}fn g({}) -> int {{\n  return 0\n}}\n",
+                ints("x", params)
+            ),
+            format!("`g` has {params} parameters, but a function has at most 8000 in `g`"),
         ),
         (
             format!(
                 "{main}fn g() -> ({}) {{\n  return ({})\n}}\n",
-                many("int"),
-                many("0")
+                many("int", results),
+                many("0", results)
             ),
-            format!("`g` has {n} results, but a function has at most 32768 in `g`"),
+            format!("`g` has {results} results, but a function has at most 6 in `g`"),
         ),
         (
             format!(
                 "entry f\nfn f() -> int {{\n  jump b1({})\nb1({}):\n  return 0\n}}\n",
-                many("0"),
-                ints("x")
+                many("0", n),
+                ints("x", n)
             ),
             format!("b1 has {n} parameters, but a block has at most 32768 in `f`"),
         ),
         (
-            format!("layout W {{ W({}) }}\n{main}", many("tobj")),
+            format!("layout W {{ W({}) }}\n{main}", many("tobj", n)),
             format!("`W` #0 has {n} fields, but a constructor has at most 32768 in `W`"),
         ),
         (
             format!(
                 "{main}fn h(f.0: tobj) -> tobj {{\n  let r.1: tobj = apply f.0({})\n  return r.1\n}}\n",
-                many("()")
+                many("()", n)
             ),
             format!("an apply has {n} arguments, but an apply has at most 32768 in `h`"),
         ),
         (
-            format!("effect E {{ op({}) -> int }}\n{main}", many("int")),
-            format!("`E.op` has {n} parameters, but an operation has at most 32768 in `E`"),
+            format!("effect E {{ op({}) -> int }}\n{main}", many("int", params)),
+            format!("`E.op` has {params} parameters, but an operation has at most 8000 in `E`"),
         ),
         (
             format!(
                 "cfn \"M.f\" symbol \"c_f\" link [] ({}) -> i64\n{main}",
-                many("i64")
+                many("i64", n)
             ),
             format!("`M.f` has {n} parameters, but a C function has at most 32768 in `M.f`"),
         ),
     ]
 }
 
-/// 関数の引数と`rets`、ブロックの引数、コンストラクタのフィールド、`apply`の引数、操作の引数、`cfn`の引数は、
-/// どれも`MAX_LIST`個まで受け、1つ多ければ断る(docs/spec/lir.mdの「verifier」)。
+/// 関数と操作の引数は`MAX_PARAMS`個まで、関数の結果は`MAX_RESULTS`個まで、ブロックの引数、コンストラクタの
+/// フィールド、`apply`の引数、`cfn`の引数は`MAX_LIST`個まで受け、1つ多ければ断る(docs/spec/lir.mdの「verifier」)。
 #[test]
 fn declared_lists_are_bounded() {
+    assert_eq!(eml_lir::MAX_PARAMS, 8_000);
+    assert_eq!(eml_lir::MAX_RESULTS, 6);
     assert_eq!(eml_lir::MAX_LIST, 32_768);
-    for (text, _) in long_lists(eml_lir::MAX_LIST) {
+    for (text, _) in long_lists(0) {
         let program = read(&text);
         assert_eq!(verify(&program).map_err(|error| error.to_string()), Ok(()));
     }
-    for (text, message) in long_lists(eml_lir::MAX_LIST + 1) {
+    for (text, message) in long_lists(1) {
         let program = read(&text);
         assert_eq!(
             verify_lowered(&program).map_err(|error| error.to_string()),

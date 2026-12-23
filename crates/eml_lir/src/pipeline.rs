@@ -2,7 +2,7 @@
 //! Core IR から LIR への変換までの順番は `eml_core_ir` が知る。
 
 use crate::{
-    Program, VerifyError, borrow, boxing, contract, flatten, perceus, reuse, verify,
+    Program, VerifyError, borrow, boxing, contract, flatten, limits, perceus, reuse, verify,
     verify_borrowed, verify_flattened, verify_lowered, verify_scopes,
 };
 
@@ -45,9 +45,11 @@ const PASSES: [(Pass, Run, Check); 6] = [
 
 /// 変換の直後の LIR に、box の挿入から `last` までをかける。入力の約束 (`tail`、`box`、`unbox`、RC の命令が
 /// ないこと) をエントリで確かめるので、手で書いた LIR を渡すテストもこの検査を通る
-/// (docs/spec/lir.md の「パスの順番」)。検査は debug ビルドでかける。
+/// (docs/spec/lir.md の「パスの順番」)。検査は debug ビルドでかける。上限を超えるプログラムは verifier が拒むので、
+/// 検査せずに進め、`Trusted::new` で利用者への誤りにする。
 pub fn passes_until(program: &mut Program, last: Pass) {
     if cfg!(debug_assertions)
+        && limits(program).is_ok()
         && let Err(error) = verify_lowered(program)
     {
         panic!("internal error: invalid LIR before boxing: {error}");
@@ -55,6 +57,7 @@ pub fn passes_until(program: &mut Program, last: Pass) {
     for (pass, run, check) in PASSES {
         run(program);
         if cfg!(debug_assertions)
+            && limits(program).is_ok()
             && let Err(error) = check(program)
         {
             panic!("internal error: invalid LIR after {}: {error}", pass.name());

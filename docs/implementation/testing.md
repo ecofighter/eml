@@ -509,7 +509,7 @@ LIRのテキストがどんなバイト列でも、`eml_lir::text::read`と`Trus
 
 `front::equivalence::*`は、継ぎ目を通したコンパイルが直接のコンパイルに等しいことを、コーパスのどのファイルでも同じプロセスで確かめる。テストは`run/`の分類ごと(`front::equivalence::run::<分類>`)と、`run_fail`、`check_fail`、`bench`、`bench_compiler`の40である。分類の並びは`ui::run_categories!`と同じで、`front::the_categories_are_those_of_ui`が比べる。各ファイルを、`eml run`と同じ探し方で読み、`seam::exchange`に`|bytes| Ok(seam::answer(bytes))`を渡した結果と、`Session::load`の後の`compile_with(eml_core_ir::lower)`か`check()`の結果を比べる。要求の種類は、`run/`、`run-fail/`、`bench/*.em`、`bench/compiler`の入りのファイルとテストが`lir`、`check-fail/`が`check`、`bench/compiler/eml.toml`が`library`である。誤りの旗、診断のバイト、LIRの本文が直接のプログラムの`eml_lir::text::write`に等しいこと、本文を`read`したプログラムが直接のプログラムに等しいこと、答えた鍵が直接の読み込みの`lookups`の鍵に等しいこと、各回の足りない鍵の応答が、その回の鍵を直接の読み込みが問うた順に並べていることを求める。プロセスを起こさないので、どのOSでもふだんの実行で流れる。
 
-本物のプロセスの継ぎ目([継ぎ目](../spec/seam.md)の「`--front`」)は、`front::process::*`と`front::totality::*`が確かめる。`front::process::*`は、`--front`なしの`eml`と、`eml`自身を子のフロントエンドにした`eml --front eml`を同じ引数で走らせ、標準出力、標準エラー、終了コードが等しいことを求める。`check_two_rounds`と`run_two_rounds`はimportを1つ持つプログラムで足りない鍵の回を1つ挟み、`run_with_errors`は誤りのあるモジュールをimportするプログラムで、`unknown_link_key`は`--link`の知らないKEYで確かめる。unixだけの`build_object`は、偽の実行系のディレクトリと、`.o`の引数を`-o`のファイルへ写すシェルスクリプトのリンカで組み、objectのバイトも比べる。`front::totality::*`はunixだけで流れ、決めた標準出力と標準エラーを書いて決めたコードで終わる`#!/bin/sh`のフロントエンドで、`SeamError`の各行、終了コード3、SIGKILL、SIGINTとSIGTERM(何も書かずに130と143)、繰り返した鍵、標準入力を読む前に標準出力へ1 MiBを書くフロントエンドを確かめる。宣言する並びが`MAX_LIST`を超えるLIR(引数が100,000個の関数、引数が70,000個のブロック、結果が70,000個の関数、フィールドが70,000個の配置)を`run --load-only`と`build`がverifierの1行で断ること、エフェクトが65,536個のLIRが下ろしの前の確かめの誤りで終わること、引数が`MAX_LIST`個のブロックがpanicせずに下ろせることも確かめる。`build`の下の違う要約値が`-o`のファイルを残さないことと、標準入力を写すフロントエンドで`run`と`build`が同じ要求を送ることも確かめる。`front::totality::output_over_the_cap`はLinuxだけで流れる。スクリプトは`truncate -s 1073741825 /dev/stdout`を流し、上限を1バイト超える標準出力を作る。一時ディレクトリのファイルシステムが疎なファイルを作れること(ext4、tmpfs、overlayfs)を前提にし、ディスクを使わない。
+本物のプロセスの継ぎ目([継ぎ目](../spec/seam.md)の「`--front`」)は、`front::process::*`と`front::totality::*`が確かめる。`front::process::*`は、`--front`なしの`eml`と、`eml`自身を子のフロントエンドにした`eml --front eml`を同じ引数で走らせ、標準出力、標準エラー、終了コードが等しいことを求める。`over_a_limit`はLIRの上限を超えるプログラムの`run`と`build`が、`--front`の有無によらず同じ行と終了コード1で終わり、`build`が出力を残さないことを確かめる。`check_two_rounds`と`run_two_rounds`はimportを1つ持つプログラムで足りない鍵の回を1つ挟み、`run_with_errors`は誤りのあるモジュールをimportするプログラムで、`unknown_link_key`は`--link`の知らないKEYで確かめる。unixだけの`build_object`は、偽の実行系のディレクトリと、`.o`の引数を`-o`のファイルへ写すシェルスクリプトのリンカで組み、objectのバイトも比べる。`front::totality::*`はunixだけで流れ、決めた標準出力と標準エラーを書いて決めたコードで終わる`#!/bin/sh`のフロントエンドで、`SeamError`の各行、終了コード3、SIGKILL、SIGINTとSIGTERM(何も書かずに130と143)、繰り返した鍵、標準入力を読む前に標準出力へ1 MiBを書くフロントエンドを確かめる。宣言する並びが上限を超えるLIR(引数が100,000個の関数、引数が70,000個のブロック、結果が70,000個の関数、フィールドが70,000個の配置)を`run --load-only`と`build`がLIRの上限の1行と終了コード1で断ること、引数が`MAX_PARAMS`個の関数と結果が`MAX_RESULTS`個の関数が下ろせること、エフェクトが65,536個のLIRが下ろしの前の確かめの誤りで終わること、引数が`MAX_LIST`個のブロックがpanicせずに下ろせることも確かめる。`build`の下の違う要約値が`-o`のファイルを残さないことと、標準入力を写すフロントエンドで`run`と`build`が同じ要求を送ることも確かめる。`front::totality::output_over_the_cap`はLinuxだけで流れる。スクリプトは`truncate -s 1073741825 /dev/stdout`を流し、上限を1バイト超える標準出力を作る。一時ディレクトリのファイルシステムが疎なファイルを作れること(ext4、tmpfs、overlayfs)を前提にし、ディスクを使わない。
 
 panicが見つかったら、verifierの規則か誤りの戻りで直し、小さくした手書きの例を`crates/eml_lir/tests/verify.rs`か`crates/eml_aot/tests/`に足す。本番のコードでは`catch_unwind`を使わない。
 
@@ -709,9 +709,10 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 
 `crates/eml_cli/tests/depth/`の`depth::`は、エラーのないプログラムも、エラーのあるプログラムも、どの段階もスタックをあふれさせずに終わることを、決まった大きさのプログラムとスレッドで確かめる。1つの場合は、`Session`の段階のメソッドと、CSTからLIRまでのどのdumpの書き手も流し、`compile()`まで進む。スタックのあふれはプロセスを止め、スレッドの名前を文に出すので、場合ごとのスレッドに場合の名前を付ける。
 
-- 平らな形(`flat.rs`): 要素が並ぶだけで入れ子を書かない形を、512 KiBのスレッドで流す。普段の実行の`depth::small::`は8,192要素である(`top_functions`は2,048、`fuse_chain`と`fuse_backref`は1,024、`call_chain`と`call_chain_rec`は4,096、`dup_chain`は1,024。devではそれぞれ4,096、2,048、8,192、2,048で1つの場合が1秒を超える)。131,072要素の`depth::guard::`(守りの大きさ)は、`#[ignore]`を付けてreleaseで流す。`fuse_chain`と`fuse_backref`だけは守りの大きさが65,536である。131,072ではソースが12.8 MBになり、`eml run --load-only`のRSSが2 GBを超える。場合ごとの大きさは`Case`の`small`と`guard_size`が持つ。131,072要素の再帰は1つのフレームが16バイト以上なら2 MiBを要り、512 KiBを超えるので、要素ごとのどの再帰もあふれる。8,192要素では、1要素に64バイト以上を使う再帰があふれる
+- 平らな形(`flat.rs`): 要素が並ぶだけで入れ子を書かない形を、512 KiBのスレッドで流す。普段の実行の`depth::small::`は8,192要素である(`top_functions`は2,048、`fuse_chain`と`fuse_backref`は1,024、`call_chain`と`call_chain_rec`は4,096、`dup_chain`は1,024。devではそれぞれ4,096、2,048、8,192、2,048で1つの場合が1秒を超える)。`tuple_wide_limit`の普段の実行は16,384で、131,072ではLIRの上限の誤りになる。131,072要素の`depth::guard::`(守りの大きさ)は、`#[ignore]`を付けてreleaseで流す。`fuse_chain`と`fuse_backref`だけは守りの大きさが65,536である。131,072ではソースが12.8 MBになり、`eml run --load-only`のRSSが2 GBを超える。場合ごとの大きさは`Case`の`small`と`guard_size`が持つ。131,072要素の再帰は1つのフレームが16バイト以上なら2 MiBを要り、512 KiBを超えるので、要素ごとのどの再帰もあふれる。8,192要素では、1要素に64バイト以上を使う再帰があふれる
 - 上限の形(`nest.rs`): 入れ子の上限(E0013、[文法](../spec/grammar.md)の「文法上の補足」)がある形を、2 MiBのスレッドで流す。`depth::cap::`は、通る最も深い`n`と、その1つ上のE0013の両方を流す。`n`はその生成器の形でE0013が出ない最も大きな値で、生成器が入れ子の外で使う段の分だけ上限の256より小さい
 - REPL: `depth::cap::repl`は、通る最も深い入力と、その1つ上のE0013を、2 MiBのスレッドで`Repl::type_of`に渡す。入力は式そのものなので、`main`の中で`let`に束縛する形より1段深い254まで通る。`depth::repl_eval`は254の深さの同じ入力を`Repl::eval`で下ろして走らせる。実行系はスタックが4 MiB以下の呼び手でコードを走らせないので、8 MiBのスレッドで流し、`cap`の外に置く
+- LIRの上限(`depth::lir_limit::`): `tuple_wide_limit_{at,over}`は32,768欄のタプルが通り、32,769欄が上限の誤りになることを、`capture_params_{at,over}`は値を7,999個捕まえるラムダが通り、8,000個が上限の誤りになることを確かめる。ラムダの関数の引数は、捕まえた値の数より1つ多い。`capture_params`の2つはdevで1秒を超えるので、`#[ignore]`を付けてreleaseで流す
 - エフェクトの数の上限(`depth::effects_limit::`): 65,535個ちょうどは読み込め、1つ上は読み込みが断る。読み込みは`eml run --load-only`と同じ道を通り、テスト専用の入口は持たない。`#[ignore]`を付けてreleaseで流す
 
 場合が期待する終わり方は`Outcome`の5つの腕である。
@@ -721,7 +722,7 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 | `Trusted` | エラーの診断なしで終わる。読み込む場合は読み込みも通る |
 | `Diagnostics(codes)` | エラーの診断のコードの集合が`codes`と等しい。警告は数えない |
 | `Package` | パッケージの層がプログラムを断る。今この腕を期待する場合はない |
-| `Limit(Lir)` | LIRの上限の型つきの誤りで終わる。`compile()`はその誤りを返さないので、今この腕を作る道はない |
+| `Limit(Lir)` | `compile()`がLIRの上限の誤りを返す |
 | `Limit(Effects)` | 読み込みがエフェクトの数の上限で断る |
 
 コーパスの形は規則で作る。[文法](../spec/grammar.md)の繰り返しごとに1つ、宣言と参照の関係ごとに1つ、直した再帰や伸び方の原因ごとに1つ、構文解析が入れ子を数える所ごとに1つである。コーパスに置くのは通る形だけである。形は直しと同じコミットで足して流し、まだあふれるなら、通る最初のコミットで足す。平らな形は`flat.rs`の生成器と`mod.rs`の`flat_forms!`の行、上限の形は`nest.rs`の生成器と`sites!`の行で足し、下の表にも行を足す。守りの大きさで終わり方か流す道が違う平らな形は、その組を`Case`の`guard`に持つ。`bench/compile.sh`と同じ形の行を持つ場合は、`bench/compile/gen.sh`の`case`の腕と`catalogue`の名前も同じコミットで足す。`depth::generators_agree`は、`gen.sh --catalogue`が書くプログラムと、Rustの生成器のプログラムがバイトごとに同じで、行の名前の集合も同じであることを確かめる(unixだけ)。
@@ -761,6 +762,8 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 | `match`の入れ子 | `nest::matches` | | | 253 | | |
 | ラムダの入れ子 | `nest::lambdas` | | | 253 | | |
 | `use`の列 | `nest::uses` | | | 253 | | |
+| 欄が並ぶタプル(`MAX_LIST`を超えるとLIRの上限の誤り) | `flat::tuple_wide_limit` | 通る(普段の実行は16,384) | LIRの上限の誤り | 32,768 | | |
+| 値を捕まえるラムダ(引数が`MAX_PARAMS`を超えるとLIRの上限の誤り) | `flat::capture_params` | | | 7,999 | | |
 | エフェクトの宣言の列(65,534は読み込みが断る) | `flat::effects` | | | 65,533 | | |
 | REPLの式の入力(`type_of`) | `nest::lists` | | | 254 | | |
 | REPLの式の入力(`eval`) | `nest::lists` | | | 254 | | |

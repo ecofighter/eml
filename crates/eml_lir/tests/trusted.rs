@@ -2,7 +2,7 @@
 
 use eml_lir::text;
 use eml_lir::unwind::{UnwindPoint, Unwinds};
-use eml_lir::{BlockId, Program, Trusted, VarId};
+use eml_lir::{BlockId, Program, Refusal, Trusted, VarId};
 
 fn read(text: &str) -> Program {
     text::read(text).unwrap_or_else(|error| panic!("{error}"))
@@ -42,7 +42,9 @@ fn main() -> unit {
 }
 ";
     // SAFETY: プログラムは実行しない。テストは誤りだけを読む
-    let error = unsafe { Trusted::new(read(refused)) }.unwrap_err();
+    let Err(Refusal::Invalid(error)) = (unsafe { Trusted::new(read(refused)) }) else {
+        panic!("the verifier accepts the program");
+    };
     assert_eq!(error.function, "main");
     assert_eq!(
         error.to_string(),
@@ -61,7 +63,9 @@ internal clause E.op fn g(e.0: cev, x.1: float) -> unit {
 }
 ";
     // SAFETY: プログラムは実行しない。テストは誤りだけを読む
-    let error = unsafe { Trusted::new(read(program_wide)) }.unwrap_err();
+    let Err(Refusal::Invalid(error)) = (unsafe { Trusted::new(read(program_wide)) }) else {
+        panic!("the verifier accepts the program");
+    };
     assert_eq!(error.function, "g", "{error}");
     let accepted = "\
 entry main

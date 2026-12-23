@@ -440,7 +440,7 @@ fn compiled(src: &str) -> eml_lir::Trusted {
     let session = Session::load(&eml_cli::Request::file("main.em", src), &MemorySource(&[]));
     let compiled = session.compile();
     assert_eq!(compiled.diagnostics, [], "{src}");
-    compiled.program.unwrap()
+    compiled.program.unwrap().unwrap()
 }
 
 #[test]

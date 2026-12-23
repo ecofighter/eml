@@ -1279,7 +1279,8 @@ mod link {
         let program = session
             .compile()
             .program
-            .unwrap_or_else(|| panic!("{} does not compile", path.display()));
+            .unwrap_or_else(|| panic!("{} does not compile", path.display()))
+            .unwrap_or_else(|error| panic!("{error}"));
         let object = eml_aot::object(&program).unwrap_or_else(|error| panic!("{error}"));
         let file = object::File::parse(&*object.bytes).unwrap();
         file.symbols()

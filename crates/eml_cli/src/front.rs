@@ -32,8 +32,8 @@ pub struct Fronted {
     pub errors: bool,
     /// 描画した診断。
     pub diagnostics: String,
-    /// `lir`の要求に誤りなく答えたときのプログラム。
-    pub program: Option<eml_lir::Trusted>,
+    /// `lir`の要求に誤りなく答えたときのプログラム。LIRの上限を超えるプログラムは、その誤りを持つ。
+    pub program: Option<Result<eml_lir::Trusted, eml_lir::LimitError>>,
     /// 答えた鍵。(パッケージの番号、モジュールのパス)の順に並ぶ。
     pub read: Vec<Key>,
 }
@@ -59,7 +59,8 @@ impl FrontEnd {
     }
 
     /// 要求を子のフロントエンドとの回で流し、最後のLIRを読んで`Trusted`にする。読めないこととverifierが断ることは
-    /// `SeamError`で、panicしない(docs/spec/seam.mdの「回」)。
+    /// `SeamError`で、panicしない(docs/spec/seam.mdの「回」)。LIRの上限を超えることは、直接の道と同じく
+    /// `Fronted.program`の誤りにする。
     ///
     /// # Panics
     ///
@@ -78,7 +79,13 @@ impl FrontEnd {
                 // SAFETY: `FrontEnd`は`at`でだけ作るので、その約束(P7)の(i)と(ii)がこのLIRについて成り立つ。
                 // テキストは子が最後の答えとして返したもので、読み手はそれを同じプログラムに読む。verifierが
                 // 確かめる前提は、`Trusted::new`がここで確かめる(docs/spec/lir.mdの「エンジンの約束」)
-                Some(unsafe { eml_lir::Trusted::new(program) }.map_err(SeamError::Rejected)?)
+                match unsafe { eml_lir::Trusted::new(program) } {
+                    Ok(trusted) => Some(Ok(trusted)),
+                    Err(eml_lir::Refusal::Limit(error)) => Some(Err(error)),
+                    Err(eml_lir::Refusal::Invalid(error)) => {
+                        return Err(SeamError::Rejected(error));
+                    }
+                }
             }
         };
         Ok(Fronted {

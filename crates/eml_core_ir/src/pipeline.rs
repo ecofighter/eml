@@ -68,6 +68,7 @@ pub fn lower(input: Input) -> eml_lir::Program {
     eml_lir::canonical(&mut program);
     // 正規形にする段もパスと同じく、debugビルドでは後に所有の段のverifierをかける
     if cfg!(debug_assertions)
+        && eml_lir::limits(&program).is_ok()
         && let Err(error) = eml_lir::verify(&program)
     {
         panic!("internal error: invalid LIR after canonical: {error}");

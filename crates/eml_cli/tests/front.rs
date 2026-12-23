@@ -299,6 +299,34 @@ pub(crate) mod process {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// LIRの上限を超えるプログラムは、`--front`の有無によらず、同じ1行を書いて終了コード1で終わり、`build`は出力を
+    /// 作らない(docs/implementation/status.mdの「上限」)。タプルの欄は`MAX_LIST`を1つ超える。
+    #[test]
+    fn over_a_limit() {
+        let source = format!(
+            "import std.List\n\nf : Int -> <Panic> Int\nf x = if x < 0 then f (x + 1) else x\n\n\
+             main : Unit -> <IO, Panic> Unit\nmain () =\n  let x = f 0\n  println (show (List.length [({})]))\n",
+            vec!["x"; eml_lir::MAX_LIST + 1].join(", ")
+        );
+        let dir = temp_project("front-over-a-limit", &[("main.em", &source)]);
+        for (command, args) in [
+            ("run", &["main.em"][..]),
+            ("build", &["-o", "out", "main.em"][..]),
+        ] {
+            let output = agree(command, both(&dir, command, args));
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                stderr.starts_with("error: the program exceeds a limit of the LIR: ")
+                    && stderr.contains("but a constructor has at most 32768")
+                    && stderr.lines().count() == 1,
+                "{command}: {stderr}"
+            );
+            assert_eq!(output.status.code(), Some(1), "{command}");
+        }
+        assert!(!dir.join("out").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// `--link`のKEYはLIRのCの表で確かめるので、どちらの道でも同じリンクの誤りで2で終わる。
     #[test]
     fn unknown_link_key() {
@@ -696,8 +724,8 @@ mod totality {
         (output, dir, front)
     }
 
-    /// 宣言する並びが`MAX_LIST`を超えるLIRは、`run`も`build`もverifierの1行で断り、下ろしの中でpanicしない。
-    /// エンジンはこれらの並びに16ビットで番号を振るためである(docs/spec/lir.mdの「verifier」)。
+    /// 宣言する並びが上限を超えるLIRは、`run`も`build`もLIRの上限の1行で断り、下ろしの中でpanicしない
+    /// (docs/spec/lir.mdの「verifier」)。
     #[test]
     fn lists_over_the_bound() {
         let n = 70_000;
@@ -720,7 +748,7 @@ mod totality {
                     "",
                     &format!("fn g({}) -> int {{\n  return 0\n}}\n", ints("x", 100_000)),
                 ),
-                "`g` has 100000 parameters, but a function has at most 32768 in `g`",
+                "`g` has 100000 parameters, but a function has at most 8000 in `g`",
             ),
             (
                 "block",
@@ -743,7 +771,7 @@ mod totality {
                         ints("r", n)
                     ),
                 ),
-                "`g` has 70000 results, but a function has at most 32768 in `g`",
+                "`g` has 70000 results, but a function has at most 6 in `g`",
             ),
             (
                 "unbox",
@@ -762,18 +790,15 @@ mod totality {
         ];
         for (name, lir, message) in cases {
             for command in ["run", "build"] {
-                let (output, dir, front) =
+                let (output, dir, _) =
                     reply(&format!("front-list-{name}-{command}"), command, &lir);
                 assert_eq!(
                     String::from_utf8_lossy(&output.stderr),
-                    format!(
-                        "error: front end `{}`: the verifier rejects its LIR: {message}\n",
-                        front.display()
-                    ),
+                    format!("error: the program exceeds a limit of the LIR: {message}\n"),
                     "{name} {command}"
                 );
                 assert!(output.stdout.is_empty(), "{name} {command}");
-                assert_eq!(output.status.code(), Some(2), "{name} {command}");
+                assert_eq!(output.status.code(), Some(1), "{name} {command}");
                 let _ = fs::remove_dir_all(dir);
             }
         }
@@ -823,6 +848,47 @@ mod totality {
             ),
         );
         let (output, dir, _) = reply("front-list-at-bound", "run", &lir);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert_eq!(output.status.code(), Some(0));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 引数が`MAX_PARAMS`個の関数は、検査を通り、下ろしが引数を足しても呼び出しの規約に収まる。末尾呼び出しは、x64で
+    /// 引数の置き場が足りないと下ろせないので、呼ぶ側も置く(docs/spec/lir.mdの「verifier」)。
+    #[test]
+    fn a_function_at_the_parameter_bound_lowers() {
+        let n = eml_lir::MAX_PARAMS;
+        let params: Vec<String> = (0..n).map(|i| format!("x.{i}: int")).collect();
+        let lir = program(
+            "",
+            &format!(
+                "fn g({}) -> int {{\n  return x.0\n}}\nfn h() -> int {{\n  tail call g({})\n}}\n",
+                params.join(", "),
+                vec!["0"; n].join(", ")
+            ),
+        );
+        let (output, dir, _) = reply("front-params-at-bound", "run", &lir);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert_eq!(output.status.code(), Some(0));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 結果が`MAX_RESULTS`個の関数は、戻り値がレジスタに収まり、下ろせる(docs/spec/lir.mdの「verifier」)。
+    #[test]
+    fn a_function_at_the_result_bound_lowers() {
+        let n = eml_lir::MAX_RESULTS;
+        let many = |item: &str| vec![item; n].join(", ");
+        let taken: Vec<String> = (0..n).map(|i| format!("r.{i}: int")).collect();
+        let lir = program(
+            "",
+            &format!(
+                "fn g() -> ({}) {{\n  return ({})\n}}\nfn h() -> int {{\n  let ({}) = call g()\n  return r.0\n}}\n",
+                many("int"),
+                many("0"),
+                taken.join(", ")
+            ),
+        );
+        let (output, dir, _) = reply("front-results-at-bound", "run", &lir);
         assert_eq!(String::from_utf8_lossy(&output.stderr), "");
         assert_eq!(output.status.code(), Some(0));
         let _ = fs::remove_dir_all(dir);

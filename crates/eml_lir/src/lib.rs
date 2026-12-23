@@ -19,6 +19,7 @@ mod canon;
 pub mod check;
 mod contract;
 mod flatten;
+mod limits;
 pub mod liveness;
 pub mod origins;
 mod perceus;
@@ -37,6 +38,7 @@ pub use boxing::boxing;
 pub use canon::canonical;
 pub use contract::contract;
 pub use flatten::flatten;
+pub use limits::{LimitError, Refusal, limits};
 pub use origins::{At, Scope, ScopeId, Source, SourceId, SourceKind, Span};
 pub use perceus::perceus;
 pub use pipeline::{Pass, passes_until};
@@ -1002,10 +1004,18 @@ pub struct Structs {
 /// 抑えられる(docs/spec/lir.mdの「構造体の形」)。
 pub const MAX_STRUCT_DEPTH: usize = 16;
 
-/// プログラムが宣言するか自由に書ける並び(関数の引数と`rets`、ブロックの引数、配置のコンストラクタのフィールド、
-/// `apply`の引数)の長さの上限。エンジンはこれらをブロックの引数と命令の結果にし、16ビットで番号を振る。下ろしが
+/// プログラムが自由に書ける並び(ブロックの引数、配置のコンストラクタのフィールド、`apply`の引数、`cfn`の引数)の
+/// 長さの上限。関数の引数と結果は`MAX_PARAMS`と`MAX_RESULTS`が抑える。エンジンはこれらをブロックの引数と命令の結果にし、16ビットで番号を振る。下ろしが
 /// 自分の引数を足すので、その半分にする(docs/spec/lir.mdの「verifier」)。
 pub const MAX_LIST: usize = 32_768;
+
+/// 関数と操作の引数の数の上限。x64の`tail`の呼び出し規約は引数を8,196語までしか置けず、下ろしは1つの署名に
+/// 引数のほかの語を高々3つ足す(docs/spec/lir.mdの「verifier」)。
+pub const MAX_PARAMS: usize = 8_000;
+
+/// 関数の結果の数の上限。`tail`の戻り値を置く整数のレジスタは、x64が8つ、aarch64が6つで、その小さいほうである
+/// (docs/spec/lir.mdの「verifier」)。
+pub const MAX_RESULTS: usize = 6;
 
 impl Structs {
     pub fn intern(&mut self, shape: StructShape) -> StructId {

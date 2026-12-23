@@ -123,6 +123,31 @@ pub fn effects(n: usize) -> Source {
     program(text)
 }
 
+/// `n`要素のタプル。リストの要素にするので、どのパスでも消えず、LIRの`n`欄のコンストラクタになる。
+pub fn tuple_wide_limit(n: usize) -> Source {
+    let elements = vec!["x"; n].join(", ");
+    program(format!(
+        "import std.List\n\nf : Int -> <Panic> Int\nf x = if x < 0 then f (x + 1) else x\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let x = f 0\n  println (show (List.length [({elements})]))\n"
+    ))
+}
+
+/// `n`個の値を捕まえるラムダ。ラムダを関数の値のまま使うので、LIRのその関数は、捕まえた値と自分の引数の`n + 1`個を
+/// 引数に持つ。
+pub fn capture_params(n: usize) -> Source {
+    let mut text = "import std.List\n\nf : Int -> <Panic> Int\nf x = if x < 0 then f (x + 1) else x\n\nmake : Unit -> <Panic> (Int -> <Panic> Int)\nmake () =\n  let k = f 0\n".to_string();
+    for i in 0..n {
+        writeln!(text, "  let x{i} = k + {i}").unwrap();
+    }
+    let captured: Vec<String> = (0..n).map(|i| format!("x{i}")).collect();
+    writeln!(
+        text,
+        "  fn (y : Int) -> y + List.length [{}]\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let g = make ()\n  println (show (g 1))",
+        captured.join(", ")
+    )
+    .unwrap();
+    program(text)
+}
+
 /// `data`の鎖の形。各宣言は1つ前の宣言をフィールドに持つ。`body`は`W{k}`の本体を書き、`use_top`は鎖の先頭の型を
 /// 署名に持つ関数を足す。宣言の関係をたどる歩きが、鎖の長さだけ深くならないことを見る。
 fn data_chain(n: usize, ascending: bool, body: fn(usize) -> String, use_top: bool) -> Source {

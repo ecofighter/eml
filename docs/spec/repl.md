@@ -135,6 +135,7 @@ println "hi" : Unit
 | `Interrupted` | 標準エラーに `interrupted` を書く |
 | `Exited(n)` | 標準エラーに `exited with code n` を書き、次の入力へ進む (「割り込みと実行時エラー」) |
 | `Unlinked` | 標準エラーに `link error: {error}` を書く (「C の関数」) |
+| `OverLimit` | 下ろしたプログラムがLIRの上限を超える ([LIR](lir.md)の「verifier」)。標準エラーに`error: {error}`を書く。何も読み込まず、セッションは変わらない |
 | `Broken` | 標準エラーに`runtime error: {error}`を書き、`Failed`と同じくバックトレースの塊を続けて、`close`を呼ばずに終了コード1で終わる。後の入力はどれも実行できないためである |
 
 - 割り込みは、止まった所によらず`interrupted`と書く。実行系の中で止まったときの関数の名前 (`entry$`や`f@[Int]`) は、利用者が書いた名前でないので見せない

@@ -49,10 +49,6 @@ enum Outcome {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Limit {
-    #[expect(
-        dead_code,
-        reason = "`compile()`がLIRの上限を型つきの誤りで返すまで、分け方はこの腕を作れない"
-    )]
     Lir,
     Effects,
 }
@@ -195,6 +191,8 @@ flat_forms! {
     call_chain_rec => Case { small: 4_096, ..Case::flat(flat::call_chain_rec) },
     // devの1つの場合が2,048で1秒を超える
     dup_chain => Case { small: 1_024, row: Some("cat_dup_chain"), ..Case::flat(flat::dup_chain) },
+    // 守りの大きさは`MAX_LIST`を超える
+    tuple_wide_limit => Case { small: 16_384, guard: Some((Outcome::Limit(Limit::Lir), Via::Session)), ..Case::flat(flat::tuple_wide_limit) },
 }
 
 mod cap {
@@ -282,6 +280,37 @@ mod effects_limit {
             REFUSED.small,
             FLAT_STACK,
         );
+    }
+}
+
+/// LIRの上限の両側。上限ちょうどは通り、1つ上は上限の誤りになる。
+mod lir_limit {
+    use super::*;
+
+    macro_rules! sides {
+        ($($(#[$attr:meta])? $name:ident => ($generate:expr, $size:expr, $expected:expr),)*) => {
+            $(
+                #[test]
+                $(#[$attr])?
+                fn $name() {
+                    let case = Case {
+                        expected: $expected,
+                        ..Case::flat($generate)
+                    };
+                    run(concat!("depth::lir_limit::", stringify!($name)), &case, $size, FLAT_STACK);
+                }
+            )*
+        };
+    }
+
+    sides! {
+        tuple_wide_limit_at => (flat::tuple_wide_limit, 32_768, Outcome::Trusted),
+        tuple_wide_limit_over => (flat::tuple_wide_limit, 32_769, Outcome::Limit(Limit::Lir)),
+        // ラムダの関数の引数は`n + 1`個である。devの1つの場合は1秒を超える
+        #[ignore = "guard size runs in release"]
+        capture_params_at => (flat::capture_params, 7_999, Outcome::Trusted),
+        #[ignore = "guard size runs in release"]
+        capture_params_over => (flat::capture_params, 8_000, Outcome::Limit(Limit::Lir)),
     }
 }
 
@@ -396,7 +425,9 @@ fn session(dir: &Path, files: &Source, load: bool) -> Actual {
     if !codes.is_empty() {
         return Actual::Diagnostics(codes);
     }
-    let program = compiled.program.expect("a program without errors compiles");
+    let Ok(program) = compiled.program.expect("a program without errors compiles") else {
+        return Actual::Limit(Limit::Lir);
+    };
     if !load {
         return Actual::Trusted;
     }
