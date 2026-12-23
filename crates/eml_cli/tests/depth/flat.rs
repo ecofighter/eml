@@ -24,6 +24,25 @@ pub fn top_functions(n: usize) -> Source {
     program(text)
 }
 
+/// `var`を1つずつ持つ関数の列。`var`はそれぞれ自分のエフェクトの`handle`になるので、handlerへの特殊化はn個の
+/// エフェクトのhandleを1回で特殊化する(docs/spec/core-ir.mdの「handler への特殊化」)。
+pub fn var_fns(n: usize) -> Source {
+    let mut text = String::new();
+    for i in 0..n {
+        writeln!(
+            text,
+            "f{i} : Int -> <Panic> Int\nf{i} x =\n  var a = x\n  a <- a + {i}\n  a\n"
+        )
+        .unwrap();
+    }
+    text.push_str("main : Unit -> <IO, Panic> Unit\nmain () =\n");
+    for i in 0..n {
+        writeln!(text, "  let _ = f{i} 0").unwrap();
+    }
+    text.push_str("  println \"ok\"\n");
+    program(text)
+}
+
 /// `f{i} x = f{i-1} x`の鎖。融合は展開の深さの予算ごとに呼び出しを1つ残すので、どの関数のスコープの表も予算の
 /// 深さで止まる (docs/spec/core-ir.mdの「融合が止まること」)。
 pub fn call_chain(n: usize) -> Source {

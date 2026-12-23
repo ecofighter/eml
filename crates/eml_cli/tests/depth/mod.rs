@@ -192,6 +192,9 @@ flat_forms! {
     call_chain => Case { small: 2_048, row: Some("cat_call_chain"), ..Case::flat(flat::call_chain) },
     call_chain_rec => Case { small: 2_048, ..Case::flat(flat::call_chain_rec) },
     dup_chain => Case { small: 512, row: Some("cat_dup_chain"), ..Case::flat(flat::dup_chain) },
+    // 守りの大きさを下げるのは、131,072では`eml run --load-only`のRSSが2 GBを超えるためである。`var`はそれぞれ自分の
+    // エフェクトなので、守りの大きさはエフェクトの数の上限を超え、上限は読み込みが断る
+    var_fns => Case { small: 512, guard_size: 65_536, guard: Some((Outcome::Limit(Limit::Effects), Via::Load)), row: Some("cat_var_fns"), ..Case::flat(flat::var_fns) },
     long_char_escapes => Case { expected: Outcome::Diagnostics(&["E0016"]), ..Case::flat(flat::long_char_escapes) },
     long_u8_suffix => Case { expected: Outcome::Diagnostics(&["E0007"]), ..Case::flat(flat::long_u8_suffix) },
     many_instances => Case { small: 2_048, ..Case::flat(flat::many_instances) },
@@ -269,7 +272,6 @@ const VAR_BLOCK: Case = Case::cap(nest::var_block, 253);
 const VAR_USE_MIX: Case = Case::cap(nest::var_use_mix, 253);
 
 #[test]
-#[ignore = "optimize's handler specialization is superlinear; S4-3c"]
 fn var_block() {
     run_cap("depth::var_block", VAR_BLOCK);
 }

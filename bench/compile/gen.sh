@@ -5,7 +5,7 @@
 #   bench/compile/gen.sh --catalogue N DIR   # その行のどれも`DIR/<名前>/`に書く
 set -euo pipefail
 # 深さのコーパスの生成器と同じプログラムを書く行 (docs/implementation/testing.mdの「深さのコーパス」)
-catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup_chain cat_kind_desc)
+catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup_chain cat_kind_desc cat_var_fns)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -149,6 +149,12 @@ cat_dup_chain)
     print "f0 : Int -> Int\nf0 x = x\n"
     for (k = 1; k < n; k++) printf "f%d : Int -> Int\nf%d x =\n  let a = f%d x\n  f%d x\n\n", k, k, k - 1, k - 1
     printf "main : Unit -> <IO, Panic> Unit\nmain () = println (show (f%d 3))\n", n - 1
+  }' ;;
+cat_var_fns)
+  # `var`を1つずつ持つ関数の列と、どの関数も呼ぶ`main`。深さのコーパスの`var_fns`と同じ
+  awk -v n="$n" 'BEGIN {
+    for (i = 0; i < n; i++) printf "f%d : Int -> <Panic> Int\nf%d x =\n  var a = x\n  a <- a + %d\n  a\n\n", i, i, i
+    print "main : Unit -> <IO, Panic> Unit\nmain () ="; for (i = 0; i < n; i++) printf "  let _ = f%d 0\n", i; print "  println \"ok\""
   }' ;;
 compiler)
   # 小さなコンパイラの写しをN個並べ、プログラム全体の伸びを見る (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。

@@ -19,9 +19,7 @@ use eml_lir::{Atom, Ctor, FnIdx, Mark, MaskItem, Prim, Repr, TUPLE, VarId, VarIn
 
 use super::instances::wrapper_name;
 use super::pattern::{Known, destructures};
-use super::program::{
-    ProgramBuilder, VarOp, effect_index, perform_call, var_perform_call, wrapper_base,
-};
+use super::program::{ProgramBuilder, VarOp, perform_call, var_perform_call, wrapper_base};
 use super::types::{mark, split_arrows};
 use super::{ContinuationForm, Exit, FnLowering, Param};
 
@@ -516,7 +514,7 @@ impl FnLowering<'_> {
             .into_iter()
             .flatten()
             .map(|item| MaskItem {
-                effect: effect_index(self.ctx.hir, item.effect),
+                effect: self.ctx.effects.of(item.effect),
                 keep: item.keep,
                 skip: item.skip,
             })
@@ -615,7 +613,10 @@ impl FnLowering<'_> {
                     .program
                     .extern_call(&mut self.builder, hir, store, row, args, at, ty);
             }
-            Callee::Operation { op, .. } => ("t", Rhs::call(perform_call(self.ctx.hir, op, args))),
+            Callee::Operation { op, .. } => (
+                "t",
+                Rhs::call(perform_call(self.ctx.hir, self.ctx.effects, op, args)),
+            ),
             // 状態ありの最初の矢印は row が空の部分適用なので、関数と同じく最後の矢印の `mask` を使う
             Callee::Continuation { k, arity: _ } => {
                 let mask = self.mask(id, args.len() - 1);
@@ -1041,7 +1042,7 @@ impl FnLowering<'_> {
             (SourceKind::Return, ret.range),
         );
         let call = Call::Handle {
-            effect: effect_index(self.ctx.hir, effect),
+            effect: self.ctx.effects.of(effect),
             init: init_atom,
             body: handled_closure,
             clauses: closures,
@@ -1351,7 +1352,7 @@ impl FnLowering<'_> {
     fn var_scope(&mut self, id: ExprId, var: HirVar, init: ExprId, scope: ExprId) -> Atom {
         // 初期値は範囲の外で、範囲を持ち上げる前に評価する
         let init_atom = self.atom(init);
-        let (store, hir) = (self.ctx.store, self.ctx.hir);
+        let store = self.ctx.store;
         // 初期値の型は instance の代入をかけた変数の型である
         let var_ty = self.ty(init);
         let state = self.typed(var_ty);
@@ -1388,7 +1389,7 @@ impl FnLowering<'_> {
             .collect();
         let ret = self.var_return(format!("{prefix}$return"), class, scope_ret, state, result);
         let call = Call::Handle {
-            effect: effect_index(hir, self.ctx.body.vars[var].effect),
+            effect: self.ctx.effects.of(self.ctx.body.vars[var].effect),
             init: init_atom,
             body,
             clauses,
@@ -1541,7 +1542,7 @@ impl FnLowering<'_> {
             "a use of a variable has no recorded mask"
         );
         let effect = self.ctx.body.vars[var].effect;
-        let call = var_perform_call(self.ctx.hir, effect, op, args);
+        let call = var_perform_call(self.ctx.effects, effect, op, args);
         self.bind("t", result.0, result.1, Rhs::call(call))
     }
 

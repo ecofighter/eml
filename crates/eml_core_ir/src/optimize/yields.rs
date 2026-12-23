@@ -19,35 +19,42 @@ fn kept_marks(program: &Program) -> FxHashSet<FnIdx> {
         if wrapper(function).is_some() && values.contains(&idx) {
             keep.insert(idx);
         }
-        let known = known_closures(function);
-        let target = |atom: Atom| match atom {
-            Atom::Fn(target) => Some(target),
-            Atom::Var(var) => known.get(&var).map(|closure| closure.function),
-            _ => None,
-        };
-        for stmt in function.blocks.iter().flat_map(|block| &block.stmts) {
-            if let StmtKind::Let {
-                var: _,
-                rhs:
-                    Rhs::Call {
-                        call:
-                            Call::Handle {
-                                effect: _,
-                                init: _,
-                                body,
-                                clauses,
-                                ret,
-                            },
-                        mask: _,
-                    },
-            } = &stmt.kind
-            {
-                let atoms = std::iter::once(*body).chain(clauses.iter().copied());
-                keep.extend(atoms.chain([*ret]).filter_map(target));
-            }
-        }
+        handled(function, |target| {
+            keep.insert(target);
+        });
     }
     keep
+}
+
+/// `function`の中の`handle`が本体、節、`return`の節として使う関数。
+pub(super) fn handled(function: &CoreFn, mut f: impl FnMut(FnIdx)) {
+    let known = known_closures(function);
+    let target = |atom: Atom| match atom {
+        Atom::Fn(target) => Some(target),
+        Atom::Var(var) => known.get(&var).map(|closure| closure.function),
+        _ => None,
+    };
+    for stmt in function.blocks.iter().flat_map(|block| &block.stmts) {
+        if let StmtKind::Let {
+            var: _,
+            rhs:
+                Rhs::Call {
+                    call:
+                        Call::Handle {
+                            effect: _,
+                            init: _,
+                            body,
+                            clauses,
+                            ret,
+                        },
+                    mask: _,
+                },
+        } = &stmt.kind
+        {
+            let atoms = std::iter::once(*body).chain(clauses.iter().copied());
+            atoms.chain([*ret]).filter_map(target).for_each(&mut f);
+        }
+    }
 }
 
 /// 値として使われる関数。`closure f(..)` と `&f` の関数で、直接の呼び出しの呼ぶ相手は含めない。
@@ -68,6 +75,15 @@ fn value_references(program: &Program) -> FxHashSet<FnIdx> {
 /// 関数は translate の印のままにする (`kept_marks`)。印は立つ方へだけ動くので、呼ばれる側が立つたびに呼ぶ側を見直せば、関数と呼び出しの
 /// 数に比例する手間で済む。
 pub(crate) fn recompute_yields(program: &mut Program) {
+    let yields = fixpoint(program);
+    for (function, yields) in program.functions.iter_mut().zip(yields) {
+        function.yields = yields;
+    }
+}
+
+/// 付け直した後の、関数ごとの印。handlerへの特殊化は、回ごとに変わった所だけを付け直す(`handlers::Graph`)ので、
+/// debugビルドでは回ごとにそれを全体の付け直しと比べる。
+pub(super) fn fixpoint(program: &Program) -> Vec<bool> {
     let keep = kept_marks(program);
     let count = program.functions.len();
     let mut yields = vec![false; count];
@@ -99,13 +115,11 @@ pub(crate) fn recompute_yields(program: &mut Program) {
             }
         }
     }
-    for (function, yields) in program.functions.iter_mut().zip(yields) {
-        function.yields = yields;
-    }
+    yields
 }
 
 /// 呼ぶ相手を見ずに分かる yield の地点を持つか。
-fn yields_locally(function: &CoreFn) -> bool {
+pub(super) fn yields_locally(function: &CoreFn) -> bool {
     function
         .blocks
         .iter()

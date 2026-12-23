@@ -291,7 +291,7 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
     );
     let result = own.info(copies.tuples);
     copies.table.returns.insert(index, own);
-    let touching = copies.touching[&shape.effect].as_slice();
+    let touching = copies.touching.of(shape.effect);
     let tuples = copies.tuples;
     let mut code = CoreFn {
         name: copies.name(function, shape),
@@ -456,7 +456,7 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
                 }
                 // H に触れない関数は経路の外なので、呼び出しをそのまま残す (`path`)
                 Call::Direct(target, args)
-                    if program.function(*target).yields && touching[target.0 as usize] =>
+                    if program.function(*target).yields && touching.contains(*target) =>
                 {
                     debug_assert!(mask.is_empty(), "a path has no masked call");
                     let callee = returned(copies.table, *target, program, None);

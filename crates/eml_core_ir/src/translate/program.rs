@@ -12,6 +12,8 @@ use eml_hir::{
 use eml_types::{
     CArg, CResult, CShape, TypeId, TypeKind, TypeStore, TypedProgram, VarClass, VarType,
 };
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{Call, CoreFn, Rhs, StmtKind, TermKind};
@@ -82,6 +84,8 @@ enum LayoutKey {
 /// 変換の途中で、ラムダと包む関数などを足していく関数の表。番号を先に取り、中身は変換が終わってから入れる。
 pub(super) struct ProgramBuilder {
     pub(super) functions: Vec<Option<CoreFn>>,
+    /// エフェクトの番号の表。
+    pub(super) effects: EffectIndex,
     arities: Vec<usize>,
     pub(super) strings: Interner,
     /// `Loc.file` が引く表示用のパス (`Program.files`)。
@@ -114,7 +118,11 @@ pub(super) struct ProgramBuilder {
 }
 
 impl ProgramBuilder {
-    pub(super) fn new(typed: &TypedProgram, struct_types: StructTypes) -> ProgramBuilder {
+    pub(super) fn new(
+        hir: &HirProgram,
+        typed: &TypedProgram,
+        struct_types: StructTypes,
+    ) -> ProgramBuilder {
         #[expect(
             clippy::disallowed_methods,
             reason = "IDを鍵にした表に集めるだけで、回る順は結果に届かない"
@@ -129,6 +137,7 @@ impl ProgramBuilder {
             .collect();
         ProgramBuilder {
             functions: Vec::new(),
+            effects: EffectIndex::new(hir),
             arities: Vec::new(),
             strings: Interner::default(),
             files: Interner::default(),
@@ -538,12 +547,13 @@ impl ProgramBuilder {
             .collect();
         let result = self.var_info("t", hir, types, result_type);
         let std = hir.modules[op.module].origin.is_builtin();
+        let effects = self.effects.clone();
         let function = self.simple(
             name.clone(),
             true,
             std,
             params,
-            |args| Rhs::call(perform_call(hir, op, args)),
+            |args| Rhs::call(perform_call(hir, &effects, op, args)),
             result,
         );
         self.wrappers.insert(name, function);
@@ -1128,11 +1138,39 @@ fn core_effects(hir: &HirProgram) -> impl Iterator<Item = (EffectId, &EffectDef)
     hir.effects()
 }
 
-/// エフェクトの番号は、`core_effects` の中の位置である。
-pub(super) fn effect_index(hir: &HirProgram, effect: EffectId) -> u32 {
-    core_effects(hir)
-        .position(|(id, _)| id == effect)
-        .expect("every effect is in the program") as u32
+/// エフェクトの番号の表。番号は`core_effects`の中の位置で、モジュールの最初のエフェクトの番号にモジュールの中の位置を
+/// 足して引く。参照のたびに`core_effects`を数えると、エフェクトの数と参照の数の積の手間になるためである。
+#[derive(Clone)]
+pub(super) struct EffectIndex {
+    /// モジュールごとの、最初のエフェクトの番号。包む関数を作るたびに写すので、共有する。
+    base: Rc<[u32]>,
+}
+
+impl EffectIndex {
+    pub(super) fn new(hir: &HirProgram) -> EffectIndex {
+        let mut next = 0;
+        let base = hir
+            .modules
+            .iter()
+            .map(|(_, module)| {
+                let first = next;
+                next += module.items.effects.len() as u32;
+                first
+            })
+            .collect();
+        let index = EffectIndex { base };
+        debug_assert!(
+            core_effects(hir)
+                .enumerate()
+                .all(|(position, (effect, _))| index.of(effect) == position as u32),
+            "the effect numbers follow `core_effects`"
+        );
+        index
+    }
+
+    pub(super) fn of(&self, effect: EffectId) -> u32 {
+        self.base[u32::from(effect.module.into_raw()) as usize] + u32::from(effect.local.into_raw())
+    }
 }
 
 /// Core IR の関数とエフェクトの名前。テキストの形は関数とエフェクトを名前で引くので、エントリ以外のモジュールの名前には
@@ -1206,8 +1244,13 @@ pub(super) fn wrapper_base(hir: &HirProgram, item: ValueItem) -> String {
     }
 }
 
-/// 操作の呼び出し。操作の番号は、エフェクトの宣言の中の順番である。
-pub(super) fn perform_call(hir: &HirProgram, op: OperationId, args: Vec<Atom>) -> Call {
+/// 操作の呼び出し。操作の番号は、エフェクトの宣言の中の順番である。`effects`はエフェクトの番号の表である。
+pub(super) fn perform_call(
+    hir: &HirProgram,
+    effects: &EffectIndex,
+    op: OperationId,
+    args: Vec<Atom>,
+) -> Call {
     let effect = hir[op].effect;
     let index = hir[effect]
         .operations
@@ -1215,7 +1258,7 @@ pub(super) fn perform_call(hir: &HirProgram, op: OperationId, args: Vec<Atom>) -
         .position(|&other| other == op)
         .expect("an operation belongs to its effect");
     Call::Perform {
-        effect: effect_index(hir, effect),
+        effect: effects.of(effect),
         op: index as u32,
         resumable: hir[op].multiplicity != OpMultiplicity::Never,
         args,
@@ -1265,20 +1308,20 @@ impl VarOp {
 
 /// `var` のエフェクト `effect` の操作 `op` の呼び出し。どの操作も再開する。
 pub(super) fn var_perform_call(
-    hir: &HirProgram,
+    effects: &EffectIndex,
     effect: EffectId,
     op: VarOp,
     args: Vec<Atom>,
 ) -> Call {
     Call::Perform {
-        effect: effect_index(hir, effect),
+        effect: effects.of(effect),
         op: op.index(),
         resumable: true,
         args,
     }
 }
 
-/// エフェクトの表。`effect_index` と同じ順に並べる。操作の Repr は操作のスキームの型から決め、型変数は `repr` が
+/// エフェクトの表。`EffectIndex` と同じ順に並べる。操作の Repr は操作のスキームの型から決め、型変数は `repr` が
 /// `tobj` にする (docs/spec/lir.md の「エフェクトの位置」)。`var` のエフェクトの操作は、変数の宣言の中の型から決める。
 pub(super) fn effect_table(
     hir: &HirProgram,

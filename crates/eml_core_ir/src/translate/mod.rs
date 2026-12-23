@@ -38,7 +38,8 @@ use instances::{InstanceKind, Part, Target, function_base, wrapper_name};
 use names::NameTable;
 use pattern::{Known, MatchCtx, OccId, Occs, Path, Scrutinee, destructures};
 use program::{
-    EntryAfter, EntryCall, ProgramBuilder, ShowTarget, Shown, effect_table, recursive_types,
+    EffectIndex, EntryAfter, EntryCall, ProgramBuilder, ShowTarget, Shown, effect_table,
+    recursive_types,
 };
 use types::{StructTypes, mark, split_arrows};
 
@@ -341,7 +342,8 @@ pub(crate) fn translate(
 ) -> Program {
     let mut instances = instances::collect(hir, typed, entry);
     let struct_types = StructTypes::new(hir, typed, &mut instances.store, recursive_types(hir));
-    let mut builder = ProgramBuilder::new(typed, struct_types);
+    let mut builder = ProgramBuilder::new(hir, typed, struct_types);
+    let effects = builder.effects.clone();
     let store = &instances.store;
     let indices: Vec<FnIdx> = instances
         .list
@@ -422,6 +424,7 @@ pub(crate) fn translate(
         let function_name = function_base(hir, &instances.names, id);
         let ctx = BodyCtx {
             hir,
+            effects: &effects,
             body,
             store,
             types,
@@ -619,6 +622,8 @@ fn body_range(body: &Body) -> TextRange {
 #[derive(Clone, Copy)]
 struct BodyCtx<'a> {
     hir: &'a HirProgram,
+    /// エフェクトの番号の表。
+    effects: &'a EffectIndex,
     body: &'a Body,
     /// 型の表。型検査の表に、単相化の代入の結果を足したもの。本体の変換は読むだけである。
     store: &'a TypeStore,
