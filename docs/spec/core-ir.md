@@ -650,7 +650,7 @@ Core IRのテキストは`eml_core_ir::text::write`が書き、`eml_core_ir::tex
 - verifier はデバッグビルドだけでかけ、誤りはパスの名前を付けて報告する。translate と `optimize` の後は変換の段を、EP の後は EP の段をかけ (下の「verifier」)、誤りを `internal error: invalid Core IR after {pass}: {error}` と報告する。`to_lir` の直後には別の検査を置かない。`to_lir` の出力は EP の段の検査を通った IR を写しただけで、`passes_until` のエントリの検査がすぐに同じことを確かめるためである
 - どのパスの後でも、ブロックの列は構造の規則を満たす。パスの間で古くなる索引やキャッシュは IR に持たせない
 - 後のパスの置き場所: 呼び出しを作るか行き先を変えるパス (インライン化、evidence passing など) は、Core IR の上で translate と box の挿入の間に置く。Core IR は `tail`、`box`、`unbox` を持たないので、こうしたパスはそれらを出さない。box の挿入がプログラム全体の ABI と変換を1か所で決め、縮約が末尾呼び出しを作るためである
-- 再帰の深さ: 2つのIRのパス、verifier、テキストの表示と読み込み、`Drop`、`Clone`、`Debug`のどれも、プログラムの大きさに比例してRustのスタックを使わない。残るのは、変換がHIRの式の入れ子をたどる分 (E0013が抑える) と、決定木のパターンの大きさの分 ([実装の現在地](../implementation/status.md)の「コンパイルの時間と深さ」) だけである
+- 再帰の深さ: 2つのIRのパス、verifier、テキストの表示と読み込み、`Drop`、`Clone`、`Debug`のどれも、プログラムの大きさに比例してRustのスタックを使わない。変換が再帰するのは、HIRの入れ子(E0013が抑える)と構造体の深さ(`MAX_STRUCT_DEPTH`)と、[実装の現在地](../implementation/status.md)の「コンパイルの時間と深さ」に挙げた残りの再帰である。規則は[コンパイラの構成](../implementation/architecture.md)の「再帰してよいデータ」にある
 
 ### 最適化
 

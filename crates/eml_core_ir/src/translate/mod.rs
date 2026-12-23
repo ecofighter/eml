@@ -36,7 +36,7 @@ use crate::builder::{FnBuilder, Label};
 use expr::{ExternTarget, SplitPath, extern_target};
 use instances::{InstanceKind, Part, Target, function_base, wrapper_name};
 use names::NameTable;
-use pattern::{Known, MatchCtx, Occ, Path, Scrutinee, destructures};
+use pattern::{Known, MatchCtx, OccId, Occs, Path, Scrutinee, destructures};
 use program::{
     EntryAfter, EntryCall, ProgramBuilder, ShowTarget, Shown, effect_table, recursive_types,
 };
@@ -827,6 +827,8 @@ struct FnLowering<'a> {
     shared: FxHashSet<VarId>,
     /// 決定木を出している道 (`pattern.rs`の`Path`)。
     path: Path,
+    /// この関数の値の出現 (`pattern.rs`の`Occs`)。
+    occs: Occs,
     /// 持ち上げたガードの関数と、その捕まえる変数。ガードの節点は木の葉の数だけ出うるが、関数は1つである
     /// (docs/spec/core-ir.mdの「変換の規則」)。
     guards: FxHashMap<ExprId, (FnIdx, Vec<LocalId>)>,
@@ -848,6 +850,7 @@ impl<'a> FnLowering<'a> {
             splits: Vec::new(),
             shared: FxHashSet::default(),
             path: Path::default(),
+            occs: Occs::default(),
             guards: FxHashMap::default(),
         }
     }
@@ -909,7 +912,8 @@ impl<'a> FnLowering<'a> {
             self.locals.insert(local, closure);
         }
         for (pat, var, repr, mark) in destructured {
-            self.destructure(pat, Scrutinee::Occ(Occ::Atom(Atom::Var(var)), repr, mark));
+            let occ = self.occs.atom(Atom::Var(var));
+            self.destructure(pat, Scrutinee::Occ(occ, repr, mark));
         }
         self.tail_expr(root, Exit::Return);
         let (ret, ret_mark) = ret;
@@ -1080,7 +1084,10 @@ impl<'a> FnLowering<'a> {
                     self.stmts(stmts);
                     match tail {
                         Some(tail) => self.tail_expr(*tail, exit),
-                        None => self.deliver(exit, Occ::Atom(Atom::Unit)),
+                        None => {
+                            let unit = self.occs.atom(Atom::Unit);
+                            self.deliver(exit, unit);
+                        }
                     }
                 }
             },
@@ -1120,7 +1127,7 @@ impl<'a> FnLowering<'a> {
     }
 
     /// 値を `exit` に渡す。`return` と続きのラベルには値を作って渡し、文脈には出現のまま渡す。
-    fn deliver(&mut self, exit: Exit, value: Occ) {
+    fn deliver(&mut self, exit: Exit, value: OccId) {
         match exit {
             Exit::Return => {
                 let value = self.materialize(value);
@@ -1135,16 +1142,16 @@ impl<'a> FnLowering<'a> {
     }
 
     /// 文脈に値を渡す。値が分かれば行き先へ直接向かい、分からなければ値の分からない枝の終わりとして扱う。
-    fn select(&mut self, ctx: CtxId, value: Occ) {
+    fn select(&mut self, ctx: CtxId, value: OccId) {
         match &self.contexts[ctx.0] {
             &Ctx::Bool {
                 on_true,
                 on_false,
                 unknown,
-            } => match value {
-                Occ::Atom(Atom::Tag(TRUE)) => self.builder.jump(on_true, Vec::new()),
-                Occ::Atom(Atom::Tag(FALSE)) => self.builder.jump(on_false, Vec::new()),
-                value => {
+            } => match self.occs.as_atom(value) {
+                Some(Atom::Tag(TRUE)) => self.builder.jump(on_true, Vec::new()),
+                Some(Atom::Tag(FALSE)) => self.builder.jump(on_false, Vec::new()),
+                _ => {
                     let value = self.materialize(value);
                     self.builder.jump(unknown, vec![value]);
                 }
@@ -1188,7 +1195,10 @@ impl<'a> FnLowering<'a> {
             match else_branch {
                 Some(else_branch) => self.tail_expr(else_branch, exit),
                 // `else` のない `if` の値は `()` である
-                None => self.deliver(exit, Occ::Atom(Atom::Unit)),
+                None => {
+                    let unit = self.occs.atom(Atom::Unit);
+                    self.deliver(exit, unit);
+                }
             }
         }
     }

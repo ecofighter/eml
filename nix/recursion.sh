@@ -43,20 +43,16 @@ eml_lir::verify
 drop eml_types::shape::ShapeTy
 drop eml_types::shape::ShapeRow
 drop eml_types::shape::Shape
-drop eml_core_ir::translate::pattern::Decision
 drop eml_core_ir::translate::pattern::Occ'
 
 # 循環の要素ごとに`<関数の道> <印>`。印はE0013、const:<NAME>、openのどれか
 ROWS=$(
   cat <<'EOF'
-<eml_core_ir::translate::FnLowering>::along open
 <eml_core_ir::translate::FnLowering>::atom E0013
 <eml_core_ir::translate::FnLowering>::atom_here E0013
 <eml_core_ir::translate::FnLowering>::block_value E0013
 <eml_core_ir::translate::FnLowering>::branch E0013
 <eml_core_ir::translate::FnLowering>::call E0013
-<eml_core_ir::translate::FnLowering>::compare_literals open
-<eml_core_ir::translate::FnLowering>::decide open
 <eml_core_ir::translate::FnLowering>::deliver E0013
 <eml_core_ir::translate::FnLowering>::destructure E0013
 <eml_core_ir::translate::FnLowering>::destructure_here E0013
@@ -64,8 +60,6 @@ ROWS=$(
 <eml_core_ir::translate::FnLowering>::field_value E0013
 <eml_core_ir::translate::FnLowering>::guard_function E0013
 <eml_core_ir::translate::FnLowering>::guard_node E0013
-<eml_core_ir::translate::FnLowering>::guarded open
-<eml_core_ir::translate::FnLowering>::guards open
 <eml_core_ir::translate::FnLowering>::handle_value E0013
 <eml_core_ir::translate::FnLowering>::index E0013
 <eml_core_ir::translate::FnLowering>::interpolation_value E0013
@@ -82,11 +76,9 @@ ROWS=$(
 <eml_core_ir::translate::FnLowering>::scrutinize E0013
 <eml_core_ir::translate::FnLowering>::select E0013
 <eml_core_ir::translate::FnLowering>::select_arm E0013
-<eml_core_ir::translate::FnLowering>::single open
 <eml_core_ir::translate::FnLowering>::split_path E0013
 <eml_core_ir::translate::FnLowering>::split_reads E0013
 <eml_core_ir::translate::FnLowering>::stmts E0013
-<eml_core_ir::translate::FnLowering>::switch_constructors open
 <eml_core_ir::translate::FnLowering>::tail_expr E0013
 <eml_core_ir::translate::FnLowering>::tail_expr_here E0013
 <eml_core_ir::translate::FnLowering>::through_continuation E0013
@@ -96,8 +88,6 @@ ROWS=$(
 <eml_core_ir::translate::names::Hasher>::children open
 <eml_core_ir::translate::names::Hasher>::hash open
 <eml_core_ir::translate::names::Hasher>::row open
-<eml_core_ir::translate::pattern::Occ as <[_]>::to_vec_in::ConvertVec>::to_vec open
-<eml_core_ir::translate::pattern::Occ as core::clone::Clone>::clone open
 <eml_core_ir::translate::program::ProgramBuilder>::repr const:MAX_STRUCT_DEPTH
 <eml_core_ir::translate::program::ProgramBuilder>::struct_repr const:MAX_STRUCT_DEPTH
 <eml_hir::hir::Body>::collect_bindings E0013
@@ -319,8 +309,6 @@ ROWS=$(
 <eml_types::usage::Usage>::pattern E0013
 <eml_types::usage::Usage>::update E0013
 <eml_types::usage::Usage>::var open
-drop eml_core_ir::translate::pattern::Decision open
-drop eml_core_ir::translate::pattern::Occ open
 drop eml_hir::lower::expr::PatTree E0013
 drop eml_hir::lower::ops::Tree E0013
 drop eml_types::exhaustive::Pat E0013

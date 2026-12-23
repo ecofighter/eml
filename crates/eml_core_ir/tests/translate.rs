@@ -5204,3 +5204,119 @@ fn an_instance_method_name_does_not_depend_on_the_rest_of_the_program() {
     ]
     "#);
 }
+
+#[test]
+fn a_wildcard_row_enters_every_case_and_the_default() {
+    // 最初の欄がワイルドカードの行は、`A`と`B`の場合にも`default`にも入る。行を写さずに共有しても、どの場合でも
+    // 同じ行列になる (docs/spec/core-ir.mdの「変換の規則」)
+    let text = "data T = | A Int | B Int | C\n\nf : T -> Int -> Int\nf t n = match (t, n) with\n  | (A x, 0) -> x\n  | (B y, 1) -> y\n  | (_, k) -> k\n\nmain : Unit -> <IO> Unit\nmain () = println (show (f C 2))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
+    fn f(t.0: tobj, n.1: int) -> int {
+      switch t.0 T { #0(x.2: int) -> b1, #1(y.3: int) -> b2, _ -> b3 }
+    b1:
+      switch n.1 { 0 -> b4, _ -> b5 }
+    b2:
+      switch n.1 { 1 -> b6, _ -> b7 }
+    b3:
+      return n.1
+    b4:
+      return x.2
+    b5:
+      return n.1
+    b6:
+      return y.3
+    b7:
+      return n.1
+    }
+    ");
+}
+
+#[test]
+fn an_or_pattern_inside_a_specialized_column_splits_its_row() {
+    // `Some`で特殊化した欄のorパターンは、その欄を選んだ所で選択肢ごとの行に開く
+    let text = "f : Option (Option Int) -> Int\nf o = match o with\n  | Some (Some 1 | None) -> 1\n  | Some (Some k) -> k\n  | None -> 0\n\nmain : Unit -> <IO> Unit\nmain () = println (show (f None))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
+    fn f(o.0: tobj) -> int {
+      switch o.0 core.Prelude.Option { #0 -> b1, #1(x.1: tobj) -> b2 }
+    b1:
+      return 0
+    b2:
+      switch x.1 core.Prelude.Option { #0 -> b3, #1(k.2: int) -> b4 }
+    b3:
+      jump b7()
+    b4:
+      switch k.2 { 1 -> b5, _ -> b6 }
+    b5:
+      jump b7()
+    b6:
+      return k.2
+    b7:
+      return 1
+    }
+    ");
+}
+
+#[test]
+fn a_column_that_is_never_chosen_binds_its_names_at_the_leaf() {
+    // 1つ目と3つ目の欄は値を調べないので選ばれず、その名前は葉で欄の出現に結ぶ
+    let text = "f : (Int, Bool, Int) -> <Panic> Int\nf t = match t with\n  | (a, True, c) -> a + c\n  | (a, False, _) -> a\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f (1, True, 2)))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @r#"
+    fn f(t.0: (,,){int, enum, int}) -> int {
+      unpack t.0 (,,) #0(a.1: int, x.2: enum, c.3: int)
+      switch x.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      return a.1
+    b2:
+      let t.4: int = extern "core.Prelude.Num Int.+"(a.1, c.3)
+      return t.4
+    }
+    "#);
+}
+
+#[test]
+fn a_chain_of_guards_inside_a_case() {
+    // `Some`の場合の中で、ガードの節点が順に続き、最後の偽の辺は下の行の決定木へ進む
+    let text = "f : Option Int -> <Panic> Int\nf o = match o with\n  | Some n when n > 10 -> 1\n  | Some n when n > 5 -> 2\n  | Some n when n > 0 -> 3\n  | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f (Some 7)))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
+    fn f(o.0: tobj) -> int {
+      switch o.0 core.Prelude.Option { #1(n.1: int) -> b1, _ -> b2 }
+    b1:
+      let c.2: enum = call f$guard0(n.1)
+      switch c.2 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b2:
+      jump b9()
+    b3:
+      let c.3: enum = call f$guard1(n.1)
+      switch c.3 core.Prelude.Bool { #0 -> b5, #1 -> b6 }
+    b4:
+      return 1
+    b5:
+      let c.4: enum = call f$guard2(n.1)
+      switch c.4 core.Prelude.Bool { #0 -> b7, #1 -> b8 }
+    b6:
+      return 2
+    b7:
+      jump b9()
+    b8:
+      return 3
+    b9:
+      return 0
+    }
+    ");
+}
+
+#[test]
+fn a_switch_follows_the_specialization_of_a_known_constructor() {
+    // タプルのリテラルは頭の分かる出現なので、その場で特殊化する。分からない1つ目の要素は`switch`で調べ、分かる
+    // 2つ目の要素は調べずに場合を選ぶ
+    let text = "f : Option Int -> Int\nf o = match (o, 1) with\n  | (Some k, 1) -> k\n  | (None, _) -> 0\n  | _ -> 2\n\nmain : Unit -> <IO> Unit\nmain () = println (show (f None))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
+    fn f(o.0: tobj) -> int {
+      switch o.0 core.Prelude.Option { #0 -> b1, #1(k.1: int) -> b2 }
+    b1:
+      return 0
+    b2:
+      return k.1
+    }
+    ");
+}
