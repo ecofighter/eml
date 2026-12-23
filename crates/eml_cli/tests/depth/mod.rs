@@ -191,6 +191,8 @@ flat_forms! {
     call_chain_rec => Case { small: 4_096, ..Case::flat(flat::call_chain_rec) },
     // devの1つの場合が2,048で1秒を超える
     dup_chain => Case { small: 1_024, row: Some("cat_dup_chain"), ..Case::flat(flat::dup_chain) },
+    long_char_escapes => Case { expected: Outcome::Diagnostics(&["E0016"]), ..Case::flat(flat::long_char_escapes) },
+    long_u8_suffix => Case { expected: Outcome::Diagnostics(&["E0007"]), ..Case::flat(flat::long_u8_suffix) },
     // 守りの大きさは`MAX_LIST`を超える
     tuple_wide_limit => Case { small: 16_384, guard: Some((Outcome::Limit(Limit::Lir), Via::Session)), ..Case::flat(flat::tuple_wide_limit) },
 }

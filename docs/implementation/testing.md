@@ -749,6 +749,8 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 | 閉包を持つ箱を次の関数と`f0`へ渡す関数の鎖 | `flat::fuse_backref` | 通る(普段の実行は1,024) | 通る(守りの大きさは65,536) | | `cat_fuse_backref` | `Fuser::fuse_from`、`Fuser::refer` |
 | 次の関数を呼ぶだけの関数の鎖 | `flat::call_chain`、`flat::call_chain_rec` | 通る(普段の実行は4,096) | 通る | | `cat_call_chain` | `inline::shallow` |
 | 前の関数を2回呼び、1つ目の結果を捨てる関数の鎖 | `flat::dup_chain` | 通る(普段の実行は1,024) | 通る | | `cat_dup_chain` | `origins::live` |
+| 文字のリテラルに並ぶエスケープ | `flat::long_char_escapes` | E0016の診断 | E0016の診断 | | | 字句解析の状態の関数の再帰(`state_machine_codegen`) |
+| 整数のリテラルに並ぶ接尾辞`u8` | `flat::long_u8_suffix` | E0007の診断 | E0007の診断 | | | `number_kind`と字句解析の状態の関数の再帰 |
 | 括弧の入れ子 | `nest::parens` | | | 253 | | |
 | 演算子の列 | `nest::operators` | | | 253 | | |
 | ブロックの入れ子 | `nest::blocks` | | | 253 | | |

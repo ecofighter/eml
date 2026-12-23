@@ -173,41 +173,6 @@ ROWS=$(
 <eml_syntax::grammar::patterns::as_pat as core::ops::function::FnOnce>::call_once E0013
 <eml_syntax::grammar::patterns::cpat as core::ops::function::FnOnce>::call_once E0013
 <eml_syntax::grammar::patterns::pattern_inner as core::ops::function::FnOnce>::call_once E0013
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state0 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state1 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state10 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state11 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state12 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state13 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state14 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state15 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state16 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state17 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state18 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state19 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state2 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state20 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state21 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state22 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state23 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state24 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state25 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state26 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state27 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state28 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state29 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state3 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state30 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state31 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state32 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state33 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state34 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state4 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state5 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state6 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state7 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state8 open
-<eml_syntax::lexer::Raw as logos::Logos>::lex::state9 open
 <eml_syntax::parser::Parser>::measure E0013
 <eml_types::carry::Carrying>::expr open
 <eml_types::carry::Carrying>::function E0013
@@ -379,7 +344,6 @@ eml_syntax::grammar::types::type_ E0013
 eml_syntax::grammar::types::type_atom E0013
 eml_syntax::grammar::types::type_in E0013
 eml_syntax::grammar::types::type_in_inner E0013
-eml_syntax::lexer::number_kind open
 eml_types::check::has_error E0013
 eml_types::check::query::walk open
 eml_types::check::query::walk_row open

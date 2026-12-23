@@ -76,6 +76,22 @@ fn chain(n: usize, first: &str, effects: &str) -> Source {
     program(text)
 }
 
+/// 1つの文字のリテラルに`n`個のエスケープを並べる。1つのトークンの字句解析が、長さに比例して深くならないことを見る。
+pub fn long_char_escapes(n: usize) -> Source {
+    program(format!(
+        "x : Char\nx = '{}'\n\nmain : Unit -> <IO> Unit\nmain () = println \"hello\"\n",
+        "\\n".repeat(n)
+    ))
+}
+
+/// 整数のリテラルに`n`個の接尾辞`u8`を並べる。字句解析は接尾辞の数だけ深くならない。
+pub fn long_u8_suffix(n: usize) -> Source {
+    program(format!(
+        "x : Int\nx = 1{}\n\nmain : Unit -> <IO> Unit\nmain () = println \"hello\"\n",
+        "u8".repeat(n)
+    ))
+}
+
 pub fn list_literal(n: usize) -> Source {
     let elements: Vec<String> = (0..n).map(|i| i.to_string()).collect();
     program(format!(

@@ -45,7 +45,9 @@ insta = "1.49"
 la-arena = "0.3"
 libc = "0.2"
 libloading = "0.9"
-logos = "0.16"
+# 字句解析を1つのループの状態機械にする。既定の生成は状態の関数が互いを呼び合い、深さがトークンの長さに比例する
+# (docs/implementation/architecture.mdの「`eml_syntax` の内部構成」)
+logos = { version = "0.16", features = ["state_machine_codegen"] }
 # 組んだアプリのobjectをテストが読む。読むのに要る部分だけを有効にする
 object = { version = "0.40", default-features = false, features = ["read", "std"] }
 # AppKitのbackend (eml_guiのnative) が使う部分だけを有効にする
