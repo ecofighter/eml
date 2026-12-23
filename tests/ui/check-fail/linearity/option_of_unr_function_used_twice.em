@@ -1,5 +1,5 @@
--- `Some g` を束縛した `o` を2回使い、どちらも `Option (once ...)` の位置に渡せる。`o` を読むたびに
--- 引数の矢印が広がる (docs/spec/types.md の「値を読む式の矢印の線形性」)。
+-- E3002: 読む式は型構成子の引数の中の矢印を広げない。`once`の位置に渡すと`Some g`の要素の矢印が`Lin`に決まり、
+-- `o`は2回使えない (docs/spec/types.mdの「値を読む式の矢印の線形性」)。
 data Option a =
   | None
   | Some a

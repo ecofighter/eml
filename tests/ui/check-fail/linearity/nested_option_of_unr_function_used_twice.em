@@ -1,5 +1,5 @@
--- E3002: 読む式で広がるのは1段だけである。`Option (Option (once ...))` のように2段目より深い位置の矢印は広がらないので、
--- 2回使った値を渡すと誤りになる (docs/spec/types.md の「値を読む式の矢印の線形性」)。
+-- E3002: 読む式が広げるのは、読んだ型自身の一番外の矢印だけである。`Option (Option (once ...))`の中の矢印は広がらないので、
+-- 2回使った値を渡すと誤りになる (docs/spec/types.mdの「値を読む式の矢印の線形性」)。
 run_all : Option (Option (once Int -> Int)) -> Int
 run_all xs =
   match xs with

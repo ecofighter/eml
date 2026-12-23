@@ -1089,3 +1089,40 @@ fn a_solving_variable_is_lowered_by_a_binding() {
     assert_eq!(escapes.len(), 1);
     assert_eq!(escapes[0].token, Token::Rigid(rigid));
 }
+
+#[test]
+fn a_read_of_a_tuple_of_functions_allocates_no_node() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let elements = (0..1_000)
+        .map(|_| table.function(table.int, Row::pure(), table.int))
+        .collect();
+    let tuple = table.tuple(elements);
+    let before = table.shapes.len();
+    assert_eq!(table.widen_outer_lin(tuple), tuple);
+    assert_eq!(table.widen_outer_lin(tuple), tuple);
+    assert_eq!(table.shapes.len(), before);
+}
+
+#[test]
+fn a_read_of_a_function_widens_its_own_arrow() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let f = table.function(table.int, Row::pure(), table.int);
+    let widened = table.widen_outer_lin(f);
+    assert_ne!(widened, f);
+    assert!(matches!(
+        table.shape(widened),
+        TyShape::Fn {
+            lin: ArrowLin::Var(_),
+            ..
+        }
+    ));
+    let once = table.function_with(
+        table.int,
+        ArrowLin::Known(Linearity::Lin),
+        Row::pure(),
+        table.int,
+    );
+    assert_eq!(table.widen_outer_lin(once), once);
+}

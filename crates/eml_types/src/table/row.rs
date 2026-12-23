@@ -2,7 +2,6 @@ use rustc_hash::FxHashSet;
 
 use super::unify::Unified;
 use super::*;
-use crate::data::Variance;
 
 /// 範囲の外へ出るかを調べる印。`var`の地点のエフェクト、rigidな型の定数 (領域の定数と操作ごとの型変数)、
 /// 操作ごとのrigidなrow変数である。
@@ -512,57 +511,25 @@ impl Table<'_> {
         self.function_with(param, lin, row, ret)
     }
 
-    /// 値を読む式の型で、`Lin` でない矢印を、元の線形性以上の新しい Kind 変数に替える (規則 W)。型構成子の共変の引数と
-    /// 組の要素は1段だけ見る。それより深い位置は、読むたびに型の大きさに比例する写しが要るので広げない
-    /// (docs/spec/types.md の「値を読む式の矢印の線形性」)。
+    /// 値を読む式の型で、型自身の一番外の矢印が`Lin`でなければ、元の線形性以上の新しいKind変数に替える (規則W)。
+    /// 型構成子の引数と組の要素は見ない。読みを型の幅によらない手間で済ませるためである
+    /// (docs/spec/types.mdの「値を読む式の矢印の線形性」)。
     pub fn widen_outer_lin(&mut self, ty: Ty) -> Ty {
         let ty = self.resolve(ty);
-        match self.shape(ty).clone() {
-            TyShape::Con(def, args, rows) => {
-                let variance = self.data_kinds()[def].variance.clone();
-                let widened: Vec<Ty> = args
-                    .iter()
-                    .enumerate()
-                    .map(|(index, &arg)| match variance.get(index) {
-                        Some(Variance::Co) => self.widen_arrow(arg),
-                        _ => arg,
-                    })
-                    .collect();
-                if widened == args {
-                    ty
-                } else {
-                    self.alloc(TyShape::Con(def, widened, rows))
-                }
-            }
-            TyShape::Tuple(elements) => {
-                let widened: Vec<Ty> = elements
-                    .iter()
-                    .map(|&element| self.widen_arrow(element))
-                    .collect();
-                if widened == elements {
-                    ty
-                } else {
-                    self.tuple(widened)
-                }
-            }
-            _ => self.widen_arrow(ty),
-        }
-    }
-
-    fn widen_arrow(&mut self, ty: Ty) -> Ty {
-        let ty = self.resolve(ty);
+        // 形の写しは矢印と分かってから作る。幅の広いタプルを丸ごと写すと、読むたびに幅の手間がかかる
         let TyShape::Fn {
             param,
             lin,
             row,
             ret,
-        } = self.shape(ty).clone()
+        } = self.shape(ty)
         else {
             return ty;
         };
-        if lin == ArrowLin::Known(Linearity::Lin) {
+        if *lin == ArrowLin::Known(Linearity::Lin) {
             return ty;
         }
+        let (param, lin, row, ret) = (*param, *lin, row.clone(), *ret);
         let fresh = self.fresh_arrow_lin();
         self.require_lin(arrow_bound(lin), arrow_bound(fresh));
         self.function_with(param, fresh, row, ret)

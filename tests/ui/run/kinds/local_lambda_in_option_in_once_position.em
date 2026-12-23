@@ -1,5 +1,5 @@
--- `Option` のような共変の型構成子の引数も、読む式で1段だけ広がる。局所のクロージャを `Some` に入れて
--- `Option (once ...)` の位置に渡せる (docs/spec/types.md の「値を読む式の矢印の線形性」)。
+-- 局所のクロージャは、使うたびに`Some`に入れて`Option (once ...)`の位置に渡せる。`g`を読む式で、`g`自身の矢印が
+-- 広がるためである (docs/spec/types.mdの「値を読む式の矢印の線形性」)。
 run_opt : Option (once Unit -> String) -> String
 run_opt o =
   match o with

@@ -284,6 +284,29 @@ fn box_chain(n: usize, back: fn(usize) -> usize) -> Source {
 /// 関数を`main`から使わないので、幅はLIRに届かず、前端の歩きだけを測る。
 const MAIN_OK: &str = "main : Unit -> <IO> Unit\nmain () = println \"ok\"\n";
 
+/// 関数`n`個のタプルを`2n`回読む。読みが要素を広げれば、読みの数と幅の積の大きさの型ができる。`bad`なら最後に
+/// タプルを`Int`として読み、E2001にする。
+fn wide_fn(n: usize, bad: bool) -> Source {
+    let mut text = "f : Int -> Int\nf x = x\n\nmain : Unit -> <IO> Unit\nmain () =\n".to_string();
+    writeln!(text, "  let t = ({})", joined(n, ", ", |_| "f".to_string())).unwrap();
+    for _ in 0..2 * n {
+        text.push_str("  let _ = t\n");
+    }
+    if bad {
+        text.push_str("  let bad : Int = t\n");
+    }
+    text.push_str("  println \"ok\"\n");
+    program(text)
+}
+
+pub fn wide_fn_reads(n: usize) -> Source {
+    wide_fn(n, false)
+}
+
+pub fn wide_fn_reads_err(n: usize) -> Source {
+    wide_fn(n, true)
+}
+
 fn joined(n: usize, separator: &str, element: impl Fn(usize) -> String) -> String {
     (0..n).map(element).collect::<Vec<_>>().join(separator)
 }

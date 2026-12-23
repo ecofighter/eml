@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/option_of_unr_function_used_twice.em
+---
+error[E3002]: `o` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/option_of_unr_function_used_twice.em:17:19
+   |
+16 |   let a = run_opt o
+   |                   - first used here
+17 |   let b = run_opt o
+   |                   ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
