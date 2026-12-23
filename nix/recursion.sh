@@ -59,6 +59,7 @@ ROWS=$(
 <eml_core_ir::translate::FnLowering>::along open
 <eml_core_ir::translate::FnLowering>::atom E0013
 <eml_core_ir::translate::FnLowering>::atom_here E0013
+<eml_core_ir::translate::FnLowering>::block_value E0013
 <eml_core_ir::translate::FnLowering>::branch E0013
 <eml_core_ir::translate::FnLowering>::call E0013
 <eml_core_ir::translate::FnLowering>::compare_literals open
@@ -67,17 +68,24 @@ ROWS=$(
 <eml_core_ir::translate::FnLowering>::destructure E0013
 <eml_core_ir::translate::FnLowering>::destructure_here E0013
 <eml_core_ir::translate::FnLowering>::emit E0013
+<eml_core_ir::translate::FnLowering>::field_value E0013
 <eml_core_ir::translate::FnLowering>::guard_function E0013
 <eml_core_ir::translate::FnLowering>::guard_node E0013
 <eml_core_ir::translate::FnLowering>::guarded open
 <eml_core_ir::translate::FnLowering>::guards open
+<eml_core_ir::translate::FnLowering>::handle_value E0013
 <eml_core_ir::translate::FnLowering>::index E0013
+<eml_core_ir::translate::FnLowering>::interpolation_value E0013
+<eml_core_ir::translate::FnLowering>::lambda_value E0013
 <eml_core_ir::translate::FnLowering>::lift E0013
 <eml_core_ir::translate::FnLowering>::lift_clause E0013
+<eml_core_ir::translate::FnLowering>::list_value E0013
 <eml_core_ir::translate::FnLowering>::lower E0013
+<eml_core_ir::translate::FnLowering>::lower_lifted E0013
 <eml_core_ir::translate::FnLowering>::lower_match E0013
 <eml_core_ir::translate::FnLowering>::materialize_once E0013
 <eml_core_ir::translate::FnLowering>::occurrence E0013
+<eml_core_ir::translate::FnLowering>::record_value E0013
 <eml_core_ir::translate::FnLowering>::scrutinize E0013
 <eml_core_ir::translate::FnLowering>::select E0013
 <eml_core_ir::translate::FnLowering>::select_arm E0013
@@ -89,6 +97,8 @@ ROWS=$(
 <eml_core_ir::translate::FnLowering>::tail_expr E0013
 <eml_core_ir::translate::FnLowering>::tail_expr_here E0013
 <eml_core_ir::translate::FnLowering>::through_continuation E0013
+<eml_core_ir::translate::FnLowering>::tuple_value E0013
+<eml_core_ir::translate::FnLowering>::update_value E0013
 <eml_core_ir::translate::FnLowering>::var_scope open
 <eml_core_ir::translate::names::Hasher>::children open
 <eml_core_ir::translate::names::Hasher>::hash open
@@ -301,14 +311,22 @@ ROWS=$(
 <eml_types::table::export::Exporter>::row open
 <eml_types::table::level::LevelWalk>::row open
 <eml_types::table::level::LevelWalk>::ty open
+<eml_types::usage::Usage>::block E0013
+<eml_types::usage::Usage>::call E0013
 <eml_types::usage::Usage>::closure E0013
 <eml_types::usage::Usage>::expr E0013
 <eml_types::usage::Usage>::expr_kind open
+<eml_types::usage::Usage>::field E0013
 <eml_types::usage::Usage>::guard E0013
+<eml_types::usage::Usage>::handle E0013
+<eml_types::usage::Usage>::if_expr E0013
 <eml_types::usage::Usage>::in_order E0013
 <eml_types::usage::Usage>::local_functions E0013
+<eml_types::usage::Usage>::match_expr E0013
 <eml_types::usage::Usage>::nested E0013
 <eml_types::usage::Usage>::pattern E0013
+<eml_types::usage::Usage>::update E0013
+<eml_types::usage::Usage>::var open
 drop eml_core_ir::translate::pattern::Decision open
 drop eml_core_ir::translate::pattern::Occ open
 drop eml_hir::lower::expr::PatTree E0013

@@ -208,6 +208,7 @@ mod cap {
         ifs => Case::cap(nest::ifs, 253),
         matches => Case::cap(nest::matches, 253),
         lambdas => Case::cap(nest::lambdas, 253),
+        uses => Case::cap(nest::uses, 253),
     }
 
     /// `type_of`は入力を前端で検査するだけでコードを走らせないので、上限の場合のスレッドで流せる。

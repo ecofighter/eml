@@ -97,3 +97,14 @@ pub fn lambdas(n: usize) -> Source {
     let heads: String = (0..n).map(|i| format!("fn a{i} -> ")).collect();
     in_main(&format!("{heads}1"))
 }
+
+/// `use`の列。1つの`use`は、残りの文を本体に持つラムダと呼び出しになるので、書いた数だけ入れ子が深くなる。
+pub fn uses(n: usize) -> Source {
+    let mut text =
+        "cont : (Int -> <e> Int) -> <e> Int\ncont k = k 1\n\ng : Unit -> Int\ng () =\n".to_string();
+    for i in 0..n {
+        writeln!(text, "  use a{i} <- cont").unwrap();
+    }
+    text.push_str("  1\n\nmain : Unit -> <IO> Unit\nmain () = println (show (g ()))\n");
+    program(text)
+}

@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 
 use eml_diagnostics::{FileId, TextRange, TextSize};
 use eml_hir::{
-    Body, ClauseSource, Closure, ConstructorId, ExprId, ExprKind, IndexBase, LocalFunction,
-    LocalGroup, LocalId, PatId, PatKind, Program, Res, Segment, Stmt, VarId,
+    Body, ClauseSource, Closure, ConstructorId, ExprId, ExprKind, FieldName, IndexBase,
+    LocalFunction, LocalGroup, LocalId, MatchArm, OpClause, PatId, PatKind, Program, Res,
+    ReturnClause, Segment, Stmt, VarId,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -244,6 +245,7 @@ struct Usage<'a, 'c> {
 
 impl<'a> Usage<'a, '_> {
     /// 左から順に評価する部分 (タプルとリストの要素、作る式と更新のフィールド、補間の穴) の使用をつなぐ。
+    #[inline(never)]
     fn in_order(&mut self, parts: impl Iterator<Item = ExprId>) -> Uses {
         let mut uses = Uses::new();
         for part in parts {
@@ -267,197 +269,41 @@ impl<'a> Usage<'a, '_> {
         uses
     }
 
+    /// `use`やラムダの入れ子では、1段ごとにこの`match`を通る再帰が重なる。腕の値をフレームに残さないように、
+    /// 重い腕と多くの値を持つ腕は`#[inline(never)]`のメソッドに分ける(docs/implementation/testing.mdの「深さのコーパス」)。
     fn expr_kind(&mut self, id: ExprId) -> Uses {
         let body = self.body;
         let at = body.exprs[id].range;
         match &body.exprs[id].kind {
             ExprKind::Missing | ExprKind::Literal(_) => Uses::new(),
-            ExprKind::Path(Res::Local(local)) => Uses::from_iter([(*local, Use::once(at))]),
+            ExprKind::Path(Res::Local(local)) => local_use(*local, at),
             ExprKind::Path(_) => Uses::new(),
-            // 関数型の値を呼ぶことも、その値の1回の使用である (docs/spec/linearity.md の「基本の規則」)
-            ExprKind::Call { callee, args, .. } => {
-                let mut uses = self.expr(*callee);
-                for &arg in args {
-                    let next = self.expr(arg);
-                    sequence(&mut uses, next);
-                }
-                // 引数の中の戻らない呼び出しのほうが先に実行される
-                if uses.diverges.is_empty() && diverging_call(self.program, body, id) {
-                    uses.diverges.push(id);
-                }
-                uses
-            }
+            ExprKind::Call { callee, args, .. } => self.call(id, *callee, args),
             ExprKind::If {
                 condition,
                 then_branch,
                 else_branch,
-            } => {
-                let mut uses = self.expr(*condition);
-                let then_uses = self.expr(*then_branch);
-                let otherwise = match else_branch {
-                    Some(else_branch) => (self.expr(*else_branch), Missing::Branch(*else_branch)),
-                    None => (Uses::new(), Missing::NoElse(id)),
-                };
-                let joined = self.join(vec![(then_uses, Missing::Branch(*then_branch)), otherwise]);
-                sequence(&mut uses, joined);
-                uses
-            }
-            ExprKind::Block { stmts, tail, .. } => {
-                let mut uses = Uses::new();
-                let mut bound = Vec::new();
-                // 束縛した変数が見え始める位置を、束縛ごとに覚えておく。戻らない呼び出しがそれより前にあれば、その
-                // 時点で変数はまだないので手放せない
-                for stmt in stmts {
-                    let next = match stmt {
-                        Stmt::Let { pat, init, .. } => {
-                            bound.push((*pat, true, body.exprs[*init].range.end()));
-                            self.expr(*init)
-                        }
-                        Stmt::Functions(functions) => {
-                            // 再帰する組の関数は `local_functions` で型を `Unr` にするので、組の外の使用を数えない。
-                            // 数えて誤りになるのは型が `Lin` のときだけで、そのときは E3001 がすでに出ている
-                            let counted =
-                                !self.group(functions).is_some_and(|group| group.recursive);
-                            let visible = body.exprs[functions.last().expect("a function").lambda]
-                                .range
-                                .end();
-                            bound.extend(
-                                functions
-                                    .iter()
-                                    .map(|function| (function.pat, counted, visible)),
-                            );
-                            self.local_functions(functions)
-                        }
-                        Stmt::Expr(expr) => self.expr(*expr),
-                    };
-                    sequence(&mut uses, next);
-                }
-                if let Some(tail) = tail {
-                    let next = self.expr(*tail);
-                    sequence(&mut uses, next);
-                }
-                // ブロックの `let` は外から見えないので、ここで数え終える。外の `if` で枝を合わせると、片方の枝で
-                // 束縛した変数が、もう片方の枝では「使わない」と数えられてしまうため
-                // 同じブロックの後の `let` が前の変数を隠すかを、前の変数を数えるときに調べられるようにする
-                for &(pat, _, _) in &bound {
-                    for local in body.pat_bindings(pat) {
-                        self.scopes.insert(local, id);
-                    }
-                }
-                for (pat, counted, visible) in bound {
-                    if counted {
-                        let before = uses
-                            .diverges
-                            .iter()
-                            .any(|&call| body.exprs[call].range.start() < visible);
-                        let hidden = if before {
-                            std::mem::take(&mut uses.diverges)
-                        } else {
-                            Vec::new()
-                        };
-                        self.check_pat(pat, &uses, id);
-                        uses.diverges.extend(hidden);
-                    }
-                    remove_bound(body, pat, &mut uses);
-                }
-                uses
-            }
+            } => self.if_expr(id, *condition, *then_branch, *else_branch),
+            ExprKind::Block { stmts, tail, .. } => self.block(id, stmts, *tail),
             ExprKind::Annot { expr, .. } => self.expr(*expr),
-            // handle の本体と節は、捕まえた変数を先頭の引数に持つ関数に持ち上げる (docs/spec/core-ir.md)。ラムダと
-            // 同じく、捕まえることを handle 式の位置での1回の使用に数え、中の使用を別に数える
             ExprKind::Handle {
                 body: handled,
                 init,
                 effect: _,
                 clauses,
                 ret,
-            } => {
-                let mut uses = Uses::new();
-                if let Some(init) = init {
-                    uses = self.expr(*init);
-                }
-                let inner = self.nested(handled.body);
-                let captured = self.captured_once(handled, inner, body.exprs[handled.body].range);
-                sequence(&mut uses, captured);
-                if ret.source == ClauseSource::Omitted
-                    && let Some(state) = ret.state()
-                {
-                    self.omitted_states.insert(state);
-                }
-                let inner = self.nested(ret.closure.body);
-                let captured =
-                    self.captured_once(&ret.closure, inner, body.exprs[ret.closure.body].range);
-                sequence(&mut uses, captured);
-                let mut clause_captures: BTreeMap<LocalId, TextRange> = BTreeMap::new();
-                for clause in clauses {
-                    let clause_body = clause.closure.body;
-                    let mut inner = self.nested(clause_body);
-                    for &pat in &clause.closure.params {
-                        if Some(pat) == clause.k() {
-                            self.check_continuation(pat, &inner, clause.range, clause_body);
-                        } else {
-                            self.check_pat(pat, &inner, clause_body);
-                        }
-                        remove_bound(body, pat, &mut inner);
-                    }
-                    let captured = inner.captured();
-                    debug_assert_eq!(captured, body.closure_captures(&clause.closure));
-                    // 操作の節は、操作を起こすたびに呼ばれる。捕まえた変数は、何回使ってもよいものでなければならない
-                    for local in captured {
-                        let name = body.locals[local].name.clone();
-                        self.unr_local(local, KindReason::CapturedByClause(name));
-                        clause_captures.entry(local).or_insert(clause.range);
-                    }
-                }
-                // 操作の節への捕まえ方は、節ごとでなく handle ごとに1回の使用に数える。位置は、最初に捕まえた節に置く
-                sequence(
-                    &mut uses,
-                    clause_captures
-                        .into_iter()
-                        .map(|(local, range)| (local, Use::once(range)))
-                        .collect(),
-                );
-                uses
-            }
-            // 枝は `if` の枝と同じく別の経路である。枝のパターンの変数は枝の外から見えないので、枝ごとに数え終える
+            } => self.handle(handled, *init, clauses, ret),
             ExprKind::Match {
                 scrutinee, arms, ..
-            } => {
-                let mut uses = self.expr(*scrutinee);
-                let mut branches = Vec::new();
-                for arm in arms {
-                    let mut inner = match arm.guard {
-                        Some(guard) => self.guard(guard),
-                        None => Uses::new(),
-                    };
-                    let mut arm_body = self.expr(arm.body);
-                    self.check_pat(arm.pat, &arm_body, arm.body);
-                    remove_bound(body, arm.pat, &mut arm_body);
-                    remove_bound(body, arm.pat, &mut inner);
-                    sequence(&mut inner, arm_body);
-                    branches.push((inner, Missing::Branch(arm.body)));
-                }
-                let joined = self.join(branches);
-                sequence(&mut uses, joined);
-                uses
-            }
+            } => self.match_expr(*scrutinee, arms),
             ExprKind::Tuple(elements) | ExprKind::List(elements) => {
                 self.in_order(elements.iter().copied())
             }
             ExprKind::Record { fields, .. } => {
                 self.in_order(fields.iter().map(|&(_, value)| value))
             }
-            ExprKind::Update { base, fields } => {
-                let uses = self
-                    .in_order(std::iter::once(*base).chain(fields.iter().map(|&(_, value)| value)));
-                self.discard_fields(id);
-                uses
-            }
-            ExprKind::Field { base, .. } => {
-                let uses = self.expr(*base);
-                self.discard_fields(id);
-                uses
-            }
+            ExprKind::Update { base, fields } => self.update(id, *base, fields),
+            ExprKind::Field { base, .. } => self.field(id, *base),
             ExprKind::Interpolation(segments) => {
                 self.in_order(segments.iter().filter_map(Segment::hole))
             }
@@ -468,40 +314,8 @@ impl<'a> Usage<'a, '_> {
                 init,
                 body: scope,
                 last,
-            } => {
-                let mut uses = self.expr(*init);
-                let mut inner = self.expr(*scope);
-                if self.is_array(*var) {
-                    self.check_take(*var, &mut inner, *scope, *last);
-                }
-                sequence(&mut uses, inner);
-                uses
-            }
-            ExprKind::VarGet(var) => {
-                if !self.is_array(*var) {
-                    return Uses::new();
-                }
-                if let Some(&(guard, _)) = self.guards.last()
-                    && !guard.contains_range(body.vars[*var].range)
-                {
-                    self.misused.insert(*var);
-                    let reason = KindReason::GuardUse {
-                        name: body.vars[*var].name.clone(),
-                        guard,
-                        array: true,
-                    };
-                    self.array_var_error(*var, at, reason);
-                    return Uses::new();
-                }
-                match self.inside.get(var) {
-                    Some(&depth) if depth == self.depth => Uses {
-                        takes: FxHashMap::from_iter([(*var, Use::once(at))]),
-                        ..Uses::default()
-                    },
-                    Some(_) => self.misuse(*var, at, VarMisuse::TakenInFunction),
-                    None => self.misuse(*var, at, VarMisuse::TakenOutsideLast),
-                }
-            }
+            } => self.var(*var, *init, *scope, *last),
+            ExprKind::VarGet(var) => self.var_get(*var, at),
             ExprKind::Assign { var, value } => {
                 if self.is_array(*var) {
                     self.misuse(*var, at, VarMisuse::Assigned);
@@ -519,6 +333,245 @@ impl<'a> Usage<'a, '_> {
                 }
                 IndexBase::Expr(base) => self.in_order([*base, *index].into_iter()),
             },
+        }
+    }
+
+    /// 関数型の値を呼ぶことも、その値の1回の使用である (docs/spec/linearity.md の「基本の規則」)。
+    #[inline(never)]
+    fn call(&mut self, id: ExprId, callee: ExprId, args: &[ExprId]) -> Uses {
+        let body = self.body;
+        let mut uses = self.expr(callee);
+        for &arg in args {
+            let next = self.expr(arg);
+            sequence(&mut uses, next);
+        }
+        // 引数の中の戻らない呼び出しのほうが先に実行される
+        if uses.diverges.is_empty() && diverging_call(self.program, body, id) {
+            uses.diverges.push(id);
+        }
+        uses
+    }
+
+    #[inline(never)]
+    fn if_expr(
+        &mut self,
+        id: ExprId,
+        condition: ExprId,
+        then_branch: ExprId,
+        else_branch: Option<ExprId>,
+    ) -> Uses {
+        let mut uses = self.expr(condition);
+        let then_uses = self.expr(then_branch);
+        let otherwise = match else_branch {
+            Some(else_branch) => (self.expr(else_branch), Missing::Branch(else_branch)),
+            None => (Uses::new(), Missing::NoElse(id)),
+        };
+        let joined = self.join(vec![(then_uses, Missing::Branch(then_branch)), otherwise]);
+        sequence(&mut uses, joined);
+        uses
+    }
+
+    #[inline(never)]
+    fn block(&mut self, id: ExprId, stmts: &'a [Stmt], tail: Option<ExprId>) -> Uses {
+        let body = self.body;
+        let mut uses = Uses::new();
+        let mut bound = Vec::new();
+        // 束縛した変数が見え始める位置を、束縛ごとに覚えておく。戻らない呼び出しがそれより前にあれば、その
+        // 時点で変数はまだないので手放せない
+        for stmt in stmts {
+            let next = match stmt {
+                Stmt::Let { pat, init, .. } => {
+                    bound.push((*pat, true, body.exprs[*init].range.end()));
+                    self.expr(*init)
+                }
+                Stmt::Functions(functions) => {
+                    // 再帰する組の関数は `local_functions` で型を `Unr` にするので、組の外の使用を数えない。
+                    // 数えて誤りになるのは型が `Lin` のときだけで、そのときは E3001 がすでに出ている
+                    let counted = !self.group(functions).is_some_and(|group| group.recursive);
+                    let visible = body.exprs[functions.last().expect("a function").lambda]
+                        .range
+                        .end();
+                    bound.extend(
+                        functions
+                            .iter()
+                            .map(|function| (function.pat, counted, visible)),
+                    );
+                    self.local_functions(functions)
+                }
+                Stmt::Expr(expr) => self.expr(*expr),
+            };
+            sequence(&mut uses, next);
+        }
+        if let Some(tail) = tail {
+            let next = self.expr(tail);
+            sequence(&mut uses, next);
+        }
+        self.close_block(id, bound, &mut uses);
+        uses
+    }
+
+    /// ブロックが束縛した変数を数え終える。再帰の上に残らないように、文をたどる`block`と分ける。
+    #[inline(never)]
+    fn close_block(&mut self, id: ExprId, bound: Vec<(PatId, bool, TextSize)>, uses: &mut Uses) {
+        let body = self.body;
+        // ブロックの `let` は外から見えないので、ここで数え終える。外の `if` で枝を合わせると、片方の枝で
+        // 束縛した変数が、もう片方の枝では「使わない」と数えられてしまうため
+        // 同じブロックの後の `let` が前の変数を隠すかを、前の変数を数えるときに調べられるようにする
+        for &(pat, _, _) in &bound {
+            for local in body.pat_bindings(pat) {
+                self.scopes.insert(local, id);
+            }
+        }
+        for (pat, counted, visible) in bound {
+            if counted {
+                let before = uses
+                    .diverges
+                    .iter()
+                    .any(|&call| body.exprs[call].range.start() < visible);
+                let hidden = if before {
+                    std::mem::take(&mut uses.diverges)
+                } else {
+                    Vec::new()
+                };
+                self.check_pat(pat, uses, id);
+                uses.diverges.extend(hidden);
+            }
+            remove_bound(body, pat, uses);
+        }
+    }
+
+    /// handle の本体と節は、捕まえた変数を先頭の引数に持つ関数に持ち上げる (docs/spec/core-ir.md)。ラムダと同じく、
+    /// 捕まえることを handle 式の位置での1回の使用に数え、中の使用を別に数える。
+    #[inline(never)]
+    fn handle(
+        &mut self,
+        handled: &Closure,
+        init: Option<ExprId>,
+        clauses: &[OpClause],
+        ret: &ReturnClause,
+    ) -> Uses {
+        let body = self.body;
+        let mut uses = Uses::new();
+        if let Some(init) = init {
+            uses = self.expr(init);
+        }
+        let inner = self.nested(handled.body);
+        let captured = self.captured_once(handled, inner, body.exprs[handled.body].range);
+        sequence(&mut uses, captured);
+        if ret.source == ClauseSource::Omitted
+            && let Some(state) = ret.state()
+        {
+            self.omitted_states.insert(state);
+        }
+        let inner = self.nested(ret.closure.body);
+        let captured = self.captured_once(&ret.closure, inner, body.exprs[ret.closure.body].range);
+        sequence(&mut uses, captured);
+        let mut clause_captures: BTreeMap<LocalId, TextRange> = BTreeMap::new();
+        for clause in clauses {
+            let clause_body = clause.closure.body;
+            let mut inner = self.nested(clause_body);
+            for &pat in &clause.closure.params {
+                if Some(pat) == clause.k() {
+                    self.check_continuation(pat, &inner, clause.range, clause_body);
+                } else {
+                    self.check_pat(pat, &inner, clause_body);
+                }
+                remove_bound(body, pat, &mut inner);
+            }
+            let captured = inner.captured();
+            debug_assert_eq!(captured, body.closure_captures(&clause.closure));
+            // 操作の節は、操作を起こすたびに呼ばれる。捕まえた変数は、何回使ってもよいものでなければならない
+            for local in captured {
+                let name = body.locals[local].name.clone();
+                self.unr_local(local, KindReason::CapturedByClause(name));
+                clause_captures.entry(local).or_insert(clause.range);
+            }
+        }
+        // 操作の節への捕まえ方は、節ごとでなく handle ごとに1回の使用に数える。位置は、最初に捕まえた節に置く
+        sequence(
+            &mut uses,
+            clause_captures
+                .into_iter()
+                .map(|(local, range)| (local, Use::once(range)))
+                .collect(),
+        );
+        uses
+    }
+
+    /// 枝は `if` の枝と同じく別の経路である。枝のパターンの変数は枝の外から見えないので、枝ごとに数え終える。
+    #[inline(never)]
+    fn match_expr(&mut self, scrutinee: ExprId, arms: &[MatchArm]) -> Uses {
+        let body = self.body;
+        let mut uses = self.expr(scrutinee);
+        let mut branches = Vec::new();
+        for arm in arms {
+            let mut inner = match arm.guard {
+                Some(guard) => self.guard(guard),
+                None => Uses::new(),
+            };
+            let mut arm_body = self.expr(arm.body);
+            self.check_pat(arm.pat, &arm_body, arm.body);
+            remove_bound(body, arm.pat, &mut arm_body);
+            remove_bound(body, arm.pat, &mut inner);
+            sequence(&mut inner, arm_body);
+            branches.push((inner, Missing::Branch(arm.body)));
+        }
+        let joined = self.join(branches);
+        sequence(&mut uses, joined);
+        uses
+    }
+
+    #[inline(never)]
+    fn update(&mut self, id: ExprId, base: ExprId, fields: &[(FieldName, ExprId)]) -> Uses {
+        let uses =
+            self.in_order(std::iter::once(base).chain(fields.iter().map(|&(_, value)| value)));
+        self.discard_fields(id);
+        uses
+    }
+
+    #[inline(never)]
+    fn field(&mut self, id: ExprId, base: ExprId) -> Uses {
+        let uses = self.expr(base);
+        self.discard_fields(id);
+        uses
+    }
+
+    #[inline(never)]
+    fn var(&mut self, var: VarId, init: ExprId, scope: ExprId, last: Option<ExprId>) -> Uses {
+        let mut uses = self.expr(init);
+        let mut inner = self.expr(scope);
+        if self.is_array(var) {
+            self.check_take(var, &mut inner, scope, last);
+        }
+        sequence(&mut uses, inner);
+        uses
+    }
+
+    #[inline(never)]
+    fn var_get(&mut self, var: VarId, at: TextRange) -> Uses {
+        let body = self.body;
+        if !self.is_array(var) {
+            return Uses::new();
+        }
+        if let Some(&(guard, _)) = self.guards.last()
+            && !guard.contains_range(body.vars[var].range)
+        {
+            self.misused.insert(var);
+            let reason = KindReason::GuardUse {
+                name: body.vars[var].name.clone(),
+                guard,
+                array: true,
+            };
+            self.array_var_error(var, at, reason);
+            return Uses::new();
+        }
+        match self.inside.get(&var) {
+            Some(&depth) if depth == self.depth => Uses {
+                takes: FxHashMap::from_iter([(var, Use::once(at))]),
+                ..Uses::default()
+            },
+            Some(_) => self.misuse(var, at, VarMisuse::TakenInFunction),
+            None => self.misuse(var, at, VarMisuse::TakenOutsideLast),
         }
     }
 
@@ -718,13 +771,25 @@ impl<'a> Usage<'a, '_> {
         closure: &Closure,
         group: &[LocalId],
     ) -> (Uses, Option<(LocalId, TextRange)>) {
+        let inner = self.nested(closure.body);
+        self.close_closure(id, closure, group, inner)
+    }
+
+    /// ラムダの本体の使いから、引数を数え終え、捕まえた変数を数える。再帰の上に残らないように`closure`と分ける。
+    #[inline(never)]
+    fn close_closure(
+        &mut self,
+        id: ExprId,
+        closure: &Closure,
+        group: &[LocalId],
+        mut inner: Uses,
+    ) -> (Uses, Option<(LocalId, TextRange)>) {
         let body = self.body;
         let at = body.exprs[id].range;
         let Closure {
             params,
             body: lambda_body,
         } = closure;
-        let mut inner = self.nested(*lambda_body);
         for &param in params {
             self.check_pat(param, &inner, *lambda_body);
             remove_bound(body, param, &mut inner);
@@ -1263,6 +1328,12 @@ fn captures_at(captured: Vec<LocalId>, at: TextRange) -> Uses {
         .into_iter()
         .map(|local| (local, Use::once(at)))
         .collect()
+}
+
+/// 局所変数を1回使う使い。`expr_kind`のフレームに表の値を残さないように分ける。
+#[inline(never)]
+fn local_use(local: LocalId, at: TextRange) -> Uses {
+    Uses::from_iter([(local, Use::once(at))])
 }
 
 /// 続けて実行する2つの部分の使い方を足す。2回目の位置は、経路の上で早いものを選ぶ。前の部分がすべての経路で

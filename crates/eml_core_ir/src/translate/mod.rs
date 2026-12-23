@@ -960,14 +960,55 @@ impl<'a> FnLowering<'a> {
         typed: Option<Mark>,
         source: SourceId,
     ) -> Atom {
+        let (function, captured) = self.reserve_lifted(captured, params.len());
+        self.lower_lifted(function, name, yields, &captured, params, root, ret, source);
+        self.lifted_closure(function, &captured, typed)
+    }
+
+    // `lift`の3つの段は、入れ子の持ち上げで再帰の上に残るフレームを小さくするために分ける
+    // (docs/implementation/testing.mdの「深さのコーパス」)
+    #[inline(never)]
+    fn reserve_lifted(
+        &mut self,
+        captured: Vec<LocalId>,
+        params: usize,
+    ) -> (FnIdx, Vec<(LocalId, Repr, Mark)>) {
         let captured = self
             .ctx
             .typed_captures(self.program, &lifted_captures(self.ctx.lifted, captured));
-        let function = self.program.reserve(captured.len() + params.len());
+        let function = self.program.reserve(captured.len() + params);
+        (function, captured)
+    }
+
+    #[inline(never)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the parts of one lifted function"
+    )]
+    fn lower_lifted(
+        &mut self,
+        function: FnIdx,
+        name: String,
+        yields: bool,
+        captured: &[(LocalId, Repr, Mark)],
+        params: &[Param],
+        root: ExprId,
+        ret: (Repr, Mark),
+        source: SourceId,
+    ) {
         let mut core = FnLowering::new(self.ctx, &mut *self.program, yields)
-            .lower(&name, true, &captured, params, root, ret, source);
+            .lower(&name, true, captured, params, root, ret, source);
         core.split = Some(captured.len() as u32);
         self.program.finish(function, core);
+    }
+
+    #[inline(never)]
+    fn lifted_closure(
+        &mut self,
+        function: FnIdx,
+        captured: &[(LocalId, Repr, Mark)],
+        typed: Option<Mark>,
+    ) -> Atom {
         let closure_mark = typed.unwrap_or_else(|| {
             captured
                 .iter()

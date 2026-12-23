@@ -5,8 +5,9 @@ use std::mem;
 use eml_extern::{Extern, ExternRef, ExternType};
 use eml_hir::EvalStep;
 use eml_hir::{
-    Closure, ConstructorId, ExprId, ExprKind, FieldName, FunctionId, FunctionKind, IndexBase,
-    Literal, LocalId, OperationId, Program as HirProgram, Res, Segment, ValueItem, VarId as HirVar,
+    Closure, ConstructorId, EffectId, ExprId, ExprKind, FieldName, FunctionId, FunctionKind,
+    IndexBase, Literal, LocalId, OpClause, OperationId, Program as HirProgram, Res, ReturnClause,
+    Segment, Stmt as HirStmt, ValueItem, VarId as HirVar,
 };
 use eml_types::{FieldTarget, IndexTarget, TypeId, TypeKind, VarClass};
 
@@ -459,6 +460,7 @@ impl FnLowering<'_> {
     /// 後でも分ける。実行時の `apply` は引数を分けて順に呼ぶので、途中の矢印で yield すると、残りの引数を渡す処理が
     /// 継続に入らないためである。`apply` の印は、受け持つ矢印のどれかが yield しうるときに立てる
     /// (docs/spec/core-ir.md の「`apply` の印と分け方」)。
+    #[inline(never)]
     fn apply(
         &mut self,
         id: ExprId,
@@ -637,6 +639,7 @@ impl FnLowering<'_> {
 
     /// `call_steps` の手順どおりに評価し、続けて並ぶ矢印を1回の呼び出しにする (docs/spec/expressions.md の「関数適用」)。
     /// 最初のまとまりは、呼ばれる式が既知なら呼ぶ相手の引数の数で場合分けし、それ以外は前の値への `Apply` にする。
+    #[inline(never)]
     fn call(&mut self, id: ExprId, callee: ExprId, ty: TypeId) -> Atom {
         let body = self.ctx.body;
         let ExprKind::Call { args, .. } = &body.exprs[id].kind else {
@@ -698,6 +701,7 @@ impl FnLowering<'_> {
     /// 変数の番号の順に手放す。引数をすべて評価した後に置くので、引数の評価の間はまだ持っている。持ち越しのパスも
     /// 同じ範囲で持つものとして数える。持ち上げたローカル関数は変数を持たないので、その捕まえる変数を手放す
     /// (docs/spec/core-ir.md の「戻らない呼び出しの前の `drop`」と「ローカル関数の持ち上げ」)。
+    #[inline(never)]
     fn implicit_drops(&mut self, call: ExprId) {
         let Some(locals) = self.ctx.types.implicit_drops.get(&call) else {
             return;
@@ -728,6 +732,7 @@ impl FnLowering<'_> {
     }
 
     /// 既知の呼ばれる式 (`eml_hir::known_arity` が `Some`) を、最初のまとまりの引数で呼ぶ。
+    #[inline(never)]
     fn call_head(
         &mut self,
         id: ExprId,
@@ -789,6 +794,7 @@ impl FnLowering<'_> {
 
     /// 値の `if` と `match` の値。続きをラベルにして、枝からそこへ向かう。続きに向かうブロックが1本なら、そのブロック
     /// で続きを変換する。
+    #[inline(never)]
     fn through_continuation(&mut self, id: ExprId) -> Atom {
         let ty = self.ty(id);
         let info = self.var_info("t", ty);
@@ -813,6 +819,9 @@ impl FnLowering<'_> {
     }
 
     /// `atom`の本体。出どころは式の位置にしてある。
+    ///
+    /// `use`やラムダの入れ子では、1段ごとにこの`match`を通る再帰が重なる。腕の値をフレームに残さないように、
+    /// 重い腕は`#[inline(never)]`のメソッドに分ける (docs/implementation/testing.mdの「深さのコーパス」)。
     fn atom_here(&mut self, id: ExprId) -> Atom {
         let body = self.ctx.body;
         match &body.exprs[id].kind {
@@ -824,56 +833,13 @@ impl FnLowering<'_> {
             ExprKind::Literal(Literal::Char(c)) => Atom::Int(i64::from(u32::from(*c))),
             ExprKind::Literal(Literal::Byte(b)) => Atom::Int(i64::from(*b)),
             ExprKind::Literal(Literal::Unit) => Atom::Unit,
-            ExprKind::Literal(Literal::String(text)) => {
-                let index = self.program.strings.intern(text);
-                self.bind(
-                    "s",
-                    ExternType::String.row().repr,
-                    Mark::Unr,
-                    Rhs::ConstString(index),
-                )
-            }
+            ExprKind::Literal(Literal::String(text)) => self.string_value(text),
             // ローカル関数の値は、使う位置で閉包を作る (docs/spec/core-ir.md の「ローカル関数の持ち上げ」)
             ExprKind::Path(Res::Local(local)) if self.ctx.lifted.contains_idx(*local) => {
-                let target = self.ctx.lifted[*local].target;
-                let args = self.lifted_args(*local, Vec::new());
-                let local_mark = mark(self.ctx.store, self.ctx.types.locals[*local], self.ctx.hir);
-                self.closure(target, args, local_mark)
+                self.lifted_value(*local)
             }
             ExprKind::Path(Res::Local(local)) => self.locals[*local],
-            ExprKind::Path(Res::Item(ValueItem::Function(function))) => {
-                if let Some(target) = extern_target(self.ctx.hir, *function) {
-                    let row = self.extern_ref(target);
-                    return Atom::Fn(self.extern_wrapper(id, row));
-                }
-                let name = self.ctx.hir[*function].name.clone();
-                self.function_value(id, &name)
-            }
-            ExprKind::Path(Res::Item(ValueItem::Method(method))) => {
-                if let Some(row) = self.ctx.extern_target(id) {
-                    return Atom::Fn(self.extern_wrapper(id, row.into()));
-                }
-                let name = self.ctx.hir[*method].name.clone();
-                self.function_value(id, &name)
-            }
-            // `let` の束縛の値は根にあるので、参照するたびに根から読む。根は `tobj` なので、型の Repr への変換は
-            // box の挿入が入れる (docs/spec/object-model.md の「セッションの根」)
-            ExprKind::Path(Res::Item(ValueItem::Binding(binding))) => {
-                let root = self.ctx.hir[*binding].root;
-                let ty = self.ty(id);
-                self.bind_typed("r", ty, Rhs::Prim(Prim::RootGet(root), Vec::new()))
-            }
-            ExprKind::Path(Res::Item(ValueItem::Operation(op))) => {
-                Atom::Fn(self.item_wrapper(ValueItem::Operation(*op), id))
-            }
-            ExprKind::Path(Res::Item(ValueItem::Constructor(ctor))) => {
-                let constructor = &self.ctx.hir[*ctor];
-                if constructor.fields.is_empty() {
-                    Atom::Tag(constructor.tag)
-                } else {
-                    Atom::Fn(self.item_wrapper(ValueItem::Constructor(*ctor), id))
-                }
-            }
+            ExprKind::Path(Res::Item(item)) => self.item_value(id, *item),
             ExprKind::Call { callee, .. } => {
                 let ty = self.ty(id);
                 self.call(id, *callee, ty)
@@ -883,276 +849,21 @@ impl FnLowering<'_> {
             ExprKind::Block { stmts, tail, .. } if self.fused_match(stmts, *tail).is_some() => {
                 self.through_continuation(id)
             }
-            ExprKind::Block { stmts, tail, .. } => {
-                self.stmts(stmts);
-                match tail {
-                    Some(tail) => self.atom(*tail),
-                    None => Atom::Unit,
-                }
-            }
+            ExprKind::Block { stmts, tail, .. } => self.block_value(stmts, *tail),
             ExprKind::Annot { expr, .. } => self.atom(*expr),
-            // 本体と節を、捕まえた変数を先頭の引数に持つ関数に持ち上げる (docs/spec/core-ir.md)。本体は `()` を受ける
             ExprKind::Handle {
                 body: handled,
                 init,
                 effect,
                 clauses,
                 ret,
-            } => {
-                let effect = effect.expect("a program without errors handles a known effect");
-                let ty = self.ty(id);
-                // 初期値は本体と節を持ち上げる前に評価する (docs/spec/expressions.md のパラメータ付き handler)
-                let init_atom = match init {
-                    Some(init) => self.atom(*init),
-                    None => Atom::Unit,
-                };
-                let prefix = format!(
-                    "{}$handle{}",
-                    self.ctx.root_name, self.ctx.numbering.handlers[id]
-                );
-                let unit = [(None, Repr::Unit, Mark::Unr)];
-                let handled_ty = self.ty(handled.body);
-                let handled_ret = (
-                    self.type_repr(handled_ty),
-                    mark(self.ctx.store, handled_ty, self.ctx.hir),
-                );
-                let source = self.ctx.nested_source(
-                    self.program,
-                    SourceKind::Handle,
-                    body.exprs[handled.body].range,
-                );
-                // 本体の row は扱うエフェクトを含むので、本体はいつも yield しうる
-                let handled_closure = self.lift(
-                    prefix.clone(),
-                    true,
-                    body.closure_captures(handled),
-                    &unit,
-                    handled.body,
-                    handled_ret,
-                    None,
-                    source,
-                );
-                // 状態のある handler は HIR の節の引数が状態を含む。状態のない handler だけ、
-                // 状態を `()` にして最後の引数で受ける (docs/spec/core-ir.md)
-                let stateless = init.is_none();
-                // 節はエフェクトの操作の順に並べる。evidence のエントリの表は操作の番号で引く
-                let operations = self.ctx.hir[effect].operations.clone();
-                let mut closures = Vec::new();
-                for op in operations {
-                    let clause = clauses
-                        .iter()
-                        .find(|clause| clause.op == op)
-                        .expect("a program without errors has a clause for every operation");
-                    // 生の継続に結ぶ名前が`continuations`から漏れると、その名前を閉包として`apply`してしまう。
-                    // 記憶の安全を守るため、debugでないビルドでも節ごとに確かめる (docs/spec/core-ir.mdの「変換の規則」)
-                    if let Some(k) = clause.k() {
-                        let body = self.ctx.body;
-                        assert!(
-                            !destructures(body, self.ctx.hir, k),
-                            "the continuation pattern of a clause does not destructure"
-                        );
-                        assert!(
-                            body.pat_bindings(k)
-                                .into_iter()
-                                .all(|local| body.continuations.contains_idx(local)),
-                            "every name of a continuation is in the continuation table"
-                        );
-                    }
-                    let name = format!("{prefix}${}", self.ctx.hir[op].name);
-                    let kind = SourceKind::Clause(format!(
-                        "{}.{}",
-                        self.ctx.hir[effect].name, self.ctx.hir[op].name
-                    ));
-                    closures.push(self.lift_clause(
-                        name,
-                        &clause.closure,
-                        stateless,
-                        (kind, clause.range),
-                    ));
-                }
-                let ret = self.lift_clause(
-                    format!("{prefix}$return"),
-                    &ret.closure,
-                    stateless,
-                    (SourceKind::Return, ret.range),
-                );
-                let call = Call::Handle {
-                    effect: effect_index(self.ctx.hir, effect),
-                    init: init_atom,
-                    body: handled_closure,
-                    clauses: closures,
-                    ret,
-                };
-                self.bind_typed("t", ty, Rhs::call(call))
-            }
-            ExprKind::Tuple(elements) => {
-                // 要素を左から評価し、コンストラクタが1つの `data` と同じ値にする (docs/spec/core-ir.md)
-                let args: Vec<Atom> = elements.iter().map(|&element| self.atom(element)).collect();
-                let ty = self.ty(id);
-                let ctor = Ctor {
-                    layout: self.program.tuple_layout(args.len()),
-                    tag: TUPLE,
-                };
-                self.bind_typed("d", ty, Rhs::Con { ctor, args })
-            }
-            ExprKind::List(elements) => {
-                // 要素を左から評価する。呼び出しかexternを出した要素が`COUNTED_ABOVE`を超えるまでは、値を変数に持ち、
-                // 最後に`Nil`から右の要素の順に`::`を積む。超えたら、持っていた値を順に蓄えに積み、後の要素は評価した
-                // 直後に積んで、最後に蓄えを裏返す。後の呼び出しをまたいで持つのが蓄えの1つだけになり、巻き戻しと
-                // yieldの地点が持つ値が要素の数の2乗にならない。どちらもループで組むので、要素が多くてもスタックは
-                // 深くならない (docs/spec/core-ir.mdの「変換の規則」)
-                let ty = self.ty(id);
-                let nil = Atom::Tag(self.ctx.hir[self.ctx.hir.lang.nil].tag);
-                let mut items: Vec<Atom> = Vec::new();
-                let mut counted = 0;
-                let mut acc: Option<Atom> = None;
-                for &element in elements {
-                    let before = self.builder.calls();
-                    let item = self.atom(element);
-                    if self.builder.calls() > before {
-                        counted += 1;
-                    }
-                    if let Some(tail) = acc {
-                        acc = Some(self.cons(ty, item, tail));
-                        continue;
-                    }
-                    items.push(item);
-                    if counted > COUNTED_ABOVE {
-                        let mut tail = nil;
-                        for held in mem::take(&mut items) {
-                            tail = self.cons(ty, held, tail);
-                        }
-                        acc = Some(tail);
-                    }
-                }
-                match acc {
-                    Some(acc) => {
-                        let reverse = self.list_reverse(ty);
-                        self.bind_typed("t", ty, Rhs::call(Call::Direct(reverse, vec![nil, acc])))
-                    }
-                    None => items
-                        .into_iter()
-                        .rev()
-                        .fold(nil, |list, item| self.cons(ty, item, list)),
-                }
-            }
-            ExprKind::Record { ctor, fields } => {
-                // フィールドの式を書いた順に評価してから、宣言の順に並べて作る
-                // (docs/spec/core-ir.md の「変換の規則」)
-                let mut args = vec![Atom::Unit; fields.len()];
-                for &(field, value) in fields {
-                    args[field as usize] = self.atom(value);
-                }
-                let ty = self.ty(id);
-                let ctor = self.program.ctor(self.ctx.hir, self.ctx.store, *ctor);
-                self.bind_typed("d", ty, Rhs::Con { ctor, args })
-            }
-            ExprKind::Field { base, .. } => {
-                // `e`を評価して`unpack`で分解し、指したフィールドの変数を結果にする
-                // (docs/spec/core-ir.mdの「変換の規則」)。分けた更新の中の、分けた道の読みは`unpack`の変数で、`e`を
-                // 評価し直さない
-                if !self.splits.is_empty()
-                    && let FieldTarget::Constructor { field, .. } = self.ctx.types.fields[id]
-                    && let Some(path) = self.split_path(*base)
-                    && let Some((_, vars)) = self.splits.iter().find(|(p, _)| *p == path)
-                {
-                    return Atom::Var(vars[field as usize]);
-                }
-                let value = self.atom(*base);
-                let (ctor, index) = match self.ctx.types.fields[id] {
-                    FieldTarget::Constructor { ctor, field } => {
-                        (self.program.ctor(self.ctx.hir, self.ctx.store, ctor), field)
-                    }
-                    FieldTarget::Tuple { arity, index } => (
-                        Ctor {
-                            layout: self.program.tuple_layout(arity as usize),
-                            tag: TUPLE,
-                        },
-                        index,
-                    ),
-                };
-                let ty = self.ty(id);
-                let result = self.type_repr(ty);
-                // 取り出さない残りのフィールドの型は `discarded` にある。`discarded` が狙い以外のフィールドを
-                // すべて並べることに頼るので、埋まらない位置を `Unr` で済ませない
-                let rest = &self.ctx.types.discarded[id];
-                let mut marks = vec![None; rest.len() + 1];
-                marks[index as usize] = Some(mark(self.ctx.store, ty, self.ctx.hir));
-                for &(field, field_ty) in rest {
-                    marks[field as usize] = Some(mark(self.ctx.store, field_ty, self.ctx.hir));
-                }
-                let marks: Vec<Mark> = marks
-                    .into_iter()
-                    .map(|mark| mark.expect("`discarded` lists every field but the target"))
-                    .collect();
-                let fields = self.unpack_fields(value, ctor, &[(index, result)], &marks);
-                Atom::Var(fields[index as usize])
-            }
-            ExprKind::Update { base, fields } => {
-                // `e`、フィールドの式の順に評価してから古いフィールドを取り出し、置き換える位置を新しい値にして作る。
-                // 意味は写しで、一意な値をその場で書き換えるのはPerceusのreuseに任せる。残すフィールドは
-                // 具体化した型のReprで受ける。`con`の引数は後の決定木がパターンの変数に渡すので、作る式の
-                // 引数と同じReprにそろえる。分ける更新は、上書きする、参照を数えるフィールドを初めて読む式の前で
-                // 取り出し、そこから後の読みを`unpack`の変数にする。Perceusが古い値を借りたまま残さずに解けるため
-                // である (docs/spec/core-ir.mdの「変換の規則」)
-                let value = self.atom(*base);
-                let update = &self.ctx.types.updates[id];
-                let ctor = self.program.ctor(self.ctx.hir, self.ctx.store, update.ctor);
-                let split =
-                    self.update_split(*base, value, fields, &update.written, &update.fields);
-                let marks: Vec<Mark> = update
-                    .fields
-                    .iter()
-                    .map(|&ty| mark(self.ctx.store, ty, self.ctx.hir))
-                    .collect();
-                let written = update.written.clone();
-                let mut values = Vec::with_capacity(fields.len());
-                let mut vars = None;
-                for (index, &(_, field)) in fields.iter().enumerate() {
-                    if let Some(split) = &split
-                        && split.first == index
-                    {
-                        let overrides = self.update_reprs(id, &split.read);
-                        let unpacked = self.unpack_fields(value, ctor, &overrides, &marks);
-                        self.splits.push((split.path.clone(), unpacked.clone()));
-                        vars = Some(unpacked);
-                    }
-                    values.push(self.atom(field));
-                }
-                let vars = match vars {
-                    Some(vars) => {
-                        self.splits.pop();
-                        vars
-                    }
-                    None => {
-                        let overrides = self.update_reprs(id, &[]);
-                        self.unpack_fields(value, ctor, &overrides, &marks)
-                    }
-                };
-                let mut args: Vec<Atom> = vars.into_iter().map(Atom::Var).collect();
-                for (&index, value) in written.iter().zip(values) {
-                    args[index as usize] = value;
-                }
-                let ty = self.ty(id);
-                self.bind_typed("d", ty, Rhs::Con { ctor, args })
-            }
-            ExprKind::Interpolation(segments) => {
-                // 穴を評価するたびにつなぐので、穴の呼び出しをまたいで生きているのは組み立て中の文字列だけである。
-                // 連結は、導出した `Show` と同じく extern を直接呼び、ユーザーの `++` によらない
-                // (docs/spec/core-ir.md の「変換の規則」)
-                let mut acc: Option<Atom> = None;
-                for segment in segments {
-                    let part = match segment {
-                        Segment::Text(text) => self.builder.string(&mut self.program.strings, text),
-                        Segment::Hole(hole) => self.atom(*hole),
-                    };
-                    acc = Some(match acc {
-                        None => part,
-                        Some(left) => self.builder.concat(left, part),
-                    });
-                }
-                acc.expect("an interpolation has a hole")
-            }
+            } => self.handle_value(id, handled, *init, *effect, clauses, ret),
+            ExprKind::Tuple(elements) => self.tuple_value(id, elements),
+            ExprKind::List(elements) => self.list_value(id, elements),
+            ExprKind::Record { ctor, fields } => self.record_value(id, *ctor, fields),
+            ExprKind::Field { base, .. } => self.field_value(id, *base),
+            ExprKind::Update { base, fields } => self.update_value(id, *base, fields),
+            ExprKind::Interpolation(segments) => self.interpolation_value(segments),
             ExprKind::Drop(value) => {
                 let value = self.atom(*value);
                 self.bind("t", Repr::Unit, Mark::Unr, Rhs::Drop(value))
@@ -1163,16 +874,7 @@ impl FnLowering<'_> {
                 body: scope,
                 last: _,
             } => self.var_scope(id, *var, *init, *scope),
-            // `Unr` の変数は値を読み、配列の変数は取り出す (docs/spec/core-ir.md の「`var` の変換」)
-            ExprKind::VarGet(var) => {
-                let op = match self.ctx.types.vars[*var].class {
-                    VarClass::Unr => VarOp::Get,
-                    VarClass::Array => VarOp::Take,
-                };
-                let ty = self.ty(id);
-                let result = (self.type_repr(ty), mark(self.ctx.store, ty, self.ctx.hir));
-                self.var_perform(id, *var, op, vec![Atom::Unit], result)
-            }
+            ExprKind::VarGet(var) => self.var_get(id, *var),
             ExprKind::Assign { var, value } => {
                 let value = self.atom(*value);
                 self.var_perform(id, *var, VarOp::Set, vec![value], UNIT)
@@ -1184,49 +886,404 @@ impl FnLowering<'_> {
                 self.var_perform(id, *var, VarOp::Write, vec![index, value], UNIT)
             }
             ExprKind::Index { base, index } => self.index(id, *base, *index),
-            ExprKind::Lambda(closure) => {
-                let Closure {
-                    params,
-                    body: lambda_body,
-                } = closure;
-                let lambda_ty = self.ty(id);
-                let (params, ret) = self.ctx.lambda_signature(self.program, lambda_ty, params);
-                let name = format!(
-                    "{}$lambda{}",
-                    self.ctx.root_name, self.ctx.numbering.lambdas[id]
-                );
-                let captured = body.closure_captures(closure);
-                if cfg!(debug_assertions) {
-                    let captured: Vec<TypeId> = captured
-                        .iter()
-                        .map(|&local| self.ctx.types.locals[local])
-                        .collect();
-                    self.ctx.check_captures(lambda_ty, &captured, "lambda");
+            ExprKind::Lambda(closure) => self.lambda_value(id, closure),
+        }
+    }
+
+    #[inline(never)]
+    fn string_value(&mut self, text: &str) -> Atom {
+        let index = self.program.strings.intern(text);
+        self.bind(
+            "s",
+            ExternType::String.row().repr,
+            Mark::Unr,
+            Rhs::ConstString(index),
+        )
+    }
+
+    #[inline(never)]
+    fn lifted_value(&mut self, local: LocalId) -> Atom {
+        let target = self.ctx.lifted[local].target;
+        let args = self.lifted_args(local, Vec::new());
+        let local_mark = mark(self.ctx.store, self.ctx.types.locals[local], self.ctx.hir);
+        self.closure(target, args, local_mark)
+    }
+
+    /// トップレベルの項目への参照の値。
+    #[inline(never)]
+    fn item_value(&mut self, id: ExprId, item: ValueItem) -> Atom {
+        match item {
+            ValueItem::Function(function) => {
+                if let Some(target) = extern_target(self.ctx.hir, function) {
+                    let row = self.extern_ref(target);
+                    return Atom::Fn(self.extern_wrapper(id, row));
                 }
-                let yields = self.ctx.resolve(
-                    *self
-                        .ctx
-                        .types
-                        .lambda_yields
-                        .get(id)
-                        .expect("every lambda has its row classified"),
-                );
-                let lambda_mark = mark(self.ctx.store, lambda_ty, self.ctx.hir);
-                let source =
-                    self.ctx
-                        .nested_source(self.program, SourceKind::Lambda, body.exprs[id].range);
-                self.lift(
-                    name,
-                    yields,
-                    captured,
-                    &params,
-                    *lambda_body,
-                    ret,
-                    Some(lambda_mark),
-                    source,
-                )
+                let name = self.ctx.hir[function].name.clone();
+                self.function_value(id, &name)
+            }
+            ValueItem::Method(method) => {
+                if let Some(row) = self.ctx.extern_target(id) {
+                    return Atom::Fn(self.extern_wrapper(id, row.into()));
+                }
+                let name = self.ctx.hir[method].name.clone();
+                self.function_value(id, &name)
+            }
+            // `let` の束縛の値は根にあるので、参照するたびに根から読む。根は `tobj` なので、型の Repr への変換は
+            // box の挿入が入れる (docs/spec/object-model.md の「セッションの根」)
+            ValueItem::Binding(binding) => {
+                let root = self.ctx.hir[binding].root;
+                let ty = self.ty(id);
+                self.bind_typed("r", ty, Rhs::Prim(Prim::RootGet(root), Vec::new()))
+            }
+            ValueItem::Operation(op) => Atom::Fn(self.item_wrapper(ValueItem::Operation(op), id)),
+            ValueItem::Constructor(ctor) => {
+                let constructor = &self.ctx.hir[ctor];
+                if constructor.fields.is_empty() {
+                    Atom::Tag(constructor.tag)
+                } else {
+                    Atom::Fn(self.item_wrapper(ValueItem::Constructor(ctor), id))
+                }
             }
         }
+    }
+
+    #[inline(never)]
+    fn block_value(&mut self, stmts: &[HirStmt], tail: Option<ExprId>) -> Atom {
+        self.stmts(stmts);
+        match tail {
+            Some(tail) => self.atom(tail),
+            None => Atom::Unit,
+        }
+    }
+
+    /// 本体と節を、捕まえた変数を先頭の引数に持つ関数に持ち上げる (docs/spec/core-ir.md)。本体は `()` を受ける。
+    #[inline(never)]
+    fn handle_value(
+        &mut self,
+        id: ExprId,
+        handled: &Closure,
+        init: Option<ExprId>,
+        effect: Option<EffectId>,
+        clauses: &[OpClause],
+        ret: &ReturnClause,
+    ) -> Atom {
+        let body = self.ctx.body;
+        let effect = effect.expect("a program without errors handles a known effect");
+        let ty = self.ty(id);
+        // 初期値は本体と節を持ち上げる前に評価する (docs/spec/expressions.md のパラメータ付き handler)
+        let init_atom = match init {
+            Some(init) => self.atom(init),
+            None => Atom::Unit,
+        };
+        let prefix = format!(
+            "{}$handle{}",
+            self.ctx.root_name, self.ctx.numbering.handlers[id]
+        );
+        let unit = [(None, Repr::Unit, Mark::Unr)];
+        let handled_ty = self.ty(handled.body);
+        let handled_ret = (
+            self.type_repr(handled_ty),
+            mark(self.ctx.store, handled_ty, self.ctx.hir),
+        );
+        let source = self.ctx.nested_source(
+            self.program,
+            SourceKind::Handle,
+            body.exprs[handled.body].range,
+        );
+        // 本体の row は扱うエフェクトを含むので、本体はいつも yield しうる
+        let handled_closure = self.lift(
+            prefix.clone(),
+            true,
+            body.closure_captures(handled),
+            &unit,
+            handled.body,
+            handled_ret,
+            None,
+            source,
+        );
+        // 状態のある handler は HIR の節の引数が状態を含む。状態のない handler だけ、
+        // 状態を `()` にして最後の引数で受ける (docs/spec/core-ir.md)
+        let stateless = init.is_none();
+        // 節はエフェクトの操作の順に並べる。evidence のエントリの表は操作の番号で引く
+        let operations = self.ctx.hir[effect].operations.clone();
+        let mut closures = Vec::new();
+        for op in operations {
+            let clause = clauses
+                .iter()
+                .find(|clause| clause.op == op)
+                .expect("a program without errors has a clause for every operation");
+            // 生の継続に結ぶ名前が`continuations`から漏れると、その名前を閉包として`apply`してしまう。
+            // 記憶の安全を守るため、debugでないビルドでも節ごとに確かめる (docs/spec/core-ir.mdの「変換の規則」)
+            if let Some(k) = clause.k() {
+                let body = self.ctx.body;
+                assert!(
+                    !destructures(body, self.ctx.hir, k),
+                    "the continuation pattern of a clause does not destructure"
+                );
+                assert!(
+                    body.pat_bindings(k)
+                        .into_iter()
+                        .all(|local| body.continuations.contains_idx(local)),
+                    "every name of a continuation is in the continuation table"
+                );
+            }
+            let name = format!("{prefix}${}", self.ctx.hir[op].name);
+            let kind = SourceKind::Clause(format!(
+                "{}.{}",
+                self.ctx.hir[effect].name, self.ctx.hir[op].name
+            ));
+            closures.push(self.lift_clause(name, &clause.closure, stateless, (kind, clause.range)));
+        }
+        let ret = self.lift_clause(
+            format!("{prefix}$return"),
+            &ret.closure,
+            stateless,
+            (SourceKind::Return, ret.range),
+        );
+        let call = Call::Handle {
+            effect: effect_index(self.ctx.hir, effect),
+            init: init_atom,
+            body: handled_closure,
+            clauses: closures,
+            ret,
+        };
+        self.bind_typed("t", ty, Rhs::call(call))
+    }
+
+    /// 要素を左から評価し、コンストラクタが1つの `data` と同じ値にする (docs/spec/core-ir.md)。
+    #[inline(never)]
+    fn tuple_value(&mut self, id: ExprId, elements: &[ExprId]) -> Atom {
+        let args: Vec<Atom> = elements.iter().map(|&element| self.atom(element)).collect();
+        let ty = self.ty(id);
+        let ctor = Ctor {
+            layout: self.program.tuple_layout(args.len()),
+            tag: TUPLE,
+        };
+        self.bind_typed("d", ty, Rhs::Con { ctor, args })
+    }
+
+    #[inline(never)]
+    fn list_value(&mut self, id: ExprId, elements: &[ExprId]) -> Atom {
+        // 要素を左から評価する。呼び出しかexternを出した要素が`COUNTED_ABOVE`を超えるまでは、値を変数に持ち、
+        // 最後に`Nil`から右の要素の順に`::`を積む。超えたら、持っていた値を順に蓄えに積み、後の要素は評価した
+        // 直後に積んで、最後に蓄えを裏返す。後の呼び出しをまたいで持つのが蓄えの1つだけになり、巻き戻しと
+        // yieldの地点が持つ値が要素の数の2乗にならない。どちらもループで組むので、要素が多くてもスタックは
+        // 深くならない (docs/spec/core-ir.mdの「変換の規則」)
+        let ty = self.ty(id);
+        let nil = Atom::Tag(self.ctx.hir[self.ctx.hir.lang.nil].tag);
+        let mut items: Vec<Atom> = Vec::new();
+        let mut counted = 0;
+        let mut acc: Option<Atom> = None;
+        for &element in elements {
+            let before = self.builder.calls();
+            let item = self.atom(element);
+            if self.builder.calls() > before {
+                counted += 1;
+            }
+            if let Some(tail) = acc {
+                acc = Some(self.cons(ty, item, tail));
+                continue;
+            }
+            items.push(item);
+            if counted > COUNTED_ABOVE {
+                let mut tail = nil;
+                for held in mem::take(&mut items) {
+                    tail = self.cons(ty, held, tail);
+                }
+                acc = Some(tail);
+            }
+        }
+        match acc {
+            Some(acc) => {
+                let reverse = self.list_reverse(ty);
+                self.bind_typed("t", ty, Rhs::call(Call::Direct(reverse, vec![nil, acc])))
+            }
+            None => items
+                .into_iter()
+                .rev()
+                .fold(nil, |list, item| self.cons(ty, item, list)),
+        }
+    }
+
+    #[inline(never)]
+    fn record_value(&mut self, id: ExprId, ctor: ConstructorId, fields: &[(u32, ExprId)]) -> Atom {
+        // フィールドの式を書いた順に評価してから、宣言の順に並べて作る
+        // (docs/spec/core-ir.md の「変換の規則」)
+        let mut args = vec![Atom::Unit; fields.len()];
+        for &(field, value) in fields {
+            args[field as usize] = self.atom(value);
+        }
+        let ty = self.ty(id);
+        let ctor = self.program.ctor(self.ctx.hir, self.ctx.store, ctor);
+        self.bind_typed("d", ty, Rhs::Con { ctor, args })
+    }
+
+    #[inline(never)]
+    fn field_value(&mut self, id: ExprId, base: ExprId) -> Atom {
+        // `e`を評価して`unpack`で分解し、指したフィールドの変数を結果にする
+        // (docs/spec/core-ir.mdの「変換の規則」)。分けた更新の中の、分けた道の読みは`unpack`の変数で、`e`を
+        // 評価し直さない
+        if !self.splits.is_empty()
+            && let FieldTarget::Constructor { field, .. } = self.ctx.types.fields[id]
+            && let Some(path) = self.split_path(base)
+            && let Some((_, vars)) = self.splits.iter().find(|(p, _)| *p == path)
+        {
+            return Atom::Var(vars[field as usize]);
+        }
+        let value = self.atom(base);
+        let (ctor, index) = match self.ctx.types.fields[id] {
+            FieldTarget::Constructor { ctor, field } => {
+                (self.program.ctor(self.ctx.hir, self.ctx.store, ctor), field)
+            }
+            FieldTarget::Tuple { arity, index } => (
+                Ctor {
+                    layout: self.program.tuple_layout(arity as usize),
+                    tag: TUPLE,
+                },
+                index,
+            ),
+        };
+        let ty = self.ty(id);
+        let result = self.type_repr(ty);
+        // 取り出さない残りのフィールドの型は `discarded` にある。`discarded` が狙い以外のフィールドを
+        // すべて並べることに頼るので、埋まらない位置を `Unr` で済ませない
+        let rest = &self.ctx.types.discarded[id];
+        let mut marks = vec![None; rest.len() + 1];
+        marks[index as usize] = Some(mark(self.ctx.store, ty, self.ctx.hir));
+        for &(field, field_ty) in rest {
+            marks[field as usize] = Some(mark(self.ctx.store, field_ty, self.ctx.hir));
+        }
+        let marks: Vec<Mark> = marks
+            .into_iter()
+            .map(|mark| mark.expect("`discarded` lists every field but the target"))
+            .collect();
+        let fields = self.unpack_fields(value, ctor, &[(index, result)], &marks);
+        Atom::Var(fields[index as usize])
+    }
+
+    #[inline(never)]
+    fn update_value(&mut self, id: ExprId, base: ExprId, fields: &[(FieldName, ExprId)]) -> Atom {
+        // `e`、フィールドの式の順に評価してから古いフィールドを取り出し、置き換える位置を新しい値にして作る。
+        // 意味は写しで、一意な値をその場で書き換えるのはPerceusのreuseに任せる。残すフィールドは
+        // 具体化した型のReprで受ける。`con`の引数は後の決定木がパターンの変数に渡すので、作る式の
+        // 引数と同じReprにそろえる。分ける更新は、上書きする、参照を数えるフィールドを初めて読む式の前で
+        // 取り出し、そこから後の読みを`unpack`の変数にする。Perceusが古い値を借りたまま残さずに解けるため
+        // である (docs/spec/core-ir.mdの「変換の規則」)
+        let value = self.atom(base);
+        let update = &self.ctx.types.updates[id];
+        let ctor = self.program.ctor(self.ctx.hir, self.ctx.store, update.ctor);
+        let split = self.update_split(base, value, fields, &update.written, &update.fields);
+        let marks: Vec<Mark> = update
+            .fields
+            .iter()
+            .map(|&ty| mark(self.ctx.store, ty, self.ctx.hir))
+            .collect();
+        let written = update.written.clone();
+        let mut values = Vec::with_capacity(fields.len());
+        let mut vars = None;
+        for (index, &(_, field)) in fields.iter().enumerate() {
+            if let Some(split) = &split
+                && split.first == index
+            {
+                let overrides = self.update_reprs(id, &split.read);
+                let unpacked = self.unpack_fields(value, ctor, &overrides, &marks);
+                self.splits.push((split.path.clone(), unpacked.clone()));
+                vars = Some(unpacked);
+            }
+            values.push(self.atom(field));
+        }
+        let vars = match vars {
+            Some(vars) => {
+                self.splits.pop();
+                vars
+            }
+            None => {
+                let overrides = self.update_reprs(id, &[]);
+                self.unpack_fields(value, ctor, &overrides, &marks)
+            }
+        };
+        let mut args: Vec<Atom> = vars.into_iter().map(Atom::Var).collect();
+        for (&index, value) in written.iter().zip(values) {
+            args[index as usize] = value;
+        }
+        let ty = self.ty(id);
+        self.bind_typed("d", ty, Rhs::Con { ctor, args })
+    }
+
+    #[inline(never)]
+    fn interpolation_value(&mut self, segments: &[Segment]) -> Atom {
+        // 穴を評価するたびにつなぐので、穴の呼び出しをまたいで生きているのは組み立て中の文字列だけである。
+        // 連結は、導出した `Show` と同じく extern を直接呼び、ユーザーの `++` によらない
+        // (docs/spec/core-ir.md の「変換の規則」)
+        let mut acc: Option<Atom> = None;
+        for segment in segments {
+            let part = match segment {
+                Segment::Text(text) => self.builder.string(&mut self.program.strings, text),
+                Segment::Hole(hole) => self.atom(*hole),
+            };
+            acc = Some(match acc {
+                None => part,
+                Some(left) => self.builder.concat(left, part),
+            });
+        }
+        acc.expect("an interpolation has a hole")
+    }
+
+    /// `Unr` の変数は値を読み、配列の変数は取り出す (docs/spec/core-ir.md の「`var` の変換」)。
+    #[inline(never)]
+    fn var_get(&mut self, id: ExprId, var: HirVar) -> Atom {
+        let op = match self.ctx.types.vars[var].class {
+            VarClass::Unr => VarOp::Get,
+            VarClass::Array => VarOp::Take,
+        };
+        let ty = self.ty(id);
+        let result = (self.type_repr(ty), mark(self.ctx.store, ty, self.ctx.hir));
+        self.var_perform(id, var, op, vec![Atom::Unit], result)
+    }
+
+    #[inline(never)]
+    fn lambda_value(&mut self, id: ExprId, closure: &Closure) -> Atom {
+        let body = self.ctx.body;
+        let Closure {
+            params,
+            body: lambda_body,
+        } = closure;
+        let lambda_ty = self.ty(id);
+        let (params, ret) = self.ctx.lambda_signature(self.program, lambda_ty, params);
+        let name = format!(
+            "{}$lambda{}",
+            self.ctx.root_name, self.ctx.numbering.lambdas[id]
+        );
+        let captured = body.closure_captures(closure);
+        if cfg!(debug_assertions) {
+            let captured: Vec<TypeId> = captured
+                .iter()
+                .map(|&local| self.ctx.types.locals[local])
+                .collect();
+            self.ctx.check_captures(lambda_ty, &captured, "lambda");
+        }
+        let yields = self.ctx.resolve(
+            *self
+                .ctx
+                .types
+                .lambda_yields
+                .get(id)
+                .expect("every lambda has its row classified"),
+        );
+        let lambda_mark = mark(self.ctx.store, lambda_ty, self.ctx.hir);
+        let source = self
+            .ctx
+            .nested_source(self.program, SourceKind::Lambda, body.exprs[id].range);
+        self.lift(
+            name,
+            yields,
+            captured,
+            &params,
+            *lambda_body,
+            ret,
+            Some(lambda_mark),
+            source,
+        )
     }
 
     /// 定義された関数かメソッドへの参照 `id` の値。`name` は呼び出しの結果を束縛する変数の名前である。引数のない
@@ -1290,6 +1347,7 @@ impl FnLowering<'_> {
     /// `var x = e` の範囲 `scope` を、状態つきの handle にする。範囲は handle の本体と同じく `()` を受ける関数に
     /// 持ち上げ、節と `return` の節は変数の分類から組む。節は HIR に元がないので、`lift_clause` と同じ並びの関数を
     /// 直接作る (docs/spec/core-ir.md の「`var` の変換」)。
+    #[inline(never)]
     fn var_scope(&mut self, id: ExprId, var: HirVar, init: ExprId, scope: ExprId) -> Atom {
         // 初期値は範囲の外で、範囲を持ち上げる前に評価する
         let init_atom = self.atom(init);
@@ -1508,6 +1566,7 @@ impl FnLowering<'_> {
 
     /// `e[i]`。配列の変数は長さで確かめてから `read` を `perform` する。`Array` の値は `std.Array.get` の行を直接
     /// 呼ぶので、`std.Array` を読み込まなくてよい (docs/spec/core-ir.md の「`var` の変換」)。
+    #[inline(never)]
     fn index(&mut self, id: ExprId, base: IndexBase, index: ExprId) -> Atom {
         let ty = self.ty(id);
         let element = (self.type_repr(ty), mark(self.ctx.store, ty, self.ctx.hir));

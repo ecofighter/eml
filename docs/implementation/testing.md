@@ -752,6 +752,7 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 | `if`の入れ子 | `nest::ifs` | | | 253 | | |
 | `match`の入れ子 | `nest::matches` | | | 253 | | |
 | ラムダの入れ子 | `nest::lambdas` | | | 253 | | |
+| `use`の列 | `nest::uses` | | | 253 | | |
 | エフェクトの宣言の列(65,534は読み込みが断る) | `flat::effects` | | | 65,533 | | |
 | REPLの式の入力(`type_of`) | `nest::lists` | | | 254 | | |
 | REPLの式の入力(`eval`) | `nest::lists` | | | 254 | | |
