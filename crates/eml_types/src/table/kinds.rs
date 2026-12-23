@@ -1,92 +1,135 @@
 use rustc_hash::FxHashSet;
 
+use super::row::arrow_bound;
 use super::*;
+use crate::walk::{PostOrder, Step};
 
 impl Table<'_> {
-    /// 型の Kind の上界の候補。タプルとデータ型の Kind は要素とフィールドの join なので、要素とフィールドごとの境界を並べる
-    /// (docs/spec/types.md)。データ型では、Kind に効く位置の型引数の境界を並べる。`FileIn` を含むデータ型は定数の `Lin` である。
-    /// 境界は最初に現れた順に重複なく並べる。表は部分を共有するので、重複を残すと境界の数が型の深さの指数になる。
-    pub fn kind_bounds(&self, ty: Ty) -> Vec<Bound<Linearity>> {
-        self.joint_kind_bounds(&[ty])
-    }
-
-    /// `tys` のどれかの Kind の上界の候補。1回のたどりで集めるので、互いに部分を共有する型を並べても、たどる量は
-    /// 共有した部分を1回数えた大きさで済む。
-    fn joint_kind_bounds(&self, tys: &[Ty]) -> Vec<Bound<Linearity>> {
-        let _walk = self.start_walk();
-        let mut bounds = Bounded::default();
-        for &ty in tys {
-            self.push_kind_bounds(ty, &mut bounds);
+    /// 型のKindの上限。タプルとデータ型のKindは要素とフィールドのjoinなので(docs/spec/types.md)、子の上限を最初に
+    /// 見た順に重複なく集め、`Unr`を落とす。なければ`Unr`、1つならそれ、2つ以上なら新しい変数`κ`を作って各上限を
+    /// `κ`以下にする。データ型では、Kindに効く位置の型引数だけを見る。複合の節点の上限は`kind_memo`に覚えるので、
+    /// 部分を共有する型も、何度読む型も、節点ごとに1回だけ求める(docs/implementation/architecture.mdの「`eml_types`の内部」)。
+    pub fn kind_bound(&mut self, ty: Ty) -> Bound<Linearity> {
+        let root = self.resolve(ty);
+        if let Some(bound) = self.leaf_bound(root) {
+            return bound;
         }
-        bounds.list
-    }
-
-    fn push_kind_bounds(&self, ty: Ty, bounds: &mut Bounded) {
-        let ty = self.resolve(ty);
-        if !self.first_visit(ty) {
-            return;
-        }
-        match &self.shapes[ty.0 as usize] {
-            // row の型引数は Kind に効かない (docs/spec/types.md の「row の型引数」)
-            TyShape::Con(id, args, _) => {
-                let kind = &self.context.data_kinds[*id];
-                if kind.lin {
-                    bounds.push(Bound::Const(Linearity::Lin));
-                    return;
-                }
-                bounds.push(Bound::Const(Linearity::Unr));
-                for (&arg, &effective) in args.iter().zip(&kind.params) {
-                    if effective {
-                        self.push_kind_bounds(arg, bounds);
+        self.kind_memo.resize(self.shapes.len(), None);
+        let mut parts = Vec::new();
+        let mut seen = FxHashSet::default();
+        let mut walk = PostOrder::new(root);
+        while let Some(step) = walk.next() {
+            match step {
+                Step::Enter(node) => {
+                    if self.kind_memo[node.0 as usize].is_some() {
+                        continue;
                     }
+                    // 閉路のある表では、開いたままの節点にもう一度着きうる。そこでは`Unr`を読むので歩きは終わり、
+                    // 根の上限は閉路の上の部分を1度ずつ数えたjoinになる。閉路の上のほかの節点の覚え書きは、開いた
+                    // 根の`Unr`を読んで作ったものなので正しくない。閉路は切るまでの間にしかなく、切ると覚え書きを
+                    // 捨てるので、その間はほかの節点の覚え書きに頼らない
+                    self.kind_memo[node.0 as usize] = Some(Bound::Const(Linearity::Unr));
+                    walk.expand(
+                        node,
+                        self.kind_children(node)
+                            .filter(|&child| self.leaf_bound(child).is_none()),
+                    );
+                }
+                Step::Leave(node) => {
+                    parts.clear();
+                    seen.clear();
+                    for child in self.kind_children(node) {
+                        let bound = self.leaf_bound(child).unwrap_or_else(|| {
+                            self.kind_memo[child.0 as usize]
+                                .expect("a child leaves before its parent")
+                        });
+                        if bound != Bound::Const(Linearity::Unr) && seen.insert(bound) {
+                            parts.push(bound);
+                        }
+                    }
+                    let bound = match parts[..] {
+                        [] => Bound::Const(Linearity::Unr),
+                        [only] => only,
+                        _ => {
+                            let joint = Bound::Var(self.linearity.fresh());
+                            for &part in &parts {
+                                self.linearity.require(part, joint, Provenance::Join);
+                            }
+                            joint
+                        }
+                    };
+                    self.kind_memo[node.0 as usize] = Some(bound);
                 }
             }
-            TyShape::Tuple(elements) => {
-                for element in elements {
-                    self.push_kind_bounds(*element, bounds);
-                }
-            }
-            TyShape::Fn { lin, .. } => bounds.push(match lin {
-                ArrowLin::Known(l) => Bound::Const(*l),
-                ArrowLin::Var(v) => Bound::Var(*v),
-            }),
-            TyShape::Var(var) => {
-                bounds.push(Bound::Var(self.ty_vars[var.0 as usize].linearity));
-            }
-            TyShape::Rigid(rigid) => bounds.push(Bound::Var(self.rigid_linearity(*rigid))),
-            TyShape::Error => {}
         }
+        self.kind_memo[root.0 as usize].expect("the root leaves last")
+    }
+
+    /// 子を見ずに決まる上限。代表`ty`がタプルか`lin`でないデータ型なら`None`である。
+    fn leaf_bound(&self, ty: Ty) -> Option<Bound<Linearity>> {
+        match &self.shapes[ty.0 as usize] {
+            TyShape::Con(id, _, _) => self.context.data_kinds[*id]
+                .lin
+                .then_some(Bound::Const(Linearity::Lin)),
+            TyShape::Tuple(_) => None,
+            TyShape::Fn { lin, .. } => Some(arrow_bound(*lin)),
+            TyShape::Var(var) => Some(Bound::Var(self.ty_vars[var.0 as usize].linearity)),
+            TyShape::Rigid(rigid) => Some(Bound::Var(self.rigid_linearity(*rigid))),
+            TyShape::Error => Some(Bound::Const(Linearity::Unr)),
+        }
+    }
+
+    /// 複合の節点`ty`のKindに効く子の代表。rowの型引数はKindに効かない(docs/spec/types.mdの「row の型引数」)。
+    fn kind_children(&self, ty: Ty) -> impl DoubleEndedIterator<Item = Ty> + '_ {
+        let (children, effective): (&[Ty], Option<&[bool]>) = match &self.shapes[ty.0 as usize] {
+            TyShape::Con(id, args, _) => (args, Some(&self.context.data_kinds[*id].params)),
+            TyShape::Tuple(elements) => (elements, None),
+            TyShape::Fn { .. } | TyShape::Var(_) | TyShape::Rigid(_) | TyShape::Error => {
+                (&[], None)
+            }
+        };
+        children
+            .iter()
+            .enumerate()
+            .filter(move |(index, _)| {
+                effective.is_none_or(|params| params.get(*index) == Some(&true))
+            })
+            .map(|(_, &child)| self.resolve(child))
     }
 
     /// `ty` の Kind が `upper` 以下であること。
     pub fn kind_at_most(&mut self, ty: Ty, upper: Bound<Linearity>) {
-        self.kinds_at_most(&[ty], upper);
+        let bound = self.kind_bound(ty);
+        self.require_lin(bound, upper);
     }
 
-    /// `tys` のどの Kind も `upper` 以下であること。
+    /// `tys` のどの Kind も `upper` 以下であること。同じ上限には制約を1つだけ出す。
     pub fn kinds_at_most(&mut self, tys: &[Ty], upper: Bound<Linearity>) {
-        for bound in self.joint_kind_bounds(tys) {
-            self.require_lin(bound, upper);
+        let mut seen = FxHashSet::default();
+        for &ty in tys {
+            let bound = self.kind_bound(ty);
+            if seen.insert(bound) {
+                self.require_lin(bound, upper);
+            }
         }
     }
 
-    /// 持ち越しの制約。値の型の Kind の成分と、`mults` の成分の組ごとに出す。破れない組 (値の側が `Unr`、row の側が
+    /// 持ち越しの制約。値の型の Kind の上限と、`mults` の成分の組ごとに出す。破れない組 (値の側が `Unr`、row の側が
     /// `Never` か `Once`) は出さない (docs/spec/types.md の「推論」)。
     pub fn carry(&mut self, value: Ty, mults: &[Bound<Multiplicity>]) {
-        for lin in self.kind_bounds(value) {
-            if lin == Bound::Const(Linearity::Unr) {
+        let lin = self.kind_bound(value);
+        if lin == Bound::Const(Linearity::Unr) {
+            return;
+        }
+        for &mult in mults {
+            if matches!(mult, Bound::Const(Multiplicity::Never | Multiplicity::Once)) {
                 continue;
             }
-            for &mult in mults {
-                if matches!(mult, Bound::Const(Multiplicity::Never | Multiplicity::Once)) {
-                    continue;
-                }
-                self.carries.push(Carry {
-                    lin,
-                    mult,
-                    origin: self.kind_origin.clone(),
-                });
-            }
+            self.carries.push(Carry {
+                lin,
+                mult,
+                origin: self.kind_origin.clone(),
+            });
         }
     }
 
@@ -103,26 +146,55 @@ impl Table<'_> {
     }
 
     /// 引数を `arity` 個まで受ける関数の、部分適用のクロージャの線形性。矢印 `i` (0 始まり) のクロージャは、先頭の
-    /// `i` 個の引数と `captured` を捕まえるので、その Kind 以上になる (docs/spec/types.md の「関数型」)。
-    pub fn closure_kinds(&mut self, ty: Ty, arity: usize, captured: &[Ty]) {
-        let mut held: Vec<Ty> = captured.to_vec();
+    /// `i` 個の引数と `captured` を捕まえるので、その Kind 以上になる (docs/spec/types.md の「関数型」)。捕まえるものの
+    /// 上限は1つのjoinに持ち、矢印ごとに広げるので、制約は矢印ごとに高々3つである。返すのは、joinが作った変数を
+    /// 作った順に並べたものである。
+    pub fn closure_kinds(&mut self, ty: Ty, arity: usize, captured: &[Ty]) -> Vec<KindVar> {
+        let mut joins = Vec::new();
+        let mut held = None;
+        for &value in captured {
+            let bound = self.kind_bound(value);
+            held = self.join(held, bound, &mut joins);
+        }
         let mut current = ty;
         for _ in 0..arity {
-            let TyShape::Fn {
+            let &TyShape::Fn {
                 param, lin, ret, ..
-            } = self.shape(current).clone()
+            } = self.shape(current)
             else {
-                return;
+                break;
             };
-            let upper = match lin {
-                ArrowLin::Known(l) => Bound::Const(l),
-                ArrowLin::Var(v) => Bound::Var(v),
-            };
-            for &value in &held {
-                self.kind_at_most(value, upper);
+            if let Some(held) = held {
+                self.require_lin(held, arrow_bound(lin));
             }
-            held.push(param);
+            let bound = self.kind_bound(param);
+            held = self.join(held, bound, &mut joins);
             current = ret;
+        }
+        joins
+    }
+
+    /// 2つの上限のjoin。`Unr`は落とし、等しい上限はそのまま保つ。ほかは新しい変数を作って`joins`に足し、両方を
+    /// その変数以下にする。この制約は上に新しい変数を持つので、それだけでは破れない(`Provenance::Join`)。
+    fn join(
+        &mut self,
+        held: Option<Bound<Linearity>>,
+        bound: Bound<Linearity>,
+        joins: &mut Vec<KindVar>,
+    ) -> Option<Bound<Linearity>> {
+        match held {
+            _ if bound == Bound::Const(Linearity::Unr) => held,
+            None => Some(bound),
+            Some(held) if held == bound => Some(held),
+            Some(held) => {
+                let joint = self.linearity.fresh();
+                joins.push(joint);
+                self.linearity
+                    .require(held, Bound::Var(joint), Provenance::Join);
+                self.linearity
+                    .require(bound, Bound::Var(joint), Provenance::Join);
+                Some(Bound::Var(joint))
+            }
         }
     }
 
@@ -249,21 +321,6 @@ impl Table<'_> {
             work[first_child..].reverse();
         }
         (lin, mult)
-    }
-}
-
-/// 現れた順の境界の並び。重複は集合で調べる。境界の数は型の大きさに比例しうるので、並びを線形に探さない。
-#[derive(Default)]
-struct Bounded {
-    list: Vec<Bound<Linearity>>,
-    seen: FxHashSet<Bound<Linearity>>,
-}
-
-impl Bounded {
-    fn push(&mut self, bound: Bound<Linearity>) {
-        if self.seen.insert(bound) {
-            self.list.push(bound);
-        }
     }
 }
 

@@ -784,6 +784,51 @@ fn a_clause_cannot_resume_with_a_linear_closure_where_the_result_has_an_arrow() 
     ");
 }
 
+/// 捕まえた値の上限がjoinの変数になっても、違反はそのラムダを名指す。ファイルと閉包の2つを捕まえる。
+#[test]
+fn a_clause_cannot_resume_with_a_closure_over_a_file_and_a_closure() {
+    let text = "import std.FileIn\neffect Mk where\n  mk : Unit -> (Unit -> <IO> Unit, Int)\n\nmain : Unit -> <IO> Unit\nmain () =\n  handle (match mk () with\n    | (g, _) -> g ()) with\n    | ctl mk () k ->\n        let h = FileIn.open \"a\"\n        let f = fn () -> println \"f\"\n        k (fn () ->\n          f ()\n          FileIn.close h, 1)";
+    insta::assert_snapshot!(check_text(text), @"
+    -- Main
+    mk : Unit -> <Mk> (poly0 Unit -> <IO> Unit, Int)
+    main : Unit -> <IO> Unit
+      $r@7:3 : Unit
+      g@8:8 : Unit -> <IO> Unit
+      k@9:17 : once (once Unit -> <IO> Unit, Int) -> <IO> Unit
+      h@10:13 : FileIn
+      f@11:13 : Unit -> <IO> Unit
+    ---
+    E3001 9:5 a linear value is used where the type of `mk` requires a value that may be used any number of times
+      9:5 this clause handles `mk`
+      12:12 this lambda captures a linear value
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      note: the code that performs `mk` may call the functions in its result any number of times
+    ");
+}
+
+/// 捕まえたタプルの上限は、束縛したときに覚えたjoinの変数である。それでも違反はラムダを名指す。
+#[test]
+fn a_clause_cannot_resume_with_a_closure_over_a_tuple_holding_a_file() {
+    let text = "import std.FileIn\neffect Mk where\n  mk : Unit -> (Unit -> <IO> Unit, Int)\n\nmain : Unit -> <IO> Unit\nmain () =\n  handle (match mk () with\n    | (g, _) -> g ()) with\n    | ctl mk () k ->\n        let f = fn () -> println \"f\"\n        let t = (FileIn.open \"a\", f)\n        k (fn () -> match t with\n          | (h, _) -> FileIn.close h, 1)";
+    insta::assert_snapshot!(check_text(text), @"
+    -- Main
+    mk : Unit -> <Mk> (poly0 Unit -> <IO> Unit, Int)
+    main : Unit -> <IO> Unit
+      $r@7:3 : Unit
+      g@8:8 : Unit -> <IO> Unit
+      k@9:17 : once (once Unit -> <IO> Unit, Int) -> <IO> Unit
+      f@10:13 : Unit -> <IO | _> Unit
+      t@11:13 : (FileIn, Unit -> <IO | _> Unit)
+      h@13:14 : FileIn
+    ---
+    E3001 9:5 a linear value is used where the type of `mk` requires a value that may be used any number of times
+      9:5 this clause handles `mk`
+      12:12 this lambda captures a linear value
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      note: the code that performs `mk` may call the functions in its result any number of times
+    ");
+}
+
 #[test]
 fn a_clause_may_use_a_parameter_arrow_as_a_linear_one() {
     let text = "import std.FileIn\neffect Op where\n  op : (Unit -> <IO> Unit) -> Unit\n\nsame : a -> a -> (a, a)\nsame x y = (x, y)\n\nmain : Unit -> <IO> Unit\nmain () =\n  handle op (fn () -> ()) with\n    | ctl op x k ->\n        let h = FileIn.open \"a\"\n        let (p, q) = same x (fn () -> FileIn.close h)\n        p ()\n        q ()\n        k ()";

@@ -375,9 +375,9 @@ impl Table<'_> {
         let (binding, meet) = self.escape_checked(Binding::Ty(var, ty))?;
         let ty = binding.ty();
         let mu = self.ty_vars[var.0 as usize].linearity;
-        for bound in self.kind_bounds(ty) {
-            self.require_lin(bound, Bound::Var(mu));
-        }
+        // 束ねる前に`var`を`Var(μ)`として覚えた上限は、この制約で束ねた型の上限にも届く(`kind_bound`)
+        let bound = self.kind_bound(ty);
+        self.require_lin(bound, Bound::Var(mu));
         self.ty_vars[var.0 as usize].binding = Some(ty);
         Ok(meet)
     }

@@ -31,7 +31,9 @@ impl Table<'_> {
     pub fn resolved_labels<'r>(&'r self, row: &'r Row) -> impl Iterator<Item = &'r Label> + 'r {
         let mut seen: Vec<EffectId> = Vec::new();
         std::iter::successors(Some(row), |row| match row.tail {
-            Tail::Var(var) => self.row_vars[var.0 as usize].binding.as_ref(),
+            Tail::Var(var) => self.row_vars[self.skip_links(var).0 as usize]
+                .binding
+                .as_ref(),
             Tail::Closed | Tail::Error => None,
         })
         .flat_map(|row| row.labels.iter())
@@ -51,12 +53,47 @@ impl Table<'_> {
     pub fn resolved_tail(&self, row: &Row) -> Tail {
         let mut tail = row.tail;
         while let Tail::Var(var) = tail {
+            let var = self.skip_links(var);
             match &self.row_vars[var.0 as usize].binding {
                 Some(bound) => tail = bound.tail,
-                None => break,
+                None => return Tail::Var(var),
             }
         }
         tail
+    }
+
+    /// `var`から、ラベルがなく末尾が変数の束縛をたどった先の変数。そうした束縛は次の変数への輪にすぎず、読む側は
+    /// 飛ばしてよい。2歩以上たどったら、道のどの変数にも終わりを覚えさせる(`Table::resolve`と同じ理由)。
+    fn skip_links(&self, var: RowVar) -> RowVar {
+        let mut end = var;
+        let mut steps = 0;
+        while let Some(next) = self.row_link(end) {
+            end = next;
+            steps += 1;
+        }
+        if steps >= 2 {
+            let mut node = var;
+            while let Some(next) = self.row_link(node) {
+                self.row_vars[node.0 as usize].skip.set(Some(end));
+                node = next;
+            }
+        }
+        end
+    }
+
+    /// row変数`var`の次の1歩。縮めた輪があればその終わりで、なければ輪である束縛の末尾の変数である。
+    fn row_link(&self, var: RowVar) -> Option<RowVar> {
+        let info = &self.row_vars[var.0 as usize];
+        if let Some(end) = info.skip.get() {
+            return Some(end);
+        }
+        match &info.binding {
+            Some(Row {
+                labels,
+                tail: Tail::Var(next),
+            }) if labels.is_empty() => Some(*next),
+            _ => None,
+        }
     }
 
     /// 束縛されていない rigid でない row 変数を、閉じた空の row `<>` に束縛する。REPL の入力で、決まらずに残った
@@ -573,7 +610,7 @@ impl Table<'_> {
     }
 }
 
-fn arrow_bound(lin: ArrowLin) -> Bound<Linearity> {
+pub(super) fn arrow_bound(lin: ArrowLin) -> Bound<Linearity> {
     match lin {
         ArrowLin::Known(known) => Bound::Const(known),
         ArrowLin::Var(var) => Bound::Var(var),

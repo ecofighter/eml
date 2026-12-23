@@ -825,7 +825,7 @@ impl<'a> Usage<'a, '_> {
         }
         if let Some(&ty) = self.typing.exprs.get(id) {
             self.with_origin(at, KindReason::CapturedByLambda, |table| {
-                table.closure_kinds(ty, params.len(), &captured_types)
+                table.closure_kinds(ty, params.len(), &captured_types);
             });
         }
         (captures_at(captured, at), reference)

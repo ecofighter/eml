@@ -85,8 +85,8 @@ fn reportable(provenance: &Provenance) -> Option<KindOrigin> {
     match provenance {
         Provenance::At(origin) => Some(KindOrigin::clone(origin)),
         Provenance::Suppressed | Provenance::Given => None,
-        Provenance::Declaration => {
-            unreachable!("a constraint from a declaration alone is never violated")
+        Provenance::Declaration | Provenance::Join => {
+            unreachable!("a constraint from a declaration or a join alone is never violated")
         }
         Provenance::Unattributed(span) => {
             debug_assert!(false, "a violated Kind constraint has no origin");
@@ -300,15 +300,17 @@ pub(crate) fn solve<T: Level>(bounds: &Bounds<T>) -> (Vec<T>, Vec<usize>) {
     (values, violated)
 }
 
-/// `solve` に加えて、変数ごとに、その値を作った定数の下限の制約の番号を返す。
+/// `solve` に加えて、変数ごとに、その値を作った制約の番号を返す。ふつうは定数の下限の制約である。原因がjoinの制約
+/// (`Provenance::Join`)なら、値をjoinの外へ伝えた最初のjoinでない制約を原因にする。
 fn solve_with_causes<T: Level>(bounds: &Bounds<T>) -> (Vec<T>, Vec<usize>, Vec<Option<usize>>) {
     let mut values = vec![T::BOTTOM; bounds.vars];
-    let mut causes = vec![None; bounds.vars];
-    let mut upward: Vec<Vec<usize>> = vec![Vec::new(); bounds.vars];
+    let mut causes: Vec<Option<usize>> = vec![None; bounds.vars];
+    let mut upward: Vec<Vec<(usize, usize)>> = vec![Vec::new(); bounds.vars];
     let mut work = Vec::new();
+    let join = |index: usize| bounds.origins[index] == Provenance::Join;
     for (index, &(lower, upper)) in bounds.constraints.iter().enumerate() {
         match (lower, upper) {
-            (Bound::Var(a), Bound::Var(b)) => upward[a.index()].push(b.index()),
+            (Bound::Var(a), Bound::Var(b)) => upward[a.index()].push((b.index(), index)),
             (Bound::Const(c), Bound::Var(b)) if c > values[b.index()] => {
                 values[b.index()] = c;
                 causes[b.index()] = Some(index);
@@ -318,10 +320,13 @@ fn solve_with_causes<T: Level>(bounds: &Bounds<T>) -> (Vec<T>, Vec<usize>, Vec<O
         }
     }
     while let Some(v) = work.pop() {
-        for &w in &upward[v] {
+        for &(w, edge) in &upward[v] {
             if values[v] > values[w] {
                 values[w] = values[v];
-                causes[w] = causes[v];
+                causes[w] = match causes[v] {
+                    Some(cause) if join(cause) && !join(edge) => Some(edge),
+                    cause => cause,
+                };
                 work.push(w);
             }
         }
@@ -382,17 +387,42 @@ pub(super) struct Graph<T> {
     downward_shortcut: Shortcut<T>,
 }
 
-/// 1つの向きで、どの宣言の変数を含む成分にも届かない隣をまとめて扱うための情報。
+/// `reach`が1つの向きにたどるとき、入らずに済む隣を前もって分けておくための情報。
 ///
 /// その向きにたどった先 (成分自身を含む) に宣言の変数を含む成分がない成分を「閉じた成分」と呼ぶ。閉じた成分からは
 /// 残す成分に届かないので、`reach`がそこから見つけるのは、届く成分の定数をまとめた値だけである。`Unr`の上限を
 /// 持つ型変数がある関数をSCCの各メンバーが呼ぶと、メンバーの変数の成分から、上限を持つ参照の成分へメンバーの数だけ
 /// 辺が出る。その辺を宣言ごとにたどると2乗の時間になるので、閉じた隣の値は先にまとめておく。
+///
+/// その向きにたどった先に定数がなく、届く宣言の変数がどれも1つの宣言のものである成分を「1つの宣言だけの成分」と
+/// 呼ぶ。1つの宣言だけの成分はほかの宣言の残す制約に何も足さないので、`reach`はその宣言のときだけそこへ入る。たとえば
+/// 循環するSCCでは、全メンバーが共有する成分と1つのメンバーの矢印のKind変数の間に、joinの変数(`Provenance::Join`)が
+/// 入ることがある。そのjoinの変数をメンバーごとにすべてたどると、2乗の時間がかかる。
 struct Shortcut<T> {
-    /// 成分ごとの、何もない成分でも閉じた成分でもない隣。
+    /// 成分ごとの、何もない成分でも、閉じた成分でも、1つの宣言だけの成分でもない隣。
     open: Vec<Vec<usize>>,
+    /// 成分ごとの、1つの宣言だけの成分である隣を、その宣言の番号と組にして宣言の順に並べたもの。
+    private: Vec<Vec<(usize, usize)>>,
     /// 成分ごとの、閉じた隣から届く成分の定数をまとめた値。上向きなら上限の最小、下向きなら下限の最大である。
     beyond: Vec<Option<T>>,
+}
+
+/// 成分から1つの向きにたどった先に、どの宣言の変数があるか。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Owners {
+    Nobody,
+    Only(usize),
+    Many,
+}
+
+impl Owners {
+    fn and(self, other: Owners) -> Owners {
+        match (self, other) {
+            (Owners::Nobody, x) | (x, Owners::Nobody) => x,
+            (Owners::Only(a), Owners::Only(b)) if a == b => self,
+            _ => Owners::Many,
+        }
+    }
 }
 
 impl<T: Level> Shortcut<T> {
@@ -401,6 +431,7 @@ impl<T: Level> Shortcut<T> {
         edges: &Edges,
         bounds: &[Option<T>],
         owners: &[usize],
+        last_owner: &[Option<usize>],
         descending: bool,
         pick: impl Fn(T, T) -> T,
     ) -> Shortcut<T> {
@@ -415,30 +446,61 @@ impl<T: Level> Shortcut<T> {
         } else {
             (0..count).collect()
         };
-        let mut closed = vec![false; count];
+        let mut owned_by = vec![Owners::Nobody; count];
         let mut reached = bounds.to_vec();
         for component in order {
-            closed[component] =
-                owners[component] == 0 && edges.all[component].iter().all(|&next| closed[next]);
+            let mut acc = match owners[component] {
+                0 => Owners::Nobody,
+                1 => Owners::Only(last_owner[component].expect("one owner")),
+                _ => Owners::Many,
+            };
             for &next in &edges.all[component] {
+                acc = acc.and(owned_by[next]);
                 reached[component] = join(reached[component], reached[next]);
             }
+            owned_by[component] = acc;
         }
+        let closed = |next: usize| owned_by[next] == Owners::Nobody;
+        let private_of = |next: usize| match owned_by[next] {
+            Owners::Only(member) if reached[next].is_none() => Some(member),
+            _ => None,
+        };
         let open = edges
             .active
             .iter()
-            .map(|list| list.iter().copied().filter(|&next| !closed[next]).collect())
+            .map(|list| {
+                list.iter()
+                    .copied()
+                    .filter(|&next| !closed(next) && private_of(next).is_none())
+                    .collect()
+            })
+            .collect();
+        let private = edges
+            .active
+            .iter()
+            .map(|list| {
+                let mut out: Vec<(usize, usize)> = list
+                    .iter()
+                    .filter_map(|&next| private_of(next).map(|m| (m, next)))
+                    .collect();
+                out.sort_unstable();
+                out
+            })
             .collect();
         let beyond = edges
             .active
             .iter()
             .map(|list| {
                 list.iter()
-                    .filter(|&&next| closed[next])
+                    .filter(|&&next| closed(next))
                     .fold(None, |acc, &next| join(acc, reached[next]))
             })
             .collect();
-        Shortcut { open, beyond }
+        Shortcut {
+            open,
+            private,
+            beyond,
+        }
     }
 }
 
@@ -567,8 +629,14 @@ impl<T: Level> Graph<T> {
         // 下向きの隣は番号が大きい
         let upward = Edges::new(upward, &upper, &owners, false);
         let downward = Edges::new(downward, &lower, &owners, true);
-        let upward_shortcut = Shortcut::new(&upward, &upper, &owners, false, |a, b| a.min(b));
-        let downward_shortcut = Shortcut::new(&downward, &lower, &owners, true, |a, b| a.max(b));
+        let upward_shortcut =
+            Shortcut::new(&upward, &upper, &owners, &last_owner, false, |a, b| {
+                a.min(b)
+            });
+        let downward_shortcut =
+            Shortcut::new(&downward, &lower, &owners, &last_owner, true, |a, b| {
+                a.max(b)
+            });
         Graph {
             component,
             upper,
@@ -586,6 +654,7 @@ impl<T: Level> Graph<T> {
     /// 返す。止まった成分の先は、その成分の残す制約が受け持つ。
     fn reach(
         &self,
+        member: usize,
         start: usize,
         kept: &FxHashMap<usize, Vec<usize>>,
         up: bool,
@@ -625,7 +694,13 @@ impl<T: Level> Graph<T> {
             if let Some(c) = shortcut.beyond[component] {
                 constant = Some(constant.map_or(c, |old| pick(old, c)));
             }
-            for &next in &shortcut.open[component] {
+            let private = &shortcut.private[component];
+            let from = private.partition_point(|&(m, _)| m < member);
+            let to = private.partition_point(|&(m, _)| m <= member);
+            for &next in shortcut.open[component]
+                .iter()
+                .chain(private[from..to].iter().map(|(_, n)| n))
+            {
                 if !seen.insert(next) {
                     continue;
                 }
@@ -675,11 +750,11 @@ fn residual<T: Level>(graph: &Graph<T>, member: usize) -> Vec<(Bound<T>, Bound<T
             }
             out.push((var(shapes[shapes.len() - 1]), var(shapes[0])));
         }
-        let (targets, upper) = graph.reach(component, &kept, true);
+        let (targets, upper) = graph.reach(member, component, &kept, true);
         for target in targets {
             out.push((var(shapes[0]), var(kept[&target][0])));
         }
-        let (_, lower) = graph.reach(component, &kept, false);
+        let (_, lower) = graph.reach(member, component, &kept, false);
         for &shape in shapes {
             if let Some(c) = upper {
                 out.push((var(shape), Bound::Const(c)));
@@ -726,8 +801,14 @@ fn carry_residual(
     let mut best: FxHashMap<(Bound<Linearity>, Bound<Multiplicity>), &Provenance> =
         FxHashMap::default();
     for &carry in carries {
-        let lins = lowers(lin_graph, &lin_kept, carry.lin, Linearity::Lin);
-        let mults = lowers(mult_graph, &mult_kept, carry.mult, Multiplicity::Multi);
+        let lins = lowers(lin_graph, member, &lin_kept, carry.lin, Linearity::Lin);
+        let mults = lowers(
+            mult_graph,
+            member,
+            &mult_kept,
+            carry.mult,
+            Multiplicity::Multi,
+        );
         for &lin in &lins {
             for &mult in &mults {
                 // 両側が定数の組はその本体の中の違反で、解いたときに報告済みである
@@ -808,6 +889,7 @@ fn distinct_carries<'c>(
 /// 定数は持ち越しの制約を破らないので残さない。
 fn lowers<T: Level>(
     graph: &Graph<T>,
+    member: usize,
     kept: &FxHashMap<usize, Vec<usize>>,
     bound: Bound<T>,
     top: T,
@@ -820,7 +902,7 @@ fn lowers<T: Level>(
                 // 残す成分の変数の下限は、その変数の残す制約が受け持つ
                 Some(members) => (members.clone(), None),
                 None => {
-                    let (found, constant) = graph.reach(component, kept, false);
+                    let (found, constant) = graph.reach(member, component, kept, false);
                     let vars = found.iter().flat_map(|c| kept[c].iter().copied()).collect();
                     (vars, constant)
                 }
@@ -1163,6 +1245,49 @@ mod tests {
         // m₁ の成分はほかの宣言には残す成分でないので、通り抜けて上限を集める
         assert_eq!(residual(&graph, 0), vec![(mu, m), (mu, unr)]);
         // 自分の m₁ の成分で止まるので、μ には上限が付かず、m に付く
+        assert_eq!(residual(&graph, 1), vec![(mu, m), (m, unr)]);
+        assert_eq!(residual(&graph, 2), vec![(mu, m), (mu, unr)]);
+    }
+
+    #[test]
+    fn a_join_variable_between_the_shared_component_and_a_member_is_walked_only_where_it_matters() {
+        // 上と同じ環で、μから各宣言のmへ、どの宣言のものでもないjoinの変数κを通って辺が出る。κ₀とκ₂は自分の
+        // 宣言だけの成分で、κ₁はm₁の上限に届くのでそうでない
+        let mut lattice = lattice::<Linearity>();
+        let mus: Vec<KindVar> = (0..3).map(|_| lattice.fresh()).collect();
+        let ms: Vec<KindVar> = (0..3).map(|_| lattice.fresh()).collect();
+        let joins: Vec<KindVar> = (0..3).map(|_| lattice.fresh()).collect();
+        for i in 0..3 {
+            lattice.require(
+                Bound::Var(mus[i]),
+                Bound::Var(mus[(i + 1) % 3]),
+                Provenance::Declaration,
+            );
+            lattice.require(Bound::Var(mus[i]), Bound::Var(joins[i]), Provenance::Join);
+            lattice.require(
+                Bound::Var(joins[i]),
+                Bound::Var(ms[i]),
+                Provenance::Declaration,
+            );
+        }
+        lattice.require(
+            Bound::Var(ms[1]),
+            Bound::Const(Linearity::Unr),
+            Provenance::Declaration,
+        );
+        let graph = Graph::new(&lattice, (0..3).map(|i| vec![mus[i], ms[i]]).collect());
+        let shared = graph.component[mus[0].index()];
+        let joined = |i: usize| graph.component[joins[i].index()];
+        assert_eq!(
+            graph.upward_shortcut.private[shared],
+            vec![(0, joined(0)), (2, joined(2))]
+        );
+        assert_eq!(graph.upward_shortcut.open[shared], vec![joined(1)]);
+        let mu = Bound::Var(KindVar::from_index(0));
+        let m = Bound::Var(KindVar::from_index(1));
+        let unr = Bound::Const(Linearity::Unr);
+        // 自分のκは通り抜けてmに届き、κ₁からはm₁の上限だけを集める
+        assert_eq!(residual(&graph, 0), vec![(mu, m), (mu, unr)]);
         assert_eq!(residual(&graph, 1), vec![(mu, m), (m, unr)]);
         assert_eq!(residual(&graph, 2), vec![(mu, m), (mu, unr)]);
     }

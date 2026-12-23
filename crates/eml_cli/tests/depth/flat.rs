@@ -299,6 +299,18 @@ fn box_chain(n: usize, back: fn(usize) -> usize) -> Source {
     program(text)
 }
 
+/// 1つのラムダの中のn個の呼び出し。呼び出しのたびに、ラムダのrowの束縛の鎖の先を引く。
+pub fn calls_in_lambda(n: usize) -> Source {
+    let mut text =
+        "f : Int -> Int\nf x = x\n\nmain : Unit -> <IO> Unit\nmain () =\n  let g = fn x ->\n"
+            .to_string();
+    for k in 0..n {
+        writeln!(text, "    let y{k} = f x").unwrap();
+    }
+    text.push_str("    x\n  println (show (g 1))\n");
+    program(text)
+}
+
 /// 以下は文法の繰り返しを覆う形である (docs/implementation/testing.mdの「深さのコーパス」)。多くの形は幅の広い値や
 /// 関数を`main`から使わないので、幅はLIRに届かず、前端の歩きだけを測る。
 const MAIN_OK: &str = "main : Unit -> <IO> Unit\nmain () = println \"ok\"\n";

@@ -235,7 +235,6 @@ ROWS=$(
 <eml_types::store::LabelDisplay as core::fmt::Display>::fmt open
 <eml_types::store::TypeDisplay as core::fmt::Display>::fmt open
 <eml_types::store::TypeDisplay>::row open
-<eml_types::table::Table>::push_kind_bounds open
 <eml_types::usage::Usage>::block E0013
 <eml_types::usage::Usage>::call E0013
 <eml_types::usage::Usage>::closure E0013

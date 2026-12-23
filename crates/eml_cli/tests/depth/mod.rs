@@ -221,9 +221,9 @@ flat_forms! {
     c_attrs => Case { expected: Outcome::Diagnostics(&["E0018"]), ..Case::flat(flat::c_attrs) },
     // 守りの大きさは`MAX_LIST`を超える
     tuple_wide_limit => Case { small: 16_384, guard: Some((Outcome::Limit(Limit::Lir), Via::Session)), ..Case::flat(flat::tuple_wide_limit) },
-    // 守りの大きさを下げるのは、読みごとのKindの上限の計算が幅に比例し、時間が大きさの2乗で伸びるためである
-    wide_fn_reads => Case { small: 256, guard_size: 4_096, ..Case::flat(flat::wide_fn_reads) },
-    wide_fn_reads_err => Case { small: 256, guard_size: 4_096, expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::wide_fn_reads_err) },
+    wide_fn_reads => Case::flat(flat::wide_fn_reads),
+    wide_fn_reads_err => Case { expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::wide_fn_reads_err) },
+    calls_in_lambda => Case { small: HALF, ..Case::flat(flat::calls_in_lambda) },
 }
 
 mod cap {

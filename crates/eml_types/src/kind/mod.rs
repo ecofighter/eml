@@ -83,6 +83,11 @@ pub(crate) enum Provenance {
     /// 宣言の型と、SCC の中の参照の等式から作る制約。それだけでは破れない。具体化するときは参照した位置の由来を付けて
     /// 複写する。
     Declaration,
+    /// 型の部分の上限のjoin。`Table::kind_bound`と`Table::closure_kinds`が作る新しい変数へ、部分の上限から張る
+    /// 制約である。上は新しい変数なので、それだけでは破れない。違反の原因を探すときは、この制約を通り抜けて、joinの
+    /// 変数を外へ伝えた制約を原因にする(`kind/solve.rs`の`solve_with_causes`)。joinのない形で部分の上限を直に
+    /// 縛っていた制約と同じ所を指すためである。
+    Join,
     /// 本体の検査で、制約 `C a` と instance の頭の型変数が意味する `a ≤ Unr`
     /// (docs/spec/types.md の「`Unr` のクラス」)。宣言から出るが、SCC の中の参照が
     /// `a` を線形な型で具体化すると破れる。そのとき、参照が求める制約は解けないか (E2006)、線形な頭の instance で解けるか
@@ -102,6 +107,7 @@ impl Provenance {
             Provenance::At(origin) => Some(origin),
             Provenance::Suppressed
             | Provenance::Declaration
+            | Provenance::Join
             | Provenance::Given
             | Provenance::Unattributed(_) => None,
         }

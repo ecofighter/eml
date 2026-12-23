@@ -192,6 +192,9 @@ pub(crate) enum UnifyError {
 
 struct TyVarInfo {
     binding: Option<Ty>,
+    /// `resolve`が縮めた道の終わり。束縛の鎖の先の代表で、`binding`は書き換えない。`resolve`は`&self`で読むので、
+    /// 内側から書き換える。
+    skip: Cell<Option<Ty>>,
     /// 範囲の深さ。作ったときの`Table::level`で、束縛の走査が下げる (docs/spec/types.mdの「範囲の外へ出る閉包」)。
     /// 束縛の走査は`&self`で型をたどるので、内側から書き換える。
     level: Cell<u32>,
@@ -201,6 +204,8 @@ struct TyVarInfo {
 
 struct RowVarInfo {
     binding: Option<Row>,
+    /// `skip_links`が縮めた輪の終わり。ラベルがなく末尾が変数の束縛の鎖の、最後の変数である。
+    skip: Cell<Option<RowVar>>,
     /// `TyVarInfo::level`と同じ。rigidな変数では、節の操作のrow変数なら節の中の深さで、変わらない。
     level: Cell<u32>,
     /// row 変数の Kind `Row<σ>` の `σ`。
@@ -283,6 +288,8 @@ pub(crate) struct Table<'c> {
     classes: Classes,
     /// `Error`越しに合った組。類に入れず、組のまま覚える。鍵で引くだけで、回して読まない(`unify.rs`)。
     settled: FxHashSet<(Ty, Ty)>,
+    /// 複合の型の節点ごとのKindの上限(`kinds.rs`)。`Ty`で引き、まだ求めていない節点は`None`である。
+    kind_memo: Vec<Option<Bound<Linearity>>>,
 }
 
 impl<'c> Table<'c> {
@@ -361,6 +368,7 @@ impl<'c> Table<'c> {
             escapes: Vec::new(),
             classes: Classes::default(),
             settled: FxHashSet::default(),
+            kind_memo: Vec::new(),
         };
         table.int = table.alloc(TyShape::Con(
             table.extern_type(ExternType::Int),
@@ -453,6 +461,7 @@ impl<'c> Table<'c> {
     pub fn fresh_var_with(&mut self, linearity: KindVar) -> Ty {
         self.ty_vars.push(TyVarInfo {
             binding: None,
+            skip: Cell::new(None),
             level: Cell::new(self.level),
             linearity,
         });
@@ -468,6 +477,7 @@ impl<'c> Table<'c> {
     pub fn fresh_row_var_with(&mut self, multiplicity: KindVar) -> RowVar {
         self.row_vars.push(RowVarInfo {
             binding: None,
+            skip: Cell::new(None),
             level: Cell::new(self.level),
             multiplicity,
             rigid: None,
@@ -569,15 +579,35 @@ impl<'c> Table<'c> {
         self.row_vars[var.0 as usize].multiplicity
     }
 
-    /// 型変数の束縛をたどった代表。同じ代表の型は同じ型である。
-    pub fn resolve(&self, mut ty: Ty) -> Ty {
-        while let TyShape::Var(var) = &self.shapes[ty.0 as usize] {
-            match self.ty_vars[var.0 as usize].binding {
-                Some(bound) => ty = bound,
-                None => break,
+    /// 型変数の束縛をたどった代表。同じ代表の型は同じ型である。2歩以上たどったら、道のどの変数にも代表を覚えさせる。
+    /// 束縛の長い鎖を何度たどっても、鎖の長さの2乗の時間にならないようにするためである。
+    pub fn resolve(&self, ty: Ty) -> Ty {
+        let mut end = ty;
+        let mut steps = 0;
+        while let Some(next) = self.ty_link(end) {
+            end = next;
+            steps += 1;
+        }
+        if steps >= 2 {
+            let mut node = ty;
+            while let Some(next) = self.ty_link(node) {
+                let TyShape::Var(var) = self.shapes[node.0 as usize] else {
+                    unreachable!("a link starts at a variable")
+                };
+                self.ty_vars[var.0 as usize].skip.set(Some(end));
+                node = next;
             }
         }
-        ty
+        end
+    }
+
+    /// 型変数の節点`ty`の次の1歩。縮めた道があればその終わりで、なければ束縛である。
+    fn ty_link(&self, ty: Ty) -> Option<Ty> {
+        let TyShape::Var(var) = self.shapes[ty.0 as usize] else {
+            return None;
+        };
+        let info = &self.ty_vars[var.0 as usize];
+        info.skip.get().or(info.binding)
     }
 
     /// 型をたどる処理のエントリで呼び、前の処理の印を無効にする。処理の中の再帰では呼ばない。返す値は処理が終わるまで

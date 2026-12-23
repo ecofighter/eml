@@ -838,7 +838,7 @@ fn declaration_schemes(
                 .rigids
                 .effect_args(operation)
                 .into_iter()
-                .flat_map(|ty| table.kind_bounds(ty))
+                .map(|ty| table.kind_bound(ty))
                 .filter_map(|bound| match bound {
                     Bound::Var(var) => Some(var),
                     Bound::Const(_) => None,
