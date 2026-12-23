@@ -264,6 +264,8 @@ jobs:
         run: cargo nextest run -p eml_cli --release --run-ignored only -E 'test(stress::par_at_eight_workers_checked)'
       - name: cargo nextest run of the front-end corpus
         run: cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^front_corpus::/)'
+      - name: cargo nextest run of the depth corpus
+        run: cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^depth::/) - test(=depth::measure)'
 
   # nativeのGUIのbackendを組み、stubのテストを流す。画面を開くテストはない (docs/implementation/testing.mdの「CI」)
   gui-native:

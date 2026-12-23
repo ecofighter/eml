@@ -56,3 +56,10 @@ success-output = "final"
 [[profile.default.overrides]]
 filter = 'package(eml_cli) & (test(/^aot::run::/) | test(=aot::run_fail))'
 threads-required = "num-cpus"
+
+# 深さのコーパスの守りの大きさ、`effects_limit`、`measure`。CIの`stress`のジョブでreleaseで流し(`measure`は手で流す)、
+# 1つの場合が開発機で1分近くかかる。止まったときの備えとして10分で止め、ジョブの上限の45分より前に終える
+# (docs/implementation/testing.mdの「深さのコーパス」)
+[[profile.default.overrides]]
+filter = 'package(eml_cli) & test(/^depth::(guard::|effects_limit::|measure$)/)'
+slow-timeout = { period = "60s", terminate-after = 10 }

@@ -1,0 +1,548 @@
+//! 深さのコーパス。`Trusted::new`までのどの段階も、決まった大きさのスタックを持つスレッドで流し、
+//! 分け方を確かめる (docs/implementation/testing.mdの「深さのコーパス」)。
+
+mod flat;
+mod nest;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::{env, fs, thread};
+
+use eml_cli::{
+    Clock, FsProvider, Linker, Options, Packages, Repl, RunConfig, RunFault, RuntimeError, Session,
+    package, script_host,
+};
+use eml_test_support::CaptureHost;
+
+/// ファイルの並び。パスはエントリのディレクトリからの相対で、先頭がエントリの`main.em`である。
+type Source = Vec<(String, String)>;
+
+fn program(text: String) -> Source {
+    vec![("main.em".to_string(), text)]
+}
+
+/// 平らな形のスレッドの大きさ。
+const FLAT_STACK: usize = 512 * 1024;
+/// 上限の入れ子のスレッドの大きさ。
+const NEST_STACK: usize = 2 * 1024 * 1024;
+/// 普段の実行で流す平らな形の大きさ。1要素64バイト以上の再帰があふれる。
+const SMALL: usize = 8_192;
+/// 守りの大きさ。1要素16バイト以上の再帰でもあふれる。
+const GUARD: usize = 131_072;
+/// `Repl::eval`の場合のスレッドの大きさ。実行系は、スタックが4 MiB以下の呼び手でコードを走らせない
+/// (`crates/eml_runtime/src/run.rs`の`CALLER_LEAST`)。
+const EVAL_STACK: usize = 8 * 1024 * 1024;
+
+/// 場合の終わり方。`docs/implementation/testing.md`の「深さのコーパス」の5つの腕である。
+#[derive(Debug, Clone, Copy)]
+enum Outcome {
+    Trusted,
+    /// 誤りの診断のコードの集合がちょうどこれらである。
+    Diagnostics(&'static [&'static str]),
+    #[expect(
+        dead_code,
+        reason = "パッケージの層が断る形がコーパスに加わるまで、この腕を宣言する場合はない"
+    )]
+    Package,
+    Limit(Limit),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Limit {
+    #[expect(
+        dead_code,
+        reason = "`compile()`がLIRの上限を型つきの誤りで返すまで、分け方はこの腕を作れない"
+    )]
+    Lir,
+    Effects,
+}
+
+/// 場合を流す道。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Via {
+    /// `Session`の段階とdumpだけを流す。
+    Session,
+    /// `eml run --load-only`と同じ道で、ネイティブのコードを読み込むところまで流す。
+    Load,
+    /// `Repl::type_of`に入力を渡す。
+    TypeOf,
+    /// `Repl::eval`に入力を渡し、下ろしとネイティブのコードの実行まで流す。
+    Eval,
+}
+
+#[derive(Clone, Copy)]
+struct Case {
+    generate: fn(usize) -> Source,
+    /// 普段の実行の大きさ。上限の形では、通る最も深い入れ子の数である。
+    small: usize,
+    expected: Outcome,
+    via: Via,
+    /// 守りの大きさで、終わり方か流す道が`small`と違う平らな形が持つ組。
+    guard: Option<(Outcome, Via)>,
+    /// 同じ形の`bench/compile.sh`の行の名前。
+    #[cfg_attr(
+        not(unix),
+        expect(
+            dead_code,
+            reason = "`generators_agree`だけが読み、それはbashのあるunixでだけ走る"
+        )
+    )]
+    row: Option<&'static str>,
+}
+
+impl Case {
+    const fn flat(generate: fn(usize) -> Source) -> Case {
+        Case {
+            generate,
+            small: SMALL,
+            expected: Outcome::Trusted,
+            via: Via::Session,
+            guard: None,
+            row: None,
+        }
+    }
+
+    /// `max`は、E0013が出ない最も大きな`n`を二分で確かめた値である。
+    const fn cap(generate: fn(usize) -> Source, max: usize) -> Case {
+        Case {
+            small: max,
+            ..Case::flat(generate)
+        }
+    }
+
+    fn at_guard(self) -> Case {
+        let (expected, via) = self.guard.unwrap_or((self.expected, self.via));
+        Case {
+            expected,
+            via,
+            ..self
+        }
+    }
+}
+
+/// REPLの入力の場合。式をそのまま入力にするので、`main`の中で`let`に束縛する`cap::lists`より1段深く入る。
+const REPL: Case = Case {
+    via: Via::TypeOf,
+    ..Case::cap(nest::lists, 254)
+};
+
+/// 通る最も深い入れ子と、その1つ上のE0013を流す。
+fn run_cap(name: &str, case: Case) {
+    run(name, &case, case.small, NEST_STACK);
+    let above = Case {
+        expected: Outcome::Diagnostics(&["E0013"]),
+        ..case
+    };
+    run(name, &above, case.small + 1, NEST_STACK);
+}
+
+/// 平らな形ごとに、普段の実行の`small`と、releaseで流す守りの大きさの`guard`を作る。
+macro_rules! flat_forms {
+    ($($name:ident => $case:expr,)*) => {
+        #[cfg_attr(not(unix), expect(dead_code, reason = "`generators_agree`だけが読み、それはbashのあるunixでだけ走る"))]
+        const FLAT: &[Case] = &[$($case),*];
+
+        mod small {
+            use super::*;
+            $(
+                #[test]
+                fn $name() {
+                    let case: Case = $case;
+                    run(concat!("depth::small::", stringify!($name)), &case, case.small, FLAT_STACK);
+                }
+            )*
+        }
+
+        mod guard {
+            use super::*;
+            $(
+                #[test]
+                #[ignore = "guard size runs in release"]
+                fn $name() {
+                    let case: Case = $case;
+                    run(concat!("depth::guard::", stringify!($name)), &case.at_guard(), GUARD, FLAT_STACK);
+                }
+            )*
+        }
+    };
+}
+
+flat_forms! {
+    hello => Case::flat(flat::hello),
+    // devの1つの場合が4,096でも1秒を超える
+    top_functions => Case { small: 2_048, ..Case::flat(flat::top_functions) },
+    list_literal => Case::flat(flat::list_literal),
+    match_arms => Case::flat(flat::match_arms),
+    let_calls => Case::flat(flat::let_calls),
+    constructors => Case::flat(flat::constructors),
+}
+
+mod cap {
+    use super::*;
+
+    macro_rules! sites {
+        ($($name:ident => $case:expr,)*) => {
+            #[cfg_attr(not(unix), expect(dead_code, reason = "`generators_agree`だけが読み、それはbashのあるunixでだけ走る"))]
+            pub(super) const CASES: &[Case] = &[$($case),*];
+
+            $(
+                #[test]
+                fn $name() {
+                    run_cap(concat!("depth::cap::", stringify!($name)), $case);
+                }
+            )*
+        };
+    }
+
+    // 上限の256より小さい分は、生成器が入れ子の外で使う段である
+    sites! {
+        parens => Case::cap(nest::parens, 253),
+        operators => Case::cap(nest::operators, 253),
+        blocks => Case::cap(nest::blocks, 253),
+        types => Case::cap(nest::types, 255),
+        lists => Case::cap(nest::lists, 253),
+        types_and_lists => Case::cap(nest::types_and_lists, 254),
+        patterns => Case::cap(nest::patterns, 253),
+        string_holes => Case::cap(nest::string_holes, 253),
+        arrows => Case::cap(nest::arrows, 255),
+        ifs => Case::cap(nest::ifs, 253),
+        matches => Case::cap(nest::matches, 253),
+        lambdas => Case::cap(nest::lambdas, 253),
+    }
+
+    /// `type_of`は入力を前端で検査するだけでコードを走らせないので、上限の場合のスレッドで流せる。
+    #[test]
+    fn repl() {
+        run_cap("depth::cap::repl", REPL);
+    }
+}
+
+mod effects_limit {
+    use super::*;
+
+    const fn case(n: usize, expected: Outcome) -> Case {
+        Case {
+            small: n,
+            expected,
+            via: Via::Load,
+            ..Case::flat(flat::effects)
+        }
+    }
+
+    /// `Panic`と`IO`を足して、ちょうど65,535個になる。
+    const ACCEPTED: Case = case(65_533, Outcome::Trusted);
+    const REFUSED: Case = case(65_534, Outcome::Limit(Limit::Effects));
+    #[cfg_attr(
+        not(unix),
+        expect(
+            dead_code,
+            reason = "`generators_agree`だけが読み、それはbashのあるunixでだけ走る"
+        )
+    )]
+    pub(super) const CASES: &[Case] = &[ACCEPTED, REFUSED];
+
+    #[test]
+    #[ignore = "guard size runs in release"]
+    fn accepted() {
+        run(
+            "depth::effects_limit::accepted",
+            &ACCEPTED,
+            ACCEPTED.small,
+            FLAT_STACK,
+        );
+    }
+
+    #[test]
+    #[ignore = "guard size runs in release"]
+    fn refused() {
+        run(
+            "depth::effects_limit::refused",
+            &REFUSED,
+            REFUSED.small,
+            FLAT_STACK,
+        );
+    }
+}
+
+/// `name`のスレッドで、`case`の大きさ`size`のプログラムを流し、分け方を確かめる。スタックがあふれたときの文は
+/// スレッドの名前を出すので、場合の名前をスレッドに付ける。
+fn run(name: &str, case: &Case, size: usize, stack: usize) {
+    // `measure`は、この変数で子のプロセスのスレッドの大きさを変える
+    let stack = env::var("EML_DEPTH_STACK").ok().map_or(stack, |bytes| {
+        bytes.parse().expect("EML_DEPTH_STACK is in bytes")
+    });
+    let files = (case.generate)(size);
+    let dir = write_files(name, &files);
+    let (via, expected) = (case.via, case.expected);
+    let thread = thread::Builder::new()
+        .name(name.to_string())
+        .stack_size(stack)
+        .spawn({
+            let dir = dir.clone();
+            move || {
+                let actual = match via {
+                    Via::Session => session(&dir, &files, false),
+                    Via::Load => session(&dir, &files, true),
+                    Via::TypeOf => type_of(&dir, &files),
+                    Via::Eval => eval(&dir, &files),
+                };
+                assert_outcome(expected, actual);
+            }
+        })
+        .expect("cannot spawn the case's thread");
+    if let Err(payload) = thread.join() {
+        std::panic::resume_unwind(payload);
+    }
+    let _ = fs::remove_dir_all(dir);
+}
+
+fn write_files(name: &str, files: &Source) -> PathBuf {
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    // Windowsのパスは`:`を持てない
+    crate::common::temp_project(&name.replace("::", "-"), &files)
+}
+
+/// 流した場合の実際の終わり方。
+#[derive(Debug)]
+enum Actual {
+    Trusted,
+    Diagnostics(Vec<String>),
+    #[expect(dead_code, reason = "失敗の文に`Debug`で書くためだけに持つ")]
+    Package(String),
+    Limit(Limit),
+}
+
+fn assert_outcome(expected: Outcome, actual: Actual) {
+    let matches = match (&expected, &actual) {
+        (Outcome::Trusted, Actual::Trusted) => true,
+        (Outcome::Diagnostics(codes), Actual::Diagnostics(found)) => found == codes,
+        (Outcome::Package, Actual::Package(_)) => true,
+        (Outcome::Limit(limit), Actual::Limit(found)) => limit == found,
+        _ => false,
+    };
+    assert!(matches, "expected {expected:?}, got {actual:?}");
+}
+
+fn errors(diagnostics: &[eml_diagnostics::Diagnostic]) -> Vec<String> {
+    let mut codes: Vec<String> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.is_error())
+        .map(|diagnostic| diagnostic.code.to_string())
+        .collect();
+    codes.sort();
+    codes.dedup();
+    codes
+}
+
+/// `Session`のどの段階のメソッドと、どのdumpの書き手も流す。`load`なら、続けて`eml run --load-only`の道を流す。
+fn session(dir: &Path, files: &Source, load: bool) -> Actual {
+    let entry_path = dir.join("main.em");
+    let entry = match package::for_entry(&entry_path, None) {
+        Ok(entry) => entry,
+        Err(error) => return Actual::Package(error.to_string()),
+    };
+    let text = &files[0].1;
+    for (path, text) in files {
+        eml_cli::syntax_dump(path, text);
+    }
+    let session = Session::load(&entry.request(text), &entry.source());
+    session.def_map();
+    session.lower();
+    session.check();
+    session.dump_types();
+    for pass in [
+        eml_core_ir::Pass::Translate,
+        eml_core_ir::Pass::Optimize,
+        eml_core_ir::Pass::Evidence,
+    ] {
+        session.dump_core(pass);
+    }
+    for pass in [
+        eml_lir::Pass::Boxing,
+        eml_lir::Pass::Flatten,
+        eml_lir::Pass::Contract,
+        eml_lir::Pass::Borrow,
+        eml_lir::Pass::Perceus,
+        eml_lir::Pass::Reuse,
+    ] {
+        session.dump_lir(pass);
+    }
+    let compiled = session.compile();
+    let codes = errors(&compiled.diagnostics);
+    if !codes.is_empty() {
+        return Actual::Diagnostics(codes);
+    }
+    let program = compiled.program.expect("a program without errors compiles");
+    if !load {
+        return Actual::Trusted;
+    }
+    let linked = Linker::new(Vec::new())
+        .link(&program.c_functions, &program.c_handles)
+        .expect("the program links");
+    let config = RunConfig::new(Clock::virtual_time()).with_load_only(true);
+    let host = script_host(PathBuf::new(), Vec::new());
+    match eml_cli::execute(&program, &linked, &config, host, Options::default()) {
+        Ok(_) => Actual::Trusted,
+        Err(RuntimeError::Fault {
+            fault: RunFault::Internal(reason),
+            ..
+        }) if reason == eml_native::Failure::TOO_MANY_EFFECTS => Actual::Limit(Limit::Effects),
+        Err(error) => panic!("the load failed: {error}"),
+    }
+}
+
+/// ファイルの`main`の束縛の式。REPLには、`let`の入力でなく式の入力として渡す。
+fn bound_expression(files: &Source) -> &str {
+    files[0]
+        .1
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("let x = "))
+        .expect("the case binds `x`")
+}
+
+fn new_repl(dir: &Path) -> Repl {
+    let host = CaptureHost::new(dir.to_path_buf())
+        .without_stdin()
+        .into_ref();
+    Repl::new(
+        &RunConfig::new(Clock::virtual_time()),
+        Packages::single(""),
+        Box::new(FsProvider::new(dir)),
+        host,
+    )
+}
+
+fn type_of(dir: &Path, files: &Source) -> Actual {
+    let typed = new_repl(dir).type_of(bound_expression(files));
+    let codes = errors(&typed.diagnostics);
+    if !codes.is_empty() {
+        return Actual::Diagnostics(codes);
+    }
+    assert!(typed.ty.is_some(), "the query has no type");
+    Actual::Trusted
+}
+
+fn eval(dir: &Path, files: &Source) -> Actual {
+    let mut repl = new_repl(dir);
+    let evaluated = repl.eval(bound_expression(files));
+    let codes = errors(&evaluated.diagnostics);
+    if !codes.is_empty() {
+        return Actual::Diagnostics(codes);
+    }
+    assert_eq!(evaluated.outcome, eml_cli::Outcome::Accepted);
+    assert!(repl.close().leaks.is_none(), "the session leaks");
+    Actual::Trusted
+}
+
+/// `depth::cap::repl`と同じ入力を、下ろしと実行まで流す。実行系の要るスタックが上限の場合のスレッドより
+/// 大きいので、`cap`の外に置き、`measure`に入れない。
+#[test]
+fn repl_eval() {
+    let case = Case {
+        via: Via::Eval,
+        ..REPL
+    };
+    run("depth::repl_eval", &case, case.small, EVAL_STACK);
+}
+
+/// 普段の実行の場合が通る最も小さなスタックを、16 KiBきざみの二分で探して表にする。スタックのあふれは
+/// プロセスを止めるので、自分のテストのバイナリを子のプロセスとして起こして測る。
+#[test]
+#[ignore = "measures the stack each case needs"]
+fn measure() {
+    const STEP: usize = 16 * 1024;
+    let exe = env::current_exe().unwrap();
+    let listed = Command::new(&exe)
+        .args(["--list", "--format", "terse"])
+        .output()
+        .unwrap();
+    let names: Vec<String> = String::from_utf8(listed.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_suffix(": test"))
+        .filter(|name| name.starts_with("depth::small::") || name.starts_with("depth::cap::"))
+        .map(str::to_string)
+        .collect();
+    assert!(!names.is_empty(), "the test binary lists no depth case");
+
+    let passes = |name: &str, bytes: usize| {
+        let output = Command::new(&exe)
+            .args([name, "--exact"])
+            .env("EML_DEPTH_STACK", bytes.to_string())
+            .output()
+            .unwrap();
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed")
+    };
+    let (mut flat_max, mut nest_max) = (0, 0);
+    for name in &names {
+        let flat = name.starts_with("depth::small::");
+        let limit = if flat { FLAT_STACK } else { NEST_STACK };
+        assert!(passes(name, limit), "{name} fails at its own stack size");
+        let (mut low, mut high) = (1, limit / STEP);
+        while low < high {
+            let middle = (low + high) / 2;
+            if passes(name, middle * STEP) {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        let needed = high * STEP;
+        println!("{name}: {} KiB", needed / 1024);
+        if flat {
+            flat_max = flat_max.max(needed);
+        } else {
+            nest_max = nest_max.max(needed);
+        }
+    }
+    println!(
+        "flat max: {} KiB, nest max: {} KiB",
+        flat_max / 1024,
+        nest_max / 1024
+    );
+    // ほかの対象はフレームの大きさが違うので、測って書くだけにする
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        assert!(flat_max <= 128 * 1024, "flat shapes need more than 128 KiB");
+        assert!(nest_max <= 1024 * 1024, "nest limits need more than 1 MiB");
+    }
+}
+
+/// `bench/compile/gen.sh`と、行を持つ場合の生成器が、同じバイトのプログラムを作る。
+#[cfg(unix)]
+#[test]
+fn generators_agree() {
+    let gen_sh = crate::common::workspace().join("bench/compile/gen.sh");
+    let dir = crate::common::temp_project("depth-generators", &[]);
+    let status = Command::new("bash")
+        .arg(&gen_sh)
+        .args(["--catalogue", "64"])
+        .arg(&dir)
+        .status()
+        .unwrap();
+    assert!(status.success(), "gen.sh --catalogue failed");
+    let mut written: Vec<String> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    written.sort();
+    // 行はどの表の場合も持てる。同じ行を持つ場合が複数あれば、そのどの生成器も行と比べる
+    let rows: Vec<(&str, &Case)> = [FLAT, cap::CASES, effects_limit::CASES, &[REPL]]
+        .into_iter()
+        .flatten()
+        .filter_map(|case| Some((case.row?, case)))
+        .collect();
+    let mut names: Vec<&str> = rows.iter().map(|(row, _)| *row).collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(written, names, "gen.sh --list and the corpus rows differ");
+    for (row, case) in rows {
+        for (path, text) in (case.generate)(64) {
+            let generated = fs::read(dir.join(row).join(&path)).unwrap();
+            assert_eq!(generated, text.as_bytes(), "{row}/{path} differs");
+        }
+    }
+    let _ = fs::remove_dir_all(dir);
+}

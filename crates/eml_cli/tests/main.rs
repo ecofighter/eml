@@ -9,6 +9,7 @@ mod bench;
 mod build;
 mod citations;
 mod cli;
+mod depth;
 mod determinism;
 mod front;
 mod front_corpus;

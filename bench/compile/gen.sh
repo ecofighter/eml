@@ -1,7 +1,20 @@
 #!/usr/bin/env bash
 # 見張りの行のプログラムを`DIR/main.em`に書く (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。
 #   bench/compile/gen.sh ROW N DIR
+#   bench/compile/gen.sh --list              # 深さのコーパスと共有する行の名前を1行に1つ書く
+#   bench/compile/gen.sh --catalogue N DIR   # その行のどれも`DIR/<名前>/`に書く
 set -euo pipefail
+# 深さのコーパスの生成器と同じプログラムを書く行 (docs/implementation/testing.mdの「深さのコーパス」)
+catalogue=()
+case "${1-}" in
+--list)
+  # bash 3.2の`set -u`は空の配列の展開を誤りにする
+  for row in ${catalogue[@]+"${catalogue[@]}"}; do echo "$row"; done
+  exit 0 ;;
+--catalogue)
+  for row in ${catalogue[@]+"${catalogue[@]}"}; do bash "$0" "$row" "$2" "$3/$row"; done
+  exit 0 ;;
+esac
 row="$1" n="$2" dir="$3"
 mkdir -p "$dir"
 exec >"$dir/main.em"

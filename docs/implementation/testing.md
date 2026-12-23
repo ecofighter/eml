@@ -705,6 +705,57 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 
 登録簿が示さないものもある。行の印が正しいかは、変更のレビューが確かめる。循環の外で作った`dyn`や関数ポインタを通る呼び出し、`eml_cli`の中でだけ実体化する総称な関数、依存の中だけの循環も見ない。依存の中の循環のうち、rowanのdropの深さはCSTの深さが抑える。拒む接頭辞は、関数の道か`Self`の型の道と比べる。復号した名前は実装を書いたモジュールを持たないので、拒むモジュールの中に書いた、ほかのモジュールで定義した型の固有のメソッドやtraitの実装は、`open`だけを許す規則に掛からない。vtableを通る辺は、実行では通らない循環を作りうる。今そういう循環はなく、現れたら印を付けずに、作りを変えて除く。
 
+## 深さのコーパス
+
+`crates/eml_cli/tests/depth/`の`depth::`は、エラーのないプログラムも、エラーのあるプログラムも、どの段階もスタックをあふれさせずに終わることを、決まった大きさのプログラムとスレッドで確かめる。1つの場合は、`Session`の段階のメソッドと、CSTからLIRまでのどのdumpの書き手も流し、`compile()`まで進む。スタックのあふれはプロセスを止め、スレッドの名前を文に出すので、場合ごとのスレッドに場合の名前を付ける。
+
+- 平らな形(`flat.rs`): 要素が並ぶだけで入れ子を書かない形を、512 KiBのスレッドで流す。普段の実行の`depth::small::`は8,192要素である(`top_functions`だけは2,048。devでは4,096でも1つの場合が1秒を超える)。131,072要素の`depth::guard::`(守りの大きさ)は、`#[ignore]`を付けてreleaseで流す。131,072要素の再帰は1つのフレームが16バイト以上なら2 MiBを要り、512 KiBを超えるので、要素ごとのどの再帰もあふれる。8,192要素では、1要素に64バイト以上を使う再帰があふれる
+- 上限の形(`nest.rs`): 入れ子の上限(E0013、[文法](../spec/grammar.md)の「文法上の補足」)がある形を、2 MiBのスレッドで流す。`depth::cap::`は、通る最も深い`n`と、その1つ上のE0013の両方を流す。`n`はその生成器の形でE0013が出ない最も大きな値で、生成器が入れ子の外で使う段の分だけ上限の256より小さい
+- REPL: `depth::cap::repl`は、通る最も深い入力と、その1つ上のE0013を、2 MiBのスレッドで`Repl::type_of`に渡す。入力は式そのものなので、`main`の中で`let`に束縛する形より1段深い254まで通る。`depth::repl_eval`は254の深さの同じ入力を`Repl::eval`で下ろして走らせる。実行系はスタックが4 MiB以下の呼び手でコードを走らせないので、8 MiBのスレッドで流し、`cap`の外に置く
+- エフェクトの数の上限(`depth::effects_limit::`): 65,535個ちょうどは読み込め、1つ上は読み込みが断る。読み込みは`eml run --load-only`と同じ道を通り、テスト専用の入口は持たない。`#[ignore]`を付けてreleaseで流す
+
+場合が期待する終わり方は`Outcome`の5つの腕である。
+
+| 腕 | 意味 |
+|---|---|
+| `Trusted` | エラーの診断なしで終わる。読み込む場合は読み込みも通る |
+| `Diagnostics(codes)` | エラーの診断のコードの集合が`codes`と等しい。警告は数えない |
+| `Package` | パッケージの層がプログラムを断る。今この腕を期待する場合はない |
+| `Limit(Lir)` | LIRの上限の型つきの誤りで終わる。`compile()`はその誤りを返さないので、今この腕を作る道はない |
+| `Limit(Effects)` | 読み込みがエフェクトの数の上限で断る |
+
+コーパスの形は規則で作る。[文法](../spec/grammar.md)の繰り返しごとに1つ、宣言と参照の関係ごとに1つ、直した再帰や伸び方の原因ごとに1つ、構文解析が入れ子を数える所ごとに1つである。コーパスに置くのは通る形だけである。形は直しと同じコミットで足して流し、まだあふれるなら、通る最初のコミットで足す。平らな形は`flat.rs`の生成器と`mod.rs`の`flat_forms!`の行、上限の形は`nest.rs`の生成器と`sites!`の行で足し、下の表にも行を足す。守りの大きさで終わり方か流す道が違う平らな形は、その組を`Case`の`guard`に持つ。`bench/compile.sh`と同じ形の行を持つ場合は、`bench/compile/gen.sh`の`case`の腕と`catalogue`の名前も同じコミットで足す。`depth::generators_agree`は、`gen.sh --catalogue`が書くプログラムと、Rustの生成器のプログラムがバイトごとに同じで、行の名前の集合も同じであることを確かめる(unixだけ)。
+
+`depth::measure`は、`depth::small::`と`depth::cap::`の場合ごとに、通る最も小さなスタックを16 KiBきざみの二分で探して表にする。自分のテストのバイナリを子のプロセスとして起こし、環境変数`EML_DEPTH_STACK`で子のスレッドの大きさを変える。`#[ignore]`を付け、手で流す。x86_64のLinuxでは、devとreleaseの両方で余裕の規則を確かめる。平らな形は128 KiB以下、上限の形は1 MiB以下でなければ落ちる。128 KiBは平らな形のスレッドの4分の1、1 MiBは上限の形のスレッドの半分である。
+
+`depth::guard::`、`depth::effects_limit::`、`depth::measure`は、`.config/nextest.toml`のoverrideで1つを10分で止める。
+
+表の「上限の大きさ」は、上限のある形が通る最も大きな`n`である。
+
+| 形 | 生成器 | 8,192 | 131,072 | 上限の大きさ | 行 | 直した所 |
+|---|---|---|---|---|---|---|
+| 何もしない`main` | `flat::hello` | 通る | 通る | | | |
+| トップレベルの関数の列 | `flat::top_functions` | 通る(普段の実行は2,048) | 通る | | | |
+| 要素が並ぶリストのリテラル | `flat::list_literal` | 通る | 通る | | | |
+| 腕が並ぶ`match` | `flat::match_arms` | 通る | 通る | | | |
+| `let`と呼び出しの文が並ぶブロック | `flat::let_calls` | 通る | 通る | | | |
+| 構成子が並ぶ`data` | `flat::constructors` | 通る | 通る | | | |
+| 括弧の入れ子 | `nest::parens` | | | 253 | | |
+| 演算子の列 | `nest::operators` | | | 253 | | |
+| ブロックの入れ子 | `nest::blocks` | | | 253 | | |
+| 型の引数の入れ子 | `nest::types` | | | 255 | | |
+| リストの入れ子 | `nest::lists` | | | 253 | | |
+| 型とリストの入れ子 | `nest::types_and_lists` | | | 254 | | |
+| パターンの入れ子 | `nest::patterns` | | | 253 | | |
+| 文字列の穴の入れ子 | `nest::string_holes` | | | 253 | | |
+| 矢印の型の連なり | `nest::arrows` | | | 255 | | |
+| `if`の入れ子 | `nest::ifs` | | | 253 | | |
+| `match`の入れ子 | `nest::matches` | | | 253 | | |
+| ラムダの入れ子 | `nest::lambdas` | | | 253 | | |
+| エフェクトの宣言の列(65,534は読み込みが断る) | `flat::effects` | | | 65,533 | | |
+| REPLの式の入力(`type_of`) | `nest::lists` | | | 254 | | |
+| REPLの式の入力(`eval`) | `nest::lists` | | | 254 | | |
+
 ## CLI のテスト
 
 `crates/eml_cli/tests/cli.rs`は`eml`バイナリを起動し、終了コードが[コンパイラの構成](architecture.md)の「CLI と lib API」の定めに合うことを確認する。`run`のテストのうち、releaseモード (`--debug`なし) で走るのは、成功と実行時エラーの2本と、下の4つのworkerのrunである。`crates/eml_cli/tests/terminal.rs`は`eml repl`を、`crates/eml_cli/tests/lines.rs`は行のまとめ方を、`crates/eml_cli/tests/pretty.rs`は結果の整形を確かめる (下の段落)。
@@ -1058,7 +1109,7 @@ Windows 11では、Microsoftから入れたWindows App SDK 2のruntime (`Get-App
 - `test`: macOS (macos-15)、Linux (ubuntu-24.04と、aarch64のubuntu-24.04-arm)、Windows (windows-2025)のそれぞれで、`cargo nextest run`、`cargo clippy --all-targets -- -D warnings`、`tls`と`gui`を外した`tls_off::`と`gui_off::`のテスト、既定でないfeatureのclippy (「feature の組み合わせの確認」の14個)と、段「feature resolution of tls」、4つのOSで`eml_runtime`のTlsの実行時の閉包を組む段「cargo build of the Tls runtime closure」(`cargo build -p eml_runtime --features eml_runtime/tls`)、段「crate graph」、段「dependency edges of eml_gui」の検査を流す。段「crate graph」は`nix/crate-graph.sh --check`を流し、crate間の直接の辺とfeatureの表、crateの木の閉包を守る([アーキテクチャ](architecture.md)の「crate の依存関係」)。x86_64のLinux(ubuntu-24.04)では、段「recursion」が`nix/recursion.sh --check`で7つのcrateの再帰の循環を表と比べる(「再帰の登録簿」)。段「dependency edges of eml_gui」は、`eml_gui`がワークスペースのどのcrateにも依存しないことと、`eml_cli`の既定の依存の木にnativeのtoolkitのcrate (`cxx`、`objc2`、`qt-build-utils`と、生成したWinUIのbindingだけが使う`windows-collections`、`windows-reference`、`windows-time`)が入らないことを`cargo tree`で守る。`gui-native`を足した木(`--target all`)は1度書き出し、`cxx v`、`objc2 v`、WinUIの印の`windows-collections v`、`qt-build-utils v`がそれぞれ出ることを、crateごとの`grep -q`で確かめる。まとめて数えると、1つのtoolkitのcrateだけでも数が足りてしまうからである。LinuxとmacOSでは、段「fast-only code has no checked symbol」が、`cargo build --release -p eml_runtime --example fast_only`で組んだ実行ファイルを`nm -C`で調べ、記号に`Checked`を含むものが1つもないことを確かめる(「`eml_runtime`の検証」)。ubuntu-24.04では、同じビルドで時間の検査(「性能のテスト」)も流す
 - `prof`: Linux (ubuntu-24.04と、aarch64のubuntu-24.04-arm) とmacOS (macos-15) で、プロファイル用のビルド (`--config .cargo/prof.toml --target-dir target/prof`。[コンパイラの構成](architecture.md)の「リポジトリ」) の`cargo clippy --all-targets -- -D warnings`と、`eml_prof`、`eml_sched`、`eml_runtime`、`eml_native`、`eml_jit`、`eml_cli`、`eml_test_support`の`cargo nextest run`を流す。`cfg(eml_prof)`のときだけあるテストはここで流れ、`test`のジョブには入らない。`gui-native`とQtは使わない。ubuntu-24.04では、段「frame pointers of the profiling build」が、既定とプロファイル用の`cargo build --release -p eml_cli`の`eml`を`objdump -d`で調べ、フレームの記録を作る`mov    %rsp,%rbp`の数が既定で5000未満、プロファイル用で15000以上であることを確かめる。同じビルドで時間の検査 (「性能のテスト」) も流す。どのOSでも、段「handler path of eml_prof」がプロファイル用のreleaseの`eml`で`nix/prof-handler.sh`を流す (「`eml_prof`の検証」)。段「separation of the two builds」は、既定とプロファイル用の`cargo build --release -p eml_cli`の`eml`を`nm`で調べ、プロファイル用のものだけがハンドラ`eml_prof_on_sigprof`を持つことを確かめる。段「sampled suites」は、`EML_TEST_PROF`を渡して`eml_jit`と`eml_cli`の`ui::`のテストを`cargo test`で流し、残ったサンプルを`the_sampled_runs_left_samples`で確かめる。どのOSでも流す (「`eml_prof`の検証」)。`test`のジョブを待たない
 - `explore`: Linux (ubuntu-24.04)で、`eml_steps`の網羅のexplorerの行 (「`eml_steps`の検証」) を、分けずに1つのrunnerで流す。`test`のジョブを待たないので、ふだんのテストが落ちてもexplorerは流れる
-- `stress`: Linux (ubuntu-24.04)で、`run/par/`をネイティブのコードで繰り返し流すstressのテストの行と、継ぎ目の大きなコーパスの行を流す。`test`のジョブを待たない
+- `stress`: Linux (ubuntu-24.04)で、`run/par/`をネイティブのコードで繰り返し流すstressのテストの行と、継ぎ目の大きなコーパスの行と、深さのコーパスの行を流す。`test`のジョブを待たない
 - `gui-native`: macOS (macos-15)、Linux (ubuntu-24.04)、Windows (windows-2025) で、`eml_cli`の`gui-native` (`eml_runtime`の`gui-native`を有効にする) を足した`cargo clippy --all-targets -- -D warnings`と`cargo nextest run`を流す。`eml_runtime`の`gui-native`は、`crates/eml_runtime/tests/gui_native.rs`のうちnativeのbackendの下でだけ組むテストを流す。nativeのGUIのbackendを組んでつなぐことを確かめるジョブで、テストはどれもstubで流れ、画面を開かない (「GUIの手での確認」)。テストは開発機と同じくプロセスのメインのスレッドで走らないので、AppKit、Qt、WinUIのbackendはテストの中では作れない。WindowsではWindows App SDKのファイルなしに組み、`eml_gui`のbootstrapのテストは、runnerにruntimeがなければ文言がMicrosoftの配布のページを示すことを確かめ、あれば`skipped: the Windows App SDK 2 runtime is installed`と書いて通る。Windowsでは、この行をログに出すため、別の段でこのテストだけを`--no-capture`でもう1度流す。全体の実行には`--no-capture`を付けない。nextestがテストを1つずつ流すようになるからである。Linuxでは、Qt 6の入ったdevShell `.#base`を通して流す。rustcはx86_64のLinuxで既定に自分のLLDでリンクし、nixのldのラッパーを通らないので、Qtとlibstdc++へのRUNPATHが付かない。そこでdevShellと`nix build`は`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-Clinker-features=-lld`でラッパーのldに戻し、ラッパーがRUNPATHを付ける
 - `aot`: `test`と同じ4つのrunnerで、実行系のライブラリを組むprofile `rtlib` (fat LTO。[ネイティブの実行系](../spec/native.md)の「実行系のライブラリ」) を使い、ABIの識別子のテスト`cargo test -p eml_runtime --profile rtlib --lib abi::`を、ライブラリの4つの変種のfeature (なし、`tls`、`gui-native`、`tls,gui-native`) で1段ずつ流す。`--lib`を付けるのは、`abi::`のテストがlibの単体テストにあり、結合テストのバイナリは1つも流さないのに、fat LTOでコンパイラ全体をリンクするためである。ふつうのテストとプロファイル用のビルドのテストは、どちらもdevプロファイルなので、最適化したビルドで`abi::text()`がリテラルと合うことは、ここで確かめる。続けて`bash nix/runtime.sh`で実行系のディレクトリを組み、unixでは`bash nix/runtime.sh --prof`で双子も組んでから、`aot::`のテストをnextestで流す (「組んだアプリのテスト」)。キャッシュのない実行では、`nix/runtime.sh`の手順の時間が、ライブラリを冷えた状態から組む時間である。キャッシュは`target/`を戻すので、mainがキャッシュを保存した後の実行では冷えた状態にならない。dep-infoの入力の確かめも、macOSとWindowsではここで流れる。LinuxではQt 6をaptの`qt6-base-dev`で入れ、devShellを通さない。fat LTOのビルドは遅いので、ジョブの時間の上限は90分にする。ubuntu-24.04では、最後の段「gui link without development packages」が、新しい`ubuntu:24.04`のコンテナで、リポジトリの根を読むだけの作業ディレクトリにして`nix/gui-link-check.sh`を流す。スクリプトは`gcc`、`libc6-dev`、`libqt6widgets6`だけを入れ、前の段が組んだ`target/debug/eml`で`tests/ui/run/gui/counter.em`を`--profile gui`で組む。リンクが成功し、組んだアプリの`ldd`に`not found`がなく、`libQt6Widgets.so.6`があることを求める。Qtの開発用のパッケージがない機械で、toolkitを呼ぶアプリのQtの参照が解けることを確かめる。コンテナの中ではcargoを流さない。ソースの時刻の変わった写しの上で`target/`を組み直すと、ABIの識別子の後半がソースと合わなくなりうるためである
 - `nix-build`: Linux (ubuntu-24.04) で`nix build -L`を流す。パッケージは`nix/dist.sh`で`eml_cli`を`gui-native`を足したreleaseで組み、実行系のライブラリも組んで置き、組み立ての中でテストを流す (「nix build の中で流さないテスト」)。入れた後の検査で、入れた`eml`でhello worldを組んで動かす ([配布とGUIの前提](distribution.md)の「配布物の配置」)。10分を超えるので、ほかのジョブと並べて自分のジョブで流す。`-L`は組み立ての出力をログに出す。続けて、プロファイル用のパッケージ`.#eml-prof`を組み、`result-prof/bin/.eml-wrapped`の`mov    %rsp,%rbp`の数が15000以上であることを確かめる。さらに、`result/bin/.eml-wrapped`が`libQt6Widgets.so.6`に動的にリンクすること (`readelf -d`) と、`result`と`result-prof`に`libQt6*`、`*.dll`、`*.msix`、`runtime-prof`がないことを確かめる
@@ -1071,7 +1122,7 @@ Windows 11では、Microsoftから入れたWindows App SDK 2のruntime (`Get-App
 
 `.github/workflows/release.yml`は、リリースのアーカイブを組むワークフローで、`ci.yml`とは別に流れる ([配布とGUIの前提](distribution.md)の「リリース」)。pull requestで流れるのは、ワークフロー、`nix/dist.sh`、`nix/runtime.sh`、`nix/dist-check.sh`、`nix/eml.entitlements`、`nix/variants.sh`、`.cargo/rtlib.toml`、`licenses/runtime/`の下、`rust-toolchain.toml`のどれかを変えたときだけである。そのときは4つのtargetで配布物を新しいチェックアウトから組み、`nix/dist-check.sh`で確かめてartifactに残す。Linuxでは、`ubuntu:22.04`のコンテナで組み、`gcc`、`libc6-dev`、`libqt6widgets6`だけの新しいコンテナで確かめるので、ジョブ`aot`の`nix/gui-link-check.sh`と同じく、Qtの開発用のパッケージのない機械で`gui`のアプリをリンクできることも確かめる。キャッシュは使わない。リリースを作るのは、`v*`のtagのpush (下書き) と、mainで毎日流れるnightly (prerelease) である。
 
-CIが時間を見るのは、時間の検査(「性能のテスト」)だけである。テストの1秒の条件とMiriのCPU時間の予算は開発機で確かめ、runnerの速さに合わせて緩めない。ほかの手順では、nextestがテストを止める60秒(自分のoverrideを持つ網羅のexplorerとstressの行のテストを除く。「性能のテスト」)が1秒の条件より十分に長い。落ちたテストは流し直さない。合否が速さや順序で変わるテストは、流し直しで隠さずに直す。CIが`#[ignore]`を付けたテストを流すのは、ここに挙げる行だけである。行ごとにコマンド、ジョブ、時間を書く: `eml_steps`の網羅のexplorer (`cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)'`。ubuntu-24.04の`explore`のジョブで、分けずに1つのrunnerで流す。テストは`exhaustive_the_end_stays_reachable`と`exhaustive_three_workers_keep_progress_past_a_stop`の2つで、開発機ではnextestがそれらを並べて流し、全体で15秒かかる。nextestは`.config/nextest.toml`のoverrideで1つのテストを15分で止め、ジョブの時間の上限は30分)。`run/par/`のstressのテスト(`cargo nextest run -p eml_cli --release --run-ignored only -E 'test(stress::par_at_eight_workers_checked)'`。ubuntu-24.04の`stress`のジョブで、開発機で9秒、2コアに絞ると20秒。nextestは`.config/nextest.toml`のoverrideで10分で止める)は、`-- workers: skip`の印のない`run/par/`の各ファイルを、2つと8つのworkerの検査モードと速いモードで20回ずつ流し、1つのworkerの逐次の検査モードのrunと比べる。比べるのは出力、標準エラー、書いたファイル、終わり方で、検査モードのrunは`ui::run_workers`と同じ`RunStats`の欄も比べる(「workerとseed」)。検査モードのrunは終わりの検査で、速いモードのrunはcensusで終わる。継ぎ目の大きなコーパス(`cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^front_corpus::/)'`。同じ`stress`のジョブで、開発機で16秒。nextestは`.config/nextest.toml`のoverrideで10分で止め、ジョブの時間の上限は45分)は、`front_corpus::`のテストを1つずつ別のプロセスで流す。`bench/`の計測はCIで流さない。`nix/winui-bindings.sh`はメタデータとcrateをネットワークから取るので、CIで流さない。WinUIのbackendが使うAPIかメタデータの版を変えたときに手で流し、`--check`で比べる([コンパイラの構成](architecture.md)の「`eml_gui`の内部」)。`nix build`は`nix-build`のジョブ(x86_64のLinux)でだけ流し、aarch64-darwinの`nix build`は手で確かめる。
+CIが時間を見るのは、時間の検査(「性能のテスト」)だけである。テストの1秒の条件とMiriのCPU時間の予算は開発機で確かめ、runnerの速さに合わせて緩めない。ほかの手順では、nextestがテストを止める60秒(自分のoverrideを持つ網羅のexplorerとstressの行と深さのコーパスのテストを除く。「性能のテスト」)が1秒の条件より十分に長い。落ちたテストは流し直さない。合否が速さや順序で変わるテストは、流し直しで隠さずに直す。CIが`#[ignore]`を付けたテストを流すのは、ここに挙げる行だけである。行ごとにコマンド、ジョブ、時間を書く: `eml_steps`の網羅のexplorer (`cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)'`。ubuntu-24.04の`explore`のジョブで、分けずに1つのrunnerで流す。テストは`exhaustive_the_end_stays_reachable`と`exhaustive_three_workers_keep_progress_past_a_stop`の2つで、開発機ではnextestがそれらを並べて流し、全体で15秒かかる。nextestは`.config/nextest.toml`のoverrideで1つのテストを15分で止め、ジョブの時間の上限は30分)。`run/par/`のstressのテスト(`cargo nextest run -p eml_cli --release --run-ignored only -E 'test(stress::par_at_eight_workers_checked)'`。ubuntu-24.04の`stress`のジョブで、開発機で9秒、2コアに絞ると20秒。nextestは`.config/nextest.toml`のoverrideで10分で止める)は、`-- workers: skip`の印のない`run/par/`の各ファイルを、2つと8つのworkerの検査モードと速いモードで20回ずつ流し、1つのworkerの逐次の検査モードのrunと比べる。比べるのは出力、標準エラー、書いたファイル、終わり方で、検査モードのrunは`ui::run_workers`と同じ`RunStats`の欄も比べる(「workerとseed」)。検査モードのrunは終わりの検査で、速いモードのrunはcensusで終わる。継ぎ目の大きなコーパス(`cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^front_corpus::/)'`。同じ`stress`のジョブで、開発機で16秒。nextestは`.config/nextest.toml`のoverrideで10分で止め、ジョブの時間の上限は45分)は、`front_corpus::`のテストを1つずつ別のプロセスで流す。深さのコーパスの守りの大きさと`effects_limit`(`cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^depth::/) - test(=depth::measure)'`。同じ`stress`のジョブで、開発機で54秒。nextestは`.config/nextest.toml`のoverrideで1つのテストを10分で止める)は、「深さのコーパス」の場合を流す。`bench/`の計測はCIで流さない。`nix/winui-bindings.sh`はメタデータとcrateをネットワークから取るので、CIで流さない。WinUIのbackendが使うAPIかメタデータの版を変えたときに手で流し、`--check`で比べる([コンパイラの構成](architecture.md)の「`eml_gui`の内部」)。`nix build`は`nix-build`のジョブ(x86_64のLinux)でだけ流し、aarch64-darwinの`nix build`は手で確かめる。
 
 アクションはcommitのSHAで固定し、バージョンの名前をコメントに書く。runnerのimageは名前で固定し、上げるのは手で行う。nixのストアはキャッシュしない。devShell `.#base`は、ふだんのdevShellからVerusとverusfmtを除いたものである。Verusのreleaseのzip (約490 MB) はflakeのinputで、それを使うshellに入るときだけ取るので、Verusを使わないジョブは`.#base`を通して取得を省く。install-nix-actionには`GITHUB_TOKEN`を渡し、`github:`のinputの取得が率の制限に当たらないようにする。tokenはnix.confに入ってジョブの中で動くものから読めるが、権限は`contents: read`だけで、ジョブとともに切れるので受け入れる。cargoの依存のビルドをキャッシュするのは、`test`と`prof`と`explore`と`stress`と`aot`のジョブと、devShellを通さない`gui-native`のジョブ (macOSとWindows) だけで、保存するのはmainの実行だけである。ワークフローは`CARGO_PROFILE_DEV_DEBUG=line-tables-only`を置き、devプロファイルのdebug情報を行の表だけにする。CIは変数の単位のdebug情報を使わず、ビルドの時間と`target`の大きさが減るからである。panicのbacktraceはファイルと行を保つ。ワークフローを変えたら、`nix shell nixpkgs#shellcheck -c nix run nixpkgs#actionlint -- .github/workflows/ci.yml .github/workflows/release.yml`で検査する。
 
@@ -1112,7 +1163,7 @@ claude plugin install ecoskills@ecoskills --scope user
 
 ## よく使うコマンド
 
-devプロファイル (`cargo nextest run`と`cargo test`もこれを使う) はopt-level 1で、debug assertionsは有効である。`--release`は`bench/*.sh`と、`#[ignore]`を付けた時間のテストと、`eml_steps`の網羅のexplorerの行だけで使う。デバッガで局所変数が最適化で消えるときは、`CARGO_PROFILE_DEV_OPT_LEVEL=0 cargo test ...`で一度だけopt-level 0のビルドを作る。
+devプロファイル (`cargo nextest run`と`cargo test`もこれを使う) はopt-level 1で、debug assertionsは有効である。`--release`は`bench/*.sh`と、`#[ignore]`を付けた時間のテストと、`eml_steps`の網羅のexplorerの行と、深さのコーパスの守りの大きさで使う。デバッガで局所変数が最適化で消えるときは、`CARGO_PROFILE_DEV_OPT_LEVEL=0 cargo test ...`で一度だけopt-level 0のビルドを作る。
 
 ```sh
 cargo test --workspace -q                            # すべてのテスト (手元の全体の実行。1つのcrateの短いループではcargo test -p。性能のテスト)
@@ -1122,6 +1173,9 @@ cargo nextest run -j 1                               # ふだんの実行の条�
 cargo nextest run --profile timing -j 1              # CI の時間の検査 (SLOW の時間を過ぎたテストを失敗にする。性能のテスト)
 cargo nextest run -p eml_syntax --test integration parser::empty_file    # 1つのテスト
 cargo nextest run -p eml_cli --test integration -E 'test(ui::)'          # UI テスト
+cargo nextest run -p eml_cli --test integration -E 'test(/^depth::/)'    # 深さのコーパスの普段の実行の大きさ(深さのコーパス)
+cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^depth::/) - test(=depth::measure)'   # 守りの大きさと`effects_limit`(CIの`stress`のジョブ)
+cargo nextest run -p eml_cli --run-ignored only -E 'test(=depth::measure)' --no-capture   # 場合ごとの要るスタックを測って余裕の規則を確かめる。`--release`を足しても流す
 cargo nextest run -p eml_io -p eml_runtime -E 'test(tls_off::) | test(gui_off::)'   # tlsとguiを外した振る舞い (ワークスペースの実行ではeml_cliの既定でtlsとguiが有効になる。「feature の組み合わせの確認」)
 cargo nextest run --features eml_cli/gui-native   # nativeのGUIのbackendを足して組む (CIのgui-nativeのジョブ。テストはstubで流れる)
 cargo build --features eml_cli/gui-native         # nativeのGUIのbackend (macOSはAppKit、LinuxはQt 6、WindowsはWinUI 3) を足して組む。既定に入らないので、既定のビルドはtoolkitの開発用のファイルを要らない。clippyとnextestも同じフラグを取り、テストはどれもstubで流れる
