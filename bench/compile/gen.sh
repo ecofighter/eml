@@ -5,7 +5,7 @@
 #   bench/compile/gen.sh --catalogue N DIR   # その行のどれも`DIR/<名前>/`に書く
 set -euo pipefail
 # 深さのコーパスの生成器と同じプログラムを書く行 (docs/implementation/testing.mdの「深さのコーパス」)
-catalogue=(cat_data_chain)
+catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -118,6 +118,15 @@ cat_data_chain)
     printf "data W0 =\n  | W0 Int\n\n"
     printf "g : W%d -> W%d\ng x = x\n\n", n, n
     print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_fuse_chain | cat_fuse_backref)
+  # 閉包を持つ箱を次の関数へ渡す関数の鎖。`cat_fuse_backref`はどの関数も自分でなく`f0`を呼び直す。深さのコーパスの
+  # `fuse_chain`と`fuse_backref`と同じ
+  awk -v n="$n" -v row="$row" 'BEGIN {
+    print "data Box =\n  | Box (Int -> <Panic> Int) Int Int Int Int Int Int Int\n"
+    for (k = 0; k < n; k++) printf "f%d : Box -> Int -> <Panic> Int\nf%d b n = if n == 0 then f%d b 1 else f%d b (n - 1)\n\n", k, k, k + 1, (row == "cat_fuse_backref" ? 0 : k)
+    printf "f%d : Box -> Int -> <Panic> Int\nf%d b n =\n  match b with\n    | Box h _ _ _ _ _ _ _ -> h n\n\n", n, n
+    print "main : Unit -> <IO, Panic> Unit\nmain () = println (show (f0 (Box (fn x -> x + 1) 0 0 0 0 0 0 0) 3))"
   }' ;;
 compiler)
   # 小さなコンパイラの写しをN個並べ、プログラム全体の伸びを見る (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。

@@ -75,6 +75,8 @@ struct Case {
     generate: fn(usize) -> Source,
     /// 普段の実行の大きさ。上限の形では、通る最も深い入れ子の数である。
     small: usize,
+    /// 守りの大きさ。ふつうは`GUARD`で、1つのプログラムが大きくてreleaseでも長くかかる形だけが小さくする。
+    guard_size: usize,
     expected: Outcome,
     via: Via,
     /// 守りの大きさで、終わり方か流す道が`small`と違う平らな形が持つ組。
@@ -95,6 +97,7 @@ impl Case {
         Case {
             generate,
             small: SMALL,
+            guard_size: GUARD,
             expected: Outcome::Trusted,
             via: Via::Session,
             guard: None,
@@ -160,7 +163,7 @@ macro_rules! flat_forms {
                 #[ignore = "guard size runs in release"]
                 fn $name() {
                     let case: Case = $case;
-                    run(concat!("depth::guard::", stringify!($name)), &case.at_guard(), GUARD, FLAT_STACK);
+                    run(concat!("depth::guard::", stringify!($name)), &case.at_guard(), case.guard_size, FLAT_STACK);
                 }
             )*
         }
@@ -183,6 +186,10 @@ flat_forms! {
     data_chain_two_nouse => Case::flat(flat::data_chain_two_nouse),
     data_chain_record_use => Case::flat(flat::data_chain_record_use),
     data_chain_record_nouse => Case::flat(flat::data_chain_record_nouse),
+    // どちらも、devの1つの場合が2,048でも1秒を超える。131,072のプログラムはソースが12.8 MBで、`--load-only`のRSSが
+    // 2 GBを超える
+    fuse_chain => Case { small: 1_024, guard_size: 65_536, row: Some("cat_fuse_chain"), ..Case::flat(flat::fuse_chain) },
+    fuse_backref => Case { small: 1_024, guard_size: 65_536, row: Some("cat_fuse_backref"), ..Case::flat(flat::fuse_backref) },
 }
 
 mod cap {

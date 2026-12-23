@@ -124,3 +124,39 @@ data_chains! {
     data_chain_record_use => (false, record_field, true),
     data_chain_record_nouse => (false, record_field, false),
 }
+
+/// 閉包を持つ箱を受ける関数の鎖。`main`が既知の閉包を入れた箱を`f0`に渡すので、融合は`f{k}`の箱の鍵の複製を
+/// 書き換える途中で`f{k+1}`の複製を作り、写しの入れ子が鎖の長さだけ深くなる。
+pub fn fuse_chain(n: usize) -> Source {
+    box_chain(n, |k| k)
+}
+
+/// `fuse_chain`の鎖で、どの`f{k}`も自分でなく`f0`を呼び直す形。複製は書き換えている一番外側の複製を参照し、
+/// 参照の輪が鎖の全体に広がる。
+pub fn fuse_backref(n: usize) -> Source {
+    box_chain(n, |_| 0)
+}
+
+/// `f{k}`が次の`f{k+1}`と`f{back(k)}`を呼ぶ鎖。
+fn box_chain(n: usize, back: fn(usize) -> usize) -> Source {
+    let mut text =
+        "data Box =\n  | Box (Int -> <Panic> Int) Int Int Int Int Int Int Int\n\n".to_string();
+    for k in 0..n {
+        writeln!(
+            text,
+            "f{k} : Box -> Int -> <Panic> Int\nf{k} b n = if n == 0 then f{} b 1 else f{} b (n - 1)\n",
+            k + 1,
+            back(k)
+        )
+        .unwrap();
+    }
+    writeln!(
+        text,
+        "f{n} : Box -> Int -> <Panic> Int\nf{n} b n =\n  match b with\n    | Box h _ _ _ _ _ _ _ -> h n\n"
+    )
+    .unwrap();
+    text.push_str(
+        "main : Unit -> <IO, Panic> Unit\nmain () = println (show (f0 (Box (fn x -> x + 1) 0 0 0 0 0 0 0) 3))\n",
+    );
+    program(text)
+}

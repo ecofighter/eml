@@ -49,9 +49,6 @@ drop eml_core_ir::translate::pattern::Occ'
 # 循環の要素ごとに`<関数の道> <印>`。印はE0013、const:<NAME>、openのどれか
 ROWS=$(
   cat <<'EOF'
-<eml_core_ir::optimize::fuse::Fuser>::copy open
-<eml_core_ir::optimize::fuse::Fuser>::fuse_at open
-<eml_core_ir::optimize::fuse::Fuser>::rewrite open
 <eml_core_ir::translate::FnLowering>::along open
 <eml_core_ir::translate::FnLowering>::atom E0013
 <eml_core_ir::translate::FnLowering>::atom_here E0013
@@ -329,7 +326,6 @@ drop eml_hir::lower::ops::Tree E0013
 drop eml_types::exhaustive::Pat E0013
 drop eml_types::shape::ShapeRow open
 drop eml_types::shape::ShapeTy open
-eml_core_ir::optimize::fuse::copies::redirect open
 eml_core_ir::translate::pattern::destructures E0013
 eml_core_ir::translate::pattern::first_binder E0013
 eml_core_ir::translate::pattern::flatten_alternatives E0013
