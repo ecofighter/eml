@@ -5,7 +5,7 @@
 #   bench/compile/gen.sh --catalogue N DIR   # その行のどれも`DIR/<名前>/`に書く
 set -euo pipefail
 # 深さのコーパスの生成器と同じプログラムを書く行 (docs/implementation/testing.mdの「深さのコーパス」)
-catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup_chain)
+catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup_chain cat_kind_desc)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -117,6 +117,14 @@ cat_data_chain)
     for (k = n; k >= 1; k--) printf "data W%d =\n  | W%d W%d\n\n", k, k, k - 1
     printf "data W0 =\n  | W0 Int\n\n"
     printf "g : W%d -> W%d\ng x = x\n\n", n, n
+    print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_kind_desc)
+  # 降りる順に宣言した`data`の鎖で、元の`data`だけが`once`の関数を持つもの。`Lin`の印が鎖を1段ずつ伝わる。
+  # 深さのコーパスの`kind_desc`と同じ
+  awk -v n="$n" 'BEGIN {
+    for (k = n; k >= 1; k--) printf "data W%d =\n  | W%d W%d\n\n", k, k, k - 1
+    printf "data W0 =\n  | W0 (once Int -> Int)\n\n"
     print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
   }' ;;
 cat_fuse_chain | cat_fuse_backref)

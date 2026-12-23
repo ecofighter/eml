@@ -184,6 +184,8 @@ flat_forms! {
     data_chain_two_nouse => Case { small: HALF, ..Case::flat(flat::data_chain_two_nouse) },
     data_chain_record_use => Case { small: HALF, ..Case::flat(flat::data_chain_record_use) },
     data_chain_record_nouse => Case { small: HALF, ..Case::flat(flat::data_chain_record_nouse) },
+    kind_desc => Case { small: HALF, row: Some("cat_kind_desc"), ..Case::flat(flat::kind_desc) },
+    kind_asc => Case { small: HALF, ..Case::flat(flat::kind_asc) },
     // 守りの大きさを下げるのは、131,072のプログラムがソース12.8 MBになり、`--load-only`のRSSが2 GBを超えるためである
     fuse_chain => Case { small: 512, guard_size: 65_536, row: Some("cat_fuse_chain"), ..Case::flat(flat::fuse_chain) },
     fuse_backref => Case { small: 512, guard_size: 65_536, row: Some("cat_fuse_backref"), ..Case::flat(flat::fuse_backref) },

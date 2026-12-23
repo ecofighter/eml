@@ -2,12 +2,16 @@
 //! Kind は `a` の Kind になる。フィールドに定数の `Lin` の型 (`FileIn` など) があれば、型引数によらず `Lin` になる。
 //! 型引数ごとの変位 (値の中で現れる位置の向き) もここで求める。どれも宣言だけで決まるので、検査の前に1回だけ求める。
 
+use std::collections::VecDeque;
+
 use eml_extern::Linearity;
 use eml_hir::{
-    ItemMap, ParamSort, Program, RowRef, TypeDef, TypeDefKind, TypeRef, TypeRefId, TypeRefKind,
-    TypeVarId,
+    ItemMap, ParamSort, Program, RowRef, TypeDef, TypeDefId, TypeDefKind, TypeRef, TypeRefId,
+    TypeRefKind, TypeVarId,
 };
 use la_arena::Arena;
+
+use crate::kind::graph;
 
 #[cfg(test)]
 mod golden;
@@ -97,44 +101,108 @@ pub(crate) fn data_kinds(program: &Program) -> ItemMap<TypeDef, DataKind> {
             (id, kind)
         })
         .collect();
-    // 再帰する宣言 (`List a`) と相互再帰する宣言があるので、印と変位が増えなくなるまで繰り返す。どちらも増えるだけで、変位は join でしか変わらないので止まる
-    loop {
-        let mut changed = false;
-        for (id, def) in program.types() {
-            let TypeDefKind::Data {
-                constructors: ctors,
-            } = &def.kind
-            else {
-                continue;
-            };
-            let mut found = Found::default();
-            let mut variance = kinds[id].variance.clone();
-            for &ctor in ctors {
-                for &field in &program[ctor].fields {
-                    collect(&def.types, field, &kinds, &mut found);
-                    collect_variance(&def.types, field, Variance::Co, &kinds, &mut variance);
-                }
-            }
-            if variance != kinds[id].variance {
-                kinds[id].variance = variance;
-                changed = true;
-            }
-            for var in found.vars {
-                let index = u32::from(var.into_raw()) as usize;
-                if !kinds[id].params[index] {
-                    kinds[id].params[index] = true;
-                    changed = true;
-                }
-            }
-            if found.lin && !kinds[id].lin {
-                kinds[id].lin = true;
-                changed = true;
-            }
-        }
-        if !changed {
-            return kinds;
+    // 再帰する宣言(`List a`)と相互再帰する宣言があるので不動点を求める。宣言の値は参照する宣言の値から決まるので、
+    // 依存のグラフの強連結成分を参照される側から1つずつ解き、成分の中だけを作業の列で繰り返す。全体を1つの列で解くと、
+    // 降りる順の鎖の段ごとに、鎖を参照する幅の広い宣言がフィールドをすべて歩き直す。`lin`と`params`は上がるだけで、
+    // 変位はjoinでしか変わらないので止まる
+    let data: Vec<TypeDefId> = program
+        .types()
+        .filter(|(_, def)| matches!(def.kind, TypeDefKind::Data { .. }))
+        .map(|(id, _)| id)
+        .collect();
+    let references = references(program, &data);
+    let mut users = vec![Vec::new(); data.len()];
+    for (user, referred) in references.iter().enumerate() {
+        for &index in referred {
+            users[index].push(user);
         }
     }
+    let components = graph::components(&references);
+    let mut component_of = vec![0; data.len()];
+    for (component, members) in components.iter().enumerate() {
+        for &index in members {
+            component_of[index] = component;
+        }
+    }
+    let mut queue = VecDeque::new();
+    let mut queued = vec![false; data.len()];
+    for (component, members) in components.into_iter().enumerate() {
+        for &index in &members {
+            queued[index] = true;
+        }
+        queue.extend(members);
+        while let Some(index) = queue.pop_front() {
+            queued[index] = false;
+            if !update(program, data[index], &mut kinds) {
+                continue;
+            }
+            // ほかの成分の参照元は、この成分を解き終えた後で解く
+            for &user in &users[index] {
+                if component_of[user] == component && !queued[user] {
+                    queued[user] = true;
+                    queue.push_back(user);
+                }
+            }
+        }
+    }
+    kinds
+}
+
+/// `data`の宣言ごとに、フィールドの型で参照する`data`の宣言の番号を並べる。型の中の位置は問わないので、値を読まない
+/// 参照も入りうる。再帰せずに済むよう、宣言の型のアリーナを平らに歩く。
+fn references(program: &Program, data: &[TypeDefId]) -> Vec<Vec<usize>> {
+    let index: ItemMap<TypeDef, usize> = data.iter().copied().zip(0..).collect();
+    data.iter()
+        .map(|&id| {
+            let mut referred: Vec<usize> = program[id]
+                .types
+                .iter()
+                .filter_map(|(_, ty)| match ty.kind {
+                    TypeRefKind::Con(con, _, _) => index.get(con).copied(),
+                    _ => None,
+                })
+                .collect();
+            referred.sort_unstable();
+            referred.dedup();
+            referred
+        })
+        .collect()
+}
+
+/// `data`の宣言を、参照する宣言の今の値から計算し直す。値が変われば`true`を返す。
+fn update(program: &Program, id: TypeDefId, kinds: &mut ItemMap<TypeDef, DataKind>) -> bool {
+    let def = &program[id];
+    let TypeDefKind::Data {
+        constructors: ctors,
+    } = &def.kind
+    else {
+        unreachable!("only `data` declarations are solved")
+    };
+    let mut found = Found::default();
+    let mut variance = kinds[id].variance.clone();
+    for &ctor in ctors {
+        for &field in &program[ctor].fields {
+            collect(&def.types, field, kinds, &mut found);
+            collect_variance(&def.types, field, Variance::Co, kinds, &mut variance);
+        }
+    }
+    let mut changed = false;
+    if variance != kinds[id].variance {
+        kinds[id].variance = variance;
+        changed = true;
+    }
+    for var in found.vars {
+        let index = u32::from(var.into_raw()) as usize;
+        if !kinds[id].params[index] {
+            kinds[id].params[index] = true;
+            changed = true;
+        }
+    }
+    if found.lin && !kinds[id].lin {
+        kinds[id].lin = true;
+        changed = true;
+    }
+    changed
 }
 
 #[derive(Default)]

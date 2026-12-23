@@ -217,6 +217,33 @@ data_chains! {
     data_chain_record_nouse => (false, record_field, false),
 }
 
+/// `data`の鎖で、元の`W0`だけが`once`の関数を持つ形。`Lin`の印が鎖を1段ずつ伝わるので、`data_kinds`が不動点を
+/// 求める順が量に出る。
+fn kind_chain(n: usize, ascending: bool) -> Source {
+    let mut text = String::new();
+    for i in 0..=n {
+        let k = if ascending { i } else { n - i };
+        let body = if k == 0 {
+            "W0 (once Int -> Int)".to_string()
+        } else {
+            one_field(k)
+        };
+        writeln!(text, "data W{k} =\n  | {body}\n").unwrap();
+    }
+    text.push_str("main : Unit -> <IO> Unit\nmain () = println \"ok\"\n");
+    program(text)
+}
+
+/// 使う側から降りる順に宣言する。
+pub fn kind_desc(n: usize) -> Source {
+    kind_chain(n, false)
+}
+
+/// 元から昇る順に宣言する。
+pub fn kind_asc(n: usize) -> Source {
+    kind_chain(n, true)
+}
+
 /// 閉包を持つ箱を受ける関数の鎖。`main`が既知の閉包を入れた箱を`f0`に渡すので、融合は`f{k}`の箱の鍵の複製を
 /// 書き換える途中で`f{k+1}`の複製を作り、写しの入れ子が鎖の長さだけ深くなる。
 pub fn fuse_chain(n: usize) -> Source {
