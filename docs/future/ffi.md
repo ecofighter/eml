@@ -16,10 +16,10 @@
 
 | # | 領域 | 決定 |
 |---|---|---|
-| 1 | 宣言の場所 | `unsafe`の許しを持つパッケージ (根のパッケージ、根が`unsafe = true`で許した依存、`std`) のモジュールに`extern "C"`を書ける。利用者のモジュールのexternを拒むE1033は、ABIも属性もない素の`extern`だけに狭める |
+| 1 | 宣言の場所 | `unsafe`の許しを持つパッケージ (根のパッケージ、根が`unsafe = true`で許した依存、`std`、TLSをemlで書いた後は組み込みのパッケージ`tls`) のモジュールに`extern "C"`を書ける。利用者のモジュールのexternを拒むE1033は、ABIも属性もない素の`extern`だけに狭める |
 | 2 | 属性 | ABI の文字列と名前の間に `pure`、`blocking`、`symbol "<C の名前>"` を書ける。どれも文脈で決まる語で、識別子を奪わない |
 | 3 | 整数の幅 | C の整数の幅は `Int as int` のように型の後に書く。C の型の名前は `int`、`int32_t`、`int64_t`、`size_t` の4つで、`long` は入れない。ただの `Int` は `int64_t` である |
-| 4 | ライブラリ | `link on linux "openblas"`、`link on macos framework "Accelerate"`のようにOSごとに書く。Cの記号の名前空間はプログラムに1つで、記号はプログラムのすべての`link`を初めて現れた順に並べたものから探す。CLIの`--link KEY=VALUE`は、`link`に書いた文字列がKEYのitemを、プログラム全体でVALUEに替える |
+| 4 | ライブラリ | `link on linux "openblas"`、`link on macos framework "Accelerate"`のようにOSごとに書く。Cの記号の名前空間はプログラムに1つで、記号はプログラムのすべての`link`を初めて現れた順に並べたものから探す。CLIの`--link KEY=VALUE`は、`link`に書いた文字列がKEYのitemを、プログラム全体でVALUEに替える。`link toolchain`のitemはこの並びに入らず、`--link`も効かない (「ツールチェーンのCのライブラリ」) |
 | 5 | 配列と文字列 | 配列、`String`、`Bytes` は本体の先頭のポインタだけを渡し、長さは利用者が明示した `Int` の引数で、幅を選んで渡す |
 | 6 | `Lin` の引数 | `MutUnboxedArray` とハンドルは借りて渡し、結果の組 `(R, Lin の引数を順に)` で返す。C の行は引数を消費しない |
 | 7 | ハンドル | C のハンドルは `extern "C" data … drop "<C の関数>"` で宣言する。NULL を返した C の関数は、呼んだ後に `Panic` を上げ、物体を作らない |
@@ -27,7 +27,7 @@
 | 9 | 効果 | C の呼び出しは `pure` でなければ `<IO>` を持つ。範囲を確かめる引数かハンドルの結果を持つ行は `<Panic>` を持ち、中断を始めうる行 (`faults`) になる。`MutUnboxedArray` を貸す行は書き込む行 (`writes`) で、使われなくても消さない |
 | 10 | 長く走る呼び出し | `blocking` は型に `<IO, Async>` を要し、ブロックする呼び出しのプールへの受け付けと待ちと取り出しに下ろす |
 | 11 | Cの関数の呼び出し | ネイティブのコードは`eml_native::bridge::c_signature`の署名でCの関数を直に呼ぶ。`blocking`の仕事は、`eml_native`がCの型の並びごとに作る橋渡しの関数をプールのスレッドから呼ぶ。実行系は読み込みの前につないだ`Linked`の値を受け取る。libffiは使わない ([ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」) |
-| 12 | 拡張 | GUIは、Qt 6 (Linux)、Windows App SDK 2のWinUI 3 (Windows 11)、AppKit (macOS) を包むRustのtoolkitのcrate `eml_gui`である。ウィジェットはtoolkitのもので、`Send`でなく、メインのworkerの上でだけ触れる。toolkitの行は普通のexternの表の行で、腕は`eml_runtime`の`gui.rs`にあり、`std.Tls`と同じくcfgのfeatureで切り替える |
+| 12 | 拡張 | GUIは、Qt 6 (Linux)、Windows App SDK 2のWinUI 3 (Windows 11)、AppKit (macOS) を包むRustのtoolkitのcrate `eml_gui`である。ウィジェットはtoolkitのもので、`Send`でなく、メインのworkerの上でだけ触れる。toolkitの行は普通のexternの表の行で、腕は`eml_runtime`の`gui.rs`にあり、cfgのfeatureで切り替える。`std.Tls`の腕も、TLSをemlで書くまでは同じ形である |
 | 13 | GUIのスレッド | toolkitのイベントループは、runの間ずっと、メインのworkerの1回の`Park::wait`の中で回る ([マルチコア対応の設計](multicore.md)の「スレッドとworker」)。開くのはゲートのセルを通した2段で、toolkitの呼び出しはどれもネイティブのループの中で動く。ループは`Pending::io()` (epollかkqueueのfd) を通してメインのworkerのI/Oのdriverでも待つ。源がない所 (Windows) では、操作が保留の間は1回の待ちを10 msまでにする。ループは時計もデッドロックの判定も受け持たない。GUIを求めるか開いている間は判定を控え、worker 0はイベントごとでなくGUIの期間ごとに1回起きる。`eml_io`はどのtoolkitも参照しない。GUIのタスクとその子はそのスレッドから動かず、エフェクトを持つ仕事は`Async.start_off_main`でその外へ出す |
 
 ## `extern "C"` の宣言
@@ -111,11 +111,11 @@ matmul n a b =
 
 ## 拡張
 
-- CのAPIを持たないライブラリ (今は`std.Gui`) は、`eml_runtime`がcfgのfeatureを通して組み込むRustのcrateで、`std.Tls`と同じ形である。`eml_runtime`の`gui.rs`が、toolkitの行の腕、GUIの`Park`、回収を持ち、ゲートのセルには`eml_runtime`の`Gate`の操作を通して触れる。featureを外した処理系もそのモジュールを持ち、`Ui`の型は値を持たず、`Gui.run`は種類`NotAvailable`のIOの失敗になる ([標準ライブラリ](../spec/stdlib.md)の「`std.Gui`」)
+- CのAPIを持たないライブラリ (今は`std.Gui`) は、`eml_runtime`がcfgのfeatureを通して組み込むRustのcrateである。`std.Tls`も、TLSをemlで書くまでは同じ形である (「TLSとGUIをemlで書く形」)。`eml_runtime`の`gui.rs`が、toolkitの行の腕、GUIの`Park`、回収を持ち、ゲートのセルには`eml_runtime`の`Gate`の操作を通して触れる。featureを外した処理系もそのモジュールを持ち、`Ui`の型は値を持たず、`Gui.run`は種類`NotAvailable`のIOの失敗になる ([標準ライブラリ](../spec/stdlib.md)の「`std.Gui`」)
 - 行は普通の`eml_extern`の表の行で、Repr、Kind、純粋さ、借用、`Extern`の場合をそれぞれ持つ。そのため、型検査、LIR、コード生成のABI、表とstdを結ぶテストは変わらない
 - `eml_runtime`のfeature `gui`は、stubのbackendだけを持つ`eml_gui`を足し、`gui-native`はネイティブのbackendを足す。`eml_cli`は`gui`を既定のfeatureに入れ、`gui-native`は入れないので、既定のビルドはどのtoolkitの開発用のファイルも要らない ([コンパイラの構成](../implementation/architecture.md)の「外部 crate」)
-- `eml_heap`に`Plugin`のtraitは置かない。実行系をemlに移した後は、CのAPIを持つライブラリは、上の「低い層の機能」でパッケージ`std`の外のemlのパッケージとして包む
-- AOTがリンクする実行系の静的ライブラリは、選び方の規則が決める1つの変種だけである。`gui`の軸はビルドのプロファイルが、`tls`の軸はプログラムが名前が`std.Tls.`で始まるexternの行を(直接か`std.Http`を通して)呼ぶかが決める。プラグインは自分のコードを`gui`のプロファイルの変種に足すか、新しいプロファイルになり、後から足すライブラリにはならない([ネイティブ化の設計](native.md)の「AOT と配布」)
+- `eml_heap`に`Plugin`のtraitは置かない。実行系をemlに移した後は、CのAPIを持つライブラリは、パッケージ`std`の外のemlのパッケージとして、上の「低い層の機能」で包む。ツールチェーン自身が配るCのコードは、下の「ツールチェーンのCのライブラリ」に入れる
+- AOTがリンクする実行系の静的ライブラリは、選び方の規則が決める1つの変種だけである。`gui`の軸はビルドのプロファイルが決める。`tls`の軸は、プログラムが名前が`std.Tls.`で始まるexternの行を(直接か`std.Http`を通して)呼ぶかが決め、TLSをemlで書いた後は`tls`の軸はない。プラグインは自分のコードを`gui`のプロファイルの変種に足すか、新しいプロファイルになり、後から足すライブラリにはならない([ネイティブ化の設計](native.md)の「AOT と配布」)。ツールチェーンのCのライブラリはプラグインではない。実行系のコードを持たず、`Ctx`にもヒープにも触れず、実行系のライブラリの隣にリンクする (「ツールチェーンのCのライブラリ」)
 
 ## GUI
 
@@ -170,18 +170,28 @@ TLS、GUI、実行系の核をemlで書くための機能である。層と`Unsa
 
 - 信頼の形: `std.Unsafe`は、操作を持たない`extern`のエフェクト`Unsafe`と、`trust : (once Unit -> <Unsafe | e> a) -> <e> a`を宣言する。`Unsafe`は処理できないラベルで、`handle`で名指せず、rowが`Unsafe`を失うのは`trust`の結果の型だけである。`trust`は中身の動的な範囲の基本操作の約束を負うので、その約束は、rowが許すどの道 (戻らない、遅れて再開する、何度も再開する) でも成り立たなければならない。stdの`trust`の中身の行はyieldしない。translateは`trust f`を`f ()`に置き換える
 - 値: `Ptr t`と`CFn sig`は`Int`のReprを持つ`Unr`のexternの型である。`null`、`offset`、`diff`、比べ、`to_int`、`of_int`、`cast`は安全で、`CFn`を呼ぶことと、スカラーの`peek`と`poke`は`Unsafe`である。`char`、`long`、`wchar_t`は受けない
-- `ByteBuf`: `Bytes`の物体の形の上の、`Lin`の伸びるバイトの列である。`push`、`put_u8`から`put_u64_le`まで、範囲を確かめる`patch`、O(1)の`freeze`を持つ。`fill`は確保した空きをCに貸して、返した数だけを確定し、`Unsafe`である
+- `ByteBuf`: `Bytes`の物体の形の上の、`Lin`の伸びるバイトの列である。`push`、`put_u8`から`put_u64_le`まで、範囲を確かめる`patch`、O(1)の`freeze`を持つ。`fill`は確保した空きをCに貸して、返した数だけを確定し、`Unsafe`である。返した数が貸した空きを超えれば、決まった文で止まる
 - 幅と`errno`: 型の対応に`int8_t`から`uint64_t`までと`Float as float`を足す。8ビットと16ビットの引数は呼ぶ側が広げ、コールバックは受けた狭い引数を自分で広げる。属性`errno` (Windowsでは`lasterror`) は、呼び出しの直前に値を消し、呼び出しの直後の最初の操作で読み、結果の組に足す
-- 配置、静的な変数、`CBox`、貸し: `extern "C" struct`でCの配置を宣言し、`CBox`がCのメモリの中の構造体を持つ。`extern "C" static`でデータの記号を読む。貸す閉包は`once`の矢印で、行は閉じていて{IO, Panic, Unsafe}に含まれる。`blocking`の行は`CBox`を受け、`Ptr`、`CFn`、`calls_back`を断る。`std.Ffi`の`with_cstring` (途中のNULは`Panic`)、`of_cstring`、`with_utf16`、`of_utf16`、`with_temp`、`with_array`はemlで書く
+- 配置、静的な変数、`CBox`、貸し: `extern "C" struct`でCの配置を宣言し、`CBox`がCのメモリの中の構造体を持つ。`extern "C" static`でデータの記号を読む。貸す閉包は`once`の矢印で、行は閉じていて{IO, Panic, Unsafe}に含まれる。`blocking`の行は`CBox`を受け、`Ptr`、`CFn`、`calls_back`を断る。`blocking`の行から呼んだCが届いてよいのは、引数と、ハンドルとして渡したCの物体と、Cが持つメモリだけである。止まったrunは呼び出しを見捨ててほかの`CBox`をすべて放すので、引数の`CBox`はほかの`CBox`の中を指してはならない。呼び出しに要るものは1つの確保にまとめる。`std.Ffi`の`with_cstring` (途中のNULは`Panic`)、`of_cstring`、`with_utf16`、`of_utf16`、`with_temp`、`with_array`はemlで書く
 - 値渡しの構造体: 対象のABIごとに、署名の全体を受ける分け方の関数を1つ持つ。Win64は大きさが1、2、4、8ならスカラー、ほかは写しへのポインタである。AAPCS64はHFAとHVAを浮動小数のスカラーに、16バイト以下を整数のスカラーに分け、残りのレジスタに入らない構造体は全体をスタックに置く。SysV x86_64のMEMORYの種類と入らない構造体は、スタックに値で置き、それにはコード生成器の基本操作が要る。最初の使い手 (Appleのarm64のAppKit、Win64のWinUI) はそれを要らない
 - コールバックと根: `extern "C" export`は、トップレベルの関数とCのABIのトランポリンを定義する。Cの行の属性`calls_back`は、呼び出しの間だけworkerの窓を開ける。トランポリンは、入れ子のエントリ (`Ctx`の欄を保存して戻し、窓を閉じ、forkを封じる) でemlに入り、窓が開いていない、輪が空でない、yieldの途中のときは、どのビルドでも決まった文で止まる。コールバックの中の`Panic`、IOの失敗、`exit`は窓の記録に入り、Cが戻った後に呼んだ所で起こし直す。`Root a`は、runごとの自分の表を持つ`Lin`のハンドルで、古い語、ほかのworkerの語、空の語を`Panic`にする。貸す窓の中で入れ子のemlが動いても、貸した物体はC呼び出しの下で止まったフレームが持つ参照で生き続ける ([オブジェクトモデル](../spec/object-model.md)の「`unsafe`の核」のT16は、コールバックを入れるときに書き直す)
 - 裸の関数: `extern "C" bare`は`Ctx`を持たない関数で、スカラーのReprだけを扱い、確保、RC、安全点、raiseを持たず、行は{IO, Unsafe}に含まれ、桁あふれはtrapになる。`Ptr`の上の順序付きのatomic、`fence`、`spin_hint`、`trap`を持つ。`Notifier`は作るときに確保する固定の大きさのロックフリーの輪と`Doorbell`で、`post`はどのスレッドからも、シグナルのハンドラからも呼べ、輪が満ちていれば偽を返す
 - ホストのループ: Parkがネイティブのループのエントリを入れ子のエントリで呼び、ネイティブのループは`calls_back`のCの呼び出しである。ホストの文脈ではforkを封じ、タスクの行がスケジューラに届く1つの通り道が断る。`Async.pump`は今の`step`で、`Async.idle`は既定の待ちである。コールバックが毒を持つと、実行系は自分で`stop`を呼んでループを終える。スケジューラの核に入るのは今の`Pending`のメソッドとwakerだけなので、`eml_steps`の証明は変わらない
 
+## ツールチェーンのCのライブラリ
+
+ツールチェーンが配るCのコード (libcryptoを含むTLSのshim、Qtのshim) は、ツールチェーンが前もって組む。パッケージはCのソースを持たず、ビルドのスクリプトも動かさない。
+
+- 配置: 1つのスクリプトが、各ライブラリを対象ごとに、実行系のライブラリの隣の`lib/eml/clib/<name>/`へ組む ([配布とGUIの前提](../implementation/distribution.md)の「配布物の配置」)。ディレクトリには、manifest、スタティックの形、共有の形、通知のファイルがある。manifestには、対象、ライブラリの名前、exportする名前の接頭辞、ヘッダのダイジェスト、上流のソースの版とダイジェスト、2つのファイル、リンクするシステムのライブラリを書く。ディレクトリは実行系のディレクトリと同じ方法で探し、自分だけの上書きを持たない。manifestは実行系のmanifestの規則で読む ([ビルド](../spec/build.md)の「manifest」)
+- 名指し: `link toolchain "<name>"`のitemがライブラリを名指す。これを書けるのは、組み込みのパッケージと、`toolchain`が挙げるパッケージだけである。`--link`はこれに効かない
+- 使い方: `eml run`とREPLは、共有ライブラリを絶対パスで開く。`eml build`は、スタティックの形とmanifestのシステムのライブラリをリンクし、コピーする通知にライブラリの通知を足す。ライブラリを開くかリンクするのは、それを名指す宣言をプログラムが残すときだけで、ほかの`link`のitemと同じ規則である。そのため、プログラムを動かすのにCのコンパイラは要らない
+- 名前: ライブラリは自分の関数だけを、自分の接頭辞でexportする。接頭辞の付いた名前を宣言できるのはライブラリを名指すパッケージだけで、その名前はそのライブラリだけから解く。スタティックの形はアーカイブでなく1つの再配置可能なobjectで、その中で大域なのは接頭辞の付いた名前だけであり、objectとしてリンクする。そのため、exportする名前をほかで定義するとリンクの誤りになり、ほかの名前を定義してもライブラリには届かない。exportする名前は実行ファイルの動的なexportに入らず、objectはリンカへの指示を持たない。共有の形では、どの参照もライブラリの中で結び付き、未定義の名前はmanifestが挙げるシステムのライブラリのものだけである。どのobjectの形でも、ライブラリの外の定義が中の定義を黙って置き換えることはない。COFFでの形は[ロードマップ](roadmap.md)の`toolchain-clib`の裁定が決める
+- 版: ライブラリは`Ctx`にもヒープにも触れず、実行系のABIに入らない。ライブラリは、ヘッダのダイジェストを含む名前を1つ定義する。`eml build`はその名前を参照するので、合わないライブラリはリンクに失敗する。`eml run`とREPLは、ライブラリを開くときに、ほかのどの名前よりも先にその名前を探す。なければ固定の文言で失敗し、初期化のコードのほかは、ライブラリの中の何も呼ばない。ライブラリの初期化のコードは、版の確かめが守るものに依らない。ビルドのスクリプトは、上流のソースを版とダイジェストで固定する。ライブラリの安全のための修正はツールチェーンのリリースになり、その前に組んだアプリは、組み直すまで古いライブラリを持ち続ける。アプリの隣にコピーする通知は、ライブラリの版を書く
+
 ## TLSとGUIをemlで書く形
 
-- TLS: プロトコルの状態機械、鍵の予定の組み立て、レコードの層、信頼できない入力 (DER、X.509、PEM) の解析は、安全なemlで書く。暗号の基本操作と秘密の比較は、aws-lcのlibcryptoから取る。秘密 (トラフィックの秘密、HKDFの出力、ECDHEの結果) はCのメモリにだけ置き、emlは不透明なハンドル`Secret`だけを持つ。Cが埋める公開のバイト列は`ByteBuf.fill`で受け、OSの検証器はCのメモリの中の構造体と`blocking`の呼び出しで呼ぶ。Linuxの道の検証はwebpkiを移す。今の`std.Tls`はrustls-platform-verifierを使うので、macOSの`eml`はSecurity.frameworkとCoreFoundationをリンクする。`std.Tls`を使わないプログラムでも、`eml run`は起動で約1180万命令多くかかり、peak RSSは3〜5 MB増える (Apple M5のmacOSで、`/usr/bin/time -l`の`instructions retired`と最大の常駐メモリを測った。コミットの記録はない)。フレームワークを読み込むことが原因かは確かめていない。emlで書くときに、この起動の費用も扱う
-- GUI: ウィジェットの木、gridの配置、イベントの受け箱、ホストの文脈はどのbackendにも共通で、emlで書く。Qt 6は手で書いたCのshimを通し、AppKitは値渡しの構造体 (`NSRect`など) とコールバック (IMP) を使い、WinUI 3は裸の関数 (vtableの呼び出し) と、`.winmd`から呼び出しを生成する道具を使う
+- TLS: TLSとHTTPのクライアントは、`std`の外の組み込みのパッケージ`tls`と`http`にあり、`std.Net`は`std`に残る。`std`は、実行系とdriverが実装しなければならないものと純粋な基本を持ち、`std`の上にemlで書くプロトコルはパッケージにする。`tls`は`unsafe`の許しを持ち、能力は持たない。`http`はどちらも持たない。プロトコルの状態機械、鍵の予定の組み立て、レコードの層、信頼できない入力 (DER、X.509、PEM) の解析は、安全なemlで書く。暗号の基本操作と秘密の比較は、aws-lcのlibcryptoから取る。libcryptoは、shimだけをexportするツールチェーンのCのライブラリに静的にリンクする (「ツールチェーンのCのライブラリ」)。emlはshimの関数だけを宣言するので、裏のライブラリはemlのコードを変えずに替えられる。Cのshimは信頼できない入力を解析せず、プロトコルの状態を持たない。受けるどのポインタにも長さが付いていて、shimは読み書きの前にそれを確かめる。バッファを埋める関数が返す数は、貸された空きを超えない。秘密 (トラフィックの秘密、HKDFの出力、ECDHEの結果) はCのメモリにだけ置き、emlは不透明なハンドル`Secret`だけを持つ。`Secret`のdtorが秘密を消す。dtorは、ハンドルを作った呼び出しが戻った後なら、どのスレッドでいつ走ってもよい。どのshimの関数も、秘密のバイトをemlに渡さない。Cが埋める公開のバイト列は`ByteBuf.fill`で受ける。macOSとWindowsでは、サーバーの証明書をOSの検証器 (SecTrust、crypt32の証明書のチェーンのエンジン) が確かめる。1つの同期の関数が、チェーン、サーバーの名前、ほかの入力を、Cが持つ仕事の物体に写す。2つ目の関数は`blocking`で呼ばれ、その仕事からOSの構造体をCの中で組み、コードを返す。shimの`blocking`の関数は、Cが持つ物体のハンドルだけを受け、そのどれも`Secret`でないので、その行は`Unsafe`を持たない。Linuxでは、根はOSの根のファイルで、今と同じく探す。`SSL_CERT_FILE`か`SSL_CERT_DIR`があればそれだけを、なければ決まったパスを読み、根を作るたびに読み直す。解析できない根は飛ばし、根が1つも残らなければ接続は`NoRoots`で失敗する。チェーンは、webpkiをemlに移したものが確かめる。これはwebpkiの信頼しない鍵の一覧を持ち、今と同じく失効を確かめない。同じものが、どのOSでもテストのdriverの検証器になる。テストのdriverの相手は、同じaws-lcのビルドのlibsslの上にCで書いた終端器である。これはスタティックの形を持たないツールチェーンのCのライブラリで、テストのdriverだけが名指すので、組んだアプリには入らない。今の`std.Tls`はrustls-platform-verifierを使うので、macOSの`eml`はSecurity.frameworkとCoreFoundationをリンクする。`std.Tls`を使わないプログラムでも、`eml run`は起動で約1180万命令多くかかり、peak RSSは3〜5 MB増える (Apple M5のmacOSで、`/usr/bin/time -l`の`instructions retired`と最大の常駐メモリを測った。コミットの記録はない)。フレームワークを読み込むことが原因かは確かめていない。emlで書くときに、この起動の費用も扱う
+- GUI: ウィジェットの木、gridの配置、イベントの受け箱、ホストの文脈はどのbackendにも共通で、emlで書く。Qt 6は手で書いたCのshim (ツールチェーンのCのライブラリ) を通し、AppKitは値渡しの構造体 (`NSRect`など) とコールバック (IMP) を使い、WinUI 3は裸の関数 (vtableの呼び出し) と、`.winmd`から呼び出しを生成する道具を使う
 
 ## 却下した案
 
@@ -213,6 +223,9 @@ TLS、GUI、実行系の核をemlで書くための機能である。層と`Unsa
 - Cの可変長の引数の関数を宣言する案: 対象ごとの渡し方が要り、型の対応で確かめられない。可変長の引数を受けるAPIは、固定の引数のCのshimか、固定の引数の別の関数で呼ぶ
 - 利用者が書けるインラインのアセンブリと、言語の`thread_local`: アセンブリは対象ごとの確かめが要り、`thread_local`はどのobjectの形とJITにもTLSの再配置を要る。実行系のstubは閉じた一覧で、スレッドごとのスロットは1つで足りる
 - 構文の`unsafe`のキーワードと、モジュールごとの許しだけで守る案 (Safe Haskellの形): 約束を負う場所が型に現れず、閉包とhandlerを通して約束が漏れる。`Unsafe`のエフェクトなら、rowが約束を運ぶ
+- パッケージのビルドのスクリプトと、プログラムを動かすときにパッケージがコンパイルするCのソース: ビルドのときに任意のコードが動き、`eml run`にCのコンパイラが要る。宣言の形は後の項目である ([ロードマップ](roadmap.md)の「FFI と拡張」)
+- 基本操作のライブラリにSymCryptを使う案: 上流はmacOS ARM64でテストを流さず、Ed25519を持たず、FIPSの検証は動的なモジュールだけを覆う。shimがあるので、選んだライブラリは後から替えられる
+- Linuxで、根を実行系に同梱する案と、システムの`libcrypto.so`を検証器にする案: 同梱した根は、組んだどのアプリの中でも古いまま残る。システムのライブラリはglibcのほかの依存になり、信頼できないX.509をCで解析する
 
 ## 未決の論点と将来の拡張
 
