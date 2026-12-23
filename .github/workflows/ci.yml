@@ -118,6 +118,11 @@ jobs:
       - name: crate graph
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         run: bash nix/crate-graph.sh --check
+      # フロントエンドの7つのcrateの再帰の循環を、nix/recursion.shの登録簿の表に照らす。再帰してよいデータは
+      # docs/implementation/architecture.md の「各段階の規律」が決める。7つのcrateにOSごとのコードはないので、x86_64のLinuxだけで流す
+      - name: recursion
+        if: ${{ runner.os == 'Linux' && runner.arch == 'X64' && !cancelled() && steps.test.outcome != 'skipped' }}
+        run: bash nix/recursion.sh --check
       # eml_guiはワークスペースのどのcrateにも依存せず、既定の依存の木にnativeのtoolkitのcrateは入らない。gui-nativeの木には
       # 3つのtoolkitのcrateがどれも入る。既定の木では、生成したWinUIのbindingだけが使うwindows-collections、windows-reference、
       # windows-timeも見る。gui-nativeの木でのWinUIの印は、windows-collectionsとする

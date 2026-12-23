@@ -315,6 +315,7 @@ impl<'p> Canon<'p> {
         self.handles[id.0 as usize].expect("a handle type a kept C function uses stays")
     }
 
+    /// 再帰は`structure`を通る形の深さだけで、表の形の深さは`MAX_STRUCT_DEPTH`以下である。
     fn repr(&mut self, repr: Repr) -> Repr {
         match repr {
             Repr::Struct(old) => Repr::Struct(self.structure(old)),
@@ -332,7 +333,8 @@ impl<'p> Canon<'p> {
         }
     }
 
-    /// 読み手は閉じる`}`を読んだときに形を表に入れるので、内側の形を先に入れる。再帰は形の深さだけである。
+    /// 読み手は閉じる`}`を読んだときに形を表に入れるので、内側の形を先に入れる。再帰は形の深さだけで、
+    /// 表の形の深さは`MAX_STRUCT_DEPTH`以下である。
     fn structure(&mut self, old: StructId) -> StructId {
         if let Some(id) = self.struct_ids[old.0 as usize] {
             return id;
@@ -573,7 +575,7 @@ impl Collect<'_> {
         }
     }
 
-    /// 構造体のReprが書く配置。再帰は形の深さだけである。
+    /// 構造体のReprが書く配置。再帰は形の深さだけで、表の形の深さは`MAX_STRUCT_DEPTH`以下である。
     fn use_repr(&mut self, repr: Repr) {
         if let Repr::Struct(id) = repr {
             let shape = self.structs.shape(id);

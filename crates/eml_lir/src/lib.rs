@@ -1083,9 +1083,9 @@ impl Structs {
         }
     }
 
-    /// 印を除いて同じ Repr。構造体どうしは骨組み (配置と、葉の Repr) が同じときに等しい。正確な位置で Repr を比べる
+    /// 印を除いて同じRepr。構造体どうしは骨組み(配置と、葉のRepr)が同じときに等しい。正確な位置でReprを比べる
     /// 所が使う。状態を渡す形の複製が値の印から作る形と、型から作る形とで、印だけが違うことがあるためである
-    /// (docs/spec/lir.md の「構造体の形」)。
+    /// (docs/spec/lir.mdの「構造体の形」)。再帰は形の深さだけで、表の形の深さは`MAX_STRUCT_DEPTH`以下である。
     pub fn same(&self, a: Repr, b: Repr) -> bool {
         match (a, b) {
             (Repr::Struct(a), Repr::Struct(b)) => {

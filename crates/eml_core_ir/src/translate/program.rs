@@ -242,9 +242,10 @@ impl ProgramBuilder {
         id
     }
 
-    /// 変数の Repr。箱の位置の Repr (`boxed_repr`) に、構造体にする型の判定を加える。構造体の形のフィールドの Repr と
+    /// 変数のRepr。箱の位置のRepr(`boxed_repr`)に、構造体にする型の判定を加える。構造体の形のフィールドのReprと
     /// 印は、具体化したフィールドの型から決める
-    /// (docs/spec/core-ir.md の「構造体にする型」)。
+    /// (docs/spec/core-ir.mdの「構造体にする型」)。フィールドへの再帰は構造体にする型の中だけで、`StructTypes`は
+    /// 深さが`MAX_STRUCT_DEPTH`以下の型だけを構造体にする。
     pub(super) fn repr(&mut self, hir: &HirProgram, types: &TypeStore, ty: TypeId) -> Repr {
         if let Some(&repr) = self.reprs.get(&ty) {
             return repr;
@@ -281,6 +282,7 @@ impl ProgramBuilder {
         }
     }
 
+    /// フィールドのReprを`repr`で求める。その再帰の深さは、構造体にする型の深さの上限`MAX_STRUCT_DEPTH`が抑える。
     fn struct_repr(
         &mut self,
         hir: &HirProgram,

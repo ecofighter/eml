@@ -1776,6 +1776,7 @@ impl<'t> Reader<'t> {
         Ok(Mark::Unr)
     }
 
+    /// 構造体のReprは`struct_repr`を通って再帰する。その深さは`struct_repr`が下る前に`MAX_STRUCT_DEPTH`で断る。
     pub fn repr(&mut self) -> Result<Repr, ReadError> {
         if self.at_struct() {
             return self.struct_repr();
@@ -1805,7 +1806,7 @@ impl<'t> Reader<'t> {
         (named && self.peek_at(1) == Some(&Tok::Punct('{'))) || self.at_tuple_name()
     }
 
-    /// `L{repr mark, ..}`。形は読んだ順に表に入れ、同じ中身の形は同じ番号にする。深さの上限を超える入れ子は、
+    /// `L{repr mark, ..}`。形は読んだ順に表に入れ、同じ中身の形は同じ番号にする。深さの上限(`MAX_STRUCT_DEPTH`)を超える入れ子は、
     /// 中へ降りる前に断る。閉じる`}`で数えたのでは、それまでの再帰でスタックが尽きうるためである
     /// (docs/spec/lir.mdの「構造体の形」)。
     fn struct_repr(&mut self) -> Result<Repr, ReadError> {
@@ -1895,6 +1896,7 @@ impl<'t> Reader<'t> {
         id
     }
 
+    /// 構造体のReprのフィールドの列もこれで読むので、`struct_repr`を通る再帰は`MAX_STRUCT_DEPTH`が抑える。
     pub fn list<T>(
         &mut self,
         open: char,
@@ -2472,7 +2474,7 @@ impl<'p> Writer<'p> {
         repr_text(self.layouts, self.structs, repr)
     }
 
-    /// 構造体のReprが書く配置を残す。再帰は形の深さだけである。
+    /// 構造体のReprが書く配置を残す。再帰は形の深さだけで、表の形の深さは`MAX_STRUCT_DEPTH`以下である。
     fn use_repr(&self, repr: Repr) {
         if let Repr::Struct(id) = repr {
             let shape = self.structs.shape(id);
