@@ -84,7 +84,7 @@ ROWS=$(
 <eml_core_ir::translate::FnLowering>::through_continuation E0013
 <eml_core_ir::translate::FnLowering>::tuple_value E0013
 <eml_core_ir::translate::FnLowering>::update_value E0013
-<eml_core_ir::translate::FnLowering>::var_scope open
+<eml_core_ir::translate::FnLowering>::var_scope E0013
 <eml_core_ir::translate::names::Hasher>::children open
 <eml_core_ir::translate::names::Hasher>::hash open
 <eml_core_ir::translate::names::Hasher>::row open
@@ -121,12 +121,12 @@ ROWS=$(
 <eml_hir::lower::expr::BodyLowering>::lower_record E0013
 <eml_hir::lower::expr::BodyLowering>::lower_record_pat E0013
 <eml_hir::lower::expr::BodyLowering>::lower_right_section E0013
-<eml_hir::lower::expr::BodyLowering>::lower_stmts open
+<eml_hir::lower::expr::BodyLowering>::lower_stmts E0013
 <eml_hir::lower::expr::BodyLowering>::lower_string E0013
 <eml_hir::lower::expr::BodyLowering>::lower_tree E0013
 <eml_hir::lower::expr::BodyLowering>::lower_update E0013
 <eml_hir::lower::expr::BodyLowering>::lower_use E0013
-<eml_hir::lower::expr::BodyLowering>::lower_var open
+<eml_hir::lower::expr::BodyLowering>::lower_var E0013
 <eml_hir::lower::expr::BodyLowering>::negate E0013
 <eml_hir::lower::expr::BodyLowering>::op_clause E0013
 <eml_hir::lower::expr::BodyLowering>::operand E0013
@@ -139,7 +139,7 @@ ROWS=$(
 <eml_hir::lower::instance::SignatureCopy>::row E0013
 <eml_hir::lower::instance::SignatureCopy>::ty E0013
 <eml_hir::lower::numbering::Walk>::closure E0013
-<eml_hir::lower::numbering::Walk>::expr open
+<eml_hir::lower::numbering::Walk>::expr E0013
 <eml_hir::lower::numbering::Walk>::pat E0013
 <eml_hir::lower::types::TypeLowering>::applied E0013
 <eml_hir::lower::types::TypeLowering>::lower E0013
@@ -147,7 +147,7 @@ ROWS=$(
 <eml_hir::lower::types::TypeLowering>::row E0013
 <eml_hir::lower::types::TypeLowering>::row_arg E0013
 <eml_hir::pretty::Printer>::cons_pat E0013
-<eml_hir::pretty::Printer>::expr open
+<eml_hir::pretty::Printer>::expr E0013
 <eml_hir::pretty::Printer>::local_function E0013
 <eml_hir::pretty::Printer>::pat E0013
 <eml_hir::pretty::Printer>::pat_atom E0013
@@ -174,7 +174,7 @@ ROWS=$(
 <eml_syntax::grammar::patterns::cpat as core::ops::function::FnOnce>::call_once E0013
 <eml_syntax::grammar::patterns::pattern_inner as core::ops::function::FnOnce>::call_once E0013
 <eml_syntax::parser::Parser>::measure E0013
-<eml_types::carry::Carrying>::expr open
+<eml_types::carry::Carrying>::expr E0013
 <eml_types::carry::Carrying>::function E0013
 <eml_types::carry::Carrying>::interpolation E0013
 <eml_types::carry::Carrying>::list E0013
@@ -207,7 +207,7 @@ ROWS=$(
 <eml_types::check::body::BodyCheck>::stmts E0013
 <eml_types::check::body::BodyCheck>::tuple_pattern E0013
 <eml_types::check::body::BodyCheck>::update E0013
-<eml_types::check::body::BodyCheck>::var_scope open
+<eml_types::check::body::BodyCheck>::var_scope E0013
 <eml_types::check::body::BodyCheck>::with_ambient E0013
 <eml_types::check::body::BodyCheck>::with_scope E0013
 <eml_types::exhaustive::Exhaustive>::atomic E0013
@@ -253,7 +253,7 @@ ROWS=$(
 <eml_types::usage::Usage>::call E0013
 <eml_types::usage::Usage>::closure E0013
 <eml_types::usage::Usage>::expr E0013
-<eml_types::usage::Usage>::expr_kind open
+<eml_types::usage::Usage>::expr_kind E0013
 <eml_types::usage::Usage>::field E0013
 <eml_types::usage::Usage>::guard E0013
 <eml_types::usage::Usage>::handle E0013
@@ -264,7 +264,7 @@ ROWS=$(
 <eml_types::usage::Usage>::nested E0013
 <eml_types::usage::Usage>::pattern E0013
 <eml_types::usage::Usage>::update E0013
-<eml_types::usage::Usage>::var open
+<eml_types::usage::Usage>::var E0013
 drop eml_hir::lower::expr::PatTree E0013
 drop eml_hir::lower::ops::Tree E0013
 drop eml_types::exhaustive::Pat E0013

@@ -2,13 +2,19 @@
 //! 定数`h`、handlerの節の操作の型変数とrow変数は、どれもその範囲の中の深さを持つ`Token`である。範囲の外へ出たかは
 //! 束縛の走査が決め (`table/level.rs`)、ここは範囲の出入り、範囲の記録、脱出の診断、debugビルドの確かめを持つ。
 
+use std::rc::Rc;
+
 use eml_diagnostics::{Diagnostic, FileId, Label as DiagnosticLabel, TextRange};
 use eml_hir::{Body, ExprId, ExprKind, IndexBase, NamesView, OperationId, Program, Res, VarId};
+use rustc_hash::FxHashMap;
 
 use crate::codes;
 use crate::kind::KindReason;
 use crate::store::TypeStore;
-use crate::table::{Binding, Escape, Exporter, Label, RigidVar, Row, Table, Token, Ty};
+use crate::table::{
+    Binding, Child, Escape, Exporter, Label, RigidVar, Row, Table, Tail, Token, Ty, TyShape,
+};
+use crate::walk::{PostOrder, Step};
 
 use super::body::{BodyCheck, BodyTyping, CallRows};
 
@@ -415,87 +421,240 @@ impl Render<'_, '_> {
 /// debugビルドで、どの範囲の定数も範囲の外の式、束縛、rowに現れないことを確かめる。本体に誤りの診断がないときだけ
 /// 呼ぶ。誤りのある本体は、確かめが判断できない`Error`の型を持つためである。深さの置き方を、束縛の走査と別の道で
 /// 確かめる (docs/spec/types.mdの「範囲の外へ出る閉包」)。
+///
+/// 見張る定数をまとめて、型付けの項目を1回だけ歩く。定数ごとに歩くと、費用が範囲の数と項目の数と型の大きさの積になり、
+/// `var`を上限まで並べた本体で数秒かかるためである。
 pub(super) fn check_contained(body: &Body, table: &Table<'_>, typing: &BodyTyping) {
+    let mut watched = Vec::new();
     for scope in &typing.scopes {
         // `run_heap`の頭の式は、具体化した型に地点の定数を持つ
-        let skip = match scope.kind {
+        let (skip, node) = match scope.kind {
             ScopeKind::Heap { head, arg, .. } => {
                 if matches!(body.exprs[arg].kind, ExprKind::Missing) {
                     continue;
                 }
-                Some(head)
+                (Some(head), None)
             }
-            ScopeKind::Var { .. } | ScopeKind::Clause { .. } => None,
+            ScopeKind::Var { node, .. } => (None, Some(node)),
+            ScopeKind::Clause { .. } => (None, None),
         };
-        for &token in &scope.tokens {
-            assert_contained(
-                table,
-                token,
-                scope.inside,
-                typed_ranges(body, typing, skip),
-                row_ranges(body, typing),
+        watched.extend(scope.tokens.iter().map(|&token| Watched {
+            token,
+            inside: scope.inside,
+            skip,
+            node,
+        }));
+    }
+    let mut below = Below::new(table, &watched);
+    let found = first_outside(
+        &mut below,
+        &watched,
+        typed_ranges(body, typing),
+        row_ranges(body, typing),
+    );
+    // 範囲の順、定数の順に見るので、複数が漏れていても、最初に報告するものは項目の歩きの順に依らない
+    for (index, (entry, found)) in watched.iter().zip(found).enumerate() {
+        if let Some(range) = found {
+            escaped(entry.token, range);
+        }
+        // `var`のノードは範囲と同じ所にあるので、ノードの型と外のrowは項目の歩きの外で確かめる
+        if let Some(node) = entry.node {
+            let held_by_type = typing
+                .exprs
+                .get(node)
+                .is_some_and(|&ty| holds(&below.ty(ty), index));
+            let held_by_row = match typing.calls.get(node) {
+                Some(CallRows::Handle { outer, .. }) => holds(&below.row(outer), index),
+                _ => false,
+            };
+            assert!(
+                !held_by_type && !held_by_row,
+                "a var scope's own type or outer row holds its effect"
             );
-            // `var`のノードは範囲と同じ所にあるので、ノードの型と外のrowは掃き出しの外で確かめる
-            if let ScopeKind::Var { node, .. } = scope.kind {
-                let outer = match typing.calls.get(node) {
-                    Some(CallRows::Handle { outer, .. }) => Some(outer),
-                    _ => None,
-                };
-                let held = typing
-                    .exprs
-                    .get(node)
-                    .is_some_and(|&ty| table.token_occurs(token, ty))
-                    || outer.is_some_and(|row| table.token_occurs_in_row(token, row));
-                assert!(
-                    !held,
-                    "a var scope's own type or outer row holds its effect"
-                );
-            }
         }
     }
 }
 
-/// `sweep`が範囲の外に`token`を見つけたらpanicする。見つかれば、束縛の走査が見落とした脱出である。
-fn assert_contained<'r>(
-    table: &Table<'_>,
+fn escaped(token: Token, range: TextRange) -> ! {
+    panic!("the scoped constant {token:?} escaped past its check at {range:?}");
+}
+
+/// `check_contained`が見張る定数。`skip`の式は定数を持ってよい。`node`は`var`の範囲のノードである。
+struct Watched {
     token: Token,
     inside: TextRange,
-    types: impl IntoIterator<Item = (TextRange, Ty)>,
-    rows: impl IntoIterator<Item = (TextRange, &'r Row)>,
-) {
-    if let Some(range) = sweep(table, token, inside, types, rows) {
-        panic!("the scoped constant {token:?} escaped past its check at {range:?}");
+    skip: Option<ExprId>,
+    node: Option<ExprId>,
+}
+
+/// 型やrowの下にある、見張る定数の番号の昇順の列。なければ`None`で、子が1つだけ持つときは列を共有する。
+type Held = Option<Rc<[u32]>>;
+
+fn holds(held: &Held, index: usize) -> bool {
+    held.as_ref()
+        .is_some_and(|held| held.binary_search(&(index as u32)).is_ok())
+}
+
+fn union(mut parts: Vec<Rc<[u32]>>) -> Held {
+    if parts.len() <= 1 {
+        return parts.pop();
+    }
+    let mut all: Vec<u32> = parts.iter().flat_map(|part| part.iter().copied()).collect();
+    all.sort_unstable();
+    all.dedup();
+    Some(all.into())
+}
+
+/// 型の節点ごとの`Held`を1度だけ求める覚え書き。
+struct Below<'a, 't> {
+    table: &'a Table<'t>,
+    tokens: FxHashMap<Token, Rc<[u32]>>,
+    types: FxHashMap<Ty, Held>,
+}
+
+impl<'a, 't> Below<'a, 't> {
+    fn new(table: &'a Table<'t>, watched: &[Watched]) -> Below<'a, 't> {
+        let mut indexes: FxHashMap<Token, Vec<u32>> = FxHashMap::default();
+        for (index, entry) in watched.iter().enumerate() {
+            indexes.entry(entry.token).or_default().push(index as u32);
+        }
+        let tokens = indexes
+            .into_iter()
+            .map(|(token, indexes)| (token, indexes.into()))
+            .collect();
+        Below {
+            table,
+            tokens,
+            types: FxHashMap::default(),
+        }
+    }
+
+    fn ty(&mut self, root: Ty) -> Held {
+        let table = self.table;
+        let root = table.resolve(root);
+        let mut walk = PostOrder::new(root);
+        let mut children = Vec::new();
+        while let Some(step) = walk.next() {
+            match step {
+                Step::Enter(ty) => {
+                    if self.types.contains_key(&ty) {
+                        continue;
+                    }
+                    // 閉路の後ろの辺は、何も持たないとして読む
+                    self.types.insert(ty, None);
+                    table.shape(ty).for_each_child(|child| match child {
+                        Child::Ty(child) => children.push(table.resolve(child)),
+                        Child::Row(row) => {
+                            for label in table.resolved_labels(row) {
+                                children.extend(label.args.iter().map(|&arg| table.resolve(arg)));
+                            }
+                        }
+                    });
+                    walk.expand(ty, children.drain(..));
+                }
+                Step::Leave(ty) => {
+                    let mut parts = Vec::new();
+                    let shape = table.shape(ty);
+                    if let TyShape::Rigid(rigid) = *shape {
+                        self.own(Token::Rigid(rigid), &mut parts);
+                    }
+                    shape.for_each_child(|child| match child {
+                        Child::Ty(child) => self.memo(child, &mut parts),
+                        Child::Row(row) => self.row_parts(row, &mut parts),
+                    });
+                    self.types.insert(ty, union(parts));
+                }
+            }
+        }
+        self.types[&root].clone()
+    }
+
+    fn row(&mut self, row: &Row) -> Held {
+        let table = self.table;
+        for label in table.resolved_labels(row) {
+            for &arg in &label.args {
+                self.ty(arg);
+            }
+        }
+        let mut parts = Vec::new();
+        self.row_parts(row, &mut parts);
+        union(parts)
+    }
+
+    /// ラベルの型引数は、覚え書きに入った後に呼ぶ。
+    fn row_parts(&self, row: &Row, parts: &mut Vec<Rc<[u32]>>) {
+        if let Tail::Var(tail) = self.table.resolved_tail(row) {
+            self.own(Token::Row(tail), parts);
+        }
+        for label in self.table.resolved_labels(row) {
+            self.own(Token::Effect(label.effect), parts);
+            for &arg in &label.args {
+                self.memo(arg, parts);
+            }
+        }
+    }
+
+    fn own(&self, token: Token, parts: &mut Vec<Rc<[u32]>>) {
+        parts.extend(self.tokens.get(&token).cloned());
+    }
+
+    fn memo(&self, ty: Ty, parts: &mut Vec<Rc<[u32]>>) {
+        parts.extend(self.types.get(&self.table.resolve(ty)).cloned().flatten());
     }
 }
 
-/// 本体の型付けが持つ型を、それを持つ式か束縛の範囲と並べる。`skip`の式は除く。
+/// 見張る定数ごとに、範囲の外でそれを持つ最初の型かrowの範囲を返す。型の項目が先で、rowの項目が後である。
+fn first_outside<'r>(
+    below: &mut Below<'_, '_>,
+    watched: &[Watched],
+    types: impl IntoIterator<Item = (Option<ExprId>, TextRange, Ty)>,
+    rows: impl IntoIterator<Item = (TextRange, &'r Row)>,
+) -> Vec<Option<TextRange>> {
+    let mut found = vec![None; watched.len()];
+    let mut mark = |held: Held, expr: Option<ExprId>, range: TextRange| {
+        for &index in held.iter().flat_map(|held| held.iter()) {
+            let entry = &watched[index as usize];
+            let skipped = expr.is_some() && expr == entry.skip;
+            if !skipped && !entry.inside.contains_range(range) {
+                found[index as usize].get_or_insert(range);
+            }
+        }
+    };
+    for (expr, range, ty) in types {
+        mark(below.ty(ty), expr, range);
+    }
+    for (range, row) in rows {
+        mark(below.row(row), None, range);
+    }
+    found
+}
+
+/// 本体の型付けが持つ型を、それを持つ式か束縛の範囲と並べる。式の型には、その式も添える。
 fn typed_ranges<'t>(
     body: &'t Body,
     typing: &'t BodyTyping,
-    skip: Option<ExprId>,
-) -> impl Iterator<Item = (TextRange, Ty)> + 't {
+) -> impl Iterator<Item = (Option<ExprId>, TextRange, Ty)> + 't {
     typing
         .exprs
         .iter()
-        .filter(move |&(expr, _)| Some(expr) != skip)
-        .map(|(expr, &ty)| (body.exprs[expr].range, ty))
+        .map(|(expr, &ty)| (Some(expr), body.exprs[expr].range, ty))
         .chain(
             typing
                 .locals
                 .iter()
-                .map(|(local, &ty)| (body.locals[local].range, ty)),
+                .map(|(local, &ty)| (None, body.locals[local].range, ty)),
         )
         .chain(
             typing
                 .pats
                 .iter()
-                .map(|(pat, &ty)| (body.pats[pat].range, ty)),
+                .map(|(pat, &ty)| (None, body.pats[pat].range, ty)),
         )
         .chain(
             typing
                 .vars
                 .iter()
-                .map(|(var, &ty)| (body.vars[var].range, ty)),
+                .map(|(var, &ty)| (None, body.vars[var].range, ty)),
         )
 }
 
@@ -530,38 +689,57 @@ fn row_ranges<'t>(
         )
 }
 
-/// 範囲`inside`の外にある型かrowで、`token`を持つ最初のものの範囲を返す。
-fn sweep<'r>(
-    table: &Table<'_>,
-    token: Token,
-    inside: TextRange,
-    types: impl IntoIterator<Item = (TextRange, Ty)>,
-    rows: impl IntoIterator<Item = (TextRange, &'r Row)>,
-) -> Option<TextRange> {
-    let outside = |range: &TextRange| !inside.contains_range(*range);
-    types
-        .into_iter()
-        .filter(|(range, _)| outside(range))
-        .find(|&(_, ty)| table.token_occurs(token, ty))
-        .map(|(range, _)| range)
-        .or_else(|| {
-            rows.into_iter()
-                .filter(|(range, _)| outside(range))
-                .find(|&(_, row)| table.token_occurs_in_row(token, row))
-                .map(|(range, _)| range)
-        })
-}
-
 #[cfg(test)]
 mod tests {
-    use eml_diagnostics::TextRange;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
 
-    use super::{assert_contained, sweep};
+    use eml_diagnostics::TextRange;
+    use eml_hir::{ExprId, ExprKind, FunctionId, Program, VarId};
+    use la_arena::RawIdx;
+
+    use super::{
+        Below, BodyTyping, CallRows, Scope, ScopeKind, Watched, check_contained, escaped,
+        first_outside,
+    };
     use crate::context::test_context;
-    use crate::table::{Label, Row, Table, Tail, Token};
+    use crate::table::{Label, Row, Table, Tail, Token, Ty};
 
     fn range(start: u32, end: u32) -> TextRange {
         TextRange::new(start.into(), end.into())
+    }
+
+    fn watch(token: Token, inside: TextRange) -> Watched {
+        Watched {
+            token,
+            inside,
+            skip: None,
+            node: None,
+        }
+    }
+
+    /// 定数を1つだけ見張る`first_outside`。
+    fn sweep<'r>(
+        table: &Table<'_>,
+        token: Token,
+        inside: TextRange,
+        types: impl IntoIterator<Item = (TextRange, Ty)>,
+        rows: impl IntoIterator<Item = (TextRange, &'r Row)>,
+    ) -> Option<TextRange> {
+        let watched = [watch(token, inside)];
+        let types = types.into_iter().map(|(range, ty)| (None, range, ty));
+        first_outside(&mut Below::new(table, &watched), &watched, types, rows)[0]
+    }
+
+    fn assert_contained<'r>(
+        table: &Table<'_>,
+        token: Token,
+        inside: TextRange,
+        types: impl IntoIterator<Item = (TextRange, Ty)>,
+        rows: impl IntoIterator<Item = (TextRange, &'r Row)>,
+    ) {
+        if let Some(range) = sweep(table, token, inside, types, rows) {
+            escaped(token, range);
+        }
     }
 
     /// 型の上では、診断を受けずに範囲の定数が外へ出るプログラムは作れない。そのため、掃き出しの判定を手で作った
@@ -626,6 +804,207 @@ mod tests {
             range(10, 20),
             [(range(30, 31), a)],
             rows,
+        );
+    }
+
+    /// 本体を持つ`Program`と、その中の互いに違う範囲の式。`check_contained`は本体の型付けと範囲を読むので、
+    /// 型付けを手で作って漏れのある状態にする。
+    fn body_with_exprs() -> (Program, FunctionId, Vec<ExprId>) {
+        let program = crate::test_program("f x = (x, x, x, x)");
+        let function = program
+            .functions()
+            .find(|(_, function)| function.name == "f")
+            .map(|(id, _)| id)
+            .expect("the program declares f");
+        let body = program.body(function).expect("f has a body");
+        let exprs: Vec<ExprId> = body
+            .exprs
+            .iter()
+            .filter(|(_, expr)| matches!(expr.kind, ExprKind::Path(_)))
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(exprs.len(), 4);
+        (program, function, exprs)
+    }
+
+    /// どの式も外になる範囲。
+    fn nowhere() -> TextRange {
+        range(1000, 1001)
+    }
+
+    fn heap_scope(head: ExprId, arg: ExprId, tokens: Vec<Token>) -> Scope {
+        let Some(&Token::Rigid(rigid)) = tokens.first() else {
+            panic!("a region scope starts with its rigid");
+        };
+        Scope {
+            kind: ScopeKind::Heap { head, arg, rigid },
+            tokens,
+            head: nowhere(),
+            inside: nowhere(),
+            value: None,
+        }
+    }
+
+    fn region(table: &mut Table<'_>, name: &str) -> (Ty, Token) {
+        let linearity = table.fresh_lin_var();
+        let (ty, rigid) = table.fresh_region_rigid(name, linearity);
+        (ty, Token::Rigid(rigid))
+    }
+
+    fn panic_message(check: impl FnOnce()) -> String {
+        let payload = catch_unwind(AssertUnwindSafe(check)).expect_err("the check must panic");
+        payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| payload.downcast_ref::<&str>().map(ToString::to_string))
+            .expect("a panic message is a string")
+    }
+
+    /// 1つの型が定数を2つ持てば、どちらも見つかる。子ごとの列を合わせ損ねると片方が落ちる。
+    #[test]
+    fn every_watched_constant_of_one_type_is_found() {
+        let context = test_context();
+        let mut table = Table::new(&context);
+        let (a, first) = region(&mut table, "h1");
+        let (b, second) = region(&mut table, "h2");
+        let pair = table.tuple(vec![a, b]);
+        let watched = [watch(first, nowhere()), watch(second, nowhere())];
+        let found = first_outside(
+            &mut Below::new(&table, &watched),
+            &watched,
+            [(None, range(1, 2), pair)],
+            [],
+        );
+        assert_eq!(found, vec![Some(range(1, 2)), Some(range(1, 2))]);
+    }
+
+    /// 同じ定数を複数の範囲が見張れば、範囲ごとに自分の中と外で決まる。
+    #[test]
+    fn a_constant_watched_twice_is_judged_by_each_scope() {
+        let context = test_context();
+        let mut table = Table::new(&context);
+        let (a, token) = region(&mut table, "h1");
+        for watched in [
+            [watch(token, range(10, 20)), watch(token, nowhere())],
+            [watch(token, nowhere()), watch(token, range(10, 20))],
+        ] {
+            let found = first_outside(
+                &mut Below::new(&table, &watched),
+                &watched,
+                [(None, range(12, 13), a)],
+                [],
+            );
+            let expected: Vec<_> = watched
+                .iter()
+                .map(|entry| (entry.inside == nowhere()).then(|| range(12, 13)))
+                .collect();
+            assert_eq!(found, expected);
+        }
+    }
+
+    /// `run_heap`の頭の式は定数を持ってよいが、ほかの式は持てない。
+    #[test]
+    fn only_the_head_of_a_region_may_hold_its_constant() {
+        let (program, function, exprs) = body_with_exprs();
+        let body = program.body(function).expect("f has a body");
+        let context = test_context();
+        let mut table = Table::new(&context);
+        let (a, token) = region(&mut table, "h1");
+        let mut typing = BodyTyping::default();
+        typing
+            .scopes
+            .push(heap_scope(exprs[0], exprs[1], vec![token]));
+        typing.exprs.insert(exprs[0], a);
+        check_contained(body, &table, &typing);
+        typing.exprs.insert(exprs[2], a);
+        let message = panic_message(|| check_contained(body, &table, &typing));
+        let at = format!("at {:?}", body.exprs[exprs[2]].range);
+        assert!(message.ends_with(&at), "{message}");
+    }
+
+    /// 複数が漏れていれば、最初の範囲の最初の定数を、その最初の項目で報告する。
+    #[test]
+    fn the_first_scope_and_its_first_constant_are_reported_first() {
+        let (program, function, exprs) = body_with_exprs();
+        let body = program.body(function).expect("f has a body");
+        let context = test_context();
+        let mut table = Table::new(&context);
+        let (a, first) = region(&mut table, "h1");
+        let (b, second) = region(&mut table, "h2");
+        let at = format!(
+            "the scoped constant {first:?} escaped past its check at {:?}",
+            body.exprs[exprs[2]].range
+        );
+        for split in [false, true] {
+            let mut typing = BodyTyping::default();
+            let head = exprs[0];
+            if split {
+                typing.scopes.push(heap_scope(head, head, vec![first]));
+                typing.scopes.push(heap_scope(head, head, vec![second]));
+            } else {
+                typing
+                    .scopes
+                    .push(heap_scope(head, head, vec![first, second]));
+            }
+            // 後の定数が先の項目で漏れる
+            typing.exprs.insert(exprs[1], b);
+            typing.exprs.insert(exprs[2], a);
+            typing.exprs.insert(exprs[3], a);
+            assert_eq!(panic_message(|| check_contained(body, &table, &typing)), at);
+        }
+    }
+
+    /// `var`のノードは範囲の中にあるので、項目の歩きは見逃す。ノードの型と外のrowは別に確かめる。
+    #[test]
+    fn a_var_node_may_not_hold_its_effect() {
+        let (program, function, exprs) = body_with_exprs();
+        let body = program.body(function).expect("f has a body");
+        let context = test_context();
+        let mut table = Table::new(&context);
+        let effect = program
+            .effects()
+            .find(|(_, effect)| effect.name == "IO")
+            .map(|(id, _)| id)
+            .expect("Prelude declares IO");
+        let node = exprs[0];
+        let row = Row::closed(vec![Label::plain(effect)]);
+        let lin = table.fresh_arrow_lin();
+        let (unit, int) = (table.unit, table.int);
+        let holding = table.function_with(unit, lin, row.clone(), int);
+        let scope = Scope {
+            kind: ScopeKind::Var {
+                var: VarId::from_raw(RawIdx::from(0)),
+                node,
+            },
+            tokens: vec![Token::Effect(effect)],
+            head: body.exprs[node].range,
+            inside: body.exprs[node].range,
+            value: None,
+        };
+        let message = "a var scope's own type or outer row holds its effect";
+
+        let mut typing = BodyTyping::default();
+        typing.scopes.push(scope.clone());
+        typing.exprs.insert(node, int);
+        check_contained(body, &table, &typing);
+        typing.exprs.insert(node, holding);
+        assert_eq!(
+            panic_message(|| check_contained(body, &table, &typing)),
+            message
+        );
+
+        let mut typing = BodyTyping::default();
+        typing.scopes.push(scope);
+        typing.calls.insert(
+            node,
+            CallRows::Handle {
+                body: Row::pure(),
+                outer: row,
+            },
+        );
+        assert_eq!(
+            panic_message(|| check_contained(body, &table, &typing)),
+            message
         );
     }
 }

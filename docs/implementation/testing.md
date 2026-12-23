@@ -710,7 +710,7 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 `crates/eml_cli/tests/depth/`の`depth::`は、エラーのないプログラムも、エラーのあるプログラムも、どの段階もスタックをあふれさせずに終わることを、決まった大きさのプログラムとスレッドで確かめる。1つの場合は、`Session`の段階のメソッドと、CSTからLIRまでのどのdumpの書き手も流し、`compile()`まで進む。スタックのあふれはプロセスを止め、スレッドの名前を文に出すので、場合ごとのスレッドに場合の名前を付ける。
 
 - 平らな形(`flat.rs`): 要素が並ぶだけで入れ子を書かない形を、512 KiBのスレッドで流す。普段の実行の`depth::small::`は8,192要素である。CIの機械は開発機のおよそ2倍遅いので、devの`-j 1`で1つの場合が0.5 sを超える形は、収まるまで大きさを半分にする。`let_calls`、`data_chain_*`、`kind_desc`、`kind_asc`、`print_stmts`、`decls`、`string_holes`、`row_effects`は4,096、`call_chain`、`call_chain_rec`、`many_instances`、`fixity_ops`は2,048、`top_functions`と`if_seq`は1,024、`fuse_chain`、`fuse_backref`、`dup_chain`は512、`wide_fn_reads`と`wide_fn_reads_err`は256である。`tuple_wide_limit`の普段の実行は16,384で、131,072ではLIRの上限の誤りになる。131,072要素の`depth::guard::`(守りの大きさ)は、`#[ignore]`を付けてreleaseで流す。守りの大きさを下げる形は2組ある。`fuse_chain`と`fuse_backref`は65,536である。131,072ではソースが12.8 MBになり、`eml run --load-only`のRSSが2 GBを超える。`wide_fn_reads`と`wide_fn_reads_err`は4,096である。読みごとのKindの上限の計算が幅に比例し、時間が大きさの2乗で伸びる。場合ごとの大きさは`Case`の`small`と`guard_size`が持つ。131,072要素の再帰は1つのフレームが16バイト以上なら2 MiBを要り、512 KiBを超えるので、要素ごとのどの再帰もあふれる。8,192要素では1要素に64バイト以上を使う再帰があふれる。要素を減らした形では、あふれるのに要る1要素のバイト数がその分だけ大きくなる
-- 上限の形(`nest.rs`): 入れ子の上限(E0013、[文法](../spec/grammar.md)の「文法上の補足」)がある形を、2 MiBのスレッドで流す。`depth::cap::`は、通る最も深い`n`と、その1つ上のE0013の両方を流す。`n`はその生成器の形でE0013が出ない最も大きな値で、生成器が入れ子の外で使う段の分だけ上限の256より小さい
+- 上限の形(`nest.rs`): 入れ子の上限(E0013、[文法](../spec/grammar.md)の「文法上の補足」)がある形を、2 MiBのスレッドで流す。`depth::cap::`は、通る最も深い`n`と、その1つ上のE0013の両方を流す。`n`はその生成器の形でE0013が出ない最も大きな値で、生成器が入れ子の外で使う段の分だけ上限の256より小さい。`var`の文を並べた`depth::var_block`と`depth::var_use_mix`は、`cap`の外に置き、同じ2つを流す。`var_block`は、入れ子のhandlerの特殊化がdevで1秒を超えるので、`#[ignore]`を付けてreleaseで流す
 - REPL: `depth::cap::repl`は、通る最も深い入力と、その1つ上のE0013を、2 MiBのスレッドで`Repl::type_of`に渡す。入力は式そのものなので、`main`の中で`let`に束縛する形より1段深い254まで通る。`depth::repl_eval`は254の深さの同じ入力を`Repl::eval`で下ろして走らせる。実行系はスタックが4 MiB以下の呼び手でコードを走らせないので、8 MiBのスレッドで流し、`cap`の外に置く
 - LIRの上限(`depth::lir_limit::`): `tuple_wide_limit_{at,over}`は32,768欄のタプルが通り、32,769欄が上限の誤りになることを、`capture_params_{at,over}`は値を7,999個捕まえるラムダが通り、8,000個が上限の誤りになることを確かめる。ラムダの関数の引数は、捕まえた値の数より1つ多い。`capture_params`の2つはdevで1秒を超えるので、`#[ignore]`を付けてreleaseで流す
 - エフェクトの数の上限(`depth::effects_limit::`): 65,535個ちょうどは読み込め、1つ上は読み込みが断る。読み込みは`eml run --load-only`と同じ道を通り、テスト専用の入口は持たない。`#[ignore]`を付けてreleaseで流す
@@ -727,7 +727,7 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 
 コーパスの形は規則で作る。[文法](../spec/grammar.md)の繰り返しごとに1つ、宣言と参照の関係ごとに1つ、直した再帰や伸び方の原因ごとに1つ、構文解析が入れ子を数える所ごとに1つである。コーパスに置くのは通る形だけである。形は直しと同じコミットで足して流し、まだあふれるなら、通る最初のコミットで足す。平らな形は`flat.rs`の生成器と`mod.rs`の`flat_forms!`の行、上限の形は`nest.rs`の生成器と`sites!`の行で足し、下の表にも行を足す。守りの大きさで終わり方か流す道が違う平らな形は、その組を`Case`の`guard`に持つ。`bench/compile.sh`と同じ形の行を持つ場合は、`bench/compile/gen.sh`の`case`の腕と`catalogue`の名前も同じコミットで足す。`depth::generators_agree`は、`gen.sh --catalogue`が書くプログラムと、Rustの生成器のプログラムがバイトごとに同じで、行の名前の集合も同じであることを確かめる(unixだけ)。
 
-`depth::measure`は、`depth::small::`と`depth::cap::`の場合ごとに、通る最も小さなスタックを16 KiBきざみの二分で探して表にする。自分のテストのバイナリを子のプロセスとして起こし、環境変数`EML_DEPTH_STACK`で子のスレッドの大きさを変える。`#[ignore]`を付け、手で流す。x86_64のLinuxでは、devとreleaseの両方で余裕の規則を確かめる。平らな形は128 KiB以下、上限の形は1 MiB以下でなければ落ちる。128 KiBは平らな形のスレッドの4分の1、1 MiBは上限の形のスレッドの半分である。
+`depth::measure`は、`depth::small::`と`depth::cap::`の場合と`depth::var_*`の場合ごとに、通る最も小さなスタックを16 KiBきざみの二分で探して表にする。自分のテストのバイナリを子のプロセスとして起こし、環境変数`EML_DEPTH_STACK`で子のスレッドの大きさを変える。`#[ignore]`を付け、手で流す。x86_64のLinuxでは、devとreleaseの両方で余裕の規則を確かめる。平らな形は128 KiB以下、上限の形は1 MiB以下でなければ落ちる。128 KiBは平らな形のスレッドの4分の1、1 MiBは上限の形のスレッドの半分である。
 
 `depth::guard::`、`depth::effects_limit::`、`depth::measure`は、`.config/nextest.toml`のoverrideで1つを10分で止める。
 
@@ -784,6 +784,8 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 | `match`の入れ子 | `nest::matches` | | | 253 | | |
 | ラムダの入れ子 | `nest::lambdas` | | | 253 | | |
 | `use`の列 | `nest::uses` | | | 253 | | |
+| `var`の文の列 | `nest::var_block` | | | 253 | | |
+| `var`と`use`の文を交互に並べた列 | `nest::var_use_mix` | | | 253 | | |
 | 欄が並ぶタプル(`MAX_LIST`を超えるとLIRの上限の誤り) | `flat::tuple_wide_limit` | 通る(普段の実行は16,384) | LIRの上限の誤り | 32,768 | | |
 | 値を捕まえるラムダ(引数が`MAX_PARAMS`を超えるとLIRの上限の誤り) | `flat::capture_params` | | | 7,999 | | |
 | エフェクトの宣言の列(65,534は読み込みが断る) | `flat::effects` | | | 65,533 | | |

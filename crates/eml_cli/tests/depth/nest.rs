@@ -108,3 +108,32 @@ pub fn uses(n: usize) -> Source {
     text.push_str("  1\n\nmain : Unit -> <IO> Unit\nmain () = println (show (g ()))\n");
     program(text)
 }
+
+/// `var`の文の列。1つの`var`は残りの文を本体に持つ`handle`になるので、`use`と同じく書いた数だけ深くなる。
+pub fn var_block(n: usize) -> Source {
+    let mut text = "g : Unit -> Int\ng () =\n  var a0 = 0\n".to_string();
+    for i in 1..n {
+        writeln!(text, "  var a{i} = a{}", i - 1).unwrap();
+    }
+    writeln!(text, "  a{}", n - 1).unwrap();
+    text.push_str("\nmain : Unit -> <IO> Unit\nmain () = println (show (g ()))\n");
+    program(text)
+}
+
+/// `var`と`use`の文を交互に並べる。2種類の入れ子が重なっても、数えは1つの列である。
+pub fn var_use_mix(n: usize) -> Source {
+    let mut text =
+        "cont : (Int -> <e> Int) -> <e> Int\ncont k = k 1\n\ng : Unit -> Int\ng () =\n".to_string();
+    let mut last = "0".to_string();
+    for i in 0..n {
+        if i % 2 == 0 {
+            writeln!(text, "  var a{i} = {last}").unwrap();
+        } else {
+            writeln!(text, "  use a{i} <- cont").unwrap();
+        }
+        last = format!("a{i}");
+    }
+    writeln!(text, "  {last}").unwrap();
+    text.push_str("\nmain : Unit -> <IO> Unit\nmain () = println (show (g ()))\n");
+    program(text)
+}

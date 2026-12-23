@@ -963,9 +963,6 @@ fn token_occurs_finds_a_rigid_in_a_label_argument_and_in_a_function_type() {
         effect: io,
         args: vec![h],
     }]);
-    assert!(table.token_occurs_in_row(token, &carrying));
-    assert!(!table.token_occurs_in_row(Token::Rigid(other_rigid), &carrying));
-    assert!(!table.token_occurs_in_row(token, &Row::closed(vec![Label::plain(io)])));
     let function = table.function(table.int, carrying, table.int);
     assert!(table.token_occurs(token, function));
     // エフェクトの印はラベルにだけ当たり、型の節点には当たらない

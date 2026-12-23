@@ -6,7 +6,7 @@ use crate::walk::any_preorder;
 
 /// 範囲の外へ出るかを調べる印。`var`の地点のエフェクト、rigidな型の定数 (領域の定数と操作ごとの型変数)、
 /// 操作ごとのrigidなrow変数である。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Token {
     Effect(EffectId),
     Rigid(RigidVar),
@@ -358,13 +358,7 @@ impl Table<'_> {
         self.token_occurs_within(token, Child::Ty(ty))
     }
 
-    /// `token_occurs`のrow向けのもの。rowのラベルそのものと、ラベルの型引数を調べる。
-    pub(crate) fn token_occurs_in_row(&self, token: Token, row: &Row) -> bool {
-        let _walk = self.start_walk();
-        self.token_occurs_within(token, Child::Row(row))
-    }
-
-    /// `token_occurs_in_row`と同じ判定をラベル1つに対してする。
+    /// `token_occurs`と同じ判定をラベル1つに対してする。
     pub(crate) fn label_carries(&self, token: Token, label: &Label) -> bool {
         let _walk = self.start_walk();
         token == Token::Effect(label.effect)

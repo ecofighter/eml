@@ -159,6 +159,16 @@ fn long_run_of_use_statements_reports_one_error() {
 }
 
 #[test]
+fn long_run_of_var_statements_reports_one_error() {
+    let mut text = String::from("f x =\n");
+    for i in 0..1_000 {
+        text.push_str(&format!("  var n{i} = x\n"));
+    }
+    text.push_str("  x");
+    assert_one_nesting_error_anywhere(&text);
+}
+
+#[test]
 fn two_tall_operands_are_not_counted_on_top_of_each_other() {
     let sum = vec!["x"; 130].join(" + ");
     assert!(diagnostics(&format!("y = ({sum}) * ({sum})")).is_empty());

@@ -264,6 +264,21 @@ mod cap {
     }
 }
 
+/// `var`の上限の場合。`sites!`の外に置くので、`measure`は名前で拾う。
+const VAR_BLOCK: Case = Case::cap(nest::var_block, 253);
+const VAR_USE_MIX: Case = Case::cap(nest::var_use_mix, 253);
+
+#[test]
+#[ignore = "optimize's handler specialization is superlinear; S4-3c"]
+fn var_block() {
+    run_cap("depth::var_block", VAR_BLOCK);
+}
+
+#[test]
+fn var_use_mix() {
+    run_cap("depth::var_use_mix", VAR_USE_MIX);
+}
+
 mod effects_limit {
     use super::*;
 
@@ -543,14 +558,19 @@ fn measure() {
         .unwrap()
         .lines()
         .filter_map(|line| line.strip_suffix(": test"))
-        .filter(|name| name.starts_with("depth::small::") || name.starts_with("depth::cap::"))
+        .filter(|name| {
+            ["depth::small::", "depth::cap::", "depth::var_"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+        })
         .map(str::to_string)
         .collect();
     assert!(!names.is_empty(), "the test binary lists no depth case");
 
     let passes = |name: &str, bytes: usize| {
         let output = Command::new(&exe)
-            .args([name, "--exact"])
+            // 一覧は`#[ignore]`の場合も含むので、子のプロセスはそれも流す
+            .args([name, "--exact", "--include-ignored"])
             .env("EML_DEPTH_STACK", bytes.to_string())
             .output()
             .unwrap();
