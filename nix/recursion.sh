@@ -49,10 +49,6 @@ drop eml_core_ir::translate::pattern::Occ'
 # 循環の要素ごとに`<関数の道> <印>`。印はE0013、const:<NAME>、openのどれか
 ROWS=$(
   cat <<'EOF'
-<eml_core_ir::evidence::Helpers>::get_or_build open
-<eml_core_ir::evidence::Helpers>::prompt open
-<eml_core_ir::evidence::Helpers>::resume open
-<eml_core_ir::evidence::Helpers>::rewind open
 <eml_core_ir::optimize::fuse::Fuser>::copy open
 <eml_core_ir::optimize::fuse::Fuser>::fuse_at open
 <eml_core_ir::optimize::fuse::Fuser>::rewrite open

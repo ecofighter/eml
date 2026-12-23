@@ -36,94 +36,86 @@ pub fn evidence(program: &mut Program) {
     }
 }
 
-/// EP が作る補助の関数。使うときに1つずつ作り、プログラムの末尾に足す
+/// EP が作る補助の関数。使うときに作り、プログラムの末尾に足す
 /// (docs/spec/core-ir.md の「EP が作る補助の関数」)。
 #[derive(Default)]
 pub(crate) struct Helpers {
     id: Option<FnIdx>,
     compose: Option<FnIdx>,
-    prompt: Option<FnIdx>,
-    resume: Option<FnIdx>,
-    rewind: Option<FnIdx>,
+    /// `Trio`の順に並ぶ。3つは互いを参照するので、まとめて作る。
+    trio: Option<[FnIdx; 3]>,
     masks: FxHashMap<Vec<MaskItem>, FnIdx>,
 }
 
-impl Helpers {
-    /// `slot` の関数を返す。まだなければ番号を取って記録してから、`build` で中身を作る。`prompt$`、`resume$`、
-    /// `rewind$` は互いを参照するので、記録が中身より先にある必要がある。`build`は、番号を取るときに足したソースを
-    /// 受けて根にする。
-    fn get_or_build(
-        &mut self,
-        program: &mut Program,
-        slot: fn(&mut Helpers) -> &mut Option<FnIdx>,
-        name: &str,
-        build: impl FnOnce(&mut Helpers, &mut Program, FnIdx, SourceId) -> CoreFn,
-    ) -> FnIdx {
-        if let Some(function) = *slot(self) {
-            return function;
-        }
-        let scopes = eml_lir::origins::default_scopes(&mut program.sources, name);
-        let root = scopes[0].source;
-        let function = reserve(program, name, scopes);
-        *slot(self) = Some(function);
-        let body = build(self, program, function, root);
-        fill(program, function, body);
-        function
-    }
+/// 互いを参照する`prompt$`、`resume$`、`rewind$`のどれか。
+#[derive(Clone, Copy)]
+pub(crate) enum Trio {
+    Prompt,
+    Resume,
+    Rewind,
+}
 
+impl Trio {
+    fn name(self) -> &'static str {
+        match self {
+            Trio::Prompt => EP_PROMPT,
+            Trio::Resume => EP_RESUME,
+            Trio::Rewind => EP_REWIND,
+        }
+    }
+}
+
+impl Helpers {
     pub(crate) fn id(&mut self, program: &mut Program) -> FnIdx {
-        self.get_or_build(
-            program,
-            |h| &mut h.id,
-            EP_ID,
-            |_, _, _, root| helpers::id(root),
-        )
+        *self.id.get_or_insert_with(|| {
+            let (function, root) = reserve_helper(program, EP_ID);
+            fill(program, function, helpers::id(root));
+            function
+        })
     }
 
     pub(crate) fn compose(&mut self, program: &mut Program) -> FnIdx {
-        self.get_or_build(
-            program,
-            |h| &mut h.compose,
-            EP_COMPOSE,
-            |_, _, compose, root| helpers::compose(compose, root),
-        )
+        *self.compose.get_or_insert_with(|| {
+            let (compose, root) = reserve_helper(program, EP_COMPOSE);
+            fill(program, compose, helpers::compose(compose, root));
+            compose
+        })
     }
 
     pub(crate) fn prompt(&mut self, program: &mut Program) -> FnIdx {
-        self.get_or_build(
-            program,
-            |h| &mut h.prompt,
-            EP_PROMPT,
-            |h, program, _, root| {
-                let resume = h.resume(program);
-                let rewind = h.rewind(program);
-                helpers::prompt(resume, rewind, root)
-            },
-        )
+        self.trio(program, Trio::Prompt)
     }
 
-    pub(crate) fn resume(&mut self, program: &mut Program) -> FnIdx {
-        self.get_or_build(
+    /// 3つの番号を取ってから中身を作り、`first`の関数を返す。
+    pub(crate) fn trio(&mut self, program: &mut Program, first: Trio) -> FnIdx {
+        if let Some(trio) = self.trio {
+            return trio[first as usize];
+        }
+        // 番号を取る順は関数とソースの表の並びになって出力に届く。最初の関数から、参照を深さ優先でたどった順である
+        let order = match first {
+            Trio::Prompt => [Trio::Prompt, Trio::Resume, Trio::Rewind],
+            Trio::Resume => [Trio::Resume, Trio::Prompt, Trio::Rewind],
+            Trio::Rewind => [Trio::Rewind, Trio::Resume, Trio::Prompt],
+        };
+        let mut reserved = [(FnIdx(0), SourceId(0)); 3];
+        for member in order {
+            reserved[member as usize] = reserve_helper(program, member.name());
+        }
+        let [
+            (prompt, prompt_root),
+            (resume, resume_root),
+            (rewind, rewind_root),
+        ] = reserved;
+        fill(
             program,
-            |h| &mut h.resume,
-            EP_RESUME,
-            |h, program, _, root| {
-                let prompt = h.prompt(program);
-                helpers::resume(prompt, root)
-            },
-        )
-    }
-
-    pub(crate) fn rewind(&mut self, program: &mut Program) -> FnIdx {
-        self.get_or_build(
-            program,
-            |h| &mut h.rewind,
-            EP_REWIND,
-            |h, program, _, root| {
-                let resume = h.resume(program);
-                helpers::rewind(resume, root)
-            },
-        )
+            prompt,
+            helpers::prompt(resume, rewind, prompt_root),
+        );
+        fill(program, resume, helpers::resume(prompt, resume_root));
+        fill(program, rewind, helpers::rewind(resume, rewind_root));
+        let trio = [prompt, resume, rewind];
+        self.trio = Some(trio);
+        trio[first as usize]
     }
 
     /// `items` は飛ばす項目で、エフェクトの番号の真に昇順に並び、どれも 1 つ以上の handler を飛ばす。
@@ -138,14 +130,19 @@ impl Helpers {
             return mask;
         }
         let name = helpers::mask_name(program, items);
-        let scopes = eml_lir::origins::default_scopes(&mut program.sources, &name);
-        let root = scopes[0].source;
-        let mask = reserve(program, &name, scopes);
+        let (mask, root) = reserve_helper(program, &name);
         self.masks.insert(items.to_vec(), mask);
         let body = helpers::mask(mask, name, items, root);
         fill(program, mask, body);
         mask
     }
+}
+
+/// 補助の関数の番号を取る。番号を取るときに足した生成のソースを、中身の根にする。
+fn reserve_helper(program: &mut Program, name: &str) -> (FnIdx, SourceId) {
+    let scopes = eml_lir::origins::default_scopes(&mut program.sources, name);
+    let root = scopes[0].source;
+    (reserve(program, name, scopes), root)
 }
 
 /// 中身を作る前に番号を取る。中身を作る間に、この関数を参照する関数を作ることがあるためである。仮の中身は `yields` の

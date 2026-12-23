@@ -6,8 +6,8 @@ use crate::{Program, Rhs, StmtKind, TermKind, verify_evidence};
 use eml_lir::{BlockId, FnIdx, MaskItem, Prim};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::Helpers;
 use super::split::{Annotations, split};
+use super::{Helpers, Trio};
 
 fn program(text: &str) -> Program {
     read(text).unwrap_or_else(|error| panic!("{error}\n{text}"))
@@ -157,6 +157,101 @@ fn helpers_have_their_final_form() {
       return r.5
     }
     "#);
+}
+
+/// `prompt$`、`resume$`、`rewind$`のうち最初に求めたものが、3つの関数の番号とソースの表の並びを決める。テキストは
+/// 関数を名前の順に書くので、番号の順は別に確かめる。テキストはどれから求めても同じになる。
+fn assert_trio(first: Trio, order: [&str; 3]) {
+    let mut program = program(
+        "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
+    );
+    assert_eq!(Helpers::default().trio(&mut program, first), FnIdx(1));
+    let names: Vec<&str> = program.functions[1..]
+        .iter()
+        .map(|function| function.name.as_str())
+        .collect();
+    assert_eq!(names, order);
+    assert_eq!(
+        program.sources[program.sources.len() - order.len()..],
+        order.map(eml_lir::Source::generated)
+    );
+    if let Err(error) = verify_evidence(&program) {
+        panic!("the output must verify: {error}");
+    }
+    insta::allow_duplicates! {
+        insta::assert_snapshot!(write(&program), @"
+        effect State { get(unit) -> tobj }
+        entry main
+        fn main() -> unit {
+          return ()
+        }
+        yields fn prompt$(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
+          let w.3: evv = prim ev_take_evv(ev.0)
+          let u.4: unit = prim evv_set(w.3)
+          let s.5: int = prim yield_status(ev.0)
+          switch s.5 { 0 -> b1, 1 -> b2, 2 -> b3, _ -> b4 }
+        b1:
+          let st.6: tobj poly = prim ev_last_state(ev.0)
+          let u.7: unit = drop ev.0
+          let r.8: tobj poly = yields apply ret.1(x.2, st.6)
+          return r.8
+        b2:
+          let u.9: unit = drop x.2
+          let k.10: tobj poly = prim yield_cont_take()
+          let c.11: tobj poly = prim yield_finish()
+          let st.12: tobj poly = prim ev_last_state(ev.0)
+          let h.13: rev = prim ev_retire(ev.0)
+          let k.14: tobj poly = closure resume$(h.13, ret.1, k.10)
+          let r.15: tobj poly = yields apply c.11(k.14, st.12)
+          return r.15
+        b3:
+          let u.16: unit = drop ret.1
+          let u.17: unit = drop x.2
+          let c.18: tobj poly = prim yield_finish()
+          let st.19: tobj poly = prim ev_last_state(ev.0)
+          let u.20: unit = drop ev.0
+          let r.21: tobj poly = yields apply c.18(st.19)
+          return r.21
+        b4:
+          let u.22: unit = drop x.2
+          let st.23: tobj poly = prim ev_last_state(ev.0)
+          let k.24: tobj poly = prim yield_cont_take()
+          let h.25: rev = prim ev_retire(ev.0)
+          let k.26: tobj poly = closure rewind$(h.25, ret.1, st.23, k.24)
+          let u.27: unit = prim yield_cont_set(k.26)
+          let d.28: obj poly = prim dummy()
+          return d.28
+        }
+        yields fn resume$(h.0: rev, ret.1: tobj poly, k.2: tobj poly, v.3: tobj poly, s.4: tobj poly) -> tobj poly {
+          let e.5: ev lin = prim ev_renew(h.0, s.4)
+          let w.6: evv = prim evv_get()
+          let w.7: evv = prim evv_enter(w.6, e.5)
+          let u.8: unit = prim evv_set(w.7)
+          let x.9: tobj poly = yields apply k.2(v.3) prompt e.5
+          let r.10: tobj poly = call prompt$(e.5, ret.1, x.9)
+          return r.10
+        }
+        yields fn rewind$(h.0: rev, ret.1: tobj poly, s.2: tobj poly, k.3: tobj poly, v.4: tobj poly) -> tobj poly {
+          let r.5: tobj poly = call resume$(h.0, ret.1, k.3, v.4, s.2)
+          return r.5
+        }
+        ");
+    }
+}
+
+#[test]
+fn prompt_requested_first_numbers_the_trio_as_prompt_resume_rewind() {
+    assert_trio(Trio::Prompt, ["prompt$", "resume$", "rewind$"]);
+}
+
+#[test]
+fn resume_requested_first_numbers_the_trio_as_resume_prompt_rewind() {
+    assert_trio(Trio::Resume, ["resume$", "prompt$", "rewind$"]);
+}
+
+#[test]
+fn rewind_requested_first_numbers_the_trio_as_rewind_resume_prompt() {
+    assert_trio(Trio::Rewind, ["rewind$", "resume$", "prompt$"]);
 }
 
 fn item(effect: u32, keep: u32, skip: u32) -> MaskItem {
