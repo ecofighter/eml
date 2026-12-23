@@ -541,7 +541,7 @@ impl FnLowering<'_> {
         self.ctx.lifted[local]
             .captured
             .iter()
-            .map(|&captured| self.locals[captured])
+            .map(|&captured| self.locals[&captured])
             .chain(args)
             .collect()
     }
@@ -713,12 +713,12 @@ impl FnLowering<'_> {
                 self.lifted_args(local, Vec::new())
             } else {
                 debug_assert!(
-                    self.locals.contains_idx(local),
+                    self.locals.contains_key(&local),
                     "internal error: in `{}`, an implicitly dropped local `{}` has no value",
                     self.ctx.root_name,
                     self.ctx.body.locals[local].name,
                 );
-                vec![self.locals[local]]
+                vec![self.locals[&local]]
             };
             vars.extend(atoms.into_iter().filter_map(|atom| match atom {
                 Atom::Var(var) if self.builder.mark(var) != Mark::Unr => Some(var),
@@ -776,7 +776,7 @@ impl FnLowering<'_> {
                 }
             }
             ExprKind::Path(Res::Local(local)) => {
-                let k = self.locals[*local];
+                let k = self.locals[local];
                 match self.ctx.continuation_forms[*local] {
                     ContinuationForm::Direct => Callee::Continuation {
                         k,
@@ -839,7 +839,7 @@ impl FnLowering<'_> {
             ExprKind::Path(Res::Local(local)) if self.ctx.lifted.contains_idx(*local) => {
                 self.lifted_value(*local)
             }
-            ExprKind::Path(Res::Local(local)) => self.locals[*local],
+            ExprKind::Path(Res::Local(local)) => self.locals[local],
             ExprKind::Path(Res::Item(item)) => self.item_value(id, *item),
             ExprKind::Call { callee, .. } => {
                 let ty = self.ty(id);

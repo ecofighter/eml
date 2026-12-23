@@ -5,7 +5,9 @@
 #   bench/compile/gen.sh --catalogue N DIR   # その行のどれも`DIR/<名前>/`に書く
 set -euo pipefail
 # 深さのコーパスの生成器と同じプログラムを書く行 (docs/implementation/testing.mdの「深さのコーパス」)
-catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup_chain cat_kind_desc cat_var_fns cat_class_methods cat_superclass_chain)
+catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup_chain cat_kind_desc cat_var_fns cat_class_methods
+  cat_superclass_chain cat_guarded_arms cat_calls_in_lambda cat_let_calls cat_and_group cat_effect_ops cat_heap_sites
+  cat_unused_namesakes cat_local_fns cat_tuple_wide)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -169,6 +171,68 @@ cat_superclass_chain)
     print "class C0 a where\n  m0 : a -> Int\n"
     for (k = 1; k <= n; k++) printf "class C%d a => C%d a where\n  m%d : a -> Int\n\n", k - 1, k, k
     print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_guarded_arms)
+  # ガードを持つワイルドカードの腕を並べた1つの`match`。深さのコーパスの`guarded_arms`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "f : Int -> Int\nf m =\n  match m with"; for (i = 0; i < n; i++) printf "    | k when k == %d -> %d\n", i, i
+    print "    | _ -> 0\n\nmain : Unit -> <IO> Unit\nmain () = println (show (f 5))"
+  }' ;;
+cat_calls_in_lambda)
+  # 1つのラムダの中の呼び出しの列。深さのコーパスの`calls_in_lambda`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "f : Int -> Int\nf x = x\n\nmain : Unit -> <IO> Unit\nmain () =\n  let g = fn x ->"
+    for (k = 0; k < n; k++) printf "    let y%d = f x\n", k
+    print "    x\n  println (show (g 1))"
+  }' ;;
+cat_let_calls)
+  # 前の結果を次の呼び出しに渡す`let`の列。深さのコーパスの`let_calls`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "f : Int -> <Panic> Int\nf x = x + 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let x0 = f 0"
+    for (i = 1; i < n; i++) printf "  let x%d = f x%d\n", i, i - 1
+    printf "  println (show x%d)\n", n - 1
+  }' ;;
+cat_and_group)
+  # どの関数も前の関数を呼ぶ1つの`let … and …`の組。深さのコーパスの`and_group`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "main : Unit -> <IO> Unit\nmain () =\n  let g0 x = x"
+    for (i = 1; i < n; i++) printf "  and g%d x = g%d x\n", i, i - 1
+    printf "  println (show (g%d 1))\n", n - 1
+  }' ;;
+cat_effect_ops)
+  # N個の操作を持つエフェクトと、そのどれにも節を持つhandler。深さのコーパスの`effect_ops`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "effect E where"; for (i = 0; i < n; i++) printf "  op%d : Unit -> Unit\n", i
+    print "\nrun : Unit -> Int\nrun () =\n  handle 1 with"; for (i = 0; i < n; i++) printf "    | fn op%d () -> ()\n", i
+    print "\nmain : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_heap_sites)
+  # `run_heap`の適用の列。深さのコーパスの`heap_sites`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "import std.Heap (Heap, run_heap, new, get)\n\nrun : Unit -> Int\nrun () ="
+    for (i = 0; i < n; i++) printf "  let r%d = run_heap (fn () -> get (new %d))\n", i, i
+    print "  0\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_unused_namesakes)
+  # 使わない引数のラムダの列。深さのコーパスの`unused_namesakes`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "run : Unit -> Int\nrun () ="
+    for (k = 0; k < n; k++) printf "  let x%d = %d\n", k, k
+    for (k = 0; k < n; k++) printf "  let g%d = fn u -> 0\n", k
+    print "  0\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_local_fns)
+  # 1つの本体に並ぶ、互いに別の`let`のローカル関数。深さのコーパスの`local_fns`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "main : Unit -> <IO> Unit\nmain () ="
+    for (i = 0; i < n; i++) printf "  let f%d x = x\n", i
+    print "  println (show (f0 1))"
+  }' ;;
+cat_tuple_wide)
+  # LIRまで残るN要素のタプル。深さのコーパスの`tuple_wide_limit`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "import std.List\n\nf : Int -> <Panic> Int\nf x = if x < 0 then f (x + 1) else x\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let x = f 0"
+    printf "  println (show (List.length [("; for (i = 0; i < n; i++) printf "%sx", (i ? ", " : ""); print ")]))"
   }' ;;
 compiler)
   # 小さなコンパイラの写しをN個並べ、プログラム全体の伸びを見る (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。

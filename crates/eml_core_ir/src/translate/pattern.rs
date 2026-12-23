@@ -1761,7 +1761,7 @@ impl<'a> FnLowering<'a> {
         for &local in &captured {
             let arg = match first.get(&local) {
                 Some(&occ) => self.materialize_once(occ, &mut built),
-                None => self.locals[local],
+                None => self.locals[&local],
             };
             args.push(arg);
         }

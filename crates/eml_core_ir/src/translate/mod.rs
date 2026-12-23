@@ -248,7 +248,7 @@ fn lifted_captures(
 /// 定義の順は `LocalId` の順と同じである。
 fn lifted_functions(body: &Body, program: &mut ProgramBuilder) -> ArenaMap<LocalId, Lifted> {
     let mut lifted = ArenaMap::default();
-    for group in &body.local_groups {
+    for (index, group) in (0u32..).zip(&body.local_groups) {
         // 再帰しない組のメンバーは互いを参照しないので、捕まえる変数を共有しなくてよい。共有すると、あるメンバーが
         // 捕まえた `Lin` の値を、ほかのメンバーの呼び出しも受け渡して複製してしまう。再帰する組が捕まえるのは `Unr`
         // の値だけなので、共有しても複製してよい (docs/spec/linearity.md の「基本の規則」)
@@ -263,7 +263,14 @@ fn lifted_functions(body: &Body, program: &mut ProgramBuilder) -> ArenaMap<Local
                 .flat_map(|&member| {
                     body.closure_captures(local_closure(body, body.local_functions[member]))
                 })
-                .filter(|captured| !members.contains(captured));
+                // 再帰する組のメンバーは組を引く表で見分ける。捕まえる変数ごとにメンバーの並びを回ると、組の大きさの
+                // 2乗になる。再帰しない組の`members`は1つだけである
+                .filter(|&captured| match group.recursive {
+                    true => body
+                        .group_member(captured)
+                        .is_none_or(|member| member.group != index),
+                    false => !members.contains(&captured),
+                });
             let captured = lifted_captures(&lifted, hir_captured);
             for &member in members {
                 let closure = local_closure(body, body.local_functions[member]);
@@ -819,7 +826,10 @@ struct FnLowering<'a> {
     ctx: BodyCtx<'a>,
     program: &'a mut ProgramBuilder,
     builder: FnBuilder,
-    locals: ArenaMap<LocalId, Atom>,
+    /// 局所変数の値。関数ごとに作るので、本体の`LocalId`の数でなく、この関数が束縛する数だけの大きさにする。
+    /// 番号で引く表は最も大きな番号まで伸びるので、本体のローカル関数やガードの関数を変換するたびに、本体の大きさに
+    /// 比例する手間がかかる。
+    locals: FxHashMap<LocalId, Atom>,
     contexts: Vec<Ctx>,
     /// この関数で `con` で作った変数の中身。決定木が頭のコンストラクタを知るのに使う。
     cons: FxHashMap<VarId, Known>,
@@ -849,7 +859,7 @@ impl<'a> FnLowering<'a> {
             program,
             yields,
             builder: FnBuilder::new(),
-            locals: ArenaMap::default(),
+            locals: FxHashMap::default(),
             contexts: Vec::new(),
             cons: FxHashMap::default(),
             splits: Vec::new(),
@@ -1025,7 +1035,7 @@ impl<'a> FnLowering<'a> {
         });
         let atoms = captured
             .iter()
-            .map(|&(local, _, _)| self.locals[local])
+            .map(|&(local, _, _)| self.locals[&local])
             .collect();
         self.closure(function, atoms, closure_mark)
     }
