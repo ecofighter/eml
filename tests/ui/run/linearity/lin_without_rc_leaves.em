@@ -1,6 +1,6 @@
--- `Lin` と宣言した型で、RC の葉を持たない構造体。`Ticket` は `Int` と `Float` の葉だけを持つ。構造体の値は葉の並びで
--- 渡り、一様な位置 (`Option` のフィールド) では箱に入る。`Lin` の箱は `decref` でなく `drop` で手放す
--- (docs/spec/lir.md の「Perceus」)。
+-- `Lin`と宣言した型で、RCの葉を持たない構造体。`Ticket`は`Int`と`Float`の葉だけを持つ。構造体の値は葉の並びで渡り、
+-- 一様な位置(`Option`のフィールド)では箱に入る。`Ticket`は資源を持たないので、値と箱の印は`unr`で、箱はほかの
+-- `unr`の箱と同じく手放す(docs/spec/core-ir.mdの「translate が決める印」)。
 import std.Float
 
 data Ticket : Lin =

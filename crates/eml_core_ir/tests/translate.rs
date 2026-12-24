@@ -3956,12 +3956,13 @@ fn taking_only_unr_fields_out_of_a_lin_value_drops_it() {
 
 #[test]
 fn taking_only_unr_fields_out_of_a_lin_struct_drops_nothing() {
-    // 構造体になる `Lin` の値は箱を持たず、`unr` のフィールドは Perceus が1つずつ手放すので、分解した値を `drop`
-    // しない (docs/spec/lir.md の「構造体の形」)。所有の段の検査まで通す
+    // 構造体になる`Lin`の値は箱を持たず、`unr`のフィールドはPerceusが1つずつ手放すので、分解した値を`drop`しない
+    // (docs/spec/lir.mdの「構造体の形」)。`unr`の葉だけを持つ構造体は資源を持たないので、型が`Lin`でも印は`unr`で
+    // ある (docs/spec/core-ir.mdの「translate が決める印」)。所有の段の検査まで通す
     let text = "data Ledger : Lin =\n  | Ledger { entries : List Int, owner : String }\n\nempty : Ledger -> Bool\nempty l =\n  match l.entries with\n    | [] -> True\n    | _ -> False\n\nrename : Ledger -> Ledger\nrename l = { l | owner = \"b\" }\n\nmain : Unit -> <IO> Unit\nmain () = println (show (empty (rename (Ledger { entries = [1], owner = \"a\" }))))";
     let ir = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&ir, "empty"), @"
-    fn empty(l.0: Ledger{tobj, obj} lin) -> enum {
+    fn empty(l.0: Ledger{tobj, obj}) -> enum {
       unpack l.0 Ledger #0[0](f.1: tobj)
       switch f.1 core.Prelude.List { #0 -> b1, _ -> b2 }
     b1:
@@ -3971,14 +3972,135 @@ fn taking_only_unr_fields_out_of_a_lin_struct_drops_nothing() {
     }
     ");
     insta::assert_snapshot!(function(&ir, "rename"), @r#"
-    fn rename(l.0: Ledger{tobj, obj} lin) -> Ledger{tobj, obj} lin {
+    fn rename(l.0: Ledger{tobj, obj}) -> Ledger{tobj, obj} {
       let s.1: obj = const "b"
       unpack l.0 Ledger #0(f.2: tobj, f.3: obj)
-      let d.4: Ledger{tobj, obj} lin = con Ledger #0(f.2, s.1)
+      let d.4: Ledger{tobj, obj} = con Ledger #0(f.2, s.1)
       return d.4
     }
     "#);
     lir_text(text, eml_lir::Pass::Perceus);
+}
+
+#[test]
+fn a_lin_struct_without_rc_leaves_is_unr_and_its_owner_is_dropped() {
+    // `unr`でないRCの葉を持たない構造体は、型が`Lin`でも印が`unr`である。ヒープの物体の持ち主から取り出す枝は
+    // `unr`の変数しか束縛しないので、translateが持ち主を`drop`し、後で使う葉か箱をPerceusが`dup`する。`FileIn`を
+    // 持つ`Held`は`lin`のままで、持ち主を`release`する (docs/spec/core-ir.mdの「translate が決める印」)。
+    // `lir_text`がverifierと所有の段の検査を流す
+    let text = "import std.FileIn (FileIn)
+
+data Res : Lin = | Res Int
+
+data Name : Lin = | Name String
+
+data Held : Lin = | Held FileIn
+
+data Job = | Job { name : String, res : Res, a : Int, b : Int, c : Int, d : Int, e : Int }
+
+take : Int -> (String, Res, Int, Int, Int, Int, Int) -> <Panic> Res
+take n j = if n > 0 then take (n - 1) j else j.1
+
+take_name : Int -> (String, Name, Int, Int, Int, Int, Int) -> <Panic> Name
+take_name n j = if n > 0 then take_name (n - 1) j else j.1
+
+rewrap : Int -> Job -> <Panic> Option Res
+rewrap n j = if n > 0 then rewrap (n - 1) j else match j with
+  | Job { res } -> Some res
+
+held : Int -> (String, Held, Int, Int, Int, Int, Int) -> <Panic> Held
+held n j = if n > 0 then held (n - 1) j else j.1
+
+value : Res -> Int
+value r = match r with
+  | Res n -> n
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  println (show (value (take 1 (\"a\", Res 1, 1, 2, 3, 4, 5))))
+  match take_name 1 (\"a\", Name \"b\", 1, 2, 3, 4, 5) with
+    | Name s -> println s
+  match rewrap 1 (Job { name = \"c\", res = Res 4, a = 1, b = 2, c = 3, d = 4, e = 5 }) with
+    | Some r -> println (show (value r))
+    | None -> println \"none\"
+  match held 1 (\"a\", Held (FileIn.open \"f\"), 1, 2, 3, 4, 5) with
+    | Held f -> FileIn.close f
+";
+    let ir = core_text(text, Pass::Translate);
+    insta::assert_snapshot!(function(&ir, "take"), @r#"
+    fn take(n.0: int, j.1: obj lin) -> Res{int} {
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      unpack j.1 (,,,,,,) #0[1](f.3: Res{int})
+      let u.4: unit = drop j.1
+      return f.3
+    b2:
+      let t.5: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      let t.6: Res{int} = call take(t.5, j.1)
+      return t.6
+    }
+    "#);
+    let lir = lir_text(text, eml_lir::Pass::Reuse);
+    insta::assert_snapshot!(function(&lir, "take"), @r#"
+    fn take(n.0: int, j.1: obj lin) -> int {
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      unpack j.1 (,,,,,,) #0[1](f.3: tobj)
+      let (f.0.4: int) = unbox f.3 Res
+      let u.5: unit = drop j.1
+      return f.0.4
+    b2:
+      let t.6: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call take(t.6, j.1)
+    }
+    "#);
+    insta::assert_snapshot!(function(&lir, "take_name"), @r#"
+    fn take_name(n.0: int, j.1: obj lin) -> obj {
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      unpack j.1 (,,,,,,) #0[1](f.3: tobj)
+      let (f.0.4: obj) = unbox f.3 Name
+      dup f.0.4
+      let u.5: unit = drop j.1
+      return f.0.4
+    b2:
+      let t.6: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call take_name(t.6, j.1)
+    }
+    "#);
+    insta::assert_snapshot!(function(&lir, "rewrap"), @r#"
+    fn rewrap(n.0: int, j.1: obj lin) -> tobj lin {
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      unpack j.1 Job #0(x.3: obj, res.4: tobj, x.5: int, x.6: int, x.7: int, x.8: int, x.9: int)
+      dup res.4
+      let u.10: unit = drop j.1
+      let d.11: tobj lin = con core.Prelude.Option #1(res.4)
+      return d.11
+    b2:
+      let t.12: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call rewrap(t.12, j.1)
+    }
+    "#);
+    insta::assert_snapshot!(function(&lir, "held"), @r#"
+    fn held(n.0: int, j.1: obj lin) -> obj lin {
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      unpack j.1 (,,,,,,) #0[1](f.3: tobj lin)
+      let (f.0.4: obj lin) = unbox f.3 Held
+      release j.1 (,,,,,,) #0(_, f.3, _, _, _, _, _)
+      release unboxed f.3 Held #0(f.0.4)
+      return f.0.4
+    b2:
+      let t.5: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call held(t.5, j.1)
+    }
+    "#);
 }
 
 #[test]

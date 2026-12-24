@@ -84,29 +84,6 @@ pub(super) fn type_def_repr(id: TypeDefId, hir: &HirProgram) -> Repr {
     }
 }
 
-/// instance の代入をかけた型の印 (docs/spec/core-ir.md の「translate が決める印」)。宣言に対して相対的な型は
-/// 現れないので、`TypeStore::linearity` で読む。構造体にする型も、箱の位置の Repr (`obj`) で RC の対象として
-/// 扱うので、型の Kind に従う (docs/spec/core-ir.md の「translate が決める印」)。
-pub(super) fn mark(types: &TypeStore, ty: TypeId, hir: &HirProgram) -> Mark {
-    scalar_or(types, ty, hir, || types.linearity(ty))
-}
-
-/// 宣言の型を代入せずに読む所 (操作の表) の印。`Rigid` と `Var` に依存する型は `poly` になる。保守的なので、`(a, FileIn)` も `lin` でなく `poly` になる。
-pub(super) fn declared_mark(types: &TypeStore, ty: TypeId, hir: &HirProgram) -> Mark {
-    scalar_or(types, ty, hir, || types.linearity_or_poly(ty))
-}
-
-/// Repr がスカラー (RC の対象でない) の値は、型の Kind によらず `unr` である。印は参照の RC を守るためのもので、
-/// スカラーとその箱は資源を持たないためである。`Lin` と宣言したフィールドのない型 (`enum`) の値が1回だけ使われる
-/// ことは、型検査が守る (docs/spec/core-ir.md の「translate が決める印」)。
-fn scalar_or(types: &TypeStore, ty: TypeId, hir: &HirProgram, lin: impl FnOnce() -> Lin) -> Mark {
-    if boxed_repr(types, ty, hir).is_rc() {
-        mark_of(lin())
-    } else {
-        Mark::Unr
-    }
-}
-
 /// 型の線形性が決める印。決まらない型 (`Poly`) は、呼び出し側が決めるので `poly` にする。`TypeStore` は `Var` に
 /// 依存する型の値を `Poly` として持つので、2つの読み方のどちらも `Var` を返さない (docs/spec/types.md の
 /// 「型の線形性」)。
@@ -240,6 +217,55 @@ impl StructTypes {
             memo.insert(current, leaves);
         }
         memo[&ty]
+    }
+
+    /// instanceの代入をかけた型の印(docs/spec/core-ir.mdの「translate が決める印」)。宣言に対して相対的な型は
+    /// 現れないので、`TypeStore::linearity`で読む。
+    pub(super) fn mark(&self, hir: &HirProgram, types: &TypeStore, ty: TypeId) -> Mark {
+        self.mark_by(hir, types, ty, |ty| types.linearity(ty))
+    }
+
+    /// 宣言の型を代入せずに読む所(操作の表)の印。`Rigid`と`Var`に依存する型は`poly`になる。保守的なので、
+    /// `(a, FileIn)`も`lin`でなく`poly`になる。
+    pub(super) fn declared_mark(&self, hir: &HirProgram, types: &TypeStore, ty: TypeId) -> Mark {
+        self.mark_by(hir, types, ty, |ty| types.linearity_or_poly(ty))
+    }
+
+    /// 型の印を決めるただ1つの所。資源を持たない値は、型のKindによらず`unr`である。後始末でRCの対象にならない値
+    /// (`eml_lir::Structs::rc_target`が偽)がそれに当たり、スカラーと、印が`unr`でないRCの葉を持たない構造体である。
+    /// 印は参照のRCと`lin`のビットを守るためのもので、こうした値とその箱は資源を持たない。1回だけ使うことは型検査が
+    /// 守る。構造体は葉に開かれ、葉の消費は構造体を取り出した持ち主を手放さない。そのため`lin`の印を付けると、
+    /// translateの落とす規則が持ち主を手放さず、Perceusの`decref`をV1が拒む(docs/spec/core-ir.mdの
+    /// 「translate が決める印」)。
+    /// 葉の印は形の葉と同じく、それを含むフィールドの印との小さいほうである(docs/spec/lir.mdの「構造体の形」)。
+    /// そこで、その読みで型の線形性が`Unr`のフィールドは、下を数えずに飛ばす。そのフィールドの印は、資源を持つか
+    /// によらず`unr`になるためである。この関数が決める印から作る形の`rc_target`と、ここで数えたものは
+    /// 一致する。歩きは構造体にする型の中だけを進み、再帰せずに明示の作業の列でたどる。
+    fn mark_by(
+        &self,
+        hir: &HirProgram,
+        types: &TypeStore,
+        ty: TypeId,
+        lin: impl Fn(TypeId) -> Lin,
+    ) -> Mark {
+        let mut work = vec![ty];
+        let mut counted = false;
+        while let Some(current) = work.pop() {
+            match self.split(hir, types, current) {
+                Some((_, fields)) => work.extend(
+                    fields
+                        .iter()
+                        .copied()
+                        .filter(|&field| mark_of(lin(field)) != Mark::Unr),
+                ),
+                None if boxed_repr(types, current, hir).is_rc() => {
+                    counted = true;
+                    break;
+                }
+                None => {}
+            }
+        }
+        if counted { mark_of(lin(ty)) } else { Mark::Unr }
     }
 
     /// 構造体にしうる `data` の型の宣言か。

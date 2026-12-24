@@ -41,7 +41,7 @@ use program::{
     EffectIndex, EntryAfter, EntryCall, ProgramBuilder, ShowTarget, Shown, effect_table,
     recursive_types,
 };
-use types::{StructTypes, mark, split_arrows};
+use types::{StructTypes, split_arrows};
 
 // extern の表の行と std の宣言を照らし合わせる結合テスト (tests/externs.rs) が、translate の箱の位置の Repr の規則で型の Repr を決める。
 // extern の行に構造体は現れないので、構造体にする型も箱の位置の `obj` として読む
@@ -412,7 +412,7 @@ pub(crate) fn translate(
                 (
                     Some(pat),
                     builder.repr(hir, store, ty),
-                    mark(store, ty, hir),
+                    builder.mark(hir, store, ty),
                 )
             })
             .collect();
@@ -424,7 +424,7 @@ pub(crate) fn translate(
             .as_deref()
             .unwrap_or_else(|| typed.bodies.get(id).expect("every body is type-checked"));
         let references = references(body, &types.implicit_drops);
-        let ret = (builder.repr(hir, store, ret), mark(store, ret, hir));
+        let ret = (builder.repr(hir, store, ret), builder.mark(hir, store, ret));
         let file_id = hir.modules[id.module].file;
         let file = builder.files.intern(files.path(file_id));
         let line = Cell::new(None);
@@ -522,7 +522,7 @@ pub(crate) fn translate(
         strings: builder.strings.values,
         layouts: builder.layouts,
         structs: builder.structs,
-        effects: effect_table(hir, store, typed),
+        effects: effect_table(hir, store, typed, &builder.struct_types),
         files: builder.files.values,
         sources: builder.sources,
         c_functions: builder.c_functions,
@@ -782,7 +782,7 @@ impl BodyCtx<'_> {
     fn typed(&self, program: &mut ProgramBuilder, ty: TypeId) -> (Repr, Mark) {
         (
             program.repr(self.hir, self.store, ty),
-            mark(self.store, ty, self.hir),
+            program.mark(self.hir, self.store, ty),
         )
     }
 
@@ -922,7 +922,9 @@ impl<'a> FnLowering<'a> {
         for (local, var) in wrapped {
             let wrapper = self.continuation_wrapper(local);
             // 包んだ `k` は生の継続と同じ値なので、`k` の型の矢印の線形性で決める
-            let k_mark = mark(self.ctx.store, self.ctx.types.locals[local], self.ctx.hir);
+            let k_mark =
+                self.program
+                    .mark(self.ctx.hir, self.ctx.store, self.ctx.types.locals[local]);
             let closure = self.closure(wrapper, vec![Atom::Var(var)], k_mark);
             self.locals.insert(local, closure);
         }

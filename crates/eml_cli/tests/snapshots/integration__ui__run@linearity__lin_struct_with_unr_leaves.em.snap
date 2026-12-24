@@ -1,0 +1,20 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/linearity/lin_struct_with_unr_leaves.em
+---
+--- stdout ---
+1-name
+2-name!
+2
+3
+4-name
+5-name
+7-name6-name
+2
+11
+6
+5-name
+8-name7
+3
+--- stderr ---

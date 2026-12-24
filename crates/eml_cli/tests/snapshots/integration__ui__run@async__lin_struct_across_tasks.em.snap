@@ -1,0 +1,12 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/async/lin_struct_across_tasks.em
+---
+--- stdout ---
+2-name3
+1-name
+2-name5
+3-name
+6
+--- stderr ---
