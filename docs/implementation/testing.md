@@ -739,7 +739,7 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 | トップレベルの関数の列 | `flat::top_functions` | 通る(普段の実行は2,048) | 通る | | | |
 | 要素が並ぶリストのリテラル | `flat::list_literal` | 通る | 通る | | | |
 | 腕が並ぶ`match` | `flat::match_arms` | 通る | 通る | | | |
-| `let`と呼び出しの文が並ぶブロック | `flat::let_calls` | 通る | 通る | | | |
+| `let`と呼び出しの文が並ぶブロック | `flat::let_calls` | 通る | 通る | | `cat_let_calls` | |
 | 構成子が並ぶ`data` | `flat::constructors` | 通る | 通る | | | |
 | 欄が1つの`data`の鎖(昇る順) | `flat::data_chain_one_asc_use`、`flat::data_chain_one_asc_nouse` | 通る | 通る | | | `StructTypes::count` |
 | 欄が1つの`data`の鎖(降りる順) | `flat::data_chain_one_desc_use`、`flat::data_chain_one_desc_nouse` | 通る | 通る | | `cat_data_chain` | `StructTypes::count`、`recursive_types` |
@@ -752,15 +752,16 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 | 次の関数を呼ぶだけの関数の鎖 | `flat::call_chain`、`flat::call_chain_rec` | 通る(普段の実行は4,096) | 通る | | `cat_call_chain` | `inline::shallow` |
 | 前の関数を2回呼び、1つ目の結果を捨てる関数の鎖 | `flat::dup_chain` | 通る(普段の実行は1,024) | 通る | | `cat_dup_chain` | `origins::live` |
 | `var`を1つずつ持つ関数の列 | `flat::var_fns` | 通る(普段の実行は512) | エフェクトの数の上限の誤り(守りの大きさは65,536) | | `cat_var_fns` | `handlers::settle`、`translate::EffectIndex` |
-| 1つのラムダの中の呼び出しの列 | `flat::calls_in_lambda` | 通る(普段の実行は4,096) | 通る | | | `Table::resolve`と`skip_links`の近道のセル、`Scope` |
-| 1つの`let … and …`の組で、前の関数を呼ぶ関数の列 | `flat::and_group` | 通る(普段の実行は2,048) | 通る | | | `Body::group_member`、`Usage::close_closure`、持ち越しのパスのラムダの腕 |
+| 1つのラムダの中の呼び出しの列 | `flat::calls_in_lambda` | 通る(普段の実行は4,096) | 通る | | `cat_calls_in_lambda` | `Table::resolve`と`skip_links`の近道のセル、`Scope` |
+| ガードを持つワイルドカードの腕が並ぶ`match` | `flat::guarded_arms` | 通る(普段の実行は2,048) | 通る | | `cat_guarded_arms` | `lower::hoist` |
+| 1つの`let … and …`の組で、前の関数を呼ぶ関数の列 | `flat::and_group` | 通る(普段の実行は2,048) | 通る | | `cat_and_group` | `Body::group_member`、`Usage::close_closure`、持ち越しのパスのラムダの腕 |
 | メソッドが並ぶクラスと、そのどれも定義するインスタンス | `flat::class_methods` | 通る(普段の実行は2,048) | 通る | | `cat_class_methods` | `instance_of`、`lower_instance`、`InstanceDef::method` |
-| 操作が並ぶエフェクトと、どの操作にも節を持つhandler | `flat::effect_ops` | 通る(普段の実行は4,096) | 通る | | | `lower_operations`、`Clauses::seen` |
+| 操作が並ぶエフェクトと、どの操作にも節を持つhandler | `flat::effect_ops` | 通る(普段の実行は4,096) | 通る | | `cat_effect_ops` | `lower_operations`、`Clauses::seen` |
 | 前のクラスを上位クラスに持つクラスの鎖 | `flat::superclass_chain` | 通る(普段の実行は4,096) | 通る | | `cat_superclass_chain` | `Program::superclasses` |
-| 使わない引数`u`のラムダの列 | `flat::unused_namesakes` | 通る(普段の実行は4,096) | 通る | | | `Usage::shadowed_by` |
-| `run_heap`の適用の列 | `flat::heap_sites` | 通る(普段の実行は1,024) | 通る | | | `heap_site` |
+| 使わない引数`u`のラムダの列 | `flat::unused_namesakes` | 通る(普段の実行は4,096) | 通る | | `cat_unused_namesakes` | `Usage::shadowed_by` |
+| `run_heap`の適用の列 | `flat::heap_sites` | 通る(普段の実行は1,024) | 通る | | `cat_heap_sites` | `heap_site` |
 | 名前が並ぶ`import` | `flat::import_names` | 通る(普段の実行は4,096) | 通る | | | |
-| 1つの本体に並ぶ、互いに別の`let`のローカル関数 | `flat::local_fns` | 通る(普段の実行は4,096) | 通る | | | `Body::group_member` |
+| 1つの本体に並ぶ、互いに別の`let`のローカル関数 | `flat::local_fns` | 通る(普段の実行は4,096) | 通る | | `cat_local_fns` | `Body::group_member` |
 | `k`を`multi`の操作の呼び出しの向こうへ持ち越す`fn`の節の列 | `flat::fn_clause_carry` | E3006の診断(普段の実行は2,048) | E3006の診断 | | | `Carrying::held` |
 | 文字のリテラルに並ぶエスケープ | `flat::long_char_escapes` | E0016の診断 | E0016の診断 | | | 字句解析の状態の関数の再帰(`state_machine_codegen`) |
 | 整数のリテラルに並ぶ接尾辞`u8` | `flat::long_u8_suffix` | E0007の診断 | E0007の診断 | | | `number_kind`と字句解析の状態の関数の再帰 |
@@ -783,9 +784,11 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 | 属性が並ぶ`extern "C"` | `flat::c_attrs` | E0018の診断 | E0018の診断 | | | 属性の誤りを宣言ごとに1回にする |
 | 穴が並ぶコマンドのリテラル | `flat::command_holes` | 通る | 通る | | | `lower_command`の脱糖 |
 | 関数のタプルを読む`let`の列 | `flat::wide_fn_reads` | 通る | 通る | | `cat_wide_fn_reads` | |
+| 同じ列の後で、タプルを`Int`として読む | `flat::wide_fn_reads_err` | E2001の診断 | E2001の診断 | | | |
 | n個の引数のラムダの中で、引数のタプルを読む`let`の列 | `flat::wide_open_reads` | 通る(普段の実行は4,096) | 通る | | `cat_wide_open_reads` | `TypeStore::write_text`、`shape::Closer` |
 | 同じ列の後で、タプルを`Int`として読む | `flat::wide_open_reads_err` | E2001の診断(普段の実行は4,096) | E2001の診断 | | | `TypeStore::write_text`、`shape::Closer` |
 | 幅の広いタプルを、空のリストに順に束ねる呼び出しの列 | `flat::wide_tuple_binds` | 通る(普段の実行は1,024) | 通る | | `cat_wide_tuple_binds` | `LevelWalk::search`、`TypeStore::write_text` |
+| 同じ呼び出しの列の後で、タプルを`Int`として読む | `flat::wide_tuple_binds_err` | E2001の診断(普段の実行は1,024) | E2001の診断 | | | `LevelWalk::search`、`TypeStore::write_text` |
 | 幅の広いタプルを1度束ね、その射影を順に足す`let`の列 | `flat::tuple_projections` | 通る(普段の実行は2,048) | 通る(守りの大きさは16,384) | | `cat_tuple_projections` | `resolve_field`、`discard_fields`、射影の`unpack` |
 | 関数のタプルを1度束ね、その射影を順に呼ぶ`let`の列 | `flat::tuple_projections_fn` | 通る(普段の実行は1,024) | 通る(守りの大きさは16,384) | | | `discard_projected`、射影の`unpack` |
 | 幅の広いレコードを1度束ね、その射影を順に足す`let`の列 | `flat::record_projections` | 通る(普段の実行は1,024) | 通る(守りの大きさは8,192) | | | `constructor_fields`、`discard_projected`、`Constructor::field_indices`、`shape::Closer::close` |
@@ -842,7 +845,7 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 | `use`の列 | `nest::uses` | | | 253 | | |
 | `var`の文の列 | `nest::var_block` | | | 253 | | |
 | `var`と`use`の文を交互に並べた列 | `nest::var_use_mix` | | | 253 | | |
-| 欄が並ぶタプル(`MAX_LIST`を超えるとLIRの上限の誤り) | `flat::tuple_wide_limit` | 通る(普段の実行は16,384) | LIRの上限の誤り | 32,768 | | |
+| 欄が並ぶタプル(`MAX_LIST`を超えるとLIRの上限の誤り) | `flat::tuple_wide_limit` | 通る(普段の実行は16,384) | LIRの上限の誤り | 32,768 | `cat_tuple_wide` | |
 | 値を捕まえるラムダ(引数が`MAX_PARAMS`を超えるとLIRの上限の誤り) | `flat::capture_params` | | | 7,999 | | |
 | `ident`のカリー化した適用(`apply`の引数が`MAX_LIST`を超えるとLIRの上限の誤り) | `flat::curry` | 通る(普段の実行は2,048) | LIRの上限の誤り | | `cat_curry` | `Lowering::apply`、`translate::names::Hasher` |
 | エフェクトの宣言の列(65,534は読み込みが断る) | `flat::effects` | | | 65,533 | | |
@@ -1111,9 +1114,9 @@ CIは、`.config/nextest.toml`の`timing`のprofileで、テストを1つずつ�
 
 macOSでは、プロセスで最初にOSの検証器(`SecPolicyCreateSSL`)を通して証明書を調べるとき、実行ファイルのあるディレクトリを読む。テストのバイナリは`target/debug/deps`に置かれるので、インクリメンタルビルドの古いファイルがそこに数十万個たまると、OSの検証器に届くテスト(`eml_tls`の`platform::`と`eml_cli`の`tls::`)は1つに数秒かかる。すると`tls::`はサーバーの5秒の見張りを超えて失敗する。`cargo clean --profile dev`で時間は戻る。CIは新しいツリーでビルドするので、これは起きない。
 
-`crates/eml_types/tests/scaling.rs`は、合成プログラムを4倍の大きさにしたときの型検査の時間の比を確かめる。形は、多相な関数の連鎖、独立した多相な関数、`data`と`match`、持ち越しの連鎖、環状の相互再帰、関数を引数に取る関数の輪 (`a_ring_of_higher_order_functions`)、局所のラムダを持つ関数の輪 (`a_ring_of_functions_with_local_lambdas`)、引数を複製する関数を呼ぶ関数の輪 (`a_ring_of_functions_calling_a_copying_function`)、長い矢印の鎖の上を参照する多くの関数 (`many_functions_over_a_long_arrow_chain`)、1つの本体で同じ名前の`let`が続く連鎖、部分を共有する型を作る`let`の列 (`let f1 = f0 ident`の列)、その列を2本作って`if`で合わせる形、呼び出しを要素に持つリストのリテラル (`a_list_literal_of_calls`。`[id_ 0, id_ 1, …]`) である。HIRまで作ってから`eml_types::check`の時間だけを測り、各大きさで3回測った最小を使う。大きさは関数の数で、2000と8000にする。最後の4つの形は関数の数を大きさにしない。同じ名前の`let`が続く連鎖は`let`の数を、部分を共有する型を作る2つの形は1本の列の長さを、リストのリテラルは要素の数を大きさにする。リストのリテラルは、持ち越しのパスが評価済みの要素を1つで代表させること ([コンパイラの構成](architecture.md)の「`eml_types` の内部」) を確かめる。比が6以下なら通る。部分を共有する型を作る2つの形は、型の深さが列の長さに比例し、書き出し、単一化、occursの検査の再帰がその深さまで進む。テストのスレッドの既定のスタック (2 MiB) では足りないので、この2つは64 MiBのスタックのスレッドで測る。ほかに、判定木と持ち越しのパスの規模を見る形がある。N個のコンストラクタとN個の腕を持つ`match` (`a_match_over_many_constructors`)、N個の`Int`のリテラルの腕と`_`の腕を持つ`match` (`a_match_over_many_literals`)、値を持ったままエフェクトを持つコールバックを呼ぶ関数の輪 (`a_ring_of_effectful_functions`。持ち越しの制約を`distinct_carries`がSCCごとに1回でまとめるかを見る) で、大きさは、コンストラクタと腕と関数の数である。さらに、`ident`をN個の引数に適用する1つの呼び出し (`a_long_curried_application`)、引数をN個渡して最後の1つを渡さない部分適用 (`a_long_partial_application`)、`multi`の操作を行う関数をN個の引数に適用する呼び出し (`a_long_curried_application_with_a_multi_effect`) がある。この3つは、大きさを引数の数にし、再帰が深いので64 MiBのスタックのスレッドで測る。ほかに、前の値を2つ並べた`Pair`の`let`の列の後で、型クラスの制約を1つ解く形がある。この型は木として書き下すと列の長さの指数の大きさになるので、制約の解決が同じクラスと型の組を1回だけ解くかを確かめる。列そのものの検査に列の長さの2乗の時間がかかる ([実装の現在地](status.md)の「コンパイルの時間と深さ」) ため、この形は大きさを変えた比を測らない。長さ2000の同じ列で、最後に制約を解く本体と解かない本体の時間を比べ、比が6以下なら通る。型が深いので、これも64 MiBのスタックのスレッドで測る。時間を測るので`#[ignore]`を付け、releaseビルドで流す。型検査の構造を変えたときに流す。
+`crates/eml_types/tests/scaling.rs`は、合成プログラムを4倍の大きさにしたときの型検査の時間の比を確かめる。形は、多相な関数の連鎖、独立した多相な関数、`data`と`match`、持ち越しの連鎖、環状の相互再帰、関数を引数に取る関数の輪 (`a_ring_of_higher_order_functions`)、局所のラムダを持つ関数の輪 (`a_ring_of_functions_with_local_lambdas`)、引数を複製する関数を呼ぶ関数の輪 (`a_ring_of_functions_calling_a_copying_function`)、長い矢印の鎖の上を参照する多くの関数 (`many_functions_over_a_long_arrow_chain`)、1つの本体で同じ名前の`let`が続く連鎖、部分を共有する型を作る`let`の列 (`let f1 = f0 ident`の列)、その列を2本作って`if`で合わせる形、呼び出しを要素に持つリストのリテラル (`a_list_literal_of_calls`。`[id_ 0, id_ 1, …]`) である。HIRまで作ってから`eml_types::check`の時間だけを測り、各大きさで3回測った最小を使う。大きさは関数の数で、2000と8000にする。最後の4つの形は関数の数を大きさにしない。同じ名前の`let`が続く連鎖は`let`の数を、部分を共有する型を作る2つの形は1本の列の長さを、リストのリテラルは要素の数を大きさにする。リストのリテラルは、持ち越しのパスが評価済みの要素を1つで代表させること ([コンパイラの構成](architecture.md)の「`eml_types`の内部」) を確かめる。比が6以下なら通る。ほかに、判定木と持ち越しのパスの規模を見る形がある。N個のコンストラクタとN個の腕を持つ`match` (`a_match_over_many_constructors`)、N個の`Int`のリテラルの腕と`_`の腕を持つ`match` (`a_match_over_many_literals`)、値を持ったままエフェクトを持つコールバックを呼ぶ関数の輪 (`a_ring_of_effectful_functions`。持ち越しの制約を`distinct_carries`がSCCごとに1回でまとめるかを見る) で、大きさは、コンストラクタと腕と関数の数である。さらに、`ident`をN個の引数に適用する1つの呼び出し (`a_long_curried_application`)、引数をN個渡して最後の1つを渡さない部分適用 (`a_long_partial_application`)、`multi`の操作を行う関数をN個の引数に適用する呼び出し (`a_long_curried_application_with_a_multi_effect`) がある。この3つは、大きさを引数の数にする。ほかに、前の値を2つ並べた`Pair`の`let`の列の後で、型クラスの制約を1つ解く形がある。この型は木として書き下すと列の長さの指数の大きさになるので、制約の解決が同じクラスと型の組を1回だけ解くかを確かめる。列そのものの検査は線形なので、確かめたいのは制約の解決が指数の時間にならないことである。長さ2000の同じ列で、最後に制約を解く本体と解かない本体の時間を比べ、比が6以下なら通る。時間を測るので`#[ignore]`を付け、releaseビルドで流す。型検査の構造を変えたときに流す。
 
-`crates/eml_core_ir/tests/instances.rs`は、単相化のinstanceの数と名前を確かめるテスト (多相な関数の鎖を2つの型で使うと各関数のinstanceがちょうど2つになる、多相再帰が一様な1つのinstanceになる、など) をふだんの実行で流す。同じファイルに、`eml_core_ir::lower`の時間だけを測るテストが8つある。多相な関数の鎖を`Int`と`String`で使う形 (`lowering_a_chain_of_polymorphic_functions_is_linear`)、部分を共有する型を作る`let`の列を総称な関数の本体に置いて`main`から使う形 (`lowering_shared_type_arguments_is_linear`)、`ident`を引数にN個並べて適用するカリー化した連なり (`a_long_curried_chain_translates_in_linear_time`)、N個のコンストラクタの腕を持つ`match` (`lowering_a_match_over_many_constructors_is_linear`)、N個の`Int`のリテラルの腕を持つ`match` (`lowering_a_match_over_many_literals_is_linear`)、腕ごとにガードを持つ`match` (`lowering_a_match_with_many_guarded_arms_is_linear`)、最初のコンストラクタの腕の後にガードを持つワイルドカードの行を4つ置いた`match` (`lowering_a_match_with_guarded_wildcards_is_linear`)、コンストラクタを2つずつorパターンで受ける`match` (`lowering_a_match_over_many_or_patterns_is_linear`) である。各大きさで3回測った最小を使う。多相な関数の鎖と部分を共有する型の形は、大きさ2000と8000の時間の比が6以下なら通る。`match`の5つの形は、同じ大きさの比が8以下なら通る。数ミリ秒から数十ミリ秒の時間はゆらぎが大きく、線形でも比が6を超えることがあるためである。2乗なら比は16になるので、8でも退行は見つかる。連なりは、大きさ400と1600の比が8以下なら通り、8 MiBのスタックのスレッドで測る。部分を共有する型を作る形は型が深いので、`eml_types`の`scaling.rs`と同じく64 MiBのスタックのスレッドで測る。どれも`#[ignore]`を付け、releaseビルドで流す。translateのinstanceの名前のハッシュと集め方、`match`の判定木を変えたときに流す。
+`crates/eml_core_ir/tests/instances.rs`は、単相化のinstanceの数と名前を確かめるテスト (多相な関数の鎖を2つの型で使うと各関数のinstanceがちょうど2つになる、多相再帰が一様な1つのinstanceになる、など) をふだんの実行で流す。同じファイルに、`eml_core_ir::lower`の時間だけを測るテストが8つある。多相な関数の鎖を`Int`と`String`で使う形 (`lowering_a_chain_of_polymorphic_functions_is_linear`)、部分を共有する型を作る`let`の列を総称な関数の本体に置いて`main`から使う形 (`lowering_shared_type_arguments_is_linear`)、`ident`を引数にN個並べて適用するカリー化した連なり (`a_long_curried_chain_translates_in_linear_time`)、N個のコンストラクタの腕を持つ`match` (`lowering_a_match_over_many_constructors_is_linear`)、N個の`Int`のリテラルの腕を持つ`match` (`lowering_a_match_over_many_literals_is_linear`)、腕ごとにガードを持つ`match` (`lowering_a_match_with_many_guarded_arms_is_linear`)、最初のコンストラクタの腕の後にガードを持つワイルドカードの行を4つ置いた`match` (`lowering_a_match_with_guarded_wildcards_is_linear`)、コンストラクタを2つずつorパターンで受ける`match` (`lowering_a_match_over_many_or_patterns_is_linear`) である。各大きさで3回測った最小を使う。多相な関数の鎖と部分を共有する型の形は、大きさ2000と8000の時間の比が6以下なら通る。`match`の5つの形は、同じ大きさの比が8以下なら通る。数ミリ秒から数十ミリ秒の時間はゆらぎが大きく、線形でも比が6を超えることがあるためである。2乗なら比は16になるので、8でも退行は見つかる。連なりは、大きさ400と1600の比が8以下なら通る。どれも`#[ignore]`を付け、releaseビルドで流す。translateのinstanceの名前のハッシュと集め方、`match`の判定木を変えたときに流す。
 
 `crates/eml_hir/tests/scaling.rs` は、名前の違う `data` と `effect` の宣言の数を 4000 から 16000 にしたときの、構文解析から `DefMap` までの時間の比を確かめる。比が6以下なら通る。`DefMap` の重複の判定を変えたときに流す。
 

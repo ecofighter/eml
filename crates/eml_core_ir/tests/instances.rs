@@ -391,8 +391,6 @@ fn a_point_free_entry_whose_first_arrow_has_its_own_row_variable_may_yield() {
 
 const SMALL: usize = 2000;
 const MAX_RATIO: f64 = 6.0;
-/// 型の深さが大きさに比例する形を測るスレッドのスタック (crates/eml_types/tests/scaling.rs の `DEEP_STACK` と同じ)。
-const DEEP_STACK: usize = 64 << 20;
 
 /// 多相な関数の鎖を `Int` と `String` で使う形。
 fn chain(n: usize) -> String {
@@ -458,22 +456,6 @@ fn assert_ratio(generate: fn(usize) -> String, small: usize, large: usize, max: 
     );
 }
 
-/// `f`を、スタックが`stack`バイトのスレッドで流す。
-fn on_a_thread_with_stack(stack: usize, f: impl FnOnce() + Send + 'static) {
-    let measured = std::thread::Builder::new()
-        .stack_size(stack)
-        .spawn(f)
-        .unwrap()
-        .join();
-    if let Err(panic) = measured {
-        std::panic::resume_unwind(panic);
-    }
-}
-
-fn assert_linear_deep(generate: fn(usize) -> String) {
-    on_a_thread_with_stack(DEEP_STACK, move || assert_linear(generate));
-}
-
 #[test]
 #[ignore = "releaseビルドで時間を測る"]
 fn lowering_a_chain_of_polymorphic_functions_is_linear() {
@@ -483,7 +465,7 @@ fn lowering_a_chain_of_polymorphic_functions_is_linear() {
 #[test]
 #[ignore = "releaseビルドで時間を測る"]
 fn lowering_shared_type_arguments_is_linear() {
-    assert_linear_deep(shared_types);
+    assert_linear(shared_types);
 }
 
 /// `ident`を`n`個並べて5に適用する形 (bench/compile/gen.shの`curry`)。`ident`のinstanceは型が1つずつ深くなる。
@@ -499,7 +481,7 @@ fn curry(n: usize) -> String {
 #[test]
 #[ignore = "releaseビルドで時間を測る"]
 fn a_long_curried_chain_translates_in_linear_time() {
-    on_a_thread_with_stack(8 << 20, || assert_ratio(curry, 400, 1600, 8.0));
+    assert_ratio(curry, 400, 1600, 8.0);
 }
 
 /// n個のコンストラクタを持つ`data`と、そのすべてに腕を持つ`match`。

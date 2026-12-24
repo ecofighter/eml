@@ -208,23 +208,6 @@ fn assert_linear(generate: fn(usize) -> String) {
     );
 }
 
-/// 型の深さが大きさに比例する形を測るスレッドのスタック。書き出し、単一化、occurs の検査の再帰が型の深さまで進む
-/// ので、テストのスレッドの既定の 2 MiB では足りない。8000 の `let` の2本の列で、release は 4 MiB、debug は
-/// 32 MiB で足りたので、debug でも倍の余裕を持たせる。
-const DEEP_STACK: usize = 64 << 20;
-
-/// `assert_linear` を、大きなスタックのスレッドで測る。
-fn assert_linear_deep(generate: fn(usize) -> String) {
-    let measured = std::thread::Builder::new()
-        .stack_size(DEEP_STACK)
-        .spawn(move || assert_linear(generate))
-        .unwrap()
-        .join();
-    if let Err(panic) = measured {
-        std::panic::resume_unwind(panic);
-    }
-}
-
 #[test]
 #[ignore = "releaseビルドで時間を測る"]
 fn a_chain_of_polymorphic_functions() {
@@ -288,39 +271,29 @@ fn a_chain_of_shadowing_lets() {
 #[test]
 #[ignore = "releaseビルドで時間を測る"]
 fn a_chain_of_lets_sharing_types() {
-    assert_linear_deep(let_chain);
+    assert_linear(let_chain);
 }
 
 #[test]
 #[ignore = "releaseビルドで時間を測る"]
 fn two_chains_of_lets_unified() {
-    assert_linear_deep(unified_chains);
+    assert_linear(unified_chains);
 }
 
 /// 部分を共有する型の制約を解く時間が、制約のない同じ本体を検査する時間を大きく超えないことを確かめる。制約の解決は、
-/// 同じクラスと同じ型の組を1回だけ解かなければならない。`let` の列は、値を使うたびに Kind の検査と occurs の検査が型を
-/// たどるので、それだけで列の長さの2乗の時間がかかる (docs/implementation/status.md の「コンパイルの時間と深さ」)。そのため、
-/// 大きさを4倍にした比ではなく、同じ大きさで制約の有無を比べる。
+/// 同じクラスと同じ型の組を1回だけ解かなければならない。列そのものの検査は線形なので、同じ大きさで制約の有無を比べれば、
+/// 制約の解決が指数の時間になる退行を捕まえられる。
 #[test]
 #[ignore = "releaseビルドで時間を測る"]
 fn a_constraint_on_a_type_doubling_in_each_let() {
-    let measured = std::thread::Builder::new()
-        .stack_size(DEEP_STACK)
-        .spawn(|| {
-            let n = SMALL;
-            let without = check_time(&doubling_pairs(n, "True"));
-            let with = check_time(&doubling_pairs(n, &format!("same v{n} v{n}")));
-            let ratio = with.as_secs_f64() / without.as_secs_f64();
-            assert!(
-                ratio <= MAX_RATIO,
-                "without the constraint {without:?}, with it {with:?} (ratio {ratio:.1})"
-            );
-        })
-        .unwrap()
-        .join();
-    if let Err(panic) = measured {
-        std::panic::resume_unwind(panic);
-    }
+    let n = SMALL;
+    let without = check_time(&doubling_pairs(n, "True"));
+    let with = check_time(&doubling_pairs(n, &format!("same v{n} v{n}")));
+    let ratio = with.as_secs_f64() / without.as_secs_f64();
+    assert!(
+        ratio <= MAX_RATIO,
+        "without the constraint {without:?}, with it {with:?} (ratio {ratio:.1})"
+    );
 }
 
 /// 呼び出しを要素に持つリストのリテラル。持ち越しは評価済みの要素を1つで代表させるので、要素の数に比例する。
@@ -411,13 +384,13 @@ fn partial_application(n: usize) -> String {
 #[test]
 #[ignore = "releaseビルドで時間を測る"]
 fn a_long_curried_application() {
-    assert_linear_deep(curried_application);
+    assert_linear(curried_application);
 }
 
 #[test]
 #[ignore = "releaseビルドで時間を測る"]
 fn a_long_partial_application() {
-    assert_linear_deep(partial_application);
+    assert_linear(partial_application);
 }
 
 /// どの矢印も`multi`の操作を行うので、どの引数も、それより前の矢印をすべてまたぐ。
@@ -431,5 +404,5 @@ fn curried_application_with_a_multi_effect(n: usize) -> String {
 #[test]
 #[ignore = "releaseビルドで時間を測る"]
 fn a_long_curried_application_with_a_multi_effect() {
-    assert_linear_deep(curried_application_with_a_multi_effect);
+    assert_linear(curried_application_with_a_multi_effect);
 }
