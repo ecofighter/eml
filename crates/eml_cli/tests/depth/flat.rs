@@ -344,6 +344,29 @@ pub fn pair_chain_err(n: usize) -> Source {
     pairs(n, true)
 }
 
+/// REPLの入力の列。入力は空行で分ける。最初の入力は`let p{n} =`で、本体は`pairs`と同じ`let`の列なので、束ねた
+/// 値の型は深さnである。REPLはその型を閉じた形にして宣言の型にし、後の入力はその形を組み立てて使う。`bad`なら、
+/// 次の入力でその値に`1`を足す。
+fn repl_pairs(n: usize, bad: bool) -> Source {
+    let mut text = format!("let p{n} =\n  let p0 = 0\n");
+    for k in 1..=n {
+        writeln!(text, "  let p{k} = (p{}, p{})", k - 1, k - 1).unwrap();
+    }
+    writeln!(text, "  p{n}").unwrap();
+    if bad {
+        writeln!(text, "\np{n} + 1").unwrap();
+    }
+    program(text)
+}
+
+pub fn repl_deep_type(n: usize) -> Source {
+    repl_pairs(n, false)
+}
+
+pub fn repl_deep_type_err(n: usize) -> Source {
+    repl_pairs(n, true)
+}
+
 /// `Box`の`let`の列の最後の値で、`instance D a => D (Box a)`を深さnで使う。値を束ねるたびに、前の値の型を下に
 /// 持つ型のKindの上限を求める。`bad`なら底の値を`String`にし、`D String`のinstanceがないので制約が解けない。
 fn instances(n: usize, bad: bool) -> Source {

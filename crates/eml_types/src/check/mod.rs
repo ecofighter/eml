@@ -16,10 +16,11 @@ use crate::kind::problem::{Instance, KindProblem, KindScheme};
 use crate::kind::solve::{Solution, solve_scc};
 use crate::kind::summary::BodyKinds;
 use crate::kind::{Bound, KindOrigin, KindReason, KindVar, Provenance};
-use crate::shape::{Arrows, Own, Shape, constructor_shape, operation_shape, signature_shape};
+use crate::shape::{Own, Shape, constructor_shape, operation_shape, signature_shape};
 use crate::store::{EffectLabel, Lin, TypeKind, TypeStore};
 use crate::table::{Exporter, RigidVar, Row, Table, TyShape};
 use crate::ty::Linearity;
+use crate::written::Arrows;
 use crate::{
     BodyTypes, DeclType, InputType, Instantiation, RowYield, TypedProgram, Uniform, Update,
     VarType, carry, codes, exhaustive, ffi, scc, uniform, usage,

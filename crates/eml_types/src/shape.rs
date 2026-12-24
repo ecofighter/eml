@@ -1,23 +1,22 @@
-//! シグネチャの閉じた型の形と、型の注釈を推論の表に下ろす処理 (docs/spec/types.md の「推論」)。閉じた形は推論の表を
-//! 指さず、変数をすべてスキームの中の番号で持つ。シグネチャが必須なので、宣言の型の形はシグネチャだけで決まり、
-//! 本体の検査は呼び出し先の形だけを見ればよい。
+//! シグネチャの閉じた型の形(docs/spec/types.mdの「推論」)。閉じた形は推論の表を指さず、変数をすべてスキームの
+//! 中の番号で持つ。シグネチャが必須なので、宣言の型の形はシグネチャだけで決まり、本体の検査は呼び出し先の形だけを
+//! 見ればよい。書いた型を表に下ろす処理は`written`にある。
 
-use eml_extern::ExternType;
 use eml_hir::{
-    Constructor, EffectId, EffectRef, Generics, Operation, RowRef, RowVarId, Signature, TypeDef,
-    TypeDefId, TypeRef, TypeRefId, TypeRefKind, TypeVarId,
+    Constructor, EffectId, Generics, Operation, RowVarId, Signature, TypeDef, TypeDefId, TypeVarId,
 };
-use la_arena::{Arena, ArenaMap};
+use la_arena::ArenaMap;
 use rustc_hash::FxHashMap;
 
 use crate::context::Context;
-use crate::data::Variance;
 use crate::kind::KindVar;
 use crate::kind::eval::SchemeFacts;
 use crate::kind::problem::OwnVars;
 use crate::store::{EffectLabel, Lin, RowTail, RowType, TypeId, TypeKind, TypeStore};
 use crate::table::{ArrowLin, Label, RigidVar, Row, RowVar, Table, Tail, Token, Ty, TyShape};
 use crate::ty::Linearity;
+use crate::walk::{PostOrder, Step, any_preorder};
+use crate::written::{self, Arrows};
 
 /// 関数ごとの、シグネチャの型変数と row 変数。本体の注釈も同じ変数を指す (docs/spec/types.md の「推論」)。
 pub(crate) struct Rigids {
@@ -49,6 +48,11 @@ impl Rigids {
         self.tys[var]
     }
 
+    /// rigidなrow変数の、表のrow変数。
+    pub fn row(&self, var: RowVarId) -> RowVar {
+        self.rows[var]
+    }
+
     /// rigid な型変数。`Generics` の並びの順である。
     pub fn vars(&self) -> &[RigidVar] {
         &self.vars
@@ -72,302 +76,14 @@ impl Rigids {
     }
 }
 
-/// 型の注釈の矢印の線形性の決め方。
-#[derive(Clone, Copy)]
-pub(crate) enum Arrows {
-    /// Kind 変数にして推論する。
-    Inferred,
-    /// 一番外側の矢印だけを `Unr` にし、内側は推論する。トップレベルの関数のシグネチャに使う。
-    OutermostUnr,
-    /// すべて `Unr` にする。`data` のフィールドの型に使う。表面の構文で `m` を書けないので、操作の引数の型と同じく
-    /// `Unr` に固定する (docs/spec/types.md の「Kind」)。
-    Unr,
-    /// クラスのメソッドのシグネチャと、既定のメソッドと instance のメソッドの関数のシグネチャ。戻り値の側に並ぶ矢印
-    /// だけを推論し、ほかの位置の関数型の矢印は `Unr` に固定する。メソッドは本体を持たず、引数の矢印の線形性を推論
-    /// できないためである (操作の引数とフィールドの関数型と同じ規則。docs/spec/types.md の「Kind」)。`outermost` は
-    /// 一番外側の矢印か。
-    Method { outermost: bool },
-    /// 操作のシグネチャの、引数の個数の分の外側の矢印。引数の矢印は推論し、操作のスキームが `Unr` に固定する
-    /// (`declaration_schemes`)。`remaining` はこの矢印を含めて残っている外側の矢印の数である。
-    Operation { remaining: usize, outermost: bool },
-    /// 操作の結果の型。持つ変位は、節から見たこの位置の向きである。操作を呼ぶ側から節へ渡る位置 (受け取る側と両方向) の矢印は、
-    /// 節が値をどう使うかを推論できないので、引数と同じく `Unr` に固定する。節が作って渡す位置の矢印は推論し、節の
-    /// 中で `Unr` 以下にする (docs/spec/effects.md の「handler の意味」)。
-    OperationResult(Variance),
-}
-
-impl Arrows {
-    /// 引数の位置の決め方。
-    fn param(self) -> Arrows {
-        match self {
-            Arrows::Unr | Arrows::Method { .. } => Arrows::Unr,
-            Arrows::Inferred | Arrows::OutermostUnr | Arrows::Operation { .. } => Arrows::Inferred,
-            Arrows::OperationResult(at) => Arrows::OperationResult(at.then(Variance::Contra)),
-        }
-    }
-
-    /// 戻り値の位置の決め方。
-    fn ret(self) -> Arrows {
-        match self {
-            Arrows::Unr => Arrows::Unr,
-            Arrows::Inferred | Arrows::OutermostUnr => Arrows::Inferred,
-            Arrows::Method { .. } => Arrows::Method { outermost: false },
-            Arrows::Operation { remaining, .. } if remaining <= 1 => {
-                Arrows::OperationResult(Variance::Co)
-            }
-            Arrows::Operation { remaining, .. } => Arrows::Operation {
-                remaining: remaining - 1,
-                outermost: false,
-            },
-            Arrows::OperationResult(at) => Arrows::OperationResult(at),
-        }
-    }
-
-    /// 変位が `variance` の型引数の位置の決め方。
-    fn arg(self, variance: Variance) -> Arrows {
-        match self {
-            Arrows::OperationResult(at) => Arrows::OperationResult(at.then(variance)),
-            _ => self.param(),
-        }
-    }
-
-    /// タプルの要素の位置の決め方。
-    fn element(self) -> Arrows {
-        match self {
-            Arrows::OperationResult(at) => Arrows::OperationResult(at),
-            _ => self.param(),
-        }
-    }
-
-    /// row のラベルの型引数の位置の決め方。
-    fn label(self) -> Arrows {
-        self.arg(Variance::Both)
-    }
-
-    fn lin(self, table: &mut Table) -> ArrowLin {
-        match self {
-            Arrows::Inferred
-            | Arrows::Method { outermost: false }
-            | Arrows::Operation {
-                outermost: false, ..
-            }
-            | Arrows::OperationResult(Variance::Co | Variance::Absent) => table.fresh_arrow_lin(),
-            Arrows::OutermostUnr
-            | Arrows::Unr
-            | Arrows::Method { outermost: true }
-            | Arrows::Operation {
-                outermost: true, ..
-            }
-            | Arrows::OperationResult(Variance::Contra | Variance::Both) => {
-                ArrowLin::Known(Linearity::Unr)
-            }
-        }
-    }
-}
-
-/// 本体の注釈を推論の表に変換する。
-pub(crate) fn lower_type(
-    table: &mut Table,
-    types: &Arena<TypeRef>,
-    rigids: &Rigids,
-    id: TypeRefId,
-) -> Ty {
-    lower(table, types, rigids, id, Arrows::Inferred)
-}
-
-/// 矢印の線形性は `arrows` に従う。推論するものは Kind 変数にする (docs/spec/types.md の「関数型」)。
-fn lower(
-    table: &mut Table,
-    types: &Arena<TypeRef>,
-    rigids: &Rigids,
-    id: TypeRefId,
-    arrows: Arrows,
-) -> Ty {
-    match &types[id].kind {
-        TypeRefKind::Error => table.error,
-        // `Unit` は要素のないタプルである (docs/spec/records.md の「構成」)
-        TypeRefKind::Con(id, _, _) if *id == table.extern_type(ExternType::Unit) => table.unit,
-        TypeRefKind::Con(id, _, _) if *id == table.extern_type(ExternType::Int) => table.int,
-        TypeRefKind::Con(id, _, _) if *id == table.extern_type(ExternType::Float) => table.float,
-        TypeRefKind::Con(id, _, _) if *id == table.extern_type(ExternType::Char) => table.char,
-        TypeRefKind::Con(id, _, _) if *id == table.extern_type(ExternType::Byte) => table.byte,
-        TypeRefKind::Con(id, _, _) if *id == table.extern_type(ExternType::String) => table.string,
-        TypeRefKind::Con(id, _, _) if *id == table.lang.bool => table.bool,
-        TypeRefKind::Con(id, args, rows) => {
-            let variance = &table.data_kinds()[*id].variance;
-            let mut lowered = Vec::new();
-            for (&arg, &variance) in args.iter().zip(variance) {
-                lowered.push(lower(table, types, rigids, arg, arrows.arg(variance)));
-            }
-            // row の型引数は変位を両方とするので、ラベルの型引数と同じ決め方にする
-            // (docs/spec/types.md の「row の型引数」)
-            let rows = rows
-                .iter()
-                .map(|row| lower_row(table, types, rigids, row, arrows.label()))
-                .collect();
-            table.alloc(TyShape::Con(*id, lowered, rows))
-        }
-        TypeRefKind::Tuple(elements) => {
-            let mut lowered = Vec::new();
-            for &element in elements {
-                lowered.push(lower(table, types, rigids, element, arrows.element()));
-            }
-            table.tuple(lowered)
-        }
-        TypeRefKind::Var(var) => rigids.tys[*var],
-        TypeRefKind::Fn {
-            param,
-            once,
-            row,
-            ret,
-        } => {
-            let param = lower(table, types, rigids, *param, arrows.param());
-            let ret = lower(table, types, rigids, *ret, arrows.ret());
-            let row = lower_row(table, types, rigids, row, arrows.label());
-            // `once` の矢印はどの位置でも `Lin` である (docs/spec/types.md の「1回だけ呼べる関数の型」)
-            let lin = if *once {
-                ArrowLin::Known(Linearity::Lin)
-            } else {
-                arrows.lin(table)
-            };
-            table.function_with(param, lin, row, ret)
-        }
-    }
-}
-
-/// row を表に下ろす。`arrows` はラベルの型引数の矢印の決め方である。
-fn lower_row(
-    table: &mut Table,
-    types: &Arena<TypeRef>,
-    rigids: &Rigids,
-    row: &RowRef,
-    arrows: Arrows,
-) -> Row {
-    match row {
-        // 省略した row は空の row である (docs/spec/types.md の「関数型」)
-        RowRef::Omitted => Row::pure(),
-        RowRef::Closed { effects, .. } => {
-            Row::closed(lower_labels(table, types, rigids, effects, arrows))
-        }
-        RowRef::Open { effects, tail, .. } => Row {
-            labels: lower_labels(table, types, rigids, effects, arrows),
-            tail: Tail::Var(rigids.rows[*tail]),
-        },
-        // 未定義のエフェクトか、解決できない row 変数の跡。どのエフェクトも受け入れて、診断を連鎖させない
-        RowRef::Error => Row::error(),
-    }
-}
-
-fn lower_labels(
-    table: &mut Table,
-    types: &Arena<TypeRef>,
-    rigids: &Rigids,
-    effects: &[EffectRef],
-    arrows: Arrows,
-) -> Vec<Label> {
-    let mut labels = Vec::new();
-    for effect in effects {
-        let mut args = Vec::new();
-        for &arg in &effect.args {
-            args.push(lower(table, types, rigids, arg, arrows));
-        }
-        labels.push(Label {
-            effect: effect.effect,
-            args,
-        });
-    }
-    labels
-}
-
-/// コンストラクタのスキームの型。`Some : a -> Option a` の形で、宣言の型引数で量化する。row の型引数も宣言の row 変数で
-/// 量化する (`Done : Iter <e> a`)。矢印の row は `<>` である。
-/// 一番外側の矢印は、トップレベルの関数と同じく何度でも呼べるので `Unr` にし、内側の矢印は推論する。部分適用の
-/// クロージャはそれまでの引数を捕まえるためである (docs/spec/types.md の「関数型」)。フィールドの型の中の矢印は
-/// `Unr` に固定する。
-pub(crate) fn lower_constructor(
-    table: &mut Table,
-    def: &TypeDef,
-    constructor: &Constructor,
-    rigids: &Rigids,
-) -> Ty {
-    let args = def
-        .generics
-        .type_vars
-        .iter()
-        .map(|(var, _)| rigids.tys[var])
-        .collect();
-    let rows = def
-        .generics
-        .row_vars
-        .iter()
-        .map(|(var, _)| Row {
-            labels: Vec::new(),
-            tail: Tail::Var(rigids.rows[var]),
-        })
-        .collect();
-    let mut ty = table.alloc(TyShape::Con(constructor.ty, args, rows));
-    for (index, &field) in constructor.fields.iter().enumerate().rev() {
-        let field = lower(table, &def.types, rigids, field, Arrows::Unr);
-        let lin = if index == 0 {
-            ArrowLin::Known(Linearity::Unr)
-        } else {
-            table.fresh_arrow_lin()
-        };
-        ty = table.function_with(field, lin, Row::pure(), ty);
-    }
-    ty
-}
-
-/// 操作のスキームの型。シグネチャの、引数の個数の分だけたどった最後の矢印に、操作のエフェクトだけの row を付ける
-/// (docs/spec/effects.md)。操作のシグネチャの外側の矢印には row を書けないので (E1007)、ほかの外側の矢印の row は
-/// 空である。
-fn lower_operation(table: &mut Table, operation: &Operation, rigids: &Rigids) -> Ty {
-    let arrows = match operation.arity {
-        0 => Arrows::OperationResult(Variance::Co),
-        remaining => Arrows::Operation {
-            remaining,
-            outermost: true,
-        },
-    };
-    let signature = &operation.signature;
-    let ty = lower(table, &signature.types, rigids, signature.ty, arrows);
-    let label = Label {
-        effect: operation.effect,
-        args: rigids.effect_args(operation),
-    };
-    with_effect(table, ty, operation.arity, label)
-}
-
-fn with_effect(table: &mut Table, ty: Ty, arity: usize, label: Label) -> Ty {
-    let mut arrows = Vec::new();
-    let mut ret = ty;
-    while arrows.len() < arity
-        && let TyShape::Fn {
-            param,
-            lin,
-            row,
-            ret: next,
-        } = table.shape(ret)
-    {
-        arrows.push((*param, *lin, row.clone()));
-        ret = *next;
-    }
-    // 矢印が`arity`に足りなければ、ラベルはどこにも付かない
-    if arrows.len() == arity
-        && let Some((_, _, row)) = arrows.last_mut()
-    {
-        row.labels = vec![label];
-    }
-    for (param, lin, row) in arrows.into_iter().rev() {
-        ret = table.function_with(param, lin, row, ret);
-    }
-    ret
-}
-
-/// 宣言の閉じた型の形。
+/// 宣言の閉じた型の形。節点は`nodes`に並ぶIDの形で、子のIDはいつも親より小さい。節点は最初に現れた所の深さ優先の
+/// 後順に並び、どの節点も`root`から届く。そのため、子から先に組み立てる歩きは配列を前から読むだけで済み、
+/// 形の深さはスタックの深さにならない(docs/implementation/architecture.mdの「各段階の規律」)。共有された部分は
+/// 1つの節点になる。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Shape {
-    pub ty: ShapeTy,
+    nodes: Vec<ShapeNode>,
+    root: ShapeId,
     /// rigid な型変数。`Generics` の並びの順に、名前と Kind 変数 `μ` の番号を持つ。
     pub rigids: Vec<(String, KindVar)>,
     /// rigid な row 変数。`Generics` の並びの順に、名前と Kind 変数 `σ` の番号を持つ。
@@ -378,53 +94,54 @@ pub(crate) struct Shape {
     pub mult_vars: usize,
 }
 
-/// 閉じた形の型。推論用の変数は、シグネチャから作る型に現れないので持たない。
+/// `Shape::nodes`の番号。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct ShapeId(u32);
+
+impl ShapeId {
+    fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// 閉じた形の節点。推論用の変数は、シグネチャから作る型に現れないので持たない。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ShapeTy {
+pub(crate) enum ShapeNode {
     /// 型の型引数と row の型引数を、それぞれの種類の中の順で分けて持つ。
-    Con(TypeDefId, Vec<ShapeTy>, Vec<ShapeRow>),
-    Tuple(Vec<ShapeTy>),
+    Con(TypeDefId, Vec<ShapeId>, Vec<ShapeRow>),
+    Tuple(Vec<ShapeId>),
     Fn {
-        param: Box<ShapeTy>,
+        param: ShapeId,
         lin: ShapeLin,
         row: ShapeRow,
-        ret: Box<ShapeTy>,
+        ret: ShapeId,
     },
     /// `Shape::rigids` の番号。
     Rigid(usize),
     Error,
 }
 
-/// 閉じた形の直接の子。
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum ShapeChild<'a> {
-    Ty(&'a ShapeTy),
-    Row(&'a ShapeRow),
-}
-
-impl ShapeTy {
-    /// 直接の子を、引数、row、戻り値の順に `f` に渡す。型構成子では、型の型引数の後に row の型引数を渡す。`..` を使わずに
-    /// すべての欄を名前で受ける。
-    pub fn for_each_child<'a>(&'a self, mut f: impl FnMut(ShapeChild<'a>)) {
+impl ShapeNode {
+    /// 直接の子を、表の`TyShape`と同じ順(引数、rowのラベルの型引数、戻り値。型構成子では型の型引数の後にrowの
+    /// 型引数)に`f`へ渡す。`..`を使わずにすべての欄を名前で受ける。
+    fn for_each_child(&self, mut f: impl FnMut(ShapeId)) {
         match self {
-            ShapeTy::Con(_, args, rows) => {
-                args.iter().for_each(|arg| f(ShapeChild::Ty(arg)));
-                rows.iter().for_each(|row| f(ShapeChild::Row(row)));
+            ShapeNode::Con(_, args, rows) => {
+                args.iter().copied().for_each(&mut f);
+                rows.iter().for_each(|row| row.for_each_arg(&mut f));
             }
-            ShapeTy::Tuple(elements) => elements
-                .iter()
-                .for_each(|element| f(ShapeChild::Ty(element))),
-            ShapeTy::Fn {
+            ShapeNode::Tuple(elements) => elements.iter().copied().for_each(f),
+            ShapeNode::Fn {
                 param,
                 lin: _,
                 row,
                 ret,
             } => {
-                f(ShapeChild::Ty(param));
-                f(ShapeChild::Row(row));
-                f(ShapeChild::Ty(ret));
+                f(*param);
+                row.for_each_arg(&mut f);
+                f(*ret);
             }
-            ShapeTy::Rigid(_) | ShapeTy::Error => {}
+            ShapeNode::Rigid(_) | ShapeNode::Error => {}
         }
     }
 }
@@ -437,8 +154,16 @@ pub(crate) enum ShapeLin {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShapeRow {
-    pub labels: Vec<(EffectId, Vec<ShapeTy>)>,
+    pub labels: Vec<(EffectId, Vec<ShapeId>)>,
     pub tail: ShapeTail,
+}
+
+impl ShapeRow {
+    fn for_each_arg(&self, f: &mut impl FnMut(ShapeId)) {
+        for (_, args) in &self.labels {
+            args.iter().copied().for_each(&mut *f);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -472,14 +197,14 @@ pub(crate) struct Own {
 pub(crate) fn signature_shape(context: &Context, signature: &Signature, arrows: Arrows) -> Shape {
     let mut table = Table::new(context);
     let rigids = Rigids::new(&mut table, &signature.generics);
-    let ty = lower(&mut table, &signature.types, &rigids, signature.ty, arrows);
+    let ty = written::lower(&mut table, &signature.types, &rigids, signature.ty, arrows);
     close(&table, ty, &rigids)
 }
 
 pub(crate) fn operation_shape(context: &Context, operation: &Operation) -> Shape {
     let mut table = Table::new(context);
     let rigids = Rigids::new(&mut table, &operation.signature.generics);
-    let ty = lower_operation(&mut table, operation, &rigids);
+    let ty = written::lower_operation(&mut table, operation, &rigids);
     close(&table, ty, &rigids)
 }
 
@@ -490,17 +215,111 @@ pub(crate) fn constructor_shape(
 ) -> Shape {
     let mut table = Table::new(context);
     let rigids = Rigids::new(&mut table, &def.generics);
-    let ty = lower_constructor(&mut table, def, constructor, &rigids);
+    let ty = written::lower_constructor(&mut table, def, constructor, &rigids);
     close(&table, ty, &rigids)
 }
 
-/// 書き出した閉じた型を、型変数も Kind 変数も持たない閉じた形にする。REPL の入力の関数と `let` の束縛は、推論で
-/// 決めた型を宣言の型にするので、後の入力の本体はこの形を参照する
-/// (docs/spec/types.md の「REPL の入力」)。入力の型は Kind を解いた後の
-/// 定数の矢印と閉じた row だけを持つ。型の表は部分を共有するが、閉じた形は木なので、共有された部分は展開する。
-pub(crate) fn closed_shape(types: &TypeStore, ty: TypeId) -> Shape {
+/// 書き出した閉じた型を、型変数もKind変数も持たない閉じた形にする。REPLの入力の関数と`let`の束縛は、推論で
+/// 決めた型を宣言の型にするので、後の入力の本体はこの形を参照する(docs/spec/types.mdの「REPL の入力」)。
+/// 入力の型はKindを解いた後の定数の矢印と閉じたrowだけを持つ。型の表で共有された部分は、形でも1つの節点のまま
+/// 共有する。
+pub(crate) fn closed_shape(types: &TypeStore, root: TypeId) -> Shape {
+    let mut nodes = Vec::new();
+    let mut done: FxHashMap<TypeId, ShapeId> = FxHashMap::default();
+    let mut walk = PostOrder::new(root);
+    let mut children = Vec::new();
+    while let Some(step) = walk.next() {
+        match step {
+            Step::Enter(ty) => {
+                if done.contains_key(&ty) {
+                    continue;
+                }
+                let leaf = match types.kind(ty) {
+                    TypeKind::Con { args, rows, .. } => {
+                        children.extend(args.iter().copied());
+                        children.extend(
+                            rows.iter()
+                                .flat_map(|row| &row.effects)
+                                .flat_map(|label| label.args.iter().copied()),
+                        );
+                        None
+                    }
+                    TypeKind::Tuple(elements) => {
+                        children.extend(elements.iter().copied());
+                        None
+                    }
+                    TypeKind::Fn {
+                        param,
+                        effects,
+                        ret,
+                        ..
+                    } => {
+                        children.push(*param);
+                        children
+                            .extend(effects.iter().flat_map(|label| label.args.iter().copied()));
+                        children.push(*ret);
+                        None
+                    }
+                    // 決まらない型変数は、誤り(`let`)か`Unit`(式)にしてある。誤りの跡は`Error`として扱う
+                    TypeKind::Flexible(_) | TypeKind::Error => Some(ShapeNode::Error),
+                    TypeKind::Rigid(_) | TypeKind::OpVar(_, _) => {
+                        unreachable!(
+                            "an input's type has no type variables of a signature or a clause"
+                        )
+                    }
+                };
+                match leaf {
+                    Some(node) => {
+                        done.insert(ty, push_node(&mut nodes, node));
+                    }
+                    None => walk.expand(ty, children.drain(..)),
+                }
+            }
+            Step::Leave(ty) => {
+                let closed = |child: &TypeId| done[child];
+                let node = match types.kind(ty) {
+                    TypeKind::Con { id, args, rows } => ShapeNode::Con(
+                        *id,
+                        args.iter().map(closed).collect(),
+                        rows.iter()
+                            .map(|row| closed_row(&row.effects, &row.tail, closed))
+                            .collect(),
+                    ),
+                    TypeKind::Tuple(elements) => {
+                        ShapeNode::Tuple(elements.iter().map(closed).collect())
+                    }
+                    TypeKind::Fn {
+                        param,
+                        lin,
+                        effects,
+                        tail,
+                        ret,
+                    } => ShapeNode::Fn {
+                        param: closed(param),
+                        lin: ShapeLin::Known(match lin {
+                            Lin::Unr => Linearity::Unr,
+                            Lin::Lin => Linearity::Lin,
+                            Lin::Poly | Lin::Var(_) => {
+                                unreachable!("an input's type has no Kind variables after solving")
+                            }
+                        }),
+                        row: closed_row(effects, tail, closed),
+                        ret: closed(ret),
+                    },
+                    TypeKind::Flexible(_)
+                    | TypeKind::Error
+                    | TypeKind::Rigid(_)
+                    | TypeKind::OpVar(_, _) => unreachable!("a leaf is closed on entry"),
+                };
+                let id = push_node(&mut nodes, node);
+                done.insert(ty, id);
+            }
+        }
+    }
+    let root = done[&root];
     Shape {
-        ty: closed_ty(types, ty),
+        nodes,
+        root,
         rigids: Vec::new(),
         rows: Vec::new(),
         lin_vars: 0,
@@ -508,59 +327,15 @@ pub(crate) fn closed_shape(types: &TypeStore, ty: TypeId) -> Shape {
     }
 }
 
-fn closed_ty(types: &TypeStore, ty: TypeId) -> ShapeTy {
-    match types.kind(ty) {
-        TypeKind::Con { id, args, rows } => ShapeTy::Con(
-            *id,
-            args.iter().map(|&arg| closed_ty(types, arg)).collect(),
-            rows.iter()
-                .map(|row| closed_row(types, &row.effects, &row.tail))
-                .collect(),
-        ),
-        TypeKind::Tuple(elements) => ShapeTy::Tuple(
-            elements
-                .iter()
-                .map(|&element| closed_ty(types, element))
-                .collect(),
-        ),
-        TypeKind::Fn {
-            param,
-            lin,
-            effects,
-            tail,
-            ret,
-        } => ShapeTy::Fn {
-            param: Box::new(closed_ty(types, *param)),
-            lin: ShapeLin::Known(match lin {
-                Lin::Unr => Linearity::Unr,
-                Lin::Lin => Linearity::Lin,
-                Lin::Poly | Lin::Var(_) => {
-                    unreachable!("an input's type has no Kind variables after solving")
-                }
-            }),
-            row: closed_row(types, effects, tail),
-            ret: Box::new(closed_ty(types, *ret)),
-        },
-        // 決まらない型変数は、誤り (`let`) か `Unit` (式) にしてある。誤りの跡は `Error` として扱う
-        TypeKind::Flexible(_) | TypeKind::Error => ShapeTy::Error,
-        TypeKind::Rigid(_) | TypeKind::OpVar(_, _) => {
-            unreachable!("an input's type has no type variables of a signature or a clause")
-        }
-    }
-}
-
-fn closed_row(types: &TypeStore, effects: &[EffectLabel], tail: &Option<RowTail>) -> ShapeRow {
+fn closed_row(
+    effects: &[EffectLabel],
+    tail: &Option<RowTail>,
+    closed: impl Fn(&TypeId) -> ShapeId,
+) -> ShapeRow {
     ShapeRow {
         labels: effects
             .iter()
-            .map(|label| {
-                let args = label
-                    .args
-                    .iter()
-                    .map(|&arg| closed_ty(types, arg))
-                    .collect();
-                (label.id, args)
-            })
+            .map(|label| (label.id, label.args.iter().map(&closed).collect()))
             .collect(),
         tail: match tail {
             None => ShapeTail::Closed,
@@ -572,10 +347,21 @@ fn closed_row(types: &TypeStore, effects: &[EffectLabel], tail: &Option<RowTail>
     }
 }
 
+/// 節点を足し、その番号を返す。子を先に足すので、子の番号はいつも親より小さい。
+fn push_node(nodes: &mut Vec<ShapeNode>, node: ShapeNode) -> ShapeId {
+    nodes.push(node);
+    ShapeId(nodes.len() as u32 - 1)
+}
+
 /// 表に下ろした型を閉じた形にする。Kind 変数の番号は、`Table::kind_vars` と同じ順 (外側から、矢印の `m`、row の `σ`、
 /// 引数、ラベルの型引数、戻り値の順。型構成子では row の型引数の `σ`、型の型引数、row の型引数のラベルの型引数の順) に
 /// たどって、最初に現れた順に振る。型に現れない rigid 変数の Kind 変数は、その後に振る。
 fn close(table: &Table<'_>, ty: Ty, rigids: &Rigids) -> Shape {
+    // 閉じる歩きは閉路を覚え書きで止めないので、閉路がありうる表(延ばした束ねが残る表)では使わない
+    debug_assert!(
+        table.window_is_empty(),
+        "a shape is closed over a table with deferred binds"
+    );
     let mut closer = Closer {
         table,
         rigid_index: rigids
@@ -592,8 +378,10 @@ fn close(table: &Table<'_>, ty: Ty, rigids: &Rigids) -> Shape {
             .collect(),
         lin: FxHashMap::default(),
         mult: FxHashMap::default(),
+        nodes: Vec::new(),
+        done: FxHashMap::default(),
     };
-    let ty = closer.ty(ty);
+    let root = closer.close(ty);
     let rigid_list = rigids
         .vars()
         .iter()
@@ -611,7 +399,8 @@ fn close(table: &Table<'_>, ty: Ty, rigids: &Rigids) -> Shape {
         })
         .collect();
     Shape {
-        ty,
+        nodes: closer.nodes,
+        root,
         rigids: rigid_list,
         rows: row_list,
         lin_vars: closer.lin.len(),
@@ -627,6 +416,16 @@ struct Closer<'t, 'c> {
     /// 表の Kind 変数から `Shape` の番号への対応。
     lin: FxHashMap<KindVar, KindVar>,
     mult: FxHashMap<KindVar, KindVar>,
+    nodes: Vec<ShapeNode>,
+    /// 閉じた節点の代表から、その節点の番号への対応。
+    done: FxHashMap<Ty, ShapeId>,
+}
+
+/// 閉じる歩きが節点の`Enter`から`Leave`まで持つもの。`Enter`で、子より先に矢印の`m`とrowの`σ`に番号を振る。
+struct Pending {
+    lin: Option<ShapeLin>,
+    rows: Vec<Row>,
+    tails: Vec<ShapeTail>,
 }
 
 impl Closer<'_, '_> {
@@ -640,55 +439,118 @@ impl Closer<'_, '_> {
         *self.mult.entry(var).or_insert(next)
     }
 
-    fn ty(&mut self, ty: Ty) -> ShapeTy {
+    /// `root`を閉じる。覚え書きに当たった節点は、前に閉じたときにその下のKind変数にすべて番号を振ってあるので、
+    /// 訪ね直さなくても番号は変わらない。
+    fn close(&mut self, root: Ty) -> ShapeId {
         let table = self.table;
-        match table.shape(ty) {
-            &TyShape::Con(id, ref args, ref rows) => {
-                let rows: Vec<Row> = rows.iter().map(|row| self.table.resolve_row(row)).collect();
-                let tails: Vec<ShapeTail> = rows.iter().map(|row| self.tail(row.tail)).collect();
-                let args = args.iter().map(|&arg| self.ty(arg)).collect();
-                let rows = rows
-                    .into_iter()
-                    .zip(tails)
-                    .map(|(row, tail)| ShapeRow {
-                        labels: self.labels(row.labels),
+        let mut walk = PostOrder::new(table.resolve(root));
+        let mut pending: Vec<Pending> = Vec::new();
+        let mut children = Vec::new();
+        while let Some(step) = walk.next() {
+            match step {
+                Step::Enter(ty) => {
+                    if self.done.contains_key(&ty) {
+                        continue;
+                    }
+                    let entered = match table.shape(ty) {
+                        TyShape::Con(_, args, rows) => {
+                            let rows: Vec<Row> =
+                                rows.iter().map(|row| table.resolve_row(row)).collect();
+                            let tails = rows.iter().map(|row| self.tail(row.tail)).collect();
+                            children.extend(args.iter().copied());
+                            children.extend(rows.iter().flat_map(label_args));
+                            Pending {
+                                lin: None,
+                                rows,
+                                tails,
+                            }
+                        }
+                        TyShape::Tuple(elements) => {
+                            children.extend(elements.iter().copied());
+                            Pending {
+                                lin: None,
+                                rows: Vec::new(),
+                                tails: Vec::new(),
+                            }
+                        }
+                        &TyShape::Fn {
+                            param,
+                            lin,
+                            ref row,
+                            ret,
+                        } => {
+                            let lin = match lin {
+                                ArrowLin::Known(l) => ShapeLin::Known(l),
+                                ArrowLin::Var(v) => ShapeLin::Var(self.lin_var(v)),
+                            };
+                            let row = table.resolve_row(row);
+                            let tail = self.tail(row.tail);
+                            children.push(param);
+                            children.extend(label_args(&row));
+                            children.push(ret);
+                            Pending {
+                                lin: Some(lin),
+                                rows: vec![row],
+                                tails: vec![tail],
+                            }
+                        }
+                        &TyShape::Rigid(rigid) => {
+                            self.lin_var(table.rigid_linearity(rigid));
+                            let node = ShapeNode::Rigid(self.rigid_index[&rigid]);
+                            let id = push_node(&mut self.nodes, node);
+                            self.done.insert(ty, id);
+                            continue;
+                        }
+                        TyShape::Error => {
+                            let id = push_node(&mut self.nodes, ShapeNode::Error);
+                            self.done.insert(ty, id);
+                            continue;
+                        }
+                        TyShape::Var(_) => unreachable!("a signature has no inference variables"),
+                    };
+                    pending.push(entered);
+                    walk.expand(ty, children.drain(..).map(|child| table.resolve(child)));
+                }
+                Step::Leave(ty) => {
+                    let Pending { lin, rows, tails } =
+                        pending.pop().expect("an entered node is pending");
+                    let closed = |child: &Ty| self.done[&table.resolve(*child)];
+                    let row = |row: &Row, tail: ShapeTail| ShapeRow {
+                        labels: row
+                            .labels
+                            .iter()
+                            .map(|label| (label.effect, label.args.iter().map(closed).collect()))
+                            .collect(),
                         tail,
-                    })
-                    .collect();
-                ShapeTy::Con(id, args, rows)
-            }
-            TyShape::Tuple(elements) => {
-                ShapeTy::Tuple(elements.iter().map(|&element| self.ty(element)).collect())
-            }
-            &TyShape::Fn {
-                param,
-                lin,
-                ref row,
-                ret,
-            } => {
-                let lin = match lin {
-                    ArrowLin::Known(l) => ShapeLin::Known(l),
-                    ArrowLin::Var(v) => ShapeLin::Var(self.lin_var(v)),
-                };
-                let row = self.table.resolve_row(row);
-                let tail = self.tail(row.tail);
-                let param = self.ty(param);
-                let labels = self.labels(row.labels);
-                let ret = self.ty(ret);
-                ShapeTy::Fn {
-                    param: Box::new(param),
-                    lin,
-                    row: ShapeRow { labels, tail },
-                    ret: Box::new(ret),
+                    };
+                    let node = match table.shape(ty) {
+                        TyShape::Con(id, args, _) => ShapeNode::Con(
+                            *id,
+                            args.iter().map(closed).collect(),
+                            rows.iter()
+                                .zip(tails)
+                                .map(|(r, tail)| row(r, tail))
+                                .collect(),
+                        ),
+                        TyShape::Tuple(elements) => {
+                            ShapeNode::Tuple(elements.iter().map(closed).collect())
+                        }
+                        TyShape::Fn { param, ret, .. } => ShapeNode::Fn {
+                            param: closed(param),
+                            lin: lin.expect("an arrow has its linearity"),
+                            row: row(&rows[0], tails[0]),
+                            ret: closed(ret),
+                        },
+                        TyShape::Rigid(_) | TyShape::Error | TyShape::Var(_) => {
+                            unreachable!("a leaf is closed on entry")
+                        }
+                    };
+                    let id = push_node(&mut self.nodes, node);
+                    self.done.insert(ty, id);
                 }
             }
-            &TyShape::Rigid(rigid) => {
-                self.lin_var(self.table.rigid_linearity(rigid));
-                ShapeTy::Rigid(self.rigid_index[&rigid])
-            }
-            TyShape::Error => ShapeTy::Error,
-            TyShape::Var(_) => unreachable!("a signature has no inference variables"),
         }
+        self.done[&table.resolve(root)]
     }
 
     fn tail(&mut self, tail: Tail) -> ShapeTail {
@@ -702,19 +564,20 @@ impl Closer<'_, '_> {
             }
         }
     }
+}
 
-    fn labels(&mut self, labels: Vec<Label>) -> Vec<(EffectId, Vec<ShapeTy>)> {
-        labels
-            .into_iter()
-            .map(|label| {
-                let args = label.args.into_iter().map(|arg| self.ty(arg)).collect();
-                (label.effect, args)
-            })
-            .collect()
-    }
+/// rowのラベルの型引数を、ラベルの順に並べる。
+fn label_args(row: &Row) -> impl Iterator<Item = Ty> + '_ {
+    row.labels
+        .iter()
+        .flat_map(|label| label.args.iter().copied())
 }
 
 impl Shape {
+    fn node(&self, id: ShapeId) -> &ShapeNode {
+        &self.nodes[id.index()]
+    }
+
     /// 多相な具体化。rigid な型変数を新しい推論用の変数に、rigid な row 変数を新しい row 変数に、Kind 変数を新しい変数に
     /// する (docs/spec/types.md の「推論」)。
     pub fn instantiate(&self, table: &mut Table<'_>) -> Instantiated {
@@ -733,7 +596,7 @@ impl Shape {
             .map(|(_, sigma)| table.fresh_row_var_with(mult[sigma.index()]))
             .collect();
         let rows: Vec<Tail> = row_vars.iter().map(|&var| Tail::Var(var)).collect();
-        let ty = build(table, &self.ty, &tys, &rows, &lin);
+        let ty = self.build(table, &tys, &rows, &lin);
         Instantiated {
             ty,
             args: tys,
@@ -770,7 +633,7 @@ impl Shape {
             rigids.rows.insert(id, var);
             rows.push(Tail::Var(var));
         }
-        let ty = build(table, &self.ty, &tys, &rows, &lin);
+        let ty = self.build(table, &tys, &rows, &lin);
         Own {
             ty,
             rigids,
@@ -820,7 +683,7 @@ impl Shape {
                 Tail::Var(var)
             })
             .collect();
-        let ty = build(table, &self.ty, &tys, &rows, &lin);
+        let ty = self.build(table, &tys, &rows, &lin);
         for var in kinds
             .params
             .iter_mut()
@@ -837,111 +700,125 @@ impl Shape {
         (ty, kinds, tokens)
     }
 
-    /// 節での線形性の Kind 変数の縛り方と、型変数ごとに操作の引数の型に現れるか。番号は形の番号である。エフェクトの
-    /// 型引数 (先頭の `effect_params` 個の型変数) は handle ごとに具体的な型で節を検査するので縛らない。
+    /// 節での線形性のKind変数の縛り方と、型変数ごとに操作の引数の型に現れるか。番号は形の番号である。エフェクトの
+    /// 型引数(先頭の`effect_params`個の型変数)はhandleごとに具体的な型で節を検査するので縛らない。歩きは、
+    /// 引数の型の中かどうかの組ごとに節点を1度だけ訪ねる。
     fn clause_kinds(&self, arity: usize, effect_params: usize) -> (ClauseKinds, Vec<bool>) {
-        let mut walk = ClauseWalk {
-            effect_params,
-            kinds: ClauseKinds::default(),
-            in_params: vec![false; self.rigids.len()],
-        };
-        let mut spine = &self.ty;
+        let mut kinds = ClauseKinds::default();
+        let mut in_params = vec![false; self.rigids.len()];
+        let mut seen = vec![[false; 2]; self.nodes.len()];
+        let mut starts = Vec::new();
+        let mut spine = self.root;
         for _ in 0..arity {
-            let ShapeTy::Fn { param, ret, .. } = spine else {
+            let ShapeNode::Fn { param, ret, .. } = self.node(spine) else {
                 break;
             };
-            walk.visit(param, true);
-            spine = ret;
+            starts.push((*param, true));
+            spine = *ret;
         }
-        walk.visit(spine, false);
-        let mut kinds = walk.kinds;
+        starts.push((spine, false));
+        for start in starts {
+            any_preorder(start, |(id, in_param), stack| {
+                if std::mem::replace(&mut seen[id.index()][usize::from(in_param)], true) {
+                    return false;
+                }
+                let node = self.node(id);
+                match node {
+                    ShapeNode::Rigid(index) if in_param && *index >= effect_params => {
+                        in_params[*index] = true;
+                    }
+                    ShapeNode::Fn {
+                        lin: ShapeLin::Var(var),
+                        ..
+                    } if in_param => kinds.params.push(*var),
+                    ShapeNode::Fn {
+                        lin: ShapeLin::Var(var),
+                        ..
+                    } => kinds.results.push(*var),
+                    _ => {}
+                }
+                node.for_each_child(|child| stack.push((child, in_param)));
+                false
+            });
+        }
         for (index, (_, mu)) in self.rigids.iter().enumerate().skip(effect_params) {
-            if walk.in_params[index] {
+            if in_params[index] {
                 kinds.params.push(*mu);
             } else {
                 kinds.linear.push(*mu);
             }
         }
-        (kinds, walk.in_params)
+        (kinds, in_params)
     }
 
-    /// 後の段階に渡す型。rigid な変数は名前で書く。シグネチャの型も本体の型と同じ表に登録する。`scheme` があれば、
-    /// スキームで定数に決まる宣言自身の変数を定数に畳み、残りを `Var(i)` にする。`None` は Kind を解く前の `check_main`
-    /// の使い方で、変数をすべて `Var(i)` にする
-    /// (docs/implementation/architecture.md の「`eml_types` の内部」)。
+    /// 後の段階に渡す型。rigidな変数は名前で書く。シグネチャの型も本体の型と同じ表に登録する。`scheme`があれば、
+    /// スキームで定数に決まる宣言自身の変数を定数に畳み、残りを`Var(i)`にする。`None`はKindを解く前の`check_main`
+    /// の使い方で、変数をすべて`Var(i)`にする(docs/implementation/architecture.mdの「`eml_types` の内部」)。
+    /// 節点を並びの順に書き出すので、型を登録する順は、形を木として後順にたどったときに最初に現れる順と同じである。
     pub fn export(&self, types: &mut TypeStore, facts: Option<&SchemeFacts>) -> TypeId {
         let arrows = match facts {
             Some(facts) => ArrowKinds::Folded(facts),
             None => ArrowKinds::Vars,
         };
-        self.export_ty(&self.ty, types, &arrows)
+        let mut exported: Vec<TypeId> = Vec::with_capacity(self.nodes.len());
+        for node in &self.nodes {
+            let id = self.export_node(node, |child| exported[child.index()], types, &arrows);
+            exported.push(id);
+        }
+        exported[self.root.index()]
     }
 
-    fn export_ty(&self, ty: &ShapeTy, types: &mut TypeStore, arrows: &ArrowKinds<'_>) -> TypeId {
-        let kind = match ty {
-            ShapeTy::Con(id, args, rows) => TypeKind::Con {
-                id: *id,
-                args: args
-                    .iter()
-                    .map(|arg| self.export_ty(arg, types, arrows))
-                    .collect(),
-                rows: rows
-                    .iter()
-                    .map(|row| self.export_row(row, types, arrows))
-                    .collect(),
+    /// 1つの節点を書き出す。子の書き出した型は`child`が返す。
+    fn export_node(
+        &self,
+        node: &ShapeNode,
+        child: impl Fn(ShapeId) -> TypeId,
+        types: &mut TypeStore,
+        arrows: &ArrowKinds<'_>,
+    ) -> TypeId {
+        let row = |row: &ShapeRow| RowType {
+            effects: row
+                .labels
+                .iter()
+                .map(|(effect, args)| EffectLabel {
+                    id: *effect,
+                    args: args.iter().map(|&arg| child(arg)).collect(),
+                })
+                .collect(),
+            tail: match row.tail {
+                ShapeTail::Closed => None,
+                ShapeTail::Rigid(index) => Some(RowTail::Rigid(self.rows[index].0.clone())),
+                ShapeTail::Error => Some(RowTail::Error),
             },
-            ShapeTy::Tuple(elements) => TypeKind::Tuple(
-                elements
-                    .iter()
-                    .map(|element| self.export_ty(element, types, arrows))
-                    .collect(),
-            ),
-            ShapeTy::Fn {
+        };
+        let kind = match node {
+            ShapeNode::Con(id, args, rows) => TypeKind::Con {
+                id: *id,
+                args: args.iter().map(|&arg| child(arg)).collect(),
+                rows: rows.iter().map(row).collect(),
+            },
+            ShapeNode::Tuple(elements) => {
+                TypeKind::Tuple(elements.iter().map(|&element| child(element)).collect())
+            }
+            ShapeNode::Fn {
                 param,
                 lin,
-                row,
+                row: arrow_row,
                 ret,
             } => {
-                let param = self.export_ty(param, types, arrows);
-                let RowType { effects, tail } = self.export_row(row, types, arrows);
-                let ret = self.export_ty(ret, types, arrows);
+                let RowType { effects, tail } = row(arrow_row);
                 TypeKind::Fn {
-                    param,
+                    param: child(*param),
                     lin: arrows.lin(*lin),
                     effects,
                     tail,
-                    ret,
+                    ret: child(*ret),
                 }
             }
-            ShapeTy::Rigid(index) => TypeKind::Rigid(self.rigids[*index].0.clone()),
-            ShapeTy::Error => TypeKind::Error,
+            ShapeNode::Rigid(index) => TypeKind::Rigid(self.rigids[*index].0.clone()),
+            ShapeNode::Error => TypeKind::Error,
         };
         types.intern(kind)
-    }
-
-    fn export_row(
-        &self,
-        row: &ShapeRow,
-        types: &mut TypeStore,
-        arrows: &ArrowKinds<'_>,
-    ) -> RowType {
-        let effects = row
-            .labels
-            .iter()
-            .map(|(effect, args)| EffectLabel {
-                id: *effect,
-                args: args
-                    .iter()
-                    .map(|arg| self.export_ty(arg, types, arrows))
-                    .collect(),
-            })
-            .collect();
-        let tail = match row.tail {
-            ShapeTail::Closed => None,
-            ShapeTail::Rigid(index) => Some(RowTail::Rigid(self.rows[index].0.clone())),
-            ShapeTail::Error => Some(RowTail::Error),
-        };
-        RowType { effects, tail }
     }
 
     /// 線形性の Kind 変数の表示名。rigid な型変数の `μ` はその型変数、矢印の `m` はその矢印の型で呼ぶ。外側から順に見て、
@@ -949,53 +826,125 @@ impl Shape {
     /// 表示用の型は診断の表示と同じく線形性を書かないので、矢印を `Poly` で作る。
     pub fn kind_names(&self, types: &mut TypeStore) -> FxHashMap<KindVar, TypeId> {
         let mut names = FxHashMap::default();
-        self.collect_names(&self.ty, types, &mut names);
+        let mut seen = vec![false; self.nodes.len()];
+        // 名前にする部分の書き出しは覚え書きを共有するので、重なる部分を2度書き出さない
+        let mut shown: Vec<Option<TypeId>> = vec![None; self.nodes.len()];
+        any_preorder(self.root, |id, stack| {
+            if std::mem::replace(&mut seen[id.index()], true) {
+                return false;
+            }
+            let node = self.node(id);
+            match node {
+                ShapeNode::Rigid(index) => {
+                    let (name, mu) = &self.rigids[*index];
+                    names
+                        .entry(*mu)
+                        .or_insert_with(|| types.intern(TypeKind::Rigid(name.clone())));
+                }
+                ShapeNode::Fn {
+                    lin: ShapeLin::Var(var),
+                    ..
+                } => {
+                    if !names.contains_key(var) {
+                        let ty = self.export_shown(id, types, &mut shown);
+                        names.insert(*var, ty);
+                    }
+                }
+                ShapeNode::Fn {
+                    lin: ShapeLin::Known(_),
+                    ..
+                }
+                | ShapeNode::Con(_, _, _)
+                | ShapeNode::Tuple(_)
+                | ShapeNode::Error => {}
+            }
+            node.for_each_child(|child| stack.push(child));
+            false
+        });
         names
     }
 
-    fn collect_names(
+    /// `root`の下の部分だけを、矢印を`Poly`にして書き出す。`shown`は節点ごとの書き出した型である。
+    fn export_shown(
         &self,
-        ty: &ShapeTy,
+        root: ShapeId,
         types: &mut TypeStore,
-        names: &mut FxHashMap<KindVar, TypeId>,
-    ) {
-        match ty {
-            ShapeTy::Rigid(index) => {
-                let (name, mu) = &self.rigids[*index];
-                names
-                    .entry(*mu)
-                    .or_insert_with(|| types.intern(TypeKind::Rigid(name.clone())));
-            }
-            ShapeTy::Fn {
-                param: _,
-                lin: ShapeLin::Var(v),
-                row: _,
-                ret: _,
-            } => {
-                names
-                    .entry(*v)
-                    .or_insert_with(|| self.export_ty(ty, types, &ArrowKinds::Poly));
-            }
-            ShapeTy::Fn {
-                param: _,
-                lin: ShapeLin::Known(_),
-                row: _,
-                ret: _,
-            }
-            | ShapeTy::Con(_, _, _)
-            | ShapeTy::Tuple(_)
-            | ShapeTy::Error => {}
-        }
-        ty.for_each_child(|child| match child {
-            ShapeChild::Ty(child) => self.collect_names(child, types, names),
-            ShapeChild::Row(row) => {
-                for (_, args) in &row.labels {
-                    for arg in args {
-                        self.collect_names(arg, types, names);
+        shown: &mut [Option<TypeId>],
+    ) -> TypeId {
+        let mut walk = PostOrder::new(root);
+        let mut children = Vec::new();
+        while let Some(step) = walk.next() {
+            match step {
+                Step::Enter(id) => {
+                    if shown[id.index()].is_none() {
+                        self.node(id).for_each_child(|child| children.push(child));
+                        walk.expand(id, children.drain(..));
                     }
                 }
+                Step::Leave(id) => {
+                    let ty = self.export_node(
+                        self.node(id),
+                        |child| shown[child.index()].expect("a child is exported first"),
+                        types,
+                        &ArrowKinds::Poly,
+                    );
+                    shown[id.index()] = Some(ty);
+                }
             }
-        });
+        }
+        shown[root.index()].expect("the root is exported")
+    }
+
+    /// 閉じた形を表に組み立てる。`tys`と`rows`はrigidな変数の置き換え先、`lin`は線形性のKind変数の置き換え先で
+    /// ある。共有された節点は1度だけ組み立てる。
+    fn build(&self, table: &mut Table<'_>, tys: &[Ty], rows: &[Tail], lin: &[KindVar]) -> Ty {
+        let mut built: Vec<Ty> = Vec::with_capacity(self.nodes.len());
+        for node in &self.nodes {
+            let row = |row: &ShapeRow, built: &[Ty]| Row {
+                labels: row
+                    .labels
+                    .iter()
+                    .map(|(effect, args)| Label {
+                        effect: *effect,
+                        args: args.iter().map(|arg| built[arg.index()]).collect(),
+                    })
+                    .collect(),
+                tail: match row.tail {
+                    ShapeTail::Closed => Tail::Closed,
+                    ShapeTail::Rigid(index) => rows[index],
+                    ShapeTail::Error => Tail::Error,
+                },
+            };
+            let ty = match node {
+                ShapeNode::Con(id, args, con_rows) => {
+                    let args = args.iter().map(|arg| built[arg.index()]).collect();
+                    let con_rows = con_rows.iter().map(|r| row(r, &built)).collect();
+                    table.alloc(TyShape::Con(*id, args, con_rows))
+                }
+                ShapeNode::Tuple(elements) if elements.is_empty() => table.unit,
+                ShapeNode::Tuple(elements) => {
+                    let elements = elements.iter().map(|e| built[e.index()]).collect();
+                    table.alloc(TyShape::Tuple(elements))
+                }
+                ShapeNode::Fn {
+                    param,
+                    lin: arrow,
+                    row: arrow_row,
+                    ret,
+                } => {
+                    let arrow = match arrow {
+                        ShapeLin::Known(l) => ArrowLin::Known(*l),
+                        ShapeLin::Var(v) => ArrowLin::Var(lin[v.index()]),
+                    };
+                    let arrow_row = row(arrow_row, &built);
+                    table.function_with(built[param.index()], arrow, arrow_row, built[ret.index()])
+                }
+                ShapeNode::Rigid(index) => tys[*index],
+                ShapeNode::Error => table.error,
+            };
+            built.push(ty);
+        }
+        built[self.root.index()]
     }
 
     /// 多重度の Kind 変数の表示名。rigid な row 変数の `σ` はその名前で呼ぶ。
@@ -1007,7 +956,7 @@ impl Shape {
     }
 }
 
-/// `Shape::export_ty` が矢印の線形性を書き出す方法。
+/// `Shape::export_node`が矢印の線形性を書き出す方法。
 enum ArrowKinds<'a> {
     /// スキームで定数に決まる変数を畳む。
     Folded(&'a SchemeFacts),
@@ -1048,108 +997,6 @@ pub(crate) struct ClauseKinds {
     pub linear: Vec<KindVar>,
     /// 操作ごとの row 変数の `σ`。呼ぶ側が `multi` の操作を含む row で具体化できるので、`Multi` 以上にする。
     pub rows: Vec<KindVar>,
-}
-
-struct ClauseWalk {
-    effect_params: usize,
-    kinds: ClauseKinds,
-    /// 型変数ごとに、引数の型に現れたか。
-    in_params: Vec<bool>,
-}
-
-impl ClauseWalk {
-    fn visit(&mut self, ty: &ShapeTy, in_params: bool) {
-        match ty {
-            ShapeTy::Rigid(index) if in_params && *index >= self.effect_params => {
-                self.in_params[*index] = true;
-            }
-            ShapeTy::Fn {
-                lin: ShapeLin::Var(var),
-                ..
-            } if in_params => self.kinds.params.push(*var),
-            ShapeTy::Fn {
-                lin: ShapeLin::Var(var),
-                ..
-            } => self.kinds.results.push(*var),
-            _ => {}
-        }
-        ty.for_each_child(|child| match child {
-            ShapeChild::Ty(ty) => self.visit(ty, in_params),
-            ShapeChild::Row(row) => row
-                .labels
-                .iter()
-                .flat_map(|(_, args)| args)
-                .for_each(|arg| self.visit(arg, in_params)),
-        });
-    }
-}
-
-/// 閉じた形を表に組み立てる。`tys` と `rows` は rigid な変数の置き換え先、`lin` は線形性の Kind 変数の置き換え先である。
-fn build(table: &mut Table<'_>, ty: &ShapeTy, tys: &[Ty], rows: &[Tail], lin: &[KindVar]) -> Ty {
-    match ty {
-        ShapeTy::Con(id, args, con_rows) => {
-            let args = args
-                .iter()
-                .map(|arg| build(table, arg, tys, rows, lin))
-                .collect();
-            let con_rows = con_rows
-                .iter()
-                .map(|row| build_row(table, row, tys, rows, lin))
-                .collect();
-            table.alloc(TyShape::Con(*id, args, con_rows))
-        }
-        ShapeTy::Tuple(elements) if elements.is_empty() => table.unit,
-        ShapeTy::Tuple(elements) => {
-            let elements = elements
-                .iter()
-                .map(|element| build(table, element, tys, rows, lin))
-                .collect();
-            table.alloc(TyShape::Tuple(elements))
-        }
-        ShapeTy::Fn {
-            param,
-            lin: arrow,
-            row,
-            ret,
-        } => {
-            let param = build(table, param, tys, rows, lin);
-            let row = build_row(table, row, tys, rows, lin);
-            let ret = build(table, ret, tys, rows, lin);
-            let arrow = match arrow {
-                ShapeLin::Known(l) => ArrowLin::Known(*l),
-                ShapeLin::Var(v) => ArrowLin::Var(lin[v.index()]),
-            };
-            table.function_with(param, arrow, row, ret)
-        }
-        ShapeTy::Rigid(index) => tys[*index],
-        ShapeTy::Error => table.error,
-    }
-}
-
-fn build_row(
-    table: &mut Table<'_>,
-    row: &ShapeRow,
-    tys: &[Ty],
-    rows: &[Tail],
-    lin: &[KindVar],
-) -> Row {
-    let labels = row
-        .labels
-        .iter()
-        .map(|(effect, args)| Label {
-            effect: *effect,
-            args: args
-                .iter()
-                .map(|arg| build(table, arg, tys, rows, lin))
-                .collect(),
-        })
-        .collect();
-    let tail = match row.tail {
-        ShapeTail::Closed => Tail::Closed,
-        ShapeTail::Rigid(index) => rows[index],
-        ShapeTail::Error => Tail::Error,
-    };
-    Row { labels, tail }
 }
 
 #[cfg(test)]
@@ -1269,6 +1116,59 @@ mod tests {
         let int = table.int;
         assert!(table.unify(first.args[0], int).is_ok());
         assert_eq!(table.show(first.ty, &program), "Int -> _ -> Int");
+    }
+
+    #[test]
+    fn a_deep_shape_closes_builds_and_exports_without_recursion() {
+        const DEPTH: usize = 1 << 18;
+        let program = program("main : Unit -> Unit\nmain () = ()");
+        let context = context(&program);
+        let mut table = Table::new(&context);
+        let rigids = Rigids::new(&mut table, &Generics::default());
+        let int = table.int;
+        let mut ty = int;
+        for _ in 0..DEPTH {
+            let lin = table.fresh_arrow_lin();
+            ty = table.function_with(int, lin, Row::pure(), ty);
+        }
+        let shape = close(&table, ty, &rigids);
+        assert_eq!(shape.lin_vars, DEPTH);
+        let instance = shape.instantiate(&mut table);
+        assert_eq!(instance.lin.len(), DEPTH);
+        let mut types = TypeStore::for_program(&program);
+        let exported = shape.export(&mut types, None);
+        let mut spine = exported;
+        for _ in 0..DEPTH {
+            let TypeKind::Fn { ret, .. } = types.kind(spine) else {
+                panic!("the exported spine ends early");
+            };
+            spine = *ret;
+        }
+        assert_eq!(spine, types.int());
+        assert_eq!(shape.kind_names(&mut types).len(), DEPTH);
+    }
+
+    #[test]
+    fn a_closed_shape_of_a_shared_type_stays_shared() {
+        let program = program("main : Unit -> Unit\nmain () = ()");
+        let mut types = TypeStore::for_program(&program);
+        let mut ty = types.int();
+        for _ in 0..60 {
+            ty = types.intern(TypeKind::Tuple(vec![ty, ty]));
+        }
+        let shape = closed_shape(&types, ty);
+        assert_eq!(shape.nodes.len(), 61);
+        assert_eq!(shape.export(&mut types, None), ty);
+        let context = context(&program);
+        let mut table = Table::new(&context);
+        let mut built = shape.instantiate(&mut table).ty;
+        for _ in 0..60 {
+            let TyShape::Tuple(elements) = table.shape(built) else {
+                panic!("the built type ends early");
+            };
+            assert_eq!(elements[0], elements[1], "a shared part is built twice");
+            built = elements[0];
+        }
     }
 
     #[test]

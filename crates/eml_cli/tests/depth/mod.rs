@@ -66,6 +66,8 @@ enum Via {
     TypeOf,
     /// `Repl::eval`に入力を渡し、下ろしとネイティブのコードの実行まで流す。
     Eval,
+    /// ファイルの空行で分けた入力を、1つのセッションの`Repl::eval`に順に渡す。
+    Inputs,
 }
 
 #[derive(Clone, Copy)]
@@ -242,11 +244,10 @@ flat_forms! {
     // 名前(n − 1個の`,`)を書くので、段ごとのdumpはnの2乗のバイトになる。そのため守りの大きさは131,072でなく16,384にする
     tuple_projections => Case { small: 2_048, guard_size: 16_384, row: Some("cat_tuple_projections"), ..Case::flat(flat::tuple_projections) },
     tuple_projections_fn => Case { small: 1_024, guard_size: 16_384, ..Case::flat(flat::tuple_projections_fn) },
-    // n個のフィールドのコンストラクタの型は、n個の矢印の型として再帰で閉じる(`shape::Closer::ty`)。512 KiBのスレッドでは
-    // devでもreleaseでも2,048であふれるので、守りの大きさは1,024にする。普段の大きさは、`depth::measure`の余裕の規則
-    // (128 KiB以下)に収まる128にする。256ではreleaseで160 KiBが要る
-    record_projections => Case { small: 128, guard_size: 1_024, ..Case::flat(flat::record_projections) },
-    record_projections_poly => Case { small: 128, guard_size: 1_024, ..Case::flat(flat::record_projections_poly) },
+    // n個のフィールドの宣言は、コンストラクタのKindの`residual`でnの2乗の時間がかかる。守りの大きさはreleaseで
+    // 1つの場合が15 s以下の8,192にする(16,384では59 s)
+    record_projections => Case { small: 1_024, guard_size: 8_192, ..Case::flat(flat::record_projections) },
+    record_projections_poly => Case { small: 1_024, guard_size: 8_192, ..Case::flat(flat::record_projections_poly) },
     open_label_calls => Case { small: 2_048, row: Some("cat_open_label_calls"), ..Case::flat(flat::open_label_calls) },
     open_label_lambdas => Case { small: 1_024, row: Some("cat_open_label_lambdas"), ..Case::flat(flat::open_label_lambdas) },
     handlers_shared_state => Case { small: 512, row: Some("cat_handlers_shared_state"), ..Case::flat(flat::handlers_shared_state) },
@@ -435,6 +436,7 @@ fn run(name: &str, case: &Case, size: usize, stack: usize) {
                     Via::Load => session(&dir, &files, true),
                     Via::TypeOf => type_of(&dir, &files),
                     Via::Eval => eval(&dir, &files),
+                    Via::Inputs => inputs(&dir, &files),
                 };
                 assert_outcome(expected, actual);
             }
@@ -589,6 +591,26 @@ fn eval(dir: &Path, files: &Source) -> Actual {
     Actual::Trusted
 }
 
+fn inputs(dir: &Path, files: &Source) -> Actual {
+    let mut repl = new_repl(dir);
+    let mut codes = Vec::new();
+    for input in files[0].1.split("\n\n") {
+        let evaluated = repl.eval(input);
+        let found = errors(&evaluated.diagnostics);
+        if found.is_empty() {
+            assert_eq!(evaluated.outcome, eml_cli::Outcome::Accepted);
+        }
+        codes.extend(found);
+    }
+    assert!(repl.close().leaks.is_none(), "the session leaks");
+    if codes.is_empty() {
+        return Actual::Trusted;
+    }
+    codes.sort();
+    codes.dedup();
+    Actual::Diagnostics(codes)
+}
+
 /// `depth::cap::repl`と同じ入力を、下ろしと実行まで流す。実行系の要るスタックが上限の場合のスレッドより
 /// 大きいので、`cap`の外に置き、`measure`に入れない。
 #[test]
@@ -598,6 +620,67 @@ fn repl_eval() {
         ..REPL
     };
     run("depth::repl_eval", &case, case.small, EVAL_STACK);
+}
+
+/// 深い型を束ねたREPLのセッション。最初の入力を`Repl::eval`で走らせるので、`repl_eval`と同じく8 MiBのスレッドで
+/// 流し、`measure`に入れない。入力の1つの長い関数のネイティブのコードを作る時間(Craneliftのegraphとregalloc2)が
+/// 大きさより速く伸び、devの`-j 1`で4,096が1.3 sかかるので、普段の大きさは0.5 s以下に収まる2,048にする
+mod repl_deep_type {
+    use super::*;
+
+    const DEEP: Case = Case {
+        small: 2_048,
+        via: Via::Inputs,
+        ..Case::flat(flat::repl_deep_type)
+    };
+    const DEEP_ERR: Case = Case {
+        small: 2_048,
+        via: Via::Inputs,
+        expected: Outcome::Diagnostics(&["E2001", "E2006"]),
+        ..Case::flat(flat::repl_deep_type_err)
+    };
+
+    #[test]
+    fn small() {
+        run(
+            "depth::repl_deep_type::small",
+            &DEEP,
+            DEEP.small,
+            EVAL_STACK,
+        );
+    }
+
+    #[test]
+    fn small_err() {
+        run(
+            "depth::repl_deep_type::small_err",
+            &DEEP_ERR,
+            DEEP_ERR.small,
+            EVAL_STACK,
+        );
+    }
+
+    #[test]
+    #[ignore = "guard size runs in release"]
+    fn guard() {
+        run(
+            "depth::repl_deep_type::guard",
+            &DEEP,
+            DEEP.guard_size,
+            EVAL_STACK,
+        );
+    }
+
+    #[test]
+    #[ignore = "guard size runs in release"]
+    fn guard_err() {
+        run(
+            "depth::repl_deep_type::guard_err",
+            &DEEP_ERR,
+            DEEP_ERR.guard_size,
+            EVAL_STACK,
+        );
+    }
 }
 
 /// 普段の実行の場合が通る最も小さなスタックを、16 KiBきざみの二分で探して表にする。スタックのあふれは

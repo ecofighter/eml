@@ -18,6 +18,7 @@ mod ty;
 mod uniform;
 mod usage;
 mod walk;
+mod written;
 
 use eml_diagnostics::{Diagnostic, FileId, Label, SourceFiles, TextRange, TextSize};
 use eml_hir::{

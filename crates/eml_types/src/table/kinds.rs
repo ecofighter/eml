@@ -296,7 +296,7 @@ impl Table<'_> {
                         push_unique(&mut mult, self.row_multiplicity_var(tail));
                     }
                 }
-                // `Shape` の番号と同じ順にするため、row の型引数の `σ` は型の型引数より前に並べる (`Closer::ty`)
+                // `Shape` の番号と同じ順にするため、row の型引数の `σ` は型の型引数より前に並べる (`Closer::close`)
                 TyShape::Con(_, _, rows) => {
                     for row in rows {
                         if let Tail::Var(tail) = self.resolve_row(row).tail

@@ -40,7 +40,7 @@ eml_lir::trusted
 eml_lir::unwind
 eml_lir::variants
 eml_lir::verify
-drop eml_types::shape::ShapeTy
+drop eml_types::shape::ShapeNode
 drop eml_types::shape::ShapeRow
 drop eml_types::shape::Shape
 drop eml_core_ir::translate::pattern::Occ'
@@ -223,13 +223,6 @@ ROWS=$(
 <eml_types::ffi::Checker>::display E0013
 <eml_types::ffi::Checker>::same_type E0013
 <eml_types::ffi::Checker>::show_row E0013
-<eml_types::shape::ClauseWalk>::visit open
-<eml_types::shape::Closer>::labels open
-<eml_types::shape::Closer>::ty open
-<eml_types::shape::Shape>::collect_names open
-<eml_types::shape::Shape>::export_row open
-<eml_types::shape::Shape>::export_ty open
-<eml_types::shape::ShapeTy>::for_each_child open
 <eml_types::usage::Usage>::block E0013
 <eml_types::usage::Usage>::call E0013
 <eml_types::usage::Usage>::closure E0013
@@ -249,8 +242,6 @@ ROWS=$(
 drop eml_hir::lower::expr::PatTree E0013
 drop eml_hir::lower::ops::Tree E0013
 drop eml_types::exhaustive::Pat E0013
-drop eml_types::shape::ShapeRow open
-drop eml_types::shape::ShapeTy open
 eml_core_ir::translate::pattern::destructures E0013
 eml_core_ir::translate::pattern::first_binder E0013
 eml_core_ir::translate::pattern::flatten_alternatives E0013
@@ -324,13 +315,9 @@ eml_types::data::collect_label_variance E0013
 eml_types::data::collect_variance E0013
 eml_types::diverge::occurrences E0013
 eml_types::exhaustive::expand E0013
-eml_types::shape::build open
-eml_types::shape::build_row open
-eml_types::shape::closed_row open
-eml_types::shape::closed_ty open
-eml_types::shape::lower open
-eml_types::shape::lower_labels open
-eml_types::shape::lower_row open
+eml_types::written::lower E0013
+eml_types::written::lower_labels E0013
+eml_types::written::lower_row E0013
 EOF
 )
 

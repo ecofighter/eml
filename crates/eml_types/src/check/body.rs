@@ -13,9 +13,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::MaskItem;
 use crate::kind::problem::Instance;
 use crate::kind::{KindOrigin, KindReason, Provenance, Span};
-use crate::shape::{Instantiated, Rigids, lower_type};
+use crate::shape::{Instantiated, Rigids};
 use crate::store::TypeStore;
 use crate::table::{Row, RowVar, Table, Tail, Ty, TyShape, UnifyError};
+use crate::written::lower_type;
 use crate::{FieldTarget, IndexTarget, Update, VarClass, codes};
 
 use super::Signatures;

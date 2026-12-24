@@ -8,10 +8,10 @@ use eml_extern::ExternType;
 use eml_hir::{Body, ExprId, ExprKind, IndexBase, VarId};
 
 use crate::kind::{Bound, KindOrigin, KindReason, Provenance, Span};
-use crate::shape::lower_type;
 use crate::store::TypeStore;
 use crate::table::{ExportMemo, Exporter, Label, Row, Table, Token, Ty, TyShape};
 use crate::ty::Linearity;
+use crate::written::lower_type;
 use crate::{IndexTarget, VarClass};
 
 use super::body::{BodyCheck, BodyTyping, CallRows, Expectation};

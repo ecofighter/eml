@@ -700,6 +700,12 @@ impl<'c> Table<'c> {
         first
     }
 
+    /// 延ばした束ねの容疑者がないか。ないとき、表は閉路を持たない(docs/implementation/architecture.mdの
+    /// 「`eml_types` の内部」)。
+    pub fn window_is_empty(&self) -> bool {
+        self.window.is_empty()
+    }
+
     /// 束縛を辿った先の形。
     pub fn shape(&self, ty: Ty) -> &TyShape {
         &self.shapes[self.resolve(ty).0 as usize]
