@@ -31,6 +31,18 @@
 //! 7. `Occurs`で止まった走査は`OPEN`を残す。`OPEN`はどのKより上と読むので、次の走査はまた降りる。下げた変数の
 //!    深さと、終えた節点のcapは正しいまま残る
 //!
+//! 脱出の記録(`Table::scrubs`)は、`scrub`が組み直した複合の節点Nを鍵に、深さL₁の束ね手のための写し`to`と、外へ
+//! 出た定数`tokens`を持つ。`tokens`は空でなく、どれもNの下にあるL₁より上の定数で、Nの下で`to`の下にないものの重み
+//! はどれも`tokens`の重みの最大以下である。`to`は安定である。記録を作った束ねの後、`to`の下のどの変数も深さL₁以下で、
+//! 深さlの変数はlに組み直した型にしか束縛されないので、L₁より上の定数は後で`to`の下に現れない。そこで重みが記録の
+//! 重み以下の束ね手は、Nの代わりに`to`を歩き、記録の定数を脱出に足し、親にはその重みの最大を返す。親のcapはNの下を
+//! すべて覆うので、Iは保たれる。取り除いた部分はもう歩かないので、そこにだけある束ね手と変数と浅い定数は見えないが、
+//! 記録は脱出の後にだけあり、たどった束ねも脱出を記録するので、受け入れるプログラムは変わらない。写しにはcapを
+//! 書かない。capを書くのは走査の`Leave`だけで、写しは次に届いた束ね手が1度歩く(docs/spec/types.mdの「範囲の外へ
+//! 出る閉包」)。capと、深さで決める`scrub`と、記録を信じてよいのは閉路のない表でだけである。先送りした束ねが本当に
+//! 閉路を閉じると、次の閉路のパスまでのcapは後ろの辺を数えず、`scrub`は定数を残しうる。その本体は必ずE2005を得る
+//! ので、受け入れるプログラムは変わらない
+//!
 //! capがKでまだ印のない節点では、`search`が束ね手を探す。探索は印を付けた節点の局所のスタックで、各辺の前に予算
 //! (`OCCURS_BUDGET`辺)を1つ使う。rowのtailの1歩も1辺である。capがK未満の節点と印のある節点には降りない。予算が
 //! 尽きたら`unchecked`を立てて探索をやめ、走査はその節点がKを返したものとして続ける。capは書かない。束ねが
@@ -104,8 +116,31 @@ pub(super) enum EffectLevel {
     Weighed,
 }
 
+/// 脱出の記録の1項目。鍵の複合の節点Nを、重み`weight`(深さL₁)の束ね手のために`scrub`が組み直した写しが`to`
+/// である。`tokens`は空でなく、どれもNの下にある深さL₁より上の範囲を持つ定数で、Nの下で`to`の下にないものの重みは
+/// どれも`tokens`の重みの最大以下である(モジュールの注釈)。
+#[derive(Debug, Clone)]
+pub(super) struct Scrub {
+    pub weight: u64,
+    pub to: Ty,
+    pub tokens: Vec<Token>,
+}
+
+/// `scrub`の1回の呼び出しの、代表ごとの結果。`ty`は組み直した型(変わらなければ代表自身)、`tokens`は下で外へ出る
+/// 定数である。
+struct Scrubbed {
+    ty: Ty,
+    tokens: Vec<Token>,
+}
+
+fn push_token(tokens: &mut Vec<Token>, token: Token) {
+    if !tokens.contains(&token) {
+        tokens.push(token);
+    }
+}
+
 /// 深さ`level`の、保っていない未束縛の変数の重み。束縛する変数の重みでもある。
-fn var_weight(level: u32) -> u64 {
+pub(super) fn var_weight(level: u32) -> u64 {
     2 * u64::from(level) + 1
 }
 
@@ -180,9 +215,7 @@ struct LevelWalk<'t, 'c, 'm> {
 
 impl<'t> LevelWalk<'t, '_, '_> {
     fn escape(&mut self, token: Token) {
-        if !self.escaped.contains(&token) {
-            self.escaped.push(token);
-        }
+        push_token(&mut self.escaped, token);
     }
 
     /// 束縛する型かrowを歩き、束縛する変数に出会えば`Occurs`を返す。歩いた複合の節点のcapは`Leave`で書く。
@@ -363,6 +396,16 @@ impl<'t> LevelWalk<'t, '_, '_> {
             }
             TyShape::Rigid(_) | TyShape::Error => {}
             TyShape::Con(..) | TyShape::Tuple(_) | TyShape::Fn { .. } => {
+                // 使える記録を持つ節点のcapは記録の定数の重みより上なので、不変条件Iにより、capがKの節点の下にはない。
+                // Iは閉路のない表でだけ成り立つので、窓が空のときだけ確かめる
+                debug_assert!(
+                    !table.window.is_empty()
+                        || table
+                            .scrubs
+                            .get(&ty)
+                            .is_none_or(|scrub| scrub.weight < self.weight),
+                    "the search meets no usable escape record"
+                );
                 if self.caps[ty.0 as usize] >= self.weight && table.first_visit(ty) {
                     work.push(ty);
                 }
@@ -417,6 +460,10 @@ impl<'t> LevelWalk<'t, '_, '_> {
             }
             TyShape::Error => Ok(Visit::Weight(0)),
             TyShape::Con(..) | TyShape::Tuple(_) | TyShape::Fn { .. } => {
+                // 使える脱出の記録があれば、その定数を受け取って組み直した写しへ進む。元の節点には印もcapも書かない。
+                // 親は記録の定数の重みの最大を受け取るので、元の節点の下で写しの下にないものも親のcapが覆う
+                let (ty, floor) = table.follow(ty, self.weight, |token| self.escape(token));
+                self.merge(floor);
                 let cap = self.caps[ty.0 as usize];
                 // 不変条件Iにより、下の重みはどれもK未満なので、束縛する変数も、下げる変数も、外へ出る定数もない
                 if cap < self.weight {
@@ -457,9 +504,12 @@ impl Table<'_> {
                 unchecked,
             });
         }
+        // 組み直しは歩きが成功した後で、束ねる前に走る。その間に失敗はないので、書いた記録は呼び出しが後で失敗しても
+        // 正しいまま残る
+        let weight = var_weight(self.binder_level(&binding));
         let scrubbed = match &binding {
-            Binding::Ty(var, ty) => Binding::Ty(*var, self.scrub(*ty, &escaped)),
-            Binding::Row(var, row) => Binding::Row(*var, self.scrub_row(row, &escaped)),
+            Binding::Ty(var, ty) => Binding::Ty(*var, self.scrub(*ty, weight)),
+            Binding::Row(var, row) => Binding::Row(*var, self.scrub_row(row, weight)),
         };
         self.record_escapes(escaped, binding);
         Ok(Checked {
@@ -478,134 +528,264 @@ impl Table<'_> {
         }
     }
 
-    /// `ty`の中の`tokens`を誤りの跡に置き換える。型の定数は`Error`にする。rowでは、定数を持つラベル (`var`の
-    /// エフェクトか、型引数に定数を持つもの) を取り除き、そのrowの末尾を`Tail::Error`にする。末尾が定数のrowも
-    /// 同じである。取り除いたラベルの先で起きることは分からないので、範囲の外の呼び出しはそれを足りないエフェクト
-    /// として報告しない。残したラベルは報告する。定数を持たない部分は同じ`Ty`のまま使う。
-    pub(super) fn scrub(&mut self, ty: Ty, tokens: &[Token]) -> Ty {
-        // 覚え書きは代表ごとに置き換えた型を持つ。`None`は下に定数がなく、そのまま使う型である。下る前に`None`を
-        // 置くので、閉路のある型でも終わる
-        let mut done: FxHashMap<Ty, Option<Ty>> = FxHashMap::default();
-        let mut walk = PostOrder::new(self.resolve(ty));
+    /// `ty`の中の、重み`weight`の束ね手から見て範囲の外へ出る定数を誤りの跡に置き換える。型の定数は`Error`にする。
+    /// rowでは、定数を持つラベル(`var`のエフェクトか、型引数に定数を持つもの)を取り除き、そのrowの末尾を
+    /// `Tail::Error`にする。末尾が定数のrowも同じである。取り除いたラベルの先で起きることは分からないので、範囲の外の
+    /// 呼び出しはそれを足りないエフェクトとして報告しない。残したラベルは報告する。定数を持たない部分は同じ`Ty`の
+    /// まま使う。組み直した節点は、脱出の記録(`Table::scrubs`)に元の節点を鍵にして書く。
+    pub(super) fn scrub(&mut self, ty: Ty, weight: u64) -> Ty {
+        let root = self.resolve(ty);
+        let mut memo = FxHashMap::default();
+        self.scrub_into(root, weight, &mut memo);
+        memo[&root].ty
+    }
+
+    /// 束縛するrowを`scrub`と同じ規則で組み直す。ラベルの型引数は1つの覚え書きを共有する。
+    fn scrub_row(&mut self, row: &Row, weight: u64) -> Row {
+        let row = self.resolve_row(row);
+        let mut memo = FxHashMap::default();
+        for &arg in row.labels.iter().flat_map(|label| &label.args) {
+            let arg = self.resolve(arg);
+            self.scrub_into(arg, weight, &mut memo);
+        }
+        self.scrubbed_row(&row, weight, &memo)
+    }
+
+    /// `root`から下を組み直し、代表ごとの結果を`memo`に書く。覚え書きは呼び出しの間だけ持つ。下る前に「変わらない」を
+    /// 置くので、閉路のある型でも終わる。
+    fn scrub_into(&mut self, root: Ty, weight: u64, memo: &mut FxHashMap<Ty, Scrubbed>) {
+        let mut walk = PostOrder::new(root);
+        // 記録をたどった節点と、たどり着いた代表と、たどる間に受け取った定数
+        let mut followed: FxHashMap<Ty, (Ty, Vec<Token>)> = FxHashMap::default();
         let mut children = Vec::new();
         while let Some(step) = walk.next() {
             match step {
                 Step::Enter(ty) => {
-                    if done.contains_key(&ty) {
+                    // 同じ呼び出しで組み直した節点は、記録をたどる前に覚え書きで引く。たどると、まだcapのない新しい
+                    // 写しに着いて、それをまた歩くことになる
+                    if memo.contains_key(&ty) {
                         continue;
                     }
-                    done.insert(ty, None);
-                    // ラベルが定数を持つかは型引数の結果で分かるので、型引数も子にする
-                    self.shapes[ty.0 as usize].for_each_child(|child| match child {
-                        Child::Ty(child) => children.push(self.resolve(child)),
-                        Child::Row(row) => children.extend(
-                            self.resolved_labels(row)
-                                .flat_map(|label| &label.args)
-                                .map(|&arg| self.resolve(arg)),
-                        ),
-                    });
-                    walk.expand(ty, children.drain(..));
+                    memo.insert(
+                        ty,
+                        Scrubbed {
+                            ty,
+                            tokens: Vec::new(),
+                        },
+                    );
+                    let mut tokens = Vec::new();
+                    let (to, _) = self.follow(ty, weight, |token| push_token(&mut tokens, token));
+                    if to != ty {
+                        followed.insert(ty, (to, tokens));
+                        walk.expand(ty, std::iter::once(to));
+                        continue;
+                    }
+                    match &self.shapes[ty.0 as usize] {
+                        TyShape::Rigid(rigid) => {
+                            if constant_weight(self.rigids[rigid.0 as usize].level) > weight {
+                                let token = Token::Rigid(*rigid);
+                                memo.insert(
+                                    ty,
+                                    Scrubbed {
+                                        ty: self.error,
+                                        tokens: vec![token],
+                                    },
+                                );
+                            }
+                        }
+                        TyShape::Var(_) | TyShape::Error => {}
+                        shape => {
+                            // capが束ね手の重み以下なら、不変条件Iにより下に外へ出る定数はない。`OPEN`と`UNKNOWN`はこの
+                            // 比べで偽になり、まだ歩いていない写しと、`caps`が届かない新しい節点も降りる
+                            let cap = self.caps.get(ty.0 as usize).copied().unwrap_or(UNKNOWN);
+                            if cap <= weight {
+                                continue;
+                            }
+                            // ラベルが定数を持つかは型引数の結果で分かるので、型引数も子にする
+                            shape.for_each_child(|child| match child {
+                                Child::Ty(child) => children.push(self.resolve(child)),
+                                Child::Row(row) => children.extend(
+                                    self.resolved_labels(row)
+                                        .flat_map(|label| &label.args)
+                                        .map(|&arg| self.resolve(arg)),
+                                ),
+                            });
+                            walk.expand(ty, children.drain(..));
+                        }
+                    }
                 }
                 Step::Leave(ty) => {
-                    if let Some(shape) = self.scrubbed_shape(ty, tokens, &done) {
-                        let scrubbed = match shape {
-                            TyShape::Rigid(_) => self.error,
-                            shape => self.alloc(shape),
-                        };
-                        done.insert(ty, Some(scrubbed));
-                    }
+                    let scrubbed = match followed.remove(&ty) {
+                        Some((to, mut tokens)) => {
+                            let target = &memo[&to];
+                            for &token in &target.tokens {
+                                push_token(&mut tokens, token);
+                            }
+                            Scrubbed {
+                                ty: target.ty,
+                                tokens,
+                            }
+                        }
+                        None => self.scrubbed_node(ty, weight, memo),
+                    };
+                    memo.insert(ty, scrubbed);
                 }
             }
         }
-        let ty = self.resolve(ty);
-        done[&ty].unwrap_or(ty)
     }
 
-    /// 代表`ty`が定数を持つなら、子を`done`の結果に替えた形を返す。定数そのものはその形を返し、呼び出し元が
-    /// `Error`にする。
-    fn scrubbed_shape(
-        &self,
-        ty: Ty,
-        tokens: &[Token],
-        done: &FxHashMap<Ty, Option<Ty>>,
-    ) -> Option<TyShape> {
-        let scrubbed = |ty: Ty| done.get(&self.resolve(ty)).copied().flatten();
-        let replaced = |ty: Ty| scrubbed(ty).unwrap_or_else(|| self.resolve(ty));
-        let carries = |label: &Label| {
-            tokens.contains(&Token::Effect(label.effect))
-                || label.args.iter().any(|&arg| scrubbed(arg).is_some())
-        };
-        let shape = &self.shapes[ty.0 as usize];
-        let mut carried =
-            matches!(shape, TyShape::Rigid(rigid) if tokens.contains(&Token::Rigid(*rigid)));
-        shape.for_each_child(|child| {
-            carried |= match child {
-                Child::Ty(child) => scrubbed(child).is_some(),
-                Child::Row(row) => {
-                    matches!(
-                        self.resolved_tail(row),
-                        Tail::Var(var) if tokens.contains(&Token::Row(var))
-                    ) || self.resolved_labels(row).any(carries)
+    /// 子を組み直し終えた複合の節点`ty`の結果。子とrowが定数を持てば組み直した節点を割り当て、記録に書く。定数は、
+    /// 束ねの歩きが出会う順(子の順、rowではラベルごとにエフェクト、型引数、最後に末尾)に並べる。
+    fn scrubbed_node(&mut self, ty: Ty, weight: u64, memo: &FxHashMap<Ty, Scrubbed>) -> Scrubbed {
+        let carried = |table: &Self, child: Ty| &memo[&table.resolve(child)];
+        let mut tokens = Vec::new();
+        self.shapes[ty.0 as usize].for_each_child(|child| match child {
+            Child::Ty(child) => {
+                for &token in &carried(self, child).tokens {
+                    push_token(&mut tokens, token);
+                }
+            }
+            Child::Row(row) => {
+                for label in self.resolved_labels(row) {
+                    if self.effect_escapes(label.effect, weight) {
+                        push_token(&mut tokens, Token::Effect(label.effect));
+                    }
+                    for &arg in &label.args {
+                        for &token in &carried(self, arg).tokens {
+                            push_token(&mut tokens, token);
+                        }
+                    }
+                }
+                if let Tail::Var(var) = self.resolved_tail(row)
+                    && self.row_escapes(var, weight)
+                {
+                    push_token(&mut tokens, Token::Row(var));
                 }
             }
         });
-        if !carried {
-            return None;
+        if tokens.is_empty() {
+            return Scrubbed { ty, tokens };
         }
-        let row = |row: &Row| self.scrubbed_row(row, tokens, carries);
-        Some(match shape {
+        let replaced = |table: &Self, child: Ty| carried(table, child).ty;
+        let shape = match &self.shapes[ty.0 as usize] {
             TyShape::Con(def, args, rows) => TyShape::Con(
                 *def,
-                args.iter().map(|&arg| replaced(arg)).collect(),
-                rows.iter().map(row).collect(),
+                args.iter().map(|&arg| replaced(self, arg)).collect(),
+                rows.iter()
+                    .map(|row| self.scrubbed_row(row, weight, memo))
+                    .collect(),
             ),
-            TyShape::Tuple(elements) => {
-                TyShape::Tuple(elements.iter().map(|&element| replaced(element)).collect())
-            }
+            TyShape::Tuple(elements) => TyShape::Tuple(
+                elements
+                    .iter()
+                    .map(|&element| replaced(self, element))
+                    .collect(),
+            ),
             TyShape::Fn {
                 param,
                 lin,
-                row: effects,
+                row,
                 ret,
             } => TyShape::Fn {
-                param: replaced(*param),
+                param: replaced(self, *param),
                 lin: *lin,
-                row: row(effects),
-                ret: replaced(*ret),
+                row: self.scrubbed_row(row, weight, memo),
+                ret: replaced(self, *ret),
             },
-            TyShape::Rigid(rigid) => TyShape::Rigid(*rigid),
-            TyShape::Var(_) | TyShape::Error => {
-                unreachable!("a resolved variable or an error holds no scoped constant")
+            TyShape::Var(_) | TyShape::Error | TyShape::Rigid(_) => {
+                unreachable!("only a compound node is rebuilt")
             }
-        })
+        };
+        let to = self.alloc(shape);
+        // 記録をたどれる束ね手は、この節点に着く前にたどっている。残っている記録は、より低い重みのものである
+        debug_assert!(
+            self.scrubs
+                .get(&ty)
+                .is_none_or(|scrub| scrub.weight < weight),
+            "a usable record is followed before its node is rebuilt"
+        );
+        self.scrubs.insert(
+            ty,
+            Scrub {
+                weight,
+                to,
+                tokens: tokens.clone(),
+            },
+        );
+        Scrubbed { ty: to, tokens }
     }
 
-    fn scrub_row(&self, row: &Row, tokens: &[Token]) -> Row {
-        self.scrubbed_row(row, tokens, |label| {
-            tokens.iter().any(|&token| self.label_carries(token, label))
-        })
-    }
-
-    /// `carries`のラベルを取り除いたrow。残したラベルの型引数は替えない。
-    fn scrubbed_row(&self, row: &Row, tokens: &[Token], carries: impl Fn(&Label) -> bool) -> Row {
+    /// 定数を持つラベルを取り除いたrow。残したラベルの型引数は替えない。
+    fn scrubbed_row(&self, row: &Row, weight: u64, memo: &FxHashMap<Ty, Scrubbed>) -> Row {
         let row = self.resolve_row(row);
+        let carries = |label: &Label| {
+            self.effect_escapes(label.effect, weight)
+                || label
+                    .args
+                    .iter()
+                    .any(|&arg| !memo[&self.resolve(arg)].tokens.is_empty())
+        };
         let (dropped, labels): (Vec<Label>, Vec<Label>) =
             row.labels.into_iter().partition(|label| carries(label));
         let tail = match row.tail {
-            Tail::Var(var) if tokens.contains(&Token::Row(var)) => Tail::Error,
+            Tail::Var(var) if self.row_escapes(var, weight) => Tail::Error,
             _ if !dropped.is_empty() => Tail::Error,
             tail => tail,
         };
         Row { labels, tail }
     }
 
+    /// `effect`が、重み`weight`の束ね手から見て外へ出る`var`の地点のエフェクトか。
+    fn effect_escapes(&self, effect: EffectId, weight: u64) -> bool {
+        matches!(
+            self.effect_levels.borrow().get(&effect),
+            Some(EffectLevel::Scoped(level)) if constant_weight(*level) > weight
+        )
+    }
+
+    /// 未束縛のrow変数`var`が、重み`weight`の束ね手から見て外へ出るrigidなrow変数か。
+    fn row_escapes(&self, var: RowVar, weight: u64) -> bool {
+        let info = &self.row_vars[var.0 as usize];
+        info.rigid.is_some() && constant_weight(info.level.get()) > weight
+    }
+
+    /// 範囲を持つ定数の重み。
+    fn token_weight(&self, token: Token) -> u64 {
+        match token {
+            Token::Rigid(rigid) => constant_weight(self.rigids[rigid.0 as usize].level),
+            Token::Row(var) => constant_weight(self.row_vars[var.0 as usize].level.get()),
+            Token::Effect(effect) => match self.effect_levels.borrow().get(&effect) {
+                Some(EffectLevel::Scoped(level)) => constant_weight(*level),
+                // 外へ出るエフェクトは`effect_escapes`が`Scoped`のものだけを選ぶ。0にすると親のcapが記録の定数を
+                // 数えなくなり、後の深い束ね手が脱出を見落とすので、黙って続けない
+                _ => unreachable!("an escaping effect has a scoped level"),
+            },
+        }
+    }
+
+    /// 重み`weight`の束ね手が使える記録があるかぎり、`ty`から記録をたどる。記録の定数を`token`に渡し、たどり着いた
+    /// 代表と、渡した定数の重みの最大を返す。記録は自分の重み以下の束ね手にだけ使える。より重い束ね手は、記録が
+    /// 消した浅い定数を持ちうるからである。最大は記録の定数から求め、たどった節点のcapは使わない。capは、途中で
+    /// 止まった歩きの後には`OPEN`でありうる。
+    fn follow(&self, ty: Ty, weight: u64, mut token: impl FnMut(Token)) -> (Ty, u64) {
+        let mut ty = ty;
+        let mut floor = 0;
+        while let Some(scrub) = self.scrubs.get(&ty).filter(|scrub| scrub.weight >= weight) {
+            // 写しは鍵の節点より後に割り当てるので、たどりは終わる
+            debug_assert!(scrub.to.0 > ty.0, "a record points at a later copy");
+            for &escaped in &scrub.tokens {
+                floor = floor.max(self.token_weight(escaped));
+                token(escaped);
+            }
+            ty = self.resolve(scrub.to);
+        }
+        (ty, floor)
+    }
+
     /// `binding`の束縛を確かめる。束縛する変数が型かrowの中に現れれば`Occurs`を返す。そうでなければ、変数より深い
     /// 変数を下げ、変数より深い定数と、束ね手の探索が予算を使い切ったかを返す。
     fn check_binding(&mut self, binding: &Binding) -> Result<(Vec<Token>, bool), UnifyError> {
-        let level = match *binding {
-            Binding::Ty(var, _) => self.ty_vars[var.0 as usize].level.get(),
-            Binding::Row(var, _) => self.row_vars[var.0 as usize].level.get(),
-        };
+        let level = self.binder_level(binding);
         self.caps.resize(self.shapes.len(), UNKNOWN);
         // 走査は`&self`で表を読みながらcapを書くので、覚え書きをその間だけ表から外す
         let mut caps = std::mem::take(&mut self.caps);
@@ -626,6 +806,14 @@ impl Table<'_> {
         };
         self.caps = caps;
         result
+    }
+
+    /// 束縛する変数の深さ。
+    fn binder_level(&self, binding: &Binding) -> u32 {
+        match *binding {
+            Binding::Ty(var, _) => self.ty_vars[var.0 as usize].level.get(),
+            Binding::Row(var, _) => self.row_vars[var.0 as usize].level.get(),
+        }
     }
 
     /// 脱出を記録する。位置は今の由来から取る。単一化を呼ぶ側の位置を、呼ぶ所ごとに渡さずに済む。
@@ -1104,6 +1292,7 @@ impl Table<'_> {
         }
         self.classes.reset();
         self.settled.clear();
+        self.scrubs.clear();
         self.binds += 1;
     }
 }
