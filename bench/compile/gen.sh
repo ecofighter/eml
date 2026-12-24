@@ -8,7 +8,7 @@ set -euo pipefail
 catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup_chain cat_kind_desc cat_var_fns cat_class_methods
   cat_superclass_chain cat_guarded_arms cat_calls_in_lambda cat_let_calls cat_and_group cat_effect_ops cat_heap_sites
   cat_unused_namesakes cat_local_fns cat_tuple_wide cat_wide_fn_reads cat_wide_tuple_binds cat_infinite_far
-  cat_tuple_projections cat_open_label_calls cat_open_label_lambdas)
+  cat_tuple_projections cat_open_label_calls cat_open_label_lambdas cat_handlers_shared_state cat_handlers_unlock_chain)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -283,6 +283,30 @@ cat_open_label_lambdas)
     for (k = 0; k < n; k++) printf "    let f%d = fn u -> 0\n", k
     for (k = 0; k < n; k++) printf "    let l%d = fn u ->\n      let _ = put t\n      f%d ()\n", k, k
     print "    0\n  0\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_handlers_shared_state)
+  # N個の整数を葉にするタプルの平衡木を状態に持ち、`return`を省くN個のhandler。深さのコーパスの`handlers_shared_state`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "effect Ask where\n  ask : Unit -> Int\n\nmain : Unit -> <IO, Panic> Unit\nmain () ="
+    for (i = 0; i < n; i++) node[i] = "1"
+    for (m = n; m > 1; m = k) {
+      k = 0
+      for (i = 0; i + 1 < m; i += 2) node[k++] = "(" node[i] ", " node[i + 1] ")"
+      if (m % 2) node[k++] = node[m - 1]
+    }
+    printf "  let t = %s\n", node[0]
+    for (i = 0; i < n; i++) print "  let _ = handle ask () from t with\n    | fn ask () _ -> (1, t)"
+    print "  println \"ok\""
+  }' ;;
+cat_handlers_unlock_chain)
+  # `f{i}`が`f{i-1}`をhandleするN個の関数の鎖と、そのどれもhandleするN個のhandleを持つ`main`。深さのコーパスの
+  # `handlers_unlock_chain`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "effect Ask where\n  ask : Unit -> Int\n\nf0 : Unit -> <Ask, Panic> Int\nf0 () = ask () + 1\n"
+    for (i = 1; i < n; i++) printf "f%d : Unit -> <Ask, Panic> Int\nf%d () = (handle f%d () with\n    | fn ask () -> %d) + ask ()\n\n", i, i, i - 1, i
+    print "main : Unit -> <IO, Panic> Unit\nmain () ="
+    for (i = 0; i < n; i++) printf "  let _ = handle f%d () with\n    | fn ask () -> %d\n", i, i
+    print "  println \"ok\""
   }' ;;
 cat_tuple_wide)
   # LIRまで残るN要素のタプル。深さのコーパスの`tuple_wide_limit`と同じ

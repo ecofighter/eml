@@ -11,7 +11,7 @@ use super::known::{known_closures, wrapper};
 /// (docs/spec/core-ir.md の「`yields` の印」)。包む関数の形の関数は、値として使われる間だけ印を保つ。値はどの文脈
 /// からも呼ばれ、ABI は名前で決まるためである。handle を特殊化した後の `return` の節のように、直接呼ばれるだけに
 /// なった関数は、ほかの関数と同じく固定点で印を決める。
-fn kept_marks(program: &Program) -> FxHashSet<FnIdx> {
+pub(super) fn kept_marks(program: &Program) -> FxHashSet<FnIdx> {
     let values = value_references(program);
     let mut keep = FxHashSet::default();
     for (index, function) in program.functions.iter().enumerate() {
@@ -81,9 +81,8 @@ pub(crate) fn recompute_yields(program: &mut Program) {
     }
 }
 
-/// 付け直した後の、関数ごとの印。handlerへの特殊化は、回ごとに変わった所だけを付け直す(`handlers::Graph`)ので、
-/// debugビルドでは回ごとにそれを全体の付け直しと比べる。
-pub(super) fn fixpoint(program: &Program) -> Vec<bool> {
+/// 付け直した後の、関数ごとの印。
+fn fixpoint(program: &Program) -> Vec<bool> {
     let keep = kept_marks(program);
     let count = program.functions.len();
     let mut yields = vec![false; count];

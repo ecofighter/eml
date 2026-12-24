@@ -2731,13 +2731,15 @@ fn a_clause_copy_with_a_handle_is_not_copied_for_its_continuation() {
     assert!(shown.contains("{k}\"("), "{shown}");
 }
 
-/// 節の本体に `handle` がある handler。節の本体は展開の上限より大きいので、写しが残る。
+/// 節の本体に、特殊化しない `handle` (操作がすべて `never` のエフェクトの handle) がある handler。節の本体は展開の
+/// 上限より大きいので、写しが残る。特殊化できる `handle` なら、節は外側の handler より先に決まって `handle` を
+/// 持たなくなる (docs/spec/core-ir.md の「入れ子の handler」)。
 const HANDLE_IN_CLAUSE: &str = "\
 effect Ask where
   ask : Unit -> Int
 
 effect Tell where
-  tell : Int -> Unit
+  never tell : Int -> a
 
 sum : Int -> Int -> <Ask, Panic> Int
 sum acc n = if n <= 0 then acc else sum (acc + ask ()) (n - 1)
@@ -2747,14 +2749,12 @@ main () =
   let r = handle sum 0 3 with
     | ctl ask () k ->
       let v = k 10
-      let w = handle quiet () with | fn tell x -> ()
+      let w = handle quiet () with | ctl tell x -> x
       w + v * 1 + v * 2 + v * 3 + v * 4 + v * 5 + v * 6 + v * 7 + v * 8 + v * 9 + v * 10 + v * 11 + v * 12 + v * 13 + v * 14 + v * 15 + v * 16 + v * 17 + v * 18 + v * 19 + v * 20 + v * 21 + v * 22 + v * 23 + v * 24 + v * 25 + v * 26 + v * 27 + v * 28 + v * 29
   println (show r)
 
 quiet : Unit -> <Tell> Int
-quiet () =
-  tell 1
-  2
+quiet () = tell 1
 ";
 
 /// `con` の複製は、開いた位置より後ろの一様な引数だけを一様に保ち、結果は一様なまま写す。一様な引数の位置を開く `r` の
@@ -3294,4 +3294,206 @@ fn a_chain_as_long_as_the_budget_is_inlined_fully() {
 #[test]
 fn a_chain_one_longer_than_the_budget_keeps_one_call() {
     assert_eq!(chain_calls(MAX_INLINE_DEPTH), ["main(())"]);
+}
+
+/// 最適化の後のdumpと関数の名前。dumpに`handle`が残らないことを確かめる。
+fn handles_left(text: &str) -> (String, Vec<String>) {
+    let shown = core_text(text, Pass::Optimize);
+    assert!(!shown.contains("= handle "), "{shown}");
+    (shown, names(text, Pass::Optimize))
+}
+
+/// 本体が同じ強連結成分にあるhandleも特殊化する。本体`g`の付け直す前の印は立っていないので、経路は`f`に入らない
+/// (docs/spec/core-ir.mdの「入れ子の handler」)。
+#[test]
+fn a_handle_whose_body_shares_its_component_is_specialized() {
+    let text = "\
+effect Ask where
+  ask : Unit -> Int
+
+handled : Int -> <Panic> Int
+handled m =
+  let f n = handle g n with
+    | fn ask () -> 7
+  and g n = if n == 0 then ask () else f (n - 1)
+  f m
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (handled 3))
+";
+    let (_, names) = handles_left(text);
+    insta::assert_snapshot!(names.join("\n"), @"
+    handled$let$f
+    entry$main
+    handled$handle0{H=handled$handle0$return}
+    handled$let$g{H=handled$handle0$return}
+    ");
+}
+
+/// 節gの中のhandleは、gを節に持つhandleより先に決まる。gは`handle`を持たなくなり、すぐに再開する節として展開
+/// されるので、写し`<g>{k}`は作らない(docs/spec/core-ir.mdの「handler の節の形」)。節の本体は大きいので、融合は
+/// 展開した複製を呼び手に展開せず、名前が残る。
+#[test]
+fn a_clause_is_decided_before_its_handler() {
+    let text = "\
+effect Ask where
+  ask : Unit -> Int
+
+nested : Unit -> <Panic> Int
+nested () =
+  handle ask () + 1 with
+    | fn ask () ->
+        let v = handle ask () * 10 with
+          | fn ask () -> 4
+        v + v * 1 + v * 2 + v * 3 + v * 4 + v * 5 + v * 6 + v * 7 + v * 8 + v * 9 + v * 10 + v * 11 + v * 12 + v * 13 + v * 14 + v * 15 + v * 16 + v * 17 + v * 18 + v * 19 + v * 20 + v * 21 + v * 22 + v * 23 + v * 24 + v * 25 + v * 26 + v * 27 + v * 28 + v * 29
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (nested ()))
+";
+    let (shown, names) = handles_left(text);
+    assert!(names.iter().all(|name| !name.contains("{k}")), "{shown}");
+    insta::assert_snapshot!(names.join("\n"), @"
+    entry$main
+    nested$handle1{H=nested$handle1$return}
+    ");
+}
+
+/// 内側のhandleを特殊化すると外側のhandleが特殊化できるようになる鎖。どのhandleも、依る関数のhandleを決めた後に
+/// 1度だけ決まる。
+#[test]
+fn a_chain_of_unlocking_handles_is_specialized() {
+    let text = "\
+effect Ask where
+  ask : Unit -> Int
+
+f0 : Unit -> <Ask, Panic> Int
+f0 () = ask () + 1
+
+f1 : Unit -> <Ask, Panic> Int
+f1 () = (handle f0 () with
+    | fn ask () -> 1) + ask ()
+
+f2 : Unit -> <Ask, Panic> Int
+f2 () = (handle f1 () with
+    | fn ask () -> 2) + ask ()
+
+f3 : Unit -> <Ask, Panic> Int
+f3 () = (handle f2 () with
+    | fn ask () -> 3) + ask ()
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let _ = handle f0 () with
+    | fn ask () -> 0
+  let _ = handle f1 () with
+    | fn ask () -> 1
+  let _ = handle f2 () with
+    | fn ask () -> 2
+  let _ = handle f3 () with
+    | fn ask () -> 3
+  println \"ok\"
+";
+    let (_, names) = handles_left(text);
+    insta::assert_snapshot!(names.join("\n"), @"entry$main");
+}
+
+/// 節が、外側のhandleを持つ関数を呼ぶので、節とその関数は同じ成分にある。節の中のhandleは同じ段で特殊化し、写し
+/// `<g>{k}`は書き換えた後の節から作るので、写しにも`handle`は残らない(docs/spec/core-ir.mdの「入れ子の handler」)。
+#[test]
+fn a_clause_in_its_handlers_component_is_copied_after_its_rewrite() {
+    let text = "\
+effect Ask where
+  ask : Unit -> Int
+
+nested : Int -> <Panic> Int
+nested n =
+  handle ask () + 1 with
+    | fn ask () ->
+        if n == 0 then
+          handle ask () * 10 with
+            | fn ask () -> 4
+        else nested (n - 1)
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (nested 3))
+";
+    let (_, names) = handles_left(text);
+    insta::assert_snapshot!(names.join("\n"), @"
+    nested
+    entry$main
+    nested$handle1{H=nested$handle1$return}
+    nested$handle1$ask{k}@#8b4ff0bdbf716caa
+    ");
+}
+
+/// 特殊化したhandleの`return`の節は、それより後は直接呼ばれるだけなので、固定点で印を決める。`inner`の`return`の
+/// 節はyieldの地点を持たないので`inner`は印を失い、`inner`を末尾でなく呼ぶ外側の末尾の経路の形のhandlerも特殊化
+/// できる(docs/spec/core-ir.mdの「入れ子の handler」)。
+#[test]
+fn a_specialized_return_clause_loses_its_kept_mark() {
+    let text = "\
+effect Ask where
+  ask : Unit -> Int
+
+effect Get where
+  get : Unit -> Int
+
+inner : Unit -> <Ask, Panic> Int
+inner () =
+  handle get () + 1 with
+    | fn get () -> 41
+
+outer : Unit -> <Panic> String
+outer () =
+  handle inner () + ask () with
+    | ctl ask () k -> \"x\" ++ k 1
+    | return x -> show x
+
+main : Unit -> <IO, Panic> Unit
+main () = println (outer ())
+";
+    let (_, names) = handles_left(text);
+    insta::assert_snapshot!(names.join("\n"), @"entry$main");
+}
+
+/// 同じ成分のhandleは、どれもその成分に入ったときのコードで決める。`p`の節は`q`を呼び、`q`のhandleの本体は`p`を
+/// 呼ぶので、2つのhandleは1つの成分にある。`q`のhandleの経路は、まだhandleを持つ`p`に届くので特殊化せず、`p`の
+/// handleだけを特殊化する(docs/spec/core-ir.mdの「入れ子の handler」)。
+#[test]
+fn a_handle_whose_path_reaches_a_holder_of_its_component_stays() {
+    let text = "\
+effect Ask where
+  ask : Unit -> Int
+
+effect Get where
+  get : Unit -> Int
+
+p : Int -> <Get, Panic> Int
+p n =
+  let a = handle ask () + 1 with
+    | fn ask () -> if n <= 0 then 0 else q (n - 1)
+  a + get ()
+
+q : Int -> <Panic> Int
+q n =
+  handle get () + p n with
+    | fn get () -> 5
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (q 3))
+";
+    let shown = core_text(text, Pass::Optimize);
+    let handles: Vec<&str> = shown
+        .lines()
+        .filter(|line| line.contains("= handle "))
+        .map(|line| line.trim().split(" @").next().unwrap())
+        .collect();
+    insta::assert_snapshot!(handles.join("\n"), @"let t.2: int = handle Get((), c.1) { get: &q$handle0$get } return &q$handle0$return");
+    insta::assert_snapshot!(names(text, Pass::Optimize).join("\n"), @"
+    q
+    q$handle0
+    q$handle0$get
+    q$handle0$return
+    entry$main
+    ");
 }

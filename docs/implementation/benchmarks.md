@@ -493,6 +493,8 @@ bench/compile.sh [--only REGEX]
 | `cat_tuple_projections` | N要素の整数のタプルを1度束ね、そのN個の射影を順に足す本体。記録の行(`recorded=275`) | 2048、4096、8192 |
 | `cat_open_label_calls` | 開いたrowを持つ関数のN要素のタプルを`put`した後で、N個のローカルのラムダを呼ぶ本体 | 4096、8192、16384 |
 | `cat_open_label_lambdas` | 同じタプルを`put`してローカルのラムダを呼ぶN個のラムダを並べた本体 | 2048、4096、8192 |
+| `cat_handlers_shared_state` | N個の整数を葉にするタプルの平衡木を状態に持ち、`return`を省くN個のhandlerを並べた本体 | 2048、4096、8192 |
+| `cat_handlers_unlock_chain` | `f{i}`が`f{i-1}`をhandleするN個の関数の鎖と、そのどれもhandleするN個のhandleを並べた`main` | 512、1024、2048 |
 
 検査のIrは門にしない。`--load-only`は検査を含むので、検査の伸びはG1が見るロードの数にすでに入っている。検査の比が2.3を超えたときは、標準エラーに警告を出し、終了コードは変えない。警告が出た行は、段を閉じるときに[実装の現在地](status.md)に項目を持つ。
 

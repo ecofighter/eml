@@ -5,6 +5,7 @@
 //! 関数と合流のブロックの関数は作らない。
 
 use super::super::blocks;
+use super::touch::Touching;
 use super::{Copies, KnownFn, Shape, Table, piece, targeted};
 use crate::tail::tail_position_call;
 use crate::translate::tuple_struct;
@@ -16,9 +17,9 @@ use eml_lir::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// 複製 `f{H}` が返す値の並び。複製の元の名前と handler で決まるので、名前が同じ複製はいつも同じ形の結果を返す
-/// (docs/spec/core-ir.md の「handler の複製」)。元が基の関数なら、並びは f の結果 (Repr が `unit` でなければ) で、元が
-/// 前の回の状態を渡す形の複製なら、その複製の並びである。状態つきの handler は、それに状態を1つ足す。
+/// 複製`f{H}`が返す値の並び。複製の元の名前とhandlerで決まるので、名前が同じ複製はいつも同じ形の結果を返す
+/// (docs/spec/core-ir.mdの「handler の複製」)。元が基の関数なら、並びはfの結果(Reprが`unit`でなければ)で、元が
+/// 内側のhandlerのために作った状態を渡す形の複製なら、その複製の並びである。状態つきのhandlerは、それに状態を1つ足す。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Returned {
     pub(super) values: Vec<(Repr, Mark)>,
@@ -70,7 +71,7 @@ pub(super) fn returned(
     Returned { values }
 }
 
-/// 状態を渡す形の複製が開くか返すタプル。回の初めに、複製が借りる前の `program` に配置と形を足しておく。
+/// 状態を渡す形の複製が開くか返すタプル。成分の複製を作る前に、複製が借りる前の`program`に配置と形を足しておく。
 pub(super) struct Tuples {
     /// 大きさごとの配置。
     layouts: FxHashMap<usize, LayoutId>,
@@ -106,7 +107,7 @@ impl Tuples {
             layout: *self
                 .layouts
                 .get(&size)
-                .expect("the round adds the tuple layouts its copies use"),
+                .expect("the step adds the tuple layouts its copies use"),
             tag: TUPLE,
         }
     }
@@ -115,7 +116,7 @@ impl Tuples {
         *self
             .reprs
             .get(values)
-            .expect("the round adds the tuple reprs its copies use")
+            .expect("the step adds the tuple reprs its copies use")
     }
 }
 
@@ -124,10 +125,10 @@ pub(super) fn state_info(ret: &CoreFn) -> VarInfo {
     ret.vars[ret.params()[ret.params().len() - 1].0 as usize].clone()
 }
 
-/// 複製の呼び出し `call` の結果を受ける文。`base` は呼ぶ複製の元の並びで、`state` は状態つきの handler の状態の
-/// 引数である。返すのは、文と、元の関数の結果を束縛した変数と、次の状態である。元の結果は `value` が作る変数に
-/// 束縛し、並びが空なら束縛しない (結果は `()` である)。並びが2つ以上なら、受けたタプルを開いてから元の結果の
-/// タプルを作り直す。作り直したタプルは、そのすぐ後ろで前の回の複製のコードが開くので、融合の既知の
+/// 複製の呼び出し`call`の結果を受ける文。`base`は呼ぶ複製の元の並びで、`state`は状態つきのhandlerの状態の
+/// 引数である。返すのは、文と、元の関数の結果を束縛した変数と、次の状態である。元の結果は`value`が作る変数に
+/// 束縛し、並びが空なら束縛しない (結果は`()`である)。並びが2つ以上なら、受けたタプルを開いてから元の結果の
+/// タプルを作り直す。作り直したタプルは、そのすぐ後ろで内側のhandlerのコードが開くので、融合の既知の
 /// コンストラクタで消える。
 pub(super) fn receive(
     vars: &mut Vec<VarInfo>,
@@ -269,14 +270,14 @@ pub(super) fn resumes_fit(
     })
 }
 
-/// 複製 `f{H}` を作る。引数は f の引数、操作の節の捕獲 (操作の順)、状態つきなら状態の順にする。`return` の節は
-/// handle の地点で呼ぶので、その捕獲は受けない。受けると、末尾でない呼び出しのたびに渡し、`unr` でない捕獲を
+/// 複製`f{H}`を作る。引数はfの引数、操作の節の捕獲 (操作の順)、状態つきなら状態の順にする。`return`の節は
+/// handleの地点で呼ぶので、その捕獲は受けない。受けると、末尾でない呼び出しのたびに渡し、`unr`でない捕獲を
 /// 2か所で使うことになるためである。
 ///
-/// f のブロックを順に写す。ブロックごとに、H 宛ての `perform` の数だけ、節のエントリより後ろのブロックと、続きの
-/// ブロック C を足すので、写す前に、元のブロックが新しい並びのどこから始まるかを決めておく。状態は今の値を表す
-/// 変数で持ち回り、`jump` の行き先には状態の引数を足して今の状態を渡す。`switch` の行き先は入る辺が1本なので、
-/// `switch` の地点の状態で始まる (docs/spec/lir.md の「構造の規則」の R3)。作った複製の並びは、後の回の複製のために
+/// fのブロックを順に写す。ブロックごとに、H宛ての`perform`の数だけ、節のエントリより後ろのブロックと、続きの
+/// ブロックCを足すので、写す前に、元のブロックが新しい並びのどこから始まるかを決めておく。状態は今の値を表す
+/// 変数で持ち回り、`jump`の行き先には状態の引数を足して今の状態を渡す。`switch`の行き先は入る辺が1本なので、
+/// `switch`の地点の状態で始まる(docs/spec/lir.mdの「構造の規則」のR3)。作った複製の並びは、外側のhandlerの複製のために
 /// 表に残す。
 pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &Shape) {
     let program = copies.program;
@@ -292,7 +293,7 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
     );
     let result = own.info(copies.tuples);
     copies.table.returns.insert(index, own);
-    let touching = copies.touching.of(shape.effect);
+    let touching = Touching::new(copies.touches, shape.effect);
     let tuples = copies.tuples;
     let mut code = CoreFn {
         name: copies.name(function, shape),

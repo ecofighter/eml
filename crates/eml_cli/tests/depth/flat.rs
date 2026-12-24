@@ -921,3 +921,29 @@ pub fn handlers_shared_state(n: usize) -> Source {
 pub fn handlers_shared_state_err(n: usize) -> Source {
     shared_state(n, true)
 }
+
+/// `f{i}`が`f{i-1}`をhandleする`n`個の関数の鎖と、そのどれもhandleする`n`個のhandleを持つ`main`。`main`の`i`番目の
+/// handleは、`f{i}`の中のhandleを特殊化した後でだけ特殊化できる。
+pub fn handlers_unlock_chain(n: usize) -> Source {
+    let mut text = String::from(
+        "effect Ask where\n  ask : Unit -> Int\n\nf0 : Unit -> <Ask, Panic> Int\nf0 () = ask () + 1\n\n",
+    );
+    for i in 1..n {
+        writeln!(
+            text,
+            "f{i} : Unit -> <Ask, Panic> Int\nf{i} () = (handle f{} () with\n    | fn ask () -> {i}) + ask ()\n",
+            i - 1
+        )
+        .unwrap();
+    }
+    text.push_str("main : Unit -> <IO, Panic> Unit\nmain () =\n");
+    for i in 0..n {
+        writeln!(
+            text,
+            "  let _ = handle f{i} () with\n    | fn ask () -> {i}"
+        )
+        .unwrap();
+    }
+    text.push_str("  println \"ok\"\n");
+    program(text)
+}

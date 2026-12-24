@@ -9,33 +9,36 @@
 //!   再開する節なら節の本体をその場に展開した形にする。それ以外の節なら、節の写し`<g>{k}`をその地点の継続の関数に
 //!   ついて複製したものを末尾で呼ぶ形にし、`never`の操作なら、後ろを捨てて節の関数を末尾で呼ぶ形にする
 //!
-//! 入れ子のhandlerは内側から、回を重ねて特殊化する (`handlers`)。複製と継続の関数は、その回の初めのコードから
-//! 作る。そのコードは名前ごとに決まっているので、どのhandleを特殊化するかも、複製のコードも、handleを含む関数と
-//! 経路の関数のコードだけで決まる (docs/spec/lir.mdの「追記」)。
+//! 入れ子のhandlerは内側から特殊化する。関数の依存の強連結成分を、依る先の成分から順に1度ずつ扱い、どのhandleも
+//! 1度だけ決める (`handlers`)。複製と継続の関数は、もう書き換わらないコードから作る。そのコードは名前ごとに決まって
+//! いるので、どのhandleを特殊化するかも、複製のコードも、handleを含む関数とそれが依る関数のコードだけで決まる
+//! (docs/spec/lir.mdの「追記」)。
 
-mod graph;
 mod passing;
 mod piece;
+mod settle;
+#[cfg(test)]
+mod tests;
 mod touch;
 
 use std::collections::BTreeSet;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::blocks;
 use super::fuse::shallow;
-use super::known::{Callee, Wrapper, known_closures, wrapper};
+use super::known::{Callee, KnownClosure, Wrapper, known_closures, wrapper};
 use super::specialize::limited;
 use super::yields;
 use crate::liveness::{join_live, live_before_term, step_back};
+use crate::scc::components;
 use crate::tail::tail_position_call;
 use crate::{Call, CoreFn, Program, Rhs, Stmt, StmtKind, Term, TermKind};
 use eml_extern::CFunction;
 use eml_lir::{Atom, BlockId, FnIdx, Mark, OperationInfo, Repr, VarId, VarInfo, push_var};
 
-use graph::Graph;
 use passing::{Returned, Tuples};
-use touch::{Touch, Touching, Whole};
+use touch::{Touched, Touching};
 
 /// `let x = handle …` の文で、本体が既知の閉包か関数の値であるもの。
 #[derive(Debug, Clone, Copy)]
@@ -234,29 +237,31 @@ impl Shape {
 /// handle を特殊化する。handle を含む関数はその場で書き換え、複製と継続の関数は後ろに足す。`translated` は、
 /// `yields` の印を付け直す前の、関数ごとの印である (`path`)。作った関数には、もとの関数の印を足していく。
 ///
-/// 経路はどの`handle`も断るので、入れ子のhandlerは内側から特殊化される。1回ごとに、その回の初めのコードから
-/// 特殊化できるhandleをすべて特殊化し、印を付け直してから次の回に進む。内側のhandleが複製の呼び出しに変わると、
-/// 外側のhandlerの経路はその複製を通ってたどれるようになる。変わるhandleがなくなったら止める
-/// (docs/spec/core-ir.mdの「handler への特殊化」)。印の付け直しと次の回で見直すhandleは、その回が変えた関数から
-/// 呼ぶ側へたどって届く所に限る(`Graph::settle`)。返すのは、末尾の経路の形の複製ごとの一族(`Table::families`)で
-/// ある。
+/// 経路はどの`handle`も断るので、入れ子のhandlerは内側から特殊化する。関数は、直接呼ぶ関数と、各handleの本体、節、
+/// `return`の節に依る。パスに入るときのプログラムでこの依存の強連結成分を求め、依る先の成分から順に、成分ごとに1度
+/// だけ印とHに触れるかを落ち着かせ(`settle`)、handleを決めて書き換える(`step`)。書き換えた後は、成分と作った関数と、
+/// 特殊化したhandleの節と`return`の節を、もう一度落ち着かせる。それより後は、どの関数も書き換えず、印も求め直さない
+/// (docs/spec/core-ir.mdの「入れ子の handler」)。返すのは、末尾の経路の形の複製ごとの一族(`Table::families`)である。
+///
+/// 手間は、成分ごとに、その関数と作った関数のコードの大きさに、Hに触れるかの集合の幅(エフェクトの数)を掛けたもので
+/// ある。handleを含む関数は1度だけ歩いて書き換え、どの地点も1度だけ決める。長い経路を共有する地点がそれぞれその
+/// 経路をたどることだけが、地点の数と経路の長さの積になる。
 pub(crate) fn handlers(program: &mut Program, translated: &mut Vec<bool>) -> Vec<Vec<FnIdx>> {
     let mut table = Table::default();
-    let (mut graph, mut candidates) = Graph::new(program);
-    // debugビルドは、変わった所だけの付け直しを全体の付け直しと比べる。始めの関数が`EXACT_BELOW`より少ない
-    // プログラムでは、どの回でも比べる。それより大きなプログラムでは、1、2、4、8…回目と最後の回で比べる。
-    // 確かめの手間は回ごとにプログラムの大きさに比例するので、すべての回で比べると、回の数と大きさの積になる
-    let exact = program.functions.len() < EXACT_BELOW;
-    let mut number = 1usize;
-    let checked = |number: usize| cfg!(debug_assertions) && (exact || number.is_power_of_two());
-    while let Some(changed) = round(
-        program,
-        translated,
-        &mut table,
-        &graph,
-        &candidates,
-        checked(number),
-    ) {
+    let mut kept = yields::kept_marks(program);
+    let mut touches = vec![Touched::default(); program.functions.len()];
+    for component in components(&settle::dependencies(program)) {
+        let mut members: Vec<FnIdx> = component
+            .into_iter()
+            .map(|index| FnIdx(index as u32))
+            .collect();
+        members.sort_unstable_by_key(|function| function.0);
+        settle::settle(program, &kept, &mut touches, &members);
+        let count = program.functions.len();
+        let specialized = step(program, translated, &mut table, &touches, &members);
+        if specialized.is_empty() {
+            continue;
+        }
         let inherited: Vec<bool> = table
             .sources
             .drain(..)
@@ -264,58 +269,51 @@ pub(crate) fn handlers(program: &mut Program, translated: &mut Vec<bool>) -> Vec
             .collect();
         translated.extend(inherited);
         debug_assert_eq!(translated.len(), program.functions.len());
-        candidates = graph.settle(program, &changed);
-        // 回で変えた所だけの付け直しは、全体の付け直しと同じ印を出す。Hに触れるかは次の回の初めに比べる(`Touch::new`)
-        debug_assert!(
-            !checked(number) || settled(program),
-            "the marks of a round differ from a whole recompute"
-        );
-        number += 1;
+        touches.resize(program.functions.len(), Touched::default());
+        // 特殊化したhandleの節と`return`の節は、これより後は直接呼ばれるだけなので、ほかの関数と同じく固定点で印を
+        // 決める。作った関数は包む関数の形にならない。`internal`なのは`k`として渡す継続の関数だけで、どれも直接の
+        // 呼び出しの結果を返して終わるためである。そのため、印を保つ関数はパスの中で減るだけである
+        // (docs/spec/core-ir.mdの「入れ子の handler」)
+        let mut settled = members;
+        for handler in &specialized {
+            for clause in &handler.clauses {
+                kept.remove(&clause.function);
+                settled.push(clause.function);
+            }
+        }
+        for index in count..program.functions.len() {
+            let function = FnIdx(index as u32);
+            debug_assert!(
+                wrapper(program.function(function)).is_none(),
+                "a function the pass created has the wrapper shape"
+            );
+            settled.push(function);
+        }
+        settled.sort_unstable_by_key(|function| function.0);
+        settled.dedup();
+        settle::settle(program, &kept, &mut touches, &settled);
     }
-    // 最後の印は、どの大きさでも全体の付け直しと比べる。最後の回は特殊化するhandleがなかった回で、その初めの
-    // Hに触れるかを比べていなければ、ここで比べる
+    // 成分ごとに求めたHに触れるかは、終わりのプログラム全体から求め直した値と同じである。印は比べない。付け直しの
+    // 固定点は今の印で抑えられるので、低すぎる印を見つけられないためである
     debug_assert!(
-        settled(program),
-        "the marks of the rounds differ from a whole recompute"
+        touches == touch::whole(program),
+        "the touching of the pass differs from a whole recompute"
     );
-    if cfg!(debug_assertions) && !checked(number) {
-        let mut touch = Touch::new(&graph, Some(Whole::new(program)));
-        debug_assert!(
-            graph
-                .holders()
-                .flat_map(|owner| sites(program, owner))
-                .all(|site| eligible(program, translated, site, &mut touch).is_none()),
-            "a handle is left that can be specialized"
-        );
-    }
     table.families
 }
 
-/// debugビルドが、どの回でも全体の付け直しと比べるプログラムの、始めの関数の数の上限(`handlers`)。UIテストと
-/// handlerのコーパスの最も大きなもの(`var_use_mix`の253で764個)は下に入り、回が253ある`depth::var_block`
-/// (1,015個)は上に出る。すべての回で比べると、それはdevで10秒かかる。
-const EXACT_BELOW: usize = 1_000;
-
-/// 今の印が、全体の付け直しの印と同じか。
-fn settled(program: &Program) -> bool {
-    yields::fixpoint(program)
-        .into_iter()
-        .zip(&program.functions)
-        .all(|(yields, function)| yields == function.yields)
-}
-
-/// 回をまたいで持つ複製の表。同じ鍵の複製は一度だけ作る。経路の関数は `handle` を持たないので、後の回で書き換え
-/// られることはなく、前の回に作った複製はそのまま使える。
+/// 成分をまたいで持つ複製の表。同じ鍵の複製は一度だけ作る。経路の関数は `handle` を持たないので書き換えられる
+/// ことはなく、前の成分で作った複製はそのまま使える。
 #[derive(Default)]
 struct Table {
     /// 経路の関数と `return` の節の関数ごとの複製 `f{H}`。
     copies: FxHashMap<(FnIdx, FnIdx), FnIdx>,
     /// 節の関数ごとの、`k` を閉包で受ける写し `<g>{k}`。
     clause_copies: FxHashMap<FnIdx, FnIdx>,
-    /// この回に作った関数ごとの、もとの関数。番号を取った順に並ぶ。`f{H}`、`$hN`、`$hjJ` は f から、`<g>{k}` は g
+    /// その成分で作った関数ごとの、もとの関数。番号を取った順に並ぶ。`f{H}`、`$hN`、`$hjJ` は f から、`<g>{k}` は g
     /// から作る。
     sources: Vec<FnIdx>,
-    /// 状態を渡す形の複製ごとの、返す値の並び。後の回の複製の並びは、元の複製の並びから決まる。
+    /// 状態を渡す形の複製ごとの、返す値の並び。外側のhandlerの複製の並びは、内側の複製の並びから決まる。
     returns: FxHashMap<FnIdx, Returned>,
     /// 末尾の経路の形の複製ごとの一族。複製 `f{H}` と、それを作るときに作った継続の関数 `f{H}$hN`、合流のブロックの
     /// 関数 `f{H}$hjJ`、節の写しの複製 `<g>{k}{…}` である。どれも `f{H}` の名前で決まるので、一族も名前で決まる。
@@ -323,35 +321,24 @@ struct Table {
     families: Vec<Vec<FnIdx>>,
 }
 
-/// 1回分の特殊化。返すのは、書き換えた関数と足した関数である。その回の初めのコードで特殊化できるhandleがなければ、
-/// 何も変えずに`None`を返す。`graph`は、その回の初めのコードの表である。見直すのは`candidates`(番号の順)の中の
-/// `handle`だけで、ほかの`handle`は前の回と判断が変わらない(`Graph::settle`)。
-fn round(
+/// 成分`members`(番号の順)のhandleを決め、特殊化してよいものを特殊化する。返すのは特殊化したhandleである。判断は
+/// どれも、書き換える前のコードと、`settle`が落ち着かせた印とHに触れるかで行う。複製と継続の関数は番号を先に取り、
+/// handleを含む関数を書き換えてから組む。節gがそのhandlerと同じ成分にあっても、写し`<g>{k}`を、g自身のhandleを
+/// 決めた後のgから作るためである(docs/spec/core-ir.mdの「入れ子の handler」)。
+fn step(
     program: &mut Program,
     translated: &[bool],
     table: &mut Table,
-    graph: &Graph,
-    candidates: &[FnIdx],
-    checked: bool,
-) -> Option<Vec<FnIdx>> {
-    let count = program.functions.len();
-    // エフェクトごとの、H に触れる関数。その回の初めのコードで決める
-    let mut touch = Touch::new(graph, checked.then(|| Whole::new(program)));
-    let handlers: Vec<Handler> = candidates
+    touches: &[Touched],
+    members: &[FnIdx],
+) -> Vec<Handler> {
+    let handlers: Vec<Handler> = members
         .iter()
-        .flat_map(|&owner| sites(program, owner))
-        .filter_map(|site| eligible(program, translated, site, &mut touch))
+        .filter(|&&owner| handles(program.function(owner)))
+        .flat_map(|&owner| specializable(program, translated, owner, touches))
         .collect();
-    debug_assert!(
-        graph
-            .holders()
-            .filter(|owner| candidates.binary_search_by_key(&owner.0, |c| c.0).is_err())
-            .flat_map(|owner| sites(program, owner))
-            .all(|site| eligible(program, translated, site, &mut touch).is_none()),
-        "a handle outside the candidates can be specialized"
-    );
     if handlers.is_empty() {
-        return None;
+        return handlers;
     }
     // タプルの配置と形は、複製が `program` を借りる前に足しておく。状態を渡す形の handler の経路の関数ごとに、元の
     // 並びと、状態つきなら状態を足した並びを使う
@@ -384,7 +371,7 @@ fn round(
         table,
         created: Vec::new(),
         pending: Vec::new(),
-        touching: &touch,
+        touches,
         tuples: &tuples,
         family: Vec::new(),
     };
@@ -405,12 +392,11 @@ fn round(
             copies.copy(handler.body.function, &shape)
         })
         .collect();
-    while let Some((index, function, shape)) = copies.pending.pop() {
-        copies.build(index, function, &shape);
-    }
-    let created = std::mem::take(&mut copies.created);
-    // 状態を渡す形の地点は文が増えるので、関数ごとに後ろの地点から置き換え、前の地点の位置を保つ
-    let mut rewrites: Vec<(Site, Vec<Stmt>)> = handlers
+    // 番号だけを取り、作る関数はhandleを含む関数を書き換えた後で組む(`step`の注)
+    let Copies {
+        created, pending, ..
+    } = copies;
+    let mut rewrites: Vec<Rewritten> = handlers
         .iter()
         .zip(calls)
         .map(|(handler, copy)| {
@@ -421,37 +407,83 @@ fn round(
                 .into_iter()
                 .map(|kind| Stmt::new(at, kind))
                 .collect();
-            (site, stmts)
+            Rewritten {
+                site,
+                stmts,
+                closures: &handler.closures,
+            }
         })
         .collect();
-    rewrites.sort_by_key(|(site, _)| std::cmp::Reverse((site.owner.0, site.block.0, site.stmt)));
-    for (site, stmts) in rewrites {
-        let owner = &mut program.functions[site.owner.0 as usize];
-        owner.blocks[site.block.0 as usize]
-            .stmts
-            .splice(site.stmt..=site.stmt, stmts);
+    rewrites.sort_by_key(|rewritten| {
+        let site = rewritten.site;
+        (site.owner.0, site.block.0, site.stmt)
+    });
+    for group in rewrites.chunk_by_mut(|a, b| a.site.owner == b.site.owner) {
+        let owner = group[0].site.owner;
+        replace_sites(&mut program.functions[owner.0 as usize], group);
     }
-    for handler in &handlers {
-        let owner = &mut program.functions[handler.site.owner.0 as usize];
-        for block in &mut owner.blocks {
-            block.stmts.retain(|stmt| match &stmt.kind {
-                StmtKind::Let {
-                    var,
-                    rhs: Rhs::MakeClosure(..),
-                } => !handler.closures.contains(var),
-                _ => true,
-            });
-        }
+    let mut copies = Copies {
+        program,
+        table,
+        created,
+        pending,
+        touches,
+        tuples: &tuples,
+        family: Vec::new(),
+    };
+    while let Some((index, function, shape)) = copies.pending.pop() {
+        copies.build(index, function, &shape);
     }
+    let created = copies.created;
     program.functions.extend(
         created
             .into_iter()
             .map(|function| function.expect("every reserved copy is built")),
     );
-    let mut changed: Vec<FnIdx> = handlers.iter().map(|handler| handler.site.owner).collect();
-    changed.dedup();
-    changed.extend((count..program.functions.len()).map(|index| FnIdx(index as u32)));
-    Some(changed)
+    handlers
+}
+
+/// handleの地点を置き換える文と、そのhandleのためだけに作られた`closure`の変数(`Handler::closures`)。
+struct Rewritten<'a> {
+    site: Site,
+    stmts: Vec<Stmt>,
+    closures: &'a [VarId],
+}
+
+/// 1つの関数の地点を代わりの文に替え、地点のhandleのためだけに作られた`closure`の文を消す。`sites`はその関数の
+/// 地点で、ブロックと文の順に並ぶ。どのブロックも1度だけ作り直す。地点ごとにブロックへつなぎ、handlerごとにすべての
+/// ブロックから閉包を消すと、1つの関数がn個のhandleを持つとき、nの2乗の手間になるためである。代わりの文も消す
+/// 対象から外さないので、結果は、地点を1つずつつないでから閉包を消すのと同じになる。
+fn replace_sites(function: &mut CoreFn, sites: &mut [Rewritten]) {
+    let closures: FxHashSet<VarId> = sites
+        .iter()
+        .flat_map(|rewritten| rewritten.closures.iter().copied())
+        .collect();
+    let unused = |stmt: &Stmt| {
+        matches!(&stmt.kind, StmtKind::Let {
+            var,
+            rhs: Rhs::MakeClosure(..),
+        } if closures.contains(var))
+    };
+    let mut sites = sites.iter_mut().peekable();
+    for (index, block) in function.blocks.iter_mut().enumerate() {
+        let old = std::mem::take(&mut block.stmts);
+        block.stmts.reserve(old.len());
+        for (at, stmt) in old.into_iter().enumerate() {
+            match sites.next_if(|rewritten| {
+                rewritten.site.block.0 as usize == index && rewritten.site.stmt == at
+            }) {
+                Some(rewritten) => block.stmts.extend(
+                    std::mem::take(&mut rewritten.stmts)
+                        .into_iter()
+                        .filter(|stmt| !unused(stmt)),
+                ),
+                None if unused(&stmt) => {}
+                None => block.stmts.push(stmt),
+            }
+        }
+    }
+    debug_assert!(sites.next().is_none(), "every site is in the function");
 }
 
 /// handle の地点 `let x = handle …` を置き換える文。末尾の経路の形では、本体の複製の結果がそのまま x になる。
@@ -521,41 +553,77 @@ fn site_stmts(
     stmts
 }
 
-/// 関数の中の、本体が既知の handle。
-fn sites(program: &Program, owner: FnIdx) -> Vec<Site> {
-    let function = program.function(owner);
-    let known = known_closures(function);
-    let mut sites = Vec::new();
-    for (index, block) in function.blocks.iter().enumerate() {
-        for (stmt, statement) in block.stmts.iter().enumerate() {
-            if let StmtKind::Let {
-                var: _,
-                rhs:
-                    Rhs::Call {
-                        call: Call::Handle { body, .. },
-                        mask: _,
-                    },
-            } = &statement.kind
-                && (matches!(body, Atom::Fn(_))
-                    || matches!(body, Atom::Var(var) if known.contains_key(var)))
-            {
-                sites.push(Site {
-                    owner,
-                    block: BlockId(index as u32),
-                    stmt,
-                });
+/// handleを含む関数の、`eligible`が読む事実。関数を1度だけ歩いて集め、その関数のどの地点の判断にも使う。地点ごとに
+/// 関数全体を調べ直すと、1つの関数がn個のhandleを持つとき、nの2乗の手間になるためである。
+struct Holder {
+    /// 本体が既知のhandle。ブロックと文の順に並ぶ。
+    sites: Vec<Site>,
+    /// `known_closures`の閉包。
+    known: FxHashMap<VarId, KnownClosure>,
+    /// 変数ごとの、文と終端での出現の数。
+    uses: FxHashMap<VarId, usize>,
+}
+
+impl Holder {
+    fn of(program: &Program, owner: FnIdx) -> Holder {
+        let function = program.function(owner);
+        let known = known_closures(function);
+        let mut uses: FxHashMap<VarId, usize> = FxHashMap::default();
+        let mut count = |atom: Atom| {
+            if let Atom::Var(var) = atom {
+                *uses.entry(var).or_default() += 1;
             }
+        };
+        let mut sites = Vec::new();
+        for (index, block) in function.blocks.iter().enumerate() {
+            for (stmt, statement) in block.stmts.iter().enumerate() {
+                statement.kind.for_each_atom(&mut count);
+                if let StmtKind::Let {
+                    var: _,
+                    rhs:
+                        Rhs::Call {
+                            call: Call::Handle { body, .. },
+                            mask: _,
+                        },
+                } = &statement.kind
+                    && (matches!(body, Atom::Fn(_))
+                        || matches!(body, Atom::Var(var) if known.contains_key(var)))
+                {
+                    sites.push(Site {
+                        owner,
+                        block: BlockId(index as u32),
+                        stmt,
+                    });
+                }
+            }
+            block.term.kind.for_each_atom(&mut count);
         }
+        Holder { sites, known, uses }
     }
-    sites
+}
+
+/// 関数`owner`の中の、特殊化してよいhandle。地点の順に並ぶ。
+fn specializable(
+    program: &Program,
+    translated: &[bool],
+    owner: FnIdx,
+    touches: &[Touched],
+) -> Vec<Handler> {
+    let holder = Holder::of(program, owner);
+    holder
+        .sites
+        .iter()
+        .filter_map(|&site| eligible(program, translated, &holder, site, touches))
+        .collect()
 }
 
 /// `site` の handle を特殊化してよいなら、その中身。判断は handle を含む関数と経路の関数のコードだけで決まる。
 fn eligible(
     program: &Program,
     translated: &[bool],
+    holder: &Holder,
     site: Site,
-    touch: &mut Touch,
+    touches: &[Touched],
 ) -> Option<Handler> {
     let owner = program.function(site.owner);
     let StmtKind::Let {
@@ -579,20 +647,7 @@ fn eligible(
     if !mask.is_empty() {
         return None;
     }
-    let known = known_closures(owner);
-    let mut uses: FxHashMap<VarId, usize> = FxHashMap::default();
-    for block in &owner.blocks {
-        let mut count = |atom: Atom| {
-            if let Atom::Var(var) = atom {
-                *uses.entry(var).or_default() += 1;
-            }
-        };
-        block
-            .stmts
-            .iter()
-            .for_each(|stmt| stmt.kind.for_each_atom(&mut count));
-        block.term.kind.for_each_atom(&mut count);
-    }
+    let Holder { known, uses, .. } = holder;
     // 捕獲を複製の引数に開くので、閉包をほかの所でも使うと、`unr` でない捕獲を2か所で消費することになる
     let mut closures = Vec::new();
     let mut resolve = |atom: Atom| match atom {
@@ -661,10 +716,7 @@ fn eligible(
     } else {
         Form::Tail
     };
-    let touching = (form == Form::Passing).then(|| {
-        touch.prepare(*effect);
-        touch.of(*effect)
-    });
+    let touching = (form == Form::Passing).then(|| Touching::new(touches, *effect));
     let path = path(program, translated, body.function, *effect, form, touching)?;
     if !performs_fit(program, &path, *effect, operations, &forms) {
         return None;
@@ -833,15 +885,16 @@ fn targeted(function: &CoreFn, effect: u32) -> impl Iterator<Item = (BlockId, us
         })
 }
 
-/// 1回分の複製の作り手。複製と継続の関数は、作る前に番号を取っておき、その回の書き換える前のプログラムから作る。
+/// 1つの成分の複製の作り手。複製と継続の関数は、作る前に番号を取っておき、handleを含む関数を書き換えた後の
+/// プログラムから作る(`step`)。
 struct Copies<'a> {
     program: &'a Program,
     table: &'a mut Table,
     /// `program.functions` の後ろに足す関数。番号を取った順に並ぶ。
     created: Vec<Option<CoreFn>>,
     pending: Vec<(FnIdx, FnIdx, Shape)>,
-    /// エフェクトごとの、Hに触れる関数(`touch::Touch`)。状態を渡す形のhandlerのエフェクトの分がある。
-    touching: &'a Touch<'a>,
+    /// 関数ごとの、触れるエフェクト(`settle::settle`)。
+    touches: &'a [Touched],
     /// 状態を渡す形の複製が使うタプルの配置 (`Program::tuple_layout`)。
     tuples: &'a Tuples,
     /// 作っている末尾の経路の形の複製の一族。
