@@ -10,6 +10,7 @@ use eml_hir::{
     Segment, Stmt as HirStmt, ValueItem, VarId as HirVar,
 };
 use eml_types::{FieldTarget, IndexTarget, TypeId, TypeKind, VarClass};
+use rustc_hash::FxHashMap;
 
 use crate::builder::FnBuilder;
 use crate::{Call, Rhs, StmtKind, TermKind};
@@ -20,7 +21,7 @@ use eml_lir::{Atom, Ctor, Fields, FnIdx, Mark, MaskItem, Prim, Repr, TUPLE, VarI
 use super::instances::wrapper_name;
 use super::pattern::{Known, destructures};
 use super::program::{ProgramBuilder, VarOp, perform_call, var_perform_call, wrapper_base};
-use super::types::split_arrows;
+use super::types::{skip_arrows, split_arrows};
 use super::{ContinuationForm, Exit, FnLowering, Param};
 
 /// リストのリテラルが、要素を変数に持ったまま組む、数える要素の数の上限 (docs/spec/core-ir.mdの「変換の規則」)。
@@ -451,12 +452,12 @@ impl FnLowering<'_> {
         if rest.is_empty() {
             return self.saturated(id, callee, args, ty);
         }
-        let (_, function_ty) = split_arrows(self.ctx.store, callee_ty, arity);
+        let function_ty = skip_arrows(self.ctx.store, callee_ty, arity);
         let function = self.saturated(id, callee, args, function_ty);
-        self.apply(id, callee_ty, function, arity, rest, ty)
+        self.apply(id, function_ty, function, arity, rest, ty)
     }
 
-    /// `function` に、呼び出し `id` の矢印 `first` からの引数 `args` を渡す。`ty` は最後の `apply` の結果の型である。
+    /// 型が`function_ty`の`function`に、呼び出し`id`の矢印`first`からの引数`args`を渡す。`ty`は最後の`apply`の結果の型である。
     /// `mask` は1回の Core IR の呼び出し全体に効くので、矢印ごとの `mask` が変わる境目で `apply` を分ける。違う `mask`
     /// の矢印を1つにまとめると、片方の矢印に余計な `mask` が効くためである (docs/spec/core-ir.md)。yield しうる矢印の
     /// 後でも分ける。実行時の `apply` は引数を分けて順に呼ぶので、途中の矢印で yield すると、残りの引数を渡す処理が
@@ -466,13 +467,14 @@ impl FnLowering<'_> {
     fn apply(
         &mut self,
         id: ExprId,
-        callee_ty: TypeId,
+        function_ty: TypeId,
         mut function: Atom,
         first: usize,
         args: Vec<Atom>,
         ty: TypeId,
     ) -> Atom {
         let last = first + args.len();
+        let mut rest = function_ty;
         let arrows: Vec<(Vec<MaskItem>, bool)> = (first..last)
             .map(|arrow| (self.mask(id, arrow), self.arrow_yields(id, arrow)))
             .collect();
@@ -482,7 +484,7 @@ impl FnLowering<'_> {
             let yields = run.iter().any(|&(_, yields)| yields);
             end += run.len();
             let part: Vec<Atom> = args.by_ref().take(run.len()).collect();
-            let (_, rest) = split_arrows(self.ctx.store, callee_ty, end);
+            rest = skip_arrows(self.ctx.store, rest, run.len());
             let part_ty = if end == last { ty } else { rest };
             let rhs = masked_call(
                 Call::Apply {
@@ -653,8 +655,16 @@ impl FnLowering<'_> {
         let callee_ty = self.ty(callee);
         let steps = eml_hir::call_steps(body, id);
         let mut atoms: Vec<Option<Atom>> = vec![None; args.len()];
-        // 前のまとまりの結果か、評価した呼ばれる式。既知の呼ばれる式は評価せず、最初のまとまりで直接呼ぶ
+        // 評価する部分式から引数の位置を引く表。引数ごとに列を探すと、長い呼び出しで引数の数の2乗になる
+        let positions: FxHashMap<ExprId, usize> = args
+            .iter()
+            .enumerate()
+            .map(|(position, &arg)| (arg, position))
+            .collect();
+        // 前のまとまりの結果か、評価した呼ばれる式。既知の呼ばれる式は評価せず、最初のまとまりで直接呼ぶ。
+        // `function_ty`はその型で、まだ当てていない矢印から始まる
         let mut function: Option<Atom> = None;
+        let mut function_ty = callee_ty;
         let mut applied = 0;
         let mut index = 0;
         while index < steps.len() {
@@ -666,10 +676,7 @@ impl FnLowering<'_> {
                     index += 1;
                 }
                 EvalStep::Eval(expr) => {
-                    let position = args
-                        .iter()
-                        .position(|&arg| arg == expr)
-                        .expect("an evaluated part is the callee or an argument");
+                    let position = positions[&expr];
                     atoms[position] = Some(self.atom(expr));
                     index += 1;
                 }
@@ -689,13 +696,14 @@ impl FnLowering<'_> {
                     let group_ty = if applied == args.len() {
                         ty
                     } else {
-                        split_arrows(self.ctx.store, callee_ty, applied).1
+                        skip_arrows(self.ctx.store, function_ty, group.len())
                     };
                     let result = match function {
                         None => self.call_head(id, callee, callee_ty, group, group_ty),
-                        Some(value) => self.apply(id, callee_ty, value, first, group, group_ty),
+                        Some(value) => self.apply(id, function_ty, value, first, group, group_ty),
                     };
                     function = Some(result);
+                    function_ty = group_ty;
                 }
             }
         }

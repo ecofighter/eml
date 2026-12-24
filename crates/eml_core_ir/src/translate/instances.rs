@@ -694,7 +694,9 @@ impl Collector<'_> {
     /// 関数の instance ごとに、参照の型と呼ばれる instance の型、`perform` の型と操作の宣言の型、節の型と操作の宣言の
     /// 型を比べ、`unr` と `lin` が食い違わないことを確かめる。この食い違いを最初に拒むのは V2
     /// (docs/spec/lir.md の「Kind の印の検査」) なので、それより前に書き出しか評価が誤れば気づけない。そのため debug
-    /// ビルドで確かめる (docs/spec/core-ir.md の「食い違いがないことの検査」)。
+    /// ビルドで確かめる (docs/spec/core-ir.md の「食い違いがないことの検査」)。比べる型の組は1つの`proven`の
+    /// 集合に覚える。参照と呼ばれる側の型は同じ表の深い型を共有するので、比べるたびにたどり直すと、型の深さと参照の
+    /// 数の積の手間になる。
     fn check_linearity(&mut self) {
         let Collector {
             hir,
@@ -704,6 +706,7 @@ impl Collector<'_> {
             ..
         } = self;
         let (hir, typed) = (*hir, *typed);
+        let mut proven = FxHashSet::default();
         for found in list.iter() {
             let Found::Function(found) = found else {
                 continue;
@@ -733,7 +736,7 @@ impl Collector<'_> {
                 // 参照の一番外側の矢印は参照ごとの変数で、`once` の位置に置けばシグネチャの `Unr` と食い違うので比べない
                 // (docs/spec/types.md の「値を読む式の矢印の線形性」)
                 assert!(
-                    store.lin_compatible_inner(types.exprs[expr], callee.signature),
+                    store.lin_compatible_inner(types.exprs[expr], callee.signature, &mut proven),
                     "internal error: in {}, a reference of type `{}` meets unr with lin in its callee `{}` at `{}`",
                     instance(store),
                     store.display_linear(types.exprs[expr], &NamesView::canonical(&hir.names)),
@@ -748,7 +751,7 @@ impl Collector<'_> {
                 let mut subst = typed.substitution(instantiation.decl, &instantiation.args, store);
                 let declared = store.substitute(typed.decls[&instantiation.decl].ty, &mut subst);
                 assert!(
-                    store.lin_compatible_inner(types.exprs[expr], declared),
+                    store.lin_compatible_inner(types.exprs[expr], declared, &mut proven),
                     "internal error: in {}, a reference of type `{}` meets unr with lin in operation `{}` at `{}`",
                     instance(store),
                     store.display_linear(types.exprs[expr], &NamesView::canonical(&hir.names)),
@@ -782,7 +785,7 @@ impl Collector<'_> {
                     }
                     for (clause_ty, declared_ty) in pairs {
                         assert!(
-                            store.lin_compatible(clause_ty, declared_ty),
+                            store.lin_compatible_with(clause_ty, declared_ty, &mut proven),
                             "internal error: in {}, a clause of `{}` takes `{}`, which meets unr with lin in the declared `{}`",
                             instance(store),
                             hir[clause.op].name,

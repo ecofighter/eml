@@ -110,6 +110,17 @@ pub(super) fn split_arrows(types: &TypeStore, ty: TypeId, count: usize) -> (Vec<
     (params, ty)
 }
 
+/// 関数型の先頭の`count`個の矢印を飛ばした残りの型。引数の列を区切りごとに渡す所は、前の区切りの残りから飛ばすので、
+/// 矢印を合わせて1回ずつしか歩かない。
+pub(super) fn skip_arrows(types: &TypeStore, ty: TypeId, count: usize) -> TypeId {
+    (0..count).fold(ty, |ty, _| {
+        let TypeKind::Fn { ret, .. } = types.kind(ty) else {
+            unreachable!("the type checker matched parameters with arrows");
+        };
+        *ret
+    })
+}
+
 /// 構造体にしうる値の形。タプルか、コンストラクタが1つでフィールドを持ち、再帰の組に入らない `data` である。
 #[derive(Clone, Copy)]
 pub(super) enum Composite {

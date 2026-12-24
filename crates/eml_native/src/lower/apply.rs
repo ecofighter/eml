@@ -7,8 +7,8 @@ use cranelift_codegen::ir::{Block, InstBuilder, Signature, TrapCode, Value, type
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::{FuncId, Module};
 use eml_lir::{
-    Atom, BlockId, Call, FnIdx, LayoutCtor, LirFn, Mark, OpRet, Program, Repr, Rhs, StmtKind,
-    TermKind, VarId,
+    Atom, BlockId, Call, FnIdx, LayoutCtor, LirFn, MAX_PARAMS, Mark, OpRet, Program, Repr, Rhs,
+    StmtKind, TermKind, VarId,
 };
 use eml_runtime::Kind;
 use eml_runtime::image::CODE_OF_TAG;
@@ -505,8 +505,9 @@ impl<M: Module> FnLower<'_, '_, M> {
     }
 
     /// 末尾でない`var = apply callee(args)`。呼ぶ値が引数の数だけを待てば、そのエントリを直接呼び、そうでなければ
-    /// `eml$apply$<m>`を呼ぶ。引数が`MAX_APPLY`より多ければ、補助の関数の代わりに`wide`の道を通る。その後に中断を
-    /// 確かめる。着地の印を持つ地点では、その確かめが、印を宛先とする中断をここに着地させる。
+    /// `eml$apply$<m>`を呼ぶ。引数が`MAX_APPLY`より多ければ、補助の関数の代わりに`wide`の道を通り、`MAX_PARAMS`より
+    /// 多ければ、タグを比べずに区切りに分ける。その後に中断を確かめる。着地の印を持つ地点では、その確かめが、印を
+    /// 宛先とする中断をここに着地させる。
     pub(super) fn apply(
         &mut self,
         block: BlockId,
@@ -515,6 +516,31 @@ impl<M: Module> FnLower<'_, '_, M> {
         callee: Atom,
         args: &[Atom],
     ) {
+        // どの関数の値も高々`MAX_PARAMS`個の引数を待つので、それより多い引数の所では、数がちょうどの道もPAPの道も
+        // 通らない。ちょうどの道の署名はx64の`tail`の引数の上限を超えうるので、作らない (docs/spec/native.mdの「関数の値」)
+        let (join, result) = if args.len() > MAX_PARAMS {
+            let values = self.operands(callee, args);
+            let join = self.b.create_block();
+            let result = self.b.append_block_param(join, types::I64);
+            self.chunks(&values, Some(join));
+            (join, result)
+        } else {
+            self.dispatched_apply(callee, args)
+        };
+
+        self.b.switch_to_block(join);
+        self.bind(var, result);
+        let point = self.point(block, position);
+        let after = match point.landing {
+            Some(_) => After::Land { result: var },
+            None => After::Call,
+        };
+        self.after_unwind_point(&Point::from(point), after);
+    }
+
+    /// 引数が`MAX_PARAMS`個までの末尾でない`apply`の、タグで分ける2つの道。どちらも、返す合流のブロックへ結果を
+    /// 持って進む。
+    fn dispatched_apply(&mut self, callee: Atom, args: &[Atom]) -> (Block, Value) {
         let dispatch = self.dispatch(callee, args);
         let join = self.b.create_block();
         let result = self.b.append_block_param(join, types::I64);
@@ -540,19 +566,17 @@ impl<M: Module> FnLower<'_, '_, M> {
             let r = self.b.inst_results(call)[0];
             self.b.ins().jump(join, &[r.into()]);
         }
-
-        self.b.switch_to_block(join);
-        self.bind(var, result);
-        let point = self.point(block, position);
-        let after = match point.landing {
-            Some(_) => After::Land { result: var },
-            None => After::Call,
-        };
-        self.after_unwind_point(&Point::from(point), after);
+        (join, result)
     }
 
     /// 末尾の`apply callee(args)`。`apply`と同じに分け、どちらの道も末尾で呼ぶ。
     pub(super) fn tail_apply(&mut self, callee: Atom, args: &[Atom]) {
+        // `apply`と同じく、`MAX_PARAMS`より多い引数の所は区切りに分けるだけである
+        if args.len() > MAX_PARAMS {
+            let values = self.operands(callee, args);
+            self.chunks(&values, None);
+            return;
+        }
         let dispatch = self.dispatch(callee, args);
 
         self.b.switch_to_block(dispatch.exact);
@@ -675,8 +699,11 @@ impl<M: Module> FnLower<'_, '_, M> {
         result
     }
 
-    /// 呼ぶ値のタグを読み、引数の数と比べて分ける。
-    fn dispatch(&mut self, callee: Atom, args: &[Atom]) -> Dispatch {
+    /// `apply`の`ctx`、呼ぶ値、引数の語。検査モードでは、呼ぶ値のコードの語がタグで呼ぶコードであることを確かめる。
+    fn operands(&mut self, callee: Atom, args: &[Atom]) -> Vec<Value> {
+        // オペランドを`tobj`の語として読めるのは、verifierがどのオペランドも`tobj`の位置と比べるからである。`never`の
+        // 束縛だけは別のReprでも通るが、そこへは実行が着かない (docs/spec/lir.mdの「verifier」)。下ろしはその規則に頼り、
+        // 別に確かめない
         let clo = self.atom(callee, Repr::TObj);
         let mut values = vec![self.ctx, clo];
         values.extend(args.iter().map(|&atom| self.atom(atom, Repr::TObj)));
@@ -686,6 +713,13 @@ impl<M: Module> FnLower<'_, '_, M> {
                 expect: Expect::Word(CODE_OF_TAG),
             },
         );
+        values
+    }
+
+    /// 呼ぶ値のタグを読み、引数の数と比べて分ける。
+    fn dispatch(&mut self, callee: Atom, args: &[Atom]) -> Dispatch {
+        let values = self.operands(callee, args);
+        let clo = values[1];
         let meta = mem::load_meta(&mut self.b, clo);
         let n = mem::meta_tag(&mut self.b, meta);
         let exact = self.b.create_block();

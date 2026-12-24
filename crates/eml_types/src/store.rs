@@ -461,12 +461,30 @@ impl TypeStore {
     /// 所 (誤りの跡) は比べない (docs/spec/core-ir.md の「食い違いがないことの検査」)。row の型引数は Kind に効かないので
     /// 比べない。
     pub fn lin_compatible(&self, a: TypeId, b: TypeId) -> bool {
-        self.pairs_lin_compatible(vec![(a, b)])
+        self.lin_compatible_with(a, b, &mut FxHashSet::default())
     }
 
-    /// 一番外側の矢印の線形性だけを比べない `lin_compatible`。宣言の参照は、一番外側の矢印が参照ごとの
-    /// 変数で、呼ばれる側のシグネチャの `Unr` と違ってよいため (docs/spec/types.md の「値を読む式の矢印の線形性」)。
-    pub fn lin_compatible_inner(&self, reference: TypeId, callee: TypeId) -> bool {
+    /// `proven`の組を確かめ済みとして飛ばす`lin_compatible`。食い違わなければ、たどった組を`proven`に足し、食い違えば
+    /// `proven`を呼ぶ前のままにする。だから`proven`には食い違わないと分かった組だけが入る。同じ表の型を何度も比べる
+    /// 呼び手は1つの集合を渡す。深い型を共有する型を繰り返し比べても、どの組も1回しかたどらないためである。
+    pub fn lin_compatible_with(
+        &self,
+        a: TypeId,
+        b: TypeId,
+        proven: &mut FxHashSet<(TypeId, TypeId)>,
+    ) -> bool {
+        self.pairs_lin_compatible(vec![(a, b)], proven)
+    }
+
+    /// 一番外側の矢印の線形性だけを比べない`lin_compatible_with`。宣言の参照は、一番外側の矢印が参照ごとの
+    /// 変数で、呼ばれる側のシグネチャの`Unr`と違ってよいため (docs/spec/types.mdの「値を読む式の矢印の線形性」)。
+    /// 一番外側の組は線形性を比べないので、`proven`には入れない。
+    pub fn lin_compatible_inner(
+        &self,
+        reference: TypeId,
+        callee: TypeId,
+        proven: &mut FxHashSet<(TypeId, TypeId)>,
+    ) -> bool {
         match (self.kind(reference), self.kind(callee)) {
             (
                 TypeKind::Fn {
@@ -481,20 +499,44 @@ impl TypeStore {
                     ret: other_ret,
                     ..
                 },
-            ) => self.pairs_lin_compatible(arrow_pairs(
-                (*param, effects, *ret),
-                (*other_param, other_effects, *other_ret),
-            )),
-            _ => self.lin_compatible(reference, callee),
+            ) => self.pairs_lin_compatible(
+                arrow_pairs(
+                    (*param, effects, *ret),
+                    (*other_param, other_effects, *other_ret),
+                ),
+                proven,
+            ),
+            _ => self.lin_compatible_with(reference, callee, proven),
         }
     }
 
-    fn pairs_lin_compatible(&self, mut stack: Vec<(TypeId, TypeId)>) -> bool {
-        let mut seen = FxHashSet::default();
+    fn pairs_lin_compatible(
+        &self,
+        stack: Vec<(TypeId, TypeId)>,
+        proven: &mut FxHashSet<(TypeId, TypeId)>,
+    ) -> bool {
+        let mut walked = Vec::new();
+        let compatible = self.walk_lin_pairs(stack, proven, &mut walked);
+        if !compatible {
+            for pair in walked {
+                proven.remove(&pair);
+            }
+        }
+        compatible
+    }
+
+    /// 組を深さ優先にたどり、初めて会った組を`proven`と`walked`に足す。食い違う組に会ったところで偽を返す。
+    fn walk_lin_pairs(
+        &self,
+        mut stack: Vec<(TypeId, TypeId)>,
+        proven: &mut FxHashSet<(TypeId, TypeId)>,
+        walked: &mut Vec<(TypeId, TypeId)>,
+    ) -> bool {
         while let Some((a, b)) = stack.pop() {
-            if !seen.insert((a, b)) {
+            if !proven.insert((a, b)) {
                 continue;
             }
+            walked.push((a, b));
             let pairs = match (self.kind(a), self.kind(b)) {
                 (TypeKind::Rigid(_), _) | (_, TypeKind::Rigid(_)) => continue,
                 (TypeKind::Flexible(k) | TypeKind::OpVar(_, k), _) => {
@@ -1685,5 +1727,32 @@ mod tests {
         for (x, y, expected) in table {
             assert_eq!(types.lin_compatible(x, y), expected, "{x:?} {y:?}");
         }
+    }
+
+    /// 1つの集合を渡し続けても答えは変わらない。食い違ったときは、たどった組を集合に残さないので、2回目も偽になる。
+    #[test]
+    fn lin_compatible_with_keeps_only_compatible_pairs() {
+        let program = crate::test_program("");
+        let mut types = TypeStore::for_program(&program);
+        let int = types.int();
+        let unr = arrow(&mut types, Lin::Unr, int, int);
+        let lin = arrow(&mut types, Lin::Lin, int, int);
+        let poly = arrow(&mut types, Lin::Poly, int, int);
+        let takes_unr = arrow(&mut types, Lin::Unr, unr, int);
+        let takes_lin = arrow(&mut types, Lin::Unr, lin, int);
+        let takes_poly = arrow(&mut types, Lin::Unr, poly, int);
+        let mut proven = FxHashSet::default();
+        for _ in 0..2 {
+            assert!(!types.lin_compatible_with(takes_unr, takes_lin, &mut proven));
+            assert!(types.lin_compatible_with(takes_poly, takes_lin, &mut proven));
+        }
+        assert!(!proven.contains(&(takes_unr, takes_lin)));
+        assert!(!proven.contains(&(unr, lin)));
+        assert!(proven.contains(&(takes_poly, takes_lin)));
+        assert!(proven.contains(&(poly, lin)));
+        // 一番外側の矢印の線形性を比べない`lin_compatible_inner`は、その組を集合に入れない
+        assert!(types.lin_compatible_inner(unr, lin, &mut proven));
+        assert!(!proven.contains(&(unr, lin)));
+        assert!(proven.contains(&(int, int)));
     }
 }
