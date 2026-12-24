@@ -249,6 +249,8 @@ flat_forms! {
     // (128 KiB以下)に収まる128にする。256ではreleaseで160 KiBが要る
     record_projections => Case { small: 128, guard_size: 1_024, ..Case::flat(flat::record_projections) },
     record_projections_poly => Case { small: 128, guard_size: 1_024, ..Case::flat(flat::record_projections_poly) },
+    open_label_calls => Case { small: 2_048, row: Some("cat_open_label_calls"), ..Case::flat(flat::open_label_calls) },
+    open_label_lambdas => Case { small: 1_024, guard_size: 8_192, row: Some("cat_open_label_lambdas"), ..Case::flat(flat::open_label_lambdas) },
 }
 
 mod cap {

@@ -819,3 +819,60 @@ pub fn record_projections(n: usize) -> Source {
 pub fn record_projections_poly(n: usize) -> Source {
     records(n, true)
 }
+
+/// 呼び出しの包含を閉じる形の土台。`Store`を宣言し、`run`のラムダの本体に`body`の行を書く。
+fn store_body(body: &str) -> Source {
+    let mut text = "effect Store s where\n  put : s -> Unit\n\nrun : Unit -> Int\nrun () =\n  let h = fn () ->\n".to_string();
+    text.push_str(body);
+    text.push_str("    0\n  0\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\"\n");
+    program(text)
+}
+
+/// `n`個のローカルのラムダ`f{k}`の行。
+fn local_lambdas(body: &mut String, n: usize) {
+    for k in 0..n {
+        writeln!(body, "    let f{k} = fn u -> 0").unwrap();
+    }
+}
+
+/// `n`個のローカルのラムダ`g{k}`のタプルを`put`した後で、別の`n`個のラムダを呼ぶ。今の row のラベルの型引数は、
+/// 開いた row 変数を`n`個持つ。
+pub fn open_label_calls(n: usize) -> Source {
+    let mut body = String::new();
+    open_tuple(&mut body, n);
+    body.push_str("    let _ = put t\n");
+    local_lambdas(&mut body, n);
+    for k in 0..n {
+        writeln!(body, "    let _ = f{k} ()").unwrap();
+    }
+    store_body(&body)
+}
+
+/// `n`個の開いた row を持つ関数のタプル`t`の行。
+fn open_tuple(body: &mut String, n: usize) {
+    for k in 0..n {
+        writeln!(body, "    let g{k} = fn u -> 0").unwrap();
+    }
+    writeln!(
+        body,
+        "    let t = ({})",
+        joined(n, ", ", |k| format!("g{k}"))
+    )
+    .unwrap();
+}
+
+/// どれも1つの型を`put`してローカルのラムダを呼ぶ`n`個のラムダ。呼び出しの今の row は、ラムダごとに別で、同じ
+/// `n`個の開いた row 変数を持つ型のラベルを持つ。
+pub fn open_label_lambdas(n: usize) -> Source {
+    let mut body = String::new();
+    open_tuple(&mut body, n);
+    local_lambdas(&mut body, n);
+    for k in 0..n {
+        writeln!(
+            body,
+            "    let l{k} = fn u ->\n      let _ = put t\n      f{k} ()"
+        )
+        .unwrap();
+    }
+    store_body(&body)
+}

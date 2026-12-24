@@ -712,6 +712,12 @@ mod tests {
     const ASK: &str = "effect Ask where\n  ask : Unit -> Int";
 
     #[test]
+    fn a_kept_tail_stays_open_for_type_queries() {
+        // 問い合わせた型に現れる row 変数は、どの引数もエフェクトを持ち込まなくても閉じない
+        assert_eq!(typed(&[], "fn f -> f ()"), "(Unit -> <e> a) -> <e> a");
+    }
+
+    #[test]
     fn a_query_names_its_variables_in_order() {
         assert_eq!(
             typed(&[], "(>>)"),

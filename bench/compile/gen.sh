@@ -8,7 +8,7 @@ set -euo pipefail
 catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup_chain cat_kind_desc cat_var_fns cat_class_methods
   cat_superclass_chain cat_guarded_arms cat_calls_in_lambda cat_let_calls cat_and_group cat_effect_ops cat_heap_sites
   cat_unused_namesakes cat_local_fns cat_tuple_wide cat_wide_fn_reads cat_wide_tuple_binds cat_infinite_far
-  cat_tuple_projections)
+  cat_tuple_projections cat_open_label_calls cat_open_label_lambdas)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -262,6 +262,27 @@ cat_infinite_far)
     print "data Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n  let h = fn z x ->\n    let t0 = Box x"
     for (k = 1; k <= n; k++) printf "    let t%d = Box t%d\n", k, k - 1
     printf "    let s = same z t%d\n    let r = same x t%d\n    0\n  println \"ok\"\n", n, n
+  }' ;;
+cat_open_label_calls)
+  # N個のローカルのラムダのタプルを`put`した後で、別のN個のラムダを呼ぶ。深さのコーパスの`open_label_calls`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "effect Store s where\n  put : s -> Unit\n\nrun : Unit -> Int\nrun () =\n  let h = fn () ->"
+    for (k = 0; k < n; k++) printf "    let g%d = fn u -> 0\n", k
+    printf "    let t = ("; for (i = 0; i < n; i++) printf "%sg%d", (i ? ", " : ""), i; print ")"
+    print "    let _ = put t"
+    for (k = 0; k < n; k++) printf "    let f%d = fn u -> 0\n", k
+    for (k = 0; k < n; k++) printf "    let _ = f%d ()\n", k
+    print "    0\n  0\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_open_label_lambdas)
+  # 同じタプルを`put`してローカルのラムダを呼ぶN個のラムダ。深さのコーパスの`open_label_lambdas`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "effect Store s where\n  put : s -> Unit\n\nrun : Unit -> Int\nrun () =\n  let h = fn () ->"
+    for (k = 0; k < n; k++) printf "    let g%d = fn u -> 0\n", k
+    printf "    let t = ("; for (i = 0; i < n; i++) printf "%sg%d", (i ? ", " : ""), i; print ")"
+    for (k = 0; k < n; k++) printf "    let f%d = fn u -> 0\n", k
+    for (k = 0; k < n; k++) printf "    let l%d = fn u ->\n      let _ = put t\n      f%d ()\n", k, k
+    print "    0\n  0\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\""
   }' ;;
 cat_tuple_wide)
   # LIRまで残るN要素のタプル。深さのコーパスの`tuple_wide_limit`と同じ

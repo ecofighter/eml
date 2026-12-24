@@ -107,25 +107,18 @@ impl Table<'_> {
         self.unify_row(&open, &Row::pure())
     }
 
-    /// row の末尾が束縛のない rigid でない変数で、`keep` に入っておらず、`keep_rows` のどの row にも現れなければ、その
-    /// 変数を返す。呼び出し先の row の、`close_row` で閉じてよい末尾である。`keep` は REPL の `:type` で閉じずに残す
-    /// row 変数で、`keep_rows` は呼び出しの位置の今の row である。それらに現れる末尾は、閉じずに包含の確かめの単一化に
-    /// 任せる (docs/spec/types.md の「呼び出しの包含を解く」)。
-    pub fn closable_tail(
-        &self,
-        row: &Row,
-        keep: &FxHashSet<RowVar>,
-        keep_rows: &[Row],
-    ) -> Option<RowVar> {
-        let Tail::Var(var) = self.resolve_row(row).tail else {
-            return None;
+    /// 呼び出し先の row `callee` の末尾が束縛のない rigid でない変数で、`keep` に入っていなければ `<>` に閉じる。
+    /// `keep` は REPL の `:type` で閉じずに残す row 変数である。末尾だけを読むので、ラベルの型引数は歩かない
+    /// (docs/spec/types.md の「呼び出しの包含を解く」)。
+    pub fn close_free_tail(&mut self, callee: &Row, keep: &FxHashSet<RowVar>) {
+        let Tail::Var(var) = self.resolved_tail(callee) else {
+            return;
         };
         if self.is_rigid_row(var) || keep.contains(&var) {
-            return None;
+            return;
         }
-        let _walk = self.start_walk();
-        let shared = keep_rows.iter().any(|row| self.row_occurs_within(var, row));
-        (!shared).then_some(var)
+        let closed = self.close_row(var);
+        debug_assert!(closed.is_ok(), "a free row variable closes");
     }
 
     /// 呼び出し先の row `callee` のラベルのうち、今の row `ambient` に足りないもの。同じエフェクトのラベルは、
@@ -152,22 +145,29 @@ impl Table<'_> {
             .collect()
     }
 
-    /// `row`の末尾が束縛のないrigidでない変数なら、末尾を`labels`と新しい末尾に束縛して`true`を返す。足せない
-    /// とき(閉じた末尾、rigidな末尾、`Error`、束ねがラベルの型引数に末尾を見つけたとき)は`false`を返す。
-    /// 足せなかった呼び出しは、後の包含の確認が報告する。束ねの探索が予算を使い切れば束縛は先送りになり、閉路の
-    /// パスが同じ呼び出しで報告する(docs/spec/types.mdの「推論」)。
-    pub fn add_labels(&mut self, row: &Row, labels: Vec<Label>) -> bool {
+    /// `row`の末尾が束縛のないrigidでない変数なら、末尾を`labels`と新しい末尾に束縛して`Ok(true)`を返す。閉じた
+    /// 末尾、rigidな末尾、`Error`には足せず`Ok(false)`を返し、後の包含の確認が報告する。束ねがラベルの型引数に
+    /// 末尾を見つけたら、末尾を閉路のパスが切った閉路と同じく`Error`にして`Err`を返し、呼び出し側が報告する。
+    /// 束縛のないまま残すと、包含を解く手順がその末尾を`<>`に閉じ、足りないエフェクトの誤りになるためである。束ねの
+    /// 探索が予算を使い切れば束縛は先送りになり、閉路のパスが同じ呼び出しで報告する
+    /// (docs/spec/types.mdの「呼び出しの包含を解く」)。
+    pub fn add_labels(&mut self, row: &Row, labels: Vec<Label>) -> Result<bool, UnifyError> {
         let Tail::Var(var) = self.resolve_row(row).tail else {
-            return false;
+            return Ok(false);
         };
         if labels.is_empty() || self.is_rigid_row(var) {
-            return false;
+            return Ok(false);
         }
         let rest = Row {
             labels,
             tail: Tail::Var(self.fresh_row_var()),
         };
-        self.bind_row(var, rest).is_ok()
+        if let Err(error) = self.bind_row(var, rest) {
+            let cut = self.bind_row(var, Row::error());
+            debug_assert!(cut.is_ok(), "a free row variable takes an error tail");
+            return Err(error);
+        }
+        Ok(true)
     }
 
     /// `ambient` の末尾が束縛のない rigid でない変数なら、その変数を rigid な変数 `rigid` だけを末尾に持つ row に束縛
@@ -342,28 +342,6 @@ impl Table<'_> {
         Ok(checked.meet)
     }
 
-    /// 2回目に訪れた代表は`var`を含まないので下らない。印は呼び出し元の走査と共有する。
-    fn row_occurs_within(&self, var: RowVar, row: &Row) -> bool {
-        any_preorder(Child::Row(row), |node, work| match node {
-            Child::Row(row) => {
-                if self.resolved_tail(row) == Tail::Var(var) {
-                    return true;
-                }
-                for label in self.resolved_labels(row) {
-                    work.extend(label.args.iter().map(|&arg| Child::Ty(arg)));
-                }
-                false
-            }
-            Child::Ty(ty) => {
-                let ty = self.resolve(ty);
-                if self.first_visit(ty) {
-                    self.shapes[ty.0 as usize].for_each_child(|child| work.push(child));
-                }
-                false
-            }
-        })
-    }
-
     /// `token`が型`ty`の中に現れるか。エフェクトはラベルとしてrowの中に、rigidな定数は型の節点として現れ、
     /// ラベルの型引数の中までたどる。`var`の地点のエフェクトと領域の定数が範囲の外へ出るかを調べる
     /// (docs/spec/types.mdの「範囲の外へ出る閉包」)。
@@ -382,7 +360,7 @@ impl Table<'_> {
                 .any(|&arg| self.token_occurs_within(token, Child::Ty(arg)))
     }
 
-    /// `row_occurs_within`と同じく、2回目に訪れた代表は調べ終えている。rigidの判定は訪れの印より前に置く。
+    /// 2回目に訪れた代表は調べ終えているので下らない。rigidの判定は訪れの印より前に置く。
     /// rowでは、末尾が`token`のrow変数そのものか、ラベルが`token`を持つかを見る。
     fn token_occurs_within(&self, token: Token, root: Child<'_>) -> bool {
         any_preorder(root, |node, work| match node {

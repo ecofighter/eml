@@ -114,13 +114,27 @@ impl BodyCheck<'_, '_> {
                 if grown {
                     continue;
                 }
-                added |= self.at_call(inclusion, |this| {
+                let outcome = self.at_call(inclusion, |this| {
                     this.table.add_labels(&inclusion.ambient, missing)
                 });
+                match outcome {
+                    Ok(bound) => added |= bound,
+                    Err(_) => self.report_infinite_row(inclusion),
+                }
             }
             if !added {
                 break;
             }
+        }
+    }
+
+    /// ラベルを足すと今の row が自分を含む呼び出しを E2005 にする。予算より深い束ね手を閉路のパスが報告するときと
+    /// 同じく、ラベルを持ち込む呼び出しを指す。
+    fn report_infinite_row(&mut self, inclusion: &Inclusion) {
+        if self.failed_calls.insert(inclusion.key.0) {
+            let range = self.body.exprs[inclusion.key.0].range;
+            self.diagnostics
+                .push(super::infinite_type(self.file, range));
         }
     }
 
@@ -146,27 +160,17 @@ impl BodyCheck<'_, '_> {
         }
     }
 
-    /// どの引数からもエフェクトが入らなかった呼び出し先の末尾を `<>` に閉じる。これが最小の解になる。今の row と
-    /// 共有する末尾も閉じる。閉じた呼び出し先のラベルは今の row の最も内側のラベルと対になり、節の継続 `k` を同じ
-    /// エフェクトの handler の中で呼ぶ形でも、rigid な末尾の `mask` と同じ handler に届く (docs/spec/types.md の
-    /// 「呼び出しの包含を解く」)。
+    /// どの引数からもエフェクトが入らなかった呼び出し先の末尾を `<>` に閉じる。ラベルと rigid な末尾は前の2つの手順で
+    /// もう row に入っているので、残った自由な末尾にはどこにも求めがなく、`<>` が最小の解である。今の row と共有する
+    /// 末尾も、今の row のラベルの型引数に現れる末尾も閉じる。閉じないと、後の確かめの単一化がそれを自分を含む row に
+    /// して、有限の型を持つ本体が E2005 になる。閉じた呼び出し先のラベルは今の row の最も内側のラベルと対になり、節の
+    /// 継続 `k` を同じエフェクトの handler の中で呼ぶ形でも、rigid な末尾の `mask` と同じ handler に届く
+    /// (docs/spec/types.md の「呼び出しの包含を解く」)。型は歩かないので、時間は包含の数に比例する。
     fn close_unused_tails(&mut self, inclusions: &[Inclusion], keep: &FxHashSet<RowVar>) {
         for inclusion in inclusions {
-            // 共有する末尾は、今の row の末尾にも現れる。それだけでは閉じない理由にならないので、今の row はラベルの中だけを
-            // 見る
-            let ambient = if self.shares_tail(inclusion) {
-                Row::closed(self.table.resolve_row(&inclusion.ambient).labels)
-            } else {
-                inclusion.ambient.clone()
-            };
-            let Some(tail) =
-                self.table
-                    .closable_tail(&inclusion.callee, keep, std::slice::from_ref(&ambient))
-            else {
-                continue;
-            };
-            let closed = self.at_call(inclusion, |this| this.table.close_row(tail));
-            debug_assert!(closed.is_ok(), "a free row variable closes");
+            self.at_call(inclusion, |this| {
+                this.table.close_free_tail(&inclusion.callee, keep)
+            });
         }
     }
 

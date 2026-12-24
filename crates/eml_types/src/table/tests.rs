@@ -913,7 +913,7 @@ fn add_labels_extends_only_a_free_tail() {
         labels: vec![io.clone()],
         tail: Tail::Var(free),
     };
-    assert!(table.add_labels(&open, vec![ask.clone()]));
+    assert_eq!(table.add_labels(&open, vec![ask.clone()]), Ok(true));
     let resolved = table.resolve_row(&open);
     assert_eq!(resolved.labels, vec![io.clone(), ask.clone()]);
     let Tail::Var(rest) = resolved.tail else {
@@ -927,10 +927,10 @@ fn add_labels_extends_only_a_free_tail() {
         labels: Vec::new(),
         tail: Tail::Var(e),
     };
-    assert!(!table.add_labels(&rigid, vec![ask.clone()]));
+    assert_eq!(table.add_labels(&rigid, vec![ask.clone()]), Ok(false));
     assert_eq!(table.resolve_row(&rigid), rigid);
     let closed = Row::closed(vec![io]);
-    assert!(!table.add_labels(&closed, vec![ask]));
+    assert_eq!(table.add_labels(&closed, vec![ask]), Ok(false));
     assert_eq!(table.resolve_row(&closed), closed);
 }
 
@@ -1238,14 +1238,6 @@ fn deep_occurs_walks_do_not_recurse() {
     assert!(table.reaches(chain, &binding));
     let binding = Binding::Row(absent, Row::pure());
     assert!(!table.reaches(chain, &binding));
-
-    let keep = [Row::closed(vec![carrying])];
-    let none = FxHashSet::default();
-    assert_eq!(table.closable_tail(&open(row_var), &none, &keep), None);
-    assert_eq!(
-        table.closable_tail(&open(absent), &none, &keep),
-        Some(absent)
-    );
 }
 
 #[test]
@@ -2124,7 +2116,7 @@ fn adding_a_label_lowers_under_a_capped_argument() {
         effect: io,
         args: vec![chain],
     };
-    assert!(table.add_labels(&open_row(outer), vec![label]));
+    assert_eq!(table.add_labels(&open_row(outer), vec![label]), Ok(true));
     assert_eq!(level_of(&table, x), 0);
 }
 
@@ -2851,11 +2843,15 @@ fn adding_labels_that_hold_the_tail_is_refused_or_cut() {
     };
     let near = table.fresh_row_var();
     let label = holding(&mut table, 3, near);
-    assert!(!table.add_labels(&open_row(near), vec![label]));
+    assert_eq!(
+        table.add_labels(&open_row(near), vec![label]),
+        Err(UnifyError::Occurs)
+    );
+    assert_eq!(table.resolved_tail(&open_row(near)), Tail::Error);
     assert!(table.window.is_empty());
     let far = table.fresh_row_var();
     let label = holding(&mut table, 60, far);
-    assert!(table.add_labels(&open_row(far), vec![label]));
+    assert_eq!(table.add_labels(&open_row(far), vec![label]), Ok(true));
     assert_eq!(table.window.len(), 1);
     assert_eq!(table.cut_cycles().len(), 1);
     assert_eq!(table.resolved_tail(&open_row(far)), Tail::Error);
@@ -2921,4 +2917,41 @@ fn a_knot_closed_by_a_later_bind_is_reported_there() {
     table.set_kind_origin(unified_at(file, 9));
     assert_eq!(table.unify(y, x), Ok(()));
     assert_eq!(table.cut_cycles(), vec![Some(span_at(file, 9))]);
+}
+
+#[test]
+fn closing_marks_no_node_of_a_label_argument() {
+    // 末尾を閉じる判定は末尾だけを読み、ラベルの型引数を歩かない。歩くと、今の row の型引数が深い本体で、包含の数と
+    // 深さの積の時間がかかる
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let io = table.context.externs.io;
+    let mut nodes = Vec::new();
+    let mut chain = table.int;
+    for _ in 0..1_000 {
+        chain = table.tuple(vec![chain]);
+        nodes.push(chain);
+    }
+    let tail = table.fresh_row_var();
+    let callee = Row {
+        labels: vec![Label {
+            effect: io,
+            args: vec![chain],
+        }],
+        tail: Tail::Var(tail),
+    };
+    // 世代を1つ進めて、前の処理の印と区別する
+    drop(table.start_walk());
+    let before = table.marks.borrow().generation;
+    table.close_free_tail(&callee, &FxHashSet::default());
+    assert_eq!(table.resolve_row(&callee).tail, Tail::Closed);
+    let marks = table.marks.borrow();
+    for node in nodes {
+        assert!(
+            marks
+                .stamp
+                .get(node.0 as usize)
+                .is_none_or(|&stamp| stamp < before)
+        );
+    }
 }

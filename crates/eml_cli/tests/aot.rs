@@ -1844,7 +1844,7 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("chars", 8, 8, 0),
     ("classes", 14, 14, 0),
     ("data", 34, 34, 0),
-    ("effects", 71, 71, 0),
+    ("effects", 74, 74, 0),
     ("ffi", 9, 4, 0),
     ("files", 35, 35, 0),
     ("float", 12, 12, 0),
