@@ -1104,5 +1104,6 @@ impl Table<'_> {
         }
         self.classes.reset();
         self.settled.clear();
+        self.binds += 1;
     }
 }

@@ -338,6 +338,7 @@ impl Table<'_> {
             self.require_mult(Bound::Var(inner), Bound::Var(sigma));
         }
         self.row_vars[var.0 as usize].binding = Some(row);
+        self.binds += 1;
         self.suspect(Member::Row(var), checked.unchecked);
         Ok(checked.meet)
     }

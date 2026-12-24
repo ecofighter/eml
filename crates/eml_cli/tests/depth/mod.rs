@@ -251,6 +251,24 @@ flat_forms! {
     record_projections_poly => Case { small: 128, guard_size: 1_024, ..Case::flat(flat::record_projections_poly) },
     open_label_calls => Case { small: 2_048, row: Some("cat_open_label_calls"), ..Case::flat(flat::open_label_calls) },
     open_label_lambdas => Case { small: 1_024, guard_size: 8_192, row: Some("cat_open_label_lambdas"), ..Case::flat(flat::open_label_lambdas) },
+    // `fn`節の脱糖した局所(`$k`、`$st`)はそれぞれ状態の型を持つので、`debug types`の出力はnと型の大きさの積で伸びる。
+    // 普段の大きさと守りの大きさは、その出力が時間の検査とメモリに収まる大きさにする
+    // `fn`節の脱糖した局所(`$k`、`$st`)はそれぞれ状態の型を持つので、`debug types`の出力はnと型の大きさの積で伸びる。
+    // 普段の大きさと守りの大きさは、その出力が時間の検査とメモリに収まる大きさにする
+    // `fn`節の脱糖した局所(`$k`、`$st`)はそれぞれ状態の型を持つので、`debug types`の出力はnと型の大きさの積で伸びる。
+    // 普段の大きさと守りの大きさは、その出力が時間の検査とメモリに収まる大きさにする
+    // `fn`節の脱糖した局所(`$k`、`$st`)はそれぞれ状態の型を持つので、`debug types`の出力はnと型の大きさの積で伸びる。
+    // 普段の大きさと守りの大きさは、その出力が時間の検査とメモリに収まる大きさにする
+    // `fn`節の脱糖した局所(`$k`、`$st`)はそれぞれ状態の型を持つので、`debug types`の出力はnと型の大きさの積で伸びる。
+    // 普段の大きさと守りの大きさは、その出力が時間の検査とメモリに収まる大きさにする
+    // `fn`節の脱糖した局所(`$k`、`$st`)はそれぞれ状態の型を持つので、`debug types`の出力はnと型の大きさの積で伸びる。
+    // 普段の大きさと守りの大きさは、その出力が時間の検査とメモリに収まる大きさにする
+    // `fn`節の脱糖した局所(`$k`、`$st`)はそれぞれ状態の型を持つので、`debug types`の出力はnと型の大きさの積で伸びる。
+    // 普段の大きさと守りの大きさは、その出力が時間の検査とメモリに収まる大きさにする
+    // `fn`節の脱糖した局所(`$k`、`$st`)はそれぞれ状態の型を持つので、`debug types`の出力はnと型の大きさの積で伸びる。
+    // 普段の大きさと守りの大きさは、その出力が時間の検査とメモリに収まる大きさにする
+    handlers_shared_state => Case { small: 256, guard_size: 4_096, ..Case::flat(flat::handlers_shared_state) },
+    handlers_shared_state_err => Case { small: 256, guard_size: 4_096, expected: Outcome::Diagnostics(&["E3004"]), ..Case::flat(flat::handlers_shared_state_err) },
 }
 
 mod cap {

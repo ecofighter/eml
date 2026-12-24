@@ -9,12 +9,13 @@ use crate::walk::{PostOrder, Step};
 /// 使い方は2つある (docs/implementation/architecture.md の「`eml_types` の内部」)。
 /// Kind を解く前の診断のための書き出し (`diagnostic`) は、決まっていない矢印を `Poly` に、決まらなかった型変数を
 /// `Flexible(Poly)` にする。診断の表示は線形性を書かないので、文字列は変わらない。SCC を解いた後の書き出し (`solved`) は、
-/// Kind 変数の値を `BodyKinds` から引く。
+/// Kind変数の値を`BodyKinds`から引く。
 ///
-/// 推論の表は部分を共有するので、書き出した結果を `Ty` ごとに覚え、表の各節点を1回だけ書き出す。覚えるのは渡された
-/// `Ty` とその代表の両方である。表を借りている間は表を変更できないので、覚えた結果が古くなることはない
-/// (docs/implementation/architecture.md の「`eml_types` の内部」)。記録を表の大きさの配列にしないのは、診断のために
-/// 短命の `Exporter` を何度も作っても、費用が書き出した節点の数に比例するようにするためである。
+/// 推論の表は部分を共有するので、書き出した結果を`Ty`ごとに覚え、表の各節点を1回だけ書き出す。覚えるのは渡された
+/// `Ty`とその代表の両方である。表を借りている間は表を変更できないので、覚えた結果が古くなることはない
+/// (docs/implementation/architecture.mdの「`eml_types`の内部」)。記録を表の大きさの配列にしないのは、診断のために
+/// 短命の`Exporter`を何度も作っても、費用が書き出した節点の数に比例するようにするためである。表を借り直すたびに
+/// 書き出し直すと節点の数と回数の積の時間がかかる持ち主は、記録を[`ExportMemo`]で引き継ぐ。
 pub(crate) struct Exporter<'t, 'c, 's, 'k> {
     table: &'t Table<'c>,
     types: &'s mut TypeStore,
@@ -26,6 +27,17 @@ pub(crate) struct Exporter<'t, 'c, 's, 'k> {
     /// 領域の定数を`Unit`に消すか。本体の型の書き出しだけが消す。領域の定数は値を持たず、instanceの頭にも書けない
     /// ので、消してもコードもinstanceの選び方も変わらない (docs/spec/types.mdの「`run_heap`の適用」)。
     erase_regions: bool,
+    /// [`ExportMemo`]を引き継ぐ書き出しが持つ、記録を作ったときの束ねの数。ほかの書き出しは`None`である。
+    stamp: Option<u64>,
+}
+
+/// 診断のための書き出しの記録を、表を借り直した後の書き出しへ引き継ぐ (docs/implementation/architecture.mdの
+/// 「`eml_types` の内部」)。型を束ねると書き出しの結果が変わるので、記録は束ねの数が変わっていないときだけ使う。
+/// 束ねの数は表ごとに数え、記録の型のIDは型の表のものなので、1つの記録は1つの表と1つの型の表にだけ使う。
+#[derive(Default)]
+pub(crate) struct ExportMemo {
+    binds: u64,
+    done: FxHashMap<Ty, TypeId>,
 }
 
 /// `:type` の問い合わせの型を書くときの変数の名前 (docs/spec/types.md の「REPL の入力」)。型変数は代表の `Ty` で引く。
@@ -45,6 +57,31 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
             kinds: None,
             names: None,
             erase_regions: false,
+            stamp: None,
+        }
+    }
+
+    /// `memo`の記録を引き継ぐ診断のための書き出し。前に書き出してから束ねがあれば、記録を捨てる。持ち主は本体の
+    /// 推論の最後の閉路のパスの後に走る。
+    pub fn diagnostic_with(
+        table: &'t Table<'c>,
+        types: &'s mut TypeStore,
+        mut memo: ExportMemo,
+    ) -> Exporter<'t, 'c, 's, 'k> {
+        if memo.binds != table.binds {
+            memo.done.clear();
+        }
+        let mut exporter = Exporter::diagnostic(table, types);
+        exporter.done = memo.done;
+        exporter.stamp = Some(table.binds);
+        exporter
+    }
+
+    /// [`Exporter::diagnostic_with`]で作った書き出しの記録を返す。
+    pub fn into_memo(self) -> ExportMemo {
+        ExportMemo {
+            binds: self.stamp.expect("the exporter took a memo"),
+            done: self.done,
         }
     }
 
@@ -60,6 +97,7 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
             kinds: Some(kinds),
             names: None,
             erase_regions: true,
+            stamp: None,
         }
     }
 
@@ -77,6 +115,7 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
             kinds: None,
             names: Some(names),
             erase_regions: false,
+            stamp: None,
         }
     }
 
@@ -222,17 +261,18 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
     }
 
     /// 記録`id`を読んだ節点`node`が、まだ`Leave`に達していない複合の節点か。複合の節点の書き出しは誤りの型に
-    /// ならないので、値で分かる。閉路を持ちうる表を書き出すのは診断のための書き出しだけである。解いた後の書き出しと
-    /// `:type`の型の書き出しは閉路のパスの後に走るので、閉路に出会うのは内部の誤りである。そのときも誤りの型を
-    /// 返し、`cycle_seen`を立てる。書き出しの後で`finish_body`(`:type`)と`export_body`(解いた後)が印を読み、
-    /// E2005を積む(docs/implementation/architecture.mdの「`eml_types` の内部」)。
+    /// ならないので、値で分かる。閉路を持ちうる表を書き出すのは、記録を引き継がない診断のための書き出しだけである。
+    /// 解いた後の書き出し、`:type`の型の書き出し、記録を引き継ぐ書き出しは閉路のパスの後に走るので、閉路に出会うのは
+    /// 内部の誤りである。そのときも誤りの型を返し、`cycle_seen`を立てる。書き出しの後で`finish_body`(`:type`)と
+    /// `export_body`(解いた後。本体の検査の後半の書き出しもここで読む)が印を読み、E2005を積む
+    /// (docs/implementation/architecture.mdの「`eml_types` の内部」)。
     fn on_cycle(&self, node: Ty, id: TypeId) -> bool {
         let open = id == self.types.error()
             && matches!(
                 self.table.shapes[node.0 as usize],
                 TyShape::Con(..) | TyShape::Tuple(_) | TyShape::Fn { .. }
             );
-        if open && (self.kinds.is_some() || self.names.is_some()) {
+        if open && (self.kinds.is_some() || self.names.is_some() || self.stamp.is_some()) {
             self.table.cycle_seen.set(true);
         }
         open

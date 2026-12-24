@@ -2725,6 +2725,7 @@ fn a_cut_drops_every_memo() {
     );
     assert!(!table.settled.is_empty());
     assert!(table.kind_memo.iter().any(Option::is_some));
+    let binds = table.binds;
     assert_eq!(table.cut_cycles().len(), 1);
     assert!(table.caps.iter().all(|&cap| cap == level::UNKNOWN));
     assert!(table.kind_memo.iter().all(Option::is_none));
@@ -2741,6 +2742,39 @@ fn a_cut_drops_every_memo() {
     assert!(table.ty_vars.iter().all(|info| info.skip.get().is_none()));
     assert!(table.row_vars.iter().all(|info| info.skip.get().is_none()));
     assert!(table.window.is_empty());
+    assert!(table.binds > binds);
+}
+
+#[test]
+fn a_bind_between_two_exports_refreshes_the_memo() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let x = table.fresh_var();
+    let row = table.fresh_row_var();
+    let int = table.int;
+    let function = table.function(int, open_row(row), x);
+    let program = crate::test_program("");
+    let mut types = TypeStore::for_program(&program);
+    let mut exporter = Exporter::diagnostic_with(&table, &mut types, ExportMemo::default());
+    let mut id = exporter.export(function);
+    let mut memo = exporter.into_memo();
+    // 型変数の束ねとrow変数の束ねの両方が、記録を古くする
+    for bind_type in [true, false] {
+        if bind_type {
+            assert_eq!(table.unify(x, int), Ok(()));
+        } else {
+            assert_eq!(table.close_row(row), Ok(()));
+        }
+        let mut exporter = Exporter::diagnostic_with(&table, &mut types, memo);
+        let after = exporter.export(function);
+        memo = exporter.into_memo();
+        assert_ne!(id, after);
+        assert_eq!(
+            after,
+            Exporter::diagnostic(&table, &mut types).export(function)
+        );
+        id = after;
+    }
 }
 
 #[test]

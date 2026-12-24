@@ -876,3 +876,48 @@ pub fn open_label_lambdas(n: usize) -> Source {
     }
     store_body(&body)
 }
+
+/// `n`個の整数を葉にする、タプルの平衡木の式。大きな型を、入れ子の深さと幅を抑えて作る。
+fn tuple_tree(n: usize) -> String {
+    let mut nodes = vec!["1".to_string(); n];
+    while nodes.len() > 1 {
+        nodes = nodes
+            .chunks(2)
+            .map(|pair| match pair {
+                [left, right] => format!("({left}, {right})"),
+                _ => pair[0].clone(),
+            })
+            .collect();
+    }
+    nodes.pop().expect("a tree has a leaf")
+}
+
+/// 1つの大きな型の状態を持ち、`return`を省く`n`個のhandler。どのhandlerも、捨てる状態の型を診断のために書き出す。
+/// 節は状態を`_`で受けるので、大きな型を持つ局所は`t`だけで、型のdumpは`n`に比例する。`linear`なら、線形な状態を
+/// 持つhandlerを最後に1つ足し、それがE3004になる。
+fn shared_state(n: usize, linear: bool) -> Source {
+    let mut text = String::new();
+    if linear {
+        text.push_str("import std.MutArray\n\n");
+    }
+    text.push_str(
+        "effect Ask where\n  ask : Unit -> Int\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n",
+    );
+    writeln!(text, "  let t = {}", tuple_tree(n)).unwrap();
+    for _ in 0..n {
+        text.push_str("  let _ = handle ask () from t with\n    | fn ask () _ -> (1, t)\n");
+    }
+    if linear {
+        text.push_str("  let _ = handle ask () from (t, MutArray.make 1 0) with\n    | fn ask () s -> (1, s)\n");
+    }
+    text.push_str("  println \"ok\"\n");
+    program(text)
+}
+
+pub fn handlers_shared_state(n: usize) -> Source {
+    shared_state(n, false)
+}
+
+pub fn handlers_shared_state_err(n: usize) -> Source {
+    shared_state(n, true)
+}

@@ -23,7 +23,7 @@ use crate::kind::{
     UnusedPath, VarMisuse,
 };
 use crate::store::TypeStore;
-use crate::table::{Exporter, Table, Ty, TyShape};
+use crate::table::{ExportMemo, Exporter, Table, Ty, TyShape};
 use crate::ty::Linearity;
 use crate::{FieldTarget, VarClass};
 
@@ -165,6 +165,7 @@ pub(crate) fn constrain(
         scopes: FxHashMap::default(),
         scoped: FxHashMap::default(),
         parents,
+        exports: ExportMemo::default(),
         omitted_states: FxHashSet::default(),
         implicit_drops: FxHashMap::default(),
         lasts,
@@ -225,6 +226,9 @@ struct Usage<'a, 'c> {
     reliable: bool,
     /// 合成した `return` の節が捨てる状態の型を、診断に書くため。
     types: &'a mut TypeStore,
+    /// `types`へ書き出した型の記録。`return`を省いたhandlerはそれぞれ状態の型を書き出すので、大きな型を共有すると、
+    /// 記録を引き継がなければhandlerの数と型の大きさの積の時間がかかる。
+    exports: ExportMemo,
     /// 変数が見える範囲の式。同じ名前の後の束縛が、ある位置で前の変数を隠すかを決めるのに使う。変数を数え終える前に
     /// 記録するので、その変数のスコープの中の束縛は、数えるときにはすべてそろっている。`set_scope`だけが書く。
     scopes: FxHashMap<LocalId, ExprId>,
@@ -953,9 +957,14 @@ impl<'a> Usage<'a, '_> {
             let reason = if self.omitted_states.contains(&pat) {
                 // 表示は破れた制約を報告するときだけにする。誤りのない経路で型を表示すると、型の木の大きさの
                 // 時間がかかるため
-                KindReason::OmittedReturn {
-                    ty: Exporter::diagnostic(self.table, self.types).export(ty),
-                }
+                let mut exporter = Exporter::diagnostic_with(
+                    self.table,
+                    self.types,
+                    std::mem::take(&mut self.exports),
+                );
+                let ty = exporter.export(ty);
+                self.exports = exporter.into_memo();
+                KindReason::OmittedReturn { ty }
             } else if let Some(&(ctor, field)) = self.body.omitted_fields.get(pat) {
                 let names = self.program[ctor]
                     .field_names

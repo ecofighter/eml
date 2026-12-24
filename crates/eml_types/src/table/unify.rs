@@ -391,6 +391,7 @@ impl Table<'_> {
         let bound = self.kind_bound(ty);
         self.require_lin(bound, Bound::Var(mu));
         self.ty_vars[var.0 as usize].binding = Some(ty);
+        self.binds += 1;
         self.suspect(Member::Ty(var), checked.unchecked);
         Ok(checked.meet)
     }

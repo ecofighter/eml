@@ -21,7 +21,7 @@ mod tests;
 mod unify;
 mod yields;
 
-pub(crate) use export::{Exporter, VarNames};
+pub(crate) use export::{ExportMemo, Exporter, VarNames};
 use level::EffectLevel;
 #[cfg(test)]
 use level::Member;
@@ -333,6 +333,8 @@ pub(crate) struct Table<'c> {
     kind_memo: Vec<Option<Bound<Linearity>>>,
     /// 閉路の確認がまだ済んでいない束ね(容疑者)の列。次の閉路のパスが読んで空にする(`level.rs`)。
     window: Vec<Suspect>,
+    /// 束縛を書いた回数。閉路のパスで切ったときも進める。型を書き出した記録が表より古いかを見分ける(`export.rs`)。
+    binds: u64,
     /// 最後のモードの書き出しが閉路に出会ったか。閉路のパスの後には起きないはずの備えで、`finish_body`と`export_body`が
     /// 読む(`export.rs`)。
     cycle_seen: Cell<bool>,
@@ -416,6 +418,7 @@ impl<'c> Table<'c> {
             settled: FxHashSet::default(),
             kind_memo: Vec::new(),
             window: Vec::new(),
+            binds: 0,
             cycle_seen: Cell::new(false),
         };
         table.int = table.alloc(TyShape::Con(
