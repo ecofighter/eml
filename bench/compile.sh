@@ -7,7 +7,8 @@
 # 終わりに`recorded=…`の印を持つ行は記録の行で、測って書くが、どの門にもかけない (印の意味は同じ節)。
 # 大きさの後に`diagnostics`の印を持つ行は診断を期待する行で、`eml check`だけを測り、どの実行にも終了コード1を求める。
 # 門は倍ごとの検査の命令の比と、カタログの行なら検査の増分の比とRSSの上限で、ロードの列を持たない (同じ節)。
-#   bench/compile.sh [--only REGEX]
+# 命令の数の数えは`--jobs N` (既定はコアの数と8の小さいほう) まで並べ、実時間と最大のRSSは数え終えてから1つずつ測る。
+#   bench/compile.sh [--only REGEX] [--jobs N]
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -15,10 +16,27 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$root/bench/measure.sh"
 bench_require bench/compile.sh
 
+usage() {
+  echo "使い方: bench/compile.sh [--only REGEX] [--jobs N] (Nは1以上の整数)" >&2
+  exit 2
+}
 only=""
-if [[ "${1:-}" == --only ]]; then
-  only="${2:?--only にはREGEXが要る}"
-fi
+parallel="$(nproc)"
+if (( parallel > 8 )); then parallel=8; fi
+while (( $# > 0 )); do
+  case "$1" in
+    --only)
+      only="${2:?--only にはREGEXが要る}"
+      shift 2
+      ;;
+    --jobs)
+      parallel="${2:-}"
+      [[ "$parallel" =~ ^[1-9][0-9]*$ ]] || usage
+      shift 2
+      ;;
+    *) usage ;;
+  esac
+done
 runs=3
 # 1回の数えの上限 (秒)。最大の大きさの行は長くかかるので、退行した行が長引いても、スクリプトを止めずに失敗として数える
 limit=1800
@@ -173,13 +191,82 @@ median() {
   printf '%s\n' "$@" | sort -n | sed -n "$(( (runs + 1) / 2 ))p"
 }
 
-# ファイル`$1`を数え、LOAD、CHECK、SECONDS、RSSに置く。サブシェルで呼ばないので、失敗しても止まらずに1を返す
+# 数えは別々のプロセスの命令を数えるだけで、並べて流しても数は変わらない。結果は`$counts/<鍵>`のファイルに置き、
+# 表を書くときに行の順に読む
+counts="$(mktemp -d)"
+# 途中で殺した数えの一時ファイルも残らないように、以後の一時ファイルはすべてここに作る
+export TMPDIR="$counts"
+running=0
+
+# プロセス`$1`とその子孫を殺す。`timeout`は自分のプロセスグループを作り、端末のCtrl-Cが届かないので、親子をたどる。
+# 子を読む前に親を止めるのは、読んだ後に子が増えないようにするためである
+kill_tree() {
+  local pid="$1" children=() child
+  kill -STOP "$pid" 2>/dev/null || return 0
+  read -ra children 2>/dev/null <"/proc/$pid/task/$pid/children" || true
+  for child in "${children[@]}"; do
+    kill_tree "$child"
+  done
+  kill -KILL "$pid" 2>/dev/null || true
+}
+
+cleanup() {
+  local pid
+  trap '' INT TERM
+  for pid in $(jobs -p); do
+    kill_tree "$pid"
+  done
+  wait 2>/dev/null || true
+  rm -rf "$counts"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# count_job OUT ARGS...: `eml ARGS`を数え、終了コードと命令の数を`OUT.status`に、標準エラーを`OUT.err`に置く。
+# 表は数えをすべて終えてから出るので、途中で止まった実行がどこまで進んだかは、ここで出す行で読む
+count_job() {
+  local out="$1" status=0
+  shift
+  bench_count --limit "$limit" "$eml" "$@" >/dev/null 2>"$out.err" || status=$?
+  echo "$status $BENCH_COUNT" >"$out.status"
+  echo "bench/compile.sh: 数えた ${out##*/} (終了コード $status、Ir ${BENCH_COUNT:-なし})" >&2
+}
+
+# count_jobを裏で流す。走っている数が`$parallel`なら、1つ終わるまで待つ
+submit() {
+  if (( running >= parallel )); then
+    wait -n || true
+    running=$((running - 1))
+  fi
+  # プロセスグループ全体にSIGTERMが来てもジョブが先に死なないようにする。先に死ぬと子の`timeout`をたどれない。
+  # 無視にせずハンドラを置くのは、無視は`eml`まで引き継がれ、上限の`timeout`が殺せなくなるためである
+  { trap : TERM; count_job "$@"; } &
+  running=$((running + 1))
+}
+
+# 数えの結果`$1`の命令の数を`BENCH_COUNT`に置き、終了コードを返す。結果を書けなかった数えは1にする
+read_count() {
+  local status=1
+  BENCH_COUNT=""
+  read -r status BENCH_COUNT <"$1.status" || true
+  return "${status:-1}"
+}
+
+# read_countと同じで、数えの標準エラー (警告や失敗の報告) も流す
+read_count_loud() {
+  cat "$1.err" >&2 || true
+  read_count "$1"
+}
+
+# ファイル`$1`の鍵`$2`の数えを読み、実時間と常駐メモリを測って、LOAD、CHECK、SECONDS、RSSに置く。サブシェルで呼ばないので、
+# 失敗しても止まらずに1を返す
 measure() {
-  local file="$1" seconds=() _
+  local file="$1" key="$2" seconds=() _
   LOAD="" CHECK="" SECONDS_="" RSS=0
-  bench_count --limit "$limit" "$eml" run --load-only "$file" >/dev/null || return 1
+  read_count_loud "$key.load" || return 1
   LOAD="$BENCH_COUNT"
-  bench_count --limit "$limit" "$eml" check "$file" >/dev/null || return 1
+  read_count_loud "$key.check" || return 1
   CHECK="$BENCH_COUNT"
   for _ in $(seq "$runs"); do
     bench_run --limit "$limit" "$eml" run --load-only "$file" >/dev/null || return 1
@@ -189,13 +276,13 @@ measure() {
   SECONDS_="$(median "${seconds[@]}")"
 }
 
-# 診断を期待する行のファイル`$1`を`eml check`だけで数え、CHECK、SECONDS、RSSに置き、LOADを空にする。どの実行も
-# 終了コード1でなければ1を返す。診断は捨てる
+# 診断を期待する行のファイル`$1`の鍵`$2`の`eml check`の数えを読み、実時間と常駐メモリを測って、CHECK、SECONDS、RSSに置き、
+# LOADを空にする。どの実行も終了コード1でなければ1を返す。診断は捨てる
 measure_check() {
-  local file="$1" seconds=() status _
+  local file="$1" key="$2" seconds=() status _
   LOAD="" CHECK="" SECONDS_="" RSS=0
   status=0
-  bench_count --limit "$limit" "$eml" check "$file" >/dev/null 2>&1 || status=$?
+  read_count "$key.check" || status=$?
   if (( status != 1 )) || [[ ! "$BENCH_COUNT" =~ ^[0-9]+$ ]]; then return 1; fi
   CHECK="$BENCH_COUNT"
   for _ in $(seq "$runs"); do
@@ -223,12 +310,29 @@ gate() {
 
 echo "| 行 | 大きさ | ロード (Ir) | 比 | 増分の比 | 空を引いた比 | 検査 (Ir) | 検査の比 | 最大のRSS (KiB) | 実時間 (s) | 行数 |"
 echo "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
-if ! measure "$root/bench/empty.em"; then
+# `empty`が数えられなければほかの行を数える意味がないので、並べる前に済ませる
+count_job "$counts/empty.load" run --load-only "$root/bench/empty.em"
+count_job "$counts/empty.check" check "$root/bench/empty.em"
+if ! measure "$root/bench/empty.em" "$counts/empty"; then
   echo "bench/compile.sh: empty を数えられなかった" >&2
   exit 1
 fi
 empty="$LOAD"
 echo "| \`empty\` | - | $LOAD | | | | $CHECK | | $RSS | $SECONDS_ | |"
+# 先にプログラムを生成し、数えをすべて終える。実時間を測る間に数えが走らないようにするためである
+for line in "${rows[@]}"; do
+  split_row "$line"
+  if [[ -n "$only" && ! "$name" =~ $only ]]; then
+    continue
+  fi
+  for n in $sizes; do
+    bash "$root/bench/compile/gen.sh" "$name" "$n" "$dir/$name-$n"
+    file="$dir/$name-$n/main.em"
+    if [[ -z "$diagnosed" ]]; then submit "$counts/$name-$n.load" run --load-only "$file"; fi
+    submit "$counts/$name-$n.check" check "$file"
+  done
+done
+wait
 for line in "${rows[@]}"; do
   split_row "$line"
   if [[ -n "$only" && ! "$name" =~ $only ]]; then
@@ -242,20 +346,19 @@ for line in "${rows[@]}"; do
   before=""
   last="${sizes##* }"
   for n in $sizes; do
-    bash "$root/bench/compile/gen.sh" "$name" "$n" "$dir/$name-$n"
     file="$dir/$name-$n/main.em"
     lines="$(find "$dir/$name-$n" -name '*.em' -exec cat {} + | wc -l)"
     if [[ -n "${lines_min[$name]:-}" && "$n" == "$last" ]] && (( lines < lines_min[$name] || lines > lines_max[$name] )); then
       gate "$name $n: 生成した行の数 $lines が [${lines_min[$name]}, ${lines_max[$name]}] を外れた"
     fi
     if [[ -n "$diagnosed" ]]; then
-      if ! measure_check "$file"; then
+      if ! measure_check "$file" "$counts/$name-$n"; then
         failures+=("$name $n: 検査が終了コード1で終わらなかったか、数えられなかった (上限の${limit}秒)")
         echo "| $shown | $n | - | | | | 失敗 | | | | $lines |"
         previous="" previous_check="" before=""
         continue
       fi
-    elif ! measure "$file"; then
+    elif ! measure "$file" "$counts/$name-$n"; then
       failures+=("$name $n: 数えられなかった (失敗か上限の${limit}秒)")
       echo "| $shown | $n | 失敗 | | | | | | | | $lines |"
       # 次の大きさとは比べない
