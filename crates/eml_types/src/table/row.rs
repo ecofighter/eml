@@ -494,20 +494,38 @@ impl Table<'_> {
         mask
     }
 
+    /// 戻り値の側に並ぶ矢印の数。具体化した直後の型は型変数で止まるので、宣言に書いた矢印の数になる。
+    pub fn spine_len(&self, ty: Ty) -> usize {
+        let mut len = 0;
+        let mut ret = ty;
+        while let &TyShape::Fn { ret: next, .. } = self.shape(ret) {
+            len += 1;
+            ret = next;
+        }
+        len
+    }
+
     /// 戻り値の側に並ぶ矢印の閉じた row を、新しい row 変数で開く。純粋な関数を、エフェクトを持つ関数型の引数に
     /// 渡せるようにするため (docs/spec/types.md の「推論」)。引数の型の中は開かない。
     pub fn open_spine(&mut self, ty: Ty) -> Ty {
+        self.open_spine_prefix(ty, usize::MAX)
+    }
+
+    /// `open_spine`を手前の`count`本の矢印に限る。呼び出しは、呼ばれる側の宣言に書いた矢印だけを開く。宣言の型変数に
+    /// 入って届く矢印を開かず、呼び出しごとに背骨の長さの手間をかけないためである (docs/spec/types.md の「推論」)。
+    pub fn open_spine_prefix(&mut self, ty: Ty, count: usize) -> Ty {
         let mut arrows = Vec::new();
         let mut ret = ty;
         {
             let _walk = self.start_walk();
             // 閉路のある型では、集めた矢印に戻った所で背骨を終える
-            while let TyShape::Fn {
-                param,
-                lin,
-                row,
-                ret: next,
-            } = self.shape(ret)
+            while arrows.len() < count
+                && let TyShape::Fn {
+                    param,
+                    lin,
+                    row,
+                    ret: next,
+                } = self.shape(ret)
                 && self.first_visit(self.resolve(ret))
             {
                 arrows.push((*param, *lin, row.clone()));

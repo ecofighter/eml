@@ -260,6 +260,10 @@ flat_forms! {
     pair_chain_err => Case { expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::pair_chain_err) },
     instance_chain_err => Case { small: HALF, expected: Outcome::Diagnostics(&["E2006"]), ..Case::flat(flat::instance_chain_err) },
     ident_chain_lambda_err => Case { small: HALF, expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::ident_chain_lambda_err) },
+    // instanceの名前のハッシュ(`translate::names::Hasher`)は型の深さまで再帰する。この形の`pick`のinstanceの型は鎖と
+    // 同じ深さなので、守りの大きさは512 KiBのスレッドで通る4,096にする(releaseの8,192であふれる)
+    two_chains_call => Case { small: 512, guard_size: 4_096, ..Case::flat(flat::two_chains_call) },
+    two_chains_call_err => Case { small: 1_024, row: Some("cat_two_chains_call_err"), expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::two_chains_call_err) },
     mixed_sharing => Case { small: HALF, row: Some("cat_mixed_sharing"), ..Case::flat(flat::mixed_sharing) },
     mixed_sharing_err => Case { expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::mixed_sharing_err) },
     ident_chain_err => Case { small: HALF, row: Some("cat_ident_chain_err"), expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::ident_chain_err) },

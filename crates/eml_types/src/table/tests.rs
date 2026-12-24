@@ -255,6 +255,18 @@ fn open_spine_opens_only_the_rows_on_the_return_side() {
 }
 
 #[test]
+fn open_spine_prefix_opens_only_the_first_arrows() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let inner = table.function(table.int, Row::pure(), table.int);
+    let f = table.function(table.int, Row::pure(), inner);
+    assert_eq!(table.spine_len(f), 2);
+    let opened = table.open_spine_prefix(f, 1);
+    assert_eq!(shown(&table, opened), "Int -> <_> Int -> Int");
+    assert_eq!(table.open_spine_prefix(f, 0), f);
+}
+
+#[test]
 fn a_rigid_callee_row_extends_a_flexible_ambient_row() {
     let context = test_context();
     let mut table = Table::new(&context);

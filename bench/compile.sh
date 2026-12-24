@@ -91,6 +91,7 @@ rows=(
   "cat_box_chain_lambda 8192 16384 32768"
   "cat_deep_label_calls 4096 8192 16384"
   "cat_nested_label_lambdas 2048 4096 8192"
+  "cat_two_chains_call_err 4096 8192 16384 diagnostics"
 )
 # カタログの行の最大の大きさの、最大のRSSの上限 (KiB)。記録の行は持たない
 declare -A rss_cap=([cat_data_chain]=591872 [cat_fuse_chain]=116736 [cat_fuse_backref]=140288 [cat_call_chain]=287744 [cat_dup_chain]=149504 [cat_kind_desc]=598016 [cat_var_fns]=244736 [cat_class_methods]=574464 [cat_superclass_chain]=359424 [cat_guarded_arms]=359424 [cat_calls_in_lambda]=572416 [cat_let_calls]=391168
@@ -98,7 +99,7 @@ declare -A rss_cap=([cat_data_chain]=591872 [cat_fuse_chain]=116736 [cat_fuse_ba
   [cat_wide_fn_reads]=496640 [cat_wide_tuple_binds]=557056 [cat_infinite_far]=695296
   [cat_open_label_calls]=481280 [cat_open_label_lambdas]=430080 [cat_handlers_shared_state]=311296 [cat_handlers_unlock_chain]=432128
   [cat_pair_chain]=403456 [cat_mixed_sharing]=431104 [cat_ident_chain_err]=249856 [cat_box_chain_lambda]=359424 [cat_deep_label_calls]=487424
-  [cat_nested_label_lambdas]=425984)
+  [cat_nested_label_lambdas]=425984 [cat_two_chains_call_err]=733184)
 
 # カタログの行の書き方の誤りは、長い計測を始める前に落とす。増分の比は3つの倍々の大きさを前提にし、上限のない行は
 # RSSを見張れず、行の名前が`gen.sh`とずれると深さのコーパスが同じ形を確かめなくなる。`--only`で外す行も確かめる

@@ -469,6 +469,37 @@ pub fn mixed_sharing_err(n: usize) -> Source {
     mixed_sharing_with(n, true)
 }
 
+/// `let f{i} = f{i-1} ident`の列を2本作り、対応する値をn回`pick`に渡す。`f{k}`の型は深さn − kの鎖で、呼び出しの
+/// 結果の型は`f{k}`の型そのものなので、呼び出しが型引数に入った矢印の背骨を歩くと2乗の時間がかかる。`bad`なら最後に
+/// `f{n}`を`Int`として読む。
+fn two_chains_call_with(n: usize, bad: bool) -> Source {
+    let mut text = "ident : a -> a\nident x = x\n\npick : a -> a -> a\npick x _ = x\n\n\
+                    main : Unit -> <IO> Unit\nmain () =\n"
+        .to_string();
+    for name in ["f", "g"] {
+        writeln!(text, "  let {name}0 = ident").unwrap();
+        for i in 1..=n {
+            writeln!(text, "  let {name}{i} = {name}{} ident", i - 1).unwrap();
+        }
+    }
+    for k in 0..n {
+        writeln!(text, "  let h{k} = pick f{k} g{k}").unwrap();
+    }
+    if bad {
+        writeln!(text, "  let bad : Int = f{n}").unwrap();
+    }
+    text.push_str("  println \"ok\"\n");
+    program(text)
+}
+
+pub fn two_chains_call(n: usize) -> Source {
+    two_chains_call_with(n, false)
+}
+
+pub fn two_chains_call_err(n: usize) -> Source {
+    two_chains_call_with(n, true)
+}
+
 /// `let f{k} = f{k-1} ident`の列の後で`f0`を`Int`として読む。`f0`の型は部分を共有する深さnの型で、木として書けば
 /// 長さがnの指数になる。E2001の文はその型を書く。
 pub fn ident_chain_err(n: usize) -> Source {

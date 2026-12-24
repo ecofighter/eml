@@ -1,0 +1,11 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/open_arrow_through_type_argument.em
+---
+error[E2001]: mismatched types
+  --> check-fail/types/open_arrow_through_type_argument.em:10:21
+   |
+10 | through f = apply1 (id2 f)
+   |             ------ argument 1 of `apply1`
+   |                     ^^^^^ expected `Int -> <IO> Int`, found `Int -> Int`

@@ -9,7 +9,8 @@ catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup
   cat_superclass_chain cat_guarded_arms cat_calls_in_lambda cat_let_calls cat_and_group cat_effect_ops cat_heap_sites
   cat_unused_namesakes cat_local_fns cat_tuple_wide cat_wide_fn_reads cat_wide_tuple_binds cat_infinite_far
   cat_tuple_projections cat_open_label_calls cat_open_label_lambdas cat_handlers_shared_state cat_handlers_unlock_chain
-  cat_pair_chain cat_mixed_sharing cat_ident_chain_err cat_box_chain_lambda cat_deep_label_calls cat_nested_label_lambdas)
+  cat_pair_chain cat_mixed_sharing cat_ident_chain_err cat_box_chain_lambda cat_deep_label_calls cat_nested_label_lambdas
+  cat_two_chains_call_err)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -344,6 +345,20 @@ cat_box_chain_lambda)
     print "data Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n  let h = fn x ->\n    let v0 = Box x"
     for (k = 1; k <= n; k++) printf "    let v%d = Box v%d\n", k, k - 1
     print "    0\n  println \"ok\""
+  }' ;;
+cat_two_chains_call_err)
+  # `f{i} = f{i-1} ident`の列を2本作り、対応する値をN回`pick`に渡した後で、`f{N}`を`Int`として読む。深さのコーパスの
+  # `two_chains_call_err`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "ident : a -> a\nident x = x\n\npick : a -> a -> a\npick x _ = x\n\nmain : Unit -> <IO> Unit\nmain () ="
+    for (c = 0; c < 2; c++) {
+      name = c ? "g" : "f"
+      printf "  let %s0 = ident\n", name
+      for (i = 1; i <= n; i++) printf "  let %s%d = %s%d ident\n", name, i, name, i - 1
+    }
+    for (k = 0; k < n; k++) printf "  let h%d = pick f%d g%d\n", k, k, k
+    printf "  let bad : Int = f%d\n", n
+    print "  println \"ok\""
   }' ;;
 cat_deep_label_calls | cat_nested_label_lambdas)
   # `Box`の鎖の深い型を`put`した後でN個のローカルのラムダを呼ぶ本体と、鎖の違う深さの型を`put`してローカルのラムダを

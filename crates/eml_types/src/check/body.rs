@@ -831,15 +831,16 @@ impl BodyCheck<'_, '_> {
         let body = self.body;
         let callee_expr = &body.exprs[callee];
         let name = callee_subject(self.program, body, callee);
-        let (mut ty, opened_later) = match &callee_expr.kind {
+        let (mut ty, declared) = match &callee_expr.kind {
             // 呼ばれる位置のトップレベルの値は開かずに具体化し、矢印の row を宣言のまま記録する。持ち越し規則は宣言の
-            // row で判定する (docs/spec/effects.md の「継続の多重度と持ち越し規則」)
+            // row で判定する (docs/spec/effects.md の「継続の多重度と持ち越し規則」)。宣言の矢印は、型変数に型が
+            // 入る前のここで数える
             ExprKind::Path(res @ Res::Item(_)) => {
                 let ty = self.path(callee, *res, callee_expr.range, false);
                 self.typing.exprs.insert(callee, ty);
-                (ty, true)
+                (ty, self.table.spine_len(ty))
             }
-            _ => (self.infer_expr(callee), false),
+            _ => (self.infer_expr(callee), 0),
         };
         let performs = match &callee_expr.kind {
             ExprKind::Path(Res::Item(ValueItem::Operation(op))) => {
@@ -910,10 +911,11 @@ impl BodyCheck<'_, '_> {
             .calls
             .insert(id, CallRows::Call { arrows, performs });
         ty = self.table.widen_outer_lin(ty);
-        // 部分適用の残りは、ほかの参照と同じく戻り値の側の row を開く
-        if opened_later {
-            ty = self.table.open_spine(ty);
-        }
+        // 部分適用の残りは、宣言に書いた矢印の戻り値の側の row を開く。引数が閉じた宣言の row 変数も開くため、
+        // 引数を合わせた後で開く
+        ty = self
+            .table
+            .open_spine_prefix(ty, declared.saturating_sub(args.len()));
         let range = body.exprs[id].range;
         let expectation = if postponed.is_empty() {
             expectation
