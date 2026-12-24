@@ -7,7 +7,7 @@ set -euo pipefail
 # 深さのコーパスの生成器と同じプログラムを書く行 (docs/implementation/testing.mdの「深さのコーパス」)
 catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup_chain cat_kind_desc cat_var_fns cat_class_methods
   cat_superclass_chain cat_guarded_arms cat_calls_in_lambda cat_let_calls cat_and_group cat_effect_ops cat_heap_sites
-  cat_unused_namesakes cat_local_fns cat_tuple_wide)
+  cat_unused_namesakes cat_local_fns cat_tuple_wide cat_wide_fn_reads cat_wide_tuple_binds cat_infinite_far)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -227,6 +227,31 @@ cat_local_fns)
     print "main : Unit -> <IO> Unit\nmain () ="
     for (i = 0; i < n; i++) printf "  let f%d x = x\n", i
     print "  println (show (f0 1))"
+  }' ;;
+cat_wide_fn_reads)
+  # 関数N個のタプルを2N回読む。深さのコーパスの`wide_fn_reads`と同じ
+  awk -v n="$n" 'BEGIN {
+    printf "f : Int -> Int\nf x = x\n\nmain : Unit -> <IO> Unit\nmain () =\n  let t = ("
+    for (i = 0; i < n; i++) printf "%sf", (i ? ", " : ""); print ")"
+    for (i = 0; i < 2 * n; i++) print "  let _ = t"
+    print "  println \"ok\""
+  }' ;;
+cat_wide_tuple_binds)
+  # N要素の空のリストのタプルを、N個の空のリストの要素に順に束ねる。深さのコーパスの`wide_tuple_binds`と同じ
+  awk -v n="$n" 'BEGIN {
+    printf "same : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n  let t = ("
+    for (i = 0; i < n; i++) printf "%sNil", (i ? ", " : ""); print ")"
+    for (k = 0; k < n; k++) printf "  let u%d = Nil\n", k
+    for (k = 0; k < n; k++) printf "  let s%d = same u%d (t :: Nil)\n", k, k
+    print "  println \"ok\""
+  }' ;;
+cat_infinite_far)
+  # `x`の上のN段の`Box`の鎖を`x`と単一化する。束ねは先送りになり、閉路のパスがE2005を報告する。深さのコーパスの
+  # `infinite_far`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "data Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n  let h = fn z x ->\n    let t0 = Box x"
+    for (k = 1; k <= n; k++) printf "    let t%d = Box t%d\n", k, k - 1
+    printf "    let s = same z t%d\n    let r = same x t%d\n    0\n  println \"ok\"\n", n, n
   }' ;;
 cat_tuple_wide)
   # LIRまで残るN要素のタプル。深さのコーパスの`tuple_wide_limit`と同じ

@@ -14,8 +14,8 @@
 //!
 //! 1. 飛ばしは正しい。capがK未満なら、下には束縛する変数も、下げる変数も、外へ出る定数もない
 //! 2. capがKに等しい節点の下にも、下げる変数と外へ出る定数はなく、降りて見つかりうるのは束縛する変数だけである。
-//!    変数を下げ定数を見つける仕事は、同じ深さの節点に降りなくても完全である。今はそこへも降りるので、occursの
-//!    検査は正確である
+//!    変数を下げ定数を見つける仕事は、同じ深さの節点に降りなくても完全である。そこでは降りる代わりに、下の限った
+//!    探索を走らせる
 //! 3. 束縛はIを保つ。束縛する前に型を歩き、外へ出る定数は`escape_checked`が`Error`に置き換えるので、束縛した型の
 //!    下はK以下になる。束縛した変数の上の節点のcapは、その変数の重み以上である
 //! 4. 深さは上がらない。変数の深さは作るときに決まり、それを変えるのは束縛の走査だけで、下げる向きにだけ変える
@@ -30,6 +30,26 @@
 //!    `scope_effect`はどのビルドでも止める(`EffectLevel`)
 //! 7. `Occurs`で止まった走査は`OPEN`を残す。`OPEN`はどのKより上と読むので、次の走査はまた降りる。下げた変数の
 //!    深さと、終えた節点のcapは正しいまま残る
+//!
+//! capがKでまだ印のない節点では、`search`が束ね手を探す。探索は印を付けた節点の局所のスタックで、各辺の前に予算
+//! (`OCCURS_BUDGET`辺)を1つ使う。rowのtailの1歩も1辺である。capがK未満の節点と印のある節点には降りない。予算が
+//! 尽きたら`unchecked`を立てて探索をやめ、走査はその節点がKを返したものとして続ける。capは書かない。束ねが
+//! `unchecked`か、窓(`Table::window`)が空でなければ、`bind_var`と`bind_row`は束ねた変数を容疑者として窓に積む。
+//! `cut_cycles`は窓の容疑者を根にして1回のTarjanを走らせ、2つ以上の節点を持つ強連結成分ごとに、その中の容疑者を
+//! すべて`Error`に束ね直して1つのspanを返す。窓が空なら何もしない。本体の検査は、それを`start_solving`の最初、包含と
+//! クラスの制約を解いた後、`finish_body`の最初で呼ぶ。
+//!
+//! パスはどの閉路も見つける。閉路は束ねでしかできず、閉路を閉じた最後の束ねは、`unchecked`だったか、窓が空でない
+//! ときに作られたので窓にある。その束ねの変数は閉路の上にあり、結び目の容疑者はすべて切られる。パスの前の閉路は
+//! 何も害さない。閉路のある本体は必ずE2005を得るので、受け入れられない。閉路の間に読んだcapと覚え書きは、切った
+//! ときにすべて捨てる(docs/implementation/architecture.mdの「`eml_types` の内部」)。
+//!
+//! 探索は健全性のためでなく、診断のためにある。束ねで見つけた束ね手はそこで断られ、変数は未束縛のまま残り、後の
+//! 使いは何も報告しない。先送りした束ねは次の決める所まで閉路の型を持ち、それと合わない後の使いは、それぞれ自分の
+//! 不一致を報告する。予算は、後の場合を、前の束ねがすでに歩いた節点から`OCCURS_BUDGET`辺より下にある束ね手に限る。
+//! 自分に届くrowのtailは、rowの歩きが束縛したtailをたどるので、いつも束ねで断る。
+
+use std::ops::ControlFlow;
 
 use crate::kind::Span;
 use crate::walk::{PostOrder, Step, any_preorder};
@@ -67,6 +87,9 @@ pub(crate) struct Escape {
     pub span: Option<Span>,
     pub binding: Binding,
 }
+
+/// 束ねの歩きが、capが束ね手の重みに等しい節点の下で束ね手を探すときに見てよい辺の数(docs/spec/types.mdの「推論」)。
+pub(super) const OCCURS_BUDGET: u32 = 32;
 
 /// capの覚え書きの、まだ歩いていない節点の値。
 pub(super) const UNKNOWN: u64 = u64::MAX;
@@ -125,6 +148,21 @@ enum Visit {
     Entered,
 }
 
+/// 束ね手の探索を止めた理由。
+enum Stop {
+    /// 予算を使い切った。
+    Budget,
+    /// 束ね手に出会った。
+    Occurs,
+}
+
+/// 確かめた束縛。`unchecked`は、束ね手の探索が予算を使い切り、閉路がないことを確かめていないことである。
+pub(super) struct Checked {
+    pub binding: Binding,
+    pub meet: Meet,
+    pub unchecked: bool,
+}
+
 /// 束縛の走査の状態。`binder`がoccursの検査で探す変数、`level`がその変数の深さ、`weight`がその重みKである。
 struct LevelWalk<'t, 'c, 'm> {
     table: &'t Table<'c>,
@@ -134,6 +172,10 @@ struct LevelWalk<'t, 'c, 'm> {
     weight: u64,
     escaped: Vec<Token>,
     frames: Vec<Frame<'t>>,
+    /// 束ね手の探索がまだ見てよい辺の数。
+    budget: u32,
+    /// 探索が予算を使い切ったか。
+    unchecked: bool,
 }
 
 impl<'t> LevelWalk<'t, '_, '_> {
@@ -278,6 +320,80 @@ impl<'t> LevelWalk<'t, '_, '_> {
         }
     }
 
+    /// capが束ね手の重みに等しい節点`root`の下で、束ね手を印つきの前順で探す。各辺の前に予算を1つ使い、使い
+    /// 切ったら`unchecked`を立てて探索を終える。束ね手の束縛は先送りになり、閉路のパスが確かめる。
+    fn search(&mut self, root: Ty) -> Result<(), UnifyError> {
+        let table = self.table;
+        let mut work = vec![root];
+        while let Some(node) = work.pop() {
+            let flow = table.shapes[node.0 as usize].try_for_each_child(|child| match child {
+                Child::Ty(ty) => self.search_edge(ty, &mut work),
+                Child::Row(row) => self.search_row(row, &mut work),
+            });
+            match flow {
+                ControlFlow::Continue(()) => {}
+                ControlFlow::Break(Stop::Budget) => {
+                    self.unchecked = true;
+                    return Ok(());
+                }
+                ControlFlow::Break(Stop::Occurs) => return Err(UnifyError::Occurs),
+            }
+        }
+        Ok(())
+    }
+
+    fn spend(&mut self) -> ControlFlow<Stop> {
+        if self.budget == 0 {
+            return ControlFlow::Break(Stop::Budget);
+        }
+        self.budget -= 1;
+        ControlFlow::Continue(())
+    }
+
+    /// 探索の型への辺。capがKより小さい節点と印のある節点の下には、束ね手がないか、探し終えている。
+    fn search_edge(&mut self, ty: Ty, work: &mut Vec<Ty>) -> ControlFlow<Stop> {
+        self.spend()?;
+        let table = self.table;
+        let ty = table.resolve(ty);
+        match &table.shapes[ty.0 as usize] {
+            TyShape::Var(var) => {
+                if matches!(self.binder, Binding::Ty(binder, _) if *binder == *var) {
+                    return ControlFlow::Break(Stop::Occurs);
+                }
+            }
+            TyShape::Rigid(_) | TyShape::Error => {}
+            TyShape::Con(..) | TyShape::Tuple(_) | TyShape::Fn { .. } => {
+                if self.caps[ty.0 as usize] >= self.weight && table.first_visit(ty) {
+                    work.push(ty);
+                }
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// 探索のrowの子。ラベルの型引数は型への辺で、末尾の1歩も辺である。束縛した末尾はたどる。
+    fn search_row(&mut self, row: &'t Row, work: &mut Vec<Ty>) -> ControlFlow<Stop> {
+        let mut row = row;
+        loop {
+            for label in &row.labels {
+                for &arg in &label.args {
+                    self.search_edge(arg, work)?;
+                }
+            }
+            let Tail::Var(tail) = row.tail else {
+                return ControlFlow::Continue(());
+            };
+            self.spend()?;
+            match &self.table.row_vars[tail.0 as usize].binding {
+                Some(bound) => row = bound,
+                None if matches!(self.binder, Binding::Row(binder, _) if *binder == tail) => {
+                    return ControlFlow::Break(Stop::Occurs);
+                }
+                None => return ControlFlow::Continue(()),
+            }
+        }
+    }
+
     /// 子の型を見る。葉と飛ばせる節点は重みを返し、降りる節点はフレームを積む。
     fn visit(&mut self, ty: Ty) -> Result<Visit, UnifyError> {
         let table = self.table;
@@ -310,6 +426,11 @@ impl<'t> LevelWalk<'t, '_, '_> {
                 if !table.first_visit(ty) {
                     return Ok(Visit::Weight(if cap == OPEN { 0 } else { cap }));
                 }
+                // 点2により、下に残る仕事は束ね手を探すことだけなので、降りずに予算の中で探す。capは書かない
+                if cap == self.weight {
+                    self.search(ty)?;
+                    return Ok(Visit::Weight(cap));
+                }
                 self.caps[ty.0 as usize] = OPEN;
                 self.frames.push(Frame {
                     node: Some(ty),
@@ -327,20 +448,34 @@ impl Table<'_> {
     /// `binding`の束縛を確かめ、実際に束縛する型かrowと、定数を消したかを返す。束縛する変数が中に現れれば`Occurs`を返す。変数より
     /// 深い定数があれば、脱出を記録し、その定数を誤りの跡に置き換えて返す。定数のほかの部分は残すので、推論は続き、
     /// 脱出の後の診断は誤りの跡からは出ない(docs/spec/types.mdの「範囲の外へ出る閉包」)。
-    pub(super) fn escape_checked(
-        &mut self,
-        binding: Binding,
-    ) -> Result<(Binding, Meet), UnifyError> {
-        let escaped = self.check_binding(&binding)?;
+    pub(super) fn escape_checked(&mut self, binding: Binding) -> Result<Checked, UnifyError> {
+        let (escaped, unchecked) = self.check_binding(&binding)?;
         if escaped.is_empty() {
-            return Ok((binding, Meet::Equal));
+            return Ok(Checked {
+                binding,
+                meet: Meet::Equal,
+                unchecked,
+            });
         }
         let scrubbed = match &binding {
             Binding::Ty(var, ty) => Binding::Ty(*var, self.scrub(*ty, &escaped)),
             Binding::Row(var, row) => Binding::Row(*var, self.scrub_row(row, &escaped)),
         };
         self.record_escapes(escaped, binding);
-        Ok((scrubbed, Meet::Scrubbed))
+        Ok(Checked {
+            binding: scrubbed,
+            meet: Meet::Scrubbed,
+            unchecked,
+        })
+    }
+
+    /// 束縛を書く所で呼ぶ。閉路の確認が済んでいない束ねと、窓が空でない間の束ねを窓に積む。窓が空でない間は表が閉路を
+    /// 持ちうるので、その間のcapと類は閉路の後ろの辺を数えておらず、それに頼る確認は閉路を見落としうる。
+    pub(super) fn suspect(&mut self, var: Member, unchecked: bool) {
+        if unchecked || !self.window.is_empty() {
+            let span = self.kind_origin.origin().map(|origin| origin.span);
+            self.window.push(Suspect { var, span });
+        }
     }
 
     /// `ty`の中の`tokens`を誤りの跡に置き換える。型の定数は`Error`にする。rowでは、定数を持つラベル (`var`の
@@ -465,8 +600,8 @@ impl Table<'_> {
     }
 
     /// `binding`の束縛を確かめる。束縛する変数が型かrowの中に現れれば`Occurs`を返す。そうでなければ、変数より深い
-    /// 変数を下げ、変数より深い定数を返す。
-    fn check_binding(&mut self, binding: &Binding) -> Result<Vec<Token>, UnifyError> {
+    /// 変数を下げ、変数より深い定数と、束ね手の探索が予算を使い切ったかを返す。
+    fn check_binding(&mut self, binding: &Binding) -> Result<(Vec<Token>, bool), UnifyError> {
         let level = match *binding {
             Binding::Ty(var, _) => self.ty_vars[var.0 as usize].level.get(),
             Binding::Row(var, _) => self.row_vars[var.0 as usize].level.get(),
@@ -484,8 +619,10 @@ impl Table<'_> {
                 weight: var_weight(level),
                 escaped: Vec::new(),
                 frames: Vec::new(),
+                budget: OCCURS_BUDGET,
+                unchecked: false,
             };
-            walk.run().map(|()| walk.escaped)
+            walk.run().map(|()| (walk.escaped, walk.unchecked))
         };
         self.caps = caps;
         result
@@ -620,5 +757,352 @@ impl Table<'_> {
                 false
             }
         })
+    }
+}
+
+/// 窓に積む束ねた変数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Member {
+    Ty(TyVar),
+    Row(RowVar),
+}
+
+/// 閉路の確認が済んでいない束ね。`span`は束ねたときの表の由来の位置である。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Suspect {
+    pub var: Member,
+    pub span: Option<Span>,
+}
+
+/// 閉路のパスのグラフの節点。`Ty`の節点は`Ty`の番号、束縛したrowの変数は型の節点の後の番号を持つ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Node {
+    Ty(Ty),
+    Row(RowVar),
+}
+
+/// 節点の次の辺の位置。複合の節点では`child`が子の番号で、rowの子の中では`label`と`arg`がラベルの型引数を、
+/// `tail`が末尾をもう見たかを指す。型変数の節点と束縛したrowの変数は、`child`を0のまま使う。
+#[derive(Debug, Clone, Copy, Default)]
+struct Cursor {
+    child: usize,
+    label: usize,
+    arg: usize,
+    tail: bool,
+}
+
+impl Cursor {
+    /// rowの次の辺。ラベルの型引数を順に返し、最後に束縛した末尾の変数を返す。
+    fn row_edge(&mut self, table: &Table<'_>, row: &Row) -> Option<Node> {
+        while let Some(label) = row.labels.get(self.label) {
+            if let Some(&arg) = label.args.get(self.arg) {
+                self.arg += 1;
+                return Some(Node::Ty(arg));
+            }
+            self.label += 1;
+            self.arg = 0;
+        }
+        if std::mem::replace(&mut self.tail, true) {
+            return None;
+        }
+        match row.tail {
+            Tail::Var(var) if table.row_vars[var.0 as usize].binding.is_some() => {
+                Some(Node::Row(var))
+            }
+            Tail::Var(_) | Tail::Closed | Tail::Error => None,
+        }
+    }
+}
+
+/// Tarjanの算法の、まだ訪ねていない節点の番号。
+const UNVISITED: u32 = u32::MAX;
+
+/// 閉路のパスのTarjanの算法の状態。配列は節点の番号で引き、`seat`は窓での位置(窓にない節点は`u32::MAX`)である。
+struct Tarjan {
+    types: usize,
+    index: Vec<u32>,
+    low: Vec<u32>,
+    on_path: Vec<bool>,
+    seat: Vec<u32>,
+    counter: u32,
+    path: Vec<Node>,
+    frames: Vec<(Node, Cursor)>,
+}
+
+impl Tarjan {
+    fn new(types: usize, rows: usize) -> Tarjan {
+        let size = types + rows;
+        Tarjan {
+            types,
+            index: vec![UNVISITED; size],
+            low: vec![0; size],
+            on_path: vec![false; size],
+            seat: vec![u32::MAX; size],
+            counter: 0,
+            path: Vec::new(),
+            frames: Vec::new(),
+        }
+    }
+
+    fn slot(&self, node: Node) -> usize {
+        match node {
+            Node::Ty(ty) => ty.0 as usize,
+            Node::Row(var) => self.types + var.0 as usize,
+        }
+    }
+
+    fn enter(&mut self, node: Node) {
+        let slot = self.slot(node);
+        self.index[slot] = self.counter;
+        self.low[slot] = self.counter;
+        self.counter += 1;
+        self.on_path[slot] = true;
+        self.path.push(node);
+        self.frames.push((node, Cursor::default()));
+    }
+
+    /// 辺を見終えた一番上の節点を降ろす。それが成分の根なら成分を道から外し、2つ以上の節点を持てば返す。
+    fn leave(&mut self, node: Node) -> Option<Vec<Node>> {
+        self.frames.pop();
+        let slot = self.slot(node);
+        if let Some(&(parent, _)) = self.frames.last() {
+            let parent = self.slot(parent);
+            self.low[parent] = self.low[parent].min(self.low[slot]);
+        }
+        if self.low[slot] != self.index[slot] {
+            return None;
+        }
+        let start = self
+            .path
+            .iter()
+            .rposition(|&member| member == node)
+            .expect("the root of a component is on the path");
+        let component = self.path.split_off(start);
+        for &member in &component {
+            let slot = self.slot(member);
+            self.on_path[slot] = false;
+        }
+        (component.len() >= 2).then_some(component)
+    }
+}
+
+impl Table<'_> {
+    /// 閉路のパス。窓のメンバーから1回のTarjanの算法で強連結成分を求め、2つ以上の節点を持つ成分(結び目)ごとに、
+    /// その中の窓のメンバーをすべて切る。型の変数は`Error`に、rowの変数は`<| Error>`に束ね直す。結び目ごとに、
+    /// 閉路を閉じた束ねのspanを返す(`closing_seat`)。窓が空ならすぐに終わる。
+    ///
+    /// どの閉路も見つかる。閉路を閉じた最後の束ねは、探索が予算を使い切ったか窓が空でなかったので、窓にあるから
+    /// である。閉路は窓のメンバーの束縛を通るので、結び目の窓のメンバーをすべて切ると、結び目の中の閉路は残らない。
+    /// 何かを切ったら、表の覚え書きをすべて捨てる。どの覚え書きも、切った束縛を通して求めたものでありうるからである
+    /// (docs/implementation/architecture.mdの「`eml_types` の内部」)。窓は、切ったかどうかによらず空にする。
+    pub(crate) fn cut_cycles(&mut self) -> Vec<Option<Span>> {
+        if self.window.is_empty() {
+            return Vec::new();
+        }
+        let window = std::mem::take(&mut self.window);
+        let mut walk = Tarjan::new(self.shapes.len(), self.row_vars.len());
+        let member_node = |var: Member| match var {
+            Member::Ty(var) => Node::Ty(self.ty_vars[var.0 as usize].node),
+            Member::Row(var) => Node::Row(var),
+        };
+        for (position, suspect) in window.iter().enumerate() {
+            let slot = walk.slot(member_node(suspect.var));
+            walk.seat[slot] = position as u32;
+        }
+        // 切るメンバーと、結び目ごとの閉路を閉じた束ねの窓での位置。束縛は歩きの後で書き換える
+        let mut cuts: Vec<Node> = Vec::new();
+        let mut knots: Vec<u32> = Vec::new();
+        for suspect in &window {
+            let root = member_node(suspect.var);
+            if walk.index[walk.slot(root)] != UNVISITED {
+                continue;
+            }
+            walk.enter(root);
+            while let Some((node, cursor)) = walk.frames.last_mut() {
+                let node = *node;
+                if let Some(next) = self.next_edge(node, cursor) {
+                    let (from, to) = (walk.slot(node), walk.slot(next));
+                    if walk.index[to] == UNVISITED {
+                        walk.enter(next);
+                    } else if walk.on_path[to] {
+                        walk.low[from] = walk.low[from].min(walk.index[to]);
+                    }
+                    continue;
+                }
+                let Some(component) = walk.leave(node) else {
+                    continue;
+                };
+                let members: Vec<Node> = component
+                    .iter()
+                    .copied()
+                    .filter(|&member| walk.seat[walk.slot(member)] != u32::MAX)
+                    .collect();
+                if !members.is_empty() {
+                    knots.push(self.closing_seat(&component, |node| walk.seat[walk.slot(node)]));
+                    cuts.extend(members);
+                } else {
+                    // 閉路の最後の束ねは窓にあるので起きない。起きれば、結び目の束縛した変数をすべて切る
+                    debug_assert!(false, "a knot without a member of the window");
+                    knots.push(u32::MAX);
+                    cuts.extend(component.iter().copied().filter(|&member| match member {
+                        Node::Ty(ty) => matches!(
+                            self.shapes[ty.0 as usize],
+                            TyShape::Var(var) if self.ty_vars[var.0 as usize].binding.is_some()
+                        ),
+                        Node::Row(_) => true,
+                    }));
+                }
+            }
+        }
+        if cuts.is_empty() {
+            return Vec::new();
+        }
+        for node in cuts {
+            match node {
+                Node::Ty(ty) => {
+                    let TyShape::Var(var) = self.shapes[ty.0 as usize] else {
+                        unreachable!("a member of a knot that is a type is a variable")
+                    };
+                    self.ty_vars[var.0 as usize].binding = Some(self.error);
+                }
+                Node::Row(var) => self.row_vars[var.0 as usize].binding = Some(Row::error()),
+            }
+        }
+        self.forget_memos();
+        knots
+            .into_iter()
+            .map(|last| window.get(last as usize).and_then(|suspect| suspect.span))
+            .collect()
+    }
+
+    /// 結び目`component`の閉路を閉じた束ねの、窓での位置。窓での位置がt以下のメンバーの束縛と、窓が開く前の束縛
+    /// だけで結び目が閉路を持つ、最も小さいtである。結び目の中で最初に閉路を閉じた束ねで、後で結び目に入った束ね
+    /// ではない。閉路が1つの結び目なら、予算の中ではこの束ねが断られるので、報告は予算の両側で同じ式を指す
+    /// (docs/spec/types.mdの「推論」)。tは位置の二分探索で求め、各回で結び目の中だけを深さ優先にたどる。結び目の
+    /// 節点の数をk、そこから出る辺の数をeとして、手間はO((k + e) log k)である。
+    /// 結び目は切ったときにしかできず、それはE2005を得る本体だけである。`seat`は窓のメンバーでない節点に`u32::MAX`を
+    /// 返す。
+    fn closing_seat(&self, component: &[Node], seat: impl Fn(Node) -> u32) -> u32 {
+        let mut seats: Vec<u32> = component
+            .iter()
+            .map(|&node| seat(node))
+            .filter(|&seat| seat != u32::MAX)
+            .collect();
+        seats.sort_unstable();
+        // メンバーが1つなら、その束ねが閉路を閉じた。よくある場合で、結び目の索引を作らずに済ませる
+        if let [only] = seats[..] {
+            return only;
+        }
+        let local: FxHashMap<Node, usize> = component
+            .iter()
+            .enumerate()
+            .map(|(index, &node)| (node, index))
+            .collect();
+        // 位置がt以下の束縛だけで、結び目の中に閉路があるか。色は0が未訪問、1が道の上、2が済み
+        let cyclic = |t: u32| {
+            let mut color = vec![0u8; component.len()];
+            let mut frames: Vec<(Node, Cursor)> = Vec::new();
+            for (start, &root) in component.iter().enumerate() {
+                if color[start] != 0 {
+                    continue;
+                }
+                color[start] = 1;
+                frames.push((root, Cursor::default()));
+                while let Some((node, cursor)) = frames.last_mut() {
+                    let node = *node;
+                    let next = if seat(node) > t && seat(node) != u32::MAX {
+                        None
+                    } else {
+                        self.next_edge(node, cursor)
+                    };
+                    match next {
+                        Some(next) => match local.get(&next) {
+                            Some(&index) if color[index] == 1 => return true,
+                            Some(&index) if color[index] == 0 => {
+                                color[index] = 1;
+                                frames.push((next, Cursor::default()));
+                            }
+                            _ => {}
+                        },
+                        None => {
+                            color[local[&node]] = 2;
+                            frames.pop();
+                        }
+                    }
+                }
+            }
+            false
+        };
+        // 最も後の位置では、結び目全体が強連結なので閉路がある
+        let (mut low, mut high) = (0, seats.len() - 1);
+        while low < high {
+            let middle = (low + high) / 2;
+            if cyclic(seats[middle]) {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        seats[low]
+    }
+
+    /// 最後のモードの書き出しが、前に読んでから閉路に出会ったか(`Exporter`)。読むと印を消すので、同じ閉路を2度
+    /// 報告しない。
+    pub(crate) fn take_cycle_seen(&self) -> bool {
+        self.cycle_seen.replace(false)
+    }
+
+    /// 節点`node`の`cursor`の次の辺。生の束縛を読み、`skip`は使わない。
+    fn next_edge(&self, node: Node, cursor: &mut Cursor) -> Option<Node> {
+        match node {
+            Node::Row(var) => {
+                let row = self.row_vars[var.0 as usize]
+                    .binding
+                    .as_ref()
+                    .expect("a row node is a bound row variable");
+                cursor.row_edge(self, row)
+            }
+            Node::Ty(ty) => {
+                let shape = &self.shapes[ty.0 as usize];
+                if let TyShape::Var(var) = shape {
+                    if std::mem::replace(&mut cursor.tail, true) {
+                        return None;
+                    }
+                    return self.ty_vars[var.0 as usize].binding.map(Node::Ty);
+                }
+                loop {
+                    match shape.child(cursor.child)? {
+                        Child::Ty(child) => {
+                            cursor.child += 1;
+                            return Some(Node::Ty(child));
+                        }
+                        Child::Row(row) => {
+                            if let Some(next) = cursor.row_edge(self, row) {
+                                return Some(next);
+                            }
+                            *cursor = Cursor {
+                                child: cursor.child + 1,
+                                ..Cursor::default()
+                            };
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 切った後に、表のすべての覚え書きを捨てる(docs/implementation/architecture.mdの「`eml_types` の内部」の
+    /// 覚え書きの表)。覚え書きを足すときは、ここに1行を足す。
+    fn forget_memos(&mut self) {
+        self.caps.fill(UNKNOWN);
+        self.kind_memo.fill(None);
+        for info in &self.ty_vars {
+            info.skip.set(None);
+        }
+        for info in &self.row_vars {
+            info.skip.set(None);
+        }
+        self.classes.reset();
+        self.settled.clear();
     }
 }

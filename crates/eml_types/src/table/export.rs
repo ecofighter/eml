@@ -222,18 +222,19 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
     }
 
     /// 記録`id`を読んだ節点`node`が、まだ`Leave`に達していない複合の節点か。複合の節点の書き出しは誤りの型に
-    /// ならないので、値で分かる。閉路を持ちうる表を書き出すのは診断のための書き出しだけである
-    /// (docs/implementation/architecture.mdの「`eml_types` の内部」)。
+    /// ならないので、値で分かる。閉路を持ちうる表を書き出すのは診断のための書き出しだけである。解いた後の書き出しと
+    /// `:type`の型の書き出しは閉路のパスの後に走るので、閉路に出会うのは内部の誤りである。そのときも誤りの型を
+    /// 返し、`cycle_seen`を立てる。書き出しの後で`finish_body`(`:type`)と`export_body`(解いた後)が印を読み、
+    /// E2005を積む(docs/implementation/architecture.mdの「`eml_types` の内部」)。
     fn on_cycle(&self, node: Ty, id: TypeId) -> bool {
         let open = id == self.types.error()
             && matches!(
                 self.table.shapes[node.0 as usize],
                 TyShape::Con(..) | TyShape::Tuple(_) | TyShape::Fn { .. }
             );
-        debug_assert!(
-            !open || (self.kinds.is_none() && self.names.is_none()),
-            "only a diagnostic export reads a cycle"
-        );
+        if open && (self.kinds.is_some() || self.names.is_some()) {
+            self.table.cycle_seen.set(true);
+        }
         open
     }
 

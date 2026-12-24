@@ -67,10 +67,17 @@ impl BodyCheck<'_, '_> {
         Some(out)
     }
 
+    /// 閉路のパスを走らせ、切った結び目をE2005として報告する(docs/spec/types.mdの「推論」)。
+    pub(super) fn settle(&mut self) {
+        let range = self.body.exprs[self.body.root].range;
+        super::settle(self.table, self.file, range, self.diagnostics);
+    }
+
     /// 本体の検査を終え、包含とクラスの制約を解き始める。解く間に作る変数は、束縛されるまで深さを持たない。どの深さの
     /// 型にも束縛でき、外の深さの変数の束縛に入ると、その走査が深さを下げるからである。脱出を決めるのは束縛される
     /// 変数の深さなので、解く間の今の深さは脱出の判定に使わない (docs/spec/types.mdの「範囲の外へ出る閉包」)。
     pub(super) fn start_solving(&mut self) {
+        self.settle();
         assert_eq!(self.table.level, 0, "every scope is left before solving");
         self.table.level = u32::MAX;
     }

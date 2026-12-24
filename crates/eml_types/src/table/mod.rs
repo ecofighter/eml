@@ -9,6 +9,7 @@ use eml_extern::ExternType;
 use eml_hir::{EffectId, ItemMap, LangItems, OperationId, TypeDef, TypeDefId};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, RefCell};
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 mod export;
@@ -23,7 +24,10 @@ mod yields;
 pub(crate) use export::{Exporter, VarNames};
 use level::EffectLevel;
 #[cfg(test)]
+use level::Member;
+#[cfg(test)]
 use level::OPEN;
+use level::Suspect;
 pub(crate) use level::{Binding, Escape};
 pub(crate) use row::Token;
 use unify::Classes;
@@ -151,6 +155,41 @@ impl TyShape {
         }
     }
 
+    /// `for_each_child`と同じ順に子を`f`に渡し、`f`が`Break`を返した所で止まる。子の列を写さずに、途中で抜ける
+    /// 歩き(束ね手の探索)が使う。
+    pub fn try_for_each_child<'a, B>(
+        &'a self,
+        mut f: impl FnMut(Child<'a>) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
+        match self {
+            TyShape::Con(_, args, rows) => {
+                for &arg in args {
+                    f(Child::Ty(arg))?;
+                }
+                for row in rows {
+                    f(Child::Row(row))?;
+                }
+            }
+            TyShape::Tuple(elements) => {
+                for &element in elements {
+                    f(Child::Ty(element))?;
+                }
+            }
+            TyShape::Fn {
+                param,
+                lin: _,
+                row,
+                ret,
+            } => {
+                f(Child::Ty(*param))?;
+                f(Child::Row(row))?;
+                f(Child::Ty(*ret))?;
+            }
+            TyShape::Var(_) | TyShape::Rigid(_) | TyShape::Error => {}
+        }
+        ControlFlow::Continue(())
+    }
+
     /// `index`番目の直接の子。順は`for_each_child`と同じである。束縛の走査は、子の列を写さずに番号で進む。
     pub fn child(&self, index: usize) -> Option<Child<'_>> {
         match self {
@@ -192,6 +231,8 @@ pub(crate) enum UnifyError {
 
 struct TyVarInfo {
     binding: Option<Ty>,
+    /// 変数を表す節点。閉路のパスが、窓の型変数からグラフを歩き始めるために使う(`level.rs`)。
+    node: Ty,
     /// `resolve`が縮めた道の終わり。束縛の鎖の先の代表で、`binding`は書き換えない。`resolve`は`&self`で読むので、
     /// 内側から書き換える。
     skip: Cell<Option<Ty>>,
@@ -290,6 +331,11 @@ pub(crate) struct Table<'c> {
     settled: FxHashSet<(Ty, Ty)>,
     /// 複合の型の節点ごとのKindの上限(`kinds.rs`)。`Ty`で引き、まだ求めていない節点は`None`である。
     kind_memo: Vec<Option<Bound<Linearity>>>,
+    /// 閉路の確認がまだ済んでいない束ね(容疑者)の列。次の閉路のパスが読んで空にする(`level.rs`)。
+    window: Vec<Suspect>,
+    /// 最後のモードの書き出しが閉路に出会ったか。閉路のパスの後には起きないはずの備えで、`finish_body`と`export_body`が
+    /// 読む(`export.rs`)。
+    cycle_seen: Cell<bool>,
 }
 
 impl<'c> Table<'c> {
@@ -369,6 +415,8 @@ impl<'c> Table<'c> {
             classes: Classes::default(),
             settled: FxHashSet::default(),
             kind_memo: Vec::new(),
+            window: Vec::new(),
+            cycle_seen: Cell::new(false),
         };
         table.int = table.alloc(TyShape::Con(
             table.extern_type(ExternType::Int),
@@ -461,6 +509,8 @@ impl<'c> Table<'c> {
     pub fn fresh_var_with(&mut self, linearity: KindVar) -> Ty {
         self.ty_vars.push(TyVarInfo {
             binding: None,
+            // 次に作る節点がこの変数を表す
+            node: Ty(self.shapes.len() as u32),
             skip: Cell::new(None),
             level: Cell::new(self.level),
             linearity,

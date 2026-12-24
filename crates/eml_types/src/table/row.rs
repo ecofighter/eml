@@ -1,5 +1,6 @@
 use rustc_hash::FxHashSet;
 
+use super::level::Member;
 use super::unify::Meet;
 use super::*;
 use crate::walk::any_preorder;
@@ -151,27 +152,22 @@ impl Table<'_> {
             .collect()
     }
 
-    /// `row` の末尾が束縛のない rigid でない変数なら、末尾を `labels` と新しい末尾に束縛して `true` を返す。足せない
-    /// とき (閉じた末尾、rigid な末尾、`Error`、ラベルの型引数に末尾が現れるとき) は表を変えずに `false` を返す。
-    /// 足せなかった呼び出しは、後の包含の確かめが報告する (docs/spec/types.md の「推論」)。
+    /// `row`の末尾が束縛のないrigidでない変数なら、末尾を`labels`と新しい末尾に束縛して`true`を返す。足せない
+    /// とき(閉じた末尾、rigidな末尾、`Error`、束ねがラベルの型引数に末尾を見つけたとき)は`false`を返す。
+    /// 足せなかった呼び出しは、後の包含の確認が報告する。束ねの探索が予算を使い切れば束縛は先送りになり、閉路の
+    /// パスが同じ呼び出しで報告する(docs/spec/types.mdの「推論」)。
     pub fn add_labels(&mut self, row: &Row, labels: Vec<Label>) -> bool {
         let Tail::Var(var) = self.resolve_row(row).tail else {
             return false;
         };
-        let labels = Row::closed(labels);
-        if labels.labels.is_empty() || self.is_rigid_row(var) || self.row_occurs(var, &labels) {
+        if labels.is_empty() || self.is_rigid_row(var) {
             return false;
         }
         let rest = Row {
-            labels: labels.labels,
+            labels,
             tail: Tail::Var(self.fresh_row_var()),
         };
-        let bound = self.bind_row(var, rest);
-        debug_assert!(
-            bound.is_ok(),
-            "a free row variable takes labels it does not occur in"
-        );
-        true
+        self.bind_row(var, rest).is_ok()
     }
 
     /// `ambient` の末尾が束縛のない rigid でない変数なら、その変数を rigid な変数 `rigid` だけを末尾に持つ row に束縛
@@ -328,8 +324,8 @@ impl Table<'_> {
         if self.is_rigid_row(var) {
             return Err(UnifyError::Mismatch);
         }
-        let (binding, meet) = self.escape_checked(Binding::Row(var, row))?;
-        let row = binding.row();
+        let checked = self.escape_checked(Binding::Row(var, row))?;
+        let row = checked.binding.row();
         let sigma = self.row_vars[var.0 as usize].multiplicity;
         for label in &row.labels {
             self.require_mult(
@@ -342,14 +338,8 @@ impl Table<'_> {
             self.require_mult(Bound::Var(inner), Bound::Var(sigma));
         }
         self.row_vars[var.0 as usize].binding = Some(row);
-        Ok(meet)
-    }
-
-    /// row 変数 `var` が `row` の中に現れるかを調べる。ラベルの型引数は関数型を持てるので、その row の
-    /// 中までたどる。現れるのに束縛すると、row の展開が終わらなくなる。
-    fn row_occurs(&self, var: RowVar, row: &Row) -> bool {
-        let _walk = self.start_walk();
-        self.row_occurs_within(var, row)
+        self.suspect(Member::Row(var), checked.unchecked);
+        Ok(checked.meet)
     }
 
     /// 2回目に訪れた代表は`var`を含まないので下らない。印は呼び出し元の走査と共有する。

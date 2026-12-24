@@ -221,7 +221,7 @@ flat_forms! {
     c_attrs => Case { expected: Outcome::Diagnostics(&["E0018"]), ..Case::flat(flat::c_attrs) },
     // 守りの大きさは`MAX_LIST`を超える
     tuple_wide_limit => Case { small: 16_384, guard: Some((Outcome::Limit(Limit::Lir), Via::Session)), row: Some("cat_tuple_wide"), ..Case::flat(flat::tuple_wide_limit) },
-    wide_fn_reads => Case::flat(flat::wide_fn_reads),
+    wide_fn_reads => Case { row: Some("cat_wide_fn_reads"), ..Case::flat(flat::wide_fn_reads) },
     wide_fn_reads_err => Case { expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::wide_fn_reads_err) },
     calls_in_lambda => Case { small: HALF, row: Some("cat_calls_in_lambda"), ..Case::flat(flat::calls_in_lambda) },
     guarded_arms => Case { small: 2_048, row: Some("cat_guarded_arms"), ..Case::flat(flat::guarded_arms) },
@@ -234,6 +234,12 @@ flat_forms! {
     import_names => Case { small: HALF, ..Case::flat(flat::import_names) },
     local_fns => Case { small: HALF, row: Some("cat_local_fns"), ..Case::flat(flat::local_fns) },
     fn_clause_carry => Case { small: 2_048, expected: Outcome::Diagnostics(&["E3006"]), ..Case::flat(flat::fn_clause_carry) },
+    infinite_far => Case { small: HALF, row: Some("cat_infinite_far"), expected: Outcome::Diagnostics(&["E2005"]), ..Case::flat(flat::infinite_far) },
+    infinite_coprime => Case { small: 2_048, expected: Outcome::Diagnostics(&["E2005"]), ..Case::flat(flat::infinite_coprime) },
+    // `dump_types`は局所ごとに型を書き、n個の局所がそれぞれ幅nのタプルを持つので、出力はnの2乗で伸びる。普段の大きさと
+    // 守りの大きさは、その出力が時間の検査とメモリに収まる大きさにする
+    wide_tuple_binds => Case { small: 1_024, guard_size: 8_192, row: Some("cat_wide_tuple_binds"), ..Case::flat(flat::wide_tuple_binds) },
+    wide_tuple_binds_err => Case { small: 1_024, guard_size: 8_192, expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::wide_tuple_binds_err) },
 }
 
 mod cap {

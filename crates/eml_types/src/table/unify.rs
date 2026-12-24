@@ -14,7 +14,9 @@
 //!    結びを残さないので、同じ大きな組の失敗する単一化は、そのたびに歩き直す
 //! 2. `Close`の後まで残る結びは等式である。下のどの仕事も2つの側を等しくしたので、2つの節点は`Error`を葉とする
 //!    双模倣であり、後の束縛は両方を同じに変える。閉路のない表では、飛ばしが開いている組の結びに頼ることはない。
-//!    開いている組の節点は、その下で比べる子より高いからである。今の表は、束縛の前のoccursの検査で閉路を持たない
+//!    開いている組の節点は、その下で比べる子より高いからである。先送りした束ねが閉路を残している間は、飛ばしが
+//!    開いている組の結びに頼りうる。それで変わるのは閉路を持つ本体の診断だけで、その本体は必ずE2005を得る
+//!    (`table/level.rs`)
 //! 3. `settled`の組は、もう一度歩いても何もしない。等しい位置は等しいままで、`Error`は相手の側が何になっても吸う
 //!    からである。下に定数を消した束縛がある組は、その実行の終わりまでしか飛ばさない。2度目の歩きは、消したときに
 //!    開いたまま残った末尾を束ねるからである
@@ -26,6 +28,7 @@
 
 use rustc_hash::FxHashSet;
 
+use super::level::Member;
 use super::*;
 
 /// 単一化の機械の仕事。`Lin`と`Tails`は、子を順に単一化する間にする仕事である。子の仕事は、する順の逆に積む。
@@ -154,6 +157,15 @@ impl Classes {
         self.size[parent as usize] -= self.size[root as usize];
         self.parent[root as usize] = root;
         Some((a, b))
+    }
+
+    /// すべての類を初めの状態に戻す。閉路のパスが束縛を切った後に使う。
+    pub(super) fn reset(&mut self) {
+        debug_assert!(self.trail.is_empty(), "a reset inside a unification");
+        for (node, parent) in self.parent.iter_mut().enumerate() {
+            *parent = node as u32;
+        }
+        self.size.fill(1);
     }
 
     /// 公開の呼び出しの終わり。成功なら結びを残し、失敗なら結んだ順の逆に戻す。
@@ -372,14 +384,15 @@ impl Table<'_> {
     /// 範囲の外へ出る定数を見つけたら、`escape_checked`が脱出を記録し、その定数を誤りの跡に置き換えた型を返すので、
     /// それに束縛する。定数は範囲の外に見えず、後の制約で診断を連ねない (docs/spec/types.mdの「範囲の外へ出る閉包」)。
     fn bind_var(&mut self, var: TyVar, ty: Ty) -> Result<Meet, UnifyError> {
-        let (binding, meet) = self.escape_checked(Binding::Ty(var, ty))?;
-        let ty = binding.ty();
+        let checked = self.escape_checked(Binding::Ty(var, ty))?;
+        let ty = checked.binding.ty();
         let mu = self.ty_vars[var.0 as usize].linearity;
         // 束ねる前に`var`を`Var(μ)`として覚えた上限は、この制約で束ねた型の上限にも届く(`kind_bound`)
         let bound = self.kind_bound(ty);
         self.require_lin(bound, Bound::Var(mu));
         self.ty_vars[var.0 as usize].binding = Some(ty);
-        Ok(meet)
+        self.suspect(Member::Ty(var), checked.unchecked);
+        Ok(checked.meet)
     }
 
     fn unify_arrow_lin(&mut self, a: ArrowLin, b: ArrowLin) -> Result<Meet, UnifyError> {

@@ -662,3 +662,81 @@ pub fn import_names(n: usize) -> Source {
         ("M.em".to_string(), module),
     ]
 }
+
+/// 束ねの形の土台。`Box`と`same`を宣言し、`main`の中で引数`params`のラムダの本体に`body`の行を書く。
+fn lambda_body(params: &str, body: &str) -> Source {
+    let mut text = "data Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n".to_string();
+    writeln!(text, "  let h = fn {params} ->").unwrap();
+    text.push_str(body);
+    text.push_str("    0\n  println \"ok\"\n");
+    program(text)
+}
+
+/// `x`を`Box`で`n`回包む`t1`から`t{n}`の`let`の行。
+fn boxes(text: &mut String, name: &str, bottom: &str, n: usize) {
+    writeln!(text, "    let {name}0 = Box {bottom}").unwrap();
+    for k in 1..=n {
+        writeln!(text, "    let {name}{k} = Box {name}{}", k - 1).unwrap();
+    }
+}
+
+/// `x`の上の`Box`の鎖を`x`と単一化する。鎖が束ね手の探索の予算より深いと、束ねは先送りになり、本体の終わりの
+/// 閉路のパスがE2005を報告する。
+pub fn infinite_far(n: usize) -> Source {
+    let mut body = String::new();
+    boxes(&mut body, "t", "x", n);
+    writeln!(body, "    let s = same z t{n}\n    let r = same x t{n}").unwrap();
+    lambda_body("z x", &body)
+}
+
+/// 長さ`n`と`n + 1`の2つの閉路を先送りで作り、その2つを単一化する。
+pub fn infinite_coprime(n: usize) -> Source {
+    let mut body = String::new();
+    boxes(&mut body, "a", "x", n - 1);
+    writeln!(
+        body,
+        "    let p = same z a{}\n    let q = same x a{}",
+        n - 1,
+        n - 1
+    )
+    .unwrap();
+    boxes(&mut body, "b", "y", n);
+    writeln!(
+        body,
+        "    let r = same w b{n}\n    let s = same y b{n}\n    let c = same x y"
+    )
+    .unwrap();
+    lambda_body("z w x y", &body)
+}
+
+/// `n`要素の空のリストのタプルを、`n`個の空のリストの要素に順に束ねる。どの束ねも、幅`n`のタプルを読む。`bad`なら
+/// 最後にタプルを`Int`として読み、E2001にする。
+fn tuple_binds(n: usize, bad: bool) -> Source {
+    let mut text =
+        "same : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n".to_string();
+    writeln!(
+        text,
+        "  let t = ({})",
+        joined(n, ", ", |_| "Nil".to_string())
+    )
+    .unwrap();
+    for k in 0..n {
+        writeln!(text, "  let u{k} = Nil").unwrap();
+    }
+    for k in 0..n {
+        writeln!(text, "  let s{k} = same u{k} (t :: Nil)").unwrap();
+    }
+    if bad {
+        text.push_str("  let bad : Int = t\n");
+    }
+    text.push_str("  println \"ok\"\n");
+    program(text)
+}
+
+pub fn wide_tuple_binds(n: usize) -> Source {
+    tuple_binds(n, false)
+}
+
+pub fn wide_tuple_binds_err(n: usize) -> Source {
+    tuple_binds(n, true)
+}

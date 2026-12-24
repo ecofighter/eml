@@ -111,6 +111,7 @@ fn check_input_under<'c>(
         InputKind::Expr | InputKind::Let(_) => Vec::new(),
     };
     checker.solve_inclusions(&keep_open);
+    checker.settle();
     if let InputKind::Let(binding) = kind {
         checker.undecided_binding(binding, result);
     }
@@ -122,6 +123,7 @@ fn check_input_under<'c>(
         InputKind::Let(_) => Defaulting::None,
     };
     let residuals = checker.solve_constraints(defaulting);
+    checker.settle();
     // 問い合わせの型の文字列は、変数を決める前の表で作る。書き出した型では、残った変数がすべて同じ `_` になるため
     let query = (kind == InputKind::Query).then(|| {
         let shown = query::shown_vars(checker.table, result);

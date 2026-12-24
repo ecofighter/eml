@@ -1,0 +1,10 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/infinite_type_then_reuse.em
+---
+error[E2005]: this expression would have an infinite type
+  --> check-fail/types/infinite_type_then_reuse.em:13:20
+   |
+13 |     let t = same x a
+   |                    ^ infinite type

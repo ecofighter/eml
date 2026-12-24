@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use eml_diagnostics::{Diagnostic, Label, SourceFiles};
+use eml_diagnostics::{Diagnostic, FileId, Label, SourceFiles, TextRange};
 use eml_hir::{
     Binding, ClassId, Constructor, ExprId, Function, FunctionId, FunctionKind, Generics,
     InstanceId, InstanceOrigin, ItemMap, LocalId, Method, Operation, Program, RowRef, Signature,
@@ -212,7 +212,13 @@ pub(crate) fn check_module(
             if let Some(shown) = body.query.take() {
                 query = Some(shown);
             }
-            let (body_types, body_joins) = export_body(body, kinds, &mut types);
+            let file = program.file(id.module);
+            let source = program.body(id).expect("a checked function has a body");
+            let range = source.exprs[source.root].range;
+            let (body_types, body_joins, missed) =
+                export_body(body, kinds, &mut types, file, range);
+            debug_assert!(missed.is_none(), "a final export met a cycle");
+            diagnostics.extend(missed);
             if let FunctionKind::Input(kind) = program[id].kind
                 && let Some(input) = input::finish_input(
                     program,
@@ -554,7 +560,9 @@ pub(crate) fn check_body<'c>(
     checker.check_function(own.ty);
     checker.start_solving();
     checker.solve_inclusions(&[]);
+    checker.settle();
     checker.solve_constraints(Defaulting::None);
+    checker.settle();
     let (typing, instances) = (checker.typing, checker.instances);
     // 頭が線形な instance (E2010) のメソッドは、頭の値を `Unr` とみなして書いた本体なので、線形性の診断を重ねない
     // (docs/spec/types.md の「`Unr` のクラス」)
@@ -574,6 +582,37 @@ pub(crate) fn check_body<'c>(
     ))
 }
 
+/// 閉路のパスを走らせ、切った結び目ごとにE2005を積む。位置は結び目の閉路を閉じた束ねの由来で、由来がなければ
+/// 本体の範囲である。本体の推論の4つの決まった所で呼ぶ(docs/spec/types.mdの「推論」)。
+pub(super) fn settle(
+    table: &mut Table<'_>,
+    file: FileId,
+    body_range: TextRange,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for span in table.cut_cycles() {
+        let range = span.map_or(body_range, |span| span.range);
+        diagnostics.push(infinite_type(file, range));
+    }
+}
+
+fn infinite_type(file: FileId, range: TextRange) -> Diagnostic {
+    Diagnostic::error(
+        codes::INFINITE_TYPE,
+        "this expression would have an infinite type",
+        Label::new(file, range, "infinite type"),
+    )
+}
+
+/// 最後のモードの書き出しが閉路に出会っていれば、本体の範囲のE2005を返す。閉路のパスが閉路を残したときだけで、
+/// 起きないはずである。起きても本体を受け入れずに報告し、呼ぶ側がdebugビルドで止める
+/// (docs/implementation/architecture.mdの「`eml_types` の内部」)。
+fn missed_cycle(table: &Table<'_>, file: FileId, body_range: TextRange) -> Option<Diagnostic> {
+    table
+        .take_cycle_seen()
+        .then(|| infinite_type(file, body_range))
+}
+
 /// 段1の本体の検査の後半。`var` の変数を分類し、使用回数と持ち越しの制約を足して、段2を待つ本体にする。
 /// `check_body` と `check_input` が共有する。
 #[allow(clippy::too_many_arguments)]
@@ -591,6 +630,12 @@ fn finish_body<'c>(
 ) -> (PendingBody<'c>, Vec<Diagnostic>) {
     let file = program.file(id.module);
     let body = program.body(id).expect("a checked function has a body");
+    let body_range = body.exprs[body.root].range;
+    settle(&mut table, file, body_range, &mut diagnostics);
+    // ここまでの最後のモードの書き出しは`:type`の書き出しだけである
+    let missed = missed_cycle(&table, file, body_range);
+    debug_assert!(missed.is_none(), "a `:type` export met a cycle");
+    diagnostics.extend(missed);
     var::classify(file, body, &mut table, types, &mut typing);
     scope::report(
         program,
@@ -636,13 +681,15 @@ fn finish_body<'c>(
     )
 }
 
-/// 段1の本体の型を、SCC の解から求めた Kind 変数の値 `kinds` を使って `TypeStore` に書き出し、本体の `joins` も返す。
-/// row の分類は生きている表が要るので、ここでする。
+/// 段1の本体の型を、SCCの解から求めたKind変数の値`kinds`を使って`TypeStore`に書き出し、本体の`joins`も返す。
+/// rowの分類は生きている表が要るので、ここでする。書き出しが閉路に出会えば、本体の範囲`body_range`のE2005も返す。
 pub(crate) fn export_body(
     pending: PendingBody<'_>,
     kinds: BodyKinds<'_>,
     types: &mut TypeStore,
-) -> (BodyTypes, Vec<Vec<u32>>) {
+    file: FileId,
+    body_range: TextRange,
+) -> (BodyTypes, Vec<Vec<u32>>, Option<Diagnostic>) {
     let PendingBody {
         table,
         typing,
@@ -735,7 +782,9 @@ pub(crate) fn export_body(
         body_types.vars.insert(var, var_type);
     }
     body_types.indexes = typing.indexes;
-    (body_types, exporter.into_joins())
+    let joins = exporter.into_joins();
+    let missed = missed_cycle(&table, file, body_range);
+    (body_types, joins, missed)
 }
 
 /// `Unr` とみなすシグネチャの型変数。制約 `C a` は `a ≤ Unr` を意味し、instance の本体は頭の型変数を、既定のメソッドは
@@ -1241,6 +1290,79 @@ mod tests {
 
     use super::report_violations;
     use crate::kind::{CallKind, CarriedValue, KindOrigin, KindReason, Span};
+
+    #[test]
+    fn settle_reports_a_bind_left_in_the_window() {
+        let (program, _) = crate::test_program_with_files("");
+        let context = crate::context::Context::new(&program);
+        let file = program.file(program.entry.unwrap());
+        let range = |start: u32| TextRange::new(start.into(), (start + 1).into());
+        let body = range(0);
+        let list = context.lang.list;
+        let mut diagnostics = Vec::new();
+        for origin in [Some(range(5)), None] {
+            let mut table = crate::table::Table::new(&context);
+            let x = table.fresh_var();
+            let mut tower = x;
+            for _ in 0..60 {
+                tower = table.alloc(crate::table::TyShape::Con(list, vec![tower], Vec::new()));
+            }
+            let v = table.fresh_var();
+            assert_eq!(table.unify(v, tower), Ok(()));
+            table.set_kind_origin(match origin {
+                Some(range) => crate::kind::Provenance::At(
+                    KindOrigin {
+                        span: Span { file, range },
+                        reason: KindReason::Unified,
+                    }
+                    .into(),
+                ),
+                None => crate::kind::Provenance::Unattributed(Span { file, range: body }),
+            });
+            assert_eq!(table.unify(x, tower), Ok(()));
+            super::settle(&mut table, file, body, &mut diagnostics);
+            super::settle(&mut table, file, body, &mut diagnostics);
+        }
+        let reported: Vec<_> = diagnostics
+            .iter()
+            .map(|d| (d.code, d.primary.range))
+            .collect();
+        assert_eq!(
+            reported,
+            [
+                (crate::codes::INFINITE_TYPE, range(5)),
+                (crate::codes::INFINITE_TYPE, body)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_cycle_a_final_export_meets_is_reported_once_at_the_body() {
+        let (program, _) = crate::test_program_with_files("");
+        let context = crate::context::Context::new(&program);
+        let file = program.file(program.entry.unwrap());
+        let body = TextRange::new(0.into(), 1.into());
+        let list = context.lang.list;
+        let mut table = crate::table::Table::new(&context);
+        let x = table.fresh_var();
+        let mut tower = x;
+        for _ in 0..60 {
+            tower = table.alloc(crate::table::TyShape::Con(list, vec![tower], Vec::new()));
+        }
+        let v = table.fresh_var();
+        assert_eq!(table.unify(v, tower), Ok(()));
+        // 先送りした閉路を、パスを走らせずに最後のモードで書き出す
+        assert_eq!(table.unify(x, tower), Ok(()));
+        let mut types = crate::store::TypeStore::for_program(&program);
+        let names = crate::table::VarNames::default();
+        crate::table::Exporter::named(&table, &mut types, &names).export(tower);
+        let missed = super::missed_cycle(&table, file, body).expect("the export met a cycle");
+        assert_eq!(
+            (missed.code, missed.primary.range),
+            (crate::codes::INFINITE_TYPE, body)
+        );
+        assert!(super::missed_cycle(&table, file, body).is_none());
+    }
 
     #[test]
     fn carried_values_in_different_files_are_reported_separately() {

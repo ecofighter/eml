@@ -652,7 +652,7 @@ fn shared_through_labels(table: &mut Table, bottom: Ty) -> Ty {
 }
 
 #[test]
-fn the_occurs_check_visits_a_shared_type_once() {
+fn a_binder_far_below_a_shared_type_is_deferred_and_cut() {
     let context = test_context();
     let mut table = Table::new(&context);
     let int = table.int;
@@ -661,12 +661,25 @@ fn the_occurs_check_visits_a_shared_type_once() {
     let v = table.fresh_var();
     assert_eq!(table.unify(v, shared), Ok(()));
     assert_eq!(table.resolve(v), shared);
-    // 前の呼び出しで印を付けた型も、次の呼び出しではもう一度たどる
+    assert!(table.window.is_empty());
+    // 束ね手は、最初の束ねがcapを付けた節点の60段下にある。探索は予算で止まり、束ねを先送りする
     let f = table.function(shared, Row::pure(), int);
-    assert_eq!(table.unify(y, f), Err(UnifyError::Occurs));
+    assert_eq!(table.unify(y, f), Ok(()));
+    assert_eq!(table.window.len(), 1);
+    assert!(
+        marked(&table) <= BUDGET_MARKS,
+        "{} nodes walked",
+        marked(&table)
+    );
+    // 断った束ねは容疑者でない
     let w = table.fresh_var();
     let g = table.function(shared, Row::pure(), w);
     assert_eq!(table.unify(w, g), Err(UnifyError::Occurs));
+    assert_eq!(table.resolve(w), w);
+    assert_eq!(table.window.len(), 1);
+    assert_eq!(table.cut_cycles(), vec![None]);
+    assert_eq!(table.resolve(y), table.error);
+    assert!(table.window.is_empty());
 }
 
 #[test]
@@ -1944,17 +1957,27 @@ fn a_bind_stops_at_a_ground_type_and_at_a_lower_level() {
 #[test]
 fn an_occurs_check_is_not_skipped_after_lowering() {
     let context = test_context();
-    let mut table = Table::new(&context);
-    table.level = 1;
-    let x = table.fresh_var();
-    table.level = 0;
-    let chain = list_chain(&mut table, x);
-    let outer = table.fresh_var();
-    assert_eq!(table.unify(outer, chain), Ok(()));
-    assert_eq!(level_of(&table, x), 0);
-    // 鎖のcapは`x`の深さの重みで、`x`を束縛する変数とする走査の重みに等しいので、飛ばさずに降りる
-    assert_eq!(cap_of(&table, chain), 1);
-    assert_eq!(table.unify(x, chain), Err(UnifyError::Occurs));
+    // 鎖のcapは`x`の深さの重みで、`x`を束縛する変数とする走査の重みに等しいので、飛ばさずに探索する。予算の中の
+    // `x`は束ねで断り、予算より下の`x`は束ねを先送りして閉路のパスが切る
+    for (depth, refused) in [(30, true), (1_000, false)] {
+        let mut table = Table::new(&context);
+        table.level = 1;
+        let x = table.fresh_var();
+        table.level = 0;
+        let chain = list_tower(&mut table, x, depth);
+        let outer = table.fresh_var();
+        assert_eq!(table.unify(outer, chain), Ok(()));
+        assert_eq!(level_of(&table, x), 0);
+        assert_eq!(cap_of(&table, chain), 1);
+        if refused {
+            assert_eq!(table.unify(x, chain), Err(UnifyError::Occurs));
+        } else {
+            assert_eq!(table.unify(x, chain), Ok(()));
+            assert_eq!(table.window.len(), 1);
+            assert_eq!(table.cut_cycles().len(), 1);
+            assert_eq!(table.resolve(x), table.error);
+        }
+    }
 }
 
 #[test]
@@ -2330,4 +2353,572 @@ fn closure_kinds_returns_its_join_variables() {
         table.linearity.constraints[before..],
         [(v(b0), v(m[0])), (v(b0), v(k)), (v(b1), v(k)),]
     );
+}
+
+/// 1回の束ねの探索が印を付ける節点の上限。束ねる節点、結んだ節点、見た辺ごとに1つである。
+const BUDGET_MARKS: usize = level::OCCURS_BUDGET as usize + 2;
+
+/// 単一化の由来。窓の容疑者は、束ねたときの由来の位置を持つ。
+fn unified_at(file: eml_diagnostics::FileId, start: u32) -> Provenance {
+    Provenance::At(
+        crate::kind::KindOrigin {
+            span: span_at(file, start),
+            reason: crate::kind::KindReason::Unified,
+        }
+        .into(),
+    )
+}
+
+fn span_at(file: eml_diagnostics::FileId, start: u32) -> crate::kind::Span {
+    crate::kind::Span {
+        file,
+        range: eml_diagnostics::TextRange::new(start.into(), (start + 1).into()),
+    }
+}
+
+fn test_file() -> eml_diagnostics::FileId {
+    eml_diagnostics::SourceFiles::new().add("test.em", "")
+}
+
+/// `bottom`を`List`で`depth`段包む。
+fn list_tower(table: &mut Table, bottom: Ty, depth: usize) -> Ty {
+    let list = table.lang.list;
+    let mut ty = bottom;
+    for _ in 0..depth {
+        ty = table.alloc(TyShape::Con(list, vec![ty], Vec::new()));
+    }
+    ty
+}
+
+/// 新しい変数を`ty`に束ねる。同じ深さの変数を持つ`ty`の節点は、束ね手の重みに等しいcapを持つ。
+fn tie(table: &mut Table, ty: Ty) {
+    let v = table.fresh_var();
+    assert_eq!(table.unify(v, ty), Ok(()));
+}
+
+/// 表のグラフが閉路を持たないか。節点はどの`Ty`と束縛したrowの変数で、辺は生の束縛から読む(閉路のパスと同じ)。
+fn acyclic(table: &Table) -> bool {
+    #[derive(Clone, Copy)]
+    enum Node {
+        Ty(Ty),
+        Row(RowVar),
+    }
+    let index = |node: Node| match node {
+        Node::Ty(ty) => ty.0 as usize,
+        Node::Row(var) => table.shapes.len() + var.0 as usize,
+    };
+    let row_edges = |row: &Row, out: &mut Vec<Node>| {
+        for label in &row.labels {
+            out.extend(label.args.iter().map(|&arg| Node::Ty(arg)));
+        }
+        if let Tail::Var(var) = row.tail
+            && table.row_vars[var.0 as usize].binding.is_some()
+        {
+            out.push(Node::Row(var));
+        }
+    };
+    let edges = |node: Node| {
+        let mut out = Vec::new();
+        match node {
+            Node::Ty(ty) => match &table.shapes[ty.0 as usize] {
+                TyShape::Var(var) => {
+                    out.extend(table.ty_vars[var.0 as usize].binding.map(Node::Ty))
+                }
+                shape => shape.for_each_child(|child| match child {
+                    Child::Ty(child) => out.push(Node::Ty(child)),
+                    Child::Row(row) => row_edges(row, &mut out),
+                }),
+            },
+            Node::Row(var) => row_edges(
+                table.row_vars[var.0 as usize].binding.as_ref().unwrap(),
+                &mut out,
+            ),
+        }
+        out
+    };
+    // 0は未訪問、1は道の上、2は済み
+    let mut state = vec![0u8; table.shapes.len() + table.row_vars.len()];
+    let roots = (0..table.shapes.len())
+        .map(|ty| Node::Ty(Ty(ty as u32)))
+        .chain(
+            (0..table.row_vars.len())
+                .filter(|&var| table.row_vars[var].binding.is_some())
+                .map(|var| Node::Row(RowVar(var as u32))),
+        );
+    for root in roots {
+        if state[index(root)] != 0 {
+            continue;
+        }
+        let mut stack = vec![(root, edges(root), 0usize)];
+        state[index(root)] = 1;
+        while let Some((node, next, cursor)) = stack.last_mut() {
+            let Some(&child) = next.get(*cursor) else {
+                state[index(*node)] = 2;
+                stack.pop();
+                continue;
+            };
+            *cursor += 1;
+            match state[index(child)] {
+                0 => {
+                    state[index(child)] = 1;
+                    stack.push((child, edges(child), 0));
+                }
+                1 => return false,
+                _ => {}
+            }
+        }
+    }
+    true
+}
+
+#[test]
+fn a_tied_bind_walks_at_most_the_budget() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let y = table.fresh_var();
+    let shared = shared_functions(&mut table, y);
+    tie(&mut table, shared);
+    let w = table.fresh_var();
+    assert_eq!(table.unify(w, shared), Ok(()));
+    assert!(
+        marked(&table) <= BUDGET_MARKS,
+        "{} nodes walked",
+        marked(&table)
+    );
+}
+
+/// 幅の広い節点を順に束ねる。どの辺も、探索が印を付ける違う複合の節点へ行くので、印が見た辺を数える。
+fn assert_wide_ties_are_bounded(table: &mut Table, wide: Ty) {
+    const BINDS: usize = 1_000;
+    for k in 1..=BINDS {
+        let v = table.fresh_var();
+        assert_eq!(table.unify(v, wide), Ok(()));
+        if [2, 500, BINDS].contains(&k) {
+            assert!(
+                marked(table) <= BUDGET_MARKS,
+                "{} nodes walked",
+                marked(table)
+            );
+            assert_eq!(table.window.len(), k - 1);
+        }
+    }
+}
+
+#[test]
+fn a_tied_bind_over_a_wide_node_looks_at_no_more_edges_than_the_budget() {
+    const WIDTH: usize = 100_000;
+    let context = test_context();
+    let list = context.lang.list;
+    let io = context.externs.io;
+    let elements = |table: &mut Table| -> Vec<Ty> {
+        (0..WIDTH)
+            .map(|_| {
+                let a = table.fresh_var();
+                table.alloc(TyShape::Con(list, vec![a], Vec::new()))
+            })
+            .collect()
+    };
+    let mut table = Table::new(&context);
+    let tuple = elements(&mut table);
+    let tuple = table.tuple(tuple);
+    assert_wide_ties_are_bounded(&mut table, tuple);
+    let mut table = Table::new(&context);
+    let args = elements(&mut table);
+    let con = table.alloc(TyShape::Con(list, args, Vec::new()));
+    assert_wide_ties_are_bounded(&mut table, con);
+    let mut table = Table::new(&context);
+    let labels = elements(&mut table)
+        .into_iter()
+        .map(|arg| Label {
+            effect: io,
+            args: vec![arg],
+        })
+        .collect();
+    let int = table.int;
+    let function = table.function(int, Row::closed(labels), int);
+    assert_wide_ties_are_bounded(&mut table, function);
+}
+
+#[test]
+fn a_binder_in_the_last_element_of_a_wide_tie_is_cut_by_the_pass() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let list = table.lang.list;
+    let x = table.fresh_var();
+    let mut elements: Vec<Ty> = (0..100)
+        .map(|_| {
+            let a = table.fresh_var();
+            table.alloc(TyShape::Con(list, vec![a], Vec::new()))
+        })
+        .collect();
+    elements.push(table.alloc(TyShape::Con(list, vec![x], Vec::new())));
+    let tuple = table.tuple(elements);
+    tie(&mut table, tuple);
+    assert_eq!(table.unify(x, tuple), Ok(()));
+    assert_eq!(table.window.len(), 1);
+    assert!(!acyclic(&table));
+    assert_eq!(table.cut_cycles().len(), 1);
+    assert_eq!(table.resolve(x), table.error);
+    assert!(acyclic(&table));
+}
+
+/// 本体の範囲をもたない表でも、どの束ねも、束ね手を見つけて断るか、確認を済ませるか、窓に積む。閉路の
+/// パスの後に閉路は残らない。
+#[test]
+fn a_scope_free_table_checks_or_defers_every_bind() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let mut deferred = 0;
+    for depth in 1..80 {
+        let x = table.fresh_var();
+        let tower = list_tower(&mut table, x, depth);
+        tie(&mut table, tower);
+        let before = table.window.len();
+        match table.unify(x, tower) {
+            Err(UnifyError::Occurs) => assert_eq!(table.window.len(), before),
+            Ok(()) => {
+                assert_eq!(table.window.len(), before + 1);
+                deferred += 1;
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    // 予算の中の束ね手は断り、予算の外の束ね手は先送りする
+    assert!(deferred > 0 && deferred < 79, "{deferred} deferred");
+    assert_eq!(table.cut_cycles().len(), deferred);
+    assert!(acyclic(&table));
+}
+
+#[test]
+fn a_deferred_bind_without_a_cycle_is_kept() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let int = table.int;
+    let y = table.fresh_var();
+    let shared = shared_functions(&mut table, y);
+    tie(&mut table, shared);
+    let w = table.fresh_var();
+    assert_eq!(table.unify(w, shared), Ok(()));
+    assert_eq!(table.window.len(), 1);
+    let cap = cap_of(&table, shared);
+    assert_eq!(table.cut_cycles(), Vec::new());
+    assert_eq!(table.resolve(w), shared);
+    assert!(table.window.is_empty());
+    // 何も切らなかったので、覚え書きは残る
+    assert_eq!(cap_of(&table, shared), cap);
+    assert_eq!(table.unify(y, int), Ok(()));
+}
+
+#[test]
+fn a_cycle_behind_the_budget_is_cut_and_reported_once_at_its_last_bind() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let file = test_file();
+    let int = table.int;
+    let x = table.fresh_var();
+    let tower = list_tower(&mut table, x, 60);
+    tie(&mut table, tower);
+    table.set_kind_origin(unified_at(file, 7));
+    assert_eq!(table.unify(x, tower), Ok(()));
+    // 窓の間の後の束ねも容疑者で、閉路には入らない
+    table.set_kind_origin(unified_at(file, 9));
+    let z = table.fresh_var();
+    assert_eq!(table.unify(z, int), Ok(()));
+    assert_eq!(table.window.len(), 2);
+    assert_eq!(table.cut_cycles(), vec![Some(span_at(file, 7))]);
+    assert_eq!(table.resolve(x), table.error);
+    assert_eq!(table.resolve(z), int);
+}
+
+#[test]
+fn a_cycle_within_the_budget_is_refused_at_the_bind() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let x = table.fresh_var();
+    let tower = list_tower(&mut table, x, 5);
+    tie(&mut table, tower);
+    assert_eq!(table.unify(x, tower), Err(UnifyError::Occurs));
+    assert!(table.window.is_empty());
+    assert_eq!(table.resolve(x), x);
+}
+
+#[test]
+fn two_knots_are_two_reports() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let file = test_file();
+    let mut binders = Vec::new();
+    for start in [3, 5] {
+        let x = table.fresh_var();
+        let tower = list_tower(&mut table, x, 60);
+        tie(&mut table, tower);
+        table.set_kind_origin(unified_at(file, start));
+        assert_eq!(table.unify(x, tower), Ok(()));
+        binders.push(x);
+    }
+    assert_eq!(
+        table.cut_cycles(),
+        vec![Some(span_at(file, 3)), Some(span_at(file, 5))]
+    );
+    for x in binders {
+        assert_eq!(table.resolve(x), table.error);
+    }
+}
+
+#[test]
+fn a_knot_of_many_binds_is_one_report() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let file = test_file();
+    let x = table.fresh_var();
+    let y = table.fresh_var();
+    let over_y = list_tower(&mut table, y, 60);
+    tie(&mut table, over_y);
+    table.set_kind_origin(unified_at(file, 2));
+    assert_eq!(table.unify(x, over_y), Ok(()));
+    let over_x = list_tower(&mut table, x, 2);
+    table.set_kind_origin(unified_at(file, 4));
+    assert_eq!(table.unify(y, over_x), Ok(()));
+    assert_eq!(table.window.len(), 2);
+    // 閉路を閉じた束ね(ここでは結び目の最後の束ね)で1つだけ報告する
+    assert_eq!(table.cut_cycles(), vec![Some(span_at(file, 4))]);
+    assert_eq!(table.resolve(x), table.error);
+    assert_eq!(table.resolve(y), table.error);
+    assert!(acyclic(&table));
+}
+
+#[test]
+fn a_bind_made_inside_the_window_is_a_suspect() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let int = table.int;
+    let y = table.fresh_var();
+    let shared = shared_functions(&mut table, y);
+    tie(&mut table, shared);
+    let w = table.fresh_var();
+    assert_eq!(table.unify(w, shared), Ok(()));
+    let z = table.fresh_var();
+    assert_eq!(table.unify(z, int), Ok(()));
+    let suspects: Vec<Member> = table.window.iter().map(|suspect| suspect.var).collect();
+    assert_eq!(
+        suspects,
+        [Member::Ty(var_of(&table, w)), Member::Ty(var_of(&table, z))]
+    );
+}
+
+#[test]
+fn a_cut_drops_every_memo() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let x = table.fresh_var();
+    let tower = list_tower(&mut table, x, 60);
+    tie(&mut table, tower);
+    // 類と`settled`と`kind_memo`にも項目を作る
+    let a = table.fresh_var();
+    let b = table.fresh_var();
+    let (pa, pb) = (table.tuple(vec![a]), table.tuple(vec![b]));
+    assert_eq!(table.unify(pa, pb), Ok(()));
+    let (error, int) = (table.error, table.int);
+    let (ea, eb) = (table.tuple(vec![error]), table.tuple(vec![int]));
+    assert_eq!(table.unify(ea, eb), Ok(()));
+    table.kind_bound(pa);
+    assert_eq!(table.unify(x, tower), Ok(()));
+    assert!(
+        table
+            .classes
+            .parent
+            .iter()
+            .enumerate()
+            .any(|(i, &p)| p as usize != i)
+    );
+    assert!(!table.settled.is_empty());
+    assert!(table.kind_memo.iter().any(Option::is_some));
+    assert_eq!(table.cut_cycles().len(), 1);
+    assert!(table.caps.iter().all(|&cap| cap == level::UNKNOWN));
+    assert!(table.kind_memo.iter().all(Option::is_none));
+    assert!(
+        table
+            .classes
+            .parent
+            .iter()
+            .enumerate()
+            .all(|(i, &p)| p as usize == i)
+    );
+    assert!(table.classes.size.iter().all(|&size| size == 1));
+    assert!(table.settled.is_empty());
+    assert!(table.ty_vars.iter().all(|info| info.skip.get().is_none()));
+    assert!(table.row_vars.iter().all(|info| info.skip.get().is_none()));
+    assert!(table.window.is_empty());
+}
+
+#[test]
+fn a_suspect_of_a_failed_call_stays_in_the_window() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (int, string) = (table.int, table.string);
+    let x = table.fresh_var();
+    let tower = list_tower(&mut table, x, 60);
+    tie(&mut table, tower);
+    let left = table.tuple(vec![x, int]);
+    let right = table.tuple(vec![tower, string]);
+    assert_eq!(table.unify(left, right), Err(UnifyError::Mismatch));
+    assert_eq!(table.window.len(), 1);
+    assert_eq!(table.cut_cycles().len(), 1);
+}
+
+#[test]
+fn a_refused_bind_leaves_the_variable_unbound() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let int = table.int;
+    let x = table.fresh_var();
+    let a = list_tower(&mut table, x, 1);
+    let v = table.fresh_var();
+    assert_eq!(table.unify(v, a), Ok(()));
+    assert_eq!(cap_of(&table, a), 1);
+    assert_eq!(table.unify(x, a), Err(UnifyError::Occurs));
+    assert_eq!(table.resolve(x), x);
+    assert!(table.window.is_empty());
+    assert_eq!(table.unify(x, int), Ok(()));
+}
+
+#[test]
+fn an_escape_is_found_whatever_the_budget() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let list = table.lang.list;
+    // 予算を使い切らせる、capが束ね手の重みに等しい幅の広い節点
+    let elements: Vec<Ty> = (0..100)
+        .map(|_| {
+            let c = table.fresh_var();
+            table.alloc(TyShape::Con(list, vec![c], Vec::new()))
+        })
+        .collect();
+    let wide = table.tuple(elements);
+    tie(&mut table, wide);
+    table.level = 1;
+    let (rigid_ty, rigid) = table.fresh_rigid("a");
+    let inner = list_tower(&mut table, rigid_ty, 1);
+    table.level = 0;
+    let both = table.tuple(vec![wide, inner]);
+    let outer = table.fresh_var();
+    assert_eq!(table.unify(outer, both), Ok(()));
+    assert_eq!(table.window.len(), 1);
+    let escapes = table.take_escapes();
+    assert_eq!(escapes.len(), 1);
+    assert_eq!(escapes[0].token, Token::Rigid(rigid));
+}
+
+#[test]
+fn a_row_tail_cycle_is_refused_at_the_bind() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let io = table.context.externs.io;
+    let r = table.fresh_row_var();
+    // 予算より長い、束縛した末尾の鎖で`r`に戻る
+    let tails: Vec<RowVar> = (0..100).map(|_| table.fresh_row_var()).collect();
+    for (k, &tail) in tails.iter().enumerate() {
+        table.row_vars[tail.0 as usize].binding = Some(Row {
+            labels: vec![Label::plain(io)],
+            tail: Tail::Var(tails.get(k + 1).copied().unwrap_or(r)),
+        });
+    }
+    let back = Row {
+        labels: vec![Label::plain(io)],
+        tail: Tail::Var(tails[0]),
+    };
+    assert!(matches!(
+        table.escape_checked(Binding::Row(r, back)),
+        Err(UnifyError::Occurs)
+    ));
+    assert!(table.window.is_empty());
+}
+
+#[test]
+fn adding_labels_that_hold_the_tail_is_refused_or_cut() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let io = table.context.externs.io;
+    let int = table.int;
+    let holding = |table: &mut Table, depth: usize, tail: RowVar| {
+        let function = table.function(int, open_row(tail), int);
+        let tower = list_tower(table, function, depth);
+        tie(table, tower);
+        Label {
+            effect: io,
+            args: vec![tower],
+        }
+    };
+    let near = table.fresh_row_var();
+    let label = holding(&mut table, 3, near);
+    assert!(!table.add_labels(&open_row(near), vec![label]));
+    assert!(table.window.is_empty());
+    let far = table.fresh_row_var();
+    let label = holding(&mut table, 60, far);
+    assert!(table.add_labels(&open_row(far), vec![label]));
+    assert_eq!(table.window.len(), 1);
+    assert_eq!(table.cut_cycles().len(), 1);
+    assert_eq!(table.resolved_tail(&open_row(far)), Tail::Error);
+}
+
+#[test]
+fn the_final_exporter_reports_a_cycle_it_meets() {
+    let program = crate::test_program("");
+    let context = Context::new(&program);
+    let mut table = Table::new(&context);
+    let five = cycle(&mut table, 5);
+    let mut types = TypeStore::for_program(&program);
+    // 診断のための書き出しは閉路を読んでよい
+    let id = Exporter::diagnostic(&table, &mut types).export(five);
+    assert!(types.contains_error(id));
+    assert!(!table.cycle_seen.get());
+    let names = VarNames::default();
+    let id = Exporter::named(&table, &mut types, &names).export(five);
+    assert!(types.contains_error(id));
+    assert!(table.cycle_seen.get());
+}
+
+#[test]
+fn a_later_bind_that_joins_a_knot_does_not_move_its_report() {
+    // `x := List^depth (x, b)`をe1で、`b := x`をe2で束ねる。予算の中では、e1の束ねが断られてe1を報告し、e2は何も
+    // 報告しない。予算の外では、e2の束ねも結び目に入るが、閉路を閉じたのはe1なので、報告はe1を指す
+    let context = test_context();
+    let file = test_file();
+    for (depth, deferred) in [(5, false), (60, true)] {
+        let mut table = Table::new(&context);
+        let x = table.fresh_var();
+        let b = table.fresh_var();
+        let pair = table.alloc(TyShape::Tuple(vec![x, b]));
+        let tower = list_tower(&mut table, pair, depth);
+        tie(&mut table, tower);
+        table.set_kind_origin(unified_at(file, 7));
+        let first = table.unify(x, tower);
+        table.set_kind_origin(unified_at(file, 9));
+        assert_eq!(table.unify(b, x), Ok(()));
+        if deferred {
+            assert_eq!(first, Ok(()));
+            assert_eq!(table.cut_cycles(), vec![Some(span_at(file, 7))]);
+        } else {
+            assert_eq!(first, Err(UnifyError::Occurs));
+            assert!(table.cut_cycles().is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_knot_closed_by_a_later_bind_is_reported_there() {
+    // `x := List^60 y`はe1で閉路を作らずに先送りになり、`y := x`がe2で閉路を閉じる。予算の中ならe2が断られるので、
+    // 報告はe2を指す
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let file = test_file();
+    let x = table.fresh_var();
+    let y = table.fresh_var();
+    let tower = list_tower(&mut table, y, 60);
+    tie(&mut table, tower);
+    table.set_kind_origin(unified_at(file, 7));
+    assert_eq!(table.unify(x, tower), Ok(()));
+    table.set_kind_origin(unified_at(file, 9));
+    assert_eq!(table.unify(y, x), Ok(()));
+    assert_eq!(table.cut_cycles(), vec![Some(span_at(file, 9))]);
 }

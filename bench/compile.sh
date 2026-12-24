@@ -5,6 +5,8 @@
 # 検査の比が2.3を超えた行は警告として挙げるだけで、終了コードを変えない。
 # 名前が`cat_`で始まるカタログの行には、増分の比と最大のRSSの絶対の上限の門もかける。
 # 終わりに`recorded=…`の印を持つ行は記録の行で、測って書くが、どの門にもかけない (印の意味は同じ節)。
+# 大きさの後に`diagnostics`の印を持つ行は診断を期待する行で、`eml check`だけを測り、どの実行にも終了コード1を求める。
+# 門は倍ごとの検査の命令の比と、カタログの行なら検査の増分の比とRSSの上限で、ロードの列を持たない (同じ節)。
 #   bench/compile.sh [--only REGEX]
 set -euo pipefail
 
@@ -57,19 +59,27 @@ rows=(
   "cat_unused_namesakes 16384 32768 65536"
   "cat_local_fns 16384 32768 65536"
   "cat_tuple_wide 512 1024 2048 recorded=live-ranges"
+  "cat_wide_fn_reads 16384 32768 65536"
+  "cat_wide_tuple_binds 4096 8192 16384"
+  "cat_infinite_far 16384 32768 65536 diagnostics"
 )
 # カタログの行の最大の大きさの、最大のRSSの上限 (KiB)。記録の行は持たない
 declare -A rss_cap=([cat_data_chain]=591872 [cat_fuse_chain]=116736 [cat_fuse_backref]=140288 [cat_call_chain]=287744 [cat_dup_chain]=149504 [cat_kind_desc]=598016 [cat_var_fns]=244736 [cat_class_methods]=574464 [cat_superclass_chain]=359424 [cat_guarded_arms]=359424 [cat_calls_in_lambda]=572416 [cat_let_calls]=391168
-  [cat_and_group]=472064 [cat_effect_ops]=369664 [cat_heap_sites]=519168 [cat_unused_namesakes]=654336 [cat_local_fns]=545792)
+  [cat_and_group]=472064 [cat_effect_ops]=369664 [cat_heap_sites]=519168 [cat_unused_namesakes]=654336 [cat_local_fns]=545792
+  [cat_wide_fn_reads]=496640 [cat_wide_tuple_binds]=557056 [cat_infinite_far]=695296)
 
 # カタログの行の書き方の誤りは、長い計測を始める前に落とす。増分の比は3つの倍々の大きさを前提にし、上限のない行は
 # RSSを見張れず、行の名前が`gen.sh`とずれると深さのコーパスが同じ形を確かめなくなる。`--only`で外す行も確かめる
-# 行の終わりの`recorded=…`の印を外し、大きさの列を`sizes`に、印の理由を`recorded`に置く
+# 行の終わりの`recorded=…`の印と、その前の`diagnostics`の印を外し、大きさの列を`sizes`に、記録の印の理由を`recorded`に、
+# 診断を期待する行かを`diagnosed` (1か空) に置く
 split_row() {
   read -r name sizes <<<"$1"
-  recorded=""
+  recorded="" diagnosed=""
   if [[ "$sizes" =~ (.*)\ recorded=([a-z0-9,-]+)$ ]]; then
     sizes="${BASH_REMATCH[1]}" recorded="${BASH_REMATCH[2]}"
+  fi
+  if [[ "$sizes" =~ (.*)\ diagnostics$ ]]; then
+    sizes="${BASH_REMATCH[1]}" diagnosed=1
   fi
 }
 
@@ -77,6 +87,13 @@ catalogue=()
 invalid=()
 for line in "${rows[@]}"; do
   split_row "$line"
+  if [[ "$sizes" =~ [^0-9\ ] ]]; then
+    invalid+=("$name: 大きさの列に数でない語がある。印はdiagnostics、recorded=…の順に大きさの後に書く ($sizes)")
+  fi
+  if [[ -n "$diagnosed" && -n "$recorded" ]]; then
+    # 記録の印はロードのregalloc2の項の伸びのためにあり、診断を期待する行はロードを測らない
+    invalid+=("$name: 診断を期待する行は記録の印を持てない (recorded=$recorded)")
+  fi
   if [[ "$name" != cat_* ]]; then
     # 記録で門を外してよいのはカタログの行だけである。ほかの行の門は計測の基準が決めた上限なので、印で黙らせない
     [[ -z "$recorded" ]] || invalid+=("$name: 記録の印を持てるのはカタログの行だけである (recorded=$recorded)")
@@ -158,6 +175,25 @@ measure() {
   SECONDS_="$(median "${seconds[@]}")"
 }
 
+# 診断を期待する行のファイル`$1`を`eml check`だけで数え、CHECK、SECONDS、RSSに置き、LOADを空にする。どの実行も
+# 終了コード1でなければ1を返す。診断は捨てる
+measure_check() {
+  local file="$1" seconds=() status _
+  LOAD="" CHECK="" SECONDS_="" RSS=0
+  status=0
+  bench_count --limit "$limit" "$eml" check "$file" >/dev/null 2>&1 || status=$?
+  if (( status != 1 )) || [[ ! "$BENCH_COUNT" =~ ^[0-9]+$ ]]; then return 1; fi
+  CHECK="$BENCH_COUNT"
+  for _ in $(seq "$runs"); do
+    status=0
+    bench_run --limit "$limit" "$eml" check "$file" >/dev/null 2>&1 || status=$?
+    if (( status != 1 )) || [[ ! "$BENCH_SECONDS" =~ ^[0-9]+\.[0-9]+$ || ! "$BENCH_RSS" =~ ^[0-9]+$ ]]; then return 1; fi
+    seconds+=("$BENCH_SECONDS")
+    if (( BENCH_RSS > RSS )); then RSS="$BENCH_RSS"; fi
+  done
+  SECONDS_="$(median "${seconds[@]}")"
+}
+
 ratio() {
   awk -v a="$1" -v b="$2" -v e="${3:-0}" 'BEGIN { printf "%.2f", (a - e) / (b - e) }'
 }
@@ -186,6 +222,7 @@ for line in "${rows[@]}"; do
   fi
   shown="\`$name\`"
   if [[ -n "$recorded" ]]; then shown="\`$name\` (記録: $recorded)"; fi
+  if [[ -n "$diagnosed" ]]; then shown="\`$name\` (診断を期待する)"; fi
   previous="" previous_check=""
   # 直前の大きさの、そのまた前の大きさのロードの数
   before=""
@@ -197,31 +234,45 @@ for line in "${rows[@]}"; do
     if [[ -n "${lines_min[$name]:-}" && "$n" == "$last" ]] && (( lines < lines_min[$name] || lines > lines_max[$name] )); then
       gate "$name $n: 生成した行の数 $lines が [${lines_min[$name]}, ${lines_max[$name]}] を外れた"
     fi
-    if ! measure "$file"; then
+    if [[ -n "$diagnosed" ]]; then
+      if ! measure_check "$file"; then
+        failures+=("$name $n: 検査が終了コード1で終わらなかったか、数えられなかった (上限の${limit}秒)")
+        echo "| $shown | $n | - | | | | 失敗 | | | | $lines |"
+        previous="" previous_check="" before=""
+        continue
+      fi
+    elif ! measure "$file"; then
       failures+=("$name $n: 数えられなかった (失敗か上限の${limit}秒)")
       echo "| $shown | $n | 失敗 | | | | | | | | $lines |"
       # 次の大きさとは比べない
       previous="" previous_check="" before=""
       continue
     fi
+    # 門をかける数。診断を期待する行はロードを持たないので、検査の命令の数にかける
+    counted="$LOAD" what="ロード"
+    if [[ -n "$diagnosed" ]]; then counted="$CHECK" what="検査"; fi
     r="" net="" rc=""
     if [[ -n "$previous" ]]; then
-      r="$(ratio "$LOAD" "$previous")"
-      net="$(ratio "$LOAD" "$previous" "$empty")"
       rc="$(ratio "$CHECK" "$previous_check")"
-      if over "$r"; then gate "$name $n: ロードの比 $r が $max_ratio を超えた"; fi
-      if over "$rc"; then warnings+=("$name $n: 検査の比 $rc が $max_ratio を超えた"); fi
+      if [[ -n "$diagnosed" ]]; then
+        if over "$rc"; then gate "$name $n: 検査の比 $rc が $max_ratio を超えた"; fi
+      else
+        r="$(ratio "$LOAD" "$previous")"
+        net="$(ratio "$LOAD" "$previous" "$empty")"
+        if over "$r"; then gate "$name $n: ロードの比 $r が $max_ratio を超えた"; fi
+        if over "$rc"; then warnings+=("$name $n: 検査の比 $rc が $max_ratio を超えた"); fi
+      fi
     fi
     growth=""
     if [[ -n "$before" && "$n" == "$last" ]]; then
       # 前の差が正でないと比を定められない。0で割るとawkが失敗してスクリプトが止まる
       if (( previous > before )); then
-        growth="$(ratio "$((LOAD - previous))" "$((previous - before))")"
+        growth="$(ratio "$((counted - previous))" "$((previous - before))")"
         if [[ "$name" == cat_* ]] && over "$growth"; then
           gate "$name $n: 増分の比 $growth が $max_ratio を超えた"
         fi
       elif [[ "$name" == cat_* ]]; then
-        gate "$name $n: ロードの命令の数が前の大きさから増えず、増分の比を出せない"
+        gate "$name $n: ${what}の命令の数が前の大きさから増えず、増分の比を出せない"
       fi
     fi
     cap="${rss_cap[$name]:-0}"
@@ -236,9 +287,11 @@ for line in "${rows[@]}"; do
     if (( per_line > 0 && RSS > per_line * lines )); then
       gate "$name $n: 最大のRSS $RSS KiB が行あたりの上限 $per_line KiB × $lines 行を超えた"
     fi
-    echo "| $shown | $n | $LOAD | $r | $growth | $net | $CHECK | $rc | $RSS | $SECONDS_ | $lines |"
+    shown_load="$LOAD"
+    if [[ -n "$diagnosed" ]]; then shown_load="-"; fi
+    echo "| $shown | $n | $shown_load | $r | $growth | $net | $CHECK | $rc | $RSS | $SECONDS_ | $lines |"
     before="$previous"
-    previous="$LOAD" previous_check="$CHECK"
+    previous="$counted" previous_check="$CHECK"
   done
 done
 echo

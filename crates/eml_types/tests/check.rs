@@ -1006,3 +1006,28 @@ fn a_mistyped_spread_points_at_its_hole() {
       2:16 a spread takes a `List String`
     ");
 }
+
+/// `x`を`n`個の`Box`で包んだ`t{n}`を`same x t{n}`で`x`と単一化する。`n`が束ね手の探索の予算より大きいと、
+/// 束ねは先送りになり、本体の終わりの閉路のパスが報告する。
+fn cyc_far(n: usize) -> String {
+    let mut text = "data Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nrun : Unit -> Int\nrun () =\n  let h = fn z x ->\n    let t0 = Box x\n".to_string();
+    for k in 1..=n {
+        text.push_str(&format!("    let t{k} = Box t{}\n", k - 1));
+    }
+    text.push_str(&format!("    let s = same z t{n}\n    same x t{n}\n  0\n"));
+    text
+}
+
+/// 予算の中で断る束ねと先送りした束ねは、同じ式を指す。
+#[test]
+fn an_infinite_type_far_down_points_at_the_same_expression() {
+    assert_eq!(
+        check_short(&cyc_far(10)),
+        ["E2005 21:12 this expression would have an infinite type"]
+    );
+    insta::assert_debug_snapshot!(check_short(&cyc_far(100)), @r#"
+    [
+        "E2005 111:12 this expression would have an infinite type",
+    ]
+    "#);
+}
