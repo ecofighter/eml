@@ -495,6 +495,12 @@ bench/compile.sh [--only REGEX]
 | `cat_open_label_lambdas` | 同じタプルを`put`してローカルのラムダを呼ぶN個のラムダを並べた本体 | 2048、4096、8192 |
 | `cat_handlers_shared_state` | N個の整数を葉にするタプルの平衡木を状態に持ち、`return`を省くN個のhandlerを並べた本体 | 2048、4096、8192 |
 | `cat_handlers_unlock_chain` | `f{i}`が`f{i-1}`をhandleするN個の関数の鎖と、そのどれもhandleするN個のhandleを並べた`main` | 512、1024、2048 |
+| `cat_pair_chain` | `let p{k} = (p{k-1}, p{k-1})`をN個並べた列で、各段の型が前の段を2回使うもの | 16384、32768、65536 |
+| `cat_mixed_sharing` | 共有の仕方が違う2つのタプルの型のDAGを、およそN個の`let`で作って単一化する本体 | 16384、32768、65536 |
+| `cat_ident_chain_err` | `let f{k} = f{k-1} ident`をN個並べた列の後で、`f0`を`Int`として読む本体。E2001の文言が、部分を共有する深い型を書く。診断を期待する行(`diagnostics`) | 4096、8192、16384 |
+| `cat_box_chain_lambda` | ラムダの中に`Box`の`let`をN個並べた鎖 | 8192、16384、32768 |
+| `cat_deep_label_calls` | N段の`Box`の鎖の型を`put`した後で、N個のローカルのラムダを呼ぶ本体 | 4096、8192、16384 |
+| `cat_nested_label_lambdas` | N段の`Box`の鎖のそれぞれ違う深さの型を`put`して、ローカルのラムダを呼ぶN個のラムダを並べた本体 | 2048、4096、8192 |
 
 検査のIrは門にしない。`--load-only`は検査を含むので、検査の伸びはG1が見るロードの数にすでに入っている。検査の比が2.3を超えたときは、標準エラーに警告を出し、終了コードは変えない。警告が出た行は、段を閉じるときに[実装の現在地](status.md)に項目を持つ。
 

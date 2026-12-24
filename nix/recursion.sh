@@ -230,11 +230,6 @@ ROWS=$(
 <eml_types::shape::Shape>::export_row open
 <eml_types::shape::Shape>::export_ty open
 <eml_types::shape::ShapeTy>::for_each_child open
-<eml_types::store::Atomic as core::fmt::Display>::fmt open
-<eml_types::store::Bounded as core::fmt::Write>::write_fmt open
-<eml_types::store::LabelDisplay as core::fmt::Display>::fmt open
-<eml_types::store::TypeDisplay as core::fmt::Display>::fmt open
-<eml_types::store::TypeDisplay>::row open
 <eml_types::usage::Usage>::block E0013
 <eml_types::usage::Usage>::call E0013
 <eml_types::usage::Usage>::closure E0013

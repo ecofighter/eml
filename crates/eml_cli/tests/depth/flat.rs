@@ -266,17 +266,17 @@ pub fn kind_asc(n: usize) -> Source {
 /// 閉包を持つ箱を受ける関数の鎖。`main`が既知の閉包を入れた箱を`f0`に渡すので、融合は`f{k}`の箱の鍵の複製を
 /// 書き換える途中で`f{k+1}`の複製を作り、写しの入れ子が鎖の長さだけ深くなる。
 pub fn fuse_chain(n: usize) -> Source {
-    box_chain(n, |k| k)
+    fuse_calls(n, |k| k)
 }
 
 /// `fuse_chain`の鎖で、どの`f{k}`も自分でなく`f0`を呼び直す形。複製は書き換えている一番外側の複製を参照し、
 /// 参照の輪が鎖の全体に広がる。
 pub fn fuse_backref(n: usize) -> Source {
-    box_chain(n, |_| 0)
+    fuse_calls(n, |_| 0)
 }
 
 /// `f{k}`が次の`f{k+1}`と`f{back(k)}`を呼ぶ鎖。
-fn box_chain(n: usize, back: fn(usize) -> usize) -> Source {
+fn fuse_calls(n: usize, back: fn(usize) -> usize) -> Source {
     let mut text =
         "data Box =\n  | Box (Int -> <Panic> Int) Int Int Int Int Int Int Int\n\n".to_string();
     for k in 0..n {
@@ -297,6 +297,89 @@ fn box_chain(n: usize, back: fn(usize) -> usize) -> Source {
         "main : Unit -> <IO, Panic> Unit\nmain () = println (show (f0 (Box (fn x -> x + 1) 0 0 0 0 0 0 0) 3))\n",
     );
     program(text)
+}
+
+/// `let v{k} = Box v{k-1}`の列。`v{n}`の型は深さnの`Box`の入れ子で、束縛のたびに前の値の型を下に持つ。`bad`なら
+/// 最後に`v{n}`を`Int`として読み、E2001にする。
+fn box_lets(n: usize, bad: bool) -> Source {
+    let mut text = "data Box a =\n  | Box a\n\nmain : Unit -> <IO> Unit\nmain () =\n  let v0 = 0\n"
+        .to_string();
+    for k in 1..=n {
+        writeln!(text, "  let v{k} = Box v{}", k - 1).unwrap();
+    }
+    if bad {
+        writeln!(text, "  let bad : Int = v{n}").unwrap();
+    }
+    text.push_str("  println \"ok\"\n");
+    program(text)
+}
+
+pub fn box_chain(n: usize) -> Source {
+    box_lets(n, false)
+}
+
+pub fn box_chain_err(n: usize) -> Source {
+    box_lets(n, true)
+}
+
+/// `let p{k} = (p{k-1}, p{k-1})`の列。`p{n}`の型は深さnで、各段が下の段を2回使う。値を読むたびにKindの上限を
+/// 求めるので、上限を覚えなければ読みごとに型の全体を歩く。`bad`なら最後に`p{n}`を`Int`として読み、E2001にする。
+fn pairs(n: usize, bad: bool) -> Source {
+    let mut text = "main : Unit -> <IO> Unit\nmain () =\n  let p0 = 0\n".to_string();
+    for k in 1..=n {
+        writeln!(text, "  let p{k} = (p{}, p{})", k - 1, k - 1).unwrap();
+    }
+    if bad {
+        writeln!(text, "  let x : Int = p{n}").unwrap();
+    }
+    text.push_str("  println \"ok\"\n");
+    program(text)
+}
+
+pub fn pair_chain(n: usize) -> Source {
+    pairs(n, false)
+}
+
+pub fn pair_chain_err(n: usize) -> Source {
+    pairs(n, true)
+}
+
+/// `Box`の`let`の列の最後の値で、`instance D a => D (Box a)`を深さnで使う。値を束ねるたびに、前の値の型を下に
+/// 持つ型のKindの上限を求める。`bad`なら底の値を`String`にし、`D String`のinstanceがないので制約が解けない。
+fn instances(n: usize, bad: bool) -> Source {
+    let mut text = "class D a where\n  d : a -> Int\n\ndata Box a =\n  | Box a\n\ninstance D Int where\n  d x = 0\n\ninstance D a => D (Box a) where\n  d (Box x) = d x\n\nmain : Unit -> <IO> Unit\nmain () =\n".to_string();
+    text.push_str(if bad {
+        "  let v0 = \"s\"\n"
+    } else {
+        "  let v0 = 0\n"
+    });
+    for k in 1..=n {
+        writeln!(text, "  let v{k} = Box v{}", k - 1).unwrap();
+    }
+    writeln!(text, "  println (show (d v{n}))").unwrap();
+    program(text)
+}
+
+pub fn instance_chain_err(n: usize) -> Source {
+    instances(n, true)
+}
+
+/// ラムダの中の`let y{k} = y{k-1} ident`の列。`y{n}`の型は深さnの矢印である。`bad`なら最後に`y{n}`を`Int`として
+/// 読み、E2001にする。
+fn ident_lambda(n: usize, bad: bool) -> Source {
+    let mut text = "ident : a -> a\nident x = x\n\nmain : Unit -> <IO> Unit\nmain () =\n  let g = fn u ->\n    let y0 = ident\n".to_string();
+    for k in 1..=n {
+        writeln!(text, "    let y{k} = y{} ident", k - 1).unwrap();
+    }
+    if bad {
+        writeln!(text, "    let bad : Int = y{n}").unwrap();
+    }
+    text.push_str("    u\n  println (show (g 1))\n");
+    program(text)
+}
+
+pub fn ident_chain_lambda_err(n: usize) -> Source {
+    ident_lambda(n, true)
 }
 
 /// 1つのラムダの中のn個の呼び出し。呼び出しのたびに、ラムダのrowの束縛の鎖の先を引く。
@@ -346,6 +429,57 @@ pub fn wide_fn_reads(n: usize) -> Source {
 
 pub fn wide_fn_reads_err(n: usize) -> Source {
     wide_fn(n, true)
+}
+
+/// 共有の仕方が違う2つのタプルの型のDAGを単一化する。階ごとにm = √(n/8)個の写しを持ち、深さは4mなので、`let`は
+/// およそn個である。`a`は2つ目の要素で、`b`は3つ目の要素で隣の写しを使う。組の数はmの2乗に階の数を掛けたものに
+/// なるが、類で合わせれば節点の数に比例する。`bad`なら`b`の底を`String`にする。
+fn mixed_sharing_with(n: usize, bad: bool) -> Source {
+    let m = (((n / 8) as f64).sqrt() as usize).max(1);
+    let depth = 4 * m;
+    let mut text =
+        "same : a -> a -> Bool\nsame _ _ = True\n\nmain : Unit -> <IO> Unit\nmain () =\n"
+            .to_string();
+    let b_bottom = if bad { "\"s\"" } else { "1" };
+    for c in 0..m {
+        writeln!(text, "  let a0_{c} = 1\n  let b0_{c} = {b_bottom}").unwrap();
+    }
+    for i in 1..=depth {
+        let below = i - 1;
+        for c in 0..m {
+            let next = (c + 1) % m;
+            writeln!(
+                text,
+                "  let a{i}_{c} = (a{below}_{c}, a{below}_{next}, a{below}_{c})\n  \
+                 let b{i}_{c} = (b{below}_{c}, b{below}_{c}, b{below}_{next})"
+            )
+            .unwrap();
+        }
+    }
+    writeln!(text, "  let _ = same a{depth}_0 b{depth}_0").unwrap();
+    text.push_str("  println \"ok\"\n");
+    program(text)
+}
+
+pub fn mixed_sharing(n: usize) -> Source {
+    mixed_sharing_with(n, false)
+}
+
+pub fn mixed_sharing_err(n: usize) -> Source {
+    mixed_sharing_with(n, true)
+}
+
+/// `let f{k} = f{k-1} ident`の列の後で`f0`を`Int`として読む。`f0`の型は部分を共有する深さnの型で、木として書けば
+/// 長さがnの指数になる。E2001の文はその型を書く。
+pub fn ident_chain_err(n: usize) -> Source {
+    let mut text =
+        "ident : a -> a\nident x = x\n\nmain : Unit -> <IO> Unit\nmain () =\n  let f0 = ident\n"
+            .to_string();
+    for k in 1..=n {
+        writeln!(text, "  let f{k} = f{} ident", k - 1).unwrap();
+    }
+    text.push_str("  let x : Int = f0\n  println \"ok\"\n");
+    program(text)
 }
 
 fn joined(n: usize, separator: &str, element: impl Fn(usize) -> String) -> String {
@@ -683,10 +817,81 @@ fn boxes(text: &mut String, name: &str, bottom: &str, n: usize) {
 /// `x`の上の`Box`の鎖を`x`と単一化する。鎖が束ね手の探索の予算より深いと、束ねは先送りになり、本体の終わりの
 /// 閉路のパスがE2005を報告する。
 pub fn infinite_far(n: usize) -> Source {
+    far_cycle(n, false)
+}
+
+/// `infinite_far`の後で、閉路の型の値を`Int`として読む。
+pub fn infinite_far_err(n: usize) -> Source {
+    far_cycle(n, true)
+}
+
+fn far_cycle(n: usize, bad: bool) -> Source {
     let mut body = String::new();
     boxes(&mut body, "t", "x", n);
     writeln!(body, "    let s = same z t{n}\n    let r = same x t{n}").unwrap();
+    if bad {
+        writeln!(body, "    let bad : Int = t{n}").unwrap();
+    }
     lambda_body("z x", &body)
+}
+
+/// `n`個の変数の結び目。どの`x{k}`も、全員を持つ`t{n}`に束ねる。
+pub fn infinite_knot(n: usize) -> Source {
+    let params: Vec<String> = std::iter::once("z".to_string())
+        .chain((1..=n).map(|k| format!("x{k}")))
+        .collect();
+    let mut body = "    let t0 = Box z\n".to_string();
+    for k in 1..=n {
+        writeln!(body, "    let t{k} = Box (t{}, x{k})", k - 1).unwrap();
+    }
+    writeln!(body, "    let s = same z t{n}").unwrap();
+    for k in 1..=n {
+        writeln!(body, "    let s{k} = same x{k} t{n}").unwrap();
+    }
+    lambda_body(&params.join(" "), &body)
+}
+
+/// ラムダの中の`Box`の鎖。どの`let`も前の値の型の上に節点を1つ足す。`bad`なら最後の値を`Int`として読み、E2001にする。
+fn box_lambda(n: usize, bad: bool) -> Source {
+    let mut body = String::new();
+    boxes(&mut body, "v", "x", n);
+    if bad {
+        writeln!(body, "    let bad : Int = v{n}").unwrap();
+    }
+    lambda_body("x", &body)
+}
+
+pub fn box_chain_lambda(n: usize) -> Source {
+    box_lambda(n, false)
+}
+
+pub fn box_chain_lambda_err(n: usize) -> Source {
+    box_lambda(n, true)
+}
+
+/// `n`個の空のリストのそれぞれの要素を、同じ深い型`t{n}`に降りる順で束ねる。どの束ねも、前の束ねが歩いた
+/// 共有の型を読む。`bottom`は鎖の底の式である。
+fn shared_binds(params: &str, bottom: &str, n: usize, bad: bool) -> Source {
+    let mut body = String::new();
+    for k in 1..=n {
+        writeln!(body, "    let u{k} = Nil").unwrap();
+    }
+    boxes(&mut body, "t", bottom, n);
+    for k in (1..=n).rev() {
+        writeln!(body, "    let s{k} = same u{k} (t{n} :: Nil)").unwrap();
+    }
+    if bad {
+        writeln!(body, "    let bad : Int = t{n}").unwrap();
+    }
+    lambda_body(params, &body)
+}
+
+pub fn bind_shared_err(n: usize) -> Source {
+    shared_binds("y", "y", n, true)
+}
+
+pub fn bind_shared_wide_err(n: usize) -> Source {
+    shared_binds("y1 y2 y3 y4 y5 y6", "(y1, y2, y3, y4, y5, y6)", n, true)
 }
 
 /// 長さ`n`と`n + 1`の2つの閉路を先送りで作り、その2つを単一化する。
@@ -820,9 +1025,11 @@ pub fn record_projections_poly(n: usize) -> Source {
     records(n, true)
 }
 
-/// 呼び出しの包含を閉じる形の土台。`Store`を宣言し、`run`のラムダの本体に`body`の行を書く。
-fn store_body(body: &str) -> Source {
-    let mut text = "effect Store s where\n  put : s -> Unit\n\nrun : Unit -> Int\nrun () =\n  let h = fn () ->\n".to_string();
+/// 呼び出しの包含を閉じる形の土台。`data`の宣言の後に`Store`を宣言し、`run`のラムダの本体に`body`の行を書く。
+fn store_body(data: &str, body: &str) -> Source {
+    let mut text = format!(
+        "{data}effect Store s where\n  put : s -> Unit\n\nrun : Unit -> Int\nrun () =\n  let h = fn () ->\n"
+    );
     text.push_str(body);
     text.push_str("    0\n  0\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\"\n");
     program(text)
@@ -845,7 +1052,7 @@ pub fn open_label_calls(n: usize) -> Source {
     for k in 0..n {
         writeln!(body, "    let _ = f{k} ()").unwrap();
     }
-    store_body(&body)
+    store_body("", &body)
 }
 
 /// `n`個の開いた row を持つ関数のタプル`t`の行。
@@ -874,8 +1081,40 @@ pub fn open_label_lambdas(n: usize) -> Source {
         )
         .unwrap();
     }
-    store_body(&body)
+    store_body("", &body)
 }
+
+/// `Box`の鎖の深い型`v{n}`を`put`した後で、`n`個のローカルのラムダを呼ぶ。どの呼び出しの今のrowも、深い型の
+/// ラベルを持つ。
+pub fn deep_label_calls(n: usize) -> Source {
+    let mut body = String::new();
+    boxes(&mut body, "v", "0", n);
+    writeln!(body, "    let _ = put v{n}").unwrap();
+    local_lambdas(&mut body, n);
+    for k in 0..n {
+        writeln!(body, "    let _ = f{k} ()").unwrap();
+    }
+    store_body(BOX, &body)
+}
+
+/// `l{k}`が`Box`の鎖の`v{k+1}`を`put`してローカルのラムダ`f{k}`を呼ぶ`n`個のラムダ。どのラムダの今のrowも、
+/// 同じ鎖の違う深さの型のラベルを持つ。
+pub fn nested_label_lambdas(n: usize) -> Source {
+    let mut body = String::new();
+    boxes(&mut body, "v", "0", n);
+    local_lambdas(&mut body, n);
+    for k in 0..n {
+        writeln!(
+            body,
+            "    let l{k} = fn u ->\n      let _ = put v{}\n      f{k} ()",
+            k + 1
+        )
+        .unwrap();
+    }
+    store_body(BOX, &body)
+}
+
+const BOX: &str = "data Box a = | Box a\n\n";
 
 /// `n`個の整数を葉にする、タプルの平衡木の式。大きな型を、入れ子の深さと幅を抑えて作る。
 fn tuple_tree(n: usize) -> String {

@@ -8,7 +8,8 @@ set -euo pipefail
 catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup_chain cat_kind_desc cat_var_fns cat_class_methods
   cat_superclass_chain cat_guarded_arms cat_calls_in_lambda cat_let_calls cat_and_group cat_effect_ops cat_heap_sites
   cat_unused_namesakes cat_local_fns cat_tuple_wide cat_wide_fn_reads cat_wide_tuple_binds cat_infinite_far
-  cat_tuple_projections cat_open_label_calls cat_open_label_lambdas cat_handlers_shared_state cat_handlers_unlock_chain)
+  cat_tuple_projections cat_open_label_calls cat_open_label_lambdas cat_handlers_shared_state cat_handlers_unlock_chain
+  cat_pair_chain cat_mixed_sharing cat_ident_chain_err cat_box_chain_lambda cat_deep_label_calls cat_nested_label_lambdas)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -307,6 +308,56 @@ cat_handlers_unlock_chain)
     print "main : Unit -> <IO, Panic> Unit\nmain () ="
     for (i = 0; i < n; i++) printf "  let _ = handle f%d () with\n    | fn ask () -> %d\n", i, i
     print "  println \"ok\""
+  }' ;;
+cat_pair_chain)
+  # `let p{k} = (p{k-1}, p{k-1})`の列。各段の型が下の段を2回使う。深さのコーパスの`pair_chain`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "main : Unit -> <IO> Unit\nmain () =\n  let p0 = 0"
+    for (k = 1; k <= n; k++) printf "  let p%d = (p%d, p%d)\n", k, k - 1, k - 1
+    print "  println \"ok\""
+  }' ;;
+cat_mixed_sharing)
+  # 共有の仕方が違う2つのタプルの型のDAGを単一化する。深さのコーパスの`mixed_sharing`と同じ
+  awk -v n="$n" 'BEGIN {
+    m = int(sqrt(int(n / 8))); if (m < 1) m = 1; depth = 4 * m
+    print "same : a -> a -> Bool\nsame _ _ = True\n\nmain : Unit -> <IO> Unit\nmain () ="
+    for (c = 0; c < m; c++) printf "  let a0_%d = 1\n  let b0_%d = 1\n", c, c
+    for (i = 1; i <= depth; i++) for (c = 0; c < m; c++) {
+      x = (c + 1) % m; b = i - 1
+      printf "  let a%d_%d = (a%d_%d, a%d_%d, a%d_%d)\n", i, c, b, c, b, x, b, c
+      printf "  let b%d_%d = (b%d_%d, b%d_%d, b%d_%d)\n", i, c, b, c, b, c, b, x
+    }
+    printf "  let _ = same a%d_0 b%d_0\n", depth, depth
+    print "  println \"ok\""
+  }' ;;
+cat_ident_chain_err)
+  # `let f{k} = f{k-1} ident`の列の後で`f0`を`Int`として読む。E2001の文言が、部分を共有する深い型を書く。深さのコーパスの
+  # `ident_chain_err`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "ident : a -> a\nident x = x\n\nmain : Unit -> <IO> Unit\nmain () =\n  let f0 = ident"
+    for (k = 1; k <= n; k++) printf "  let f%d = f%d ident\n", k, k - 1
+    print "  let x : Int = f0\n  println \"ok\""
+  }' ;;
+cat_box_chain_lambda)
+  # ラムダの中の`Box`の鎖。深さのコーパスの`box_chain_lambda`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "data Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n  let h = fn x ->\n    let v0 = Box x"
+    for (k = 1; k <= n; k++) printf "    let v%d = Box v%d\n", k, k - 1
+    print "    0\n  println \"ok\""
+  }' ;;
+cat_deep_label_calls | cat_nested_label_lambdas)
+  # `Box`の鎖の深い型を`put`した後でN個のローカルのラムダを呼ぶ本体と、鎖の違う深さの型を`put`してローカルのラムダを
+  # 呼ぶN個のラムダを並べた本体。深さのコーパスの`deep_label_calls`と`nested_label_lambdas`と同じ
+  awk -v n="$n" -v row="$row" 'BEGIN {
+    print "data Box a = | Box a\n\neffect Store s where\n  put : s -> Unit\n\nrun : Unit -> Int\nrun () =\n  let h = fn () ->\n    let v0 = Box 0"
+    for (k = 1; k <= n; k++) printf "    let v%d = Box v%d\n", k, k - 1
+    if (row == "cat_deep_label_calls") printf "    let _ = put v%d\n", n
+    for (k = 0; k < n; k++) printf "    let f%d = fn u -> 0\n", k
+    for (k = 0; k < n; k++) {
+      if (row == "cat_deep_label_calls") printf "    let _ = f%d ()\n", k
+      else printf "    let l%d = fn u ->\n      let _ = put v%d\n      f%d ()\n", k, k + 1, k
+    }
+    print "    0\n  0\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\""
   }' ;;
 cat_tuple_wide)
   # LIRまで残るN要素のタプル。深さのコーパスの`tuple_wide_limit`と同じ

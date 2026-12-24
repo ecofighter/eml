@@ -1384,6 +1384,32 @@ mod tests {
     }
 
     #[test]
+    fn omitted_returns_with_equal_cut_texts_are_reported_in_any_order() {
+        // 2つの状態の型は`TYPE_TEXT_LIMIT - 1`文字目より後でだけ違うので、鍵の切ったテキストは等しい。`dedup`は
+        // 由来の全体を比べるので2件とも残り、文言も同じなので、入力の順によらず同じ報告になる
+        let (program, files) = crate::test_program_with_files("");
+        let file = program.file(program.entry.unwrap());
+        let range = TextRange::new(0.into(), 1.into());
+        let mut types = crate::TypeStore::for_program(&program);
+        let mut omitted = |tail: &str| KindOrigin {
+            span: Span { file, range },
+            reason: KindReason::OmittedReturn {
+                ty: types.intern(crate::store::TypeKind::Rigid(format!(
+                    "{}{tail}",
+                    "a".repeat(crate::store::TYPE_TEXT_LIMIT - 1)
+                ))),
+            },
+        };
+        let (first, second) = (omitted("xx"), omitted("yy"));
+        let key = |origin: &KindOrigin| origin.reason.order_key(&types, &program.names);
+        assert_eq!(key(&first), key(&second));
+        let report = |origins| report_violations(&program, &files, &types, origins);
+        let reported = report(vec![first.clone(), second.clone()]);
+        assert_eq!(reported.len(), 2);
+        assert_eq!(reported, report(vec![second, first]));
+    }
+
+    #[test]
     fn a_held_parameter_leaves_its_type_variables_free() {
         // `std.MutArray.read : MutArray a -> Int -> <Panic> (a, MutArray a)` の `a` は1つ目の引数にだけ現れる
         let program = crate::test_program("import std.MutArray\n");

@@ -338,10 +338,12 @@ impl DiscardSite {
 }
 
 impl KindReason {
-    /// 同じ範囲の由来を並べる順。種類は宣言の順で、同じ種類は中身の名前と位置を順に比べる。中身の違う由来は鍵も違うので、
-    /// 同じ値の持ち越しの違反から報告する1件を、制約が並んだ順に左右されずに選べる
+    /// 同じ範囲の由来を並べる順。種類は宣言の順で、同じ種類は中身の名前と位置を順に比べる。`OmittedReturn`のほかは、
+    /// 中身の違う由来は鍵も違うので、同じ値の持ち越しの違反から報告する1件を、制約が並んだ順に左右されずに選べる
     /// (docs/implementation/diagnostics.mdのE3006)。型は表示した文字列で比べる。IDは検査の順で決まるので、鍵に
-    /// すると並びが検査の順に左右される。名前は場所によらない正式な名前で書く (`NamesView::canonical`)。
+    /// すると並びが検査の順に左右される。名前は場所によらない正式な名前で書く(`NamesView::canonical`)。表示は
+    /// `TYPE_TEXT_LIMIT`文字で切るので、`TYPE_TEXT_LIMIT - 1`文字より後でだけ違う型の`OmittedReturn`は同じ鍵になる。
+    /// そのような2つの報告は、文言も同じになる。
     pub fn order_key(&self, types: &TypeStore, names: &DisplayNames) -> (u8, Vec<KeyPart>) {
         let names = NamesView::canonical(names);
         match self {
