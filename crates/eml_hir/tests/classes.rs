@@ -230,7 +230,7 @@ fn a_method_variable_named_like_a_head_variable_is_renamed() {
         .as_ref()
         .unwrap()
         .generics
-        .type_vars
+        .type_vars()
         .iter()
         .map(|(_, var)| var.name.as_str())
         .collect();
@@ -304,7 +304,7 @@ fn deriving_makes_instances_with_a_context_per_parameter() {
                     .view(None)
                     .class(constraint.class)
                     .into_owned(),
-                def.generics.type_vars[constraint.var].name.as_str(),
+                def.generics.type_vars()[constraint.var].name.as_str(),
             )
         })
         .collect();

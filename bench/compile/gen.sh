@@ -11,7 +11,7 @@ catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup
   cat_tuple_projections cat_open_label_calls cat_open_label_lambdas cat_handlers_shared_state cat_handlers_unlock_chain
   cat_pair_chain cat_mixed_sharing cat_ident_chain_err cat_box_chain_lambda cat_deep_label_calls cat_nested_label_lambdas
   cat_two_chains_call_err cat_clash_chain cat_absorb_chain cat_escape_many cat_escape_siblings cat_instance_chain
-  cat_bind_shared cat_bind_shared_wide cat_wide_open_reads cat_instance_name cat_ident_chain cat_curry)
+  cat_bind_shared cat_bind_shared_wide cat_wide_open_reads cat_instance_name cat_ident_chain cat_curry cat_type_params cat_con_calls cat_record_calls)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -104,13 +104,30 @@ generic)
     for (i = 0; i < n; i++) printf "g%d : Unit -> List T%d\ng%d () = List.reverse [unwrap (twice (Cont C%d))]\n\n", i, i, i, i
     print "main : Unit -> <IO> Unit\nmain () ="; for (i = 0; i < n; i++) printf "  let _ = g%d ()\n", i; print "  println \"ok\""
   }' ;;
-type_params)
+cat_type_params)
+  # 型引数の多い1つの`data`。深さのコーパスの`type_params`と同じ
   awk -v n="$n" 'BEGIN {
     for (i = 0; i < n; i++) printf "data T%d =\n  | C%d\n\n", i, i
     printf "data Big"; for (i = 0; i < n; i++) printf " a%d", i; printf " =\n  | Big"; for (i = 0; i < n; i++) printf " a%d", i; print "\n"
     printf "mk : Big"; for (i = 0; i < n; i++) printf " T%d", i; print ""
     printf "mk = Big"; for (i = 0; i < n; i++) printf " C%d", i; print ""
     print "\nmain : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_con_calls)
+  # 引数がどれも呼び出しであるn個のフィールドのコンストラクタの適用。生きた幅の形なので深さのコーパスにはない
+  awk -v n="$n" 'BEGIN {
+    print "g : Int -> <IO> Int\ng x =\n  println \"a\"\n  x\n"
+    printf "data D =\n  | C"; for (i = 0; i < n; i++) printf " Int"; print "\n"
+    printf "run : Unit -> <IO> D\nrun () = C"; for (i = 0; i < n; i++) printf " (g %d)", i; print "\n"
+    printf "main : Unit -> <IO> Unit\nmain () =\n  match run () with\n    | C a"; for (i = 1; i < n; i++) printf " _"; print " -> println (show a)"
+  }' ;;
+cat_record_calls)
+  # `cat_con_calls`と同じものを、n個の欄のレコードとそのリテラルで書く。`main`はすべての欄を名指すパターンで`f0`を読む
+  awk -v n="$n" 'BEGIN {
+    print "g : Int -> <IO> Int\ng x =\n  println \"a\"\n  x\n"
+    printf "data R =\n  | R { f0 : Int"; for (i = 1; i < n; i++) printf ", f%d : Int", i; print " }\n"
+    printf "run : Unit -> <IO> R\nrun () = R { f0 = g 0"; for (i = 1; i < n; i++) printf ", f%d = g %d", i, i; print " }\n"
+    printf "main : Unit -> <IO> Unit\nmain () =\n  match run () with\n    | R { f0"; for (i = 1; i < n; i++) printf ", f%d", i; print " } -> println (show f0)"
   }' ;;
 string)
   awk -v n="$n" 'BEGIN {

@@ -28,10 +28,10 @@ impl ItemLowering<'_> {
                 let name = name.clone();
                 match sort {
                     ParamSort::Type => {
-                        generics.type_vars.alloc(TypeVarDecl { name });
+                        generics.add_type_var(TypeVarDecl { name });
                     }
                     ParamSort::Row => {
-                        generics.row_vars.alloc(RowVarDecl { name });
+                        generics.add_row_var(RowVarDecl { name });
                     }
                 }
             }

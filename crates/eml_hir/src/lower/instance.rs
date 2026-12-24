@@ -35,7 +35,7 @@ enum Planned<'m> {
     Function {
         method: MethodId,
         name: String,
-        signature: Signature,
+        signature: Box<Signature>,
         member: &'m MemberItem,
     },
     Extern(MethodId, Extern),
@@ -96,7 +96,7 @@ impl ItemLowering<'_> {
         };
         let mut generics = Generics::default();
         for var in &head.vars {
-            generics.type_vars.alloc(TypeVarDecl { name: var.clone() });
+            generics.add_type_var(TypeVarDecl { name: var.clone() });
         }
         let context = self.lower_context(node.context(), &generics, ContextScope::Instance, None);
         let names = self.def_map.display_names().view(Some(self.module));
@@ -161,13 +161,13 @@ impl ItemLowering<'_> {
             planned.push(Planned::Function {
                 method,
                 name: instance_method_name(canonical, class, head.ty, &member.name),
-                signature: instance_signature(
+                signature: Box::new(instance_signature(
                     signature,
                     head.ty,
                     &head.vars,
                     &context,
                     member.name_range,
-                ),
+                )),
                 member,
             });
         }
@@ -225,7 +225,7 @@ impl ItemLowering<'_> {
                                 .iter()
                                 .map(|(_, range)| *range)
                                 .collect(),
-                            signature: Some(signature),
+                            signature: Some(*signature),
                             kind: FunctionKind::InstanceMethod(instance, method),
                         }),
                     );
@@ -295,7 +295,7 @@ impl ItemLowering<'_> {
                 }
                 let items = &modules[self.module].items;
                 let def = &items.types[ty.local];
-                let mut occurs = vec![false; def.generics.type_vars.len()];
+                let mut occurs = vec![false; def.generics.type_vars().len()];
                 if let TypeDefKind::Data { constructors } = &def.kind {
                     for constructor in constructors {
                         for &field in &items.constructors[constructor.local].fields {
@@ -308,7 +308,7 @@ impl ItemLowering<'_> {
                 // Haskell と違い、フィールドの制約を簡約した最小の文脈は求めず、現れる型引数すべてに制約を置く
                 let context = def
                     .generics
-                    .type_vars
+                    .type_vars()
                     .iter()
                     .zip(&occurs)
                     .filter(|(_, occurs)| **occurs)
@@ -545,21 +545,18 @@ fn instance_signature(
 ) -> Signature {
     let mut generics = Generics::default();
     for var in head_vars {
-        generics.type_vars.alloc(TypeVarDecl { name: var.clone() });
+        generics.add_type_var(TypeVarDecl { name: var.clone() });
     }
     let own: Vec<&str> = method
         .generics
-        .type_vars
+        .type_vars()
         .iter()
         .skip(1)
         .map(|(_, var)| var.name.as_str())
         .collect();
     for (i, &name) in own.iter().enumerate() {
         let taken = |candidate: &str| {
-            generics
-                .type_vars
-                .iter()
-                .any(|(_, var)| var.name == candidate)
+            generics.type_var(candidate).is_some()
                 || own
                     .iter()
                     .enumerate()
@@ -571,9 +568,11 @@ fn instance_signature(
             fresh = format!("{name}{suffix}");
             suffix += 1;
         }
-        generics.type_vars.alloc(TypeVarDecl { name: fresh });
+        generics.add_type_var(TypeVarDecl { name: fresh });
     }
-    generics.row_vars = method.generics.row_vars.clone();
+    for (_, var) in method.generics.row_vars().iter() {
+        generics.add_row_var(var.clone());
+    }
     let mut copy = SignatureCopy {
         method,
         head,

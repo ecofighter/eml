@@ -68,6 +68,7 @@ pub(crate) fn solve_scc(
             lin: residual(&lin_graph, member),
             mult: residual(&mult_graph, member),
             carries: carry_residual(&distinct, &lin_graph, &mult_graph, member),
+            aux_lin: 0,
         })
         .collect();
     Solution {
@@ -248,8 +249,23 @@ impl Merged {
         mult: &[KindVar],
         origin: &Provenance,
     ) {
+        // 補助の変数はどの型にも現れないので、具体化の記録は持たない。写しどうしが値を共有しないよう、写すたびに
+        // 新しい変数にする(docs/spec/types.mdの「推論」)
+        let aux: Vec<KindVar> = (0..scheme.aux_lin).map(|_| self.lin.fresh()).collect();
         let rename_lin = |bound: Bound<Linearity>| match bound {
-            Bound::Var(v) => Bound::Var(lin[v.index()]),
+            Bound::Var(v) if v.index() < lin.len() => Bound::Var(lin[v.index()]),
+            Bound::Var(v) => {
+                // 具体化した変数が宣言自身の変数より少ないと、自分の変数を補助の変数に取り違える。最後の補助の変数は
+                // joinの制約にいつも現れるので、そのときは番号がここで表を超える
+                debug_assert!(
+                    v.index() < lin.len() + aux.len(),
+                    "scheme variable {} lies past {} instantiated and {} auxiliary variables",
+                    v.index(),
+                    lin.len(),
+                    aux.len()
+                );
+                Bound::Var(aux[v.index() - lin.len()])
+            }
             constant => constant,
         };
         let rename_mult = |bound: Bound<Multiplicity>| match bound {
@@ -653,14 +669,25 @@ impl<T: Level> Graph<T> {
         }
     }
 
-    /// `start` の成分から辺をたどる。`up` なら上向き、そうでなければ下向きである。`kept` の成分には入らずにそこで止まり、
-    /// 出会った `kept` の成分と、通った成分 (`start` を含む) の定数のうち、上向きなら上限の最小、下向きなら下限の最大を
-    /// 返す。止まった成分の先は、その成分の残す制約が受け持つ。
+    /// `kept`の成分のうち、`up`の向きで何もない成分(小さい順)。`reach`に渡す。`reach`のたびに求め直すと、残す成分の
+    /// 数と呼び出しの数の積の時間がかかるので、宣言と向きごとに1回だけ求める。
+    fn kept_inert(&self, kept: &FxHashMap<usize, Vec<usize>>, up: bool) -> Vec<usize> {
+        let edges = if up { &self.upward } else { &self.downward };
+        #[expect(clippy::disallowed_methods, reason = "直後に整列する")]
+        let mut inert: Vec<usize> = kept.keys().copied().filter(|&c| edges.inert[c]).collect();
+        inert.sort_unstable();
+        inert
+    }
+
+    /// `start`の成分から辺をたどる。`up`なら上向き、そうでなければ下向きである。`kept`の成分には入らずにそこで止まり、
+    /// 出会った`kept`の成分と、通った成分(`start`を含む)の定数のうち、上向きなら上限の最小、下向きなら下限の最大を
+    /// 返す。止まった成分の先は、その成分の残す制約が受け持つ。`kept_inert`は同じ向きの`Graph::kept_inert`である。
     fn reach(
         &self,
         member: usize,
         start: usize,
         kept: &FxHashMap<usize, Vec<usize>>,
+        kept_inert: &[usize],
         up: bool,
     ) -> (Vec<usize>, Option<T>) {
         let (edges, bounds, shortcut) = if up {
@@ -671,9 +698,6 @@ impl<T: Level> Graph<T> {
         let pick = |a: T, b: T| if up { a.min(b) } else { a.max(b) };
         // 何もない成分のうち残す成分は、入らずに止まる成分として見つける。ほかの何もない成分は、入っても定数も
         // 残す成分も見つからないので見ない
-        #[expect(clippy::disallowed_methods, reason = "直後に整列する")]
-        let mut kept_inert: Vec<usize> = kept.keys().copied().filter(|&c| edges.inert[c]).collect();
-        kept_inert.sort_unstable();
         let mut found = Vec::new();
         let mut constant = bounds[start];
         let mut seen = FxHashSet::from_iter([start]);
@@ -689,7 +713,7 @@ impl<T: Level> Graph<T> {
                     }
                 }
             } else {
-                for &next in &kept_inert {
+                for &next in kept_inert {
                     if edges.all[component].binary_search(&next).is_ok() && seen.insert(next) {
                         found.push(next);
                     }
@@ -742,6 +766,10 @@ fn var<T>(index: usize) -> Bound<T> {
 /// 等しいことを輪で表し、境界をそのすべてに付ける。結果の変数は `Shape` の番号である。
 fn residual<T: Level>(graph: &Graph<T>, member: usize) -> Vec<(Bound<T>, Bound<T>)> {
     let kept = kept_components(graph, member);
+    let (inert_up, inert_down) = (
+        graph.kept_inert(&kept, true),
+        graph.kept_inert(&kept, false),
+    );
     let mut out = Vec::new();
     #[expect(
         clippy::iter_over_hash_type,
@@ -754,11 +782,11 @@ fn residual<T: Level>(graph: &Graph<T>, member: usize) -> Vec<(Bound<T>, Bound<T
             }
             out.push((var(shapes[shapes.len() - 1]), var(shapes[0])));
         }
-        let (targets, upper) = graph.reach(member, component, &kept, true);
+        let (targets, upper) = graph.reach(member, component, &kept, &inert_up, true);
         for target in targets {
             out.push((var(shapes[0]), var(kept[&target][0])));
         }
-        let (_, lower) = graph.reach(member, component, &kept, false);
+        let (_, lower) = graph.reach(member, component, &kept, &inert_down, false);
         for &shape in shapes {
             if let Some(c) = upper {
                 out.push((var(shape), Bound::Const(c)));
@@ -802,14 +830,24 @@ fn carry_residual(
 ) -> Vec<Carry> {
     let lin_kept = kept_components(lin_graph, member);
     let mult_kept = kept_components(mult_graph, member);
+    let lin_inert = lin_graph.kept_inert(&lin_kept, false);
+    let mult_inert = mult_graph.kept_inert(&mult_kept, false);
     let mut best: FxHashMap<(Bound<Linearity>, Bound<Multiplicity>), &Provenance> =
         FxHashMap::default();
     for &carry in carries {
-        let lins = lowers(lin_graph, member, &lin_kept, carry.lin, Linearity::Lin);
+        let lins = lowers(
+            lin_graph,
+            member,
+            &lin_kept,
+            &lin_inert,
+            carry.lin,
+            Linearity::Lin,
+        );
         let mults = lowers(
             mult_graph,
             member,
             &mult_kept,
+            &mult_inert,
             carry.mult,
             Multiplicity::Multi,
         );
@@ -889,12 +927,13 @@ fn distinct_carries<'c>(
     chosen.into_iter().map(|index| &carries[index]).collect()
 }
 
-/// `bound` の下にある残す成分の自分の変数と、下にある定数のうち `top` (値の側なら `Lin`、row の側なら `Multi`)。ほかの
-/// 定数は持ち越しの制約を破らないので残さない。
+/// `bound`の下にある残す成分の自分の変数と、下にある定数のうち`top`(値の側なら`Lin`、rowの側なら`Multi`)。ほかの
+/// 定数は持ち越しの制約を破らないので残さない。`kept_inert`は下向きの`Graph::kept_inert`である。
 fn lowers<T: Level>(
     graph: &Graph<T>,
     member: usize,
     kept: &FxHashMap<usize, Vec<usize>>,
+    kept_inert: &[usize],
     bound: Bound<T>,
     top: T,
 ) -> Vec<Bound<T>> {
@@ -906,7 +945,7 @@ fn lowers<T: Level>(
                 // 残す成分の変数の下限は、その変数の残す制約が受け持つ
                 Some(members) => (members.clone(), None),
                 None => {
-                    let (found, constant) = graph.reach(member, component, kept, false);
+                    let (found, constant) = graph.reach(member, component, kept, kept_inert, false);
                     let vars = found.iter().flat_map(|c| kept[c].iter().copied()).collect();
                     (vars, constant)
                 }
@@ -1159,6 +1198,49 @@ mod tests {
     }
 
     #[test]
+    fn two_copies_get_disjoint_auxiliary_variables() {
+        // スキームは宣言自身の変数0と補助の変数1を持ち、0 ≤ 1 ≤ Unrである。2つの写しの補助の変数は別々の新しい変数に
+        // なるので、片方の写しの値がもう片方に届かない
+        let scheme = KindScheme {
+            lin: vec![
+                (
+                    Bound::Var(KindVar::from_index(0)),
+                    Bound::Var(KindVar::from_index(1)),
+                ),
+                (
+                    Bound::Var(KindVar::from_index(1)),
+                    Bound::Const(Linearity::Unr),
+                ),
+            ],
+            aux_lin: 1,
+            ..KindScheme::default()
+        };
+        let mut problem = KindProblem::default();
+        let copies = [problem.lin.fresh(), problem.lin.fresh()];
+        for copy in copies {
+            problem.instances.push(Instance {
+                decl: function(1),
+                lin: vec![copy],
+                mult: vec![],
+                origin: Provenance::Declaration,
+            });
+        }
+        let schemes = FxHashMap::from_iter([(function(1), scheme)]);
+        let merged = merge(&[(function(0), &problem)], &schemes);
+        assert_eq!(merged.lin.vars, 4);
+        let var = |index| Bound::Var(KindVar::from_index(index));
+        assert_eq!(
+            merged.lin.constraints,
+            [
+                (var(0), var(2)),
+                (var(2), Bound::Const(Linearity::Unr)),
+                (var(1), var(3)),
+                (var(3), Bound::Const(Linearity::Unr)),
+            ]
+        );
+    }
+
+    #[test]
     fn a_carry_breaks_only_when_the_value_is_linear_and_the_row_is_multi() {
         let carry = |lin, mult| Carry {
             lin,
@@ -1356,6 +1438,7 @@ mod tests {
                 mult: Bound::Const(Multiplicity::Multi),
                 origin: Provenance::at(inner),
             }],
+            aux_lin: 0,
         };
         let mut f = KindProblem::default();
         let a = f.lin.fresh();
@@ -1396,6 +1479,7 @@ mod tests {
                         },
                     }),
                 }],
+                aux_lin: 0,
             }
         );
     }

@@ -539,7 +539,7 @@ impl BodyCheck<'_, '_> {
     fn row_edit(&self, effects: &[EffectId]) -> Option<TextEdit> {
         let parameterized = |&effect: &EffectId| {
             let generics = &self.program[effect].generics;
-            !generics.type_vars.is_empty() || !generics.row_vars.is_empty()
+            !generics.type_vars().is_empty() || !generics.row_vars().is_empty()
         };
         if effects.is_empty() || effects.iter().any(parameterized) {
             return None;

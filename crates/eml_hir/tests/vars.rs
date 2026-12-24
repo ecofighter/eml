@@ -141,7 +141,7 @@ fn a_var_makes_one_effect_per_site() {
             let body = program.body(function).expect("the body");
             assert_eq!(body.vars[var].effect, id);
             assert!(effect.operations.is_empty());
-            assert!(effect.generics.type_vars.is_empty());
+            assert!(effect.generics.type_vars().is_empty());
             (
                 effect.name.clone(),
                 program.names.view(None).effect(id).to_string(),

@@ -21,11 +21,13 @@ pub(crate) struct SchemeFacts {
 }
 
 /// 変数ごとにたどり直さず、定数を持つ変数から辺に沿って印を広げる。宣言ごとに変数と制約の数に比例する仕事で済む。
+/// 表は補助の変数(`KindScheme::aux_lin`)も持つ。補助の変数を通ってだけ伝わる固定があるためである。
 pub(crate) fn scheme_facts(scheme: &KindScheme, lin_vars: usize) -> SchemeFacts {
-    let mut fixed_unr = vec![false; lin_vars];
-    let mut forced_lin = vec![false; lin_vars];
-    let mut upward = vec![Vec::new(); lin_vars];
-    let mut downward = vec![Vec::new(); lin_vars];
+    let vars = lin_vars + scheme.aux_lin as usize;
+    let mut fixed_unr = vec![false; vars];
+    let mut forced_lin = vec![false; vars];
+    let mut upward = vec![Vec::new(); vars];
+    let mut downward = vec![Vec::new(); vars];
     let mut lin_seeds = Vec::new();
     for &(lower, upper) in &scheme.lin {
         match (lower, upper) {
@@ -64,19 +66,23 @@ fn spread(marks: &mut [bool], edges: &[Vec<usize>]) {
     }
 }
 
-/// 宣言自身の変数の `val`。`base(v)` は、型変数の `μ` なら型引数の線形性、矢印の `m` なら `Poly` である。値は `Unr`、
-/// `Poly`、`Lin` の向きに上がるだけなので、輪のある制約でもワークリストの固定点が止まる。
+/// 宣言自身の変数の`val`。`base(v)`は、型変数の`μ`なら型引数の線形性、矢印の`m`なら`Poly`である。値は`Unr`、
+/// `Poly`、`Lin`の向きに上がるだけなので、輪のある制約でもワークリストの固定点が止まる。補助の変数も同じ固定点で
+/// 求める。補助の変数は下にある変数の結びを運ぶだけなので、その`base`は`Unr`である。返すのは宣言自身の変数の値だけである。
 pub(crate) fn values(
     lin_vars: usize,
     base: impl Fn(usize) -> Lin,
     facts: &SchemeFacts,
 ) -> Vec<Lin> {
-    let mut values: Vec<Lin> = (0..lin_vars)
+    let vars = facts.fixed_unr.len();
+    let mut values: Vec<Lin> = (0..vars)
         .map(|var| {
             if facts.fixed_unr[var] {
                 Lin::Unr
-            } else {
+            } else if var < lin_vars {
                 base(var)
+            } else {
+                Lin::Unr
             }
         })
         .collect();
@@ -86,7 +92,7 @@ pub(crate) fn values(
         }
     }
     // 固定は値より先に決まる。固定した変数は、下にある変数の値を結ばない
-    let mut work: Vec<usize> = (0..lin_vars).collect();
+    let mut work: Vec<usize> = (0..vars).collect();
     while let Some(var) = work.pop() {
         for &next in &facts.upward[var] {
             if facts.fixed_unr[next] {
@@ -99,6 +105,7 @@ pub(crate) fn values(
             }
         }
     }
+    values.truncate(lin_vars);
     values
 }
 

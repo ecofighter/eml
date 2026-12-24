@@ -34,7 +34,7 @@ impl BodyCheck<'_, '_> {
         let program = self.program;
         let args: Vec<Ty> = program[effect]
             .generics
-            .type_vars
+            .type_vars()
             .iter()
             .map(|_| self.table.fresh_var())
             .collect();

@@ -64,7 +64,7 @@ pub(crate) fn data_kinds(program: &Program) -> ItemMap<TypeDef, DataKind> {
     let mut kinds: ItemMap<TypeDef, DataKind> = program
         .types()
         .map(|(id, def)| {
-            let arity = def.generics.type_vars.len();
+            let arity = def.generics.type_vars().len();
             // 型引数を持つ extern の型の Kind は、`Lin` の行を除いて引数に従う。本体がないので、使われ方は行が決める
             // (docs/spec/types.md)
             let follows_args = matches!(def.kind, TypeDefKind::Extern(Some(ty))

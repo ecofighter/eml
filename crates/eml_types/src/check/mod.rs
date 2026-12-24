@@ -287,7 +287,7 @@ fn check_instances(
         let class = instance.class;
         let vars: Vec<&str> = instance
             .generics
-            .type_vars
+            .type_vars()
             .values()
             .map(|var| var.name.as_str())
             .collect();
@@ -466,7 +466,7 @@ pub(crate) fn instance_head(program: &Program, id: InstanceId) -> String {
         .chain(
             instance
                 .generics
-                .type_vars
+                .type_vars()
                 .values()
                 .map(|var| Cow::Borrowed(var.name.as_str())),
         )
@@ -791,7 +791,7 @@ fn unrestricted_vars(
     signature: &Signature,
 ) -> Vec<TypeVarId> {
     let class_side = match function.kind {
-        FunctionKind::InstanceMethod(instance, _) => program[instance].generics.type_vars.len(),
+        FunctionKind::InstanceMethod(instance, _) => program[instance].generics.type_vars().len(),
         FunctionKind::DefaultMethod(_) => 1,
         FunctionKind::Defined
         | FunctionKind::Extern(_)
@@ -800,7 +800,7 @@ fn unrestricted_vars(
     };
     let mut vars: Vec<TypeVarId> = signature
         .generics
-        .type_vars
+        .type_vars()
         .iter()
         .take(class_side)
         .map(|(var, _)| var)
@@ -863,7 +863,7 @@ fn declaration_schemes(
         let problem = declaration_problem(context, shape, generics, |table, own| {
             table.closure_kinds(own.ty, arity, &[]);
             // クラスの型変数 (番号 0) とメソッド自身の制約の型変数は、制約 `C a` があるので `Unr` である
-            let class_var = generics.type_vars.iter().map(|(var, _)| var).take(1);
+            let class_var = generics.type_vars().iter().map(|(var, _)| var).take(1);
             let constrained = method.signature.constraints.iter().map(|c| c.var);
             for var in class_var.chain(constrained) {
                 table.kind_at_most(own.rigids.ty(var), Bound::Const(Linearity::Unr));
@@ -900,23 +900,38 @@ fn declaration_schemes(
         });
         problems.push((ValueItem::Operation(id), problem));
     }
+    let mut schemes = FxHashMap::default();
+    for (decl, problem) in &problems {
+        schemes.insert(*decl, declaration_scheme(*decl, problem, &schemes));
+    }
     for (id, constructor) in program.constructors() {
         let shape = &signatures.constructors[id];
         let generics = &program[constructor.ty].generics;
-        let problem = declaration_problem(context, shape, generics, |table, own| {
-            table.closure_kinds(own.ty, constructor.fields.len(), &[]);
+        let mut joins = Vec::new();
+        let mut problem = declaration_problem(context, shape, generics, |table, own| {
+            joins = table.closure_kinds(own.ty, constructor.fields.len(), &[]);
         });
-        problems.push((ValueItem::Constructor(id), problem));
-    }
-    let mut schemes = FxHashMap::default();
-    for (decl, problem) in &problems {
-        let solution = solve_scc(&[(*decl, problem)], &schemes);
-        // 宣言の問題の制約はすべて宣言の由来 (`Provenance::Declaration`) で、それだけでは破れないので、報告する違反はない
-        debug_assert!(solution.violated.is_empty());
-        let scheme = solution.schemes.into_iter().next().unwrap_or_default();
-        schemes.insert(*decl, scheme);
+        // 部分適用のjoinの変数を補助の変数として残す。宣言自身の変数だけでは、矢印ごとに前のどのフィールドとも組を
+        // 持つことになり、フィールドの数の2乗の組になる(docs/spec/types.mdの「推論」)
+        problem.own.lin.extend(&joins);
+        let decl = ValueItem::Constructor(id);
+        let mut scheme = declaration_scheme(decl, &problem, &schemes);
+        scheme.aux_lin = joins.len() as u32;
+        schemes.insert(decl, scheme);
     }
     schemes
+}
+
+/// 本体のない宣言の問題を、1つの宣言だけのSCCとして解いたスキーム。
+fn declaration_scheme(
+    decl: ValueItem,
+    problem: &KindProblem,
+    schemes: &FxHashMap<ValueItem, KindScheme>,
+) -> KindScheme {
+    let solution = solve_scc(&[(decl, problem)], schemes);
+    // 宣言の問題の制約はすべて宣言の由来(`Provenance::Declaration`)で、それだけでは破れないので、報告する違反はない
+    debug_assert!(solution.violated.is_empty());
+    solution.schemes.into_iter().next().unwrap_or_default()
 }
 
 /// シグネチャの一番外側の `arity` 個の矢印の引数の型に現れる型変数。row の型引数も含む。関数型の引数については、
@@ -1282,8 +1297,12 @@ fn row_has_error(types: &Arena<TypeRef>, row: &RowRef) -> bool {
 mod tests {
     use eml_diagnostics::TextRange;
 
-    use super::report_violations;
+    use super::{Context, KindScheme, Lin, TypeKind, TypeStore, report_violations, scheme_facts};
+    use crate::kind::Bound;
+    use crate::kind::eval::values;
+    use crate::kind::solve::residual_of;
     use crate::kind::{CallKind, CarriedValue, KindOrigin, KindReason, Span};
+    use crate::ty::Linearity;
 
     #[test]
     fn settle_reports_a_bind_left_in_the_window() {
@@ -1453,5 +1472,150 @@ mod tests {
             1
         );
         assert!(super::param_type_vars(signature, 2, &held, &|def| def == *handle_def).is_empty());
+    }
+
+    /// `n`個の型引数を持つ`data Big`と、それをそのままフィールドに持つコンストラクタ`Big`を検査した結果。
+    fn big(
+        n: usize,
+    ) -> (
+        eml_hir::Program,
+        crate::TypedProgram,
+        eml_hir::ConstructorId,
+    ) {
+        let params: Vec<String> = (0..n).map(|i| format!(" a{i}")).collect();
+        let params = params.concat();
+        let text = format!("data Big{params} =\n  | Big{params}\n");
+        let (program, files) = crate::test_program_with_files(&text);
+        let (typed, diagnostics) = crate::check(&program, &files);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let id = program
+            .constructors()
+            .find(|(_, constructor)| constructor.name == "Big")
+            .map(|(id, _)| id)
+            .expect("the program declares `Big`");
+        (program, typed, id)
+    }
+
+    #[test]
+    fn a_constructor_scheme_has_pairs_linear_in_its_fields() {
+        // 矢印`k`の部分適用は前の`k`個のフィールドを捕まえる。joinの変数がなければ、組は{μ_j ≤ m_k : j < k}で
+        // フィールドの数の2乗になる
+        for n in [3, 64] {
+            let (_, typed, id) = big(n);
+            let declared = &typed.decls[&eml_hir::ValueItem::Constructor(id)];
+            let pairs = declared.kinds.lin.len();
+            assert!(pairs <= 3 * n, "{n} fields: {pairs} pairs");
+        }
+    }
+
+    /// `name`のコンストラクタの問題を、joinの変数を補助の変数として残したスキームと、宣言自身の変数だけについて
+    /// 残したスキーム(直の書き方)に解き、型引数に`Int`、`Lin`の矢印、`Poly`の矢印を置いたどの組でも、2つの
+    /// `values`が同じになることを確かめる。`fix_last_arrow`なら最後の矢印の変数を`Unr`以下にし、`Unr`の固定が
+    /// 補助の変数を通って伝わる道を試す。そうでなければ、`kind_values`も直の書き方と同じになることを確かめる
+    fn agree(text: &str, name: &str, fix_last_arrow: bool) {
+        let (program, files) = crate::test_program_with_files(text);
+        let (mut typed, diagnostics) = crate::check(&program, &files);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let id = program
+            .constructors()
+            .find(|(_, constructor)| constructor.name == name)
+            .map(|(id, _)| id)
+            .expect("the program declares the constructor");
+        let fields = program[id].fields.len();
+        let decl = eml_hir::ValueItem::Constructor(id);
+        let context = Context::new(&program);
+        let generics = &program[program[id].ty].generics;
+        let declared = &typed.decls[&decl];
+        let lin_vars = declared.shape.lin_vars;
+        let rigids: Vec<usize> = declared
+            .shape
+            .rigids
+            .iter()
+            .map(|(_, mu)| mu.index())
+            .collect();
+        let mut joins = Vec::new();
+        let problem =
+            super::declaration_problem(&context, &declared.shape, generics, |table, own| {
+                joins = table.closure_kinds(own.ty, fields, &[]);
+                if fix_last_arrow {
+                    let arrow = (0..lin_vars)
+                        .rev()
+                        .find(|index| !rigids.contains(index))
+                        .expect("the constructor has an arrow");
+                    table.require_lin(
+                        Bound::Var(own.vars.lin[arrow]),
+                        Bound::Const(Linearity::Unr),
+                    );
+                }
+            });
+        let direct = KindScheme {
+            lin: residual_of(&problem.lin, &problem.own.lin),
+            ..KindScheme::default()
+        };
+        let mut kept = problem.own.lin.clone();
+        kept.extend(&joins);
+        let auxiliary = KindScheme {
+            lin: residual_of(&problem.lin, &kept),
+            aux_lin: joins.len() as u32,
+            ..KindScheme::default()
+        };
+        let direct_facts = scheme_facts(&direct, lin_vars);
+        let auxiliary_facts = scheme_facts(&auxiliary, lin_vars);
+        let int = typed.types.int();
+        let arrow = |types: &mut TypeStore, lin| {
+            types.intern(TypeKind::Fn {
+                param: int,
+                lin,
+                effects: Vec::new(),
+                tail: None,
+                ret: int,
+            })
+        };
+        let args = [
+            int,
+            arrow(&mut typed.types, Lin::Lin),
+            arrow(&mut typed.types, Lin::Poly),
+        ];
+        let n = rigids.len();
+        for code in 0..args.len().pow(n as u32) {
+            let chosen: Vec<_> = (0..n)
+                .map(|i| args[code / args.len().pow(i as u32) % args.len()])
+                .collect();
+            let mut base = vec![Lin::Poly; lin_vars];
+            for (&mu, &arg) in rigids.iter().zip(&chosen) {
+                base[mu] = typed.types.linearity(arg);
+            }
+            let expected = values(lin_vars, |var| base[var], &direct_facts);
+            assert_eq!(
+                values(lin_vars, |var| base[var], &auxiliary_facts),
+                expected,
+                "{name} {chosen:?}"
+            );
+            if !fix_last_arrow {
+                assert_eq!(
+                    typed.kind_values(decl, &chosen, &typed.types),
+                    expected,
+                    "{name} {chosen:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn constructor_kind_values_agree_with_the_scheme_without_joins() {
+        let big = |n: usize| {
+            let params: String = (0..n).map(|i| format!(" a{i}")).collect();
+            format!("data Big{params} =\n  | Big{params}\n")
+        };
+        agree(&big(3), "Big", false);
+        agree(&big(5), "Big", false);
+        // 最後の矢印を`Unr`に固めると、それより前のフィールドはjoinの変数を通って`Unr`に固まる
+        agree(&big(3), "Big", true);
+        agree(&big(5), "Big", true);
+        // 定数の`Lin`のフィールドは、joinの変数を通って後ろの矢印を`Lin`にする
+        let lin_field = "data T : Lin =\n  | T\n\ndata L a b c =\n  | L a T b c\n";
+        // 最後の矢印を`Unr`に固めると、`Lin`の値を捕まえる矢印を`Unr`にするので、問題が成り立たない。違反のある
+        // スキームの値は決めないので、固めない場合だけを試す
+        agree(lin_field, "L", false);
     }
 }

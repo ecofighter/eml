@@ -1402,3 +1402,43 @@ pub fn curry(n: usize) -> Source {
         "ident ".repeat(n)
     ))
 }
+
+/// `n`個の型引数を持つ1つの`data`と、それを`n`個の引数のコンストラクタの適用で作る値。コンストラクタのKindの
+/// スキームは、部分適用のjoinの変数を補助の変数として持つので、組の数は型引数の数に比例する
+/// (docs/spec/types.mdの「推論」)。
+pub fn type_params(n: usize) -> Source {
+    let mut text = String::new();
+    for i in 0..n {
+        writeln!(text, "data T{i} =\n  | C{i}\n").unwrap();
+    }
+    let params: String = (0..n).map(|i| format!(" a{i}")).collect();
+    let types: String = (0..n).map(|i| format!(" T{i}")).collect();
+    let values: String = (0..n).map(|i| format!(" C{i}")).collect();
+    writeln!(text, "data Big{params} =\n  | Big{params}\n").unwrap();
+    writeln!(text, "mk : Big{types}\nmk = Big{values}\n").unwrap();
+    text.push_str("main : Unit -> <IO> Unit\nmain () = println \"ok\"\n");
+    program(text)
+}
+
+/// 呼び出しの引数を持つ値の土台。`g`は`IO`を起こすので、どの引数も呼び出しとして残る。
+const CALLED_G: &str = "g : Int -> <IO> Int\ng x =\n  println \"a\"\n  x\n\n";
+
+/// 引数がどれも呼び出しである`n`個のフィールドのコンストラクタの適用。値は`main`まで生きるので、幅はLIRに届く。
+pub fn con_calls(n: usize) -> Source {
+    let fields = " Int".repeat(n);
+    let args: String = (0..n).map(|i| format!(" (g {i})")).collect();
+    let rest = " _".repeat(n - 1);
+    program(format!(
+        "{CALLED_G}data D =\n  | C{fields}\n\nrun : Unit -> <IO> D\nrun () = C{args}\n\nmain : Unit -> <IO> Unit\nmain () =\n  match run () with\n    | C a{rest} -> println (show a)\n"
+    ))
+}
+
+/// `con_calls`と同じものを、`n`個の欄のレコードとそのリテラルで書く。`main`はすべての欄を名指すパターンで`f0`を読む。
+pub fn record_calls(n: usize) -> Source {
+    let fields = joined(n, ", ", |k| format!("f{k} : Int"));
+    let values = joined(n, ", ", |k| format!("f{k} = g {k}"));
+    let names = joined(n, ", ", |k| format!("f{k}"));
+    program(format!(
+        "{CALLED_G}data R =\n  | R {{ {fields} }}\n\nrun : Unit -> <IO> R\nrun () = R {{ {values} }}\n\nmain : Unit -> <IO> Unit\nmain () =\n  match run () with\n    | R {{ {names} }} -> println (show f0)\n"
+    ))
+}

@@ -33,7 +33,7 @@ impl ItemLowering<'_> {
             };
             let mut generics = Generics::default();
             for (name, _) in &item.params {
-                generics.type_vars.alloc(TypeVarDecl { name: name.clone() });
+                generics.add_type_var(TypeVarDecl { name: name.clone() });
             }
             let id = ItemId::new(
                 self.module,
@@ -97,10 +97,10 @@ impl ItemLowering<'_> {
         let mut types = Arena::new();
         // エフェクトの型引数を先頭に写す。シグネチャで同じ名前の型変数は、それを指す (docs/spec/declarations.md の「`effect`」)
         let mut generics = Generics::default();
-        for (_, param) in effect_generics.type_vars.iter() {
-            generics.type_vars.alloc(param.clone());
+        for (_, param) in effect_generics.type_vars().iter() {
+            generics.add_type_var(param.clone());
         }
-        let effect_params = generics.type_vars.len();
+        let effect_params = generics.type_vars().len();
         let ty = TypeLowering {
             file: self.file,
             types: &mut types,

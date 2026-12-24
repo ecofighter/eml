@@ -579,7 +579,7 @@ impl Collector<'_> {
         // `Tag` は型引数を鍵に持たない。フィールドの型は Repr にしか使わないので、足りない分は一様な型で埋める
         let mut args = generated.args.clone();
         let uniform = self.store.flexible(Lin::Poly);
-        args.resize(self.hir[ty].generics.type_vars.len(), uniform);
+        args.resize(self.hir[ty].generics.type_vars().len(), uniform);
         self.constructor_fields(ty, &args)
     }
 
@@ -918,7 +918,7 @@ fn type_vars(hir: &HirProgram, function: FunctionId) -> Vec<String> {
         .map(|signature| {
             signature
                 .generics
-                .type_vars
+                .type_vars()
                 .iter()
                 .map(|(_, var)| var.name.clone())
                 .collect()
@@ -934,7 +934,7 @@ fn row_vars(hir: &HirProgram, function: FunctionId) -> Vec<String> {
         .map(|signature| {
             signature
                 .generics
-                .row_vars
+                .row_vars()
                 .iter()
                 .map(|(_, var)| var.name.clone())
                 .collect()

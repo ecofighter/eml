@@ -335,12 +335,12 @@ pub struct Instantiation {
     /// `Shape::rigids` の順 (関数はシグネチャに最初に現れた順、操作はエフェクトの型引数が先、コンストラクタは `data` の
     /// 頭の型引数の順) に並べた型引数。矢印は線形性を持つ。row 変数と宣言の Kind 変数そのものは持たない。
     pub args: Vec<TypeId>,
-    /// 参照先のシグネチャの row 変数 (`generics.row_vars` の順) を具体化した row の分類。シグネチャが row 変数を
+    /// 参照先のシグネチャの row 変数 (`generics.row_vars()` の順) を具体化した row の分類。シグネチャが row 変数を
     /// 持たなければ空である。
     pub rows: Vec<RowYield>,
 }
 
-/// 具体化した row が yield しうるか。`Var(i)` は、参照を含む定義の i 番目の row 変数 (`generics.row_vars` の順)
+/// 具体化した row が yield しうるか。`Var(i)` は、参照を含む定義の i 番目の row 変数 (`generics.row_vars()` の順)
 /// に従う (docs/spec/types.md の「row の具体化の記録」)。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum RowYield {

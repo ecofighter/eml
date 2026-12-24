@@ -462,8 +462,46 @@ impl Signature {
 /// 型変数と row 変数の表。関数と操作のシグネチャ、エフェクトと `data` の宣言が持つ。
 #[derive(Debug, Default, Clone)]
 pub struct Generics {
-    pub type_vars: Arena<TypeVarDecl>,
-    pub row_vars: Arena<RowVarDecl>,
+    type_vars: Arena<TypeVarDecl>,
+    row_vars: Arena<RowVarDecl>,
+    /// 名前から変数への索引。名前を引くたびに表をなめると、型引数の多い宣言で型引数の数の2乗の時間がかかる。
+    /// 同じ名前が2つあれば、先に足した変数を指す。そのため、足すのは`add_type_var`と`add_row_var`だけにする。
+    type_names: FxHashMap<String, TypeVarId>,
+    row_names: FxHashMap<String, RowVarId>,
+}
+
+impl Generics {
+    pub fn type_vars(&self) -> &Arena<TypeVarDecl> {
+        &self.type_vars
+    }
+
+    pub fn row_vars(&self) -> &Arena<RowVarDecl> {
+        &self.row_vars
+    }
+
+    /// 名前`name`の型変数。同じ名前の変数が2つあれば、先に足したものである。
+    pub fn type_var(&self, name: &str) -> Option<TypeVarId> {
+        self.type_names.get(name).copied()
+    }
+
+    /// 名前`name`のrow変数。同じ名前の変数が2つあれば、先に足したものである。
+    pub fn row_var(&self, name: &str) -> Option<RowVarId> {
+        self.row_names.get(name).copied()
+    }
+
+    pub fn add_type_var(&mut self, decl: TypeVarDecl) -> TypeVarId {
+        let name = decl.name.clone();
+        let id = self.type_vars.alloc(decl);
+        self.type_names.entry(name).or_insert(id);
+        id
+    }
+
+    pub fn add_row_var(&mut self, decl: RowVarDecl) -> RowVarId {
+        let name = decl.name.clone();
+        let id = self.row_vars.alloc(decl);
+        self.row_names.entry(name).or_insert(id);
+        id
+    }
 }
 
 /// 本体を関数ごとに持つのは、後でクエリ化したときに関数単位で再計算できるようにするため (rust-analyzer と同じ)。

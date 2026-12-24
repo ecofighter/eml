@@ -275,7 +275,7 @@ fn every_extern_effect_is_declared_once_in_std() {
         assert_eq!(found.len(), 1, "{}", row.name);
         let (id, def) = found[0];
         assert_eq!(def.kind, EffectKind::Extern(Some(e)), "{}", row.name);
-        assert!(def.generics.type_vars.is_empty(), "{}", row.name);
+        assert!(def.generics.type_vars().is_empty(), "{}", row.name);
         let indexed = match e {
             ExternEffect::Io => program.io(),
             ExternEffect::Panic => program.panic(),
@@ -501,7 +501,7 @@ fn a_user_extern_type_has_no_parameters_and_no_row() {
         .find(|(_, def)| def.name == "T")
         .expect("T");
     assert!(matches!(def.kind, TypeDefKind::Extern(None)));
-    assert!(def.generics.type_vars.is_empty());
+    assert!(def.generics.type_vars().is_empty());
 }
 
 #[test]
@@ -559,7 +559,7 @@ fn parameters_written_on_a_user_extern_type_count_at_use_sites() {
         .types()
         .find(|(_, def)| def.name == "T")
         .expect("T");
-    assert_eq!(def.generics.type_vars.len(), 1);
+    assert_eq!(def.generics.type_vars().len(), 1);
 }
 
 #[test]

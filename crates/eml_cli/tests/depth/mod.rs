@@ -244,10 +244,13 @@ flat_forms! {
     // 名前(n − 1個の`,`)を書くので、段ごとのdumpはnの2乗のバイトになる。そのため守りの大きさは131,072でなく16,384にする
     tuple_projections => Case { small: 2_048, guard_size: 16_384, row: Some("cat_tuple_projections"), ..Case::flat(flat::tuple_projections) },
     tuple_projections_fn => Case { small: 1_024, guard_size: 16_384, ..Case::flat(flat::tuple_projections_fn) },
-    // n個のフィールドの宣言は、コンストラクタのKindの`residual`でnの2乗の時間がかかる。守りの大きさはreleaseで
-    // 1つの場合が15 s以下の8,192にする(16,384では59 s)
-    record_projections => Case { small: 1_024, guard_size: 8_192, ..Case::flat(flat::record_projections) },
-    record_projections_poly => Case { small: 1_024, guard_size: 8_192, ..Case::flat(flat::record_projections_poly) },
+    // レコードの幅は`MAX_LIST`(32,768)までで、131,072ではLIRの上限で断る。そのため守りの大きさは32,768にする
+    record_projections => Case { small: 1_024, guard_size: 32_768, ..Case::flat(flat::record_projections) },
+    record_projections_poly => Case { small: 1_024, guard_size: 32_768, ..Case::flat(flat::record_projections_poly) },
+    type_params => Case { small: 2_048, row: Some("cat_type_params"), ..Case::flat(flat::type_params) },
+    // 守りの大きさのフィールドは`MAX_LIST`を超える
+    con_calls => Case { small: 2_048, row: Some("cat_con_calls"), guard: Some((Outcome::Limit(Limit::Lir), Via::Session)), ..Case::flat(flat::con_calls) },
+    record_calls => Case { small: 2_048, row: Some("cat_record_calls"), guard: Some((Outcome::Limit(Limit::Lir), Via::Session)), ..Case::flat(flat::record_calls) },
     open_label_calls => Case { small: 2_048, row: Some("cat_open_label_calls"), ..Case::flat(flat::open_label_calls) },
     open_label_lambdas => Case { small: 1_024, row: Some("cat_open_label_lambdas"), ..Case::flat(flat::open_label_lambdas) },
     handlers_shared_state => Case { small: 512, row: Some("cat_handlers_shared_state"), ..Case::flat(flat::handlers_shared_state) },

@@ -32,12 +32,12 @@ impl Rigids {
             rows: ArenaMap::default(),
             vars: Vec::new(),
         };
-        for (id, var) in generics.type_vars.iter() {
+        for (id, var) in generics.type_vars().iter() {
             let (ty, rigid) = table.fresh_rigid(&var.name);
             rigids.tys.insert(id, ty);
             rigids.vars.push(rigid);
         }
-        for (id, var) in generics.row_vars.iter() {
+        for (id, var) in generics.row_vars().iter() {
             rigids.rows.insert(id, table.fresh_rigid_row(&var.name));
         }
         rigids
@@ -68,7 +68,7 @@ impl Rigids {
         operation
             .signature
             .generics
-            .type_vars
+            .type_vars()
             .iter()
             .take(operation.effect_params)
             .map(|(id, _)| self.tys[id])
@@ -609,8 +609,8 @@ impl Shape {
     /// 自分の本体のための rigid な具体化。rigid な変数を表の rigid 変数にし、Kind 変数を新しい変数にする。本体の注釈が
     /// 同じ変数を指せるよう、`generics` の ID から表への対応 (`Rigids`) も返す。
     pub fn instantiate_rigid(&self, table: &mut Table<'_>, generics: &Generics) -> Own {
-        debug_assert_eq!(generics.type_vars.len(), self.rigids.len());
-        debug_assert_eq!(generics.row_vars.len(), self.rows.len());
+        debug_assert_eq!(generics.type_vars().len(), self.rigids.len());
+        debug_assert_eq!(generics.row_vars().len(), self.rows.len());
         let lin: Vec<KindVar> = (0..self.lin_vars).map(|_| table.fresh_lin_var()).collect();
         let mult: Vec<KindVar> = (0..self.mult_vars)
             .map(|_| table.fresh_mult_var())
@@ -621,14 +621,14 @@ impl Shape {
             vars: Vec::new(),
         };
         let mut tys = Vec::new();
-        for ((id, _), (name, mu)) in generics.type_vars.iter().zip(&self.rigids) {
+        for ((id, _), (name, mu)) in generics.type_vars().iter().zip(&self.rigids) {
             let (ty, rigid) = table.fresh_rigid_with(name, lin[mu.index()]);
             rigids.tys.insert(id, ty);
             rigids.vars.push(rigid);
             tys.push(ty);
         }
         let mut rows = Vec::new();
-        for ((id, _), (name, sigma)) in generics.row_vars.iter().zip(&self.rows) {
+        for ((id, _), (name, sigma)) in generics.row_vars().iter().zip(&self.rows) {
             let var = table.fresh_rigid_row_with(name, mult[sigma.index()]);
             rigids.rows.insert(id, var);
             rows.push(Tail::Var(var));

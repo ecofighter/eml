@@ -46,13 +46,13 @@ fn items(program: &Program, module: &Module, out: &mut String) {
     for (_, def) in items.types.iter() {
         let type_vars: Vec<&str> = def
             .generics
-            .type_vars
+            .type_vars()
             .iter()
             .map(|(_, var)| var.name.as_str())
             .collect();
         let row_vars: Vec<&str> = def
             .generics
-            .row_vars
+            .row_vars()
             .iter()
             .map(|(_, var)| var.name.as_str())
             .collect();
@@ -95,7 +95,7 @@ fn items(program: &Program, module: &Module, out: &mut String) {
     for (_, effect) in items.effects.iter() {
         let params: Vec<&str> = effect
             .generics
-            .type_vars
+            .type_vars()
             .iter()
             .map(|(_, var)| var.name.as_str())
             .collect();
@@ -713,7 +713,7 @@ impl Printer<'_> {
                     .collect();
                 format!("({})", elements.join(", "))
             }
-            TypeRefKind::Var(id) => self.generics.type_vars[*id].name.clone(),
+            TypeRefKind::Var(id) => self.generics.type_vars()[*id].name.clone(),
             TypeRefKind::Fn {
                 param,
                 once,
@@ -751,7 +751,7 @@ impl Printer<'_> {
             RowRef::Omitted => return None,
             RowRef::Closed { effects, .. } => format!("<{}>", effect_names(effects).join(", ")),
             RowRef::Open { effects, tail, .. } => {
-                let tail = &self.generics.row_vars[*tail].name;
+                let tail = &self.generics.row_vars()[*tail].name;
                 if effects.is_empty() {
                     format!("<{tail}>")
                 } else {

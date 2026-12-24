@@ -76,7 +76,7 @@ fn operations_see_the_type_parameters_of_their_effect_first() {
         let names = operation
             .signature
             .generics
-            .type_vars
+            .type_vars()
             .iter()
             .map(|(_, var)| var.name.clone())
             .collect();

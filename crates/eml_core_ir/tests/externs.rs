@@ -829,7 +829,7 @@ fn every_runtime_entry_is_a_monomorphic_std_function() {
         assert_eq!(function.kind, FunctionKind::Defined, "{}", entry.name());
         let signature = function.signature.as_ref().expect("a signature");
         assert!(
-            signature.generics.type_vars.is_empty() && signature.generics.row_vars.is_empty(),
+            signature.generics.type_vars().is_empty() && signature.generics.row_vars().is_empty(),
             "{} is generic",
             entry.name()
         );

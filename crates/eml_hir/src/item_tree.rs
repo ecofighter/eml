@@ -898,12 +898,17 @@ fn params<T>(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<(String, TextRange, T)> {
     let mut params: Vec<(String, TextRange, T)> = Vec::new();
+    // 名前ごとの最初の位置。並びをなめて重複を探すと、型引数の数の2乗の時間がかかる
+    let mut first: FxHashMap<String, TextRange> = FxHashMap::default();
     for (name, sort) in names {
         let token = name.token();
         let (text, range) = (token.text(), token.text_range());
-        match params.iter().find(|(param, _, _)| param == text) {
-            Some((_, first, _)) => diagnostics.push(duplicate(file, text, *first, range)),
-            None => params.push((text.to_string(), range, sort)),
+        match first.get(text) {
+            Some(&at) => diagnostics.push(duplicate(file, text, at, range)),
+            None => {
+                first.insert(text.to_string(), range);
+                params.push((text.to_string(), range, sort));
+            }
         }
     }
     params

@@ -75,4 +75,8 @@ pub(crate) struct KindScheme {
     pub lin: Vec<(Bound<Linearity>, Bound<Linearity>)>,
     pub mult: Vec<(Bound<Multiplicity>, Bound<Multiplicity>)>,
     pub carries: Vec<Carry>,
+    /// `lin`が`Shape`の線形性の変数の後ろに持つ補助の変数の数。どの型にも現れず、写すたびに新しい変数にする。
+    /// コンストラクタだけが部分適用のjoinの変数として持つ。持たなければ、フィールドの数の2乗の組が残るためである
+    /// (docs/spec/types.mdの「推論」)。
+    pub aux_lin: u32,
 }

@@ -91,11 +91,7 @@ impl ItemLowering<'_> {
                 ));
             }
             let (name, var_range) = (var.text(), var.text_range());
-            let found = generics
-                .type_vars
-                .iter()
-                .find(|(_, decl)| decl.name == name)
-                .map(|(id, _)| id);
+            let found = generics.type_var(name);
             let var = match (&scope, found) {
                 // 誤った型からは型変数が落ちているので、型に現れないとは言えない
                 (
@@ -201,9 +197,7 @@ impl ItemLowering<'_> {
             let node = item.ptr.to_node(self.root);
             let (var, _) = &item.var;
             let mut class_generics = Generics::default();
-            let class_var = class_generics
-                .type_vars
-                .alloc(TypeVarDecl { name: var.clone() });
+            let class_var = class_generics.add_type_var(TypeVarDecl { name: var.clone() });
             let mut superclasses = Vec::new();
             for constraint in self.lower_context(
                 node.context(),

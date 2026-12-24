@@ -17,7 +17,7 @@ fn uniform_functions(text: &str) -> Vec<(String, usize)> {
             let count = function
                 .signature
                 .as_ref()
-                .map_or(0, |s| s.generics.type_vars.len());
+                .map_or(0, |s| s.generics.type_vars().len());
             let uniform = &checked.typed.uniform;
             (0..count)
                 .filter(move |&i| uniform.function(id, i))

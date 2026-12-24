@@ -233,13 +233,13 @@ pub(crate) fn lower_constructor(
 ) -> Ty {
     let args = def
         .generics
-        .type_vars
+        .type_vars()
         .iter()
         .map(|(var, _)| rigids.ty(var))
         .collect();
     let rows = def
         .generics
-        .row_vars
+        .row_vars()
         .iter()
         .map(|(var, _)| Row {
             labels: Vec::new(),

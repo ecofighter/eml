@@ -168,13 +168,13 @@ impl<'a> Graph<'a> {
             }
         }
         for (id, instance) in program.instances() {
-            let count = instance.generics.type_vars.len();
+            let count = instance.generics.type_vars().len();
             nodes.extend(
                 (0..count).map(|position| Node::Instance(InstanceNode::Declared(id), position)),
             );
         }
         for (id, method) in program.methods() {
-            let count = method.signature.generics.type_vars.len();
+            let count = method.signature.generics.type_vars().len();
             nodes.extend((1..count).map(|position| Node::Method(id, position)));
         }
         let node_of = nodes
@@ -204,7 +204,7 @@ impl<'a> Graph<'a> {
         let program = self.program;
         for (id, instance) in program.instances() {
             let node = InstanceNode::Declared(id);
-            let count = instance.generics.type_vars.len();
+            let count = instance.generics.type_vars().len();
             if let InstanceOrigin::Derived(_) = instance.origin {
                 self.default_edges_of(node, instance.class, count);
                 self.field_edges(types, decls, id);
@@ -265,7 +265,7 @@ impl<'a> Graph<'a> {
         };
         let names: Vec<String> = instance
             .generics
-            .type_vars
+            .type_vars()
             .values()
             .map(|var| var.name.clone())
             .collect();
@@ -317,14 +317,14 @@ impl<'a> Graph<'a> {
             instances.entry(instance.class).or_default().push(id);
         }
         for (id, method) in program.methods() {
-            let count = method.signature.generics.type_vars.len();
+            let count = method.signature.generics.type_vars().len();
             let defining: Vec<(FunctionId, usize)> = instances
                 .get(&method.class)
                 .into_iter()
                 .flatten()
                 .filter_map(|&instance| match program[instance].method(id) {
                     Some(MethodImpl::Function(function)) => {
-                        Some((function, program[instance].generics.type_vars.len()))
+                        Some((function, program[instance].generics.type_vars().len()))
                     }
                     Some(MethodImpl::Extern(_)) | None => None,
                 })
@@ -640,7 +640,7 @@ impl Constrained {
         let def = &program[instance];
         // 型引数のある頭は、制約の表示 (`Same (Box a)`) と同じく括弧で囲む
         let head = instance_head(program, instance);
-        let head = if def.generics.type_vars.is_empty() {
+        let head = if def.generics.type_vars().is_empty() {
             head
         } else {
             format!("({head})")
@@ -698,7 +698,7 @@ fn type_vars(signature: Option<&Signature>) -> Vec<String> {
         .map(|signature| {
             signature
                 .generics
-                .type_vars
+                .type_vars()
                 .iter()
                 .map(|(_, var)| var.name.clone())
                 .collect()
