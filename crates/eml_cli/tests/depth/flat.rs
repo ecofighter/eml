@@ -383,8 +383,54 @@ fn instances(n: usize, bad: bool) -> Source {
     program(text)
 }
 
+pub fn instance_chain(n: usize) -> Source {
+    instances(n, false)
+}
+
 pub fn instance_chain_err(n: usize) -> Source {
     instances(n, true)
+}
+
+/// `p{n}`の型は深さnで、各段が下の段を2回使う。`ident p{n}`のinstanceは名前の表示の上限を超える型引数を持つので、
+/// translateがその型のハッシュで名前を作る(docs/spec/core-ir.mdの「変換の規則」)。
+pub fn instance_name_deep(n: usize) -> Source {
+    let mut text =
+        "ident : a -> a\nident x = x\n\nrun : Unit -> Int\nrun () =\n  let p0 = 1\n".to_string();
+    for k in 1..=n {
+        writeln!(text, "  let p{k} = (p{}, p{})", k - 1, k - 1).unwrap();
+    }
+    writeln!(text, "  let q = ident p{n}\n  0\n").unwrap();
+    text.push_str("main : Unit -> <IO> Unit\nmain () = println (show (run ()))\n");
+    program(text)
+}
+
+/// `let f{k} = f{k-1} ident`の列を`run`の中に書き、最後に`f{n}`を適用する。`generic`なら`run : a -> a`の中で
+/// 引数に適用し、そうでなければ`run : Unit -> Int`の中で`5`に適用する。`f{n}`の型は部分を共有する深さnの型である。
+fn ident_lets(n: usize, generic: bool) -> Source {
+    let (signature, last, call) = if generic {
+        ("run : a -> a\nrun x =", "x", "run 5")
+    } else {
+        ("run : Unit -> Int\nrun () =", "5", "run ()")
+    };
+    let mut text = format!("ident : a -> a\nident x = x\n\n{signature}\n  let f0 = ident\n");
+    for k in 1..=n {
+        writeln!(text, "  let f{k} = f{} ident", k - 1).unwrap();
+    }
+    writeln!(text, "  f{n} {last}\n").unwrap();
+    writeln!(
+        text,
+        "main : Unit -> <IO> Unit\nmain () = println (show ({call}))"
+    )
+    .unwrap();
+    program(text)
+}
+
+pub fn ident_chain(n: usize) -> Source {
+    ident_lets(n, false)
+}
+
+pub fn ident_chain_generic(n: usize) -> Source {
+    ident_lets(n, true)
 }
 
 /// ラムダの中の`let y{k} = y{k-1} ident`の列。`y{n}`の型は深さnの矢印である。`bad`なら最後に`y{n}`を`Int`として
@@ -399,6 +445,10 @@ fn ident_lambda(n: usize, bad: bool) -> Source {
     }
     text.push_str("    u\n  println (show (g 1))\n");
     program(text)
+}
+
+pub fn ident_chain_lambda(n: usize) -> Source {
+    ident_lambda(n, false)
 }
 
 pub fn ident_chain_lambda_err(n: usize) -> Source {
@@ -452,6 +502,40 @@ pub fn wide_fn_reads(n: usize) -> Source {
 
 pub fn wide_fn_reads_err(n: usize) -> Source {
     wide_fn(n, true)
+}
+
+/// `n`個の引数のラムダの中で、引数のタプルを`2n`回読む。ラムダの型はn段の矢印なので、幅でなく深さの形である。
+/// `bad`なら最後にタプルを`Int`として読み、E2001にする。
+fn wide_open(n: usize, bad: bool) -> Source {
+    let mut text = "main : Unit -> <IO> Unit\nmain () =\n".to_string();
+    writeln!(
+        text,
+        "  let g = fn {} ->",
+        joined(n, " ", |i| format!("x{i}"))
+    )
+    .unwrap();
+    writeln!(
+        text,
+        "    let t = ({})",
+        joined(n, ", ", |i| format!("x{i}"))
+    )
+    .unwrap();
+    for _ in 0..2 * n {
+        text.push_str("    let _ = t\n");
+    }
+    if bad {
+        text.push_str("    let bad : Int = t\n");
+    }
+    text.push_str("    0\n  println \"ok\"\n");
+    program(text)
+}
+
+pub fn wide_open_reads(n: usize) -> Source {
+    wide_open(n, false)
+}
+
+pub fn wide_open_reads_err(n: usize) -> Source {
+    wide_open(n, true)
 }
 
 /// 共有の仕方が違う2つのタプルの型のDAGを単一化する。階ごとにm = √(n/8)個の写しを持ち、深さは4mなので、`let`は
@@ -940,8 +1024,16 @@ fn shared_binds(params: &str, bottom: &str, n: usize, bad: bool) -> Source {
     lambda_body(params, &body)
 }
 
+pub fn bind_shared(n: usize) -> Source {
+    shared_binds("y", "y", n, false)
+}
+
 pub fn bind_shared_err(n: usize) -> Source {
     shared_binds("y", "y", n, true)
+}
+
+pub fn bind_shared_wide(n: usize) -> Source {
+    shared_binds("y1 y2 y3 y4 y5 y6", "(y1, y2, y3, y4, y5, y6)", n, false)
 }
 
 pub fn bind_shared_wide_err(n: usize) -> Source {
@@ -1301,4 +1393,12 @@ pub fn handlers_unlock_chain(n: usize) -> Source {
     }
     text.push_str("  println \"ok\"\n");
     program(text)
+}
+
+/// `n`個の`ident`のカリー化した適用。optimizeの後のLIRは、`n − 10`個の引数を持つ`apply`を1つ持つ。
+pub fn curry(n: usize) -> Source {
+    program(format!(
+        "ident : a -> a\nident x = x\n\nrun : Unit -> Int\nrun () =\n  {}5\n\nmain : Unit -> <IO> Unit\nmain () = println (show (run ()))\n",
+        "ident ".repeat(n)
+    ))
 }

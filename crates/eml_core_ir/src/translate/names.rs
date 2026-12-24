@@ -120,6 +120,7 @@ pub(super) fn args_hash(store: &TypeStore, names: &NameTable, args: &[TypeId]) -
         store,
         names,
         memo: &mut memo,
+        stack: Vec::new(),
     };
     let mut state = Fnv::new();
     state.number(args.len() as u64);
@@ -134,13 +135,65 @@ struct Hasher<'a> {
     store: &'a TypeStore,
     names: &'a NameTable,
     memo: &'a mut FxHashMap<TypeId, u64>,
+    /// 後順の歩きの作業。`false`の項はまだ子を積んでいない型で、`true`の項は子をすべて覚えた後に混ぜる型である。
+    stack: Vec<(TypeId, bool)>,
 }
 
 impl Hasher<'_> {
-    fn hash(&mut self, id: TypeId) -> u64 {
-        if let Some(&hash) = self.memo.get(&id) {
+    /// 型の深さは入力の大きさで決まるので、再帰せずに明示のスタックで後順に歩く(docs/implementation/architecture.mdの
+    /// 「再帰してよいデータ」)。型を混ぜるのは子のハッシュをすべて覚えた後なので、ハッシュは子を混ぜる順だけで決まる。
+    fn hash(&mut self, root: TypeId) -> u64 {
+        if let Some(&hash) = self.memo.get(&root) {
             return hash;
         }
+        self.stack.push((root, false));
+        while let Some((id, ready)) = self.stack.pop() {
+            if self.memo.contains_key(&id) {
+                continue;
+            }
+            if ready {
+                let hash = self.mix(id);
+                self.memo.insert(id, hash);
+                continue;
+            }
+            self.stack.push((id, true));
+            self.push_children(id);
+        }
+        self.memo[&root]
+    }
+
+    /// まだ覚えていない子を積む。積む順はハッシュを変えない。
+    fn push_children(&mut self, id: TypeId) {
+        let (memo, stack) = (&*self.memo, &mut self.stack);
+        let mut push = |child: &TypeId| {
+            if !memo.contains_key(child) {
+                stack.push((*child, false));
+            }
+        };
+        match self.store.kind(id) {
+            TypeKind::Con { args, rows, .. } => {
+                args.iter().for_each(&mut push);
+                for row in rows {
+                    label_args(&row.effects).for_each(&mut push);
+                }
+            }
+            TypeKind::Tuple(elements) => elements.iter().for_each(&mut push),
+            TypeKind::Fn {
+                param,
+                effects,
+                ret,
+                ..
+            } => {
+                push(param);
+                label_args(effects).for_each(&mut push);
+                push(ret);
+            }
+            TypeKind::Rigid(_) | TypeKind::OpVar(..) | TypeKind::Flexible(_) | TypeKind::Error => {}
+        }
+    }
+
+    /// 子のハッシュをすべて覚えた型を混ぜる。
+    fn mix(&self, id: TypeId) -> u64 {
         let mut state = Fnv::new();
         match self.store.kind(id) {
             TypeKind::Con {
@@ -168,12 +221,10 @@ impl Hasher<'_> {
                 ret,
             } => {
                 state.number(2);
-                let param = self.hash(*param);
-                state.number(param);
+                state.number(self.memo[param]);
                 state.lin(*lin);
                 self.row(&mut state, effects, tail);
-                let ret = self.hash(*ret);
-                state.number(ret);
+                state.number(self.memo[ret]);
             }
             TypeKind::Rigid(name) => {
                 state.number(3);
@@ -190,11 +241,10 @@ impl Hasher<'_> {
             }
             TypeKind::Error => state.number(6),
         }
-        self.memo.insert(id, state.0);
         state.0
     }
 
-    fn row(&mut self, state: &mut Fnv, effects: &[EffectLabel], tail: &Option<RowTail>) {
+    fn row(&self, state: &mut Fnv, effects: &[EffectLabel], tail: &Option<RowTail>) {
         state.number(effects.len() as u64);
         for label in effects {
             state.text(&self.names.effect(label.id));
@@ -211,13 +261,16 @@ impl Hasher<'_> {
         }
     }
 
-    fn children(&mut self, state: &mut Fnv, children: &[TypeId]) {
+    fn children(&self, state: &mut Fnv, children: &[TypeId]) {
         state.number(children.len() as u64);
-        for &child in children {
-            let hash = self.hash(child);
-            state.number(hash);
+        for child in children {
+            state.number(self.memo[child]);
         }
     }
+}
+
+fn label_args(effects: &[EffectLabel]) -> impl Iterator<Item = &TypeId> {
+    effects.iter().flat_map(|label| &label.args)
 }
 
 impl Fnv {
@@ -239,21 +292,49 @@ mod tests {
     use super::*;
     use eml_hir::{MemorySource, ValueItem};
 
-    /// 共有の入った深い型のハッシュは、表を使い回しても、新しい表で求めたものと同じである。
+    /// 型の深さはRustのスタックを使わない。2^18段の矢印の型を、テストのスレッドのスタックでハッシュできる。
     #[test]
-    fn a_shared_hash_memo_gives_the_same_hash_as_a_fresh_one() {
-        let text = "ident : a -> a\nident x = x\n\npair : a -> b -> (a, b)\npair x y = (x, y)\n\nmain : Unit -> <IO> Unit\nmain () = println (show (ident 5))";
+    fn a_deep_type_is_hashed_without_recursion() {
+        let (hir, typed) = checked(
+            "ident : a -> a\nident x = x\n\nmain : Unit -> <IO> Unit\nmain () = println (show (ident 5))",
+        );
+        let ident = function(&hir, "ident");
+        let mut store = typed.types.clone();
+        let (mut below, mut ty) = (store.int(), store.int());
+        for _ in 0..1 << 18 {
+            let mut subst = typed.substitution(ident, &[ty], &store);
+            (below, ty) = (ty, store.substitute(typed.decls[&ident].ty, &mut subst));
+        }
+        let names = NameTable::new(&hir);
+        assert_ne!(
+            args_hash(&store, &names, &[ty]),
+            args_hash(&store, &names, &[below])
+        );
+    }
+
+    fn checked(text: &str) -> (eml_hir::Program, eml_types::TypedProgram) {
         let (loaded, _) =
             eml_hir::load(&eml_hir::Request::file("main.em", text), &MemorySource(&[]));
         let (def_map, _) = eml_hir::def_map(&loaded);
         let (hir, _) = eml_hir::lower(&def_map, &loaded.modules);
         let (typed, diagnostics) = eml_types::check(&hir, &loaded.files);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        let ident = hir
-            .functions()
-            .find(|(_, function)| function.name == "ident")
+        (hir, typed)
+    }
+
+    fn function(hir: &eml_hir::Program, name: &str) -> ValueItem {
+        hir.functions()
+            .find(|(_, function)| function.name == name)
             .map(|(id, _)| ValueItem::Function(id))
-            .unwrap();
+            .unwrap()
+    }
+
+    /// 共有の入った深い型のハッシュは、表を使い回しても、新しい表で求めたものと同じである。
+    #[test]
+    fn a_shared_hash_memo_gives_the_same_hash_as_a_fresh_one() {
+        let text = "ident : a -> a\nident x = x\n\npair : a -> b -> (a, b)\npair x y = (x, y)\n\nmain : Unit -> <IO> Unit\nmain () = println (show (ident 5))";
+        let (hir, typed) = checked(text);
+        let ident = function(&hir, "ident");
         // `a -> a`の`a`に前の型を入れるので、深さ40の型は部分を共有し、`t20`を含む
         let mut store = typed.types.clone();
         let mut ty = store.int();
@@ -265,11 +346,7 @@ mod tests {
         }
         let (t20, t40) = (chain[20], chain[40]);
         // 部分を共有するタプルを含む型 (`t20 -> t40 -> (t20, t40)`)
-        let pair = hir
-            .functions()
-            .find(|(_, function)| function.name == "pair")
-            .map(|(id, _)| ValueItem::Function(id))
-            .unwrap();
+        let pair = function(&hir, "pair");
         let mut subst = typed.substitution(pair, &[t20, t40], &store);
         let tupled = store.substitute(typed.decls[&pair].ty, &mut subst);
         let shared = NameTable::new(&hir);

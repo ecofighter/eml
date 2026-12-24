@@ -85,9 +85,6 @@ ROWS=$(
 <eml_core_ir::translate::FnLowering>::tuple_value E0013
 <eml_core_ir::translate::FnLowering>::update_value E0013
 <eml_core_ir::translate::FnLowering>::var_scope E0013
-<eml_core_ir::translate::names::Hasher>::children open
-<eml_core_ir::translate::names::Hasher>::hash open
-<eml_core_ir::translate::names::Hasher>::row open
 <eml_core_ir::translate::program::ProgramBuilder>::repr const:MAX_STRUCT_DEPTH
 <eml_core_ir::translate::program::ProgramBuilder>::struct_repr const:MAX_STRUCT_DEPTH
 <eml_hir::hir::Body>::collect_bindings E0013

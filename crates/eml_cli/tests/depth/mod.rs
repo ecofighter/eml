@@ -261,9 +261,7 @@ flat_forms! {
     pair_chain_err => Case { expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::pair_chain_err) },
     instance_chain_err => Case { small: HALF, expected: Outcome::Diagnostics(&["E2006"]), ..Case::flat(flat::instance_chain_err) },
     ident_chain_lambda_err => Case { small: HALF, expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::ident_chain_lambda_err) },
-    // instanceの名前のハッシュ(`translate::names::Hasher`)は型の深さまで再帰する。この形の`pick`のinstanceの型は鎖と
-    // 同じ深さなので、守りの大きさは512 KiBのスレッドで通る4,096にする(releaseの8,192であふれる)
-    two_chains_call => Case { small: 512, guard_size: 4_096, ..Case::flat(flat::two_chains_call) },
+    two_chains_call => Case { small: 512, ..Case::flat(flat::two_chains_call) },
     two_chains_call_err => Case { small: 1_024, row: Some("cat_two_chains_call_err"), expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::two_chains_call_err) },
     mixed_sharing => Case { small: HALF, row: Some("cat_mixed_sharing"), ..Case::flat(flat::mixed_sharing) },
     mixed_sharing_err => Case { expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::mixed_sharing_err) },
@@ -280,6 +278,18 @@ flat_forms! {
     absorb_chain => Case { small: 1_024, row: Some("cat_absorb_chain"), expected: Outcome::Diagnostics(&["E1001"]), ..Case::flat(flat::absorb_chain) },
     deep_label_calls => Case { small: 1_024, row: Some("cat_deep_label_calls"), ..Case::flat(flat::deep_label_calls) },
     nested_label_lambdas => Case { small: 1_024, row: Some("cat_nested_label_lambdas"), ..Case::flat(flat::nested_label_lambdas) },
+    instance_chain => Case { small: 1_024, row: Some("cat_instance_chain"), ..Case::flat(flat::instance_chain) },
+    ident_chain_lambda => Case { small: 2_048, ..Case::flat(flat::ident_chain_lambda) },
+    bind_shared => Case { small: 1_024, row: Some("cat_bind_shared"), ..Case::flat(flat::bind_shared) },
+    bind_shared_wide => Case { small: 1_024, row: Some("cat_bind_shared_wide"), ..Case::flat(flat::bind_shared_wide) },
+    wide_open_reads => Case { small: HALF, row: Some("cat_wide_open_reads"), ..Case::flat(flat::wide_open_reads) },
+    wide_open_reads_err => Case { small: HALF, expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::wide_open_reads_err) },
+    instance_name_deep => Case { small: HALF, row: Some("cat_instance_name"), ..Case::flat(flat::instance_name_deep) },
+    ident_chain => Case { small: 2_048, row: Some("cat_ident_chain"), ..Case::flat(flat::ident_chain) },
+    ident_chain_generic => Case { small: 2_048, ..Case::flat(flat::ident_chain_generic) },
+    // 守りの大きさの`apply`の引数は`MAX_LIST`を超える。`MAX_PARAMS`より多い引数の`apply`を読み込むのは
+    // `lir_limit::curry_over_the_parameter_bound`である
+    curry => Case { small: 2_048, row: Some("cat_curry"), guard: Some((Outcome::Limit(Limit::Lir), Via::Session)), ..Case::flat(flat::curry) },
 }
 
 mod cap {
@@ -412,6 +422,23 @@ mod lir_limit {
         capture_params_at => (flat::capture_params, 7_999, Outcome::Trusted),
         #[ignore = "guard size runs in release"]
         capture_params_over => (flat::capture_params, 8_000, Outcome::Limit(Limit::Lir)),
+    }
+
+    /// `apply`の引数が`MAX_PARAMS`より多くても、ネイティブのコードを読み込める。数がちょうどの道の署名はx64の`tail`の
+    /// 引数の上限を超えるので、下ろしはその道を作らない(docs/spec/native.mdの「関数の値」)。
+    #[test]
+    #[ignore = "guard size runs in release"]
+    fn curry_over_the_parameter_bound() {
+        let case = Case {
+            via: Via::Load,
+            ..Case::flat(flat::curry)
+        };
+        run(
+            "depth::lir_limit::curry_over_the_parameter_bound",
+            &case,
+            16_384,
+            FLAT_STACK,
+        );
     }
 }
 

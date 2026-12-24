@@ -10,7 +10,8 @@ catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup
   cat_unused_namesakes cat_local_fns cat_tuple_wide cat_wide_fn_reads cat_wide_tuple_binds cat_infinite_far
   cat_tuple_projections cat_open_label_calls cat_open_label_lambdas cat_handlers_shared_state cat_handlers_unlock_chain
   cat_pair_chain cat_mixed_sharing cat_ident_chain_err cat_box_chain_lambda cat_deep_label_calls cat_nested_label_lambdas
-  cat_two_chains_call_err cat_clash_chain cat_absorb_chain cat_escape_many cat_escape_siblings)
+  cat_two_chains_call_err cat_clash_chain cat_absorb_chain cat_escape_many cat_escape_siblings cat_instance_chain
+  cat_bind_shared cat_bind_shared_wide cat_wide_open_reads cat_instance_name cat_ident_chain cat_curry)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -90,7 +91,8 @@ match_or)
     print "\npick : C -> Int\npick c =\n  match c with"; for (i = 0; i < n; i++) printf "    | K%d | K%d -> %d\n", 2 * i, 2 * i + 1, i
     print "\nmain : Unit -> <IO> Unit\nmain () = println (show (pick K3))"
   }' ;;
-curry)
+curry | cat_curry)
+  # `cat_curry`は深さのコーパスの`curry`と同じ
   awk -v n="$n" 'BEGIN {
     printf "ident : a -> a\nident x = x\n\nrun : Unit -> Int\nrun () =\n  "; for (i = 0; i < n; i++) printf "ident "; print "5"
     print "\nmain : Unit -> <IO> Unit\nmain () = println (show (run ()))"
@@ -411,6 +413,53 @@ cat_deep_label_calls | cat_nested_label_lambdas)
       else printf "    let l%d = fn u ->\n      let _ = put v%d\n      f%d ()\n", k, k + 1, k
     }
     print "    0\n  0\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_instance_chain)
+  # `Box`の`let`の列の最後の値で、`instance D a => D (Box a)`を深さNで使う。深さのコーパスの`instance_chain`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "class D a where\n  d : a -> Int\n\ndata Box a =\n  | Box a\n\ninstance D Int where\n  d x = 0\n\ninstance D a => D (Box a) where\n  d (Box x) = d x\n\nmain : Unit -> <IO> Unit\nmain () =\n  let v0 = 0"
+    for (k = 1; k <= n; k++) printf "  let v%d = Box v%d\n", k, k - 1
+    printf "  println (show (d v%d))\n", n
+  }' ;;
+cat_bind_shared | cat_bind_shared_wide)
+  # N個の空のリストのそれぞれの要素を、ラムダの引数の上のN段の`Box`の鎖の型に降りる順で束ねる。深さのコーパスの
+  # `bind_shared`と`bind_shared_wide`と同じ
+  awk -v n="$n" -v row="$row" 'BEGIN {
+    if (row == "cat_bind_shared") { params = "y"; bottom = "y" }
+    else { params = "y1 y2 y3 y4 y5 y6"; bottom = "(y1, y2, y3, y4, y5, y6)" }
+    print "data Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () ="
+    printf "  let h = fn %s ->\n", params
+    for (k = 1; k <= n; k++) printf "    let u%d = Nil\n", k
+    printf "    let t0 = Box %s\n", bottom
+    for (k = 1; k <= n; k++) printf "    let t%d = Box t%d\n", k, k - 1
+    for (k = n; k >= 1; k--) printf "    let s%d = same u%d (t%d :: Nil)\n", k, k, n
+    print "    0\n  println \"ok\""
+  }' ;;
+cat_wide_open_reads)
+  # N個の引数のラムダの中で、引数のタプルを2N回読む。深さのコーパスの`wide_open_reads`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "main : Unit -> <IO> Unit\nmain () ="
+    printf "  let g = fn"; for (i = 0; i < n; i++) printf " x%d", i; print " ->"
+    printf "    let t = ("; for (i = 0; i < n; i++) printf "%sx%d", (i ? ", " : ""), i; print ")"
+    for (i = 0; i < 2 * n; i++) print "    let _ = t"
+    print "    0\n  println \"ok\""
+  }' ;;
+cat_instance_name)
+  # 深さNで各段が下の段を2回使う型の値を`ident`に渡す。instanceの名前は型のハッシュで作る。深さのコーパスの
+  # `instance_name_deep`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "ident : a -> a\nident x = x\n\nrun : Unit -> Int\nrun () =\n  let p0 = 1"
+    for (k = 1; k <= n; k++) printf "  let p%d = (p%d, p%d)\n", k, k - 1, k - 1
+    printf "  let q = ident p%d\n  0\n\n", n
+    print "main : Unit -> <IO> Unit\nmain () = println (show (run ()))"
+  }' ;;
+cat_ident_chain)
+  # `run`の中の`let f{k} = f{k-1} ident`の列と、最後の`f{N} 5`。深さのコーパスの`ident_chain`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "ident : a -> a\nident x = x\n\nrun : Unit -> Int\nrun () =\n  let f0 = ident"
+    for (k = 1; k <= n; k++) printf "  let f%d = f%d ident\n", k, k - 1
+    printf "  f%d 5\n\n", n
+    print "main : Unit -> <IO> Unit\nmain () = println (show (run ()))"
   }' ;;
 cat_tuple_wide)
   # LIRまで残るN要素のタプル。深さのコーパスの`tuple_wide_limit`と同じ
