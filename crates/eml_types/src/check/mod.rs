@@ -767,13 +767,6 @@ pub(crate) fn export_body(
         };
         body_types.updates.insert(expr, update);
     }
-    for (expr, discarded) in typing.discarded.iter() {
-        let discarded = discarded
-            .iter()
-            .map(|&(field, ty)| (field, exporter.export(ty)))
-            .collect();
-        body_types.discarded.insert(expr, discarded);
-    }
     for (var, &ty) in typing.vars.iter() {
         let var_type = VarType {
             ty: exporter.export(ty),

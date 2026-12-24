@@ -1,14 +1,14 @@
 //! 構築子、欄、`switch`、箱、文字列の定数、`release`、token、reuse、構造体の箱 (docs/spec/native.md の「データ」、
 //! docs/spec/native.md の「値と定数」)。
-//! 欄の位置は`LayoutCtor::shape()`から取り、`mem`の関数で読み書きする。
+//! 欄の位置は下ろすプログラムごとに作った形の表 (`Callees::shape`) から取り、`mem`の関数で読み書きする。
 use cranelift_codegen::ir::{
     Block, BlockArg, InstBuilder, TrapCode, Type, Value, condcodes::IntCC, types,
 };
 use cranelift_frontend::Switch;
 use cranelift_module::Module;
 use eml_lir::{
-    At, Atom, BlockId, Case, CasePattern, Ctor, LayoutCtor, LirFn, Mark, Repr, Reuse, Shape,
-    TermKind, VarId,
+    At, Atom, BlockId, Case, CasePattern, Ctor, Fields, LayoutCtor, LirFn, Mark, Repr, Reuse,
+    Shape, TermKind, VarId,
 };
 use eml_runtime::worker::{
     COUNT_BOXES, COUNT_REUSES, COUNT_UNBOXES, DATA_RELEASE, DATA_STRUCT_UNBOX, DATA_SWITCH,
@@ -78,7 +78,7 @@ impl<M: Module> FnLower<'_, '_, M> {
     /// tokenなら`reuse`のない`con`と同じに確保し、どの欄も書く (docs/spec/native.md の「データ」)。
     pub(super) fn con(&mut self, var: VarId, ctor: Ctor, args: &[Atom], reuse: Option<&Reuse>) {
         let layout_ctor = self.layout_ctor(ctor);
-        let shape = layout_ctor.shape();
+        let shape = self.callees.shape(ctor);
         let reprs = layout_ctor.fields.clone();
         let values: Vec<Value> = args
             .iter()
@@ -94,7 +94,7 @@ impl<M: Module> FnLower<'_, '_, M> {
         ]
         .map(|n| self.b.ins().iconst(types::I64, n));
         let Some(reuse) = reuse else {
-            let w = self.alloc_con(&head, &shape, &values);
+            let w = self.alloc_con(&head, shape, &values);
             self.bind(var, w);
             return;
         };
@@ -105,7 +105,7 @@ impl<M: Module> FnLower<'_, '_, M> {
         let w = self.b.append_block_param(done, types::I64);
         self.b.ins().brif(tok, reused, &[], fresh, &[]);
         self.b.switch_to_block(fresh);
-        let new = self.alloc_con(&head, &shape, &values);
+        let new = self.alloc_con(&head, shape, &values);
         self.b.ins().jump(done, &[BlockArg::Value(new)]);
         self.b.switch_to_block(reused);
         self.count(COUNT_REUSES);
@@ -199,7 +199,7 @@ impl<M: Module> FnLower<'_, '_, M> {
             layout_ctor.fields.len(),
             "a release names as many fields as its constructor has"
         );
-        let shape = layout_ctor.shape();
+        let shape = self.callees.shape(ctor);
         // 走査する欄ごとの、受け取る変数 (`None`は残さない子)、位置、Reprである。走査する欄の位置は0から順に並ぶので、
         // この並びの添字は走査する語の番号である
         let children: Vec<(Option<VarId>, u32, Repr)> = fields
@@ -290,7 +290,7 @@ impl<M: Module> FnLower<'_, '_, M> {
     pub(super) fn unbox_struct(&mut self, value: VarId, ctor: Ctor, fields: &[Option<VarId>]) {
         let w = self.var(value);
         let layout_ctor = self.layout_ctor(ctor);
-        let shape = layout_ctor.shape();
+        let shape = self.callees.shape(ctor);
         let leaves: Vec<(VarId, u32, bool)> = fields
             .iter()
             .zip(&shape.positions)
@@ -349,9 +349,19 @@ impl<M: Module> FnLower<'_, '_, M> {
         }
     }
 
-    /// `ctor`の物体`value`の欄を`fields`に束縛する。欄は物体から借りるので、数は変えない。
-    fn bind_fields(&mut self, value: VarId, ctor: Ctor, fields: &[VarId], what: i64) {
-        let shape = self.layout_ctor(ctor).shape();
+    /// `ctor`の物体`value`の欄を`fields`に束縛する。`fields`は場所と変数の組で、位置の表を場所で引く。欄は物体から
+    /// 借りるので、数は変えない。場所の範囲はverifierが確かめる。verifierを通さない`Trusted::unverified`のプログラム
+    /// では範囲を超えうるので、その欄は読まず、値の形の食い違いは検査モードの監査が報告する。わざと入れた違反は、
+    /// 操作が頼る前にエンジンが報告すればよい (docs/spec/lir.mdの「エンジンの約束」のP6、docs/spec/native.mdの
+    /// 「検査モード」)。
+    fn bind_fields(
+        &mut self,
+        value: VarId,
+        ctor: Ctor,
+        fields: impl Iterator<Item = (usize, VarId)>,
+        what: i64,
+    ) {
+        let shape = self.callees.shape(ctor);
         let w = self.var(value);
         self.audit(
             w,
@@ -361,7 +371,10 @@ impl<M: Module> FnLower<'_, '_, M> {
                 what,
             },
         );
-        for (&field, &position) in fields.iter().zip(&shape.positions) {
+        for (slot, field) in fields {
+            let Some(&position) = shape.positions.get(slot) else {
+                continue;
+            };
             let ty = clif(kind(self.function.repr(field)));
             let loaded = self.load(w, shape.scanned, position, ty);
             self.bind(field, loaded);
@@ -369,8 +382,8 @@ impl<M: Module> FnLower<'_, '_, M> {
     }
 
     /// `unpack value ctor(fields)`。
-    pub(super) fn unpack(&mut self, value: VarId, ctor: Ctor, fields: &[VarId]) {
-        self.bind_fields(value, ctor, fields, DATA_UNPACK);
+    pub(super) fn unpack(&mut self, value: VarId, ctor: Ctor, fields: &Fields) {
+        self.bind_fields(value, ctor, fields.bound(), DATA_UNPACK);
     }
 
     /// ブロック`block`が欄のあるcaseの行き先なら、その欄を読む。
@@ -378,7 +391,8 @@ impl<M: Module> FnLower<'_, '_, M> {
         if let Some(case) = self.cases[block.0 as usize] {
             // ブロックの最初の文より前に出すので、builderの位置はまだ前に下ろした終端のものである
             self.at(case.at, || Role::Code);
-            self.bind_fields(case.scrutinee, case.ctor, case.fields, DATA_SWITCH);
+            let fields = case.fields.iter().copied().enumerate();
+            self.bind_fields(case.scrutinee, case.ctor, fields, DATA_SWITCH);
         }
     }
 

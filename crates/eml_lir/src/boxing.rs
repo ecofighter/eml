@@ -603,8 +603,8 @@ impl Converter<'_> {
                 mut fields,
             } => {
                 let mut after = Vec::new();
-                for (index, field) in fields.iter_mut().enumerate() {
-                    let declared = self.field_repr(self.function.repr(value), ctor, index);
+                for (slot, field) in fields.bound_mut() {
+                    let declared = self.field_repr(self.function.repr(value), ctor, slot);
                     *field = self.rebind(*field, declared, &mut after);
                 }
                 out.push(Stmt::new(

@@ -1004,13 +1004,7 @@ impl<'a> Checker<'a> {
                 self.cx.check_unpack(*value, *ctor, fields)?;
                 self.read(owned, *value, "unpacked")?;
                 self.known.insert(*value, *ctor);
-                self.bind_fields(
-                    owned,
-                    *value,
-                    *ctor,
-                    fields.iter().copied().enumerate(),
-                    self.cx.at,
-                )
+                self.bind_fields(owned, *value, *ctor, fields.bound(), self.cx.at)
             }
             StmtKind::UnboxStruct {
                 value,

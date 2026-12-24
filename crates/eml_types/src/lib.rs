@@ -260,10 +260,6 @@ pub struct BodyTypes {
     pub fields: ArenaMap<ExprId, FieldTarget>,
     /// 更新 (`ExprKind::Update`) が作り直すコンストラクタとフィールド (docs/spec/types.md の「フィールドの解決」)。
     pub updates: ArenaMap<ExprId, Update>,
-    /// コンストラクタの射影と更新が捨てるフィールドの番号と型。射影は取り出さない残りのフィールド、更新は上書きされる
-    /// 古いフィールドである。線形性の検査は、これらを`_`で受けた値と同じに扱う。タプルの射影は入れない。捨てる要素は
-    /// 値の式の型(`exprs`)の要素で、射影ごとに要素の列を持つとn要素のタプルのn個の射影の手間がnの2乗になるからである。
-    pub discarded: ArenaMap<ExprId, Vec<(u32, TypeId)>>,
     /// 本体が動く row (関数の型の、引数の数番目の矢印の row) の分類。引数のない値は `Never` である。
     pub body_yield: RowYield,
     /// 宣言の型の最初の矢印の row の分類。関数型でなければ `Never` である。エントリを `()` で呼ぶ関数 `entry$` の印に

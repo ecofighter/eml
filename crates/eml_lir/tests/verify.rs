@@ -579,6 +579,41 @@ fn an_unpack_without_fields_is_rejected() {
     );
 }
 
+/// 場所の形の`unpack`の場所は、コンストラクタのフィールドの数と構造体の形のフィールドの数より小さく、束縛する
+/// 変数のReprはその場所のReprに合う。コード生成はその場所の語を読むので、どのビルドでも確かめる
+/// (docs/spec/lir.mdの「構造の規則」)。
+#[test]
+fn an_unpack_slot_is_in_range_and_has_the_repr_of_its_field() {
+    let text = |head: &str, value: &str, stmt: &str| {
+        format!("{head}entry f\nfn f(p.0: {value}) -> int {{\n  {stmt}\n  return 0\n}}\n")
+    };
+    let unpack = |head: &str, value: &str, stmt: &str| layout_error(&text(head, value, stmt));
+    // 構造体の値は開く前の段にだけある
+    let unpack_struct = |head: &str, value: &str, stmt: &str| {
+        check_scopes(&text(head, value, stmt)).expect_err(stmt)
+    };
+    assert_eq!(
+        unpack(PAIR_INT, "obj", "unpack p.0 Pair #0[2](a.1: tobj)"),
+        "an unpack of `p.0` as `Pair` #0 binds slot 2, but the constructor has 2 fields"
+    );
+    assert_eq!(
+        unpack(PAIR_INT, "obj", "unpack p.0 Pair #0[1](a.1: tobj)"),
+        "field 1 of `Pair` #0 is `a.1` (tobj), but the layout has int"
+    );
+    assert_eq!(
+        unpack_struct(PAIR_INT, "Pair{tobj}", "unpack p.0 Pair #0[1](a.1: int)"),
+        "an unpack of `p.0` as `Pair` #0 binds slot 1, but the struct has 1 fields in `f`"
+    );
+    assert_eq!(
+        unpack_struct(
+            PAIR_INT,
+            "Pair{tobj, int}",
+            "unpack p.0 Pair #0[0](a.1: int)"
+        ),
+        "field 0 of `Pair` #0 is `a.1` (int), but the struct has tobj in `f`"
+    );
+}
+
 #[test]
 fn a_returned_variable_has_the_repr_of_the_function() {
     let text = "entry f\nfn f(s.0: obj) -> int {\n  return s.0\n}\n";

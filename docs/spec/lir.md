@@ -12,7 +12,7 @@ EPの後のCore IRから写すLIRと、その実行の意味を定める。LIR�
 
 | 種類 | 命令 |
 |---|---|
-| 文 | `let x = 右辺`、`let (x1, .., xn) = <呼び出し>`、`unpack v L #t(f1, .., fn)`、`let (y1, .., yn) = unbox w L`、`dup x`、`decref x`、`release x L #t(p1, .., pn)` |
+| 文 | `let x = 右辺`、`let (x1, .., xn) = <呼び出し>`、`unpack v L #t(f1, .., fn)`、`unpack v L #t[k](f)`、`let (y1, .., yn) = unbox w L`、`dup x`、`decref x`、`release x L #t(p1, .., pn)` |
 | 右辺 | 呼び出し (`call`、`apply`、`clause`、`par`)、`closure`、`con`、`const`、`extern`、`prim`、`evidence`、`drop`、`box`、`unbox` |
 | 終端 | `return a`、`return (a1, .., an)`、`tail <呼び出し>`、`jump bN(a1, .., an)`、`switch a L { #0 -> bN, #1(y1, .., yn) -> bN, _ -> bN }`、`switch a { 1 -> bN, _ -> bN }` |
 | RC (RC の対象の変数のみ) | `dup x`、`decref x`、`release x L #t(p1, .., pn)`、`release unboxed x L #t(p1, .., pn)` |
@@ -44,6 +44,7 @@ EPの後のCore IRから写すLIRと、その実行の意味を定める。LIR�
 - `jump bN(a1, .., an)` は並列な代入である。実引数をすべて読んでから、行き先の引数に書き、行き先の先頭へ進む
 - `switch` は scrutinee、case の並び、省略できる `default` を持つ。case と `default` を合わせて、行き先を1つ以上持つ。case は、タグ (`#N`)、`Int`、`String` (文字列定数の番号) のどれかで比べ、1つの `switch` の case は同じ種類にする。リテラルの `switch` はつねに `default` を持つ。`#N(x, ..)` の case だけがフィールドを束縛し、リテラルの case はフィールドを持たない。同じ case を2回書かない。合う case がなければ `default` に進む
 - `unpack v L #t(f1, .., fn)` は、コンストラクタが1つで、そのコンストラクタがフィールドを持つ配置の値を分解する。行き先が「ブロックの残り」である1つの case の `switch` と同じ意味である
+- `unpack v L #t[k](f)`は、場所`k`のフィールドだけを`f`に束縛する。ほかのフィールドは変数を持たないので、どの命令もそれを`dup`、消費、手放すことはない。その参照は値の中に残り、値を手放すときに一緒に手放す(`release`の`_`か、解放の処理)。意味は、`f`の場所の外のフィールドを使わない`unpack v L #t(f1, .., fn)`と同じである。構造体の値では、ほかのフィールドの葉は値自身の変数のままである(下の「開く」)。translateは射影にこの形を使い、決定木、更新、derive、handlerは全体の形を使う([Core IR](core-ir.md)の「変換の規則」)
 - `switch` と `unpack` は、タグとフィールドを読むだけである。参照の数を変えず、scrutinee を消費しない。scrutinee の所有は、どの行き先でも、`unpack` の後でも、`switch` と `unpack` の前と変わらない。フィールドのある case、フィールドのない `#N` の case、`default`、文字列の `switch` のどれも同じである。`int` と `enum` のリテラルの `switch` は、何も所有していない
 - `Case` のフィールドと `unpack` のフィールドは、同じ「フィールドの束縛」の規則に従う。Repr が `obj` か `tobj` のフィールドは、束縛したときには借りた値である。自分の参照を持たず、上の持ち主が参照を持っている間だけ使える (下の「verifier」)。ほかの Repr のフィールドは、ただの値である
 - `release x L #t(p1, .., pn)` は、分解した値 x を手放す。`unpack` と同じく、フィールドの位置ごとに、参照を引き継ぐ変数か `_` を書く
@@ -84,13 +85,13 @@ EPの後のCore IRから写すLIRと、その実行の意味を定める。LIR�
 - R8: 配置を指す命令は、その配置と合う (下の「データの配置」)
   - 命令が指す配置は表にあり、タグはその配置のコンストラクタの数より小さい
   - `switch` が配置を持つのは、タグの case を持つときだけである
-  - `con` の引数の数と、case、`unpack`、`release` のフィールドの数は、コンストラクタのフィールドの数と同じである (`release` は LIR だけにある)
+  - `con`の引数の数と、case、場所を書かない`unpack`、`release`のフィールドの数は、コンストラクタのフィールドの数と同じである(`release`はLIRだけにある)。場所を書く`unpack`の場所は、コンストラクタのフィールドの数より小さく、値が構造体なら形のフィールドの数よりも小さい。この規則はどのビルドでも`Trusted::new`が確かめる。コード生成がその場所の語を読むためである(下の「エンジンの約束」)
   - タグの `switch` の scrutinee は変数で、その Repr は配置の Repr と同じである。構造体の変数はタグの `switch` の scrutinee にならない。構造体は `unpack` で分ける。`default` のないタグの `switch` は、すべてのコンストラクタを case に持つ
   - リテラルの `switch` の scrutinee は、`Int` のリテラルなら `int` に、`String` のリテラルなら `obj` に収まる
   - `unpack` と構造体の `unbox` の配置は、コンストラクタが1つである。`unpack` の値が `obj` なら、配置の Repr は `obj` である
   - `con` で束縛する変数の Repr は、配置の Repr と同じであるか、形の配置がその配置である構造体である
   - 構造体を束縛する `con` の引数と構造体の `unpack` のフィールドは、宣言したフィールドの Repr でなく形のフィールドの Repr と比べる正確な位置である。印だけが違う形の値も収まる (下の「構造体の形」)
-  - 宣言した Repr が `tobj` でないフィールドでは、`con` の引数と、case と `unpack` のフィールドの Repr が、その Repr と同じである。定数の引数は、正確な位置の当てはめでその Repr に収まる
+  - 宣言したReprが`tobj`でないフィールドでは、`con`の引数と、caseと`unpack`のフィールドのReprが、そのReprと同じである。定数の引数は、正確な位置の当てはめでそのReprに収まる。場所を書く`unpack`では、この項と下の2つの項を、束縛するフィールドとその場所の宣言にだけ当てる
   - [LIR だけ、境界] 宣言した Repr が `tobj` のフィールドでは、`con` の引数と、case と `unpack` のフィールドの Repr が `tobj` と互換である。定数の引数は、互換の位置の当てはめで `tobj` に収まる
   - R8は、それぞれの命令を、その命令が指す配置と比べるだけである。値がどの配置で作られたかは追わない。それを保証するのはtranslateの型である。そのため、配置の違う値を読むIRもR8を通りうる。タグかフィールドの数が違えば、検査モードのコードが内部の誤りとして止める。形が同じなら気付かない。`tobj`に入ったヒープの物体を`unbox`するIRもR8を通り、検査モードのコードがヒープの誤り (`WrongKind`) で止める ([ネイティブの実行系](native.md)の「検査モード」)
 
@@ -429,7 +430,7 @@ origin   := "@" [str ":" nat ":" nat] ["s" nat]
 - 構造体のreprの入れ子は16段(`MAX_STRUCT_DEPTH`)までである。17段目は読みの誤りである(`a struct repr nests more than 16 deep`)
 - 値は、変数、整数、浮動小数、`()`、タグ`#N`、関数の値(`&`に関数の名前を続ける。`&main$lambda0`、`&"f@[Int]"`)で書く
 - 命令は配置を名前で指す。エントリのモジュールの型は修飾せず(`Option`)、ほかのモジュールの型は修飾する(`core.Prelude.Bool`)。表にない名前(``unknown layout `Optoin` ``)と、配置を書くべき所に名前も`#N`もない形(``expected a layout, found `(` ``)は、読みの誤りである。配置を書かない形`con #1(x.1)`は、`#1`を表にない配置と読んだ後、``expected a tag `#N`, found `(` ``で誤りになる
-- 文は`let x.N: r = <右辺>`、`unpack v.N L #t(f.N: r, ..)`、`dup v.N`、`decref v.N`、`release`、`drop_token r.N`である。`unpack`は、フィールドがなくても括弧を書く(`unpack p.0 Box #0()`)。verifierのテストで、フィールドのない`unpack`を書くためである。複数の値の`let`は`let (a.1: float, b.2: float) = call f(x.0)`、構造体の`unbox`は`let (x.4: float, _) = unbox w.3 Vec3`、その箱の`release`は`release unboxed w.3 Vec3 #0(..)`と書く(上の「開く」)
+- 文は`let x.N: r = <右辺>`、`unpack v.N L #t(f.N: r, ..)`、`unpack v.N L #t[k](f.N: r)`、`dup v.N`、`decref v.N`、`release`、`drop_token r.N`である。`unpack`は、フィールドがなくても括弧を書く(`unpack p.0 Box #0()`)。verifierのテストで、フィールドのない`unpack`を書くためである。場所を書く形は、タグの後の`[k]`に場所を`nat`で書き、括弧に束縛を1つだけ書く(`unpack t.0 (,,) #0[2](f.1: obj)`)。場所が数でない形(``line 3: expected a field slot, found `]` ``)、`u32`に収まらない形(``expected a field slot, found `4294967296` ``)、先頭に0のある形(``expected a field slot, found `01` ``)、束縛が1つでない形(``line 3: expected `)`, found `,` ``、``line 3: expected a name, found `)` ``)は、読みの誤りである。複数の値の`let`は`let (a.1: float, b.2: float) = call f(x.0)`、構造体の`unbox`は`let (x.4: float, _) = unbox w.3 Vec3`、その箱の`release`は`release unboxed w.3 Vec3 #0(..)`と書く(上の「開く」)
 - `release`は`release p.0 (,) #0(a.1, _)`と書く。`unpack`と同じくタグとフィールドごとの項目を書き、項目は参照を引き継ぐ変数(reprを付けない)か`_`である。すべて`_`の`release`(`release p.0 Box #0()`を含む)と、変数でも`_`でもない項目は読みの誤りである
 - reuseのtoken(reprが`token`)は、tokenを定義する`release`(`let r.4: token = release x.0 P #0(a.1, b.2)`)、tokenを受ける`con`(`let d.3: obj = con P #0(=a.1, b.2) reuse r.4`。`=`を付けた引数は書かない印で、末尾に`in place`を付けるとヘッダを書かない)、使わなかったtokenを手放す`drop_token r.4`の3つの形で書く(下の「reuse」)
 - 右辺は、`call f(..)`、`apply c(..)`、`yields apply c(..)`、`clause E.op(..)`、`par L #t(a, b)`、`closure f(..)`、`con L #t(..)`、`const ".."`、`extern X.y(..)`、`extern submit X.y(..)`、`extern take X.y(..)`、`prim name[..](..)`、`evidence E(..) [..]`、`drop a`、`box a`、`unbox a`のどれかである
@@ -704,7 +705,7 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
 
 - 葉の変数の名前は元の変数の名前に葉の番号を付けた名前である。テキストの形では変数の番号も後ろに付くので、`d.3` の葉は `d.0.12`、`d.1.13` のように並ぶ。Repr は形の葉のもの、印は形の葉の印と変数の印の小さいほう (`Mark::meet`) にする。`optimize` の複製が開いた引数の印を小さくすることがあるためである ([Core IR](core-ir.md) の「`con` の値の形についての特殊化」)。`unit` の葉は変数を作らず、使う所を `()` にする
 - 関数の引数、ブロックの引数、`jump` の実引数、直接の呼び出しの引数、`closure` の引数を、葉の並びに開く。`apply` の引数は box の挿入が `tobj` にしてあるので、開かない
-- 構造体を束縛する `con` は消し、束縛した変数の葉を `con` の引数に置き換える。引数が定数なら、その葉は定数になる。構造体の `unpack` も消し、フィールドの変数を値の葉に置き換える。葉が定数になったことで定数で分ける `switch` ができれば、その行き先への `jump` にし、届かなくなったブロックを落とす
+- 構造体を束縛する`con`は消し、束縛した変数の葉を`con`の引数に置き換える。引数が定数なら、その葉は定数になる。構造体の`unpack`も消し、フィールドの変数を値の葉に置き換える。場所を書く`unpack`では、束縛するフィールドだけを置き換える。フィールドの場所から葉の始まりを引く表は、構造体の形ごとにパスの中で1回だけ作る。n個のフィールドの値へのn個の射影を、nの2乗の手間にしないためである。葉が定数になったことで定数で分ける`switch`ができれば、その行き先への`jump`にし、届かなくなったブロックを落とす
 - `box s` は、配置の宣言したフィールドの Repr に合わせて葉を変換した `con L #0(..)` にする。`tobj` のフィールドならスカラーの葉を `box` し、入れ子の構造体のフィールドは再帰で箱にする。葉が、下の `unbox` が箱のフィールドから取り出した値なら、`box` せずにそのフィールドの語を渡す (葉の単位の覗き穴)。同じ関数の中で組の要素を入れ替えて箱に戻す形で、要素ごとに `Float` の箱を作らないためである
 - `unbox w` は、構造体の `unbox` (`let (x.0, ..) = unbox w L`) にする。箱の `tobj` のフィールドからスカラーの葉や入れ子の構造体を得るときは、続けて `unbox` を置く。使わない葉は `_` にして読まない。フィールドから葉を取り出す `unbox` と入れ子の構造体の `unbox` は、使われなければこのパスが消す。最も外の構造体の `unbox` は、葉がどれも使われなくても残し、縮約に任せる (下の「縮約」)
 - 直接の呼び出しの結果が構造体なら、複数の値の `let` で葉を束縛する。結果が1つの語の構造体なら、1つの値の `let` にする。`return` は、複数の値の `return` にする。関数の結果 `rets` は葉の並びになる
@@ -997,7 +998,7 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
   - 表にない配置: ``a con refers to the unknown layout #3`` (`a switch`、`an unpack`、`a release` も同じ形)
   - `switch` の配置の有無: `a switch with tag cases has no layout`、``a switch without tag cases has the layout `core.Prelude.Bool` ``
   - タグの範囲: ``a con names #2, but `core.Prelude.Bool` has 2 constructors`` (`a case`、`an unpack`、`a release` も同じ形)
-  - フィールドの数: ``a con of `Option` #1 has 2 fields, but the constructor has 1``、``a case of `Option` #1 has 0 fields, but the constructor has 1``、``an unpack of `p.0` as `Pair` #0 has 1 fields, but the constructor has 2``、``a release of `d.0` as `Option` #1 has 2 fields, but the constructor has 1``
+  - フィールドの数: ``a con of `Option` #1 has 2 fields, but the constructor has 1``、``a case of `Option` #1 has 0 fields, but the constructor has 1``、``an unpack of `p.0` as `Pair` #0 has 1 fields, but the constructor has 2``、``an unpack of `p.0` as `Pair` #0 binds slot 2, but the constructor has 2 fields``、``an unpack of `p.0` as `Pair` #0 binds slot 1, but the struct has 1 fields``、``a release of `d.0` as `Option` #1 has 2 fields, but the constructor has 1``
   - タグの `switch` の scrutinee: `` `c.1` (int) is switched on as `core.Prelude.Bool`, which is enum ``、``a switch on `Option` has the constant #1 as its scrutinee``
   - 網羅: ``a switch on `Option` has no default and no case for #0``
   - リテラルの `switch` の scrutinee: `` `s.0` (obj) is switched on Int literals ``、`` `n.0` (int) is switched on String literals ``、``() is switched on Int literals``

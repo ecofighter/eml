@@ -58,6 +58,7 @@ fn owner(p.0: tobj, v.1: Vec3{float, float, float}, w.2: tobj) -> tobj {
   drop_token r.5
   let (x.8: float, _) = unbox v.1 Vec3
   release unboxed v.1 Vec3 #0(x.8, _)
+  unpack p.0 (,) #0[1](c.9: tobj lin)
   return d.6
 }
 fn two(d.0: float) -> (float, tobj lin) {

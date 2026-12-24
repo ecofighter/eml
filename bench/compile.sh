@@ -62,6 +62,7 @@ rows=(
   "cat_wide_fn_reads 16384 32768 65536"
   "cat_wide_tuple_binds 4096 8192 16384"
   "cat_infinite_far 16384 32768 65536 diagnostics"
+  "cat_tuple_projections 2048 4096 8192 recorded=275"
 )
 # カタログの行の最大の大きさの、最大のRSSの上限 (KiB)。記録の行は持たない
 declare -A rss_cap=([cat_data_chain]=591872 [cat_fuse_chain]=116736 [cat_fuse_backref]=140288 [cat_call_chain]=287744 [cat_dup_chain]=149504 [cat_kind_desc]=598016 [cat_var_fns]=244736 [cat_class_methods]=574464 [cat_superclass_chain]=359424 [cat_guarded_arms]=359424 [cat_calls_in_lambda]=572416 [cat_let_calls]=391168

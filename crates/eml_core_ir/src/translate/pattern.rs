@@ -1618,7 +1618,7 @@ impl<'a> FnLowering<'a> {
                         self.builder.emit(StmtKind::Unpack {
                             value,
                             ctor,
-                            fields,
+                            fields: eml_lir::Fields::every(fields),
                         });
                         work.push(Emission::Along {
                             target: None,

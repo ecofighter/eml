@@ -4,8 +4,8 @@
 
 use eml_extern::{CFunction, CHandleType, ExternRef, FunctionRow};
 use eml_lir::{
-    At, Atom, BlockId, Case, Ctor, EffectInfo, FnIdx, Layout, LayoutCtor, LayoutId, Mark, MaskItem,
-    Prim, Repr, Scope, Source, Structs, VarId, VarInfo,
+    At, Atom, BlockId, Case, Ctor, EffectInfo, Fields, FnIdx, Layout, LayoutCtor, LayoutId, Mark,
+    MaskItem, Prim, Repr, Scope, Source, Structs, VarId, VarInfo,
 };
 
 mod builder;
@@ -279,7 +279,7 @@ impl Block {
                     fields,
                 } => {
                     f(value);
-                    fields.iter_mut().for_each(&mut f);
+                    fields.vars_mut().iter_mut().for_each(&mut f);
                 }
             }
         }
@@ -326,7 +326,7 @@ pub enum StmtKind {
     Unpack {
         value: VarId,
         ctor: Ctor,
-        fields: Vec<VarId>,
+        fields: Fields,
     },
 }
 
@@ -339,7 +339,7 @@ impl StmtKind {
                 value: _,
                 ctor: _,
                 fields,
-            } => fields,
+            } => fields.vars(),
         }
     }
 

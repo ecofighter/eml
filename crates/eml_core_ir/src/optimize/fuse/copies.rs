@@ -65,8 +65,8 @@ pub(super) fn con_params(function: &CoreFn, own: FnIdx, callees: &[Callee]) -> C
             } = &stmt.kind
                 && let Some(at) = position(*value)
             {
-                for (index, &field) in fields.iter().enumerate() {
-                    opened.insert(field, (at, ctor.tag, index));
+                for (slot, field) in fields.bound() {
+                    opened.insert(field, (at, ctor.tag, slot));
                 }
             }
         }

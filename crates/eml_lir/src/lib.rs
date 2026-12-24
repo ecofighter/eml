@@ -315,7 +315,7 @@ pub enum StmtKind {
     Unpack {
         value: VarId,
         ctor: Ctor,
-        fields: Vec<VarId>,
+        fields: Fields,
     },
     /// 構造体の箱 `value` のフィールドを読み、`fields` に束縛する。`None` は読まないフィールドである。フィールドは
     /// `unpack` のフィールドと同じく値から借りる。開くパスが構造体の `unbox` から作り、開いた後の段だけに現れる。
@@ -357,7 +357,7 @@ impl StmtKind {
                 value: _,
                 ctor: _,
                 fields,
-            } => (fields, &[]),
+            } => (fields.vars(), &[]),
             StmtKind::UnboxStruct {
                 value: _,
                 ctor: _,
@@ -901,6 +901,70 @@ pub struct MaskItem {
 pub struct Ctor {
     pub layout: LayoutId,
     pub tag: u32,
+}
+
+/// `unpack`が束縛するフィールド。すべてのフィールドを順に束縛するか、1つの場所だけを束縛する。場所の形では、ほかの
+/// フィールドに変数がない (docs/spec/lir.mdの「ブロックの列」)。中身を隠すのは、場所に依る所が`vars`の添字を場所と
+/// 取り違えないように、`vars`か`bound`を選ばせるためである。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Fields(FieldsKind);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum FieldsKind {
+    Every(Vec<VarId>),
+    At { slot: u32, var: VarId },
+}
+
+impl Fields {
+    pub fn every(vars: Vec<VarId>) -> Fields {
+        Fields(FieldsKind::Every(vars))
+    }
+
+    /// 場所を確かめない。範囲の外の場所は`check_unpack`が拒む (docs/spec/lir.mdの「構造の規則」)。
+    pub fn at(slot: u32, var: VarId) -> Fields {
+        Fields(FieldsKind::At { slot, var })
+    }
+
+    /// 束縛する変数。場所に依らない所(定義、置き換え、生存、番号の付け直し)が使う。
+    pub fn vars(&self) -> &[VarId] {
+        match &self.0 {
+            FieldsKind::Every(vars) => vars,
+            FieldsKind::At { var, .. } => std::slice::from_ref(var),
+        }
+    }
+
+    pub fn vars_mut(&mut self) -> &mut [VarId] {
+        match &mut self.0 {
+            FieldsKind::Every(vars) => vars,
+            FieldsKind::At { var, .. } => std::slice::from_mut(var),
+        }
+    }
+
+    /// 場所の形の場所。すべてを束縛する形では`None`である。
+    pub fn slot(&self) -> Option<u32> {
+        match self.0 {
+            FieldsKind::Every(_) => None,
+            FieldsKind::At { slot, .. } => Some(slot),
+        }
+    }
+
+    /// 束縛するフィールドごとの、場所と変数の組。
+    pub fn bound(&self) -> impl Iterator<Item = (usize, VarId)> + '_ {
+        let start = self.slot().map_or(0, |slot| slot as usize);
+        self.vars()
+            .iter()
+            .enumerate()
+            .map(move |(i, &var)| (start + i, var))
+    }
+
+    /// `bound`と同じ組で、変数を書き換えられる。
+    pub fn bound_mut(&mut self) -> impl Iterator<Item = (usize, &mut VarId)> + '_ {
+        let start = self.slot().map_or(0, |slot| slot as usize);
+        self.vars_mut()
+            .iter_mut()
+            .enumerate()
+            .map(move |(i, var)| (start + i, var))
+    }
 }
 
 /// data の型1つか、タプルの要素の数1つの配置 (docs/spec/lir.md の「データの配置」)。

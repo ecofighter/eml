@@ -372,11 +372,17 @@ impl Maps {
                 value,
                 ctor,
                 fields: bound,
-            } => StmtKind::Unpack {
-                value: var(*value),
-                ctor: self.ctor(*ctor),
-                fields: vars(bound),
-            },
+            } => {
+                let mut fields = bound.clone();
+                for field in fields.vars_mut() {
+                    *field = var(*field);
+                }
+                StmtKind::Unpack {
+                    value: var(*value),
+                    ctor: self.ctor(*ctor),
+                    fields,
+                }
+            }
             StmtKind::UnboxStruct {
                 value,
                 ctor,
@@ -467,6 +473,7 @@ fn main() -> unit {
   let p.0: obj = con (,) #0(1, 2)
   let q.1: int = call helper(3, p.0)
   let c.2: obj = closure helper(q.1)
+  unpack p.0 (,) #0[1](y.3: tobj)
   return ()
 }
 ";

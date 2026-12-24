@@ -391,13 +391,10 @@ impl Fields<'_> {
                 ctor,
                 fields,
             } => {
-                self.bind(
-                    &state.owned,
-                    *value,
-                    *ctor,
-                    fields.iter().copied().enumerate(),
-                );
-                self.lend(state, fields.iter().copied(), |var| live.contains(&var));
+                self.bind(&state.owned, *value, *ctor, fields.bound());
+                self.lend(state, fields.vars().iter().copied(), |var| {
+                    live.contains(&var)
+                });
             }
             // 構造体の `unbox` の葉は、`unpack` のフィールドと同じく箱から借りる
             // (docs/spec/lir.md の「Perceus」)

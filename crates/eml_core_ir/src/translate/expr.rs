@@ -15,7 +15,7 @@ use crate::builder::FnBuilder;
 use crate::{Call, Rhs, StmtKind, TermKind};
 use eml_diagnostics::TextRange;
 use eml_lir::origins::SourceKind;
-use eml_lir::{Atom, Ctor, FnIdx, Mark, MaskItem, Prim, Repr, TUPLE, VarId, VarInfo};
+use eml_lir::{Atom, Ctor, Fields, FnIdx, Mark, MaskItem, Prim, Repr, TUPLE, VarId, VarInfo};
 
 use super::instances::wrapper_name;
 use super::pattern::{Known, destructures};
@@ -195,11 +195,16 @@ impl FnLowering<'_> {
         self.builder.emit(StmtKind::Unpack {
             value,
             ctor,
-            fields: fields.clone(),
+            fields: Fields::every(fields.clone()),
         });
-        // `unr` でない値から `unr` でないフィールドを1つも取り出さないと、Perceus はフィールドの消費でこの値を
-        // `release` で解かず、残る `decref` は V1 に反する。`Lin` と宣言した型のフィールドが `unr` だけの値である。
-        // 決定木の葉の `drop` と同じく、分解した直後に手放す (docs/spec/core-ir.md の「変換の規則」)
+        self.drop_unbound(value, &fields);
+        fields
+    }
+
+    /// `unr`でない値から、`unpack`が束縛したフィールドのうち`unr`でないものを1つも取り出さないと、Perceusは
+    /// フィールドの消費でこの値を`release`で解かず、残る`decref`はV1に反する。`Lin`と宣言した型のフィールドが
+    /// `unr`だけの値である。決定木の葉の`drop`と同じく、分解した直後に手放す (docs/spec/core-ir.mdの「変換の規則」)。
+    fn drop_unbound(&mut self, value: VarId, fields: &[VarId]) {
         let linear = |var: VarId| self.builder.mark(var) != Mark::Unr;
         if linear(value)
             && self.program.rc_target(self.builder.repr(value))
@@ -207,7 +212,6 @@ impl FnLowering<'_> {
         {
             self.bind("u", Repr::Unit, Mark::Unr, Rhs::Drop(Atom::Var(value)));
         }
-        fields
     }
 
     /// 式`id`が道なら、その道。持ち上げたローカル関数は使う所で閉包を作るので、道の根にならない
@@ -1144,40 +1148,25 @@ impl FnLowering<'_> {
                 index,
             ),
         };
-        let ty = self.ty(id);
-        let result = self.type_repr(ty);
-        let marks: Vec<Mark> = match self.ctx.types.fields[id] {
-            // 取り出さない残りの要素の型は、値の式の型(`BodyTypes::exprs`)の要素である。タプルの射影は
-            // `discarded`に入らない。狙いの印は、コンストラクタと同じく射影の式の型で読む
-            FieldTarget::Tuple { .. } => {
-                let TypeKind::Tuple(elements) = self.ctx.store.kind(self.ty(base)) else {
-                    unreachable!("a tuple projection reads a tuple")
-                };
-                (0..elements.len() as u32)
-                    .zip(elements)
-                    .map(|(field, &element)| {
-                        let element = if field == index { ty } else { element };
-                        mark(self.ctx.store, element, self.ctx.hir)
-                    })
-                    .collect()
-            }
-            // 取り出さない残りのフィールドの型は`discarded`にある。`discarded`が狙い以外のフィールドを
-            // すべて並べることに頼るので、埋まらない位置を`Unr`で済ませない
-            FieldTarget::Constructor { .. } => {
-                let rest = &self.ctx.types.discarded[id];
-                let mut marks = vec![None; rest.len() + 1];
-                marks[index as usize] = Some(mark(self.ctx.store, ty, self.ctx.hir));
-                for &(field, field_ty) in rest {
-                    marks[field as usize] = Some(mark(self.ctx.store, field_ty, self.ctx.hir));
-                }
-                marks
-                    .into_iter()
-                    .map(|mark| mark.expect("`discarded` lists every field but the target"))
-                    .collect()
-            }
+        // 読む場所だけを束縛する。ほかのフィールドは記録の「線形性の規則」により`Unr`で、変数を持たず、値とともに
+        // 手放される。型検査がその前提を持つので、ここでは型を読み直さない (docs/spec/core-ir.mdの「変換の規則」)
+        let Atom::Var(value) = value else {
+            unreachable!("a value with fields is a variable")
         };
-        let fields = self.unpack_fields(value, ctor, &[(index, result)], &marks);
-        Atom::Var(fields[index as usize])
+        let ty = self.ty(id);
+        let info = VarInfo::new(
+            "f",
+            self.type_repr(ty),
+            mark(self.ctx.store, ty, self.ctx.hir),
+        );
+        let field = self.builder.var(info);
+        self.builder.emit(StmtKind::Unpack {
+            value,
+            ctor,
+            fields: Fields::at(index, field),
+        });
+        self.drop_unbound(value, &[field]);
+        Atom::Var(field)
     }
 
     #[inline(never)]
@@ -1503,7 +1492,7 @@ impl FnLowering<'_> {
                     builder.emit(StmtKind::Unpack {
                         value: pair,
                         ctor: Ctor { layout, tag: TUPLE },
-                        fields: fields.clone(),
+                        fields: Fields::every(fields.clone()),
                     });
                     (Atom::Var(fields[0]), Atom::Var(fields[1]))
                 }

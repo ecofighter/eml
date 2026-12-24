@@ -74,7 +74,7 @@ fn roots(function: &LirFn) -> Vec<Option<Param>> {
             match &stmt.kind {
                 StmtKind::Unpack { value, fields, .. } => {
                     let root = roots[value.0 as usize];
-                    for field in fields {
+                    for field in fields.vars() {
                         roots[field.0 as usize] = root;
                     }
                 }

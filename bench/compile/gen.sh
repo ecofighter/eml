@@ -7,7 +7,8 @@ set -euo pipefail
 # 深さのコーパスの生成器と同じプログラムを書く行 (docs/implementation/testing.mdの「深さのコーパス」)
 catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup_chain cat_kind_desc cat_var_fns cat_class_methods
   cat_superclass_chain cat_guarded_arms cat_calls_in_lambda cat_let_calls cat_and_group cat_effect_ops cat_heap_sites
-  cat_unused_namesakes cat_local_fns cat_tuple_wide cat_wide_fn_reads cat_wide_tuple_binds cat_infinite_far)
+  cat_unused_namesakes cat_local_fns cat_tuple_wide cat_wide_fn_reads cat_wide_tuple_binds cat_infinite_far
+  cat_tuple_projections)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -244,6 +245,15 @@ cat_wide_tuple_binds)
     for (k = 0; k < n; k++) printf "  let u%d = Nil\n", k
     for (k = 0; k < n; k++) printf "  let s%d = same u%d (t :: Nil)\n", k, k
     print "  println \"ok\""
+  }' ;;
+cat_tuple_projections)
+  # N要素の整数のタプルの要素を、N個の射影で順に足す。深さのコーパスの`tuple_projections`と同じ
+  awk -v n="$n" 'BEGIN {
+    printf "main : Unit -> <IO, Panic> Unit\nmain () =\n  let t = ("
+    for (i = 0; i < n; i++) printf "%s%d", (i ? ", " : ""), i; print ")"
+    print "  let x0 = t.0"
+    for (k = 1; k < n; k++) printf "  let x%d = x%d + t.%d\n", k, k - 1, k
+    printf "  println (show x%d)\n", n - 1
   }' ;;
 cat_infinite_far)
   # `x`の上のN段の`Box`の鎖を`x`と単一化する。束ねは先送りになり、閉路のパスがE2005を報告する。深さのコーパスの

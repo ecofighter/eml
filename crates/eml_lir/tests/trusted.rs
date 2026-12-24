@@ -32,6 +32,30 @@ fn unwinds_of<'a>(trusted: &'a Trusted, name: &str) -> &'a Unwinds {
 
 /// `Trusted::new`はどのビルドでも確かめ、verifierが拒むものをその誤りで断り、verifierが受け入れるプログラムの表を
 /// 持つ。
+/// 継ぎ目から来たテキストの`unpack`の場所も、`Trusted::new`が断る。コード生成は場所の語を読むためである
+/// (docs/spec/lir.mdの「エンジンの約束」)。
+#[test]
+fn new_refuses_an_unpack_slot_out_of_range_or_of_another_repr() {
+    let refused = |stmt: &str| {
+        let text = format!(
+            "layout Pair {{ Pair(tobj, int) }}\nentry main\nfn main(p.0: obj) -> unit {{\n  {stmt}\n  return ()\n}}\n"
+        );
+        // SAFETY: プログラムは実行しない。テストは誤りだけを読む
+        let Err(Refusal::Invalid(error)) = (unsafe { Trusted::new(read(&text)) }) else {
+            panic!("the verifier accepts {stmt}");
+        };
+        error.to_string()
+    };
+    assert_eq!(
+        refused("unpack p.0 Pair #0[2](a.1: int)"),
+        "an unpack of `p.0` as `Pair` #0 binds slot 2, but the constructor has 2 fields in `main`"
+    );
+    assert_eq!(
+        refused("unpack p.0 Pair #0[1](a.1: obj)"),
+        "field 1 of `Pair` #0 is `a.1` (obj), but the layout has int in `main`"
+    );
+}
+
 #[test]
 fn new_refuses_what_the_verifier_refuses() {
     let refused = "\

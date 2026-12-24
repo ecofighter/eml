@@ -478,17 +478,6 @@ impl Collector<'_> {
                         (expr, update)
                     })
                     .collect(),
-                discarded: body
-                    .discarded
-                    .iter()
-                    .map(|(expr, discarded)| {
-                        let discarded = discarded
-                            .iter()
-                            .map(|&(field, ty)| (field, each(ty)))
-                            .collect();
-                        (expr, discarded)
-                    })
-                    .collect(),
                 body_yield: body.body_yield,
                 first_arrow_yield: body.first_arrow_yield,
                 lambda_yields: body.lambda_yields.clone(),
@@ -915,11 +904,6 @@ fn keeps_kind_vars(body: &BodyTypes, store: &TypeStore) -> bool {
                 .flat_map(|instantiation| &instantiation.args),
         )
         .chain(body.updates.values().flat_map(|update| &update.fields))
-        .chain(
-            body.discarded
-                .values()
-                .flat_map(|discarded| discarded.iter().map(|(_, ty)| ty)),
-        )
         .any(|&ty| store.contains_kind_vars(ty))
 }
 

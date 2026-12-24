@@ -32,6 +32,7 @@ pub fn flatten(program: &mut Program) {
                 .collect()
         })
         .collect();
+    let mut offsets = FxHashMap::default();
     for function in &mut program.functions {
         Flattener::new(
             function,
@@ -40,6 +41,7 @@ pub fn flatten(program: &mut Program) {
             &program.effects,
             &program.c_functions,
             &signatures,
+            &mut offsets,
         )
         .run();
     }
@@ -52,6 +54,9 @@ struct Flattener<'a> {
     effects: &'a [EffectInfo],
     c_functions: &'a [CFunction],
     signatures: &'a [Vec<Repr>],
+    /// 構造体の形ごとの、フィールドの最初の葉の位置。場所の形の`unpack`は1つのフィールドだけを束縛するので、
+    /// その位置をフィールドの数に依らずに引くために、パスの中で形ごとに1回だけ作る。
+    offsets: &'a mut FxHashMap<StructId, Vec<usize>>,
     /// 開く前の `ret`。
     ret: Repr,
     /// 構造体の変数の葉。`unit` の位置も `()` として持ち、形の葉 (`Structs::leaves`) と同じ並びにする。
@@ -78,6 +83,7 @@ impl<'a> Flattener<'a> {
         effects: &'a [EffectInfo],
         c_functions: &'a [CFunction],
         signatures: &'a [Vec<Repr>],
+        offsets: &'a mut FxHashMap<StructId, Vec<usize>>,
     ) -> Self {
         let ret = function.rets[0].0;
         Flattener {
@@ -87,6 +93,7 @@ impl<'a> Flattener<'a> {
             effects,
             c_functions,
             signatures,
+            offsets,
             ret,
             leaves: FxHashMap::default(),
             subst: FxHashMap::default(),
@@ -260,19 +267,49 @@ impl<'a> Flattener<'a> {
                     return;
                 };
                 // フィールドの変数を値の葉に置き換え、命令は消す
-                let leaves = self.leaves_of(Atom::Var(value)).to_vec();
-                let mut offset = 0;
-                for (&field, &(repr, _)) in fields.iter().zip(&self.structs.shape(id).fields) {
-                    match repr {
-                        Repr::Struct(inner) => {
-                            let count = self.structs.leaves(inner).len();
-                            self.leaves
-                                .insert(field, leaves[offset..offset + count].to_vec());
-                            offset += count;
+                let structs = self.structs;
+                let shape = structs.shape(id);
+                self.offsets.entry(id).or_insert_with(|| {
+                    let mut next = 0;
+                    shape
+                        .fields
+                        .iter()
+                        .map(|&(repr, _)| {
+                            let offset = next;
+                            next += match repr {
+                                Repr::Struct(inner) => structs.leaves(inner).len(),
+                                _ => 1,
+                            };
+                            offset
+                        })
+                        .collect()
+                });
+                let offsets = &self.offsets[&id];
+                let leaves = self.leaves_of(Atom::Var(value));
+                let taken: Vec<(VarId, Option<Vec<Atom>>, Atom)> = fields
+                    .bound()
+                    .map(|(slot, field)| {
+                        let offset = offsets[slot];
+                        match shape.fields[slot].0 {
+                            Repr::Struct(inner) => {
+                                let count = structs.leaves(inner).len();
+                                (
+                                    field,
+                                    Some(leaves[offset..offset + count].to_vec()),
+                                    Atom::Unit,
+                                )
+                            }
+                            _ => (field, None, leaves[offset]),
                         }
-                        _ => {
-                            self.subst.insert(field, leaves[offset]);
-                            offset += 1;
+                    })
+                    .collect();
+                for (field, nested, leaf) in taken {
+                    match nested {
+                        Some(nested) => {
+                            self.leaves.insert(field, nested);
+                        }
+                        None => {
+                            self.subst.insert(field, leaf);
                         }
                     }
                 }

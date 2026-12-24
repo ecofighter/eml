@@ -326,11 +326,17 @@ impl<'a> Renamer<'a> {
                 value,
                 ctor,
                 fields,
-            } => StmtKind::Unpack {
-                value: self.var(*value),
-                ctor: *ctor,
-                fields: fields.iter().map(|&field| self.define(field)).collect(),
-            },
+            } => {
+                let mut fields = fields.clone();
+                for field in fields.vars_mut() {
+                    *field = self.define(*field);
+                }
+                StmtKind::Unpack {
+                    value: self.var(*value),
+                    ctor: *ctor,
+                    fields,
+                }
+            }
         };
         Stmt::new(self.at(stmt.at), kind)
     }

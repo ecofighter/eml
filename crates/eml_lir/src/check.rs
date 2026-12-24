@@ -10,8 +10,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::syntax::{REPRS, layout_text, operation_text, prim_text, repr_text};
 use crate::{
-    Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, FnIdx, Immediates, Layout, LayoutCtor,
-    LayoutId, Mark, OpRet, Prim, Repr, StructId, StructShape, Structs, VarId, VarInfo, VerifyError,
+    Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, Fields, FnIdx, Immediates, Layout,
+    LayoutCtor, LayoutId, Mark, OpRet, Prim, Repr, StructId, StructShape, Structs, VarId, VarInfo,
+    VerifyError,
 };
 
 /// 一様な位置の始まりは、関数の引数の数を超えない (docs/spec/lir.md の「関数の ABI」)。
@@ -994,9 +995,11 @@ impl<'a> Context<'a> {
         Ok(())
     }
 
-    /// `unpack` の値は、配置の Repr が `obj` でコンストラクタが1つの値か、構造体である。配置のフィールドは R8 で、
-    /// 構造体のフィールドは形と比べる (docs/spec/lir.md の「構造の規則」の R7 と R8)。
-    pub fn check_unpack(&self, value: VarId, ctor: Ctor, fields: &[VarId]) -> Result<(), String> {
+    /// `unpack`の値は、配置のReprが`obj`でコンストラクタが1つの値か、構造体である。配置のフィールドはR8で、
+    /// 構造体のフィールドは形と比べる (docs/spec/lir.mdの「構造の規則」のR7とR8)。場所の形は、場所が
+    /// コンストラクタと構造体の形のフィールドの数より小さい。コード生成はその場所の語を読むので、継ぎ目から来た
+    /// テキストにも当てるために、どのビルドでも確かめる (docs/spec/lir.mdの「エンジンの約束」)。
+    pub fn check_unpack(&self, value: VarId, ctor: Ctor, fields: &Fields) -> Result<(), String> {
         let repr = self.repr(value);
         let shape = match repr {
             Repr::Obj => None,
@@ -1046,13 +1049,32 @@ impl<'a> Context<'a> {
                 ctor.tag
             )
         };
-        field_count(subject(), fields.len(), constructor)?;
-        match shape {
-            Some(shape) => {
-                struct_field_count(subject(), fields.len(), shape)?;
-                self.struct_fields(layout, ctor.tag, shape, fields)
+        match fields.slot() {
+            None => {
+                field_count(subject(), fields.vars().len(), constructor)?;
+                if let Some(shape) = shape {
+                    struct_field_count(subject(), fields.vars().len(), shape)?;
+                }
             }
-            None => self.field_reprs(layout, ctor.tag, constructor, fields),
+            Some(slot) => {
+                let bound = |count: usize, what: &str| {
+                    if (slot as usize) < count {
+                        return Ok(());
+                    }
+                    Err(format!(
+                        "{} binds slot {slot}, but the {what} has {count} fields",
+                        subject()
+                    ))
+                };
+                bound(constructor.fields.len(), "constructor")?;
+                if let Some(shape) = shape {
+                    bound(shape.fields.len(), "struct")?;
+                }
+            }
+        }
+        match shape {
+            Some(shape) => self.struct_fields(layout, ctor.tag, shape, fields.bound()),
+            None => self.field_reprs(layout, ctor.tag, constructor, fields.bound()),
         }
     }
 
@@ -1062,9 +1084,10 @@ impl<'a> Context<'a> {
         layout: &Layout,
         tag: u32,
         shape: &StructShape,
-        fields: &[VarId],
+        fields: impl Iterator<Item = (usize, VarId)>,
     ) -> Result<(), String> {
-        for (slot, (&field, &(declared, _))) in fields.iter().zip(&shape.fields).enumerate() {
+        for (slot, field) in fields {
+            let (declared, _) = shape.fields[slot];
             let repr = self.repr(field);
             if !self.tables.structs.same(repr, declared) {
                 return Err(format!(
@@ -1099,9 +1122,10 @@ impl<'a> Context<'a> {
         layout: &Layout,
         tag: u32,
         constructor: &LayoutCtor,
-        fields: &[VarId],
+        fields: impl Iterator<Item = (usize, VarId)>,
     ) -> Result<(), String> {
-        for (slot, (&field, &declared)) in fields.iter().zip(&constructor.fields).enumerate() {
+        for (slot, field) in fields {
+            let declared = constructor.fields[slot];
             let repr = self.repr(field);
             let fits = if declared == Repr::TObj {
                 !self.boundaries || repr.compatible(declared)
@@ -1187,7 +1211,12 @@ impl<'a> Context<'a> {
                 case.fields.len(),
                 constructor,
             )?;
-            self.field_reprs(layout, tag, constructor, &case.fields)?;
+            self.field_reprs(
+                layout,
+                tag,
+                constructor,
+                case.fields.iter().copied().enumerate(),
+            )?;
         }
         // 網羅は `default` のないときだけ見る。通る IR ではそのとき case がコンストラクタの数だけあるので、表の大きさは
         // case の数を超えない

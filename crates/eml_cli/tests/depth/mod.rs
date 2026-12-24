@@ -240,10 +240,10 @@ flat_forms! {
     // 守りの大きさは、その出力が時間の検査とメモリに収まる大きさにする
     wide_tuple_binds => Case { small: 1_024, guard_size: 8_192, row: Some("cat_wide_tuple_binds"), ..Case::flat(flat::wide_tuple_binds) },
     wide_tuple_binds_err => Case { small: 1_024, guard_size: 8_192, expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::wide_tuple_binds_err) },
-    // Core IRの射影の`unpack`はタプルのすべての要素を束ねるので、変換はnの2乗で伸びる。2つの形の大きさは、それが
-    // 時間の検査とメモリに収まる大きさにする
-    tuple_projections => Case { small: 256, guard_size: 4_096, ..Case::flat(flat::tuple_projections) },
-    tuple_projections_fn => Case { small: 256, guard_size: 4_096, ..Case::flat(flat::tuple_projections_fn) },
+    // タプルの幅は`MAX_LIST`(32,768)までで、それより広いタプルはLIRの上限で断る。射影の文はどれもタプルの配置の
+    // 名前(n − 1個の`,`)を書くので、段ごとのdumpはnの2乗のバイトになる。そのため守りの大きさは131,072でなく16,384にする
+    tuple_projections => Case { small: 2_048, guard_size: 16_384, row: Some("cat_tuple_projections"), ..Case::flat(flat::tuple_projections) },
+    tuple_projections_fn => Case { small: 1_024, guard_size: 16_384, ..Case::flat(flat::tuple_projections_fn) },
 }
 
 mod cap {

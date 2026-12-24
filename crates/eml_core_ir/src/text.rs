@@ -122,10 +122,10 @@ impl<'p> Printer<'p> {
                     ctor,
                     fields,
                 } => format!(
-                    "unpack {} {}({})",
+                    "unpack {} {}{}",
                     w.var(vars, *value),
                     w.ctor(*ctor),
-                    w.binders(vars, fields)
+                    w.unpack_fields(vars, fields)
                 ),
             };
             writeln!(out, "  {text}{}", w.origin(stmt.at)).unwrap();

@@ -19,8 +19,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::{Call, CoreFn, Rhs, StmtKind, TermKind};
 use eml_lir::origins::{At, SourceId};
 use eml_lir::{
-    Atom, Case, CasePattern, Ctor, ENTRY_PREFIX, EffectInfo, FnIdx, Layout, LayoutCtor, LayoutId,
-    Loc, Mark, OpRet, OperationInfo, Prim, Repr, Source, StructShape, Structs, TUPLE, VarInfo,
+    Atom, Case, CasePattern, Ctor, ENTRY_PREFIX, EffectInfo, Fields, FnIdx, Layout, LayoutCtor,
+    LayoutId, Loc, Mark, OpRet, OperationInfo, Prim, Repr, Source, StructShape, Structs, TUPLE,
+    VarInfo,
 };
 
 use crate::builder::FnBuilder;
@@ -807,7 +808,7 @@ impl ProgramBuilder {
         builder.emit(StmtKind::Unpack {
             value: pair,
             ctor: Ctor { layout, tag: TUPLE },
-            fields: vec![wake, op],
+            fields: Fields::every(vec![wake, op]),
         });
         if let Some(previous) = previous {
             builder.set_at(previous);
@@ -1016,7 +1017,7 @@ impl ProgramBuilder {
                 layout: self.tuple_layout(2),
                 tag: TUPLE,
             },
-            fields: vec![text, budget],
+            fields: Fields::every(vec![text, budget]),
         });
         Atom::Var(text)
     }

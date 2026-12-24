@@ -767,7 +767,7 @@ fn visit_stmt(kind: &mut StmtKind, v: &mut impl Visit) {
         } => {
             v.var(value);
             visit_ctor(ctor, v);
-            for field in fields {
+            for field in fields.vars_mut() {
                 v.binder(field);
             }
         }

@@ -137,12 +137,12 @@ main () = drop (f (S { items = [], log = [], name = \"x\", n = 0, a = 0, b = 0, 
     insta::assert_snapshot!(function(&core_text_with_origins(text), "f"), @r#"
     fn f(s.0: obj, x.1: int) -> obj {
       scope s0: function "f" @"test.em":4:3..6:31
-      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int) @"test.em":5:13
-      let t.9: int = extern "core.Prelude.Num Int.+"(f.5, 1) @"test.em":5:17
-      unpack s.0 S #0(f.10: tobj, f.11: tobj, f.12: obj, f.13: int, f.14: int, f.15: int, f.16: int) @"test.em":5:3
-      let d.17: tobj = con core.Prelude.List #1(x.1, f.10) @"test.em":6:17
-      let d.18: obj = con S #0(d.17, f.11, f.12, t.9, f.14, f.15, f.16) @"test.em":5:3
-      return d.18 @"test.em":5:3
+      unpack s.0 S #0[3](f.2: int) @"test.em":5:13
+      let t.3: int = extern "core.Prelude.Num Int.+"(f.2, 1) @"test.em":5:17
+      unpack s.0 S #0(f.4: tobj, f.5: tobj, f.6: obj, f.7: int, f.8: int, f.9: int, f.10: int) @"test.em":5:3
+      let d.11: tobj = con core.Prelude.List #1(x.1, f.4) @"test.em":6:17
+      let d.12: obj = con S #0(d.11, f.5, f.6, t.3, f.8, f.9, f.10) @"test.em":5:3
+      return d.12 @"test.em":5:3
     }
     "#);
 }

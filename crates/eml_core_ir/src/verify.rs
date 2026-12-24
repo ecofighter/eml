@@ -277,7 +277,7 @@ impl<'a> Checker<'a> {
             } => {
                 self.cx.check_unpack(*value, *ctor, fields)?;
                 self.cx.visible(*value)?;
-                self.define_all(fields, self.cx.at)
+                self.define_all(fields.vars(), self.cx.at)
             }
         }
     }

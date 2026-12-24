@@ -2852,14 +2852,40 @@ fn a_projection_unpacks_and_returns_the_field() {
     let ir = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&ir, "f"), @"
     fn f(p.0: P{obj, int}) -> int {
-      unpack p.0 P #0(f.1: obj, f.2: int)
-      return f.2
+      unpack p.0 P #0[1](f.1: int)
+      return f.1
     }
     ");
     insta::assert_snapshot!(function(&ir, "g"), @"
     fn g(t.0: (,){int, obj}) -> obj {
-      unpack t.0 (,) #0(f.1: int, f.2: obj)
-      return f.2
+      unpack t.0 (,) #0[1](f.1: obj)
+      return f.1
+    }
+    ");
+}
+
+#[test]
+fn a_projection_binds_only_the_field_it_reads() {
+    // 射影の`unpack`は読む場所だけを束縛する。ほかのフィールドは変数を持たないので、n個のフィールドの値のn個の射影が
+    // nの2乗の変数を作らない。フィールドが1つのコンストラクタも同じ形で書く (docs/spec/core-ir.mdの「変換の規則」)
+    let text = "data P = | P { a : Int, b : String, c : Int }\ndata One = | One { v : String }\n\nf : (String, String, String) -> String\nf t = t.2\n\ng : P -> String\ng p = p.b\n\nh : One -> String\nh o = o.v\n\nmain : Unit -> <IO> Unit\nmain () =\n  println (f (\"x\", \"y\", \"z\"))\n  println (g (P { a = 1, b = \"q\", c = 2 }))\n  println (h (One { v = \"o\" }))";
+    let ir = core_text(text, Pass::Translate);
+    insta::assert_snapshot!(function(&ir, "f"), @"
+    fn f(t.0: (,,){obj, obj, obj}) -> obj {
+      unpack t.0 (,,) #0[2](f.1: obj)
+      return f.1
+    }
+    ");
+    insta::assert_snapshot!(function(&ir, "g"), @"
+    fn g(p.0: P{int, obj, int}) -> obj {
+      unpack p.0 P #0[1](f.1: obj)
+      return f.1
+    }
+    ");
+    insta::assert_snapshot!(function(&ir, "h"), @"
+    fn h(o.0: One{obj}) -> obj {
+      unpack o.0 One #0[0](f.1: obj)
+      return f.1
     }
     ");
 }
@@ -2871,7 +2897,7 @@ fn a_projection_of_a_type_variable_field_is_unboxed() {
     );
     insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Boxing), "f"), @r#"
     fn f(b.0: Box{int}) -> int {
-      unpack b.0 Box #0(f.1: int)
+      unpack b.0 Box #0[0](f.1: int)
       let t.2: int = extern "core.Prelude.Num Int.+"(f.1, 1)
       return t.2
     }
@@ -2922,13 +2948,13 @@ fn an_update_splits_before_the_first_expression_reading_an_overwritten_counted_f
     );
     insta::assert_snapshot!(function(&core_text(&text, Pass::Translate), "f"), @r#"
     fn f(s.0: obj, x.1: int) -> obj {
-      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
-      let t.9: int = extern "core.Prelude.Num Int.+"(f.5, 1)
-      unpack s.0 S #0(f.10: tobj, f.11: tobj, f.12: obj, f.13: int, f.14: int, f.15: int, f.16: int)
-      let d.17: tobj = con core.Prelude.List #1(x.1, f.10)
-      let d.18: tobj = con core.Prelude.List #1(f.13, f.11)
-      let d.19: obj = con S #0(d.17, d.18, f.12, t.9, f.14, f.15, f.16)
-      return d.19
+      unpack s.0 S #0[3](f.2: int)
+      let t.3: int = extern "core.Prelude.Num Int.+"(f.2, 1)
+      unpack s.0 S #0(f.4: tobj, f.5: tobj, f.6: obj, f.7: int, f.8: int, f.9: int, f.10: int)
+      let d.11: tobj = con core.Prelude.List #1(x.1, f.4)
+      let d.12: tobj = con core.Prelude.List #1(f.7, f.5)
+      let d.13: obj = con S #0(d.11, d.12, f.6, t.3, f.8, f.9, f.10)
+      return d.13
     }
     "#);
 }
@@ -2968,12 +2994,12 @@ fn a_nested_update_of_a_path_splits_both_boxes() {
       return d.18
     }
     fn first(pair.0: (,){obj, int}) -> obj {
-      unpack pair.0 (,) #0(f.1: obj, f.2: int)
-      unpack f.1 Scope #0(f.3: tobj, f.4: tobj, f.5: int, f.6: int, f.7: int, f.8: int, f.9: int)
-      unpack pair.0 (,) #0(f.10: obj, f.11: int)
-      let d.12: tobj = con core.Prelude.List #1(f.11, f.3)
-      let d.13: obj = con Scope #0(d.12, f.4, f.5, f.6, f.7, f.8, f.9)
-      return d.13
+      unpack pair.0 (,) #0[0](f.1: obj)
+      unpack f.1 Scope #0(f.2: tobj, f.3: tobj, f.4: int, f.5: int, f.6: int, f.7: int, f.8: int)
+      unpack pair.0 (,) #0[1](f.9: int)
+      let d.10: tobj = con core.Prelude.List #1(f.9, f.2)
+      let d.11: obj = con Scope #0(d.10, f.3, f.4, f.5, f.6, f.7, f.8)
+      return d.11
     }
     ");
 }
@@ -2991,34 +3017,34 @@ fn an_update_without_a_read_of_an_overwritten_counted_field_of_a_path_is_not_spl
             .concat(),
         @r#"
     fn only_int(s.0: obj) -> obj {
-      unpack s.0 S #0(f.1: tobj, f.2: tobj, f.3: obj, f.4: int, f.5: int, f.6: int, f.7: int)
-      let t.8: int = extern "core.Prelude.Num Int.+"(f.4, 1)
-      unpack s.0 S #0(f.9: tobj, f.10: tobj, f.11: obj, f.12: int, f.13: int, f.14: int, f.15: int)
-      let d.16: obj = con S #0(#0, f.10, f.11, t.8, f.13, f.14, f.15)
-      return d.16
+      unpack s.0 S #0[3](f.1: int)
+      let t.2: int = extern "core.Prelude.Num Int.+"(f.1, 1)
+      unpack s.0 S #0(f.3: tobj, f.4: tobj, f.5: obj, f.6: int, f.7: int, f.8: int, f.9: int)
+      let d.10: obj = con S #0(#0, f.4, f.5, t.2, f.7, f.8, f.9)
+      return d.10
     }
     fn only_kept(s.0: obj) -> obj {
-      unpack s.0 S #0(f.1: tobj, f.2: tobj, f.3: obj, f.4: int, f.5: int, f.6: int, f.7: int)
-      unpack s.0 S #0(f.8: tobj, f.9: tobj, f.10: obj, f.11: int, f.12: int, f.13: int, f.14: int)
-      let d.15: obj = con S #0(f.8, f.1, f.10, f.11, f.12, f.13, f.14)
-      return d.15
+      unpack s.0 S #0[0](f.1: tobj)
+      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
+      let d.9: obj = con S #0(f.2, f.1, f.4, f.5, f.6, f.7, f.8)
+      return d.9
     }
     fn called(s.0: obj, x.1: int) -> obj {
       let t.2: obj = call pass(s.0)
-      unpack s.0 S #0(f.3: tobj, f.4: tobj, f.5: obj, f.6: int, f.7: int, f.8: int, f.9: int)
-      let d.10: tobj = con core.Prelude.List #1(x.1, f.3)
-      unpack t.2 S #0(f.11: tobj, f.12: tobj, f.13: obj, f.14: int, f.15: int, f.16: int, f.17: int)
-      let d.18: obj = con S #0(d.10, f.12, f.13, f.14, f.15, f.16, f.17)
-      return d.18
+      unpack s.0 S #0[0](f.3: tobj)
+      let d.4: tobj = con core.Prelude.List #1(x.1, f.3)
+      unpack t.2 S #0(f.5: tobj, f.6: tobj, f.7: obj, f.8: int, f.9: int, f.10: int, f.11: int)
+      let d.12: obj = con S #0(d.4, f.6, f.7, f.8, f.9, f.10, f.11)
+      return d.12
     }
     internal yields uniform from 1 fn f$var0(x.0: int, p.1: unit) -> obj {
       let t.2: obj = perform var$0$v.get(())
       let t.3: obj = perform var$0$v.get(())
-      unpack t.3 S #0(f.4: tobj, f.5: tobj, f.6: obj, f.7: int, f.8: int, f.9: int, f.10: int)
-      let d.11: tobj = con core.Prelude.List #1(x.0, f.4)
-      unpack t.2 S #0(f.12: tobj, f.13: tobj, f.14: obj, f.15: int, f.16: int, f.17: int, f.18: int)
-      let d.19: obj = con S #0(d.11, f.13, f.14, f.15, f.16, f.17, f.18)
-      return d.19
+      unpack t.3 S #0[0](f.4: tobj)
+      let d.5: tobj = con core.Prelude.List #1(x.0, f.4)
+      unpack t.2 S #0(f.6: tobj, f.7: tobj, f.8: obj, f.9: int, f.10: int, f.11: int, f.12: int)
+      let d.13: obj = con S #0(d.5, f.7, f.8, f.9, f.10, f.11, f.12)
+      return d.13
     }
     "#
     );
@@ -3030,11 +3056,11 @@ fn an_update_of_a_struct_value_is_not_split() {
     let text = "data T = | T { items : List Int, a : Int, b : Int, c : Int }\n\nf : T -> Int -> T\nf t x = { t | items = x :: t.items }\n\nmain : Unit -> <IO, Panic> Unit\nmain () = drop (f (T { items = [], a = 0, b = 0, c = 0 }) 1)";
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
     fn f(t.0: T{tobj, int, int, int}, x.1: int) -> T{tobj, int, int, int} {
-      unpack t.0 T #0(f.2: tobj, f.3: int, f.4: int, f.5: int)
-      let d.6: tobj = con core.Prelude.List #1(x.1, f.2)
-      unpack t.0 T #0(f.7: tobj, f.8: int, f.9: int, f.10: int)
-      let d.11: T{tobj, int, int, int} = con T #0(d.6, f.8, f.9, f.10)
-      return d.11
+      unpack t.0 T #0[0](f.2: tobj)
+      let d.3: tobj = con core.Prelude.List #1(x.1, f.2)
+      unpack t.0 T #0(f.4: tobj, f.5: int, f.6: int, f.7: int)
+      let d.8: T{tobj, int, int, int} = con T #0(d.3, f.5, f.6, f.7)
+      return d.8
     }
     ");
 }
@@ -3104,9 +3130,9 @@ fn reads_in_lifted_bodies_neither_split_nor_are_replaced() {
       return d.12
     }
     internal uniform from 1 fn beside$lambda0(s.0: obj, y.1: int) -> tobj {
-      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
-      let d.9: tobj = con core.Prelude.List #1(y.1, f.3)
-      return d.9
+      unpack s.0 S #0[1](f.2: tobj)
+      let d.3: tobj = con core.Prelude.List #1(y.1, f.2)
+      return d.3
     }
     fn init(s.0: obj, x.1: int) -> obj {
       unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
@@ -3149,9 +3175,9 @@ fn reads_in_lifted_bodies_neither_split_nor_are_replaced() {
       return d.11
     }
     internal uniform from 2 fn ret$handle0$return(s.0: obj, x.1: int, v.2: tobj, p.3: unit) -> tobj {
-      unpack s.0 S #0(f.4: tobj, f.5: tobj, f.6: obj, f.7: int, f.8: int, f.9: int, f.10: int)
-      let d.11: tobj = con core.Prelude.List #1(x.1, f.4)
-      return d.11
+      unpack s.0 S #0[0](f.4: tobj)
+      let d.5: tobj = con core.Prelude.List #1(x.1, f.4)
+      return d.5
     }
     fn b_local(s.0: obj, x.1: int) -> obj {
       unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
@@ -3161,9 +3187,9 @@ fn reads_in_lifted_bodies_neither_split_nor_are_replaced() {
       return d.11
     }
     fn b_local$let$go(s.0: obj, y.1: int) -> tobj {
-      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
-      let d.9: tobj = con core.Prelude.List #1(y.1, f.3)
-      return d.9
+      unpack s.0 S #0[1](f.2: tobj)
+      let d.3: tobj = con core.Prelude.List #1(y.1, f.2)
+      return d.3
     }
     fn b_body(s.0: obj, x.1: int) -> obj {
       unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
@@ -3174,9 +3200,9 @@ fn reads_in_lifted_bodies_neither_split_nor_are_replaced() {
       return d.12
     }
     internal yields uniform from 2 fn b_body$handle0(s.0: obj, x.1: int, p.2: unit) -> tobj {
-      unpack s.0 S #0(f.3: tobj, f.4: tobj, f.5: obj, f.6: int, f.7: int, f.8: int, f.9: int)
-      let d.10: tobj = con core.Prelude.List #1(x.1, f.4)
-      return d.10
+      unpack s.0 S #0[1](f.3: tobj)
+      let d.4: tobj = con core.Prelude.List #1(x.1, f.3)
+      return d.4
     }
     fn b_clause(s.0: obj, x.1: int) -> obj {
       unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
@@ -3187,10 +3213,10 @@ fn reads_in_lifted_bodies_neither_split_nor_are_replaced() {
       return d.12
     }
     internal uniform from 2 fn b_clause$handle0$ask(s.0: obj, x.1: int, p.2: unit, k.3: tobj lin, p.4: unit) -> tobj {
-      unpack s.0 S #0(f.5: tobj, f.6: tobj, f.7: obj, f.8: int, f.9: int, f.10: int, f.11: int)
-      let d.12: tobj = con core.Prelude.List #1(x.1, f.6)
-      let t.13: tobj = resume k.3(d.12, ())
-      return t.13
+      unpack s.0 S #0[1](f.5: tobj)
+      let d.6: tobj = con core.Prelude.List #1(x.1, f.5)
+      let t.7: tobj = resume k.3(d.6, ())
+      return t.7
     }
     fn b_return(s.0: obj, x.1: int) -> obj {
       unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
@@ -3201,9 +3227,9 @@ fn reads_in_lifted_bodies_neither_split_nor_are_replaced() {
       return d.12
     }
     internal uniform from 2 fn b_return$handle0$return(s.0: obj, x.1: int, v.2: tobj, p.3: unit) -> tobj {
-      unpack s.0 S #0(f.4: tobj, f.5: tobj, f.6: obj, f.7: int, f.8: int, f.9: int, f.10: int)
-      let d.11: tobj = con core.Prelude.List #1(x.1, f.5)
-      return d.11
+      unpack s.0 S #0[1](f.4: tobj)
+      let d.5: tobj = con core.Prelude.List #1(x.1, f.4)
+      return d.5
     }
     fn b_var(s.0: obj, x.1: int) -> obj {
       unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
@@ -3215,9 +3241,9 @@ fn reads_in_lifted_bodies_neither_split_nor_are_replaced() {
     }
     internal yields uniform from 1 fn b_var$var0(s.0: obj, p.1: unit) -> tobj {
       let t.2: int = perform var$0$v.get(())
-      unpack s.0 S #0(f.3: tobj, f.4: tobj, f.5: obj, f.6: int, f.7: int, f.8: int, f.9: int)
-      let d.10: tobj = con core.Prelude.List #1(t.2, f.4)
-      return d.10
+      unpack s.0 S #0[1](f.3: tobj)
+      let d.4: tobj = con core.Prelude.List #1(t.2, f.3)
+      return d.4
     }
     "
     );
@@ -3236,9 +3262,9 @@ fn an_update_of_the_same_path_inside_a_split_update_is_not_split_again() {
       let d.10: tobj = con core.Prelude.List #1(0, f.3)
       unpack s.0 S #0(f.11: tobj, f.12: tobj, f.13: obj, f.14: int, f.15: int, f.16: int, f.17: int)
       let d.18: obj = con S #0(f.11, d.10, f.13, f.14, f.15, f.16, f.17)
-      unpack d.18 S #0(f.19: tobj, f.20: tobj, f.21: obj, f.22: int, f.23: int, f.24: int, f.25: int)
-      let d.26: obj = con S #0(d.9, f.3, f.4, f.22, f.6, f.7, f.8)
-      return d.26
+      unpack d.18 S #0[3](f.19: int)
+      let d.20: obj = con S #0(d.9, f.3, f.4, f.19, f.6, f.7, f.8)
+      return d.20
     }
     ");
 }
@@ -3323,15 +3349,15 @@ fn a_constructor_built_from_a_scrutinee_expression_takes_its_type_mark() {
 }
 
 #[test]
-fn the_fields_a_projection_leaves_behind_take_their_types_marks() {
-    // 射影が残すフィールドは `Unr` でなければ E3004 なので、`lin` になるのは取り出す FileIn のフィールドである。
-    // 更新が残すフィールドは、FileIn のフィールドも含めて型の印を持つ
+fn a_projection_binds_the_taken_field_with_its_type_mark_and_an_update_keeps_every_mark() {
+    // 射影は取り出すフィールドだけを束縛し、その変数はフィールドの型の印(FileInなので`lin`)を持つ。更新は
+    // すべてのフィールドを束縛し、どのフィールドの変数も型の印を持つ
     let text = "import std.FileIn\ndata R = | R { n : Int, f : FileIn.FileIn }\n\ntake : R -> FileIn.FileIn\ntake r = r.f\n\nbump : R -> R\nbump r = { r | n = 5 }\n\nmain : Unit -> <IO> Unit\nmain () = FileIn.close (take (bump (R { n = 1, f = FileIn.open \"a.txt\" })))";
     let ir = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&ir, "take"), @"
     fn take(r.0: R{int, obj lin} lin) -> obj lin {
-      unpack r.0 R #0(f.1: int, f.2: obj lin)
-      return f.2
+      unpack r.0 R #0[1](f.1: obj lin)
+      return f.1
     }
     ");
     insta::assert_snapshot!(function(&ir, "bump"), @"
@@ -3916,8 +3942,8 @@ fn taking_only_unr_fields_out_of_a_lin_value_drops_it() {
     let ir = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&ir, "empty"), @"
     fn empty(l.0: obj lin) -> enum {
-      unpack l.0 Ledger #0(f.1: tobj, f.2: obj, f.3: int, f.4: int, f.5: int, f.6: int, f.7: int)
-      let u.8: unit = drop l.0
+      unpack l.0 Ledger #0[0](f.1: tobj)
+      let u.2: unit = drop l.0
       switch f.1 core.Prelude.List { #0 -> b1, _ -> b2 }
     b1:
       return #1
@@ -3936,7 +3962,7 @@ fn taking_only_unr_fields_out_of_a_lin_struct_drops_nothing() {
     let ir = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&ir, "empty"), @"
     fn empty(l.0: Ledger{tobj, obj} lin) -> enum {
-      unpack l.0 Ledger #0(f.1: tobj, f.2: obj)
+      unpack l.0 Ledger #0[0](f.1: tobj)
       switch f.1 core.Prelude.List { #0 -> b1, _ -> b2 }
     b1:
       return #1
@@ -4780,9 +4806,9 @@ fn guard_uses_the_fused_alias() {
       let c.3: enum = call f$guard0(d.2)
       switch c.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      unpack d.2 (,) #0(f.4: int, f.5: int)
-      let t.6: int = extern "core.Prelude.Num Int.+"(t.1, f.4)
-      return t.6
+      unpack d.2 (,) #0[0](f.4: int)
+      let t.5: int = extern "core.Prelude.Num Int.+"(t.1, f.4)
+      return t.5
     b2:
       return n.0
     }
@@ -4886,7 +4912,7 @@ fn guard_arguments_are_built_once() {
     b1:
       return 0
     b2:
-      unpack d.2 (,) #0(f.4: int, f.5: int)
+      unpack d.2 (,) #0[0](f.4: int)
       return f.4
     }
     ");

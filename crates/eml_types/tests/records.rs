@@ -98,6 +98,29 @@ fn a_generic_projection_constrains_the_other_fields() {
 }
 
 #[test]
+fn a_generic_projection_refuses_a_linear_field_at_the_caller() {
+    // 射影が捨てる型変数のフィールドは`Unr`なので、線形な値で具体化する呼び出しが断られる。Core IRの射影は読む
+    // フィールドだけを束縛し、ほかのフィールドが`Unr`であることをこの検査に頼る (docs/spec/core-ir.mdの「変換の規則」)
+    let text = "import std.FileIn\ndata Box a = | Box { x : a, y : String }\n\nsecond : Box a -> String\nsecond b = b.y\n\nmain : Unit -> <IO> Unit\nmain () = println (second (Box { x = FileIn.open \"a.txt\", y = \"s\" }))";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E3001 8:20 a linear value is passed to `second`, which may use it more than once or not at all
+      8:20 `second` is used here
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+    ");
+}
+
+#[test]
+fn a_generic_tuple_projection_refuses_a_linear_element_at_the_caller() {
+    // タプルの射影が捨てる型変数の要素も`Unr`である
+    let text = "import std.FileIn\n\npick : (a, b, String) -> b\npick t = t.1\n\nmain : Unit -> <IO> Unit\nmain () = println (pick (FileIn.open \"a.txt\", \"s\", \"t\"))";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E3001 7:20 a linear value is passed to `pick`, which may use it more than once or not at all
+      7:20 `pick` is used here
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+    ");
+}
+
+#[test]
 fn projections_instantiate_type_arguments_and_index_tuples() {
     let text = "data Box a = | Box { item : a, count : Int }\n\nf : Box String -> String\nf b = b.item\n\ng : (Int, String) -> String\ng t = t.1\n\nh : ((Int, Bool), Int) -> Bool\nh t = t.0.1";
     assert_eq!(diagnostics(text), "");
@@ -355,35 +378,6 @@ fn every_projection_of_a_tuple_discards_its_linear_elements() {
       note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
       help: take the tuple apart with a pattern and pass element `1` to `drop`
     ");
-}
-
-#[test]
-fn a_tuple_projection_keeps_no_list_of_the_other_elements() {
-    // タプルの射影が捨てる要素は値の型から列挙するので、`discarded`は射影ごとに要素の列を持たない。持つと、n要素の
-    // タプルのn個の射影の手間がnの2乗になる。コンストラクタの射影は、ほかのフィールドを持つ
-    let text = "data P = | P { a : Int, b : Int, c : Int }\n\nf : (Int, Int, Int) -> Int\nf t = t.1\n\ng : P -> Int\ng p = p.b";
-    let checked = check(text);
-    assert_eq!(full(checked.files(), &checked.diagnostics), "");
-    let program = &checked.program;
-    let body = |name: &str| {
-        let (id, _) = program
-            .functions()
-            .find(|(id, function)| {
-                program.modules[id.module].name == "Main" && function.name == name
-            })
-            .unwrap();
-        &checked.typed.bodies[id]
-    };
-    let tuple = body("f");
-    assert_eq!(tuple.fields.values().count(), 1);
-    assert_eq!(tuple.discarded.values().count(), 0);
-    let record = body("g");
-    let discarded: Vec<Vec<u32>> = record
-        .discarded
-        .values()
-        .map(|fields| fields.iter().map(|&(field, _)| field).collect())
-        .collect();
-    assert_eq!(discarded, [vec![0, 2]]);
 }
 
 #[test]

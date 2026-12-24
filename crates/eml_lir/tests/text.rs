@@ -6,8 +6,9 @@ use std::num::NonZeroU32;
 use eml_lir::Lends;
 use eml_lir::text::{read, write};
 use eml_lir::{At, Call, Program, Rhs, ScopeId, Stmt, StmtKind, Term, TermKind};
-use eml_lir::{Atom, CasePattern, Ctor, FloatBits, FnIdx, LayoutId, MaskItem, OpRet, Prim, VarId};
+use eml_lir::{Atom, CasePattern, Ctor, FloatBits, FnIdx, LayoutId, MaskItem, OpRet};
 use eml_lir::{BlockId, Loc, Mark, ReadError, Repr, Reuse, StructShape, verify};
+use eml_lir::{Fields, Prim, VarId};
 use eml_lir::{Scope, Source, SourceId, SourceKind, Span};
 
 use crate::common::erase_origins;
@@ -240,12 +241,61 @@ fn f(p.0: obj) -> int {
                     layout: LayoutId(0),
                     tag: 0,
                 },
-                fields: vec![VarId(1), VarId(2)],
+                fields: Fields::every(vec![VarId(1), VarId(2)]),
             }
         )
     );
     // フィールドのない `Unpack` と表にない配置は verifier が拒む。テキストには書ける
     round_trip("entry f\nfn f(p.0: obj) -> unit {\n  unpack p.0 #0 #3()\n  return ()\n}\n");
+}
+
+#[test]
+fn an_unpack_of_one_slot_round_trips() {
+    // 場所の形は`[k]`の後に変数を1つだけ書く (docs/spec/lir.mdの「テキストの形」)
+    let program = round_trip(
+        "\
+layout (,,) { (,,)(tobj, tobj, tobj) }
+entry f
+fn f(t.0: obj) -> tobj {
+  unpack t.0 (,,) #0[2](x.1: tobj)
+  dup x.1
+  decref t.0
+  return x.1
+}
+",
+    );
+    let StmtKind::Unpack { fields, .. } = &program.functions[0].blocks[0].stmts[0].kind else {
+        panic!("not an unpack");
+    };
+    assert_eq!(*fields, Fields::at(2, VarId(1)));
+    assert_eq!(fields.bound().collect::<Vec<_>>(), [(2, VarId(1))]);
+}
+
+#[test]
+fn a_malformed_slot_is_a_read_error() {
+    let unpack = |fields: &str| {
+        parse_error(&format!(
+            "entry f\nfn f(t.0: obj) -> unit {{\n  unpack t.0 #0 #0{fields}\n  return ()\n}}\n"
+        ))
+        .to_string()
+    };
+    assert_eq!(
+        unpack("[](x.1: tobj)"),
+        "line 3: expected a field slot, found `]`"
+    );
+    assert_eq!(
+        unpack("[4294967296](x.1: tobj)"),
+        "line 3: expected a field slot, found `4294967296`"
+    );
+    assert_eq!(
+        unpack("[01](x.1: tobj)"),
+        "line 3: expected a field slot, found `01`"
+    );
+    assert_eq!(
+        unpack("[1](x.1: tobj, y.2: tobj)"),
+        "line 3: expected `)`, found `,`"
+    );
+    assert_eq!(unpack("[1]()"), "line 3: expected a name, found `)`");
 }
 
 #[test]

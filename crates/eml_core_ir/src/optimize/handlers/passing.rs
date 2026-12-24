@@ -11,7 +11,8 @@ use crate::translate::tuple_struct;
 use crate::{Block, Call, CoreFn, Program, Rhs, Stmt, StmtKind, Term, TermKind};
 use eml_lir::push_var;
 use eml_lir::{
-    At, Atom, BlockId, Ctor, FnIdx, LayoutId, Mark, Repr, ScopeId, Structs, TUPLE, VarId, VarInfo,
+    At, Atom, BlockId, Ctor, Fields, FnIdx, LayoutId, Mark, Repr, ScopeId, Structs, TUPLE, VarId,
+    VarInfo,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -172,7 +173,7 @@ pub(super) fn receive(
         stmts.push(StmtKind::Unpack {
             value: received,
             ctor: tuples.ctor(2),
-            fields: vec![value, next],
+            fields: Fields::every(vec![value, next]),
         });
         return (stmts, Some(value), Some(next));
     }
@@ -196,7 +197,7 @@ pub(super) fn receive(
     stmts.push(StmtKind::Unpack {
         value: received,
         ctor: tuples.ctor(count + 1),
-        fields: unpacked,
+        fields: Fields::every(unpacked),
     });
     let value = value(vars);
     stmts.push(StmtKind::Let {
@@ -653,7 +654,7 @@ fn finish(
                 StmtKind::Unpack {
                     value: returned,
                     ctor: tuples.ctor(count),
-                    fields: fields.clone(),
+                    fields: Fields::every(fields.clone()),
                 },
             ));
             fields.into_iter().map(Atom::Var).collect()

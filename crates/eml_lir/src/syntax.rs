@@ -17,9 +17,9 @@ use rustc_hash::FxHashMap;
 
 use crate::origins::{self, At, Scope, ScopeId, Source, SourceId, SourceKind, Span};
 use crate::{
-    Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, FloatBits, FnIdx, Immediates, Layout,
-    LayoutCtor, LayoutId, Loc, MAX_STRUCT_DEPTH, Mark, MaskItem, OpRet, OperationInfo, Prim,
-    ReadError, Repr, StructShape, Structs, VarId, VarInfo,
+    Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, Fields, FloatBits, FnIdx, Immediates,
+    Layout, LayoutCtor, LayoutId, Loc, MAX_STRUCT_DEPTH, Mark, MaskItem, OpRet, OperationInfo,
+    Prim, ReadError, Repr, StructShape, Structs, VarId, VarInfo,
 };
 
 /// エフェクトの名前。表にない番号は`#N`で書く。誤りを含むIRも書けて、`read`が読み戻せて、verifierがその番号を
@@ -1025,12 +1025,31 @@ impl<'t> Reader<'t> {
         })
     }
 
-    /// `unpack`の後の、値、コンストラクタ、フィールド。
-    pub fn unpack(&mut self, state: &mut FnState) -> Result<(VarId, Ctor, Vec<VarId>), ReadError> {
+    /// `unpack`の後の、値、コンストラクタ、フィールド。場所の形`#t[k](f)`は変数を1つだけ書く
+    /// (docs/spec/lir.mdの「テキストの形」)。
+    pub fn unpack(&mut self, state: &mut FnState) -> Result<(VarId, Ctor, Fields), ReadError> {
         let value = self.var(state)?;
         let ctor = self.ctor()?;
+        if self.eat_punct('[') {
+            let slot = self.slot()?;
+            self.expect_punct(']')?;
+            self.expect_punct('(')?;
+            let field = self.binder(state)?;
+            self.expect_punct(')')?;
+            return Ok((value, ctor, Fields::at(slot, field)));
+        }
         let fields = self.list('(', ')', |p| p.binder(state))?;
-        Ok((value, ctor, fields))
+        Ok((value, ctor, Fields::every(fields)))
+    }
+
+    /// `unpack`の場所の番号。
+    fn slot(&mut self) -> Result<u32, ReadError> {
+        if !matches!(self.peek(), Some(Tok::Word(_))) {
+            return Err(self.error_here("expected a field slot"));
+        }
+        let line = self.line();
+        let word = self.word()?;
+        number(&word).ok_or_else(|| error(line, format!("expected a field slot, found `{word}`")))
     }
 
     /// `jump`の後の、行き先と実引数。
@@ -2800,6 +2819,15 @@ impl<'p> Writer<'p> {
             .map(|&v| self.binder(vars, v))
             .collect::<Vec<_>>()
             .join(", ")
+    }
+
+    /// `unpack`のコンストラクタの後。場所の形は`[k](f)`、すべてを束縛する形は`(f1, .., fn)`である。
+    pub fn unpack_fields(&self, vars: &[VarInfo], fields: &Fields) -> String {
+        let binders = self.binders(vars, fields.vars());
+        match fields.slot() {
+            Some(slot) => format!("[{slot}]({binders})"),
+            None => format!("({binders})"),
+        }
     }
 }
 

@@ -117,7 +117,7 @@ impl<'a> Planner<'a> {
                         ctor,
                         fields,
                     } => {
-                        for (slot, &field) in fields.iter().enumerate() {
+                        for (slot, field) in fields.bound() {
                             bind(*value, *ctor, slot, field);
                         }
                     }

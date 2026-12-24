@@ -558,21 +558,21 @@ fn a_split_after_a_branch_keeps_the_token_for_the_con() {
     );
     insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Reuse), "add"), @r#"
     fn add(st.0: obj, d.1: int) -> obj {
-      unpack st.0 Stats #0(f.2: tobj, f.3: int, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
-      let t.9: enum = extern "core.Prelude.Ord Int.>"(d.1, f.3)
-      switch t.9 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+      unpack st.0 Stats #0[1](f.2: int)
+      let t.3: enum = extern "core.Prelude.Ord Int.>"(d.1, f.2)
+      switch t.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      unpack st.0 Stats #0(f.10: tobj, f.11: int, f.12: obj, f.13: int, f.14: int, f.15: int, f.16: int)
-      jump b3(f.11)
+      unpack st.0 Stats #0[1](f.4: int)
+      jump b3(f.4)
     b2:
       jump b3(d.1)
-    b3(t.17: int):
-      unpack st.0 Stats #0(f.18: tobj, f.19: int, f.20: obj, f.21: int, f.22: int, f.23: int, f.24: int)
-      let d.25: tobj = box d.1
-      let r.26: token = release st.0 Stats #0(f.18, _, f.20, _, _, _, _)
-      let d.27: tobj = con core.Prelude.List #1(d.25, f.18)
-      let d.28: obj = con Stats #0(d.27, t.17, =f.20, =f.21, =f.22, =f.23, =f.24) reuse r.26 in place
-      return d.28
+    b3(t.5: int):
+      unpack st.0 Stats #0(f.6: tobj, f.7: int, f.8: obj, f.9: int, f.10: int, f.11: int, f.12: int)
+      let d.13: tobj = box d.1
+      let r.14: token = release st.0 Stats #0(f.6, _, f.8, _, _, _, _)
+      let d.15: tobj = con core.Prelude.List #1(d.13, f.6)
+      let d.16: obj = con Stats #0(d.15, t.5, =f.8, =f.9, =f.10, =f.11, =f.12) reuse r.14 in place
+      return d.16
     }
     "#);
 }
@@ -687,4 +687,93 @@ fn a_yielding_guard_captures_fields_not_the_owner() {
       return 0
     }
     ");
+}
+
+/// 射影が読むフィールドだけを束縛する形の`unpack`の所有。
+const PROJECTIONS: &str = "data Res : Lin =\n  | Spent\n  | Res Int\n\nconsume : Res -> Int\nconsume r = match r with\n  | Spent -> 0\n  | Res n -> n\n\ndata Job = | Job { name : String, res : Res, a : Int, b : Int, c : Int, d : Int, e : Int }\n\ndata Ledger : Lin = | Ledger { items : List Int, a : Int, b : Int, c : Int, d : Int, e : Int, f : Int }\n\ntake : Int -> Job -> <Panic> Res\ntake n j = if n > 0 then take (n - 1) j else j.res\n\nitems : Int -> Ledger -> <Panic> (List Int, List Int)\nitems n l = if n > 0 then items (n - 1) l else\n  let xs = l.items\n  (xs, xs)\n\nthird : Int -> (String, String, String, String, String, String, String) -> <Panic> String\nthird n t = if n > 0 then third (n - 1) t else t.2\n\nkeep : Int -> (String, String, String, String, String, String, String) -> <Panic> (String, Int, Int, Int, Int, Int, Int)\nkeep n p = if n > 0 then keep (n - 1) p else (p.0, 1, 2, 3, 4, 5, 6)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  println (show (consume (take 1 (Job { name = \"build\", res = Res 42, a = 1, b = 2, c = 3, d = 4, e = 5 }))))\n  let (xs, ys) = items 1 (Ledger { items = [1, 2], a = 1, b = 2, c = 3, d = 4, e = 5, f = 6 })\n  println (show xs)\n  println (show ys)\n  println (third 1 (\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"))\n  println (keep 1 (\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\")).0";
+
+#[test]
+fn a_projected_linear_field_moves_out_with_a_release() {
+    // 線形なフィールドは`dup`できないので、値を`release`してフィールドの参照を受け取る。ほかの位置は`_`で、値と
+    // ともに手放す。値は`decref`しない (docs/spec/lir.mdの「Perceus」)
+    let ir = lir_text(PROJECTIONS, eml_lir::Pass::Perceus);
+    insta::assert_snapshot!(function(&ir, "take"), @r#"
+    fn take(n.0: int, j.1: obj lin) -> tobj lin {
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      unpack j.1 Job #0[1](f.3: tobj lin)
+      release j.1 Job #0(_, f.3, _, _, _, _, _)
+      return f.3
+    b2:
+      let t.4: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call take(t.4, j.1)
+    }
+    "#);
+}
+
+#[test]
+fn a_field_projected_from_a_linear_value_is_dupped_before_the_drop() {
+    // `Lin`の値から`unr`のフィールドだけを取り出すので、translateが値を`drop`し、Perceusはその前にフィールドを`dup`する
+    let ir = lir_text(PROJECTIONS, eml_lir::Pass::Perceus);
+    insta::assert_snapshot!(function(&ir, "items"), @r#"
+    fn items(n.0: int, l.1: obj lin) -> (tobj, tobj) {
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      unpack l.1 Ledger #0[0](f.3: tobj)
+      dup f.3
+      let u.4: unit = drop l.1
+      dup f.3
+      return (f.3, f.3)
+    b2:
+      let t.5: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call items(t.5, l.1)
+    }
+    "#);
+}
+
+#[test]
+fn the_last_projection_of_an_owned_value_releases_its_slot() {
+    // `release`は束縛した場所にだけ名前を書き、ほかの位置は`_`である
+    let ir = lir_text(PROJECTIONS, eml_lir::Pass::Perceus);
+    insta::assert_snapshot!(function(&ir, "third"), @r#"
+    fn third(n.0: int, t.1: obj) -> obj {
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      unpack t.1 (,,,,,,) #0[2](f.3: obj)
+      release t.1 (,,,,,,) #0(_, _, f.3, _, _, _, _)
+      return f.3
+    b2:
+      let t.4: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call third(t.4, t.1)
+    }
+    "#);
+}
+
+#[test]
+fn a_projection_into_a_new_value_reuses_the_box() {
+    // 一意な値の箱をtokenにし、射影した要素は同じ位置に残るので書かない (`=`)
+    let ir = lir_text(PROJECTIONS, eml_lir::Pass::Reuse);
+    insta::assert_snapshot!(function(&ir, "keep"), @r#"
+    fn keep(n.0: int, p.1: obj) -> obj {
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      unpack p.1 (,,,,,,) #0[0](f.3: obj)
+      let b.4: tobj = box 1
+      let b.5: tobj = box 2
+      let b.6: tobj = box 3
+      let b.7: tobj = box 4
+      let b.8: tobj = box 5
+      let b.9: tobj = box 6
+      let r.10: token = release p.1 (,,,,,,) #0(f.3, _, _, _, _, _, _)
+      let d.11: obj = con (,,,,,,) #0(=f.3, b.4, b.5, b.6, b.7, b.8, b.9) reuse r.10 in place
+      return d.11
+    b2:
+      let t.12: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call keep(t.12, p.1)
+    }
+    "#);
 }
