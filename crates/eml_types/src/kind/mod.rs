@@ -95,23 +95,37 @@ pub(crate) enum Provenance {
     Given,
     /// 本体の検査の表の既定値で、由来を付け忘れた制約である。値は検査している関数の名前の位置。
     Unattributed(Span),
-    /// タプルの要素の番号`element`を捨てる射影の由来。同じタプルの型の射影をまとめて持ち、違反したときに、その要素を
-    /// 捨てる射影ごとの由来(`KindReason::DiscardedField`)に展開する。射影ごとに制約を出すと、n要素のタプルのn個の射影で
-    /// 制約がnの2乗になるためである。どの射影の由来も同じ制約から出るので、違反するかどうかは射影によらない。
-    Discards(Arc<TupleSites>, u32),
+    /// 要素かフィールドの番号`element`を捨てる射影の由来。同じ値の型の節点の射影をまとめて持ち、違反したときに、
+    /// その要素を捨てる射影ごとの由来(`KindReason::DiscardedField`)に展開する。射影ごとに制約を出すと、n個の要素の
+    /// n個の射影で制約がnの2乗になるためである。どの射影の由来も同じ制約から出るので、違反するかどうかは射影に
+    /// よらない。
+    Discards(Arc<ProjectionSites>, u32),
 }
 
-/// 同じタプルの型を射影した所。使用回数のパスが本体の終わりに作る。
+/// 同じ値の型の節点を射影した所。使用回数のパスが本体の終わりに作る。
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct TupleSites {
+pub(crate) struct ProjectionSites {
     pub file: FileId,
     /// 射影の式の範囲と、射影が取り出す要素の番号と、セクション`(.k)`の引数を射影するか。式の順に並ぶ。
     pub sites: Vec<(TextRange, u32, bool)>,
+    /// レコードの射影なら、制約を出すフィールドの番号と名前。番号の順に並ぶ。タプルの射影は`None`で、要素は番号で
+    /// 呼ぶ。
+    pub names: Option<Box<[(u32, String)]>>,
 }
 
-impl TupleSites {
+impl ProjectionSites {
     /// 要素`element`を捨てる射影ごとの由来。
     pub fn origins(&self, element: u32) -> impl Iterator<Item = KindOrigin> + '_ {
+        let name = match &self.names {
+            None => element.to_string(),
+            Some(names) => {
+                let at = names
+                    .binary_search_by_key(&element, |&(index, _)| index)
+                    .expect("a record group names every field it constrains");
+                names[at].1.clone()
+            }
+        };
+        let tuple = self.names.is_none();
         self.sites
             .iter()
             .filter(move |&&(_, index, _)| index != element)
@@ -121,11 +135,8 @@ impl TupleSites {
                     range,
                 },
                 reason: KindReason::DiscardedField {
-                    name: element.to_string(),
-                    site: DiscardSite::Projection {
-                        tuple: true,
-                        section,
-                    },
+                    name: name.clone(),
+                    site: DiscardSite::Projection { tuple, section },
                 },
             })
     }

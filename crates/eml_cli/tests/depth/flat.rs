@@ -742,7 +742,7 @@ pub fn wide_tuple_binds_err(n: usize) -> Source {
 }
 
 /// `n`要素のタプルを1度束ね、`n`個の射影を順に使う。どの射影も幅`n`のタプルを読む。`functions`なら要素は関数で、
-/// どの要素のKindも定数の`Unr`でないので、残りの要素の制約を定数の`Unr`として省けず、`discard_tuple_elements`が
+/// どの要素のKindも定数の`Unr`でないので、残りの要素の制約を定数の`Unr`として省けず、`discard_projected`が
 /// 制約を出す道を通る。
 fn projections(n: usize, functions: bool) -> Source {
     let mut text = "main : Unit -> <IO, Panic> Unit\nmain () =\n".to_string();
@@ -775,4 +775,47 @@ pub fn tuple_projections(n: usize) -> Source {
 
 pub fn tuple_projections_fn(n: usize) -> Source {
     projections(n, true)
+}
+
+/// `n`個のフィールドのレコードを1度作り、`n`個の射影を順に使う。どの射影も同じ値の型の節点を読む。`generic`なら
+/// フィールドの型は型変数`a`で、射影する関数の本体ではどのフィールドのKindも定数の`Unr`でないので、捨てるフィールドの
+/// 制約を省けず、`discard_projected`が制約を出す道を通る。
+fn records(n: usize, generic: bool) -> Source {
+    let (head, field) = if generic { ("R a", "a") } else { ("R", "Int") };
+    let mut text = format!(
+        "data {head} = | R {{ {} }}\n\n",
+        joined(n, ", ", |k| format!("f{k} : {field}"))
+    );
+    let value = format!("R {{ {} }}", joined(n, ", ", |k| format!("f{k} = {k}")));
+    if generic {
+        text.push_str("total : R a -> (a -> a -> a) -> a\ntotal r g =\n  let x0 = r.f0\n");
+        for k in 1..n {
+            writeln!(text, "  let x{k} = g x{} r.f{k}", k - 1).unwrap();
+        }
+        writeln!(text, "  x{}\n", n - 1).unwrap();
+        writeln!(
+            text,
+            "main : Unit -> <IO, Panic> Unit\nmain () =\n  println (show (total ({value}) (fn x y -> y)))"
+        )
+        .unwrap();
+    } else {
+        writeln!(
+            text,
+            "main : Unit -> <IO, Panic> Unit\nmain () =\n  let r = {value}\n  let x0 = r.f0"
+        )
+        .unwrap();
+        for k in 1..n {
+            writeln!(text, "  let x{k} = x{} + r.f{k}", k - 1).unwrap();
+        }
+        writeln!(text, "  println (show x{})", n - 1).unwrap();
+    }
+    program(text)
+}
+
+pub fn record_projections(n: usize) -> Source {
+    records(n, false)
+}
+
+pub fn record_projections_poly(n: usize) -> Source {
+    records(n, true)
 }

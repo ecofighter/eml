@@ -1,6 +1,8 @@
 //! 射影と更新の検査。フィールドは、射影や更新の時点で分かっている値の型から引く
 //! (docs/spec/types.md の「フィールドの解決」)。
 
+use std::rc::Rc;
+
 use eml_diagnostics::{Diagnostic, Label, TextRange};
 use eml_hir::{
     ConstructorId, ExprId, ExprKind, FieldKey, FieldName, FieldUse, LocalId, PatKind, Res,
@@ -20,10 +22,6 @@ struct ResolvedField {
     target: FieldTarget,
     /// フィールドの型。型引数で具体化してある。
     ty: Ty,
-    /// ほかのフィールドの番号と、具体化した型。コンストラクタのフィールドだけが持つ。タプルの射影が捨てる要素は、
-    /// 使用回数のパスとCore IRがタプルの型から列挙する。射影ごとに要素の列を作ると、n要素のタプルのn個の射影の
-    /// 手間がnの2乗になるからである。
-    rest: Option<Vec<(u32, Ty)>>,
 }
 
 /// フィールドを引く式の種類。診断の言い方を変える。
@@ -34,7 +32,9 @@ enum Site {
 }
 
 impl BodyCheck<'_, '_> {
-    /// 射影`e.f`。結果はフィールドの型で、コンストラクタの取り出さない残りのフィールドは`discarded`に残す。
+    /// 射影`e.f`。結果はフィールドの型である。値の型の節点を`projected`に残し、捨てるほかのフィールドは使用回数の
+    /// パスがその節点から列挙する。射影ごとに残りのフィールドの列を作ると、n個のフィールドへのn個の射影の手間が
+    /// nの2乗になるからである。
     pub(super) fn projection(&mut self, id: ExprId, base: ExprId, field: &FieldUse) -> Ty {
         let base_ty = self.infer_expr(base);
         if let TyShape::Var(_) = self.table.shape(base_ty) {
@@ -49,24 +49,18 @@ impl BodyCheck<'_, '_> {
         ) {
             return self.table.error;
         }
-        let Some(resolved) = self.resolve_field(id, base_ty, field, Site::Projection) else {
+        // 節点は一度だけ解く。`records`の鍵と`projected`の値が、作りから同じ節点になる
+        let node = self.table.resolve(base_ty);
+        let Some(resolved) = self.resolve_field(id, node, field, Site::Projection) else {
             return self.table.error;
         };
         self.typing.fields.insert(id, resolved.target);
-        match resolved.rest {
-            Some(rest) => {
-                self.typing.discarded.insert(id, rest);
-            }
-            None => {
-                let tuple = self.table.resolve(base_ty);
-                self.typing.tuples.insert(id, tuple);
-            }
-        }
+        self.typing.projected.insert(id, node);
         resolved.ty
     }
 
-    /// 更新 `{ e | f = v }`。各 `v` をフィールドの型に対して書いた順に検査する。結果の型は `e` の型のままで、上書き
-    /// される古いフィールドは `discarded` に残す。
+    /// 更新`{ e | f = v }`。各`v`をフィールドの型に対して書いた順に検査する。結果の型は`e`の型のままで、上書き
+    /// される古いフィールドは`overwritten`に残す。
     pub(super) fn update(
         &mut self,
         id: ExprId,
@@ -81,9 +75,10 @@ impl BodyCheck<'_, '_> {
             }
             return base_ty;
         }
-        let target = self.update_target(id, base, base_ty, &fields[0].0);
+        let node = self.table.resolve(base_ty);
+        let target = self.update_target(id, base, node, &fields[0].0);
         let mut written = Vec::new();
-        let mut discarded = Vec::new();
+        let mut overwritten = Vec::new();
         let mut resolved_all = target.is_some();
         for (name, value) in fields {
             let resolved = match &target {
@@ -101,7 +96,7 @@ impl BodyCheck<'_, '_> {
                 Some((ctor, field, ty)) => {
                     self.check_expr(*value, ty, Origin::Field { ctor, field });
                     written.push(field);
-                    discarded.push((field, ty));
+                    overwritten.push((field, ty));
                 }
                 None => {
                     resolved_all = false;
@@ -113,10 +108,10 @@ impl BodyCheck<'_, '_> {
             let update = Update {
                 ctor,
                 written,
-                fields: types,
+                fields: types.to_vec(),
             };
             self.typing.updates.insert(id, update);
-            self.typing.discarded.insert(id, discarded);
+            self.typing.overwritten.insert(id, overwritten);
         }
         base_ty
     }
@@ -162,7 +157,7 @@ impl BodyCheck<'_, '_> {
         base: ExprId,
         base_ty: Ty,
         first: &FieldName,
-    ) -> Option<(ConstructorId, Vec<Ty>)> {
+    ) -> Option<(ConstructorId, Rc<[Ty]>)> {
         match *self.table.shape(base_ty) {
             TyShape::Var(_) => {
                 self.unknown_record(base, Site::Update, &first.name);
@@ -211,7 +206,6 @@ impl BodyCheck<'_, '_> {
                             index: *index,
                         },
                         ty: elements[*index as usize],
-                        rest: None,
                     })
                 }
                 _ => {
@@ -279,14 +273,9 @@ impl BodyCheck<'_, '_> {
             return None;
         };
         let fields = self.constructor_fields(id, base_ty, ctor)?;
-        let rest = (0..fields.len() as u32)
-            .filter(|&other| other != index)
-            .map(|other| (other, fields[other as usize]))
-            .collect();
         Some(ResolvedField {
             target: FieldTarget::Constructor { ctor, field: index },
             ty: fields[index as usize],
-            rest: Some(rest),
         })
     }
 
@@ -322,30 +311,41 @@ impl BodyCheck<'_, '_> {
         });
     }
 
-    /// コンストラクタが1つの `data` の、すべてのフィールドの型。コンストラクタをパターンと同じく具体化し、結果の型を
-    /// `base_ty` と単一化して、フィールドの型を型引数で具体化する。
+    /// コンストラクタが1つの`data`の、すべてのフィールドの型。`node`は値の型を解いた節点である。本体の中で、
+    /// 節点ごとに一度だけコンストラクタをパターンと同じく具体化し、結果の型を`node`と単一化して、フィールドの型を
+    /// `records`に覚える。同じ節点の後の射影と更新は、それを読む(docs/spec/types.mdの「フィールドの解決」)。
     fn constructor_fields(
         &mut self,
         id: ExprId,
-        base_ty: Ty,
+        node: Ty,
         ctor: ConstructorId,
-    ) -> Option<Vec<Ty>> {
+    ) -> Option<Rc<[Ty]>> {
+        if let Some(fields) = self.typing.records.get(&node) {
+            return Some(fields.clone());
+        }
         let range = self.body.exprs[id].range;
-        self.with_kind_origin(range, KindReason::Unified, |this| {
-            let instantiated = this.instantiate_constructor(ctor)?;
-            let mut ty = instantiated;
-            let mut fields = Vec::new();
-            for _ in &this.program[ctor].fields {
-                let &TyShape::Fn { param, ret, .. } = this.table.shape(ty) else {
-                    return None;
-                };
-                fields.push(param);
-                ty = ret;
-            }
-            // `base_ty` は同じ `data` の型なので、新しい変数の型引数との単一化は失敗しない
-            this.table.unify(ty, base_ty).ok()?;
-            Some(fields)
-        })
+        let fields: Rc<[Ty]> = self
+            .with_kind_origin(range, KindReason::Unified, |this| {
+                let instantiated = this.instantiate_constructor(ctor)?;
+                let mut ty = instantiated;
+                let mut fields = Vec::new();
+                for _ in &this.program[ctor].fields {
+                    let &TyShape::Fn { param, ret, .. } = this.table.shape(ty) else {
+                        return None;
+                    };
+                    fields.push(param);
+                    ty = ret;
+                }
+                // `node`は同じ`data`の型なので、新しい変数の型引数との単一化は失敗しない
+                this.table.unify(ty, node).ok()?;
+                Some(fields)
+            })?
+            .into();
+        // 単一化が成り立った後にだけ覚える。そのとき具体化の型変数とrow変数はどれも`node`の引数に束縛されているので、
+        // 覚えた型から届く変数は`node`から届く変数だけで、範囲の外へ出る道を増やさない
+        // (docs/spec/types.mdの「範囲の外へ出る閉包」)
+        self.typing.records.insert(node, fields.clone());
+        Some(fields)
     }
 
     /// E2013。help は、値がラムダの引数なら引数の型の明示を、そのほかは値の型の明示を示す。

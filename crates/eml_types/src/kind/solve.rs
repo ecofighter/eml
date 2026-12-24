@@ -81,9 +81,9 @@ pub(crate) fn solve_scc(
     }
 }
 
-/// 違反した制約のうち報告するものの由来。タプルの射影の制約は、その要素を捨てる射影ごとの由来に展開する。由来を付け
-/// 忘れた制約の違反は処理系の誤りである。debugビルドでは止め、releaseビルドでは、違反のあるプログラムを通さないよう
-/// 関数を指すE3001にする。
+/// 違反した制約のうち報告するものの由来。射影の制約は、その要素かフィールドを捨てる射影ごとの由来に展開する。
+/// 由来を付け忘れた制約の違反は処理系の誤りである。debugビルドでは止め、releaseビルドでは、違反のあるプログラムを
+/// 通さないよう関数を指すE3001にする。
 fn reportable(provenance: &Provenance) -> Vec<KindOrigin> {
     match provenance {
         Provenance::At(origin) => vec![KindOrigin::clone(origin)],

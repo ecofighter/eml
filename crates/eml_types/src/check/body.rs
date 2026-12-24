@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use eml_diagnostics::{Diagnostic, FileId, Label, SourceFiles, TextRange};
 use eml_hir::{
@@ -58,14 +59,20 @@ pub(crate) struct BodyTyping {
     pub masks: FxHashMap<(ExprId, usize), Vec<MaskItem>>,
     /// 射影が指すフィールド。
     pub fields: ArenaMap<ExprId, FieldTarget>,
-    /// タプルの射影が読んだタプルの型の節点。使用回数のパスが、捨てる要素をここから列挙する。値の式の型は本体の終わりの
-    /// 閉路の切りで`Error`になりうるが、タプルの節点は変数でないので、束縛されずに要素を持ち続ける。
-    pub tuples: ArenaMap<ExprId, Ty>,
+    /// 射影が読んだ値の型の節点。タプルか、コンストラクタが1つの`data`の型である。使用回数のパスが、捨てる要素を
+    /// ここから列挙する。値の式の型は本体の終わりの閉路の切りで`Error`になりうるが、節点は変数でないので、束縛
+    /// されずに要素を持ち続ける。
+    pub projected: ArenaMap<ExprId, Ty>,
+    /// コンストラクタが1つの`data`の型の節点ごとの、具体化したフィールドの型。射影と更新が共有する
+    /// (docs/spec/types.mdの「フィールドの解決」)。型から届く変数と定数はどれも節点から届くものなので、範囲の外へ
+    /// 出る道にならない(docs/spec/types.mdの「範囲の外へ出る閉包」)。引くだけで回らないので、ハッシュの順は結果に
+    /// 届かない。
+    pub records: FxHashMap<Ty, Rc<[Ty]>>,
     /// 更新が作り直すコンストラクタとフィールド。
     pub updates: ArenaMap<ExprId, Update<Ty>>,
-    /// コンストラクタの射影と更新が捨てるフィールドの番号と型。使用回数のパスが`_`で受けた値と同じく`Unr`の制約を
-    /// 出す。タプルの射影は入れず、捨てる要素は`tuples`から列挙する。
-    pub discarded: ArenaMap<ExprId, Vec<(u32, Ty)>>,
+    /// 更新が上書きするフィールドの番号と古い型。使用回数のパスが`_`で受けた値と同じく`Unr`の制約を出す。射影が
+    /// 捨てるフィールドは`projected`から列挙する。
+    pub overwritten: ArenaMap<ExprId, Vec<(u32, Ty)>>,
     /// `var` の変数のノードと型 (docs/spec/types.md の「`var` の変数」)。
     pub vars: ArenaMap<VarId, Ty>,
     /// 変数の分類。推論を終えた後に `var::classify` が入れる。

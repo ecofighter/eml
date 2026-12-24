@@ -19,7 +19,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::check::BodyTyping;
 use crate::diverge::diverging_call;
 use crate::kind::{
-    Bound, DiscardSite, KindOrigin, KindReason, Provenance, Span, TupleSites, UntakenPath,
+    Bound, DiscardSite, KindOrigin, KindReason, ProjectionSites, Provenance, Span, UntakenPath,
     UnusedPath, VarMisuse,
 };
 use crate::store::TypeStore;
@@ -175,14 +175,14 @@ pub(crate) fn constrain(
         guarded: guarded(body, &recursive),
         under: FxHashSet::default(),
         recursive,
-        tuples: Vec::new(),
-        tuple_groups: FxHashMap::default(),
+        groups: Vec::new(),
+        group_of: FxHashMap::default(),
     };
     let uses = usage.expr(body.root);
     for &param in &body.params {
         usage.check_pat(param, &uses, body.root);
     }
-    usage.discard_tuple_elements();
+    usage.discard_projected();
     // 再帰する組の関数は `Unr` で、組の本体の中の参照は捕まえた値でもない。持ち上げた関数の中に手放す値はないので
     // 記録から除く
     let recursive = usage.recursive;
@@ -204,13 +204,15 @@ pub(crate) fn constrain(
     implicit_drops
 }
 
-/// 同じタプルの型を射影した所と、Kindが定数の`Unr`でない要素の番号と型。定数の`Unr`の要素の制約は必ず成り立つので
-/// 出さない。
-struct TupleGroup {
+/// 同じ値の型の節点を射影した所と、Kindが定数の`Unr`でない要素の番号と型。定数の`Unr`の要素の制約は必ず成り立つ
+/// ので出さない。
+struct ProjectionGroup {
     elements: Vec<(u32, Ty)>,
     sites: Vec<(TextRange, u32, bool)>,
     /// 射影が取り出す要素が2つ以上あるか。そうなら、どの要素もどれかの射影が捨てる。
     mixed: bool,
+    /// レコードの組なら、`elements`のフィールドの名前(`ProjectionSites::names`)。
+    names: Option<Box<[(u32, String)]>>,
 }
 
 struct Usage<'a, 'c> {
@@ -252,10 +254,10 @@ struct Usage<'a, 'c> {
     under: FxHashSet<(LocalId, TextRange)>,
     /// 再帰する組の関数。
     recursive: FxHashSet<LocalId>,
-    /// 射影したタプルの型の節点ごとの組。節点は初めて射影した順に並ぶ。`discard_tuple_elements`が組ごとに制約を出す。
-    tuples: Vec<TupleGroup>,
-    /// タプルの型の節点から、`tuples`の中の番号への対応。
-    tuple_groups: FxHashMap<Ty, usize>,
+    /// 射影した値の型の節点ごとの組。節点は初めて射影した順に並ぶ。`discard_projected`が組ごとに制約を出す。
+    groups: Vec<ProjectionGroup>,
+    /// 値の型の節点から、`groups`の中の番号への対応。
+    group_of: FxHashMap<Ty, usize>,
 }
 
 impl<'a> Usage<'a, '_> {
@@ -996,17 +998,22 @@ impl<'a> Usage<'a, '_> {
     }
 
     /// 射影と更新が捨てるフィールドは、`_`で受けた値と同じく`Unr`でなければならない
-    /// (docs/spec/records.mdの「線形性の規則」)。タプルの射影は、読んだタプルの型の組に射影した所を足すだけで、制約は
-    /// `discard_tuple_elements`が出す。
+    /// (docs/spec/records.mdの「線形性の規則」)。射影は、読んだ値の型の組に射影した所を足すだけで、制約は
+    /// `discard_projected`が出す。
     fn discard_fields(&mut self, id: ExprId) {
         let body = self.body;
         let range = body.exprs[id].range;
-        if let ExprKind::Field { base, .. } = &body.exprs[id].kind
-            && let Some(&FieldTarget::Tuple { index, .. }) = self.typing.fields.get(id)
-        {
+        if let ExprKind::Field { base, .. } = &body.exprs[id].kind {
+            let Some(&target) = self.typing.fields.get(id) else {
+                return;
+            };
+            let (index, ctor) = match target {
+                FieldTarget::Tuple { index, .. } => (index, None),
+                FieldTarget::Constructor { ctor, field } => (field, Some(ctor)),
+            };
             let section = self.is_section(*base);
-            let group = self.tuple_group(self.typing.tuples[id]);
-            let group = &mut self.tuples[group];
+            let group = self.projection_group(self.typing.projected[id], ctor);
+            let group = &mut self.groups[group];
             group.mixed |= group
                 .sites
                 .first()
@@ -1014,30 +1021,16 @@ impl<'a> Usage<'a, '_> {
             group.sites.push((range, index, section));
             return;
         }
-        let Some(discarded) = self.typing.discarded.get(id) else {
+        let Some(overwritten) = self.typing.overwritten.get(id) else {
             return;
         };
-        for &(field, ty) in discarded {
-            let (name, site) = match &body.exprs[id].kind {
-                ExprKind::Field { base, .. } => {
-                    let ctor = match self.typing.fields.get(id) {
-                        Some(&FieldTarget::Constructor { ctor, .. }) => ctor,
-                        _ => unreachable!("`discarded` holds the fields of a constructor"),
-                    };
-                    (
-                        self.field_name(ctor, field),
-                        DiscardSite::Projection {
-                            tuple: false,
-                            section: self.is_section(*base),
-                        },
-                    )
-                }
-                _ => {
-                    let ctor = self.typing.updates[id].ctor;
-                    (self.field_name(ctor, field), DiscardSite::Update)
-                }
+        let ctor = self.typing.updates[id].ctor;
+        for &(field, ty) in overwritten {
+            let reason = KindReason::DiscardedField {
+                name: self.field_name(ctor, field),
+                site: DiscardSite::Update,
             };
-            self.with_origin(range, KindReason::DiscardedField { name, site }, |table| {
+            self.with_origin(range, reason, |table| {
                 table.kind_at_most(ty, Bound::Const(Linearity::Unr))
             });
         }
@@ -1049,36 +1042,47 @@ impl<'a> Usage<'a, '_> {
             ExprKind::Path(Res::Local(local)) if self.body.locals[*local].is_hidden())
     }
 
-    /// タプルの型の節点`tuple`の組の番号。初めての節点なら、Kindが定数の`Unr`でない要素を求めて組を作る。
-    fn tuple_group(&mut self, tuple: Ty) -> usize {
-        if let Some(&group) = self.tuple_groups.get(&tuple) {
+    /// 値の型の節点`node`の組の番号。`ctor`はレコードの射影のコンストラクタで、タプルなら`None`である。初めての
+    /// 節点なら、Kindが定数の`Unr`でない要素を求めて組を作る。レコードの要素は、型の検査が節点ごとに覚えたフィールドの
+    /// 型(`BodyTyping::records`)である。
+    fn projection_group(&mut self, node: Ty, ctor: Option<ConstructorId>) -> usize {
+        if let Some(&group) = self.group_of.get(&node) {
             return group;
         }
-        let TyShape::Tuple(elements) = self.table.shape(tuple) else {
-            unreachable!("a tuple projection records the node of a tuple")
+        let elements: Vec<Ty> = match (self.table.shape(node), ctor) {
+            (TyShape::Tuple(elements), None) => elements.clone(),
+            (TyShape::Con(..), Some(_)) => self.typing.records[&node].to_vec(),
+            _ => unreachable!("a projection records the node of a tuple or a record"),
         };
-        let elements = elements.clone();
-        let elements = (0..elements.len() as u32)
+        let elements: Vec<(u32, Ty)> = (0..elements.len() as u32)
             .zip(elements)
             .filter(|&(_, ty)| self.table.kind_bound(ty) != Bound::Const(Linearity::Unr))
             .collect();
-        self.tuples.push(TupleGroup {
+        let names = ctor.map(|ctor| {
+            elements
+                .iter()
+                .map(|&(index, _)| (index, self.field_name(ctor, index)))
+                .collect()
+        });
+        self.groups.push(ProjectionGroup {
             elements,
             sites: Vec::new(),
             mixed: false,
+            names,
         });
-        self.tuple_groups.insert(tuple, self.tuples.len() - 1);
-        self.tuples.len() - 1
+        self.group_of.insert(node, self.groups.len() - 1);
+        self.groups.len() - 1
     }
 
-    /// タプルの射影が捨てる要素は、`_`で受けた値と同じく`Unr`でなければならない。制約は射影ごとでなく、タプルの型の
-    /// 節点と要素ごとに1つ出し、由来にその型の射影をすべて持たせる。射影ごとに出すと、n要素のタプルのn個の射影で
+    /// 射影が捨てる要素とフィールドは、`_`で受けた値と同じく`Unr`でなければならない。制約は射影ごとでなく、値の型の
+    /// 節点と要素ごとに1つ出し、由来にその節点の射影をすべて持たせる。射影ごとに出すと、n個の要素のn個の射影で
     /// 制約がnの2乗になるためである。違反すれば、その要素を捨てる射影ごとに報告する(`Provenance::Discards`)。
-    fn discard_tuple_elements(&mut self) {
-        for group in mem::take(&mut self.tuples) {
-            let sites = Arc::new(TupleSites {
+    fn discard_projected(&mut self) {
+        for group in mem::take(&mut self.groups) {
+            let sites = Arc::new(ProjectionSites {
                 file: self.file,
                 sites: group.sites,
+                names: group.names,
             });
             let only = (!group.mixed).then(|| sites.sites[0].1);
             for (element, ty) in group.elements {

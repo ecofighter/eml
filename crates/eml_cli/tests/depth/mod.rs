@@ -244,6 +244,11 @@ flat_forms! {
     // 名前(n − 1個の`,`)を書くので、段ごとのdumpはnの2乗のバイトになる。そのため守りの大きさは131,072でなく16,384にする
     tuple_projections => Case { small: 2_048, guard_size: 16_384, row: Some("cat_tuple_projections"), ..Case::flat(flat::tuple_projections) },
     tuple_projections_fn => Case { small: 1_024, guard_size: 16_384, ..Case::flat(flat::tuple_projections_fn) },
+    // n個のフィールドのコンストラクタの型は、n個の矢印の型として再帰で閉じる(`shape::Closer::ty`)。512 KiBのスレッドでは
+    // devでもreleaseでも2,048であふれるので、守りの大きさは1,024にする。普段の大きさは、`depth::measure`の余裕の規則
+    // (128 KiB以下)に収まる128にする。256ではreleaseで160 KiBが要る
+    record_projections => Case { small: 128, guard_size: 1_024, ..Case::flat(flat::record_projections) },
+    record_projections_poly => Case { small: 128, guard_size: 1_024, ..Case::flat(flat::record_projections_poly) },
 }
 
 mod cap {

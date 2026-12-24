@@ -40,7 +40,7 @@ impl BodyLowering<'_> {
                 range,
             );
         }
-        let mut table = FieldTable::new(declared);
+        let mut table = FieldTable::new(constructor);
         let mut values = Vec::new();
         let mut erroneous = false;
         for field in &fields {
@@ -190,7 +190,7 @@ impl BodyLowering<'_> {
             return PatKind::Missing;
         };
         let mut args: Vec<Option<PatId>> = vec![None; declared.len()];
-        let mut table = FieldTable::new(declared);
+        let mut table = FieldTable::new(constructor);
         let mut erroneous = false;
         for field in fields {
             let (name, name_range) = field_name(field.name());
@@ -315,26 +315,22 @@ impl BodyLowering<'_> {
 /// 1つの作る式かパターンが書いたフィールドを引く表。書いたフィールドごとに宣言の列を端から探すと、フィールドの数の
 /// 2乗になる。
 struct FieldTable<'a> {
-    /// 名前から宣言の中の番号。宣言で重複した名前(E1045)は、最初の番号を引く。
-    indices: FxHashMap<&'a str, u32>,
+    /// 名前は、このコンストラクタの`field_indices`で引く。
+    constructor: &'a Constructor,
     /// もう書いたフィールドの番号と、それを書いた範囲。
     seen: FxHashMap<u32, TextRange>,
 }
 
 impl<'a> FieldTable<'a> {
-    fn new(declared: &'a [FieldName]) -> FieldTable<'a> {
-        let mut indices = FxHashMap::default();
-        for (index, field) in (0..).zip(declared) {
-            indices.entry(field.name.as_str()).or_insert(index);
-        }
+    fn new(constructor: &'a Constructor) -> FieldTable<'a> {
         FieldTable {
-            indices,
+            constructor,
             seen: FxHashMap::default(),
         }
     }
 
     fn index(&self, name: &str) -> Option<u32> {
-        self.indices.get(name).copied()
+        self.constructor.field_index(name)
     }
 }
 

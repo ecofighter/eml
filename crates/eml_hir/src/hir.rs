@@ -104,16 +104,16 @@ pub struct Constructor {
     /// 名前付きのフィールドの名前。宣言の順で、`fields` と同じ数である。位置のコンストラクタは `None`、`{}` で宣言した
     /// コンストラクタは `Some([])` である (docs/implementation/architecture.md の「`eml_hir` の内部」)。
     pub field_names: Option<Vec<FieldName>>,
+    /// フィールドの名前から、宣言の中の最初の番号への索引。位置のコンストラクタでは空である。射影と更新の名前の
+    /// 解決、宣言の重複の確かめ(E1045)、作る式とパターンが同じ索引を引くので、n個のフィールドへのn個の参照が
+    /// nの2乗にならない。
+    pub field_indices: FxHashMap<String, u32>,
 }
 
 impl Constructor {
-    /// 名前 `name` のフィールドの、宣言の中の番号。
+    /// 名前 `name` のフィールドの、宣言の中の番号。宣言で重複した名前(E1045)は、最初の番号である。
     pub fn field_index(&self, name: &str) -> Option<u32> {
-        self.field_names
-            .as_ref()?
-            .iter()
-            .position(|field| field.name == name)
-            .map(|index| index as u32)
+        self.field_indices.get(name).copied()
     }
 }
 

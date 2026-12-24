@@ -1,8 +1,11 @@
 //! `data` の宣言の変換 (docs/spec/declarations.md の「`data` と `type`」)。名前の表と重複の判定は `DefMap` が持つ。
 
+use std::collections::hash_map::Entry;
+
 use eml_diagnostics::{Diagnostic, FileId, Label, TextRange};
 use eml_extern::ExternType;
 use la_arena::Arena;
+use rustc_hash::FxHashMap;
 
 use super::ItemLowering;
 use super::types::{TypeLowering, Vars};
@@ -152,6 +155,7 @@ impl ItemLowering<'_> {
                     diagnostics: &mut *self.diagnostics,
                 };
                 let alt = constructor.ptr.to_node(self.root);
+                let mut field_indices = FxHashMap::default();
                 let (fields, field_names) = match alt.record_fields() {
                     // 型のないフィールドの宣言 (構文の誤り) も `Error` の型で置き、名前と型の番号をそろえる
                     Some(record) => {
@@ -168,14 +172,19 @@ impl ItemLowering<'_> {
                                 name: name.text().to_string(),
                                 range: name.text_range(),
                             };
-                            if let Some(first) = names.iter().find(|first| first.name == field.name)
-                            {
-                                lowering.diagnostics.push(duplicate_field(
-                                    self.file,
-                                    &field.name,
-                                    first.range,
-                                    field.range,
-                                ));
+                            match field_indices.entry(field.name.clone()) {
+                                Entry::Occupied(first) => {
+                                    let first = &names[*first.get() as usize];
+                                    lowering.diagnostics.push(duplicate_field(
+                                        self.file,
+                                        &field.name,
+                                        first.range,
+                                        field.range,
+                                    ));
+                                }
+                                Entry::Vacant(vacant) => {
+                                    vacant.insert(names.len() as u32);
+                                }
                             }
                             names.push(field);
                         }
@@ -213,6 +222,7 @@ impl ItemLowering<'_> {
                         fields,
                         fixity,
                         field_names,
+                        field_indices,
                     }),
                 );
                 debug_assert_eq!(allocated, id);
