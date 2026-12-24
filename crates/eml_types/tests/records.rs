@@ -336,3 +336,67 @@ fn an_abstract_field_is_hidden_outside_its_module() {
       test.em 7:17 hidden by `abstract`
     ");
 }
+
+#[test]
+fn every_projection_of_a_tuple_discards_its_linear_elements() {
+    // 同じタプルの型の2つの射影が、それぞれ線形な要素を報告する。`Unr`の要素は報告しない
+    let text = "import std.FileIn\nf : (String, FileIn.FileIn, String) -> (String, String)\nf t = (t.0, t.2)";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E3004 3:8 the element `1` is discarded, but it holds a linear value
+      3:8 this projection leaves the element `1` behind
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: take the tuple apart with a pattern and pass element `1` to `drop`
+    E3002 3:13 `t` must be used exactly once, but it is used more than once
+      3:13 used again here
+      3:8 first used here
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+    E3004 3:13 the element `1` is discarded, but it holds a linear value
+      3:13 this projection leaves the element `1` behind
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: take the tuple apart with a pattern and pass element `1` to `drop`
+    ");
+}
+
+#[test]
+fn a_tuple_projection_keeps_no_list_of_the_other_elements() {
+    // タプルの射影が捨てる要素は値の型から列挙するので、`discarded`は射影ごとに要素の列を持たない。持つと、n要素の
+    // タプルのn個の射影の手間がnの2乗になる。コンストラクタの射影は、ほかのフィールドを持つ
+    let text = "data P = | P { a : Int, b : Int, c : Int }\n\nf : (Int, Int, Int) -> Int\nf t = t.1\n\ng : P -> Int\ng p = p.b";
+    let checked = check(text);
+    assert_eq!(full(checked.files(), &checked.diagnostics), "");
+    let program = &checked.program;
+    let body = |name: &str| {
+        let (id, _) = program
+            .functions()
+            .find(|(id, function)| {
+                program.modules[id.module].name == "Main" && function.name == name
+            })
+            .unwrap();
+        &checked.typed.bodies[id]
+    };
+    let tuple = body("f");
+    assert_eq!(tuple.fields.values().count(), 1);
+    assert_eq!(tuple.discarded.values().count(), 0);
+    let record = body("g");
+    let discarded: Vec<Vec<u32>> = record
+        .discarded
+        .values()
+        .map(|fields| fields.iter().map(|&(field, _)| field).collect())
+        .collect();
+    assert_eq!(discarded, [vec![0, 2]]);
+}
+
+#[test]
+fn a_tuple_projection_whose_value_type_is_cut_reports_only_the_cycle() {
+    // `Box`の鎖が出現の検査の予算より深いので、束縛は本体の終わりまで先送りになり、閉路の切りが`if`の型を`Error`に
+    // する。射影は読んだタプルの型から要素を列挙するので、値の型が`Error`になっても止まらない
+    let mut text = "data Box a = | Box a\n\nmain : Unit -> <IO> Unit\nmain () =\n  let h = fn x ->\n    let t0 = Box x\n".to_string();
+    for k in 1..=40 {
+        text.push_str(&format!("    let t{k} = Box t{}\n", k - 1));
+    }
+    text.push_str("    let p = (if True then x else (0, t40)).0\n    0\n  println \"ok\"");
+    insta::assert_snapshot!(diagnostics(&text), @"
+    E2005 47:34 this expression would have an infinite type
+      47:34 infinite type
+    ");
+}

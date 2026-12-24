@@ -95,6 +95,40 @@ pub(crate) enum Provenance {
     Given,
     /// 本体の検査の表の既定値で、由来を付け忘れた制約である。値は検査している関数の名前の位置。
     Unattributed(Span),
+    /// タプルの要素の番号`element`を捨てる射影の由来。同じタプルの型の射影をまとめて持ち、違反したときに、その要素を
+    /// 捨てる射影ごとの由来(`KindReason::DiscardedField`)に展開する。射影ごとに制約を出すと、n要素のタプルのn個の射影で
+    /// 制約がnの2乗になるためである。どの射影の由来も同じ制約から出るので、違反するかどうかは射影によらない。
+    Discards(Arc<TupleSites>, u32),
+}
+
+/// 同じタプルの型を射影した所。使用回数のパスが本体の終わりに作る。
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TupleSites {
+    pub file: FileId,
+    /// 射影の式の範囲と、射影が取り出す要素の番号と、セクション`(.k)`の引数を射影するか。式の順に並ぶ。
+    pub sites: Vec<(TextRange, u32, bool)>,
+}
+
+impl TupleSites {
+    /// 要素`element`を捨てる射影ごとの由来。
+    pub fn origins(&self, element: u32) -> impl Iterator<Item = KindOrigin> + '_ {
+        self.sites
+            .iter()
+            .filter(move |&&(_, index, _)| index != element)
+            .map(move |&(range, _, section)| KindOrigin {
+                span: Span {
+                    file: self.file,
+                    range,
+                },
+                reason: KindReason::DiscardedField {
+                    name: element.to_string(),
+                    site: DiscardSite::Projection {
+                        tuple: true,
+                        section,
+                    },
+                },
+            })
+    }
 }
 
 impl Provenance {
@@ -109,7 +143,8 @@ impl Provenance {
             | Provenance::Declaration
             | Provenance::Join
             | Provenance::Given
-            | Provenance::Unattributed(_) => None,
+            | Provenance::Unattributed(_)
+            | Provenance::Discards(..) => None,
         }
     }
 }

@@ -49,15 +49,17 @@ pub(crate) fn solve_scc(
         merged.own.iter().map(|own| own.mult.clone()).collect(),
     );
     let carry_violated = violated_carries(&merged.carries, &lin, &mult);
-    let lin_reported = lin_violated.iter().filter_map(|&index| {
-        let origin = reportable(&merged.lin.origins[index])?;
-        Some(with_cause(origin, &merged.lin, index, &lin_causes))
+    let (lin_bounds, causes) = (&merged.lin, &lin_causes);
+    let lin_reported = lin_violated.iter().flat_map(|&index| {
+        reportable(&lin_bounds.origins[index])
+            .into_iter()
+            .map(move |origin| with_cause(origin, lin_bounds, index, causes))
     });
     let violated = lin_reported
         .chain(
             carry_violated
                 .iter()
-                .filter_map(|&index| reportable(&merged.carries[index].origin)),
+                .flat_map(|&index| reportable(&merged.carries[index].origin)),
         )
         .collect();
     let distinct = distinct_carries(&merged.carries, &lin_graph, &mult_graph);
@@ -79,18 +81,20 @@ pub(crate) fn solve_scc(
     }
 }
 
-/// 違反した制約のうち報告するものの由来。由来を付け忘れた制約の違反は処理系の誤りである。debug ビルドでは止め、release
-/// ビルドでは、違反のあるプログラムを通さないよう関数を指す E3001 にする。
-fn reportable(provenance: &Provenance) -> Option<KindOrigin> {
+/// 違反した制約のうち報告するものの由来。タプルの射影の制約は、その要素を捨てる射影ごとの由来に展開する。由来を付け
+/// 忘れた制約の違反は処理系の誤りである。debugビルドでは止め、releaseビルドでは、違反のあるプログラムを通さないよう
+/// 関数を指すE3001にする。
+fn reportable(provenance: &Provenance) -> Vec<KindOrigin> {
     match provenance {
-        Provenance::At(origin) => Some(KindOrigin::clone(origin)),
-        Provenance::Suppressed | Provenance::Given => None,
+        Provenance::At(origin) => vec![KindOrigin::clone(origin)],
+        Provenance::Discards(sites, element) => sites.origins(*element).collect(),
+        Provenance::Suppressed | Provenance::Given => Vec::new(),
         Provenance::Declaration | Provenance::Join => {
             unreachable!("a constraint from a declaration or a join alone is never violated")
         }
         Provenance::Unattributed(span) => {
             debug_assert!(false, "a violated Kind constraint has no origin");
-            Some(unattributed_origin(*span))
+            vec![unattributed_origin(*span)]
         }
     }
 }

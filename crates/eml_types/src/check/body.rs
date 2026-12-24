@@ -58,9 +58,13 @@ pub(crate) struct BodyTyping {
     pub masks: FxHashMap<(ExprId, usize), Vec<MaskItem>>,
     /// 射影が指すフィールド。
     pub fields: ArenaMap<ExprId, FieldTarget>,
+    /// タプルの射影が読んだタプルの型の節点。使用回数のパスが、捨てる要素をここから列挙する。値の式の型は本体の終わりの
+    /// 閉路の切りで`Error`になりうるが、タプルの節点は変数でないので、束縛されずに要素を持ち続ける。
+    pub tuples: ArenaMap<ExprId, Ty>,
     /// 更新が作り直すコンストラクタとフィールド。
     pub updates: ArenaMap<ExprId, Update<Ty>>,
-    /// 射影と更新が捨てるフィールドの番号と型。使用回数のパスが `_` で受けた値と同じく `Unr` の制約を出す。
+    /// コンストラクタの射影と更新が捨てるフィールドの番号と型。使用回数のパスが`_`で受けた値と同じく`Unr`の制約を
+    /// 出す。タプルの射影は入れず、捨てる要素は`tuples`から列挙する。
     pub discarded: ArenaMap<ExprId, Vec<(u32, Ty)>>,
     /// `var` の変数のノードと型 (docs/spec/types.md の「`var` の変数」)。
     pub vars: ArenaMap<VarId, Ty>,

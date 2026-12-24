@@ -20,8 +20,10 @@ struct ResolvedField {
     target: FieldTarget,
     /// フィールドの型。型引数で具体化してある。
     ty: Ty,
-    /// ほかのフィールドの番号と、具体化した型。
-    rest: Vec<(u32, Ty)>,
+    /// ほかのフィールドの番号と、具体化した型。コンストラクタのフィールドだけが持つ。タプルの射影が捨てる要素は、
+    /// 使用回数のパスとCore IRがタプルの型から列挙する。射影ごとに要素の列を作ると、n要素のタプルのn個の射影の
+    /// 手間がnの2乗になるからである。
+    rest: Option<Vec<(u32, Ty)>>,
 }
 
 /// フィールドを引く式の種類。診断の言い方を変える。
@@ -32,7 +34,7 @@ enum Site {
 }
 
 impl BodyCheck<'_, '_> {
-    /// 射影 `e.f`。結果はフィールドの型で、取り出さない残りのフィールドは `discarded` に残す。
+    /// 射影`e.f`。結果はフィールドの型で、コンストラクタの取り出さない残りのフィールドは`discarded`に残す。
     pub(super) fn projection(&mut self, id: ExprId, base: ExprId, field: &FieldUse) -> Ty {
         let base_ty = self.infer_expr(base);
         if let TyShape::Var(_) = self.table.shape(base_ty) {
@@ -51,7 +53,15 @@ impl BodyCheck<'_, '_> {
             return self.table.error;
         };
         self.typing.fields.insert(id, resolved.target);
-        self.typing.discarded.insert(id, resolved.rest);
+        match resolved.rest {
+            Some(rest) => {
+                self.typing.discarded.insert(id, rest);
+            }
+            None => {
+                let tuple = self.table.resolve(base_ty);
+                self.typing.tuples.insert(id, tuple);
+            }
+        }
         resolved.ty
     }
 
@@ -195,17 +205,13 @@ impl BodyCheck<'_, '_> {
             TyShape::Error => None,
             TyShape::Tuple(elements) => match key {
                 FieldKey::Index(index) if (*index as usize) < elements.len() => {
-                    let rest = (0..elements.len() as u32)
-                        .filter(|other| other != index)
-                        .map(|other| (other, elements[other as usize]))
-                        .collect();
                     Some(ResolvedField {
                         target: FieldTarget::Tuple {
                             arity: elements.len() as u32,
                             index: *index,
                         },
                         ty: elements[*index as usize],
-                        rest,
+                        rest: None,
                     })
                 }
                 _ => {
@@ -280,7 +286,7 @@ impl BodyCheck<'_, '_> {
         Some(ResolvedField {
             target: FieldTarget::Constructor { ctor, field: index },
             ty: fields[index as usize],
-            rest,
+            rest: Some(rest),
         })
     }
 

@@ -740,3 +740,39 @@ pub fn wide_tuple_binds(n: usize) -> Source {
 pub fn wide_tuple_binds_err(n: usize) -> Source {
     tuple_binds(n, true)
 }
+
+/// `n`要素のタプルを1度束ね、`n`個の射影を順に使う。どの射影も幅`n`のタプルを読む。`functions`なら要素は関数で、
+/// どの要素のKindも定数の`Unr`でないので、残りの要素の制約を定数の`Unr`として省けず、`discard_tuple_elements`が
+/// 制約を出す道を通る。
+fn projections(n: usize, functions: bool) -> Source {
+    let mut text = "main : Unit -> <IO, Panic> Unit\nmain () =\n".to_string();
+    if functions {
+        writeln!(
+            text,
+            "  let t = ({})",
+            joined(n, ", ", |k| format!("fn y -> y + {k}"))
+        )
+        .unwrap();
+        text.push_str("  let x0 = t.0 0\n");
+    } else {
+        writeln!(text, "  let t = ({})", joined(n, ", ", |k| k.to_string())).unwrap();
+        text.push_str("  let x0 = t.0\n");
+    }
+    for k in 1..n {
+        if functions {
+            writeln!(text, "  let x{k} = t.{k} x{}", k - 1).unwrap();
+        } else {
+            writeln!(text, "  let x{k} = x{} + t.{k}", k - 1).unwrap();
+        }
+    }
+    writeln!(text, "  println (show x{})", n - 1).unwrap();
+    program(text)
+}
+
+pub fn tuple_projections(n: usize) -> Source {
+    projections(n, false)
+}
+
+pub fn tuple_projections_fn(n: usize) -> Source {
+    projections(n, true)
+}

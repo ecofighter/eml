@@ -3,7 +3,9 @@
 //! (docs/implementation/diagnostics.md の「線形性の診断」)。持ち越し規則は別のパス (`carry`) で検査する。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 use std::ops::Bound as Edge;
+use std::sync::Arc;
 
 use eml_diagnostics::{FileId, TextRange, TextSize};
 use eml_hir::{
@@ -17,11 +19,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::check::BodyTyping;
 use crate::diverge::diverging_call;
 use crate::kind::{
-    Bound, DiscardSite, KindOrigin, KindReason, Provenance, Span, UntakenPath, UnusedPath,
-    VarMisuse,
+    Bound, DiscardSite, KindOrigin, KindReason, Provenance, Span, TupleSites, UntakenPath,
+    UnusedPath, VarMisuse,
 };
 use crate::store::TypeStore;
-use crate::table::{Exporter, Table};
+use crate::table::{Exporter, Table, Ty, TyShape};
 use crate::ty::Linearity;
 use crate::{FieldTarget, VarClass};
 
@@ -173,11 +175,14 @@ pub(crate) fn constrain(
         guarded: guarded(body, &recursive),
         under: FxHashSet::default(),
         recursive,
+        tuples: Vec::new(),
+        tuple_groups: FxHashMap::default(),
     };
     let uses = usage.expr(body.root);
     for &param in &body.params {
         usage.check_pat(param, &uses, body.root);
     }
+    usage.discard_tuple_elements();
     // 再帰する組の関数は `Unr` で、組の本体の中の参照は捕まえた値でもない。持ち上げた関数の中に手放す値はないので
     // 記録から除く
     let recursive = usage.recursive;
@@ -197,6 +202,15 @@ pub(crate) fn constrain(
     }
     implicit_drops.retain(|_, locals| !locals.is_empty());
     implicit_drops
+}
+
+/// 同じタプルの型を射影した所と、Kindが定数の`Unr`でない要素の番号と型。定数の`Unr`の要素の制約は必ず成り立つので
+/// 出さない。
+struct TupleGroup {
+    elements: Vec<(u32, Ty)>,
+    sites: Vec<(TextRange, u32, bool)>,
+    /// 射影が取り出す要素が2つ以上あるか。そうなら、どの要素もどれかの射影が捨てる。
+    mixed: bool,
 }
 
 struct Usage<'a, 'c> {
@@ -238,6 +252,10 @@ struct Usage<'a, 'c> {
     under: FxHashSet<(LocalId, TextRange)>,
     /// 再帰する組の関数。
     recursive: FxHashSet<LocalId>,
+    /// 射影したタプルの型の節点ごとの組。節点は初めて射影した順に並ぶ。`discard_tuple_elements`が組ごとに制約を出す。
+    tuples: Vec<TupleGroup>,
+    /// タプルの型の節点から、`tuples`の中の番号への対応。
+    tuple_groups: FxHashMap<Ty, usize>,
 }
 
 impl<'a> Usage<'a, '_> {
@@ -977,36 +995,42 @@ impl<'a> Usage<'a, '_> {
         TextRange::new(end - len, end)
     }
 
-    /// 射影と更新が捨てるフィールドは、`_` で受けた値と同じく `Unr` でなければならない
-    /// (docs/spec/records.md の「線形性の規則」)。
+    /// 射影と更新が捨てるフィールドは、`_`で受けた値と同じく`Unr`でなければならない
+    /// (docs/spec/records.mdの「線形性の規則」)。タプルの射影は、読んだタプルの型の組に射影した所を足すだけで、制約は
+    /// `discard_tuple_elements`が出す。
     fn discard_fields(&mut self, id: ExprId) {
+        let body = self.body;
+        let range = body.exprs[id].range;
+        if let ExprKind::Field { base, .. } = &body.exprs[id].kind
+            && let Some(&FieldTarget::Tuple { index, .. }) = self.typing.fields.get(id)
+        {
+            let section = self.is_section(*base);
+            let group = self.tuple_group(self.typing.tuples[id]);
+            let group = &mut self.tuples[group];
+            group.mixed |= group
+                .sites
+                .first()
+                .is_some_and(|&(_, first, _)| first != index);
+            group.sites.push((range, index, section));
+            return;
+        }
         let Some(discarded) = self.typing.discarded.get(id) else {
             return;
         };
-        let body = self.body;
-        let range = body.exprs[id].range;
         for &(field, ty) in discarded {
             let (name, site) = match &body.exprs[id].kind {
                 ExprKind::Field { base, .. } => {
-                    // セクション `(.f)` の引数は脱糖が作った隠れた変数である
-                    let section = matches!(&body.exprs[*base].kind,
-                        ExprKind::Path(Res::Local(local)) if body.locals[*local].is_hidden());
-                    match self.typing.fields.get(id) {
-                        Some(&FieldTarget::Constructor { ctor, .. }) => (
-                            self.field_name(ctor, field),
-                            DiscardSite::Projection {
-                                tuple: false,
-                                section,
-                            },
-                        ),
-                        _ => (
-                            field.to_string(),
-                            DiscardSite::Projection {
-                                tuple: true,
-                                section,
-                            },
-                        ),
-                    }
+                    let ctor = match self.typing.fields.get(id) {
+                        Some(&FieldTarget::Constructor { ctor, .. }) => ctor,
+                        _ => unreachable!("`discarded` holds the fields of a constructor"),
+                    };
+                    (
+                        self.field_name(ctor, field),
+                        DiscardSite::Projection {
+                            tuple: false,
+                            section: self.is_section(*base),
+                        },
+                    )
                 }
                 _ => {
                     let ctor = self.typing.updates[id].ctor;
@@ -1016,6 +1040,61 @@ impl<'a> Usage<'a, '_> {
             self.with_origin(range, KindReason::DiscardedField { name, site }, |table| {
                 table.kind_at_most(ty, Bound::Const(Linearity::Unr))
             });
+        }
+    }
+
+    /// 射影の値が、セクション`(.f)`の引数か。その引数は脱糖が作った隠れた変数である。
+    fn is_section(&self, base: ExprId) -> bool {
+        matches!(&self.body.exprs[base].kind,
+            ExprKind::Path(Res::Local(local)) if self.body.locals[*local].is_hidden())
+    }
+
+    /// タプルの型の節点`tuple`の組の番号。初めての節点なら、Kindが定数の`Unr`でない要素を求めて組を作る。
+    fn tuple_group(&mut self, tuple: Ty) -> usize {
+        if let Some(&group) = self.tuple_groups.get(&tuple) {
+            return group;
+        }
+        let TyShape::Tuple(elements) = self.table.shape(tuple) else {
+            unreachable!("a tuple projection records the node of a tuple")
+        };
+        let elements = elements.clone();
+        let elements = (0..elements.len() as u32)
+            .zip(elements)
+            .filter(|&(_, ty)| self.table.kind_bound(ty) != Bound::Const(Linearity::Unr))
+            .collect();
+        self.tuples.push(TupleGroup {
+            elements,
+            sites: Vec::new(),
+            mixed: false,
+        });
+        self.tuple_groups.insert(tuple, self.tuples.len() - 1);
+        self.tuples.len() - 1
+    }
+
+    /// タプルの射影が捨てる要素は、`_`で受けた値と同じく`Unr`でなければならない。制約は射影ごとでなく、タプルの型の
+    /// 節点と要素ごとに1つ出し、由来にその型の射影をすべて持たせる。射影ごとに出すと、n要素のタプルのn個の射影で
+    /// 制約がnの2乗になるためである。違反すれば、その要素を捨てる射影ごとに報告する(`Provenance::Discards`)。
+    fn discard_tuple_elements(&mut self) {
+        for group in mem::take(&mut self.tuples) {
+            let sites = Arc::new(TupleSites {
+                file: self.file,
+                sites: group.sites,
+            });
+            let only = (!group.mixed).then(|| sites.sites[0].1);
+            for (element, ty) in group.elements {
+                // 射影がどれもこの要素を取り出すなら、捨てる射影はない
+                if only == Some(element) {
+                    continue;
+                }
+                let origin = if self.reliable {
+                    Provenance::Discards(sites.clone(), element)
+                } else {
+                    Provenance::Suppressed
+                };
+                let previous = self.table.set_kind_origin(origin);
+                self.table.kind_at_most(ty, Bound::Const(Linearity::Unr));
+                self.table.set_kind_origin(previous);
+            }
         }
     }
 

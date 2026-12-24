@@ -1146,18 +1146,36 @@ impl FnLowering<'_> {
         };
         let ty = self.ty(id);
         let result = self.type_repr(ty);
-        // 取り出さない残りのフィールドの型は `discarded` にある。`discarded` が狙い以外のフィールドを
-        // すべて並べることに頼るので、埋まらない位置を `Unr` で済ませない
-        let rest = &self.ctx.types.discarded[id];
-        let mut marks = vec![None; rest.len() + 1];
-        marks[index as usize] = Some(mark(self.ctx.store, ty, self.ctx.hir));
-        for &(field, field_ty) in rest {
-            marks[field as usize] = Some(mark(self.ctx.store, field_ty, self.ctx.hir));
-        }
-        let marks: Vec<Mark> = marks
-            .into_iter()
-            .map(|mark| mark.expect("`discarded` lists every field but the target"))
-            .collect();
+        let marks: Vec<Mark> = match self.ctx.types.fields[id] {
+            // 取り出さない残りの要素の型は、値の式の型(`BodyTypes::exprs`)の要素である。タプルの射影は
+            // `discarded`に入らない。狙いの印は、コンストラクタと同じく射影の式の型で読む
+            FieldTarget::Tuple { .. } => {
+                let TypeKind::Tuple(elements) = self.ctx.store.kind(self.ty(base)) else {
+                    unreachable!("a tuple projection reads a tuple")
+                };
+                (0..elements.len() as u32)
+                    .zip(elements)
+                    .map(|(field, &element)| {
+                        let element = if field == index { ty } else { element };
+                        mark(self.ctx.store, element, self.ctx.hir)
+                    })
+                    .collect()
+            }
+            // 取り出さない残りのフィールドの型は`discarded`にある。`discarded`が狙い以外のフィールドを
+            // すべて並べることに頼るので、埋まらない位置を`Unr`で済ませない
+            FieldTarget::Constructor { .. } => {
+                let rest = &self.ctx.types.discarded[id];
+                let mut marks = vec![None; rest.len() + 1];
+                marks[index as usize] = Some(mark(self.ctx.store, ty, self.ctx.hir));
+                for &(field, field_ty) in rest {
+                    marks[field as usize] = Some(mark(self.ctx.store, field_ty, self.ctx.hir));
+                }
+                marks
+                    .into_iter()
+                    .map(|mark| mark.expect("`discarded` lists every field but the target"))
+                    .collect()
+            }
+        };
         let fields = self.unpack_fields(value, ctor, &[(index, result)], &marks);
         Atom::Var(fields[index as usize])
     }
