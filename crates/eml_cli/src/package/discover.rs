@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use eml_hir::{EntryPlace, ModulePath, Packages, Request, Target, module_segment};
+use rustc_hash::FxHashMap;
 
 use super::graph::{self, Graph, standalone};
 use super::paths::{
@@ -13,6 +14,7 @@ use super::paths::{
 };
 use super::{Error, MANIFEST};
 use crate::FsProvider;
+use crate::fs_provider::{Found, Listings};
 
 /// `--manifest`の値。旗がなければ、エントリから上へmanifestを探す。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,8 +46,8 @@ pub struct Project {
 }
 
 impl Project {
-    fn read(dir: PathBuf, shown: String) -> Result<Project, Error> {
-        let graph = graph::read(dir.clone(), shown.clone())?;
+    fn read(listings: &Listings, dir: PathBuf, shown: String) -> Result<Project, Error> {
+        let graph = graph::read(listings, dir.clone(), shown.clone())?;
         Ok(Project { graph, dir, shown })
     }
 
@@ -87,58 +89,81 @@ impl Project {
                 self.shown_library()
             )));
         };
-        let mut modules = Vec::new();
-        let mut open = Vec::new();
-        walk(
-            library,
-            &self.shown_library(),
-            &mut Vec::new(),
-            &mut open,
-            &mut modules,
-        )?;
-        Ok(modules)
+        walk(library, &self.shown_library())
     }
 }
 
-/// ライブラリのディレクトリ`dir` (表示は`shown`) の下を名前の順に歩く。`segments`は`dir`のモジュールのパスで、`open`は
-/// 今降りているディレクトリの正規のパスと表示である。
-fn walk(
-    dir: &Path,
-    shown: &str,
-    segments: &mut Vec<String>,
-    open: &mut Vec<(PathBuf, String)>,
-    modules: &mut Vec<(ModulePath, String)>,
-) -> Result<(), Error> {
-    let unreadable =
-        |shown: &str, reason: String| Error::new(format!("cannot read `{shown}`: {reason}"));
-    let canonical = fs::canonicalize(dir).map_err(|error| unreadable(shown, error.to_string()))?;
-    if let Some((_, ancestor)) = open.iter().find(|(other, _)| *other == canonical) {
+/// 降りているディレクトリの1つ。
+struct Frame {
+    dir: PathBuf,
+    shown: String,
+    canonical: PathBuf,
+    /// まだ見ていない名前。名前の順に並ぶ。
+    names: std::vec::IntoIter<String>,
+}
+
+/// `dir`に降りる。`open`は降りているディレクトリの正規のパスから表示への表で、`dir`を足す。
+fn enter(
+    dir: PathBuf,
+    shown: String,
+    open: &mut FxHashMap<PathBuf, String>,
+) -> Result<Frame, Error> {
+    let canonical =
+        fs::canonicalize(&dir).map_err(|error| unreadable(&shown, error.to_string()))?;
+    if let Some(ancestor) = open.get(&canonical) {
         return Err(Error::new(format!(
             "`{shown}` leads back to `{ancestor}`; the library's directories form a loop"
         )));
     }
     let mut names = Vec::new();
-    for entry in fs::read_dir(dir).map_err(|error| unreadable(shown, error.to_string()))? {
-        let entry = entry.map_err(|error| unreadable(shown, error.to_string()))?;
+    for entry in fs::read_dir(&dir).map_err(|error| unreadable(&shown, error.to_string()))? {
+        let entry = entry.map_err(|error| unreadable(&shown, error.to_string()))?;
         // UTF-8でない名前はモジュールの名前でない
         if let Ok(name) = entry.file_name().into_string() {
             names.push(name);
         }
     }
     names.sort();
-    open.push((canonical, shown.to_string()));
-    for name in names {
-        let path = dir.join(&name);
+    open.insert(canonical.clone(), shown.clone());
+    Ok(Frame {
+        dir,
+        shown,
+        canonical,
+        names: names.into_iter(),
+    })
+}
+
+fn unreadable(shown: &str, reason: String) -> Error {
+    Error::new(format!("cannot read `{shown}`: {reason}"))
+}
+
+/// ライブラリのディレクトリ`library` (表示は`shown`) の下を名前の順に前順で歩いて、モジュールを読む。ディレクトリの
+/// 深さは入力の大きさなので、再帰しない。
+fn walk(library: &Path, shown: &str) -> Result<Vec<(ModulePath, String)>, Error> {
+    let mut modules = Vec::new();
+    let mut open = FxHashMap::default();
+    // `segments`は今のディレクトリのモジュールのパス
+    let mut segments: Vec<String> = Vec::new();
+    let mut frames = vec![enter(library.to_path_buf(), shown.to_string(), &mut open)?];
+    while let Some(frame) = frames.last_mut() {
+        let Some(name) = frame.names.next() else {
+            open.remove(&frame.canonical);
+            frames.pop();
+            segments.pop();
+            continue;
+        };
+        let path = frame.dir.join(&name);
         if module_segment(&name) {
             if fs::metadata(&path).is_ok_and(|meta| meta.is_dir()) {
-                segments.push(name.clone());
-                walk(&path, &format!("{shown}{name}/"), segments, open, modules)?;
-                segments.pop();
+                let shown = format!("{}{name}/", frame.shown);
+                segments.push(name);
+                let child = enter(path, shown, &mut open)?;
+                frames.push(child);
             }
         } else if let Some(stem) = name.strip_suffix(".em")
             && module_segment(stem)
         {
-            let file = format!("{shown}{name}");
+            let file = format!("{}{name}", frame.shown);
             let meta = fs::metadata(&path).map_err(|error| unreadable(&file, error.to_string()))?;
             if !meta.is_file() {
                 continue;
@@ -151,8 +176,7 @@ fn walk(
             modules.push((ModulePath(path), text));
         }
     }
-    open.pop();
-    Ok(())
+    Ok(modules)
 }
 
 /// エントリのファイルと、そのパッケージ。
@@ -240,9 +264,10 @@ pub fn for_entry(path: &Path, manifest: Option<&ManifestArg>) -> Result<Entry, E
         test: false,
     };
     let entry = absolute(path)?;
+    let listings = Listings::default();
     let (dir, root_shown) = match manifest {
         Some(ManifestArg::None) => return Ok(single(shown)),
-        Some(ManifestArg::Path(manifest)) => manifest_dir(manifest)?,
+        Some(ManifestArg::Path(manifest)) => manifest_dir(&listings, manifest)?,
         None => {
             let written = shown_dir(path.parent().unwrap_or(Path::new("")));
             let found = entry
@@ -250,14 +275,14 @@ pub fn for_entry(path: &Path, manifest: Option<&ManifestArg>) -> Result<Entry, E
                 .into_iter()
                 .flat_map(Path::ancestors)
                 .enumerate()
-                .find(|(_, dir)| has_manifest(dir));
+                .find(|(_, dir)| has_manifest(&listings, dir));
             match found {
                 None => return Ok(single(shown)),
                 Some((levels, dir)) => (dir.to_path_buf(), shown_ancestor(&written, levels)),
             }
         }
     };
-    let project = Project::read(dir, root_shown)?;
+    let project = Project::read(&listings, dir, root_shown)?;
     let refuse = |reason: String| {
         Error::not_an_entry(format!(
             "`{shown}` is not an entry of the package `{}` (`{}`): {reason}",
@@ -321,7 +346,7 @@ fn target(project: &Project, segments: &[&str]) -> Result<(Option<String>, bool)
 }
 
 /// `--manifest PATH`のパッケージのディレクトリ (字句の上の絶対パス) と、その表示のディレクトリ。
-fn manifest_dir(manifest: &Path) -> Result<(PathBuf, String), Error> {
+fn manifest_dir(listings: &Listings, manifest: &Path) -> Result<(PathBuf, String), Error> {
     let written = manifest.display();
     let not_a_manifest = || {
         Error::new(format!(
@@ -336,7 +361,7 @@ fn manifest_dir(manifest: &Path) -> Result<(PathBuf, String), Error> {
     } else {
         absolute(Path::new("."))?
     };
-    if let Some((name, actual)) = case_mismatch(&base, manifest) {
+    if let Some((name, actual)) = case_mismatch(listings, &base, manifest) {
         return Err(Error::case("`--manifest`", &name, &actual));
     }
     let meta = fs::metadata(manifest)
@@ -353,8 +378,9 @@ fn manifest_dir(manifest: &Path) -> Result<(PathBuf, String), Error> {
 
 /// `eml check --manifest PATH`のパッケージ。
 pub fn for_manifest(manifest: &Path) -> Result<Project, Error> {
-    let (dir, shown) = manifest_dir(manifest)?;
-    Project::read(dir, shown)
+    let listings = Listings::default();
+    let (dir, shown) = manifest_dir(&listings, manifest)?;
+    Project::read(&listings, dir, shown)
 }
 
 /// エントリの表示のパス。モジュールの名前は`/`で区切るので、Windowsでは`\`を`/`に替える
@@ -375,24 +401,11 @@ fn exact_spelling(path: &Path) -> PathBuf {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
-    let Ok(entries) = fs::read_dir(dir) else {
-        return path.to_path_buf();
-    };
-    let lowered = name.to_lowercase();
-    let mut differently_cased = None;
-    for entry in entries.flatten() {
-        let Ok(actual) = entry.file_name().into_string() else {
-            continue;
-        };
-        if actual == name {
-            return path.to_path_buf();
-        }
-        if actual.to_lowercase() == lowered {
-            differently_cased = Some(actual);
-        }
-    }
-    match differently_cased {
-        Some(actual) => path.with_file_name(actual),
-        None => path.to_path_buf(),
+    match Listings::default().of(dir) {
+        Ok(listing) => match listing.find(name) {
+            Found::DifferentlyCased(actual) => path.with_file_name(actual),
+            Found::Exact | Found::Missing => path.to_path_buf(),
+        },
+        Err(_) => path.to_path_buf(),
     }
 }

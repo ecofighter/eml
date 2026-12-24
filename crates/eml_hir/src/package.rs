@@ -660,6 +660,22 @@ pub fn single_file(path: &str) -> (Packages, EntryPlace<'_>) {
 /// (パッケージ、パス) の鍵でモジュールの本文を読む。IOは実装だけが持つ。
 pub trait ModuleSource {
     fn read(&self, package: PackageId, path: &ModulePath) -> Result<String, ReadError>;
+
+    /// 1回の読み込みの要求が読むソース。ディレクトリの一覧のように、要求の間は変わらないとみなして覚えられるものを持つ
+    /// 実装が差し替える (docs/implementation/architecture.mdの「CLI と lib API」)。既定は自分自身である。
+    fn snapshot(&self) -> Box<dyn ModuleSource + '_> {
+        Box::new(self)
+    }
+}
+
+impl<T: ModuleSource + ?Sized> ModuleSource for &T {
+    fn read(&self, package: PackageId, path: &ModulePath) -> Result<String, ReadError> {
+        (**self).read(package, path)
+    }
+
+    fn snapshot(&self) -> Box<dyn ModuleSource + '_> {
+        (**self).snapshot()
+    }
 }
 
 /// ソースの答えのうち、本文でないもの。文は持たない。E1026の文は読み込みの段が種類から書くので、出力がOSの文に

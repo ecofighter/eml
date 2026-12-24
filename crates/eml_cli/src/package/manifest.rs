@@ -8,9 +8,11 @@ use std::path::Path;
 
 use eml_hir::{NameError, package_name};
 use toml::{Table, Value};
+use toml_parser::lexer::TokenKind;
 
 use super::Error;
 use super::paths::case_mismatch;
+use crate::fs_provider::Listings;
 
 /// manifestのファイルの名前。
 pub const MANIFEST: &str = "eml.toml";
@@ -45,6 +47,15 @@ impl Manifest {
     /// パッケージのディレクトリ`dir`の`eml.toml`を読む。`shown`は表示するパッケージのディレクトリで、`/`で終わるか
     /// 空である。誤りの文はmanifestを`shown`に`eml.toml`を継いだパスで示す。
     pub fn read(dir: &Path, shown: &str) -> Result<Manifest, Error> {
+        Manifest::read_listed(&Listings::default(), dir, shown)
+    }
+
+    /// `read`で、ディレクトリの一覧を呼ぶ側の覚え書き`listings`から引く。
+    pub(super) fn read_listed(
+        listings: &Listings,
+        dir: &Path,
+        shown: &str,
+    ) -> Result<Manifest, Error> {
         let m = format!("{shown}{MANIFEST}");
         let bytes = fs::read(dir.join(MANIFEST))
             .map_err(|error| Error::new(format!("cannot read `{m}`: {error}")))?;
@@ -54,7 +65,7 @@ impl Manifest {
         // 書いた`lib.path`だけを確かめる。既定の`src`がないのは、ライブラリのないパッケージである。大文字と小文字の
         // 違いを先に見るのは、大文字と小文字を区別するファイルシステムでも、ないディレクトリでなく違いとして示すためである
         if let Some(lib) = &manifest.lib_path {
-            if let Some((written, actual)) = case_mismatch(dir, Path::new(lib)) {
+            if let Some((written, actual)) = case_mismatch(listings, dir, Path::new(lib)) {
                 return Err(Error::case(
                     &format!("`{m}`: `lib.path`"),
                     &written,
@@ -80,10 +91,16 @@ const DEFAULT_LIB: &str = "src";
 
 /// ファイルを見ない検査を、docs/spec/modules.mdの「manifest」の順に行う。誤りの文は`{m}: `の前置きを持たない。
 fn parse(text: &str) -> Result<Manifest, String> {
+    // 深さは`toml`が読む前に確かめる。`toml`の読み込みと値の後始末は、深さに比例して再帰する
+    if nesting(text) > MANIFEST_DEPTH {
+        return Err(format!(
+            "the manifest nests deeper than {MANIFEST_DEPTH} levels"
+        ));
+    }
     let table = text
         .parse::<Table>()
         .map_err(|error| error.to_string().trim_end().to_string())?;
-    if let Some(key) = datetime_in(&table, "") {
+    if let Some(key) = datetime_in(&table) {
         return Err(format!(
             "`{key}` is a date or time, which a manifest cannot hold"
         ));
@@ -134,24 +151,104 @@ fn sections(manifest: &Manifest) -> [(&'static str, &BTreeMap<String, DepEntry>)
     ]
 }
 
-/// 木の全体をキーの順に歩き、最初の日付か時刻の値のキーのパスを返す。日付と時刻はスキーマのどこにも現れないが、
-/// 後で意味を足せるよう、知らないフィールドの誤りより先に断る。
-fn datetime_in(table: &Table, parent: &str) -> Option<String> {
-    table
-        .iter()
-        .find_map(|(key, value)| datetime_at(value, join(parent, key)))
+/// manifestの表の木の深さの上限。`toml`は別に、鍵の列とインラインの入れ子をそれぞれ80までに抑えるが、重なると
+/// 木は深さ6,560になる (docs/spec/modules.mdの「manifest」)。
+const MANIFEST_DEPTH: usize = 128;
+
+/// `toml`が`text`から組む表の木の深さを上から抑える値を、字句の並びだけから数える。`MANIFEST_DEPTH`を超える値は
+/// `MANIFEST_DEPTH + 1`にする。
+///
+/// 数えは`K × (4 + B)`である。`K`は本文で最長の鍵の列の要素の数 (ドットがなければ1)、`B`は同時に開いている
+/// 括弧の最大の数で、`[`と`{`が開き、直近の開き括弧と対になる閉じ括弧だけが閉じる。`toml`の構文解析は使わない。
+/// 解析の誤りからの回復は、再帰の上限に当たったかどうかでも読み方が変わり、それをまねた数えは少なく数えうる
+/// からである。
+///
+/// 上限になる理由。根から値までの道は、見出し、根の表か見出しの表に書いた鍵の列、入れ子の入れ物の順に降りる。
+///
+/// - どの鍵の列も要素は`K`以下である。鍵の列は、ドット、鍵になる字句、空白の続きからだけできる
+/// - 見出しとドットの鍵は、表の配列を通ると1要素で2段 (配列とその最後の表) 降りるので、合わせて`4K`段以下である
+/// - 道の上の入れ物は、どれも中身を持つので、`toml`が`[`か`{`を読んで開いたもので、次の入れ物を開くときに、
+///   どれもここでも開いている。したがって道の上の入れ物は`B`個以下である
+/// - 入れ物1つが足す段は、配列なら1、インラインの表ならその中の鍵の列の`K`以下である。インラインの表の中の鍵の列は
+///   配列を通れない
+///
+/// これは`toml` 1.2と`toml_parser` 1.1の次の事実に依るので、`toml`を上げるときは確かめ直す。
+///
+/// - 配列とインラインの表を、`toml`はここの数えより遅くは閉じない。自分の閉じ括弧だけで閉じ、再帰の上限で
+///   読み飛ばすとき (`ignore_to_value_close`) も、対の釣り合いが取れた最初の閉じ括弧で止まる。対にならない
+///   閉じ括弧は、誤りか、中身のない入れ物になる
+/// - 閉じの出来事は飲み込まれない。出来事を読み飛ばすのは区切りの後の鍵の読み手 (`on_key`) だけで、解析器は
+///   どの区切りの後にも鍵の出来事を出す (本文に鍵がなければ空の鍵)
+/// - 見出しとドットの鍵が、1要素で2段を超えて降りることはない。インラインの表と表の配列でない配列には
+///   入れない
+fn nesting(text: &str) -> usize {
+    // 開いている括弧の、対になる閉じ括弧
+    let mut open: Vec<TokenKind> = Vec::new();
+    let mut most_open = 0;
+    let mut longest: usize = 1;
+    let mut segments = 1;
+    for token in toml_parser::Source::new(text).lex() {
+        let kind = token.kind();
+        match kind {
+            TokenKind::Dot => {
+                segments += 1;
+                longest = longest.max(segments);
+                continue;
+            }
+            TokenKind::Atom
+            | TokenKind::LiteralString
+            | TokenKind::BasicString
+            | TokenKind::MlLiteralString
+            | TokenKind::MlBasicString
+            | TokenKind::Whitespace => continue,
+            _ => segments = 1,
+        }
+        match kind {
+            TokenKind::LeftSquareBracket => open.push(TokenKind::RightSquareBracket),
+            TokenKind::LeftCurlyBracket => open.push(TokenKind::RightCurlyBracket),
+            TokenKind::RightSquareBracket | TokenKind::RightCurlyBracket
+                if open.last() == Some(&kind) =>
+            {
+                open.pop();
+            }
+            _ => {}
+        }
+        most_open = most_open.max(open.len());
+    }
+    longest
+        .saturating_mul(4 + most_open)
+        .min(MANIFEST_DEPTH + 1)
 }
 
-fn datetime_at(value: &Value, path: String) -> Option<String> {
-    match value {
-        Value::Datetime(_) => Some(path),
-        Value::Table(table) => datetime_in(table, &path),
-        Value::Array(items) => items
-            .iter()
-            .enumerate()
-            .find_map(|(i, item)| datetime_at(item, format!("{path}[{i}]"))),
-        Value::String(_) | Value::Integer(_) | Value::Float(_) | Value::Boolean(_) => None,
+/// 木の全体をキーの順に歩き、最初の日付か時刻の値のキーのパスを返す。日付と時刻はスキーマのどこにも現れないが、
+/// 後で意味を足せるよう、知らないフィールドの誤りより先に断る。
+fn datetime_in(table: &Table) -> Option<String> {
+    // 作業のスタックには逆の順に積んで、キーと添字の順に取り出す
+    let mut open: Vec<(&Value, String)> = table
+        .iter()
+        .rev()
+        .map(|(key, value)| (value, join("", key)))
+        .collect();
+    while let Some((value, path)) = open.pop() {
+        match value {
+            Value::Datetime(_) => return Some(path),
+            Value::Table(table) => open.extend(
+                table
+                    .iter()
+                    .rev()
+                    .map(|(key, value)| (value, join(&path, key))),
+            ),
+            Value::Array(items) => open.extend(
+                items
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .map(|(i, item)| (item, format!("{path}[{i}]"))),
+            ),
+            Value::String(_) | Value::Integer(_) | Value::Float(_) | Value::Boolean(_) => {}
+        }
     }
+    None
 }
 
 /// スキーマの歩き。各表のキーを順に見て、知らないキーと型の違いを最初に見つけたところで断り、表を見終えてから
@@ -329,4 +426,193 @@ fn library_path(text: &str) -> bool {
     segments_ok
         && !text.contains(['\\', ':'])
         && !matches!(first, Some("tests" | "examples" | "benches"))
+}
+
+#[cfg(test)]
+mod tests {
+    use toml::de::{DeTable, DeValue};
+
+    use super::*;
+
+    /// 期待する数えは`K × (4 + B)`である。
+    #[test]
+    fn nesting_counts_dotted_keys_and_brackets() {
+        for (text, expected) in [
+            ("a = 1", 4),
+            ("a.b.c = 1", 12),
+            ("[a.b]", 10),
+            ("[[a.b]]\nc = 1", 12),
+            ("a = [[[1]]]", 7),
+            ("a = {b = {c = 1}}", 6),
+            ("a = [{b.c = 1}]", 12),
+            ("a = [[1], [{x = 1}]]", 7),
+            // 最長の鍵の列と、開いている括弧の最大の数は、別々の場所のものでも掛ける
+            ("a = {b = {c.d = 1}, e = {}}", 12),
+            // 合わない閉じ括弧では、開き括弧は閉じない
+            ("a = [}, {]", 6),
+            // 文字列とコメントの中は数えない
+            ("a = \"[[.{{\" # [[{.{", 4),
+        ] {
+            assert_eq!(nesting(text), expected, "{text:?}");
+        }
+        // 閉じた見出しと前の行は、数えに積もらない
+        let flat: String = (0..100)
+            .map(|i| format!("[d{i}]\nv = {{ path = \"a.b\" }}\n"))
+            .collect();
+        assert_eq!(nesting(&flat), 5);
+    }
+
+    #[test]
+    fn nesting_stops_counting_past_the_limit() {
+        let deep = format!("a = {}1{}", "[".repeat(100_000), "]".repeat(100_000));
+        assert_eq!(nesting(&deep), MANIFEST_DEPTH + 1);
+    }
+
+    #[test]
+    fn an_unclosed_header_is_a_syntax_error() {
+        let lines: String = (0..40)
+            .map(|i| format!("d{i} = {{ path = \"d{i}\" }}\n"))
+            .collect();
+        let message = parse(&format!("[dependencies\n{lines}")).unwrap_err();
+        assert!(message.contains("unclosed table"), "{message}");
+    }
+
+    /// `toml`の再帰の番人が81段目を読み飛ばすと、後ろの本文は番人のない解析と違う形に読まれる。数えは解析の
+    /// 回復に依らないので、後ろの深い木も数える。
+    #[test]
+    fn nesting_does_not_depend_on_the_error_recovery_of_toml() {
+        let run = || {
+            let key = vec!["a"; 80].join(".");
+            let text = format!(
+                "x = {}{{{{{}\n[{key}]\n{key} = {}1{}\n",
+                "[".repeat(81),
+                "]".repeat(81),
+                format!("{{{key} = ").repeat(80),
+                "}".repeat(80)
+            );
+            parse(&text)
+        };
+        let result = std::thread::Builder::new()
+            .stack_size(512 << 10)
+            .spawn(run)
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(
+            result.unwrap_err(),
+            "the manifest nests deeper than 128 levels"
+        );
+    }
+
+    /// 根の表から値までの辺の数の最大。
+    fn tree_depth(table: &DeTable<'_>) -> usize {
+        let mut open: Vec<(&DeValue<'_>, usize)> =
+            table.values().map(|v| (v.get_ref(), 1)).collect();
+        let mut deepest = 0;
+        while let Some((value, depth)) = open.pop() {
+            deepest = deepest.max(depth);
+            match value {
+                DeValue::Table(table) => {
+                    open.extend(table.values().map(|v| (v.get_ref(), depth + 1)));
+                }
+                DeValue::Array(items) => {
+                    open.extend(items.iter().map(|v| (v.get_ref(), depth + 1)));
+                }
+                _ => {}
+            }
+        }
+        deepest
+    }
+
+    /// 誤りのある本文も含めて、数えが上限の中なら、`toml`が組む木はその数え以下の深さである。
+    #[test]
+    fn the_count_bounds_the_tree_toml_builds() {
+        // 種を固定したxorshiftで本文を作る
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut below = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        const PIECES: &[&str] = &[
+            "[",
+            "]",
+            "{",
+            "}",
+            "[[",
+            "]]",
+            ".",
+            "=",
+            ",",
+            "\n",
+            " ",
+            "a",
+            "b",
+            "1",
+            "\"s.[\"",
+            "#",
+            "'",
+            "\"",
+            "\"\"\"",
+            "\n[a.b]\n",
+            "\n[[a]]\n",
+            "\n[[a.b]]\n",
+            "a.b.c",
+            " = ",
+            "x = ",
+            "{a = ",
+            "{a.b = ",
+            "[{",
+            "}]",
+            ", a = ",
+        ];
+        let checked = std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(move || {
+                let mut checked = 0;
+                let mut deep = 0;
+                for case in 0..4_000 {
+                    let mut text = String::new();
+                    for _ in 0..1 + below(40) {
+                        let piece = PIECES[below(PIECES.len())];
+                        // ときどき同じ片を重ねて、`toml`の上限の80を超える入れ子も作る
+                        let repeats = match below(40) {
+                            0 => 75 + below(12),
+                            1..=4 => 1 + below(8),
+                            _ => 1,
+                        };
+                        text.push_str(&piece.repeat(repeats));
+                    }
+                    let count = nesting(&text);
+                    if count > MANIFEST_DEPTH {
+                        continue;
+                    }
+                    let (table, _) = DeTable::parse_recoverable(&text);
+                    let depth = tree_depth(table.get_ref());
+                    assert!(depth <= count, "case {case}: {depth} > {count}: {text:?}");
+                    checked += 1;
+                    deep += usize::from(depth >= 4);
+                }
+                (checked, deep)
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(checked.0 > 2_000 && checked.1 > 100, "{checked:?}");
+    }
+
+    /// `toml`自身の上限は、解析の前の数えが断らない形で当たる。上げ下げされたら、深さの上限を見直す。
+    #[test]
+    fn toml_refuses_more_than_80_inline_levels_or_keys() {
+        let inline = |n: usize| format!("a = {}1{}", "{b = ".repeat(n), "}".repeat(n));
+        let dotted = |n: usize| format!("{} = 1", vec!["a"; n].join("."));
+        let header = |n: usize| format!("[{}]", vec!["a"; n].join("."));
+        for text in [inline(80), dotted(80), header(80)] {
+            assert!(text.parse::<Table>().is_ok(), "{text}");
+        }
+        for text in [inline(81), dotted(81), header(81)] {
+            assert!(text.parse::<Table>().is_err(), "{text}");
+        }
+    }
 }

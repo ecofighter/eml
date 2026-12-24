@@ -109,7 +109,8 @@
 1. LIRの並び: 関数と操作の引数は8,000(`MAX_PARAMS`)個まで、関数の結果は6(`MAX_RESULTS`)個まで、ブロックの引数、コンストラクタのフィールド、`apply`の引数、`cfn`の引数は32,768(`MAX_LIST`)個までである([LIR](../spec/lir.md)の「verifier」)。数えるのは捕獲、開くパス、evidence passingの後のLIRで、確かめるのは`Trusted::new`である。`run`と`build`は、`--front`の有無によらず、`error: the program exceeds a limit of the LIR: <文>`を書いて終了コード1で終わる。コードも位置もない。REPLは同じ行を書いて入力を断り、セッションは変わらない
 2. エフェクト: 1つのセッションは`Panic`と`IO`を含めて65,535個までである。下ろしの前に確かめる。超えると、`run`は`runtime error: internal error: the program takes the session past 65535 effects …`を書いて終了コード1で終わり、`build`はobjectを書けない誤りになり、REPLは入力を断ってセッションを変えない
 3. 構文解析の入れ子: 256でE0013になる([文法](../spec/grammar.md)の「文法上の補足」)。コードと位置を持つ診断で、終了コード1である
-4. 型のテキスト: 1つの型のテキストは1,024文字(`TYPE_TEXT_LIMIT`)までである。長いテキストは、最初の1,023文字の後に`…`を付けたものになる([診断の出し方](diagnostics.md)の「表示」)。型の表(`TypeStore`)の型の表示にかかり、利用者は診断の文言、`eml debug types`、REPLの`:type`と結果の型で切ったテキストを見る。`extern "C"`の宣言に書いた型の表示は切らない
+4. manifestの入れ子: 表の木の深さを上から抑える数えが128(`MANIFEST_DEPTH`)までである。数えは実際の深さより大きいことがあり、要素が32を超える鍵の列と、同時に124を超えて開く括弧は常に断る。数え方は[モジュールと名前解決](../spec/modules.md)の「manifest」にある。超えるとファイルを名指すmanifestの誤りになり、終了コード2で終わる。どのモジュールも読む前である。`toml`は別に、鍵の列とインラインの入れ子をそれぞれ80までに抑える
+5. 型のテキスト: 1つの型のテキストは1,024文字(`TYPE_TEXT_LIMIT`)までである。長いテキストは、最初の1,023文字の後に`…`を付けたものになる([診断の出し方](diagnostics.md)の「表示」)。型の表(`TypeStore`)の型の表示にかかり、利用者は診断の文言、`eml debug types`、REPLの`:type`と結果の型で切ったテキストを見る。`extern "C"`の宣言に書いた型の表示は切らない
 
 ### 実行の費用
 

@@ -403,7 +403,7 @@ bench/compile.sh [--only REGEX] [--jobs N]
 
 どちらの命令の数もvalgrindの下で1回ずつ数える。1つの行の1つの大きさのロードか検査の数え1回を1つのジョブにし、`--jobs N` (既定はコアの数と8の小さいほう) まで並べて流す。並べても命令の数は変わらない。ジョブが終わるたびに標準エラーに1行を出し、Ctrl-Cで止めると走っているジョブも終わる。そのほか、`--load-only`の実時間 (3回の中央値。参考) と最大のRSS (3回の最大) を測る。こちらは実行どうしが干渉しないように、すべての数えが終わってから1つずつ測る。表は行の順に書く。`--only REGEX`のときは、`empty`と、名前がREGEXに合う行だけを流し、その行だけを門にかける。REGEXに合う行がなければ、何も測らずに1で終わる。行は`rows`の配列の順に出る。表の列は`| 行 | 大きさ | ロード (Ir) | 比 | 増分の比 | 空を引いた比 | 検査 (Ir) | 検査の比 | 最大のRSS (KiB) | 実時間 (s) | 行数 |`である。行数は、生成したプログラムの`.em`の行の数の合計で、`empty`には書かない。比は、同じ行の前の大きさとの比である。増分の比は、最後の3つの大きさのロードの命令の数をI1、I2、I3としたときの(I3 − I2) / (I2 − I1)で、大きさが3つ以上ある行の最後の大きさにだけ書く。空を引いた比は、`empty`のロードの命令の数を両辺から引いた比で、`empty`の2.29e7命令が小さい大きさの比を薄めるのを除くための、診断の列である。
 
-`bench/compile.sh`は、`bench/compile/gen.sh ROW N DIR`が`DIR/main.em`に書くプログラムを、`target/bench-compile/<行>-<N>/main.em`で測る。行`compiler`は、`main.em`のほかに`DIR/C<iii>/`へモジュールの写しを書く。生成したプログラムはリポジトリに入れない。`gen.sh`は、stdのモジュールを`import std.List`のようにパッケージのセグメントを付けてimportする。`import std.List`は埋め込んだ`std`だけを探すので、生成したプログラムを`bench/`に置いても`bench/list.em`には届かない (上の「基準のプログラム」)。
+`bench/compile.sh`は、`bench/compile/gen.sh ROW N DIR`が`DIR/main.em`に書くプログラムを、`target/bench-compile/<行>-<N>/main.em`で測る。行`compiler`は、`main.em`のほかに`DIR/C<iii>/`へモジュールの写しを書く。ディレクトリの形の行(`cat_import_chain`、`cat_imports_fan`、`cat_package_chain`)は、`main.em`のほかのモジュールと`eml.toml`も`DIR`の下に書き、`compile.sh`はほかの行と同じく`DIR/main.em`を測る。生成したプログラムはリポジトリに入れない。`gen.sh`は、stdのモジュールを`import std.List`のようにパッケージのセグメントを付けてimportする。`import std.List`は埋め込んだ`std`だけを探すので、生成したプログラムを`bench/`に置いても`bench/list.em`には届かない (上の「基準のプログラム」)。
 
 | 行 | 形 | 大きさ |
 |---|---|---|
@@ -513,6 +513,9 @@ bench/compile.sh [--only REGEX] [--jobs N]
 | `cat_type_params` | N個の型引数を持つ1つの`data`と、N個の違う型でそれを作る値 | 8192、16384、32768 |
 | `cat_con_calls` | 引数がどれも`IO`を起こす呼び出しである、N個のフィールドのコンストラクタの適用 | 4096、8192、16384 |
 | `cat_record_calls` | `cat_con_calls`と同じものを、N個の欄のレコードのリテラルで書いたもの | 4096、8192、16384 |
+| `cat_import_chain` | `M{k}`が`M{k+1}`をimportするN個のモジュールの鎖と、`M0`を使う`main` | 4096、8192、16384 |
+| `cat_imports_fan` | N個のモジュールをどれもimportする`main` | 4096、8192、16384 |
+| `cat_package_chain` | 根のディレクトリの下に兄弟として置いた、次のパッケージにpathの依存を持つN個のパッケージの鎖 | 1024、2048、4096 |
 
 検査のIrは門にしない。`--load-only`は検査を含むので、検査の伸びはG1が見るロードの数にすでに入っている。検査の比が2.3を超えたときは、標準エラーに警告を出し、終了コードは変えない。警告が出た行は、段を閉じるときに[実装の現在地](status.md)に項目を持つ。
 

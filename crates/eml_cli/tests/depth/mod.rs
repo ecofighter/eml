@@ -41,11 +41,8 @@ enum Outcome {
     Trusted,
     /// 誤りの診断のコードの集合がちょうどこれらである。
     Diagnostics(&'static [&'static str]),
-    #[expect(
-        dead_code,
-        reason = "パッケージの層が断る形がコーパスに加わるまで、この腕を宣言する場合はない"
-    )]
-    Package,
+    /// パッケージの層が、この文を含むエラーで断る。
+    Package(&'static str),
     Limit(Limit),
 }
 
@@ -293,6 +290,75 @@ flat_forms! {
     // 守りの大きさの`apply`の引数は`MAX_LIST`を超える。`MAX_PARAMS`より多い引数の`apply`を読み込むのは
     // `lir_limit::curry_over_the_parameter_bound`である
     curry => Case { small: 2_048, row: Some("cat_curry"), guard: Some((Outcome::Limit(Limit::Lir), Via::Session)), ..Case::flat(flat::curry) },
+    import_chain => Case { small: 2_048, row: Some("cat_import_chain"), ..Case::flat(flat::import_chain) },
+    imports_fan => Case { small: 2_048, row: Some("cat_imports_fan"), ..Case::flat(flat::imports_fan) },
+    import_cycle => Case { small: 2_048, expected: Outcome::Diagnostics(&["E1027"]), ..Case::flat(flat::import_cycle) },
+    // 守りの大きさは16,384である。パッケージごとにディレクトリとmanifestを持つので、131,072はファイルを作る時間が大きい
+    package_chain => Case { small: 1_024, guard_size: 16_384, row: Some("cat_package_chain"), ..Case::flat(flat::package_chain) },
+}
+
+/// 深いディレクトリの下のモジュール。macOSのパスの長さの上限 (`PATH_MAX`、1,024バイト) は1,000段を持てない。
+#[test]
+#[cfg_attr(target_os = "macos", ignore = "PATH_MAX is 1024 bytes")]
+fn deep_dir() {
+    let case = Case::flat(flat::deep_dir);
+    run("depth::deep_dir", &case, 1_000, FLAT_STACK);
+}
+
+/// manifestの入れ子の上限の両側と、`toml`のそれぞれの上限まで重ねた形。上限より深いmanifestは、`toml`が読む前に
+/// 断る (docs/spec/modules.mdの「manifest」)。
+mod manifest_nest {
+    use super::*;
+
+    const TOO_DEEP: &str = "the manifest nests deeper than 128 levels";
+
+    fn run_nest(name: &str, files: Source, expected: &'static str, stack: usize) {
+        let case = Case {
+            expected: Outcome::Package(expected),
+            ..Case::flat(flat::hello)
+        };
+        run_files(name, &case, files, stack);
+    }
+
+    #[test]
+    fn at_the_limit() {
+        run_nest(
+            "depth::manifest_nest::at_the_limit",
+            flat::manifest_nest(2, 2, 60, 2),
+            "unknown field `a`",
+            FLAT_STACK,
+        );
+    }
+
+    #[test]
+    fn over_the_limit() {
+        run_nest(
+            "depth::manifest_nest::over_the_limit",
+            flat::manifest_nest(2, 2, 61, 2),
+            TOO_DEEP,
+            NEST_STACK,
+        );
+    }
+
+    #[test]
+    fn stacked_to_every_limit_of_toml() {
+        run_nest(
+            "depth::manifest_nest::stacked_to_every_limit_of_toml",
+            flat::manifest_nest(80, 80, 80, 80),
+            TOO_DEEP,
+            FLAT_STACK,
+        );
+    }
+
+    #[test]
+    fn behind_the_recursion_guard_of_toml() {
+        run_nest(
+            "depth::manifest_nest::behind_the_recursion_guard_of_toml",
+            flat::manifest_bypass(),
+            TOO_DEEP,
+            FLAT_STACK,
+        );
+    }
 }
 
 mod cap {
@@ -448,11 +514,14 @@ mod lir_limit {
 /// `name`のスレッドで、`case`の大きさ`size`のプログラムを流し、分け方を確かめる。スタックがあふれたときの文は
 /// スレッドの名前を出すので、場合の名前をスレッドに付ける。
 fn run(name: &str, case: &Case, size: usize, stack: usize) {
+    run_files(name, case, (case.generate)(size), stack);
+}
+
+fn run_files(name: &str, case: &Case, files: Source, stack: usize) {
     // `measure`は、この変数で子のプロセスのスレッドの大きさを変える
     let stack = env::var("EML_DEPTH_STACK").ok().map_or(stack, |bytes| {
         bytes.parse().expect("EML_DEPTH_STACK is in bytes")
     });
-    let files = (case.generate)(size);
     let dir = write_files(name, &files);
     let (via, expected) = (case.via, case.expected);
     let thread = thread::Builder::new()
@@ -492,7 +561,6 @@ fn write_files(name: &str, files: &Source) -> PathBuf {
 enum Actual {
     Trusted,
     Diagnostics(Vec<String>),
-    #[expect(dead_code, reason = "失敗の文に`Debug`で書くためだけに持つ")]
     Package(String),
     Limit(Limit),
 }
@@ -501,7 +569,7 @@ fn assert_outcome(expected: Outcome, actual: Actual) {
     let matches = match (&expected, &actual) {
         (Outcome::Trusted, Actual::Trusted) => true,
         (Outcome::Diagnostics(codes), Actual::Diagnostics(found)) => found == codes,
-        (Outcome::Package, Actual::Package(_)) => true,
+        (Outcome::Package(part), Actual::Package(message)) => message.contains(part),
         (Outcome::Limit(limit), Actual::Limit(found)) => limit == found,
         _ => false,
     };
@@ -527,7 +595,7 @@ fn session(dir: &Path, files: &Source, load: bool) -> Actual {
         Err(error) => return Actual::Package(error.to_string()),
     };
     let text = &files[0].1;
-    for (path, text) in files {
+    for (path, text) in files.iter().filter(|(path, _)| path.ends_with(".em")) {
         eml_cli::syntax_dump(path, text);
     }
     let session = Session::load(&entry.request(text), &entry.source());
@@ -780,6 +848,26 @@ fn measure() {
     }
 }
 
+/// `dir`の下のファイルの、`dir`からのパス。パスの順に並ぶ。
+#[cfg(unix)]
+fn listed_files(dir: &Path) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut open = vec![dir.to_path_buf()];
+    while let Some(next) = open.pop() {
+        for entry in fs::read_dir(next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                open.push(path);
+            } else {
+                let relative = path.strip_prefix(dir).unwrap();
+                files.push(relative.to_str().unwrap().to_string());
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
 /// `bench/compile/gen.sh`と、行を持つ場合の生成器が、同じバイトのプログラムを作る。
 #[cfg(unix)]
 #[test]
@@ -809,8 +897,13 @@ fn generators_agree() {
     names.dedup();
     assert_eq!(written, names, "gen.sh --list and the corpus rows differ");
     for (row, case) in rows {
-        for (path, text) in (case.generate)(64) {
-            let generated = fs::read(dir.join(row).join(&path)).unwrap();
+        let files = (case.generate)(64);
+        // 名前の違うファイルを余分に書く行があると、行とコーパスが違うプログラムを測る
+        let mut expected: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+        expected.sort();
+        assert_eq!(listed_files(&dir.join(row)), expected, "{row} differs");
+        for (path, text) in &files {
+            let generated = fs::read(dir.join(row).join(path)).unwrap();
             assert_eq!(generated, text.as_bytes(), "{row}/{path} differs");
         }
     }

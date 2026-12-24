@@ -71,7 +71,9 @@ impl FrontEnd {
         request: &Request<'_>,
         source: &dyn ModuleSource,
     ) -> Result<Fronted, SeamError> {
-        let exchanged = exchange(kind, request, source, |bytes| self.round(bytes))?;
+        // どの回の答えも1つの写しから読むので、回をまたいでも一覧は同じである
+        let source = source.snapshot();
+        let exchanged = exchange(kind, request, &*source, |bytes| self.round(bytes))?;
         let program = match exchanged.lir {
             None => None,
             Some(text) => {

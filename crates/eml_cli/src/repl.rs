@@ -274,7 +274,9 @@ impl Repl {
             },
             None => EntryPlace::default(),
         };
-        let source = self.cache.over(&*self.source);
+        // 固定したテキストを重ねたソースは自分の写ししか返せないので、下のソースの写しはここで取る
+        let below = self.source.snapshot();
+        let source = self.cache.over(&*below);
         Session::load_session(&self.packages, inputs, place, &source)
     }
 

@@ -104,7 +104,7 @@ pub struct Session {
 impl Session {
     /// ファイルはここで読み終える。段階のメソッドはどれも同じ読み込みの結果を使う。
     pub fn load(request: &Request<'_>, source: &dyn ModuleSource) -> Session {
-        Session::new(eml_hir::load(request, source))
+        Session::new(eml_hir::load(request, &*source.snapshot()))
     }
 
     /// 標準ライブラリの2つの木`core`と`std`を、それぞれ`(ファイル名, 本文)`の並びに差し替えて読む。標準ライブラリの
@@ -121,6 +121,7 @@ impl Session {
         request: &Request<'_>,
         source: &dyn ModuleSource,
     ) -> Session {
+        let source = &*source.snapshot();
         Session::new(eml_hir::load_with_std(core, std, request, source))
     }
 
@@ -143,7 +144,7 @@ impl Session {
             packages,
             inputs,
             place,
-            source,
+            &*source.snapshot(),
         ))
     }
 

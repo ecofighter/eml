@@ -1,5 +1,6 @@
 //! 推論の結果の型のdump。`eml debug types`とテストが読む。形はdocs/implementation/testing.mdの「型のdump」にある。
 
+use std::collections::HashMap;
 use std::fmt::Write;
 
 use eml_diagnostics::SourceFiles;
@@ -13,14 +14,19 @@ use crate::ty::{KindConstraint, KindTerm, Linearity, Multiplicity, RowTerm};
 use crate::{DeclType, TypedProgram};
 
 /// 読み込んだどのモジュールも、組み込みのものを含めてモジュールの番号の順に書く。各モジュールの塊は`-- <名前>`の
-/// 見出しで始まる。
+/// 見出しで始まる。型の表の複製と宣言の仕分けは、モジュールの数が入力の大きさなので、全体で1回だけ行う。
 pub fn dump(program: &Program, typed: &TypedProgram, files: &SourceFiles) -> String {
-    let mut out = String::new();
-    for (module, data) in program.modules.iter() {
-        writeln!(out, "-- {}", data.name).unwrap();
-        out.push_str(&dump_module(program, typed, files, module));
+    let mut declarations: HashMap<ModuleId, Vec<ValueItem>> = HashMap::new();
+    for decl in declarations_of(program) {
+        declarations.entry(decl.module()).or_default().push(decl);
     }
-    out
+    let mut dumper = Dumper::new(program, typed, files);
+    for (module, data) in program.modules.iter() {
+        writeln!(dumper.out, "-- {}", data.name).unwrap();
+        let own = declarations.get(&module).map_or(&[][..], Vec::as_slice);
+        dumper.module(module, own);
+    }
+    dumper.out
 }
 
 /// 1つのモジュールの塊を、見出しなしで書く。操作、メソッド、関数の順で、それぞれ宣言の順に並ぶ。関数のすぐ下には
@@ -31,63 +37,90 @@ pub fn dump_module(
     files: &SourceFiles,
     module: ModuleId,
 ) -> String {
-    // ダンプは場所によらない正式な名前で修飾する (docs/spec/modules.mdの「標準ライブラリ」)
-    let names = &NamesView::canonical(&program.names);
-    // `Shape::kind_names` が表示のために作る型を登録するので、型検査の結果の表は変えずに複製する
-    let mut types = typed.types.clone();
-    let file = program.modules[module].file;
-    let mut out = String::new();
-    let declarations = program
-        .operations()
-        .filter(|(id, _)| id.module == module)
-        .map(|(id, _)| ValueItem::Operation(id))
-        .chain(
-            program
-                .methods()
-                .filter(|(id, _)| id.module == module)
-                .map(|(id, _)| ValueItem::Method(id)),
-        );
-    for decl in declarations {
-        write_decl(&mut out, &mut types, names, program, decl, typed);
-    }
-    for (id, _) in program.functions().filter(|(id, _)| id.module == module) {
-        write_decl(
-            &mut out,
-            &mut types,
-            names,
+    let own: Vec<ValueItem> = declarations_of(program)
+        .filter(|decl| decl.module() == module)
+        .collect();
+    let mut dumper = Dumper::new(program, typed, files);
+    dumper.module(module, &own);
+    dumper.out
+}
+
+/// プログラムのすべての宣言を、操作、メソッド、関数の順に並べる。
+fn declarations_of(program: &Program) -> impl Iterator<Item = ValueItem> + '_ {
+    let operations = program.operations().map(|(id, _)| ValueItem::Operation(id));
+    let methods = program.methods().map(|(id, _)| ValueItem::Method(id));
+    let functions = program.functions().map(|(id, _)| ValueItem::Function(id));
+    operations.chain(methods).chain(functions)
+}
+
+struct Dumper<'a> {
+    program: &'a Program,
+    typed: &'a TypedProgram,
+    files: &'a SourceFiles,
+    /// ダンプは場所によらない正式な名前で修飾する (docs/spec/modules.mdの「標準ライブラリ」)
+    names: NamesView<'a>,
+    /// `Shape::kind_names`が表示のために作る型を登録するので、型検査の結果の表は変えずに複製する
+    types: TypeStore,
+    out: String,
+}
+
+impl<'a> Dumper<'a> {
+    fn new(program: &'a Program, typed: &'a TypedProgram, files: &'a SourceFiles) -> Self {
+        Dumper {
             program,
-            ValueItem::Function(id),
             typed,
-        );
-        let (Some(body), Some(body_types)) = (program.body(id), typed.bodies.get(id)) else {
-            continue;
-        };
-        // 局所の番号はHIRが割り当てた順なので見せず、ソースの位置で並べる。同じ位置の局所(脱糖が作った`$`の局所)は
-        // 名前と型の文で決める。型の文は切ったテキストなので、名前も文も同じ2つの局所は同じ行になり、順は出力に
-        // 現れない
-        let mut locals: Vec<(u32, u32, &str, String)> = body
-            .locals
-            .iter()
-            .filter_map(|(local, data)| {
-                let ty = *body_types.locals.get(local)?;
-                let at = files.line_col(file, data.range.start());
-                let shown = types.display_kinds(ty, names).to_string();
-                Some((at.line, at.column, data.name.as_str(), shown))
-            })
-            .collect();
-        locals.sort_by(|a, b| {
-            (a.0, a.1, a.2.as_bytes(), a.3.as_bytes()).cmp(&(
-                b.0,
-                b.1,
-                b.2.as_bytes(),
-                b.3.as_bytes(),
-            ))
-        });
-        for (line, column, name, ty) in locals {
-            writeln!(out, "  {name}@{line}:{column} : {ty}").unwrap();
+            files,
+            names: NamesView::canonical(&program.names),
+            types: typed.types.clone(),
+            out: String::new(),
         }
     }
-    out
+
+    /// `declarations`はモジュール`module`の宣言である。
+    fn module(&mut self, module: ModuleId, declarations: &[ValueItem]) {
+        let Dumper {
+            program,
+            typed,
+            files,
+            names,
+            types,
+            out,
+        } = self;
+        let file = program.modules[module].file;
+        for &decl in declarations {
+            write_decl(out, types, names, program, decl, typed);
+            let ValueItem::Function(id) = decl else {
+                continue;
+            };
+            let (Some(body), Some(body_types)) = (program.body(id), typed.bodies.get(id)) else {
+                continue;
+            };
+            // 局所の番号はHIRが割り当てた順なので見せず、ソースの位置で並べる。同じ位置の局所(脱糖が作った`$`の
+            // 局所)は名前と型の文で決める。型の文は切ったテキストなので、名前も文も同じ2つの局所は同じ行になり、
+            // 順は出力に現れない
+            let mut locals: Vec<(u32, u32, &str, String)> = body
+                .locals
+                .iter()
+                .filter_map(|(local, data)| {
+                    let ty = *body_types.locals.get(local)?;
+                    let at = files.line_col(file, data.range.start());
+                    let shown = types.display_kinds(ty, names).to_string();
+                    Some((at.line, at.column, data.name.as_str(), shown))
+                })
+                .collect();
+            locals.sort_by(|a, b| {
+                (a.0, a.1, a.2.as_bytes(), a.3.as_bytes()).cmp(&(
+                    b.0,
+                    b.1,
+                    b.2.as_bytes(),
+                    b.3.as_bytes(),
+                ))
+            });
+            for (line, column, name, ty) in locals {
+                writeln!(out, "  {name}@{line}:{column} : {ty}").unwrap();
+            }
+        }
+    }
 }
 
 /// 宣言の型と、Kindの制約と`joins`があればその行を書く。型のない宣言は書かない。

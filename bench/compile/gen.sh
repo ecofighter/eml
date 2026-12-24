@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 見張りの行のプログラムを`DIR/main.em`に書く (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。
+# 見張りの行のプログラムを`DIR/main.em`に書く。ディレクトリの形の行は、ほかのモジュールとmanifestも`DIR`の下に書く (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。
 #   bench/compile/gen.sh ROW N DIR
 #   bench/compile/gen.sh --list              # 深さのコーパスと共有する行の名前を1行に1つ書く
 #   bench/compile/gen.sh --catalogue N DIR   # その行のどれも`DIR/<名前>/`に書く
@@ -11,7 +11,8 @@ catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup
   cat_tuple_projections cat_open_label_calls cat_open_label_lambdas cat_handlers_shared_state cat_handlers_unlock_chain
   cat_pair_chain cat_mixed_sharing cat_ident_chain_err cat_box_chain_lambda cat_deep_label_calls cat_nested_label_lambdas
   cat_two_chains_call_err cat_clash_chain cat_absorb_chain cat_escape_many cat_escape_siblings cat_instance_chain
-  cat_bind_shared cat_bind_shared_wide cat_wide_open_reads cat_instance_name cat_ident_chain cat_curry cat_type_params cat_con_calls cat_record_calls)
+  cat_bind_shared cat_bind_shared_wide cat_wide_open_reads cat_instance_name cat_ident_chain cat_curry cat_type_params cat_con_calls cat_record_calls
+  cat_import_chain cat_imports_fan cat_package_chain)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -25,6 +26,41 @@ row="$1" n="$2" dir="$3"
 mkdir -p "$dir"
 exec >"$dir/main.em"
 case "$row" in
+cat_import_chain | cat_imports_fan)
+  # ディレクトリの形。`main.em`のほかに`n`個のモジュールを書く。`cat_import_chain`は`M{k}`が`M{k+1}`をimportする鎖で、
+  # `cat_imports_fan`は`main.em`がどれもimportする。深さのコーパスの`import_chain`と`imports_fan`と同じ
+  awk -v n="$n" -v row="$row" -v dir="$dir" 'BEGIN {
+    if (row == "cat_import_chain") print "import M0\n"
+    else { for (k = 0; k < n; k++) printf "import M%d\n", k; print "" }
+    print "main : Unit -> <IO, Panic> Unit\nmain () = println (show M0.v0)"
+    for (k = 0; k < n; k++) {
+      file = dir "/M" k ".em"
+      if (row == "cat_imports_fan") printf "pub v%d : Int\nv%d = %d\n", k, k, k >file
+      else if (k < n - 1) printf "import M%d\n\npub v%d : Int\nv%d = M%d.v%d\n", k + 1, k, k, k + 1, k + 1 >file
+      else printf "pub v%d : Int\nv%d = 0\n", k, k >file
+      close(file)
+    }
+  }' ;;
+cat_package_chain)
+  # ディレクトリの形。根の`p0`から`p{n-1}`まで、次のパッケージにpathの依存を持つ`n`個のパッケージの鎖。深さのコーパスの
+  # `package_chain`と同じ
+  seq 1 $((n - 1)) | awk -v dir="$dir" '{ print dir "/p" $1 "/src" }' | xargs mkdir -p
+  awk -v n="$n" -v dir="$dir" 'BEGIN {
+    print "import p1.L1\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show L1.v1)"
+    file = dir "/eml.toml"
+    print "[package]\nname = \"p0\"\n[dependencies]\np1 = { path = \"p1\" }" >file
+    close(file)
+    for (k = 1; k < n; k++) {
+      file = dir "/p" k "/eml.toml"
+      printf "[package]\nname = \"p%d\"\n", k >file
+      if (k < n - 1) printf "[dependencies]\np%d = { path = \"../p%d\" }\n", k + 1, k + 1 >file
+      close(file)
+      file = dir "/p" k "/src/L" k ".em"
+      if (k < n - 1) printf "import p%d.L%d\n\npub v%d : Int\nv%d = L%d.v%d\n", k + 1, k + 1, k, k, k + 1, k + 1 >file
+      else printf "pub v%d : Int\nv%d = 0\n", k, k >file
+      close(file)
+    }
+  }' ;;
 p)
   awk -v n="$n" 'BEGIN {
     print "import std.List\n\ndata Box a =\n  | Box a\n\nunbox : Box a -> a\nunbox (Box x) = x\n"

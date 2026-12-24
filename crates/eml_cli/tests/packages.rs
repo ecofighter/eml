@@ -1407,3 +1407,67 @@ fn repl_test_file_sees_dev_dependencies() {
     assert_eq!(stdout(&output), "7\n8\n", "{stderr}");
     assert_eq!(stderr.matches("[E1064]").count(), 1, "{stderr}");
 }
+
+/// 大文字と小文字だけが違う名前が2つ以上あるときは、バイトの順で最も小さいものを示す (docs/spec/modules.mdの
+/// 「モジュール」)。macOSとWindowsのファイルシステムは、そういう名前を1つのディレクトリに並べて置けない。
+#[cfg(target_os = "linux")]
+#[test]
+fn the_smallest_differently_cased_name_is_reported() {
+    // `Abc`のちょうどの名前を除く7つ。最も小さいのは、大文字を最も多く前に持つ`ABC`である
+    let spellings = ["aBC", "abC", "AbC", "aBc", "abc", "ABc", "ABC"];
+    let app = manifest("app", "");
+    let mut files = vec![
+        ("eml.toml", app.clone()),
+        ("main.em", format!("import Abc\n\n{SINGLE}")),
+    ];
+    let paths: Vec<String> = spellings.iter().map(|s| format!("src/{s}.em")).collect();
+    files.extend(paths.iter().map(|path| (path.as_str(), String::new())));
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+    let tree = Tree::new("smallest-module", &files);
+    let stderr = ends(eml(&tree.0, &["check", "main.em"]), 1);
+    assert!(stderr.contains("`ABC.em`"), "{stderr}");
+
+    let deps = manifest("app", "[dependencies]\ndep = { path = \"Dep\" }\n");
+    let dirs: Vec<String> = ["deP", "dEp", "dEP", "DEp", "DeP", "dep", "DEP"]
+        .iter()
+        .map(|s| format!("{s}/eml.toml"))
+        .collect();
+    let mut files = vec![("eml.toml", deps.as_str()), ("main.em", SINGLE)];
+    files.extend(dirs.iter().map(|path| (path.as_str(), "")));
+    let tree = Tree::new("smallest-dir", &files);
+    assert_eq!(
+        refused(&tree.0, &["check", "main.em"]),
+        "error: `eml.toml`: `dependencies.dep.path`: `Dep` does not match `DEP` on disk; paths match the case of file names exactly"
+    );
+}
+
+/// 同じ名前の組が2つあるときは、番号の組がいちばん小さいものを報告する (docs/spec/modules.mdの「パッケージ」)。
+/// 番号は依存のキーの順に振るので、`x`の組は(1, 4)、`y`の組は(2, 3)である。
+#[test]
+fn the_pair_of_equal_names_with_the_smallest_numbers_is_reported() {
+    let app = manifest(
+        "app",
+        "[dependencies]\nk1 = { path = \"d1\", package = \"x\" }\nk2 = { path = \"d2\", package = \"y\" }\nk3 = { path = \"d3\", package = \"y\" }\nk4 = { path = \"d4\", package = \"x\" }\n",
+    );
+    let x = manifest("x", "");
+    let y = manifest("y", "");
+    let tree = Tree::new(
+        "same-name-pairs",
+        &[
+            ("eml.toml", &app),
+            ("main.em", SINGLE),
+            ("d1/eml.toml", &x),
+            ("d1/src/A.em", ""),
+            ("d2/eml.toml", &y),
+            ("d2/src/A.em", ""),
+            ("d3/eml.toml", &y),
+            ("d3/src/A.em", ""),
+            ("d4/eml.toml", &x),
+            ("d4/src/A.em", ""),
+        ],
+    );
+    assert_eq!(
+        refused(&tree.0, &["check", "main.em"]),
+        "error: two packages are named `x`: `d1/` and `d4/`"
+    );
+}

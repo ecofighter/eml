@@ -1442,3 +1442,119 @@ pub fn record_calls(n: usize) -> Source {
         "{CALLED_G}data R =\n  | R {{ {fields} }}\n\nrun : Unit -> <IO> R\nrun () = R {{ {values} }}\n\nmain : Unit -> <IO> Unit\nmain () =\n  match run () with\n    | R {{ {names} }} -> println (show f0)\n"
     ))
 }
+
+/// ディレクトリの形の`main.em`。`imports`の後で`value`を書き出す。
+fn printing(imports: &str, value: &str) -> (String, String) {
+    (
+        "main.em".to_string(),
+        format!("{imports}\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show {value})\n"),
+    )
+}
+
+/// `M{k}`が`M{k+1}`をimportする`n`個のモジュールの鎖。`cycle`なら、最後のモジュールをディレクトリ`D`に置いて`M0`を
+/// importする。同じディレクトリの中の循環はエラーでないためである (docs/spec/modules.mdの「importの循環」)。
+fn module_chain(n: usize, cycle: bool) -> Source {
+    let mut files = vec![printing("import M0\n", "M0.v0")];
+    for k in 0..n - 1 {
+        let next = k + 1;
+        let dir = if cycle && next == n - 1 { "D." } else { "" };
+        files.push((
+            format!("M{k}.em"),
+            format!("import {dir}M{next}\n\npub v{k} : Int\nv{k} = M{next}.v{next}\n"),
+        ));
+    }
+    let k = n - 1;
+    let (path, import) = if cycle {
+        (format!("D/M{k}.em"), "import M0\n\n")
+    } else {
+        (format!("M{k}.em"), "")
+    };
+    files.push((path, format!("{import}pub v{k} : Int\nv{k} = 0\n")));
+    files
+}
+
+pub fn import_chain(n: usize) -> Source {
+    module_chain(n, false)
+}
+
+pub fn import_cycle(n: usize) -> Source {
+    module_chain(n, true)
+}
+
+/// `main.em`が`n`個のモジュールをimportする。
+pub fn imports_fan(n: usize) -> Source {
+    let imports: String = (0..n).map(|k| format!("import M{k}\n")).collect();
+    let mut files = vec![printing(&imports, "M0.v0")];
+    files.extend((0..n).map(|k| (format!("M{k}.em"), format!("pub v{k} : Int\nv{k} = {k}\n"))));
+    files
+}
+
+/// 根の`p0`から`p{n-1}`まで、次のパッケージにpathの依存を持つ`n`個のパッケージの鎖。依存はどれも根の下の兄弟の
+/// ディレクトリで、モジュールのimportも鎖になる。
+pub fn package_chain(n: usize) -> Source {
+    let mut files = vec![
+        printing("import p1.L1\n", "L1.v1"),
+        (
+            "eml.toml".to_string(),
+            "[package]\nname = \"p0\"\n[dependencies]\np1 = { path = \"p1\" }\n".to_string(),
+        ),
+    ];
+    for k in 1..n {
+        let next = k + 1;
+        let mut manifest = format!("[package]\nname = \"p{k}\"\n");
+        let module = if next < n {
+            writeln!(
+                manifest,
+                "[dependencies]\np{next} = {{ path = \"../p{next}\" }}"
+            )
+            .unwrap();
+            format!("import p{next}.L{next}\n\npub v{k} : Int\nv{k} = L{next}.v{next}\n")
+        } else {
+            format!("pub v{k} : Int\nv{k} = 0\n")
+        };
+        files.push((format!("p{k}/eml.toml"), manifest));
+        files.push((format!("p{k}/src/L{k}.em"), module));
+    }
+    files
+}
+
+/// `n`段のディレクトリの下のモジュール。
+pub fn deep_dir(n: usize) -> Source {
+    vec![
+        printing(&format!("import {}M\n", "D.".repeat(n)), "M.v"),
+        (
+            format!("{}M.em", "D/".repeat(n)),
+            "pub v : Int\nv = 0\n".to_string(),
+        ),
+    ]
+}
+
+/// 表の見出し、ドットの鍵、`levels`段のインラインの表を重ねたmanifest。インラインの表はどれも`inline`個の鍵の
+/// ドットの鍵を持つ。
+pub fn manifest_nest(header: usize, dotted: usize, levels: usize, inline: usize) -> Source {
+    let key = |keys: usize| vec!["a"; keys].join(".");
+    let manifest = format!(
+        "[{}]\n{} = {}1{}\n",
+        key(header),
+        key(dotted),
+        format!("{{{} = ", key(inline)).repeat(levels),
+        "}".repeat(levels)
+    );
+    vec![
+        ("main.em".to_string(), hello(0).remove(0).1),
+        ("eml.toml".to_string(), manifest),
+    ]
+}
+
+/// `manifest_nest`の全段を重ねた本文の前に、`toml`の再帰の番人が81段目を読み飛ばす行を置いたmanifest。
+/// `toml`は読み飛ばしの後で後ろの深い木を組むので、番人のない解析を回す数えは、後ろの本文を見落とす。
+pub fn manifest_bypass() -> Source {
+    let mut files = manifest_nest(80, 80, 80, 80);
+    files[1].1 = format!(
+        "x = {}{{{{{}\n{}",
+        "[".repeat(81),
+        "]".repeat(81),
+        files[1].1
+    );
+    files
+}

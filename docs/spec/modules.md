@@ -10,7 +10,7 @@
 - エントリは`eml check`、`eml run`、`eml build`に渡したファイルである。エントリのパッケージ (根のパッケージ) は、エントリから上へ探したmanifestか`--manifest`で決まる (下の「manifestの探し方」)。どのmanifestの下にもないエントリは1つのファイルの形で、根のパッケージは名無しで、そのライブラリはエントリのファイルのディレクトリである。`eml run app/main.em`のライブラリは`app/`になる。Windowsではエントリのパスの`\`を`/`として扱う
 - モジュール名はライブラリのディレクトリからのパスで決まり、大文字小文字まで完全に一致させる。`import Report.Csv`は`<ライブラリ>/Report/Csv.em`を読む
 - モジュールのパスの順は、セグメントを前から1つずつ比べる順である。各セグメントはバイトで比べ、片方のパスがもう片方の先頭の部分と等しければ、短いほうを先にする (`A` < `A.B` < `AB`、`A.X` < `A'.X`)。ライブラリの検査は、この順でモジュールに番号を振る (下の「ライブラリの検査」)
-- 読み込みの段はディレクトリを見ない。モジュールの本文は、(パッケージ、ライブラリのディレクトリからのモジュールのパス) の鍵でソースに問い合わせて読む。ソースの答えは、本文、`NotFound` (ファイルがない)、`CaseMismatch` (大文字と小文字だけが違う名前がある。最初に違うセグメントのディスクの上の名前を持つ)、`Unreadable` (読めない。種類は、UTF-8でない、普通のファイルでない、権限がない、そのほかのどれか) のどれかである。答えは文を持たず、E1026の文は読み込みの段が答えの種類から書くので、OSの誤りの細部は出力に届かない。組み込みのパッケージ`core`と`std`のモジュールは埋め込んだ木から読み、ソースに問い合わせない
+- 読み込みの段はディレクトリを見ない。モジュールの本文は、(パッケージ、ライブラリのディレクトリからのモジュールのパス) の鍵でソースに問い合わせて読む。ソースの答えは、本文、`NotFound` (ファイルがない)、`CaseMismatch` (大文字と小文字だけが違う名前がある。最初に違うセグメントのディスクの上の名前を持つ。そういう名前が2つ以上あれば、バイトの順で最も小さいもの)、`Unreadable` (読めない。種類は、UTF-8でない、普通のファイルでない、権限がない、そのほかのどれか) のどれかである。答えは文を持たず、E1026の文は読み込みの段が答えの種類から書くので、OSの誤りの細部は出力に届かない。組み込みのパッケージ`core`と`std`のモジュールは埋め込んだ木から読み、ソースに問い合わせない
 - 1回の読み込みは、1つの鍵を高々1度だけ問い合わせる。読めた鍵はモジュールとして、読めなかった鍵はその答えとして覚え、同じ鍵の後のimportは覚えた答えを使う。読めなかった鍵へのimportは、どれもそれぞれE1026を受ける。そのため出力は要求とソースの答えだけで決まり、答えがどの順でいつ届いても変わらない
 - 読み込みは、ソースに問い合わせたどの鍵も、答えの種類とともに問い合わせた順に記録する (`Session::lookups`)。読めたモジュールの鍵と本文は`Session::read_modules`が返す
 - エントリのモジュールの名前は、ファイル名によらず `Main` である。エントリのモジュールは、どの名前でも import できない
@@ -92,17 +92,18 @@ testing = { path = "testing" }
 manifestの誤りは診断にせず、`error: `で始まる行を標準エラーに書く。`{m}`は表示するmanifestのパスで、読めないときのほかは文の前に`` `{m}`: ``を付ける。キーは`dev-dependencies.cm.unsafe`のようにキーのパスで示し、TOMLの裸のキーに書けないキーは引用符で囲む。検査は次の順に行い、最初の誤りだけを報告する。
 
 1. ファイルを読む: ``cannot read `{m}`: {reason}``。`{reason}`はOSの誤りの文か`not valid UTF-8`である
-2. TOMLの構文: `toml`のcrateの文 (複数行で、行と列を含む)
-3. 日付と時刻: 木の全体をキーの順に歩き、最初の値を``` `{key}` is a date or time, which a manifest cannot hold ```にする。配列の要素は`stamps[1]`のように示す
-4. スキーマ: 各表をキーの順に歩き、知らないフィールド (``unknown field `{key}` ``) と型の違い (``` `{key}` must be a {string|table|boolean} ```) を見つけたところで止める。表を見終えてから、欠けたフィールド (``missing field `{key}` ``) を断る
-5. 名前の形: パッケージの名前、`[dependencies]`のキー、`[dev-dependencies]`のキーの順に、``` `{s}` is not a valid {package name|dependency key}: it matches `[a-z][a-z0-9_]*` and is not a keyword ```
-6. 予約した名前: 同じ順に、``the {package name|dependency key} `{s}` is reserved``。`core`と`std`には``; `core` and `std` are always available``を足す
-7. 自分の名前のキー: ``the dependency key `{key}` is this package's own name``
-8. 両方の表のキー: ``` `{key}` is both in `[dependencies]` and in `[dev-dependencies]` ```
-9. `lib.path`の形: ``` `lib.path` must be one or more directory names joined by `/`, without `.` or `..`, outside `tests`, `examples` and `benches` ```
-10. 依存の`path`の`\`: ``` `{dependencies|dev-dependencies}.{key}.path` must use `/` between directory names ```
-11. 書いた`lib.path`の大文字と小文字 (下の「パスの扱い」): ``` `lib.path`: `{written}` does not match `{on_disk}` on disk; paths match the case of file names exactly ```
-12. 書いた`lib.path`のディレクトリ: ``` `lib.path` names `{L}`, which is not a directory ```。`{L}`は表示するパッケージのディレクトリに`lib.path`と`/`を継いだものである
+2. 入れ子の深さ: ``the manifest nests deeper than 128 levels``。`toml`が組む表の木の深さを上から抑える値`K × (4 + B)`を字句の並びから数え、128を超えるmanifestを断る。`K`は本文で最長の鍵の列のドットで区切った要素の数 (ドットがなければ1)、`B`は同時に開いている括弧の最大の数である。`[`と`{`は括弧を開き、直近の開き括弧と対になる`]`と`}`だけが閉じる。文字列とコメントの中の括弧とドットは数えない。`4`は、見出しの鍵の列と値の鍵の列が重なり、どちらも1要素が表の配列を通ると2段になる分である。したがって、要素が32を超える鍵の列と、同時に124を超えて開く括弧は、ほかに何を書いても断る。数えは構文の誤りからの回復に依らないので、構文の誤りがある本文もこの段で断ることがある。`toml`の読み込みは深さに比例してスタックを使うので、この確認は構文の確認より先に行う
+3. TOMLの構文: `toml`のcrateの文 (複数行で、行と列を含む)
+4. 日付と時刻: 木の全体をキーの順に歩き、最初の値を``` `{key}` is a date or time, which a manifest cannot hold ```にする。配列の要素は`stamps[1]`のように示す
+5. スキーマ: 各表をキーの順に歩き、知らないフィールド (``unknown field `{key}` ``) と型の違い (``` `{key}` must be a {string|table|boolean} ```) を見つけたところで止める。表を見終えてから、欠けたフィールド (``missing field `{key}` ``) を断る
+6. 名前の形: パッケージの名前、`[dependencies]`のキー、`[dev-dependencies]`のキーの順に、``` `{s}` is not a valid {package name|dependency key}: it matches `[a-z][a-z0-9_]*` and is not a keyword ```
+7. 予約した名前: 同じ順に、``the {package name|dependency key} `{s}` is reserved``。`core`と`std`には``; `core` and `std` are always available``を足す
+8. 自分の名前のキー: ``the dependency key `{key}` is this package's own name``
+9. 両方の表のキー: ``` `{key}` is both in `[dependencies]` and in `[dev-dependencies]` ```
+10. `lib.path`の形: ``` `lib.path` must be one or more directory names joined by `/`, without `.` or `..`, outside `tests`, `examples` and `benches` ```
+11. 依存の`path`の`\`: ``` `{dependencies|dev-dependencies}.{key}.path` must use `/` between directory names ```
+12. 書いた`lib.path`の大文字と小文字 (下の「パスの扱い」): ``` `lib.path`: `{written}` does not match `{on_disk}` on disk; paths match the case of file names exactly ```
+13. 書いた`lib.path`のディレクトリ: ``` `lib.path` names `{L}`, which is not a directory ```。`{L}`は表示するパッケージのディレクトリに`lib.path`と`/`を継いだものである
 
 ## manifestの探し方
 
@@ -128,7 +129,7 @@ manifestの誤りは診断にせず、`error: `で始まる行を標準エラー
 - 場所は字句で決める。エントリのパス、`--manifest`、依存の`path`は、シンボリックリンクを解かずに字句の上で継いで正規化する (`.`を落とし、`..`で1段上る)。依存の`path`は、依存する側のパッケージのディレクトリからの相対パスか絶対パスである
 - パッケージの同一性は、ディレクトリを`fs::canonicalize`した正規のパスで決める。正規のパスは、同じパッケージかどうかの比べにだけ使い、表示には使わない
 - 表示するパスは、書いたパスから字句の上で作る。根のディレクトリは、書いたエントリのディレクトリから、manifestを見つけた段の数だけ末尾の要素を落としたもので、落とす要素が残っていなければ`..`を足す。`--manifest PATH`では、PATHの書いたディレクトリである。依存のディレクトリは、幅優先で初めて届いた道で、依存する側の表示のディレクトリに書いた`path`を継いだものである。モジュールの表示のパスは、パッケージの表示のディレクトリにライブラリのディレクトリとモジュールのファイルのパスを継いだもの (`../dep/src/Util.em`) である。区切りはどのOSでも`/`で、正規のパスも、書いていない絶対パスも出さない。1つのファイルの形では、エントリは書いたパスで、モジュールはエントリのディレクトリにモジュールのファイルのパスを継いだもので表示する
-- 大文字と小文字: `--manifest`、依存の`path`、書いた`lib.path`は、書いたどの要素も、ディスクの上の名前と大文字と小文字まで合わなければならない。各要素の親のディレクトリを一覧して確かめるので、大文字と小文字を区別しないファイルシステムでも、違いはどのOSでも誤りになる。モジュールのパスは上の「モジュール」の規則のままで、エントリのファイル名は一覧にある綴りに直して使う
+- 大文字と小文字: `--manifest`、依存の`path`、書いた`lib.path`は、書いたどの要素も、ディスクの上の名前と大文字と小文字まで合わなければならない。各要素の親のディレクトリを一覧して確かめるので、大文字と小文字を区別しないファイルシステムでも、違いはどのOSでも誤りになる。違う名前が2つ以上あるときは、バイトの順で最も小さいものを示す。モジュールのパスは上の「モジュール」の規則のままで、エントリのファイル名は一覧にある綴りに直して使う
 
 ## import
 

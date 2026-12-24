@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use eml_hir::module_segment;
 
 use super::{Error, MANIFEST};
+use crate::fs_provider::{Found, Listings};
 
 /// パスを字句の上で正規化する。`.`を落とし、普通の要素の後の`..`をその要素と一緒に落とす。根の後の`..`は落とし、
 /// 相対パスの先頭の`..`は残す。シンボリックリンクは解かない。
@@ -95,14 +96,20 @@ pub(super) fn shown_join(dir: &str, written: &str) -> String {
 /// `base`から`written`の書いた要素を1つずつたどり、ディスクの上の名前と大文字と小文字まで合うかを確かめる。合わない
 /// 最初の要素の (書いた名前、ディスクの上の名前) を返す。一覧できないディレクトリとない名前は確かめず、ほかの誤り
 /// (読めない、ない) に任せる。`..`は字句の上で1段上る。
-pub(super) fn case_mismatch(base: &Path, written: &Path) -> Option<(String, String)> {
+pub(super) fn case_mismatch(
+    listings: &Listings,
+    base: &Path,
+    written: &Path,
+) -> Option<(String, String)> {
     let mut dir = normalize(base);
     for component in written.components() {
         match component {
             Component::Normal(name) => {
                 let name = name.to_str()?;
-                if let Some(actual) = differently_cased(&dir, name) {
-                    return Some((name.to_string(), actual));
+                if let Ok(listing) = listings.of(&dir)
+                    && let Found::DifferentlyCased(actual) = listing.find(name)
+                {
+                    return Some((name.to_string(), actual.to_string()));
                 }
                 dir.push(name);
             }
@@ -116,35 +123,15 @@ pub(super) fn case_mismatch(base: &Path, written: &Path) -> Option<(String, Stri
     None
 }
 
-/// `dir`にちょうど`name`がなく、大文字と小文字だけが違う名前があれば、その名前。
-fn differently_cased(dir: &Path, name: &str) -> Option<String> {
-    let entries = fs::read_dir(dir).ok()?;
-    let lowered = name.to_lowercase();
-    let mut found = None;
-    for entry in entries.flatten() {
-        let Ok(actual) = entry.file_name().into_string() else {
-            continue;
-        };
-        if actual == name {
-            return None;
-        }
-        if actual.to_lowercase() == lowered {
-            found = Some(actual);
-        }
-    }
-    found
-}
-
 /// `dir`がmanifestを持つか。`dir/eml.toml`が普通のファイルで、`dir`の一覧にちょうど`eml.toml`の名前があるときである。
 /// 一覧できなければ、当たりのままにする (docs/spec/modules.mdの「manifestの探し方」)。
-pub(super) fn has_manifest(dir: &Path) -> bool {
+pub(super) fn has_manifest(listings: &Listings, dir: &Path) -> bool {
     if !fs::metadata(dir.join(MANIFEST)).is_ok_and(|meta| meta.is_file()) {
         return false;
     }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return true;
-    };
-    entries.flatten().any(|entry| entry.file_name() == MANIFEST)
+    listings.of(dir).map_or(true, |listing| {
+        matches!(listing.find(MANIFEST), Found::Exact)
+    })
 }
 
 /// ライブラリのディレクトリからの相対パス (`/`区切り) がモジュールのファイルなら、そのモジュールのパスのセグメント。

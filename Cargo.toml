@@ -98,8 +98,13 @@ target-lexicon = "0.13"
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7.1"
 text-size = "1.1"
-# `eml_cli`がmanifestを読む。表に読むだけなので、書き出しと`preserve_order`は入れない (docs/implementation/architecture.mdの「外部 crate」)
+# `eml_cli`がmanifestを読む。表に読むだけなので、書き出しと`preserve_order`は入れない (docs/implementation/architecture.mdの「外部 crate」)。
+# `unbounded`は切ったままにする。`toml`の鍵の列とインラインの入れ子の上限がなくなると、manifestの深さの上限が
+# `eml_cli`の解析の前の数えだけになる
 toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"] }
+# `toml`の上限は鍵の列とインラインの入れ子を別々に抑えるだけで重なると深くなるので、解析の前の数えに、同じ字句解析器が
+# 要る
+toml_parser = { version = "1.1", default-features = false, features = ["std"] }
 windows-sys = { version = "0.61.2", features = ["Win32_System_Console", "Win32_System_Threading"] }
 # WinUIのbackend (eml_guiのnative) のbindingが使うcrate。bindingはwindows-bindgen 0.100が生成するので、版をそれに合わせる
 # (nix/winui-bindings.sh)
