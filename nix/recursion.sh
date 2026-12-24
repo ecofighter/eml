@@ -209,13 +209,9 @@ ROWS=$(
 <eml_types::check::body::BodyCheck>::with_scope E0013
 <eml_types::exhaustive::Exhaustive>::atomic E0013
 <eml_types::exhaustive::Exhaustive>::pat E0013
-<eml_types::exhaustive::Exhaustive>::row open
 <eml_types::exhaustive::Exhaustive>::show E0013
 <eml_types::exhaustive::Exhaustive>::show_cons E0013
 <eml_types::exhaustive::Exhaustive>::show_record E0013
-<eml_types::exhaustive::Exhaustive>::walk open
-<eml_types::exhaustive::Pat as <[_]>::to_vec_in::ConvertVec>::to_vec E0013
-<eml_types::exhaustive::Pat as core::clone::Clone>::clone E0013
 <eml_types::ffi::Checker>::atom E0013
 <eml_types::ffi::Checker>::display E0013
 <eml_types::ffi::Checker>::same_type E0013
@@ -238,7 +234,6 @@ ROWS=$(
 <eml_types::usage::Usage>::var E0013
 drop eml_hir::lower::expr::PatTree E0013
 drop eml_hir::lower::ops::Tree E0013
-drop eml_types::exhaustive::Pat E0013
 eml_core_ir::translate::pattern::destructures E0013
 eml_core_ir::translate::pattern::first_binder E0013
 eml_core_ir::translate::pattern::flatten_alternatives E0013

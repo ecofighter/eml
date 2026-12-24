@@ -12,7 +12,7 @@ catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup
   cat_pair_chain cat_mixed_sharing cat_ident_chain_err cat_box_chain_lambda cat_deep_label_calls cat_nested_label_lambdas
   cat_two_chains_call_err cat_clash_chain cat_absorb_chain cat_escape_many cat_escape_siblings cat_instance_chain
   cat_bind_shared cat_bind_shared_wide cat_wide_open_reads cat_instance_name cat_ident_chain cat_curry cat_type_params cat_con_calls cat_record_calls
-  cat_import_chain cat_imports_fan cat_package_chain)
+  cat_import_chain cat_imports_fan cat_package_chain cat_tuple_pat cat_con_pat cat_tuple_some cat_or_alts cat_cons_arms)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -164,6 +164,39 @@ cat_record_calls)
     printf "data R =\n  | R { f0 : Int"; for (i = 1; i < n; i++) printf ", f%d : Int", i; print " }\n"
     printf "run : Unit -> <IO> R\nrun () = R { f0 = g 0"; for (i = 1; i < n; i++) printf ", f%d = g %d", i, i; print " }\n"
     printf "main : Unit -> <IO> Unit\nmain () =\n  match run () with\n    | R { f0"; for (i = 1; i < n; i++) printf ", f%d", i; print " } -> println (show f0)"
+  }' ;;
+cat_tuple_pat)
+  # n要素のタプルのパターンを1つ持つ`match`。深さのコーパスの`tuple_pat`と同じ
+  awk -v n="$n" 'BEGIN {
+    printf "f : (Int"; for (i = 1; i < n; i++) printf ", Int"; print ") -> Int\nf t =\n  match t with"
+    printf "    | (a0"; for (i = 1; i < n; i++) printf ", a%d", i; print ") -> 1\n"
+    print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_con_pat)
+  # n個のフィールドのコンストラクタのパターンを1つ持つ`match`。深さのコーパスの`con_pat`と同じ
+  awk -v n="$n" 'BEGIN {
+    printf "data B =\n  | B"; for (i = 0; i < n; i++) printf " Int"; print "\n"
+    printf "f : B -> Int\nf t =\n  match t with\n    | B"; for (i = 0; i < n; i++) printf " a%d", i; print " -> 1\n"
+    print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_tuple_some)
+  # n個の`Some 1`のタプルを`Some _`のタプルと`_`で調べる`main`。深さのコーパスの`tuple_some`と同じ
+  awk -v n="$n" 'BEGIN {
+    printf "main : Unit -> <IO> Unit\nmain () =\n  let r = match (Some 1"; for (i = 1; i < n; i++) printf ", Some 1"; print ") with"
+    printf "    | (Some _"; for (i = 1; i < n; i++) printf ", Some _"; print ") -> 1\n    | _ -> 0\n  println (show r)"
+  }' ;;
+cat_or_alts)
+  # n個のリテラルの選択肢のorパターンの腕と`_`の腕。深さのコーパスの`or_alts`と同じ
+  awk -v n="$n" 'BEGIN {
+    printf "f : Int -> Int\nf x =\n  match x with\n    | 0"; for (i = 1; i < n; i++) printf " | %d", i; print " -> 1\n    | _ -> 0\n"
+    print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_cons_arms)
+  # 長さk mod 100 + 1のリストのパターンを`::`で書いたn個の腕と`_`の腕。深さのコーパスの`cons_arms`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "f : List Int -> Int\nf xs =\n  match xs with"
+    for (k = 0; k < n; k++) { printf "    |"; for (i = 0; i <= k % 100; i++) printf " a%d ::", i; printf " [] -> %d\n", k }
+    print "    | _ -> 0\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\""
   }' ;;
 string)
   awk -v n="$n" 'BEGIN {

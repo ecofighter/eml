@@ -108,6 +108,11 @@ rows=(
   "cat_import_chain 4096 8192 16384"
   "cat_imports_fan 4096 8192 16384"
   "cat_package_chain 1024 2048 4096"
+  "cat_tuple_pat 16384 32768 65536"
+  "cat_con_pat 16384 32768 65536"
+  "cat_tuple_some 16384 32768 65536"
+  "cat_or_alts 16384 32768 65536"
+  "cat_cons_arms 512 1024 2048"
 )
 # カタログの行の最大の大きさの、最大のRSSの上限 (KiB)。記録の行は持たない
 declare -A rss_cap=([cat_data_chain]=591872 [cat_fuse_chain]=116736 [cat_fuse_backref]=140288 [cat_call_chain]=287744 [cat_dup_chain]=149504 [cat_kind_desc]=598016 [cat_var_fns]=244736 [cat_class_methods]=574464 [cat_superclass_chain]=359424 [cat_guarded_arms]=359424 [cat_calls_in_lambda]=572416 [cat_let_calls]=391168
@@ -120,7 +125,8 @@ declare -A rss_cap=([cat_data_chain]=591872 [cat_fuse_chain]=116736 [cat_fuse_ba
   [cat_instance_chain]=186368 [cat_bind_shared]=369664 [cat_bind_shared_wide]=371712 [cat_wide_open_reads]=708608
   [cat_instance_name]=403456 [cat_ident_chain]=247808 [cat_curry]=76800
   [cat_type_params]=533504 [cat_con_calls]=468992 [cat_record_calls]=457728
-  [cat_import_chain]=465920 [cat_imports_fan]=389120 [cat_package_chain]=149504)
+  [cat_import_chain]=465920 [cat_imports_fan]=389120 [cat_package_chain]=149504
+  [cat_tuple_pat]=217088 [cat_con_pat]=224256 [cat_tuple_some]=735232 [cat_or_alts]=94208 [cat_cons_arms]=514048)
 
 # カタログの行の書き方の誤りは、長い計測を始める前に落とす。増分の比は3つの倍々の大きさを前提にし、上限のない行は
 # RSSを見張れず、行の名前が`gen.sh`とずれると深さのコーパスが同じ形を確かめなくなる。`--only`で外す行も確かめる
@@ -275,9 +281,26 @@ read_count() {
   return "${status:-1}"
 }
 
-# read_countと同じで、数えの標準エラー (警告や失敗の報告) も流す
+# 標準エラーから流す行の数。多くの警告を出す行 (`cat_cons_arms`のE4004) が、ほかの行の報告を埋めないようにする
+err_lines=20
+
+# 標準エラーを置いたファイル`$1`を流す。長ければ先頭と末尾の`err_lines`行だけにし、間で省いた行の数を書く。
+# 末尾も流すのは、失敗の報告が多くの警告の後に来るためである
+show_err() {
+  local total
+  total=$({ wc -l <"$1"; } 2>/dev/null || echo 0)
+  if (( total <= 2 * err_lines )); then
+    cat "$1" >&2 2>/dev/null || true
+    return 0
+  fi
+  head -n "$err_lines" "$1" >&2
+  echo "bench/compile.sh: ${1##*/}の$((total - 2 * err_lines))行を省いた" >&2
+  tail -n "$err_lines" "$1" >&2
+}
+
+# read_countと同じで、数えの標準エラー (警告や失敗の報告) もshow_errで流す
 read_count_loud() {
-  cat "$1.err" >&2 || true
+  show_err "$1.err"
   read_count "$1"
 }
 
@@ -290,8 +313,13 @@ measure() {
   LOAD="$BENCH_COUNT"
   read_count_loud "$key.check" || return 1
   CHECK="$BENCH_COUNT"
+  # 成功した実行の標準エラーは、同じものを数えの分で上に流したので捨てる。失敗した実行のものは、bench_run自身の
+  # 報告も含めて流す
   for _ in $(seq "$runs"); do
-    bench_run --limit "$limit" "$eml" run --load-only "$file" >/dev/null || return 1
+    bench_run --limit "$limit" "$eml" run --load-only "$file" >/dev/null 2>"$key.time.err" || {
+      show_err "$key.time.err"
+      return 1
+    }
     seconds+=("$BENCH_SECONDS")
     if (( BENCH_RSS > RSS )); then RSS="$BENCH_RSS"; fi
   done

@@ -295,6 +295,17 @@ flat_forms! {
     import_cycle => Case { small: 2_048, expected: Outcome::Diagnostics(&["E1027"]), ..Case::flat(flat::import_cycle) },
     // 守りの大きさは16,384である。パッケージごとにディレクトリとmanifestを持つので、131,072はファイルを作る時間が大きい
     package_chain => Case { small: 1_024, guard_size: 16_384, row: Some("cat_package_chain"), ..Case::flat(flat::package_chain) },
+    tuple_pat => Case { row: Some("cat_tuple_pat"), ..Case::flat(flat::tuple_pat) },
+    con_pat => Case { row: Some("cat_con_pat"), ..Case::flat(flat::con_pat) },
+    tuple_some => Case { small: HALF, row: Some("cat_tuple_some"), ..Case::flat(flat::tuple_some) },
+    or_alts => Case { row: Some("cat_or_alts"), ..Case::flat(flat::or_alts) },
+    or_ctor => Case::flat(flat::or_ctor),
+    // 守りの大きさを下げるのは、腕のリストのパターンが平均で約50要素あり、前側がパターンの要素1つに約2.4 KBのRSSを使って、
+    // 16,384で2.1 GBになるためである
+    cons_arms => Case { small: 256, guard_size: 16_384, row: Some("cat_cons_arms"), ..Case::flat(flat::cons_arms) },
+    many_arms => Case { small: HALF, ..Case::flat(flat::many_arms) },
+    many_arms_nested => Case { small: 1_024, ..Case::flat(flat::many_arms_nested) },
+    tuple_default => Case { expected: Outcome::Diagnostics(&["E4002"]), ..Case::flat(flat::tuple_default) },
 }
 
 /// 深いディレクトリの下のモジュール。macOSのパスの長さの上限 (`PATH_MAX`、1,024バイト) は1,000段を持てない。

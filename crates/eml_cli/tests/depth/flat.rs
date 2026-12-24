@@ -1558,3 +1558,93 @@ pub fn manifest_bypass() -> Source {
     );
     files
 }
+
+/// `n`要素のタプルのパターンを1つ持つ`match`。網羅性の検査は特殊化でn個の列の行を作る。
+pub fn tuple_pat(n: usize) -> Source {
+    let types = joined(n, ", ", |_| "Int".to_string());
+    let names = joined(n, ", ", |k| format!("a{k}"));
+    program(format!(
+        "f : ({types}) -> Int\nf t =\n  match t with\n    | ({names}) -> 1\n\n{MAIN_OK}"
+    ))
+}
+
+/// `n`個のフィールドのコンストラクタのパターンを1つ持つ`match`。
+pub fn con_pat(n: usize) -> Source {
+    let fields = " Int".repeat(n);
+    let names: String = (0..n).map(|k| format!(" a{k}")).collect();
+    program(format!(
+        "data B =\n  | B{fields}\n\nf : B -> Int\nf t =\n  match t with\n    | B{names} -> 1\n\n{MAIN_OK}"
+    ))
+}
+
+/// `main`の中で、`n`個の`Some 1`のタプルを`Some _`のタプルと`_`の2つの腕で調べる。完全でない列が要素ごとに続くので、
+/// 網羅性の検査の行列は要素の数だけ深くなる。
+pub fn tuple_some(n: usize) -> Source {
+    let values = joined(n, ", ", |_| "Some 1".to_string());
+    let pats = joined(n, ", ", |_| "Some _".to_string());
+    program(format!(
+        "main : Unit -> <IO> Unit\nmain () =\n  let r = match ({values}) with\n    | ({pats}) -> 1\n    | _ -> 0\n  println (show r)\n"
+    ))
+}
+
+/// `n`個のリテラルの選択肢を持つorパターンの腕と`_`の腕。
+pub fn or_alts(n: usize) -> Source {
+    let alternatives = joined(n, " | ", |k| k.to_string());
+    program(format!(
+        "f : Int -> Int\nf x =\n  match x with\n    | {alternatives} -> 1\n    | _ -> 0\n\n{MAIN_OK}"
+    ))
+}
+
+/// `n`個のコンストラクタをすべて選択肢に持つorパターンの腕。
+pub fn or_ctor(n: usize) -> Source {
+    let constructors: String = (0..n).map(|k| format!("  | K{k}\n")).collect();
+    let alternatives = joined(n, " | ", |k| format!("K{k}"));
+    program(format!(
+        "data C =\n{constructors}\nf : C -> Int\nf x =\n  match x with\n    | {alternatives} -> 1\n\n{MAIN_OK}"
+    ))
+}
+
+/// 長さ`k mod 100 + 1`のリストのパターンを`::`で書いた`n`個の腕と`_`の腕。同じ長さの腕は前の腕が覆うので、
+/// 届かない腕の警告(E4004)になる。
+pub fn cons_arms(n: usize) -> Source {
+    let mut text = "f : List Int -> Int\nf xs =\n  match xs with\n".to_string();
+    for k in 0..n {
+        let heads: String = (0..=k % 100).map(|i| format!("a{i} :: ")).collect();
+        writeln!(text, "    | {heads}[] -> {k}").unwrap();
+    }
+    text.push_str("    | _ -> 0\n\n");
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// `S`の入れ子が`k mod depth`段の`n`個の腕と`_`の腕。同じ深さの腕は前の腕が覆うので、届かない腕の警告(E4004)になる。
+fn nat_arms(n: usize, depth: usize) -> Source {
+    let mut text = "data N =\n  | Z\n  | S N\n\nf : N -> Int\nf x =\n  match x with\n".to_string();
+    for k in 0..n {
+        let d = k % depth;
+        writeln!(text, "    | {}Z{} -> {k}", "S (".repeat(d), ")".repeat(d)).unwrap();
+    }
+    text.push_str("    | _ -> 0\n\n");
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// 深さ8までの`S`の鎖のパターンを持つ`n`個の腕。
+pub fn many_arms(n: usize) -> Source {
+    nat_arms(n, 8)
+}
+
+/// `many_arms`と同じものを、深さ50までの鎖で書く。
+pub fn many_arms_nested(n: usize) -> Source {
+    nat_arms(n, 50)
+}
+
+/// `n`要素の`Bool`のタプルの、最後の要素だけが`True`の等式。先頭からの列はどれも`_`だけなので既定の行列が`n`段続き、
+/// 漏れの例`(_, …, _, False)`はその鎖を上りながら組む。
+pub fn tuple_default(n: usize) -> Source {
+    let types = joined(n, ", ", |_| "Bool".to_string());
+    let pats = joined(n, ", ", |k| {
+        (if k + 1 == n { "True" } else { "_" }).to_string()
+    });
+    program(format!("f : ({types}) -> Int\nf ({pats}) = 0\n\n{MAIN_OK}"))
+}
