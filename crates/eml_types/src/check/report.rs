@@ -108,15 +108,18 @@ pub(super) enum AmbientSource {
 
 impl BodyCheck<'_, '_> {
     /// 診断の文言に書く型。推論の途中で書き出すので、その場で短命の `Exporter` を作る。診断にしか使わない型が表に
-    /// 残っても、後の段階は ID で引かないので害はない。
+    /// 残っても、後の段階は ID で引かないので害はない。表示のための書き出しなので、深い型でも表示に要る節点だけを
+    /// 書き出す。
     pub(super) fn show(&mut self, ty: Ty) -> String {
-        let id = Exporter::diagnostic(self.table, self.types).export(ty);
-        self.types.display(id, &self.names()).to_string()
+        let names = self.program.names.view(Some(self.function_id.module));
+        let id = Exporter::for_text(self.table, self.types, &names).export(ty);
+        self.types.display(id, &names).to_string()
     }
 
     fn show_label(&mut self, label: &RowLabel) -> String {
-        let label = Exporter::diagnostic(self.table, self.types).label(label);
-        label.display(self.types, &self.names()).to_string()
+        let names = self.program.names.view(Some(self.function_id.module));
+        let label = Exporter::for_text(self.table, self.types, &names).label(label);
+        label.display(self.types, &names).to_string()
     }
 
     /// 等式の引数が、シグネチャの矢印より多い。

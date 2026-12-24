@@ -18,6 +18,9 @@ use crate::walk::{PostOrder, Step};
 /// `TYPE_TEXT_LIMIT - 1`文字と`…`になる(docs/implementation/diagnostics.mdの「表示」)。
 pub const TYPE_TEXT_LIMIT: usize = 1024;
 
+/// 誤りの型と、誤りの末尾のrowの表示。
+pub(crate) const ERROR_TEXT: &str = "{error}";
+
 /// 書き出した型の矢印の線形性と、決まらなかった型変数の Kind
 /// (docs/spec/types.md の「書き出す型の形」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -884,7 +887,7 @@ impl TypeStore {
             }
             TypeKind::Rigid(name) | TypeKind::OpVar(name, _) => text.push(name),
             TypeKind::Flexible(_) => text.push("_"),
-            TypeKind::Error => text.push("{error}"),
+            TypeKind::Error => text.push(ERROR_TEXT),
         }
     }
 
@@ -1079,7 +1082,7 @@ fn push_row<'a>(
     let tail = match tail {
         Some(RowTail::Rigid(name)) => Some(Frame::Name(Cow::Borrowed(name))),
         Some(RowTail::Flexible) => Some(Frame::Lit("_")),
-        Some(RowTail::Error) => Some(Frame::Lit("{error}")),
+        Some(RowTail::Error) => Some(Frame::Lit(ERROR_TEXT)),
         None => None,
     };
     if let Some(tail) = tail {
@@ -1510,6 +1513,73 @@ mod tests {
         let text = types.display(ty, &program.names.view(None)).to_string();
         assert_eq!(text.chars().count(), TYPE_TEXT_LIMIT);
         assert!(text.starts_with("((((") && text.ends_with('…'));
+    }
+
+    /// 表示のための書き出し(`Exporter::for_text`)が頼る性質。どの節点も、最初の子より前に書き出しが使う文字数以上を
+    /// 書く。型構成子は名前と、引数があれば区切りの` `、括弧の要る位置の矢印は`(`、タプルは`(`である。素の位置(根、
+    /// タプルの要素、矢印の戻り)の矢印は何も書かずに引数から書き始め、その引数は括弧か名前から始まる。型構成子は、
+    /// 型引数とrowの型引数を宣言の順に混ぜて書く。
+    #[test]
+    fn each_node_but_a_bare_arrow_writes_before_its_first_child() {
+        let program = crate::test_program(
+            "effect State s where\n  get : Unit -> s\n\ndata Iter <e> a =\n  | Done\n  | More a (once Unit -> <e> Iter <e> a)",
+        );
+        let state = effect(&program, "State");
+        let iter = program
+            .types()
+            .find(|(_, def)| def.name == "Iter")
+            .map(|(id, _)| id)
+            .unwrap();
+        let mut types = TypeStore::for_program(&program);
+        let names = &program.names.view(None);
+        let (x, y, unit) = (rigid(&mut types, "x"), rigid(&mut types, "y"), types.unit());
+        let error = types.error();
+        let flexible = types.flexible(Lin::Poly);
+        let arrow = function(&mut types, x, y);
+        let list_arrow = con(&mut types, program.lang.list, vec![arrow]);
+        let in_param = function(&mut types, arrow, y);
+        let in_ret = function(&mut types, x, arrow);
+        let in_tuple = types.intern(TypeKind::Tuple(vec![arrow, unit]));
+        let in_label = types.intern(TypeKind::Fn {
+            param: unit,
+            lin: Lin::Unr,
+            effects: vec![EffectLabel {
+                id: state,
+                args: vec![arrow],
+            }],
+            tail: None,
+            ret: unit,
+        });
+        let mixed = types.intern(TypeKind::Con {
+            id: iter,
+            args: vec![y],
+            rows: vec![RowType {
+                effects: vec![EffectLabel {
+                    id: state,
+                    args: vec![x],
+                }],
+                tail: None,
+            }],
+        });
+        let shown: Vec<String> = [
+            list_arrow, in_param, in_ret, in_tuple, in_label, mixed, flexible, error,
+        ]
+        .into_iter()
+        .map(|ty| types.display(ty, names).to_string())
+        .collect();
+        assert_eq!(
+            shown,
+            [
+                "List (x -> y)",
+                "(x -> y) -> y",
+                "x -> x -> y",
+                "(x -> y, Unit)",
+                "Unit -> <State (x -> y)> Unit",
+                "Iter <State x> y",
+                "_",
+                "{error}",
+            ]
+        );
     }
 
     fn con(types: &mut TypeStore, id: TypeDefId, args: Vec<TypeId>) -> TypeId {

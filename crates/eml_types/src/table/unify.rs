@@ -11,7 +11,7 @@
 //! 1. どのグラフでも終わる。開いている組は結んだままなので、1本の道の上では広げるたびに類が1つ減る。解く結びは
 //!    1度しか解かない。経路の圧縮をしない大きさ順の結びでは`find`が節点の数の対数の手間なので、残る結びの手間は
 //!    表の一生でO(E log N)である。`Error`越しに合う組の手間は、違う組ごとに1回の歩きである。失敗した呼び出しは
-//!    結びを残さないので、同じ大きな組の失敗する単一化は、そのたびに歩き直す
+//!    結びを残さないので、同じ大きな組の失敗する単一化は、頭の衝突でなければ、そのたびに歩き直す(5.)
 //! 2. `Close`の後まで残る結びは等式である。下のどの仕事も2つの側を等しくしたので、2つの節点は`Error`を葉とする
 //!    双模倣であり、後の束縛は両方を同じに変える。閉路のない表では、飛ばしが開いている組の結びに頼ることはない。
 //!    開いている組の節点は、その下で比べる子より高いからである。先送りした束ねが閉路を残している間は、飛ばしが
@@ -22,6 +22,18 @@
 //!    開いたまま残った末尾を束ねるからである
 //! 4. 失敗した呼び出しは何も結ばない。結んだ組を`trail`に積み、公開の呼び出しが`Err`で終わるときに積んだ順の逆に
 //!    戻すためである。そのため、同じ型の後の単一化は、類がなかったときと同じ所で失敗する
+//! 5. 頭の衝突で失敗した呼び出しは、開いていた組を`Table::clashes`に覚える。後の単一化が同じ向きのその組に
+//!    出会うと、歩かずに失敗する。覚えるのは、開いてから、歩き直すと違うことをする出来事が組の下になかった組
+//!    だけである。出来事は2つある。束縛は定数を消した跡を持ちうるので、歩き直すと、開いたまま残った末尾を束ねうる。
+//!    `scrubbed`による飛ばしはこの実行の間だけのもので、後の呼び出しはその組を歩き直す。どちらもなければ、組の下の
+//!    残りの歩きは、類の結び(失敗で戻す)と、終わった組の歩き直し(束縛は残るので何も束縛しない)と、同じKindの
+//!    制約を足すことだけである。解決した2つの複合の節点の頭は変わらず、組から衝突までの道は戻さない束縛を通るので、
+//!    覚えた組はいつまでも衝突し、歩き直したときと同じ誤りで失敗する。閉路のない表ではそうである。閉路のある表
+//!    では、組の下の節点が開いている祖先の結びで飛ばされていることがあり、別の所から当たった組を歩き直すと、その
+//!    祖先の別の子で先に失敗しうる。それで変わるのは2.と同じく閉路を持つ本体の診断だけで、その本体は必ずE2005を
+//!    得る。同じ深い組の失敗する単一化を繰り返すと、2度目からは覚えた組に当たり、組1つの手間で済む。無限の型、
+//!    rowの誤り、矢印の線形性の違いは覚えない。逆の向きの組は引かない。ラベルは左のrowの順で対にするので、向きに
+//!    よって最初に衝突するラベルが違いうる。閉路のパスが束縛を切ったときは捨てる
 //!
 //! `unify`は対称な等式であり、`flow_into`は`expected`の写しを作ってそれと単一化するので、`expected`そのものとは
 //! 結ばない(docs/implementation/architecture.mdの「`eml_types`の内部」)。
@@ -61,21 +73,33 @@ pub(super) enum Meet {
     Scrubbed,
 }
 
-/// 広げて、まだ閉じていない組。`mark`は、組が自分を結ぶ前の`trail`の長さである。
+/// 広げて、まだ閉じていない組。`mark`は、組が自分を結ぶ前の`trail`の長さで、`labels_len`は、組を開いたときに
+/// 入っていたラベルの組の数、`stamp`は、組を開いたときの`Run::stamp`である。
 struct Open {
     a: Ty,
     b: Ty,
     mark: usize,
+    labels_len: usize,
+    stamp: u64,
     meet: Meet,
 }
 
 /// 1回の機械の実行の状態。`labels`は今入っているラベルの組で、一番外が先頭である。`scrubbed`は、下に定数を消した
-/// 束縛があって閉じた組で、この実行の間だけ飛ばす。
+/// 束縛があって閉じた組で、この実行の間だけ飛ばす。`skips`は、`scrubbed`で飛ばした回数である。
 struct Run {
     tasks: Vec<Task>,
     labels: Vec<(Label, Label)>,
     open: Vec<Open>,
     scrubbed: FxHashSet<(Ty, Ty)>,
+    skips: u64,
+}
+
+impl Run {
+    /// 後の呼び出しが歩き直すと違うことをする出来事の数。束縛と、この実行の間だけの飛ばしである。組を開いてから
+    /// これが変わらなければ、組の下で歩き直しても何も変わらない。
+    fn stamp(&self, binds: u64) -> u64 {
+        binds + self.skips
+    }
 }
 
 /// 結んだ組と、ほかの根の下に掛けた根。
@@ -108,7 +132,14 @@ impl Classes {
 
     /// 2つの複合の節点の組を飛ばせるならその合わせ方を返す。飛ばせなければ、組を開いて結び、`Close`を積んで`None`を
     /// 返す。呼び手はその上に子の仕事を積む。
-    fn open(&mut self, a: Ty, b: Ty, settled: &FxHashSet<(Ty, Ty)>, run: &mut Run) -> Option<Meet> {
+    fn open(
+        &mut self,
+        a: Ty,
+        b: Ty,
+        settled: &FxHashSet<(Ty, Ty)>,
+        binds: u64,
+        run: &mut Run,
+    ) -> Option<Meet> {
         let has = |set: &FxHashSet<(Ty, Ty)>| {
             !set.is_empty() && (set.contains(&(a, b)) || set.contains(&(b, a)))
         };
@@ -119,12 +150,15 @@ impl Classes {
             return Some(Meet::Absorbed);
         }
         if has(&run.scrubbed) {
+            run.skips += 1;
             return Some(Meet::Scrubbed);
         }
         run.open.push(Open {
             a,
             b,
             mark: self.trail.len(),
+            labels_len: run.labels.len(),
+            stamp: run.stamp(binds),
             meet: Meet::Equal,
         });
         self.unite(a, b);
@@ -216,6 +250,7 @@ impl Table<'_> {
             labels: Vec::new(),
             open: Vec::new(),
             scrubbed: FxHashSet::default(),
+            skips: 0,
         };
         while let Some(task) = run.tasks.pop() {
             let step = match task {
@@ -288,6 +323,10 @@ impl Table<'_> {
         if a == b {
             return Ok(Meet::Equal);
         }
+        // 覚えた衝突の組は、類よりも先に引き、歩かずに歩き直したときと同じ誤りで失敗する
+        if let Some(below) = self.clashed(a, b) {
+            return Err(self.clash(run, below));
+        }
         match (&self.shapes[a.0 as usize], &self.shapes[b.0 as usize]) {
             // 変数を先に束縛する。`Error`と単一化した変数も`Error`に束縛し、後の制約で診断を出させない
             (&TyShape::Var(var), _) => self.bind_var(var, b),
@@ -298,7 +337,7 @@ impl Table<'_> {
             (TyShape::Con(x, xs, x_rows), TyShape::Con(y, ys, y_rows))
                 if x == y && xs.len() == ys.len() && x_rows.len() == y_rows.len() =>
             {
-                if let Some(meet) = self.classes.open(a, b, &self.settled, run) {
+                if let Some(meet) = self.classes.open(a, b, &self.settled, self.binds, run) {
                     return Ok(meet);
                 }
                 run.tasks.extend(
@@ -313,7 +352,7 @@ impl Table<'_> {
                 Ok(Meet::Equal)
             }
             (TyShape::Tuple(xs), TyShape::Tuple(ys)) if xs.len() == ys.len() => {
-                if let Some(meet) = self.classes.open(a, b, &self.settled, run) {
+                if let Some(meet) = self.classes.open(a, b, &self.settled, self.binds, run) {
                     return Ok(meet);
                 }
                 run.tasks
@@ -334,7 +373,7 @@ impl Table<'_> {
                     ret: t2,
                 },
             ) => {
-                if let Some(meet) = self.classes.open(a, b, &self.settled, run) {
+                if let Some(meet) = self.classes.open(a, b, &self.settled, self.binds, run) {
                     return Ok(meet);
                 }
                 run.tasks.push(Task::Types(*t1, *t2));
@@ -343,7 +382,36 @@ impl Table<'_> {
                 run.tasks.push(Task::Types(*p1, *p2));
                 Ok(Meet::Equal)
             }
-            _ => Err(UnifyError::Mismatch),
+            _ => Err(self.clash(run, None)),
+        }
+    }
+
+    /// 覚えた衝突の組なら、その下で最初に入ったラベルの組を返す。鍵は開いた複合の節点の組だけなので、ほかの組は
+    /// 当たらない。逆の向きの組は引かない。ラベルは左のrowの順で対にするので、2つのラベルが衝突する組では、向きに
+    /// よって最初に衝突するラベルが違う。
+    fn clashed(&self, a: Ty, b: Ty) -> Option<Option<(Label, Label)>> {
+        if self.clashes.is_empty() {
+            return None;
+        }
+        self.clashes.get(&(a, b)).cloned()
+    }
+
+    /// 頭の衝突で失敗する。開いている組を、その下で最初に入ったラベルの組とともに覚える。ただし、開いてから
+    /// `Run::stamp`が変わった組は覚えない(モジュールの5.)。`below`は、衝突した所の下で最初に入ったラベルの組で、覚えた組に当たったときだけ持つ。ラベルの中なら、
+    /// 誤りは`run_unify`が一番外のラベルの組にする。
+    fn clash(&mut self, run: &Run, below: Option<(Label, Label)>) -> UnifyError {
+        let stamp = run.stamp(self.binds);
+        for open in run.open.iter().filter(|open| open.stamp == stamp) {
+            let first = run
+                .labels
+                .get(open.labels_len)
+                .cloned()
+                .or_else(|| below.clone());
+            self.clashes.entry((open.a, open.b)).or_insert(first);
+        }
+        match below {
+            Some((left, right)) => UnifyError::EffectArgs { left, right },
+            None => UnifyError::Mismatch,
         }
     }
 

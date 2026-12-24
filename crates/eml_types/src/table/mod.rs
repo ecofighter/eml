@@ -333,6 +333,9 @@ pub(crate) struct Table<'c> {
     classes: Classes,
     /// `Error`越しに合った組。類に入れず、組のまま覚える。鍵で引くだけで、回して読まない(`unify.rs`)。
     settled: FxHashSet<(Ty, Ty)>,
+    /// 頭の衝突で失敗した単一化が開いていた組と、その下で最初に入ったラベルの組。鍵で引くだけで、回して読まない
+    /// (`unify.rs`)。
+    clashes: FxHashMap<(Ty, Ty), Option<(Label, Label)>>,
     /// 複合の型の節点ごとのKindの上限(`kinds.rs`)。`Ty`で引き、まだ求めていない節点は`None`である。
     kind_memo: Vec<Option<Bound<Linearity>>>,
     /// 閉路の確認がまだ済んでいない束ね(容疑者)の列。次の閉路のパスが読んで空にする(`level.rs`)。
@@ -421,6 +424,7 @@ impl<'c> Table<'c> {
             scrubs: FxHashMap::default(),
             classes: Classes::default(),
             settled: FxHashSet::default(),
+            clashes: FxHashMap::default(),
             kind_memo: Vec::new(),
             window: Vec::new(),
             binds: 0,

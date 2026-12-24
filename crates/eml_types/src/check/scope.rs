@@ -5,7 +5,9 @@
 use std::rc::Rc;
 
 use eml_diagnostics::{Diagnostic, FileId, Label as DiagnosticLabel, TextRange};
-use eml_hir::{Body, ExprId, ExprKind, IndexBase, NamesView, OperationId, Program, Res, VarId};
+use eml_hir::{
+    Body, ExprId, ExprKind, IndexBase, LocalId, NamesView, OperationId, Program, Res, VarId,
+};
 use rustc_hash::FxHashMap;
 
 use crate::codes;
@@ -84,6 +86,8 @@ impl BodyCheck<'_, '_> {
 }
 
 /// 記録した脱出を、範囲ごとに1件の診断にする。範囲の最初の記録を使う。後の記録は、同じ脱出を別の束縛で見たものである。
+/// 定数から範囲への表と、本体の参照の索引は1度だけ作る。範囲ごとに本体を歩き直すと、範囲の数と本体の大きさの積の
+/// 時間になるからである。
 pub(super) fn report(
     program: &Program,
     file: FileId,
@@ -94,12 +98,20 @@ pub(super) fn report(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let escapes = table.take_escapes();
+    if escapes.is_empty() {
+        return;
+    }
+    let mut scope_of: FxHashMap<Token, usize> = FxHashMap::default();
+    for (index, scope) in typing.scopes.iter().enumerate() {
+        for &token in &scope.tokens {
+            scope_of.entry(token).or_insert(index);
+        }
+    }
+    let refs = references(body);
     let mut reported = vec![false; typing.scopes.len()];
     for escape in escapes {
-        let index = typing
-            .scopes
-            .iter()
-            .position(|scope| scope.tokens.contains(&escape.token))
+        let index = *scope_of
+            .get(&escape.token)
             .expect("every scoped constant belongs to a scope of its body");
         if std::mem::replace(&mut reported[index], true) {
             continue;
@@ -114,9 +126,41 @@ pub(super) fn report(
             typing,
             scope,
             escape: &escape,
+            refs: &refs,
         };
         diagnostics.push(render.diagnostic(types));
     }
+}
+
+/// 局所変数か`var`を参照する式。
+#[derive(Clone, Copy)]
+enum Ref {
+    Local(LocalId),
+    Var(VarId),
+}
+
+/// 本体の局所変数と`var`の参照を、始まりの位置の順に並べる。範囲の中の参照は、その続きの一部になる。
+fn references(body: &Body) -> Vec<(TextRange, Ref)> {
+    let mut refs: Vec<(TextRange, Ref)> = body
+        .exprs
+        .iter()
+        .filter_map(|(_, expr)| {
+            let reference = match expr.kind {
+                ExprKind::Path(Res::Local(local)) => Ref::Local(local),
+                ExprKind::VarGet(var)
+                | ExprKind::Assign { var, .. }
+                | ExprKind::IndexAssign { var, .. }
+                | ExprKind::Index {
+                    base: IndexBase::Var(var),
+                    ..
+                } => Ref::Var(var),
+                _ => return None,
+            };
+            Some((expr.range, reference))
+        })
+        .collect();
+    refs.sort_by_key(|(range, _)| range.start());
+    refs
 }
 
 /// 1件の脱出の診断を作る。
@@ -130,6 +174,8 @@ struct Render<'r, 't> {
     typing: &'r BodyTyping,
     scope: &'r Scope,
     escape: &'r Escape,
+    /// 本体の参照の索引(`references`)。
+    refs: &'r [(TextRange, Ref)],
 }
 
 impl Render<'_, '_> {
@@ -242,12 +288,12 @@ impl Render<'_, '_> {
     }
 
     fn show(&self, types: &mut TypeStore, ty: Ty) -> String {
-        let id = Exporter::diagnostic(self.table, types).export(ty);
+        let id = Exporter::for_text(self.table, types, &self.names).export(ty);
         types.display(id, &self.names).to_string()
     }
 
     fn show_label(&self, types: &mut TypeStore, label: &Label) -> String {
-        let shown = Exporter::diagnostic(self.table, types).label(label);
+        let shown = Exporter::for_text(self.table, types, &self.names).label(label);
         shown.display(types, &self.names).to_string()
     }
 
@@ -257,22 +303,14 @@ impl Render<'_, '_> {
         let outside = self.outside();
         let mentions = self.mentions();
         let binding = &self.escape.binding;
-        // 名指す型と、その型全体が束縛で決まるか
-        let named = |ty: Ty| {
-            self.table
-                .reaches(ty, binding)
-                .then(|| self.table.is_bound_by(ty, binding))
-        };
-        let (named, whole, bound) = if let Some(whole) = self.scope.value.and_then(named) {
-            (Some(self.value().to_string()), whole, None)
-        } else if let Some((name, range, whole)) = self.outer_binding(named) {
-            (
+        let (named, whole, bound) = match self.named() {
+            Some((None, whole)) => (Some(self.value().to_string()), whole, None),
+            Some((Some((name, range)), whole)) => (
                 Some(format!("the type of `{name}`")),
                 whole,
                 Some((name, range)),
-            )
-        } else {
-            (None, true, None)
+            ),
+            None => (None, true, None),
         };
         let subject = match (binding, named) {
             (Binding::Ty(..), Some(named)) => named,
@@ -324,56 +362,66 @@ impl Render<'_, '_> {
         }
     }
 
-    /// 束縛した変数を型に持つ、範囲の外で結んだ局所変数か`var`の名前と位置と、`named`の答え。名指すのは範囲の中で
-    /// 参照する束縛だけである。範囲の外で結んで範囲の中から見える束縛は、字句の入れ子により範囲の全体で見えるので、
-    /// 範囲の頭でも見える。参照のない束縛は、範囲から見えるかが分からないので名指さない。
-    fn outer_binding(
-        &self,
-        named: impl Fn(Ty) -> Option<bool>,
-    ) -> Option<(String, TextRange, bool)> {
-        let inside = self.scope.inside;
-        let mut locals = Vec::new();
-        let mut vars = Vec::new();
-        for (_, expr) in self.body.exprs.iter() {
-            if !inside.contains_range(expr.range) {
-                continue;
-            }
-            match expr.kind {
-                ExprKind::Path(Res::Local(local)) => locals.push(local),
-                ExprKind::VarGet(var)
-                | ExprKind::Assign { var, .. }
-                | ExprKind::IndexAssign { var, .. }
-                | ExprKind::Index {
-                    base: IndexBase::Var(var),
-                    ..
-                } => vars.push(var),
-                _ => {}
+    /// 名指すものと、その型全体が束縛で決まるか。名指すのは、束縛した変数を型に持つ範囲の値(`None`)か、範囲の外で
+    /// 結んだ局所変数か`var`の名前と位置である。1つの歩きで候補を順に探し、予算を使い切ったら名指さない
+    /// (docs/implementation/diagnostics.mdの「表示」)。
+    fn named(&self) -> Option<(Option<(String, TextRange)>, bool)> {
+        let binding = &self.escape.binding;
+        let mut reach = self.table.reaches_any(binding);
+        if let Some(value) = self.scope.value
+            && reach.reaches(value)?
+        {
+            return Some((None, self.table.is_bound_by(value, binding)));
+        }
+        for (name, range, ty) in self.outer_bindings() {
+            if reach.reaches(ty)? {
+                let whole = self.table.is_bound_by(ty, binding);
+                return Some((Some((name.clone(), range)), whole));
             }
         }
-        let outside = |range: TextRange| !inside.contains_range(range);
-        let locals = self
-            .typing
-            .locals
+        None
+    }
+
+    /// 範囲の中で参照する、範囲の外で結んだ`var`と局所変数を、探す順に並べる。範囲の外で結んで範囲の中から見える
+    /// 束縛は、字句の入れ子により範囲の全体で見えるので、範囲の頭でも見える。参照のない束縛は、範囲から見えるかが
+    /// 分からないので名指さない。代入で値が入る`var`を、それを写した局所変数より先に探す。どちらも後に結んだもの
+    /// (内側のもの)から探す。
+    fn outer_bindings(&self) -> impl Iterator<Item = (&String, TextRange, Ty)> {
+        let inside = self.scope.inside;
+        let from = self
+            .refs
+            .partition_point(|(range, _)| range.start() < inside.start());
+        let mut locals = Vec::new();
+        let mut vars = Vec::new();
+        for &(range, reference) in self.refs[from..]
             .iter()
-            .filter(|(local, _)| locals.contains(local))
-            .map(|(local, &ty)| {
-                let local = &self.body.locals[local];
-                (&local.name, local.range, ty)
-            });
-        let vars = self
-            .typing
-            .vars
-            .iter()
-            .filter(|(var, _)| vars.contains(var))
-            .map(|(var, &ty)| {
-                let var = &self.body.vars[var];
-                (&var.name, var.range, ty)
-            });
-        // 代入で値が入る`var`を、それを写した局所変数より先に名指す。どちらも後に束縛したもの (内側のもの) から探す
-        vars.rev()
-            .chain(locals.rev())
-            .filter(|&(_, range, _)| outside(range))
-            .find_map(|(name, range, ty)| named(ty).map(|whole| (name.clone(), range, whole)))
+            .take_while(|(range, _)| range.start() <= inside.end())
+        {
+            if !inside.contains_range(range) {
+                continue;
+            }
+            match reference {
+                Ref::Local(local) => locals.push(local),
+                Ref::Var(var) => vars.push(var),
+            }
+        }
+        locals.sort_unstable_by(|a, b| b.cmp(a));
+        locals.dedup();
+        vars.sort_unstable_by(|a, b| b.cmp(a));
+        vars.dedup();
+        let outside = move |range: TextRange| !inside.contains_range(range);
+        let vars = vars.into_iter().filter_map(|var| {
+            let &ty = self.typing.vars.get(var)?;
+            let var = &self.body.vars[var];
+            Some((&var.name, var.range, ty))
+        });
+        let locals = locals.into_iter().filter_map(|local| {
+            let &ty = self.typing.locals.get(local)?;
+            let local = &self.body.locals[local];
+            Some((&local.name, local.range, ty))
+        });
+        vars.chain(locals)
+            .filter(move |&(_, range, _)| outside(range))
     }
 
     fn head_text(&self) -> String {
@@ -958,6 +1006,89 @@ mod tests {
             typing.exprs.insert(exprs[2], a);
             typing.exprs.insert(exprs[3], a);
             assert_eq!(panic_message(|| check_contained(body, &table, &typing)), at);
+        }
+    }
+
+    /// 領域の定数が範囲の外へ出る本体の、E2024の主なラベルと2つ目のラベルの文。`lets`は`main`の本体の`let`の行
+    /// で、`regions`はそれぞれ`run_heap`の中の行である。
+    fn region_escapes(lets: &[String], regions: &[Vec<String>]) -> Vec<Vec<String>> {
+        let mut text = "import std.Heap (run_heap, new)\n\ndata Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n".to_string();
+        for line in lets {
+            text.push_str(&format!("  {line}\n"));
+        }
+        for (k, lines) in regions.iter().enumerate() {
+            text.push_str(&format!("  let r{k} = run_heap (fn () ->\n"));
+            for line in lines {
+                text.push_str(&format!("    {line}\n"));
+            }
+            text.push_str("    0)\n");
+        }
+        text.push_str("  println \"ok\"\n");
+        let (program, files) = crate::test_program_with_files(&text);
+        let (_, diagnostics) = crate::check(&program, &files);
+        diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == crate::codes::REGION_ESCAPES)
+            .map(|diagnostic| {
+                std::iter::once(&diagnostic.primary)
+                    .chain(&diagnostic.secondary)
+                    .map(|label| label.message.clone())
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// 外の`u`の型の要素を領域の値に束ね、その前に、`n`段の`Box`の鎖の型を持つ外の`w{n}`を範囲の中で読む。名前を
+    /// 探す歩きは後に束ねた`w{n}`の型から始まり、1段に2辺(型構成子の引数と、変数の束縛)を通る。
+    fn escape_behind_a_chain(n: usize) -> Vec<Vec<String>> {
+        let mut lets = vec!["let u = Nil".to_string(), "let w0 = 1".to_string()];
+        lets.extend((1..=n).map(|k| format!("let w{k} = Box w{}", k - 1)));
+        let region = vec![
+            format!("let t = w{n}"),
+            "let s = same u (new 1 :: Nil)".to_string(),
+        ];
+        region_escapes(&lets, &[region])
+    }
+
+    #[test]
+    fn the_outer_binding_is_named_within_the_budget() {
+        let escapes = escape_behind_a_chain(1_000);
+        assert_eq!(escapes.len(), 1);
+        assert!(
+            escapes[0].contains(&"`u` is bound outside `run_heap`".to_string()),
+            "{escapes:?}"
+        );
+    }
+
+    #[test]
+    fn the_outer_binding_is_not_named_beyond_it() {
+        let escapes = escape_behind_a_chain(5_000);
+        assert_eq!(escapes.len(), 1);
+        assert!(
+            escapes[0][0].starts_with("here a type from outside `run_heap` "),
+            "{escapes:?}"
+        );
+        assert!(
+            !escapes[0]
+                .iter()
+                .any(|text| text.contains("is bound outside")),
+            "{escapes:?}"
+        );
+    }
+
+    #[test]
+    fn escapes_of_two_sibling_scopes_each_name_their_binding() {
+        let lets = ["let u0 = Nil".to_string(), "let u1 = Nil".to_string()];
+        let regions: Vec<Vec<String>> = (0..2)
+            .map(|k| vec![format!("let s = same u{k} (new 1 :: Nil)")])
+            .collect();
+        let escapes = region_escapes(&lets, &regions);
+        assert_eq!(escapes.len(), 2);
+        for (k, texts) in escapes.iter().enumerate() {
+            assert!(
+                texts.contains(&format!("`u{k}` is bound outside `run_heap`")),
+                "{escapes:?}"
+            );
         }
     }
 

@@ -910,7 +910,31 @@ impl Table<'_> {
     pub fn reaches(&self, ty: Ty, binding: &Binding) -> bool {
         let _marks = self.start_walk();
         // 代表を取らずに束縛の辺をたどる。探すのは変数そのものである
-        any_preorder(Child::Ty(ty), |node, work| match node {
+        any_preorder(Child::Ty(ty), |node, work| {
+            self.reach_step(binding, node, work)
+        })
+    }
+
+    /// `binding`の変数を、いくつかの型で順に探す歩きを始める。印は型をまたいで保つ。前の型で探し終えた節点の下には
+    /// 変数がないので、もう一度歩かなくてよい。通る辺の数は`ESCAPE_NAME_BUDGET`までである。脱出の診断が名指す束縛を
+    /// 探すために使う(docs/implementation/diagnostics.mdの「表示」)。
+    pub fn reaches_any<'r>(&'r self, binding: &'r Binding) -> Reach<'r> {
+        Reach {
+            table: self,
+            binding,
+            left: ESCAPE_NAME_BUDGET,
+            _marks: self.start_walk(),
+        }
+    }
+
+    /// 束縛を探す歩きの1歩。`binding`の変数なら真を返し、そうでなければ、まだ訪れていない節点の子と束縛を積む。
+    fn reach_step<'a>(
+        &'a self,
+        binding: &Binding,
+        node: Child<'a>,
+        work: &mut Vec<Child<'a>>,
+    ) -> bool {
+        match node {
             Child::Ty(ty) => {
                 if !self.first_visit(ty) {
                     return false;
@@ -944,7 +968,38 @@ impl Table<'_> {
                 );
                 false
             }
-        })
+        }
+    }
+}
+
+/// 脱出の診断が範囲の外の束縛を名指すために歩く、辺の数の上限。予算を使い切った診断は束縛を名指さない
+/// (docs/implementation/diagnostics.mdの「表示」)。
+pub(crate) const ESCAPE_NAME_BUDGET: usize = 4096;
+
+/// [`Table::reaches_any`]の歩き。持つ間は表の印を使う。
+pub(crate) struct Reach<'r> {
+    table: &'r Table<'r>,
+    binding: &'r Binding,
+    /// まだ通れる辺の数。
+    left: usize,
+    _marks: Walk<'r>,
+}
+
+impl Reach<'_> {
+    /// `ty`の中に`binding`の変数があるか。予算を使い切ったら`None`を返し、その後の呼び出しも`None`を返す。
+    pub fn reaches(&mut self, ty: Ty) -> Option<bool> {
+        let (table, binding) = (self.table, self.binding);
+        let left = &mut self.left;
+        let mut spent = false;
+        let found = any_preorder(Child::Ty(ty), |node, work| {
+            if *left == 0 {
+                spent = true;
+                return true;
+            }
+            *left -= 1;
+            table.reach_step(binding, node, work)
+        });
+        (!spent).then_some(found)
     }
 }
 
@@ -1292,6 +1347,7 @@ impl Table<'_> {
         }
         self.classes.reset();
         self.settled.clear();
+        self.clashes.clear();
         self.scrubs.clear();
         self.binds += 1;
     }

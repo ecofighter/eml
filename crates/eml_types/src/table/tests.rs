@@ -3,6 +3,7 @@ use rustc_hash::FxHashSet;
 use super::*;
 use crate::context::{Context, test_context};
 use crate::kind::solve::{residual_of, solve};
+use crate::store::TYPE_TEXT_LIMIT;
 
 /// Prelude だけのプログラムの表示名で型を書く。Prelude の名前は重ならないので、修飾しない。
 fn shown(table: &Table, ty: Ty) -> String {
@@ -1412,6 +1413,103 @@ fn deep_export_does_not_recurse() {
     assert_eq!(types.kind(exported), &TypeKind::Rigid("a".to_string()));
 }
 
+/// 表示のための書き出しは、深い型でも上限の文字数に入る節点しか書き出さない。`List`の段は、最初の子より前に
+/// 5文字(`List `)を使う。
+#[test]
+fn a_text_export_of_a_deep_type_visits_at_most_the_limit() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let int = table.int;
+    let tower = list_tower(&mut table, int, DEEP);
+    let program = crate::test_program("");
+    let names = program.names.view(None);
+    let mut types = TypeStore::for_program(&program);
+    let before = types.ids().count();
+    let id = Exporter::for_text(&table, &mut types, &names).export(tower);
+    let grown = types.ids().count() - before;
+    assert!(grown <= TYPE_TEXT_LIMIT / 5 + 2, "{grown} new types");
+    let text = types.display(id, &names).to_string();
+    assert!(text.starts_with("List (List (") && text.ends_with('…'));
+}
+
+/// 表示のための書き出しを表示したテキストは、全体の書き出しを表示したテキストに等しい。上限で切った後の最初の
+/// 1,023文字が、どちらも予算の中の節点から来るからである。
+#[test]
+fn a_text_export_equals_the_full_export_in_its_first_1023_characters() {
+    let program = crate::test_program(
+        "effect State s where\n  get : Unit -> s\n\ndata Iter <e> a =\n  | Done\n  | More a (once Unit -> <e> Iter <e> a)\n\ndata AVeryLongTypeConstructorName a =\n  | Mk a",
+    );
+    let context = Context::new(&program);
+    let mut table = Table::new(&context);
+    let state = effect_named(&program, "State");
+    let named = |name: &str| {
+        program
+            .types()
+            .find(|(_, def)| def.name == name)
+            .map(|(id, _)| id)
+            .unwrap()
+    };
+    let (iter, long) = (named("Iter"), named("AVeryLongTypeConstructorName"));
+    let (int, string, unit) = (table.int, table.string, table.unit);
+    let mut shapes = Vec::new();
+    // 倍になる型。木として書くと2^200の長さである
+    let (mut pair, mut arrow) = (int, int);
+    for _ in 0..200 {
+        pair = table.tuple(vec![pair, pair]);
+        arrow = table.function(arrow, Row::pure(), arrow);
+    }
+    shapes.extend([pair, arrow]);
+    // 2,000個の要素のタプルと、2,000個のラベルのrow
+    let elements: Vec<Ty> = (0..2_000)
+        .map(|k| list_tower(&mut table, int, k % 7))
+        .collect();
+    shapes.push(table.tuple(elements));
+    let labels = (0..2_000)
+        .map(|k| Label {
+            effect: state,
+            args: vec![list_tower(&mut table, string, k % 5)],
+        })
+        .collect();
+    shapes.push(table.function(unit, Row::closed(labels), unit));
+    // 引数の位置のタプルの最初の要素の矢印は括弧を持たず、自分の引数より前に何も書かない
+    let mut nested = int;
+    for _ in 0..2_000 {
+        let param = table.tuple(vec![nested, int]);
+        nested = table.function(param, Row::pure(), int);
+    }
+    shapes.push(nested);
+    // 型構成子は宣言の順に書くので、rowの型引数を型の型引数より先に書く
+    let row_arg = list_tower(&mut table, string, 2_000);
+    let type_arg = list_tower(&mut table, int, 2_000);
+    let row = Row::closed(vec![Label {
+        effect: state,
+        args: vec![row_arg],
+    }]);
+    shapes.push(table.alloc(TyShape::Con(iter, vec![type_arg], vec![row])));
+    // 自分を引数に持つ長い名前の型構成子の200個の閉路。閉路を閉じる辺は、名前でなく`{error}`と書く
+    let cycles: Vec<Ty> = (0..200)
+        .map(|_| {
+            let var = table.fresh_var();
+            let con = table.alloc(TyShape::Con(long, vec![var], Vec::new()));
+            let TyShape::Var(id) = table.shapes[var.0 as usize] else {
+                unreachable!()
+            };
+            table.ty_vars[id.0 as usize].binding = Some(con);
+            con
+        })
+        .collect();
+    shapes.push(table.tuple(cycles));
+    let names = program.names.view(None);
+    for ty in shapes {
+        let mut types = TypeStore::for_program(&program);
+        let full = Exporter::diagnostic(&table, &mut types).export(ty);
+        let full = types.display(full, &names).to_string();
+        let mut types = TypeStore::for_program(&program);
+        let cut = Exporter::for_text(&table, &mut types, &names).export(ty);
+        assert_eq!(types.display(cut, &names).to_string(), full);
+    }
+}
+
 #[test]
 fn a_diagnostic_export_of_a_cyclic_type_ends_with_an_error_inside() {
     let context = test_context();
@@ -1780,6 +1878,200 @@ fn a_pair_skipped_as_settled_does_not_unite_its_parent() {
     assert!(unites_nothing(&table));
     let (outer2, outer3) = (twice(&mut table, t2), twice(&mut table, t3));
     assert_eq!(table.unify(outer2, outer3), Err(UnifyError::Mismatch));
+}
+
+/// 同じ深い組の2度目の単一化は、覚えた衝突ですぐに失敗する。組の数は1度目の後から増えない。逆の向きの単一化は
+/// 歩き直し、その向きの組を覚える。
+#[test]
+fn a_repeated_deep_clash_fails_the_same_way() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (int, string) = (table.int, table.string);
+    let a = list_tower(&mut table, int, 1_000);
+    let b = list_tower(&mut table, string, 1_000);
+    assert_eq!(table.unify(a, b), Err(UnifyError::Mismatch));
+    // 開いていた`List`の組の1,000個
+    assert_eq!(table.clashes.len(), 1_000);
+    assert!(unites_nothing(&table));
+    assert_eq!(table.unify(a, b), Err(UnifyError::Mismatch));
+    assert_eq!(table.clashes.len(), 1_000);
+    assert_eq!(table.unify(b, a), Err(UnifyError::Mismatch));
+    assert_eq!(table.clashes.len(), 2_000);
+}
+
+/// 覚えた組を囲む組は、その組で失敗し、自分と、間にある囲む組を覚える。
+#[test]
+fn an_enclosing_pair_of_a_clashed_pair_fails_at_it() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (int, string) = (table.int, table.string);
+    let a = list_tower(&mut table, int, 100);
+    let b = list_tower(&mut table, string, 100);
+    assert_eq!(table.unify(a, b), Err(UnifyError::Mismatch));
+    assert_eq!(table.clashes.len(), 100);
+    let outer_a = list_tower(&mut table, a, 7);
+    let outer_b = list_tower(&mut table, b, 7);
+    assert_eq!(table.unify(outer_a, outer_b), Err(UnifyError::Mismatch));
+    assert_eq!(table.clashes.len(), 107);
+    assert!(table.clashes.contains_key(&(outer_a, outer_b)));
+}
+
+/// ラベルの中で起きた衝突は、外から組に届けばそのラベルで、別のラベルの中から届けば外のラベルで報告する。どちらも
+/// 歩き直したときと同じ誤りである。
+#[test]
+fn a_clash_inside_a_label_is_reported_with_that_label_when_reached_from_outside_and_with_the_outer_label_when_inside_one()
+ {
+    let program = crate::test_program(
+        "effect State s where\n  get : Unit -> s\n\neffect Out s where\n  put : s -> Unit",
+    );
+    let context = Context::new(&program);
+    let mut table = Table::new(&context);
+    let (state, out) = (
+        effect_named(&program, "State"),
+        effect_named(&program, "Out"),
+    );
+    let (int, string, unit) = (table.int, table.string, table.unit);
+    let deep_int = list_tower(&mut table, int, 50);
+    let deep_string = list_tower(&mut table, string, 50);
+    let with = |table: &mut Table, effect: EffectId, arg: Ty| {
+        let label = Label {
+            effect,
+            args: vec![arg],
+        };
+        (
+            table.function(unit, Row::closed(vec![label.clone()]), unit),
+            label,
+        )
+    };
+    let (f, left) = with(&mut table, state, deep_int);
+    let (g, right) = with(&mut table, state, deep_string);
+    let inner = UnifyError::EffectArgs {
+        left: left.clone(),
+        right: right.clone(),
+    };
+    assert_eq!(table.unify(f, g), Err(inner.clone()));
+    assert!(table.clashes.contains_key(&(f, g)));
+    assert_eq!(table.unify(f, g), Err(inner));
+    assert_eq!(
+        table.unify(g, f),
+        Err(UnifyError::EffectArgs {
+            left: right,
+            right: left
+        })
+    );
+    let (outer_f, outer_left) = with(&mut table, out, f);
+    let (outer_g, outer_right) = with(&mut table, out, g);
+    let outer = UnifyError::EffectArgs {
+        left: outer_left,
+        right: outer_right,
+    };
+    assert_eq!(table.unify(outer_f, outer_g), Err(outer.clone()));
+    assert_eq!(table.unify(outer_f, outer_g), Err(outer));
+}
+
+/// 無限の型の失敗は頭の衝突ではないので、覚えない。後の束ねで同じ組が通りうるからである。
+#[test]
+fn an_occurs_failure_is_not_remembered() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let v = table.fresh_var();
+    let inner = list_tower(&mut table, v, 3);
+    let a = table.tuple(vec![v]);
+    let b = table.tuple(vec![inner]);
+    assert_eq!(table.unify(a, b), Err(UnifyError::Occurs));
+    assert!(table.clashes.is_empty());
+}
+
+/// 逆の向きの組は覚えた衝突に当たらず、歩き直す。左のrowの順でラベルを対にするので、2つのラベルが衝突する組では、
+/// 向きによって誤りが名指すラベルが違う。
+#[test]
+fn a_reversed_clashed_pair_fails_as_a_fresh_walk_does() {
+    let program = crate::test_program(
+        "effect State s where\n  get : Unit -> s\n\neffect Out s where\n  put : s -> Unit",
+    );
+    let context = Context::new(&program);
+    let (state, out) = (
+        effect_named(&program, "State"),
+        effect_named(&program, "Out"),
+    );
+    let build = |table: &mut Table| {
+        let (int, string, unit) = (table.int, table.string, table.unit);
+        let label = |effect, ty| Label {
+            effect,
+            args: vec![ty],
+        };
+        let f = table.function(
+            unit,
+            Row::closed(vec![label(state, int), label(out, int)]),
+            unit,
+        );
+        let g = table.function(
+            unit,
+            Row::closed(vec![label(out, string), label(state, string)]),
+            unit,
+        );
+        (f, g)
+    };
+    let mut fresh = Table::new(&context);
+    let (f, g) = build(&mut fresh);
+    let expected = fresh.unify(g, f);
+    let mut table = Table::new(&context);
+    let (f, g) = build(&mut table);
+    assert!(table.unify(f, g).is_err());
+    assert_eq!(table.unify(g, f), expected);
+}
+
+/// 失敗した歩きが組を開いた後に何かを束縛したなら、その組は覚えない。束縛は消した定数の跡を持ちうるので、歩き直す
+/// と、開いたまま残った末尾を束ねうる。束縛の後に開いた組は覚える。
+#[test]
+fn a_pair_whose_walk_bound_a_variable_is_not_remembered() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (int, string, unit) = (table.int, table.string, table.unit);
+    let v = table.fresh_var();
+    let a = table.tuple(vec![int]);
+    let b = table.tuple(vec![string]);
+    let left = table.tuple(vec![v, a]);
+    let right = table.tuple(vec![unit, b]);
+    assert_eq!(table.unify(left, right), Err(UnifyError::Mismatch));
+    assert!(!table.clashes.contains_key(&(left, right)));
+    assert!(table.clashes.contains_key(&(a, b)));
+    assert_eq!(table.unify(left, right), Err(UnifyError::Mismatch));
+}
+
+/// 前の兄弟の組が定数を消して閉じ、その同じ組をこの実行の間だけ飛ばした組は覚えない。後の呼び出しは歩き直して、
+/// 消したときに開いたまま残った末尾を束ねる。当たって歩かなければ、その末尾は開いたまま残る。
+#[test]
+fn a_pair_that_skipped_a_scrubbed_pair_is_not_remembered() {
+    let run = |forget: bool| {
+        let context = test_context();
+        let mut table = Table::new(&context);
+        let (t, rho) = scoped_panic_arrow(&mut table);
+        let (int, string) = (table.int, table.string);
+        let v = table.fresh_var();
+        let x = table.tuple(vec![v]);
+        let y = table.tuple(vec![t]);
+        let pa = table.tuple(vec![x, int]);
+        let pb = table.tuple(vec![y, string]);
+        let left = table.tuple(vec![x, pa]);
+        let right = table.tuple(vec![y, pb]);
+        assert_eq!(table.unify(left, right), Err(UnifyError::Mismatch));
+        let remembered = table.clashes.contains_key(&(pa, pb));
+        if forget {
+            table.clashes.clear();
+        }
+        let binds = table.binds;
+        let second = table.unify(pa, pb);
+        (
+            remembered,
+            second,
+            table.binds - binds,
+            resolved_tail_of(&table, rho),
+        )
+    };
+    let fresh = run(true);
+    assert_eq!(fresh.3, Tail::Error);
+    assert_eq!(run(false), (false, fresh.1, fresh.2, fresh.3));
 }
 
 #[test]
@@ -2928,6 +3220,11 @@ fn a_cut_drops_every_memo() {
     let (ea, eb) = (table.tuple(vec![error]), table.tuple(vec![int]));
     assert_eq!(table.unify(ea, eb), Ok(()));
     table.kind_bound(pa);
+    // 衝突の覚え書きも作る
+    let string = table.string;
+    let (ca, cb) = (table.tuple(vec![int]), table.tuple(vec![string]));
+    assert_eq!(table.unify(ca, cb), Err(UnifyError::Mismatch));
+    assert!(!table.clashes.is_empty());
     // 脱出の記録も作る
     table.level = 1;
     let (rigid_ty, _) = table.fresh_rigid("r");
@@ -2961,6 +3258,7 @@ fn a_cut_drops_every_memo() {
     );
     assert!(table.classes.size.iter().all(|&size| size == 1));
     assert!(table.settled.is_empty());
+    assert!(table.clashes.is_empty());
     assert!(table.scrubs.is_empty());
     assert!(table.ty_vars.iter().all(|info| info.skip.get().is_none()));
     assert!(table.row_vars.iter().all(|info| info.skip.get().is_none()));

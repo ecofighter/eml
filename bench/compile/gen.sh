@@ -10,7 +10,7 @@ catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup
   cat_unused_namesakes cat_local_fns cat_tuple_wide cat_wide_fn_reads cat_wide_tuple_binds cat_infinite_far
   cat_tuple_projections cat_open_label_calls cat_open_label_lambdas cat_handlers_shared_state cat_handlers_unlock_chain
   cat_pair_chain cat_mixed_sharing cat_ident_chain_err cat_box_chain_lambda cat_deep_label_calls cat_nested_label_lambdas
-  cat_two_chains_call_err)
+  cat_two_chains_call_err cat_clash_chain cat_absorb_chain cat_escape_many cat_escape_siblings)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -358,6 +358,44 @@ cat_two_chains_call_err)
     }
     for (k = 0; k < n; k++) printf "  let h%d = pick f%d g%d\n", k, k, k
     printf "  let bad : Int = f%d\n", n
+    print "  println \"ok\""
+  }' ;;
+cat_clash_chain | cat_absorb_chain)
+  # `1`と`"s"`の上の2本の`Box`の鎖の同じ深さの値をN回`same`に渡す本体と、一方の底を名前の誤りにした本体。深さの
+  # コーパスの`clash_chain`と`absorb_chain`と同じ
+  awk -v n="$n" -v row="$row" 'BEGIN {
+    if (row == "cat_clash_chain") { bottom[0] = "1"; bottom[1] = "\"s\"" } else { bottom[0] = "oops"; bottom[1] = "1" }
+    print "data Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () ="
+    for (c = 0; c < 2; c++) {
+      name = c ? "b" : "a"
+      printf "  let %s0 = %s\n", name, bottom[c]
+      for (k = 1; k <= n; k++) printf "  let %s%d = Box %s%d\n", name, k, name, k - 1
+    }
+    for (k = 1; k <= n; k++) printf "  let s%d = same a%d b%d\n", k, k, k
+    print "  println \"ok\""
+  }' ;;
+cat_escape_many)
+  # N個の外の空のリストのそれぞれの要素を、`run_heap`の中で領域のセルを持つN段の`Box`の鎖の型に束ねる。深さの
+  # コーパスの`escape_many`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "import std.Heap (run_heap, new)\n\ndata Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () ="
+    for (k = 1; k <= n; k++) printf "  let u%d = Nil\n", k
+    print "  let r = run_heap (fn () ->\n    let t0 = Box (new 1)"
+    for (k = 1; k <= n; k++) printf "    let t%d = Box t%d\n", k, k - 1
+    for (k = 1; k <= n; k++) printf "    let s%d = same u%d (t%d :: Nil)\n", k, k, n
+    print "    0)\n  println \"ok\""
+  }' ;;
+cat_escape_siblings)
+  # N個の`run_heap`を順に置き、どれも16段の`Box`の鎖を通して領域のセルを自分の外の`u{k}`に漏らす。深さのコーパスの
+  # `escape_siblings`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "import std.Heap (run_heap, new)\n\ndata Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () ="
+    for (k = 1; k <= n; k++) printf "  let u%d = Nil\n", k
+    for (k = 1; k <= n; k++) {
+      printf "  let r%d = run_heap (fn () ->\n    let t0 = new 1\n", k
+      for (l = 1; l <= 16; l++) printf "    let t%d = Box t%d\n", l, l - 1
+      printf "    let s = same u%d (t16 :: Nil)\n    0)\n", k
+    }
     print "  println \"ok\""
   }' ;;
 cat_deep_label_calls | cat_nested_label_lambdas)

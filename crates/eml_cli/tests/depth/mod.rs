@@ -273,6 +273,10 @@ flat_forms! {
     bind_shared_wide_err => Case { small: 1_024, expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::bind_shared_wide_err) },
     infinite_far_err => Case { small: HALF, expected: Outcome::Diagnostics(&["E2001", "E2005"]), ..Case::flat(flat::infinite_far_err) },
     infinite_knot => Case { small: 1_024, expected: Outcome::Diagnostics(&["E2005"]), ..Case::flat(flat::infinite_knot) },
+    escape_many => Case { small: 1_024, row: Some("cat_escape_many"), expected: Outcome::Diagnostics(&["E2024"]), ..Case::flat(flat::escape_many) },
+    escape_siblings => Case { small: 256, guard_size: 16_384, row: Some("cat_escape_siblings"), expected: Outcome::Diagnostics(&["E2024"]), ..Case::flat(flat::escape_siblings) },
+    clash_chain => Case { small: 256, row: Some("cat_clash_chain"), expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::clash_chain) },
+    absorb_chain => Case { small: 1_024, row: Some("cat_absorb_chain"), expected: Outcome::Diagnostics(&["E1001"]), ..Case::flat(flat::absorb_chain) },
     deep_label_calls => Case { small: 1_024, row: Some("cat_deep_label_calls"), ..Case::flat(flat::deep_label_calls) },
     nested_label_lambdas => Case { small: 1_024, row: Some("cat_nested_label_lambdas"), ..Case::flat(flat::nested_label_lambdas) },
 }

@@ -925,6 +925,68 @@ pub fn bind_shared_wide_err(n: usize) -> Source {
     shared_binds("y1 y2 y3 y4 y5 y6", "(y1, y2, y3, y4, y5, y6)", n, true)
 }
 
+/// `n`個の外の空のリストのそれぞれの要素を、`run_heap`の中の深い型`t{n}`に束ねる。`t{n}`は領域のセルを持つので、
+/// どの束ねも領域の定数を外へ出す。2つ目からの束ねは、最初の束ねが組み直した写しを使う。
+pub fn escape_many(n: usize) -> Source {
+    let mut text = "import std.Heap (run_heap, new)\n\ndata Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n".to_string();
+    for k in 1..=n {
+        writeln!(text, "  let u{k} = Nil").unwrap();
+    }
+    text.push_str("  let r = run_heap (fn () ->\n");
+    boxes(&mut text, "t", "(new 1)", n);
+    for k in 1..=n {
+        writeln!(text, "    let s{k} = same u{k} (t{n} :: Nil)").unwrap();
+    }
+    text.push_str("    0)\n  println \"ok\"\n");
+    program(text)
+}
+
+/// `1`と`"s"`の上の2本の`Box`の鎖の、同じ深さの値をn回`same`に渡す。どの呼び出しもE2001で、`k`番目の呼び出しの
+/// 組は、前の呼び出しが衝突した組を囲む。
+pub fn clash_chain(n: usize) -> Source {
+    two_box_chains("1", "\"s\"", n)
+}
+
+/// `clash_chain`の一方の底を名前の誤りにする。どの呼び出しも`Error`越しに合う。
+pub fn absorb_chain(n: usize) -> Source {
+    two_box_chains("oops", "1", n)
+}
+
+fn two_box_chains(a: &str, b: &str, n: usize) -> Source {
+    let mut text =
+        "data Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n"
+            .to_string();
+    for (name, bottom) in [("a", a), ("b", b)] {
+        writeln!(text, "  let {name}0 = {bottom}").unwrap();
+        for k in 1..=n {
+            writeln!(text, "  let {name}{k} = Box {name}{}", k - 1).unwrap();
+        }
+    }
+    for k in 1..=n {
+        writeln!(text, "  let s{k} = same a{k} b{k}").unwrap();
+    }
+    text.push_str("  println \"ok\"\n");
+    program(text)
+}
+
+/// n個の`run_heap`を順に置き、どれも16段の`Box`の鎖を通して領域のセルを自分の外の`u{k}`に漏らす。
+pub fn escape_siblings(n: usize) -> Source {
+    let mut text = "import std.Heap (run_heap, new)\n\ndata Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n".to_string();
+    for k in 1..=n {
+        writeln!(text, "  let u{k} = Nil").unwrap();
+    }
+    for k in 1..=n {
+        writeln!(text, "  let r{k} = run_heap (fn () ->").unwrap();
+        text.push_str("    let t0 = new 1\n");
+        for level in 1..=16 {
+            writeln!(text, "    let t{level} = Box t{}", level - 1).unwrap();
+        }
+        writeln!(text, "    let s = same u{k} (t16 :: Nil)\n    0)").unwrap();
+    }
+    text.push_str("  println \"ok\"\n");
+    program(text)
+}
+
 /// 長さ`n`と`n + 1`の2つの閉路を先送りで作り、その2つを単一化する。
 pub fn infinite_coprime(n: usize) -> Source {
     let mut body = String::new();
