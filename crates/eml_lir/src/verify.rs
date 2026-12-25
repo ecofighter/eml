@@ -783,31 +783,113 @@ impl Held {
     }
 }
 
-/// 今の経路の状態と、関数のすべての経路の状態を持つアリーナ。
+/// 前の写しの後に変えた変数の数。1つのブロックの中の変更は、ブロックが写しを要るまでここにためる。1つの変数を変える
+/// たびに持続する集合を作り直すと、木の深さだけの節点をそのたびにhash-consするので、1つのブロックで多くの値を作って
+/// 消費する本体(幅の広いタプルなど)では、その費用が検査の大半になる。写すときには、残った変更だけを集合に当てる。
+/// 変数ごとの表は関数の変数の数だけの長さで、変えた変数の並びを持つので、写しと捨てる手間は変えた変数の数に比例する。
+struct Draft {
+    /// 変えた変数の今の数。0は集合から除いた変数である。`changed`にある変数だけが意味を持つ。
+    values: Vec<u32>,
+    changed: Vec<bool>,
+    order: Vec<VarId>,
+}
+
+impl Draft {
+    fn new(vars: usize) -> Draft {
+        Draft {
+            values: vec![0; vars],
+            changed: vec![false; vars],
+            order: Vec::new(),
+        }
+    }
+
+    fn get(&self, var: VarId) -> Option<u32> {
+        let index = var.0 as usize;
+        self.changed[index].then(|| self.values[index])
+    }
+
+    fn set(&mut self, var: VarId, value: u32) {
+        let index = var.0 as usize;
+        if !self.changed[index] {
+            self.changed[index] = true;
+            self.order.push(var);
+        }
+        self.values[index] = value;
+    }
+
+    /// 変更を`set`に当て、変更を空にする。木の形は集合だけで決まるので、当てる順は結果を変えない。
+    fn commit(&mut self, sets: &mut LiveSets, mut set: SetId) -> SetId {
+        for var in self.order.drain(..) {
+            let index = var.0 as usize;
+            self.changed[index] = false;
+            set = match self.values[index] {
+                0 => sets.remove(set, var),
+                value => sets.put(set, var, value),
+            };
+        }
+        set
+    }
+
+    fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+}
+
+/// 今の経路の状態と、関数のすべての経路の状態を持つアリーナ。今の経路の所有の数と分かっている構築子は、写した状態
+/// `held`と、その後の変更`counts`と`known`からなる。tokenはまれなので、集合を直接変える。
 struct Owned {
     sets: LiveSets,
     held: Held,
+    counts: Draft,
+    known: Draft,
     /// `Held::known`の数が指す構築子。等しい構築子は1つの番号を持つので、等しい事実の集合は等しいIDを持つ。
     ctors: Vec<Ctor>,
     ctor_numbers: FxHashMap<Ctor, u32>,
 }
 
 impl Owned {
+    fn new(vars: usize) -> Owned {
+        Owned {
+            sets: LiveSets::default(),
+            held: Held::EMPTY,
+            counts: Draft::new(vars),
+            known: Draft::new(vars),
+            ctors: Vec::new(),
+            ctor_numbers: FxHashMap::default(),
+        }
+    }
+
+    /// 今の経路の状態を集合にして返す。`switch`の行き先、合流、巻き戻しの地点、関数の終わり、ブロック0の入口の記録
+    /// と誤りの文が使う。
+    fn snapshot(&mut self) -> Held {
+        self.held.counts = self.counts.commit(&mut self.sets, self.held.counts);
+        self.held.known = self.known.commit(&mut self.sets, self.held.known);
+        self.held
+    }
+
+    /// 今の経路を`held`にする。前の経路は`switch`の行き先か終端で写してあるので、ためた変更はない。
+    /// releaseでも確かめる。残った変更は持つ参照を隠すか作るかして、誤ったRCを受け入れさせるためである
+    fn restore(&mut self, held: Held) {
+        assert!(
+            self.counts.is_empty() && self.known.is_empty(),
+            "a path leaves changes that were not written to its state"
+        );
+        self.held = held;
+    }
+
     fn contains(&self, var: VarId) -> bool {
-        self.sets.contains(self.held.counts, var)
+        self.count(var) != 0
     }
 
     fn count(&self, var: VarId) -> u32 {
-        self.sets.count(self.held.counts, var)
+        self.counts
+            .get(var)
+            .unwrap_or_else(|| self.sets.count(self.held.counts, var))
     }
 
     /// `var`の数を`count`にする。0なら除く。
     fn set(&mut self, var: VarId, count: u32) {
-        self.held.counts = if count == 0 {
-            self.sets.remove(self.held.counts, var)
-        } else {
-            self.sets.put(self.held.counts, var, count)
-        };
+        self.counts.set(var, count);
     }
 
     /// 参照を1つ足す。数が`u32::MAX`を超えるなら何も変えずに`false`を返す。折り返せば数0の変数として除かれ、
@@ -835,14 +917,14 @@ impl Owned {
         held
     }
 
-    /// 変数とその数を、変数の昇る順に回る。
+    /// 写した状態の変数とその数を、変数の昇る順に回る。
     fn entries(&self, held: Held) -> impl Iterator<Item = (VarId, u32)> + '_ {
         self.sets.entries(held.counts)
     }
 
     /// この経路で`var`の構築子が`ctor`だと分かる。
     fn know(&mut self, var: VarId, ctor: Ctor) {
-        // 新しい番号の葉はアリーナの新しい節点なので、番号が2^32に届く前に`LiveSets::make`の上限に届く。
+        // 番号は違う構築子ごとに1つで、関数の中の構築子の数は文の数を越えないので、2^32に届く関数は読み込めない。
         // 2^32個の構築子はテストで作れないので、この道のテストはない
         let next = u32::try_from(self.ctors.len() + 1)
             .expect("a function knows fewer than 2^32 constructors");
@@ -850,12 +932,16 @@ impl Owned {
         if number == next {
             self.ctors.push(ctor);
         }
-        self.held.known = self.sets.put(self.held.known, var, number);
+        self.known.set(var, number);
     }
 
     /// この経路で分かっている`var`の構築子。
     fn known(&self, var: VarId) -> Option<Ctor> {
-        match self.sets.count(self.held.known, var) {
+        let number = self
+            .known
+            .get(var)
+            .unwrap_or_else(|| self.sets.count(self.held.known, var));
+        match number {
             0 => None,
             number => Some(self.ctors[number as usize - 1]),
         }
@@ -933,15 +1019,10 @@ impl<'a> Checker<'a> {
 
     fn run(mut self) -> Result<Option<Unwinds>, String> {
         let function = self.function;
-        let mut owned = Owned {
-            sets: LiveSets::default(),
-            held: Held::EMPTY,
-            ctors: Vec::new(),
-            ctor_numbers: FxHashMap::default(),
-        };
+        let mut owned = Owned::new(function.vars.len());
         for (index, block) in function.blocks.iter().enumerate() {
             let index = index as u32;
-            owned.held = if index == 0 {
+            owned.restore(if index == 0 {
                 Held::EMPTY
             } else {
                 // `walk`はこの走査の前に`shape`でR3とR4を確かめる。前のブロックはどれも、誤りで止まらなければ
@@ -949,7 +1030,7 @@ impl<'a> Checker<'a> {
                 self.pending
                     .remove(&index)
                     .expect("R3 and R4 give every block an edge from an earlier block")
-            };
+            });
             self.cx.at = Site::entry(index);
             for &param in &block.params {
                 self.define(&mut owned, param, self.cx.at)?;
@@ -973,8 +1054,9 @@ impl<'a> Checker<'a> {
         if index == 0
             && let Some(recorder) = &mut self.unwind
         {
+            let held = owned.snapshot();
             recorder.entry = owned
-                .entries(owned.held)
+                .entries(held)
                 .filter(|&(var, _)| function.repr(var).is_rc())
                 .map(|(var, _)| (var, 1))
                 .collect();
@@ -1010,8 +1092,9 @@ impl<'a> Checker<'a> {
                 && let Some((vars, landing)) = unwind::point(stmt, &self.program.c_functions)
             {
                 // 束縛した変数は命令が戻ってから現れるので、巻き戻しで手放すものに入れない
+                let held = owned.snapshot();
                 let (tokens, owned): (Vec<_>, Vec<_>) = owned
-                    .entries(owned.held)
+                    .entries(held)
                     .filter(|(held, _)| !vars.contains(held))
                     .partition(|&(held, _)| function.repr(held) == Repr::Token);
                 points.push(UnwindPoint {
@@ -1425,10 +1508,10 @@ impl<'a> Checker<'a> {
                     Atom::Var(var) => self.read(owned, var, "switched on")?,
                     atom => self.consume(owned, atom)?,
                 }
-                let held = owned.held;
+                let held = owned.snapshot();
                 // 行き先は辺を1本しか持たないので (R3)、ここでエントリの状態を決める。フィールドは行き先の先頭で定義する
                 for case in cases {
-                    owned.held = held;
+                    owned.restore(held);
                     let site = Site::entry(case.target.0);
                     // 配置とタグは `switch_layout` が確かめた
                     if let (Atom::Var(value), Some(layout), CasePattern::Tag(tag)) =
@@ -1446,7 +1529,8 @@ impl<'a> Checker<'a> {
                             site,
                         )?;
                     }
-                    self.pending.insert(case.target.0, owned.held);
+                    let entry = owned.snapshot();
+                    self.pending.insert(case.target.0, entry);
                 }
                 if let Some(default) = default {
                     self.pending.insert(default.0, held);
@@ -1522,21 +1606,22 @@ impl<'a> Checker<'a> {
 
     /// 合流するブロックに入る `jump` は、渡す値を除いて、どれも同じ多重集合を所有する。その集合がエントリの所有になる (R6)。
     fn merge(&mut self, target: BlockId, owned: &mut Owned) -> Result<(), String> {
+        let held = owned.snapshot();
         let Some(&first) = self.pending.get(&target.0) else {
-            self.pending.insert(target.0, owned.held);
+            self.pending.insert(target.0, held);
             return Ok(());
         };
         // 等しい多重集合は等しいIDを持つので、IDを比べるだけで決まる
-        if first.owned() != owned.held.owned() {
+        if first.owned() != held.owned() {
             return Err(format!(
                 "a jump to b{} owns {} but an earlier jump to it owns {}",
                 target.0,
-                self.owned_names(owned, owned.held),
+                self.owned_names(owned, held),
                 self.owned_names(owned, first)
             ));
         }
         // エントリで分かっている構築子は、入るすべての`jump`の道で分かっているものの共通部分である
-        let known = owned.sets.meet(first.known, owned.held.known);
+        let known = owned.sets.meet(first.known, held.known);
         self.pending.insert(target.0, Held { known, ..first });
         Ok(())
     }
@@ -2575,8 +2660,9 @@ impl<'a> Checker<'a> {
             .ok_or_else(|| format!("a call refers to the unknown function #{}", target.0))
     }
 
-    fn nothing_owned(&self, owned: &Owned) -> Result<(), String> {
-        match owned.entries(owned.held).next() {
+    fn nothing_owned(&self, owned: &mut Owned) -> Result<(), String> {
+        let held = owned.snapshot();
+        match owned.entries(held).next() {
             Some((var, _)) => Err(format!(
                 "`{}` is still owned at the end of the function",
                 self.cx.name(var)
@@ -2613,12 +2699,7 @@ mod tests {
     use super::*;
 
     fn owned() -> Owned {
-        Owned {
-            sets: LiveSets::default(),
-            held: Held::EMPTY,
-            ctors: Vec::new(),
-            ctor_numbers: FxHashMap::default(),
-        }
+        Owned::new(16)
     }
 
     #[test]
@@ -2626,9 +2707,9 @@ mod tests {
         let mut owned = owned();
         let var = VarId(7);
         owned.set(var, u32::MAX);
-        let before = owned.held.counts;
+        let before = owned.snapshot().counts;
         assert!(!owned.add(var));
-        assert_eq!(owned.held.counts, before);
+        assert_eq!(owned.snapshot().counts, before);
         assert_eq!(owned.count(var), u32::MAX);
         owned.set(var, u32::MAX - 1);
         assert!(owned.add(var));

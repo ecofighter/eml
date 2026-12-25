@@ -4376,6 +4376,26 @@ b3:
     );
 }
 
+/// タグの行き先は、scrutineeの構築子を知った状態で始まる。行き先でtokenだけを返す`release`は通る。
+#[test]
+fn a_token_release_in_a_tag_case_is_accepted() {
+    let text = "layout Q { Q(obj, obj), R(obj, obj) }
+entry f
+fn f(x.0: obj, y.1: obj) -> obj {
+  switch x.0 Q { #0(a.3: obj, b.4: obj) -> b1, #1(a.5: obj, b.6: obj) -> b2 }
+b1:
+  dup y.1
+  let r.7: token = release x.0 Q #0(_, _)
+  let d.8: obj = con Q #1(y.1, y.1) reuse r.7
+  return d.8
+b2:
+  decref y.1
+  return x.0
+}
+";
+    assert_eq!(check(text), Ok(()));
+}
+
 /// エントリの段でも、`tobj` でない行の位置には同じ Repr だけが渡せる。`core.Prelude.++` の引数は `obj` である。
 #[test]
 fn an_int_argument_for_an_obj_extern_parameter_is_rejected_at_the_entry_level() {
