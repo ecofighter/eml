@@ -59,8 +59,8 @@ threads-required = "num-cpus"
 
 # 深さのコーパスの守りの大きさ、`effects_limit`、`measure`。CIの`stress`のジョブでreleaseで流し(`measure`は手で流す)、
 # 1つの場合が開発機で1分近くかかる。止まったときの備えとして10分で止め、ジョブの上限の45分より前に終える。1つの場合の
-# 最大のRSSは4.4 GBに届くので、同時に流すのは3つまでにし、CIのrunnerの16 GBに収める
-# (docs/implementation/testing.mdの「深さのコーパス」)
+# 最大のRSSは4.4 GBに届くので、同時に流すのは3つまでにし、CIのrunnerの16 GBに収める。どの場合もこれを超えないように
+# 守りの大きさを選ぶ(docs/implementation/testing.mdの「深さのコーパス」)
 [[profile.default.overrides]]
 filter = 'package(eml_cli) & test(/^depth::(guard::|effects_limit::|repl_deep_type::guard|measure$)/)'
 slow-timeout = { period = "60s", terminate-after = 10 }

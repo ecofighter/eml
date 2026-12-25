@@ -185,6 +185,7 @@ flat_forms! {
     data_chain_record_nouse => Case { small: HALF, ..Case::flat(flat::data_chain_record_nouse) },
     kind_desc => Case { small: HALF, row: Some("cat_kind_desc"), ..Case::flat(flat::kind_desc) },
     kind_asc => Case { small: HALF, ..Case::flat(flat::kind_asc) },
+    kind_wide_desc => Case { small: HALF, row: Some("cat_kind_wide_desc"), ..Case::flat(flat::kind_wide_desc) },
     // 守りの大きさを下げるのは、131,072のプログラムがソース12.8 MBになり、`--load-only`のRSSが2 GBを超えるためである
     fuse_chain => Case { small: 512, guard_size: 65_536, row: Some("cat_fuse_chain"), ..Case::flat(flat::fuse_chain) },
     fuse_backref => Case { small: 512, guard_size: 65_536, row: Some("cat_fuse_backref"), ..Case::flat(flat::fuse_backref) },
@@ -242,7 +243,7 @@ flat_forms! {
     tuple_projections => Case { small: 2_048, guard_size: 16_384, row: Some("cat_tuple_projections"), ..Case::flat(flat::tuple_projections) },
     tuple_projections_fn => Case { small: 1_024, guard_size: 16_384, ..Case::flat(flat::tuple_projections_fn) },
     // レコードの幅は`MAX_LIST`(32,768)までで、131,072ではLIRの上限で断る。そのため守りの大きさは32,768にする
-    record_projections => Case { small: 1_024, guard_size: 32_768, ..Case::flat(flat::record_projections) },
+    record_projections => Case { small: 1_024, guard_size: 32_768, row: Some("cat_record_projections"), ..Case::flat(flat::record_projections) },
     record_projections_poly => Case { small: 1_024, guard_size: 32_768, ..Case::flat(flat::record_projections_poly) },
     type_params => Case { small: 2_048, row: Some("cat_type_params"), ..Case::flat(flat::type_params) },
     // 守りの大きさのフィールドは`MAX_LIST`を超える
@@ -316,6 +317,19 @@ flat_forms! {
     unpack_lets => Case { small: 512, guard_size: 8_192, ..Case::flat(flat::unpack_lets) },
     two_chains_if => Case { small: 1_024, row: Some("cat_two_chains_if"), ..Case::flat(flat::two_chains_if) },
     two_chains_if_err => Case { small: 1_024, expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::two_chains_if_err) },
+    // 守りの大きさを下げるのは、131,072では関数1つに約47 KBのRSSを使って1つの場合が6 GBを超え、`depth-guard`の
+    // ほかの場合と並ぶとCIのrunnerの16 GBを超えるためである
+    ring => Case { small: 512, guard_size: 65_536, row: Some("cat_ring"), ..Case::flat(flat::ring) },
+    q_members => Case { small: 512, guard_size: 65_536, row: Some("cat_q_members"), ..Case::flat(flat::q_members) },
+    effect_params => Case { row: Some("cat_effect_params"), ..Case::flat(flat::effect_params) },
+    type_args => Case::flat(flat::type_args),
+    ctor_fields => Case { row: Some("cat_ctor_fields"), ..Case::flat(flat::ctor_fields) },
+    construct => Case::flat(flat::construct),
+    record_lit => Case { row: Some("cat_record_lit"), ..Case::flat(flat::record_lit) },
+    record_pat => Case::flat(flat::record_pat),
+    record_update => Case::flat(flat::record_update),
+    lambda_params => Case { row: Some("cat_lambda_params"), ..Case::flat(flat::lambda_params) },
+    local_params => Case { row: Some("cat_local_params"), ..Case::flat(flat::local_params) },
 }
 
 /// 深いディレクトリの下のモジュール。macOSのパスの長さの上限 (`PATH_MAX`、1,024バイト) は1,000段を持てない。

@@ -1,6 +1,8 @@
 //! 段2: SCC ごとに Kind の問題をまとめて解き、違反を集め、各宣言のスキームに残す制約を求める
 //! (docs/spec/types.md の「推論」)。推論の表は使わず、番号の上の束だけを扱う。
 
+use std::cell::RefCell;
+
 use eml_hir::ValueItem;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -405,6 +407,225 @@ pub(super) struct Graph<T> {
     /// `reach` が上向きと下向きにたどるときの近道。
     upward_shortcut: Shortcut<T>,
     downward_shortcut: Shortcut<T>,
+    /// `residual`が引く、成分ごとの定数のまとめ。
+    closure: Closure<T>,
+    /// `residual`がメンバーごとに使い回す印。メンバーごとに作り直すと、メンバーの数と成分の数の積の時間がかかる。
+    marks: RefCell<Marks>,
+}
+
+/// 成分ごとの、その向きにたどって届く定数のまとめ。グラフごとに1回、成分の番号の順に求める。
+struct Closure<T> {
+    /// 成分自身とその上のすべての成分の定数の上限の最小。
+    up: Vec<Option<T>>,
+    /// 成分自身とその下のすべての成分の定数の下限の最大。
+    down: Vec<Option<T>>,
+    /// 成分ごとの、上の隣の`up`の値を水準ごとに数えたもの。成分ごとに`T::ALL`の順で`T::ALL.len()`個ずつ並ぶ。
+    up_counts: Vec<u32>,
+    /// 下の隣の`down`の値を同じく数えたもの。
+    down_counts: Vec<u32>,
+}
+
+impl<T: Level> Closure<T> {
+    fn new(
+        upward: &[Vec<usize>],
+        downward: &[Vec<usize>],
+        upper: &[Option<T>],
+        lower: &[Option<T>],
+    ) -> Closure<T> {
+        let count = upper.len();
+        let levels = T::ALL.len();
+        // 上の隣は番号が小さく、下の隣は番号が大きいので、隣の値を先に決める順に見る
+        let mut up = upper.to_vec();
+        for component in 0..count {
+            for &next in &upward[component] {
+                up[component] = pick(up[component], up[next], true);
+            }
+        }
+        let mut down = lower.to_vec();
+        for component in (0..count).rev() {
+            for &next in &downward[component] {
+                down[component] = pick(down[component], down[next], false);
+            }
+        }
+        let counts = |edges: &[Vec<usize>], values: &[Option<T>]| {
+            let mut out = vec![0; count * levels];
+            for (component, list) in edges.iter().enumerate() {
+                for value in list.iter().filter_map(|&next| values[next]) {
+                    out[component * levels + value.rank()] += 1;
+                }
+            }
+            out
+        };
+        let up_counts = counts(upward, &up);
+        let down_counts = counts(downward, &down);
+        Closure {
+            up,
+            down,
+            up_counts,
+            down_counts,
+        }
+    }
+}
+
+/// 2つの定数をまとめる。`up`なら上限なので最小を、そうでなければ下限なので最大を取る。
+fn pick<T: Level>(a: Option<T>, b: Option<T>, up: bool) -> Option<T> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(if up { a.min(b) } else { a.max(b) }),
+        (a, b) => a.or(b),
+    }
+}
+
+/// `residual`の1つのメンバーの印。どの印も世代の数えで、数えが今の世代と等しい成分に印がある。メンバーや歩きごとに
+/// 世代を1つ進めるので、印を消す時間はかからない。
+struct Marks {
+    /// `below`と`between`の世代。メンバーごとに進める。
+    member: u32,
+    /// `seen`の世代。歩きごとに進める。
+    walk: u32,
+    /// 残す成分の下で、番号が残す成分の番号の最大以下の成分。
+    below: Vec<u32>,
+    /// `below`のうち、残す成分から`up_in`に沿って上へ届く成分。2つの残す成分の間にある成分と、残す成分自身である。
+    between: Vec<u32>,
+    /// 1回の歩きで訪ねた成分。
+    seen: Vec<u32>,
+    /// `below`の成分の間で、`below`を求める歩きがたどった辺。`up_in[c]`は`c`の上の隣、`down_in[c]`は下の隣である。
+    up_in: Vec<Vec<usize>>,
+    down_in: Vec<Vec<usize>>,
+    /// `up_in`と`down_in`に書いた成分。次のメンバーの前に空にする。
+    touched: Vec<usize>,
+}
+
+/// 世代を1つ進める。数えが一周したら印をすべて消してから使う。
+fn next_generation(generation: &mut u32, marks: &mut [&mut Vec<u32>]) {
+    if *generation == u32::MAX {
+        for mark in marks.iter_mut() {
+            mark.fill(0);
+        }
+        *generation = 0;
+    }
+    *generation += 1;
+}
+
+impl Marks {
+    fn new(count: usize) -> Marks {
+        Marks {
+            member: 0,
+            walk: 0,
+            below: vec![0; count],
+            between: vec![0; count],
+            seen: vec![0; count],
+            up_in: vec![Vec::new(); count],
+            down_in: vec![Vec::new(); count],
+            touched: Vec::new(),
+        }
+    }
+
+    /// 残す成分`kept`について`below`と`between`に印を付ける。残す成分から別の残す成分へ上向きに行く道は、
+    /// 行き先の成分の下で、番号が出発した成分の番号以下の成分だけを通る。だから`below`は、そういう道をどれも含む。
+    fn mark<T>(&mut self, graph: &Graph<T>, kept: &FxHashMap<usize, Vec<usize>>) {
+        for &component in &self.touched {
+            self.up_in[component].clear();
+            self.down_in[component].clear();
+        }
+        self.touched.clear();
+        next_generation(&mut self.member, &mut [&mut self.below, &mut self.between]);
+        let generation = self.member;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "印を付ける順は、印の付いた集合にも、`up_in`と`down_in`が持つ辺の集合にも届かない"
+        )]
+        let starts: Vec<usize> = kept.keys().copied().collect();
+        let last = starts.iter().copied().max().unwrap_or(0);
+        for &component in &starts {
+            self.below[component] = generation;
+            self.touched.push(component);
+        }
+        let mut work = starts.clone();
+        while let Some(component) = work.pop() {
+            // 下の隣は番号の順に並ぶので、`last`を超えた所から先は見ない
+            for &next in &graph.downward.all[component] {
+                if next > last {
+                    break;
+                }
+                self.down_in[component].push(next);
+                self.up_in[next].push(component);
+                if self.below[next] != generation {
+                    self.below[next] = generation;
+                    self.touched.push(next);
+                    work.push(next);
+                }
+            }
+        }
+        for &component in &starts {
+            self.between[component] = generation;
+        }
+        let mut work = starts;
+        while let Some(component) = work.pop() {
+            for &next in &self.up_in[component] {
+                if self.between[next] != generation {
+                    self.between[next] = generation;
+                    work.push(next);
+                }
+            }
+        }
+    }
+
+    /// `start`の残す成分から`up`の向きに、残す成分に入らずに歩く。返すものは`Graph::reach`と同じで、出会った残す
+    /// 成分と、通った成分の定数のまとめである。印のある隣だけに入る。印のない隣の先には残す成分がないので、
+    /// その先の定数は`Closure`のまとめから取る。訪ねた成分ごとの量は印のある隣の数と水準の数で済む。
+    fn walk<T: Level>(
+        &mut self,
+        graph: &Graph<T>,
+        kept: &FxHashMap<usize, Vec<usize>>,
+        start: usize,
+        up: bool,
+    ) -> (Vec<usize>, Option<T>) {
+        next_generation(&mut self.walk, &mut [&mut self.seen]);
+        let (generation, walk) = (self.member, self.walk);
+        let closure = &graph.closure;
+        let (bounds, values, counts, neighbours) = if up {
+            (&graph.upper, &closure.up, &closure.up_counts, &self.up_in)
+        } else {
+            (
+                &graph.lower,
+                &closure.down,
+                &closure.down_counts,
+                &self.down_in,
+            )
+        };
+        let levels = T::ALL.len();
+        let mut left = vec![0; levels];
+        let mut found = Vec::new();
+        let mut constant = None;
+        self.seen[start] = walk;
+        let mut work = vec![start];
+        while let Some(component) = work.pop() {
+            constant = pick(constant, bounds[component], up);
+            left.copy_from_slice(&counts[component * levels..(component + 1) * levels]);
+            for &next in &neighbours[component] {
+                if self.between[next] != generation {
+                    continue;
+                }
+                if let Some(value) = values[next] {
+                    left[value.rank()] -= 1;
+                }
+                if self.seen[next] == walk {
+                    continue;
+                }
+                self.seen[next] = walk;
+                if kept.contains_key(&next) {
+                    found.push(next);
+                } else {
+                    work.push(next);
+                }
+            }
+            // 残った数えは印のない隣の値である。上限なら最も小さい水準、下限なら最も大きい水準を取る
+            let mut ranks = (0..levels).filter(|&rank| left[rank] > 0);
+            let beyond = if up { ranks.next() } else { ranks.next_back() };
+            constant = pick(constant, beyond.map(|rank| T::ALL[rank]), up);
+        }
+        (found, constant)
+    }
 }
 
 /// `reach`が1つの向きにたどるとき、入らずに済む隣を前もって分けておくための情報。
@@ -657,6 +878,7 @@ impl<T: Level> Graph<T> {
             Shortcut::new(&downward, &lower, &owners, &last_owner, true, |a, b| {
                 a.max(b)
             });
+        let closure = Closure::new(&upward.all, &downward.all, &upper, &lower);
         Graph {
             component,
             upper,
@@ -666,6 +888,8 @@ impl<T: Level> Graph<T> {
             downward,
             upward_shortcut,
             downward_shortcut,
+            closure,
+            marks: RefCell::new(Marks::new(count)),
         }
     }
 
@@ -764,29 +988,68 @@ fn var<T>(index: usize) -> Bound<T> {
 /// 宣言 `member` の自分の変数 (`Shape` の番号の順) について残す制約 (docs/spec/types.md の「推論」)。自分の変数を含む成分を
 /// 残す成分とし、残さない成分を通り抜けて最初に出会う残す成分までをたどる。同じ成分に入った自分の変数は等しいので、
 /// 等しいことを輪で表し、境界をそのすべてに付ける。結果の変数は `Shape` の番号である。
+///
+/// 歩くのは2つの残す成分の間にある成分だけで、その外の定数はグラフごとのまとめから引く。印を付ける時間は、残す成分の
+/// 下で番号が残す成分の最大以下の成分の数に比例する。歩きは残す成分ごとに、そこから届く印のある成分を訪ねるので、
+/// 多くの残す成分が同じ印のある成分を共有すると、残す成分の数と印のある成分の数の積の時間がかかる。
 fn residual<T: Level>(graph: &Graph<T>, member: usize) -> Vec<(Bound<T>, Bound<T>)> {
+    let kept = kept_components(graph, member);
+    let out = {
+        let mut marks = graph.marks.borrow_mut();
+        marks.mark(graph, &kept);
+        assemble(&kept, |component, up| {
+            marks.walk(graph, &kept, component, up)
+        })
+    };
+    // 古い歩きと答えを比べる。古い歩きは成分の数の2乗の時間がかかるので、2,048成分を超えるグラフでは比べない。
+    // 古い歩きを消すときに、この比べも消す
+    #[cfg(debug_assertions)]
+    if graph.upward.all.len() <= 2_048 {
+        assert_eq!(
+            out,
+            residual_old(graph, member),
+            "the interval residual of member {member} differs from the old walk"
+        );
+    }
+    out
+}
+
+/// 前の`residual`。`residual`の答えを確かめるためだけに残す。
+#[cfg(debug_assertions)]
+fn residual_old<T: Level>(graph: &Graph<T>, member: usize) -> Vec<(Bound<T>, Bound<T>)> {
     let kept = kept_components(graph, member);
     let (inert_up, inert_down) = (
         graph.kept_inert(&kept, true),
         graph.kept_inert(&kept, false),
     );
+    assemble(&kept, |component, up| {
+        let inert = if up { &inert_up } else { &inert_down };
+        graph.reach(member, component, &kept, inert, up)
+    })
+}
+
+/// 残す成分ごとに`reach`で両方の向きに歩き、残す制約を正規形に並べる。`reach`は`Graph::reach`と同じものを返す。
+fn assemble<T: Level>(
+    kept: &FxHashMap<usize, Vec<usize>>,
+    mut reach: impl FnMut(usize, bool) -> (Vec<usize>, Option<T>),
+) -> Vec<(Bound<T>, Bound<T>)> {
     let mut out = Vec::new();
     #[expect(
         clippy::iter_over_hash_type,
         reason = "制約は最後に鍵で整列して重複を除く。鍵が同じなら制約も同じなので、回る順は結果に届かない"
     )]
-    for (&component, shapes) in &kept {
+    for (&component, shapes) in kept {
         if shapes.len() >= 2 {
             for pair in shapes.windows(2) {
                 out.push((var(pair[0]), var(pair[1])));
             }
             out.push((var(shapes[shapes.len() - 1]), var(shapes[0])));
         }
-        let (targets, upper) = graph.reach(member, component, &kept, &inert_up, true);
+        let (targets, upper) = reach(component, true);
         for target in targets {
             out.push((var(shapes[0]), var(kept[&target][0])));
         }
-        let (_, lower) = graph.reach(member, component, &kept, &inert_down, false);
+        let (_, lower) = reach(component, false);
         for &shape in shapes {
             if let Some(c) = upper {
                 out.push((var(shape), Bound::Const(c)));
@@ -1376,6 +1639,338 @@ mod tests {
         assert_eq!(residual(&graph, 0), vec![(mu, m), (mu, unr)]);
         assert_eq!(residual(&graph, 1), vec![(mu, m), (m, unr)]);
         assert_eq!(residual(&graph, 2), vec![(mu, m), (mu, unr)]);
+    }
+
+    #[test]
+    fn the_levels_are_listed_in_their_order() {
+        fn listed<T: Level>() {
+            assert!(T::ALL.is_sorted());
+            for (rank, level) in T::ALL.iter().enumerate() {
+                assert_eq!(level.rank(), rank);
+            }
+        }
+        listed::<Linearity>();
+        listed::<Multiplicity>();
+    }
+
+    #[test]
+    fn unmarked_neighbours_at_different_levels_give_the_tightest_bounds() {
+        // 残す成分`k1`と`k2`の間に内側の`m`がある。`k1`と`m`はどちらも、残す成分に届かない上の隣と下の隣を
+        // 水準の違う定数とともに持つので、上限は最も小さい水準、下限は最も大きい水準になる。`k2`の上には何もない
+        fn check<T: Level>() {
+            let mut lattice = lattice::<T>();
+            let k1 = lattice.fresh();
+            let middle = lattice.fresh();
+            let k2 = lattice.fresh();
+            let d = || Provenance::Declaration;
+            lattice.require(Bound::Var(k1), Bound::Var(middle), d());
+            lattice.require(Bound::Var(middle), Bound::Var(k2), d());
+            for &start in &[k1, middle] {
+                for &level in T::ALL {
+                    let above = lattice.fresh();
+                    lattice.require(Bound::Var(start), Bound::Var(above), d());
+                    lattice.require(Bound::Var(above), Bound::Const(level), d());
+                    let below = lattice.fresh();
+                    lattice.require(Bound::Var(below), Bound::Var(start), d());
+                    lattice.require(Bound::Const(level), Bound::Var(below), d());
+                }
+            }
+            let (low, high) = (T::ALL[0], T::ALL[T::ALL.len() - 1]);
+            let k = |index: usize| Bound::Var(KindVar::from_index(index));
+            assert_eq!(
+                residual_of(&lattice, &[k1, k2]),
+                vec![
+                    (k(0), k(1)),
+                    (k(0), Bound::Const(low)),
+                    (Bound::Const(high), k(0)),
+                    (Bound::Const(high), k(1)),
+                ]
+            );
+        }
+        check::<Linearity>();
+        check::<Multiplicity>();
+    }
+
+    /// 決まった種から作る乱数。テストは種ごとに同じグラフを作る。
+    struct Seeded(u64);
+
+    impl Seeded {
+        fn below(&mut self, n: usize) -> usize {
+            // splitmix64
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            ((z ^ (z >> 31)) % n as u64) as usize
+        }
+    }
+
+    /// 変数のグラフの上で、規則をそのまま書いた残す制約。どの変数からどの変数に届くかを1つずつ歩いて求め、成分も
+    /// 近道も使わない。自分の変数と互いに届く変数がその変数の残す成分に入り、残す成分ごとに、ほかの残す成分に
+    /// 入らずに届く変数の定数をまとめる。
+    fn naive_residual<T: Level>(bounds: &Bounds<T>, own: &[KindVar]) -> Vec<(Bound<T>, Bound<T>)> {
+        let n = bounds.vars;
+        let mut up: Vec<Vec<usize>> = vec![Vec::new(); n];
+        let mut upper: Vec<Option<T>> = vec![None; n];
+        let mut lower: Vec<Option<T>> = vec![None; n];
+        for &(l, u) in &bounds.constraints {
+            match (l, u) {
+                (Bound::Var(a), Bound::Var(b)) => up[a.index()].push(b.index()),
+                (Bound::Var(a), Bound::Const(c)) => {
+                    upper[a.index()] = pick(upper[a.index()], Some(c), true)
+                }
+                (Bound::Const(c), Bound::Var(b)) => {
+                    lower[b.index()] = pick(lower[b.index()], Some(c), false)
+                }
+                _ => {}
+            }
+        }
+        let mut down: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (a, list) in up.iter().enumerate() {
+            for &b in list {
+                down[b].push(a);
+            }
+        }
+        let reach = |from: usize, edges: &[Vec<usize>]| {
+            let mut seen = vec![false; n];
+            let mut work = vec![from];
+            seen[from] = true;
+            while let Some(v) = work.pop() {
+                for &w in &edges[v] {
+                    if !seen[w] {
+                        seen[w] = true;
+                        work.push(w);
+                    }
+                }
+            }
+            seen
+        };
+        let reaches: Vec<Vec<bool>> = (0..n).map(|v| reach(v, &up)).collect();
+        // 変数ごとの残す成分の番号。番号は、その成分の最初の自分の変数の`Shape`の番号である
+        let mut class: Vec<Option<usize>> = vec![None; n];
+        let mut shapes: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
+        for (shape, var) in own.iter().enumerate() {
+            let o = var.index();
+            let head = class[o].unwrap_or(shape);
+            for v in 0..n {
+                if reaches[o][v] && reaches[v][o] {
+                    class[v] = Some(head);
+                }
+            }
+            shapes.entry(head).or_default().push(shape);
+        }
+        let gather = |head: usize, edges: &[Vec<usize>], constants: &[Option<T>], is_up: bool| {
+            let mut seen = vec![false; n];
+            let mut work: Vec<usize> = (0..n).filter(|&v| class[v] == Some(head)).collect();
+            for &v in &work {
+                seen[v] = true;
+            }
+            let (mut found, mut constant) = (Vec::new(), None);
+            while let Some(v) = work.pop() {
+                constant = pick(constant, constants[v], is_up);
+                for &w in &edges[v] {
+                    if seen[w] {
+                        continue;
+                    }
+                    seen[w] = true;
+                    match class[w] {
+                        Some(other) if other != head => found.push(other),
+                        _ => work.push(w),
+                    }
+                }
+            }
+            (found, constant)
+        };
+        let mut out = Vec::new();
+        #[expect(clippy::iter_over_hash_type, reason = "最後に整列して重複を除く")]
+        for (&head, list) in &shapes {
+            if list.len() >= 2 {
+                for pair in list.windows(2) {
+                    out.push((var(pair[0]), var(pair[1])));
+                }
+                out.push((var(list[list.len() - 1]), var(list[0])));
+            }
+            let (found, upper) = gather(head, &up, &upper, true);
+            for other in found {
+                out.push((var(list[0]), var(other)));
+            }
+            let (_, lower) = gather(head, &down, &lower, false);
+            for &shape in list {
+                if let Some(c) = upper {
+                    out.push((var(shape), Bound::Const(c)));
+                }
+                if let Some(c) = lower.filter(|c| *c != T::BOTTOM) {
+                    out.push((Bound::Const(c), var(shape)));
+                }
+            }
+        }
+        out.sort_by_key(|&(lower, upper)| match (lower, upper) {
+            (Bound::Var(a), Bound::Var(b)) => (a.index(), 0, b.index()),
+            (Bound::Var(a), Bound::Const(_)) => (a.index(), 1, 0),
+            (Bound::Const(_), Bound::Var(b)) => (b.index(), 2, 0),
+            (Bound::Const(_), Bound::Const(_)) => (usize::MAX, 3, 0),
+        });
+        out.dedup();
+        out
+    }
+
+    /// 種から作る制約のグラフ。近い変数への辺、遠い変数への辺、輪を作る後ろ向きの辺、多くの変数が出入りする共有の
+    /// 変数、どの水準の上限と下限も持ち、宣言は重なる自分の変数を持つ。
+    fn random_graph<T: Level>(seed: u64) -> (Bounds<T>, Vec<Vec<KindVar>>) {
+        let mut rng = Seeded(seed);
+        let n = 5 + rng.below(36);
+        let mut lattice = lattice::<T>();
+        let vars: Vec<KindVar> = (0..n).map(|_| lattice.fresh()).collect();
+        let d = || Provenance::Declaration;
+        let hub = rng.below(n);
+        for _ in 0..n * (1 + rng.below(3)) {
+            let a = rng.below(n);
+            let b = match rng.below(10) {
+                0 => hub,
+                1..=5 => (a + 1 + rng.below(3)).min(n - 1),
+                _ => rng.below(n),
+            };
+            let (a, b) = if rng.below(10) == 0 { (b, a) } else { (a, b) };
+            if rng.below(8) == 0 {
+                lattice.require(Bound::Var(vars[hub]), Bound::Var(vars[a]), d());
+            }
+            if a != b {
+                lattice.require(Bound::Var(vars[a]), Bound::Var(vars[b]), d());
+            }
+        }
+        for _ in 0..rng.below(n) {
+            let level = T::ALL[rng.below(T::ALL.len())];
+            let v = Bound::Var(vars[rng.below(n)]);
+            if rng.below(2) == 0 {
+                lattice.require(v, Bound::Const(level), d());
+            } else {
+                lattice.require(Bound::Const(level), v, d());
+            }
+        }
+        let members = 1 + rng.below(4);
+        let own = (0..members)
+            .map(|_| (0..1 + rng.below(6)).map(|_| vars[rng.below(n)]).collect())
+            .collect();
+        (lattice, own)
+    }
+
+    #[test]
+    fn the_residual_agrees_with_a_naive_walk_on_random_graphs() {
+        fn check<T: Level>(salt: u64) {
+            for seed in 0..1_500 {
+                let (bounds, own) = random_graph::<T>(seed * 2 + salt);
+                let graph = Graph::new(&bounds, own.clone());
+                for (member, vars) in own.iter().enumerate() {
+                    assert_eq!(
+                        residual(&graph, member),
+                        naive_residual(&bounds, vars),
+                        "seed {seed}, member {member}"
+                    );
+                }
+            }
+        }
+        check::<Linearity>(0);
+        check::<Multiplicity>(1);
+    }
+
+    /// 64個の宣言の環状の相互再帰。どの宣言の`μ`も1つの成分に入り、そこからjoinの変数`κ`を通って各宣言の`m`へ辺が
+    /// 出る。`m`の上には、どの宣言のものでもない変数`p`がある。偶数番目の宣言の`p`は、上限のある共有の変数`c`の下にある。
+    /// 3で割って1余る宣言の`m`に上限が、5の倍数の宣言の`κ`に下限がある。
+    fn ring_of_64() -> (Graph<Linearity>, usize) {
+        const N: usize = 64;
+        let mut lattice = lattice::<Linearity>();
+        let mus: Vec<KindVar> = (0..N).map(|_| lattice.fresh()).collect();
+        let ms: Vec<KindVar> = (0..N).map(|_| lattice.fresh()).collect();
+        let joins: Vec<KindVar> = (0..N).map(|_| lattice.fresh()).collect();
+        let privates: Vec<KindVar> = (0..N).map(|_| lattice.fresh()).collect();
+        let shared = lattice.fresh();
+        let unr = Bound::Const(Linearity::Unr);
+        let lin = Bound::Const(Linearity::Lin);
+        for i in 0..N {
+            let d = Provenance::Declaration;
+            lattice.require(Bound::Var(mus[i]), Bound::Var(mus[(i + 1) % N]), d.clone());
+            lattice.require(Bound::Var(mus[i]), Bound::Var(joins[i]), Provenance::Join);
+            lattice.require(Bound::Var(joins[i]), Bound::Var(ms[i]), d.clone());
+            lattice.require(Bound::Var(ms[i]), Bound::Var(privates[i]), d.clone());
+            if i % 2 == 0 {
+                lattice.require(Bound::Var(privates[i]), Bound::Var(shared), d.clone());
+            }
+            if i % 3 == 1 {
+                lattice.require(Bound::Var(ms[i]), unr, d.clone());
+            }
+            if i % 5 == 0 {
+                lattice.require(lin, Bound::Var(joins[i]), d);
+            }
+        }
+        lattice.require(Bound::Var(shared), unr, Provenance::Declaration);
+        (
+            Graph::new(&lattice, (0..N).map(|i| vec![mus[i], ms[i]]).collect()),
+            N,
+        )
+    }
+
+    #[test]
+    fn a_ring_of_64_members_gathers_bounds_through_the_other_members() {
+        let (graph, n) = ring_of_64();
+        let mu = Bound::Var(KindVar::from_index(0));
+        let m = Bound::Var(KindVar::from_index(1));
+        let unr = Bound::Const(Linearity::Unr);
+        let lin = Bound::Const(Linearity::Lin);
+        for member in 0..n {
+            // `μ`の上限は、ほかの宣言の`m`と`p`の成分を通り抜けて集める。`m`の上限は自分の上限か、`p`の上の`c`から来て、
+            // 下限は自分の`κ`から来る
+            let mut expected = vec![(mu, m), (mu, unr)];
+            if member % 2 == 0 || member % 3 == 1 {
+                expected.push((m, unr));
+            }
+            if member % 5 == 0 {
+                expected.push((lin, m));
+            }
+            assert_eq!(residual(&graph, member), expected, "member {member}");
+        }
+    }
+
+    /// 1つの宣言の64個の自分の変数`k`が、それぞれの間の内側の変数`t`を通る鎖になる。`t`のいくつかは上限か下限を
+    /// 持ち、どの`t`も、上限を持つ内側の変数`s`への脇の辺を持つ。
+    fn chain_of_64() -> Graph<Linearity> {
+        const N: usize = 64;
+        let mut lattice = lattice::<Linearity>();
+        let kept: Vec<KindVar> = (0..N).map(|_| lattice.fresh()).collect();
+        let unr = Bound::Const(Linearity::Unr);
+        let lin = Bound::Const(Linearity::Lin);
+        for i in 0..N - 1 {
+            let d = Provenance::Declaration;
+            let t = lattice.fresh();
+            let side = lattice.fresh();
+            lattice.require(Bound::Var(kept[i]), Bound::Var(t), d.clone());
+            lattice.require(Bound::Var(t), Bound::Var(kept[i + 1]), d.clone());
+            lattice.require(Bound::Var(t), Bound::Var(side), d.clone());
+            if i % 4 == 0 {
+                lattice.require(Bound::Var(side), unr, d.clone());
+            }
+            if i % 7 == 0 {
+                lattice.require(lin, Bound::Var(t), d);
+            }
+        }
+        Graph::new(&lattice, vec![kept])
+    }
+
+    #[test]
+    fn a_chain_of_64_kept_variables_keeps_each_link_and_its_bounds() {
+        let graph = chain_of_64();
+        let k = |index: usize| Bound::Var(KindVar::from_index(index));
+        // 隣り合う`k`は`t`を通って並ぶ。`t`の上限は脇の`s`から下の`k`に、`t`の下限は上の`k`に付く
+        let mut expected = Vec::new();
+        for i in 0..63 {
+            expected.push((k(i), k(i + 1)));
+            if i % 4 == 0 {
+                expected.push((k(i), Bound::Const(Linearity::Unr)));
+            }
+            if i > 0 && (i - 1) % 7 == 0 {
+                expected.push((Bound::Const(Linearity::Lin), k(i)));
+            }
+        }
+        assert_eq!(residual(&graph, 0), expected);
     }
 
     #[test]

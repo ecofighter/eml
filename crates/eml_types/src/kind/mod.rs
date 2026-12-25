@@ -39,19 +39,34 @@ pub(crate) enum Bound<T> {
 }
 
 /// Kind の束の値。線形性 (`Unr ≤ Lin`) と多重度 (`Never ≤ Once ≤ Multi`) の2つがある (docs/spec/types.md の「Kind」)。
-pub(crate) trait Level: Copy + Ord + std::hash::Hash + std::fmt::Debug {
+pub(crate) trait Level: Copy + Ord + std::hash::Hash + std::fmt::Debug + 'static {
     const BOTTOM: Self;
     const TOP: Self;
+    /// 束のすべての値を小さい順に並べたもの。
+    const ALL: &'static [Self];
+
+    /// `ALL`の中の位置。
+    fn rank(self) -> usize;
 }
 
 impl Level for Linearity {
     const BOTTOM: Self = Linearity::Unr;
     const TOP: Self = Linearity::Lin;
+    const ALL: &'static [Self] = &[Linearity::Unr, Linearity::Lin];
+
+    fn rank(self) -> usize {
+        self as usize
+    }
 }
 
 impl Level for Multiplicity {
     const BOTTOM: Self = Multiplicity::Never;
     const TOP: Self = Multiplicity::Multi;
+    const ALL: &'static [Self] = &[Multiplicity::Never, Multiplicity::Once, Multiplicity::Multi];
+
+    fn rank(self) -> usize {
+        self as usize
+    }
 }
 
 /// ファイルを持つ位置。由来は別のモジュールの中を指しうる

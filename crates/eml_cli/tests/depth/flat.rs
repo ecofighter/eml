@@ -238,8 +238,7 @@ data_chains! {
 
 /// `data`の鎖で、元の`W0`だけが`once`の関数を持つ形。`Lin`の印が鎖を1段ずつ伝わるので、`data_kinds`が不動点を
 /// 求める順が量に出る。
-fn kind_chain(n: usize, ascending: bool) -> Source {
-    let mut text = String::new();
+fn kind_chain(n: usize, ascending: bool, mut text: String) -> Source {
     for i in 0..=n {
         let k = if ascending { i } else { n - i };
         let body = if k == 0 {
@@ -255,12 +254,23 @@ fn kind_chain(n: usize, ascending: bool) -> Source {
 
 /// 使う側から降りる順に宣言する。
 pub fn kind_desc(n: usize) -> Source {
-    kind_chain(n, false)
+    kind_chain(n, false, String::new())
 }
 
 /// 元から昇る順に宣言する。
 pub fn kind_asc(n: usize) -> Source {
-    kind_chain(n, true)
+    kind_chain(n, true, String::new())
+}
+
+/// `kind_desc`の鎖の前に、鎖のすべての型をフィールドに持つ`data`を置く。鎖の値が1段ずつ決まる順で全体を解くと、
+/// この`data`を段ごとに計算し直して量が2乗になる。
+pub fn kind_wide_desc(n: usize) -> Source {
+    let mut head = "data H =\n  | H".to_string();
+    for k in 1..=n {
+        write!(head, " W{k}").unwrap();
+    }
+    head.push_str("\n\n");
+    kind_chain(n, false, head)
 }
 
 /// 閉包を持つ箱を受ける関数の鎖。`main`が既知の閉包を入れた箱を`f0`に渡すので、融合は`f{k}`の箱の鍵の複製を
@@ -1529,6 +1539,131 @@ pub fn record_calls(n: usize) -> Source {
     let names = joined(n, ", ", |k| format!("f{k}"));
     program(format!(
         "{CALLED_G}data R =\n  | R {{ {fields} }}\n\nrun : Unit -> <IO> R\nrun () = R {{ {values} }}\n\nmain : Unit -> <IO> Unit\nmain () =\n  match run () with\n    | R {{ {names} }} -> println (show f0)\n"
+    ))
+}
+
+/// 互いを輪に呼ぶ`n`個の多相な関数。どの関数も次の関数を部分適用してから2回呼ぶので、1つのSCCの`n`個の宣言が
+/// Kind変数の成分を共有し、どの宣言の残す制約もその成分の間だけを歩けば足りる(docs/spec/types.mdの「推論」)。
+pub fn ring(n: usize) -> Source {
+    let mut text = String::new();
+    for i in 0..n {
+        let next = (i + 1) % n;
+        writeln!(
+            text,
+            "f{i} : a -> Int -> <Panic> Int\nf{i} x n =\n  if n < 1 then 0\n  else\n    let g = f{next} x\n    g (n - 1) + g (n - 2)\n"
+        )
+        .unwrap();
+    }
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// `n`段の閉包を包む関数の鎖`q{i}`と、その最後を呼ぶ`n`個の関数の輪。`q0`が輪の`f0`を呼ぶので、鎖も輪と同じSCCに
+/// 入り、SCCのメンバーは`2n + 1`個になる。
+pub fn q_members(n: usize) -> Source {
+    let mut text = "wrap : (Int -> <Panic> Int) -> Int -> <Panic> Int\nwrap g = fn x -> g x\n\n\
+                    q0 : Unit -> <Panic> (Int -> <Panic> Int)\nq0 () =\n  let k = f0 0\n  fn x -> x + k\n\n"
+        .to_string();
+    for i in 1..=n {
+        writeln!(
+            text,
+            "q{i} : Unit -> <Panic> (Int -> <Panic> Int)\nq{i} () = wrap (q{} ())\n",
+            i - 1
+        )
+        .unwrap();
+    }
+    for i in 0..n {
+        let next = (i + 1) % n;
+        writeln!(
+            text,
+            "f{i} : Int -> <Panic> Int\nf{i} n = if n == 0 then (q{n} ()) 0 else f{next} (n - 1)\n"
+        )
+        .unwrap();
+    }
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// `n`個の型引数を持つ1つのエフェクト。
+pub fn effect_params(n: usize) -> Source {
+    let params: String = (0..n).map(|k| format!(" a{k}")).collect();
+    program(format!(
+        "effect E{params} where\n  op : Unit -> Unit\n\n{MAIN_OK}"
+    ))
+}
+
+/// `n`個の型引数を持つ`data`と、そのすべてに`Int`を渡した型を引数に持つ関数。
+pub fn type_args(n: usize) -> Source {
+    let params: String = (0..n).map(|k| format!(" a{k}")).collect();
+    let args = " Int".repeat(n);
+    program(format!(
+        "data Big{params} =\n  | Big\n\nf : Big{args} -> Int\nf b = 1\n\n{MAIN_OK}"
+    ))
+}
+
+/// `n`個のフィールドを持つ1つのコンストラクタ。`construct`なら`main`がそれを適用する。
+fn ctor(n: usize, construct: bool) -> Source {
+    let fields = " Int".repeat(n);
+    let main = if construct {
+        format!(
+            "main : Unit -> <IO> Unit\nmain () =\n  let c = C{}\n  println \"ok\"\n",
+            " 1".repeat(n)
+        )
+    } else {
+        MAIN_OK.to_string()
+    };
+    program(format!("data D =\n  | C{fields}\n\n{main}"))
+}
+
+pub fn ctor_fields(n: usize) -> Source {
+    ctor(n, false)
+}
+
+pub fn construct(n: usize) -> Source {
+    ctor(n, true)
+}
+
+/// `n`個のフィールドのレコードと、そのリテラルの値`r`。`tail`は後に足す宣言である。
+fn record_value(n: usize, tail: &str) -> Source {
+    let fields = joined(n, ", ", |k| format!("f{k} : Int"));
+    let values = joined(n, ", ", |k| format!("f{k} = 0"));
+    program(format!(
+        "data R =\n  | R {{ {fields} }}\n\nr : R\nr = R {{ {values} }}\n\n{tail}{MAIN_OK}"
+    ))
+}
+
+pub fn record_lit(n: usize) -> Source {
+    record_value(n, "")
+}
+
+/// `record_lit`と、すべてのフィールドを名指すパターン。
+pub fn record_pat(n: usize) -> Source {
+    let names = joined(n, ", ", |k| format!("f{k}"));
+    record_value(
+        n,
+        &format!("g : R -> Int\ng x =\n  match x with\n    | R {{ {names} }} -> f0\n\n"),
+    )
+}
+
+/// `record_lit`と、すべてのフィールドを書き換える更新。
+pub fn record_update(n: usize) -> Source {
+    let values = joined(n, ", ", |k| format!("f{k} = 0"));
+    record_value(n, &format!("g : R -> R\ng x = {{ x | {values} }}\n\n"))
+}
+
+/// `main`の中の、`n`個の引数のラムダ。
+pub fn lambda_params(n: usize) -> Source {
+    let params = joined(n, " ", |k| format!("a{k}"));
+    program(format!(
+        "main : Unit -> <IO> Unit\nmain () =\n  let f = fn {params} -> a0\n  println \"ok\"\n"
+    ))
+}
+
+/// `main`の中の、`n`個の引数の局所の関数。
+pub fn local_params(n: usize) -> Source {
+    let params = joined(n, " ", |k| format!("a{k}"));
+    program(format!(
+        "main : Unit -> <IO> Unit\nmain () =\n  let g {params} = a0\n  println \"ok\"\n"
     ))
 }
 

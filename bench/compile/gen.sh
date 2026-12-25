@@ -13,7 +13,8 @@ catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup
   cat_two_chains_call_err cat_clash_chain cat_absorb_chain cat_escape_many cat_escape_siblings cat_instance_chain
   cat_bind_shared cat_bind_shared_wide cat_wide_open_reads cat_instance_name cat_ident_chain cat_curry cat_type_params cat_con_calls cat_record_calls
   cat_import_chain cat_imports_fan cat_package_chain cat_tuple_pat cat_con_pat cat_tuple_some cat_or_alts cat_cons_arms
-  cat_branch_args cat_tuple_calls cat_two_chains_if)
+  cat_branch_args cat_tuple_calls cat_two_chains_if cat_kind_wide_desc cat_record_projections cat_ring cat_q_members
+  cat_effect_params cat_ctor_fields cat_record_lit cat_lambda_params cat_local_params)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -229,6 +230,59 @@ cat_kind_desc)
     printf "data W0 =\n  | W0 (once Int -> Int)\n\n"
     print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
   }' ;;
+cat_kind_wide_desc)
+  # `cat_kind_desc`の鎖の前に、鎖のすべての型をフィールドに持つ`data`を1つ置くもの。深さのコーパスの
+  # `kind_wide_desc`と同じ
+  awk -v n="$n" 'BEGIN {
+    printf "data H =\n  | H"
+    for (k = 1; k <= n; k++) printf " W%d", k
+    printf "\n\n"
+    for (k = n; k >= 1; k--) printf "data W%d =\n  | W%d W%d\n\n", k, k, k - 1
+    printf "data W0 =\n  | W0 (once Int -> Int)\n\n"
+    print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_ring)
+  # 次の関数を部分適用して2回呼ぶ、互いを輪に呼ぶN個の多相な関数。深さのコーパスの`ring`と同じ
+  awk -v n="$n" 'BEGIN {
+    for (i = 0; i < n; i++) printf "f%d : a -> Int -> <Panic> Int\nf%d x n =\n  if n < 1 then 0\n  else\n    let g = f%d x\n    g (n - 1) + g (n - 2)\n\n", i, i, (i + 1) % n
+    print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_q_members)
+  # N段の閉包を包む関数の鎖と、その最後を呼ぶN個の関数の輪。鎖の始まりが輪を呼ぶので、どれも1つのSCCに入る。
+  # 深さのコーパスの`q_members`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "wrap : (Int -> <Panic> Int) -> Int -> <Panic> Int\nwrap g = fn x -> g x\n"
+    print "q0 : Unit -> <Panic> (Int -> <Panic> Int)\nq0 () =\n  let k = f0 0\n  fn x -> x + k\n"
+    for (i = 1; i <= n; i++) printf "q%d : Unit -> <Panic> (Int -> <Panic> Int)\nq%d () = wrap (q%d ())\n\n", i, i, i - 1
+    for (i = 0; i < n; i++) printf "f%d : Int -> <Panic> Int\nf%d n = if n == 0 then (q%d ()) 0 else f%d (n - 1)\n\n", i, i, n, (i + 1) % n
+    print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_effect_params)
+  # N個の型引数を持つ1つのエフェクト。深さのコーパスの`effect_params`と同じ
+  awk -v n="$n" 'BEGIN {
+    printf "effect E"; for (k = 0; k < n; k++) printf " a%d", k; print " where\n  op : Unit -> Unit\n"
+    print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_ctor_fields)
+  # N個のフィールドを持つ1つのコンストラクタ。深さのコーパスの`ctor_fields`と同じ
+  awk -v n="$n" 'BEGIN {
+    printf "data D =\n  | C"; for (k = 0; k < n; k++) printf " Int"; print "\n"
+    print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_record_lit)
+  # N個のフィールドのレコードと、そのリテラルの値。深さのコーパスの`record_lit`と同じ
+  awk -v n="$n" 'BEGIN {
+    printf "data R =\n  | R { f0 : Int"; for (k = 1; k < n; k++) printf ", f%d : Int", k; print " }\n"
+    printf "r : R\nr = R { f0 = 0"; for (k = 1; k < n; k++) printf ", f%d = 0", k; print " }\n"
+    print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_lambda_params | cat_local_params)
+  # `main`の中の、N個の引数のラムダか局所の関数。深さのコーパスの`lambda_params`と`local_params`と同じ
+  awk -v n="$n" -v row="$row" 'BEGIN {
+    printf "main : Unit -> <IO> Unit\nmain () =\n  let %s", (row == "cat_lambda_params" ? "f = fn" : "g")
+    for (k = 0; k < n; k++) printf " a%d", k
+    printf " %s a0\n  println \"ok\"\n", (row == "cat_lambda_params" ? "->" : "=")
+  }' ;;
 cat_fuse_chain | cat_fuse_backref)
   # 閉包を持つ箱を次の関数へ渡す関数の鎖。`cat_fuse_backref`はどの関数も自分でなく`f0`を呼び直す。深さのコーパスの
   # `fuse_chain`と`fuse_backref`と同じ
@@ -352,6 +406,15 @@ cat_tuple_projections)
     for (i = 0; i < n; i++) printf "%s%d", (i ? ", " : ""), i; print ")"
     print "  let x0 = t.0"
     for (k = 1; k < n; k++) printf "  let x%d = x%d + t.%d\n", k, k - 1, k
+    printf "  println (show x%d)\n", n - 1
+  }' ;;
+cat_record_projections)
+  # N個のフィールドのレコードを1度作り、N個の射影で順に足す。深さのコーパスの`record_projections`と同じ
+  awk -v n="$n" 'BEGIN {
+    printf "data R = | R { f0 : Int"; for (k = 1; k < n; k++) printf ", f%d : Int", k; print " }\n"
+    printf "main : Unit -> <IO, Panic> Unit\nmain () =\n  let r = R { f0 = 0"; for (k = 1; k < n; k++) printf ", f%d = %d", k, k; print " }"
+    print "  let x0 = r.f0"
+    for (k = 1; k < n; k++) printf "  let x%d = x%d + r.f%d\n", k, k - 1, k
     printf "  println (show x%d)\n", n - 1
   }' ;;
 cat_infinite_far)
