@@ -37,7 +37,7 @@ use crate::check::{
 };
 use crate::limits::list_lengths;
 use crate::liveness;
-use crate::liveset::{LiveSets, SetId};
+use crate::liveset::{CtorNumbers, LiveSets, SetId};
 use crate::origins;
 use crate::reuse;
 use crate::syntax::{effect_text, layout_text, operation_text, prim_text, repr_text, rets_text};
@@ -764,7 +764,7 @@ struct Held {
     counts: SetId,
     /// `counts`にあるtoken。tokenが残っていないかを、所有の全体を回らずに確かめるために持つ。
     tokens: SetId,
-    /// 構築子が分かっている変数と、その構築子の`Owned::ctors`の番号に1を足した数。タグのcaseの行き先はその
+    /// 構築子が分かっている変数と、その構築子の番号(`CtorNumbers`)。タグのcaseの行き先はその
     /// scrutineeの、`unpack`はその値の構築子を知る。変数は1回だけ定義され、データは変わらないので、事実は道の上で
     /// 消えない。合流するブロックでは、入るすべての道で分かっているものだけが残る。reuseのパスと同じ求め方である
     /// (crates/eml_lir/src/reuse.rs)。フィールドのない構築子は箱でなく即値で、手放すことがないので数えない。
@@ -843,9 +843,8 @@ struct Owned {
     held: Held,
     counts: Draft,
     known: Draft,
-    /// `Held::known`の数が指す構築子。等しい構築子は1つの番号を持つので、等しい事実の集合は等しいIDを持つ。
-    ctors: Vec<Ctor>,
-    ctor_numbers: FxHashMap<Ctor, u32>,
+    /// `Held::known`の数が指す構築子。
+    ctors: CtorNumbers,
 }
 
 impl Owned {
@@ -855,8 +854,7 @@ impl Owned {
             held: Held::EMPTY,
             counts: Draft::new(vars),
             known: Draft::new(vars),
-            ctors: Vec::new(),
-            ctor_numbers: FxHashMap::default(),
+            ctors: CtorNumbers::default(),
         }
     }
 
@@ -925,14 +923,7 @@ impl Owned {
 
     /// この経路で`var`の構築子が`ctor`だと分かる。
     fn know(&mut self, var: VarId, ctor: Ctor) {
-        // 番号は違う構築子ごとに1つで、関数の中の構築子の数は文の数を越えないので、2^32に届く関数は読み込めない。
-        // 2^32個の構築子はテストで作れないので、この道のテストはない
-        let next = u32::try_from(self.ctors.len() + 1)
-            .expect("a function knows fewer than 2^32 constructors");
-        let number = *self.ctor_numbers.entry(ctor).or_insert(next);
-        if number == next {
-            self.ctors.push(ctor);
-        }
+        let number = self.ctors.number(ctor);
         self.known.set(var, number);
     }
 
@@ -942,10 +933,7 @@ impl Owned {
             .known
             .get(var)
             .unwrap_or_else(|| self.sets.count(self.held.known, var));
-        match number {
-            0 => None,
-            number => Some(self.ctors[number as usize - 1]),
-        }
+        self.ctors.ctor(number)
     }
 }
 

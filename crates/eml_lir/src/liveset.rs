@@ -1,15 +1,47 @@
-//! 生存の集合(docs/spec/lir.mdの「生存解析」)と、verifierの所有の多重集合(docs/spec/lir.mdの「verifier」)。
-//! `VarId`の上のbig-endianのPatriciaの木を、関数ごとのアリーナでhash-consして持つ。集合ごとに木の形が1つに決まり、
-//! 等しい節点は1つしか作らないので、等しい集合は等しい`SetId`を持つ。ブロックからブロックへ、文から文へ集合を写さずに
-//! 渡せ、和と差は等しい部分木を比べずに飛ばせる。どの操作も明示のスタックの上の繰り返しで、Rustのスタックを使わない。
+//! 生存の集合(docs/spec/lir.mdの「生存解析」)、verifierの所有の多重集合(docs/spec/lir.mdの「verifier」)、reuseのパスの
+//! 道ごとの状態(docs/spec/lir.mdの「reuse」)。`VarId`の上のbig-endianのPatriciaの木を、関数ごとのアリーナでhash-consして
+//! 持つ。集合ごとに木の形が1つに決まり、等しい節点は1つしか作らないので、等しい集合は等しい`SetId`を持つ。ブロックから
+//! ブロックへ、文から文へ集合を写さずに渡せ、和と差は等しい部分木を比べずに飛ばせる。どの操作も明示のスタックの上の
+//! 繰り返しで、Rustのスタックを使わない。
 //!
 //! 葉は変数と1以上の数を持つ。生存の集合では数はいつも1で、`insert`と`union`はこの集合のための操作である。数を持つ
 //! 集合(変数から数への写像)は`count`、`put`、`remove`で読み書きし、`difference`で変数を除き、`meet`で共通部分をとる。
-//! verifierは、数を所有の参照の数にも、分かっている構築子の番号にも使う。
+//! 数は、verifierでは所有の参照の数と分かっている構築子の番号(`CtorNumbers`)に使い、reuseのパスでは分かっている
+//! 構築子の番号に使う。
 
 use rustc_hash::FxHashMap;
 
-use crate::VarId;
+use crate::{Ctor, VarId};
+
+/// 数を持つ集合に構築子を入れるための番号。番号は1から始まり、等しい構築子は1つの番号を持つので、等しい事実の集合は
+/// 等しい`SetId`を持つ。
+#[derive(Default)]
+pub struct CtorNumbers {
+    ctors: Vec<Ctor>,
+    numbers: FxHashMap<Ctor, u32>,
+}
+
+impl CtorNumbers {
+    pub fn number(&mut self, ctor: Ctor) -> u32 {
+        // 番号は違う構築子ごとに1つで、関数の中の構築子の数は文の数を越えないので、2^32に届く関数は読み込めない。
+        // 2^32個の構築子はテストで作れないので、この道のテストはない
+        let next = u32::try_from(self.ctors.len() + 1)
+            .expect("a function knows fewer than 2^32 constructors");
+        let number = *self.numbers.entry(ctor).or_insert(next);
+        if number == next {
+            self.ctors.push(ctor);
+        }
+        number
+    }
+
+    /// 番号の指す構築子。0は、どの構築子でもない。
+    pub fn ctor(&self, number: u32) -> Option<Ctor> {
+        match number {
+            0 => None,
+            number => Some(self.ctors[number as usize - 1]),
+        }
+    }
+}
 
 /// アリーナの中の集合。等しい集合は等しいIDを持つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

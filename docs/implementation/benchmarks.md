@@ -524,6 +524,8 @@ bench/compile.sh [--only REGEX] [--jobs N]
 | `cat_branch_args` | 括弧の`if`をN個引数に持つ`ident`のカリー化した適用。記録の行(`recorded=275,live-ranges`) | 512、1024、2048 |
 | `cat_tuple_calls` | 要素がどれも`multi`の操作をまたぐ呼び出しであるN要素のタプル | 16384、32768、65536 |
 | `cat_lent_lets` | N個の文字列を`let`で作り、N個の`if`で順に1つずつ`same`の呼び出しに貸す本体。巻き戻しの地点ごとに持つ値が1つずつ入れ替わる。記録の行(`recorded=275,live-ranges`) | 512、1024、2048 |
+| `cat_unpack_lets` | N個の値を`let`のパターンで分解し、そのフィールドをN個の`if`で順に読む本体。記録の行(`recorded=275,live-ranges`) | 128、256、512 |
+| `cat_early_con` | N個の箱を作り、同じ大きさの`con`を1つ置いてから、箱を分解してフィールドを順に表示する本体。記録の行(`recorded=275,live-ranges`) | 128、256、512 |
 | `cat_two_chains_if` | `let f{i} = f{i-1} ident`をN個並べた列を2本作り、対応する値をN個の`if`の2つの枝で合わせる本体。記録の行(`recorded=275,live-ranges`) | 256、512、1024 |
 | `cat_kind_wide_desc` | N個のフィールドを持つ`data`1個と、そのフィールドの型になる`cat_kind_desc`の鎖 | 8192、16384、32768 |
 | `cat_record_projections` | N個のフィールドのレコードを1度作り、N個の射影で順に足す本体 | 2048、4096、8192 |

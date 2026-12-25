@@ -12,11 +12,13 @@
 //! をさらに分解した変数は含む) を使う文と、yield しうる呼び出しである。止まった文より後ろの、まだ token を受けていない
 //! 同じ語の数の `con` のうち、いちばん前のものの直前へ上げて組にする (docs/spec/lir.md の「組の選び方」)。
 
+use crate::liveset::{CtorNumbers, LiveSets, SetId};
 use crate::{
     Atom, BlockId, Call, CasePattern, Ctor, LirFn, Mark, Program, Repr, Reuse, Rhs, Shape, Stmt,
     StmtKind, Term, TermKind, VarId, VarInfo, operation,
 };
 use rustc_hash::FxHashMap;
+use std::collections::BTreeSet;
 
 /// `function` の中の呼び出し `call` が yield しうるか。token はこの呼び出しをまたいで生きない。継続を2回再開すると、
 /// 同じ箱を2つの `con` が使ってしまうためである。どの呼び出しを数えるかは、EP の yield の地点に合わせる
@@ -75,12 +77,128 @@ struct Pairing {
     skip: Vec<bool>,
 }
 
-/// 道ごとの状態。`known` は、この道で構築子が分かっている変数である。変数は1回だけ定義され、データは変わらないので、
-/// 事実は消えない。`tokens` は使える token の番号で、定義の順 (昇順) に並ぶ。
-#[derive(Clone, Default)]
+/// `pair`が候補を調べるための、集合`set`の要素を昇順に並べた写し。`con`のたびに持続する集合をたどると、配列を読むのに
+/// 比べて数倍の手間がかかるので、今の道の集合の写しを持つ。`set`が今の道の集合と違えば作り直す。
+struct Candidates {
+    set: SetId,
+    ids: Vec<usize>,
+}
+
+/// 道ごとの状態。どちらの集合も関数ごとのアリーナ`Planner::sets`に持つ。`switch`の行き先へ道を渡しても集合は写さず、
+/// 合流の共通部分は2つの道の違う所だけをたどる。写しを持つと、値を続けて分解してから分岐を続ける本体で、値の数と
+/// 分岐の数の積の時間がかかる。
+///
+/// `known`は、この道で構築子が分かっている変数から、その構築子の番号(`Planner::know`)への写像である。変数は1回だけ
+/// 定義され、データは変わらないので、事実は消えない。`tokens`は使えるtokenの番号の集合(`token_key`)で、昇順が
+/// 定義の順である。
+#[derive(Clone, Copy)]
 struct Path {
-    known: FxHashMap<VarId, Ctor>,
-    tokens: Vec<usize>,
+    known: SetId,
+    tokens: SetId,
+}
+
+impl Path {
+    const EMPTY: Path = Path {
+        known: SetId::EMPTY,
+        tokens: SetId::EMPTY,
+    };
+}
+
+/// tokenの番号を、`LiveSets`の集合の要素にする。
+fn token_key(id: usize) -> VarId {
+    VarId(u32::try_from(id).expect("a function has fewer than 2^32 tokens"))
+}
+
+/// 元の文を上げる先を、文を前へたどらずに求めるための表。文の位置は関数全体の通し番号(1から)にする。フィールドの
+/// 出どころは森になるので、変数に行きがけの順の番号を付けると、ある値を分解して束縛した変数は番号の区間になる。
+/// 番号の区間の最大値を求める木(セグメント木)に、その変数を最後に使った文の位置を持つ。
+struct Uses {
+    /// 変数の行きがけの順の番号と、その下の変数の数(自分を含む)。
+    enter: Vec<u32>,
+    size: Vec<u32>,
+    /// 区間の最大値を求める木。葉は`leaves..`にある。
+    tree: Vec<usize>,
+    leaves: usize,
+    /// ブロックごとの、最初の文の前の位置。
+    base: Vec<usize>,
+    /// この位置までの文を記録した。
+    recorded: usize,
+    /// yieldしうる呼び出しの最後の位置。
+    last_yield: usize,
+}
+
+impl Uses {
+    fn new(function: &LirFn, origins: &[Option<(VarId, Ctor, usize)>]) -> Uses {
+        let vars = function.vars.len();
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); vars];
+        for (var, origin) in origins.iter().enumerate() {
+            if let Some((parent, _, _)) = *origin {
+                children[parent.0 as usize].push(var);
+            }
+        }
+        let mut enter = vec![0; vars];
+        let mut size = vec![1; vars];
+        let mut order = Vec::with_capacity(vars);
+        let mut stack: Vec<usize> = (0..vars).filter(|&var| origins[var].is_none()).collect();
+        while let Some(var) = stack.pop() {
+            enter[var] = order.len() as u32;
+            order.push(var);
+            stack.extend(&children[var]);
+        }
+        for &var in order.iter().rev() {
+            if let Some((parent, _, _)) = origins[var] {
+                size[parent.0 as usize] += size[var];
+            }
+        }
+        let leaves = vars.next_power_of_two();
+        let mut at = 0;
+        let base = function
+            .blocks
+            .iter()
+            .map(|block| {
+                let base = at;
+                at += block.stmts.len();
+                base
+            })
+            .collect();
+        Uses {
+            enter,
+            size,
+            tree: vec![0; 2 * leaves],
+            leaves,
+            base,
+            recorded: 0,
+            last_yield: 0,
+        }
+    }
+
+    /// `var`を位置`at`で使う。位置は後の文ほど大きいので、道の節点はどれもこの位置になる。
+    fn used(&mut self, var: VarId, at: usize) {
+        let mut node = self.leaves + self.enter[var.0 as usize] as usize;
+        while node > 0 {
+            self.tree[node] = at;
+            node /= 2;
+        }
+    }
+
+    /// 番号が`from..to`の変数を最後に使った位置。使っていなければ0である。
+    fn latest(&self, from: usize, to: usize) -> usize {
+        let (mut from, mut to) = (from + self.leaves, to + self.leaves);
+        let mut latest = 0;
+        while from < to {
+            if from % 2 == 1 {
+                latest = latest.max(self.tree[from]);
+                from += 1;
+            }
+            if to % 2 == 1 {
+                to -= 1;
+                latest = latest.max(self.tree[to]);
+            }
+            from /= 2;
+            to /= 2;
+        }
+        latest
+    }
 }
 
 struct Planner<'a> {
@@ -93,14 +211,20 @@ struct Planner<'a> {
     /// 付ける。箱がダミーなら空の token を作るためである
     /// (docs/spec/lir.md の「ダミーの値」)。
     unboxed: Vec<bool>,
+    sets: LiveSets,
+    /// `Path::known`の数が指す構築子。
+    ctors: CtorNumbers,
     tokens: Vec<Token>,
+    candidates: Candidates,
     /// token を受ける `con` の位置と、その受け方。
     pairings: FxHashMap<Place, Pairing>,
     /// ブロックごとの、エントリで使える token と、そのブロックで `con` が使った token。
-    available: Vec<Vec<usize>>,
+    available: Vec<SetId>,
     used: Vec<Vec<usize>>,
-    /// 今のブロックで、まだ token を受けていない `con` の文の番号と語の数。番号の順に並ぶ。
-    unpaired: Vec<(usize, u32)>,
+    /// 今のブロックで、まだtokenを受けていない`con`の文の番号を、語の数ごとに持つ。
+    unpaired: FxHashMap<u32, BTreeSet<usize>>,
+    /// 元の文を上げる先を求める表。上げる先の候補が初めて現れるときに作る。
+    uses: Option<Uses>,
 }
 
 impl<'a> Planner<'a> {
@@ -148,16 +272,33 @@ impl<'a> Planner<'a> {
             shapes,
             origins,
             unboxed: function.struct_boxes(),
+            sets: LiveSets::default(),
+            ctors: CtorNumbers::default(),
             tokens: Vec::new(),
+            candidates: Candidates {
+                set: SetId::EMPTY,
+                ids: Vec::new(),
+            },
             pairings: FxHashMap::default(),
-            available: vec![Vec::new(); blocks],
+            available: vec![SetId::EMPTY; blocks],
             used: vec![Vec::new(); blocks],
-            unpaired: Vec::new(),
+            unpaired: FxHashMap::default(),
+            uses: None,
         }
     }
 
     fn shape(&self, ctor: Ctor) -> &'a Shape {
         &self.shapes[ctor.layout.0 as usize][ctor.tag as usize]
+    }
+
+    /// この道で`var`の構築子が`ctor`だと分かる。
+    fn know(&mut self, known: SetId, var: VarId, ctor: Ctor) -> SetId {
+        let number = self.ctors.number(ctor);
+        self.sets.put(known, var, number)
+    }
+
+    fn known(&self, known: SetId, var: VarId) -> Option<Ctor> {
+        self.ctors.ctor(self.sets.count(known, var))
     }
 
     fn run(mut self) -> Plan {
@@ -166,8 +307,8 @@ impl<'a> Planner<'a> {
         // いる構築子だけを渡し、token は渡さない (docs/spec/lir.md の「reuse」)
         let mut entries: FxHashMap<usize, Path> = FxHashMap::default();
         for (index, block) in function.blocks.iter().enumerate() {
-            let mut path = entries.remove(&index).unwrap_or_default();
-            self.available[index] = path.tokens.clone();
+            let mut path = entries.remove(&index).unwrap_or(Path::EMPTY);
+            self.available[index] = path.tokens;
             self.unpaired.clear();
             for (at, stmt) in block.stmts.iter().enumerate() {
                 self.stmt(&mut path, (index, at), stmt);
@@ -175,28 +316,27 @@ impl<'a> Planner<'a> {
             match &block.term.kind {
                 TermKind::Switch { cases, default, .. } => {
                     for case in cases {
-                        entries.insert(case.target.0 as usize, path.clone());
+                        entries.insert(case.target.0 as usize, path);
                     }
                     if let Some(default) = default {
-                        entries.insert(default.0 as usize, path.clone());
+                        entries.insert(default.0 as usize, path);
                     }
                     for_each_case_ctor(&block.term, |value, ctor, _, target| {
                         let entry = entries.get_mut(&(target.0 as usize));
-                        entry.expect("inserted above").known.insert(value, ctor);
+                        let entry = entry.expect("inserted above");
+                        entry.known = self.know(entry.known, value, ctor);
                     });
                 }
                 TermKind::Jump { target, args: _ } => {
                     let target = target.0 as usize;
                     match entries.get_mut(&target) {
-                        Some(entry) => entry
-                            .known
-                            .retain(|var, ctor| path.known.get(var) == Some(ctor)),
+                        Some(entry) => entry.known = self.sets.meet(entry.known, path.known),
                         None => {
                             entries.insert(
                                 target,
                                 Path {
                                     known: path.known,
-                                    tokens: Vec::new(),
+                                    tokens: SetId::EMPTY,
                                 },
                             );
                         }
@@ -213,7 +353,7 @@ impl<'a> Planner<'a> {
             // 構造体の `unbox` も `unpack` と同じく箱の構築子を知らせる
             // (docs/spec/lir.md の「reuse の元」)
             StmtKind::Unpack { value, ctor, .. } | StmtKind::UnboxStruct { value, ctor, .. } => {
-                path.known.insert(*value, *ctor);
+                path.known = self.know(path.known, *value, *ctor);
             }
             StmtKind::Release {
                 value,
@@ -225,7 +365,7 @@ impl<'a> Planner<'a> {
             // 構築子が分かっている箱の `decref` も元にする。レコードの更新では、フィールドがみな借りたまま読まれるので、
             // Perceus は `release` でなく `decref` を出す (docs/spec/lir.md の「reuse」)
             StmtKind::Decref(value) => {
-                if let Some(&ctor) = path.known.get(value) {
+                if let Some(ctor) = self.known(path.known, *value) {
                     self.source(path, at, *value, ctor, &[]);
                 }
             }
@@ -245,7 +385,7 @@ impl<'a> Planner<'a> {
             | StmtKind::LetMany { vars: _, call }
                 if may_yield(self.program, self.function, call) =>
             {
-                path.tokens.clear()
+                path.tokens = SetId::EMPTY
             }
             _ => {}
         }
@@ -275,33 +415,33 @@ impl<'a> Planner<'a> {
             moved_to: None,
         });
         if !self.move_up(at, id, kept) {
-            path.tokens.push(id);
+            let tokens = self.sets.insert(path.tokens, token_key(id));
+            // 新しい番号はどの番号よりも大きいので、末尾に足せば昇順のままである
+            if self.candidates.set == path.tokens {
+                self.candidates.set = tokens;
+                self.candidates.ids.push(id);
+            }
+            path.tokens = tokens;
         }
     }
 
-    /// 元の文から同じブロックを前へたどり、越えられない最初の文で止まる。越えられないのは、元の値か、元の値を分解して
-    /// 束縛した変数 (名前を書いて残すフィールドそのものを除く。残すフィールドをさらに分解した変数は含む) を使う文と、
-    /// yield しうる呼び出しである。止まった文より後ろの、まだ token を受けていない同じ語の数の `con` のうち、いちばん前の
-    /// ものの直前へ元の文を上げ、その `con` と組にする。そうした `con` がなければ上げない。上げた元はすぐに組になるので、元の文に
-    /// 戻すことはない (docs/spec/lir.md の「組の選び方」)。
+    /// 元の文を同じブロックの中で上げて、`con`と組にする。上げる先は、越えられない文より後ろの、まだtokenを受けて
+    /// いない同じ語の数の`con`のうち、いちばん前のものの直前である。越えられないのは、元の値か、元の値を分解して束縛した
+    /// 変数(名前を書いて残すフィールドそのものを除く。残すフィールドをさらに分解した変数は含む)を使う文と、yieldしうる
+    /// 呼び出しである。そうした`con`がなければ上げない。上げた元はすぐに組になるので、元の文に戻すことはない
+    /// (docs/spec/lir.mdの「組の選び方」)。
     fn move_up(&mut self, (block, at): Place, id: usize, kept: &[Option<VarId>]) -> bool {
         let words = self.tokens[id].words;
-        let Some(&(first, _)) = self.unpaired.iter().find(|&&(_, w)| w == words) else {
+        if self.unpaired.get(&words).is_none_or(BTreeSet::is_empty) {
             return false;
-        };
-        let stmts = &self.function.blocks[block].stmts;
-        let mut target = None;
-        for index in (first..at).rev() {
-            if self.blocks_move(&stmts[index], self.tokens[id].value, kept) {
-                break;
-            }
-            if self.unpaired.binary_search(&(index, words)).is_ok() {
-                target = Some(index);
-            }
         }
-        let Some(index) = target else {
+        let from = self.after_blocker((block, at), self.tokens[id].value, kept);
+        let waiting = self.unpaired.get_mut(&words).expect("checked above");
+        let Some(&index) = waiting.range(from..).next() else {
             return false;
         };
+        waiting.remove(&index);
+        let stmts = &self.function.blocks[block].stmts;
         let StmtKind::Let {
             var,
             rhs: Rhs::Con { ctor, args, .. },
@@ -310,7 +450,6 @@ impl<'a> Planner<'a> {
             unreachable!("an unpaired position holds a con");
         };
         let (_, in_place, skip) = self.fit(&self.tokens[id], *var, *ctor, args);
-        self.unpaired.retain(|&(position, _)| position != index);
         self.tokens[id].moved_to = Some(index);
         self.used[block].push(id);
         let pairing = Pairing {
@@ -322,39 +461,54 @@ impl<'a> Planner<'a> {
         true
     }
 
-    /// 元の値 `value` の箱を手放す文を、`stmt` の前へ上げられないか。上げると、`stmt` が手放した後の値か、残さない
-    /// フィールド (と、その下の変数) を使うことになるか、手放す時点が yield の地点をまたぐ。
-    fn blocks_move(&self, stmt: &Stmt, value: VarId, kept: &[Option<VarId>]) -> bool {
-        if let StmtKind::Let {
-            rhs: Rhs::Call(call),
-            ..
-        }
-        | StmtKind::LetMany { call, .. } = &stmt.kind
-            && may_yield(self.program, self.function, call)
-        {
-            return true;
-        }
-        let mut blocked = false;
-        for_each_var(stmt, |var| {
-            blocked |= self.lost_by_release(var, value, kept)
-        });
-        blocked
-    }
-
-    /// `value` の `release` の後で `var` が使えなくなるか。名前を書いて残すフィールドだけは、`release` の後に所有になる
-    /// ので使える。分解の入れ子の下の変数は、持ち主が `value` のままなので使えない (docs/spec/lir.md の「verifier」)。
-    fn lost_by_release(&self, var: VarId, value: VarId, kept: &[Option<VarId>]) -> bool {
-        if var == value {
-            return true;
-        }
-        let mut current = var;
-        while let Some((parent, _, slot)) = self.origins[current.0 as usize] {
-            if parent == value {
-                return current != var || kept.get(slot).copied().flatten() != Some(var);
+    /// `block`の文`at`の`value`の`release`を上げるときに越えられない、`at`より前の最後の文の次の番号。そうした文が
+    /// ブロックになければ0である。
+    ///
+    /// 越えられないのは、yieldしうる呼び出しと、`release`の後で使えなくなる変数を使う文である。名前を書いて残す
+    /// フィールドだけは、`release`の後に所有になるので使える。分解の入れ子の下の変数は、持ち主が`value`のままなので
+    /// 使えない(docs/spec/lir.mdの「verifier」)。上げるたびに文を前へたどると、長いブロックで手放す箱の数と文の数の積の
+    /// 時間がかかる。
+    fn after_blocker(&mut self, (block, at): Place, value: VarId, kept: &[Option<VarId>]) -> usize {
+        let function = self.function;
+        let uses = self
+            .uses
+            .get_or_insert_with(|| Uses::new(function, &self.origins));
+        let base = uses.base[block];
+        for index in uses.recorded.saturating_sub(base)..at {
+            let stmt = &function.blocks[block].stmts[index];
+            let position = base + index + 1;
+            if let StmtKind::Let {
+                rhs: Rhs::Call(call),
+                ..
             }
-            current = parent;
+            | StmtKind::LetMany { call, .. } = &stmt.kind
+                && may_yield(self.program, function, call)
+            {
+                uses.last_yield = position;
+            }
+            for_each_var(stmt, |var| uses.used(var, position));
         }
-        false
+        uses.recorded = uses.recorded.max(base + at);
+        // `value`の区間から、残すフィールドの番号を抜いて調べる
+        let mut left: Vec<usize> = kept
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, field)| {
+                let field = (*field)?;
+                let (parent, _, from) = self.origins[field.0 as usize]?;
+                (parent == value && from == slot).then(|| uses.enter[field.0 as usize] as usize)
+            })
+            .collect();
+        left.sort_unstable();
+        let start = uses.enter[value.0 as usize] as usize;
+        let end = start + uses.size[value.0 as usize] as usize;
+        let mut blocker = uses.last_yield;
+        let mut from = start;
+        for point in left.into_iter().chain([end]) {
+            blocker = blocker.max(uses.latest(from, point));
+            from = point + 1;
+        }
+        blocker.saturating_sub(base)
     }
 
     /// 同じ語の数の token のうち、書かないフィールドが最も多いもの、次にその場で作り直せるもの、次に最も後に定義した
@@ -364,8 +518,15 @@ impl<'a> Planner<'a> {
         let Some(words) = source_words(shape) else {
             return;
         };
-        let best = path
-            .tokens
+        if self.candidates.set != path.tokens {
+            self.candidates.set = path.tokens;
+            self.candidates.ids.clear();
+            let ids = self.sets.iter(path.tokens).map(|key| key.0 as usize);
+            self.candidates.ids.extend(ids);
+        }
+        let best = self
+            .candidates
+            .ids
             .iter()
             .enumerate()
             .filter(|&(_, &id)| self.tokens[id].words == words)
@@ -375,7 +536,9 @@ impl<'a> Planner<'a> {
             })
             .max_by_key(|&(key, _, _)| key);
         if let Some(((_, in_place, token), slot, skip)) = best {
-            path.tokens.remove(slot);
+            path.tokens = self.sets.remove(path.tokens, token_key(token));
+            self.candidates.set = path.tokens;
+            self.candidates.ids.remove(slot);
             self.used[at.0].push(token);
             let pairing = Pairing {
                 token,
@@ -384,7 +547,7 @@ impl<'a> Planner<'a> {
             };
             self.pairings.insert(at, pairing);
         } else {
-            self.unpaired.push((at.1, words));
+            self.unpaired.entry(words).or_default().insert(at.1);
         }
     }
 
@@ -428,7 +591,7 @@ impl<'a> Planner<'a> {
     /// `switch` の辺だけでたどれるブロックのどこでも使わなければ、そこで決まる。token は合流するブロックへ流れず、
     /// yield しうる呼び出しと `jump`、`return`、`tail` の前で消えるので、使わない道はどれも、そのような行き先のエントリを
     /// 通る。
-    fn finish(self) -> Plan {
+    fn finish(mut self) -> Plan {
         let blocks = self.function.blocks.len();
         let mut kept = vec![false; self.tokens.len()];
         #[expect(
@@ -439,40 +602,35 @@ impl<'a> Planner<'a> {
         for pairing in self.pairings.values() {
             kept[pairing.token] = true;
         }
-        let contains = |set: &[usize], id: usize| set.binary_search(&id).is_ok();
-        // needed[b] は、b のエントリで使える token のうち、b から `switch` の辺だけでたどれるブロックのどこかで使うもので
+        let kept_set = self
+            .sets
+            .from_vars((0..kept.len()).filter(|&id| kept[id]).map(token_key));
+        // needed[b]は、bのエントリで使えるtokenのうち、bから`switch`の辺だけでたどれるブロックのどこかで使うもので
         // ある。行き先の番号は大きいので、後ろからたどれば、行き先の分は求め終わっている
-        let mut needed: Vec<Vec<usize>> = vec![Vec::new(); blocks];
+        let mut needed = vec![SetId::EMPTY; blocks];
         for (index, block) in self.function.blocks.iter().enumerate().rev() {
-            let available = &self.available[index];
-            let mut here: Vec<usize> = self.used[index].clone();
+            let used = self.used[index].iter().map(|&id| token_key(id));
+            let mut here = self.sets.from_vars(used);
             if let TermKind::Switch { .. } = block.term.kind {
                 for target in block.term.kind.successors() {
-                    here.extend(&needed[target.0 as usize]);
+                    here = self.sets.union(here, needed[target.0 as usize]);
                 }
             }
-            here.retain(|&id| contains(available, id));
-            here.sort_unstable();
-            here.dedup();
-            needed[index] = here;
+            needed[index] = self.sets.meet(here, self.available[index]);
         }
-        // 行き先 t で手放すのは、t より下で使わない token のうち、`switch` のブロックで定義したか、そのブロックより下の
-        // どこかで使うものである。そうでない token は、もっと上の行き先のエントリで手放してある
+        // 行き先tで手放すのは、tより下で使わないtokenのうち、`switch`のブロックで定義したか、そのブロックより下の
+        // どこかで使うものである。そうでないtokenは、もっと上の行き先のエントリで手放してある。行き先ごとにtokenを
+        // 並べて調べるとtokenの数と行き先の数の積の時間がかかるので、集合の差で求める
         let mut drops: Vec<Vec<usize>> = vec![Vec::new(); blocks];
         for (index, block) in self.function.blocks.iter().enumerate() {
             if let TermKind::Switch { .. } = block.term.kind {
-                let (available, used) = (&self.available[index], &needed[index]);
+                let dropped_above = self.sets.difference(self.available[index], needed[index]);
                 for target in block.term.kind.successors() {
                     let target = target.0 as usize;
-                    drops[target] = self.available[target]
-                        .iter()
-                        .copied()
-                        .filter(|&id| {
-                            kept[id]
-                                && !contains(&needed[target], id)
-                                && (!contains(available, id) || contains(used, id))
-                        })
-                        .collect();
+                    let set = self.sets.meet(self.available[target], kept_set);
+                    let set = self.sets.difference(set, needed[target]);
+                    let set = self.sets.difference(set, dropped_above);
+                    drops[target] = self.sets.iter(set).map(|key| key.0 as usize).collect();
                 }
             }
         }

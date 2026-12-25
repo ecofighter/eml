@@ -676,6 +676,29 @@ pub fn unpack_lets(n: usize) -> Source {
     program(text)
 }
 
+/// `n`個の箱を作り、同じ大きさの`con`を1つ置いてから、`n`個の箱を分解してフィールドを順に表示する。reuseのパスは、
+/// どの箱の`release`も、使う文を越えずに`con`の前へ上げられないかを調べる。
+pub fn early_con(n: usize) -> Source {
+    let mut text = String::from(
+        "data P =\n  | P String U\n\ndata U =\n  | S P\n  | N\n\n\
+         mk : Int -> <Panic> P\nmk n = if n == 0 then P \"a\" N else P \"b\" (S (mk (n - 1)))\n\n\
+         keep : P -> <Panic> Int\nkeep p = match p with\n  | P _ N -> 1\n  | P _ (S q) -> keep q\n\n\
+         main : Unit -> <IO, Panic> Unit\nmain () =\n",
+    );
+    for i in 0..n {
+        writeln!(text, "  let p{i} = mk {}", i % 3).unwrap();
+    }
+    text.push_str("  let c = P \"x\" N\n");
+    for i in 0..n {
+        writeln!(text, "  let (P s{i} _) = p{i}").unwrap();
+    }
+    for i in 0..n {
+        writeln!(text, "  println s{i}").unwrap();
+    }
+    text.push_str("  println (show (keep c))\n");
+    program(text)
+}
+
 /// `n`個の文字列を`let`で作り、`n`個の`if`で順に1つずつ呼び出しに貸す。`same`は本当の呼び出しなので、どの`if`も
 /// 巻き戻しの地点を持つ。地点kは後の値と、そこまでに合わせた`h`を持つので、隣の地点の集合はどちらも他方を含まない。
 pub fn lent_lets(n: usize) -> Source {

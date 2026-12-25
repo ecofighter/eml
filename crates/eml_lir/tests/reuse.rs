@@ -183,6 +183,30 @@ fn fresh(st.0: obj) -> obj {
 }
 
 #[test]
+fn a_constructor_known_on_one_path_into_a_join_is_not_known_after_it() {
+    // 合流の後で分かっている構築子は共通部分である。片方の道だけの事実で`decref`を元にすると、箱の形を取り違える
+    let unpack = "  unpack x.0 Stats #0(n.2: int, k.3: int)\n";
+    for (first, second) in [(unpack, ""), ("", unpack)] {
+        assert_unchanged(&format!(
+            "{BOOL}layout Stats {{ Stats(int, int) }}
+entry f
+fn f(x.0: obj, c.1: enum) -> obj {{
+  switch c.1 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+b1:
+{first}  jump b3()
+b2:
+{second}  jump b3()
+b3():
+  decref x.0
+  let d.4: obj = con Stats #0(1, 2)
+  return d.4
+}}
+"
+        ));
+    }
+}
+
+#[test]
 fn a_token_flows_into_switch_targets_and_is_dropped_where_unused() {
     let text = format!(
         "{BOOL}{P2}entry f
@@ -610,6 +634,72 @@ fn f(x.0: obj, q.1: obj) -> obj {{
       let d.5: obj = con P #0(=a.2, q.1) reuse r.4 in place
       let e.6: obj = con P #0(d.5, a.2)
       return e.6
+    }
+    ");
+}
+
+#[test]
+fn a_release_does_not_move_to_the_con_that_is_the_last_use() {
+    // `d.4`の`con`は、残すフィールドを分解した変数を使うので越えられず、その直前も上げる先でない
+    let text = format!(
+        "{P2}layout Box {{ Box(obj) }}
+entry f
+fn f(x.0: obj) -> obj {{
+  unpack x.0 P #0(a.1: obj, b.2: obj)
+  unpack a.1 Box #0(c.3: obj)
+  dup c.3
+  dup c.3
+  let d.4: obj = con P #0(c.3, c.3)
+  release x.0 P #0(a.1, _)
+  let e.5: obj = con P #0(d.4, a.1)
+  return e.5
+}}
+"
+    );
+    insta::assert_snapshot!(function(&reuse_text(&text), "f"), @"
+    fn f(x.0: obj) -> obj {
+      unpack x.0 P #0(a.1: obj, b.2: obj)
+      unpack a.1 Box #0(c.3: obj)
+      dup c.3
+      dup c.3
+      let d.4: obj = con P #0(c.3, c.3)
+      let r.5: token = release x.0 P #0(a.1, _)
+      let e.6: obj = con P #0(d.4, a.1) reuse r.5 in place
+      return e.6
+    }
+    ");
+}
+
+#[test]
+fn a_release_does_not_move_above_the_release_that_owns_its_value() {
+    // `x.0`の`release`が`e.3`の前へ上がった後も、元の位置の文は`a.5`を使う。`a.5`の`release`は、それを越えて
+    // `h.4`の前へは上がらない
+    let text = format!(
+        "{P2}entry f
+fn f(x.0: obj, s.1: obj, t.2: obj, u.11: obj, v.12: obj) -> obj {{
+  unpack x.0 P #0(a.5: obj, b.6: obj)
+  unpack a.5 P #0(c.7: obj, d.8: obj)
+  let e.3: obj = con P #0(s.1, t.2)
+  let h.4: obj = con P #0(u.11, v.12)
+  release x.0 P #0(a.5, _)
+  release a.5 P #0(c.7, _)
+  let g.9: obj = con P #0(e.3, c.7)
+  let k.10: obj = con P #0(h.4, g.9)
+  return k.10
+}}
+"
+    );
+    insta::assert_snapshot!(function(&reuse_text(&text), "f"), @"
+    fn f(x.0: obj, s.1: obj, t.2: obj, u.3: obj, v.4: obj) -> obj {
+      unpack x.0 P #0(a.5: obj, b.6: obj)
+      unpack a.5 P #0(c.7: obj, d.8: obj)
+      let r.9: token = release x.0 P #0(a.5, _)
+      let e.10: obj = con P #0(s.1, t.2) reuse r.9 in place
+      let h.11: obj = con P #0(u.3, v.4)
+      let r.12: token = release a.5 P #0(c.7, _)
+      let g.13: obj = con P #0(e.10, c.7) reuse r.12 in place
+      let k.14: obj = con P #0(h.11, g.13)
+      return k.14
     }
     ");
 }
