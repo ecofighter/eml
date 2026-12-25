@@ -15,16 +15,16 @@
 //! 貸されたブロックの引数とそれから分解したフィールドは、呼んだ側から借りたまま使う。所有にせず、消費する使いごとに
 //! `dup`を1つ置く (docs/spec/lir.mdの「Perceus」)。
 //!
-//! ブロックを番号の順に1回たどる。各ブロックでは、後ろからたどって各文で死ぬ変数を求め、前から所有の集合を持って
-//! 命令を足す。
+//! ブロックを番号の順に1回たどる。各ブロックでは、生存解析が記録した各文の後の生存集合を読み、前から所有の集合を
+//! 持って命令を足す。
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::liveness::{Vars, counted, insert_var, live_after_term, live_in, step_back};
+use crate::liveness::{Vars, counted, live_after_stmts, live_after_term};
 use crate::liveset::{LiveSets, MapId, SetId};
 use crate::{
-    At, Atom, Block, BlockId, CasePattern, Ctor, Layout, Lends, LirFn, Mark, Program, Repr, Rhs,
-    ScopeId, Stmt, StmtKind, Term, TermKind, VarId, VarInfo,
+    At, Atom, BlockId, CasePattern, Ctor, Layout, Lends, LirFn, Mark, Program, Repr, Rhs, ScopeId,
+    Stmt, StmtKind, Term, TermKind, VarId, VarInfo,
 };
 
 /// 変換と contract の後に、プログラム全体に1回だけかける。入力は RC の命令を持たない。
@@ -43,7 +43,7 @@ fn insert_rc(function: &mut LirFn, layouts: &[Layout], lends: Lends) {
     let counted = counted(function);
     let vars = Vars::Counted(&counted);
     let mut sets = LiveSets::default();
-    let live_in = live_in(function, vars, &mut sets);
+    let (live_in, mut live_after) = live_after_stmts(function, vars, &mut sets);
     let unboxed = function.struct_boxes();
     let mut fields = Fields {
         sets,
@@ -91,18 +91,23 @@ fn insert_rc(function: &mut LirFn, layouts: &[Layout], lends: Lends) {
                 state.live = fields.sets.insert(state.live, param);
             }
         }
-        let deaths = deaths(&mut fields.sets, block, after_term, live_in[index], vars);
         let mut live = live_in[index];
         let mut stmts = Vec::with_capacity(block.stmts.len());
         fields.at = block.stmts.first().map_or(block.term.at, |stmt| stmt.at);
         fields.enter(&mut state, live, &mut stmts);
-        for (stmt, (died, born)) in std::mem::take(&mut block.stmts).into_iter().zip(deaths) {
-            for var in died {
-                live = fields.sets.remove(live, var);
-            }
-            for var in born {
-                live = fields.sets.insert(live, var);
-            }
+        let after = std::mem::take(&mut live_after[index]);
+        for (stmt, after) in std::mem::take(&mut block.stmts).into_iter().zip(after) {
+            debug_assert!(
+                !matches!(
+                    &stmt.kind,
+                    StmtKind::Dup(_)
+                        | StmtKind::Decref(_)
+                        | StmtKind::Release { .. }
+                        | StmtKind::DropToken(_)
+                ),
+                "Perceus runs once on code without RC instructions"
+            );
+            live = after;
             fields.stmt(&mut state, stmt, live, &mut stmts);
         }
         state.live = live;
@@ -177,49 +182,6 @@ impl State {
             live,
         }
     }
-}
-
-/// 各文で死ぬ変数 (使って、その後で生きていない変数) と、定義して後で使う変数。前からたどるときに、これで生存集合を
-/// 1文ずつ進める。
-fn deaths(
-    sets: &mut LiveSets,
-    block: &Block,
-    after_term: SetId,
-    live_in: SetId,
-    vars_of: Vars,
-) -> Vec<(Vec<VarId>, Vec<VarId>)> {
-    let mut live = after_term;
-    block
-        .term
-        .kind
-        .for_each_atom(|atom| insert_var(&mut live, atom, vars_of, sets));
-    let mut deaths = Vec::with_capacity(block.stmts.len());
-    for stmt in block.stmts.iter().rev() {
-        debug_assert!(
-            !matches!(
-                &stmt.kind,
-                StmtKind::Dup(_)
-                    | StmtKind::Decref(_)
-                    | StmtKind::Release { .. }
-                    | StmtKind::DropToken(_)
-            ),
-            "Perceus runs once on code without RC instructions"
-        );
-        let born = stmt
-            .kind
-            .defs()
-            .filter(|&var| sets.contains(live, var))
-            .collect();
-        let mut died = vars(|f| stmt.kind.for_each_atom(f));
-        died.retain(|&var| !sets.contains(live, var));
-        died.sort_unstable();
-        died.dedup();
-        deaths.push((died, born));
-        step_back(stmt, &mut live, vars_of, sets);
-    }
-    debug_assert_eq!(live, live_in, "the block's live-in set");
-    deaths.reverse();
-    deaths
 }
 
 /// フィールドの変数の出どころ。分解した値 (親)、コンストラクタ、位置 (スロット) である。

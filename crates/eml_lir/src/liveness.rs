@@ -77,6 +77,37 @@ pub fn counted(function: &LirFn) -> Counted {
 /// 持続する集合で、ブロックの集合を写さずに作るので、多くの値が多くのブロックにわたって生きても時間は2乗にならない
 /// (docs/spec/lir.mdの「生存解析」)。
 pub fn live_in(function: &LirFn, vars: Vars, sets: &mut LiveSets) -> Vec<SetId> {
+    walk(function, vars, sets, |_, _| {})
+}
+
+/// `live_in`と、各文の後で生きている変数の集合。後の表はブロックの番号で引き、ブロックの中では文の順に並ぶ。
+/// 同じ1回の後ろからのたどりで集合を記録するので、前からたどるPerceusは、生存集合を文ごとに作り直さずに読む
+/// (docs/spec/lir.mdの「Perceus の時間」)。文ごとに`SetId`を1つ持つだけなので、記録の大きさは文の数に比例する。
+pub fn live_after_stmts(
+    function: &LirFn,
+    vars: Vars,
+    sets: &mut LiveSets,
+) -> (Vec<SetId>, Vec<Vec<SetId>>) {
+    let mut after: Vec<Vec<SetId>> = function
+        .blocks
+        .iter()
+        .map(|block| Vec::with_capacity(block.stmts.len()))
+        .collect();
+    let live_in = walk(function, vars, sets, |block, live| after[block].push(live));
+    for block in &mut after {
+        block.reverse();
+    }
+    (live_in, after)
+}
+
+/// ブロックを後ろからたどり、エントリの生存集合を返す。各文をさかのぼる前に、ブロックの番号とその文の後の集合を
+/// `after`に渡す。
+fn walk(
+    function: &LirFn,
+    vars: Vars,
+    sets: &mut LiveSets,
+    mut after: impl FnMut(usize, SetId),
+) -> Vec<SetId> {
     let mut live_in = vec![SetId::EMPTY; function.blocks.len()];
     for (index, block) in function.blocks.iter().enumerate().rev() {
         let mut live = live_after_term(function, &block.term, &live_in, sets);
@@ -85,6 +116,7 @@ pub fn live_in(function: &LirFn, vars: Vars, sets: &mut LiveSets) -> Vec<SetId> 
             .kind
             .for_each_atom(|atom| insert_var(&mut live, atom, vars, sets));
         for stmt in block.stmts.iter().rev() {
+            after(index, live);
             step_back(stmt, &mut live, vars, sets);
         }
         live_in[index] = live;
@@ -284,6 +316,24 @@ mod tests {
         }
         // 合流のブロック64のエントリでは、`c.0`は死に、64個の値が生きている
         assert_eq!(sets.iter(live_in[3 * 64]).count(), 64);
+    }
+
+    /// 文ごとの集合は、その文の後で生きている変数である。エントリの集合は`live_in`と同じものになる
+    #[test]
+    fn live_after_stmts_records_the_set_after_each_statement() {
+        let text = "entry f\nfn g(x.0: int, y.1: int) -> int {\n  return x.0\n}\nfn f(a.0: int, b.1: int) -> int {\n  let c.2: int = call g(a.0, b.1)\n  let d.3: int = call g(c.2, a.0)\n  return d.3\n}\n";
+        let program = crate::text::read(text).unwrap_or_else(|error| panic!("{error}"));
+        let function = &program.functions[1];
+        let mut sets = LiveSets::default();
+        let (entry, after) = live_after_stmts(function, Vars::All, &mut sets);
+        assert_eq!(entry, live_in(function, Vars::All, &mut sets));
+        let shown = |set: SetId| sets.iter(set).map(|var| var.0).collect::<Vec<_>>();
+        assert_eq!(shown(entry[0]), [0, 1]);
+        assert_eq!(after.len(), 1);
+        assert_eq!(
+            after[0].iter().map(|&set| shown(set)).collect::<Vec<_>>(),
+            [vec![0, 2], vec![3]]
+        );
     }
 
     /// 値ごとに作る節点の数は木の深さで抑えられる。ブロックの集合を写せば、アリーナはn²に比例して大きくなる
