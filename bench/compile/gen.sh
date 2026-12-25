@@ -12,7 +12,8 @@ catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup
   cat_pair_chain cat_mixed_sharing cat_ident_chain_err cat_box_chain_lambda cat_deep_label_calls cat_nested_label_lambdas
   cat_two_chains_call_err cat_clash_chain cat_absorb_chain cat_escape_many cat_escape_siblings cat_instance_chain
   cat_bind_shared cat_bind_shared_wide cat_wide_open_reads cat_instance_name cat_ident_chain cat_curry cat_type_params cat_con_calls cat_record_calls
-  cat_import_chain cat_imports_fan cat_package_chain cat_tuple_pat cat_con_pat cat_tuple_some cat_or_alts cat_cons_arms)
+  cat_import_chain cat_imports_fan cat_package_chain cat_tuple_pat cat_con_pat cat_tuple_some cat_or_alts cat_cons_arms
+  cat_branch_args cat_tuple_calls cat_two_chains_if)
 case "${1-}" in
 --list)
   # bash 3.2の`set -u`は空の配列の展開を誤りにする
@@ -134,7 +135,8 @@ curry | cat_curry)
     print "\nmain : Unit -> <IO> Unit\nmain () = println (show (run ()))"
   }' ;;
 cat_branch_args)
-  # 括弧のn個の`if`がそれぞれ合流のブロックで値を作り、どの値も最後の`apply`まで生きる。LIRの生存解析とPerceusの集合を測る
+  # 括弧のn個の`if`がそれぞれ合流のブロックで値を作り、どの値も最後の`apply`まで生きる。持ち越しのパスの枝と、LIRの
+  # 生存解析とPerceusの集合を測る。深さのコーパスの`branch_args`と同じ
   awk -v n="$n" 'BEGIN {
     printf "ident : a -> a\nident x = x\n\nrun : Bool -> Int\nrun b =\n  ident"
     for (i = 0; i < n; i++) printf " (if b then ident else ident)"
@@ -454,6 +456,26 @@ cat_two_chains_call_err)
     for (k = 0; k < n; k++) printf "  let h%d = pick f%d g%d\n", k, k, k
     printf "  let bad : Int = f%d\n", n
     print "  println \"ok\""
+  }' ;;
+cat_two_chains_if)
+  # 同じ2本の列の対応する値を、N個の`if`の2つの枝で合わせる。深さのコーパスの`two_chains_if`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "ident : a -> a\nident x = x\n\npick : a -> a -> a\npick x _ = x\n\nmain : Unit -> <IO> Unit\nmain () =\n  let c = True"
+    for (c = 0; c < 2; c++) {
+      name = c ? "g" : "f"
+      printf "  let %s0 = ident\n", name
+      for (i = 1; i <= n; i++) printf "  let %s%d = %s%d ident\n", name, i, name, i - 1
+    }
+    for (k = 0; k < n; k++) printf "  let h%d = if c then f%d else g%d\n", k, k, k
+    print "  println \"ok\""
+  }' ;;
+cat_tuple_calls)
+  # 要素がどれも`multi`の操作をまたぐ呼び出しであるN要素のタプル。深さのコーパスの`tuple_calls`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "effect Choose where\n  multi choose : Unit -> Bool\n\nstep : a -> <Choose> a\nstep x = if choose () then x else x\n"
+    printf "run : Unit -> <Choose> ("; for (i = 0; i < n; i++) printf "%sInt", i ? ", " : ""; print ")"
+    printf "run () = ("; for (i = 0; i < n; i++) printf "%sstep %d", i ? ", " : "", i; print ")\n"
+    print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
   }' ;;
 cat_clash_chain | cat_absorb_chain)
   # `1`と`"s"`の上の2本の`Box`の鎖の同じ深さの値をN回`same`に渡す本体と、一方の底を名前の誤りにした本体。深さの

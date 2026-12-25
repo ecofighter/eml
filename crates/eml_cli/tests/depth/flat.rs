@@ -607,6 +607,75 @@ pub fn two_chains_call_err(n: usize) -> Source {
     two_chains_call_with(n, true)
 }
 
+/// `two_chains_call`と同じ2本の列で、対応する値を`if`の2つの枝で合わせる。持ち越しのパスは、枝ごとに生きている
+/// 値の集合を写さずに歩く(docs/implementation/architecture.mdの「`eml_types`の内部」)。
+fn two_chains_if_with(n: usize, bad: bool) -> Source {
+    let mut text = "ident : a -> a\nident x = x\n\npick : a -> a -> a\npick x _ = x\n\n\
+                    main : Unit -> <IO> Unit\nmain () =\n  let c = True\n"
+        .to_string();
+    for name in ["f", "g"] {
+        writeln!(text, "  let {name}0 = ident").unwrap();
+        for i in 1..=n {
+            writeln!(text, "  let {name}{i} = {name}{} ident", i - 1).unwrap();
+        }
+    }
+    for k in 0..n {
+        writeln!(text, "  let h{k} = if c then f{k} else g{k}").unwrap();
+    }
+    if bad {
+        writeln!(text, "  let bad : Int = f{n}").unwrap();
+    }
+    text.push_str("  println \"ok\"\n");
+    program(text)
+}
+
+pub fn two_chains_if(n: usize) -> Source {
+    two_chains_if_with(n, false)
+}
+
+pub fn two_chains_if_err(n: usize) -> Source {
+    two_chains_if_with(n, true)
+}
+
+/// 括弧の`n`個の`if`を引数に持つ`ident`のカリー化した適用。どの`if`の値も最後の`apply`まで生きる。守りの大きさでは
+/// `apply`の引数が`MAX_LIST`を超える。
+pub fn branch_args(n: usize) -> Source {
+    program(format!(
+        "ident : a -> a\nident x = x\n\nrun : Bool -> Int\nrun b =\n  ident{} 5\n\nmain : Unit -> <IO> Unit\nmain () = println (show (run True))\n",
+        " (if b then ident else ident)".repeat(n)
+    ))
+}
+
+/// `n`個の局所変数と、腕ごとに違う1つを`multi`の操作をまたぐガードで読む`match`。後の腕の値は、前の腕のすべての
+/// ガードをまたぐ。`run`は`main`から呼ばれないので、LIRに届かない。
+pub fn guarded_lets(n: usize) -> Source {
+    let mut text = String::from(
+        "effect Choose where\n  multi choose : Unit -> Bool\n\nstep : a -> <Choose> a\nstep x = if choose () then x else x\n\n\
+         run : Int -> <Choose, Panic> Int\nrun n =\n",
+    );
+    for k in 0..n {
+        writeln!(text, "  let a{k} = n + {k}").unwrap();
+    }
+    text.push_str("  match n with\n");
+    for k in 0..n {
+        writeln!(text, "    | {k} when step (a{k} > 0) -> a{k}").unwrap();
+    }
+    text.push_str("    | _ -> 0\n\n");
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// 要素がどれも`multi`の操作をまたぐ呼び出しであるタプル。前の要素の値は、後のすべての要素の呼び出しをまたぐ。
+/// `run`は`main`から呼ばれないので、幅はLIRに届かない。
+pub fn tuple_calls(n: usize) -> Source {
+    let types = joined(n, ", ", |_| "Int".to_string());
+    let elements = joined(n, ", ", |i| format!("step {i}"));
+    program(format!(
+        "effect Choose where\n  multi choose : Unit -> Bool\n\nstep : a -> <Choose> a\nstep x = if choose () then x else x\n\n\
+         run : Unit -> <Choose> ({types})\nrun () = ({elements})\n\n{MAIN_OK}"
+    ))
+}
+
 /// `let f{k} = f{k-1} ident`の列の後で`f0`を`Int`として読む。`f0`の型は部分を共有する深さnの型で、木として書けば
 /// 長さがnの指数になる。E2001の文はその型を書く。
 pub fn ident_chain_err(n: usize) -> Source {
