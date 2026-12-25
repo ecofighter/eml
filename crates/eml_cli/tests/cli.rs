@@ -732,7 +732,7 @@ fn a_misspelled_flag_is_a_usage_error() {
 fn workers_flag_is_accepted_and_rejected() {
     let dir = temp_project("cli-workers", &[("main.em", SHOW_ARGS)]);
     // (引数, 環境変数 EML_WORKERS, 終了コード, 標準出力)
-    let cases: [(&[&str], Option<&str>, i32, &str); 24] = [
+    let cases: [(&[&str], Option<&str>, i32, &str); 25] = [
         (&["run", "--workers", "1", "main.em"], None, 0, "[]\n"),
         (
             &["run", "--workers", "2", "main.em", "a"],
@@ -762,6 +762,8 @@ fn workers_flag_is_accepted_and_rejected() {
         (&["run", "--workers", "1025", "main.em"], None, 2, ""),
         (&["run", "main.em"], Some("0"), 2, ""),
         (&["run", "main.em"], Some("many"), 2, ""),
+        // 上限はrunが受け付ける`eml_heap::MAX_WORKERS`である
+        (&["run", "main.em"], Some("1025"), 2, ""),
         (&["repl", "--workers", "2"], None, 2, ""),
         (
             &["run", "--workers", "1", "--debug", "main.em"],
