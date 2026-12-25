@@ -13,7 +13,7 @@ catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup
   cat_two_chains_call_err cat_clash_chain cat_absorb_chain cat_escape_many cat_escape_siblings cat_instance_chain
   cat_bind_shared cat_bind_shared_wide cat_wide_open_reads cat_instance_name cat_ident_chain cat_curry cat_type_params cat_con_calls cat_record_calls
   cat_import_chain cat_imports_fan cat_package_chain cat_tuple_pat cat_con_pat cat_tuple_some cat_or_alts cat_cons_arms
-  cat_branch_args cat_tuple_calls cat_guarded_lets cat_arm_locals cat_diverging_arms cat_nested_lets cat_lent_lets cat_unpack_lets cat_early_con cat_released_arms cat_owned_arms cat_held_join cat_borrowed_join cat_two_chains_if cat_kind_wide_desc cat_record_projections cat_ring cat_q_members
+  cat_branch_args cat_tuple_calls cat_guarded_lets cat_arm_locals cat_diverging_arms cat_nested_lets cat_lent_lets cat_unpack_lets cat_early_con cat_released_arms cat_owned_arms cat_held_join cat_borrowed_join cat_two_chains_if cat_kind_wide_desc cat_record_projections cat_ring cat_q_members cat_ring_carry cat_ring_carry_diag
   cat_effect_params cat_ctor_fields cat_record_lit cat_lambda_params cat_local_params)
 case "${1-}" in
 --list)
@@ -255,6 +255,30 @@ cat_q_members)
     print "q0 : Unit -> <Panic> (Int -> <Panic> Int)\nq0 () =\n  let k = f0 0\n  fn x -> x + k\n"
     for (i = 1; i <= n; i++) printf "q%d : Unit -> <Panic> (Int -> <Panic> Int)\nq%d () = wrap (q%d ())\n\n", i, i, i - 1
     for (i = 0; i < n; i++) printf "f%d : Int -> <Panic> Int\nf%d n = if n == 0 then (q%d ()) 0 else f%d (n - 1)\n\n", i, i, n, (i + 1) % n
+    print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_ring_carry)
+  # `cat_ring`の各関数が、部分適用した次の関数をコールバックの呼び出しをまたいで持つ形。深さのコーパスの`ring_carry`と同じ
+  awk -v n="$n" 'BEGIN {
+    for (i = 0; i < n; i++) printf "f%d : a -> (Int -> <e> Unit) -> Int -> <Panic | e> Int\nf%d x k n =\n  if n < 1 then 0\n  else\n    let g = f%d x k\n    let _ = k n\n    g (n - 1) + g (n - 2)\n\n", i, i, (i + 1) % n
+    print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_ring_carry_diag)
+  # N + 1個の値を積んだタプルの鎖を、N個のラムダがそれぞれ違うrow変数の呼び出しをまたいで持つ形。深さのコーパスの
+  # `ring_carry_diag`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "keep : a -> Int\nkeep x = keep x\n"
+    printf "f : (Unit -> b) -> ("
+    for (i = 1; i <= n; i++) printf "%s(Unit -> <e%d> Unit)", (i > 1 ? ", " : ""), i
+    print ") -> Int\nf mkb gs ="
+    printf "  let ("
+    for (i = 1; i <= n; i++) printf "%sg%d", (i > 1 ? ", " : ""), i
+    print ") = gs"
+    for (i = 0; i <= n; i++) printf "  let w%d = mkb ()\n", i
+    print "  let y0 = w0"
+    for (i = 1; i <= n; i++) printf "  let y%d = (y%d, w%d)\n", i, i - 1, i
+    for (i = 1; i <= n; i++) printf "  let h%d = fn u ->\n    g%d ()\n    y%d\n  let r%d = keep h%d\n", i, i, n, i, i
+    print "  0\n"
     print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
   }' ;;
 cat_effect_params)

@@ -17,7 +17,7 @@ pub(crate) enum Multiplicity {
 }
 
 /// Kind の制約の片側。`Unr` と `Lin` は定数で、`Of` はその型の Kind を表す。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum KindTerm {
     Unr,
     Lin,
@@ -25,7 +25,7 @@ pub(crate) enum KindTerm {
 }
 
 /// スキームに残った Kind の制約。テストの表示で使う。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum KindConstraint {
     /// `lower <= upper`。
     Linearity { lower: KindTerm, upper: KindTerm },
@@ -34,7 +34,7 @@ pub(crate) enum KindConstraint {
 }
 
 /// 持ち越しの制約の row の側。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum RowTerm {
     Multi,
     /// rigid な row 変数の名前。

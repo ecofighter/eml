@@ -65,11 +65,12 @@ pub(crate) fn solve_scc(
         )
         .collect();
     let distinct = distinct_carries(&merged.carries, &lin_graph, &mult_graph);
+    let mut carries = CarryPairs::new(&distinct, &lin_graph, &mult_graph);
     let schemes = (0..merged.own.len())
         .map(|member| KindScheme {
             lin: residual(&lin_graph, member),
             mult: residual(&mult_graph, member),
-            carries: carry_residual(&distinct, &lin_graph, &mult_graph, member),
+            carries: carries.of(&lin_graph, &mult_graph, member),
             aux_lin: 0,
         })
         .collect();
@@ -402,10 +403,31 @@ pub(super) struct Graph<T> {
     /// SCC の宣言ごとの自分の変数 (`Shape` の番号の順)。
     own: Vec<Vec<KindVar>>,
     /// 上向き (下限から上限へ) と下向きの辺。
+    #[cfg_attr(
+        not(debug_assertions),
+        allow(
+            dead_code,
+            reason = "`residual`の答えを確かめる古い歩きと、その単体テストだけが読む"
+        )
+    )]
     upward: Edges,
     pub downward: Edges,
     /// `reach` が上向きと下向きにたどるときの近道。
+    #[cfg_attr(
+        not(debug_assertions),
+        allow(
+            dead_code,
+            reason = "`residual`の答えを確かめる古い歩きと、その単体テストだけが読む"
+        )
+    )]
     upward_shortcut: Shortcut<T>,
+    #[cfg_attr(
+        not(debug_assertions),
+        allow(
+            dead_code,
+            reason = "`residual`の答えを確かめる古い歩きと、その単体テストだけが読む"
+        )
+    )]
     downward_shortcut: Shortcut<T>,
     /// `residual`が引く、成分ごとの定数のまとめ。
     closure: Closure<T>,
@@ -438,12 +460,14 @@ impl<T: Level> Closure<T> {
         let mut up = upper.to_vec();
         for component in 0..count {
             for &next in &upward[component] {
+                debug_assert!(next < component, "an upward neighbour has a smaller number");
                 up[component] = pick(up[component], up[next], true);
             }
         }
         let mut down = lower.to_vec();
         for component in (0..count).rev() {
             for &next in &downward[component] {
+                debug_assert!(next > component, "a downward neighbour has a larger number");
                 down[component] = pick(down[component], down[next], false);
             }
         }
@@ -639,6 +663,13 @@ impl Marks {
 /// 呼ぶ。1つの宣言だけの成分はほかの宣言の残す制約に何も足さないので、`reach`はその宣言のときだけそこへ入る。たとえば
 /// 循環するSCCでは、全メンバーが共有する成分と1つのメンバーの矢印のKind変数の間に、joinの変数(`Provenance::Join`)が
 /// 入ることがある。そのjoinの変数をメンバーごとにすべてたどると、2乗の時間がかかる。
+#[cfg_attr(
+    not(debug_assertions),
+    allow(
+        dead_code,
+        reason = "`residual`の答えを確かめる古い歩きと、その単体テストだけが読む"
+    )
+)]
 struct Shortcut<T> {
     /// 成分ごとの、何もない成分でも、閉じた成分でも、1つの宣言だけの成分でもない隣。
     open: Vec<Vec<usize>>,
@@ -895,6 +926,13 @@ impl<T: Level> Graph<T> {
 
     /// `kept`の成分のうち、`up`の向きで何もない成分(小さい順)。`reach`に渡す。`reach`のたびに求め直すと、残す成分の
     /// 数と呼び出しの数の積の時間がかかるので、宣言と向きごとに1回だけ求める。
+    #[cfg_attr(
+        not(debug_assertions),
+        allow(
+            dead_code,
+            reason = "`residual`の答えを確かめる古い歩きと、その単体テストだけが読む"
+        )
+    )]
     fn kept_inert(&self, kept: &FxHashMap<usize, Vec<usize>>, up: bool) -> Vec<usize> {
         let edges = if up { &self.upward } else { &self.downward };
         #[expect(clippy::disallowed_methods, reason = "直後に整列する")]
@@ -906,6 +944,13 @@ impl<T: Level> Graph<T> {
     /// `start`の成分から辺をたどる。`up`なら上向き、そうでなければ下向きである。`kept`の成分には入らずにそこで止まり、
     /// 出会った`kept`の成分と、通った成分(`start`を含む)の定数のうち、上向きなら上限の最小、下向きなら下限の最大を
     /// 返す。止まった成分の先は、その成分の残す制約が受け持つ。`kept_inert`は同じ向きの`Graph::kept_inert`である。
+    #[cfg_attr(
+        not(debug_assertions),
+        allow(
+            dead_code,
+            reason = "`residual`の答えを確かめる古い歩きと、その単体テストだけが読む"
+        )
+    )]
     fn reach(
         &self,
         member: usize,
@@ -1080,70 +1125,257 @@ pub(crate) fn residual_of<T: Level>(
     residual(&Graph::new(bounds, vec![keep.to_vec()]), 0)
 }
 
-/// 宣言 `member` のスキームに残す持ち越しの制約 (docs/spec/types.md の「推論」)。両側を下向きにたどり、出会った残す成分の
-/// 自分の変数と定数に置き換える。同じ組は1つにまとめ、由来は位置が最も前のものを残す
-/// (docs/implementation/diagnostics.md の E3006)。
-/// 由来ごとに残すと、多相な関数を重ねるたびに制約が増え、同じ違反を何度も報告するためである。
-/// `carries`は、SCCの持ち越しの制約を`distinct_carries`でまとめたものである。
+/// 表の制約と持ち越しの制約から、宣言`member`のスキームに残す持ち越しの制約を求める。表の単体テストが使う。
+#[cfg(test)]
 fn carry_residual(
     carries: &[&Carry],
     lin_graph: &Graph<Linearity>,
     mult_graph: &Graph<Multiplicity>,
     member: usize,
 ) -> Vec<Carry> {
-    let lin_kept = kept_components(lin_graph, member);
-    let mult_kept = kept_components(mult_graph, member);
-    let lin_inert = lin_graph.kept_inert(&lin_kept, false);
-    let mult_inert = mult_graph.kept_inert(&mult_kept, false);
-    let mut best: FxHashMap<(Bound<Linearity>, Bound<Multiplicity>), &Provenance> =
-        FxHashMap::default();
-    for &carry in carries {
-        let lins = lowers(
-            lin_graph,
-            member,
-            &lin_kept,
-            &lin_inert,
-            carry.lin,
-            Linearity::Lin,
-        );
-        let mults = lowers(
-            mult_graph,
-            member,
-            &mult_kept,
-            &mult_inert,
-            carry.mult,
-            Multiplicity::Multi,
-        );
-        for &lin in &lins {
-            for &mult in &mults {
-                // 両側が定数の組はその本体の中の違反で、解いたときに報告済みである
-                if matches!((lin, mult), (Bound::Const(_), Bound::Const(_))) {
-                    continue;
-                }
-                let origin = &carry.origin;
-                best.entry((lin, mult))
-                    .and_modify(|kept| {
-                        if earlier(origin, kept) {
-                            *kept = origin;
+    CarryPairs::new(carries, lin_graph, mult_graph).of(lin_graph, mult_graph, member)
+}
+
+/// SCCの持ち越しの制約から、メンバーごとのスキームに残す持ち越しの制約を引く表(docs/spec/types.mdの「推論」)。
+/// 持ち越しの各辺は、SCCの制約で下にある、そのメンバーの多相化する変数すべてと、下にあれば束の最大の定数
+/// (値の側は`Lin`、rowの側は`Multi`)に置き換わる。組の由来は、両辺でその組の上にある持ち越しのうち最も早いものである
+/// (docs/implementation/diagnostics.mdのE3006)。
+///
+/// 自分の変数を含む成分(どのメンバーのものでもよい)を「的」と呼ぶ。下に的がない成分は何も足さないので、どちらの
+/// 歩きもそこへは入らない。rowの側は、違う成分ごとに1回下って的を集める。値の側は、rowの側の的ごとに、そこへ届く
+/// 持ち越しを早い順に1回だけ下り、値の側の的ごとに最初に届いた持ち越しを記録する。時間はグラフの大きさと、
+/// 違うrowの成分ごとの下の成分の数の和と、rowの的ごとに、そこへ届く持ち越しの下の成分の数の和と、出力の大きさの和に
+/// 比例する。これに、メンバーごとの読みの時間が加わる。メンバーは自分のrowの成分と`Multi`ごとに、記録の列と自分の値の
+/// 側の成分の数に1を足したものの短いほうだけを回す。そのため読みは、出力が空でも、(rowの成分の数 + 1) × (値の側の
+/// 成分の数 + 1)までかかりうる。どちらの数も、そのメンバーの型の変数の数で抑えられる。
+struct CarryPairs<'c> {
+    /// 持ち越しを、由来が早い順(同じなら元の順)に並べたもの。この列の位置を順位と呼ぶ。
+    ranked: Vec<&'c Carry>,
+    /// rowの側の的(成分の番号か、`Multi`を表す`mult_top`)ごとの、値の側の的(成分の番号か、`Lin`を表す`lin_top`)と、
+    /// そこへ最初に届く持ち越しの順位。
+    pairs: Vec<Vec<(usize, u32)>>,
+    /// `pairs`を値の側の的で引く表。メンバーの値の側の成分が`pairs`の列より少ないときに使い、使う的だけで作る。
+    index: Vec<Option<FxHashMap<usize, u32>>>,
+    lin_top: usize,
+    mult_top: usize,
+}
+
+impl<'c> CarryPairs<'c> {
+    fn new(
+        carries: &[&'c Carry],
+        lin_graph: &Graph<Linearity>,
+        mult_graph: &Graph<Multiplicity>,
+    ) -> CarryPairs<'c> {
+        let mut ranked = carries.to_vec();
+        ranked.sort_by(|a, b| origin_order(&a.origin, &b.origin));
+        let (lin_top, mult_top) = (lin_graph.closure.up.len(), mult_graph.closure.up.len());
+        let mut lin_walk = Targets::new(lin_graph);
+        let mut mult_walk = Targets::new(mult_graph);
+        // rowの側の的ごとに、そこへ届く持ち越しの順位を早い順に並べる
+        let mut reaching: Vec<Vec<u32>> = vec![Vec::new(); mult_top + 1];
+        let mut below: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
+        for (rank, carry) in ranked.iter().enumerate() {
+            let targets: &[usize] = match carry.mult {
+                Bound::Const(c) if c == Multiplicity::TOP => &[mult_top],
+                Bound::Const(_) => &[],
+                Bound::Var(v) => {
+                    let component = mult_graph.component[v.index()];
+                    below.entry(component).or_insert_with(|| {
+                        let mut found = Vec::new();
+                        mult_walk.descend(mult_graph, component, |target| found.push(target));
+                        if mult_graph.closure.down[component] == Some(Multiplicity::TOP) {
+                            found.push(mult_top);
                         }
+                        found
                     })
-                    .or_insert(origin);
+                }
+            };
+            for &target in targets {
+                reaching[target].push(rank as u32);
+            }
+        }
+        let mut pairs: Vec<Vec<(usize, u32)>> = vec![Vec::new(); mult_top + 1];
+        for (row, ranks) in reaching.iter().enumerate() {
+            if ranks.is_empty() {
+                continue;
+            }
+            // 早い持ち越しが先に印を付けるので、印のある成分の下の的には、もっと早い持ち越しがすでに届いている
+            lin_walk.start();
+            let mut top_found = false;
+            for &rank in ranks {
+                let lin = ranked[rank as usize].lin;
+                let list = &mut pairs[row];
+                // 両辺が定数の組は、その本体の中の違反で、解いたときに報告済みである
+                if row != mult_top && !top_found && reaches_top(lin_graph, lin) {
+                    top_found = true;
+                    list.push((lin_top, rank));
+                }
+                if let Bound::Var(v) = lin {
+                    lin_walk.enter(lin_graph, lin_graph.component[v.index()], |target| {
+                        list.push((target, rank));
+                    });
+                }
+            }
+        }
+        CarryPairs {
+            ranked,
+            index: vec![None; pairs.len()],
+            pairs,
+            lin_top,
+            mult_top,
+        }
+    }
+
+    /// 宣言`member`のスキームに残す持ち越しの制約。結果の変数は`Shape`の番号で、正規形の順に並ぶ。
+    fn of(
+        &mut self,
+        lin_graph: &Graph<Linearity>,
+        mult_graph: &Graph<Multiplicity>,
+        member: usize,
+    ) -> Vec<Carry> {
+        let lin_kept = kept_components(lin_graph, member);
+        let mult_kept = kept_components(mult_graph, member);
+        let mut out = Vec::new();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "組は最後に正規形の鍵で整列し、鍵はどの組でも違うので、回る順は結果に届かない"
+        )]
+        let rows: Vec<usize> = mult_kept.keys().copied().collect();
+        for row in rows.into_iter().chain([self.mult_top]) {
+            for (value, rank) in self.found(row, &lin_kept) {
+                let origin = &self.ranked[rank as usize].origin;
+                let lins: Vec<Bound<Linearity>> = if value == self.lin_top {
+                    vec![Bound::Const(Linearity::TOP)]
+                } else {
+                    lin_kept[&value].iter().map(|&shape| var(shape)).collect()
+                };
+                let mults: Vec<Bound<Multiplicity>> = if row == self.mult_top {
+                    vec![Bound::Const(Multiplicity::TOP)]
+                } else {
+                    mult_kept[&row].iter().map(|&shape| var(shape)).collect()
+                };
+                for &lin in &lins {
+                    for &mult in &mults {
+                        out.push(Carry {
+                            lin,
+                            mult,
+                            origin: origin.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        out.sort_by_key(|carry| (bound_key(carry.lin), bound_key(carry.mult)));
+        out
+    }
+
+    /// rowの側の的`row`の組のうち、値の側がこのメンバーの成分か`Lin`のもの。`pairs`の列とメンバーの成分の短いほうを回す。
+    /// 多くのメンバーが1つの的を共有すると、列を毎回回す時間はメンバーの数と列の長さの積になるためである。
+    fn found(&mut self, row: usize, kept: &FxHashMap<usize, Vec<usize>>) -> Vec<(usize, u32)> {
+        let list = &self.pairs[row];
+        let lin_top = self.lin_top;
+        if list.len() <= kept.len() + 1 {
+            return list
+                .iter()
+                .copied()
+                .filter(|(value, _)| *value == lin_top || kept.contains_key(value))
+                .collect();
+        }
+        let index = self.index[row].get_or_insert_with(|| list.iter().copied().collect());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "呼ぶ側は組を最後に正規形の鍵で整列するので、回る順は結果に届かない"
+        )]
+        let found = kept
+            .keys()
+            .copied()
+            .chain([lin_top])
+            .filter_map(|value| index.get(&value).map(|&rank| (value, rank)))
+            .collect();
+        found
+    }
+}
+
+/// 値の側の辺`bound`の下に`Lin`があるか。
+fn reaches_top(graph: &Graph<Linearity>, bound: Bound<Linearity>) -> bool {
+    match bound {
+        Bound::Const(c) => c == Linearity::TOP,
+        Bound::Var(v) => graph.closure.down[graph.component[v.index()]] == Some(Linearity::TOP),
+    }
+}
+
+/// 持ち越しの表が下向きに歩くときの印。印は世代の数えで、歩きの組ごとに世代を進めるので、消す時間はかからない。
+struct Targets {
+    /// 成分ごとの、自分の変数(どのメンバーのものでもよい)を含むか。
+    owned: Vec<bool>,
+    /// 成分ごとの、自分か下に`owned`の成分があるか。
+    useful: Vec<bool>,
+    generation: u32,
+    seen: Vec<u32>,
+    work: Vec<usize>,
+}
+
+impl Targets {
+    fn new<T>(graph: &Graph<T>) -> Targets {
+        let count = graph.downward.all.len();
+        let mut owned = vec![false; count];
+        for var in graph.own.iter().flatten() {
+            owned[graph.component[var.index()]] = true;
+        }
+        // 下の隣は番号が大きいので、番号の大きいほうから決める
+        let mut useful = owned.clone();
+        for component in (0..count).rev() {
+            if !useful[component] {
+                useful[component] = graph.downward.all[component].iter().any(|&next| {
+                    debug_assert!(next > component, "a downward neighbour has a larger number");
+                    useful[next]
+                });
+            }
+        }
+        Targets {
+            owned,
+            useful,
+            generation: 0,
+            seen: vec![0; count],
+            work: Vec::new(),
+        }
+    }
+
+    /// 印を消して新しい歩きの組を始める。
+    fn start(&mut self) {
+        next_generation(&mut self.generation, &mut [&mut self.seen]);
+    }
+
+    /// 印を消してから`enter`する。
+    fn descend<T>(&mut self, graph: &Graph<T>, start: usize, found: impl FnMut(usize)) {
+        self.start();
+        self.enter(graph, start, found);
+    }
+
+    /// `start`から下向きに、印のない成分を歩いて印を付け、出会った`owned`の成分を`found`に渡す。下に`owned`の成分がない
+    /// 成分には入らない。
+    fn enter<T>(&mut self, graph: &Graph<T>, start: usize, mut found: impl FnMut(usize)) {
+        let generation = self.generation;
+        if !self.useful[start] || self.seen[start] == generation {
+            return;
+        }
+        self.seen[start] = generation;
+        self.work.push(start);
+        while let Some(component) = self.work.pop() {
+            if self.owned[component] {
+                found(component);
+            }
+            for &next in &graph.downward.all[component] {
+                if self.useful[next] && self.seen[next] != generation {
+                    self.seen[next] = generation;
+                    self.work.push(next);
+                }
             }
         }
     }
-    let mut out: Vec<Carry> = best
-        .into_iter()
-        .map(|((lin, mult), origin)| Carry {
-            lin,
-            mult,
-            origin: origin.clone(),
-        })
-        .collect();
-    out.sort_by_key(|carry| (bound_key(carry.lin), bound_key(carry.mult)));
-    out
 }
 
-/// 持ち越しの制約の片側のうち、`lowers`の結果を決める部分。変数は成分だけで決まる。
+/// 持ち越しの制約の片側のうち、残す組を決める部分。変数は成分だけで決まる。
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum SideKey<T> {
     Component(usize),
@@ -1158,9 +1390,10 @@ fn side_key<T: Level>(graph: &Graph<T>, bound: Bound<T>) -> SideKey<T> {
 }
 
 /// 両側の鍵が同じ持ち越しの制約をまとめる。由来が最も早いものを残し、同じならば先のものを残して、元の順で返す。
-/// 出す組ごとに`carry_residual`は、順で最初の、由来が最も早い制約を残す。その制約は自分の鍵でも最初の最も早い制約で、
-/// まとめた後も元の順を保つので、結果は変わらない。まとめないと、メンバーが互いに届く輪では、メンバーの数と制約の数の積の
-/// 時間がかかる。
+/// 組ごとに`CarryPairs`は、届く制約のうち由来が最も早く、同じなら順で最初のものを残す。その制約は自分の鍵でも最初の
+/// 最も早い制約で、まとめた後も元の順を保つので、結果は変わらない。まとめないと、鍵の同じ制約がどれも、届くrowの的ごとの
+/// 列に入るので、重なった制約の数とrowの的の数の積だけ時間が増える。輪では各メンバーが同じ鍵の制約を持ち込むので、
+/// 重なった制約の数はメンバーの数に比例する。
 fn distinct_carries<'c>(
     carries: &'c [Carry],
     lin_graph: &Graph<Linearity>,
@@ -1190,54 +1423,26 @@ fn distinct_carries<'c>(
     chosen.into_iter().map(|index| &carries[index]).collect()
 }
 
-/// `bound`の下にある残す成分の自分の変数と、下にある定数のうち`top`(値の側なら`Lin`、rowの側なら`Multi`)。ほかの
-/// 定数は持ち越しの制約を破らないので残さない。`kept_inert`は下向きの`Graph::kept_inert`である。
-fn lowers<T: Level>(
-    graph: &Graph<T>,
-    member: usize,
-    kept: &FxHashMap<usize, Vec<usize>>,
-    kept_inert: &[usize],
-    bound: Bound<T>,
-    top: T,
-) -> Vec<Bound<T>> {
-    let (vars, constant): (Vec<usize>, Option<T>) = match bound {
-        Bound::Const(c) => (Vec::new(), Some(c)),
-        Bound::Var(v) => {
-            let component = graph.component[v.index()];
-            match kept.get(&component) {
-                // 残す成分の変数の下限は、その変数の残す制約が受け持つ
-                Some(members) => (members.clone(), None),
-                None => {
-                    let (found, constant) = graph.reach(member, component, kept, kept_inert, false);
-                    let vars = found.iter().flat_map(|c| kept[c].iter().copied()).collect();
-                    (vars, constant)
-                }
-            }
-        }
+/// 由来の位置の比べ方。ファイル、範囲の始まり、終わりの順に比べ、報告する由来のないものは後に置く。
+fn origin_order(a: &Provenance, b: &Provenance) -> std::cmp::Ordering {
+    let key = |origin: &KindOrigin| {
+        (
+            origin.span.file,
+            origin.span.range.start(),
+            origin.span.range.end(),
+        )
     };
-    let mut out: Vec<Bound<T>> = vars.into_iter().map(var).collect();
-    if constant == Some(top) {
-        out.push(Bound::Const(top));
+    match (a.origin(), b.origin()) {
+        (Some(a), Some(b)) => key(a).cmp(&key(b)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
     }
-    out
 }
 
-/// 由来の位置の比べ方。ファイル、範囲の始まり、終わりの順に比べ、報告する由来のないものは後に置く。
+/// `a`の由来が`b`より前か。
 fn earlier(a: &Provenance, b: &Provenance) -> bool {
-    match (a.origin(), b.origin()) {
-        (Some(a), Some(b)) => {
-            let key = |origin: &KindOrigin| {
-                (
-                    origin.span.file,
-                    origin.span.range.start(),
-                    origin.span.range.end(),
-                )
-            };
-            key(a) < key(b)
-        }
-        (Some(_), None) => true,
-        (None, _) => false,
-    }
+    origin_order(a, b) == std::cmp::Ordering::Less
 }
 
 /// 正規形の並びの鍵。変数を番号の順に、定数より前に置く。
@@ -1871,6 +2076,144 @@ mod tests {
         }
         check::<Linearity>(0);
         check::<Multiplicity>(1);
+    }
+
+    /// 制約をそのままたどって、`x`の下にある変数と、下に`top`があるかを求める。成分も刈り込みも使わない。
+    fn naive_below<T: Level>(bounds: &Bounds<T>, x: Bound<T>, top: T) -> (Vec<bool>, bool) {
+        let mut seen = vec![false; bounds.vars];
+        let Bound::Var(v) = x else {
+            return (seen, x == Bound::Const(top));
+        };
+        let mut top_below = false;
+        seen[v.index()] = true;
+        let mut work = vec![v.index()];
+        while let Some(u) = work.pop() {
+            for &(lower, upper) in &bounds.constraints {
+                if upper != Bound::Var(KindVar::from_index(u)) {
+                    continue;
+                }
+                match lower {
+                    Bound::Var(l) if !seen[l.index()] => {
+                        seen[l.index()] = true;
+                        work.push(l.index());
+                    }
+                    Bound::Var(_) => {}
+                    Bound::Const(c) => top_below |= c == top,
+                }
+            }
+        }
+        (seen, top_below)
+    }
+
+    /// 規則をそのまま書いた、宣言の残す持ち越しの制約(docs/spec/types.mdの「推論」)。持ち越しごとに両辺の下の自分の
+    /// 変数と束の最大の定数を集め、両辺が定数の組を除き、組ごとに由来が最も早く、同じなら先の持ち越しを残す。
+    fn naive_carries(
+        carries: &[Carry],
+        lin: &Bounds<Linearity>,
+        mult: &Bounds<Multiplicity>,
+        lin_own: &[KindVar],
+        mult_own: &[KindVar],
+    ) -> Vec<Carry> {
+        fn sides<T: Level>(bounds: &Bounds<T>, x: Bound<T>, own: &[KindVar]) -> Vec<Bound<T>> {
+            let (seen, top) = naive_below(bounds, x, T::TOP);
+            let mut out: Vec<Bound<T>> = (0..own.len())
+                .filter(|&shape| seen[own[shape].index()])
+                .map(var)
+                .collect();
+            if top {
+                out.push(Bound::Const(T::TOP));
+            }
+            out
+        }
+        type Pair = (Bound<Linearity>, Bound<Multiplicity>);
+        let mut best: Vec<(Pair, usize)> = Vec::new();
+        for (index, carry) in carries.iter().enumerate() {
+            for &l in &sides(lin, carry.lin, lin_own) {
+                for &m in &sides(mult, carry.mult, mult_own) {
+                    if matches!((l, m), (Bound::Const(_), Bound::Const(_))) {
+                        continue;
+                    }
+                    match best.iter_mut().find(|(pair, _)| *pair == (l, m)) {
+                        Some(entry) => {
+                            if earlier(&carry.origin, &carries[entry.1].origin) {
+                                entry.1 = index;
+                            }
+                        }
+                        None => best.push(((l, m), index)),
+                    }
+                }
+            }
+        }
+        let mut out: Vec<Carry> = best
+            .into_iter()
+            .map(|((lin, mult), index)| Carry {
+                lin,
+                mult,
+                origin: carries[index].origin.clone(),
+            })
+            .collect();
+        out.sort_by_key(|carry| (bound_key(carry.lin), bound_key(carry.mult)));
+        out
+    }
+
+    /// 乱数のグラフと持ち越しの上で、`CarryPairs`が規則をそのまま書いたものと同じ組と由来を出す。まとめた持ち越しでも、
+    /// まとめない持ち越しでも確かめる。持ち越しは定数の辺、由来のないもの、位置の等しい由来を混ぜる。
+    #[test]
+    fn carry_pairs_agree_with_a_naive_walk_on_random_graphs() {
+        for seed in 0..3_000u64 {
+            let (lin, lin_own) = random_graph::<Linearity>(seed * 3 + 7);
+            let (mult, mult_own) = random_graph::<Multiplicity>(seed * 5 + 11);
+            // 両方の束で宣言の数をそろえる
+            let members = lin_own.len();
+            let mult_own: Vec<Vec<KindVar>> = (0..members)
+                .map(|i| mult_own[i % mult_own.len()].clone())
+                .collect();
+            let mut rng = Seeded(seed ^ 0xdead_beef);
+            let carries: Vec<Carry> = (0..rng.below(12))
+                .map(|_| {
+                    let lin = match rng.below(8) {
+                        0 => Bound::Const(Linearity::Lin),
+                        1 => Bound::Const(Linearity::Unr),
+                        _ => Bound::Var(KindVar::from_index(rng.below(lin.vars))),
+                    };
+                    let mult = match rng.below(8) {
+                        0 => Bound::Const(Multiplicity::Multi),
+                        1 => Bound::Const(Multiplicity::Once),
+                        _ => Bound::Var(KindVar::from_index(rng.below(mult.vars))),
+                    };
+                    let start = rng.below(5) as u32;
+                    let origin = if rng.below(6) == 0 {
+                        Provenance::Declaration
+                    } else {
+                        Provenance::at(KindOrigin {
+                            span: at(start, start + 1),
+                            reason: KindReason::Passed(format!("v{}", rng.below(100))),
+                        })
+                    };
+                    Carry { lin, mult, origin }
+                })
+                .collect();
+            let lin_graph = Graph::new(&lin, lin_own.clone());
+            let mult_graph = Graph::new(&mult, mult_own.clone());
+            let all: Vec<&Carry> = carries.iter().collect();
+            let distinct = distinct_carries(&carries, &lin_graph, &mult_graph);
+            let mut merged = CarryPairs::new(&distinct, &lin_graph, &mult_graph);
+            let mut unmerged = CarryPairs::new(&all, &lin_graph, &mult_graph);
+            for member in 0..members {
+                let want =
+                    naive_carries(&carries, &lin, &mult, &lin_own[member], &mult_own[member]);
+                assert_eq!(
+                    merged.of(&lin_graph, &mult_graph, member),
+                    want,
+                    "merged: seed {seed}, member {member}"
+                );
+                assert_eq!(
+                    unmerged.of(&lin_graph, &mult_graph, member),
+                    want,
+                    "unmerged: seed {seed}, member {member}"
+                );
+            }
+        }
     }
 
     /// 64個の宣言の環状の相互再帰。どの宣言の`μ`も1つの成分に入り、そこからjoinの変数`κ`を通って各宣言の`m`へ辺が

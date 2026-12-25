@@ -68,8 +68,8 @@ pub(crate) struct KindProblem {
     pub own: OwnVars,
 }
 
-/// 多相化した後に残す制約 (段2の出力)。変数は `Shape` の Kind 変数の番号である。並びは正規形にする
-/// (`solve::residual` と `solve::carry_residual`)。
+/// 多相化した後に残す制約(段2の出力)。変数は`Shape`のKind変数の番号である。並びは正規形にする
+/// (`solve::residual`と`solve::CarryPairs::of`)。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct KindScheme {
     pub lin: Vec<(Bound<Linearity>, Bound<Linearity>)>,

@@ -327,6 +327,10 @@ flat_forms! {
     // ほかの場合と並ぶとCIのrunnerの16 GBを超えるためである
     ring => Case { small: 512, guard_size: 65_536, row: Some("cat_ring"), ..Case::flat(flat::ring) },
     q_members => Case { small: 512, guard_size: 65_536, row: Some("cat_q_members"), ..Case::flat(flat::q_members) },
+    // 守りの大きさを下げるのは、`ring_carry`は65,536で`eml run --load-only`だけでRSSがreleaseで3.5 GBになり、
+    // `ring_carry_diag`は131,072で1つの場合が3.4 GBになって、`depth-guard`の場合ごとの3.1 GBを超えるためである
+    ring_carry => Case { small: 256, guard_size: 32_768, row: Some("cat_ring_carry"), ..Case::flat(flat::ring_carry) },
+    ring_carry_diag => Case { small: 1_024, guard_size: 65_536, row: Some("cat_ring_carry_diag"), ..Case::flat(flat::ring_carry_diag) },
     effect_params => Case { row: Some("cat_effect_params"), ..Case::flat(flat::effect_params) },
     type_args => Case::flat(flat::type_args),
     ctor_fields => Case { row: Some("cat_ctor_fields"), ..Case::flat(flat::ctor_fields) },

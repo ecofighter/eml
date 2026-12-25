@@ -1791,6 +1791,49 @@ pub fn ring(n: usize) -> Source {
     program(text)
 }
 
+/// `ring`の各関数が、部分適用した次の関数をコールバック`k`の呼び出しをまたいで持つ形。部分適用の型の下に`a`と`k`の
+/// 型があるので、どのメンバーのスキームにも3つの持ち越しの組が残る(docs/spec/types.mdの「推論」)。
+pub fn ring_carry(n: usize) -> Source {
+    let mut text = String::new();
+    for i in 0..n {
+        let next = (i + 1) % n;
+        writeln!(
+            text,
+            "f{i} : a -> (Int -> <e> Unit) -> Int -> <Panic | e> Int\nf{i} x k n =\n  if n < 1 then 0\n  else\n    let g = f{next} x k\n    let _ = k n\n    g (n - 1) + g (n - 2)\n"
+        )
+        .unwrap();
+    }
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// 型が`b`の`n + 1`個の値を入れ子のタプルの鎖`y{i}`に積み、その最後を捕まえる`n`個のラムダが、それぞれ違うrow変数の
+/// 呼び出しをまたいで鎖を持つ。持ち越しの値の側はどれも同じ鎖の下にあり、rowの側だけが違う。
+pub fn ring_carry_diag(n: usize) -> Source {
+    let rows = joined(n, ", ", |i| format!("(Unit -> <e{}> Unit)", i + 1));
+    let gs = joined(n, ", ", |i| format!("g{}", i + 1));
+    let mut text = format!(
+        "keep : a -> Int\nkeep x = keep x\n\nf : (Unit -> b) -> ({rows}) -> Int\nf mkb gs =\n  let ({gs}) = gs\n"
+    );
+    for i in 0..=n {
+        writeln!(text, "  let w{i} = mkb ()").unwrap();
+    }
+    text.push_str("  let y0 = w0\n");
+    for i in 1..=n {
+        writeln!(text, "  let y{i} = (y{}, w{i})", i - 1).unwrap();
+    }
+    for i in 1..=n {
+        writeln!(
+            text,
+            "  let h{i} = fn u ->\n    g{i} ()\n    y{n}\n  let r{i} = keep h{i}"
+        )
+        .unwrap();
+    }
+    text.push_str("  0\n\n");
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
 /// `n`段の閉包を包む関数の鎖`q{i}`と、その最後を呼ぶ`n`個の関数の輪。`q0`が輪の`f0`を呼ぶので、鎖も輪と同じSCCに
 /// 入り、SCCのメンバーは`2n + 1`個になる。
 pub fn q_members(n: usize) -> Source {

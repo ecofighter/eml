@@ -5,6 +5,7 @@ use std::fmt::Write;
 
 use eml_diagnostics::SourceFiles;
 use eml_hir::{ModuleId, NamesView, Program, ValueItem};
+use rustc_hash::FxHashSet;
 
 use crate::kind::Bound;
 use crate::kind::problem::KindScheme;
@@ -201,12 +202,14 @@ fn kind_constraints(
             })
         })
         .collect();
+    // 持ち越しの組はk個の値とm個のrowでk × m個になりうるので、出したものを列でなく集合で覚える
+    let mut shown: FxHashSet<KindConstraint> = FxHashSet::default();
     for carry in &scheme.carries {
         let (Some(value), Some(row)) = (term(carry.lin), row_term(carry.mult)) else {
             continue;
         };
         let constraint = KindConstraint::Carry { value, row };
-        if !constraints.contains(&constraint) {
+        if shown.insert(constraint.clone()) {
             constraints.push(constraint);
         }
     }

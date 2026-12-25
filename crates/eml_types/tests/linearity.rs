@@ -723,6 +723,65 @@ fn a_scheme_keeps_the_carry_over_across_a_multi_operation() {
     assert_eq!(kinds(rest, "keep_choose"), "  kinds: carry(a, Multi)");
 }
 
+/// 部分適用した自分をrowの呼び出しをまたいで持つ関数。`g`の型の下にある`a`と`k`の型にも持ち越しが残る。3つの関数の輪に
+/// 置いたときと同じ組である(docs/spec/types.mdの「推論」)。
+#[test]
+fn a_self_recursive_function_keeps_every_carry_below_the_kept_value() {
+    let text = "f0 : a -> (Int -> <e> Unit) -> Int -> <Panic | e> Int\nf0 x k n =\n  if n < 1 then 0\n  else\n    let g = f0 x k\n    let _ = k n\n    g (n - 1) + g (n - 2)\n";
+    insta::assert_snapshot!(crate::common::kinds(text, "f0"), @"  kinds: a <= Unr, (Int -> <e> Unit) <= Unr, (Int -> <Panic | e> Int) <= Unr, carry(a, <e>), carry((Int -> <e> Unit), <e>), carry((Int -> <Panic | e> Int), <e>)");
+}
+
+/// 部分適用した次の関数を`k`の呼び出しをまたいで持つ、3つの関数の輪。`f2`の`f0`への参照で、どのメンバーの持ち越しも
+/// 輪のすべてのメンバーの組の上にある。
+const RING: &str = "f0 : a -> (Int -> <e> Unit) -> Int -> <Panic | e> a\nf0 x k n =\n  let g = f1 x k\n  let _ = k n\n  g n\n\nf1 : a -> (Int -> <e> Unit) -> Int -> <Panic | e> a\nf1 x k n =\n  let g = f2 x k\n  let _ = k n\n  g n\n\nf2 : a -> (Int -> <e> Unit) -> Int -> <Panic | e> a\nf2 x k n =\n  let g = f0 x k\n  let _ = k n\n  g n\n\nchooser : Int -> <Choice> Unit\nchooser n =\n  let b = choose ()\n  ()\n\nused : Unit -> <Choice, IO, Panic> Unit\nused () =\n  let f = FileIn.open \"a.txt\"\n  let g = f1 f chooser 3\n  FileIn.close g";
+
+/// 輪の2つ目のメンバーの組の由来は、輪の中で最も早い持ち越し、`f0`の`k n`である(docs/spec/types.mdの「推論」)。
+#[test]
+fn a_ring_member_carries_the_earliest_carry_of_the_ring() {
+    insta::assert_snapshot!(carried(RING), @"
+    E3006 48:11 `f1` keeps a linear value alive across a call that may resume more than once
+      48:11 `f1` is used here
+      25:11 `g` is kept alive across this call
+      note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+    ");
+}
+
+/// `f1`の呼び出しは、`a`の組と`g`の型の組の両方を破る。2つの組は由来が同じなので、報告は1つである
+/// (docs/implementation/diagnostics.mdのE3006)。
+#[test]
+fn a_caller_of_a_ring_member_is_reported_once() {
+    let checked = check(&format!("{CARRY}{RING}"));
+    let codes: Vec<String> = checked
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code.to_string())
+        .collect();
+    assert_eq!(codes, ["E3006"]);
+}
+
+/// k個の値を持ち、m個の違うrow変数の呼び出しをまたぐ宣言は、スキームにk × m個の持ち越しの組を持つ
+/// (docs/implementation/status.md)。512個ずつで262,144個である。
+#[test]
+fn every_kept_value_pairs_with_every_row_it_is_kept_across() {
+    const N: usize = 512;
+    let names = |prefix: &str| -> Vec<String> { (1..=N).map(|i| format!("{prefix}{i}")).collect() };
+    let rows: Vec<String> = (1..=N).map(|i| format!("(Unit -> <e{i}> Unit)")).collect();
+    let mut text = format!(
+        "keep : a -> Int\nkeep x = keep x\n\nf : ({}) -> ({}) -> Int\nf xs gs =\n  let ({}) = gs\n  let c = fn u -> xs\n",
+        names("a").join(", "),
+        rows.join(", "),
+        names("g").join(", "),
+    );
+    for i in 1..=N {
+        text.push_str(&format!(
+            "  let h{i} = fn u ->\n    g{i} ()\n    c\n  let r{i} = keep h{i}\n"
+        ));
+    }
+    text.push_str("  0\n");
+    let line = crate::common::kinds(&text, "f");
+    assert_eq!(line.matches("carry(").count(), N * N);
+}
+
 #[test]
 fn a_file_kept_by_a_polymorphic_function_across_a_multi_operation() {
     let rest = "kept : Unit -> <Choice, IO> Unit\nkept () =\n  let f = FileIn.open \"a.txt\"\n  let g = keep f chooser\n  FileIn.close g";
