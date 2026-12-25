@@ -166,6 +166,19 @@ pub fn tuple_wide_limit(n: usize) -> Source {
     ))
 }
 
+/// `n`個のコンストラクタを持つdata型。引数のない`n - 1`個の後に、最後のタグを持つ`Z Int Int`を置く。値は再帰を
+/// 通して作る。定数の値だと最適化で配置が残らないためである。
+pub fn constructors_limit(n: usize) -> Source {
+    let mut text = "data T =\n".to_string();
+    for i in 1..n {
+        writeln!(text, "  | C{i}").unwrap();
+    }
+    text.push_str(
+        "  | Z Int Int\n\nmake : Int -> <Panic> T\nmake n = if n > 0 then make (n - 1) else Z 1 2\n\nf : T -> <Panic> Int\nf t = match t with\n  | Z a b -> a + b\n  | _ -> 0\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f (make 3)))\n",
+    );
+    program(text)
+}
+
 /// `n`個の値を捕まえるラムダ。ラムダを関数の値のまま使うので、LIRのその関数は、捕まえた値と自分の引数の`n + 1`個を
 /// 引数に持つ。
 pub fn capture_params(n: usize) -> Source {

@@ -103,7 +103,7 @@
 
 処理系は、次の大きさを超えるプログラムを断る。前側の上限はコンパイルの前に、診断(コードと位置を持ち、終了コード1)かmanifestの誤り(終了コード2)になる。LIRの上限はパスの後に、コードのない1行になり、終了コード1である。型のテキストの上限だけは、プログラムを断らずにテキストを切る。
 
-1. LIRの並び: 関数と操作の引数は8,000(`MAX_PARAMS`)個まで、関数の結果は6(`MAX_RESULTS`)個まで、ブロックの引数、コンストラクタのフィールド、`apply`の引数、`cfn`の引数は32,768(`MAX_LIST`)個までである([LIR](../spec/lir.md)の「verifier」)。数えるのは捕獲、開くパス、evidence passingの後のLIRで、確かめるのは`Trusted::new`である。`run`と`build`は、`--front`の有無によらず、`error: the program exceeds a limit of the LIR: <文>`を書いて終了コード1で終わる。コードも位置もない。REPLは同じ行を書いて入力を断り、セッションは変わらない
+1. LIRの並び: 1つのdata型のコンストラクタは65,536(`MAX_CONSTRUCTORS`)個まで、関数と操作の引数は8,000(`MAX_PARAMS`)個まで、関数の結果は6(`MAX_RESULTS`)個まで、ブロックの引数、コンストラクタのフィールド、`apply`の引数、`cfn`の引数は32,768(`MAX_LIST`)個までである([LIR](../spec/lir.md)の「verifier」)。数えるのは捕獲、開くパス、evidence passingの後のLIRで、確かめるのは`Trusted::new`である。コンストラクタの数はこのLIRに残る配置について数えるので、最適化でどこからも参照されなくなり配置が落ちる型は、超えていても断らない。`run`と`build`は、`--front`の有無によらず、`error: the program exceeds a limit of the LIR: <文>`を書いて終了コード1で終わる。コードも位置もない。REPLは同じ行を書いて入力を断り、セッションは変わらない
 2. エフェクト: 1つのセッションは`Panic`と`IO`を含めて65,535個までである。下ろしの前に確かめる。超えると、`run`は`runtime error: internal error: the program takes the session past 65535 effects …`を書いて終了コード1で終わり、`build`はobjectを書けない誤りになり、REPLは入力を断ってセッションを変えない
 3. 構文解析の入れ子: 256でE0013になる([文法](../spec/grammar.md)の「文法上の補足」)。コードと位置を持つ診断で、終了コード1である
 4. manifestの入れ子: 表の木の深さを上から抑える数えが128(`MANIFEST_DEPTH`)までである。数えは実際の深さより大きいことがあり、要素が32を超える鍵の列と、同時に124を超えて開く括弧は常に断る。数え方は[モジュールと名前解決](../spec/modules.md)の「manifest」にある。超えるとファイルを名指すmanifestの誤りになり、終了コード2で終わる。どのモジュールも読む前である。`toml`は別に、鍵の列とインラインの入れ子をそれぞれ80までに抑える

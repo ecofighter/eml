@@ -5,7 +5,8 @@
 use std::fmt;
 
 use crate::{
-    Call, LirFn, MAX_LIST, MAX_PARAMS, MAX_RESULTS, Program, Rhs, StmtKind, TermKind, VerifyError,
+    Call, LirFn, MAX_CONSTRUCTORS, MAX_LIST, MAX_PARAMS, MAX_RESULTS, Program, Rhs, StmtKind,
+    TermKind, VerifyError,
 };
 
 /// LIRの上限を超えたプログラム。
@@ -45,6 +46,7 @@ pub fn limits(program: &Program) -> Result<(), LimitError> {
     list_lengths(program).map_err(LimitError)
 }
 
+/// 配置のコンストラクタは`MAX_CONSTRUCTORS`以下である。エンジンがタグをヘッダの16ビットの`tag`に書くためである。
 /// 関数と操作の引数は`MAX_PARAMS`以下、関数の結果は`MAX_RESULTS`以下、ブロックの引数、コンストラクタのフィールド、
 /// `apply`の引数、`cfn`の引数は`MAX_LIST`以下である。後の4つは、エンジンがブロックの引数と命令の結果にし、16ビットで
 /// 番号を振るためである。ほかの並び(`jump`と呼び出しの引数と結果、捕獲、`con`、`switch`、`unpack`、`unbox`のフィールド、
@@ -52,6 +54,14 @@ pub fn limits(program: &Program) -> Result<(), LimitError> {
 /// 前に走る(docs/spec/lir.mdの「verifier」)。
 pub(crate) fn list_lengths(program: &Program) -> Result<(), VerifyError> {
     for layout in &program.layouts {
+        let what = || format!("`{}`", layout.name);
+        let len = layout.constructors.len();
+        bounded(what, len, MAX_CONSTRUCTORS, "constructors", "a layout").map_err(|message| {
+            VerifyError {
+                function: layout.name.clone(),
+                message,
+            }
+        })?;
         for (tag, ctor) in layout.constructors.iter().enumerate() {
             let what = || format!("`{}` #{tag}", layout.name);
             bounded(what, ctor.fields.len(), MAX_LIST, "fields", "a constructor").map_err(

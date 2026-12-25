@@ -951,10 +951,13 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
   - 関数の引数は8,000(`MAX_PARAMS`)個まで(`` `g` has 100000 parameters, but a function has at most 8000 ``)
   - 関数の`rets`は6(`MAX_RESULTS`)個まで(`` `g` has 70000 results, but a function has at most 6 ``)
   - ブロックの引数は32,768(`MAX_LIST`)個まで(`b3 has 70000 parameters, but a block has at most 32768`)
+  - 配置のコンストラクタは65,536(`MAX_CONSTRUCTORS`)個まで(`` `T` has 70000 constructors, but a layout has at most 65536 ``。誤りは配置の名前で報告する)
   - 配置のコンストラクタのフィールドは32,768個まで(`` `W` #0 has 70000 fields, but a constructor has at most 32768 ``。誤りは配置の名前で報告する)
   - `apply`の引数は32,768個まで(`an apply has 70000 arguments, but an apply has at most 32768`。`tail apply`では`a tail apply`と書く)
   - エフェクトの操作の引数は8,000個まで(`` `E.op` has 70000 parameters, but an operation has at most 8000 ``。誤りはエフェクトの名前で報告する)
   - `cfn`の引数は32,768個まで(`` `M.f` has 70000 parameters, but a C function has at most 32768 ``)
+
+  `MAX_CONSTRUCTORS`は、物体のヘッダの`tag`が16ビットであることから決まる。この上限があるので、`Trusted`のプログラムのタグはどれも`tag`に収まり、エンジンは実行時に確かめずにヘッダへ書く。引数のないコンストラクタは即値でヘッダを持たないが、規則を1つにするために数に入れる。
 
   `MAX_LIST`はエンジンの番号の幅から決まる。エンジンはブロック、コンストラクタ、`apply`の並びをブロックの引数と命令の結果にし、16ビットで番号を振る。下ろしが自分の引数(文脈の語など)を足すので、上限はその半分にする。`cfn`の引数は呼び出しの引数にしかならないが、同じ上限で抑える。
 

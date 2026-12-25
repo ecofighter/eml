@@ -23,6 +23,12 @@ use crate::abi::clif;
 use crate::mem;
 use crate::origins::Role;
 
+/// ヘッダの`tag`に書く構築子のタグを、実行系のエントリに渡す語の値にする。エントリは`u16`に縮めるので、ここで範囲を
+/// 確かめる。上限は`Trusted::new`が確かめている(docs/spec/lir.mdの「verifier」)。
+pub(super) fn header_tag(tag: u32) -> i64 {
+    i64::from(u16::try_from(tag).expect("a layout has at most 65536 constructors"))
+}
+
 /// 行き先のブロックの先頭で束縛するcaseの欄。`scrutinee`は`switch`の値で、`ctor`はcaseの構築子である。欄を読む
 /// コードは`switch`のものなので、`at`はその`switch`の出どころである (docs/spec/native.mdの「出どころの表」)。
 #[derive(Clone, Copy)]
@@ -87,7 +93,7 @@ impl<M: Module> FnLower<'_, '_, M> {
             .collect();
         let lin = self.function.mark(var) == Mark::Lin;
         let head = [
-            i64::from(ctor.tag),
+            header_tag(ctor.tag),
             i64::from(shape.scanned),
             i64::from(shape.raw),
             i64::from(lin),
@@ -661,5 +667,24 @@ impl<M: Module> FnLower<'_, '_, M> {
     /// 合うcaseのない`switch`の値。内部の誤りを記録し、戻らない(docs/spec/native.mdの「エントリ」)。
     fn no_case(&mut self) {
         self.call_entry("eml_rt_no_case", &[]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::header_tag;
+
+    // 縮める範囲の端を、通常の実行で確かめる。生成したソースから上限に届くテストは大きく、releaseの守りでだけ流れる
+    // (docs/implementation/testing.mdの「深さのコーパス」)
+    #[test]
+    fn the_last_tag_of_a_full_layout_is_narrowed_unchanged() {
+        assert_eq!(header_tag(0), 0);
+        assert_eq!(header_tag(65_535), 65_535);
+    }
+
+    #[test]
+    #[should_panic(expected = "a layout has at most 65536 constructors")]
+    fn a_tag_past_the_limit_is_refused() {
+        header_tag(65_536);
     }
 }

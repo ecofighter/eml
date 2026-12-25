@@ -532,6 +532,26 @@ mod lir_limit {
         capture_params_at => (flat::capture_params, 7_999, Outcome::Trusted),
         #[ignore = "guard size runs in release"]
         capture_params_over => (flat::capture_params, 8_000, Outcome::Limit(Limit::Lir)),
+        // devの1つの場合は1秒を超える
+        #[ignore = "guard size runs in release"]
+        constructors_limit_over => (flat::constructors_limit, 65_537, Outcome::Limit(Limit::Lir)),
+    }
+
+    /// コンストラクタが65,536個のdata型は、ネイティブのコードまで下ろして読み込める。最後のコンストラクタのタグは
+    /// ヘッダの16ビットの最大の値で、下ろしはそれを狭めて書く(docs/spec/lir.mdの「verifier」)。
+    #[test]
+    #[ignore = "guard size runs in release"]
+    fn constructors_limit_at() {
+        let case = Case {
+            via: Via::Load,
+            ..Case::flat(flat::constructors_limit)
+        };
+        run(
+            "depth::lir_limit::constructors_limit_at",
+            &case,
+            65_536,
+            FLAT_STACK,
+        );
     }
 
     /// `apply`の引数が`MAX_PARAMS`より多くても、ネイティブのコードを読み込める。数がちょうどの道の署名はx64の`tail`の

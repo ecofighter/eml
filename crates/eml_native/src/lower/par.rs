@@ -4,6 +4,7 @@ use cranelift_module::Module;
 use eml_extern::Purity;
 use eml_lir::{Atom, BlockId, Ctor, Repr, VarId};
 
+use super::data::header_tag;
 use super::function::FnLower;
 use super::unwind::{After, Point};
 use crate::mem;
@@ -42,7 +43,7 @@ impl<M: Module> FnLower<'_, '_, M> {
         let value = self.apply_one(g, unit);
         self.b.ins().jump(join, &[value.into()]);
         self.b.switch_to_block(join);
-        let tag = self.b.ins().iconst(types::I64, i64::from(pair.tag));
+        let tag = self.b.ins().iconst(types::I64, header_tag(pair.tag));
         let result = self
             .call_entry("eml_rt_join", &[l, r, tag, record])
             .expect("`eml_rt_join` returns the pair");

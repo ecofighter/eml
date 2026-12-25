@@ -5829,3 +5829,31 @@ fn declared_lists_are_bounded() {
         );
     }
 }
+
+/// 配置のコンストラクタは`MAX_CONSTRUCTORS`個まで受け、1つ多ければ断る。引数のないコンストラクタも数える
+/// (docs/spec/lir.mdの「verifier」)。
+#[test]
+fn declared_constructors_are_bounded() {
+    assert_eq!(eml_lir::MAX_CONSTRUCTORS, 65_536);
+    let layout = |n: usize| {
+        let names: Vec<String> = (0..n).map(|i| format!("C{i}")).collect();
+        read(&format!(
+            "layout T {{ {} }}\nentry f\nfn f() -> int {{\n  return 0\n}}\n",
+            names.join(", ")
+        ))
+    };
+    let program = layout(eml_lir::MAX_CONSTRUCTORS);
+    assert_eq!(verify(&program).map_err(|error| error.to_string()), Ok(()));
+    let program = layout(eml_lir::MAX_CONSTRUCTORS + 1);
+    let message = "`T` has 65537 constructors, but a layout has at most 65536".to_string();
+    assert_eq!(
+        eml_lir::limits(&program).map_err(|error| error.to_string()),
+        Err(format!(
+            "the program exceeds a limit of the LIR: {message} in `T`"
+        ))
+    );
+    assert_eq!(
+        verify(&program).map_err(|error| error.to_string()),
+        Err(format!("{message} in `T`"))
+    );
+}

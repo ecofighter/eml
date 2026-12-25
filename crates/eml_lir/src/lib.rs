@@ -1076,6 +1076,10 @@ pub const MAX_STRUCT_DEPTH: usize = 16;
 /// 自分の引数を足すので、その半分にする(docs/spec/lir.mdの「verifier」)。
 pub const MAX_LIST: usize = 32_768;
 
+/// 1つの配置のコンストラクタの数の上限。物体のヘッダの`tag`は16ビットで、この上限があるのでどのタグも収まる
+/// (docs/spec/object-model.mdの「受け入れる制約」)。
+pub const MAX_CONSTRUCTORS: usize = 65_536;
+
 /// 関数と操作の引数の数の上限。x64の`tail`の呼び出し規約は引数を8,196語までしか置けず、下ろしは1つの署名に
 /// 引数のほかの語を高々3つ足す(docs/spec/lir.mdの「verifier」)。
 pub const MAX_PARAMS: usize = 8_000;
