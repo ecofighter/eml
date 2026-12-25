@@ -1094,3 +1094,132 @@ fn the_unwinding_ui_tests_reuse_boxes() {
         assert!(stats.reuses > 0, "{name}: {stats:?}");
     }
 }
+
+/// `TOKEN_LIMIT`より1つ多いtokenを作る文。tokenは`r.1100`から、箱は`p.1001`から番号を振る。ほかの変数の番号とぶつからないように大きくする。
+fn many_tokens() -> (usize, String) {
+    let n = eml_lir::reuse::TOKEN_LIMIT + 1;
+    let defined = (0..n)
+        .map(|i| {
+            format!(
+                "  let p.{p}: obj = con Q #0({i}, {i})\n  unpack p.{p} Q #0(a.{a}: int, b.{b}: int)\n  let r.{r}: token = release p.{p} Q #0(_, _)\n",
+                p = 1001 + i,
+                r = 1100 + i,
+                a = 1400 + i,
+                b = 1500 + i
+            )
+        })
+        .collect();
+    (n, defined)
+}
+
+fn drop_many(n: usize) -> String {
+    (0..n)
+        .map(|i| format!("  drop_token r.{}\n", 1100 + i))
+        .collect()
+}
+
+/// `function`の巻き戻しの地点が手放すtokenの数の最大。
+fn most_tokens_at_a_point(program: &eml_lir::Trusted, function: &str) -> usize {
+    let index = program
+        .functions
+        .iter()
+        .position(|candidate| candidate.name == function)
+        .unwrap_or_else(|| panic!("no function `{function}`"));
+    let unwinds = &program.unwinds()[index];
+    unwinds
+        .points
+        .iter()
+        .map(|point| unwinds.released(point).1.len())
+        .max()
+        .unwrap_or(0)
+}
+
+/// 道のtokenの上限はreuseのパスの方針で、verifierとエンジンの前提ではない。`TOKEN_LIMIT`個より多いtokenが`switch`と
+/// 巻き戻しの地点(`show`の呼び出し)をまたいで生きる手書きのLIRも、verifierを通って流れる
+/// (docs/spec/lir.mdの「組の選び方」)。
+#[test]
+fn more_tokens_than_the_pass_keeps_verify_and_run() {
+    let (n, defined) = many_tokens();
+    let dropped = drop_many(n);
+    let reused: String = (0..n)
+        .map(|i| {
+            format!(
+                "  let q.{q}: obj = con Q #0({i}, k.0) reuse r.{r}\n  decref q.{q}\n",
+                q = 1300 + i,
+                r = 1100 + i
+            )
+        })
+        .collect();
+    let text = format!(
+        "\
+layout Q {{ Q(int, int) }}
+entry entry$main
+{SHOW}fn f(k.0: int) -> unit {{
+{defined}  let u.200: unit = call show(k.0)
+  switch k.0 {{ 0 -> b1, _ -> b2 }}
+b1:
+  let u.201: unit = call show(0)
+{dropped}  return u.201
+b2:
+  let u.202: unit = call show(1)
+{reused}  return u.202
+}}
+fn entry$main() -> unit {{
+  let a.0: unit = call f(0)
+  let b.1: unit = call f(1)
+  return b.1
+}}
+"
+    );
+    assert_eq!(most_tokens_at_a_point(&program(&text), "f"), n);
+    agree(&text);
+    let (out, result) = run_lir_stats(&text);
+    assert_eq!(out, "0\n0\n1\n1\n", "{result:?}");
+    let stats = result.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(stats.reuses, n as u64, "{stats:?}");
+}
+
+/// 同じく、`TOKEN_LIMIT`個より多いtokenを持つ地点で`try_panic`の中の`extern`が失敗し、巻き戻しがtokenをみな手放す。
+/// `try_panic`が捕まえてrunはふつうに終わるので、censusが漏れを確かめる。`try_panic`の形はemlのソースから作り、
+/// 失敗する呼び出しの前後にtokenの文を足す。
+#[test]
+fn more_tokens_than_the_pass_keeps_unwind() {
+    let source = "\
+import std.String
+
+g : Int -> <Panic> Byte
+g n = String.byte_at n \"abc\"
+
+main : Unit -> <IO> Unit
+main () = println (show (try_panic (fn () -> g 5)))
+";
+    let (n, defined) = many_tokens();
+    let written = eml_lir::text::write(&eml_test_support::lir(source));
+    let mut text = String::from("layout Q { Q(int, int) }\n");
+    let mut failing = None;
+    for line in written.lines() {
+        if line.contains("fn ") && line.contains("$handle0") {
+            let name = line.split('"').nth(1).expect("a quoted name");
+            failing = Some(name.to_string());
+        }
+        let fails = line.contains("extern std.String.byte_at(");
+        if fails {
+            text.push_str(&defined);
+        }
+        text.push_str(line);
+        text.push('\n');
+        if fails {
+            text.push_str(&drop_many(n));
+        }
+    }
+    let failing = failing.expect("the handled lambda");
+    assert_eq!(
+        most_tokens_at_a_point(&program(&text), &failing),
+        n,
+        "{text}"
+    );
+    agree(&text);
+    let (out, result) = run_lir(&text);
+    assert!(out.starts_with("Err "), "{out}");
+    result.unwrap_or_else(|error| panic!("{error}"));
+}

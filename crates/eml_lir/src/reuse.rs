@@ -1,10 +1,10 @@
 //! reuse (docs/spec/lir.md の「reuse」、docs/spec/object-model.md の「reuse」)。Perceus が手放す箱を token にし、同じ
 //! 物理的な語の数の `con` がその箱を使う。
 //!
-//! 関数ごとに、ブロックを番号の順に1回たどる。道ごとに、構築子が分かっている変数と、使える token を持つ。token は
-//! `switch` の行き先へだけ流れ、合流するブロックは token なしで始まる。合流するブロックで分かっている構築子は、入る
-//! すべての道で分かっているもの (共通部分) である。たどり終えてから、どの道でも使わなかった元を元の文に戻し、一部の道で
-//! だけ使う token を、使わない行き先のエントリで手放す。
+//! 関数ごとに、ブロックを番号の順に1回たどる。道ごとに、構築子が分かっている変数と、使えるtokenを`TOKEN_LIMIT`個まで
+//! 持つ。tokenは`switch`の行き先へだけ流れ、合流するブロックはtokenなしで始まる。合流するブロックで分かっている
+//! 構築子は、入るすべての道で分かっているもの(共通部分)である。たどり終えてから、どの道でも使わなかった元を元の文に
+//! 戻し、一部の道でだけ使うtokenを、使わない行き先のエントリで手放す。
 //!
 //! Perceus は、保持した持ち主を、借りたフィールドが要る所 (末尾呼び出しなど) で解く。そのため、手放す箱と同じ語の数の
 //! `con` が `release` より前に来ることがある。元の文は、ブロックの中を前へたどり、越えられない最初の文で止まる。
@@ -33,6 +33,10 @@ pub fn may_yield(program: &Program, function: &LirFn, call: &Call) -> bool {
             Call::Par { .. } => false,
         }
 }
+
+/// 1つの道が持つtokenの数の上限。上限があるので、`con`が調べるtokenも、行き先のエントリで手放すtokenもこの数までに
+/// なる。verifierとエンジンはこの上限を前提にしない(docs/spec/lir.mdの「組の選び方」)。
+pub const TOKEN_LIMIT: usize = 16;
 
 /// Perceusの後に、プログラム全体に1回だけかける。関数のコードはその関数のLIRだけで決まる
 /// (docs/spec/lir.mdの「追記」)。
@@ -77,36 +81,77 @@ struct Pairing {
     skip: Vec<bool>,
 }
 
-/// `pair`が候補を調べるための、集合`set`の要素を昇順に並べた写し。`con`のたびに持続する集合をたどると、配列を読むのに
-/// 比べて数倍の手間がかかるので、今の道の集合の写しを持つ。`set`が今の道の集合と違えば作り直す。
-struct Candidates {
-    set: SetId,
-    ids: Vec<usize>,
+/// 道が使えるtokenの番号。昇順が定義の順である。`TOKEN_LIMIT`個までなので、写すのも調べるのも定数の手間で済む。
+#[derive(Clone, Copy)]
+struct Tokens {
+    ids: [u32; TOKEN_LIMIT],
+    len: u8,
 }
 
-/// 道ごとの状態。どちらの集合も関数ごとのアリーナ`Planner::sets`に持つ。`switch`の行き先へ道を渡しても集合は写さず、
+impl Tokens {
+    const EMPTY: Tokens = Tokens {
+        ids: [0; TOKEN_LIMIT],
+        len: 0,
+    };
+
+    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        self.ids[..self.len as usize].iter().map(|&id| id as usize)
+    }
+
+    fn contains(&self, id: usize) -> bool {
+        self.iter().any(|held| held == id)
+    }
+
+    /// 新しいtokenを足す。新しい番号はどの番号よりも大きいので、末尾に足せば昇順のままである。満ちていれば、最も前に
+    /// 定義したtokenを道から除く。除いたtokenは、yieldしうる呼び出しの前と同じく、この道ではもう使えない
+    /// (docs/spec/lir.mdの「組の選び方」)。
+    fn push(&mut self, id: usize) {
+        let id = u32::try_from(id).expect("a function has fewer than 2^32 tokens");
+        debug_assert!(self.iter().all(|held| held < id as usize));
+        if self.len as usize == TOKEN_LIMIT {
+            self.ids.copy_within(1.., 0);
+            self.len -= 1;
+        }
+        self.ids[self.len as usize] = id;
+        self.len += 1;
+    }
+
+    fn remove(&mut self, id: usize) {
+        let len = self.len as usize;
+        if let Some(at) = self.ids[..len].iter().position(|&held| held as usize == id) {
+            self.ids.copy_within(at + 1..len, at);
+            self.len -= 1;
+        }
+    }
+
+    /// `keep`を満たすtokenだけを、順を変えずに残す。
+    fn filter(&self, mut keep: impl FnMut(usize) -> bool) -> Tokens {
+        let mut kept = Tokens::EMPTY;
+        for id in self.iter().filter(|&id| keep(id)) {
+            kept.ids[kept.len as usize] = id as u32;
+            kept.len += 1;
+        }
+        kept
+    }
+}
+
+/// 道ごとの状態。`known`は関数ごとのアリーナ`Planner::sets`に持つ。`switch`の行き先へ道を渡しても集合は写さず、
 /// 合流の共通部分は2つの道の違う所だけをたどる。写しを持つと、値を続けて分解してから分岐を続ける本体で、値の数と
 /// 分岐の数の積の時間がかかる。
 ///
 /// `known`は、この道で構築子が分かっている変数から、その構築子の番号(`Planner::know`)への写像である。変数は1回だけ
-/// 定義され、データは変わらないので、事実は消えない。`tokens`は使えるtokenの番号の集合(`token_key`)で、昇順が
-/// 定義の順である。
+/// 定義され、データは変わらないので、事実は消えない。
 #[derive(Clone, Copy)]
 struct Path {
     known: SetId,
-    tokens: SetId,
+    tokens: Tokens,
 }
 
 impl Path {
     const EMPTY: Path = Path {
         known: SetId::EMPTY,
-        tokens: SetId::EMPTY,
+        tokens: Tokens::EMPTY,
     };
-}
-
-/// tokenの番号を、`LiveSets`の集合の要素にする。
-fn token_key(id: usize) -> VarId {
-    VarId(u32::try_from(id).expect("a function has fewer than 2^32 tokens"))
 }
 
 /// 元の文を上げる先を、文を前へたどらずに求めるための表。文の位置は関数全体の通し番号(1から)にする。フィールドの
@@ -215,11 +260,10 @@ struct Planner<'a> {
     /// `Path::known`の数が指す構築子。
     ctors: CtorNumbers,
     tokens: Vec<Token>,
-    candidates: Candidates,
     /// token を受ける `con` の位置と、その受け方。
     pairings: FxHashMap<Place, Pairing>,
     /// ブロックごとの、エントリで使える token と、そのブロックで `con` が使った token。
-    available: Vec<SetId>,
+    available: Vec<Tokens>,
     used: Vec<Vec<usize>>,
     /// 今のブロックで、まだtokenを受けていない`con`の文の番号を、語の数ごとに持つ。
     unpaired: FxHashMap<u32, BTreeSet<usize>>,
@@ -275,12 +319,8 @@ impl<'a> Planner<'a> {
             sets: LiveSets::default(),
             ctors: CtorNumbers::default(),
             tokens: Vec::new(),
-            candidates: Candidates {
-                set: SetId::EMPTY,
-                ids: Vec::new(),
-            },
             pairings: FxHashMap::default(),
-            available: vec![SetId::EMPTY; blocks],
+            available: vec![Tokens::EMPTY; blocks],
             used: vec![Vec::new(); blocks],
             unpaired: FxHashMap::default(),
             uses: None,
@@ -336,7 +376,7 @@ impl<'a> Planner<'a> {
                                 target,
                                 Path {
                                     known: path.known,
-                                    tokens: SetId::EMPTY,
+                                    tokens: Tokens::EMPTY,
                                 },
                             );
                         }
@@ -385,7 +425,7 @@ impl<'a> Planner<'a> {
             | StmtKind::LetMany { vars: _, call }
                 if may_yield(self.program, self.function, call) =>
             {
-                path.tokens = SetId::EMPTY
+                path.tokens = Tokens::EMPTY
             }
             _ => {}
         }
@@ -415,13 +455,7 @@ impl<'a> Planner<'a> {
             moved_to: None,
         });
         if !self.move_up(at, id, kept) {
-            let tokens = self.sets.insert(path.tokens, token_key(id));
-            // 新しい番号はどの番号よりも大きいので、末尾に足せば昇順のままである
-            if self.candidates.set == path.tokens {
-                self.candidates.set = tokens;
-                self.candidates.ids.push(id);
-            }
-            path.tokens = tokens;
+            path.tokens.push(id);
         }
     }
 
@@ -518,27 +552,21 @@ impl<'a> Planner<'a> {
         let Some(words) = source_words(shape) else {
             return;
         };
-        if self.candidates.set != path.tokens {
-            self.candidates.set = path.tokens;
-            self.candidates.ids.clear();
-            let ids = self.sets.iter(path.tokens).map(|key| key.0 as usize);
-            self.candidates.ids.extend(ids);
-        }
-        let best = self
-            .candidates
-            .ids
+        // 負ける候補の書かない印は作らず、数だけを比べる
+        let best = path
+            .tokens
             .iter()
-            .enumerate()
-            .filter(|&(_, &id)| self.tokens[id].words == words)
-            .map(|(slot, &id)| {
-                let (skips, in_place, skip) = self.fit(&self.tokens[id], var, ctor, args);
-                ((skips, in_place, id), slot, skip)
-            })
-            .max_by_key(|&(key, _, _)| key);
-        if let Some(((_, in_place, token), slot, skip)) = best {
-            path.tokens = self.sets.remove(path.tokens, token_key(token));
-            self.candidates.set = path.tokens;
-            self.candidates.ids.remove(slot);
+            .filter(|&id| self.tokens[id].words == words)
+            .max_by_key(|&id| {
+                let token = &self.tokens[id];
+                let skips = (0..args.len())
+                    .filter(|&index| self.skips_at(token, shape, args, index))
+                    .count();
+                (skips, self.in_place(token, var, ctor), id)
+            });
+        if let Some(token) = best {
+            let (_, in_place, skip) = self.fit(&self.tokens[token], var, ctor, args);
+            path.tokens.remove(token);
             self.used[at.0].push(token);
             let pairing = Pairing {
                 token,
@@ -559,39 +587,40 @@ impl<'a> Planner<'a> {
         ctor: Ctor,
         args: &[Atom],
     ) -> (usize, bool, Vec<bool>) {
-        let skip = self.skips(token, self.shape(ctor), args);
+        let shape = self.shape(ctor);
+        let skip: Vec<bool> = (0..args.len())
+            .map(|index| self.skips_at(token, shape, args, index))
+            .collect();
         let skips = skip.iter().filter(|&&skip| skip).count();
-        let in_place = token.ctor == ctor
+        (skips, self.in_place(token, var, ctor), skip)
+    }
+
+    fn in_place(&self, token: &Token, var: VarId, ctor: Ctor) -> bool {
+        token.ctor == ctor
             && (self.function.mark(token.value) == Mark::Unr
-                || self.function.mark(var) == Mark::Lin);
-        (skips, in_place, skip)
+                || self.function.mark(var) == Mark::Lin)
     }
 
-    /// 書かない引数。token の元の値を分解して束縛した変数で、語の種類と物理的な位置が元と同じものである。箱は中身を
-    /// 消さないので、その位置には同じ語が残っている。
-    fn skips(&self, token: &Token, shape: &Shape, args: &[Atom]) -> Vec<bool> {
+    /// 引数`index`を書かないか。書かないのは、tokenの元の値を分解して束縛した変数で、語の種類と物理的な位置が元と
+    /// 同じものである。箱は中身を消さないので、その位置には同じ語が残っている。
+    fn skips_at(&self, token: &Token, shape: &Shape, args: &[Atom], index: usize) -> bool {
         let from = self.shape(token.ctor);
-        args.iter()
-            .enumerate()
-            .map(|(index, arg)| match *arg {
-                Atom::Var(var) => {
-                    self.origins[var.0 as usize].is_some_and(|(value, ctor, slot)| {
-                        value == token.value
-                            && ctor == token.ctor
-                            && scanned(from, slot) == scanned(shape, index)
-                            && from.positions[slot] == shape.positions[index]
-                    })
-                }
-                Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) | Atom::Fn(_) => false,
-            })
-            .collect()
+        match args[index] {
+            Atom::Var(var) => self.origins[var.0 as usize].is_some_and(|(value, ctor, slot)| {
+                value == token.value
+                    && ctor == token.ctor
+                    && scanned(from, slot) == scanned(shape, index)
+                    && from.positions[slot] == shape.positions[index]
+            }),
+            Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) | Atom::Fn(_) => false,
+        }
     }
 
-    /// 使った token を残し、一部の道で使わない token を、その道で使わないと決まる行き先のエントリで手放す。行き先から
-    /// `switch` の辺だけでたどれるブロックのどこでも使わなければ、そこで決まる。token は合流するブロックへ流れず、
-    /// yield しうる呼び出しと `jump`、`return`、`tail` の前で消えるので、使わない道はどれも、そのような行き先のエントリを
-    /// 通る。
-    fn finish(mut self) -> Plan {
+    /// 使ったtokenを残し、一部の道で使わないtokenを、その道で使わないと決まる行き先のエントリで手放す。行き先から
+    /// `switch`の辺だけでたどれるブロックのどこでも使わなければ、そこで決まる。tokenは合流するブロックへ流れず、
+    /// yieldしうる呼び出しと`jump`、`return`、`tail`の前と、上限で道から除く所で消えるので、使わない道はどれも、
+    /// そのような行き先のエントリを通る。行き先ごとの手間は`TOKEN_LIMIT`の2乗までである。
+    fn finish(self) -> Plan {
         let blocks = self.function.blocks.len();
         let mut kept = vec![false; self.tokens.len()];
         #[expect(
@@ -602,35 +631,40 @@ impl<'a> Planner<'a> {
         for pairing in self.pairings.values() {
             kept[pairing.token] = true;
         }
-        let kept_set = self
-            .sets
-            .from_vars((0..kept.len()).filter(|&id| kept[id]).map(token_key));
         // needed[b]は、bのエントリで使えるtokenのうち、bから`switch`の辺だけでたどれるブロックのどこかで使うもので
-        // ある。行き先の番号は大きいので、後ろからたどれば、行き先の分は求め終わっている
-        let mut needed = vec![SetId::EMPTY; blocks];
+        // ある。行き先の番号は大きいので、後ろからたどれば、行き先の分は求め終わっている。`stamp`はtokenごとに、その
+        // tokenを使うと分かったブロックのうち、最後に調べたものを持つ
+        let mut needed = vec![Tokens::EMPTY; blocks];
+        let mut stamp = vec![usize::MAX; self.tokens.len()];
         for (index, block) in self.function.blocks.iter().enumerate().rev() {
-            let used = self.used[index].iter().map(|&id| token_key(id));
-            let mut here = self.sets.from_vars(used);
+            for &id in &self.used[index] {
+                stamp[id] = index;
+            }
             if let TermKind::Switch { .. } = block.term.kind {
                 for target in block.term.kind.successors() {
-                    here = self.sets.union(here, needed[target.0 as usize]);
+                    for id in needed[target.0 as usize].iter() {
+                        stamp[id] = index;
+                    }
                 }
             }
-            needed[index] = self.sets.meet(here, self.available[index]);
+            needed[index] = self.available[index].filter(|id| stamp[id] == index);
         }
         // 行き先tで手放すのは、tより下で使わないtokenのうち、`switch`のブロックで定義したか、そのブロックより下の
-        // どこかで使うものである。そうでないtokenは、もっと上の行き先のエントリで手放してある。行き先ごとにtokenを
-        // 並べて調べるとtokenの数と行き先の数の積の時間がかかるので、集合の差で求める
+        // どこかで使うものである。そうでないtokenは、もっと上の行き先のエントリで手放してある
         let mut drops: Vec<Vec<usize>> = vec![Vec::new(); blocks];
         for (index, block) in self.function.blocks.iter().enumerate() {
             if let TermKind::Switch { .. } = block.term.kind {
-                let dropped_above = self.sets.difference(self.available[index], needed[index]);
+                let needed_here = needed[index];
+                let dropped_above = self.available[index].filter(|id| !needed_here.contains(id));
                 for target in block.term.kind.successors() {
                     let target = target.0 as usize;
-                    let set = self.sets.meet(self.available[target], kept_set);
-                    let set = self.sets.difference(set, needed[target]);
-                    let set = self.sets.difference(set, dropped_above);
-                    drops[target] = self.sets.iter(set).map(|key| key.0 as usize).collect();
+                    let needed_there = needed[target];
+                    drops[target] = self.available[target]
+                        .iter()
+                        .filter(|&id| {
+                            kept[id] && !needed_there.contains(id) && !dropped_above.contains(id)
+                        })
+                        .collect();
                 }
             }
         }

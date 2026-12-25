@@ -779,3 +779,169 @@ internal uniform from 0 fn bump(t.0: Tok{int, float}) -> Tok{int, float} {
     }
     "#);
 }
+
+/// 2つの生の語を持つ配置。分かっている構築子の値の`decref`がtokenの元になる。
+const Q: &str = "layout Q { Q(int, int) }\n";
+
+/// 引数`x.{i}`(`i`は`range`)を分解して手放す文。欄0の変数は`m.{1000 + i}`で、`con Q #0(m.{1000 + i}, ..)`は
+/// `x.{i}`のtokenを使うときだけ欄0を書かない。
+fn released(range: std::ops::Range<usize>) -> String {
+    range
+        .map(|i| {
+            format!(
+                "  unpack x.{i} Q #0(m.{m}: int, n.{n}: int)\n  decref x.{i}\n",
+                m = 1000 + i,
+                n = 2000 + i
+            )
+        })
+        .collect()
+}
+
+/// 引数`x.{i}: obj`の並び。読み戻すと変数は定義の順に番号を振り直すので、`params`の後の変数の番号はずれる。
+fn params(range: std::ops::Range<usize>) -> String {
+    range.map(|i| format!(", x.{i}: obj")).collect()
+}
+
+fn decrefs(range: std::ops::Range<usize>) -> String {
+    range.map(|i| format!("  decref x.{i}\n")).collect()
+}
+
+/// `needle`を含む行の数。
+fn lines_with(text: &str, needle: &str) -> usize {
+    text.lines().filter(|line| line.contains(needle)).count()
+}
+
+/// `needle`を含む最初の行。
+fn line_with<'a>(text: &'a str, needle: &str) -> &'a str {
+    let line = text.lines().find(|line| line.contains(needle));
+    line.unwrap_or_else(|| panic!("no line with {needle:?}\n{text}"))
+}
+
+#[test]
+fn a_source_beyond_the_limit_pushes_out_the_first_token() {
+    // 道は`TOKEN_LIMIT`個のtokenまでしか持たないので、最初のtokenが道を出る。自分のブロックで出たので元の文のまま
+    // 残り、`con`は最も後のtokenを使う。最初のtokenなら欄0を書かずに済んだ(docs/spec/lir.mdの「組の選び方」)
+    let n = reuse::TOKEN_LIMIT + 1;
+    let text = format!(
+        "{Q}entry f
+fn f(c.9999: int{params}) -> obj {{
+{released}  let d.3000: obj = con Q #0(m.1000, c.9999)
+  return d.3000
+}}
+",
+        params = params(0..n),
+        released = released(0..n),
+    );
+    let shown = reuse_text(&text);
+    assert_eq!(lines_with(&shown, ": token = release"), 1, "{shown}");
+    assert!(shown.contains("\n  decref x.1\n"), "{shown}");
+    let last = line_with(&shown, ": token = release");
+    assert!(last.contains(&format!("release x.{n} ")), "{shown}");
+    let con = line_with(&shown, "= con Q");
+    assert!(con.contains(" reuse r.") && !con.contains("=m"), "{shown}");
+}
+
+/// `x.0`のtokenを`switch`の前で作り、`b1`より下で`TOKEN_LIMIT`個の元が`x.0`のtokenを道から押し出す。`b2`は
+/// `x.0`のtokenで欄0を書かずに済む。`evicting`は押し出すブロックの本体で、`b1`か、`b1`の下の`switch`の行き先に置く。
+fn evicted_in_one_arm(nested: bool) -> String {
+    let k = reuse::TOKEN_LIMIT;
+    let evicting = format!(
+        "{released}  let d.3000: obj = con Q #0(m.1000, 1)\n  return d.3000\n",
+        released = released(1..k + 1)
+    );
+    let b1 = if nested {
+        format!(
+            "  switch e.9998 core.Prelude.Bool {{ #0 -> b3, #1 -> b4 }}
+b2:
+  let d.3001: obj = con Q #0(m.1000, 2)
+{decrefs}  return d.3001
+b3:
+{evicting}b4:
+{rest}  return x.1
+",
+            decrefs = decrefs(1..k + 1),
+            rest = decrefs(2..k + 1)
+        )
+    } else {
+        format!(
+            "{evicting}b2:
+  let d.3001: obj = con Q #0(m.1000, 2)
+{decrefs}  return d.3001
+",
+            decrefs = decrefs(1..k + 1)
+        )
+    };
+    format!(
+        "{BOOL}{Q}entry f
+fn f(c.9999: enum, e.9998: enum{params}) -> obj {{
+{released}  switch c.9999 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+b1:
+{b1}}}
+",
+        params = params(0..k + 1),
+        released = released(0..1),
+    )
+}
+
+#[test]
+fn a_token_pushed_out_in_one_arm_is_dropped_there_and_reused_in_its_sibling() {
+    let shown = reuse_text(&evicted_in_one_arm(false));
+    let f = function(&shown, "f");
+    assert_eq!(lines_with(&f, "drop_token"), 1, "{f}");
+    let (b1, b2) = f.split_once("\nb2:").expect("b2");
+    assert!(b1.contains("b1:\n  drop_token r."), "{f}");
+    assert!(line_with(b2, "= con Q").contains("(=m."), "{f}");
+    assert!(!line_with(b1, "= con Q").contains("=m."), "{f}");
+}
+
+#[test]
+fn a_token_pushed_out_below_a_nested_switch_is_dropped_once_at_the_outer_entry() {
+    // b1より下のどこでも使わないので、b1のエントリで1回だけ手放す。b3とb4は手放さない
+    let shown = reuse_text(&evicted_in_one_arm(true));
+    let f = function(&shown, "f");
+    assert_eq!(lines_with(&f, "drop_token"), 1, "{f}");
+    assert!(f.contains("b1:\n  drop_token r."), "{f}");
+    let (_, b2) = f.split_once("\nb2:").expect("b2");
+    assert!(line_with(b2, "= con Q").contains("(=m."), "{f}");
+}
+
+#[test]
+fn only_the_latest_tokens_cross_a_wide_switch() {
+    // n個の元の後のn + 1腕の`switch`で、腕kはk番目のtokenで欄0を書かずに済む。上限がなければ、どの腕もほかの腕の
+    // tokenをみな手放し、`drop_token`はnの2乗になる。行き先へ渡るのは最後の`TOKEN_LIMIT`個のtokenだけで、ほかの
+    // 腕は渡ったtokenのどれかを、欄0を書いて使う
+    let n = 64;
+    let arms: String = (0..n).map(|k| format!("{k} -> b{}, ", k + 1)).collect();
+    let bodies: String = (0..n)
+        .map(|k| {
+            format!(
+                "b{b}:\n  let d.{d}: obj = con Q #0(m.{m}, 1)\n  return d.{d}\n",
+                b = k + 1,
+                d = 3000 + k,
+                m = 1000 + k
+            )
+        })
+        .collect();
+    let text = format!(
+        "{Q}entry f
+fn f(c.9999: int{params}) -> obj {{
+{released}  switch c.9999 {{ {arms}_ -> b{default} }}
+{bodies}b{default}:
+  let s.9000: obj = extern \"core.Prelude.Show Int.show\"(c.9999)
+  return s.9000
+}}
+",
+        params = params(0..n),
+        released = released(0..n),
+        default = n + 1,
+    );
+    let shown = reuse_text(&text);
+    assert_eq!(lines_with(&shown, " reuse r."), n, "{shown}");
+    let drops = lines_with(&shown, "drop_token");
+    assert!(
+        drops <= reuse::TOKEN_LIMIT * (n + 1),
+        "{drops} drops\n{shown}"
+    );
+    let skips = lines_with(&shown, "(=m.");
+    assert_eq!(skips, reuse::TOKEN_LIMIT, "{shown}");
+}

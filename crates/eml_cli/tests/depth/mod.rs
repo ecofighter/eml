@@ -314,6 +314,9 @@ flat_forms! {
     guarded_lets => Case { small: 1_024, guard_size: 16_384, ..Case::flat(flat::guarded_lets) },
     unpack_lets => Case { small: 512, row: Some("cat_unpack_lets"), ..Case::flat(flat::unpack_lets) },
     early_con => Case { small: 512, row: Some("cat_early_con"), ..Case::flat(flat::early_con) },
+    // 守りの大きさを下げるのは、使用回数のパスが、腕ごとに違う外の局所変数を読む`match`で腕の数の2乗の時間がかかる
+    // ためである(`guarded_lets`と同じ)
+    released_arms => Case { small: 512, guard_size: 16_384, row: Some("cat_released_arms"), ..Case::flat(flat::released_arms) },
     lent_lets => Case { small: 512, row: Some("cat_lent_lets"), ..Case::flat(flat::lent_lets) },
     two_chains_if => Case { small: 1_024, row: Some("cat_two_chains_if"), ..Case::flat(flat::two_chains_if) },
     two_chains_if_err => Case { small: 1_024, expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::two_chains_if_err) },

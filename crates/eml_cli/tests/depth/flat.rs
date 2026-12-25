@@ -699,6 +699,30 @@ pub fn early_con(n: usize) -> Source {
     program(text)
 }
 
+/// `n`個の値を`let`のパターンで分解してから`n`腕の`match`を置き、腕kはk番目の値の文字列で`P`を作る。分解した箱は
+/// どれもtokenになり、腕kのk番目のtokenは書かない欄を持つ。文字列は`match`の後も生きる。
+pub fn released_arms(n: usize) -> Source {
+    let mut text = String::from(
+        "data P =\n  | P String U\n\ndata U =\n  | S P\n  | N\n\n\
+         mk : Int -> <Panic> P\nmk n = if n == 0 then P \"a\" N else P \"b\" (S (mk (n - 1)))\n\n\
+         num : Int -> <Panic> Int\nnum n = if n == 0 then 0 else num (n - 1)\n\n\
+         keep : P -> <Panic> Int\nkeep p = match p with\n  | P _ N -> 1\n  | P _ (S q) -> keep q\n\n\
+         main : Unit -> <IO, Panic> Unit\nmain () =\n",
+    );
+    for i in 0..n {
+        writeln!(text, "  let (P s{i} _) = mk {}", i % 3).unwrap();
+    }
+    text.push_str("  let r =\n    match num 3 with\n");
+    for k in 0..n {
+        writeln!(text, "      | {k} -> keep (P s{k} N)").unwrap();
+    }
+    text.push_str("      | _ -> 0\n  println (show r)\n");
+    for i in 0..n {
+        writeln!(text, "  println s{i}").unwrap();
+    }
+    program(text)
+}
+
 /// `n`個の文字列を`let`で作り、`n`個の`if`で順に1つずつ呼び出しに貸す。`same`は本当の呼び出しなので、どの`if`も
 /// 巻き戻しの地点を持つ。地点kは後の値と、そこまでに合わせた`h`を持つので、隣の地点の集合はどちらも他方を含まない。
 pub fn lent_lets(n: usize) -> Source {
