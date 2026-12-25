@@ -1,10 +1,8 @@
 //! 段2: SCC ごとに Kind の問題をまとめて解き、違反を集め、各宣言のスキームに残す制約を求める
 //! (docs/spec/types.md の「推論」)。推論の表は使わず、番号の上の束だけを扱う。
 
-use std::cell::RefCell;
-
 use eml_hir::ValueItem;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use super::problem::{Bounds, KindProblem, KindScheme, OwnVars};
 use super::{Bound, CarriedInner, Carry, KindOrigin, KindReason, KindVar, Level, Provenance, Span};
@@ -25,6 +23,8 @@ pub(crate) struct Solution {
 pub(crate) struct LinSolution {
     /// 合わせた制約のグラフ。成分と下向きの辺を、書き出す変数の要約に使う。
     pub(super) graph: Graph<Linearity>,
+    /// `graph`の下の隣を、何もない成分とほかに分けたもの。
+    pub(super) split: Split,
     /// 最小解。合わせた番号で引く。
     pub(super) values: Vec<Linearity>,
     /// メンバーごとの、表の Kind 変数の番号から合わせた番号へのずれ。
@@ -66,10 +66,12 @@ pub(crate) fn solve_scc(
         .collect();
     let distinct = distinct_carries(&merged.carries, &lin_graph, &mult_graph);
     let mut carries = CarryPairs::new(&distinct, &lin_graph, &mult_graph);
+    let (mut lin_residuals, mut mult_residuals) =
+        (Residuals::new(&lin_graph), Residuals::new(&mult_graph));
     let schemes = (0..merged.own.len())
         .map(|member| KindScheme {
-            lin: residual(&lin_graph, member),
-            mult: residual(&mult_graph, member),
+            lin: lin_residuals.of(member),
+            mult: mult_residuals.of(member),
             carries: carries.of(&lin_graph, &mult_graph, member),
             aux_lin: 0,
         })
@@ -78,6 +80,7 @@ pub(crate) fn solve_scc(
         schemes,
         violated,
         lin: LinSolution {
+            split: Split::new(&lin_graph),
             graph: lin_graph,
             values: lin,
             offsets: merged.lin_offsets,
@@ -402,37 +405,10 @@ pub(super) struct Graph<T> {
     lower: Vec<Option<T>>,
     /// SCC の宣言ごとの自分の変数 (`Shape` の番号の順)。
     own: Vec<Vec<KindVar>>,
-    /// 上向き (下限から上限へ) と下向きの辺。
-    #[cfg_attr(
-        not(debug_assertions),
-        allow(
-            dead_code,
-            reason = "`residual`の答えを確かめる古い歩きと、その単体テストだけが読む"
-        )
-    )]
-    upward: Edges,
-    pub downward: Edges,
-    /// `reach` が上向きと下向きにたどるときの近道。
-    #[cfg_attr(
-        not(debug_assertions),
-        allow(
-            dead_code,
-            reason = "`residual`の答えを確かめる古い歩きと、その単体テストだけが読む"
-        )
-    )]
-    upward_shortcut: Shortcut<T>,
-    #[cfg_attr(
-        not(debug_assertions),
-        allow(
-            dead_code,
-            reason = "`residual`の答えを確かめる古い歩きと、その単体テストだけが読む"
-        )
-    )]
-    downward_shortcut: Shortcut<T>,
-    /// `residual`が引く、成分ごとの定数のまとめ。
+    /// 成分ごとの下向き(上限から下限へ)の隣。番号の順に並べ、重複は除いてある。
+    pub downward: Vec<Vec<usize>>,
+    /// `Residuals`が引く、成分ごとの定数のまとめ。
     closure: Closure<T>,
-    /// `residual`がメンバーごとに使い回す印。メンバーごとに作り直すと、メンバーの数と成分の数の積の時間がかかる。
-    marks: RefCell<Marks>,
 }
 
 /// 成分ごとの、その向きにたどって届く定数のまとめ。グラフごとに1回、成分の番号の順に求める。
@@ -499,7 +475,7 @@ fn pick<T: Level>(a: Option<T>, b: Option<T>, up: bool) -> Option<T> {
     }
 }
 
-/// `residual`の1つのメンバーの印。どの印も世代の数えで、数えが今の世代と等しい成分に印がある。メンバーや歩きごとに
+/// `Residuals`の1つのメンバーの印。どの印も世代の数えで、数えが今の世代と等しい成分に印がある。メンバーや歩きごとに
 /// 世代を1つ進めるので、印を消す時間はかからない。
 struct Marks {
     /// `below`と`between`の世代。メンバーごとに進める。
@@ -567,7 +543,7 @@ impl Marks {
         let mut work = starts.clone();
         while let Some(component) = work.pop() {
             // 下の隣は番号の順に並ぶので、`last`を超えた所から先は見ない
-            for &next in &graph.downward.all[component] {
+            for &next in &graph.downward[component] {
                 if next > last {
                     break;
                 }
@@ -594,9 +570,11 @@ impl Marks {
         }
     }
 
-    /// `start`の残す成分から`up`の向きに、残す成分に入らずに歩く。返すものは`Graph::reach`と同じで、出会った残す
-    /// 成分と、通った成分の定数のまとめである。印のある隣だけに入る。印のない隣の先には残す成分がないので、
-    /// その先の定数は`Closure`のまとめから取る。訪ねた成分ごとの量は印のある隣の数と水準の数で済む。
+    /// `start`の残す成分から`up`の向きに、残す成分に入らずに歩く。`up`なら上向き、そうでなければ下向きである。
+    /// 出会った残す成分と、`start`から残す成分に入らずに届く成分(`start`を含む)の定数のうち、上向きなら上限の
+    /// 最小、下向きなら下限の最大を返す。止まった成分の先は、その成分の残す制約が受け持つ。印のある隣だけに入る。
+    /// 印のない隣の先には残す成分がないので、その先の定数は`Closure`のまとめから取る。訪ねた成分ごとの量は印のある
+    /// 隣の数と水準の数で済む。
     fn walk<T: Level>(
         &mut self,
         graph: &Graph<T>,
@@ -652,176 +630,44 @@ impl Marks {
     }
 }
 
-/// `reach`が1つの向きにたどるとき、入らずに済む隣を前もって分けておくための情報。
+/// 下の隣を、`BodyKinds`(`kind/summary.rs`)が入る意味のない隣とほかに分けたもの。線形性のグラフにだけ作る。
 ///
-/// その向きにたどった先 (成分自身を含む) に宣言の変数を含む成分がない成分を「閉じた成分」と呼ぶ。閉じた成分からは
-/// 残す成分に届かないので、`reach`がそこから見つけるのは、届く成分の定数をまとめた値だけである。`Unr`の上限を
-/// 持つ型変数がある関数をSCCの各メンバーが呼ぶと、メンバーの変数の成分から、上限を持つ参照の成分へメンバーの数だけ
-/// 辺が出る。その辺を宣言ごとにたどると2乗の時間になるので、閉じた隣の値は先にまとめておく。
-///
-/// その向きにたどった先に定数がなく、届く宣言の変数がどれも1つの宣言のものである成分を「1つの宣言だけの成分」と
-/// 呼ぶ。1つの宣言だけの成分はほかの宣言の残す制約に何も足さないので、`reach`はその宣言のときだけそこへ入る。たとえば
-/// 循環するSCCでは、全メンバーが共有する成分と1つのメンバーの矢印のKind変数の間に、joinの変数(`Provenance::Join`)が
-/// 入ることがある。そのjoinの変数をメンバーごとにすべてたどると、2乗の時間がかかる。
-#[cfg_attr(
-    not(debug_assertions),
-    allow(
-        dead_code,
-        reason = "`residual`の答えを確かめる古い歩きと、その単体テストだけが読む"
-    )
-)]
-struct Shortcut<T> {
-    /// 成分ごとの、何もない成分でも、閉じた成分でも、1つの宣言だけの成分でもない隣。
-    open: Vec<Vec<usize>>,
-    /// 成分ごとの、1つの宣言だけの成分である隣を、その宣言の番号と組にして宣言の順に並べたもの。
-    private: Vec<Vec<(usize, usize)>>,
-    /// 成分ごとの、閉じた隣から届く成分の定数をまとめた値。上向きなら上限の最小、下向きなら下限の最大である。
-    beyond: Vec<Option<T>>,
-}
-
-/// 成分から1つの向きにたどった先に、どの宣言の変数があるか。
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Owners {
-    Nobody,
-    Only(usize),
-    Many,
-}
-
-impl Owners {
-    fn and(self, other: Owners) -> Owners {
-        match (self, other) {
-            (Owners::Nobody, x) | (x, Owners::Nobody) => x,
-            (Owners::Only(a), Owners::Only(b)) if a == b => self,
-            _ => Owners::Many,
-        }
-    }
-}
-
-impl<T: Level> Shortcut<T> {
-    /// `pick`は2つの定数をまとめる。
-    fn new(
-        edges: &Edges,
-        bounds: &[Option<T>],
-        owners: &[usize],
-        last_owner: &[Option<usize>],
-        descending: bool,
-        pick: impl Fn(T, T) -> T,
-    ) -> Shortcut<T> {
-        let count = edges.all.len();
-        let join = |a: Option<T>, b: Option<T>| match (a, b) {
-            (Some(a), Some(b)) => Some(pick(a, b)),
-            (a, b) => a.or(b),
-        };
-        // 隣の成分を先に決めるため、隣の番号の側から順に見る (`Edges::new` と同じ順)
-        let order: Vec<usize> = if descending {
-            (0..count).rev().collect()
-        } else {
-            (0..count).collect()
-        };
-        let mut owned_by = vec![Owners::Nobody; count];
-        let mut reached = bounds.to_vec();
-        for component in order {
-            let mut acc = match owners[component] {
-                0 => Owners::Nobody,
-                1 => Owners::Only(last_owner[component].expect("one owner")),
-                _ => Owners::Many,
-            };
-            for &next in &edges.all[component] {
-                acc = acc.and(owned_by[next]);
-                reached[component] = join(reached[component], reached[next]);
-            }
-            owned_by[component] = acc;
-        }
-        let closed = |next: usize| owned_by[next] == Owners::Nobody;
-        let private_of = |next: usize| match owned_by[next] {
-            Owners::Only(member) if reached[next].is_none() => Some(member),
-            _ => None,
-        };
-        let open = edges
-            .active
-            .iter()
-            .map(|list| {
-                list.iter()
-                    .copied()
-                    .filter(|&next| !closed(next) && private_of(next).is_none())
-                    .collect()
-            })
-            .collect();
-        let private = edges
-            .active
-            .iter()
-            .map(|list| {
-                let mut out: Vec<(usize, usize)> = list
-                    .iter()
-                    .filter_map(|&next| private_of(next).map(|m| (m, next)))
-                    .collect();
-                out.sort_unstable();
-                out
-            })
-            .collect();
-        let beyond = edges
-            .active
-            .iter()
-            .map(|list| {
-                list.iter()
-                    .filter(|&&next| closed(next))
-                    .fold(None, |acc, &next| join(acc, reached[next]))
-            })
-            .collect();
-        Shortcut {
-            open,
-            private,
-            beyond,
-        }
-    }
-}
-
-/// 1つの向きの辺と、たどるときに入る意味のない隣を見分けるための情報。
-///
-/// その向きにたどった先 (成分自身を含む) に定数がなく、成分自身のほかにどの宣言の変数を含む成分もない成分を
-/// 「何もない成分」と呼ぶ。
-/// 何もない成分は、ある宣言の残す成分でなければ、その宣言の残す制約 (docs/spec/types.md の「推論」) に何も足さない。
-/// 環状の相互再帰では、すべての `μ` を含む成分から、各宣言の内側の矢印の Kind 変数の成分へ辺が出る。そのまま
-/// たどると宣言ごとに宣言の数だけ辺を見ることになるので、何もない成分への辺は、その成分が残す成分のときだけ見る。
-pub(super) struct Edges {
-    /// 成分ごとの隣。番号の順に並べ、重複は除いてある。
-    pub all: Vec<Vec<usize>>,
+/// 下にたどった先に、成分自身のほかにどの宣言の変数を含む成分もない成分を「何もない成分」と呼ぶ。`BodyKinds`の
+/// 歩きは届く宣言の変数だけを集めるので、何もない成分は、ある宣言の止まる成分でなければ、その宣言に何も足さない。
+/// 環状の相互再帰では、すべての`μ`を含む成分から、各宣言の内側の矢印のKind変数の成分へ辺が出る。そのまま
+/// たどると宣言ごとに宣言の数だけ辺を見ることになるので、何もない成分への辺は、その成分が止まる成分のときだけ見る。
+pub(super) struct Split {
     /// 成分ごとの、何もない成分かどうか。
     pub inert: Vec<bool>,
-    /// 成分ごとの、何もない成分ではない隣。
+    /// 成分ごとの、何もない成分ではない下の隣(番号の順)。
     pub active: Vec<Vec<usize>>,
-    /// 成分ごとの、何もない成分で、どこかの宣言の変数を含む隣。誰の変数も含まない何もない成分は、どの宣言にも
-    /// 何も足さないので持たない。
+    /// 成分ごとの、何もない成分で、どこかの宣言の変数を含む下の隣(番号の順)。誰の変数も含まない何もない成分は、
+    /// どの宣言にも何も足さないので持たない。
     pub owned_inert: Vec<Vec<usize>>,
 }
 
-impl Edges {
-    /// `all` は成分ごとの1つの向きの隣 (番号の順)、`bounds` はその向きの定数、`owners` は成分ごとの変数を含む宣言の
-    /// 数である。`descending` は、隣の成分の番号が自分より大きいことを表す。
-    fn new<T>(
-        all: Vec<Vec<usize>>,
-        bounds: &[Option<T>],
-        owners: &[usize],
-        descending: bool,
-    ) -> Edges {
+impl Split {
+    fn new(graph: &Graph<Linearity>) -> Split {
+        let all = &graph.downward;
         let count = all.len();
-        // 隣の成分を先に決めるため、隣の番号の側から順に見る
-        let order: Vec<usize> = if descending {
-            (0..count).rev().collect()
-        } else {
-            (0..count).collect()
-        };
+        // 成分ごとの、変数を含む宣言の数。宣言は番号の順に見るので、直前に数えた宣言と比べれば重複を除ける
+        let mut owners = vec![0; count];
+        let mut counted: Vec<Option<usize>> = vec![None; count];
+        for (member, vars) in graph.own.iter().enumerate() {
+            for var in vars {
+                let c = graph.component[var.index()];
+                if counted[c] != Some(member) {
+                    counted[c] = Some(member);
+                    owners[c] += 1;
+                }
+            }
+        }
         let mut inert = vec![false; count];
-        for component in order {
-            debug_assert!(
-                all[component]
-                    .iter()
-                    .all(|&next| (next > component) == descending)
-            );
-            inert[component] = bounds[component].is_none()
-                && all[component]
-                    .iter()
-                    .all(|&next| inert[next] && owners[next] == 0);
+        // 下の隣は番号が大きい(`Graph::new`)ので、番号の大きい側から見ると隣が先に決まる
+        for component in (0..count).rev() {
+            inert[component] = all[component]
+                .iter()
+                .all(|&next| inert[next] && owners[next] == 0);
         }
         let active = all
             .iter()
@@ -836,8 +682,7 @@ impl Edges {
                     .collect()
             })
             .collect();
-        Edges {
-            all,
+        Split {
             inert,
             active,
             owned_inert,
@@ -885,133 +730,17 @@ impl<T: Level> Graph<T> {
                 _ => {}
             }
         }
-        // 成分ごとの、変数を含む宣言の数
-        let mut owners = vec![0; count];
-        let mut last_owner: Vec<Option<usize>> = vec![None; count];
-        for (member, vars) in own.iter().enumerate() {
-            for var in vars {
-                let c = component[var.index()];
-                if last_owner[c] != Some(member) {
-                    last_owner[c] = Some(member);
-                    owners[c] += 1;
-                }
-            }
-        }
-        // Tarjan は、成分からたどれる成分に番号を振り終えてからその成分に番号を振る。上向きの隣は番号が小さく、
-        // 下向きの隣は番号が大きい
-        let upward = Edges::new(upward, &upper, &owners, false);
-        let downward = Edges::new(downward, &lower, &owners, true);
-        let upward_shortcut =
-            Shortcut::new(&upward, &upper, &owners, &last_owner, false, |a, b| {
-                a.min(b)
-            });
-        let downward_shortcut =
-            Shortcut::new(&downward, &lower, &owners, &last_owner, true, |a, b| {
-                a.max(b)
-            });
-        let closure = Closure::new(&upward.all, &downward.all, &upper, &lower);
+        // Tarjanは、成分からたどれる成分に番号を振り終えてからその成分に番号を振る。上向きの隣は番号が小さく、
+        // 下向きの隣は番号が大きい。上向きの辺はまとめを求めるのにだけ使う
+        let closure = Closure::new(&upward, &downward, &upper, &lower);
         Graph {
             component,
             upper,
             lower,
             own,
-            upward,
             downward,
-            upward_shortcut,
-            downward_shortcut,
             closure,
-            marks: RefCell::new(Marks::new(count)),
         }
-    }
-
-    /// `kept`の成分のうち、`up`の向きで何もない成分(小さい順)。`reach`に渡す。`reach`のたびに求め直すと、残す成分の
-    /// 数と呼び出しの数の積の時間がかかるので、宣言と向きごとに1回だけ求める。
-    #[cfg_attr(
-        not(debug_assertions),
-        allow(
-            dead_code,
-            reason = "`residual`の答えを確かめる古い歩きと、その単体テストだけが読む"
-        )
-    )]
-    fn kept_inert(&self, kept: &FxHashMap<usize, Vec<usize>>, up: bool) -> Vec<usize> {
-        let edges = if up { &self.upward } else { &self.downward };
-        #[expect(clippy::disallowed_methods, reason = "直後に整列する")]
-        let mut inert: Vec<usize> = kept.keys().copied().filter(|&c| edges.inert[c]).collect();
-        inert.sort_unstable();
-        inert
-    }
-
-    /// `start`の成分から辺をたどる。`up`なら上向き、そうでなければ下向きである。`kept`の成分には入らずにそこで止まり、
-    /// 出会った`kept`の成分と、通った成分(`start`を含む)の定数のうち、上向きなら上限の最小、下向きなら下限の最大を
-    /// 返す。止まった成分の先は、その成分の残す制約が受け持つ。`kept_inert`は同じ向きの`Graph::kept_inert`である。
-    #[cfg_attr(
-        not(debug_assertions),
-        allow(
-            dead_code,
-            reason = "`residual`の答えを確かめる古い歩きと、その単体テストだけが読む"
-        )
-    )]
-    fn reach(
-        &self,
-        member: usize,
-        start: usize,
-        kept: &FxHashMap<usize, Vec<usize>>,
-        kept_inert: &[usize],
-        up: bool,
-    ) -> (Vec<usize>, Option<T>) {
-        let (edges, bounds, shortcut) = if up {
-            (&self.upward, &self.upper, &self.upward_shortcut)
-        } else {
-            (&self.downward, &self.lower, &self.downward_shortcut)
-        };
-        let pick = |a: T, b: T| if up { a.min(b) } else { a.max(b) };
-        // 何もない成分のうち残す成分は、入らずに止まる成分として見つける。ほかの何もない成分は、入っても定数も
-        // 残す成分も見つからないので見ない
-        let mut found = Vec::new();
-        let mut constant = bounds[start];
-        let mut seen = FxHashSet::from_iter([start]);
-        let mut work = vec![start];
-        while let Some(component) = work.pop() {
-            // 何もない隣と何もない残す成分の少ないほうから探す。多くの宣言の残す成分に辺が出る成分でも、宣言ごとに
-            // 見る量は自分の変数の数で済む
-            let owned = &edges.owned_inert[component];
-            if owned.len() <= kept_inert.len() {
-                for &next in owned {
-                    if kept.contains_key(&next) && seen.insert(next) {
-                        found.push(next);
-                    }
-                }
-            } else {
-                for &next in kept_inert {
-                    if edges.all[component].binary_search(&next).is_ok() && seen.insert(next) {
-                        found.push(next);
-                    }
-                }
-            }
-            if let Some(c) = shortcut.beyond[component] {
-                constant = Some(constant.map_or(c, |old| pick(old, c)));
-            }
-            let private = &shortcut.private[component];
-            let from = private.partition_point(|&(m, _)| m < member);
-            let to = private.partition_point(|&(m, _)| m <= member);
-            for &next in shortcut.open[component]
-                .iter()
-                .chain(private[from..to].iter().map(|(_, n)| n))
-            {
-                if !seen.insert(next) {
-                    continue;
-                }
-                if kept.contains_key(&next) {
-                    found.push(next);
-                    continue;
-                }
-                if let Some(c) = bounds[next] {
-                    constant = Some(constant.map_or(c, |old| pick(old, c)));
-                }
-                work.push(next);
-            }
-        }
-        (found, constant)
     }
 }
 
@@ -1030,90 +759,69 @@ fn var<T>(index: usize) -> Bound<T> {
     Bound::Var(KindVar::from_index(index))
 }
 
-/// 宣言 `member` の自分の変数 (`Shape` の番号の順) について残す制約 (docs/spec/types.md の「推論」)。自分の変数を含む成分を
-/// 残す成分とし、残さない成分を通り抜けて最初に出会う残す成分までをたどる。同じ成分に入った自分の変数は等しいので、
-/// 等しいことを輪で表し、境界をそのすべてに付ける。結果の変数は `Shape` の番号である。
-///
-/// 歩くのは2つの残す成分の間にある成分だけで、その外の定数はグラフごとのまとめから引く。印を付ける時間は、残す成分の
-/// 下で番号が残す成分の最大以下の成分の数に比例する。歩きは残す成分ごとに、そこから届く印のある成分を訪ねるので、
-/// 多くの残す成分が同じ印のある成分を共有すると、残す成分の数と印のある成分の数の積の時間がかかる。
-fn residual<T: Level>(graph: &Graph<T>, member: usize) -> Vec<(Bound<T>, Bound<T>)> {
-    let kept = kept_components(graph, member);
-    let out = {
-        let mut marks = graph.marks.borrow_mut();
-        marks.mark(graph, &kept);
-        assemble(&kept, |component, up| {
-            marks.walk(graph, &kept, component, up)
-        })
-    };
-    // 古い歩きと答えを比べる。古い歩きは成分の数の2乗の時間がかかるので、2,048成分を超えるグラフでは比べない。
-    // 古い歩きを消すときに、この比べも消す
-    #[cfg(debug_assertions)]
-    if graph.upward.all.len() <= 2_048 {
-        assert_eq!(
-            out,
-            residual_old(graph, member),
-            "the interval residual of member {member} differs from the old walk"
-        );
-    }
-    out
+/// 1つのグラフの上で、SCCの宣言ごとに残す制約(docs/spec/types.mdの「推論」)を求めるもの。
+struct Residuals<'g, T> {
+    graph: &'g Graph<T>,
+    /// メンバーごとに使い回す印。メンバーごとに作り直すと、メンバーの数と成分の数の積の時間がかかる。
+    marks: Marks,
 }
 
-/// 前の`residual`。`residual`の答えを確かめるためだけに残す。
-#[cfg(debug_assertions)]
-fn residual_old<T: Level>(graph: &Graph<T>, member: usize) -> Vec<(Bound<T>, Bound<T>)> {
-    let kept = kept_components(graph, member);
-    let (inert_up, inert_down) = (
-        graph.kept_inert(&kept, true),
-        graph.kept_inert(&kept, false),
-    );
-    assemble(&kept, |component, up| {
-        let inert = if up { &inert_up } else { &inert_down };
-        graph.reach(member, component, &kept, inert, up)
-    })
-}
-
-/// 残す成分ごとに`reach`で両方の向きに歩き、残す制約を正規形に並べる。`reach`は`Graph::reach`と同じものを返す。
-fn assemble<T: Level>(
-    kept: &FxHashMap<usize, Vec<usize>>,
-    mut reach: impl FnMut(usize, bool) -> (Vec<usize>, Option<T>),
-) -> Vec<(Bound<T>, Bound<T>)> {
-    let mut out = Vec::new();
-    #[expect(
-        clippy::iter_over_hash_type,
-        reason = "制約は最後に鍵で整列して重複を除く。鍵が同じなら制約も同じなので、回る順は結果に届かない"
-    )]
-    for (&component, shapes) in kept {
-        if shapes.len() >= 2 {
-            for pair in shapes.windows(2) {
-                out.push((var(pair[0]), var(pair[1])));
-            }
-            out.push((var(shapes[shapes.len() - 1]), var(shapes[0])));
-        }
-        let (targets, upper) = reach(component, true);
-        for target in targets {
-            out.push((var(shapes[0]), var(kept[&target][0])));
-        }
-        let (_, lower) = reach(component, false);
-        for &shape in shapes {
-            if let Some(c) = upper {
-                out.push((var(shape), Bound::Const(c)));
-            }
-            // 下限が束の最小元なら何も言わないので省く
-            if let Some(c) = lower.filter(|c| *c != T::BOTTOM) {
-                out.push((Bound::Const(c), var(shape)));
-            }
+impl<'g, T: Level> Residuals<'g, T> {
+    fn new(graph: &'g Graph<T>) -> Residuals<'g, T> {
+        Residuals {
+            graph,
+            marks: Marks::new(graph.upper.len()),
         }
     }
-    // 正規形にする。同じ意味のスキームが同じ値になり、表示の並びも変数の順になる
-    out.sort_by_key(|&(lower, upper)| match (lower, upper) {
-        (Bound::Var(a), Bound::Var(b)) => (a.index(), 0, b.index()),
-        (Bound::Var(a), Bound::Const(_)) => (a.index(), 1, 0),
-        (Bound::Const(_), Bound::Var(b)) => (b.index(), 2, 0),
-        (Bound::Const(_), Bound::Const(_)) => (usize::MAX, 3, 0),
-    });
-    out.dedup();
-    out
+
+    /// 宣言`member`の自分の変数(`Shape`の番号の順)について残す制約。自分の変数を含む成分を残す成分とし、残さない
+    /// 成分を通り抜けて最初に出会う残す成分までをたどる。同じ成分に入った自分の変数は等しいので、等しいことを輪で
+    /// 表し、境界をそのすべてに付ける。結果の変数は`Shape`の番号である。
+    ///
+    /// 歩くのは2つの残す成分の間にある成分だけで、その外の定数はグラフごとのまとめから引く。印を付ける時間は、残す成分の
+    /// 下で番号が残す成分の最大以下の成分の数に比例する。歩きは残す成分ごとに、そこから届く印のある成分を訪ねるので、
+    /// 多くの残す成分が同じ印のある成分を共有すると、残す成分の数と印のある成分の数の積の時間がかかる。
+    fn of(&mut self, member: usize) -> Vec<(Bound<T>, Bound<T>)> {
+        let graph = self.graph;
+        let kept = kept_components(graph, member);
+        self.marks.mark(graph, &kept);
+        let mut out = Vec::new();
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "制約は最後に鍵で整列して重複を除く。鍵が同じなら制約も同じなので、回る順は結果に届かない"
+        )]
+        for (&component, shapes) in &kept {
+            if shapes.len() >= 2 {
+                for pair in shapes.windows(2) {
+                    out.push((var(pair[0]), var(pair[1])));
+                }
+                out.push((var(shapes[shapes.len() - 1]), var(shapes[0])));
+            }
+            let (targets, upper) = self.marks.walk(graph, &kept, component, true);
+            for target in targets {
+                out.push((var(shapes[0]), var(kept[&target][0])));
+            }
+            let (_, lower) = self.marks.walk(graph, &kept, component, false);
+            for &shape in shapes {
+                if let Some(c) = upper {
+                    out.push((var(shape), Bound::Const(c)));
+                }
+                // 下限が束の最小元なら何も言わないので省く
+                if let Some(c) = lower.filter(|c| *c != T::BOTTOM) {
+                    out.push((Bound::Const(c), var(shape)));
+                }
+            }
+        }
+        // 正規形にする。同じ意味のスキームが同じ値になり、表示の並びも変数の順になる
+        out.sort_by_key(|&(lower, upper)| match (lower, upper) {
+            (Bound::Var(a), Bound::Var(b)) => (a.index(), 0, b.index()),
+            (Bound::Var(a), Bound::Const(_)) => (a.index(), 1, 0),
+            (Bound::Const(_), Bound::Var(b)) => (b.index(), 2, 0),
+            (Bound::Const(_), Bound::Const(_)) => (usize::MAX, 3, 0),
+        });
+        out.dedup();
+        out
+    }
 }
 
 /// 表の制約から、`keep` の変数について残す制約を求める。表の単体テストが使う。
@@ -1122,7 +830,7 @@ pub(crate) fn residual_of<T: Level>(
     bounds: &Bounds<T>,
     keep: &[KindVar],
 ) -> Vec<(Bound<T>, Bound<T>)> {
-    residual(&Graph::new(bounds, vec![keep.to_vec()]), 0)
+    Residuals::new(&Graph::new(bounds, vec![keep.to_vec()])).of(0)
 }
 
 /// 表の制約と持ち越しの制約から、宣言`member`のスキームに残す持ち越しの制約を求める。表の単体テストが使う。
@@ -1317,7 +1025,7 @@ struct Targets {
 
 impl Targets {
     fn new<T>(graph: &Graph<T>) -> Targets {
-        let count = graph.downward.all.len();
+        let count = graph.downward.len();
         let mut owned = vec![false; count];
         for var in graph.own.iter().flatten() {
             owned[graph.component[var.index()]] = true;
@@ -1326,7 +1034,7 @@ impl Targets {
         let mut useful = owned.clone();
         for component in (0..count).rev() {
             if !useful[component] {
-                useful[component] = graph.downward.all[component].iter().any(|&next| {
+                useful[component] = graph.downward[component].iter().any(|&next| {
                     debug_assert!(next > component, "a downward neighbour has a larger number");
                     useful[next]
                 });
@@ -1365,7 +1073,7 @@ impl Targets {
             if self.owned[component] {
                 found(component);
             }
-            for &next in &graph.downward.all[component] {
+            for &next in &graph.downward[component] {
                 if self.useful[next] && self.seen[next] != generation {
                     self.seen[next] = generation;
                     self.work.push(next);
@@ -1793,57 +1501,32 @@ mod tests {
             Provenance::Declaration,
         );
         let graph = Graph::new(&lattice, (0..3).map(|i| vec![mus[i], ms[i]]).collect());
+        let mut residuals = Residuals::new(&graph);
         let mu = Bound::Var(KindVar::from_index(0));
         let m = Bound::Var(KindVar::from_index(1));
         let unr = Bound::Const(Linearity::Unr);
         // m₁ の成分はほかの宣言には残す成分でないので、通り抜けて上限を集める
-        assert_eq!(residual(&graph, 0), vec![(mu, m), (mu, unr)]);
+        assert_eq!(residuals.of(0), vec![(mu, m), (mu, unr)]);
         // 自分の m₁ の成分で止まるので、μ には上限が付かず、m に付く
-        assert_eq!(residual(&graph, 1), vec![(mu, m), (m, unr)]);
-        assert_eq!(residual(&graph, 2), vec![(mu, m), (mu, unr)]);
+        assert_eq!(residuals.of(1), vec![(mu, m), (m, unr)]);
+        assert_eq!(residuals.of(2), vec![(mu, m), (mu, unr)]);
     }
 
     #[test]
-    fn a_join_variable_between_the_shared_component_and_a_member_is_walked_only_where_it_matters() {
-        // 上と同じ環で、μから各宣言のmへ、どの宣言のものでもないjoinの変数κを通って辺が出る。κ₀とκ₂は自分の
-        // 宣言だけの成分で、κ₁はm₁の上限に届くのでそうでない
+    fn a_component_above_a_declaration_variable_is_not_inert() {
+        // c ≥ b ≥ a で、aだけが宣言の変数である。bは誰の変数も持たないが、下に宣言の変数があるので何もない成分ではない。
+        // bを何もない成分とすると、cから下にたどってもaに届かない
         let mut lattice = lattice::<Linearity>();
-        let mus: Vec<KindVar> = (0..3).map(|_| lattice.fresh()).collect();
-        let ms: Vec<KindVar> = (0..3).map(|_| lattice.fresh()).collect();
-        let joins: Vec<KindVar> = (0..3).map(|_| lattice.fresh()).collect();
-        for i in 0..3 {
-            lattice.require(
-                Bound::Var(mus[i]),
-                Bound::Var(mus[(i + 1) % 3]),
-                Provenance::Declaration,
-            );
-            lattice.require(Bound::Var(mus[i]), Bound::Var(joins[i]), Provenance::Join);
-            lattice.require(
-                Bound::Var(joins[i]),
-                Bound::Var(ms[i]),
-                Provenance::Declaration,
-            );
-        }
-        lattice.require(
-            Bound::Var(ms[1]),
-            Bound::Const(Linearity::Unr),
-            Provenance::Declaration,
-        );
-        let graph = Graph::new(&lattice, (0..3).map(|i| vec![mus[i], ms[i]]).collect());
-        let shared = graph.component[mus[0].index()];
-        let joined = |i: usize| graph.component[joins[i].index()];
-        assert_eq!(
-            graph.upward_shortcut.private[shared],
-            vec![(0, joined(0)), (2, joined(2))]
-        );
-        assert_eq!(graph.upward_shortcut.open[shared], vec![joined(1)]);
-        let mu = Bound::Var(KindVar::from_index(0));
-        let m = Bound::Var(KindVar::from_index(1));
-        let unr = Bound::Const(Linearity::Unr);
-        // 自分のκは通り抜けてmに届き、κ₁からはm₁の上限だけを集める
-        assert_eq!(residual(&graph, 0), vec![(mu, m), (mu, unr)]);
-        assert_eq!(residual(&graph, 1), vec![(mu, m), (m, unr)]);
-        assert_eq!(residual(&graph, 2), vec![(mu, m), (mu, unr)]);
+        let [a, b, c] = [lattice.fresh(), lattice.fresh(), lattice.fresh()];
+        lattice.require(Bound::Var(a), Bound::Var(b), Provenance::Declaration);
+        lattice.require(Bound::Var(b), Bound::Var(c), Provenance::Declaration);
+        let graph = Graph::new(&lattice, vec![vec![a]]);
+        let split = Split::new(&graph);
+        let at = |var: KindVar| graph.component[var.index()];
+        assert!(split.inert[at(a)]);
+        assert!(!split.inert[at(b)]);
+        assert_eq!(split.owned_inert[at(b)], vec![at(a)]);
+        assert_eq!(split.active[at(c)], vec![at(b)]);
     }
 
     #[test]
@@ -2065,9 +1748,10 @@ mod tests {
             for seed in 0..1_500 {
                 let (bounds, own) = random_graph::<T>(seed * 2 + salt);
                 let graph = Graph::new(&bounds, own.clone());
+                let mut residuals = Residuals::new(&graph);
                 for (member, vars) in own.iter().enumerate() {
                     assert_eq!(
-                        residual(&graph, member),
+                        residuals.of(member),
                         naive_residual(&bounds, vars),
                         "seed {seed}, member {member}"
                     );
@@ -2255,6 +1939,7 @@ mod tests {
     #[test]
     fn a_ring_of_64_members_gathers_bounds_through_the_other_members() {
         let (graph, n) = ring_of_64();
+        let mut residuals = Residuals::new(&graph);
         let mu = Bound::Var(KindVar::from_index(0));
         let m = Bound::Var(KindVar::from_index(1));
         let unr = Bound::Const(Linearity::Unr);
@@ -2269,7 +1954,7 @@ mod tests {
             if member % 5 == 0 {
                 expected.push((lin, m));
             }
-            assert_eq!(residual(&graph, member), expected, "member {member}");
+            assert_eq!(residuals.of(member), expected, "member {member}");
         }
     }
 
@@ -2301,6 +1986,7 @@ mod tests {
     #[test]
     fn a_chain_of_64_kept_variables_keeps_each_link_and_its_bounds() {
         let graph = chain_of_64();
+        let mut residuals = Residuals::new(&graph);
         let k = |index: usize| Bound::Var(KindVar::from_index(index));
         // 隣り合う`k`は`t`を通って並ぶ。`t`の上限は脇の`s`から下の`k`に、`t`の下限は上の`k`に付く
         let mut expected = Vec::new();
@@ -2313,7 +1999,7 @@ mod tests {
                 expected.push((Bound::Const(Linearity::Lin), k(i)));
             }
         }
-        assert_eq!(residual(&graph, 0), expected);
+        assert_eq!(residuals.of(0), expected);
     }
 
     #[test]

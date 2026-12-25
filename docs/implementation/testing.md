@@ -817,19 +817,19 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 | 同じ列を`run : a -> a`の中に置き、最後を`f{n} x`にする | `flat::ident_chain_generic` | 通る(普段の実行は2,048) | 通る | | | `TypeStore::substitute`、`translate::names::Hasher` |
 | `ident`を重ねた`let`の列を2本作り、対応する値を順に`pick`に渡す | `flat::two_chains_call` | 通る(普段の実行は512) | 通る | | | `BodyCheck::call`、`Table::open_spine_prefix`、`translate::names::Hasher` |
 | 同じ2本の列で、最後に`f{n}`を`Int`として読む | `flat::two_chains_call_err` | E2001の診断(普段の実行は1,024) | E2001の診断 | | `cat_two_chains_call_err` | `BodyCheck::call`、`Table::open_spine_prefix` |
-| 次の関数を部分適用して2回呼ぶ、互いを輪に呼ぶ多相な関数 | `flat::ring` | 通る(普段の実行は512) | 通る(守りの大きさは65,536) | | `cat_ring` | Kindのスキームの`residual`の間の集合 |
-| 閉包を包む関数の鎖と、その最後を呼ぶ関数の輪(1つのSCC) | `flat::q_members` | 通る(普段の実行は512) | 通る(守りの大きさは65,536) | | `cat_q_members` | Kindのスキームの`residual`の間の集合 |
+| 次の関数を部分適用して2回呼ぶ、互いを輪に呼ぶ多相な関数 | `flat::ring` | 通る(普段の実行は512) | 通る(守りの大きさは65,536) | | `cat_ring` | Kindのスキームの`Residuals`の間の集合 |
+| 閉包を包む関数の鎖と、その最後を呼ぶ関数の輪(1つのSCC) | `flat::q_members` | 通る(普段の実行は512) | 通る(守りの大きさは65,536) | | `cat_q_members` | Kindのスキームの`Residuals`の間の集合 |
 | `ring`の各関数が、部分適用した次の関数をコールバックの呼び出しをまたいで持つ | `flat::ring_carry` | 通る(普段の実行は256) | 通る(守りの大きさは32,768) | | `cat_ring_carry` | Kindのスキームの持ち越しの組(`CarryPairs`) |
 | 値を積んだタプルの鎖を、違うrow変数の呼び出しをまたいで持つラムダ | `flat::ring_carry_diag` | 通る(普段の実行は1,024) | 通る(守りの大きさは65,536) | | `cat_ring_carry_diag` | Kindのスキームの持ち越しの組(`CarryPairs`) |
-| 型引数が並ぶ1つのエフェクト | `flat::effect_params` | 通る | 通る | | `cat_effect_params` | Kindのスキームの`residual`、`Graph::kept_inert` |
-| 型引数が並ぶ`data`と、そのすべてに`Int`を渡した型 | `flat::type_args` | 通る | 通る | | | Kindのスキームの`residual`、`Graph::kept_inert` |
-| フィールドが並ぶ1つのコンストラクタ | `flat::ctor_fields` | 通る | 通る | | `cat_ctor_fields` | Kindのスキームの`residual`、`Graph::kept_inert` |
-| 同じコンストラクタと、`main`の中のその適用 | `flat::construct` | 通る | 通る | | | Kindのスキームの`residual`、`Graph::kept_inert` |
-| 幅の広いレコードとそのリテラルの値 | `flat::record_lit` | 通る | 通る | | `cat_record_lit` | Kindのスキームの`residual`、`Graph::kept_inert` |
-| 同じレコードと、すべてのフィールドを名指すパターン | `flat::record_pat` | 通る | 通る | | | Kindのスキームの`residual`、`Graph::kept_inert` |
-| 同じレコードと、すべてのフィールドを書き換える更新 | `flat::record_update` | 通る | 通る | | | Kindのスキームの`residual`、`Graph::kept_inert` |
-| `main`の中の、引数が並ぶラムダ | `flat::lambda_params` | 通る | 通る | | `cat_lambda_params` | Kindのスキームの`residual`、`Graph::kept_inert` |
-| `main`の中の、引数が並ぶ局所の関数 | `flat::local_params` | 通る | 通る | | `cat_local_params` | Kindのスキームの`residual`、`Graph::kept_inert` |
+| 型引数が並ぶ1つのエフェクト | `flat::effect_params` | 通る | 通る | | `cat_effect_params` | Kindのスキームの`Residuals` |
+| 型引数が並ぶ`data`と、そのすべてに`Int`を渡した型 | `flat::type_args` | 通る | 通る | | | Kindのスキームの`Residuals` |
+| フィールドが並ぶ1つのコンストラクタ | `flat::ctor_fields` | 通る | 通る | | `cat_ctor_fields` | Kindのスキームの`Residuals` |
+| 同じコンストラクタと、`main`の中のその適用 | `flat::construct` | 通る | 通る | | | Kindのスキームの`Residuals` |
+| 幅の広いレコードとそのリテラルの値 | `flat::record_lit` | 通る | 通る | | `cat_record_lit` | Kindのスキームの`Residuals` |
+| 同じレコードと、すべてのフィールドを名指すパターン | `flat::record_pat` | 通る | 通る | | | Kindのスキームの`Residuals` |
+| 同じレコードと、すべてのフィールドを書き換える更新 | `flat::record_update` | 通る | 通る | | | Kindのスキームの`Residuals` |
+| `main`の中の、引数が並ぶラムダ | `flat::lambda_params` | 通る | 通る | | `cat_lambda_params` | Kindのスキームの`Residuals` |
+| `main`の中の、引数が並ぶ局所の関数 | `flat::local_params` | 通る | 通る | | `cat_local_params` | Kindのスキームの`Residuals` |
 | `let f{k} = f{k-1} ident`の列の後で、`f0`を`Int`として読む | `flat::ident_chain_err` | E2001の診断(普段の実行は4,096) | E2001の診断 | | `cat_ident_chain_err` | `TypeStore::write_text` |
 | ラムダの中の`Box`の鎖 | `flat::box_chain_lambda` | 通る(普段の実行は4,096) | 通る | | `cat_box_chain_lambda` | `LevelWalk::search`、`TypeStore::write_text` |
 | 同じ鎖の後で、最後の値を`Int`として読む | `flat::box_chain_lambda_err` | E2001の診断(普段の実行は4,096) | E2001の診断 | | | `LevelWalk::search`、`TypeStore::write_text` |
@@ -861,7 +861,7 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 | `var`の文の列 | `nest::var_block` | | | 253 | | |
 | `var`と`use`の文を交互に並べた列 | `nest::var_use_mix` | | | 253 | | |
 | 欄が並ぶタプル(`MAX_LIST`を超えるとLIRの上限の誤り) | `flat::tuple_wide_limit` | 通る(普段の実行は16,384) | LIRの上限の誤り | 32,768 | `cat_tuple_wide` | |
-| 型引数が並ぶ1つの`data`と、それを作る値 | `flat::type_params` | 通る(普段の実行は2,048) | 通る | | `cat_type_params` | コンストラクタのKindのスキームの補助の変数、`Graph::kept_inert`、`Generics`の名前の索引、`item_tree`の型引数の重複の確かめ |
+| 型引数が並ぶ1つの`data`と、それを作る値 | `flat::type_params` | 通る(普段の実行は2,048) | 通る | | `cat_type_params` | コンストラクタのKindのスキームの補助の変数、`Residuals`、`Generics`の名前の索引、`item_tree`の型引数の重複の確かめ |
 | 引数がどれも呼び出しであるコンストラクタの適用(フィールドが`MAX_LIST`を超えるとLIRの上限の誤り) | `flat::con_calls` | 通る(普段の実行は2,048) | LIRの上限の誤り | | `cat_con_calls` | コンストラクタのKindのスキームの補助の変数 |
 | 欄がどれも呼び出しであるレコードのリテラル(欄が`MAX_LIST`を超えるとLIRの上限の誤り) | `flat::record_calls` | 通る(普段の実行は2,048) | LIRの上限の誤り | | `cat_record_calls` | コンストラクタのKindのスキームの補助の変数 |
 | 値を捕まえるラムダ(引数が`MAX_PARAMS`を超えるとLIRの上限の誤り) | `flat::capture_params` | | | 7,999 | | |

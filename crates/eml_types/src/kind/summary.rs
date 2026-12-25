@@ -56,7 +56,7 @@ impl<'s> BodyKinds<'s> {
         let mut kept_inert: Vec<usize> = kept
             .keys()
             .copied()
-            .filter(|&component| solution.graph.downward.inert[component])
+            .filter(|&component| solution.split.inert[component])
             .collect();
         kept_inert.sort_unstable();
         #[expect(
@@ -180,23 +180,24 @@ impl<'s> BodyKinds<'s> {
         self.below[&start].clone()
     }
 
-    /// 下向きの隣のうち、止まる成分に届きうるもの。下向きの隣は番号が大きい (`Graph::new`) ので、止まる成分の番号の
+    /// 下向きの隣のうち、止まる成分に届きうるもの。下向きの隣は番号が大きい(`Graph::new`)ので、止まる成分の番号の
     /// 最大より大きい成分からは止まる成分に届かない。そこで止まると、ほかのメンバーの変数の長い鎖の上にある変数でも、
-    /// 鎖をたどらずに済む。何もない成分は、止まる成分でなければ何も足さないので見ない。何もない止まる成分は、
-    /// `Graph::reach` と同じく、隣と止まる成分の少ないほうから探す。
+    /// 鎖をたどらずに済む。何もない成分(`Split`)は、止まる成分でなければ何も足さないので見ない。何もない止まる
+    /// 成分は、隣と止まる成分の少ないほうから探す。多くの宣言の止まる成分に辺が出る成分でも、宣言ごとに見る量は
+    /// 自分の変数の数で済む。
     fn next(&self, component: usize) -> Vec<usize> {
-        let edges = &self.solution.graph.downward;
-        let active = &edges.active[component];
+        let split = &self.solution.split;
+        let active = &split.active[component];
         let mut next = active[..active.partition_point(|&n| n <= self.last_kept)].to_vec();
-        let owned = &edges.owned_inert[component];
+        let owned = &split.owned_inert[component];
         if owned.len() <= self.kept_inert.len() {
             next.extend(owned.iter().filter(|n| self.kept.contains_key(n)));
         } else {
-            next.extend(
-                self.kept_inert
-                    .iter()
-                    .filter(|n| edges.all[component].binary_search(n).is_ok()),
-            );
+            next.extend(self.kept_inert.iter().filter(|n| {
+                self.solution.graph.downward[component]
+                    .binary_search(n)
+                    .is_ok()
+            }));
         }
         next
     }
