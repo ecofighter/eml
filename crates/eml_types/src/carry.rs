@@ -587,6 +587,9 @@ impl Carrying<'_, '_> {
 }
 
 #[cfg(test)]
+mod golden;
+
+#[cfg(test)]
 mod tests {
     use eml_hir::OperationId;
 
