@@ -744,6 +744,33 @@ pub fn owned_arms(n: usize) -> Source {
     program(text)
 }
 
+/// 先に`match`の値と`n`個の値を作り、値を`let`のパターンで分解してから`n`腕の`match`を置き、どの文字列も`match`の
+/// 後で表示する。分解と`match`の間に呼び出しがなく、腕は定数を返すだけなので、分解した値はどれも`match`の`switch`の
+/// 前で1回解く(docs/spec/lir.mdの「所有を取る時点」)。
+pub fn held_join(n: usize) -> Source {
+    let mut text = String::from(
+        "data P =\n  | P String U\n\ndata U =\n  | S P\n  | N\n\n\
+         mk : Int -> <Panic> P\nmk n = if n == 0 then P \"a\" N else P \"b\" (S (mk (n - 1)))\n\n\
+         num : Int -> <Panic> Int\nnum n = if n == 0 then 0 else num (n - 1)\n\n\
+         main : Unit -> <IO, Panic> Unit\nmain () =\n  let t = num 3\n",
+    );
+    for i in 0..n {
+        writeln!(text, "  let p{i} = mk {}", i % 3).unwrap();
+    }
+    for i in 0..n {
+        writeln!(text, "  let (P s{i} _) = p{i}").unwrap();
+    }
+    text.push_str("  let r =\n    match t with\n");
+    for k in 0..n {
+        writeln!(text, "      | {k} -> {k}").unwrap();
+    }
+    text.push_str("      | _ -> 0\n  println (show r)\n");
+    for i in 0..n {
+        writeln!(text, "  println s{i}").unwrap();
+    }
+    program(text)
+}
+
 /// `n`個の文字列を`let`で作り、`n`個の`if`で順に1つずつ呼び出しに貸す。`same`は本当の呼び出しなので、どの`if`も
 /// 巻き戻しの地点を持つ。地点kは後の値と、そこまでに合わせた`h`を持つので、隣の地点の集合はどちらも他方を含まない。
 pub fn lent_lets(n: usize) -> Source {

@@ -366,9 +366,10 @@ fn echo(s.0: obj) -> obj {
 }
 
 #[test]
-fn a_field_passed_to_an_arm_and_used_after_it_is_dupped_before_the_jump() {
-    // case-of-case で枝のラベルへフィールドを渡し、枝の後でも使う形。`b3` は `v.2` を引数で渡し、`b5` でも使うので
-    // jump の前で複製する。`b5` のエントリで生きている `v.2` は、どちらの辺でも jump の前で `o` を解いて所有にする
+fn a_field_passed_to_an_arm_and_used_after_it_is_resolved_once_before_the_switch() {
+    // case-of-caseで枝のラベルへフィールドを渡し、枝の後でも使う形。`v.2`は`b2`の`switch`の2つの行き先で生きている
+    // ので、`o`を行き先ごとでなく`switch`の前で1回解く(docs/spec/lir.mdの「所有を取る時点」の5.)。`b3`は`v.2`を
+    // 引数で渡し、`b5`でも使うので、jumpの前で複製する
     let text = "\
 layout Option { None, Some(tobj) }
 layout core.Prelude.Bool { False, True }
@@ -403,14 +404,13 @@ b5(x.5: obj):
       let e.3: obj = const "none"
       return e.3
     b2:
+      release o.0 Option #1(v.2)
       switch c.1 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b3:
-      release o.0 Option #1(v.2)
       dup v.2
       jump b5(v.2)
     b4:
       let n.4: obj = const "n"
-      release o.0 Option #1(v.2)
       jump b5(n.4)
     b5(x.5: obj):
       let r.6: obj = con (,) #0(x.5, v.2)
@@ -788,8 +788,10 @@ fn live_owner(p.0: obj) -> obj {
 }
 
 #[test]
-fn a_field_live_at_a_join_is_owned_before_the_jump() {
-    // 合流するブロックは所有だけで始まるので、行き先で生きている a.2 を、どちらの辺でも `jump` の前で所有にする
+fn a_field_live_at_a_join_is_resolved_once_before_the_switch() {
+    // 合流するブロックは所有だけで始まるので、行き先で生きている`a.2`は所有にする。`a.2`は`switch`の2つの行き先で
+    // 生きているので、`p`を`switch`の前で1回解く(docs/spec/lir.mdの「所有を取る時点」の5.)。`b.3`を使わない`b2`は
+    // それを手放す
     let shown = perceus_text(
         "\
 layout core.Prelude.Bool { False, True }
@@ -815,13 +817,13 @@ b3(r.5: obj):
     entry f
     fn f(p.0: obj, c.1: enum) -> obj {
       unpack p.0 Pair #0(a.2: obj, b.3: obj)
+      release p.0 Pair #0(a.2, b.3)
       switch c.1 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      release p.0 Pair #0(a.2, b.3)
       jump b3(b.3)
     b2:
+      decref b.3
       let s.4: obj = const "x"
-      release p.0 Pair #0(a.2, _)
       jump b3(s.4)
     b3(r.5: obj):
       let q.6: obj = con Pair #0(r.5, a.2)
@@ -1951,4 +1953,598 @@ b5:
         .map(|index| function.vars[index].name.as_str())
         .collect();
     assert_eq!(names, ["q", "o", "c", "d", "x"]);
+}
+
+/// `held_join`の腕の形。
+#[derive(Clone, Copy, PartialEq)]
+enum Arm {
+    /// 文字列の定数を合流へ渡す
+    Value,
+    /// 呼び出しの後に定数を渡す
+    Call,
+    /// 腕7だけが`panic`を呼ぶ
+    Panic,
+    /// `Box`を作って渡す。reuseのパスが`release`をtokenにする
+    Con,
+}
+
+/// n個の持ち主`p.i`がフィールド`s.i`を1つずつ貸して死に(保持され)、どの`s.i`もm本の腕の`switch`の後の合流で使う。
+/// 腕の`jump`ごとに持ち主を解くと、解く命令はn(m + 1)個になる。`owners_in_default`なら、`default`が持ち主を
+/// すべて使うので、持ち主は`default`の行き先でだけ生きる。
+fn held_join(n: usize, m: usize, arm: Arm, owners_in_default: bool) -> String {
+    let mut text = String::from(
+        "layout Box { Box(obj) }\nentry f\nfn num(n.0: int) -> int {\n  return n.0\n}\n\
+         fn keep(p.0: obj) -> int {\n  return 1\n}\nfn f(t.0: int) -> obj {\n",
+    );
+    for i in 0..n {
+        text.push_str(&format!("  let c.{}: obj = const \"a\"\n", 1 + i));
+        text.push_str(&format!(
+            "  let p.{}: obj = con Box #0(c.{})\n",
+            1 + n + i,
+            1 + i
+        ));
+    }
+    for i in 0..n {
+        text.push_str(&format!(
+            "  unpack p.{} Box #0(s.{}: obj)\n",
+            1 + n + i,
+            1 + 2 * n + i
+        ));
+    }
+    let cases: Vec<String> = (0..m).map(|k| format!("{k} -> b{}", k + 1)).collect();
+    text.push_str(&format!(
+        "  switch t.0 {{ {}, _ -> b{} }}\n",
+        cases.join(", "),
+        m + 1
+    ));
+    let mut next = 1 + 3 * n;
+    let mut fresh = || {
+        next += 1;
+        next - 1
+    };
+    let join = m + 2;
+    for k in 0..m {
+        text.push_str(&format!("b{}:\n", k + 1));
+        match arm {
+            Arm::Call => {
+                text.push_str(&format!("  let x.{}: int = call num({k})\n", fresh()));
+            }
+            Arm::Panic if k == 7 => {
+                let message = fresh();
+                text.push_str(&format!("  let e.{message}: obj = const \"no\"\n"));
+                text.push_str(&format!(
+                    "  let x.{}: int = extern core.Prelude.panic(e.{message})\n",
+                    fresh()
+                ));
+            }
+            _ => {}
+        }
+        let value = fresh();
+        text.push_str(&format!("  let e.{value}: obj = const \"v\"\n"));
+        if arm == Arm::Con {
+            let boxed = fresh();
+            text.push_str(&format!("  let q.{boxed}: obj = con Box #0(e.{value})\n"));
+            text.push_str(&format!("  jump b{join}(q.{boxed})\n"));
+        } else {
+            text.push_str(&format!("  jump b{join}(e.{value})\n"));
+        }
+    }
+    text.push_str(&format!("b{}:\n", m + 1));
+    if owners_in_default {
+        for i in 0..n {
+            text.push_str(&format!(
+                "  let d.{}: int = call keep(p.{})\n",
+                fresh(),
+                1 + n + i
+            ));
+        }
+    }
+    let value = fresh();
+    text.push_str(&format!(
+        "  let e.{value}: obj = const \"d\"\n  jump b{join}(e.{value})\n"
+    ));
+    let joined = fresh();
+    text.push_str(&format!("b{join}(r.{joined}: obj):\n"));
+    let mut acc = format!("r.{joined}");
+    for i in 0..n {
+        let var = format!("a.{}", fresh());
+        text.push_str(&format!(
+            "  let {var}: obj = extern core.Prelude.++({acc}, s.{})\n",
+            1 + 2 * n + i
+        ));
+        acc = var;
+    }
+    text.push_str(&format!("  return {acc}\n}}\n"));
+    text
+}
+
+/// `release`の文の数。tokenを定義する`release`も数える。
+fn releases(shown: &str) -> usize {
+    shown
+        .lines()
+        .filter(|line| {
+            let line = line.trim_start();
+            line.starts_with("release ") || line.contains(": token = release ")
+        })
+        .count()
+}
+
+/// 保持された持ち主のフィールドが`switch`の2つ以上の行き先で生きるなら、持ち主は行き先ごとでなく`switch`の前で
+/// 1回解く(docs/spec/lir.mdの「所有を取る時点」の5.)。腕が定数を渡しても、呼び出しても、1本が`panic`しても、
+/// 64個の持ち主の`release`は64個で、どれも`switch`のブロックにある。
+#[test]
+fn held_owners_live_across_a_wide_switch_are_resolved_once_before_it() {
+    for arm in [Arm::Value, Arm::Call, Arm::Panic] {
+        let shown = perceus_text(&held_join(64, 64, arm, false));
+        let f = function(&shown, "f");
+        let (head, arms) = f.split_once("\n  switch t.0 ").expect("the switch");
+        assert_eq!(releases(head), 64, "{f}");
+        assert_eq!(releases(arms), 0, "{f}");
+    }
+}
+
+/// 前で解いた64個の`release`はreuseの元になるが、道が持つtokenは16個までなので、行き先のエントリで手放すtokenも
+/// 16個までである(docs/spec/lir.mdの「組の選び方」)。
+#[test]
+fn early_releases_drop_at_most_sixteen_tokens_per_switch_edge() {
+    let shown = passes_text(&held_join(64, 64, Arm::Con, false), Pass::Reuse);
+    let f = function(&shown, "f");
+    assert_eq!(releases(&f), 64, "{f}");
+    assert!(f.contains(" reuse r."), "{f}");
+    let (_, arms) = f.split_once("\n  switch t.0 ").expect("the switch");
+    for block in arms.split("\nb").skip(1) {
+        let drops = block
+            .lines()
+            .filter(|line| line.trim_start().starts_with("drop_token "))
+            .count();
+        assert!(drops <= 16, "{drops} drop_tokens in b{block}");
+    }
+}
+
+/// 持ち主が`default`の行き先でだけ生きる形(`jd`)。振り分けのパスが`switch`を木に分け、`default`を持たない節点で
+/// 持ち主が死ぬ。そこではフィールドが両方の子で生きるので、持ち主をその節点の前で1回解く。木の深さはlog₂ mなので、
+/// `release`はn·log m個ほどになり、n(m + 1)個にならない(docs/spec/lir.mdの「Perceus の時間」)。
+#[test]
+fn owners_live_into_the_default_only_are_resolved_once_per_tree_level() {
+    let shown = passes_text(&held_join(64, 64, Arm::Value, true), Pass::Perceus);
+    let f = function(&shown, "f");
+    assert_eq!(releases(&f), 1152, "{f}");
+}
+
+/// n個の持ち主`p.i`がフィールド`s.i`を貸して死に、n本の腕の`switch`の腕kが`s.k`だけを合流へ渡す。どのフィールドも
+/// 1つの行き先でしか生きないので、持ち主は腕の中で解く。ほかの腕の持ち主は、振り分けのパスが分けた木の節点で
+/// 手放す。
+fn held_arms(n: usize) -> String {
+    let mut text = String::from("layout Box { Box(obj) }\nentry f\nfn f(t.0: int) -> obj {\n");
+    for i in 0..n {
+        text.push_str(&format!("  let c.{}: obj = const \"a\"\n", 1 + i));
+        text.push_str(&format!(
+            "  let p.{}: obj = con Box #0(c.{})\n",
+            1 + n + i,
+            1 + i
+        ));
+        text.push_str(&format!(
+            "  unpack p.{} Box #0(s.{}: obj)\n",
+            1 + n + i,
+            1 + 2 * n + i
+        ));
+    }
+    let cases: Vec<String> = (0..n).map(|k| format!("{k} -> b{}", k + 1)).collect();
+    text.push_str(&format!(
+        "  switch t.0 {{ {}, _ -> b{} }}\n",
+        cases.join(", "),
+        n + 1
+    ));
+    for k in 0..n {
+        text.push_str(&format!(
+            "b{}:\n  jump b{}(s.{})\n",
+            k + 1,
+            n + 2,
+            1 + 2 * n + k
+        ));
+    }
+    text.push_str(&format!(
+        "b{}:\n  let e.{}: obj = const \"d\"\n  jump b{}(e.{})\nb{}(r.{}: obj):\n  return r.{}\n}}\n",
+        n + 1,
+        1 + 3 * n,
+        n + 2,
+        1 + 3 * n,
+        n + 2,
+        2 + 3 * n,
+        2 + 3 * n
+    ));
+    text
+}
+
+/// n個の所有した文字列とn個の`int`を交互の番号で作り、どれもn本の腕の`switch`の後の合流で使う。所有しうる変数と
+/// ほかの変数の生存集合は形が違うので、全部の変数の上で差を求めると、行き先ごとの手間が生存集合の大きさに比例する
+/// (docs/spec/lir.mdの「生存解析」)。
+fn interleaved_live_values(n: usize) -> String {
+    let mut text = String::from(
+        "entry f\nfn num(n.0: int) -> int {\n  return n.0\n}\nfn f(t.0: int) -> obj {\n",
+    );
+    for i in 0..n {
+        text.push_str(&format!("  let s.{}: obj = const \"a\"\n", 1 + 2 * i));
+        text.push_str(&format!("  let k.{}: int = call num({i})\n", 2 + 2 * i));
+    }
+    let cases: Vec<String> = (0..n).map(|k| format!("{k} -> b{}", k + 1)).collect();
+    text.push_str(&format!(
+        "  switch t.0 {{ {}, _ -> b{} }}\n",
+        cases.join(", "),
+        n + 1
+    ));
+    for k in 0..=n {
+        text.push_str(&format!("b{}:\n  jump b{}({k})\n", k + 1, n + 2));
+    }
+    let mut next = 1 + 2 * n;
+    text.push_str(&format!("b{}(r.{next}: int):\n", n + 2));
+    let mut sum = format!("r.{next}");
+    let mut acc = "s.1".to_string();
+    for i in 0..n {
+        next += 1;
+        if i > 0 {
+            text.push_str(&format!(
+                "  let a.{next}: obj = extern core.Prelude.++({acc}, s.{})\n",
+                1 + 2 * i
+            ));
+            acc = format!("a.{next}");
+            next += 1;
+        }
+        text.push_str(&format!(
+            "  let m.{next}: int = extern \"core.Prelude.Num Int.+\"({sum}, k.{})\n",
+            2 + 2 * i
+        ));
+        sum = format!("m.{next}");
+    }
+    next += 1;
+    text.push_str(&format!(
+        "  let u.{next}: int = call num({sum})\n  return {acc}\n}}\n"
+    ));
+    text
+}
+
+/// 持ち主と腕が多い形の大きさ。持ち主と腕の数がどちらもこの数なので、腕ごとに持ち主を解けば1,600万個の命令に
+/// なる。debugのビルドで、線形なら1秒以内に終わる。
+const WIDE: usize = 4000;
+
+fn wide_held_join(n: usize) -> String {
+    held_join(n, n, Arm::Value, false)
+}
+
+/// 大きさからLIRのテキストを作る生成器。
+type Make = fn(usize) -> String;
+
+/// `assert_linear_in_live_variables`と同じく、1つの大きさに十分ゆるい上限を置く。
+fn assert_linear_in_width(shapes: &[(Make, usize)], passes: fn(&str)) {
+    for &(make, size) in shapes {
+        let text = make(size);
+        let start = std::time::Instant::now();
+        passes(&text);
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(10),
+            "size {size} took {elapsed:?}"
+        );
+    }
+}
+
+/// Perceusだけを通す。`switch`の前で解く持ち主でも、所有しうる変数とほかの変数の交わる生存集合でも、時間は線形
+/// である(docs/spec/lir.mdの「Perceus の時間」)。交わる生存集合の2乗は1つの差の手間が小さいので、`MANY`で見る。
+#[test]
+fn wide_switches_are_rewritten_in_linear_time() {
+    let shapes = [
+        (wide_held_join as fn(usize) -> String, WIDE),
+        (interleaved_live_values, MANY),
+    ];
+    assert_linear_in_width(&shapes, |text| {
+        perceus_text(text);
+    });
+}
+
+/// 振り分けのパスとPerceusを続けて通す。振り分けのパスは`held_arms`の`switch`を木に分け、腕で解かない持ち主を
+/// 木の節点で手放す。
+#[test]
+fn wide_switches_are_dispatched_and_rewritten_in_linear_time() {
+    assert_linear_in_width(&[(held_arms, WIDE)], |text| {
+        let mut program = read(text).unwrap_or_else(|error| panic!("{error}"));
+        eml_lir::passes_until(&mut program, Pass::Perceus);
+    });
+}
+
+/// `std.Map.lookup`の形。保持された`m.1`のフィールドを3本の腕が1つずつ使う。どのフィールドも1つの行き先でしか
+/// 生きないので、持ち主は`switch`の前でなく、腕ごとに要るフィールドだけを書いて解く。持ち主のフィールドが合わせて
+/// 2つ以上の行き先で生きることでは解かない(docs/spec/lir.mdの「所有を取る時点」の5.)。
+#[test]
+fn an_owner_whose_fields_each_reach_one_target_is_resolved_in_the_arms() {
+    let shown = perceus_text(
+        "\
+layout Map { Tip, Bin(tobj, int, obj, tobj) }
+entry lookup
+fn lookup(k.0: int, m.1: tobj) -> obj {
+  switch m.1 Map { #0 -> b1, #1(l.2: tobj, x.3: int, v.4: obj, r.5: tobj) -> b2 }
+b1:
+  let n.6: obj = const \"none\"
+  return n.6
+b2:
+  let c.7: int = extern \"core.Prelude.Num Int.+\"(k.0, x.3)
+  switch c.7 { 0 -> b3, 1 -> b4, _ -> b5 }
+b3:
+  tail call lookup(k.0, l.2)
+b4:
+  return v.4
+b5:
+  tail call lookup(k.0, r.5)
+}
+",
+    );
+    insta::assert_snapshot!(shown, @r#"
+    layout Map { Tip, Bin(tobj, int, obj, tobj) }
+    entry lookup
+    fn lookup(k.0: int, m.1: tobj) -> obj {
+      switch m.1 Map { #0 -> b1, #1(l.2: tobj, x.3: int, v.4: obj, r.5: tobj) -> b2 }
+    b1:
+      decref m.1
+      let n.6: obj = const "none"
+      return n.6
+    b2:
+      let c.7: int = extern "core.Prelude.Num Int.+"(k.0, x.3)
+      switch c.7 { 0 -> b3, 1 -> b4, _ -> b5 }
+    b3:
+      release m.1 Map #1(l.2, _, _, _)
+      tail call lookup(k.0, l.2)
+    b4:
+      release m.1 Map #1(_, _, v.4, _)
+      return v.4
+    b5:
+      release m.1 Map #1(_, _, _, r.5)
+      tail call lookup(k.0, r.5)
+    }
+    "#);
+}
+
+/// `match xs with x :: rest -> match x with …`の形。内の`switch`のscrutinee`x.1`は`xs.0`から借りていて、`rest.2`は
+/// 3つの行き先で生きる。`xs.0`を前で解くと、`x.1`を所有にして、そのフィールドを使わない`C`の腕で手放すことになる。
+/// そこで、借りたscrutineeの持ち主は前で解かず、腕ごとに解く(docs/spec/lir.mdの「所有を取る時点」の5.)。
+#[test]
+fn the_owner_of_a_borrowed_scrutinee_is_resolved_in_the_arms() {
+    let shown = perceus_text(
+        "\
+layout List { Nil, Cons(obj, tobj) }
+layout T { A(obj), B(obj), C(int) }
+entry walk
+fn g(s.0: obj) -> obj {
+  return s.0
+}
+fn walk(xs.0: tobj) -> tobj {
+  switch xs.0 List { #0 -> b1, #1(x.1: obj, rest.2: tobj) -> b2 }
+b1:
+  return xs.0
+b2:
+  switch x.1 T { #0(s.4: obj) -> b3, #1(s.5: obj) -> b4, #2(n.6: int) -> b5 }
+b3:
+  let a.7: obj = call g(s.4)
+  let b.8: obj = con T #0(a.7)
+  let w.9: tobj = call walk(rest.2)
+  let r.10: tobj = con List #1(b.8, w.9)
+  return r.10
+b4:
+  let b.11: obj = con T #1(s.5)
+  let w.12: tobj = call walk(rest.2)
+  let r.13: tobj = con List #1(b.11, w.12)
+  return r.13
+b5:
+  tail call walk(rest.2)
+}
+",
+    );
+    insta::assert_snapshot!(function(&shown, "walk"), @"
+    fn walk(xs.0: tobj) -> tobj {
+      switch xs.0 List { #0 -> b1, #1(x.1: obj, rest.2: tobj) -> b2 }
+    b1:
+      return xs.0
+    b2:
+      switch x.1 T { #0(s.3: obj) -> b3, #1(s.4: obj) -> b4, #2(n.5: int) -> b5 }
+    b3:
+      release xs.0 List #1(x.1, rest.2)
+      release x.1 T #0(s.3)
+      let a.6: obj = call g(s.3)
+      let b.7: obj = con T #0(a.6)
+      let w.8: tobj = call walk(rest.2)
+      let r.9: tobj = con List #1(b.7, w.8)
+      return r.9
+    b4:
+      release xs.0 List #1(x.1, rest.2)
+      release x.1 T #1(s.4)
+      let b.10: obj = con T #1(s.4)
+      let w.11: tobj = call walk(rest.2)
+      let r.12: tobj = con List #1(b.10, w.11)
+      return r.12
+    b5:
+      release xs.0 List #1(_, rest.2)
+      tail call walk(rest.2)
+    }
+    ");
+}
+
+/// 保持された持ち主のRCの対象でないフィールドへの`switch`。ほかのフィールドは2つ以上の行き先で生きているが、
+/// scrutineeが属する持ち主なので、`switch`の前では解かず、行き先ごとに解く(docs/spec/lir.mdの「所有を取る時点」の5.)。
+#[test]
+fn the_owner_of_a_switched_field_is_resolved_in_the_arms() {
+    let shown = perceus_borrowed_text(
+        "\
+layout P { P(int, obj, obj) }
+entry f
+fn k(borrowed p.0: obj) -> int {
+  return 0
+}
+fn g(a.0: obj, b.1: obj) -> obj {
+  return a.0
+}
+fn f(o.0: obj) -> obj {
+  unpack o.0 P #0(t.1: int, a.2: obj, b.3: obj)
+  let n.4: int = call k(o.0)
+  switch t.1 { 0 -> b1, 1 -> b2, _ -> b3 }
+b1:
+  tail call g(a.2, b.3)
+b2:
+  tail call g(b.3, a.2)
+b3:
+  return a.2
+}
+",
+    );
+    insta::assert_snapshot!(function(&shown, "f"), @"
+    fn f(o.0: obj) -> obj {
+      unpack o.0 P #0(t.1: int, a.2: obj, b.3: obj)
+      let n.4: int = call k(o.0)
+      switch t.1 { 0 -> b1, 1 -> b2, _ -> b3 }
+    b1:
+      release o.0 P #0(_, a.2, b.3)
+      tail call g(a.2, b.3)
+    b2:
+      release o.0 P #0(_, a.2, b.3)
+      tail call g(b.3, a.2)
+    b3:
+      release o.0 P #0(_, a.2, _)
+      return a.2
+    }
+    ");
+}
+
+/// 所有になったscrutineeの持ち主も、`switch`の前では解かない。`x`は持ち主が生きている間に消費されて`dup`され、
+/// 所有になる。持ち主`o`は呼び出しの後で保持され、`y`は両方の腕で生きる。
+#[test]
+fn the_owner_of_an_owned_scrutinee_is_resolved_in_the_arms() {
+    let shown = perceus_borrowed_text(
+        "\
+layout P { P(obj, obj) }
+layout T { A(obj), B(obj) }
+entry f
+fn k(borrowed p.0: obj) -> int {
+  return 0
+}
+fn h(y.0: obj, r.1: obj) -> obj {
+  return y.0
+}
+fn f(o.0: obj) -> obj {
+  unpack o.0 P #0(x.1: obj, y.2: obj)
+  let r.3: obj = con T #0(x.1)
+  let n.4: int = call k(o.0)
+  switch x.1 T { #0(s.5: obj) -> b1, #1(s.6: obj) -> b2 }
+b1:
+  tail call h(y.2, r.3)
+b2:
+  tail call h(y.2, r.3)
+}
+",
+    );
+    insta::assert_snapshot!(function(&shown, "f"), @"
+    fn f(o.0: obj) -> obj {
+      unpack o.0 P #0(x.1: obj, y.2: obj)
+      dup x.1
+      dup x.1
+      let r.3: obj = con T #0(x.1)
+      let n.4: int = call k(o.0)
+      switch x.1 T { #0(s.5: obj) -> b1, #1(s.6: obj) -> b2 }
+    b1:
+      decref x.1
+      release o.0 P #0(_, y.2)
+      tail call h(y.2, r.3)
+    b2:
+      decref x.1
+      release o.0 P #0(_, y.2)
+      tail call h(y.2, r.3)
+    }
+    ");
+}
+
+/// 除くのはscrutineeが属する持ち主1つだけである。2つ目の保持された持ち主`q`のフィールドは2つの行き先で生きるので、
+/// `q`は`switch`の前で1回解き、`o`は行き先ごとに解く。
+#[test]
+fn only_the_scrutinee_owner_is_exempt() {
+    let shown = perceus_borrowed_text(
+        "\
+layout P { P(int, obj, obj) }
+layout Q { Q(obj) }
+entry f
+fn k(borrowed p.0: obj, borrowed q.1: obj) -> int {
+  return 0
+}
+fn g(a.0: obj, b.1: obj) -> obj {
+  return a.0
+}
+fn g3(a.0: obj, b.1: obj, c.2: obj) -> obj {
+  return a.0
+}
+fn f(o.0: obj, q.1: obj) -> obj {
+  unpack o.0 P #0(t.2: int, a.3: obj, b.4: obj)
+  unpack q.1 Q #0(c.5: obj)
+  let n.6: int = call k(o.0, q.1)
+  switch t.2 { 0 -> b1, 1 -> b2, _ -> b3 }
+b1:
+  tail call g3(a.3, b.4, c.5)
+b2:
+  tail call g3(b.4, a.3, c.5)
+b3:
+  tail call g(a.3, c.5)
+}
+",
+    );
+    insta::assert_snapshot!(function(&shown, "f"), @"
+    fn f(o.0: obj, q.1: obj) -> obj {
+      unpack o.0 P #0(t.2: int, a.3: obj, b.4: obj)
+      unpack q.1 Q #0(c.5: obj)
+      let n.6: int = call k(o.0, q.1)
+      release q.1 Q #0(c.5)
+      switch t.2 { 0 -> b1, 1 -> b2, _ -> b3 }
+    b1:
+      release o.0 P #0(_, a.3, b.4)
+      tail call g3(a.3, b.4, c.5)
+    b2:
+      release o.0 P #0(_, a.3, b.4)
+      tail call g3(b.4, a.3, c.5)
+    b3:
+      release o.0 P #0(_, a.3, _)
+      tail call g(a.3, c.5)
+    }
+    ");
+}
+
+/// 保持された持ち主の最後の借りた変数が`switch`の辺で死ぬと、持ち主はその行き先のエントリで手放す
+/// (docs/spec/lir.mdの「持ち主を手放す時点」)。終端まで持ち越さない。
+#[test]
+fn an_owner_whose_last_field_dies_on_an_edge_is_dropped_at_the_entry() {
+    let shown = perceus_borrowed_text(
+        "\
+layout P { P(obj, obj) }
+entry f
+fn k(borrowed p.0: obj) -> int {
+  return 0
+}
+fn f(o.0: obj, t.1: int) -> obj {
+  unpack o.0 P #0(a.2: obj, b.3: obj)
+  let n.4: int = call k(o.0)
+  switch t.1 { 0 -> b1, _ -> b2 }
+b1:
+  return a.2
+b2:
+  let e.5: obj = const \"e\"
+  return e.5
+}
+",
+    );
+    insta::assert_snapshot!(function(&shown, "f"), @r#"
+    fn f(o.0: obj, t.1: int) -> obj {
+      unpack o.0 P #0(a.2: obj, b.3: obj)
+      let n.4: int = call k(o.0)
+      switch t.1 { 0 -> b1, _ -> b2 }
+    b1:
+      release o.0 P #0(a.2, _)
+      return a.2
+    b2:
+      decref o.0
+      let e.5: obj = const "e"
+      return e.5
+    }
+    "#);
 }

@@ -5,7 +5,8 @@
 //! `switch`と`unpack`のフィールドは値から借りて始まり、読むだけなら借りたまま使う。所有を取るのは、消費するとき、
 //! 合流するブロックのエントリで生きているとき、持ち主の最後の参照を消費した後も生きているか、持ち主を貸さずに
 //! その最後の参照を消費する命令が貸すとき、保持されている持ち主に属して呼び出しの後で生きているか、その呼び出しが
-//! 貸すときだけである。持ち主がその命令で要るならフィールドを`dup`し、要らないなら持ち主を`release`で解いて
+//! 貸すとき、保持されている持ち主に属する変数のどれかが`switch`の2つ以上の行き先で生きるときだけである。
+//! 持ち主がその命令で要るならフィールドを`dup`し、要らないなら持ち主を`release`で解いて
 //! フィールドを受け取る (docs/spec/lir.mdの「Perceus」)。こうすると、分解した後に使わない持ち主のフィールドは
 //! `dup`されず、`Lin`の物体の参照は1つのまま保たれる。
 //!
@@ -18,7 +19,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::liveness::{Vars, counted, insert_var, live_after_term, live_in, step_back};
-use crate::liveset::{LiveSets, SetId};
+use crate::liveset::{LiveSets, MapId, SetId};
 use crate::{
     At, Atom, Block, BlockId, CasePattern, Ctor, Layout, Lends, LirFn, Mark, Program, Repr, Rhs,
     ScopeId, Stmt, StmtKind, Term, TermKind, VarId, VarInfo,
@@ -34,11 +35,13 @@ pub fn perceus(program: &mut Program) {
 }
 
 fn insert_rc(function: &mut LirFn, layouts: &[Layout], lends: Lends) {
-    // 振り分けのパスは、ここで手放しうる変数を`counted`で数える(docs/spec/lir.mdの「`switch`の振り分け」)。2つが
-    // ずれると見積もりが黙って外れるので、debugのビルドで同じ集合であることを確かめる
-    let counted = cfg!(debug_assertions).then(|| counted(function));
+    // 生存は所有しうる変数(`counted`)の上で求める。エントリで手放す変数を生存集合の差で求めるので、ほかの変数が
+    // 集合にあると、差がそれらの変数の数だけ手間を取り、何も出さずに時間が2乗になる(docs/spec/lir.mdの「Perceus の
+    // 時間」)。振り分けのパスも同じ`counted`で数えるので、その見積もりはここで手放す数と同じ変数の上にある
+    let counted = counted(function);
+    let vars = Vars::Counted(&counted);
     let mut sets = LiveSets::default();
-    let live_in = live_in(function, Vars::All, &mut sets);
+    let live_in = live_in(function, vars, &mut sets);
     let unboxed = function.struct_boxes();
     let mut fields = Fields {
         sets,
@@ -78,17 +81,15 @@ fn insert_rc(function: &mut LirFn, layouts: &[Layout], lends: Lends) {
         // 変数を持たない。合流するブロックも、引き継いだ所有に、借りていない引数を足す
         let mut state = entries.remove(&id).unwrap_or_else(|| {
             let owned = fields.owned(fields.sets.iter(live_in[index]).collect::<Vec<_>>());
-            State {
-                owned,
-                lent: FxHashMap::default(),
-            }
+            State::start(owned)
         });
         for &param in &block.params {
             if fields.rc(param) && !fields.lent_by_caller(param) {
                 state.owned = fields.sets.insert(state.owned, param);
+                state.live = fields.sets.insert(state.live, param);
             }
         }
-        let deaths = deaths(&mut fields.sets, block, after_term, live_in[index]);
+        let deaths = deaths(&mut fields.sets, block, after_term, live_in[index], vars);
         let mut live = live_in[index];
         let mut stmts = Vec::with_capacity(block.stmts.len());
         fields.at = block.stmts.first().map_or(block.term.at, |stmt| stmt.at);
@@ -102,13 +103,13 @@ fn insert_rc(function: &mut LirFn, layouts: &[Layout], lends: Lends) {
             }
             fields.stmt(&mut state, stmt, live, &mut stmts);
         }
-        fields.term(&mut state, &block.term, after_term, &mut stmts);
+        state.live = live;
+        fields.term(&mut state, &block.term, after_term, &live_in, &mut stmts);
         block.stmts = stmts;
         if let TermKind::Jump { target, args: _ } = block.term.kind {
-            let entry = entries.entry(target).or_insert_with(|| State {
-                owned: state.owned,
-                lent: FxHashMap::default(),
-            });
+            let entry = entries
+                .entry(target)
+                .or_insert_with(|| State::start(state.owned));
             debug_assert_eq!(
                 entry.owned, state.owned,
                 "every jump to a join leaves the same owned set"
@@ -116,7 +117,9 @@ fn insert_rc(function: &mut LirFn, layouts: &[Layout], lends: Lends) {
         }
         entries.extend(fields.switch_entries(&state, &block.term, &live_in));
     }
-    if let Some(counted) = counted {
+    // `counted`と`Fields::bind`の持ち主は、呼んだ側から借りた変数を別々に決める。2つがずれると生存集合が所有しうる
+    // 変数を落とすので、debugのビルドで同じ集合であることを確かめる
+    if cfg!(debug_assertions) {
         for (index, info) in function.vars.iter().enumerate() {
             let var = VarId(index as u32);
             debug_assert_eq!(
@@ -130,15 +133,34 @@ fn insert_rc(function: &mut LirFn, layouts: &[Layout], lends: Lends) {
     function.vars.append(&mut fields.drops);
 }
 
-/// 経路ごとの状態。借用は「持ち主を持ち、所有に入っていない」こと、保持は「所有で、生きていない」ことから決まる。
-/// 集合はどれも`Fields::sets`の持続する集合なので、状態を写す時間は持ち主の数に比例する。
-#[derive(Clone)]
+/// 経路ごとの状態(docs/spec/lir.mdの「経路ごとの状態」)。借用は「持ち主を持ち、所有に入っていない」ことから決まる。
+/// どれも`Fields::sets`の持続する集合か写像のIDなので、`switch`の行き先へは4つのIDを写すだけである。
+#[derive(Clone, Copy)]
 struct State {
     owned: SetId,
     /// 持ち主ごとの、それに属する生きている変数。空になった持ち主は除く。属する変数を生存集合から探すと、命令ごとの
     /// 手間が生存集合の大きさに比例し、全体で2乗になるので、持ち主から引けるようにする
     /// (docs/spec/lir.md の「Perceus の時間」)。
-    lent: FxHashMap<VarId, SetId>,
+    lent: MapId,
+    /// 保持している持ち主。所有していて生きておらず、`lent`に属する変数を持つ。呼び出しと`switch`の前で解く持ち主を
+    /// `lent`の全体を歩かずに選ぶために持つ
+    held: SetId,
+    /// 状態の位置で生きている変数。ブロックの終端では終端の前の生存集合である。行き先のエントリで手放す変数を、この
+    /// 集合とエントリの生存集合の差として、死ぬ変数の数に比例する手間で求める
+    live: SetId,
+}
+
+impl State {
+    /// 関数のエントリと合流するブロックの状態。所有だけで始まり、借りた変数も保持もない。所有がその位置の生存集合で
+    /// ある(どの`jump`の後の所有も、行き先のエントリの生存集合から引数を除いたものと等しい)。
+    fn start(owned: SetId) -> State {
+        State {
+            owned,
+            lent: MapId::EMPTY,
+            held: SetId::EMPTY,
+            live: owned,
+        }
+    }
 }
 
 /// 各文で死ぬ変数 (使って、その後で生きていない変数) と、定義して後で使う変数。前からたどるときに、これで生存集合を
@@ -148,12 +170,13 @@ fn deaths(
     block: &Block,
     after_term: SetId,
     live_in: SetId,
+    vars_of: Vars,
 ) -> Vec<(Vec<VarId>, Vec<VarId>)> {
     let mut live = after_term;
     block
         .term
         .kind
-        .for_each_atom(|atom| insert_var(&mut live, atom, Vars::All, sets));
+        .for_each_atom(|atom| insert_var(&mut live, atom, vars_of, sets));
     let mut deaths = Vec::with_capacity(block.stmts.len());
     for stmt in block.stmts.iter().rev() {
         debug_assert!(
@@ -176,7 +199,7 @@ fn deaths(
         died.sort_unstable();
         died.dedup();
         deaths.push((died, born));
-        step_back(stmt, &mut live, Vars::All, sets);
+        step_back(stmt, &mut live, vars_of, sets);
     }
     debug_assert_eq!(live, live_in, "the block's live-in set");
     deaths.reverse();
@@ -297,45 +320,60 @@ impl Fields<'_> {
                 && self.sets.contains(live, field)
                 && let Some(owner) = self.owner(field)
             {
-                let vars = state.lent.entry(owner).or_insert(SetId::EMPTY);
-                *vars = self.sets.insert(*vars, field);
+                let vars = self.sets.get_set(state.lent, owner);
+                let vars = self.sets.insert(vars, field);
+                state.lent = self.sets.put_set(state.lent, owner, vars);
             }
         }
     }
 
     /// 借りた変数が死んだか所有になったので、持ち主に属する変数から除く。
     fn unlend(&mut self, state: &mut State, var: VarId) {
-        if let Some(owner) = self.owner(var)
-            && let Some(vars) = state.lent.get_mut(&owner)
-        {
-            *vars = self.sets.remove(*vars, var);
-            if vars.is_empty() {
-                state.lent.remove(&owner);
+        if let Some(owner) = self.owner(var) {
+            let vars = self.sets.get_set(state.lent, owner);
+            if !vars.is_empty() {
+                let vars = self.sets.remove(vars, var);
+                state.lent = self.sets.put_set(state.lent, owner, vars);
             }
+        }
+    }
+
+    /// 所有していて`live`にない`var`を、属する生きている変数がなければ手放し、あれば保持する。
+    fn settle(&mut self, state: &mut State, var: VarId, live: SetId, out: &mut Vec<Stmt>) {
+        if !self.sets.contains(state.owned, var) || self.sets.contains(live, var) {
+            return;
+        }
+        if self.sets.get_set(state.lent, var).is_empty() {
+            state.owned = self.sets.remove(state.owned, var);
+            state.held = self.sets.remove(state.held, var);
+            self.discard(var, out);
+        } else {
+            state.held = self.sets.insert(state.held, var);
         }
     }
 
     /// ブロックのエントリで、所有していて死んでいる変数 (使わない引数、ほかの行き先だけが使う変数、フィールドを使わない
     /// scrutinee) を番号の順に捨てる。生きている変数が属している変数は、保持して後で手放す。
-    /// 所有していて死んでいる変数は`owned − live`で求めるので、時間は生存集合の大きさによらない。
+    /// 死ぬ変数は、状態の位置の生存集合とエントリの生存集合の差で求める。どちらの集合も所有しうる変数だけを持つので、
+    /// 時間は辺で死ぬ変数の数に比例し、生存集合の大きさにも持ち主の数にもよらない(docs/spec/lir.mdの「Perceus の時間」)。
     fn enter(&mut self, state: &mut State, live: SetId, out: &mut Vec<Stmt>) {
-        let sets = &mut self.sets;
-        state.lent.retain(|_, vars| {
-            let dead = sets.difference(*vars, live);
-            *vars = sets.difference(*vars, dead);
-            !vars.is_empty()
-        });
-        let dead: Vec<VarId> = {
-            let dead = self.sets.difference(state.owned, live);
-            self.sets
-                .iter(dead)
-                .filter(|var| !state.lent.contains_key(var))
-                .collect()
-        };
+        let dead = self.sets.difference(state.live, live);
+        let dead: Vec<VarId> = self.sets.iter(dead).collect();
+        let mut candidates = Vec::new();
         for var in dead {
-            state.owned = self.sets.remove(state.owned, var);
-            self.discard(var, out);
+            if self.sets.contains(state.owned, var) {
+                candidates.push(var);
+            } else if self.borrowed(state.owned, var) {
+                self.unlend(state, var);
+                candidates.extend(self.owner(var));
+            }
         }
+        candidates.sort_unstable();
+        candidates.dedup();
+        for var in candidates {
+            self.settle(state, var, live, out);
+        }
+        state.live = live;
     }
 
     /// 所有していて、属する生きている変数のない `var` を手放す。構造体の `unbox` の箱で `unr` でないものは `drop` に
@@ -387,7 +425,8 @@ impl Fields<'_> {
         for var in &consumed {
             if self.sets.contains(state.owned, *var)
                 && !is_live(&self.sets, *var)
-                && let Some(&vars) = state.lent.get(var)
+                && let vars = self.sets.get_set(state.lent, *var)
+                && !vars.is_empty()
             {
                 let last = !lent.contains(var);
                 take.extend(
@@ -404,18 +443,20 @@ impl Fields<'_> {
                 ..
             } | StmtKind::LetMany { .. }
         ) {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "`take`は`Perceus::take`が整列と重複の除去をしてから使う"
-            )]
-            take.extend(
-                state
-                    .lent
-                    .iter()
-                    .filter(|(owner, _)| !need.contains(&self.sets, **owner))
-                    .flat_map(|(_, &vars)| self.sets.iter(vars))
-                    .filter(|var| is_live(&self.sets, *var) || lent.contains(var)),
-            );
+            // 必要でない持ち主は、どれも保持されている。命令の前で生きていないためである。そこで`lent`の全体でなく
+            // 保持している持ち主を歩く。どれも呼び出しの前で解くので、歩く手間は出す命令で払われる
+            for owner in self.sets.iter(state.held).collect::<Vec<_>>() {
+                debug_assert!(
+                    !need.contains(&self.sets, owner),
+                    "a held owner is not needed"
+                );
+                let vars = self.sets.get_set(state.lent, owner);
+                take.extend(
+                    self.sets
+                        .iter(vars)
+                        .filter(|var| is_live(&self.sets, *var) || lent.contains(var)),
+                );
+            }
         }
         self.take(state, take, &need, out);
         out.extend(
@@ -487,22 +528,26 @@ impl Fields<'_> {
         candidates.sort_unstable();
         candidates.dedup();
         for var in candidates {
-            if self.sets.contains(state.owned, var)
-                && !is_live(&self.sets, var)
-                && !state.lent.contains_key(&var)
-            {
-                state.owned = self.sets.remove(state.owned, var);
-                self.discard(var, out);
-            }
+            self.settle(state, var, live, out);
         }
     }
 
     /// `return`、`tail`、`jump` の前に置く命令。実引数と、`jump` の行き先のエントリで生きている借りた変数の所有を取り、
     /// 消費の数の `dup` を置き、保持している変数を手放す。合流するブロックは所有だけで始まるので、どの辺でも所有は
-    /// 行き先のエントリの生存集合と一致する。`switch` は scrutinee を読むだけなので、何も置かない。
-    fn term(&mut self, state: &mut State, term: &Term, after: SetId, out: &mut Vec<Stmt>) {
+    /// 行き先のエントリの生存集合と一致する。`switch`はscrutineeを読むだけなので、2つ以上の行き先で要る保持された
+    /// 持ち主を解くほかは何も置かない。
+    fn term(
+        &mut self,
+        state: &mut State,
+        term: &Term,
+        after: SetId,
+        live_in: &[SetId],
+        out: &mut Vec<Stmt>,
+    ) {
         self.at = term.at;
+        self.check_held(state);
         if matches!(&term.kind, TermKind::Switch { .. }) {
+            self.before_switch(state, term, after, live_in, out);
             return;
         }
         let used = vars(|f| term.kind.for_each_atom(f));
@@ -520,17 +565,14 @@ impl Fields<'_> {
             .partition(|&var| self.lent_by_caller(var));
         let mut take = consumed.clone();
         if matches!(&term.kind, TermKind::Jump { .. }) {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "`take`は`Perceus::take`が整列と重複の除去をしてから使う"
-            )]
-            take.extend(
-                state
-                    .lent
-                    .values()
-                    .flat_map(|&vars| self.sets.iter(vars))
-                    .filter(|&var| self.sets.contains(after, var)),
-            );
+            // 行き先で生きている借りた変数は、どれもここで所有を取るので、写像を歩く手間は出す命令で払われる
+            let vars: Vec<VarId> = self
+                .sets
+                .map_entries(state.lent)
+                .flat_map(|(_, vars)| self.sets.iter(vars))
+                .filter(|&var| self.sets.contains(after, var))
+                .collect();
+            take.extend(vars);
         }
         self.take(
             state,
@@ -559,13 +601,97 @@ impl Fields<'_> {
             state.owned = self.sets.remove(state.owned, var);
             self.discard(var, out);
         }
-        debug_assert!(
-            self.sets.iter(state.owned).eq(self
+        state.held = SetId::EMPTY;
+        // 生存集合は所有しうる変数だけを持つので、終端の後の所有はその生存集合そのものである。集合はhash-consするので、
+        // IDを比べれば足り、`jump`ごとに集合を回さない
+        debug_assert_eq!(state.owned, after, "the owned set at the end of a block");
+    }
+
+    /// 保持している持ち主のうち、属する変数のどれかが2つ以上の行き先で生きているものを、`switch`の前で1回解く
+    /// (docs/spec/lir.mdの「所有を取る時点」の5.)。行き先ごとに解くと、n個の持ち主をm本の腕でn·m回解くためである。
+    /// 変数が生きている行き先の数は、行き先ごとに死ぬ変数(終端の前の生存集合とエントリの生存集合の差)を数えて求める
+    /// ので、持ち主と行き先の組をたどらない。
+    fn before_switch(
+        &mut self,
+        state: &mut State,
+        term: &Term,
+        after: SetId,
+        live_in: &[SetId],
+        out: &mut Vec<Stmt>,
+    ) {
+        let TermKind::Switch { scrutinee, .. } = &term.kind else {
+            return;
+        };
+        let targets: Vec<BlockId> = term.kind.successors().collect();
+        if targets.len() < 2 || state.held.is_empty() {
+            return;
+        }
+        let mut deaths: FxHashMap<VarId, usize> = FxHashMap::default();
+        for &target in &targets {
+            let gone = self.sets.difference(state.live, live_in[target.0 as usize]);
+            for var in self.sets.iter(gone) {
+                if self.borrowed(state.owned, var)
+                    && let Some(owner) = self.owner(var)
+                    && self.sets.contains(state.held, owner)
+                {
+                    *deaths.entry(var).or_default() += 1;
+                }
+            }
+        }
+        // scrutineeが属する持ち主は前で解かず、行き先ごとに解く。`switch`はその持ち主の中身で分かれるので、腕ごとに
+        // 要るフィールドが違い、前で解くと、どの腕も自分が使わないフィールドを手放すことになる。除く持ち主は
+        // `switch`ごとに1つなので、解く所は行き先の数で抑えられる(docs/spec/lir.mdの「所有を取る時点」の5.)
+        let exempt = match *scrutinee {
+            Atom::Var(value) => self.owner(value),
+            _ => None,
+        };
+        let mut take = Vec::new();
+        for owner in self.sets.iter(state.held) {
+            if Some(owner) == exempt {
+                continue;
+            }
+            let vars = self.sets.get_set(state.lent, owner);
+            let wide = self
                 .sets
-                .iter(after)
-                .filter(|&var| self.rc(var) && !self.lent_by_caller(var))),
-            "the owned set at the end of a block"
+                .iter(vars)
+                .any(|var| targets.len() - deaths.get(&var).copied().unwrap_or(0) >= 2);
+            if wide {
+                take.extend(self.sets.iter(vars));
+            }
+        }
+        let used = vars(|f| term.kind.for_each_atom(f));
+        self.take(
+            state,
+            take,
+            &Need {
+                live: after,
+                used: &used,
+            },
+            out,
         );
+        self.check_held(state);
+    }
+
+    /// 保持している持ち主は、所有していて生きておらず、属する変数を持つ。呼び出しの前の歩きと`switch`の前で解く
+    /// 判断はこの集合だけを見るので、debugのビルドで終端ごとに確かめる。文ごとには確かめない。保持の集合の大きさが
+    /// 文ごとにかかり、線形の時間のテストが2乗になるためである。
+    fn check_held(&self, state: &State) {
+        if cfg!(debug_assertions) {
+            for owner in self.sets.iter(state.held) {
+                debug_assert!(
+                    self.sets.contains(state.owned, owner),
+                    "a held owner is owned"
+                );
+                debug_assert!(
+                    !self.sets.contains(state.live, owner),
+                    "a held owner is dead"
+                );
+                debug_assert!(
+                    !self.sets.get_set(state.lent, owner).is_empty(),
+                    "a held owner has borrowed variables"
+                );
+            }
+        }
     }
 
     /// `switch` の行き先ごとのエントリの状態。case のフィールドは借りた変数として加わる。
@@ -586,7 +712,7 @@ impl Fields<'_> {
         };
         let mut entries = Vec::with_capacity(cases.len() + 1);
         for case in cases {
-            let mut entry = state.clone();
+            let mut entry = *state;
             if let [CasePattern::Tag(tag)] = case.patterns[..] {
                 // タグの `switch` はいつも配置を持つ (docs/spec/lir.md の「データの配置」)。持たない IR を黙って
                 // 飛ばすと `release` が抜けるので、止める
@@ -605,7 +731,7 @@ impl Fields<'_> {
             }
             entries.push((case.target, entry));
         }
-        entries.extend(default.map(|default| (default, state.clone())));
+        entries.extend(default.map(|default| (default, *state)));
         entries
     }
 
@@ -639,7 +765,9 @@ impl Fields<'_> {
     fn resolve(&mut self, state: &mut State, owner: VarId, need: &Need, out: &mut Vec<Stmt>) {
         // 命令の前で生きている、`owner` に属する変数は、どれもこの命令で必要である。命令の前の生存集合は、命令の後の
         // 生存集合と命令が使う変数の和に含まれるためである
-        let needed_set = state.lent.remove(&owner).unwrap_or(SetId::EMPTY);
+        let needed_set = self.sets.get_set(state.lent, owner);
+        state.lent = self.sets.put_set(state.lent, owner, SetId::EMPTY);
+        state.held = self.sets.remove(state.held, owner);
         let needed: Vec<VarId> = self.sets.iter(needed_set).collect();
         debug_assert!(needed.iter().all(|&var| need.contains(&self.sets, var)));
         let owned = state.owned;

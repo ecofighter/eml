@@ -610,7 +610,8 @@ const JOBS: &str = "import std.FileIn\n\ndata Job =\n  | Read FileIn.FileIn Int\
 #[test]
 fn guarded_arm_with_a_linear_field_has_no_dup() {
     // ガードの節点で持ち主を開くので、`Lin`の欄と持ち主がガードの呼び出しをまたがない。Perceusは欄を`dup`しない
-    // (docs/spec/core-ir.mdの「変換の規則」)
+    // (docs/spec/core-ir.mdの「変換の規則」)。`h.1`はガードの`switch`の2つの行き先で生きているので、`job.0`は
+    // `switch`の前で1回解く(docs/spec/lir.mdの「所有を取る時点」の5.)
     let text = format!(
         "{JOBS}{HIDE}big : Int -> Bool\nbig n = n > 10\n\nf : Job -> <IO> Int\nf job = match job with\n  | Read h n when big n ->\n      FileIn.close h\n      n\n  | other -> finish other\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box g = hide 0 f\n  println (show (g (Read (FileIn.open \"input.txt\") 1)))"
     );
@@ -621,14 +622,13 @@ fn guarded_arm_with_a_linear_field_has_no_dup() {
       switch job.0 Job { #0(h.1: obj lin, n.2: int) -> b1, _ -> b2 }
     b1:
       let t.3: enum = extern "core.Prelude.Ord Int.>"(n.2, 10)
+      release job.0 Job #0(h.1, _)
       switch t.3 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b2:
       switch job.0 Job { #0(h.4: obj lin, n.5: int) -> b5, #1 -> b7 }
     b3:
-      release job.0 Job #0(h.1, _)
       jump b6(h.1, n.2)
     b4:
-      release job.0 Job #0(h.1, _)
       let t.6: unit = extern std.FileIn.close(h.1)
       return n.2
     b5:
@@ -640,6 +640,58 @@ fn guarded_arm_with_a_linear_field_has_no_dup() {
     b7:
       let u.10: unit = drop job.0
       return 0
+    }
+    "#);
+}
+
+/// `Lin`の欄が入れ子の持ち主の下にあり、ガードの`switch`の2つの行き先で欄も持ち主も要る形。`switch`の前で2つの
+/// 持ち主を解いても、`Lin`の欄は`dup`しない。ガードの節点が持ち主を開くので、`Lin`の欄とそれを分解した値は一緒に
+/// 生きない(docs/spec/lir.mdの「持ち主を解く」)。同じ形のプログラムは
+/// `tests/ui/run/linearity/guarded_lin_field_under_two_owners.em`で走る。
+#[test]
+fn a_lin_field_under_two_owners_resolved_before_a_guard_has_no_dup() {
+    let text = "import std.FileIn\nimport std.String\n\ndata Job =\n  | Read FileIn.FileIn Int\n  | Idle\n\ndata Wrap =\n  | Wrap Job String\n  | Bare Int\n\ndata Box a = | Box a\n\nhide : Int -> a -> <Panic> Box a\nhide n x = if n <= 0 then Box x else hide (n - 1) x\n\nbig : Int -> Bool\nbig n = n > 10\n\nfinish : Job -> <IO> Int\nfinish job = match job with\n  | Read h n ->\n      FileIn.close h\n      n\n  | Idle -> 0\n\nlens : String -> Int -> <Panic> Int\nlens s n = if n == 0 then String.byte_length s else lens s (n - 1)\n\nf : Wrap -> <IO, Panic> Int\nf w = match w with\n  | Wrap (Read h n) s when big n ->\n      FileIn.close h\n      n + lens s 1\n  | Wrap j s -> finish j + lens s 1\n  | Bare k -> k\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box g = hide 0 f\n  println (show (g (Wrap (Read (FileIn.open \"input.txt\") 1) \"ab\")))";
+    let f = function(&lir_text(text, eml_lir::Pass::Perceus), "f");
+    assert!(!f.contains("dup h"), "{f}");
+    insta::assert_snapshot!(f, @r#"
+    fn f(w.0: obj lin) -> int {
+      switch w.0 Wrap { #0(j.1: tobj lin, s.2: obj) -> b1, #1(k.3: int) -> b2 }
+    b1:
+      switch j.1 Job { #0(h.4: obj lin, n.5: int) -> b3, _ -> b4 }
+    b2:
+      let u.6: unit = drop w.0
+      return k.3
+    b3:
+      let t.7: enum = extern "core.Prelude.Ord Int.>"(n.5, 10)
+      release w.0 Wrap #0(j.1, s.2)
+      release j.1 Job #0(h.4, _)
+      switch t.7 core.Prelude.Bool { #0 -> b5, #1 -> b6 }
+    b4:
+      release w.0 Wrap #0(j.1, s.2)
+      jump b7(j.1, s.2)
+    b5:
+      let d.8: tobj lin = con Job #0(h.4, n.5)
+      jump b7(d.8, s.2)
+    b6:
+      let t.9: unit = extern std.FileIn.close(h.4)
+      let t.10: int = call lens(s.2, 1)
+      decref s.2
+      let t.11: int = extern "core.Prelude.Num Int.+"(n.5, t.10)
+      return t.11
+    b7(j.12: tobj lin, s.13: obj):
+      switch j.12 Job { #0(h.14: obj lin, n.15: int) -> b8, #1 -> b9 }
+    b8:
+      release j.12 Job #0(h.14, _)
+      let t.16: unit = extern std.FileIn.close(h.14)
+      jump b10(n.15)
+    b9:
+      let u.17: unit = drop j.12
+      jump b10(0)
+    b10(t.18: int):
+      let t.19: int = call lens(s.13, 1)
+      decref s.13
+      let t.20: int = extern "core.Prelude.Num Int.+"(t.18, t.19)
+      return t.20
     }
     "#);
 }
