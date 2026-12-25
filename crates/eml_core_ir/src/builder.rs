@@ -138,12 +138,12 @@ impl FnBuilder {
             layout: Some(layout),
             cases: vec![
                 Case {
-                    pattern: CasePattern::Tag(FALSE),
+                    patterns: vec![CasePattern::Tag(FALSE)],
                     fields: Vec::new(),
                     target: on_false,
                 },
                 Case {
-                    pattern: CasePattern::Tag(TRUE),
+                    patterns: vec![CasePattern::Tag(TRUE)],
                     fields: Vec::new(),
                     target: on_true,
                 },
@@ -383,12 +383,12 @@ mod tests {
             layout: None,
             cases: vec![
                 Case {
-                    pattern: CasePattern::Int(0),
+                    patterns: vec![CasePattern::Int(0)],
                     fields: Vec::new(),
                     target: zero,
                 },
                 Case {
-                    pattern: CasePattern::Int(1),
+                    patterns: vec![CasePattern::Int(1)],
                     fields: Vec::new(),
                     target: one,
                 },
@@ -458,7 +458,7 @@ mod tests {
             scrutinee: Atom::Var(n),
             layout: None,
             cases: vec![Case {
-                pattern: CasePattern::Int(0),
+                patterns: vec![CasePattern::Int(0)],
                 fields: Vec::new(),
                 target: zero,
             }],
@@ -479,7 +479,7 @@ mod tests {
             scrutinee: Atom::Var(n),
             layout: None,
             cases: vec![Case {
-                pattern: CasePattern::Int(1),
+                patterns: vec![CasePattern::Int(1)],
                 fields: Vec::new(),
                 target: left,
             }],

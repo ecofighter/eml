@@ -3,7 +3,7 @@
 //! tests/perceus.rs にある。
 
 use eml_extern::Extern;
-use eml_lir::liveness::{insert_var, live_after_term, live_in, step_back};
+use eml_lir::liveness::{Vars, insert_var, live_after_term, live_in, step_back};
 use eml_lir::liveset::LiveSets;
 use eml_lir::{Atom, Rhs, StmtKind, VarId};
 
@@ -287,14 +287,14 @@ fn interpolation_keeps_only_the_accumulator_live_across_holes() {
         .find(|function| function.name == "f")
         .expect("a function `f`");
     let mut sets = LiveSets::default();
-    let live_in = live_in(f, &mut sets);
+    let live_in = live_in(f, Vars::All, &mut sets);
     let mut calls = 0;
     for block in &f.blocks {
         let mut live = live_after_term(f, &block.term, &live_in, &mut sets);
         block
             .term
             .kind
-            .for_each_atom(|atom| insert_var(&mut live, atom, &mut sets));
+            .for_each_atom(|atom| insert_var(&mut live, atom, Vars::All, &mut sets));
         // 後ろからたどるので、呼び出しに着いたときの `accumulator` は、その後で穴の値をつなぐ `++` の左の引数
         // (組み立て中の文字列) である
         let mut accumulator = None;
@@ -319,7 +319,7 @@ fn interpolation_keeps_only_the_accumulator_live_across_holes() {
                 }
                 _ => {}
             }
-            step_back(stmt, &mut live, &mut sets);
+            step_back(stmt, &mut live, Vars::All, &mut sets);
         }
     }
     // 穴の `display` は小さいので展開されて extern の `show` になり、呼び出しは穴ごとに `g` の1つだけ残る

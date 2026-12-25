@@ -1923,3 +1923,36 @@ main () =
     };
     assert_eq!((increments(300), increments(3000)), (0, 0));
 }
+
+/// 腕kだけがk番目の文字列を使う64本の腕の`match`。振り分けのパスは`switch`を木に分け、腕の入口で手放す命令を木の節点に
+/// 移す(docs/spec/lir.mdの「`switch`の振り分け」)。どの値で入っても、葉に着くまでに手放す値の集合は分ける前の
+/// 腕のエントリと同じなので、`RunStats`の数は分けない`switch`と変わらない。
+#[test]
+fn a_split_switch_drops_what_the_switch_dropped() {
+    let n = 64;
+    let mut text = String::from(
+        "data P =\n  | P String U\n\ndata U =\n  | S P\n  | N\n\n\
+         mk : Int -> <Panic> P\nmk n = if n == 0 then P \"a\" N else P \"b\" (S (mk (n - 1)))\n\n\
+         num : Int -> <Panic> Int\nnum n = if n == 0 then 0 else num (n - 1)\n\n\
+         keep : P -> <Panic> Int\nkeep p = match p with\n  | P _ N -> 1\n  | P _ (S q) -> keep q\n\n\
+         main : Unit -> <IO, Panic> Unit\nmain () =\n",
+    );
+    for i in 0..n {
+        writeln!(text, "  let (P s{i} _) = mk {}", i % 3).unwrap();
+    }
+    text.push_str("  let r =\n    match num 3 with\n");
+    for k in 0..n {
+        writeln!(text, "      | {k} -> keep (P s{k} N)").unwrap();
+    }
+    text.push_str("      | _ -> 0\n  println (show r)\n");
+    let stats = stats(&text, "1\n");
+    assert_eq!(
+        (
+            stats.rc_decrements,
+            stats.allocations,
+            stats.reuses,
+            stats.peak_objects
+        ),
+        (176, 192, 1, 20)
+    );
+}

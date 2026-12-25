@@ -5,28 +5,96 @@
 use crate::liveset::{LiveSets, SetId};
 use crate::{Atom, BlockId, LirFn, Rhs, Stmt, StmtKind, Term, TermKind, VarId};
 
+/// 生存を求める変数の集まり。集合はこの中の変数だけを持つ(docs/spec/lir.mdの「生存解析」)。
+#[derive(Clone, Copy)]
+pub enum Vars<'a> {
+    /// 関数のすべての変数
+    All,
+    Counted(&'a Counted),
+}
+
+impl Vars<'_> {
+    fn has(self, var: VarId) -> bool {
+        match self {
+            Vars::All => true,
+            Vars::Counted(counted) => counted.contains(var),
+        }
+    }
+}
+
+/// 数える変数。RCの対象で、呼んだ側から借りていない変数である。呼んだ側から借りた変数は、ブロックの貸された引数と、
+/// そういう変数から`unpack`、構造体の`unbox`、`switch`のcaseで束縛したフィールドで、Perceusはどれも所有にしない
+/// (docs/spec/lir.mdの「Perceus」)。
+pub struct Counted(Vec<bool>);
+
+impl Counted {
+    pub fn contains(&self, var: VarId) -> bool {
+        self.0[var.0 as usize]
+    }
+}
+
+/// 関数の数える変数。定義はその使いを支配し、辺は番号の大きいブロックへ向かうので(R2、R5)、ブロックを番号の順に
+/// 1回たどれば、フィールドを束縛する所で値が借りたものかはもう分かっている。
+pub fn counted(function: &LirFn) -> Counted {
+    let mut lent = vec![false; function.vars.len()];
+    for block in &function.blocks {
+        for &param in &block.borrowed {
+            lent[param.0 as usize] = true;
+        }
+        for stmt in &block.stmts {
+            if let StmtKind::Unpack { value, .. } | StmtKind::UnboxStruct { value, .. } = stmt.kind
+                && lent[value.0 as usize]
+            {
+                for def in stmt.kind.defs() {
+                    lent[def.0 as usize] = true;
+                }
+            }
+        }
+        if let TermKind::Switch {
+            scrutinee: Atom::Var(value),
+            cases,
+            ..
+        } = &block.term.kind
+            && lent[value.0 as usize]
+        {
+            for field in cases.iter().flat_map(|case| &case.fields) {
+                lent[field.0 as usize] = true;
+            }
+        }
+    }
+    Counted(
+        function
+            .vars
+            .iter()
+            .zip(lent)
+            .map(|(var, lent)| var.repr.is_rc() && !lent)
+            .collect(),
+    )
+}
+
 /// ブロックごとのエントリの生存集合。`BlockId`の番号で引く。エントリは、ブロックの引数とcaseのフィールドを
-/// 束縛した後の位置なので、使う引数とフィールドも集合に入る。RCの対象に限らず、すべての変数を持つ。集合は`sets`の
+/// 束縛した後の位置なので、使う引数とフィールドも集合に入る。集合は`vars`の変数だけを持つ。集合は`sets`の
 /// 持続する集合で、ブロックの集合を写さずに作るので、多くの値が多くのブロックにわたって生きても時間は2乗にならない
 /// (docs/spec/lir.mdの「生存解析」)。
-pub fn live_in(function: &LirFn, sets: &mut LiveSets) -> Vec<SetId> {
+pub fn live_in(function: &LirFn, vars: Vars, sets: &mut LiveSets) -> Vec<SetId> {
     let mut live_in = vec![SetId::EMPTY; function.blocks.len()];
     for (index, block) in function.blocks.iter().enumerate().rev() {
         let mut live = live_after_term(function, &block.term, &live_in, sets);
         block
             .term
             .kind
-            .for_each_atom(|atom| insert_var(&mut live, atom, sets));
+            .for_each_atom(|atom| insert_var(&mut live, atom, vars, sets));
         for stmt in block.stmts.iter().rev() {
-            step_back(stmt, &mut live, sets);
+            step_back(stmt, &mut live, vars, sets);
         }
         live_in[index] = live;
     }
     live_in
 }
 
-/// 終端の後で生きている変数。終端そのものが使う変数は入らない。`return` と `tail` の後には何も残らない。`jump` は
-/// (行き先のエントリ − 行き先の引数)、`switch` は各 case の (行き先のエントリ − フィールド) と default のエントリの和である。
+/// 終端の後で生きている変数。行き先のエントリの集合から作るので、その集合と同じ変数の集まりの上にある。終端そのものが
+/// 使う変数は入らない。`return`と`tail`の後には何も残らない。`jump`は
+/// (行き先のエントリ − 行き先の引数)、`switch`は各caseの(行き先のエントリ − フィールド)とdefaultのエントリの和である。
 pub fn live_after_term(
     function: &LirFn,
     term: &Term,
@@ -60,16 +128,19 @@ pub fn live_after_term(
 }
 
 /// 文の前で生きている変数に更新する。`dup`、`decref`、`release`も変数を使うものとして数え、Perceusの後のIRにも
-/// 使えるようにする。tokenも、`con`の受け取りと`drop_token`を使いとして数える。
-pub fn step_back(stmt: &Stmt, live: &mut SetId, sets: &mut LiveSets) {
+/// 使えるようにする。tokenも、`con`の受け取りと`drop_token`を使いとして数える。`vars`にない変数は入れない。
+pub fn step_back(stmt: &Stmt, live: &mut SetId, vars: Vars, sets: &mut LiveSets) {
     let stmt = &stmt.kind;
     for var in stmt.defs() {
         *live = sets.remove(*live, var);
     }
-    match stmt {
-        StmtKind::Dup(var) | StmtKind::Decref(var) | StmtKind::DropToken(var) => {
-            *live = sets.insert(*live, *var);
+    let mut insert = |var: VarId| {
+        if vars.has(var) {
+            *live = sets.insert(*live, var);
         }
+    };
+    match stmt {
+        StmtKind::Dup(var) | StmtKind::Decref(var) | StmtKind::DropToken(var) => insert(*var),
         StmtKind::Release {
             value,
             ctor: _,
@@ -77,9 +148,9 @@ pub fn step_back(stmt: &Stmt, live: &mut SetId, sets: &mut LiveSets) {
             token: _,
             unboxed: _,
         } => {
-            *live = sets.insert(*live, *value);
+            insert(*value);
             for &field in fields.iter().flatten() {
-                *live = sets.insert(*live, field);
+                insert(field);
             }
         }
         StmtKind::Let { var: _, rhs } => {
@@ -87,18 +158,28 @@ pub fn step_back(stmt: &Stmt, live: &mut SetId, sets: &mut LiveSets) {
                 reuse: Some(reuse), ..
             } = rhs
             {
-                *live = sets.insert(*live, reuse.token);
+                insert(reuse.token);
             }
-            stmt.for_each_atom(|atom| insert_var(live, atom, sets));
+            stmt.for_each_atom(|atom| {
+                if let Atom::Var(var) = atom {
+                    insert(var);
+                }
+            });
         }
-        StmtKind::LetMany { .. } | StmtKind::Unpack { .. } | StmtKind::UnboxStruct { .. } => {
-            stmt.for_each_atom(|atom| insert_var(live, atom, sets))
-        }
+        StmtKind::LetMany { .. } | StmtKind::Unpack { .. } | StmtKind::UnboxStruct { .. } => stmt
+            .for_each_atom(|atom| {
+                if let Atom::Var(var) = atom {
+                    insert(var);
+                }
+            }),
     }
 }
 
-pub fn insert_var(live: &mut SetId, atom: Atom, sets: &mut LiveSets) {
-    if let Atom::Var(var) = atom {
+/// `atom`が`vars`の変数なら入れる。
+pub fn insert_var(live: &mut SetId, atom: Atom, vars: Vars, sets: &mut LiveSets) {
+    if let Atom::Var(var) = atom
+        && vars.has(var)
+    {
         *live = sets.insert(*live, var);
     }
 }
@@ -192,7 +273,7 @@ mod tests {
     fn live_in_agrees_with_copied_sets() {
         let function = branches(64);
         let mut sets = LiveSets::default();
-        let live_in = live_in(&function, &mut sets);
+        let live_in = live_in(&function, Vars::All, &mut sets);
         let expected = reference(&function);
         assert_eq!(live_in.len(), expected.len());
         for (set, expected) in live_in.iter().zip(&expected) {
@@ -211,7 +292,7 @@ mod tests {
         let n = 4096;
         let function = branches(n);
         let mut sets = LiveSets::default();
-        let live_in = live_in(&function, &mut sets);
+        let live_in = live_in(&function, Vars::All, &mut sets);
         assert_eq!(sets.iter(live_in[3 * n]).count(), n);
         assert!(
             sets.nodes() < 64 * n,

@@ -556,7 +556,7 @@ fn prompt_calls_nothing_before_yield_finish() {
     for status in [1, 2] {
         let case = cases
             .iter()
-            .find(|case| case.pattern == eml_lir::CasePattern::Int(status))
+            .find(|case| case.patterns == [eml_lir::CasePattern::Int(status)])
             .unwrap_or_else(|| panic!("`prompt$` has no case {status}"));
         let stmts = &prompt.blocks[case.target.0 as usize].stmts;
         let finish = stmts

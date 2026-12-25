@@ -431,12 +431,16 @@ impl Maps {
                 cases: cases
                     .iter()
                     .map(|case| Case {
-                        pattern: match case.pattern {
-                            CasePattern::String(index) => {
-                                CasePattern::String(flip(self.strings, index))
-                            }
-                            pattern => pattern,
-                        },
+                        patterns: case
+                            .patterns
+                            .iter()
+                            .map(|&pattern| match pattern {
+                                CasePattern::String(index) => {
+                                    CasePattern::String(flip(self.strings, index))
+                                }
+                                pattern => pattern,
+                            })
+                            .collect(),
                         fields: case.fields.iter().map(|&v| var(v)).collect(),
                         target: case.target,
                     })

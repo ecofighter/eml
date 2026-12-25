@@ -70,7 +70,7 @@ pub(super) fn prompt(resume: FnIdx, rewind: FnIdx, root: SourceId) -> CoreFn {
         layout: None,
         cases: (0..3)
             .map(|status| Case {
-                pattern: CasePattern::Int(status),
+                patterns: vec![CasePattern::Int(status)],
                 fields: Vec::new(),
                 target: targets[status as usize],
             })

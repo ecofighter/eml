@@ -2427,4 +2427,42 @@ mod front {
             }
         }
     }
+    /// 継ぎ目から読んだ、合うcaseも`default`もない`switch`は、組んだアプリでも`eml run`と同じ内部の誤りで止まる
+    /// (docs/spec/lir.mdの「エンジンの約束」のR-19)。フロントエンドはLIRを返すだけのスクリプトである。
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn a_switch_without_a_case_stops_the_app() {
+        use crate::cli::build::fake_linker;
+        use crate::front::totality::NO_CASE;
+        let dir = crate::common::temp_project(
+            "aot-no-case",
+            &[
+                (
+                    "main.em",
+                    "main : Unit -> <IO> Unit\nmain () = println \"hi\"\n",
+                ),
+                ("body.lir", NO_CASE),
+            ],
+        );
+        let body = format!(
+            "printf 'eml-lir {}\\n'\ncat \"{}\"",
+            eml_cli::seam::DIGEST,
+            dir.join("body.lir").display()
+        );
+        let front = fake_linker(&dir, "front", &body);
+        let program = dir.join("main.em");
+        let app = App::build(&program, "console", &["--front", front.to_str().unwrap()]);
+        let output = app.run(&[], &[]);
+        assert_eq!(
+            show(&output),
+            (
+                String::new(),
+                "runtime error: internal error: a switch has no case for its value in `<native code>`\n"
+                    .to_string()
+            )
+        );
+        assert_eq!(output.status.code(), Some(1));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

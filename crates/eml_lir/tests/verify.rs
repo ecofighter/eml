@@ -1255,17 +1255,17 @@ fn a_tag_switch_is_on_a_variable_with_the_repr_of_its_layout() {
     );
 }
 
+/// LIRのタグの`switch`は、`default`がなくても配置を覆わなくてよい。合うcaseのない値は内部の誤りで止まる。Core IRは
+/// 覆うことを求める(`eml_core_ir`のtests/verify.rs)。
 #[test]
-fn a_tag_switch_without_a_default_has_a_case_for_every_constructor() {
+fn a_tag_switch_without_a_default_need_not_cover_its_layout() {
     let text = switching(
         OPTION,
         "d.0: tobj",
         "switch d.0 Option { #1(x.1: obj) -> b1 }",
     );
-    assert_eq!(
-        layout_error(&text),
-        "a switch on `Option` has no default and no case for #0"
-    );
+    assert_eq!(check_lowered(&text), Ok(()));
+    assert_eq!(check_scopes(&text), Ok(()));
 }
 
 #[test]
@@ -2006,14 +2006,13 @@ b3:
     assert_eq!(check(text), Ok(()));
 }
 
+/// LIRのリテラルの`switch`は`default`を持たなくてよい。Core IRは持つことを求める(`eml_core_ir`のtests/verify.rs)。
 #[test]
-fn a_literal_switch_without_a_default_is_rejected() {
+fn a_literal_switch_without_a_default_is_accepted() {
     let text =
         "entry main\nfn main(n.0: int) -> int {\n  switch n.0 { 1 -> b1 }\nb1:\n  return 10\n}\n";
-    assert_eq!(
-        check(text),
-        Err("a switch on literals has no default in `main`".to_string())
-    );
+    assert_eq!(check_lowered(text), Ok(()));
+    assert_eq!(check(text), Ok(()));
 }
 
 #[test]
@@ -2053,6 +2052,93 @@ b3:
     assert_eq!(
         check(text),
         Err("a switch has two cases for 1 in `main`".to_string())
+    );
+}
+
+/// 複数のパターンのcase (docs/spec/lir.mdの「`switch`の振り分け」)。どの段も受け、パターンはcaseの間でも重ならず、
+/// 種類がそろい、タグは配置の中にある。複数のパターンのcaseはフィールドを束縛しない。
+#[test]
+fn a_case_of_several_patterns_is_accepted_at_every_level() {
+    let literals = switching(
+        "",
+        "n.0: int",
+        "switch n.0 { 0 | 1 | -2 -> b1, 3 -> b2, _ -> b3 }",
+    );
+    let tags = switching(OPTION, "d.0: tobj", "switch d.0 Option { #0 | #1 -> b1 }");
+    for text in [&literals, &tags] {
+        assert_eq!(check_lowered(text), Ok(()), "{text}");
+        assert_eq!(check_scopes(text), Ok(()), "{text}");
+    }
+}
+
+#[test]
+fn the_patterns_of_a_switch_are_checked_across_its_cases() {
+    let cases = [
+        (
+            switching(
+                "",
+                "n.0: int",
+                "switch n.0 { 0 | 1 -> b1, 1 -> b2, _ -> b3 }",
+            ),
+            "a switch has two cases for 1",
+        ),
+        (
+            switching("", "n.0: int", "switch n.0 { 0 | 0 -> b1, _ -> b2 }"),
+            "a switch has two cases for 0",
+        ),
+        (
+            switching("", "n.0: int", "switch n.0 { 0 | #1 -> b1, _ -> b2 }"),
+            "a switch mixes kinds of cases",
+        ),
+        (
+            switching(OPTION, "d.0: tobj", "switch d.0 Option { #0 | #2 -> b1 }"),
+            "a case names #2, but `Option` has 2 constructors",
+        ),
+        (
+            switching(
+                OPTION,
+                "d.0: tobj",
+                "switch d.0 Option { #0 | #1(x.1: tobj) -> b1 }",
+            ),
+            "a case with several patterns binds fields",
+        ),
+    ];
+    for (text, error) in cases {
+        assert_eq!(layout_error(&text), error, "{text}");
+    }
+}
+
+/// 文字列のパターンも、どれも定数の表にある。
+#[test]
+fn every_string_pattern_of_a_case_is_in_the_table() {
+    let text = switching(
+        "",
+        "s.0: obj",
+        "switch s.0 { \"a\" | \"b\" -> b1, _ -> b2 }",
+    );
+    let mut program = read(&text);
+    let eml_lir::TermKind::Switch { cases, .. } = &mut program.functions[0].blocks[0].term.kind
+    else {
+        panic!("a switch");
+    };
+    cases[0].patterns.push(eml_lir::CasePattern::String(7));
+    assert_eq!(
+        eml_lir::verify_lowered(&program).map_err(|error| error.to_string()),
+        Err("a case refers to string constant 7, which does not exist in `f`".to_string())
+    );
+    cases_without_patterns(&mut program);
+}
+
+/// パターンのないcaseはテキストに書けないが、組み立てたIRでは断る。
+fn cases_without_patterns(program: &mut eml_lir::Program) {
+    let eml_lir::TermKind::Switch { cases, .. } = &mut program.functions[0].blocks[0].term.kind
+    else {
+        panic!("a switch");
+    };
+    cases[0].patterns.clear();
+    assert_eq!(
+        eml_lir::verify_lowered(program).map_err(|error| error.to_string()),
+        Err("a case has no pattern in `f`".to_string())
     );
 }
 

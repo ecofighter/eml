@@ -652,12 +652,12 @@ impl ProgramBuilder {
             layout: Some(cons.layout),
             cases: vec![
                 Case {
-                    pattern: CasePattern::Tag(nil),
+                    patterns: vec![CasePattern::Tag(nil)],
                     fields: Vec::new(),
                     target: on_nil,
                 },
                 Case {
-                    pattern: CasePattern::Tag(cons.tag),
+                    patterns: vec![CasePattern::Tag(cons.tag)],
                     fields: vec![head, rest],
                     target: on_cons,
                 },

@@ -342,6 +342,9 @@ impl Parser<'_> {
                 }
                 "switch" => {
                     let (scrutinee, layout, cases, default) = self.reader.switch(state)?;
+                    if cases.iter().any(|case| case.patterns.len() > 1) {
+                        return Err(error(line, "Core IR has no case of several patterns"));
+                    }
                     let term = TermKind::Switch {
                         scrutinee,
                         layout,

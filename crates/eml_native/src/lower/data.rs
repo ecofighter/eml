@@ -7,8 +7,8 @@ use cranelift_codegen::ir::{
 use cranelift_frontend::Switch;
 use cranelift_module::Module;
 use eml_lir::{
-    At, Atom, BlockId, Case, CasePattern, Ctor, Fields, LayoutCtor, LirFn, Mark, Repr, Reuse,
-    Shape, TermKind, VarId,
+    At, Atom, BlockId, Case, CasePattern, Ctor, Fields, LayoutCtor, LayoutId, LirFn, Mark, Repr,
+    Reuse, Shape, TermKind, VarId,
 };
 use eml_runtime::worker::{
     COUNT_BOXES, COUNT_REUSES, COUNT_UNBOXES, DATA_RELEASE, DATA_STRUCT_UNBOX, DATA_SWITCH,
@@ -48,7 +48,7 @@ impl<'a> CaseFields<'a> {
             } = &block.term.kind
             {
                 for case in each {
-                    if let CasePattern::Tag(tag) = case.pattern
+                    if let [CasePattern::Tag(tag)] = case.patterns[..]
                         && !case.fields.is_empty()
                     {
                         cases[case.target.0 as usize] = Some(CaseFields {
@@ -492,10 +492,18 @@ impl<M: Module> FnLower<'_, '_, M> {
         (object, done)
     }
 
-    /// `switch`。`int`の値とタグは、鍵がちょうど2つで隣り合えば等値の比較と分岐2回で、そうでなければ
-    /// `cranelift_frontend::Switch`で比べ、文字列は定数とcaseの順に比べる。定数のscrutineeは、コンパイルの時点で
-    /// 行き先を決める。`default`のない`switch`は、合うcaseがなければtrapする。
-    pub(super) fn switch(&mut self, scrutinee: Atom, cases: &[Case], default: Option<BlockId>) {
+    /// `switch`。`int`の値とタグは、パターンが1つのcaseがちょうど2つで鍵が隣り合えば等値の比較と分岐2回で、
+    /// そうでなければ`cranelift_frontend::Switch`で比べ、文字列は定数とパターンの順に比べる。caseのどのパターンも
+    /// そのcaseの行き先へ進む。定数のscrutineeは、コンパイルの時点で行き先を決める。`default`のない`switch`で合う
+    /// caseがなければ、配置のコンストラクタをすべて覆うタグの`switch`はtrapし、ほかは`eml_rt_no_case`を呼ぶ
+    /// (docs/spec/native.mdの「関数の形」)。
+    pub(super) fn switch(
+        &mut self,
+        scrutinee: Atom,
+        layout: Option<LayoutId>,
+        cases: &[Case],
+        default: Option<BlockId>,
+    ) {
         let key = |pattern: CasePattern| match pattern {
             CasePattern::Int(n) => n,
             CasePattern::Tag(tag) => i64::from(tag),
@@ -507,14 +515,14 @@ impl<M: Module> FnLower<'_, '_, M> {
             Atom::Tag(tag) => return self.constant_switch(i64::from(tag), cases, default, key),
             _ => unreachable!("a switch reads an int, a tag or a word"),
         };
-        let (otherwise, trap) = match default {
+        let (otherwise, missing) = match default {
             Some(block) => (self.blocks[block.0 as usize], None),
             None => {
-                let trap = self.cold_block();
-                (trap, Some(trap))
+                let missing = self.cold_block();
+                (missing, Some(missing))
             }
         };
-        match cases.first().map(|case| case.pattern) {
+        match cases.first().map(|case| case.patterns[0]) {
             None => {
                 self.b.ins().jump(otherwise, &[]);
             }
@@ -525,12 +533,13 @@ impl<M: Module> FnLower<'_, '_, M> {
                     _ => self.var(var),
                 };
                 if let [c0, c1] = cases
-                    && key(c0.pattern).abs_diff(key(c1.pattern)) == 1
+                    && let ([p0], [p1]) = (&c0.patterns[..], &c1.patterns[..])
+                    && key(*p0).abs_diff(key(*p1)) == 1
                 {
                     // 隣り合う2つの鍵は`Switch`だと`br_table`になる。2回の比較と分岐の方が短い
                     // (docs/spec/native.mdの「関数の形」)。定数は値の型で作り、タグの鍵は16ビットに収まる
                     let next = self.b.create_block();
-                    let (k0, k1) = (key(c0.pattern), key(c1.pattern));
+                    let (k0, k1) = (key(*p0), key(*p1));
                     let h0 = self.b.ins().icmp_imm_s(IntCC::Equal, value, k0);
                     self.b
                         .ins()
@@ -543,19 +552,33 @@ impl<M: Module> FnLower<'_, '_, M> {
                 } else {
                     let mut switch = Switch::new();
                     for case in cases {
-                        // `Switch`は値のビットを比べるので、負の鍵はその2の補数である
-                        switch.set_entry(
-                            u128::from(key(case.pattern) as u64),
-                            self.blocks[case.target.0 as usize],
-                        );
+                        for &pattern in &case.patterns {
+                            // `Switch`は値のビットを比べるので、負の鍵はその2の補数である
+                            switch.set_entry(
+                                u128::from(key(pattern) as u64),
+                                self.blocks[case.target.0 as usize],
+                            );
+                        }
                     }
                     switch.emit(&mut self.b, value, otherwise);
                 }
             }
         }
-        if let Some(trap) = trap {
-            // 合うcaseもdefaultもない。検証したプログラムはここに来ない
-            self.b.switch_to_block(trap);
+        if let Some(missing) = missing {
+            self.b.switch_to_block(missing);
+            // verifierはタグを配置の中で重ならないものに限るので、パターンの数がコンストラクタの数に等しいタグの
+            // `switch`は配置を覆う。そこに合わない値は別の配置で読んだ値で、前提が破れたときだけ来る
+            // (docs/spec/lir.mdの「実行の前提」)
+            let covering = layout.is_some_and(|layout| {
+                let patterns: usize = cases.iter().map(|case| case.patterns.len()).sum();
+                patterns
+                    == self.callees.program.layouts[layout.0 as usize]
+                        .constructors
+                        .len()
+            });
+            if !covering {
+                self.no_case();
+            }
             self.b.ins().trap(TrapCode::unwrap_user(1));
         }
     }
@@ -590,8 +613,11 @@ impl<M: Module> FnLower<'_, '_, M> {
     /// 文字列の`switch`。caseの順に、文字列を`eml_x_StrEq`で定数と比べる。どちらも借りて読む。
     fn string_switch(&mut self, var: VarId, cases: &[Case], otherwise: Block) {
         let s = self.var(var);
-        for case in cases {
-            let CasePattern::String(index) = case.pattern else {
+        for (case, &pattern) in cases
+            .iter()
+            .flat_map(|case| case.patterns.iter().map(move |pattern| (case, pattern)))
+        {
+            let CasePattern::String(index) = pattern else {
                 unreachable!("one switch compares one kind of case")
             };
             let text = self.callees.program.strings[index as usize].clone();
@@ -617,10 +643,23 @@ impl<M: Module> FnLower<'_, '_, M> {
     ) {
         let target = cases
             .iter()
-            .find(|case| key(case.pattern) == value)
+            .find(|case| case.patterns.iter().any(|&pattern| key(pattern) == value))
             .map(|case| case.target)
-            .or(default)
-            .expect("a constant switch has a matching case or a default");
-        self.b.ins().jump(self.blocks[target.0 as usize], &[]);
+            .or(default);
+        match target {
+            Some(target) => {
+                self.b.ins().jump(self.blocks[target.0 as usize], &[]);
+            }
+            // LIRは合うcaseのない`switch`を許すので、検証したLIRも定数で来うる(docs/spec/lir.mdの「実行の意味」)
+            None => {
+                self.no_case();
+                self.b.ins().trap(TrapCode::unwrap_user(1));
+            }
+        }
+    }
+
+    /// 合うcaseのない`switch`の値。内部の誤りを記録し、戻らない(docs/spec/native.mdの「エントリ」)。
+    fn no_case(&mut self) {
+        self.call_entry("eml_rt_no_case", &[]);
     }
 }

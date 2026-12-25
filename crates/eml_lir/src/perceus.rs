@@ -17,7 +17,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::liveness::{insert_var, live_after_term, live_in, step_back};
+use crate::liveness::{Vars, counted, insert_var, live_after_term, live_in, step_back};
 use crate::liveset::{LiveSets, SetId};
 use crate::{
     At, Atom, Block, BlockId, CasePattern, Ctor, Layout, Lends, LirFn, Mark, Program, Repr, Rhs,
@@ -34,8 +34,11 @@ pub fn perceus(program: &mut Program) {
 }
 
 fn insert_rc(function: &mut LirFn, layouts: &[Layout], lends: Lends) {
+    // 振り分けのパスは、ここで手放しうる変数を`counted`で数える(docs/spec/lir.mdの「`switch`の振り分け」)。2つが
+    // ずれると見積もりが黙って外れるので、debugのビルドで同じ集合であることを確かめる
+    let counted = cfg!(debug_assertions).then(|| counted(function));
     let mut sets = LiveSets::default();
-    let live_in = live_in(function, &mut sets);
+    let live_in = live_in(function, Vars::All, &mut sets);
     let unboxed = function.struct_boxes();
     let mut fields = Fields {
         sets,
@@ -113,6 +116,17 @@ fn insert_rc(function: &mut LirFn, layouts: &[Layout], lends: Lends) {
         }
         entries.extend(fields.switch_entries(&state, &block.term, &live_in));
     }
+    if let Some(counted) = counted {
+        for (index, info) in function.vars.iter().enumerate() {
+            let var = VarId(index as u32);
+            debug_assert_eq!(
+                counted.contains(var),
+                fields.rc(var) && !fields.lent_by_caller(var),
+                "`counted` and Perceus agree on whether {} is lent by the caller",
+                info.name,
+            );
+        }
+    }
     function.vars.append(&mut fields.drops);
 }
 
@@ -139,7 +153,7 @@ fn deaths(
     block
         .term
         .kind
-        .for_each_atom(|atom| insert_var(&mut live, atom, sets));
+        .for_each_atom(|atom| insert_var(&mut live, atom, Vars::All, sets));
     let mut deaths = Vec::with_capacity(block.stmts.len());
     for stmt in block.stmts.iter().rev() {
         debug_assert!(
@@ -162,7 +176,7 @@ fn deaths(
         died.sort_unstable();
         died.dedup();
         deaths.push((died, born));
-        step_back(stmt, &mut live, sets);
+        step_back(stmt, &mut live, Vars::All, sets);
     }
     debug_assert_eq!(live, live_in, "the block's live-in set");
     deaths.reverse();
@@ -573,7 +587,7 @@ impl Fields<'_> {
         let mut entries = Vec::with_capacity(cases.len() + 1);
         for case in cases {
             let mut entry = state.clone();
-            if let CasePattern::Tag(tag) = case.pattern {
+            if let [CasePattern::Tag(tag)] = case.patterns[..] {
                 // タグの `switch` はいつも配置を持つ (docs/spec/lir.md の「データの配置」)。持たない IR を黙って
                 // 飛ばすと `release` が抜けるので、止める
                 let layout = layout.expect("a switch with tag cases has a layout");

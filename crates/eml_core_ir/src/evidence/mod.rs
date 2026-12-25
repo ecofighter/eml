@@ -189,7 +189,7 @@ fn yield_switch(yielding: VarId, fast: BlockId, slow: BlockId) -> TermKind {
         scrutinee: Atom::Var(yielding),
         layout: None,
         cases: vec![Case {
-            pattern: CasePattern::Int(0),
+            patterns: vec![CasePattern::Int(0)],
             fields: Vec::new(),
             target: fast,
         }],

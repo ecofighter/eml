@@ -317,6 +317,7 @@ flat_forms! {
     unpack_lets => Case { small: 512, row: Some("cat_unpack_lets"), ..Case::flat(flat::unpack_lets) },
     early_con => Case { small: 512, row: Some("cat_early_con"), ..Case::flat(flat::early_con) },
     released_arms => Case { small: 512, row: Some("cat_released_arms"), ..Case::flat(flat::released_arms) },
+    owned_arms => Case { small: 512, row: Some("cat_owned_arms"), ..Case::flat(flat::owned_arms) },
     lent_lets => Case { small: 512, row: Some("cat_lent_lets"), ..Case::flat(flat::lent_lets) },
     two_chains_if => Case { small: 1_024, row: Some("cat_two_chains_if"), ..Case::flat(flat::two_chains_if) },
     two_chains_if_err => Case { small: 1_024, expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::two_chains_if_err) },
@@ -653,6 +654,7 @@ fn session(dir: &Path, files: &Source, load: bool) -> Actual {
         eml_lir::Pass::Flatten,
         eml_lir::Pass::Contract,
         eml_lir::Pass::Borrow,
+        eml_lir::Pass::Dispatch,
         eml_lir::Pass::Perceus,
         eml_lir::Pass::Reuse,
     ] {

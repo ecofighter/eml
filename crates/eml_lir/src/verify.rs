@@ -32,7 +32,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::check::{
-    self, BlockShape, Context, Dominators, FnSummary, Landed, Site, Tables, TermShape,
+    self, BlockShape, Cases, Context, Dominators, FnSummary, Landed, Site, Tables, TermShape,
     boxed_scalars, clause_function, field_count, repr_names, shape,
 };
 use crate::limits::list_lengths;
@@ -692,7 +692,7 @@ fn landed(function: &LirFn, c_functions: &[CFunction]) -> Landed {
         // 行き先が範囲の外なら、関数の走査が拒む。ここでは終えない道として数える
         let paths = cases
             .iter()
-            .filter(|case| case.pattern != CasePattern::Int(0))
+            .filter(|case| case.patterns != [CasePattern::Int(0)])
             .map(|case| case.target)
             .chain(*default)
             .map(|target| {
@@ -1525,7 +1525,8 @@ impl<'a> Checker<'a> {
                 cases,
                 default,
             } => {
-                self.cx.check_switch(*scrutinee, *layout, cases, *default)?;
+                self.cx
+                    .check_switch(*scrutinee, *layout, cases, *default, Cases::Lir)?;
                 // `switch` は scrutinee を読むだけなので、どの行き先も scrutinee の所有を引き継ぐ
                 match *scrutinee {
                     Atom::Var(var) => self.read(owned, var, "switched on")?,
@@ -1537,8 +1538,8 @@ impl<'a> Checker<'a> {
                     owned.restore(held);
                     let site = Site::entry(case.target.0);
                     // 配置とタグは `switch_layout` が確かめた
-                    if let (Atom::Var(value), Some(layout), CasePattern::Tag(tag)) =
-                        (*scrutinee, *layout, case.pattern)
+                    if let (Atom::Var(value), Some(layout), &[CasePattern::Tag(tag)]) =
+                        (*scrutinee, *layout, &case.patterns[..])
                     {
                         let ctor = Ctor { layout, tag };
                         if !case.fields.is_empty() {
@@ -2384,7 +2385,7 @@ impl<'a> Checker<'a> {
         };
         if test + 1 != rest.len()
             || *scrutinee != Atom::Var(*tested)
-            || !matches!(&cases[..], [case] if case.pattern == CasePattern::Int(0))
+            || !matches!(&cases[..], [case] if case.patterns == [CasePattern::Int(0)])
         {
             return Err(not_switched());
         }
@@ -2429,7 +2430,7 @@ impl<'a> Checker<'a> {
         let mut cached = self.live_in.borrow_mut();
         let (sets, live_in) = cached.get_or_insert_with(|| {
             let mut sets = LiveSets::default();
-            let live_in = liveness::live_in(function, &mut sets);
+            let live_in = liveness::live_in(function, liveness::Vars::All, &mut sets);
             (sets, live_in)
         });
         let block = &function.blocks[self.cx.at.block as usize];
@@ -2437,10 +2438,10 @@ impl<'a> Checker<'a> {
         block
             .term
             .kind
-            .for_each_atom(|atom| liveness::insert_var(&mut live, atom, sets));
+            .for_each_atom(|atom| liveness::insert_var(&mut live, atom, liveness::Vars::All, sets));
         let first = (self.cx.at.index + 1) as usize;
         for stmt in block.stmts[first..].iter().rev() {
-            liveness::step_back(stmt, &mut live, sets);
+            liveness::step_back(stmt, &mut live, liveness::Vars::All, sets);
         }
         sets.contains(live, var)
     }

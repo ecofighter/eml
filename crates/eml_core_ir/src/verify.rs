@@ -24,7 +24,7 @@ use crate::tail::tail_position_call;
 use crate::{Block, Call, CoreFn, Program, Rhs, StmtKind, TermKind};
 use eml_extern::RuntimeEntry;
 use eml_lir::check::{
-    BlockShape, Context, Dominators, FnSummary, Site, Tables, TermShape, shape, with_tables,
+    BlockShape, Cases, Context, Dominators, FnSummary, Site, Tables, TermShape, shape, with_tables,
 };
 use eml_lir::syntax::{effect_text, operation_text, prim_text};
 use eml_lir::{
@@ -305,14 +305,15 @@ impl<'a> Checker<'a> {
                 cases,
                 default,
             } => {
-                self.cx.check_switch(*scrutinee, *layout, cases, *default)?;
+                self.cx
+                    .check_switch(*scrutinee, *layout, cases, *default, Cases::Core)?;
                 self.use_atom(*scrutinee)?;
                 // 行き先は辺を1本しか持たないので (R3)、フィールドはここで行き先の先頭に定義する
                 for case in cases {
                     let site = Site::entry(case.target.0);
                     // 配置とタグは `switch_layout` が確かめた
-                    if let (Atom::Var(_), Some(_), CasePattern::Tag(_)) =
-                        (*scrutinee, *layout, case.pattern)
+                    if let (Atom::Var(_), Some(_), &[CasePattern::Tag(_)]) =
+                        (*scrutinee, *layout, &case.patterns[..])
                     {
                         self.define_all(&case.fields, site)?;
                     }

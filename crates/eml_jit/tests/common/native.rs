@@ -496,9 +496,18 @@ pub fn agree_source(source: &str) {
 
 /// `agree`と同じだが、`Reuse`までのLIRのパスを通してから流す。
 pub fn agree_lowered(text: &str) {
+    agree_program(&lowered(text));
+}
+
+/// `native`と同じだが、`Reuse`までのLIRのパスを通してから流す。
+pub fn native_lowered(text: &str) -> (String, Result<Option<i64>, String>) {
+    ended(&lowered(text))
+}
+
+fn lowered(text: &str) -> Trusted {
     let mut program = parsed(text);
     eml_lir::passes_until(&mut program, eml_lir::Pass::Reuse);
-    agree_program(&trust(program));
+    trust(program)
 }
 
 /// `agree`と同じだが、どちらのモードのrunも`host`が作るHostで流し、標準出力は比べない。書けない出力のようなHostのためである。
@@ -638,9 +647,7 @@ pub fn run_unverified(text: &str) -> (String, Result<(), RuntimeError>) {
 /// 手書きのLIRを`Reuse`までのパスに通してverifierにかけ、`run_lir_stats`と同じく流す。構造体はソースから作られない
 /// ので、構造体を持つ手書きのLIRはこの形で流す。
 pub fn run_lowered_stats(text: &str) -> (String, Result<RunStats, RuntimeError>) {
-    let mut program = parsed(text);
-    eml_lir::passes_until(&mut program, eml_lir::Pass::Reuse);
-    run_both(&trust(program))
+    run_both(&lowered(text))
 }
 
 /// emlのソースをコンパイルし、`run_lir_stats`と同じく流す。

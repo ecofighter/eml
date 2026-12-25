@@ -489,7 +489,7 @@ fn reuse_sources(function: &LirFn, shapes: &[Vec<Shape>]) -> Vec<VarId> {
         } = &block.term.kind
         {
             for case in cases {
-                if let crate::CasePattern::Tag(tag) = case.pattern
+                if let [crate::CasePattern::Tag(tag)] = case.patterns[..]
                     && let Some(count) = words(Ctor {
                         layout: *layout,
                         tag,

@@ -396,7 +396,7 @@ pub(crate) mod process {
 /// 終わる(docs/spec/seam.mdの「誤りと終了コード」)。フロントエンドは、決めた標準出力と標準エラーを書いて決めた
 /// コードで終わる`#!/bin/sh`のスクリプトである。
 #[cfg(unix)]
-mod totality {
+pub(crate) mod totality {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::process::Output;
@@ -722,6 +722,56 @@ mod totality {
         all.extend(["--front", &front_path, "main.em"]);
         let output = eml_in(&dir, &all, &[("EML_RUNTIME_DIR", runtime.as_path())]);
         (output, dir, front)
+    }
+
+    /// 継ぎ目から読む、合うcaseも`default`もない`switch`を持つLIR。`f`に`7`を渡す。
+    pub(crate) const NO_CASE: &str = "\
+effect core.Prelude.Panic { never panicked(obj) -> never }
+effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+entry entry$main
+fn entry$main() -> unit {
+  let r.0: int = call f(7)
+  return ()
+}
+fn f(n.0: int) -> int {
+  switch n.0 { 0 | 1 -> b1, 3 -> b2 }
+b1:
+  return 1
+b2:
+  return 2
+}
+";
+
+    /// 合うcaseのない値は、速いモードでも検査モードでも内部の誤りで止まる(docs/spec/lir.mdの「エンジンの約束」の
+    /// R-19)。
+    #[test]
+    fn a_switch_without_a_case_stops_the_run() {
+        for debug in [false, true] {
+            let dir = temp_project(
+                &format!("front-no-case-{debug}"),
+                &[("main.em", HELLO), ("body.lir", NO_CASE)],
+            );
+            let body = format!(
+                "printf 'eml-lir {DIGEST}\\n'\ncat \"{}\"",
+                dir.join("body.lir").display()
+            );
+            let front = fake_linker(&dir, "front", &body);
+            let front = front.to_str().unwrap();
+            let mut args = vec!["run", "--front", front];
+            if debug {
+                args.push("--debug");
+            }
+            args.push("main.em");
+            let output = eml_in(&dir, &args, &[]);
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                "runtime error: internal error: a switch has no case for its value in `<native code>`\n",
+                "--debug {debug}"
+            );
+            assert!(output.stdout.is_empty());
+            assert_eq!(output.status.code(), Some(1), "--debug {debug}");
+            let _ = fs::remove_dir_all(dir);
+        }
     }
 
     /// 宣言する並びが上限を超えるLIRは、`run`も`build`もLIRの上限の1行で断り、下ろしの中でpanicしない

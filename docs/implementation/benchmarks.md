@@ -531,6 +531,7 @@ bench/compile.sh [--only REGEX] [--jobs N]
 | `cat_unpack_lets` | N個の値を`let`のパターンで分解し、そのフィールドをN個の`if`で順に読む本体。記録の行(`recorded=275,live-ranges`) | 128、256、512 |
 | `cat_early_con` | N個の箱を作り、同じ大きさの`con`を1つ置いてから、箱を分解してフィールドを順に表示する本体。記録の行(`recorded=275,live-ranges`) | 128、256、512 |
 | `cat_released_arms` | N個の値を`let`のパターンで分解してからN腕の`match`を置き、腕kがk番目のフィールドで値を作る本体。分解した箱はどれもtokenになる。記録の行(`recorded=275,live-ranges`) | 128、256、512 |
+| `cat_owned_arms` | `cat_released_arms`から`match`の後の表示を除いた本体。どの腕のエントリも、ほかの腕のフィールドを手放す。記録の行(`recorded=275,live-ranges`) | 128、256、512 |
 | `cat_two_chains_if` | `let f{i} = f{i-1} ident`をN個並べた列を2本作り、対応する値をN個の`if`の2つの枝で合わせる本体。記録の行(`recorded=275,live-ranges`) | 256、512、1024 |
 | `cat_kind_wide_desc` | N個のフィールドを持つ`data`1個と、そのフィールドの型になる`cat_kind_desc`の鎖 | 8192、16384、32768 |
 | `cat_record_projections` | N個のフィールドのレコードを1度作り、N個の射影で順に足す本体 | 2048、4096、8192 |

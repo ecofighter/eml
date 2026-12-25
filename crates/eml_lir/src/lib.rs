@@ -11,13 +11,14 @@ use rustc_hash::FxHashMap;
 
 /// LIRのテキストの継ぎ目の版。継ぎ目の要約値が名指す。サンプルのテキストに見えない変更、つまりLIRの構文の意味、読み手が
 /// 受け付けるテキスト、継ぎ目の手順を変えるときに手で上げる(docs/spec/lir.mdの「テキストの形」、docs/spec/seam.mdの「要約値」)。
-pub const LIR_VERSION: u32 = 1;
+pub const LIR_VERSION: u32 = 2;
 
 mod borrow;
 mod boxing;
 mod canon;
 pub mod check;
 mod contract;
+mod dispatch;
 mod flatten;
 mod limits;
 pub mod liveness;
@@ -38,6 +39,7 @@ pub use borrow::borrow;
 pub use boxing::boxing;
 pub use canon::canonical;
 pub use contract::contract;
+pub use dispatch::dispatch;
 pub use flatten::flatten;
 pub use limits::{LimitError, Refusal, limits};
 pub use origins::{At, Scope, ScopeId, Source, SourceId, SourceKind, Span};
@@ -1285,10 +1287,12 @@ impl BlockId {
     pub const ENTRY: BlockId = BlockId(0);
 }
 
-/// `switch` の case。引数を持つコンストラクタの case は、すべてのフィールドを順に束縛する。
+/// `switch`のcase。引数を持つコンストラクタのcaseは、すべてのフィールドを順に束縛する。`patterns`は空でない。
+/// Core IRのcaseはパターンを1つだけ持つ。2つ以上のパターンを持つcaseは`dispatch`のパスが作り、フィールドを束縛しない
+/// (docs/spec/lir.mdの「`switch`の振り分け」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Case {
-    pub pattern: CasePattern,
+    pub patterns: Vec<CasePattern>,
     pub fields: Vec<VarId>,
     pub target: BlockId,
 }

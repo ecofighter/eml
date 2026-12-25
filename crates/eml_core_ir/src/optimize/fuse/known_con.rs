@@ -70,7 +70,7 @@ fn decide(
     default: Option<BlockId>,
     pattern: CasePattern,
 ) -> Option<(BlockId, Vec<VarId>)> {
-    match cases.iter().find(|case| case.pattern == pattern) {
+    match cases.iter().find(|case| case.patterns.contains(&pattern)) {
         Some(case) => Some((case.target, case.fields.clone())),
         None => default.map(|target| (target, Vec::new())),
     }

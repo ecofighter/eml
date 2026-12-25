@@ -2,7 +2,7 @@
 
 位置づけ: 規範。ツールチェーンの群に属する。
 
-EPの後のCore IRから写すLIRと、その実行の意味を定める。LIRは、boxの挿入、開く、縮約、借用、Perceus、reuseが書き換える層で、[ネイティブの実行系](native.md)の入力である。2つのIRに共通する規則 (ブロックの列、構造の規則、値の表現、データの配置、構造体の形、位置の規則、末尾の位置の呼び出し、基本操作と実行時のモデル) はこの文書に1回だけ書き、[Core IR](core-ir.md)から引く。型から決める規則とtranslateの規則は[Core IR](core-ir.md)にある。物体の形、ヒープ、参照カウントは[オブジェクトモデル](object-model.md)で扱う。
+EPの後のCore IRから写すLIRと、その実行の意味を定める。LIRは、boxの挿入、開く、縮約、借用、`switch`の振り分け、Perceus、reuseが書き換える層で、[ネイティブの実行系](native.md)の入力である。2つのIRに共通する規則(ブロックの列、構造の規則、値の表現、データの配置、構造体の形、位置の規則、末尾の位置の呼び出し、基本操作と実行時のモデル)はこの文書に1回だけ書き、[Core IR](core-ir.md)から引く。型から決める規則とtranslateの規則は[Core IR](core-ir.md)にある。物体の形、ヒープ、参照カウントは[オブジェクトモデル](object-model.md)で扱う。
 
 ## LIR
 
@@ -14,15 +14,16 @@ EPの後のCore IRから写すLIRと、その実行の意味を定める。LIR�
 |---|---|
 | 文 | `let x = 右辺`、`let (x1, .., xn) = <呼び出し>`、`unpack v L #t(f1, .., fn)`、`unpack v L #t[k](f)`、`let (y1, .., yn) = unbox w L`、`dup x`、`decref x`、`release x L #t(p1, .., pn)` |
 | 右辺 | 呼び出し (`call`、`apply`、`clause`、`par`)、`closure`、`con`、`const`、`extern`、`prim`、`evidence`、`drop`、`box`、`unbox` |
-| 終端 | `return a`、`return (a1, .., an)`、`tail <呼び出し>`、`jump bN(a1, .., an)`、`switch a L { #0 -> bN, #1(y1, .., yn) -> bN, _ -> bN }`、`switch a { 1 -> bN, _ -> bN }` |
+| 終端 | `return a`、`return (a1, .., an)`、`tail <呼び出し>`、`jump bN(a1, .., an)`、`switch a L { #0 -> bN, #1(y1, .., yn) -> bN, _ -> bN }`、`switch a { 1 | 2 -> bN, _ -> bN }` |
 | RC (RC の対象の変数のみ) | `dup x`、`decref x`、`release x L #t(p1, .., pn)`、`release unboxed x L #t(p1, .., pn)` |
 | 手放す | `drop x` (参照を1つ手放す) |
 | reuse (token) | `let r: token = release x L #t(p1, .., pn)`、`con L #t(a1, .., an) reuse r`、`drop_token r` (下の「reuse」) |
 | evidence passingの出力 | `prim` (基本操作)、`evidence` (evidenceを作る)、`clause` (節の呼び出し) |
 
-- LIR は、EP の後の Core IR を写したものである ([Core IR](core-ir.md) の「Core IR から LIR への変換」)。Core IR との違いは次の2つである
+- LIRは、EPの後のCore IRを写したものである([Core IR](core-ir.md)の「Core IRからLIRへの変換」)。Core IRとの違いは次の3つである
   - エフェクトの命令 (`perform`、`handle`、`resume`) と、呼び出しの `mask` を持たない。LIR の型にないので、EP の後に残っていないことを verifier でなく型で保証する
   - RCの命令 (`dup`、`decref`、`release`)、`box`と`unbox`、末尾呼び出し`tail`を持つ。どれもLIRのパス (boxの挿入、縮約、借用のパス、Perceus) だけが入れる。複数の値の`let`と`return`は開くパスと借用のパスの降格だけが、構造体の`unbox`は開くパスだけが入れる (下の「開く」と「借用の推論」)。tokenの命令はreuseのパスだけが入れる (下の「reuse」)。変換の直後のLIRはこれらを持たず、`passes_until`のエントリのverifierがそれを確かめる (下の「パスの順番」)
+  - `switch`のcaseはパターンを2つ以上持ちうる。リテラルの`switch`は`default`を持たなくてよく、`default`のないタグの`switch`はすべてのコンストラクタをcaseに持たなくてよい。パターンが2つ以上のcaseを作るのは、振り分けのパスだけである(下の「ブロックの列」と「`switch`の振り分け」)
 - 関数は、名前、内部の関数かどうかの印(`internal`)、一様な位置の始まり(`split`)、yieldしうるかの印(`yields`)、エントリの関数の印(`clause`)、変数の表、結果の並び(`rets`)、ブロックの列、スコープの表(`scopes`。下の「出どころ」)を持つ。印と`split`はCore IRと同じ意味である([Core IR](core-ir.md)の「`yields`の印」、下の「関数の ABI」と「エントリの関数の印」)。boxの挿入は`split`と`clause`を読み、`internal`は読まない。`internal`はABIを決めない
 - プログラムは、関数、エントリ、始めの関数(`root`。ないこともある。[Core IR](core-ir.md)の「変換の規則」)、文字列の表、配置の表、構造体の形の表、エフェクトの表、ファイルの表、ソースの表(`sources`。下の「出どころ」)、Cの関数の表、Cのハンドルの型の表を持つ。Core IRのプログラムと同じ欄である。テキストの形では、`entry <名前>`の行がエントリを、続く`root <名前>`の行が始めの関数を指す(下の「テキストの形」)。LIRのパスはCの2つの表を変えずに写す。エフェクトの表は、`clause`のABI (操作のRepr)と、`evidence`のエントリの数と、`evv_mask`の項目のために持つ
 - `Call::Par { left, right, pair }`は`par`のforkとjoinである。テキストの形は`par (,) #0(f.1, g.2)`である。`extern`と同じく、位置は命令でなく文の出どころが持ち、出どころの表示では後ろに書く (`par (,) #0(f.1, g.2) @"main.em":3:5`。下の「出どころ」)
@@ -42,7 +43,9 @@ EPの後のCore IRから写すLIRと、その実行の意味を定める。LIR�
 - `con` は引数を1つ以上とる。フィールドのないコンストラクタの値は、`#N` (`Atom::Tag`) の1つの書き方にそろえる
 - `con L #t(a1, .., an)`、`unpack`、`release` の `L #t` は、配置 L のタグ t のコンストラクタ (`Ctor`) を指す (下の「データの配置」)。タグの case を持つ `switch` は、scrutinee の後に配置 L を1つ持ち、case のタグ `#N` はその配置のタグである
 - `jump bN(a1, .., an)` は並列な代入である。実引数をすべて読んでから、行き先の引数に書き、行き先の先頭へ進む
-- `switch` は scrutinee、case の並び、省略できる `default` を持つ。case と `default` を合わせて、行き先を1つ以上持つ。case は、タグ (`#N`)、`Int`、`String` (文字列定数の番号) のどれかで比べ、1つの `switch` の case は同じ種類にする。リテラルの `switch` はつねに `default` を持つ。`#N(x, ..)` の case だけがフィールドを束縛し、リテラルの case はフィールドを持たない。同じ case を2回書かない。合う case がなければ `default` に進む
+- `switch`はscrutinee、caseの並び、省略できる`default`を持つ。caseと`default`を合わせて、行き先を1つ以上持つ。caseはパターンを1つ以上持ち、パターンはタグ(`#N`)、`Int`、`String`(文字列定数の番号)のどれかである。1つの`switch`のパターンは同じ種類にする。scrutineeがcaseのパターンのどれかに合えば、そのcaseの行き先へ進む。パターンが1つの`#N(x, ..)`のcaseだけがフィールドを束縛し、リテラルのcaseと、パターンが2つ以上のcaseはフィールドを持たない。1つの`switch`の中で同じパターンを2回書かない。合うcaseがなければ`default`に進む
+  - Core IRのcaseはパターンを1つだけ持つ。パターンが2つ以上のcaseは、振り分けのパスが作る(下の「`switch`の振り分け」)
+  - Core IRでは、リテラルの`switch`はつねに`default`を持ち、`default`のないタグの`switch`はすべてのコンストラクタをcaseに持つ(下の「構造の規則」のR8)。LIRはどちらも求めない。合うcaseも`default`もない値が来れば、実行は内部の誤りで止まる(下の「実行の意味」)
 - `unpack v L #t(f1, .., fn)` は、コンストラクタが1つで、そのコンストラクタがフィールドを持つ配置の値を分解する。行き先が「ブロックの残り」である1つの case の `switch` と同じ意味である
 - `unpack v L #t[k](f)`は、場所`k`のフィールドだけを`f`に束縛する。ほかのフィールドは変数を持たないので、どの命令もそれを`dup`、消費、手放すことはない。その参照は値の中に残り、値を手放すときに一緒に手放す(`release`の`_`か、解放の処理)。意味は、`f`の場所の外のフィールドを使わない`unpack v L #t(f1, .., fn)`と同じである。構造体の値では、ほかのフィールドの葉は値自身の変数のままである(下の「開く」)。translateは射影にこの形を使い、決定木、更新、derive、handlerは全体の形を使う([Core IR](core-ir.md)の「変換の規則」)
 - `switch` と `unpack` は、タグとフィールドを読むだけである。参照の数を変えず、scrutinee を消費しない。scrutinee の所有は、どの行き先でも、`unpack` の後でも、`switch` と `unpack` の前と変わらない。フィールドのある case、フィールドのない `#N` の case、`default`、文字列の `switch` のどれも同じである。`int` と `enum` のリテラルの `switch` は、何も所有していない
@@ -67,26 +70,27 @@ EPの後のCore IRから写すLIRと、その実行の意味を定める。LIR�
 
 ### 構造の規則
 
-ブロックの列は次の規則を満たす。verifier が検査する (下の「verifier」)。[LIR だけ] の印を付けた部分は LIR だけに当たり、Core IR は印のない部分に従う ([Core IR](core-ir.md) の「Core IR の命令」)。[境界] の印を付けた部分は境界の検査で、LIR の境界の段だけで走る。
+ブロックの列は次の規則を満たす。verifierが検査する(下の「verifier」)。[LIRだけ]の印を付けた部分はLIRだけに当たり、Core IRは印のない部分に従う([Core IR](core-ir.md)の「Core IRの命令」)。[境界]の印を付けた部分は境界の検査で、LIRの境界の段だけで走る。[Core IRだけ]の印を付けた部分は、Core IRだけに当たる。
 
 - R1: エントリのブロックへ向かう辺はない
 - R2: 辺はすべて、番号の大きいブロックへ向かう
 - R3: `switch` の行き先 (case と `default`) は引数を持たず、入る辺はその `switch` の辺1本だけである。合流するブロック (`jump` で入るブロック) は、`switch` の行き先にならない
 - R4: エントリと `switch` の行き先を除くブロックには、`jump` が1本以上入る。`jump` の実引数の数は、行き先の引数の数と同じである
 - R5: 変数は、関数の中で多くとも1回定義される。パスが消した変数のように、変数の表には定義のない番号が残ってよい。定義する位置は、ブロックの引数、`let`、複数の値の `let`、`unpack` のフィールド、構造体の `unbox` の葉、case のフィールドである
-- R6: 変数が見えるのは、その定義の位置が使う位置を支配するときだけである (同じブロックなら前の文)。[LIR だけ] 所有の検査の段では、合流するブロックに入るすべての `jump` で所有の多重集合が一致しなければならず、その集合がエントリの所有になる
+- R6: 変数が見えるのは、その定義の位置が使う位置を支配するときだけである(同じブロックなら前の文)。[LIRだけ] 所有の検査の段では、合流するブロックに入るすべての`jump`で所有の多重集合が一致しなければならず、その集合がエントリの所有になる
 - R7: Repr の規則 (下の「値の表現」と「位置の規則」)
   - `extern` 命令の引数の数は、`eml_extern` の表の行の `params` の数と同じである
   - `extern` 命令の引数と結果の Repr は、行の Repr が `tobj` でない位置では行と同じである (`tobj` の位置は、境界の段の互換の関係で比べる)
   - `unpack` の値は Repr が `obj` か構造体の変数である。構造体の `unbox` の箱は Repr が `obj` か `tobj` の変数である
   - `jump` の実引数と行き先の引数、`return` の値と `ret` は、互換の関係で比べ、定数は互換の位置の当てはめで比べる
   - [LIR だけ、境界] 直接の呼び出しと `apply`、`clause`、`prim`、`extern` の引数と結果、`closure` の引数は、Repr を互換の関係で比べ、定数は互換の位置の当てはめで比べる。印は送り手から受け手へ渡せるかで比べる (`Mark::passes_to`。下の「Kind の印の検査」)。`apply` の呼ばれる値と引数は `tobj` と比べ、結果は `tobj` である (下の「関数の ABI」)。`tail` の結果は、呼び出し元の `rets` と互換の関係で比べる (下の「末尾の位置の呼び出し」)。`never` の操作の `clause` の結果と、その束縛の使いは比べない。`clause` の印の関数の引数と `ret` は、Repr が操作の表と互換で、印は引数が操作の表から関数へ、`ret` が関数から操作の表へ渡せる
-  - [LIR だけ] `box` と `unbox` は「値の表現」の規則に従う
+  - [LIRだけ] `box`と`unbox`は「値の表現」の規則に従う
 - R8: 配置を指す命令は、その配置と合う (下の「データの配置」)
   - 命令が指す配置は表にあり、タグはその配置のコンストラクタの数より小さい
   - `switch` が配置を持つのは、タグの case を持つときだけである
-  - `con`の引数の数と、case、場所を書かない`unpack`、`release`のフィールドの数は、コンストラクタのフィールドの数と同じである(`release`はLIRだけにある)。場所を書く`unpack`の場所は、コンストラクタのフィールドの数より小さく、値が構造体なら形のフィールドの数よりも小さい。この規則はどのビルドでも`Trusted::new`が確かめる。コード生成がその場所の語を読むためである(下の「エンジンの約束」)
-  - タグの `switch` の scrutinee は変数で、その Repr は配置の Repr と同じである。構造体の変数はタグの `switch` の scrutinee にならない。構造体は `unpack` で分ける。`default` のないタグの `switch` は、すべてのコンストラクタを case に持つ
+  - `con`の引数の数と、パターンが1つのタグのcase、場所を書かない`unpack`、`release`のフィールドの数は、コンストラクタのフィールドの数と同じである(`release`はLIRだけにある)。場所を書く`unpack`の場所は、コンストラクタのフィールドの数より小さく、値が構造体なら形のフィールドの数よりも小さい。この規則はどのビルドでも`Trusted::new`が確かめる。コード生成がその場所の語を読むためである(下の「エンジンの約束」)
+  - タグの`switch`のscrutineeは変数で、そのReprは配置のReprと同じである。構造体の変数はタグの`switch`のscrutineeにならない。構造体は`unpack`で分ける
+  - [Core IRだけ] caseはパターンを1つだけ持つ。`default`のないタグの`switch`は、すべてのコンストラクタをcaseに持つ。リテラルの`switch`は`default`を持つ
   - リテラルの `switch` の scrutinee は、`Int` のリテラルなら `int` に、`String` のリテラルなら `obj` に収まる
   - `unpack` と構造体の `unbox` の配置は、コンストラクタが1つである。`unpack` の値が `obj` なら、配置の Repr は `obj` である
   - `con` で束縛する変数の Repr は、配置の Repr と同じであるか、形の配置がその配置である構造体である
@@ -119,6 +123,7 @@ R1 と R2 から、ブロックの番号の順は辺の向きに沿った順 (�
 - 動かした文、その場で書き換えた文、1つを1つに置き換えた文は、出どころを保つ。ほかの関数の写しの関数 (`<f>$owned`、写しの形の`<f>$uniform`) は、元の関数のスコープの表を写す。ほかの関数から切り出した関数は、元の関数の表を受け、どの文も終端も届かないスコープを除く (`origins::compact`)。除いても順を保つので、1つ目の不変条件は崩れない。どちらも根のソースを保つ
 - パスが既にある文か終端を処理するときに作る文は、その出どころを受け継ぐ。ブロックのエントリで最初の文より前に作る文は、ブロックの最初の文の出どころを、文がなければ終端の出どころを受ける
 - 文から作る終端は文の出どころを、終端から作る文は終端の出どころを受ける
+- 振り分けのパスが`switch`を分けて作る`switch`は、どれも分けた`switch`の出どころを受ける。木の節点のブロックは文を持たないので、Perceusとreuseが節点のエントリに置く文は、上の規則で節点の終端、つまり分けた`switch`の出どころを受ける
 - `g`の本体を`f`の文`s`に写すときは、`g`の表のうち`g`の文と終端が届くスコープを`origins::compact`と同じ規則で詰め(`origins::live`)、`f`の表の後ろに足す(`origins::graft`)。`g`の根は、`s`の出どころを親に持つスコープになる。写したほかのスコープと、写した出どころのスコープの番号は、詰めた番号から足した位置の分だけずれる。写した文と終端は、そのほかは出どころを保つ。本体に入るために作る文は`s`の出どころを受ける
 - 写しでも切り出しでもなく、パスが新しく作る関数は、根だけの表と位置のない出どころを持つ。薄い形の`<f>$uniform`は、`f`の根のソースを根に持つ
 - パスが関数や終端を取り出している間に置く代わりのものは、根のスコープの位置のない出どころを持ち、パスを出る前に置き換わる
@@ -447,6 +452,7 @@ origin   := "@" [str ":" nat ":" nat] ["s" nat]
   - `blocking`のCの関数の受け付けと取り出しは、名前の前に`submit`と`take`を書く(`extern submit Main.open(a.1)`、`extern take Main.open(o.9, b.2)`)。どちらも修飾のない語なので、externの名前と取り違えない。`blocking`でないCの関数と表のexternの前に書くと、読みの誤りになる(``` `Main.plain` is not a `blocking` C function ```)
 - 終端は、`return a`、`tail <呼び出し>`、`jump bN(..)`、`switch`のどれかである。開いた後の`return`は`return (a.1, b.2)`と書く。`jump`は、引数がなくても括弧を書く(`jump b1()`)。末尾呼び出しの後には何も書かない。`tail`の後の`mask`は、ほかの知らない語と同じく読みの誤りである(``line 3: expected a call, found `mask` ``)
 - `switch`は`switch o.0 Option { #0 -> b1, #1(n.2: tobj) -> b2 }`や`switch n.0 { 1 -> b1, 2 -> b2, _ -> b3 }`と書き、`String`のcaseは`"a" -> b1`と書く。タグのcaseを持つ`switch`は、scrutineeと`{`の間に配置を書く。リテラルの`switch`と、caseのない`switch`には書かない。フィールドのないcaseは`#0`と書き、`#0()`は読みの誤りである(`a case without fields has no parentheses`)。caseのない`switch`は`switch a {}`と書く
+  - パターンが2つ以上のcaseは、パターンを持つ順に`|`で区切って書く(`switch n.0 { 0 | 1 | 2 -> b1, _ -> b4 }`、`switch d.0 Option { #0 | #1 -> b1 }`)。そのcaseにはフィールドを書かない。パターンの順はIRの中身なので、正規形でも並べ替えない。Core IRの読み手は`|`を断る(`Core IR has no case of several patterns`)
 - 操作は名前で書く。エフェクトにない番号の操作は`#N`で書く
 - 出どころは、文と終端の後ろに書き、`switch`では閉じ括弧の後に書く。スコープの行は関数の見出しの後に書く(上の「出どころ」)
   - スコープの行は`s0`から順に番号を書き、`s0`は`<-`を持たない。`<-`の親は前の行のスコープで、ほかは読みの誤りである(``the parent `s2` of `s1` is not an earlier scope``)。スコープの行は、ソースを番号でなく値で書く
@@ -650,13 +656,14 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
 
 ### パスの順番
 
-- LIRのパスは、boxの挿入、開く、縮約、借用、Perceus、reuseの順である。`eml_lir::Pass`は`Boxing`、`Flatten`、`Contract`、`Borrow`、`Perceus`、`Reuse`の6つで、`passes_until(&mut Program, Pass)`は、変換の直後のLIRに、boxの挿入から指定したパスまでを順にかける。LIRのパスの順番を知るのはこの関数だけである。Core IRのパスと、2つの層をつなぐ順番は[Core IR](core-ir.md)の「パス」にある
+- LIRのパスは、boxの挿入、開く、縮約、借用、`switch`の振り分け、Perceus、reuseの順である。`eml_lir::Pass`は`Boxing`、`Flatten`、`Contract`、`Borrow`、`Dispatch`、`Perceus`、`Reuse`の7つで、`passes_until(&mut Program, Pass)`は、変換の直後のLIRに、boxの挿入から指定したパスまでを順にかける。LIRのパスの順番を知るのはこの関数だけである。Core IRのパスと、2つの層をつなぐ順番は[Core IR](core-ir.md)の「パス」にある
 - verifierはデバッグビルドだけでかけ、誤りはパスの名前を付けて報告する。上限(下の「verifier」)を超えるプログラムはverifierが拒むので、`limits`が受けないプログラムには検査をかけない。パスはそのまま進み、`Trusted::new`が上限の誤りを返す
   - `passes_until` は、最初に入力にエントリの段 (`verify_lowered`) をかけ、誤りを `internal error: invalid LIR before boxing: {error}` と報告する。box の挿入の入力の約束であり、手で書いた LIR を `passes_until` に渡すテストもこの検査を通る
-  - boxの挿入の後は範囲の段 (`verify_scopes`) を、開くパスと縮約の後は開いた後の段 (`verify_flattened`) を、借用のパスの後は借用の段 (`verify_borrowed`) を、Perceusとreuseの後は所有の段 (`verify`) をかけ、誤りを`internal error: invalid LIR after {pass}: {error}`と報告する
-- 6つのパスは、テストが直接呼べるように、それぞれ公開する (`boxing`、`flatten`、`contract`、`borrow`、`perceus`、`reuse`)
+  - boxの挿入の後は範囲の段(`verify_scopes`)を、開くパスと縮約の後は開いた後の段(`verify_flattened`)を、借用のパスと振り分けのパスの後は借用の段(`verify_borrowed`)を、Perceusとreuseの後は所有の段(`verify`)をかけ、誤りを`internal error: invalid LIR after {pass}: {error}`と報告する
+- 7つのパスは、テストが直接呼べるように、それぞれ公開する(`boxing`、`flatten`、`contract`、`borrow`、`dispatch`、`perceus`、`reuse`)
 - boxの挿入を開くパスより先に置くのは、一様な位置との変換と覗き穴を、構造体を1つの変数のまま今の規則で済ませるためである。開くパスを縮約より先に置くのは、開くパスが残す使われない読み出しを縮約が消すためである
 - 借用のパスを縮約の後に置くのは、縮約が作る末尾呼び出しを読むためで、Perceusの前に置くのは、Perceusがその印の下でRCの命令を置くためである
+- 振り分けのパスを借用の後に置くのは、縮約が死んだ`let`を消し、借用が写し`<f>$owned`を足した後の生存で決め、写しの`switch`も分けるためである。Perceusの前に置くのは、Perceusが今の規則のまま木の節点に手放す命令を置くためである。借用が分解した値を所有にする規則は元の`switch`で決まり、分けた後も成り立つ。どのcaseも行き先を保ち、葉の下に残るためである
 - `eml_core_ir::lower`はreuseまでかけてから、最後にプログラムを正規形にする(`eml_lir::canonical`、上の「正規形」)。正規形にするのはこの全体のパイプラインの最後だけで、`Pass`の値ではない。正規形にした後も、パスの後と同じくdebugビルドでは所有の段(`verify`)をかけ、誤りを`internal error: invalid LIR after canonical: {error}`と報告する。`lower_until`は指定したパスまでかけ、そのパスの生の出力を返す。パスの間では正規形にしないので、どのパスも正規形の入力を前提にしない
 
 | パス | 受け取る IR | 渡す IR |
@@ -665,6 +672,7 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
 | 開く (`flatten`) | box の挿入の後の LIR | 構造体の Repr のない LIR。構造体は葉の変数の並びになる |
 | 縮約 (`contract`) | RC の命令のない LIR | 使われない純粋な `let` を消し、末尾呼び出しを作った LIR |
 | 借用 (`borrow`) | 縮約の後のLIR | ブロックの引数に貸された印を付け、写し`<f>$owned`を足し、所有する値を貸す末尾呼び出しを降格するか写しへ向けたLIR |
+| `switch`の振り分け(`dispatch`) | 借用の後のLIR | 手放す数の多い広い`switch`を、釣り合った`switch`の木に分けたLIR |
 | Perceus | 貸された印の付いた、RCの命令のないLIR | `dup` / `decref` / `release`が入ったLIR |
 | reuse (`reuse`) | Perceus の後の、token の命令のない LIR | 手放す箱を token にし、同じ語の数の `con` がそれを使う LIR |
 
@@ -758,6 +766,24 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
 - `$uniform`の変種は、エントリの引数が固定された、パスに渡した関数で、規則と適応はほかの関数と同じくその本体に当たる。薄い形の`call f`はfの貸された位置に貸し、Perceusは呼び出しの後に`decref`を置く。写しの形では、貸された位置に所有の値を貸す末尾呼び出しを上のとおり書き換える。変種の形 (`needs_copy`) はこのパスより前にboxの挿入が決め、`needs_copy`と`open`は別の述語である
 - `crates/eml_lir/tests/borrow.rs`が、2000個の関数の鎖の印を確かめる。20000個の関数の鎖の時間は、`#[ignore]`のテストがreleaseビルドで測る ([テスト戦略](../implementation/testing.md)の「性能のテスト」)
 
+### `switch`の振り分け
+
+振り分けのパス(`dispatch`)は、広い`switch`を釣り合った`switch`の木に分ける。Perceusは`switch`の行き先ごとに、終端の前で生きていてそのエントリで死ぬ所有を手放す(下の「持ち主を手放す時点」)。n個の値がm本の腕の1本でだけ生きると、手放す命令はn(m − 1)個になる。木に分けると、内側の節点のエントリが、その下のどの腕でも死ぬ値をまとめて手放す。
+
+- 数える変数は、RCの対象で、呼んだ側から借りた変数でない変数である(`eml_lir::liveness::counted`。下の「生存解析」)。Perceusが手放すのはこの変数だけである
+- 見積もり: 行き先はcaseの順に並べ、`default`を最後に置く。行き先tのエントリの生存を`live(t)`、tで束縛するフィールドを`fields(t)`とする。終端の前の生存Lは、行き先ごとの`live(t) − fields(t)`の和にscrutineeを足したものである。tで手放す数は`|L − live(t)|`である。`live(t)`のうちLにないのは`fields(t)`だけなので、これは`d(t) = |L| − |live(t)| + |fields(t) ∩ live(t)|`になる。どれも数える変数の上で数える。集合の大きさは定数の時間で読める(`LiveSets::len`)ので、`d(t)`はフィールドの数に比例する手間で求まり、値と腕の組をたどらない
+- 見積もりは、Perceusが手放す数の上限である。所有の変数は、死ぬ行き先ごとに1回手放される。保持された持ち主を手放す行き先では、その持ち主に属する変数のうち、Lにあってそこで死ぬものが少なくとも1つある。違う持ち主に属する変数の集合は重ならない
+- `Σ d(t) > FACTOR · (|L| + m)`なら分ける。`FACTOR`は8である(`eml_lir::dispatch::FACTOR`)。腕1本で平均8個より多く手放すなら、段を1つ足す比較と分岐の費用はそれより小さい
+- 行き先が`NARROW` = `FACTOR` + 1 = 9本以下の`switch`は分けない。Lのうちscrutineeでない変数は、どれも少なくとも1つの行き先で生きているので、`Σ d(t) ≤ (m − 1) · |L| + 1`である。m ≤ 9なら、これは`8 · (|L| + m)`より小さい。そのためパスは、行き先が10本以上の`switch`を持たない関数を、生存を求めずに飛ばす
+- 分け方: 範囲`[lo, hi)`の行き先を`mid = lo + ⌈(hi − lo) / 2⌉`で2つに分け、`switch x L { p(lo) | … | p(mid − 1) -> 左, _ -> 右 }`にする。`p(k)`は行き先kのcaseのパターンである。`default`は最後の行き先なので、いつも右端の範囲に入る。子の範囲にも同じ規則を当て、分けない範囲は葉になる。葉は元のcaseをフィールドとともに並べる。元の`default`を持つのは、範囲に`default`がある右端の葉だけである。分ける範囲は9本より多くの行き先を持つので、左の半分はいつもパターンを2つ以上持つ。そのため、節点のcaseはフィールドを束縛しない
+- 節点のブロックは引数も文も持たない。終端は、元と同じscrutineeと配置の`switch`で、分けた`switch`の出どころを持つ(上の「出どころ」)。ブロックの番号は1回だけ振り直す。元のブロックは順を保ち、分けた`switch`の節点は元のブロックのすぐ後に前順で並ぶ。節点の番号は元のブロックとその次のブロックの間にあり、どの節点にもどの元の行き先にも、入る辺は1本である。そのため、ブロックの列は上の「構造の規則」を満たす
+- 木は、元の`switch`と同じ行き先を選ぶ。k番目のcaseに合う値は、どの節点でもk番目のcaseを含む範囲の側へ進み、そのcaseを持つ葉に着く。パターンは1つの`switch`の中で重ならないためである。どのcaseにも合わない値は、どの節点でも右へ進み、元の`default`を持つ右端の葉に着く。`default`を持たない葉に来るのは、自分のcaseに合う値だけである。そのため、合うcaseのない辺は通らない
+- どの節点もscrutineeを読むので、scrutineeはどの節点のエントリでも生きている。そのためPerceusは、葉より上でscrutineeとその持ち主を手放さず、葉のcaseのフィールドを分ける前と同じ持ち主の下で束縛する。腕kのエントリに着くまでに手放す変数の集合は、分ける前の腕kのエントリで手放す集合`L − live(t_k)`と同じである。節点は手放す命令と`switch`だけを持ち、確保も呼び出しも`dup`もしない
+- 分かっている構築子は、パターンが1つでフィールドを持つタグのcaseからだけ分かる(下の「reuseの元」と「verifier」)。葉は元のcaseを保つので、どの腕も分ける前と同じことを知る。節点と`default`は何も教えない
+- 文字列の`switch`も同じ規則で分ける。文字列の`switch`は、caseのパターンを順に比べる([ネイティブの実行系](native.md)の「データ」)。どのcaseもパターンを1つ持つ`switch`では、1つの値が行き先に着くまでの比較は、分けた後もパターンの数の2倍を超えない。根からの道で比べるのは、各節点の左の半分と葉のパターンで、段を下るごとに範囲は半分になるためである
+- 決め方が読むのは、関数自身のLIR(生存、Repr、`borrowed`)と`eml_lir`の定数だけである。集合はhash-consするので、等しい集合は等しいIDを持ち、決め方はhashの順によらない。関数のコードはその名前で決まる(下の「追記」)
+- 時間: 広い`switch`を持つ関数ごとに、生存集合を1回求める。範囲ごとの終端の前の生存は、子の範囲の和として下から1回ずつ作るので、和の数は行き先の数に比例する。範囲ごとの見積もりは、その範囲の行き先の数に比例する時間で求まる。木の深さは⌈log₂ m⌉なので、全体の時間は行き先の数とその対数の積に比例する。木は明示のスタックで作り、プログラムの大きさに比例して再帰しない。`crates/eml_lir/tests/dispatch.rs`が、4,096本の腕の形で手放す命令の数が線形であることを確かめる
+
 ### 生存解析
 
 - ブロックを後ろからたどる1回のループで、ブロックごとのエントリの生存集合を求め、側の表として返す。IR には書かない。後ろからたどれば、行き先のエントリの集合はいつも求め終わっている
@@ -765,9 +791,10 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
 - 使いは「消費」と「読む」の両方を数える
 - `jump` の終端の直前の生存集合 (終端が使う変数を含む) は、(行き先のエントリ − 行き先の引数) に、実引数を足したものである
 - 複数の値の `let` と構造体の `unbox` は、定義する変数の並びを1つの文の定義として扱う。規則は1つの変数を定義する文と同じである
-- 生存集合はすべての変数を持つ
+- `live_in`と`step_back`は、集合に入れる変数を`liveness::Vars`で受ける。`Vars::All`はすべての変数を入れ、`Vars::Counted`は`liveness::counted`が返す変数だけを入れる。Perceusとverifierは`Vars::All`で、振り分けのパスは`Vars::Counted`で求める(上の「`switch`の振り分け」)
+- `counted`が返すのは、RCの対象で、呼んだ側から借りた変数でない変数である。呼んだ側から借りた変数は、どれかのブロックの貸された引数と、それから`unpack`、構造体の`unbox`、`switch`のcaseで分解したフィールドである。定義は使いを支配するので、ブロックを前から1回たどって求まる。呼んだ側から借りた変数は、Perceusで持ち主が関数のエントリである変数と同じである(下の「親、スロット、持ち主」)
 - EP は、同じ規則の Core IR の上の写しを使う ([Core IR](core-ir.md) の「継続の関数」)
-- 生存集合は、関数ごとのアリーナ(`eml_lir::liveset::LiveSets`)の持続する集合(`SetId`)である。集合は`VarId`の上のbig-endianのPatriciaの木で、アリーナは節点をhash-consする。葉は変数とその数を持ち、生存集合では数はいつも1である(下の「verifier」の所有の多重集合は、同じ木の葉に参照の数を持つ)。木の形は集合だけで決まるので、等しい集合は等しい`SetId`を持つ。1つの変数を足す、除く、含むかを見る操作は、木の深さ(32以下)に比例する。和と差は、等しいIDの部分木と空の部分木をたどらずに答えを決めるので、2つの集合が違う部分だけをたどる。昇順に変数を回せる。どの操作も明示のスタックの上の繰り返しで、`unsafe`もポインタの同一性も使わない。ブロックや文の集合は写さずにIDで渡すので、n個の値がn個のブロックにわたって生きても、集合を作る時間とアリーナの大きさはn²に比例しない
+- 生存集合は、関数ごとのアリーナ(`eml_lir::liveset::LiveSets`)の持続する集合(`SetId`)である。集合は`VarId`の上のbig-endianのPatriciaの木で、アリーナは節点をhash-consする。葉は変数とその数を持ち、生存集合では数はいつも1である(下の「verifier」の所有の多重集合は、同じ木の葉に参照の数を持つ)。木の形は集合だけで決まるので、等しい集合は等しい`SetId`を持つ。節点は下にある葉の数を持つので、集合の大きさ(`LiveSets::len`)は定数の時間で読める。1つの変数を足す、除く、含むかを見る操作は、木の深さ(32以下)に比例する。和と差は、等しいIDの部分木と空の部分木をたどらずに答えを決めるので、2つの集合が違う部分だけをたどる。昇順に変数を回せる。どの操作も明示のスタックの上の繰り返しで、`unsafe`もポインタの同一性も使わない。ブロックや文の集合は写さずにIDで渡すので、n個の値がn個のブロックにわたって生きても、集合を作る時間とアリーナの大きさはn²に比例しない
 - 文の単位の生存も、`eml_lir::liveness`の公開のAPIにする。ブロックのエントリの生存集合`live_in`、終端の後で生きている変数の集合`live_after_term` (行き先のエントリの生存集合から行き先のブロックの引数、`switch`ではcaseのフィールドを除いて合わせたもの。終端が使う変数も、行き先で生きていれば入る)、生存集合を文の前へ1つさかのぼる`step_back`である。どれも`LiveSets`を受け取り、集合を`SetId`で返すか書き換える。`live_after_term`は、行き先ごとに、束縛する引数かフィールドの集合をエントリの集合から差で引き、和で合わせる。`step_back`は`dup`、`decref`、`release`も使いとして数えるので、Perceusの後のLIRにも使える
 
 ### Perceus
@@ -841,7 +868,7 @@ Perceus は、`switch` と `unpack` のフィールドを借りたまま使い�
 #### 持ち主を手放す時点
 
 - 所有していて生きていない変数は、属している生きている変数がなければ `decref` し、あれば保持する。確かめる時点は次のとおりである
-  - ブロックのエントリ: 変数の番号の順に `decref` する。`switch` の行き先でも同じで、フィールドを使わない scrutinee、ほかの行き先だけが使う変数、使わない引数がこれに当たる。scrutinee が借りた変数のときは、その持ち主が保持の対象になる
+  - ブロックのエントリ: 変数の番号の順に`decref`する。`switch`の行き先でも同じで、フィールドを使わないscrutinee、ほかの行き先だけが使う変数、使わない引数がこれに当たる。scrutineeが借りた変数のときは、その持ち主が保持の対象になる。振り分けのパスが分けた`switch`では、元の腕のエントリで手放していた変数を、根から順に節点ごとに手放す。節点の中では変数の番号の順である。この順は、関数自身のLIRだけで決まる
   - 各命令の直後: その命令で死んだ所有の変数 (定義して使わない変数と、`unbox` のオペランドや `prim` の借用の引数のように、読む使いの後に死ぬ値を含む)
   - 保持されている o に属する生きている変数が、最後の1つまで死んだ命令の直後: `decref o`
 - `jump` の前: 上の「所有を取る時点」の 3. のとおり、行き先で生きている借りた変数をすべて所有にした後で、行き先で生きていない所有の変数 (保持されている変数を含む) を `decref` する。合流するブロックに入るすべての辺で、所有の集合がエントリの生存集合のうちの RC の対象と一致する
@@ -856,6 +883,7 @@ Perceus は、`switch` と `unpack` のフィールドを借りたまま使い�
 - `switch`の行き先へ状態を写す時間は、辺の数と持ち主の数の積に比例する。集合はIDで写すので、その大きさによらない
 - 合流するブロックの所有は、最初に入る`jump`の後の所有を引き継ぎ、借りていない引数を足して作る。どの`jump`の後の所有も、行き先のエントリの生存集合から行き先の引数を除いた集合のうち、RCの対象で呼んだ側から借りていない変数と等しい。そこに借りていない引数を足すので、生存集合と引数から絞り直すのと同じ集合になる。絞り直すと、時間がブロックごとに生存集合の大きさに比例する
 - エントリで捨てる変数は所有と生存集合の差、終端の前で手放す変数は所有と終端の後の生存集合の差で求める。どちらも`VarId`の昇順に出すので、命令の順は、所有の集合を昇順に回して生きていない変数を選ぶのと同じである
+- 広い`switch`の行き先で捨てる変数の数は、振り分けのパスが`switch`を木に分けた後の辺で数える(上の「`switch`の振り分け」)。木の辺の数は、元の行き先の数の約2倍である
 - 「持ち主を解く」は o に属する変数とその親の道をたどるので、時間は o に属する変数の数と分解の入れ子の深さの積で抑えられる
 - 長い借用の `switch` の連なり、多くの生きている引数、1つの持ち主の多くの読み、1つずつ解く多くの持ち主で、時間が線形であることを `crates/eml_lir/tests/perceus.rs` のテストで確かめる
 
@@ -881,7 +909,7 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
 #### reuse の元
 
 - 元は、Perceusの`release x L #t(..)`と、構築子がその道で分かっているxの`decref x`である。分けないレコードの更新では、フィールドがみな借りたまま読まれるので、Perceusは`release`でなく`decref`を出す。分ける更新 ([Core IR](core-ir.md)の「変換の規則」) で、ほかに古い値を使う所がなければ、Perceusはフィールドを所有にする必要がある最初の文の前に`release`を出し、tokenはそこで定義される。ほかに使う所があれば、分けない更新と同じく、消費するフィールドを`dup`する。`decref x`は、`release x L #t(_, .., _)`に書き換えてからtokenを定義する
-- 構築子が分かるのは、x を scrutinee とするタグの `switch` の case の行き先と、`unpack x` と構造体の `unbox` の箱 x の後である。合流するブロックへは、入るすべての道で分かっている構築子だけを渡す
+- 構築子が分かるのは、xをscrutineeとするタグの`switch`の、パターンが1つのcaseの行き先と、`unpack x`と構造体の`unbox`の箱xの後である。合流するブロックへは、入るすべての道で分かっている構築子だけを渡す
 - x の Repr は `obj` か `tobj` で、構築子はフィールドを持つ。フィールドのない構築子の値は、箱でなく即値である
 - 組にする語の数は、構築子の`Shape::reuse_words` (走査する語と生の語の数の和) である ([オブジェクトモデル](object-model.md) の「ペイロード」)。走査する語が`Shape::REUSE_SCANNED_LIMIT` (255) 個以上の構築子は、元にも`con`の相手にもならない。`eml_heap`がそうした物体に数の語を付けることがあり、上限は`eml_lir`の方針である ([オブジェクトモデル](object-model.md) の「ペイロード」)
 - 構造体の `unbox` の箱の `decref` から作る token の `release` にも、Perceus の `release` と同じく `unboxed` の印を付ける。箱がダミーなら空の token を作るためである。`unr` でない箱を Perceus が `drop` で手放す所は、元にしない
@@ -955,7 +983,7 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
   - 読む (`switch`のscrutinee、`unpack`の値、`unbox`のオペランド、`prim`とexternの借用の引数、`dup`の対象): 見えて有効である。所有の数を変えない。ただし`dup v`はvの所有の数を1つ増やす。`prim`の借用の引数が変数でない値なら、消費と同じ検査 (関数の値の番号) だけを通す。貸す引数は、その命令の消費をすべて当てた後で有効でなければならない (下の貸された引数の所有の規則)
   - 消費と `decref v`: 見えて、v の所有の数が1つ以上である。1つ減らす。1つの命令の中では左から順に当てる
   - `release x L #t(p1, .., pn)`: 名前が1つ以上あるか、token を定義する。x の所有の数が1つ以上である。名前を書いた各 pi は見えて、Repr が RC の対象で、出どころが `(x, L #t, i)` である。その後、x を1つ減らし、各 pi を1つ増やす。1つの位置には1つの名前しか書けないので、同じフィールドを2つの変数が引き継ぐことはない
-  - 名前のない `release` では、その道で x の構築子が `L #t` だと分かっている。箱の子は `L #t` の形で手放され、token の語の数も `L #t` で決まるので、違う構築子なら fast mode で記憶がおかしくなるためである。分かっている構築子は reuse のパスと同じく道ごとに持つ。タグの case の行き先はその scrutinee の、`unpack` はその値の構築子を知り、合流するブロックには入るすべての道で分かっているものだけが残る。フィールドのない構築子は数えない。名前のある `release` には求めない。出どころが x を `L #t` として分解したことを示すうえ、両立しない2つの `switch` を通る死んだ道では、分かっている構築子が出どころと食い違うことがあるためである
+  - 名前のない`release`では、その道でxの構築子が`L #t`だと分かっている。箱の子は`L #t`の形で手放され、tokenの語の数も`L #t`で決まるので、違う構築子ならfast modeで記憶がおかしくなるためである。分かっている構築子はreuseのパスと同じく道ごとに持つ。パターンが1つのタグのcaseの行き先はそのscrutineeの、`unpack`はその値の構築子を知り、合流するブロックには入るすべての道で分かっているものだけが残る。フィールドのない構築子は数えない。名前のある`release`には求めない。出どころがxを`L #t`として分解したことを示すうえ、両立しない2つの`switch`を通る死んだ道では、分かっている構築子が出どころと食い違うことがあるためである
   - token: token の変数は、token を定義する `release` でだけ定義する。経路でまだ使っていない token は所有の数1として持ち、所有と同じ写し方で `switch` の行き先へ渡す。どの経路でも、token を受ける `con` か `drop_token` で、ちょうど1回使う。token は値の位置 (上の「token の流れ」) に現れず、`jump`、`return`、`tail` の時点と、yield しうる呼び出しの直後に生きていない
   - token を受ける `con`: 物理的な語の数は token の元の構築子と同じである。`in place` なら、元と同じ配置の同じタグで、`lin` ビットの条件を満たす。書かない印の数は引数の数と同じで、書かない引数は、元の値を分解して束縛した変数で、語の種類と物理的な位置が元と同じである
   - 借りた変数 (所有の数0) は消費できないので、貸されたブロックの引数へのほかは`jump`で渡されることはない。呼び出しの後も見えたままで、持ち主が所有されていれば有効である。持ち主を呼び出しの引数として消費すると、その後の借りた変数の使いは拒まれる。定義が支配する合流のブロックでも見えたままで、持ち主がどの辺でも所有されていれば有効である
@@ -1007,7 +1035,9 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
   - タグの範囲: ``a con names #2, but `core.Prelude.Bool` has 2 constructors`` (`a case`、`an unpack`、`a release` も同じ形)
   - フィールドの数: ``a con of `Option` #1 has 2 fields, but the constructor has 1``、``a case of `Option` #1 has 0 fields, but the constructor has 1``、``an unpack of `p.0` as `Pair` #0 has 1 fields, but the constructor has 2``、``an unpack of `p.0` as `Pair` #0 binds slot 2, but the constructor has 2 fields``、``an unpack of `p.0` as `Pair` #0 binds slot 1, but the struct has 1 fields``、``a release of `d.0` as `Option` #1 has 2 fields, but the constructor has 1``
   - タグの `switch` の scrutinee: `` `c.1` (int) is switched on as `core.Prelude.Bool`, which is enum ``、``a switch on `Option` has the constant #1 as its scrutinee``
-  - 網羅: ``a switch on `Option` has no default and no case for #0``
+  - caseのパターン: `a case has no pattern`、`a case with several patterns binds fields`
+  - [Core IRだけ] caseのパターンの数: `a case of Core IR has 2 patterns`
+  - [Core IRだけ] 網羅: ``a switch on `Option` has no default and no case for #0``、`a switch on literals has no default`
   - リテラルの `switch` の scrutinee: `` `s.0` (obj) is switched on Int literals ``、`` `n.0` (int) is switched on String literals ``、``() is switched on Int literals``
   - `unpack` の配置: `` `p.0` (obj) is unpacked as `U`, which is enum ``、``an unpack of `s.0` names `Shape`, which has 2 constructors``
   - `con` の束縛: `` `d.1` (obj) is bound to a con of `Option`, which is tobj ``
@@ -1033,7 +1063,7 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
   - `box` の束縛: `` `b.2` (int) is bound to a box, which is tobj ``
   - `unbox` のオペランド: `` `p.0` (obj) is unboxed, but only tobj can be ``、``5 is unboxed, but only tobj can be``
   - `unbox` の束縛: `` `n.2` (tobj) is bound to an unbox, which gives int, float or enum ``
-- 引き継ぐ検査は次のとおりである。2つのIRのすべての段で走る。直接呼び出しとクロージャの引数の数、文字列定数と関数の番号が表にあること、`extern`命令の引数の数と、`extern std.Par.par`を拒むこと (`` `std.Par.par` is not an extern instruction ``。`Extern::Par`の行はstdの宣言を型検査に結ぶためだけにあり、translateは呼び出しを`par`にする。[Core IR](core-ir.md) の「`par`の呼び出し」)、caseの種類 (1つの`switch`のcaseが同じ種類であること、リテラルのcaseがフィールドを持たないこと)、`switch`が行き先を1つ以上持つこと、フィールドを束縛するcaseを持つ`switch`のscrutineeがRCの対象 (`obj`か`tobj`) の変数であること、リテラルの`switch`の`default`。Core IRのエフェクトの命令の検査は [Core IR](core-ir.md) の「verifier」にある
+- 引き継ぐ検査は次のとおりである。2つのIRのすべての段で走る。直接呼び出しとクロージャの引数の数、文字列定数と関数の番号が表にあること、`extern`命令の引数の数と、`extern std.Par.par`を拒むこと(`` `std.Par.par` is not an extern instruction ``。`Extern::Par`の行はstdの宣言を型検査に結ぶためだけにあり、translateは呼び出しを`par`にする。[Core IR](core-ir.md)の「`par`の呼び出し」)、パターンの種類(caseがパターンを1つ以上持つこと、1つの`switch`のパターンが同じ種類で重ならないこと、リテラルのcaseとパターンが2つ以上のcaseがフィールドを持たないこと)、`switch`が行き先を1つ以上持つこと、フィールドを束縛するcaseを持つ`switch`のscrutineeがRCの対象(`obj`か`tobj`)の変数であること、Core IRでのリテラルの`switch`の`default`とcaseのパターンが1つであること。Core IRのエフェクトの命令の検査は[Core IR](core-ir.md)の「verifier」にある
 - 基本操作と`evidence`と`clause`の検査は次のとおりである。Core IRのEPの段と、LIRの6つの段のすべてで走る
   - `prim`の即値の`mask`の項目のエフェクトがエフェクトの表にあり、引数の数が表の行と同じである。`evv_mask`の項目は、呼び出しの`mask`と同じく空でなく、番号の真に昇順に並び (同じエフェクトの項目が2つない)、どの項目も1つ以上のevidenceを飛ばす (``the effects of `prim evv_mask[Counter, State]` are not in ascending order``、`` `prim evv_mask[]` masks no effect ``、``an item of `prim evv_mask[State*0]` skips no handler``)
   - `clause`の操作がエフェクトの表にあり、引数の数が操作の引数の数と同じである
@@ -1098,7 +1128,7 @@ LIRを実行する[ネイティブのコード](native.md)は、次の意味に�
 - `jump` は実引数をすべて読んでから、行き先の引数に書き、行き先の先頭へ進む。同じ関数の中で制御を移すだけで、フレームを積まない
 - 末尾でない呼び出しは、戻ったらその文の `let` の変数に結果を入れ、次の文から続ける。末尾呼び出し (`tail`) は、呼び出し元のフレームを積まない (上の「末尾の位置の呼び出し」)
 - 変数の消費は所有権の移動 (move) とし、値を複製するのは `dup` 命令だけにする。`switch` の scrutinee、`unpack` の値、`unbox` のオペランド、基本操作の借用の引数 (上の「基本操作」) は読むだけで、所有権を動かさない。Perceus の所有権の規則と実行の動作を1対1に対応させるためである
-- `switch` は scrutinee を読むだけで、参照の数を変えない。case を選び、フィールドの値をフィールドの変数に書いてから、行き先の先頭へ進む。ヒープからは何も取り出さず、複製もしない。行き先は `switch` の前の所有をそのまま持って始まり、scrutinee を手放す `decref` か `release` と、フィールドの `dup` は、Perceus が所有の要る所に置く (上の「Perceus」)。scrutinee が即値のタグならその case に入る。物体なら、そのタグの case に入り、合う case がなければ `default` に進む。`Int` と `String` は case の値と比べる。`String` の scrutinee も `switch` では手放さず、行き先が手放す
+- `switch`はscrutineeを読むだけで、参照の数を変えない。caseを選び、フィールドの値をフィールドの変数に書いてから、行き先の先頭へ進む。ヒープからは何も取り出さず、複製もしない。行き先は`switch`の前の所有をそのまま持って始まり、scrutineeを手放す`decref`か`release`と、フィールドの`dup`は、Perceusが所有の要る所に置く(上の「Perceus」)。scrutineeが即値のタグならそのcaseに入る。物体なら、そのタグのcaseに入り、合うcaseがなければ`default`に進む。`Int`と`String`はcaseの値と比べる。caseのパターンのどれかに合えば、そのcaseに入る。合うcaseも`default`もなければ、内部の誤り`a switch has no case for its value`で止まる。止め方はビルドとモードによらない(下の「エンジンの約束」のR-19)。`String`のscrutineeも`switch`では手放さず、行き先が手放す
 - `unpack` は、1つの case の `switch` と同じく値を読むだけで、フィールドの値をフィールドの変数に書く
 - 構造体の `unbox` も箱を読むだけで、名前を書いたフィールドの値を葉の変数に書く。箱がダミーなら、葉にダミーの値を書く (上の「ダミーの値」)
 - 複数の値を返す呼び出しは、戻ったら結果を値の順に `let` の変数に入れる。`return (a1, .., an)` は値を並べて返す
@@ -1185,6 +1215,7 @@ verifierは命令ごとに所有、Repr、印を確かめるが、値を作っ�
 - R-16: `eml_heap`の`unsafe fn Heap::share`は、送り手のスレッドが値を公開する前に、そこから届く物体を共有にする。その約束は時点の規則も持つ。`share`を呼んでから、ほかのどのスレッドも共有にした物体の参照を手放し、その解放を終えるまで、持ち主はそのヒープでページを歩く操作 (`live_objects`、`check_invariants`、`leaks`、`freeze`、`recover`、`Owners::check`) を呼ばず、ヒープを落とさない。`Control`のどのヒープを検査モードで歩くのも、その`Control`のヒープの物体をどのスレッドも書かない間だけである。ページを歩く操作は安全な関数のままで、スレッドをまたぐ`share`が約束を負う ([オブジェクトモデル](object-model.md)の「別のスレッドからの解放」)
 - R-17: エンジンは、プログラムに`root`がなければエントリに引数を渡さず、あれば始めの関数の結果を渡す。これを確かめるのは実行系で、runの始めに`NativeExec::enter`が根の項の`Door.params`を見る。`eml run`もREPLも組んだアプリ (`process::run_app`) も、どのビルドでも、プログラムのコードを実行する前にここを通る。読み込みと、組んだアプリのobjectを書くときには確かめないので、引数を取るエントリを持つプログラムも読み込める。`root`がなければ、引数を取るエントリを内部の誤り`the entry function takes parameters`で断る。`root`があれば、引数を取る始めの関数と、引数がちょうど1つでないエントリを断る ([ネイティブの実行系](native.md)の「実行の始めと終わり」)。これはエンジンの確かめで、`Trusted::new`の前提ではない
 - R-18: 機械語がコンパイラのプロセスで実行できるようになるのは、エンジンがそのプロセスで`&Trusted`からコードを生成したときだけである。JITのホストの橋渡しの表 (`blocking`のCの関数の署名ごとの橋渡し) と`NativeMachine::entry_of`のthunkもこれに入る。どちらも、`Trusted`を読み込んだマシンのためにだけ、そのプログラムのCの署名と関数の形からコードを作る。保存したバイト (objectのファイル、キャッシュの項目、組んだアプリ) から作ったコードをコンパイラのプロセスで実行できるようにする関数は`unsafe fn`で、その約束は、バイトがこのビルドのemlのコード生成器が`Trusted`のプログラムからこのビルドの実行系のABIに向けて出したもので、変わっていないことである。プログラムのCの宣言が名指すライブラリはこの規則に入らず、R-13が覆う。この規則の下の`unsafe fn`はない。`execute`、`execute_with`、`NativeMachine::load`は、どれも`&Trusted`から生成するので安全な関数である
+- R-19: 呼ぶ側の約束ではない。verifierを通ったLIRの`switch`に、合うcaseも`default`もない値が来ると、エンジンはどのビルドとモードでも、内部の誤り`a switch has no case for its value`で止める。継ぎ目から読むLIRには、そういう`switch`がありうる。止めるのは、行き先の表も次の命令も使わずにエントリ`eml_rt_no_case`を呼ぶコードである([ネイティブの実行系](native.md)の「データ」)。`default`がなく、caseが配置のすべてのコンストラクタを持つタグの`switch`だけは、エントリを呼ばずにトラップで止める。そこに合わない値が来るのは、値を別の配置で作ったときで、上の「実行の前提」を破るためである
 
 次のものは安全の約束ではない。破っても、未定義の振る舞いでなく、誤った結果、panic、止まったままのrunになる。それぞれのdocコメントが振る舞いを書く。
 
@@ -1247,7 +1278,7 @@ R-13: プログラムのCの宣言が正しいことは、プログラムを書�
 - `println` と `eprintln` が書けないとき (``cannot write the output: <e>``)。`e` は書き込みの誤りの `io::Error` の文言である
 - 実行を止めたとき。割り込み (`interrupted`)、確保量の上限 (`the memory limit is exceeded`)、深さの上限 (`the call depth limit is exceeded`) である ([オブジェクトモデル](object-model.md) の「実行の制御」)
 - 検査モード (`eml run --debug`) のヒープの誤り。解放済みの物体の使用 (`use of a freed object`)、`lin`ビットの立った物体の`dup` (`a Lin object is shared`)、終わりに残った物体 (リーク) などである ([オブジェクトモデル](object-model.md)の「報告する誤り」)。どれもコンパイラの誤りでしか起きない。速いモードはこれらを確かめない ([オブジェクトモデル](object-model.md)の「受け入れる制約」)
-- 内部の誤り (`internal error: …`)。verifierを通ったIRでは起きないはずの形を、エンジンの見張りが見つけたときである ([スケジューラ](scheduler.md)の「誤り、止めること、終わり」)
+- 内部の誤り(`internal error: …`)。verifierを通ったIRでは起きないはずの形を、エンジンの見張りが見つけたときである([スケジューラ](scheduler.md)の「誤り、止めること、終わり」)。合うcaseも`default`もない`switch`(`a switch has no case for its value`)も内部の誤りである。Core IRから作るLIRでは起きず、継ぎ目から読むLIRでは起きうる(上の「エンジンの約束」のR-19)
 - 利用者の`panic s`、または`par`の子と`compute`の仕事の底が運んだ`Panic` (組み込みの誤りも含む)を捕まえる`try_panic`がないとき (`panicked: <s>`)
 
 `try_io`の中で起きたI/Oの失敗の一部は、実行時エラーにせず`try_io`に届ける。オーバーフロー、ゼロ除算、`Float`の変換と`to_fixed`の誤り、`Char.of_int`の誤り、妥当でないUTF-8のバイト列、範囲の外の位置、標準のストリームの2つ目の`open`は`Panic`で、`try_panic`の中で起きたら実行時エラーにせず`try_panic`に届ける ([ネイティブの実行系](native.md)の「externの失敗」)。上の一覧の文言は、捕まえる`try_io`か`try_panic`がないときの表示で、`try_panic`が返す`Err`の文言でもある。

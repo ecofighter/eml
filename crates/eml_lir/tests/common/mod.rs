@@ -40,7 +40,7 @@ pub fn passes_text(text: &str, last: Pass) -> String {
         Pass::Boxing => verify_scopes(&parsed),
         Pass::Flatten => verify_flattened(&parsed),
         Pass::Contract => verify_flattened(&parsed),
-        Pass::Borrow => verify_borrowed(&parsed),
+        Pass::Borrow | Pass::Dispatch => verify_borrowed(&parsed),
         Pass::Perceus | Pass::Reuse => verify(&parsed),
     };
     if let Err(error) = verified {

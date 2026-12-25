@@ -775,7 +775,7 @@ fn constant_target(value: Atom, cases: &[Case], default: Option<BlockId>) -> Opt
         Atom::Int(value) => CasePattern::Int(value),
         Atom::Var(_) | Atom::Float(_) | Atom::Unit | Atom::Fn(_) => return None,
     };
-    let matched = cases.iter().find(|case| case.pattern == pattern);
+    let matched = cases.iter().find(|case| case.patterns.contains(&pattern));
     debug_assert!(
         matched.is_none_or(|case| case.fields.is_empty()),
         "a constant has no fields"

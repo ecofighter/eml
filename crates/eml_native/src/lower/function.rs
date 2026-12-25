@@ -543,10 +543,10 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
             }
             TermKind::Switch {
                 scrutinee,
-                layout: _,
+                layout,
                 cases,
                 default,
-            } => self.switch(*scrutinee, cases, *default),
+            } => self.switch(*scrutinee, *layout, cases, *default),
             TermKind::TailCall(Call::Apply {
                 callee,
                 args,

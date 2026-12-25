@@ -3346,7 +3346,7 @@ fn debug_lir_needs_after() {
         assert!(output.stdout.is_empty(), "{args:?}");
     }
     for after in [
-        "boxing", "flatten", "contract", "borrow", "perceus", "reuse",
+        "boxing", "flatten", "contract", "borrow", "dispatch", "perceus", "reuse",
     ] {
         let output = debug_in("debug-lir", fine, &["lir", "--after", after]);
         assert_eq!(output.status.code(), Some(0), "{after}");

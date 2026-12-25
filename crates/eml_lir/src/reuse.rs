@@ -723,7 +723,7 @@ fn for_each_case_ctor(term: &Term, mut f: impl FnMut(VarId, Ctor, &[VarId], Bloc
     {
         // フィールドのない構築子は箱でなく即値で、元にも分解の元にもならない。数えても写す状態が大きくなるだけである
         for case in cases.iter().filter(|case| !case.fields.is_empty()) {
-            if let CasePattern::Tag(tag) = case.pattern {
+            if let [CasePattern::Tag(tag)] = case.patterns[..] {
                 let ctor = Ctor {
                     layout: *layout,
                     tag,

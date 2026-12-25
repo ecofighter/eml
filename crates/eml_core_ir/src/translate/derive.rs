@@ -456,7 +456,7 @@ impl Generator<'_> {
             scrutinee: value,
             layout: Some(layout),
             cases: vec![Case {
-                pattern: CasePattern::Tag(EQ),
+                patterns: vec![CasePattern::Tag(EQ)],
                 fields: Vec::new(),
                 target: same,
             }],
@@ -530,7 +530,7 @@ impl FnBuilder {
                 .iter()
                 .zip(&cases)
                 .map(|(constructor, (fields, target))| Case {
-                    pattern: CasePattern::Tag(constructor.tag),
+                    patterns: vec![CasePattern::Tag(constructor.tag)],
                     fields: fields.clone(),
                     target: *target,
                 })

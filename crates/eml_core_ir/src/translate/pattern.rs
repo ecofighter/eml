@@ -1576,7 +1576,7 @@ impl<'a> FnLowering<'a> {
                                 };
                                 nexts.push((next, step));
                                 Case {
-                                    pattern,
+                                    patterns: vec![pattern],
                                     fields,
                                     target,
                                 }

@@ -154,7 +154,7 @@ enum DebugCommand {
     /// Print the LIR after a pass, if the program has no errors
     Lir {
         /// The pass whose output to print
-        #[arg(long, value_name = "boxing|flatten|contract|borrow|perceus|reuse", value_parser = parse_lir_pass)]
+        #[arg(long, value_name = "boxing|flatten|contract|borrow|dispatch|perceus|reuse", value_parser = parse_lir_pass)]
         after: eml_lir::Pass,
         /// The package's `eml.toml`, or `none` to read FILE as a single file (default: the nearest `eml.toml` above FILE)
         #[arg(long, value_name = "PATH|none", value_parser = parse_manifest)]
@@ -627,10 +627,12 @@ fn parse_lir_pass(text: &str) -> Result<eml_lir::Pass, String> {
         "flatten" => Ok(eml_lir::Pass::Flatten),
         "contract" => Ok(eml_lir::Pass::Contract),
         "borrow" => Ok(eml_lir::Pass::Borrow),
+        "dispatch" => Ok(eml_lir::Pass::Dispatch),
         "perceus" => Ok(eml_lir::Pass::Perceus),
         "reuse" => Ok(eml_lir::Pass::Reuse),
         _ => Err(
-            "expected `boxing`, `flatten`, `contract`, `borrow`, `perceus` or `reuse`".to_string(),
+            "expected `boxing`, `flatten`, `contract`, `borrow`, `dispatch`, `perceus` or `reuse`"
+                .to_string(),
         ),
     }
 }

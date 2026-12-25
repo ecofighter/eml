@@ -78,7 +78,7 @@ pub(super) fn con_params(function: &CoreFn, own: FnIdx, callees: &[Callee]) -> C
             && let Some(at) = position(*scrutinee)
         {
             for case in cases {
-                if let CasePattern::Tag(tag) = case.pattern {
+                if let [CasePattern::Tag(tag)] = case.patterns[..] {
                     for (index, &field) in case.fields.iter().enumerate() {
                         opened.insert(field, (at, tag, index));
                     }

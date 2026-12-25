@@ -260,6 +260,67 @@ b3:
     assert!(error.contains("two defaults"), "{error}");
 }
 
+/// Core IRのcaseはパターンを1つだけ持つ。複数のパターンのcaseはLIRの`dispatch`のパスだけが作る
+/// (docs/spec/lir.mdの「`switch`の振り分け」)。
+#[test]
+fn a_case_of_several_patterns_is_not_core_ir() {
+    let text = "\
+entry main
+fn main(n.0: int) -> int {
+  switch n.0 { 1 | 2 -> b1, _ -> b2 }
+b1:
+  return 10
+b2:
+  return 0
+}
+";
+    let error = text::read(text).unwrap_err().to_string();
+    assert!(
+        error.contains("Core IR has no case of several patterns"),
+        "{error}"
+    );
+    let mut program = read(&text.replace("1 | 2", "1"));
+    let eml_core_ir::TermKind::Switch { cases, .. } = &mut program.functions[0].blocks[0].term.kind
+    else {
+        panic!("a switch");
+    };
+    cases[0].patterns.push(eml_lir::CasePattern::Int(2));
+    let error = Err("a case of Core IR has 2 patterns in `main`".to_string());
+    assert_eq!(
+        verify_translated(&program).map_err(|e| e.to_string()),
+        error
+    );
+    assert_eq!(verify_evidence(&program).map_err(|e| e.to_string()), error);
+}
+
+/// Core IRのリテラルの`switch`は`default`を持つ。LIRは持たない`switch`も受け入れ、合うcaseのない値を内部の誤りにする
+/// (`eml_lir`のtests/verify.rs)。
+#[test]
+fn a_literal_switch_without_a_default_is_rejected() {
+    let text =
+        "entry main\nfn main(n.0: int) -> int {\n  switch n.0 { 1 -> b1 }\nb1:\n  return 10\n}\n";
+    let error = Err("a switch on literals has no default in `main`".to_string());
+    assert_eq!(check_translated(text), error);
+    assert_eq!(check_evidence(text), error);
+}
+
+/// Core IRの`default`のないタグの`switch`は、どのコンストラクタにもcaseを持つ。
+#[test]
+fn a_tag_switch_without_a_default_has_a_case_for_every_constructor() {
+    let text = "\
+layout Option { None, Some(tobj) }
+entry f
+fn f(d.0: tobj) -> int {
+  switch d.0 Option { #1(x.1: tobj) -> b1 }
+b1:
+  return 1
+}
+";
+    let error = Err("a switch on `Option` has no default and no case for #0 in `f`".to_string());
+    assert_eq!(check_translated(text), error);
+    assert_eq!(check_evidence(text), error);
+}
+
 // エフェクト
 //
 // `handle`、`perform`、`resume`、`mask` は translate の出力にだけ現れる。EP がそれを消すので、この規則は変換の段で

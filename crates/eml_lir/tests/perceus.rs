@@ -2,7 +2,7 @@
 //! IR のテキストを入力にするテストは、入力が scope の段の verifier を、出力が所有の段の verifier を通ることも
 //! 確かめる。ソースからパイプラインを通すテストは `eml_core_ir` の tests/perceus.rs にある。
 
-use eml_lir::liveness::live_in;
+use eml_lir::liveness::{Vars, counted, live_in};
 use eml_lir::liveset::LiveSets;
 use eml_lir::text::{read, write};
 use eml_lir::verify_borrowed;
@@ -49,7 +49,7 @@ b5:
     )
     .unwrap_or_else(|error| panic!("{error}"));
     let mut arena = LiveSets::default();
-    let sets: Vec<Vec<VarId>> = live_in(&program.functions[0], &mut arena)
+    let sets: Vec<Vec<VarId>> = live_in(&program.functions[0], Vars::All, &mut arena)
         .into_iter()
         .map(|set| arena.iter(set).collect())
         .collect();
@@ -1912,4 +1912,43 @@ fn a_heap_get_is_owned_and_a_set_consumes_its_value() {
       return a.2
     }
     ");
+}
+
+/// 数える変数は、RCの対象で、呼んだ側から借りていない変数である(docs/spec/lir.mdの「生存解析」)。呼んだ側から借りた
+/// 変数は、貸された引数(関数のエントリと合流のブロックの引数)と、そこから`unpack`、構造体の`unbox`、`switch`の
+/// caseで束縛したフィールドである。所有する値のフィールドは数え、RCの対象でない変数は数えない。
+#[test]
+fn counted_leaves_out_what_the_caller_lends_and_what_is_not_counted() {
+    let program = read(
+        "\
+layout Pair { Pair(obj, obj) }
+layout Option { None, Some(tobj) }
+layout (,) { (,)(tobj, tobj) }
+entry f
+fn f(borrowed p.0: obj, q.1: obj, o.2: tobj, borrowed t.3: tobj, n.4: int) -> int {
+  unpack p.0 Pair #0(a.5: obj, b.6: obj)
+  unpack q.1 Pair #0(c.7: obj, d.8: obj)
+  let (u.9: tobj, v.10: tobj) = unbox t.3 (,)
+  switch o.2 Option { #0 -> b1, #1(x.11: tobj) -> b2 }
+b1:
+  jump b3(u.9)
+b2:
+  jump b3(x.11)
+b3(borrowed j.12: tobj):
+  switch j.12 Option { #0 -> b4, #1(y.13: tobj) -> b5 }
+b4:
+  return n.4
+b5:
+  return 0
+}
+",
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    let function = &program.functions[0];
+    let counted = counted(function);
+    let names: Vec<&str> = (0..function.vars.len())
+        .filter(|&index| counted.contains(VarId(index as u32)))
+        .map(|index| function.vars[index].name.as_str())
+        .collect();
+    assert_eq!(names, ["q", "o", "c", "d", "x"]);
 }

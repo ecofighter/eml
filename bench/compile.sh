@@ -123,6 +123,7 @@ rows=(
   "cat_unpack_lets 128 256 512 recorded=275,live-ranges"
   "cat_early_con 128 256 512 recorded=275,live-ranges"
   "cat_released_arms 128 256 512 recorded=275,live-ranges"
+  "cat_owned_arms 128 256 512 recorded=275,live-ranges"
   "cat_two_chains_if 256 512 1024 recorded=275,live-ranges"
   "cat_kind_wide_desc 8192 16384 32768"
   "cat_record_projections 2048 4096 8192"

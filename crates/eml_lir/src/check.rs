@@ -475,6 +475,15 @@ pub enum Landed {
     Open,
 }
 
+/// `switch`のcaseの規則。Core IRはcaseごとに1つのパターン、`default`のないタグの`switch`の網羅、リテラルの
+/// `switch`の`default`を求める。LIRはどの段でも複数のパターンのcaseを許し、合うcaseのない値を内部の誤りとする
+/// (docs/spec/lir.mdの「verifier」)。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cases {
+    Core,
+    Lir,
+}
+
 /// verifier を始めるときに1回だけ求める、プログラム全体の表。
 #[derive(Clone, Copy)]
 pub struct Tables<'a> {
@@ -837,25 +846,28 @@ impl<'a> Context<'a> {
         Ok(())
     }
 
-    /// `switch` の頭の検査。行き先があり、scrutinee と case と `default` の形が合い、フィールドを束縛する case は
-    /// フィールドを持てる値を分け、配置が合う (R8)。
+    /// `switch`の頭の検査。行き先があり、scrutineeとcaseと`default`の形が合い、フィールドを束縛するcaseは
+    /// フィールドを持てる値を分け、配置が合う(R8)。網羅と`default`はCore IRだけが求める(`Cases`)。
     pub fn check_switch(
         &self,
         scrutinee: Atom,
         layout: Option<LayoutId>,
         cases: &[Case],
         default: Option<BlockId>,
+        rules: Cases,
     ) -> Result<(), String> {
         if cases.is_empty() && default.is_none() {
             return Err("a switch has no targets".to_string());
         }
         self.switch_scrutinee(scrutinee)?;
-        self.switch_cases(cases)?;
-        self.literal_default(cases, default)?;
+        self.switch_cases(cases, rules)?;
+        if rules == Cases::Core {
+            self.literal_default(cases, default)?;
+        }
         if cases.iter().any(|case| !case.fields.is_empty()) {
             self.fields_allowed(scrutinee)?;
         }
-        self.switch_layout(scrutinee, layout, cases, default)
+        self.switch_layout(scrutinee, layout, cases, default, rules)
     }
 
     fn repr(&self, var: VarId) -> Repr {
@@ -1145,17 +1157,20 @@ impl<'a> Context<'a> {
         Ok(())
     }
 
-    /// `switch` の配置と scrutinee (R8)。タグの case を持つ `switch` だけが配置を持ち、その scrutinee は、Repr が
-    /// 配置の Repr と同じ変数である。case はコンストラクタのフィールドをすべて束縛し、`default` がなければ、どの
-    /// コンストラクタにも case がある。リテラルの `switch` の scrutinee は、そのリテラルの型の Repr に収まる。
+    /// `switch`の配置とscrutinee (R8)。タグのcaseを持つ`switch`だけが配置を持ち、そのscrutineeは、Reprが
+    /// 配置のReprと同じ変数である。どのタグも配置のコンストラクタを指し、パターンが1つのcaseはコンストラクタの
+    /// フィールドをすべて束縛する。Core IRでは、`default`がなければ、どのコンストラクタにもcaseがある。リテラルの
+    /// `switch`のscrutineeは、そのリテラルの型のReprに収まる。
     pub fn switch_layout(
         &self,
         scrutinee: Atom,
         layout: Option<LayoutId>,
         cases: &[Case],
         default: Option<BlockId>,
+        rules: Cases,
     ) -> Result<(), String> {
-        let first = cases.first().map(|case| case.pattern);
+        // 呼ぶ側の`check_switch`は先に`switch_cases`で、パターンのないcaseを断る
+        let first = cases.first().map(|case| case.patterns[0]);
         let (layout, layout_repr) = match (layout, first) {
             (Some(id), Some(CasePattern::Tag(_))) => self.layout(id, "a switch")?,
             (Some(id), _) => {
@@ -1194,18 +1209,25 @@ impl<'a> Context<'a> {
             ));
         }
         for case in cases {
-            // 呼ぶ側の`check_switch`は先に`switch_cases`で種類の混ざったcaseを断る。最初のcaseがタグなので、
-            // どのcaseもタグである
-            let CasePattern::Tag(tag) = case.pattern else {
-                unreachable!("`switch_cases` gives one switch one kind of cases")
+            for &pattern in &case.patterns {
+                // 呼ぶ側の`check_switch`は先に`switch_cases`で種類の混ざったcaseを断る。最初のcaseがタグなので、
+                // どのパターンもタグである
+                let CasePattern::Tag(tag) = pattern else {
+                    unreachable!("`switch_cases` gives one switch one kind of cases")
+                };
+                if layout.constructors.get(tag as usize).is_none() {
+                    return Err(format!(
+                        "a case names #{tag}, but `{}` has {} constructors",
+                        layout.name,
+                        layout.constructors.len()
+                    ));
+                }
+            }
+            // 複数のパターンのcaseはフィールドを束縛しない(`switch_cases`)
+            let [CasePattern::Tag(tag)] = case.patterns[..] else {
+                continue;
             };
-            let Some(constructor) = layout.constructors.get(tag as usize) else {
-                return Err(format!(
-                    "a case names #{tag}, but `{}` has {} constructors",
-                    layout.name,
-                    layout.constructors.len()
-                ));
-            };
+            let constructor = &layout.constructors[tag as usize];
             field_count(
                 format!("a case of `{}` #{tag}", layout.name),
                 case.fields.len(),
@@ -1218,13 +1240,16 @@ impl<'a> Context<'a> {
                 case.fields.iter().copied().enumerate(),
             )?;
         }
-        // 網羅は `default` のないときだけ見る。通る IR ではそのとき case がコンストラクタの数だけあるので、表の大きさは
-        // case の数を超えない
-        if default.is_none() {
+        // 網羅はCore IRで`default`のないときだけ見る。通るIRではそのときcaseがコンストラクタの数だけあるので、
+        // 表の大きさはcaseの数を超えない。LIRでは、合うcaseのない値は内部の誤りで止まる
+        // (docs/spec/lir.mdの「実行の意味」)
+        if rules == Cases::Core && default.is_none() {
             let mut covered = vec![false; layout.constructors.len()];
             for case in cases {
-                if let CasePattern::Tag(tag) = case.pattern {
-                    covered[tag as usize] = true;
+                for &pattern in &case.patterns {
+                    if let CasePattern::Tag(tag) = pattern {
+                        covered[tag as usize] = true;
+                    }
                 }
             }
             if let Some(missing) = covered.iter().position(|&covered| !covered) {
@@ -1247,44 +1272,60 @@ impl<'a> Context<'a> {
         ))
     }
 
-    /// 1つの `switch` の case の種類がそろい、同じ case が2回なく、リテラルの case はフィールドを持たず、文字列の case
-    /// は定数の表にあること。
-    pub fn switch_cases(&self, cases: &[Case]) -> Result<(), String> {
+    /// 1つの`switch`のパターンの種類がそろい、同じパターンが2回なく、リテラルのcaseと複数のパターンのcaseは
+    /// フィールドを持たず、文字列のパターンは定数の表にあること。どのcaseもパターンを持ち、Core IRのcaseは
+    /// パターンを1つだけ持つ。
+    pub fn switch_cases(&self, cases: &[Case], rules: Cases) -> Result<(), String> {
         let kinds: FxHashSet<_> = cases
             .iter()
-            .map(|case| discriminant(&case.pattern))
+            .flat_map(|case| &case.patterns)
+            .map(discriminant)
             .collect();
         if kinds.len() > 1 {
             return Err("a switch mixes kinds of cases".to_string());
         }
         let mut seen = FxHashSet::default();
         for case in cases {
-            let literal = !matches!(case.pattern, CasePattern::Tag(_));
+            match (case.patterns.len(), rules) {
+                (0, _) => return Err("a case has no pattern".to_string()),
+                (1, _) => {}
+                (count, Cases::Core) => {
+                    return Err(format!("a case of Core IR has {count} patterns"));
+                }
+                (_, Cases::Lir) if !case.fields.is_empty() => {
+                    return Err("a case with several patterns binds fields".to_string());
+                }
+                (_, Cases::Lir) => {}
+            }
+            let literal = !matches!(case.patterns[0], CasePattern::Tag(_));
             if literal && !case.fields.is_empty() {
                 return Err("a literal case binds fields".to_string());
             }
-            if let CasePattern::String(index) = case.pattern
-                && index as usize >= self.tables.strings.len()
-            {
-                return Err(format!(
-                    "a case refers to string constant {index}, which does not exist"
-                ));
-            }
-            if !seen.insert(case.pattern) {
-                return Err(format!(
-                    "a switch has two cases for {}",
-                    self.pattern_text(case.pattern)
-                ));
+            for &pattern in &case.patterns {
+                if let CasePattern::String(index) = pattern
+                    && index as usize >= self.tables.strings.len()
+                {
+                    return Err(format!(
+                        "a case refers to string constant {index}, which does not exist"
+                    ));
+                }
+                if !seen.insert(pattern) {
+                    return Err(format!(
+                        "a switch has two cases for {}",
+                        self.pattern_text(pattern)
+                    ));
+                }
             }
         }
         Ok(())
     }
 
-    /// リテラルは無限にあるので、`default` がないと合わない値が行き場を失う。
+    /// リテラルは無限にあるので、Core IRでは`default`がないと合わない値が行き場を失う。
     pub fn literal_default(&self, cases: &[Case], default: Option<BlockId>) -> Result<(), String> {
         let literal = cases
             .iter()
-            .any(|case| !matches!(case.pattern, CasePattern::Tag(_)));
+            .flat_map(|case| &case.patterns)
+            .any(|pattern| !matches!(pattern, CasePattern::Tag(_)));
         if literal && default.is_none() {
             return Err("a switch on literals has no default".to_string());
         }

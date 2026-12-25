@@ -1207,7 +1207,8 @@ impl<'t> Reader<'t> {
         Ok(params)
     }
 
-    /// `switch`の行き先の並び`{ case -> bN, .., _ -> bN }`。
+    /// `switch`の行き先の並び`{ case -> bN, .., _ -> bN }`。caseは`|`で区切った1つ以上のパターンを持つ。フィールドを
+    /// 束縛する複数のパターンのcaseも読み、verifierに断らせる。
     pub fn cases(
         &mut self,
         state: &mut FnState,
@@ -1227,7 +1228,11 @@ impl<'t> Reader<'t> {
                     return Err(error(line, "a switch has two defaults"));
                 }
             } else {
-                let pattern = self.case_pattern(line)?;
+                let mut patterns = vec![self.case_pattern(line)?];
+                while self.at_word("|") {
+                    self.pos += 1;
+                    patterns.push(self.case_pattern(line)?);
+                }
                 let fields = if self.at_punct('(') {
                     let fields = self.list('(', ')', |p| p.binder(state))?;
                     // 書き手はフィールドのない場合に括弧を書かない
@@ -1241,7 +1246,7 @@ impl<'t> Reader<'t> {
                 self.expect_word("->")?;
                 let target = self.target(state)?;
                 cases.push(Case {
-                    pattern,
+                    patterns,
                     fields,
                     target,
                 });
@@ -2529,7 +2534,12 @@ impl<'p> Writer<'p> {
         let mut arms: Vec<String> = cases
             .iter()
             .map(|case| {
-                let head = self.case_pattern(case.pattern);
+                let head = case
+                    .patterns
+                    .iter()
+                    .map(|&pattern| self.case_pattern(pattern))
+                    .collect::<Vec<_>>()
+                    .join(" | ");
                 if case.fields.is_empty() {
                     format!("{head} -> b{}", case.target.0)
                 } else {

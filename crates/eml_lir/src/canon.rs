@@ -809,9 +809,11 @@ fn visit_term(kind: &mut TermKind, v: &mut impl Visit) {
                 v.layout(layout);
             }
             for case in cases {
-                match &mut case.pattern {
-                    CasePattern::String(index) => v.string(index),
-                    CasePattern::Tag(_) | CasePattern::Int(_) => {}
+                for pattern in &mut case.patterns {
+                    match pattern {
+                        CasePattern::String(index) => v.string(index),
+                        CasePattern::Tag(_) | CasePattern::Int(_) => {}
+                    }
                 }
                 for field in &mut case.fields {
                     v.binder(field);

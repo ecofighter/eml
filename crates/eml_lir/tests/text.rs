@@ -507,11 +507,15 @@ b2:
     assert_eq!(
         cases
             .iter()
-            .map(|case| (case.pattern, case.fields.clone(), case.target))
+            .map(|case| (case.patterns.clone(), case.fields.clone(), case.target))
             .collect::<Vec<_>>(),
         [
-            (CasePattern::Tag(0), Vec::new(), BlockId(1)),
-            (CasePattern::Tag(1), vec![VarId(1), VarId(2)], BlockId(2)),
+            (vec![CasePattern::Tag(0)], Vec::new(), BlockId(1)),
+            (
+                vec![CasePattern::Tag(1)],
+                vec![VarId(1), VarId(2)],
+                BlockId(2)
+            ),
         ]
     );
     assert_eq!(*default, None);
@@ -547,8 +551,52 @@ b4:
         panic!("expected a switch");
     };
     assert_eq!(*layout, None);
-    assert_eq!(cases[1].pattern, CasePattern::String(1));
+    assert_eq!(cases[1].patterns, [CasePattern::String(1)]);
     assert_eq!(*default, Some(BlockId(4)));
+}
+
+/// パターンが2つ以上のcaseは、持つ順に`|`で区切って書き、正規形でも並べ替えない(docs/spec/lir.mdの「テキストの形」)。
+#[test]
+fn a_case_of_several_patterns_round_trips() {
+    let program = round_trip(
+        "\
+layout Option { None, Some(tobj) }
+entry f
+fn f(n.0: int, s.1: obj, o.2: tobj) -> int {
+  switch n.0 { 3 | 0 | -2 -> b1, 1 -> b2 }
+b1:
+  switch s.1 { \"b\" | \"a\" -> b3, _ -> b4 }
+b2:
+  switch o.2 Option { #1 | #0 -> b5 }
+b3:
+  return 3
+b4:
+  return 4
+b5:
+  return 5
+}
+",
+    );
+    let f = &program.functions[0];
+    let patterns = |block: usize| {
+        let TermKind::Switch { cases, .. } = &f.blocks[block].term.kind else {
+            panic!("expected a switch");
+        };
+        cases[0].patterns.clone()
+    };
+    assert_eq!(
+        patterns(0),
+        [
+            CasePattern::Int(3),
+            CasePattern::Int(0),
+            CasePattern::Int(-2)
+        ]
+    );
+    assert_eq!(
+        patterns(1),
+        [CasePattern::String(0), CasePattern::String(1)]
+    );
+    assert_eq!(patterns(2), [CasePattern::Tag(1), CasePattern::Tag(0)]);
 }
 
 #[test]

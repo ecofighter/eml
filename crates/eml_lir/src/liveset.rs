@@ -75,6 +75,8 @@ pub struct LiveSets {
     nodes: Vec<Node>,
     /// 節点の下の葉の数がどれも1か。`union`の入力が生存の集合であることを、debugのビルドで定数の手間で確かめる
     plain: Vec<bool>,
+    /// 節点の下の葉の数。集合の変数の数を定数の手間で読む(`dispatch`の見積もり)
+    len: Vec<u32>,
     intern: FxHashMap<Node, SetId>,
     /// `merge`の作業と結果のスタック。和と差はブロックごとに何度も求めるので、呼ぶたびに確保しないよう使い回す
     work: Vec<Work>,
@@ -88,6 +90,7 @@ impl Default for LiveSets {
         LiveSets {
             nodes: vec![Node::Empty],
             plain: vec![true],
+            len: vec![0],
             intern,
             work: Vec::new(),
             done: Vec::new(),
@@ -148,8 +151,16 @@ impl LiveSets {
                 self.plain[left.0 as usize] && self.plain[right.0 as usize]
             }
         };
+        let len = match node {
+            Node::Empty => 0,
+            Node::Leaf(..) => 1,
+            Node::Branch { left, right, .. } => {
+                self.len[left.0 as usize] + self.len[right.0 as usize]
+            }
+        };
         self.nodes.push(node);
         self.plain.push(plain);
+        self.len.push(len);
         self.intern.insert(node, id);
         id
     }
@@ -179,6 +190,11 @@ impl LiveSets {
         } else {
             self.branch(prefix, bit, t1, t0)
         }
+    }
+
+    /// 集合の変数の数。
+    pub fn len(&self, set: SetId) -> u32 {
+        self.len[set.0 as usize]
     }
 
     pub fn contains(&self, set: SetId, var: VarId) -> bool {

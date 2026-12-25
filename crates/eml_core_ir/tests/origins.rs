@@ -550,6 +550,7 @@ main () =
         eml_lir::Pass::Flatten,
         eml_lir::Pass::Contract,
         eml_lir::Pass::Borrow,
+        eml_lir::Pass::Dispatch,
         eml_lir::Pass::Perceus,
         eml_lir::Pass::Reuse,
     ] {

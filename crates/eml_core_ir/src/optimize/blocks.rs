@@ -75,7 +75,7 @@ pub(crate) fn constant_target(term: &Term) -> Option<BlockId> {
         // `float` の値で分ける `switch` はない
         Atom::Var(_) | Atom::Float(_) | Atom::Unit | Atom::Fn(_) => return None,
     };
-    let matched = cases.iter().find(|case| case.pattern == pattern);
+    let matched = cases.iter().find(|case| case.patterns.contains(&pattern));
     debug_assert!(
         matched.is_none_or(|case| case.fields.is_empty()),
         "a constant has no fields"

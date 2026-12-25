@@ -701,7 +701,7 @@ impl Converter<'_> {
             } => {
                 let layout = layout.0 as usize;
                 for case in cases {
-                    let CasePattern::Tag(tag) = case.pattern else {
+                    let [CasePattern::Tag(tag)] = case.patterns[..] else {
                         continue;
                     };
                     let mut after = Vec::new();
