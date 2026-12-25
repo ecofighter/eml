@@ -15,8 +15,9 @@
 //!
 //! 辺の検査、支配木、本体の検査は、それぞれブロックを番号の順に1回たどるだけで、反復も生存解析も使わない。辺は
 //! 前向きなので、ブロックに着いたときには入る辺がすべて出そろっている。支配木は辺1本につき深さの対数の手間で
-//! 育つ。所有の多重集合は辺ごとに写して比べるので、その手間は辺の数と所有の大きさの積に比例する
-//! (docs/spec/lir.md の「verifier」)。
+//! 育つ。所有の多重集合と分かっている構築子は関数ごとのアリーナの持続する集合なので、`switch`の行き先へはIDで写し、
+//! 合流では所有をIDで比べ、構築子の共通部分を2つの集合の違う部分だけたどって求める。どちらの手間も集合の大きさに
+//! よらない(docs/spec/lir.mdの「verifier」)。
 //!
 //! 印は Repr を比べる所と同じ所で比べる (V2)。エントリの段では `jump` と `return` だけを、範囲の段と所有の段では境界の
 //! すべてを比べる。`con` と `closure` が束縛する変数の印が引数の印の結び以上であることはどの段でも確かめ (作る所の
@@ -27,8 +28,6 @@
 //! 変数、関数、ブロックの番号でスライスを引く所は、`read`が名前の参照をすべて解くことに頼る。数で書く配置、エフェクト、
 //! 操作の番号は`read`が確かめないので、表を引く所はどれも`Result`を返す。このモジュールと部品の`check`の
 //! `expect`と`unreachable!`は、どれも頼る前の検査をその場所に書く。
-
-use std::collections::BTreeMap;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -754,16 +753,114 @@ struct Origin {
     slot: usize,
 }
 
-/// RC の対象の変数ごとの、所有している参照の数。0 になった変数は除く。所有の段では、経路でまだ使っていない token も
-/// 1 として持つ。token も経路ごとにちょうど1回使うので、所有と同じ写し方で `switch` の行き先へ渡せる
-/// (docs/spec/object-model.md の「reuse」)。
-type Owned = BTreeMap<VarId, u32>;
+/// 経路の状態。どれも関数のアリーナ(`Owned::sets`)の持続する集合なので、行き先へはIDで写し、合流ではIDで比べるか
+/// 共通部分をとる(docs/spec/lir.mdの「verifier」)。
+#[derive(Clone, Copy)]
+struct Held {
+    /// RCの対象の変数ごとの、所有している参照の数。0になった変数は除く。所有の段では、経路でまだ使っていないtokenも
+    /// 1として持つ。tokenも経路ごとにちょうど1回使うので、所有と同じ写し方で`switch`の行き先へ渡せる
+    /// (docs/spec/object-model.mdの「reuse」)。
+    counts: SetId,
+    /// `counts`にあるtoken。tokenが残っていないかを、所有の全体を回らずに確かめるために持つ。
+    tokens: SetId,
+    /// 構築子が分かっている変数と、その構築子の`Owned::ctors`の番号に1を足した数。タグのcaseの行き先はその
+    /// scrutineeの、`unpack`はその値の構築子を知る。変数は1回だけ定義され、データは変わらないので、事実は道の上で
+    /// 消えない。合流するブロックでは、入るすべての道で分かっているものだけが残る。reuseのパスと同じ求め方である
+    /// (crates/eml_lir/src/reuse.rs)。フィールドのない構築子は箱でなく即値で、手放すことがないので数えない。
+    known: SetId,
+}
 
-/// 道ごとの、構築子が分かっている変数。タグの case の行き先はその scrutinee の、`unpack` はその値の構築子を知る。
-/// 変数は1回だけ定義され、データは変わらないので、事実は道の上で消えない。合流するブロックでは、入るすべての道で
-/// 分かっているものだけが残る。reuse のパスと同じ求め方である (crates/eml_lir/src/reuse.rs)。フィールドのない
-/// 構築子は箱でなく即値で、手放すことがないので数えない。
-type Known = FxHashMap<VarId, Ctor>;
+impl Held {
+    const EMPTY: Held = Held {
+        counts: SetId::EMPTY,
+        tokens: SetId::EMPTY,
+        known: SetId::EMPTY,
+    };
+
+    /// 合流で等しくなければならない部分。tokenは`jump`で残らないので、実際には所有の多重集合を比べる。
+    fn owned(self) -> (SetId, SetId) {
+        (self.counts, self.tokens)
+    }
+}
+
+/// 今の経路の状態と、関数のすべての経路の状態を持つアリーナ。
+struct Owned {
+    sets: LiveSets,
+    held: Held,
+    /// `Held::known`の数が指す構築子。等しい構築子は1つの番号を持つので、等しい事実の集合は等しいIDを持つ。
+    ctors: Vec<Ctor>,
+    ctor_numbers: FxHashMap<Ctor, u32>,
+}
+
+impl Owned {
+    fn contains(&self, var: VarId) -> bool {
+        self.sets.contains(self.held.counts, var)
+    }
+
+    fn count(&self, var: VarId) -> u32 {
+        self.sets.count(self.held.counts, var)
+    }
+
+    /// `var`の数を`count`にする。0なら除く。
+    fn set(&mut self, var: VarId, count: u32) {
+        self.held.counts = if count == 0 {
+            self.sets.remove(self.held.counts, var)
+        } else {
+            self.sets.put(self.held.counts, var, count)
+        };
+    }
+
+    /// 参照を1つ足す。数が`u32::MAX`を超えるなら何も変えずに`false`を返す。折り返せば数0の変数として除かれ、
+    /// 手放していない参照を見落とすためである。
+    fn add(&mut self, var: VarId) -> bool {
+        match self.count(var).checked_add(1) {
+            Some(count) => {
+                self.set(var, count);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn insert_token(&mut self, token: VarId) {
+        self.set(token, 1);
+        self.held.tokens = self.sets.insert(self.held.tokens, token);
+    }
+
+    /// tokenを除く。持っていたかを返す。
+    fn remove_token(&mut self, token: VarId) -> bool {
+        let held = self.contains(token);
+        self.set(token, 0);
+        self.held.tokens = self.sets.remove(self.held.tokens, token);
+        held
+    }
+
+    /// 変数とその数を、変数の昇る順に回る。
+    fn entries(&self, held: Held) -> impl Iterator<Item = (VarId, u32)> + '_ {
+        self.sets.entries(held.counts)
+    }
+
+    /// この経路で`var`の構築子が`ctor`だと分かる。
+    fn know(&mut self, var: VarId, ctor: Ctor) {
+        // 新しい番号の葉はアリーナの新しい節点なので、番号が2^32に届く前に`LiveSets::make`の上限に届く。
+        // 2^32個の構築子はテストで作れないので、この道のテストはない
+        let next = u32::try_from(self.ctors.len() + 1)
+            .expect("a function knows fewer than 2^32 constructors");
+        let number = *self.ctor_numbers.entry(ctor).or_insert(next);
+        if number == next {
+            self.ctors.push(ctor);
+        }
+        self.held.known = self.sets.put(self.held.known, var, number);
+    }
+
+    /// この経路で分かっている`var`の構築子。
+    fn known(&self, var: VarId) -> Option<Ctor> {
+        match self.sets.count(self.held.known, var) {
+            0 => None,
+            number => Some(self.ctors[number as usize - 1]),
+        }
+    }
+}
 
 struct Checker<'a> {
     program: &'a Program,
@@ -783,10 +880,7 @@ struct Checker<'a> {
     live_in: std::cell::RefCell<Option<(LiveSets, Vec<SetId>)>>,
     /// まだ着いていないブロックのエントリの所有。`switch` の行き先は1本の辺から、合流するブロックは最初の `jump` から
     /// 作る。
-    pending: FxHashMap<u32, Owned>,
-    /// 今の道の `Known` と、まだ着いていないブロックのエントリの `Known`。`pending` と同じ辺で写す。
-    known: Known,
-    pending_known: FxHashMap<u32, Known>,
+    pending: FxHashMap<u32, Held>,
     /// フィールドの持ち主と出どころ。持ち主は、分解した値が束縛の時点で所有を持っていればその値、なければその値の
     /// 持ち主である。変数は1回だけ定義されるので (R5)、経路ごとではなく関数に1つの表にする
     /// (docs/spec/lir.md の「verifier」)。
@@ -829,8 +923,6 @@ impl<'a> Checker<'a> {
             cx: Context::new(tables, &function.vars, level >= Level::Scopes, dominators),
             live_in: std::cell::RefCell::new(None),
             pending: FxHashMap::default(),
-            known: Known::default(),
-            pending_known: FxHashMap::default(),
             owners: vec![None; function.vars.len()],
             origins: vec![None; function.vars.len()],
             token_sources: vec![None; function.vars.len()],
@@ -841,10 +933,16 @@ impl<'a> Checker<'a> {
 
     fn run(mut self) -> Result<Option<Unwinds>, String> {
         let function = self.function;
+        let mut owned = Owned {
+            sets: LiveSets::default(),
+            held: Held::EMPTY,
+            ctors: Vec::new(),
+            ctor_numbers: FxHashMap::default(),
+        };
         for (index, block) in function.blocks.iter().enumerate() {
             let index = index as u32;
-            let mut owned = if index == 0 {
-                Owned::new()
+            owned.held = if index == 0 {
+                Held::EMPTY
             } else {
                 // `walk`はこの走査の前に`shape`でR3とR4を確かめる。前のブロックはどれも、誤りで止まらなければ
                 // 辺の行き先に状態を置いてある
@@ -852,18 +950,17 @@ impl<'a> Checker<'a> {
                     .remove(&index)
                     .expect("R3 and R4 give every block an edge from an earlier block")
             };
-            self.known = self.pending_known.remove(&index).unwrap_or_default();
             self.cx.at = Site::entry(index);
             for &param in &block.params {
                 self.define(&mut owned, param, self.cx.at)?;
                 // 貸された引数は所有の数0で始まる。物体は呼んだ側が生かしておく
                 if block.borrowed.contains(&param) {
-                    owned.remove(&param);
+                    owned.set(param, 0);
                     self.entry_borrowed[param.0 as usize] = true;
                     self.entry_backed[param.0 as usize] = true;
                 }
             }
-            self.check_block(index, block, owned)?;
+            self.check_block(index, block, &mut owned)?;
         }
         Ok(self.unwind.map(|recorder| Unwinds {
             entry: recorder.entry,
@@ -871,15 +968,15 @@ impl<'a> Checker<'a> {
         }))
     }
 
-    fn check_block(&mut self, index: u32, block: &Block, mut owned: Owned) -> Result<(), String> {
+    fn check_block(&mut self, index: u32, block: &Block, owned: &mut Owned) -> Result<(), String> {
         let function = self.function;
         if index == 0
             && let Some(recorder) = &mut self.unwind
         {
             recorder.entry = owned
-                .iter()
-                .filter(|&(&var, _)| function.repr(var).is_rc())
-                .map(|(&var, _)| (var, 1))
+                .entries(owned.held)
+                .filter(|&(var, _)| function.repr(var).is_rc())
+                .map(|(var, _)| (var, 1))
                 .collect();
         }
         for (at, stmt) in block.stmts.iter().enumerate() {
@@ -887,7 +984,7 @@ impl<'a> Checker<'a> {
                 block: index,
                 index: at as i64,
             };
-            self.check_stmt(&mut owned, stmt)?;
+            self.check_stmt(owned, stmt)?;
             let marked = match &stmt.kind {
                 StmtKind::Let {
                     var: _,
@@ -914,9 +1011,8 @@ impl<'a> Checker<'a> {
             {
                 // 束縛した変数は命令が戻ってから現れるので、巻き戻しで手放すものに入れない
                 let (tokens, owned): (Vec<_>, Vec<_>) = owned
-                    .iter()
-                    .filter(|&(held, _)| !vars.contains(held))
-                    .map(|(&var, &count)| (var, count))
+                    .entries(owned.held)
+                    .filter(|(held, _)| !vars.contains(held))
                     .partition(|&(held, _)| function.repr(held) == Repr::Token);
                 points.push(UnwindPoint {
                     block: BlockId(index),
@@ -1004,7 +1100,7 @@ impl<'a> Checker<'a> {
             } => {
                 self.cx.check_unpack(*value, *ctor, fields)?;
                 self.read(owned, *value, "unpacked")?;
-                self.known.insert(*value, *ctor);
+                owned.know(*value, *ctor);
                 self.bind_fields(owned, *value, *ctor, fields.bound(), self.cx.at)
             }
             StmtKind::UnboxStruct {
@@ -1021,7 +1117,7 @@ impl<'a> Checker<'a> {
                 }
                 self.check_unbox_struct(*value, *ctor, fields)?;
                 self.read(owned, *value, "unboxed")?;
-                self.known.insert(*value, *ctor);
+                owned.know(*value, *ctor);
                 let fields = fields
                     .iter()
                     .enumerate()
@@ -1038,8 +1134,7 @@ impl<'a> Checker<'a> {
                         self.cx.name(*var)
                     ));
                 }
-                *owned.entry(*var).or_insert(0) += 1;
-                Ok(())
+                self.add_reference(owned, *var, "duplicated")
             }
             StmtKind::Decref(var) => {
                 self.rc_allowed(*var, "released")?;
@@ -1104,8 +1199,8 @@ impl<'a> Checker<'a> {
 
     /// 経路でまだ使っていない token がないこと。`state` は誤りの文で token の状態を言う句である。
     fn no_token_live(&self, owned: &Owned, state: impl FnOnce() -> String) -> Result<(), String> {
-        match owned.keys().find(|&&var| self.is_token(var)) {
-            Some(&token) => Err(format!(
+        match owned.sets.iter(owned.held.tokens).next() {
+            Some(token) => Err(format!(
                 "the token `{}` is {}",
                 self.cx.name(token),
                 state()
@@ -1130,7 +1225,7 @@ impl<'a> Checker<'a> {
             ));
         }
         self.cx.define(token, self.cx.at)?;
-        owned.insert(token, 1);
+        owned.insert_token(token);
         self.token_sources[token.0 as usize] = Some((value, ctor));
         Ok(())
     }
@@ -1145,7 +1240,7 @@ impl<'a> Checker<'a> {
                 self.function.repr(token).name()
             ));
         }
-        if owned.remove(&token).is_none() {
+        if !owned.remove_token(token) {
             return Err(format!("the token `{}` is used twice", self.cx.name(token)));
         }
         Ok(())
@@ -1246,7 +1341,7 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    fn check_term(&mut self, mut owned: Owned, block: &Block) -> Result<(), String> {
+    fn check_term(&mut self, owned: &mut Owned, block: &Block) -> Result<(), String> {
         let term = &block.term;
         let mut atoms = Vec::new();
         term.kind.for_each_atom(|atom| atoms.push(atom));
@@ -1254,21 +1349,21 @@ impl<'a> Checker<'a> {
         // token は合流するブロックへ流れず、関数からも出ない (docs/spec/object-model.md の「reuse」)
         match &term.kind {
             TermKind::Return(_) | TermKind::ReturnMany(_) => {
-                self.no_token_live(&owned, || "still live at a return".to_string())?
+                self.no_token_live(owned, || "still live at a return".to_string())?
             }
             TermKind::TailCall(_) => {
-                self.no_token_live(&owned, || "still live at a tail call".to_string())?;
+                self.no_token_live(owned, || "still live at a tail call".to_string())?;
             }
             TermKind::Jump { target, args: _ } => {
-                self.no_token_live(&owned, || format!("still live at a jump to b{}", target.0))?
+                self.no_token_live(owned, || format!("still live at a jump to b{}", target.0))?
             }
             TermKind::Switch { .. } => {}
         }
         match &term.kind {
             TermKind::Return(atom) => {
-                self.consume(&mut owned, *atom)?;
+                self.consume(owned, *atom)?;
                 self.check_returned(std::slice::from_ref(atom))?;
-                self.nothing_owned(&owned)
+                self.nothing_owned(owned)
             }
             TermKind::ReturnMany(atoms) => {
                 if self.level < Level::Flattened {
@@ -1278,17 +1373,17 @@ impl<'a> Checker<'a> {
                     ));
                 }
                 for &atom in atoms {
-                    self.consume(&mut owned, atom)?;
+                    self.consume(owned, atom)?;
                 }
                 self.check_returned(atoms)?;
-                self.nothing_owned(&owned)
+                self.nothing_owned(owned)
             }
             TermKind::TailCall(call) => {
                 if self.level < Level::Scopes {
                     return Err(format!("{} is formed before contract", tail_text(call)));
                 }
-                self.check_call(&mut owned, call, Receiver::Tail)?;
-                self.nothing_owned(&owned)
+                self.check_call(owned, call, Receiver::Tail)?;
+                self.nothing_owned(owned)
             }
             TermKind::Jump { target, args } => {
                 let block = self.function.block(*target);
@@ -1313,10 +1408,9 @@ impl<'a> Checker<'a> {
                     |f| term.kind.for_each_consumed(&self.lends, f),
                     |f| term.kind.for_each_lent(&self.lends, f),
                 );
-                self.consume_and_lend(&mut owned, &consumed, &lent, || {
+                self.consume_and_lend(owned, &consumed, &lent, || {
                     format!("passed to b{}", target.0)
                 })?;
-                self.merge_known(*target);
                 self.merge(*target, owned)
             }
             TermKind::Switch {
@@ -1328,36 +1422,34 @@ impl<'a> Checker<'a> {
                 self.cx.check_switch(*scrutinee, *layout, cases, *default)?;
                 // `switch` は scrutinee を読むだけなので、どの行き先も scrutinee の所有を引き継ぐ
                 match *scrutinee {
-                    Atom::Var(var) => self.read(&owned, var, "switched on")?,
-                    atom => self.consume(&mut owned, atom)?,
+                    Atom::Var(var) => self.read(owned, var, "switched on")?,
+                    atom => self.consume(owned, atom)?,
                 }
+                let held = owned.held;
                 // 行き先は辺を1本しか持たないので (R3)、ここでエントリの状態を決める。フィールドは行き先の先頭で定義する
                 for case in cases {
-                    let mut entry = owned.clone();
+                    owned.held = held;
                     let site = Site::entry(case.target.0);
                     // 配置とタグは `switch_layout` が確かめた
-                    let mut known = self.known.clone();
                     if let (Atom::Var(value), Some(layout), CasePattern::Tag(tag)) =
                         (*scrutinee, *layout, case.pattern)
                     {
                         let ctor = Ctor { layout, tag };
                         if !case.fields.is_empty() {
-                            known.insert(value, ctor);
+                            owned.know(value, ctor);
                         }
                         self.bind_fields(
-                            &mut entry,
+                            owned,
                             value,
                             ctor,
                             case.fields.iter().copied().enumerate(),
                             site,
                         )?;
                     }
-                    self.pending.insert(case.target.0, entry);
-                    self.pending_known.insert(case.target.0, known);
+                    self.pending.insert(case.target.0, owned.held);
                 }
                 if let Some(default) = default {
-                    self.pending.insert(default.0, owned);
-                    self.pending_known.insert(default.0, self.known.clone());
+                    self.pending.insert(default.0, held);
                 }
                 Ok(())
             }
@@ -1429,31 +1521,24 @@ impl<'a> Checker<'a> {
     }
 
     /// 合流するブロックに入る `jump` は、渡す値を除いて、どれも同じ多重集合を所有する。その集合がエントリの所有になる (R6)。
-    fn merge(&mut self, target: BlockId, owned: Owned) -> Result<(), String> {
-        let Some(first) = self.pending.get(&target.0) else {
-            self.pending.insert(target.0, owned);
+    fn merge(&mut self, target: BlockId, owned: &mut Owned) -> Result<(), String> {
+        let Some(&first) = self.pending.get(&target.0) else {
+            self.pending.insert(target.0, owned.held);
             return Ok(());
         };
-        if *first != owned {
+        // 等しい多重集合は等しいIDを持つので、IDを比べるだけで決まる
+        if first.owned() != owned.held.owned() {
             return Err(format!(
                 "a jump to b{} owns {} but an earlier jump to it owns {}",
                 target.0,
-                self.owned_names(&owned),
-                self.owned_names(first)
+                self.owned_names(owned, owned.held),
+                self.owned_names(owned, first)
             ));
         }
+        // エントリで分かっている構築子は、入るすべての`jump`の道で分かっているものの共通部分である
+        let known = owned.sets.meet(first.known, owned.held.known);
+        self.pending.insert(target.0, Held { known, ..first });
         Ok(())
-    }
-
-    /// 合流するブロックのエントリの `Known` は、入るすべての `jump` の道で分かっているものの共通部分である。
-    fn merge_known(&mut self, target: BlockId) {
-        let known = std::mem::take(&mut self.known);
-        match self.pending_known.get_mut(&target.0) {
-            Some(first) => first.retain(|var, ctor| known.get(var) == Some(ctor)),
-            None => {
-                self.pending_known.insert(target.0, known);
-            }
-        }
     }
 
     /// 変数を多くとも1回定義し (R5)、RC の対象なら所有を1つ持つ。token は token を定義する `release` でだけ定義する
@@ -1467,19 +1552,14 @@ impl<'a> Checker<'a> {
         }
         self.cx.define(var, site)?;
         if self.level == Level::Ownership && self.function.repr(var).is_rc() {
-            owned.insert(var, 1);
+            owned.set(var, 1);
         }
         Ok(())
     }
 
     /// RC の対象の変数の、所有している参照の数。0 なら、`what` (使う、捨てる) ことはできない。持ち主が所有を持つ
     /// フィールドは、借りているだけなので所有を渡せない。
-    fn count<'s>(
-        &self,
-        owned: &'s mut Owned,
-        var: VarId,
-        what: &str,
-    ) -> Result<&'s mut u32, String> {
+    fn count(&self, owned: &Owned, var: VarId, what: &str) -> Result<u32, String> {
         self.cx.visible(var)?;
         if !self.function.repr(var).is_rc() {
             return Err(format!(
@@ -1487,7 +1567,8 @@ impl<'a> Checker<'a> {
                 self.cx.name(var)
             ));
         }
-        if !owned.contains_key(&var) {
+        let count = owned.count(var);
+        if count == 0 {
             if self.entry_backed[var.0 as usize] {
                 return Err(format!(
                     "`{}` is {what} but is only borrowed from the caller",
@@ -1495,7 +1576,7 @@ impl<'a> Checker<'a> {
                 ));
             }
             return Err(match self.owners[var.0 as usize] {
-                Some(owner) if owned.contains_key(&owner) => format!(
+                Some(owner) if owned.contains(owner) => format!(
                     "`{}` is {what} but is only borrowed from `{}`",
                     self.cx.name(var),
                     self.cx.name(owner)
@@ -1503,8 +1584,7 @@ impl<'a> Checker<'a> {
                 _ => format!("`{}` is {what} after it was moved", self.cx.name(var)),
             });
         }
-        // 持っていなければ、上で誤りを返している
-        Ok(owned.get_mut(&var).expect("checked above"))
+        Ok(count)
     }
 
     /// 値を読む (`switch` の scrutinee、`unpack` と `unbox` の値、`dup`)。所有の検査の段では、RC の対象の変数は
@@ -1533,9 +1613,9 @@ impl<'a> Checker<'a> {
     fn valid(&self, owned: &Owned, var: VarId) -> bool {
         self.level != Level::Ownership
             || !self.function.repr(var).is_rc()
-            || owned.contains_key(&var)
+            || owned.contains(var)
             || self.entry_backed[var.0 as usize]
-            || self.owners[var.0 as usize].is_some_and(|owner| owned.contains_key(&owner))
+            || self.owners[var.0 as usize].is_some_and(|owner| owned.contains(owner))
     }
 
     fn is_entry_borrowed(&self, var: VarId) -> bool {
@@ -1556,17 +1636,17 @@ impl<'a> Checker<'a> {
         fields: impl Iterator<Item = (usize, VarId)>,
         site: Site,
     ) -> Result<(), String> {
-        let owner = if owned.contains_key(&value) {
+        let owner = if owned.contains(value) {
             Some(value)
         } else {
             self.owners[value.0 as usize]
         };
         let entry_borrowed = self.entry_borrowed[value.0 as usize];
-        let entry_backed = self.entry_backed[value.0 as usize] && !owned.contains_key(&value);
+        let entry_backed = self.entry_backed[value.0 as usize] && !owned.contains(value);
         for (slot, field) in fields {
             self.cx.context_binding(field, None)?;
             self.define(owned, field, site)?;
-            owned.remove(&field);
+            owned.set(field, 0);
             self.entry_borrowed[field.0 as usize] = entry_borrowed;
             self.entry_backed[field.0 as usize] = entry_backed;
             self.owners[field.0 as usize] = owner;
@@ -1575,13 +1655,11 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// 参照を1つ手放す。所有しなくなった変数は表から除き、写す状態を小さく保つ。
+    /// 参照を1つ手放す。所有しなくなった変数は多重集合から除く。等しい所有が合流で等しいIDになり、`nothing_owned`が
+    /// 最初の変数を読めるのは、数0の変数を残さないためである。
     fn give_up(&self, owned: &mut Owned, var: VarId, what: &str) -> Result<(), String> {
         let count = self.count(owned, var, what)?;
-        *count -= 1;
-        if *count == 0 {
-            owned.remove(&var);
-        }
+        owned.set(var, count - 1);
         Ok(())
     }
 
@@ -1620,7 +1698,7 @@ impl<'a> Checker<'a> {
             fields.len(),
             constructor,
         )?;
-        if fields.iter().all(Option::is_none) && self.known.get(&value) != Some(&ctor) {
+        if fields.iter().all(Option::is_none) && owned.known(value) != Some(ctor) {
             return Err(format!(
                 "`{}` is released as `{}` #{}, but its constructor is not known on this path",
                 self.cx.name(value),
@@ -1649,9 +1727,21 @@ impl<'a> Checker<'a> {
         }
         self.give_up(owned, value, "released")?;
         for &field in fields.iter().flatten() {
-            *owned.entry(field).or_insert(0) += 1;
+            self.add_reference(owned, field, "kept")?;
         }
         Ok(())
+    }
+
+    /// `var`の参照を1つ足す。数は`u32`に収まらなければならない。
+    fn add_reference(&self, owned: &mut Owned, var: VarId, what: &str) -> Result<(), String> {
+        if owned.add(var) {
+            return Ok(());
+        }
+        Err(format!(
+            "`{}` is {what}, but it already holds {} references",
+            self.cx.name(var),
+            u32::MAX
+        ))
     }
 
     /// `dup` と `decref` の対象は `unr` である (V1)。`lin` と `poly` の値は共有してはならず、ちょうど1回消費する
@@ -2216,7 +2306,7 @@ impl<'a> Checker<'a> {
                 self.cx.name(marker)
             ));
         }
-        if self.level == Level::Ownership && !owned.contains_key(&marker) {
+        if self.level == Level::Ownership && !owned.contains(marker) {
             return Err(format!(
                 "`{}` is the prompt marker of {what}, but it is not owned after the call",
                 self.cx.name(marker)
@@ -2486,8 +2576,8 @@ impl<'a> Checker<'a> {
     }
 
     fn nothing_owned(&self, owned: &Owned) -> Result<(), String> {
-        match owned.keys().next() {
-            Some(&var) => Err(format!(
+        match owned.entries(owned.held).next() {
+            Some((var, _)) => Err(format!(
                 "`{}` is still owned at the end of the function",
                 self.cx.name(var)
             )),
@@ -2495,8 +2585,8 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn owned_names(&self, owned: &Owned) -> String {
-        self.cx.names(&flatten(owned))
+    fn owned_names(&self, owned: &Owned, held: Held) -> String {
+        self.cx.names(&flatten(owned, held))
     }
 }
 
@@ -2511,9 +2601,37 @@ fn tail_text(call: &Call) -> &'static str {
 }
 
 /// 所有の多重集合を、参照の数だけ変数を並べた昇順の列にする。
-fn flatten(owned: &Owned) -> Vec<VarId> {
+fn flatten(owned: &Owned, held: Held) -> Vec<VarId> {
     owned
-        .iter()
-        .flat_map(|(&var, &count)| std::iter::repeat_n(var, count as usize))
+        .entries(held)
+        .flat_map(|(var, count)| std::iter::repeat_n(var, count as usize))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn owned() -> Owned {
+        Owned {
+            sets: LiveSets::default(),
+            held: Held::EMPTY,
+            ctors: Vec::new(),
+            ctor_numbers: FxHashMap::default(),
+        }
+    }
+
+    #[test]
+    fn a_count_at_the_limit_is_not_wrapped() {
+        let mut owned = owned();
+        let var = VarId(7);
+        owned.set(var, u32::MAX);
+        let before = owned.held.counts;
+        assert!(!owned.add(var));
+        assert_eq!(owned.held.counts, before);
+        assert_eq!(owned.count(var), u32::MAX);
+        owned.set(var, u32::MAX - 1);
+        assert!(owned.add(var));
+        assert_eq!(owned.count(var), u32::MAX);
+    }
 }

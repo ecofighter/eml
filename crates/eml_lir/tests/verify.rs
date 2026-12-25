@@ -4128,6 +4128,56 @@ b1:
 }
 
 #[test]
+fn a_token_live_at_a_tail_call_is_rejected() {
+    let right = "  decref b.3\n  tail call g(a.2)\n";
+    let text = format!("{}{IDENTITY}", token_paths(REBUILT, right));
+    assert_eq!(
+        check(&text),
+        Err("the token `r.4` is still live at a tail call in `f`".to_string())
+    );
+}
+
+/// 経路に残るtokenが2つあれば、番号の小さい方を名指す。
+#[test]
+fn the_first_live_token_is_named() {
+    let text = format!(
+        "{P2}entry f
+fn f(x.0: obj, y.1: obj) -> obj {{
+  unpack x.0 P #0(a.2: obj, b.3: obj)
+  let r.4: token = release x.0 P #0(a.2, b.3)
+  unpack y.1 P #0(c.5: obj, e.6: obj)
+  let s.7: token = release y.1 P #0(c.5, e.6)
+  decref c.5
+  decref e.6
+  let d.8: obj = con P #0(a.2, b.3) reuse s.7
+  return d.8
+}}
+"
+    );
+    assert_eq!(
+        check(&text),
+        Err("the token `r.4` is still live at a return in `f`".to_string())
+    );
+    let kept = text.replace("reuse s.7", "reuse r.4");
+    assert_eq!(
+        check(&kept),
+        Err("the token `s.7` is still live at a return in `f`".to_string())
+    );
+}
+
+/// 片方の行き先でだけtokenを使い、両方が同じブロックへ合流する。
+#[test]
+fn a_token_left_on_one_branch_is_rejected_at_its_jump() {
+    let left = "  let d.5: obj = con P #0(a.2, b.3) reuse r.4\n  jump b3(d.5)\n";
+    let right =
+        "  let d.6: obj = con P #0(a.2, b.3)\n  jump b3(d.6)\nb3(e.7: obj):\n  return e.7\n";
+    assert_eq!(
+        check(&token_paths(left, right)),
+        Err("the token `r.4` is still live at a jump to b3 in `f`".to_string())
+    );
+}
+
+#[test]
 fn a_returned_token_is_rejected() {
     let right = "  decref a.2\n  decref b.3\n  return r.4\n";
     assert_eq!(
@@ -4294,6 +4344,33 @@ fn a_token_release_known_on_one_incoming_path_is_rejected() {
         check(&token_after_join(left, "")),
         Err(
             "`x.0` is released as `P` #0, but its constructor is not known on this path in `f`"
+                .to_string()
+        )
+    );
+}
+
+/// 入る道が違う構築子を知っていれば、合流するブロックではどちらも分かっていない。
+#[test]
+fn a_token_release_known_as_different_constructors_is_rejected() {
+    let text = "layout Q { Q(obj, obj), R(obj, obj) }
+entry f
+fn f(x.0: obj, y.1: obj) -> obj {
+  switch x.0 Q { #0(a.3: obj, b.4: obj) -> b1, #1(a.5: obj, b.6: obj) -> b2 }
+b1:
+  jump b3()
+b2:
+  jump b3()
+b3:
+  dup y.1
+  let r.7: token = release x.0 Q #0(_, _)
+  let d.8: obj = con Q #0(y.1, y.1) reuse r.7
+  return d.8
+}
+";
+    assert_eq!(
+        check(text),
+        Err(
+            "`x.0` is released as `Q` #0, but its constructor is not known on this path in `f`"
                 .to_string()
         )
     );

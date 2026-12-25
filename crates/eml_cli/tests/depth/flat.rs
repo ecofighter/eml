@@ -646,6 +646,26 @@ pub fn branch_args(n: usize) -> Source {
     ))
 }
 
+/// `n`個の値を`let`のパターンで分解し、そのフィールドを`n`個の`if`で順に読む。`P`は再帰するので箱で、分解は
+/// `unpack`になり、`if`はどれも合流するブロックを作る。verifierは道ごとに分かっている構築子をn個持ち、どの
+/// 合流にも渡す。
+pub fn unpack_lets(n: usize) -> Source {
+    let mut text = String::from(
+        "data P =\n  | P String U\n\ndata U =\n  | S P\n  | N\n\n\
+         mk : Int -> <Panic> P\nmk n = if n == 0 then P \"a\" N else P \"b\" (S (mk (n - 1)))\n\n\
+         main : Unit -> <IO, Panic> Unit\nmain () =\n",
+    );
+    for i in 0..n {
+        writeln!(text, "  let (P s{i} _) = mk {}", i % 3).unwrap();
+    }
+    text.push_str("  let h = \"\"\n");
+    for k in 0..n {
+        writeln!(text, "  let h = if s{k} == h then s{k} else h").unwrap();
+    }
+    text.push_str("  println h\n");
+    program(text)
+}
+
 /// `n`個の局所変数と、腕ごとに違う1つを`multi`の操作をまたぐガードで読む`match`。後の腕の値は、前の腕のすべての
 /// ガードをまたぐ。`run`は`main`から呼ばれないので、LIRに届かない。
 pub fn guarded_lets(n: usize) -> Source {

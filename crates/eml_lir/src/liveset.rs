@@ -1,7 +1,11 @@
-//! 生存の集合(docs/spec/lir.mdの「生存解析」)。`VarId`の上のbig-endianのPatriciaの木を、関数ごとのアリーナで
-//! hash-consして持つ。集合ごとに木の形が1つに決まり、等しい節点は1つしか作らないので、等しい集合は等しい`SetId`を
-//! 持つ。ブロックからブロックへ、文から文へ集合を写さずに渡せ、和と差は等しい部分木を比べずに飛ばせる。
-//! どの操作も明示のスタックの上の繰り返しで、Rustのスタックを使わない。
+//! 生存の集合(docs/spec/lir.mdの「生存解析」)と、verifierの所有の多重集合(docs/spec/lir.mdの「verifier」)。
+//! `VarId`の上のbig-endianのPatriciaの木を、関数ごとのアリーナでhash-consして持つ。集合ごとに木の形が1つに決まり、
+//! 等しい節点は1つしか作らないので、等しい集合は等しい`SetId`を持つ。ブロックからブロックへ、文から文へ集合を写さずに
+//! 渡せ、和と差は等しい部分木を比べずに飛ばせる。どの操作も明示のスタックの上の繰り返しで、Rustのスタックを使わない。
+//!
+//! 葉は変数と1以上の数を持つ。生存の集合では数はいつも1で、`insert`と`union`はこの集合のための操作である。数を持つ
+//! 集合(変数から数への写像)は`count`、`put`、`remove`で読み書きし、`difference`で変数を除き、`meet`で共通部分をとる。
+//! verifierは、数を所有の参照の数にも、分かっている構築子の番号にも使う。
 
 use rustc_hash::FxHashMap;
 
@@ -19,12 +23,13 @@ impl SetId {
     }
 }
 
-/// 木の節点。`Branch`の`bit`は分かれる位置の1ビットで、`prefix`はそれより上のビットである。`left`はそのビットが0の
-/// 変数、`right`は1の変数を持ち、どちらも空でない。big-endianなので、左から右へ読むと変数は昇る順に並ぶ。
+/// 木の節点。`Leaf`は変数とその数(1以上)を持つ。`Branch`の`bit`は分かれる位置の1ビットで、`prefix`はそれより上の
+/// ビットである。`left`はそのビットが0の変数、`right`は1の変数を持ち、どちらも空でない。big-endianなので、左から右へ
+/// 読むと変数は昇る順に並ぶ。
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Node {
     Empty,
-    Leaf(VarId),
+    Leaf(VarId, u32),
     Branch {
         prefix: u32,
         bit: u32,
@@ -36,6 +41,8 @@ enum Node {
 /// 1つの関数の集合のアリーナ。節点は消さない。
 pub struct LiveSets {
     nodes: Vec<Node>,
+    /// 節点の下の葉の数がどれも1か。`union`の入力が生存の集合であることを、debugのビルドで定数の手間で確かめる
+    plain: Vec<bool>,
     intern: FxHashMap<Node, SetId>,
     /// `merge`の作業と結果のスタック。和と差はブロックごとに何度も求めるので、呼ぶたびに確保しないよう使い回す
     work: Vec<Work>,
@@ -48,6 +55,7 @@ impl Default for LiveSets {
         intern.insert(Node::Empty, SetId::EMPTY);
         LiveSets {
             nodes: vec![Node::Empty],
+            plain: vec![true],
             intern,
             work: Vec::new(),
             done: Vec::new(),
@@ -69,7 +77,7 @@ struct Step {
 /// 枝の`bit`はどれも親の`bit`より下の位置にあるので、根から葉への道の枝は32個を超えない。
 const DEPTH: usize = 32;
 
-/// 和と差の作業。`Pair`は2つの集合の組み合わせを求めて結果を1つ積み、`Done`は決まった結果を積み、`Branch`は
+/// 和と差と共通部分の作業。`Pair`は2つの集合の組み合わせを求めて結果を1つ積み、`Done`は決まった結果を積み、`Branch`は
 /// 積んだ2つの結果を左と右の子にする。
 enum Work {
     Pair(SetId, SetId),
@@ -81,6 +89,7 @@ enum Work {
 enum Op {
     Union,
     Difference,
+    Meet,
 }
 
 impl LiveSets {
@@ -100,7 +109,15 @@ impl LiveSets {
         let id = SetId(
             u32::try_from(self.nodes.len()).expect("a function has fewer than 2^32 set nodes"),
         );
+        let plain = match node {
+            Node::Empty => true,
+            Node::Leaf(_, count) => count == 1,
+            Node::Branch { left, right, .. } => {
+                self.plain[left.0 as usize] && self.plain[right.0 as usize]
+            }
+        };
         self.nodes.push(node);
+        self.plain.push(plain);
         self.intern.insert(node, id);
         id
     }
@@ -133,11 +150,16 @@ impl LiveSets {
     }
 
     pub fn contains(&self, set: SetId, var: VarId) -> bool {
+        self.count(set, var) != 0
+    }
+
+    /// `var`の数。集合にない変数は0である。
+    pub fn count(&self, set: SetId, var: VarId) -> u32 {
         let mut at = set;
         loop {
             match self.node(at) {
-                Node::Empty => return false,
-                Node::Leaf(leaf) => return leaf == var,
+                Node::Empty => return 0,
+                Node::Leaf(leaf, count) => return if leaf == var { count } else { 0 },
                 Node::Branch {
                     prefix,
                     bit,
@@ -145,7 +167,7 @@ impl LiveSets {
                     right,
                 } => {
                     if above(var.0, bit) != prefix {
-                        return false;
+                        return 0;
                     }
                     at = if var.0 & bit == 0 { left } else { right };
                 }
@@ -154,6 +176,13 @@ impl LiveSets {
     }
 
     pub fn insert(&mut self, set: SetId, var: VarId) -> SetId {
+        self.put(set, var, 1)
+    }
+
+    /// `var`の数を`count`(1以上)にする。
+    pub fn put(&mut self, set: SetId, var: VarId, count: u32) -> SetId {
+        // 数0の葉があれば、等しい集合が違う形を持ちうる。IDの比べはその形が1つであることに頼る
+        assert!(count > 0, "a leaf has a positive count");
         let mut path = [Step {
             prefix: 0,
             bit: 0,
@@ -164,10 +193,15 @@ impl LiveSets {
         let mut at = set;
         let built = loop {
             match self.node(at) {
-                Node::Empty => break self.make(Node::Leaf(var)),
-                Node::Leaf(leaf) if leaf == var => return set,
-                Node::Leaf(leaf) => {
-                    let new = self.make(Node::Leaf(var));
+                Node::Empty => break self.make(Node::Leaf(var, count)),
+                Node::Leaf(leaf, old) if leaf == var => {
+                    if old == count {
+                        return set;
+                    }
+                    break self.make(Node::Leaf(var, count));
+                }
+                Node::Leaf(leaf, _) => {
+                    let new = self.make(Node::Leaf(var, count));
                     break self.join(var.0, new, leaf.0, at);
                 }
                 Node::Branch {
@@ -177,7 +211,7 @@ impl LiveSets {
                     right,
                 } => {
                     if above(var.0, bit) != prefix {
-                        let new = self.make(Node::Leaf(var));
+                        let new = self.make(Node::Leaf(var, count));
                         break self.join(var.0, new, prefix, at);
                     }
                     let to_right = var.0 & bit != 0;
@@ -206,8 +240,8 @@ impl LiveSets {
         let mut at = set;
         loop {
             match self.node(at) {
-                Node::Leaf(leaf) if leaf == var => break,
-                Node::Empty | Node::Leaf(_) => return set,
+                Node::Leaf(leaf, _) if leaf == var => break,
+                Node::Empty | Node::Leaf(..) => return set,
                 Node::Branch {
                     prefix,
                     bit,
@@ -244,13 +278,23 @@ impl LiveSets {
         built
     }
 
+    /// 生存の集合の和。葉の数を見ないので、数を持つ集合には使えない。
     pub fn union(&mut self, a: SetId, b: SetId) -> SetId {
+        debug_assert!(
+            self.plain[a.0 as usize] && self.plain[b.0 as usize],
+            "a union takes sets whose counts are all 1"
+        );
         self.merge(Op::Union, a, b)
     }
 
     /// `a`から`b`の変数を除いた集合。
     pub fn difference(&mut self, a: SetId, b: SetId) -> SetId {
         self.merge(Op::Difference, a, b)
+    }
+
+    /// `a`と`b`の両方に同じ数である変数の集合。
+    pub fn meet(&mut self, a: SetId, b: SetId) -> SetId {
+        self.merge(Op::Meet, a, b)
     }
 
     /// 2つの木を根から同時にたどる。等しいIDの部分木と空の部分木はその場で答えが決まるので、たどるのは2つの集合が
@@ -272,6 +316,7 @@ impl LiveSets {
                     let set = match op {
                         Op::Union => self.union_step(s, t, &mut work),
                         Op::Difference => self.difference_step(s, t, &mut work),
+                        Op::Meet => self.meet_step(s, t, &mut work),
                     };
                     done.extend(set);
                 }
@@ -294,8 +339,8 @@ impl LiveSets {
             return Some(t);
         }
         match (self.node(s), self.node(t)) {
-            (Node::Leaf(var), _) => Some(self.insert(t, var)),
-            (_, Node::Leaf(var)) => Some(self.insert(s, var)),
+            (Node::Leaf(var, _), _) => Some(self.insert(t, var)),
+            (_, Node::Leaf(var, _)) => Some(self.insert(s, var)),
             (
                 Node::Branch {
                     prefix: p,
@@ -348,12 +393,12 @@ impl LiveSets {
             return Some(s);
         }
         match (self.node(s), self.node(t)) {
-            (Node::Leaf(var), _) => Some(if self.contains(t, var) {
+            (Node::Leaf(var, _), _) => Some(if self.contains(t, var) {
                 SetId::EMPTY
             } else {
                 s
             }),
-            (_, Node::Leaf(var)) => Some(self.remove(s, var)),
+            (_, Node::Leaf(var, _)) => Some(self.remove(s, var)),
             (
                 Node::Branch {
                     prefix: p,
@@ -393,14 +438,72 @@ impl LiveSets {
         }
     }
 
+    /// `s`と`t`の共通部分の1段。返し方と積み方は`union_step`と同じである。
+    fn meet_step(&mut self, s: SetId, t: SetId, work: &mut Vec<Work>) -> Option<SetId> {
+        if s == t {
+            return Some(s);
+        }
+        if s.is_empty() || t.is_empty() {
+            return Some(SetId::EMPTY);
+        }
+        match (self.node(s), self.node(t)) {
+            (Node::Leaf(var, count), _) => Some(if self.count(t, var) == count {
+                s
+            } else {
+                SetId::EMPTY
+            }),
+            (_, Node::Leaf(var, count)) => Some(if self.count(s, var) == count {
+                t
+            } else {
+                SetId::EMPTY
+            }),
+            (
+                Node::Branch {
+                    prefix: p,
+                    bit: m,
+                    left: s0,
+                    right: s1,
+                },
+                Node::Branch {
+                    prefix: q,
+                    bit: n,
+                    left: t0,
+                    right: t1,
+                },
+            ) => {
+                if m == n && p == q {
+                    work.extend([
+                        Work::Branch { prefix: p, bit: m },
+                        Work::Pair(s1, t1),
+                        Work::Pair(s0, t0),
+                    ]);
+                } else if m > n && above(q, m) == p {
+                    // `t`は`s`の片側の子の範囲にだけある
+                    work.push(Work::Pair(if q & m == 0 { s0 } else { s1 }, t));
+                } else if n > m && above(p, n) == q {
+                    work.push(Work::Pair(s, if p & n == 0 { t0 } else { t1 }));
+                } else {
+                    return Some(SetId::EMPTY);
+                }
+                None
+            }
+            (Node::Empty, _) | (_, Node::Empty) => unreachable!("empty sets are handled above"),
+        }
+    }
+
     pub fn from_vars(&mut self, vars: impl IntoIterator<Item = VarId>) -> SetId {
         vars.into_iter()
             .fold(SetId::EMPTY, |set, var| self.insert(set, var))
     }
 
     /// 変数を昇る順に回る。
-    pub fn iter(&self, set: SetId) -> Iter<'_> {
-        Iter {
+    pub fn iter(&self, set: SetId) -> impl Iterator<Item = VarId> + '_ {
+        self.entries(set).map(|(var, _)| var)
+    }
+
+    /// 変数とその数を、変数の昇る順に回る。
+    pub fn entries(&self, set: SetId) -> Entries<'_> {
+        Entries {
             sets: self,
             stack: vec![set],
         }
@@ -412,19 +515,19 @@ fn above(key: u32, bit: u32) -> u32 {
     key & !(bit.wrapping_mul(2).wrapping_sub(1))
 }
 
-pub struct Iter<'s> {
+pub struct Entries<'s> {
     sets: &'s LiveSets,
     stack: Vec<SetId>,
 }
 
-impl Iterator for Iter<'_> {
-    type Item = VarId;
+impl Iterator for Entries<'_> {
+    type Item = (VarId, u32);
 
-    fn next(&mut self) -> Option<VarId> {
+    fn next(&mut self) -> Option<(VarId, u32)> {
         while let Some(set) = self.stack.pop() {
             match self.sets.node(set) {
                 Node::Empty => {}
-                Node::Leaf(var) => return Some(var),
+                Node::Leaf(var, count) => return Some((var, count)),
                 Node::Branch { left, right, .. } => self.stack.extend([right, left]),
             }
         }
@@ -434,7 +537,7 @@ impl Iterator for Iter<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use super::*;
 
@@ -524,6 +627,76 @@ mod tests {
             assert_eq!(*set, rebuilt);
             assert_eq!(set.is_empty(), expected.is_empty());
         }
+    }
+
+    #[test]
+    fn seeded_maps_agree_with_btree_maps() {
+        let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+        let mut sets = LiveSets::default();
+        let mut pool: Vec<(SetId, BTreeMap<VarId, u32>)> = vec![(SetId::EMPTY, BTreeMap::new())];
+        for _ in 0..10_000 {
+            let (set, mut expected) = pool[rng.below(pool.len() as u64) as usize].clone();
+            // 半分は多重集合にある変数を選ぶ
+            let v = match expected
+                .keys()
+                .nth(rng.below(expected.len() as u64 + 1) as usize)
+            {
+                Some(&v) => v,
+                None => var(&mut rng),
+            };
+            let set = match rng.below(4) {
+                0 => {
+                    expected.remove(&v);
+                    sets.remove(set, v)
+                }
+                1 => {
+                    let (other, other_ref) = pool[rng.below(pool.len() as u64) as usize].clone();
+                    expected.retain(|var, count| other_ref.get(var) == Some(count));
+                    sets.meet(set, other)
+                }
+                _ => {
+                    let count = 1 + rng.below(3) as u32;
+                    expected.insert(v, count);
+                    sets.put(set, v, count)
+                }
+            };
+            assert_eq!(
+                sets.entries(set).collect::<Vec<_>>(),
+                expected.iter().map(|(&v, &c)| (v, c)).collect::<Vec<_>>()
+            );
+            let probe = var(&mut rng);
+            assert_eq!(
+                sets.count(set, probe),
+                expected.get(&probe).copied().unwrap_or(0)
+            );
+            if pool.len() < 64 {
+                pool.push((set, expected));
+            } else {
+                let slot = rng.below(64) as usize;
+                pool[slot] = (set, expected);
+            }
+        }
+        // 等しい多重集合は等しいIDを持つ。数の違う多重集合は違うIDを持つ
+        for (set, expected) in &pool {
+            let mut rebuilt = SetId::EMPTY;
+            for (&v, &c) in expected.iter().rev() {
+                rebuilt = sets.put(rebuilt, v, c);
+            }
+            assert_eq!(*set, rebuilt);
+            if let Some((&v, &c)) = expected.iter().next() {
+                assert_ne!(sets.put(*set, v, c + 1), *set);
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "a union takes sets whose counts are all 1")]
+    fn a_union_rejects_a_counted_set_in_debug_builds() {
+        let mut sets = LiveSets::default();
+        let counted = sets.put(SetId::EMPTY, VarId(3), 2);
+        let plain = sets.from_vars([VarId(1)]);
+        sets.union(plain, counted);
     }
 
     #[test]

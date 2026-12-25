@@ -306,11 +306,14 @@ flat_forms! {
     many_arms => Case { small: HALF, ..Case::flat(flat::many_arms) },
     many_arms_nested => Case { small: 1_024, ..Case::flat(flat::many_arms_nested) },
     tuple_default => Case { expected: Outcome::Diagnostics(&["E4002"]), ..Case::flat(flat::tuple_default) },
-    // devでは、LIRのverifierが値の数とブロックの数の積に比例する時間をかける。守りの大きさの`apply`の引数は`MAX_LIST`を超える
+    // 守りの大きさの`apply`の引数は`MAX_LIST`を超える
     branch_args => Case { small: 1_024, row: Some("cat_branch_args"), guard: Some((Outcome::Limit(Limit::Lir), Via::Session)), ..Case::flat(flat::branch_args) },
     tuple_calls => Case { row: Some("cat_tuple_calls"), ..Case::flat(flat::tuple_calls) },
     // 使用回数のパスは、腕ごとに違う外の局所変数を読む`match`で腕の数の2乗の時間がかかり、32,768でもreleaseで1分を超える
     guarded_lets => Case { small: 1_024, guard_size: 16_384, ..Case::flat(flat::guarded_lets) },
+    // 守りの大きさは8,192である。巻き戻しの表は呼び出しごとにその後で持つ値をすべて並べるので、表の大きさが
+    // nの2乗になる
+    unpack_lets => Case { small: 512, guard_size: 8_192, ..Case::flat(flat::unpack_lets) },
     two_chains_if => Case { small: 1_024, row: Some("cat_two_chains_if"), ..Case::flat(flat::two_chains_if) },
     two_chains_if_err => Case { small: 1_024, expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::two_chains_if_err) },
 }
