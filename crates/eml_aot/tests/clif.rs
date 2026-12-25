@@ -139,50 +139,52 @@ fn entry$main() -> unit {
         jump block9
 
     block9 cold:
-        v32 = iconst.i64 1
-        return v32  ; v32 = 1
+        jump block12
 
     block11:
-        v33 = load.i32 notrap aligned v27
-        v34 = iconst.i32 -2
-        v35 = iadd v33, v34  ; v34 = -2
-        v36 = iconst.i32 0x7fff_fffd
-        v37 = icmp ult v35, v36  ; v36 = 0x7fff_fffd
-        brif v37, block12, block13
-
-    block12:
-        v38 = iconst.i32 -1
-        v39 = iadd.i32 v33, v38  ; v38 = -1
-        store notrap aligned v39, v27
-        jump block15
+        v32 = load.i32 notrap aligned v27
+        v33 = iconst.i32 -2
+        v34 = iadd v32, v33  ; v33 = -2
+        v35 = iconst.i32 0x7fff_fffd
+        v36 = icmp ult v34, v35  ; v35 = 0x7fff_fffd
+        brif v36, block13, block14
 
     block13:
-        brif.i32 v33, block14, block15
+        v37 = iconst.i32 -1
+        v38 = iadd.i32 v32, v37  ; v37 = -1
+        store notrap aligned v38, v27
+        jump block16
 
-    block14 cold:
+    block14:
+        brif.i32 v32, block15, block16
+
+    block15 cold:
         call fn7(v0, v27)
-        jump block15
+        jump block16
 
-    block15:
-        v40 = iconst.i64 1
-        v41 = symbol_value.i64 gv2
-        v42 = load.i64 notrap aligned v41
-        v43 = call fn8(v0, v42)
-        v44 = load.i64 notrap aligned v0+32
-        brif v44, block16, block18
-
-    block16 cold:
-        v45 = func_addr.i64 fn0
-        v46 = iconst.i64 10
-        v47 = call fn6(v0, v45, v46)  ; v46 = 10
-        jump block17
+    block16:
+        v39 = iconst.i64 1
+        v40 = symbol_value.i64 gv2
+        v41 = load.i64 notrap aligned v40
+        v42 = call fn8(v0, v41)
+        v43 = load.i64 notrap aligned v0+32
+        brif v43, block17, block19
 
     block17 cold:
-        v48 = iconst.i64 1
-        return v48  ; v48 = 1
+        v44 = func_addr.i64 fn0
+        v45 = iconst.i64 10
+        v46 = call fn6(v0, v44, v45)  ; v45 = 10
+        jump block18
 
-    block18:
-        return v43
+    block18 cold:
+        jump block12
+
+    block19:
+        return v42
+
+    block12 cold:
+        v47 = iconst.i64 1
+        return v47  ; v47 = 1
     }
     ");
 }

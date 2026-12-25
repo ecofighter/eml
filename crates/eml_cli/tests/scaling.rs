@@ -1212,7 +1212,7 @@ fn a_long_list_literal_runs() {
     stats(&text, "45000\n");
 }
 
-/// 要素が呼び出しのリストのリテラルでは、巻き戻しの地点ごとの持ち物の合計が要素の数に比例する。前の要素をすべて
+/// 要素が呼び出しのリストのリテラルでは、巻き戻しの表の節点が並べる持ち物の合計が要素の数に比例する。前の要素をすべて
 /// 持ったまま後の要素を呼ぶと、合計は要素の数の2乗になる (docs/spec/core-ir.mdの「変換の規則」)。
 #[test]
 fn a_list_literal_of_calls_owns_linear_values_at_unwind_points() {
@@ -1226,10 +1226,62 @@ fn a_list_literal_of_calls_owns_linear_values_at_unwind_points() {
     let owned: usize = program
         .unwinds()
         .iter()
-        .flat_map(|unwinds| &unwinds.points)
-        .map(|point| point.owned.len())
+        .flat_map(|unwinds| &unwinds.nodes)
+        .map(|node| node.owned.len())
         .sum();
     assert!(owned <= 2 * N + 64, "{owned}");
+}
+
+/// n個の値を作ってから、n個の`if`で1つずつ読む本体。`lent`なら読むのは値を貸す本当の呼び出しで、地点ごとに持つ値が
+/// 1つずつ入れ替わる。そうでなければ純粋な`==`で、地点の呼び出しは値を作る`name`だけなので、持つ値は1つずつ増える。
+/// どちらでも、関数の巻き戻しの表の節点の並びの合計は、地点の数をmとしてm⌈log₂m⌉ + mで抑えられる。地点ごとに
+/// 持つ値をすべて並べれば、合計はnの2乗になる (docs/spec/lir.mdの「巻き戻しの地点」)。
+#[test]
+fn unwind_chains_of_a_long_body_stay_within_n_log_n() {
+    const N: usize = 1024;
+    for lent in [false, true] {
+        let mut text = String::from(
+            "name : Int -> <Panic> String\nname n = if n == 0 then \"a\" else name (n - 1)\n\n\
+             same : Int -> String -> String -> <Panic> Bool\nsame n a b = if n == 0 then a == b else same (n - 1) a b\n\n\
+             main : Unit -> <IO, Panic> Unit\nmain () =\n",
+        );
+        for i in 0..N {
+            writeln!(text, "  let s{i} = name {}", i % 3).unwrap();
+        }
+        text.push_str("  let h = \"\"\n");
+        for k in 0..N {
+            if lent {
+                writeln!(text, "  let h = if same {} s{k} h then s{k} else h", k % 3).unwrap();
+            } else {
+                writeln!(text, "  let h = if s{k} == h then s{k} else h").unwrap();
+            }
+        }
+        text.push_str("  println h\n");
+        let program = lir(&text);
+        for (function, unwinds) in program.functions.iter().zip(program.unwinds()) {
+            let listed: usize = unwinds
+                .nodes
+                .iter()
+                .map(|node| node.owned.len() + node.tokens.len())
+                .sum();
+            let m = unwinds.points.len();
+            let log = m.next_power_of_two().trailing_zeros() as usize;
+            assert!(
+                listed <= m * log + m,
+                "lent {lent}: `{}` lists {listed} values for {m} points",
+                function.name
+            );
+        }
+        let main = program
+            .functions
+            .iter()
+            .position(|function| function.name == "main")
+            .expect("the program has `main`");
+        assert!(
+            program.unwinds()[main].points.len() >= N,
+            "`main` has a point per value"
+        );
+    }
 }
 
 /// yieldしうる要素を`n`個並べたリストのリテラルを、2回handleするプログラム。

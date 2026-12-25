@@ -312,9 +312,10 @@ flat_forms! {
     tuple_calls => Case { row: Some("cat_tuple_calls"), ..Case::flat(flat::tuple_calls) },
     // 使用回数のパスは、腕ごとに違う外の局所変数を読む`match`で腕の数の2乗の時間がかかり、32,768でもreleaseで1分を超える
     guarded_lets => Case { small: 1_024, guard_size: 16_384, ..Case::flat(flat::guarded_lets) },
-    // 守りの大きさは8,192である。巻き戻しの表は呼び出しごとにその後で持つ値をすべて並べるので、表の大きさが
+    // 守りの大きさは8,192である。reuseのパスは道ごとに分かっている構築子を`switch`の行き先ごとに写すので、時間が
     // nの2乗になる
     unpack_lets => Case { small: 512, guard_size: 8_192, ..Case::flat(flat::unpack_lets) },
+    lent_lets => Case { small: 512, row: Some("cat_lent_lets"), ..Case::flat(flat::lent_lets) },
     two_chains_if => Case { small: 1_024, row: Some("cat_two_chains_if"), ..Case::flat(flat::two_chains_if) },
     two_chains_if_err => Case { small: 1_024, expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::two_chains_if_err) },
     // 守りの大きさを下げるのは、131,072では関数1つに約47 KBのRSSを使って1つの場合が6 GBを超え、`depth-guard`の

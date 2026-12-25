@@ -1067,7 +1067,8 @@ main () =
 /// の箱をtokenにし、中断しうる呼び出し (`check`、`probe`) をまたいで作り直すので、中断の前の3回は箱を使い回し、
 /// 中断の回はtokenが生きたまま巻き戻る。reuseが起きなくなると、UIテストは巻き戻しのtokenを確かめないまま
 /// 通ってしまう (docs/spec/native.mdの「巻き戻しの地点」)。runの終わりの漏れの検査がtokenを確かめるのは
-/// `reuse_token_io_failure`だけで、`exit`で終わる`reuse_token_exit`のrunは終わりの検査をしない。
+/// `reuse_token_io_failure`と`reuse_token_shared_node`だけで、`exit`で終わる`reuse_token_exit`のrunは終わりの検査を
+/// しない。`reuse_token_shared_node`のtokenは鎖の根でない節点に並ぶ。
 #[test]
 fn the_unwinding_ui_tests_reuse_boxes() {
     for (name, text, output) in [
@@ -1080,6 +1081,11 @@ fn the_unwinding_ui_tests_reuse_boxes() {
             "reuse_token_io_failure",
             include_str!("../../../tests/ui/run/unwind/reuse_token_io_failure.em"),
             "count 1\ncount 2\ncount 3\nErr cannot open `missing.txt`: not found\n",
+        ),
+        (
+            "reuse_token_shared_node",
+            include_str!("../../../tests/ui/run/unwind/reuse_token_shared_node.em"),
+            "t1\ncount 1 t1\nt1\ncount 2 t1\nt1\ncount 3 t1\nErr cannot open `missing.txt`: not found\n",
         ),
     ] {
         let (out, result) = run_source_stats(text);

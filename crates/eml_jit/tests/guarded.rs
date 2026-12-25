@@ -57,24 +57,27 @@ fn f(borrowed s.0: obj) -> int {
         brif v16, block2, block3
 
     block2 cold:
-        v17 = iconst.i64 0
-        return v17  ; v17 = 0
+        jump block6
 
     block3:
-        v18 = load.i64 notrap aligned v1+8
-        return v18
+        v17 = load.i64 notrap aligned v1+8
+        return v17
+
+    block6 cold:
+        v18 = iconst.i64 0
+        return v18  ; v18 = 0
     }
     ");
     insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_StrByteLength", 1), @"
     function %f:f(i64, i64) -> i64 tail {
         sig0 = (i64, i64) -> i64 tail
         sig1 = (i64, i64, i64) -> i64 tail
-        sig2 = (i64, i64) c
-        sig3 = (i64, i64) -> i64 c
+        sig2 = (i64, i64) -> i64 c
+        sig3 = (i64, i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
-        fn2 = %eml_rt_audit_count sig2
-        fn3 = %eml_x_StrByteLength sig3
+        fn2 = %eml_x_StrByteLength sig2
+        fn3 = %eml_rt_audit_count sig3
 
     block0(v0: i64, v1: i64):
         v2 = load.i64 notrap aligned v0+72
@@ -105,14 +108,17 @@ fn f(borrowed s.0: obj) -> int {
         brif v16, block2, block3
 
     block2 cold:
-        v17 = iconst.i64 2
-        call fn2(v0, v17)  ; v17 = 2
-        v18 = iconst.i64 0
-        return v18  ; v18 = 0
+        jump block6
 
     block3:
-        v19 = call fn3(v0, v1)
-        return v19
+        v17 = call fn2(v0, v1)
+        return v17
+
+    block6 cold:
+        v18 = iconst.i64 2
+        call fn3(v0, v18)  ; v18 = 2
+        v19 = iconst.i64 0
+        return v19  ; v19 = 0
     }
     ");
 }
@@ -163,24 +169,27 @@ fn f(borrowed a.0: obj) -> int {
         brif v16, block2, block3
 
     block2 cold:
-        v17 = iconst.i64 0
-        return v17  ; v17 = 0
+        jump block6
 
     block3:
-        v18 = load.i64 notrap aligned v1+8
-        return v18
+        v17 = load.i64 notrap aligned v1+8
+        return v17
+
+    block6 cold:
+        v18 = iconst.i64 0
+        return v18  ; v18 = 0
     }
     ");
     insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_ArrayLength", 1), @"
     function %f:f(i64, i64) -> i64 tail {
         sig0 = (i64, i64) -> i64 tail
         sig1 = (i64, i64, i64) -> i64 tail
-        sig2 = (i64, i64) c
-        sig3 = (i64, i64) -> i64 c
+        sig2 = (i64, i64) -> i64 c
+        sig3 = (i64, i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
-        fn2 = %eml_rt_audit_count sig2
-        fn3 = %eml_x_ArrayLength sig3
+        fn2 = %eml_x_ArrayLength sig2
+        fn3 = %eml_rt_audit_count sig3
 
     block0(v0: i64, v1: i64):
         v2 = load.i64 notrap aligned v0+72
@@ -211,14 +220,17 @@ fn f(borrowed a.0: obj) -> int {
         brif v16, block2, block3
 
     block2 cold:
-        v17 = iconst.i64 2
-        call fn2(v0, v17)  ; v17 = 2
-        v18 = iconst.i64 0
-        return v18  ; v18 = 0
+        jump block6
 
     block3:
-        v19 = call fn3(v0, v1)
-        return v19
+        v17 = call fn2(v0, v1)
+        return v17
+
+    block6 cold:
+        v18 = iconst.i64 2
+        call fn3(v0, v18)  ; v18 = 2
+        v19 = iconst.i64 0
+        return v19  ; v19 = 0
     }
     ");
 }
@@ -269,24 +281,27 @@ fn f(borrowed a.0: obj) -> int {
         brif v16, block2, block3
 
     block2 cold:
-        v17 = iconst.i64 0
-        return v17  ; v17 = 0
+        jump block6
 
     block3:
-        v18 = load.i64 notrap aligned v1+8
-        return v18
+        v17 = load.i64 notrap aligned v1+8
+        return v17
+
+    block6 cold:
+        v18 = iconst.i64 0
+        return v18  ; v18 = 0
     }
     ");
     insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_UnboxedArrayLength", 1), @"
     function %f:f(i64, i64) -> i64 tail {
         sig0 = (i64, i64) -> i64 tail
         sig1 = (i64, i64, i64) -> i64 tail
-        sig2 = (i64, i64) c
-        sig3 = (i64, i64) -> i64 c
+        sig2 = (i64, i64) -> i64 c
+        sig3 = (i64, i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
-        fn2 = %eml_rt_audit_count sig2
-        fn3 = %eml_x_UnboxedArrayLength sig3
+        fn2 = %eml_x_UnboxedArrayLength sig2
+        fn3 = %eml_rt_audit_count sig3
 
     block0(v0: i64, v1: i64):
         v2 = load.i64 notrap aligned v0+72
@@ -317,14 +332,17 @@ fn f(borrowed a.0: obj) -> int {
         brif v16, block2, block3
 
     block2 cold:
-        v17 = iconst.i64 2
-        call fn2(v0, v17)  ; v17 = 2
-        v18 = iconst.i64 0
-        return v18  ; v18 = 0
+        jump block6
 
     block3:
-        v19 = call fn3(v0, v1)
-        return v19
+        v17 = call fn2(v0, v1)
+        return v17
+
+    block6 cold:
+        v18 = iconst.i64 2
+        call fn3(v0, v18)  ; v18 = 2
+        v19 = iconst.i64 0
+        return v19  ; v19 = 0
     }
     ");
 }
@@ -378,51 +396,53 @@ fn f(i.0: int, borrowed s.1: obj) -> int {
         brif v17, block2, block3
 
     block2 cold:
-        v18 = iconst.i64 0
-        return v18  ; v18 = 0
+        jump block6
 
     block3:
-        v20 = load.i64 notrap aligned v2+8
-        v21 = icmp.i64 uge v1, v20
-        brif v21, block6, block8
+        v19 = load.i64 notrap aligned v2+8
+        v20 = icmp.i64 uge v1, v19
+        brif v20, block7, block9
 
-    block8:
-        v22 = iadd.i64 v2, v1
-        v23 = uload8.i64 notrap aligned v22+16
-        jump block7(v23)
+    block9:
+        v21 = iadd.i64 v2, v1
+        v22 = uload8.i64 notrap aligned v21+16
+        jump block8(v22)
 
-    block6 cold:
-        v24 = call fn2(v0, v1, v2)
-        v25 = load.i64 notrap aligned v0+32
-        brif v25, block9, block11
-
-    block9 cold:
-        v26 = func_addr.i64 fn0
-        v27 = iconst.i64 1
-        v28 = call fn1(v0, v26, v27)  ; v27 = 1
-        jump block10
+    block7 cold:
+        v23 = call fn2(v0, v1, v2)
+        v24 = load.i64 notrap aligned v0+32
+        brif v24, block10, block12
 
     block10 cold:
-        v29 = iconst.i64 0
-        return v29  ; v29 = 0
+        v25 = func_addr.i64 fn0
+        v26 = iconst.i64 1
+        v27 = call fn1(v0, v25, v26)  ; v26 = 1
+        jump block11
 
     block11 cold:
-        jump block7(v24)
+        jump block6
 
-    block7(v19: i64):
-        return v19
+    block12 cold:
+        jump block8(v23)
+
+    block8(v18: i64):
+        return v18
+
+    block6 cold:
+        v28 = iconst.i64 0
+        return v28  ; v28 = 0
     }
     ");
     insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_StrByteAt", 1), @"
     function %f:f(i64, i64, i64) -> i64 tail {
         sig0 = (i64, i64, i64) -> i64 tail
         sig1 = (i64, i64, i64) -> i64 tail
-        sig2 = (i64, i64) c
-        sig3 = (i64, i64, i64) -> i64 c
+        sig2 = (i64, i64, i64) -> i64 c
+        sig3 = (i64, i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
-        fn2 = %eml_rt_audit_count sig2
-        fn3 = %eml_x_StrByteAt sig3
+        fn2 = %eml_x_StrByteAt sig2
+        fn3 = %eml_rt_audit_count sig3
 
     block0(v0: i64, v1: i64, v2: i64):
         v3 = load.i64 notrap aligned v0+72
@@ -453,30 +473,30 @@ fn f(i.0: int, borrowed s.1: obj) -> int {
         brif v17, block2, block3
 
     block2 cold:
-        v18 = iconst.i64 2
-        call fn2(v0, v18)  ; v18 = 2
-        v19 = iconst.i64 0
-        return v19  ; v19 = 0
+        jump block6
 
     block3:
-        v20 = call fn3(v0, v1, v2)
-        v21 = load.i64 notrap aligned v0+32
-        brif v21, block6, block8
-
-    block6 cold:
-        v22 = func_addr.i64 fn0
-        v23 = iconst.i64 1
-        v24 = call fn1(v0, v22, v23)  ; v23 = 1
-        jump block7
+        v18 = call fn2(v0, v1, v2)
+        v19 = load.i64 notrap aligned v0+32
+        brif v19, block7, block9
 
     block7 cold:
-        v25 = iconst.i64 2
-        call fn2(v0, v25)  ; v25 = 2
-        v26 = iconst.i64 0
-        return v26  ; v26 = 0
+        v20 = func_addr.i64 fn0
+        v21 = iconst.i64 1
+        v22 = call fn1(v0, v20, v21)  ; v21 = 1
+        jump block8
 
-    block8:
-        return v20
+    block8 cold:
+        jump block6
+
+    block9:
+        return v18
+
+    block6 cold:
+        v23 = iconst.i64 2
+        call fn3(v0, v23)  ; v23 = 2
+        v24 = iconst.i64 0
+        return v24  ; v24 = 0
     }
     ");
 }
@@ -530,56 +550,58 @@ fn f(i.0: int, borrowed s.1: obj) -> int {
         brif v17, block2, block3
 
     block2 cold:
-        v18 = iconst.i64 0
-        return v18  ; v18 = 0
+        jump block6
 
     block3:
-        v20 = load.i64 notrap aligned v2+8
-        v21 = icmp.i64 uge v1, v20
-        brif v21, block6, block8
-
-    block8:
-        v22 = iadd.i64 v2, v1
-        v23 = uload8.i64 notrap aligned v22+16
-        v24 = iconst.i64 128
-        v25 = icmp uge v23, v24  ; v24 = 128
-        brif v25, block6, block9
+        v19 = load.i64 notrap aligned v2+8
+        v20 = icmp.i64 uge v1, v19
+        brif v20, block7, block9
 
     block9:
-        jump block7(v23)
+        v21 = iadd.i64 v2, v1
+        v22 = uload8.i64 notrap aligned v21+16
+        v23 = iconst.i64 128
+        v24 = icmp uge v22, v23  ; v23 = 128
+        brif v24, block7, block10
 
-    block6 cold:
-        v26 = call fn2(v0, v1, v2)
-        v27 = load.i64 notrap aligned v0+32
-        brif v27, block10, block12
+    block10:
+        jump block8(v22)
 
-    block10 cold:
-        v28 = func_addr.i64 fn0
-        v29 = iconst.i64 1
-        v30 = call fn1(v0, v28, v29)  ; v29 = 1
-        jump block11
+    block7 cold:
+        v25 = call fn2(v0, v1, v2)
+        v26 = load.i64 notrap aligned v0+32
+        brif v26, block11, block13
 
     block11 cold:
-        v31 = iconst.i64 0
-        return v31  ; v31 = 0
+        v27 = func_addr.i64 fn0
+        v28 = iconst.i64 1
+        v29 = call fn1(v0, v27, v28)  ; v28 = 1
+        jump block12
 
     block12 cold:
-        jump block7(v26)
+        jump block6
 
-    block7(v19: i64):
-        return v19
+    block13 cold:
+        jump block8(v25)
+
+    block8(v18: i64):
+        return v18
+
+    block6 cold:
+        v30 = iconst.i64 0
+        return v30  ; v30 = 0
     }
     ");
     insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_StrCharAt", 1), @"
     function %f:f(i64, i64, i64) -> i64 tail {
         sig0 = (i64, i64, i64) -> i64 tail
         sig1 = (i64, i64, i64) -> i64 tail
-        sig2 = (i64, i64) c
-        sig3 = (i64, i64, i64) -> i64 c
+        sig2 = (i64, i64, i64) -> i64 c
+        sig3 = (i64, i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
-        fn2 = %eml_rt_audit_count sig2
-        fn3 = %eml_x_StrCharAt sig3
+        fn2 = %eml_x_StrCharAt sig2
+        fn3 = %eml_rt_audit_count sig3
 
     block0(v0: i64, v1: i64, v2: i64):
         v3 = load.i64 notrap aligned v0+72
@@ -610,30 +632,30 @@ fn f(i.0: int, borrowed s.1: obj) -> int {
         brif v17, block2, block3
 
     block2 cold:
-        v18 = iconst.i64 2
-        call fn2(v0, v18)  ; v18 = 2
-        v19 = iconst.i64 0
-        return v19  ; v19 = 0
+        jump block6
 
     block3:
-        v20 = call fn3(v0, v1, v2)
-        v21 = load.i64 notrap aligned v0+32
-        brif v21, block6, block8
-
-    block6 cold:
-        v22 = func_addr.i64 fn0
-        v23 = iconst.i64 1
-        v24 = call fn1(v0, v22, v23)  ; v23 = 1
-        jump block7
+        v18 = call fn2(v0, v1, v2)
+        v19 = load.i64 notrap aligned v0+32
+        brif v19, block7, block9
 
     block7 cold:
-        v25 = iconst.i64 2
-        call fn2(v0, v25)  ; v25 = 2
-        v26 = iconst.i64 0
-        return v26  ; v26 = 0
+        v20 = func_addr.i64 fn0
+        v21 = iconst.i64 1
+        v22 = call fn1(v0, v20, v21)  ; v21 = 1
+        jump block8
 
-    block8:
-        return v20
+    block8 cold:
+        jump block6
+
+    block9:
+        return v18
+
+    block6 cold:
+        v23 = iconst.i64 2
+        call fn3(v0, v23)  ; v23 = 2
+        v24 = iconst.i64 0
+        return v24  ; v24 = 0
     }
     ");
 }
@@ -686,52 +708,54 @@ fn f(i.0: int, n.1: int) -> unit {
         brif v17, block2, block3
 
     block2 cold:
-        v18 = iconst.i64 1
-        return v18  ; v18 = 1
+        jump block6
 
     block3:
-        v20 = iconst.i64 0
-        v21 = icmp.i64 slt v1, v20  ; v20 = 0
-        v22 = icmp.i64 sge v1, v2
-        v23 = bor v21, v22
-        brif v23, block6, block8
+        v19 = iconst.i64 0
+        v20 = icmp.i64 slt v1, v19  ; v19 = 0
+        v21 = icmp.i64 sge v1, v2
+        v22 = bor v20, v21
+        brif v22, block7, block9
 
-    block8:
-        v24 = iconst.i64 1
-        jump block7(v24)  ; v24 = 1
+    block9:
+        v23 = iconst.i64 1
+        jump block8(v23)  ; v23 = 1
 
-    block6 cold:
-        v25 = call fn2(v0, v1, v2)
-        v26 = load.i64 notrap aligned v0+32
-        brif v26, block9, block11
-
-    block9 cold:
-        v27 = func_addr.i64 fn0
-        v28 = iconst.i64 1
-        v29 = call fn1(v0, v27, v28)  ; v28 = 1
-        jump block10
+    block7 cold:
+        v24 = call fn2(v0, v1, v2)
+        v25 = load.i64 notrap aligned v0+32
+        brif v25, block10, block12
 
     block10 cold:
-        v30 = iconst.i64 1
-        return v30  ; v30 = 1
+        v26 = func_addr.i64 fn0
+        v27 = iconst.i64 1
+        v28 = call fn1(v0, v26, v27)  ; v27 = 1
+        jump block11
 
     block11 cold:
-        jump block7(v25)
+        jump block6
 
-    block7(v19: i64):
-        return v19
+    block12 cold:
+        jump block8(v24)
+
+    block8(v18: i64):
+        return v18
+
+    block6 cold:
+        v29 = iconst.i64 1
+        return v29  ; v29 = 1
     }
     ");
     insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_CheckIndex", 1), @"
     function %f:f(i64, i64, i64) -> i64 tail {
         sig0 = (i64, i64, i64) -> i64 tail
         sig1 = (i64, i64, i64) -> i64 tail
-        sig2 = (i64, i64) c
-        sig3 = (i64, i64, i64) -> i64 c
+        sig2 = (i64, i64, i64) -> i64 c
+        sig3 = (i64, i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
-        fn2 = %eml_rt_audit_count sig2
-        fn3 = %eml_x_CheckIndex sig3
+        fn2 = %eml_x_CheckIndex sig2
+        fn3 = %eml_rt_audit_count sig3
 
     block0(v0: i64, v1: i64, v2: i64):
         v3 = load.i64 notrap aligned v0+72
@@ -762,30 +786,30 @@ fn f(i.0: int, n.1: int) -> unit {
         brif v17, block2, block3
 
     block2 cold:
-        v18 = iconst.i64 2
-        call fn2(v0, v18)  ; v18 = 2
-        v19 = iconst.i64 1
-        return v19  ; v19 = 1
+        jump block6
 
     block3:
-        v20 = call fn3(v0, v1, v2)
-        v21 = load.i64 notrap aligned v0+32
-        brif v21, block6, block8
-
-    block6 cold:
-        v22 = func_addr.i64 fn0
-        v23 = iconst.i64 1
-        v24 = call fn1(v0, v22, v23)  ; v23 = 1
-        jump block7
+        v18 = call fn2(v0, v1, v2)
+        v19 = load.i64 notrap aligned v0+32
+        brif v19, block7, block9
 
     block7 cold:
-        v25 = iconst.i64 2
-        call fn2(v0, v25)  ; v25 = 2
-        v26 = iconst.i64 1
-        return v26  ; v26 = 1
+        v20 = func_addr.i64 fn0
+        v21 = iconst.i64 1
+        v22 = call fn1(v0, v20, v21)  ; v21 = 1
+        jump block8
 
-    block8:
-        return v20
+    block8 cold:
+        jump block6
+
+    block9:
+        return v18
+
+    block6 cold:
+        v23 = iconst.i64 2
+        call fn3(v0, v23)  ; v23 = 2
+        v24 = iconst.i64 1
+        return v24  ; v24 = 1
     }
     ");
 }
@@ -838,53 +862,55 @@ fn f(borrowed a.0: obj, i.1: int) -> int {
         brif v17, block2, block3
 
     block2 cold:
-        v18 = iconst.i64 0
-        return v18  ; v18 = 0
+        jump block6
 
     block3:
-        v20 = load.i64 notrap aligned v1+8
-        v21 = icmp.i64 uge v2, v20
-        brif v21, block6, block8
+        v19 = load.i64 notrap aligned v1+8
+        v20 = icmp.i64 uge v2, v19
+        brif v20, block7, block9
 
-    block8:
-        v22 = iconst.i64 3
-        v23 = ishl.i64 v2, v22  ; v22 = 3
-        v24 = iadd.i64 v1, v23
-        v25 = load.i64 notrap aligned v24+16
-        jump block7(v25)
+    block9:
+        v21 = iconst.i64 3
+        v22 = ishl.i64 v2, v21  ; v21 = 3
+        v23 = iadd.i64 v1, v22
+        v24 = load.i64 notrap aligned v23+16
+        jump block8(v24)
 
-    block6 cold:
-        v26 = call fn2(v0, v1, v2)
-        v27 = load.i64 notrap aligned v0+32
-        brif v27, block9, block11
-
-    block9 cold:
-        v28 = func_addr.i64 fn0
-        v29 = iconst.i64 1
-        v30 = call fn1(v0, v28, v29)  ; v29 = 1
-        jump block10
+    block7 cold:
+        v25 = call fn2(v0, v1, v2)
+        v26 = load.i64 notrap aligned v0+32
+        brif v26, block10, block12
 
     block10 cold:
-        v31 = iconst.i64 0
-        return v31  ; v31 = 0
+        v27 = func_addr.i64 fn0
+        v28 = iconst.i64 1
+        v29 = call fn1(v0, v27, v28)  ; v28 = 1
+        jump block11
 
     block11 cold:
-        jump block7(v26)
+        jump block6
 
-    block7(v19: i64):
-        return v19
+    block12 cold:
+        jump block8(v25)
+
+    block8(v18: i64):
+        return v18
+
+    block6 cold:
+        v30 = iconst.i64 0
+        return v30  ; v30 = 0
     }
     ");
     insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_UnboxedArrayGetInt", 1), @"
     function %f:f(i64, i64, i64) -> i64 tail {
         sig0 = (i64, i64, i64) -> i64 tail
         sig1 = (i64, i64, i64) -> i64 tail
-        sig2 = (i64, i64) c
-        sig3 = (i64, i64, i64) -> i64 c
+        sig2 = (i64, i64, i64) -> i64 c
+        sig3 = (i64, i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
-        fn2 = %eml_rt_audit_count sig2
-        fn3 = %eml_x_UnboxedArrayGetInt sig3
+        fn2 = %eml_x_UnboxedArrayGetInt sig2
+        fn3 = %eml_rt_audit_count sig3
 
     block0(v0: i64, v1: i64, v2: i64):
         v3 = load.i64 notrap aligned v0+72
@@ -915,30 +941,30 @@ fn f(borrowed a.0: obj, i.1: int) -> int {
         brif v17, block2, block3
 
     block2 cold:
-        v18 = iconst.i64 2
-        call fn2(v0, v18)  ; v18 = 2
-        v19 = iconst.i64 0
-        return v19  ; v19 = 0
+        jump block6
 
     block3:
-        v20 = call fn3(v0, v1, v2)
-        v21 = load.i64 notrap aligned v0+32
-        brif v21, block6, block8
-
-    block6 cold:
-        v22 = func_addr.i64 fn0
-        v23 = iconst.i64 1
-        v24 = call fn1(v0, v22, v23)  ; v23 = 1
-        jump block7
+        v18 = call fn2(v0, v1, v2)
+        v19 = load.i64 notrap aligned v0+32
+        brif v19, block7, block9
 
     block7 cold:
-        v25 = iconst.i64 2
-        call fn2(v0, v25)  ; v25 = 2
-        v26 = iconst.i64 0
-        return v26  ; v26 = 0
+        v20 = func_addr.i64 fn0
+        v21 = iconst.i64 1
+        v22 = call fn1(v0, v20, v21)  ; v21 = 1
+        jump block8
 
-    block8:
-        return v20
+    block8 cold:
+        jump block6
+
+    block9:
+        return v18
+
+    block6 cold:
+        v23 = iconst.i64 2
+        call fn3(v0, v23)  ; v23 = 2
+        v24 = iconst.i64 0
+        return v24  ; v24 = 0
     }
     ");
 }
@@ -995,53 +1021,55 @@ fn f(borrowed a.0: obj, i.1: int) -> float {
         brif v17, block2, block3
 
     block2 cold:
-        v18 = f64const 0.0
-        return v18  ; v18 = 0.0
+        jump block6
 
     block3:
-        v20 = load.i64 notrap aligned v1+8
-        v21 = icmp.i64 uge v2, v20
-        brif v21, block6, block8
+        v19 = load.i64 notrap aligned v1+8
+        v20 = icmp.i64 uge v2, v19
+        brif v20, block7, block9
 
-    block8:
-        v22 = iconst.i64 3
-        v23 = ishl.i64 v2, v22  ; v22 = 3
-        v24 = iadd.i64 v1, v23
-        v25 = load.f64 notrap aligned v24+16
-        jump block7(v25)
+    block9:
+        v21 = iconst.i64 3
+        v22 = ishl.i64 v2, v21  ; v21 = 3
+        v23 = iadd.i64 v1, v22
+        v24 = load.f64 notrap aligned v23+16
+        jump block8(v24)
 
-    block6 cold:
-        v26 = call fn2(v0, v1, v2)
-        v27 = load.i64 notrap aligned v0+32
-        brif v27, block9, block11
-
-    block9 cold:
-        v28 = func_addr.i64 fn0
-        v29 = iconst.i64 1
-        v30 = call fn1(v0, v28, v29)  ; v29 = 1
-        jump block10
+    block7 cold:
+        v25 = call fn2(v0, v1, v2)
+        v26 = load.i64 notrap aligned v0+32
+        brif v26, block10, block12
 
     block10 cold:
-        v31 = f64const 0.0
-        return v31  ; v31 = 0.0
+        v27 = func_addr.i64 fn0
+        v28 = iconst.i64 1
+        v29 = call fn1(v0, v27, v28)  ; v28 = 1
+        jump block11
 
     block11 cold:
-        jump block7(v26)
+        jump block6
 
-    block7(v19: f64):
-        return v19
+    block12 cold:
+        jump block8(v25)
+
+    block8(v18: f64):
+        return v18
+
+    block6 cold:
+        v30 = f64const 0.0
+        return v30  ; v30 = 0.0
     }
     ");
     insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_UnboxedArrayGetFloat", 1), @"
     function %f:f(i64, i64, i64) -> f64 tail {
         sig0 = (i64, i64, i64) -> f64 tail
         sig1 = (i64, i64, i64) -> i64 tail
-        sig2 = (i64, i64) c
-        sig3 = (i64, i64, i64) -> f64 c
+        sig2 = (i64, i64, i64) -> f64 c
+        sig3 = (i64, i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
-        fn2 = %eml_rt_audit_count sig2
-        fn3 = %eml_x_UnboxedArrayGetFloat sig3
+        fn2 = %eml_x_UnboxedArrayGetFloat sig2
+        fn3 = %eml_rt_audit_count sig3
 
     block0(v0: i64, v1: i64, v2: i64):
         v3 = load.i64 notrap aligned v0+72
@@ -1072,30 +1100,30 @@ fn f(borrowed a.0: obj, i.1: int) -> float {
         brif v17, block2, block3
 
     block2 cold:
-        v18 = iconst.i64 2
-        call fn2(v0, v18)  ; v18 = 2
-        v19 = f64const 0.0
-        return v19  ; v19 = 0.0
+        jump block6
 
     block3:
-        v20 = call fn3(v0, v1, v2)
-        v21 = load.i64 notrap aligned v0+32
-        brif v21, block6, block8
-
-    block6 cold:
-        v22 = func_addr.i64 fn0
-        v23 = iconst.i64 1
-        v24 = call fn1(v0, v22, v23)  ; v23 = 1
-        jump block7
+        v18 = call fn2(v0, v1, v2)
+        v19 = load.i64 notrap aligned v0+32
+        brif v19, block7, block9
 
     block7 cold:
-        v25 = iconst.i64 2
-        call fn2(v0, v25)  ; v25 = 2
-        v26 = f64const 0.0
-        return v26  ; v26 = 0.0
+        v20 = func_addr.i64 fn0
+        v21 = iconst.i64 1
+        v22 = call fn1(v0, v20, v21)  ; v21 = 1
+        jump block8
 
-    block8:
-        return v20
+    block8 cold:
+        jump block6
+
+    block9:
+        return v18
+
+    block6 cold:
+        v23 = iconst.i64 2
+        call fn3(v0, v23)  ; v23 = 2
+        v24 = f64const 0.0
+        return v24  ; v24 = 0.0
     }
     ");
 }
@@ -1150,79 +1178,81 @@ fn f(borrowed a.0: obj, i.1: int) -> tobj {
         brif v17, block2, block3
 
     block2 cold:
-        v18 = iconst.i64 1
-        return v18  ; v18 = 1
+        jump block6
 
     block3:
-        v20 = load.i64 notrap aligned v1+8
-        v21 = icmp.i64 uge v2, v20
-        brif v21, block6, block8
-
-    block8:
-        v22 = iconst.i64 3
-        v23 = ishl.i64 v2, v22  ; v22 = 3
-        v24 = iadd.i64 v1, v23
-        v25 = load.i64 notrap aligned v24+16
-        v26 = iconst.i64 1
-        v27 = band v25, v26  ; v26 = 1
-        brif v27, block12, block13
-
-    block13:
-        v28 = load.i32 notrap aligned v25
-        v29 = iconst.i32 -1
-        v30 = iadd v28, v29  ; v29 = -1
-        v31 = iconst.i32 0x7fff_fffe
-        v32 = icmp ult v30, v31  ; v31 = 0x7fff_fffe
-        brif v32, block9, block10
+        v19 = load.i64 notrap aligned v1+8
+        v20 = icmp.i64 uge v2, v19
+        brif v20, block7, block9
 
     block9:
-        v33 = iconst.i32 1
-        v34 = iadd.i32 v28, v33  ; v33 = 1
-        store notrap aligned v34, v25
-        jump block12
+        v21 = iconst.i64 3
+        v22 = ishl.i64 v2, v21  ; v21 = 3
+        v23 = iadd.i64 v1, v22
+        v24 = load.i64 notrap aligned v23+16
+        v25 = iconst.i64 1
+        v26 = band v24, v25  ; v25 = 1
+        brif v26, block13, block14
+
+    block14:
+        v27 = load.i32 notrap aligned v24
+        v28 = iconst.i32 -1
+        v29 = iadd v27, v28  ; v28 = -1
+        v30 = iconst.i32 0x7fff_fffe
+        v31 = icmp ult v29, v30  ; v30 = 0x7fff_fffe
+        brif v31, block10, block11
 
     block10:
-        brif.i32 v28, block11, block12
+        v32 = iconst.i32 1
+        v33 = iadd.i32 v27, v32  ; v32 = 1
+        store notrap aligned v33, v24
+        jump block13
 
-    block11 cold:
-        call fn2(v0, v25)
-        jump block12
+    block11:
+        brif.i32 v27, block12, block13
 
-    block12:
-        jump block7(v25)
+    block12 cold:
+        call fn2(v0, v24)
+        jump block13
 
-    block6 cold:
-        v35 = call fn3(v0, v1, v2)
-        v36 = load.i64 notrap aligned v0+32
-        brif v36, block14, block16
+    block13:
+        jump block8(v24)
 
-    block14 cold:
-        v37 = func_addr.i64 fn0
-        v38 = iconst.i64 1
-        v39 = call fn1(v0, v37, v38)  ; v38 = 1
-        jump block15
+    block7 cold:
+        v34 = call fn3(v0, v1, v2)
+        v35 = load.i64 notrap aligned v0+32
+        brif v35, block15, block17
 
     block15 cold:
-        v40 = iconst.i64 1
-        return v40  ; v40 = 1
+        v36 = func_addr.i64 fn0
+        v37 = iconst.i64 1
+        v38 = call fn1(v0, v36, v37)  ; v37 = 1
+        jump block16
 
     block16 cold:
-        jump block7(v35)
+        jump block6
 
-    block7(v19: i64):
-        return v19
+    block17 cold:
+        jump block8(v34)
+
+    block8(v18: i64):
+        return v18
+
+    block6 cold:
+        v39 = iconst.i64 1
+        return v39  ; v39 = 1
     }
     ");
     insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_ArrayGet", 1), @"
     function %f:f(i64, i64, i64) -> i64 tail {
         sig0 = (i64, i64, i64) -> i64 tail
         sig1 = (i64, i64, i64) -> i64 tail
-        sig2 = (i64, i64) c
-        sig3 = (i64, i64, i64) -> i64 c
+        sig2 = (i64, i64, i64) -> i64 c
+        sig3 = (i64, i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
-        fn2 = %eml_rt_audit_count sig2
-        fn3 = %eml_x_ArrayGet sig3
+        fn2 = %eml_x_ArrayGet sig2
+        fn3 = %eml_rt_audit_count sig3
 
     block0(v0: i64, v1: i64, v2: i64):
         v3 = load.i64 notrap aligned v0+72
@@ -1253,30 +1283,30 @@ fn f(borrowed a.0: obj, i.1: int) -> tobj {
         brif v17, block2, block3
 
     block2 cold:
-        v18 = iconst.i64 2
-        call fn2(v0, v18)  ; v18 = 2
-        v19 = iconst.i64 1
-        return v19  ; v19 = 1
+        jump block6
 
     block3:
-        v20 = call fn3(v0, v1, v2)
-        v21 = load.i64 notrap aligned v0+32
-        brif v21, block6, block8
-
-    block6 cold:
-        v22 = func_addr.i64 fn0
-        v23 = iconst.i64 1
-        v24 = call fn1(v0, v22, v23)  ; v23 = 1
-        jump block7
+        v18 = call fn2(v0, v1, v2)
+        v19 = load.i64 notrap aligned v0+32
+        brif v19, block7, block9
 
     block7 cold:
-        v25 = iconst.i64 2
-        call fn2(v0, v25)  ; v25 = 2
-        v26 = iconst.i64 1
-        return v26  ; v26 = 1
+        v20 = func_addr.i64 fn0
+        v21 = iconst.i64 1
+        v22 = call fn1(v0, v20, v21)  ; v21 = 1
+        jump block8
 
-    block8:
-        return v20
+    block8 cold:
+        jump block6
+
+    block9:
+        return v18
+
+    block6 cold:
+        v23 = iconst.i64 2
+        call fn3(v0, v23)  ; v23 = 2
+        v24 = iconst.i64 1
+        return v24  ; v24 = 1
     }
     ");
 }
@@ -1332,47 +1362,49 @@ fn f(a.0: obj, i.1: int, x.2: int) -> obj {
 
     block2 cold:
         call fn2(v0, v1)
-        v19 = iconst.i64 1
-        return v19  ; v19 = 1
+        jump block6
 
     block3:
-        v21 = load.i64 notrap aligned v1+8
-        v22 = icmp.i64 uge v2, v21
-        brif v22, block6, block8
-
-    block8:
-        v23 = load.i32 notrap aligned v1
-        v24 = iconst.i32 1
-        v25 = icmp eq v23, v24  ; v24 = 1
-        brif v25, block9, block6
+        v20 = load.i64 notrap aligned v1+8
+        v21 = icmp.i64 uge v2, v20
+        brif v21, block7, block9
 
     block9:
-        v26 = iconst.i64 3
-        v27 = ishl.i64 v2, v26  ; v26 = 3
-        v28 = iadd.i64 v1, v27
-        store.i64 notrap aligned v3, v28+16
-        jump block7(v1)
+        v22 = load.i32 notrap aligned v1
+        v23 = iconst.i32 1
+        v24 = icmp eq v22, v23  ; v23 = 1
+        brif v24, block10, block7
 
-    block6 cold:
-        v29 = call fn3(v0, v1, v2, v3)
-        v30 = load.i64 notrap aligned v0+32
-        brif v30, block10, block12
+    block10:
+        v25 = iconst.i64 3
+        v26 = ishl.i64 v2, v25  ; v25 = 3
+        v27 = iadd.i64 v1, v26
+        store.i64 notrap aligned v3, v27+16
+        jump block8(v1)
 
-    block10 cold:
-        v31 = func_addr.i64 fn0
-        v32 = iconst.i64 1
-        v33 = call fn1(v0, v31, v32)  ; v32 = 1
-        jump block11
+    block7 cold:
+        v28 = call fn3(v0, v1, v2, v3)
+        v29 = load.i64 notrap aligned v0+32
+        brif v29, block11, block13
 
     block11 cold:
-        v34 = iconst.i64 1
-        return v34  ; v34 = 1
+        v30 = func_addr.i64 fn0
+        v31 = iconst.i64 1
+        v32 = call fn1(v0, v30, v31)  ; v31 = 1
+        jump block12
 
     block12 cold:
-        jump block7(v29)
+        jump block6
 
-    block7(v20: i64):
-        return v20
+    block13 cold:
+        jump block8(v28)
+
+    block8(v19: i64):
+        return v19
+
+    block6 cold:
+        v33 = iconst.i64 1
+        return v33  ; v33 = 1
     }
     ");
     insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_UnboxedArraySetInt", 1), @"
@@ -1380,13 +1412,13 @@ fn f(a.0: obj, i.1: int, x.2: int) -> obj {
         sig0 = (i64, i64, i64, i64) -> i64 tail
         sig1 = (i64, i64, i64) -> i64 tail
         sig2 = (i64, i64) c
-        sig3 = (i64, i64) c
-        sig4 = (i64, i64, i64, i64) -> i64 c
+        sig3 = (i64, i64, i64, i64) -> i64 c
+        sig4 = (i64, i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
-        fn2 = %eml_rt_audit_count sig2
-        fn3 = %eml_rt_decref sig3
-        fn4 = %eml_x_UnboxedArraySetInt sig4
+        fn2 = %eml_rt_decref sig2
+        fn3 = %eml_x_UnboxedArraySetInt sig3
+        fn4 = %eml_rt_audit_count sig4
 
     block0(v0: i64, v1: i64, v2: i64, v3: i64):
         v4 = load.i64 notrap aligned v0+72
@@ -1417,31 +1449,31 @@ fn f(a.0: obj, i.1: int, x.2: int) -> obj {
         brif v18, block2, block3
 
     block2 cold:
-        v19 = iconst.i64 2
-        call fn2(v0, v19)  ; v19 = 2
-        call fn3(v0, v1)
-        v20 = iconst.i64 1
-        return v20  ; v20 = 1
+        call fn2(v0, v1)
+        jump block6
 
     block3:
-        v21 = call fn4(v0, v1, v2, v3)
-        v22 = load.i64 notrap aligned v0+32
-        brif v22, block6, block8
-
-    block6 cold:
-        v23 = func_addr.i64 fn0
-        v24 = iconst.i64 1
-        v25 = call fn1(v0, v23, v24)  ; v24 = 1
-        jump block7
+        v19 = call fn3(v0, v1, v2, v3)
+        v20 = load.i64 notrap aligned v0+32
+        brif v20, block7, block9
 
     block7 cold:
-        v26 = iconst.i64 2
-        call fn2(v0, v26)  ; v26 = 2
-        v27 = iconst.i64 1
-        return v27  ; v27 = 1
+        v21 = func_addr.i64 fn0
+        v22 = iconst.i64 1
+        v23 = call fn1(v0, v21, v22)  ; v22 = 1
+        jump block8
 
-    block8:
-        return v21
+    block8 cold:
+        jump block6
+
+    block9:
+        return v19
+
+    block6 cold:
+        v24 = iconst.i64 2
+        call fn4(v0, v24)  ; v24 = 2
+        v25 = iconst.i64 1
+        return v25  ; v25 = 1
     }
     ");
 }
@@ -1497,47 +1529,49 @@ fn f(a.0: obj, i.1: int, x.2: float) -> obj {
 
     block2 cold:
         call fn2(v0, v1)
-        v19 = iconst.i64 1
-        return v19  ; v19 = 1
+        jump block6
 
     block3:
-        v21 = load.i64 notrap aligned v1+8
-        v22 = icmp.i64 uge v2, v21
-        brif v22, block6, block8
-
-    block8:
-        v23 = load.i32 notrap aligned v1
-        v24 = iconst.i32 1
-        v25 = icmp eq v23, v24  ; v24 = 1
-        brif v25, block9, block6
+        v20 = load.i64 notrap aligned v1+8
+        v21 = icmp.i64 uge v2, v20
+        brif v21, block7, block9
 
     block9:
-        v26 = iconst.i64 3
-        v27 = ishl.i64 v2, v26  ; v26 = 3
-        v28 = iadd.i64 v1, v27
-        store.f64 notrap aligned v3, v28+16
-        jump block7(v1)
+        v22 = load.i32 notrap aligned v1
+        v23 = iconst.i32 1
+        v24 = icmp eq v22, v23  ; v23 = 1
+        brif v24, block10, block7
 
-    block6 cold:
-        v29 = call fn3(v0, v1, v2, v3)
-        v30 = load.i64 notrap aligned v0+32
-        brif v30, block10, block12
+    block10:
+        v25 = iconst.i64 3
+        v26 = ishl.i64 v2, v25  ; v25 = 3
+        v27 = iadd.i64 v1, v26
+        store.f64 notrap aligned v3, v27+16
+        jump block8(v1)
 
-    block10 cold:
-        v31 = func_addr.i64 fn0
-        v32 = iconst.i64 1
-        v33 = call fn1(v0, v31, v32)  ; v32 = 1
-        jump block11
+    block7 cold:
+        v28 = call fn3(v0, v1, v2, v3)
+        v29 = load.i64 notrap aligned v0+32
+        brif v29, block11, block13
 
     block11 cold:
-        v34 = iconst.i64 1
-        return v34  ; v34 = 1
+        v30 = func_addr.i64 fn0
+        v31 = iconst.i64 1
+        v32 = call fn1(v0, v30, v31)  ; v31 = 1
+        jump block12
 
     block12 cold:
-        jump block7(v29)
+        jump block6
 
-    block7(v20: i64):
-        return v20
+    block13 cold:
+        jump block8(v28)
+
+    block8(v19: i64):
+        return v19
+
+    block6 cold:
+        v33 = iconst.i64 1
+        return v33  ; v33 = 1
     }
     ");
     insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_UnboxedArraySetFloat", 1), @"
@@ -1545,13 +1579,13 @@ fn f(a.0: obj, i.1: int, x.2: float) -> obj {
         sig0 = (i64, i64, i64, f64) -> i64 tail
         sig1 = (i64, i64, i64) -> i64 tail
         sig2 = (i64, i64) c
-        sig3 = (i64, i64) c
-        sig4 = (i64, i64, i64, f64) -> i64 c
+        sig3 = (i64, i64, i64, f64) -> i64 c
+        sig4 = (i64, i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
-        fn2 = %eml_rt_audit_count sig2
-        fn3 = %eml_rt_decref sig3
-        fn4 = %eml_x_UnboxedArraySetFloat sig4
+        fn2 = %eml_rt_decref sig2
+        fn3 = %eml_x_UnboxedArraySetFloat sig3
+        fn4 = %eml_rt_audit_count sig4
 
     block0(v0: i64, v1: i64, v2: i64, v3: f64):
         v4 = load.i64 notrap aligned v0+72
@@ -1582,31 +1616,31 @@ fn f(a.0: obj, i.1: int, x.2: float) -> obj {
         brif v18, block2, block3
 
     block2 cold:
-        v19 = iconst.i64 2
-        call fn2(v0, v19)  ; v19 = 2
-        call fn3(v0, v1)
-        v20 = iconst.i64 1
-        return v20  ; v20 = 1
+        call fn2(v0, v1)
+        jump block6
 
     block3:
-        v21 = call fn4(v0, v1, v2, v3)
-        v22 = load.i64 notrap aligned v0+32
-        brif v22, block6, block8
-
-    block6 cold:
-        v23 = func_addr.i64 fn0
-        v24 = iconst.i64 1
-        v25 = call fn1(v0, v23, v24)  ; v24 = 1
-        jump block7
+        v19 = call fn3(v0, v1, v2, v3)
+        v20 = load.i64 notrap aligned v0+32
+        brif v20, block7, block9
 
     block7 cold:
-        v26 = iconst.i64 2
-        call fn2(v0, v26)  ; v26 = 2
-        v27 = iconst.i64 1
-        return v27  ; v27 = 1
+        v21 = func_addr.i64 fn0
+        v22 = iconst.i64 1
+        v23 = call fn1(v0, v21, v22)  ; v22 = 1
+        jump block8
 
-    block8:
-        return v21
+    block8 cold:
+        jump block6
+
+    block9:
+        return v19
+
+    block6 cold:
+        v24 = iconst.i64 2
+        call fn4(v0, v24)  ; v24 = 2
+        v25 = iconst.i64 1
+        return v25  ; v25 = 1
     }
     ");
 }
@@ -1665,77 +1699,79 @@ fn f(a.0: obj, i.1: int, x.2: tobj) -> obj {
     block2 cold:
         call fn2(v0, v1)
         call fn2(v0, v3)
-        v19 = iconst.i64 1
-        return v19  ; v19 = 1
+        jump block6
 
     block3:
-        v21 = load.i64 notrap aligned v1+8
-        v22 = icmp.i64 uge v2, v21
-        brif v22, block6, block8
-
-    block8:
-        v23 = load.i32 notrap aligned v1
-        v24 = iconst.i32 1
-        v25 = icmp eq v23, v24  ; v24 = 1
-        brif v25, block9, block6
+        v20 = load.i64 notrap aligned v1+8
+        v21 = icmp.i64 uge v2, v20
+        brif v21, block7, block9
 
     block9:
-        v26 = iconst.i64 3
-        v27 = ishl.i64 v2, v26  ; v26 = 3
-        v28 = iadd.i64 v1, v27
-        v29 = load.i64 notrap aligned v28+16
-        v30 = iconst.i64 3
-        v31 = ishl.i64 v2, v30  ; v30 = 3
-        v32 = iadd.i64 v1, v31
-        store.i64 notrap aligned v3, v32+16
-        v33 = iconst.i64 1
-        v34 = band v29, v33  ; v33 = 1
-        brif v34, block13, block14
-
-    block14:
-        v35 = load.i32 notrap aligned v29
-        v36 = iconst.i32 -2
-        v37 = iadd v35, v36  ; v36 = -2
-        v38 = iconst.i32 0x7fff_fffd
-        v39 = icmp ult v37, v38  ; v38 = 0x7fff_fffd
-        brif v39, block10, block11
+        v22 = load.i32 notrap aligned v1
+        v23 = iconst.i32 1
+        v24 = icmp eq v22, v23  ; v23 = 1
+        brif v24, block10, block7
 
     block10:
-        v40 = iconst.i32 -1
-        v41 = iadd.i32 v35, v40  ; v40 = -1
-        store notrap aligned v41, v29
-        jump block13
+        v25 = iconst.i64 3
+        v26 = ishl.i64 v2, v25  ; v25 = 3
+        v27 = iadd.i64 v1, v26
+        v28 = load.i64 notrap aligned v27+16
+        v29 = iconst.i64 3
+        v30 = ishl.i64 v2, v29  ; v29 = 3
+        v31 = iadd.i64 v1, v30
+        store.i64 notrap aligned v3, v31+16
+        v32 = iconst.i64 1
+        v33 = band v28, v32  ; v32 = 1
+        brif v33, block14, block15
+
+    block15:
+        v34 = load.i32 notrap aligned v28
+        v35 = iconst.i32 -2
+        v36 = iadd v34, v35  ; v35 = -2
+        v37 = iconst.i32 0x7fff_fffd
+        v38 = icmp ult v36, v37  ; v37 = 0x7fff_fffd
+        brif v38, block11, block12
 
     block11:
-        brif.i32 v35, block12, block13
+        v39 = iconst.i32 -1
+        v40 = iadd.i32 v34, v39  ; v39 = -1
+        store notrap aligned v40, v28
+        jump block14
 
-    block12 cold:
-        call fn3(v0, v29)
-        jump block13
+    block12:
+        brif.i32 v34, block13, block14
 
-    block13:
-        jump block7(v1)
+    block13 cold:
+        call fn3(v0, v28)
+        jump block14
 
-    block6 cold:
-        v42 = call fn4(v0, v1, v2, v3)
-        v43 = load.i64 notrap aligned v0+32
-        brif v43, block15, block17
+    block14:
+        jump block8(v1)
 
-    block15 cold:
-        v44 = func_addr.i64 fn0
-        v45 = iconst.i64 1
-        v46 = call fn1(v0, v44, v45)  ; v45 = 1
-        jump block16
+    block7 cold:
+        v41 = call fn4(v0, v1, v2, v3)
+        v42 = load.i64 notrap aligned v0+32
+        brif v42, block16, block18
 
     block16 cold:
-        v47 = iconst.i64 1
-        return v47  ; v47 = 1
+        v43 = func_addr.i64 fn0
+        v44 = iconst.i64 1
+        v45 = call fn1(v0, v43, v44)  ; v44 = 1
+        jump block17
 
     block17 cold:
-        jump block7(v42)
+        jump block6
 
-    block7(v20: i64):
-        return v20
+    block18 cold:
+        jump block8(v41)
+
+    block8(v19: i64):
+        return v19
+
+    block6 cold:
+        v46 = iconst.i64 1
+        return v46  ; v46 = 1
     }
     ");
     insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_ArraySet", 1), @"
@@ -1743,13 +1779,13 @@ fn f(a.0: obj, i.1: int, x.2: tobj) -> obj {
         sig0 = (i64, i64, i64, i64) -> i64 tail
         sig1 = (i64, i64, i64) -> i64 tail
         sig2 = (i64, i64) c
-        sig3 = (i64, i64) c
-        sig4 = (i64, i64, i64, i64) -> i64 c
+        sig3 = (i64, i64, i64, i64) -> i64 c
+        sig4 = (i64, i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
-        fn2 = %eml_rt_audit_count sig2
-        fn3 = %eml_rt_decref sig3
-        fn4 = %eml_x_ArraySet sig4
+        fn2 = %eml_rt_decref sig2
+        fn3 = %eml_x_ArraySet sig3
+        fn4 = %eml_rt_audit_count sig4
 
     block0(v0: i64, v1: i64, v2: i64, v3: i64):
         v4 = load.i64 notrap aligned v0+72
@@ -1780,32 +1816,32 @@ fn f(a.0: obj, i.1: int, x.2: tobj) -> obj {
         brif v18, block2, block3
 
     block2 cold:
-        v19 = iconst.i64 2
-        call fn2(v0, v19)  ; v19 = 2
-        call fn3(v0, v1)
-        call fn3(v0, v3)
-        v20 = iconst.i64 1
-        return v20  ; v20 = 1
+        call fn2(v0, v1)
+        call fn2(v0, v3)
+        jump block6
 
     block3:
-        v21 = call fn4(v0, v1, v2, v3)
-        v22 = load.i64 notrap aligned v0+32
-        brif v22, block6, block8
-
-    block6 cold:
-        v23 = func_addr.i64 fn0
-        v24 = iconst.i64 1
-        v25 = call fn1(v0, v23, v24)  ; v24 = 1
-        jump block7
+        v19 = call fn3(v0, v1, v2, v3)
+        v20 = load.i64 notrap aligned v0+32
+        brif v20, block7, block9
 
     block7 cold:
-        v26 = iconst.i64 2
-        call fn2(v0, v26)  ; v26 = 2
-        v27 = iconst.i64 1
-        return v27  ; v27 = 1
+        v21 = func_addr.i64 fn0
+        v22 = iconst.i64 1
+        v23 = call fn1(v0, v21, v22)  ; v22 = 1
+        jump block8
 
-    block8:
-        return v21
+    block8 cold:
+        jump block6
+
+    block9:
+        return v19
+
+    block6 cold:
+        v24 = iconst.i64 2
+        call fn4(v0, v24)  ; v24 = 2
+        v25 = iconst.i64 1
+        return v25  ; v25 = 1
     }
     ");
 }

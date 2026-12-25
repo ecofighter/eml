@@ -13,7 +13,7 @@ catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup
   cat_two_chains_call_err cat_clash_chain cat_absorb_chain cat_escape_many cat_escape_siblings cat_instance_chain
   cat_bind_shared cat_bind_shared_wide cat_wide_open_reads cat_instance_name cat_ident_chain cat_curry cat_type_params cat_con_calls cat_record_calls
   cat_import_chain cat_imports_fan cat_package_chain cat_tuple_pat cat_con_pat cat_tuple_some cat_or_alts cat_cons_arms
-  cat_branch_args cat_tuple_calls cat_two_chains_if cat_kind_wide_desc cat_record_projections cat_ring cat_q_members
+  cat_branch_args cat_tuple_calls cat_lent_lets cat_two_chains_if cat_kind_wide_desc cat_record_projections cat_ring cat_q_members
   cat_effect_params cat_ctor_fields cat_record_lit cat_lambda_params cat_local_params)
 case "${1-}" in
 --list)
@@ -519,6 +519,18 @@ cat_two_chains_call_err)
     for (k = 0; k < n; k++) printf "  let h%d = pick f%d g%d\n", k, k, k
     printf "  let bad : Int = f%d\n", n
     print "  println \"ok\""
+  }' ;;
+cat_lent_lets)
+  # N個の文字列を作り、N個の`if`で順に1つずつ`same`の呼び出しに貸す。地点ごとに持つ値の集合が1つずつ入れ替わるので、
+  # 巻き戻しの鎖を測る。深さのコーパスの`lent_lets`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "name : Int -> <Panic> String\nname n = if n == 0 then \"a\" else name (n - 1)\n"
+    print "same : Int -> String -> String -> <Panic> Bool\nsame n a b = if n == 0 then a == b else same (n - 1) a b\n"
+    print "main : Unit -> <IO, Panic> Unit\nmain () ="
+    for (i = 0; i < n; i++) printf "  let s%d = name %d\n", i, i % 3
+    print "  let h = \"\""
+    for (k = 0; k < n; k++) printf "  let h = if same %d s%d h then s%d else h\n", k % 3, k, k
+    print "  println h"
   }' ;;
 cat_two_chains_if)
   # 同じ2本の列の対応する値を、N個の`if`の2つの枝で合わせる。深さのコーパスの`two_chains_if`と同じ

@@ -259,6 +259,7 @@ fn walk(
                 checker.unwind = Some(Recorder {
                     entry: Vec::new(),
                     points: Vec::new(),
+                    sets: Vec::new(),
                 });
             }
             checker.run()
@@ -983,10 +984,46 @@ struct Checker<'a> {
     unwind: Option<Recorder>,
 }
 
-/// 書き留めたエントリの行と地点。
+/// 書き留めたエントリの行と地点。地点の鎖は、走査の後に`sets`から作る。
 struct Recorder {
     entry: Vec<(VarId, u32)>,
     points: Vec<UnwindPoint>,
+    /// 地点ごとの、命令の直後に所有しているものの集合。tokenも数1で入る。
+    sets: Vec<SetId>,
+}
+
+impl Recorder {
+    /// 地点の鎖を作り、表を返す (docs/spec/lir.mdの「巻き戻しの地点」)。
+    fn finish(mut self, function: &LirFn, sets: &mut LiveSets) -> Unwinds {
+        let is_token = |var| function.repr(var) == Repr::Token;
+        let (nodes, heads) = unwind::chains(sets, &self.sets, is_token);
+        for (point, head) in self.points.iter_mut().zip(heads) {
+            point.node = head;
+        }
+        let unwinds = Unwinds {
+            entry: self.entry,
+            nodes,
+            points: self.points,
+        };
+        // debugのビルドでは、地点の少ない関数で、どの地点の鎖も書き留めた集合にちょうどなることを確かめる。比べるのは
+        // 地点の数と集合の大きさの積の手間なので、地点の多い関数では確かめない
+        if cfg!(debug_assertions) && unwinds.points.len() <= 64 {
+            for (point, &set) in unwinds.points.iter().zip(&self.sets) {
+                let (tokens, owned): (Vec<_>, Vec<_>) =
+                    sets.entries(set).partition(|&(var, _)| is_token(var));
+                let tokens: Vec<VarId> = tokens.into_iter().map(|(token, _)| token).collect();
+                assert_eq!(
+                    unwinds.released(point),
+                    (owned, tokens),
+                    "the unwind chain of `{}` at {:?} {} releases other values than the point owns",
+                    function.name,
+                    point.block,
+                    point.stmt
+                );
+            }
+        }
+        unwinds
+    }
 }
 
 impl<'a> Checker<'a> {
@@ -1043,10 +1080,9 @@ impl<'a> Checker<'a> {
             }
             self.check_block(index, block, &mut owned)?;
         }
-        Ok(self.unwind.map(|recorder| Unwinds {
-            entry: recorder.entry,
-            points: recorder.points,
-        }))
+        Ok(self
+            .unwind
+            .map(|recorder| recorder.finish(function, &mut owned.sets)))
     }
 
     fn check_block(&mut self, index: u32, block: &Block, owned: &mut Owned) -> Result<(), String> {
@@ -1088,20 +1124,19 @@ impl<'a> Checker<'a> {
             {
                 self.check_yield_window(block, at, call)?;
             }
-            if let Some(Recorder { entry: _, points }) = &mut self.unwind
+            if let Some(recorder) = &mut self.unwind
                 && let Some((vars, landing)) = unwind::point(stmt, &self.program.c_functions)
             {
                 // 束縛した変数は命令が戻ってから現れるので、巻き戻しで手放すものに入れない
-                let held = owned.snapshot();
-                let (tokens, owned): (Vec<_>, Vec<_>) = owned
-                    .entries(held)
-                    .filter(|(held, _)| !vars.contains(held))
-                    .partition(|&(held, _)| function.repr(held) == Repr::Token);
-                points.push(UnwindPoint {
+                let mut set = owned.snapshot().counts;
+                for &var in vars {
+                    set = owned.sets.remove(set, var);
+                }
+                recorder.sets.push(set);
+                recorder.points.push(UnwindPoint {
                     block: BlockId(index),
                     stmt: at,
-                    owned,
-                    tokens: tokens.into_iter().map(|(token, _)| token).collect(),
+                    node: None,
                     landing,
                 });
             }

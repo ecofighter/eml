@@ -20,6 +20,7 @@ use super::data::CaseFields;
 use super::names::Symbols;
 use super::origin::{self, Points};
 use super::rows::{self, Lowering};
+use super::unwind::Chains;
 use super::{Callees, Imports, kind};
 use crate::abi::clif;
 use crate::image::Site;
@@ -59,6 +60,7 @@ pub(super) fn lower<M: Module>(
         fx.landing_after(landed, Step::End);
         fx.term(&lir.term);
     }
+    fx.fill_chains();
     // 値をfrontendの変数でなくブロックの引数に置くので、すべてのブロックを下ろした後で1回sealすれば足りる
     fx.b.seal_all_blocks();
     fx.b.finalize(config);
@@ -133,6 +135,8 @@ pub(super) struct FnLower<'a, 'b, M: Module> {
     pub(super) slots: HashMap<DataId, GlobalValue>,
     /// ブロックごとの、そこを行き先とする`switch`のcaseの欄。
     pub(super) cases: Vec<Option<CaseFields<'a>>>,
+    /// 巻き戻しの鎖のブロック。
+    pub(super) chains: Chains,
 }
 
 impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
@@ -150,15 +154,11 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
         unwinds: &'a Unwinds,
         origins: bool,
     ) -> Self {
-        let mut vars = vec![None; function.vars.len()];
         // CLIFの入口のブロックは安全点だけを持ち、LIRの入口のブロックへ進む。LIRの入口のブロックはどの辺の行き先でも
         // ないので、引数は入口のブロックの値のまま、どのブロックからも使える
         let entry = b.create_block();
         b.append_block_params_for_function_params(entry);
         let params = b.block_params(entry).to_vec();
-        for (&var, &value) in function.params().iter().zip(&params[1..]) {
-            vars[var.0 as usize] = Some(value);
-        }
         b.switch_to_block(entry);
         let mut fx = FnLower {
             b,
@@ -174,13 +174,17 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
             ctx: params[0],
             sites: Vec::new(),
             origin: Points::new(origins),
-            vars,
+            vars: vec![None; function.vars.len()],
             blocks: Vec::with_capacity(function.blocks.len()),
             refs: HashMap::new(),
             c_refs: HashMap::new(),
             slots: HashMap::new(),
             cases: CaseFields::of(function),
+            chains: Chains::new(unwinds),
         };
+        for (&var, &value) in function.params().iter().zip(&params[1..]) {
+            fx.bind(var, value);
+        }
         // 入口の安全点は、どの文の出どころも持たない
         fx.at(At::unplaced(ScopeId::ROOT), || Role::Check);
         let body = fx.entry_safepoint();
@@ -244,8 +248,17 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
         self.b.inst_results(call).first().copied()
     }
 
+    /// `var`を`value`に束縛する。巻き戻しの節点のブロックは、それを通るどの地点からも同じ値を読むので、変数ごとに
+    /// 値は1つでなければならない。どのビルドでも確かめる (docs/spec/native.mdの「巻き戻しの地点」)。
     pub fn bind(&mut self, var: VarId, value: Value) {
-        self.vars[var.0 as usize] = Some(value);
+        let slot = &mut self.vars[var.0 as usize];
+        assert!(
+            slot.is_none(),
+            "`{}` binds `{}` twice",
+            self.function.name,
+            self.function.vars[var.0 as usize].name
+        );
+        *slot = Some(value);
     }
 
     pub fn var(&self, var: VarId) -> Value {

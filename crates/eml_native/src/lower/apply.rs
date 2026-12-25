@@ -529,11 +529,17 @@ impl<M: Module> FnLower<'_, '_, M> {
         };
 
         self.b.switch_to_block(join);
-        self.bind(var, result);
         let point = self.point(block, position);
+        // 着地する地点では、続きが結果を熱いブロックの引数に束縛する
         let after = match point.landing {
-            Some(_) => After::Land { result: var },
-            None => After::Call,
+            Some(_) => After::Land {
+                result: var,
+                value: result,
+            },
+            None => {
+                self.bind(var, result);
+                After::Call
+            }
         };
         self.after_unwind_point(&Point::from(point), after);
     }

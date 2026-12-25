@@ -6,7 +6,7 @@ use cranelift_frontend::FunctionBuilder;
 use cranelift_module::Module;
 use eml_extern::Purity;
 use eml_lir::unwind::{UnwindPoint, Unwinds};
-use eml_lir::{BlockId, Prim, Repr, VarId};
+use eml_lir::{At, BlockId, Prim, Repr, ScopeId, VarId};
 use eml_runtime::Kind;
 use eml_runtime::image::{
     CAUSE_EFFECTFUL, CAUSE_OVERFLOW, CAUSE_PANICS, CAUSE_PURE, CAUSE_ZERO, NO_FILE, RAISE_IO,
@@ -29,8 +29,9 @@ pub(super) enum After {
     /// 着地の印のない地点の、末尾でない呼び出し。呼ばれた側が中断を始めたかを`abort`のバイトで確かめる。
     Call,
     /// 着地の印を持つ地点の、末尾でない呼び出し。確かめは`Call`と同じである。`result`は呼び出しが束縛する変数で、
-    /// 続きはそれを、熱い道では呼び出しの結果に、中断がここに着地したときはダミーに束縛し直す。
-    Land { result: VarId },
+    /// `value`は呼び出しの結果である。続きは`result`を、熱いブロックの引数に1回だけ束縛する。その引数は、熱い道では
+    /// `value`、中断がここに着地したときはダミーである。
+    Land { result: VarId, value: Value },
     /// `faults`の行の呼び出し。faultの語を確かめる。
     Faults { site: u32, purity: Purity },
     /// 失敗するインラインの行。熱いコードはない。行を展開したコードが失敗の条件で`overflow`か`zero`へ分岐し、
@@ -45,19 +46,43 @@ pub(super) enum After {
     Never { raise: Option<(u32, Purity)> },
 }
 
-/// 地点の命令の直後に持っているもの。
+/// 地点の命令の直後に持っているもの。後始末は`owned`と`tokens`をその場で手放してから、`node`の鎖へ進む。表の地点では
+/// `owned`と`tokens`は空で、エントリの行は鎖を持たない。
 pub(super) struct Point<'a> {
     pub owned: &'a [(VarId, u32)],
     pub tokens: &'a [VarId],
+    pub node: Option<u32>,
     pub landing: Option<VarId>,
 }
 
 impl<'a> From<&'a UnwindPoint> for Point<'a> {
     fn from(point: &'a UnwindPoint) -> Point<'a> {
         Point {
-            owned: &point.owned,
-            tokens: &point.tokens,
+            owned: &[],
+            tokens: &[],
+            node: point.node,
             landing: point.landing,
+        }
+    }
+}
+
+/// 関数の鎖のブロック。節点のブロックと共有の終わりは、初めて飛ぶときに作り、すべてのLIRのブロックを下ろした後に
+/// `fill_chains`が埋める (docs/spec/native.mdの「巻き戻しの地点」)。
+pub(super) struct Chains {
+    /// `Unwinds.nodes`の節点ごとの、作ったブロック。
+    nodes: Vec<Option<Block>>,
+    /// `unwound_frames`を数えて仮の値を返す、関数に1つの終わり。
+    tail: Option<Block>,
+    /// 埋め終えたか。埋めた後にブロックを作れば、それは埋まらないまま残る。
+    filled: bool,
+}
+
+impl Chains {
+    pub(super) fn new(unwinds: &Unwinds) -> Chains {
+        Chains {
+            nodes: vec![None; unwinds.nodes.len()],
+            tail: None,
+            filled: false,
         }
     }
 }
@@ -217,11 +242,10 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
                 self.fill_cleanup(cleanup, point);
                 self.b.switch_to_block(hot);
             }
-            After::Land { result } => {
+            After::Land { result, value } => {
                 let marker = point
                     .landing
                     .expect("a landing point carries its prompt marker");
-                let value = self.var(result);
                 let (cold, hot) = if_aborting(&mut self.b, self.ctx, &[value]);
                 self.fill_landing(cold, hot, marker, point);
                 self.b.switch_to_block(hot);
@@ -350,47 +374,102 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         self.in_role(Role::Yield, |fx| fx.cleanup(point));
     }
 
-    /// 地点の後始末。持っている参照を数だけ手放し、tokenを捨て、関数の結果の仮の値を返す。
+    /// 地点の後始末。その場で持つものを手放し、地点の鎖の最初の節点のブロックへ、鎖がなければ関数の終わりへ飛ぶ。
+    /// 終わりが`unwound_frames`を数え、関数の結果の仮の値を返す。
     fn cleanup(&mut self, point: &Point) {
-        self.count(COUNT_UNWOUND_FRAMES);
-        self.release_point(point);
+        self.release_held(point.owned, point.tokens);
+        let next = self.chain_block(point.node);
+        self.b.ins().jump(next, &[]);
     }
 
     /// `never`の節の末尾の位置の呼び出しの後始末。末尾の呼び出しはこのフレームを節のフレームで置き換えてあるので、中断はこれを
     /// 外さず、`unwound_frames`にも数えない。
     pub(super) fn fill_tail_cleanup(&mut self, block: Block) {
         self.b.switch_to_block(block);
-        self.in_role(Role::Yield, |fx| {
-            fx.release_point(&Point {
-                owned: &[],
-                tokens: &[],
-                landing: None,
-            });
-        });
+        self.in_role(Role::Yield, |fx| fx.return_placeholders());
     }
 
     /// 区切った末尾の`apply`の、手放しの鎖の終わり。最後でない区切りの間はこのフレームがスタックにあり、中断はそれを
-    /// 外すので`unwound_frames`に数える。フレームは何も持たないので、関数の結果の仮の値を返すだけである
+    /// 外すので`unwound_frames`に数える。フレームは何も持たないので、関数の終わりへ飛ぶだけである
     /// (docs/spec/native.mdの「巻き戻しの地点」)。
     pub(super) fn tail_cleanup(&mut self) {
-        self.cleanup(&Point {
-            owned: &[],
-            tokens: &[],
-            landing: None,
-        });
+        let tail = self.chain_block(None);
+        self.b.ins().jump(tail, &[]);
     }
 
-    fn release_point(&mut self, point: &Point) {
-        for &(var, count) in point.owned {
+    /// 参照を数だけ手放し、tokenを捨てる。
+    fn release_held(&mut self, owned: &[(VarId, u32)], tokens: &[VarId]) {
+        for &(var, count) in owned {
             let word = self.var(var);
             for _ in 0..count {
                 self.call_entry("eml_rt_decref", &[word]);
             }
         }
-        for &token in point.tokens {
+        for &token in tokens {
             let word = self.var(token);
             self.call_entry("eml_rt_drop_token", &[word]);
         }
+    }
+
+    /// 節点`node`のブロック。`None`なら関数の終わりである。初めて求めたときに冷たいブロックを作る。
+    fn chain_block(&mut self, node: Option<u32>) -> Block {
+        assert!(
+            !self.chains.filled,
+            "`{}` jumps to its unwind chains after they are filled",
+            self.function.name
+        );
+        let slot = match node {
+            Some(index) => &mut self.chains.nodes[index as usize],
+            None => &mut self.chains.tail,
+        };
+        if let Some(block) = *slot {
+            return block;
+        }
+        let block = self.b.create_block();
+        self.b.set_cold_block(block);
+        match node {
+            Some(index) => self.chains.nodes[index as usize] = Some(block),
+            None => self.chains.tail = Some(block),
+        }
+        block
+    }
+
+    /// 作った節点のブロックと関数の終わりを埋める。すべてのLIRのブロックを下ろした後に1回だけ呼ぶ。そのため変数の表は
+    /// 最後のもので、届いた節点だけを埋めるので、下ろした地点が所有する変数だけを読む。節点のブロックは自分の並びを
+    /// 手放して親のブロックへ飛び、根は終わりへ飛ぶ。親の添字は子より小さいので、後ろから回れば、回る間に作った親の
+    /// ブロックも後で埋まる。どのブロックも根のスコープの位置のない出どころで、役割は`Yield`である
+    /// (docs/spec/native.mdの「巻き戻しの地点」、docs/spec/native.mdの「出どころの表」)。
+    pub(super) fn fill_chains(&mut self) {
+        let unwinds: &'a Unwinds = self.unwinds;
+        self.at(At::unplaced(ScopeId::ROOT), || Role::Yield);
+        for index in (0..unwinds.nodes.len()).rev() {
+            let Some(block) = self.chains.nodes[index] else {
+                continue;
+            };
+            let node = &unwinds.nodes[index];
+            if let Some(parent) = node.parent {
+                // 親が後にあれば、回り終えた所にブロックを作り、埋まらないまま残す。どのビルドでも確かめる
+                assert!(
+                    (parent as usize) < index,
+                    "the unwind node {index} of `{}` has the later parent {parent}",
+                    self.function.name
+                );
+            }
+            self.b.switch_to_block(block);
+            self.release_held(&node.owned, &node.tokens);
+            let next = self.chain_block(node.parent);
+            self.b.ins().jump(next, &[]);
+        }
+        if let Some(tail) = self.chains.tail {
+            self.b.switch_to_block(tail);
+            self.count(COUNT_UNWOUND_FRAMES);
+            self.return_placeholders();
+        }
+        self.chains.filled = true;
+    }
+
+    /// 関数の結果の仮の値を返す。
+    fn return_placeholders(&mut self) {
         let function = self.function;
         let values: Vec<Value> = function
             .rets

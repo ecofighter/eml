@@ -676,6 +676,25 @@ pub fn unpack_lets(n: usize) -> Source {
     program(text)
 }
 
+/// `n`個の文字列を`let`で作り、`n`個の`if`で順に1つずつ呼び出しに貸す。`same`は本当の呼び出しなので、どの`if`も
+/// 巻き戻しの地点を持つ。地点kは後の値と、そこまでに合わせた`h`を持つので、隣の地点の集合はどちらも他方を含まない。
+pub fn lent_lets(n: usize) -> Source {
+    let mut text = String::from(
+        "name : Int -> <Panic> String\nname n = if n == 0 then \"a\" else name (n - 1)\n\n\
+         same : Int -> String -> String -> <Panic> Bool\nsame n a b = if n == 0 then a == b else same (n - 1) a b\n\n\
+         main : Unit -> <IO, Panic> Unit\nmain () =\n",
+    );
+    for i in 0..n {
+        writeln!(text, "  let s{i} = name {}", i % 3).unwrap();
+    }
+    text.push_str("  let h = \"\"\n");
+    for k in 0..n {
+        writeln!(text, "  let h = if same {} s{k} h then s{k} else h", k % 3).unwrap();
+    }
+    text.push_str("  println h\n");
+    program(text)
+}
+
 /// `n`個の局所変数と、腕ごとに違う1つを`multi`の操作をまたぐガードで読む`match`。後の腕の値は、前の腕のすべての
 /// ガードをまたぐ。`run`は`main`から呼ばれないので、LIRに届かない。
 pub fn guarded_lets(n: usize) -> Source {

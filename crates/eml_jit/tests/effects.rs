@@ -1211,20 +1211,24 @@ fn f3(x.0: obj) -> int {{
             .iter()
             .position(|function| function.name == name)
             .unwrap_or_else(|| panic!("no function `{name}`"));
-        points[index].points.clone()
+        points[index]
+            .points
+            .iter()
+            .map(|point| (point.landing, points[index].released(point)))
+            .collect::<Vec<_>>()
     };
     for name in ["f1", "f2", "f3"] {
         assert!(
             points_of(name)
                 .iter()
-                .any(|point| !point.owned.is_empty() && !point.tokens.is_empty()),
+                .any(|(_, (owned, tokens))| !owned.is_empty() && !tokens.is_empty()),
             "`{name}` holds a reference and a token across a point"
         );
     }
     assert!(
         points_of("main")
             .iter()
-            .any(|point| point.landing.is_some() && !point.owned.is_empty()),
+            .any(|(landing, (owned, _))| landing.is_some() && !owned.is_empty()),
         "`main` lands holding a reference"
     );
     agree(&text);

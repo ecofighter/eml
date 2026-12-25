@@ -41,8 +41,11 @@ fn entry$main() -> unit {
     assert_eq!(native(text), ("5\n".to_string(), Ok(Some(4))));
 }
 
-/// `program`の関数`name`の、ただ1つの直接の呼び出しの巻き戻しの地点。
-fn call_point(program: &eml_lir::Trusted, name: &str) -> eml_lir::unwind::UnwindPoint {
+/// `program`の関数`name`の、ただ1つの直接の呼び出しの巻き戻しの地点で、その鎖が手放す参照とtoken。
+fn call_point(
+    program: &eml_lir::Trusted,
+    name: &str,
+) -> (Vec<(eml_lir::VarId, u32)>, Vec<eml_lir::VarId>) {
     let index = program
         .functions
         .iter()
@@ -66,7 +69,7 @@ fn call_point(program: &eml_lir::Trusted, name: &str) -> eml_lir::unwind::Unwind
     let [point] = calls[..] else {
         panic!("`{name}` has {} call points", calls.len())
     };
-    point.clone()
+    unwinds.released(point)
 }
 
 #[test]
@@ -102,10 +105,13 @@ fn entry$main() -> unit {
 }
 ";
     let program = program(text);
-    let f = call_point(&program, "f");
-    assert!(!f.owned.is_empty() && !f.tokens.is_empty(), "{f:?}");
-    let main = call_point(&program, "entry$main");
-    assert!(!main.owned.is_empty(), "{main:?}");
+    let (owned, tokens) = call_point(&program, "f");
+    assert!(
+        !owned.is_empty() && !tokens.is_empty(),
+        "{owned:?} {tokens:?}"
+    );
+    let (owned, _) = call_point(&program, "entry$main");
+    assert!(!owned.is_empty(), "{owned:?}");
     agree(text);
     assert_eq!(native(text), ("7\n".to_string(), Ok(Some(3))));
 }

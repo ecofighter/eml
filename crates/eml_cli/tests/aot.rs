@@ -1868,7 +1868,7 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("strings", 12, 12, 0),
     ("tls", 8, 0, 0),
     ("unboxed", 7, 7, 0),
-    ("unwind", 23, 23, 0),
+    ("unwind", 24, 24, 0),
     ("var", 17, 17, 0),
     ("run-fail", 87, 50, 0),
 ];

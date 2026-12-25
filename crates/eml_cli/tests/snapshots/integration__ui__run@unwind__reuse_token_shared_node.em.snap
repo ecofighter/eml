@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/unwind/reuse_token_shared_node.em
+---
+--- stdout ---
+t1
+count 1 t1
+t1
+count 2 t1
+t1
+count 3 t1
+Err cannot open `missing.txt`: not found
+--- stderr ---

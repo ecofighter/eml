@@ -63,6 +63,7 @@ impl<M: Module> FnLower<'_, '_, M> {
         let point = Point {
             owned: &unwinds.entry,
             tokens: &[],
+            node: None,
             landing: None,
         };
         self.fill_cleanup(leave, &point);

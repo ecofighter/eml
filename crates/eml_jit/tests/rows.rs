@@ -419,7 +419,11 @@ fn entry$main() -> unit {
             .iter()
             .find(|point| point.block == eml_lir::BlockId(0) && point.stmt == 1)
             .unwrap_or_else(|| panic!("no point at the multiply: {f:?}"));
-        assert_eq!(multiply.owned, [(eml_lir::VarId(1), 1)], "{multiply:?}");
+        assert_eq!(
+            f.released(multiply).0,
+            [(eml_lir::VarId(1), 1)],
+            "{multiply:?}"
+        );
         agree(text);
         let (out, result) = native(text);
         assert_eq!(out, "");

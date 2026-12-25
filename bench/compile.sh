@@ -115,6 +115,7 @@ rows=(
   "cat_cons_arms 512 1024 2048"
   "cat_branch_args 512 1024 2048 recorded=275,live-ranges"
   "cat_tuple_calls 16384 32768 65536"
+  "cat_lent_lets 512 1024 2048 recorded=275,live-ranges"
   "cat_two_chains_if 256 512 1024 recorded=275,live-ranges"
   "cat_kind_wide_desc 8192 16384 32768"
   "cat_record_projections 2048 4096 8192"

@@ -2,8 +2,45 @@
 //! (docs/spec/lir.mdの「巻き戻しの地点」)。
 
 use eml_lir::text::read;
-use eml_lir::unwind::{UnwindPoint, Unwinds};
+use eml_lir::unwind;
 use eml_lir::{BlockId, Trusted, VarId};
+
+/// 地点の鎖を開いた行。表を、鎖の節点の分け方によらずに比べるための形である。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UnwindPoint {
+    block: BlockId,
+    stmt: usize,
+    owned: Vec<(VarId, u32)>,
+    tokens: Vec<VarId>,
+    landing: Option<VarId>,
+}
+
+/// 地点ごとに鎖を開いた表。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Unwinds {
+    entry: Vec<(VarId, u32)>,
+    points: Vec<UnwindPoint>,
+}
+
+fn opened(unwinds: &unwind::Unwinds) -> Unwinds {
+    Unwinds {
+        entry: unwinds.entry.clone(),
+        points: unwinds
+            .points
+            .iter()
+            .map(|point| {
+                let (owned, tokens) = unwinds.released(point);
+                UnwindPoint {
+                    block: point.block,
+                    stmt: point.stmt,
+                    owned,
+                    tokens,
+                    landing: point.landing,
+                }
+            })
+            .collect(),
+    }
+}
 
 /// `name` の関数の巻き戻しの表。入力が所有の段の verifier を通ることも確かめる。
 fn unwinds_of(text: &str, name: &str) -> Unwinds {
@@ -16,7 +53,7 @@ fn unwinds_of(text: &str, name: &str) -> Unwinds {
         .iter()
         .position(|function| function.name == name)
         .unwrap_or_else(|| panic!("no `{name}`"));
-    trusted.unwinds()[index].clone()
+    opened(&trusted.unwinds()[index])
 }
 
 /// `name` の関数の巻き戻しの地点。
@@ -229,7 +266,7 @@ fn a_refused_function_has_a_table_that_releases_nothing() {
     // SAFETY: プログラムは実行しない。テストは誤りと表だけを読む
     let trusted = unsafe { Trusted::unverified(read()) };
     assert_eq!(
-        trusted.unwinds(),
+        trusted.unwinds().iter().map(opened).collect::<Vec<_>>(),
         [Unwinds {
             entry: Vec::new(),
             points: Vec::new(),
