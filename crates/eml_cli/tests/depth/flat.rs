@@ -761,6 +761,75 @@ pub fn guarded_lets(n: usize) -> Source {
     program(text)
 }
 
+/// `n`個の局所変数と、腕kがk番目の変数を読む`n`腕の`match`。どの腕も、ほかの腕が読む変数を読まない。`run`は`main`
+/// から呼ばれないので、LIRに届かない。
+pub fn arm_locals(n: usize) -> Source {
+    let mut text = String::from("run : Int -> <Panic> Int\nrun n =\n");
+    for k in 0..n {
+        writeln!(text, "  let a{k} = n + {k}").unwrap();
+    }
+    text.push_str("  match n with\n");
+    for k in 0..n {
+        writeln!(text, "    | {k} -> a{k}").unwrap();
+    }
+    text.push_str("    | _ -> 0\n\n");
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// `n`個の局所変数と、偶数の腕kがk番目の変数を読み、奇数の腕が`panic`する`n`腕の`match`。変数の型は順に
+/// `(String, Int)`、`Option String`、`String`で、どれもKindが定数の`Unr`である。`run`は`main`から呼ばれないので、
+/// LIRに届かない。
+pub fn diverging_arms(n: usize) -> Source {
+    let mut text = String::from("run : Int -> <Panic> Int\nrun n =\n");
+    for k in 0..n {
+        match k % 3 {
+            0 => writeln!(text, "  let a{k} = (\"a\", n + {k})").unwrap(),
+            1 => writeln!(text, "  let a{k} = Some \"a\"").unwrap(),
+            _ => writeln!(text, "  let a{k} = \"a\"").unwrap(),
+        }
+    }
+    text.push_str("  match n with\n");
+    for k in 0..n {
+        let body = match (k % 2, k % 3) {
+            (1, _) => "panic \"no\"".to_string(),
+            (_, 0) => format!("(match a{k} with | (_, x) -> x)"),
+            (_, 1) => format!("(match a{k} with | Some _ -> 1 | None -> 0)"),
+            _ => format!("(if a{k} == \"\" then 0 else 1)"),
+        };
+        writeln!(text, "    | {k} -> {body}").unwrap();
+    }
+    text.push_str("    | _ -> 0\n\n");
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// 前の値を要素に持つタプルを`let`で`n`個作る列と、偶数の腕kがk番目の値をタプルのパターンで読み、奇数の腕が
+/// `panic`する`n`腕の`match`。k番目の値の型は深さkの入れ子のタプルで、前の値の型を部分に共有する。
+pub fn nested_lets(n: usize) -> Source {
+    let mut text = String::from(
+        "num : Int -> <Panic> Int\nnum n = if n == 0 then 0 else num (n - 1)\n\n\
+         main : Unit -> <IO, Panic> Unit\nmain () =\n  let s0 = (\"a\", 0)\n",
+    );
+    for i in 1..n {
+        writeln!(text, "  let s{i} = (s{}, {i})", i - 1).unwrap();
+    }
+    text.push_str("  let r =\n    match num 3 with\n");
+    for k in 0..n {
+        if k % 2 == 1 {
+            writeln!(text, "      | {k} -> panic \"no\"").unwrap();
+        } else {
+            writeln!(
+                text,
+                "      | {k} -> match s{k} with\n        | (_, j) -> j"
+            )
+            .unwrap();
+        }
+    }
+    text.push_str("      | _ -> 0\n  println (show r)\n");
+    program(text)
+}
+
 /// 要素がどれも`multi`の操作をまたぐ呼び出しであるタプル。前の要素の値は、後のすべての要素の呼び出しをまたぐ。
 /// `run`は`main`から呼ばれないので、幅はLIRに届かない。
 pub fn tuple_calls(n: usize) -> Source {

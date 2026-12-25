@@ -168,6 +168,7 @@ pub(crate) fn constrain(
         exports: ExportMemo::default(),
         omitted_states: FxHashSet::default(),
         implicit_drops: FxHashMap::default(),
+        unr_types: FxHashMap::default(),
         lasts,
         inside: FxHashMap::default(),
         depth: 0,
@@ -241,6 +242,9 @@ struct Usage<'a, 'c> {
     omitted_states: FxHashSet<PatId>,
     /// 戻らない呼び出しの前で暗黙に手放す変数 (`BodyTypes::implicit_drops`)。数えられる本体でだけ記録する。
     implicit_drops: FxHashMap<ExprId, Vec<LocalId>>,
+    /// 型の節点ごとの`Table::known_unr`の答え。部分を共有する型を、変数ごと、合流ごとにたどり直さないために本体の
+    /// 間だけ覚える。このパスはKindの制約を足すだけで型を束ねないので、答えは途中で変わらない。
+    unr_types: FxHashMap<Ty, bool>,
     /// 配列の変数のブロックの最後の式から、その変数への対応。同じブロックの変数は同じ式を指す。
     lasts: FxHashMap<ExprId, Vec<VarId>>,
     /// 今たどっている最後の式の変数と、その最後の式に入ったときの `depth`。
@@ -1165,21 +1169,31 @@ impl<'a> Usage<'a, '_> {
         if uses.diverges.is_empty() || uses.locals.contains_key(&local) {
             return false;
         }
-        for &call in &uses.diverges {
-            self.record_drop(call, local);
+        if self.droppable(local) {
+            for &call in &uses.diverges {
+                self.record_drop(call, local);
+            }
         }
         true
     }
 
-    /// ガードの外の局所変数は、ガードの中では手放さない。`$guardN`の引数で、外のフレームが持つためである
-    /// (docs/spec/linearity.mdの「ガード」)。
+    /// 手放す記録に入れる変数か。記録は数えられる本体でだけ作る。ガードの外の局所変数は、ガードの中では手放さない。
+    /// `$guardN`の引数で、外のフレームが持つためである(docs/spec/linearity.mdの「ガード」)。Kindが定数の`Unr`だと
+    /// 分かる型(`Table::known_unr`)の変数も入れない。translateはその変数を手放さないので、入れると、戻らない枝の数と
+    /// 変数の数の積だけ、何も出さない記録ができる(docs/spec/linearity.mdの「線形性の検査パス」)。呼び手は、合流ごとに
+    /// 変数ごとに1回だけこれを調べ、真のときだけ戻らない枝を回る。
+    fn droppable(&mut self, local: LocalId) -> bool {
+        if !self.reliable || self.guards.iter().any(|(_, outer)| outer.contains(&local)) {
+            return false;
+        }
+        let Some(&ty) = self.typing.locals.get(local) else {
+            return true;
+        };
+        !self.table.known_unr(ty, &mut self.unr_types)
+    }
+
     fn record_drop(&mut self, call: ExprId, local: LocalId) {
-        if self.guards.iter().any(|(_, outer)| outer.contains(&local)) {
-            return;
-        }
-        if self.reliable {
-            self.implicit_drops.entry(call).or_default().push(local);
-        }
+        self.implicit_drops.entry(call).or_default().push(local);
     }
 
     /// 分岐の枝の使い方を合わせる。枝に現れない変数は、その枝では使われない。ただし戻らない呼び出しで終わる枝は、
@@ -1187,57 +1201,29 @@ impl<'a> Usage<'a, '_> {
     /// 記録し、使用回数の最小に数えない。二重使用は戻らない枝でも誤りなので、最大と使った位置はすべての枝から取る
     /// (docs/spec/linearity.md の「戻らない経路の検査」)。使った位置は回数の多い枝から取り、使わなかった経路は前の
     /// 枝から取る。すべての枝が戻らなければ、分岐全体が戻らない。
+    ///
+    /// 時間は、枝が使った変数の数の和と、手放す記録の数に比例する。変数ごとに、使った枝と、使わずに戻る最初の枝だけを
+    /// 合わせる。使わずに戻る枝を1つ合わせた後は、最小が0になり、使わなかった経路も決まる。後の使わない枝は何も変えない
+    /// (`either`)。
     fn join(&mut self, branches: Vec<(Uses, Missing)>) -> Uses {
-        #[expect(clippy::disallowed_methods, reason = "直後に整列して重複を除く")]
-        let mut locals: Vec<LocalId> = branches
-            .iter()
-            .flat_map(|(uses, _)| uses.locals.keys().copied())
-            .collect();
-        locals.sort();
-        locals.dedup();
+        let (diverging, returning): (Vec<usize>, Vec<usize>) =
+            (0..branches.len()).partition(|&i| !branches[i].0.diverges.is_empty());
         let mut out = Uses::new();
-        for local in locals {
-            let mut joined: Option<Use> = None;
-            for (uses, path) in &branches {
-                let used = match uses.locals.get(&local) {
-                    Some(&used) => used,
-                    None if !uses.diverges.is_empty() => {
-                        for &call in &uses.diverges {
-                            self.record_drop(call, local);
-                        }
-                        continue;
+        for (local, users) in users_of(&branches, |uses| &uses.locals) {
+            if !diverging.is_empty() && self.droppable(local) {
+                for branch in not_in(&diverging, &users) {
+                    for &call in &branches[branch].0.diverges {
+                        self.record_drop(call, local);
                     }
-                    None => Use::unused(*path),
-                };
-                joined = Some(either(joined, used));
+                }
             }
-            out.locals.insert(
-                local,
-                joined.expect("a local of some branch is used on that branch"),
-            );
+            let joined = joined_use(&branches, &returning, &users, |uses| uses.locals[&local]);
+            out.locals.insert(local, joined);
         }
-        #[expect(clippy::disallowed_methods, reason = "直後に整列して重複を除く")]
-        let mut vars: Vec<VarId> = branches
-            .iter()
-            .flat_map(|(uses, _)| uses.takes.keys().copied())
-            .collect();
-        vars.sort();
-        vars.dedup();
-        for var in vars {
-            let mut joined: Option<Use> = None;
-            for (uses, path) in &branches {
-                let used = match uses.takes.get(&var) {
-                    Some(&used) => used,
-                    // 戻らない枝は取り出さなくてよい。状態の配列は変数の handle が捨てるので、手放す記録もしない
-                    None if !uses.diverges.is_empty() => continue,
-                    None => Use::unused(*path),
-                };
-                joined = Some(either(joined, used));
-            }
-            out.takes.insert(
-                var,
-                joined.expect("a variable of some branch is taken on that branch"),
-            );
+        // 戻らない枝は取り出さなくてよい。状態の配列は変数のhandleが捨てるので、手放す記録もしない
+        for (var, users) in users_of(&branches, |uses| &uses.takes) {
+            let joined = joined_use(&branches, &returning, &users, |uses| uses.takes[&var]);
+            out.takes.insert(var, joined);
         }
         if branches.iter().all(|(uses, _)| !uses.diverges.is_empty()) {
             out.diverges = branches
@@ -1489,6 +1475,58 @@ fn sequence(uses: &mut Uses, next: Uses) {
     }
 }
 
+/// 枝の使い方の表`of`に現れる鍵と、それを使った枝の番号。鍵の順に並び、番号は昇順である。
+fn users_of<K: Copy + Ord>(
+    branches: &[(Uses, Missing)],
+    of: impl Fn(&Uses) -> &FxHashMap<K, Use>,
+) -> Vec<(K, Vec<usize>)> {
+    #[expect(clippy::disallowed_methods, reason = "直後に整列する")]
+    let mut pairs: Vec<(K, usize)> = branches
+        .iter()
+        .enumerate()
+        .flat_map(|(branch, (uses, _))| of(uses).keys().map(move |&key| (key, branch)))
+        .collect();
+    pairs.sort_unstable();
+    let mut users: Vec<(K, Vec<usize>)> = Vec::new();
+    for (key, branch) in pairs {
+        match users.last_mut() {
+            Some((last, branches)) if *last == key => branches.push(branch),
+            _ => users.push((key, vec![branch])),
+        }
+    }
+    users
+}
+
+/// 昇順の`all`のうち、昇順の`users`にない番号。時間は、返す数と`users`の長さに比例する。
+fn not_in<'s>(all: &'s [usize], users: &'s [usize]) -> impl Iterator<Item = usize> + 's {
+    let mut rest = users.iter().copied().peekable();
+    all.iter().copied().filter(move |&branch| {
+        while rest.next_if(|&user| user < branch).is_some() {}
+        rest.next_if_eq(&branch).is_none()
+    })
+}
+
+/// 使った枝`users`の使い方と、使わずに戻る最初の枝の`Use::unused`を、枝の順に`either`で合わせる。
+fn joined_use(
+    branches: &[(Uses, Missing)],
+    returning: &[usize],
+    users: &[usize],
+    used: impl Fn(&Uses) -> Use,
+) -> Use {
+    let mut unused = not_in(returning, users).next();
+    let mut joined: Option<Use> = None;
+    for &branch in users {
+        if let Some(first) = unused.take_if(|&mut first| first < branch) {
+            joined = Some(either(joined, Use::unused(branches[first].1)));
+        }
+        joined = Some(either(joined, used(&branches[branch].0)));
+    }
+    if let Some(first) = unused {
+        joined = Some(either(joined, Use::unused(branches[first].1)));
+    }
+    joined.expect("a key of some branch is used on that branch")
+}
+
 /// 分岐の2つの枝の使い方を合わせる。使った位置は回数の多い枝から取り、使わなかった経路は前の枝から取る。
 fn either(joined: Option<Use>, used: Use) -> Use {
     let Some(j) = joined else {
@@ -1533,4 +1571,152 @@ fn then(a: &mut Use, b: Use) {
             None
         },
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 枝の1つ。`DivergingUsed`は、変数を使ってから戻らない呼び出しで終わる枝である。
+    #[derive(Clone, Copy)]
+    enum Branch {
+        Diverging,
+        DivergingUsed(Use),
+        Unused,
+        Used(Use),
+    }
+
+    fn range(at: u32) -> Option<TextRange> {
+        Some(TextRange::empty(TextSize::from(at)))
+    }
+
+    fn expr(at: u32) -> ExprId {
+        ExprId::from_raw(RawIdx::from_u32(at))
+    }
+
+    fn uses() -> Vec<Use> {
+        let mut all = Vec::new();
+        for (min, max) in [(0, 1), (1, 1), (0, 2), (1, 2), (2, 2)] {
+            for missing in [
+                None,
+                Some(Missing::Branch(expr(90))),
+                Some(Missing::NoElse(expr(91))),
+            ] {
+                let second = if max == 2 {
+                    range(20 + min as u32)
+                } else {
+                    None
+                };
+                all.push(Use {
+                    min,
+                    max,
+                    first: range(10 + min as u32 + max as u32),
+                    second,
+                    missing,
+                });
+            }
+        }
+        all
+    }
+
+    /// `joined_use`が、すべての枝を順に`either`で合わせたものと同じ`Use`を返すこと。4本までの枝のどの並びでも
+    /// 確かめる。
+    #[test]
+    fn joined_use_agrees_with_the_fold_over_every_branch() {
+        let samples = uses();
+        let mut kinds = vec![Branch::Diverging, Branch::Unused];
+        kinds.extend(samples.iter().map(|&used| Branch::Used(used)));
+        kinds.extend(
+            samples
+                .iter()
+                .step_by(5)
+                .map(|&used| Branch::DivergingUsed(used)),
+        );
+        let mut checked = 0;
+        for len in 1..=4u32 {
+            let total = (kinds.len() as u32).pow(len);
+            for code in 0..total {
+                let mut digits = code;
+                let row: Vec<Branch> = (0..len)
+                    .map(|_| {
+                        let kind = kinds[(digits % kinds.len() as u32) as usize];
+                        digits /= kinds.len() as u32;
+                        kind
+                    })
+                    .collect();
+                let used_on =
+                    |branch: &Branch| matches!(branch, Branch::Used(_) | Branch::DivergingUsed(_));
+                if !row.iter().any(used_on) {
+                    continue;
+                }
+                let branches: Vec<(Uses, Missing)> = row
+                    .iter()
+                    .enumerate()
+                    .map(|(index, branch)| {
+                        let mut uses = Uses::new();
+                        match *branch {
+                            Branch::Diverging => uses.diverges.push(expr(index as u32)),
+                            Branch::Unused => {}
+                            Branch::Used(used) => {
+                                uses.locals
+                                    .insert(LocalId::from_raw(RawIdx::from_u32(0)), used);
+                            }
+                            Branch::DivergingUsed(used) => {
+                                uses.diverges.push(expr(index as u32));
+                                uses.locals
+                                    .insert(LocalId::from_raw(RawIdx::from_u32(0)), used);
+                            }
+                        }
+                        (uses, Missing::Branch(expr(100 + index as u32)))
+                    })
+                    .collect();
+                let mut expected: Option<Use> = None;
+                for (index, branch) in row.iter().enumerate() {
+                    let used = match *branch {
+                        Branch::Diverging => continue,
+                        Branch::Unused => Use::unused(branches[index].1),
+                        Branch::Used(used) | Branch::DivergingUsed(used) => used,
+                    };
+                    expected = Some(either(expected, used));
+                }
+                let (diverging, returning): (Vec<usize>, Vec<usize>) =
+                    (0..branches.len()).partition(|&i| !branches[i].0.diverges.is_empty());
+                let users: Vec<usize> = (0..row.len()).filter(|&i| used_on(&row[i])).collect();
+                let local = LocalId::from_raw(RawIdx::from_u32(0));
+                let got = joined_use(&branches, &returning, &users, |uses| uses.locals[&local]);
+                assert_eq!(format!("{got:?}"), format!("{:?}", expected.unwrap()));
+                let dropped: Vec<usize> = not_in(&diverging, &users).collect();
+                let expected_dropped: Vec<usize> = (0..row.len())
+                    .filter(|&i| matches!(row[i], Branch::Diverging))
+                    .collect();
+                assert_eq!(dropped, expected_dropped);
+                checked += 1;
+            }
+        }
+        assert!(checked > 10_000);
+    }
+
+    #[test]
+    fn users_are_sorted_by_key_and_branch() {
+        let local = |at: u32| LocalId::from_raw(RawIdx::from_u32(at));
+        let branches: Vec<(Uses, Missing)> = [vec![2, 0], vec![1], vec![0, 2]]
+            .into_iter()
+            .map(|locals| {
+                let uses: Uses = locals
+                    .into_iter()
+                    .map(|at| (local(at), Use::once(TextRange::default())))
+                    .collect();
+                (uses, Missing::Branch(expr(0)))
+            })
+            .collect();
+        let users = users_of(&branches, |uses| &uses.locals);
+        assert_eq!(
+            users,
+            vec![
+                (local(0), vec![0, 2]),
+                (local(1), vec![1]),
+                (local(2), vec![0, 2])
+            ]
+        );
+    }
 }

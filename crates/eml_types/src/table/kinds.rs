@@ -1,4 +1,4 @@
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::row::arrow_bound;
 use super::*;
@@ -95,6 +95,39 @@ impl Table<'_> {
                 effective.is_none_or(|params| params.get(*index) == Some(&true))
             })
             .map(|(_, &child)| self.resolve(child))
+    }
+
+    /// 表を変えずに、`ty`のKindが定数の`Unr`だと分かるか。Kindに効く子を後順の作業の列でたどり、子を見ずに決まる
+    /// 上限がどれも定数の`Unr`なら真である。型変数、rigidな変数、Kindが変数の矢印に着けば偽になる。答えは代表の節点
+    /// ごとに呼び手の`memo`に覚えるので、部分を共有する型を何度聞いても、節点ごとに1回しかたどらない。`kind_bound`と
+    /// 違って表には新しい変数も覚え書きも作らないので、呼んでも推論の表の変数の番号は変わらない。閉路の上では、開いた
+    /// ままの節点を偽と読む。偽は記録を多く作るだけなので、答えを誤っても`Unr`の値を手放し忘れることはない。
+    pub fn known_unr(&self, ty: Ty, memo: &mut FxHashMap<Ty, bool>) -> bool {
+        let root = self.resolve(ty);
+        let mut walk = PostOrder::new(root);
+        while let Some(step) = walk.next() {
+            match step {
+                Step::Enter(node) => {
+                    if memo.contains_key(&node) {
+                        continue;
+                    }
+                    match self.leaf_bound(node) {
+                        Some(bound) => {
+                            memo.insert(node, bound == Bound::Const(Linearity::Unr));
+                        }
+                        None => {
+                            memo.insert(node, false);
+                            walk.expand(node, self.kind_children(node));
+                        }
+                    }
+                }
+                Step::Leave(node) => {
+                    let unr = self.kind_children(node).all(|child| memo[&child]);
+                    memo.insert(node, unr);
+                }
+            }
+        }
+        memo[&root]
     }
 
     /// `ty` の Kind が `upper` 以下であること。

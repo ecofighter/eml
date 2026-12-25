@@ -115,6 +115,10 @@ rows=(
   "cat_cons_arms 512 1024 2048"
   "cat_branch_args 512 1024 2048 recorded=275,live-ranges"
   "cat_tuple_calls 16384 32768 65536"
+  "cat_guarded_lets 4096 8192 16384"
+  "cat_arm_locals 8192 16384 32768"
+  "cat_diverging_arms 8192 16384 32768"
+  "cat_nested_lets 2048 4096 8192 recorded=live-ranges"
   "cat_lent_lets 512 1024 2048 recorded=275,live-ranges"
   "cat_unpack_lets 128 256 512 recorded=275,live-ranges"
   "cat_early_con 128 256 512 recorded=275,live-ranges"
@@ -143,7 +147,7 @@ declare -A rss_cap=([cat_data_chain]=591872 [cat_fuse_chain]=116736 [cat_fuse_ba
   [cat_type_params]=533504 [cat_con_calls]=468992 [cat_record_calls]=457728
   [cat_import_chain]=465920 [cat_imports_fan]=389120 [cat_package_chain]=149504
   [cat_tuple_pat]=217088 [cat_con_pat]=224256 [cat_tuple_some]=735232 [cat_or_alts]=94208 [cat_cons_arms]=514048
-  [cat_tuple_calls]=535552
+  [cat_tuple_calls]=535552 [cat_guarded_lets]=573440 [cat_arm_locals]=473088 [cat_diverging_arms]=601088
   [cat_kind_wide_desc]=357376 [cat_record_projections]=293888 [cat_ring]=404480 [cat_q_members]=386048
   [cat_effect_params]=182272 [cat_ctor_fields]=137216 [cat_record_lit]=279552 [cat_lambda_params]=462848
   [cat_local_params]=351232)

@@ -310,13 +310,13 @@ flat_forms! {
     // 守りの大きさの`apply`の引数は`MAX_LIST`を超える
     branch_args => Case { small: 1_024, row: Some("cat_branch_args"), guard: Some((Outcome::Limit(Limit::Lir), Via::Session)), ..Case::flat(flat::branch_args) },
     tuple_calls => Case { row: Some("cat_tuple_calls"), ..Case::flat(flat::tuple_calls) },
-    // 使用回数のパスは、腕ごとに違う外の局所変数を読む`match`で腕の数の2乗の時間がかかり、32,768でもreleaseで1分を超える
-    guarded_lets => Case { small: 1_024, guard_size: 16_384, ..Case::flat(flat::guarded_lets) },
+    guarded_lets => Case { small: 1_024, row: Some("cat_guarded_lets"), ..Case::flat(flat::guarded_lets) },
+    arm_locals => Case { small: 2_048, row: Some("cat_arm_locals"), ..Case::flat(flat::arm_locals) },
+    diverging_arms => Case { small: 2_048, row: Some("cat_diverging_arms"), ..Case::flat(flat::diverging_arms) },
+    nested_lets => Case { small: 2_048, row: Some("cat_nested_lets"), ..Case::flat(flat::nested_lets) },
     unpack_lets => Case { small: 512, row: Some("cat_unpack_lets"), ..Case::flat(flat::unpack_lets) },
     early_con => Case { small: 512, row: Some("cat_early_con"), ..Case::flat(flat::early_con) },
-    // 守りの大きさを下げるのは、使用回数のパスが、腕ごとに違う外の局所変数を読む`match`で腕の数の2乗の時間がかかる
-    // ためである(`guarded_lets`と同じ)
-    released_arms => Case { small: 512, guard_size: 16_384, row: Some("cat_released_arms"), ..Case::flat(flat::released_arms) },
+    released_arms => Case { small: 512, row: Some("cat_released_arms"), ..Case::flat(flat::released_arms) },
     lent_lets => Case { small: 512, row: Some("cat_lent_lets"), ..Case::flat(flat::lent_lets) },
     two_chains_if => Case { small: 1_024, row: Some("cat_two_chains_if"), ..Case::flat(flat::two_chains_if) },
     two_chains_if_err => Case { small: 1_024, expected: Outcome::Diagnostics(&["E2001"]), ..Case::flat(flat::two_chains_if_err) },

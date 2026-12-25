@@ -1993,6 +1993,9 @@ impl<'a> FnLowering<'a> {
                         .rev()
                         .map(|&field| Item::Occ(field)),
                 ),
+                // `unr`の変数は`unr`でない値を中に持たないので、下に手放すものはない。既知の構築子の欄をたどると、
+                // `let`で入れ子に作った値の深さだけ葉ごとに歩き、腕の数と深さの積の時間になる
+                OccNode::Atom(Atom::Var(var)) if self.builder.mark(var) == Mark::Unr => {}
                 OccNode::Atom(Atom::Var(var)) => match self.cons.get(&var) {
                     Some(known) if self.opens(var, attempt) => {
                         work.extend(known.args.iter().rev().map(|&arg| Item::Atom(arg)));

@@ -1140,6 +1140,17 @@ fn a_variable_consumed_after_the_call_is_not_dropped() {
     insta::assert_snapshot!(implicit_drops(&text), @"");
 }
 
+/// Kindが定数の`Unr`だと分かる型(`String`、`(String, Int)`、`Option String`)の変数は記録しない。translateが
+/// 手放さないためである。`Lin`の`f`、`Lin`の値を持つ`Option FileIn.FileIn`の`w`、Kindが変数の`x`は記録する
+/// (docs/spec/linearity.mdの「線形性の検査パス」)。
+#[test]
+fn a_known_unr_variable_is_not_recorded() {
+    let text = format!(
+        "import std.FileIn\n{FAIL}pick : Bool -> a -> FileIn.FileIn -> FileIn.FileIn -> <Fail, IO, Panic> (a, Int)\npick c x f g =\n  let s = \"a\"\n  let t = (s, 1)\n  let o = Some s\n  let w = Some g\n  if c then\n    FileIn.close f\n    match w with\n      | Some h -> FileIn.close h\n      | None -> ()\n    let n = match t with\n      | (_, k) -> k\n    let m = match o with\n      | Some _ -> 1\n      | None -> 0\n    let l = if s == \"\" then 0 else 1\n    (x, n + m + l)\n  else fail \"x\""
+    );
+    insta::assert_snapshot!(implicit_drops(&text), @"23:8 [x, f, w]");
+}
+
 #[test]
 fn only_the_first_diverging_call_is_recorded() {
     let text = format!(

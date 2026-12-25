@@ -13,7 +13,7 @@ catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup
   cat_two_chains_call_err cat_clash_chain cat_absorb_chain cat_escape_many cat_escape_siblings cat_instance_chain
   cat_bind_shared cat_bind_shared_wide cat_wide_open_reads cat_instance_name cat_ident_chain cat_curry cat_type_params cat_con_calls cat_record_calls
   cat_import_chain cat_imports_fan cat_package_chain cat_tuple_pat cat_con_pat cat_tuple_some cat_or_alts cat_cons_arms
-  cat_branch_args cat_tuple_calls cat_lent_lets cat_unpack_lets cat_early_con cat_released_arms cat_two_chains_if cat_kind_wide_desc cat_record_projections cat_ring cat_q_members
+  cat_branch_args cat_tuple_calls cat_guarded_lets cat_arm_locals cat_diverging_arms cat_nested_lets cat_lent_lets cat_unpack_lets cat_early_con cat_released_arms cat_two_chains_if cat_kind_wide_desc cat_record_projections cat_ring cat_q_members
   cat_effect_params cat_ctor_fields cat_record_lit cat_lambda_params cat_local_params)
 case "${1-}" in
 --list)
@@ -592,6 +592,58 @@ cat_tuple_calls)
     printf "run : Unit -> <Choose> ("; for (i = 0; i < n; i++) printf "%sInt", i ? ", " : ""; print ")"
     printf "run () = ("; for (i = 0; i < n; i++) printf "%sstep %d", i ? ", " : "", i; print ")\n"
     print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_guarded_lets)
+  # N個の局所変数と、腕ごとに違う1つを`multi`の操作をまたぐガードで読むN腕の`match`。深さのコーパスの`guarded_lets`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "effect Choose where\n  multi choose : Unit -> Bool\n\nstep : a -> <Choose> a\nstep x = if choose () then x else x\n"
+    print "run : Int -> <Choose, Panic> Int\nrun n ="
+    for (k = 0; k < n; k++) printf "  let a%d = n + %d\n", k, k
+    print "  match n with"
+    for (k = 0; k < n; k++) printf "    | %d when step (a%d > 0) -> a%d\n", k, k, k
+    print "    | _ -> 0\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_arm_locals)
+  # N個の局所変数と、腕kがk番目の変数を読むN腕の`match`。深さのコーパスの`arm_locals`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "run : Int -> <Panic> Int\nrun n ="
+    for (k = 0; k < n; k++) printf "  let a%d = n + %d\n", k, k
+    print "  match n with"
+    for (k = 0; k < n; k++) printf "    | %d -> a%d\n", k, k
+    print "    | _ -> 0\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_diverging_arms)
+  # N個の局所変数と、偶数の腕kがk番目の変数を読み、奇数の腕が`panic`するN腕の`match`。変数の型は順に
+  # `(String, Int)`、`Option String`、`String`である。深さのコーパスの`diverging_arms`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "run : Int -> <Panic> Int\nrun n ="
+    for (k = 0; k < n; k++) {
+      if (k % 3 == 0) printf "  let a%d = (\"a\", n + %d)\n", k, k
+      else if (k % 3 == 1) printf "  let a%d = Some \"a\"\n", k
+      else printf "  let a%d = \"a\"\n", k
+    }
+    print "  match n with"
+    for (k = 0; k < n; k++) {
+      if (k % 2 == 1) printf "    | %d -> panic \"no\"\n", k
+      else if (k % 3 == 0) printf "    | %d -> (match a%d with | (_, x) -> x)\n", k, k
+      else if (k % 3 == 1) printf "    | %d -> (match a%d with | Some _ -> 1 | None -> 0)\n", k, k
+      else printf "    | %d -> (if a%d == \"\" then 0 else 1)\n", k, k
+    }
+    print "    | _ -> 0\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_nested_lets)
+  # 前の値を要素に持つタプルをN個作る`let`の列と、偶数の腕kがk番目の値をタプルのパターンで読み、奇数の腕が`panic`する
+  # N腕の`match`。深さのコーパスの`nested_lets`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "num : Int -> <Panic> Int\nnum n = if n == 0 then 0 else num (n - 1)\n"
+    print "main : Unit -> <IO, Panic> Unit\nmain () =\n  let s0 = (\"a\", 0)"
+    for (i = 1; i < n; i++) printf "  let s%d = (s%d, %d)\n", i, i - 1, i
+    print "  let r =\n    match num 3 with"
+    for (k = 0; k < n; k++) {
+      if (k % 2 == 1) printf "      | %d -> panic \"no\"\n", k
+      else printf "      | %d -> match s%d with\n        | (_, j) -> j\n", k, k
+    }
+    print "      | _ -> 0\n  println (show r)"
   }' ;;
 cat_clash_chain | cat_absorb_chain)
   # `1`と`"s"`の上の2本の`Box`の鎖の同じ深さの値をN回`same`に渡す本体と、一方の底を名前の誤りにした本体。深さの

@@ -523,6 +523,10 @@ bench/compile.sh [--only REGEX] [--jobs N]
 | `cat_cons_arms` | 長さk mod 100 + 1のリストのパターンを`::`で書いたN個の腕と`_`の腕。同じ長さの腕はE4004の警告になる | 512、1024、2048 |
 | `cat_branch_args` | 括弧の`if`をN個引数に持つ`ident`のカリー化した適用。記録の行(`recorded=275,live-ranges`) | 512、1024、2048 |
 | `cat_tuple_calls` | 要素がどれも`multi`の操作をまたぐ呼び出しであるN要素のタプル | 16384、32768、65536 |
+| `cat_guarded_lets` | N個の局所変数と、腕ごとに違う1つを`multi`の操作をまたぐガードで読むN腕の`match` | 4096、8192、16384 |
+| `cat_arm_locals` | N個の局所変数と、腕kがk番目の変数を読むN腕の`match` | 8192、16384、32768 |
+| `cat_diverging_arms` | N個の局所変数と、偶数の腕kがk番目の変数を読み、奇数の腕が`panic`するN腕の`match`。変数の型は順に`(String, Int)`、`Option String`、`String`である | 8192、16384、32768 |
+| `cat_nested_lets` | 前の値を要素に持つタプルをN個作る`let`の列と、偶数の腕kがk番目の値をタプルのパターンで読み、奇数の腕が`panic`するN腕の`match`。記録の行(`recorded=live-ranges`) | 2048、4096、8192 |
 | `cat_lent_lets` | N個の文字列を`let`で作り、N個の`if`で順に1つずつ`same`の呼び出しに貸す本体。巻き戻しの地点ごとに持つ値が1つずつ入れ替わる。記録の行(`recorded=275,live-ranges`) | 512、1024、2048 |
 | `cat_unpack_lets` | N個の値を`let`のパターンで分解し、そのフィールドをN個の`if`で順に読む本体。記録の行(`recorded=275,live-ranges`) | 128、256、512 |
 | `cat_early_con` | N個の箱を作り、同じ大きさの`con`を1つ置いてから、箱を分解してフィールドを順に表示する本体。記録の行(`recorded=275,live-ranges`) | 128、256、512 |
