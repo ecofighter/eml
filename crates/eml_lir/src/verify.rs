@@ -38,6 +38,7 @@ use crate::check::{
 };
 use crate::limits::list_lengths;
 use crate::liveness;
+use crate::liveset::{LiveSets, SetId};
 use crate::origins;
 use crate::reuse;
 use crate::syntax::{effect_text, layout_text, operation_text, prim_text, repr_text, rets_text};
@@ -778,8 +779,8 @@ struct Checker<'a> {
     entry_backed: Vec<bool>,
     /// 所有にも命令の型にも関わらない検査の状態。
     cx: Context<'a>,
-    /// 着地の印の検査が使うエントリの生存集合。印がなければ求めない。
-    live_in: std::cell::OnceCell<Vec<Vec<VarId>>>,
+    /// 着地の印の検査が使うエントリの生存集合と、その集合のアリーナ。印がなければ求めない。
+    live_in: std::cell::RefCell<Option<(LiveSets, Vec<SetId>)>>,
     /// まだ着いていないブロックのエントリの所有。`switch` の行き先は1本の辺から、合流するブロックは最初の `jump` から
     /// 作る。
     pending: FxHashMap<u32, Owned>,
@@ -826,7 +827,7 @@ impl<'a> Checker<'a> {
             entry_backed: vec![false; function.vars.len()],
             // 境界の検査は、box の挿入の後の段 (範囲の段と所有の段) だけで行う
             cx: Context::new(tables, &function.vars, level >= Level::Scopes, dominators),
-            live_in: std::cell::OnceCell::new(),
+            live_in: std::cell::RefCell::new(None),
             pending: FxHashMap::default(),
             known: Known::default(),
             pending_known: FxHashMap::default(),
@@ -2227,18 +2228,23 @@ impl<'a> Checker<'a> {
     /// 呼び出しの直後で `var` が生きているか。生存解析のエントリの集合から、終端と後ろの文を逆にたどって求める。
     fn used_after(&self, var: VarId) -> bool {
         let function = self.function;
-        let live_in = self.live_in.get_or_init(|| liveness::live_in(function));
+        let mut cached = self.live_in.borrow_mut();
+        let (sets, live_in) = cached.get_or_insert_with(|| {
+            let mut sets = LiveSets::default();
+            let live_in = liveness::live_in(function, &mut sets);
+            (sets, live_in)
+        });
         let block = &function.blocks[self.cx.at.block as usize];
-        let mut live = liveness::live_after_term(function, &block.term, live_in);
+        let mut live = liveness::live_after_term(function, &block.term, live_in, sets);
         block
             .term
             .kind
-            .for_each_atom(|atom| liveness::insert_var(&mut live, atom));
+            .for_each_atom(|atom| liveness::insert_var(&mut live, atom, sets));
         let first = (self.cx.at.index + 1) as usize;
         for stmt in block.stmts[first..].iter().rev() {
-            liveness::step_back(stmt, &mut live);
+            liveness::step_back(stmt, &mut live, sets);
         }
-        live.contains(&var)
+        sets.contains(live, var)
     }
 
     /// 呼び出しのオペランドを左から比べる (R7)。直接の呼び出しは、呼ばれる関数の引数と比べる。関数値の適用は、呼ぶ

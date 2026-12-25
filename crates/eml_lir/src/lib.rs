@@ -21,6 +21,7 @@ mod contract;
 mod flatten;
 mod limits;
 pub mod liveness;
+pub mod liveset;
 pub mod origins;
 mod perceus;
 mod pipeline;

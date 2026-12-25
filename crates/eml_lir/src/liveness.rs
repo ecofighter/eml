@@ -2,39 +2,42 @@
 //! 求め、側の表として返す。IR には書かない。辺はすべて番号の大きいブロックへ向かうので、後ろからたどれば、行き先の
 //! エントリの集合はいつも求め終わっている。
 
-use std::collections::BTreeSet;
-
+use crate::liveset::{LiveSets, SetId};
 use crate::{Atom, BlockId, LirFn, Rhs, Stmt, StmtKind, Term, TermKind, VarId};
 
-/// ブロックごとのエントリの生存集合。`BlockId` の番号で引き、各集合は昇順に並ぶ。エントリは、ブロックの引数と case の
-/// フィールドを束縛した後の位置なので、使う引数とフィールドも集合に入る。RC の対象に限らず、すべての変数を持つ。
-pub fn live_in(function: &LirFn) -> Vec<Vec<VarId>> {
-    let mut live_in = vec![Vec::new(); function.blocks.len()];
+/// ブロックごとのエントリの生存集合。`BlockId`の番号で引く。エントリは、ブロックの引数とcaseのフィールドを
+/// 束縛した後の位置なので、使う引数とフィールドも集合に入る。RCの対象に限らず、すべての変数を持つ。集合は`sets`の
+/// 持続する集合で、ブロックの集合を写さずに作るので、多くの値が多くのブロックにわたって生きても時間は2乗にならない
+/// (docs/spec/lir.mdの「生存解析」)。
+pub fn live_in(function: &LirFn, sets: &mut LiveSets) -> Vec<SetId> {
+    let mut live_in = vec![SetId::EMPTY; function.blocks.len()];
     for (index, block) in function.blocks.iter().enumerate().rev() {
-        let mut live = live_after_term(function, &block.term, &live_in);
+        let mut live = live_after_term(function, &block.term, &live_in, sets);
         block
             .term
             .kind
-            .for_each_atom(|atom| insert_var(&mut live, atom));
+            .for_each_atom(|atom| insert_var(&mut live, atom, sets));
         for stmt in block.stmts.iter().rev() {
-            step_back(stmt, &mut live);
+            step_back(stmt, &mut live, sets);
         }
-        live_in[index] = live.into_iter().collect();
+        live_in[index] = live;
     }
     live_in
 }
 
 /// 終端の後で生きている変数。終端そのものが使う変数は入らない。`return` と `tail` の後には何も残らない。`jump` は
 /// (行き先のエントリ − 行き先の引数)、`switch` は各 case の (行き先のエントリ − フィールド) と default のエントリの和である。
-pub fn live_after_term(function: &LirFn, term: &Term, live_in: &[Vec<VarId>]) -> BTreeSet<VarId> {
-    let mut live = BTreeSet::new();
+pub fn live_after_term(
+    function: &LirFn,
+    term: &Term,
+    live_in: &[SetId],
+    sets: &mut LiveSets,
+) -> SetId {
+    let mut live = SetId::EMPTY;
     let mut add = |target: BlockId, bound: &[VarId]| {
-        live.extend(
-            live_in[target.0 as usize]
-                .iter()
-                .copied()
-                .filter(|var| !bound.contains(var)),
-        );
+        let bound = sets.from_vars(bound.iter().copied());
+        let entry = sets.difference(live_in[target.0 as usize], bound);
+        live = sets.union(live, entry);
     };
     match &term.kind {
         TermKind::Return(_) | TermKind::ReturnMany(_) | TermKind::TailCall(_) => {}
@@ -58,14 +61,14 @@ pub fn live_after_term(function: &LirFn, term: &Term, live_in: &[Vec<VarId>]) ->
 
 /// 文の前で生きている変数に更新する。`dup`、`decref`、`release`も変数を使うものとして数え、Perceusの後のIRにも
 /// 使えるようにする。tokenも、`con`の受け取りと`drop_token`を使いとして数える。
-pub fn step_back(stmt: &Stmt, live: &mut BTreeSet<VarId>) {
+pub fn step_back(stmt: &Stmt, live: &mut SetId, sets: &mut LiveSets) {
     let stmt = &stmt.kind;
     for var in stmt.defs() {
-        live.remove(&var);
+        *live = sets.remove(*live, var);
     }
     match stmt {
         StmtKind::Dup(var) | StmtKind::Decref(var) | StmtKind::DropToken(var) => {
-            live.insert(*var);
+            *live = sets.insert(*live, *var);
         }
         StmtKind::Release {
             value,
@@ -74,26 +77,146 @@ pub fn step_back(stmt: &Stmt, live: &mut BTreeSet<VarId>) {
             token: _,
             unboxed: _,
         } => {
-            live.insert(*value);
-            live.extend(fields.iter().flatten().copied());
+            *live = sets.insert(*live, *value);
+            for &field in fields.iter().flatten() {
+                *live = sets.insert(*live, field);
+            }
         }
         StmtKind::Let { var: _, rhs } => {
             if let Rhs::Con {
                 reuse: Some(reuse), ..
             } = rhs
             {
-                live.insert(reuse.token);
+                *live = sets.insert(*live, reuse.token);
             }
-            stmt.for_each_atom(|atom| insert_var(live, atom));
+            stmt.for_each_atom(|atom| insert_var(live, atom, sets));
         }
         StmtKind::LetMany { .. } | StmtKind::Unpack { .. } | StmtKind::UnboxStruct { .. } => {
-            stmt.for_each_atom(|atom| insert_var(live, atom))
+            stmt.for_each_atom(|atom| insert_var(live, atom, sets))
         }
     }
 }
 
-pub fn insert_var(live: &mut BTreeSet<VarId>, atom: Atom) {
+pub fn insert_var(live: &mut SetId, atom: Atom, sets: &mut LiveSets) {
     if let Atom::Var(var) = atom {
-        live.insert(var);
+        *live = sets.insert(*live, var);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::fmt::Write;
+
+    use super::*;
+
+    /// n個の`if`の連なり。k番目の`if`は`switch`の2つの行き先から合流のブロックへ`jump`し、合流の引数`t.k`は最後の
+    /// 呼び出しまで生きる。合流のブロックkのエントリでは、n個のうちk個の値が生きている
+    fn branches(n: usize) -> LirFn {
+        let mut text = String::from("layout core.Prelude.Bool { False, True }\nentry f\n");
+        let params: Vec<String> = (0..n).map(|i| format!("a.{i}: int")).collect();
+        writeln!(
+            text,
+            "fn g({}) -> int {{\n  return a.0\n}}",
+            params.join(", ")
+        )
+        .unwrap();
+        text.push_str("fn f(c.0: enum) -> int {\n");
+        for k in 1..=n {
+            let (then, other, join) = (3 * k - 2, 3 * k - 1, 3 * k);
+            writeln!(
+                text,
+                "  switch c.0 core.Prelude.Bool {{ #0 -> b{then}, #1 -> b{other} }}\nb{then}:\n  jump b{join}({k})\nb{other}:\n  jump b{join}({k})\nb{join}(t.{k}: int):"
+            )
+            .unwrap();
+        }
+        let args: Vec<String> = (1..=n).map(|k| format!("t.{k}")).collect();
+        writeln!(
+            text,
+            "  let r.{}: int = call g({})\n  return r.{}\n}}",
+            n + 1,
+            args.join(", "),
+            n + 1
+        )
+        .unwrap();
+        let mut program = crate::text::read(&text).unwrap_or_else(|error| panic!("{error}"));
+        program.functions.remove(1)
+    }
+
+    /// 写しの集合で同じ規則を求める参照。どの文も`let`で、使う変数は`for_each_atom`の変数である
+    fn reference(function: &LirFn) -> Vec<BTreeSet<VarId>> {
+        let mut live_in: Vec<BTreeSet<VarId>> = vec![BTreeSet::new(); function.blocks.len()];
+        for (index, block) in function.blocks.iter().enumerate().rev() {
+            let mut live = BTreeSet::new();
+            let mut add = |target: BlockId, bound: &[VarId]| {
+                live.extend(
+                    live_in[target.0 as usize]
+                        .iter()
+                        .filter(|var| !bound.contains(var)),
+                );
+            };
+            match &block.term.kind {
+                TermKind::Jump { target, .. } => add(*target, &function.block(*target).params),
+                TermKind::Switch { cases, default, .. } => {
+                    for case in cases {
+                        add(case.target, &case.fields);
+                    }
+                    if let Some(default) = default {
+                        add(*default, &[]);
+                    }
+                }
+                _ => {}
+            }
+            block.term.kind.for_each_atom(|atom| {
+                if let Atom::Var(var) = atom {
+                    live.insert(var);
+                }
+            });
+            for stmt in block.stmts.iter().rev() {
+                assert!(matches!(stmt.kind, StmtKind::Let { .. }));
+                for var in stmt.kind.defs() {
+                    live.remove(&var);
+                }
+                stmt.kind.for_each_atom(|atom| {
+                    if let Atom::Var(var) = atom {
+                        live.insert(var);
+                    }
+                });
+            }
+            live_in[index] = live;
+        }
+        live_in
+    }
+
+    #[test]
+    fn live_in_agrees_with_copied_sets() {
+        let function = branches(64);
+        let mut sets = LiveSets::default();
+        let live_in = live_in(&function, &mut sets);
+        let expected = reference(&function);
+        assert_eq!(live_in.len(), expected.len());
+        for (set, expected) in live_in.iter().zip(&expected) {
+            assert_eq!(
+                sets.iter(*set).collect::<Vec<_>>(),
+                expected.iter().copied().collect::<Vec<_>>()
+            );
+        }
+        // 合流のブロック64のエントリでは、`c.0`は死に、64個の値が生きている
+        assert_eq!(sets.iter(live_in[3 * 64]).count(), 64);
+    }
+
+    /// 値ごとに作る節点の数は木の深さで抑えられる。ブロックの集合を写せば、アリーナはn²に比例して大きくなる
+    #[test]
+    fn the_arena_grows_linearly_with_many_values_live_across_many_joins() {
+        let n = 4096;
+        let function = branches(n);
+        let mut sets = LiveSets::default();
+        let live_in = live_in(&function, &mut sets);
+        assert_eq!(sets.iter(live_in[3 * n]).count(), n);
+        assert!(
+            sets.nodes() < 64 * n,
+            "{} nodes for {n} values",
+            sets.nodes()
+        );
     }
 }

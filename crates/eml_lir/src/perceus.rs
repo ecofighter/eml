@@ -15,11 +15,10 @@
 //! ブロックを番号の順に1回たどる。各ブロックでは、後ろからたどって各文で死ぬ変数を求め、前から所有の集合を持って
 //! 命令を足す。
 
-use std::collections::BTreeSet;
-
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::liveness::{insert_var, live_after_term, live_in, step_back};
+use crate::liveset::{LiveSets, SetId};
 use crate::{
     At, Atom, Block, BlockId, CasePattern, Ctor, Layout, Lends, LirFn, Mark, Program, Repr, Rhs,
     ScopeId, Stmt, StmtKind, Term, TermKind, VarId, VarInfo,
@@ -35,9 +34,11 @@ pub fn perceus(program: &mut Program) {
 }
 
 fn insert_rc(function: &mut LirFn, layouts: &[Layout], lends: Lends) {
-    let live_in = live_in(function);
+    let mut sets = LiveSets::default();
+    let live_in = live_in(function, &mut sets);
     let unboxed = function.struct_boxes();
     let mut fields = Fields {
+        sets,
         layouts,
         lends,
         rc: function.vars.iter().map(|var| var.repr.is_rc()).collect(),
@@ -48,68 +49,97 @@ fn insert_rc(function: &mut LirFn, layouts: &[Layout], lends: Lends) {
         drops: Vec::new(),
         at: At::unplaced(ScopeId::ROOT),
     };
-    // `switch` の行き先には、その `switch` の辺1本だけが入る (R3)。行き先は `switch` のブロックを前からたどり終えた
-    // 所有を引き継ぐので、行き先に着くまでここに置く
-    let mut switch_entries: FxHashMap<BlockId, State> = FxHashMap::default();
+    // 行き先のエントリの状態。`switch`の行き先には、その`switch`の辺1本だけが入る(R3)。行き先は`switch`の
+    // ブロックを前からたどり終えた状態を引き継ぐ。合流するブロックの所有は、入るどの`jump`の後の所有とも等しい
+    // (`Fields::term`)。そこで、最初の`jump`の後の所有を引き継ぎ、引数を足す。生存集合から絞り直すと、多くの値が
+    // 多くの合流にわたって生きるとき、時間が2乗になる(docs/spec/lir.mdの「Perceus の時間」)。どちらも、行き先に
+    // 着くまでここに置く。
+    // 引き継いだ所有が絞り直した集合と等しいのは、呼んだ側から借りたかの判定が`jump`と行き先で同じ答えになるから
+    // である。変数の持ち主は、定義の所で1回だけ決まり、後で変わらない。決めるのは`block.borrowed`と`Fields::bind`で、
+    // 呼んだ側が支える値のフィールドは`Owner::Entry`を受け継ぐ。`jump`の後で生きている変数の定義は、その`jump`を
+    // 支配する(R5、R6、R2)。そのため、どの変数の持ち主も`jump`より前に決まっている
+    let mut entries: FxHashMap<BlockId, State> = FxHashMap::default();
     for index in 0..function.blocks.len() {
         let id = BlockId(index as u32);
-        let after_term = live_after_term(function, &function.blocks[index].term, &live_in);
+        let after_term = live_after_term(
+            function,
+            &function.blocks[index].term,
+            &live_in,
+            &mut fields.sets,
+        );
         let block = &mut function.blocks[index];
         for &param in &block.borrowed {
             fields.owner[param.0 as usize] = Some(Owner::Entry);
         }
-        // エントリと合流するブロックは、呼んだ側から借りた変数を除いて、生きている変数と引数を1つずつ所有して始まり、
-        // 借りた変数を持たない
-        let mut state = switch_entries.remove(&id).unwrap_or_else(|| State {
-            owned: live_in[index]
-                .iter()
-                .chain(&block.params)
-                .copied()
-                .filter(|&var| fields.rc(var) && !fields.lent_by_caller(var))
-                .collect(),
-            lent: FxHashMap::default(),
+        // エントリのブロックは、呼んだ側から借りた変数を除いて、生きている変数と引数を1つずつ所有して始まり、借りた
+        // 変数を持たない。合流するブロックも、引き継いだ所有に、借りていない引数を足す
+        let mut state = entries.remove(&id).unwrap_or_else(|| {
+            let owned = fields.owned(fields.sets.iter(live_in[index]).collect::<Vec<_>>());
+            State {
+                owned,
+                lent: FxHashMap::default(),
+            }
         });
-        let deaths = deaths(block, &after_term, &live_in[index]);
-        let mut live: BTreeSet<VarId> = live_in[index].iter().copied().collect();
+        for &param in &block.params {
+            if fields.rc(param) && !fields.lent_by_caller(param) {
+                state.owned = fields.sets.insert(state.owned, param);
+            }
+        }
+        let deaths = deaths(&mut fields.sets, block, after_term, live_in[index]);
+        let mut live = live_in[index];
         let mut stmts = Vec::with_capacity(block.stmts.len());
         fields.at = block.stmts.first().map_or(block.term.at, |stmt| stmt.at);
-        fields.enter(&mut state, &live, &mut stmts);
+        fields.enter(&mut state, live, &mut stmts);
         for (stmt, (died, born)) in std::mem::take(&mut block.stmts).into_iter().zip(deaths) {
             for var in died {
-                live.remove(&var);
+                live = fields.sets.remove(live, var);
             }
-            live.extend(born);
-            fields.stmt(&mut state, stmt, &live, &mut stmts);
+            for var in born {
+                live = fields.sets.insert(live, var);
+            }
+            fields.stmt(&mut state, stmt, live, &mut stmts);
         }
-        fields.term(&mut state, &block.term, &after_term, &mut stmts);
+        fields.term(&mut state, &block.term, after_term, &mut stmts);
         block.stmts = stmts;
-        switch_entries.extend(fields.switch_entries(&state, &block.term, &live_in));
+        if let TermKind::Jump { target, args: _ } = block.term.kind {
+            let entry = entries.entry(target).or_insert_with(|| State {
+                owned: state.owned,
+                lent: FxHashMap::default(),
+            });
+            debug_assert_eq!(
+                entry.owned, state.owned,
+                "every jump to a join leaves the same owned set"
+            );
+        }
+        entries.extend(fields.switch_entries(&state, &block.term, &live_in));
     }
     function.vars.append(&mut fields.drops);
 }
 
 /// 経路ごとの状態。借用は「持ち主を持ち、所有に入っていない」こと、保持は「所有で、生きていない」ことから決まる。
+/// 集合はどれも`Fields::sets`の持続する集合なので、状態を写す時間は持ち主の数に比例する。
 #[derive(Clone)]
 struct State {
-    owned: BTreeSet<VarId>,
+    owned: SetId,
     /// 持ち主ごとの、それに属する生きている変数。空になった持ち主は除く。属する変数を生存集合から探すと、命令ごとの
     /// 手間が生存集合の大きさに比例し、全体で2乗になるので、持ち主から引けるようにする
     /// (docs/spec/lir.md の「Perceus の時間」)。
-    lent: FxHashMap<VarId, BTreeSet<VarId>>,
+    lent: FxHashMap<VarId, SetId>,
 }
 
 /// 各文で死ぬ変数 (使って、その後で生きていない変数) と、定義して後で使う変数。前からたどるときに、これで生存集合を
-/// 1文ずつ進める。文ごとに集合を写すと、長いブロックで時間が文の数と生存集合の大きさの積になるためである。
+/// 1文ずつ進める。
 fn deaths(
+    sets: &mut LiveSets,
     block: &Block,
-    after_term: &BTreeSet<VarId>,
-    live_in: &[VarId],
+    after_term: SetId,
+    live_in: SetId,
 ) -> Vec<(Vec<VarId>, Vec<VarId>)> {
-    let mut live = after_term.clone();
+    let mut live = after_term;
     block
         .term
         .kind
-        .for_each_atom(|atom| insert_var(&mut live, atom));
+        .for_each_atom(|atom| insert_var(&mut live, atom, sets));
     let mut deaths = Vec::with_capacity(block.stmts.len());
     for stmt in block.stmts.iter().rev() {
         debug_assert!(
@@ -122,15 +152,19 @@ fn deaths(
             ),
             "Perceus runs once on code without RC instructions"
         );
-        let born = stmt.kind.defs().filter(|var| live.contains(var)).collect();
+        let born = stmt
+            .kind
+            .defs()
+            .filter(|&var| sets.contains(live, var))
+            .collect();
         let mut died = vars(|f| stmt.kind.for_each_atom(f));
-        died.retain(|var| !live.contains(var));
+        died.retain(|&var| !sets.contains(live, var));
         died.sort_unstable();
         died.dedup();
         deaths.push((died, born));
-        step_back(stmt, &mut live);
+        step_back(stmt, &mut live, sets);
     }
-    debug_assert!(live.iter().eq(live_in.iter()), "the block's live-in set");
+    debug_assert_eq!(live, live_in, "the block's live-in set");
     deaths.reverse();
     deaths
 }
@@ -154,6 +188,8 @@ enum Owner {
 
 /// 関数全体の表。変数は関数の中で1回だけ定義される (R5) ので、束縛の位置で1回書けばよい。
 struct Fields<'a> {
+    /// 生存集合と状態の集合のアリーナ
+    sets: LiveSets,
     layouts: &'a [Layout],
     lends: Lends<'a>,
     rc: Vec<bool>,
@@ -175,19 +211,30 @@ struct Fields<'a> {
 
 /// ある命令で必要な変数。命令の後で生きている変数と、命令が使う (消費するか読む) 変数である。
 struct Need<'n> {
-    live: &'n BTreeSet<VarId>,
+    live: SetId,
     used: &'n [VarId],
 }
 
 impl Need<'_> {
-    fn contains(&self, var: VarId) -> bool {
-        self.live.contains(&var) || self.used.contains(&var)
+    fn contains(&self, sets: &LiveSets, var: VarId) -> bool {
+        sets.contains(self.live, var) || self.used.contains(&var)
     }
 }
 
 impl Fields<'_> {
     fn rc(&self, var: VarId) -> bool {
         self.rc[var.0 as usize]
+    }
+
+    /// `vars`のうち、所有して始まる変数(RCの対象で、呼んだ側から借りていない変数)の集合。
+    fn owned(&mut self, vars: Vec<VarId>) -> SetId {
+        let mut owned = SetId::EMPTY;
+        for var in vars {
+            if self.rc(var) && !self.lent_by_caller(var) {
+                owned = self.sets.insert(owned, var);
+            }
+        }
+        owned
     }
 
     /// 変数の持ち主。呼んだ側から借りた変数は持ち主の変数を持たない。
@@ -206,19 +253,19 @@ impl Fields<'_> {
         self.parent[var.0 as usize].expect("a borrowed variable is a field")
     }
 
-    fn borrowed(&self, owned: &BTreeSet<VarId>, var: VarId) -> bool {
-        self.rc(var) && self.owner(var).is_some() && !owned.contains(&var)
+    fn borrowed(&self, owned: SetId, var: VarId) -> bool {
+        self.rc(var) && self.owner(var).is_some() && !self.sets.contains(owned, var)
     }
 
     /// `fields` はフィールドの位置と変数の組で、構造体の `unbox` は読まない位置を飛ばす。
     fn bind(
         &mut self,
-        owned: &BTreeSet<VarId>,
+        owned: SetId,
         value: VarId,
         ctor: Ctor,
         fields: impl Iterator<Item = (usize, VarId)>,
     ) {
-        let owner = if owned.contains(&value) {
+        let owner = if self.sets.contains(owned, value) {
             Some(Owner::Var(value))
         } else {
             self.owner[value.0 as usize]
@@ -230,28 +277,24 @@ impl Fields<'_> {
     }
 
     /// 束縛したフィールドのうち、生きている RC の対象を、借りた変数として持ち主に属させる。
-    fn lend(
-        &self,
-        state: &mut State,
-        fields: impl Iterator<Item = VarId>,
-        is_live: impl Fn(VarId) -> bool,
-    ) {
+    fn lend(&mut self, state: &mut State, fields: impl Iterator<Item = VarId>, live: SetId) {
         for field in fields {
             if self.rc(field)
-                && is_live(field)
+                && self.sets.contains(live, field)
                 && let Some(owner) = self.owner(field)
             {
-                state.lent.entry(owner).or_default().insert(field);
+                let vars = state.lent.entry(owner).or_insert(SetId::EMPTY);
+                *vars = self.sets.insert(*vars, field);
             }
         }
     }
 
     /// 借りた変数が死んだか所有になったので、持ち主に属する変数から除く。
-    fn unlend(&self, state: &mut State, var: VarId) {
+    fn unlend(&mut self, state: &mut State, var: VarId) {
         if let Some(owner) = self.owner(var)
             && let Some(vars) = state.lent.get_mut(&owner)
         {
-            vars.remove(&var);
+            *vars = self.sets.remove(*vars, var);
             if vars.is_empty() {
                 state.lent.remove(&owner);
             }
@@ -260,19 +303,23 @@ impl Fields<'_> {
 
     /// ブロックのエントリで、所有していて死んでいる変数 (使わない引数、ほかの行き先だけが使う変数、フィールドを使わない
     /// scrutinee) を番号の順に捨てる。生きている変数が属している変数は、保持して後で手放す。
-    fn enter(&mut self, state: &mut State, live: &BTreeSet<VarId>, out: &mut Vec<Stmt>) {
+    /// 所有していて死んでいる変数は`owned − live`で求めるので、時間は生存集合の大きさによらない。
+    fn enter(&mut self, state: &mut State, live: SetId, out: &mut Vec<Stmt>) {
+        let sets = &mut self.sets;
         state.lent.retain(|_, vars| {
-            vars.retain(|var| live.contains(var));
+            let dead = sets.difference(*vars, live);
+            *vars = sets.difference(*vars, dead);
             !vars.is_empty()
         });
-        let dead: Vec<VarId> = state
-            .owned
-            .iter()
-            .copied()
-            .filter(|var| !live.contains(var) && !state.lent.contains_key(var))
-            .collect();
+        let dead: Vec<VarId> = {
+            let dead = self.sets.difference(state.owned, live);
+            self.sets
+                .iter(dead)
+                .filter(|var| !state.lent.contains_key(var))
+                .collect()
+        };
         for var in dead {
-            state.owned.remove(&var);
+            state.owned = self.sets.remove(state.owned, var);
             self.discard(var, out);
         }
     }
@@ -302,7 +349,7 @@ impl Fields<'_> {
 
     /// 文の前に所有を取る命令と消費の数の `dup` を、文の後に死んだ所有の `decref` を置く。`live` は文の後で生きている
     /// 変数である。
-    fn stmt(&mut self, state: &mut State, stmt: Stmt, live: &BTreeSet<VarId>, out: &mut Vec<Stmt>) {
+    fn stmt(&mut self, state: &mut State, stmt: Stmt, live: SetId, out: &mut Vec<Stmt>) {
         self.at = stmt.at;
         let used = vars(|f| stmt.kind.for_each_atom(f));
         // 呼んだ側から借りた変数は所有にしない。消費する使いごとに`dup`を1つ文の直前に置き、所有の数を持つのを
@@ -315,6 +362,7 @@ impl Fields<'_> {
         // 別に1つ要り、文の後の `decref` がその参照を手放す (docs/spec/lir.md の「extern の借用」)
         let lent = self.consumed(|f| stmt.kind.for_each_lent(&self.lends, f));
         let need = Need { live, used: &used };
+        let is_live = |sets: &LiveSets, var: VarId| sets.contains(live, var);
         // 消費する変数のほかに、所有を取るのは次の変数である。持ち主の最後の参照をこの文が消費した後も生きている、
         // その持ち主に属する変数と、持ち主を貸さないこの文が貸す、その持ち主に属する変数。呼び出しの後で生きているか、
         // 呼び出しが貸す、保持されている持ち主に属する変数。2つ目は、呼ばれる側が貸された変数を読む前に、消費した
@@ -323,14 +371,15 @@ impl Fields<'_> {
         // 残り、末尾でない再帰で段ごとに溜まるためである (docs/spec/lir.mdの「所有を取る時点」)
         let mut take = consumed.clone();
         for var in &consumed {
-            if state.owned.contains(var)
-                && !live.contains(var)
-                && let Some(vars) = state.lent.get(var)
+            if self.sets.contains(state.owned, *var)
+                && !is_live(&self.sets, *var)
+                && let Some(&vars) = state.lent.get(var)
             {
                 let last = !lent.contains(var);
                 take.extend(
-                    vars.iter()
-                        .filter(|var| live.contains(var) || (last && lent.contains(var))),
+                    self.sets
+                        .iter(vars)
+                        .filter(|var| is_live(&self.sets, *var) || (last && lent.contains(var))),
                 );
             }
         }
@@ -349,52 +398,56 @@ impl Fields<'_> {
                 state
                     .lent
                     .iter()
-                    .filter(|(owner, _)| !need.contains(**owner))
-                    .flat_map(|(_, vars)| vars.iter().copied())
-                    .filter(|var| live.contains(var) || lent.contains(var)),
+                    .filter(|(owner, _)| !need.contains(&self.sets, **owner))
+                    .flat_map(|(_, &vars)| self.sets.iter(vars))
+                    .filter(|var| is_live(&self.sets, *var) || lent.contains(var)),
             );
         }
         self.take(state, take, &need, out);
         out.extend(
-            dups(consumed.clone(), live, &lent)
+            dups(consumed.clone(), &|var| is_live(&self.sets, var), &lent)
                 .into_iter()
                 .chain(by_caller)
                 .map(|var| Stmt::new(self.at, StmtKind::Dup(var))),
         );
-        debug_assert!(consumed.iter().all(|var| state.owned.contains(var)));
-        for var in &consumed {
-            if !live.contains(var) && !lent.contains(var) {
-                state.owned.remove(var);
+        debug_assert!(
+            consumed
+                .iter()
+                .all(|&var| self.sets.contains(state.owned, var))
+        );
+        for &var in &consumed {
+            if !is_live(&self.sets, var) && !lent.contains(&var) {
+                state.owned = self.sets.remove(state.owned, var);
             }
         }
         // この文で死んだ変数のうち、借りていたものを持ち主から除く。その持ち主は、属する変数が残らなければ手放せる
         let died: Vec<VarId> = used
             .iter()
             .copied()
-            .filter(|var| !live.contains(var))
+            .filter(|&var| !is_live(&self.sets, var))
             .collect();
         let mut candidates = died.clone();
         for &var in &died {
-            if self.borrowed(&state.owned, var) {
+            if self.borrowed(state.owned, var) {
                 self.unlend(state, var);
                 candidates.extend(self.owner(var));
             }
         }
         match &stmt.kind {
             StmtKind::Let { .. } | StmtKind::LetMany { .. } => {
-                state
-                    .owned
-                    .extend(stmt.kind.defs().filter(|&var| self.rc(var)));
+                for var in stmt.kind.defs() {
+                    if self.rc(var) {
+                        state.owned = self.sets.insert(state.owned, var);
+                    }
+                }
             }
             StmtKind::Unpack {
                 value,
                 ctor,
                 fields,
             } => {
-                self.bind(&state.owned, *value, *ctor, fields.bound());
-                self.lend(state, fields.vars().iter().copied(), |var| {
-                    live.contains(&var)
-                });
+                self.bind(state.owned, *value, *ctor, fields.bound());
+                self.lend(state, fields.vars().iter().copied(), live);
             }
             // 構造体の `unbox` の葉は、`unpack` のフィールドと同じく箱から借りる
             // (docs/spec/lir.md の「Perceus」)
@@ -409,10 +462,8 @@ impl Fields<'_> {
                         .enumerate()
                         .filter_map(|(slot, field)| field.map(|field| (slot, field)))
                 };
-                self.bind(&state.owned, *value, *ctor, named());
-                self.lend(state, named().map(|(_, field)| field), |var| {
-                    live.contains(&var)
-                });
+                self.bind(state.owned, *value, *ctor, named());
+                self.lend(state, named().map(|(_, field)| field), live);
             }
             _ => {}
         }
@@ -422,9 +473,11 @@ impl Fields<'_> {
         candidates.sort_unstable();
         candidates.dedup();
         for var in candidates {
-            if state.owned.contains(&var) && !live.contains(&var) && !state.lent.contains_key(&var)
+            if self.sets.contains(state.owned, var)
+                && !is_live(&self.sets, var)
+                && !state.lent.contains_key(&var)
             {
-                state.owned.remove(&var);
+                state.owned = self.sets.remove(state.owned, var);
                 self.discard(var, out);
             }
         }
@@ -433,13 +486,7 @@ impl Fields<'_> {
     /// `return`、`tail`、`jump` の前に置く命令。実引数と、`jump` の行き先のエントリで生きている借りた変数の所有を取り、
     /// 消費の数の `dup` を置き、保持している変数を手放す。合流するブロックは所有だけで始まるので、どの辺でも所有は
     /// 行き先のエントリの生存集合と一致する。`switch` は scrutinee を読むだけなので、何も置かない。
-    fn term(
-        &mut self,
-        state: &mut State,
-        term: &Term,
-        after: &BTreeSet<VarId>,
-        out: &mut Vec<Stmt>,
-    ) {
+    fn term(&mut self, state: &mut State, term: &Term, after: SetId, out: &mut Vec<Stmt>) {
         self.at = term.at;
         if matches!(&term.kind, TermKind::Switch { .. }) {
             return;
@@ -467,8 +514,8 @@ impl Fields<'_> {
                 state
                     .lent
                     .values()
-                    .flatten()
-                    .filter(|var| after.contains(var)),
+                    .flat_map(|&vars| self.sets.iter(vars))
+                    .filter(|&var| self.sets.contains(after, var)),
             );
         }
         self.take(
@@ -481,30 +528,28 @@ impl Fields<'_> {
             out,
         );
         out.extend(
-            dups(consumed.clone(), after, &[])
+            dups(consumed.clone(), &|var| self.sets.contains(after, var), &[])
                 .into_iter()
                 .chain(by_caller)
                 .map(|var| Stmt::new(self.at, StmtKind::Dup(var))),
         );
-        let owned = &mut state.owned;
-        for var in &consumed {
-            if !after.contains(var) {
-                owned.remove(var);
+        for &var in &consumed {
+            if !self.sets.contains(after, var) {
+                state.owned = self.sets.remove(state.owned, var);
             }
         }
-        let kept: Vec<VarId> = owned
-            .iter()
-            .copied()
-            .filter(|var| !after.contains(var))
-            .collect();
+        // 保持している変数は`owned − after`で求めるので、時間は生存集合の大きさによらない
+        let kept = self.sets.difference(state.owned, after);
+        let kept: Vec<VarId> = self.sets.iter(kept).collect();
         for var in kept {
-            owned.remove(&var);
+            state.owned = self.sets.remove(state.owned, var);
             self.discard(var, out);
         }
         debug_assert!(
-            owned.iter().eq(after
-                .iter()
-                .filter(|&&var| self.rc(var) && !self.lent_by_caller(var))),
+            self.sets.iter(state.owned).eq(self
+                .sets
+                .iter(after)
+                .filter(|&var| self.rc(var) && !self.lent_by_caller(var))),
             "the owned set at the end of a block"
         );
     }
@@ -514,7 +559,7 @@ impl Fields<'_> {
         &mut self,
         state: &State,
         term: &Term,
-        live_in: &[Vec<VarId>],
+        live_in: &[SetId],
     ) -> Vec<(BlockId, State)> {
         let TermKind::Switch {
             scrutinee,
@@ -535,15 +580,13 @@ impl Fields<'_> {
                 if let Atom::Var(value) = *scrutinee {
                     let ctor = Ctor { layout, tag };
                     self.bind(
-                        &state.owned,
+                        state.owned,
                         value,
                         ctor,
                         case.fields.iter().copied().enumerate(),
                     );
-                    let live = &live_in[case.target.0 as usize];
-                    self.lend(&mut entry, case.fields.iter().copied(), |var| {
-                        live.binary_search(&var).is_ok()
-                    });
+                    let live = live_in[case.target.0 as usize];
+                    self.lend(&mut entry, case.fields.iter().copied(), live);
                 }
             }
             entries.push((case.target, entry));
@@ -554,22 +597,22 @@ impl Fields<'_> {
 
     /// 借りた変数の所有を、番号の順に取る。持ち主がこの命令で要るなら `dup` し、要らないなら持ち主を解く。
     fn take(&mut self, state: &mut State, mut vars: Vec<VarId>, need: &Need, out: &mut Vec<Stmt>) {
-        vars.retain(|&var| self.borrowed(&state.owned, var));
+        vars.retain(|&var| self.borrowed(state.owned, var));
         vars.sort_unstable();
         vars.dedup();
         for var in vars {
             // 先に解いた持ち主から受け取ったものは、もう所有している
-            if state.owned.contains(&var) {
+            if self.sets.contains(state.owned, var) {
                 continue;
             }
             let owner = self.owner(var).expect("a borrowed variable has an owner");
             debug_assert!(
-                state.owned.contains(&owner),
+                self.sets.contains(state.owned, owner),
                 "the owner of a live field is owned"
             );
-            if need.contains(owner) {
+            if need.contains(&self.sets, owner) {
                 out.push(Stmt::new(self.at, StmtKind::Dup(var)));
-                state.owned.insert(var);
+                state.owned = self.sets.insert(state.owned, var);
                 self.unlend(state, var);
             } else {
                 self.resolve(state, owner, need, out);
@@ -582,9 +625,10 @@ impl Fields<'_> {
     fn resolve(&mut self, state: &mut State, owner: VarId, need: &Need, out: &mut Vec<Stmt>) {
         // 命令の前で生きている、`owner` に属する変数は、どれもこの命令で必要である。命令の前の生存集合は、命令の後の
         // 生存集合と命令が使う変数の和に含まれるためである
-        let needed = state.lent.remove(&owner).unwrap_or_default();
-        debug_assert!(needed.iter().all(|&var| need.contains(var)));
-        let owned = &mut state.owned;
+        let needed_set = state.lent.remove(&owner).unwrap_or(SetId::EMPTY);
+        let needed: Vec<VarId> = self.sets.iter(needed_set).collect();
+        debug_assert!(needed.iter().all(|&var| need.contains(&self.sets, var)));
+        let owned = state.owned;
         // 必要な変数から親をたどり、`owner` までの道にある変数を親ごとに集める。たどり済みの変数で止めるので、
         // 時間は道の変数の数に比例する
         let mut children: FxHashMap<VarId, Vec<VarId>> = FxHashMap::default();
@@ -629,7 +673,10 @@ impl Fields<'_> {
             let mut at = var;
             let mut dup = false;
             while at != owner {
-                if !is_rep(at) || (at != var && (needed.contains(&at) || owned.contains(&at))) {
+                if !is_rep(at)
+                    || (at != var
+                        && (self.sets.contains(needed_set, at) || self.sets.contains(owned, at)))
+                {
                     dup = true;
                     break;
                 }
@@ -674,7 +721,7 @@ impl Fields<'_> {
                     .rev()
                     .flatten()
                     .copied()
-                    .filter(|var| !needed.contains(var)),
+                    .filter(|&var| !self.sets.contains(needed_set, var)),
             );
             out.push(Stmt::new(
                 self.at,
@@ -687,8 +734,8 @@ impl Fields<'_> {
                 },
             ));
         }
-        owned.remove(&owner);
-        owned.extend(needed);
+        let owned = self.sets.remove(state.owned, owner);
+        state.owned = self.sets.union(owned, needed_set);
     }
 
     fn consumed(&self, for_each: impl FnOnce(&mut dyn FnMut(Atom))) -> Vec<VarId> {
@@ -716,12 +763,12 @@ fn vars(for_each: impl FnOnce(&mut dyn FnMut(Atom))) -> Vec<VarId> {
 
 /// 使うたびに所有権を1つ渡すので、2回目以降の使用と、後でも生きている変数の分を複製する。`uses` は使う順の RC の
 /// 対象の変数で、結果は変数の昇順に並ぶ。`lent` はその文が借りる変数で、後でも生きているものと同じに数える。
-fn dups(mut uses: Vec<VarId>, live_after: &BTreeSet<VarId>, lent: &[VarId]) -> Vec<VarId> {
+fn dups(mut uses: Vec<VarId>, live_after: &dyn Fn(VarId) -> bool, lent: &[VarId]) -> Vec<VarId> {
     uses.sort_unstable();
     let mut dups = Vec::new();
     for (index, &var) in uses.iter().enumerate() {
         let last = uses.get(index + 1) != Some(&var);
-        if !last || live_after.contains(&var) || lent.contains(&var) {
+        if !last || live_after(var) || lent.contains(&var) {
             dups.push(var);
         }
     }

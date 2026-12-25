@@ -3,6 +3,7 @@
 //! 確かめる。ソースからパイプラインを通すテストは `eml_core_ir` の tests/perceus.rs にある。
 
 use eml_lir::liveness::live_in;
+use eml_lir::liveset::LiveSets;
 use eml_lir::text::{read, write};
 use eml_lir::verify_borrowed;
 use eml_lir::{Pass, VarId, perceus, verify, verify_scopes};
@@ -47,7 +48,11 @@ b5:
 ",
     )
     .unwrap_or_else(|error| panic!("{error}"));
-    let sets = live_in(&program.functions[0]);
+    let mut arena = LiveSets::default();
+    let sets: Vec<Vec<VarId>> = live_in(&program.functions[0], &mut arena)
+        .into_iter()
+        .map(|set| arena.iter(set).collect())
+        .collect();
     let expected: [&[u32]; 6] = [&[0, 1], &[0], &[1], &[], &[4], &[3]];
     assert_eq!(
         sets,

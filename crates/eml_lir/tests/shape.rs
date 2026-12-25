@@ -1,8 +1,7 @@
 //! データの物理的な形 (docs/spec/object-model.md の「ペイロード」) と、文の単位の生存の公開の API。
 
-use std::collections::BTreeSet;
-
 use eml_lir::liveness::step_back;
+use eml_lir::liveset::LiveSets;
 use eml_lir::{LayoutCtor, Repr, Shape, VarId};
 
 fn ctor(fields: &[Repr]) -> LayoutCtor {
@@ -46,7 +45,8 @@ fn stepping_back_over_a_statement_removes_its_definitions_and_adds_its_uses() {
     )
     .unwrap();
     let block = &program.functions[0].blocks[0];
-    let mut live = BTreeSet::from([VarId(1)]);
-    step_back(&block.stmts[1], &mut live);
-    assert_eq!(live, BTreeSet::from([VarId(0)]));
+    let mut sets = LiveSets::default();
+    let mut live = sets.from_vars([VarId(1)]);
+    step_back(&block.stmts[1], &mut live, &mut sets);
+    assert_eq!(sets.iter(live).collect::<Vec<_>>(), [VarId(0)]);
 }

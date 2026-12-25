@@ -4,6 +4,7 @@
 
 use eml_extern::Extern;
 use eml_lir::liveness::{insert_var, live_after_term, live_in, step_back};
+use eml_lir::liveset::LiveSets;
 use eml_lir::{Atom, Rhs, StmtKind, VarId};
 
 use crate::common::{function, lir_text};
@@ -285,14 +286,15 @@ fn interpolation_keeps_only_the_accumulator_live_across_holes() {
         .iter()
         .find(|function| function.name == "f")
         .expect("a function `f`");
-    let live_in = live_in(f);
+    let mut sets = LiveSets::default();
+    let live_in = live_in(f, &mut sets);
     let mut calls = 0;
     for block in &f.blocks {
-        let mut live = live_after_term(f, &block.term, &live_in);
+        let mut live = live_after_term(f, &block.term, &live_in, &mut sets);
         block
             .term
             .kind
-            .for_each_atom(|atom| insert_var(&mut live, atom));
+            .for_each_atom(|atom| insert_var(&mut live, atom, &mut sets));
         // 後ろからたどるので、呼び出しに着いたときの `accumulator` は、その後で穴の値をつなぐ `++` の左の引数
         // (組み立て中の文字列) である
         let mut accumulator = None;
@@ -312,12 +314,12 @@ fn interpolation_keeps_only_the_accumulator_live_across_holes() {
                     rhs: Rhs::Call(_),
                 } => {
                     calls += 1;
-                    let others: Vec<VarId> = live.iter().copied().filter(|v| v != var).collect();
+                    let others: Vec<VarId> = sets.iter(live).filter(|v| v != var).collect();
                     assert_eq!(others, Vec::from_iter(accumulator), "{shown}");
                 }
                 _ => {}
             }
-            step_back(stmt, &mut live);
+            step_back(stmt, &mut live, &mut sets);
         }
     }
     // 穴の `display` は小さいので展開されて extern の `show` になり、呼び出しは穴ごとに `g` の1つだけ残る

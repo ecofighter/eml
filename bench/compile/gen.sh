@@ -133,6 +133,13 @@ curry | cat_curry)
     printf "ident : a -> a\nident x = x\n\nrun : Unit -> Int\nrun () =\n  "; for (i = 0; i < n; i++) printf "ident "; print "5"
     print "\nmain : Unit -> <IO> Unit\nmain () = println (show (run ()))"
   }' ;;
+cat_branch_args)
+  # 括弧のn個の`if`がそれぞれ合流のブロックで値を作り、どの値も最後の`apply`まで生きる。LIRの生存解析とPerceusの集合を測る
+  awk -v n="$n" 'BEGIN {
+    printf "ident : a -> a\nident x = x\n\nrun : Bool -> Int\nrun b =\n  ident"
+    for (i = 0; i < n; i++) printf " (if b then ident else ident)"
+    print " 5\n\nmain : Unit -> <IO> Unit\nmain () = println (show (run True))"
+  }' ;;
 generic)
   awk -v n="$n" 'BEGIN {
     print "import std.List\n\ndata Cont a =\n  | Cont a\n\nunwrap : Cont a -> a\nunwrap (Cont x) = x\n\ntwice : Cont a -> Cont a\ntwice (Cont x) = Cont x\n"
