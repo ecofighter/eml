@@ -58,7 +58,7 @@ pub data Wake = | Woke | Cancelled
 
 - 9つの生の操作はすべて実装してある ([標準ライブラリ](../spec/stdlib.md) の「`std.Async`」)
 - `Async` は extern のエフェクトにしない。extern のエフェクトは yield しうるラベルでなく ([型と Kind](../spec/types.md) の「row の具体化の記録」)、`Async` の操作は継続を取り出して待つためである
-- 生の操作は eml とランタイムの間の ABI である。`Async` は抽象エフェクトで、名前は見えるが操作は見えない。操作はランタイムの ABI として文書に書く。利用者は下の節の包みの関数を呼ぶ。`Cell` は登録表の添字を持つ `Unr` の即値 (`Repr::Int`) で、`OpId` は操作の記録の番号を持つ token の即値 (`Repr::Int`) である。どれも std の中で使う。`OpId` は `Lin` で、待つ間はランタイムが継続を預かり、再開するときに token を `Wake` と組にして返す
+- 生の操作はemlとランタイムの間のABIである。`Async`は抽象エフェクトで、名前は見えるが操作は見えない。操作はランタイムのABIとして文書に書く。利用者は下の節の包みの関数を呼ぶ。`Cell`は登録表の番号を持つ`Unr`の値(`Repr::Int`)で、`OpId`は操作の記録の番号を持つtokenの値(`Repr::Int`)である。どれもstdの中で使う。`OpId`は`Lin`で、待つ間はランタイムが継続を預かり、再開するときにtokenを`Wake`と組にして返す
 - ランタイムが名前で呼ぶエントリは、単相の`start_task : (Unit -> <IO, Async> Unit) -> <IO> Unit`と`resume_task : (once Wake -> <IO> Unit) -> Wake -> <IO> Unit`である。単相なので、名前でABIが決まり、instanceの名前が正式な名前のままになる。`start_task`は、生の操作ごとに節を1つ持つhandlerをタスクの本体にかぶせる。節は継続`k`をランタイムに預けて(待ちに入れるか、実行待ちに戻す)そのまま戻る。ランタイムは後で`resume_task`で`k`に`Wake`の値を渡し、タスクを再開する([マルチコア対応の設計](multicore.md)の「スケジューラ」)。タスクの本体はstdの底の関数で包む。底は`Panic`とIOの失敗を捕まえ、結果を値のまま、引数を預かるextern (`finish_ok`)に渡す。`await`と`root`は預けた値を`take_result`と`root_result`で1回受け取る。`Lin`の結果もthunkに包まずに渡せる([内部の機能](../spec/internal.md)の「`std.Async`の行」)
 - 生の操作の結果はどれも `Wake` を持つ (`Wake` そのものか、`Wake` と預けた token の組)。そのため、ランタイムはどの待ちのタスクにも即値の `Cancelled` (`await_io` と `await_io_until` では預かった token との組) を渡して再開でき、型が合う。これは std の約束で、テストで確かめる
 - 待ちうる包みの関数はどれも取り消しの地点である。取り消しはここで届く ([標準ライブラリ](../spec/stdlib.md) の「取り消し」)
@@ -205,7 +205,7 @@ pub data TryRecvResult a = | Got a | Empty | Drained
 
 std の非同期の操作はどれも次の3段で行う。extern は yield しないので ([エフェクトと handler](../spec/effects.md) の「組み込みの `IO`」)、待つのは eml の側の生の操作である。
 
-1. 受け付け (`submit_*`): buffer とハンドルを登録表の操作の記録へ移して driver に操作を出し、記録の番号を持つ `Lin` の即値の token `OpId` を返す extern。driver がその場で決められる操作は、受け付けで終わる
+1. 受け付け(`submit_*`): bufferとハンドルを登録表の操作の記録へ移してdriverに操作を出し、記録の番号を持つ`Lin`のtoken `OpId`を返すextern。driverがその場で決められる操作は、受け付けで終わる
 2. 待ち: `io_wait` は、操作がもう終わっていれば perform せずに続け、終わっていなければ生の操作 `await_io` でタスクを待たせる。token は `Wake` と組で戻る
 3. 取り出し (`take_*`): token を消費して、結果 (buffer とハンドル) を返すか、操作の IO の失敗を投げる extern。取り消した後も buffer とハンドルを返す。取り消したことは `Wake` で分かる
 

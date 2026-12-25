@@ -814,8 +814,8 @@ impl ProgramBuilder {
             .runtime_target(RuntimeEntry::IoWait)
             .expect("a blocking row names `Async`, so `std.Async` is loaded");
         // `io_wait`の結果`(Wake, OpId)`は構造体のReprなので、型を持たない組の形で同じ構造体を作る。フィールドは
-        // どちらも即値なので、組はRCの葉を持たない。型の規則と同じく、`OpId`を含んでも組の印は`unr`である
-        // (docs/spec/core-ir.mdの「translate が決める印」)
+        // どちらもRCを持たないので、組はRCの葉を持たない。型の規則と同じく、`OpId`を含んでも組の印は`unr`である
+        // (docs/spec/core-ir.mdの「translateが決める印」)
         let layout = self.tuple_layout(2);
         let pair_repr = self.tuple_struct(
             layout,

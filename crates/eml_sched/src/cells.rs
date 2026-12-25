@@ -113,7 +113,7 @@ pub struct CellRef {
 }
 
 impl CellRef {
-    /// `std.Async.Cell` の即値 `(generation << 32) | index` (docs/spec/stdlib.md の「`std.Async`」)。
+    /// emlの値やエントリの引数にする64ビットの語(docs/spec/tasks.mdの「セルと登録表」)。
     pub fn encode(self) -> i64 {
         (i64::from(self.generation) << 32) | i64::from(self.index)
     }
@@ -142,8 +142,8 @@ pub enum Runnable {
         k: Word,
         wake: i64,
     },
-    /// driver の操作を待っていたタスク `cell` を、継続 `k` に `wake` と token `op` を渡して再開する。`k` は仕事が参照を
-    /// 1つ持ち、`op` は記録の番号の即値である。
+    /// driverの操作を待っていたタスク`cell`を、継続`k`に`wake`とtoken `op`を渡して再開する。`k`は仕事が参照を
+    /// 1つ持ち、`op`は記録の番号の語である。
     ResumeIo {
         cell: CellRef,
         worker: u32,
@@ -3335,9 +3335,9 @@ impl Registry {
         Ok(FAST_GO)
     }
 
-    /// タスク `me` が、継続 `k` で token `token` の操作が終わるまで待つ。token は即値で、再開の仕事が継続に返す。
-    /// 終わっていれば、すぐ再開する仕事を返す。取り消しの地点で、終わっていなければ driver への取り消しを `work` に
-    /// 積んで完了を待つ。driver が記憶を使い終わるまで、buffer を返せないためである。取り消しの地点なら、終わっていても
+    /// タスク`me`が、継続`k`でtoken `token`の操作が終わるまで待つ。tokenは記録の番号の語で、再開の仕事が継続に返す。
+    /// 終わっていれば、すぐ再開する仕事を返す。取り消しの地点で、終わっていなければdriverへの取り消しを`work`に
+    /// 積んで完了を待つ。driverが記憶を使い終わるまで、bufferを返せないためである。取り消しの地点なら、終わっていても
     /// いなくても、記録に取り消しを頼んだ印を付ける。
     pub fn park_io(
         &mut self,
@@ -5115,7 +5115,7 @@ unsafe fn grow_read_room<M: Mode>(
     Ok((fresh, handle, raw))
 }
 
-/// channelの操作 (docs/spec/tasks.mdの「channel」)。channelの引数は`std.Chan.Chan`の即値で、放したセルと前のrunの
+/// channelの操作(docs/spec/tasks.mdの「channel」)。channelの引数は`std.Chan.Chan`の番号の語で、放したセルと前のrunの
 /// 値は閉じて空のchannelとして振る舞う。
 impl Registry {
     /// 生きたchannelのセル。放したセル、前のrunの値、タスクかスコープのセルは`None`である。
@@ -5465,10 +5465,10 @@ pub(crate) unsafe fn handle_cell<M: Mode>(
     Ok(h.cell)
 }
 
-/// 借りたハンドル `handle` のセルの番号を `std.Async.Cell` の即値で返す。
+/// 借りたハンドル`handle`のセルの番号を`std.Async.Cell`の値にする語で返す。
 ///
 /// # Safety
-/// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
+/// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2とC3を守る(docs/spec/lir.mdの「エンジンの約束」)。
 pub unsafe fn cell_of<M: Mode>(
     ctx: &Ctx<M>,
     shared: &Arc<Shared>,
@@ -6280,6 +6280,109 @@ fn a_stale_poke_does_nothing() {
     assert!(!g.flag);
 }
 
+/// 長く動くプログラムでは、セルの番号は63ビットの即値の範囲を出る。番号を生の64ビットの語として持ち回る道が、
+/// その大きさでも同じセルを指すことを確かめる
+/// (docs/spec/tasks.mdの「セルと登録表」)。
+#[test]
+fn numbers_past_the_immediate_range_name_their_cells() {
+    // 2^31以上では番号が負になる
+    for start in [1 << 30, 1 << 31] {
+        let mut ctx = test_ctx();
+        let registry = Shared::new(Registry::new(vec![start; 7], 1));
+        let root = registry.lock().open_root().unwrap();
+        let me = running_task(&registry, root);
+        let waiter = running_task(&registry, root);
+        let scope = registry.lock().open_scope(me).unwrap();
+        let gate = registry.lock().open_gate().encode();
+        let job = registry.lock().new_job(0, me);
+        let chan = registry
+            .lock()
+            .new_chan(1, unsafe { Depot::open(&mut ctx) });
+        for n in [
+            root.encode(),
+            me.encode(),
+            waiter.encode(),
+            scope,
+            gate,
+            job.encode(),
+            chan,
+        ] {
+            // 2倍があふれる数は、63ビットに収まらない
+            assert!(n.checked_mul(2).is_none(), "{n}");
+            assert_eq!(CellRef::decode(n).generation, start);
+        }
+
+        // タスクの番号を引数に取る道は、`await`の待ちである
+        let parked = registry
+            .lock()
+            .park(me.encode(), waiter, Word::UNIT)
+            .unwrap();
+        assert!(parked.is_none());
+        assert!(matches!(
+            registry.lock().task_mut(waiter).unwrap().wait,
+            Some(Wait::Cell(c)) if c == me
+        ));
+
+        assert_eq!(
+            registry.lock().scope_cell(scope),
+            Some(CellRef::decode(scope))
+        );
+        assert_eq!(registry.lock().close_scope(scope).unwrap(), scope);
+        assert!(registry.lock().leave_scope(scope, me).unwrap().is_none());
+        assert!(registry.lock().scope_cell(scope).is_none());
+
+        let mut woken = Vec::new();
+        registry.lock().poke_gate(gate, &mut woken).unwrap();
+        registry.lock().release_gate(gate).unwrap();
+        let next = registry.lock().open_gate();
+        assert_eq!(next.index, CellRef::decode(gate).index);
+        assert_eq!(next.generation, start + 1);
+        // 古い番号への知らせは、同じ添字の新しいゲートに届かない
+        registry.lock().poke_gate(gate, &mut woken).unwrap();
+        assert!(woken.is_empty());
+        assert!(matches!(
+            registry.lock().live(next),
+            Some(CellKind::Gate(g)) if !g.flag
+        ));
+
+        let mut out = Vec::new();
+        finish_job(
+            &registry,
+            &solo(&registry),
+            job,
+            End::Value(Word::UNIT),
+            &mut out,
+        )
+        .unwrap();
+        let (_, end) = registry.lock().take_job(job.encode(), me).unwrap();
+        assert_eq!(end, End::Value(Word::UNIT));
+
+        send_now(&registry, chan, 7);
+        let mut held = None;
+        assert_eq!(
+            registry
+                .lock()
+                .reserve_recv(chan, None, false, &mut held, &mut Vec::new())
+                .unwrap(),
+            0
+        );
+        let (cell, _, item) = Hold::take_recv(&mut held, chan).unwrap();
+        assert_eq!(item, Word::imm(7));
+        assert!(registry.lock().pop_raw(cell).unwrap().is_none());
+        let depot = registry
+            .lock()
+            .close_raw(chan, &mut Vec::new())
+            .unwrap()
+            .unwrap();
+        unsafe { depot.close(&mut ctx) }.unwrap();
+        assert!(registry.lock().live(cell).is_none());
+
+        // 次のrunは、放した添字も残った添字もgenerationを続ける
+        let generations = registry.lock().next_generations();
+        assert!(generations.iter().all(|&g| g > start), "{generations:?}");
+    }
+}
+
 #[test]
 fn a_slot_retires_instead_of_wrapping_its_generation() {
     let mut registry = Registry::new(vec![RETIRED - 2], 1);
@@ -6886,8 +6989,8 @@ fn an_op_used_by_another_task_is_an_internal_error() {
     assert!(leaks.is_empty(), "{leaks:?}");
 }
 
-/// 取り出した記録は放すので、同じ token の2度目の取り出しは記録を指さない。token は即値で、型検査が1回だけ使うことを
-/// 守るので、std の包みからは届かない (docs/spec/tasks.md の「操作の記録」)。
+/// 取り出した記録は放すので、同じtokenの2度目の取り出しは記録を指さない。tokenは記録の番号の語で、型検査が1回だけ使うことを
+/// 守るので、stdの包みからは届かない(docs/spec/tasks.mdの「操作の記録」)。
 #[test]
 fn a_second_take_of_an_op_is_an_internal_error() {
     let mut ctx = test_ctx();

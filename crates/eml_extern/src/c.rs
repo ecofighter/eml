@@ -276,7 +276,7 @@ fn submit_row(row: &OwnedRow, params: &[CParam]) -> OwnedRow {
         with_args: Vec::new(),
         held: vec![false; params.len()],
         ret: OpRet::Repr(Repr::Int),
-        // 記録の番号は即値なので、型の Kind によらず `unr` である (docs/spec/core-ir.md の「translate が決める印」)
+        // 記録の番号はReprが`int`の生の語なので、型のKindによらず`unr`である(docs/spec/core-ir.mdの「translateが決める印」)
         ret_mark: Mark::Unr,
         purity: Purity::Effectful,
         faults: narrows,

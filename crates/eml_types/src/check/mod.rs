@@ -979,8 +979,8 @@ fn param_type_vars(
     vars
 }
 
-/// `visit_type_vars` と同じだが、型引数が Kind に効かないハンドルの型 (`Chan a`) の中には下りない。処理系はハンドルの
-/// 即値だけを読み、中身の値に触れないためである (docs/spec/internal.mdの「`extern`」)。
+/// `visit_type_vars`と同じだが、型引数がKindに効かないハンドルの型 (`Chan a`)の中には下りない。処理系はハンドルの
+/// 番号だけを読み、中身の値に触れないためである(docs/spec/internal.mdの「`extern`」)。
 fn visit_outside_handles(
     signature: &Signature,
     id: eml_hir::TypeRefId,

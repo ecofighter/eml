@@ -200,7 +200,7 @@ mod tests {
         .copied()
         .collect();
         marks.sort_by_key(|&(row, _)| row as usize);
-        // タスクの行は、行の一覧の展開とは別に、行の名前で決める。`job_cell`と`chan_cell`は即値を写すだけの同期の行である
+        // タスクの行は、行の一覧の展開とは別に、行の名前で決める。`job_cell`と`chan_cell`は番号の語を写すだけの同期の行である
         // (docs/spec/tasks.mdの「`Async`のタスク」)
         const MODULES: [&str; 6] = [
             "std.Async.",

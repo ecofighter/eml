@@ -1114,9 +1114,9 @@ pub data Failure =
 
 - `Async` は抽象エフェクト (`pub abstract effect`) で、extern のエフェクトではない。生の操作は `std.Async` の外では perform できず、handler の節にも書けない ([エフェクトと handler](effects.md) の「抽象エフェクト」)。生の操作は9つで、どれも `once` である。`await_cell c` は `c` が指すタスクのセルが終わるか、スコープのセルが閉じるまで待つ。`reschedule ()` は実行待ちの列の後ろへ回る。`await_time ms` は `ms` ミリ秒眠り、`ms` が 0 以下なら `reschedule ()` と同じく列の後ろへ回る。`await_drain s` はスコープ `s` に属するタスクがなくなるまで待ち、`s` を閉じない。`await_send c` は channel `c` に枠が空くか閉じるまで、`await_recv c` は品物が来るか閉じるまで待つ。`await_io op` は token `op` が指す driver の操作が終わるまで待ち、再開のときに `Wake` と token の組を返す (下の `OpId` の箇条)。`await_io_until op ms` は `await_io` に今から `ms` ミリ秒の期限を付けた待ちである。期限が来ると driver に操作の取り消しを頼み、取り消した操作が終わってから `Woke` で戻る。期限が来たことは記録に残り、包みが読む (下の「`std.Net`」)。`ms` が 0 以下なら、待ち始めるときに取り消しを頼む。`await_signal s` はシグナル `s` (0 が `Interrupt`、1 が `Terminate`) が来るまで待つ (下の「`std.Signal`」)。どの操作でも、タスクの待ちの登録はいつも高々1つである
 - `Wake` は、ランタイムが待たせたタスクを再開するときに渡す値である。ランタイムは配置の表を見ずに、宣言の順のタグ (`Woke` = 0、`Cancelled` = 1。`eml_lir::WAKE_WOKE`、`WAKE_CANCELLED`) で作る。タグと宣言の順が合うことはテストで確かめる。ランタイムは取り消したタスクを `Cancelled` で再開する
-- `Cell` は登録表の添字 `(generation << 32) | index` を持つ即値で、Kind は `Unr`、Repr は `int` である。`Scope` は `Cell` と同じ形の即値で、Kind は `Unr`、Repr は `int` である。`Task a` はランタイムのタスクのハンドルを中身に持つ `Foreign` で、Kind は型引数によらず `Lin` である
-- `OpId` は driver に出した操作の記録の番号 `(generation << 32) | index` を持つ token の即値で、Kind は `Lin`、Repr は `int` である。受け付けの行が作り、取り出しの行が消費する。即値なので RC を持たず、1回だけ使うことは型検査が守る。待つ間は継続だけをランタイムが預かり、再開のときに token を継続へ返す。受け付けから取り出しまでを1つの包みの関数の中で行うので、利用者のコードは `OpId` を持たず、`Chan` でも送れない。記録に触れるのは受け付けたタスクだけで、ほかのタスクが token を渡すと内部の誤り `an op is used by another task` になる。放した記録の古い token と、2度目の取り出しは内部の誤り `an op names no record` になる。std の包みからはどちらも起きない ([タスク](tasks.md) の「操作の記録」)
-- `Job a` は仕事の token の即値 `(generation << 32) | index` を持つ型で、Kind は `a` によらず `Lin`、Repr は `int` である。`Chan a` と同じく型引数は `Unr` に固定しないが、`Chan a` と違って `Lin` なので、1回だけ使うことは型検査が守る
+- `Cell`は登録表のセルの番号で、Kindは`Unr`、Reprは`int`である。`Scope`は`Cell`と同じ形の番号で、Kindは`Unr`、Reprは`int`である。`Chan a`、`Job a`、`OpId`の値も登録表のセルの番号である。番号の形と、即値との関係は[タスク](tasks.md)の「セルと登録表」にある。`Task a`はランタイムのタスクのハンドルを中身に持つ`Foreign`で、Kindは型引数によらず`Lin`である
+- `OpId`はdriverに出した操作の記録の番号を持つtokenで、Kindは`Lin`、Reprは`int`である。受け付けの行が作り、取り出しの行が消費する。生の語なのでRCを持たず、1回だけ使うことは型検査が守る。待つ間は継続だけをランタイムが預かり、再開のときにtokenを継続へ返す。受け付けから取り出しまでを1つの包みの関数の中で行うので、利用者のコードは`OpId`を持たず、`Chan`でも送れない。記録に触れるのは受け付けたタスクだけで、ほかのタスクがtokenを渡すと内部の誤り`an op is used by another task`になる。放した記録の古いtokenと、2度目の取り出しは内部の誤り`an op names no record`になる。stdの包みからはどちらも起きない([タスク](tasks.md)の「操作の記録」)
+- `Job a`は仕事のtokenの番号を持つ型で、Kindは`a`によらず`Lin`、Reprは`int`である。`Chan a`と同じく型引数は`Unr`に固定しないが、`Chan a`と違って`Lin`なので、1回だけ使うことは型検査が守る
 
 この節が名指す`pub`でない関数は、externの行か、実行系が名前で呼ぶエントリか、ほかのstdのモジュールのための関数で、[内部の機能](internal.md)の「`std.Async`の行」と「stdのモジュールをまたぐ面」にある。
 
@@ -1134,7 +1134,7 @@ body () =
 - `scope f` は、呼んだタスクの今のスコープの子のスコープを開いて今のスコープにし、同じタスクの中で `f s` を動かす。`f s` が値を返しても、失敗しても、取り消されても、スコープのすべてのタスクが終わるまで待ってから今のスコープを元に戻す。この待ちは `shield` の中で行うので、取り消しで外れない
 - `scope` の結果はスコープに最初に記録した失敗 (本体か子かによらず、終わった順) を起こし直すか、記録がなければ本体の結果 (値、失敗、`Cancelled`) である。本体の失敗も記録し、記録した時点で子をすべて取り消す。本体が種類 `Cancelled` の失敗で終わったときは、記録はしないが、子はすべて取り消す。2つ目からの失敗は報告せず、`RunStats.dropped_failures` に数える ([スケジューラ](scheduler.md) の「`RunStats`」)
 - `start_in s f` と `spawn_in s f` は名前を付けたスコープ `s` にタスクを加える。`s` が閉じていれば `Panic` `the scope is closed` を起こす。本体が終わって閉じかけでも、まだタスクの残るスコープには加えられる。旗の立ったスコープに加えたタスクは、作るときに取り消す
-- `Scope`は`Unr`の即値で、子のタスクに渡せ、`scope`の外へも出せる。REPLの束縛にも置ける。離れたスコープと放したスコープの値は、閉じたスコープとして扱う。REPLの前の入力のスコープの値も同じで、後の入力のスコープとはgenerationで見分ける ([タスク](tasks.md) の「セルと登録表」)
+- `Scope`は`Unr`の値で、子のタスクに渡せ、`scope`の外へも出せる。REPLの束縛にも置ける。離れたスコープと放したスコープの値は、閉じたスコープとして扱う。REPLの前の入力のスコープの値も同じで、後の入力のスコープとはgenerationで見分ける([タスク](tasks.md)の「セルと登録表」)
 - タスクは自分のスコープより長く生きない。スコープはタスクがすべて終わるまで閉じず、タスクが開いたスコープはタスクの底より前に閉じる
 
 ### タスクの上限
@@ -1302,7 +1302,7 @@ body () =
 | `TrySendResult` | `Accepted`、`Full a`、`Refused a` を持つ型 | eml (`deriving (Eq, Show)`) |
 | `TryRecvResult` | `Got a`、`Empty`、`Drained` を持つ型 | eml (`deriving (Eq, Show)`) |
 
-- `Chan a`は登録表の添字を持つ`Unr`の即値で、Kindは`a`によらず`Unr`である。channelは`close`で放す資源で、閉じて空になった時点でその場で放す。閉じないままのchannelと、閉じても品物の残ったchannelはrunの終わりに放し、残った品物をそのとき落とす。放したchannelの値は、閉じて空のchannelとして振る舞う (`Scope`と同じ)。1回だけの受け渡しには`Task a`と`await`を使う。`Task a`は`Lin`で、捨てれば後始末が走るためである
+- `Chan a`は登録表の番号を持つ`Unr`の値で、Kindは`a`によらず`Unr`である。channelは`close`で放す資源で、閉じて空になった時点でその場で放す。閉じないままのchannelと、閉じても品物の残ったchannelはrunの終わりに放し、残った品物をそのとき落とす。放したchannelの値は、閉じて空のchannelとして振る舞う(`Scope`と同じ)。1回だけの受け渡しには`Task a`と`await`を使う。`Task a`は`Lin`で、捨てれば後始末が走るためである
 - `new n` は容量 `n` の channel を作る。0 は待ち合わせで、負の数は 0 として扱う。積めるのは、積んだ品物の数が容量と待っている受け手の数の和より少ないときである。そのため、容量 0 でも受け手が待っていれば1つ積める
 - `send x c` は、積めれば積んで `Sent` を返し、積めなければ枠が空くか閉じるまで待つ。閉じていれば `x` を `Rejected x` で返す。`recv c` は、品物があれば取って `Some` で返し、なければ品物が来るか閉じるまで待つ。閉じて空なら `None` を返す
 - `try_send` と `try_recv` は待たない。`try_send` は、積めれば `Accepted`、満ちていれば `Full x`、閉じていれば `Refused x` を返す。`try_recv` は、品物があれば `Got x`、空なら `Empty`、閉じて空なら `Drained` を返す。どちらも row に `Async` を持たないので、タスクの外でも呼べる

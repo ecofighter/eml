@@ -4,7 +4,7 @@
 -- `std.Async` の `chan_wait_send` と `chan_wait_recv` を通す (docs/spec/effects.md の「抽象エフェクト」)
 import Async (Async)
 
--- 登録表の添字 `(generation << 32) | index` を持つ即値である。Kind は `a` によらず `Unr`
+-- 登録表のセルの番号を持つ(docs/spec/tasks.mdの「セルと登録表」)。Kindは`a`によらず`Unr`
 pub extern data Chan a
 
 -- コンストラクタの名前はモジュールの中で重ねられないので、3つの型で別の名前にする

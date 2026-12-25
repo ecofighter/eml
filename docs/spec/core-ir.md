@@ -172,7 +172,7 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
 
 #### 表の印の列
 
-- externの行 (`eml_extern::FunctionRow`) は、`params`と`ret`と並べて`param_marks: &'static [Mark]`と`ret_mark: Mark`を持つ。印はLIRの印と同じ3値 (`unr`、`lin`、`poly`) で、`Mark`は`eml_extern`が持ち`eml_lir`が再公開する。externの関数の引数に現れる型変数はスキームで`Unr`に固定される ([内部の機能](internal.md)の「`extern`」) ので、型変数の位置 (`std.Array.get`の要素) と、Kindが要素に従う`Array a`は`unr`である。固定しない位置 (コールバックの最後の結果、結果だけの型変数、預かる引数の型変数) は`poly`で、verifierはどの印の値も通す。`exit`の結果の印は、行の`ret_mark`でなく、translateが具体化した結果の型から決める ([LIR](lir.md)の「戻らないextern」)。`std.Async.OpId`はKindが`Lin`でもReprが`int`の即値なので、その位置の印は`unr`である (上の「translateが決める印」)
+- externの行(`eml_extern::FunctionRow`)は、`params`と`ret`と並べて`param_marks: &'static [Mark]`と`ret_mark: Mark`を持つ。印はLIRの印と同じ3値(`unr`、`lin`、`poly`)で、`Mark`は`eml_extern`が持ち`eml_lir`が再公開する。externの関数の引数に現れる型変数はスキームで`Unr`に固定される([内部の機能](internal.md)の「`extern`」)ので、型変数の位置(`std.Array.get`の要素)と、Kindが要素に従う`Array a`は`unr`である。固定しない位置(コールバックの最後の結果、結果だけの型変数、預かる引数の型変数)は`poly`で、verifierはどの印の値も通す。`exit`の結果の印は、行の`ret_mark`でなく、translateが具体化した結果の型から決める([LIR](lir.md)の「戻らないextern」)。`std.Async.OpId`はKindが`Lin`でもReprが`int`の生の語なので、その位置の印は`unr`である(上の「translateが決める印」)
 
   | 行 | 引数 | 結果 |
   |---|---|---|
@@ -279,7 +279,7 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
 - `std.MutArray.length` と `read` は、宣言の型では結果と配列の組を返す (`MutArray a -> Int -> <Panic> (a, MutArray a)`)。extern は借りない引数を消費するので、組を作る extern にすると、読むたびに組を確保する。そこで行は配列を借り (`FunctionRow::borrowed`)、要素だけを返し、`with_args: [0]` を持つ ([LIR](lir.md) の「extern の借用」)
 - `std.FileIn`、`std.Stdin`、`std.Proc` の読み (`read_all`、`read_line_raw`、`read_all_bytes`、`read_line_bytes_raw`、`read_chunk`) も同じ形である。宣言の型は読んだ結果とハンドル (`FileIn`、`Stdin`、`Child`) の組を返し (`FileIn -> <IO> (String, FileIn)`)、行はハンドルを借りて結果だけを返す。`with_args` はハンドルの位置で、`read_chunk : Bytes -> FileIn -> <IO> (Bytes, FileIn)` (`Stdin` と `Child` も同じ形) だけは `[1]`、ほかは `[0]` である
 - `std.Async.task_cell : Task a -> (Cell, Task a)`も同じ形で、ハンドルを借りてセル (`int`) だけを返し、`with_args: [0]`を持つ。ハンドルは`Lin`なので行の引数の印は`lin`で、この引数は借りたうえで預かる引数でもある ([内部の機能](internal.md)の「`extern`」)
-- `std.Async.job_cell : Job a -> (Cell, Job a)`も同じ形で、tokenを借りてセル (`int`) だけを返し、`with_args: [0]`を持ち、引数を預からない。`Job a`は即値なのでRCを持たない ([内部の機能](internal.md)の「`std.Async`の行」)
+- `std.Async.job_cell : Job a -> (Cell, Job a)`も同じ形で、tokenを借りてセル(`int`)だけを返し、`with_args: [0]`を持ち、引数を預からない。`Job a`はReprが`int`の生の語なのでRCを持たない([内部の機能](internal.md)の「`std.Async`の行」)
 - `std.Async.op_ready : OpId -> Int -> <IO> (Int, OpId)`もtokenを借りて結果の番号 (`int`) だけを返し、`with_args: [0]`を持ち、引数を預からない ([内部の機能](internal.md)の「`std.Async`の行」)
 - `std.Net`の`op_listener`、`op_stream`、`op_outcome`、`op_done`もtokenを借りてリスナー、ストリーム、結果の番号 (`int`)、終わったか (`Bool`) だけを返し、`local_port : TcpListener -> (Int, TcpListener)`と`peer_addr : TcpStream -> (String, TcpStream)`はハンドルを借りてポートと番地だけを返す。どれも`with_args: [0]`を持ち、引数を預からない。`local_port`と`peer_addr`の行は`std.MutArray.length`と同じく`Pure`である ([内部の機能](internal.md)の「`std.Net`の行」)
 - `std.Tls`の`pull_tls`、`status`、`error_message`、`line_ready`、`take_line`は`Conn`を借りて結果 (`Bytes`、`int`、`String`) だけを返し、`with_args: [0]`を持つ。`read_plain : Bytes -> Conn -> <IO> (Bytes, Conn)`は`std.FileIn.read_chunk`と同じ形で、`with_args: [1]`を持つ。どれも引数を預からない ([内部の機能](internal.md)の「`std.Tls`の行」)。`push_tls`と`write_plain`は、下の書き込みと同じ形である

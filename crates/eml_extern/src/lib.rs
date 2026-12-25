@@ -284,16 +284,16 @@ table! {
         MutArray => generic_type_row("core.Prelude.MutArray", Lin),
         UnboxedArray => generic_type_row("core.Prelude.UnboxedArray", Unr),
         MutUnboxedArray => generic_type_row("core.Prelude.MutUnboxedArray", Lin),
-        // 登録表の添字の即値と、タスクのハンドルを中身に持つ `Foreign` (docs/spec/stdlib.md の「`std.Async`」)
+        // 登録表のセルの番号と、タスクのハンドルを中身に持つ`Foreign` (docs/spec/stdlib.mdの「`std.Async`」)
         Cell => type_row("std.Async.Cell", Unr, Repr::Int),
         Task => generic_type_row("std.Async.Task", Lin),
         Scope => type_row("std.Async.Scope", Unr, Repr::Int),
-        // driver の操作の記録の番号を持つ即値。1回だけ使うことは型検査が守る (docs/spec/stdlib.md の「`std.Async`」)
+        // driverの操作の記録の番号。1回だけ使うことは型検査が守る(docs/spec/stdlib.mdの「`std.Async`」)
         OpId => type_row("std.Async.OpId", Lin, Repr::Int),
-        // 仕事の token の即値。`Chan` と同じハンドルの型だが、1回だけ使うことは型検査が守るので `Lin` で、Kind は
-        // 結果の型によらない (docs/spec/stdlib.md の「`std.Async`」)
+        // 仕事のtokenの番号。`Chan`と同じハンドルの型だが、1回だけ使うことは型検査が守るので`Lin`で、Kindは
+        // 結果の型によらない(docs/spec/stdlib.mdの「`std.Async`」)
         Job => TypeRow { linearity: Lin, ..handle_type_row("std.Async.Job") },
-        // 登録表の添字の即値。Kind は中身の型によらない (docs/spec/stdlib.md の「`std.Chan`」)
+        // 登録表の番号。Kindは中身の型によらない(docs/spec/stdlib.mdの「`std.Chan`」)
         Chan => handle_type_row("std.Chan.Chan"),
         // 登録表の添字ではない。プロセスに1つの数の表の欄の番地である (docs/spec/stdlib.mdの「`std.Atomic`」)
         Counter => TypeRow {
@@ -337,8 +337,8 @@ pub struct TypeRow {
     /// 型引数の数。`kind_follows_params` の行では、型引数は共変で、`Unr` の行の Kind は引数の Kind に従う。そうでない行
     /// (ハンドルの型) の型引数は両方向である (docs/spec/types.md の「Kind」)。
     pub params: usize,
-    /// 型引数の Kind が値の Kind に効くか。ハンドルの型 (`Chan a`) は効かない。値は登録表の添字の即値で、中身の値の
-    /// 持ち主は処理系の表だからである (docs/spec/types.md の「Kind」)。
+    /// 型引数のKindが値のKindに効くか。ハンドルの型(`Chan a`)は効かない。値は登録表の番号で、中身の値の
+    /// 持ち主は処理系の表だからである(docs/spec/types.mdの「Kind」)。
     pub kind_follows_params: bool,
     /// 値の Repr。translate は extern の型の Repr をここから読む。型検査は `Unit` を要素のないタプルにするので、translate は
     /// `Unit` の行を読まない。この行が要素のないタプルの Repr と同じであることは、結合テストが確かめる。
@@ -367,8 +367,8 @@ const fn type_row(name: &'static str, linearity: Linearity, repr: Repr) -> TypeR
     }
 }
 
-/// 型引数を1つ持つが、その Kind に引数が効かないハンドル。値は登録表の添字の即値で、既定の Kind は `Unr` である。
-/// 線形性を変えたい行は `linearity` を上書きする。
+/// 型引数を1つ持つが、そのKindに引数が効かないハンドル。値は登録表の番号で、既定のKindは`Unr`である。
+/// 線形性を変えたい行は`linearity`を上書きする。
 const fn handle_type_row(name: &'static str) -> TypeRow {
     TypeRow {
         params: 1,
@@ -1536,7 +1536,7 @@ table! {
                 Purity::Effectful,
             ),
         ),
-        // token は即値で、再開のときに継続へ返す。預かるのは継続だけである (docs/spec/tasks.md の「`Async` のタスク」)
+        // tokenは記録の番号の語で、再開のときに継続へ返す。預かるのは継続だけである(docs/spec/tasks.mdの「`Async`のタスク」)
         AsyncParkIo => holding(
             &[false, true],
             kinded(
@@ -1588,13 +1588,13 @@ table! {
                 )
             },
         ),
-        // 仕事の行 (docs/spec/internal.mdの「`std.Async`の行」)。tokenは即値で、RCを持たない。`fork_job`は引数の閉包を
+        // 仕事の行(docs/spec/internal.mdの「`std.Async`の行」)。tokenは番号の語で、RCを持たない。`fork_job`は引数の閉包を
         // 預からない
         AsyncForkJob => kinded("std.Async.fork_job", &[TObj], &[Poly], Int, Unr, Purity::Effectful),
         AsyncJobCell => borrowing(&[true], FunctionRow { with_args: &[0], ..row("std.Async.job_cell", &[Int], Int, Purity::Pure) }),
         AsyncTakeJob => kinded("std.Async.take_job", &[Int], &[Unr], TObj, Poly, Purity::Effectful),
         AsyncDropJob => row("std.Async.drop_job", &[Int], Unit, Purity::Effectful),
-        // channelの行 (docs/spec/internal.mdの「`std.Chan`の行」)。channelの引数は即値で、RCを持たない
+        // channelの行(docs/spec/internal.mdの「`std.Chan`の行」)。channelの引数は番号の語で、RCを持たない
         ChanNewRaw => row("std.Chan.new_raw", &[Int], Int, Purity::Effectful),
         ChanToCell => row("std.Chan.chan_cell", &[Int], Int, Purity::Pure),
         ChanReserveSend => row("std.Chan.reserve_send", &[Int, Enum], Int, Purity::Effectful),

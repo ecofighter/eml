@@ -586,8 +586,8 @@ fn every_extern_function_row_has_the_marks_of_its_std_signature() {
     }
 }
 
-/// 宣言の型 `ty` から読む印。Repr が RC の対象でない値は、型の Kind によらず `Unr` である (`std.Async.OpId` の
-/// 即値。docs/spec/core-ir.md の「translate が決める印」)。
+/// 宣言の型`ty`から読む印。ReprがRCの対象でない値は、型のKindによらず`Unr`である(`std.Async.OpId`の
+/// 番号。docs/spec/core-ir.mdの「translateが決める印」)。
 fn declared_mark(types: &TypeStore, ty: TypeId, program: &eml_hir::Program) -> Mark {
     if !boxed_repr(types, ty, program).is_rc() {
         return Mark::Unr;
