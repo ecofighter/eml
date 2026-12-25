@@ -771,6 +771,43 @@ pub fn held_join(n: usize) -> Source {
     program(text)
 }
 
+/// 先に`match`の値と`n`個の値を作り、値を`let`のパターンで分解してから`n`腕の`match`を置き、`match`の後でどの文字列の
+/// 長さも足し、どの値も`keep`に渡す。値は合流の後でも生きているので、分解した文字列は借りたまま合流をまたぐ
+/// (docs/spec/lir.mdの「所有を取る時点」)。
+pub fn borrowed_join(n: usize) -> Source {
+    let mut text = String::from(
+        "import std.String\n\ndata P =\n  | P String U\n\ndata U =\n  | S P\n  | N\n\n\
+         mk : Int -> <Panic> P\nmk n = if n == 0 then P \"a\" N else P \"b\" (S (mk (n - 1)))\n\n\
+         num : Int -> <Panic> Int\nnum n = if n == 0 then 0 else num (n - 1)\n\n\
+         keep : P -> <Panic> Int\nkeep p = match p with\n  | P _ N -> 1\n  | P _ (S q) -> keep q\n\n\
+         main : Unit -> <IO, Panic> Unit\nmain () =\n  let t = num 3\n",
+    );
+    for i in 0..n {
+        writeln!(text, "  let p{i} = mk {}", i % 3).unwrap();
+    }
+    for i in 0..n {
+        writeln!(text, "  let (P s{i} _) = p{i}").unwrap();
+    }
+    text.push_str("  let r =\n    match t with\n");
+    for k in 0..n {
+        writeln!(text, "      | {k} -> {k}").unwrap();
+    }
+    text.push_str("      | _ -> 0\n  let c0 = r\n");
+    for i in 0..n {
+        writeln!(text, "  let c{} = c{i} + String.byte_length s{i}", i + 1).unwrap();
+    }
+    for i in 0..n {
+        let acc = if i == 0 {
+            format!("c{n}")
+        } else {
+            format!("e{i}")
+        };
+        writeln!(text, "  let e{} = {acc} + keep p{i}", i + 1).unwrap();
+    }
+    writeln!(text, "  println (show e{n})").unwrap();
+    program(text)
+}
+
 /// `n`個の文字列を`let`で作り、`n`個の`if`で順に1つずつ呼び出しに貸す。`same`は本当の呼び出しなので、どの`if`も
 /// 巻き戻しの地点を持つ。地点kは後の値と、そこまでに合わせた`h`を持つので、隣の地点の集合はどちらも他方を含まない。
 pub fn lent_lets(n: usize) -> Source {

@@ -1493,6 +1493,48 @@ fn a_field_cannot_be_read_after_its_owner_is_given_up() {
     );
 }
 
+/// 持ち主`p.1`から借りた`s.2`が合流をまたぎ、合流の後で読まれる。`b1`と`b2`は合流へ入る前に`left`と`right`を置く。
+fn borrowed_across_a_join(left: &str, right: &str) -> String {
+    format!(
+        "\
+layout Box {{ Box(obj) }}
+entry f
+fn f(t.0: int, p.1: obj) -> obj {{
+  unpack p.1 Box #0(s.2: obj)
+  switch t.0 {{ 0 -> b1, _ -> b2 }}
+b1:
+{left}  jump b3(1)
+b2:
+{right}  jump b3(2)
+b3(n.3: int):
+  let l.4: int = extern std.String.byte_length(s.2)
+  dup s.2
+  decref p.1
+  return s.2
+}}
+"
+    )
+}
+
+/// 借りた変数は、合流点のエントリの所有に持ち主が入っていれば、合流の後でも読める。どの辺も持ち主を所有して入る
+/// ので、合流点の所有は辺の所有と同じである(docs/spec/lir.mdの「verifier」)。1つの辺だけが持ち主を解いて
+/// フィールドを受け取ると、辺の所有が違うので拒む。どの辺も持ち主を手放せば、合流の後で読むことを拒む。
+#[test]
+fn a_borrowed_field_used_after_a_join_needs_its_owner_on_every_edge() {
+    assert_eq!(check(&borrowed_across_a_join("", "")), Ok(()));
+    assert_eq!(
+        check(&borrowed_across_a_join("  release p.1 Box #0(s.2)\n", "")),
+        Err("a jump to b3 owns [p.1] but an earlier jump to it owns [s.2] in `f`".to_string())
+    );
+    assert_eq!(
+        check(&borrowed_across_a_join("  decref p.1\n", "  decref p.1\n")),
+        Err(
+            "`s.2` is lent to `std.String.byte_length` after its owner `p.1` was given up in `f`"
+                .to_string()
+        )
+    );
+}
+
 #[test]
 fn a_field_consumed_after_its_owner_is_given_up_was_moved() {
     // 持ち主も手放した後に借りた変数を消費するか手放すと、移動の後の使用として報告する

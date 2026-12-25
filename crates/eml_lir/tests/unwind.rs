@@ -150,6 +150,36 @@ b1:
 }
 
 #[test]
+fn a_borrowed_field_crossing_a_join_and_a_call_is_not_listed() {
+    // `s.3`は`p.1`から借りたまま合流をまたぎ、合流の後の呼び出しもまたぐ。巻き戻しで手放すのは持ち主の`p.1`だけで
+    // ある(docs/spec/lir.mdの「所有を取る時点」)
+    let text = "\
+layout P { P(obj) }
+entry g
+fn g(x.0: obj) -> obj {
+  let z.1: obj = extern std.Prelude.exit(1)
+  decref x.0
+  return z.1
+}
+fn f(t.0: int, p.1: obj, x.2: obj) -> obj {
+  unpack p.1 P #0(s.3: obj)
+  switch t.0 { 0 -> b1, _ -> b2 }
+b1:
+  jump b3(1)
+b2:
+  jump b3(2)
+b3(n.4: int):
+  let r.5: obj = call g(x.2)
+  decref r.5
+  dup s.3
+  decref p.1
+  return s.3
+}
+";
+    assert_eq!(points_of(text, "f"), [point(3, 0, &[(1, 1)], None)]);
+}
+
+#[test]
 fn effectful_extern_and_yield_abort_are_points() {
     let text = "\
 entry g

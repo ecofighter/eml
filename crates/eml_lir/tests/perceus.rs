@@ -789,9 +789,9 @@ fn live_owner(p.0: obj) -> obj {
 
 #[test]
 fn a_field_live_at_a_join_is_resolved_once_before_the_switch() {
-    // 合流するブロックは所有だけで始まるので、行き先で生きている`a.2`は所有にする。`a.2`は`switch`の2つの行き先で
-    // 生きているので、`p`を`switch`の前で1回解く(docs/spec/lir.mdの「所有を取る時点」の5.)。`b.3`を使わない`b2`は
-    // それを手放す
+    // 持ち主`p`は合流のエントリで生きていないので、行き先で生きている`a.2`は所有にする。`a.2`は`switch`の2つの
+    // 行き先で生きているので、`p`を`switch`の前で1回解く(docs/spec/lir.mdの「所有を取る時点」の5.)。`b.3`を使わない
+    // `b2`はそれを手放す
     let shown = perceus_text(
         "\
 layout core.Prelude.Bool { False, True }
@@ -1057,10 +1057,10 @@ b4:
 }
 
 #[test]
-fn a_descendant_under_an_owned_field_is_dupped_when_the_owner_is_resolved() {
-    // s.5 の `++` が c.2 を消費しても c.2 は後で生き、o.0 も生きているので、c.2 を `dup` で所有にする。その後 o.0 は
-    // 2回目の `unpack` で死ぬ。t.7 で o.0 を解くとき、g.3 と o.0 の間の c.2 はもう所有されているので、`release` で
-    // c.2 から g.3 を受け取らず、g.3 を `dup` する (spec の「持ち主を解く」の 3.)
+fn a_field_consumed_while_its_owner_lives_stays_borrowed() {
+    // s.5の`++`がc.2を消費しても、o.0はまだ生きているので、c.2は借りたままで、消費の`dup`を1つだけ置く(specの
+    // 「所有を取る時点」)。o.0は2回目の`unpack`で死んで保持され、t.7がg.3を消費する所で解く。g.3とo.0の間の
+    // c.2もこの後で要るので、`release`はc.2を受け取り、g.3は`dup`する(specの「持ち主を解く」の3.)
     let shown = perceus_text(
         "\
 layout Outer { Outer(obj) }
@@ -1078,8 +1078,11 @@ fn f(o.0: obj, k.1: obj) -> obj {
 }
 ",
     );
-    assert!(shown.contains("dup g.3"), "{shown}");
-    assert!(!shown.contains("release"), "{shown}");
+    assert_eq!(shown.matches("dup c.2").count(), 1, "{shown}");
+    assert!(
+        shown.find("dup g.3").unwrap() < shown.find("release o.0 Outer #0(c.2)").unwrap(),
+        "{shown}"
+    );
     insta::assert_snapshot!(shown, @"
     layout Inner { Inner(obj, int) }
     layout Outer { Outer(obj) }
@@ -1089,11 +1092,10 @@ fn f(o.0: obj, k.1: obj) -> obj {
       unpack o.0 Outer #0(c.2: obj)
       unpack c.2 Inner #0(g.3: obj, n.4: int)
       dup c.2
-      dup c.2
       let s.5: obj = extern core.Prelude.++(c.2, k.1)
       unpack o.0 Outer #0(c.6: obj)
       dup g.3
-      decref o.0
+      release o.0 Outer #0(c.2)
       let t.7: obj = extern core.Prelude.++(s.5, g.3)
       let q.8: obj = con Pair #0(t.7, c.2)
       return q.8
@@ -2203,6 +2205,331 @@ fn interleaved_live_values(n: usize) -> String {
     text
 }
 
+/// n個の持ち主`p.i`がフィールド`s.i`を1つずつ貸し、m本の腕の`switch`の後の合流で、どの`s.i`も読み、どの`p.i`も
+/// 消費する(`jl`の形)。持ち主は合流で生きているので、`s.i`は借りたまま合流をまたぐ。`jump`ごとに`s.i`の所有を
+/// 取ると、`dup`はn(m + 1)個になる(docs/spec/lir.mdの「所有を取る時点」の3.)。
+fn live_join(n: usize, m: usize) -> String {
+    let mut text = String::from(
+        "layout Box { Box(obj) }\nentry f\nfn keep(p.0: obj) -> int {\n  return 1\n}\nfn f(t.0: int) -> int {\n",
+    );
+    for i in 0..n {
+        text.push_str(&format!("  let c.{}: obj = const \"a\"\n", 1 + i));
+        text.push_str(&format!(
+            "  let p.{}: obj = con Box #0(c.{})\n",
+            1 + n + i,
+            1 + i
+        ));
+        text.push_str(&format!(
+            "  unpack p.{} Box #0(s.{}: obj)\n",
+            1 + n + i,
+            1 + 2 * n + i
+        ));
+    }
+    let cases: Vec<String> = (0..m).map(|k| format!("{k} -> b{}", k + 1)).collect();
+    text.push_str(&format!(
+        "  switch t.0 {{ {}, _ -> b{} }}\n",
+        cases.join(", "),
+        m + 1
+    ));
+    let join = m + 2;
+    for k in 0..=m {
+        text.push_str(&format!("b{}:\n  jump b{join}({k})\n", k + 1));
+    }
+    let mut next = 1 + 3 * n;
+    text.push_str(&format!("b{join}(r.{next}: int):\n"));
+    let joined = next;
+    for i in 0..n {
+        text.push_str(&format!(
+            "  let l.{}: int = extern std.String.byte_length(s.{})\n",
+            next + 1,
+            1 + 2 * n + i
+        ));
+        text.push_str(&format!(
+            "  let k.{}: int = call keep(p.{})\n",
+            next + 2,
+            1 + n + i
+        ));
+        next += 2;
+    }
+    text.push_str(&format!("  return r.{joined}\n}}\n"));
+    text
+}
+
+fn wide_live_join(n: usize) -> String {
+    live_join(n, n)
+}
+
+/// 1つの持ち主`o.0`のn個のフィールドが、n本の腕の`switch`の後の合流をまたいで読まれ、合流の後で`o.0`を消費する。
+/// どの`jump`も所有を取らず何も置かないので、`jump`の前で写像の全体を歩き、持ち主に属する変数を回すと、出力を
+/// 変えずにフィールドと腕の積の手間を取る。持ち主が1つなので、`live_join`より大きい形を1秒以内に流せる。
+fn live_fields_join(n: usize) -> String {
+    let slots = vec!["obj"; n].join(", ");
+    let fields: Vec<String> = (0..n).map(|i| format!("s.{}: obj", 2 + i)).collect();
+    let mut text = format!(
+        "layout Big {{ Big({slots}) }}\nentry f\nfn keep(p.0: obj) -> int {{\n  return 1\n}}\nfn f(o.0: obj, t.1: int) -> int {{\n  unpack o.0 Big #0({})\n",
+        fields.join(", ")
+    );
+    let cases: Vec<String> = (0..n).map(|k| format!("{k} -> b{}", k + 1)).collect();
+    text.push_str(&format!(
+        "  switch t.1 {{ {}, _ -> b{} }}\n",
+        cases.join(", "),
+        n + 1
+    ));
+    let join = n + 2;
+    for k in 0..=n {
+        text.push_str(&format!("b{}:\n  jump b{join}({k})\n", k + 1));
+    }
+    let joined = 2 + n;
+    text.push_str(&format!("b{join}(r.{joined}: int):\n"));
+    for i in 0..n {
+        text.push_str(&format!(
+            "  let l.{}: int = extern std.String.byte_length(s.{})\n",
+            joined + 1 + i,
+            2 + i
+        ));
+    }
+    text.push_str(&format!(
+        "  let k.{}: int = call keep(o.0)\n  return r.{joined}\n}}\n",
+        joined + 1 + n
+    ));
+    text
+}
+
+/// `dup`の文の数。
+fn dups_of(shown: &str) -> usize {
+    shown
+        .lines()
+        .filter(|line| line.trim_start().starts_with("dup "))
+        .count()
+}
+
+/// 借りたフィールドは持ち主を所有している間は借りたままなので、持ち主が合流の後で生きていれば、合流をまたいでも
+/// 所有を取らない。どの辺も同じ所有と同じ写像を渡し、合流の後でフィールドを読んでも何も足さない
+/// (docs/spec/lir.mdの「所有を取る時点」)。
+#[test]
+fn borrowed_fields_of_live_owners_cross_a_join_without_a_dup() {
+    let shown = perceus_text(&live_join(2, 2));
+    insta::assert_snapshot!(function(&shown, "f"), @r#"
+    fn f(t.0: int) -> int {
+      let c.1: obj = const "a"
+      let p.2: obj = con Box #0(c.1)
+      unpack p.2 Box #0(s.3: obj)
+      let c.4: obj = const "a"
+      let p.5: obj = con Box #0(c.4)
+      unpack p.5 Box #0(s.6: obj)
+      switch t.0 { 0 -> b1, 1 -> b2, _ -> b3 }
+    b1:
+      jump b4(0)
+    b2:
+      jump b4(1)
+    b3:
+      jump b4(2)
+    b4(r.7: int):
+      let l.8: int = extern std.String.byte_length(s.3)
+      let k.9: int = call keep(p.2)
+      let l.10: int = extern std.String.byte_length(s.6)
+      let k.11: int = call keep(p.5)
+      return r.7
+    }
+    "#);
+    let shown = perceus_text(&live_join(64, 64));
+    let f = function(&shown, "f");
+    assert_eq!(dups_of(&f), 0, "{f}");
+    assert_eq!(releases(&f), 0, "{f}");
+}
+
+/// 合流をまたぐ借りたフィールドが多い形を、`WIDE`個の持ち主と`WIDE`本の腕(`jl`の形)と、1つの持ち主の`MANY`個の
+/// フィールドと`MANY`本の腕で流す。`jump`ごとに借りた変数の所有を取るか、`jump`の前で写像の全体を歩くと、
+/// フィールドと腕の積の手間を取る(docs/spec/lir.mdの「Perceus の時間」)。
+#[test]
+fn borrowed_fields_crossing_a_wide_join_are_rewritten_in_linear_time() {
+    assert_linear_in_width(
+        &[(wide_live_join, WIDE), (live_fields_join, MANY)],
+        |text| {
+            perceus_text(text);
+        },
+    );
+}
+
+/// 持ち主がまだ生きている間にフィールドを消費しても、フィールドは借りたままで、消費の`dup`を1つだけ置く。後で
+/// 読むフィールドに、所有を取る`dup`も、手放す`decref`も足さない(docs/spec/lir.mdの「所有を取る時点」の1.)。
+#[test]
+fn a_field_consumed_and_read_while_its_owner_lives_gets_one_dup() {
+    let shown = perceus_text(
+        "\
+layout P { P(obj, int) }
+entry f
+fn own(s.0: obj) -> obj {
+  return s.0
+}
+fn keep(p.0: obj) -> int {
+  return 1
+}
+fn f(p.0: obj) -> obj {
+  unpack p.0 P #0(s.1: obj, n.2: int)
+  let b.3: obj = call own(s.1)
+  let l.4: int = extern std.String.byte_length(s.1)
+  let k.5: int = call keep(p.0)
+  return b.3
+}
+",
+    );
+    insta::assert_snapshot!(function(&shown, "f"), @"
+    fn f(p.0: obj) -> obj {
+      unpack p.0 P #0(s.1: obj, n.2: int)
+      dup s.1
+      let b.3: obj = call own(s.1)
+      let l.4: int = extern std.String.byte_length(s.1)
+      let k.5: int = call keep(p.0)
+      return b.3
+    }
+    ");
+}
+
+/// 合流を越えて読む借りたフィールドの持ち主と、それを読む関数`read`の宣言。
+const BOX_HEAD: &str = "\
+layout Box { Box(obj) }
+entry f
+fn keep(p.0: obj) -> int {
+  return 1
+}
+fn read(borrowed o.0: obj, c.1: obj) -> int {
+  return 1
+}
+";
+
+#[test]
+fn a_field_of_an_owner_a_jump_passes_on_is_owned_on_every_edge() {
+    // 持ち主`p`は`jump`の引数として消費され、合流のエントリで生きていない。`p`から借りた`s`は合流の後で読むので、
+    // `jump`が最後の参照を消費する持ち主のフィールドとして、どの辺でも所有にして`dup`する。所有にしないと、`s`は
+    // 手放した持ち主から借りたまま合流をまたぐ(docs/spec/lir.mdの「所有を取る時点」の3.)
+    let shown = perceus_borrowed_text(&format!(
+        "{BOX_HEAD}\
+fn f(t.0: int, p.1: obj) -> int {{
+  unpack p.1 Box #0(s.2: obj)
+  switch t.0 {{ 0 -> b1, _ -> b2 }}
+b1:
+  jump b3(p.1)
+b2:
+  jump b3(p.1)
+b3(q.3: obj):
+  let l.4: int = extern std.String.byte_length(s.2)
+  let k.5: int = call keep(q.3)
+  return l.4
+}}
+"
+    ));
+    insta::assert_snapshot!(function(&shown, "f"), @"
+    fn f(t.0: int, p.1: obj) -> int {
+      unpack p.1 Box #0(s.2: obj)
+      switch t.0 { 0 -> b1, _ -> b2 }
+    b1:
+      dup s.2
+      jump b3(p.1)
+    b2:
+      dup s.2
+      jump b3(p.1)
+    b3(q.3: obj):
+      let l.4: int = extern std.String.byte_length(s.2)
+      decref s.2
+      let k.5: int = call keep(q.3)
+      return l.4
+    }
+    ");
+}
+
+#[test]
+fn a_borrowed_field_one_edge_passes_on_leaves_the_map_of_the_join() {
+    // `s`は片方の辺だけで`jump`の引数として消費され、合流のエントリで生きていない。その辺は`s`を写像から除くので、
+    // 合流へは両方の辺から同じ写像が届く。これを確かめるのはdebugビルドの、写像が等しいことの`debug_assert`である
+    // (docs/spec/lir.mdの「経路ごとの状態」)
+    let shown = perceus_borrowed_text(&format!(
+        "{BOX_HEAD}\
+fn f(t.0: int, p.1: obj) -> obj {{
+  unpack p.1 Box #0(s.2: obj)
+  switch t.0 {{ 0 -> b1, _ -> b2 }}
+b1:
+  jump b3(s.2)
+b2:
+  let c.4: obj = const \"x\"
+  jump b3(c.4)
+b3(x.3: obj):
+  let k.5: int = call keep(p.1)
+  return x.3
+}}
+"
+    ));
+    insta::assert_snapshot!(function(&shown, "f"), @r#"
+    fn f(t.0: int, p.1: obj) -> obj {
+      unpack p.1 Box #0(s.2: obj)
+      switch t.0 { 0 -> b1, _ -> b2 }
+    b1:
+      dup s.2
+      jump b3(s.2)
+    b2:
+      let c.3: obj = const "x"
+      jump b3(c.3)
+    b3(x.4: obj):
+      let k.5: int = call keep(p.1)
+      return x.4
+    }
+    "#);
+}
+
+#[test]
+fn a_field_consumed_by_the_call_its_owner_is_lent_to_stays_borrowed() {
+    // `o`は`read`に貸され、その呼び出しの後で生きていない。`c`を消費する使いの間も`o`は呼び出しに要るので、`c`は
+    // 借りたまま`dup`を1つ受ける。`o`を解くのは呼び出しの後である(docs/spec/lir.mdの「所有を取る時点」の1.)
+    let shown = perceus_borrowed_text(&format!(
+        "{BOX_HEAD}\
+fn f(o.0: obj) -> obj {{
+  unpack o.0 Box #0(c.1: obj)
+  let a.2: int = call read(o.0, c.1)
+  return c.1
+}}
+"
+    ));
+    insta::assert_snapshot!(function(&shown, "f"), @"
+    fn f(o.0: obj) -> obj {
+      unpack o.0 Box #0(c.1: obj)
+      dup c.1
+      let a.2: int = call read(o.0, c.1)
+      release o.0 Box #0(c.1)
+      return c.1
+    }
+    ");
+}
+
+#[test]
+fn a_field_consumed_with_the_last_reference_of_its_owner_is_owned_after() {
+    // 最初の呼び出しは`o`の最後の参照と`c`を一緒に消費し、`c`はその後も生きている。`c`はその命令で所有になり
+    // (規則4.)、`dup`は2つになる。2つ目の呼び出しの`c`は所有なので、何も置かない
+    let shown = perceus_borrowed_text(&format!(
+        "{BOX_HEAD}\
+fn two(o.0: obj, c.1: obj) -> int {{
+  return 1
+}}
+fn f(o.0: obj, z.3: obj) -> obj {{
+  unpack o.0 Box #0(c.1: obj)
+  let a.2: int = call two(o.0, c.1)
+  let b.4: int = call two(z.3, c.1)
+  return z.3
+}}
+"
+    ));
+    insta::assert_snapshot!(function(&shown, "f"), @"
+    fn f(o.0: obj, z.1: obj) -> obj {
+      unpack o.0 Box #0(c.2: obj)
+      dup c.2
+      dup c.2
+      let a.3: int = call two(o.0, c.2)
+      dup z.1
+      let b.4: int = call two(z.1, c.2)
+      return z.1
+    }
+    ");
+}
+
 /// 持ち主と腕が多い形の大きさ。持ち主と腕の数がどちらもこの数なので、腕ごとに持ち主を解けば1,600万個の命令に
 /// なる。debugのビルドで、線形なら1秒以内に終わる。
 const WIDE: usize = 4000;
@@ -2411,10 +2738,12 @@ b3:
     ");
 }
 
-/// 所有になったscrutineeの持ち主も、`switch`の前では解かない。`x`は持ち主が生きている間に消費されて`dup`され、
-/// 所有になる。持ち主`o`は呼び出しの後で保持され、`y`は両方の腕で生きる。
+/// 持ち主が生きている間に消費されたscrutineeの持ち主も、`switch`の前では解かない。`x`は消費する使いで`dup`を
+/// 1つ受け、借りたままである。持ち主`o`は呼び出しの後で保持され、`y`は両方の腕で生きる。
 #[test]
 fn the_owner_of_an_owned_scrutinee_is_resolved_in_the_arms() {
+    // `con`がx.1を消費しても、o.0は呼び出しまで生きているので、x.1は所有にならず借りたままである(specの
+    // 「所有を取る時点」)。`switch`のscrutineeが属するo.0は前で解かず、腕ごとに解く(同じ節の5.)
     let shown = perceus_borrowed_text(
         "\
 layout P { P(obj, obj) }
@@ -2442,16 +2771,13 @@ b2:
     fn f(o.0: obj) -> obj {
       unpack o.0 P #0(x.1: obj, y.2: obj)
       dup x.1
-      dup x.1
       let r.3: obj = con T #0(x.1)
       let n.4: int = call k(o.0)
       switch x.1 T { #0(s.5: obj) -> b1, #1(s.6: obj) -> b2 }
     b1:
-      decref x.1
       release o.0 P #0(_, y.2)
       tail call h(y.2, r.3)
     b2:
-      decref x.1
       release o.0 P #0(_, y.2)
       tail call h(y.2, r.3)
     }

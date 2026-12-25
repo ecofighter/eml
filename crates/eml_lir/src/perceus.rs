@@ -2,13 +2,15 @@
 //! として扱い、後でも使う変数を複製し、使わなくなった変数をできるだけ早く捨てる。対象は RC の対象 (`Repr::is_rc`) の
 //! 変数だけである。
 //!
-//! `switch`と`unpack`のフィールドは値から借りて始まり、読むだけなら借りたまま使う。所有を取るのは、消費するとき、
-//! 合流するブロックのエントリで生きているとき、持ち主の最後の参照を消費した後も生きているか、持ち主を貸さずに
-//! その最後の参照を消費する命令が貸すとき、保持されている持ち主に属して呼び出しの後で生きているか、その呼び出しが
-//! 貸すとき、保持されている持ち主に属する変数のどれかが`switch`の2つ以上の行き先で生きるときだけである。
+//! `switch`と`unpack`のフィールドは値から借りて始まり、持ち主を所有している間は借りたままである。持ち主がまだ要る
+//! 間に消費するなら、使いごとに`dup`を1つ置く。所有を取るのは、持ち主の所有が終わる所だけである。持ち主の最後の
+//! 参照を消費した後も生きているか、持ち主を貸さずにその最後の参照を消費する命令が貸すとき、保持されている持ち主に
+//! 属して、消費されるか、呼び出しの後で生きているかその呼び出しに貸されるか、持ち主が生きていない`jump`の行き先で
+//! 生きているとき、保持されている持ち主に属する変数のどれかが`switch`の2つ以上の行き先で生きるときである。
 //! 持ち主がその命令で要るならフィールドを`dup`し、要らないなら持ち主を`release`で解いて
-//! フィールドを受け取る (docs/spec/lir.mdの「Perceus」)。こうすると、分解した後に使わない持ち主のフィールドは
-//! `dup`されず、`Lin`の物体の参照は1つのまま保たれる。
+//! フィールドを受け取る(docs/spec/lir.mdの「所有を取る時点」)。こうすると、分解した後に使わない持ち主のフィールドは
+//! `dup`されず、`Lin`の物体の参照は1つのまま保たれる。合流点で借りている変数は持ち主が合流点で生きている変数に
+//! 限られるので、合流点の状態はブロックだけで決まる。
 //!
 //! 貸されたブロックの引数とそれから分解したフィールドは、呼んだ側から借りたまま使う。所有にせず、消費する使いごとに
 //! `dup`を1つ置く (docs/spec/lir.mdの「Perceus」)。
@@ -56,13 +58,13 @@ fn insert_rc(function: &mut LirFn, layouts: &[Layout], lends: Lends) {
         at: At::unplaced(ScopeId::ROOT),
     };
     // 行き先のエントリの状態。`switch`の行き先には、その`switch`の辺1本だけが入る(R3)。行き先は`switch`の
-    // ブロックを前からたどり終えた状態を引き継ぐ。合流するブロックの所有は、入るどの`jump`の後の所有とも等しい
-    // (`Fields::term`)。そこで、最初の`jump`の後の所有を引き継ぎ、引数を足す。生存集合から絞り直すと、多くの値が
-    // 多くの合流にわたって生きるとき、時間が2乗になる(docs/spec/lir.mdの「Perceus の時間」)。どちらも、行き先に
-    // 着くまでここに置く。
-    // 引き継いだ所有が絞り直した集合と等しいのは、呼んだ側から借りたかの判定が`jump`と行き先で同じ答えになるから
-    // である。変数の持ち主は、定義の所で1回だけ決まり、後で変わらない。決めるのは`block.borrowed`と`Fields::bind`で、
-    // 呼んだ側が支える値のフィールドは`Owner::Entry`を受け継ぐ。`jump`の後で生きている変数の定義は、その`jump`を
+    // ブロックを前からたどり終えた状態を引き継ぐ。合流するブロックの所有と写像は、入るどの`jump`の後のものとも
+    // 等しい。oから借りた変数はoを持つ間は借りたままなので、合流点で借りている変数は、持ち主が合流点で生きている
+    // 変数に限られるためである(docs/spec/lir.mdの「所有を取る時点」)。そこで、最初の`jump`の後の所有と写像をIDで
+    // 引き継ぎ、引数を足す。生存集合から求め直すと、多くの値が多くの合流にわたって生きるとき、時間が2乗になる
+    // (docs/spec/lir.mdの「Perceus の時間」)。どちらも、行き先に着くまでここに置く。
+    // どの`jump`でも同じになるのは、変数の持ち主が定義の所で1回だけ決まり、後で変わらないためでもある。決めるのは
+    // `block.borrowed`と`Fields::bind`で、呼んだ側が支える値のフィールドは`Owner::Entry`を受け継ぐ。`jump`の後で生きている変数の定義は、その`jump`を
     // 支配する(R5、R6、R2)。そのため、どの変数の持ち主も`jump`より前に決まっている
     let mut entries: FxHashMap<BlockId, State> = FxHashMap::default();
     for index in 0..function.blocks.len() {
@@ -109,10 +111,14 @@ fn insert_rc(function: &mut LirFn, layouts: &[Layout], lends: Lends) {
         if let TermKind::Jump { target, args: _ } = block.term.kind {
             let entry = entries
                 .entry(target)
-                .or_insert_with(|| State::start(state.owned));
+                .or_insert_with(|| State::join(state.owned, state.lent, after_term));
             debug_assert_eq!(
                 entry.owned, state.owned,
                 "every jump to a join leaves the same owned set"
+            );
+            debug_assert_eq!(
+                entry.lent, state.lent,
+                "every jump to a join leaves the same borrowed variables"
             );
         }
         entries.extend(fields.switch_entries(&state, &block.term, &live_in));
@@ -151,14 +157,24 @@ struct State {
 }
 
 impl State {
-    /// 関数のエントリと合流するブロックの状態。所有だけで始まり、借りた変数も保持もない。所有がその位置の生存集合で
-    /// ある(どの`jump`の後の所有も、行き先のエントリの生存集合から引数を除いたものと等しい)。
+    /// 関数のエントリの状態。所有だけで始まり、借りた変数も保持もない。所有がその位置の生存集合である。
     fn start(owned: SetId) -> State {
         State {
             owned,
             lent: MapId::EMPTY,
             held: SetId::EMPTY,
             live: owned,
+        }
+    }
+
+    /// 合流するブロックの状態。最初に入る`jump`の後の所有と写像を受け継ぐ。`live`は行き先のエントリの生存集合から
+    /// 引数を除いたもので、借りた変数も含む。保持はない。`jump`の前で保持している持ち主をすべて解くためである。
+    fn join(owned: SetId, lent: MapId, live: SetId) -> State {
+        State {
+            owned,
+            lent,
+            held: SetId::EMPTY,
+            live,
         }
     }
 }
@@ -294,6 +310,16 @@ impl Fields<'_> {
         self.rc(var) && self.owner(var).is_some() && !self.sets.contains(owned, var)
     }
 
+    /// 命令が消費する借りた変数`var`が、借りたままでいるか。持ち主oがその命令で必要なら、`dup`はoをまだ所有して
+    /// いる間に置けるので、消費する使いごとに`dup`を1つ置き、状態は変えない(docs/spec/lir.mdの「所有を取る時点」の
+    /// 1.)。命令がoの最後の参照を消費するときに`var`を所有にするかは、規則4.が決める。
+    fn stays_borrowed(&self, state: &State, var: VarId, need: &Need) -> bool {
+        self.borrowed(state.owned, var)
+            && self
+                .owner(var)
+                .is_some_and(|owner| need.contains(&self.sets, owner))
+    }
+
     /// `fields` はフィールドの位置と変数の組で、構造体の `unbox` は読まない位置を飛ばす。
     fn bind(
         &mut self,
@@ -404,16 +430,18 @@ impl Fields<'_> {
     fn stmt(&mut self, state: &mut State, stmt: Stmt, live: SetId, out: &mut Vec<Stmt>) {
         self.at = stmt.at;
         let used = vars(|f| stmt.kind.for_each_atom(f));
-        // 呼んだ側から借りた変数は所有にしない。消費する使いごとに`dup`を1つ文の直前に置き、所有の数を持つのを
-        // その文の中だけにする (docs/spec/lir.mdの「Perceus」)
-        let (by_caller, consumed): (Vec<VarId>, Vec<VarId>) = self
-            .consumed(|f| stmt.kind.for_each_consumed(&self.lends, f))
-            .into_iter()
-            .partition(|&var| self.lent_by_caller(var));
+        let need = Need { live, used: &used };
+        // 呼んだ側から借りた変数と、持ち主がこの文の後も所有されている借りた変数は、所有にしない。消費する使いごとに
+        // `dup`を1つ文の直前に置き、所有の数を持つのをその文の中だけにする(docs/spec/lir.mdの「Perceus」、
+        // 「所有を取る時点」の1.)
+        let all = self.consumed(|f| stmt.kind.for_each_consumed(&self.lends, f));
+        let (by_caller, consumed): (Vec<VarId>, Vec<VarId>) = all
+            .iter()
+            .copied()
+            .partition(|&var| self.lent_by_caller(var) || self.stays_borrowed(state, var, &need));
         // 借りる変数を同じ文が消費もするなら、文の後も生きているとみなす。借用は文の間じゅう続くので、消費に渡す参照とは
         // 別に1つ要り、文の後の `decref` がその参照を手放す (docs/spec/lir.md の「extern の借用」)
         let lent = self.consumed(|f| stmt.kind.for_each_lent(&self.lends, f));
-        let need = Need { live, used: &used };
         let is_live = |sets: &LiveSets, var: VarId| sets.contains(live, var);
         // 消費する変数のほかに、所有を取るのは次の変数である。持ち主の最後の参照をこの文が消費した後も生きている、
         // その持ち主に属する変数と、持ち主を貸さないこの文が貸す、その持ち主に属する変数。呼び出しの後で生きているか、
@@ -532,10 +560,11 @@ impl Fields<'_> {
         }
     }
 
-    /// `return`、`tail`、`jump` の前に置く命令。実引数と、`jump` の行き先のエントリで生きている借りた変数の所有を取り、
-    /// 消費の数の `dup` を置き、保持している変数を手放す。合流するブロックは所有だけで始まるので、どの辺でも所有は
-    /// 行き先のエントリの生存集合と一致する。`switch`はscrutineeを読むだけなので、2つ以上の行き先で要る保持された
-    /// 持ち主を解くほかは何も置かない。
+    /// `return`、`tail`、`jump`の前に置く命令。実引数と、`jump`の行き先のエントリで生きていて持ち主が行き先で
+    /// 生きていない借りた変数の所有を取り、消費の数の`dup`を置く。保持している持ち主はここですべて解くので、
+    /// 手放す変数は残らない。持ち主が行き先で生きている借りた変数は、借りたまま合流をまたぐので、どの辺でも所有と
+    /// 写像は行き先のエントリの生存集合だけで決まる。
+    /// `switch`はscrutineeを読むだけなので、2つ以上の行き先で要る保持された持ち主を解くほかは何も置かない。
     fn term(
         &mut self,
         state: &mut State,
@@ -559,30 +588,35 @@ impl Fields<'_> {
                 .all(|&var| self.lent_by_caller(var)),
             "a tail call or a jump lends only variables borrowed from the caller"
         );
-        let (by_caller, consumed): (Vec<VarId>, Vec<VarId>) = self
-            .consumed(|f| term.kind.for_each_consumed(&self.lends, f))
-            .into_iter()
-            .partition(|&var| self.lent_by_caller(var));
+        let need = Need {
+            live: after,
+            used: &used,
+        };
+        let all = self.consumed(|f| term.kind.for_each_consumed(&self.lends, f));
+        let (by_caller, consumed): (Vec<VarId>, Vec<VarId>) = all
+            .iter()
+            .copied()
+            .partition(|&var| self.lent_by_caller(var) || self.stays_borrowed(state, var, &need));
         let mut take = consumed.clone();
         if matches!(&term.kind, TermKind::Jump { .. }) {
-            // 行き先で生きている借りた変数は、どれもここで所有を取るので、写像を歩く手間は出す命令で払われる
-            let vars: Vec<VarId> = self
-                .sets
-                .map_entries(state.lent)
-                .flat_map(|(_, vars)| self.sets.iter(vars))
-                .filter(|&var| self.sets.contains(after, var))
-                .collect();
-            take.extend(vars);
+            // 持ち主が行き先で生きている借りた変数は、借りたまま合流をまたぐ。所有を取るのは、保持している持ち主と、
+            // この`jump`が最後の参照を消費する持ち主に属する、行き先で生きている変数だけである。そこで写像の全体でなく
+            // その持ち主だけを歩く。どれも解くか、属する変数を`dup`するので、歩く手間は置く命令で払われる
+            // (docs/spec/lir.mdの「Perceus の時間」)
+            let mut owners: Vec<VarId> = self.sets.iter(state.held).collect();
+            owners.extend(all.iter().copied().filter(|&var| {
+                self.sets.contains(state.owned, var) && !self.sets.contains(after, var)
+            }));
+            for owner in owners {
+                let vars = self.sets.get_set(state.lent, owner);
+                take.extend(
+                    self.sets
+                        .iter(vars)
+                        .filter(|&var| self.sets.contains(after, var)),
+                );
+            }
         }
-        self.take(
-            state,
-            take,
-            &Need {
-                live: after,
-                used: &used,
-            },
-            out,
-        );
+        self.take(state, take, &need, out);
         out.extend(
             dups(consumed.clone(), &|var| self.sets.contains(after, var), &[])
                 .into_iter()
@@ -594,17 +628,28 @@ impl Fields<'_> {
                 state.owned = self.sets.remove(state.owned, var);
             }
         }
-        // 保持している変数は`owned − after`で求めるので、時間は生存集合の大きさによらない
-        let kept = self.sets.difference(state.owned, after);
-        let kept: Vec<VarId> = self.sets.iter(kept).collect();
-        for var in kept {
-            state.owned = self.sets.remove(state.owned, var);
-            self.discard(var, out);
+        // 終端で死んだ借りた変数を持ち主から除き、合流点へ渡す写像には行き先で生きている変数だけを残す
+        for &var in &used {
+            if !self.sets.contains(after, var) && self.borrowed(state.owned, var) {
+                self.unlend(state, var);
+            }
         }
-        state.held = SetId::EMPTY;
-        // 生存集合は所有しうる変数だけを持つので、終端の後の所有はその生存集合そのものである。集合はhash-consするので、
-        // IDを比べれば足り、`jump`ごとに集合を回さない
-        debug_assert_eq!(state.owned, after, "the owned set at the end of a block");
+        // 終端で使う変数は、呼んだ側から借りた変数のほかはどれも消費される。保持している持ち主に属する変数も、
+        // 消費されるか行き先で生きているので、上で持ち主を解いている。そのため終端の前で手放す変数は残らない
+        // (docs/spec/lir.mdの「持ち主を手放す時点」)
+        debug_assert!(
+            state.held.is_empty(),
+            "every held owner is resolved before a return, a tail call or a jump"
+        );
+        debug_assert!(
+            used.iter()
+                .all(|&var| self.sets.contains(after, var) || !self.sets.contains(state.owned, var)),
+            "a variable that dies at a terminator is not owned after it"
+        );
+        debug_assert!(
+            matches!(&term.kind, TermKind::Jump { .. }) || state.owned.is_empty(),
+            "nothing is owned after a return or a tail call"
+        );
     }
 
     /// 保持している持ち主のうち、属する変数のどれかが2つ以上の行き先で生きているものを、`switch`の前で1回解く
@@ -770,7 +815,6 @@ impl Fields<'_> {
         state.held = self.sets.remove(state.held, owner);
         let needed: Vec<VarId> = self.sets.iter(needed_set).collect();
         debug_assert!(needed.iter().all(|&var| need.contains(&self.sets, var)));
-        let owned = state.owned;
         // 必要な変数から親をたどり、`owner` までの道にある変数を親ごとに集める。たどり済みの変数で止めるので、
         // 時間は道の変数の数に比例する
         let mut children: FxHashMap<VarId, Vec<VarId>> = FxHashMap::default();
@@ -807,18 +851,16 @@ impl Fields<'_> {
             let origin = self.parent(var);
             reps.get(&(origin.value, origin.slot)) == Some(&var)
         };
-        // 道の途中に必要な変数か所有している変数があれば、`release` でその変数から受け取れない。道に代表でない変数が
-        // あれば、名前を書けない。どちらも、`owner` がまだ所有されている間に `dup` する
+        // 道の途中に必要な変数があれば、`release`でその変数から受け取れない。道に代表でない変数があれば、名前を
+        // 書けない。どちらも、`owner`がまだ所有されている間に`dup`する。道の途中の変数は`owner`から借りていて、
+        // `owner`を所有している間は借りたままなので、所有していることはない(docs/spec/lir.mdの「持ち主を解く」)
         let mut dupped = Vec::new();
         let mut carried: FxHashSet<VarId> = FxHashSet::default();
         for &var in &needed {
             let mut at = var;
             let mut dup = false;
             while at != owner {
-                if !is_rep(at)
-                    || (at != var
-                        && (self.sets.contains(needed_set, at) || self.sets.contains(owned, at)))
-                {
+                if !is_rep(at) || (at != var && self.sets.contains(needed_set, at)) {
                     dup = true;
                     break;
                 }
