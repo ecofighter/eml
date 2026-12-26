@@ -908,7 +908,7 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 | 局所変数の列と、腕ごとに違う1つを`multi`の操作をまたぐガードで読む`match` | `flat::guarded_lets` | 通る(普段の実行は1,024) | 通る | | `cat_guarded_lets` | 持ち越しのパスがガードを歩く順、使用回数のパスの腕の合わせ |
 | 局所変数の列と、腕ごとに違う1つを読む`match` | `flat::arm_locals` | 通る(普段の実行は2,048) | 通る | | `cat_arm_locals` | 使用回数のパスの腕の合わせ |
 | 局所変数の列と、偶数の腕がそれぞれ違う1つを読み、奇数の腕が`panic`する`match`。変数の型はKindが定数の`Unr`のタプル、`Option`、文字列 | `flat::diverging_arms` | 通る(普段の実行は2,048) | 通る | | `cat_diverging_arms` | 使用回数のパスが戻らない腕で手放す記録 |
-| 前の値を要素に持つタプルを作る`let`の列と、偶数の腕がそれぞれ違う1つをタプルのパターンで読み、奇数の腕が`panic`する`match` | `flat::nested_lets` | 通る(普段の実行は2,048) | 通る | | `cat_nested_lets` | 使用回数のパスの型の節点ごとの`known_unr`、translateの葉の後始末が`unr`の値の下をたどらないこと |
+| 前の値を要素に持つタプルを作る`let`の列と、偶数の腕がそれぞれ違う1つをタプルのパターンで読み、奇数の腕が`panic`する`match` | `flat::nested_lets` | 通る(普段の実行は2,048) | 通る | | `cat_nested_lets` | 使用回数のパスが変数ごとに問う`kind_bound`の覚え書き、translateの葉の後始末が`unr`の値の下をたどらないこと |
 | 再帰する`data`の値を`let`のパターンで分解した列と、そのフィールドを順に読む`if`の列 | `flat::unpack_lets` | 通る(普段の実行は512) | 通る | | `cat_unpack_lets` | verifierとreuseのパスの道ごとの分かっている構築子 |
 | 箱の列、同じ大きさの`con`、箱を分解してフィールドを表示する列 | `flat::early_con` | 通る(普段の実行は512) | 通る | | `cat_early_con` | reuseのパスが元の文を上げる先を求める表 |
 | 再帰する`data`の値を`let`のパターンで分解した列と、腕kがk番目のフィールドで値を作る`match` | `flat::released_arms` | 通る(普段の実行は512) | 通る | | `cat_released_arms` | reuseのパスが道ごとに持つtokenの数(`TOKEN_LIMIT`) |

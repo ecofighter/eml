@@ -97,6 +97,25 @@ fn an_own_variable_fixed_by_constants_is_folded() {
     ");
 }
 
+/// 戻らない腕がある合流は、使わない`p`を手放すかを決めるために、型`(a, b)`のKindを問う。答えは2つのKind変数の上に作る
+/// 変数になる。その変数はスキームに現れず、`p`の持ち越しは`a`と`b`の制約になる。
+#[test]
+fn asking_whether_a_tuple_is_dropped_adds_nothing_to_the_scheme() {
+    let text = "effect Fail where\n  never fail : String -> z\n\npick : Bool -> a -> b -> c -> (Unit -> <e> Unit) -> <Fail | e> ((a, b), (c, c))\npick k x y z f =\n  let p = (x, y)\n  f ()\n  if k then (p, (z, z)) else fail \"x\"";
+    insta::assert_snapshot!(exported(text), @"
+    -- Main
+    fail : String -> <Fail> z
+    pick : Bool -> poly0 a -> poly2 b -> poly4 c -> poly6 (poly7 Unit -> <e> Unit) -> <Fail | e> ((a, b), (c, c))
+      kinds: c <= Unr, carry(a, <e>), carry(b, <e>), carry(c, <e>)
+      k@5:6 : Bool
+      x@5:8 : a
+      y@5:10 : b
+      z@5:12 : c
+      f@5:14 : poly7 Unit -> <e> Unit
+      p@6:7 : (a, b)
+    ");
+}
+
 #[test]
 fn joins_are_numbered_in_export_order() {
     // 番号: 0 = `f`、2 = `g`、4 = `h`、6 = `k` の矢印、奇数はそれぞれを受けた後の矢印で、`lin_vars` は 8 である。

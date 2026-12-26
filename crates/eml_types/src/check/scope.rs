@@ -726,7 +726,7 @@ fn row_ranges<'t>(
         };
         rows.into_iter().map(move |row| (range, row))
     });
-    // `sweep`は先に見つけた範囲を返すので、呼び出しの矢印は鍵の順に並べて、診断の場所をハッシュの順に任せない
+    // `first_outside`は先に見つけた範囲を返すので、呼び出しの矢印は鍵の順に並べて、診断の場所をハッシュの順に任せない
     #[expect(clippy::disallowed_methods, reason = "直後に鍵で整列する")]
     let mut arrows: Vec<_> = typing.arrows.iter().collect();
     arrows.sort_unstable_by_key(|&(&key, _)| key);

@@ -167,13 +167,11 @@ pub(crate) fn constrain(
         table,
         types,
         reliable,
-        scopes: FxHashMap::default(),
         scoped: FxHashMap::default(),
         parents,
         exports: ExportMemo::default(),
         omitted_states: FxHashSet::default(),
         implicit_drops: FxHashMap::default(),
-        unr_types: FxHashMap::default(),
         lasts,
         inside: FxHashMap::default(),
         depth: 0,
@@ -237,11 +235,9 @@ struct Usage<'a, 'c> {
     /// `types`へ書き出した型の記録。`return`を省いたhandlerはそれぞれ状態の型を書き出すので、大きな型を共有すると、
     /// 記録を引き継がなければhandlerの数と型の大きさの積の時間がかかる。
     exports: ExportMemo,
-    /// 変数が見える範囲の式。同じ名前の後の束縛が、ある位置で前の変数を隠すかを決めるのに使う。変数を数え終える前に
-    /// 記録するので、その変数のスコープの中の束縛は、数えるときにはすべてそろっている。`set_scope`だけが書く。
-    scopes: FxHashMap<LocalId, ExprId>,
-    /// `scopes`の逆の索引。(スコープ、名前)ごとに、そのスコープを持つ局所変数を束縛の始まりの位置の順に持つ。
-    /// 消費漏れの診断とfixが同じ名前の後の束縛を探すとき、本体の同じ名前の変数をすべて回らずに済む。
+    /// (スコープ、名前)ごとの局所変数。スコープは変数が見える範囲の式で、変数は束縛の始まりの位置の順に並べる。消費漏れの
+    /// 診断とfixが、ある位置で前の変数を隠す同じ名前の後の束縛を探すのに使う。変数を数え終える前に記録するので、その変数の
+    /// スコープの中の束縛は、数えるときにはすべてそろっている。`set_scope`だけが書く。
     scoped: FxHashMap<(ExprId, &'a str), BTreeSet<(TextSize, LocalId)>>,
     /// 式から、それを直接の子に持つ式。根では`None`である。
     parents: Vec<Option<ExprId>>,
@@ -249,9 +245,6 @@ struct Usage<'a, 'c> {
     omitted_states: FxHashSet<PatId>,
     /// 戻らない呼び出しの前で暗黙に手放す変数 (`BodyTypes::implicit_drops`)。数えられる本体でだけ記録する。
     implicit_drops: FxHashMap<ExprId, Vec<LocalId>>,
-    /// 型の節点ごとの`Table::known_unr`の答え。部分を共有する型を、変数ごと、合流ごとにたどり直さないために本体の
-    /// 間だけ覚える。このパスはKindの制約を足すだけで型を束ねないので、答えは途中で変わらない。
-    unr_types: FxHashMap<Ty, bool>,
     /// 配列の変数のブロックの最後の式から、その変数への対応。同じブロックの変数は同じ式を指す。
     lasts: FxHashMap<ExprId, Vec<VarId>>,
     /// 今たどっている最後の式の変数と、その最後の式に入ったときの `depth`。
@@ -1193,10 +1186,10 @@ impl<'a> Usage<'a, '_> {
     }
 
     /// 手放す記録に入れる変数か。記録は数えられる本体でだけ作る。ガードの外の局所変数は、ガードの中では手放さない。
-    /// `$guardN`の引数で、外のフレームが持つためである(docs/spec/linearity.mdの「ガード」)。Kindが定数の`Unr`だと
-    /// 分かる型(`Table::known_unr`)の変数も入れない。translateはその変数を手放さないので、入れると、戻らない枝の数と
-    /// 変数の数の積だけ、何も出さない記録ができる(docs/spec/linearity.mdの「線形性の検査パス」)。呼び手は、合流ごとに
-    /// 変数ごとに1回だけこれを調べ、真のときだけ戻らない枝を回る。
+    /// `$guardN`の引数で、外のフレームが持つためである(docs/spec/linearity.mdの「ガード」)。Kindの上限が定数の`Unr`の
+    /// 変数も入れない。translateはその変数を手放さないので、入れると、戻らない枝の数と変数の数の積だけ、何も出さない
+    /// 記録ができる(docs/spec/linearity.mdの「線形性の検査パス」)。呼び手は、合流ごとに変数ごとに1回だけこれを調べ、
+    /// 真のときだけ戻らない枝を回る。
     fn droppable(&mut self, local: LocalId) -> bool {
         if !self.reliable || self.guards.iter().any(|(_, outer)| outer.contains(&local)) {
             return false;
@@ -1204,7 +1197,7 @@ impl<'a> Usage<'a, '_> {
         let Some(&ty) = self.typing.locals.get(local) else {
             return true;
         };
-        !self.table.known_unr(ty, &mut self.unr_types)
+        self.table.kind_bound(ty) != Bound::Const(Linearity::Unr)
     }
 
     fn record_drop(&mut self, call: ExprId, local: LocalId) {
@@ -1346,20 +1339,13 @@ impl<'a> Usage<'a, '_> {
         Some(locals.range((Edge::Excluded((binding.range.end(), last)), Edge::Unbounded)))
     }
 
-    /// 変数のスコープを記録する。前のスコープの索引からは外す。
+    /// 変数のスコープを記録する。1つの変数のスコープはいつも同じなので、パターンの中で何度着いても結果は変わらない。
     fn set_scope(&mut self, local: LocalId, scope: ExprId) {
         let binding = &self.body.locals[local];
-        let entry = (binding.range.start(), local);
-        let name = binding.name.as_str();
-        if let Some(old) = self.scopes.insert(local, scope) {
-            if old == scope {
-                return;
-            }
-            if let Some(locals) = self.scoped.get_mut(&(old, name)) {
-                locals.remove(&entry);
-            }
-        }
-        self.scoped.entry((scope, name)).or_default().insert(entry);
+        self.scoped
+            .entry((scope, binding.name.as_str()))
+            .or_default()
+            .insert((binding.range.start(), local));
     }
 
     /// スコープの終わり。ブロックでは、最後の文の直後を指す。
