@@ -412,10 +412,11 @@ impl FnLowering<'_> {
             // 「食い違いがないことの検査」)
             let (mut captured, closure_ty) = split_arrows(self.ctx.store, callee_ty, args.len());
             if cfg!(debug_assertions) {
+                let rest = arity - args.len();
                 match callee {
                     Callee::Function(_) | Callee::Constructor { .. } => {
                         self.ctx
-                            .check_captures(closure_ty, &captured, "partial application");
+                            .check_captures(closure_ty, rest, &captured, "partial application");
                     }
                     // 閉包は持ち上げの捕まえる変数を持つが、確かめるのは HIR の捕まえる変数である
                     // (docs/spec/core-ir.md の「ローカル関数の持ち上げ」)
@@ -430,7 +431,7 @@ impl FnLowering<'_> {
                                 .map(|&local| self.ctx.types.locals[local]),
                         );
                         self.ctx
-                            .check_captures(closure_ty, &captured, "partial application");
+                            .check_captures(closure_ty, rest, &captured, "partial application");
                     }
                     Callee::Extern { .. }
                     | Callee::Operation { .. }
@@ -1267,7 +1268,8 @@ impl FnLowering<'_> {
                 .iter()
                 .map(|&local| self.ctx.types.locals[local])
                 .collect();
-            self.ctx.check_captures(lambda_ty, &captured, "lambda");
+            self.ctx
+                .check_captures(lambda_ty, closure.params.len(), &captured, "lambda");
         }
         let yields = self.ctx.resolve(
             *self

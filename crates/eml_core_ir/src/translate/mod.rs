@@ -365,7 +365,7 @@ fn lower_local_functions(ctx: BodyCtx<'_>, program: &mut ProgramBuilder) {
                 .iter()
                 .map(|&captured| ctx.types.locals[captured])
                 .collect();
-            ctx.check_captures(lambda_ty, &captured, "local function");
+            ctx.check_captures(lambda_ty, closure.params.len(), &captured, "local function");
         }
         let (params, ret) = ctx.lambda_signature(program, lambda_ty, &closure.params);
         let yields = ctx.resolve(
@@ -826,25 +826,35 @@ impl BodyCtx<'_> {
         }
     }
 
-    /// 作るクロージャの矢印 `closure_ty` が `Unr` なら、捕まえる値の型 `captured` がすべて `Unr` であることを
-    /// 確かめる。参照の検査と操作の検査は両側を比べるので、両側が同じに誤った印 (`Lin` の値を持つ `unr` の
-    /// クロージャ) には気づけないためである (docs/spec/core-ir.md の
-    /// 「食い違いがないことの検査」)。
-    fn check_captures(&self, closure_ty: TypeId, captured: &[TypeId], what: &str) {
+    /// 作るクロージャの型`closure_ty`の、まだ待つ`arity`個の引数の矢印を順に見て、`Unr`の矢印に着いたら、捕まえる
+    /// 値の型`captured`と前の引数の型がすべて`Unr`であることを確かめる。後の矢印は部分適用の結果の矢印で、その結果は
+    /// 捕まえた値と前の引数を持つためである。参照の検査と操作の検査は両側を比べるので、両側が同じに誤った印
+    /// (`Lin`の値を持つ`unr`のクロージャ) には気づけない (docs/spec/core-ir.mdの「食い違いがないことの検査」)。
+    fn check_captures(&self, closure_ty: TypeId, arity: usize, captured: &[TypeId], what: &str) {
         let store = self.store;
-        let TypeKind::Fn { lin: Lin::Unr, .. } = store.kind(closure_ty) else {
-            return;
-        };
-        for &ty in captured {
-            let linearity = store.linearity(ty);
-            assert!(
-                linearity == Lin::Unr,
-                "internal error: in `{}`, an unr {what} of type `{}` captures a value of type `{}`, whose linearity is {:?}",
-                self.root_name,
-                store.display_linear(closure_ty, &NamesView::canonical(&self.hir.names)),
-                store.display_linear(ty, &NamesView::canonical(&self.hir.names)),
-                linearity,
-            );
+        let restricted = |ty: &TypeId| store.linearity(*ty) != Lin::Unr;
+        let mut held = captured.iter().copied().find(restricted);
+        let mut arrow = closure_ty;
+        for _ in 0..arity {
+            let &TypeKind::Fn {
+                param, lin, ret, ..
+            } = store.kind(arrow)
+            else {
+                unreachable!("the type checker matched parameters with arrows");
+            };
+            if let (Lin::Unr, Some(ty)) = (lin, held) {
+                let names = NamesView::canonical(&self.hir.names);
+                panic!(
+                    "internal error: in `{}`, a {what} of type `{}` reaches the unr arrow of `{}` holding a value of type `{}`, whose linearity is {:?}",
+                    self.root_name,
+                    store.display_linear(closure_ty, &names),
+                    store.display_linear(arrow, &names),
+                    store.display_linear(ty, &names),
+                    store.linearity(ty),
+                );
+            }
+            held = held.or(Some(param).filter(restricted));
+            arrow = ret;
         }
     }
 
