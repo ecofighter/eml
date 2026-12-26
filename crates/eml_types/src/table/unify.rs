@@ -3,7 +3,7 @@
 //! もう見ない。
 //!
 //! 類が記録するのは等式だけである。`Error`が違いを吸う仕事は、2つの側を等しくしないまま成功する。型の`Error`の腕が
-//! ほかの頭と合うとき、rowの末尾の`Error`の腕、`escape_checked`が定数を消した束縛の3つである。こうした一致は推移
+//! ほかの頭と合うとき、rowの末尾の`Error`の腕、`escape_checked`が`Error`に替えた束縛の3つである。こうした一致は推移
 //! しない。`T(Error) ~ T(Int)`と`T(Error) ~ T(String)`から、`T(Int) ~ T(String)`が成功してはならない。そこで機械は、
 //! 広げた組をどれも子の後に`Close`で閉じる。下にこうした仕事があった組は、自分の結びと下でした結びを解き、それらの
 //! 組を`Table::settled`にそのまま覚える。
@@ -18,24 +18,19 @@
 //!    開いている組の結びに頼りうる。それで変わるのは閉路を持つ本体の診断だけで、その本体は必ずE2005を得る
 //!    (`table/level.rs`)
 //! 3. `settled`の組は、もう一度歩いても何もしない。等しい位置は等しいままで、`Error`は相手の側が何になっても吸う
-//!    からである。下に定数を消した束縛がある組は、その実行の終わりまでしか飛ばさない。2度目の歩きは、消したときに
-//!    開いたまま残った末尾を束ねるからである
+//!    からである。脱出した束縛は変数を`Error`にする。2つのrowの末尾を合わせるときに片側が脱出すれば、相手の残りの
+//!    末尾も`Error`にするので(`match_tails`)、2度目に束ねる末尾も残らない
 //! 4. 失敗した呼び出しは何も結ばない。結んだ組を`trail`に積み、公開の呼び出しが`Err`で終わるときに積んだ順の逆に
 //!    戻すためである。そのため、同じ型の後の単一化は、類がなかったときと同じ所で失敗する
 //! 5. 頭の衝突で失敗した呼び出しは、開いていた組を`Table::clashes`に覚える。後の単一化が同じ向きのその組に
-//!    出会うと、歩かずに失敗する。覚えるのは、開いてから、歩き直すと違うことをする出来事が組の下になかった組
-//!    だけである。出来事は2つある。束縛は定数を消した跡を持ちうるので、歩き直すと、開いたまま残った末尾を束ねうる。
-//!    `scrubbed`による飛ばしはこの実行の間だけのもので、後の呼び出しはその組を歩き直す。どちらもなければ、組の下の
-//!    残りの歩きは、類の結び(失敗で戻す)と、終わった組の歩き直し(束縛は残るので何も束縛しない)と、同じKindの
-//!    制約を足すことだけである。解決した2つの複合の節点の頭は変わらず、組から衝突までの道は戻さない束縛を通るので、
-//!    覚えた組はいつまでも衝突し、歩き直したときと同じ誤りで失敗する。閉路のない表ではそうである。閉路のある表
-//!    では、組の下の節点が開いている祖先の結びで飛ばされていることがあり、別の所から当たった組を歩き直すと、その
-//!    祖先の別の子で先に失敗しうる。それで変わるのは2.と同じく閉路を持つ本体の診断だけで、その本体は必ずE2005を
-//!    得る。同じ深い組の失敗する単一化を繰り返すと、覚えた組に当たった呼び出しは組1つの手間で済む。衝突の前に
-//!    束縛がなければ、2度目から当たる。rowの末尾はラベルの型引数より先に束ねるので、末尾を束ねた呼び出しが型引数で
-//!    衝突すると、そのrowを含む組は覚えない。次に失敗する呼び出しでは末尾がもう束ねてあるので、そこで覚える。
-//!    無限の型、rowの誤り、矢印の線形性の違いは覚えない。逆の向きの組は引かない。ラベルは左のrowの順で対にする
-//!    ので、向きによって最初に衝突するラベルが違いうる。閉路のパスが束縛を切ったときは捨てる
+//!    出会うと、歩かずに失敗する。組を歩き直しても、同じ所で同じ誤りになるからである。解決した2つの複合の節点の頭は
+//!    変わらず、組から衝突までの道は戻さない束縛を通る。衝突の前に成功した仕事は、歩き直しても何も束縛せず(2.と
+//!    3.)、同じKindの制約を足すだけである。閉路のない表ではそうである。閉路のある表では、組の下の節点が開いて
+//!    いる祖先の結びで飛ばされていることがあり、別の所から当たった組を歩き直すと、その祖先の別の子で先に失敗し
+//!    うる。それで変わるのは2.と同じく閉路を持つ本体の診断だけで、その本体は必ずE2005を得る。同じ深い組の失敗する
+//!    単一化を繰り返すと、2度目からは組1つの手間で済む。無限の型、rowの誤り、矢印の線形性の違いは覚えない。逆の
+//!    向きの組は引かない。ラベルは左のrowの順で対にするので、向きによって最初に衝突するラベルが違いうる。閉路の
+//!    パスが束縛を切ったときは捨てる
 //!
 //! `unify`は対称な等式であり、`flow_into`は`expected`の写しを作ってそれと単一化するので、`expected`そのものとは
 //! 結ばない(docs/implementation/architecture.mdの「`eml_types`の内部」)。
@@ -65,37 +60,23 @@ pub(super) enum Meet {
     Equal,
     /// `Error`が違いを吸った。
     Absorbed,
-    /// 束縛が範囲の外へ出る定数を消した(`escape_checked`)。
-    Scrubbed,
 }
 
 /// 広げて、まだ閉じていない組。`mark`は、組が自分を結ぶ前の`trail`の長さで、`labels_len`は、組を開いたときに
-/// 入っていたラベルの組の数、`stamp`は、組を開いたときの`Run::stamp`である。
+/// 入っていたラベルの組の数である。
 struct Open {
     a: Ty,
     b: Ty,
     mark: usize,
     labels_len: usize,
-    stamp: u64,
     meet: Meet,
 }
 
-/// 1回の機械の実行の状態。`labels`は今入っているラベルの組で、一番外が先頭である。`scrubbed`は、下に定数を消した
-/// 束縛があって閉じた組で、この実行の間だけ飛ばす。`skips`は、`scrubbed`で飛ばした回数である。
+/// 1回の機械の実行の状態。`labels`は今入っているラベルの組で、一番外が先頭である。
 struct Run {
     tasks: Vec<Task>,
     labels: Vec<(Label, Label)>,
     open: Vec<Open>,
-    scrubbed: FxHashSet<(Ty, Ty)>,
-    skips: u64,
-}
-
-impl Run {
-    /// 後の呼び出しが歩き直すと違うことをする出来事の数。束縛と、この実行の間だけの飛ばしである。組を開いてから
-    /// これが変わらなければ、組の下で歩き直しても何も変わらない。
-    fn stamp(&self, binds: u64) -> u64 {
-        binds + self.skips
-    }
 }
 
 /// 結んだ組と、ほかの根の下に掛けた根。
@@ -128,33 +109,18 @@ impl Classes {
 
     /// 2つの複合の節点の組を飛ばせるならその合わせ方を返す。飛ばせなければ、組を開いて結び、`Close`を積んで`None`を
     /// 返す。呼び手はその上に子の仕事を積む。
-    fn open(
-        &mut self,
-        a: Ty,
-        b: Ty,
-        settled: &FxHashSet<(Ty, Ty)>,
-        binds: u64,
-        run: &mut Run,
-    ) -> Option<Meet> {
-        let has = |set: &FxHashSet<(Ty, Ty)>| {
-            !set.is_empty() && (set.contains(&(a, b)) || set.contains(&(b, a)))
-        };
+    fn open(&mut self, a: Ty, b: Ty, settled: &FxHashSet<(Ty, Ty)>, run: &mut Run) -> Option<Meet> {
         if self.find(a) == self.find(b) {
             return Some(Meet::Equal);
         }
-        if has(settled) {
+        if !settled.is_empty() && (settled.contains(&(a, b)) || settled.contains(&(b, a))) {
             return Some(Meet::Absorbed);
-        }
-        if has(&run.scrubbed) {
-            run.skips += 1;
-            return Some(Meet::Scrubbed);
         }
         run.open.push(Open {
             a,
             b,
             mark: self.trail.len(),
             labels_len: run.labels.len(),
-            stamp: run.stamp(binds),
             meet: Meet::Equal,
         });
         self.unite(a, b);
@@ -256,8 +222,6 @@ impl Table<'_> {
             tasks,
             labels: Vec::new(),
             open: Vec::new(),
-            scrubbed: FxHashSet::default(),
-            skips: 0,
         };
         while let Some(task) = run.tasks.pop() {
             let step = match task {
@@ -293,8 +257,8 @@ impl Table<'_> {
         Ok(())
     }
 
-    /// 一番内側の開いている組を閉じ、その合わせ方を返す。下に`Error`が吸った仕事か定数を消した束縛があれば、自分の
-    /// 結びと下でした結びを解く。解いた組は覚え、また歩かない。
+    /// 一番内側の開いている組を閉じ、その合わせ方を返す。下に`Error`が違いを吸った仕事があれば、自分の結びと下でした
+    /// 結びを解く。解いた組は覚え、また歩かない。
     fn close(&mut self, run: &mut Run) -> Meet {
         let closed = run.open.pop().expect("a Close task closes an open pair");
         if closed.meet == Meet::Equal {
@@ -306,11 +270,7 @@ impl Table<'_> {
         }
         let own = self.classes.undo().expect("the pair's own union");
         debug_assert_eq!(own, (closed.a, closed.b));
-        if closed.meet == Meet::Scrubbed {
-            run.scrubbed.insert(own);
-        } else {
-            self.settled.insert(own);
-        }
+        self.settled.insert(own);
         closed.meet
     }
 
@@ -335,7 +295,7 @@ impl Table<'_> {
             (TyShape::Con(x, xs, x_rows), TyShape::Con(y, ys, y_rows))
                 if x == y && xs.len() == ys.len() && x_rows.len() == y_rows.len() =>
             {
-                if let Some(meet) = self.classes.open(a, b, &self.settled, self.binds, run) {
+                if let Some(meet) = self.classes.open(a, b, &self.settled, run) {
                     return Ok(meet);
                 }
                 run.tasks.extend(
@@ -350,7 +310,7 @@ impl Table<'_> {
                 Ok(Meet::Equal)
             }
             (TyShape::Tuple(xs), TyShape::Tuple(ys)) if xs.len() == ys.len() => {
-                if let Some(meet) = self.classes.open(a, b, &self.settled, self.binds, run) {
+                if let Some(meet) = self.classes.open(a, b, &self.settled, run) {
                     return Ok(meet);
                 }
                 run.tasks
@@ -371,7 +331,7 @@ impl Table<'_> {
                     ret: t2,
                 },
             ) => {
-                if let Some(meet) = self.classes.open(a, b, &self.settled, self.binds, run) {
+                if let Some(meet) = self.classes.open(a, b, &self.settled, run) {
                     return Ok(meet);
                 }
                 run.tasks.push(Task::Types(*t1, *t2));
@@ -394,12 +354,11 @@ impl Table<'_> {
         self.clashes.get(&(a, b)).cloned()
     }
 
-    /// 頭の衝突で失敗する。開いている組を、その下で最初に入ったラベルの組とともに覚える。ただし、開いてから
-    /// `Run::stamp`が変わった組は覚えない(モジュールの5.)。`below`は、衝突した所の下で最初に入ったラベルの組で、覚えた組に当たったときだけ持つ。ラベルの中なら、
-    /// 誤りは`run_unify`が一番外のラベルの組にする。
+    /// 頭の衝突で失敗する。開いている組を、その下で最初に入ったラベルの組とともに覚える(モジュールの5.)。`below`は、
+    /// 衝突した所の下で最初に入ったラベルの組で、覚えた組に当たったときだけ持つ。ラベルの中なら、誤りは`run_unify`が
+    /// 一番外のラベルの組にする。
     fn clash(&mut self, run: &Run, below: Option<(Label, Label)>) -> UnifyError {
-        let stamp = run.stamp(self.binds);
-        for open in run.open.iter().filter(|open| open.stamp == stamp) {
+        for open in &run.open {
             let first = run
                 .labels
                 .get(open.labels_len)
@@ -435,8 +394,8 @@ impl Table<'_> {
     }
 
     /// 型変数を束縛する。束縛は表を変える2つの所の1つで、範囲を持つ定数の規則はここと`bind_row`だけが守らせる。
-    /// 範囲の外へ出る定数を見つけたら、`escape_checked`が脱出を記録し、その定数を誤りの跡に置き換えた型を返すので、
-    /// それに束縛する。定数は範囲の外に見えず、後の制約で診断を連ねない (docs/spec/types.mdの「範囲の外へ出る閉包」)。
+    /// 範囲の外へ出る定数を見つけたら、`escape_checked`が脱出を記録して`Error`を返すので、それに束縛する。定数は範囲の
+    /// 外に見えず、後の制約で診断を連ねない(docs/spec/types.mdの「範囲の外へ出る閉包」)。
     fn bind_var(&mut self, var: TyVar, ty: Ty) -> Result<Meet, UnifyError> {
         let checked = self.escape_checked(Binding::Ty(var, ty))?;
         let ty = checked.binding.ty();

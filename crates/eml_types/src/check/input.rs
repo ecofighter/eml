@@ -291,7 +291,7 @@ impl BodyCheck<'_, '_> {
                 .unify(var, error)
                 .expect("an unsolved type variable unifies with `Error`");
         }
-        if self.diagnostics.iter().any(Diagnostic::is_error) {
+        if self.has_error() {
             return;
         }
         let program = self.program;

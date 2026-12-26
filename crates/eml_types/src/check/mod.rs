@@ -729,12 +729,6 @@ fn finish_body<'c>(
         reliable,
         &implicit_drops,
     );
-    // 使用回数と持ち越しの制約はKindの制約だけで、型を束縛しない。脱出はここまでに報告し終えている
-    debug_assert_eq!(
-        table.escape_count(),
-        0,
-        "the usage and carry passes bind no type"
-    );
     (
         PendingBody {
             table,

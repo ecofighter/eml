@@ -29,7 +29,6 @@ use level::EffectLevel;
 use level::Member;
 #[cfg(test)]
 use level::OPEN;
-use level::Scrub;
 use level::Suspect;
 pub(crate) use level::{Binding, Escape};
 pub(crate) use row::Token;
@@ -328,9 +327,11 @@ pub(crate) struct Table<'c> {
     caps: Vec<u64>,
     /// 束縛の走査が見つけた脱出。本体の検査の後で`finish_body`が診断にする。
     escapes: Vec<Escape>,
-    /// 脱出の記録。`scrub`が組み直した複合の節点を鍵に、写しと外へ出た定数を持つ。脱出のない本体では空である。鍵で
-    /// 引くだけで、回して読まない(`level.rs`)。
-    scrubs: FxHashMap<Ty, Scrub>,
+    /// `escapes`を報告のために取り出したか。後は何も束縛できない。
+    escapes_taken: bool,
+    /// 下に外へ出る定数があり、その脱出をもう記録した複合の節点。脱出のない本体では空である。鍵で引くだけで、回して
+    /// 読まない(`level.rs`)。
+    escaping: FxHashSet<Ty>,
     /// 単一化が結んだ複合の型の節点の類。表の一生のあいだ持つ(`unify.rs`)。
     classes: Classes,
     /// `Error`越しに合った組。類に入れず、組のまま覚える。鍵で引くだけで、回して読まない(`unify.rs`)。
@@ -432,7 +433,8 @@ impl<'c> Table<'c> {
             effect_levels: RefCell::default(),
             caps: Vec::new(),
             escapes: Vec::new(),
-            scrubs: FxHashMap::default(),
+            escapes_taken: false,
+            escaping: FxHashSet::default(),
             classes: Classes::default(),
             settled: FxHashSet::default(),
             clashes: FxHashMap::default(),

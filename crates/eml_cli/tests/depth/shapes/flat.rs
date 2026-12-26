@@ -1717,7 +1717,7 @@ pub fn bind_shared_wide_err(n: usize) -> Source {
 }
 
 /// `n`個の外の空のリストのそれぞれの要素を、`run_heap`の中の深い型`t{n}`に束ねる。`t{n}`は領域のセルを持つので、
-/// どの束ねも領域の定数を外へ出す。2つ目からの束ねは、最初の束ねが組み直した写しを使う。
+/// どの束ねも領域の定数を外へ出す。2つ目からの束ねは、最初の束ねが脱出を記録した節点で止まる。
 pub fn escape_many(n: usize) -> Source {
     let mut text = "import std.Heap (run_heap, new)\n\ndata Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n".to_string();
     for k in 1..=n {

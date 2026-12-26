@@ -1181,8 +1181,8 @@ main () =
     assert_eq!(check_short(text), Vec::<String>::new());
 }
 
-/// 操作のrow変数が節の外の関数の型に出ると、E2026を1つだけ出す。脱出した束縛では、その変数が誤りの跡に置き換わる
-/// ので、書けない変数を勧めるE2002は続かない (docs/spec/types.mdの「操作の型変数の範囲」)。
+/// 操作のrow変数が節の外の関数の型に出ると、E2026を1つだけ出す。脱出した束縛は変数を誤りの跡に束ねるので、
+/// 書けない変数を勧めるE2002は続かない(docs/spec/types.mdの「操作の型変数の範囲」)。
 #[test]
 fn an_operation_row_variable_escaping_into_an_outer_function_is_one_e2026() {
     let text = "\

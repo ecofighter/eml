@@ -262,7 +262,13 @@ impl Table<'_> {
                             tail: Tail::Var(rest),
                         },
                     )?;
-                    Ok(first.max(second))
+                    let meet = first.max(second);
+                    // 脱出した側は`<| Error>`になったので、相手の残りも誤りの跡にする。開いたまま残すと、同じ組の
+                    // 2度目の単一化がそれを束縛し、組を覚えて飛ばせなくなる(`unify.rs`の3.と5.)
+                    if meet == Meet::Absorbed {
+                        self.bind_row(rest, Row::error())?;
+                    }
+                    Ok(meet)
                 }
                 // rigidな側は束縛できないので、推論用の側に残りを入れる
                 (false, true) => {

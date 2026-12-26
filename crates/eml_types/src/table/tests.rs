@@ -1630,7 +1630,7 @@ fn scoped_region(table: &mut Table) -> (Ty, RigidVar) {
     region
 }
 
-/// 外の深さの変数を範囲の定数を持つ型に束縛すると、脱出を記録し、定数を`Error`に置き換えた型に束縛する
+/// 外の深さの変数を範囲の定数を持つ型に束縛すると、脱出を記録し、変数を`Error`に束縛する
 /// (docs/spec/types.mdの「範囲の外へ出る閉包」)。
 #[test]
 fn binding_an_outer_variable_to_a_scoped_constant_escapes() {
@@ -1644,7 +1644,7 @@ fn binding_an_outer_variable_to_a_scoped_constant_escapes() {
     assert_eq!(escapes.len(), 1);
     assert_eq!(escapes[0].token, Token::Rigid(rigid));
     assert!(!table.token_occurs(Token::Rigid(rigid), v));
-    assert_eq!(shown(&table, v), "({error}, Int)");
+    assert_eq!(table.resolve(v), table.error);
 }
 
 /// 外の深さのrow変数を、範囲のエフェクトのラベルを持つrowに束縛すると脱出する。
@@ -1869,93 +1869,6 @@ fn deep_occurs_walks_do_not_recurse() {
 }
 
 #[test]
-fn deep_scrub_does_not_recurse() {
-    let context = test_context();
-    let mut table = Table::new(&context);
-    table.level = 1;
-    let (rigid_ty, rigid) = table.fresh_rigid("a");
-    table.level = 0;
-    let chain = deep_chain(&mut table, rigid_ty);
-    let before = table.shapes.len();
-    let scrubbed = table.scrub(chain, level::var_weight(0));
-    assert!(table.shapes.len() - before <= 3 * DEEP);
-    assert!(!table.token_occurs(Token::Rigid(rigid), scrubbed));
-    assert!(table.token_occurs(Token::Rigid(rigid), chain));
-
-    // `deep_chain`は一番外のラベルが落ちて結果が浅くなる。組み直しを底まで確かめるため、定数をラベルの外に置く
-    let io = table.context.externs.io;
-    let int = table.int;
-    let kept = vec![Label {
-        effect: io,
-        args: vec![int],
-    }];
-    let mut chain = rigid_ty;
-    let mut nodes = 0;
-    for level in 0..DEEP {
-        chain = match level % 3 {
-            0 => table.function(int, Row::closed(kept.clone()), chain),
-            1 => table.tuple(vec![chain]),
-            _ => {
-                let var = table.fresh_var();
-                let TyShape::Var(id) = table.shapes[var.0 as usize] else {
-                    unreachable!("a fresh variable")
-                };
-                table.ty_vars[id.0 as usize].binding = Some(chain);
-                var
-            }
-        };
-        nodes += usize::from(level % 3 != 2);
-    }
-    let mut scrubbed = table.scrub(chain, level::var_weight(0));
-    let mut walked = 0;
-    loop {
-        scrubbed = match table.shape(scrubbed) {
-            TyShape::Fn { row, ret, .. } => {
-                assert_eq!(*row, Row::closed(kept.clone()));
-                *ret
-            }
-            TyShape::Tuple(elements) => elements[0],
-            _ => break,
-        };
-        walked += 1;
-    }
-    assert_eq!((walked, table.resolve(scrubbed)), (nodes, table.error));
-}
-
-#[test]
-fn scrub_copies_a_shared_node_once_and_keeps_the_other_labels() {
-    let context = test_context();
-    let mut table = Table::new(&context);
-    let io = table.context.externs.io;
-    let int = table.int;
-    table.level = 1;
-    let (rigid_ty, _) = table.fresh_rigid("a");
-    table.level = 0;
-    let shared = table.function(rigid_ty, Row::pure(), int);
-    let kept = Row::closed(vec![Label {
-        effect: io,
-        args: vec![table.string],
-    }]);
-    let function = table.function(int, kept.clone(), shared);
-    let tuple = table.tuple(vec![shared, function]);
-    let before = table.shapes.len();
-    let scrubbed = table.scrub(tuple, level::var_weight(0));
-    // `shared`、`function`、`tuple`の写しが1つずつ
-    assert_eq!(table.shapes.len() - before, 3);
-    let TyShape::Tuple(elements) = table.shape(scrubbed) else {
-        panic!("a tuple stays a tuple")
-    };
-    let TyShape::Fn { row, ret, .. } = table.shape(elements[1]) else {
-        panic!("a function stays a function")
-    };
-    assert_eq!((row, *ret), (&kept, elements[0]));
-    let TyShape::Fn { param, ret, .. } = table.shape(elements[0]) else {
-        panic!("a function stays a function")
-    };
-    assert_eq!((*param, *ret), (table.error, int));
-}
-
-#[test]
 fn deep_open_spine_does_not_recurse() {
     let context = test_context();
     let mut table = Table::new(&context);
@@ -1975,25 +1888,15 @@ fn deep_open_spine_does_not_recurse() {
 }
 
 #[test]
-fn scrub_and_open_spine_end_on_a_cycle() {
+fn open_spine_ends_on_a_cycle() {
     let context = test_context();
     let mut table = Table::new(&context);
-    table.level = 1;
-    let (rigid_ty, _) = table.fresh_rigid("a");
-    table.level = 0;
     let var = table.fresh_var();
-    let function = table.function(rigid_ty, Row::pure(), var);
+    let function = table.function(table.int, Row::pure(), var);
     let TyShape::Var(id) = table.shapes[var.0 as usize] else {
         unreachable!("a fresh variable")
     };
     table.ty_vars[id.0 as usize].binding = Some(function);
-
-    let scrubbed = table.scrub(function, level::var_weight(0));
-    let TyShape::Fn { param, ret, .. } = table.shape(scrubbed) else {
-        panic!("a function stays a function")
-    };
-    assert_eq!((*param, table.resolve(*ret)), (table.error, function));
-
     let opened = table.open_spine(function);
     let TyShape::Fn { row, ret, .. } = table.shape(opened) else {
         panic!("a function stays a function")
@@ -2399,7 +2302,7 @@ fn an_error_row_tail_does_not_make_two_rows_equal_through_it() {
 }
 
 /// `Panic`を深さ1の範囲のエフェクトにし、深さ0の`Int -> <Panic | ρ> Int`と`ρ`を返す。外の変数をこの型に束縛
-/// すると、`escape_checked`が`Panic`を消す。
+/// すると、`escape_checked`が変数を`Error`に束縛する。
 fn scoped_panic_arrow(table: &mut Table) -> (Ty, RowVar) {
     let program = crate::test_program("");
     let panic = effect_named(&program, "Panic");
@@ -2425,7 +2328,7 @@ fn resolved_tail_of(table: &Table, var: RowVar) -> Tail {
 }
 
 #[test]
-fn a_scrubbed_binding_does_not_unite_its_pair() {
+fn a_pair_above_an_escape_is_remembered() {
     let context = test_context();
     let mut table = Table::new(&context);
     let (t, rho) = scoped_panic_arrow(&mut table);
@@ -2434,25 +2337,42 @@ fn a_scrubbed_binding_does_not_unite_its_pair() {
     let right = table.tuple(vec![t]);
     assert_eq!(table.unify(left, right), Ok(()));
     assert_eq!(table.take_escapes().len(), 1);
-    // 2度目の歩きは消した写しの`{| Error}`と`{Panic | ρ}`をまた単一化し、`ρ`を`Error`の末尾に束縛する
+    assert_eq!(table.resolve(v), table.error);
+    assert!(table.settled.contains(&(left, right)));
+    assert!(unites_nothing(&table));
     assert_eq!(table.unify(left, right), Ok(()));
-    assert_eq!(resolved_tail_of(&table, rho), Tail::Error);
+    assert_eq!(resolved_tail_of(&table, rho), Tail::Var(rho));
 }
 
+/// 片側の末尾が脱出で`Error`になったら、2つのrowの共通の残りも`Error`になる。同じ組の2度目の単一化は何も束縛しない。
 #[test]
-fn a_pair_above_a_scrubbed_binding_is_walked_once_in_its_call() {
+fn an_escaping_tail_gives_its_error_to_the_other_row() {
     let context = test_context();
-    let mut table = Table::new(&context);
-    let (t, rho) = scoped_panic_arrow(&mut table);
-    let v = table.fresh_var();
-    let x = table.tuple(vec![v]);
-    let y = table.tuple(vec![t]);
-    let left = table.tuple(vec![x, x]);
-    let right = table.tuple(vec![y, y]);
-    assert_eq!(table.unify(left, right), Ok(()));
-    // 2つ目の`(x, y)`はこの呼び出しの中では飛ばすので、`ρ`は束縛されない
-    assert_eq!(resolved_tail_of(&table, rho), Tail::Var(rho));
-    assert!(!table.settled.contains(&(x, y)));
+    let program = crate::test_program("");
+    let panic = effect_named(&program, "Panic");
+    for escaping_first in [false, true] {
+        let mut table = Table::new(&context);
+        let outer = table.fresh_row_var();
+        table.level = 1;
+        table.scope_effect(panic);
+        let inner = table.fresh_row_var();
+        let scoped = Row {
+            labels: vec![Label::plain(panic)],
+            tail: Tail::Var(inner),
+        };
+        let (a, b) = if escaping_first {
+            (open_row(outer), scoped)
+        } else {
+            (scoped, open_row(outer))
+        };
+        assert_eq!(table.unify_row(&a, &b), Ok(()));
+        assert_eq!(table.escape_count(), 1);
+        assert_eq!(resolved_tail_of(&table, outer), Tail::Error);
+        assert_eq!(resolved_tail_of(&table, inner), Tail::Error);
+        let binds = table.binds;
+        assert_eq!(table.unify_row(&a, &b), Ok(()));
+        assert_eq!(table.binds, binds);
+    }
 }
 
 #[test]
@@ -2634,59 +2554,6 @@ fn a_reversed_clashed_pair_fails_as_a_fresh_walk_does() {
     let (f, g) = build(&mut table);
     assert!(table.unify(f, g).is_err());
     assert_eq!(table.unify(g, f), expected);
-}
-
-/// 失敗した歩きが組を開いた後に何かを束縛したなら、その組は覚えない。束縛は消した定数の跡を持ちうるので、歩き直す
-/// と、開いたまま残った末尾を束ねうる。束縛の後に開いた組は覚える。
-#[test]
-fn a_pair_whose_walk_bound_a_variable_is_not_remembered() {
-    let context = test_context();
-    let mut table = Table::new(&context);
-    let (int, string, unit) = (table.int, table.string, table.unit);
-    let v = table.fresh_var();
-    let a = table.tuple(vec![int]);
-    let b = table.tuple(vec![string]);
-    let left = table.tuple(vec![v, a]);
-    let right = table.tuple(vec![unit, b]);
-    assert_eq!(table.unify(left, right), Err(UnifyError::Mismatch));
-    assert!(!table.clashes.contains_key(&(left, right)));
-    assert!(table.clashes.contains_key(&(a, b)));
-    assert_eq!(table.unify(left, right), Err(UnifyError::Mismatch));
-}
-
-/// 前の兄弟の組が定数を消して閉じ、その同じ組をこの実行の間だけ飛ばした組は覚えない。後の呼び出しは歩き直して、
-/// 消したときに開いたまま残った末尾を束ねる。当たって歩かなければ、その末尾は開いたまま残る。
-#[test]
-fn a_pair_that_skipped_a_scrubbed_pair_is_not_remembered() {
-    let run = |forget: bool| {
-        let context = test_context();
-        let mut table = Table::new(&context);
-        let (t, rho) = scoped_panic_arrow(&mut table);
-        let (int, string) = (table.int, table.string);
-        let v = table.fresh_var();
-        let x = table.tuple(vec![v]);
-        let y = table.tuple(vec![t]);
-        let pa = table.tuple(vec![x, int]);
-        let pb = table.tuple(vec![y, string]);
-        let left = table.tuple(vec![x, pa]);
-        let right = table.tuple(vec![y, pb]);
-        assert_eq!(table.unify(left, right), Err(UnifyError::Mismatch));
-        let remembered = table.clashes.contains_key(&(pa, pb));
-        if forget {
-            table.clashes.clear();
-        }
-        let binds = table.binds;
-        let second = table.unify(pa, pb);
-        (
-            remembered,
-            second,
-            table.binds - binds,
-            resolved_tail_of(&table, rho),
-        )
-    };
-    let fresh = run(true);
-    assert_eq!(fresh.3, Tail::Error);
-    assert_eq!(run(false), (false, fresh.1, fresh.2, fresh.3));
 }
 
 #[test]
@@ -2942,191 +2809,76 @@ fn escaped_tokens(table: &mut Table) -> Vec<Token> {
         .collect()
 }
 
-/// 深さ1と2のrigidな定数の組を`List`で1,000段包む。
-fn two_level_chain(table: &mut Table) -> (Ty, RigidVar, RigidVar) {
-    table.level = 1;
-    let (shallow_ty, shallow) = table.fresh_rigid("a");
-    table.level = 2;
-    let (deep_ty, deep) = table.fresh_rigid("b");
-    let pair = table.tuple(vec![shallow_ty, deep_ty]);
-    (list_chain(table, pair), shallow, deep)
-}
-
 #[test]
 fn a_second_escaping_bind_of_one_type_walks_no_node_of_it() {
     let context = test_context();
     let mut table = Table::new(&context);
     table.level = 1;
     let (rigid_ty, rigid) = table.fresh_rigid("a");
-    let start = table.shapes.len();
     let chain = list_chain(&mut table, rigid_ty);
-    let chain_nodes = start..table.shapes.len();
     table.level = 0;
     let (first, second, third) = (table.fresh_var(), table.fresh_var(), table.fresh_var());
     assert_eq!(table.unify(first, chain), Ok(()));
-    let after_first = (table.shapes.len(), table.scrubs.len());
+    let shapes = table.shapes.len();
     assert_eq!(table.unify(second, chain), Ok(()));
-    {
-        let marks = table.marks.borrow();
-        assert!(
-            chain_nodes
-                .clone()
-                .all(|node| marks.stamp[node] != marks.generation)
-        );
+    assert_eq!(marked(&table), 0);
+    let above = table.tuple(vec![chain]);
+    assert_eq!(table.unify(third, above), Ok(()));
+    assert_eq!(marked(&table), 1);
+    assert_eq!(table.shapes.len(), shapes + 1);
+    for var in [first, second, third] {
+        assert_eq!(table.resolve(var), table.error);
     }
-    assert_eq!((table.shapes.len(), table.scrubs.len()), after_first);
-    assert_eq!(table.resolve(second), table.resolve(first));
-    // 2度目の束ねが写しを1度歩いてcapを書いたので、3度目は記録をたどった先で止まる
-    assert_eq!(table.unify(third, chain), Ok(()));
-    assert!(marked(&table) <= 2);
-    assert_eq!(table.shapes.len(), after_first.0);
-    assert_eq!(table.resolve(third), table.resolve(first));
-    // どの束ねも自分の脱出を記録する
-    assert_eq!(escaped_tokens(&mut table), vec![Token::Rigid(rigid); 3]);
+    // 同じ定数の脱出は1度だけ記録する
+    assert_eq!(escaped_tokens(&mut table), vec![Token::Rigid(rigid)]);
 }
 
+/// 脱出を記録した節点を、その定数より深い束ね手はそのまま保つ。より浅い束ね手は、歩かずに脱出とする。
 #[test]
-fn a_lower_binder_scrubs_the_scrubbed_copy_further() {
+fn a_recorded_escape_holds_for_shallower_binders_only() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let (chain, shallow, deep) = two_level_chain(&mut table);
-    table.level = 1;
-    let middle = table.fresh_var();
-    table.level = 0;
-    let outer = table.fresh_var();
-    assert_eq!(table.unify(middle, chain), Ok(()));
-    assert_eq!(escaped_tokens(&mut table), vec![Token::Rigid(deep)]);
-    let copy = table.resolve(middle);
-    assert!(table.token_occurs(Token::Rigid(shallow), copy));
-    assert!(!table.token_occurs(Token::Rigid(deep), copy));
-    let record = &table.scrubs[&table.resolve(chain)];
-    assert_eq!(
-        (record.weight, record.to, record.tokens.as_slice()),
-        (level::var_weight(1), copy, [Token::Rigid(deep)].as_slice())
-    );
-    assert_eq!(table.unify(outer, chain), Ok(()));
-    // 記録の定数を先に受け取り、写しを歩いて浅い定数を見つける
-    assert_eq!(
-        escaped_tokens(&mut table),
-        vec![Token::Rigid(deep), Token::Rigid(shallow)]
-    );
-    let result = table.resolve(outer);
-    assert!(!table.token_occurs(Token::Rigid(shallow), result));
-    assert!(!table.token_occurs(Token::Rigid(deep), result));
-    // 結果は元の鎖でなく写しを組み直したもので、写しが自分の記録を持つ
-    let record = &table.scrubs[&copy];
-    assert_eq!(
-        (record.weight, record.to, record.tokens.as_slice()),
-        (
-            level::var_weight(0),
-            result,
-            [Token::Rigid(shallow)].as_slice()
-        )
-    );
-}
-
-#[test]
-fn a_higher_binder_after_a_lower_one_keeps_the_constant_it_may_hold() {
-    let context = test_context();
-    let mut table = Table::new(&context);
-    let (chain, shallow, deep) = two_level_chain(&mut table);
+    table.level = 2;
+    let (rigid_ty, rigid) = table.fresh_rigid("a");
+    let chain = list_chain(&mut table, rigid_ty);
+    let inside = table.fresh_var();
     table.level = 1;
     let middle = table.fresh_var();
     table.level = 0;
     let outer = table.fresh_var();
     assert_eq!(table.unify(outer, chain), Ok(()));
-    assert_eq!(
-        escaped_tokens(&mut table),
-        vec![Token::Rigid(shallow), Token::Rigid(deep)]
-    );
-    assert_eq!(
-        table.scrubs[&table.resolve(chain)].weight,
-        level::var_weight(0)
-    );
-    // 深さ0の記録は深さ1の定数も消したので、深さ1の束ね手には使えない
+    assert_eq!(table.unify(inside, chain), Ok(()));
+    assert_eq!(table.resolve(inside), table.resolve(chain));
     assert_eq!(table.unify(middle, chain), Ok(()));
-    assert_eq!(escaped_tokens(&mut table), vec![Token::Rigid(deep)]);
-    let kept = table.resolve(middle);
-    assert!(table.token_occurs(Token::Rigid(shallow), kept));
-    assert!(!table.token_occurs(Token::Rigid(deep), kept));
-    assert_eq!(
-        table.scrubs[&table.resolve(chain)].weight,
-        level::var_weight(1)
-    );
+    assert_eq!(table.resolve(middle), table.error);
+    assert_eq!(escaped_tokens(&mut table), vec![Token::Rigid(rigid)]);
 }
 
+/// `Occurs`で断った束ねは脱出を記録しないので、歩いた節点を記録済みとしない。次の束ねが歩き直して記録する。
 #[test]
-fn a_dropped_label_gives_its_tokens_to_the_record() {
+fn a_refused_bind_records_no_escaping_node() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let io = table.context.externs.io;
-    let int = table.int;
+    let x = table.fresh_var();
+    let y = table.fresh_var();
     table.level = 1;
     let (rigid_ty, rigid) = table.fresh_rigid("a");
-    let row = Row::closed(vec![Label {
-        effect: io,
-        args: vec![rigid_ty],
-    }]);
-    let function = table.function(int, row, int);
-    let chain = list_chain(&mut table, function);
-    table.level = 0;
-    let (first, second) = (table.fresh_var(), table.fresh_var());
-    assert_eq!(table.unify(first, chain), Ok(()));
+    let carrying = table.tuple(vec![rigid_ty]);
+    let both = table.tuple(vec![carrying, x]);
+    assert_eq!(table.unify(x, both), Err(UnifyError::Occurs));
+    assert_eq!(table.escape_count(), 0);
+    assert_eq!(table.unify(y, both), Ok(()));
     assert_eq!(escaped_tokens(&mut table), vec![Token::Rigid(rigid)]);
-    let record = &table.scrubs[&function];
-    assert_eq!(record.tokens, vec![Token::Rigid(rigid)]);
-    let TyShape::Fn { row, .. } = table.shape(record.to) else {
-        panic!("a function stays a function")
-    };
-    assert_eq!(
-        *row,
-        Row {
-            labels: Vec::new(),
-            tail: Tail::Error
-        }
-    );
-    // 写しにはもうラベルがないが、たどった束ねは記録から定数を受け取って脱出を記録する
-    assert_eq!(table.unify(second, chain), Ok(()));
-    assert_eq!(escaped_tokens(&mut table), vec![Token::Rigid(rigid)]);
-    assert_eq!(table.resolve(second), table.resolve(first));
 }
 
 #[test]
-fn a_followed_record_keeps_its_tokens_in_the_cap_above_it() {
+#[should_panic(expected = "no variable is bound after the escapes are reported")]
+fn a_bind_after_the_report_of_the_escapes_panics() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let (chain, _, deep) = two_level_chain(&mut table);
-    table.level = 1;
-    let middle = table.fresh_var();
-    table.level = 0;
-    let (first, second) = (table.fresh_var(), table.fresh_var());
-    assert_eq!(table.unify(first, chain), Ok(()));
-    let above = table.tuple(vec![chain]);
-    assert_eq!(table.unify(second, above), Ok(()));
-    // 写しのcapは定数を持たないが、上の節点のcapは記録の定数の重みを数える
-    assert_eq!(cap_of(&table, above), 4);
-    escaped_tokens(&mut table);
-    assert_eq!(table.unify(middle, above), Ok(()));
-    assert_eq!(escaped_tokens(&mut table), vec![Token::Rigid(deep)]);
-}
-
-#[test]
-fn scrub_stops_at_a_cap_below_the_binder() {
-    let context = test_context();
-    let mut table = Table::new(&context);
-    table.level = 1;
-    let (rigid_ty, _) = table.fresh_rigid("a");
-    let inner = table.tuple(vec![rigid_ty]);
-    let outer = table.tuple(vec![inner, rigid_ty]);
-    // 不変条件Iのもとでは、capが束ね手の重み以下の節点の下に深い定数はない。ここではあえて定数を置き、`scrub`が
-    // capを信じて降りないことを見る
-    table.caps.resize(table.shapes.len(), level::UNKNOWN);
-    table.caps[inner.0 as usize] = level::var_weight(0);
-    let scrubbed = table.scrub(outer, level::var_weight(0));
-    let TyShape::Tuple(elements) = table.shape(scrubbed) else {
-        panic!("a tuple stays a tuple")
-    };
-    assert_eq!(elements.as_slice(), [inner, table.error].as_slice());
+    assert!(table.take_escapes().is_empty());
+    let (var, int) = (table.fresh_var(), table.int);
+    let _ = table.unify(var, int);
 }
 
 #[test]
@@ -3900,14 +3652,14 @@ fn a_cut_drops_every_memo() {
     let (ca, cb) = (table.tuple(vec![int]), table.tuple(vec![string]));
     assert_eq!(table.unify(ca, cb), Err(UnifyError::Mismatch));
     assert!(!table.clashes.is_empty());
-    // 脱出の記録も作る
+    // 脱出を記録した節点も作る
     table.level = 1;
     let (rigid_ty, _) = table.fresh_rigid("r");
     let carrying = table.tuple(vec![rigid_ty]);
     table.level = 0;
     let outer = table.fresh_var();
     assert_eq!(table.unify(outer, carrying), Ok(()));
-    assert!(!table.scrubs.is_empty());
+    assert!(!table.escaping.is_empty());
     assert_eq!(table.unify(x, tower), Ok(()));
     assert!(
         table
@@ -3932,7 +3684,7 @@ fn a_cut_drops_every_memo() {
     assert!(table.classes.size.iter().all(|&size| size == 1));
     assert!(table.settled.is_empty());
     assert!(table.clashes.is_empty());
-    assert!(table.scrubs.is_empty());
+    assert!(table.escaping.is_empty());
     assert!(table.ty_vars.iter().all(|info| info.skip.get().is_none()));
     assert!(table.row_vars.iter().all(|info| info.skip.get().is_none()));
     assert!(table.window.is_empty());
@@ -4173,4 +3925,256 @@ fn closing_marks_no_node_of_a_label_argument() {
                 .is_none_or(|&stamp| stamp < before)
         );
     }
+}
+
+/// 乱数で作る表と、その上の操作の列。深さ1〜3の定数(rigidな型変数とrow変数、範囲を持つエフェクト)、深さ0〜3の変数、
+/// 開いた末尾と型引数を持つrow、`Error`を含む。操作は種だけで決まり、単一化の結果によらない。
+struct Script {
+    state: u64,
+    effects: [EffectId; 3],
+    types: Vec<Ty>,
+    tails: Vec<Tail>,
+    constants: Vec<(u32, Token)>,
+    /// 初めに作った変数と、作ったときの深さ。
+    vars: Vec<(u32, Member)>,
+}
+
+impl Script {
+    /// `scoped`が偽なら、定数をどれも深さ0に作る。変数の深さは同じで、脱出は起きない。
+    fn new(table: &mut Table, program: &eml_hir::Program, seed: u64, scoped: bool) -> Script {
+        let effects = ["Log", "Tick", "Run"].map(|name| effect_named(program, name));
+        let mut script = Script {
+            state: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1,
+            effects,
+            types: vec![table.int, table.string],
+            tails: vec![Tail::Closed],
+            constants: Vec::new(),
+            vars: Vec::new(),
+        };
+        if seed.is_multiple_of(2) {
+            script.types.push(table.error);
+        }
+        for level in 0..4 {
+            table.level = level;
+            for _ in 0..2 {
+                let ty = table.fresh_var();
+                script.types.push(ty);
+                script.vars.push((level, Member::Ty(var_of(table, ty))));
+                let row = table.fresh_row_var();
+                script.tails.push(Tail::Var(row));
+                script.vars.push((level, Member::Row(row)));
+            }
+            if level == 0 {
+                continue;
+            }
+            if !scoped {
+                table.level = 0;
+            }
+            let (ty, rigid) = table.fresh_rigid("r");
+            let row = table.fresh_rigid_row("e");
+            script.types.push(ty);
+            script.tails.push(Tail::Var(row));
+            script.constants.push((level, Token::Rigid(rigid)));
+            script.constants.push((level, Token::Row(row)));
+            if level == 2 {
+                table.scope_effect(effects[0]);
+                script.constants.push((level, Token::Effect(effects[0])));
+            }
+        }
+        // 解く間と同じく、単一化が作る変数は深さを持たない
+        table.level = u32::MAX;
+        script
+    }
+
+    fn below(&mut self, bound: usize) -> usize {
+        self.state ^= self.state << 13;
+        self.state ^= self.state >> 7;
+        self.state ^= self.state << 17;
+        (self.state >> 16) as usize % bound
+    }
+
+    fn ty(&mut self) -> Ty {
+        let index = self.below(self.types.len());
+        self.types[index]
+    }
+
+    /// 型を1つ作って`types`に足すか、2つの型を単一化してその結果を返す。
+    fn step(&mut self, table: &mut Table) -> Option<Result<(), UnifyError>> {
+        let (a, b) = (self.ty(), self.ty());
+        let made = match self.below(32) {
+            0..6 => table.tuple(vec![a, b]),
+            6..12 => {
+                let mut labels = Vec::new();
+                for effect in self.effects {
+                    if self.below(3) == 0 {
+                        let args = if effect == self.effects[2] {
+                            vec![self.ty()]
+                        } else {
+                            Vec::new()
+                        };
+                        labels.push(Label { effect, args });
+                    }
+                }
+                let index = self.below(self.tails.len());
+                let tail = self.tails[index];
+                table.function(a, Row { labels, tail }, b)
+            }
+            // 束ね手の探索の予算より深い型。束ねが先送りになり、閉路を閉じうる
+            12..14 => list_tower(table, a, 40),
+            _ => return Some(table.unify(a, b)),
+        };
+        self.types.push(made);
+        None
+    }
+}
+
+fn bound_vars(table: &Table) -> Vec<Member> {
+    let types = (0..table.ty_vars.len() as u32).map(TyVar);
+    let rows = (0..table.row_vars.len() as u32).map(RowVar);
+    types
+        .filter(|var| table.ty_vars[var.0 as usize].binding.is_some())
+        .map(Member::Ty)
+        .chain(
+            rows.filter(|var| table.row_vars[var.0 as usize].binding.is_some())
+                .map(Member::Row),
+        )
+        .collect()
+}
+
+/// 変数`var`の束縛の下に`token`が現れるか。
+fn binding_holds(table: &Table, var: Member, token: Token) -> bool {
+    match var {
+        Member::Ty(var) => table.ty_vars[var.0 as usize]
+            .binding
+            .is_some_and(|bound| table.token_occurs(token, bound)),
+        Member::Row(var) => table.row_vars[var.0 as usize]
+            .binding
+            .as_ref()
+            .is_some_and(|row| {
+                let row = table.resolve_row(row);
+                let tail = matches!(row.tail, Tail::Var(tail) if token == Token::Row(tail));
+                tail || row
+                    .labels
+                    .iter()
+                    .any(|label| table.label_carries(token, label))
+            }),
+    }
+}
+
+/// 束縛した変数の下に、その変数より深い定数が残らない。残れば、範囲の外へ出た定数を見落としている。閉路のある間に
+/// した束ねは、閉路の後ろの辺を数えないので除く。その本体は必ずE2005を得る。
+#[test]
+fn no_binding_holds_a_constant_deeper_than_its_variable() {
+    let program = crate::test_program(RUN);
+    let context = Context::new(&program);
+    let (mut escaping, mut cut) = (0, 0);
+    for seed in 0..1_000 {
+        let mut table = Table::new(&context);
+        let mut script = Script::new(&mut table, &program, seed, true);
+        let mut unchecked = Vec::new();
+        for step in 1..=60 {
+            let _ = script.step(&mut table);
+            if step % 20 == 0 && !table.cut_cycles().is_empty() {
+                cut += 1;
+                unchecked.extend(bound_vars(&table));
+            }
+        }
+        escaping += usize::from(table.escape_count() > 0);
+        for var in bound_vars(&table) {
+            if unchecked.contains(&var) {
+                continue;
+            }
+            let level = match var {
+                Member::Ty(var) => table.ty_vars[var.0 as usize].level.get(),
+                Member::Row(var) => table.row_vars[var.0 as usize].level.get(),
+            };
+            for &(depth, token) in &script.constants {
+                assert!(
+                    depth <= level || !binding_holds(&table, var, token),
+                    "seed {seed}: {var:?} holds {token:?}"
+                );
+            }
+        }
+    }
+    assert!(escaping > 500, "{escaping} tables escape");
+    assert!(cut > 10, "{cut} tables cut a cycle");
+}
+
+/// 脱出は、起きたときに、そのときにだけ記録する。同じ操作を、定数をすべて深さ0に置いた表にもする。そこでは脱出が
+/// なく、束縛は型をそのまま持つので、変数の下にその変数を作った深さより深い定数があれば脱出である。無限の型が出た
+/// 所で止める。
+#[test]
+fn an_escape_is_recorded_exactly_when_a_constant_reaches_an_outer_variable() {
+    let program = crate::test_program(RUN);
+    let context = Context::new(&program);
+    let (mut escaping, mut contained) = (0, 0);
+    for seed in 0..1_000 {
+        let mut table = Table::new(&context);
+        let mut plain = Table::new(&context);
+        let mut script = Script::new(&mut table, &program, seed, true);
+        let mut plain_script = Script::new(&mut plain, &program, seed, false);
+        for _ in 0..30 {
+            let outcome = script.step(&mut table);
+            let expected = plain_script.step(&mut plain);
+            let infinite = Some(Err(UnifyError::Occurs));
+            if outcome == infinite || expected == infinite || !acyclic(&plain) {
+                break;
+            }
+            let escaped = plain_script.vars.iter().any(|&(level, var)| {
+                plain_script
+                    .constants
+                    .iter()
+                    .any(|&(depth, token)| depth > level && binding_holds(&plain, var, token))
+            });
+            assert_eq!(table.escape_count() > 0, escaped, "seed {seed}");
+            if escaped {
+                escaping += 1;
+                break;
+            }
+            assert_eq!(outcome, expected, "seed {seed}");
+        }
+        contained += usize::from(table.escape_count() == 0);
+    }
+    assert!(escaping > 300, "{escaping} tables escape");
+    assert!(contained > 100, "{contained} tables do not escape");
+}
+
+/// 覚えた組(`settled`と`clashes`)を使う単一化が、毎回歩き直す単一化と同じ結果、同じ束縛、同じ脱出を返す。
+#[test]
+fn a_remembered_pair_agrees_with_a_fresh_walk() {
+    let program = crate::test_program(RUN);
+    let context = Context::new(&program);
+    let (mut clashed, mut settled) = (0, 0);
+    for seed in 0..1_000 {
+        let mut kept = Table::new(&context);
+        let mut fresh = Table::new(&context);
+        let mut script = Script::new(&mut kept, &program, seed, true);
+        let mut fresh_script = Script::new(&mut fresh, &program, seed, true);
+        for _ in 0..60 {
+            fresh.clashes.clear();
+            fresh.settled.clear();
+            let outcome = script.step(&mut kept);
+            assert_eq!(outcome, fresh_script.step(&mut fresh), "seed {seed}");
+            if !acyclic(&kept) {
+                break;
+            }
+        }
+        clashed += usize::from(kept.clashes.len() > 1);
+        settled += usize::from(kept.settled.len() > 1);
+        if !acyclic(&kept) {
+            continue;
+        }
+        let state = |table: &mut Table| {
+            let types: Vec<Ty> = (0..table.shapes.len() as u32)
+                .map(|index| table.resolve(Ty(index)))
+                .collect();
+            let rows: Vec<Row> = (0..table.row_vars.len() as u32)
+                .map(|var| table.resolve_row(&open_row(RowVar(var))))
+                .collect();
+            (types, rows, escaped_tokens(table))
+        };
+        assert_eq!(state(&mut kept), state(&mut fresh), "seed {seed}");
+    }
+    assert!(clashed > 100, "{clashed} tables remember a clash");
+    assert!(settled > 100, "{settled} tables remember a settled pair");
 }
