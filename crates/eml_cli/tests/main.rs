@@ -14,6 +14,7 @@ mod determinism;
 mod front;
 mod front_corpus;
 mod lines;
+mod masks;
 mod origins;
 mod packages;
 mod pretty;

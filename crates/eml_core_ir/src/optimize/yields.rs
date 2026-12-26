@@ -2,7 +2,7 @@
 //! docs/spec/core-ir.md の「`yields` の付け直し」)。
 
 use crate::{Call, CoreFn, FnRef, Program, Rhs, StmtKind};
-use eml_lir::{Atom, FnIdx};
+use eml_lir::{Atom, FnIdx, MaskItem, VerifyError};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::known::{known_closures, wrapper};
@@ -79,6 +79,89 @@ pub(crate) fn recompute_yields(program: &mut Program) {
     for (function, yields) in program.functions.iter_mut().zip(yields) {
         function.yields = yields;
     }
+    drop_masks(program);
+}
+
+/// 何も飛ばさない`mask`の項目を除く (docs/spec/core-ir.mdの「`mask`の項目の除去」)。残すと、特殊化で消えたhandlerの
+/// evidenceを`evv_mask`が探すことになる。
+///
+/// handlerを決めながら印を下げる`handlers::settle`は、これを呼ばない。そこで残る項目は、handlerを特殊化させないだけで
+/// 誤りにはならない。呼ぶようにするなら、docs/spec/core-ir.mdの「handler の特殊化で意味が変わらない理由」を確かめ直す。
+fn drop_masks(program: &mut Program) {
+    let idle = Idle::new(program);
+    for stmt in program
+        .functions
+        .iter_mut()
+        .flat_map(|function| &mut function.blocks)
+        .flat_map(|block| &mut block.stmts)
+    {
+        if let StmtKind::Let {
+            var: _,
+            rhs: Rhs::Call { call, mask },
+        } = &mut stmt.kind
+        {
+            mask.retain(|item| !idle.holds(call, item));
+        }
+    }
+}
+
+/// `drop_masks`が除く項目が残っていないことを確かめる。
+pub(crate) fn verify_masks(program: &Program) -> Result<(), VerifyError> {
+    let idle = Idle::new(program);
+    for function in &program.functions {
+        for stmt in function.blocks.iter().flat_map(|block| &block.stmts) {
+            if let StmtKind::Let {
+                var: _,
+                rhs: Rhs::Call { call, mask },
+            } = &stmt.kind
+                && let Some(item) = mask.iter().find(|item| idle.holds(call, item))
+            {
+                let effect = &program.effects[item.effect as usize].name;
+                return Err(VerifyError {
+                    function: function.name.clone(),
+                    message: format!("a call that does not yield masks `{effect}`"),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 何も飛ばさない`mask`の項目の見分け方。
+struct Idle {
+    /// 関数ごとの`yields`の印。
+    marks: Vec<bool>,
+    /// エフェクトごとの、どの操作も再開するか。
+    resumes: Vec<bool>,
+}
+
+impl Idle {
+    fn new(program: &Program) -> Self {
+        let functions = program.functions.iter();
+        let effects = program.effects.iter();
+        Self {
+            marks: functions.map(|function| function.yields).collect(),
+            resumes: effects
+                .map(|effect| effect.operations.iter().all(|op| op.resumable))
+                .collect(),
+        }
+    }
+
+    fn holds(&self, call: &Call, item: &MaskItem) -> bool {
+        self.resumes[item.effect as usize]
+            && !call_yields(call, |target| self.marks[target.0 as usize])
+    }
+}
+
+/// 呼び出しがyieldの地点か。直接の呼び出しは、呼ぶ相手がyieldしうるか (`marked`) で決まる。
+fn call_yields(call: &Call, marked: impl FnOnce(FnIdx) -> bool) -> bool {
+    match call {
+        Call::Direct(target, _) => marked(*target),
+        Call::Perform { resumable, .. } => *resumable,
+        Call::Apply { yields, .. } => *yields,
+        Call::Resume { .. } | Call::Handle { .. } => true,
+        Call::Clause { .. } | Call::Par { .. } => false,
+    }
 }
 
 /// 付け直した後の、関数ごとの印。
@@ -127,12 +210,7 @@ pub(super) fn yields_locally(function: &CoreFn) -> bool {
             StmtKind::Let {
                 var: _,
                 rhs: Rhs::Call { call, mask: _ },
-            } => match call {
-                Call::Perform { resumable, .. } => *resumable,
-                Call::Apply { yields, .. } => *yields,
-                Call::Resume { .. } | Call::Handle { .. } => true,
-                Call::Direct(..) | Call::Clause { .. } | Call::Par { .. } => false,
-            },
+            } => call_yields(call, |_| false),
             _ => false,
         })
 }

@@ -901,6 +901,69 @@ fn a_non_tail_yielding_frame_is_specialized_when_clauses_resume() {
     assert!(!shown.contains("handle "), "{shown}");
 }
 
+/// yieldしない関数の値を呼ぶ`mask`は何も飛ばさないので、項目も、それだけが使うhandlerも残らない。
+#[test]
+fn a_mask_around_a_pure_call_is_dropped() {
+    let text = "\
+effect S where
+  put : Int -> Unit
+
+g : (Unit -> <e> Unit) -> <S | e> Unit
+g p = p ()
+
+main : Unit -> <IO> Unit
+main () =
+  handle g (fn () -> ()) with
+    | fn put x -> println \"p\"
+";
+    let shown = core_text(text, Pass::Optimize);
+    assert!(!shown.contains("mask "), "{shown}");
+    assert!(!shown.contains("handle S"), "{shown}");
+}
+
+/// 融合が呼び出しを純粋にした後にも、`mask`の項目を除く。
+#[test]
+fn a_mask_around_a_call_that_fusion_makes_pure_is_dropped() {
+    let text = "\
+effect S where
+  put : Int -> Unit
+
+effect T where
+  tick : Unit -> Unit
+
+data Opt =
+  | Non Int
+  | Som Int Int
+
+q : Opt -> (Unit -> <e> Unit) -> <e> Int
+q o p =
+  match o with
+    | Non n -> n
+    | Som _ n ->
+        p ()
+        n
+
+q4 : (Unit -> <e> Unit) -> <e> Int
+q4 p = q (Non 4) p
+
+inner : (Unit -> <e> Unit) -> <S | e> Int
+inner p = q4 p
+
+run3 : (Unit -> <T, IO> Unit) -> <S, T, IO> Unit
+run3 p =
+  println (show (inner p))
+  tick ()
+
+main : Unit -> <IO> Unit
+main () =
+  handle (handle run3 tick with
+    | fn put x -> println \"p\") with
+    | fn tick () -> println \"t\"
+";
+    let shown = core_text(text, Pass::Optimize);
+    assert!(!shown.contains("mask "), "{shown}");
+}
+
 #[test]
 fn a_masked_call_keeps_the_handle() {
     keeps_the_handle(
@@ -913,7 +976,8 @@ gen cb () =
   cb ()
 
 main : Unit -> <IO> Unit
-main () = Yield.for_each (gen (fn () -> println \"cb\")) (fn x -> println \"\\{x}\")
+main () =
+  Yield.for_each (fn () -> Yield.for_each (gen (fn () -> yield 2)) (fn x -> println \"\\{x}\")) (fn x -> println \"\\{x}\")
 ",
     );
 }
@@ -2013,7 +2077,9 @@ fn w(a.0: int) -> int {{
   return t.1
 }}
 ",
-            joined(n, "", |i| format!("effect M.E{i} {{ op() -> tobj }}\n")),
+            joined(n, "", |i| format!(
+                "effect M.E{i} {{ never op() -> never }}\n"
+            )),
             joined(n, ", ", |i| format!("M.E{i}"))
         ))
     });

@@ -16,7 +16,7 @@ mod yields;
 use crate::Program;
 
 pub(crate) use reach::retain_reachable;
-pub(crate) use yields::recompute_yields;
+pub(crate) use yields::{recompute_yields, verify_masks};
 
 pub fn optimize(program: &mut Program) {
     let lifted = direct::lifted(program);

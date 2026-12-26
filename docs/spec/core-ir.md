@@ -652,7 +652,7 @@ Core IRのテキストは`eml_core_ir::text::write`が書き、`eml_core_ir::tex
 
 - `eml_core_ir::Pass` は `Translate`、`Optimize`、`Evidence` の3つである。`core_until(input, Pass)` は、指定したパスの直後の Core IR で止める。`input` は `Input { hir, typed, entry, files }` で、どのエントリも同じものを受け取る。テストは各パスの直後の IR を見られる
 - 全体のエントリは`lower(input)`と`lower_until(input, eml_lir::Pass)`で、どちらもLIRを返す。translate、`optimize`、EP、`to_lir`、`eml_lir::passes_until`の順に呼ぶ。`lower`はreuseまで進んでから、最後にプログラムを正規形にする(`eml_lir::canonical`、[LIR](lir.md)の「正規形」)。`lower_until`は止めたパスの生の出力を返す。2つの層をつなぐ順番を知るのは、この2つの関数だけである
-- verifier はデバッグビルドだけでかけ、誤りはパスの名前を付けて報告する。translate と `optimize` の後は変換の段を、EP の後は EP の段をかけ (下の「verifier」)、誤りを `internal error: invalid Core IR after {pass}: {error}` と報告する。`to_lir` の直後には別の検査を置かない。`to_lir` の出力は EP の段の検査を通った IR を写しただけで、`passes_until` のエントリの検査がすぐに同じことを確かめるためである
+- verifierはデバッグビルドだけでかけ、誤りはパスの名前を付けて報告する。translateと`optimize`の後は変換の段を、EPの後はEPの段をかけ (下の「verifier」)、誤りを`internal error: invalid Core IR after {pass}: {error}`と報告する。`optimize`の後は、`mask`の項目の検査も続けてかける (下の「最適化」の「検査」)。`to_lir`の直後には別の検査を置かない。`to_lir`の出力はEPの段の検査を通ったIRを写しただけで、`passes_until`のエントリの検査がすぐに同じことを確かめるためである
 - どのパスの後でも、ブロックの列は構造の規則を満たす。パスの間で古くなる索引やキャッシュは IR に持たせない
 - 後のパスの置き場所: 呼び出しを作るか行き先を変えるパス (インライン化、evidence passing など) は、Core IR の上で translate と box の挿入の間に置く。Core IR は `tail`、`box`、`unbox` を持たないので、こうしたパスはそれらを出さない。box の挿入がプログラム全体の ABI と変換を1か所で決め、縮約が末尾呼び出しを作るためである
 - 再帰の深さ: 2つのIRのパス、verifier、テキストの表示と読み込み、`Drop`、`Clone`、`Debug`のどれも、プログラムの大きさに比例してRustのスタックを使わない。変換が再帰するのは、HIRの入れ子(E0013が抑える)と構造体の深さ(`MAX_STRUCT_DEPTH`)だけである。型の深さはどちらにも抑えられないので、instanceの名前のハッシュのように型を歩く変換は、明示のスタックで歩く。規則は[コンパイラの構成](../implementation/architecture.md)の「再帰してよいデータ」にある
@@ -737,7 +737,7 @@ translate の包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`) は、�
 - handle に `mask` が付いている
 - 本体、節、`return` の節のどれかが、関数の値でも、handle を含む関数の中で `closure` が束縛し、この handle だけが使う変数でもない。捕獲を複製の引数に開くので、閉包をほかの所でも使うと、`unr` でない捕獲を2か所で消費することになるためである
 - エフェクトの操作がすべて `never` である (`std.Fail` と `IO`)。中断はすでに巻き戻しで安いためである
-- 経路の関数に、`mask` の付いた呼び出し、入れ子の `handle`、`resume`、`yields` の `apply` (末尾の位置かどうかによらない) がある。末尾の経路の形では、末尾の位置でない `yields` の関数の直接の呼び出しも当たる。yield しうる操作を持つエフェクトの `perform` は、それを含む関数の印に必ず表れる ([型と Kind](types.md) の「row の具体化の記録」)。そのため、経路の外の `perform` が H に届かないことは、この印で安全側に判断できる
+- 経路の関数に、`mask`の付いた呼び出し、入れ子の`handle`、`resume`、`yields`の`apply` (末尾の位置かどうかによらない)がある。末尾の経路の形では、末尾の位置でない`yields`の関数の直接の呼び出しも当たる。yieldしうる操作を持つエフェクトの`perform`は、それを含む関数の印に必ず表れる ([型とKind](types.md)の「row の具体化の記録」)。そのため、経路の外でHのevidenceが読まれないことは、この印で安全側に判断できる (下の「handler の特殊化で意味が変わらない理由」)
 - 扱うエフェクトが `never` の操作を持ち、経路の関数が、`yields` でない関数のうち付け直す前の translate の印が立った関数を直接呼ぶ。付け直しは再開する操作の `perform` だけを yield の地点に数えるので、`never` の操作だけを起こす関数は印を失い、特殊化した後の `perform` が handler を見つけられなくなるためである。translate の印は名前ごとに決まるので、判断も名前ごとに決まる
 - 経路の関数の H 宛ての `perform` の引数が、節の関数の引数と同じ Repr でないか、印を受け渡せない。節の本体を展開すると、box の挿入が直す呼び出しの境目がないまま、違う Repr の値を使うことになるためである。展開するすぐに再開する節では、引数の印が節の引数の印を超えないことも求める (`unr` < `poly` < `lin`)。展開した本体は引数を何度も使いうるので、`unr` の引数の所に `poly` の値を置くと、`unr` でない値を写すことになる ([LIR](lir.md) の「Kind の印の検査」の V1)。それ以外の節には呼び出しで渡すので、印は受け渡せれば足りる
 - 状態つきの handler で、節の状態の引数の Repr と印が、`return` の節の状態の引数と違う。複製は受けた状態をそのまま節に渡すためである
@@ -839,7 +839,12 @@ H 宛ての `perform E.op(a…)` は、どれもそこで複製を終える。�
 
 - 節の中の `perform` は、もとの意味でも handler の外側で動く。特殊化した後は `evv` に H がないので、外側の handler に届く
 - 経路の関数の中の、ほかのエフェクトの `perform` も、外側の handler に届く。H は E だけを扱い、経路に入れ子の `handle` も `mask` もないためである
-- 経路の外の関数は、H 宛ての `perform` を起こさない。経路の外へ出るのは、`yields` でない関数の呼び出しと `yields` でない `apply`、状態を渡す形では H に触れない関数の呼び出しだけで、`never` の操作を持つエフェクトでは translate の印も見るためである (上の「handler への特殊化」)。H に触れない関数がほかのエフェクトで yield するときは、上の外側のエフェクトと同じく EP が継続を作る
+- 経路の外の関数は、Hのevidenceを読まない。evidenceを読むのは、Eの`perform`と、`mask`のEの項目だけである (下の「`mask`の項目の除去」)。経路の外へ出るのは次の呼び出しだけで、どれもHのevidenceを読まない
+  - `yields`でない`apply`。Eは再開する操作を持つので、Eのラベルをrowに持つ`apply`には印が立つ
+  - `yields`でない関数の直接の呼び出し。Eのどの操作も再開するなら、evidenceが読まれるのはyieldの地点だけで、この呼び出しの中に外側へyieldする地点はない。Eが`never`の操作も持つなら、translateの印を見る条件 (上の「handler への特殊化」) により、Eのラベルをrowに持つ関数は呼ばれない
+  - 状態を渡す形で、Hに触れない関数の呼び出し。その関数にも、そこから直接の呼び出しでたどれる関数にも、Eの`perform`と`mask`の付いた呼び出しはない。その中の`yields`でない`apply`は、上の項のとおりである。ほかのエフェクトでyieldするときは、下の外側のエフェクトと同じくEPが継続を作る
+  - `par`。子は空の`evv`で始まる
+- そのため、Hのevidenceがなくなっても、`evv_mask`のどの項目もそのevidenceを見つける ([LIR](lir.md)の「実行の前提」)
 - 経路の関数の中で外側のエフェクト (`State` など) が yield するときは、EP が継続を作る。その継続には `f{H}` の残りが入るので、H の handle のフレームを含む今の継続と同じ意味になる
 - `FileIn` を持つ生産者では、継続の閉包 `closure f{H}$hN` が `FileIn` を捕獲する。継続を捨てると `FileIn` も閉じる。`Iter.generate` の注釈 (継続を捨てるときに閉じる) と同じである
 - `never` の操作とそれ以外の節で複製を終えるときに捨てる値は、もとの意味で中断の巻き戻しと `prompt$` が捨てる値と同じである (上の「handler の複製」)
@@ -923,6 +928,15 @@ handler への特殊化と2回目の `yields` の付け直しの後に、融合�
 - 印を付け直さない関数の集まりは、鍵で決まる。translateはhandleの本体、節、`return`の節を、定義ごとにそれぞれ別の関数に持ち上げ、そのhandleだけが使う。そのため、ある関数がこれらに当たるかどうかはtranslateの関数では名前で、複製では鍵の呼び出し先で決まり、プログラムのほかの部分に依らない。名前が同じ関数は、どのプログラムでも同じ`yields`の印を持つ ([LIR](lir.md)の「追記」)
 - 印は立つ方へだけ動く。呼ばれる側が立つたびに呼ぶ側を見直すので、関数と呼び出しの数に比例する手間で済む
 
+#### `mask`の項目の除去
+
+`yields`を付け直すたびに、yieldしない呼び出しの`mask`から、どの操作も再開するエフェクトの項目を除く。yieldしない呼び出しは、印の立っていない関数の直接の呼び出し、印のない`apply`、`par`である。項目がなくなった呼び出しは`mask`のない呼び出しになり、展開でき、経路の関数にも置ける。
+
+evidenceを読むのは、そのエフェクトの`perform`と、`mask`のそのエフェクトの項目だけである。この除去の後は、どの操作も再開するエフェクトのevidenceが読まれるのは、yieldの地点 (上の「`yields` の付け直し」) だけになる。
+
+- 項目を除いても、操作が届くhandlerは変わらない。項目が影響するのは、呼び出しの中から外側のhandlerへ届く操作だけで、yieldしない呼び出しの中に、外側のhandlerへ届く再開する操作はないためである。呼び出しの中の別の`mask`にそのエフェクトの項目が残っていても、その項目が数えるのは、呼び出しの中で設けたhandlerである
+- `never`の操作を持つエフェクトの項目は残す。中断は`yields`の印に表れないので、yieldしない呼び出しの中でも`never`の`perform`がevidenceを読みうるためである
+
 #### 直接だけ呼ばれる持ち上げた関数
 
 `optimize` は最後に、届かない関数を落とす前に、値の参照が残らない持ち上げた関数と、handler への特殊化が `k` として渡す継続の関数を、`split` のない関数にする。値として生まれても直接だけ呼ばれる関数が、結果を一様にして呼ぶたびに箱を作らないためである。
@@ -935,7 +949,7 @@ handler への特殊化と2回目の `yields` の付け直しの後に、融合�
 
 #### 検査
 
-debug ビルドでは、`optimize` の後に変換の段の verifier (`verify_translated`) をかけ、誤りを `internal error: invalid Core IR after optimize: …` と報告する (上の「パス」)。translate の線形性の検査 (上の「食い違いがないことの検査」) は translate の中で動き、`optimize` の出力にはかけない。
+debugビルドでは、`optimize`の後に変換の段のverifier (`verify_translated`) をかけ、誤りを`internal error: invalid Core IR after optimize: …`と報告する (上の「パス」)。続けて、「`mask`の項目の除去」が除くはずの項目が残っていないことを確かめる (`verify_masks`)。残っていれば、その誤りは``a call that does not yield masks `State` ``である。translateの線形性の検査 (上の「食い違いがないことの検査」) はtranslateの中で動き、`optimize`の出力にはかけない。
 
 ### evidence passing
 
@@ -1184,7 +1198,7 @@ b_fast:
 - `f$kN` の区間は、`evv_set(w0)` の後から始まる。`w0` は区間で生きていないので捕獲しない。再開した後の `evv` は、外側の包むフレームが作り直した `evv` で、`mask$` が戻るときにそれへ戻すので、f の残りはその `evv` で動く
 - `mask$[items](κ, v)` は、再開されたとき、`w = evv_get()` を得て、`evv` を `evv_mask[items](w)` にし、`r = apply κ(v)` を呼ぶ。yield していなければ `evv` を `w` に戻して r を返す。yield 中なら、`drop r` の後、もう一度 `mask$` で包んでダミーを返す
 - 囲む関数が `yields` なら、呼ばれる関数が `yields` でなくても、`mask` 付きの呼び出しを yield の地点にする。遅い道で κ を `mask$` で包むためである
-- 囲む関数が `yields` でなければ、項目のエフェクトはどれも yield しない (`Fail` のように操作がすべて `never` のエフェクトの項目など)。包みは `evv_get`、`evv_mask[items]`、`evv_set`、呼び出し、`evv_set(w0)` だけにし、yield の確かめと遅い道を置かない
+- 囲む関数が`yields`でなければ、呼び出しもyieldしない。残っている項目は、`never`の操作を持つエフェクトのものだけである (上の「`mask`の項目の除去」)。包みは`evv_get`、`evv_mask[items]`、`evv_set`、呼び出し、`evv_set(w0)`だけにし、yieldの確かめと遅い道を置かない
 - `mask` 付きの末尾の位置の呼び出しの後には `evv_set(w0)` が続くので、末尾呼び出しにならない
 - 包みの`evv_get`、`evv_mask`、前後の`evv_set`と、`mask`を外した呼び出しは、もとの`mask`付きの呼び出しの出どころを持つ
 

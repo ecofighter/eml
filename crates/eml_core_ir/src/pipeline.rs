@@ -5,6 +5,7 @@ use eml_diagnostics::SourceFiles;
 use eml_hir::{FunctionId, Program as HirProgram};
 use eml_types::TypedProgram;
 
+use crate::optimize::verify_masks;
 use crate::{
     Program, evidence, optimize, to_lir, translate, verify_evidence, verify_placed,
     verify_translated,
@@ -91,7 +92,7 @@ fn check(program: &Program, pass: Pass) {
     // 位置がそろっていることは、translateの直後にだけ確かめる (docs/spec/core-ir.mdの「位置」)
     let result = match pass {
         Pass::Translate => verify_translated(program).and_then(|()| verify_placed(program)),
-        Pass::Optimize => verify_translated(program),
+        Pass::Optimize => verify_translated(program).and_then(|()| verify_masks(program)),
         Pass::Evidence => verify_evidence(program),
     };
     if let Err(error) = result {
