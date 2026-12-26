@@ -1,12 +1,14 @@
-//! 状態を渡す形の handler の複製 (docs/spec/core-ir.md の「handler の複製」)。どの節もすぐに再開する handler の
-//! 経路の関数 f を、状態を変数で持ち回る1つの関数 `f{H}` に写す。H 宛ての `perform` には節の本体を展開し、その
-//! `resume` を `perform` の後ろのブロックへのジャンプにする。経路の関数の呼び出しは、末尾かどうかによらず複製の
-//! 呼び出しにし、次の状態を結果の値の並び (`Returned`) で受ける。H に触れない関数の呼び出しはそのまま残す。継続の
+//! 状態を渡す形のhandlerの複製 (docs/spec/core-ir.mdの「handler の複製」)。どの節もすぐに再開するhandlerの
+//! 経路の関数fを、状態を変数で持ち回る1つの関数`f{H}`に写す。H宛ての`perform`には節の本体を展開し、その`resume`を
+//! `perform`の後ろのブロックへのジャンプにする。地点ごとに写さない節は、`resume`を`return`に替えた関数`<g>{r}`にして
+//! 呼び、結果を下の複製の呼び出しと同じ形で受ける。経路の関数の呼び出しは、末尾かどうかによらず複製の
+//! 呼び出しにし、次の状態を結果の値の並び (`Returned`)で受ける。Hに触れない関数の呼び出しはそのまま残す。継続の
 //! 関数と合流のブロックの関数は作らない。
 
 use super::super::blocks;
+use super::super::specialize::limited;
 use super::touch::Touching;
-use super::{Copies, KnownFn, Shape, Table, piece, targeted};
+use super::{ClauseUse, Copies, KnownFn, Perform, Shape, Table, piece};
 use crate::tail::tail_position_call;
 use crate::translate::tuple_struct;
 use crate::{Block, Call, CoreFn, Program, Rhs, Stmt, StmtKind, Term, TermKind};
@@ -16,6 +18,7 @@ use eml_lir::{
     VarInfo,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::rc::Rc;
 
 /// 複製`f{H}`が返す値の並び。複製の元の名前とhandlerで決まるので、名前が同じ複製はいつも同じ形の結果を返す
 /// (docs/spec/core-ir.mdの「handler の複製」)。元が基の関数なら、並びはfの結果(Reprが`unit`でなければ)で、元が
@@ -26,6 +29,16 @@ pub(super) struct Returned {
 }
 
 impl Returned {
+    /// Reprと印が`repr`と`mark`の1つの結果を返す関数の並び。`Unit`の結果は並びに入れない。
+    pub(super) fn one(repr: Repr, mark: Mark) -> Returned {
+        Returned {
+            values: match repr {
+                Repr::Unit => Vec::new(),
+                _ => vec![(repr, mark)],
+            },
+        }
+    }
+
     /// 並びを返す結果の Repr と印。値がなければ `()` を、1つならその値を返す。`Unit` を返す関数が、呼ばれるたびに
     /// 組を確保しないためである。2つ以上なら、その大きさのタプルを1つ作って返す。外側の handler ごとに組を重ねない
     /// ためである。タプルの Repr は `Tuples` が値の Repr と印から決める。
@@ -56,19 +69,15 @@ pub(super) fn returned(
     program: &Program,
     state: Option<(Repr, Mark)>,
 ) -> Returned {
-    let mut values = match table.returns.get(&function) {
-        Some(copy) => copy.values.clone(),
+    let mut returned = match table.returns.get(&function) {
+        Some(copy) => copy.clone(),
         None => {
             let function = program.function(function);
-            if function.ret == Repr::Unit {
-                Vec::new()
-            } else {
-                vec![(function.ret, function.ret_mark)]
-            }
+            Returned::one(function.ret, function.ret_mark)
         }
     };
-    values.extend(state);
-    Returned { values }
+    returned.values.extend(state);
+    returned
 }
 
 /// 状態を渡す形の複製が開くか返すタプル。成分の複製を作る前に、複製が借りる前の`program`に配置と形を足しておく。
@@ -211,63 +220,111 @@ pub(super) fn receive(
     (stmts, Some(value), Some(next))
 }
 
-/// 展開した節の末尾の `resume k(v, s)` は、`perform` の後ろのブロックへのジャンプになる。ジャンプの実引数には box の
-/// 挿入が変換を入れないので (docs/spec/lir.md の「位置の規則」)、v は `perform` の結果の変数と、s は状態の引数と、
-/// Repr も印も互換でなければならない。v が操作の引数なら、置き換える `perform` の実引数で比べる。
+/// 節`clause`の末尾の`resume k(v, s)`の値を、`perform`の後ろへそのまま渡せるか。展開した節 (`inlined`)の`resume`は、
+/// `perform`の後ろのブロックへのジャンプになる。ジャンプの実引数にはboxの挿入が変換を入れないので
+/// (docs/spec/lir.mdの「位置の規則」)、vは`perform`の結果の変数と、sは状態の引数と、Reprも印も互換でなければならない。
+/// vが操作の引数なら、置き換える`perform`の実引数で比べる。`<g>{r}`の`return`にも同じ条件を求め、節の引数で比べる。
 pub(super) fn resumes_fit(
     program: &Program,
-    path: &[FnIdx],
-    effect: u32,
-    clauses: &[KnownFn],
+    clause: &KnownFn,
+    perform: &Perform,
+    inlined: bool,
     state: Option<&VarInfo>,
 ) -> bool {
-    path.iter().all(|&function| {
-        let function = program.function(function);
-        targeted(function, effect).all(|(block, stmt)| {
-            let StmtKind::Let {
-                var: result,
-                rhs:
-                    Rhs::Call {
-                        call: Call::Perform { op, args, .. },
-                        mask: _,
-                    },
-            } = &function.blocks[block.0 as usize].stmts[stmt].kind
-            else {
-                unreachable!("a targeted statement is a perform");
-            };
-            let clause = &clauses[*op as usize];
-            let source = program.function(clause.function);
-            let params = source.params();
-            let operation = &params[clause.captures.len()..params.len() - 2];
-            let fits = |atom: Atom, expected: &VarInfo| {
-                let (vars, atom) = match atom {
-                    Atom::Var(var) => match operation.iter().position(|&param| param == var) {
-                        Some(index) => (&function.vars, args[index]),
-                        None => (&source.vars, atom),
-                    },
-                    atom => (&source.vars, atom),
-                };
-                atom.fits_compatible(vars, &program.structs, expected.repr)
-                    && match atom {
-                        Atom::Var(var) => Mark::passes_to(vars[var.0 as usize].mark, expected.mark),
-                        _ => true,
-                    }
-            };
-            let result = &function.vars[result.0 as usize];
-            source.blocks.iter().all(|block| {
-                let Some((
-                    _,
-                    Call::Resume {
-                        arg, state: next, ..
-                    },
-                )) = tail_position_call(block, &program.c_functions)
-                else {
-                    return true;
-                };
-                fits(*arg, result) && state.is_none_or(|state| fits(*next, state))
-            })
-        })
+    let source = program.function(clause.function);
+    let params = source.params();
+    let operation = &params[clause.captures.len()..params.len() - 2];
+    let fits = |atom: Atom, expected: &VarInfo| {
+        let (vars, atom) = match atom {
+            Atom::Var(var) if inlined => match operation.iter().position(|&param| param == var) {
+                Some(index) => (&perform.function.vars, perform.args[index]),
+                None => (&source.vars, atom),
+            },
+            atom => (&source.vars, atom),
+        };
+        atom.fits_compatible(vars, &program.structs, expected.repr)
+            && match atom {
+                Atom::Var(var) => Mark::passes_to(vars[var.0 as usize].mark, expected.mark),
+                _ => true,
+            }
+    };
+    source.blocks.iter().all(|block| {
+        let Some((
+            _,
+            Call::Resume {
+                arg, state: next, ..
+            },
+        )) = tail_position_call(block, &program.c_functions)
+        else {
+            return true;
+        };
+        fits(*arg, perform.result()) && state.is_none_or(|state| fits(*next, state))
     })
+}
+
+/// 節の関数`clause`から作る`<g>{r}`の番号。gから`k`の引数を除き、末尾の`resume k(v, s)`を、vとsの並びの`return`に
+/// 替えた関数である。`result`はvだけの並びで、`perform`の結果のものである。節の関数はちょうど1つのhandleに属し、handleが
+/// 経路と状態を決めるので、鍵も名前も節の関数だけでよい (docs/spec/core-ir.mdの「handler の複製」)。
+fn clause_function(
+    copies: &mut Copies,
+    clause: FnIdx,
+    state: Option<&VarInfo>,
+    result: &Returned,
+) -> FnIdx {
+    if let Some(&function) = copies.table.clause_functions.get(&clause) {
+        return function;
+    }
+    let index = copies.reserve(clause);
+    copies.table.clause_functions.insert(clause, index);
+    let program = copies.program;
+    let mut own = result.clone();
+    own.values
+        .extend(state.map(|state| (state.repr, state.mark)));
+    let info = own.info(copies.tuples);
+    copies.table.returns.insert(index, own);
+    let mut code = program.function(clause).clone();
+    code.name = limited(&code.name, format!("{}{{r}}", code.name));
+    code.internal = false;
+    code.split = None;
+    code.ret = info.repr;
+    code.ret_mark = info.mark;
+    let k = code.params().len() - 2;
+    code.blocks[0].params.remove(k);
+    let next = code.blocks.len() as u32;
+    let mut extra = Vec::new();
+    for number in 0..code.blocks.len() {
+        let block = &mut code.blocks[number];
+        let Some((at, &Call::Resume { arg, state: s, .. })) =
+            tail_position_call(block, &program.c_functions)
+        else {
+            continue;
+        };
+        // `return`は、それが代わる`resume`の出どころを持つ (docs/spec/lir.mdの「出どころ」)
+        let origin = block.stmts[at].at;
+        let mut stmts = std::mem::take(&mut block.stmts);
+        stmts.truncate(at);
+        let mut block = Block {
+            params: std::mem::take(&mut block.params),
+            stmts,
+            term: placeholder(),
+        };
+        let returned = finish(
+            &mut code,
+            &mut block,
+            origin,
+            result,
+            arg,
+            state.map(|state| (s, state)),
+            copies.tuples,
+            &program.structs,
+            (&mut extra, next),
+        );
+        block.term = Term::new(origin, returned);
+        code.blocks[number] = block;
+    }
+    code.blocks.append(&mut extra);
+    copies.place(index, code);
+    index
 }
 
 /// 複製`f{H}`を作る。引数はfの引数、操作の節の捕獲 (操作の順)、状態つきなら状態の順にする。`return`の節は
@@ -279,7 +336,7 @@ pub(super) fn resumes_fit(
 /// 変数で持ち回り、`jump`の行き先には状態の引数を足して今の状態を渡す。`switch`の行き先は入る辺が1本なので、
 /// `switch`の地点の状態で始まる(docs/spec/lir.mdの「構造の規則」のR3)。作った複製の並びは、外側のhandlerの複製のために
 /// 表に残す。
-pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &Shape) {
+pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &Rc<Shape>) {
     let program = copies.program;
     let source = program.function(function);
     let ret = program.function(shape.ret());
@@ -337,29 +394,18 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
     );
     let initial = state.clone().map(|info| push_var(&mut code.vars, info));
 
-    let performs: Vec<(BlockId, usize)> = targeted(source, shape.effect).collect();
-    let clause_of = |op: u32| program.function(operations[op as usize].0);
-    let op_of = |(block, stmt): (BlockId, usize)| match &source.block(block).stmts[stmt].kind {
-        StmtKind::Let {
-            var: _,
-            rhs:
-                Rhs::Call {
-                    call: Call::Perform { op, .. },
-                    mask: _,
-                },
-        } => *op,
-        _ => unreachable!("a targeted statement is a perform"),
-    };
+    let clause_of = |op: usize| program.function(operations[op].0);
+    let mut added = vec![0; source.blocks.len()];
+    for (op, perform) in Perform::of(source, shape.effect) {
+        if shape.uses[op] == ClauseUse::Inlined {
+            added[perform.block.0 as usize] += clause_of(op).blocks.len() as u32;
+        }
+    }
     let mut starts = Vec::with_capacity(source.blocks.len());
     let mut next = 0;
-    for block in 0..source.blocks.len() {
+    for added in added {
         starts.push(BlockId(next));
-        next += 1;
-        next += performs
-            .iter()
-            .filter(|at| at.0.0 as usize == block)
-            .map(|&at| clause_of(op_of(at)).blocks.len() as u32)
-            .sum::<u32>();
+        next += 1 + added;
     }
     let mut jumped = vec![false; source.blocks.len()];
     for block in &source.blocks {
@@ -414,94 +460,111 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
                 continue;
             };
             let var = *var;
-            match call {
+            // 結果を並びで受ける呼び出しの、呼ぶ関数、引数、元の結果の並び
+            let (callee, mut args, values) = match call {
                 Call::Perform {
                     effect, op, args, ..
                 } if *effect == shape.effect => {
-                    let clause = clause_of(*op);
-                    let mut clause_args = captures[*op as usize].clone();
+                    let op = *op as usize;
+                    let mut clause_args = captures[op].clone();
                     clause_args.extend(args.iter().copied());
-                    let here = blocks.len() as u32;
-                    let rest = BlockId(here + clause.blocks.len() as u32);
-                    let stateful = shape.stateful;
-                    let copied = piece::clause_blocks(
-                        (&mut code.vars, &mut code.scopes),
-                        origin,
-                        clause,
-                        &clause_args,
-                        current_state.map_or(Atom::Unit, Atom::Var),
-                        here + 1,
-                        &program.c_functions,
-                        |_, value, next| {
-                            let mut args = vec![value];
-                            if stateful {
-                                args.push(next);
-                            }
-                            (Vec::new(), TermKind::Jump { target: rest, args })
-                        },
-                    );
-                    let mut copied = copied.into_iter();
-                    let entry = copied.next().expect("a function has an entry block");
-                    current.stmts.extend(entry.stmts);
-                    current.term = entry.term;
-                    blocks.push(current);
-                    blocks.extend(copied);
-                    debug_assert_eq!(BlockId(blocks.len() as u32), rest);
-                    current_state = state.clone().map(|info| push_var(&mut code.vars, info));
-                    let mut params = vec![var];
-                    params.extend(current_state);
-                    current = Block {
-                        params,
-                        stmts: Vec::new(),
-                        term: placeholder(),
-                    };
+                    if let ClauseUse::Called(repr, mark) = shape.uses[op] {
+                        let values = Returned::one(repr, mark);
+                        let callee =
+                            clause_function(copies, operations[op].0, state.as_ref(), &values);
+                        // 節は状態のないhandlerでも状態の引数を受ける
+                        if !shape.stateful {
+                            clause_args.push(Atom::Unit);
+                        }
+                        (callee, clause_args, values)
+                    } else {
+                        let clause = clause_of(op);
+                        let here = blocks.len() as u32;
+                        let rest = BlockId(here + clause.blocks.len() as u32);
+                        let stateful = shape.stateful;
+                        let copied = piece::clause_blocks(
+                            (&mut code.vars, &mut code.scopes),
+                            origin,
+                            clause,
+                            &clause_args,
+                            current_state.map_or(Atom::Unit, Atom::Var),
+                            here + 1,
+                            &program.c_functions,
+                            |_, value, next| {
+                                let mut args = vec![value];
+                                if stateful {
+                                    args.push(next);
+                                }
+                                (Vec::new(), TermKind::Jump { target: rest, args })
+                            },
+                        );
+                        let mut copied = copied.into_iter();
+                        let entry = copied.next().expect("a function has an entry block");
+                        current.stmts.extend(entry.stmts);
+                        current.term = entry.term;
+                        blocks.push(current);
+                        blocks.extend(copied);
+                        debug_assert_eq!(BlockId(blocks.len() as u32), rest);
+                        current_state = state.clone().map(|info| push_var(&mut code.vars, info));
+                        let mut params = vec![var];
+                        params.extend(current_state);
+                        current = Block {
+                            params,
+                            stmts: Vec::new(),
+                            term: placeholder(),
+                        };
+                        continue;
+                    }
                 }
                 // H に触れない関数は経路の外なので、呼び出しをそのまま残す (`path`)
                 Call::Direct(target, args)
                     if program.function(*target).yields && touching.contains(*target) =>
                 {
                     debug_assert!(mask.is_empty(), "a path has no masked call");
-                    let callee = returned(copies.table, *target, program, None);
-                    let copy = copies.copy(*target, shape);
+                    let values = returned(copies.table, *target, program, None);
                     let mut args = args.clone();
                     args.extend(all_captures.iter().copied());
-                    args.extend(current_state.map(Atom::Var));
-                    let call = |args| Rhs::call(Call::Direct(copy, args));
                     // 状態のない handler の複製は元の結果をそのまま返す。状態つきでは、並びが違う末尾の呼び出しを
                     // 末尾でない呼び出しとして受け直し、下の `return` で f の並びにする。タプルの形は値の Repr と印で
                     // 決まるので、大きさが同じでも並びが違えば結果の形が違う
-                    if tail == Some(at) && (!shape.stateful || callee.values == base.values) {
-                        let returned = push_var(&mut code.vars, result.clone());
-                        current.stmts.push(Stmt::new(
-                            origin,
-                            StmtKind::Let {
-                                var: returned,
-                                rhs: call(args),
-                            },
-                        ));
-                        current.term = Term::new(origin, TermKind::Return(Atom::Var(returned)));
-                        ended = true;
-                        break;
-                    }
-                    let (stmts, value, next) = receive(
-                        &mut code.vars,
-                        call(args),
-                        &callee,
-                        |_| var,
-                        state.as_ref(),
-                        tuples,
-                    );
-                    current
-                        .stmts
-                        .extend(stmts.into_iter().map(|kind| Stmt::new(origin, kind)));
-                    if value.is_none() {
-                        units.insert(var);
-                    }
-                    if next.is_some() {
-                        current_state = next;
-                    }
+                    ended = tail == Some(at) && (!shape.stateful || values == base);
+                    (copies.copy(*target, shape), args, values)
                 }
-                _ => current.stmts.push(stmt),
+                _ => {
+                    current.stmts.push(stmt);
+                    continue;
+                }
+            };
+            args.extend(current_state.map(Atom::Var));
+            let call = Rhs::call(Call::Direct(callee, args));
+            if ended {
+                let returned = push_var(&mut code.vars, result.clone());
+                current.stmts.push(Stmt::new(
+                    origin,
+                    StmtKind::Let {
+                        var: returned,
+                        rhs: call,
+                    },
+                ));
+                current.term = Term::new(origin, TermKind::Return(Atom::Var(returned)));
+                break;
+            }
+            let (stmts, value, next) = receive(
+                &mut code.vars,
+                call,
+                &values,
+                |_| var,
+                state.as_ref(),
+                tuples,
+            );
+            current
+                .stmts
+                .extend(stmts.into_iter().map(|kind| Stmt::new(origin, kind)));
+            if value.is_none() {
+                units.insert(var);
+            }
+            if next.is_some() {
+                current_state = next;
             }
         }
         if !ended {
@@ -516,7 +579,7 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
                         term.at,
                         &base,
                         value,
-                        current_state,
+                        current_state.map(Atom::Var).zip(state.as_ref()),
                         tuples,
                         &program.structs,
                         (&mut extra, next),
@@ -567,12 +630,12 @@ fn finish(
     at: At,
     base: &Returned,
     value: Atom,
-    state: Option<VarId>,
+    state: Option<(Atom, &VarInfo)>,
     tuples: &Tuples,
     structs: &Structs,
     extra: (&mut Vec<Block>, u32),
 ) -> TermKind {
-    let Some(state) = state else {
+    let Some((state, state_info)) = state else {
         return TermKind::Return(value);
     };
     let mark = |code: &CoreFn, atom: Atom| match atom {
@@ -598,15 +661,17 @@ fn finish(
                     },
                 ));
             }
-            return TermKind::Return(Atom::Var(state));
+            return TermKind::Return(state);
         }
         1 => {
             let (repr, _) = base.values[0];
-            let exact = match value {
+            let exact = |atom: Atom, repr: Repr| match atom {
                 Atom::Var(var) => structs.same(code.repr(var), repr),
                 constant => constant.fits(&code.vars, repr),
             };
-            if matches!(code.ret, Repr::Struct(_)) && !exact {
+            if matches!(code.ret, Repr::Struct(_))
+                && !(exact(value, repr) && exact(state, state_info.repr))
+            {
                 let (extra, first) = extra;
                 let target = BlockId(first + extra.len() as u32);
                 let info = VarInfo {
@@ -615,19 +680,19 @@ fn finish(
                     mark: mark(code, value),
                 };
                 let param = push_var(&mut code.vars, info);
-                let state_info = code.vars[state.0 as usize].clone();
-                let next = push_var(&mut code.vars, state_info);
+                let next = push_var(&mut code.vars, state_info.clone());
                 let mut built = Block {
                     params: vec![param, next],
                     stmts: Vec::new(),
                     term: placeholder(),
                 };
-                let tuple = build_tuple(code, &mut built, at, vec![Atom::Var(param)], next, tuples);
+                let args = vec![Atom::Var(param)];
+                let tuple = build_tuple(code, &mut built, at, args, Atom::Var(next), tuples);
                 built.term = Term::new(at, tuple);
                 extra.push(built);
                 return TermKind::Jump {
                     target,
-                    args: vec![value, Atom::Var(state)],
+                    args: vec![value, state],
                 };
             }
             vec![value]
@@ -670,10 +735,10 @@ fn build_tuple(
     block: &mut Block,
     at: At,
     mut args: Vec<Atom>,
-    state: VarId,
+    state: Atom,
     tuples: &Tuples,
 ) -> TermKind {
-    args.push(Atom::Var(state));
+    args.push(state);
     let built_mark = args.iter().fold(code.ret_mark, |joined, &arg| {
         joined.join(match arg {
             Atom::Var(var) => code.mark(var),

@@ -8,6 +8,7 @@ use eml_lir::{
     MaskItem, Prim, Repr, Scope, Source, Structs, VarId, VarInfo,
 };
 
+mod bound;
 mod builder;
 mod evidence;
 mod fnv;

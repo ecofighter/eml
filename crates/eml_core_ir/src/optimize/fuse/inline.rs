@@ -3,6 +3,7 @@
 //! プログラム全体の大きさの予算は使わない。全体の予算を使うと、
 //! 同じ名前の関数のコードがプログラムの残りに依って変わるためである。
 
+use crate::bound::{shallow, size, small};
 use crate::tail::tail_position_call;
 use crate::{Block, Call, CoreFn, Rhs, StmtKind, Term, TermKind};
 use eml_extern::CFunction;
@@ -11,34 +12,12 @@ use eml_lir::{At, Atom, BlockId, FnIdx, Mark, Repr, ScopeId, Structs, VarId, Var
 
 use crate::optimize::blocks::Renamer;
 
-/// 大きさ (`size`) を数えるとき、1つの文か終端をいくつの要素と数えるか。4にしたのは、文と終端を合わせて10から40個持つ
-/// 関数の99%で、その1つあたりの要素が3.5個以下だからである。ふつうの関数の大きさは文の数で決まり、幅の広い文を持つ
-/// 関数の大きさだけが要素の数で決まる (docs/implementation/benchmarks.mdの「`INLINE_LIMIT`と`GROWTH_FACTOR`」)。
-const STEP_SIZE: usize = 4;
-
-/// 展開する関数の大きさの上限。文と終端なら40個分である。40にした理由はdocs/implementation/benchmarks.mdの
-/// 「`INLINE_LIMIT`と`GROWTH_FACTOR`」にある。
-pub(super) const INLINE_LIMIT: usize = 40 * STEP_SIZE;
-
-/// 展開してよい本体のスコープの表の、最も深い展開の鎖の長さの予算。鎖がこの値より浅い本体だけを展開する。展開する
-/// たびに本体の文と終端が届くスコープを呼ぶ側の表に継ぐので、呼び出しの鎖`f{i} x = f{i-1} x`を全部展開すると、
-/// `f{i}`がi段の鎖を持ち、表の大きさの和が鎖の長さの2乗になるためである。予算があれば、1回の展開で継ぐスコープは
-/// 本体の文と終端の数のこの値倍までになる。深さは本体の表だけで決まるので、名前が同じ関数のコードは変わらない
-/// (docs/spec/core-ir.mdの「融合が止まること」)。
-const MAX_INLINE_DEPTH: usize = 32;
-
-/// `function`の本体のスコープの鎖が`MAX_INLINE_DEPTH`より浅いか。融合の展開と、handlerへの特殊化の節の展開が
-/// 使う。
-pub(in crate::optimize) fn shallow(function: &CoreFn) -> bool {
-    eml_lir::origins::depth(&function.scopes) < MAX_INLINE_DEPTH
-}
-
 /// 書き換えた後の`function`を、ほかの関数に展開してよいか。大きさが上限以下で、スコープの鎖が予算より浅く
 /// (`shallow`)、handle、`resume`、`clause`を持たない関数である。再帰しないことは呼ぶ側が確かめる。handleを
 /// 持つ関数を展開しないのは、EPが節の関数がちょうど1つのhandleに属することを前提にするためである
 /// (`crates/eml_core_ir/src/evidence/handlers.rs`の`entries`)。
 pub(super) fn inlinable(function: &CoreFn) -> bool {
-    size(function) <= INLINE_LIMIT
+    small(function)
         && shallow(function)
         && !function
             .blocks
@@ -56,45 +35,6 @@ pub(super) fn inlinable(function: &CoreFn) -> bool {
                     }
                 )
             })
-}
-
-/// 関数の大きさ。文の数の`STEP_SIZE`倍と、要素の数の大きい方である。ブロックの終端も1つの文と数える。文を
-/// 持たないブロックが多い関数 (定数を返す枝の多い`match`) も、展開すれば終端の数だけコードが増えるためである。要素も
-/// 数えるのは、n個のフィールドの`con`や`unpack`を1つの文とだけ数えると、それを持つ関数をn個の所で展開したコードが
-/// nの2乗で育つためである。丸めないので、展開した関数の大きさは、元の大きさと本体の大きさの和を超えない
-/// (docs/spec/core-ir.mdの「インライン化」)。
-pub(super) fn size(function: &CoreFn) -> usize {
-    let mut steps = 0;
-    let mut elements = 0;
-    for block in &function.blocks {
-        steps += block.stmts.len() + 1;
-        for stmt in &block.stmts {
-            stmt.kind.for_each_atom(|_| elements += 1);
-            elements += match &stmt.kind {
-                StmtKind::Let {
-                    var: _,
-                    rhs: Rhs::Call { call: _, mask },
-                } => mask.len(),
-                StmtKind::Let { var: _, rhs: _ } => 0,
-                StmtKind::Unpack {
-                    value: _,
-                    ctor: _,
-                    fields,
-                } => fields.vars().len(),
-            };
-        }
-        block.term.kind.for_each_atom(|_| elements += 1);
-        if let TermKind::Switch {
-            scrutinee: _,
-            layout: _,
-            cases,
-            default: _,
-        } = &block.term.kind
-        {
-            elements += cases.iter().map(|case| case.fields.len()).sum::<usize>();
-        }
-    }
-    (STEP_SIZE * steps).max(elements)
 }
 
 /// 展開する呼び出し。`index` はブロックの中の文の位置で、`tail` は本体の `return` をそのまま残すかである。

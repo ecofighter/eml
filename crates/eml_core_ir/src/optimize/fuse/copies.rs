@@ -9,6 +9,7 @@
 
 use super::known_con::{known_cons, uses};
 use super::{Fuser, Status};
+use crate::bound::listable;
 use crate::optimize::known::{Callee, KnownClosure, known_closures};
 use crate::optimize::specialize::{
     ArgShape, ClosureShape, FieldShape, Key, MAX_KEY_DEPTH, copy_name, key_depth,
@@ -314,13 +315,11 @@ impl Redirect {
             _ => unreachable!("the statement is a call or a closure"),
         }
         if closure {
-            self.closures.insert(
-                var,
-                KnownClosure {
-                    function: copy,
-                    captures: opened,
-                },
-            );
+            // 開いた捕獲が並べる上限を超えると、もう既知の閉包でない
+            match KnownClosure::of(copy, &opened) {
+                Some(known) => self.closures.insert(var, known),
+                None => self.closures.remove(&var),
+            };
         } else {
             self.produced.push(var);
         }
@@ -454,13 +453,15 @@ impl Fuser<'_> {
                 }
             }
         }
-        // 値が1つもない形は開かない。捕獲のない `closure` は書けないので、`closure` の捕獲の位置では開けず、`Unr` で
-        // ない `con` を使う所によって開いたり開かなかったりすることになるためである
-        if values.is_empty()
-            || !shapes
-                .iter()
-                .any(|shape| matches!(shape, FieldShape::Closure(_)))
-        {
+        let closures = shapes
+            .iter()
+            .filter(|shape| matches!(shape, FieldShape::Closure(_)))
+            .count();
+        // 値が1つもない形は開かない。捕獲のない`closure`は書けないので、`closure`の捕獲の位置では開けず、`Unr`で
+        // ない`con`を使う所によって開いたり開かなかったりすることになるためである。フィールドと閉包の捕獲の数の和が
+        // 上限を超える形も開かない。閉包の数も足すのは、捕獲のない閉包のフィールドも鍵には並ぶためである
+        // (docs/spec/core-ir.mdの「特殊化の上限」)
+        if closures == 0 || values.is_empty() || !listable(closures + values.len()) {
             return None;
         }
         let shape = ArgShape::Con {

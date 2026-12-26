@@ -193,6 +193,11 @@ flat_forms! {
     call_chain_rec => Case { small: 2_048, ..Case::flat(flat::call_chain_rec) },
     wide_callee => Case { small: 512, guard_size: 32_768, row: Some("cat_wide_callee"), ..Case::flat(flat::wide_callee) },
     shrunk_callee => Case { small: 512, guard_size: 65_536, row: Some("cat_shrunk_callee"), ..Case::flat(flat::shrunk_callee) },
+    // 守りの大きさを下げるのは、releaseの深さのジョブの時間を増やさないためである。16,384でも、1要素に32バイト以上を
+    // 使う再帰はあふれる
+    shared_clause => Case { small: 512, guard_size: 16_384, row: Some("cat_shared_clause"), ..Case::flat(flat::shared_clause) },
+    shared_ctl_clause => Case { small: 512, guard_size: 16_384, row: Some("cat_shared_ctl_clause"), ..Case::flat(flat::shared_ctl_clause) },
+    known_record => Case { small: 512, guard_size: 16_384, row: Some("cat_known_record"), ..Case::flat(flat::known_record) },
     dup_chain => Case { small: 512, row: Some("cat_dup_chain"), ..Case::flat(flat::dup_chain) },
     // 守りの大きさを下げるのは、131,072では`eml run --load-only`のRSSが2 GBを超えるためである。`var`はそれぞれ自分の
     // エフェクトなので、守りの大きさはエフェクトの数の上限を超え、上限は読み込みが断る

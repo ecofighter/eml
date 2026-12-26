@@ -19,8 +19,7 @@ mod copies;
 mod inline;
 mod known_con;
 
-pub(super) use inline::shallow;
-
+use crate::bound::{INLINE_LIMIT, size};
 use crate::scc::components;
 use crate::tail::pure;
 use crate::{CoreFn, FnRef, Program, Rhs, StmtKind};
@@ -244,7 +243,7 @@ impl Fuser<'_> {
         } else {
             self.refer_all(&function);
         }
-        let limit = GROWTH_FACTOR * inline::size(&function).max(inline::INLINE_LIMIT);
+        let limit = GROWTH_FACTOR * size(&function).max(INLINE_LIMIT);
         Frame {
             index,
             function,

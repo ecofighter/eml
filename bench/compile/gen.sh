@@ -5,7 +5,8 @@
 #   bench/compile/gen.sh --catalogue N DIR   # その行のどれも`DIR/<名前>/`に書く
 set -euo pipefail
 # 深さのコーパスの生成器と同じプログラムを書く行 (docs/implementation/testing.mdの「深さのコーパス」)
-catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_wide_callee cat_shrunk_callee cat_dup_chain cat_kind_desc cat_var_fns cat_class_methods
+catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_wide_callee cat_shrunk_callee cat_shared_clause cat_shared_ctl_clause
+  cat_known_record cat_dup_chain cat_kind_desc cat_var_fns cat_class_methods
   cat_superclass_chain cat_guarded_arms cat_calls_in_lambda cat_let_calls cat_and_group cat_effect_ops cat_heap_sites
   cat_unused_namesakes cat_local_fns cat_tuple_wide cat_wide_fn_reads cat_wide_tuple_binds cat_infinite_far
   cat_tuple_projections cat_open_label_calls cat_open_label_lambdas cat_handlers_shared_state cat_handlers_unlock_chain
@@ -342,6 +343,30 @@ cat_shrunk_callee)
     printf "  a%d\n\nu0 : Int -> <Panic> Int\nu0 x = big x\n\n", n - 1
     for (k = 1; k < n; k++) printf "u%d : Int -> <Panic> Int\nu%d x = u%d (big x + %d)\n\n", k, k, k - 1, k
     printf "main : Unit -> <IO, Panic> Unit\nmain () = println (show (u%d 1))\n", n - 1
+  }' ;;
+cat_shared_clause | cat_shared_ctl_clause)
+  # n文の節が受ける操作を、鎖のn個の関数がそれぞれ1回起こす。節はすぐに再開するか、`k`を末尾でなく呼ぶ。深さのコーパスの
+  # `shared_clause`、`shared_ctl_clause`と同じ
+  case "$row" in
+  cat_shared_clause) head='fn op x' last='y%d %% 7' ;;
+  *) head='ctl op x k' last='k (y%d %% 7) + 1' ;;
+  esac
+  awk -v n="$n" -v head="$head" -v last="$last" 'BEGIN {
+    print "effect E where\n  op : Int -> Int\n\nu0 : Int -> <E, Panic> Int\nu0 k = op k\n"
+    for (k = 1; k < n; k++) printf "u%d : Int -> <E, Panic> Int\nu%d k = u%d (op k + %d)\n\n", k, k, k - 1, k
+    printf "main : Unit -> <IO, Panic> Unit\nmain () =\n  let r = handle u%d 1 with\n    | %s ->\n      let y0 = x + 1\n", n - 1, head
+    for (k = 1; k < n; k++) printf "      let y%d = y%d + x\n", k, k - 1
+    printf "      " last "\n  println (show r)\n", n - 1
+  }' ;;
+cat_known_record)
+  # 既知の閉包とn個の整数を持つレコードを、`main`がn回渡す。深さのコーパスの`known_record`と同じ
+  awk -v n="$n" 'BEGIN {
+    printf "data R = | R { g : Int -> Int"; for (k = 0; k < n; k++) printf ", f%d : Int", k; print " }\n"
+    print "loop : R -> Int -> <Panic> Int\nloop r k = if k == 0 then r.f0 else loop r (k - 1) + r.g k\n"
+    printf "main : Unit -> <IO, Panic> Unit\nmain () =\n  let r = R { g = fn x -> x"
+    for (k = 0; k < n; k++) printf ", f%d = %d", k, k; print " }"
+    for (k = 0; k < n; k++) printf "  let x%d = loop r %d\n", k, k % 5
+    printf "  println (show (x0 + x%d))\n", n - 1
   }' ;;
 cat_dup_chain)
   # `f{i}`が`f{i-1}`を2回呼び、1つ目の結果を使わない鎖。深さのコーパスの`dup_chain`と同じ

@@ -1,0 +1,30 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/declarations/shared_clause.repl
+---
+> effect Counter where
+.   tick : Int -> Int
+.
+> twice : Int -> <Counter, Panic> Int
+. twice n = tick n + tick (n + 1)
+.
+> run : Int -> <Panic> Int
+. run n =
+.   handle twice n from 0 with
+.     | fn tick x s -> (x + s + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1, s + 1)
+.     | return x s -> x * 10 + s
+.
+> run 1
+942
+> run 2 + run 3
+1944
+> handle twice 1 from 5 with
+.   | ctl tick x k s -> 1 + k (x + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1) (s + 1)
+.   | return x s -> x * 10 + s
+.
+939
+> run 1
+942
+--- close ---
+no leaks

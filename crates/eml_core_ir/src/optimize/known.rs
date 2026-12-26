@@ -2,15 +2,27 @@
 //! (docs/spec/core-ir.md の「既知の閉包」)。
 
 use super::specialize::{ClosureShape, Key, Specializer};
+use crate::bound::listable;
 use crate::{Call, CoreFn, Rhs, Stmt, StmtKind, TermKind};
 use eml_lir::{At, Atom, Ctor, FnIdx, Mark, MaskItem, Repr, ScopeId, VarId, VarInfo, push_var};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// 呼ぶ相手と、すでに渡した先頭の引数が分かっている関数の値。
+/// 呼ぶ相手と、すでに渡した先頭の引数が分かっている関数の値。使う所ごとに捕獲を並べて書く。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct KnownClosure {
     pub(crate) function: FnIdx,
     pub(crate) captures: Vec<Atom>,
+}
+
+impl KnownClosure {
+    /// `closure function(captures…)`の値。捕獲が1つの所に並べる上限を超えれば既知としない
+    /// (docs/spec/core-ir.mdの「特殊化の上限」)。
+    pub(crate) fn of(function: FnIdx, captures: &[Atom]) -> Option<KnownClosure> {
+        listable(captures.len()).then(|| KnownClosure {
+            function,
+            captures: captures.to_vec(),
+        })
+    }
 }
 
 /// 同じ関数の中で `closure` が束縛した変数。関数の値 `&f` は変数を通さずに使う所に現れるので、使う所で
@@ -24,13 +36,7 @@ pub(crate) fn known_closures(function: &CoreFn) -> FxHashMap<VarId, KnownClosure
             StmtKind::Let {
                 var,
                 rhs: Rhs::MakeClosure(target, captures),
-            } => Some((
-                *var,
-                KnownClosure {
-                    function: *target,
-                    captures: captures.clone(),
-                },
-            )),
+            } => Some((*var, KnownClosure::of(*target, captures)?)),
             _ => None,
         })
         .collect()
@@ -356,11 +362,9 @@ impl Rewriter<'_> {
             self.substitution.insert(var, Atom::Fn(target));
             return;
         }
-        let closure = KnownClosure {
-            function: target,
-            captures: captures.clone(),
-        };
-        if self.safe(var, &closure) {
+        if let Some(closure) = KnownClosure::of(target, &captures)
+            && self.safe(var, &closure)
+        {
             self.known.insert(var, closure);
         }
         out.push(Stmt::new(

@@ -111,6 +111,58 @@ pub fn shrunk_callee(n: usize) -> Source {
     program(text)
 }
 
+/// `n`文の節`head`が受ける操作を、鎖の`n`個の関数がそれぞれ1回起こす。節の本体を`perform`の地点ごとに写すと、コードが
+/// `n`の2乗になる (docs/spec/core-ir.mdの「handler の節の形」)。
+fn long_clause(n: usize, head: &str, last: &str) -> Source {
+    let mut text =
+        "effect E where\n  op : Int -> Int\n\nu0 : Int -> <E, Panic> Int\nu0 k = op k\n\n"
+            .to_string();
+    for k in 1..n {
+        writeln!(
+            text,
+            "u{k} : Int -> <E, Panic> Int\nu{k} k = u{} (op k + {k})\n",
+            k - 1
+        )
+        .unwrap();
+    }
+    write!(
+        text,
+        "main : Unit -> <IO, Panic> Unit\nmain () =\n  let r = handle u{} 1 with\n    | {head} ->\n      let y0 = x + 1\n",
+        n - 1
+    )
+    .unwrap();
+    for k in 1..n {
+        writeln!(text, "      let y{k} = y{} + x", k - 1).unwrap();
+    }
+    writeln!(text, "      {last}\n  println (show r)").unwrap();
+    program(text)
+}
+
+/// すぐに再開する大きい節。どの地点も1つの関数`<g>{r}`を呼ぶ。
+pub fn shared_clause(n: usize) -> Source {
+    long_clause(n, "fn op x", &format!("y{} % 7", n - 1))
+}
+
+/// `k`を末尾でなく呼ぶ大きい節。どの地点も1つの写し`<g>{k}`を呼ぶ。
+pub fn shared_ctl_clause(n: usize) -> Source {
+    long_clause(n, "ctl op x k", &format!("k (y{} % 7) + 1", n - 1))
+}
+
+/// 既知の閉包と`n`個の整数を持つレコードを、`main`が`n`回渡す。レコードを引数に開くと、呼び出しごとにフィールドを
+/// 並べるので、コードが`n`の2乗になる (docs/spec/core-ir.mdの「`con` の値の形についての特殊化」)。
+pub fn known_record(n: usize) -> Source {
+    let mut text = format!(
+        "data R = | R {{ g : Int -> Int, {} }}\n\nloop : R -> Int -> <Panic> Int\nloop r k = if k == 0 then r.f0 else loop r (k - 1) + r.g k\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let r = R {{ g = fn x -> x, {} }}\n",
+        joined(n, ", ", |k| format!("f{k} : Int")),
+        joined(n, ", ", |k| format!("f{k} = {k}"))
+    );
+    for k in 0..n {
+        writeln!(text, "  let x{k} = loop r {}", k % 5).unwrap();
+    }
+    writeln!(text, "  println (show (x0 + x{}))", n - 1).unwrap();
+    program(text)
+}
+
 /// `call_chain`の鎖で、`f0`が自分を呼ぶ形。`f0`は展開されないので、呼び出しがLIRまで残る。
 pub fn call_chain_rec(n: usize) -> Source {
     chain(
