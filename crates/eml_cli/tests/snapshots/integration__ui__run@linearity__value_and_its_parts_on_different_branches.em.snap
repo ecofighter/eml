@@ -1,0 +1,20 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/linearity/value_and_its_parts_on_different_branches.em
+---
+--- stdout ---
+2
+11
+200
+7
+boom
+7
+70
+7
+17
+70
+7
+17
+70
+--- stderr ---

@@ -13,6 +13,7 @@
 //! 同じ語の数の `con` のうち、いちばん前のものの直前へ上げて組にする (docs/spec/lir.md の「組の選び方」)。
 
 use crate::liveset::{CtorNumbers, LiveSets, SetId};
+use crate::splits::Splits;
 use crate::{
     Atom, BlockId, Call, CasePattern, Ctor, LirFn, Mark, Program, Repr, Reuse, Rhs, Shape, Stmt,
     StmtKind, Term, TermKind, VarId, VarInfo, operation,
@@ -155,12 +156,9 @@ impl Path {
 }
 
 /// 元の文を上げる先を、文を前へたどらずに求めるための表。文の位置は関数全体の通し番号(1から)にする。フィールドの
-/// 出どころは森になるので、変数に行きがけの順の番号を付けると、ある値を分解して束縛した変数は番号の区間になる。
+/// 変数を行きがけの順の番号(`Splits`)で並べると、ある値を分解して束縛した変数は番号の区間になる。
 /// 番号の区間の最大値を求める木(セグメント木)に、その変数を最後に使った文の位置を持つ。
 struct Uses {
-    /// 変数の行きがけの順の番号と、その下の変数の数(自分を含む)。
-    enter: Vec<u32>,
-    size: Vec<u32>,
     /// 区間の最大値を求める木。葉は`leaves..`にある。
     tree: Vec<usize>,
     leaves: usize,
@@ -173,28 +171,8 @@ struct Uses {
 }
 
 impl Uses {
-    fn new(function: &LirFn, origins: &[Option<(VarId, Ctor, usize)>]) -> Uses {
+    fn new(function: &LirFn) -> Uses {
         let vars = function.vars.len();
-        let mut children: Vec<Vec<usize>> = vec![Vec::new(); vars];
-        for (var, origin) in origins.iter().enumerate() {
-            if let Some((parent, _, _)) = *origin {
-                children[parent.0 as usize].push(var);
-            }
-        }
-        let mut enter = vec![0; vars];
-        let mut size = vec![1; vars];
-        let mut order = Vec::with_capacity(vars);
-        let mut stack: Vec<usize> = (0..vars).filter(|&var| origins[var].is_none()).collect();
-        while let Some(var) = stack.pop() {
-            enter[var] = order.len() as u32;
-            order.push(var);
-            stack.extend(&children[var]);
-        }
-        for &var in order.iter().rev() {
-            if let Some((parent, _, _)) = origins[var] {
-                size[parent.0 as usize] += size[var];
-            }
-        }
         let leaves = vars.next_power_of_two();
         let mut at = 0;
         let base = function
@@ -207,8 +185,6 @@ impl Uses {
             })
             .collect();
         Uses {
-            enter,
-            size,
             tree: vec![0; 2 * leaves],
             leaves,
             base,
@@ -217,9 +193,9 @@ impl Uses {
         }
     }
 
-    /// `var`を位置`at`で使う。位置は後の文ほど大きいので、道の節点はどれもこの位置になる。
-    fn used(&mut self, var: VarId, at: usize) {
-        let mut node = self.leaves + self.enter[var.0 as usize] as usize;
+    /// 番号`place`の変数を位置`at`で使う。位置は後の文ほど大きいので、道の節点はどれもこの位置になる。
+    fn used(&mut self, place: u32, at: usize) {
+        let mut node = self.leaves + place as usize;
         while node > 0 {
             self.tree[node] = at;
             node /= 2;
@@ -250,8 +226,7 @@ struct Planner<'a> {
     program: &'a Program,
     function: &'a LirFn,
     shapes: &'a [Vec<Shape>],
-    /// フィールドの出どころ (分解した値、構築子、位置)。変数は1回だけ定義されるので (R5)、関数に1つの表にする。
-    origins: Vec<Option<(VarId, Ctor, usize)>>,
+    splits: Splits,
     /// 構造体の `unbox` が読む箱。その `decref` から作る token の `release` にも、Perceus の `release` と同じ印を
     /// 付ける。箱がダミーなら空の token を作るためである
     /// (docs/spec/lir.md の「ダミーの値」)。
@@ -273,48 +248,12 @@ struct Planner<'a> {
 
 impl<'a> Planner<'a> {
     fn new(program: &'a Program, function: &'a LirFn, shapes: &'a [Vec<Shape>]) -> Self {
-        let mut origins = vec![None; function.vars.len()];
-        let mut bind = |value: VarId, ctor: Ctor, slot: usize, field: VarId| {
-            origins[field.0 as usize] = Some((value, ctor, slot));
-        };
-        for block in &function.blocks {
-            for stmt in &block.stmts {
-                match &stmt.kind {
-                    StmtKind::Unpack {
-                        value,
-                        ctor,
-                        fields,
-                    } => {
-                        for (slot, field) in fields.bound() {
-                            bind(*value, *ctor, slot, field);
-                        }
-                    }
-                    StmtKind::UnboxStruct {
-                        value,
-                        ctor,
-                        fields,
-                    } => {
-                        for (slot, field) in fields.iter().enumerate() {
-                            if let Some(field) = *field {
-                                bind(*value, *ctor, slot, field);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            for_each_case_ctor(&block.term, |value, ctor, fields, _| {
-                for (slot, &field) in fields.iter().enumerate() {
-                    bind(value, ctor, slot, field);
-                }
-            });
-        }
         let blocks = function.blocks.len();
         Planner {
             program,
             function,
             shapes,
-            origins,
+            splits: Splits::new(function),
             unboxed: function.struct_boxes(),
             sets: LiveSets::default(),
             ctors: CtorNumbers::default(),
@@ -361,7 +300,7 @@ impl<'a> Planner<'a> {
                     if let Some(default) = default {
                         entries.insert(default.0 as usize, path);
                     }
-                    for_each_case_ctor(&block.term, |value, ctor, _, target| {
+                    for_each_case_ctor(&block.term, |value, ctor, target| {
                         let entry = entries.get_mut(&(target.0 as usize));
                         let entry = entry.expect("inserted above");
                         entry.known = self.know(entry.known, value, ctor);
@@ -504,9 +443,8 @@ impl<'a> Planner<'a> {
     /// 時間がかかる。
     fn after_blocker(&mut self, (block, at): Place, value: VarId, kept: &[Option<VarId>]) -> usize {
         let function = self.function;
-        let uses = self
-            .uses
-            .get_or_insert_with(|| Uses::new(function, &self.origins));
+        let uses = self.uses.get_or_insert_with(|| Uses::new(function));
+        let splits = &self.splits;
         let base = uses.base[block];
         for index in uses.recorded.saturating_sub(base)..at {
             let stmt = &function.blocks[block].stmts[index];
@@ -520,7 +458,7 @@ impl<'a> Planner<'a> {
             {
                 uses.last_yield = position;
             }
-            for_each_var(stmt, |var| uses.used(var, position));
+            for_each_var(stmt, |var| uses.used(splits.place(var), position));
         }
         uses.recorded = uses.recorded.max(base + at);
         // `value`の区間から、残すフィールドの番号を抜いて調べる
@@ -529,13 +467,13 @@ impl<'a> Planner<'a> {
             .enumerate()
             .filter_map(|(slot, field)| {
                 let field = (*field)?;
-                let (parent, _, from) = self.origins[field.0 as usize]?;
-                (parent == value && from == slot).then(|| uses.enter[field.0 as usize] as usize)
+                let origin = splits.origin(field)?;
+                (origin.value == value && origin.slot == slot).then(|| splits.place(field) as usize)
             })
             .collect();
         left.sort_unstable();
-        let start = uses.enter[value.0 as usize] as usize;
-        let end = start + uses.size[value.0 as usize] as usize;
+        let start = splits.place(value) as usize;
+        let end = splits.end(value) as usize;
         let mut blocker = uses.last_yield;
         let mut from = start;
         for point in left.into_iter().chain([end]) {
@@ -606,11 +544,11 @@ impl<'a> Planner<'a> {
     fn skips_at(&self, token: &Token, shape: &Shape, args: &[Atom], index: usize) -> bool {
         let from = self.shape(token.ctor);
         match args[index] {
-            Atom::Var(var) => self.origins[var.0 as usize].is_some_and(|(value, ctor, slot)| {
-                value == token.value
-                    && ctor == token.ctor
-                    && scanned(from, slot) == scanned(shape, index)
-                    && from.positions[slot] == shape.positions[index]
+            Atom::Var(var) => self.splits.origin(var).is_some_and(|origin| {
+                origin.value == token.value
+                    && origin.ctor == token.ctor
+                    && scanned(from, origin.slot) == scanned(shape, index)
+                    && from.positions[origin.slot] == shape.positions[index]
             }),
             Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) | Atom::Fn(_) => false,
         }
@@ -712,8 +650,8 @@ fn scanned(shape: &Shape, index: usize) -> bool {
     shape.positions[index] < shape.scanned
 }
 
-/// タグの `switch` の、フィールドを持つ構築子の case ごとに、scrutinee、構築子、フィールド、行き先を渡す。
-fn for_each_case_ctor(term: &Term, mut f: impl FnMut(VarId, Ctor, &[VarId], BlockId)) {
+/// タグの `switch` の、フィールドを持つ構築子の case ごとに、scrutinee、構築子、行き先を渡す。
+fn for_each_case_ctor(term: &Term, mut f: impl FnMut(VarId, Ctor, BlockId)) {
     if let TermKind::Switch {
         scrutinee: Atom::Var(value),
         layout: Some(layout),
@@ -728,7 +666,7 @@ fn for_each_case_ctor(term: &Term, mut f: impl FnMut(VarId, Ctor, &[VarId], Bloc
                     layout: *layout,
                     tag,
                 };
-                f(*value, ctor, &case.fields, case.target);
+                f(*value, ctor, case.target);
             }
         }
     }

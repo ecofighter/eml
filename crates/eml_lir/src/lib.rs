@@ -29,6 +29,7 @@ mod perceus;
 mod pipeline;
 mod prim;
 pub mod reuse;
+mod splits;
 pub mod syntax;
 pub mod text;
 mod trusted;

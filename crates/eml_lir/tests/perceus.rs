@@ -945,9 +945,9 @@ fn f(o.0: obj) -> obj {
 }
 
 #[test]
-fn a_descendant_under_a_needed_field_is_dupped_before_the_release() {
-    // c.1 と g.2 を同じ `con` が消費する。間の c.1 も必要なので、g.2 は `release` で受け取れず、o.0 がまだ所有されて
-    // いる間に `dup` する (spec の「持ち主を解く」の 3.)
+fn a_descendant_consumed_with_a_needed_field_is_dupped_after_the_release() {
+    // c.1とg.2を同じ`con`が消費する。o.0を解くとc.1が所有になり、g.2はc.1から借りる。c.1はその`con`で要るので、g.2の
+    // 消費に`dup`を1つ置く(docs/spec/lir.mdの「所有を取る時点」の1.)
     let shown = perceus_text(
         "\
 layout Outer { Outer(obj) }
@@ -963,7 +963,7 @@ fn f(o.0: obj) -> obj {
 ",
     );
     assert!(
-        shown.find("dup g.2").unwrap() < shown.find("release o.0").unwrap(),
+        shown.find("release o.0").unwrap() < shown.find("dup g.2").unwrap(),
         "{shown}"
     );
     insta::assert_snapshot!(shown, @"
@@ -974,8 +974,8 @@ fn f(o.0: obj) -> obj {
     fn f(o.0: obj) -> obj {
       unpack o.0 Outer #0(c.1: obj)
       unpack c.1 Inner #0(g.2: obj, n.3: int)
-      dup g.2
       release o.0 Outer #0(c.1)
+      dup g.2
       let p.4: obj = con Pair #0(c.1, g.2)
       return p.4
     }
@@ -1101,8 +1101,8 @@ b4:
 #[test]
 fn a_field_consumed_while_its_owner_lives_stays_borrowed() {
     // s.5の`++`がc.2を消費しても、o.0はまだ生きているので、c.2は借りたままで、消費の`dup`を1つだけ置く(specの
-    // 「所有を取る時点」)。o.0は2回目の`unpack`で死んで保持され、t.7がg.3を消費する所で解く。g.3とo.0の間の
-    // c.2もこの後で要るので、`release`はc.2を受け取り、g.3は`dup`する(specの「持ち主を解く」の3.)
+    // 「所有を取る時点」)。o.0は2回目の`unpack`で死んで保持され、t.7がg.3を消費する所で解く。g.3の上のc.2もこの後で
+    // 要るので、所有になるのはc.2だけで、g.3はc.2から借りたまま、消費に`dup`を1つ受ける
     let shown = perceus_text(
         "\
 layout Outer { Outer(obj) }
@@ -1122,7 +1122,7 @@ fn f(o.0: obj, k.1: obj) -> obj {
     );
     assert_eq!(shown.matches("dup c.2").count(), 1, "{shown}");
     assert!(
-        shown.find("dup g.3").unwrap() < shown.find("release o.0 Outer #0(c.2)").unwrap(),
+        shown.find("release o.0 Outer #0(c.2)").unwrap() < shown.find("dup g.3").unwrap(),
         "{shown}"
     );
     insta::assert_snapshot!(shown, @"
@@ -1136,8 +1136,8 @@ fn f(o.0: obj, k.1: obj) -> obj {
       dup c.2
       let s.5: obj = extern core.Prelude.++(c.2, k.1)
       unpack o.0 Outer #0(c.6: obj)
-      dup g.3
       release o.0 Outer #0(c.2)
+      dup g.3
       let t.7: obj = extern core.Prelude.++(s.5, g.3)
       let q.8: obj = con Pair #0(t.7, c.2)
       return q.8
@@ -1301,7 +1301,8 @@ fn f(p.0: obj) -> obj {
 
 #[test]
 fn a_field_live_after_a_call_that_consumes_its_parent_is_owned_by_resolving_the_owner() {
-    // 呼び出しが途中の親 `b.2` を消費し、その下のフィールド `d.4` を後で使う形。`d.4` の持ち主は `p.0` である
+    // 呼び出しが途中の親`b.2`を消費し、その下のフィールド`d.4`を後で使う形。`p.0`を解くと`b.2`が`d.4`の持ち主になり、
+    // 呼び出しがその最後の参照を消費するので、`d.4`を`dup`する
     let shown = perceus_text(
         "\
 layout Pair { Pair(obj, obj) }
@@ -1327,8 +1328,8 @@ fn h(p.0: obj) -> obj {
     fn h(p.0: obj) -> obj {
       unpack p.0 Pair #0(a.1: obj, b.2: obj)
       unpack b.2 Pair #0(c.3: obj, d.4: obj)
-      dup d.4
       release p.0 Pair #0(_, b.2)
+      dup d.4
       let r.5: obj = call g(b.2)
       let q.6: obj = con Pair #0(r.5, d.4)
       return q.6
@@ -3016,4 +3017,231 @@ b2:
       return e.5
     }
     "#);
+}
+
+/// 合わせてn段の入れ子を分解し、途中の値`r.i`をすべて後で使う。持ち主の所有が終わるたびに、残りの変数が次の持ち主に
+/// 属する。段の数は1つの入れ子で上限(`MAX_ORIGIN_DEPTH`)までなので、2つの関数に分ける。
+fn nested(n: usize, uses: fn(usize, usize) -> String) -> String {
+    let mut text = String::from(
+        "layout Pair { Pair(obj, obj) }\nentry f0\n\
+         fn keep(p.0: obj) -> int {\n  return 1\n}\n",
+    );
+    let n = n / 2;
+    for f in 0..2 {
+        text.push_str(&format!("fn f{f}(r.0: obj) -> int {{\n"));
+        for i in 0..n {
+            text.push_str(&format!(
+                "  unpack r.{} Pair #0(x.{}: obj, r.{}: obj)\n",
+                2 * i,
+                2 * i + 1,
+                2 * i + 2
+            ));
+        }
+        for i in 0..n {
+            text.push_str(&uses(n, i));
+        }
+        text.push_str("  return 0\n}\n");
+    }
+    text
+}
+
+/// 外側から消費する。
+fn nested_outermost_first(n: usize) -> String {
+    nested(n, |n, i| {
+        format!(
+            "  let u.{}: int = call keep(r.{})\n",
+            2 * n + 1 + i,
+            2 * i + 2
+        )
+    })
+}
+
+/// 内側から消費する。最も外側の値が、ほかのすべての持ち主になる。
+fn nested_innermost_first(n: usize) -> String {
+    nested(n, |n, i| {
+        format!(
+            "  let u.{}: int = call keep(r.{})\n",
+            2 * n + 1 + i,
+            2 * (n - i)
+        )
+    })
+}
+
+/// 値とその部分がどちらも後で要る入れ子で、持ち主を解いても、残りの変数を1つずつ動かさない。どの変数も1回だけ所有に
+/// なるので、時間は線形である(docs/spec/lir.mdの「Perceus の時間」)。
+#[test]
+fn nested_values_that_stay_needed_are_rewritten_in_linear_time() {
+    assert_linear_in_live_variables(nested_outermost_first);
+    assert_linear_in_live_variables(nested_innermost_first);
+}
+
+/// `Lin`の値とその部分が、`switch`の違う行き先で要る形。持ち主`e.0`を`switch`の前で解くと`q.2`だけが所有になり、
+/// `a.3`と`r.4`は`q.2`から借りたままになる。`dup`はない(docs/spec/lir.mdの「所有を取る時点」)。
+#[test]
+fn a_lin_value_and_its_parts_needed_by_different_targets_are_not_dupped() {
+    let shown = perceus_text(
+        "\
+layout Box { Box(obj) }
+layout Pair { Pair(obj, tobj) }
+entry f
+fn part(a.0: obj lin, r.1: tobj lin) -> int {
+  let u.2: unit = drop a.0
+  let u.3: unit = drop r.1
+  return 1
+}
+fn whole(q.0: obj lin) -> int {
+  let u.1: unit = drop q.0
+  return 2
+}
+fn f(e.0: obj lin, n.1: int) -> int {
+  unpack e.0 Box #0(q.2: obj lin)
+  unpack q.2 Pair #0(a.3: obj lin, r.4: tobj lin)
+  switch n.1 { 0 -> b1, 1 -> b2, _ -> b3 }
+b1:
+  tail call part(a.3, r.4)
+b2:
+  let k.5: int = call part(a.3, r.4)
+  return k.5
+b3:
+  tail call whole(q.2)
+}
+",
+    );
+    insta::assert_snapshot!(function(&shown, "f"), @"
+    fn f(e.0: obj lin, n.1: int) -> int {
+      unpack e.0 Box #0(q.2: obj lin)
+      unpack q.2 Pair #0(a.3: obj lin, r.4: tobj lin)
+      release e.0 Box #0(q.2)
+      switch n.1 { 0 -> b1, 1 -> b2, _ -> b3 }
+    b1:
+      release q.2 Pair #0(a.3, r.4)
+      tail call part(a.3, r.4)
+    b2:
+      release q.2 Pair #0(a.3, r.4)
+      let k.5: int = call part(a.3, r.4)
+      return k.5
+    b3:
+      tail call whole(q.2)
+    }
+    ");
+}
+
+/// 同じ組が、呼び出しと合流をまたぐ。持ち主は呼び出しの前で解け、`q.2`から借りた`a.3`と`r.4`は、どの辺でも借りたまま
+/// 合流に入る。
+#[test]
+fn a_lin_value_and_its_parts_cross_a_call_and_a_join() {
+    let shown = perceus_text(
+        "\
+layout Bool { False, True }
+layout Box { Box(obj) }
+layout Pair { Pair(obj, tobj) }
+entry f
+fn num(n.0: int) -> int {
+  return n.0
+}
+fn part(a.0: obj lin, r.1: tobj lin) -> int {
+  let u.2: unit = drop a.0
+  let u.3: unit = drop r.1
+  return 1
+}
+fn whole(q.0: obj lin) -> int {
+  let u.1: unit = drop q.0
+  return 2
+}
+fn f(e.0: obj lin, c.1: enum) -> int {
+  unpack e.0 Box #0(q.2: obj lin)
+  unpack q.2 Pair #0(a.3: obj lin, r.4: tobj lin)
+  switch c.1 Bool { #0 -> b1, #1 -> b2 }
+b1:
+  let z.5: int = call num(1)
+  jump b3(z.5)
+b2:
+  jump b3(2)
+b3(z.6: int):
+  switch c.1 Bool { #0 -> b4, #1 -> b5 }
+b4:
+  tail call part(a.3, r.4)
+b5:
+  tail call whole(q.2)
+}
+",
+    );
+    insta::assert_snapshot!(function(&shown, "f"), @"
+    fn f(e.0: obj lin, c.1: enum) -> int {
+      unpack e.0 Box #0(q.2: obj lin)
+      unpack q.2 Pair #0(a.3: obj lin, r.4: tobj lin)
+      release e.0 Box #0(q.2)
+      switch c.1 Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      let z.5: int = call num(1)
+      jump b3(z.5)
+    b2:
+      jump b3(2)
+    b3(z.6: int):
+      switch c.1 Bool { #0 -> b4, #1 -> b5 }
+    b4:
+      release q.2 Pair #0(a.3, r.4)
+      tail call part(a.3, r.4)
+    b5:
+      tail call whole(q.2)
+    }
+    ");
+}
+
+/// 持ち主の最後の参照を消費する命令の前では、上に要る変数のないものだけを`dup`する。`g.2`は`c.1`から借りたままになり、
+/// `c.1`が死んだ後で受け取る。
+#[test]
+fn only_the_outermost_needed_field_of_a_consumed_owner_is_dupped() {
+    let shown = perceus_text(
+        "\
+layout Outer { Outer(obj) }
+layout Inner { Inner(obj, int) }
+entry f
+fn keep(p.0: obj) -> int {
+  return 1
+}
+fn f(o.0: obj) -> obj {
+  unpack o.0 Outer #0(c.1: obj)
+  unpack c.1 Inner #0(g.2: obj, n.3: int)
+  let k.4: int = call keep(o.0)
+  let l.5: int = extern std.String.byte_length(c.1)
+  return g.2
+}
+",
+    );
+    insta::assert_snapshot!(function(&shown, "f"), @"
+    fn f(o.0: obj) -> obj {
+      unpack o.0 Outer #0(c.1: obj)
+      unpack c.1 Inner #0(g.2: obj, n.3: int)
+      dup c.1
+      let k.4: int = call keep(o.0)
+      let l.5: int = extern std.String.byte_length(c.1)
+      release c.1 Inner #0(g.2, _)
+      return g.2
+    }
+    ");
+}
+
+/// 1つの道で`Lin`の値を消費した後に、その部分も消費するIRは、参照が2つ要るので、Perceusが`dup`を置き、V1が拒む。
+/// 型の正しいソースからは出ない。
+#[test]
+fn a_lin_part_consumed_after_its_whole_is_refused() {
+    let mut program = read(
+        "\
+layout Pair { Pair(obj, obj) }
+entry f
+fn f(q.0: obj lin) -> unit {
+  unpack q.0 Pair #0(a.1: obj lin, b.2: obj lin)
+  let u.3: unit = drop q.0
+  let v.4: unit = drop a.1
+  return v.4
+}
+",
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    perceus(&mut program);
+    assert_eq!(
+        verify(&program).map_err(|error| error.to_string()),
+        Err("`a.1` (lin) is duplicated, but only unr can be in `f`".to_string())
+    );
 }

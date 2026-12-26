@@ -1,0 +1,23 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/linearity/parts_read_on_some_branches.em
+---
+--- stdout ---
+[24, 3, 2, 300]
+[3, 300, 2, 300]
+[303, 801]
+[4, 4, 6]
+[32, 3, 4, 300]
+[500, 3, 500, 3]
+[801, 504]
+[1, 5, 1]
+[24, 3, 500, 3]
+[6, 4, 500, 300]
+[801, 801]
+[600, 600, 800]
+[24, 3, 500, 300]
+[500, 300, 5, 3]
+[801, 801]
+[700, 600, 900]
+--- stderr ---

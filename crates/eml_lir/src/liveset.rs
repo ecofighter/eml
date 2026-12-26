@@ -7,7 +7,9 @@
 //! 葉は変数と1以上の数を持つ。生存の集合では数はいつも1で、`insert`と`union`はこの集合のための操作である。数を持つ
 //! 集合(変数から数への写像)は`count`、`put`、`remove`で読み書きし、`difference`で変数を除き、`meet`で共通部分をとる。
 //! 数は、verifierでは所有の参照の数と分かっている構築子の番号(`CtorNumbers`)に使い、reuseのパスでは分かっている
-//! 構築子の番号に使う。Perceusは、数に集合の`SetId`を持たせた写像(`MapId`)で、持ち主ごとの属する変数を持つ。
+//! 構築子の番号に使う。
+
+use std::cmp::Ordering;
 
 use rustc_hash::FxHashMap;
 
@@ -53,15 +55,6 @@ impl SetId {
     pub fn is_empty(self) -> bool {
         self == SetId::EMPTY
     }
-}
-
-/// アリーナの中の、変数から空でない集合への写像。葉の数に値の集合の`SetId`を持つ。値は空でないので、数は1以上である。
-/// 集合とは別の型にして、写像を集合の操作(とくに数を見ない`union`)に渡せないようにする。等しい写像は等しいIDを持つ。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct MapId(SetId);
-
-impl MapId {
-    pub const EMPTY: MapId = MapId(SetId::EMPTY);
 }
 
 /// 木の節点。`Leaf`は変数とその数(1以上)を持つ。`Branch`の`bit`は分かれる位置の1ビットで、`prefix`はそれより上の
@@ -566,23 +559,70 @@ impl LiveSets {
         }
     }
 
-    /// 写像の`key`の値。`key`がなければ空の集合である。
-    pub fn get_set(&self, map: MapId, key: VarId) -> SetId {
-        SetId(self.count(map.0, key))
-    }
-
-    /// 写像の`key`の値を`value`にする。`value`が空なら`key`を除く。
-    pub fn put_set(&mut self, map: MapId, key: VarId, value: SetId) -> MapId {
-        if value.is_empty() {
-            MapId(self.remove(map.0, key))
-        } else {
-            MapId(self.put(map.0, key, value.0))
+    /// `key`以上の最も小さい要素。
+    pub fn first_from(&self, set: SetId, key: VarId) -> Option<VarId> {
+        // 降りなかった右の子のうち、いちばん近いもの。降りた先に答えがなければ、その最初の要素が答えである
+        let mut later = SetId::EMPTY;
+        let mut at = set;
+        loop {
+            match self.node(at) {
+                Node::Empty => return None,
+                Node::Leaf(var, _) if var >= key => return Some(var),
+                Node::Leaf(..) => return self.iter(later).next(),
+                Node::Branch {
+                    prefix,
+                    bit,
+                    left,
+                    right,
+                } => match above(key.0, bit).cmp(&prefix) {
+                    Ordering::Less => return self.iter(at).next(),
+                    Ordering::Greater => return self.iter(later).next(),
+                    Ordering::Equal if key.0 & bit == 0 => {
+                        later = right;
+                        at = left;
+                    }
+                    Ordering::Equal => at = right,
+                },
+            }
         }
     }
 
-    /// 写像の鍵と値を、鍵の昇る順に回る。
-    pub fn map_entries(&self, map: MapId) -> impl Iterator<Item = (VarId, SetId)> + '_ {
-        self.entries(map.0).map(|(key, value)| (key, SetId(value)))
+    /// `key`以下の最も大きい要素。
+    pub fn last_to(&self, set: SetId, key: VarId) -> Option<VarId> {
+        let mut earlier = SetId::EMPTY;
+        let mut at = set;
+        loop {
+            match self.node(at) {
+                Node::Empty => return None,
+                Node::Leaf(var, _) if var <= key => return Some(var),
+                Node::Leaf(..) => return self.last(earlier),
+                Node::Branch {
+                    prefix,
+                    bit,
+                    left,
+                    right,
+                } => match above(key.0, bit).cmp(&prefix) {
+                    Ordering::Greater => return self.last(at),
+                    Ordering::Less => return self.last(earlier),
+                    Ordering::Equal if key.0 & bit != 0 => {
+                        earlier = left;
+                        at = right;
+                    }
+                    Ordering::Equal => at = left,
+                },
+            }
+        }
+    }
+
+    fn last(&self, set: SetId) -> Option<VarId> {
+        let mut at = set;
+        loop {
+            match self.node(at) {
+                Node::Empty => return None,
+                Node::Leaf(var, _) => return Some(var),
+                Node::Branch { right, .. } => at = right,
+            }
+        }
     }
 }
 
@@ -687,6 +727,14 @@ mod tests {
             for &v in expected.iter().take(3) {
                 assert!(sets.contains(set, v));
             }
+            assert_eq!(
+                sets.first_from(set, probe),
+                expected.range(probe..).next().copied()
+            );
+            assert_eq!(
+                sets.last_to(set, probe),
+                expected.range(..=probe).next_back().copied()
+            );
             if pool.len() < 64 {
                 pool.push((set, expected));
             } else {
@@ -762,61 +810,6 @@ mod tests {
             if let Some((&v, &c)) = expected.iter().next() {
                 assert_ne!(sets.put(*set, v, c + 1), *set);
             }
-        }
-    }
-
-    #[test]
-    fn seeded_set_maps_agree_with_btree_maps() {
-        let mut rng = Rng(0x6a09_e667_f3bc_c908);
-        let mut sets = LiveSets::default();
-        let mut values: Vec<(SetId, BTreeSet<VarId>)> = vec![(SetId::EMPTY, BTreeSet::new())];
-        for _ in 0..64 {
-            let (set, mut expected) = values[rng.below(values.len() as u64) as usize].clone();
-            let v = var(&mut rng);
-            expected.insert(v);
-            values.push((sets.insert(set, v), expected));
-        }
-        let mut pool: Vec<(MapId, BTreeMap<VarId, SetId>)> = vec![(MapId::EMPTY, BTreeMap::new())];
-        for _ in 0..10_000 {
-            let (map, mut expected) = pool[rng.below(pool.len() as u64) as usize].clone();
-            let key = match expected
-                .keys()
-                .nth(rng.below(expected.len() as u64 + 1) as usize)
-            {
-                Some(&key) => key,
-                None => var(&mut rng),
-            };
-            // 空の集合を置くと鍵が消える
-            let (value, _) = values[rng.below(values.len() as u64) as usize];
-            if value.is_empty() {
-                expected.remove(&key);
-            } else {
-                expected.insert(key, value);
-            }
-            let map = sets.put_set(map, key, value);
-            assert_eq!(
-                sets.map_entries(map).collect::<Vec<_>>(),
-                expected.iter().map(|(&k, &v)| (k, v)).collect::<Vec<_>>()
-            );
-            let probe = var(&mut rng);
-            assert_eq!(
-                sets.get_set(map, probe),
-                expected.get(&probe).copied().unwrap_or(SetId::EMPTY)
-            );
-            if pool.len() < 64 {
-                pool.push((map, expected));
-            } else {
-                let slot = rng.below(64) as usize;
-                pool[slot] = (map, expected);
-            }
-        }
-        // 等しい写像は等しいIDを持つ
-        for (map, expected) in &pool {
-            let mut rebuilt = MapId::EMPTY;
-            for (&k, &v) in expected.iter().rev() {
-                rebuilt = sets.put_set(rebuilt, k, v);
-            }
-            assert_eq!(*map, rebuilt);
         }
     }
 
