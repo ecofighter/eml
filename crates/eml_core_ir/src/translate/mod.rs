@@ -926,8 +926,8 @@ struct FnLowering<'a> {
     /// この変数になる (docs/spec/core-ir.mdの「変換の規則」)。持ち上げた本体は新しい`FnLowering`が変換するので、
     /// 空から始まる。
     splits: Vec<(SplitPath, Vec<VarId>)>,
-    /// 参照が1つでない局所変数に束縛した `con` の変数。決定木はこれを開かない
-    /// (docs/spec/core-ir.md の「translate が決める印」)。
+    /// 参照が1つでない局所変数に束縛したか、値かガードを調べる決定木の枝が受け取った`con`の変数。決定木はこれを開かない
+    /// (docs/spec/core-ir.mdの「translate が決める印」)。
     shared: FxHashSet<VarId>,
     /// 決定木を出している道 (`pattern.rs`の`Path`)。
     path: Path,

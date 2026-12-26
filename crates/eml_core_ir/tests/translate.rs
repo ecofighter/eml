@@ -3664,6 +3664,35 @@ fn a_linear_constructor_variable_received_by_an_arm_is_taken_apart() {
 }
 
 #[test]
+fn a_linear_constructor_variable_received_by_an_arm_stays_whole_in_the_arms() {
+    // どの名前の参照も1回だが、`q`と`r`は同じ`con`の変数を指す。`r`の`match`がそれを開くと、`q`の枝に残る`con`と
+    // `xs`を二重に持つ
+    let text = format!(
+        "import std.FileIn\n{CLOSE_ALL}{CLOSE_OPT}{HIDE}go : List FileIn.FileIn -> Int -> <IO> Unit\ngo xs n =\n  let v = Some xs\n  match (v, n) with\n    | (q, 0) -> close_opt q\n    | (r, _) -> match r with\n        | Some l -> close_all l\n        | None -> println \"none\"\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Hide go = hide 0 go\n  go [] 0\n  go [FileIn.open \"input.txt\"] 1"
+    );
+    insta::assert_snapshot!(function(&core_text(&text, Pass::Translate), "go"), @r#"
+    fn go(xs.0: tobj lin, n.1: int) -> unit {
+      let d.2: tobj lin = con core.Prelude.Option #1(xs.0)
+      switch n.1 { 0 -> b1, _ -> b2 }
+    b1:
+      let t.3: unit = call close_opt(d.2)
+      return t.3
+    b2:
+      switch d.2 core.Prelude.Option { #0 -> b3, #1(l.4: tobj lin) -> b4 }
+    b3:
+      let u.5: unit = drop d.2
+      let s.6: obj = const "none"
+      let t.7: unit = extern std.Prelude.println(s.6)
+      return t.7
+    b4:
+      let t.8: unit = call close_all(l.4)
+      return t.8
+    }
+    "#);
+    assert!(!function(&lir_text(&text, eml_lir::Pass::Perceus), "go").contains("dup"));
+}
+
+#[test]
 fn a_linear_constructor_variable_used_on_another_path_is_not_opened() {
     // `v` を参照する所が2つあるので、検査は `v` の唯一の使用でない。決定が静的でも、どの枝も `v` を受け取らなくても、
     // 開くと `xs` を2か所で使い、Perceus が `lin` の値を `dup` と `decref` する

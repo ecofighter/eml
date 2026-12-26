@@ -185,15 +185,13 @@ pub(super) enum Scrutinee {
     Occ(OccId, Repr, Mark),
 }
 
-/// 決定木を作る試み。`unr` でない `con` の変数を開くかどうかが、試みによって変わる
-/// (docs/spec/core-ir.md の「translate が決める印」)。
+/// 決定木を作る試み (docs/spec/core-ir.mdの「変換の規則」)。
 #[derive(Clone, Copy)]
-enum Attempt<'a> {
-    /// 枝の終わりの値を調べずに1つの枝に行き着くかの試み (`select_arm`)。値を調べる必要が出たら諦める。行き着く葉は1つなので、
-    /// どの `con` の変数も開いてよい。
+enum Attempt {
+    /// 枝の終わりの値を調べずに1つの枝に行き着くかの試み (`select_arm`)。値を調べる必要が出たら諦める。
     Static,
-    /// 値を調べる決定木。`received` は、ある枝が受け取るので開かない `con` の変数である。
-    Full { received: &'a FxHashSet<VarId> },
+    /// 値かガードを調べて枝を選ぶ決定木。
+    Full,
 }
 
 /// 決定木の節点の添字。指す先は`Tree::nodes`にある。
@@ -963,14 +961,11 @@ impl<'a> FnLowering<'a> {
             }
         };
         if let Some(root) = root {
-            let received = self.received(root, ctx);
-            let attempt = Attempt::Full {
-                received: &received,
-            };
+            self.share_received(root, ctx);
             let tree = self
-                .decide(ctx, root, attempt)
+                .decide(ctx, root, Attempt::Full)
                 .expect("a full decision tree always exists");
-            self.emit(tree, ctx, root, attempt);
+            self.emit(tree, ctx, root);
         }
         labels
     }
@@ -1018,7 +1013,7 @@ impl<'a> FnLowering<'a> {
     /// 作らない。行き着かなければ、今のブロックを開いたまま、値の分からない枝の終わりとして残す。
     pub(super) fn select_arm(&mut self, ctx: CtxId, occ: OccId) {
         match self.decide(ctx, occ, Attempt::Static) {
-            Some(tree) => self.emit(tree, ctx, occ, Attempt::Static),
+            Some(tree) => self.emit(tree, ctx, occ),
             None => {
                 let block = self.builder.suspend();
                 self.match_ctx(ctx).unknown.push((block, occ));
@@ -1145,15 +1140,13 @@ impl<'a> FnLowering<'a> {
     /// アトムの出現を、分かっている範囲で開く。引数のないコンストラクタのタグと、同じ関数で `con` で作った変数は、
     /// 頭のコンストラクタが分かる。フィールドは開かずにアトムのまま持ち、決定木がその欄を選んだときに開く。
     /// 長い `con` の連なりで再帰しないためである。`con` で作った変数は `opens` が許すときだけ開く。
-    fn expand(&mut self, occ: OccId, attempt: Attempt) -> OccId {
+    fn expand(&mut self, occ: OccId) -> OccId {
         match self.occs.node(occ) {
             OccNode::Atom(Atom::Tag(tag)) => {
                 self.occs
                     .con(tag, &[], ConValue::Made(Atom::Tag(tag)), Mark::Unr)
             }
-            OccNode::Atom(Atom::Var(var))
-                if self.cons.contains_key(&var) && self.opens(var, attempt) =>
-            {
+            OccNode::Atom(Atom::Var(var)) if self.cons.contains_key(&var) && self.opens(var) => {
                 let known = &self.cons[&var];
                 let mark = self.builder.mark(var);
                 self.occs.con_of_atoms(
@@ -1173,7 +1166,7 @@ impl<'a> FnLowering<'a> {
     /// 通っていて、ガードのある行は値を覆わないので、空にならない (docs/spec/core-ir.mdの「変換の規則」)。
     /// 節点は作業の列の上で、親から子へ深さ優先に作る。`switch`の場合は前の場合の部分木を作り終えてから作るので、
     /// 変数、配置、文字列の定数を作る順は、場合ごとの部分木を順に作り終える順になる。
-    fn decide(&mut self, ctx: CtxId, root: OccId, attempt: Attempt<'_>) -> Option<Tree> {
+    fn decide(&mut self, ctx: CtxId, root: OccId, attempt: Attempt) -> Option<Tree> {
         let mut matrix = self.matrix(ctx, root);
         let id = matrix.tree.reserve();
         let mut work = vec![Task::Decide {
@@ -1201,7 +1194,7 @@ impl<'a> FnLowering<'a> {
         work: &mut Vec<Task<'a>>,
         mut id: DecisionId,
         mut rows: Vec<usize>,
-        attempt: Attempt<'_>,
+        attempt: Attempt,
     ) -> Option<()> {
         let body = self.ctx.body;
         let hir = self.ctx.hir;
@@ -1227,7 +1220,7 @@ impl<'a> FnLowering<'a> {
             // 列のorパターンは、何よりも先に選択肢ごとの行に開く。ほかの処理は`Or`を見ない。開いた行は行列の終わりに
             // 足し、orパターンでない行はそのまま使う
             if rows.iter().any(|&row| matrix.is_or(body, hir, row, &path)) {
-                let occ = self.expand(matrix.columns[&path], attempt);
+                let occ = self.expand(matrix.columns[&path]);
                 let mut expanded = Vec::with_capacity(rows.len());
                 for &row in &rows {
                     if !matrix.is_or(body, hir, row, &path) {
@@ -1246,7 +1239,7 @@ impl<'a> FnLowering<'a> {
                 continue;
             }
             let pat = matrix.rows[first].tests[&path];
-            let occ = self.expand(matrix.columns[&path], attempt);
+            let occ = self.expand(matrix.columns[&path]);
             // 変数のパターンはこの欄の出現を受け、以後はワイルドカードとして扱う
             for &row in &rows {
                 if let Some(cell) = matrix.cell(row, &path) {
@@ -1542,7 +1535,7 @@ impl<'a> FnLowering<'a> {
     /// 決定木をブロックに出す。`switch` の行き先は case の順、`default` の順に作る。葉は、枝のパターンの変数と、
     /// 枝が使えば値全体 (`root`) を作り、枝が使わない値を drop して、枝のラベルへ向かう。節点は作業の列の上で
     /// 深さ優先に出し、道に積んだ段を降ろす作業は部分木の作業の下に積む。
-    fn emit(&mut self, tree: Tree, ctx: CtxId, root: OccId, attempt: Attempt) {
+    fn emit(&mut self, tree: Tree, ctx: CtxId, root: OccId) {
         let Tree { mut nodes, bound } = tree;
         let mut work = vec![Emission::Node(Tree::ROOT)];
         while let Some(item) = work.pop() {
@@ -1625,7 +1618,7 @@ impl<'a> FnLowering<'a> {
                             next,
                         });
                     }
-                    Node::Leaf(leaf) => self.leaf(ctx, &bound, leaf, root, attempt),
+                    Node::Leaf(leaf) => self.leaf(ctx, &bound, leaf, root),
                     // ガードの節点の鎖。道の上の変数をすべて開き、節点ごとにガードの関数を呼んで、真なら腕の葉へ進み、
                     // 偽の辺で次の節点を続ける。最後の偽の辺は`next`へ進む。開くので、ガードの呼び出しをまたいで生きる
                     // 持ち主はなく、`Lin`の欄と持ち主が同時に生きることもない。節点がガードに作った値は、偽の辺の先が
@@ -1634,7 +1627,7 @@ impl<'a> FnLowering<'a> {
                         let opened = mem::replace(&mut self.path.open, self.path.steps.len());
                         let outer = self.path.built.len();
                         for node in chain {
-                            self.guard_node(ctx, &bound, node, root, attempt);
+                            self.guard_node(ctx, &bound, node, root);
                         }
                         work.push(Emission::GuardsEnd { outer, opened });
                         work.push(Emission::Node(next));
@@ -1714,7 +1707,7 @@ impl<'a> FnLowering<'a> {
     /// 葉。枝の名前 (パターンの変数と、枝が使えば`alias`)の値を作り、使わない値をdropして、枝のラベルへ向かう。
     /// 作った`unr`の値は、この葉を支配するブロックで作った値 (`Path::built`)と1つにまとめる。葉の後に出すブロックを
     /// この葉は支配しないので、ここで作った値は表から降ろす。
-    fn leaf(&mut self, ctx: CtxId, bound: &[Bound], leaf: Leaf, root: OccId, attempt: Attempt) {
+    fn leaf(&mut self, ctx: CtxId, bound: &[Bound], leaf: Leaf, root: OccId) {
         let context = self.match_ctx(ctx);
         let alias = context.alias;
         let arm = &context.arms[leaf.arm];
@@ -1735,21 +1728,14 @@ impl<'a> FnLowering<'a> {
         self.path.built = built;
         // 値全体を受ける枝は値を使い切るので、dropするものはない。根をたどる手間も省ける
         if !aliased {
-            self.drop_matched_away(root, bound, leaf.bound, attempt);
+            self.drop_matched_away(root, bound, leaf.bound);
         }
         self.builder.jump(label, args);
     }
 
     /// ガードの節点を1つ出す。ガードの関数を呼び、真の辺に腕の葉を出して、偽の辺のブロックで終わる。ガードの引数に
     /// 作った値は`Path::built`に足すので、真の辺の葉も偽の辺の先も、同じ値を使う。
-    fn guard_node(
-        &mut self,
-        ctx: CtxId,
-        bound: &[Bound],
-        node: Leaf,
-        root: OccId,
-        attempt: Attempt,
-    ) {
+    fn guard_node(&mut self, ctx: CtxId, bound: &[Bound], node: Leaf, root: OccId) {
         let guard = self.match_ctx(ctx).arms[node.arm]
             .guard
             .expect("a guard node belongs to a guarded arm");
@@ -1779,7 +1765,7 @@ impl<'a> FnLowering<'a> {
         let (on_false, on_true) = self.builder.branch_bool(result, layout);
         self.builder.set_at(previous);
         self.builder.reopen(on_true);
-        self.leaf(ctx, bound, node, root, attempt);
+        self.leaf(ctx, bound, node, root);
         self.builder.reopen(on_false);
     }
 
@@ -1850,28 +1836,22 @@ impl<'a> FnLowering<'a> {
             .collect()
     }
 
-    /// 決定木が `con` で作った変数 `var` を開いて、引数を直接読むか。`unr` の変数はいつも開く。`unr` でない変数は、
-    /// この検査が変数の唯一の使用で (`shared` に入っていない)、かつ葉が1つの静的な試みか、どの枝も受け取らないときだけ
-    /// 開く。ある葉や別の制御の道が変数そのものを使い、ほかの葉が引数を読むと、`con` が生き残ったまま引数を2か所で使い、
-    /// Perceus が `unr` でない値を `dup` するためである
-    /// (docs/spec/core-ir.md の「translate が決める印」)。`con` の変数は、
-    /// 局所変数に束縛しなければ、それを作った式の位置でだけ使われる。
-    fn opens(&self, var: VarId, attempt: Attempt) -> bool {
-        self.builder.mark(var) == Mark::Unr
-            || !self.shared.contains(&var)
-                && match attempt {
-                    Attempt::Static => true,
-                    Attempt::Full { received } => !received.contains(&var),
-                }
+    /// 決定木が`con`で作った変数`var`を開いて、引数を直接読むか。`unr`の変数はいつも開く。`unr`でない変数は、
+    /// 使う所が1つだけのとき (`shared`に入っていない)に開く。ある制御の道が変数そのものを使い、ほかの道が引数を読むと、
+    /// `con`が生き残ったまま引数を2か所で使い、Perceusが`unr`でない値を`dup`するためである
+    /// (docs/spec/core-ir.mdの「translate が決める印」)。
+    fn opens(&self, var: VarId) -> bool {
+        self.builder.mark(var) == Mark::Unr || !self.shared.contains(&var)
     }
 
-    /// 根の出現 `root` の中で、ある枝が受け取る `con` で作った変数。決定を作る前に、すべての枝のパターンを各位置に
+    /// 根の出現`root`の中で、ある枝が受け取る`con`で作った変数を`shared`に入れる。受け取った枝の名前は同じ変数を
+    /// 指すので、枝の本体の決定木もこの変数を開かない。決定を作る前に、すべての枝のパターンを各位置に
     /// 照らして調べる。変数の位置かその祖先の位置を変数のパターンで受ける枝か、値全体を別名で受ける枝があれば、
     /// 変数は受け取られる。到達できるかは見ないので保守的である。部分行列でなくすべての枝を見るのは、変数を開く部分行列に
     /// 変数を受け取る枝が入らないことがあるためである (`match (p, n) with | (x, 0) -> take x | ((a, []), _) -> ..`)。
     /// 受け取られた変数は開かれないので、その下は調べない。パターンがもう届かない位置で、受け取られていない値の下も
-    /// 調べない。どちらも長い `con` の連なりをたどらないためである。
-    fn received(&self, root: OccId, ctx: CtxId) -> FxHashSet<VarId> {
+    /// 調べない。どちらも長い`con`の連なりをたどらないためである。
+    fn share_received(&mut self, root: OccId, ctx: CtxId) {
         let Ctx::Match(context) = &self.contexts[ctx.0] else {
             unreachable!("the context matches data");
         };
@@ -1879,7 +1859,6 @@ impl<'a> FnLowering<'a> {
         let hir = self.ctx.hir;
         let aliased = context.arms.iter().any(|arm| arm.aliased);
         let pats: Vec<PatId> = context.arms.iter().map(|arm| arm.pat).collect();
-        let mut received = FxHashSet::default();
         let mut work = vec![(Item::Occ(root), pats, aliased)];
         while let Some((item, written, above)) = work.pop() {
             // orパターンは選択肢に平らにする。どれかの選択肢か`as`がこの位置を名前で受ければ、受け取られる
@@ -1903,7 +1882,7 @@ impl<'a> FnLowering<'a> {
                 }
                 OccNode::Atom(Atom::Var(var)) => match self.cons.get(&var) {
                     Some(_) if here => {
-                        received.insert(var);
+                        self.shared.insert(var);
                         continue;
                     }
                     Some(known) => (
@@ -1926,7 +1905,6 @@ impl<'a> FnLowering<'a> {
                 work.push((field, inner, here));
             }
         }
-        received
     }
 
     /// 決定木の葉で、枝が受け取らない`unr`でない値をdropする (docs/spec/core-ir.mdの「決定木の葉の`drop`」)。
@@ -1938,13 +1916,7 @@ impl<'a> FnLowering<'a> {
     /// (docs/spec/core-ir.mdの「既知のコンストラクタ」)。枝が値全体を受け取るときは呼ばない。
     /// この道で分けた構造体は、枝が何も受け取らなくても欄ごとにたどる。構造体は開いた後に葉の変数の並びになり、
     /// `release`で解く物体がないためである (docs/spec/lir.mdの「構造体の形」)。
-    fn drop_matched_away(
-        &mut self,
-        root: OccId,
-        bound: &[Bound],
-        chain: Option<BoundId>,
-        attempt: Attempt,
-    ) {
+    fn drop_matched_away(&mut self, root: OccId, bound: &[Bound], chain: Option<BoundId>) {
         let mut whole = FxHashSet::default();
         let mut kept = FxHashSet::default();
         let mut work: Vec<Item> = bound_occs(bound, chain).map(Item::Occ).collect();
@@ -1971,7 +1943,7 @@ impl<'a> FnLowering<'a> {
                         child = parent;
                     }
                     if let Some(known) = self.cons.get(&var)
-                        && self.opens(var, attempt)
+                        && self.opens(var)
                     {
                         work.extend(known.args.iter().map(|&arg| Item::Atom(arg)));
                     }
@@ -1994,7 +1966,7 @@ impl<'a> FnLowering<'a> {
                 // `let`で入れ子に作った値の深さだけ葉ごとに歩き、腕の数と深さの積の時間になる
                 OccNode::Atom(Atom::Var(var)) if self.builder.mark(var) == Mark::Unr => {}
                 OccNode::Atom(Atom::Var(var)) => match self.cons.get(&var) {
-                    Some(known) if self.opens(var, attempt) => {
+                    Some(known) if self.opens(var) => {
                         work.extend(known.args.iter().rev().map(|&arg| Item::Atom(arg)));
                     }
                     // この道で分けた値のうち、枝が一部を受け取るものと構造体。道に積むのは`unr`でない値だけだが、
