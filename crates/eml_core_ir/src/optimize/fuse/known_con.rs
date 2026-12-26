@@ -9,7 +9,7 @@
 //! 行き先のブロックの使いも許す。その使いは、`switch`を解くと届かなくなって消えるためである (`scrutinee_skipped`)。
 //! どの規則も関数自身のコードだけを読むので、書き換えた後のコードは名前で決まる (docs/spec/lir.mdの「追記」)。
 
-use crate::optimize::known::{Callee, KnownClosure, apply_rewritable, known_closures, replace};
+use crate::optimize::known::{Callee, KnownClosure, known_closures, replace, rewritable};
 use crate::{Block, Call, CoreFn, Rhs, Stmt, StmtKind, Term, TermKind};
 use eml_lir::{
     At, Atom, BlockId, Case, CasePattern, Ctor, Fields, Mark, ScopeId, Structs, VarId, push_var,
@@ -820,7 +820,11 @@ fn insert_after(function: &mut CoreFn, added: Vec<(usize, Block)>) {
 /// でない閉包は、使う所がすべて書き換わるときだけ書き換える。書き換えない使う所が残ると、
 /// 捕獲した値を閉包と直接の呼び出しの2か所で消費するためである (既知の閉包の規則と同じ)。書き換えた文の数と、
 /// 書き換えで生まれた直接の呼び出しの結果の変数を返す。生まれた呼び出しは、呼ぶ側がインライン化の候補にする。
-pub(super) fn call_known_closures(function: &mut CoreFn, callees: &[Callee]) -> (bool, Vec<VarId>) {
+pub(super) fn call_known_closures(
+    function: &mut CoreFn,
+    structs: &Structs,
+    callees: &[Callee],
+) -> (bool, Vec<VarId>) {
     let closures = known_closures(function);
     let mut total: FxHashMap<VarId, usize> = FxHashMap::default();
     let mut applied: FxHashMap<VarId, Vec<bool>> = FxHashMap::default();
@@ -846,8 +850,9 @@ pub(super) fn call_known_closures(function: &mut CoreFn, callees: &[Callee]) -> 
             } = &stmt.kind
                 && let Some(closure) = closures.get(callee)
             {
+                let known = &callees[closure.function.0 as usize];
                 let rewritable =
-                    apply_rewritable(&function.vars, closure, *var, args, *mask, callees);
+                    rewritable(&function.vars, structs, closure, known, *var, args, *mask);
                 applied.entry(*callee).or_default().push(rewritable);
             }
         }
@@ -876,9 +881,15 @@ pub(super) fn call_known_closures(function: &mut CoreFn, callees: &[Callee]) -> 
         let mut out = Vec::with_capacity(block.stmts.len());
         for stmt in std::mem::take(&mut block.stmts) {
             let replaced = match &stmt.kind {
-                StmtKind::Let { var, rhs } if applies_known(&stmt, &known) => {
-                    replace(&mut function.vars, &known, callees, stmt.at, *var, rhs)
-                }
+                StmtKind::Let { var, rhs } if applies_known(&stmt, &known) => replace(
+                    &mut function.vars,
+                    structs,
+                    &known,
+                    callees,
+                    stmt.at,
+                    *var,
+                    rhs,
+                ),
                 _ => None,
             };
             match replaced {

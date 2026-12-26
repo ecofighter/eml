@@ -281,7 +281,7 @@ impl Fuser<'_> {
                     changed |= known_con::thread_jumps(function, self.structs);
                     blocks::prune(function);
                     let (rewritten, produced) =
-                        known_con::call_known_closures(function, &self.callees);
+                        known_con::call_known_closures(function, self.structs, &self.callees);
                     changed |= rewritten;
                     frame.pending = produced;
                     frame.phase = Phase::Redirect {

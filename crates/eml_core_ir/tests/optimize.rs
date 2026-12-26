@@ -176,6 +176,137 @@ fn a_constructor_value_becomes_a_con() {
     "#);
 }
 
+/// 一様なinstanceの`apply`の引数と結果は`tobj`で、`con`が束縛する変数は`obj`である。値として渡したコンストラクタへの
+/// `apply`は、`con`にせず残す (docs/spec/core-ir.mdの「包む関数」)。
+#[test]
+fn a_constructor_applied_in_a_uniform_instance_stays_an_apply() {
+    let text = "\
+data Box a = | Box a
+
+go : Int -> (a -> <Panic> b) -> a -> <Panic> b
+go n f x = if n == 0 then f x else unbox (go (n - 1) Box (f x))
+
+unbox : Box a -> <Panic> a
+unbox b = match b with
+  | Box y -> y
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (go 3 (fn y -> y + 1) 4))
+";
+    let shown = core_text(text, Pass::Optimize);
+    let copy = function(&shown, "go@[_:poly, _:poly]{1=$con$Box@[_:poly]}");
+    assert_eq!(
+        copy.matches("apply &\"$con$Box@[_:poly]\"(x.1)").count(),
+        2,
+        "{copy}"
+    );
+    assert!(!copy.contains("con Box"), "{copy}");
+}
+
+/// 結果の変数がコンストラクタの結果のReprを持つときも、`con`の検査はどれも要る。`List`を包む形では、引数と結果のReprは
+/// どちらも合い、印だけが合わない。`Lin`の値を包む形では、印は合い、引数のReprだけが合わない
+/// (docs/spec/core-ir.mdの「包む関数」)。
+#[test]
+fn a_constructor_whose_result_fits_still_checks_its_argument() {
+    let text = |payload: &str| {
+        format!(
+            "\
+data Items : Lin =
+  | Last Int
+  | More Int Items
+
+data Box a = | Box a
+
+{payload}
+go : Int -> (a -> <Panic> W) -> a -> <Panic> W
+go n f x = if n == 0 then f x else go (n - 1) (fn (Box y) -> f y) (Box x)
+
+main : Unit -> <IO, Panic> Unit
+"
+        )
+    };
+    let mark = text("data W = | W (List Int)\n")
+        + "main () = match go 3 W [4, 5] with
+  | W xs -> println (show xs)
+";
+    let repr = text("data W : Lin = | W Items\n")
+        + "main () = match go 3 W (Last 4) with
+  | W (Last n) -> println (show n)
+  | W (More n rest) -> count n rest
+
+count : Int -> Items -> <IO, Panic> Unit
+count n items = match items with
+  | Last m -> println (show (n + m))
+  | More m rest -> count (n + m) rest
+";
+    for text in [mark, repr] {
+        let shown = core_text(&text, Pass::Optimize);
+        let copy = function(&shown, "go@[_:poly]{1=$con$W}");
+        assert!(copy.contains("apply &$con$W(x.1)\n"), "{copy}");
+        assert!(!copy.contains("con W"), "{copy}");
+    }
+}
+
+/// 一様なinstanceの引数の印は`poly`で、結果の関数の値は2回使うので`unr`である。引数の足りない`apply`は、作る所の検査を
+/// 通らない`closure`にせず残す (docs/spec/core-ir.mdの「既知の閉包」)。
+#[test]
+fn a_partial_application_of_a_poly_argument_stays_an_apply() {
+    let text = "\
+data Box a = | Box a
+
+go : Int -> (a -> <Panic> (Int -> <Panic> Int)) -> a -> <Panic> Int
+go n f x =
+  if n == 0 then
+    let g = f x
+    g 1 + g 2
+  else go (n - 1) (fn (Box y) -> f y) (Box x)
+
+add : List Int -> Int -> <Panic> Int
+add xs k = match xs with
+  | [] -> k
+  | x :: _ -> x + k
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (go 3 add [5]))
+";
+    let shown = core_text(text, Pass::Optimize);
+    let copy = function(&shown, "go@[_:poly]$lambda0{0=add}");
+    assert!(copy.contains("let t.2: tobj = apply &add(y.1)\n"), "{copy}");
+}
+
+/// 部分適用の結果の印は、足した引数だけでなく、閉包がすでに持つ捕獲の印も超えなければならない。`f x`は`once`の関数で、
+/// `poly`の`x`を捕まえてよい。それに`1`を渡した結果は2回使うので`unr`で、`x`を捕まえる`closure`にはできない
+/// (docs/spec/core-ir.mdの「既知の閉包」)。
+#[test]
+fn a_partial_application_of_a_closure_with_a_poly_capture_stays_an_apply() {
+    let text = "\
+data Box a = | Box a
+
+go : Int -> (a -> <Panic> once Int -> <Panic> (Int -> <Panic> Int)) -> a -> <Panic> Int
+go n f x =
+  if n == 0 then
+    let g = f x
+    let h = g 1
+    h 10 + h 20
+  else go (n - 1) (fn (Box y) -> f y) (Box x)
+
+add : List Int -> Int -> Int -> <Panic> Int
+add xs k m = match xs with
+  | [] -> k + m
+  | x :: _ -> x * k + m
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (go 3 add [5]))
+";
+    let shown = core_text(text, Pass::Optimize);
+    let copy = function(&shown, "go@[_:poly]{1=add}");
+    assert!(
+        copy.contains("let t.6: tobj lin = closure add(x.1)\n"),
+        "{copy}"
+    );
+    assert!(copy.contains("let t.7: tobj = apply t.6(1)\n"), "{copy}");
+}
+
 #[test]
 fn a_caller_without_yield_points_stops_yielding() {
     // `f` は自分を呼ぶので展開されず、印を付け直した関数として残る

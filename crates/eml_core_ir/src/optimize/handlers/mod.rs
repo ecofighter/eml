@@ -1070,7 +1070,14 @@ impl Copies<'_> {
             count => format!("{}/{count}", callee.name),
         };
         let name = limited(&base, format!("{base}{{{position}={closure}}}"));
-        let code = piece::clause_with_continuation(&with_k, name, continuation, callee, count);
+        let code = piece::clause_with_continuation(
+            &program.structs,
+            &with_k,
+            name,
+            continuation,
+            callee,
+            count,
+        );
         let copy = self.reserve_member(clause);
         self.place(copy, code);
         copy

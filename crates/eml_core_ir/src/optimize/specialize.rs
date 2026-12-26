@@ -6,7 +6,7 @@
 use super::known::{self, Callee, KnownClosure};
 use crate::fnv::Fnv;
 use crate::{Call, CoreFn, Program, Rhs, StmtKind};
-use eml_lir::{Atom, Ctor, FnIdx, Layout, Mark, Repr, VarId, VarInfo, push_var};
+use eml_lir::{Atom, Ctor, FnIdx, Layout, Mark, Repr, Structs, VarId, VarInfo, push_var};
 use rustc_hash::FxHashMap;
 
 /// 鍵の入れ子の深さの上限。特殊化で生まれた閉包をまた鍵にする連鎖 (CPS 風に閉包が育つ形) を、ここで打ち切る。
@@ -86,6 +86,7 @@ impl Key {
 pub(crate) struct Specializer {
     translated: Vec<CoreFn>,
     layouts: Vec<Layout>,
+    pub(crate) structs: Structs,
     /// 関数ごとの表。添字は `FnIdx` で、複製を作るたびに後ろに足す。
     pub(crate) callees: Vec<Callee>,
     /// translate の関数ごとの、引数を特殊化してよい位置 (`passed_params`)。
@@ -127,6 +128,7 @@ impl Specializer {
         Specializer {
             translated: program.functions.clone(),
             layouts: program.layouts.clone(),
+            structs: program.structs.clone(),
             depths: vec![0; callees.len()],
             callees,
             passed,

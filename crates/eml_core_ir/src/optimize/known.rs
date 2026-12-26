@@ -4,7 +4,9 @@
 use super::specialize::{ClosureShape, Key, Specializer};
 use crate::bound::listable;
 use crate::{Call, CoreFn, Rhs, Stmt, StmtKind, TermKind};
-use eml_lir::{At, Atom, Ctor, FnIdx, Mark, MaskRef, Repr, ScopeId, VarId, VarInfo, push_var};
+use eml_lir::{
+    At, Atom, Ctor, FnIdx, Mark, MaskRef, Repr, ScopeId, Structs, VarId, VarInfo, push_var,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// 呼ぶ相手と、すでに渡した先頭の引数が分かっている関数の値。使う所ごとに捕獲を並べて書く。
@@ -140,12 +142,12 @@ impl Callee {
 
 /// 変数を使う所の種類。`unr` でない閉包を書き換えてよいかを、使う所をすべて見て決めるために数える。
 enum Use {
-    /// `apply` の呼ばれる値。引数ごとの印と、`mask` が空でないか。
+    /// `apply`の呼ばれる値。
     Callee {
-        args: Vec<Mark>,
-        /// `apply` の結果の変数の印
-        result: Mark,
-        masked: bool,
+        args: Vec<Atom>,
+        /// `apply`の結果の変数
+        result: VarId,
+        mask: Option<MaskRef>,
     },
     /// 直接の呼び出しの引数か、`closure` の捕獲。`position` は呼ぶ相手の引数の位置である。
     Passed {
@@ -279,6 +281,7 @@ impl Rewriter<'_> {
             Rhs::Call { .. } => {
                 let replaced = replace(
                     &mut self.vars,
+                    &self.cx.structs,
                     &self.known,
                     &self.cx.callees,
                     self.at,
@@ -426,21 +429,10 @@ impl Rewriter<'_> {
         self.vars[var.0 as usize].mark == Mark::Unr
             || self.uses.get(&var).is_some_and(|uses| {
                 uses.iter().all(|use_| match use_ {
-                    Use::Callee {
-                        args,
-                        result,
-                        masked,
-                    } => {
-                        let captured: Vec<Mark> = closure
-                            .captures
-                            .iter()
-                            .map(|&atom| match atom {
-                                Atom::Var(var) => self.vars[var.0 as usize].mark,
-                                _ => Mark::Unr,
-                            })
-                            .collect();
+                    Use::Callee { args, result, mask } => {
                         let callee = &self.cx.callees[closure.function.0 as usize];
-                        rewritable(closure, &captured, args, *result, *masked, callee)
+                        let (vars, structs) = (&self.vars, &self.cx.structs);
+                        rewritable(vars, structs, closure, callee, *result, args, *mask)
                     }
                     &Use::Passed { target, position } => {
                         self.cx.shape(target, position, closure).is_some()
@@ -562,13 +554,12 @@ fn uses(function: &CoreFn) -> FxHashMap<VarId, Vec<Use>> {
                             mask,
                         },
                 } => {
-                    let masked = mask.is_some();
                     add(
                         *callee,
                         Use::Callee {
-                            args: args.iter().map(|&arg| mark_of(function, arg)).collect(),
-                            result: function.mark(*result),
-                            masked,
+                            args: args.clone(),
+                            result: *result,
+                            mask: *mask,
                         },
                     );
                     args.iter().for_each(|&arg| add(arg, Use::Other));
@@ -595,102 +586,84 @@ fn uses(function: &CoreFn) -> FxHashMap<VarId, Vec<Use>> {
     uses
 }
 
-fn mark_of(function: &CoreFn, atom: Atom) -> Mark {
-    match atom {
-        Atom::Var(var) => function.mark(var),
-        _ => Mark::Unr,
-    }
-}
-
-/// `closure` に、印が `args` の引数を渡す `apply` を書き換えられるか。`replace` の `apply` と同じ場合分けである。
+/// `let var = apply closure(args)`を、閉包の関数`callee`の直接の呼び出し、包む関数の命令、`closure`のどれかに書き換え
+/// られるか。`replace`の`apply`と同じ場合分けである。
 ///
-/// `unr` でない引数を、箱を要するスカラーの引数で受ける関数には直接渡さない。複製は閉包の関数の引数の Repr を知って
-/// いるが、一様な instance の値は型変数の印 (`poly`) のままである。box の挿入はこの値を `unbox` で読むだけなので、
-/// Perceus は値かその持ち主を `decref` で手放すことになり、`unr` でない値には出せない (docs/spec/lir.md の
-/// 「Kind の印の検査」の V1)。
+/// `unr`でない引数を、箱を要する引数で受ける関数には直接渡さない。複製は閉包の関数の引数のReprを知って
+/// いるが、一様なinstanceの値は型変数の印 (`poly`) のままである。boxの挿入はこの値を`unbox`で読むだけなので、
+/// Perceusは値かその持ち主を`decref`で手放すことになり、`unr`でない値には出せない (docs/spec/lir.mdの
+/// 「Kind の印の検査」のV1)。構造体の引数も同じく外す。boxの挿入は、`tobj`で受けた構造体を、構造体を要する所には葉で、
+/// 一様な所には箱で渡す。`unr`でない値を枝ごとに両方で使うと、箱が消費した葉に`dup`が要り、これもV1が拒む。ソースの
+/// プログラムがこの形にならないのは、この条件が`unr`でない値を構造体の引数に渡さないためである。
 ///
-/// 包むコンストラクタに引数を渡して結果を `con` にするときは、結果の印が引数の印の合併以上でなければならない
-/// (docs/spec/lir.md の「Kind の印の検査」の組み立ての検査)。型変数の位置の `poly` の引数を `unr` の結果の `con` に
-/// 入れる形は、`apply` のまま残す。
-fn rewritable(
+/// 直接の呼び出しは、引数と結果の変換も印の受け渡しも`apply`と同じく後のパスが受け持つので、ほかに条件を持たない。値を
+/// 組み立てる`con`と`closure`には、その命令の検査に通るときだけ書き換える (`con_fits`、`mark_fits`)
+/// (docs/spec/core-ir.mdの「既知の閉包」)。
+pub(crate) fn rewritable(
+    vars: &[VarInfo],
+    structs: &Structs,
     closure: &KnownClosure,
-    captured: &[Mark],
-    args: &[Mark],
-    result: Mark,
-    masked: bool,
     callee: &Callee,
+    var: VarId,
+    args: &[Atom],
+    mask: Option<MaskRef>,
 ) -> bool {
-    let given = closure.captures.len() + args.len();
-    let unboxes_non_unr = args.iter().enumerate().any(|(index, &mark)| {
-        mark != Mark::Unr
-            && callee
-                .params
-                .get(closure.captures.len() + index)
-                .is_some_and(|param| param.repr.needs_box())
-    });
+    let captures = &closure.captures;
+    let unboxes_non_unr = args
+        .iter()
+        .zip(callee.params.iter().skip(captures.len()))
+        .any(|(&arg, param)| mark_of(vars, arg) != Mark::Unr && param.repr.needs_box());
     if unboxes_non_unr {
         return false;
     }
-    let builds_con = matches!(callee.wrapper, Some(Wrapper::Con(_)));
-    let joined_fits = || {
-        let result = if given == callee.arity {
-            result
-        } else {
-            callee.ret_mark
-        };
-        captured
-            .iter()
-            .chain(args)
-            .take(callee.arity)
-            .all(|&mark| result.at_least(mark))
-    };
-    if builds_con && given >= callee.arity && !joined_fits() {
-        return false;
-    }
-    match given.cmp(&callee.arity) {
-        std::cmp::Ordering::Less => true,
-        std::cmp::Ordering::Equal => !(masked && is_perform(callee.wrapper)),
-        std::cmp::Ordering::Greater => !masked,
+    let given = captures.iter().chain(args).copied();
+    match (captures.len() + args.len()).cmp(&callee.arity) {
+        std::cmp::Ordering::Less => mark_fits(vars, var, given),
+        std::cmp::Ordering::Equal => {
+            con_fits(vars, structs, callee, var, given)
+                && !(mask.is_some() && is_perform(callee.wrapper))
+        }
+        // コンストラクタの値は関数でないので、包むコンストラクタの引数は余らない
+        std::cmp::Ordering::Greater => mask.is_none(),
     }
 }
 
-/// `let var = apply closure(args)` を書き換えられるか (`rewritable`)。印は変数の表から読む。
-pub(crate) fn apply_rewritable(
-    vars: &[VarInfo],
-    closure: &KnownClosure,
-    var: VarId,
-    args: &[Atom],
-    mask: Option<MaskRef>,
-    callees: &[Callee],
-) -> bool {
-    let callee = &callees[closure.function.0 as usize];
-    apply_rewritable_to(vars, closure, callee, var, args, mask)
+/// `args`を入れた値を`var`に束縛できる印か。`con`と`closure`が束縛する変数の印は、引数の印の合併以上でなければ
+/// ならない (docs/spec/lir.mdの「Kind の印の検査」の作る所の検査)。一様なinstanceでは、`poly`の引数を渡す`apply`の
+/// 結果が`unr`でありうる。
+fn mark_fits(vars: &[VarInfo], var: VarId, mut args: impl Iterator<Item = Atom>) -> bool {
+    let result = vars[var.0 as usize].mark;
+    args.all(|arg| result.at_least(mark_of(vars, arg)))
 }
 
-/// `apply_rewritable` の、閉包の関数 `callee` の表を直接受ける形。表にまだない関数 (handler への特殊化が作る継続の
-/// 関数) の閉包に使う。
-pub(crate) fn apply_rewritable_to(
+/// `callee`が包むコンストラクタなら、`let var = con C(args)`に戻せるか。ほかの関数には真を返す。`mark_fits`に加えて、
+/// 結果と引数のReprが包む関数と同じことを求める。`apply`の引数と結果はboxの挿入が変換する位置だが、`con`が束縛する
+/// 変数と引数は正確な位置である。一様なinstanceでは、`apply`の引数と結果は`tobj`でありうる
+/// (docs/spec/core-ir.mdの「包む関数」)。
+fn con_fits(
     vars: &[VarInfo],
-    closure: &KnownClosure,
+    structs: &Structs,
     callee: &Callee,
     var: VarId,
-    args: &[Atom],
-    mask: Option<MaskRef>,
+    args: impl Iterator<Item = Atom> + Clone,
 ) -> bool {
-    let mark = |atom: &Atom| match *atom {
+    !matches!(callee.wrapper, Some(Wrapper::Con(_)))
+        || structs.same(vars[var.0 as usize].repr, callee.ret)
+            && args
+                .clone()
+                .zip(&callee.params)
+                .all(|(arg, param)| match arg {
+                    Atom::Var(arg) => structs.same(vars[arg.0 as usize].repr, param.repr),
+                    constant => constant.fits(vars, param.repr),
+                })
+            && mark_fits(vars, var, args)
+}
+
+fn mark_of(vars: &[VarInfo], atom: Atom) -> Mark {
+    match atom {
         Atom::Var(var) => vars[var.0 as usize].mark,
         _ => Mark::Unr,
-    };
-    let marks: Vec<Mark> = args.iter().map(mark).collect();
-    let captured: Vec<Mark> = closure.captures.iter().map(mark).collect();
-    rewritable(
-        closure,
-        &captured,
-        &marks,
-        vars[var.0 as usize].mark,
-        mask.is_some(),
-        callee,
-    )
+    }
 }
 
 fn is_perform(wrapper: Option<Wrapper>) -> bool {
@@ -701,18 +674,20 @@ fn is_perform(wrapper: Option<Wrapper>) -> bool {
 /// (docs/spec/lir.mdの「出どころ」)。
 pub(crate) fn replace(
     vars: &mut Vec<VarInfo>,
+    structs: &Structs,
     known: &FxHashMap<VarId, KnownClosure>,
     callees: &[Callee],
     at: At,
     var: VarId,
     rhs: &Rhs,
 ) -> Option<Vec<Stmt>> {
-    let kinds = replace_kinds(vars, known, callees, var, rhs)?;
+    let kinds = replace_kinds(vars, structs, known, callees, var, rhs)?;
     Some(kinds.into_iter().map(|kind| Stmt::new(at, kind)).collect())
 }
 
 fn replace_kinds(
     vars: &mut Vec<VarInfo>,
+    structs: &Structs,
     known: &FxHashMap<VarId, KnownClosure>,
     callees: &[Callee],
     var: VarId,
@@ -722,10 +697,15 @@ fn replace_kinds(
         return None;
     };
     match call {
-        Call::Direct(target, args) => {
-            let callee = &callees[target.0 as usize];
-            let rhs = instruction(callee, args.clone(), *mask)?;
-            Some(vec![StmtKind::Let { var, rhs }])
+        // 包む関数は`internal`で、translateが直接呼ぶのは`internal`でない関数だけである。特殊化は関数を1回ずつ書き換え、
+        // 書き換えた文を見直さない。そのため、ここへ来る直接の呼び出しは包む関数を呼ばず、命令に戻すものはない
+        // (docs/spec/core-ir.mdの「REPL の入力」)
+        Call::Direct(target, _) => {
+            debug_assert!(
+                callees[target.0 as usize].wrapper.is_none(),
+                "a wrapper is never called directly"
+            );
+            None
         }
         Call::Apply {
             callee,
@@ -741,10 +721,10 @@ fn replace_kinds(
                 Atom::Var(callee) => known.get(&callee)?.clone(),
                 _ => return None,
             };
-            if !apply_rewritable(vars, &closure, var, args, *mask, callees) {
+            let callee = &callees[closure.function.0 as usize];
+            if !rewritable(vars, structs, &closure, callee, var, args, *mask) {
                 return None;
             }
-            let callee = &callees[closure.function.0 as usize];
             let mut given = closure.captures;
             given.extend(args.iter().copied());
             if given.len() < callee.arity {
