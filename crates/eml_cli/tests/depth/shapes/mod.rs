@@ -154,6 +154,9 @@ shapes! {
     // 18 s、2 sかかる。16,384でも、1要素に32バイト以上を使う再帰はあふれる
     shared_clause => Shape { small: 512, guard: 16_384, growth: Some(Gated(4_096)), ..Shape::flat(flat::shared_clause) },
     shared_ctl_clause => Shape { small: 512, guard: 16_384, growth: Some(Gated(4_096)), ..Shape::flat(flat::shared_ctl_clause) },
+    // handlerごとに経路の関数をすべて写すので、手間が`n`の2乗になる (docs/implementation/status.mdの「コンパイルの時間と
+    // 深さ」)
+    handler_layers => Shape { small: 64, guard: 512, ..Shape::flat(flat::handler_layers) },
     handler_ops => Shape { small: 256, guard: 16_384, growth: Some(Gated(4_096)), ..Shape::flat(flat::handler_ops) },
     known_record => Shape { small: 512, guard: 16_384, growth: Some(Gated(4_096)), ..Shape::flat(flat::known_record) },
     // 同時に生きるフィールドの分、レジスタ割り当ての時間が大きさより速く伸びるので、守りの大きさを下げる。32,768では

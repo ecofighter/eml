@@ -4403,3 +4403,25 @@ main () = println (show (q 3))
     entry$main
     ");
 }
+
+/// 融合が消す`closure`でだけ値になる大きなラムダは、持ち主`f`がエントリから届かなくても、型どおりのABIになる。届くかは
+/// REPLの入力ごとに変わるので、ABIがそれに依ると、同じ名前の関数が2つのABIを持つ (docs/spec/core-ir.mdの「融合」)。
+#[test]
+fn the_abi_of_a_lifted_lambda_ignores_whether_its_owner_is_reachable() {
+    let steps: String = (1..16)
+        .map(|k| format!("      let a{k} = (a{} * 3 + 1) % 1009\n", k - 1))
+        .collect();
+    let shown = |main: &str| {
+        core_text(
+            &format!(
+                "data Box =\n  | Box (Int -> <Panic> Int)\n\nsame : Box -> Box\nsame b = b\n\nf : (Int -> <Panic> Int) -> Int -> <Panic> Int\nf h x =\n  match same (Box (fn y ->\n      let a0 = y\n{steps}      a15)) with\n    | Box g -> g (h x)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  println (show ({main}))\n"
+            ),
+            Pass::Optimize,
+        )
+    };
+    let known = shown("f (fn z -> z + 1) 3");
+    let unknown = shown("match same (Box (fn z -> z + 1)) with | Box h -> f h 3");
+    let lambda = function(&known, "f$lambda0");
+    assert!(lambda.starts_with("internal fn f$lambda0("), "{lambda}");
+    assert_eq!(lambda, function(&unknown, "f$lambda0"));
+}

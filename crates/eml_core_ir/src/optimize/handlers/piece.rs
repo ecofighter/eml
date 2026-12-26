@@ -129,9 +129,8 @@ pub(crate) fn region(
             .unwrap_or_else(|| &added[index - function.vars.len()])
             .clone()
     };
-    // 表は元の関数のものを受けてから、本体が届かないスコープを落とす。ほかの`perform`に展開した節のスコープには、
-    // この本体の文が1つも届かないことがあるためである (docs/spec/core-ir.mdの「handler の複製」)
-    let mut region = CoreFn {
+    // 表は元の関数のものを受ける。この本体が届かないスコープは、置くときに除く (`Copies::place`)
+    CoreFn {
         name: function.name.clone(),
         internal: false,
         split: None,
@@ -142,9 +141,7 @@ pub(crate) fn region(
         ret_mark: function.ret_mark,
         blocks,
         scopes: function.scopes.clone(),
-    };
-    region.compact_scopes();
-    region
+    }
 }
 
 /// `target` の `at` の文 (`perform`) の場所に、すぐに再開する節の関数 `clause` の本体を写して展開する。ブロックの

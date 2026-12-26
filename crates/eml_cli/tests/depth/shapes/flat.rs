@@ -148,6 +148,36 @@ pub fn shared_ctl_clause(n: usize) -> Source {
     long_clause(n, "ctl op x k", &format!("k (y{} % 7) + 1", n - 1))
 }
 
+/// `n`個のエフェクトのhandlerを関数ごとに1つずつ設ける鎖。どの節も1つ外側のエフェクトの操作を起こすので、鎖の底の
+/// `perform`は、特殊化するたびに1つ外側のhandler宛てになる。どのhandlerの経路も、それより内側の関数すべてである。
+pub fn handler_layers(n: usize) -> Source {
+    let mut text = joined(n, "", |k| {
+        format!("effect E{k} where\n  op{k} : Int -> Int\n\n")
+    });
+    for k in 0..n {
+        let (label, outer, value) = match k {
+            0 => (String::new(), String::new(), "x".to_string()),
+            _ => (
+                format!(", E{}", k - 1),
+                format!("E{} | ", k - 1),
+                format!("(op{} x)", k - 1),
+            ),
+        };
+        writeln!(
+            text,
+            "run{k} : (Unit -> <E{k}{label} | e> Int) -> <{outer}e> Int\nrun{k} action =\n  handle action () with\n    | ctl op{k} x k -> k {value}\n"
+        )
+        .unwrap();
+        let body = match k + 1 {
+            next if next == n => format!("op{k} 1"),
+            next => format!("run{next} g{next}"),
+        };
+        writeln!(text, "g{k} : Unit -> <E{k}> Int\ng{k} () = {body}\n").unwrap();
+    }
+    text.push_str("main : Unit -> <IO> Unit\nmain () = println (show (run0 g0))\n");
+    program(text)
+}
+
 /// 鎖の`n`個の関数がそれぞれ自分の操作を1回起こす、`n`個の操作のエフェクトを、すぐに再開する節のhandlerと、`k`を末尾で
 /// なく呼ぶ節のhandlerで受ける。経路の関数の複製ごとに節を数えると、手間が`n`の2乗になる。
 pub fn handler_ops(n: usize) -> Source {

@@ -135,3 +135,122 @@ fn replacing_every_site_at_once_matches_one_splice_per_site() {
         .collect();
     assert_eq!(lengths, [3, 0, 1, 5]);
 }
+
+/// `n`個のエフェクトのhandlerの入れ子。`g{k}`はエフェクト`E{k}`のhandleを持ち、その本体`b{k}`は`g{k+1}`を末尾で
+/// 呼ぶ。`E{k}`の節は1つ外側の`E{k-1}`の操作を起こす。
+fn layers(n: usize) -> Program {
+    let mut text: String = (0..n)
+        .map(|k| format!("effect E{k} {{ op{k}(int) -> int }}\n"))
+        .collect();
+    text.push_str("entry main\n");
+    for k in 0..n {
+        let (name, mark) = match k {
+            0 => ("main".to_string(), ""),
+            _ => (format!("g{k}"), "yields "),
+        };
+        text.push_str(&format!(
+            "{mark}fn {name}(p.0: unit) -> int {{
+  let t.1: int = handle E{k}((), &b{k}) {{ op{k}: &c{k} }} return &r{k}
+  return t.1
+}}
+yields fn b{k}(p.0: unit) -> int {{
+  let t.1: int = call g{next}(())
+  return t.1
+}}
+fn r{k}(r.0: int, p.1: unit) -> int {{
+  return r.0
+}}
+",
+            next = k + 1,
+        ));
+        text.push_str(&match k {
+            0 => "fn c0(x.0: int, $k.1: tobj lin, p.2: unit) -> int {
+  let t.3: int = resume $k.1(x.0, ())
+  return t.3
+}
+"
+            .to_string(),
+            _ => format!(
+                "yields fn c{k}(x.0: int, $k.1: tobj lin, p.2: unit) -> int {{
+  let t.3: int = perform E{outer}.op{outer}(x.0)
+  let t.4: int = resume $k.1(t.3, ())
+  return t.4
+}}
+",
+                outer = k - 1,
+            ),
+        });
+    }
+    text.push_str(&format!(
+        "yields fn g{n}(p.0: unit) -> int {{
+  let t.1: int = perform E{last}.op{last}(1)
+  return t.1
+}}
+",
+        last = n - 1,
+    ));
+    crate::text::read(&text).unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// `handlers`が`program`に足した関数。どれも、本体に現れない変数と届かないスコープを持たないことを確かめる。
+fn compact_copies(mut program: Program) -> Vec<CoreFn> {
+    let count = program.functions.len();
+    let mut translated = program.functions.iter().map(|f| f.yields).collect();
+    handlers(&mut program, &mut translated);
+    let copies = program.functions.split_off(count);
+    for copy in &copies {
+        let mut compacted = copy.clone();
+        compacted.compact_vars();
+        compacted.compact_scopes();
+        assert_eq!(*copy, compacted);
+    }
+    copies
+}
+
+/// 外側のhandlerは内側の複製をまた写す。使われない変数が残ると、`n`個の入れ子で変数の数の和が`n`の3乗になる。
+#[test]
+fn a_copy_of_a_copy_carries_no_dead_variable() {
+    let copies = compact_copies(layers(6));
+    // `E{k}`の経路は`b{k}`から`g6`までの、`6 - k`個ずつの`b`と`g`である
+    assert_eq!(copies.len(), 6 * 7);
+}
+
+/// 末尾の経路の形の複製は最初の`perform`で終わる。2つ目の`perform`に展開した節のスコープは、続きの関数だけが持つ。
+#[test]
+fn a_copy_cut_at_a_perform_carries_no_dead_scope() {
+    let text = "\
+effect E { a(int) -> int, b(int) -> int }
+entry main
+fn main(p.0: unit) -> int {
+  let t.1: int = handle E((), &f) { a: &ca, b: &cb } return &ret
+  return t.1
+}
+yields fn f(p.0: unit) -> int {
+  let t.1: int = perform E.a(1)
+  let t.2: int = perform E.a(t.1)
+  return t.2
+}
+fn ca(x.0: int, $k.1: tobj lin, p.2: unit) -> int {
+  let t.3: int = resume $k.1(x.0, ())
+  return t.3
+}
+fn cb(x.0: int, $k.1: tobj lin, p.2: unit) -> int {
+  let t.3: int = resume $k.1(x.0, ())
+  return x.0
+}
+fn ret(r.0: int, p.1: unit) -> int {
+  return r.0
+}
+";
+    let program = crate::text::read(text).unwrap_or_else(|error| panic!("{error}"));
+    let copies = compact_copies(program);
+    let shapes: Vec<(&str, usize)> = copies
+        .iter()
+        .map(|copy| (copy.name.as_str(), copy.scopes.len()))
+        .collect();
+    // 根と、`perform`に展開した節のスコープ
+    assert_eq!(
+        shapes,
+        [("f{H=ret}", 2), ("f{H=ret}$h1", 1), ("f{H=ret}$h0", 2)]
+    );
+}

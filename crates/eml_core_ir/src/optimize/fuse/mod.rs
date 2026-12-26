@@ -29,6 +29,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::blocks;
 use super::known::Callee;
+use super::reach::reachable;
 use super::specialize::Key;
 
 /// 書き換えで生まれた呼び出し (既知の閉包への`apply`を書き換えた呼び出しと、複製に向けた呼び出し) を展開する回数の
@@ -105,7 +106,11 @@ pub(super) struct Fuser<'a> {
     current: usize,
 }
 
-pub(crate) fn fuse(program: &mut Program) {
+/// 書き換えるのは、`reachable(program, also)`が届くとする関数だけである。handlerへの特殊化は、外側のhandlerが写した
+/// 複製を参照されないまま残す。`also`から届かないそうした複製 (状態を渡す形の複製) には、手間をかけない
+/// (docs/spec/core-ir.mdの「融合」)。
+pub(crate) fn fuse(program: &mut Program, also: impl IntoIterator<Item = FnIdx>) {
+    let live = reachable(program, also);
     let graph = graph(&program.functions);
     // 呼ぶ相手の引数の数、Repr、印、包む命令は、融合で変わらない
     let callees: Vec<Callee> = program.functions.iter().map(Callee::of).collect();
@@ -135,7 +140,7 @@ pub(crate) fn fuse(program: &mut Program) {
         runs: Vec::new(),
         current: 0,
     };
-    for index in order {
+    for index in order.into_iter().filter(|&index| live[index]) {
         cx.current = cx.graph.scc[index];
         cx.fuse_from(index);
     }
@@ -573,4 +578,38 @@ fn references(function: &CoreFn, values: bool) -> Vec<usize> {
     targets.sort_unstable();
     targets.dedup();
     targets
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fuse;
+    use eml_lir::FnIdx;
+
+    /// どこからも届かない関数は書き換えない。`also`に渡した関数は、届かなくても書き換える。
+    #[test]
+    fn a_function_nothing_reaches_is_left_alone() {
+        let text = "\
+entry main
+fn main() -> int {
+  let r.0: int = call one()
+  return r.0
+}
+fn one() -> int {
+  return 1
+}
+fn left() -> int {
+  let r.0: int = call one()
+  return r.0
+}
+";
+        let rewritten = |also: &[FnIdx]| -> Vec<bool> {
+            let source = crate::text::read(text).unwrap_or_else(|error| panic!("{error}"));
+            let mut program = source.clone();
+            fuse(&mut program, also.iter().copied());
+            let pairs = source.functions.iter().zip(&program.functions);
+            pairs.map(|(before, after)| before != after).collect()
+        };
+        assert_eq!(rewritten(&[]), [true, false, false]);
+        assert_eq!(rewritten(&[FnIdx(2)]), [true, false, true]);
+    }
 }

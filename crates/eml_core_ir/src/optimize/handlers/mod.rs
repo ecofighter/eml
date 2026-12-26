@@ -293,7 +293,7 @@ fn capture_params(vars: &mut Vec<VarInfo>, captures: &[VarInfo]) -> Vec<VarId> {
 ///
 /// 手間は、成分ごとに、その関数と作った関数のコードの大きさに、Hに触れるかの集合の幅(エフェクトの数)を掛けたもので
 /// ある。handleを含む関数は1度だけ歩いて書き換え、どの地点も1度だけ決める。長い経路を共有する地点がそれぞれその
-/// 経路をたどることだけが、地点の数と経路の長さの積になる。
+/// 経路をたどって写すことだけが、地点の数と経路の長さの積になる。
 pub(crate) fn handlers(program: &mut Program, translated: &mut Vec<bool>) -> Vec<Vec<FnIdx>> {
     let mut table = Table::default();
     let mut kept = yields::kept_marks(program);
@@ -1059,7 +1059,12 @@ impl Copies<'_> {
         index
     }
 
-    fn place(&mut self, index: FnIdx, function: CoreFn) {
+    /// 作った関数を置く。もとの関数の表を写して書き換えると、消した文だけが使っていた変数とスコープが残る。外側の
+    /// handlerはこの関数をまた写すので、残すと、表がhandlerの入れ子の段ごとに育つ (docs/spec/core-ir.mdの
+    /// 「入れ子の handler」)。
+    fn place(&mut self, index: FnIdx, mut function: CoreFn) {
+        function.compact_vars();
+        function.compact_scopes();
         let slot = index.0 as usize - self.program.functions.len();
         self.created[slot] = Some(function);
     }
