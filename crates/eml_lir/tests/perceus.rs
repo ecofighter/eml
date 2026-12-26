@@ -1903,6 +1903,59 @@ fn again(t.0: obj) -> obj {
 }
 
 #[test]
+fn a_poly_variable_lent_to_a_call_is_dropped_after_it() {
+    // 貸された引数は`unr`なので、そこへ渡した`poly`の値は`Unr`である。`unr`でない変数は`decref`できない (V1) ので、
+    // `drop`で手放す (docs/spec/lir.mdの「Perceus」)
+    let shown = perceus_borrowed_text(
+        "\
+entry len
+fn len(borrowed s.0: obj) -> int {
+  let n.1: int = extern std.String.byte_length(s.0)
+  return n.1
+}
+fn f(x.0: tobj poly, y.1: tobj) -> int {
+  let n.2: int = call len(x.0)
+  let m.3: int = call len(y.1)
+  let r.4: int = extern \"core.Prelude.Num Int.+\"(n.2, m.3)
+  return r.4
+}
+",
+    );
+    insta::assert_snapshot!(function(&shown, "f"), @r#"
+    fn f(x.0: tobj poly, y.1: tobj) -> int {
+      let n.2: int = call len(x.0)
+      let u.3: unit = drop x.0
+      let m.4: int = call len(y.1)
+      decref y.1
+      let r.5: int = extern "core.Prelude.Num Int.+"(n.2, m.4)
+      return r.5
+    }
+    "#);
+}
+
+#[test]
+fn a_lin_variable_that_dies_after_an_extern_reads_it_is_refused() {
+    // externの借用の引数は`lin`の値も受けるので、読んだだけで死ぬ`lin`の値は使い残しである。`drop`で手放さず、
+    // `decref`を置いてV1に拒ませる
+    let mut program = read(
+        "\
+entry f
+fn f(m.0: obj lin) -> int {
+  let n.1: int = extern std.MutArray.length(m.0)
+  return n.1
+}
+",
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(verify_borrowed(&program), Ok(()));
+    perceus(&mut program);
+    assert_eq!(
+        verify(&program).map_err(|error| error.to_string()),
+        Err("`m.0` (lin) is released, but only unr can be in `f`".to_string())
+    );
+}
+
+#[test]
 fn a_held_owner_of_a_field_lent_to_a_call_is_resolved_before_it() {
     // 呼び出しが貸すだけのフィールド`a.1`の持ち主`o.0`は、呼び出しで必要でない (保持されている)。保持されている
     // 変数は呼び出しをまたがないので、呼び出しの前に`o.0`を解いて`a.1`を受け取り、呼び出しの直後で`decref`する

@@ -23,8 +23,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::liveness::{Vars, counted, live_after_stmts, live_after_term};
 use crate::liveset::{LiveSets, MapId, SetId};
 use crate::{
-    At, Atom, BlockId, CasePattern, Ctor, Layout, Lends, LirFn, Mark, Prim, Program, Repr, Rhs,
-    ScopeId, Stmt, StmtKind, Term, TermKind, VarId, VarInfo,
+    At, Atom, BlockId, Call, CasePattern, Ctor, Layout, Lends, LirFn, Mark, Prim, Program, Repr,
+    Rhs, ScopeId, Stmt, StmtKind, Term, TermKind, VarId, VarInfo,
 };
 
 /// 変換と contract の後に、プログラム全体に1回だけかける。入力は RC の命令を持たない。
@@ -217,7 +217,7 @@ struct Fields<'a> {
     /// 束縛の時点の持ち主。verifier と同じく、親が所有されていれば親、そうでなければ親の持ち主である
     /// (docs/spec/lir.md の「verifier」)。後で親が所有になっても変えない。
     owner: Vec<Option<Owner>>,
-    /// 箱を手放す `drop` が束縛する `unit` の変数。関数の変数の表の後ろに足す。
+    /// `unr`でない変数を手放す`drop` (`Fields::drop`)が束縛する`unit`の変数。関数の変数の表の後ろに足す。
     drops: Vec<VarInfo>,
     /// RC の命令を入れている文か終端の出どころ。入れる命令が受け継ぐ。ブロックのエントリでは、ブロックの最初の文か
     /// 終端のものである (docs/spec/lir.mdの「出どころ」)。
@@ -326,18 +326,20 @@ impl Fields<'_> {
         }
     }
 
-    /// 所有していて`live`にない`var`を、属する生きている変数がなければ手放し、あれば保持する。
-    fn settle(&mut self, state: &mut State, var: VarId, live: SetId, out: &mut Vec<Stmt>) {
+    /// 所有していて`live`にない`var`を、属する生きている変数がなければ状態から除き、あれば保持する。除いたら真を返し、
+    /// 呼ぶ側が`var`を手放す命令を置く。
+    fn settle(&mut self, state: &mut State, var: VarId, live: SetId) -> bool {
         if !self.sets.contains(state.owned, var) || self.sets.contains(live, var) {
-            return;
+            return false;
         }
-        if self.sets.get_set(state.lent, var).is_empty() {
+        let free = self.sets.get_set(state.lent, var).is_empty();
+        if free {
             state.owned = self.sets.remove(state.owned, var);
             state.held = self.sets.remove(state.held, var);
-            self.discard(var, out);
         } else {
             state.held = self.sets.insert(state.held, var);
         }
+        free
     }
 
     /// ブロックのエントリで、所有していて死んでいる変数 (使わない引数、ほかの行き先だけが使う変数、フィールドを使わない
@@ -359,7 +361,9 @@ impl Fields<'_> {
         candidates.sort_unstable();
         candidates.dedup();
         for var in candidates {
-            self.settle(state, var, live, out);
+            if self.settle(state, var, live) {
+                self.discard(var, out);
+            }
         }
         state.live = live;
     }
@@ -368,7 +372,17 @@ impl Fields<'_> {
     /// する。葉を借りていた箱だが、ここでは生きている葉がないので、箱ごと手放してよい
     /// (docs/spec/lir.md の「Perceus」)。
     fn discard(&mut self, var: VarId, out: &mut Vec<Stmt>) {
-        if !self.unboxed[var.0 as usize] || self.marks[var.0 as usize] == Mark::Unr {
+        if self.unboxed[var.0 as usize] {
+            self.drop(var, out);
+        } else {
+            out.push(Stmt::new(self.at, StmtKind::Decref(var)));
+        }
+    }
+
+    /// `var`の参照を1つ手放す。`unr`なら`decref`で、そうでなければ`drop`で手放す。V1は`unr`でない変数の`decref`を
+    /// 拒むためである。手放してよいことは呼ぶ側が知っている。
+    fn drop(&mut self, var: VarId, out: &mut Vec<Stmt>) {
+        if self.marks[var.0 as usize] == Mark::Unr {
             out.push(Stmt::new(self.at, StmtKind::Decref(var)));
             return;
         }
@@ -409,7 +423,7 @@ impl Fields<'_> {
         // その持ち主に属する変数と、持ち主を貸さないこの文が貸す、その持ち主に属する変数。呼び出しの後で生きているか、
         // 呼び出しが貸す、保持されている持ち主に属する変数。2つ目は、呼ばれる側が貸された変数を読む前に、消費した
         // 持ち主を解放しうるためで、文の後の`decref`が貸した分を手放す。3つ目は持ち主を呼び出しの前に解き、貸すだけの
-        // 変数は呼び出しの後の`decref`で手放す。保持されている持ち主が呼び出しをまたぐと、死んだ兄弟のフィールドも
+        // 変数は呼び出しの後で手放す。保持されている持ち主が呼び出しをまたぐと、死んだ兄弟のフィールドも
         // 残り、末尾でない再帰で段ごとに溜まるためである (docs/spec/lir.mdの「所有を取る時点」)
         let mut take = consumed.clone();
         for var in &consumed {
@@ -514,11 +528,32 @@ impl Fields<'_> {
         }
         // 定義して使わない変数も捨てる
         candidates.extend(stmt.kind.defs());
+        // 直接の呼び出しが貸す引数の受け手はどれも`unr`なので、貸した値は印が`poly`でも`Unr`である。最後の使いがその
+        // 呼び出しなら手放してよい。`prim`とexternの借用の引数は`lin`でありうるので、ここに入れない
+        // (docs/spec/lir.mdの「Perceus」)
+        let shared = match &stmt.kind {
+            StmtKind::Let {
+                var: _,
+                rhs: Rhs::Call(Call::Direct(..)),
+            }
+            | StmtKind::LetMany {
+                vars: _,
+                call: Call::Direct(..),
+            } => lent,
+            _ => Vec::new(),
+        };
         out.push(stmt);
         candidates.sort_unstable();
         candidates.dedup();
         for var in candidates {
-            self.settle(state, var, live, out);
+            if !self.settle(state, var, live) {
+                continue;
+            }
+            if shared.contains(&var) {
+                self.drop(var, out);
+            } else {
+                self.discard(var, out);
+            }
         }
     }
 
