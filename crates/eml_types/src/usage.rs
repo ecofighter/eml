@@ -1339,7 +1339,7 @@ impl<'a> Usage<'a, '_> {
         Some(locals.range((Edge::Excluded((binding.range.end(), last)), Edge::Unbounded)))
     }
 
-    /// 変数のスコープを記録する。1つの変数のスコープはいつも同じなので、パターンの中で何度着いても結果は変わらない。
+    /// 変数のスコープを記録する。1つの変数のスコープはいつも同じなので、ブロックが数え終えるときと束縛のときのように何度記録しても、結果は変わらない。
     fn set_scope(&mut self, local: LocalId, scope: ExprId) {
         let binding = &self.body.locals[local];
         self.scoped

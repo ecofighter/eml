@@ -98,20 +98,19 @@ fn an_own_variable_fixed_by_constants_is_folded() {
 }
 
 /// 戻らない腕がある合流は、使わない`p`を手放すかを決めるために、型`(a, b)`のKindを問う。答えは2つのKind変数の上に作る
-/// 変数になる。その変数はスキームに現れず、`p`の持ち越しは`a`と`b`の制約になる。
+/// 変数になるが、スキームには現れない。関数の呼び出しを置くと持ち越しも同じ型のKindを問うので、ここには置かない。
 #[test]
 fn asking_whether_a_tuple_is_dropped_adds_nothing_to_the_scheme() {
-    let text = "effect Fail where\n  never fail : String -> z\n\npick : Bool -> a -> b -> c -> (Unit -> <e> Unit) -> <Fail | e> ((a, b), (c, c))\npick k x y z f =\n  let p = (x, y)\n  f ()\n  if k then (p, (z, z)) else fail \"x\"";
+    let text = "effect Fail where\n  never fail : String -> z\n\npick : Bool -> a -> b -> c -> <Fail> ((a, b), (c, c))\npick k x y z =\n  let p = (x, y)\n  if k then (p, (z, z)) else fail \"x\"";
     insta::assert_snapshot!(exported(text), @"
     -- Main
     fail : String -> <Fail> z
-    pick : Bool -> poly0 a -> poly2 b -> poly4 c -> poly6 (poly7 Unit -> <e> Unit) -> <Fail | e> ((a, b), (c, c))
-      kinds: c <= Unr, carry(a, <e>), carry(b, <e>), carry(c, <e>)
+    pick : Bool -> poly0 a -> poly2 b -> poly4 c -> <Fail> ((a, b), (c, c))
+      kinds: c <= Unr
       k@5:6 : Bool
       x@5:8 : a
       y@5:10 : b
       z@5:12 : c
-      f@5:14 : poly7 Unit -> <e> Unit
       p@6:7 : (a, b)
     ");
 }
