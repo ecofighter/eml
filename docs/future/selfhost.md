@@ -279,7 +279,7 @@ Verus、Miri、nightlyのRustは、Rustの核を消すときに去る。`eml bui
 | `driver/` | CLI、REPLの端末、shimとの結び、リンクの手順、テストの走らせ手 | `unsafe`を持つ。`Unsafe`の場所は1つである (基準23) |
 | `crates/` | 残るRust | — |
 
-各木はmanifestを持つパッケージで、パスの依存がそれらをDAGにする (`driver` → `compiler` → `abi`、`driver` → `runtime` → `abi`)。各パッケージのライブラリは`src/`で、テストは`tests/`の下の入りのファイルである。テストの補助は`src/`の隣の別のパッケージ (`compiler/testing/`) にし、テストだけの依存にする。`compiler/src/`は`Base/`、`Diag/`、`Syntax/`、`Hir/`、`Types/`、`CoreIr/`、`Lir/`、`Driver/`、`Gen/`、`Tools/`に分ける。入れ物 (列、ハッシュの表と集合、interner) は`Ref`の上に書き、`Hash`は手で書く。フロントエンドの単位の表 (単位ごとの関数と入力) はこの節に置く。
+各木はmanifestを持つパッケージで、パスの依存がそれらをDAGにする (`driver` → `compiler` → `abi`、`driver` → `runtime` → `abi`)。各パッケージのライブラリは`src/`で、テストは`tests/`の下の入りのファイルである。テストの補助は`src/`の隣の別のパッケージ (`compiler/testing/`) にし、テストだけの依存にする。`compiler/src/`は`Base/`、`Diag/`、`Syntax/`、`Hir/`、`Types/`、`CoreIr/`、`Lir/`、`Driver/`、`Gen/`、`Tools/`に分ける。列、ハッシュの表と集合は`std`のものを使う。コンパイラの決めを持つ入れ物 (interner、union-find、強連結成分、生存の集合) は`Base/`に`Ref`の上で書く。フロントエンドの単位の表 (単位ごとの関数と入力) はこの節に置く。
 
 - 基準43 (`compiler/`がある間): 上の表の木の規則を、importとgrepの走査で確かめる
 - 基準44 (フロントエンドの単位の表がある間): 各単位は、表に書いた入力だけを引数に取る関数である。型検査の第1段は、ほかのモジュールを型の面とinstanceの頭だけを通して読む。ほかのモジュールの関数の本体を別の本体 (型の付かないものを含む) に替えても、型検査の出力は変わらない
