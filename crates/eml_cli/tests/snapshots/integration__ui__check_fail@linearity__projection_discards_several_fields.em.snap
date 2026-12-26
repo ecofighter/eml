@@ -1,0 +1,157 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/projection_discards_several_fields.em
+---
+error[E3004]: the field `a0` is discarded, but it holds a linear value
+ --> check-fail/linearity/projection_discards_several_fields.em:7:9
+  |
+7 | one r = r.n
+  |         ^^^ this projection leaves the field `a0` behind
+  |
+  = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+  = help: take the value apart with a record pattern and pass `a0` to `drop`
+
+error[E3004]: the field `a1` is discarded, but it holds a linear value
+ --> check-fail/linearity/projection_discards_several_fields.em:7:9
+  |
+7 | one r = r.n
+  |         ^^^ this projection leaves the field `a1` behind
+  |
+  = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+  = help: take the value apart with a record pattern and pass `a1` to `drop`
+
+error[E3004]: the field `both` is discarded, but it holds a linear value
+ --> check-fail/linearity/projection_discards_several_fields.em:7:9
+  |
+7 | one r = r.n
+  |         ^^^ this projection leaves the field `both` behind
+  |
+  = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+  = help: take the value apart with a record pattern and pass `both` to `drop`
+
+error[E3004]: the field `log` is discarded, but it holds a linear value
+ --> check-fail/linearity/projection_discards_several_fields.em:7:9
+  |
+7 | one r = r.n
+  |         ^^^ this projection leaves the field `log` behind
+  |
+  = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+  = help: take the value apart with a record pattern and pass `log` to `drop`
+
+error[E3004]: the field `a0` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_discards_several_fields.em:11:9
+   |
+11 | two r = r.n
+   |         ^^^ this projection leaves the field `a0` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `a0` to `drop`
+
+error[E3004]: the field `a1` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_discards_several_fields.em:11:9
+   |
+11 | two r = r.n
+   |         ^^^ this projection leaves the field `a1` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `a1` to `drop`
+
+error[E3004]: the field `b0` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_discards_several_fields.em:11:9
+   |
+11 | two r = r.n
+   |         ^^^ this projection leaves the field `b0` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `b0` to `drop`
+
+error[E3004]: the field `both` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_discards_several_fields.em:11:9
+   |
+11 | two r = r.n
+   |         ^^^ this projection leaves the field `both` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `both` to `drop`
+
+error[E3004]: the field `log` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_discards_several_fields.em:11:9
+   |
+11 | two r = r.n
+   |         ^^^ this projection leaves the field `log` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `log` to `drop`
+
+error[E3004]: the field `a1` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_discards_several_fields.em:15:11
+   |
+15 | twice r = r.a0 () + r.a1 ()
+   |           ^^^^ this projection leaves the field `a1` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `a1` to `drop`
+
+error[E3004]: the field `both` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_discards_several_fields.em:15:11
+   |
+15 | twice r = r.a0 () + r.a1 ()
+   |           ^^^^ this projection leaves the field `both` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `both` to `drop`
+
+error[E3004]: the field `log` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_discards_several_fields.em:15:11
+   |
+15 | twice r = r.a0 () + r.a1 ()
+   |           ^^^^ this projection leaves the field `log` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `log` to `drop`
+
+error[E3002]: `r` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/projection_discards_several_fields.em:15:21
+   |
+15 | twice r = r.a0 () + r.a1 ()
+   |           - first used here
+   |                     ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3004]: the field `a0` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_discards_several_fields.em:15:21
+   |
+15 | twice r = r.a0 () + r.a1 ()
+   |                     ^^^^ this projection leaves the field `a0` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `a0` to `drop`
+
+error[E3004]: the field `both` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_discards_several_fields.em:15:21
+   |
+15 | twice r = r.a0 () + r.a1 ()
+   |                     ^^^^ this projection leaves the field `both` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `both` to `drop`
+
+error[E3004]: the field `log` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_discards_several_fields.em:15:21
+   |
+15 | twice r = r.a0 () + r.a1 ()
+   |                     ^^^^ this projection leaves the field `log` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `log` to `drop`
+
+error[E3004]: the element `2` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_discards_several_fields.em:19:11
+   |
+19 | tuple t = t.0 ()
+   |           ^^^ this projection leaves the element `2` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the tuple apart with a pattern and pass element `2` to `drop`

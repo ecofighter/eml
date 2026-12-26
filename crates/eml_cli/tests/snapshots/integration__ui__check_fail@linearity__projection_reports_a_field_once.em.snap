@@ -1,0 +1,67 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/projection_reports_a_field_once.em
+---
+error[E3004]: the field `last` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_reports_a_field_once.em:10:3
+   |
+10 |   (P { two = (a, b), three = (d, e, c), last = f, n = 1 }).n
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this projection leaves the field `last` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `last` to `drop`
+
+error[E3004]: the field `three` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_reports_a_field_once.em:10:3
+   |
+10 |   (P { two = (a, b), three = (d, e, c), last = f, n = 1 }).n
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this projection leaves the field `three` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `three` to `drop`
+
+error[E3004]: the field `two` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_reports_a_field_once.em:10:3
+   |
+10 |   (P { two = (a, b), three = (d, e, c), last = f, n = 1 }).n
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this projection leaves the field `two` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `two` to `drop`
+
+error[E3004]: the field `last` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_reports_a_field_once.em:14:10
+   |
+14 | same p = p.n
+   |          ^^^ this projection leaves the field `last` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `last` to `drop`
+
+error[E3004]: the field `three` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_reports_a_field_once.em:14:10
+   |
+14 | same p = p.n
+   |          ^^^ this projection leaves the field `three` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `three` to `drop`
+
+error[E3004]: the field `two` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_reports_a_field_once.em:14:10
+   |
+14 | same p = p.n
+   |          ^^^ this projection leaves the field `two` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `two` to `drop`
+
+error[E3004]: the field `mixed` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_reports_a_field_once.em:18:14
+   |
+18 | constant q = q.n
+   |              ^^^ this projection leaves the field `mixed` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `mixed` to `drop`

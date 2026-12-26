@@ -212,15 +212,14 @@ pub(crate) fn constrain(
     implicit_drops
 }
 
-/// 同じ値の型の節点を射影した所と、Kindが定数の`Unr`でない要素の番号と型。定数の`Unr`の要素の制約は必ず成り立つ
-/// ので出さない。
+/// 同じ値の型の節点を射影した所。
 struct ProjectionGroup {
-    elements: Vec<(u32, Ty)>,
+    node: Ty,
+    /// レコードの射影ならコンストラクタ、タプルの射影なら`None`。
+    ctor: Option<ConstructorId>,
     sites: Vec<(TextRange, u32, bool)>,
     /// 射影が取り出す要素が2つ以上あるか。そうなら、どの要素もどれかの射影が捨てる。
     mixed: bool,
-    /// レコードの組なら、`elements`のフィールドの名前(`ProjectionSites::names`)。
-    names: Option<Box<[(u32, String)]>>,
 }
 
 struct Usage<'a, 'c> {
@@ -1053,7 +1052,7 @@ impl<'a> Usage<'a, '_> {
             let fields = self.signatures.fields(ctor);
             let ty = fields.ty(self.table, node, field, &mut self.field_nodes);
             let reason = KindReason::DiscardedField {
-                name: self.field_name(ctor, field),
+                name: field_name(self.program, ctor, field).to_string(),
                 site: DiscardSite::Update,
             };
             self.with_origin(range, reason, |table| {
@@ -1068,78 +1067,76 @@ impl<'a> Usage<'a, '_> {
             ExprKind::Path(Res::Local(local)) if self.body.locals[*local].is_hidden())
     }
 
-    /// 値の型の節点`node`の組の番号。`ctor`はレコードの射影のコンストラクタで、タプルなら`None`である。初めての
-    /// 節点なら、Kindが定数の`Unr`でない要素を求めて組を作る。
+    /// 値の型の節点`node`の組の番号。`ctor`はレコードの射影のコンストラクタで、タプルなら`None`である。
     fn projection_group(&mut self, node: Ty, ctor: Option<ConstructorId>) -> usize {
-        if let Some(&group) = self.group_of.get(&node) {
-            return group;
-        }
-        let elements: Vec<(u32, Ty)> = match ctor {
-            Some(ctor) => {
-                let fields = self.signatures.fields(ctor);
-                fields.held(self.table, node, &mut self.field_nodes)
-            }
-            None => {
-                let TyShape::Tuple(elements) = self.table.shape(node) else {
-                    unreachable!("a projection by index records the node of a tuple");
-                };
-                (0..)
-                    .zip(elements.clone())
-                    .filter(|&(_, ty)| self.table.kind_bound(ty) != Bound::Const(Linearity::Unr))
-                    .collect()
-            }
-        };
-        let names = ctor.map(|ctor| {
-            elements
-                .iter()
-                .map(|&(index, _)| (index, self.field_name(ctor, index)))
-                .collect()
-        });
-        self.groups.push(ProjectionGroup {
-            elements,
-            sites: Vec::new(),
-            mixed: false,
-            names,
-        });
-        self.group_of.insert(node, self.groups.len() - 1);
-        self.groups.len() - 1
+        *self.group_of.entry(node).or_insert_with(|| {
+            self.groups.push(ProjectionGroup {
+                node,
+                ctor,
+                sites: Vec::new(),
+                mixed: false,
+            });
+            self.groups.len() - 1
+        })
     }
 
-    /// 射影が捨てる要素とフィールドは、`_`で受けた値と同じく`Unr`でなければならない。制約は射影ごとでなく、値の型の
-    /// 節点と要素ごとに1つ出し、由来にその節点の射影をすべて持たせる。射影ごとに出すと、n個の要素のn個の射影で
-    /// 制約がnの2乗になるためである。違反すれば、その要素を捨てる射影ごとに報告する(`Provenance::Discards`)。
+    /// 射影が捨てる要素とフィールドは、`_`で受けた値と同じく`Unr`でなければならない。制約は、値の型の節点と、その要素が
+    /// 持つ違うKindの上限の組ごとに1つ出す。レコードのフィールドは、型の葉ごとの上限で縛る(`Fields::held`)。
     fn discard_projected(&mut self) {
         for group in mem::take(&mut self.groups) {
+            let (bounds, held) = self.held(&group);
+            let only = (!group.mixed).then(|| group.sites[0].1);
             let sites = Arc::new(ProjectionSites {
                 file: self.file,
                 sites: group.sites,
-                names: group.names,
+                ctor: group.ctor,
+                held,
             });
-            let only = (!group.mixed).then(|| sites.sites[0].1);
-            for (element, ty) in group.elements {
-                // 射影がどれもこの要素を取り出すなら、捨てる射影はない
-                if only == Some(element) {
+            for (index, bound) in (0..).zip(bounds) {
+                // 射影がどれも同じ要素を取り出し、その上限を持つ要素がほかになければ、捨てる射影はない
+                let mut elements = self.signatures.elements(&sites, index);
+                if only.is_some_and(|only| elements.all(|element| element == only)) {
                     continue;
                 }
                 let origin = if self.reliable {
-                    Provenance::Discards(sites.clone(), element)
+                    Provenance::Discards(sites.clone(), index)
                 } else {
                     Provenance::Suppressed
                 };
                 let previous = self.table.set_kind_origin(origin);
-                self.table.kind_at_most(ty, Bound::Const(Linearity::Unr));
+                self.table.require_lin(bound, Bound::Const(Linearity::Unr));
                 self.table.set_kind_origin(previous);
             }
         }
     }
 
-    fn field_name(&self, ctor: ConstructorId, field: u32) -> String {
-        self.program[ctor]
-            .field_names
-            .as_ref()
-            .expect("a resolved field belongs to a record")[field as usize]
-            .name
-            .clone()
+    /// 組の値の型の要素が持つ、定数の`Unr`でない違うKindの上限と、その上限ごとの`ProjectionSites::held`。定数の`Unr`の
+    /// 要素の制約は必ず成り立つので出さない。
+    fn held(&mut self, group: &ProjectionGroup) -> (Vec<Bound<Linearity>>, Vec<Vec<u32>>) {
+        let elements = match group.ctor {
+            Some(ctor) => self.signatures.fields(ctor).held(self.table, group.node),
+            None => {
+                let TyShape::Tuple(elements) = self.table.shape(group.node) else {
+                    unreachable!("a projection by index records the node of a tuple");
+                };
+                (0..)
+                    .zip(elements.clone())
+                    .map(|(index, ty)| (index, self.table.kind_bound(ty)))
+                    .filter(|&(_, bound)| bound != Bound::Const(Linearity::Unr))
+                    .collect()
+            }
+        };
+        let (mut bounds, mut held) = (Vec::new(), Vec::<Vec<u32>>::new());
+        let mut index_of = FxHashMap::default();
+        for (element, bound) in elements {
+            let index = *index_of.entry(bound).or_insert_with(|| {
+                bounds.push(bound);
+                held.push(Vec::new());
+                bounds.len() - 1
+            });
+            held[index].push(element);
+        }
+        (bounds, held)
     }
 
     /// 操作の節の `k`。ある経路で使わなければ、変数ではなく節を指す
@@ -1425,6 +1422,12 @@ impl<'a> Usage<'a, '_> {
         constrain(&mut *self.table);
         self.table.set_kind_origin(previous);
     }
+}
+
+/// 射影と更新が引いた`ctor`の、`field`番のフィールドの名前。
+pub(crate) fn field_name(program: &Program, ctor: ConstructorId, field: u32) -> &str {
+    let names = program[ctor].field_names.as_ref();
+    &names.expect("a resolved field belongs to a record")[field as usize].name
 }
 
 fn expr_index(id: ExprId) -> usize {

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use eml_diagnostics::{FileId, TextRange, TextSize};
-use eml_hir::{DisplayNames, NamesView, OperationId, VarId};
+use eml_hir::{ConstructorId, DisplayNames, NamesView, OperationId, VarId};
 
 use crate::store::{TypeId, TypeStore};
 use crate::table::Row;
@@ -110,10 +110,10 @@ pub(crate) enum Provenance {
     Given,
     /// 本体の検査の表の既定値で、由来を付け忘れた制約である。値は検査している関数の名前の位置。
     Unattributed(Span),
-    /// 要素かフィールドの番号`element`を捨てる射影の由来。同じ値の型の節点の射影をまとめて持ち、違反したときに、
-    /// その要素を捨てる射影ごとの由来(`KindReason::DiscardedField`)に展開する。射影ごとに制約を出すと、n個の要素の
-    /// n個の射影で制約がnの2乗になるためである。どの射影の由来も同じ制約から出るので、違反するかどうかは射影に
-    /// よらない。
+    /// 射影が捨てる要素とフィールドの由来。同じ値の型の節点の射影をまとめて持ち、番号は`ProjectionSites::held`の中の
+    /// 上限を指す。違反すれば、その上限を持つ要素を捨てる射影と要素の組ごとに報告する(`KindReason::DiscardedField`)。
+    /// 射影や要素ごとに制約を出すと、n個のフィールドの値のn個の射影や、n個の値の1つずつの射影で、制約がnの2乗になる
+    /// ためである。1つのフィールドが、違反した上限をいくつ持っても、報告は射影とフィールドの組ごとに1件である。
     Discards(Arc<ProjectionSites>, u32),
 }
 
@@ -123,38 +123,20 @@ pub(crate) struct ProjectionSites {
     pub file: FileId,
     /// 射影の式の範囲と、射影が取り出す要素の番号と、セクション`(.k)`の引数を射影するか。式の順に並ぶ。
     pub sites: Vec<(TextRange, u32, bool)>,
-    /// レコードの射影なら、制約を出すフィールドの番号と名前。番号の順に並ぶ。タプルの射影は`None`で、要素は番号で
-    /// 呼ぶ。
-    pub names: Option<Box<[(u32, String)]>>,
+    /// レコードの射影ならコンストラクタ、タプルの射影なら`None`。
+    pub ctor: Option<ConstructorId>,
+    /// 違うKindの上限ごとの、その上限を持つもの。タプルなら要素の番号、レコードならフィールドの型の葉の番号
+    /// (`FieldTable::leaf`)である。フィールドの番号と名前にするのは報告するときだけで、違反のない値の型の節点には、
+    /// フィールドの数の手間をかけない。
+    pub held: Vec<Vec<u32>>,
 }
 
-impl ProjectionSites {
-    /// 要素`element`を捨てる射影ごとの由来。
-    pub fn origins(&self, element: u32) -> impl Iterator<Item = KindOrigin> + '_ {
-        let name = match &self.names {
-            None => element.to_string(),
-            Some(names) => {
-                let at = names
-                    .binary_search_by_key(&element, |&(index, _)| index)
-                    .expect("a record group names every field it constrains");
-                names[at].1.clone()
-            }
-        };
-        let tuple = self.names.is_none();
-        self.sites
-            .iter()
-            .filter(move |&&(_, index, _)| index != element)
-            .map(move |&(range, _, section)| KindOrigin {
-                span: Span {
-                    file: self.file,
-                    range,
-                },
-                reason: KindReason::DiscardedField {
-                    name: name.clone(),
-                    site: DiscardSite::Projection { tuple, section },
-                },
-            })
-    }
+/// 報告する違反。
+#[derive(Debug)]
+pub(crate) enum Violation {
+    At(KindOrigin),
+    /// 射影が捨てる要素の違反(`Provenance::Discards`)。
+    Discards(Arc<ProjectionSites>, u32),
 }
 
 impl Provenance {

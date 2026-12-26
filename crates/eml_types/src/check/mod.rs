@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use eml_diagnostics::{Diagnostic, FileId, Label, SourceFiles, TextRange};
 use eml_hir::{
@@ -15,7 +16,10 @@ use crate::kind::eval::scheme_facts;
 use crate::kind::problem::{Instance, KindProblem, KindScheme};
 use crate::kind::solve::{Solution, solve_scc};
 use crate::kind::summary::BodyKinds;
-use crate::kind::{Bound, KindOrigin, KindReason, KindVar, Provenance};
+use crate::kind::{
+    Bound, DiscardSite, KindOrigin, KindReason, KindVar, ProjectionSites, Provenance, Span,
+    Violation,
+};
 use crate::shape::{
     FieldTable, Fields, Own, Shape, constructor_shape, operation_shape, signature_shape,
 };
@@ -76,6 +80,22 @@ impl Signatures {
             shape: &self.constructors[ctor],
             table: &self.fields[ctor],
         }
+    }
+
+    /// `sites`の`held`番の上限を持つ要素の番号。レコードのフィールドは、いくつもの葉がその上限を持てば重複する。
+    pub fn elements<'a>(
+        &'a self,
+        sites: &'a ProjectionSites,
+        held: u32,
+    ) -> impl Iterator<Item = u32> + 'a {
+        let table = sites.ctor.map(|ctor| self.fields(ctor).table);
+        sites.held[held as usize]
+            .iter()
+            .flat_map(move |held| match table {
+                None => std::slice::from_ref(held),
+                Some(table) => table.leaf(*held),
+            })
+            .copied()
     }
 
     /// 宣言ごとの形。宣言の種類の順 (関数、操作、コンストラクタ、メソッド、束縛) に並ぶ。
@@ -214,7 +234,14 @@ pub(crate) fn check_module(
         for (&(decl, _), scheme) in members.iter().zip(solved) {
             schemes.insert(decl, scheme);
         }
-        violated.extend(found);
+        // 1つの節点の射影の違反は続けて並ぶ。まとめて展開し、いくつもの上限に違反したフィールドを1度だけ作る
+        let same = |a: &Violation, b: &Violation| match (a, b) {
+            (Violation::Discards(a, _), Violation::Discards(b, _)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        for run in found.chunk_by(same) {
+            report_origins(program, &signatures, run, &mut violated);
+        }
         for (member, (id, mut body)) in pending.into_iter().enumerate() {
             // 宣言自身の変数の畳み込みは、この SCC の解が残した新しいスキームで決める
             let scheme = &schemes[&ValueItem::Function(id)];
@@ -1158,6 +1185,50 @@ fn check_method_kinds(
         diagnostics.push(diagnostic);
     }
     diagnostics
+}
+
+/// 違反を報告する由来を`origins`に足す。`run`は1つの違反か、同じ節点の射影が捨てる要素の違反の列で、列なら、違反した
+/// 上限を持つ要素と、それを捨てる射影の組ごとの由来になる。
+fn report_origins(
+    program: &Program,
+    signatures: &Signatures,
+    run: &[Violation],
+    origins: &mut Vec<KindOrigin>,
+) {
+    let mut discarded: Option<(&ProjectionSites, Vec<u32>)> = None;
+    for violation in run {
+        match violation {
+            Violation::At(origin) => origins.push(origin.clone()),
+            Violation::Discards(sites, held) => {
+                let (_, elements) = discarded.get_or_insert_with(|| (sites, Vec::new()));
+                elements.extend(signatures.elements(sites, *held));
+            }
+        }
+    }
+    let Some((sites, mut elements)) = discarded else {
+        return;
+    };
+    elements.sort_unstable();
+    elements.dedup();
+    for &(range, taken, section) in &sites.sites {
+        for &element in elements.iter().filter(|&&element| element != taken) {
+            let name = match sites.ctor {
+                None => element.to_string(),
+                Some(ctor) => usage::field_name(program, ctor, element).to_string(),
+            };
+            let tuple = sites.ctor.is_none();
+            origins.push(KindOrigin {
+                span: Span {
+                    file: sites.file,
+                    range,
+                },
+                reason: KindReason::DiscardedField {
+                    name,
+                    site: DiscardSite::Projection { tuple, section },
+                },
+            });
+        }
+    }
 }
 
 /// Kind の制約の違反は、線形な値の誤った使い方である (docs/spec/linearity.md)。ファイルと位置の順に並べ、同じ範囲の由来は `KindReason::order_key` の順に並べる。

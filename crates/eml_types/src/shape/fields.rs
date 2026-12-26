@@ -16,25 +16,20 @@ use crate::walk::{PostOrder, Step, any_preorder};
 pub(crate) struct FieldTable {
     /// フィールドごとの型の節点。
     roots: Box<[ShapeId]>,
-    /// Kindに効く位置に定数の`Lin`があり、型引数によらず`Lin`になるフィールド。
-    lin: Box<[u32]>,
-    /// 残りのうち、Kindに効く位置に型変数があるフィールド。型変数の組ごとにまとめ、組は最初のフィールドの順に並ぶ。
-    /// どちらにも入らないフィールドは、いつも`Unr`である。
-    classes: Box<[FieldClass]>,
+    /// Kindに効く位置の葉ごとの、その葉を持つフィールド。番号の順に並ぶ。`LIN_LEAF`は定数の`Lin`、`1 + p`は
+    /// `Shape::rigids`の`p`番の型変数である。フィールドのKindの上限は持つ葉の上限のjoinなので、どの葉も`Unr`のときにだけ
+    /// `Unr`である。
+    leaves: Box<[Vec<u32>]>,
 }
 
-/// Kindに効く位置に同じ型変数の組を持つフィールド。どれも、組のどれかの型引数が`Unr`でないときにだけ`Unr`でない。
-struct FieldClass {
-    /// `Shape::rigids`の番号。
-    params: Box<[usize]>,
-    fields: Vec<u32>,
-}
+/// `FieldTable::leaves`の中の、定数の`Lin`の番号。
+const LIN_LEAF: usize = 0;
 
 /// 値の型の節点に代入して作ったもの。どの表も引くだけで回らないので、ハッシュの順は結果に届かない。
 #[derive(Default)]
 pub(crate) struct FieldNodes {
-    /// フィールドの型の節点。値の型の節点と、宣言の型の節点の組ごとに1つである。同じ値の型の同じフィールドを何度
-    /// 読んでも1つの節点になるので、`o.inner.v`と`o.inner.w`の`o.inner`の型も1つの節点になり、射影の組が増えない。
+    /// フィールドの型の節点。値の型の節点と、宣言の型の節点の組ごとに1つである。同じ値の型の同じフィールドを読むたびに
+    /// 型を作り直すと、大きさnの型のフィールドのn個の射影が、nの2乗の大きさの型を作るからである。
     types: FxHashMap<(Ty, ShapeId), Ty>,
     /// 値の型の節点のrowの引数。ラベルを持つ引数は、それに束縛した1つのrow変数(`Table::row_alias`)に替えてある。
     /// ラベルをフィールドごとに写すと、m個のラベルを持つ値のn個のフィールドの型が、m×n個のラベルを持つからである。
@@ -67,64 +62,55 @@ impl FieldTable {
             arrows_are_constant(shape, &roots),
             "a field's type holds an inferred arrow"
         );
-        let mut lin = Vec::new();
-        let mut classes: Vec<FieldClass> = Vec::new();
-        let mut class_of: FxHashMap<Box<[usize]>, usize> = FxHashMap::default();
+        let mut leaves = vec![Vec::new(); 1 + shape.rigids.len()];
         // 節点を最後に見たフィールドの番号 + 1
         let mut seen = vec![0; shape.nodes.len()];
         for (field, &root) in (0..).zip(&roots) {
-            let mut params = Vec::new();
+            let mut hold = |leaf: usize| {
+                if leaves[leaf].last() != Some(&field) {
+                    leaves[leaf].push(field);
+                }
+            };
             // 見る節点と場合分けは`Table::kind_bound`と同じである。型の表に置く前なので、変数は型引数の番号のまま集める
-            let always = any_preorder(root, |id, stack| {
+            let mut stack = vec![root];
+            while let Some(id) = stack.pop() {
                 if std::mem::replace(&mut seen[id.index()], field + 1) == field + 1 {
-                    return false;
+                    continue;
                 }
                 match shape.node(id) {
                     ShapeNode::Con(def, args, _) => {
                         let kind = &data_kinds[*def];
+                        if kind.lin {
+                            hold(LIN_LEAF);
+                            continue;
+                        }
                         let effective = args.iter().zip(&kind.params);
                         stack.extend(
                             effective
                                 .filter(|(_, effective)| **effective)
                                 .map(|(&arg, _)| arg),
                         );
-                        kind.lin
                     }
-                    ShapeNode::Tuple(elements) => {
-                        stack.extend(elements);
-                        false
+                    ShapeNode::Tuple(elements) => stack.extend(elements),
+                    ShapeNode::Fn { lin, .. } => {
+                        if *lin == ShapeLin::Known(Linearity::Lin) {
+                            hold(LIN_LEAF);
+                        }
                     }
-                    ShapeNode::Fn { lin, .. } => *lin == ShapeLin::Known(Linearity::Lin),
-                    ShapeNode::Rigid(param) => {
-                        params.push(*param);
-                        false
-                    }
-                    ShapeNode::Error => false,
+                    ShapeNode::Rigid(param) => hold(1 + *param),
+                    ShapeNode::Error => {}
                 }
-            });
-            if always {
-                lin.push(field);
-                continue;
             }
-            if params.is_empty() {
-                continue;
-            }
-            params.sort_unstable();
-            let params: Box<[usize]> = params.into();
-            let class = *class_of.entry(params).or_insert_with_key(|params| {
-                classes.push(FieldClass {
-                    params: params.clone(),
-                    fields: Vec::new(),
-                });
-                classes.len() - 1
-            });
-            classes[class].fields.push(field);
         }
         FieldTable {
             roots: roots.into(),
-            lin: lin.into(),
-            classes: classes.into(),
+            leaves: leaves.into(),
         }
+    }
+
+    /// `Fields::held`が返す番号の葉を持つフィールド。番号の順に並ぶ。
+    pub fn leaf(&self, leaf: u32) -> &[u32] {
+        &self.leaves[leaf as usize]
     }
 }
 
@@ -198,57 +184,50 @@ impl Fields<'_> {
         &nodes.all[&node]
     }
 
-    /// 値の型の節点`node`のフィールドのうち、Kindの上限が定数の`Unr`でないものの番号と型。番号の順に並ぶ。
-    /// `Unr`のフィールドを見ないので、手間は型引数の組と結果の大きさに比例し、フィールドの数には比例しない。
-    pub fn held(self, table: &mut Table<'_>, node: Ty, nodes: &mut FieldNodes) -> Vec<(u32, Ty)> {
-        let mut live = vec![None; self.shape.rigids.len()];
-        let mut fields = self.table.lin.to_vec();
-        for class in &self.table.classes {
-            let held = class.params.iter().any(|&param| {
-                *live[param].get_or_insert_with(|| {
-                    let arg = arguments(table, node).0[param];
-                    is_held(table, arg)
-                })
-            });
-            if held {
-                fields.extend(&class.fields);
+    /// 値の型の節点`node`のフィールドが持つ葉のうち、Kindの上限が定数の`Unr`でないものの番号(`FieldTable::leaf`)と上限。
+    /// フィールドのKindが`Unr`以下であることは、そのどの葉も`Unr`以下であることと同じなので、フィールドごとの上限は
+    /// 要らない。手間は型引数の数に比例し、フィールドの数にも、フィールドが持つ型変数の組の数にもよらない。
+    pub fn held(self, table: &mut Table<'_>, node: Ty) -> Vec<(u32, Bound<Linearity>)> {
+        let mut held = Vec::new();
+        for (leaf, fields) in self.table.leaves.iter().enumerate() {
+            if fields.is_empty() {
+                continue;
             }
-        }
-        fields.sort_unstable();
-        let mut held = Vec::with_capacity(fields.len());
-        for field in fields {
-            let ty = self.ty(table, node, field, nodes);
-            let kept = is_held(table, ty);
-            debug_assert!(kept, "the field table keeps a field that is `Unr`");
-            if kept {
-                held.push((field, ty));
+            let bound = match leaf {
+                LIN_LEAF => Bound::Const(Linearity::Lin),
+                _ => {
+                    let arg = arguments(table, node).0[leaf - 1];
+                    table.kind_bound(arg)
+                }
+            };
+            if bound != Bound::Const(Linearity::Unr) {
+                held.push((leaf as u32, bound));
             }
         }
         if cfg!(debug_assertions) && self.table.roots.len() <= 64 {
-            let all = self.held_one_by_one(table, node, nodes);
-            assert_eq!(held, all, "the field table misses a field");
+            self.check_held(table, node, &held);
         }
         held
     }
 
-    /// `held`を、表を使わずにフィールドを1つずつ調べて求める。
-    fn held_one_by_one(
-        self,
-        table: &mut Table<'_>,
-        node: Ty,
-        nodes: &mut FieldNodes,
-    ) -> Vec<(u32, Ty)> {
-        (0..self.table.roots.len() as u32)
-            .filter_map(|field| {
-                let ty = self.ty(table, node, field, nodes);
-                is_held(table, ty).then_some((field, ty))
+    /// `held`の葉を持つフィールドが、フィールドの型を1つずつ作って調べたものと一致することを確かめる。
+    fn check_held(self, table: &mut Table<'_>, node: Ty, held: &[(u32, Bound<Linearity>)]) {
+        let mut listed: Vec<u32> = held
+            .iter()
+            .flat_map(|&(leaf, _)| self.table.leaf(leaf))
+            .copied()
+            .collect();
+        listed.sort_unstable();
+        listed.dedup();
+        let mut nodes = FieldNodes::default();
+        let found: Vec<u32> = (0..self.table.roots.len() as u32)
+            .filter(|&field| {
+                let ty = self.ty(table, node, field, &mut nodes);
+                table.kind_bound(ty) != Bound::Const(Linearity::Unr)
             })
-            .collect()
+            .collect();
+        assert_eq!(listed, found, "the field table misjudges a field");
     }
-}
-
-fn is_held(table: &mut Table<'_>, ty: Ty) -> bool {
-    table.kind_bound(ty) != Bound::Const(Linearity::Unr)
 }
 
 /// 値の型の節点`node`のrowの引数。ラベルを持つ引数は、それに束縛したrow変数だけのrowに替える。
@@ -277,13 +256,17 @@ fn arguments<'t>(table: &'t Table<'_>, node: Ty) -> (&'t [Ty], &'t [Row]) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::fmt::Write as _;
 
     use eml_hir::{EffectId, TypeDefId};
+    use rustc_hash::FxHashSet;
 
     use super::*;
     use crate::check::Signatures;
     use crate::context::Context;
+    use crate::kind::Provenance;
+    use crate::kind::problem::{Bounds, OwnVars};
     use crate::store::TypeStore;
     use crate::table::{ArrowLin, Exporter, Label, VarNames};
 
@@ -453,6 +436,43 @@ data R <e> <f> = | R { a : Unit -> <e> Int, b : Unit -> <Tick | e> Int, c : F <e
         assert_eq!(row(types[3]), bare);
     }
 
+    /// 同じフィールドを読むたびに型を作り直すと、大きさnの型のフィールドのn個の射影がnの2乗の大きさの型を作る。読む型は
+    /// 同じなので、書き出した型の比べでは分からない。
+    #[test]
+    fn a_field_read_twice_is_one_node() {
+        let (program, _) =
+            crate::test_program_with_files("data R a = | R { pair : (a, a), x : Int }\n");
+        let context = Context::new(&program);
+        let signatures: Signatures = crate::check::signatures(&program, &context);
+        let (id, constructor) = (program.constructors())
+            .find(|(_, c)| c.name == "R")
+            .unwrap();
+        let mut table = Table::new(&context);
+        let node = table.alloc(TyShape::Con(constructor.ty, vec![table.unit], Vec::new()));
+        let (fields, mut nodes) = (signatures.fields(id), FieldNodes::default());
+        let first = fields.ty(&mut table, node, 0, &mut nodes);
+        assert_eq!(fields.ty(&mut table, node, 0, &mut nodes), first);
+    }
+
+    /// 上限`bound`の下の、joinでない上限の集まり。
+    fn joined(lin: &Bounds<Linearity>, bound: Bound<Linearity>) -> FxHashSet<Bound<Linearity>> {
+        let mut leaves = FxHashSet::default();
+        let mut stack = vec![bound];
+        while let Some(bound) = stack.pop() {
+            let before = stack.len();
+            let edges = lin.constraints.iter().zip(&lin.origins);
+            stack.extend(
+                edges
+                    .filter(|&(&(_, upper), origin)| upper == bound && *origin == Provenance::Join)
+                    .map(|(&(lower, _), _)| lower),
+            );
+            if stack.len() == before {
+                leaves.insert(bound);
+            }
+        }
+        leaves
+    }
+
     /// 種から決まるレコードの値の型ごとに、代入で作ったフィールドの型と`held`を、コンストラクタの全体を具体化して
     /// 結果の型を値の型と単一化したものと比べる。`held`のフィールドの数と、残りのフィールドの数を返す。
     fn compare(from: usize, to: usize) -> (usize, usize) {
@@ -518,11 +538,7 @@ data R <e> <f> = | R { a : Unit -> <e> Int, b : Unit -> <Tick | e> Int, c : F <e
                 assert_eq!(table.unify(spine, node), Ok(()));
                 // Kindを問うのは、型引数を束ね終えてからである
                 table.solve_kinds();
-                let held: Vec<u32> = fields
-                    .held(&mut table, node, &mut nodes)
-                    .into_iter()
-                    .map(|(field, _)| field)
-                    .collect();
+                let held = fields.held(&mut table, node);
                 let mut expected = Vec::new();
                 for (field, (&new, &old)) in (0..).zip(substituted.iter().zip(&instantiated)) {
                     let mut exporter = Exporter::named(&table, &mut types, &names);
@@ -531,13 +547,27 @@ data R <e> <f> = | R { a : Unit -> <e> Int, b : Unit -> <Tick | e> Int, c : F <e
                         exporter.export(old),
                         "R{index}.f{field}"
                     );
-                    if table.kind_bound(old) != Bound::Const(Linearity::Unr) {
-                        expected.push(field);
+                    let bound = table.kind_bound(old);
+                    if bound != Bound::Const(Linearity::Unr) {
+                        expected.push((field, bound));
                     }
                 }
-                assert_eq!(held, expected, "R{index}");
-                counts.0 += held.len();
-                counts.1 += count as usize - held.len();
+                let problem = table.into_problem(Vec::new(), OwnVars::default());
+                // joinの変数は作るたびに違うので、上限はjoinの下の葉で比べる
+                let mut found: BTreeMap<u32, FxHashSet<_>> = BTreeMap::new();
+                for &(leaf, bound) in &held {
+                    for &field in fields.table.leaf(leaf) {
+                        let bounds = found.entry(field).or_default();
+                        bounds.extend(joined(&problem.lin, bound));
+                    }
+                }
+                let expected: BTreeMap<u32, FxHashSet<_>> = expected
+                    .into_iter()
+                    .map(|(field, bound)| (field, joined(&problem.lin, bound)))
+                    .collect();
+                assert_eq!(found, expected, "R{index}");
+                counts.0 += found.len();
+                counts.1 += count as usize - found.len();
             }
         }
         counts

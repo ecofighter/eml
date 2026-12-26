@@ -5,15 +5,17 @@ use eml_hir::ValueItem;
 use rustc_hash::FxHashMap;
 
 use super::problem::{Bounds, KindProblem, KindScheme, OwnVars};
-use super::{Bound, CarriedInner, Carry, KindOrigin, KindReason, KindVar, Level, Provenance, Span};
+use super::{
+    Bound, CarriedInner, Carry, KindOrigin, KindReason, KindVar, Level, Provenance, Span, Violation,
+};
 use crate::ty::{Linearity, Multiplicity};
 
 /// 1つの SCC を解いた結果。`schemes` は `members` と同じ順に並ぶ。
 pub(crate) struct Solution {
     pub schemes: Vec<KindScheme>,
-    /// 違反のうち `reportable` が報告すると決めたものの由来。由来を付け忘れた違反は、release ビルドでは
-    /// `unattributed_origin` の由来で入る。並べ替えと重複除去は、呼ぶ側がプログラム全体でまとめて行う。
-    pub violated: Vec<KindOrigin>,
+    /// 違反のうち`reportable`が報告すると決めたもの。由来を付け忘れた違反は、releaseビルドでは`unattributed_origin`の
+    /// 由来で入る。並べ替えと重複除去は、呼ぶ側がプログラム全体でまとめて行う。
+    pub violated: Vec<Violation>,
     /// 本体の型を書き出すときに、本体の変数の値を求めるための線形性の解。
     pub lin: LinSolution,
 }
@@ -55,7 +57,7 @@ pub(crate) fn solve_scc(
     let lin_reported = lin_violated.iter().flat_map(|&index| {
         reportable(&lin_bounds.origins[index])
             .into_iter()
-            .map(move |origin| with_cause(origin, lin_bounds, index, causes))
+            .map(move |violation| with_cause(violation, lin_bounds, index, causes))
     });
     let violated = lin_reported
         .chain(
@@ -88,20 +90,20 @@ pub(crate) fn solve_scc(
     }
 }
 
-/// 違反した制約のうち報告するものの由来。射影の制約は、その要素かフィールドを捨てる射影ごとの由来に展開する。
+/// 違反した制約から報告する違反。報告しない制約なら`None`である。
 /// 由来を付け忘れた制約の違反は処理系の誤りである。debugビルドでは止め、releaseビルドでは、違反のあるプログラムを
 /// 通さないよう関数を指すE3001にする。
-fn reportable(provenance: &Provenance) -> Vec<KindOrigin> {
+fn reportable(provenance: &Provenance) -> Option<Violation> {
     match provenance {
-        Provenance::At(origin) => vec![KindOrigin::clone(origin)],
-        Provenance::Discards(sites, element) => sites.origins(*element).collect(),
-        Provenance::Suppressed | Provenance::Given => Vec::new(),
+        Provenance::At(origin) => Some(Violation::At(KindOrigin::clone(origin))),
+        Provenance::Discards(sites, held) => Some(Violation::Discards(sites.clone(), *held)),
+        Provenance::Suppressed | Provenance::Given => None,
         Provenance::Declaration | Provenance::Join => {
             unreachable!("a constraint from a declaration or a join alone is never violated")
         }
         Provenance::Unattributed(span) => {
             debug_assert!(false, "a violated Kind constraint has no origin");
-            vec![unattributed_origin(*span)]
+            Some(Violation::At(unattributed_origin(*span)))
         }
     }
 }
@@ -109,25 +111,29 @@ fn reportable(provenance: &Provenance) -> Vec<KindOrigin> {
 /// 操作の型が節に求める制約の違反に、下限を作ったラムダの位置を足す。制約は操作の型から出るので、由来だけでは
 /// 線形な値がどこから来たかを指せないためである (docs/implementation/diagnostics.md の「線形性の診断」)。
 fn with_cause<T: Level>(
-    mut origin: KindOrigin,
+    mut violation: Violation,
     bounds: &Bounds<T>,
     violated: usize,
     causes: &[Option<usize>],
-) -> KindOrigin {
-    let KindReason::OperationType { lambda, .. } = &mut origin.reason else {
-        return origin;
+) -> Violation {
+    let Violation::At(KindOrigin {
+        span,
+        reason: KindReason::OperationType { lambda, .. },
+    }) = &mut violation
+    else {
+        return violation;
     };
     let (Bound::Var(lower), _) = bounds.constraints[violated] else {
-        return origin;
+        return violation;
     };
     if let Some(cause) = causes[lower.index()]
         && let Provenance::At(found) = &bounds.origins[cause]
         && found.reason == KindReason::CapturedByLambda
-        && found.span.file == origin.span.file
+        && found.span.file == span.file
     {
         *lambda = Some(found.span.range);
     }
-    origin
+    violation
 }
 
 /// 由来を付け忘れた違反を、release ビルドで報告するときの由来。

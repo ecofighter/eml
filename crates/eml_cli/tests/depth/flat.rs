@@ -1565,17 +1565,26 @@ pub fn record_projections_poly(n: usize) -> Source {
     records(n, true)
 }
 
-/// `n`個の型変数のフィールドのレコードを、汎用の関数`mk`で`n`個作り、それぞれを1回射影する。値ごとに型の節点が違うので、
-/// 射影ごとにすべてのフィールドの型を作ればnの2乗になる。射影する`run`は呼ばれず、幅はLIRに届かない。
-pub fn mk_projections(n: usize) -> Source {
+/// `n`個の型変数のフィールドのレコードを、汎用の関数`mk`で`n`個作り、それぞれを1回射影する。値ごとに型の節点が違う。
+/// 射影する`run`は呼ばれず、幅はLIRに届かない。`generic`なら`run`が受け取った値で作るので、どのフィールドも型変数の型で、
+/// 捨てれば`Unr`の制約が要る。
+fn mk_records(n: usize, generic: bool) -> Source {
     let mut text = format!(
         "data R a = | R {{ {} }}\n\nmk : a -> R a\nmk x = R {{ {} }}\n\n",
         joined(n, ", ", |k| format!("f{k} : a")),
         joined(n, ", ", |k| format!("f{k} = x"))
     );
-    text.push_str("run : Unit -> <Panic> Int\nrun () =\n  let x0 = (mk 0).f0\n");
-    for k in 1..n {
-        writeln!(text, "  let x{k} = x{} + (mk {k}).f{k}", k - 1).unwrap();
+    if generic {
+        text.push_str("pick : a -> a -> a\npick x y = y\n\n");
+        text.push_str("run : a -> a\nrun x =\n  let x0 = (mk x).f0\n");
+        for k in 1..n {
+            writeln!(text, "  let x{k} = pick x{} (mk x).f{k}", k - 1).unwrap();
+        }
+    } else {
+        text.push_str("run : Unit -> <Panic> Int\nrun () =\n  let x0 = (mk 0).f0\n");
+        for k in 1..n {
+            writeln!(text, "  let x{k} = x{} + (mk {k}).f{k}", k - 1).unwrap();
+        }
     }
     writeln!(
         text,
@@ -1586,23 +1595,53 @@ pub fn mk_projections(n: usize) -> Source {
     program(text)
 }
 
-/// レコードのフィールドにある`n`個のフィールドのレコードを、`n`回`o.inner.f{k}`で読む。`o.inner`の型が射影ごとに
-/// 別の節点になれば、節点ごとに`n`個のフィールドを捨てる制約ができてnの2乗になる。`run`は呼ばれない。
-pub fn nested_projections(n: usize) -> Source {
+/// 射影ごとにすべてのフィールドの型を作ればnの2乗になる。
+pub fn mk_projections(n: usize) -> Source {
+    mk_records(n, false)
+}
+
+/// 射影ごとに、捨てるフィールドの数だけ制約を出せばnの2乗になる。
+pub fn mk_projections_poly(n: usize) -> Source {
+    mk_records(n, true)
+}
+
+/// 型変数の`n`通りの組のタプルを、それぞれフィールドに持つレコードを`n`個作り、1回ずつ射影する。型変数はおよそ
+/// log2(n)個なので、フィールドの型変数の組ごとに制約を出せばnの2乗になる。`run`は呼ばれない。
+pub fn subset_projections(n: usize) -> Source {
+    let params = (n + 1).next_power_of_two().trailing_zeros() as usize;
+    let field = |k: usize| {
+        let held = (0..params).filter(|p| (k + 1) >> p & 1 == 1);
+        let held: Vec<String> = held.map(|p| format!("a{p}")).collect();
+        match &held[..] {
+            [only] => format!("f{k} : {only}"),
+            _ => format!("f{k} : ({})", held.join(", ")),
+        }
+    };
+    let vars = joined(params, " ", |p| format!("a{p}"));
+    let arrows = joined(params, " -> ", |p| format!("a{p}"));
+    let args = joined(params, " ", |p| format!("x{p}"));
     let mut text = format!(
-        "data In a = | In {{ {} }}\ndata Out a = | Out {{ inner : In a, x : Int }}\n\npick : a -> a -> a\npick x y = y\n\n",
-        joined(n, ", ", |k| format!("f{k} : a"))
+        "data R {vars} = | R {{ {} }}\n\nmk : {arrows} -> R {vars}\nmk {args} = mk {args}\n\n\
+         run : {arrows} -> Int\nrun {args} =\n",
+        joined(n, ", ", field)
     );
-    text.push_str("run : Out a -> a\nrun o =\n  let x0 = o.inner.f0\n");
-    for k in 1..n {
-        writeln!(text, "  let x{k} = pick x{} o.inner.f{k}", k - 1).unwrap();
+    for k in 0..n {
+        writeln!(text, "  let y{k} = (mk {args}).f{k}").unwrap();
     }
-    writeln!(
-        text,
-        "  x{}\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\"",
-        n - 1
-    )
-    .unwrap();
+    writeln!(text, "  0\n\n{MAIN_OK}").unwrap();
+    program(text)
+}
+
+/// `n`要素のタプルの型のフィールドを`n`回射影する。射影ごとにフィールドの型を作ればnの2乗になる。`run`は呼ばれない。
+pub fn big_field_projections(n: usize) -> Source {
+    let mut text = format!(
+        "data Big a = | Big {{ big : ({}), x : Int }}\n\nrun : Big a -> Int\nrun o =\n",
+        joined(n, ", ", |_| "a".to_string())
+    );
+    for k in 0..n {
+        writeln!(text, "  let y{k} = o.big").unwrap();
+    }
+    writeln!(text, "  o.x\n\n{MAIN_OK}").unwrap();
     program(text)
 }
 
