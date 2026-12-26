@@ -820,6 +820,7 @@ pub(crate) fn export_body(
         .map(|(&key, row)| (key, classify(row)))
         .collect();
     body_types.arrow_yields = arrow_yields;
+    body_types.mask_table = typing.mask_table.into_items();
     body_types.masks = typing.masks;
     body_types.implicit_drops = implicit_drops;
     body_types.fields = typing.fields;

@@ -525,6 +525,10 @@ bench/compile.sh [--only REGEX] [--jobs N]
 | `cat_cons_arms` | 長さk mod 100 + 1のリストのパターンを`::`で書いたN個の腕と`_`の腕。同じ長さの腕はE4004の警告になる | 512、1024、2048 |
 | `cat_branch_args` | 括弧の`if`をN個引数に持つ`ident`のカリー化した適用。記録の行(`recorded=275,live-ranges`) | 512、1024、2048 |
 | `cat_tuple_calls` | 要素がどれも`multi`の操作をまたぐ呼び出しであるN要素のタプル | 16384、32768、65536 |
+| `cat_multi_lets` | N個の別々のエフェクトの`multi`の操作をまたぐ呼び出しで束縛したN個の`let`と、それをすべて読むタプル。呼ばれない関数の本体に置く | 4096、8192、16384 |
+| `cat_wide_row_calls` | N個のエフェクトのrowを持ち、その操作を1つずつ呼ぶ、呼ばれない関数 | 4096、8192、16384 |
+| `cat_wide_row_fns` | `cat_wide_row_calls`の操作の代わりに、エフェクトを1つ持つ閉じたrowの関数をN個呼ぶ | 4096、8192、16384 |
+| `cat_wide_row_poly` | `cat_wide_row_fns`の、呼ばれる関数のrowが変数で終わる形 | 4096、8192、16384 |
 | `cat_guarded_lets` | N個の局所変数と、腕ごとに違う1つを`multi`の操作をまたぐガードで読むN腕の`match` | 4096、8192、16384 |
 | `cat_arm_locals` | N個の局所変数と、腕kがk番目の変数を読むN腕の`match` | 8192、16384、32768 |
 | `cat_diverging_arms` | N個の局所変数と、偶数の腕kがk番目の変数を読み、奇数の腕が`panic`するN腕の`match`。変数の型は順に`(String, Int)`、`Option String`、`String`である | 8192、16384、32768 |

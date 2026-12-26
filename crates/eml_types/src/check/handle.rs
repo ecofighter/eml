@@ -29,7 +29,7 @@ impl BodyCheck<'_, '_> {
         // 初期値は本体より先に、handle の外の row で評価する。その型が状態の型 σ である
         // (docs/spec/effects.md の「パラメータ付き handler」)
         let state = init.map(|init| self.infer_expr(init));
-        let outer = self.ambient.clone();
+        let outer = self.ambient_row().clone();
         // handle ごとにエフェクトの型引数を新しい変数にする。本体の操作の呼び出しと節が、この変数を通じて型引数を共有する
         let program = self.program;
         let args: Vec<Ty> = program[effect]
@@ -56,6 +56,7 @@ impl BodyCheck<'_, '_> {
             },
         );
         let source = self.ambient_source.clone();
+        let inner = self.add_ambient(inner);
         let handled_ty = self.with_ambient(inner, source, |this| this.infer_expr(handled.body));
         self.bind_pat(ret.value(), handled_ty);
         self.bind_state(ret.state(), state);
@@ -247,7 +248,8 @@ impl BodyCheck<'_, '_> {
             self.infer_expr(init);
         }
         let source = self.ambient_source.clone();
-        self.with_ambient(Row::error(), source, |this| this.infer_expr(handled.body));
+        let error = self.add_ambient(Row::error());
+        self.with_ambient(error, source, |this| this.infer_expr(handled.body));
         let error = self.table.error;
         for clause in clauses {
             for &pat in &clause.closure.params {

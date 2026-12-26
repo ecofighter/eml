@@ -12,6 +12,7 @@ use std::cell::{Cell, RefCell};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
+mod ambient;
 mod export;
 mod kinds;
 mod level;
@@ -21,6 +22,7 @@ mod tests;
 mod unify;
 mod yields;
 
+pub(crate) use ambient::{AmbientRow, MaskTable};
 pub(crate) use export::{ExportMemo, Exporter, VarNames};
 use level::EffectLevel;
 #[cfg(test)]
@@ -347,6 +349,8 @@ pub(crate) struct Table<'c> {
     window: Vec<Suspect>,
     /// 束縛を書いた回数。閉路のパスで切ったときも進める。型を書き出した記録が表より古いかを見分ける(`export.rs`)。
     binds: u64,
+    /// 閉路のパスが束縛を切った回数。今のrowの索引が、書き換わる前の束縛を読んだものかを見分ける(`ambient.rs`)。
+    cuts: u64,
     /// 最後のモードの書き出しが閉路に出会ったか。閉路のパスの後には起きないはずの備えで、`finish_body`と`export_body`が
     /// 読む(`export.rs`)。
     cycle_seen: Cell<bool>,
@@ -437,6 +441,7 @@ impl<'c> Table<'c> {
             solved: false,
             window: Vec::new(),
             binds: 0,
+            cuts: 0,
             cycle_seen: Cell::new(false),
         };
         table.int = table.alloc(TyShape::Con(

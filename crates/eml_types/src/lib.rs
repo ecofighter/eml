@@ -233,12 +233,16 @@ impl TypedProgram {
 
 /// `mask` の1つの項目。呼び出しの間に起きた `effect` の操作は、外側の `effect` の handler のうち、内側から数えて
 /// `keep` 個を残し、続く `skip` 個を飛ばす (docs/spec/effects.md の「handler の意味」)。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MaskItem {
     pub effect: EffectId,
     pub keep: u32,
     pub skip: u32,
 }
+
+/// 本体の`mask`の表`BodyTypes::mask_table`の添字。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MaskIdx(pub u32);
 
 #[derive(Debug, Default)]
 pub struct BodyTypes {
@@ -253,9 +257,11 @@ pub struct BodyTypes {
     /// シグネチャのない参照は記録しない
     /// (docs/implementation/architecture.md の「`eml_types` の内部」)。
     pub instantiations: ArenaMap<ExprId, Instantiation>,
-    /// 呼び出しの矢印ごとの `mask` (docs/spec/types.md の「推論」)。キーは呼び出しの式と矢印の番号である。項目は
-    /// エフェクトが rest に初めて現れた順に並ぶ。Core IR が、エフェクトの番号の順に並べ直して呼び出しに付ける。
-    pub masks: FxHashMap<(ExprId, usize), Vec<MaskItem>>,
+    /// 本体の呼び出しが使う、互いに異なる`mask`(docs/spec/types.mdの「推論」)。項目は、今のrowに余ったラベルが初めて
+    /// 現れた順に並ぶ。Core IRが、エフェクトの番号の順に並べ直して呼び出しに付ける。空の`mask`は入れない。
+    pub mask_table: Vec<Vec<MaskItem>>,
+    /// 空でない`mask`を持つ呼び出しの矢印の`mask`。キーは呼び出しの式と矢印の番号である。
+    pub masks: FxHashMap<(ExprId, usize), MaskIdx>,
     /// 射影 (`ExprKind::Field`) が指すフィールド。型検査が射影の時点の型から引いた結果である
     /// (docs/spec/types.md の「フィールドの解決」)。
     pub fields: ArenaMap<ExprId, FieldTarget>,

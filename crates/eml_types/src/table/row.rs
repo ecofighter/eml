@@ -121,30 +121,6 @@ impl Table<'_> {
         debug_assert!(closed.is_ok(), "a free row variable closes");
     }
 
-    /// 呼び出し先の row `callee` のラベルのうち、今の row `ambient` に足りないもの。同じエフェクトのラベルは、
-    /// 単一化と同じく row の中の順で対にして数える (scoped labels)。包含の固定点が、表を変えずに足りないラベルを
-    /// 数えるために使う。呼び出し先の末尾は見ない。末尾どうしをつなぐと、包含の確かめを先に済ませることになるため
-    /// である (docs/spec/types.md の「推論」)。
-    pub fn missing_labels(&self, callee: &Row, ambient: &Row) -> Vec<Label> {
-        let mut unmatched = self.resolve_row(ambient).labels;
-        self.resolve_row(callee)
-            .labels
-            .into_iter()
-            .filter(|label| {
-                match unmatched
-                    .iter()
-                    .position(|other| other.effect == label.effect)
-                {
-                    Some(index) => {
-                        unmatched.remove(index);
-                        false
-                    }
-                    None => true,
-                }
-            })
-            .collect()
-    }
-
     /// `row`の末尾が束縛のないrigidでない変数なら、末尾を`labels`と新しい末尾に束縛して`Ok(true)`を返す。閉じた
     /// 末尾、rigidな末尾、`Error`には足せず`Ok(false)`を返し、後の包含の確認が報告する。束ねがラベルの型引数に
     /// 末尾を見つけたら、末尾を閉路のパスが切った閉路と同じく`Error`にして`Err`を返し、呼び出し側が報告する。
@@ -152,7 +128,7 @@ impl Table<'_> {
     /// 探索が予算を使い切れば束縛は先送りになり、閉路のパスが同じ呼び出しで報告する
     /// (docs/spec/types.mdの「呼び出しの包含を解く」)。
     pub fn add_labels(&mut self, row: &Row, labels: Vec<Label>) -> Result<bool, UnifyError> {
-        let Tail::Var(var) = self.resolve_row(row).tail else {
+        let Tail::Var(var) = self.resolved_tail(row) else {
             return Ok(false);
         };
         if labels.is_empty() || self.is_rigid_row(var) {
@@ -174,7 +150,7 @@ impl Table<'_> {
     /// して `true` を返す。ほかの末尾なら表を変えずに `false` を返す。包含の rigid な末尾の固定点が、ラベルを足し
     /// 終えた今の row を呼び出し先の rigid な変数で閉じるのに使う (docs/spec/types.md の「推論」)。
     pub fn extend_to_rigid(&mut self, ambient: &Row, rigid: RowVar) -> bool {
-        let Tail::Var(var) = self.resolve_row(ambient).tail else {
+        let Tail::Var(var) = self.resolved_tail(ambient) else {
             return false;
         };
         if self.is_rigid_row(var) {
@@ -320,7 +296,7 @@ impl Table<'_> {
 
     /// row変数に入る操作は、そのKind `Row<σ>`の上限`σ`を超えてはならない (docs/spec/types.md)。範囲を持つ定数は
     /// `bind_var`と同じく扱う。
-    fn bind_row(&mut self, var: RowVar, row: Row) -> Result<Meet, UnifyError> {
+    pub(super) fn bind_row(&mut self, var: RowVar, row: Row) -> Result<Meet, UnifyError> {
         if self.is_rigid_row(var) {
             return Err(UnifyError::Mismatch);
         }
@@ -397,104 +373,6 @@ impl Table<'_> {
                 false
             }
         })
-    }
-
-    /// 呼び出し先の row `callee` のエフェクトが、今の row `ambient` にすべて含まれることを確かめる
-    /// (docs/spec/types.md の「推論」)。推論用の末尾はそのまま単一化し、閉じた末尾は残りを新しい row 変数で受けて
-    /// 単一化する。rigid な末尾は束縛できないので、ラベルを取り除いた残りの末尾が同じ変数であることを確かめる。
-    /// 残りの末尾が推論中の row 変数なら、その row はまだ伸ばせるので、rigid な変数を末尾として受けさせる
-    /// (ラムダ本体のように、今の row を推論している途中で呼び出すときのため)。
-    /// 閉じた末尾か、別の rigid な変数なら含まれないので `MissingRowVar` にする。末尾が `Error` の呼び出し先は、閉じた末尾と同じく、既知のラベルだけを今の row に含める。
-    /// 含まれるなら、その包含の `mask` を返す。rigid な末尾の手前に余ったラベルだけが `mask` になるので、ほかの末尾では
-    /// 空である (docs/spec/types.md の「推論」)。
-    pub fn include_row(
-        &mut self,
-        callee: &Row,
-        ambient: &Row,
-    ) -> Result<Vec<MaskItem>, UnifyError> {
-        debug_assert!(
-            self.classes.trail.is_empty(),
-            "a unification inside another"
-        );
-        let included = self.include_row_unsettled(callee, ambient);
-        self.settle(included)
-    }
-
-    /// `include_row`の本体。rowの単一化の後で束縛に失敗しても類を戻せるよう、`settle`は呼び出しの終わりに1度だけする。
-    fn include_row_unsettled(
-        &mut self,
-        callee: &Row,
-        ambient: &Row,
-    ) -> Result<Vec<MaskItem>, UnifyError> {
-        let callee = self.resolve_row(callee);
-        match callee.tail {
-            Tail::Var(tail) if !self.is_rigid_row(tail) => {
-                self.unify_row_unsettled(&callee, ambient)?;
-                Ok(Vec::new())
-            }
-            tail => {
-                let rest = self.fresh_row_var();
-                self.unify_row_unsettled(
-                    &Row {
-                        labels: callee.labels.clone(),
-                        tail: Tail::Var(rest),
-                    },
-                    ambient,
-                )?;
-                let Tail::Var(rigid) = tail else {
-                    return Ok(Vec::new());
-                };
-                let rest = self.resolve_row(&Row {
-                    labels: Vec::new(),
-                    tail: Tail::Var(rest),
-                });
-                match rest.tail {
-                    Tail::Var(open) if open == rigid => {}
-                    // 今の row の末尾が `Error` なら、rigid な変数も受け入れる
-                    Tail::Error => return Ok(Vec::new()),
-                    Tail::Var(open) if !self.is_rigid_row(open) => {
-                        self.bind_row(
-                            open,
-                            Row {
-                                labels: Vec::new(),
-                                tail: Tail::Var(rigid),
-                            },
-                        )?;
-                    }
-                    _ => {
-                        let name = self.row_vars[rigid.0 as usize].rigid.clone();
-                        return Err(UnifyError::MissingRowVar(name.unwrap_or_default()));
-                    }
-                }
-                Ok(self.mask(&callee, &rest))
-            }
-        }
-    }
-
-    /// rigid な末尾の手前に余ったラベル `rest` の、extern でないエフェクト `L` ごとに項目を作る。scoped labels の対にし方
-    /// から、今の row の `L` は、呼び出し先が明示した `L` と対になった n 個、rest の m 個、`e` に当たる分の順に並ぶ。
-    /// n 個を残して m 個を飛ばすと、呼び出し先から見える `L` の handler は呼び出し先の row の `L` の並びで始まる。
-    /// `IO` の失敗は実行の時点で最も近い `try_io` に届くので、どちらの `IO` に届いても同じであり、`mask` に入れない
-    /// (docs/spec/types.md の「推論」、docs/spec/effects.md の「健全性」)。
-    fn mask(&self, callee: &Row, rest: &Row) -> Vec<MaskItem> {
-        let count = |labels: &[Label], effect: EffectId| {
-            labels.iter().filter(|label| label.effect == effect).count() as u32
-        };
-        let mut mask: Vec<MaskItem> = Vec::new();
-        for label in &rest.labels {
-            let effect = label.effect;
-            if self.context.is_extern_effect(effect)
-                || mask.iter().any(|item| item.effect == effect)
-            {
-                continue;
-            }
-            mask.push(MaskItem {
-                effect,
-                keep: count(&callee.labels, effect),
-                skip: count(&rest.labels, effect),
-            });
-        }
-        mask
     }
 
     /// 戻り値の側に並ぶ矢印の数。具体化した直後の型は型変数で止まるので、宣言に書いた矢印の数になる。
@@ -607,7 +485,7 @@ pub(super) fn arrow_bound(lin: ArrowLin) -> Bound<Linearity> {
     }
 }
 
-fn missing(labels: &[Label]) -> UnifyError {
+pub(super) fn missing(labels: &[Label]) -> UnifyError {
     UnifyError::MissingEffects(labels.iter().map(|label| label.effect).collect())
 }
 

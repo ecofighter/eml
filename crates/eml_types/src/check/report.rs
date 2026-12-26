@@ -207,18 +207,16 @@ impl BodyCheck<'_, '_> {
         name: &str,
         report: bool,
     ) -> bool {
-        let ambient = self.ambient.clone();
         // ラベルの型引数の単一化は矢印の線形性の制約を作る。由来がないと、違反しても `solve_scc` が捨ててしまう
         // (docs/implementation/architecture.md)
-        let included = self.with_kind_origin(range, KindReason::Unified, |this| {
-            this.table.include_row(&row, &ambient)
-        });
+        let included =
+            self.with_kind_origin(range, KindReason::Unified, |this| this.include_callee(&row));
         // fix は、名前を書けば足りるエフェクトのラベルにだけ付ける。row 変数は書く場所が違い、型引数のあるエフェクトは
         // 型引数を決められない
         let mut fixable = None;
         let missing: Vec<String> = match included {
             Ok(mask) => {
-                if !mask.is_empty() {
+                if let Some(mask) = mask {
                     self.typing.masks.insert(key, mask);
                 }
                 return true;
@@ -236,7 +234,7 @@ impl BodyCheck<'_, '_> {
             }
             Err(UnifyError::MissingRowVar(var)) => vec![var],
             Err(UnifyError::EffectArgs { left, right }) => {
-                // 呼び出し先の row が左辺である (`Table::include_row`)
+                // 呼び出し先の row が左辺である (`Table::include_callee`)
                 if report {
                     let found = self.show_label(&left);
                     let allowed = self.show_label(&right);
@@ -262,8 +260,8 @@ impl BodyCheck<'_, '_> {
                 }
                 return false;
             }
-            // include_row は rigid な row 変数を束縛しない。型引数の単一化の失敗は `EffectArgs` か `Occurs` になるので、
-            // `Mismatch` は起きない
+            // `include_callee`はrigidなrow変数を束縛しない。型引数の単一化の失敗は`EffectArgs`か`Occurs`になるので、
+            // `Mismatch`は起きない
             Err(UnifyError::Mismatch) => unreachable!(
                 "including a row reports only missing effects, a missing row variable, effect arguments or an infinite type"
             ),
@@ -505,7 +503,7 @@ impl BodyCheck<'_, '_> {
                 .is_some_and(|effects| effects.contains(&effect))
                 && self
                     .table
-                    .resolve_row(&self.ambient)
+                    .resolve_row(self.ambient_row())
                     .labels
                     .iter()
                     .any(|label| label.effect == effect)

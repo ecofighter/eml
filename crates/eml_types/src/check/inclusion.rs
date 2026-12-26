@@ -5,16 +5,16 @@ use eml_hir::{EffectId, ExprId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::kind::KindReason;
-use crate::table::{Row, RowVar, Tail, Ty};
+use crate::table::{AmbientRow, Row, RowVar, Tail, Ty};
 
-use super::body::BodyCheck;
+use super::body::{AmbientId, BodyCheck};
 use super::report::AmbientSource;
 
 /// 「呼び出し先の row `callee` が今の row `ambient` に含まれる」という制約。`callee` は、積んだ時点で解いた呼び出し先の
 /// row 全体である。明示したラベルも持たせるのは、`mask` の残す数がその数で決まるためである。
 pub(super) struct Inclusion {
     pub(super) callee: Row,
-    pub(super) ambient: Row,
+    pub(super) ambient: AmbientId,
     pub(super) source: AmbientSource,
     /// 呼び出しの式と矢印の番号。`mask` の表と同じキーである。
     pub(super) key: (ExprId, usize),
@@ -38,7 +38,7 @@ impl BodyCheck<'_, '_> {
     /// 決まり、`:type fn f xs -> List.map (fn x -> f x) xs` の row が消えるためである。ただし、今の row と共有する末尾で、
     /// 今の row が呼び出し先より多くラベルを持つものは残さない。開いたままでは 4 の単一化が必ず誤りにし、閉じる解しか
     /// ないためである (自分の handler の中で自分を呼ぶローカル関数を問い合わせる形。docs/spec/types.md の「REPL の入力」)。
-    fn kept_open(&self, inclusions: &[Inclusion], query: &[Ty]) -> FxHashSet<RowVar> {
+    fn kept_open(&mut self, inclusions: &[Inclusion], query: &[Ty]) -> FxHashSet<RowVar> {
         let (_, roots) = self.table.unsolved(query.iter().copied());
         if roots.is_empty() {
             return FxHashSet::default();
@@ -47,15 +47,15 @@ impl BodyCheck<'_, '_> {
         let mut outward: FxHashMap<RowVar, Vec<RowVar>> = FxHashMap::default();
         for inclusion in inclusions {
             let (Tail::Var(callee), Tail::Var(ambient)) = (
-                self.table.resolve_row(&inclusion.callee).tail,
-                self.table.resolve_row(&inclusion.ambient).tail,
+                self.table.resolved_tail(&inclusion.callee),
+                self.ambient_tail(inclusion),
             ) else {
                 continue;
             };
             if callee == ambient {
-                let extra = self
-                    .table
-                    .missing_labels(&inclusion.ambient, &inclusion.callee);
+                let (table, ambient) = self.table_and_ambient(inclusion.ambient);
+                let mut inner = AmbientRow::new(inclusion.callee.clone());
+                let extra = table.missing_from(ambient.row(), &mut inner);
                 if !extra.is_empty() {
                     closing.insert(callee);
                 }
@@ -82,13 +82,18 @@ impl BodyCheck<'_, '_> {
         // 呼び出し先の row の手前にラベルが付く場合) は有限の解がなく、いずれこの和を超える。超えた呼び出し先からは
         // 足さないので、固定点は止まり、後の確かめが E2002 を報告する。呼び出し先と今の row が末尾を共有するときも
         // 足さない。足すたびに呼び出し先も伸びるためで、呼び出し先の自由な末尾を使わないことと同じである
-        // 本体の包含の数に比例する時間で数えるため、ラベルのない row は飛ばし (どの上限にも 0 を足す)、同じ row を
-        // ハッシュで1回にまとめる
+        // 本体の包含の数に比例する時間で数えるため、ラベルのないrowは飛ばし(どの上限にも0を足す)、同じrowを
+        // ハッシュで1回にまとめる。1つの今のrowは、包含がいくつあっても1回だけ解決する
         let mut rows: FxHashSet<Row> = FxHashSet::default();
         let mut limits: FxHashMap<EffectId, usize> = FxHashMap::default();
+        let mut counted: FxHashSet<AmbientId> = FxHashSet::default();
         for inclusion in inclusions {
-            for row in [&inclusion.callee, &inclusion.ambient] {
-                let row = self.table.resolve_row(row);
+            let ambient = counted.insert(inclusion.ambient).then(|| {
+                let (table, ambient) = self.table_and_ambient(inclusion.ambient);
+                table.resolve_row(ambient.row())
+            });
+            let callee = self.table.resolve_row(&inclusion.callee);
+            for row in std::iter::once(callee).chain(ambient) {
                 if row.labels.is_empty() || rows.contains(&row) {
                     continue;
                 }
@@ -101,9 +106,8 @@ impl BodyCheck<'_, '_> {
         loop {
             let mut added = false;
             for inclusion in inclusions {
-                let missing = self
-                    .table
-                    .missing_labels(&inclusion.callee, &inclusion.ambient);
+                let (table, ambient) = self.table_and_ambient(inclusion.ambient);
+                let missing = table.missing_from(&inclusion.callee, ambient);
                 if missing.is_empty() || self.shares_tail(inclusion) {
                     continue;
                 }
@@ -114,9 +118,8 @@ impl BodyCheck<'_, '_> {
                 if grown {
                     continue;
                 }
-                let outcome = self.at_call(inclusion, |this| {
-                    this.table.add_labels(&inclusion.ambient, missing)
-                });
+                let end = self.ambient_end(inclusion);
+                let outcome = self.at_call(inclusion, |this| this.table.add_labels(&end, missing));
                 match outcome {
                     Ok(bound) => added |= bound,
                     Err(_) => self.report_infinite_row(inclusion),
@@ -144,15 +147,14 @@ impl BodyCheck<'_, '_> {
         loop {
             let mut bound = false;
             for inclusion in inclusions {
-                let Tail::Var(rigid) = self.table.resolve_row(&inclusion.callee).tail else {
+                let Tail::Var(rigid) = self.table.resolved_tail(&inclusion.callee) else {
                     continue;
                 };
                 if !self.table.is_rigid_row(rigid) {
                     continue;
                 }
-                bound |= self.at_call(inclusion, |this| {
-                    this.table.extend_to_rigid(&inclusion.ambient, rigid)
-                });
+                let end = self.ambient_end(inclusion);
+                bound |= self.at_call(inclusion, |this| this.table.extend_to_rigid(&end, rigid));
             }
             if !bound {
                 break;
@@ -196,9 +198,22 @@ impl BodyCheck<'_, '_> {
     }
 
     /// 呼び出し先と今の row が同じ開いた末尾に行き着くか。
-    fn shares_tail(&self, inclusion: &Inclusion) -> bool {
-        let callee = self.table.resolve_row(&inclusion.callee).tail;
-        matches!(callee, Tail::Var(_)) && callee == self.table.resolve_row(&inclusion.ambient).tail
+    fn shares_tail(&mut self, inclusion: &Inclusion) -> bool {
+        let callee = self.table.resolved_tail(&inclusion.callee);
+        matches!(callee, Tail::Var(_)) && callee == self.ambient_tail(inclusion)
+    }
+
+    fn ambient_tail(&mut self, inclusion: &Inclusion) -> Tail {
+        let (table, ambient) = self.table_and_ambient(inclusion.ambient);
+        table.read_ambient(ambient)
+    }
+
+    /// 今のrowの、解決したラベルより先。末尾を束縛する手順がラベルの並びを歩き直さないように、末尾だけを渡す。
+    fn ambient_end(&mut self, inclusion: &Inclusion) -> Row {
+        Row {
+            labels: Vec::new(),
+            tail: self.ambient_tail(inclusion),
+        }
     }
 
     /// row を束縛すると多重度の制約が足されるので、その由来を包含の呼び出しの範囲にする。
@@ -209,7 +224,7 @@ impl BodyCheck<'_, '_> {
 
     fn label_counts(&self, row: &Row) -> FxHashMap<EffectId, usize> {
         let mut counts = FxHashMap::default();
-        for label in self.table.resolve_row(row).labels {
+        for label in self.table.resolved_labels(row) {
             *counts.entry(label.effect).or_default() += 1;
         }
         counts

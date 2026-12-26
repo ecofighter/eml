@@ -1001,6 +1001,68 @@ pub fn tuple_calls(n: usize) -> Source {
     ))
 }
 
+/// 別々のエフェクトの`multi`の操作を行う関数の呼び出しで束縛した`n`個の`let`と、それをすべて読むタプル。どの値も
+/// 後のすべての呼び出しをまたぐ。`run`は`main`から呼ばれないので、幅はLIRに届かない。
+pub fn multi_lets(n: usize) -> Source {
+    let mut text = String::new();
+    for k in 0..n {
+        writeln!(
+            text,
+            "effect E{k} where\n  multi op{k} : Unit -> Bool\n\ns{k} : a -> <E{k}> a\ns{k} x = if op{k} () then x else x\n"
+        )
+        .unwrap();
+    }
+    let row = joined(n, ", ", |k| format!("E{k}"));
+    let types = joined(n, ", ", |_| "Int".to_string());
+    writeln!(text, "run : Unit -> <{row}> ({types})\nrun () =").unwrap();
+    for k in 0..n {
+        writeln!(text, "  let v{k} = s{k} {k}").unwrap();
+    }
+    let values = joined(n, ", ", |k| format!("v{k}"));
+    writeln!(text, "  ({values})\n").unwrap();
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// `n`個のエフェクトを宣言し、`callees`の宣言の後に、`n`個のエフェクトのrowを持つ`f`の本体で`{name}{k} ()`を順に
+/// 呼ぶ。`f`は`main`から呼ばれないので、幅はLIRに届かない。
+fn wide_row(n: usize, name: &str, callees: impl Fn(usize) -> String) -> Source {
+    let mut text = String::new();
+    for k in 0..n {
+        writeln!(text, "effect E{k} where\n  op{k} : Unit -> Unit\n").unwrap();
+    }
+    for k in 0..n {
+        text.push_str(&callees(k));
+    }
+    let row = joined(n, ", ", |k| format!("E{k}"));
+    writeln!(text, "f : Unit -> <{row}> Unit\nf () =").unwrap();
+    for k in 0..n {
+        writeln!(text, "  {name}{k} ()").unwrap();
+    }
+    writeln!(text, "  ()\n").unwrap();
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// 幅の広いrowの下で、そのエフェクトの操作を1つずつ呼ぶ。
+pub fn wide_row_calls(n: usize) -> Source {
+    wide_row(n, "op", |_| String::new())
+}
+
+/// 幅の広いrowの下で、エフェクトを1つ持つ閉じたrowの関数を1つずつ呼ぶ。
+pub fn wide_row_fns(n: usize) -> Source {
+    wide_row(n, "g", |k| {
+        format!("g{k} : Unit -> <E{k}> Unit\ng{k} () = op{k} ()\n\n")
+    })
+}
+
+/// `wide_row_fns`で、呼ばれる関数のrowが変数で終わる。包含は本体の後で解く。
+pub fn wide_row_poly(n: usize) -> Source {
+    wide_row(n, "g", |k| {
+        format!("g{k} : Unit -> <E{k} | e> Unit\ng{k} () = op{k} ()\n\n")
+    })
+}
+
 /// `let f{k} = f{k-1} ident`の列の後で`f0`を`Int`として読む。`f0`の型は部分を共有する深さnの型で、木として書けば
 /// 長さがnの指数になる。E2001の文はその型を書く。
 pub fn ident_chain_err(n: usize) -> Source {

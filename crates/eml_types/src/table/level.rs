@@ -1352,5 +1352,6 @@ impl Table<'_> {
         self.clashes.clear();
         self.scrubs.clear();
         self.binds += 1;
+        self.cuts += 1;
     }
 }

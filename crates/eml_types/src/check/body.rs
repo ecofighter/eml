@@ -9,12 +9,12 @@ use eml_hir::{
 use la_arena::ArenaMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::MaskItem;
+use crate::MaskIdx;
 use crate::kind::problem::Instance;
 use crate::kind::{KindOrigin, KindReason, Provenance, Span};
 use crate::shape::{FieldNodes, Instantiated, Rigids};
 use crate::store::TypeStore;
-use crate::table::{Row, RowVar, Table, Tail, Ty, TyShape, UnifyError};
+use crate::table::{AmbientRow, MaskTable, Row, RowVar, Table, Tail, Ty, TyShape, UnifyError};
 use crate::written::lower_type;
 use crate::{FieldTarget, IndexTarget, Update, VarClass, codes};
 
@@ -54,9 +54,11 @@ pub(crate) struct BodyTyping {
     pub arrows: FxHashMap<(ExprId, usize), Row>,
     /// 呼び出しの row。持ち越しのパスが読む。
     pub calls: ArenaMap<ExprId, CallRows>,
-    /// 呼び出しの矢印ごとの `mask`。キーは呼び出しの式と矢印の番号である。空の `mask` は入れない
-    /// (docs/spec/types.md の「推論」)。
-    pub masks: FxHashMap<(ExprId, usize), Vec<MaskItem>>,
+    /// 本体の`mask`の表。`check_body`が`BodyTypes::mask_table`にする。
+    pub mask_table: MaskTable,
+    /// 呼び出しの矢印ごとの`mask`。キーは呼び出しの式と矢印の番号である。空の`mask`は入れない
+    /// (docs/spec/types.mdの「推論」)。
+    pub masks: FxHashMap<(ExprId, usize), MaskIdx>,
     /// 射影が指すフィールド。
     pub fields: ArenaMap<ExprId, FieldTarget>,
     /// 射影と更新が読んだ値の型の節点。使用回数のパスが、捨てる要素とフィールドの型をここから求める。値の式の型は
@@ -76,6 +78,10 @@ pub(crate) struct BodyTyping {
     pub scopes: Vec<Scope>,
 }
 
+/// `BodyCheck::ambients`の添字。1つの今のrowの下の呼び出しは、どれも同じ番号を持つ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct AmbientId(u32);
+
 pub(super) struct BodyCheck<'a, 'c> {
     pub(super) program: &'a Program,
     /// E2002 の fix が、書いた row の中の位置をソースの文字列から読む。
@@ -92,9 +98,11 @@ pub(super) struct BodyCheck<'a, 'c> {
     /// 書き出した型を登録する表。本体の検査が書き出すのは診断の文言に使う型だけである。
     pub(super) types: &'a mut TypeStore,
     pub(super) diagnostics: &'a mut Vec<Diagnostic>,
-    /// 本体が起こしてよいエフェクト。シグネチャで最後にたどった矢印の row か、本体を囲むラムダで最後にたどった
-    /// 矢印の row である。
-    pub(super) ambient: Row,
+    /// 本体で今のrowになったrow。包含は番号で指し、写しを持たない。
+    ambients: Vec<AmbientRow>,
+    /// 本体が起こしてよいエフェクト。シグネチャで最後にたどった矢印のrowか、本体を囲むラムダで最後にたどった
+    /// 矢印のrowである。
+    pub(super) ambient: AmbientId,
     pub(super) ambient_source: AmbientSource,
     pub(super) typing: BodyTyping,
     /// Kind の具体化の記録 (`Instance`)。段2が展開する。
@@ -144,7 +152,8 @@ impl<'a, 'c> BodyCheck<'a, 'c> {
             table,
             types,
             diagnostics,
-            ambient: Row::pure(),
+            ambients: vec![AmbientRow::new(Row::pure())],
+            ambient: AmbientId(0),
             ambient_source,
             typing: BodyTyping::default(),
             instances: Vec::new(),
@@ -183,7 +192,7 @@ pub(super) enum Arrow {
     NotFunction,
 }
 
-impl BodyCheck<'_, '_> {
+impl<'c> BodyCheck<'_, 'c> {
     pub(super) fn file(&self) -> FileId {
         self.file
     }
@@ -238,18 +247,19 @@ impl BodyCheck<'_, '_> {
     pub(super) fn check_function(&mut self, signature: Ty) {
         let body = self.body;
         let mut expected = signature;
+        let mut ambient = Row::pure();
         for (index, &pat) in body.params.iter().enumerate() {
             match self.next_arrow(expected) {
                 Arrow::Fn { param, row, ret } => {
                     self.bind_pat(pat, param);
-                    self.ambient = row;
+                    ambient = row;
                     expected = ret;
                 }
                 Arrow::Error => {
                     let error = self.table.error;
                     self.bind_pat(pat, error);
                     // 期待する型が壊れていれば、どのエフェクトも受け入れて診断を連鎖させない (ラムダの検査と同じ)
-                    self.ambient = Row::error();
+                    ambient = Row::error();
                 }
                 Arrow::NotFunction => {
                     let diagnostic = self.signature_arity_error(pat, index);
@@ -260,12 +270,13 @@ impl BodyCheck<'_, '_> {
                     }
                     expected = error;
                     // 期待する型が壊れていれば、どのエフェクトも受け入れて診断を連鎖させない (ラムダの検査と同じ)
-                    self.ambient = Row::error();
+                    ambient = Row::error();
                     break;
                 }
             }
         }
-        self.typing.ambient = Some(self.ambient.clone());
+        self.typing.ambient = Some(ambient.clone());
+        self.ambient = self.add_ambient(ambient);
         self.check_expr(body.root, expected, Origin::Return);
     }
 
@@ -975,7 +986,7 @@ impl BodyCheck<'_, '_> {
         if let Tail::Var(_) = row.tail {
             self.inclusions.push(Inclusion {
                 callee: row,
-                ambient: self.ambient.clone(),
+                ambient: self.ambient,
                 source: self.ambient_source.clone(),
                 key,
                 name: name.to_string(),
@@ -994,18 +1005,45 @@ impl BodyCheck<'_, '_> {
         }
     }
 
+    /// rowを今のrowにする番号を作る。
+    pub(super) fn add_ambient(&mut self, row: Row) -> AmbientId {
+        self.ambients.push(AmbientRow::new(row));
+        AmbientId(self.ambients.len() as u32 - 1)
+    }
+
+    pub(super) fn ambient_row(&self) -> &Row {
+        self.ambients[self.ambient.0 as usize].row()
+    }
+
+    /// 表と、番号の指す今のrow。索引は読むときに伸びるので、どちらも書き換えて使う。
+    pub(super) fn table_and_ambient(
+        &mut self,
+        ambient: AmbientId,
+    ) -> (&mut Table<'c>, &mut AmbientRow) {
+        (self.table, &mut self.ambients[ambient.0 as usize])
+    }
+
+    /// 呼び出し先のrowを今のrowに含める(`Table::include_callee`)。
+    pub(super) fn include_callee(&mut self, callee: &Row) -> Result<Option<MaskIdx>, UnifyError> {
+        self.table.include_callee(
+            callee,
+            &mut self.ambients[self.ambient.0 as usize],
+            &mut self.typing.mask_table,
+        )
+    }
+
     /// `check` の間だけ今の row とその由来を替え、終わったら戻す。ラムダの本体は、外側の関数ではなく、ラムダで最後に
     /// たどった矢印の row で検査する (docs/spec/types.md の「推論」)。
     pub(super) fn with_ambient<T>(
         &mut self,
-        row: Row,
+        ambient: AmbientId,
         source: AmbientSource,
         check: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        let saved_row = std::mem::replace(&mut self.ambient, row);
+        let saved = std::mem::replace(&mut self.ambient, ambient);
         let saved_source = std::mem::replace(&mut self.ambient_source, source);
         let result = check(self);
-        self.ambient = saved_row;
+        self.ambient = saved;
         self.ambient_source = saved_source;
         result
     }
@@ -1055,7 +1093,8 @@ impl BodyCheck<'_, '_> {
         // 期待する型が壊れていれば、どのエフェクトも受け入れて診断を連鎖させない
         let row = row.unwrap_or_else(Row::error);
         self.typing.lambdas.insert(id, row.clone());
-        self.with_ambient(row, AmbientSource::Lambda(origin), |this| {
+        let ambient = self.add_ambient(row);
+        self.with_ambient(ambient, AmbientSource::Lambda(origin), |this| {
             this.check_expr(lambda_body, current, Origin::LambdaBody)
         });
         self.typing.exprs.insert(id, expected);

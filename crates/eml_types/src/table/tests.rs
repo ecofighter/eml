@@ -1,6 +1,7 @@
 use rustc_hash::FxHashSet;
 
 use super::*;
+use crate::MaskIdx;
 use crate::context::{Context, test_context};
 use crate::kind::solve::{residual_of, solve};
 use crate::store::TYPE_TEXT_LIMIT;
@@ -16,6 +17,21 @@ fn effect_named(program: &eml_hir::Program, name: &str) -> EffectId {
         .find(|(_, effect)| effect.name == name)
         .map(|(id, _)| id)
         .unwrap()
+}
+
+/// 今のrowを1回だけ使う包含。
+impl Table<'_> {
+    fn include_row(&mut self, callee: &Row, ambient: &Row) -> Result<Vec<MaskItem>, UnifyError> {
+        let mut masks = MaskTable::default();
+        let mask =
+            self.include_callee(callee, &mut AmbientRow::new(ambient.clone()), &mut masks)?;
+        let items = masks.into_items();
+        Ok(mask.map_or_else(Vec::new, |mask| items[mask.0 as usize].clone()))
+    }
+
+    fn missing_labels(&self, callee: &Row, ambient: &Row) -> Vec<Label> {
+        self.missing_from(callee, &mut AmbientRow::new(ambient.clone()))
+    }
 }
 
 #[test]
@@ -1053,6 +1069,464 @@ fn missing_labels_pairs_same_effect_labels_in_order() {
     assert_eq!(table.missing_labels(&ambient, &callee), Vec::new());
     // 数えるだけで、今の row の末尾は束縛しない
     assert_eq!(table.resolve_row(&ambient).tail, Tail::Var(r));
+}
+
+/// 型引数を1つ取る`S`と、型引数のない`A`、`B`を宣言するプログラム。
+fn row_program() -> eml_hir::Program {
+    crate::test_program(
+        "effect S s where\n  get : Unit -> s\n\neffect A where\n  a : Unit -> Unit\n\neffect B where\n  b : Unit -> Unit",
+    )
+}
+
+#[test]
+fn a_closed_callee_binds_and_makes_no_row_variable() {
+    let program = row_program();
+    let context = Context::new(&program);
+    let mut table = Table::new(&context);
+    let s = effect_named(&program, "S");
+    let a = Label::plain(effect_named(&program, "A"));
+    let arg = table.fresh_var();
+    let with = |ty| Label {
+        effect: s,
+        args: vec![ty],
+    };
+    let tail = table.fresh_row_var();
+    let mut ambient = AmbientRow::new(Row {
+        labels: vec![a.clone(), with(table.int)],
+        tail: Tail::Var(tail),
+    });
+    let mut masks = MaskTable::default();
+    let before = table.row_vars.len();
+    for callee in [Row::closed(vec![with(arg)]), Row::closed(vec![a])] {
+        assert_eq!(
+            table.include_callee(&callee, &mut ambient, &mut masks),
+            Ok(None)
+        );
+    }
+    assert_eq!(table.row_vars.len(), before);
+    assert_eq!(table.read_ambient(&mut ambient), Tail::Var(tail));
+    assert_eq!(table.resolve(arg), table.int);
+}
+
+#[test]
+fn an_ambient_index_grows_with_the_tail() {
+    let program = row_program();
+    let context = Context::new(&program);
+    let mut table = Table::new(&context);
+    let a = effect_named(&program, "A");
+    let b = effect_named(&program, "B");
+    let io = Label::plain(table.context.externs.io);
+    let e = table.fresh_rigid_row("e");
+    let tail = table.fresh_row_var();
+    let mut ambient = AmbientRow::new(Row {
+        labels: vec![io.clone(), Label::plain(a)],
+        tail: Tail::Var(tail),
+    });
+    let mut masks = MaskTable::default();
+    assert_eq!(table.read_ambient(&mut ambient), Tail::Var(tail));
+    // 伸びた部分のexternのラベルは、前の部分のものと重なる
+    let grown = Row {
+        labels: vec![io.clone(), Label::plain(b), Label::plain(a)],
+        tail: Tail::Var(e),
+    };
+    assert_eq!(table.unify_row(&open_row(tail), &grown), Ok(()));
+    let callee = |labels: Vec<Label>| Row {
+        labels,
+        tail: Tail::Var(e),
+    };
+    let item = |effect, keep, skip| MaskItem { effect, keep, skip };
+    let mut mask = |labels| {
+        table
+            .include_callee(&callee(labels), &mut ambient, &mut masks)
+            .unwrap()
+    };
+    let all = mask(vec![io]);
+    let one = mask(vec![Label::plain(a)]);
+    assert_eq!(mask(vec![Label::plain(a)]), one);
+    assert_eq!(mask(Vec::new()), all);
+    assert_eq!((all, one), (Some(MaskIdx(0)), Some(MaskIdx(1))));
+    assert_eq!(
+        masks.into_items(),
+        vec![
+            vec![item(a, 0, 2), item(b, 0, 1)],
+            vec![item(b, 0, 1), item(a, 1, 1)],
+        ]
+    );
+}
+
+#[test]
+fn a_label_argument_that_extends_the_ambient_tail_is_counted_in_the_mask() {
+    // 今のrow`<S (Int -> <| t> Int) | t>`に`<S (Int -> <A | e> Int) | e>`を含めると、型引数が今のrowの末尾を伸ばす
+    let program = row_program();
+    let context = Context::new(&program);
+    let mut table = Table::new(&context);
+    let int = table.int;
+    let a = effect_named(&program, "A");
+    let s = effect_named(&program, "S");
+    let e = table.fresh_rigid_row("e");
+    let tail = table.fresh_row_var();
+    let inner = Row {
+        labels: vec![Label::plain(a)],
+        tail: Tail::Var(e),
+    };
+    let performs = |table: &mut Table, row: &Row| Label {
+        effect: s,
+        args: vec![table.function(int, row.clone(), int)],
+    };
+    let callee = Row {
+        labels: vec![performs(&mut table, &inner)],
+        tail: Tail::Var(e),
+    };
+    let ambient = Row {
+        labels: vec![performs(&mut table, &open_row(tail))],
+        tail: Tail::Var(tail),
+    };
+    assert_eq!(
+        table.include_row(&callee, &ambient),
+        Ok(vec![MaskItem {
+            effect: a,
+            keep: 0,
+            skip: 1
+        }])
+    );
+    assert_eq!(table.resolve_row(&open_row(tail)), inner);
+}
+
+#[test]
+fn an_ambient_index_is_read_again_after_a_cut() {
+    let program = row_program();
+    let context = Context::new(&program);
+    let mut table = Table::new(&context);
+    let a = Label::plain(effect_named(&program, "A"));
+    let s = effect_named(&program, "S");
+    let int = table.int;
+    let tail = table.fresh_row_var();
+    let mut ambient = AmbientRow::new(open_row(tail));
+    let function = table.function(int, open_row(tail), int);
+    let tower = list_tower(&mut table, function, 60);
+    tie(&mut table, tower);
+    let holding = Label {
+        effect: s,
+        args: vec![tower],
+    };
+    assert_eq!(
+        table.add_labels(&open_row(tail), vec![a.clone(), holding]),
+        Ok(true)
+    );
+    let callee = Row::closed(vec![a.clone()]);
+    assert_eq!(table.missing_from(&callee, &mut ambient), Vec::new());
+    assert_eq!(table.cut_cycles().len(), 1);
+    assert_eq!(table.missing_from(&callee, &mut ambient), vec![a]);
+    assert_eq!(table.read_ambient(&mut ambient), Tail::Error);
+}
+
+/// 呼び出し先の末尾を新しい変数`rest`にして今のrow全体と単一化し、`mask`を残りのrowのラベルから数える包含。索引を
+/// 使う包含は、これと同じ解、同じ誤り、同じ`mask`を出さなければならない。
+fn include_by_unifying(
+    table: &mut Table,
+    callee: &Row,
+    ambient: &Row,
+) -> Result<Vec<MaskItem>, UnifyError> {
+    let Row { labels, tail } = table.resolve_row(callee);
+    let rest = open_row(table.fresh_row_var());
+    let opened = Row {
+        labels: labels.clone(),
+        tail: rest.tail,
+    };
+    table.unify_row(&opened, ambient)?;
+    let Tail::Var(rigid) = tail else {
+        return Ok(Vec::new());
+    };
+    let rest = table.resolve_row(&rest);
+    match rest.tail {
+        Tail::Error => return Ok(Vec::new()),
+        Tail::Var(open) if open == rigid => {}
+        Tail::Var(open) if !table.is_rigid_row(open) => {
+            table.unify_row(&open_row(open), &open_row(rigid))?;
+        }
+        _ => {
+            return Err(UnifyError::MissingRowVar(table.row_name(rigid).to_string()));
+        }
+    }
+    let count = |labels: &[Label], effect| {
+        labels.iter().filter(|label| label.effect == effect).count() as u32
+    };
+    let mut mask: Vec<MaskItem> = Vec::new();
+    for &Label { effect, .. } in &rest.labels {
+        if !table.context.is_extern_effect(effect) && mask.iter().all(|item| item.effect != effect)
+        {
+            mask.push(MaskItem {
+                effect,
+                keep: count(&labels, effect),
+                skip: count(&rest.labels, effect),
+            });
+        }
+    }
+    Ok(mask)
+}
+
+struct RowGen {
+    state: u64,
+    /// 型引数を取る`S`が先頭である。
+    effects: Vec<EffectId>,
+    types: Vec<Ty>,
+    free: Vec<RowVar>,
+    rigid: Vec<RowVar>,
+}
+
+impl RowGen {
+    fn below(&mut self, bound: usize) -> usize {
+        self.state ^= self.state << 13;
+        self.state ^= self.state >> 7;
+        self.state ^= self.state << 17;
+        (self.state % bound as u64) as usize
+    }
+
+    fn pick<T: Copy>(&mut self, from: impl Fn(&Self) -> &Vec<T>) -> T {
+        let index = self.below(from(self).len());
+        from(self)[index]
+    }
+
+    fn row(&mut self, width: usize, free: bool) -> Row {
+        let labels = (0..self.below(width + 1))
+            .map(|_| {
+                let effect = self.pick(|this| &this.effects);
+                let args = if effect == self.effects[0] {
+                    vec![self.pick(|this| &this.types)]
+                } else {
+                    Vec::new()
+                };
+                Label { effect, args }
+            })
+            .collect();
+        let tail = match self.below(8) {
+            0 | 1 => Tail::Closed,
+            2 => Tail::Error,
+            3..=5 if free => Tail::Var(self.pick(|this| &this.free)),
+            _ => Tail::Var(self.pick(|this| &this.rigid)),
+        };
+        Row { labels, tail }
+    }
+}
+
+/// 包含を解く手順が今のrowにする操作。`which`は今のrowの番号である。
+trait Ambients {
+    fn include(
+        &mut self,
+        table: &mut Table,
+        callee: &Row,
+        which: usize,
+    ) -> Result<Vec<MaskItem>, UnifyError>;
+    fn missing(&mut self, table: &Table, callee: &Row, which: usize) -> Vec<Label>;
+    /// ラベルか末尾を足す先のrow。
+    fn end(&mut self, table: &Table, which: usize) -> Row;
+}
+
+/// 索引を持たず、そのたびに今のrow全体を解決するモデル。
+struct Whole(Vec<Row>);
+
+impl Ambients for Whole {
+    fn include(
+        &mut self,
+        table: &mut Table,
+        callee: &Row,
+        which: usize,
+    ) -> Result<Vec<MaskItem>, UnifyError> {
+        include_by_unifying(table, callee, &self.0[which])
+    }
+
+    fn missing(&mut self, table: &Table, callee: &Row, which: usize) -> Vec<Label> {
+        let mut left = table.resolve_row(&self.0[which]).labels;
+        let mut missing = table.resolve_row(callee).labels;
+        missing.retain(|label| {
+            let pair = left.iter().position(|other| other.effect == label.effect);
+            pair.map(|place| left.remove(place)).is_none()
+        });
+        missing
+    }
+
+    fn end(&mut self, _: &Table, which: usize) -> Row {
+        self.0[which].clone()
+    }
+}
+
+/// 索引を持ち越す包含。足りないラベルは、同じ表で今のrow全体を解決した答えとも比べる。
+struct Indexed {
+    rows: Whole,
+    ambients: Vec<AmbientRow>,
+    masks: MaskTable,
+}
+
+impl Ambients for Indexed {
+    fn include(
+        &mut self,
+        table: &mut Table,
+        callee: &Row,
+        which: usize,
+    ) -> Result<Vec<MaskItem>, UnifyError> {
+        let mask = table.include_callee(callee, &mut self.ambients[which], &mut self.masks)?;
+        Ok(mask.map_or_else(Vec::new, |mask| self.masks.item(mask).to_vec()))
+    }
+
+    fn missing(&mut self, table: &Table, callee: &Row, which: usize) -> Vec<Label> {
+        let missing = table.missing_from(callee, &mut self.ambients[which]);
+        assert_eq!(missing, self.rows.missing(table, callee, which));
+        missing
+    }
+
+    fn end(&mut self, table: &Table, which: usize) -> Row {
+        Row {
+            labels: Vec::new(),
+            tail: table.read_ambient(&mut self.ambients[which]),
+        }
+    }
+}
+
+/// 切った後の今のrowを読み、末尾が同じ表で今のrow全体を解決した末尾と等しいことを確かめる。
+fn read_after_a_cut(
+    table: &mut Table,
+    rows: &mut RowGen,
+    state: &mut impl Ambients,
+    ambients: &[Row],
+) {
+    for (which, ambient) in ambients.iter().enumerate() {
+        state.missing(table, &rows.row(6, true), which);
+        let end = state.end(table, which);
+        assert_eq!(table.resolved_tail(&end), table.resolved_tail(ambient));
+    }
+}
+
+/// 種`seed`のプログラムを流し、操作ごとの結果と、すべての変数と今のrowの解を文字列にする。閉路を切ったら、そこまでの
+/// 文字列を返す。モデルの`rest`は先送りの束ねを増やすので、切る変数がモデルと変わり、切ったrowに残るラベルも変わる。
+/// それが起きるのは、必ずE2005を得る本体だけである。切った後の索引は、`Indexed`が同じ表で確かめる。
+fn run_inclusions<A: Ambients>(
+    seed: u64,
+    program: &eml_hir::Program,
+    context: &Context,
+    start: impl FnOnce(&[Row]) -> A,
+) -> String {
+    let mut table = Table::new(context);
+    let vars: Vec<Ty> = (0..3).map(|_| table.fresh_var()).collect();
+    let mut rows = RowGen {
+        state: seed.wrapping_mul(0x2545_f491_4f6c_dd1d) | 1,
+        effects: ["S", "A", "B", "IO"]
+            .map(|name| effect_named(program, name))
+            .to_vec(),
+        types: vec![table.int, table.string, vars[0], vars[1], vars[2]],
+        free: (0..3).map(|_| table.fresh_row_var()).collect(),
+        rigid: ["e", "f"].map(|name| table.fresh_rigid_row(name)).to_vec(),
+    };
+    for _ in 0..3 {
+        let (row, param) = (rows.row(2, true), rows.pick(|this| &this.types));
+        let function = table.function(param, row, table.int);
+        rows.types.push(function);
+    }
+    if rows.below(4) == 0 {
+        // 予算より深い型。自分を含む束ねは先送りになり、途中の閉路のパスが切る
+        let function = table.function(table.int, open_row(rows.free[0]), table.int);
+        let tower = list_tower(&mut table, function, 60);
+        tie(&mut table, tower);
+        rows.types.extend([tower; 4]);
+    }
+    let ambients: Vec<Row> = (0..2).map(|_| rows.row(6, true)).collect();
+    let mut state = start(&ambients);
+    let mut out = String::new();
+    for _ in 0..8 {
+        let which = rows.below(2);
+        match rows.below(12) {
+            0 | 1 => {
+                let (left, right) = (open_row(rows.pick(|this| &this.free)), rows.row(2, true));
+                out += &format!("{:?}\n", table.unify_row(&left, &right));
+            }
+            2..=4 => {
+                let callee = rows.row(3, true);
+                let missing = state.missing(&table, &callee, which);
+                out += &format!("missing {missing:?}\n");
+                let end = state.end(&table, which);
+                if table.resolved_tail(&callee) != table.resolved_tail(&end) {
+                    out += &format!("add {:?}\n", table.add_labels(&end, missing));
+                }
+            }
+            5 => {
+                let rigid = rows.pick(|this| &this.rigid);
+                let end = state.end(&table, which);
+                out += &format!("extend {:?}\n", table.extend_to_rigid(&end, rigid));
+            }
+            6 => {
+                let cut = table.cut_cycles();
+                out += &format!("cut {}\n", cut.len());
+                if !cut.is_empty() {
+                    read_after_a_cut(&mut table, &mut rows, &mut state, &ambients);
+                    return out;
+                }
+            }
+            _ => {
+                let callee = rows.row(3, false);
+                out += &format!("{:?}\n", state.include(&mut table, &callee, which));
+            }
+        }
+    }
+    let int = table.int;
+    let solved: Vec<Row> = ambients
+        .iter()
+        .cloned()
+        .chain(rows.free.iter().map(|&var| open_row(var)))
+        .collect();
+    let mut shown: Vec<Ty> = solved
+        .into_iter()
+        .map(|row| table.function(int, row, int))
+        .collect();
+    shown.extend(vars);
+    let cut = table.cut_cycles();
+    out += &format!("cut {}\n", cut.len());
+    if !cut.is_empty() {
+        read_after_a_cut(&mut table, &mut rows, &mut state, &ambients);
+        return out;
+    }
+    for ty in shown {
+        out += &table.show(ty, program);
+        out.push('\n');
+    }
+    out
+}
+
+fn compare_inclusions(seeds: std::ops::Range<u64>) {
+    let program = row_program();
+    let context = Context::new(&program);
+    // モデルの出力がそれを含む種の数。どの操作も通ったことを確かめる
+    let mut reached = [
+        "MaskItem",
+        "EffectArgs",
+        "missing [L",
+        "add Ok(true)",
+        "extend true",
+        "cut 1",
+    ]
+    .map(|wanted| (wanted, 0));
+    for seed in seeds {
+        let model = run_inclusions(seed, &program, &context, |rows| Whole(rows.to_vec()));
+        let indexed = run_inclusions(seed, &program, &context, |rows| Indexed {
+            rows: Whole(rows.to_vec()),
+            ambients: rows.iter().cloned().map(AmbientRow::new).collect(),
+            masks: MaskTable::default(),
+        });
+        assert_eq!(indexed, model, "seed {seed}");
+        for (wanted, seeds) in &mut reached {
+            *seeds += usize::from(model.contains(*wanted));
+        }
+    }
+    assert!(reached.iter().all(|&(_, seeds)| seeds > 0), "{reached:?}");
+}
+
+#[test]
+fn an_indexed_inclusion_agrees_with_unifying_the_whole_row() {
+    compare_inclusions(1..1_000);
+}
+
+#[test]
+#[ignore = "full differential set"]
+fn an_indexed_inclusion_agrees_with_unifying_the_whole_row_full() {
+    compare_inclusions(1..200_000);
 }
 
 #[test]

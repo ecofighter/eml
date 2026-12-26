@@ -214,7 +214,7 @@ impl Table<'_> {
             self.classes.trail.is_empty(),
             "a unification inside another"
         );
-        let result = self.run_unify(Task::Types(a, b));
+        let result = self.run_unify(vec![Task::Types(a, b)]);
         self.settle(result)
     }
 
@@ -230,7 +230,18 @@ impl Table<'_> {
 
     /// 類の結びを確かめずにrowを単一化する。公開の呼び出しの中で、後の束縛と一緒に`settle`する所が使う。
     pub(super) fn unify_row_unsettled(&mut self, a: &Row, b: &Row) -> Result<(), UnifyError> {
-        self.run_unify(Task::Rows(a.clone(), b.clone()))
+        self.run_unify(vec![Task::Rows(a.clone(), b.clone())])
+    }
+
+    /// 末尾を合わせ終えた2つのrowの、対にしたラベルの型引数を単一化する。左が単一化の左辺である。`settle`は呼び手が
+    /// する。
+    pub(super) fn unify_label_args(
+        &mut self,
+        pairs: Vec<(Label, Label)>,
+    ) -> Result<(), UnifyError> {
+        let mut tasks = Vec::new();
+        push_label_args(&mut tasks, pairs);
+        self.run_unify(tasks)
     }
 
     /// 公開の呼び出しの終わりで、この呼び出しの結びを残すか戻すかを決める。公開の呼び出しは入れ子にならない。
@@ -240,9 +251,9 @@ impl Table<'_> {
         result
     }
 
-    fn run_unify(&mut self, first: Task) -> Result<(), UnifyError> {
+    fn run_unify(&mut self, tasks: Vec<Task>) -> Result<(), UnifyError> {
         let mut run = Run {
-            tasks: vec![first],
+            tasks,
             labels: Vec::new(),
             open: Vec::new(),
             scrubbed: FxHashSet::default(),
@@ -419,17 +430,7 @@ impl Table<'_> {
             }
         }
         let meet = self.unify_tails(a.tail, b.tail, only_a, only_b)?;
-        for (left, right) in pairs.into_iter().rev() {
-            tasks.push(Task::LeaveLabel);
-            tasks.extend(
-                left.args
-                    .iter()
-                    .zip(&right.args)
-                    .rev()
-                    .map(|(&x, &y)| Task::Types(x, y)),
-            );
-            tasks.push(Task::EnterLabel(left, right));
-        }
+        push_label_args(tasks, pairs);
         Ok(meet)
     }
 
@@ -468,6 +469,21 @@ impl Table<'_> {
                 Ok(Meet::Equal)
             }
         }
+    }
+}
+
+/// ラベルの組ごとの型引数の仕事を、前の組から順に取り出されるように積む。
+fn push_label_args(tasks: &mut Vec<Task>, pairs: Vec<(Label, Label)>) {
+    for (left, right) in pairs.into_iter().rev() {
+        tasks.push(Task::LeaveLabel);
+        tasks.extend(
+            left.args
+                .iter()
+                .zip(&right.args)
+                .rev()
+                .map(|(&x, &y)| Task::Types(x, y)),
+        );
+        tasks.push(Task::EnterLabel(left, right));
     }
 }
 

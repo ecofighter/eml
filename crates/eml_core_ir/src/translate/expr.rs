@@ -518,7 +518,7 @@ impl FnLowering<'_> {
             .masks
             .get(&(call, arrow))
             .into_iter()
-            .flatten()
+            .flat_map(|idx| &self.ctx.types.mask_table[idx.0 as usize])
             .map(|item| MaskItem {
                 effect: self.ctx.effects.of(item.effect),
                 keep: item.keep,

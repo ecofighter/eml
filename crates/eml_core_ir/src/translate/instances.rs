@@ -464,6 +464,7 @@ impl Collector<'_> {
                     .collect(),
                 pats: body.pats.iter().map(|(pat, &ty)| (pat, each(ty))).collect(),
                 instantiations,
+                mask_table: body.mask_table.clone(),
                 masks: body.masks.clone(),
                 fields: body.fields.clone(),
                 updates: body

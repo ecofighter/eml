@@ -13,7 +13,7 @@ catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_wid
   cat_two_chains_call_err cat_clash_chain cat_absorb_chain cat_escape_many cat_escape_siblings cat_instance_chain
   cat_bind_shared cat_bind_shared_wide cat_wide_open_reads cat_instance_name cat_ident_chain cat_curry cat_type_params cat_con_calls cat_record_calls
   cat_import_chain cat_imports_fan cat_package_chain cat_tuple_pat cat_con_pat cat_tuple_some cat_or_alts cat_cons_arms
-  cat_branch_args cat_tuple_calls cat_guarded_lets cat_arm_locals cat_diverging_arms cat_nested_lets cat_lent_lets cat_unpack_lets cat_early_con cat_released_arms cat_owned_arms cat_held_join cat_borrowed_join cat_two_chains_if cat_kind_wide_desc cat_record_projections cat_mk_projections cat_mk_projections_poly cat_ring cat_q_members cat_ring_carry cat_ring_carry_diag
+  cat_branch_args cat_tuple_calls cat_multi_lets cat_wide_row_calls cat_wide_row_fns cat_wide_row_poly cat_guarded_lets cat_arm_locals cat_diverging_arms cat_nested_lets cat_lent_lets cat_unpack_lets cat_early_con cat_released_arms cat_owned_arms cat_held_join cat_borrowed_join cat_two_chains_if cat_kind_wide_desc cat_record_projections cat_mk_projections cat_mk_projections_poly cat_ring cat_q_members cat_ring_carry cat_ring_carry_diag
   cat_effect_params cat_ctor_fields cat_record_lit cat_lambda_params cat_local_params)
 case "${1-}" in
 --list)
@@ -460,6 +460,33 @@ cat_record_projections)
     print "  let x0 = r.f0"
     for (k = 1; k < n; k++) printf "  let x%d = x%d + r.f%d\n", k, k - 1, k
     printf "  println (show x%d)\n", n - 1
+  }' ;;
+cat_multi_lets)
+  # `multi`の操作を1つずつ持つN個のエフェクトと、そのどれかを行う呼び出しで束縛したN個の`let`。深さのコーパスの
+  # `multi_lets`と同じ
+  awk -v n="$n" 'BEGIN {
+    for (k = 0; k < n; k++) printf "effect E%d where\n  multi op%d : Unit -> Bool\n\ns%d : a -> <E%d> a\ns%d x = if op%d () then x else x\n\n", k, k, k, k, k, k
+    printf "run : Unit -> <"; for (k = 0; k < n; k++) printf "%sE%d", k ? ", " : "", k
+    printf "> ("; for (k = 0; k < n; k++) printf "%sInt", k ? ", " : ""; print ")\nrun () ="
+    for (k = 0; k < n; k++) printf "  let v%d = s%d %d\n", k, k, k
+    printf "  ("; for (k = 0; k < n; k++) printf "%sv%d", k ? ", " : "", k; print ")\n"
+    print "main : Unit -> <IO> Unit\nmain () = println \"ok\""
+  }' ;;
+cat_wide_row_calls | cat_wide_row_fns | cat_wide_row_poly | cat_wide_row_rigid)
+  # N個のエフェクトのrowの下のN個の呼び出し。操作を直接呼ぶ本体、エフェクトを1つ持つ関数を呼ぶ本体、その関数のrowが
+  # 変数で終わる本体、引数の関数を呼ぶ本体で、引数の関数のrowは変数だけである。深さのコーパスの`wide_row_*`と同じ。
+  # `cat_wide_row_rigid`は見張りの行を持たず、検査の伸びを手で測るときに使う
+  awk -v n="$n" -v kind="${row#cat_wide_row_}" 'BEGIN {
+    for (k = 0; k < n; k++) printf "effect E%d where\n  op%d : Unit -> Unit\n\n", k, k
+    call = (kind == "calls") ? "op" : "g"
+    tail = (kind == "poly") ? " | e" : ""
+    if (kind == "fns" || kind == "poly")
+      for (k = 0; k < n; k++) printf "g%d : Unit -> <E%d%s> Unit\ng%d () = op%d ()\n\n", k, k, tail, k, k
+    printf (kind == "rigid") ? "f : (Unit -> <e> Unit) -> Unit -> <" : "f : Unit -> <"
+    for (k = 0; k < n; k++) printf "%sE%d", k ? ", " : "", k
+    print (kind == "rigid") ? " | e> Unit\nf h () =" : "> Unit\nf () ="
+    for (k = 0; k < n; k++) if (kind == "rigid") print "  h ()"; else printf "  %s%d ()\n", call, k
+    print "  ()\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\""
   }' ;;
 cat_mk_projections)
   # N個の型変数のフィールドのレコードを、汎用の関数でN個作り、それぞれを1回射影する。深さのコーパスの`mk_projections`と同じ

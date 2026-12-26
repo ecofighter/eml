@@ -57,7 +57,7 @@ impl BodyCheck<'_, '_> {
                 None => this.infer_expr(init),
             };
             this.typing.vars.insert(var, ty);
-            let outer = this.ambient.clone();
+            let outer = this.ambient_row().clone();
             let inner = Row {
                 labels: std::iter::once(Label {
                     effect: data.effect,
@@ -76,6 +76,7 @@ impl BodyCheck<'_, '_> {
                 },
             );
             let source = this.ambient_source.clone();
+            let inner = this.add_ambient(inner);
             let value = this.with_ambient(inner, source, |this| match expectation {
                 Expectation::Has(expected, origin) => {
                     this.check_expr(scope, expected, origin);
