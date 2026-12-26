@@ -749,7 +749,7 @@ const PROJECTIONS: &str = "data Res : Lin =\n  | Spent\n  | Res Int\n\nconsume :
 #[test]
 fn a_projected_linear_field_moves_out_with_a_release() {
     // 線形なフィールドは`dup`できないので、値を`release`してフィールドの参照を受け取る。ほかの位置は`_`で、値と
-    // ともに手放す。値は`decref`しない (docs/spec/lir.mdの「Perceus」)
+    // ともに手放す。値は`decref`しない(docs/spec/lir.mdの「Perceus」)
     let ir = lir_text(PROJECTIONS, eml_lir::Pass::Perceus);
     insta::assert_snapshot!(function(&ir, "take"), @r#"
     fn take(n.0: int, j.1: obj lin) -> tobj lin {
@@ -808,7 +808,7 @@ fn the_last_projection_of_an_owned_value_releases_its_slot() {
 
 #[test]
 fn a_projection_into_a_new_value_reuses_the_box() {
-    // 一意な値の箱をtokenにし、射影した要素は同じ位置に残るので書かない (`=`)
+    // 一意な値の箱をtokenにし、射影した要素は同じ位置に残るので書かない(`=`)
     let ir = lir_text(PROJECTIONS, eml_lir::Pass::Reuse);
     insta::assert_snapshot!(function(&ir, "keep"), @r#"
     fn keep(n.0: int, p.1: obj) -> obj {

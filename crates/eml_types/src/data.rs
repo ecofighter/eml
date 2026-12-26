@@ -78,9 +78,9 @@ pub(crate) fn data_kinds(program: &Program) -> ItemMap<TypeDef, DataKind> {
                     // Cのハンドルは型引数のない`Lin`の型である (docs/spec/unsafe.mdの「ハンドルの型」)
                     TypeDefKind::CHandle { .. } => true,
                 },
-                // 行のないexternの型の型引数は誤り (E1033) の跡で、使われ方が分からないので、安全な側の両方向にする。
-                // ハンドルの型 (`Chan a`) の値は共有する表を指し、ある持ち主が書いた値を別の持ち主が読む。中の値は
-                // 渡す向きと受け取る向きの両方に流れるので、両方向にする (docs/spec/types.mdの「Kind」)
+                // 行のないexternの型の型引数は誤り(E1033)の跡で、使われ方が分からないので、安全な側の両方向にする。
+                // ハンドルの型(`Chan a`)の値は共有する表を指し、ある持ち主が書いた値を別の持ち主が読む。中の値は
+                // 渡す向きと受け取る向きの両方に流れるので、両方向にする(docs/spec/types.mdの「Kind」)
                 variance: match def.kind {
                     TypeDefKind::Extern(Some(ty)) if ty.row().params > 0 => {
                         let variance = if ty.row().kind_follows_params {

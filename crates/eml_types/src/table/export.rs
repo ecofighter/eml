@@ -38,8 +38,8 @@ pub(crate) struct Exporter<'t, 'c, 's, 'k> {
     text_names: Option<&'k dyn TypeNames>,
 }
 
-/// 診断のための書き出しの記録を、表を借り直した後の書き出しへ引き継ぐ (docs/implementation/architecture.mdの
-/// 「`eml_types` の内部」)。型を束ねると書き出しの結果が変わるので、記録は束ねの数が変わっていないときだけ使う。
+/// 診断のための書き出しの記録を、表を借り直した後の書き出しへ引き継ぐ(docs/implementation/architecture.mdの
+/// 「`eml_types`の内部」)。型を束ねると書き出しの結果が変わるので、記録は束ねの数が変わっていないときだけ使う。
 /// 束ねの数は表ごとに数え、記録の型のIDは型の表のものなので、1つの記録は1つの表と1つの型の表にだけ使う。
 #[derive(Default)]
 pub(crate) struct ExportMemo {
@@ -364,7 +364,7 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
     /// 解いた後の書き出し、`:type`の型の書き出し、記録を引き継ぐ書き出しは閉路のパスの後に走るので、閉路に出会うのは
     /// 内部の誤りである。そのときも誤りの型を返し、`cycle_seen`を立てる。書き出しの後で`finish_body`(`:type`)と
     /// `export_body`(解いた後。本体の検査の後半の書き出しもここで読む)が印を読み、E2005を積む
-    /// (docs/implementation/architecture.mdの「`eml_types` の内部」)。
+    /// (docs/implementation/architecture.mdの「`eml_types`の内部」)。
     fn on_cycle(&self, node: Ty, id: TypeId) -> bool {
         let open = id == self.types.error()
             && matches!(

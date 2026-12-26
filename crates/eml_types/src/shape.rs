@@ -757,7 +757,7 @@ impl Shape {
 
     /// 後の段階に渡す型。rigidな変数は名前で書く。シグネチャの型も本体の型と同じ表に登録する。`scheme`があれば、
     /// スキームで定数に決まる宣言自身の変数を定数に畳み、残りを`Var(i)`にする。`None`はKindを解く前の`check_main`
-    /// の使い方で、変数をすべて`Var(i)`にする(docs/implementation/architecture.mdの「`eml_types` の内部」)。
+    /// の使い方で、変数をすべて`Var(i)`にする(docs/implementation/architecture.mdの「`eml_types`の内部」)。
     /// 節点を並びの順に書き出すので、型を登録する順は、形を木として後順にたどったときに最初に現れる順と同じである。
     pub fn export(&self, types: &mut TypeStore, facts: Option<&SchemeFacts>) -> TypeId {
         let arrows = match facts {

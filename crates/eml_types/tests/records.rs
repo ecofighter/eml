@@ -100,7 +100,7 @@ fn a_generic_projection_constrains_the_other_fields() {
 #[test]
 fn a_generic_projection_refuses_a_linear_field_at_the_caller() {
     // 射影が捨てる型変数のフィールドは`Unr`なので、線形な値で具体化する呼び出しが断られる。Core IRの射影は読む
-    // フィールドだけを束縛し、ほかのフィールドが`Unr`であることをこの検査に頼る (docs/spec/core-ir.mdの「変換の規則」)
+    // フィールドだけを束縛し、ほかのフィールドが`Unr`であることをこの検査に頼る(docs/spec/core-ir.mdの「変換の規則」)
     let text = "import std.FileIn\ndata Box a = | Box { x : a, y : String }\n\nsecond : Box a -> String\nsecond b = b.y\n\nmain : Unit -> <IO> Unit\nmain () = println (second (Box { x = FileIn.open \"a.txt\", y = \"s\" }))";
     insta::assert_snapshot!(diagnostics(text), @"
     E3001 8:20 a linear value is passed to `second`, which may use it more than once or not at all

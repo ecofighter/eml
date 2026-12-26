@@ -265,7 +265,7 @@ fn f(n.0: int) -> obj {
 fn a_point_releases_its_leaf_then_its_root() {
     // 2つの地点が`k.0`を分け合うので、`k.0`は鎖の根に、1つ目の地点だけが持つ`t.2`は葉の節点に並ぶ。
     // 1つ目の地点の冷たいコードは葉へ飛び、葉は`t.2`を手放して根へ、根は`k.0`を手放して関数の終わりへ飛ぶ。
-    // 2つ目の地点は根へ直に飛ぶ (docs/spec/native.mdの「巻き戻しの地点」)
+    // 2つ目の地点は根へ直に飛ぶ(docs/spec/native.mdの「巻き戻しの地点」)
     let text = "\
 entry f
 fn f(k.0: obj, s.1: obj, t.2: obj) -> unit {

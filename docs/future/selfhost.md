@@ -279,7 +279,7 @@ Verus、Miri、nightlyのRustは、Rustの核を消すときに去る。`eml bui
 | `driver/` | CLI、REPLの端末、shimとの結び、リンクの手順、テストの走らせ手 | `unsafe`を持つ。`Unsafe`の場所は1つである (基準23) |
 | `crates/` | 残るRust | — |
 
-各木はmanifestを持つパッケージで、パスの依存がそれらをDAGにする (`driver` → `compiler` → `abi`、`driver` → `runtime` → `abi`)。各パッケージのライブラリは`src/`で、テストは`tests/`の下の入りのファイルである。テストの補助は`src/`の隣の別のパッケージ (`compiler/testing/`) にし、テストだけの依存にする。`compiler/src/`は`Base/`、`Diag/`、`Syntax/`、`Hir/`、`Types/`、`CoreIr/`、`Lir/`、`Driver/`、`Gen/`、`Tools/`に分ける。列、ハッシュの表と集合は`std`のものを使う。コンパイラの決めを持つ入れ物 (interner、union-find、強連結成分、生存の集合) は`Base/`に`Ref`の上で書く。フロントエンドの単位の表 (単位ごとの関数と入力) はこの節に置く。
+各木はmanifestを持つパッケージで、パスの依存がそれらをDAGにする(`driver` → `compiler` → `abi`、`driver` → `runtime` → `abi`)。各パッケージのライブラリは`src/`で、テストは`tests/`の下の入りのファイルである。テストの補助は`src/`の隣の別のパッケージ(`compiler/testing/`)にし、テストだけの依存にする。`compiler/src/`は`Base/`、`Diag/`、`Syntax/`、`Hir/`、`Types/`、`CoreIr/`、`Lir/`、`Driver/`、`Gen/`、`Tools/`に分ける。列、ハッシュの表と集合は`std`のものを使う。コンパイラの決めを持つ入れ物(interner、union-find、強連結成分、生存の集合)は`Base/`に`Ref`の上で書く。フロントエンドの単位の表(単位ごとの関数と入力)はこの節に置く。
 
 - 基準43 (`compiler/`がある間): 上の表の木の規則を、importとgrepの走査で確かめる
 - 基準44 (フロントエンドの単位の表がある間): 各単位は、表に書いた入力だけを引数に取る関数である。型検査の第1段は、ほかのモジュールを型の面とinstanceの頭だけを通して読む。ほかのモジュールの関数の本体を別の本体 (型の付かないものを含む) に替えても、型検査の出力は変わらない
@@ -317,7 +317,7 @@ Verus、Miri、nightlyのRustは、Rustの核を消すときに去る。`eml bui
 - ビルドの道具 (`eml pkg`) は、版の解決、ロックのファイル、キャッシュをcargoに似た形で足す。manifestには欄を足すだけなので、今書いたmanifestはそのまま通る
 - stdは組み込みのパッケージ`core`と`std`である。パッケージ`core`は、プロセスの外に届くエフェクトを持たない。依存を持たず、externのエフェクトは`Panic`だけで、externの行は`Pure`か`Panics`で書き込まない。emlのどの値もヒープにあるので、確保は境界にならない。この規則を満たすパッケージ`std`のモジュールは`core`へ移す。`alloc`は予約し、層を分けるときに使うか予約をやめる
 - stdのモジュールを動かすときは、転送のモジュール (包みか`pub import`) を足し、使う所を移し、古いモジュールを消す (足すだけの移り変わり)
-- 組み込みのパッケージは`core`、`std`、`tls`、`http`である。コンパイラがそのソースを埋め込み、manifestの項目なしにどのプログラムからも見え、版はツールチェーンの版である。`tls`と`http`は、TLSのクライアントとHTTPのクライアントを持つ ([FFIと拡張の設計](ffi.md)の「TLSとGUIをemlで書く形」)。その名前は予約する
+- 組み込みのパッケージは`core`、`std`、`tls`、`http`である。コンパイラがそのソースを埋め込み、manifestの項目なしにどのプログラムからも見え、版はツールチェーンの版である。`tls`と`http`は、TLSのクライアントとHTTPのクライアントを持つ([FFIと拡張の設計](ffi.md)の「TLSとGUIをemlで書く形」)。その名前は予約する
 
 ## 層とFFIの規則
 
@@ -330,7 +330,7 @@ Verus、Miri、nightlyのRustは、Rustの核を消すときに去る。`eml bui
 | 2 | ツールチェーンの内部 | 能力`internal`を持つパッケージ (組み込みのパッケージ`core`と`std`、`runtime`、`abi`、`compiler`、`driver`) | `pub(internal)`の項目、`abi`のmoduleと`runtime`の受け渡しのAPI (`abi.X`と`runtime.X`)、`std.Internal.*`のmodule、昇格するまでのホストのループの関数とフレームのスロット。能力`builtin`を持つstdのパッケージは、ABIのない`extern`を書き、組み込みの行とexternのエフェクトを持つ |
 | 3 | 核 | 能力`kernel`を持つ`runtime`のパッケージ | `Word`、`Ctx`とヒープのメモリへの書き込み、予約したCの名前、スレッドごとのスロット、`Ctx`を持つworkerのスレッド、stubの宣言 |
 
-ツールチェーンの根のファイル`toolchain`は、組み込みのもの以外のツールチェーンのパッケージを根の下のディレクトリで挙げ、能力を添える (`runtime`は`internal`と`kernel`、`abi`、`compiler`、`driver`は`internal`)。組み込みのパッケージ`core`と`std`の能力 (`internal`と`builtin`) はコンパイラが決める。組み込みのパッケージ`tls`と`http`は能力を持たない。能力の意味はコンパイラに組み込み、割り当ては木のデータである。パッケージが能力を持つのは、パッケージを見分ける正規のディレクトリが、`toolchain`が根の下に挙げたディレクトリであるときだけで、名前は能力を与えない。根はインストールが決めるか、`--toolchain-root`で名指す。組み込みのパッケージは`--toolchain-root`から読まず、組むコンパイラはいつも自分が埋め込んだものを使う。層1の許しは能力でなく、上の表が決める。組み込みのパッケージの許しはコンパイラが決め、`toolchain`が挙げるパッケージは、その項目に`unsafe = true`と書いたときだけ許しを持つ。予約するパッケージの名前は`core`、`std`、`alloc`、`tls`、`http`で、予約するモジュールの根はない。パッケージ`std`の内部のモジュールは`std.Internal.*`である。
+ツールチェーンの根のファイル`toolchain`は、組み込みのもの以外のツールチェーンのパッケージを根の下のディレクトリで挙げ、能力を添える(`runtime`は`internal`と`kernel`、`abi`、`compiler`、`driver`は`internal`)。組み込みのパッケージ`core`と`std`の能力(`internal`と`builtin`)はコンパイラが決める。組み込みのパッケージ`tls`と`http`は能力を持たない。能力の意味はコンパイラに組み込み、割り当ては木のデータである。パッケージが能力を持つのは、パッケージを見分ける正規のディレクトリが、`toolchain`が根の下に挙げたディレクトリであるときだけで、名前は能力を与えない。根はインストールが決めるか、`--toolchain-root`で名指す。組み込みのパッケージは`--toolchain-root`から読まず、組むコンパイラはいつも自分が埋め込んだものを使う。層1の許しは能力でなく、上の表が決める。組み込みのパッケージの許しはコンパイラが決め、`toolchain`が挙げるパッケージは、その項目に`unsafe = true`と書いたときだけ許しを持つ。予約するパッケージの名前は`core`、`std`、`alloc`、`tls`、`http`で、予約するモジュールの根はない。パッケージ`std`の内部のモジュールは`std.Internal.*`である。
 
 externの保留の行 (引数を持ち続ける行) は3つに分かれる。場合Aの行 (`start_raw`、`start_main_raw`、`start_off_main_raw`、`root_start`、`start_in_raw`、`finish_ok`、`take_result`、`root_result`、`std.Chan.push_raw`) は`Unsafe`を持つ。場合Bの行 (`task_cell`、`detach`、`cancel_raw`) と、yieldの地点である場合Cの行 (`park`、`park_time`、`ready`、`park_drain`、`park_send`、`park_recv`、`park_io`、`park_io_until`、`park_signal`) は、層2のまま`Unsafe`を持たず、internal.mdが約束とともに名指す。最終の表は層を入れる設計で決める。
 
@@ -348,7 +348,7 @@ FFIの機能の形は[FFIと拡張の設計](ffi.md)の「低い層の機能」�
 - 基準61 (コールバックがある間): コールバックの根はrunごとの自分の表に置き、古い語、ほかのworkerの語、空の語はどのビルドでも`Panic`にする。`with_word`は`Unsafe`で、ほかのworkerからの解放は持ち主へ回す
 - 基準62 (裸の関数がある間): 裸の関数は、確保せず、`Ctx`に触れず、RCをせず、安全点を持たず、raiseしない
 - 基準63 (FFIがCの配置を扱う間): Cの配置、狭い整数の拡張、値渡しの分け方は、対象のABIごとに1つの関数から来る。4つの配布の対象で、システムのCのコンパイラと比べてテストする
-- 基準64 (TLSをemlで書いた後): TLSの秘密 (トラフィックの秘密、PSK、HKDFの出力、ECDHEの結果、書きのIV) は、パッケージ`tls`の内部のmoduleの不透明なexternのハンドルの型`Secret`の値としてだけあり、そのバイトはemlのヒープに入らない
+- 基準64 (TLSをemlで書いた後): TLSの秘密(トラフィックの秘密、PSK、HKDFの出力、ECDHEの結果、書きのIV)は、パッケージ`tls`の内部のmoduleの不透明なexternのハンドルの型`Secret`の値としてだけあり、そのバイトはemlのヒープに入らない
 - 基準65 (いつも): 暗号の基本操作と秘密の比較をemlで書かない。CBCの組と、RSAの静的な鍵の交換を出さない
 - 基準66 (いつも): 実行系の新しい境界は、同じコミットで信頼の一覧の行と動くテストを持つ
 - 基準67 (`std.Unsafe`がある間): 組み込みのパッケージとemlで書いた実行系のどの`trust`も、前に約束を名指すコメントを持つ。組み込みのパッケージの`trust`の場所と`extern "C"`の宣言の一覧は、コミットしたスナップショットである
@@ -385,7 +385,7 @@ FFIの機能の形は[FFIと拡張の設計](ffi.md)の「低い層の機能」�
 - 下ろしがThreadSanitizerの呼び出しを入れる (核のsanitizerの裁定で決まる)
 - 信頼の一覧の行を、核の行 (それぞれが、自分を覆う確かめを名指す) に替える
 
-まだemlに移していないTLSとGUIの腕は、Rustの核を消した後も、`tls`と`gui`の変種にだけリンクする1つのRustの葉のstaticlib (`eml_tls`と`eml_gui`) を、小さなC ABIで呼ぶ。それぞれをemlに移すと、その葉を消す。TLSは核より先に移ってよく、そのときTLSの葉はない。emlの核では、Rustの`Send`と`Sync`が守っていた「1つのヒープに1つのスレッド」を型が守らない。代わりに、検査モードの持ち主の確かめ、sanitizerの実行、スレッドごとの状態をスレッドのスロットからだけ読むことで守る ([マルチコア対応の設計](multicore.md)の「未決の論点と将来の拡張」)。
+まだemlに移していないTLSとGUIの腕は、Rustの核を消した後も、`tls`と`gui`の変種にだけリンクする1つのRustの葉のstaticlib (`eml_tls`と`eml_gui`)を、小さなC ABIで呼ぶ。それぞれをemlに移すと、その葉を消す。TLSは核より先に移ってよく、そのときTLSの葉はない。emlの核では、Rustの`Send`と`Sync`が守っていた「1つのヒープに1つのスレッド」を型が守らない。代わりに、検査モードの持ち主の確かめ、sanitizerの実行、スレッドごとの状態をスレッドのスロットからだけ読むことで守る([マルチコア対応の設計](multicore.md)の「未決の論点と将来の拡張」)。
 
 - 基準86 (Rustの核を消すまで): Rustの核を、同じABIのまま`--kernel rust|eml`の後ろで組めるように保つ。消すのは次の3つがそろったときだけである。(a) emlの核を既定にした後の差分の窓 (4つの対象で全体のテストを20回以上、std、下ろし、Portable IR、実行系に触れる3つ以上のmergeした段にまたがって流し、差の失敗が0) を、プロセスの層を変える前に終えた。(b) CLIをemlで書いた。(c) 核の門 (sanitizerの実行を含む) がある
 - 基準87 (ABIのモジュールがある間): 1つのABIのモジュールが、`Ctx`の配置、ヒープの配置の定数、エントリの表、ABIの識別子のテキストを持つ。emlの核と下ろしはそれをimportする。2つの核がある間、そのテキストはRustのものと4つの対象でバイトごとに等しい

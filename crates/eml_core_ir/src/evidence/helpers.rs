@@ -227,7 +227,7 @@ pub(super) fn mask_name(program: &Program, mask: MaskRef) -> String {
 }
 
 /// `mask`の補助の関数`mask$[items](κ, v)`。再開されたときに`evv`から`mask`の項目を飛ばしてからκを呼び、戻ったら`evv`を
-/// 戻す。κがyieldしたら、`this`でもう一度包む (docs/spec/core-ir.mdの「`mask` の包み」)。
+/// 戻す。κがyieldしたら、`this`でもう一度包む(docs/spec/core-ir.mdの「`mask`の包み」)。
 pub(super) fn mask(this: FnIdx, name: String, mask: MaskRef, root: SourceId) -> CoreFn {
     let mut b = FnBuilder::new();
     let k = b.param(VarInfo::new("k", Repr::TObj, Mark::Poly));

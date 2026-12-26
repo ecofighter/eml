@@ -1,5 +1,5 @@
 -- `Lin`の値を捕まえた関数値の部分適用の結果は、`Unr`の矢印を待つ所に渡せない。`once`の矢印の後に`Unr`の矢印を持つ型の
--- 所には、`Unr`の値だけを捕まえた関数値しか渡せない (docs/spec/types.mdの「関数型」)
+-- 所には、`Unr`の値だけを捕まえた関数値しか渡せない(docs/spec/types.mdの「関数型」)
 import std.MutArray
 
 eat : MutArray Int -> <Panic> Int

@@ -107,9 +107,9 @@ impl Table<'_> {
         self.unify_row(&open, &Row::pure())
     }
 
-    /// 呼び出し先の row `callee` の末尾が束縛のない rigid でない変数で、`keep` に入っていなければ `<>` に閉じる。
-    /// `keep` は REPL の `:type` で閉じずに残す row 変数である。末尾だけを読むので、ラベルの型引数は歩かない
-    /// (docs/spec/types.md の「呼び出しの包含を解く」)。
+    /// 呼び出し先のrow `callee`の末尾が束縛のないrigidでない変数で、`keep`に入っていなければ`<>`に閉じる。
+    /// `keep`はREPLの`:type`で閉じずに残すrow変数である。末尾だけを読むので、ラベルの型引数は歩かない
+    /// (docs/spec/types.mdの「呼び出しの包含を解く」)。
     pub fn close_free_tail(&mut self, callee: &Row, keep: &FxHashSet<RowVar>) {
         let Tail::Var(var) = self.resolved_tail(callee) else {
             return;
@@ -399,7 +399,7 @@ impl Table<'_> {
     }
 
     /// `open_spine`を手前の`count`本の矢印に限る。呼び出しは、呼ばれる側の宣言に書いた矢印だけを開く。宣言の型変数に
-    /// 入って届く矢印を開かず、呼び出しごとに背骨の長さの手間をかけないためである (docs/spec/types.md の「推論」)。
+    /// 入って届く矢印を開かず、呼び出しごとに背骨の長さの手間をかけないためである(docs/spec/types.mdの「推論」)。
     pub fn open_spine_prefix(&mut self, ty: Ty, count: usize) -> Ty {
         let mut arrows = Vec::new();
         let mut ret = ty;
@@ -434,7 +434,7 @@ impl Table<'_> {
         ret
     }
 
-    /// 値を読む式の型で、型自身の一番外の矢印が`Lin`でなければ、元の線形性以上の新しいKind変数に替える (規則W)。
+    /// 値を読む式の型で、型自身の一番外の矢印が`Lin`でなければ、元の線形性以上の新しいKind変数に替える(規則W)。
     /// 型構成子の引数と組の要素は見ない。読みを型の幅によらない手間で済ませるためである
     /// (docs/spec/types.mdの「値を読む式の矢印の線形性」)。
     pub fn widen_outer_lin(&mut self, ty: Ty) -> Ty {

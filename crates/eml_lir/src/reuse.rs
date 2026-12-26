@@ -650,7 +650,7 @@ fn scanned(shape: &Shape, index: usize) -> bool {
     shape.positions[index] < shape.scanned
 }
 
-/// タグの `switch` の、フィールドを持つ構築子の case ごとに、scrutinee、構築子、行き先を渡す。
+/// タグの`switch`の、フィールドを持つ構築子のcaseごとに、scrutinee、構築子、行き先を渡す。
 fn for_each_case_ctor(term: &Term, mut f: impl FnMut(VarId, Ctor, BlockId)) {
     if let TermKind::Switch {
         scrutinee: Atom::Var(value),

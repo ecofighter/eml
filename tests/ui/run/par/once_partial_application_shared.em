@@ -1,7 +1,7 @@
 -- `once`の閉包の部分適用の結果を、両方の子が呼ぶ。1つ目は結果をそのまま、2つ目はリストに入れて捕まえる。結果の矢印は
 -- `Unr`なので、参照は2つになる。閉包やPAPに`lin`ビットを立てると、`share`はそれらに印を付けずに移し、2つのworkerが
--- 原子的でない数を書く (docs/spec/object-model.mdの「`lin`ビット」)。左の子は`BEAT`回より多い入口を数えるので、右の子は
--- 左が戻る前に昇格する (docs/spec/native.mdの「時計」)
+-- 原子的でない数を書く(docs/spec/object-model.mdの「`lin`ビット」)。左の子は`BEAT`回より多い入口を数えるので、右の子は
+-- 左が戻る前に昇格する(docs/spec/native.mdの「時計」)
 import std.Par
 
 hide : Int -> a -> <Panic> a

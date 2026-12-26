@@ -1,6 +1,6 @@
 //! 構築子、欄、`switch`、箱、文字列の定数、`release`、token、reuse、構造体の箱 (docs/spec/native.md の「データ」、
 //! docs/spec/native.md の「値と定数」)。
-//! 欄の位置は下ろすプログラムごとに作った形の表 (`Callees::shape`) から取り、`mem`の関数で読み書きする。
+//! 欄の位置は下ろすプログラムごとに作った形の表(`Callees::shape`)から取り、`mem`の関数で読み書きする。
 use cranelift_codegen::ir::{
     Block, BlockArg, InstBuilder, TrapCode, Type, Value, condcodes::IntCC, types,
 };
@@ -358,7 +358,7 @@ impl<M: Module> FnLower<'_, '_, M> {
     /// `ctor`の物体`value`の欄を`fields`に束縛する。`fields`は場所と変数の組で、位置の表を場所で引く。欄は物体から
     /// 借りるので、数は変えない。場所の範囲はverifierが確かめる。verifierを通さない`Trusted::unverified`のプログラム
     /// では範囲を超えうるので、その欄は読まず、値の形の食い違いは検査モードの監査が報告する。わざと入れた違反は、
-    /// 操作が頼る前にエンジンが報告すればよい (docs/spec/lir.mdの「エンジンの約束」のP6、docs/spec/native.mdの
+    /// 操作が頼る前にエンジンが報告すればよい(docs/spec/lir.mdの「エンジンの約束」のP6、docs/spec/native.mdの
     /// 「検査モード」)。
     fn bind_fields(
         &mut self,

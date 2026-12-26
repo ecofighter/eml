@@ -1,5 +1,5 @@
 -- `once`の関数値の部分適用の結果を2回使う。閉包は共有してよい値だけを捕まえるので、結果の矢印は`Unr`で、何回呼んでも
--- よい。閉包やPAPに`lin`ビットを立てると、検査モードが正しい`dup`を誤りにする (docs/spec/object-model.mdの「`lin`ビット」)。
+-- よい。閉包やPAPに`lin`ビットを立てると、検査モードが正しい`dup`を誤りにする(docs/spec/object-model.mdの「`lin`ビット」)。
 -- `hide`と`ap`は再帰するので、最適化は適用を既知の閉包に直せない
 hide : Int -> a -> <Panic> a
 hide n x = if n == 0 then x else hide (n - 1) x

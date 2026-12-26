@@ -177,7 +177,7 @@ fn a_constructor_value_becomes_a_con() {
 }
 
 /// 一様なinstanceの`apply`の引数と結果は`tobj`で、`con`が束縛する変数は`obj`である。値として渡したコンストラクタへの
-/// `apply`は、`con`にせず残す (docs/spec/core-ir.mdの「包む関数」)。
+/// `apply`は、`con`にせず残す(docs/spec/core-ir.mdの「包む関数」)。
 #[test]
 fn a_constructor_applied_in_a_uniform_instance_stays_an_apply() {
     let text = "\
@@ -248,7 +248,7 @@ count n items = match items with
 }
 
 /// 一様なinstanceの引数の印は`poly`で、結果の関数の値は2回使うので`unr`である。引数の足りない`apply`は、作る所の検査を
-/// 通らない`closure`にせず残す (docs/spec/core-ir.mdの「既知の閉包」)。
+/// 通らない`closure`にせず残す(docs/spec/core-ir.mdの「既知の閉包」)。
 #[test]
 fn a_partial_application_of_a_poly_argument_stays_an_apply() {
     let text = "\
@@ -2325,7 +2325,7 @@ fn a_function_that_builds_a_wide_closure_is_not_inlined() {
     });
 }
 
-/// 書き換え終えた関数の変数とスコープの表は、残ったコードが使うものだけを持つ (docs/spec/core-ir.mdの「融合」)。
+/// 書き換え終えた関数の変数とスコープの表は、残ったコードが使うものだけを持つ(docs/spec/core-ir.mdの「融合」)。
 #[test]
 fn a_rewritten_function_keeps_only_the_vars_and_scopes_it_uses() {
     let mut program = read(
@@ -2371,7 +2371,7 @@ fn sum_chain(n: usize, indent: &str, operand: impl Fn(usize) -> String) -> Strin
     })
 }
 
-/// `name`の複製があるか。複製の名前は引用符で囲まれ、`{…}`かハッシュが付く (docs/spec/core-ir.mdの「鍵と名前」)。
+/// `name`の複製があるか。複製の名前は引用符で囲まれ、`{…}`かハッシュが付く(docs/spec/core-ir.mdの「鍵と名前」)。
 fn has_copy(shown: &str, name: &str) -> bool {
     shown.contains(&format!("fn \"{name}{{")) || shown.contains(&format!("fn \"{name}@#"))
 }
@@ -2408,7 +2408,7 @@ fn copy_with_captures(last: &str) -> String {
 }
 
 /// 複製は節の捕獲を操作の順に受け、どの節の本体もその節の捕獲だけを使う。状態を渡す形は`return`の節の捕獲を受けず、
-/// 末尾の経路の形は最後に受ける (docs/spec/core-ir.mdの「handler の複製」)。
+/// 末尾の経路の形は最後に受ける(docs/spec/core-ir.mdの「handler の複製」)。
 #[test]
 fn a_copy_takes_the_captures_in_the_order_of_the_clauses() {
     insta::assert_snapshot!(copy_with_captures("fn c x s -> (x * q, s + 1)"), @r#"
@@ -2567,7 +2567,7 @@ fn clause_steps(text: &str) -> usize {
 }
 
 /// すぐに再開しない節の本体は、大きさが上限までなら地点ごとの写し`<g>{k}{…}`にし、超えればどの地点からも1つの
-/// `<g>{k}`を呼ぶ (docs/spec/core-ir.mdの「handler の節の形」)。
+/// `<g>{k}`を呼ぶ(docs/spec/core-ir.mdの「handler の節の形」)。
 #[test]
 fn a_long_clause_shares_one_copy_among_its_performs() {
     let clause = |steps: usize| long_clause(2, "ctl", steps, &format!("k y{} + 1", steps - 1));
@@ -2682,7 +2682,7 @@ fn uniform_get(poll: &str, ty: &str, work: &str, resumed: &str) -> String {
 }
 
 /// `<g>{r}`の結果はどの`perform`も受けるので、結果のReprが違う`perform`が経路にあるhandlerは特殊化しない。`work`の
-/// `get`の結果は`obj`で、`poll`の`get`の結果は`tobj`である (docs/spec/core-ir.mdの「handler への特殊化」)。
+/// `get`の結果は`obj`で、`poll`の`get`の結果は`tobj`である(docs/spec/core-ir.mdの「handler への特殊化」)。
 #[test]
 fn performs_of_different_shapes_do_not_share_one_function() {
     let work = "  let a = get ()\n  let b = poll n a\n  if n == 77 then b else get ()";
@@ -2694,7 +2694,7 @@ fn performs_of_different_shapes_do_not_share_one_function() {
 }
 
 /// `<g>{r}`が返すvは`perform`の結果のReprでなければならない。`get`の結果はどこでも`tobj`で、節の`resume`のvは`int`
-/// なので、特殊化しない (docs/spec/core-ir.mdの「handler への特殊化」)。
+/// なので、特殊化しない(docs/spec/core-ir.mdの「handler への特殊化」)。
 #[test]
 fn a_shared_clause_resumes_with_the_shape_of_its_performs() {
     let shown = core_text(
@@ -3554,9 +3554,9 @@ fn a_clause_copy_with_a_handle_is_not_copied_for_its_continuation() {
     assert!(shown.contains("{k}\"("), "{shown}");
 }
 
-/// 節の本体に、特殊化しない `handle` (操作がすべて `never` のエフェクトの handle) がある handler。節の本体は展開の
-/// 上限より大きいので、写しが残る。特殊化できる `handle` なら、節は外側の handler より先に決まって `handle` を
-/// 持たなくなる (docs/spec/core-ir.md の「入れ子の handler」)。
+/// 節の本体に、特殊化しない`handle` (操作がすべて`never`のエフェクトのhandle)があるhandler。節の本体は展開の
+/// 上限より大きいので、写しが残る。特殊化できる`handle`なら、節は外側のhandlerより先に決まって`handle`を
+/// 持たなくなる(docs/spec/core-ir.mdの「入れ子の handler」)。
 const HANDLE_IN_CLAUSE: &str = "\
 effect Ask where
   ask : Unit -> Int
@@ -4157,7 +4157,7 @@ fn direct_calls(text: &str) -> Vec<String> {
 }
 
 /// 予算と同じ数の関数の展開の鎖は、どの呼び出しも展開する。`entry$main`に`main`を展開すると、`entry$main`の
-/// スコープの鎖がちょうど予算の深さになる (docs/spec/core-ir.mdの「融合が止まること」)。
+/// スコープの鎖がちょうど予算の深さになる(docs/spec/core-ir.mdの「融合が止まること」)。
 #[test]
 fn a_chain_as_long_as_the_budget_is_inlined_fully() {
     assert_eq!(chain_calls(MAX_INLINE_DEPTH - 1), Vec::<String>::new());
@@ -4170,7 +4170,7 @@ fn a_chain_one_longer_than_the_budget_keeps_one_call() {
 }
 
 /// 深さは、消した文のスコープを除いた後の表で数える。`f0 x = x`の鎖では、`main`の末尾でない呼び出しに展開した本体の
-/// 文が残らないので、`main`の表は浅く、`entry$main`に展開する (docs/spec/core-ir.mdの「融合が止まること」)。
+/// 文が残らないので、`main`の表は浅く、`entry$main`に展開する(docs/spec/core-ir.mdの「融合が止まること」)。
 #[test]
 fn scopes_of_removed_statements_do_not_count_toward_the_budget() {
     let mut text = "f0 : Int -> Int\nf0 x = x\n\n".to_string();
@@ -4405,7 +4405,7 @@ main () = println (show (q 3))
 }
 
 /// 融合が消す`closure`でだけ値になる大きなラムダは、持ち主`f`がエントリから届かなくても、型どおりのABIになる。届くかは
-/// REPLの入力ごとに変わるので、ABIがそれに依ると、同じ名前の関数が2つのABIを持つ (docs/spec/core-ir.mdの「融合」)。
+/// REPLの入力ごとに変わるので、ABIがそれに依ると、同じ名前の関数が2つのABIを持つ(docs/spec/core-ir.mdの「融合」)。
 #[test]
 fn the_abi_of_a_lifted_lambda_ignores_whether_its_owner_is_reachable() {
     let steps: String = (1..16)

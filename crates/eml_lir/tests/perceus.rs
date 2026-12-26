@@ -1153,7 +1153,7 @@ fn a_long_chain_of_borrowed_switches_is_rewritten_in_linear_time() {
     let mut text = String::from("layout Option { None, Some(tobj) }\nentry f0\n");
     for f in 0..2 {
         text.push_str(&format!("fn f{f}(v.0: tobj) -> tobj {{\n"));
-        // ブロック b(2k+1) は `None` の行き先で `()` を返し、b(2k+2) は次のフィールドへの `switch` を続ける
+        // ブロックb(2k+1)は`None`の行き先で`()`を返し、b(2k+2)は次のフィールドへの`switch`を続ける
         for k in 0..DEPTH {
             if k > 0 {
                 text.push_str(&format!("b{}:\n", 2 * k));
@@ -1195,8 +1195,8 @@ fn assert_linear_in_live_variables(generate: fn(usize) -> String) {
     );
 }
 
-/// n 個の値が使う所まで生き、各文が死ぬ累積を消費する。フィールドはない。値は引数でなく局所に置く。引数の数には
-/// 上限があるためである (docs/spec/lir.mdの「verifier」)。
+/// n個の値が使う所まで生き、各文が死ぬ累積を消費する。フィールドはない。値は引数でなく局所に置く。引数の数には
+/// 上限があるためである(docs/spec/lir.mdの「verifier」)。
 fn many_live_values(n: usize) -> String {
     let mut text = String::from("entry f\nfn f() -> obj {\n");
     for i in 0..n {
@@ -1869,7 +1869,7 @@ fn f(p.0: obj) -> int {
 #[test]
 fn a_field_of_a_consumed_owner_stays_borrowed_while_the_owner_has_a_reference_left() {
     // `f`は呼び出しの後も持ち主`p.0`を使い、`h`は持ち主を同じ呼び出しに貸す。どちらも`p.0`の参照が1つ残るので、
-    // 後で読む`a.2`も、一緒に貸す`a.1`も、借りたまま使える (docs/spec/lir.mdの「所有を取る時点」の4.)
+    // 後で読む`a.2`も、一緒に貸す`a.1`も、借りたまま使える(docs/spec/lir.mdの「所有を取る時点」の4.)
     let shown = perceus_borrowed_text(
         "\
 layout Pair { Pair(obj, obj) }
@@ -1953,8 +1953,8 @@ fn again(t.0: obj) -> obj {
 
 #[test]
 fn a_poly_variable_lent_to_a_call_is_dropped_after_it() {
-    // 貸された引数は`unr`なので、そこへ渡した`poly`の値は`Unr`である。`unr`でない変数は`decref`できない (V1) ので、
-    // `drop`で手放す (docs/spec/lir.mdの「Perceus」)
+    // 貸された引数は`unr`なので、そこへ渡した`poly`の値は`Unr`である。`unr`でない変数は`decref`できない(V1)ので、
+    // `drop`で手放す(docs/spec/lir.mdの「Perceus」)
     let shown = perceus_borrowed_text(
         "\
 entry len

@@ -1,5 +1,5 @@
 -- コンストラクタを、多相再帰の関数に値として渡す。`go`は一様なinstanceで動き、`f x`の引数と結果は`tobj`なので、`f x`は
--- `con`にならず、関数値の呼び出しのまま残る (docs/spec/core-ir.mdの「包む関数」)
+-- `con`にならず、関数値の呼び出しのまま残る(docs/spec/core-ir.mdの「包む関数」)
 data Box a = | Box a
 
 go : Int -> (a -> <Panic> b) -> a -> <Panic> b

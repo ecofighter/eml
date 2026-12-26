@@ -909,7 +909,7 @@ pub struct MaskRef(pub u32);
 
 /// `mask`の表。同じ項目の並びは1つの番号になるので、番号を比べれば`mask`を比べたことになる。表をプログラムに1つだけ
 /// 置くので、文を別の関数へ写すときも番号をそのまま使える。番号は1つの`Program`の中だけで意味を持ち、テキストは関数ごとに
-/// 振り直した番号を書く (docs/spec/lir.mdの「正規形」)。
+/// 振り直した番号を書く(docs/spec/lir.mdの「正規形」)。
 #[derive(Clone, Default)]
 pub struct Masks {
     items: Vec<Arc<[MaskItem]>>,
@@ -971,7 +971,7 @@ pub struct Ctor {
 }
 
 /// `unpack`が束縛するフィールド。すべてのフィールドを順に束縛するか、1つの場所だけを束縛する。場所の形では、ほかの
-/// フィールドに変数がない (docs/spec/lir.mdの「ブロックの列」)。中身を隠すのは、場所に依る所が`vars`の添字を場所と
+/// フィールドに変数がない(docs/spec/lir.mdの「ブロックの列」)。中身を隠すのは、場所に依る所が`vars`の添字を場所と
 /// 取り違えないように、`vars`か`bound`を選ばせるためである。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Fields(FieldsKind);
@@ -987,7 +987,7 @@ impl Fields {
         Fields(FieldsKind::Every(vars))
     }
 
-    /// 場所を確かめない。範囲の外の場所は`check_unpack`が拒む (docs/spec/lir.mdの「構造の規則」)。
+    /// 場所を確かめない。範囲の外の場所は`check_unpack`が拒む(docs/spec/lir.mdの「構造の規則」)。
     pub fn at(slot: u32, var: VarId) -> Fields {
         Fields(FieldsKind::At { slot, var })
     }
@@ -1261,7 +1261,7 @@ impl Structs {
     }
 
     /// 形`from`の構造体の箱を、形`to`の構造体として読めるか。箱のフィールドは配置の宣言したReprを持ち、フィールドごとに、
-    /// `from`のReprの値が`to`のReprの値に変換できれば、箱は形によらず同じ物体になる (docs/spec/lir.mdの「構造体の形」)。
+    /// `from`のReprの値が`to`のReprの値に変換できれば、箱は形によらず同じ物体になる(docs/spec/lir.mdの「構造体の形」)。
     /// 箱を通すと送り手の葉と受け手の葉がじかに向き合わず、開いた後のV2は両者を比べられないので、葉ごとの印の受け渡しもここで
     /// 確かめる。印の組は、それぞれの側の葉の印の上限である。再帰は形の深さだけで、表の形の深さは`MAX_STRUCT_DEPTH`以下である。
     pub(crate) fn rereads(

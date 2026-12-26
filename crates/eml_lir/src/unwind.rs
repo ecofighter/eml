@@ -28,7 +28,7 @@ pub struct UnwindNode {
     /// RCの対象の変数と、その参照の数。`VarId`の昇順で、数は1以上である。
     pub owned: Vec<(VarId, u32)>,
     /// tokenの変数。`VarId`の昇順である。tokenはRCの対象でないので`owned`に入れず、巻き戻しでは`drop_token`で
-    /// 手放す (docs/spec/object-model.mdの「reuse」)。
+    /// 手放す(docs/spec/object-model.mdの「reuse」)。
     pub tokens: Vec<VarId>,
     /// 親の節点。いつも自分の添字より小さいので、鎖は根で終わる。
     pub parent: Option<u32>,

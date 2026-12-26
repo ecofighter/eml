@@ -663,7 +663,7 @@ fn infinite_type(file: FileId, range: TextRange) -> Diagnostic {
 
 /// 最後のモードの書き出しが閉路に出会っていれば、本体の範囲のE2005を返す。閉路のパスが閉路を残したときだけで、
 /// 起きないはずである。起きても本体を受け入れずに報告し、呼ぶ側がdebugビルドで止める
-/// (docs/implementation/architecture.mdの「`eml_types` の内部」)。
+/// (docs/implementation/architecture.mdの「`eml_types`の内部」)。
 fn missed_cycle(table: &Table<'_>, file: FileId, body_range: TextRange) -> Option<Diagnostic> {
     table
         .take_cycle_seen()
@@ -1059,7 +1059,7 @@ fn param_type_vars(
     vars
 }
 
-/// `visit_type_vars`と同じだが、型引数がKindに効かないハンドルの型 (`Chan a`)の中には下りない。処理系はハンドルの
+/// `visit_type_vars`と同じだが、型引数がKindに効かないハンドルの型(`Chan a`)の中には下りない。処理系はハンドルの
 /// 番号だけを読み、中身の値に触れないためである(docs/spec/internal.mdの「`extern`」)。
 fn visit_outside_handles(
     signature: &Signature,

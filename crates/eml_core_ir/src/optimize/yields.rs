@@ -82,7 +82,7 @@ pub(crate) fn recompute_yields(program: &mut Program) {
     drop_masks(program);
 }
 
-/// 何も飛ばさない`mask`の項目を除く (docs/spec/core-ir.mdの「`mask`の項目の除去」)。残すと、特殊化で消えたhandlerの
+/// 何も飛ばさない`mask`の項目を除く(docs/spec/core-ir.mdの「`mask`の項目の除去」)。残すと、特殊化で消えたhandlerの
 /// evidenceを`evv_mask`が探すことになる。
 ///
 /// handlerを決めながら印を下げる`handlers::settle`は、これを呼ばない。そこで残る項目は、handlerを特殊化させないだけで
@@ -175,7 +175,7 @@ impl Idle {
     }
 }
 
-/// 呼び出しがyieldの地点か。直接の呼び出しは、呼ぶ相手がyieldしうるか (`marked`) で決まる。
+/// 呼び出しがyieldの地点か。直接の呼び出しは、呼ぶ相手がyieldしうるか(`marked`)で決まる。
 fn call_yields(call: &Call, marked: impl FnOnce(FnIdx) -> bool) -> bool {
     match call {
         Call::Direct(target, _) => marked(*target),

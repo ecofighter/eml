@@ -1046,9 +1046,9 @@ impl<'a> Context<'a> {
     }
 
     /// `unpack`の値は、配置のReprが`obj`でコンストラクタが1つの値か、構造体である。配置のフィールドはR8で、
-    /// 構造体のフィールドは形と比べる (docs/spec/lir.mdの「構造の規則」のR7とR8)。場所の形は、場所が
+    /// 構造体のフィールドは形と比べる(docs/spec/lir.mdの「構造の規則」のR7とR8)。場所の形は、場所が
     /// コンストラクタと構造体の形のフィールドの数より小さい。コード生成はその場所の語を読むので、継ぎ目から来た
-    /// テキストにも当てるために、どのビルドでも確かめる (docs/spec/lir.mdの「エンジンの約束」)。
+    /// テキストにも当てるために、どのビルドでも確かめる(docs/spec/lir.mdの「エンジンの約束」)。
     pub fn check_unpack(&self, value: VarId, ctor: Ctor, fields: &Fields) -> Result<(), String> {
         let repr = self.repr(value);
         let shape = match repr {
@@ -1131,7 +1131,7 @@ impl<'a> Context<'a> {
     /// 構造体の`unpack`のフィールドは、形のフィールドと印を除いて同じReprの変数で、葉ごとの印は値の葉の印以上である。
     /// 開くパスはフィールドの変数を値の葉に置き換え、葉の印を使うので、変数の葉の印が小さいと、`unr`だけに許す命令が
     /// `unr`でない葉に当たる。健全さは、開いた後の葉の検査が保証する。ここで確かめるのは、誤りを作ったパスの直後で
-    /// 見つけるためである (docs/spec/lir.mdの「Kind の印の検査」)。
+    /// 見つけるためである(docs/spec/lir.mdの「Kind の印の検査」)。
     fn struct_fields(
         &self,
         value: VarId,

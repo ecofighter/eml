@@ -32,7 +32,7 @@ pub fn optimize(program: &mut Program) {
     recompute_yields(program);
     // `type_direct_only`は、一族のコードに残る値の参照で`split`を外すかを決め、届かない関数のコードも読む。REPLでは、
     // どの関数が届くかが入力ごとに変わる。届かない持ち主を融合しないと、融合が消すはずの`closure`が残り、同じ名前の
-    // 持ち上げた関数が入力によって違うABIを持つ (docs/spec/lir.mdの「追記」)。複製の一族も同じ理由で渡す
+    // 持ち上げた関数が入力によって違うABIを持つ(docs/spec/lir.mdの「追記」)。複製の一族も同じ理由で渡す
     let families = lifted
         .iter()
         .flat_map(|&(function, root)| [function, root])

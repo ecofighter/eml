@@ -662,7 +662,7 @@ pub trait ModuleSource {
     fn read(&self, package: PackageId, path: &ModulePath) -> Result<String, ReadError>;
 
     /// 1回の読み込みの要求が読むソース。ディレクトリの一覧のように、要求の間は変わらないとみなして覚えられるものを持つ
-    /// 実装が差し替える (docs/implementation/architecture.mdの「CLI と lib API」)。既定は自分自身である。
+    /// 実装が差し替える(docs/implementation/architecture.mdの「CLI と lib API」)。既定は自分自身である。
     fn snapshot(&self) -> Box<dyn ModuleSource + '_> {
         Box::new(self)
     }

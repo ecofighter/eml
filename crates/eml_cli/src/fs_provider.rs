@@ -142,7 +142,7 @@ impl Listing {
     }
 
     /// ディスクの上の名前と1文字ずつ比べる。macOSのように大文字小文字を区別しないファイルシステムで、
-    /// `import Report.Csv`が`report/Csv.em`に当たらないようにするため (docs/spec/modules.mdの「モジュール」)。
+    /// `import Report.Csv`が`report/Csv.em`に当たらないようにするため(docs/spec/modules.mdの「モジュール」)。
     /// ちょうど一致する名前を、大文字小文字だけが違う名前より先に取る。違う名前だけがあれば、ないと言うより実際の
     /// 名前を示すほうが直しやすいので、区別して返す。
     pub(crate) fn find(&self, name: &str) -> Found<'_> {

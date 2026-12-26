@@ -480,7 +480,7 @@ impl TypeStore {
     }
 
     /// 一番外側の矢印の線形性だけを比べない`lin_compatible_with`。宣言の参照は、一番外側の矢印が参照ごとの
-    /// 変数で、呼ばれる側のシグネチャの`Unr`と違ってよいため (docs/spec/types.mdの「値を読む式の矢印の線形性」)。
+    /// 変数で、呼ばれる側のシグネチャの`Unr`と違ってよいため(docs/spec/types.mdの「値を読む式の矢印の線形性」)。
     /// 一番外側の組は線形性を比べないので、`proven`には入れない。
     pub fn lin_compatible_inner(
         &self,

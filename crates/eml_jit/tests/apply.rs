@@ -331,7 +331,7 @@ fn a_closure_is_freed_on_its_last_use() {
         agree(&text);
         assert_eq!(native(&text), ("n=41015\n".to_string(), Ok(None)));
     }
-    // クロージャは、束縛する変数の印が`lin`でも`lin`ビットを持たない (docs/spec/object-model.mdの「`lin`ビット」)
+    // クロージャは、束縛する変数の印が`lin`でも`lin`ビットを持たない(docs/spec/object-model.mdの「`lin`ビット」)
     let text = "\
 entry entry$main
 fn k(n.0: int, b.1: tobj) -> tobj {
@@ -1111,7 +1111,7 @@ fn entry$main() -> unit {
 fn closures_and_partial_applications_have_no_lin_bit() {
     // 代役は関数の結果から呼ぶ値の欄をたどり、鎖のPAPの`lin`ビットを外から順に、続けてクロージャのもの、最後に
     // クロージャが捕まえた物体のものを記録する。印が`lin`の変数で束縛しても、クロージャもPAPもビットを持たない。
-    // 捕まえた`MutArray`だけが自分のビットを持つ (docs/spec/object-model.mdの「`lin`ビット」)
+    // 捕まえた`MutArray`だけが自分のビットを持つ(docs/spec/object-model.mdの「`lin`ビット」)
     let text = "\
 entry entry$main
 fn k(n.0: int, a.1: tobj, b.2: tobj, c.3: tobj) -> tobj {
@@ -1202,8 +1202,8 @@ fn entry$main() -> unit {
     assert_eq!(native(text), ("lin!\n".to_string(), Ok(None)));
 }
 
-/// 代役。試す関数を`int`の5で呼んでPAPを1つ受け、走査する語が3つの間は呼ぶ値の欄 (PAPの欄の1番) をたどる。走査する
-/// 語が2つのクロージャに着けば、捕まえた物体 (欄の1番) もたどる。通った物体の`lin`ビットを順に記録し、PAPを手放す。
+/// 代役。試す関数を`int`の5で呼んでPAPを1つ受け、走査する語が3つの間は呼ぶ値の欄(PAPの欄の1番)をたどる。走査する
+/// 語が2つのクロージャに着けば、捕まえた物体(欄の1番)もたどる。通った物体の`lin`ビットを順に記録し、PAPを手放す。
 /// 手放せなければ記録を空にする。
 ///
 /// # Safety

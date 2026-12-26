@@ -3250,19 +3250,19 @@ fn closure_kinds_returns_its_join_variables() {
             (v(bs[2]), v(k2)),
         ]
     );
-    // (b) どの上限も`Unr`なら、joinは変数を作らない
+    // (b)どの上限も`Unr`なら、joinは変数を作らない
     let mut table = Table::new(&context);
     let params = [table.int, table.string, table.unit];
     let (ty, _) = arrows_over(&mut table, &params);
     assert_eq!(table.closure_kinds(ty, 3, &[]), Vec::new());
-    // (c) 同じ上限はそのまま保つ
+    // (c)同じ上限はそのまま保つ
     let mut table = Table::new(&context);
     let b1 = table.fresh_lin_var();
     let params: Vec<Ty> = (0..3).map(|_| table.fresh_var_with(b1)).collect();
     let (ty, _) = arrows_over(&mut table, &params);
     table.solve_kinds();
     assert_eq!(table.closure_kinds(ty, 3, &[]), Vec::new());
-    // (d) 捕まえた値と引数の上限を1つのjoinにする
+    // (d)捕まえた値と引数の上限を1つのjoinにする
     let mut table = Table::new(&context);
     let b0 = table.fresh_lin_var();
     let captured = table.fresh_var_with(b0);
@@ -3892,7 +3892,7 @@ fn a_knot_closed_by_a_later_bind_is_reported_there() {
 
 #[test]
 fn closing_marks_no_node_of_a_label_argument() {
-    // 末尾を閉じる判定は末尾だけを読み、ラベルの型引数を歩かない。歩くと、今の row の型引数が深い本体で、包含の数と
+    // 末尾を閉じる判定は末尾だけを読み、ラベルの型引数を歩かない。歩くと、今のrowの型引数が深い本体で、包含の数と
     // 深さの積の時間がかかる
     let context = test_context();
     let mut table = Table::new(&context);

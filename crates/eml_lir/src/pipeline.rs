@@ -48,8 +48,8 @@ const PASSES: [(Pass, Run, Check); 7] = [
 
 /// 変換の直後の LIR に、box の挿入から `last` までをかける。入力の約束 (`tail`、`box`、`unbox`、RC の命令が
 /// ないこと) をエントリで確かめるので、手で書いた LIR を渡すテストもこの検査を通る
-/// (docs/spec/lir.md の「パスの順番」)。検査は debug ビルドでかける。上限を超えるプログラムは verifier が拒むので、
-/// 検査せずに進め、`Trusted::new` で利用者への誤りにする。
+/// (docs/spec/lir.mdの「パスの順番」)。検査はdebugビルドでかける。上限を超えるプログラムはverifierが拒むので、
+/// 検査せずに進め、`Trusted::new`で利用者への誤りにする。
 pub fn passes_until(program: &mut Program, last: Pass) {
     if cfg!(debug_assertions)
         && limits(program).is_ok()

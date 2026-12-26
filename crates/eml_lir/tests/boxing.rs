@@ -668,7 +668,7 @@ fn f(n.0: int) -> int {
 #[test]
 fn a_converted_struct_result_passes_its_box_on() {
     // 形を変えて受けた結果を一様な位置にも渡すときは、変換に使った箱をそのまま渡し、2つ目の箱を作らない。元の変数の印が
-    // `poly`なので、形の葉の`lin`は`poly`として渡り、`unr`のフィールドで受けられる (docs/spec/lir.mdの「box の挿入」)
+    // `poly`なので、形の葉の`lin`は`poly`として渡り、`unr`のフィールドで受けられる(docs/spec/lir.mdの「box の挿入」)
     let text = "\
 layout (,) { (,)(tobj, tobj) }
 entry f
@@ -698,7 +698,7 @@ fn f(c.0: tobj, p.1: (,){obj lin, int} poly) -> tobj poly {
 )]
 fn a_struct_result_of_another_layout_is_refused() {
     // フィールドのReprが合っても、箱の配置が違えば別の型の物体である。箱を`B`として読む`unbox`は開いた後の段でも正しい形なので、
-    // ここで止めないとどの検査も気づかない (docs/spec/lir.mdの「box の挿入」)
+    // ここで止めないとどの検査も気づかない(docs/spec/lir.mdの「box の挿入」)
     boxing_text(
         "\
 layout A { A(tobj, tobj) }
@@ -743,7 +743,7 @@ fn f(p.0: (,){(,){obj lin, int} lin, int} lin) -> (,){(,){obj lin, tobj}, int} l
 )]
 fn a_struct_result_whose_field_does_not_convert_is_refused() {
     // 箱の`tobj`のフィールドには`Int`の箱が入っていて、`float`としては読めない。開いた後の`con`と`unbox`は正しい形なので、
-    // ここで止めないとどの検査も気づかない (docs/spec/lir.mdの「box の挿入」)
+    // ここで止めないとどの検査も気づかない(docs/spec/lir.mdの「box の挿入」)
     boxing_text(
         "\
 layout (,) { (,)(tobj, tobj) }
@@ -764,7 +764,7 @@ fn f(p.0: (,){int, tobj}) -> (,){float, tobj} {
     expected = "internal error: the boxing pass cannot pass `q.1` ((,){(,){float, tobj}, int}) to (,){(,){int, tobj}, int} in `f`"
 )]
 fn a_struct_result_whose_nested_field_does_not_convert_is_refused() {
-    // 外側のフィールドはどちらも構造体で、内側のフィールドだけが変換できない (docs/spec/lir.mdの「box の挿入」)
+    // 外側のフィールドはどちらも構造体で、内側のフィールドだけが変換できない(docs/spec/lir.mdの「box の挿入」)
     boxing_text(
         "\
 layout (,) { (,)(tobj, tobj) }
@@ -786,7 +786,7 @@ fn f(p.0: (,){(,){int, tobj}, int}) -> (,){(,){float, tobj}, int} {
 )]
 fn a_struct_result_whose_field_drops_the_lin_mark_is_refused() {
     // 変数の印は`lin`で同じだが、最初のフィールドは`lin`を`unr`で受けるので、V2と同じく拒む。変換の要る2番目のフィールドが
-    // なければ箱を通らず、開いた後のV2が葉を比べる (docs/spec/lir.mdの「box の挿入」)
+    // なければ箱を通らず、開いた後のV2が葉を比べる(docs/spec/lir.mdの「box の挿入」)
     boxing_text(
         "\
 layout (,) { (,)(tobj, tobj) }

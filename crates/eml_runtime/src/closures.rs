@@ -69,7 +69,7 @@ crate::entries::table! {
     }
 }
 
-/// 引数を1つ持つPAPの物体を作り、走査する語をすべて書く。`lin`ビットは立てない (docs/spec/object-model.mdの
+/// 引数を1つ持つPAPの物体を作り、走査する語をすべて書く。`lin`ビットは立てない(docs/spec/object-model.mdの
 /// 「`lin`ビット」)。
 ///
 /// # Safety

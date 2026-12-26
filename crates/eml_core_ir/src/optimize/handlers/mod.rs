@@ -9,11 +9,11 @@
 //!   再開する節なら節の本体をその場に展開した形にする。それ以外の節なら、節の写し`<g>{k}`をその地点の継続の関数に
 //!   ついて複製したものを末尾で呼ぶ形にし、`never`の操作なら、後ろを捨てて節の関数を末尾で呼ぶ形にする
 //!
-//! どちらの形でも、大きい節の本体は`perform`ごとに写さず、どの地点からも1つの関数を呼ぶ (`copyable`)。状態を渡す形では
+//! どちらの形でも、大きい節の本体は`perform`ごとに写さず、どの地点からも1つの関数を呼ぶ(`copyable`)。状態を渡す形では
 //! `resume`を`return`に替えた`<g>{r}`を、末尾の経路の形では継続の閉包を受ける`<g>{k}`を呼ぶ。
 //!
 //! 入れ子のhandlerは内側から特殊化する。関数の依存の強連結成分を、依る先の成分から順に1度ずつ扱い、どのhandleも
-//! 1度だけ決める (`handlers`)。複製と継続の関数は、もう書き換わらないコードから作る。そのコードは名前ごとに決まって
+//! 1度だけ決める(`handlers`)。複製と継続の関数は、もう書き換わらないコードから作る。そのコードは名前ごとに決まって
 //! いるので、どのhandleを特殊化するかも、複製のコードも、handleを含む関数とそれが依る関数のコードだけで決まる
 //! (docs/spec/lir.mdの「追記」)。
 
@@ -54,16 +54,16 @@ struct Site {
 }
 
 /// 節の本体を`perform`の地点でどう使うか。節の関数のコードと、経路にあるその操作の`perform`の数で決まり、`fn`と
-/// `ctl`の書き方には依らない (docs/spec/core-ir.mdの「handler の節の形」)。
+/// `ctl`の書き方には依らない(docs/spec/core-ir.mdの「handler の節の形」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ClauseUse {
-    /// すぐに再開する節 (`resumes_at_once`)の本体を、地点ごとに展開する。
+    /// すぐに再開する節(`resumes_at_once`)の本体を、地点ごとに展開する。
     Inlined,
     /// すぐに再開する節で、どの地点からも1つの関数`<g>{r}`を呼ぶ。状態を渡す形だけが使う。値は、`perform`の結果の
     /// Reprと印である。
     Called(Repr, Mark),
     /// 地点から後ろの継続の関数を`k`に渡し、節の写しを末尾で呼ぶ。末尾の経路の形だけが使う。写しが地点ごとの
-    /// `<g>{k}{…}`か、どの地点も分け合う`<g>{k}`かは、g自身のhandleを決めた後のgで決める (`Copies::shared`)。値は、
+    /// `<g>{k}{…}`か、どの地点も分け合う`<g>{k}`かは、g自身のhandleを決めた後のgで決める(`Copies::shared`)。値は、
     /// そのときに使う、経路にある`perform`の数である。`never`の操作の節は`k`を受けないので、写さずに節の関数gその
     /// ものを末尾で呼ぶ。
     Continued { performs: usize },
@@ -106,7 +106,7 @@ fn resumes_at_once(clause: &CoreFn, c_functions: &[CFunction]) -> bool {
 }
 
 /// 経路にある`performs`個の`perform`の地点が、それぞれ節の本体を持ってよいか。地点が多くとも1つなら、写してもコードは
-/// 増えない。2つ以上なら、1つの所に書いてよい大きさの本体に限る (docs/spec/core-ir.mdの「特殊化の上限」)。`handle`を
+/// 増えない。2つ以上なら、1つの所に書いてよい大きさの本体に限る(docs/spec/core-ir.mdの「特殊化の上限」)。`handle`を
 /// 持つ本体は写さない。写した所ごとにその`handle`が写り、節の関数がちょうど1つの`handle`に属するというEPの前提
 /// (`crates/eml_core_ir/src/evidence/handlers.rs`の`entries`)に反するためである。
 fn copyable(clause: &CoreFn, performs: usize) -> bool {
@@ -350,13 +350,13 @@ pub(crate) fn handlers(program: &mut Program, translated: &mut Vec<bool>) -> Vec
     table.families
 }
 
-/// 成分をまたいで持つ複製の表。同じ鍵の複製は一度だけ作る。経路の関数は `handle` を持たないので書き換えられる
+/// 成分をまたいで持つ複製の表。同じ鍵の複製は一度だけ作る。経路の関数は`handle`を持たないので書き換えられる
 /// ことはなく、前の成分で作った複製はそのまま使える。
 #[derive(Default)]
 struct Table {
     /// 経路の関数と `return` の節の関数ごとの複製 `f{H}`。
     copies: FxHashMap<(FnIdx, FnIdx), FnIdx>,
-    /// 節の関数ごとの、`k`を閉包で受ける写し`<g>{k}`。地点ごとに写す節では`None`である (`Copies::shared`)。
+    /// 節の関数ごとの、`k`を閉包で受ける写し`<g>{k}`。地点ごとに写す節では`None`である(`Copies::shared`)。
     clause_copies: FxHashMap<FnIdx, Option<FnIdx>>,
     /// 節の関数ごとの、`resume`を`return`に替えた関数`<g>{r}`。
     clause_functions: FxHashMap<FnIdx, FnIdx>,
@@ -391,7 +391,7 @@ fn step(
         return handlers;
     }
     // タプルの配置と形は、複製が`program`を借りる前に足しておく。状態を渡す形のhandlerの経路の関数ごとに、元の
-    // 並びと、状態つきなら状態を足した並びを使う。状態つきの呼び出しは、結果を呼ぶ側の変数の並び (`passing::taken`) に状態を
+    // 並びと、状態つきなら状態を足した並びを使う。状態つきの呼び出しは、結果を呼ぶ側の変数の並び(`passing::taken`)に状態を
     // 足した並びで受ける。`<g>{r}`は、状態つきなら`perform`の結果に状態を足した並びを返す
     let mut lists = Vec::new();
     for handler in &handlers {
@@ -856,7 +856,7 @@ impl<'a> Perform<'a> {
 }
 
 /// 節`clause`の使い方。`performs`は経路にあるその操作の`perform`で、`state`は状態つきのhandlerの状態の引数である。
-/// handleを特殊化できなければ`None`を返す (docs/spec/core-ir.mdの「handler への特殊化」)。
+/// handleを特殊化できなければ`None`を返す(docs/spec/core-ir.mdの「handler への特殊化」)。
 fn clause_use(
     program: &Program,
     clause: &KnownFn,
@@ -900,17 +900,17 @@ fn clause_use(
     (fits && performs_fit(function, clause, operation, performs, use_)).then_some(use_)
 }
 
-/// handleの本体から、既知の直接の呼び出しでたどれる`yields`の関数 (経路の関数)。末尾の経路の形 (`Form::Tail`) は末尾の
-/// 位置の呼び出しだけを、状態を渡す形は末尾かどうかによらず、Hに触れる関数 (`touching`) への呼び出しだけをたどる。Hに
-/// 触れない関数はHのevidenceを引かないので、呼び出しをそのまま残してよい。経路の条件 (docs/spec/core-ir.mdの
-/// 「handler への特殊化」) に反する関数があれば`None`を返す。
+/// handleの本体から、既知の直接の呼び出しでたどれる`yields`の関数(経路の関数)。末尾の経路の形(`Form::Tail`)は末尾の
+/// 位置の呼び出しだけを、状態を渡す形は末尾かどうかによらず、Hに触れる関数(`touching`)への呼び出しだけをたどる。Hに
+/// 触れない関数はHのevidenceを引かないので、呼び出しをそのまま残してよい。経路の条件(docs/spec/core-ir.mdの
+/// 「handler への特殊化」)に反する関数があれば`None`を返す。
 /// 経路の外で`perform`か`mask`がHのevidenceを読むかは、呼ぶ相手と`apply`の`yields`の印で安全側に判断できる。yieldしうる
-/// 操作を持つエフェクトの`perform`は、それを含む関数の印に必ず表れ (docs/spec/types.mdの「row の具体化の記録」)、yieldしない
-/// 呼び出しの`mask`からは項目を除くためである (docs/spec/core-ir.mdの「`mask`の項目の除去」)。すべての操作が`never`の
-/// エフェクト (`IO`を含む) は、中断が巻き戻しで安いので対象にしない。
+/// 操作を持つエフェクトの`perform`は、それを含む関数の印に必ず表れ(docs/spec/types.mdの「row の具体化の記録」)、yieldしない
+/// 呼び出しの`mask`からは項目を除くためである(docs/spec/core-ir.mdの「`mask`の項目の除去」)。すべての操作が`never`の
+/// エフェクト(`IO`を含む)は、中断が巻き戻しで安いので対象にしない。
 ///
 /// ただし、付け直した印は再開する操作の`perform`だけをyieldの地点に数えるので、`never`の操作だけを起こす関数は印を失う。
-/// 扱うエフェクトが`never`の操作を持つときは、呼ぶ相手をtranslateの印 (`translated`) で見て、印の立った経路の外の関数を
+/// 扱うエフェクトが`never`の操作を持つときは、呼ぶ相手をtranslateの印(`translated`)で見て、印の立った経路の外の関数を
 /// 呼ぶhandleを残す。translateの印は関数のrowから決まり、エフェクトのラベルは再開する操作を持てばyieldしうるので、その
 /// `perform`も`mask`も見落とさない。印は名前ごとに決まるので、判断も名前ごとに決まる。
 fn path(
@@ -976,7 +976,7 @@ fn path(
 /// `perform`の引数が、節の引数と同じReprで、印も受け渡せる。節の本体は引数を置き換えて展開するので、Reprが違うと、boxの
 /// 挿入が直す呼び出しの境目がないまま、違うReprの値を使うことになるためである。展開する節では、引数の印が節の引数の印を
 /// 超えないことも求める。`unr`の引数の所に`poly`の値を置くと、展開した本体がその値を何度も使い、`unr`でない値を写す
-/// ことになるためである (docs/spec/lir.mdの「Kind の印の検査」のV1)。ほかの節は呼び出しで引数を渡すので、印は
+/// ことになるためである(docs/spec/lir.mdの「Kind の印の検査」のV1)。ほかの節は呼び出しで引数を渡すので、印は
 /// 受け渡せれば足りる。
 fn performs_fit(
     function: &CoreFn,
@@ -1060,7 +1060,7 @@ impl Copies<'_> {
     }
 
     /// 作った関数を置く。もとの関数の表を写して書き換えると、消した文だけが使っていた変数とスコープが残る。外側の
-    /// handlerはこの関数をまた写すので、残すと、表がhandlerの入れ子の段ごとに育つ (docs/spec/core-ir.mdの
+    /// handlerはこの関数をまた写すので、残すと、表がhandlerの入れ子の段ごとに育つ(docs/spec/core-ir.mdの
     /// 「入れ子の handler」)。
     fn place(&mut self, index: FnIdx, mut function: CoreFn) {
         function.compact_vars();
@@ -1081,7 +1081,7 @@ impl Copies<'_> {
         copy
     }
 
-    /// 節の関数`clause`の、どの地点も分け合う写し`<g>{k}`の番号。本体を地点ごとに写してよい節 (`copyable`)では
+    /// 節の関数`clause`の、どの地点も分け合う写し`<g>{k}`の番号。本体を地点ごとに写してよい節(`copyable`)では
     /// `None`である。節の関数はちょうど1つのhandleに属するので、写しの鍵は節の関数だけで、状態つきかどうかも`perform`の
     /// 数もそれで決まる。答えを節ごとに1度だけ決めるのは、地点ごとに節の大きさを数えると、手間が節の大きさと地点の数の
     /// 積になるためである。
@@ -1108,7 +1108,7 @@ impl Copies<'_> {
     /// `<g>{k}{<位置>=<継続の関数>/<捕獲の数>}` (`piece::clause_with_continuation`)。`resume k(v, s)`は継続の関数の
     /// 直接の呼び出しになる。継続の関数は`perform`の地点ごとに1つなので、複製もその地点だけから呼ばれる。名前は既知の
     /// 閉包の複製と同じ書き方で、写しと継続の関数の名前で決まり、コードもそれだけで決まる。複製するのは、本体を
-    /// 地点ごとに写してよい節 (`copyable`)だけである (docs/spec/core-ir.mdの「節の写しの、継続についての複製」)。
+    /// 地点ごとに写してよい節(`copyable`)だけである(docs/spec/core-ir.mdの「節の写しの、継続についての複製」)。
     fn continued(
         &mut self,
         clause: FnIdx,
@@ -1157,13 +1157,13 @@ impl Copies<'_> {
         }
     }
 
-    /// 末尾の経路の形の複製`f{H}`を作る。引数はfの引数、節と`return`の節の捕獲 (節の順)、状態つきなら状態の
+    /// 末尾の経路の形の複製`f{H}`を作る。引数はfの引数、節と`return`の節の捕獲(節の順)、状態つきなら状態の
     /// 順にする。
     ///
     /// H宛ての`perform`は、どれもそこで複製を終える。再開する操作では、`perform`より後ろを継続の関数`f{H}$hN`
     /// に切り出す。すぐに再開する節は本体を展開して、その`resume`を`f{H}$hN`の末尾呼び出しにする。それ以外の節は、
-    /// 節の写し`<g>{k}`を`f{H}$hN`の閉包について複製したものに、閉包の捕獲を渡して末尾で呼ぶ (`continued`)。本体を
-    /// 地点ごとに写さない節 (`copyable`)は、`f{H}$hN`の閉包を`k`として1つの`<g>{k}`に渡す。`never`の操作は後ろを捨て、
+    /// 節の写し`<g>{k}`を`f{H}$hN`の閉包について複製したものに、閉包の捕獲を渡して末尾で呼ぶ(`continued`)。本体を
+    /// 地点ごとに写さない節(`copyable`)は、`f{H}$hN`の閉包を`k`として1つの`<g>{k}`に渡す。`never`の操作は後ろを捨て、
     /// 節の関数を末尾で呼ぶ。状態をいつも関数の引数で渡すので、ブロックの間で状態を持ち回る必要がなく、組も確保しない。
     /// 展開した節の費用は`perform`ごとの末尾呼び出し1回である。
     ///
@@ -1172,7 +1172,7 @@ impl Copies<'_> {
     /// 順の通し番号である。接尾辞をEPの`$kN`と分けるのは、`f{H}`がほかのエフェクトでyieldするとき、EPが
     /// `f{H}$kN`を作り、名前が重なるためである。継続の関数は同じ複製の中からだけ、直接呼ばれるか値として使われる。
     /// どちらになるかは`perform`の操作の節の形で決まり、節の形は名前で決まる。`k`として渡す継続の関数は値として
-    /// 生まれるので内部の関数にし、末尾で呼ぶだけの継続の関数は内部の関数にしない (docs/spec/lir.mdの「関数の ABI」)。
+    /// 生まれるので内部の関数にし、末尾で呼ぶだけの継続の関数は内部の関数にしない(docs/spec/lir.mdの「関数の ABI」)。
     ///
     /// 続きは合流のブロックで止め、合流のブロックJからの続きは合流のブロックの関数`f{H}$hjJ`にする
     /// (`piece::region`)。Jはfでのブロックの番号である。接尾辞をEPの`$jJ`と分けるのも、`$hN`と同じ理由で
@@ -1385,7 +1385,7 @@ impl Copies<'_> {
             );
             let shared = self.shared(clause, shape.stateful, performs);
             let (target, closure) = if let Some(target) = shared {
-                // 捕獲のない閉包は関数の値で書く (docs/spec/core-ir.md)
+                // 捕獲のない閉包は関数の値で書く(docs/spec/core-ir.md)
                 let closure = (!live.is_empty()).then(|| {
                     let var = push_var(
                         &mut copy.code.vars,
@@ -1501,7 +1501,7 @@ struct Rewrite {
     /// もとの経路の関数 f。
     source: FnIdx,
     code: CoreFn,
-    /// 節の捕獲の引数 (`Shape::captures`)。
+    /// 節の捕獲の引数(`Shape::captures`)。
     captures: Vec<Atom>,
     state: Option<VarId>,
     /// ブロックごとの、合流のブロックか (`piece::joins`)。

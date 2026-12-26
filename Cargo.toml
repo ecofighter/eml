@@ -46,7 +46,7 @@ la-arena = "0.3"
 libc = "0.2"
 libloading = "0.9"
 # 字句解析を1つのループの状態機械にする。既定の生成は状態の関数が互いを呼び合い、深さがトークンの長さに比例する
-# (docs/implementation/architecture.mdの「`eml_syntax` の内部構成」)
+# (docs/implementation/architecture.mdの「`eml_syntax`の内部構成」)
 logos = { version = "0.16", features = ["state_machine_codegen"] }
 # 組んだアプリのobjectをテストが読む。読むのに要る部分だけを有効にする
 object = { version = "0.40", default-features = false, features = ["read", "std"] }
@@ -98,7 +98,7 @@ target-lexicon = "0.13"
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7.1"
 text-size = "1.1"
-# `eml_cli`がmanifestを読む。表に読むだけなので、書き出しと`preserve_order`は入れない (docs/implementation/architecture.mdの「外部 crate」)。
+# `eml_cli`がmanifestを読む。表に読むだけなので、書き出しと`preserve_order`は入れない(docs/implementation/architecture.mdの「外部 crate」)。
 # `unbounded`は切ったままにする。`toml`の鍵の列とインラインの入れ子の上限がなくなると、manifestの深さの上限が
 # `eml_cli`の解析の前の数えだけになる
 toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"] }

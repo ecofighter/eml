@@ -128,7 +128,7 @@ struct Callees<'a> {
     ids: Vec<FuncId>,
     /// 配置とコンストラクタごとの欄の位置。文ごとに作り直すと、フィールドを1つだけ読む`unpack`もフィールドの数だけ
     /// 手間がかかるので、下ろすプログラムごとに1回だけ作る。配置の番号はプログラムごとなので、REPLの入力をまたいで
-    /// 持たない (docs/spec/native.mdの「データ」)。
+    /// 持たない(docs/spec/native.mdの「データ」)。
     shapes: Vec<Vec<Shape>>,
 }
 
@@ -476,7 +476,7 @@ impl Definer<'_> {
             hashes.insert(name.to_string(), hash);
         }
         // 移すのはCLIFの文とハッシュを取った後で、位置を消した写しを取る前である。CLIFの文は下ろしが出したとおりの形を書き、
-        // 写しは定義するものと同じ形を比べる (docs/spec/native.mdの「入りのブロックへの移動」)
+        // 写しは定義するものと同じ形を比べる(docs/spec/native.mdの「入りのブロックへの移動」)
         if hoists {
             hoist::hoist(&mut ctx.func);
         }

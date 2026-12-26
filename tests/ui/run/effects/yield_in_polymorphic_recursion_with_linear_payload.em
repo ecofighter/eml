@@ -1,5 +1,5 @@
 -- 多相再帰の関数がyieldし、結果の組の中の`Option`が`Lin`の値を持つ。結果を開く`unbox`の持ち主は、yieldの確認の両方の
--- 行き先で要るフィールドを持つので、確認の前で手放す (docs/spec/lir.mdの「所有を取る時点」)
+-- 行き先で要るフィールドを持つので、確認の前で手放す(docs/spec/lir.mdの「所有を取る時点」)
 effect Out where
   out : Int -> Int
 

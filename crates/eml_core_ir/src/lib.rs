@@ -275,8 +275,8 @@ pub struct Block {
 }
 
 impl Block {
-    /// ブロックの中の変数の出現 (引数、束縛、使用、case のフィールド、着地の印) をすべて訪れる。変数の表を詰めるのに
-    /// 使う (`CoreFn::compact_vars`、docs/spec/core-ir.mdの「継続の関数」)。
+    /// ブロックの中の変数の出現(引数、束縛、使用、caseのフィールド、着地の印)をすべて訪れる。変数の表を詰めるのに
+    /// 使う(`CoreFn::compact_vars`、docs/spec/core-ir.mdの「継続の関数」)。
     pub(crate) fn for_each_var_mut(&mut self, mut f: impl FnMut(&mut VarId)) {
         self.params.iter_mut().for_each(&mut f);
         for stmt in &mut self.stmts {

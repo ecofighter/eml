@@ -1,5 +1,5 @@
 -- 取り消したタスクが、`FileIn`を入れた環境を待ちの間に持っている。巻き戻しが環境を手放してファイルを閉じるので、
--- 検査モードで漏れが出ない (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」、docs/spec/stdlib.mdの「取り消し」)。
+-- 検査モードで漏れが出ない(docs/spec/core-ir.mdの「ローカル関数の持ち上げ」、docs/spec/stdlib.mdの「取り消し」)。
 import std.Async (Async)
 import std.FileIn
 

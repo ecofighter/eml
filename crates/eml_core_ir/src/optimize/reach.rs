@@ -5,11 +5,11 @@ use crate::Program;
 use eml_extern::RuntimeEntry;
 use eml_lir::FnIdx;
 
-/// `program.entry`、`program.root`、ランタイムが名前で呼ぶ関数 (`RuntimeEntry`)、`also`から`Call::Direct`、
+/// `program.entry`、`program.root`、ランタイムが名前で呼ぶ関数(`RuntimeEntry`)、`also`から`Call::Direct`、
 /// `Rhs::MakeClosure`、`Atom::Fn`で届くかを、関数ごとに返す。
 pub(crate) fn reachable(program: &Program, also: impl IntoIterator<Item = FnIdx>) -> Vec<bool> {
     let mut reached = vec![false; program.functions.len()];
-    // エントリの関数と始めの関数はemlのコードから呼ばれないので、根にする (docs/spec/core-ir.mdの「最適化」)
+    // エントリの関数と始めの関数はemlのコードから呼ばれないので、根にする(docs/spec/core-ir.mdの「最適化」)
     let mut pending: Vec<FnIdx> = also.into_iter().collect();
     pending.push(program.entry);
     pending.extend(program.root);
@@ -34,7 +34,7 @@ pub(crate) fn reachable(program: &Program, also: impl IntoIterator<Item = FnIdx>
     reached
 }
 
-/// 届く関数 (`reachable`) だけを残し、元の順のまま`FnIdx`を振り直す。
+/// 届く関数(`reachable`)だけを残し、元の順のまま`FnIdx`を振り直す。
 pub(crate) fn retain_reachable(program: &mut Program) {
     let reached = reachable(program, []);
     if reached.iter().all(|&kept| kept) {

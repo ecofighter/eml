@@ -127,7 +127,7 @@ impl Table<'_> {
         }
     }
 
-    /// 持ち越しの制約。値の型の Kind の上限と、`mults` の成分の組ごとに出す。破れない組 (値の側が `Unr`、row の側が
+    /// 持ち越しの制約。値の型のKindの上限と、`mults`の成分の組ごとに出す。破れない組(値の側が`Unr`、rowの側が
     /// `Never` か `Once`) は出さない (docs/spec/types.md の「推論」)。
     pub fn carry(&mut self, value: Ty, mults: &[Bound<Multiplicity>]) {
         let lin = self.kind_bound(value);
@@ -159,7 +159,7 @@ impl Table<'_> {
     }
 
     /// 引数を `arity` 個まで受ける関数の、部分適用のクロージャの線形性。矢印 `i` (0 始まり) のクロージャは、先頭の
-    /// `i` 個の引数と `captured` を捕まえるので、その Kind 以上になる (docs/spec/types.md の「関数型」)。捕まえるものの
+    /// `i`個の引数と`captured`を捕まえるので、そのKind以上になる(docs/spec/types.mdの「関数型」)。捕まえるものの
     /// 上限は1つのjoinに持ち、矢印ごとに広げるので、制約は矢印ごとに高々3つである。返すのは、joinが作った変数を
     /// 作った順に並べたものである。
     pub fn closure_kinds(&mut self, ty: Ty, arity: usize, captured: &[Ty]) -> Vec<KindVar> {
@@ -309,7 +309,7 @@ impl Table<'_> {
                         push_unique(&mut mult, self.row_multiplicity_var(tail));
                     }
                 }
-                // `Shape` の番号と同じ順にするため、row の型引数の `σ` は型の型引数より前に並べる (`Closer::close`)
+                // `Shape`の番号と同じ順にするため、rowの型引数の`σ`は型の型引数より前に並べる(`Closer::close`)
                 TyShape::Con(_, _, rows) => {
                     for row in rows {
                         if let Tail::Var(tail) = self.resolve_row(row).tail

@@ -590,14 +590,14 @@ fn uses(function: &CoreFn) -> FxHashMap<VarId, Vec<Use>> {
 /// られるか。`replace`の`apply`と同じ場合分けである。
 ///
 /// `unr`でない引数を、箱を要する引数で受ける関数には直接渡さない。複製は閉包の関数の引数のReprを知って
-/// いるが、一様なinstanceの値は型変数の印 (`poly`) のままである。boxの挿入はこの値を`unbox`で読むだけなので、
-/// Perceusは値かその持ち主を`decref`で手放すことになり、`unr`でない値には出せない (docs/spec/lir.mdの
+/// いるが、一様なinstanceの値は型変数の印(`poly`)のままである。boxの挿入はこの値を`unbox`で読むだけなので、
+/// Perceusは値かその持ち主を`decref`で手放すことになり、`unr`でない値には出せない(docs/spec/lir.mdの
 /// 「Kind の印の検査」のV1)。構造体の引数も同じく外す。boxの挿入は、`tobj`で受けた構造体を、構造体を要する所には葉で、
 /// 一様な所には箱で渡す。`unr`でない値を枝ごとに両方で使うと、箱が消費した葉に`dup`が要り、これもV1が拒む。ソースの
 /// プログラムがこの形にならないのは、この条件が`unr`でない値を構造体の引数に渡さないためである。
 ///
 /// 直接の呼び出しは、引数と結果の変換も印の受け渡しも`apply`と同じく後のパスが受け持つので、ほかに条件を持たない。値を
-/// 組み立てる`con`と`closure`には、その命令の検査に通るときだけ書き換える (`con_fits`、`mark_fits`)
+/// 組み立てる`con`と`closure`には、その命令の検査に通るときだけ書き換える(`con_fits`、`mark_fits`)
 /// (docs/spec/core-ir.mdの「既知の閉包」)。
 pub(crate) fn rewritable(
     vars: &[VarInfo],
@@ -629,7 +629,7 @@ pub(crate) fn rewritable(
 }
 
 /// `args`を入れた値を`var`に束縛できる印か。`con`と`closure`が束縛する変数の印は、引数の印の合併以上でなければ
-/// ならない (docs/spec/lir.mdの「Kind の印の検査」の作る所の検査)。一様なinstanceでは、`poly`の引数を渡す`apply`の
+/// ならない(docs/spec/lir.mdの「Kind の印の検査」の作る所の検査)。一様なinstanceでは、`poly`の引数を渡す`apply`の
 /// 結果が`unr`でありうる。
 fn mark_fits(vars: &[VarInfo], var: VarId, mut args: impl Iterator<Item = Atom>) -> bool {
     let result = vars[var.0 as usize].mark;

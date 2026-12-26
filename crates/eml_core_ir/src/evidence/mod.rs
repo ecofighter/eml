@@ -36,7 +36,7 @@ pub fn evidence(program: &mut Program) {
     }
 }
 
-/// EP が作る補助の関数。使うときに作り、プログラムの末尾に足す
+/// EPが作る補助の関数。使うときに作り、プログラムの末尾に足す
 /// (docs/spec/core-ir.md の「EP が作る補助の関数」)。
 #[derive(Default)]
 pub(crate) struct Helpers {

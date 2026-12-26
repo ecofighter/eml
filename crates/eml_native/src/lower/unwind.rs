@@ -67,7 +67,7 @@ impl<'a> From<&'a UnwindPoint> for Point<'a> {
 }
 
 /// 関数の鎖のブロック。節点のブロックと共有の終わりは、初めて飛ぶときに作り、すべてのLIRのブロックを下ろした後に
-/// `fill_chains`が埋める (docs/spec/native.mdの「巻き戻しの地点」)。
+/// `fill_chains`が埋める(docs/spec/native.mdの「巻き戻しの地点」)。
 pub(super) struct Chains {
     /// `Unwinds.nodes`の節点ごとの、作ったブロック。
     nodes: Vec<Option<Block>>,

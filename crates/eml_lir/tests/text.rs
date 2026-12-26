@@ -251,7 +251,7 @@ fn f(p.0: obj) -> int {
 
 #[test]
 fn an_unpack_of_one_slot_round_trips() {
-    // 場所の形は`[k]`の後に変数を1つだけ書く (docs/spec/lir.mdの「テキストの形」)
+    // 場所の形は`[k]`の後に変数を1つだけ書く(docs/spec/lir.mdの「テキストの形」)
     let program = round_trip(
         "\
 layout (,,) { (,,)(tobj, tobj, tobj) }

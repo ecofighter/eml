@@ -1235,7 +1235,7 @@ fn a_list_literal_of_calls_owns_linear_values_at_unwind_points() {
 /// n個の値を作ってから、n個の`if`で1つずつ読む本体。`lent`なら読むのは値を貸す本当の呼び出しで、地点ごとに持つ値が
 /// 1つずつ入れ替わる。そうでなければ純粋な`==`で、地点の呼び出しは値を作る`name`だけなので、持つ値は1つずつ増える。
 /// どちらでも、関数の巻き戻しの表の節点の並びの合計は、地点の数をmとしてm⌈log₂m⌉ + mで抑えられる。地点ごとに
-/// 持つ値をすべて並べれば、合計はnの2乗になる (docs/spec/lir.mdの「巻き戻しの地点」)。
+/// 持つ値をすべて並べれば、合計はnの2乗になる(docs/spec/lir.mdの「巻き戻しの地点」)。
 #[test]
 fn unwind_chains_of_a_long_body_stay_within_n_log_n() {
     const N: usize = 1024;
@@ -1958,7 +1958,7 @@ fn a_split_switch_drops_what_the_switch_dropped() {
 }
 
 /// 多くの変数と`s`を捕まえて、`s`の後に1バイト足すローカル関数。環境から取り出した`s`の参照は、環境が死んで1つになるので、
-/// どの形の関数でも、左辺を写さずにその場で足す (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)。
+/// どの形の関数でも、左辺を写さずにその場で足す(docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)。
 #[test]
 fn a_capture_taken_from_an_environment_is_updated_in_place() {
     let n = 200;

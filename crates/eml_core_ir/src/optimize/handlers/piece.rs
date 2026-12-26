@@ -129,7 +129,7 @@ pub(crate) fn region(
             .unwrap_or_else(|| &added[index - function.vars.len()])
             .clone()
     };
-    // 表は元の関数のものを受ける。この本体が届かないスコープは、置くときに除く (`Copies::place`)
+    // 表は元の関数のものを受ける。この本体が届かないスコープは、置くときに除く(`Copies::place`)
     CoreFn {
         name: function.name.clone(),
         internal: false,
@@ -352,10 +352,10 @@ pub(crate) fn clause_with_k(
 
 /// 節の写し`<g>{k}`の`k`の位置を、そこへ渡す継続の関数の閉包`closure continuation(捕獲…)`について開いた複製
 /// (docs/spec/core-ir.mdの「節の写しの、継続についての複製」)。`k`の引数は捕獲ごとの新しい引数になる。そのRepr
-/// と印は継続の関数の捕獲の位置の引数から写し、印は`k`の印を超えない。既知の閉包の複製 (`Specializer::copy`) と
+/// と印は継続の関数の捕獲の位置の引数から写し、印は`k`の印を超えない。既知の閉包の複製(`Specializer::copy`)と
 /// 同じ作り方である。`count`は捕獲の数である。
 ///
-/// `k`への`apply`は、既知の閉包への`apply`と同じ規則 (`rewritable`) で書き換えられるとき、
+/// `k`への`apply`は、既知の閉包への`apply`と同じ規則(`rewritable`)で書き換えられるとき、
 /// `call continuation(捕獲…, 引数…)`にする。`mask`はそのまま残す。`drop k`は、`unr`でない捕獲の`drop`にする。
 /// 閉包を捨てると捕獲を手放すのと同じで、`unr`の捕獲はPerceusが手放す。それ以外の使う所では、その場で閉包を
 /// 作り直す。`unr`でない`k`は経路ごとに1回しか使われないので、捕獲もそれぞれの経路で1回だけ使われる。

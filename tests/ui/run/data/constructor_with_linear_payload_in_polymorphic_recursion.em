@@ -1,5 +1,5 @@
 -- 線形の値を包むコンストラクタを、多相再帰の関数に値として渡す。`f x`の結果は型の決まったReprを持つが、引数は`tobj`で、
--- コンストラクタのフィールドは`obj`なので、`con`にならない (docs/spec/core-ir.mdの「包む関数」)
+-- コンストラクタのフィールドは`obj`なので、`con`にならない(docs/spec/core-ir.mdの「包む関数」)
 data Items : Lin =
   | Last Int
   | More Int Items

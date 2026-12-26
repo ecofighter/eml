@@ -736,7 +736,7 @@ impl<'c> Table<'c> {
     }
 
     /// 延ばした束ねの容疑者がないか。ないとき、表は閉路を持たない(docs/implementation/architecture.mdの
-    /// 「`eml_types` の内部」)。
+    /// 「`eml_types`の内部」)。
     pub fn window_is_empty(&self) -> bool {
         self.window.is_empty()
     }

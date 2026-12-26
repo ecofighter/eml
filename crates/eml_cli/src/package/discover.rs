@@ -137,7 +137,7 @@ fn unreadable(shown: &str, reason: String) -> Error {
     Error::new(format!("cannot read `{shown}`: {reason}"))
 }
 
-/// ライブラリのディレクトリ`library` (表示は`shown`) の下を名前の順に前順で歩いて、モジュールを読む。ディレクトリの
+/// ライブラリのディレクトリ`library` (表示は`shown`)の下を名前の順に前順で歩いて、モジュールを読む。ディレクトリの
 /// 深さは入力の大きさなので、再帰しない。
 fn walk(library: &Path, shown: &str) -> Result<Vec<(ModulePath, String)>, Error> {
     let mut modules = Vec::new();

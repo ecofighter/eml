@@ -1,5 +1,5 @@
 -- 状態つきのhandlerの経路の関数が返す閉包を、呼ぶ側が何回も使う。閉包の印は、作る関数では`poly`で、呼ぶ側では`unr`である。
--- 複製の結果は呼ぶ側の変数の印で受ける (docs/spec/core-ir.mdの「handler の複製」)
+-- 複製の結果は呼ぶ側の変数の印で受ける(docs/spec/core-ir.mdの「handler の複製」)
 effect Tick where
   tick : Unit -> Unit
 

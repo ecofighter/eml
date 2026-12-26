@@ -580,7 +580,7 @@ pub(crate) fn translate(
 }
 
 /// 本体の`mask`をプログラムの表に入れ、`BodyTypes::mask_table`の順の番号を返す。型検査は項目をrestに現れた順に
-/// 記録するので、ここでエフェクトの番号の順に並べる (docs/spec/core-ir.mdの「変換の規則」)。
+/// 記録するので、ここでエフェクトの番号の順に並べる(docs/spec/core-ir.mdの「変換の規則」)。
 fn masks(builder: &mut ProgramBuilder, types: &BodyTypes) -> Vec<MaskRef> {
     let ProgramBuilder { effects, masks, .. } = builder;
     let table = types.mask_table.iter();
@@ -829,7 +829,7 @@ impl BodyCtx<'_> {
     /// 作るクロージャの型`closure_ty`の、まだ待つ`arity`個の引数の矢印を順に見て、`Unr`の矢印に着いたら、捕まえる
     /// 値の型`captured`と前の引数の型がすべて`Unr`であることを確かめる。後の矢印は部分適用の結果の矢印で、その結果は
     /// 捕まえた値と前の引数を持つためである。参照の検査と操作の検査は両側を比べるので、両側が同じに誤った印
-    /// (`Lin`の値を持つ`unr`のクロージャ) には気づけない (docs/spec/core-ir.mdの「食い違いがないことの検査」)。
+    /// (`Lin`の値を持つ`unr`のクロージャ)には気づけない(docs/spec/core-ir.mdの「食い違いがないことの検査」)。
     fn check_captures(&self, closure_ty: TypeId, arity: usize, captured: &[TypeId], what: &str) {
         let store = self.store;
         let restricted = |ty: &TypeId| store.linearity(*ty) != Lin::Unr;
@@ -931,7 +931,7 @@ struct FnLowering<'a> {
     shared: FxHashSet<VarId>,
     /// 決定木を出している道 (`pattern.rs`の`Path`)。
     path: Path,
-    /// この関数の値の出現 (`pattern.rs`の`Occs`)。
+    /// この関数の値の出現(`pattern.rs`の`Occs`)。
     occs: Occs,
     /// 持ち上げたガードの関数と、その捕まえる変数。ガードの節点は木の葉の数だけ出うるが、関数は1つである
     /// (docs/spec/core-ir.mdの「変換の規則」)。
@@ -1397,7 +1397,7 @@ impl<'a> FnLowering<'a> {
     }
 
     /// 環境から、この関数が使うフィールドを入口で取り出す。使う所で読むと、後の読みが環境を生かし、取り出した値の参照が
-    /// 2つになるので、消費する所でその場で更新できない (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)。
+    /// 2つになるので、消費する所でその場で更新できない(docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)。
     fn open_environment(&mut self) {
         let Some((key, used)) = self.environment else {
             return;

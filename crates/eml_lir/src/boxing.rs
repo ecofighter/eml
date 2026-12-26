@@ -496,7 +496,7 @@ impl Converter<'_> {
         fresh
     }
 
-    /// 型から起きない変換 (箱を要するスカラーと`obj`の間、違うスカラーどうし、`unit`と箱を要するスカラーの間、
+    /// 型から起きない変換(箱を要するスカラーと`obj`の間、違うスカラーどうし、`unit`と箱を要するスカラーの間、
     /// `Structs::rereads`でない構造体どうし、構造体とスカラーの間、位置に収まらない定数)。translateの出力では起きないので、内部の
     /// 誤りである。
     fn impossible(&self, atom: Atom, expected: Repr) -> ! {

@@ -494,7 +494,7 @@ fn a_rejected_input_leaves_the_session_unchanged() {
     .unwrap();
 }
 
-/// LIRの上限を超える入力は断り、セッションは変わらない (docs/spec/repl.mdの「結果の表示」)。
+/// LIRの上限を超える入力は断り、セッションは変わらない(docs/spec/repl.mdの「結果の表示」)。
 #[test]
 fn an_input_over_a_limit_leaves_the_session_unchanged() {
     eml_cli::on_the_run_thread(|| {

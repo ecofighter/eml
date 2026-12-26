@@ -16,24 +16,24 @@ use crate::ty::Linearity;
 /// 型の注釈の矢印の線形性の決め方。
 #[derive(Clone, Copy)]
 pub(crate) enum Arrows {
-    /// Kind 変数にして推論する。
+    /// Kind変数にして推論する。
     Inferred,
-    /// 一番外側の矢印だけを `Unr` にし、内側は推論する。トップレベルの関数のシグネチャに使う。
+    /// 一番外側の矢印だけを`Unr`にし、内側は推論する。トップレベルの関数のシグネチャに使う。
     OutermostUnr,
-    /// すべて `Unr` にする。`data` のフィールドの型に使う。表面の構文で `m` を書けないので、操作の引数の型と同じく
-    /// `Unr` に固定する (docs/spec/types.md の「Kind」)。
+    /// すべて`Unr`にする。`data`のフィールドの型に使う。表面の構文で`m`を書けないので、操作の引数の型と同じく
+    /// `Unr`に固定する(docs/spec/types.mdの「Kind」)。
     Unr,
-    /// クラスのメソッドのシグネチャと、既定のメソッドと instance のメソッドの関数のシグネチャ。戻り値の側に並ぶ矢印
-    /// だけを推論し、ほかの位置の関数型の矢印は `Unr` に固定する。メソッドは本体を持たず、引数の矢印の線形性を推論
-    /// できないためである (操作の引数とフィールドの関数型と同じ規則。docs/spec/types.md の「Kind」)。`outermost` は
+    /// クラスのメソッドのシグネチャと、既定のメソッドとinstanceのメソッドの関数のシグネチャ。戻り値の側に並ぶ矢印
+    /// だけを推論し、ほかの位置の関数型の矢印は`Unr`に固定する。メソッドは本体を持たず、引数の矢印の線形性を推論
+    /// できないためである(操作の引数とフィールドの関数型と同じ規則。docs/spec/types.mdの「Kind」)。`outermost`は
     /// 一番外側の矢印か。
     Method { outermost: bool },
-    /// 操作のシグネチャの、引数の個数の分の外側の矢印。引数の矢印は推論し、操作のスキームが `Unr` に固定する
-    /// (`declaration_schemes`)。`remaining` はこの矢印を含めて残っている外側の矢印の数である。
+    /// 操作のシグネチャの、引数の個数の分の外側の矢印。引数の矢印は推論し、操作のスキームが`Unr`に固定する
+    /// (`declaration_schemes`)。`remaining`はこの矢印を含めて残っている外側の矢印の数である。
     Operation { remaining: usize, outermost: bool },
-    /// 操作の結果の型。持つ変位は、節から見たこの位置の向きである。操作を呼ぶ側から節へ渡る位置 (受け取る側と両方向) の矢印は、
-    /// 節が値をどう使うかを推論できないので、引数と同じく `Unr` に固定する。節が作って渡す位置の矢印は推論し、節の
-    /// 中で `Unr` 以下にする (docs/spec/effects.md の「handler の意味」)。
+    /// 操作の結果の型。持つ変位は、節から見たこの位置の向きである。操作を呼ぶ側から節へ渡る位置(受け取る側と両方向)の矢印は、
+    /// 節が値をどう使うかを推論できないので、引数と同じく`Unr`に固定する。節が作って渡す位置の矢印は推論し、節の
+    /// 中で`Unr`以下にする(docs/spec/effects.mdの「handler の意味」)。
     OperationResult(Variance),
 }
 
@@ -64,7 +64,7 @@ impl Arrows {
         }
     }
 
-    /// 変位が `variance` の型引数の位置の決め方。
+    /// 変位が`variance`の型引数の位置の決め方。
     fn arg(self, variance: Variance) -> Arrows {
         match self {
             Arrows::OperationResult(at) => Arrows::OperationResult(at.then(variance)),
@@ -80,7 +80,7 @@ impl Arrows {
         }
     }
 
-    /// row のラベルの型引数の位置の決め方。
+    /// rowのラベルの型引数の位置の決め方。
     fn label(self) -> Arrows {
         self.arg(Variance::Both)
     }
@@ -116,7 +116,7 @@ pub(crate) fn lower_type(
     lower(table, types, rigids, id, Arrows::Inferred)
 }
 
-/// 矢印の線形性は `arrows` に従う。推論するものは Kind 変数にする (docs/spec/types.md の「関数型」)。
+/// 矢印の線形性は`arrows`に従う。推論するものはKind変数にする(docs/spec/types.mdの「関数型」)。
 pub(crate) fn lower(
     table: &mut Table,
     types: &Arena<TypeRef>,
@@ -126,7 +126,7 @@ pub(crate) fn lower(
 ) -> Ty {
     match &types[id].kind {
         TypeRefKind::Error => table.error,
-        // `Unit` は要素のないタプルである (docs/spec/records.md の「構成」)
+        // `Unit`は要素のないタプルである(docs/spec/records.mdの「構成」)
         TypeRefKind::Con(id, _, _) if *id == table.extern_type(ExternType::Unit) => table.unit,
         TypeRefKind::Con(id, _, _) if *id == table.extern_type(ExternType::Int) => table.int,
         TypeRefKind::Con(id, _, _) if *id == table.extern_type(ExternType::Float) => table.float,
@@ -140,8 +140,8 @@ pub(crate) fn lower(
             for (&arg, &variance) in args.iter().zip(variance) {
                 lowered.push(lower(table, types, rigids, arg, arrows.arg(variance)));
             }
-            // row の型引数は変位を両方とするので、ラベルの型引数と同じ決め方にする
-            // (docs/spec/types.md の「row の型引数」)
+            // rowの型引数は変位を両方とするので、ラベルの型引数と同じ決め方にする
+            // (docs/spec/types.mdの「row の型引数」)
             let rows = rows
                 .iter()
                 .map(|row| lower_row(table, types, rigids, row, arrows.label()))
@@ -165,7 +165,7 @@ pub(crate) fn lower(
             let param = lower(table, types, rigids, *param, arrows.param());
             let ret = lower(table, types, rigids, *ret, arrows.ret());
             let row = lower_row(table, types, rigids, row, arrows.label());
-            // `once` の矢印はどの位置でも `Lin` である (docs/spec/types.md の「1回だけ呼べる関数の型」)
+            // `once`の矢印はどの位置でも`Lin`である(docs/spec/types.mdの「1回だけ呼べる関数の型」)
             let lin = if *once {
                 ArrowLin::Known(Linearity::Lin)
             } else {
@@ -176,7 +176,7 @@ pub(crate) fn lower(
     }
 }
 
-/// row を表に下ろす。`arrows` はラベルの型引数の矢印の決め方である。
+/// rowを表に下ろす。`arrows`はラベルの型引数の矢印の決め方である。
 fn lower_row(
     table: &mut Table,
     types: &Arena<TypeRef>,
@@ -185,7 +185,7 @@ fn lower_row(
     arrows: Arrows,
 ) -> Row {
     match row {
-        // 省略した row は空の row である (docs/spec/types.md の「関数型」)
+        // 省略したrowは空のrowである(docs/spec/types.mdの「関数型」)
         RowRef::Omitted => Row::pure(),
         RowRef::Closed { effects, .. } => {
             Row::closed(lower_labels(table, types, rigids, effects, arrows))
@@ -194,7 +194,7 @@ fn lower_row(
             labels: lower_labels(table, types, rigids, effects, arrows),
             tail: Tail::Var(rigids.row(*tail)),
         },
-        // 未定義のエフェクトか、解決できない row 変数の跡。どのエフェクトも受け入れて、診断を連鎖させない
+        // 未定義のエフェクトか、解決できないrow変数の跡。どのエフェクトも受け入れて、診断を連鎖させない
         RowRef::Error => Row::error(),
     }
 }
@@ -220,11 +220,11 @@ fn lower_labels(
     labels
 }
 
-/// コンストラクタのスキームの型。`Some : a -> Option a` の形で、宣言の型引数で量化する。row の型引数も宣言の row 変数で
-/// 量化する (`Done : Iter <e> a`)。矢印の row は `<>` である。
-/// 一番外側の矢印は、トップレベルの関数と同じく何度でも呼べるので `Unr` にし、内側の矢印は推論する。部分適用の
-/// クロージャはそれまでの引数を捕まえるためである (docs/spec/types.md の「関数型」)。フィールドの型の中の矢印は
-/// `Unr` に固定する。
+/// コンストラクタのスキームの型。`Some : a -> Option a`の形で、宣言の型引数で量化する。rowの型引数も宣言のrow変数で
+/// 量化する(`Done : Iter <e> a`)。矢印のrowは`<>`である。
+/// 一番外側の矢印は、トップレベルの関数と同じく何度でも呼べるので`Unr`にし、内側の矢印は推論する。部分適用の
+/// クロージャはそれまでの引数を捕まえるためである(docs/spec/types.mdの「関数型」)。フィールドの型の中の矢印は
+/// `Unr`に固定する。
 pub(crate) fn lower_constructor(
     table: &mut Table,
     def: &TypeDef,
@@ -259,8 +259,8 @@ pub(crate) fn lower_constructor(
     ty
 }
 
-/// 操作のスキームの型。シグネチャの、引数の個数の分だけたどった最後の矢印に、操作のエフェクトだけの row を付ける
-/// (docs/spec/effects.md)。操作のシグネチャの外側の矢印には row を書けないので (E1007)、ほかの外側の矢印の row は
+/// 操作のスキームの型。シグネチャの、引数の個数の分だけたどった最後の矢印に、操作のエフェクトだけのrowを付ける
+/// (docs/spec/effects.md)。操作のシグネチャの外側の矢印にはrowを書けないので(E1007)、ほかの外側の矢印のrowは
 /// 空である。
 pub(crate) fn lower_operation(table: &mut Table, operation: &Operation, rigids: &Rigids) -> Ty {
     let arrows = match operation.arity {

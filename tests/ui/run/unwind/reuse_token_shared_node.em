@@ -1,6 +1,6 @@
 -- `reuse_token_io_failure`と同じく、生きているtokenを持ったまま`try_io`へ巻き戻す。
 -- `step`は呼び出しをまたいで`tag`の文字列も持つので、tokenは鎖の根でなく、根の下の節点に並ぶ
--- (docs/spec/native.md の「巻き戻しの地点」)。巻き戻しはその節点のtokenも手放す
+-- (docs/spec/native.mdの「巻き戻しの地点」)。巻き戻しはその節点のtokenも手放す
 import std.FileIn
 import std.List
 

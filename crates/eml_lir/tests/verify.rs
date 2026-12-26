@@ -4819,7 +4819,7 @@ b1(q.1: (,){{Vec3{{float, float, float}}, obj}}):
 }
 
 /// 構造体の`unpack`のフィールドの印は、葉ごとに、形の葉の印と値の印の小さいほう以上である。入れ子の構造体では、フィールドの
-/// 変数の形の葉を比べる (docs/spec/lir.mdの「Kind の印の検査」)。
+/// 変数の形の葉を比べる(docs/spec/lir.mdの「Kind の印の検査」)。
 #[test]
 fn a_struct_unpack_field_keeps_the_mark_of_the_shape() {
     let text = |value: &str, field: &str| {
@@ -4858,7 +4858,7 @@ fn f(p.0: (,){{(,){{obj poly, int}} poly, int}} poly) -> int {{
 }
 
 /// 構造体の箱は配置の`con`と同じ形のヒープの物体なので、`box`の束縛は`obj`か、束縛の位置で箱を受ける`tobj`である。
-/// `unbox`は`obj`からも`tobj`からも構造体を取り出す (docs/spec/lir.mdの「値の表現」)。
+/// `unbox`は`obj`からも`tobj`からも構造体を取り出す(docs/spec/lir.mdの「値の表現」)。
 #[test]
 fn a_struct_box_is_obj() {
     let text = |boxed: &str, from: &str| {

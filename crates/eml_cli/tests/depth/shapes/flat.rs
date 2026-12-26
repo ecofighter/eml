@@ -44,13 +44,13 @@ pub fn var_fns(n: usize) -> Source {
 }
 
 /// `f{i} x = f{i-1} x`の鎖。融合は展開の深さの予算ごとに呼び出しを1つ残すので、どの関数のスコープの表も予算の
-/// 深さで止まる (docs/spec/core-ir.mdの「融合が止まること」)。
+/// 深さで止まる(docs/spec/core-ir.mdの「融合が止まること」)。
 pub fn call_chain(n: usize) -> Source {
     chain(n, "f0 : Int -> Int\nf0 x = x\n", "")
 }
 
 /// `n`個のフィールドのレコードを作る`mk`を、鎖の`n`個の関数がそれぞれ1回呼ぶ。フィールドの2つを射影するので、`mk`を
-/// 展開すればレコードがそれぞれの関数に残り、コードが`n`の2乗になる (docs/spec/core-ir.mdの「インライン化」)。
+/// 展開すればレコードがそれぞれの関数に残り、コードが`n`の2乗になる(docs/spec/core-ir.mdの「インライン化」)。
 pub fn wide_callee(n: usize) -> Source {
     let mut text = format!(
         "data R = | R {{ {} }}\n\nmk : Int -> R\nmk x = R {{ {} }}\n\n",
@@ -81,7 +81,7 @@ pub fn wide_callee(n: usize) -> Source {
 }
 
 /// `n`個の呼び出しを持ち、書き換えると`x`を返すだけになる`big`を、鎖の`n`個の関数がそれぞれ1回呼ぶ。`big`が消した文の
-/// 変数とスコープを表に残すと、展開のたびにその表をたどり、手間が`n`の2乗になる (docs/spec/core-ir.mdの「融合」)。
+/// 変数とスコープを表に残すと、展開のたびにその表をたどり、手間が`n`の2乗になる(docs/spec/core-ir.mdの「融合」)。
 pub fn shrunk_callee(n: usize) -> Source {
     let mut text =
         "idf : Int -> Int\nidf x = x\n\nbig : Int -> Int\nbig x =\n  let a0 = idf x\n".to_string();
@@ -112,7 +112,7 @@ pub fn shrunk_callee(n: usize) -> Source {
 }
 
 /// `n`文の節`head`が受ける操作を、鎖の`n`個の関数がそれぞれ1回起こす。節の本体を`perform`の地点ごとに写すと、コードが
-/// `n`の2乗になる (docs/spec/core-ir.mdの「handler の節の形」)。
+/// `n`の2乗になる(docs/spec/core-ir.mdの「handler の節の形」)。
 fn long_clause(n: usize, head: &str, last: &str) -> Source {
     let mut text =
         "effect E where\n  op : Int -> Int\n\nu0 : Int -> <E, Panic> Int\nu0 k = op k\n\n"
@@ -206,7 +206,7 @@ pub fn handler_ops(n: usize) -> Source {
 }
 
 /// 既知の閉包と`n`個の整数を持つレコードを、`main`が`n`回渡す。レコードを引数に開くと、呼び出しごとにフィールドを
-/// 並べるので、コードが`n`の2乗になる (docs/spec/core-ir.mdの「`con` の値の形についての特殊化」)。
+/// 並べるので、コードが`n`の2乗になる(docs/spec/core-ir.mdの「`con`の値の形についての特殊化」)。
 pub fn known_record(n: usize) -> Source {
     let mut text = format!(
         "data R = | R {{ g : Int -> Int, {} }}\n\nloop : R -> Int -> <Panic> Int\nloop r k = if k == 0 then r.f0 else loop r (k - 1) + r.g k\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let r = R {{ g = fn x -> x, {} }}\n",
@@ -272,7 +272,7 @@ pub fn call_chain_rec(n: usize) -> Source {
 }
 
 /// `f{i}`が`f{i-1}`を2回呼び、1つ目の結果を使わない鎖。融合は両方を展開してから使われない1つ目を消すので、展開が
-/// 消したコードのスコープまで継ぐと、表が段ごとに2倍になる (docs/spec/core-ir.mdの「融合が止まること」)。
+/// 消したコードのスコープまで継ぐと、表が段ごとに2倍になる(docs/spec/core-ir.mdの「融合が止まること」)。
 pub fn dup_chain(n: usize) -> Source {
     let mut text = "f0 : Int -> Int\nf0 x = x\n\n".to_string();
     for k in 1..n {
@@ -738,7 +738,7 @@ pub fn guarded_arms(n: usize) -> Source {
     program(text)
 }
 
-/// 以下は文法の繰り返しを覆う形である (docs/implementation/testing.mdの「深さのコーパス」)。多くの形は幅の広い値や
+/// 以下は文法の繰り返しを覆う形である(docs/implementation/testing.mdの「深さのコーパス」)。多くの形は幅の広い値や
 /// 関数を`main`から使わないので、幅はLIRに届かず、前端の歩きだけを測る。
 const MAIN_OK: &str = "main : Unit -> <IO> Unit\nmain () = println \"ok\"\n";
 
@@ -2170,8 +2170,8 @@ fn local_lambdas(body: &mut String, n: usize) {
     }
 }
 
-/// `n`個のローカルのラムダ`g{k}`のタプルを`put`した後で、別の`n`個のラムダを呼ぶ。今の row のラベルの型引数は、
-/// 開いた row 変数を`n`個持つ。
+/// `n`個のローカルのラムダ`g{k}`のタプルを`put`した後で、別の`n`個のラムダを呼ぶ。今のrowのラベルの型引数は、
+/// 開いたrow変数を`n`個持つ。
 pub fn open_label_calls(n: usize) -> Source {
     let mut body = String::new();
     open_tuple(&mut body, n);
@@ -2183,7 +2183,7 @@ pub fn open_label_calls(n: usize) -> Source {
     store_body("", &body)
 }
 
-/// `n`個の開いた row を持つ関数のタプル`t`の行。
+/// `n`個の開いたrowを持つ関数のタプル`t`の行。
 fn open_tuple(body: &mut String, n: usize) {
     for k in 0..n {
         writeln!(body, "    let g{k} = fn u -> 0").unwrap();
@@ -2196,8 +2196,8 @@ fn open_tuple(body: &mut String, n: usize) {
     .unwrap();
 }
 
-/// どれも1つの型を`put`してローカルのラムダを呼ぶ`n`個のラムダ。呼び出しの今の row は、ラムダごとに別で、同じ
-/// `n`個の開いた row 変数を持つ型のラベルを持つ。
+/// どれも1つの型を`put`してローカルのラムダを呼ぶ`n`個のラムダ。呼び出しの今のrowは、ラムダごとに別で、同じ
+/// `n`個の開いたrow変数を持つ型のラベルを持つ。
 pub fn open_label_lambdas(n: usize) -> Source {
     let mut body = String::new();
     open_tuple(&mut body, n);
@@ -2545,7 +2545,7 @@ fn printing(imports: &str, value: &str) -> (String, String) {
 }
 
 /// `M{k}`が`M{k+1}`をimportする`n`個のモジュールの鎖。`cycle`なら、最後のモジュールをディレクトリ`D`に置いて`M0`を
-/// importする。同じディレクトリの中の循環はエラーでないためである (docs/spec/modules.mdの「importの循環」)。
+/// importする。同じディレクトリの中の循環はエラーでないためである(docs/spec/modules.mdの「importの循環」)。
 fn module_chain(n: usize, cycle: bool) -> Source {
     let mut files = vec![printing("import M0\n", "M0.v0")];
     for k in 0..n - 1 {

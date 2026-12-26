@@ -2906,7 +2906,7 @@ fn a_projection_unpacks_and_returns_the_field() {
 #[test]
 fn a_projection_binds_only_the_field_it_reads() {
     // 射影の`unpack`は読む場所だけを束縛する。ほかのフィールドは変数を持たないので、n個のフィールドの値のn個の射影が
-    // nの2乗の変数を作らない。フィールドが1つのコンストラクタも同じ形で書く (docs/spec/core-ir.mdの「変換の規則」)
+    // nの2乗の変数を作らない。フィールドが1つのコンストラクタも同じ形で書く(docs/spec/core-ir.mdの「変換の規則」)
     let text = "data P = | P { a : Int, b : String, c : Int }\ndata One = | One { v : String }\n\nf : (String, String, String) -> String\nf t = t.2\n\ng : P -> String\ng p = p.b\n\nh : One -> String\nh o = o.v\n\nmain : Unit -> <IO> Unit\nmain () =\n  println (f (\"x\", \"y\", \"z\"))\n  println (g (P { a = 1, b = \"q\", c = 2 }))\n  println (h (One { v = \"o\" }))";
     let ir = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&ir, "f"), @"
@@ -4060,7 +4060,7 @@ fn a_local_function_with_many_captures_takes_one_environment() {
 #[test]
 fn a_recursive_local_function_passes_its_environment_on() {
     // 自分への呼び出しは受け取った環境を渡す。環境の`con`は関数を定義する式の位置を、入口の`unpack`は関数の本体の式の
-    // 位置を持つ (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)
+    // 位置を持つ(docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)
     let rest = format!(
         "  let go k acc = if k == 0 then acc else go (k - 1) ({})\n  go 3 0\n",
         integer_sum(0..161)
@@ -4141,7 +4141,7 @@ fn a_group_with_many_captures_shares_one_environment() {
 #[test]
 fn a_lin_environment_is_opened_once_and_dropped_whole() {
     // `FileOut`を捕まえた関数は1回だけ使える。呼べば環境を入口で開き、`stop`で終わる枝では環境ごと手放す
-    // (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」、「戻らない呼び出しの前の `drop`」)
+    // (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」、「戻らない呼び出しの前の`drop`」)
     let rest = format!(
         "  let out = FileOut.create \"x\"\n  let finish () =\n    FileOut.close out\n    {}\n  if b > 5 then stop b else finish ()\n",
         integer_sum(0..160)
@@ -4180,7 +4180,7 @@ fn a_lin_environment_is_opened_once_and_dropped_whole() {
 #[test]
 fn a_lin_environment_of_unr_fields_is_dropped_after_it_is_opened() {
     // `Token`は`Lin`と宣言した型だが、フィールドを持たないので印は`unr`である。環境から`unr`でないフィールドを
-    // 取り出さないので、開いた直後に手放す。所有の段の検査まで通す (docs/spec/core-ir.mdの「変換の規則」)
+    // 取り出さないので、開いた直後に手放す。所有の段の検査まで通す(docs/spec/core-ir.mdの「変換の規則」)
     let head = "data Token : Lin =\n  | Token\n\nspend : Token -> Int\nspend t =\n  match t with\n    | Token -> 1\n\n";
     let rest = format!(
         "  let t = Token\n  let finish () = spend t + {}\n  finish ()\n",
@@ -4330,7 +4330,7 @@ fn taking_only_unr_fields_out_of_a_lin_value_drops_it() {
 fn taking_only_unr_fields_out_of_a_lin_struct_drops_nothing() {
     // 構造体になる`Lin`の値は箱を持たず、`unr`のフィールドはPerceusが1つずつ手放すので、分解した値を`drop`しない
     // (docs/spec/lir.mdの「構造体の形」)。`unr`の葉だけを持つ構造体は資源を持たないので、型が`Lin`でも印は`unr`で
-    // ある (docs/spec/core-ir.mdの「translate が決める印」)。所有の段の検査まで通す
+    // ある(docs/spec/core-ir.mdの「translate が決める印」)。所有の段の検査まで通す
     let text = "data Ledger : Lin =\n  | Ledger { entries : List Int, owner : String }\n\nempty : Ledger -> Bool\nempty l =\n  match l.entries with\n    | [] -> True\n    | _ -> False\n\nrename : Ledger -> Ledger\nrename l = { l | owner = \"b\" }\n\nmain : Unit -> <IO> Unit\nmain () = println (show (empty (rename (Ledger { entries = [1], owner = \"a\" }))))";
     let ir = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&ir, "empty"), @"
@@ -4358,7 +4358,7 @@ fn taking_only_unr_fields_out_of_a_lin_struct_drops_nothing() {
 fn a_lin_struct_without_rc_leaves_is_unr_and_its_owner_is_dropped() {
     // `unr`でないRCの葉を持たない構造体は、型が`Lin`でも印が`unr`である。ヒープの物体の持ち主から取り出す枝は
     // `unr`の変数しか束縛しないので、translateが持ち主を`drop`し、後で使う葉か箱をPerceusが`dup`する。`FileIn`を
-    // 持つ`Held`は`lin`のままで、持ち主を`release`する (docs/spec/core-ir.mdの「translate が決める印」)。
+    // 持つ`Held`は`lin`のままで、持ち主を`release`する(docs/spec/core-ir.mdの「translate が決める印」)。
     // `lir_text`がverifierと所有の段の検査を流す
     let text = "import std.FileIn (FileIn)
 
@@ -5176,7 +5176,7 @@ fn guard_node_falls_through_to_the_rows_below() {
 #[test]
 fn a_leaf_below_a_guard_drops_a_value_without_linear_fields() {
     // ガードの節点が開いた`Lin`の値の欄がどれも`unr`なら、欄だけを使う葉も、組み直した値を受け取る葉も、元の値を1回だけ
-    // `drop`する (docs/spec/core-ir.mdの「決定木の葉の`drop`」)
+    // `drop`する(docs/spec/core-ir.mdの「決定木の葉の`drop`」)
     let text = "data D : Lin = | A Int | B Int\n\neat : Int -> D -> <Panic> Int\neat n d = if n > 0 then eat (n - 1) d else match d with\n  | A k -> k\n  | B k -> k\n\nf : D -> <Panic> Int\nf d = match d with\n  | A k when k > 1 -> k\n  | A k when k > 0 -> 0\n  | y -> eat 1 y\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f (A 3)))";
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
     fn f(d.0: obj lin) -> int {
@@ -5761,7 +5761,7 @@ fn an_instance_method_name_does_not_depend_on_the_rest_of_the_program() {
 #[test]
 fn a_wildcard_row_enters_every_case_and_the_default() {
     // 最初の欄がワイルドカードの行は、`A`と`B`の場合にも`default`にも入る。行を写さずに共有しても、どの場合でも
-    // 同じ行列になる (docs/spec/core-ir.mdの「変換の規則」)
+    // 同じ行列になる(docs/spec/core-ir.mdの「変換の規則」)
     let text = "data T = | A Int | B Int | C\n\nf : T -> Int -> Int\nf t n = match (t, n) with\n  | (A x, 0) -> x\n  | (B y, 1) -> y\n  | (_, k) -> k\n\nmain : Unit -> <IO> Unit\nmain () = println (show (f C 2))";
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
     fn f(t.0: tobj, n.1: int) -> int {

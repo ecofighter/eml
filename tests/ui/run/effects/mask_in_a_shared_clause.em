@@ -1,5 +1,5 @@
 -- どの地点からも1つの関数を呼ぶ大きい節が、`mask`の付いた呼び出しを持つ。外側の2つの`S`のhandlerは特殊化で消える。
--- 渡した関数が何もしない呼び出しの`mask`は、消えたhandlerのevidenceを探さない (docs/spec/core-ir.mdの
+-- 渡した関数が何もしない呼び出しの`mask`は、消えたhandlerのevidenceを探さない(docs/spec/core-ir.mdの
 -- 「`mask`の項目の除去」)。
 
 effect Ask where

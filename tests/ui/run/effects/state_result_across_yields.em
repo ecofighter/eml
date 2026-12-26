@@ -1,5 +1,5 @@
 -- 状態を渡す形のhandlerの内側から、外側の`ctl`のhandlerへ継続を渡す。多相再帰の関数の結果は大きな`Int`、組、`Lin`の値を含む組、
--- 関数で、受けて変換する値はyieldの間はダミーである (docs/spec/lir.mdの「ダミーの値」)
+-- 関数で、受けて変換する値はyieldの間はダミーである(docs/spec/lir.mdの「ダミーの値」)
 effect Tick where
   tick : Unit -> Unit
 

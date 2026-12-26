@@ -236,7 +236,7 @@ fn substitute(block: &mut Block, substitution: &[Option<Atom>]) {
 
 /// 関数の本体を別の関数へ写すときの変数と出どころの付け替え。展開 (`fuse`) と節の写し (`handlers`) が使う。写した先の
 /// 変数は`vars`に足し、`map`は写す元の変数ごとの写した先の値である。写す元のスコープの表は写した先の表に継ぎ、写した
-/// 文と終端の出どころは`shift`の分だけずらす (docs/spec/lir.mdの「出どころ」)。
+/// 文と終端の出どころは`shift`の分だけずらす(docs/spec/lir.mdの「出どころ」)。
 pub(crate) struct Renamer<'a> {
     pub(crate) vars: &'a mut Vec<VarInfo>,
     source: &'a [VarInfo],

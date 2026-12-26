@@ -58,7 +58,7 @@ struct Dumper<'a> {
     program: &'a Program,
     typed: &'a TypedProgram,
     files: &'a SourceFiles,
-    /// ダンプは場所によらない正式な名前で修飾する (docs/spec/modules.mdの「標準ライブラリ」)
+    /// ダンプは場所によらない正式な名前で修飾する(docs/spec/modules.mdの「標準ライブラリ」)
     names: NamesView<'a>,
     /// `Shape::kind_names`が表示のために作る型を登録するので、型検査の結果の表は変えずに複製する
     types: TypeStore,

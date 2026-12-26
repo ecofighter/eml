@@ -249,7 +249,7 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
     }
 
     /// `var`を`value`に束縛する。巻き戻しの節点のブロックは、それを通るどの地点からも同じ値を読むので、変数ごとに
-    /// 値は1つでなければならない。どのビルドでも確かめる (docs/spec/native.mdの「巻き戻しの地点」)。
+    /// 値は1つでなければならない。どのビルドでも確かめる(docs/spec/native.mdの「巻き戻しの地点」)。
     pub fn bind(&mut self, var: VarId, value: Value) {
         let slot = &mut self.vars[var.0 as usize];
         assert!(

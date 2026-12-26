@@ -157,7 +157,7 @@ pub fn graft(host: &mut Vec<Scope>, guest: &[Scope], at: At) -> Shift {
 }
 
 /// スコープの表の最も深い展開の鎖の長さ。根は0で、ほかのスコープは親のスコープより1つ深い。親の番号は自分より
-/// 小さいので、表を前から1回たどれば決まる (docs/spec/lir.mdの「出どころ」)。
+/// 小さいので、表を前から1回たどれば決まる(docs/spec/lir.mdの「出どころ」)。
 pub fn depth(scopes: &[Scope]) -> usize {
     let mut depths = vec![0; scopes.len()];
     for (index, scope) in scopes.iter().enumerate() {
@@ -192,7 +192,7 @@ pub fn compact<'a>(scopes: &mut Vec<Scope>, ats: impl IntoIterator<Item = &'a mu
     }
 }
 
-/// 届くスコープだけを残した表への番号の写し (`compact`)。
+/// 届くスコープだけを残した表への番号の写し(`compact`)。
 struct Renumber {
     kept: Vec<bool>,
     numbers: Vec<ScopeId>,

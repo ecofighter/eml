@@ -1,4 +1,4 @@
--- `f{H}`の本体は、`return`の節を通して、ほかのエフェクトのevidenceを読む (docs/spec/core-ir.mdの「handler の複製」)
+-- `f{H}`の本体は、`return`の節を通して、ほかのエフェクトのevidenceを読む(docs/spec/core-ir.mdの「handler の複製」)
 effect Pick where
   multi pick : Unit -> Int
 

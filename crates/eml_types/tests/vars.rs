@@ -353,7 +353,7 @@ fn a_second_scope_in_an_escaped_type_is_reported_after_the_first_is_fixed() {
 }
 
 /// 組の1つの要素が脱出すると、組の型の全体が`Error`になる。ほかの要素の誤りと、型の決まらない`Nil`の誤りは、脱出を
-/// 直した後で報告する (docs/spec/types.mdの「範囲の外へ出る閉包」)。
+/// 直した後で報告する(docs/spec/types.mdの「範囲の外へ出る閉包」)。
 #[test]
 fn errors_beside_an_escaped_part_wait_for_the_escape() {
     let program = |value: &str| {

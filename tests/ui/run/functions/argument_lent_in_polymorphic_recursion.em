@@ -1,5 +1,5 @@
 -- 引数を読むだけの関数を、多相再帰の関数に値として渡す。`go`は一様なinstanceで動き、型変数の値の印は`poly`である。
--- 直接の呼び出しはその値を貸し、呼び出しの後で手放す (docs/spec/lir.mdの「Perceus」)
+-- 直接の呼び出しはその値を貸し、呼び出しの後で手放す(docs/spec/lir.mdの「Perceus」)
 data Box a = | Box a
 
 go : Int -> (a -> <Panic> b) -> a -> <Panic> b

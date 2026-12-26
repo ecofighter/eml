@@ -1,5 +1,5 @@
 -- 引数を読むだけで組を返す関数を、多相再帰の関数に値として渡す。直接の呼び出しは、開いた後は複数の値を束縛する。その形でも、
--- 貸した`poly`の値を呼び出しの後で手放す (docs/spec/lir.mdの「Perceus」)
+-- 貸した`poly`の値を呼び出しの後で手放す(docs/spec/lir.mdの「Perceus」)
 data Box a = | Box a
 
 ai : Int -> (a -> <Panic> b) -> a -> <Panic> b

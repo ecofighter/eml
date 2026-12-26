@@ -107,7 +107,7 @@ pub(super) struct Fuser<'a> {
 }
 
 /// 書き換えるのは、`reachable(program, also)`が届くとする関数だけである。handlerへの特殊化は、外側のhandlerが写した
-/// 複製を参照されないまま残す。`also`から届かないそうした複製 (状態を渡す形の複製) には、手間をかけない
+/// 複製を参照されないまま残す。`also`から届かないそうした複製(状態を渡す形の複製)には、手間をかけない
 /// (docs/spec/core-ir.mdの「融合」)。
 pub(crate) fn fuse(program: &mut Program, also: impl IntoIterator<Item = FnIdx>) {
     let live = reachable(program, also);
@@ -152,9 +152,9 @@ pub(crate) fn fuse(program: &mut Program, also: impl IntoIterator<Item = FnIdx>)
 struct Frame {
     index: usize,
     function: CoreFn,
-    /// 書き換えで生まれた呼び出しを展開した後の大きさの上限 (`GROWTH_FACTOR`)。
+    /// 書き換えで生まれた呼び出しを展開した後の大きさの上限(`GROWTH_FACTOR`)。
     limit: usize,
-    /// 書き換えで生まれた呼び出しを展開した回数 (`MAX_INLINE_ROUNDS`)。
+    /// 書き換えで生まれた呼び出しを展開した回数(`MAX_INLINE_ROUNDS`)。
     rounds: usize,
     phase: Phase,
     /// いまの回で、既知の閉包への`apply`を書き換えて生まれた呼び出しの結果の変数。複製に向けた呼び出しの結果と
@@ -274,14 +274,14 @@ impl Fuser<'_> {
                     let function = &mut frame.function;
                     let mut changed = blocks::fold_constant_switches(function);
                     blocks::prune(function);
-                    // つなげたブロックの引数を定数で置き換えると、つなげなかったブロックの `switch` も定数で分けることがある
+                    // つなげたブロックの引数を定数で置き換えると、つなげなかったブロックの`switch`も定数で分けることがある
                     if blocks::merge_jumps(function) {
                         changed = true;
                         blocks::fold_constant_switches(function);
                         blocks::prune(function);
                     }
                     changed |= known_con::resolve_known(function, self.structs);
-                    // 解いた `switch` のほかの行き先は、開いて消した `con` をまだ使っているので、jump threading の前に落とす
+                    // 解いた`switch`のほかの行き先は、開いて消した`con`をまだ使っているので、jump threadingの前に落とす
                     blocks::prune(function);
                     changed |= known_con::thread_jumps(function, self.structs);
                     blocks::prune(function);
@@ -356,15 +356,15 @@ impl Fuser<'_> {
             }
         }
         self.status[index] = Status::Done;
-        // 複製は、自分を直接呼ぶときだけ再帰する。値として自分を参照するだけの複製 (`Iter` の次の状態に自分の閉包を
-        // 入れる `map` の写し) は、書き換え終えればコードが決まり、展開しても展開した本体は展開し直さない
+        // 複製は、自分を直接呼ぶときだけ再帰する。値として自分を参照するだけの複製(`Iter`の次の状態に自分の閉包を
+        // 入れる`map`の写し)は、書き換え終えればコードが決まり、展開しても展開した本体は展開し直さない
         let recursive = if index < self.base {
             self.recursive[index]
         } else {
             references(&function, false).contains(&index)
         };
         // 展開の手間は本体の表の大きさにも比例するので、消した文だけが使っていた変数とスコープを除く。残すと、数文に
-        // 縮んだ関数を展開するたびに、書き換える前の大きさの分の手間がかかる (docs/spec/core-ir.mdの「融合」)
+        // 縮んだ関数を展開するたびに、書き換える前の大きさの分の手間がかかる(docs/spec/core-ir.mdの「融合」)
         function.compact_vars();
         function.compact_scopes();
         self.inlinable[index] = !recursive && inline::inlinable(&function);
@@ -465,7 +465,7 @@ impl Fuser<'_> {
 
     /// 書き換え終えていて、そのコードが名前で決まる関数か。元の関数は、いま書き換えている関数と違う SCC に入るときだけ
     /// である。同じ SCC の中の書き換えの順はプログラムによって変わるので、同じ SCC の関数を読むと、コードが順によって
-    /// 変わる。ただし直接の呼び出しの呼ばれる関数は先に書き換えるので、最初の展開 (`enter`) はそれを読んでよい。
+    /// 変わる。ただし直接の呼び出しの呼ばれる関数は先に書き換えるので、最初の展開(`enter`)はそれを読んでよい。
     /// 複製は、組に書き換えている複製がないときだけである (`refer`)。
     fn settled(&self, target: usize) -> bool {
         self.status[target] == Status::Done

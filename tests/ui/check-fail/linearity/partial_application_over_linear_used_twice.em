@@ -1,5 +1,5 @@
 -- `Lin`の値を捕まえた関数値は、部分適用した結果も`Lin`である。捕まえた値と前の引数のKindは、残りのどの矢印にも効くので、
--- 結果を2回使うと、どの作り方でも断る (docs/spec/types.mdの「関数型」)
+-- 結果を2回使うと、どの作り方でも断る(docs/spec/types.mdの「関数型」)
 import std.MutArray
 
 eat : MutArray Int -> <Panic> Int
@@ -96,7 +96,7 @@ record_field a =
 effect Ask where
   ask : Unit -> Int
 
--- 状態のあるhandlerの`k`は、状態を待つ2つ目の矢印も`Lin`である (docs/spec/effects.mdの「handler の意味」)
+-- 状態のあるhandlerの`k`は、状態を待つ2つ目の矢印も`Lin`である(docs/spec/effects.mdの「handler の意味」)
 continuation : Unit -> <Panic> Int
 continuation () =
   handle ask () from 0 with

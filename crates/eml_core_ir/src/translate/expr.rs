@@ -199,7 +199,7 @@ impl FnLowering<'_> {
 
     /// `unr`でない値から、`unpack`が束縛したフィールドのうち`unr`でないものを1つも取り出さないと、Perceusは
     /// フィールドの消費でこの値を`release`で解かず、残る`decref`はV1に反する。`Lin`と宣言した型のフィールドが
-    /// `unr`だけの値である。決定木の葉の`drop`と同じく、分解した直後に手放す (docs/spec/core-ir.mdの「変換の規則」)。
+    /// `unr`だけの値である。決定木の葉の`drop`と同じく、分解した直後に手放す(docs/spec/core-ir.mdの「変換の規則」)。
     pub(super) fn drop_unbound(&mut self, value: VarId, fields: &[VarId]) {
         let linear = |var: VarId| self.builder.mark(var) != Mark::Unr;
         if linear(value)
@@ -820,7 +820,7 @@ impl FnLowering<'_> {
     /// `atom`の本体。出どころは式の位置にしてある。
     ///
     /// `use`やラムダの入れ子では、1段ごとにこの`match`を通る再帰が重なる。腕の値をフレームに残さないように、
-    /// 重い腕は`#[inline(never)]`のメソッドに分ける (docs/implementation/testing.mdの「深さのコーパス」)。
+    /// 重い腕は`#[inline(never)]`のメソッドに分ける(docs/implementation/testing.mdの「深さのコーパス」)。
     fn atom_here(&mut self, id: ExprId) -> Atom {
         let body = self.ctx.body;
         match &body.exprs[id].kind {
@@ -929,8 +929,8 @@ impl FnLowering<'_> {
                 let name = self.ctx.hir[method].name.clone();
                 self.function_value(id, &name)
             }
-            // `let` の束縛の値は根にあるので、参照するたびに根から読む。根は `tobj` なので、型の Repr への変換は
-            // box の挿入が入れる (docs/spec/object-model.md の「セッションの根」)
+            // `let`の束縛の値は根にあるので、参照するたびに根から読む。根は`tobj`なので、型のReprへの変換は
+            // boxの挿入が入れる(docs/spec/object-model.mdの「セッションの根」)
             ValueItem::Binding(binding) => {
                 let root = self.ctx.hir[binding].root;
                 let ty = self.ty(id);
@@ -957,7 +957,7 @@ impl FnLowering<'_> {
         }
     }
 
-    /// 本体と節を、捕まえた変数を先頭の引数に持つ関数に持ち上げる (docs/spec/core-ir.md)。本体は `()` を受ける。
+    /// 本体と節を、捕まえた変数を先頭の引数に持つ関数に持ち上げる(docs/spec/core-ir.md)。本体は`()`を受ける。
     #[inline(never)]
     fn handle_value(
         &mut self,
@@ -971,7 +971,7 @@ impl FnLowering<'_> {
         let body = self.ctx.body;
         let effect = effect.expect("a program without errors handles a known effect");
         let ty = self.ty(id);
-        // 初期値は本体と節を持ち上げる前に評価する (docs/spec/expressions.md のパラメータ付き handler)
+        // 初期値は本体と節を持ち上げる前に評価する(docs/spec/expressions.mdのパラメータ付きhandler)
         let init_atom = match init {
             Some(init) => self.atom(init),
             None => Atom::Unit,
@@ -991,7 +991,7 @@ impl FnLowering<'_> {
             SourceKind::Handle,
             body.exprs[handled.body].range,
         );
-        // 本体の row は扱うエフェクトを含むので、本体はいつも yield しうる
+        // 本体のrowは扱うエフェクトを含むので、本体はいつもyieldしうる
         let handled_closure = self.lift(
             prefix.clone(),
             true,
@@ -1002,10 +1002,10 @@ impl FnLowering<'_> {
             None,
             source,
         );
-        // 状態のある handler は HIR の節の引数が状態を含む。状態のない handler だけ、
-        // 状態を `()` にして最後の引数で受ける (docs/spec/core-ir.md)
+        // 状態のあるhandlerはHIRの節の引数が状態を含む。状態のないhandlerだけ、
+        // 状態を`()`にして最後の引数で受ける(docs/spec/core-ir.md)
         let stateless = init.is_none();
-        // 節はエフェクトの操作の順に並べる。evidence のエントリの表は操作の番号で引く
+        // 節はエフェクトの操作の順に並べる。evidenceのエントリの表は操作の番号で引く
         let operations = self.ctx.hir[effect].operations.clone();
         let written: FxHashMap<OperationId, &OpClause> =
             clauses.iter().map(|clause| (clause.op, clause)).collect();
@@ -1015,7 +1015,7 @@ impl FnLowering<'_> {
                 .get(&op)
                 .expect("a program without errors has a clause for every operation");
             // 生の継続に結ぶ名前が`continuations`から漏れると、その名前を閉包として`apply`してしまう。
-            // 記憶の安全を守るため、debugでないビルドでも節ごとに確かめる (docs/spec/core-ir.mdの「変換の規則」)
+            // 記憶の安全を守るため、debugでないビルドでも節ごとに確かめる(docs/spec/core-ir.mdの「変換の規則」)
             if let Some(k) = clause.k() {
                 let body = self.ctx.body;
                 assert!(
@@ -1052,7 +1052,7 @@ impl FnLowering<'_> {
         self.bind_typed("t", ty, Rhs::call(call))
     }
 
-    /// 要素を左から評価し、コンストラクタが1つの `data` と同じ値にする (docs/spec/core-ir.md)。
+    /// 要素を左から評価し、コンストラクタが1つの`data`と同じ値にする(docs/spec/core-ir.md)。
     #[inline(never)]
     fn tuple_value(&mut self, id: ExprId, elements: &[ExprId]) -> Atom {
         let args: Vec<Atom> = elements.iter().map(|&element| self.atom(element)).collect();
@@ -1070,7 +1070,7 @@ impl FnLowering<'_> {
         // 最後に`Nil`から右の要素の順に`::`を積む。超えたら、持っていた値を順に蓄えに積み、後の要素は評価した
         // 直後に積んで、最後に蓄えを裏返す。後の呼び出しをまたいで持つのが蓄えの1つだけになり、巻き戻しと
         // yieldの地点が持つ値が要素の数の2乗にならない。どちらもループで組むので、要素が多くてもスタックは
-        // 深くならない (docs/spec/core-ir.mdの「変換の規則」)
+        // 深くならない(docs/spec/core-ir.mdの「変換の規則」)
         let ty = self.ty(id);
         let nil = Atom::Tag(self.ctx.hir[self.ctx.hir.lang.nil].tag);
         let mut items: Vec<Atom> = Vec::new();
@@ -1110,7 +1110,7 @@ impl FnLowering<'_> {
     #[inline(never)]
     fn record_value(&mut self, id: ExprId, ctor: ConstructorId, fields: &[(u32, ExprId)]) -> Atom {
         // フィールドの式を書いた順に評価してから、宣言の順に並べて作る
-        // (docs/spec/core-ir.md の「変換の規則」)
+        // (docs/spec/core-ir.mdの「変換の規則」)
         let mut args = vec![Atom::Unit; fields.len()];
         for &(field, value) in fields {
             args[field as usize] = self.atom(value);
@@ -1146,7 +1146,7 @@ impl FnLowering<'_> {
             ),
         };
         // 読む場所だけを束縛する。ほかのフィールドは記録の「線形性の規則」により`Unr`で、変数を持たず、値とともに
-        // 手放される。型検査がその前提を持つので、ここでは型を読み直さない (docs/spec/core-ir.mdの「変換の規則」)
+        // 手放される。型検査がその前提を持つので、ここでは型を読み直さない(docs/spec/core-ir.mdの「変換の規則」)
         let Atom::Var(value) = value else {
             unreachable!("a value with fields is a variable")
         };
@@ -1173,7 +1173,7 @@ impl FnLowering<'_> {
         // 具体化した型のReprで受ける。`con`の引数は後の決定木がパターンの変数に渡すので、作る式の
         // 引数と同じReprにそろえる。分ける更新は、上書きする、参照を数えるフィールドを初めて読む式の前で
         // 取り出し、そこから後の読みを`unpack`の変数にする。Perceusが古い値を借りたまま残さずに解けるため
-        // である (docs/spec/core-ir.mdの「変換の規則」)
+        // である(docs/spec/core-ir.mdの「変換の規則」)
         let value = self.atom(base);
         let update = &self.ctx.types.updates[id];
         let ctor = self.program.ctor(self.ctx.hir, self.ctx.store, update.ctor);
@@ -1218,8 +1218,8 @@ impl FnLowering<'_> {
     #[inline(never)]
     fn interpolation_value(&mut self, segments: &[Segment]) -> Atom {
         // 穴を評価するたびにつなぐので、穴の呼び出しをまたいで生きているのは組み立て中の文字列だけである。
-        // 連結は、導出した `Show` と同じく extern を直接呼び、ユーザーの `++` によらない
-        // (docs/spec/core-ir.md の「変換の規則」)
+        // 連結は、導出した`Show`と同じくexternを直接呼び、ユーザーの`++`によらない
+        // (docs/spec/core-ir.mdの「変換の規則」)
         let mut acc: Option<Atom> = None;
         for segment in segments {
             let part = match segment {
@@ -1234,7 +1234,7 @@ impl FnLowering<'_> {
         acc.expect("an interpolation has a hole")
     }
 
-    /// `Unr` の変数は値を読み、配列の変数は取り出す (docs/spec/core-ir.md の「`var` の変換」)。
+    /// `Unr`の変数は値を読み、配列の変数は取り出す(docs/spec/core-ir.mdの「`var`の変換」)。
     #[inline(never)]
     fn var_get(&mut self, id: ExprId, var: HirVar) -> Atom {
         let op = match self.ctx.types.vars[var].class {

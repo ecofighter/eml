@@ -37,7 +37,7 @@ pub fn perceus(program: &mut Program) {
 
 fn insert_rc(function: &mut LirFn, layouts: &[Layout], lends: Lends) {
     // 生存は所有しうる変数(`counted`)の上で求める。エントリで手放す変数を生存集合の差で求めるので、ほかの変数が
-    // 集合にあると、差がそれらの変数の数だけ手間を取り、何も出さずに時間が2乗になる(docs/spec/lir.mdの「Perceus の
+    // 集合にあると、差がそれらの変数の数だけ手間を取り、何も出さずに時間が2乗になる(docs/spec/lir.mdの「Perceusの
     // 時間」)。振り分けのパスも同じ`counted`で数えるので、その見積もりはここで手放す数と同じ変数の上にある
     let counted = counted(function);
     let vars = Vars::Counted(&counted);
@@ -535,7 +535,7 @@ impl Fields<'_> {
             return;
         }
         // 末尾呼び出しと`jump`は、呼んだ側から借りた変数だけを貸す。末尾呼び出しの後には呼び出し元のフレームがなく、
-        // 合流するブロックは入った辺を区別できないためである (docs/spec/lir.mdの「verifier」)。そういう変数は所有にならず、
+        // 合流するブロックは入った辺を区別できないためである(docs/spec/lir.mdの「verifier」)。そういう変数は所有にならず、
         // どの持ち主にも属さないので、置く命令を変えない。そこで`lent`は空で渡し、`jump`の引数どうしを比べる手間を省く
         debug_assert!(
             self.consumed(|f| term.kind.for_each_lent(&self.lends, f))
@@ -620,7 +620,7 @@ impl Fields<'_> {
             }
         }
         // yieldの確認はブロックの最後の文でなければならないので、持ち主はその前で解く。RCの命令はyieldを始めず、yield中の
-        // ダミーの値にも使えるので、確認の前に動かしても意味は変わらない (docs/spec/lir.mdの「yieldの確認までの間」)
+        // ダミーの値にも使えるので、確認の前に動かしても意味は変わらない(docs/spec/lir.mdの「yieldの確認までの間」)
         let check = out.pop_if(|stmt| {
             matches!(
                 &stmt.kind,

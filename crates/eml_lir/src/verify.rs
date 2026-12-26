@@ -984,7 +984,7 @@ struct Recorder {
 }
 
 impl Recorder {
-    /// 地点の鎖を作り、表を返す (docs/spec/lir.mdの「巻き戻しの地点」)。
+    /// 地点の鎖を作り、表を返す(docs/spec/lir.mdの「巻き戻しの地点」)。
     fn finish(mut self, function: &LirFn, sets: &mut LiveSets) -> Unwinds {
         let is_token = |var| function.repr(var) == Repr::Token;
         let (nodes, heads) = unwind::chains(sets, &self.sets, is_token);
@@ -2126,7 +2126,7 @@ impl<'a> Checker<'a> {
                     ));
                 }
                 // 構造体の箱は配置の`con`と同じ形のヒープの物体なので`obj`である。束縛の位置の`tobj`の変数も
-                // じかに箱を受ける。その束縛は開くパスが`obj`の変数に替える (docs/spec/lir.mdの「値の表現」)
+                // じかに箱を受ける。その束縛は開くパスが`obj`の変数に替える(docs/spec/lir.mdの「値の表現」)
                 let repr = self.function.repr(var);
                 let (boxed, of, fits) = match *atom {
                     Atom::Var(operand)

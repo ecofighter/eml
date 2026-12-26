@@ -108,7 +108,7 @@ pub(super) enum AmbientSource {
 
 impl BodyCheck<'_, '_> {
     /// 診断の文言に書く型。推論の途中で書き出すので、その場で短命の `Exporter` を作る。診断にしか使わない型が表に
-    /// 残っても、後の段階は ID で引かないので害はない。表示のための書き出しなので、深い型でも表示に要る節点だけを
+    /// 残っても、後の段階はIDで引かないので害はない。表示のための書き出しなので、深い型でも表示に要る節点だけを
     /// 書き出す。
     pub(super) fn show(&mut self, ty: Ty) -> String {
         let names = self.program.names.view(Some(self.function_id.module));
@@ -234,7 +234,7 @@ impl BodyCheck<'_, '_> {
             }
             Err(UnifyError::MissingRowVar(var)) => vec![var],
             Err(UnifyError::EffectArgs { left, right }) => {
-                // 呼び出し先の row が左辺である (`Table::include_callee`)
+                // 呼び出し先のrowが左辺である(`Table::include_callee`)
                 if report {
                     let found = self.show_label(&left);
                     let allowed = self.show_label(&right);

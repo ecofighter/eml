@@ -1408,7 +1408,7 @@ fn repl_test_file_sees_dev_dependencies() {
     assert_eq!(stderr.matches("[E1064]").count(), 1, "{stderr}");
 }
 
-/// 大文字と小文字だけが違う名前が2つ以上あるときは、バイトの順で最も小さいものを示す (docs/spec/modules.mdの
+/// 大文字と小文字だけが違う名前が2つ以上あるときは、バイトの順で最も小さいものを示す(docs/spec/modules.mdの
 /// 「モジュール」)。macOSとWindowsのファイルシステムは、そういう名前を1つのディレクトリに並べて置けない。
 #[cfg(target_os = "linux")]
 #[test]
@@ -1441,7 +1441,7 @@ fn the_smallest_differently_cased_name_is_reported() {
     );
 }
 
-/// 同じ名前の組が2つあるときは、番号の組がいちばん小さいものを報告する (docs/spec/modules.mdの「パッケージ」)。
+/// 同じ名前の組が2つあるときは、番号の組がいちばん小さいものを報告する(docs/spec/modules.mdの「パッケージ」)。
 /// 番号は依存のキーの順に振るので、`x`の組は(1, 4)、`y`の組は(2, 3)である。
 #[test]
 fn the_pair_of_equal_names_with_the_smallest_numbers_is_reported() {

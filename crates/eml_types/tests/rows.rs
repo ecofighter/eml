@@ -325,8 +325,8 @@ fn a_constraint_on_a_type_with_only_row_arguments_is_parenthesized() {
 
 #[test]
 fn a_free_tail_in_the_ambient_label_argument_is_closed() {
-    // `g` の row の自由な末尾は、今の row の `Store` の型引数の中にだけ現れる。どの引数もエフェクトを持ち込まないので
-    // `<>` に閉じ、`Store` の型引数は有限の型になる (docs/spec/types.md の「呼び出しの包含を解く」)
+    // `g`のrowの自由な末尾は、今のrowの`Store`の型引数の中にだけ現れる。どの引数もエフェクトを持ち込まないので
+    // `<>`に閉じ、`Store`の型引数は有限の型になる(docs/spec/types.mdの「呼び出しの包含を解く」)
     let text = "effect Store s where\n  put : s -> Unit\n\nseq : Unit -> Int -> Int\nseq _ n = n\n\nf : Unit -> Int\nf () =\n  let h = fn g -> seq (put g) (g ())\n  0";
     insta::assert_snapshot!(check_text(text), @"
     -- Main
@@ -341,7 +341,7 @@ fn a_free_tail_in_the_ambient_label_argument_is_closed() {
 
 #[test]
 fn a_tail_outside_the_ambient_label_argument_is_closed() {
-    // `g` の row の末尾は、今の row の `Store` の型引数に現れない。`g` の row は `<>` に閉じる
+    // `g`のrowの末尾は、今のrowの`Store`の型引数に現れない。`g`のrowは`<>`に閉じる
     let text = "effect Store s where\n  put : s -> Unit\n\nseq : Unit -> Int -> Int\nseq _ n = n\n\nf : Unit -> Int\nf () =\n  let h = fn g -> seq (put 1) (g ())\n  0";
     insta::assert_snapshot!(check_text(text), @"
     -- Main

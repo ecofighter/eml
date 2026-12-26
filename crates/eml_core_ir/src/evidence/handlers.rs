@@ -734,7 +734,7 @@ impl Out<'_> {
 
     /// `mask`のある呼び出しは、`evv`から項目が飛ばすevidenceを除いてから呼び、戻ったら元の`evv`に戻す。呼ばれる関数が
     /// `yields`でなくてもyieldの地点にするのは、遅い道でκを`mask$`で包むためである。囲む関数が`yields`でなければ、
-    /// 呼び出しもyieldしないので、地点にしない (docs/spec/core-ir.mdの「`mask` の包み」)。
+    /// 呼び出しもyieldしないので、地点にしない(docs/spec/core-ir.mdの「`mask`の包み」)。
     fn masked_call(
         &mut self,
         annotations: &mut Annotations,

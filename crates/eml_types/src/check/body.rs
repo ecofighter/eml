@@ -837,7 +837,7 @@ impl<'c> BodyCheck<'_, 'c> {
         let name = callee_subject(self.program, body, callee);
         let (mut ty, declared) = match &callee_expr.kind {
             // 呼ばれる位置のトップレベルの値は開かずに具体化し、矢印の row を宣言のまま記録する。持ち越し規則は宣言の
-            // row で判定する (docs/spec/effects.md の「継続の多重度と持ち越し規則」)。宣言の矢印は、型変数に型が
+            // rowで判定する(docs/spec/effects.mdの「継続の多重度と持ち越し規則」)。宣言の矢印は、型変数に型が
             // 入る前のここで数える
             ExprKind::Path(res @ Res::Item(_)) => {
                 let ty = self.path(callee, *res, callee_expr.range, false);
@@ -915,7 +915,7 @@ impl<'c> BodyCheck<'_, 'c> {
             .calls
             .insert(id, CallRows::Call { arrows, performs });
         ty = self.table.widen_outer_lin(ty);
-        // 部分適用の残りは、宣言に書いた矢印の戻り値の側の row を開く。引数が閉じた宣言の row 変数も開くため、
+        // 部分適用の残りは、宣言に書いた矢印の戻り値の側のrowを開く。引数が閉じた宣言のrow変数も開くため、
         // 引数を合わせた後で開く
         ty = self
             .table

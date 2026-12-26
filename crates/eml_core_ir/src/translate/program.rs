@@ -1384,7 +1384,7 @@ pub(super) fn var_perform_call(
     }
 }
 
-/// エフェクトの表。`EffectIndex` と同じ順に並べる。操作の Repr は操作のスキームの型から決め、型変数は `repr` が
+/// エフェクトの表。`EffectIndex`と同じ順に並べる。操作のReprは操作のスキームの型から決め、型変数は`repr`が
 /// `tobj` にする (docs/spec/lir.md の「エフェクトの位置」)。`var` のエフェクトの操作は、変数の宣言の中の型から決める。
 pub(super) fn effect_table(
     hir: &HirProgram,

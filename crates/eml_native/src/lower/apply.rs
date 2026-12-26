@@ -471,8 +471,8 @@ impl<M: Module> FnLower<'_, '_, M> {
     }
 
     /// `closure function(args)`の値。`eml_rt_alloc_data`で物体を作り、コードの語と捕まえた値を欄に書く。タグは
-    /// まだ待つ引数の数で、`args`の所有は物体へ移る (docs/spec/native.mdの「関数の値」)。束縛する変数の印が`lin`でも
-    /// `lin`ビットは立てない。部分適用の結果は共有してよい値になりうるためである (docs/spec/object-model.mdの
+    /// まだ待つ引数の数で、`args`の所有は物体へ移る(docs/spec/native.mdの「関数の値」)。束縛する変数の印が`lin`でも
+    /// `lin`ビットは立てない。部分適用の結果は共有してよい値になりうるためである(docs/spec/object-model.mdの
     /// 「`lin`ビット」)。
     pub(super) fn closure_value(&mut self, function: FnIdx, args: &[Atom]) -> Value {
         let program = self.callees.program;
@@ -518,7 +518,7 @@ impl<M: Module> FnLower<'_, '_, M> {
         args: &[Atom],
     ) {
         // どの関数の値も高々`MAX_PARAMS`個の引数を待つので、それより多い引数の所では、数がちょうどの道もPAPの道も
-        // 通らない。ちょうどの道の署名はx64の`tail`の引数の上限を超えうるので、作らない (docs/spec/native.mdの「関数の値」)
+        // 通らない。ちょうどの道の署名はx64の`tail`の引数の上限を超えうるので、作らない(docs/spec/native.mdの「関数の値」)
         let (join, result) = if args.len() > MAX_PARAMS {
             let values = self.operands(callee, args);
             let join = self.b.create_block();
@@ -709,7 +709,7 @@ impl<M: Module> FnLower<'_, '_, M> {
     /// `apply`の`ctx`、呼ぶ値、引数の語。検査モードでは、呼ぶ値のコードの語がタグで呼ぶコードであることを確かめる。
     fn operands(&mut self, callee: Atom, args: &[Atom]) -> Vec<Value> {
         // オペランドを`tobj`の語として読めるのは、verifierがどのオペランドも`tobj`の位置と比べるからである。`never`の
-        // 束縛だけは別のReprでも通るが、そこへは実行が着かない (docs/spec/lir.mdの「verifier」)。下ろしはその規則に頼り、
+        // 束縛だけは別のReprでも通るが、そこへは実行が着かない(docs/spec/lir.mdの「verifier」)。下ろしはその規則に頼り、
         // 別に確かめない
         let clo = self.atom(callee, Repr::TObj);
         let mut values = vec![self.ctx, clo];

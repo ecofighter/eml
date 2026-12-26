@@ -111,7 +111,7 @@ pub struct Constructor {
 }
 
 impl Constructor {
-    /// 名前 `name` のフィールドの、宣言の中の番号。宣言で重複した名前(E1045)は、最初の番号である。
+    /// 名前`name`のフィールドの、宣言の中の番号。宣言で重複した名前(E1045)は、最初の番号である。
     pub fn field_index(&self, name: &str) -> Option<u32> {
         self.field_indices.get(name).copied()
     }

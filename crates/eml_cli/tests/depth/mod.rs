@@ -1,5 +1,5 @@
 //! 深さのコーパス。`Trusted::new`までのどの段階も、決まった大きさのスタックを持つスレッドで流し、
-//! 分け方を確かめる (docs/implementation/testing.mdの「深さのコーパス」)。
+//! 分け方を確かめる(docs/implementation/testing.mdの「深さのコーパス」)。
 
 mod shapes;
 
@@ -134,7 +134,7 @@ mod guard {
     shapes::each_flat!(case);
 }
 
-/// 深いディレクトリの下のモジュール。macOSのパスの長さの上限 (`PATH_MAX`、1,024バイト) は1,000段を持てない。
+/// 深いディレクトリの下のモジュール。macOSのパスの長さの上限(`PATH_MAX`、1,024バイト)は1,000段を持てない。
 #[test]
 #[cfg_attr(target_os = "macos", ignore = "PATH_MAX is 1024 bytes")]
 fn deep_dir() {
@@ -143,7 +143,7 @@ fn deep_dir() {
 }
 
 /// manifestの入れ子の上限の両側と、`toml`のそれぞれの上限まで重ねた形。上限より深いmanifestは、`toml`が読む前に
-/// 断る (docs/spec/modules.mdの「manifest」)。
+/// 断る(docs/spec/modules.mdの「manifest」)。
 mod manifest_nest {
     use super::*;
 

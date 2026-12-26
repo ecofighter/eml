@@ -1,5 +1,5 @@
 //! `match`、分解する `let`、分解する引数のパターンを決定木にし、ブロックに出す (docs/spec/core-ir.md)。
-//! 値は出現 (`Occs`の`OccNode`) で表し、頭のコンストラクタかリテラルが分かっている出現では、`switch` を出さずにその場で case を
+//! 値は出現(`Occs`の`OccNode`)で表し、頭のコンストラクタかリテラルが分かっている出現では、`switch`を出さずにその場でcaseを
 //! 選ぶ。scrutinee は値をそのまま調べる文脈 (`Ctx::Match`) で変換する。枝の終わりの値が、値を調べずに1つの枝に行き着けば、
 //! その枝のラベルへ直接向かう (case-of-case)。行き着かない枝の終わりだけを集め、そこで決定木を出す。
 //! 出現、行列、決定木は、どれも添字で指し合う平らな表に持つ。決定木を作るのも出すのも作業の列の上のループなので、
@@ -41,7 +41,7 @@ struct Fields {
 /// 決まり、フィールドの変数の Repr はパターンの型から決まる (docs/implementation/architecture.md の
 /// 「translate の組み立て」)。`Con` の `mark` は値を作るときの印で、検査した式の型か、開いた変数から決まる
 /// (docs/spec/core-ir.md の「translate が決める印」)。引数の印の結びにすると、
-/// `Option (List FileIn)` の `Some []` が `unr` になるためである。欄は出現の添字で持つので、この型は自分を含まない
+/// `Option (List FileIn)`の`Some []`が`unr`になるためである。欄は出現の添字で持つので、この型は自分を含まない
 /// (docs/implementation/architecture.mdの「再帰してよいデータ」)。
 #[derive(Clone, Copy)]
 enum OccNode {
@@ -123,14 +123,14 @@ impl Occs {
     }
 }
 
-/// 歩きの作業の列の項目。出現か、出現にしていないアトム (`con`の引数と道の欄の変数) である。
+/// 歩きの作業の列の項目。出現か、出現にしていないアトム(`con`の引数と道の欄の変数)である。
 #[derive(Clone, Copy)]
 enum Item {
     Occ(OccId),
     Atom(Atom),
 }
 
-/// 頭の分かる出現の値。まだ作っていない値は値の型を持ち、作るときに配置と Repr を引く。構造体にする型かどうかは
+/// 頭の分かる出現の値。まだ作っていない値は値の型を持ち、作るときに配置とReprを引く。構造体にする型かどうかは
 /// コンストラクタでなく型で決まり (docs/spec/core-ir.md の「構造体にする型」)、
 /// 構造体の Repr を引くと配置も表に入る。決定木が値を作らずに枝を選べば、その配置は IR に現れないので表に入れない。
 #[derive(Clone, Copy)]
@@ -178,17 +178,17 @@ struct Arm {
     aliased: bool,
 }
 
-/// 調べる値の入り方。`match` と分解する `let` は式を、分解する引数は引数の変数を調べる。出現の `Repr` と印は、
+/// 調べる値の入り方。`match`と分解する`let`は式を、分解する引数は引数の変数を調べる。出現の`Repr`と印は、
 /// 値の分からない枝の終わりをまとめるラベルの引数に使う。
 pub(super) enum Scrutinee {
     Expr(ExprId),
     Occ(OccId, Repr, Mark),
 }
 
-/// 決定木を作る試み (docs/spec/core-ir.mdの「変換の規則」)。
+/// 決定木を作る試み(docs/spec/core-ir.mdの「変換の規則」)。
 #[derive(Clone, Copy)]
 enum Attempt {
-    /// 枝の終わりの値を調べずに1つの枝に行き着くかの試み (`select_arm`)。値を調べる必要が出たら諦める。
+    /// 枝の終わりの値を調べずに1つの枝に行き着くかの試み(`select_arm`)。値を調べる必要が出たら諦める。
     Static,
     /// 値かガードを調べて枝を選ぶ決定木。
     Full,
@@ -202,7 +202,7 @@ struct DecisionId(usize);
 #[derive(Clone, Copy)]
 struct BoundId(usize);
 
-/// 決定木 (docs/spec/core-ir.md)。節点は子を添字で指すので、木の深さによらずに作り、出し、捨てられる。`bound`は
+/// 決定木(docs/spec/core-ir.md)。節点は子を添字で指すので、木の深さによらずに作り、出し、捨てられる。`bound`は
 /// 行と葉が共有する名前の束縛のconsの表である。
 struct Tree {
     /// 節点。親が子の添字を取ってから子を作るので、作り終えるまでは空いている。
@@ -446,13 +446,13 @@ fn shape_args<'a>(hir: &HirProgram, head: Head<'a>, tag: u32) -> Option<&'a [Pat
     }
 }
 
-/// 行列の行。欄は、根から欄までの道 (段ごとのフィールドの添字の列) を鍵にした疎な表に持ち、名前のないワイルドカードの
+/// 行列の行。欄は、根から欄までの道(段ごとのフィールドの添字の列)を鍵にした疎な表に持ち、名前のないワイルドカードの
 /// 欄は持たない。特殊化は欄をその場でフィールドの欄の並びに置き換えるので、道の辞書順は欄の左からの順と同じである。
 #[derive(Clone)]
 struct RowState {
     arm: usize,
     guard: Option<ExprId>,
-    /// 値を調べる欄 (先頭がワイルドカードでない欄) のパターン。
+    /// 値を調べる欄(先頭がワイルドカードでない欄)のパターン。
     tests: BTreeMap<Vec<u32>, PatId>,
     /// 先頭がワイルドカードで、名前を持つ欄のパターン。
     names: BTreeMap<Vec<u32>, PatId>,
@@ -612,8 +612,8 @@ impl Matrix {
         self.set_column(path.to_vec(), None);
     }
 
-    /// タグ `tag` のコンストラクタ (タプル) で、`path`の列を特殊化する。そのコンストラクタの行の欄はフィールドの
-    /// パターンに、ワイルドカードの行の欄は `fields` の数のワイルドカードに置き換え、ほかのコンストラクタの行は落とす。
+    /// タグ`tag`のコンストラクタ(タプル)で、`path`の列を特殊化する。そのコンストラクタの行の欄はフィールドの
+    /// パターンに、ワイルドカードの行の欄は`fields`の数のワイルドカードに置き換え、ほかのコンストラクタの行は落とす。
     /// フィールドの列の出現は`fields`である。残る行を行列の順に返す。
     fn specialize(
         &mut self,
@@ -646,7 +646,7 @@ impl Matrix {
         kept
     }
 
-    /// `path` の欄が `literal` の行とワイルドカードの行を残し、その欄と列を除いた行列。分かっているリテラルの列に使う。
+    /// `path`の欄が`literal`の行とワイルドカードの行を残し、その欄と列を除いた行列。分かっているリテラルの列に使う。
     fn remove_column(
         &mut self,
         body: &Body,
@@ -743,8 +743,8 @@ fn merged<'a>(left: &'a [usize], right: &'a [usize]) -> impl Iterator<Item = usi
 }
 
 /// 最初の行がすべてワイルドカードでガードを持つ行列の、ガードの節点の鎖。そうした行が続く間、行ごとにガードの節点を作り、
-/// その腕の続く行 (orパターンのほかの選択肢)も飛ばす。ガードが偽なら同じ腕のほかの選択肢を試さないためである。節点と、
-/// 残りの行の始まりの位置を返す。残りの行の決定木が、節点の偽の辺になる (docs/spec/core-ir.mdの「変換の規則」)。
+/// その腕の続く行(orパターンのほかの選択肢)も飛ばす。ガードが偽なら同じ腕のほかの選択肢を試さないためである。節点と、
+/// 残りの行の始まりの位置を返す。残りの行の決定木が、節点の偽の辺になる(docs/spec/core-ir.mdの「変換の規則」)。
 fn guard_nodes(
     matrix: &mut Matrix,
     body: &Body,
@@ -772,7 +772,7 @@ fn guard_nodes(
 
 /// 決定木を作る作業。
 enum Task<'p> {
-    /// 行`rows` (行列の行の添字を、行列の順に並べたもの) の行列で、節点`id`から下を作る。
+    /// 行`rows` (行列の行の添字を、行列の順に並べたもの)の行列で、節点`id`から下を作る。
     Decide { id: DecisionId, rows: Vec<usize> },
     /// `switch`の場合の部分木を1つ作り終えた。行列を巻き戻し、次の場合を作る。
     Branch(Box<Branch<'p>>),
@@ -1532,8 +1532,8 @@ impl<'a> FnLowering<'a> {
         work.push(Task::Decide { id: child, rows });
     }
 
-    /// 決定木をブロックに出す。`switch` の行き先は case の順、`default` の順に作る。葉は、枝のパターンの変数と、
-    /// 枝が使えば値全体 (`root`) を作り、枝が使わない値を drop して、枝のラベルへ向かう。節点は作業の列の上で
+    /// 決定木をブロックに出す。`switch`の行き先はcaseの順、`default`の順に作る。葉は、枝のパターンの変数と、
+    /// 枝が使えば値全体(`root`)を作り、枝が使わない値をdropして、枝のラベルへ向かう。節点は作業の列の上で
     /// 深さ優先に出し、道に積んだ段を降ろす作業は部分木の作業の下に積む。
     fn emit(&mut self, tree: Tree, ctx: CtxId, root: OccId) {
         let Tree { mut nodes, bound } = tree;
@@ -1621,7 +1621,7 @@ impl<'a> FnLowering<'a> {
                     Node::Leaf(leaf) => self.leaf(ctx, &bound, leaf, root),
                     // ガードの節点の鎖。道の上の変数をすべて開き、節点ごとにガードの関数を呼んで、真なら腕の葉へ進み、
                     // 偽の辺で次の節点を続ける。最後の偽の辺は`next`へ進む。節点がガードに作った値は、偽の辺の先が
-                    // すべて支配されるので、`next`を出し終えるまで`Path::built`に残す (docs/spec/core-ir.mdの「変換の規則」)
+                    // すべて支配されるので、`next`を出し終えるまで`Path::built`に残す(docs/spec/core-ir.mdの「変換の規則」)
                     Node::Guards { nodes: chain, next } => {
                         let opened = mem::replace(&mut self.path.open, self.path.steps.len());
                         let outer = self.path.built.len();
@@ -1804,7 +1804,7 @@ impl<'a> FnLowering<'a> {
         (function, locals)
     }
 
-    /// 列の欄`cells`のうちタグ `tag` のコンストラクタ (タプル) の欄の、フィールドの変数。その位置を変数のパターンで受ける行が
+    /// 列の欄`cells`のうちタグ`tag`のコンストラクタ(タプル)の欄の、フィールドの変数。その位置を変数のパターンで受ける行が
     /// あれば、その変数の名前にする。Repr は、そのコンストラクタが最初に現れる行の引数のパターンの型から決める。
     /// 型検査は入れ子のパターンにも受けた値の型を記録し、case はどれかの行に現れるコンストラクタにだけ作るので、
     /// 引数のパターンはいつもある (docs/implementation/architecture.mdの「translate の組み立て」)。
@@ -1837,7 +1837,7 @@ impl<'a> FnLowering<'a> {
     }
 
     /// 決定木が`con`で作った変数`var`を開いて、引数を直接読むか。`unr`の変数はいつも開く。`unr`でない変数は、
-    /// 使う所が1つだけのとき (`shared`に入っていない)に開く。ある制御の道が変数そのものを使い、ほかの道が引数を読むと、
+    /// 使う所が1つだけのとき(`shared`に入っていない)に開く。ある制御の道が変数そのものを使い、ほかの道が引数を読むと、
     /// `con`が生き残ったまま引数を2か所で使い、Perceusが`unr`でない値を`dup`するためである
     /// (docs/spec/core-ir.mdの「translate が決める印」)。
     fn opens(&self, var: VarId) -> bool {
@@ -1951,7 +1951,7 @@ impl<'a> FnLowering<'a> {
                 OccNode::Atom(_) => {}
             }
         }
-        // 左のフィールドから drop するよう、積む順を逆にする。ガードの節点が開いた値もここでは開かず、変数のまま扱う。
+        // 左のフィールドからdropするよう、積む順を逆にする。ガードの節点が開いた値もここでは開かず、変数のまま扱う。
         // 開いた値を受け取る枝は欄から組み直した別の`con`を受け取るので、`unr`でない欄を渡さなければ、元の値が残る
         let mut work = vec![Item::Occ(root)];
         while let Some(item) = work.pop() {
@@ -1999,7 +1999,7 @@ impl<'a> FnLowering<'a> {
         }
     }
 
-    /// 項目`item`の出現。開いた変数なら、その構築子の出現 (`opened`)。
+    /// 項目`item`の出現。開いた変数なら、その構築子の出現(`opened`)。
     fn resolve(&self, item: Item) -> OccNode {
         match self.occs.view(item) {
             OccNode::Atom(Atom::Var(var)) => self

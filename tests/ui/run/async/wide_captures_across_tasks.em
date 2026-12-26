@@ -1,5 +1,5 @@
 -- 生の`int`と`float`のフィールドを持つ環境を捕まえた閉包を、ほかのworkerのタスクが動かす。始めたタスクも同じ環境を使い
--- 続けるので、環境はworkerの間で共有する物体になる (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」、
+-- 続けるので、環境はworkerの間で共有する物体になる(docs/spec/core-ir.mdの「ローカル関数の持ち上げ」、
 -- docs/spec/stdlib.mdの「`std.Async`」)。
 import std.Async (Async)
 import std.Float

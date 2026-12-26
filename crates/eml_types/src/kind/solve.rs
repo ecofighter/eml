@@ -332,7 +332,7 @@ pub(crate) fn solve<T: Level>(bounds: &Bounds<T>) -> (Vec<T>, Vec<usize>) {
     (values, violated)
 }
 
-/// `solve` に加えて、変数ごとに、その値を作った制約の番号を返す。ふつうは定数の下限の制約である。原因がjoinの制約
+/// `solve`に加えて、変数ごとに、その値を作った制約の番号を返す。ふつうは定数の下限の制約である。原因がjoinの制約
 /// (`Provenance::Join`)なら、値をjoinの外へ伝えた最初のjoinでない制約を原因にする。
 fn solve_with_causes<T: Level>(bounds: &Bounds<T>) -> (Vec<T>, Vec<usize>, Vec<Option<usize>>) {
     let mut values = vec![T::BOTTOM; bounds.vars];
@@ -1520,7 +1520,7 @@ mod tests {
 
     #[test]
     fn a_component_above_a_declaration_variable_is_not_inert() {
-        // c ≥ b ≥ a で、aだけが宣言の変数である。bは誰の変数も持たないが、下に宣言の変数があるので何もない成分ではない。
+        // c ≥ b ≥ aで、aだけが宣言の変数である。bは誰の変数も持たないが、下に宣言の変数があるので何もない成分ではない。
         // bを何もない成分とすると、cから下にたどってもaに届かない
         let mut lattice = lattice::<Linearity>();
         let [a, b, c] = [lattice.fresh(), lattice.fresh(), lattice.fresh()];

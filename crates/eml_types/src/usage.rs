@@ -363,7 +363,7 @@ impl<'a> Usage<'a, '_> {
         }
     }
 
-    /// 関数型の値を呼ぶことも、その値の1回の使用である (docs/spec/linearity.md の「基本の規則」)。
+    /// 関数型の値を呼ぶことも、その値の1回の使用である(docs/spec/linearity.mdの「基本の規則」)。
     #[inline(never)]
     fn call(&mut self, id: ExprId, callee: ExprId, args: &[ExprId]) -> Uses {
         let body = self.body;
@@ -412,8 +412,8 @@ impl<'a> Usage<'a, '_> {
                     self.expr(*init)
                 }
                 Stmt::Functions(functions) => {
-                    // 再帰する組の関数は `local_functions` で型を `Unr` にするので、組の外の使用を数えない。
-                    // 数えて誤りになるのは型が `Lin` のときだけで、そのときは E3001 がすでに出ている
+                    // 再帰する組の関数は`local_functions`で型を`Unr`にするので、組の外の使用を数えない。
+                    // 数えて誤りになるのは型が`Lin`のときだけで、そのときはE3001がすでに出ている
                     let counted = !self
                         .group(functions)
                         .is_some_and(|(_, group)| group.recursive);
@@ -443,9 +443,9 @@ impl<'a> Usage<'a, '_> {
     #[inline(never)]
     fn close_block(&mut self, id: ExprId, bound: Vec<(PatId, bool, TextSize)>, uses: &mut Uses) {
         let body = self.body;
-        // ブロックの `let` は外から見えないので、ここで数え終える。外の `if` で枝を合わせると、片方の枝で
+        // ブロックの`let`は外から見えないので、ここで数え終える。外の`if`で枝を合わせると、片方の枝で
         // 束縛した変数が、もう片方の枝では「使わない」と数えられてしまうため
-        // 同じブロックの後の `let` が前の変数を隠すかを、前の変数を数えるときに調べられるようにする
+        // 同じブロックの後の`let`が前の変数を隠すかを、前の変数を数えるときに調べられるようにする
         for &(pat, _, _) in &bound {
             for local in body.pat_bindings(pat) {
                 self.set_scope(local, id);
@@ -469,8 +469,8 @@ impl<'a> Usage<'a, '_> {
         }
     }
 
-    /// handle の本体と節は、捕まえた変数を先頭の引数に持つ関数に持ち上げる (docs/spec/core-ir.md)。ラムダと同じく、
-    /// 捕まえることを handle 式の位置での1回の使用に数え、中の使用を別に数える。
+    /// handleの本体と節は、捕まえた変数を先頭の引数に持つ関数に持ち上げる(docs/spec/core-ir.md)。ラムダと同じく、
+    /// 捕まえることをhandle式の位置での1回の使用に数え、中の使用を別に数える。
     #[inline(never)]
     fn handle(
         &mut self,
@@ -516,7 +516,7 @@ impl<'a> Usage<'a, '_> {
                 clause_captures.entry(local).or_insert(clause.range);
             }
         }
-        // 操作の節への捕まえ方は、節ごとでなく handle ごとに1回の使用に数える。位置は、最初に捕まえた節に置く
+        // 操作の節への捕まえ方は、節ごとでなくhandleごとに1回の使用に数える。位置は、最初に捕まえた節に置く
         sequence(
             &mut uses,
             clause_captures
@@ -527,7 +527,7 @@ impl<'a> Usage<'a, '_> {
         uses
     }
 
-    /// 枝は `if` の枝と同じく別の経路である。枝のパターンの変数は枝の外から見えないので、枝ごとに数え終える。
+    /// 枝は`if`の枝と同じく別の経路である。枝のパターンの変数は枝の外から見えないので、枝ごとに数え終える。
     #[inline(never)]
     fn match_expr(&mut self, scrutinee: ExprId, arms: &[MatchArm]) -> Uses {
         let body = self.body;

@@ -1,8 +1,8 @@
-//! 状態を渡す形のhandlerの複製 (docs/spec/core-ir.mdの「handler の複製」)。どの節もすぐに再開するhandlerの
+//! 状態を渡す形のhandlerの複製(docs/spec/core-ir.mdの「handler の複製」)。どの節もすぐに再開するhandlerの
 //! 経路の関数fを、状態を変数で持ち回る1つの関数`f{H}`に写す。H宛ての`perform`には節の本体を展開し、その`resume`を
 //! `perform`の後ろのブロックへのジャンプにする。地点ごとに写さない節は、`resume`を`return`に替えた関数`<g>{r}`にして
 //! 呼び、結果を下の複製の呼び出しと同じ形で受ける。経路の関数の呼び出しは、末尾かどうかによらず複製の
-//! 呼び出しにし、次の状態を結果の値の並び (`Returned`)で受ける。Hに触れない関数の呼び出しはそのまま残す。継続の
+//! 呼び出しにし、次の状態を結果の値の並び(`Returned`)で受ける。Hに触れない関数の呼び出しはそのまま残す。継続の
 //! 関数と合流のブロックの関数は作らない。
 
 use super::super::blocks;
@@ -156,9 +156,9 @@ pub(super) fn state_info(ret: &CoreFn) -> VarInfo {
     ret.vars[ret.params()[ret.params().len() - 1].0 as usize].clone()
 }
 
-/// 複製の呼び出し`call`の結果を受ける文。`base`は元の結果を受ける並び (`taken`) で、`state`は状態つきのhandlerの状態の
+/// 複製の呼び出し`call`の結果を受ける文。`base`は元の結果を受ける並び(`taken`)で、`state`は状態つきのhandlerの状態の
 /// 引数である。返すのは、文と、元の関数の結果を束縛した変数と、次の状態である。元の結果は`value`が作る変数に
-/// 束縛し、並びが空なら束縛しない (結果は`()`である)。並びが2つ以上なら、受けたタプルを開いてから元の結果の
+/// 束縛し、並びが空なら束縛しない(結果は`()`である)。並びが2つ以上なら、受けたタプルを開いてから元の結果の
 /// タプルを作り直す。作り直したタプルは、そのすぐ後ろで内側のhandlerのコードが開くので、融合の既知の
 /// コンストラクタで消える。
 pub(super) fn receive(
@@ -242,7 +242,7 @@ pub(super) fn receive(
     (stmts, Some(value), Some(next))
 }
 
-/// 節`clause`の末尾の`resume k(v, s)`の値を、`perform`の後ろへそのまま渡せるか。展開した節 (`inlined`)の`resume`は、
+/// 節`clause`の末尾の`resume k(v, s)`の値を、`perform`の後ろへそのまま渡せるか。展開した節(`inlined`)の`resume`は、
 /// `perform`の後ろのブロックへのジャンプになる。ジャンプの実引数にはboxの挿入が変換を入れないので
 /// (docs/spec/lir.mdの「位置の規則」)、vは`perform`の結果の変数と、sは状態の引数と、Reprも印も互換でなければならない。
 /// vが操作の引数なら、置き換える`perform`の実引数で比べる。`<g>{r}`の`return`にも同じ条件を求め、節の引数で比べる。
@@ -286,7 +286,7 @@ pub(super) fn resumes_fit(
 
 /// 節の関数`clause`から作る`<g>{r}`の番号。gから`k`の引数を除き、末尾の`resume k(v, s)`を、vとsの並びの`return`に
 /// 替えた関数である。`result`はvだけの並びで、`perform`の結果のものである。節の関数はちょうど1つのhandleに属し、handleが
-/// 経路と状態を決めるので、鍵も名前も節の関数だけでよい (docs/spec/core-ir.mdの「handler の複製」)。
+/// 経路と状態を決めるので、鍵も名前も節の関数だけでよい(docs/spec/core-ir.mdの「handler の複製」)。
 fn clause_function(
     copies: &mut Copies,
     clause: FnIdx,
@@ -321,7 +321,7 @@ fn clause_function(
         else {
             continue;
         };
-        // `return`は、それが代わる`resume`の出どころを持つ (docs/spec/lir.mdの「出どころ」)
+        // `return`は、それが代わる`resume`の出どころを持つ(docs/spec/lir.mdの「出どころ」)
         let origin = block.stmts[at].at;
         let mut stmts = std::mem::take(&mut block.stmts);
         stmts.truncate(at);
@@ -349,7 +349,7 @@ fn clause_function(
     index
 }
 
-/// 複製`f{H}`を作る。引数はfの引数、操作の節の捕獲 (操作の順)、状態つきなら状態の順にする。`return`の節は
+/// 複製`f{H}`を作る。引数はfの引数、操作の節の捕獲(操作の順)、状態つきなら状態の順にする。`return`の節は
 /// handleの地点で呼ぶので、その捕獲は受けない。受けると、末尾でない呼び出しのたびに渡し、`unr`でない捕獲を
 /// 2か所で使うことになるためである。
 ///

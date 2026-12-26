@@ -144,14 +144,14 @@ pub(super) fn con_params(function: &CoreFn, own: FnIdx, callees: &[Callee]) -> C
 /// よらず1つに決まり、`Iter.map f (Iter.filter p it)` のように重ねた閉包にも、内側から順に複製が届く。
 ///
 /// 新しい複製は、作ったその場で、続きの文を見る前に書き換える。その書き換えがまた複製を作るので、文の位置を
-/// カーソルに持ち、複製を作ったら止まる (`step`)。呼び手が複製を書き換え終えたら、止まった文を複製に向けて
-/// 続ける (`resume`)。
+/// カーソルに持ち、複製を作ったら止まる(`step`)。呼び手が複製を書き換え終えたら、止まった文を複製に向けて
+/// 続ける(`resume`)。
 pub(super) struct Redirect {
     cons: FxHashMap<VarId, (Ctor, Vec<Atom>)>,
     closures: FxHashMap<VarId, KnownClosure>,
     uses: Vec<usize>,
     sites: FxHashMap<VarId, Vec<(FnIdx, usize)>>,
-    /// `con` の変数ごとの形。開かない `con` は `None` で、最初に使う所で決める
+    /// `con`の変数ごとの形。開かない`con`は`None`で、最初に使う所で決める
     shapes: FxHashMap<VarId, Option<(ArgShape, Vec<Atom>)>>,
     produced: Vec<VarId>,
     /// 次に見る文のブロックと、ブロックの中の位置。
@@ -171,7 +171,7 @@ struct Waiting {
     closure: bool,
 }
 
-/// `Redirect::step` の止まり方。
+/// `Redirect::step`の止まり方。
 pub(super) enum Step {
     /// 新しい複製を作った。呼び手が先に書き換える。
     Copy(usize),
@@ -283,8 +283,8 @@ impl Redirect {
         Step::Done(std::mem::take(&mut self.produced))
     }
 
-    /// `step` が作った複製を書き換え終えた後に、止まった文を複製に向ける。返した複製は、いま書き換えている関数から
-    /// 参照する (`refer`)。
+    /// `step`が作った複製を書き換え終えた後に、止まった文を複製に向ける。返した複製は、いま書き換えている関数から
+    /// 参照する(`refer`)。
     pub(super) fn resume(&mut self, function: &mut CoreFn, cx: &mut Fuser) {
         let waiting = self.waiting.take().expect("a copy was being rewritten");
         cx.refer(waiting.copy.0 as usize);
@@ -385,7 +385,7 @@ fn open(args: &[Atom], plan: &Plan) -> Vec<Atom> {
 impl Fuser<'_> {
     /// `target`の`position`の引数を、Reprが`repr`の`con`の形`shape`について特殊化してよいか。判断は呼び出し先の
     /// 書き換えた後のコードだけで決まる。複製はもとの引数の変数を`con`で作り直すので、その変数は`con`のReprを持たなければ
-    /// ならない。一様な位置の引数は`tobj`なので開かない (docs/spec/core-ir.mdの「`con` の値の形についての特殊化」)。
+    /// ならない。一様な位置の引数は`tobj`なので開かない(docs/spec/core-ir.mdの「`con`の値の形についての特殊化」)。
     fn opens_at(&self, target: FnIdx, position: usize, repr: Repr, shape: &ArgShape) -> bool {
         let index = target.0 as usize;
         self.copy_source(index)
@@ -514,8 +514,8 @@ impl Fuser<'_> {
             })
     }
 
-    /// 鍵の複製。同じ鍵には同じ複製を返し、いま書き換えている関数から参照する (`refer`)。新しい複製は表に足すだけで、
-    /// 書き換えは呼び手がその場で始め、書き換え終えてから参照する (`Redirect::resume`)。
+    /// 鍵の複製。同じ鍵には同じ複製を返し、いま書き換えている関数から参照する(`refer`)。新しい複製は表に足すだけで、
+    /// 書き換えは呼び手がその場で始め、書き換え終えてから参照する(`Redirect::resume`)。
     fn lookup_or_create(&mut self, key: Key) -> Lookup {
         if let Some(&copy) = self.copies.get(&key) {
             self.refer(copy.0 as usize);
