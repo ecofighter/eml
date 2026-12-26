@@ -239,14 +239,15 @@ impl Redirect {
                     let (shape, values) =
                         cx.con_shape(function, *ctor, fields, &reprs, &self.closures, &self.uses)?;
                     // `Unr` でない `con` は、使う所がすべて開けるときだけ開く
+                    let repr = function.repr(con);
                     let everywhere = self.sites[&con].len() == self.uses[con.0 as usize]
                         && self.sites[&con]
                             .iter()
-                            .all(|&(target, position)| cx.opens_at(target, position, &shape));
+                            .all(|&(target, position)| cx.opens_at(target, position, repr, &shape));
                     (function.mark(con) == Mark::Unr || everywhere).then_some((shape, values))
                 });
                 if let Some((shape, values)) = shape
-                    && cx.opens_at(target, position, shape)
+                    && cx.opens_at(target, position, function.repr(con), shape)
                 {
                     plan.push((position, shape.clone(), values.clone()));
                 }
@@ -382,11 +383,16 @@ fn open(args: &[Atom], plan: &Plan) -> Vec<Atom> {
 }
 
 impl Fuser<'_> {
-    /// `target` の `position` の引数を、`shape` について特殊化してよいか。判断は呼び出し先の書き換えた後のコードだけで
-    /// 決まる。
-    fn opens_at(&self, target: FnIdx, position: usize, shape: &ArgShape) -> bool {
+    /// `target`の`position`の引数を、Reprが`repr`の`con`の形`shape`について特殊化してよいか。判断は呼び出し先の
+    /// 書き換えた後のコードだけで決まる。複製はもとの引数の変数を`con`で作り直すので、その変数は`con`のReprを持たなければ
+    /// ならない。一様な位置の引数は`tobj`なので開かない (docs/spec/core-ir.mdの「`con` の値の形についての特殊化」)。
+    fn opens_at(&self, target: FnIdx, position: usize, repr: Repr, shape: &ArgShape) -> bool {
         let index = target.0 as usize;
-        self.copy_source(index) && self.con_params[index].opens(position, shape)
+        self.copy_source(index)
+            && self
+                .structs
+                .same(self.callees[index].params[position].repr, repr)
+            && self.con_params[index].opens(position, shape)
     }
 
     /// Repr が `repr` の `con` の値の、フィールドの Repr。構造体の `con` の引数は形のフィールドの Repr と比べる正確な
