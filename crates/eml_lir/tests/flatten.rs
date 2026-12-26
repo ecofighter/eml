@@ -81,6 +81,49 @@ fn f(b.0: Ball{{Vec3{{float, float, float}}, float}}, p.1: (,){{int, float}}) ->
 }
 
 #[test]
+fn a_struct_result_received_by_a_tobj_variable_is_boxed_as_obj() {
+    // 構造体を返す関数の結果を`tobj`の変数で受けると、boxの挿入は箱を`tobj`の変数に束縛する。`con`が束縛するのは`obj`
+    // なので、開くパスは箱を新しい`obj`の変数に束縛し、`apply`、`tobj`のフィールド、`return`の使いをそれに替える
+    let text = format!(
+        "{PAIR}entry f
+fn g(n.0: int) -> (,){{int, obj lin}} lin {{
+  let s.1: obj lin = const \"s\"
+  let p.2: (,){{int, obj lin}} lin = con (,) #0(n.0, s.1)
+  return p.2
+}}
+fn f(c.0: tobj, n.1: int) -> tobj poly {{
+  let r.2: tobj poly = call g(n.1)
+  let q.3: tobj poly = apply c.0(r.2)
+  let r.4: tobj poly = call g(n.1)
+  let q.5: obj poly = con (,) #0(q.3, r.4)
+  let r.6: tobj poly = call g(n.1)
+  let q.7: tobj poly = apply c.0(q.5)
+  let u.8: unit = drop q.7
+  return r.6
+}}
+"
+    );
+    insta::assert_snapshot!(function(&flatten_text(&text), "f"), @"
+    fn f(c.0: tobj, n.1: int) -> tobj poly {
+      let (r.0.2: int, r.1.3: obj poly) = call g(n.1)
+      let r.4: tobj = box r.0.2
+      let r.5: obj poly = con (,) #0(r.4, r.1.3)
+      let q.6: tobj poly = apply c.0(r.5)
+      let (r.0.7: int, r.1.8: obj poly) = call g(n.1)
+      let r.9: tobj = box r.0.7
+      let r.10: obj poly = con (,) #0(r.9, r.1.8)
+      let q.11: obj poly = con (,) #0(q.6, r.10)
+      let (r.0.12: int, r.1.13: obj poly) = call g(n.1)
+      let r.14: tobj = box r.0.12
+      let r.15: obj poly = con (,) #0(r.14, r.1.13)
+      let q.16: tobj poly = apply c.0(q.11)
+      let u.17: unit = drop q.16
+      return r.15
+    }
+    ");
+}
+
+#[test]
 fn a_leaf_from_an_unbox_is_not_reboxed() {
     // 箱の `tobj` のフィールドから取り出した葉を同じ関数の中で箱に戻すときは、`box` せずにそのフィールドの語を渡す。
     // 組の要素を入れ替えて箱に戻すとき、要素ごとに `Float` の箱を作らないためである。取り出した葉はほかに使われない

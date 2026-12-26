@@ -61,8 +61,8 @@ struct Flattener<'a> {
     ret: Repr,
     /// 構造体の変数の葉。`unit` の位置も `()` として持ち、形の葉 (`Structs::leaves`) と同じ並びにする。
     leaves: FxHashMap<VarId, Vec<Atom>>,
-    /// 消した変数の置き換え先。構造体の `unpack` のフィールドと構造体の `drop` の結果と、戻らない呼び出しの構造体の
-    /// 束縛 (1語の位置の使いを受ける `obj` の変数) である。
+    /// 消した変数の置き換え先。構造体の`unpack`のフィールドと構造体の`drop`の結果と、戻らない呼び出しの構造体の
+    /// 束縛 (1語の位置の使いを受ける`obj`の変数) と、構造体の箱を受ける`tobj`の変数 (箱の`obj`の変数) である。
     subst: FxHashMap<VarId, Atom>,
     /// 箱の `tobj` のフィールドから `unbox` で取り出した葉から、そのフィールドの変数。葉を箱に戻すときは `box` せずに
     /// フィールドの語を渡す。
@@ -336,9 +336,19 @@ impl<'a> Flattener<'a> {
             && let Some(id) = self.struct_of(value)
         {
             let leaves = self.leaves_of(value).to_vec();
-            let VarInfo { name, mark, .. } = self.function.vars[var.0 as usize].clone();
+            let VarInfo { name, repr, mark } = self.function.vars[var.0 as usize].clone();
             let rhs = self.build_box(id, &leaves, mark, &name, out);
-            out.push(Stmt::new(self.at, StmtKind::Let { var, rhs }));
+            // `con`が束縛する変数は配置のReprと同じ`obj`でなければならない。束縛の位置の`tobj`の変数が箱を受けるときは、
+            // 新しい`obj`の変数で束縛し、使う所をそれに置き換える。`obj`の値は`tobj`の値でもあるので、使う所の変換は要らない
+            // (docs/spec/lir.mdの「開く」)
+            let boxed = if repr == Repr::Obj {
+                var
+            } else {
+                let boxed = self.fresh(name, Repr::Obj, mark);
+                self.subst.insert(var, Atom::Var(boxed));
+                boxed
+            };
+            out.push(Stmt::new(self.at, StmtKind::Let { var: boxed, rhs }));
             return;
         }
         // 構造体の `drop` は RC の対象の葉ごとの `drop` にする

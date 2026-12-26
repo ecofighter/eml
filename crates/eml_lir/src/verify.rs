@@ -2094,18 +2094,19 @@ impl<'a> Checker<'a> {
                         boxed_scalars("and")
                     ));
                 }
-                // 構造体の箱は配置の `con` と同じ形のヒープの物体なので `obj` である
-                // (docs/spec/lir.md の「値の表現」)
-                let (boxed, of) = match *atom {
+                // 構造体の箱は配置の`con`と同じ形のヒープの物体なので`obj`である。束縛の位置の`tobj`の変数も
+                // じかに箱を受ける。その束縛は開くパスが`obj`の変数に替える (docs/spec/lir.mdの「値の表現」)
+                let repr = self.function.repr(var);
+                let (boxed, of, fits) = match *atom {
                     Atom::Var(operand)
                         if matches!(self.function.repr(operand), Repr::Struct(_)) =>
                     {
-                        (Repr::Obj, "a box of a struct")
+                        let fits = matches!(repr, Repr::Obj | Repr::TObj);
+                        (Repr::Obj, "a box of a struct", fits)
                     }
-                    _ => (Repr::TObj, "a box"),
+                    _ => (Repr::TObj, "a box", repr == Repr::TObj),
                 };
-                let repr = self.function.repr(var);
-                if repr != boxed {
+                if !fits {
                     return Err(format!(
                         "`{}` ({}) is bound to {of}, which is {}",
                         self.cx.name(var),

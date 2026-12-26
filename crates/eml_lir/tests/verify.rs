@@ -4617,8 +4617,8 @@ b1(q.1: (,){{Vec3{{float, float, float}}, obj}}):
     );
 }
 
-/// 構造体の箱は配置の `con` と同じ形のヒープの物体なので、`box` の束縛は `obj` である。`unbox` は `obj` からも
-/// `tobj` からも構造体を取り出す (docs/spec/lir.md の「値の表現」)。
+/// 構造体の箱は配置の`con`と同じ形のヒープの物体なので、`box`の束縛は`obj`か、束縛の位置で箱を受ける`tobj`である。
+/// `unbox`は`obj`からも`tobj`からも構造体を取り出す (docs/spec/lir.mdの「値の表現」)。
 #[test]
 fn a_struct_box_is_obj() {
     let text = |boxed: &str, from: &str| {
@@ -4634,9 +4634,10 @@ fn f(v.0: Vec3{{float, float, float}}, t.1: {from}) -> Vec3{{float, float, float
     };
     assert_eq!(check_scopes(&text("obj", "obj")), Ok(()));
     assert_eq!(check_scopes(&text("obj", "tobj")), Ok(()));
+    assert_eq!(check_scopes(&text("tobj", "obj")), Ok(()));
     assert_eq!(
-        check_scopes(&text("tobj", "obj")),
-        Err("`b.2` (tobj) is bound to a box of a struct, which is obj in `f`".to_string())
+        check_scopes(&text("int", "obj")),
+        Err("`b.2` (int) is bound to a box of a struct, which is obj in `f`".to_string())
     );
 }
 
