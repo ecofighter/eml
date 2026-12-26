@@ -3,8 +3,7 @@
 # (docs/implementation/architecture.mdの「各段階の規律」、docs/implementation/testing.mdの「再帰の登録簿」)。
 # 使い方: nix/recursion.sh [--check]
 # 引数なしは、今の循環の行を表の形で書き出す(表に貼る用)。表にある行は印を保ち、新しい行は印`?`になる。
-# --checkは表と比べ、表にない循環の要素、循環のない行、知らない印の行、拒む接頭辞の下で印が`open`でない行を
-# 名指して1で終わる
+# --checkは表と比べ、表にない循環の要素、循環のない行、知らない印の行、拒む接頭辞の下の行を名指して1で終わる
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -12,7 +11,7 @@ cd "$(dirname "$0")/.."
 CRATES='eml_extern eml_diagnostics eml_syntax eml_hir eml_types eml_lir eml_core_ir'
 
 # 「各段階の規律」が型の歩きを禁じるモジュールと、深さを抑えられない自分を持つ型(拒む接頭辞)。この下の行は
-# 印`open`しか持てない
+# どの印でも失敗にする
 DENY='eml_types::table
 eml_types::store
 eml_types::shape
@@ -45,7 +44,7 @@ drop eml_types::shape::ShapeRow
 drop eml_types::shape::Shape
 drop eml_core_ir::translate::pattern::Occ'
 
-# 循環の要素ごとに`<関数の道> <印>`。印はE0013、const:<NAME>、openのどれか
+# 循環の要素ごとに`<関数の道> <印>`。印はE0013かconst:<NAME>
 ROWS=$(
   cat <<'EOF'
 <eml_core_ir::translate::FnLowering>::atom E0013
@@ -499,8 +498,8 @@ END {
     for (i = 1; i <= no; i++) {
         k = order[i]; t = table[k]
         if (!(k in seen)) fail("row without a cycle: " k " " t)
-        if (t != "E0013" && t != "open" && t !~ /^const:[A-Z][A-Z0-9_]*$/) fail("row with an unknown tag: " k " " t)
-        else if (denied(k) && t != "open") fail("row under a denied prefix is not open: " k " " t)
+        if (t != "E0013" && t !~ /^const:[A-Z][A-Z0-9_]*$/) fail("row with an unknown tag: " k " " t)
+        else if (denied(k)) fail("row under a denied prefix: " k " " t)
     }
     exit failed
 }' <<< "$found"
