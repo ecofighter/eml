@@ -1771,10 +1771,7 @@ impl<'a> FnLowering<'a> {
             "c",
             Repr::Enum,
             Mark::Unr,
-            Rhs::Call {
-                call: Call::Direct(function, args),
-                mask: Vec::new(),
-            },
+            Rhs::call(Call::Direct(function, args)),
         );
         let layout = self
             .program

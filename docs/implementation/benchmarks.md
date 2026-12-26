@@ -532,6 +532,8 @@ bench/compile.sh [--only REGEX] [--jobs N]
 | `cat_wide_row_calls` | N個のエフェクトのrowを持ち、その操作を1つずつ呼ぶ、呼ばれない関数 | 4096、8192、16384 |
 | `cat_wide_row_fns` | `cat_wide_row_calls`の操作の代わりに、エフェクトを1つ持つ閉じたrowの関数をN個呼ぶ | 4096、8192、16384 |
 | `cat_wide_row_poly` | `cat_wide_row_fns`の、呼ばれる関数のrowが変数で終わる形 | 4096、8192、16384 |
+| `cat_wide_row_rigid` | N個のエフェクトのrowを持ち、rowが変数だけの引数の関数をN回呼ぶ、呼ばれない関数。どの呼び出しもN個の項目の同じ`mask`を持つ | 4096、8192、16384 |
+| `cat_wide_row_live` | `cat_wide_row_rigid`の関数を値として残し、`multi`の操作のエフェクトの関数を渡す形。どの呼び出しもyieldしうるので、`mask`は最適化の後のCore IRとLIRに残る | 256、512、1024 |
 | `cat_guarded_lets` | N個の局所変数と、腕ごとに違う1つを`multi`の操作をまたぐガードで読むN腕の`match` | 4096、8192、16384 |
 | `cat_arm_locals` | N個の局所変数と、腕kがk番目の変数を読むN腕の`match` | 8192、16384、32768 |
 | `cat_diverging_arms` | N個の局所変数と、偶数の腕kがk番目の変数を読み、奇数の腕が`panic`するN腕の`match`。変数の型は順に`(String, Int)`、`Option String`、`String`である | 8192、16384、32768 |

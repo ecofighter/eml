@@ -124,6 +124,8 @@ rows=(
   "cat_wide_row_calls 4096 8192 16384"
   "cat_wide_row_fns 4096 8192 16384"
   "cat_wide_row_poly 4096 8192 16384"
+  "cat_wide_row_rigid 4096 8192 16384"
+  "cat_wide_row_live 256 512 1024"
   "cat_guarded_lets 4096 8192 16384"
   "cat_arm_locals 8192 16384 32768"
   "cat_diverging_arms 8192 16384 32768"
@@ -163,7 +165,7 @@ declare -A rss_cap=([cat_data_chain]=591872 [cat_fuse_chain]=116736 [cat_fuse_ba
   [cat_type_params]=533504 [cat_con_calls]=468992 [cat_record_calls]=457728
   [cat_import_chain]=465920 [cat_imports_fan]=389120 [cat_package_chain]=149504
   [cat_tuple_pat]=217088 [cat_con_pat]=224256 [cat_tuple_some]=735232 [cat_or_alts]=94208 [cat_cons_arms]=514048
-  [cat_tuple_calls]=535552 [cat_multi_lets]=558080 [cat_wide_row_calls]=236544 [cat_wide_row_fns]=436224 [cat_wide_row_poly]=482304
+  [cat_tuple_calls]=535552 [cat_multi_lets]=558080 [cat_wide_row_calls]=236544 [cat_wide_row_fns]=436224 [cat_wide_row_poly]=482304 [cat_wide_row_rigid]=202752 [cat_wide_row_live]=252928
   [cat_guarded_lets]=573440 [cat_arm_locals]=473088 [cat_diverging_arms]=601088
   [cat_kind_wide_desc]=357376 [cat_record_projections]=293888 [cat_mk_projections]=193536 [cat_mk_projections_poly]=187392 [cat_ring]=404480 [cat_q_members]=386048
   [cat_ring_carry]=518144 [cat_ring_carry_diag]=447488

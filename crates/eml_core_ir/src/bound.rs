@@ -2,7 +2,7 @@
 //! (docs/spec/core-ir.mdの「特殊化の上限」)。関数の本体を写してよいかは`small`で、値の並びを開いてよいかは`listable`で
 //! 決める。融合の展開は、スコープの鎖の深さ (`shallow`)も見る。
 
-use crate::{CoreFn, Rhs, StmtKind, TermKind};
+use crate::{CoreFn, StmtKind, TermKind};
 
 /// 大きさ (`size`) を数えるとき、1つの文か終端をいくつの要素と数えるか。4にしたのは、文と終端を合わせて10から40個持つ
 /// 関数の99%で、その1つあたりの要素が3.5個以下だからである。ふつうの関数の大きさは文の数で決まり、幅の広い文を持つ
@@ -37,8 +37,8 @@ pub(crate) fn listable(count: usize) -> bool {
 
 /// 関数の大きさ。文の数の`STEP_SIZE`倍と、要素の数の大きい方である。ブロックの終端も1つの文と数える。文を
 /// 持たないブロックが多い関数 (定数を返す枝の多い`match`)も、展開すれば終端の数だけコードが増えるためである。要素も
-/// 数えるのは、n個のフィールドの`con`や`unpack`も、展開すればnに比例してコードを増やすためである。丸めないので、展開した
-/// 関数の大きさは、元の大きさと本体の大きさの和を超えない
+/// 数えるのは、n個のフィールドの`con`や`unpack`も、展開すればnに比例してコードを増やすためである。呼び出しの`mask`は、項目が
+/// いくつでも番号1つなので数えない。丸めないので、展開した関数の大きさは、元の大きさと本体の大きさの和を超えない
 /// (docs/spec/core-ir.mdの「インライン化」)。
 pub(crate) fn size(function: &CoreFn) -> usize {
     let mut steps = 0;
@@ -48,10 +48,6 @@ pub(crate) fn size(function: &CoreFn) -> usize {
         for stmt in &block.stmts {
             stmt.kind.for_each_atom(|_| elements += 1);
             elements += match &stmt.kind {
-                StmtKind::Let {
-                    var: _,
-                    rhs: Rhs::Call { call: _, mask },
-                } => mask.len(),
                 StmtKind::Let { var: _, rhs: _ } => 0,
                 StmtKind::Unpack {
                     value: _,

@@ -29,7 +29,7 @@
 
 - `perform`、`handle`、`resume`、呼び出しの`mask`はtranslateだけが出し、evidence passing (EP) が基本操作と`evidence`と節の呼び出しに置き換える (下の「evidence passing」)。`clause`、`evidence`と、REPLの根の2つ (`root_get`、`root_set`) と`var`の節の空の配列 (`empty_mut_array`) を除く`prim`はEPだけが出す
 - LIR との違いは、RC の命令 (`dup`、`decref`、`release`)、`box` と `unbox`、末尾呼び出し `tail` を持たないことと、エフェクトの命令と `mask` を持つことである。RC の命令などは LIR のパスだけが入れる
-- `par` (`Call::Par`) はLIRと同じ命令で、テキストの形も同じである ([LIR](lir.md) の「LIRの命令」)。`call`、`apply`、`resume`と同じく`mask`を持てる (`mask [State] par (,) #0(f.1, g.2)`)。EPは`mask`のある`par`をほかの呼び出しと同じく包み、`mask`のない`par`はそのまま残す。子の`evv`は空で、子の`Panic`は子の底が運んで`par`の位置で起こし直すので、`par`は継続を作らない。そのため`par`はyieldの地点にならない。最適化も、`par`をhandlerに触れない文として扱う (下の「handlerへの特殊化」)。その場で動く節の本体に`par`があれば、ほかの呼び出しと同じくunderの形にする (下の「`perform`と節の3つの形」)
+- `par` (`Call::Par`)はLIRと同じ命令で、テキストの形も同じである([LIR](lir.md)の「LIRの命令」)。`call`、`apply`、`resume`と同じく`mask`を持てる(`mask #0 par (,) #0(f.1, g.2)`)。EPは`mask`のある`par`をほかの呼び出しと同じく包み、`mask`のない`par`はそのまま残す。子の`evv`は空で、子の`Panic`は子の底が運んで`par`の位置で起こし直すので、`par`は継続を作らない。そのため`par`はyieldの地点にならない。最適化も、`par`をhandlerに触れない文として扱う(下の「handlerへの特殊化」)。その場で動く節の本体に`par`があれば、ほかの呼び出しと同じくunderの形にする(下の「`perform`と節の3つの形」)
 - 関数は、名前、内部の関数かどうかの印 (`internal`。[LIR](lir.md)の「関数の ABI」)、一様な位置の始まり (`split`。[LIR](lir.md)の「関数の ABI」)、yieldしうるかの印 (`yields`。下の「`yields` の印」)、エントリの関数の印 (`clause`。[LIR](lir.md)の「エントリの関数の印」)、変数の表、`ret`と`ret_mark`、ブロックの列、スコープの表 (`scopes`。下の「位置」)を持つ。プログラムは、関数、エントリ、始めの関数 (`root`。ないこともある。下の「変換の規則」)、文字列の表、配置の表、構造体の形の表、エフェクトの表、ファイルの表、ソースの表 (`sources`)、Cの関数の表、Cのハンドルの型の表を持つ。externの行は、`extern`命令が持つ`ExternRef`と、プログラムのCの関数の表から引く (`Program::row`)。どちらもLIRと同じ欄で、LIRへの変換がそのまま写す (下の「Core IR から LIR への変換」)
 - ブロックの列の意味 (アトム、`con`、`jump`、`switch`、`unpack`、フィールドの束縛、消費と読む) は、LIR と同じである ([LIR](lir.md) の「ブロックの列」)。RC の命令、`box`、`unbox`、`tail` の項目は Core IR に当たらない。エフェクトの命令の引数は、ほかの呼び出しの引数と同じく消費である
 - Core IR は、[LIR](lir.md) の「構造の規則」のうち印のない部分に従う。R1〜R5、R6 の支配の半分、R7 と R8 のうち境界の検査でない部分である。下の「verifier」の引き継ぐ検査も受ける。境界の検査に従わないのは、translate と EP の出力が、box の挿入より前には境界に合わないためである
@@ -363,13 +363,13 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
 - 持ち上げた関数の番号 (`$lambdaN`、`$handleN`、`$externN`、`$guardN`のN) は、外側の関数の本体の中で、HIRの式のIDの順に振る。変換の順に依らないようにするためである。ローカル関数の定義のラムダは`$lambdaN`の番号を使わない。
 - 変換は、`main`を`()`で呼ぶエントリの関数を作る。等式に引数のない`main`は関数値を返すので、エントリの関数が返った値に`()`を適用する。エントリの宣言の型の最初の矢印のrowに`Async`があれば、この包みを根を待つ所で2つの関数に分ける。始めの関数`root$<名前>`は引数を取らず、エントリの値(等式に引数のない`main`では、それが返す関数値)を`std.Async.bottom@[T]`の閉包に包んで`root_start`に渡し、`root_start`が返す根の`Task`を返す(`root$main () = root_start (bottom main)`)。`Program.root`がこの関数を指す。エントリの関数`entry$<名前>`はその`Task`を1つの引数に受け、`root_result`で結果を取る(`entry$main t = <after> (root_result t)`)。REPLの入力も同じく`root$input$N`と`entry$input$N`に分ける(下の「REPL の入力」)。どちらのエンジンも始めの関数を先に呼び、その結果を持って、同じrunのうちにエントリの関数へ渡す([LIR](lir.md)の「エンジンの約束」、[標準ライブラリ](stdlib.md)の「`std.Async`」)。`entry$main`が引数を1つ取るのは`main`のrowに`Async`があるときだけで、それは`main`の型だけで決まる。名前が同じ関数は同じコードになるという規則([LIR](lir.md)の「追記」)は、そのまま成り立つ。エントリの関数が結果をどう扱うかは、どの形でも同じである。
 - `handle`、`perform`、`resume` は、translate の出力では呼び出しの一種である。表面の構文に `resume` はなく、`resume` は変換が作る Core IR の内部の命令 (`Call::Resume`) である。EP がどれも基本操作と普通の呼び出しに置き換える (下の「evidence passing」)。
-- 呼び出し (`Rhs::Call` の `Call::Direct`、`Call::Apply`、`Call::Resume`、`Call::Par`) は `mask` を持つ ([エフェクトと handler](effects.md) の「handler の意味」)。`mask` は、呼び出しの間に飛ばす handler を表す項目の並びである。項目 (`eml_lir::MaskItem`) は、エフェクトの番号と、残す数 n と、飛ばす数 m を持つ。m は 1 以上である。項目はエフェクトの番号の真に昇順に並ぶので、同じエフェクトの項目は2つない。空なら `mask` なしである。extern のエフェクトは入れない。`Call::Handle` と `Call::Perform` は `mask` を持たない。LIR の呼び出しは `mask` を持たない。`handle` の本体の中の呼び出しは、持ち上げた本体の関数の中の呼び出しとして `mask` を持つ。
-- 変換は、型検査が呼び出しの矢印ごとに記録した `mask` の項目 ([型と Kind](types.md) の「推論」) を、エフェクトの番号に写して昇順に並べ、Core IR の呼び出しに付ける。型検査の項目は、エフェクトが rest に初めて現れた順に並ぶ。
+- 呼び出し(`Rhs::Call`の`Call::Direct`、`Call::Apply`、`Call::Resume`、`Call::Par`)は`mask`を持つ([エフェクトとhandler](effects.md)の「handler の意味」)。`mask`は、呼び出しの間に飛ばすhandlerを表す項目の並びである。項目(`eml_lir::MaskItem`)は、エフェクトの番号と、残す数nと、飛ばす数mを持つ。mは1以上である。項目はエフェクトの番号の真に昇順に並ぶので、同じエフェクトの項目は2つない。呼び出しが持つのは、プログラムの`mask`の表の番号(`Option<MaskRef>`)で、項目の並びは表が1度だけ持つ。n個のエフェクトを飛ばす呼び出しがn個並んでも、項目の数がnの2乗にならないようにするためである。`mask`のない呼び出しは`None`で、空の並びの`mask`は作らない。externのエフェクトは入れない。`Call::Handle`と`Call::Perform`は`mask`を持たない。LIRの呼び出しは`mask`を持たない。`handle`の本体の中の呼び出しは、持ち上げた本体の関数の中の呼び出しとして`mask`を持つ。
+- 変換は、型検査が呼び出しの矢印ごとに記録した`mask`の項目([型とKind](types.md)の「推論」)を、エフェクトの番号に写して昇順に並べ、Core IRの呼び出しに付ける。同じ`mask`を使う呼び出しがいくつあっても、並べて表に入れるのは本体ごとに1度である。型検査の項目は、エフェクトがrestに初めて現れた順に並ぶ。
   - 引数がそろう既知の関数の呼び出し (`Call::Direct`) は、最後の矢印の`mask`を使う。前の矢印は部分適用で、エフェクトを起こさないためである。同じ理由で、引数が足りずにクロージャを作るときは`mask`を付けない。extern、操作、コンストラクタの呼び出しには、型検査が`mask`を記録しない。
   - 余った引数を `Call::Apply` で渡すときは、矢印ごとの `mask` が変わる境目で `apply` を分ける。`mask` は1つの Core IR の呼び出し全体に効くので、違う `mask` の矢印を1つの `apply` にまとめると、片方の矢印に余計な `mask` が効くためである。yield しうる矢印の後でも分ける (下の「`apply` の印と分け方」)。
   - `mask` が効くのは呼び出しそのものだけで、引数の評価には効かない。Core IR の呼び出しの引数は値 (アトム) なので、引数は呼び出しより前の文で評価し終えている。そのため、これは形から決まる。
 - `mask` は translate の出力にだけある。EP が `evv_mask` の包みに置き換える (下の「`mask` の包み」)。包みは戻りで `evv` を戻すので、`mask` 付きの末尾の位置の呼び出しは末尾呼び出しにならない。
-- 変換の段の verifier は、`mask` のエフェクトの番号がエフェクトの表にあること、番号が真に昇順に並んでいること (同じエフェクトの項目が2つないこと)、どの項目も m が 1 以上であること、`mask` が `handle`、`perform`、`clause` に付いていないことを確かめる (``a mask is not in ascending order``、``a mask item of `State` skips no handler``)。EP の後の段は、`mask` が残っていれば誤りにする。
+- 変換の段のverifierは、`mask`のエフェクトの番号がエフェクトの表にあること、番号が真に昇順に並んでいること(同じエフェクトの項目が2つないこと)、どの項目もmが1以上であること、`mask`が`handle`、`perform`、`clause`に付いていないことを確かめる。項目の検査は`mask`ごとに1度で、呼び出しはその結果を引く(``a mask is not in ascending order``、``a mask item of `State` skips no handler``)。EPの後の段は、`mask`が残っていれば誤りにする。
 - extern のエフェクト (`IO` と `Panic`) も、ほかのエフェクトと同じく Core IR のエフェクトの表に入る。番号は下の「IO の extern」にある。`mask` は extern のエフェクトを持たない。また verifier は、`extern` 命令の引数の数を表の行と比べる。引数と結果の Repr は、box の挿入の後の LIR の範囲の段と所有の段で比べる ([LIR](lir.md) の「extern の行」)。
 - handle の本体、操作の節、`return` の節は、ラムダと同じく、捕まえた変数を先頭の引数に持つ関数に持ち上げ、そのクロージャか関数の値を `handle` に渡す。本体の関数は `()` を受ける。節はエフェクトの操作の順に並べる。操作を値として使うときは、`perform` を呼ぶだけの関数 (`$op$…`) で包む。`$op$` も `$con$` と同じく参照の型ごとの instance である。
 - 変換は、節ごとに `k` の使い方を HIR で調べ、次の2つの形のどちらかにする。
@@ -474,7 +474,7 @@ row は「yield しうるか」だけで単相化する。handler を使わな�
 
 - translate は、`mask` の変わる境目で余った引数を渡す `apply` を分けるのに加えて、yield しうる矢印の後でも `apply` を分ける。実行時の `apply` は、呼ばれる関数の引数の数で引数を分けて順に呼ぶ (eval/apply) ので、1つの `apply` の途中の矢印で yield すると、残りの引数を渡す処理が継続に入らないためである。分けた後の1つの `apply` の中では、最後の矢印のほかは yield しない
 - `Call::Apply` は `yields` の印を持ち、translate は、その `apply` が受け持つ矢印のどれかが yield しうるなら立てる。分け方から、これは最後の矢印が yield しうるときである
-- テキストの形では `yields apply c.0(x.1)` と書く。`mask` があれば `mask [State] yields apply …` の順にする
+- テキストの形では`yields apply c.0(x.1)`と書く。`mask`があれば`mask #0 yields apply …`の順にする
 - `Call::Resume` から EP が作る `apply` の印は、その命令を含む関数の印と同じにする。`k` の最後の矢印の row は handle の外側の row である。生の継続をラムダや handle の本体が捕まえて再開する形でも、それを含む関数の row は `k` の row を含まなければならないので、この印は安全側である
 
 ### メソッドの解決
@@ -634,9 +634,9 @@ Core IRのテキストは`eml_core_ir::text::write`が書き、`eml_core_ir::tex
 - 右辺は、LIRの右辺から`box`と`unbox`を除き、`perform E.op(..)`、`perform never E.op(..)`、`resume k(v, s)`、`handle E(init, body) { 節 } return r`を足したものである
 - `perform`は`perform <エフェクト名>.<操作名>(…)`と書く。エフェクトの名前は`.`を含みうるが、操作の名前は含まないので、読み手は最後の`.`でエフェクトの名前と操作の名前に分ける(`perform Report.Csv.Parse.next(t.1)`)。再開しない操作の`perform`には`never`を付ける。読み手は`never`を書いたとおりに読み、エフェクトの表と合うかはverifierが確かめる
 - `handle`は`handle Ask(s.0, b.1) { ask: c.2 } return r.3`と書く。括弧の中は、状態の初期値と本体の関数である。節は`操作の名前: 値`をエフェクトの操作の順に並べ、節がなければ`{}`と書く。`resume`は`resume k.1(v.2, s.3)`と書き、括弧の中は値と次の状態である。`resume ()(…)`は、呼ばれる値が`()`の`resume`である
-- 呼び出しの`mask`は、`let`の右辺の呼び出しの前に`mask [...]`で書く(`let t.2: tobj = mask [State] yields apply c.0(())`、`let t.3: tobj = mask [State] resume k.1(t.2, ())`、`let t.4: int = mask [Report.Csv.Parse] call f(c.0)`、`let t.5: obj = mask [State] par (,) #0(f.1, g.2)`)。項目は番号の順に並べ、エフェクトの名前の後に、残す数nが0でなければ`@n`を、飛ばす数mが1でなければ`*m`を続けて書く(`mask [State]`はn = 0、m = 1、`mask [Yield@1*2]`はn = 1、m = 2)。LIRの`evv_mask`の即値も同じ書き方である。表の外のエフェクトは`#N`で書く
-- 印の立った`apply`に`mask`があれば、`mask [State] yields apply …`の順に書く。`handle`、`perform`、`clause`の前の`mask`は読みの誤りである(`a mask is only on call, apply, resume and par`)
-- 空の`mask []`と、項目の`@0`、`*1`、0で始まる数は、書き手が書かない綴りなので読みの誤りである(``write `A` for `A@0` ``、``write `A@1` for `A@1*1` ``)。`*0`は何も飛ばさない項目なので、これも誤りにする(``line 3: `A*0` skips no handler``)
+- 関数が使う`mask`は、スコープの行の後に`mask #0 = [State]`のように1行ずつ書く。番号は、本文が最初に使った順に関数ごとに`#0`から振る([LIR](lir.md)の「正規形」)。呼び出しは、`let`の右辺の呼び出しの前に`mask #N`と書いて行を指す(`let t.2: tobj = mask #0 yields apply c.0(())`、`let t.3: tobj = mask #0 resume k.1(t.2, ())`、`let t.4: int = mask #1 call f(c.0)`、`let t.5: obj = mask #0 par (,) #0(f.1, g.2)`)。項目はエフェクトの番号の順に並べ、エフェクトの名前の後に、残す数nが0でなければ`@n`を、飛ばす数mが1でなければ`*m`を続けて書く(`[State]`はn = 0、m = 1、`[Yield@1*2]`はn = 1、m = 2)。LIRの`evv_mask`も同じ行を指す(`prim evv_mask[#0](w.1)`)。表の外のエフェクトは`#N`で書く
+- 印の立った`apply`に`mask`があれば、`mask #0 yields apply …`の順に書く。`handle`、`perform`、`clause`の前の`mask`は読みの誤りである(`a mask is only on call, apply, resume and par`)
+- 空の並びの行(`mask #0 = []`)と、項目の`@0`、`*1`、0で始まる数は、書き手が書かない綴りなので読みの誤りである(``write `A` for `A@0` ``、``write `A@1` for `A@1*1` ``)。`*0`は何も飛ばさない項目なので、これも誤りにする(``line 3: `A*0` skips no handler``)
 - 相手のIRにしかない命令の語は、ほかの知らない語と同じ形の誤りになる。Core IRでは``expected a statement, found `tail` ``、``expected a right-hand side, found `box` ``など、LIRでは``expected a right-hand side, found `perform` ``、``expected a right-hand side, found `mask` ``などである
 
 ## パス
@@ -881,7 +881,7 @@ handler への特殊化と2回目の `yields` の付け直しの後に、融合�
 #### インライン化
 
 - 展開する本体は、呼び出し先の書き換えた後のコードから写す。その中の呼び出しは、呼び出し先を書き換えたときに展開するかどうかを決めてあるので、呼ぶ側では展開し直さない。展開する本体はどれも `INLINE_LIMIT` 以下なので、最初の走査で関数が育つ分は、その関数の直接の呼び出しの数に比例する。呼び出しの連なりが深くても、深さの積では育たない。元のコードから写して呼ぶ側ごとに展開し直すと、展開の深さの打ち切りがプログラムによって違う所で効き、コードが深さの指数で育つ
-- 展開してよい関数は、直接の呼び出しの関係で再帰せず(2つ以上の関数のSCCに入らず、自分を呼ばない)、書き換えた後の大きさが`INLINE_LIMIT`(160)以下で、スコープの表の鎖が`MAX_INLINE_DEPTH`より浅く(下の「融合が止まること」)、`handle`、`resume`、`clause`を持たない関数である。大きさは、文の数の4倍と、要素の数の大きい方である。ブロックの終端も1つの文と数える。定数を返す枝の多い`match`も、展開すれば終端の数だけコードが増えるためである。要素は、文と終端が読む値、`unpack`とcaseが束縛するフィールド、呼び出しの`mask`の項目である。文の数だけでは、n個のフィールドの`con`や`unpack`を1つと数え、それを持つ関数をn個の所で呼ぶプログラムのコードがnの2乗で育つ。この大きさなら、1回の展開が増やす文と要素の数は定数で抑えられる。`handle`を持つ関数を展開しないのは、EPが、節の関数がちょうど1つの`handle`に属することを前提にするためである(`evidence/handlers.rs`の`entries`)。しきい値を文の40個分にした理由は[計測の基準](../implementation/benchmarks.md)の「`INLINE_LIMIT`と`GROWTH_FACTOR`」にある
+- 展開してよい関数は、直接の呼び出しの関係で再帰せず(2つ以上の関数のSCCに入らず、自分を呼ばない)、書き換えた後の大きさが`INLINE_LIMIT`(160)以下で、スコープの表の鎖が`MAX_INLINE_DEPTH`より浅く(下の「融合が止まること」)、`handle`、`resume`、`clause`を持たない関数である。大きさは、文の数の4倍と、要素の数の大きい方である。ブロックの終端も1つの文と数える。定数を返す枝の多い`match`も、展開すれば終端の数だけコードが増えるためである。要素は、文と終端が読む値、`unpack`とcaseが束縛するフィールドである。呼び出しの`mask`は、項目がいくつでも表の番号1つなので数えない。文の数だけでは、n個のフィールドの`con`や`unpack`を1つと数え、それを持つ関数をn個の所で呼ぶプログラムのコードがnの2乗で育つ。この大きさなら、1回の展開が増やす文と要素の数は定数で抑えられる。`handle`を持つ関数を展開しないのは、EPが、節の関数がちょうど1つの`handle`に属することを前提にするためである(`evidence/handlers.rs`の`entries`)。しきい値を文の40個分にした理由は[計測の基準](../implementation/benchmarks.md)の「`INLINE_LIMIT`と`GROWTH_FACTOR`」にある
 - 呼び出しの場所でも、展開した本体が Repr と印の検査を通ることを確かめる。変数の実引数は、引数と同じ Repr と印を持たなければならない。印を下げて置き換えると、本体がその引数を `lin` の受け手に渡す所で `unr` と `lin` が出会うためである ([LIR](lir.md) の「Kind の印の検査」の V2)。定数の実引数は、引数の Repr の値になれればよい。本体の `return` の値は、Repr が呼び出しの結果の受け手と互換で、印を受け手に渡せなければならない (`unr` の値は `lin` の受け手に渡せ、逆は渡せない)。yield しうる本体は、yield しうる関数にだけ展開する。`yields` の付け直しは、印の立っていない関数を yield しないものとして扱うためである
 - `mask` の付いた呼び出しは展開しない。`mask` は呼び出し先の本体のエフェクトに掛かるので、展開すると掛ける所がなくなるためである
 - 最初の走査で展開するのは、書き換え終えた展開してよい関数への直接の呼び出しである。値の参照も辺にした同じ SCC の中の関数でも、直接の呼び出しの呼ばれる関数は先に書き換えてあるので展開する (`Iter.map` のラムダが `map` を呼ぶ形)
@@ -947,7 +947,7 @@ handler への特殊化と2回目の `yields` の付け直しの後に、融合�
 
 #### `mask`の項目の除去
 
-`yields`を付け直すたびに、yieldしない呼び出しの`mask`から、どの操作も再開するエフェクトの項目を除く。yieldしない呼び出しは、印の立っていない関数の直接の呼び出し、印のない`apply`、`par`である。項目がなくなった呼び出しは`mask`のない呼び出しになり、展開でき、経路の関数にも置ける。
+`yields`を付け直すたびに、yieldしない呼び出しの`mask`から、どの操作も再開するエフェクトの項目を除く。yieldしない呼び出しは、印の立っていない関数の直接の呼び出し、印のない`apply`、`par`である。除いた後の項目の並びは別の`mask`として表に入れ、もとの`mask`は変えない。そのため、同じ`mask`を使うyieldする呼び出しの項目は残る。除く計算は、`mask`ごとに1度だけ行う。項目がなくなった呼び出しは`mask`のない呼び出しになり、展開でき、経路の関数にも置ける。
 
 evidenceを読むのは、そのエフェクトの`perform`と、`mask`のそのエフェクトの項目だけである。この除去の後は、どの操作も再開するエフェクトのevidenceが読まれるのは、yieldの地点 (上の「`yields` の付け直し」) だけになる。
 

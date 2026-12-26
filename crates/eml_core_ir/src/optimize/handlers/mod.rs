@@ -84,7 +84,7 @@ fn resumes_at_once(clause: &CoreFn, c_functions: &[CFunction]) -> bool {
                     && matches!(&block.stmts[at].kind, StmtKind::Let {
                         var: _,
                         rhs: Rhs::Call { call: _, mask },
-                    } if mask.is_empty())
+                    } if mask.is_none())
             });
             if !resumed {
                 return false;
@@ -663,7 +663,7 @@ fn eligible(
     else {
         unreachable!("a site is a handle");
     };
-    if !mask.is_empty() {
+    if mask.is_some() {
         return None;
     }
     let Holder { known, uses, .. } = holder;
@@ -888,7 +888,7 @@ fn path(
                 else {
                     continue;
                 };
-                if !mask.is_empty() {
+                if mask.is_some() {
                     return None;
                 }
                 match call {

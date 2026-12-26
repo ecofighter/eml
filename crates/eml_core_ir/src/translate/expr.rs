@@ -16,7 +16,7 @@ use crate::builder::FnBuilder;
 use crate::{Call, Rhs, StmtKind, TermKind};
 use eml_diagnostics::TextRange;
 use eml_lir::origins::SourceKind;
-use eml_lir::{Atom, Ctor, Fields, FnIdx, Mark, MaskItem, Prim, Repr, TUPLE, VarId, VarInfo};
+use eml_lir::{Atom, Ctor, Fields, FnIdx, Mark, MaskRef, Prim, Repr, TUPLE, VarId, VarInfo};
 
 use super::instances::wrapper_name;
 use super::pattern::{Known, destructures};
@@ -105,11 +105,6 @@ enum Callee {
         target: FnIdx,
         arity: usize,
     },
-}
-
-/// `mask` 付きの呼び出し。
-fn masked_call(call: Call, mask: Vec<MaskItem>) -> Rhs {
-    Rhs::Call { call, mask }
 }
 
 impl FnLowering<'_> {
@@ -475,7 +470,7 @@ impl FnLowering<'_> {
     ) -> Atom {
         let last = first + args.len();
         let mut rest = function_ty;
-        let arrows: Vec<(Vec<MaskItem>, bool)> = (first..last)
+        let arrows: Vec<(Option<MaskRef>, bool)> = (first..last)
             .map(|arrow| (self.mask(id, arrow), self.arrow_yields(id, arrow)))
             .collect();
         let mut args = args.into_iter();
@@ -486,15 +481,15 @@ impl FnLowering<'_> {
             let part: Vec<Atom> = args.by_ref().take(run.len()).collect();
             rest = skip_arrows(self.ctx.store, rest, run.len());
             let part_ty = if end == last { ty } else { rest };
-            let rhs = masked_call(
-                Call::Apply {
+            let rhs = Rhs::Call {
+                call: Call::Apply {
                     callee: function,
                     args: part,
                     yields,
                     prompt: None,
                 },
-                run[0].0.clone(),
-            );
+                mask: run[0].0,
+            };
             function = self.bind_typed("t", part_ty, rhs);
         }
         function
@@ -509,24 +504,10 @@ impl FnLowering<'_> {
             .is_some_and(|&row| self.ctx.resolve(row))
     }
 
-    /// 型検査が記録した、呼び出し `call` の矢印 `arrow` の `mask` を、エフェクトの番号の昇順の項目で返す
-    /// (docs/spec/core-ir.md)。型検査は rest に現れた順に記録するので、ここで並べる。
-    fn mask(&self, call: ExprId, arrow: usize) -> Vec<MaskItem> {
-        let mut mask: Vec<MaskItem> = self
-            .ctx
-            .types
-            .masks
-            .get(&(call, arrow))
-            .into_iter()
-            .flat_map(|idx| &self.ctx.types.mask_table[idx.0 as usize])
-            .map(|item| MaskItem {
-                effect: self.ctx.effects.of(item.effect),
-                keep: item.keep,
-                skip: item.skip,
-            })
-            .collect();
-        mask.sort_unstable_by_key(|item| item.effect);
-        mask
+    /// 型検査が記録した、呼び出し`call`の矢印`arrow`の`mask`。
+    fn mask(&self, call: ExprId, arrow: usize) -> Option<MaskRef> {
+        let index = self.ctx.types.masks.get(&(call, arrow))?;
+        Some(self.ctx.masks[index.0 as usize])
     }
 
     /// 本体が動き出すまでに受け取る引数の数。extern の関数は表の行の引数の数、操作はシグネチャの外側の矢印の数、
@@ -582,7 +563,7 @@ impl FnLowering<'_> {
                     | Callee::Continuation { .. }
                     | Callee::Local { .. }
                     | Callee::Extern { .. }
-            ) || (0..args.len()).all(|arrow| self.mask(id, arrow).is_empty()),
+            ) || (0..args.len()).all(|arrow| self.mask(id, arrow).is_none()),
             "an operation or constructor call has no recorded mask"
         );
         let (name, rhs) = match callee {
@@ -591,10 +572,11 @@ impl FnLowering<'_> {
             // 参照するのと同じく `mask` を持たない
             Callee::Function(target) => {
                 let mask = match args.len() {
-                    0 => Vec::new(),
+                    0 => None,
                     n => self.mask(id, n - 1),
                 };
-                ("t", masked_call(Call::Direct(target, args), mask))
+                let call = Call::Direct(target, args);
+                ("t", Rhs::Call { call, mask })
             }
             // ローカル関数は引数を1つ以上持つ。最後でない矢印の row は `<>` なので、最後の矢印の `mask` だけを使う
             Callee::Local {
@@ -604,13 +586,14 @@ impl FnLowering<'_> {
             } => {
                 let mask = self.mask(id, arity - 1);
                 let args = self.lifted_args(local, args);
-                ("t", masked_call(Call::Direct(target, args), mask))
+                let call = Call::Direct(target, args);
+                ("t", Rhs::Call { call, mask })
             }
             Callee::Extern { row, callee } => {
                 // externの矢印のrowはどれも閉じているので、型検査は呼び出しに`mask`を記録しない
                 // (docs/spec/internal.mdの「`extern`」)
                 debug_assert!(
-                    args.is_empty() || self.mask(id, args.len() - 1).is_empty(),
+                    args.is_empty() || self.mask(id, args.len() - 1).is_none(),
                     "a call of an extern has no mask"
                 );
                 let at = Some(self.loc(callee));
@@ -631,7 +614,7 @@ impl FnLowering<'_> {
                 let arg = args.next().expect("a continuation takes a value");
                 let state = args.next().unwrap_or(Atom::Unit);
                 let call = Call::Resume { k, arg, state };
-                ("t", masked_call(call, mask))
+                ("t", Rhs::Call { call, mask })
             }
             Callee::Constructor { ctor, .. } => (
                 "d",
@@ -1558,7 +1541,7 @@ impl FnLowering<'_> {
         result: (Repr, Mark),
     ) -> Atom {
         debug_assert!(
-            self.mask(site, 0).is_empty(),
+            self.mask(site, 0).is_none(),
             "a use of a variable has no recorded mask"
         );
         let effect = self.ctx.body.vars[var].effect;

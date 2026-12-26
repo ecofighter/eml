@@ -75,10 +75,10 @@ fn helpers_have_their_final_form() {
     let mut helpers = Helpers::default();
     let id = helpers.id(&mut program);
     let prompt = helpers.prompt(&mut program);
-    let mask = helpers.mask(&mut program, &[item(0, 0, 1)]);
+    let state = mask(&mut helpers, &mut program, item(0, 0, 1));
     assert_eq!(helpers.id(&mut program), id);
     assert_eq!(helpers.prompt(&mut program), prompt);
-    assert_eq!(helpers.mask(&mut program, &[item(0, 0, 1)]), mask);
+    assert_eq!(mask(&mut helpers, &mut program, item(0, 0, 1)), state);
     insta::assert_snapshot!(shown(&program), @r#"
     effect State { get(unit) -> tobj }
     entry main
@@ -89,8 +89,9 @@ fn helpers_have_their_final_form() {
       return ()
     }
     yields fn "mask$[State]"(k.0: tobj poly, v.1: tobj poly) -> tobj poly {
+      mask #0 = [State]
       let w.2: evv = prim evv_get()
-      let m.3: evv = prim evv_mask[State](w.2)
+      let m.3: evv = prim evv_mask[#0](w.2)
       let u.4: unit = prim evv_set(m.3)
       let r.5: tobj poly = yields apply k.0(v.1)
       let y.6: int = prim yielding()
@@ -258,16 +259,22 @@ fn item(effect: u32, keep: u32, skip: u32) -> MaskItem {
     MaskItem { effect, keep, skip }
 }
 
+/// 項目1つの`mask`の補助の関数。
+fn mask(helpers: &mut Helpers, program: &mut Program, item: MaskItem) -> FnIdx {
+    let mask = program.masks.intern(vec![item]);
+    helpers.mask(program, mask)
+}
+
 #[test]
 fn a_mask_with_kept_handlers_is_named_by_its_items() {
     let mut program = program(
         "effect State { get(unit) -> tobj }\neffect Yield { y(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
     );
     let mut helpers = Helpers::default();
-    let mask = helpers.mask(&mut program, &[item(1, 1, 1)]);
-    assert_eq!(program.function(mask).name, "mask$[Yield@1]");
+    let kept = mask(&mut helpers, &mut program, item(1, 1, 1));
+    assert_eq!(program.function(kept).name, "mask$[Yield@1]");
     assert!(
-        shown(&program).contains("prim evv_mask[Yield@1](w.2)"),
+        shown(&program).contains("mask #0 = [Yield@1]"),
         "{}",
         shown(&program)
     );
@@ -279,8 +286,8 @@ fn a_mask_names_its_items() {
         "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
     );
     let mut helpers = Helpers::default();
-    let once = helpers.mask(&mut program, &[item(0, 0, 1)]);
-    let twice = helpers.mask(&mut program, &[item(0, 0, 2)]);
+    let once = mask(&mut helpers, &mut program, item(0, 0, 1));
+    let twice = mask(&mut helpers, &mut program, item(0, 0, 2));
     assert_ne!(once, twice);
     assert_eq!(program.function(twice).name, "mask$[State*2]");
 }
@@ -298,8 +305,9 @@ fn p() -> int {
   return 2
 }
 yields fn f(a.0: int, h.1: tobj) -> int {
+  mask #0 = [State]
   let w.2: tobj = prim evv_get()
-  let m.3: tobj = prim evv_mask[State](w.2)
+  let m.3: tobj = prim evv_mask[#0](w.2)
   let u.4: unit = prim evv_set(m.3)
   let x.5: int = call p()
   let u.6: unit = prim evv_set(w.2)
@@ -310,9 +318,10 @@ yields fn f(a.0: int, h.1: tobj) -> int {
 ",
     );
     let at = (BlockId(0), 3);
+    let mask = program.masks.intern(vec![item(0, 0, 1)]);
     let annotations = Annotations {
         not_yield_points: FxHashSet::from_iter([(BlockId(0), 5)]),
-        masked: FxHashMap::from_iter([(at, vec![item(0, 0, 1)])]),
+        masked: FxHashMap::from_iter([(at, mask)]),
         forced: FxHashSet::from_iter([at]),
     };
     split_named(&mut program, "f", &annotations);
@@ -335,8 +344,9 @@ yields fn f(a.0: int, h.1: tobj) -> int {
       return t.10
     }
     yields fn f(a.0: int, h.1: tobj) -> int {
+      mask #0 = [State]
       let w.2: tobj = prim evv_get()
-      let m.3: tobj = prim evv_mask[State](w.2)
+      let m.3: tobj = prim evv_mask[#0](w.2)
       let u.4: unit = prim evv_set(m.3)
       let x.5: int = call p()
       let y.6: int = prim yielding()
@@ -360,8 +370,9 @@ yields fn f(a.0: int, h.1: tobj) -> int {
       return s.4
     }
     yields fn "mask$[State]"(k.0: tobj poly, v.1: tobj poly) -> tobj poly {
+      mask #0 = [State]
       let w.2: evv = prim evv_get()
-      let m.3: evv = prim evv_mask[State](w.2)
+      let m.3: evv = prim evv_mask[#0](w.2)
       let u.4: unit = prim evv_set(m.3)
       let r.5: tobj poly = yields apply k.0(v.1)
       let y.6: int = prim yielding()
@@ -595,7 +606,7 @@ fn compose_and_mask_drop_r_on_their_slow_paths() {
     );
     let mut helpers = Helpers::default();
     helpers.compose(&mut program);
-    helpers.mask(&mut program, &[item(0, 0, 1)]);
+    mask(&mut helpers, &mut program, item(0, 0, 1));
     let shown = write(&erase_origins(&program));
     for name in ["compose$", "mask$[State]"] {
         let slow = block_lines(&shown, name, "b1");
@@ -629,10 +640,11 @@ fn g(x.0: tobj) -> tobj {
   return x.0
 }
 yields fn main() -> tobj {
+  mask #0 = [Ask]
   let r.0: tobj = handle Ask((), &body) { ask: &ask } return &ret
   let r.1: tobj = handle Log((), &body) { log: &log } return &ret
   let r.2: tobj = handle Fail((), &body) { fail: &fail } return &ret
-  let r.3: tobj = mask [Ask] call body(())
+  let r.3: tobj = mask #0 call body(())
   let r.4: tobj = call g(r.3)
   let p.5: obj = par (,) #0(r.3, r.4)
   return p.5

@@ -170,10 +170,10 @@ pub(super) fn datum_rows<'p, M: Module>(
             Datum::Effect(effect) => {
                 (row.kind, row.bits) = (DATUM_EFFECT, u64::from(number(state, *effect)));
             }
-            Datum::Mask(items) => {
+            Datum::Mask(mask) => {
                 row.kind = DATUM_MASK;
                 // 行はマシンのエフェクトの番号の昇順で、項目を1つの単位として動かす。並べ替えは安定である
-                row.items = items
+                row.items = program.masks[*mask]
                     .iter()
                     .map(|item| (number(state, item.effect), item.keep, item.skip))
                     .collect();

@@ -20,8 +20,8 @@ use crate::{Call, CoreFn, Rhs, StmtKind, TermKind};
 use eml_lir::origins::{At, SourceId};
 use eml_lir::{
     Atom, Case, CasePattern, Ctor, ENTRY_PREFIX, EffectInfo, Fields, FnIdx, Layout, LayoutCtor,
-    LayoutId, Loc, Mark, OpRet, OperationInfo, Prim, Repr, Source, StructShape, Structs, TUPLE,
-    VarInfo,
+    LayoutId, Loc, Mark, Masks, OpRet, OperationInfo, Prim, Repr, Source, StructShape, Structs,
+    TUPLE, VarInfo,
 };
 
 use crate::builder::FnBuilder;
@@ -106,6 +106,7 @@ pub(super) struct ProgramBuilder {
     pub(super) struct_types: StructTypes,
     /// IR が名指す構造体の形 (`Program.structs`)。
     pub(super) structs: Structs,
+    pub(super) masks: Masks,
     /// 型ごとに決めた Repr。構造体の判定は型をたどるので、同じ型を何度も読む変換のために覚えておく。
     reprs: FxHashMap<TypeId, Repr>,
     /// 型ごとに決めた、instanceの代入をかけた読みの印(`ProgramBuilder::mark`)。
@@ -152,6 +153,7 @@ impl ProgramBuilder {
             wrappers: FxHashMap::default(),
             struct_types,
             structs: Structs::default(),
+            masks: Masks::default(),
             reprs: FxHashMap::default(),
             marks: FxHashMap::default(),
             c_functions: Vec::new(),

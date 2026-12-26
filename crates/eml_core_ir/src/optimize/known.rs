@@ -4,7 +4,7 @@
 use super::specialize::{ClosureShape, Key, Specializer};
 use crate::bound::listable;
 use crate::{Call, CoreFn, Rhs, Stmt, StmtKind, TermKind};
-use eml_lir::{At, Atom, Ctor, FnIdx, Mark, MaskItem, Repr, ScopeId, VarId, VarInfo, push_var};
+use eml_lir::{At, Atom, Ctor, FnIdx, Mark, MaskRef, Repr, ScopeId, VarId, VarInfo, push_var};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// 呼ぶ相手と、すでに渡した先頭の引数が分かっている関数の値。使う所ごとに捕獲を並べて書く。
@@ -87,7 +87,7 @@ pub(crate) fn wrapper(function: &CoreFn) -> Option<Wrapper> {
                     args,
                 },
             mask,
-        } if mask.is_empty() && *args == params => Some(Wrapper::Perform {
+        } if mask.is_none() && *args == params => Some(Wrapper::Perform {
             effect: *effect,
             op: *op,
             resumable: *resumable,
@@ -96,7 +96,7 @@ pub(crate) fn wrapper(function: &CoreFn) -> Option<Wrapper> {
         Rhs::Call {
             call: Call::Resume { k, arg, state, .. },
             mask,
-        } if mask.is_empty() => match params[..] {
+        } if mask.is_none() => match params[..] {
             [pk, pv] if (*k, *arg, *state) == (pk, pv, Atom::Unit) => {
                 Some(Wrapper::Resume { stateful: false })
             }
@@ -562,7 +562,7 @@ fn uses(function: &CoreFn) -> FxHashMap<VarId, Vec<Use>> {
                             mask,
                         },
                 } => {
-                    let masked = !mask.is_empty();
+                    let masked = mask.is_some();
                     add(
                         *callee,
                         Use::Callee {
@@ -660,7 +660,7 @@ pub(crate) fn apply_rewritable(
     closure: &KnownClosure,
     var: VarId,
     args: &[Atom],
-    mask: &[MaskItem],
+    mask: Option<MaskRef>,
     callees: &[Callee],
 ) -> bool {
     let callee = &callees[closure.function.0 as usize];
@@ -675,7 +675,7 @@ pub(crate) fn apply_rewritable_to(
     callee: &Callee,
     var: VarId,
     args: &[Atom],
-    mask: &[MaskItem],
+    mask: Option<MaskRef>,
 ) -> bool {
     let mark = |atom: &Atom| match *atom {
         Atom::Var(var) => vars[var.0 as usize].mark,
@@ -688,7 +688,7 @@ pub(crate) fn apply_rewritable_to(
         &captured,
         &marks,
         vars[var.0 as usize].mark,
-        !mask.is_empty(),
+        mask.is_some(),
         callee,
     )
 }
@@ -724,7 +724,7 @@ fn replace_kinds(
     match call {
         Call::Direct(target, args) => {
             let callee = &callees[target.0 as usize];
-            let rhs = instruction(callee, args.clone(), mask)?;
+            let rhs = instruction(callee, args.clone(), *mask)?;
             Some(vec![StmtKind::Let { var, rhs }])
         }
         Call::Apply {
@@ -741,7 +741,7 @@ fn replace_kinds(
                 Atom::Var(callee) => known.get(&callee)?.clone(),
                 _ => return None,
             };
-            if !apply_rewritable(vars, &closure, var, args, mask, callees) {
+            if !apply_rewritable(vars, &closure, var, args, *mask, callees) {
                 return None;
             }
             let callee = &callees[closure.function.0 as usize];
@@ -755,7 +755,7 @@ fn replace_kinds(
                 }]);
             }
             let rest = given.split_off(callee.arity);
-            let rhs = saturated(closure.function, callee, given, mask);
+            let rhs = saturated(closure.function, callee, given, *mask);
             if rest.is_empty() {
                 return Some(vec![StmtKind::Let { var, rhs }]);
             }
@@ -788,22 +788,22 @@ fn replace_kinds(
 
 /// 引数のそろった呼び出し。包む関数は直接呼ばず、包んでいる命令に戻す。`$op$` と `$con$` は値と部分適用でだけ使われる
 /// (docs/spec/core-ir.md の「REPL の入力」)。
-fn saturated(target: FnIdx, callee: &Callee, args: Vec<Atom>, mask: &[MaskItem]) -> Rhs {
-    instruction(callee, args.clone(), mask).unwrap_or_else(|| Rhs::Call {
+fn saturated(target: FnIdx, callee: &Callee, args: Vec<Atom>, mask: Option<MaskRef>) -> Rhs {
+    instruction(callee, args.clone(), mask).unwrap_or(Rhs::Call {
         call: Call::Direct(target, args),
-        mask: mask.to_vec(),
+        mask,
     })
 }
 
 /// 包む関数 `callee` の命令に `args` を渡す右辺。包む関数でないか、`perform` に `mask` が付くなら `None` を返す。
 /// `perform` は `mask` を持てないためである。
-fn instruction(callee: &Callee, args: Vec<Atom>, mask: &[MaskItem]) -> Option<Rhs> {
+fn instruction(callee: &Callee, args: Vec<Atom>, mask: Option<MaskRef>) -> Option<Rhs> {
     match callee.wrapper? {
         Wrapper::Perform {
             effect,
             op,
             resumable,
-        } => mask.is_empty().then(|| {
+        } => mask.is_none().then(|| {
             Rhs::call(Call::Perform {
                 effect,
                 op,
@@ -820,7 +820,7 @@ fn instruction(callee: &Callee, args: Vec<Atom>, mask: &[MaskItem]) -> Option<Rh
             let state = args.next().unwrap_or(Atom::Unit);
             Some(Rhs::Call {
                 call: Call::Resume { k, arg, state },
-                mask: mask.to_vec(),
+                mask,
             })
         }
     }

@@ -3,7 +3,7 @@
 
 use eml_core_ir::text;
 use eml_core_ir::{Program, Rhs, StmtKind, verify_evidence, verify_translated};
-use eml_lir::{At, MaskItem, Prim, ScopeId};
+use eml_lir::{At, MaskItem, MaskRef, Prim, ScopeId};
 
 fn read(text: &str) -> Program {
     text::read(text).unwrap_or_else(|error| panic!("{error}"))
@@ -496,11 +496,11 @@ fn a_mask_on_handle_or_perform_is_rejected() {
             else {
                 panic!("not a call");
             };
-            mask.push(MaskItem {
+            *mask = Some(program.masks.intern(vec![MaskItem {
                 effect: 0,
                 keep: 0,
                 skip: 1,
-            });
+            }]));
             verify_translated(&program).unwrap_err().message
         })
         .collect();
@@ -521,11 +521,11 @@ fn a_mask_on_a_clause_is_rejected() {
     else {
         panic!("not a call");
     };
-    mask.push(MaskItem {
+    *mask = Some(program.masks.intern(vec![MaskItem {
         effect: 0,
         keep: 0,
         skip: 1,
-    });
+    }]));
     assert_eq!(
         verify_translated(&program).unwrap_err().message,
         "a mask on clause"
@@ -542,7 +542,8 @@ fn a_mask_must_name_known_effects_in_order() {
 effect Main.State { get(tobj) -> tobj, put(tobj) -> tobj }
 entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
-  let t.1: tobj = mask [#5] apply c.0(())
+  mask #0 = [#5]
+  let t.1: tobj = mask #0 apply c.0(())
   return t.1
 }
 ";
@@ -551,7 +552,8 @@ effect Main.A { a(tobj) -> tobj }
 effect Main.B { b(tobj) -> tobj }
 entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
-  let t.1: tobj = mask [Main.B, Main.A] apply c.0(())
+  mask #0 = [Main.B, Main.A]
+  let t.1: tobj = mask #0 apply c.0(())
   return t.1
 }
 ";
@@ -571,7 +573,8 @@ fn a_mask_names_each_effect_once() {
 effect Main.A { a(tobj) -> tobj }
 entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
-  let t.1: tobj = mask [Main.A, Main.A@1] apply c.0(())
+  mask #0 = [Main.A, Main.A@1]
+  let t.1: tobj = mask #0 apply c.0(())
   return t.1
 }
 ";
@@ -587,7 +590,8 @@ fn a_mask_item_skips_some_handler() {
 effect Main.A { a(tobj) -> tobj }
 entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
-  let t.1: tobj = mask [Main.A] apply c.0(())
+  mask #0 = [Main.A]
+  let t.1: tobj = mask #0 apply c.0(())
   return t.1
 }
 ";
@@ -599,10 +603,39 @@ fn entry$main(c.0: tobj) -> tobj {
     else {
         panic!("not a call");
     };
-    mask[0].skip = 0;
+    let mut items = program.masks[mask.expect("the call has a mask")].to_vec();
+    items[0].skip = 0;
+    *mask = Some(program.masks.intern(items));
     assert_eq!(
         verify_translated(&program).unwrap_err().message,
         "a mask item of `Main.A` skips no handler"
+    );
+}
+
+/// 読み手は表にない`mask`の番号を作らないので、読んだ後で番号を変える。
+#[test]
+fn a_call_names_a_known_mask() {
+    let text = "\
+effect Main.A { a(tobj) -> tobj }
+entry entry$main
+fn entry$main(c.0: tobj) -> tobj {
+  mask #0 = [Main.A]
+  let t.1: tobj = mask #0 apply c.0(())
+  return t.1
+}
+";
+    let mut program = read(text);
+    let StmtKind::Let {
+        var: _,
+        rhs: Rhs::Call { mask, .. },
+    } = &mut program.functions[0].blocks[0].stmts[0].kind
+    else {
+        panic!("not a call");
+    };
+    *mask = Some(MaskRef(1));
+    assert_eq!(
+        verify_translated(&program).unwrap_err().message,
+        "unknown mask #1"
     );
 }
 
@@ -613,8 +646,10 @@ effect Main.A { a(tobj) -> tobj }
 effect Main.B { b(tobj) -> tobj }
 entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
-  let t.1: tobj = mask [Main.A*2, Main.B] apply c.0(())
-  let t.2: tobj = mask [Main.B] apply t.1(())
+  mask #0 = [Main.A*2, Main.B]
+  mask #1 = [Main.B]
+  let t.1: tobj = mask #0 apply c.0(())
+  let t.2: tobj = mask #1 apply t.1(())
   return t.2
 }
 ";
@@ -661,9 +696,10 @@ const EVIDENCE_EXAMPLE: &str = "\
 effect State { get(unit) -> tobj, put(tobj) -> unit }
 entry f
 yields fn f(s.0: tobj) -> tobj {
+  mask #0 = [State*2]
   let w.1: evv = prim evv_get()
   let e.2: ev lin = evidence State(s.0, w.1) [&g, &p]
-  let m.4: evv = prim evv_mask[State*2](w.1)
+  let m.4: evv = prim evv_mask[#0](w.1)
   let r.6: tobj = clause State.get(())
   return r.6
 }
@@ -707,7 +743,7 @@ fn effect_instructions() -> [(String, &'static str); 4] {
         ),
         (
             format!(
-                "{ASK}entry f\nfn f(c.0: tobj) -> tobj {{\n  let t.1: tobj = mask [Ask] apply c.0(())\n  return t.1\n}}\n"
+                "{ASK}entry f\nfn f(c.0: tobj) -> tobj {{\n  mask #0 = [Ask]\n  let t.1: tobj = mask #0 apply c.0(())\n  return t.1\n}}\n"
             ),
             "a mask remains after the evidence pass in `f`",
         ),
@@ -777,7 +813,7 @@ fn an_evidence_names_a_known_effect() {
 fn an_evv_mask_names_known_effects_in_order() {
     let mask = |effects: &str| {
         format!(
-            "{STATE}{COUNTER}entry f\nfn f() -> unit {{\n  let w.0: evv = prim evv_get()\n  let m.1: evv = prim evv_mask[{effects}](w.0)\n  let u.2: unit = prim evv_set(m.1)\n  return u.2\n}}\n"
+            "{STATE}{COUNTER}entry f\nfn f() -> unit {{\n  mask #0 = [{effects}]\n  let w.0: evv = prim evv_get()\n  let m.1: evv = prim evv_mask[#0](w.0)\n  let u.2: unit = prim evv_set(m.1)\n  return u.2\n}}\n"
         )
     };
     assert_eq!(check_evidence(&mask("State*2, Counter")), Ok(()));
@@ -798,12 +834,12 @@ fn an_evv_mask_names_known_effects_in_order() {
     let mut program = read(&mask("State"));
     let StmtKind::Let {
         var: _,
-        rhs: Rhs::Prim(Prim::EvvMask(effects), _),
+        rhs: Rhs::Prim(Prim::EvvMask(mask), _),
     } = &mut program.functions[0].blocks[0].stmts[1].kind
     else {
         panic!("not an evv_mask");
     };
-    effects.clear();
+    *mask = program.masks.intern(Vec::new());
     assert_eq!(
         verify_evidence(&program).unwrap_err().message,
         "`prim evv_mask[]` masks no effect"
@@ -1260,14 +1296,19 @@ fn f(n.0: int, s.1: obj lin) -> (,){int, obj lin} {
 #[test]
 fn a_par_is_checked_at_both_stages() {
     let text = |mask: &str, pair: &str| {
+        let line = if mask.is_empty() {
+            ""
+        } else {
+            "  mask #0 = [Ask]\n"
+        };
         format!(
-            "layout (,) {{ (,)(tobj, tobj) }}\nlayout Box {{ Box(tobj) }}\n{ASK}entry f\nfn f(a.0: tobj, b.1: tobj) -> obj {{\n  let t.2: obj = {mask}par {pair}(a.0, b.1)\n  return t.2\n}}\n"
+            "layout (,) {{ (,)(tobj, tobj) }}\nlayout Box {{ Box(tobj) }}\n{ASK}entry f\nfn f(a.0: tobj, b.1: tobj) -> obj {{\n{line}  let t.2: obj = {mask}par {pair}(a.0, b.1)\n  return t.2\n}}\n"
         )
     };
-    assert_eq!(check_translated(&text("mask [Ask] ", "(,) #0")), Ok(()));
+    assert_eq!(check_translated(&text("mask #0 ", "(,) #0")), Ok(()));
     assert_eq!(check_evidence(&text("", "(,) #0")), Ok(()));
     assert_eq!(
-        check_evidence(&text("mask [Ask] ", "(,) #0")),
+        check_evidence(&text("mask #0 ", "(,) #0")),
         Err("a mask remains after the evidence pass in `f`".to_string())
     );
     let message = "the pair of a par is `Box` #0, which does not have two tobj fields in `f`";

@@ -12,7 +12,7 @@ use crate::tail::tail_position_call;
 use crate::{Call, CoreFn, Program, Rhs, Stmt, StmtKind, TermKind};
 use eml_extern::CFunction;
 use eml_lir::{
-    At, Atom, BlockId, FnIdx, Mark, MaskItem, OpRet, OperationInfo, Prim, Repr, ScopeId, VarId,
+    At, Atom, BlockId, FnIdx, Mark, MaskRef, OpRet, OperationInfo, Prim, Repr, ScopeId, VarId,
     VarInfo, operation, push_var,
 };
 
@@ -215,7 +215,7 @@ pub(super) fn lower(
                     };
                     out.masked_call(&mut annotations, id, var, apply, mask, yields);
                 }
-                Rhs::Call { call, mask } if !mask.is_empty() => {
+                Rhs::Call { call, mask } if mask.is_some() => {
                     out.masked_call(&mut annotations, id, var, call, mask, yields);
                 }
                 rhs => out.push(StmtKind::Let { var, rhs }),
@@ -242,7 +242,7 @@ fn lowered(stmt: &Stmt) -> bool {
         StmtKind::Let {
             var: _,
             rhs: Rhs::Call { call: _, mask },
-        } => !mask.is_empty(),
+        } => mask.is_some(),
         _ => false,
     }
 }
@@ -328,7 +328,7 @@ fn runs_in_place(program: &Program, clause: &CoreFn, operation: &OperationInfo) 
                     var: _,
                     rhs: Rhs::Call { call, mask },
                 } => {
-                    !mask.is_empty()
+                    mask.is_some()
                         || match call {
                             // 末尾の位置の `resume` は、上で `k` の再開だと確かめた
                             Call::Resume { .. } => tail != Some(at),
@@ -741,18 +741,18 @@ impl Out<'_> {
         block: BlockId,
         result: VarId,
         target: Call,
-        mask: Vec<MaskItem>,
+        mask: Option<MaskRef>,
         yields: bool,
     ) {
-        if mask.is_empty() {
+        let Some(mask) = mask else {
             self.push(StmtKind::Let {
                 var: result,
                 rhs: Rhs::call(target),
             });
             return;
-        }
+        };
         let outer = self.prim("w", Prim::EvvGet, Vec::new());
-        let masked = self.prim("w", Prim::EvvMask(mask.clone()), vec![Atom::Var(outer)]);
+        let masked = self.prim("w", Prim::EvvMask(mask), vec![Atom::Var(outer)]);
         self.prim("u", Prim::EvvSet, vec![Atom::Var(masked)]);
         // 子は親へyieldせず、子の`Panic`の中断もyieldでないので、`mask`があっても`par`を地点にしない (docs/spec/core-ir.mdの「yield の地点」)
         if yields && !matches!(target, Call::Par { .. }) {

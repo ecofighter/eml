@@ -5,7 +5,7 @@
 use eml_extern::{CFunction, CHandleType, ExternRef, FunctionRow};
 use eml_lir::{
     At, Atom, BlockId, Case, Ctor, EffectInfo, Fields, FnIdx, Layout, LayoutCtor, LayoutId, Mark,
-    MaskItem, Prim, Repr, Scope, Source, Structs, VarId, VarInfo,
+    MaskRef, Masks, Prim, Repr, Scope, Source, Structs, VarId, VarInfo,
 };
 
 mod bound;
@@ -46,6 +46,8 @@ pub struct Program {
     pub layouts: Vec<Layout>,
     /// 構造体の形の表 (`eml_lir::Structs`)。`Repr::Struct` の番号が引き、LIR へそのまま写す。
     pub structs: Structs,
+    /// `mask`の表。`Rhs::Call`と`Prim::EvvMask`の番号が引き、LIRへそのまま写す。
+    pub masks: Masks,
     /// エフェクトの表。添字は `Call::Handle`、`Call::Perform`、`Call::Clause`、基本操作の即値のエフェクトの番号で、
     /// HIR の `EffectId` の添字と同じである。
     pub effects: Vec<EffectInfo>,
@@ -483,8 +485,9 @@ impl TermKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rhs {
-    /// `mask` は呼び出しの間に飛ばす項目で、エフェクトの番号の真に昇順に並ぶ (docs/spec/core-ir.md)。
-    Call { call: Call, mask: Vec<MaskItem> },
+    /// `mask`は呼び出しの間に飛ばす項目で、`Program.masks`の番号で持つ。空の`mask`は`None`である
+    /// (docs/spec/core-ir.mdの「変換の規則」)。
+    Call { call: Call, mask: Option<MaskRef> },
     /// 関数と先頭の引数の並びからクロージャを作る。ラムダの捕獲と部分適用は、どちらもこの形になる。
     MakeClosure(FnIdx, Vec<Atom>),
     /// externの関数をその場で実行する。emlのコードを呼び返さず、継続のフレームも積まない。呼び出しが起こした
@@ -514,10 +517,7 @@ pub enum Rhs {
 impl Rhs {
     /// `mask` のない呼び出し。
     pub fn call(call: Call) -> Rhs {
-        Rhs::Call {
-            call,
-            mask: Vec::new(),
-        }
+        Rhs::Call { call, mask: None }
     }
 
     /// 右辺が使う値。関数、extern、`perform` の引数は、どれも所有権を受け取る。基本操作の引数を消費するか借りるかは

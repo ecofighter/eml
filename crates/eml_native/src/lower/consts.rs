@@ -8,7 +8,7 @@ use cranelift_codegen::ir::{GlobalValue, Type, Value, types};
 use cranelift_module::{DataDescription, DataId, FuncOrDataId, Module};
 use eml_extern::CFnId;
 use eml_lir::syntax::{effect_text, mask_text};
-use eml_lir::{FnIdx, MaskItem, Program};
+use eml_lir::{FnIdx, MaskRef, Program};
 use eml_runtime::image::mask_bytes;
 
 use super::apply::{ClosureEntries, ClosureEntry};
@@ -31,9 +31,8 @@ pub enum Datum {
     /// エフェクトのマシンの番号。値は`Program.effects`でのエフェクトの添字を持ち、slotはそのマシンの番号を持つ
     /// (docs/spec/native.mdの「エフェクト」)。
     Effect(u32),
-    /// `evv_mask`の項目。エフェクトの名前の順に並べ、エフェクトは`Program.effects`の添字である。項目の順はLIRに書いた順にも
-    /// プログラムのエフェクトの添字にもよらないので、記号の名前は中身だけで決まる (docs/spec/native.mdの「エフェクト」)。
-    Mask(Vec<MaskItem>),
+    /// `evv_mask`の項目。値は`Program.masks`の番号を持つ。
+    Mask(MaskRef),
     /// `sig_word`が書けないエントリの署名に、ホストが与える語 (docs/spec/native.mdの「`Image`」)。
     Sig(EntrySig),
     /// `blocking`のCの関数の`Image.c`の行の番地。値は`Program.c_functions`の添字を持つ
@@ -56,7 +55,13 @@ impl Datum {
             Datum::Fn(function) => names::fn_value(&program.function(*function).name),
             Datum::EmptyMutArray => names::EMPTY_MUT_ARRAY.to_string(),
             Datum::Effect(effect) => names::effect(&effect_text(&program.effects, *effect)),
-            Datum::Mask(items) => names::mask(&mask_text(&program.effects, items)),
+            // 項目をエフェクトの名前の順に並べるので、名前はプログラムのエフェクトの添字によらない
+            // (docs/spec/native.mdの「エフェクト」)
+            Datum::Mask(mask) => {
+                let mut items = program.masks[*mask].to_vec();
+                items.sort_by_key(|item| &program.effects[item.effect as usize].name);
+                names::mask(&mask_text(&program.effects, &items))
+            }
             Datum::Sig(sig) => names::sig(sig),
             Datum::C(id) => names::c_row(&program.c_functions[id.0 as usize].name),
             Datum::Keep(keep) => names::keep(keep),
@@ -66,9 +71,9 @@ impl Datum {
 
     /// データの物のバイト数。1語か、マスクの項目か、`keep`のバイトを8バイトの倍数に切り上げた数である。`keep`は1語以上
     /// なので、走査する語のない`release`にもnullでないアドレスを渡せる。
-    pub fn bytes(&self) -> usize {
+    pub fn bytes(&self, program: &Program) -> usize {
         match self {
-            Datum::Mask(items) => mask_bytes(items.len()),
+            Datum::Mask(mask) => mask_bytes(program.masks[*mask].len()),
             Datum::Keep(keep) => keep.len().div_ceil(8).max(1) * 8,
             _ => 8,
         }
@@ -145,7 +150,7 @@ impl Data {
             let mut description = DataDescription::new();
             match datum {
                 Datum::Keep(keep) => {
-                    let mut bytes = vec![0u8; datum.bytes()];
+                    let mut bytes = vec![0u8; datum.bytes(program)];
                     for (byte, &kept) in bytes.iter_mut().zip(keep) {
                         *byte = u8::from(kept);
                     }
@@ -156,11 +161,11 @@ impl Data {
                     let Some(FuncOrDataId::Func(dtor)) = module.get_name(symbol) else {
                         unreachable!("the dtor `{symbol}` is declared before the data")
                     };
-                    description.define_zeroinit(datum.bytes());
+                    description.define_zeroinit(datum.bytes(program));
                     let dtor = module.declare_func_in_data(dtor, &mut description);
                     description.write_function_addr(0, dtor);
                 }
-                _ => description.define_zeroinit(datum.bytes()),
+                _ => description.define_zeroinit(datum.bytes(program)),
             }
             description.set_align(8);
             module.define_data(*id, &description)?;

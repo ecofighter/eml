@@ -1152,8 +1152,9 @@ fn the_mask_wrapper_and_the_next_continuation_call_take_the_calls_origin() {
     insta::assert_snapshot!(function(&shown, &run), @r#"
     internal yields uniform from 1 fn "run<e>$k0"(cb.0: tobj, t.1: obj) -> obj {
       scope s0: function "run" @"test.em":11:5..14:9
+      mask #0 = [State]
       let w.2: evv = prim evv_get() @"test.em":13:11
-      let w.3: evv = prim evv_mask[State](w.2) @"test.em":13:11
+      let w.3: evv = prim evv_mask[#0](w.2) @"test.em":13:11
       let u.4: unit = prim evv_set(w.3) @"test.em":13:11
       let t.5: obj = yields apply cb.0(()) @"test.em":13:11
       let y.6: int = prim yielding() @"test.em":13:11

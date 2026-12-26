@@ -150,7 +150,7 @@ pub(super) fn local(function: &CoreFn) -> (bool, Vec<u32>) {
             // 子の`evv`は空で、子の`Panic`の中断はyieldでないので、Hに触れない(docs/spec/core-ir.mdの「yield の地点」)
             Call::Direct(..) | Call::Par { .. } => false,
         };
-        generic |= touches || !mask.is_empty();
+        generic |= touches || mask.is_some();
     }
     performs.sort_unstable();
     performs.dedup();

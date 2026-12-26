@@ -117,24 +117,13 @@ impl<M: Module> FnLower<'_, '_, M> {
             fx.b.ins().iconst(types::I64, n)
         };
         match prim {
-            Prim::EvvMask(items) => {
+            &Prim::EvvMask(mask) => {
+                let items = self.callees.program.masks[mask].len();
                 // 項目のないマスクは0バイトのデータの物になる。`Trusted::new`のverifierはどのビルドでもそれを断り、
                 // この確かめは`Trusted::unverified`のプログラムにも成り立つ
-                assert!(
-                    !items.is_empty(),
-                    "`{}` masks no evidence",
-                    self.function.name
-                );
-                // 同じ名前の項目が2つあれば前の項目を使うので、並べ替えは安定でなければならない
-                let mut sorted = items.clone();
-                let effects = &self.callees.program.effects;
-                sorted.sort_by(|a, b| {
-                    effects[a.effect as usize]
-                        .name
-                        .cmp(&effects[b.effect as usize].name)
-                });
-                let address = self.datum_address(Datum::Mask(sorted));
-                (0, vec![address, constant(self, items.len())])
+                assert!(items != 0, "`{}` masks no evidence", self.function.name);
+                let address = self.datum_address(Datum::Mask(mask));
+                (0, vec![address, constant(self, items)])
             }
             &Prim::RootGet(root) | &Prim::RootSet(root) => (0, vec![constant(self, root as usize)]),
             _ => (0, Vec::new()),

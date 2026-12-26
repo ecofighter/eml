@@ -2,7 +2,7 @@
 //! docs/spec/core-ir.md の「`yields` の付け直し」)。
 
 use crate::{Call, CoreFn, FnRef, Program, Rhs, StmtKind};
-use eml_lir::{Atom, FnIdx, MaskItem, VerifyError};
+use eml_lir::{Atom, FnIdx, MaskItem, MaskRef, VerifyError};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::known::{known_closures, wrapper};
@@ -89,6 +89,9 @@ pub(crate) fn recompute_yields(program: &mut Program) {
 /// 誤りにはならない。呼ぶようにするなら、docs/spec/core-ir.mdの「handler の特殊化で意味が変わらない理由」を確かめ直す。
 fn drop_masks(program: &mut Program) {
     let idle = Idle::new(program);
+    let masks = &mut program.masks;
+    // 同じ`mask`を多くの呼び出しが使うので、項目をたどるのを`mask`ごとに1回にする
+    let mut kept: FxHashMap<MaskRef, Option<MaskRef>> = FxHashMap::default();
     for stmt in program
         .functions
         .iter_mut()
@@ -99,8 +102,14 @@ fn drop_masks(program: &mut Program) {
             var: _,
             rhs: Rhs::Call { call, mask },
         } = &mut stmt.kind
+            && let Some(id) = *mask
+            && !idle.yields(call)
         {
-            mask.retain(|item| !idle.holds(call, item));
+            *mask = *kept.entry(id).or_insert_with(|| {
+                let mut items = masks[id].to_vec();
+                items.retain(|item| !idle.holds(item));
+                (!items.is_empty()).then(|| masks.intern(items))
+            });
         }
     }
 }
@@ -108,13 +117,22 @@ fn drop_masks(program: &mut Program) {
 /// `drop_masks`が除く項目が残っていないことを確かめる。
 pub(crate) fn verify_masks(program: &Program) -> Result<(), VerifyError> {
     let idle = Idle::new(program);
+    let mut found: FxHashMap<MaskRef, Option<&MaskItem>> = FxHashMap::default();
     for function in &program.functions {
         for stmt in function.blocks.iter().flat_map(|block| &block.stmts) {
             if let StmtKind::Let {
                 var: _,
-                rhs: Rhs::Call { call, mask },
+                rhs:
+                    Rhs::Call {
+                        call,
+                        mask: Some(mask),
+                    },
             } = &stmt.kind
-                && let Some(item) = mask.iter().find(|item| idle.holds(call, item))
+                && !idle.yields(call)
+                && let Some(item) = found.entry(*mask).or_insert_with(|| {
+                    let items = &program.masks[*mask];
+                    items.iter().find(|item| idle.holds(item))
+                })
             {
                 let effect = &program.effects[item.effect as usize].name;
                 return Err(VerifyError {
@@ -127,7 +145,7 @@ pub(crate) fn verify_masks(program: &Program) -> Result<(), VerifyError> {
     Ok(())
 }
 
-/// 何も飛ばさない`mask`の項目の見分け方。
+/// 何も飛ばさない`mask`の項目の見分け方。yieldしない呼び出しの、どの操作も再開するエフェクトの項目である。
 struct Idle {
     /// 関数ごとの`yields`の印。
     marks: Vec<bool>,
@@ -147,9 +165,13 @@ impl Idle {
         }
     }
 
-    fn holds(&self, call: &Call, item: &MaskItem) -> bool {
+    fn yields(&self, call: &Call) -> bool {
+        call_yields(call, |target| self.marks[target.0 as usize])
+    }
+
+    /// yieldしない呼び出しの項目が何も飛ばさないか。
+    fn holds(&self, item: &MaskItem) -> bool {
         self.resumes[item.effect as usize]
-            && !call_yields(call, |target| self.marks[target.0 as usize])
     }
 }
 
@@ -213,4 +235,40 @@ pub(super) fn yields_locally(function: &CoreFn) -> bool {
             } => call_yields(call, |_| false),
             _ => false,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::verify_masks;
+    use crate::text::read;
+
+    /// 検査は`mask`ごとに覚えた結果を使う。先に見た`[E]`に残してよい項目しかなくても、`[S]`の項目を報告する。
+    #[test]
+    fn an_idle_item_is_found_in_each_mask() {
+        let text = |second: &str| {
+            format!(
+                "\
+effect E {{ never stop(tobj) -> never }}
+effect S {{ put(tobj) -> unit }}
+entry f
+fn f(c.0: tobj) -> int {{
+  mask #0 = [E]
+  mask #1 = [S]
+  let t.1: int = mask #0 apply c.0(1)
+  let u.2: int = mask #1 {second} c.0(2)
+  return u.2
+}}
+"
+            )
+        };
+        let verify = |second: &str| {
+            let program = read(&text(second)).unwrap_or_else(|error| panic!("{error}"));
+            verify_masks(&program).map_err(|error| error.message)
+        };
+        assert_eq!(verify("yields apply"), Ok(()));
+        assert_eq!(
+            verify("apply"),
+            Err("a call that does not yield masks `S`".to_string())
+        );
+    }
 }

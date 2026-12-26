@@ -1,13 +1,13 @@
 //! エフェクトの基本操作のテスト (docs/spec/native.mdの「エフェクト」)。
 use eml_heap::{Ctx, Fast, Fault, HeapError, Word};
 use eml_jit::Arg;
-use eml_lir::{Prim, Repr, Step};
+use eml_lir::{Prim, Repr, Step, Trusted};
 use eml_runtime::image::{DATUM_EFFECT, DATUM_FN, DATUM_MASK, DatumRow, MaskRow};
 use eml_runtime::{RunFault, RuntimeError};
 
 use crate::common::native::{
     Visit, Visits, agree, agree_source, call_visited, call_visited_at, clif, machine, native,
-    native_source, program, visit, visit_each,
+    native_source, program, unverified, visit, visit_each,
 };
 
 /// 即値の数。`evv_mask`は項目の列とその長さ、`root_get`と`root_set`は番号である。
@@ -306,6 +306,7 @@ fn a_mask_skips_the_named_evidence() {
 effect Other {{ ask(unit) -> tobj }}
 entry main
 fn main() -> unit {{
+  mask #0 = [Counter]
   let w.0: evv = prim evv_get()
   dup w.0
   dup w.0
@@ -322,7 +323,7 @@ fn main() -> unit {{
   dup w.8
   let u.9: unit = prim evv_set(w.8)
   let s.11: tobj = clause Counter.get(())
-  let m.12: evv = prim evv_mask[Counter](w.8)
+  let m.12: evv = prim evv_mask[#0](w.8)
   decref w.8
   let u.13: unit = prim evv_set(m.12)
   let s.15: tobj = clause Counter.get(())
@@ -353,6 +354,7 @@ fn main() -> unit {{
 effect Other {{ ask(unit) -> tobj }}
 entry main
 fn main() -> unit {{
+  mask #0 = [Counter, Other]
   let w.0: evv = prim evv_get()
   dup w.0
   dup w.0
@@ -371,7 +373,7 @@ fn main() -> unit {{
   let s.10: tobj = box 4
   let q.11: ev lin = evidence Other(s.10, w.0) [&ask$entry]
   let w.12: evv = prim evv_enter(w.9, q.11)
-  let m.13: evv = prim evv_mask[Counter, Other](w.12)
+  let m.13: evv = prim evv_mask[#0](w.12)
   decref w.12
   let u.14: unit = prim evv_set(m.13)
   let s.16: tobj = clause Counter.get(())
@@ -428,7 +430,8 @@ fn main() -> unit {
   return ()
 }
 fn f(w.0: evv) -> unit {
-  let m.1: evv = prim evv_mask[A, B@1*2](w.0)
+  mask #0 = [A, B@1*2]
+  let m.1: evv = prim evv_mask[#0](w.0)
   decref w.0
   let u.2: unit = prim evv_set(m.1)
   return u.2
@@ -468,58 +471,59 @@ fn f(w.0: evv) -> unit {
     );
 }
 
-/// 同じ項目を2つの順に書いた2つのマスクは、データの物1つを共有する。記号の名前は項目をエフェクトの名前で並べて
-/// 決め、行はマシンのエフェクトの番号の昇順に並ぶ。プログラムは`B`を先に宣言するので、`B`の番号は0、`A`は1で、
-/// 名前の順と番号の順は違う。verifierは項目がエフェクトの表の順に並ぶことを求め、`g`の順を拒むので、`unverified`で
-/// 包む。マシンは読み込むだけで、何も動かさない。
+/// マスクのデータの物は、記号の名前も中身も、項目を書いた順によらない。名前は項目をエフェクトの名前で並べて決め、行は
+/// マシンのエフェクトの番号の昇順に並ぶ。プログラムは`B`を先に宣言するので、`B`の番号は0、`A`は1で、名前の順と番号の
+/// 順は違う。verifierは項目がエフェクトの表の順に並ぶことを求め、2つ目の順を拒むので、`unverified`で包む。マシンは
+/// 読み込むだけで、何も動かさない。
 #[test]
-fn two_item_orders_share_one_mask_datum() {
-    let text = "\
-effect B { b(unit) -> tobj }
-effect A { a(unit) -> tobj }
+fn a_mask_datum_does_not_depend_on_the_item_order() {
+    let datum = |items: &str, read: fn(&str) -> Trusted| {
+        let text = format!(
+            "\
+effect B {{ b(unit) -> tobj }}
+effect A {{ a(unit) -> tobj }}
 entry main
-fn main() -> unit {
+fn main() -> unit {{
   return ()
-}
-fn f(w.0: evv) -> unit {
-  let m.1: evv = prim evv_mask[B@1*2, A](w.0)
+}}
+fn f(w.0: evv) -> unit {{
+  mask #0 = [{items}]
+  let m.1: evv = prim evv_mask[#0](w.0)
   decref w.0
   let u.2: unit = prim evv_set(m.1)
   return u.2
-}
-fn g(w.0: evv) -> unit {
-  let m.1: evv = prim evv_mask[A, B@1*2](w.0)
-  decref w.0
-  let u.2: unit = prim evv_set(m.1)
-  return u.2
-}
-";
-    let program = crate::common::native::unverified(text);
-    let mut machine = machine();
-    machine
-        .load(&program, &eml_test_support::link(&program))
-        .unwrap_or_else(|error| panic!("{error:?}"));
-    let masks: Vec<String> = machine
-        .data_symbols()
-        .into_iter()
-        .map(|(name, ..)| name)
-        .filter(|name| name.starts_with("m:"))
-        .collect();
-    assert_eq!(masks.len(), 1, "{masks:?}");
-    let image = machine.image().expect("a program is loaded");
-    // SAFETY: マシンが生きている間、`Image`の表はマシンのもので変わらない
-    let items: Vec<Vec<MaskRow>> = unsafe {
-        image
-            .data
-            .as_slice()
-            .iter()
-            .filter(|row| row.kind == DATUM_MASK)
-            .map(|row| row.items.as_slice().to_vec())
-            .collect()
+}}
+"
+        );
+        let program = read(&text);
+        let mut machine = machine();
+        machine
+            .load(&program, &eml_test_support::link(&program))
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        let names: Vec<String> = machine
+            .data_symbols()
+            .into_iter()
+            .map(|(name, ..)| name)
+            .filter(|name| name.starts_with("m:"))
+            .collect();
+        let image = machine.image().expect("a program is loaded");
+        // SAFETY: マシンが生きている間、`Image`の表はマシンのもので変わらない
+        let rows: Vec<Vec<MaskRow>> = unsafe {
+            image
+                .data
+                .as_slice()
+                .iter()
+                .filter(|row| row.kind == DATUM_MASK)
+                .map(|row| row.items.as_slice().to_vec())
+                .collect()
+        };
+        machine.close();
+        (names, rows)
     };
-    machine.close();
+    let (names, rows) = datum("B@1*2, A", program);
+    assert_eq!(names.len(), 1, "{names:?}");
     assert_eq!(
-        items,
+        rows,
         [vec![
             MaskRow {
                 effect: 0,
@@ -533,6 +537,7 @@ fn g(w.0: evv) -> unit {
             },
         ]]
     );
+    assert_eq!(datum("A, B@1*2", unverified), (names, rows));
 }
 
 /// 2つのエフェクトを両方の順に宣言したプログラム。`f`は`A`の節の呼び出しで、`A`のevidenceの状態を読む。
@@ -1435,9 +1440,9 @@ fn prompt$(ev.0: ev lin, x.1: tobj) -> tobj {
         )
         .replace(
             "  decref u.0\n  tail clause Fail.fail(())",
-            "  decref u.0\n  let w.3: evv = prim evv_get()\n  let m.4: evv = prim evv_mask[Fail](w.3)\n  decref w.3\n  let u.5: unit = prim evv_set(m.4)\n  tail clause Fail.fail(())",
+            "  mask #0 = [Fail]\n  decref u.0\n  let w.3: evv = prim evv_get()\n  let m.4: evv = prim evv_mask[#0](w.3)\n  decref w.3\n  let u.5: unit = prim evv_set(m.4)\n  tail clause Fail.fail(())",
         );
-    assert!(same.contains("evidence Fail(s.0") && same.contains("evv_mask[Fail]"));
+    assert!(same.contains("evidence Fail(s.0") && same.contains("mask #0 = [Fail]"));
     let (finished, record) = visit_each(&same, &["make", "probe"], state_released, None);
     finished.unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(

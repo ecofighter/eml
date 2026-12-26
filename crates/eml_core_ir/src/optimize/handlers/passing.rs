@@ -520,7 +520,7 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
                 Call::Direct(target, args)
                     if program.function(*target).yields && touching.contains(*target) =>
                 {
-                    debug_assert!(mask.is_empty(), "a path has no masked call");
+                    debug_assert!(mask.is_none(), "a path has no masked call");
                     let values = returned(copies.table, *target, program, None);
                     let mut args = args.clone();
                     args.extend(all_captures.iter().copied());

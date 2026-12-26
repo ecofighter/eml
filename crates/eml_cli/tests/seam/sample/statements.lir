@@ -24,6 +24,7 @@ fn helper(x.0: tobj) -> tobj {
   return x.0
 }
 fn main(w.0: evv, x.1: tobj, c.2: tobj, n.3: int, d.4: float) -> tobj {
+  mask #0 = [State*2]
   let a.5: tobj = call helper(x.1)
   let (p.6: float, q.7: tobj lin) = call two(d.4)
   let b.8: tobj poly = apply c.2(x.1, n.3)
@@ -37,7 +38,7 @@ fn main(w.0: evv, x.1: tobj, c.2: tobj, n.3: int, d.4: float) -> tobj {
   let s.16: obj = const "text"
   let o.17: int = extern "core.Prelude.Num Int.+"(n.3, -4)
   let v.18: evv = prim evv_get()
-  let u.19: evv = prim evv_mask[State*2](v.18)
+  let u.19: evv = prim evv_mask[#0](v.18)
   let r.20: tobj = prim root_get[3]()
   let h.21: ev lin = evidence State(x.1, v.18) [&helper, closure helper(x.1, n.3)]
   let z.22: unit = drop h.21

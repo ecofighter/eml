@@ -150,7 +150,8 @@ main () =
 ";
     insta::assert_snapshot!(function(&core_text(text, Pass::Optimize), "render$handle0"), @r#"
     internal yields uniform from 0 fn render$handle0(p.0: unit) -> unit {
-      let t.1: unit = mask [Yield@1] yields apply &"$op$yield@[Int]"(1)
+      mask #0 = [Yield@1]
+      let t.1: unit = mask #0 yields apply &"$op$yield@[Int]"(1)
       return t.1
     }
     "#);
@@ -962,6 +963,69 @@ main () =
 ";
     let shown = core_text(text, Pass::Optimize);
     assert!(!shown.contains("mask "), "{shown}");
+}
+
+/// 同じ`mask`の呼び出しでも、yieldする呼び出しは項目を残し、yieldしない呼び出しだけが失う。再開しない操作を持つ`E`の
+/// 項目はどちらにも残る。`[F]`と`[S]`の呼び出しは、`[E, S]`を除いた結果でなく、自分の項目を除いた結果を持つ。
+#[test]
+fn only_the_calls_that_do_not_yield_lose_mask_items() {
+    let text = optimized(
+        "\
+effect E { never stop(tobj) -> never }
+effect F { never quit(tobj) -> never }
+effect S { put(tobj) -> unit }
+entry f
+fn f(c.0: tobj) -> int {
+  mask #0 = [E, S]
+  mask #1 = [F]
+  mask #2 = [S]
+  let t.1: int = mask #0 yields apply c.0(1)
+  let u.2: int = mask #0 apply c.0(2)
+  let v.3: int = mask #0 yields apply c.0(3)
+  let x.4: int = mask #1 apply c.0(4)
+  let y.5: int = mask #2 apply c.0(5)
+  return y.5
+}
+",
+    );
+    assert!(
+        text.contains("  mask #0 = [E, S]\n  mask #1 = [E]\n  mask #2 = [F]\n"),
+        "{text}"
+    );
+    assert!(text.contains("mask #2 apply c.0(4)"), "{text}");
+    assert!(text.contains("= apply c.0(5)"), "{text}");
+    let uses = |mask: &str| text.matches(&format!("= mask {mask} ")).count();
+    assert_eq!((uses("#0"), uses("#1")), (2, 1), "{text}");
+}
+
+/// `mask`を持つ関数を展開した先は、その`mask`を自分の番号で書く。
+#[test]
+fn an_inlined_masked_call_keeps_its_mask() {
+    let text = optimized(
+        "\
+effect E { never stop(tobj) -> never }
+effect S { put(tobj) -> unit }
+entry f
+yields fn f(c.0: tobj) -> int {
+  mask #0 = [S]
+  let t.1: int = mask #0 yields apply c.0(1)
+  let u.2: int = call g(c.0)
+  let v.3: int = extern \"core.Prelude.Num Int.+\"(t.1, u.2)
+  return v.3
+}
+yields fn g(c.0: tobj) -> int {
+  mask #0 = [E]
+  let t.1: int = mask #0 yields apply c.0(2)
+  return t.1
+}
+",
+    );
+    assert!(!text.contains("call g("), "{text}");
+    assert!(
+        text.contains("  mask #0 = [S]\n  mask #1 = [E]\n"),
+        "{text}"
+    );
+    assert!(text.contains("mask #1 yields apply c.0(2)"), "{text}");
 }
 
 #[test]
@@ -2059,11 +2123,12 @@ fn a_function_with_a_wide_call_is_not_inlined() {
     });
 }
 
+/// `mask`は、項目がいくつでも番号1つなので、関数の大きさに入らない。
 #[test]
-fn a_function_with_a_wide_mask_is_not_inlined() {
-    assert_last_inlined_in("w", 158, |n| {
-        optimized(&format!(
-            "{}entry entry$main
+fn a_function_with_a_wide_mask_is_inlined() {
+    let n = 1_000;
+    let text = optimized(&format!(
+        "{}entry entry$main
 fn entry$main() -> int {{
   let r.0: int = call w(1)
   return r.0
@@ -2073,16 +2138,18 @@ fn f(a.0: int) -> int {{
   return t.1
 }}
 fn w(a.0: int) -> int {{
-  let t.1: int = mask [{}] call f(a.0)
+  mask #0 = [{}]
+  let t.1: int = mask #0 call f(a.0)
   return t.1
 }}
 ",
-            joined(n, "", |i| format!(
-                "effect M.E{i} {{ never op() -> never }}\n"
-            )),
-            joined(n, ", ", |i| format!("M.E{i}"))
-        ))
-    });
+        joined(n, "", |i| format!(
+            "effect M.E{i} {{ never op() -> never }}\n"
+        )),
+        joined(n, ", ", |i| format!("M.E{i}"))
+    ));
+    assert!(!text.contains("call w("), "`w` stays a call");
+    assert!(text.contains("mask #0 call f(1)"), "`f` lost its mask");
 }
 
 /// 2つの`jump`が`n`個ずつ値を渡す。

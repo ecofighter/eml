@@ -3,6 +3,7 @@
 
 use std::fmt;
 use std::num::NonZeroU32;
+use std::sync::Arc;
 
 use eml_extern::RuntimeEntry;
 use eml_extern::{CFunction, CHandleType, ExternRef, FunctionRow};
@@ -67,6 +68,8 @@ pub struct Program {
     pub layouts: Vec<Layout>,
     /// 構造体の形の表。`Repr::Struct` の番号が引く。
     pub structs: Structs,
+    /// `mask`の表。`Prim::EvvMask`の番号が引く。
+    pub masks: Masks,
     /// エフェクトの表。添字は `Call::Clause` と基本操作の即値のエフェクトの番号で、HIR の `EffectId` の添字と同じで
     /// ある。
     pub effects: Vec<EffectInfo>,
@@ -897,6 +900,66 @@ pub struct MaskItem {
     pub effect: u32,
     pub keep: u32,
     pub skip: u32,
+}
+
+/// `mask`の表の番号。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MaskRef(pub u32);
+
+/// `mask`の表。同じ項目の並びは1つの番号になるので、番号を比べれば`mask`を比べたことになる。表をプログラムに1つだけ
+/// 置くので、文を別の関数へ写すときも番号をそのまま使える。番号は1つの`Program`の中だけで意味を持ち、テキストは関数ごとに
+/// 振り直した番号を書く (docs/spec/lir.mdの「正規形」)。
+#[derive(Clone, Default)]
+pub struct Masks {
+    items: Vec<Arc<[MaskItem]>>,
+    ids: FxHashMap<Arc<[MaskItem]>, MaskRef>,
+}
+
+impl Masks {
+    pub fn intern(&mut self, items: Vec<MaskItem>) -> MaskRef {
+        if let Some(&id) = self.ids.get(&items[..]) {
+            return id;
+        }
+        let id = MaskRef(self.items.len() as u32);
+        let items: Arc<[MaskItem]> = items.into();
+        self.items.push(Arc::clone(&items));
+        self.ids.insert(items, id);
+        id
+    }
+
+    /// 表にない番号なら`None`である。誤りを含むIRを表示でき、verifierがその番号を誤りとして報告できるようにする。
+    pub fn get(&self, id: MaskRef) -> Option<&[MaskItem]> {
+        self.items.get(id.0 as usize).map(|items| &items[..])
+    }
+
+    /// 番号の順の項目の並び。
+    pub fn iter(&self) -> impl Iterator<Item = &[MaskItem]> {
+        self.items.iter().map(|items| &items[..])
+    }
+}
+
+impl std::ops::Index<MaskRef> for Masks {
+    type Output = [MaskItem];
+
+    fn index(&self, id: MaskRef) -> &[MaskItem] {
+        &self.items[id.0 as usize]
+    }
+}
+
+/// 番号は中身から決まるので、等しさは番号の順の項目で比べる。
+impl PartialEq for Masks {
+    fn eq(&self, other: &Masks) -> bool {
+        self.items == other.items
+    }
+}
+
+impl Eq for Masks {}
+
+/// 中身から番号を引く表は項目の並びから決まるので、項目の並びだけを書く。
+impl fmt::Debug for Masks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(&self.items).finish()
+    }
 }
 
 /// `con`、`unpack`、`release` が指すコンストラクタ。タグは配置の中の添字で、宣言の順である。

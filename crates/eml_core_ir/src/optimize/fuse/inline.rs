@@ -192,7 +192,7 @@ fn sites(
                 return None;
             };
             // `mask` は呼び出し先の本体のエフェクトに掛かるので、展開すると掛ける所がなくなる
-            if !mask.is_empty() || !chosen(*var, *target) {
+            if mask.is_some() || !chosen(*var, *target) {
                 return None;
             }
             let callee = &functions[target.0 as usize];

@@ -12,7 +12,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::liveness::{join_live, live_before_term, live_in, step_back};
 use crate::tail::tail_position_call;
 use crate::{Block, Call, CoreFn, Program, Rhs, Stmt, StmtKind, Term, TermKind};
-use eml_lir::{At, Atom, BlockId, FnIdx, Mark, MaskItem, Prim, Repr, VarId, VarInfo, operation};
+use eml_lir::{At, Atom, BlockId, FnIdx, Mark, MaskRef, Prim, Repr, VarId, VarInfo, operation};
 
 use super::{Helpers, captured_mark, direct, dummy, reserve, yield_switch};
 
@@ -23,7 +23,7 @@ pub(crate) struct Annotations {
     pub(crate) not_yield_points: FxHashSet<(BlockId, usize)>,
     /// 直後に `evv_set(w0)` が続く `mask` の呼び出しと、その `mask` の項目。遅い道は κ を `mask$` で包み、続きは
     /// `evv_set(w0)` の後から始まる (docs/spec/core-ir.md の「`mask` の包み」)。
-    pub(crate) masked: FxHashMap<(BlockId, usize), Vec<MaskItem>>,
+    pub(crate) masked: FxHashMap<(BlockId, usize), MaskRef>,
     /// `mask` の呼び出し。呼ぶ相手が `yields` でなくても地点にする。
     pub(crate) forced: FxHashSet<(BlockId, usize)>,
 }
@@ -39,7 +39,7 @@ struct Point {
     result: VarId,
     /// 続きの始めで生きている変数から x を除いたもの。番号の順に並ぶ。
     live: Vec<VarId>,
-    mask: Option<Vec<MaskItem>>,
+    mask: Option<MaskRef>,
 }
 
 pub(crate) fn split(
@@ -163,7 +163,7 @@ fn yield_points(
             if !yields && !annotations.forced.contains(&(id, at)) {
                 continue;
             }
-            let mask = annotations.masked.get(&(id, at)).cloned();
+            let mask = annotations.masked.get(&(id, at)).copied();
             debug_assert!(
                 mask.is_none()
                     || matches!(
@@ -563,9 +563,9 @@ fn slow_path(
         );
     }
     let mut k = out.prim(&mut stmts, at, "k", Prim::YieldContTake, Vec::new());
-    if let Some(items) = &point.mask {
-        let mask = helpers.mask(program, items);
-        k = out.closure(&mut stmts, at, "k", mask, vec![Atom::Var(k)]);
+    if let Some(mask) = point.mask {
+        let helper = helpers.mask(program, mask);
+        k = out.closure(&mut stmts, at, "k", helper, vec![Atom::Var(k)]);
     }
     // `closure` は引数を1つ以上とるので、捕まえる変数がなければ関数の値にする
     let rest = if point.live.is_empty() {

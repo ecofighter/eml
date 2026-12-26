@@ -8,10 +8,9 @@ use std::fmt::Write as _;
 
 use crate::{Block, Call, CoreFn, Program, Rhs, Stmt, StmtKind, Term, TermKind};
 use eml_lir::syntax::{
-    self, FnHeader, FnState, Reader, Writer, effect_text, error, mask_text, operation_name,
-    operation_text,
+    self, FnHeader, FnState, Reader, Writer, effect_text, error, operation_name, operation_text,
 };
-use eml_lir::{BlockId, MaskItem, ReadError, VarId};
+use eml_lir::{BlockId, MaskRef, ReadError, VarId};
 
 /// テキストを`Program`に読む。構文と名前だけを確かめ、プログラムの規則はverifierが確かめる
 /// (docs/spec/lir.mdの「読み戻し」)。
@@ -38,6 +37,7 @@ pub fn read(text: &str) -> Result<Program, ReadError> {
         sources: tables.sources,
         c_functions: tables.c_functions,
         c_handles: tables.c_handles,
+        masks: tables.masks,
     })
 }
 
@@ -69,6 +69,7 @@ impl<'p> Printer<'p> {
                 &program.sources,
                 &program.c_functions,
                 &program.c_handles,
+                &program.masks,
                 names,
             ),
         }
@@ -150,7 +151,7 @@ impl<'p> Printer<'p> {
         let vars = &function.vars[..];
         match rhs {
             Rhs::Call { call, mask } => {
-                format!("{}{}", self.mask(mask), self.call(function, call))
+                format!("{}{}", self.mask(*mask), self.call(function, call))
             }
             Rhs::MakeClosure(target, args) => w.closure(vars, *target, args),
             Rhs::Extern { ext, args } => w.extern_call(vars, *ext, args),
@@ -247,12 +248,11 @@ impl<'p> Printer<'p> {
         }
     }
 
-    /// 空の`mask`は書かない。
-    fn mask(&self, mask: &[MaskItem]) -> String {
-        if mask.is_empty() {
-            return String::new();
-        }
-        format!("mask [{}] ", mask_text(&self.program.effects, mask))
+    /// `mask`のない呼び出しには何も書かない。
+    fn mask(&self, mask: Option<MaskRef>) -> String {
+        mask.map_or_else(String::new, |mask| {
+            format!("mask {} ", self.writer.mask(mask))
+        })
     }
 }
 
@@ -267,6 +267,7 @@ impl Parser<'_> {
         let line = self.reader.line();
         let header = self.reader.function_header(&mut state)?;
         self.reader.scopes(&header.name)?;
+        self.reader.masks()?;
         // Core IRの関数は値を1つ返す。構造体は1つの変数のまま扱い、葉に開くのはLIRの開くパスである
         // (docs/spec/lir.mdの「開く」)
         let [(ret, ret_mark)] = header.rets[..] else {
@@ -433,31 +434,20 @@ impl Parser<'_> {
         Ok(rhs)
     }
 
-    /// `mask [E1, E2@1*2]`を読む。項目のエフェクトはエフェクトの行の名前か`#N`で書く。`#N`は表にない番号を書いて、
-    /// 誤りを含むIRをverifierに渡すためにある。並びの順はverifierが確かめる。
-    fn mask(&mut self) -> Result<Vec<MaskItem>, ReadError> {
+    /// 関数の`mask`の行を指す`mask #N`。
+    fn mask(&mut self) -> Result<Option<MaskRef>, ReadError> {
         if !self.reader.at_word("mask") {
-            return Ok(Vec::new());
+            return Ok(None);
         }
-        let line = self.reader.line();
         self.reader.bump();
-        let mask = self.reader.list('[', ']', |p| {
-            let line = p.line();
-            let word = p.word()?;
-            p.mask_item(&word, line)
-        })?;
-        // 書き手は空の`mask`を書かない。`mask []`を受け入れると、書き手が書かない綴りを読んでしまう
-        if mask.is_empty() {
-            return Err(error(line, "an empty mask"));
-        }
-        Ok(mask)
+        self.reader.mask_ref().map(Some)
     }
 
     /// `mask`を前に付けてよい呼び出し。`mask`はcall、apply、resume、parにだけ付く(docs/spec/core-ir.md)。
-    fn masked_call(&mut self, state: &mut FnState) -> Result<(Vec<MaskItem>, Call), ReadError> {
+    fn masked_call(&mut self, state: &mut FnState) -> Result<(Option<MaskRef>, Call), ReadError> {
         let line = self.reader.line();
         let mask = self.mask()?;
-        if !mask.is_empty()
+        if mask.is_some()
             && !["call", "yields", "apply", "resume", "par"]
                 .iter()
                 .any(|w| self.reader.at_word(w))

@@ -1,7 +1,7 @@
 //! evidence passingの基本操作と、REPLのセッションの根を読み書きする基本操作 (docs/spec/lir.mdの「基本操作」)。
 //! 表は`eml_extern`に置かない。`eml_extern`の表は標準ライブラリの宣言と1対1に結び付くが、基本操作はソースに現れないためである。
 
-use crate::{Mark, MaskItem, Repr};
+use crate::{Mark, MaskRef, Repr};
 
 /// 基本操作の種類と即値。エフェクトは`Program.effects`の番号である。`RootGet`と`RootSet`の即値は根の番号である。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -10,8 +10,8 @@ pub enum Prim {
     EvvSet,
     /// 借りたevidenceの節点をリストの先頭に足す。節点の参照はランタイムが自分で取る (docs/spec/lir.mdの「基本操作」)。
     EvvEnter,
-    /// 飛ばす項目。呼び出しの `mask` と同じく、空でなく、エフェクトの番号の真に昇順に並ぶ。
-    EvvMask(Vec<MaskItem>),
+    /// `Program.masks`の番号。項目は空でなく、エフェクトの番号の真に昇順に並ぶ。
+    EvvMask(MaskRef),
     EvRenew,
     /// 状態と外側のリストを取り出し終えた持ち主のevidenceを退かせる (docs/spec/lir.mdの「基本操作」)。
     EvRetire,
@@ -102,13 +102,13 @@ pub struct PrimRow {
 
 /// 基本操作の即値。テキストの形は `[…]` に書き、verifier は番号が表にあるかを確かめる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Immediates<'a> {
+pub enum Immediates {
     None,
-    Mask(&'a [MaskItem]),
+    Mask(MaskRef),
     Root(u32),
 }
 
-/// 種類ごとの型、名前、見本 (即値を空か0にしたもの) の並びから、`Prim::KINDS`と`Prim::name`の網羅的な`match`を
+/// 種類ごとの型、名前、見本(即値を0にしたもの)の並びから、`Prim::KINDS`と`Prim::name`の網羅的な`match`を
 /// 作る。並びから漏れた種類は`match`が網羅的でなくなるので、`Prim::KINDS`に入れ忘れることがない。
 macro_rules! kinds {
     ($($kind:pat => $name:literal, $sample:expr;)*) => {
@@ -130,7 +130,7 @@ kinds! {
     Prim::EvvGet => "evv_get", Prim::EvvGet;
     Prim::EvvSet => "evv_set", Prim::EvvSet;
     Prim::EvvEnter => "evv_enter", Prim::EvvEnter;
-    Prim::EvvMask(_) => "evv_mask", Prim::EvvMask(Vec::new());
+    Prim::EvvMask(_) => "evv_mask", Prim::EvvMask(MaskRef(0));
     Prim::EvRenew => "ev_renew", Prim::EvRenew;
     Prim::EvRetire => "ev_retire", Prim::EvRetire;
     Prim::EvEvv => "ev_evv", Prim::EvEvv;
@@ -152,14 +152,14 @@ kinds! {
 }
 
 impl Prim {
-    /// 名前が `name` の種類の基本操作。即値は空か 0 で、読む側が埋める。
+    /// 名前が`name`の種類の基本操作。即値は0で、読む側が埋める。
     pub fn by_name(name: &str) -> Option<Prim> {
         Self::KINDS.into_iter().find(|kind| kind.name() == name)
     }
 
-    pub fn immediates(&self) -> Immediates<'_> {
+    pub fn immediates(&self) -> Immediates {
         match self {
-            Prim::EvvMask(items) => Immediates::Mask(items),
+            Prim::EvvMask(mask) => Immediates::Mask(*mask),
             Prim::RootGet(root) | Prim::RootSet(root) => Immediates::Root(*root),
             Prim::EvvGet
             | Prim::EvvSet

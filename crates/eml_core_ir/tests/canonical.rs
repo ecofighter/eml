@@ -4,14 +4,14 @@
 use eml_extern::{CFnId, CFunction, CHandleId, CHandleType, CParam, CRet, ExternRef};
 use eml_lir::text::{read, write};
 use eml_lir::{
-    At, Atom, Block, Call, Case, CasePattern, Ctor, FnIdx, LayoutId, Loc, Program, Repr, Rhs,
-    Scope, ScopeId, SourceId, Stmt, StmtKind, StructId, StructShape, Structs, Term, TermKind,
-    VarId,
+    At, Atom, Block, Call, Case, CasePattern, Ctor, FnIdx, LayoutId, Loc, MaskRef, Masks, Prim,
+    Program, Repr, Rhs, Scope, ScopeId, SourceId, Stmt, StmtKind, StructId, StructShape, Structs,
+    Term, TermKind, VarId,
 };
 
 use crate::common::programs::ui_programs;
 
-/// 番号と表の順を、決まった形で並べ替える。関数、配置、文字列、ファイル、ソース、Cの関数とハンドルの型、変数は
+/// 番号と表の順を、決まった形で並べ替える。関数、配置、文字列、`mask`、ファイル、ソース、Cの関数とハンドルの型、変数は
 /// 逆の順にする。構造体の形は内側を先に保ち、スコープは親を先に保つ。エフェクトの番号には意味があるので保つ。
 fn permute(program: &Program) -> Program {
     let maps = Maps::new(program);
@@ -97,6 +97,7 @@ fn permute(program: &Program) -> Program {
             })
             .collect(),
         structs: maps.structs.clone(),
+        masks: maps.masks.clone(),
         effects,
         files: program.files.iter().rev().cloned().collect(),
         sources: program
@@ -182,6 +183,7 @@ struct Maps {
     /// 古い構造体の番号ごとの新しい番号。
     struct_ids: Vec<StructId>,
     structs: Structs,
+    masks: Masks,
 }
 
 impl Maps {
@@ -195,10 +197,15 @@ impl Maps {
             c_functions: program.c_functions.len(),
             struct_ids: Vec::new(),
             structs: Structs::default(),
+            masks: Masks::default(),
         };
         let mut ids = vec![None; shapes.len()];
         for id in (0..shapes.len()).rev() {
             maps.intern(shapes, &mut ids, id);
+        }
+        let masks: Vec<_> = program.masks.iter().collect();
+        for items in masks.into_iter().rev() {
+            maps.masks.intern(items.to_vec());
         }
         maps.struct_ids = ids.into_iter().map(Option::unwrap).collect();
         maps
@@ -338,6 +345,10 @@ impl Maps {
             Rhs::Drop(atom) => Rhs::Drop(self.atom(*atom, var)),
             Rhs::Box(atom) => Rhs::Box(self.atom(*atom, var)),
             Rhs::Unbox(atom) => Rhs::Unbox(self.atom(*atom, var)),
+            Rhs::Prim(Prim::EvvMask(mask), args) => {
+                let mask = flip(self.masks.iter().count(), mask.0);
+                Rhs::Prim(Prim::EvvMask(MaskRef(mask)), self.atoms(args, var))
+            }
             Rhs::Prim(prim, args) => Rhs::Prim(prim.clone(), self.atoms(args, var)),
             Rhs::Evidence {
                 effect,
@@ -456,6 +467,7 @@ const PROGRAM: &str = "\
 layout (,) { (,)(tobj, tobj) }
 layout M.Pair { Pair(tobj, int) }
 layout M.Vec { Vec(float, float) }
+effect E {}
 chandle \"M.Handle\" link []
 cfn \"M.close\" symbol \"close\" link [] (handle \"M.Handle\") -> void
 cfn \"M.open\" symbol \"open\" link [] (text) -> handle \"M.Handle\"
@@ -480,9 +492,17 @@ fn main() -> unit {
   unpack p.0 (,) #0[1](y.3: tobj)
   return ()
 }
+fn masked(w.0: evv) -> evv {
+  mask #0 = [E*2]
+  mask #1 = [E]
+  let m.1: evv = prim evv_mask[#0](w.0)
+  let n.2: evv = prim evv_mask[#1](m.1)
+  let o.3: evv = prim evv_mask[#0](n.2)
+  return o.3
+}
 ";
 
-/// 変数、関数、配置、文字列、構造体、ファイル、ソース、スコープ、Cの表を並べ替えても、書いたテキストは変わらない。
+/// 変数、関数、配置、文字列、構造体、`mask`、ファイル、ソース、スコープ、Cの表を並べ替えても、書いたテキストは変わらない。
 #[test]
 fn write_ignores_numbering() {
     let program = read(PROGRAM).unwrap_or_else(|error| panic!("{error}"));
@@ -555,6 +575,7 @@ fn main(h.0: int) -> unit {
         .push(eml_lir::VarInfo::new("dead", Repr::Int, eml_lir::Mark::Unr));
     program.strings.push("unused".to_string());
     program.files.push("c.em".to_string());
+    program.masks.intern(Vec::new());
     program.structs.intern(StructShape {
         layout: LayoutId(1),
         fields: vec![(Repr::Int, eml_lir::Mark::Unr)],
@@ -608,6 +629,7 @@ fn main(h.0: int) -> unit {
     assert_eq!(program.files, ["a.em"]);
     assert_eq!(program.sources.len(), 1);
     assert!(program.structs.shapes().is_empty());
+    assert_eq!(program.masks.iter().count(), 0);
     assert_eq!(write(&program), before);
 }
 

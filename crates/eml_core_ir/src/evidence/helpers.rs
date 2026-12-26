@@ -10,7 +10,7 @@ use crate::{Call, CoreFn, Program, Rhs, StmtKind, TermKind};
 use eml_lir::syntax::mask_text;
 use eml_lir::{
     Atom, BlockId, Case, CasePattern, EP_COMPOSE, EP_ID, EP_MASK_PREFIX, EP_PROMPT, EP_RESUME,
-    EP_REWIND, FnIdx, Mark, MaskItem, Prim, Repr, SourceId, VarId, VarInfo,
+    EP_REWIND, FnIdx, Mark, MaskRef, Prim, Repr, SourceId, VarId, VarInfo,
 };
 
 use super::{captured_mark, direct, dummy, yield_switch};
@@ -218,24 +218,22 @@ pub(super) fn rewind(resume: FnIdx, root: SourceId) -> CoreFn {
     )
 }
 
-/// `mask$[items]` の名前。項目をテキストの形で書く。
-pub(super) fn mask_name(program: &Program, items: &[MaskItem]) -> String {
-    format!("{EP_MASK_PREFIX}{}]", mask_text(&program.effects, items))
+/// `mask$[items]`の名前。項目をテキストの形で書く。
+pub(super) fn mask_name(program: &Program, mask: MaskRef) -> String {
+    format!(
+        "{EP_MASK_PREFIX}{}]",
+        mask_text(&program.effects, &program.masks[mask])
+    )
 }
 
-/// `mask$[items](κ, v)`。再開されたときに `evv` から `items` の項目を飛ばしてから κ を呼び、戻ったら `evv` を戻す。
-/// κ が yield したら、もう一度包む (docs/spec/core-ir.md の「`mask` の包み」)。
-pub(super) fn mask(mask: FnIdx, name: String, items: &[MaskItem], root: SourceId) -> CoreFn {
+/// `mask`の補助の関数`mask$[items](κ, v)`。再開されたときに`evv`から`mask`の項目を飛ばしてからκを呼び、戻ったら`evv`を
+/// 戻す。κがyieldしたら、`this`でもう一度包む (docs/spec/core-ir.mdの「`mask` の包み」)。
+pub(super) fn mask(this: FnIdx, name: String, mask: MaskRef, root: SourceId) -> CoreFn {
     let mut b = FnBuilder::new();
     let k = b.param(VarInfo::new("k", Repr::TObj, Mark::Poly));
     let v = b.param(VarInfo::new("v", Repr::TObj, Mark::Poly));
     let w = prim(&mut b, "w", Prim::EvvGet, Vec::new());
-    let masked = prim(
-        &mut b,
-        "m",
-        Prim::EvvMask(items.to_vec()),
-        vec![Atom::Var(w)],
-    );
+    let masked = prim(&mut b, "m", Prim::EvvMask(mask), vec![Atom::Var(w)]);
     prim(&mut b, "u", Prim::EvvSet, vec![Atom::Var(masked)]);
     let r = apply(&mut b, "r", k, vec![Atom::Var(v)]);
     let (slow, fast) = check(&mut b);
@@ -243,7 +241,7 @@ pub(super) fn mask(mask: FnIdx, name: String, items: &[MaskItem], root: SourceId
     // 遅い道の `r` は κ が yield したときのダミーである
     drop(&mut b, r);
     let taken = take(&mut b);
-    let rebuilt = closure(&mut b, mask, vec![Atom::Var(taken)]);
+    let rebuilt = closure(&mut b, this, vec![Atom::Var(taken)]);
     yield_dummy(&mut b, rebuilt);
     b.reopen(fast);
     prim(&mut b, "u", Prim::EvvSet, vec![Atom::Var(w)]);

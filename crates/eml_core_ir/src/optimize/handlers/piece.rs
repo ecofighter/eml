@@ -441,7 +441,7 @@ pub(crate) fn clause_with_continuation(
                             mask,
                         },
                 } if *target == k
-                    && apply_rewritable_to(&copy.vars, &closure, callee, *var, args, mask) =>
+                    && apply_rewritable_to(&copy.vars, &closure, callee, *var, args, *mask) =>
                 {
                     let mut given = closure.captures.clone();
                     given.extend(args.iter().copied());
@@ -451,7 +451,7 @@ pub(crate) fn clause_with_continuation(
                             var: *var,
                             rhs: Rhs::Call {
                                 call: Call::Direct(continuation, given),
-                                mask: std::mem::take(mask),
+                                mask: *mask,
                             },
                         },
                     ));

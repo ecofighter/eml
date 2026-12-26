@@ -1115,6 +1115,49 @@ pub fn wide_row_poly(n: usize) -> Source {
     })
 }
 
+/// `n`個のエフェクトのrowの下で、rowが変数だけの引数の関数を`n`回呼ぶ。どの呼び出しも、`n`個の項目の同じ`mask`を持つ。
+/// `f`は呼ばれないので、`mask`はLIRに届かない。
+pub fn wide_row_rigid(n: usize) -> Source {
+    let mut text = rigid_calls(n);
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// `wide_row_rigid`の`f`を値として残し、引数の関数に`multi`の操作のエフェクトを持たせる。どの呼び出しもyieldしうるので、
+/// `mask`の項目は最適化の後も残り、呼び出しごとの継続の関数がそれを使う。
+pub fn wide_row_live(n: usize) -> Source {
+    let row = joined(n, ", ", |k| format!("E{k}"));
+    let ty = format!("(Unit -> <Y> Unit) -> Unit -> <{row}, Y> Unit");
+    let mut text = "effect Y where\n  multi y : Unit -> Unit\n\n".to_string();
+    text.push_str(&rigid_calls(n));
+    writeln!(
+        text,
+        "keep : Int -> ({ty}) -> <Panic> ({ty})\nkeep n x = if n == 0 then x else keep (n - 1) x\n"
+    )
+    .unwrap();
+    text.push_str(
+        "main : Unit -> <IO, Panic> Unit\nmain () =\n  let g = keep 3 f\n  println \"ok\"\n",
+    );
+    program(text)
+}
+
+/// `n`個のエフェクトと、そのrowの下で引数の関数を`n`回呼ぶ`f`。
+fn rigid_calls(n: usize) -> String {
+    let mut text = String::new();
+    for k in 0..n {
+        writeln!(text, "effect E{k} where\n  op{k} : Unit -> Unit\n").unwrap();
+    }
+    let row = joined(n, ", ", |k| format!("E{k}"));
+    writeln!(
+        text,
+        "f : (Unit -> <e> Unit) -> Unit -> <{row} | e> Unit\nf h () ="
+    )
+    .unwrap();
+    text.push_str(&"  h ()\n".repeat(n));
+    text.push_str("  ()\n\n");
+    text
+}
+
 /// `let f{k} = f{k-1} ident`の列の後で`f0`を`Int`として読む。`f0`の型は部分を共有する深さnの型で、木として書けば
 /// 長さがnの指数になる。E2001の文はその型を書く。
 pub fn ident_chain_err(n: usize) -> Source {

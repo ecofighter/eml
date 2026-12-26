@@ -252,7 +252,8 @@ fn lowering_rejects_a_mask() {
 effect State { get(unit) -> tobj }
 entry f
 fn f(c.0: tobj) -> tobj {
-  let t.1: tobj = mask [State] apply c.0(())
+  mask #0 = [State]
+  let t.1: tobj = mask #0 apply c.0(())
   return t.1
 }
 ",

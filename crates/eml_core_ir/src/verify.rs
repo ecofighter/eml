@@ -24,11 +24,12 @@ use crate::tail::tail_position_call;
 use crate::{Block, Call, CoreFn, Program, Rhs, StmtKind, TermKind};
 use eml_extern::RuntimeEntry;
 use eml_lir::check::{
-    BlockShape, Cases, Context, Dominators, FnSummary, Site, Tables, TermShape, shape, with_tables,
+    BlockShape, Cases, Context, Dominators, FnSummary, MaskFault, Site, Tables, TermShape, shape,
+    with_tables,
 };
 use eml_lir::syntax::{effect_text, operation_text, prim_text};
 use eml_lir::{
-    Atom, CasePattern, EffectInfo, MaskItem, OpRet, Prim, Repr, VarId, VerifyError, operation,
+    Atom, CasePattern, EffectInfo, MaskRef, OpRet, Prim, Repr, VarId, VerifyError, operation,
 };
 
 /// EP の後の IR を確かめる。変換の段と同じ形と範囲を確かめ、`handle`、`perform`、`resume`、`mask` が残っていない
@@ -127,6 +128,7 @@ fn verify_at(program: &Program, level: Level) -> Result<(), VerifyError> {
         &program.layouts,
         &program.structs,
         &program.effects,
+        &program.masks,
         &program.strings,
         &program.c_functions,
         summaries,
@@ -361,7 +363,7 @@ impl<'a> Checker<'a> {
         )?;
         match rhs {
             Rhs::Call { call, mask } => {
-                self.check_mask(call, mask)?;
+                self.check_mask(call, *mask)?;
                 self.check_call(call)?;
                 return self.check_prompt(call);
             }
@@ -387,7 +389,7 @@ impl<'a> Checker<'a> {
                 {
                     return Err(format!(
                         "`prim {}` is used before the evidence pass",
-                        prim_text(&self.program.effects, prim)
+                        prim_text(&self.program.effects, &self.program.masks, prim)
                     ));
                 }
                 self.cx.check_prim(var, prim, args)?
@@ -578,10 +580,10 @@ impl<'a> Checker<'a> {
 
     /// `mask` はエフェクトの表にある番号を真に昇順に並べた項目で、どの項目も 1 つ以上の handler を飛ばす。extern のエフェクトは表にないので、`mask` にも
     /// 現れない。`handle`、`perform`、`clause` は `mask` を持たない (docs/spec/core-ir.md)。
-    fn check_mask(&self, call: &Call, mask: &[MaskItem]) -> Result<(), String> {
-        if mask.is_empty() {
+    fn check_mask(&self, call: &Call, mask: Option<MaskRef>) -> Result<(), String> {
+        let Some(mask) = mask else {
             return Ok(());
-        }
+        };
         // EP は `mask` を `evv_mask` に置き換える (docs/spec/core-ir.md の
         // 「`mask` の包み」)
         if self.level != Level::Translated {
@@ -611,25 +613,19 @@ impl<'a> Checker<'a> {
                 state: _,
             } => {}
         }
-        if let Some(unknown) = mask
-            .iter()
-            .find(|item| item.effect as usize >= self.program.effects.len())
-        {
-            return Err(format!(
-                "a mask names an unknown effect #{}",
-                unknown.effect
-            ));
-        }
-        if !mask.is_sorted_by(|a, b| a.effect < b.effect) {
-            return Err("a mask is not in ascending order".to_string());
-        }
-        if let Some(item) = mask.iter().find(|item| item.skip == 0) {
-            return Err(format!(
+        match self.cx.tables.mask_faults.get(mask.0 as usize) {
+            Some(None) => Ok(()),
+            None => Err(format!("unknown mask #{}", mask.0)),
+            Some(Some(MaskFault::UnknownEffect(effect))) => {
+                Err(format!("a mask names an unknown effect #{effect}"))
+            }
+            Some(Some(MaskFault::Empty)) => Err("an empty mask".to_string()),
+            Some(Some(MaskFault::Unordered)) => Err("a mask is not in ascending order".to_string()),
+            Some(Some(MaskFault::SkipsNone(effect))) => Err(format!(
                 "a mask item of `{}` skips no handler",
-                effect_text(&self.program.effects, item.effect)
-            ));
+                effect_text(&self.program.effects, *effect)
+            )),
         }
-        Ok(())
     }
 
     /// 節は捕獲の後に「操作の引数 + `k` (再開する操作) + 状態」を、`return` の節は値と状態を受ける

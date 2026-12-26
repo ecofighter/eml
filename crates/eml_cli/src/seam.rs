@@ -21,7 +21,7 @@ use crate::package::Key;
 
 /// 継ぎ目の要約値。継ぎ目の文のFNV-1a-64を、小文字の16進16桁で書いたもの(docs/spec/seam.mdの「要約値」)。
 /// 値は文字列リテラルで、テスト`seam::the_digest_is_the_hash_of_the_seam`が文から計算し直した値と比べる。
-pub const DIGEST: &str = "78ba86f611dd6316";
+pub const DIGEST: &str = "bade02ffa0b2f912";
 
 /// 見出しの行の頭。
 const HEAD: &str = "eml-lir ";

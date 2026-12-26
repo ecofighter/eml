@@ -12,7 +12,7 @@ mod tests;
 use crate::{Call, CoreFn, Program, Rhs, TermKind};
 use eml_lir::{
     Atom, BlockId, Case, CasePattern, EP_COMPOSE, EP_ID, EP_PROMPT, EP_RESUME, EP_REWIND,
-    FloatBits, FnIdx, Mark, MaskItem, Prim, Repr, SourceId, VarId, VarInfo,
+    FloatBits, FnIdx, Mark, MaskRef, Prim, Repr, SourceId, VarId, VarInfo,
 };
 use rustc_hash::FxHashMap;
 
@@ -44,7 +44,7 @@ pub(crate) struct Helpers {
     compose: Option<FnIdx>,
     /// `Trio`の順に並ぶ。3つは互いを参照するので、まとめて作る。
     trio: Option<[FnIdx; 3]>,
-    masks: FxHashMap<Vec<MaskItem>, FnIdx>,
+    masks: FxHashMap<MaskRef, FnIdx>,
 }
 
 /// 互いを参照する`prompt$`、`resume$`、`rewind$`のどれか。
@@ -118,23 +118,24 @@ impl Helpers {
         trio[first as usize]
     }
 
-    /// `items` は飛ばす項目で、エフェクトの番号の真に昇順に並び、どれも 1 つ以上の handler を飛ばす。
-    pub(crate) fn mask(&mut self, program: &mut Program, items: &[MaskItem]) -> FnIdx {
+    /// `mask`の項目は、エフェクトの番号の真に昇順に並び、どれも1つ以上のhandlerを飛ばす。
+    pub(crate) fn mask(&mut self, program: &mut Program, mask: MaskRef) -> FnIdx {
+        if let Some(&helper) = self.masks.get(&mask) {
+            return helper;
+        }
+        let items = &program.masks[mask];
         debug_assert!(
             !items.is_empty()
                 && items.is_sorted_by(|a, b| a.effect < b.effect)
                 && items.iter().all(|item| item.skip != 0),
             "a mask names nonempty items in strictly ascending effect order that each skip a handler"
         );
-        if let Some(&mask) = self.masks.get(items) {
-            return mask;
-        }
-        let name = helpers::mask_name(program, items);
-        let (mask, root) = reserve_helper(program, &name);
-        self.masks.insert(items.to_vec(), mask);
-        let body = helpers::mask(mask, name, items, root);
-        fill(program, mask, body);
-        mask
+        let name = helpers::mask_name(program, mask);
+        let (helper, root) = reserve_helper(program, &name);
+        self.masks.insert(mask, helper);
+        let body = helpers::mask(helper, name, mask, root);
+        fill(program, helper, body);
+        helper
     }
 }
 

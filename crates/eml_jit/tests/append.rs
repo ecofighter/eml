@@ -800,7 +800,8 @@ fn masked(items: &str) -> String {
     format!(
         "\
 fn masked(w.0: evv) -> unit {{
-  let m.1: evv = prim evv_mask[{items}](w.0)
+  mask #0 = [{items}]
+  let m.1: evv = prim evv_mask[#0](w.0)
   decref w.0
   let u.2: unit = prim evv_set(m.1)
   return u.2

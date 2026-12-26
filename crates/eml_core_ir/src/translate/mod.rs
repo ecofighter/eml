@@ -30,7 +30,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{CoreFn, Program, Rhs, TermKind};
 use eml_lir::origins::{At, Source as Origin, SourceId, SourceKind, Span};
-use eml_lir::{Atom, FALSE, FnIdx, Loc, Mark, Repr, TRUE, VarId, VarInfo};
+use eml_lir::{Atom, FALSE, FnIdx, Loc, Mark, MaskItem, MaskRef, Repr, TRUE, VarId, VarInfo};
 
 use crate::builder::{FnBuilder, Label};
 use expr::{ExternTarget, SplitPath, extern_target};
@@ -423,6 +423,7 @@ pub(crate) fn translate(
             .types
             .as_deref()
             .unwrap_or_else(|| typed.bodies.get(id).expect("every body is type-checked"));
+        let masks = masks(&mut builder, types);
         let references = references(body, &types.implicit_drops);
         let ret = (builder.repr(hir, store, ret), builder.mark(hir, store, ret));
         let file_id = hir.modules[id.module].file;
@@ -435,6 +436,7 @@ pub(crate) fn translate(
             body,
             store,
             types,
+            masks: &masks,
             bits: &function.bits,
             targets: &function.targets,
             indices: &indices,
@@ -522,12 +524,32 @@ pub(crate) fn translate(
         strings: builder.strings.values,
         layouts: builder.layouts,
         structs: builder.structs,
+        masks: builder.masks,
         effects: effect_table(hir, store, typed, &builder.struct_types),
         files: builder.files.values,
         sources: builder.sources,
         c_functions: builder.c_functions,
         c_handles: builder.c_handles,
     }
+}
+
+/// 本体の`mask`をプログラムの表に入れ、`BodyTypes::mask_table`の順の番号を返す。型検査は項目をrestに現れた順に
+/// 記録するので、ここでエフェクトの番号の順に並べる (docs/spec/core-ir.mdの「変換の規則」)。
+fn masks(builder: &mut ProgramBuilder, types: &BodyTypes) -> Vec<MaskRef> {
+    let ProgramBuilder { effects, masks, .. } = builder;
+    let table = types.mask_table.iter();
+    table
+        .map(|items| {
+            let item = |item: &eml_types::MaskItem| MaskItem {
+                effect: effects.of(item.effect),
+                keep: item.keep,
+                skip: item.skip,
+            };
+            let mut items: Vec<MaskItem> = items.iter().map(item).collect();
+            items.sort_unstable_by_key(|item| item.effect);
+            masks.intern(items)
+        })
+        .collect()
 }
 
 /// エントリの関数がエントリの結果をどう扱うか。REPL の入力なら、`let` は根に置き、式は値を書いた文字列を返す
@@ -635,6 +657,8 @@ struct BodyCtx<'a> {
     /// 型の表。型検査の表に、単相化の代入の結果を足したもの。本体の変換は読むだけである。
     store: &'a TypeStore,
     types: &'a BodyTypes,
+    /// `BodyTypes::mask_table`と同じ順の、`Program.masks`の番号。
+    masks: &'a [MaskRef],
     /// トップレベルの関数の instance の row のビット。本体の中の `RowYield::Var` を解く。
     bits: &'a [bool],
     /// 本体の中の、定義された関数とメソッドへの参照の行き先。

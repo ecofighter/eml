@@ -3,7 +3,7 @@
 
 use eml_core_ir::text::{read, write};
 use eml_core_ir::{Call, Program, Rhs, Stmt, StmtKind};
-use eml_lir::{At, Atom, BlockId, Mark, MaskItem, ReadError, Repr, ScopeId, VarId};
+use eml_lir::{At, Atom, BlockId, Mark, MaskItem, MaskRef, ReadError, Repr, ScopeId, VarId};
 
 /// 読んで表示し直すと元に戻ることを確かめ、読んだプログラムを返す。
 fn round_trip(text: &str) -> Program {
@@ -55,7 +55,7 @@ fn h(s.0: int, b.1: tobj, a.2: tobj, x.3: tobj, r.4: tobj) -> int {
                         clauses: vec![v(2), v(3)],
                         ret: v(4),
                     },
-                    mask: Vec::new(),
+                    mask: None,
                 },
             },
         )
@@ -115,7 +115,7 @@ fn f(x.0: int) -> int {
                         resumable: true,
                         args: vec![v(0)],
                     },
-                    mask: Vec::new(),
+                    mask: None,
                 },
             },
         )
@@ -134,7 +134,7 @@ fn f(x.0: int) -> int {
                         resumable: false,
                         args: vec![v(1)],
                     },
-                    mask: Vec::new(),
+                    mask: None,
                 },
             },
         )
@@ -187,7 +187,8 @@ fn a_resume_round_trips() {
 effect State { get(tobj) -> tobj, put(tobj) -> tobj }
 entry f
 fn f(k.0: tobj, s.1: int) -> int {
-  let t.2: int = mask [State] resume k.0(1, s.1)
+  mask #0 = [State]
+  let t.2: int = mask #0 resume k.0(1, s.1)
   let t.3: int = resume ()(t.2, ())
   return t.3
 }
@@ -206,11 +207,7 @@ fn f(k.0: tobj, s.1: int) -> int {
                         arg: Atom::Int(1),
                         state: v(1),
                     },
-                    mask: vec![MaskItem {
-                        effect: 0,
-                        keep: 0,
-                        skip: 1,
-                    }],
+                    mask: Some(MaskRef(0)),
                 },
             },
         )
@@ -224,8 +221,10 @@ fn a_mask_reads_back() {
 effect Main.State { get(tobj) -> tobj, put(tobj) -> tobj }
 entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
-  let t.1: tobj = mask [Main.State*2] apply c.0(())
-  let t.2: tobj = mask [Main.State] apply t.1(())
+  mask #0 = [Main.State*2]
+  mask #1 = [Main.State]
+  let t.1: tobj = mask #0 apply c.0(())
+  let t.2: tobj = mask #1 apply t.1(())
   return t.2
 }
 ",
@@ -235,9 +234,11 @@ fn entry$main(c.0: tobj) -> tobj {
 effect Main.State { get(tobj) -> tobj, put(tobj) -> tobj }
 entry f
 fn f(c.0: tobj, k.1: tobj) -> int {
-  let t.2: int = mask [#3] call f(c.0, k.1)
-  let t.3: int = mask [Main.State] resume k.1(t.2, ())
-  let t.4: int = mask [Main.State] call f(c.0, t.3)
+  mask #0 = [#3]
+  mask #1 = [Main.State]
+  let t.2: int = mask #0 call f(c.0, k.1)
+  let t.3: int = mask #1 resume k.1(t.2, ())
+  let t.4: int = mask #1 call f(c.0, t.3)
   return t.4
 }
 ",
@@ -326,27 +327,27 @@ fn f(b.0: tobj, a.1: tobj, c.2: tobj, r.3: tobj) -> int {
 #[test]
 fn a_mask_on_handle_perform_or_a_non_call_is_an_error() {
     let error = parse_error(
-        "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f(b.0: tobj, a.1: tobj, r.2: tobj) -> int {\n  let t.3: int = mask [Ask] handle Ask((), b.0) { ask: a.1 } return r.2\n  return t.3\n}\n",
+        "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f(b.0: tobj, a.1: tobj, r.2: tobj) -> int {\n  mask #0 = [Ask]\n  let t.3: int = mask #0 handle Ask((), b.0) { ask: a.1 } return r.2\n  return t.3\n}\n",
     );
-    assert_eq!(error.line, 4);
+    assert_eq!(error.line, 5);
     assert_eq!(
         error.message,
         "a mask is only on call, apply, resume and par"
     );
 
     let error = parse_error(
-        "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f() -> int {\n  let t.0: int = mask [Ask] perform Ask.ask(1)\n  return t.0\n}\n",
+        "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f() -> int {\n  mask #0 = [Ask]\n  let t.0: int = mask #0 perform Ask.ask(1)\n  return t.0\n}\n",
     );
-    assert_eq!(error.line, 4);
+    assert_eq!(error.line, 5);
     assert_eq!(
         error.message,
         "a mask is only on call, apply, resume and par"
     );
 
     let error = parse_error(
-        "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f() -> obj {\n  let s.0: obj = mask [Ask] const \"a\"\n  return s.0\n}\n",
+        "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f() -> obj {\n  mask #0 = [Ask]\n  let s.0: obj = mask #0 const \"a\"\n  return s.0\n}\n",
     );
-    assert_eq!(error.line, 4);
+    assert_eq!(error.line, 5);
     assert_eq!(
         error.message,
         "a mask is only on call, apply, resume and par"
@@ -357,7 +358,7 @@ fn a_mask_on_handle_perform_or_a_non_call_is_an_error() {
 #[test]
 fn an_empty_mask_is_an_error() {
     let error = parse_error(
-        "entry g\nfn g(x.0: int) -> int {\n  let y.1: int = mask [] call g(1)\n  return y.1\n}\n",
+        "entry g\nfn g(x.0: int) -> int {\n  mask #0 = []\n  let y.1: int = mask #0 call g(1)\n  return y.1\n}\n",
     );
     assert_eq!(error.line, 3);
     assert_eq!(error.message, "an empty mask");
@@ -456,7 +457,7 @@ fn yields_marks_round_trip() {
         "entry f\nyields fn f(c.0: tobj) -> tobj {\n  let t.1: tobj = yields apply c.0(())\n  return t.1\n}\n",
     );
     round_trip(
-        "effect Ask { ask(unit) -> tobj }\nentry g\ninternal yields fn g(c.0: tobj) -> tobj {\n  let t.1: tobj = mask [Ask] yields apply c.0(())\n  return t.1\n}\n",
+        "effect Ask { ask(unit) -> tobj }\nentry g\ninternal yields fn g(c.0: tobj) -> tobj {\n  mask #0 = [Ask]\n  let t.1: tobj = mask #0 yields apply c.0(())\n  return t.1\n}\n",
     );
 }
 
@@ -473,9 +474,9 @@ fn a_yields_mark_on_anything_but_apply_is_an_error() {
     );
 
     let error = parse_error(
-        "effect Ask { ask(unit) -> tobj }\nentry f\nfn f(k.0: tobj) -> int {\n  let t.1: int = mask [Ask] yields resume k.0(1, ())\n  return t.1\n}\n",
+        "effect Ask { ask(unit) -> tobj }\nentry f\nfn f(k.0: tobj) -> int {\n  mask #0 = [Ask]\n  let t.1: int = mask #0 yields resume k.0(1, ())\n  return t.1\n}\n",
     );
-    assert_eq!(error.line, 4);
+    assert_eq!(error.line, 5);
     assert_eq!(
         error.message,
         "expected `apply` after `yields`, found `resume`"
@@ -486,10 +487,10 @@ fn a_yields_mark_on_anything_but_apply_is_an_error() {
 fn a_clause_call_takes_no_mask() {
     assert_eq!(
         parse_error(
-            "effect State { get(unit) -> tobj }\nentry f\nfn f() -> tobj {\n  let t.2: tobj = mask [State] clause State.get(())\n  return t.2\n}\n"
+            "effect State { get(unit) -> tobj }\nentry f\nfn f() -> tobj {\n  mask #0 = [State]\n  let t.2: tobj = mask #0 clause State.get(())\n  return t.2\n}\n"
         )
         .to_string(),
-        "line 4: a mask is only on call, apply, resume and par"
+        "line 5: a mask is only on call, apply, resume and par"
     );
 }
 
@@ -539,11 +540,13 @@ effect State { get(unit) -> tobj, put(tobj) -> unit }
 effect Fail { never fail(tobj) -> never }
 entry f
 yields fn f(s.0: tobj, o.1: tobj, c.2: tobj, k.3: tobj) -> tobj {
+  mask #0 = [State*2]
+  mask #1 = [State]
   let w.4: tobj = prim evv_get()
   let e.5: obj = evidence State(s.0, w.4) [&g, closure g(o.1)]
-  let m.6: tobj = prim evv_mask[State*2](w.4)
+  let m.6: tobj = prim evv_mask[#0](w.4)
   let r.7: tobj = clause State.get(())
-  let t.8: tobj = mask [State] yields apply c.2(r.7)
+  let t.8: tobj = mask #1 yields apply c.2(r.7)
   let p.9: tobj = perform State.get(())
   let q.10: tobj = perform never Fail.fail(p.9)
   let v.11: tobj = resume k.3(q.10, ())
@@ -619,7 +622,8 @@ effect State { get(unit) -> tobj }
 effect Yield { y(unit) -> tobj }
 entry f
 fn f(c.0: tobj) -> tobj {
-  let t.1: tobj = mask [State, Yield@1] yields apply c.0(())
+  mask #0 = [State, Yield@1]
+  let t.1: tobj = mask #0 yields apply c.0(())
   return t.1
 }
 ",
@@ -636,7 +640,49 @@ fn f(c.0: tobj) -> tobj {
         keep,
         skip: 1,
     };
-    assert_eq!(mask, &[item(0, 0), item(1, 1)]);
+    let mask = mask.expect("the call has a mask");
+    assert_eq!(program.masks[mask], [item(0, 0), item(1, 1)]);
+}
+
+/// 同じ`mask`の呼び出しは、別の関数にあっても同じ番号を持つ。テキストの番号は関数ごとに`#0`から振る。
+#[test]
+fn calls_share_a_mask() {
+    let program = round_trip(
+        "\
+effect State { get(tobj) -> tobj }
+entry f
+fn f(c.0: tobj) -> tobj {
+  mask #0 = [State*2]
+  mask #1 = [State]
+  let t.1: tobj = mask #0 apply c.0(())
+  let u.2: tobj = mask #1 call g(c.0)
+  let v.3: tobj = mask #0 apply c.0(())
+  return v.3
+}
+fn g(c.0: tobj) -> tobj {
+  mask #0 = [State]
+  let t.1: tobj = mask #0 apply c.0(())
+  return t.1
+}
+",
+    );
+    let masks = |function: usize| -> Vec<Option<MaskRef>> {
+        let stmts = program.functions[function].blocks[0].stmts.iter();
+        stmts
+            .map(|stmt| match &stmt.kind {
+                StmtKind::Let {
+                    rhs: Rhs::Call { mask, .. },
+                    ..
+                } => *mask,
+                _ => panic!("not a call"),
+            })
+            .collect()
+    };
+    let (f, g) = (masks(0), masks(1));
+    assert_eq!(f[0], f[2]);
+    assert_ne!(f[0], f[1]);
+    assert_eq!(f[1], g[0]);
+    assert_eq!(program.masks.iter().count(), 2);
 }
 
 #[test]
@@ -697,7 +743,8 @@ layout (,) { (,)(tobj, tobj) }
 effect Main.State { get(unit) -> tobj }
 entry f
 fn f(a.0: tobj, b.1: tobj) -> obj {
-  let t.2: obj = mask [Main.State] par (,) #0(a.0, b.1) @\"main.em\":4:7
+  mask #0 = [Main.State]
+  let t.2: obj = mask #0 par (,) #0(a.0, b.1) @\"main.em\":4:7
   return t.2
 }
 ";
@@ -726,11 +773,7 @@ fn f(a.0: tobj, b.1: tobj) -> obj {
                             tag: 0,
                         },
                     },
-                    mask: vec![MaskItem {
-                        effect: 0,
-                        keep: 0,
-                        skip: 1,
-                    }],
+                    mask: Some(MaskRef(0)),
                 },
             },
         )

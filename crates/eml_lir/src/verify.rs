@@ -609,6 +609,7 @@ fn with_tables<R>(program: &Program, f: impl FnOnce(Tables<'_>) -> R) -> R {
         &program.layouts,
         &program.structs,
         &program.effects,
+        &program.masks,
         &program.strings,
         &program.c_functions,
         summaries,
@@ -1912,7 +1913,11 @@ impl<'a> Checker<'a> {
                     lent_text()
                 ));
             }
-            self.read(owned, var, &lent_text())?;
+            self.cx.visible(var)?;
+            // 句は`evv_mask`の項目をすべて書くので、誤りのときだけ作る
+            if !self.valid(owned, var) {
+                return self.read(owned, var, &lent_text());
+            }
         }
         Ok(())
     }
@@ -2153,7 +2158,8 @@ impl<'a> Checker<'a> {
         self.consume_and_lend(owned, &consumed, &lent, || match rhs {
             Rhs::Extern { ext, .. } => format!("lent to `{}`", self.program.row(*ext).name),
             Rhs::Prim(prim, _) => {
-                format!("lent to `prim {}`", prim_text(&self.program.effects, prim))
+                let Program { effects, masks, .. } = self.program;
+                format!("lent to `prim {}`", prim_text(effects, masks, prim))
             }
             // 呼び出しは`check_rhs`の頭で`check_call`へ分かれ、ほかの右辺の`for_each_lent`は何も貸さないので、
             // 文を作るのは貸す引数のあるexternとprimだけである

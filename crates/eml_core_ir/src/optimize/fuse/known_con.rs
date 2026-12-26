@@ -847,7 +847,7 @@ pub(super) fn call_known_closures(function: &mut CoreFn, callees: &[Callee]) -> 
                 && let Some(closure) = closures.get(callee)
             {
                 let rewritable =
-                    apply_rewritable(&function.vars, closure, *var, args, mask, callees);
+                    apply_rewritable(&function.vars, closure, *var, args, *mask, callees);
                 applied.entry(*callee).or_default().push(rewritable);
             }
         }

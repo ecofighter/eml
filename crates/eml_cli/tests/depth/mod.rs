@@ -323,12 +323,16 @@ flat_forms! {
     // 守りの大きさの`apply`の引数は`MAX_LIST`を超える
     branch_args => Case { small: 1_024, row: Some("cat_branch_args"), guard: Some((Outcome::Limit(Limit::Lir), Via::Session)), ..Case::flat(flat::branch_args) },
     tuple_calls => Case { row: Some("cat_tuple_calls"), ..Case::flat(flat::tuple_calls) },
-    // 次の4つの守りの大きさは、エフェクトの数の上限を1つ超える65,536である。131,072でも読み込みは同じ上限で断り、
+    // 次の5つの守りの大きさは、エフェクトの数の上限を1つ超える65,536である。131,072でも読み込みは同じ上限で断り、
     // `depth-guard`の時間だけが倍になる
     multi_lets => Case { small: 1_024, guard_size: 65_536, row: Some("cat_multi_lets"), guard: Some((Outcome::Limit(Limit::Effects), Via::Load)), ..Case::flat(flat::multi_lets) },
     wide_row_calls => Case { small: 2_048, guard_size: 65_536, row: Some("cat_wide_row_calls"), guard: Some((Outcome::Limit(Limit::Effects), Via::Load)), ..Case::flat(flat::wide_row_calls) },
     wide_row_fns => Case { small: 1_024, guard_size: 65_536, row: Some("cat_wide_row_fns"), guard: Some((Outcome::Limit(Limit::Effects), Via::Load)), ..Case::flat(flat::wide_row_fns) },
     wide_row_poly => Case { small: 1_024, guard_size: 65_536, row: Some("cat_wide_row_poly"), guard: Some((Outcome::Limit(Limit::Effects), Via::Load)), ..Case::flat(flat::wide_row_poly) },
+    wide_row_rigid => Case { small: 2_048, guard_size: 65_536, row: Some("cat_wide_row_rigid"), guard: Some((Outcome::Limit(Limit::Effects), Via::Load)), ..Case::flat(flat::wide_row_rigid) },
+    // 守りの大きさを下げるのは、呼び出しごとの継続の関数がそれぞれ`mask`の行と`mask$[..]`の名前を書くので、LIRの
+    // テキストがnの2乗で伸びるためである
+    wide_row_live => Case { small: 256, guard_size: 4_096, row: Some("cat_wide_row_live"), ..Case::flat(flat::wide_row_live) },
     guarded_lets => Case { small: 1_024, row: Some("cat_guarded_lets"), ..Case::flat(flat::guarded_lets) },
     arm_locals => Case { small: 2_048, row: Some("cat_arm_locals"), ..Case::flat(flat::arm_locals) },
     diverging_arms => Case { small: 2_048, row: Some("cat_diverging_arms"), ..Case::flat(flat::diverging_arms) },

@@ -3,7 +3,8 @@
 
 use eml_lir::text;
 use eml_lir::{
-    At, Prim, Program, Rhs, Stmt, StmtKind, verify, verify_flattened, verify_lowered, verify_scopes,
+    At, MaskRef, Prim, Program, Rhs, Stmt, StmtKind, verify, verify_flattened, verify_lowered,
+    verify_scopes,
 };
 use eml_lir::{ScopeId, Source, SourceId, SourceKind, Span, VarId, verify_borrowed};
 
@@ -2667,9 +2668,10 @@ const EVIDENCE_EXAMPLE: &str = "\
 effect State { get(unit) -> tobj, put(tobj) -> unit }
 entry f
 yields fn f(s.0: tobj) -> tobj {
+  mask #0 = [State*2]
   let w.1: evv = prim evv_get()
   let e.2: ev lin = evidence State(s.0, w.1) [&g, &p]
-  let m.4: evv = prim evv_mask[State*2](w.1)
+  let m.4: evv = prim evv_mask[#0](w.1)
   let r.6: tobj = clause State.get(())
   return r.6
 }
@@ -2996,7 +2998,7 @@ fn an_evidence_names_a_known_effect() {
 fn an_evv_mask_names_known_effects_in_order() {
     let mask = |effects: &str| {
         format!(
-            "{STATE}{COUNTER}{ENTRY}fn f(w.0: evv) -> unit {{\n  let m.1: evv = prim evv_mask[{effects}](w.0)\n  let u.2: unit = prim evv_set(m.1)\n  return u.2\n}}\n"
+            "{STATE}{COUNTER}{ENTRY}fn f(w.0: evv) -> unit {{\n  mask #0 = [{effects}]\n  let m.1: evv = prim evv_mask[#0](w.0)\n  let u.2: unit = prim evv_set(m.1)\n  return u.2\n}}\n"
         )
     };
     assert_eq!(check_lowered(&mask("State*2, Counter")), Ok(()));
@@ -3017,12 +3019,12 @@ fn an_evv_mask_names_known_effects_in_order() {
     let mut program = read(&mask("State"));
     let StmtKind::Let {
         var: _,
-        rhs: Rhs::Prim(Prim::EvvMask(effects), _),
+        rhs: Rhs::Prim(Prim::EvvMask(mask), _),
     } = &mut program.functions[1].blocks[0].stmts[0].kind
     else {
         panic!("not an evv_mask");
     };
-    effects.clear();
+    *mask = program.masks.intern(Vec::new());
     assert_eq!(
         verify_lowered(&program).unwrap_err().message,
         "`prim evv_mask[]` masks no effect"
@@ -3034,7 +3036,7 @@ fn an_evv_mask_names_known_effects_in_order() {
 fn an_evv_mask_names_each_effect_once() {
     assert_eq!(
         check_lowered(&format!(
-            "{STATE}entry f\nfn f(w.0: tobj) -> tobj {{\n  let m.1: evv = prim evv_mask[State, State@1](w.0)\n  return m.1\n}}\n"
+            "{STATE}entry f\nfn f(w.0: tobj) -> tobj {{\n  mask #0 = [State, State@1]\n  let m.1: evv = prim evv_mask[#0](w.0)\n  return m.1\n}}\n"
         )),
         Err(
             "the effects of `prim evv_mask[State, State@1]` are not in ascending order in `f`"
@@ -3047,19 +3049,41 @@ fn an_evv_mask_names_each_effect_once() {
 #[test]
 fn an_evv_mask_item_skips_some_handler() {
     let mut program = read(&format!(
-        "{STATE}entry f\nfn f(w.0: tobj) -> tobj {{\n  let m.1: evv = prim evv_mask[State](w.0)\n  return m.1\n}}\n"
+        "{STATE}entry f\nfn f(w.0: tobj) -> tobj {{\n  mask #0 = [State]\n  let m.1: evv = prim evv_mask[#0](w.0)\n  return m.1\n}}\n"
     ));
     let StmtKind::Let {
         var: _,
-        rhs: Rhs::Prim(Prim::EvvMask(items), _),
+        rhs: Rhs::Prim(Prim::EvvMask(mask), _),
     } = &mut program.functions[0].blocks[0].stmts[0].kind
     else {
         panic!("not an evv_mask");
     };
+    let mut items = program.masks[*mask].to_vec();
     items[0].skip = 0;
+    *mask = program.masks.intern(items);
     assert_eq!(
         verify_lowered(&program).unwrap_err().message,
         "an item of `prim evv_mask[State*0]` skips no handler"
+    );
+}
+
+/// 読み手は表にない`mask`の番号を作らないので、読んだ後で番号を変える。
+#[test]
+fn an_evv_mask_names_a_known_mask() {
+    let mut program = read(&format!(
+        "{STATE}entry f\nfn f(w.0: tobj) -> tobj {{\n  mask #0 = [State]\n  let m.1: evv = prim evv_mask[#0](w.0)\n  return m.1\n}}\n"
+    ));
+    let StmtKind::Let {
+        var: _,
+        rhs: Rhs::Prim(Prim::EvvMask(mask), _),
+    } = &mut program.functions[0].blocks[0].stmts[0].kind
+    else {
+        panic!("not an evv_mask");
+    };
+    *mask = MaskRef(1);
+    assert_eq!(
+        verify_lowered(&program).unwrap_err().message,
+        "`prim evv_mask[#1]` names a mask that is not in the mask table"
     );
 }
 
