@@ -192,26 +192,8 @@ pub fn compact<'a>(scopes: &mut Vec<Scope>, ats: impl IntoIterator<Item = &'a mu
     }
 }
 
-/// `scopes`のうち、出どころ`ats`から届くスコープだけを`compact`と同じ規則で詰めた表と、元の出どころを詰めた表の
-/// 番号に移す写しを返す。展開は写す本体の表をこの表にしてから継ぐ。本体のどの文も終端も指さないスコープを写さない
-/// ので、継いだ表の大きさは本体の生きたコードが要る分にとどまる (docs/spec/lir.mdの「出どころ」)。
-pub fn live(scopes: &[Scope], ats: impl IntoIterator<Item = At>) -> (Vec<Scope>, Renumber) {
-    let renumber = Renumber::new(scopes, ats.into_iter().map(|at| at.scope));
-    let kept = scopes
-        .iter()
-        .zip(&renumber.kept)
-        .filter(|&(_, &keep)| keep)
-        .map(|(scope, _)| Scope {
-            source: scope.source,
-            parent: scope.parent.map(|parent| renumber.apply(parent)),
-        })
-        .collect();
-    (kept, renumber)
-}
-
-/// 届くスコープだけを残した表への番号の写し (`compact`、`live`)。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Renumber {
+/// 届くスコープだけを残した表への番号の写し (`compact`)。
+struct Renumber {
     kept: Vec<bool>,
     numbers: Vec<ScopeId>,
 }
@@ -247,7 +229,7 @@ impl Renumber {
         Renumber { kept, numbers }
     }
 
-    pub fn apply(&self, at: At) -> At {
+    fn apply(&self, at: At) -> At {
         At {
             loc: at.loc,
             scope: self

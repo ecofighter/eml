@@ -4131,17 +4131,26 @@ main () =
 const MAX_INLINE_DEPTH: usize = 32;
 
 /// `f{k} x = f{k-1} x`をn個並べ、`main`が`f{n-1}`を呼ぶ鎖の、optimizeの後に残る直接の呼び出し。エントリ`entry$main`
-/// が`main`を展開するので、展開の鎖は`f0`から`main`までのn+1個の関数になる。
+/// が`main`を展開するので、展開の鎖は`f0`から`main`までのn+1個の関数になる。`f0`の足し算は消えないので、どの関数の
+/// 本体にも展開の鎖の一番深いスコープの文が残る。
 fn chain_calls(n: usize) -> Vec<String> {
-    let mut text = "f0 : Int -> Int\nf0 x = x\n\n".to_string();
+    let mut text = "f0 : Int -> <Panic> Int\nf0 x = x + 1\n\n".to_string();
     for k in 1..n {
-        text.push_str(&format!("f{k} : Int -> Int\nf{k} x = f{} x\n\n", k - 1));
+        text.push_str(&format!(
+            "f{k} : Int -> <Panic> Int\nf{k} x = f{} x\n\n",
+            k - 1
+        ));
     }
     text.push_str(&format!(
         "main : Unit -> <IO, Panic> Unit\nmain () = println (show (f{} 3))\n",
         n - 1
     ));
-    core_text(&text, Pass::Optimize)
+    direct_calls(&text)
+}
+
+/// optimizeの後に残る直接の呼び出し。
+fn direct_calls(text: &str) -> Vec<String> {
+    core_text(text, Pass::Optimize)
         .lines()
         .filter_map(|line| line.split_once("= call ").map(|(_, call)| call.to_string()))
         .collect()
@@ -4158,6 +4167,39 @@ fn a_chain_as_long_as_the_budget_is_inlined_fully() {
 #[test]
 fn a_chain_one_longer_than_the_budget_keeps_one_call() {
     assert_eq!(chain_calls(MAX_INLINE_DEPTH), ["main(())"]);
+}
+
+/// 深さは、消した文のスコープを除いた後の表で数える。`f0 x = x`の鎖では、`main`の末尾でない呼び出しに展開した本体の
+/// 文が残らないので、`main`の表は浅く、`entry$main`に展開する (docs/spec/core-ir.mdの「融合が止まること」)。
+#[test]
+fn scopes_of_removed_statements_do_not_count_toward_the_budget() {
+    let mut text = "f0 : Int -> Int\nf0 x = x\n\n".to_string();
+    for k in 1..MAX_INLINE_DEPTH {
+        text.push_str(&format!("f{k} : Int -> Int\nf{k} x = f{} x\n\n", k - 1));
+    }
+    text.push_str(&format!(
+        "main : Unit -> <IO, Panic> Unit\nmain () = println (show (f{} 3))\n",
+        MAX_INLINE_DEPTH - 1
+    ));
+    assert_eq!(direct_calls(&text), Vec::<String>::new());
+}
+
+/// 前の関数を2回呼んで1つ目の結果を捨てる鎖は、展開のたびに本体が2倍になるが、1つ目の写しは消えるので大きさは
+/// 増えず、深さの予算で止まる。消した写しのスコープは詰めてから継ぐので、表も2倍にならない
+/// (docs/spec/core-ir.mdの「融合が止まること」)。
+#[test]
+fn a_chain_that_doubles_per_level_stops_at_the_depth_budget() {
+    let mut text = "f0 : Int -> Option Int\nf0 x = Some x\n\n".to_string();
+    for k in 1..=MAX_INLINE_DEPTH {
+        let previous = k - 1;
+        text.push_str(&format!(
+            "f{k} : Int -> Option Int\nf{k} x =\n  let a = f{previous} x\n  f{previous} x\n\n"
+        ));
+    }
+    text.push_str(&format!(
+        "main : Unit -> <IO, Panic> Unit\nmain () = println (show (f{MAX_INLINE_DEPTH} 3))\n"
+    ));
+    assert_eq!(direct_calls(&text), [format!("f{MAX_INLINE_DEPTH}(3)")]);
 }
 
 /// 最適化の後のdumpと関数の名前。dumpに`handle`が残らないことを確かめる。
