@@ -5,7 +5,7 @@ use std::fs;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
-use eml_hir::{Body, ExprKind, Res};
+use eml_hir::{Body, ExprKind, PatKind, Res};
 
 /// `tests/ui`の`run`、`run-fail`、`check-fail`、`bench`の`.em`、`bench/compiler`のエントリを下ろす。落ちたプログラムの
 /// 名前をすべて挙げる。
@@ -46,6 +46,35 @@ fn a_guard_numbers_after_its_pattern() {
         "f : Int -> Int\nf n = match n with\n  | m when (let k = m in k > 0) -> (let j = m in j)\n  | _ -> 0\n",
     );
     assert_eq!(locals(&body), ["n", "m", "k", "j"]);
+}
+
+/// 引数が2つ以上の等式を並べると、引数を束ねるタプルのパターンができる。そのパターンは、ガードと本体より先である。
+#[test]
+fn equations_number_their_patterns_before_the_body() {
+    let body = body(
+        "f : Int -> Int -> Int\nf 0 y when (let g = y in g > 0) = let c = y in c\nf x y = x\n",
+    );
+    assert_eq!(locals(&body), ["$0", "$1", "y", "g", "c", "x", "y"]);
+    let tuples: Vec<usize> = (0..)
+        .zip(body.pats.iter())
+        .filter(|(_, (_, pat))| matches!(pat.kind, PatKind::Tuple(_)))
+        .map(|(number, _)| number)
+        .collect();
+    assert_eq!(tuples, [4, 9]);
+}
+
+/// 未定義のコンストラクタの引数は捨てるが、そこで結んだ`f`を次の選択肢が共有する。診断を出し、落ちない。
+#[test]
+fn a_dropped_alternative_may_bind_first() {
+    let lowered = eml_test_support::lower(
+        "data J = | R Int | C Int Int\nf : J -> Int\nf j = match j with\n  | Q f | C n f -> f\n",
+    );
+    let codes: Vec<u16> = lowered
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code.0)
+        .collect();
+    assert_eq!(codes, [1001]);
 }
 
 #[test]

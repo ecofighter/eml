@@ -311,10 +311,28 @@ impl<'a> BodyLowering<'a> {
         for (equation, name_range) in equations {
             let mark = self.scope.len();
             let pats = self.lower_param_group(equation.params(), equation.range());
+            let given = pats.len();
+            // 引数を束ねるパターンは、ガードと本体より先に番号を得る (docs/spec/modules.mdの「本体の番号」)
+            let pat = match pats.as_slice() {
+                [] => self.pats.alloc(Pat {
+                    kind: PatKind::Unit,
+                    range: *name_range,
+                }),
+                [one] => *one,
+                _ => {
+                    let range = self.pats[pats[0]]
+                        .range
+                        .cover(self.pats[pats[pats.len() - 1]].range);
+                    self.pats.alloc(Pat {
+                        kind: PatKind::Tuple(pats),
+                        range,
+                    })
+                }
+            };
             let guard = self.lower_guard(equation);
             let body = self.lower_body(equation, equation.range());
             self.scope.truncate(mark);
-            if pats.len() != arity {
+            if given != arity {
                 self.diagnostics.push(
                     Diagnostic::error(
                         codes::EQUATION_ARITY_MISMATCH,
@@ -333,22 +351,6 @@ impl<'a> BodyLowering<'a> {
                 );
                 continue;
             }
-            let pat = match pats.as_slice() {
-                [] => self.pats.alloc(Pat {
-                    kind: PatKind::Unit,
-                    range: *name_range,
-                }),
-                [one] => *one,
-                _ => {
-                    let range = self.pats[pats[0]]
-                        .range
-                        .cover(self.pats[pats[pats.len() - 1]].range);
-                    self.pats.alloc(Pat {
-                        kind: PatKind::Tuple(pats),
-                        range,
-                    })
-                }
-            };
             arms.push(MatchArm { pat, guard, body });
         }
         let root = self.alloc(

@@ -219,7 +219,14 @@ pub(super) fn assert_post_order(body: &Body) {
     let order = order(body);
     assert_increasing("expression", &order.exprs);
     assert_increasing("pattern", &order.pats);
-    assert_increasing("local", &order.locals);
+    // 捨てた選択肢が最初に結んだ局所変数を、orパターンの後の選択肢が共有すると、番号は残った選択肢の順に並ばない
+    let dropped = body
+        .pats
+        .iter()
+        .any(|(_, pat)| matches!(pat.kind, PatKind::Missing));
+    if !dropped {
+        assert_increasing("local", &order.locals);
+    }
 }
 
 fn assert_increasing<T>(arena: &str, ids: &[Idx<T>]) {
