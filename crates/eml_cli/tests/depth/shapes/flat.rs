@@ -1069,6 +1069,100 @@ pub fn borrowed_join(n: usize) -> Source {
     program(text)
 }
 
+/// 合わせて`n`個の要素を、`depth`個ずつ、入れ子にした`match`のパターンで分解する関数`f{j}`を並べる。1つのパターンは
+/// 64個の要素を分解し、`l`段目の残りは`r{l}`である。`tails`が真なら、`depth / 16`個ごとの残りにも`as`で名前`t{i}`を
+/// 付ける。最も内側の腕は`body(depth)`の行である。1つの関数の要素を2,048個までにするのは、入れ子の上限(E0013)と、
+/// 1つのフィールドの上に並ぶ値の数の上限(docs/spec/lir.mdの「verifier」)のためである。
+fn split_lists(
+    n: usize,
+    element: &str,
+    value: &str,
+    tails: bool,
+    body: fn(usize) -> Vec<String>,
+) -> Source {
+    const DEPTH: usize = 2_048;
+    let mut text = format!(
+        "import std.String\n\n\
+         len : List (List {element}) -> Int -> <Panic> Int\nlen xs a = match xs with\n  | [] -> a\n  | _ :: r -> len r (a + 1)\n\n\
+         mk : Int -> List {element} -> <Panic> List {element}\nmk n xs = if n == 0 then xs else mk (n - 1) ({value} :: xs)\n\n"
+    );
+    let mut calls = String::new();
+    for j in 0..n.div_ceil(DEPTH) {
+        let depth = (n - j * DEPTH).min(DEPTH);
+        let levels = depth / WIDTH;
+        writeln!(
+            text,
+            "f{j} : Int -> List {element} -> <Panic> Int\nf{j} n r0 = if n > 0 then f{j} (n - 1) r0 else"
+        )
+        .unwrap();
+        for l in 0..levels {
+            let indent = "  ".repeat(l + 1);
+            write!(text, "{indent}match r{l} with\n{indent} | ").unwrap();
+            let mut names = Vec::new();
+            for i in l * WIDTH..(l + 1) * WIDTH {
+                if tails && i % WIDTH != 0 && i % (depth / 16) == 0 {
+                    text.push('(');
+                    names.push(i);
+                }
+                write!(text, "x{i} :: ").unwrap();
+            }
+            write!(text, "r{}", l + 1).unwrap();
+            while let Some(i) = names.pop() {
+                write!(text, " as t{i})").unwrap();
+            }
+            text.push_str(" ->\n");
+        }
+        for line in body(depth) {
+            writeln!(text, "{}{line}", "  ".repeat(levels + 1)).unwrap();
+        }
+        for l in (0..levels).rev() {
+            writeln!(text, "{} | _ -> 0", "  ".repeat(l + 1)).unwrap();
+        }
+        text.push('\n');
+        writeln!(calls, "  println (show (f{j} 1 (mk {depth} [])))").unwrap();
+    }
+    write!(text, "main : Unit -> <IO, Panic> Unit\nmain () =\n{calls}").unwrap();
+    program(text)
+}
+
+/// `split_lists`の1つのパターンが分解する要素の数。
+const WIDTH: usize = 64;
+
+/// 借りた引数のリストを深く分解し、最初と最後の要素を読む。引数は関数の中で所有されないので、verifierはどのフィールドの
+/// 束縛でも、上の値をさかのぼらずに有効と分かる(docs/spec/lir.mdの「verifier」)。
+pub fn borrowed_splits(n: usize) -> Source {
+    split_lists(n, "Int", "n", false, |depth| {
+        vec![format!("x0 + x{}", depth - 1)]
+    })
+}
+
+/// リストを深く分解してから、`depth / 16`個ごとの残りを外側から順に消費し、その間に最も深い要素を合わせて`depth`回ほど
+/// 読む。残りを1つ消費するたびに、最も深い要素の持ち主が1つ内側の残りへ移るので、verifierは覚えた持ち主を求め直す
+/// (docs/spec/lir.mdの「verifier」)。
+pub fn moving_owner_reads(n: usize) -> Source {
+    split_lists(n, "String", "\"ab\"", true, |depth| {
+        let mut lines = vec!["let k0 = [r0]".to_string(), "let s0 = 0".to_string()];
+        for i in 1..depth {
+            lines.push(format!(
+                "let s{i} = s{} + String.byte_length x{}",
+                i - 1,
+                depth - 1
+            ));
+            if i % (depth / 16) == 0 {
+                let k = i / (depth / 16);
+                let tail = if i % WIDTH == 0 {
+                    format!("r{}", i / WIDTH)
+                } else {
+                    format!("t{i}")
+                };
+                lines.push(format!("let k{k} = {tail} :: k{}", k - 1));
+            }
+        }
+        lines.push(format!("len k15 s{}", depth - 1));
+        lines
+    })
+}
+
 /// `n`個の文字列を`let`で作り、`n`個の`if`で順に1つずつ呼び出しに貸す。`same`は本当の呼び出しなので、どの`if`も
 /// 巻き戻しの地点を持つ。地点kは後の値と、そこまでに合わせた`h`を持つので、隣の地点の集合はどちらも他方を含まない。
 pub fn lent_lets(n: usize) -> Source {

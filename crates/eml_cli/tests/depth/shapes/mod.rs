@@ -314,6 +314,8 @@ shapes! {
     held_join => Shape { small: 512, growth: Some(Recorded(512, Both)), ..Shape::flat(flat::held_join) },
     // 守りの大きさを下げるのは、131,072では1つの場合のRSSがreleaseで3.4 GBになるためである
     borrowed_join => Shape { small: 512, guard: 65_536, growth: Some(Recorded(512, Both)), ..Shape::flat(flat::borrowed_join) },
+    borrowed_splits => Shape { small: 512, growth: Some(Gated(2_048)), ..Shape::flat(flat::borrowed_splits) },
+    moving_owner_reads => Shape { small: 512, growth: Some(Gated(2_048)), ..Shape::flat(flat::moving_owner_reads) },
     lent_lets => Shape { small: 512, growth: Some(Recorded(2_048, Both)), ..Shape::flat(flat::lent_lets) },
     two_chains_if => Shape { small: 1_024, growth: Some(Recorded(1_024, Both)), ..Shape::flat(flat::two_chains_if) },
     two_chains_if_err => Shape { small: 1_024, expected: Outcome::Diagnostics(&["E2001"]), ..Shape::flat(flat::two_chains_if_err) },
