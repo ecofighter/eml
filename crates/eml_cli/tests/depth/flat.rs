@@ -1565,6 +1565,80 @@ pub fn record_projections_poly(n: usize) -> Source {
     records(n, true)
 }
 
+/// `n`個の型変数のフィールドのレコードを、汎用の関数`mk`で`n`個作り、それぞれを1回射影する。値ごとに型の節点が違うので、
+/// 射影ごとにすべてのフィールドの型を作ればnの2乗になる。射影する`run`は呼ばれず、幅はLIRに届かない。
+pub fn mk_projections(n: usize) -> Source {
+    let mut text = format!(
+        "data R a = | R {{ {} }}\n\nmk : a -> R a\nmk x = R {{ {} }}\n\n",
+        joined(n, ", ", |k| format!("f{k} : a")),
+        joined(n, ", ", |k| format!("f{k} = x"))
+    );
+    text.push_str("run : Unit -> <Panic> Int\nrun () =\n  let x0 = (mk 0).f0\n");
+    for k in 1..n {
+        writeln!(text, "  let x{k} = x{} + (mk {k}).f{k}", k - 1).unwrap();
+    }
+    writeln!(
+        text,
+        "  x{}\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\"",
+        n - 1
+    )
+    .unwrap();
+    program(text)
+}
+
+/// レコードのフィールドにある`n`個のフィールドのレコードを、`n`回`o.inner.f{k}`で読む。`o.inner`の型が射影ごとに
+/// 別の節点になれば、節点ごとに`n`個のフィールドを捨てる制約ができてnの2乗になる。`run`は呼ばれない。
+pub fn nested_projections(n: usize) -> Source {
+    let mut text = format!(
+        "data In a = | In {{ {} }}\ndata Out a = | Out {{ inner : In a, x : Int }}\n\npick : a -> a -> a\npick x y = y\n\n",
+        joined(n, ", ", |k| format!("f{k} : a"))
+    );
+    text.push_str("run : Out a -> a\nrun o =\n  let x0 = o.inner.f0\n");
+    for k in 1..n {
+        writeln!(text, "  let x{k} = pick x{} o.inner.f{k}", k - 1).unwrap();
+    }
+    writeln!(
+        text,
+        "  x{}\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\"",
+        n - 1
+    )
+    .unwrap();
+    program(text)
+}
+
+/// `n`個のエフェクトを並べたrowの引数を持つレコードと、そのrowの矢印の`n`個のフィールド。ラベルをフィールドごとに写せば、
+/// フィールドの型がnの2乗のラベルを持つ。
+fn row_arg(n: usize, field: &str, run: impl FnOnce(&mut String, &str)) -> Source {
+    let mut text = String::new();
+    for k in 0..n {
+        writeln!(text, "effect E{k} where\n  op{k} : Unit -> Unit\n").unwrap();
+    }
+    let fields = joined(n, ", ", |k| format!("f{k} : Unit -> <e> Int"));
+    writeln!(text, "data H <e> = | H {{ {field}{fields} }}\n").unwrap();
+    let value = format!("H <{}>", joined(n, ", ", |k| format!("E{k}")));
+    run(&mut text, &value);
+    writeln!(text, "\n{MAIN_OK}").unwrap();
+    program(text)
+}
+
+/// `row_arg`のフィールドを1回ずつ射影する。`run`は呼ばれない。
+pub fn row_arg_projections(n: usize) -> Source {
+    row_arg(n, "", |text, value| {
+        writeln!(text, "run : {value} -> Int\nrun r =").unwrap();
+        for k in 0..n {
+            writeln!(text, "  let x{k} = r.f{k}").unwrap();
+        }
+        writeln!(text, "  1").unwrap();
+    })
+}
+
+/// `row_arg`の値を1回更新する。更新はすべてのフィールドの型を持つ。`run`は呼ばれない。
+pub fn row_arg_update(n: usize) -> Source {
+    row_arg(n, "v : Int, ", |text, value| {
+        writeln!(text, "run : {value} -> {value}\nrun r = {{ r | v = 1 }}").unwrap();
+    })
+}
+
 /// 呼び出しの包含を閉じる形の土台。`data`の宣言の後に`Store`を宣言し、`run`のラムダの本体に`body`の行を書く。
 fn store_body(data: &str, body: &str) -> Source {
     let mut text = format!(

@@ -1,0 +1,23 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/projected_field_keeps_the_row.em
+---
+error[E2002]: this expression performs `Tick`, which the signature of `f` does not allow
+ --> check-fail/types/projected_field_keeps_the_row.em:8:7
+  |
+7 | f : H <Tick> -> Int
+  |     --------------- the row of this signature does not include it
+8 | f h = h.run ()
+  |       ^^^^^^^^ this call performs `Tick`
+  |
+  = help: add `Tick` to the row of the signature of `f`, as in `-> <Tick> ...`
+
+error[E2002]: `tick` performs `Tick`, which this lambda does not allow
+  --> check-fail/types/projected_field_keeps_the_row.em:12:3
+   |
+ 5 | data H <e> = | H { run : Unit -> <e> Int }
+   |                    --- field `run` of `H` does not allow it
+...
+12 |   tick ()
+   |   ^^^^^^^ this call performs `Tick`

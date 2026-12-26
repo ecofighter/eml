@@ -1,0 +1,13 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/projection_discards_through_a_data_argument.em
+---
+error[E3004]: the field `p` is discarded, but it holds a linear value
+ --> check-fail/linearity/projection_discards_through_a_data_argument.em:6:7
+  |
+6 | f k = (P { p = Box k, q = 1 }).q
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^ this projection leaves the field `p` behind
+  |
+  = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+  = help: take the value apart with a record pattern and pass `p` to `drop`

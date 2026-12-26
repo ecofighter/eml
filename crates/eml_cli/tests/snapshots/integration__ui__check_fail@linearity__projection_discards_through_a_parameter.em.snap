@@ -1,0 +1,13 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/projection_discards_through_a_parameter.em
+---
+error[E3004]: the field `f1` is discarded, but it holds a linear value
+ --> check-fail/linearity/projection_discards_through_a_parameter.em:5:9
+  |
+5 | f k l = (R { f0 = k, f1 = l }).f0 ()
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^ this projection leaves the field `f1` behind
+  |
+  = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+  = help: take the value apart with a record pattern and pass `f1` to `drop`

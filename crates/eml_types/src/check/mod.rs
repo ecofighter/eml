@@ -2,9 +2,9 @@ use std::borrow::Cow;
 
 use eml_diagnostics::{Diagnostic, FileId, Label, SourceFiles, TextRange};
 use eml_hir::{
-    Binding, ClassId, Constructor, ExprId, Function, FunctionId, FunctionKind, Generics,
-    InstanceId, InstanceOrigin, ItemMap, LocalId, Method, Operation, Program, RowRef, Signature,
-    TypeDefKind, TypeRef, TypeRefId, TypeRefKind, TypeVarId, ValueItem,
+    Binding, ClassId, Constructor, ConstructorId, ExprId, Function, FunctionId, FunctionKind,
+    Generics, InstanceId, InstanceOrigin, ItemMap, LocalId, Method, Operation, Program, RowRef,
+    Signature, TypeDefKind, TypeRef, TypeRefId, TypeRefKind, TypeVarId, ValueItem,
 };
 use la_arena::Arena;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -16,7 +16,9 @@ use crate::kind::problem::{Instance, KindProblem, KindScheme};
 use crate::kind::solve::{Solution, solve_scc};
 use crate::kind::summary::BodyKinds;
 use crate::kind::{Bound, KindOrigin, KindReason, KindVar, Provenance};
-use crate::shape::{Own, Shape, constructor_shape, operation_shape, signature_shape};
+use crate::shape::{
+    FieldTable, Fields, Own, Shape, constructor_shape, operation_shape, signature_shape,
+};
 use crate::store::{EffectLabel, Lin, TypeKind, TypeStore};
 use crate::table::{Exporter, RigidVar, Row, Table, TyShape};
 use crate::ty::Linearity;
@@ -49,6 +51,9 @@ pub(crate) struct Signatures {
     pub functions: ItemMap<Function, Shape>,
     pub operations: ItemMap<Operation, Shape>,
     pub constructors: ItemMap<Constructor, Shape>,
+    /// 射影と更新ができるコンストラクタ、つまりコンストラクタが1つの`data`の、名前付きのフィールドのコンストラクタの
+    /// フィールド。
+    fields: ItemMap<Constructor, FieldTable>,
     pub methods: ItemMap<Method, Shape>,
     /// REPL の `let` の束縛の型。束縛を作った入力の関数を書き出したときに入る (`input::finish_input`)。
     pub bindings: ItemMap<Binding, Shape>,
@@ -65,12 +70,21 @@ impl Signatures {
         }
     }
 
+    /// 射影と更新がフィールドを名前で引けたコンストラクタの、フィールドの型とKind。
+    pub fn fields(&self, ctor: ConstructorId) -> Fields<'_> {
+        Fields {
+            shape: &self.constructors[ctor],
+            table: &self.fields[ctor],
+        }
+    }
+
     /// 宣言ごとの形。宣言の種類の順 (関数、操作、コンストラクタ、メソッド、束縛) に並ぶ。
     fn into_decls(self) -> impl Iterator<Item = (ValueItem, Shape)> {
         let Signatures {
             functions,
             operations,
             constructors,
+            fields: _,
             methods,
             bindings,
         } = self;
@@ -494,11 +508,24 @@ pub(crate) fn signatures(program: &Program, context: &Context) -> Signatures {
         .operations()
         .map(|(id, operation)| (id, operation_shape(context, operation)))
         .collect();
-    let constructors = program
+    let constructors: ItemMap<Constructor, Shape> = program
         .constructors()
         .map(|(id, constructor)| {
             let def = &program[constructor.ty];
             (id, constructor_shape(context, def, constructor))
+        })
+        .collect();
+    let fields = program
+        .constructors()
+        .filter(|(_, constructor)| {
+            let one = matches!(&program[constructor.ty].kind,
+                TypeDefKind::Data { constructors } if constructors.len() == 1);
+            one && constructor.field_names.is_some()
+        })
+        .map(|(id, constructor)| {
+            let arity = constructor.fields.len();
+            let table = FieldTable::new(&constructors[id], arity, &context.data_kinds);
+            (id, table)
         })
         .collect();
     let methods = program
@@ -514,6 +541,7 @@ pub(crate) fn signatures(program: &Program, context: &Context) -> Signatures {
         functions,
         operations,
         constructors,
+        fields,
         methods,
         bindings: ItemMap::default(),
     }
@@ -580,6 +608,7 @@ pub(crate) fn check_body<'c>(
         None,
         diagnostics,
         linear_head,
+        signatures,
     ))
 }
 
@@ -628,6 +657,7 @@ fn finish_body<'c>(
     query: Option<String>,
     mut diagnostics: Vec<Diagnostic>,
     linear_head: bool,
+    signatures: &Signatures,
 ) -> (PendingBody<'c>, Vec<Diagnostic>) {
     let file = program.file(id.module);
     let body = program.body(id).expect("a checked function has a body");
@@ -651,8 +681,9 @@ fn finish_body<'c>(
         scope::check_contained(body, &table, &typing);
     }
     let reliable = usage::reliable(body, diagnostics.is_empty()) && !linear_head;
-    let implicit_drops =
-        usage::constrain(program, file, body, &typing, &mut table, types, reliable);
+    let implicit_drops = usage::constrain(
+        program, file, body, &typing, signatures, &mut table, types, reliable,
+    );
     carry::constrain(
         program,
         file,
@@ -917,9 +948,27 @@ fn declaration_schemes(
         let decl = ValueItem::Constructor(id);
         let mut scheme = declaration_scheme(decl, &problem, &schemes);
         scheme.aux_lin = joins.len() as u32;
+        debug_assert!(
+            bounds_only_fresh_variables(shape, &scheme),
+            "the scheme of `{}` bounds a type parameter",
+            constructor.name
+        );
         schemes.insert(decl, scheme);
     }
     schemes
+}
+
+/// コンストラクタのスキームが、部分適用の矢印とjoinの変数だけを縛るか。射影と更新は矢印を使わず、フィールドの型を
+/// 代入で作ってスキームを写さない(docs/spec/types.mdの「フィールドの解決」)。スキームが型引数やrowの引数を縛れば、
+/// その制約が射影と更新から落ちる。
+fn bounds_only_fresh_variables(shape: &Shape, scheme: &KindScheme) -> bool {
+    let params: FxHashSet<KindVar> = shape.rigids.iter().map(|&(_, mu)| mu).collect();
+    scheme.mult.is_empty()
+        && scheme.carries.is_empty()
+        && scheme.lin.iter().all(|&(_, upper)| match upper {
+            Bound::Var(var) => !params.contains(&var),
+            Bound::Const(_) => false,
+        })
 }
 
 /// 本体のない宣言の問題を、1つの宣言だけのSCCとして解いたスキーム。
@@ -1494,6 +1543,54 @@ mod tests {
             .map(|(id, _)| id)
             .expect("the program declares `Big`");
         (program, typed, id)
+    }
+
+    /// 射影と更新はコンストラクタのスキームを写さないので、スキームが矢印とjoinのほかを縛り始めたら、落としてはならない
+    /// 制約を落とすことになる(`bounds_only_fresh_variables`)。
+    #[test]
+    fn constructor_schemes_bound_only_their_arrows() {
+        let text = "\
+import std.Async
+import std.Atomic
+import std.Chan
+import std.Exec
+import std.Gui
+import std.Heap
+import std.Http
+import std.Net
+import std.Signal
+import std.Stream
+import std.Test
+import std.Tls
+
+data Q a = | Q { q : a }
+data P a b <e> =
+  | P { x : a, y : (a, b), w : once Unit -> Unit, v : Unit -> <e> b, u : Q (a, b), t : List a }
+data S a = | S { head : a, tail : Option (S a), step : a -> a }
+data W a b = | W a b (a, once Unit -> b) Int
+";
+        let (program, files) = crate::test_program_with_files(text);
+        let (typed, diagnostics) = crate::check(&program, &files);
+        assert!(
+            !eml_diagnostics::has_errors(&diagnostics),
+            "{diagnostics:?}"
+        );
+        let mut bounded = Vec::new();
+        for (id, constructor) in program.constructors() {
+            let declared = &typed.decls[&eml_hir::ValueItem::Constructor(id)];
+            assert!(
+                super::bounds_only_fresh_variables(&declared.shape, &declared.kinds),
+                "{}: {:?}",
+                constructor.name,
+                declared.kinds
+            );
+            if !declared.kinds.lin.is_empty() {
+                bounded.push(constructor.name.as_str());
+            }
+        }
+        for name in ["P", "S", "W"] {
+            assert!(bounded.contains(&name), "{name} has no constraint to check");
+        }
     }
 
     #[test]

@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::rc::Rc;
 
 use eml_diagnostics::{Diagnostic, FileId, Label, SourceFiles, TextRange};
 use eml_hir::{
@@ -13,7 +12,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::MaskItem;
 use crate::kind::problem::Instance;
 use crate::kind::{KindOrigin, KindReason, Provenance, Span};
-use crate::shape::{Instantiated, Rigids};
+use crate::shape::{FieldNodes, Instantiated, Rigids};
 use crate::store::TypeStore;
 use crate::table::{Row, RowVar, Table, Tail, Ty, TyShape, UnifyError};
 use crate::written::lower_type;
@@ -60,20 +59,14 @@ pub(crate) struct BodyTyping {
     pub masks: FxHashMap<(ExprId, usize), Vec<MaskItem>>,
     /// 射影が指すフィールド。
     pub fields: ArenaMap<ExprId, FieldTarget>,
-    /// 射影が読んだ値の型の節点。タプルか、コンストラクタが1つの`data`の型である。使用回数のパスが、捨てる要素を
-    /// ここから列挙する。値の式の型は本体の終わりの閉路の切りで`Error`になりうるが、節点は変数でないので、束縛
-    /// されずに要素を持ち続ける。
-    pub projected: ArenaMap<ExprId, Ty>,
-    /// コンストラクタが1つの`data`の型の節点ごとの、具体化したフィールドの型。射影と更新が共有する
-    /// (docs/spec/types.mdの「フィールドの解決」)。型から届く変数と定数はどれも節点から届くものなので、範囲の外へ
-    /// 出る道にならない(docs/spec/types.mdの「範囲の外へ出る閉包」)。引くだけで回らないので、ハッシュの順は結果に
-    /// 届かない。
-    pub records: FxHashMap<Ty, Rc<[Ty]>>,
-    /// 更新が作り直すコンストラクタとフィールド。
+    /// 射影と更新が読んだ値の型の節点。使用回数のパスが、捨てる要素とフィールドの型をここから求める。値の式の型は
+    /// 本体の終わりの閉路の切りで`Error`になりうるが、節点は変数でないので、束縛されずに要素を持ち続ける。
+    pub bases: ArenaMap<ExprId, Ty>,
+    /// 射影と更新が推論の間に作ったフィールドの型の節点。使用回数のパスは読まず、自分で作り直す。推論の間に作った
+    /// 節点は、型引数が決まる前に問うたKindの上限を覚えていることがあるためである。
+    pub field_nodes: FieldNodes,
+    /// 更新が作り直すコンストラクタとフィールド。書いたフィールドの古い値は、使用回数のパスが`_`で受けた値と同じく扱う。
     pub updates: ArenaMap<ExprId, Update<Ty>>,
-    /// 更新が上書きするフィールドの番号と古い型。使用回数のパスが`_`で受けた値と同じく`Unr`の制約を出す。射影が
-    /// 捨てるフィールドは`projected`から列挙する。
-    pub overwritten: ArenaMap<ExprId, Vec<(u32, Ty)>>,
     /// `var` の変数のノードと型 (docs/spec/types.md の「`var` の変数」)。
     pub vars: ArenaMap<VarId, Ty>,
     /// 変数の分類。推論を終えた後に `var::classify` が入れる。

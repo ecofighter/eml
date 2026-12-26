@@ -155,6 +155,7 @@ fn check_input_under<'c>(
         query,
         diagnostics,
         false,
+        signatures,
     )
 }
 

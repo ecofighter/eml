@@ -16,12 +16,13 @@ use eml_hir::{
 use la_arena::RawIdx;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::check::BodyTyping;
+use crate::check::{BodyTyping, Signatures};
 use crate::diverge::diverging_call;
 use crate::kind::{
     Bound, DiscardSite, KindOrigin, KindReason, ProjectionSites, Provenance, Span, UntakenPath,
     UnusedPath, VarMisuse,
 };
+use crate::shape::FieldNodes;
 use crate::store::TypeStore;
 use crate::table::{ExportMemo, Exporter, Table, Ty, TyShape};
 use crate::ty::Linearity;
@@ -122,11 +123,13 @@ pub(crate) fn reliable(body: &Body, well_typed: bool) -> bool {
             .any(|(_, expr)| matches!(expr.kind, ExprKind::Missing))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn constrain(
     program: &Program,
     file: FileId,
     body: &Body,
     typing: &BodyTyping,
+    signatures: &Signatures,
     table: &mut Table,
     types: &mut TypeStore,
     reliable: bool,
@@ -159,6 +162,7 @@ pub(crate) fn constrain(
         file,
         body,
         typing,
+        signatures,
         table,
         types,
         reliable,
@@ -179,6 +183,7 @@ pub(crate) fn constrain(
         recursive,
         groups: Vec::new(),
         group_of: FxHashMap::default(),
+        field_nodes: FieldNodes::default(),
     };
     let uses = usage.expr(body.root);
     for &param in &body.params {
@@ -223,6 +228,8 @@ struct Usage<'a, 'c> {
     file: FileId,
     body: &'a Body,
     typing: &'a BodyTyping,
+    /// 射影と更新が捨てるフィールドの型とKindを引く。
+    signatures: &'a Signatures,
     table: &'a mut Table<'c>,
     reliable: bool,
     /// 合成した `return` の節が捨てる状態の型を、診断に書くため。
@@ -266,6 +273,9 @@ struct Usage<'a, 'c> {
     groups: Vec<ProjectionGroup>,
     /// 値の型の節点から、`groups`の中の番号への対応。
     group_of: FxHashMap<Ty, usize>,
+    /// このパスが作ったフィールドの型の節点。推論の間の`BodyTyping::field_nodes`は使わない。捨てるフィールドを、この
+    /// パスの時点で解けているKindで決めるためである(docs/spec/types.mdの「フィールドの解決」)。
+    field_nodes: FieldNodes,
 }
 
 impl<'a> Usage<'a, '_> {
@@ -1025,7 +1035,7 @@ impl<'a> Usage<'a, '_> {
                 FieldTarget::Constructor { ctor, field } => (field, Some(ctor)),
             };
             let section = self.is_section(*base);
-            let group = self.projection_group(self.typing.projected[id], ctor);
+            let group = self.projection_group(self.typing.bases[id], ctor);
             let group = &mut self.groups[group];
             group.mixed |= group
                 .sites
@@ -1034,11 +1044,14 @@ impl<'a> Usage<'a, '_> {
             group.sites.push((range, index, section));
             return;
         }
-        let Some(overwritten) = self.typing.overwritten.get(id) else {
+        let Some(update) = self.typing.updates.get(id) else {
             return;
         };
-        let ctor = self.typing.updates[id].ctor;
-        for &(field, ty) in overwritten {
+        let ctor = update.ctor;
+        let node = self.typing.bases[id];
+        for &field in &update.written {
+            let fields = self.signatures.fields(ctor);
+            let ty = fields.ty(self.table, node, field, &mut self.field_nodes);
             let reason = KindReason::DiscardedField {
                 name: self.field_name(ctor, field),
                 site: DiscardSite::Update,
@@ -1056,21 +1069,26 @@ impl<'a> Usage<'a, '_> {
     }
 
     /// 値の型の節点`node`の組の番号。`ctor`はレコードの射影のコンストラクタで、タプルなら`None`である。初めての
-    /// 節点なら、Kindが定数の`Unr`でない要素を求めて組を作る。レコードの要素は、型の検査が節点ごとに覚えたフィールドの
-    /// 型(`BodyTyping::records`)である。
+    /// 節点なら、Kindが定数の`Unr`でない要素を求めて組を作る。
     fn projection_group(&mut self, node: Ty, ctor: Option<ConstructorId>) -> usize {
         if let Some(&group) = self.group_of.get(&node) {
             return group;
         }
-        let elements: Vec<Ty> = match (self.table.shape(node), ctor) {
-            (TyShape::Tuple(elements), None) => elements.clone(),
-            (TyShape::Con(..), Some(_)) => self.typing.records[&node].to_vec(),
-            _ => unreachable!("a projection records the node of a tuple or a record"),
+        let elements: Vec<(u32, Ty)> = match ctor {
+            Some(ctor) => {
+                let fields = self.signatures.fields(ctor);
+                fields.held(self.table, node, &mut self.field_nodes)
+            }
+            None => {
+                let TyShape::Tuple(elements) = self.table.shape(node) else {
+                    unreachable!("a projection by index records the node of a tuple");
+                };
+                (0..)
+                    .zip(elements.clone())
+                    .filter(|&(_, ty)| self.table.kind_bound(ty) != Bound::Const(Linearity::Unr))
+                    .collect()
+            }
         };
-        let elements: Vec<(u32, Ty)> = (0..elements.len() as u32)
-            .zip(elements)
-            .filter(|&(_, ty)| self.table.kind_bound(ty) != Bound::Const(Linearity::Unr))
-            .collect();
         let names = ctor.map(|ctor| {
             elements
                 .iter()

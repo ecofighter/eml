@@ -129,6 +129,7 @@ rows=(
   "cat_two_chains_if 256 512 1024 recorded=275,live-ranges"
   "cat_kind_wide_desc 8192 16384 32768"
   "cat_record_projections 2048 4096 8192"
+  "cat_mk_projections 2048 4096 8192"
   "cat_ring 1024 2048 4096"
   "cat_q_members 1024 2048 4096"
   "cat_ring_carry 1024 2048 4096"
@@ -153,7 +154,7 @@ declare -A rss_cap=([cat_data_chain]=591872 [cat_fuse_chain]=116736 [cat_fuse_ba
   [cat_import_chain]=465920 [cat_imports_fan]=389120 [cat_package_chain]=149504
   [cat_tuple_pat]=217088 [cat_con_pat]=224256 [cat_tuple_some]=735232 [cat_or_alts]=94208 [cat_cons_arms]=514048
   [cat_tuple_calls]=535552 [cat_guarded_lets]=573440 [cat_arm_locals]=473088 [cat_diverging_arms]=601088
-  [cat_kind_wide_desc]=357376 [cat_record_projections]=293888 [cat_ring]=404480 [cat_q_members]=386048
+  [cat_kind_wide_desc]=357376 [cat_record_projections]=293888 [cat_mk_projections]=193536 [cat_ring]=404480 [cat_q_members]=386048
   [cat_ring_carry]=518144 [cat_ring_carry_diag]=447488
   [cat_effect_params]=182272 [cat_ctor_fields]=137216 [cat_record_lit]=279552 [cat_lambda_params]=462848
   [cat_local_params]=351232)

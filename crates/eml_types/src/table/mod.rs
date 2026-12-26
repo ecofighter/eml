@@ -547,6 +547,25 @@ impl<'c> Table<'c> {
         RowVar(self.row_vars.len() as u32 - 1)
     }
 
+    /// `row`に束縛した形で作るrow変数。多くの型が1つのrowのラベルを、写さずに末尾の変数で共有するために使う。
+    /// 新しい変数はまだどの型からも届かないので、束縛の検査は要らない。代表になることも束ね手になることもなく、深さも
+    /// `σ`も読まれないので、制約も出さない(`table/level.rs`)。ラベルのないrowはそのまま使えるので、受け取らない。
+    pub fn row_alias(&mut self, row: Row) -> RowVar {
+        assert!(
+            !row.labels.is_empty(),
+            "a row without labels needs no alias"
+        );
+        let multiplicity = self.multiplicity.fresh();
+        self.row_vars.push(RowVarInfo {
+            binding: Some(row),
+            skip: Cell::new(None),
+            level: Cell::new(self.level),
+            multiplicity,
+            rigid: None,
+        });
+        RowVar(self.row_vars.len() as u32 - 1)
+    }
+
     pub fn fresh_rigid(&mut self, name: &str) -> (Ty, RigidVar) {
         let linearity = self.linearity.fresh();
         self.fresh_rigid_with(name, linearity)

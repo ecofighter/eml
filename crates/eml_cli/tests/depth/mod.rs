@@ -245,6 +245,10 @@ flat_forms! {
     // レコードの幅は`MAX_LIST`(32,768)までで、131,072ではLIRの上限で断る。そのため守りの大きさは32,768にする
     record_projections => Case { small: 1_024, guard_size: 32_768, row: Some("cat_record_projections"), ..Case::flat(flat::record_projections) },
     record_projections_poly => Case { small: 1_024, guard_size: 32_768, ..Case::flat(flat::record_projections_poly) },
+    mk_projections => Case { small: 2_048, row: Some("cat_mk_projections"), ..Case::flat(flat::mk_projections) },
+    nested_projections => Case { small: 2_048, ..Case::flat(flat::nested_projections) },
+    row_arg_projections => Case { small: 512, guard_size: 8_192, ..Case::flat(flat::row_arg_projections) },
+    row_arg_update => Case { small: 512, guard_size: 8_192, ..Case::flat(flat::row_arg_update) },
     type_params => Case { small: 2_048, row: Some("cat_type_params"), ..Case::flat(flat::type_params) },
     // 守りの大きさのフィールドは`MAX_LIST`を超える
     con_calls => Case { small: 2_048, row: Some("cat_con_calls"), guard: Some((Outcome::Limit(Limit::Lir), Via::Session)), ..Case::flat(flat::con_calls) },

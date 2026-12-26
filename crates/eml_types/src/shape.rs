@@ -18,6 +18,10 @@ use crate::ty::Linearity;
 use crate::walk::{PostOrder, Step, any_preorder};
 use crate::written::{self, Arrows};
 
+mod fields;
+
+pub(crate) use fields::{FieldNodes, FieldTable, Fields};
+
 /// 関数ごとの、シグネチャの型変数と row 変数。本体の注釈も同じ変数を指す (docs/spec/types.md の「推論」)。
 pub(crate) struct Rigids {
     tys: ArenaMap<TypeVarId, Ty>,
@@ -900,48 +904,17 @@ impl Shape {
     fn build(&self, table: &mut Table<'_>, tys: &[Ty], rows: &[Tail], lin: &[KindVar]) -> Ty {
         let mut built: Vec<Ty> = Vec::with_capacity(self.nodes.len());
         for node in &self.nodes {
-            let row = |row: &ShapeRow, built: &[Ty]| Row {
-                labels: row
-                    .labels
-                    .iter()
-                    .map(|(effect, args)| Label {
-                        effect: *effect,
-                        args: args.iter().map(|arg| built[arg.index()]).collect(),
-                    })
-                    .collect(),
-                tail: match row.tail {
-                    ShapeTail::Closed => Tail::Closed,
-                    ShapeTail::Rigid(index) => rows[index],
-                    ShapeTail::Error => Tail::Error,
+            let ty = build_node(
+                table,
+                node,
+                |child| built[child.index()],
+                |_, index| tys[index],
+                |_, index| Row {
+                    labels: Vec::new(),
+                    tail: rows[index],
                 },
-            };
-            let ty = match node {
-                ShapeNode::Con(id, args, con_rows) => {
-                    let args = args.iter().map(|arg| built[arg.index()]).collect();
-                    let con_rows = con_rows.iter().map(|r| row(r, &built)).collect();
-                    table.alloc(TyShape::Con(*id, args, con_rows))
-                }
-                ShapeNode::Tuple(elements) if elements.is_empty() => table.unit,
-                ShapeNode::Tuple(elements) => {
-                    let elements = elements.iter().map(|e| built[e.index()]).collect();
-                    table.alloc(TyShape::Tuple(elements))
-                }
-                ShapeNode::Fn {
-                    param,
-                    lin: arrow,
-                    row: arrow_row,
-                    ret,
-                } => {
-                    let arrow = match arrow {
-                        ShapeLin::Known(l) => ArrowLin::Known(*l),
-                        ShapeLin::Var(v) => ArrowLin::Var(lin[v.index()]),
-                    };
-                    let arrow_row = row(arrow_row, &built);
-                    table.function_with(built[param.index()], arrow, arrow_row, built[ret.index()])
-                }
-                ShapeNode::Rigid(index) => tys[*index],
-                ShapeNode::Error => table.error,
-            };
+                |var| lin[var.index()],
+            );
             built.push(ty);
         }
         built[self.root.index()]
@@ -953,6 +926,65 @@ impl Shape {
             .iter()
             .map(|(name, sigma)| (*sigma, name.clone()))
             .collect()
+    }
+}
+
+/// 閉じた形の節点を1つ、表に組み立てる。`child`は組み立てた子を、`ty`と`row`はrigidな変数の番号の置き換え先を、`lin`は
+/// 矢印の変数の置き換え先を返す。
+fn build_node(
+    table: &mut Table<'_>,
+    node: &ShapeNode,
+    child: impl Fn(ShapeId) -> Ty,
+    ty: impl Fn(&Table<'_>, usize) -> Ty,
+    row: impl Fn(&Table<'_>, usize) -> Row,
+    lin: impl Fn(KindVar) -> KindVar,
+) -> Ty {
+    let build_row = |table: &Table<'_>, arrow: &ShapeRow| {
+        let mut labels: Vec<Label> = arrow
+            .labels
+            .iter()
+            .map(|(effect, args)| Label {
+                effect: *effect,
+                args: args.iter().map(|&arg| child(arg)).collect(),
+            })
+            .collect();
+        let tail = match arrow.tail {
+            ShapeTail::Closed => Tail::Closed,
+            ShapeTail::Rigid(index) => {
+                let rest = row(table, index);
+                labels.extend(rest.labels);
+                rest.tail
+            }
+            ShapeTail::Error => Tail::Error,
+        };
+        Row { labels, tail }
+    };
+    match node {
+        ShapeNode::Con(id, args, rows) => {
+            let args = args.iter().map(|&arg| child(arg)).collect();
+            let rows = rows.iter().map(|row| build_row(table, row)).collect();
+            table.alloc(TyShape::Con(*id, args, rows))
+        }
+        ShapeNode::Tuple(elements) if elements.is_empty() => table.unit,
+        ShapeNode::Tuple(elements) => {
+            let elements = elements.iter().map(|&element| child(element)).collect();
+            table.alloc(TyShape::Tuple(elements))
+        }
+        ShapeNode::Fn {
+            param,
+            lin: arrow,
+            row: arrow_row,
+            ret,
+        } => {
+            let arrow = match arrow {
+                ShapeLin::Known(l) => ArrowLin::Known(*l),
+                ShapeLin::Var(var) => ArrowLin::Var(lin(*var)),
+            };
+            let arrow_row = build_row(table, arrow_row);
+            table.function_with(child(*param), arrow, arrow_row, child(*ret))
+        }
+        ShapeNode::Rigid(index) => ty(table, *index),
+        ShapeNode::Error => table.error,
     }
 }
 

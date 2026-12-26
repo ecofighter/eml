@@ -13,7 +13,7 @@ catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup
   cat_two_chains_call_err cat_clash_chain cat_absorb_chain cat_escape_many cat_escape_siblings cat_instance_chain
   cat_bind_shared cat_bind_shared_wide cat_wide_open_reads cat_instance_name cat_ident_chain cat_curry cat_type_params cat_con_calls cat_record_calls
   cat_import_chain cat_imports_fan cat_package_chain cat_tuple_pat cat_con_pat cat_tuple_some cat_or_alts cat_cons_arms
-  cat_branch_args cat_tuple_calls cat_guarded_lets cat_arm_locals cat_diverging_arms cat_nested_lets cat_lent_lets cat_unpack_lets cat_early_con cat_released_arms cat_owned_arms cat_held_join cat_borrowed_join cat_two_chains_if cat_kind_wide_desc cat_record_projections cat_ring cat_q_members cat_ring_carry cat_ring_carry_diag
+  cat_branch_args cat_tuple_calls cat_guarded_lets cat_arm_locals cat_diverging_arms cat_nested_lets cat_lent_lets cat_unpack_lets cat_early_con cat_released_arms cat_owned_arms cat_held_join cat_borrowed_join cat_two_chains_if cat_kind_wide_desc cat_record_projections cat_mk_projections cat_ring cat_q_members cat_ring_carry cat_ring_carry_diag
   cat_effect_params cat_ctor_fields cat_record_lit cat_lambda_params cat_local_params)
 case "${1-}" in
 --list)
@@ -440,6 +440,15 @@ cat_record_projections)
     print "  let x0 = r.f0"
     for (k = 1; k < n; k++) printf "  let x%d = x%d + r.f%d\n", k, k - 1, k
     printf "  println (show x%d)\n", n - 1
+  }' ;;
+cat_mk_projections)
+  # N個の型変数のフィールドのレコードを、汎用の関数でN個作り、それぞれを1回射影する。深さのコーパスの`mk_projections`と同じ
+  awk -v n="$n" 'BEGIN {
+    printf "data R a = | R { f0 : a"; for (k = 1; k < n; k++) printf ", f%d : a", k; print " }\n"
+    printf "mk : a -> R a\nmk x = R { f0 = x"; for (k = 1; k < n; k++) printf ", f%d = x", k; print " }\n"
+    print "run : Unit -> <Panic> Int\nrun () =\n  let x0 = (mk 0).f0"
+    for (k = 1; k < n; k++) printf "  let x%d = x%d + (mk %d).f%d\n", k, k - 1, k, k
+    printf "  x%d\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\"\n", n - 1
   }' ;;
 cat_infinite_far)
   # `x`の上のN段の`Box`の鎖を`x`と単一化する。束ねは先送りになり、閉路のパスがE2005を報告する。深さのコーパスの
