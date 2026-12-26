@@ -34,7 +34,7 @@ use super::blocks;
 use super::known::{Callee, KnownClosure, Wrapper, known_closures, wrapper};
 use super::specialize::limited;
 use super::yields;
-use crate::bound::{listable, shallow, small};
+use crate::bound::{listable, small};
 use crate::liveness::{join_live, live_before_term, step_back};
 use crate::scc::components;
 use crate::tail::tail_position_call;
@@ -112,7 +112,7 @@ fn resumes_at_once(clause: &CoreFn, c_functions: &[CFunction]) -> bool {
 fn copyable(clause: &CoreFn, performs: usize) -> bool {
     // スコープを継ぐ所は、経路の関数の複製と、この後の融合だけである。節の関数はどちらの写しでもないので、鎖は根だけに
     // なる
-    debug_assert!(shallow(clause), "a clause holds no expanded body");
+    debug_assert_eq!(clause.scopes.len(), 1, "a clause holds no expanded body");
     performs == 0 || (!handles(clause) && (performs == 1 || small(clause)))
 }
 
