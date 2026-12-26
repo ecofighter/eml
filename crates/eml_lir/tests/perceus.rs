@@ -1864,6 +1864,52 @@ fn f(p.0: obj) -> int {
 }
 
 #[test]
+fn a_field_of_a_consumed_owner_stays_borrowed_while_the_owner_has_a_reference_left() {
+    // `f`は呼び出しの後も持ち主`p.0`を使い、`h`は持ち主を同じ呼び出しに貸す。どちらも`p.0`の参照が1つ残るので、
+    // 後で読む`a.2`も、一緒に貸す`a.1`も、借りたまま使える (docs/spec/lir.mdの「所有を取る時点」の4.)
+    let shown = perceus_borrowed_text(
+        "\
+layout Pair { Pair(obj, obj) }
+entry g
+fn g(p.0: obj, borrowed q.1: obj, borrowed s.2: obj) -> int {
+  let n.3: int = extern std.String.byte_length(s.2)
+  return n.3
+}
+fn f(p.0: obj, t.1: obj) -> obj {
+  unpack p.0 Pair #0(a.2: obj, b.3: obj)
+  let n.4: int = call g(p.0, t.1, t.1)
+  let m.5: int = extern std.String.byte_length(a.2)
+  return p.0
+}
+fn h(p.0: obj) -> int {
+  unpack p.0 Pair #0(a.1: obj, b.2: obj)
+  let n.3: int = call g(p.0, p.0, a.1)
+  return n.3
+}
+",
+    );
+    insta::assert_snapshot!(function(&shown, "f"), @"
+    fn f(p.0: obj, t.1: obj) -> obj {
+      unpack p.0 Pair #0(a.2: obj, b.3: obj)
+      dup p.0
+      let n.4: int = call g(p.0, t.1, t.1)
+      decref t.1
+      let m.5: int = extern std.String.byte_length(a.2)
+      return p.0
+    }
+    ");
+    insta::assert_snapshot!(function(&shown, "h"), @"
+    fn h(p.0: obj) -> int {
+      unpack p.0 Pair #0(a.1: obj, b.2: obj)
+      dup p.0
+      let n.3: int = call g(p.0, p.0, a.1)
+      decref p.0
+      return n.3
+    }
+    ");
+}
+
+#[test]
 fn a_call_lending_an_owned_variable_is_followed_by_a_decref() {
     // 所有の変数を貸すのは読む使いである。呼び出しは数を変えず、最後の使いの直後で`decref`する。後でも使うなら
     // `dup`しない
