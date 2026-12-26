@@ -15,7 +15,7 @@ use eml_hir::{
     Body, EvalStep, ExprId, ExprKind, IndexBase, LocalId, OpMultiplicity, OperationId, PatId,
     Program, Res, Segment, Stmt,
 };
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use crate::VarClass;
 use crate::check::{BodyTyping, CallRows};
@@ -88,8 +88,6 @@ struct Frame {
     live: FxHashMap<Held, Stamp>,
     /// 範囲の中のすべての出来事の記録。
     logs: Logs,
-    /// 歩いている、ガードを持つ`match`ごとの、ガードの中の出来事だけの記録。中の`match`が後に来る。
-    guards: Vec<Guards>,
     /// 開いている枝ごとの、その枝で持ち始めた値。
     branches: Vec<Vec<Held>>,
 }
@@ -106,18 +104,6 @@ struct Logs {
     /// だけを見る。
     latest: Vec<Stamp>,
     recent: BTreeSet<(Stamp, usize)>,
-}
-
-/// ガードを持つ1つの`match`。後の腕で持ち始めた値と照合している値は、前の腕のガードをまたぐが、前の腕の本体は
-/// またがない。そうした値をガードごとに持ち直さず、ガードの中の出来事だけを別の記録に積み、`match`の終わりに1回で
-/// 決める。
-#[derive(Default)]
-struct Guards {
-    logs: Logs,
-    /// 今この`match`のガードを歩いているか。
-    walking: bool,
-    /// ガードをまたぐ値と、またぎ始めた時刻。
-    joined: Vec<(Held, Stamp)>,
 }
 
 /// 1つの境界の記録の項目。1つのまたぐ式の出来事をまとめる。記録は下から上へ時刻が増え、範囲が減らない。範囲が厳しく
@@ -158,13 +144,6 @@ enum Rank {
 enum Value {
     Held(Held),
     Other(Ty, CarriedValue),
-}
-
-/// 枝の終わりに手放した値。最後の枝の後に持ち直す。
-#[derive(Default)]
-struct Ended {
-    values: Vec<Held>,
-    seen: FxHashSet<Held>,
 }
 
 impl Logs {
@@ -256,14 +235,6 @@ impl Carrying<'_, '_> {
         self.frames.last_mut().expect("the walk is inside a frame")
     }
 
-    /// 歩いている最も内側の、ガードを持つ`match`。
-    fn guards(&mut self) -> &mut Guards {
-        self.frame()
-            .guards
-            .last_mut()
-            .expect("the walk is inside a guarded match")
-    }
-
     /// 持ち上げる関数の本体(関数、ラムダ、handleの本体、節)。本体の後に持つ値はないので、空の範囲から始める。本体の
     /// 初めでまだ持っている値(引数と捕まえた変数)は、そこで手放す。
     fn function(&mut self, root: ExprId) {
@@ -322,19 +293,25 @@ impl Carrying<'_, '_> {
         true
     }
 
-    /// 枝を開く。後で`close_branch`が、この枝で持ち始めた値を手放す。
-    fn open_branch(&mut self) {
-        self.frame().branches.push(Vec::new());
-    }
-
-    /// 枝の終わり。この枝で持ち始めた値は、ほかの枝の出来事をまたがないので、ここで手放して`ended`に足す。
-    fn close_branch(&mut self, ended: &mut Ended) {
-        let started = self.frame().branches.pop().unwrap_or_default();
-        for value in started {
-            if self.release(value) && ended.seen.insert(value) {
-                ended.values.push(value);
+    /// 1つだけが動く枝を順に歩き、枝ごとに、その枝の終わりに手放した値を返す。手放すのは、枝の中で持ち始めた値が、ほかの
+    /// 枝の出来事をまたがないからである。呼び手は、枝の前の出来事に着く所で持ち直す。最後の枝の値は手放さず、持ったまま
+    /// 残す。`else if`の鎖のように最後の枝が入れ子になっても、値を段ごとに持ち直さないためである。
+    fn branches(&mut self, branches: impl ExactSizeIterator<Item = ExprId>) -> Vec<Vec<Held>> {
+        let count = branches.len();
+        let mut started = Vec::with_capacity(count);
+        for (index, branch) in branches.enumerate() {
+            if index + 1 == count {
+                self.expr(branch);
+                started.push(Vec::new());
+                continue;
             }
+            self.frame().branches.push(Vec::new());
+            self.expr(branch);
+            let mut values = self.frame().branches.pop().expect("the branch is open");
+            values.retain(|&value| self.release(value));
+            started.push(values);
         }
+        started
     }
 
     /// 入るとき、持っている値は`id`を評価している間と後に持っている値である。戻るときには、`id`の評価の前に持っている
@@ -393,8 +370,6 @@ impl Carrying<'_, '_> {
                     }
                 }
             }
-            // 後で歩く枝は、手放さずに条件の歩きへ続ける。先に歩いた枝で持ち始めた値は、その枝の終わりで手放し、
-            // 後の枝をまたがせない
             ExprKind::If {
                 condition,
                 then_branch,
@@ -402,12 +377,8 @@ impl Carrying<'_, '_> {
             } => {
                 match else_branch {
                     Some(else_branch) => {
-                        let mut ended = Ended::default();
-                        self.open_branch();
-                        self.expr(*then_branch);
-                        self.close_branch(&mut ended);
-                        self.expr(*else_branch);
-                        for value in ended.values {
+                        let started = self.branches([*then_branch, *else_branch].into_iter());
+                        for value in started.into_iter().flatten() {
                             self.hold(value);
                         }
                     }
@@ -529,60 +500,20 @@ impl Carrying<'_, '_> {
             ExprKind::Match {
                 scrutinee, arms, ..
             } => {
-                // 腕を後ろからたどる。ガードが偽なら照合は後の腕へ進むので、ガードの呼び出しは、その腕の本体が使う値に
-                // 加えて、後の腕の入口で持っている値(`rest`)と照合している値をまたぐ。最後に歩く最初の腕のほかは枝として
-                // 閉じ、ほかの腕の本体をまたがせない。`rest`と照合している値は、ガードの中の出来事だけの記録で決める
+                // ガードが偽なら照合は後の腕へ進むので、ガードの呼び出しは、その腕の本体が使う値、後の腕の本体とガードが
+                // 使う値、照合している値をまたぐ。本体の呼び出しは、ほかの腕のどの値もまたがない。そこで、本体をすべて
+                // 枝として先に歩き、その後でガードを後ろから歩く。値を持つ間が1つにつながるので、記録は1つで足りる
                 // (docs/spec/effects.mdの「継続の多重度と持ち越し規則」)
-                let held = self.evaluated(*scrutinee);
-                let guarded = arms.iter().any(|arm| arm.guard.is_some());
-                if guarded {
-                    self.frame().guards.push(Guards::default());
-                }
-                let mut rest = Ended::default();
-                // 照合している値は、最初に歩くガードからまたぐ
-                let mut held_joins = true;
-                for (index, arm) in arms.iter().enumerate().rev() {
-                    let branch = index > 0;
-                    if branch {
-                        self.open_branch();
+                let started = self.branches(arms.iter().map(|arm| arm.body));
+                for (arm, started) in arms.iter().zip(started).rev() {
+                    for value in started {
+                        self.hold(value);
                     }
-                    self.expr(arm.body);
                     if let Some(guard) = arm.guard {
-                        let now = self.now;
-                        let guards = self.guards();
-                        if std::mem::take(&mut held_joins) {
-                            guards.joined.push((held, now));
-                        }
-                        guards.walking = true;
+                        self.hold(self.evaluated(*scrutinee));
                         self.expr(guard);
-                        self.guards().walking = false;
                     }
                     self.unbind(arm.pat);
-                    if branch {
-                        let ended = rest.values.len();
-                        self.close_branch(&mut rest);
-                        if guarded {
-                            let now = self.now;
-                            let guards = self.guards();
-                            for &value in &rest.values[ended..] {
-                                guards.joined.push((value, now));
-                            }
-                        }
-                    }
-                }
-                if guarded {
-                    let guards = self
-                        .frame()
-                        .guards
-                        .pop()
-                        .expect("the match pushed its guards");
-                    for &(value, since) in &guards.joined {
-                        guards.logs.decide(since, value, &mut self.carries);
-                    }
-                }
-                // 後の腕で持ち始めた値は、`match`の前の出来事をまたぐ
-                for value in rest.values {
-                    self.hold(value);
                 }
                 // 照合している値はscrutineeの評価で生まれる
                 self.evaluate(*scrutinee);
@@ -717,10 +648,6 @@ impl Carrying<'_, '_> {
                 continue;
             }
             frame.logs.push(&event, mult, place);
-            // 囲む`match`のガードの中の出来事は、その`match`の後の腕の値もまたぐ
-            for guards in frame.guards.iter_mut().filter(|guards| guards.walking) {
-                guards.logs.push(&event, mult, place);
-            }
         }
     }
 
@@ -792,8 +719,13 @@ impl Carrying<'_, '_> {
     fn flush(&mut self) {
         let mut carries = std::mem::take(&mut self.carries);
         carries.sort_unstable_by_key(|carry| (carry.stamp, carry.rank, carry.place));
-        // ガードの記録と範囲の記録は、同じ値に同じ出来事を決めうる
-        carries.dedup_by_key(|carry| (carry.stamp, carry.rank, carry.place));
+        debug_assert!(
+            carries
+                .windows(2)
+                .all(|pair| (pair[0].stamp, pair[0].rank, pair[0].place)
+                    != (pair[1].stamp, pair[1].rank, pair[1].place)),
+            "a value is held once across an event"
+        );
         for carry in carries {
             let (ty, value) = match carry.value {
                 Value::Held(held) => match self.held(held) {
@@ -867,6 +799,7 @@ impl Carrying<'_, '_> {
         }
     }
 }
+
 #[cfg(test)]
 mod golden;
 
@@ -997,5 +930,162 @@ mod tests {
         let (keys, distinct) = keys(&carries(&chain(&["both"; 64]), "run"));
         assert!(distinct);
         assert_eq!(keys.len(), 62);
+    }
+
+    /// `t`の`match`の腕を検査し、値ごとに「値 across またぐ式」の行を作る。またぐ式は、範囲が最も前の出来事のものだけを
+    /// 書く。報告が読むのはそれだけだからである。`c0`から`c2`はどれも`multi`の操作なので、どの出来事をまたいだかは操作の
+    /// 名前で分かる。
+    fn crossed(scrutinee: &str, arms: &[&str]) -> String {
+        let text = format!(
+            "effect Choice where\n  multi c0 : Unit -> Bool\n  multi c1 : Unit -> Bool\n  multi c2 : Unit -> Bool\n\n\
+             effect Fail where\n  never fail : Bool -> a\n\n\
+             pass : a -> b -> b\npass _ y = y\n\n\
+             t : Int -> a -> b -> c -> <Choice, Fail> Int\n\
+             t n x y z = match {scrutinee} with\n  | {}\n",
+            arms.join("\n  | ")
+        );
+        let mut first = std::collections::BTreeMap::new();
+        for carry in carries(&text, "t") {
+            let Provenance::At(origin) = &carry.origin else {
+                panic!("a reliable body gives every carry an origin");
+            };
+            let KindReason::CarriedAcross { value, .. } = &origin.reason else {
+                panic!("the carry pass gives `CarriedAcross`");
+            };
+            let at = origin.span.range;
+            let at = (at.start(), at.end(), &text[at]);
+            let earliest = first.entry(&text[value.key()]).or_insert(at);
+            *earliest = at.min(*earliest);
+        }
+        let lines: Vec<String> = first
+            .iter()
+            .map(|(value, (_, _, call))| format!("{value} across {call}"))
+            .collect();
+        lines.join("\n")
+    }
+
+    /// 腕の本体の値は、自分の腕と前の腕のガードをまたぎ、後の腕のガードはまたがない。
+    #[test]
+    fn a_middle_body_value_crosses_its_own_and_earlier_guards_only() {
+        let arms = |g0, g1, g2| {
+            let guarded =
+                |pat: u32, guard: &str, body: &str| format!("{pat} when {guard} -> {body}");
+            let arms = [
+                guarded(0, g0, "0"),
+                guarded(1, g1, "pass y 1"),
+                guarded(2, g2, "2"),
+            ];
+            crossed("n", &[&arms[0], &arms[1], &arms[2], "_ -> 3"])
+        };
+        insta::assert_snapshot!(arms("c0 ()", "c1 ()", "c2 ()"), @"y across c0 ()");
+        insta::assert_snapshot!(arms("n == 5", "c1 ()", "c2 ()"), @"y across c1 ()");
+        insta::assert_snapshot!(arms("n == 5", "n == 6", "c2 ()"), @"");
+    }
+
+    /// ガードだけが使う値は前の腕のガードをまたぎ、前の腕の本体はまたがない。
+    #[test]
+    fn a_value_used_only_in_a_guard_crosses_the_earlier_guards() {
+        let arms = |g0, g1, body| {
+            let first = format!("0 when {g0} -> {body}");
+            let second = format!("1 when {g1} -> pass x 1");
+            crossed(
+                "n",
+                &[&first, &second, "2 when c2 (pass y ()) -> 2", "_ -> 3"],
+            )
+        };
+        insta::assert_snapshot!(arms("c0 ()", "c1 ()", "0"), @"
+        x across c0 ()
+        y across c0 ()
+        ");
+        insta::assert_snapshot!(arms("n == 5", "c1 ()", "0"), @"
+        x across c1 ()
+        y across c1 ()
+        ");
+        insta::assert_snapshot!(arms("n == 5", "n == 6", "pass (c0 ()) 0"), @"pass across c0 ()");
+    }
+
+    /// 照合している途中の値は、どの腕のガードもまたぎ、本体はまたがない。
+    #[test]
+    fn a_temporary_scrutinee_crosses_the_guards_and_no_body() {
+        let arms = |g0, g1| {
+            let first = format!("_ when {g0} -> pass (c2 ()) 0");
+            let second = format!("_ when {g1} -> pass y 1");
+            crossed("pass 0 x", &[&first, &second, "_ -> 2"])
+        };
+        insta::assert_snapshot!(arms("c0 ()", "c1 ()"), @"
+        pass across c2 ()
+        pass 0 x across c0 ()
+        y across c0 ()
+        ");
+        insta::assert_snapshot!(arms("n == 5", "c1 ()"), @"
+        pass across c2 ()
+        pass 0 x across c1 ()
+        y across c1 ()
+        ");
+        insta::assert_snapshot!(arms("n == 5", "n == 6"), @"pass across c2 ()");
+    }
+
+    /// 入れ子の`match`のガードは、外の`match`のガードの中にあれば後の腕の値がまたぎ、本体の中にあればまたがない。
+    #[test]
+    fn a_guarded_match_nests_in_a_guard_and_in_a_body() {
+        let inner =
+            "(match n with | 7 when c0 () -> True | 8 when c1 (pass z ()) -> False | _ -> True)";
+        let in_guard = format!("0 when {inner} -> pass x 0");
+        insta::assert_snapshot!(crossed("n", &[&in_guard, "1 when c2 () -> pass y 1", "_ -> 2"]), @"
+        x across c0 ()
+        y across c0 ()
+        z across c0 ()
+        ");
+        let in_body = format!("0 when n == 5 -> pass {inner} (pass x 0)");
+        insta::assert_snapshot!(crossed("n", &[&in_body, "1 when c2 () -> pass y 1", "_ -> 2"]), @"
+        pass across c0 ()
+        x across c0 ()
+        y across c2 ()
+        z across c0 ()
+        ");
+    }
+
+    /// 戻らない腕が暗黙に手放す値は、その腕の呼び出しの引数の評価と、その腕と前の腕のガードをまたぐ。`x`がその腕のガードを
+    /// またぐ理由は、その腕が手放すことだけである。
+    #[test]
+    fn a_diverging_arm_holds_the_dropped_value_across_its_arguments_and_the_guards() {
+        let arms = |g0, g1, argument| {
+            let first = format!("0 when {g0} -> pass x 0");
+            let diverging = format!("1 when {g1} -> fail ({argument})");
+            crossed("n", &[&first, &diverging, "2 -> pass y 2", "_ -> 3"])
+        };
+        insta::assert_snapshot!(arms("c0 ()", "c1 ()", "c2 ()"), @"
+        fail across c2 ()
+        x across c0 ()
+        y across c0 ()
+        ");
+        insta::assert_snapshot!(arms("n == 5", "c1 ()", "c2 ()"), @"
+        fail across c2 ()
+        x across c1 ()
+        y across c1 ()
+        ");
+        insta::assert_snapshot!(arms("n == 5", "n == 6", "c2 ()"), @"
+        fail across c2 ()
+        x across c2 ()
+        y across c2 ()
+        ");
+    }
+
+    /// ガードの中の`handle`とラムダは自分の範囲を持つ。腕の値がまたぐのは`handle`の式とラムダの呼び出しで、範囲の中の
+    /// 出来事ではない。範囲が捕まえた値は、前の腕のガードをまたぐ。
+    #[test]
+    fn a_handle_and_a_lambda_in_a_guard_are_crossed_as_one_event() {
+        let handle = "1 when (handle c1 (pass z ()) with | ctl fail _ -> False) -> pass y 1";
+        insta::assert_snapshot!(crossed("n", &["0 when n == 5 -> 0", handle, "_ -> 2"]), @"y across handle c1 (pass z ()) with | ctl fail _ -> False");
+        insta::assert_snapshot!(crossed("n", &["0 when c0 () -> 0", handle, "_ -> 2"]), @"
+        y across c0 ()
+        z across c0 ()
+        ");
+        let lambda = "1 when (fn u -> c1 (pass z u)) () -> pass y 1";
+        insta::assert_snapshot!(crossed("n", &["0 when n == 5 -> 0", lambda, "_ -> 2"]), @"y across (fn u -> c1 (pass z u)) ()");
+        insta::assert_snapshot!(crossed("n", &["0 when c0 () -> 0", lambda, "_ -> 2"]), @"
+        y across c0 ()
+        z across c0 ()
+        ");
     }
 }

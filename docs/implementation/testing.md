@@ -905,7 +905,7 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 | `wide_row_fns`の、呼ばれる関数のrowが変数で終わる形 | `flat::wide_row_poly` | 通る(普段の実行は1,024) | エフェクトの数の上限の誤り(守りの大きさは65,536) | | `cat_wide_row_poly` | 今のrowの索引、包含を解く手順 |
 | 幅の広いrowの下で、rowが変数だけの引数の関数を何度も呼ぶ本体。どの呼び出しも、幅だけの項目を持つ同じ`mask`を使う | `flat::wide_row_rigid` | 通る(普段の実行は2,048) | エフェクトの数の上限の誤り(守りの大きさは65,536) | | `cat_wide_row_rigid` | 型検査の`mask`の表 |
 | `wide_row_rigid`の関数を値として残し、`multi`の操作のエフェクトの関数を渡す形 | `flat::wide_row_live` | 通る(普段の実行は256) | 通る(守りの大きさは4,096) | | `cat_wide_row_live` | `eml_lir::Masks` |
-| 局所変数の列と、腕ごとに違う1つを`multi`の操作をまたぐガードで読む`match` | `flat::guarded_lets` | 通る(普段の実行は1,024) | 通る | | `cat_guarded_lets` | 持ち越しのパスのガードの記録、使用回数のパスの腕の合わせ |
+| 局所変数の列と、腕ごとに違う1つを`multi`の操作をまたぐガードで読む`match` | `flat::guarded_lets` | 通る(普段の実行は1,024) | 通る | | `cat_guarded_lets` | 持ち越しのパスがガードを歩く順、使用回数のパスの腕の合わせ |
 | 局所変数の列と、腕ごとに違う1つを読む`match` | `flat::arm_locals` | 通る(普段の実行は2,048) | 通る | | `cat_arm_locals` | 使用回数のパスの腕の合わせ |
 | 局所変数の列と、偶数の腕がそれぞれ違う1つを読み、奇数の腕が`panic`する`match`。変数の型はKindが定数の`Unr`のタプル、`Option`、文字列 | `flat::diverging_arms` | 通る(普段の実行は2,048) | 通る | | `cat_diverging_arms` | 使用回数のパスが戻らない腕で手放す記録 |
 | 前の値を要素に持つタプルを作る`let`の列と、偶数の腕がそれぞれ違う1つをタプルのパターンで読み、奇数の腕が`panic`する`match` | `flat::nested_lets` | 通る(普段の実行は2,048) | 通る | | `cat_nested_lets` | 使用回数のパスの型の節点ごとの`known_unr`、translateの葉の後始末が`unr`の値の下をたどらないこと |

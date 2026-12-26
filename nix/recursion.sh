@@ -171,6 +171,7 @@ ROWS=$(
 <eml_syntax::grammar::patterns::cpat as core::ops::function::FnOnce>::call_once E0013
 <eml_syntax::grammar::patterns::pattern_inner as core::ops::function::FnOnce>::call_once E0013
 <eml_syntax::parser::Parser>::measure E0013
+<eml_types::carry::Carrying>::branches E0013
 <eml_types::carry::Carrying>::expr E0013
 <eml_types::carry::Carrying>::function E0013
 <eml_types::carry::Carrying>::interpolation E0013
