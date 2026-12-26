@@ -1536,6 +1536,190 @@ fn a_borrowed_field_used_after_a_join_needs_its_owner_on_every_edge() {
     );
 }
 
+/// `p.0`を解いて`a.1`を所有にした後の本体。`x.3`は`a.1`の、`y.4`は`b.2`のフィールドで、どれも`p.0`を所有している間に
+/// 束縛した。
+fn released_above(body: &str) -> String {
+    format!(
+        "\
+layout Pair {{ Pair(obj, obj) }}
+layout Box {{ Box(obj) }}
+entry f
+fn f(p.0: obj) -> obj {{
+  unpack p.0 Pair #0(a.1: obj, b.2: obj)
+  unpack a.1 Box #0(x.3: obj)
+  unpack b.2 Box #0(y.4: obj)
+  release p.0 Pair #0(a.1, _)
+{body}}}
+"
+    )
+}
+
+/// 借りた変数を生かすのは、分解の道の上の、所有の数を持つ先祖のどれかである。束縛の時点の持ち主には限らない
+/// (docs/spec/lir.mdの「verifier」)。
+#[test]
+fn a_field_stays_readable_while_any_value_above_it_is_owned() {
+    assert_eq!(
+        check(&released_above(
+            "  let l.5: int = extern std.String.byte_length(x.3)\n  release a.1 Box #0(x.3)\n  return x.3\n"
+        )),
+        Ok(())
+    );
+    // 所有の数を持つ`a.1`は、道の上にない`y.4`を生かさない
+    assert_eq!(
+        check(&released_above(
+            "  let l.5: int = extern std.String.byte_length(y.4)\n  return a.1\n"
+        )),
+        Err(
+            "`y.4` is lent to `std.String.byte_length` after its owner `p.0` was given up in `f`"
+                .to_string()
+        )
+    );
+    // 先祖が所有の数を持っても、消費には自分の所有の数が要る
+    assert_eq!(
+        check(&released_above("  decref a.1\n  return x.3\n")),
+        Err("`x.3` is used after it was moved in `f`".to_string())
+    );
+    assert_eq!(
+        check(&released_above("  return x.3\n")),
+        Err("`x.3` is used but is only borrowed from `a.1` in `f`".to_string())
+    );
+    // 先祖をすべて手放せば読めない。途中で読んでいても変わらない
+    assert_eq!(
+        check(&released_above(
+            "  let l.5: int = extern std.String.byte_length(x.3)\n  decref a.1\n  dup x.3\n  return x.3\n"
+        )),
+        Err("`x.3` is duplicated after its owner `a.1` was given up in `f`".to_string())
+    );
+}
+
+/// `a.1`を1つの腕だけが消費する。ほかの腕では、`x.3`は`a.1`から借りたまま読める。1つの腕で答えたことは、ほかの腕の
+/// 答えを変えない。
+#[test]
+fn an_arm_that_gives_up_the_value_above_a_field_does_not_change_the_other_arms() {
+    let arms = |read: &str| {
+        released_above(&format!(
+            "  let l.5: int = extern std.String.byte_length(x.3)\n  switch l.5 {{ 0 -> b1, _ -> b2 }}\nb1:\n  decref a.1\n{read}  let e.6: obj = const \"e\"\n  return e.6\nb2:\n  dup x.3\n  decref a.1\n  return x.3\n"
+        ))
+    };
+    assert_eq!(check(&arms("")), Ok(()));
+    assert_eq!(
+        check(&arms(
+            "  let m.7: int = extern std.String.byte_length(x.3)\n"
+        )),
+        Err(
+            "`x.3` is lent to `std.String.byte_length` after its owner `a.1` was given up in `f`"
+                .to_string()
+        )
+    );
+}
+
+/// 1つの腕は`a.1`を所有したまま`x.3`を読み、もう1つの腕は`a.1`を手放した後で`x.3`を読む。先にたどった腕で分かった
+/// 持ち主は、後の腕の答えを変えない。どちらの順でも、手放した腕だけを断る。
+#[test]
+fn the_owner_found_in_one_arm_is_checked_again_in_the_other() {
+    let arm = |label: u32, first: &str, second: &str| {
+        let first = first.replace("m.V", &format!("m.{}", 6 + 2 * label));
+        let second = second.replace("m.V", &format!("m.{}", 6 + 2 * label));
+        let e = 7 + 2 * label;
+        format!("b{label}:\n{first}{second}  let e.{e}: obj = const \"e\"\n  return e.{e}\n")
+    };
+    let read = "  let m.V: int = extern std.String.byte_length(x.3)\n";
+    let drop = "  decref a.1\n";
+    let arms = |one: String, two: String| {
+        released_above(&format!(
+            "  let l.5: int = extern std.String.byte_length(a.1)\n  switch l.5 {{ 0 -> b1, _ -> b2 }}\n{one}{two}"
+        ))
+    };
+    let refused = Err(
+        "`x.3` is lent to `std.String.byte_length` after its owner `a.1` was given up in `f`"
+            .to_string(),
+    );
+    assert_eq!(check(&arms(arm(1, read, drop), arm(2, read, drop))), Ok(()));
+    assert_eq!(
+        check(&arms(arm(1, read, drop), arm(2, drop, read))),
+        refused
+    );
+    assert_eq!(
+        check(&arms(arm(1, drop, read), arm(2, read, drop))),
+        Err(
+            "`x.3` is lent to `std.String.byte_length` after its owner `p.0` was given up in `f`"
+                .to_string()
+        )
+    );
+}
+
+/// 上の値の箱をtokenにして使い回すと、その中身が書き換わりうるので、名前を書いて残さなかったフィールドは読めない
+/// (docs/spec/lir.mdの「verifier」)。
+#[test]
+fn a_field_is_not_readable_after_the_box_above_it_is_reused() {
+    let reused = |before: &str| {
+        released_above(&format!(
+            "{before}  let r.5: token = release a.1 Box #0(_)\n  let e.6: obj = const \"e\"\n  let d.7: obj = con Box #0(e.6) reuse r.5\n  let l.8: int = extern std.String.byte_length(x.3)\n  return d.7\n"
+        ))
+    };
+    assert_eq!(
+        check(&reused("")),
+        Err(
+            "`x.3` is lent to `std.String.byte_length` after its owner `p.0` was given up in `f`"
+                .to_string()
+        )
+    );
+}
+
+/// 上の値を1回余分に`dup`すれば、分解した値を消費する命令の後も、その値を通して読める。余分の参照がなければ、値を
+/// 消費する呼び出しに、その下のフィールドを貸すこともできない。
+#[test]
+fn a_field_is_read_through_a_reference_that_outlives_the_split_value() {
+    let text = |body: &str| {
+        format!(
+            "\
+layout Pair {{ Pair(obj, obj) }}
+layout Box {{ Box(tobj) }}
+entry g
+{LENDS_FIRST}fn f(p.0: obj) -> int {{
+  unpack p.0 Pair #0(a.1: obj, b.2: obj)
+  unpack a.1 Box #0(x.3: tobj)
+{body}}}
+"
+        )
+    };
+    let lent = "`x.3` is lent to `g` after its owner `p.0` was given up in `f`";
+    assert_eq!(
+        check(&text("  let n.4: int = call g(x.3, p.0)\n  return n.4\n")),
+        Err(lent.to_string())
+    );
+    assert_eq!(
+        check(&text(
+            "  dup a.1\n  let n.4: int = call g(x.3, p.0)\n  decref a.1\n  return n.4\n"
+        )),
+        Ok(())
+    );
+    assert_eq!(
+        check(&text(
+            "  dup a.1\n  decref p.0\n  let n.4: int = call g(x.3, a.1)\n  return n.4\n"
+        )),
+        Err(lent.to_string())
+    );
+}
+
+/// 呼んだ側が支える値も、所有の数を持つ間に分解すれば、フィールドはその所有から借りる。所有を手放した後は読めない。
+#[test]
+fn a_field_of_a_dupped_borrowed_parameter_ends_with_the_reference() {
+    let text = |body: &str| {
+        format!(
+            "{BOX}entry f\nfn f(borrowed b.0: obj) -> tobj {{\n  dup b.0\n  unpack b.0 Box #0(x.1: tobj)\n{body}}}\n"
+        )
+    };
+    assert_eq!(
+        check(&text("  dup x.1\n  decref b.0\n  return x.1\n")),
+        Ok(())
+    );
+    assert_eq!(
+        check(&text("  decref b.0\n  dup x.1\n  return x.1\n")),
+        Err("`x.1` is duplicated after its owner `b.0` was given up in `f`".to_string())
+    );
+}
+
 #[test]
 fn a_field_consumed_after_its_owner_is_given_up_was_moved() {
     // 持ち主も手放した後に借りた変数を消費するか手放すと、移動の後の使用として報告する
@@ -2591,11 +2775,11 @@ fn a_long_chain_of_switches_is_verified_in_linear_time() {
     );
 }
 
-/// 借りたフィールドへの `switch` が `n` 段続く関数。どの段のフィールドも、引数の `d` を持ち主にする。
-fn borrowed_chain(n: u32) -> String {
-    let mut text = format!(
-        "{BOX}entry f\nfn f(d.0: obj) -> int {{\n  switch d.0 Box {{ #0(y.1: obj) -> b1 }}\n"
-    );
+/// 借りたフィールドへの`switch`が`n`段続く関数`f{k}`。どの段のフィールドも、引数の`d`を持ち主にする。最も深い
+/// フィールドは、`reads`個の引数を借りる関数`many`に`calls`回貸す。
+fn borrowed_chain(k: u32, n: u32, reads: usize, calls: u32) -> String {
+    let mut text =
+        format!("fn f{k}(d.0: obj) -> int {{\n  switch d.0 Box {{ #0(y.1: obj) -> b1 }}\n");
     for i in 1..n {
         text.push_str(&format!(
             "b{i}:\n  switch y.{i} Box {{ #0(y.{}: obj) -> b{} }}\n",
@@ -2603,16 +2787,33 @@ fn borrowed_chain(n: u32) -> String {
             i + 1
         ));
     }
+    text.push_str(&format!("b{n}:\n"));
+    let lent = vec![format!("y.{n}"); reads].join(", ");
+    for i in 1..=calls {
+        text.push_str(&format!("  let r.{}: int = call many({lent})\n", n + i));
+    }
     text.push_str(&format!(
-        "b{n}:\n  dup y.{n}\n  decref d.0\n  decref y.{n}\n  return 1\n}}\n"
+        "  dup y.{n}\n  decref d.0\n  decref y.{n}\n  return 1\n}}\n"
     ));
     text
 }
 
 #[test]
 fn a_long_chain_of_switches_on_borrowed_fields_is_verified_in_linear_time() {
-    // 借りた変数が有効かどうかは、変数と持ち主の所有を1回ずつ見れば決まる。親を1段ずつたどると2乗の時間がかかる
-    let program = read(&borrowed_chain(50_000));
+    // 借りた変数が有効かどうかは、変数と覚えた持ち主の所有を1回ずつ見れば決まる。どの読みも親を1段ずつたどると、
+    // 深さと読みの数の積の時間がかかる。段の数は1つの鎖で上限(`MAX_ORIGIN_DEPTH`)までなので、鎖を4つ置き、最も深い
+    // フィールドを多く読む
+    const DEPTH: u32 = eml_lir::MAX_ORIGIN_DEPTH as u32;
+    const READS: usize = eml_lir::MAX_PARAMS;
+    let params: Vec<String> = (0..READS).map(|i| format!("borrowed a.{i}: obj")).collect();
+    let mut text = format!(
+        "{BOX}entry f0\nfn many({}) -> int {{\n  return 0\n}}\n",
+        params.join(", ")
+    );
+    for k in 0..4 {
+        text.push_str(&borrowed_chain(k, DEPTH, READS, 12));
+    }
+    let program = read(&text);
     let start = std::time::Instant::now();
     assert_eq!(verify(&program), Ok(()));
     let elapsed = start.elapsed();
@@ -5919,5 +6120,33 @@ fn declared_constructors_are_bounded() {
     assert_eq!(
         verify(&program).map_err(|error| error.to_string()),
         Err(format!("{message} in `T`"))
+    );
+}
+
+/// フィールドの上に並ぶ値は`MAX_ORIGIN_DEPTH`個まで受け、1つ多ければ断る(docs/spec/lir.mdの「verifier」)。
+#[test]
+fn the_values_above_a_field_are_bounded() {
+    assert_eq!(eml_lir::MAX_ORIGIN_DEPTH, 16_384);
+    let chain = |depth: usize| {
+        let mut text =
+            "layout Box { Box(obj) }\nentry f\nfn f(borrowed x.0: obj) -> int {\n".to_string();
+        for i in 1..=depth {
+            text.push_str(&format!("  unpack x.{} Box #0(x.{i}: obj)\n", i - 1));
+        }
+        text.push_str("  return 0\n}\n");
+        read(&text)
+    };
+    let program = chain(eml_lir::MAX_ORIGIN_DEPTH);
+    assert_eq!(verify(&program).map_err(|error| error.to_string()), Ok(()));
+    let program = chain(eml_lir::MAX_ORIGIN_DEPTH + 1);
+    let message =
+        "`x.16385` has 16385 values above it, but a field has at most 16384 in `f`".to_string();
+    assert_eq!(
+        eml_lir::limits(&program).map_err(|error| error.to_string()),
+        Err(format!("the program exceeds a limit of the LIR: {message}"))
+    );
+    assert_eq!(
+        verify(&program).map_err(|error| error.to_string()),
+        Err(message)
     );
 }

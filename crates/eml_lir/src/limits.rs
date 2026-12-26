@@ -1,12 +1,12 @@
-//! プログラムが宣言する並びの長さの上限(docs/spec/lir.mdの「verifier」)。verifierはこれを初めに確かめ、
+//! プログラムが宣言する並びの長さと、分解の道の長さの上限(docs/spec/lir.mdの「verifier」)。verifierはこれを初めに確かめ、
 //! `Trusted::new`はverifierの誤りと分けて返す。上限を超えるプログラムはソースから書けるので、呼ぶ側はpanicでなく
 //! 利用者への誤りにする。
 
 use std::fmt;
 
 use crate::{
-    Call, LirFn, MAX_CONSTRUCTORS, MAX_LIST, MAX_PARAMS, MAX_RESULTS, Program, Rhs, StmtKind,
-    TermKind, VerifyError,
+    Atom, Call, LirFn, MAX_CONSTRUCTORS, MAX_LIST, MAX_ORIGIN_DEPTH, MAX_PARAMS, MAX_RESULTS,
+    Program, Rhs, StmtKind, TermKind, VarId, VerifyError,
 };
 
 /// LIRの上限を超えたプログラム。
@@ -41,18 +41,18 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-/// `program`が宣言する並びがどれも上限以下か。
+/// `program`が宣言する並びと、分解の道が、どれも上限以下か。
 pub fn limits(program: &Program) -> Result<(), LimitError> {
-    list_lengths(program).map_err(LimitError)
+    within_limits(program).map_err(LimitError)
 }
 
 /// 配置のコンストラクタは`MAX_CONSTRUCTORS`以下である。エンジンがタグをヘッダの16ビットの`tag`に書くためである。
 /// 関数と操作の引数は`MAX_PARAMS`以下、関数の結果は`MAX_RESULTS`以下、ブロックの引数、コンストラクタのフィールド、
 /// `apply`の引数、`cfn`の引数は`MAX_LIST`以下である。後の4つは、エンジンがブロックの引数と命令の結果にし、16ビットで
 /// 番号を振るためである。ほかの並び(`jump`と呼び出しの引数と結果、捕獲、`con`、`switch`、`unpack`、`unbox`のフィールド、
-/// `clause`と`extern`の引数)は、本体の検査が数を比べるので、これらの上限を受け継ぐ。並びの要素を1つずつ見る検査より
-/// 前に走る(docs/spec/lir.mdの「verifier」)。
-pub(crate) fn list_lengths(program: &Program) -> Result<(), VerifyError> {
+/// `clause`と`extern`の引数)は、本体の検査が数を比べるので、これらの上限を受け継ぐ。分解の道は`origin_depths`が見る。
+/// 並びの要素を1つずつ見る検査より前に走る(docs/spec/lir.mdの「verifier」)。
+pub(crate) fn within_limits(program: &Program) -> Result<(), VerifyError> {
     for layout in &program.layouts {
         let what = || format!("`{}`", layout.name);
         let len = layout.constructors.len();
@@ -99,10 +99,12 @@ pub(crate) fn list_lengths(program: &Program) -> Result<(), VerifyError> {
         })?;
     }
     for function in &program.functions {
-        function_lists(function).map_err(|message| VerifyError {
-            function: function.name.clone(),
-            message,
-        })?;
+        function_lists(function)
+            .and_then(|()| origin_depths(function))
+            .map_err(|message| VerifyError {
+                function: function.name.clone(),
+                message,
+            })?;
     }
     Ok(())
 }
@@ -146,6 +148,43 @@ fn function_lists(function: &LirFn) -> Result<(), String> {
             if let Call::Apply { args, .. } = call {
                 let what = || what.to_string();
                 bounded(what, args.len(), MAX_LIST, "arguments", "an apply")?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 分解して束縛したフィールドの上に並ぶ値を`MAX_ORIGIN_DEPTH`個までにする。verifierの所有の検査は、読む変数の上の値を
+/// さかのぼる(docs/spec/lir.mdの「verifier」)。値の定義がフィールドの束縛より前にあること(R5)は、まだ確かめていない。
+/// 破るプログラムは、verifierがその束縛に着いたときに断る。同じ順に数えるので、そこまでのフィールドの数え方は正しい。
+fn origin_depths(function: &LirFn) -> Result<(), String> {
+    let mut depth = vec![0; function.vars.len()];
+    let mut bind = |value: VarId, field: VarId| {
+        let above = depth[value.0 as usize] + 1;
+        depth[field.0 as usize] = above;
+        let name = || {
+            let var = &function.vars[field.0 as usize];
+            format!("`{}.{}`", var.name, field.0)
+        };
+        bounded(name, above, MAX_ORIGIN_DEPTH, "values above it", "a field")
+    };
+    for block in &function.blocks {
+        for stmt in &block.stmts {
+            if let StmtKind::Unpack { value, .. } | StmtKind::UnboxStruct { value, .. } = stmt.kind
+            {
+                for field in stmt.kind.defs() {
+                    bind(value, field)?;
+                }
+            }
+        }
+        if let TermKind::Switch {
+            scrutinee: Atom::Var(value),
+            cases,
+            ..
+        } = &block.term.kind
+        {
+            for &field in cases.iter().flat_map(|case| &case.fields) {
+                bind(*value, field)?;
             }
         }
     }

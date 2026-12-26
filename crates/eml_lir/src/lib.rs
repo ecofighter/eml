@@ -1139,6 +1139,10 @@ pub const MAX_STRUCT_DEPTH: usize = 16;
 /// 自分の引数を足すので、その半分にする(docs/spec/lir.mdの「verifier」)。
 pub const MAX_LIST: usize = 32_768;
 
+/// 1つのフィールドの上に並ぶ、分解した値の数の上限。verifierが1つの変数の読みでさかのぼる手間は、この数で抑えられる
+/// (docs/spec/lir.mdの「verifier」)。
+pub const MAX_ORIGIN_DEPTH: usize = 16_384;
+
 /// 1つの配置のコンストラクタの数の上限。物体のヘッダの`tag`は16ビットで、この上限があるのでどのタグも収まる
 /// (docs/spec/object-model.mdの「受け入れる制約」)。
 pub const MAX_CONSTRUCTORS: usize = 65_536;

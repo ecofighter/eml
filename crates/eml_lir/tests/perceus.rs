@@ -1147,25 +1147,27 @@ fn f(o.0: obj, k.1: obj) -> obj {
 
 #[test]
 fn a_long_chain_of_borrowed_switches_is_rewritten_in_linear_time() {
-    // 借りたフィールドへの `switch` が深く連なる形。行き先に写す状態は、所有と持ち主ごとの生きている借りた変数
-    // だけなので、時間は深さに比例する (spec の「時間」)
-    const DEPTH: usize = 20000;
-    let mut text =
-        String::from("layout Option { None, Some(tobj) }\nentry f\nfn f(v.0: tobj) -> tobj {\n");
-    // ブロック b(2k+1) は `None` の行き先で `()` を返し、b(2k+2) は次のフィールドへの `switch` を続ける
-    for k in 0..DEPTH {
-        if k > 0 {
-            text.push_str(&format!("b{}:\n", 2 * k));
+    // 借りたフィールドへの`switch`が深く連なる形。行き先に写す状態は大きさによらないので、時間は深さに比例する
+    // (docs/spec/lir.mdの「Perceus の時間」)。段の数は1つの鎖で上限までなので、鎖の関数を2つ置く
+    const DEPTH: usize = eml_lir::MAX_ORIGIN_DEPTH;
+    let mut text = String::from("layout Option { None, Some(tobj) }\nentry f0\n");
+    for f in 0..2 {
+        text.push_str(&format!("fn f{f}(v.0: tobj) -> tobj {{\n"));
+        // ブロック b(2k+1) は `None` の行き先で `()` を返し、b(2k+2) は次のフィールドへの `switch` を続ける
+        for k in 0..DEPTH {
+            if k > 0 {
+                text.push_str(&format!("b{}:\n", 2 * k));
+            }
+            text.push_str(&format!(
+                "  switch v.{k} Option {{ #0 -> b{}, #1(v.{}: tobj) -> b{} }}\nb{}:\n  return ()\n",
+                2 * k + 1,
+                k + 1,
+                2 * k + 2,
+                2 * k + 1
+            ));
         }
-        text.push_str(&format!(
-            "  switch v.{k} Option {{ #0 -> b{}, #1(v.{}: tobj) -> b{} }}\nb{}:\n  return ()\n",
-            2 * k + 1,
-            k + 1,
-            2 * k + 2,
-            2 * k + 1
-        ));
+        text.push_str(&format!("b{}:\n  return v.{DEPTH}\n}}\n", 2 * DEPTH));
     }
-    text.push_str(&format!("b{}:\n  return v.{DEPTH}\n}}\n", 2 * DEPTH));
     let start = std::time::Instant::now();
     perceus_text(&text);
     let elapsed = start.elapsed();

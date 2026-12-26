@@ -29,13 +29,15 @@
 //! 操作の番号は`read`が確かめないので、表を引く所はどれも`Result`を返す。このモジュールと部品の`check`の
 //! `expect`と`unreachable!`は、どれも頼る前の検査をその場所に書く。
 
+use std::cell::Cell;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::check::{
     self, BlockShape, Cases, Context, Dominators, FnSummary, Landed, Site, Tables, TermShape,
     boxed_scalars, clause_function, field_count, repr_names, shape,
 };
-use crate::limits::list_lengths;
+use crate::limits::within_limits;
 use crate::liveness;
 use crate::liveset::{CtorNumbers, LiveSets, SetId};
 use crate::origins;
@@ -127,8 +129,8 @@ fn verify_at(
     record: bool,
 ) -> Result<Vec<Option<Unwinds>>, VerifyError> {
     distinct_effects(program)?;
-    // 並びの長さは、並びの要素を1つずつ見るほかの検査より前に確かめる
-    list_lengths(program)?;
+    // 上限は、並びの要素を1つずつ見るほかの検査と、分解の道をさかのぼる所有の検査より前に確かめる
+    within_limits(program)?;
     root_abi(program)?;
     no_named_entry(program)?;
     if level >= Level::Flattened {
@@ -957,10 +959,10 @@ struct Checker<'a> {
     /// まだ着いていないブロックのエントリの所有。`switch` の行き先は1本の辺から、合流するブロックは最初の `jump` から
     /// 作る。
     pending: FxHashMap<u32, Held>,
-    /// フィールドの持ち主と出どころ。持ち主は、分解した値が束縛の時点で所有を持っていればその値、なければその値の
-    /// 持ち主である。変数は1回だけ定義されるので (R5)、経路ごとではなく関数に1つの表にする
-    /// (docs/spec/lir.md の「verifier」)。
-    owners: Vec<Option<VarId>>,
+    /// フィールドの持ち主と出どころ。変数は1回だけ定義されるので(R5)、出どころは関数に1つの表にする。持ち主は、最後に
+    /// 分かった、フィールドを有効にする値である。経路によって変わるので、所有の数を見てから使う(`holder`、
+    /// docs/spec/lir.mdの「verifier」)。
+    owners: Vec<Cell<Option<VarId>>>,
     origins: Vec<Option<Origin>>,
     /// token ごとの、元の値とそのコンストラクタ。`owners` と同じく、変数は1回だけ定義されるので関数に1つの表にする。
     token_sources: Vec<Option<(VarId, Ctor)>>,
@@ -1035,7 +1037,7 @@ impl<'a> Checker<'a> {
             cx: Context::new(tables, &function.vars, level >= Level::Scopes, dominators),
             live_in: std::cell::RefCell::new(None),
             pending: FxHashMap::default(),
-            owners: vec![None; function.vars.len()],
+            owners: vec![Cell::new(None); function.vars.len()],
             origins: vec![None; function.vars.len()],
             token_sources: vec![None; function.vars.len()],
             unboxed: function.struct_boxes(),
@@ -1685,27 +1687,28 @@ impl<'a> Checker<'a> {
                     self.cx.name(var)
                 ));
             }
-            return Err(match self.owners[var.0 as usize] {
-                Some(owner) if owned.contains(owner) => format!(
+            return Err(match self.holder(owned, var) {
+                Some(owner) => format!(
                     "`{}` is {what} but is only borrowed from `{}`",
                     self.cx.name(var),
                     self.cx.name(owner)
                 ),
-                _ => format!("`{}` is {what} after it was moved", self.cx.name(var)),
+                None => format!("`{}` is {what} after it was moved", self.cx.name(var)),
             });
         }
         Ok(count)
     }
 
     /// 値を読む (`switch` の scrutinee、`unpack` と `unbox` の値、`dup`)。所有の検査の段では、RC の対象の変数は
-    /// 有効でなければならない。つまり、自分か持ち主が所有を持つ。所有を持つ経路は実際の参照を持つので物体は生きていて、
-    /// data は書き換わらないので、そこからたどれる物体もすべて生きている (docs/spec/lir.md の「verifier」)。
+    /// 有効でなければならない。つまり、自分か、分解の道の上の値が所有を持つ。所有を持つ経路は実際の参照を持つので物体は
+    /// 生きていて、分解して読む位置は箱を使い回すまで変わらないので、道の上の物体もすべて生きている
+    /// (docs/spec/lir.mdの「verifier」)。
     fn read(&self, owned: &Owned, var: VarId, what: &str) -> Result<(), String> {
         self.cx.visible(var)?;
         if self.valid(owned, var) {
             return Ok(());
         }
-        match self.owners[var.0 as usize] {
+        match self.owners[var.0 as usize].get() {
             Some(owner) => Err(format!(
                 "`{}` is {what} after its owner `{}` was given up",
                 self.cx.name(var),
@@ -1718,14 +1721,41 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `var`を読んでよいか。所有の段の外か、RCの対象でない変数か、所有の数を持つ変数か、持ち主が所有の数を持つ変数か、
+    /// `var`を読んでよいか。所有の段の外か、RCの対象でない変数か、自分か上の値が所有の数を持つ変数か、
     /// 呼んだ側が支える変数である (docs/spec/lir.mdの「verifier」)。
     fn valid(&self, owned: &Owned, var: VarId) -> bool {
         self.level != Level::Ownership
             || !self.function.repr(var).is_rc()
-            || owned.contains(var)
             || self.entry_backed[var.0 as usize]
-            || self.owners[var.0 as usize].is_some_and(|owner| owned.contains(owner))
+            || self.holder(owned, var).is_some()
+    }
+
+    /// `var`の物体を生かしている変数。`var`か、分解の道をさかのぼった先祖のうち、所有の数を持つものである。覚えた持ち主を
+    /// 先に見るのは、道をたどる手間を、その所有が終わった後の使いだけに払うためである。1回の手間は`MAX_ORIGIN_DEPTH`で
+    /// 抑えられる(docs/spec/lir.mdの「verifier」)。
+    fn holder(&self, owned: &Owned, var: VarId) -> Option<VarId> {
+        if owned.contains(var) {
+            return Some(var);
+        }
+        if let Some(owner) = self.owners[var.0 as usize].get()
+            && owned.contains(owner)
+        {
+            return Some(owner);
+        }
+        let mut at = var;
+        let holder = loop {
+            at = self.origins[at.0 as usize]?.value;
+            if owned.contains(at) {
+                break at;
+            }
+        };
+        // 道の途中の変数も同じ持ち主を持つので、覚えて、次の問いで道をたどらない
+        let mut at = var;
+        while at != holder {
+            self.owners[at.0 as usize].set(Some(holder));
+            at = self.origins[at.0 as usize]?.value;
+        }
+        Some(holder)
     }
 
     fn is_entry_borrowed(&self, var: VarId) -> bool {
@@ -1746,10 +1776,11 @@ impl<'a> Checker<'a> {
         fields: impl Iterator<Item = (usize, VarId)>,
         site: Site,
     ) -> Result<(), String> {
+        // 覚えた持ち主は手がかりで、読む所(`holder`)が所有の数を見てから使う。古くてもよいので、道をたどらずに写す
         let owner = if owned.contains(value) {
             Some(value)
         } else {
-            self.owners[value.0 as usize]
+            self.owners[value.0 as usize].get()
         };
         let entry_borrowed = self.entry_borrowed[value.0 as usize];
         let entry_backed = self.entry_backed[value.0 as usize] && !owned.contains(value);
@@ -1759,7 +1790,7 @@ impl<'a> Checker<'a> {
             owned.set(field, 0);
             self.entry_borrowed[field.0 as usize] = entry_borrowed;
             self.entry_backed[field.0 as usize] = entry_backed;
-            self.owners[field.0 as usize] = owner;
+            self.owners[field.0 as usize].set(owner);
             self.origins[field.0 as usize] = Some(Origin { value, ctor, slot });
         }
         Ok(())
