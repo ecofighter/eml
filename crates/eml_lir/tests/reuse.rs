@@ -492,6 +492,57 @@ fn a_release_does_not_move_above_a_use_of_an_unkept_field() {
 }
 
 #[test]
+fn a_release_moves_up_over_any_number_of_unrelated_statements() {
+    // `con`と`release`の間の文は、どれも`ys`を分解した変数を使わない
+    for between in [1, 7, 8, 9, 63, 64, 65, 300] {
+        let mut body = "  let x.3: int = unbox x.12
+  let t.13: tobj = box x.3
+  let d.7: tobj = con core.Prelude.List #1(t.13, acc.1)
+"
+        .to_string();
+        for var in 100..100 + between {
+            body += &format!("  let n.{var}: int = extern \"core.Prelude.Num Int.+\"(x.3, 1)\n");
+        }
+        body += "  release ys.2 core.Prelude.List #1(_, rest.4)\n  tail call go(d.7, rest.4)\n";
+        let text = reuse_text(&map_loop("", &body));
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        let con = lines
+            .iter()
+            .position(|line| line.contains(" reuse r."))
+            .unwrap_or_else(|| panic!("no reuse with {between} statements between\n{text}"));
+        assert!(lines[con - 1].contains(": token = release ys."), "{text}");
+    }
+}
+
+#[test]
+fn a_release_does_not_move_above_a_use_of_a_nested_field() {
+    // `v{depth}`は、手放す`x`から`depth`段の分解で束縛した変数である。どの深さでも、`release`の後では使えない。
+    // `w{depth}`はその隣のフィールドで、分解の入れ子の番号の区間の、反対の端に来る
+    for depth in [1, 2, 3, 4, 7, 8, 9, 64] {
+        for field in ["v", "w"] {
+            let mut body = String::new();
+            for at in 1..=depth {
+                let outer = if at == 1 { 0 } else { 99 + at };
+                let (v, w) = (100 + at, 1000 + at);
+                body += &format!("  unpack v.{outer} P #0(v.{v}: obj, w.{w}: obj)\n");
+            }
+            let used = depth + if field == "v" { 100 } else { 1000 };
+            assert_unchanged(&format!(
+                "{P2}entry f
+fn f(v.0: obj, s.1: obj, t.2: obj) -> obj {{
+{body}  let e.3: obj = con P #0(s.1, t.2)
+  dup {field}.{used}
+  let g.4: obj = con P #0({field}.{used}, e.3)
+  decref v.0
+  return g.4
+}}
+"
+            ));
+        }
+    }
+}
+
+#[test]
 fn a_release_does_not_move_across_a_yielding_call() {
     assert_unchanged(&map_loop(
         "yields ",
@@ -504,6 +555,89 @@ fn a_release_does_not_move_across_a_yielding_call() {
   return d.7
 ",
     ));
+}
+
+#[test]
+fn a_release_moves_above_uses_of_all_its_kept_fields() {
+    // 残すフィールドはどれも、上げた`release`の後に所有になる。`con`との間で、どの順に使っても越えられる
+    for (first, second) in [("a.2", "b.3"), ("b.3", "a.2")] {
+        let text = reuse_text(&format!(
+            "{P2}entry f
+fn f(x.0: obj, q.1: obj) -> obj {{
+  unpack x.0 P #0(a.2: obj, b.3: obj)
+  dup q.1
+  let d.4: obj = con P #0(q.1, q.1)
+  let n.5: int = extern std.String.byte_length({first})
+  let m.6: int = extern std.String.byte_length({second})
+  release x.0 P #0(a.2, b.3)
+  let e.7: obj = con P #0(a.2, b.3)
+  let g.8: obj = con P #0(d.4, e.7)
+  return g.8
+}}
+"
+        ));
+        let release = text.find(": token = release x.").expect("a token");
+        let con = text.find("let d.").expect("the first con");
+        assert!(release < con, "{text}");
+    }
+}
+
+#[test]
+fn a_release_moves_within_a_later_block_after_a_move_in_an_earlier_one() {
+    // 使いの位置は関数全体の通し番号で持つ。前のブロックで1つ上げた後も、後のブロックの中の位置で決める。`b1`の
+    // `release`は`con`の直前へ上がり、`b2`の`release`は、残さない`c.13`の使いを越えない
+    let text = reuse_text(&format!(
+        "{BOOL}{P2}entry f
+fn f(x.0: obj, y.1: obj, q.2: obj, c.3: enum) -> obj {{
+  unpack x.0 P #0(a.4: obj, b.5: obj)
+  dup q.2
+  let d.6: obj = con P #0(q.2, q.2)
+  release x.0 P #0(a.4, b.5)
+  switch c.3 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+b1:
+  unpack y.1 P #0(c.7: obj, e.8: obj)
+  let g.9: obj = con P #0(a.4, b.5)
+  release y.1 P #0(c.7, e.8)
+  let h.10: obj = con P #0(c.7, e.8)
+  let i.11: obj = con P #0(g.9, h.10)
+  let j.12: obj = con P #0(d.6, i.11)
+  return j.12
+b2:
+  unpack y.1 P #0(c.13: obj, e.14: obj)
+  let g.15: obj = con P #0(a.4, b.5)
+  let n.16: int = extern std.String.byte_length(c.13)
+  release y.1 P #0(_, e.14)
+  let i.17: obj = con P #0(g.15, e.14)
+  let j.18: obj = con P #0(d.6, i.17)
+  return j.18
+}}
+"
+    ));
+    insta::assert_snapshot!(function(&text, "f"), @"
+    fn f(x.0: obj, y.1: obj, q.2: obj, c.3: enum) -> obj {
+      unpack x.0 P #0(a.4: obj, b.5: obj)
+      dup q.2
+      let r.6: token = release x.0 P #0(a.4, b.5)
+      let d.7: obj = con P #0(q.2, q.2) reuse r.6 in place
+      switch c.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      unpack y.1 P #0(c.8: obj, e.9: obj)
+      let r.10: token = release y.1 P #0(c.8, e.9)
+      let g.11: obj = con P #0(a.4, b.5) reuse r.10 in place
+      let h.12: obj = con P #0(c.8, e.9)
+      let i.13: obj = con P #0(g.11, h.12)
+      let j.14: obj = con P #0(d.7, i.13)
+      return j.14
+    b2:
+      unpack y.1 P #0(c.15: obj, e.16: obj)
+      let g.17: obj = con P #0(a.4, b.5)
+      let n.18: int = extern std.String.byte_length(c.15)
+      let r.19: token = release y.1 P #0(_, e.16)
+      let i.20: obj = con P #0(g.17, =e.16) reuse r.19 in place
+      let j.21: obj = con P #0(d.7, i.20)
+      return j.21
+    }
+    ");
 }
 
 #[test]
