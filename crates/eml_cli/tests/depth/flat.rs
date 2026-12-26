@@ -49,6 +49,68 @@ pub fn call_chain(n: usize) -> Source {
     chain(n, "f0 : Int -> Int\nf0 x = x\n", "")
 }
 
+/// `n`個のフィールドのレコードを作る`mk`を、鎖の`n`個の関数がそれぞれ1回呼ぶ。フィールドの2つを射影するので、`mk`を
+/// 展開すればレコードがそれぞれの関数に残り、コードが`n`の2乗になる (docs/spec/core-ir.mdの「インライン化」)。
+pub fn wide_callee(n: usize) -> Source {
+    let mut text = format!(
+        "data R = | R {{ {} }}\n\nmk : Int -> R\nmk x = R {{ {} }}\n\n",
+        joined(n, ", ", |k| format!("f{k} : Int")),
+        joined(n, ", ", |k| format!("f{k} = x"))
+    );
+    writeln!(
+        text,
+        "get : R -> <Panic> Int\nget r = r.f0 + r.f{}\n\nu0 : Int -> <Panic> Int\nu0 x = get (mk x)\n",
+        n - 1
+    )
+    .unwrap();
+    for k in 1..n {
+        writeln!(
+            text,
+            "u{k} : Int -> <Panic> Int\nu{k} x = u{} (get (mk x) + {k})\n",
+            k - 1
+        )
+        .unwrap();
+    }
+    writeln!(
+        text,
+        "main : Unit -> <IO, Panic> Unit\nmain () = println (show (u{} 1))",
+        n - 1
+    )
+    .unwrap();
+    program(text)
+}
+
+/// `n`個の呼び出しを持ち、書き換えると`x`を返すだけになる`big`を、鎖の`n`個の関数がそれぞれ1回呼ぶ。`big`が消した文の
+/// 変数とスコープを表に残すと、展開のたびにその表をたどり、手間が`n`の2乗になる (docs/spec/core-ir.mdの「融合」)。
+pub fn shrunk_callee(n: usize) -> Source {
+    let mut text =
+        "idf : Int -> Int\nidf x = x\n\nbig : Int -> Int\nbig x =\n  let a0 = idf x\n".to_string();
+    for k in 1..n {
+        writeln!(text, "  let a{k} = idf a{}", k - 1).unwrap();
+    }
+    writeln!(
+        text,
+        "  a{}\n\nu0 : Int -> <Panic> Int\nu0 x = big x\n",
+        n - 1
+    )
+    .unwrap();
+    for k in 1..n {
+        writeln!(
+            text,
+            "u{k} : Int -> <Panic> Int\nu{k} x = u{} (big x + {k})\n",
+            k - 1
+        )
+        .unwrap();
+    }
+    writeln!(
+        text,
+        "main : Unit -> <IO, Panic> Unit\nmain () = println (show (u{} 1))",
+        n - 1
+    )
+    .unwrap();
+    program(text)
+}
+
 /// `call_chain`の鎖で、`f0`が自分を呼ぶ形。`f0`は展開されないので、呼び出しがLIRまで残る。
 pub fn call_chain_rec(n: usize) -> Source {
     chain(

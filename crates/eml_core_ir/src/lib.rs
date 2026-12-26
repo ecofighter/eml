@@ -213,6 +213,31 @@ impl CoreFn {
         );
     }
 
+    /// 本体に現れない変数を表から除き、残りの番号を順を保って詰める。手間は、本体と表の大きさの和に比例する。
+    pub(crate) fn compact_vars(&mut self) {
+        let mut used = vec![false; self.vars.len()];
+        for block in &mut self.blocks {
+            block.for_each_var_mut(|var| used[var.0 as usize] = true);
+        }
+        if used.iter().all(|&used| used) {
+            return;
+        }
+        let mut next = 0;
+        let numbers: Vec<VarId> = used
+            .iter()
+            .map(|&used| {
+                let number = VarId(next);
+                next += u32::from(used);
+                number
+            })
+            .collect();
+        for block in &mut self.blocks {
+            block.for_each_var_mut(|var| *var = numbers[var.0 as usize]);
+        }
+        let mut used = used.into_iter();
+        self.vars.retain(|_| used.next() == Some(true));
+    }
+
     pub fn params(&self) -> &[VarId] {
         &self.blocks[BlockId::ENTRY.0 as usize].params
     }
@@ -247,8 +272,8 @@ pub struct Block {
 }
 
 impl Block {
-    /// ブロックの中の変数の出現 (引数、束縛、使用、case のフィールド、着地の印) をすべて訪れる。継続の関数の変数の表を
-    /// 詰めるのに使う (docs/spec/core-ir.md の「継続の関数」)。
+    /// ブロックの中の変数の出現 (引数、束縛、使用、case のフィールド、着地の印) をすべて訪れる。変数の表を詰めるのに
+    /// 使う (`CoreFn::compact_vars`、docs/spec/core-ir.mdの「継続の関数」)。
     pub(crate) fn for_each_var_mut(&mut self, mut f: impl FnMut(&mut VarId)) {
         self.params.iter_mut().for_each(&mut f);
         for stmt in &mut self.stmts {

@@ -1905,6 +1905,189 @@ fn self_applying(name: &str, calls: usize) -> String {
     )
 }
 
+/// 展開してよいかを決める大きさは、文と終端の数だけでなく、それらが並べる要素の数も数える
+/// (docs/spec/core-ir.mdの「インライン化」)。`text(n)`の`name`への呼び出しは、`n`が`last`までなら展開され、1つ増えると
+/// 残る。
+fn assert_last_inlined(name: &str, last: usize, text: impl Fn(usize) -> String) {
+    assert_last_inlined_in(name, last, |n| core_text(&text(n), Pass::Optimize));
+}
+
+/// `assert_last_inlined`と同じことを、`optimize`の後のテキストを返す`optimized`で確かめる。
+fn assert_last_inlined_in(name: &str, last: usize, optimized: impl Fn(usize) -> String) {
+    let remains = |n: usize| calls(&optimized(n), &format!("{name}("));
+    assert!(!remains(last), "`{name}` with {last} is inlined");
+    assert!(remains(last + 1), "`{name}` with {} stays a call", last + 1);
+}
+
+fn joined(n: usize, separator: &str, element: impl Fn(usize) -> String) -> String {
+    (0..n).map(element).collect::<Vec<_>>().join(separator)
+}
+
+/// `n`個のフィールドのレコード`R`と、どのフィールドにも引数を入れる`mk`。
+fn wide_record(n: usize) -> String {
+    format!(
+        "data R = | R {{ {} }}\n\nmk : Int -> R\nmk x = R {{ {} }}\n\n",
+        joined(n, ", ", |i| format!("f{i} : Int")),
+        joined(n, ", ", |i| format!("f{i} = x"))
+    )
+}
+
+/// 端の2つのフィールドだけを束縛するレコードのパターン。
+fn ends_pattern(n: usize) -> String {
+    let field = |i: usize| match i {
+        0 => "f0 = a".to_string(),
+        _ if i == n - 1 => format!("f{i} = b"),
+        _ => format!("f{i} = _"),
+    };
+    format!("R {{ {} }}", joined(n, ", ", field))
+}
+
+/// 自分を呼ぶ`g`は、1 + `n`個の引数を取る。
+fn wide_loop(n: usize) -> String {
+    let params = joined(n, " ", |i| format!("a{i}"));
+    format!(
+        "g : Int -> {}<Panic> Int\ng k {params} = if k == 0 then a0 else g (k - 1) {params}\n\n",
+        "Int -> ".repeat(n)
+    )
+}
+
+#[test]
+fn a_function_that_builds_a_wide_con_is_not_inlined() {
+    assert_last_inlined("mk", 159, |n| {
+        format!(
+            "{}main : Unit -> <IO, Panic> Unit\nmain () =\n  let r = mk 1\n  println (show (r.f0 + r.f1))\n",
+            wide_record(n)
+        )
+    });
+}
+
+#[test]
+fn a_function_that_unpacks_a_wide_con_is_not_inlined() {
+    assert_last_inlined("ends", 156, |n| {
+        format!(
+            "{}ends : R -> <Panic> Int\nends ({}) = a + b\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (ends (mk 1)))\n",
+            wide_record(n),
+            ends_pattern(n)
+        )
+    });
+}
+
+/// コンストラクタが2つあれば、フィールドは`switch`のcaseが束縛する。
+#[test]
+fn a_function_with_a_wide_case_is_not_inlined() {
+    assert_last_inlined("ends", 155, |n| {
+        format!(
+            "{}ends : R -> <Panic> Int\nends r = match r with\n  | {} -> a + b\n  | N -> 0\n\npick : Int -> <Panic> R\npick x = if x == 0 then N else pick (x - 1)\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (ends (pick 1)))\n",
+            wide_record(n).replacen(" }", " } | N", 1),
+            ends_pattern(n)
+        )
+    });
+}
+
+#[test]
+fn a_function_with_a_wide_call_is_not_inlined() {
+    assert_last_inlined("w", 158, |n| {
+        format!(
+            "{}w : Int -> <Panic> Int\nw x = g 1{}\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (w 1))\n",
+            wide_loop(n),
+            " x".repeat(n)
+        )
+    });
+}
+
+#[test]
+fn a_function_with_a_wide_mask_is_not_inlined() {
+    assert_last_inlined_in("w", 158, |n| {
+        optimized(&format!(
+            "{}entry entry$main
+fn entry$main() -> int {{
+  let r.0: int = call w(1)
+  return r.0
+}}
+fn f(a.0: int) -> int {{
+  let t.1: int = call f(a.0)
+  return t.1
+}}
+fn w(a.0: int) -> int {{
+  let t.1: int = mask [{}] call f(a.0)
+  return t.1
+}}
+",
+            joined(n, "", |i| format!("effect M.E{i} {{ op() -> tobj }}\n")),
+            joined(n, ", ", |i| format!("M.E{i}"))
+        ))
+    });
+}
+
+/// 2つの`jump`が`n`個ずつ値を渡す。
+#[test]
+fn a_function_with_wide_jumps_is_not_inlined() {
+    assert_last_inlined_in("w", 78, |n| {
+        optimized(&format!(
+            "entry entry$main
+fn entry$main(a.0: int) -> int {{
+  let r.1: int = call w(a.0)
+  return r.1
+}}
+fn w(a.0: int) -> int {{
+  switch a.0 {{ 0 -> b1, _ -> b2 }}
+b1:
+  jump b3({})
+b2:
+  jump b3({})
+b3({}):
+  let t.{}: int = extern \"core.Prelude.Num Int.+\"(p.1, p.2)
+  return t.{}
+}}
+",
+            joined(n, ", ", |_| "1".to_string()),
+            joined(n, ", ", |_| "2".to_string()),
+            joined(n, ", ", |i| format!("p.{}: int", i + 1)),
+            n + 1,
+            n + 1
+        ))
+    });
+}
+
+#[test]
+fn a_function_that_builds_a_wide_closure_is_not_inlined() {
+    // 引数を1つ残した適用は、`n`個の値を捕獲する閉包になる
+    assert_last_inlined("w", 159, |n| {
+        format!(
+            "{}ap : (Int -> <Panic> Int) -> Int -> <Panic> Int\nap f k = if k == 0 then f 0 else ap f (k - 1)\n\nw : Int -> Int -> <Panic> Int\nw x = g 1{}\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (ap (w 1) 1))\n",
+            wide_loop(n),
+            " x".repeat(n - 1)
+        )
+    });
+}
+
+/// 書き換え終えた関数の変数とスコープの表は、残ったコードが使うものだけを持つ (docs/spec/core-ir.mdの「融合」)。
+#[test]
+fn a_rewritten_function_keeps_only_the_vars_and_scopes_it_uses() {
+    let mut program = read(
+        "entry f
+fn f(a.0: int) -> int {
+  let r.1: int = call idf(a.0)
+  let s.2: int = call idf(r.1)
+  let t.3: int = call f(s.2)
+  return t.3
+}
+fn idf(x.0: int) -> int {
+  return x.0
+}
+",
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    optimize(&mut program);
+    let f = program.function(program.entry);
+    assert_eq!(
+        (f.vars.len(), f.scopes.len()),
+        (2, 1),
+        "{}",
+        write(&program)
+    );
+}
+
 /// 書き換えで生まれた呼び出しの展開は、関数ごとの大きさの予算 (`GROWTH_FACTOR`) で止まる。展開した本体が既知の
 /// 閉包への `apply` を k 個持ち込むと、回ごとに k 倍に育つためである。予算がなく回数の上限
 /// (`MAX_INLINE_ROUNDS`) だけで止めると、呼び出しが2つで6,163行、3つで157,491行、4つで1,747,659行になった

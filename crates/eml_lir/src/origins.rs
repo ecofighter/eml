@@ -174,6 +174,10 @@ pub fn depth(scopes: &[Scope]) -> usize {
 /// 関数の出どころ`ats`のどれも届かないスコープを表から除き、残りの番号を詰める。根と、届くスコープの親は残す。
 /// 順番を保つので、親の番号は自分より小さいままである (docs/spec/lir.mdの「出どころ」)。
 pub fn compact<'a>(scopes: &mut Vec<Scope>, ats: impl IntoIterator<Item = &'a mut At>) {
+    // 根はいつも残る
+    if scopes.len() == 1 {
+        return;
+    }
     let mut ats: Vec<&mut At> = ats.into_iter().collect();
     let renumber = Renumber::new(scopes, ats.iter().map(|at| at.scope));
     let mut index = 0;

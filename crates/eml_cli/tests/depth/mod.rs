@@ -191,6 +191,8 @@ flat_forms! {
     fuse_backref => Case { small: 512, guard_size: 65_536, row: Some("cat_fuse_backref"), ..Case::flat(flat::fuse_backref) },
     call_chain => Case { small: 2_048, row: Some("cat_call_chain"), ..Case::flat(flat::call_chain) },
     call_chain_rec => Case { small: 2_048, ..Case::flat(flat::call_chain_rec) },
+    wide_callee => Case { small: 512, guard_size: 32_768, row: Some("cat_wide_callee"), ..Case::flat(flat::wide_callee) },
+    shrunk_callee => Case { small: 512, guard_size: 65_536, row: Some("cat_shrunk_callee"), ..Case::flat(flat::shrunk_callee) },
     dup_chain => Case { small: 512, row: Some("cat_dup_chain"), ..Case::flat(flat::dup_chain) },
     // 守りの大きさを下げるのは、131,072では`eml run --load-only`のRSSが2 GBを超えるためである。`var`はそれぞれ自分の
     // エフェクトなので、守りの大きさはエフェクトの数の上限を超え、上限は読み込みが断る

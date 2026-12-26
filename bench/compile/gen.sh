@@ -5,7 +5,7 @@
 #   bench/compile/gen.sh --catalogue N DIR   # その行のどれも`DIR/<名前>/`に書く
 set -euo pipefail
 # 深さのコーパスの生成器と同じプログラムを書く行 (docs/implementation/testing.mdの「深さのコーパス」)
-catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_dup_chain cat_kind_desc cat_var_fns cat_class_methods
+catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_wide_callee cat_shrunk_callee cat_dup_chain cat_kind_desc cat_var_fns cat_class_methods
   cat_superclass_chain cat_guarded_arms cat_calls_in_lambda cat_let_calls cat_and_group cat_effect_ops cat_heap_sites
   cat_unused_namesakes cat_local_fns cat_tuple_wide cat_wide_fn_reads cat_wide_tuple_binds cat_infinite_far
   cat_tuple_projections cat_open_label_calls cat_open_label_lambdas cat_handlers_shared_state cat_handlers_unlock_chain
@@ -322,6 +322,26 @@ cat_call_chain)
     print "f0 : Int -> Int\nf0 x = x\n"
     for (k = 1; k < n; k++) printf "f%d : Int -> Int\nf%d x = f%d x\n\n", k, k, k - 1
     printf "main : Unit -> <IO, Panic> Unit\nmain () = println (show (f%d 3))\n", n - 1
+  }' ;;
+cat_wide_callee)
+  # n個のフィールドのレコードを作る`mk`を、鎖のn個の関数がそれぞれ1回呼ぶ。深さのコーパスの`wide_callee`と同じ
+  awk -v n="$n" 'BEGIN {
+    printf "data R = | R { f0 : Int"; for (k = 1; k < n; k++) printf ", f%d : Int", k; print " }\n"
+    printf "mk : Int -> R\nmk x = R { f0 = x"; for (k = 1; k < n; k++) printf ", f%d = x", k; print " }\n"
+    printf "get : R -> <Panic> Int\nget r = r.f0 + r.f%d\n\n", n - 1
+    print "u0 : Int -> <Panic> Int\nu0 x = get (mk x)\n"
+    for (k = 1; k < n; k++) printf "u%d : Int -> <Panic> Int\nu%d x = u%d (get (mk x) + %d)\n\n", k, k, k - 1, k
+    printf "main : Unit -> <IO, Panic> Unit\nmain () = println (show (u%d 1))\n", n - 1
+  }' ;;
+cat_shrunk_callee)
+  # n個の呼び出しを持ち、書き換えると引数を返すだけになる`big`を、鎖のn個の関数がそれぞれ1回呼ぶ。深さのコーパスの
+  # `shrunk_callee`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "idf : Int -> Int\nidf x = x\n\nbig : Int -> Int\nbig x =\n  let a0 = idf x"
+    for (k = 1; k < n; k++) printf "  let a%d = idf a%d\n", k, k - 1
+    printf "  a%d\n\nu0 : Int -> <Panic> Int\nu0 x = big x\n\n", n - 1
+    for (k = 1; k < n; k++) printf "u%d : Int -> <Panic> Int\nu%d x = u%d (big x + %d)\n\n", k, k, k - 1, k
+    printf "main : Unit -> <IO, Panic> Unit\nmain () = println (show (u%d 1))\n", n - 1
   }' ;;
 cat_dup_chain)
   # `f{i}`が`f{i-1}`を2回呼び、1つ目の結果を使わない鎖。深さのコーパスの`dup_chain`と同じ

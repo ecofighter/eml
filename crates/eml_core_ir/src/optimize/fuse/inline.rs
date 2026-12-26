@@ -11,9 +11,14 @@ use eml_lir::{At, Atom, BlockId, FnIdx, Mark, Repr, ScopeId, Structs, VarId, Var
 
 use crate::optimize::blocks::Renamer;
 
-/// 展開する関数の文の数の上限。ブロックの終端も1つの文と数える。文を持たないブロックが多い関数 (定数を返す枝の
-/// 多い `match`) も、展開すれば終端の数だけコードが増えるためである。
-pub(super) const INLINE_LIMIT: usize = 40;
+/// 大きさ (`size`) を数えるとき、1つの文か終端をいくつの要素と数えるか。4にしたのは、文と終端を合わせて10から40個持つ
+/// 関数の99%で、その1つあたりの要素が3.5個以下だからである。ふつうの関数の大きさは文の数で決まり、幅の広い文を持つ
+/// 関数の大きさだけが要素の数で決まる (docs/implementation/benchmarks.mdの「`INLINE_LIMIT`と`GROWTH_FACTOR`」)。
+const STEP_SIZE: usize = 4;
+
+/// 展開する関数の大きさの上限。文と終端なら40個分である。40にした理由はdocs/implementation/benchmarks.mdの
+/// 「`INLINE_LIMIT`と`GROWTH_FACTOR`」にある。
+pub(super) const INLINE_LIMIT: usize = 40 * STEP_SIZE;
 
 /// 展開してよい本体のスコープの表の、最も深い展開の鎖の長さの予算。鎖がこの値より浅い本体だけを展開する。展開する
 /// たびに本体の文と終端が届くスコープを呼ぶ側の表に継ぐので、呼び出しの鎖`f{i} x = f{i-1} x`を全部展開すると、
@@ -53,13 +58,43 @@ pub(super) fn inlinable(function: &CoreFn) -> bool {
             })
 }
 
-/// 関数の文の数。ブロックの終端も1つと数える (`INLINE_LIMIT`)。
+/// 関数の大きさ。文の数の`STEP_SIZE`倍と、要素の数の大きい方である。ブロックの終端も1つの文と数える。文を
+/// 持たないブロックが多い関数 (定数を返す枝の多い`match`) も、展開すれば終端の数だけコードが増えるためである。要素も
+/// 数えるのは、n個のフィールドの`con`や`unpack`を1つの文とだけ数えると、それを持つ関数をn個の所で展開したコードが
+/// nの2乗で育つためである。丸めないので、展開した関数の大きさは、元の大きさと本体の大きさの和を超えない
+/// (docs/spec/core-ir.mdの「インライン化」)。
 pub(super) fn size(function: &CoreFn) -> usize {
-    function
-        .blocks
-        .iter()
-        .map(|block| block.stmts.len() + 1)
-        .sum()
+    let mut steps = 0;
+    let mut elements = 0;
+    for block in &function.blocks {
+        steps += block.stmts.len() + 1;
+        for stmt in &block.stmts {
+            stmt.kind.for_each_atom(|_| elements += 1);
+            elements += match &stmt.kind {
+                StmtKind::Let {
+                    var: _,
+                    rhs: Rhs::Call { call: _, mask },
+                } => mask.len(),
+                StmtKind::Let { var: _, rhs: _ } => 0,
+                StmtKind::Unpack {
+                    value: _,
+                    ctor: _,
+                    fields,
+                } => fields.vars().len(),
+            };
+        }
+        block.term.kind.for_each_atom(|_| elements += 1);
+        if let TermKind::Switch {
+            scrutinee: _,
+            layout: _,
+            cases,
+            default: _,
+        } = &block.term.kind
+        {
+            elements += cases.iter().map(|case| case.fields.len()).sum::<usize>();
+        }
+    }
+    (STEP_SIZE * steps).max(elements)
 }
 
 /// 展開する呼び出し。`index` はブロックの中の文の位置で、`tail` は本体の `return` をそのまま残すかである。

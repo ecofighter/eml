@@ -62,6 +62,8 @@ rows=(
   "cat_fuse_chain 512 1024 2048"
   "cat_fuse_backref 512 1024 2048"
   "cat_call_chain 4096 8192 16384"
+  "cat_wide_callee 1024 2048 4096"
+  "cat_shrunk_callee 4096 8192 16384"
   "cat_dup_chain 1024 2048 4096"
   "cat_kind_desc 16384 32768 65536"
   "cat_var_fns 1024 2048 4096"
@@ -142,7 +144,7 @@ rows=(
   "cat_local_params 16384 32768 65536"
 )
 # カタログの行の最大の大きさの、最大のRSSの上限 (KiB)。記録の行は持たない
-declare -A rss_cap=([cat_data_chain]=591872 [cat_fuse_chain]=116736 [cat_fuse_backref]=140288 [cat_call_chain]=287744 [cat_dup_chain]=149504 [cat_kind_desc]=598016 [cat_var_fns]=244736 [cat_class_methods]=574464 [cat_superclass_chain]=359424 [cat_guarded_arms]=359424 [cat_calls_in_lambda]=572416 [cat_let_calls]=391168
+declare -A rss_cap=([cat_data_chain]=591872 [cat_fuse_chain]=116736 [cat_fuse_backref]=140288 [cat_call_chain]=287744 [cat_wide_callee]=168960 [cat_shrunk_callee]=508928 [cat_dup_chain]=149504 [cat_kind_desc]=598016 [cat_var_fns]=244736 [cat_class_methods]=574464 [cat_superclass_chain]=359424 [cat_guarded_arms]=359424 [cat_calls_in_lambda]=572416 [cat_let_calls]=391168
   [cat_and_group]=472064 [cat_effect_ops]=369664 [cat_heap_sites]=519168 [cat_unused_namesakes]=654336 [cat_local_fns]=545792
   [cat_wide_fn_reads]=496640 [cat_wide_tuple_binds]=557056 [cat_infinite_far]=695296
   [cat_open_label_calls]=481280 [cat_open_label_lambdas]=430080 [cat_handlers_shared_state]=311296 [cat_handlers_unlock_chain]=432128

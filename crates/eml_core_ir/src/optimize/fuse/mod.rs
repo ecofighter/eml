@@ -338,7 +338,9 @@ impl Fuser<'_> {
     /// 書き換え終えた関数を表に戻し、展開と複製の判断を決める。
     fn leave(&mut self, frame: Frame) {
         let Frame {
-            index, function, ..
+            index,
+            mut function,
+            ..
         } = frame;
         self.stack.pop();
         if index >= self.base {
@@ -357,7 +359,12 @@ impl Fuser<'_> {
         } else {
             references(&function, false).contains(&index)
         };
+        // スコープの鎖の深さは、下で除くスコープも含めて数える (docs/spec/core-ir.mdの「融合が止まること」)
         self.inlinable[index] = !recursive && inline::inlinable(&function);
+        // 展開の手間は本体の表の大きさにも比例するので、消した文だけが使っていた変数とスコープを除く。残すと、数文に
+        // 縮んだ関数を展開するたびに、書き換える前の大きさの分の手間がかかる (docs/spec/core-ir.mdの「融合」)
+        function.compact_vars();
+        function.compact_scopes();
         self.con_params[index] = copies::con_params(&function, FnIdx(index as u32), &self.callees);
         self.functions[index] = function;
     }
