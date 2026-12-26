@@ -474,6 +474,7 @@ bench/compile.sh [--only REGEX] [--jobs N]
 | `cat_shrunk_callee` | N個の呼び出しを持ち、書き換えると引数を返すだけになる`big`と、`big x`の結果を前の関数へ渡す関数をN個並べた鎖 | 4096、8192、16384 |
 | `cat_shared_clause` | N文のすぐに再開する節を持つhandlerと、その操作を1回ずつ起こす関数をN個並べた鎖 | 1024、2048、4096 |
 | `cat_shared_ctl_clause` | `cat_shared_clause`の節を、`k`を末尾でなく呼ぶ`ctl`の節にしたもの | 1024、2048、4096 |
+| `cat_handler_ops` | N個の操作を1回ずつ起こすN個の関数の鎖と、それを受けるN個の節のhandler2つ(節がすぐに再開するものと、`k`を末尾でなく呼ぶもの) | 1024、2048、4096 |
 | `cat_known_record` | 閉包とN個の整数を持つレコードを、自分を呼ぶ関数にN回渡す`main` | 1024、2048、4096 |
 | `cat_local_captures` | N個の変数を捕まえるローカル関数をN回呼ぶ`main`。記録の行(`recorded=live-ranges`) | 1024、2048、4096 |
 | `cat_group_captures` | 1つの変数を読んで次の関数を呼ぶN個のローカル関数の組 | 1024、2048、4096 |

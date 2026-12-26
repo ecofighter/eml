@@ -8,7 +8,7 @@
 use super::super::blocks;
 use super::super::specialize::limited;
 use super::touch::Touching;
-use super::{ClauseUse, Copies, KnownFn, Perform, Shape, Table, piece};
+use super::{ClauseUse, Copies, KnownFn, Perform, Shape, Table, capture_params, piece};
 use crate::tail::tail_position_call;
 use crate::translate::tuple_struct;
 use crate::{Block, Call, CoreFn, Program, Rhs, Stmt, StmtKind, Term, TermKind};
@@ -386,37 +386,20 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
         blocks: Vec::new(),
         scopes: source.scopes.clone(),
     };
-    let (_, operations) = shape
-        .clauses
-        .split_last()
-        .expect("a handler has a return clause");
-    let captures: Vec<Vec<Atom>> = operations
-        .iter()
-        .map(|&(clause, count)| {
-            let clause = program.function(clause);
-            clause.params()[..count]
-                .iter()
-                .map(|&param| {
-                    Atom::Var(push_var(
-                        &mut code.vars,
-                        clause.vars[param.0 as usize].clone(),
-                    ))
-                })
-                .collect()
-        })
-        .collect();
-    let all_captures: Vec<Atom> = captures.iter().flatten().copied().collect();
+    let capture_vars = capture_params(
+        &mut code.vars,
+        &shape.captures[..shape.return_clause().1.start],
+    );
     // 操作の節の捕獲は、展開したどの節の本体にも、経路の関数の複製のどの呼び出しにも渡す。何度も使ってよいのは、
     // 操作の節の捕獲が `Unr` に限られるためである (E3001、docs/spec/linearity.md)
     debug_assert!(
-        all_captures
-            .iter()
-            .all(|atom| matches!(atom, Atom::Var(var) if code.mark(*var) == Mark::Unr)),
+        capture_vars.iter().all(|&var| code.mark(var) == Mark::Unr),
         "an operation clause captures only `unr` values"
     );
+    let captures: Vec<Atom> = capture_vars.iter().copied().map(Atom::Var).collect();
     let initial = state.clone().map(|info| push_var(&mut code.vars, info));
 
-    let clause_of = |op: usize| program.function(operations[op].0);
+    let clause_of = |op: usize| program.function(shape.clauses[op].0);
     let mut added = vec![0; source.blocks.len()];
     for (op, perform) in Perform::of(source, shape.effect) {
         if shape.uses[op] == ClauseUse::Inlined {
@@ -445,10 +428,7 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
         debug_assert_eq!(BlockId(blocks.len() as u32), starts[number]);
         let mut params = original.params.clone();
         let mut current_state = if number == 0 {
-            params.extend(all_captures.iter().map(|atom| match atom {
-                Atom::Var(var) => *var,
-                _ => unreachable!("captures are parameters"),
-            }));
+            params.extend(&capture_vars);
             params.extend(initial);
             initial
         } else if jumped[number] {
@@ -488,12 +468,12 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
                     effect, op, args, ..
                 } if *effect == shape.effect => {
                     let op = *op as usize;
-                    let mut clause_args = captures[op].clone();
+                    let (clause, captured) = &shape.clauses[op];
+                    let mut clause_args = captures[captured.clone()].to_vec();
                     clause_args.extend(args.iter().copied());
                     if let ClauseUse::Called(repr, mark) = shape.uses[op] {
                         let values = Returned::one(repr, mark);
-                        let callee =
-                            clause_function(copies, operations[op].0, state.as_ref(), &values);
+                        let callee = clause_function(copies, *clause, state.as_ref(), &values);
                         // 節は状態のないhandlerでも状態の引数を受ける
                         if !shape.stateful {
                             clause_args.push(Atom::Unit);
@@ -543,7 +523,7 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
                     debug_assert!(mask.is_none(), "a path has no masked call");
                     let values = returned(copies.table, *target, program, None);
                     let mut args = args.clone();
-                    args.extend(all_captures.iter().copied());
+                    args.extend(&captures);
                     // 状態のない handler の複製は元の結果をそのまま返す。状態つきでは、並びが違う末尾の呼び出しを
                     // 末尾でない呼び出しとして受け直し、下の `return` で f の並びにする。タプルの形は値の Repr と印で
                     // 決まるので、大きさが同じでも並びが違えば結果の形が違う

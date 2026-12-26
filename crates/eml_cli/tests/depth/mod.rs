@@ -197,6 +197,7 @@ flat_forms! {
     // 使う再帰はあふれる
     shared_clause => Case { small: 512, guard_size: 16_384, row: Some("cat_shared_clause"), ..Case::flat(flat::shared_clause) },
     shared_ctl_clause => Case { small: 512, guard_size: 16_384, row: Some("cat_shared_ctl_clause"), ..Case::flat(flat::shared_ctl_clause) },
+    handler_ops => Case { small: 256, guard_size: 16_384, row: Some("cat_handler_ops"), ..Case::flat(flat::handler_ops) },
     known_record => Case { small: 512, guard_size: 16_384, row: Some("cat_known_record"), ..Case::flat(flat::known_record) },
     // 同時に生きるフィールドの分、レジスタ割り当ての時間が大きさより速く伸びるので、守りの大きさを下げる
     local_captures => Case { small: 512, guard_size: 16_384, row: Some("cat_local_captures"), ..Case::flat(flat::local_captures) },

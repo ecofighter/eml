@@ -6,7 +6,7 @@
 set -euo pipefail
 # 深さのコーパスの生成器と同じプログラムを書く行 (docs/implementation/testing.mdの「深さのコーパス」)
 catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_wide_callee cat_shrunk_callee cat_shared_clause cat_shared_ctl_clause
-  cat_known_record cat_local_captures cat_group_captures cat_dup_chain cat_kind_desc cat_var_fns cat_class_methods
+  cat_handler_ops cat_known_record cat_local_captures cat_group_captures cat_dup_chain cat_kind_desc cat_var_fns cat_class_methods
   cat_superclass_chain cat_guarded_arms cat_calls_in_lambda cat_let_calls cat_and_group cat_effect_ops cat_heap_sites
   cat_unused_namesakes cat_local_fns cat_tuple_wide cat_wide_fn_reads cat_wide_tuple_binds cat_infinite_far
   cat_tuple_projections cat_open_label_calls cat_open_label_lambdas cat_handlers_shared_state cat_handlers_unlock_chain
@@ -357,6 +357,18 @@ cat_shared_clause | cat_shared_ctl_clause)
     printf "main : Unit -> <IO, Panic> Unit\nmain () =\n  let r = handle u%d 1 with\n    | %s ->\n      let y0 = x + 1\n", n - 1, head
     for (k = 1; k < n; k++) printf "      let y%d = y%d + x\n", k, k - 1
     printf "      " last "\n  println (show r)\n", n - 1
+  }' ;;
+cat_handler_ops)
+  # 鎖のn個の関数がそれぞれ自分の操作を1回起こし、n個の節を持つ2つのhandlerが受ける。深さのコーパスの`handler_ops`と同じ
+  awk -v n="$n" 'BEGIN {
+    print "effect E where"; for (k = 0; k < n; k++) printf "  op%d : Int -> Int\n", k
+    print "\nu0 : Int -> <E, Panic> Int\nu0 k = op0 k\n"
+    for (k = 1; k < n; k++) printf "u%d : Int -> <E, Panic> Int\nu%d k = u%d (op%d k)\n\n", k, k, k - 1, k
+    printf "main : Unit -> <IO, Panic> Unit\nmain () =\n  let r = handle u%d 1 with\n", n - 1
+    for (k = 0; k < n; k++) printf "    | fn op%d x -> x + %d\n", k, k
+    printf "  let s = handle u%d 1 with\n", n - 1
+    for (k = 0; k < n; k++) printf "    | ctl op%d x k -> k (x + %d) + 1\n", k, k
+    print "  println (show (r + s))"
   }' ;;
 cat_known_record)
   # 既知の閉包とn個の整数を持つレコードを、`main`がn回渡す。深さのコーパスの`known_record`と同じ

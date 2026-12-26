@@ -148,6 +148,33 @@ pub fn shared_ctl_clause(n: usize) -> Source {
     long_clause(n, "ctl op x k", &format!("k (y{} % 7) + 1", n - 1))
 }
 
+/// 鎖の`n`個の関数がそれぞれ自分の操作を1回起こす、`n`個の操作のエフェクトを、すぐに再開する節のhandlerと、`k`を末尾で
+/// なく呼ぶ節のhandlerで受ける。経路の関数の複製ごとに節を数えると、手間が`n`の2乗になる。
+pub fn handler_ops(n: usize) -> Source {
+    let mut text = format!(
+        "effect E where\n{}\nu0 : Int -> <E, Panic> Int\nu0 k = op0 k\n\n",
+        joined(n, "", |k| format!("  op{k} : Int -> Int\n"))
+    );
+    for k in 1..n {
+        writeln!(
+            text,
+            "u{k} : Int -> <E, Panic> Int\nu{k} k = u{} (op{k} k)\n",
+            k - 1
+        )
+        .unwrap();
+    }
+    writeln!(
+        text,
+        "main : Unit -> <IO, Panic> Unit\nmain () =\n  let r = handle u{} 1 with\n{}  let s = handle u{} 1 with\n{}  println (show (r + s))",
+        n - 1,
+        joined(n, "", |k| format!("    | fn op{k} x -> x + {k}\n")),
+        n - 1,
+        joined(n, "", |k| format!("    | ctl op{k} x k -> k (x + {k}) + 1\n"))
+    )
+    .unwrap();
+    program(text)
+}
+
 /// 既知の閉包と`n`個の整数を持つレコードを、`main`が`n`回渡す。レコードを引数に開くと、呼び出しごとにフィールドを
 /// 並べるので、コードが`n`の2乗になる (docs/spec/core-ir.mdの「`con` の値の形についての特殊化」)。
 pub fn known_record(n: usize) -> Source {

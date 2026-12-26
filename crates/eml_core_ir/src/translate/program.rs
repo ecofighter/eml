@@ -1315,10 +1315,10 @@ pub(super) fn perform_call(
     args: Vec<Atom>,
 ) -> Call {
     let effect = hir[op].effect;
+    // エフェクトの操作は番号の昇順に並ぶ。端から探すと、操作の数と`perform`の数の積の手間になる
     let index = hir[effect]
         .operations
-        .iter()
-        .position(|&other| other == op)
+        .binary_search_by_key(&op.local, |other| other.local)
         .expect("an operation belongs to its effect");
     Call::Perform {
         effect: effects.of(effect),

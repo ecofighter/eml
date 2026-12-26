@@ -144,7 +144,7 @@ pub struct EffectDef {
     pub name: String,
     /// 宣言の型引数。エフェクトの引数は型だけで、row 変数は持たない (docs/spec/declarations.md の「`effect`」)。
     pub generics: Generics,
-    /// 宣言した順の操作。extern のエフェクトは Prelude の `IO` の `io_failed` のように操作を持てる。
+    /// 宣言した順の操作。番号の昇順でもある。externのエフェクトは、Preludeの`IO`の`io_failed`のように操作を持てる。
     pub operations: Vec<OperationId>,
     pub kind: EffectKind,
     /// `pub abstract effect` か。操作を宣言したモジュールの外から隠す (docs/spec/effects.md の「抽象エフェクト」)。

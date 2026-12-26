@@ -2395,6 +2395,55 @@ fn a_closure_with_many_captures_is_not_known() {
     assert_eq!((applies(160), applies(161)), (0, 2));
 }
 
+/// 3つの操作の節がそれぞれ2個、0個、1個の値を捕まえ、`return`の節も1個を捕まえるhandler。`c`の節は`last`である。
+/// 経路の関数`down{H}`のコードを返す。
+fn copy_with_captures(last: &str) -> String {
+    let shown = core_text(
+        &format!(
+            "{BASE}effect E where\n  a : Int -> Int\n  b : Int -> Int\n  c : Int -> Int\n\ndown : Int -> Int -> <E, Panic> Int\ndown acc n = if n <= 0 then acc else down (a (b (c acc))) (n - 1)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let p = base 3\n  let q = base 4\n  let v = base 5\n  let w = base 6\n  let r = handle down 0 3 from 1 with\n    | fn a x s -> (x + w + p, s)\n    | fn b x s -> (x + 7, s)\n    | {last}\n    | return x s -> x + s * v\n  println (show r)\n"
+        ),
+        Pass::Optimize,
+    );
+    function(&shown, "down{H=main$handle0$return}").to_string()
+}
+
+/// 複製は節の捕獲を操作の順に受け、どの節の本体もその節の捕獲だけを使う。状態を渡す形は`return`の節の捕獲を受けず、
+/// 末尾の経路の形は最後に受ける (docs/spec/core-ir.mdの「handler の複製」)。
+#[test]
+fn a_copy_takes_the_captures_in_the_order_of_the_clauses() {
+    insta::assert_snapshot!(copy_with_captures("fn c x s -> (x * q, s + 1)"), @r#"
+    fn "down{H=main$handle0$return}"(acc.0: int, n.1: int, p.2: int, w.3: int, q.4: int, s.5: int) -> (,){int, int} {
+      let t.6: enum = extern "core.Prelude.Ord Int.<="(n.1, 0)
+      switch t.6 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      let t.7: int = extern "core.Prelude.Num Int.*"(acc.0, q.4)
+      let t.8: int = extern "core.Prelude.Num Int.+"(s.5, 1)
+      let t.9: int = extern "core.Prelude.Num Int.+"(t.7, 7)
+      let t.10: int = extern "core.Prelude.Num Int.+"(t.9, w.3)
+      let t.11: int = extern "core.Prelude.Num Int.+"(t.10, p.2)
+      let t.12: int = extern "core.Prelude.Num Int.-"(n.1, 1)
+      let t.13: (,){int, int} = call "down{H=main$handle0$return}"(t.11, t.12, p.2, w.3, q.4, t.8)
+      return t.13
+    b2:
+      let d.14: (,){int, int} = con (,) #0(acc.0, s.5)
+      return d.14
+    }
+    "#);
+    insta::assert_snapshot!(copy_with_captures("ctl c x k s -> k (x * q) (s + 1) - 1"), @r#"
+    fn "down{H=main$handle0$return}"(acc.0: int, n.1: int, p.2: int, w.3: int, q.4: int, v.5: int, s.6: int) -> int {
+      let t.7: enum = extern "core.Prelude.Ord Int.<="(n.1, 0)
+      switch t.7 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      let t.8: int = call "main$handle0$c{k}{2=down{H=main$handle0$return}$h0/5}"(q.4, acc.0, n.1, p.2, w.3, q.4, v.5, s.6)
+      return t.8
+    b2:
+      let t.9: int = extern "core.Prelude.Num Int.*"(s.6, v.5)
+      let t.10: int = extern "core.Prelude.Num Int.+"(acc.0, t.9)
+      return t.10
+    }
+    "#);
+}
+
 /// 引数に渡す閉包も同じで、161個の値を捕まえる閉包については`loop`を複製しない。
 #[test]
 fn a_function_is_not_copied_for_a_closure_with_many_captures() {

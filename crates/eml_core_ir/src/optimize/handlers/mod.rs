@@ -25,6 +25,7 @@ mod tests;
 mod touch;
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -225,8 +226,11 @@ struct KnownFn {
 /// `return` の節を作り、既知の閉包の複製は持ち主の名前を鍵に入れて複製するので、`ret` が handle を1つに決める。
 struct Shape {
     effect: u32,
-    /// 操作の順の節と、最後に `return` の節の関数と、その捕獲の数。
-    clauses: Vec<(FnIdx, usize)>,
+    /// 操作の順の節と、最後に`return`の節の関数と、`captures`の中のその節の捕獲。
+    clauses: Vec<(FnIdx, Range<usize>)>,
+    /// 複製が受ける、節の捕獲の引数。節の順に1列に並べる。状態を渡す形の複製は、最後の`return`の節の分を受けない。
+    /// 経路の関数ごとに節から並べ直すと、捕獲のない節も数えるので、操作の数と経路の関数の数の積の手間になる。
+    captures: Vec<VarInfo>,
     /// 操作の順の、節の使い方。
     uses: Vec<ClauseUse>,
     stateful: bool,
@@ -234,12 +238,48 @@ struct Shape {
 }
 
 impl Shape {
-    fn ret(&self) -> FnIdx {
-        self.clauses
-            .last()
-            .expect("a handler has a return clause")
-            .0
+    fn of(program: &Program, handler: &Handler) -> Shape {
+        let mut captures = Vec::new();
+        let clauses = handler
+            .clauses
+            .iter()
+            .map(|clause| {
+                let start = captures.len();
+                let function = program.function(clause.function);
+                let params = &function.params()[..clause.captures.len()];
+                captures.extend(
+                    params
+                        .iter()
+                        .map(|param| function.vars[param.0 as usize].clone()),
+                );
+                (clause.function, start..captures.len())
+            })
+            .collect();
+        Shape {
+            effect: handler.effect,
+            clauses,
+            captures,
+            uses: handler.uses.clone(),
+            stateful: handler.stateful(),
+            form: handler.form,
+        }
     }
+
+    fn ret(&self) -> FnIdx {
+        self.return_clause().0
+    }
+
+    fn return_clause(&self) -> &(FnIdx, Range<usize>) {
+        self.clauses.last().expect("a handler has a return clause")
+    }
+}
+
+/// 複製が受ける捕獲の引数`captures`を、変数の表`vars`に足す。
+fn capture_params(vars: &mut Vec<VarInfo>, captures: &[VarInfo]) -> Vec<VarId> {
+    captures
+        .iter()
+        .map(|info| push_var(vars, info.clone()))
+        .collect()
 }
 
 /// handle を特殊化する。handle を含む関数はその場で書き換え、複製と継続の関数は後ろに足す。`translated` は、
@@ -420,17 +460,7 @@ fn step(
     let calls: Vec<FnIdx> = handlers
         .iter()
         .map(|handler| {
-            let shape = Rc::new(Shape {
-                effect: handler.effect,
-                clauses: handler
-                    .clauses
-                    .iter()
-                    .map(|clause| (clause.function, clause.captures.len()))
-                    .collect(),
-                uses: handler.uses.clone(),
-                stateful: handler.stateful(),
-                form: handler.form,
-            });
+            let shape = Rc::new(Shape::of(program, handler));
             copies.copy(handler.body.function, &shape)
         })
         .collect();
@@ -1155,31 +1185,15 @@ impl Copies<'_> {
         code.ret_mark = ret.ret_mark;
         self.family = vec![index];
 
-        let mut captures: Vec<Vec<Atom>> = Vec::new();
-        for &(clause, count) in &shape.clauses {
-            let clause = program.function(clause);
-            let vars = clause.params()[..count]
-                .iter()
-                .map(|&param| {
-                    Atom::Var(push_var(
-                        &mut code.vars,
-                        clause.vars[param.0 as usize].clone(),
-                    ))
-                })
-                .collect();
-            captures.push(vars);
-        }
+        let captures = capture_params(&mut code.vars, &shape.captures);
         let state = shape.stateful.then(|| {
             let param = ret.params()[ret.params().len() - 1];
             push_var(&mut code.vars, ret.vars[param.0 as usize].clone())
         });
-        let all_captures: Vec<Atom> = captures.iter().flatten().copied().collect();
         let params = &mut code.blocks[0].params;
-        params.extend(all_captures.iter().map(|atom| match atom {
-            Atom::Var(var) => *var,
-            _ => unreachable!("captures are parameters"),
-        }));
+        params.extend(&captures);
         params.extend(state);
+        let captures: Vec<Atom> = captures.into_iter().map(Atom::Var).collect();
         let returned = VarInfo {
             name: "t".to_string(),
             repr: ret.ret,
@@ -1204,12 +1218,12 @@ impl Copies<'_> {
                 Some((at, target, mut args)) => {
                     let origin = code.blocks[block].stmts[at].at;
                     code.blocks[block].stmts.truncate(at);
-                    args.extend(all_captures.iter().copied());
+                    args.extend(&captures);
                     args.extend(state.map(Atom::Var));
                     (Call::Direct(self.copy(target, shape), args), origin)
                 }
                 None => {
-                    let mut args = captures.last().expect("a return clause").clone();
+                    let mut args = captures[shape.return_clause().1.clone()].to_vec();
                     args.extend([value, state.map_or(Atom::Unit, Atom::Var)]);
                     (Call::Direct(shape.ret(), args), code.blocks[block].term.at)
                 }
@@ -1231,7 +1245,6 @@ impl Copies<'_> {
             live_in: vec![Vec::new(); code.blocks.len()],
             code,
             captures,
-            all_captures,
             state,
             join_functions: FxHashMap::default(),
             pending: Vec::new(),
@@ -1312,8 +1325,8 @@ impl Copies<'_> {
         };
         let result = *result;
         let op = *op as usize;
-        let (clause, _) = shape.clauses[op];
-        let mut clause_args = copy.captures[op].clone();
+        let (clause, ref captured) = shape.clauses[op];
+        let mut clause_args = copy.captures[captured.clone()].to_vec();
         clause_args.extend(args.iter().copied());
         let state_atom = copy.state.map_or(Atom::Unit, Atom::Var);
         let operation = &program.effects[shape.effect as usize].operations[op];
@@ -1321,7 +1334,7 @@ impl Copies<'_> {
             // `never` の操作: 節の関数を末尾で呼び、`perform` より後ろは捨てる。中断で巻き戻したフレームの値は、
             // ここで手放す
             clause_args.push(state_atom);
-            let released = dead(&copy.code, &copy.all_captures, &live, &clause_args);
+            let released = dead(&copy.code, &copy.captures, &live, &clause_args);
             let call = Call::Direct(clause, clause_args);
             end(
                 &mut copy.code,
@@ -1394,7 +1407,7 @@ impl Copies<'_> {
             clause_args.push(state_atom);
             let mut passed = live;
             passed.extend(clause_args.iter().copied());
-            let released = dead(&copy.code, &copy.all_captures, &[], &passed);
+            let released = dead(&copy.code, &copy.captures, &[], &passed);
             // 写しの戻り値は節の関数の戻り値のままである
             let call = Call::Direct(target, clause_args);
             end(
@@ -1410,10 +1423,12 @@ impl Copies<'_> {
         // 節の捕獲は、展開した本体と、継続の関数に渡す生きている変数の両方に現れうる。同じ値を2か所で使ってよいのは、
         // 操作の節の捕獲が `Unr` に限られるためである (E3001、docs/spec/linearity.md)
         debug_assert!(
-            copy.captures[op].iter().all(|&atom| match atom {
-                Atom::Var(var) => copy.code.mark(var) == Mark::Unr,
-                _ => true,
-            }),
+            copy.captures[captured.clone()]
+                .iter()
+                .all(|&atom| match atom {
+                    Atom::Var(var) => copy.code.mark(var) == Mark::Unr,
+                    _ => true,
+                }),
             "an operation clause captures only `unr` values"
         );
         let stateful = shape.stateful;
@@ -1481,9 +1496,8 @@ struct Rewrite {
     /// もとの経路の関数 f。
     source: FnIdx,
     code: CoreFn,
-    /// 節の順の、節の捕獲の引数。最後が `return` の節である。
-    captures: Vec<Vec<Atom>>,
-    all_captures: Vec<Atom>,
+    /// 節の捕獲の引数 (`Shape::captures`)。
+    captures: Vec<Atom>,
     state: Option<VarId>,
     /// ブロックごとの、合流のブロックか (`piece::joins`)。
     joins: Vec<bool>,

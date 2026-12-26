@@ -1,0 +1,30 @@
+# 節がそれぞれ違う数の値を捕まえるhandlerを、後の入力で使う。後の入力も経路の関数の複製を下ろし直すので、捕獲の引数の
+# 順は変わらない (docs/spec/core-ir.mdの「handler の複製」、docs/spec/lir.mdの「追記」)
+> effect E where
+.   a : Int -> Int
+.   b : Int -> Int
+.   c : Int -> Int
+.
+> down : Int -> Int -> <E, Panic> Int
+. down acc n = if n <= 0 then acc else down (a (b (c acc))) (n - 1)
+.
+> passing : Int -> Int -> Int -> <Panic> Int
+. passing p q n =
+.   handle down 0 n from 1 with
+.     | fn a x s -> (x + q + p, s)
+.     | fn b x s -> (x + 7, s)
+.     | fn c x s -> (x * q, s + 1)
+.     | return x s -> x * 100 + s * p
+.
+> tail : Int -> Int -> Int -> <Panic> Int
+. tail p q n =
+.   handle down 0 n from 1 with
+.     | fn a x s -> (x + q + p, s)
+.     | fn b x s -> (x + 7, s)
+.     | ctl c x k s -> k (x * q) (s + 1) - 1
+.     | return x s -> x * 100 + s * p
+.
+> passing 2 3 2
+> tail 2 3 2
+> passing 5 2 3 + tail 5 2 3
+> passing 2 3 2
