@@ -110,7 +110,7 @@ file b =
   let c144 = b; let c145 = b; let c146 = b; let c147 = b; let c148 = b; let c149 = b; let c150 = b; let c151 = b; let c152 = b; let c153 = b; let c154 = b; let c155 = b
   let c156 = b; let c157 = b; let c158 = b
   let t = Token
-  let out = FileOut.create "/dev/null"
+  let out = FileOut.create "wide_captures.txt"
   let finish u =
     FileOut.close out
     spend t + c0 + c1 + c2 + c3 + c4 + c5 + c6 + c7 + c8 + c9 + c10 + c11 + c12 + c13 + c14 + c15 + c16 + c17 + c18 + c19 +
