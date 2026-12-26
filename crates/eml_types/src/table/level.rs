@@ -1020,7 +1020,7 @@ pub(crate) struct Suspect {
 }
 
 /// 閉路のパスのグラフの節点。`Ty`の節点は`Ty`の番号、束縛したrowの変数は型の節点の後の番号を持つ。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Node {
     Ty(Ty),
     Row(RowVar),
@@ -1134,7 +1134,7 @@ impl Tarjan {
 impl Table<'_> {
     /// 閉路のパス。窓のメンバーから1回のTarjanの算法で強連結成分を求め、2つ以上の節点を持つ成分(結び目)ごとに、
     /// その中の窓のメンバーをすべて切る。型の変数は`Error`に、rowの変数は`<| Error>`に束ね直す。結び目ごとに、
-    /// 閉路を閉じた束ねのspanを返す(`closing_seat`)。窓が空ならすぐに終わる。
+    /// 最後の束ねのspanを返す(docs/spec/types.mdの「推論」)。窓が空ならすぐに終わる。
     ///
     /// どの閉路も見つかる。閉路を閉じた最後の束ねは、探索が予算を使い切ったか窓が空でなかったので、窓にあるから
     /// である。閉路は窓のメンバーの束縛を通るので、結び目の窓のメンバーをすべて切ると、結び目の中の閉路は残らない。
@@ -1154,7 +1154,7 @@ impl Table<'_> {
             let slot = walk.slot(member_node(suspect.var));
             walk.seat[slot] = position as u32;
         }
-        // 切るメンバーと、結び目ごとの閉路を閉じた束ねの窓での位置。束縛は歩きの後で書き換える
+        // 切るメンバーと、結び目ごとの最後の束ねの窓での位置。束縛は歩きの後で書き換える
         let mut cuts: Vec<Node> = Vec::new();
         let mut knots: Vec<u32> = Vec::new();
         for suspect in &window {
@@ -1182,8 +1182,8 @@ impl Table<'_> {
                     .copied()
                     .filter(|&member| walk.seat[walk.slot(member)] != u32::MAX)
                     .collect();
-                if !members.is_empty() {
-                    knots.push(self.closing_seat(&component, |node| walk.seat[walk.slot(node)]));
+                if let Some(last) = members.iter().map(|&node| walk.seat[walk.slot(node)]).max() {
+                    knots.push(last);
                     cuts.extend(members);
                 } else {
                     // 閉路の最後の束ねは窓にあるので起きない。起きれば、結び目の束縛した変数をすべて切る
@@ -1218,77 +1218,6 @@ impl Table<'_> {
             .into_iter()
             .map(|last| window.get(last as usize).and_then(|suspect| suspect.span))
             .collect()
-    }
-
-    /// 結び目`component`の閉路を閉じた束ねの、窓での位置。窓での位置がt以下のメンバーの束縛と、窓が開く前の束縛
-    /// だけで結び目が閉路を持つ、最も小さいtである。結び目の中で最初に閉路を閉じた束ねで、後で結び目に入った束ね
-    /// ではない。閉路が1つの結び目なら、予算の中ではこの束ねが断られるので、報告は予算の両側で同じ式を指す
-    /// (docs/spec/types.mdの「推論」)。tは位置の二分探索で求め、各回で結び目の中だけを深さ優先にたどる。結び目の
-    /// 節点の数をk、そこから出る辺の数をeとして、手間はO((k + e) log k)である。
-    /// 結び目は切ったときにしかできず、それはE2005を得る本体だけである。`seat`は窓のメンバーでない節点に`u32::MAX`を
-    /// 返す。
-    fn closing_seat(&self, component: &[Node], seat: impl Fn(Node) -> u32) -> u32 {
-        let mut seats: Vec<u32> = component
-            .iter()
-            .map(|&node| seat(node))
-            .filter(|&seat| seat != u32::MAX)
-            .collect();
-        seats.sort_unstable();
-        // メンバーが1つなら、その束ねが閉路を閉じた。よくある場合で、結び目の索引を作らずに済ませる
-        if let [only] = seats[..] {
-            return only;
-        }
-        let local: FxHashMap<Node, usize> = component
-            .iter()
-            .enumerate()
-            .map(|(index, &node)| (node, index))
-            .collect();
-        // 位置がt以下の束縛だけで、結び目の中に閉路があるか。色は0が未訪問、1が道の上、2が済み
-        let cyclic = |t: u32| {
-            let mut color = vec![0u8; component.len()];
-            let mut frames: Vec<(Node, Cursor)> = Vec::new();
-            for (start, &root) in component.iter().enumerate() {
-                if color[start] != 0 {
-                    continue;
-                }
-                color[start] = 1;
-                frames.push((root, Cursor::default()));
-                while let Some((node, cursor)) = frames.last_mut() {
-                    let node = *node;
-                    let next = if seat(node) > t && seat(node) != u32::MAX {
-                        None
-                    } else {
-                        self.next_edge(node, cursor)
-                    };
-                    match next {
-                        Some(next) => match local.get(&next) {
-                            Some(&index) if color[index] == 1 => return true,
-                            Some(&index) if color[index] == 0 => {
-                                color[index] = 1;
-                                frames.push((next, Cursor::default()));
-                            }
-                            _ => {}
-                        },
-                        None => {
-                            color[local[&node]] = 2;
-                            frames.pop();
-                        }
-                    }
-                }
-            }
-            false
-        };
-        // 最も後の位置では、結び目全体が強連結なので閉路がある
-        let (mut low, mut high) = (0, seats.len() - 1);
-        while low < high {
-            let middle = (low + high) / 2;
-            if cyclic(seats[middle]) {
-                high = middle;
-            } else {
-                low = middle + 1;
-            }
-        }
-        seats[low]
     }
 
     /// 最後のモードの書き出しが、前に読んでから閉路に出会ったか(`Exporter`)。読むと印を消すので、同じ閉路を2度

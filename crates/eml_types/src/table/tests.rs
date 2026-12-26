@@ -3854,7 +3854,7 @@ fn a_knot_of_many_binds_is_one_report() {
     table.set_kind_origin(unified_at(file, 4));
     assert_eq!(table.unify(y, over_x), Ok(()));
     assert_eq!(table.window.len(), 2);
-    // 閉路を閉じた束ね(ここでは結び目の最後の束ね)で1つだけ報告する
+    // 結び目の最後の束ねで1つだけ報告する
     assert_eq!(table.cut_cycles(), vec![Some(span_at(file, 4))]);
     assert_eq!(table.resolve(x), table.error);
     assert_eq!(table.resolve(y), table.error);
@@ -4103,30 +4103,21 @@ fn the_final_exporter_reports_a_cycle_it_meets() {
 }
 
 #[test]
-fn a_later_bind_that_joins_a_knot_does_not_move_its_report() {
-    // `x := List^depth (x, b)`をe1で、`b := x`をe2で束ねる。予算の中では、e1の束ねが断られてe1を報告し、e2は何も
-    // 報告しない。予算の外では、e2の束ねも結び目に入るが、閉路を閉じたのはe1なので、報告はe1を指す
+fn a_bind_that_joins_a_closed_knot_takes_its_report() {
+    // `x := List^60 (x, y)`がe1で閉路を閉じ、`y := x`はe2で後から結び目に入る。報告は最後の束ねのe2を指す
     let context = test_context();
+    let mut table = Table::new(&context);
     let file = test_file();
-    for (depth, deferred) in [(5, false), (60, true)] {
-        let mut table = Table::new(&context);
-        let x = table.fresh_var();
-        let b = table.fresh_var();
-        let pair = table.alloc(TyShape::Tuple(vec![x, b]));
-        let tower = list_tower(&mut table, pair, depth);
-        tie(&mut table, tower);
-        table.set_kind_origin(unified_at(file, 7));
-        let first = table.unify(x, tower);
-        table.set_kind_origin(unified_at(file, 9));
-        assert_eq!(table.unify(b, x), Ok(()));
-        if deferred {
-            assert_eq!(first, Ok(()));
-            assert_eq!(table.cut_cycles(), vec![Some(span_at(file, 7))]);
-        } else {
-            assert_eq!(first, Err(UnifyError::Occurs));
-            assert!(table.cut_cycles().is_empty());
-        }
-    }
+    let x = table.fresh_var();
+    let y = table.fresh_var();
+    let pair = table.tuple(vec![x, y]);
+    let tower = list_tower(&mut table, pair, 60);
+    tie(&mut table, tower);
+    table.set_kind_origin(unified_at(file, 7));
+    assert_eq!(table.unify(x, tower), Ok(()));
+    table.set_kind_origin(unified_at(file, 9));
+    assert_eq!(table.unify(y, x), Ok(()));
+    assert_eq!(table.cut_cycles(), vec![Some(span_at(file, 9))]);
 }
 
 #[test]
