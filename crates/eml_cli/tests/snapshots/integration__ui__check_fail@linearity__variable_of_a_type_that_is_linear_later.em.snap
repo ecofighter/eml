@@ -1,0 +1,13 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/variable_of_a_type_that_is_linear_later.em
+---
+error[E3007]: the variable `w` has the linear type `Box (once Unit -> Int)`
+  --> check-fail/linearity/variable_of_a_type_that_is_linear_later.em:16:5
+   |
+16 |     var w = fresh ()
+   |     ^^^^^^^^^^^^^^^^ a `var` variable must be unrestricted or a `MutArray`
+   |
+   = note: reading a `var` variable copies its value, so only a `MutArray` variable can hold a linear value
+   = help: bind the value with `let` and pass `w` on instead of keeping it in a `var` variable

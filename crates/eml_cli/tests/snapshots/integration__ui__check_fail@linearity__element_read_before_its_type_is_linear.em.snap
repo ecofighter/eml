@@ -1,0 +1,12 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/element_read_before_its_type_is_linear.em
+---
+error[E3001]: a linear value is used where an unrestricted value is expected
+  --> check-fail/linearity/element_read_before_its_type_is_linear.em:16:13
+   |
+16 |     let b = a[0]
+   |             ^^^^ this expression
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once

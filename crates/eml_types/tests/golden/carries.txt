@@ -31808,7 +31808,6 @@ carry run temporary +38:15-+38:19 var multi: +38:26-+38:40 Call choose
 carry run temporary +38:15-+38:19 var row0: +38:26-+38:40 Call choose
 carry run temporary +38:20-+38:24 var multi: +38:26-+38:40 Call choose
 carry run temporary +38:20-+38:24 var row0: +38:26-+38:40 Call choose
-carry run temporary +38:26-+38:40 var multi: +38:10-+38:41 Call choose
 carry run temporary +42:5-+42:17 var multi: +42:19-+42:76 Call choose
 order run +27:5-+34:31 multi: local g +25:10-+25:11, local f +25:12-+25:13, state +27:35-+27:41, return x +25:8-+25:9 +34:7-+34:31
 order run +27:5-+34:31 row0: local g +25:10-+25:11, local f +25:12-+25:13, state +27:35-+27:41, return x +25:8-+25:9 +34:7-+34:31

@@ -212,7 +212,7 @@ impl BodyCheck<'_, '_> {
         let range = self.body.exprs[id].range;
         self.with_kind_origin(range, KindReason::Unified, |this| {
             this.table
-                .kind_at_most(element, Bound::Const(Linearity::Unr))
+                .kind_at_most_when_solved(element, Bound::Const(Linearity::Unr))
         });
     }
 

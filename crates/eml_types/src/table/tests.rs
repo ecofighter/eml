@@ -295,8 +295,9 @@ fn binding_a_variable_passes_the_kind_of_its_type_to_the_variable() {
     let (a, ra) = table.fresh_rigid("a");
     let v = table.fresh_var();
     // v の Kind は Unr でなければならない。v を a に束縛すると、a の Kind も Unr になる
-    table.kind_at_most(v, Bound::Const(Linearity::Unr));
+    table.kind_at_most_when_solved(v, Bound::Const(Linearity::Unr));
     assert_eq!(table.unify(v, a), Ok(()));
+    table.solve_kinds();
     let mu = table.rigid_linearity(ra);
     assert_eq!(
         residual_of(&table.linearity, &[mu]),
@@ -937,6 +938,7 @@ fn a_kind_bound_of_a_shared_type_is_one_bound() {
     for _ in 0..SHARED_DEPTH {
         shared = table.tuple(vec![shared, shared]);
     }
+    table.solve_kinds();
     let before = table.linearity.constraints.len();
     let Bound::Var(joint) = table.kind_bound(shared) else {
         panic!("two variables join into a variable")
@@ -979,9 +981,10 @@ fn each_walk_ends_before_the_next_one_starts() {
     let x = table.fresh_var();
     let pair = table.tuple(vec![x, int]);
     // エントリごとに印の処理を終えていなければ、次のエントリの開始で debug ビルドが止まる
-    assert!(matches!(table.kind_bound(pair), Bound::Var(_)));
     let v = table.fresh_var();
     assert_eq!(table.unify(v, pair), Ok(()));
+    table.solve_kinds();
+    assert!(matches!(table.kind_bound(pair), Bound::Var(_)));
     assert_eq!(table.kind_vars(pair), (Vec::new(), Vec::new()));
     assert!(matches!(table.kind_bound(pair), Bound::Var(_)));
 }
@@ -2817,28 +2820,84 @@ fn deep_kind_bound_does_not_recurse() {
     let mx = table.fresh_lin_var();
     let x = table.fresh_var_with(mx);
     let chain = deep_kind_chain(&mut table, x);
+    table.solve_kinds();
     assert_eq!(table.kind_bound(chain), Bound::Var(mx));
 }
 
-/// 束ねる前に親の上限を覚えても、後で束ねた変数の上限は親の上限に届く。束ねが`kind_bound(T) ≤ μ`を足すためである。
+/// 変数を束ねる前に問うても、束ねた型で答える。`y`のKind変数に足した下限の`Lin`は値のKindではないので、`y`を`Int`に
+/// 束ねれば、組は`Unr`である。
 #[test]
-fn a_variable_bound_after_its_parent_was_bounded_still_reaches_the_parent() {
+fn a_kind_asked_before_a_variable_is_bound_reads_the_bound_type() {
     let context = test_context();
     let mut table = Table::new(&context);
+    let int = table.int;
     // `residual_of`は残す変数を0から数え直すので、残す`μ`を最初に作る
     let (b, rb) = table.fresh_rigid("b");
     let x = table.fresh_var();
-    let y = table.fresh_var();
+    let my = table.fresh_lin_var();
+    let y = table.fresh_var_with(my);
     let pair = table.tuple(vec![x, y]);
-    let first = table.fresh_lin_var();
-    table.kind_at_most(pair, Bound::Var(first));
+    let v = table.fresh_var();
+    table.require_lin(Bound::Const(Linearity::Lin), Bound::Var(my));
+    assert_eq!(table.unify(v, pair), Ok(()));
+    table.kind_at_most_when_solved(pair, Bound::Const(Linearity::Unr));
     assert_eq!(table.unify(x, b), Ok(()));
-    table.kind_at_most(pair, Bound::Const(Linearity::Unr));
+    assert_eq!(table.unify(y, int), Ok(()));
+    table.solve_kinds();
+    assert_eq!(solve(&table.linearity).1, Vec::<usize>::new());
     let mu = table.rigid_linearity(rb);
     assert_eq!(
         residual_of(&table.linearity, &[mu]),
         vec![(Bound::Var(mu), Bound::Const(Linearity::Unr))]
     );
+}
+
+/// 制約の由来は、解いた時点でなく問うた時点のものである。
+#[test]
+fn a_kind_question_keeps_the_origin_it_was_asked_with() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let ml = table.fresh_lin_var();
+    let linear = table.fresh_var_with(ml);
+    table.require_lin(Bound::Const(Linearity::Lin), Bound::Var(ml));
+    let file = eml_diagnostics::SourceFiles::new().add("test.em", "");
+    table.set_kind_origin(origin_at(file, 0));
+    table.kind_at_most_when_solved(linear, Bound::Const(Linearity::Unr));
+    table.set_kind_origin(origin_at(file, 1));
+    table.solve_kinds();
+    let (_, violated) = solve(&table.linearity);
+    let origins: Vec<Provenance> = violated
+        .iter()
+        .map(|&index| table.linearity.origins[index].clone())
+        .collect();
+    assert_eq!(origins, vec![origin_at(file, 0)]);
+}
+
+/// 型が解けた後の問いは、列に残らず、その場で制約になる。
+#[test]
+fn a_kind_asked_after_the_types_are_solved_is_a_constraint_at_once() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let (a, ra) = table.fresh_rigid("a");
+    table.solve_kinds();
+    table.kind_at_most_when_solved(a, Bound::Const(Linearity::Unr));
+    let mu = table.rigid_linearity(ra);
+    let problem = table.into_problem(Vec::new(), OwnVars::default());
+    assert_eq!(
+        residual_of(&problem.lin, &[mu]),
+        vec![(Bound::Var(mu), Bound::Const(Linearity::Unr))]
+    );
+}
+
+#[test]
+#[should_panic(expected = "a Kind was asked but never solved")]
+fn a_problem_taken_with_an_open_kind_question_panics() {
+    let context = test_context();
+    let mut table = Table::new(&context);
+    let int = table.int;
+    let v = table.fresh_var();
+    assert_eq!(table.unify(v, int), Ok(()));
+    table.into_problem(Vec::new(), OwnVars::default());
 }
 
 /// 捕まえた値と前の引数の上限を1つのjoinに持つので、制約は捕まえた値ごとに2つ、矢印ごとに3つまでである。
@@ -2855,6 +2914,7 @@ fn a_closure_over_many_values_adds_three_constraints_per_arrow() {
         ty = table.function_with(param, lin, Row::pure(), ty);
     }
     let captured: Vec<Ty> = (0..CAPTURED).map(|_| table.fresh_var()).collect();
+    table.solve_kinds();
     let before = table.linearity.constraints.len();
     table.closure_kinds(ty, ARROWS, &captured);
     assert!(table.linearity.constraints.len() - before <= 2 * CAPTURED + 3 * ARROWS);
@@ -2921,6 +2981,7 @@ fn a_kind_bound_ends_on_a_cycle() {
         unreachable!("a fresh variable")
     };
     table.ty_vars[id.0 as usize].binding = Some(tuple);
+    table.solve_kinds();
     assert_eq!(table.kind_bound(tuple), Bound::Var(mx));
 }
 
@@ -2945,6 +3006,7 @@ fn closure_kinds_returns_its_join_variables() {
     let bs: Vec<KindVar> = (0..3).map(|_| table.fresh_lin_var()).collect();
     let params: Vec<Ty> = bs.iter().map(|&b| table.fresh_var_with(b)).collect();
     let (ty, m) = arrows_over(&mut table, &params);
+    table.solve_kinds();
     let before = table.linearity.constraints.len();
     let joins = table.closure_kinds(ty, 3, &[]);
     let [k1, k2] = joins[..] else {
@@ -2972,6 +3034,7 @@ fn closure_kinds_returns_its_join_variables() {
     let b1 = table.fresh_lin_var();
     let params: Vec<Ty> = (0..3).map(|_| table.fresh_var_with(b1)).collect();
     let (ty, _) = arrows_over(&mut table, &params);
+    table.solve_kinds();
     assert_eq!(table.closure_kinds(ty, 3, &[]), Vec::new());
     // (d) 捕まえた値と引数の上限を1つのjoinにする
     let mut table = Table::new(&context);
@@ -2980,6 +3043,7 @@ fn closure_kinds_returns_its_join_variables() {
     let b1 = table.fresh_lin_var();
     let param = table.fresh_var_with(b1);
     let (ty, m) = arrows_over(&mut table, &[param]);
+    table.solve_kinds();
     let before = table.linearity.constraints.len();
     let joins = table.closure_kinds(ty, 1, &[captured]);
     let [k] = joins[..] else {
@@ -3349,7 +3413,7 @@ fn a_cut_drops_every_memo() {
     let x = table.fresh_var();
     let tower = list_tower(&mut table, x, 60);
     tie(&mut table, tower);
-    // 類と`settled`と`kind_memo`にも項目を作る
+    // 類と`settled`にも項目を作る
     let a = table.fresh_var();
     let b = table.fresh_var();
     let (pa, pb) = (table.tuple(vec![a]), table.tuple(vec![b]));
@@ -3357,7 +3421,6 @@ fn a_cut_drops_every_memo() {
     let (error, int) = (table.error, table.int);
     let (ea, eb) = (table.tuple(vec![error]), table.tuple(vec![int]));
     assert_eq!(table.unify(ea, eb), Ok(()));
-    table.kind_bound(pa);
     // 衝突の覚え書きも作る
     let string = table.string;
     let (ca, cb) = (table.tuple(vec![int]), table.tuple(vec![string]));
@@ -3381,11 +3444,9 @@ fn a_cut_drops_every_memo() {
             .any(|(i, &p)| p as usize != i)
     );
     assert!(!table.settled.is_empty());
-    assert!(table.kind_memo.iter().any(Option::is_some));
     let binds = table.binds;
     assert_eq!(table.cut_cycles().len(), 1);
     assert!(table.caps.iter().all(|&cap| cap == level::UNKNOWN));
-    assert!(table.kind_memo.iter().all(Option::is_none));
     assert!(
         table
             .classes

@@ -155,8 +155,10 @@ impl BodyCheck<'_, '_> {
         let range = self.body.exprs[expr].range;
         let name = self.program.value_name(decl).to_string();
         self.with_kind_origin(range, KindReason::Passed(name), |this| {
-            this.table
-                .kinds_at_most(resolved, Bound::Const(Linearity::Unr));
+            for &ty in resolved {
+                this.table
+                    .kind_at_most_when_solved(ty, Bound::Const(Linearity::Unr));
+            }
         });
     }
 

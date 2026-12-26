@@ -9,6 +9,7 @@ impl Table<'_> {
     /// 見た順に重複なく集め、`Unr`を落とす。なければ`Unr`、1つならそれ、2つ以上なら新しい変数`κ`を作って各上限を
     /// `κ`以下にする。データ型では、Kindに効く位置の型引数だけを見る。複合の節点の上限は`kind_memo`に覚えるので、
     /// 部分を共有する型も、何度読む型も、節点ごとに1回だけ求める(docs/implementation/architecture.mdの「`eml_types`の内部」)。
+    /// 未束縛の型変数を含みうる型は、`solve_kinds`の後にだけ渡す。推論の間は`kind_at_most_when_solved`で問う。
     pub fn kind_bound(&mut self, ty: Ty) -> Bound<Linearity> {
         let root = self.resolve(ty);
         if let Some(bound) = self.leaf_bound(root) {
@@ -24,10 +25,8 @@ impl Table<'_> {
                     if self.kind_memo[node.0 as usize].is_some() {
                         continue;
                     }
-                    // 閉路のある表では、開いたままの節点にもう一度着きうる。そこでは`Unr`を読むので歩きは終わり、
-                    // 根の上限は閉路の上の部分を1度ずつ数えたjoinになる。閉路の上のほかの節点の覚え書きは、開いた
-                    // 根の`Unr`を読んで作ったものなので正しくない。閉路は切るまでの間にしかなく、切ると覚え書きを
-                    // 捨てるので、その間はほかの節点の覚え書きに頼らない
+                    // Kindを問うのは閉路を切った後なので、開いたままの節点には着かないはずである。閉路が残って
+                    // いても、`Unr`を読んで歩きを終える
                     self.kind_memo[node.0 as usize] = Some(Bound::Const(Linearity::Unr));
                     walk.expand(
                         node,
@@ -73,7 +72,10 @@ impl Table<'_> {
                 .then_some(Bound::Const(Linearity::Lin)),
             TyShape::Tuple(_) => None,
             TyShape::Fn { lin, .. } => Some(arrow_bound(*lin)),
-            TyShape::Var(var) => Some(Bound::Var(self.ty_vars[var.0 as usize].linearity)),
+            TyShape::Var(var) => {
+                debug_assert!(self.solved, "a Kind asked before the types are solved");
+                Some(Bound::Var(self.ty_vars[var.0 as usize].linearity))
+            }
             TyShape::Rigid(rigid) => Some(Bound::Var(self.rigid_linearity(*rigid))),
             TyShape::Error => Some(Bound::Const(Linearity::Unr)),
         }
@@ -136,14 +138,25 @@ impl Table<'_> {
         self.require_lin(bound, upper);
     }
 
-    /// `tys` のどの Kind も `upper` 以下であること。同じ上限には制約を1つだけ出す。
-    pub fn kinds_at_most(&mut self, tys: &[Ty], upper: Bound<Linearity>) {
-        let mut seen = FxHashSet::default();
-        for &ty in tys {
+    /// 解けた後の`ty`のKindが`upper`以下であること。推論の間は型、上限、今の由来を記録するだけで、`solve_kinds`が
+    /// 制約にする。未束縛の型変数のKind変数を推論の間に読むと、束ねた型の上限でなく、その変数に足した下限まで
+    /// 上限に入り、後で`Unr`の型に決まる値を線形とみなす(docs/spec/types.mdの「推論」)。
+    pub fn kind_at_most_when_solved(&mut self, ty: Ty, upper: Bound<Linearity>) {
+        if self.solved {
+            // 問いは捨てない。捨てると制約を1つ失い、線形な値を何度も使うプログラムを受理しうる
+            self.kind_at_most(ty, upper);
+        } else {
+            self.asks.push((ty, upper, self.kind_origin.clone()));
+        }
+    }
+
+    /// 本体の型が解けたとして、記録した問いを問うた順に制約にする。閉路のパスと決まらない変数の既定の型の後で、
+    /// 使用回数と持ち越しのパスの前に呼ぶ(`check::finish_body`)。
+    pub fn solve_kinds(&mut self) {
+        self.solved = true;
+        for (ty, upper, origin) in std::mem::take(&mut self.asks) {
             let bound = self.kind_bound(ty);
-            if seen.insert(bound) {
-                self.require_lin(bound, upper);
-            }
+            self.linearity.require(bound, upper, origin);
         }
     }
 

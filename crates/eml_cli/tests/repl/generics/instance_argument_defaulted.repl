@@ -1,0 +1,20 @@
+# インスタンスで解いた型引数は、入力の型が決まった後に`Unr`かを問う。`size`を解いたとき`Option`の引数はまだ決まらず、
+# 入力の終わりに`Unit`になる。`pick`は`once`の型でも動くので、その型引数の下限は`Lin`だが、値のKindではない
+> data Box a = | Box { v : Option a }
+> pick : Int -> Box a -> Box a
+. pick n x =
+.   if n == 0 then x
+.   else
+.     let Box { v } = pick 0 (Box { v = Some (fn () -> 1 : once Unit -> Int) })
+.     let m = match v with
+.       | Some k -> k ()
+.       | None -> 0
+.     x
+.
+> class Size a where
+.   size : a -> Int
+.
+> instance Size (Option a) where
+.   size o = 1
+.
+> size (pick 0 (Box { v = None })).v

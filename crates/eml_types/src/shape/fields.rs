@@ -502,11 +502,6 @@ data R <e> <f> = | R { a : Unit -> <e> Int, b : Unit -> <Tick | e> Int, c : F <e
                 let node = table.alloc(TyShape::Con(constructor.ty, args, rows));
                 let fields = signatures.fields(id);
                 let mut nodes = FieldNodes::default();
-                let held: Vec<u32> = fields
-                    .held(&mut table, node, &mut nodes)
-                    .into_iter()
-                    .map(|(field, _)| field)
-                    .collect();
                 let count = constructor.fields.len() as u32;
                 let substituted: Vec<Ty> = (0..count)
                     .map(|field| fields.ty(&mut table, node, field, &mut nodes))
@@ -521,6 +516,13 @@ data R <e> <f> = | R { a : Unit -> <e> Int, b : Unit -> <Tick | e> Int, c : F <e
                     spine = ret;
                 }
                 assert_eq!(table.unify(spine, node), Ok(()));
+                // Kindを問うのは、型引数を束ね終えてからである
+                table.solve_kinds();
+                let held: Vec<u32> = fields
+                    .held(&mut table, node, &mut nodes)
+                    .into_iter()
+                    .map(|(field, _)| field)
+                    .collect();
                 let mut expected = Vec::new();
                 for (field, (&new, &old)) in (0..).zip(substituted.iter().zip(&instantiated)) {
                     let mut exporter = Exporter::named(&table, &mut types, &names);

@@ -1138,8 +1138,8 @@ impl Table<'_> {
     ///
     /// どの閉路も見つかる。閉路を閉じた最後の束ねは、探索が予算を使い切ったか窓が空でなかったので、窓にあるから
     /// である。閉路は窓のメンバーの束縛を通るので、結び目の窓のメンバーをすべて切ると、結び目の中の閉路は残らない。
-    /// 何かを切ったら、表の覚え書きをすべて捨てる。どの覚え書きも、切った束縛を通して求めたものでありうるからである
-    /// (docs/implementation/architecture.mdの「`eml_types` の内部」)。窓は、切ったかどうかによらず空にする。
+    /// 何かを切ったら、切った束縛を通して求めたものでありうる覚え書きをすべて捨てる(`forget_memos`)。窓は、切ったか
+    /// どうかによらず空にする。
     pub(crate) fn cut_cycles(&mut self) -> Vec<Option<Span>> {
         if self.window.is_empty() {
             return Vec::new();
@@ -1336,11 +1336,11 @@ impl Table<'_> {
         }
     }
 
-    /// 切った後に、表のすべての覚え書きを捨てる(docs/implementation/architecture.mdの「`eml_types` の内部」の
-    /// 覚え書きの表)。覚え書きを足すときは、ここに1行を足す。
+    /// 切った後に、束縛を通して求めた覚え書きをすべて捨てる(docs/implementation/architecture.mdの
+    /// 「`eml_types` の内部」の覚え書きの表)。覚え書きを足すときは、ここに1行を足す。`kind_memo`は捨てない。最後の
+    /// 閉路のパスより前には変数のない宣言の型の項目しかなく、切っても変わらないからである。
     fn forget_memos(&mut self) {
         self.caps.fill(UNKNOWN);
-        self.kind_memo.fill(None);
         for info in &self.ty_vars {
             info.skip.set(None);
         }

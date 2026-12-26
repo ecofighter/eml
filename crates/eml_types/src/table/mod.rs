@@ -338,6 +338,11 @@ pub(crate) struct Table<'c> {
     clashes: FxHashMap<(Ty, Ty), Option<(Label, Label)>>,
     /// 複合の型の節点ごとのKindの上限(`kinds.rs`)。`Ty`で引き、まだ求めていない節点は`None`である。
     kind_memo: Vec<Option<Bound<Linearity>>>,
+    /// 型が解けるのを待つKindの問い。型、その上限、問うた所の由来である。`solve_kinds`が問うた順に制約にする
+    /// (`kinds.rs`)。
+    asks: Vec<(Ty, Bound<Linearity>, Provenance)>,
+    /// 本体の型が解けたか。`solve_kinds`が立て、後は型変数を束ねない。
+    solved: bool,
     /// 閉路の確認がまだ済んでいない束ね(容疑者)の列。次の閉路のパスが読んで空にする(`level.rs`)。
     window: Vec<Suspect>,
     /// 束縛を書いた回数。閉路のパスで切ったときも進める。型を書き出した記録が表より古いかを見分ける(`export.rs`)。
@@ -367,6 +372,8 @@ impl<'c> Table<'c> {
 
     /// 集めた Kind の制約を取り出す。型の書き出しは SCC の解が出た後なので、表の形は残す。
     pub fn take_problem(&mut self, instances: Vec<Instance>, own: OwnVars) -> KindProblem {
+        // 問いを残したまま取り出すと制約を1つ失い、線形な値を何度も使うプログラムを受理しうる
+        assert!(self.asks.is_empty(), "a Kind was asked but never solved");
         KindProblem {
             lin: std::mem::take(&mut self.linearity),
             mult: std::mem::take(&mut self.multiplicity),
@@ -426,6 +433,8 @@ impl<'c> Table<'c> {
             settled: FxHashSet::default(),
             clashes: FxHashMap::default(),
             kind_memo: Vec::new(),
+            asks: Vec::new(),
+            solved: false,
             window: Vec::new(),
             binds: 0,
             cycle_seen: Cell::new(false),

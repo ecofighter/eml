@@ -440,9 +440,11 @@ impl Table<'_> {
         let checked = self.escape_checked(Binding::Ty(var, ty))?;
         let ty = checked.binding.ty();
         let mu = self.ty_vars[var.0 as usize].linearity;
-        // 束ねる前に`var`を`Var(μ)`として覚えた上限は、この制約で束ねた型の上限にも届く(`kind_bound`)
-        let bound = self.kind_bound(ty);
-        self.require_lin(bound, Bound::Var(mu));
+        debug_assert!(
+            !self.solved,
+            "a type variable bound after the Kinds were asked"
+        );
+        self.kind_at_most_when_solved(ty, Bound::Var(mu));
         let binding = &mut self.ty_vars[var.0 as usize].binding;
         // 上書きすると等式を1つ失い、型の合わないプログラムを受理して、安全なコードがメモリを壊しうる
         assert!(binding.is_none(), "a type variable bound twice");

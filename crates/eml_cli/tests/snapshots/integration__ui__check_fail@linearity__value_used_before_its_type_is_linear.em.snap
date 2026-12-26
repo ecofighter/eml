@@ -1,0 +1,35 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/value_used_before_its_type_is_linear.em
+---
+error[E3002]: `r` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/value_used_before_its_type_is_linear.em:17:11
+   |
+16 |   let s = same r
+   |                - first used here
+17 |   consume r + consume s
+   |           ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3003]: `both` must be used exactly once, but it is not used
+  --> check-fail/linearity/value_used_before_its_type_is_linear.em:23:7
+   |
+23 |   let both = [r, s]
+   |       ^^^^ `both` is bound here
+24 |   consume r
+   |            - `both` is not used before the end of this scope
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: pass `both` to `drop`
+
+error[E3002]: `r` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/value_used_before_its_type_is_linear.em:24:11
+   |
+23 |   let both = [r, s]
+   |               - first used here
+24 |   consume r
+   |           ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once

@@ -667,6 +667,8 @@ fn finish_body<'c>(
     let missed = missed_cycle(&table, file, body_range);
     debug_assert!(missed.is_none(), "a `:type` export met a cycle");
     diagnostics.extend(missed);
+    // ここから後は型を束ねない。Kindは、解けた型にだけ問う(docs/spec/types.mdの「推論」)
+    table.solve_kinds();
     var::classify(file, body, &mut table, types, &mut typing);
     scope::report(
         program,
@@ -682,7 +684,14 @@ fn finish_body<'c>(
     }
     let reliable = usage::reliable(body, diagnostics.is_empty()) && !linear_head;
     let implicit_drops = usage::constrain(
-        program, file, body, &typing, signatures, &mut table, types, reliable,
+        program,
+        file,
+        body,
+        &mut typing,
+        signatures,
+        &mut table,
+        types,
+        reliable,
     );
     carry::constrain(
         program,

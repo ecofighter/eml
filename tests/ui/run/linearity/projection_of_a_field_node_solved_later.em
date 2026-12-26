@@ -1,6 +1,6 @@
 -- As in projection_of_a_field_solved_later.em, but the declared field type is `Box a`, so a projection makes a new type
--- node for it. `same r.f0` asks the Kind of the node of `r.f0` while the argument of `r` is open. The discards of
--- `f0` and `f1` must not reuse that answer.
+-- node for it. `same r.f0` passes the node of `r.f0` while the argument of `r` is open, and the projections discard `f0`
+-- and `f1` through the same nodes. The Kind of a node must be the one it has at the end of the body.
 data R a = | R { f0 : Box a, f1 : Box a }
 data Box a = | Box { v : a }
 

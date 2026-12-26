@@ -128,7 +128,7 @@ pub(crate) fn constrain(
     program: &Program,
     file: FileId,
     body: &Body,
-    typing: &BodyTyping,
+    typing: &mut BodyTyping,
     signatures: &Signatures,
     table: &mut Table,
     types: &mut TypeStore,
@@ -157,6 +157,7 @@ pub(crate) fn constrain(
         .filter(|group| group.recursive)
         .flat_map(|group| group.members.iter().copied())
         .collect();
+    let field_nodes = std::mem::take(&mut typing.field_nodes);
     let mut usage = Usage {
         program,
         file,
@@ -183,7 +184,7 @@ pub(crate) fn constrain(
         recursive,
         groups: Vec::new(),
         group_of: FxHashMap::default(),
-        field_nodes: FieldNodes::default(),
+        field_nodes,
     };
     let uses = usage.expr(body.root);
     for &param in &body.params {
@@ -273,8 +274,7 @@ struct Usage<'a, 'c> {
     groups: Vec<ProjectionGroup>,
     /// 値の型の節点から、`groups`の中の番号への対応。
     group_of: FxHashMap<Ty, usize>,
-    /// このパスが作ったフィールドの型の節点。推論の間の`BodyTyping::field_nodes`は使わない。捨てるフィールドを、この
-    /// パスの時点で解けているKindで決めるためである(docs/spec/types.mdの「フィールドの解決」)。
+    /// フィールドの型の節点。推論が作ったものに足していく(`BodyTyping::field_nodes`)。
     field_nodes: FieldNodes,
 }
 

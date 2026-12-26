@@ -3,7 +3,7 @@
 use eml_diagnostics::TextRange;
 use eml_hir::{Closure, EffectId, ExprId, OpClause, OpMultiplicity, PatId, PatKind, ReturnClause};
 
-use crate::kind::{KindReason, OperationSide};
+use crate::kind::{Bound, KindReason, OperationSide};
 use crate::table::{ArrowLin, Label, Row, Ty, TyShape};
 use crate::ty::Linearity;
 
@@ -154,22 +154,24 @@ impl BodyCheck<'_, '_> {
                     .table
                     .function_with(ty, ArrowLin::Known(lin), outer.clone(), result),
                 Some(sigma) => {
-                    // `once` の `k v` は `once` の継続を捕まえるので、2つ目の矢印も `Lin` になる
+                    // `k v`の部分適用は`k`と`v`を捕まえる。`once`の`k`を捕まえれば、2つ目の矢印は`Lin`になる。`multi`の
+                    // `k`は`Unr`なので、2つ目の矢印は`v`のKind以上になる。コンストラクタやラムダの部分適用と同じ規則で
+                    // ある(docs/spec/types.mdの「関数型」)
                     let inner_lin = match lin {
                         Linearity::Lin => ArrowLin::Known(Linearity::Lin),
-                        Linearity::Unr => self.table.fresh_arrow_lin(),
+                        Linearity::Unr => {
+                            let captured = self.table.fresh_lin_var();
+                            self.table
+                                .kind_at_most_when_solved(ty, Bound::Var(captured));
+                            ArrowLin::Var(captured)
+                        }
                     };
                     let inner = self
                         .table
                         .function_with(sigma, inner_lin, outer.clone(), result);
                     // `k v` は部分適用で何も起こさないので、最初の矢印の row は空の閉じた row にする
-                    let continuation =
-                        self.table
-                            .function_with(ty, ArrowLin::Known(lin), Row::pure(), inner);
-                    // `k v` の部分適用は `v` を捕まえるので、2つ目の矢印は `a` の Kind 以上になる。コンストラクタや
-                    // ラムダの部分適用と同じ規則である (docs/spec/types.md の「関数型」)
-                    self.table.closure_kinds(continuation, 2, &[]);
-                    continuation
+                    self.table
+                        .function_with(ty, ArrowLin::Known(lin), Row::pure(), inner)
                 }
             };
             self.bind_pat(k, continuation);
