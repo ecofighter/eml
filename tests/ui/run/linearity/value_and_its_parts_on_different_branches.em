@@ -76,7 +76,7 @@ by_join n e = if n > 9 then by_join (n - 1) e else
       if k == 0 then eatR 1 q else if k == 1 then 10 + eatR 2 q else 10 * eatO 1 (Some q)
 
 open : Unit -> <IO> FileIn
-open () = FileIn.open "/dev/null"
+open () = FileIn.open "input.txt"
 
 shown : Result String Int -> <IO> Unit
 shown r = match r with

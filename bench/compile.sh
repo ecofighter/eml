@@ -4,7 +4,7 @@
 # 表は標準出力の1行目から始まり、環境の行は表の後に出す。門を破った行と数えられなかった行は標準エラーに挙げ、1で終わる。
 # 検査の比が2.3を超えた行は警告として挙げるだけで、終了コードを変えない。
 # 名前が`cat_`で始まるカタログの行には、命令の数と最大のRSSの、増分の比の門もかける。
-# 終わりに`recorded=…`の印を持つ行は記録の行で、測って書くが、どの門にもかけない (印の意味は同じ節)。
+# 終わりに`recorded=…`の印を持つ行は記録の行で、ロードとRSSは測って書くだけにし、検査の命令の数に門をかける (同じ節)。
 # 大きさの後に`diagnostics`の印を持つ行は診断を期待する行で、`eml check`だけを測り、どの実行にも終了コード1を求める。
 # ロードの門の代わりに同じ門を検査の命令の数にかけ、ロードの列を持たない(同じ節)。
 # 命令の数の数えは`--jobs N` (既定はコアの数と8の小さいほう) まで並べ、実時間と最大のRSSは数え終えてから1つずつ測る。
@@ -265,7 +265,7 @@ over() {
   awk -v r="$1" -v m="$2" 'BEGIN { exit !(r > m) }'
 }
 
-# 門を破った行を失敗に足す。記録の行は門にかけないので足さない
+# ロードかRSSの門を破った行を失敗に足す。記録の行のロードとRSSは門にかけないので足さない
 gate() {
   if [[ -z "$recorded" ]]; then failures+=("$1"); fi
 }
@@ -276,6 +276,21 @@ gate_increment() {
     gate "$name $n: $1が前の大きさから増えず、増分の比を出せない"
   elif over "$2" "$3"; then
     gate "$name $n: $1の増分の比 $2 が $3 を超えた"
+  fi
+}
+
+# 記録の行の検査の命令の数を門にかける。レジスタ割り当ては検査で走らないので、伸びればフロントエンドの退行である
+gate_recorded_check() {
+  if [[ -z "$recorded" ]]; then return; fi
+  if [[ -n "$rc" ]] && over "$rc" "$max_ratio"; then
+    failures+=("$name $n: 検査の比 $rc が $max_ratio を超えた")
+  fi
+  if [[ -n "$before" && "$n" == "$last" ]]; then
+    local grown
+    grown="$(increment_ratio "$before_check" "$previous_check" "$CHECK")"
+    if [[ -z "$grown" ]] || over "$grown" "$max_ratio"; then
+      failures+=("$name $n: 検査の命令の数の増分の比 ${grown:-(出せない)} が $max_ratio を超えた")
+    fi
   fi
 }
 
@@ -318,7 +333,7 @@ for line in "${rows[@]}"; do
   if [[ -n "$diagnosed" ]]; then shown="\`$name\` (診断を期待する)"; fi
   previous="" previous_check="" previous_rss=""
   # 直前の大きさの、そのまた前の大きさの、門をかける数と最大のRSS
-  before="" before_rss=""
+  before="" before_rss="" before_check=""
   last="${sizes##* }"
   for n in $sizes; do
     file="$dir/$name-$n/main.em"
@@ -352,7 +367,7 @@ for line in "${rows[@]}"; do
         r="$(ratio "$LOAD" "$previous")"
         net="$(ratio "$LOAD" "$previous" "$empty")"
         if over "$r" "$max_ratio"; then gate "$name $n: ロードの比 $r が $max_ratio を超えた"; fi
-        if over "$rc" "$max_ratio"; then warnings+=("$name $n: 検査の比 $rc が $max_ratio を超えた"); fi
+        if [[ -z "$recorded" ]] && over "$rc" "$max_ratio"; then warnings+=("$name $n: 検査の比 $rc が $max_ratio を超えた"); fi
       fi
     fi
     growth="" rss_growth=""
@@ -364,6 +379,7 @@ for line in "${rows[@]}"; do
         gate_increment "最大のRSS" "$rss_growth" "$max_rss_ratio"
       fi
     fi
+    gate_recorded_check
     limit_kib="${rss_limit[$name]:-0}"
     if (( limit_kib > 0 && RSS > limit_kib )); then
       gate "$name $n: 最大のRSS $RSS KiB が上限 $limit_kib KiB を超えた"
@@ -375,7 +391,7 @@ for line in "${rows[@]}"; do
     shown_load="$LOAD"
     if [[ -n "$diagnosed" ]]; then shown_load="-"; fi
     echo "| $shown | $n | $shown_load | $r | $growth | $net | $CHECK | $rc | $RSS | $rss_growth | $SECONDS_ | $lines |"
-    before="$previous" before_rss="$previous_rss"
+    before="$previous" before_rss="$previous_rss" before_check="$previous_check"
     previous="$counted" previous_check="$CHECK" previous_rss="$RSS"
   done
 done

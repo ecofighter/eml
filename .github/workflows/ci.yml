@@ -266,6 +266,8 @@ jobs:
         run: cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^front_corpus::/)'
       - name: cargo nextest run of the depth corpus
         run: cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^depth::/) - test(=depth::measure)'
+      - name: cargo nextest run of the full differential sets of the type checker
+        run: cargo nextest run -p eml_types --release --run-ignored only -E 'not test(/^scaling::/)'
 
   # `bench/compile.sh`のカタログの行は、フロントエンドの伸び方の門を命令の数と最大のRSSで見るので、CIでも流す。
   # 実時間の列は参考で、門にしない(docs/implementation/testing.mdの「CI」)
