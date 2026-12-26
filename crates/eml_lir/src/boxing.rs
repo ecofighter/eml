@@ -112,13 +112,13 @@ pub(crate) fn tail_position_call<'a>(
 /// 構造体の箱は配置の `con` と同じ形のヒープの物体なので `obj` で、`obj` と `tobj` のどちらからも取り出せる
 /// (docs/spec/lir.md の「値の表現」)。
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Conversion {
+pub(crate) enum Conversion {
     Box,
     Unbox,
 }
 
 impl Conversion {
-    fn between(from: Repr, to: Repr) -> Option<Conversion> {
+    pub(crate) fn between(from: Repr, to: Repr) -> Option<Conversion> {
         let holds = |boxed: Repr, value: Repr| {
             value.needs_box()
                 && boxed.is_rc()
@@ -458,6 +458,24 @@ impl Converter<'_> {
         if self.structs.compatible(repr, given) {
             return var;
         }
+        // 同じ配置で形の違う構造体どうしは、箱を通して変換する。引数、`return`、`jump`では起きないので、束縛の位置だけに置く
+        // (docs/spec/lir.mdの「box の挿入」)
+        if let (Repr::Struct(from), Repr::Struct(to)) = (given, repr) {
+            let VarInfo { name, mark, .. } = self.function.vars[var.0 as usize].clone();
+            if !self.structs.rereads((from, mark), (to, mark)) {
+                self.impossible(Atom::Var(var), given)
+            }
+            let fresh = self.fresh(name.clone(), given, mark);
+            let boxed = self.fresh(name, Repr::Obj, mark);
+            self.unboxed_from.insert(var, boxed);
+            for (var, rhs) in [
+                (boxed, Rhs::Box(Atom::Var(fresh))),
+                (var, Rhs::Unbox(Atom::Var(boxed))),
+            ] {
+                after.push(Stmt::new(self.at, StmtKind::Let { var, rhs }));
+            }
+            return fresh;
+        }
         let Some(conversion) = Conversion::between(given, repr) else {
             self.impossible(Atom::Var(var), given)
         };
@@ -478,8 +496,8 @@ impl Converter<'_> {
         fresh
     }
 
-    /// 型から起きない変換 (箱を要するスカラーと `obj` の間、違うスカラーどうし、`unit` と箱を要するスカラーの間、
-    /// 違う形の構造体どうし、構造体とスカラーの間、位置に収まらない定数)。translate の出力では起きないので、内部の
+    /// 型から起きない変換 (箱を要するスカラーと`obj`の間、違うスカラーどうし、`unit`と箱を要するスカラーの間、
+    /// `Structs::rereads`でない構造体どうし、構造体とスカラーの間、位置に収まらない定数)。translateの出力では起きないので、内部の
     /// 誤りである。
     fn impossible(&self, atom: Atom, expected: Repr) -> ! {
         let what = match atom {

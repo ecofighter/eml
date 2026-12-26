@@ -351,7 +351,8 @@ fn step(
         return handlers;
     }
     // タプルの配置と形は、複製が`program`を借りる前に足しておく。状態を渡す形のhandlerの経路の関数ごとに、元の
-    // 並びと、状態つきなら状態を足した並びを使う。`<g>{r}`は、状態つきなら`perform`の結果に状態を足した並びを返す
+    // 並びと、状態つきなら状態を足した並びを使う。状態つきの呼び出しは、結果を呼ぶ側の変数の並び (`passing::taken`) に状態を
+    // 足した並びで受ける。`<g>{r}`は、状態つきなら`perform`の結果に状態を足した並びを返す
     let mut lists = Vec::new();
     for handler in &handlers {
         if handler.form != Form::Passing {
@@ -374,7 +375,29 @@ fn step(
                 }
             }
         }
+        let touching = Touching::new(touches, handler.effect);
         for &function in &handler.path {
+            if let Some(state) = state {
+                let function = program.function(function);
+                for stmt in function.blocks.iter().flat_map(|block| &block.stmts) {
+                    if let StmtKind::Let {
+                        var,
+                        rhs:
+                            Rhs::Call {
+                                call: Call::Direct(target, _),
+                                mask: _,
+                            },
+                    } = &stmt.kind
+                        && touching.follows(program, *target)
+                    {
+                        let base = passing::returned(table, *target, program, None);
+                        let var = &function.vars[var.0 as usize];
+                        let mut own = passing::taken(&program.structs, var, &base).values;
+                        own.push(state);
+                        lists.push(own);
+                    }
+                }
+            }
             let base = passing::returned(table, function, program, None).values;
             if let Some(state) = state {
                 let mut own = base.clone();
@@ -895,8 +918,9 @@ fn path(
                     Call::Handle { .. } | Call::Resume { .. } | Call::Clause { .. } => return None,
                     Call::Apply { yields: true, .. } => return None,
                     Call::Direct(target, _)
-                        if program.function(*target).yields
-                            && touching.is_none_or(|touching| touching.contains(*target)) =>
+                        if touching.map_or(program.function(*target).yields, |touching| {
+                            touching.follows(program, *target)
+                        }) =>
                     {
                         if form == Form::Tail && tail != Some(at) {
                             return None;

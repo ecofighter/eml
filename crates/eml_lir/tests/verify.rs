@@ -4617,6 +4617,45 @@ b1(q.1: (,){{Vec3{{float, float, float}}, obj}}):
     );
 }
 
+/// 構造体の`unpack`のフィールドの印は、葉ごとに、形の葉の印と値の印の小さいほう以上である。入れ子の構造体では、フィールドの
+/// 変数の形の葉を比べる (docs/spec/lir.mdの「Kind の印の検査」)。
+#[test]
+fn a_struct_unpack_field_keeps_the_mark_of_the_shape() {
+    let text = |value: &str, field: &str| {
+        format!(
+            "{PAIR}entry f
+fn f(p.0: (,){{obj poly, int}}{value}) -> int {{
+  unpack p.0 (,) #0(a.1: obj{field}, b.2: int)
+  return b.2
+}}
+"
+        )
+    };
+    assert_eq!(check_lowered(&text(" poly", " poly")), Ok(()));
+    assert_eq!(check_lowered(&text(" poly", " lin")), Ok(()));
+    assert_eq!(check_lowered(&text("", "")), Ok(()));
+    assert_eq!(
+        check_lowered(&text(" poly", "")),
+        Err("field 0 of `(,)` #0 is `a.1` (unr), but the struct has poly in `f`".to_string())
+    );
+    // フィールドの変数の印`poly`はフィールドの印に等しいが、内側の葉は`unr`で、値の葉は`poly`である
+    let nested = |leaf: &str| {
+        format!(
+            "{PAIR}entry f
+fn f(p.0: (,){{(,){{obj poly, int}} poly, int}} poly) -> int {{
+  unpack p.0 (,) #0(q.1: (,){{obj{leaf}, int}} poly, b.2: int)
+  return b.2
+}}
+"
+        )
+    };
+    assert_eq!(check_lowered(&nested(" poly")), Ok(()));
+    assert_eq!(
+        check_lowered(&nested("")),
+        Err("field 0 of `(,)` #0 is `q.1` (unr), but the struct has poly in `f`".to_string())
+    );
+}
+
 /// 構造体の箱は配置の`con`と同じ形のヒープの物体なので、`box`の束縛は`obj`か、束縛の位置で箱を受ける`tobj`である。
 /// `unbox`は`obj`からも`tobj`からも構造体を取り出す (docs/spec/lir.mdの「値の表現」)。
 #[test]

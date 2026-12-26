@@ -63,6 +63,12 @@ impl<'a> Touching<'a> {
             Touched::Effects(effects) => effects.binary_search(&self.effect).is_ok(),
         }
     }
+
+    /// 状態を渡す形で、直接の呼び出し先`target`が経路の関数か。経路をたどる所、複製の結果を受けるタプルを先に足す所、
+    /// 複製の呼び出しに替える所は、この1つの判断を使う。食い違うと、足していないタプルを引いて止まる。
+    pub(super) fn follows(self, program: &Program, target: FnIdx) -> bool {
+        program.function(target).yields && self.contains(target)
+    }
 }
 
 /// プログラム全体から求め直した、関数ごとのHに触れるか。debugビルドが、パスの終わりに成分ごとに求めた値と比べる。

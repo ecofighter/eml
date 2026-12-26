@@ -80,6 +80,28 @@ pub(super) fn returned(
     returned
 }
 
+/// 元の並びが`base`の複製の結果を、呼ぶ側の変数`var`で受けるときの並び。長さは`base`と同じで、Reprと印は`var`の部分の
+/// ものである。呼ぶ相手が一様なinstanceか、結果の矢印の線形性を呼ぶ側に任せる関数なら、`base`と違う。違いは、呼び出しの結果の
+/// 位置で、boxの挿入と印の規則が直す。受けたタプルを開く`unpack`のフィールドは正確な位置なので、そこでは直せない
+/// (docs/spec/core-ir.mdの「handler の複製」)。
+pub(super) fn taken(structs: &Structs, var: &VarInfo, base: &Returned) -> Returned {
+    let whole = [(var.repr, var.mark)];
+    let parts = match (&base.values[..], var.repr) {
+        ([], _) => &[],
+        ([_], _) => &whole[..],
+        (_, Repr::Struct(id)) => &structs.shape(id).fields[..],
+        // 6語を超えて構造体にしない組は、変数がフィールドのReprと印を持たない
+        (values, _) => values,
+    };
+    debug_assert_eq!(parts.len(), base.values.len());
+    Returned {
+        values: parts
+            .iter()
+            .map(|&(repr, mark)| (repr, mark.meet(var.mark)))
+            .collect(),
+    }
+}
+
 /// 状態を渡す形の複製が開くか返すタプル。成分の複製を作る前に、複製が借りる前の`program`に配置と形を足しておく。
 pub(super) struct Tuples {
     /// 大きさごとの配置。
@@ -134,7 +156,7 @@ pub(super) fn state_info(ret: &CoreFn) -> VarInfo {
     ret.vars[ret.params()[ret.params().len() - 1].0 as usize].clone()
 }
 
-/// 複製の呼び出し`call`の結果を受ける文。`base`は呼ぶ複製の元の並びで、`state`は状態つきのhandlerの状態の
+/// 複製の呼び出し`call`の結果を受ける文。`base`は元の結果を受ける並び (`taken`) で、`state`は状態つきのhandlerの状態の
 /// 引数である。返すのは、文と、元の関数の結果を束縛した変数と、次の状態である。元の結果は`value`が作る変数に
 /// 束縛し、並びが空なら束縛しない (結果は`()`である)。並びが2つ以上なら、受けたタプルを開いてから元の結果の
 /// タプルを作り直す。作り直したタプルは、そのすぐ後ろで内側のhandlerのコードが開くので、融合の既知の
@@ -517,9 +539,7 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
                     }
                 }
                 // H に触れない関数は経路の外なので、呼び出しをそのまま残す (`path`)
-                Call::Direct(target, args)
-                    if program.function(*target).yields && touching.contains(*target) =>
-                {
+                Call::Direct(target, args) if touching.follows(program, *target) => {
                     debug_assert!(mask.is_none(), "a path has no masked call");
                     let values = returned(copies.table, *target, program, None);
                     let mut args = args.clone();
@@ -549,10 +569,11 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
                 current.term = Term::new(origin, TermKind::Return(Atom::Var(returned)));
                 break;
             }
+            let taken = taken(&program.structs, &code.vars[var.0 as usize], &values);
             let (stmts, value, next) = receive(
                 &mut code.vars,
                 call,
-                &values,
+                &taken,
                 |_| var,
                 state.as_ref(),
                 tuples,
@@ -561,6 +582,11 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
                 .stmts
                 .extend(stmts.into_iter().map(|kind| Stmt::new(origin, kind)));
             if value.is_none() {
+                debug_assert_eq!(
+                    code.vars[var.0 as usize].repr,
+                    Repr::Unit,
+                    "only a `()` result has no values"
+                );
                 units.insert(var);
             }
             if next.is_some() {

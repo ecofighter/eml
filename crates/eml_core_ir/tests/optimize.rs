@@ -3617,6 +3617,47 @@ main () = println (show (State.exec 0 (fn () -> count 5)))
     "#);
 }
 
+/// 状態を渡す形の複製の結果は、呼ぶ側の変数のReprと印の形で受ける。呼ばれる複製の形は、その関数の結果だけで決まる
+/// (docs/spec/core-ir.mdの「handler の複製」)。
+#[test]
+fn a_passing_result_is_received_in_the_shape_of_the_caller() {
+    let text = "\
+import std.State (State(..))
+
+data Box a = | Box a
+
+nest : Int -> a -> <State Int, Panic> a
+nest n x =
+  put (get () + 1)
+  if n == 0 then x
+  else match nest (n - 1) (Box x) with
+    | Box y -> y
+
+work : Int -> <State Int, Panic> Int
+work n =
+  let a = nest n (n + 1)
+  put (get () + a)
+  a + 2
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (State.exec 0 (fn () -> work 5)))
+";
+    let shown = core_text(text, Pass::Optimize);
+    assert!(!shown.contains("handle "), "{shown}");
+    insta::assert_snapshot!(function(&shown, "entry$main"), @r#"
+    fn entry$main() -> unit {
+      let t.0: int = extern "core.Prelude.Num Int.+"(5, 1)
+      let t.1: (,){int, int} = call "nest@[_:poly]{H=std.State.run@#402012a32e1e61ae}"(5, t.0, 0)
+      unpack t.1 (,) #0(t.2: int, st.3: int)
+      let t.4: int = extern "core.Prelude.Num Int.+"(st.3, t.2)
+      let t.5: int = extern "core.Prelude.Num Int.+"(t.2, 2)
+      let t.6: obj = extern "core.Prelude.Show Int.show"(t.4)
+      let t.7: unit = extern std.Prelude.println(t.6)
+      return t.7
+    }
+    "#);
+}
+
 /// 開いた後の語の数が 6 を超える並びは、構造体にせず今の `obj` のタプルで返す
 /// (docs/spec/core-ir.md の「構造体にする型」)。
 #[test]

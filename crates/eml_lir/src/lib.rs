@@ -1254,6 +1254,33 @@ impl Structs {
             _ => a.compatible(b),
         }
     }
+
+    /// 形`from`の構造体の箱を、形`to`の構造体として読めるか。箱のフィールドは配置の宣言したReprを持ち、フィールドごとに、
+    /// `from`のReprの値が`to`のReprの値に変換できれば、箱は形によらず同じ物体になる (docs/spec/lir.mdの「構造体の形」)。
+    /// 箱を通すと送り手の葉と受け手の葉がじかに向き合わず、開いた後のV2は両者を比べられないので、葉ごとの印の受け渡しもここで
+    /// 確かめる。印の組は、それぞれの側の葉の印の上限である。再帰は形の深さだけで、表の形の深さは`MAX_STRUCT_DEPTH`以下である。
+    pub(crate) fn rereads(
+        &self,
+        (from, from_mark): (StructId, Mark),
+        (to, to_mark): (StructId, Mark),
+    ) -> bool {
+        let (from, to) = (self.shape(from), self.shape(to));
+        from.layout == to.layout
+            && from.fields.len() == to.fields.len()
+            && from.fields.iter().zip(&to.fields).all(|(&from, &to)| {
+                let (sent, received) = (from.1.meet(from_mark), to.1.meet(to_mark));
+                match (from.0, to.0) {
+                    (Repr::Struct(from), Repr::Struct(to)) => {
+                        self.rereads((from, sent), (to, received))
+                    }
+                    (from, to) => {
+                        (self.compatible(from, to)
+                            || boxing::Conversion::between(from, to).is_some())
+                            && Mark::passes_to(sent, received)
+                    }
+                }
+            })
+    }
 }
 
 /// 番号は中身から決まるので、等しさは番号の順の形で比べる。

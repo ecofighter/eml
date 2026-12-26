@@ -635,6 +635,174 @@ fn f(c.0: tobj, v.1: P{int, obj lin} lin) -> obj lin {
 }
 
 #[test]
+fn a_struct_result_of_another_shape_is_converted_through_the_box() {
+    // 同じ配置の、葉のReprが違う形で結果を受けるときは、受け取る形の変数を箱に入れ、箱から元の変数を取り出す
+    // (docs/spec/lir.mdの「boxの挿入」)
+    let text = "\
+layout (,) { (,)(tobj, tobj) }
+entry f
+fn g(x.0: tobj poly, s.1: int) -> (,){tobj poly, int} poly {
+  let d.2: (,){tobj poly, int} poly = con (,) #0(x.0, s.1)
+  return d.2
+}
+fn f(n.0: int) -> int {
+  let t.1: (,){int, int} poly = call g(n.0, 1)
+  unpack t.1 (,) #0(a.2: int, s.3: int)
+  let r.4: int = extern \"core.Prelude.Num Int.+\"(a.2, s.3)
+  return r.4
+}
+";
+    insta::assert_snapshot!(function(&boxing_text(text), "f"), @r#"
+    fn f(n.0: int) -> int {
+      let n.1: tobj = box n.0
+      let t.2: (,){tobj poly, int} poly = call g(n.1, 1)
+      let t.3: obj poly = box t.2
+      let t.4: (,){int, int} poly = unbox t.3
+      unpack t.4 (,) #0(a.5: int, s.6: int)
+      let r.7: int = extern "core.Prelude.Num Int.+"(a.5, s.6)
+      return r.7
+    }
+    "#);
+}
+
+#[test]
+fn a_converted_struct_result_passes_its_box_on() {
+    // 形を変えて受けた結果を一様な位置にも渡すときは、変換に使った箱をそのまま渡し、2つ目の箱を作らない。元の変数の印が
+    // `poly`なので、形の葉の`lin`は`poly`として渡り、`unr`のフィールドで受けられる (docs/spec/lir.mdの「box の挿入」)
+    let text = "\
+layout (,) { (,)(tobj, tobj) }
+entry f
+fn g(p.0: (,){obj lin, int} poly) -> (,){obj lin, int} poly {
+  return p.0
+}
+fn f(c.0: tobj, p.1: (,){obj lin, int} poly) -> tobj poly {
+  let q.2: (,){obj, tobj} poly = call g(p.1)
+  let r.3: tobj poly = apply c.0(q.2)
+  return r.3
+}
+";
+    insta::assert_snapshot!(function(&boxing_text(text), "f"), @"
+    fn f(c.0: tobj, p.1: (,){obj lin, int} poly) -> tobj poly {
+      let q.2: (,){obj lin, int} poly = call g(p.1)
+      let q.3: obj poly = box q.2
+      let q.4: (,){obj, tobj} poly = unbox q.3
+      let r.5: tobj poly = apply c.0(q.3)
+      return r.5
+    }
+    ");
+}
+
+#[test]
+#[should_panic(
+    expected = "internal error: the boxing pass cannot pass `q.1` (B{obj, tobj}) to A{obj, int} in `f`"
+)]
+fn a_struct_result_of_another_layout_is_refused() {
+    // フィールドのReprが合っても、箱の配置が違えば別の型の物体である。箱を`B`として読む`unbox`は開いた後の段でも正しい形なので、
+    // ここで止めないとどの検査も気づかない (docs/spec/lir.mdの「box の挿入」)
+    boxing_text(
+        "\
+layout A { A(tobj, tobj) }
+layout B { B(tobj, tobj) }
+entry f
+fn g(p.0: A{obj, int}) -> A{obj, int} {
+  return p.0
+}
+fn f(p.0: A{obj, int}) -> B{obj, tobj} {
+  let q.1: B{obj, tobj} = call g(p.0)
+  return q.1
+}
+",
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "internal error: the boxing pass cannot pass `q.1` ((,){(,){obj lin, tobj}, int}) to (,){(,){obj lin, int} lin, int} in `f`"
+)]
+fn a_struct_result_whose_outer_field_drops_the_lin_mark_is_refused() {
+    // 内側の葉の印は両方とも`lin`だが、受ける側は外側のフィールドの印が`unr`なので、その葉は`unr`である
+    // (docs/spec/lir.mdの「構造体の形」)
+    boxing_text(
+        "\
+layout (,) { (,)(tobj, tobj) }
+entry f
+fn g(p.0: (,){(,){obj lin, int} lin, int} lin) -> (,){(,){obj lin, int} lin, int} lin {
+  return p.0
+}
+fn f(p.0: (,){(,){obj lin, int} lin, int} lin) -> (,){(,){obj lin, tobj}, int} lin {
+  let q.1: (,){(,){obj lin, tobj}, int} lin = call g(p.0)
+  return q.1
+}
+",
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "internal error: the boxing pass cannot pass `q.1` ((,){float, tobj}) to (,){int, tobj} in `f`"
+)]
+fn a_struct_result_whose_field_does_not_convert_is_refused() {
+    // 箱の`tobj`のフィールドには`Int`の箱が入っていて、`float`としては読めない。開いた後の`con`と`unbox`は正しい形なので、
+    // ここで止めないとどの検査も気づかない (docs/spec/lir.mdの「box の挿入」)
+    boxing_text(
+        "\
+layout (,) { (,)(tobj, tobj) }
+entry f
+fn g(p.0: (,){int, tobj}) -> (,){int, tobj} {
+  return p.0
+}
+fn f(p.0: (,){int, tobj}) -> (,){float, tobj} {
+  let q.1: (,){float, tobj} = call g(p.0)
+  return q.1
+}
+",
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "internal error: the boxing pass cannot pass `q.1` ((,){(,){float, tobj}, int}) to (,){(,){int, tobj}, int} in `f`"
+)]
+fn a_struct_result_whose_nested_field_does_not_convert_is_refused() {
+    // 外側のフィールドはどちらも構造体で、内側のフィールドだけが変換できない (docs/spec/lir.mdの「box の挿入」)
+    boxing_text(
+        "\
+layout (,) { (,)(tobj, tobj) }
+entry f
+fn g(p.0: (,){(,){int, tobj}, int}) -> (,){(,){int, tobj}, int} {
+  return p.0
+}
+fn f(p.0: (,){(,){int, tobj}, int}) -> (,){(,){float, tobj}, int} {
+  let q.1: (,){(,){float, tobj}, int} = call g(p.0)
+  return q.1
+}
+",
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "internal error: the boxing pass cannot pass `q.1` ((,){obj, tobj}) to (,){obj lin, int} in `f`"
+)]
+fn a_struct_result_whose_field_drops_the_lin_mark_is_refused() {
+    // 変数の印は`lin`で同じだが、最初のフィールドは`lin`を`unr`で受けるので、V2と同じく拒む。変換の要る2番目のフィールドが
+    // なければ箱を通らず、開いた後のV2が葉を比べる (docs/spec/lir.mdの「box の挿入」)
+    boxing_text(
+        "\
+layout (,) { (,)(tobj, tobj) }
+entry f
+fn g(p.0: (,){obj lin, int} lin) -> (,){obj lin, int} lin {
+  return p.0
+}
+fn f(p.0: (,){obj lin, int} lin) -> (,){obj, tobj} lin {
+  let q.1: (,){obj, tobj} lin = call g(p.0)
+  return q.1
+}
+",
+    );
+}
+
+#[test]
 fn a_struct_parameter_in_a_uniform_position_is_unboxed_at_entry() {
     // `split` 以降の位置の構造体の引数は、エントリで `unbox` して受け直す。捕獲の位置は型どおりなので、構造体のまま
     // 受ける。`clause` の印の関数は、操作の表が `obj` とする構造体の引数を同じく受け直す

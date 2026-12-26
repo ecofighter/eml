@@ -152,6 +152,7 @@ ROWS=$(
 <eml_hir::pretty::Printer>::ty E0013
 <eml_hir::pretty::Printer>::ty_atom E0013
 <eml_hir::pretty::Printer>::ty_operand E0013
+<eml_lir::Structs>::rereads const:MAX_STRUCT_DEPTH
 <eml_lir::Structs>::same const:MAX_STRUCT_DEPTH
 <eml_lir::canon::Canon>::repr const:MAX_STRUCT_DEPTH
 <eml_lir::canon::Canon>::structure const:MAX_STRUCT_DEPTH

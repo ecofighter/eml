@@ -1123,21 +1123,25 @@ impl<'a> Context<'a> {
             }
         }
         match shape {
-            Some(shape) => self.struct_fields(layout, ctor.tag, shape, fields.bound()),
+            Some(shape) => self.struct_fields(value, layout, ctor.tag, shape, fields.bound()),
             None => self.field_reprs(layout, ctor.tag, constructor, fields.bound()),
         }
     }
 
-    /// 構造体の `unpack` のフィールドは、形のフィールドと印を除いて同じ Repr の変数である。
+    /// 構造体の`unpack`のフィールドは、形のフィールドと印を除いて同じReprの変数で、葉ごとの印は値の葉の印以上である。
+    /// 開くパスはフィールドの変数を値の葉に置き換え、葉の印を使うので、変数の葉の印が小さいと、`unr`だけに許す命令が
+    /// `unr`でない葉に当たる。健全さは、開いた後の葉の検査が保証する。ここで確かめるのは、誤りを作ったパスの直後で
+    /// 見つけるためである (docs/spec/lir.mdの「Kind の印の検査」)。
     fn struct_fields(
         &self,
+        value: VarId,
         layout: &Layout,
         tag: u32,
         shape: &StructShape,
         fields: impl Iterator<Item = (usize, VarId)>,
     ) -> Result<(), String> {
         for (slot, field) in fields {
-            let (declared, _) = shape.fields[slot];
+            let (declared, mark) = shape.fields[slot];
             let repr = self.repr(field);
             if !self.tables.structs.same(repr, declared) {
                 return Err(format!(
@@ -1148,8 +1152,33 @@ impl<'a> Context<'a> {
                     self.repr_text(declared)
                 ));
             }
+            let given = self.leaf_marks(repr, self.mark(field));
+            let needed = self.leaf_marks(declared, mark.meet(self.mark(value)));
+            if let Some((given, needed)) = given
+                .zip(needed)
+                .find(|(given, needed)| !given.at_least(*needed))
+            {
+                return Err(format!(
+                    "field {slot} of `{}` #{tag} is `{}` ({}), but the struct has {}",
+                    layout.name,
+                    self.name(field),
+                    given.name(),
+                    needed.name()
+                ));
+            }
         }
         Ok(())
+    }
+
+    /// Reprが`repr`で印が`mark`の変数の、葉ごとの印。構造体でなければ葉は変数そのものである。
+    fn leaf_marks(&self, repr: Repr, mark: Mark) -> impl Iterator<Item = Mark> {
+        let (whole, leaves) = match repr {
+            Repr::Struct(id) => (None, self.tables.structs.leaves(id)),
+            _ => (Some(mark), &[][..]),
+        };
+        whole
+            .into_iter()
+            .chain(leaves.iter().map(move |&(_, leaf)| leaf.meet(mark)))
     }
 
     /// 構造体の値を分けるのは `unpack` だけで、`switch` の scrutinee にならない
