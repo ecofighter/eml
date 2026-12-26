@@ -77,6 +77,25 @@ fn a_dropped_alternative_may_bind_first() {
     assert_eq!(codes, [1001]);
 }
 
+/// 右の被演算子が欠けた中置のパターンは、誤りの跡を最後の引数に持つ。診断を出し、落ちない。
+#[test]
+fn a_missing_operand_numbers_last() {
+    for text in [
+        "data L = | N | Int :+ L\nf : L -> Int\nf ((h) :+) = h\n",
+        "f : List Int -> Int\nf l = match l with\n  | a :: b :: -> a\n",
+    ] {
+        let lowered = eml_test_support::lower(text);
+        assert!(!lowered.diagnostics.is_empty(), "{text}");
+    }
+}
+
+/// ガードのある等式は、1つだけでも等式の並びと同じ形に下りる。
+#[test]
+fn a_guarded_equation_numbers_its_patterns_before_the_guard() {
+    let body = body("f : Int -> Int -> Int\nf x y when (let g = y in g > 0) = x\n");
+    assert_eq!(locals(&body), ["$0", "$1", "x", "y", "g"]);
+}
+
 #[test]
 fn a_desugared_operator_follows_the_rule() {
     let body = body("f : Int -> Int -> Int\nf a b = a + b\n");

@@ -312,7 +312,7 @@ impl<'a> BodyLowering<'a> {
             let mark = self.scope.len();
             let pats = self.lower_param_group(equation.params(), equation.range());
             let given = pats.len();
-            // 引数を束ねるパターンは、ガードと本体より先に番号を得る (docs/spec/modules.mdの「本体の番号」)
+            // 引数を束ねるパターンは、ガードと本体より先に番号を得る(docs/spec/modules.mdの「本体の番号」)
             let pat = match pats.as_slice() {
                 [] => self.pats.alloc(Pat {
                     kind: PatKind::Unit,
@@ -1412,7 +1412,13 @@ impl<'a> BodyLowering<'a> {
         range: TextRange,
     ) -> PatId {
         let (at, conflict, lhs, rhs) = match tree {
-            PatTree::Operand(at) => return self.lower_pat_in_group(operands[*at].clone(), range),
+            PatTree::Operand(at) => {
+                // 欠けた右の被演算子は演算子の直後に置く。全体の範囲を付けると、左の被演算子より前に並ぶ
+                let fallback = at.checked_sub(1).map_or(range, |before| {
+                    TextRange::empty(operators[before].text_range().end())
+                });
+                return self.lower_pat_in_group(operands[*at].clone(), fallback);
+            }
             PatTree::Con {
                 at,
                 conflict,
