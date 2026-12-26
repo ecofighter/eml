@@ -163,6 +163,48 @@ pub fn known_record(n: usize) -> Source {
     program(text)
 }
 
+/// `n`個の変数を束縛する`main`の先頭。変数をどれも同じ値の別名にするのは、違う値にすると、`main`で同時に生きる
+/// 分の、レジスタ割り当ての手間が混ざるためである。
+fn captured(n: usize) -> String {
+    let mut text = "base : Int -> <Panic> Int\nbase k = if k == 0 then 1 else base (k - 1) * 3 % 7\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let b = base 3\n".to_string();
+    for k in 0..n {
+        writeln!(text, "  let c{k} = b").unwrap();
+    }
+    text
+}
+
+/// `n`個の変数を捕まえるローカル関数を、`n`回呼ぶ。呼び出しごとに変数を並べると、コードが`n`の2乗になる
+/// (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)。
+pub fn local_captures(n: usize) -> Source {
+    let mut text = captured(n);
+    text.push_str("  let g x =\n    let y0 = x + c0\n");
+    for k in 1..n {
+        writeln!(text, "    let y{k} = y{} + c{k}", k - 1).unwrap();
+    }
+    writeln!(text, "    y{}", n - 1).unwrap();
+    for k in 0..n {
+        writeln!(text, "  let x{k} = g {}", k % 5).unwrap();
+    }
+    writeln!(text, "  println (show (x0 + x{}))", n - 1).unwrap();
+    program(text)
+}
+
+/// 変数を1つずつ読む`n`個の関数が、互いを呼ぶ1つの組になる。どの関数も、組が捕まえる`n`個の変数を受ける。
+pub fn group_captures(n: usize) -> Source {
+    let mut text = captured(n);
+    for k in 0..n {
+        let head = if k == 0 { "let" } else { "and" };
+        writeln!(
+            text,
+            "  {head} f{k} x = if x == 0 then c{k} else f{} (x - 1)",
+            (k + 1) % n
+        )
+        .unwrap();
+    }
+    writeln!(text, "  println (show (f0 {}))", n + 3).unwrap();
+    program(text)
+}
+
 /// `call_chain`の鎖で、`f0`が自分を呼ぶ形。`f0`は展開されないので、呼び出しがLIRまで残る。
 pub fn call_chain_rec(n: usize) -> Source {
     chain(

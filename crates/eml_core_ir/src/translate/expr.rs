@@ -200,7 +200,7 @@ impl FnLowering<'_> {
     /// `unr`でない値から、`unpack`が束縛したフィールドのうち`unr`でないものを1つも取り出さないと、Perceusは
     /// フィールドの消費でこの値を`release`で解かず、残る`decref`はV1に反する。`Lin`と宣言した型のフィールドが
     /// `unr`だけの値である。決定木の葉の`drop`と同じく、分解した直後に手放す (docs/spec/core-ir.mdの「変換の規則」)。
-    fn drop_unbound(&mut self, value: VarId, fields: &[VarId]) {
+    pub(super) fn drop_unbound(&mut self, value: VarId, fields: &[VarId]) {
         let linear = |var: VarId| self.builder.mark(var) != Mark::Unr;
         if linear(value)
             && self.program.rc_target(self.builder.repr(value))
@@ -214,7 +214,9 @@ impl FnLowering<'_> {
     /// (docs/spec/core-ir.mdの「変換の規則」)。
     fn split_path(&self, id: ExprId) -> Option<SplitPath> {
         match &self.ctx.body.exprs[id].kind {
-            ExprKind::Path(Res::Local(local)) if !self.ctx.lifted.contains_idx(*local) => {
+            ExprKind::Path(Res::Local(local))
+                if !self.ctx.lifted.functions.contains_idx(*local) =>
+            {
                 Some((*local, Vec::new()))
             }
             ExprKind::Field { base, .. } => {
@@ -525,7 +527,7 @@ impl FnLowering<'_> {
 
     /// 持ち上げたローカル関数 `local` に渡す引数。持ち上げの捕まえる変数を `args` の前に足す。
     fn lifted_args(&self, local: LocalId, args: Vec<Atom>) -> Vec<Atom> {
-        self.ctx.lifted[local]
+        self.ctx.lifted.functions[local]
             .captured
             .iter()
             .map(|&captured| self.locals[&captured])
@@ -704,7 +706,7 @@ impl FnLowering<'_> {
         };
         let mut vars: Vec<VarId> = Vec::new();
         for &local in locals {
-            let atoms = if self.ctx.lifted.contains_idx(local) {
+            let atoms = if self.ctx.lifted.functions.contains_idx(local) {
                 self.lifted_args(local, Vec::new())
             } else {
                 debug_assert!(
@@ -762,8 +764,8 @@ impl FnLowering<'_> {
                 ctor: *ctor,
                 callee,
             },
-            ExprKind::Path(Res::Local(local)) if self.ctx.lifted.contains_idx(*local) => {
-                let lifted = &self.ctx.lifted[*local];
+            ExprKind::Path(Res::Local(local)) if self.ctx.lifted.functions.contains_idx(*local) => {
+                let lifted = &self.ctx.lifted.functions[*local];
                 Callee::Local {
                     local: *local,
                     target: lifted.target,
@@ -831,7 +833,7 @@ impl FnLowering<'_> {
             ExprKind::Literal(Literal::Unit) => Atom::Unit,
             ExprKind::Literal(Literal::String(text)) => self.string_value(text),
             // ローカル関数の値は、使う位置で閉包を作る (docs/spec/core-ir.md の「ローカル関数の持ち上げ」)
-            ExprKind::Path(Res::Local(local)) if self.ctx.lifted.contains_idx(*local) => {
+            ExprKind::Path(Res::Local(local)) if self.ctx.lifted.functions.contains_idx(*local) => {
                 self.lifted_value(*local)
             }
             ExprKind::Path(Res::Local(local)) => self.locals[local],
@@ -899,7 +901,7 @@ impl FnLowering<'_> {
 
     #[inline(never)]
     fn lifted_value(&mut self, local: LocalId) -> Atom {
-        let target = self.ctx.lifted[local].target;
+        let target = self.ctx.lifted.functions[local].target;
         let args = self.lifted_args(local, Vec::new());
         let local_mark =
             self.program

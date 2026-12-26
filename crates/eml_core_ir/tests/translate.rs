@@ -3938,6 +3938,310 @@ fn a_local_function_passed_as_a_value_inside_use() {
     "#);
 }
 
+/// `b`から作った`count`個の整数`c0`、`c1`、…を束縛する文。
+fn bound_integers(count: usize) -> String {
+    (0..count).fold(String::new(), |text, i| {
+        text + &format!("  let c{i} = b + {i}\n")
+    })
+}
+
+/// `range`の番号の整数の和。
+fn integer_sum(range: std::ops::Range<usize>) -> String {
+    let terms: Vec<String> = range.map(|i| format!("c{i}")).collect();
+    terms.join(" + ")
+}
+
+/// `f`の本体が`count`個の整数を束縛して`rest`を続けるプログラム。
+fn wide_program(head: &str, signature: &str, count: usize, rest: &str) -> String {
+    format!(
+        "{head}f : Int -> {signature}\nf b =\n{}{rest}\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f 1))",
+        bound_integers(count)
+    )
+}
+
+/// 多くの変数を並べた表示を縮める。整数の足し算の文を除き、9つ以上の要素の並びは、最初と最後の要素と数だけにする。
+/// 3行以上続く、フィールドを1つ読む`unpack`は、最初と最後の行だけにする。
+fn condensed(shown: &str) -> String {
+    let read = |line: &str| line.trim_start().starts_with("unpack ") && line.contains(" #0[");
+    let lines: Vec<&str> = shown
+        .lines()
+        .filter(|line| !line.contains("Num Int.+"))
+        .collect();
+    let mut out = String::new();
+    for run in lines.chunk_by(|&a, &b| read(a) && read(b)) {
+        let kept = match run {
+            [first, _, .., last] => vec![
+                first.to_string(),
+                format!("  ... {} reads", run.len()),
+                last.to_string(),
+            ],
+            _ => run.iter().map(ToString::to_string).collect(),
+        };
+        for line in kept {
+            let items: Vec<&str> = line.split(", ").collect();
+            if let [first, .., last] = items[..]
+                && items.len() > 8
+            {
+                out += &format!("{first}, ... {} items, {last}\n", items.len());
+            } else {
+                out += &format!("{line}\n");
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_local_function_with_many_captures_takes_one_environment() {
+    // 160個までは呼び出しごとに並べ、161個からは1つの環境を渡す
+    // (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)
+    let shown = |count: usize| {
+        let rest = format!("  let g x = x + {}\n  g 1 + g 2\n", integer_sum(0..count));
+        core_text(
+            &wide_program("", "<Panic> Int", count, &rest),
+            Pass::Translate,
+        )
+    };
+    let listed = shown(160);
+    assert!(!listed.contains("$env"), "{listed}");
+    insta::assert_snapshot!(condensed(&function(&listed, "f")), @"
+    fn f(b.0: int) -> int {
+      let t.161: int = call f$let$g(t.1, ... 161 items, 1)
+      let t.162: int = call f$let$g(t.1, ... 161 items, 2)
+      return t.163
+    }
+    ");
+    let wide = shown(161);
+    insta::assert_snapshot!(condensed(&function(&wide, "f")), @"
+    fn f(b.0: int) -> int {
+      let g.162: obj = con $env.int161 #0(t.1, ... 161 items, t.161)
+      let t.163: int = call f$let$g(g.162, 1)
+      let t.164: int = call f$let$g(g.162, 2)
+      return t.165
+    }
+    ");
+    insta::assert_snapshot!(condensed(&function(&wide, "f$let$g")), @"
+    fn f$let$g(g.0: obj, x.1: int) -> int {
+      unpack g.0 $env.int161 #0(c0.2: int, ... 161 items, c160.162: int)
+      return t.323
+    }
+    ");
+}
+
+#[test]
+fn a_recursive_local_function_passes_its_environment_on() {
+    // 自分への呼び出しは受け取った環境を渡す。環境の`con`は関数を定義する式の位置を、入口の`unpack`は関数の本体の式の
+    // 位置を持つ (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)
+    let rest = format!(
+        "  let go k acc = if k == 0 then acc else go (k - 1) ({})\n  go 3 0\n",
+        integer_sum(0..161)
+    );
+    let shown = core_text_with_origins(&wide_program("", "<Panic> Int", 161, &rest));
+    let environment: Vec<&str> = shown
+        .lines()
+        .filter(|line| line.contains(" con $env"))
+        .collect();
+    insta::assert_snapshot!(condensed(&environment.concat()), @r#"  let go.162: obj = con $env.int161 #0(t.1, ... 161 items, t.161) @"test.em":164:3"#);
+    insta::assert_snapshot!(condensed(&function(&shown, "f$let$go")), @r#"
+    fn f$let$go(go.0: obj, k.1: int, acc.2: int) -> int {
+      scope s0: local "go" "f" @"test.em":164:3..164:1069
+      unpack go.0 $env.int161 #0(c0.3: int, ... 161 items, c160.163: int) @"test.em":164:18
+      let t.164: enum = extern "core.Prelude.Eq Int.=="(k.1, 0) @"test.em":164:23
+      switch t.164 core.Prelude.Bool { #0 -> b1, #1 -> b2 } @"test.em":164:18
+    b1:
+      let t.165: int = extern "core.Prelude.Num Int.-"(k.1, 1) @"test.em":164:48
+      let t.326: int = call f$let$go(go.0, t.165, t.325) @"test.em":164:42
+      return t.326 @"test.em":164:42
+    b2:
+      return acc.2 @"test.em":164:33
+    }
+    "#);
+}
+
+#[test]
+fn a_group_with_many_captures_shares_one_environment() {
+    // 組の関数が捕まえる変数の和が161個になる。どの関数も同じ環境を受け、自分が使うフィールドだけを入口で取り出す
+    let rest = format!(
+        "  let even k = if k == 0 then c0 + c1 else odd (k - 1)\n  and odd k = if k == 0 then {} else even (k - 1)\n  even 4\n",
+        integer_sum(2..161)
+    );
+    let shown = core_text(
+        &wide_program("", "<Panic> Int", 161, &rest),
+        Pass::Translate,
+    );
+    insta::assert_snapshot!(condensed(&function(&shown, "f$let$even")), @r#"
+    fn f$let$even(even.0: obj, k.1: int) -> int {
+      unpack even.0 $env.int161 #0[0](c0.2: int)
+      unpack even.0 $env.int161 #0[1](c1.3: int)
+      let t.4: enum = extern "core.Prelude.Eq Int.=="(k.1, 0)
+      switch t.4 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      let t.5: int = extern "core.Prelude.Num Int.-"(k.1, 1)
+      let t.6: int = call f$let$odd(even.0, t.5)
+      return t.6
+    b2:
+      return t.7
+    }
+    "#);
+    insta::assert_snapshot!(condensed(&function(&shown, "f$let$odd")), @r#"
+    fn f$let$odd(even.0: obj, k.1: int) -> int {
+      unpack even.0 $env.int161 #0[2](c2.2: int)
+      ... 159 reads
+      unpack even.0 $env.int161 #0[160](c160.160: int)
+      let t.161: enum = extern "core.Prelude.Eq Int.=="(k.1, 0)
+      switch t.161 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      let t.162: int = extern "core.Prelude.Num Int.-"(k.1, 1)
+      let t.163: int = call f$let$even(even.0, t.162)
+      return t.163
+    b2:
+      return t.321
+    }
+    "#);
+    let outer = function(&shown, "f");
+    let calls: Vec<&str> = outer
+        .lines()
+        .filter(|line| line.contains("$env") || line.contains("$let$"))
+        .collect();
+    insta::assert_snapshot!(condensed(&calls.join("\n")), @"
+    let even.162: obj = con $env.int161 #0(t.1, ... 161 items, t.161)
+    let t.163: int = call f$let$even(even.162, 4)
+    ");
+}
+
+#[test]
+fn a_lin_environment_is_opened_once_and_dropped_whole() {
+    // `FileOut`を捕まえた関数は1回だけ使える。呼べば環境を入口で開き、`stop`で終わる枝では環境ごと手放す
+    // (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」、「戻らない呼び出しの前の `drop`」)
+    let rest = format!(
+        "  let out = FileOut.create \"x\"\n  let finish () =\n    FileOut.close out\n    {}\n  if b > 5 then stop b else finish ()\n",
+        integer_sum(0..160)
+    );
+    let text = format!(
+        "import std.FileOut\neffect Stop where\n  never stop : Int -> a\nf : Int -> <Stop, IO, Panic> Int\nf b =\n{}{rest}\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let r = handle f 1 with | ctl stop x -> x\n  println (show r)",
+        bound_integers(160)
+    );
+    let shown = core_text(&text, Pass::Translate);
+    insta::assert_snapshot!(condensed(&function(&shown, "f")), @r#"
+    fn f(b.0: int) -> int {
+      let s.161: obj = const "x"
+      let t.162: obj lin = extern std.FileOut.create(s.161)
+      let finish.163: obj lin = con $env.int160.obj1 #0(t.1, ... 161 items, t.162)
+      let t.164: enum = extern "core.Prelude.Ord Int.>"(b.0, 5)
+      switch t.164 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      let t.165: int = call f$let$finish(finish.163, ())
+      return t.165
+    b2:
+      let u.166: unit = drop finish.163
+      let t.167: int = perform never Stop.stop(b.0)
+      return t.167
+    }
+    "#);
+    insta::assert_snapshot!(condensed(&function(&shown, "f$let$finish")), @"
+    fn f$let$finish(finish.0: obj lin, p.1: unit) -> int {
+      unpack finish.0 $env.int160.obj1 #0(c0.2: int, ... 161 items, out.162: obj lin)
+      let t.163: unit = call std.FileOut.close(out.162)
+      return t.322
+    }
+    ");
+    lir_text(&text, eml_lir::Pass::Perceus);
+}
+
+#[test]
+fn a_lin_environment_of_unr_fields_is_dropped_after_it_is_opened() {
+    // `Token`は`Lin`と宣言した型だが、フィールドを持たないので印は`unr`である。環境から`unr`でないフィールドを
+    // 取り出さないので、開いた直後に手放す。所有の段の検査まで通す (docs/spec/core-ir.mdの「変換の規則」)
+    let head = "data Token : Lin =\n  | Token\n\nspend : Token -> Int\nspend t =\n  match t with\n    | Token -> 1\n\n";
+    let rest = format!(
+        "  let t = Token\n  let finish () = spend t + {}\n  finish ()\n",
+        integer_sum(0..160)
+    );
+    let text = wide_program(head, "<Panic> Int", 160, &rest);
+    let shown = core_text(&text, Pass::Translate);
+    insta::assert_snapshot!(condensed(&function(&shown, "f$let$finish")), @"
+    fn f$let$finish(finish.0: obj lin, p.1: unit) -> int {
+      unpack finish.0 $env.enum1.int160 #0(t.2: enum, ... 161 items, c159.162: int)
+      let u.163: unit = drop finish.0
+      let t.164: int = call spend(t.2)
+      return t.324
+    }
+    ");
+    lir_text(&text, eml_lir::Pass::Perceus);
+}
+
+#[test]
+fn users_of_a_local_function_with_an_environment_capture_one_value() {
+    // 値、ラムダ、ガード、入れ子のローカル関数のどれから使っても、並べるのは環境だけである
+    let rest = format!(
+        "  let g x = x + {}\n  let nested x = if x == 0 then g 0 else nested (x - 1)\n  let lambda = fn y -> g (y + 1)\n  let guarded = match b with\n    | k when g k > 0 -> k\n    | _ -> 0\n  twice g + nested 2 + twice lambda + guarded\n",
+        integer_sum(0..161)
+    );
+    let head = "twice : (Int -> <Panic> Int) -> <Panic> Int\ntwice h = if h 0 == 0 then 0 else h (h 1)\n\n";
+    let shown = core_text(
+        &wide_program(head, "<Panic> Int", 161, &rest),
+        Pass::Translate,
+    );
+    let uses: Vec<&str> = shown
+        .lines()
+        .filter(|line| line.contains("f$") && !line.contains("&f$"))
+        .collect();
+    insta::assert_snapshot!(uses.join("\n"), @"
+      let c.163: tobj = closure f$lambda0(g.162)
+      let c.164: enum = call f$guard0(g.162, b.0)
+      let c.166: tobj = closure f$let$g(g.162)
+      let t.168: int = call f$let$nested(g.162, 2)
+    fn f$guard0(g.0: obj, k.1: int) -> enum {
+      let t.2: int = call f$let$g(g.0, k.1)
+    internal uniform from 1 fn f$lambda0(g.0: obj, y.1: int) -> int {
+      let t.3: int = call f$let$g(g.0, t.2)
+    fn f$let$g(g.0: obj, x.1: int) -> int {
+    fn f$let$nested(g.0: obj, x.1: int) -> int {
+      let t.4: int = call f$let$nested(g.0, t.3)
+      let t.5: int = call f$let$g(g.0, 0)
+    ");
+}
+
+#[test]
+fn the_fields_of_an_environment_are_sorted_by_repr() {
+    // 配置の名前はReprごとの数を並べ、構造体のフィールドは`tobj`である
+    // (docs/spec/core-ir.mdの「translate の配置」)
+    let rest = format!(
+        "  let s = \"s\" ++ show b\n  let p = (b, b)\n  let d = Float.of_int b\n  let t = b == 1\n  let g x =\n    let (u, v) = p\n    if t then u + v + Float.truncate d + String.byte_length s + x + {} else 0\n  g 1\n",
+        integer_sum(0..157)
+    );
+    let shown = core_text(
+        &wide_program(
+            "import std.Float\nimport std.String\n",
+            "<Panic> Int",
+            157,
+            &rest,
+        ),
+        Pass::Translate,
+    );
+    let lines: Vec<&str> = shown
+        .lines()
+        .filter(|line| line.starts_with("layout $env") || line.contains(" con $env"))
+        .collect();
+    insta::assert_snapshot!(condensed(&lines.join("\n")), @"
+    layout $env.enum1.float1.int157.obj1.tobj1 { $env.enum1.float1.int157.obj1.tobj1(enum, ... 161 items, tobj) }
+      let g.164: obj = con $env.enum1.float1.int157.obj1.tobj1 #0(t.163, ... 161 items, d.161)
+    ");
+    insta::assert_snapshot!(condensed(&function(&shown, "f$let$g")), @"
+    fn f$let$g(g.0: obj, x.1: int) -> int {
+      unpack g.0 $env.enum1.float1.int157.obj1.tobj1 #0(t.2: enum, ... 162 items, int})
+      unpack p.162 (,) #0(u.163: int, v.164: int)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      return 0
+    b2:
+      let t.166: int = extern std.Float.truncate(d.3)
+      let t.168: int = extern std.String.byte_length(s.161)
+      return t.327
+    }
+    ");
+}
+
 #[test]
 fn a_lin_enum_variable_is_unr() {
     // `Lin` と宣言したフィールドのない型の Repr は `enum` で、スカラーは資源を持たないので印は `unr` である。`lin` に

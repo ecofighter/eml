@@ -30,7 +30,8 @@ pub(crate) fn small(function: &CoreFn) -> bool {
     size(function) <= INLINE_LIMIT
 }
 
-/// `count`個の値を、1つの所に並べて書いてよいか。
+/// `count`個の値を、1つの所に並べて書いてよいか。translateも、ローカル関数の捕獲を1つの環境に入れるかをこれで決める
+/// (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)。
 pub(crate) fn listable(count: usize) -> bool {
     count <= INLINE_LIMIT
 }

@@ -28,10 +28,13 @@ use eml_types::{
 use la_arena::ArenaMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::{CoreFn, Program, Rhs, TermKind};
+use crate::{CoreFn, Program, Rhs, StmtKind, TermKind};
 use eml_lir::origins::{At, Source as Origin, SourceId, SourceKind, Span};
-use eml_lir::{Atom, FALSE, FnIdx, Loc, Mark, MaskItem, MaskRef, Repr, TRUE, VarId, VarInfo};
+use eml_lir::{
+    Atom, Ctor, FALSE, Fields, FnIdx, Loc, Mark, MaskItem, MaskRef, Repr, TRUE, VarId, VarInfo,
+};
 
+use crate::bound::listable;
 use crate::builder::{FnBuilder, Label};
 use expr::{ExternTarget, SplitPath, extern_target};
 use instances::{InstanceKind, Part, Target, function_base, wrapper_name};
@@ -220,17 +223,37 @@ fn numbering(hir: &HirProgram, body: &Body, targets: &ArenaMap<ExprId, Target>) 
 struct Lifted {
     target: FnIdx,
     captured: Vec<LocalId>,
+    /// 組が環境を持つなら、その鍵と、この関数が使うフィールドの変数。このとき`captured`は鍵だけである。
+    environment: Option<(LocalId, Vec<LocalId>)>,
+}
+
+/// 本体のローカル関数の持ち上げの表。
+#[derive(Default)]
+struct LiftedTable {
+    functions: ArenaMap<LocalId, Lifted>,
+    /// 組の環境。鍵は、環境を持つ組の最初の関数である。持ち上げた関数は値を持たないので、鍵の局所変数が環境の値を
+    /// 指す。
+    environments: ArenaMap<LocalId, Environment>,
+}
+
+/// 呼び出しごとに並べるには多い変数を捕まえる組が、代わりに1つの値で受け渡す環境
+/// (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)。
+struct Environment {
+    ctor: Ctor,
+    /// フィールドに入れる変数。フィールドの順に並ぶ。
+    fields: Vec<LocalId>,
+    slots: FxHashMap<LocalId, u32>,
 }
 
 /// HIR の捕まえる変数 `captured` のうちローカル関数を、その持ち上げの捕まえる変数に置き換える。持ち上げの捕まえる
 /// 変数はローカル関数を含まないので、置き換えは1段で済む。
 fn lifted_captures(
-    lifted: &ArenaMap<LocalId, Lifted>,
+    lifted: &LiftedTable,
     captured: impl IntoIterator<Item = LocalId>,
 ) -> Vec<LocalId> {
     let mut locals = BTreeSet::new();
     for local in captured {
-        match lifted.get(local) {
+        match lifted.functions.get(local) {
             Some(function) => locals.extend(function.captured.iter().copied()),
             None => {
                 locals.insert(local);
@@ -246,8 +269,14 @@ fn lifted_captures(
 /// 参照できるのは前の組の関数だけで、`local_groups` は外側の組を入れ子の組より先に並べるので、組の順に1回ずつ求めれば
 /// よい (docs/spec/core-ir.md の「ローカル関数の持ち上げ」)。組の名前は本体より先に束縛するので、関数の番号を取る
 /// 定義の順は `LocalId` の順と同じである。
-fn lifted_functions(body: &Body, program: &mut ProgramBuilder) -> ArenaMap<LocalId, Lifted> {
-    let mut lifted = ArenaMap::default();
+fn lifted_functions(
+    hir: &HirProgram,
+    store: &TypeStore,
+    types: &BodyTypes,
+    body: &Body,
+    program: &mut ProgramBuilder,
+) -> LiftedTable {
+    let mut lifted = LiftedTable::default();
     for (index, group) in (0u32..).zip(&body.local_groups) {
         // 再帰しない組のメンバーは互いを参照しないので、捕まえる変数を共有しなくてよい。共有すると、あるメンバーが
         // 捕まえた `Lin` の値を、ほかのメンバーの呼び出しも受け渡して複製してしまう。再帰する組が捕まえるのは `Unr`
@@ -258,28 +287,51 @@ fn lifted_functions(body: &Body, program: &mut ProgramBuilder) -> ArenaMap<Local
             group.members.iter().map(std::slice::from_ref).collect()
         };
         for members in sharing {
-            let hir_captured = members
-                .iter()
-                .flat_map(|&member| {
-                    body.closure_captures(local_closure(body, body.local_functions[member]))
-                })
-                // 再帰する組のメンバーは組を引く表で見分ける。捕まえる変数ごとにメンバーの並びを回ると、組の大きさの
-                // 2乗になる。再帰しない組の`members`は1つだけである
-                .filter(|&captured| match group.recursive {
-                    true => body
-                        .group_member(captured)
-                        .is_none_or(|member| member.group != index),
-                    false => !members.contains(&captured),
-                });
-            let captured = lifted_captures(&lifted, hir_captured);
+            let closure = |member| local_closure(body, body.local_functions[member]);
+            let captures = |lifted: &LiftedTable, members: &[LocalId]| {
+                let hir_captured = members
+                    .iter()
+                    .flat_map(|&member| body.closure_captures(closure(member)))
+                    // 再帰する組のメンバーは組を引く表で見分ける。捕まえる変数ごとにメンバーの並びを回ると、組の大きさの
+                    // 2乗になる。再帰しない組の`members`は1つだけである
+                    .filter(|&captured| match group.recursive {
+                        true => body
+                            .group_member(captured)
+                            .is_none_or(|member| member.group != index),
+                        false => !members.contains(&captured),
+                    });
+                lifted_captures(lifted, hir_captured)
+            };
+            let mut captured = captures(&lifted, members);
+            let mut key = None;
+            // 呼び出しごとに並べると、多くの変数を捕まえる関数を何度も呼ぶコードが、捕獲と呼び出しの数の積で育つ
+            if !listable(captured.len()) {
+                let reprs = captured
+                    .into_iter()
+                    .map(|local| {
+                        let repr = match lifted.environments.contains_idx(local) {
+                            true => Repr::Obj,
+                            false => program.repr(hir, store, types.locals[local]),
+                        };
+                        (local, repr)
+                    })
+                    .collect();
+                let first = members[0];
+                lifted
+                    .environments
+                    .insert(first, program.environment(reprs));
+                captured = vec![first];
+                key = Some(first);
+            }
             for &member in members {
-                let closure = local_closure(body, body.local_functions[member]);
-                let target = program.reserve(captured.len() + closure.params.len());
-                lifted.insert(
+                let target = program.reserve(captured.len() + closure(member).params.len());
+                let environment = key.map(|key| (key, captures(&lifted, &[member])));
+                lifted.functions.insert(
                     member,
                     Lifted {
                         target,
                         captured: captured.clone(),
+                        environment,
                     },
                 );
             }
@@ -298,7 +350,7 @@ fn local_closure(body: &Body, lambda: ExprId) -> &Closure {
 
 /// 表の各ローカル関数を、外側の instance の名前を根にした内部の関数に変換する。
 fn lower_local_functions(ctx: BodyCtx<'_>, program: &mut ProgramBuilder) {
-    for (local, function) in ctx.lifted.iter() {
+    for (local, function) in ctx.lifted.functions.iter() {
         let lambda = ctx.body.local_functions[local];
         let closure = local_closure(ctx.body, lambda);
         let name = format!(
@@ -327,15 +379,9 @@ fn lower_local_functions(ctx: BodyCtx<'_>, program: &mut ProgramBuilder) {
         let root = ctx.nested_source(program, kind, ctx.body.exprs[lambda].range);
         // ローカル関数は直接呼ばれるために生まれるので、内部の関数でない。値として使う所も、型どおりの ABI のまま
         // 同じ関数を指す (docs/spec/lir.md の「関数の ABI」)
-        let core = FnLowering::new(ctx, program, yields).lower(
-            &name,
-            false,
-            &captured,
-            &params,
-            closure.body,
-            ret,
-            root,
-        );
+        let mut lowering = FnLowering::new(ctx, program, yields);
+        lowering.environment = function.environment.as_ref();
+        let core = lowering.lower(&name, false, &captured, &params, closure.body, ret, root);
         program.finish(function.target, core);
     }
 }
@@ -418,12 +464,12 @@ pub(crate) fn translate(
             .collect();
         let forms = continuation_forms(body);
         let numbers = numbering(hir, body, &function.targets);
-        let lifted = lifted_functions(body, &mut builder);
         let types = function
             .types
             .as_deref()
             .unwrap_or_else(|| typed.bodies.get(id).expect("every body is type-checked"));
         let masks = masks(&mut builder, types);
+        let lifted = lifted_functions(hir, store, types, body, &mut builder);
         let references = references(body, &types.implicit_drops);
         let ret = (builder.repr(hir, store, ret), builder.mark(hir, store, ret));
         let file_id = hir.modules[id.module].file;
@@ -675,7 +721,7 @@ struct BodyCtx<'a> {
     /// 局所変数ごとの参照の数 (`references`)。
     references: &'a ArenaMap<LocalId, u32>,
     /// 本体のローカル関数ごとの持ち上げた関数 (`lifted_functions`)。
-    lifted: &'a ArenaMap<LocalId, Lifted>,
+    lifted: &'a LiftedTable,
     /// 型検査が確かめた C の関数の形。呼び出しを変換するときに C の表の行を作る。
     c_shapes: &'a FxHashMap<FunctionId, CShape>,
     source: Source<'a>,
@@ -838,11 +884,20 @@ impl BodyCtx<'_> {
         captured
             .iter()
             .map(|&local| {
-                let ty = *self.types.locals.get(local).expect("every local is typed");
-                let (repr, mark) = self.typed(program, ty);
+                let (repr, mark) = self.typed_capture(program, local);
                 (local, repr, mark)
             })
             .collect()
+    }
+
+    /// 捕まえる変数`local`の値のReprと印。環境の鍵が指すのは関数でなく環境で、印は関数の型の印と同じである。
+    fn typed_capture(&self, program: &mut ProgramBuilder, local: LocalId) -> (Repr, Mark) {
+        let ty = *self.types.locals.get(local).expect("every local is typed");
+        let (repr, mark) = self.typed(program, ty);
+        match self.lifted.environments.contains_idx(local) {
+            true => (Repr::Obj, mark),
+            false => (repr, mark),
+        }
     }
 }
 
@@ -874,6 +929,8 @@ struct FnLowering<'a> {
     /// 作っている関数が yield しうるか (docs/spec/core-ir.md の
     /// 「`yields` の印」)。この関数の中の handle の節も同じ印にする。
     yields: bool,
+    /// 環境を持つ組のローカル関数の本体なら、その環境の鍵と、この関数が使うフィールドの変数。
+    environment: Option<&'a (LocalId, Vec<LocalId>)>,
 }
 
 impl<'a> FnLowering<'a> {
@@ -891,6 +948,7 @@ impl<'a> FnLowering<'a> {
             path: Path::default(),
             occs: Occs::default(),
             guards: FxHashMap::default(),
+            environment: None,
         }
     }
 
@@ -952,6 +1010,7 @@ impl<'a> FnLowering<'a> {
             let closure = self.closure(wrapper, vec![Atom::Var(var)], k_mark);
             self.locals.insert(local, closure);
         }
+        self.open_environment();
         for (pat, var, repr, mark) in destructured {
             let occ = self.occs.atom(Atom::Var(var));
             self.destructure(pat, Scrutinee::Occ(occ, repr, mark));
@@ -1268,13 +1327,105 @@ impl<'a> FnLowering<'a> {
                         self.bind_pat(*pat, value);
                     }
                 }
-                // 本体を変換する前に持ち上げてあるので、文の位置では何も出さない
-                // (docs/spec/core-ir.md の「ローカル関数の持ち上げ」)
-                HirStmt::Functions(_) => {}
+                // 本体を変換する前に持ち上げてあるので、文の位置で出すのは環境だけである
+                // (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)
+                HirStmt::Functions(functions) => {
+                    for function in functions {
+                        for local in self.ctx.body.pat_bindings(function.pat) {
+                            self.make_environment(local);
+                        }
+                    }
+                }
                 // 式文の値は `Unit` なので捨ててよい
                 HirStmt::Expr(expr) => {
                     self.atom(*expr);
                 }
+            }
+        }
+    }
+
+    /// `local`が組の環境の鍵なら、環境を作る。環境は、ラムダの閉包と同じく、捕まえた値を定義から所有する。
+    fn make_environment(&mut self, local: LocalId) {
+        let ctx = self.ctx;
+        let Some(environment) = ctx.lifted.environments.get(local) else {
+            return;
+        };
+        let lambda = ctx.body.local_functions[local];
+        let previous = self.enter(ctx.body.exprs[lambda].range.start());
+        let args: Vec<Atom> = environment
+            .fields
+            .iter()
+            .map(|field| self.locals[field])
+            .collect();
+        let (repr, mark) = ctx.typed_capture(self.program, local);
+        if cfg!(debug_assertions) {
+            // `unr`の環境は複製してよいので、`unr`でない値を入れると2重に所有する
+            for (&field, &arg) in environment.fields.iter().zip(&args) {
+                let Atom::Var(var) = arg else { continue };
+                assert!(
+                    mark.at_least(self.builder.mark(var)),
+                    "internal error: in `{}`, the environment of `{}` is {} but holds `{}`, which is {}",
+                    ctx.root_name,
+                    ctx.body.locals[local].name,
+                    mark.name(),
+                    ctx.body.locals[field].name,
+                    self.builder.mark(var).name(),
+                );
+            }
+        }
+        let value = self.bind(
+            &ctx.body.locals[local].name,
+            repr,
+            mark,
+            Rhs::Con {
+                ctor: environment.ctor,
+                args,
+            },
+        );
+        self.locals.insert(local, value);
+        self.builder.set_at(previous);
+    }
+
+    /// 環境から、この関数が使うフィールドを入口で取り出す。使う所で読むと、後の読みが環境を生かし、取り出した値の参照が
+    /// 2つになるので、消費する所でその場で更新できない (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)。
+    fn open_environment(&mut self) {
+        let Some((key, used)) = self.environment else {
+            return;
+        };
+        let ctx = self.ctx;
+        let environment = &ctx.lifted.environments[*key];
+        let Atom::Var(value) = self.locals[key] else {
+            unreachable!("an environment is a variable")
+        };
+        // すべてを使うなら1つの`unpack`で取り出す。`unr`でない環境は、`unr`でないフィールドを残せないので、いつも
+        // この形になる。組のほかの関数だけが使うフィールドは束縛しない。どの関数もすべてを束縛すると、コードが関数と
+        // フィールドの数の積で育つ
+        let whole = used.len() == environment.fields.len();
+        let locals = if whole { &environment.fields } else { used };
+        let mut fields = Vec::with_capacity(locals.len());
+        for &local in locals {
+            let (repr, mark) = ctx.typed_capture(self.program, local);
+            let field = self
+                .builder
+                .var(VarInfo::new(&ctx.body.locals[local].name, repr, mark));
+            self.locals.insert(local, Atom::Var(field));
+            fields.push(field);
+        }
+        let ctor = environment.ctor;
+        if whole {
+            self.builder.emit(StmtKind::Unpack {
+                value,
+                ctor,
+                fields: Fields::every(fields.clone()),
+            });
+            self.drop_unbound(value, &fields);
+        } else {
+            for (local, field) in used.iter().zip(fields) {
+                self.builder.emit(StmtKind::Unpack {
+                    value,
+                    ctor,
+                    fields: Fields::at(environment.slots[local], field),
+                });
             }
         }
     }

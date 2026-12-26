@@ -198,6 +198,10 @@ flat_forms! {
     shared_clause => Case { small: 512, guard_size: 16_384, row: Some("cat_shared_clause"), ..Case::flat(flat::shared_clause) },
     shared_ctl_clause => Case { small: 512, guard_size: 16_384, row: Some("cat_shared_ctl_clause"), ..Case::flat(flat::shared_ctl_clause) },
     known_record => Case { small: 512, guard_size: 16_384, row: Some("cat_known_record"), ..Case::flat(flat::known_record) },
+    // 同時に生きるフィールドの分、レジスタ割り当ての時間が大きさより速く伸びるので、守りの大きさを下げる
+    local_captures => Case { small: 512, guard_size: 16_384, row: Some("cat_local_captures"), ..Case::flat(flat::local_captures) },
+    // 1つのコンストラクタのフィールドの上限 (`MAX_LIST`) まで捕まえる
+    group_captures => Case { small: 512, guard_size: 32_768, row: Some("cat_group_captures"), ..Case::flat(flat::group_captures) },
     dup_chain => Case { small: 512, row: Some("cat_dup_chain"), ..Case::flat(flat::dup_chain) },
     // 守りの大きさを下げるのは、131,072では`eml run --load-only`のRSSが2 GBを超えるためである。`var`はそれぞれ自分の
     // エフェクトなので、守りの大きさはエフェクトの数の上限を超え、上限は読み込みが断る

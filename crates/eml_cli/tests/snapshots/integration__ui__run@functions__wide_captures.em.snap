@@ -1,0 +1,11 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/functions/wide_captures.em
+---
+--- stdout ---
+4297
+(3, ["481s3", "482s3", "483s3"])
+2355
+977
+--- stderr ---

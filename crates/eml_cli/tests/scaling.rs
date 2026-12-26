@@ -1956,3 +1956,51 @@ fn a_split_switch_drops_what_the_switch_dropped() {
         (176, 192, 1, 20)
     );
 }
+
+/// 多くの変数と`s`を捕まえて、`s`の後に1バイト足すローカル関数。環境から取り出した`s`の参照は、環境が死んで1つになるので、
+/// どの形の関数でも、左辺を写さずにその場で足す (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)。
+#[test]
+fn a_capture_taken_from_an_environment_is_updated_in_place() {
+    let n = 200;
+    let bound: String = (0..160).fold(String::new(), |text, i| text + &format!("  let c{i} = b\n"));
+    let sum = |from: usize| {
+        let terms: Vec<String> = (from..160).map(|i| format!("c{i}")).collect();
+        terms.join(" + ")
+    };
+    let functions = [
+        (
+            "plain",
+            format!("  let g () = (s ++ \"x\", {})\n  g ()\n", sum(0)),
+        ),
+        (
+            "recursive",
+            format!(
+                "  let g k = if k > 0 then g (k - 1) else (s ++ \"x\", {})\n  g 2\n",
+                sum(0)
+            ),
+        ),
+        // `g`は`c0`を使わないので、環境のすべてのフィールドは取り出さない
+        (
+            "group",
+            format!(
+                "  let g k = if k > 0 then h (k - 1) else (s ++ \"x\", {})\n  and h k = g (k * c0)\n  g 2\n",
+                sum(1)
+            ),
+        ),
+    ];
+    for (name, function) in functions {
+        let source = format!(
+            "import std.String\n\nstep : String -> Int -> <Panic> (String, Int)\nstep s b =\n{bound}{function}\n\
+             loop : Int -> String -> Int -> <Panic> Int\nloop n s acc =\n  \
+             if n == 0 then String.byte_length s + acc else\n    \
+             let (t, k) = step s 1\n    loop (n - 1) t (acc + k * 0)\n\n\
+             main : Unit -> <IO, Panic> Unit\nmain () = println (show (loop {n} \"\" 0))\n"
+        );
+        let stats = stats(&source, &format!("{n}\n"));
+        // 左辺を毎回写すと、およそn * n / 2バイトになる
+        assert!(
+            stats.string_bytes_copied <= 4 * n as u64,
+            "{name}: {stats:?}"
+        );
+    }
+}

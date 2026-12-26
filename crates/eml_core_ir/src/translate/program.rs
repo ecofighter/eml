@@ -5,9 +5,9 @@ use eml_extern::{
     FunctionRow, RuntimeEntry,
 };
 use eml_hir::{
-    ConstructorId, EffectDef, EffectId, EffectKind, FunctionId, FunctionKind, Items, ModuleId,
-    ModuleOrigin, OpMultiplicity, OperationId, Program as HirProgram, TypeDefId, TypeDefKind,
-    TypeRefKind, ValueItem,
+    ConstructorId, EffectDef, EffectId, EffectKind, FunctionId, FunctionKind, Items, LocalId,
+    ModuleId, ModuleOrigin, OpMultiplicity, OperationId, Program as HirProgram, TypeDefId,
+    TypeDefKind, TypeRefKind, ValueItem,
 };
 use eml_types::{
     CArg, CResult, CShape, TypeId, TypeKind, TypeStore, TypedProgram, VarClass, VarType,
@@ -27,6 +27,7 @@ use eml_lir::{
 use crate::builder::FnBuilder;
 use crate::scc::components;
 
+use super::Environment;
 use super::display::BUDGET;
 use super::expr::ExternTarget;
 use super::types::{Composite, StructTypes, boxed_repr, split_arrows};
@@ -75,11 +76,12 @@ impl FnBuilder {
     }
 }
 
-/// 配置の表の鍵。タプルの配置は要素の数だけで決まる。
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+/// 配置の表の鍵。タプルの配置は要素の数だけで、環境の配置は名前だけで決まる。
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum LayoutKey {
     Data(TypeDefId),
     Tuple(usize),
+    Environment(String),
 }
 
 /// 変換の途中で、ラムダと包む関数などを足していく関数の表。番号を先に取り、中身は変換が終わってから入れる。
@@ -416,6 +418,41 @@ impl ProgramBuilder {
             fields: vec![Repr::TObj; arity],
         };
         self.add_layout(LayoutKey::Tuple(arity), name, vec![constructor])
+    }
+
+    /// 局所変数`fields`をフィールドに持つ環境。フィールドはReprの順に並べ、配置はReprごとの数だけで決める。名前を
+    /// 数で書けるので、フィールドを1つ読む`unpack`のテキストの長さが、フィールドの数によらない
+    /// (docs/spec/core-ir.mdの「translate の配置」)。
+    pub(super) fn environment(&mut self, mut fields: Vec<(LocalId, Repr)>) -> Environment {
+        for (_, repr) in &mut fields {
+            if let Repr::Struct(_) = repr {
+                *repr = Repr::TObj;
+            }
+        }
+        fields.sort_by_key(|&(_, repr)| repr.name());
+        let mut name = "$env".to_string();
+        for run in fields.chunk_by(|a, b| a.1 == b.1) {
+            name += &format!(".{}{}", run[0].1.name(), run.len());
+        }
+        let key = LayoutKey::Environment(name.clone());
+        let layout = match self.layout_ids.get(&key) {
+            Some(&id) => id,
+            None => {
+                let constructor = LayoutCtor {
+                    name: name.clone(),
+                    fields: fields.iter().map(|&(_, repr)| repr).collect(),
+                };
+                self.add_layout(key, name, vec![constructor])
+            }
+        };
+        Environment {
+            ctor: Ctor { layout, tag: 0 },
+            slots: (0..)
+                .zip(&fields)
+                .map(|(slot, &(local, _))| (local, slot))
+                .collect(),
+            fields: fields.into_iter().map(|(local, _)| local).collect(),
+        }
     }
 
     fn add_layout(

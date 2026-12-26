@@ -6,7 +6,7 @@
 set -euo pipefail
 # 深さのコーパスの生成器と同じプログラムを書く行 (docs/implementation/testing.mdの「深さのコーパス」)
 catalogue=(cat_data_chain cat_fuse_chain cat_fuse_backref cat_call_chain cat_wide_callee cat_shrunk_callee cat_shared_clause cat_shared_ctl_clause
-  cat_known_record cat_dup_chain cat_kind_desc cat_var_fns cat_class_methods
+  cat_known_record cat_local_captures cat_group_captures cat_dup_chain cat_kind_desc cat_var_fns cat_class_methods
   cat_superclass_chain cat_guarded_arms cat_calls_in_lambda cat_let_calls cat_and_group cat_effect_ops cat_heap_sites
   cat_unused_namesakes cat_local_fns cat_tuple_wide cat_wide_fn_reads cat_wide_tuple_binds cat_infinite_far
   cat_tuple_projections cat_open_label_calls cat_open_label_lambdas cat_handlers_shared_state cat_handlers_unlock_chain
@@ -366,6 +366,27 @@ cat_known_record)
     printf "main : Unit -> <IO, Panic> Unit\nmain () =\n  let r = R { g = fn x -> x"
     for (k = 0; k < n; k++) printf ", f%d = %d", k, k; print " }"
     for (k = 0; k < n; k++) printf "  let x%d = loop r %d\n", k, k % 5
+    printf "  println (show (x0 + x%d))\n", n - 1
+  }' ;;
+cat_local_captures | cat_group_captures)
+  # n個の変数を捕まえるローカル関数を、n回呼ぶ。または、変数を1つずつ読むn個の関数が、互いを呼ぶ1つの組になる。変数を
+  # どれも同じ値の別名にするのは、違う値にすると、mainで同時に生きる分の、レジスタ割り当ての手間が混ざるためである。
+  # cat_local_capturesのgは、入口ですべてのフィールドを別々の変数に取り出すので、この手間が残る
+  # (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。深さのコーパスの`local_captures`、
+  # `group_captures`と同じ
+  awk -v n="$n" -v row="$row" 'BEGIN {
+    print "base : Int -> <Panic> Int\nbase k = if k == 0 then 1 else base (k - 1) * 3 % 7\n"
+    print "main : Unit -> <IO, Panic> Unit\nmain () =\n  let b = base 3"
+    for (k = 0; k < n; k++) printf "  let c%d = b\n", k
+    if (row == "cat_group_captures") {
+      for (k = 0; k < n; k++) printf "  %s f%d x = if x == 0 then c%d else f%d (x - 1)\n", k ? "and" : "let", k, k, (k + 1) % n
+      printf "  println (show (f0 %d))\n", n + 3
+      exit
+    }
+    print "  let g x =\n    let y0 = x + c0"
+    for (k = 1; k < n; k++) printf "    let y%d = y%d + c%d\n", k, k - 1, k
+    printf "    y%d\n", n - 1
+    for (k = 0; k < n; k++) printf "  let x%d = g %d\n", k, k % 5
     printf "  println (show (x0 + x%d))\n", n - 1
   }' ;;
 cat_dup_chain)
