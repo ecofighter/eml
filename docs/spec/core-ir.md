@@ -145,7 +145,7 @@ translateは決定木の葉で、枝が受け取らない`unr`でない値を`dr
 | 節のエントリのevidence、退いたevidence、`evv`、`unit`と`int`の一時変数(`prompt$`の`s`、つまり`yield_status`の`int`を含む) | `unr` | Perceusか基本操作が`dup`する、実行系の中で共有する入れ物である。操作の節は`Unr`の値しか捕まえない([エフェクトとhandler](effects.md)の「handler の意味」) |
 | 状態 (`ev_take_state`)、κ、`closure resume$`・`closure rewind$`・`closure mask$[..]` で作る継続、handle の箇所の `x = apply body(())`、補助の関数 (`id$`、`compose$`、`prompt$`、`resume$`、`rewind$`、`mask$[..]`) の `ret`、`x`、`k`、`r`、`v` (値) と `resume$` の `s` (状態) と戻り値 | `poly` | `FileIn` を持ちうる。in-place のエントリの状態は、translate がその状態の変数に付けた印を残す (`poly` より正確で、渡せる) |
 | ダミー (`prim dummy()`) | `poly` | 戻り値の印が `lin` の関数からも返す |
-| EP が作るクロージャ (`f$kN`、作り直す `compose$`、`yielding_entry` の `g`) | 捕まえた値の印の結び | `FileIn` を持つクロージャが `lin` になり、ヘッダの `lin` ビットが正しく立つ |
+| EPが作るクロージャ (`f$kN`、作り直す`compose$`、`yielding_entry`の`g`) | 捕まえた値の印の結び | `FileIn`を持つクロージャが`lin`になり、verifierがその`dup`を断れる |
 | `f$kN` と `f$jJ` の引数 | 元の関数の変数の表から写す | 同じ値である |
 | `f$kN` と `f$jJ` を呼んだ結果 | 元の関数の戻り値の印 | |
 | 同じ場で動く節のエントリの戻り値 | 操作の表の戻り値の印 | Repr の規則と同じ形である |

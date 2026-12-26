@@ -331,7 +331,7 @@ fn a_closure_is_freed_on_its_last_use() {
         agree(&text);
         assert_eq!(native(&text), ("n=41015\n".to_string(), Ok(None)));
     }
-    // クロージャの`lin`ビットは、束縛する変数の印である
+    // クロージャは、束縛する変数の印が`lin`でも`lin`ビットを持たない (docs/spec/object-model.mdの「`lin`ビット」)
     let text = "\
 entry entry$main
 fn k(n.0: int, b.1: tobj) -> tobj {
@@ -349,10 +349,10 @@ fn lin(n.0: int) -> tobj lin {
   return c.1
 }
 ";
-    for (name, lin) in [("unr", false), ("lin", true)] {
+    for name in ["unr", "lin"] {
         let (finished, record) = visit(text, name, lin_bit, Lin { seen: None });
         finished.unwrap_or_else(|error| panic!("{name}: {error}"));
-        assert_eq!(record.seen, Some((lin, true)), "{name}");
+        assert_eq!(record.seen, Some((false, true)), "{name}");
     }
 }
 
@@ -1108,10 +1108,10 @@ fn entry$main() -> unit {
 }
 
 #[test]
-fn a_lin_closure_stays_lin_through_a_partial_application() {
-    // 鎖のどのPAPの`lin`ビットも、`callee`のものである。代役は関数の結果から呼ぶ値の欄をたどり、PAPの`lin`ビットを
-    // 外から順に、最後にクロージャのものを記録する。`lin`のクロージャから作ったどのPAPも`lin`のままで、`lin`でない
-    // ものはそうでない
+fn closures_and_partial_applications_have_no_lin_bit() {
+    // 代役は関数の結果から呼ぶ値の欄をたどり、鎖のPAPの`lin`ビットを外から順に、続けてクロージャのもの、最後に
+    // クロージャが捕まえた物体のものを記録する。印が`lin`の変数で束縛しても、クロージャもPAPもビットを持たない。
+    // 捕まえた`MutArray`だけが自分のビットを持つ (docs/spec/object-model.mdの「`lin`ビット」)
     let text = "\
 entry entry$main
 fn k(n.0: int, a.1: tobj, b.2: tobj, c.3: tobj) -> tobj {
@@ -1151,18 +1151,34 @@ fn both(n.0: int) -> tobj lin {
   let p.4: tobj lin = apply c.1(a.2, b.3)
   return p.4
 }
+fn e(m.0: obj lin, a.1: tobj, b.2: tobj, c.3: tobj) -> tobj {
+  let u.4: unit = drop m.0
+  decref a.1
+  decref b.2
+  return c.3
+}
+fn held(n.0: int) -> tobj lin {
+  let x.1: tobj = box 0
+  let m.2: obj lin = extern std.MutArray.make(n.0, x.1)
+  let c.3: tobj lin = closure e(m.2)
+  let a.4: tobj = box 1
+  let b.5: tobj = box 2
+  let p.6: tobj lin = apply c.3(a.4, b.5)
+  return p.6
+}
 ";
-    for (name, lin, links) in [
-        ("unr", false, 2),
-        ("lin", true, 2),
-        ("once", true, 1),
-        ("both", true, 2),
+    for (name, bits) in [
+        ("unr", &[false; 3][..]),
+        ("lin", &[false; 3]),
+        ("once", &[false; 2]),
+        ("both", &[false; 3]),
+        ("held", &[false, false, false, true]),
     ] {
         let (finished, record) = visit(text, name, chain_lins, Vec::<bool>::new());
         finished.unwrap_or_else(|error| panic!("{name}: {error}"));
-        assert_eq!(record, vec![lin; links + 1], "{name}");
+        assert_eq!(record, bits, "{name}");
     }
-    // `lin`のPAPを最後まで適用すると、`k`の結果が返る
+    // 印が`lin`のPAPを最後まで適用すると、`k`の結果が返る
     let text = "\
 entry entry$main
 fn k(s.0: obj, a.1: tobj, b.2: obj) -> unit {
@@ -1186,8 +1202,9 @@ fn entry$main() -> unit {
     assert_eq!(native(text), ("lin!\n".to_string(), Ok(None)));
 }
 
-/// 代役。試す関数を`int`の5で呼んでPAPを1つ受け、走査する語が3つの間は呼ぶ値の欄 (PAPの欄の1番) をたどって、
-/// 通ったPAPと最後の呼ぶ値の`lin`ビットを順に記録し、PAPを手放す。手放せなければ記録を空にする。
+/// 代役。試す関数を`int`の5で呼んでPAPを1つ受け、走査する語が3つの間は呼ぶ値の欄 (PAPの欄の1番) をたどる。走査する
+/// 語が2つのクロージャに着けば、捕まえた物体 (欄の1番) もたどる。通った物体の`lin`ビットを順に記録し、PAPを手放す。
+/// 手放せなければ記録を空にする。
 ///
 /// # Safety
 /// `visit`が走らせる代役である。
@@ -1204,7 +1221,7 @@ unsafe fn chain_lins(ctx: *mut Ctx<Fast>, visit: &mut Visit<Vec<bool>>) {
         while let Ok(meta) = heap.meta(w) {
             visit.record.push(meta.lin());
             match heap.field(w, layout::data_first(3, false) + 1) {
-                Ok(callee) if meta.scan() == 3 => w = callee,
+                Ok(next) if matches!(meta.scan(), 2 | 3) => w = next,
                 _ => break,
             }
         }

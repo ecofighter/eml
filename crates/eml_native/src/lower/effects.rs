@@ -71,7 +71,7 @@ impl<M: Module> FnLower<'_, '_, M> {
                 if captures.is_empty() {
                     self.fn_value(*function)
                 } else {
-                    self.closure_value(*function, captures, false)
+                    self.closure_value(*function, captures)
                 }
             })
             .collect();

@@ -978,7 +978,8 @@ mod tests {
                 ((meta.kind(), meta.tag(), meta.scan(), meta.lin()), fields)
             };
             let (outer_meta, outer_fields) = shape(outer);
-            assert_eq!(outer_meta, (ObjectKind::Data, 1, 3, true));
+            // 呼ぶ値がビットを持っていても、PAPは持たない
+            assert_eq!(outer_meta, (ObjectKind::Data, 1, 3, false));
             let inner = outer_fields[1];
             assert_eq!(
                 outer_fields,
@@ -987,7 +988,7 @@ mod tests {
             assert_eq!(
                 shape(inner),
                 (
-                    (ObjectKind::Data, 2, 3, true),
+                    (ObjectKind::Data, 2, 3, false),
                     vec![Word::imm(two.addr() as i64), callee, text]
                 )
             );
@@ -995,9 +996,7 @@ mod tests {
                 live(&mut *c),
                 [("Data".to_string(), 3), ("String".to_string(), 1)]
             );
-            for w in [outer, inner, callee] {
-                (*c).heap_mut().set_lin(w, false).unwrap();
-            }
+            (*c).heap_mut().set_lin(callee, false).unwrap();
             eml_rt_decref(c, outer);
             assert_eq!(live(&mut *c), []);
         }

@@ -7,8 +7,8 @@ use cranelift_codegen::ir::{Block, InstBuilder, Signature, TrapCode, Value, type
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::{FuncId, Module};
 use eml_lir::{
-    Atom, BlockId, Call, FnIdx, LayoutCtor, LirFn, MAX_PARAMS, Mark, OpRet, Program, Repr, Rhs,
-    StmtKind, TermKind, VarId,
+    Atom, BlockId, Call, FnIdx, LayoutCtor, LirFn, MAX_PARAMS, OpRet, Program, Repr, Rhs, StmtKind,
+    TermKind, VarId,
 };
 use eml_runtime::Kind;
 use eml_runtime::image::CODE_OF_TAG;
@@ -466,14 +466,15 @@ struct Dispatch {
 impl<M: Module> FnLower<'_, '_, M> {
     /// `let var = closure function(args)`。
     pub(super) fn make_closure(&mut self, var: VarId, function: FnIdx, args: &[Atom]) {
-        let lin = self.function.mark(var) == Mark::Lin;
-        let w = self.closure_value(function, args, lin);
+        let w = self.closure_value(function, args);
         self.bind(var, w);
     }
 
     /// `closure function(args)`の値。`eml_rt_alloc_data`で物体を作り、コードの語と捕まえた値を欄に書く。タグは
-    /// まだ待つ引数の数で、`args`の所有は物体へ移る (docs/spec/native.mdの「関数の値」)。
-    pub(super) fn closure_value(&mut self, function: FnIdx, args: &[Atom], lin: bool) -> Value {
+    /// まだ待つ引数の数で、`args`の所有は物体へ移る (docs/spec/native.mdの「関数の値」)。束縛する変数の印が`lin`でも
+    /// `lin`ビットは立てない。部分適用の結果は共有してよい値になりうるためである (docs/spec/object-model.mdの
+    /// 「`lin`ビット」)。
+    pub(super) fn closure_value(&mut self, function: FnIdx, args: &[Atom]) -> Value {
         let program = self.callees.program;
         let target = program.function(function);
         let fields = closure_fields(target, args.len());
@@ -498,7 +499,7 @@ impl<M: Module> FnLower<'_, '_, M> {
             i64::from(arity(target, args.len())),
             i64::from(shape.scanned),
             i64::from(shape.raw),
-            i64::from(lin),
+            0,
         ]
         .map(|n| self.b.ins().iconst(types::I64, n));
         self.alloc_con(&head, &shape, &values)
