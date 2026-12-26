@@ -299,9 +299,8 @@ struct Leaf {
 
 /// 決定木を出している道 (docs/spec/core-ir.mdの「変換の規則」)。今のブロックまでに`switch`の場合と`unpack`で分けた
 /// 開ける変数と、その構築子と欄の変数を、外から順に持つ。部分木の前に積み、後で降ろす。`open`は、ガードの節点が
-/// 開いた道の長さである。開いた道の上の変数は、ガードの呼び出しの前に死んでいなければならないので、`emit`はその
-/// 変数を名指さず、欄から組み直す。開ける変数は、欄の変数を持つ`unr`でない変数である。`unr`の変数は2つの列に
-/// 現れて1本の道で2度分けられうるが、ガードの呼び出しをまたいで生きてよいので、道に積まない。葉の`drop`も道を読み、
+/// 開いた道の長さである。開いた道の上の変数を名指すのは葉の`drop`だけで、枝が受け取る値は欄から組み直す。開ける変数は、
+/// 欄の変数を持つ`unr`でない変数である。`unr`の変数は、2つの列に現れて1本の道で2度分けられうるので、道に積まない。葉の`drop`も道を読み、
 /// 分けた値の欄から分けた値へさかのぼり、この道で分けた構造体と、枝が一部だけを受け取る値を、欄ごとに扱う。
 #[derive(Default)]
 pub(super) struct Path {
@@ -1620,8 +1619,7 @@ impl<'a> FnLowering<'a> {
                     }
                     Node::Leaf(leaf) => self.leaf(ctx, &bound, leaf, root),
                     // ガードの節点の鎖。道の上の変数をすべて開き、節点ごとにガードの関数を呼んで、真なら腕の葉へ進み、
-                    // 偽の辺で次の節点を続ける。最後の偽の辺は`next`へ進む。開くので、ガードの呼び出しをまたいで生きる
-                    // 持ち主はなく、`Lin`の欄と持ち主が同時に生きることもない。節点がガードに作った値は、偽の辺の先が
+                    // 偽の辺で次の節点を続ける。最後の偽の辺は`next`へ進む。節点がガードに作った値は、偽の辺の先が
                     // すべて支配されるので、`next`を出し終えるまで`Path::built`に残す (docs/spec/core-ir.mdの「変換の規則」)
                     Node::Guards { nodes: chain, next } => {
                         let opened = mem::replace(&mut self.path.open, self.path.steps.len());
@@ -1726,8 +1724,9 @@ impl<'a> FnLowering<'a> {
         }
         built.truncate(outer);
         self.path.built = built;
-        // 値全体を受ける枝は値を使い切るので、dropするものはない。根をたどる手間も省ける
-        if !aliased {
+        // 値全体を受ける枝は値を使い切るので、dropするものはなく、根をたどる手間を省ける。ガードの節点が値を開いた後は、
+        // 枝が受け取るのは組み直した値なので、元の値を手放すかを確かめる
+        if !aliased || self.path.open > 0 {
             self.drop_matched_away(root, bound, leaf.bound);
         }
         self.builder.jump(label, args);
@@ -1951,10 +1950,11 @@ impl<'a> FnLowering<'a> {
                 OccNode::Atom(_) => {}
             }
         }
-        // 左のフィールドから drop するよう、積む順を逆にする
+        // 左のフィールドから drop するよう、積む順を逆にする。ガードの節点が開いた値もここでは開かず、変数のまま扱う。
+        // 開いた値を受け取る枝は欄から組み直した別の`con`を受け取るので、`unr`でない欄を渡さなければ、元の値が残る
         let mut work = vec![Item::Occ(root)];
         while let Some(item) = work.pop() {
-            match self.resolve(item) {
+            match self.occs.view(item) {
                 OccNode::Con { fields, .. } => work.extend(
                     self.occs
                         .fields(fields)

@@ -5174,6 +5174,39 @@ fn guard_node_falls_through_to_the_rows_below() {
 }
 
 #[test]
+fn a_leaf_below_a_guard_drops_a_value_without_linear_fields() {
+    // ガードの節点が開いた`Lin`の値の欄がどれも`unr`なら、欄だけを使う葉も、組み直した値を受け取る葉も、元の値を1回だけ
+    // `drop`する (docs/spec/core-ir.mdの「決定木の葉の`drop`」)
+    let text = "data D : Lin = | A Int | B Int\n\neat : Int -> D -> <Panic> Int\neat n d = if n > 0 then eat (n - 1) d else match d with\n  | A k -> k\n  | B k -> k\n\nf : D -> <Panic> Int\nf d = match d with\n  | A k when k > 1 -> k\n  | A k when k > 0 -> 0\n  | y -> eat 1 y\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f (A 3)))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
+    fn f(d.0: obj lin) -> int {
+      switch d.0 D { #0(k.1: int) -> b1, _ -> b2 }
+    b1:
+      let c.2: enum = call f$guard0(k.1)
+      switch c.2 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b2:
+      jump b7(d.0)
+    b3:
+      let c.3: enum = call f$guard1(k.1)
+      switch c.3 core.Prelude.Bool { #0 -> b5, #1 -> b6 }
+    b4:
+      let u.4: unit = drop d.0
+      return k.1
+    b5:
+      let d.5: obj lin = con D #0(k.1)
+      let u.6: unit = drop d.0
+      jump b7(d.5)
+    b6:
+      let u.7: unit = drop d.0
+      return 0
+    b7(y.8: obj lin):
+      let t.9: int = call eat(1, y.8)
+      return t.9
+    }
+    ");
+}
+
+#[test]
 fn guard_false_skips_the_other_alternatives() {
     // orパターンの腕のガードが偽なら、同じ腕のほかの選択肢を試さずに次の腕へ進む。`b`の`switch`はガードの偽の辺にない
     // (docs/spec/expressions.mdの「ガード」)

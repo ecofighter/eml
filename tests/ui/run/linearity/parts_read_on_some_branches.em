@@ -1,5 +1,5 @@
--- `Lin`と宣言した型の値の`Unr`の部分を、ある枝は読むだけで、別の枝は値を全体で使う。読むだけの部分が死んだ後に残る値は、
--- 分解した所の`drop`が消費するので、`Lin`の値を手放し忘れたとは見なされない(docs/spec/lir.mdの「Perceus」)。
+-- `Lin`と宣言した型の値の`Unr`の部分を、ある枝は読むだけで、別の枝は値を全体で使う。部分を読むだけの枝では、決定木の葉の
+-- `drop`が元の値を消費する(docs/spec/core-ir.mdの「決定木の葉の`drop`」)。
 import std.String
 
 data T : Lin = | A (List Int) (List Int) | B Int
