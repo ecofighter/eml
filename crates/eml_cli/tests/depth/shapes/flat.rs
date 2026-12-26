@@ -294,6 +294,7 @@ pub fn long_u8_suffix(n: usize) -> Source {
     ))
 }
 
+/// `n`個の要素を持つリストのリテラルを`main`で使う。
 pub fn list_literal(n: usize) -> Source {
     let elements: Vec<String> = (0..n).map(|i| i.to_string()).collect();
     program(format!(
@@ -302,6 +303,7 @@ pub fn list_literal(n: usize) -> Source {
     ))
 }
 
+/// `n`個のリテラルの腕を持つ`match`。
 pub fn match_arms(n: usize) -> Source {
     let mut text = "pick : Int -> Int\npick n =\n  match n with\n".to_string();
     for i in 0..n {
@@ -311,6 +313,7 @@ pub fn match_arms(n: usize) -> Source {
     program(text)
 }
 
+/// 前の結果を次の呼び出しに渡す`let`を`n`個並べた`main`。
 pub fn let_calls(n: usize) -> Source {
     let mut text = "f : Int -> <Panic> Int\nf x = x + 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let x0 = f 0\n".to_string();
     for i in 1..n {
@@ -320,6 +323,7 @@ pub fn let_calls(n: usize) -> Source {
     program(text)
 }
 
+/// `n`個のコンストラクタを持つ`data`と、その値を調べる`match`。
 pub fn constructors(n: usize) -> Source {
     let mut text = "data C =\n".to_string();
     for i in 0..n {
@@ -342,7 +346,7 @@ pub fn effects(n: usize) -> Source {
 }
 
 /// `n`要素のタプル。リストの要素にするので、どのパスでも消えず、LIRの`n`欄のコンストラクタになる。
-pub fn tuple_wide_limit(n: usize) -> Source {
+pub fn tuple_wide(n: usize) -> Source {
     let elements = vec!["x"; n].join(", ");
     program(format!(
         "import std.List\n\nf : Int -> <Panic> Int\nf x = if x < 0 then f (x + 1) else x\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let x = f 0\n  println (show (List.length [({elements})]))\n"
@@ -381,7 +385,7 @@ pub fn capture_params(n: usize) -> Source {
 
 /// `data`の鎖の形。各宣言は1つ前の宣言をフィールドに持つ。`body`は`W{k}`の本体を書き、`use_top`は鎖の先頭の型を
 /// 署名に持つ関数を足す。宣言の関係をたどる歩きが、鎖の長さだけ深くならないことを見る。
-fn data_chain(n: usize, ascending: bool, body: fn(usize) -> String, use_top: bool) -> Source {
+fn data_links(n: usize, ascending: bool, body: fn(usize) -> String, use_top: bool) -> Source {
     let mut text = String::new();
     for i in 0..=n {
         let k = if ascending { i } else { n - i };
@@ -412,23 +416,32 @@ fn record_field(k: usize) -> String {
 }
 
 macro_rules! data_chains {
-    ($($name:ident => ($ascending:expr, $body:expr, $use_top:expr),)*) => {
+    ($($(#[$doc:meta])* $name:ident => ($ascending:expr, $body:expr, $use_top:expr),)*) => {
         $(
+            $(#[$doc])*
             pub fn $name(n: usize) -> Source {
-                data_chain(n, $ascending, $body, $use_top)
+                data_links(n, $ascending, $body, $use_top)
             }
         )*
     };
 }
 
 data_chains! {
+    /// フィールドが1つの`data`を昇る順に並べた鎖と、その先頭の型を署名に持つ関数。
     data_chain_one_asc_use => (true, one_field, true),
+    /// `data_chain_one_asc_use`から、先頭の型を使う関数を除く。
     data_chain_one_asc_nouse => (true, one_field, false),
-    data_chain_one_desc_use => (false, one_field, true),
+    /// フィールドが1つの`data`を`n + 1`個、降りる順に並べた鎖と、その先頭の型を署名に持つ関数。
+    data_chain => (false, one_field, true),
+    /// `data_chain`から、先頭の型を使う関数を除く。
     data_chain_one_desc_nouse => (false, one_field, false),
+    /// 各段が前の段を2つのフィールドに持つ鎖。
     data_chain_two_use => (false, two_fields, true),
+    /// `data_chain_two_use`から、先頭の型を使う関数を除く。
     data_chain_two_nouse => (false, two_fields, false),
+    /// 各段が前の段をレコードのフィールドに持つ鎖。
     data_chain_record_use => (false, record_field, true),
+    /// `data_chain_record_use`から、先頭の型を使う関数を除く。
     data_chain_record_nouse => (false, record_field, false),
 }
 
@@ -520,10 +533,12 @@ fn box_lets(n: usize, bad: bool) -> Source {
     program(text)
 }
 
+/// `let v{k} = Box v{k-1}`を`n`個並べる。
 pub fn box_chain(n: usize) -> Source {
     box_lets(n, false)
 }
 
+/// `box_chain`の最後の値を`Int`として読む。
 pub fn box_chain_err(n: usize) -> Source {
     box_lets(n, true)
 }
@@ -542,10 +557,12 @@ fn pairs(n: usize, bad: bool) -> Source {
     program(text)
 }
 
+/// `let p{k} = (p{k-1}, p{k-1})`を`n`個並べる。各段の型が前の段を2回使う。
 pub fn pair_chain(n: usize) -> Source {
     pairs(n, false)
 }
 
+/// `pair_chain`の最後の値を`Int`として読む。
 pub fn pair_chain_err(n: usize) -> Source {
     pairs(n, true)
 }
@@ -565,10 +582,12 @@ fn repl_pairs(n: usize, bad: bool) -> Source {
     program(text)
 }
 
+/// 深さ`n`の型の値を束ねるREPLの`let`の入力。
 pub fn repl_deep_type(n: usize) -> Source {
     repl_pairs(n, false)
 }
 
+/// `repl_deep_type`の入力の後で、その値に`1`を足す入力。
 pub fn repl_deep_type_err(n: usize) -> Source {
     repl_pairs(n, true)
 }
@@ -589,17 +608,19 @@ fn instances(n: usize, bad: bool) -> Source {
     program(text)
 }
 
+/// `Box`の`let`を`n`個並べ、その最後の値で`instance D a => D (Box a)`を深さ`n`で使う。
 pub fn instance_chain(n: usize) -> Source {
     instances(n, false)
 }
 
+/// `instance_chain`の鎖の底を、`D`のインスタンスを持たない`String`にする。
 pub fn instance_chain_err(n: usize) -> Source {
     instances(n, true)
 }
 
 /// `p{n}`の型は深さnで、各段が下の段を2回使う。`ident p{n}`のinstanceは名前の表示の上限を超える型引数を持つので、
 /// translateがその型のハッシュで名前を作る(docs/spec/core-ir.mdの「変換の規則」)。
-pub fn instance_name_deep(n: usize) -> Source {
+pub fn instance_name(n: usize) -> Source {
     let mut text =
         "ident : a -> a\nident x = x\n\nrun : Unit -> Int\nrun () =\n  let p0 = 1\n".to_string();
     for k in 1..=n {
@@ -631,10 +652,12 @@ fn ident_lets(n: usize, generic: bool) -> Source {
     program(text)
 }
 
+/// `run : Unit -> Int`の中に`let f{k} = f{k-1} ident`を`n`個並べ、最後に`f{n} 5`を返す。
 pub fn ident_chain(n: usize) -> Source {
     ident_lets(n, false)
 }
 
+/// `ident_chain`の列を`run : a -> a`の中に置き、最後を`f{n} x`にする。
 pub fn ident_chain_generic(n: usize) -> Source {
     ident_lets(n, true)
 }
@@ -653,10 +676,12 @@ fn ident_lambda(n: usize, bad: bool) -> Source {
     program(text)
 }
 
+/// ラムダの中に`let y{k} = y{k-1} ident`を`n`個並べる。
 pub fn ident_chain_lambda(n: usize) -> Source {
     ident_lambda(n, false)
 }
 
+/// `ident_chain_lambda`の最後の値を`Int`として読む。
 pub fn ident_chain_lambda_err(n: usize) -> Source {
     ident_lambda(n, true)
 }
@@ -702,10 +727,12 @@ fn wide_fn(n: usize, bad: bool) -> Source {
     program(text)
 }
 
+/// 関数`n`個のタプルを`2n`回読む`let`の列。
 pub fn wide_fn_reads(n: usize) -> Source {
     wide_fn(n, false)
 }
 
+/// `wide_fn_reads`の後で、タプルを`Int`として読む。
 pub fn wide_fn_reads_err(n: usize) -> Source {
     wide_fn(n, true)
 }
@@ -736,10 +763,12 @@ fn wide_open(n: usize, bad: bool) -> Source {
     program(text)
 }
 
+/// `n`個の引数のラムダの中で、引数のタプルを`2n`回読む`let`の列。
 pub fn wide_open_reads(n: usize) -> Source {
     wide_open(n, false)
 }
 
+/// `wide_open_reads`の後で、タプルを`Int`として読む。
 pub fn wide_open_reads_err(n: usize) -> Source {
     wide_open(n, true)
 }
@@ -774,10 +803,12 @@ fn mixed_sharing_with(n: usize, bad: bool) -> Source {
     program(text)
 }
 
+/// 共有の仕方が違う2つのタプルの型のDAGを、およそ`n`個の`let`で作って単一化する。
 pub fn mixed_sharing(n: usize) -> Source {
     mixed_sharing_with(n, false)
 }
 
+/// `mixed_sharing`の一方の底を`String`にする。
 pub fn mixed_sharing_err(n: usize) -> Source {
     mixed_sharing_with(n, true)
 }
@@ -805,10 +836,12 @@ fn two_chains_call_with(n: usize, bad: bool) -> Source {
     program(text)
 }
 
+/// `let f{i} = f{i-1} ident`を`n`個並べた列を2本作り、対応する値を順に`pick`に渡す。
 pub fn two_chains_call(n: usize) -> Source {
     two_chains_call_with(n, false)
 }
 
+/// `two_chains_call`の後で、`f{n}`を`Int`として読む。呼び出しの結果の型は長い矢印の鎖である。
 pub fn two_chains_call_err(n: usize) -> Source {
     two_chains_call_with(n, true)
 }
@@ -835,10 +868,12 @@ fn two_chains_if_with(n: usize, bad: bool) -> Source {
     program(text)
 }
 
+/// `two_chains_call`と同じ2本の列で、対応する値を`n`個の`if`の2つの枝で合わせる。
 pub fn two_chains_if(n: usize) -> Source {
     two_chains_if_with(n, false)
 }
 
+/// `two_chains_if`の後で、`f{n}`を`Int`として読む。
 pub fn two_chains_if_err(n: usize) -> Source {
     two_chains_if_with(n, true)
 }
@@ -1258,11 +1293,13 @@ pub fn many_instances(n: usize) -> Source {
     program(text)
 }
 
+/// トップレベルの束縛に書いた、`n`個の要素を持つリストのリテラル。
 pub fn list_lit(n: usize) -> Source {
     let elements = joined(n, ", ", |i| i.to_string());
     program(format!("xs : List Int\nxs = [{elements}]\n\n{MAIN_OK}"))
 }
 
+/// `n`個のコンストラクタを持つ、使わない`data`。
 pub fn ctors(n: usize) -> Source {
     let mut text = "data C =\n".to_string();
     for i in 0..n {
@@ -1283,20 +1320,24 @@ fn statements(effects: &str, n: usize, statement: impl Fn(usize) -> String) -> S
     program(text)
 }
 
+/// `let`の文を`n`個並べる。
 pub fn let_stmts(n: usize) -> Source {
     statements("IO", n, |k| format!("let x{k} = {k}"))
 }
 
+/// `println`の文を`n`個並べる。
 pub fn print_stmts(n: usize) -> Source {
     statements("IO", n, |_| "println \"a\"".to_string())
 }
 
+/// `if`の文を`n`個並べる。
 pub fn if_seq(n: usize) -> Source {
     statements("IO", n, |i| {
         format!("if {i} > 0 then println \"a\" else ()")
     })
 }
 
+/// 型の署名と定義の組を`n`個並べる。
 pub fn decls(n: usize) -> Source {
     let mut text = String::new();
     for i in 0..n {
@@ -1318,11 +1359,13 @@ pub fn context(n: usize) -> Source {
     program(text)
 }
 
+/// `n`個の穴を持つ文字列。
 pub fn string_holes(n: usize) -> Source {
     let holes = "\\{show x}".repeat(n);
     program(format!("s : Int -> String\ns x = \"{holes}\"\n\n{MAIN_OK}"))
 }
 
+/// トップレベルの束縛に書いた、`n`要素のタプル。
 pub fn tuple_lit(n: usize) -> Source {
     let types = joined(n, ", ", |_| "Int".to_string());
     let elements = joined(n, ", ", |i| i.to_string());
@@ -1349,6 +1392,7 @@ pub fn effect_args(n: usize) -> Source {
     ))
 }
 
+/// `n`個のクラスを並べた`deriving`。
 pub fn deriving_many(n: usize) -> Source {
     let classes = joined(n, ", ", |_| "Eq".to_string());
     program(format!(
@@ -1356,27 +1400,31 @@ pub fn deriving_many(n: usize) -> Source {
     ))
 }
 
+/// `n`個の型引数を持つ型の別名。
 pub fn type_params_alias(n: usize) -> Source {
     let params: String = (0..n).map(|i| format!(" a{i}")).collect();
     program(format!("type T{params} = Int\n\n{MAIN_OK}"))
 }
 
+/// `n`文字の名前。
 pub fn long_ident(n: usize) -> Source {
     let name = "a".repeat(n);
     program(format!("{name} : Int\n{name} = 1\n\n{MAIN_OK}"))
 }
 
-/// 値が`Int`に収まるように、桁は`0`で埋める。
+/// `n`桁の整数のリテラル。値が`Int`に収まるように、桁は`0`で埋める。
 pub fn long_number(n: usize) -> Source {
     let digits = "0".repeat(n);
     program(format!("x : Int\nx = {digits}\n\n{MAIN_OK}"))
 }
 
+/// `n`文字のコメント。
 pub fn long_comment(n: usize) -> Source {
     let comment = "a".repeat(n);
     program(format!("-- {comment}\n{MAIN_OK}"))
 }
 
+/// `n`文字の文字列のリテラル。
 pub fn long_string(n: usize) -> Source {
     let content = "a".repeat(n);
     program(format!("x : String\nx = \"{content}\"\n\n{MAIN_OK}"))
@@ -1414,6 +1462,7 @@ pub fn fixity_ops(n: usize) -> Source {
     program(text)
 }
 
+/// 属性`pure`を`n`回並べた`extern "C"`の宣言。
 pub fn c_attrs(n: usize) -> Source {
     let attrs = "pure ".repeat(n);
     program(format!(
@@ -1421,6 +1470,7 @@ pub fn c_attrs(n: usize) -> Source {
     ))
 }
 
+/// `n`個の穴を持つコマンドのリテラル。
 pub fn command_holes(n: usize) -> Source {
     let holes = " \\{x}".repeat(n);
     program(format!(
@@ -1619,10 +1669,12 @@ fn box_lambda(n: usize, bad: bool) -> Source {
     lambda_body("x", &body)
 }
 
+/// ラムダの中に`Box`の`let`を`n`個並べる。
 pub fn box_chain_lambda(n: usize) -> Source {
     box_lambda(n, false)
 }
 
+/// `box_chain_lambda`の最後の値を`Int`として読む。
 pub fn box_chain_lambda_err(n: usize) -> Source {
     box_lambda(n, true)
 }
@@ -1644,18 +1696,22 @@ fn shared_binds(params: &str, bottom: &str, n: usize, bad: bool) -> Source {
     lambda_body(params, &body)
 }
 
+/// `n`個の空のリストのそれぞれの要素を、ラムダの引数の上の`n`段の`Box`の鎖の型に、降りる順で束ねる。
 pub fn bind_shared(n: usize) -> Source {
     shared_binds("y", "y", n, false)
 }
 
+/// `bind_shared`の後で、鎖を`Int`として読む。
 pub fn bind_shared_err(n: usize) -> Source {
     shared_binds("y", "y", n, true)
 }
 
+/// `bind_shared`の束ねを、6つの引数のタプルの上の鎖で行う。
 pub fn bind_shared_wide(n: usize) -> Source {
     shared_binds("y1 y2 y3 y4 y5 y6", "(y1, y2, y3, y4, y5, y6)", n, false)
 }
 
+/// `bind_shared_wide`の後で、鎖を`Int`として読む。
 pub fn bind_shared_wide_err(n: usize) -> Source {
     shared_binds("y1 y2 y3 y4 y5 y6", "(y1, y2, y3, y4, y5, y6)", n, true)
 }
@@ -1766,10 +1822,12 @@ fn tuple_binds(n: usize, bad: bool) -> Source {
     program(text)
 }
 
+/// `n`要素の空のリストのタプルを、`n`個の空のリストの要素に順に束ねる。
 pub fn wide_tuple_binds(n: usize) -> Source {
     tuple_binds(n, false)
 }
 
+/// `wide_tuple_binds`の後で、タプルを`Int`として読む。
 pub fn wide_tuple_binds_err(n: usize) -> Source {
     tuple_binds(n, true)
 }
@@ -1802,10 +1860,12 @@ fn projections(n: usize, functions: bool) -> Source {
     program(text)
 }
 
+/// `n`要素の整数のタプルを1度束ね、その`n`個の射影を順に足す。
 pub fn tuple_projections(n: usize) -> Source {
     projections(n, false)
 }
 
+/// `n`個の関数のタプルを1度束ね、その射影を順に呼ぶ。
 pub fn tuple_projections_fn(n: usize) -> Source {
     projections(n, true)
 }
@@ -1845,10 +1905,12 @@ fn records(n: usize, generic: bool) -> Source {
     program(text)
 }
 
+/// `n`個のフィールドのレコードを1度作り、その`n`個の射影を順に足す。
 pub fn record_projections(n: usize) -> Source {
     records(n, false)
 }
 
+/// 型変数のフィールドのレコードを射影し、渡された関数で順に畳む。
 pub fn record_projections_poly(n: usize) -> Source {
     records(n, true)
 }
@@ -1883,12 +1945,13 @@ fn mk_records(n: usize, generic: bool) -> Source {
     program(text)
 }
 
-/// 射影ごとにすべてのフィールドの型を作ればnの2乗になる。
+/// 型変数の`n`個のフィールドのレコードを、汎用の関数で`n`個作り、それぞれを1回射影する。射影ごとにすべてのフィールドの
+/// 型を作ればnの2乗になる。
 pub fn mk_projections(n: usize) -> Source {
     mk_records(n, false)
 }
 
-/// 射影ごとに、捨てるフィールドの数だけ制約を出せばnの2乗になる。
+/// `mk_projections`のレコードを、型変数の型の値から作る。射影ごとに、捨てるフィールドの数だけ制約を出せばnの2乗になる。
 pub fn mk_projections_poly(n: usize) -> Source {
     mk_records(n, true)
 }
@@ -2094,10 +2157,12 @@ fn shared_state(n: usize, linear: bool) -> Source {
     program(text)
 }
 
+/// `n`個の整数を葉にするタプルの平衡木を状態に持ち、`return`を省くhandlerを`n`個並べる。
 pub fn handlers_shared_state(n: usize) -> Source {
     shared_state(n, false)
 }
 
+/// `handlers_shared_state`に、線形な状態を持つhandlerを1つ足す。
 pub fn handlers_shared_state_err(n: usize) -> Source {
     shared_state(n, true)
 }
@@ -2292,10 +2357,12 @@ fn ctor(n: usize, construct: bool) -> Source {
     program(format!("data D =\n  | C{fields}\n\n{main}"))
 }
 
+/// `n`個のフィールドを持つ1つのコンストラクタ。
 pub fn ctor_fields(n: usize) -> Source {
     ctor(n, false)
 }
 
+/// `ctor_fields`と、`main`の中のその適用。
 pub fn construct(n: usize) -> Source {
     ctor(n, true)
 }
@@ -2309,6 +2376,7 @@ fn record_value(n: usize, tail: &str) -> Source {
     ))
 }
 
+/// `n`個のフィールドのレコードと、そのリテラルの値。
 pub fn record_lit(n: usize) -> Source {
     record_value(n, "")
 }
@@ -2374,10 +2442,13 @@ fn module_chain(n: usize, cycle: bool) -> Source {
     files
 }
 
+/// `M{k}`が`M{k+1}`をimportする`n`個のモジュールの鎖と、`M0`を使う`main`。
 pub fn import_chain(n: usize) -> Source {
     module_chain(n, false)
 }
 
+/// `import_chain`の最後のモジュールが最初をimportする。同じディレクトリの中の循環はエラーでないので、最後のモジュー
+/// ルをディレクトリ`D`に置く。
 pub fn import_cycle(n: usize) -> Source {
     module_chain(n, true)
 }

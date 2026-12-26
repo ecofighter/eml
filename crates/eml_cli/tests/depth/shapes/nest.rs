@@ -16,10 +16,12 @@ fn nested(open: &str, core: &str, close: &str, n: usize) -> String {
     format!("{}{core}{}", open.repeat(n), close.repeat(n))
 }
 
+/// 括弧の入れ子。
 pub fn parens(n: usize) -> Source {
     in_main(&nested("(", "1", ")", n))
 }
 
+/// 演算子の列。
 pub fn operators(n: usize) -> Source {
     in_main(&format!("1{}", " + 1".repeat(n)))
 }
@@ -77,6 +79,7 @@ pub fn string_holes(n: usize) -> Source {
     in_main(&nested("\"\\{", "\"1\"", "}\"", n))
 }
 
+/// 矢印の型の連なり。
 pub fn arrows(n: usize) -> Source {
     let params: String = (0..n).map(|i| format!(" a{i}")).collect();
     program(format!(
@@ -85,14 +88,17 @@ pub fn arrows(n: usize) -> Source {
     ))
 }
 
+/// `if`の入れ子。
 pub fn ifs(n: usize) -> Source {
     in_main(&nested("if True then ", "1", " else 0", n))
 }
 
+/// `match`の入れ子。
 pub fn matches(n: usize) -> Source {
     in_main(&nested("match 0 with | _ -> ", "1", "", n))
 }
 
+/// ラムダの入れ子。
 pub fn lambdas(n: usize) -> Source {
     let heads: String = (0..n).map(|i| format!("fn a{i} -> ")).collect();
     in_main(&format!("{heads}1"))

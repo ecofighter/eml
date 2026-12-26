@@ -41,8 +41,9 @@ runs=3
 # 1回の数えの上限 (秒)。最大の大きさの行は長くかかるので、退行した行が長引いても、スクリプトを止めずに失敗として数える
 limit=1800
 max_ratio=2.3
-# 行の名前と大きさの列 (どれも前の2倍)。`compiler`の大きさは写しの数で、`bench/compiler/src/[A-Z]*.em`の行の数L (1,548) から
-# T = 4·round(70,000 / (4·L)) = 44 とし、最大で約68,000行にする。Lが変わったら、行の数の範囲の確かめに合わせて決め直す
+# 行の名前と大きさの列(どれも前の2倍)。名前が`cat_`で始まるカタログの行は、下で形の表から足す。`compiler`の大きさは
+# 写しの数で、`bench/compiler/src/[A-Z]*.em`の行の数L (1,548)から、T = 4·round(70,000 / (4·L)) = 44とし、最大で
+# 約68,000行にする。Lが変わったら、行の数の範囲の確かめに合わせて決め直す
 rows=(
   "p 640 1280 2560"
   "plist 500 1000 2000"
@@ -58,102 +59,6 @@ rows=(
   "generic 50 100 200 400"
   "string 1024 2048 4096"
   "compiler 11 22 44"
-  "cat_data_chain 16384 32768 65536"
-  "cat_fuse_chain 512 1024 2048"
-  "cat_fuse_backref 512 1024 2048"
-  "cat_call_chain 4096 8192 16384"
-  "cat_wide_callee 1024 2048 4096"
-  "cat_shrunk_callee 4096 8192 16384"
-  "cat_shared_clause 1024 2048 4096"
-  "cat_shared_ctl_clause 1024 2048 4096"
-  "cat_handler_ops 1024 2048 4096"
-  "cat_known_record 1024 2048 4096"
-  "cat_local_captures 1024 2048 4096 recorded=live-ranges"
-  "cat_group_captures 1024 2048 4096"
-  "cat_dup_chain 1024 2048 4096"
-  "cat_kind_desc 16384 32768 65536"
-  "cat_var_fns 1024 2048 4096"
-  "cat_class_methods 8192 16384 32768"
-  "cat_superclass_chain 8192 16384 32768"
-  "cat_guarded_arms 4096 8192 16384"
-  "cat_calls_in_lambda 16384 32768 65536"
-  "cat_let_calls 4096 8192 16384"
-  "cat_and_group 8192 16384 32768"
-  "cat_effect_ops 8192 16384 32768"
-  "cat_heap_sites 4096 8192 16384"
-  "cat_unused_namesakes 16384 32768 65536"
-  "cat_local_fns 16384 32768 65536"
-  "cat_tuple_wide 512 1024 2048 recorded=live-ranges"
-  "cat_wide_fn_reads 16384 32768 65536"
-  "cat_wide_tuple_binds 4096 8192 16384"
-  "cat_infinite_far 16384 32768 65536 diagnostics"
-  "cat_tuple_projections 2048 4096 8192 recorded=275"
-  "cat_open_label_calls 4096 8192 16384"
-  "cat_open_label_lambdas 2048 4096 8192"
-  "cat_handlers_shared_state 2048 4096 8192"
-  "cat_handlers_unlock_chain 512 1024 2048"
-  "cat_pair_chain 16384 32768 65536"
-  "cat_mixed_sharing 16384 32768 65536"
-  "cat_ident_chain_err 4096 8192 16384 diagnostics"
-  "cat_box_chain_lambda 8192 16384 32768"
-  "cat_deep_label_calls 4096 8192 16384"
-  "cat_nested_label_lambdas 2048 4096 8192"
-  "cat_two_chains_call_err 4096 8192 16384 diagnostics"
-  "cat_clash_chain 1024 2048 4096 diagnostics"
-  "cat_absorb_chain 4096 8192 16384 diagnostics"
-  "cat_escape_many 4096 8192 16384 diagnostics"
-  "cat_escape_siblings 512 1024 2048 diagnostics"
-  "cat_instance_chain 2048 4096 8192"
-  "cat_bind_shared 2048 4096 8192"
-  "cat_bind_shared_wide 2048 4096 8192"
-  "cat_wide_open_reads 16384 32768 65536"
-  "cat_instance_name 16384 32768 65536"
-  "cat_ident_chain 1024 2048 4096"
-  "cat_curry 512 1024 2048"
-  "cat_type_params 8192 16384 32768"
-  "cat_con_calls 4096 8192 16384"
-  "cat_record_calls 4096 8192 16384"
-  "cat_import_chain 4096 8192 16384"
-  "cat_imports_fan 4096 8192 16384"
-  "cat_package_chain 1024 2048 4096"
-  "cat_tuple_pat 16384 32768 65536"
-  "cat_con_pat 16384 32768 65536"
-  "cat_tuple_some 16384 32768 65536"
-  "cat_or_alts 16384 32768 65536"
-  "cat_cons_arms 512 1024 2048"
-  "cat_branch_args 512 1024 2048 recorded=275,live-ranges"
-  "cat_tuple_calls 16384 32768 65536"
-  "cat_multi_lets 4096 8192 16384"
-  "cat_wide_row_calls 4096 8192 16384"
-  "cat_wide_row_fns 4096 8192 16384"
-  "cat_wide_row_poly 4096 8192 16384"
-  "cat_wide_row_rigid 4096 8192 16384"
-  "cat_wide_row_live 256 512 1024"
-  "cat_guarded_lets 4096 8192 16384"
-  "cat_arm_locals 8192 16384 32768"
-  "cat_diverging_arms 8192 16384 32768"
-  "cat_nested_lets 2048 4096 8192 recorded=live-ranges"
-  "cat_lent_lets 512 1024 2048 recorded=275,live-ranges"
-  "cat_unpack_lets 128 256 512 recorded=275,live-ranges"
-  "cat_early_con 128 256 512 recorded=275,live-ranges"
-  "cat_released_arms 128 256 512 recorded=275,live-ranges"
-  "cat_owned_arms 128 256 512 recorded=275,live-ranges"
-  "cat_held_join 128 256 512 recorded=275,live-ranges"
-  "cat_borrowed_join 128 256 512 recorded=275,live-ranges"
-  "cat_two_chains_if 256 512 1024 recorded=275,live-ranges"
-  "cat_kind_wide_desc 8192 16384 32768"
-  "cat_record_projections 2048 4096 8192"
-  "cat_mk_projections 2048 4096 8192"
-  "cat_mk_projections_poly 2048 4096 8192"
-  "cat_ring 1024 2048 4096"
-  "cat_q_members 1024 2048 4096"
-  "cat_ring_carry 1024 2048 4096"
-  "cat_ring_carry_diag 2048 4096 8192"
-  "cat_effect_params 16384 32768 65536"
-  "cat_ctor_fields 16384 32768 65536"
-  "cat_record_lit 16384 32768 65536"
-  "cat_lambda_params 16384 32768 65536"
-  "cat_local_params 16384 32768 65536"
 )
 # カタログの行の最大の大きさの、最大のRSSの上限 (KiB)。記録の行は持たない
 declare -A rss_cap=([cat_data_chain]=591872 [cat_fuse_chain]=116736 [cat_fuse_backref]=140288 [cat_call_chain]=287744 [cat_wide_callee]=168960 [cat_shrunk_callee]=508928 [cat_shared_clause]=231424 [cat_shared_ctl_clause]=208896 [cat_handler_ops]=412672 [cat_known_record]=180224 [cat_group_captures]=152576 [cat_dup_chain]=149504 [cat_kind_desc]=598016 [cat_var_fns]=244736 [cat_class_methods]=574464 [cat_superclass_chain]=359424 [cat_guarded_arms]=359424 [cat_calls_in_lambda]=572416 [cat_let_calls]=391168
@@ -175,8 +80,21 @@ declare -A rss_cap=([cat_data_chain]=591872 [cat_fuse_chain]=116736 [cat_fuse_ba
   [cat_effect_params]=182272 [cat_ctor_fields]=137216 [cat_record_lit]=279552 [cat_lambda_params]=462848
   [cat_local_params]=351232)
 
-# カタログの行の書き方の誤りは、長い計測を始める前に落とす。増分の比は3つの倍々の大きさを前提にし、上限のない行は
-# RSSを見張れず、行の名前が`gen.sh`とずれると深さのコーパスが同じ形を確かめなくなる。`--only`で外す行も確かめる
+# 印を持てるのは表から足す行だけである。ほかの行の門は計測の基準が決めた上限なので、印で黙らせない
+for line in "${rows[@]}"; do
+  if [[ "$line" == cat_* || ! "$line" =~ ^[a-z_]+(\ [0-9]+)+$ ]]; then
+    echo "bench/compile.sh: rowsに書けるのは、cat_で始まらない名前と大きさの列だけである ($line)" >&2
+    exit 1
+  fi
+done
+# カタログの行とそのプログラムは、深さのコーパスと同じ形の表から作る
+dir="$root/target/bench-compile"
+mkdir -p "$dir"
+shapes="$dir/shapes"
+rustc --edition 2024 -O -D warnings -o "$shapes" "$root/bench/compile/shapes.rs"
+catalogue="$("$shapes" rows)"
+mapfile -t -O "${#rows[@]}" rows <<<"$catalogue"
+
 # 行の終わりの`recorded=…`の印と、その前の`diagnostics`の印を外し、大きさの列を`sizes`に、記録の印の理由を`recorded`に、
 # 診断を期待する行かを`diagnosed` (1か空) に置く
 split_row() {
@@ -190,45 +108,18 @@ split_row() {
   fi
 }
 
-catalogue=()
+# 上限のない行はRSSを見張れないので、長い計測を始める前に落とす。`--only`で外す行も確かめる
 invalid=()
 for line in "${rows[@]}"; do
   split_row "$line"
-  if [[ "$sizes" =~ [^0-9\ ] ]]; then
-    invalid+=("$name: 大きさの列に数でない語がある。印はdiagnostics、recorded=…の順に大きさの後に書く ($sizes)")
-  fi
-  if [[ -n "$diagnosed" && -n "$recorded" ]]; then
-    # 記録の印はロードのregalloc2の項の伸びのためにあり、診断を期待する行はロードを測らない
-    invalid+=("$name: 診断を期待する行は記録の印を持てない (recorded=$recorded)")
-  fi
   if [[ "$name" != cat_* ]]; then
-    # 記録で門を外してよいのはカタログの行だけである。ほかの行の門は計測の基準が決めた上限なので、印で黙らせない
-    [[ -z "$recorded" ]] || invalid+=("$name: 記録の印を持てるのはカタログの行だけである (recorded=$recorded)")
     continue
-  fi
-  catalogue+=("$name")
-  read -ra s <<<"$sizes"
-  if (( ${#s[@]} != 3 )) || (( s[1] != 2 * s[0] || s[2] != 2 * s[1] )); then
-    invalid+=("$name: 大きさは前の2倍になる3つでなければならない ($sizes)")
-  fi
-  if [[ -n "$recorded" ]]; then
-    case "$recorded" in
-    275 | live-ranges | 275,live-ranges) ;;
-    *) invalid+=("$name: 記録の印はrecorded=275、recorded=live-ranges、recorded=275,live-rangesのどれかである ($recorded)") ;;
-    esac
-    if [[ -n "${rss_cap[$name]:-}" ]]; then
-      invalid+=("$name: 記録の行はrss_capに上限を持たない")
-    fi
-  elif [[ -z "${rss_cap[$name]:-}" ]]; then
+  elif [[ -n "$recorded" && -n "${rss_cap[$name]:-}" ]]; then
+    invalid+=("$name: 記録の行はrss_capに上限を持たない")
+  elif [[ -z "$recorded" && -z "${rss_cap[$name]:-}" ]]; then
     invalid+=("$name: rss_capに最大のRSSの上限がない")
   fi
 done
-listed="$(bash "$root/bench/compile/gen.sh" --list | sort)"
-expected="$(if (( ${#catalogue[@]} > 0 )); then printf '%s\n' "${catalogue[@]}" | sort; fi)"
-if [[ "$listed" != "$expected" ]]; then
-  invalid+=("rowsのカタログの行とgen.sh --listの名前が違う (<はrowsだけ、>はgen.shだけ):
-$(diff <(echo "$expected") <(echo "$listed") | grep '^[<>]' || true)")
-fi
 if (( ${#invalid[@]} > 0 )); then
   printf 'bench/compile.sh: %s\n' "${invalid[@]}" >&2
   exit 1
@@ -256,8 +147,6 @@ cargo build --release -p eml_cli --manifest-path "$root/Cargo.toml" >&2
 eml="$root/target/release/eml"
 export EML_WORKERS=1
 unset EML_GUI
-dir="$root/target/bench-compile"
-mkdir -p "$dir"
 
 failures=()
 warnings=()
@@ -423,7 +312,11 @@ for line in "${rows[@]}"; do
     continue
   fi
   for n in $sizes; do
-    bash "$root/bench/compile/gen.sh" "$name" "$n" "$dir/$name-$n"
+    if [[ "$name" == cat_* ]]; then
+      "$shapes" write "$name" "$n" "$dir/$name-$n"
+    else
+      bash "$root/bench/compile/gen.sh" "$name" "$n" "$dir/$name-$n"
+    fi
     file="$dir/$name-$n/main.em"
     if [[ -z "$diagnosed" ]]; then submit "$counts/$name-$n.load" run --load-only "$file"; fi
     submit "$counts/$name-$n.check" check "$file"

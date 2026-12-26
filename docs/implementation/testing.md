@@ -709,8 +709,8 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 
 `crates/eml_cli/tests/depth/`の`depth::`は、エラーのないプログラムも、エラーのあるプログラムも、どの段階もスタックをあふれさせずに終わることを、決まった大きさのプログラムとスレッドで確かめる。1つの場合は、`Session`の段階のメソッドと、CSTからLIRまでのどのdumpの書き手も流し、`compile()`まで進む。スタックのあふれはプロセスを止め、スレッドの名前を文に出すので、場合ごとのスレッドに場合の名前を付ける。
 
-- 平らな形(`flat.rs`): 要素が並ぶだけで入れ子を書かない形を、512 KiBのスレッドで流す。普段の実行の`depth::small::`は8,192要素である。CIの機械は開発機のおよそ2倍遅いので、devの`-j 1`で1つの場合が0.5 sを超える形は、収まるまで大きさを半分にする。`let_calls`、`data_chain_*`、`kind_desc`、`kind_asc`、`kind_wide_desc`、`print_stmts`、`decls`、`string_holes`、`row_effects`、`calls_in_lambda`、`effect_ops`、`superclass_chain`、`unused_namesakes`、`import_names`、`local_fns`、`infinite_far`、`box_chain`、`box_chain_err`、`pair_chain`、`instance_chain_err`、`ident_chain_lambda_err`、`mixed_sharing`、`ident_chain_err`、`box_chain_lambda`、`box_chain_lambda_err`、`infinite_far_err`、`wide_open_reads`とその誤りの双子、`instance_name_deep`、`tuple_some`、`many_arms`は4,096、`call_chain`、`call_chain_rec`、`many_instances`、`fixity_ops`、`and_group`、`class_methods`、`fn_clause_carry`、`guarded_arms`、`infinite_coprime`、`tuple_projections`、`open_label_calls`、`ident_chain_lambda`、`ident_chain`、`ident_chain_generic`、`curry`、`type_params`、`con_calls`、`record_calls`、`arm_locals`、`diverging_arms`、`nested_lets`、`mk_projections`、`mk_projections_poly`、`big_field_projections`、`wide_row_calls`、`wide_row_rigid`は2,048、`top_functions`、`if_seq`、`heap_sites`、`wide_tuple_binds`、`tuple_projections_fn`、`record_projections`、`record_projections_poly`、`open_label_lambdas`、`bind_shared_err`、`bind_shared_wide_err`、`infinite_knot`、`deep_label_calls`、`nested_label_lambdas`、`two_chains_call_err`、`escape_many`、`absorb_chain`、`instance_chain`、`bind_shared`、`bind_shared_wide`、`many_arms_nested`、`branch_args`、`two_chains_if`とその誤りの双子、`guarded_lets`、`multi_lets`、`wide_row_fns`、`wide_row_poly`、`ring_carry_diag`は1,024、`fuse_chain`、`fuse_backref`、`dup_chain`、`var_fns`、`handlers_shared_state`とその誤りの双子、`two_chains_call`、`unpack_lets`、`early_con`、`released_arms`、`owned_arms`、`held_join`、`borrowed_join`、`lent_lets`、`ring`、`q_members`、`row_arg_projections`、`row_arg_update`、`subset_projections`、`wide_callee`、`shrunk_callee`、`shared_clause`、`shared_ctl_clause`、`known_record`、`local_captures`、`group_captures`は512である。`handlers_unlock_chain`、`handler_ops`、`clash_chain`、`escape_siblings`、`cons_arms`、`ring_carry`、`wide_row_live`は256である。512ではdevの`-j 1`で1つの場合が0.5 sを超える。`import_chain`、`imports_fan`、`import_cycle`の普段の実行は2,048、`package_chain`は1,024である。`package_chain`の守りの大きさは16,384である。パッケージごとにディレクトリとmanifestを作るので、131,072はファイルを作る時間が大きい。`tuple_wide_limit`の普段の実行は16,384で、131,072ではLIRの上限の誤りになる。`con_calls`と`record_calls`も、131,072ではフィールドの数が`MAX_LIST`を超え、LIRの上限の誤りになる。`branch_args`も、131,072では`apply`の引数が`MAX_LIST`を超え、LIRの上限の誤りになる。131,072要素の`depth::guard::`(守りの大きさ)は、`#[ignore]`を付けてreleaseで流す。守りの大きさを下げる形は、`package_chain`のほかに次のものがある。`fuse_chain`と`fuse_backref`は65,536である。131,072ではソースが12.8 MBになり、`eml run --load-only`のRSSが2 GBを超える。`var_fns`も65,536である。131,072では`eml run --load-only`のRSSが3 GBを超える。`var`はそれぞれ自分のエフェクトなので、65,536でもエフェクトの数の上限を超え、読み込みが断る。`multi_lets`、`wide_row_calls`、`wide_row_fns`、`wide_row_poly`、`wide_row_rigid`も、同じ上限を超える65,536である。131,072では`depth-guard`の時間が増えるだけで、断る上限は変わらない。`wide_row_live`は4,096である。呼び出しごとの継続の関数がそれぞれ`mask`の行と`mask$[..]`の名前を書くので、LIRのテキストがnの2乗で伸びる。`borrowed_join`も65,536である。131,072では1つの場合のRSSがreleaseで3.4 GBになる。`tuple_projections`と`tuple_projections_fn`は16,384である。タプルの幅はLIRの`MAX_LIST`(32,768)までである。射影の文はどれもタプルの配置の名前(n − 1個の`,`)を書くので、段ごとのdumpがnの2乗のバイトになる。`record_projections`と`record_projections_poly`は32,768である。レコードの幅もLIRの`MAX_LIST`までである。`wide_callee`も、同じ理由で32,768である。`group_captures`も、変数を1つの環境のフィールドに入れるので、同じ理由で32,768である。`shrunk_callee`は65,536である。131,072ではreleaseの1つの場合が81 sかかる。`shared_clause`、`shared_ctl_clause`、`handler_ops`、`known_record`は、releaseのジョブの時間を抑えるために16,384にする。1つの場合は、順に9 s、9 s、18 s、2 sで、RSSは`handler_ops`が0.9 GB、ほかは0.5 GBに収まる。`local_captures`も16,384である。関数が入口で取り出すn個の変数が同時に生き、レジスタ割り当ての時間がnより速く伸びるためで、releaseの1つの場合は3.5 sかかる。32,768では、読み込みだけで21 sかかる。この大きさでも、1要素に32バイト以上を使う再帰はあふれる。`handlers_unlock_chain`は16,384である。`main`のn個のhandleがそれぞれ鎖の関数の複製と継続の関数を作るので、ネイティブのコードがnに比例して増え、32,768ではreleaseで1つの場合が59 s、2.3 GBかかる。`escape_siblings`は16,384である。1つの範囲が18行あり、16,384で`eml check`のRSSが1.7 GBになる。RSSは大きさに比例して増えるので、131,072では10 GBを超える。`cons_arms`も16,384である。腕のリストのパターンは平均で約50要素あり、前側はパターンの要素1つに約2.4 KBのRSSを使う(構文解析だけで約半分になる)。16,384では1つの場合のRSSがreleaseで2.1 GBになり、RSSは大きさに比例して増えるので、131,072では16 GBを超える。`ring`と`q_members`は65,536である。前側は関数1つに約47 KBのRSSを使い、131,072では1つの場合のRSSがreleaseで6 GBを超える。`depth-guard`のほかの場合と並ぶとCIのrunnerの16 GBを超えるので、1つの場合が3.1 GBに収まる大きさにする。65,536要素でも、1要素に32バイト以上を使う再帰は512 KiBのスレッドをあふれさせる。`ring_carry`は32,768である。65,536では、`eml run --load-only`だけでRSSがreleaseで3.5 GBになり、3.1 GBを超える。`ring_carry_diag`は65,536である。131,072では1つの場合のRSSがreleaseで3.4 GBになる。`row_arg_projections`と`row_arg_update`は8,192である。n個のフィールドの型がどれもn個のラベルを持つので、型の書き出しと、型を書くdumpの手間がnの2乗になり、8,192でreleaseの1つの場合が16 sかかる。`subset_projections`は32,768である。フィールドの型の大きさの合計がnとlog2(n)の積に比例し、32,768でreleaseの1つの場合のRSSが1.4 GBになる。131,072では3.1 GBを超える。場合ごとの大きさは`Case`の`small`と`guard_size`が持つ。131,072要素の再帰は1つのフレームが16バイト以上なら2 MiBを要り、512 KiBを超えるので、要素ごとのどの再帰もあふれる。8,192要素では1要素に64バイト以上を使う再帰があふれる。要素を減らした形では、あふれるのに要る1要素のバイト数がその分だけ大きくなる
-- 上限の形(`nest.rs`): 入れ子の上限(E0013、[文法](../spec/grammar.md)の「文法上の補足」)がある形を、2 MiBのスレッドで流す。`depth::cap::`は、通る最も深い`n`と、その1つ上のE0013の両方を流す。`n`はその生成器の形でE0013が出ない最も大きな値で、生成器が入れ子の外で使う段の分だけ上限の256より小さい。`var`の文を並べた`depth::var_block`と`depth::var_use_mix`は、`cap`の外に置き、同じ2つを流す
+- 平らな形(`shapes/flat.rs`): 要素が並ぶだけで入れ子を書かない形を、512 KiBのスレッドで流す。形ごとに場合が2つある。普段の実行の`depth::small::`は8,192要素で、1要素に64バイト以上を使う再帰があふれる。CIの機械は開発機のおよそ2倍遅いので、devの`-j 1`で1つの場合が0.5 sを超える形は、収まるまで大きさを半分にする。`depth::guard::`は131,072要素(守りの大きさ)で、`#[ignore]`を付けてreleaseで流す。1つのフレームが16バイト以上なら2 MiBを要るので、要素ごとのどの再帰もあふれる。守りの大きさを下げるのは、131,072では1つの場合が長くかかりすぎるか、RSSが大きすぎる形(CIは3つずつ流すので、3.1 GBを上限にする)と、`MAX_LIST`までの幅を最後まで流したい形だけで、理由は表のコメントに書く。要素を減らした形では、あふれるのに要る1要素のバイト数がその分だけ大きくなる。守りの大きさのプログラムが上限を超える形は、その上限の誤りを期待する。上限がエフェクトの数なら、断るのは読み込みなので、読み込みまで流す
+- 上限の形(`shapes/nest.rs`): 入れ子の上限(E0013、[文法](../spec/grammar.md)の「文法上の補足」)がある形を、2 MiBのスレッドで流す。`depth::cap::`は、通る最も深い`n`と、その1つ上のE0013の両方を流す。`n`はその生成器の形でE0013が出ない最も大きな値で、生成器が入れ子の外で使う段の分だけ上限の256より小さい。`var`の文を並べた`depth::var_block`と`depth::var_use_mix`は、`cap`の外に置き、同じ2つを流す
 - REPL: `depth::cap::repl`は、通る最も深い入力と、その1つ上のE0013を、2 MiBのスレッドで`Repl::type_of`に渡す。入力は式そのものなので、`main`の中で`let`に束縛する形より1段深い254まで通る。`depth::repl_eval`は254の深さの同じ入力を`Repl::eval`で下ろして走らせる。実行系はスタックが4 MiB以下の呼び手でコードを走らせないので、8 MiBのスレッドで流し、`cap`の外に置く。`depth::repl_deep_type::`は、深さnの型の値を束ねる`let`の入力(`flat::repl_deep_type`)と、続けてその値に`1`を足す入力(`flat::repl_deep_type_err`。E2001とE2006になる)を、1つのセッションの`Repl::eval`に順に渡す。REPLは束ねた値の型を閉じた形にし、後の入力はその形を組み立てて使う。同じ8 MiBのスレッドで流し、`measure`に入れない。守りの大きさは131,072である。入力の長い関数のネイティブのコードを作る時間が大きさより速く伸び、devの`-j 1`で4,096が1.3 sかかるので、普段の実行は0.5 s以下に収まる2,048にする
 - ディレクトリの形: `import_chain`、`imports_fan`、`import_cycle`、`package_chain`は、`main.em`のほかにモジュールとmanifestを置いた一時のディレクトリで流す。`import_cycle`は鎖の最後のモジュールをディレクトリ`D`に置く。同じディレクトリの中の循環はエラーでないためである。`depth::deep_dir`は、1,000段のディレクトリの下のモジュールを流す。macOSはパスの長さの上限が1,024バイトなので、`#[ignore]`を付ける。`depth::manifest_nest::`は、深さの数えが上限ちょうどのmanifestと超えるもの、`toml`の上限まで重ねたmanifest、その前に`toml`の再帰の番人が読み飛ばす行を置いたmanifest(超えるもの以外は512 KiBのスレッド)を流し、どれも`Package`で終わる
 - LIRの上限(`depth::lir_limit::`): `tuple_wide_limit_{at,over}`は32,768欄のタプルが通り、32,769欄が上限の誤りになることを、`capture_params_{at,over}`は値を7,999個捕まえるラムダが通り、8,000個が上限の誤りになることを確かめる。ラムダの関数の引数は、捕まえた値の数より1つ多い。`capture_params`の2つはdevで1秒を超えるので、`#[ignore]`を付けてreleaseで流す。`constructors_limit_{at,over}`はコンストラクタが65,536個のdata型を読み込めることと、65,537個が上限の誤りになることを確かめる。この2つもdevで1秒を超えるので、同じ扱いである。`curry_over_the_parameter_bound`は、引数が`MAX_PARAMS`より多い`apply`を持つ16,384個の`ident`のカリー化した適用を読み込めることを、releaseで確かめる
@@ -726,7 +726,9 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 | `Limit(Lir)` | `compile()`がLIRの上限の誤りを返す |
 | `Limit(Effects)` | 読み込みがエフェクトの数の上限で断る |
 
-コーパスの形は規則で作る。[文法](../spec/grammar.md)の繰り返しごとに1つ、宣言と参照の関係ごとに1つ、直した再帰や伸び方の原因ごとに1つ、構文解析が入れ子を数える所ごとに1つである。コーパスに置くのは通る形だけである。形は直しと同じコミットで足して流し、まだあふれるなら、通る最初のコミットで足す。平らな形は`flat.rs`の生成器と`mod.rs`の`flat_forms!`の行、上限の形は`nest.rs`の生成器と`sites!`の行で足し、下の表にも行を足す。守りの大きさで終わり方か流す道が違う平らな形は、その組を`Case`の`guard`に持つ。`bench/compile.sh`と同じ形の行を持つ場合は、`bench/compile/gen.sh`の`case`の腕と`catalogue`の名前も同じコミットで足す。`depth::generators_agree`は、`gen.sh --catalogue`が書くプログラムと、Rustの生成器のプログラムがバイトごとに同じで、行の名前の集合も同じであることを確かめる(unixだけ)。
+平らな形は、`crates/eml_cli/tests/depth/shapes/mod.rs`の表の1行である。行は、生成器、普段の大きさ、守りの大きさ、期待する終わり方、守りの大きさで超える上限、伸び方を測る形ならその最大の大きさを持つ。`depth::small::`と`depth::guard::`の場合も、`bench/compile.sh`のカタログの行とそのプログラムも、この表から作る([ベンチマーク](benchmarks.md)の「コンパイルの規模の測り方」)。形が何を書くかは、生成器のdocコメントにある。`bench/compile/shapes.rs`が同じファイルを`rustc`だけで組むので、`shapes/`はstdだけを使う。
+
+コーパスの形は規則で作る。[文法](../spec/grammar.md)の繰り返しごとに1つ、宣言と参照の関係ごとに1つ、直した再帰や伸び方の原因ごとに1つ、構文解析が入れ子を数える所ごとに1つである。コーパスに置くのは通る形だけである。形は直しと同じコミットで足して流し、まだあふれるなら、通る最初のコミットで足す。平らな形は`shapes/flat.rs`の生成器と表の行、上限の形は`shapes/nest.rs`の生成器と`mod.rs`の`sites!`の行で足す。
 
 `depth::measure`は、`depth::small::`と`depth::cap::`の場合と`depth::var_*`の場合ごとに、通る最も小さなスタックを16 KiBきざみの二分で探して表にする。自分のテストのバイナリを子のプロセスとして起こし、環境変数`EML_DEPTH_STACK`で子のスレッドの大きさを変える。`#[ignore]`を付け、手で流す。x86_64のLinuxでは、devとreleaseの両方で余裕の規則を確かめる。平らな形は128 KiB以下、上限の形は1 MiB以下でなければ落ちる。128 KiBは平らな形のスレッドの4分の1、1 MiBは上限の形のスレッドの半分である。x86_64のLinuxで測った最大は次のとおりである。
 
@@ -736,195 +738,6 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 | release | 96 KiB | 768 KiB |
 
 `depth::guard::`、`depth::effects_limit::`、`depth::measure`は、`.config/nextest.toml`のoverrideで1つを10分で止める。
-
-表の「上限の大きさ」は、上限のある形が通る最も大きな`n`である。
-
-| 形 | 生成器 | 8,192 | 131,072 | 上限の大きさ | 行 | 直した所 |
-|---|---|---|---|---|---|---|
-| 何もしない`main` | `flat::hello` | 通る | 通る | | | |
-| トップレベルの関数の列 | `flat::top_functions` | 通る(普段の実行は2,048) | 通る | | | |
-| 要素が並ぶリストのリテラル | `flat::list_literal` | 通る | 通る | | | |
-| 腕が並ぶ`match` | `flat::match_arms` | 通る | 通る | | | |
-| `let`と呼び出しの文が並ぶブロック | `flat::let_calls` | 通る | 通る | | `cat_let_calls` | |
-| 構成子が並ぶ`data` | `flat::constructors` | 通る | 通る | | | |
-| 欄が1つの`data`の鎖(昇る順) | `flat::data_chain_one_asc_use`、`flat::data_chain_one_asc_nouse` | 通る | 通る | | | `StructTypes::count` |
-| 欄が1つの`data`の鎖(降りる順) | `flat::data_chain_one_desc_use`、`flat::data_chain_one_desc_nouse` | 通る | 通る | | `cat_data_chain` | `StructTypes::count`、`recursive_types` |
-| 欄が2つの`data`の鎖 | `flat::data_chain_two_use`、`flat::data_chain_two_nouse` | 通る | 通る | | | `StructTypes::count` |
-| レコードの欄の`data`の鎖 | `flat::data_chain_record_use`、`flat::data_chain_record_nouse` | 通る | 通る | | | `StructTypes::count` |
-| 元の`data`だけが`once`の関数を持つ`data`の鎖(降りる順) | `flat::kind_desc` | 通る | 通る | | `cat_kind_desc` | `data_kinds` |
-| 元の`data`だけが`once`の関数を持つ`data`の鎖(昇る順) | `flat::kind_asc` | 通る | 通る | | | |
-| 鎖のすべての型をフィールドに持つ`data`と、その下の降りる順の鎖 | `flat::kind_wide_desc` | 通る(普段の実行は4,096) | 通る | | `cat_kind_wide_desc` | `data_kinds`の強連結成分の順 |
-| 閉包を持つ箱を次の関数へ渡す関数の鎖 | `flat::fuse_chain` | 通る(普段の実行は1,024) | 通る(守りの大きさは65,536) | | `cat_fuse_chain` | `Fuser::fuse_from`、`copies::Redirect` |
-| 閉包を持つ箱を次の関数と`f0`へ渡す関数の鎖 | `flat::fuse_backref` | 通る(普段の実行は1,024) | 通る(守りの大きさは65,536) | | `cat_fuse_backref` | `Fuser::fuse_from`、`Fuser::refer` |
-| 次の関数を呼ぶだけの関数の鎖 | `flat::call_chain`、`flat::call_chain_rec` | 通る(普段の実行は4,096) | 通る | | `cat_call_chain` | `bound::shallow` |
-| 幅の広いレコードを作る小さな関数を、それぞれ1回呼ぶ関数の鎖 | `flat::wide_callee` | 通る(普段の実行は512) | 通る(守りの大きさは32,768) | | `cat_wide_callee` | `bound::size` |
-| 書き換えると引数を返すだけになる長い関数を、それぞれ1回呼ぶ関数の鎖 | `flat::shrunk_callee` | 通る(普段の実行は512) | 通る(守りの大きさは65,536) | | `cat_shrunk_callee` | `CoreFn::compact_vars`、`CoreFn::compact_scopes` |
-| 長い節が受ける操作をそれぞれ1回起こす関数の鎖 | `flat::shared_clause`、`flat::shared_ctl_clause` | 通る(普段の実行は512) | 通る(守りの大きさは16,384) | | `cat_shared_clause`、`cat_shared_ctl_clause` | `handlers::copyable` |
-| 多くの操作をそれぞれ1回起こす関数の鎖と、それを受ける2つのhandler | `flat::handler_ops` | 通る(普段の実行は256) | 通る(守りの大きさは16,384) | | `cat_handler_ops` | `handlers::Shape::of`、`perform_call`、`handle_value` |
-| 既知の閉包と多くの整数を持つレコードを何度も渡す`main` | `flat::known_record` | 通る(普段の実行は512) | 通る(守りの大きさは16,384) | | `cat_known_record` | `Fuser::con_shape` |
-| 多くの変数を捕まえるローカル関数を何度も呼ぶ`main` | `flat::local_captures` | 通る(普段の実行は512) | 通る(守りの大きさは16,384) | | `cat_local_captures` | `translate::lifted_functions` |
-| 変数を1つずつ読む多くのローカル関数の組 | `flat::group_captures` | 通る(普段の実行は512) | 通る(守りの大きさは32,768) | | `cat_group_captures` | `translate::lifted_functions` |
-| 前の関数を2回呼び、1つ目の結果を捨てる関数の鎖 | `flat::dup_chain` | 通る(普段の実行は1,024) | 通る | | `cat_dup_chain` | `origins::live` |
-| `var`を1つずつ持つ関数の列 | `flat::var_fns` | 通る(普段の実行は512) | エフェクトの数の上限の誤り(守りの大きさは65,536) | | `cat_var_fns` | `handlers::settle`、`translate::EffectIndex` |
-| 1つのラムダの中の呼び出しの列 | `flat::calls_in_lambda` | 通る(普段の実行は4,096) | 通る | | `cat_calls_in_lambda` | `Table::resolve`と`skip_links`の近道のセル、`Scope` |
-| ガードを持つワイルドカードの腕が並ぶ`match` | `flat::guarded_arms` | 通る(普段の実行は2,048) | 通る | | `cat_guarded_arms` | `lower::hoist` |
-| 1つの`let … and …`の組で、前の関数を呼ぶ関数の列 | `flat::and_group` | 通る(普段の実行は2,048) | 通る | | `cat_and_group` | `Body::group_member`、`Usage::close_closure`、持ち越しのパスのラムダの腕 |
-| メソッドが並ぶクラスと、そのどれも定義するインスタンス | `flat::class_methods` | 通る(普段の実行は2,048) | 通る | | `cat_class_methods` | `instance_of`、`lower_instance`、`InstanceDef::method` |
-| 操作が並ぶエフェクトと、どの操作にも節を持つhandler | `flat::effect_ops` | 通る(普段の実行は4,096) | 通る | | `cat_effect_ops` | `lower_operations`、`Clauses::seen` |
-| 前のクラスを上位クラスに持つクラスの鎖 | `flat::superclass_chain` | 通る(普段の実行は4,096) | 通る | | `cat_superclass_chain` | `Program::superclasses` |
-| 使わない引数`u`のラムダの列 | `flat::unused_namesakes` | 通る(普段の実行は4,096) | 通る | | `cat_unused_namesakes` | `Usage::shadowed_by` |
-| `run_heap`の適用の列 | `flat::heap_sites` | 通る(普段の実行は1,024) | 通る | | `cat_heap_sites` | `heap_site` |
-| 名前が並ぶ`import` | `flat::import_names` | 通る(普段の実行は4,096) | 通る | | | |
-| 1つの本体に並ぶ、互いに別の`let`のローカル関数 | `flat::local_fns` | 通る(普段の実行は4,096) | 通る | | `cat_local_fns` | `Body::group_member` |
-| `k`を`multi`の操作の呼び出しの向こうへ持ち越す`fn`の節の列 | `flat::fn_clause_carry` | E3006の診断(普段の実行は2,048) | E3006の診断 | | | `Carrying::held` |
-| 文字のリテラルに並ぶエスケープ | `flat::long_char_escapes` | E0016の診断 | E0016の診断 | | | 字句解析の状態の関数の再帰(`state_machine_codegen`) |
-| 整数のリテラルに並ぶ接尾辞`u8` | `flat::long_u8_suffix` | E0007の診断 | E0007の診断 | | | `number_kind`と字句解析の状態の関数の再帰 |
-| インスタンスの列 | `flat::many_instances` | 通る(普段の実行は4,096) | 通る | | | |
-| リストのリテラルのトップレベルの束縛 | `flat::list_lit` | 通る | 通る | | | |
-| 構成子が並ぶ`data`(使わない) | `flat::ctors` | 通る | 通る | | | |
-| `let`の文の列 | `flat::let_stmts` | 通る | 通る | | | |
-| `println`の文の列 | `flat::print_stmts` | 通る | 通る | | | |
-| `if`の文の列 | `flat::if_seq` | 通る(普段の実行は2,048) | 通る | | | |
-| 型の署名と定義の列 | `flat::decls` | 通る | 通る | | | |
-| クラスが並ぶ文脈 | `flat::context` | 通る | 通る | | | |
-| 穴が並ぶ文字列 | `flat::string_holes` | 通る | 通る | | | |
-| 欄が並ぶタプルのトップレベルの束縛 | `flat::tuple_lit` | 通る | 通る | | | |
-| 別のエフェクトが並ぶrow | `flat::row_effects` | 通る | エフェクトの数の上限の誤り | | | |
-| 同じエフェクトを型引数つきで並べるrow | `flat::effect_args` | 通る | 通る | | | |
-| クラスが並ぶ`deriving` | `flat::deriving_many` | E1035の診断 | E1035の診断 | | | |
-| 型引数が並ぶ型の別名 | `flat::type_params_alias` | E0004の診断 | E0004の診断 | | | |
-| 長い名前、数、コメント、文字列 | `flat::long_ident`、`flat::long_number`、`flat::long_comment`、`flat::long_string` | 通る | 通る | | | |
-| 演算子とそのfixityの宣言の列 | `flat::fixity_ops` | 通る(普段の実行は4,096) | 通る | | | |
-| 属性が並ぶ`extern "C"` | `flat::c_attrs` | E0018の診断 | E0018の診断 | | | 属性の誤りを宣言ごとに1回にする |
-| 穴が並ぶコマンドのリテラル | `flat::command_holes` | 通る | 通る | | | `lower_command`の脱糖 |
-| 関数のタプルを読む`let`の列 | `flat::wide_fn_reads` | 通る | 通る | | `cat_wide_fn_reads` | |
-| 同じ列の後で、タプルを`Int`として読む | `flat::wide_fn_reads_err` | E2001の診断 | E2001の診断 | | | |
-| n個の引数のラムダの中で、引数のタプルを読む`let`の列 | `flat::wide_open_reads` | 通る(普段の実行は4,096) | 通る | | `cat_wide_open_reads` | `TypeStore::write_text`、`shape::Closer` |
-| 同じ列の後で、タプルを`Int`として読む | `flat::wide_open_reads_err` | E2001の診断(普段の実行は4,096) | E2001の診断 | | | `TypeStore::write_text`、`shape::Closer` |
-| 幅の広いタプルを、空のリストに順に束ねる呼び出しの列 | `flat::wide_tuple_binds` | 通る(普段の実行は1,024) | 通る | | `cat_wide_tuple_binds` | `LevelWalk::search`、`TypeStore::write_text` |
-| 同じ呼び出しの列の後で、タプルを`Int`として読む | `flat::wide_tuple_binds_err` | E2001の診断(普段の実行は1,024) | E2001の診断 | | | `LevelWalk::search`、`TypeStore::write_text` |
-| 幅の広いタプルを1度束ね、その射影を順に足す`let`の列 | `flat::tuple_projections` | 通る(普段の実行は2,048) | 通る(守りの大きさは16,384) | | `cat_tuple_projections` | `resolve_field`、`discard_fields`、射影の`unpack` |
-| 関数のタプルを1度束ね、その射影を順に呼ぶ`let`の列 | `flat::tuple_projections_fn` | 通る(普段の実行は1,024) | 通る(守りの大きさは16,384) | | | `discard_projected`、射影の`unpack` |
-| 幅の広いレコードを1度束ね、その射影を順に足す`let`の列 | `flat::record_projections` | 通る(普段の実行は1,024) | 通る(守りの大きさは32,768) | | `cat_record_projections` | `Fields::ty`、`discard_projected`、`Constructor::field_indices`、`shape::Closer::close` |
-| 型変数のフィールドのレコードを射影し、渡された関数で順に畳む`let`の列 | `flat::record_projections_poly` | 通る(普段の実行は1,024) | 通る(守りの大きさは32,768) | | | `Fields::ty`、`discard_projected`、`shape::Closer::close` |
-| 型変数のフィールドのレコードを汎用の関数でn個作り、それぞれを1回射影する`let`の列 | `flat::mk_projections` | 通る(普段の実行は2,048) | 通る | | `cat_mk_projections` | `Fields::ty`、`Fields::held` |
-| 型変数のフィールドのレコードを、型変数の型の値からn個作り、それぞれを1回射影する`let`の列 | `flat::mk_projections_poly` | 通る(普段の実行は2,048) | 通る | | `cat_mk_projections_poly` | `Fields::held`、`discard_projected` |
-| log2(n)個の型変数の違う組のタプルをフィールドに持つレコードをn個作り、それぞれを1回射影する`let`の列 | `flat::subset_projections` | 通る(普段の実行は512) | 通る(守りの大きさは32,768) | | | `Fields::held`、`discard_projected` |
-| n要素のタプルの型のフィールドをn回射影する`let`の列 | `flat::big_field_projections` | 通る(普段の実行は2,048) | 通る | | | `FieldNodes` |
-| n個のラベルのrowの引数を持つ値の、そのrowの矢印のn個のフィールドを1回ずつ射影する`let`の列 | `flat::row_arg_projections` | 通る(普段の実行は512) | 通る(守りの大きさは8,192) | | | `FieldNodes`、`Table::row_alias` |
-| 同じ値の、ほかのフィールドの1回の更新 | `flat::row_arg_update` | 通る(普段の実行は512) | 通る(守りの大きさは8,192) | | | `Fields::all`、`Table::row_alias` |
-| `x`の上の`Box`の鎖を`x`と単一化するラムダ | `flat::infinite_far` | E2005の診断(普段の実行は4,096) | E2005の診断 | | `cat_infinite_far` | `LevelWalk::search`、`Table::cut_cycles` |
-| 長さnとn + 1の2つの閉路を作って単一化するラムダ | `flat::infinite_coprime` | E2005の診断(普段の実行は2,048) | E2005の診断 | | | `Table::cut_cycles` |
-| 開いたrowを持つ関数のタプルを`put`した後で、ローカルのラムダを順に呼ぶ本体 | `flat::open_label_calls` | 通る(普段の実行は2,048) | 通る | | `cat_open_label_calls` | `close_unused_tails` |
-| 開いたrowを持つ関数のタプルを`put`してローカルのラムダを呼ぶラムダを並べた本体 | `flat::open_label_lambdas` | 通る(普段の実行は1,024) | 通る | | `cat_open_label_lambdas` | `close_unused_tails`、`TypeStore::write_text` |
-| 1つの大きな型の状態を持ち、`return`を省くhandlerの列 | `flat::handlers_shared_state` | 通る(普段の実行は512) | 通る | | `cat_handlers_shared_state` | `Usage::discard_wildcard`、`Exporter::diagnostic_with`、`handlers::Holder`、`handlers::replace_sites`、`handlers::settle`、`TypeStore::write_text` |
-| 同じ列に、線形な状態を持つhandlerを1つ足す | `flat::handlers_shared_state_err` | E3004の診断(普段の実行は512) | E3004の診断 | | | `Usage::discard_wildcard`、`Exporter::diagnostic_with` |
-| `f{i}`が`f{i-1}`をhandleする関数の鎖と、そのどれもhandleするhandleを並べた`main` | `flat::handlers_unlock_chain` | 通る(普段の実行は256) | 通る(守りの大きさは16,384) | | `cat_handlers_unlock_chain` | `handlers::handlers`、`handlers::settle` |
-| `let v{k} = Box v{k-1}`の列 | `flat::box_chain` | 通る(普段の実行は4,096) | 通る | | | `Table::kind_bound`、`TypeStore::write_text` |
-| 同じ列の後で、最後の値を`Int`として読む | `flat::box_chain_err` | E2001の診断(普段の実行は4,096) | E2001の診断 | | | `Table::kind_bound`、`TypeStore::write_text` |
-| 各段が前の段を2回使うタプルの`let`の列 | `flat::pair_chain` | 通る(普段の実行は4,096) | 通る | | `cat_pair_chain` | `Table::kind_bound`、`TypeStore::write_text` |
-| 同じ列の後で、最後の値を`Int`として読む | `flat::pair_chain_err` | E2001の診断 | E2001の診断 | | | `Table::kind_bound`、`TypeStore::write_text` |
-| `instance D a => D (Box a)`を、`Box`の列の最後の値で使う | `flat::instance_chain` | 通る(普段の実行は1,024) | 通る | | `cat_instance_chain` | `Table::kind_bound`、`translate::names::Hasher` |
-| `instance D a => D (Box a)`を、底が`String`の`Box`の列で使う | `flat::instance_chain_err` | E2006の診断(普段の実行は4,096) | E2006の診断 | | | `Table::kind_bound`、`TypeStore::write_text` |
-| ラムダの中の`let y{k} = y{k-1} ident`の列 | `flat::ident_chain_lambda` | 通る(普段の実行は2,048) | 通る | | | `TypeStore::write_text`、`translate::names::Hasher` |
-| ラムダの中の`let y{k} = y{k-1} ident`の列の後で、最後の値を`Int`として読む | `flat::ident_chain_lambda_err` | E2001の診断(普段の実行は4,096) | E2001の診断 | | | `TypeStore::write_text` |
-| 共有の仕方が違う2つのタプルの型のDAGを単一化する`let`の列 | `flat::mixed_sharing` | 通る(普段の実行は4,096) | 通る | | `cat_mixed_sharing` | 単一化の類、`TypeStore::write_text` |
-| 同じ2つのDAGで、一方の底を`String`にする | `flat::mixed_sharing_err` | E2001の診断 | E2001の診断 | | | 単一化の類、`TypeStore::write_text` |
-| 深さnで各段が前の段を2回使う型の値を`ident`に渡し、instanceの名前を型のハッシュで作る | `flat::instance_name_deep` | 通る(普段の実行は4,096) | 通る | | `cat_instance_name` | `translate::names::Hasher` |
-| `run : Unit -> Int`の中の`let f{k} = f{k-1} ident`の列と、最後の`f{n} 5` | `flat::ident_chain` | 通る(普段の実行は2,048) | 通る | | `cat_ident_chain` | `TypeStore::substitute`、`translate::names::Hasher` |
-| 同じ列を`run : a -> a`の中に置き、最後を`f{n} x`にする | `flat::ident_chain_generic` | 通る(普段の実行は2,048) | 通る | | | `TypeStore::substitute`、`translate::names::Hasher` |
-| `ident`を重ねた`let`の列を2本作り、対応する値を順に`pick`に渡す | `flat::two_chains_call` | 通る(普段の実行は512) | 通る | | | `BodyCheck::call`、`Table::open_spine_prefix`、`translate::names::Hasher` |
-| 同じ2本の列で、最後に`f{n}`を`Int`として読む | `flat::two_chains_call_err` | E2001の診断(普段の実行は1,024) | E2001の診断 | | `cat_two_chains_call_err` | `BodyCheck::call`、`Table::open_spine_prefix` |
-| 次の関数を部分適用して2回呼ぶ、互いを輪に呼ぶ多相な関数 | `flat::ring` | 通る(普段の実行は512) | 通る(守りの大きさは65,536) | | `cat_ring` | Kindのスキームの`Residuals`の間の集合 |
-| 閉包を包む関数の鎖と、その最後を呼ぶ関数の輪(1つのSCC) | `flat::q_members` | 通る(普段の実行は512) | 通る(守りの大きさは65,536) | | `cat_q_members` | Kindのスキームの`Residuals`の間の集合 |
-| `ring`の各関数が、部分適用した次の関数をコールバックの呼び出しをまたいで持つ | `flat::ring_carry` | 通る(普段の実行は256) | 通る(守りの大きさは32,768) | | `cat_ring_carry` | Kindのスキームの持ち越しの組(`CarryPairs`) |
-| 値を積んだタプルの鎖を、違うrow変数の呼び出しをまたいで持つラムダ | `flat::ring_carry_diag` | 通る(普段の実行は1,024) | 通る(守りの大きさは65,536) | | `cat_ring_carry_diag` | Kindのスキームの持ち越しの組(`CarryPairs`) |
-| 型引数が並ぶ1つのエフェクト | `flat::effect_params` | 通る | 通る | | `cat_effect_params` | Kindのスキームの`Residuals` |
-| 型引数が並ぶ`data`と、そのすべてに`Int`を渡した型 | `flat::type_args` | 通る | 通る | | | Kindのスキームの`Residuals` |
-| フィールドが並ぶ1つのコンストラクタ | `flat::ctor_fields` | 通る | 通る | | `cat_ctor_fields` | Kindのスキームの`Residuals` |
-| 同じコンストラクタと、`main`の中のその適用 | `flat::construct` | 通る | 通る | | | Kindのスキームの`Residuals` |
-| 幅の広いレコードとそのリテラルの値 | `flat::record_lit` | 通る | 通る | | `cat_record_lit` | Kindのスキームの`Residuals` |
-| 同じレコードと、すべてのフィールドを名指すパターン | `flat::record_pat` | 通る | 通る | | | Kindのスキームの`Residuals` |
-| 同じレコードと、すべてのフィールドを書き換える更新 | `flat::record_update` | 通る | 通る | | | Kindのスキームの`Residuals` |
-| `main`の中の、引数が並ぶラムダ | `flat::lambda_params` | 通る | 通る | | `cat_lambda_params` | Kindのスキームの`Residuals` |
-| `main`の中の、引数が並ぶ局所の関数 | `flat::local_params` | 通る | 通る | | `cat_local_params` | Kindのスキームの`Residuals` |
-| `let f{k} = f{k-1} ident`の列の後で、`f0`を`Int`として読む | `flat::ident_chain_err` | E2001の診断(普段の実行は4,096) | E2001の診断 | | `cat_ident_chain_err` | `TypeStore::write_text` |
-| ラムダの中の`Box`の鎖 | `flat::box_chain_lambda` | 通る(普段の実行は4,096) | 通る | | `cat_box_chain_lambda` | `LevelWalk::search`、`TypeStore::write_text` |
-| 同じ鎖の後で、最後の値を`Int`として読む | `flat::box_chain_lambda_err` | E2001の診断(普段の実行は4,096) | E2001の診断 | | | `LevelWalk::search`、`TypeStore::write_text` |
-| 空のリストの要素を同じ深い`Box`の鎖に降りる順で束ねるラムダ | `flat::bind_shared` | 通る(普段の実行は1,024) | 通る | | `cat_bind_shared` | `LevelWalk::search`、`translate::names::Hasher` |
-| 同じ束ねを6つの引数のタプルの鎖の上で行うラムダ | `flat::bind_shared_wide` | 通る(普段の実行は1,024) | 通る | | `cat_bind_shared_wide` | `LevelWalk::search`、`translate::names::Hasher` |
-| 空のリストの要素を同じ深い`Box`の鎖に降りる順で束ね、最後に鎖を`Int`として読むラムダ | `flat::bind_shared_err` | E2001の診断(普段の実行は1,024) | E2001の診断 | | | `LevelWalk::search`、`TypeStore::write_text` |
-| 同じ束ねを6つの引数のタプルの鎖の上で行い、最後に鎖を`Int`として読むラムダ | `flat::bind_shared_wide_err` | E2001の診断(普段の実行は1,024) | E2001の診断 | | | `LevelWalk::search`、`TypeStore::write_text` |
-| `flat::infinite_far`の後で、閉路の型の値を`Int`として読む | `flat::infinite_far_err` | E2001とE2005の診断(普段の実行は4,096) | E2001とE2005の診断 | | | `Table::cut_cycles`、`TypeStore::write_text` |
-| どの引数も全員を持つ`Box`の鎖に束ねる、n個の変数の結び目のラムダ | `flat::infinite_knot` | E2005の診断(普段の実行は1,024) | E2005の診断 | | | `Table::cut_cycles`、`TypeStore::write_text` |
-| `Box`の鎖の深い型を`put`した後で、ローカルのラムダを順に呼ぶ本体 | `flat::deep_label_calls` | 通る(普段の実行は1,024) | 通る | | `cat_deep_label_calls` | `close_unused_tails`、`TypeStore::write_text` |
-| `Box`の鎖のそれぞれ違う深さの型を`put`してローカルのラムダを呼ぶラムダを並べた本体 | `flat::nested_label_lambdas` | 通る(普段の実行は1,024) | 通る | | `cat_nested_label_lambdas` | `close_unused_tails`、`TypeStore::write_text` |
-| `run_heap`の中のn段の`Box`の鎖の型に、n個の外の空のリストの要素を順に束ねる | `flat::escape_many` | E2024の診断(普段の実行は1,024) | E2024の診断 | | `cat_escape_many` | `scope::report`、`Table::reaches_any` |
-| それぞれ16段の`Box`の鎖を通して、自分の外の空のリストに領域のセルを漏らすn個の`run_heap` | `flat::escape_siblings` | E2024の診断(普段の実行は256) | E2024の診断(守りの大きさは16,384) | | `cat_escape_siblings` | `scope::report` |
-| `1`と`"s"`の上の2本の`Box`の鎖の同じ深さの値を、順に`same`に渡す | `flat::clash_chain` | E2001の診断(普段の実行は256) | E2001の診断 | | `cat_clash_chain` | 単一化の`clashes`、`Exporter::for_text` |
-| 同じ2本の鎖で、一方の底を名前の誤りにする | `flat::absorb_chain` | E1001の診断(普段の実行は1,024) | E1001の診断 | | `cat_absorb_chain` | 単一化の`settled` |
-| 括弧の入れ子 | `nest::parens` | | | 253 | | |
-| 演算子の列 | `nest::operators` | | | 253 | | |
-| ブロックの入れ子 | `nest::blocks` | | | 253 | | |
-| 型の引数の入れ子 | `nest::types` | | | 255 | | |
-| リストの入れ子 | `nest::lists` | | | 253 | | |
-| 型とリストの入れ子 | `nest::types_and_lists` | | | 254 | | |
-| パターンの入れ子 | `nest::patterns` | | | 253 | | |
-| 文字列の穴の入れ子 | `nest::string_holes` | | | 253 | | |
-| 矢印の型の連なり | `nest::arrows` | | | 255 | | |
-| `if`の入れ子 | `nest::ifs` | | | 253 | | |
-| `match`の入れ子 | `nest::matches` | | | 253 | | |
-| ラムダの入れ子 | `nest::lambdas` | | | 253 | | |
-| `use`の列 | `nest::uses` | | | 253 | | |
-| `var`の文の列 | `nest::var_block` | | | 253 | | |
-| `var`と`use`の文を交互に並べた列 | `nest::var_use_mix` | | | 253 | | |
-| 欄が並ぶタプル(`MAX_LIST`を超えるとLIRの上限の誤り) | `flat::tuple_wide_limit` | 通る(普段の実行は16,384) | LIRの上限の誤り | 32,768 | `cat_tuple_wide` | |
-| 型引数が並ぶ1つの`data`と、それを作る値 | `flat::type_params` | 通る(普段の実行は2,048) | 通る | | `cat_type_params` | コンストラクタのKindのスキームの補助の変数、`Residuals`、`Generics`の名前の索引、`item_tree`の型引数の重複の確かめ |
-| 引数がどれも呼び出しであるコンストラクタの適用(フィールドが`MAX_LIST`を超えるとLIRの上限の誤り) | `flat::con_calls` | 通る(普段の実行は2,048) | LIRの上限の誤り | | `cat_con_calls` | コンストラクタのKindのスキームの補助の変数 |
-| 欄がどれも呼び出しであるレコードのリテラル(欄が`MAX_LIST`を超えるとLIRの上限の誤り) | `flat::record_calls` | 通る(普段の実行は2,048) | LIRの上限の誤り | | `cat_record_calls` | コンストラクタのKindのスキームの補助の変数 |
-| 値を捕まえるラムダ(引数が`MAX_PARAMS`を超えるとLIRの上限の誤り) | `flat::capture_params` | | | 7,999 | | |
-| `ident`のカリー化した適用(`apply`の引数が`MAX_LIST`を超えるとLIRの上限の誤り) | `flat::curry` | 通る(普段の実行は2,048) | LIRの上限の誤り | | `cat_curry` | `Lowering::apply`、`translate::names::Hasher` |
-| 次のモジュールをimportするモジュールの鎖 | `flat::import_chain` | 通る(普段の実行は2,048) | 通る | | `cat_import_chain` | `FsSnapshot` |
-| `main.em`がどれもimportするモジュールの列 | `flat::imports_fan` | 通る(普段の実行は2,048) | 通る | | `cat_imports_fan` | `FsSnapshot` |
-| 最後のモジュールが最初をimportする、2つのディレクトリにまたがる鎖 | `flat::import_cycle` | E1027の診断(普段の実行は2,048) | E1027の診断 | | | |
-| 次のパッケージに依存するパッケージの鎖 | `flat::package_chain` | 通る(普段の実行は1,024) | 通る(守りの大きさは16,384) | | `cat_package_chain` | `package::graph`の表、`cycle`、一覧の覚え書き |
-| 要素が並ぶタプルのパターンを1つ持つ`match` | `flat::tuple_pat` | 通る | 通る | | `cat_tuple_pat` | |
-| フィールドが並ぶコンストラクタのパターンを1つ持つ`match` | `flat::con_pat` | 通る | 通る | | `cat_con_pat` | `Shape`の節点の配列、コンストラクタのKindのスキームの補助の変数 |
-| `Some 1`が並ぶタプルを、`Some _`のタプルと`_`の腕で調べる`match` | `flat::tuple_some` | 通る(普段の実行は4,096) | 通る | | `cat_tuple_some` | `Exhaustive::walk`のフレームのスタック |
-| リテラルの選択肢が並ぶorパターンの腕 | `flat::or_alts` | 通る | 通る | | `cat_or_alts` | `expand`の選択肢の行 |
-| コンストラクタの選択肢が並ぶorパターンの腕 | `flat::or_ctor` | 通る | 通る | | | `expand`の選択肢の行 |
-| `::`で書いたリストのパターンの腕の列。同じ長さの腕はE4004の警告になる | `flat::cons_arms` | 通る(普段の実行は256) | 通る(守りの大きさは16,384) | | `cat_cons_arms` | 網羅性の検査の持続する行 |
-| `S`の入れ子が8段までのパターンの腕の列。同じ深さの腕はE4004の警告になる | `flat::many_arms` | 通る(普段の実行は4,096) | 通る | | | |
-| `S`の入れ子が50段までのパターンの腕の列。同じ深さの腕はE4004の警告になる | `flat::many_arms_nested` | 通る(普段の実行は1,024) | 通る | | | |
-| 最後の要素だけが`True`の、`Bool`が並ぶタプルの等式。既定の行列が要素の数だけ続く | `flat::tuple_default` | E4002の診断 | E4002の診断 | | | 網羅性の検査の例のアリーナ |
-| 括弧の`if`を引数に持つ`ident`のカリー化した適用 | `flat::branch_args` | 通る(普段の実行は1,024) | LIRの上限の誤り | | `cat_branch_args` | 持ち越しのパスの枝が共有する集合 |
-| 要素がどれも`multi`の操作をまたぐ呼び出しであるタプル | `flat::tuple_calls` | 通る | 通る | | `cat_tuple_calls` | 持ち越しのパスの境界ごとの記録 |
-| 別々のエフェクトの`multi`の操作を行う関数の呼び出しで束縛した`let`の列と、それをすべて読むタプル | `flat::multi_lets` | 通る(普段の実行は1,024) | エフェクトの数の上限の誤り(守りの大きさは65,536) | | `cat_multi_lets` | 今のrowの索引、持ち越しのパスの境界ごとの記録 |
-| 幅の広いrowの下で、その操作を1つずつ呼ぶ本体 | `flat::wide_row_calls` | 通る(普段の実行は2,048) | エフェクトの数の上限の誤り(守りの大きさは65,536) | | `cat_wide_row_calls` | 今のrowの索引 |
-| 幅の広いrowの下で、エフェクトを1つ持つ閉じたrowの関数を1つずつ呼ぶ本体 | `flat::wide_row_fns` | 通る(普段の実行は1,024) | エフェクトの数の上限の誤り(守りの大きさは65,536) | | `cat_wide_row_fns` | 今のrowの索引 |
-| `wide_row_fns`の、呼ばれる関数のrowが変数で終わる形 | `flat::wide_row_poly` | 通る(普段の実行は1,024) | エフェクトの数の上限の誤り(守りの大きさは65,536) | | `cat_wide_row_poly` | 今のrowの索引、包含を解く手順 |
-| 幅の広いrowの下で、rowが変数だけの引数の関数を何度も呼ぶ本体。どの呼び出しも、幅だけの項目を持つ同じ`mask`を使う | `flat::wide_row_rigid` | 通る(普段の実行は2,048) | エフェクトの数の上限の誤り(守りの大きさは65,536) | | `cat_wide_row_rigid` | 型検査の`mask`の表 |
-| `wide_row_rigid`の関数を値として残し、`multi`の操作のエフェクトの関数を渡す形 | `flat::wide_row_live` | 通る(普段の実行は256) | 通る(守りの大きさは4,096) | | `cat_wide_row_live` | `eml_lir::Masks` |
-| 局所変数の列と、腕ごとに違う1つを`multi`の操作をまたぐガードで読む`match` | `flat::guarded_lets` | 通る(普段の実行は1,024) | 通る | | `cat_guarded_lets` | 持ち越しのパスがガードを歩く順、使用回数のパスの腕の合わせ |
-| 局所変数の列と、腕ごとに違う1つを読む`match` | `flat::arm_locals` | 通る(普段の実行は2,048) | 通る | | `cat_arm_locals` | 使用回数のパスの腕の合わせ |
-| 局所変数の列と、偶数の腕がそれぞれ違う1つを読み、奇数の腕が`panic`する`match`。変数の型はKindが定数の`Unr`のタプル、`Option`、文字列 | `flat::diverging_arms` | 通る(普段の実行は2,048) | 通る | | `cat_diverging_arms` | 使用回数のパスが戻らない腕で手放す記録 |
-| 前の値を要素に持つタプルを作る`let`の列と、偶数の腕がそれぞれ違う1つをタプルのパターンで読み、奇数の腕が`panic`する`match` | `flat::nested_lets` | 通る(普段の実行は2,048) | 通る | | `cat_nested_lets` | 使用回数のパスが変数ごとに問う`kind_bound`の覚え書き、translateの葉の後始末が`unr`の値の下をたどらないこと |
-| 再帰する`data`の値を`let`のパターンで分解した列と、そのフィールドを順に読む`if`の列 | `flat::unpack_lets` | 通る(普段の実行は512) | 通る | | `cat_unpack_lets` | verifierとreuseのパスの道ごとの分かっている構築子 |
-| 箱の列、同じ大きさの`con`、箱を分解してフィールドを表示する列 | `flat::early_con` | 通る(普段の実行は512) | 通る | | `cat_early_con` | reuseのパスが元の文を上げる先を求める表 |
-| 再帰する`data`の値を`let`のパターンで分解した列と、腕kがk番目のフィールドで値を作る`match` | `flat::released_arms` | 通る(普段の実行は512) | 通る | | `cat_released_arms` | reuseのパスが道ごとに持つtokenの数(`TOKEN_LIMIT`) |
-| 再帰する`data`の値を`let`のパターンで分解した列と、腕kだけがk番目のフィールドを使う`match` | `flat::owned_arms` | 通る(普段の実行は512) | 通る | | `cat_owned_arms` | 腕の入口でほかの腕の値を手放す命令の数(`switch`の振り分け) |
-| 再帰する`data`の値を`let`のパターンで分解した列と、定数を返す腕の`match`と、`match`の後でフィールドを順に表示する列 | `flat::held_join` | 通る(普段の実行は512) | 通る | | `cat_held_join` | 保持された持ち主を`switch`の行き先ごとに解く命令の数(Perceusの「所有を取る時点」の5.) |
-| 再帰する`data`の値を`let`のパターンで分解した列と、定数を返す腕の`match`と、`match`の後でフィールドの長さを足し、値を`keep`に渡す列 | `flat::borrowed_join` | 通る(普段の実行は512) | 通る(守りの大きさは65,536) | | `cat_borrowed_join` | 合流をまたぐ借りたフィールドの所有を`jump`ごとに取る命令の数(Perceusの「所有を取る時点」の3.) |
-| `let`で作った文字列の列と、それを順に1つずつ呼び出しに貸す`if`の列 | `flat::lent_lets` | 通る(普段の実行は512) | 通る | | `cat_lent_lets` | 巻き戻しの表の鎖 |
-| `ident`を重ねた`let`の列を2本作り、対応する値を`if`の2つの枝で合わせる | `flat::two_chains_if` | 通る(普段の実行は1,024) | 通る | | `cat_two_chains_if` | 持ち越しのパスの枝が共有する集合 |
-| 同じ2本の列で、最後に`f{n}`を`Int`として読む | `flat::two_chains_if_err` | E2001の診断(普段の実行は1,024) | E2001の診断 | | | 持ち越しのパスの枝が共有する集合 |
-| 1,000段のディレクトリの下のモジュール | `flat::deep_dir` | 通る(1,000段だけ) | | | | |
-| 見出し、ドットの鍵、インラインの表を重ねたmanifest | `flat::manifest_nest`、`flat::manifest_bypass` | 深さの上限まで通り、超えるとmanifestの誤り | | 128 | | `manifest::nesting`、`datetime_in` |
-| エフェクトの宣言の列(65,534は読み込みが断る) | `flat::effects` | | | 65,533 | | |
-| REPLの式の入力(`type_of`) | `nest::lists` | | | 254 | | |
-| REPLの式の入力(`eval`) | `nest::lists` | | | 254 | | |
-| 深い型の値を束ねるREPLの`let`の入力 | `flat::repl_deep_type` | 通る(普段の実行は2,048) | 通る | | | `closed_shape`、`Shape::build`、`Shape::export` |
-| 同じセッションで、続けてその値に`1`を足す入力 | `flat::repl_deep_type_err` | E2001とE2006の診断(普段の実行は2,048) | E2001とE2006の診断 | | | `closed_shape`、`Shape::build` |
 
 ## CLI のテスト
 
