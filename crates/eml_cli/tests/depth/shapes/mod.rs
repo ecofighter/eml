@@ -112,7 +112,7 @@ const _: () = {
     while i < FLAT.len() {
         let shape = FLAT[i].1;
         if let Some(Gated(top) | Recorded(top, _)) = shape.growth {
-            assert!(top >= 4 && top.is_power_of_two());
+            assert!(4 <= top && top <= 65_536 && top.is_power_of_two());
         }
         assert!(!matches!(
             (shape.growth, shape.expected),

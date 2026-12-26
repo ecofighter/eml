@@ -76,6 +76,10 @@ mkdir -p "$dir"
 shapes="$dir/shapes"
 rustc --edition 2024 -O -D warnings -o "$shapes" "$root/bench/compile/shapes.rs"
 catalogue="$("$shapes" rows)"
+if [[ -z "$catalogue" ]]; then
+  echo "形の表に、伸び方の行がない" >&2
+  exit 1
+fi
 mapfile -t -O "${#rows[@]}" rows <<<"$catalogue"
 
 # 行の終わりの`recorded=…`の印と、その前の`diagnostics`の印を外し、大きさの列を`sizes`に、記録の印の理由を`recorded`に、
@@ -254,7 +258,7 @@ ratio() {
 
 # 3つの大きさの値の増分の比。前の増分が正でないと比を定められないので、空にする(0で割るとawkが失敗して止まる)
 increment_ratio() {
-  if (( $2 > $1 )); then ratio "$(($3 - $2))" "$(($2 - $1))"; fi
+  if (( $2 > $1 && $3 > $2 )); then ratio "$(($3 - $2))" "$(($2 - $1))"; fi
 }
 
 over() {
