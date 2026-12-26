@@ -558,6 +558,25 @@ fn a_release_does_not_move_across_a_yielding_call() {
 }
 
 #[test]
+fn a_release_does_not_move_when_most_variables_are_its_fields() {
+    // 変数は8個で、`v.0`から分解した変数がその半分を占める。使う位置の木では、`v.0`の区間を根のすぐ下の節点が1つで受ける
+    assert_unchanged(&format!(
+        "{P2}entry f
+fn f(v.0: obj, s.1: obj) -> obj {{
+  unpack v.0 P #0(v.101: obj, w.1001: obj)
+  unpack v.101 P #0(v.102: obj, w.1002: obj)
+  dup s.1
+  let e.3: obj = con P #0(s.1, s.1)
+  dup w.1002
+  let g.4: obj = con P #0(w.1002, e.3)
+  decref v.0
+  return g.4
+}}
+"
+    ));
+}
+
+#[test]
 fn a_release_moves_above_uses_of_all_its_kept_fields() {
     // 残すフィールドはどれも、上げた`release`の後に所有になる。`con`との間で、どの順に使っても越えられる
     for (first, second) in [("a.2", "b.3"), ("b.3", "a.2")] {
