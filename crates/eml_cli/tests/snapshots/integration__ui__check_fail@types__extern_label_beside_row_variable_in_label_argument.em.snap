@@ -1,0 +1,11 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/extern_label_beside_row_variable_in_label_argument.em
+---
+error[E2001]: mismatched types
+  --> check-fail/types/extern_label_beside_row_variable_in_label_argument.em:22:17
+   |
+22 | go a = with_run a
+   |        -------- argument 1 of `with_run`
+   |                 ^ expected `Unit -> <Run (Unit -> Unit), IO> Unit`, found `Unit -> <Run (Unit -> <IO> Unit), IO> Unit`

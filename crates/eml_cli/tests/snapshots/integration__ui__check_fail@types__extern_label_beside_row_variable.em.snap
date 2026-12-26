@@ -1,0 +1,11 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/extern_label_beside_row_variable.em
+---
+error[E2001]: mismatched types
+  --> check-fail/types/extern_label_beside_row_variable.em:12:14
+   |
+12 | go h = two h h
+   |        --- argument 2 of `two`
+   |              ^ expected `Unit -> Unit`, found `Unit -> <IO> Unit`

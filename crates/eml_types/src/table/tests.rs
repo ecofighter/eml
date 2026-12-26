@@ -599,6 +599,144 @@ fn a_row_variable_cannot_occur_in_a_label_argument_of_its_row() {
     assert_eq!(table.unify_row(&open, &with_g), Err(UnifyError::Occurs));
 }
 
+/// 関数を渡すラベル`Run`と、関数が起こす`Log`と`Tick`。
+const RUN: &str = "effect Run a where\n  run : a -> Unit\n\neffect Log where\n  log : Unit -> Unit\n\neffect Tick where\n  tick : Unit -> Unit";
+
+/// 自由な変数だけのrow。
+fn free_row(table: &mut Table) -> Row {
+    Row {
+        labels: Vec::new(),
+        tail: Tail::Var(table.fresh_row_var()),
+    }
+}
+
+/// ラベル`Run (Int -> <row> Int)`。
+fn run_label(table: &mut Table, program: &eml_hir::Program, row: Row) -> Label {
+    let int = table.int;
+    Label {
+        effect: effect_named(program, "Run"),
+        args: vec![table.function(int, row, int)],
+    }
+}
+
+#[test]
+fn a_tail_inside_a_label_argument_is_the_tail_of_the_row() {
+    // `<Run (Int -> <e> Int) | e>`と`<Run (Int -> <Log> Int)>`。末尾から`e`は空になり、型引数の`<Log>`と合わない
+    let program = crate::test_program(RUN);
+    let context = Context::new(&program);
+    for flipped in [false, true] {
+        let mut table = Table::new(&context);
+        let e = free_row(&mut table);
+        let logs = Row::closed(vec![Label::plain(effect_named(&program, "Log"))]);
+        let left = run_label(&mut table, &program, e.clone());
+        let right = run_label(&mut table, &program, logs);
+        let a = Row {
+            labels: vec![left.clone()],
+            tail: e.tail,
+        };
+        let b = Row::closed(vec![right.clone()]);
+        let (result, error) = if flipped {
+            let error = UnifyError::EffectArgs {
+                left: right,
+                right: left,
+            };
+            (table.unify_row(&b, &a), error)
+        } else {
+            (
+                table.unify_row(&a, &b),
+                UnifyError::EffectArgs { left, right },
+            )
+        };
+        assert_eq!(result, Err(error));
+        assert_eq!(table.resolve_row(&e), Row::pure());
+    }
+}
+
+#[test]
+fn a_label_argument_extends_the_shared_tail_of_both_rows() {
+    // `<Run (Int -> <e> Int) | e>`と`<Run (Int -> <Log> Int) | r>`。末尾を先につなぐので、型引数が`e`に足す`Log`は
+    // `r`にも入る
+    let program = crate::test_program(RUN);
+    let context = Context::new(&program);
+    let mut table = Table::new(&context);
+    let e = free_row(&mut table);
+    let r = free_row(&mut table);
+    let logs = Row::closed(vec![Label::plain(effect_named(&program, "Log"))]);
+    let left = run_label(&mut table, &program, e.clone());
+    let right = run_label(&mut table, &program, logs.clone());
+    let a = Row {
+        labels: vec![left],
+        tail: e.tail,
+    };
+    let b = Row {
+        labels: vec![right],
+        tail: r.tail,
+    };
+    assert_eq!(table.unify_row(&a, &b), Ok(()));
+    assert_eq!(table.resolve_row(&e), logs);
+    assert_eq!(table.resolve_row(&r), logs);
+}
+
+#[test]
+fn a_tail_inside_the_arguments_of_repeated_labels_is_the_tail_of_the_row() {
+    // `<Run (Int -> <e> Int), Run (Int -> <Tick | e> Int) | e>`と
+    // `<Run (Int -> <Log> Int), Run (Int -> <Tick, Log> Int)>`。2つの型引数は互いに合うが、末尾とは合わない
+    let program = crate::test_program(RUN);
+    let context = Context::new(&program);
+    let mut table = Table::new(&context);
+    let e = free_row(&mut table);
+    let log = Label::plain(effect_named(&program, "Log"));
+    let tick = Label::plain(effect_named(&program, "Tick"));
+    let ticks = Row {
+        labels: vec![tick.clone()],
+        tail: e.tail,
+    };
+    let left = run_label(&mut table, &program, e.clone());
+    let left_ticks = run_label(&mut table, &program, ticks);
+    let right = run_label(&mut table, &program, Row::closed(vec![log.clone()]));
+    let right_ticks = run_label(&mut table, &program, Row::closed(vec![tick, log]));
+    let a = Row {
+        labels: vec![left.clone(), left_ticks],
+        tail: e.tail,
+    };
+    let b = Row::closed(vec![right.clone(), right_ticks]);
+    assert_eq!(
+        table.unify_row(&a, &b),
+        Err(UnifyError::EffectArgs { left, right })
+    );
+}
+
+#[test]
+fn a_tail_inside_a_nested_label_argument_is_the_tail_of_the_row() {
+    // `<Run (Int -> <Run (Int -> <e> Int) | e> Int) | e>`と`<Run (Int -> <Run (Int -> <Log> Int), Log> Int)>`。
+    // 内側のrowどうしは`e`が`<Log>`なら合うが、外側の末尾は`e`を空にする
+    let program = crate::test_program(RUN);
+    let context = Context::new(&program);
+    let mut table = Table::new(&context);
+    let e = free_row(&mut table);
+    let log = Label::plain(effect_named(&program, "Log"));
+    let inner = run_label(&mut table, &program, e.clone());
+    let left = run_label(
+        &mut table,
+        &program,
+        Row {
+            labels: vec![inner],
+            tail: e.tail,
+        },
+    );
+    let inner = run_label(&mut table, &program, Row::closed(vec![log.clone()]));
+    let right = run_label(&mut table, &program, Row::closed(vec![inner, log]));
+    let a = Row {
+        labels: vec![left.clone()],
+        tail: e.tail,
+    };
+    let b = Row::closed(vec![right.clone()]);
+    assert_eq!(
+        table.unify_row(&a, &b),
+        Err(UnifyError::EffectArgs { left, right })
+    );
+}
+
 #[test]
 fn an_infinite_label_argument_is_not_an_argument_mismatch() {
     let context = test_context();

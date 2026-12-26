@@ -364,7 +364,7 @@ fn a_function_type_with_other_effect_arguments_is_a_mismatch() {
     apply_it : Unit -> Int
     ---
     E2001 13:19 mismatched types
-      13:19 expected `Unit -> <Reader String> Int`, found `Unit -> <Reader Int | _> Int`
+      13:19 expected `Unit -> <Reader String> Int`, found `Unit -> <Reader Int> Int`
       13:15 argument 1 of `run`
     ");
 }

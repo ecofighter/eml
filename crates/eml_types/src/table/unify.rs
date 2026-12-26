@@ -31,9 +31,11 @@
 //!    覚えた組はいつまでも衝突し、歩き直したときと同じ誤りで失敗する。閉路のない表ではそうである。閉路のある表
 //!    では、組の下の節点が開いている祖先の結びで飛ばされていることがあり、別の所から当たった組を歩き直すと、その
 //!    祖先の別の子で先に失敗しうる。それで変わるのは2.と同じく閉路を持つ本体の診断だけで、その本体は必ずE2005を
-//!    得る。同じ深い組の失敗する単一化を繰り返すと、2度目からは覚えた組に当たり、組1つの手間で済む。無限の型、
-//!    rowの誤り、矢印の線形性の違いは覚えない。逆の向きの組は引かない。ラベルは左のrowの順で対にするので、向きに
-//!    よって最初に衝突するラベルが違いうる。閉路のパスが束縛を切ったときは捨てる
+//!    得る。同じ深い組の失敗する単一化を繰り返すと、覚えた組に当たった呼び出しは組1つの手間で済む。衝突の前に
+//!    束縛がなければ、2度目から当たる。rowの末尾はラベルの型引数より先に束ねるので、末尾を束ねた呼び出しが型引数で
+//!    衝突すると、そのrowを含む組は覚えない。次に失敗する呼び出しでは末尾がもう束ねてあるので、そこで覚える。
+//!    無限の型、rowの誤り、矢印の線形性の違いは覚えない。逆の向きの組は引かない。ラベルは左のrowの順で対にする
+//!    ので、向きによって最初に衝突するラベルが違いうる。閉路のパスが束縛を切ったときは捨てる
 //!
 //! `unify`は対称な等式であり、`flow_into`は`expected`の写しを作ってそれと単一化するので、`expected`そのものとは
 //! 結ばない(docs/implementation/architecture.mdの「`eml_types`の内部」)。
@@ -43,18 +45,12 @@ use rustc_hash::FxHashSet;
 use super::level::Member;
 use super::*;
 
-/// 単一化の機械の仕事。`Lin`と`Tails`は、子を順に単一化する間にする仕事である。子の仕事は、する順の逆に積む。
+/// 単一化の機械の仕事。`Lin`は、子を順に単一化する間にする仕事である。子の仕事は、する順の逆に積む。rowの末尾を
+/// 合わせるのは独立した仕事にせず、`Rows`の中で済ませる(`Table::unify_rows`)。
 enum Task {
     Types(Ty, Ty),
     Lin(ArrowLin, ArrowLin),
     Rows(Row, Row),
-    /// 解決した2つのrowの末尾と、相手の側にないラベル。ラベルの組の型引数を単一化した後に末尾を合わせる。
-    Tails {
-        a: Tail,
-        b: Tail,
-        only_a: Vec<Label>,
-        only_b: Vec<Label>,
-    },
     /// 同じエフェクトのラベルの組の型引数に入る。誤りは一番外の組の`EffectArgs`にする。
     EnterLabel(Label, Label),
     LeaveLabel,
@@ -256,16 +252,7 @@ impl Table<'_> {
             let step = match task {
                 Task::Types(a, b) => self.unify_types(a, b, &mut run),
                 Task::Lin(a, b) => self.unify_arrow_lin(a, b),
-                Task::Rows(a, b) => {
-                    self.unify_rows(&a, &b, &mut run.tasks);
-                    Ok(Meet::Equal)
-                }
-                Task::Tails {
-                    a,
-                    b,
-                    only_a,
-                    only_b,
-                } => self.unify_tails(a, b, only_a, only_b),
+                Task::Rows(a, b) => self.unify_rows(&a, &b, &mut run.tasks),
                 Task::EnterLabel(left, right) => {
                     run.labels.push((left, right));
                     Ok(Meet::Equal)
@@ -415,9 +402,11 @@ impl Table<'_> {
         }
     }
 
-    /// 2つのrowを解決してラベルを組にし、組ごとの型引数の単一化と、最後に末尾の仕事を積む。同じエフェクトの
-    /// ラベルが複数あれば、それぞれのrowの中の順で対にする(scoped labels)。末尾は今解決したものを合わせる。
-    fn unify_rows(&self, a: &Row, b: &Row, tasks: &mut Vec<Task>) {
+    /// 2つのrowを解決してラベルを組にし、末尾をその場で合わせてから、組ごとの型引数の仕事を積む。同じエフェクトの
+    /// ラベルが複数あれば、それぞれのrowの中の順で対にする(scoped labels)。末尾が先なのは、型引数がそのrowの末尾の
+    /// 変数を含むことがあり、先に単一化すると、解決した末尾が古くなって等式を1つ失うからである
+    /// (docs/spec/types.mdの「関数型」)。
+    fn unify_rows(&mut self, a: &Row, b: &Row, tasks: &mut Vec<Task>) -> Result<Meet, UnifyError> {
         let a = self.resolve_row(a);
         let b = self.resolve_row(b);
         let mut only_b = b.labels;
@@ -429,12 +418,7 @@ impl Table<'_> {
                 None => only_a.push(label),
             }
         }
-        tasks.push(Task::Tails {
-            a: a.tail,
-            b: b.tail,
-            only_a,
-            only_b,
-        });
+        let meet = self.unify_tails(a.tail, b.tail, only_a, only_b)?;
         for (left, right) in pairs.into_iter().rev() {
             tasks.push(Task::LeaveLabel);
             tasks.extend(
@@ -446,6 +430,7 @@ impl Table<'_> {
             );
             tasks.push(Task::EnterLabel(left, right));
         }
+        Ok(meet)
     }
 
     /// 型変数を束縛する。束縛は表を変える2つの所の1つで、範囲を持つ定数の規則はここと`bind_row`だけが守らせる。
@@ -458,7 +443,10 @@ impl Table<'_> {
         // 束ねる前に`var`を`Var(μ)`として覚えた上限は、この制約で束ねた型の上限にも届く(`kind_bound`)
         let bound = self.kind_bound(ty);
         self.require_lin(bound, Bound::Var(mu));
-        self.ty_vars[var.0 as usize].binding = Some(ty);
+        let binding = &mut self.ty_vars[var.0 as usize].binding;
+        // 上書きすると等式を1つ失い、型の合わないプログラムを受理して、安全なコードがメモリを壊しうる
+        assert!(binding.is_none(), "a type variable bound twice");
+        *binding = Some(ty);
         self.binds += 1;
         self.suspect(Member::Ty(var), checked.unchecked);
         Ok(checked.meet)
@@ -478,5 +466,26 @@ impl Table<'_> {
                 Ok(Meet::Equal)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::test_context;
+
+    // 正しい単一化は束縛のない変数だけを渡すので、公開の関数からは確かめられない
+    #[test]
+    #[should_panic(expected = "a type variable bound twice")]
+    fn binding_a_type_variable_twice_panics() {
+        let context = test_context();
+        let mut table = Table::new(&context);
+        let ty = table.fresh_var();
+        let TyShape::Var(var) = table.shapes[ty.0 as usize] else {
+            unreachable!("a fresh variable is a variable")
+        };
+        let (int, string) = (table.int, table.string);
+        assert!(table.bind_var(var, int).is_ok());
+        let _ = table.bind_var(var, string);
     }
 }

@@ -191,8 +191,8 @@ impl Table<'_> {
         true
     }
 
-    /// 単一化の機械の`Tails`の仕事。ラベルの組の型引数を単一化した後で、解決した2つの末尾と相手の側にないラベルを
-    /// 合わせる。どちらかの末尾が`Error`なら、違いを`Error`が吸う。
+    /// 解決した2つの末尾と、相手の側にないラベルを合わせる。呼び手は、末尾を解決してからここまでに何も束縛しない
+    /// (`unify_rows`)。どちらかの末尾が`Error`なら、違いを`Error`が吸う。
     pub(super) fn unify_tails(
         &mut self,
         a: Tail,
@@ -337,7 +337,10 @@ impl Table<'_> {
             let inner = self.row_vars[tail.0 as usize].multiplicity;
             self.require_mult(Bound::Var(inner), Bound::Var(sigma));
         }
-        self.row_vars[var.0 as usize].binding = Some(row);
+        let binding = &mut self.row_vars[var.0 as usize].binding;
+        // `bind_var`と同じく、上書きは等式を失い、健全さを壊す
+        assert!(binding.is_none(), "a row variable bound twice");
+        *binding = Some(row);
         self.binds += 1;
         self.suspect(Member::Row(var), checked.unchecked);
         Ok(checked.meet)
@@ -606,4 +609,21 @@ pub(super) fn arrow_bound(lin: ArrowLin) -> Bound<Linearity> {
 
 fn missing(labels: &[Label]) -> UnifyError {
     UnifyError::MissingEffects(labels.iter().map(|label| label.effect).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::test_context;
+
+    // 正しい単一化は束縛のない変数だけを渡すので、公開の関数からは確かめられない
+    #[test]
+    #[should_panic(expected = "a row variable bound twice")]
+    fn binding_a_row_variable_twice_panics() {
+        let context = test_context();
+        let mut table = Table::new(&context);
+        let var = table.fresh_row_var();
+        assert!(table.bind_row(var, Row::pure()).is_ok());
+        let _ = table.bind_row(var, Row::pure());
+    }
 }

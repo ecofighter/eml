@@ -1,0 +1,21 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/row_tail_with_other_effect_than_argument.em
+---
+error[E2002]: `with_run` performs `Tick`, which the signature of `top` does not allow
+  --> check-fail/types/row_tail_with_other_effect_than_argument.em:28:10
+   |
+27 | top : Unit -> <Log> Unit
+   |       ------------------ the row of this signature does not include it
+28 | top () = with_run act
+   |          ^^^^^^^^^^^^ this call performs `Tick`
+   |
+   = help: add `Tick` to the row of the signature of `top`, as in `-> <Tick> ...`
+
+error[E2001]: mismatched types
+  --> check-fail/types/row_tail_with_other_effect_than_argument.em:28:19
+   |
+28 | top () = with_run act
+   |          -------- argument 1 of `with_run`
+   |                   ^^^ expected `Unit -> <Run (Unit -> <Tick | _> Unit), Tick | _> Unit`, found `Unit -> <Run (Unit -> <Log> Unit), Tick | _> Unit`
