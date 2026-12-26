@@ -123,6 +123,51 @@ fn the_drops_of_a_wide_switch_grow_linearly_with_its_arms() {
     );
 }
 
+/// どの腕でも生きている値は、手放さないので見積もりに数えない。腕ごとに自分の文字列だけを使う64本の腕は、合流の後で
+/// 使う2,048個の文字列がまたいでも分かれ、手放す命令は腕の数に比例する(docs/spec/lir.mdの「`switch`の振り分け」)。
+#[test]
+fn values_live_into_every_target_do_not_hold_back_the_split() {
+    const M: usize = 64;
+    const ACROSS: usize = 2048;
+    let mut text = String::from(
+        "entry f\nfn keep(s.0: obj) -> int {\n  return 1\n}\nfn f(n.0: int) -> int {\n",
+    );
+    for i in 1..=M + ACROSS {
+        text.push_str(&format!("  let s.{i}: obj = const \"a\"\n"));
+    }
+    let cases: Vec<String> = (0..M).map(|k| format!("{k} -> b{}", k + 1)).collect();
+    text.push_str(&format!(
+        "  switch n.0 {{ {}, _ -> b{} }}\n",
+        cases.join(", "),
+        M + 1
+    ));
+    let mut next = M + ACROSS + 1;
+    for k in 1..=M {
+        text.push_str(&format!(
+            "b{k}:\n  let r.{next}: int = call keep(s.{k})\n  jump b{}(r.{next})\n",
+            M + 2
+        ));
+        next += 1;
+    }
+    text.push_str(&format!(
+        "b{}:\n  jump b{}(0)\nb{}(j.{next}: int):\n",
+        M + 1,
+        M + 2,
+        M + 2
+    ));
+    let joined = next;
+    for i in 1..=ACROSS {
+        text.push_str(&format!(
+            "  let r.{}: int = call keep(s.{})\n",
+            joined + i,
+            M + i
+        ));
+    }
+    text.push_str(&format!("  return j.{joined}\n}}\n"));
+    let count = decrefs(&after(&text, Pass::Perceus)) - ACROSS;
+    assert!(count < 24 * M, "{count} decrefs for {M} arms");
+}
+
 /// どの値でも、木は元の`switch`と同じ行き先を選ぶ。合うcaseのない値は右端の葉の元の`default`へ進む。
 #[test]
 fn the_tree_decides_what_the_switch_decided() {

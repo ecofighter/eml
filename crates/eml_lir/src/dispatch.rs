@@ -2,7 +2,7 @@
 //!
 //! Perceusは`switch`の行き先ごとに、そのエントリで死ぬ所有を手放す。n個の値がm本の腕の1本でだけ生きると、手放す
 //! 命令はn(m−1)個になる。木に分けると、内側の節点のエントリが、その下のどの腕でも死ぬ値をまとめて手放す。分けるのは、
-//! 手放す数の見積もりが`FACTOR`と(生存の数 + 行き先の数)の積を超える`switch`だけである。
+//! 手放す数の見積もりが`FACTOR`と(死ぬ変数の数 + 行き先の数)の積を超える`switch`だけである。
 
 use std::collections::HashMap;
 
@@ -10,12 +10,14 @@ use crate::liveness::{Counted, Vars, counted, live_in};
 use crate::liveset::{LiveSets, SetId};
 use crate::{Atom, Block, BlockId, Case, LirFn, Program, Term, TermKind, VarId};
 
-/// 節点を分けるのは、エントリで手放す数の見積もりが`FACTOR * (生存の数 + 行き先の数)`を超えるときである。腕1本が
-/// 平均で8個より多く手放すなら、段を1つ足す比較と分岐はそれに比べて小さい。
+/// 節点を分けるのは、エントリで手放す数の見積もりが`FACTOR * (死ぬ変数の数 + 行き先の数)`を超えるときである。死ぬ変数は、
+/// 少なくとも1つの行き先のエントリで死ぬ変数である。分けると、1段で手放す数は死ぬ変数の数の2倍以下になるので、
+/// 見積もりがその何倍もあれば、段を1つ足す比較と分岐はそれに比べて小さい。
 pub const FACTOR: u64 = 8;
 
-/// 行き先が`NARROW`本以下の`switch`はけっして分けない。scrutineeでない数える変数は、少なくとも1つの行き先で生きて
-/// いるので、手放す数の和は`(m − 1) * 生存の数 + 1`以下で、m ≤ `FACTOR` + 1なら`FACTOR * (生存の数 + m)`未満である。
+/// 行き先が`NARROW`本以下の`switch`はけっして分けない。scrutineeでない死ぬ変数も、少なくとも1つの行き先で
+/// 生きているので、手放す数の和は`(m − 1) * 死ぬ変数の数 + 1`以下で、m ≤ `FACTOR` + 1なら`FACTOR * (死ぬ変数の数 + m)`
+/// 未満である。
 /// だから生存を求める前に、広い`switch`のない関数を飛ばせる。分ける節点は`NARROW`本より多くの行き先を持つので、
 /// 左の半分はいつも2つ以上のパターンを持つ。
 pub const NARROW: usize = FACTOR as usize + 1;
@@ -183,9 +185,9 @@ fn plan(
             _ => None,
         },
         live,
-        before: HashMap::new(),
+        spans: HashMap::new(),
     };
-    arms.unions(sets);
+    arms.measure(sets);
     if !arms.wide(0, arms.len(), sets) {
         return None;
     }
@@ -242,8 +244,25 @@ struct Arms<'a> {
     /// 数える変数ならscrutinee
     scrutinee: Option<VarId>,
     live: &'a [SetId],
-    /// `NARROW`本より広い範囲ごとの、終端の前の生存(scrutineeを除く)。`half`で分けてできるどの範囲も持つ
-    before: HashMap<(usize, usize), SetId>,
+    /// `NARROW`本より広い範囲ごとの生存。`half`で分けてできるどの範囲も持つ
+    spans: HashMap<(usize, usize), Span>,
+}
+
+/// 範囲の行き先ごとの(エントリの生存 − フィールド)の、和と共通部分。和は、scrutineeを除く終端の前の生存である。
+/// 共通部分の変数は、どの行き先でも死なない。
+#[derive(Clone, Copy)]
+struct Span {
+    any: SetId,
+    all: SetId,
+}
+
+impl Span {
+    fn join(self, other: Span, sets: &mut LiveSets) -> Span {
+        Span {
+            any: sets.union(self.any, other.any),
+            all: sets.meet(self.all, other.all),
+        }
+    }
 }
 
 impl Arms<'_> {
@@ -262,26 +281,30 @@ impl Arms<'_> {
         }
     }
 
-    /// 行き先`arm`の(エントリの生存 − フィールド)。
-    fn passed(&self, arm: usize, sets: &mut LiveSets) -> SetId {
+    /// 行き先`arm`だけの`Span`。
+    fn arm(&self, arm: usize, sets: &mut LiveSets) -> Span {
         let (entry, fields) = self.entry(arm);
         let bound = sets.from_vars(fields.iter().copied());
-        sets.difference(entry, bound)
+        let passed = sets.difference(entry, bound);
+        Span {
+            any: passed,
+            all: passed,
+        }
     }
 
-    /// `half`で分けてできる広い範囲のどれにも、終端の前の生存を求める。子の範囲の和を下から1回ずつ作るので、和の
-    /// 数は行き先の数に比例する。上から範囲ごとに行き先の集合を合わせ直すと、段の数だけ同じ和を作り直す。木は明示の
+    /// `half`で分けてできる広い範囲のどれにも、`Span`を求める。子の範囲のものを下から1回ずつ合わせるので、集合の操作の
+    /// 数は行き先の数に比例する。上から範囲ごとに行き先の集合を合わせ直すと、段の数だけ同じ集合を作り直す。木は明示の
     /// スタックでたどる。
-    fn unions(&mut self, sets: &mut LiveSets) {
+    fn measure(&mut self, sets: &mut LiveSets) {
         // (範囲、子を済ませたか)
         let mut stack = vec![(0, self.len(), false)];
         while let Some((lo, hi, done)) = stack.pop() {
             let mid = half(lo, hi);
             if done {
-                let left = self.narrow_or_wide(lo, mid, sets);
-                let right = self.narrow_or_wide(mid, hi, sets);
-                let union = sets.union(left, right);
-                self.before.insert((lo, hi), union);
+                let left = self.span(lo, mid, sets);
+                let right = self.span(mid, hi, sets);
+                let span = left.join(right, sets);
+                self.spans.insert((lo, hi), span);
                 continue;
             }
             stack.push((lo, hi, true));
@@ -293,30 +316,30 @@ impl Arms<'_> {
         }
     }
 
-    /// 範囲`lo..hi`の、scrutineeを除く終端の前の生存。広い範囲は`unions`が求めてある。狭い範囲は`NARROW`本以下の
-    /// 行き先を合わせる。
-    fn narrow_or_wide(&self, lo: usize, hi: usize, sets: &mut LiveSets) -> SetId {
-        if let Some(&before) = self.before.get(&(lo, hi)) {
-            return before;
+    /// 範囲`lo..hi`の`Span`。広い範囲は`measure`が求めてある。狭い範囲は`NARROW`本以下の行き先を合わせる。
+    fn span(&self, lo: usize, hi: usize, sets: &mut LiveSets) -> Span {
+        if let Some(&span) = self.spans.get(&(lo, hi)) {
+            return span;
         }
-        let mut before = SetId::EMPTY;
-        for arm in lo..hi {
-            let passed = self.passed(arm, sets);
-            before = sets.union(before, passed);
+        let mut span = self.arm(lo, sets);
+        for arm in lo + 1..hi {
+            let next = self.arm(arm, sets);
+            span = span.join(next, sets);
         }
-        before
+        span
     }
 
-    /// 行き先`lo..hi`を1つの`switch`にしたとき、エントリで手放す数の見積もりが`FACTOR * (生存の数 + 行き先の数)`を
-    /// 超えるか。終端の前の生存Lは、行き先ごとの(エントリの生存 − フィールド)とscrutineeの和である。行き先tで手放す
+    /// 行き先`lo..hi`を1つの`switch`にしたとき、エントリで手放す数の見積もりが`FACTOR * (死ぬ変数の数 + 行き先の数)`
+    /// を超えるか。終端の前の生存Lは、行き先ごとの(エントリの生存 − フィールド)とscrutineeの和である。行き先tで手放す
     /// 数は|L − tのエントリの生存|で、tのエントリの生存のうちLにないのはフィールドだけなので、
     /// |L| − |tのエントリの生存| + |フィールド ∩ tのエントリの生存|である。どの行き先でもフィールドの数だけの手間で
-    /// 求まり、値と腕の組を歩かない。
+    /// 求まり、値と腕の組を歩かない。死ぬ変数は、Lからどの行き先でも生きている変数を除いたものである。
     fn wide(&self, lo: usize, hi: usize, sets: &mut LiveSets) -> bool {
         if hi - lo <= NARROW {
             return false;
         }
-        let mut before = self.before[&(lo, hi)];
+        let Span { any, all } = self.spans[&(lo, hi)];
+        let mut before = any;
         if let Some(var) = self.scrutinee {
             before = sets.insert(before, var);
         }
@@ -330,6 +353,7 @@ impl Arms<'_> {
                 .count() as u64;
             drops += total + bound - u64::from(sets.len(entry));
         }
-        drops > FACTOR * (total + (hi - lo) as u64)
+        let dying = total - u64::from(sets.len(all));
+        drops > FACTOR * (dying + (hi - lo) as u64)
     }
 }

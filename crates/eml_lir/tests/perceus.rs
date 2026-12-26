@@ -2254,7 +2254,7 @@ fn early_releases_drop_at_most_sixteen_tokens_per_switch_edge() {
 fn owners_live_into_the_default_only_are_resolved_once_per_tree_level() {
     let shown = passes_text(&held_join(64, 64, Arm::Value, true), Pass::Perceus);
     let f = function(&shown, "f");
-    assert_eq!(releases(&f), 1152, "{f}");
+    assert_eq!(releases(&f), 704, "{f}");
 }
 
 /// n個の持ち主`p.i`がフィールド`s.i`を貸して死に、n本の腕の`switch`の腕kが`s.k`だけを合流へ渡す。どのフィールドも
