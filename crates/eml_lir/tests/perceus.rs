@@ -833,6 +833,48 @@ b3(r.5: obj):
 }
 
 #[test]
+fn an_owner_resolved_before_a_yield_switch_is_resolved_before_the_check() {
+    // `prim yielding()`はブロックの最後の文なので、`switch`の前で解く持ち主は、その前で解く
+    // (docs/spec/lir.mdの「所有を取る時点」の5.)
+    let text = "\
+layout Pair { Pair(tobj, tobj) }
+entry f
+yields fn f(c.0: tobj, n.1: int) -> tobj {
+  let p.2: Pair{tobj, tobj} = yields apply c.0(n.1)
+  let y.3: int = prim yielding()
+  switch y.3 { 0 -> b2, _ -> b1 }
+b1:
+  let u.4: unit = drop p.2
+  let d.5: obj = prim dummy()
+  return d.5
+b2:
+  unpack p.2 Pair #0(a.6: tobj, b.7: tobj)
+  let q.8: obj = con Pair #0(b.7, a.6)
+  return q.8
+}
+";
+    let shown = passes_text(text, Pass::Perceus);
+    insta::assert_snapshot!(function(&shown, "f"), @"
+    yields fn f(c.0: tobj, n.1: int) -> tobj {
+      let n.2: tobj = box n.1
+      let p.3: tobj = yields apply c.0(n.2)
+      let (p.0.4: tobj, p.1.5: tobj) = unbox p.3 Pair
+      release unboxed p.3 Pair #0(p.0.4, p.1.5)
+      let y.6: int = prim yielding()
+      switch y.6 { 0 -> b2, _ -> b1 }
+    b1:
+      let u.7: unit = drop p.0.4
+      let u.8: unit = drop p.1.5
+      let d.9: obj = prim dummy()
+      return d.9
+    b2:
+      let q.10: obj = con Pair #0(p.1.5, p.0.4)
+      return q.10
+    }
+    ");
+}
+
+#[test]
 fn a_field_live_after_its_owner_is_consumed_is_dupped_before() {
     // `| Box s -> (Some b, s)` の形。`con` が b の最後の参照を消費した後も s を使うので、その前に `dup` する
     // (spec の「所有を取る時点」の 4.)

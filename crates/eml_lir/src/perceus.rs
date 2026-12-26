@@ -23,8 +23,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::liveness::{Vars, counted, live_after_stmts, live_after_term};
 use crate::liveset::{LiveSets, MapId, SetId};
 use crate::{
-    At, Atom, BlockId, CasePattern, Ctor, Layout, Lends, LirFn, Mark, Program, Repr, Rhs, ScopeId,
-    Stmt, StmtKind, Term, TermKind, VarId, VarInfo,
+    At, Atom, BlockId, CasePattern, Ctor, Layout, Lends, LirFn, Mark, Prim, Program, Repr, Rhs,
+    ScopeId, Stmt, StmtKind, Term, TermKind, VarId, VarInfo,
 };
 
 /// 変換と contract の後に、プログラム全体に1回だけかける。入力は RC の命令を持たない。
@@ -667,6 +667,17 @@ impl Fields<'_> {
             }
         }
         let used = vars(|f| term.kind.for_each_atom(f));
+        // yieldの確認はブロックの最後の文でなければならないので、持ち主はその前で解く。RCの命令はyieldを始めず、yield中の
+        // ダミーの値にも使えるので、確認の前に動かしても意味は変わらない (docs/spec/lir.mdの「yieldの確認までの間」)
+        let check = out.pop_if(|stmt| {
+            matches!(
+                &stmt.kind,
+                StmtKind::Let {
+                    var: _,
+                    rhs: Rhs::Prim(Prim::Yielding, _)
+                }
+            )
+        });
         self.take(
             state,
             take,
@@ -676,6 +687,7 @@ impl Fields<'_> {
             },
             out,
         );
+        out.extend(check);
         self.check_held(state);
     }
 
