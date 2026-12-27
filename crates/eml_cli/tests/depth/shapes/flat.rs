@@ -330,9 +330,7 @@ pub fn long_u8_suffix(n: usize) -> Source {
 pub fn open_brackets(n: usize) -> Source {
     let open = "(".repeat(2 * n);
     let close = ")".repeat(2 * n);
-    program(format!(
-        "= {open}\"\\{{{open}1{close}}}\"\n\n{MAIN_OK}"
-    ))
+    program(format!("= {open}\"\\{{{open}1{close}}}\"\n\n{MAIN_OK}"))
 }
 
 /// `n`個のフィールドを持つレコードから、ないフィールドを`n`回読む。どの誤りもフィールドの名前を並べる。
