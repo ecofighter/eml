@@ -242,3 +242,14 @@ fn entry$main() -> unit {
         ]
     );
 }
+
+/// caseのない`switch`はscrutineeを読まずに`default`へ進むので、どの値でも下ろせる (docs/spec/lir.mdの「ブロックの列」)。
+#[test]
+fn a_switch_without_cases_takes_any_scrutinee() {
+    for scrutinee in ["()", "1.5", "&g", "3", "#1", "x.0"] {
+        let text = format!(
+            "entry entry$main\nfn entry$main() -> unit {{\n  return ()\n}}\nfn g(x.0: tobj) -> tobj {{\n  switch {scrutinee} {{ _ -> b1 }}\nb1:\n  return x.0\n}}\n"
+        );
+        eml_aot::object(&program(&text)).unwrap_or_else(|error| panic!("{scrutinee}: {error:?}"));
+    }
+}

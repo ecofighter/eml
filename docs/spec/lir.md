@@ -43,7 +43,7 @@ EPの後のCore IRから写すLIRと、その実行の意味を定める。LIR�
 - `con` は引数を1つ以上とる。フィールドのないコンストラクタの値は、`#N` (`Atom::Tag`) の1つの書き方にそろえる
 - `con L #t(a1, .., an)`、`unpack`、`release` の `L #t` は、配置 L のタグ t のコンストラクタ (`Ctor`) を指す (下の「データの配置」)。タグの case を持つ `switch` は、scrutinee の後に配置 L を1つ持ち、case のタグ `#N` はその配置のタグである
 - `jump bN(a1, .., an)` は並列な代入である。実引数をすべて読んでから、行き先の引数に書き、行き先の先頭へ進む
-- `switch`はscrutinee、caseの並び、省略できる`default`を持つ。caseと`default`を合わせて、行き先を1つ以上持つ。caseはパターンを1つ以上持ち、パターンはタグ(`#N`)、`Int`、`String`(文字列定数の番号)のどれかである。1つの`switch`のパターンは同じ種類にする。scrutineeがcaseのパターンのどれかに合えば、そのcaseの行き先へ進む。パターンが1つの`#N(x, ..)`のcaseだけがフィールドを束縛し、リテラルのcaseと、パターンが2つ以上のcaseはフィールドを持たない。1つの`switch`の中で同じパターンを2回書かない。合うcaseがなければ`default`に進む
+- `switch`はscrutinee、caseの並び、省略できる`default`を持つ。caseと`default`を合わせて、行き先を1つ以上持つ。caseはパターンを1つ以上持ち、パターンはタグ(`#N`)、`Int`、`String`(文字列定数の番号)のどれかである。1つの`switch`のパターンは同じ種類にする。scrutineeがcaseのパターンのどれかに合えば、そのcaseの行き先へ進む。パターンが1つの`#N(x, ..)`のcaseだけがフィールドを束縛し、リテラルのcaseと、パターンが2つ以上のcaseはフィールドを持たない。1つの`switch`の中で同じパターンを2回書かない。合うcaseがなければ`default`に進む。caseのない`switch`はscrutineeを読まずに`default`へ進むので、scrutineeはどの値でもよい
   - Core IRのcaseはパターンを1つだけ持つ。パターンが2つ以上のcaseは、振り分けのパスが作る(下の「`switch`の振り分け」)
   - Core IRでは、リテラルの`switch`はつねに`default`を持ち、`default`のないタグの`switch`はすべてのコンストラクタをcaseに持つ(下の「構造の規則」のR8)。LIRはどちらも求めない。合うcaseも`default`もない値が来れば、実行は内部の誤りで止まる(下の「実行の意味」)
 - `unpack v L #t(f1, .., fn)` は、コンストラクタが1つで、そのコンストラクタがフィールドを持つ配置の値を分解する。行き先が「ブロックの残り」である1つの case の `switch` と同じ意味である

@@ -500,9 +500,9 @@ impl<M: Module> FnLower<'_, '_, M> {
 
     /// `switch`。`int`の値とタグは、パターンが1つのcaseがちょうど2つで鍵が隣り合えば等値の比較と分岐2回で、
     /// そうでなければ`cranelift_frontend::Switch`で比べ、文字列は定数とパターンの順に比べる。caseのどのパターンも
-    /// そのcaseの行き先へ進む。定数のscrutineeは、コンパイルの時点で行き先を決める。`default`のない`switch`で合う
-    /// caseがなければ、配置のコンストラクタをすべて覆うタグの`switch`はtrapし、ほかは`eml_rt_no_case`を呼ぶ
-    /// (docs/spec/native.mdの「関数の形」)。
+    /// そのcaseの行き先へ進む。caseがなければ、scrutineeを読まずに`default`へ進む。定数のscrutineeは、コンパイルの時点で
+    /// 行き先を決める。`default`のない`switch`で合うcaseがなければ、配置のコンストラクタをすべて覆うタグの`switch`はtrapし、
+    /// ほかは`eml_rt_no_case`を呼ぶ (docs/spec/native.mdの「関数の形」)。
     pub(super) fn switch(
         &mut self,
         scrutinee: Atom,
@@ -510,6 +510,13 @@ impl<M: Module> FnLower<'_, '_, M> {
         cases: &[Case],
         default: Option<BlockId>,
     ) {
+        let Some(first) = cases.first().map(|case| case.patterns[0]) else {
+            // 比べるcaseがなければscrutineeはどの値でもよいので、種類で分ける前に進む
+            // (docs/spec/lir.mdの「ブロックの列」)
+            let target = default.expect("the verifier gives a switch without cases a default");
+            self.b.ins().jump(self.blocks[target.0 as usize], &[]);
+            return;
+        };
         let key = |pattern: CasePattern| match pattern {
             CasePattern::Int(n) => n,
             CasePattern::Tag(tag) => i64::from(tag),
@@ -528,12 +535,9 @@ impl<M: Module> FnLower<'_, '_, M> {
                 (missing, Some(missing))
             }
         };
-        match cases.first().map(|case| case.patterns[0]) {
-            None => {
-                self.b.ins().jump(otherwise, &[]);
-            }
-            Some(CasePattern::String(_)) => self.string_switch(var, cases, otherwise),
-            Some(pattern) => {
+        match first {
+            CasePattern::String(_) => self.string_switch(var, cases, otherwise),
+            pattern => {
                 let value = match pattern {
                     CasePattern::Tag(_) => self.tag(var),
                     _ => self.var(var),
