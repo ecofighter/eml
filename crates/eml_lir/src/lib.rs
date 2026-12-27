@@ -3,6 +3,7 @@
 
 use std::fmt;
 use std::num::NonZeroU32;
+use std::sync::Arc;
 
 use eml_extern::RuntimeEntry;
 use eml_extern::{CFunction, CHandleType, ExternRef, FunctionRow};
@@ -11,20 +12,24 @@ use rustc_hash::FxHashMap;
 
 /// LIRのテキストの継ぎ目の版。継ぎ目の要約値が名指す。サンプルのテキストに見えない変更、つまりLIRの構文の意味、読み手が
 /// 受け付けるテキスト、継ぎ目の手順を変えるときに手で上げる(docs/spec/lir.mdの「テキストの形」、docs/spec/seam.mdの「要約値」)。
-pub const LIR_VERSION: u32 = 1;
+pub const LIR_VERSION: u32 = 2;
 
 mod borrow;
 mod boxing;
 mod canon;
 pub mod check;
 mod contract;
+mod dispatch;
 mod flatten;
+mod limits;
 pub mod liveness;
+pub mod liveset;
 pub mod origins;
 mod perceus;
 mod pipeline;
 mod prim;
 pub mod reuse;
+mod splits;
 pub mod syntax;
 pub mod text;
 mod trusted;
@@ -36,7 +41,9 @@ pub use borrow::borrow;
 pub use boxing::boxing;
 pub use canon::canonical;
 pub use contract::contract;
+pub use dispatch::dispatch;
 pub use flatten::flatten;
+pub use limits::{LimitError, Refusal, limits};
 pub use origins::{At, Scope, ScopeId, Source, SourceId, SourceKind, Span};
 pub use perceus::perceus;
 pub use pipeline::{Pass, passes_until};
@@ -62,6 +69,8 @@ pub struct Program {
     pub layouts: Vec<Layout>,
     /// 構造体の形の表。`Repr::Struct` の番号が引く。
     pub structs: Structs,
+    /// `mask`の表。`Prim::EvvMask`の番号が引く。
+    pub masks: Masks,
     /// エフェクトの表。添字は `Call::Clause` と基本操作の即値のエフェクトの番号で、HIR の `EffectId` の添字と同じで
     /// ある。
     pub effects: Vec<EffectInfo>,
@@ -313,7 +322,7 @@ pub enum StmtKind {
     Unpack {
         value: VarId,
         ctor: Ctor,
-        fields: Vec<VarId>,
+        fields: Fields,
     },
     /// 構造体の箱 `value` のフィールドを読み、`fields` に束縛する。`None` は読まないフィールドである。フィールドは
     /// `unpack` のフィールドと同じく値から借りる。開くパスが構造体の `unbox` から作り、開いた後の段だけに現れる。
@@ -355,7 +364,7 @@ impl StmtKind {
                 value: _,
                 ctor: _,
                 fields,
-            } => (fields, &[]),
+            } => (fields.vars(), &[]),
             StmtKind::UnboxStruct {
                 value: _,
                 ctor: _,
@@ -894,11 +903,135 @@ pub struct MaskItem {
     pub skip: u32,
 }
 
+/// `mask`の表の番号。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MaskRef(pub u32);
+
+/// `mask`の表。同じ項目の並びは1つの番号になるので、番号を比べれば`mask`を比べたことになる。表をプログラムに1つだけ
+/// 置くので、文を別の関数へ写すときも番号をそのまま使える。番号は1つの`Program`の中だけで意味を持ち、テキストは関数ごとに
+/// 振り直した番号を書く(docs/spec/lir.mdの「正規形」)。
+#[derive(Clone, Default)]
+pub struct Masks {
+    items: Vec<Arc<[MaskItem]>>,
+    ids: FxHashMap<Arc<[MaskItem]>, MaskRef>,
+}
+
+impl Masks {
+    pub fn intern(&mut self, items: Vec<MaskItem>) -> MaskRef {
+        if let Some(&id) = self.ids.get(&items[..]) {
+            return id;
+        }
+        let id = MaskRef(self.items.len() as u32);
+        let items: Arc<[MaskItem]> = items.into();
+        self.items.push(Arc::clone(&items));
+        self.ids.insert(items, id);
+        id
+    }
+
+    /// 表にない番号なら`None`である。誤りを含むIRを表示でき、verifierがその番号を誤りとして報告できるようにする。
+    pub fn get(&self, id: MaskRef) -> Option<&[MaskItem]> {
+        self.items.get(id.0 as usize).map(|items| &items[..])
+    }
+
+    /// 番号の順の項目の並び。
+    pub fn iter(&self) -> impl Iterator<Item = &[MaskItem]> {
+        self.items.iter().map(|items| &items[..])
+    }
+}
+
+impl std::ops::Index<MaskRef> for Masks {
+    type Output = [MaskItem];
+
+    fn index(&self, id: MaskRef) -> &[MaskItem] {
+        &self.items[id.0 as usize]
+    }
+}
+
+/// 番号は中身から決まるので、等しさは番号の順の項目で比べる。
+impl PartialEq for Masks {
+    fn eq(&self, other: &Masks) -> bool {
+        self.items == other.items
+    }
+}
+
+impl Eq for Masks {}
+
+/// 中身から番号を引く表は項目の並びから決まるので、項目の並びだけを書く。
+impl fmt::Debug for Masks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(&self.items).finish()
+    }
+}
+
 /// `con`、`unpack`、`release` が指すコンストラクタ。タグは配置の中の添字で、宣言の順である。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Ctor {
     pub layout: LayoutId,
     pub tag: u32,
+}
+
+/// `unpack`が束縛するフィールド。すべてのフィールドを順に束縛するか、1つの場所だけを束縛する。場所の形では、ほかの
+/// フィールドに変数がない(docs/spec/lir.mdの「ブロックの列」)。中身を隠すのは、場所に依る所が`vars`の添字を場所と
+/// 取り違えないように、`vars`か`bound`を選ばせるためである。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Fields(FieldsKind);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum FieldsKind {
+    Every(Vec<VarId>),
+    At { slot: u32, var: VarId },
+}
+
+impl Fields {
+    pub fn every(vars: Vec<VarId>) -> Fields {
+        Fields(FieldsKind::Every(vars))
+    }
+
+    /// 場所を確かめない。範囲の外の場所は`check_unpack`が拒む(docs/spec/lir.mdの「構造の規則」)。
+    pub fn at(slot: u32, var: VarId) -> Fields {
+        Fields(FieldsKind::At { slot, var })
+    }
+
+    /// 束縛する変数。場所に依らない所(定義、置き換え、生存、番号の付け直し)が使う。
+    pub fn vars(&self) -> &[VarId] {
+        match &self.0 {
+            FieldsKind::Every(vars) => vars,
+            FieldsKind::At { var, .. } => std::slice::from_ref(var),
+        }
+    }
+
+    pub fn vars_mut(&mut self) -> &mut [VarId] {
+        match &mut self.0 {
+            FieldsKind::Every(vars) => vars,
+            FieldsKind::At { var, .. } => std::slice::from_mut(var),
+        }
+    }
+
+    /// 場所の形の場所。すべてを束縛する形では`None`である。
+    pub fn slot(&self) -> Option<u32> {
+        match self.0 {
+            FieldsKind::Every(_) => None,
+            FieldsKind::At { slot, .. } => Some(slot),
+        }
+    }
+
+    /// 束縛するフィールドごとの、場所と変数の組。
+    pub fn bound(&self) -> impl Iterator<Item = (usize, VarId)> + '_ {
+        let start = self.slot().map_or(0, |slot| slot as usize);
+        self.vars()
+            .iter()
+            .enumerate()
+            .map(move |(i, &var)| (start + i, var))
+    }
+
+    /// `bound`と同じ組で、変数を書き換えられる。
+    pub fn bound_mut(&mut self) -> impl Iterator<Item = (usize, &mut VarId)> + '_ {
+        let start = self.slot().map_or(0, |slot| slot as usize);
+        self.vars_mut()
+            .iter_mut()
+            .enumerate()
+            .map(move |(i, var)| (start + i, var))
+    }
 }
 
 /// data の型1つか、タプルの要素の数1つの配置 (docs/spec/lir.md の「データの配置」)。
@@ -1002,10 +1135,26 @@ pub struct Structs {
 /// 抑えられる(docs/spec/lir.mdの「構造体の形」)。
 pub const MAX_STRUCT_DEPTH: usize = 16;
 
-/// プログラムが宣言するか自由に書ける並び(関数の引数と`rets`、ブロックの引数、配置のコンストラクタのフィールド、
-/// `apply`の引数)の長さの上限。エンジンはこれらをブロックの引数と命令の結果にし、16ビットで番号を振る。下ろしが
+/// プログラムが自由に書ける並び(ブロックの引数、配置のコンストラクタのフィールド、`apply`の引数、`cfn`の引数)の
+/// 長さの上限。関数の引数と結果は`MAX_PARAMS`と`MAX_RESULTS`が抑える。エンジンはこれらをブロックの引数と命令の結果にし、16ビットで番号を振る。下ろしが
 /// 自分の引数を足すので、その半分にする(docs/spec/lir.mdの「verifier」)。
 pub const MAX_LIST: usize = 32_768;
+
+/// 1つのフィールドの上に並ぶ、分解した値の数の上限。verifierが1つの変数の読みでさかのぼる手間は、この数で抑えられる
+/// (docs/spec/lir.mdの「verifier」)。
+pub const MAX_ORIGIN_DEPTH: usize = 16_384;
+
+/// 1つの配置のコンストラクタの数の上限。物体のヘッダの`tag`は16ビットで、この上限があるのでどのタグも収まる
+/// (docs/spec/object-model.mdの「受け入れる制約」)。
+pub const MAX_CONSTRUCTORS: usize = 65_536;
+
+/// 関数と操作の引数の数の上限。x64の`tail`の呼び出し規約は引数を8,196語までしか置けず、下ろしは1つの署名に
+/// 引数のほかの語を高々3つ足す(docs/spec/lir.mdの「verifier」)。
+pub const MAX_PARAMS: usize = 8_000;
+
+/// 関数の結果の数の上限。`tail`の戻り値を置く整数のレジスタは、x64が8つ、aarch64が6つで、その小さいほうである
+/// (docs/spec/lir.mdの「verifier」)。
+pub const MAX_RESULTS: usize = 6;
 
 impl Structs {
     pub fn intern(&mut self, shape: StructShape) -> StructId {
@@ -1083,9 +1232,9 @@ impl Structs {
         }
     }
 
-    /// 印を除いて同じ Repr。構造体どうしは骨組み (配置と、葉の Repr) が同じときに等しい。正確な位置で Repr を比べる
+    /// 印を除いて同じRepr。構造体どうしは骨組み(配置と、葉のRepr)が同じときに等しい。正確な位置でReprを比べる
     /// 所が使う。状態を渡す形の複製が値の印から作る形と、型から作る形とで、印だけが違うことがあるためである
-    /// (docs/spec/lir.md の「構造体の形」)。
+    /// (docs/spec/lir.mdの「構造体の形」)。再帰は形の深さだけで、表の形の深さは`MAX_STRUCT_DEPTH`以下である。
     pub fn same(&self, a: Repr, b: Repr) -> bool {
         match (a, b) {
             (Repr::Struct(a), Repr::Struct(b)) => {
@@ -1109,6 +1258,33 @@ impl Structs {
             (Repr::Struct(_), Repr::Struct(_)) => self.same(a, b),
             _ => a.compatible(b),
         }
+    }
+
+    /// 形`from`の構造体の箱を、形`to`の構造体として読めるか。箱のフィールドは配置の宣言したReprを持ち、フィールドごとに、
+    /// `from`のReprの値が`to`のReprの値に変換できれば、箱は形によらず同じ物体になる(docs/spec/lir.mdの「構造体の形」)。
+    /// 箱を通すと送り手の葉と受け手の葉がじかに向き合わず、開いた後のV2は両者を比べられないので、葉ごとの印の受け渡しもここで
+    /// 確かめる。印の組は、それぞれの側の葉の印の上限である。再帰は形の深さだけで、表の形の深さは`MAX_STRUCT_DEPTH`以下である。
+    pub(crate) fn rereads(
+        &self,
+        (from, from_mark): (StructId, Mark),
+        (to, to_mark): (StructId, Mark),
+    ) -> bool {
+        let (from, to) = (self.shape(from), self.shape(to));
+        from.layout == to.layout
+            && from.fields.len() == to.fields.len()
+            && from.fields.iter().zip(&to.fields).all(|(&from, &to)| {
+                let (sent, received) = (from.1.meet(from_mark), to.1.meet(to_mark));
+                match (from.0, to.0) {
+                    (Repr::Struct(from), Repr::Struct(to)) => {
+                        self.rereads((from, sent), (to, received))
+                    }
+                    (from, to) => {
+                        (self.compatible(from, to)
+                            || boxing::Conversion::between(from, to).is_some())
+                            && Mark::passes_to(sent, received)
+                    }
+                }
+            })
     }
 }
 
@@ -1210,10 +1386,12 @@ impl BlockId {
     pub const ENTRY: BlockId = BlockId(0);
 }
 
-/// `switch` の case。引数を持つコンストラクタの case は、すべてのフィールドを順に束縛する。
+/// `switch`のcase。引数を持つコンストラクタのcaseは、すべてのフィールドを順に束縛する。`patterns`は空でない。
+/// Core IRのcaseはパターンを1つだけ持つ。2つ以上のパターンを持つcaseは`dispatch`のパスが作り、フィールドを束縛しない
+/// (docs/spec/lir.mdの「`switch`の振り分け」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Case {
-    pub pattern: CasePattern,
+    pub patterns: Vec<CasePattern>,
     pub fields: Vec<VarId>,
     pub target: BlockId,
 }

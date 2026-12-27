@@ -28,14 +28,14 @@ fn signature_and_body_annotations_live_in_separate_arenas() {
     let module = module("f : a -> a\nf x = (x : a)");
     let f = function(&module, "f");
     let signature = f.signature.as_ref().expect("a signature");
-    assert_eq!(signature.generics.type_vars.len(), 1);
+    assert_eq!(signature.generics.type_vars().len(), 1);
     let body = body(&module, "f");
     assert_eq!(body.types.len(), 1);
     let (_, annotation) = body.types.iter().next().expect("an annotation");
     let TypeRefKind::Var(var) = annotation.kind else {
         panic!("a type variable");
     };
-    assert_eq!(signature.generics.type_vars[var].name, "a");
+    assert_eq!(signature.generics.type_vars()[var].name, "a");
 }
 
 fn body<'m>(program: &'m Program, name: &str) -> &'m Body {

@@ -12,10 +12,10 @@ use crate::tail::tail_position_call;
 use crate::{Block, Call, CoreFn, Rhs, Stmt, StmtKind, Term, TermKind};
 use eml_extern::CFunction;
 use eml_lir::origins::Scope;
-use eml_lir::{At, Atom, BlockId, FnIdx, Mark, Repr, VarId, VarInfo, push_var};
+use eml_lir::{At, Atom, BlockId, FnIdx, Mark, Repr, Structs, VarId, VarInfo, push_var};
 
 use super::super::blocks::{Renamer, constant_target};
-use super::super::known::{Callee, KnownClosure, apply_rewritable_to};
+use super::super::known::{Callee, KnownClosure, rewritable};
 
 /// ブロックごとの、合流のブロックか。合流のブロックは、入る辺が2本以上か、引数を持つブロックである。引数を持つ
 /// ブロックには、引数を渡す `jump` で入る (docs/spec/lir.md の「構造の規則」の R3 と R4)。`switch` の行き先は入る辺が
@@ -129,9 +129,8 @@ pub(crate) fn region(
             .unwrap_or_else(|| &added[index - function.vars.len()])
             .clone()
     };
-    // 表は元の関数のものを受けてから、本体が届かないスコープを落とす。ほかの`perform`に展開した節のスコープには、
-    // この本体の文が1つも届かないことがあるためである (docs/spec/core-ir.mdの「handler の複製」)
-    let mut region = CoreFn {
+    // 表は元の関数のものを受ける。この本体が届かないスコープは、置くときに除く(`Copies::place`)
+    CoreFn {
         name: function.name.clone(),
         internal: false,
         split: None,
@@ -142,9 +141,7 @@ pub(crate) fn region(
         ret_mark: function.ret_mark,
         blocks,
         scopes: function.scopes.clone(),
-    };
-    region.compact_scopes();
-    region
+    }
 }
 
 /// `target` の `at` の文 (`perform`) の場所に、すぐに再開する節の関数 `clause` の本体を写して展開する。ブロックの
@@ -353,16 +350,17 @@ pub(crate) fn clause_with_k(
     copy
 }
 
-/// 節の写し `<g>{k}` の `k` の位置を、そこへ渡す継続の関数の閉包 `closure continuation(捕獲…)` について開いた複製
-/// (docs/spec/core-ir.md の「節の写しの、継続についての複製」)。`k` の引数は捕獲ごとの新しい引数になる。その Repr
-/// と印は継続の関数の捕獲の位置の引数から写し、印は `k` の印を超えない。既知の閉包の複製 (`Specializer::copy`) と
-/// 同じ作り方である。`count` は捕獲の数である。
+/// 節の写し`<g>{k}`の`k`の位置を、そこへ渡す継続の関数の閉包`closure continuation(捕獲…)`について開いた複製
+/// (docs/spec/core-ir.mdの「節の写しの、継続についての複製」)。`k`の引数は捕獲ごとの新しい引数になる。そのRepr
+/// と印は継続の関数の捕獲の位置の引数から写し、印は`k`の印を超えない。既知の閉包の複製(`Specializer::copy`)と
+/// 同じ作り方である。`count`は捕獲の数である。
 ///
-/// `k` への `apply` は、既知の閉包への `apply` と同じ規則 (`apply_rewritable_to`) で書き換えられるとき、
-/// `call continuation(捕獲…, 引数…)` にする。`mask` はそのまま残す。`drop k` は、`unr` でない捕獲の `drop` にする。
-/// 閉包を捨てると捕獲を手放すのと同じで、`unr` の捕獲は Perceus が手放す。それ以外の使う所では、その場で閉包を
-/// 作り直す。`unr` でない `k` は経路ごとに1回しか使われないので、捕獲もそれぞれの経路で1回だけ使われる。
+/// `k`への`apply`は、既知の閉包への`apply`と同じ規則(`rewritable`)で書き換えられるとき、
+/// `call continuation(捕獲…, 引数…)`にする。`mask`はそのまま残す。`drop k`は、`unr`でない捕獲の`drop`にする。
+/// 閉包を捨てると捕獲を手放すのと同じで、`unr`の捕獲はPerceusが手放す。それ以外の使う所では、その場で閉包を
+/// 作り直す。`unr`でない`k`は経路ごとに1回しか使われないので、捕獲もそれぞれの経路で1回だけ使われる。
 pub(crate) fn clause_with_continuation(
+    structs: &Structs,
     with_k: &CoreFn,
     name: String,
     continuation: FnIdx,
@@ -441,7 +439,7 @@ pub(crate) fn clause_with_continuation(
                             mask,
                         },
                 } if *target == k
-                    && apply_rewritable_to(&copy.vars, &closure, callee, *var, args, mask) =>
+                    && rewritable(&copy.vars, structs, &closure, callee, *var, args, *mask) =>
                 {
                     let mut given = closure.captures.clone();
                     given.extend(args.iter().copied());
@@ -451,7 +449,7 @@ pub(crate) fn clause_with_continuation(
                             var: *var,
                             rhs: Rhs::Call {
                                 call: Call::Direct(continuation, given),
-                                mask: std::mem::take(mask),
+                                mask: *mask,
                             },
                         },
                     ));

@@ -104,16 +104,16 @@ pub struct Constructor {
     /// 名前付きのフィールドの名前。宣言の順で、`fields` と同じ数である。位置のコンストラクタは `None`、`{}` で宣言した
     /// コンストラクタは `Some([])` である (docs/implementation/architecture.md の「`eml_hir` の内部」)。
     pub field_names: Option<Vec<FieldName>>,
+    /// フィールドの名前から、宣言の中の最初の番号への索引。位置のコンストラクタでは空である。射影と更新の名前の
+    /// 解決、宣言の重複の確かめ(E1045)、作る式とパターンが同じ索引を引くので、n個のフィールドへのn個の参照が
+    /// nの2乗にならない。
+    pub field_indices: FxHashMap<String, u32>,
 }
 
 impl Constructor {
-    /// 名前 `name` のフィールドの、宣言の中の番号。
+    /// 名前`name`のフィールドの、宣言の中の番号。宣言で重複した名前(E1045)は、最初の番号である。
     pub fn field_index(&self, name: &str) -> Option<u32> {
-        self.field_names
-            .as_ref()?
-            .iter()
-            .position(|field| field.name == name)
-            .map(|index| index as u32)
+        self.field_indices.get(name).copied()
     }
 }
 
@@ -144,7 +144,7 @@ pub struct EffectDef {
     pub name: String,
     /// 宣言の型引数。エフェクトの引数は型だけで、row 変数は持たない (docs/spec/declarations.md の「`effect`」)。
     pub generics: Generics,
-    /// 宣言した順の操作。extern のエフェクトは Prelude の `IO` の `io_failed` のように操作を持てる。
+    /// 宣言した順の操作。番号の昇順でもある。externのエフェクトは、Preludeの`IO`の`io_failed`のように操作を持てる。
     pub operations: Vec<OperationId>,
     pub kind: EffectKind,
     /// `pub abstract effect` か。操作を宣言したモジュールの外から隠す (docs/spec/effects.md の「抽象エフェクト」)。
@@ -219,10 +219,10 @@ pub struct LangItems {
     /// 前置の `-` の脱糖が呼ぶ `Num` のメソッド。ユーザーが同じ名前を定義しても、脱糖は Prelude のものを呼ぶ
     /// (docs/spec/expressions.md の「演算子の列と単項マイナス」)。
     pub negate: MethodId,
-    /// コマンドリテラルの脱糖が呼ぶ、`pub` でない Prelude の関数。`cmd_new` が `Cmd` を組み、`cmd_spread` が
-    /// `\{..xs}` の要素を残りの引数の前に並べる (docs/spec/expressions.md の「コマンドリテラル」)。
+    /// コマンドリテラルの脱糖が呼ぶ、`pub`でないPreludeの関数。`cmd_new`が`Cmd`を組み、`cmd_args`が
+    /// 引数の語の列と`\{..xs}`のリストを順につなぐ(docs/spec/expressions.mdの「コマンドリテラル」)。
     pub cmd_new: FunctionId,
-    pub cmd_spread: FunctionId,
+    pub cmd_args: FunctionId,
     /// `std.Heap`の`run_heap`。`std.Heap`を読み込んだときだけ`Some`である。型検査は、適用の頭でないこの関数の
     /// 出現を断り、適用ごとに領域の型を作る (docs/spec/types.mdの「`run_heap`の適用」)。
     pub run_heap: Option<FunctionId>,
@@ -367,17 +367,32 @@ pub struct InstanceDef {
     pub generics: Generics,
     /// 文脈。型変数は `generics` を指す。
     pub context: Vec<Constraint>,
-    /// instance が定義したメソッド。書いた順で、省いたメソッドは入らない。
-    pub methods: Vec<(MethodId, MethodImpl)>,
+    /// instanceが定義したメソッド。`method_slots`と揃えるため、`set_methods`だけが書き換える。
+    pub(crate) methods: Vec<(MethodId, MethodImpl)>,
+    /// メソッドから`methods`の中の番号。型検査はメソッドごとにinstanceを引くので、列を端から探すとメソッドの数の
+    /// 2乗になる。
+    pub(crate) method_slots: FxHashMap<MethodId, u32>,
     pub origin: InstanceOrigin,
 }
 
 impl InstanceDef {
+    /// instanceが定義したメソッド。書いた順で、省いたメソッドは入らない。
+    pub fn methods(&self) -> &[(MethodId, MethodImpl)] {
+        &self.methods
+    }
+
     pub fn method(&self, method: MethodId) -> Option<MethodImpl> {
-        self.methods
-            .iter()
-            .find(|(m, _)| *m == method)
-            .map(|(_, implementation)| *implementation)
+        let &slot = self.method_slots.get(&method)?;
+        Some(self.methods[slot as usize].1)
+    }
+
+    pub(crate) fn set_methods(&mut self, methods: Vec<(MethodId, MethodImpl)>) {
+        let mut slots = FxHashMap::default();
+        for (slot, &(method, _)) in (0..).zip(&methods) {
+            slots.entry(method).or_insert(slot);
+        }
+        self.methods = methods;
+        self.method_slots = slots;
     }
 }
 
@@ -447,8 +462,46 @@ impl Signature {
 /// 型変数と row 変数の表。関数と操作のシグネチャ、エフェクトと `data` の宣言が持つ。
 #[derive(Debug, Default, Clone)]
 pub struct Generics {
-    pub type_vars: Arena<TypeVarDecl>,
-    pub row_vars: Arena<RowVarDecl>,
+    type_vars: Arena<TypeVarDecl>,
+    row_vars: Arena<RowVarDecl>,
+    /// 名前から変数への索引。名前を引くたびに表をなめると、型引数の多い宣言で型引数の数の2乗の時間がかかる。
+    /// 同じ名前が2つあれば、先に足した変数を指す。そのため、足すのは`add_type_var`と`add_row_var`だけにする。
+    type_names: FxHashMap<String, TypeVarId>,
+    row_names: FxHashMap<String, RowVarId>,
+}
+
+impl Generics {
+    pub fn type_vars(&self) -> &Arena<TypeVarDecl> {
+        &self.type_vars
+    }
+
+    pub fn row_vars(&self) -> &Arena<RowVarDecl> {
+        &self.row_vars
+    }
+
+    /// 名前`name`の型変数。同じ名前の変数が2つあれば、先に足したものである。
+    pub fn type_var(&self, name: &str) -> Option<TypeVarId> {
+        self.type_names.get(name).copied()
+    }
+
+    /// 名前`name`のrow変数。同じ名前の変数が2つあれば、先に足したものである。
+    pub fn row_var(&self, name: &str) -> Option<RowVarId> {
+        self.row_names.get(name).copied()
+    }
+
+    pub fn add_type_var(&mut self, decl: TypeVarDecl) -> TypeVarId {
+        let name = decl.name.clone();
+        let id = self.type_vars.alloc(decl);
+        self.type_names.entry(name).or_insert(id);
+        id
+    }
+
+    pub fn add_row_var(&mut self, decl: RowVarDecl) -> RowVarId {
+        let name = decl.name.clone();
+        let id = self.row_vars.alloc(decl);
+        self.row_names.entry(name).or_insert(id);
+        id
+    }
 }
 
 /// 本体を関数ごとに持つのは、後でクエリ化したときに関数単位で再計算できるようにするため (rust-analyzer と同じ)。
@@ -480,6 +533,9 @@ pub struct Body {
     /// コマンドリテラルの穴を包んだ型の明示。型検査は、この `Annot` の E2001 を、書いていない型の明示としてではなく
     /// 穴の誤りとして報告する (docs/implementation/diagnostics.md の E2001)。
     pub command_holes: FxHashSet<ExprId>,
+    /// コマンドリテラルの広げの穴の式から、`\{..xs}`の範囲への対応。型検査は、この式のE2001で穴を指す
+    /// (docs/spec/expressions.mdの「コマンドリテラル」)。
+    pub command_spreads: FxHashMap<ExprId, TextRange>,
     /// 関数の形の `let` が定義するローカル関数の、名前の局所変数からラムダへの対応。呼び出しの引数の数を、名前だけから
     /// 引くために使う (docs/spec/expressions.md の「ローカル関数」)。
     pub local_functions: ArenaMap<LocalId, ExprId>,
@@ -488,8 +544,11 @@ pub struct Body {
     /// `Stmt::Functions` ごとの組。局所変数の番号の順 (外側の組が、本体に入れ子の組より先) に並ぶ。
     /// 相互再帰の組の捕まえる変数は、メンバーの間で共有する (docs/spec/core-ir.md の「ローカル関数の持ち上げ」)。
     pub local_groups: Vec<LocalGroup>,
-    /// 下ろした `fn` の節。型検査が、本体の型の誤りを隠れた `k` の引数の誤りではなく「`fn` の節の本体」の誤りとして
-    /// 報告するために使う (docs/spec/expressions.md の「handler」)。
+    /// 組の関数の局所変数から、その組の`local_groups`の中の番号と、組の中の番号。組を引くたびに組をすべて回ると、
+    /// ローカル関数の数の2乗になるので、本体を下ろすときに1度だけ作る。
+    pub(crate) group_members: ArenaMap<LocalId, GroupMember>,
+    /// 下ろした`fn`の節。型検査が、本体の型の誤りを隠れた`k`の引数の誤りではなく「`fn`の節の本体」の誤りとして
+    /// 報告するために使う(docs/spec/expressions.mdの「handler」)。`k`の順に並ぶ。
     pub fn_clauses: Vec<FnClause>,
     /// `var` の変数。地点の順 (合成のエフェクトの番号の順) に並ぶ。
     pub vars: Arena<Var>,
@@ -526,6 +585,15 @@ pub struct FnClause {
 }
 
 impl Body {
+    /// `k`を継続に持つ`fn`の節。
+    pub fn fn_clause(&self, k: LocalId) -> Option<&FnClause> {
+        let index = self
+            .fn_clauses
+            .binary_search_by_key(&k, |clause| clause.k)
+            .ok()?;
+        Some(&self.fn_clauses[index])
+    }
+
     /// 式の直接の子を、ソースの順に `f` に渡す。子を辿る規則はここだけに置く。
     pub fn walk_child_exprs(&self, id: ExprId, mut f: impl FnMut(ExprId)) {
         match &self.exprs[id].kind {
@@ -660,9 +728,13 @@ impl Body {
     }
 
     pub fn group_of(&self, local: LocalId) -> Option<&LocalGroup> {
-        self.local_groups
-            .iter()
-            .find(|group| group.members.contains(&local))
+        let member = self.group_member(local)?;
+        Some(&self.local_groups[member.group as usize])
+    }
+
+    /// `local`が組の関数なら、その組と組の中の位置。
+    pub fn group_member(&self, local: LocalId) -> Option<GroupMember> {
+        self.group_members.get(local).copied()
     }
 
     /// closure の本体で参照する局所変数のうち、本体の中でも引数でも束縛していないもの。`LocalId` の順に並べる。
@@ -981,8 +1053,15 @@ pub enum Stmt {
     Expr(ExprId),
 }
 
-/// `let … and …` の組。`members` は定義の順で、`and` のない `let` は1つだけの組になる。`recursive` は、あるメンバーの
-/// ラムダが組のメンバー (自分を含む) を参照するときに真になる。
+/// 組の関数の居場所。`group`は`Body::local_groups`の中の番号、`position`は`LocalGroup::members`の中の番号である。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GroupMember {
+    pub group: u32,
+    pub position: u32,
+}
+
+/// `let … and …`の組。`members`は定義の順で、`and`のない`let`は1つだけの組になる。`recursive`は、あるメンバーの
+/// ラムダが組のメンバー(自分を含む)を参照するときに真になる。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalGroup {
     pub members: Vec<LocalId>,

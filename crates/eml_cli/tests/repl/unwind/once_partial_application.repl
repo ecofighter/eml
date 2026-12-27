@@ -1,0 +1,17 @@
+# `once`の閉包の部分適用の結果は`Unr`の関数で、根に残せる。閉包とPAPは`lin`ビットを持たないので、実行時エラーの回復は
+# 根を写し直せ、関数は回復の後も呼べる (docs/spec/object-model.mdの「`lin`ビット」)
+> hide : Int -> a -> <Panic> a
+. hide n x = if n == 0 then x else hide (n - 1) x
+.
+> lam : List Int -> <Panic> once Int -> <Panic> (Int -> <Panic> Int)
+. lam xs = fn k m -> match xs with
+.   | [] -> k + m
+.   | x :: _ -> x * k + m
+.
+> ap : Int -> (once Int -> <Panic> (Int -> <Panic> Int)) -> <Panic> (Int -> <Panic> Int)
+. ap n g = if n == 0 then g 1 else ap (n - 1) g
+.
+> let h = ap 2 (lam (hide 2 [5]))
+> h 10 + h 20
+> 1 / 0
+> h 10 + h 20

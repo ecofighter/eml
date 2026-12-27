@@ -1,0 +1,37 @@
+# 前の入力の、`mask`の付いた呼び出しを持つ関数を、後の入力のhandlerの下で使う。handlerが特殊化で消えても、関数のコードは入力を
+# またいで変わらず、操作は`mask`が飛ばした次のhandlerに届く
+> effect S where
+.   put : Int -> Unit
+.
+> leaf : (Unit -> <e> Unit) -> <e> Unit
+. leaf p = p ()
+.
+> f : (Unit -> <e> Unit) -> <S | e> Unit
+. f p = leaf p
+.
+> handle f (fn () -> ()) with
+.   | fn put x -> println "p"
+.
+> handle (handle f (fn () -> put 1) with
+.   | fn put x -> println "in") with
+.   | fn put x -> println "out"
+.
+> twice : (Unit -> <e> Unit) -> <S, S | e> Unit
+. twice p = f p
+.
+> handle (handle twice (fn () -> ()) with
+.   | fn put x -> println "in") with
+.   | fn put x -> println "out"
+.
+> handle (handle (handle twice (fn () -> put 2) with
+.   | fn put x -> println "in") with
+.   | fn put x -> println "mid") with
+.   | fn put x -> println "outmost"
+.
+> handle f (fn () -> ()) with
+.   | fn put x -> println "p"
+.
+> let c = fn () -> ()
+> handle f c with
+.   | fn put x -> println "p"
+.

@@ -1,0 +1,39 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/declarations/clause_captures.repl
+---
+> effect E where
+.   a : Int -> Int
+.   b : Int -> Int
+.   c : Int -> Int
+.
+> down : Int -> Int -> <E, Panic> Int
+. down acc n = if n <= 0 then acc else down (a (b (c acc))) (n - 1)
+.
+> passing : Int -> Int -> Int -> <Panic> Int
+. passing p q n =
+.   handle down 0 n from 1 with
+.     | fn a x s -> (x + q + p, s)
+.     | fn b x s -> (x + 7, s)
+.     | fn c x s -> (x * q, s + 1)
+.     | return x s -> x * 100 + s * p
+.
+> tail : Int -> Int -> Int -> <Panic> Int
+. tail p q n =
+.   handle down 0 n from 1 with
+.     | fn a x s -> (x + q + p, s)
+.     | fn b x s -> (x + 7, s)
+.     | ctl c x k s -> k (x * q) (s + 1) - 1
+.     | return x s -> x * 100 + s * p
+.
+> passing 2 3 2
+4806
+> tail 2 3 2
+4804
+> passing 5 2 3 + tail 5 2 3
+19637
+> passing 2 3 2
+4806
+--- close ---
+no leaks

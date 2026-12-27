@@ -212,7 +212,7 @@ fn row_type(checked: &Checked, types: &mut TypeStore, e: Extern) -> TypeId {
         .instances()
         .find_map(|(_, instance)| {
             let (method, _) = instance
-                .methods
+                .methods()
                 .iter()
                 .find(|&&(_, implementation)| implementation == MethodImpl::Extern(e))?;
             Some((instance, *method))
@@ -586,8 +586,8 @@ fn every_extern_function_row_has_the_marks_of_its_std_signature() {
     }
 }
 
-/// 宣言の型 `ty` から読む印。Repr が RC の対象でない値は、型の Kind によらず `Unr` である (`std.Async.OpId` の
-/// 即値。docs/spec/core-ir.md の「translate が決める印」)。
+/// 宣言の型`ty`から読む印。ReprがRCの対象でない値は、型のKindによらず`Unr`である(`std.Async.OpId`の
+/// 番号。docs/spec/core-ir.mdの「translateが決める印」)。
 fn declared_mark(types: &TypeStore, ty: TypeId, program: &eml_hir::Program) -> Mark {
     if !boxed_repr(types, ty, program).is_rc() {
         return Mark::Unr;
@@ -829,7 +829,7 @@ fn every_runtime_entry_is_a_monomorphic_std_function() {
         assert_eq!(function.kind, FunctionKind::Defined, "{}", entry.name());
         let signature = function.signature.as_ref().expect("a signature");
         assert!(
-            signature.generics.type_vars.is_empty() && signature.generics.row_vars.is_empty(),
+            signature.generics.type_vars().is_empty() && signature.generics.row_vars().is_empty(),
             "{} is generic",
             entry.name()
         );

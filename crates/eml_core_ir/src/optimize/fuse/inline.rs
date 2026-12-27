@@ -3,6 +3,7 @@
 //! プログラム全体の大きさの予算は使わない。全体の予算を使うと、
 //! 同じ名前の関数のコードがプログラムの残りに依って変わるためである。
 
+use crate::bound::{shallow, size, small};
 use crate::tail::tail_position_call;
 use crate::{Block, Call, CoreFn, Rhs, StmtKind, Term, TermKind};
 use eml_extern::CFunction;
@@ -11,16 +12,13 @@ use eml_lir::{At, Atom, BlockId, FnIdx, Mark, Repr, ScopeId, Structs, VarId, Var
 
 use crate::optimize::blocks::Renamer;
 
-/// 展開する関数の文の数の上限。ブロックの終端も1つの文と数える。文を持たないブロックが多い関数 (定数を返す枝の
-/// 多い `match`) も、展開すれば終端の数だけコードが増えるためである。
-pub(super) const INLINE_LIMIT: usize = 40;
-
-/// 書き換えた後の `function` を、ほかの関数に展開してよいか。大きさが上限以下で、handle、`resume`、`clause` を
-/// 持たない関数である。再帰しないことは呼ぶ側が確かめる。handle を持つ関数を展開しないのは、EP が節の関数が
-/// ちょうど1つの handle に属することを前提にするためである (`crates/eml_core_ir/src/evidence/handlers.rs` の
-/// `entries`)。
+/// 書き換えた後の`function`を、ほかの関数に展開してよいか。大きさが上限以下で、スコープの鎖が予算より浅く
+/// (`shallow`)、handle、`resume`、`clause`を持たない関数である。再帰しないことは呼ぶ側が確かめる。handleを
+/// 持つ関数を展開しないのは、EPが節の関数がちょうど1つのhandleに属することを前提にするためである
+/// (`crates/eml_core_ir/src/evidence/handlers.rs`の`entries`)。
 pub(super) fn inlinable(function: &CoreFn) -> bool {
-    size(function) <= INLINE_LIMIT
+    small(function)
+        && shallow(function)
         && !function
             .blocks
             .iter()
@@ -37,15 +35,6 @@ pub(super) fn inlinable(function: &CoreFn) -> bool {
                     }
                 )
             })
-}
-
-/// 関数の文の数。ブロックの終端も1つと数える (`INLINE_LIMIT`)。
-pub(super) fn size(function: &CoreFn) -> usize {
-    function
-        .blocks
-        .iter()
-        .map(|block| block.stmts.len() + 1)
-        .sum()
 }
 
 /// 展開する呼び出し。`index` はブロックの中の文の位置で、`tail` は本体の `return` をそのまま残すかである。
@@ -203,7 +192,7 @@ fn sites(
                 return None;
             };
             // `mask` は呼び出し先の本体のエフェクトに掛かるので、展開すると掛ける所がなくなる
-            if !mask.is_empty() || !chosen(*var, *target) {
+            if mask.is_some() || !chosen(*var, *target) {
                 return None;
             }
             let callee = &functions[target.0 as usize];

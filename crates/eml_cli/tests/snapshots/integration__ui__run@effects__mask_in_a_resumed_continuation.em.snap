@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/effects/mask_in_a_resumed_continuation.em
+---
+--- stdout ---
+b s-out 21
+c s-in 100
+done
+b s-out 26
+c q-out 5
+done
+ok
+--- stderr ---

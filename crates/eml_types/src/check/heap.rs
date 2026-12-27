@@ -19,9 +19,10 @@ pub(super) struct Region {
 }
 
 impl BodyCheck<'_, '_> {
-    /// `id`の式が`run_heap`の適用の頭なら、その地点の番号を返す。
+    /// `id`の式が`run_heap`の適用の頭なら、その地点の番号を返す。地点は頭の式の順に並び、同じ頭を2度持たないので、
+    /// 二分探索の位置が地点の番号である。
     pub(super) fn heap_site(&self, id: ExprId) -> Option<usize> {
-        self.body.heap_sites.iter().position(|&head| head == id)
+        self.body.heap_sites.binary_search(&id).ok()
     }
 
     /// 適用の頭でない`run_heap`の出現 (E2025)。値として使えると、2つの領域が1つの`h`を持ち、脱出の検査が走らない。
@@ -51,13 +52,12 @@ impl BodyCheck<'_, '_> {
         });
     }
 
-    /// 具体化した型`(Unit -> <Heap ?h | ?e> ?a) -> <?e> ?a`の`?h`を、範囲の深さの新しいrigidな定数にする。`?h`は外の
-    /// 深さで作った新しい変数なので、範囲の深さまで上げてから単一化する。単一化は失敗しない。
-    fn open_region(&mut self, region: Region) {
-        let TyShape::Fn { param, .. } = *self.table.shape(region.callee) else {
+    /// 具体化した`run_heap`の型`(Unit -> <Heap ?h | ?e> ?a) -> <?e> ?a`の`?h`と`?a`。
+    pub(super) fn region_parts(&self, callee: Ty) -> (Ty, Ty) {
+        let TyShape::Fn { param, .. } = *self.table.shape(callee) else {
             unreachable!("`run_heap` is a function")
         };
-        let TyShape::Fn { row, ret, .. } = self.table.shape(param).clone() else {
+        let TyShape::Fn { row, ret, .. } = self.table.shape(param) else {
             unreachable!("the argument of `run_heap` is a function")
         };
         debug_assert_eq!(
@@ -65,7 +65,13 @@ impl BodyCheck<'_, '_> {
             1,
             "the argument row of `run_heap` has the one label `Heap h`"
         );
-        let var = row.labels[0].args[0];
+        (row.labels[0].args[0], *ret)
+    }
+
+    /// 具体化した型の`?h`を、範囲の深さの新しいrigidな定数にする。`?h`は`path`が範囲の深さで作った新しい変数で、
+    /// 単一化は失敗しない。
+    fn open_region(&mut self, region: Region) {
+        let (var, ret) = self.region_parts(region.callee);
         let linearity = self
             .table
             .var_linearity(var)
@@ -73,7 +79,11 @@ impl BodyCheck<'_, '_> {
         let (rigid_ty, rigid) = self
             .table
             .fresh_region_rigid(&format!("h{}", region.site + 1), linearity);
-        self.table.raise_to_scope(var);
+        // `?h`を範囲の前に束縛するか下げた道があれば、単一化が脱出を記録して地点が定数を失うので、どのビルドでも止める
+        assert!(
+            self.table.awaits_region(var),
+            "no bind reached the region variable before its scope"
+        );
         // 失敗すれば、releaseビルドでも定数のない地点を受け入れてE2024が走らないので、必ず止める
         self.table
             .unify(var, rigid_ty)

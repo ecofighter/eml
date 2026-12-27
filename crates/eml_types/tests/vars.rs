@@ -315,7 +315,7 @@ f xs = xs[0]
 }
 
 #[test]
-fn an_escaped_call_still_reports_its_other_missing_effects() {
+fn a_call_of_an_escaped_function_reports_nothing_more() {
     let text = "\
 main : Unit -> <IO> Unit
 main () =
@@ -327,7 +327,49 @@ main () =
     insta::assert_debug_snapshot!(check_short(text), @r#"
     [
         "E2019 5:5 a function that uses the variable `x` can escape its scope",
-        "E2002 6:14 `g` performs `Panic`, which the signature of `main` does not allow",
+    ]
+    "#);
+}
+
+/// 1つの型が2つの範囲の定数を持って外へ出ると、初めに見つけた脱出だけを報告する。それを直すと、もう1つを報告する
+/// (docs/spec/types.mdの「範囲の外へ出る閉包」)。
+#[test]
+fn a_second_scope_in_an_escaped_type_is_reported_after_the_first_is_fixed() {
+    let program = |value: &str| {
+        format!(
+            "main : Unit -> <IO> Unit\nmain () =\n  let g =\n    var x = 1\n    var y = 2\n    fn () -> {value}\n  println \"x\"\n"
+        )
+    };
+    insta::assert_debug_snapshot!(check_short(&program("(x, y)")), @r#"
+    [
+        "E2019 6:5 a function that uses the variable `y` can escape its scope",
+    ]
+    "#);
+    insta::assert_debug_snapshot!(check_short(&program("(x, 2)")), @r#"
+    [
+        "E2019 6:5 a function that uses the variable `x` can escape its scope",
+    ]
+    "#);
+}
+
+/// 組の1つの要素が脱出すると、組の型の全体が`Error`になる。ほかの要素の誤りと、型の決まらない`Nil`の誤りは、脱出を
+/// 直した後で報告する(docs/spec/types.mdの「範囲の外へ出る閉包」)。
+#[test]
+fn errors_beside_an_escaped_part_wait_for_the_escape() {
+    let program = |value: &str| {
+        format!(
+            "main : Unit -> <IO> Unit\nmain () =\n  let (f, s, k) =\n    var x = 1\n    ({value}, \"a\", fn () -> panic \"z\")\n  let n : Int = s\n  let u : Unit = k ()\n  println (show Nil)\n"
+        )
+    };
+    insta::assert_debug_snapshot!(check_short(&program("fn () -> x")), @r#"
+    [
+        "E2019 5:5 a function that uses the variable `x` can escape its scope",
+    ]
+    "#);
+    insta::assert_debug_snapshot!(check_short(&program("fn () -> 1")), @r#"
+    [
+        "E2001 6:17 mismatched types",
+        "E2002 7:18 `k` performs `Panic`, which the signature of `main` does not allow",
     ]
     "#);
 }

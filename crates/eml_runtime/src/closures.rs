@@ -19,9 +19,9 @@ crate::entries::table! {
 
     /// `callee`を`argv[0..m]`の`m`個の引数に部分適用したPAPを返す。PAPは引数を1つだけ持つので、`m`個のPAPの鎖を作り、
     /// 最後のものを返す。`i`番目 (1から) のPAPは、まだ待つ引数の数`n - i`をタグに持ち、走査する語に
-    /// `[eml$pap$(n-i)のコード, 1つ前, a_i]`を、`lin`に`callee`の`lin`を持つ。1つ前は、最初は`callee`で、その後は前に
-    /// 作ったPAPである。`n`は`callee`のタグである。`callee`が引数を`m`個以下しか待たないか、鎖のどれかのアダプタがなければ、
-    /// 内部の誤りでrunを終える。
+    /// `[eml$pap$(n-i)のコード, 1つ前, a_i]`を持つ。1つ前は、最初は`callee`で、その後は前に作ったPAPである。`n`は
+    /// `callee`のタグである。`callee`が引数を`m`個以下しか待たないか、鎖のどれかのアダプタがなければ、内部の誤りで
+    /// runを終える。
     ///
     /// # Safety
     /// - `eml_rt_safepoint`と同じ
@@ -61,7 +61,7 @@ crate::entries::table! {
             // SAFETY: 呼ぶ側の約束。`argv[i - 1]`は読め、`previous`は`callee`か前に作ったPAPで、どちらの参照も新しい
             // PAPへ移る。新しい物体を作って書くだけで、`Ctx`の持つ語には触れない
             let pap = unsafe {
-                build(ctx.heap_mut(), rest, meta.lin(), code, previous, argv.add(i - 1).read())
+                build(ctx.heap_mut(), rest, code, previous, argv.add(i - 1).read())
             };
             previous = pap.map_err(|e| e.park(ctx))?;
         }
@@ -69,20 +69,20 @@ crate::entries::table! {
     }
 }
 
-/// 引数を1つ持つPAPの物体を作り、走査する語をすべて書く。
+/// 引数を1つ持つPAPの物体を作り、走査する語をすべて書く。`lin`ビットは立てない(docs/spec/object-model.mdの
+/// 「`lin`ビット」)。
 ///
 /// # Safety
 /// `rest`は16ビットに収まる。`callee`と`arg`は生きている語で、その参照はPAPの欄へ移る。
 unsafe fn build<M: Mode>(
     heap: &mut Heap<M>,
     rest: usize,
-    lin: bool,
     adapter: *const u8,
     callee: Word,
     arg: Word,
 ) -> Result<Word, HeapError> {
     let first = layout::data_first(PAP_SCANNED, false);
-    let pap = heap.alloc_data(rest as u16, PAP_SCANNED, 0, lin);
+    let pap = heap.alloc_data(rest as u16, PAP_SCANNED, 0, false);
     // SAFETY: 新しい物体の走査する語を、ほかのヒープの操作の前にすべて書く。呼ぶ側の約束により、`callee`と`arg`は
     // 生きていて、その参照はPAPの欄へ移る
     unsafe {

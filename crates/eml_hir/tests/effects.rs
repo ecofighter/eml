@@ -76,7 +76,7 @@ fn operations_see_the_type_parameters_of_their_effect_first() {
         let names = operation
             .signature
             .generics
-            .type_vars
+            .type_vars()
             .iter()
             .map(|(_, var)| var.name.clone())
             .collect();
@@ -623,6 +623,22 @@ fn missing_clause_help_writes_ctl() {
     E1013 7:8 this handler has no clause for `other`, `fail` of `Ask`
       7:8 this handler
       help: add `| ctl other _ k -> ...` and `| ctl fail _ -> ...`
+    ");
+}
+
+/// 名前は10個まで並べる (docs/implementation/diagnostics.mdの「表示」)。
+#[test]
+fn missing_clauses_are_listed_up_to_the_limit() {
+    let operations: String = (0..13)
+        .map(|i| format!("  op{i} : Unit -> Int\n"))
+        .collect();
+    let text = format!(
+        "effect E where\n{operations}\nf : Unit -> Int\nf () = handle 1 with | ctl op1 () k -> k 1"
+    );
+    insta::assert_snapshot!(report(&text), @"
+    E1013 17:8 this handler has no clause for `op0`, `op2`, `op3`, `op4`, `op5`, `op6`, `op7`, `op8`, `op9`, `op10`, and 2 more of `E`
+      17:8 this handler
+      help: add `| ctl op0 _ k -> ...` and `| ctl op2 _ k -> ...` and `| ctl op3 _ k -> ...` and `| ctl op4 _ k -> ...` and `| ctl op5 _ k -> ...` and `| ctl op6 _ k -> ...` and `| ctl op7 _ k -> ...` and `| ctl op8 _ k -> ...` and `| ctl op9 _ k -> ...` and `| ctl op10 _ k -> ...`, and 2 more
     ");
 }
 

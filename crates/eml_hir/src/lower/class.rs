@@ -1,10 +1,10 @@
 //! クラス、メソッド、文脈の変換 (docs/spec/declarations.md の「クラスと instance」)。
 //! クラスは型の名前空間に、メソッドは値の名前空間に置く。
 
-use eml_diagnostics::{Diagnostic, FileId, Label, TextRange};
+use eml_diagnostics::{Diagnostic, FileId, Label, TextRange, cycle_path};
 use eml_syntax::{SyntaxToken, ast};
 use la_arena::Arena;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::types::{
     TypeLowering, Vars, has_error, mentions, private_in_public, reject_once_declaration,
@@ -91,11 +91,7 @@ impl ItemLowering<'_> {
                 ));
             }
             let (name, var_range) = (var.text(), var.text_range());
-            let found = generics
-                .type_vars
-                .iter()
-                .find(|(_, decl)| decl.name == name)
-                .map(|(id, _)| id);
+            let found = generics.type_var(name);
             let var = match (&scope, found) {
                 // 誤った型からは型変数が落ちているので、型に現れないとは言えない
                 (
@@ -201,9 +197,7 @@ impl ItemLowering<'_> {
             let node = item.ptr.to_node(self.root);
             let (var, _) = &item.var;
             let mut class_generics = Generics::default();
-            let class_var = class_generics
-                .type_vars
-                .alloc(TypeVarDecl { name: var.clone() });
+            let class_var = class_generics.add_type_var(TypeVarDecl { name: var.clone() });
             let mut superclasses = Vec::new();
             for constraint in self.lower_context(
                 node.context(),
@@ -377,13 +371,14 @@ pub(super) fn check_superclass_cycles(
         })
         .collect();
     let mut visited: FxHashSet<ClassId> = FxHashSet::default();
-    let mut open: FxHashSet<ClassId> = FxHashSet::default();
+    // たどっている途中のクラスと、`path`の中の位置
+    let mut open: FxHashMap<ClassId, usize> = FxHashMap::default();
     let mut cut = Vec::new();
     for &start in &classes {
         if !visited.insert(start) {
             continue;
         }
-        open.insert(start);
+        open.insert(start, 0);
         // たどっている途中のクラスと、次に見る上位クラスの番号。クラスの並びが循環の経路になる
         let mut path: Vec<(ClassId, usize)> = vec![(start, 0)];
         while let Some(top) = path.last_mut() {
@@ -394,19 +389,13 @@ pub(super) fn check_superclass_cycles(
                 open.remove(&current);
                 continue;
             };
-            if open.contains(&superclass) {
-                let first = path
-                    .iter()
-                    .position(|&(on_path, _)| on_path == superclass)
-                    .expect("an open class is on the path");
+            if let Some(&first) = open.get(&superclass) {
                 // 主のラベルは循環を閉じるクラスにあるので、そのモジュールから綴る
                 let names = def_map.display_names().view(Some(current.module));
-                let cycle: Vec<String> = path[first..]
+                let cycle = path[first..]
                     .iter()
-                    .map(|&(id, _)| id)
-                    .chain([superclass])
-                    .map(|id| format!("`{}`", names.class(id)))
-                    .collect();
+                    .map(|&(id, _)| format!("`{}`", names.class(id)));
+                let cycle = cycle_path(cycle);
                 let def = class(modules, current);
                 diagnostics.push(
                     Diagnostic::error(
@@ -421,7 +410,7 @@ pub(super) fn check_superclass_cycles(
                             "this class closes the cycle",
                         ),
                     )
-                    .with_note(format!("the cycle is {}", cycle.join(" -> "))),
+                    .with_note(format!("the cycle is {cycle}")),
                 );
                 cut.push(current);
                 // 上位クラスを空にするので、残りの辺はたどらない
@@ -430,7 +419,7 @@ pub(super) fn check_superclass_cycles(
                 continue;
             }
             if visited.insert(superclass) {
-                open.insert(superclass);
+                open.insert(superclass, path.len());
                 path.push((superclass, 0));
             }
         }

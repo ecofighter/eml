@@ -6,6 +6,7 @@ mod common;
 mod borrow;
 mod boxing;
 mod contract;
+mod dispatch;
 mod flatten;
 mod origins;
 mod perceus;

@@ -9,10 +9,10 @@
 //! 行き先のブロックの使いも許す。その使いは、`switch`を解くと届かなくなって消えるためである (`scrutinee_skipped`)。
 //! どの規則も関数自身のコードだけを読むので、書き換えた後のコードは名前で決まる (docs/spec/lir.mdの「追記」)。
 
-use crate::optimize::known::{Callee, KnownClosure, apply_rewritable, known_closures, replace};
+use crate::optimize::known::{Callee, KnownClosure, known_closures, replace, rewritable};
 use crate::{Block, Call, CoreFn, Rhs, Stmt, StmtKind, Term, TermKind};
 use eml_lir::{
-    At, Atom, BlockId, Case, CasePattern, Ctor, Mark, ScopeId, Structs, VarId, push_var,
+    At, Atom, BlockId, Case, CasePattern, Ctor, Fields, Mark, ScopeId, Structs, VarId, push_var,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -70,7 +70,7 @@ fn decide(
     default: Option<BlockId>,
     pattern: CasePattern,
 ) -> Option<(BlockId, Vec<VarId>)> {
-    match cases.iter().find(|case| case.pattern == pattern) {
+    match cases.iter().find(|case| case.patterns.contains(&pattern)) {
         Some(case) => Some((case.target, case.fields.clone())),
         None => default.map(|target| (target, Vec::new())),
     }
@@ -114,6 +114,34 @@ fn opens(
             passes(function, structs, arg, field)
                 && (!non_unr(function, arg) || uses[field.0 as usize] > 0)
         })
+}
+
+/// `opens`の`unpack`の版。場所の形が束縛しない引数は、変数を持たないので捨てることになる。
+fn opens_unpack(
+    function: &CoreFn,
+    structs: &Structs,
+    uses: &[usize],
+    args: &[Atom],
+    fields: &Fields,
+) -> bool {
+    let Some(slot) = fields.slot() else {
+        return opens(function, structs, uses, args, fields.vars());
+    };
+    let field = fields.vars()[0];
+    (slot as usize) < args.len()
+        && args.iter().enumerate().all(|(at, &arg)| {
+            if at == slot as usize {
+                passes(function, structs, arg, field)
+                    && (!non_unr(function, arg) || uses[field.0 as usize] > 0)
+            } else {
+                !non_unr(function, arg)
+            }
+        })
+}
+
+/// `con`の引数のうち、`unpack`が束縛するフィールドへ移るもの。
+fn bound_args(args: &[Atom], fields: &Fields) -> Vec<Atom> {
+    fields.bound().map(|(slot, _)| args[slot]).collect()
 }
 
 /// 同じ関数の中の既知の `con` への `switch` と `unpack` を解く。`switch` は選ばれる行き先への `jump` にし、行き先の
@@ -183,8 +211,8 @@ pub(super) fn resolve_known(function: &mut CoreFn, structs: &Structs) -> bool {
             let Some((var, (built, args))) = single_con(&known, &uses, Atom::Var(*value)) else {
                 continue;
             };
-            if built == ctor && opens(function, structs, &uses, args, fields) {
-                splits[index].push((position, args.clone()));
+            if built == ctor && opens_unpack(function, structs, &uses, args, fields) {
+                splits[index].push((position, bound_args(args, fields)));
                 opened.insert(var);
             }
         }
@@ -233,6 +261,7 @@ fn split_at_unpacks(function: &mut CoreFn, splits: Vec<Vec<(usize, Vec<Atom>)>>)
                     let StmtKind::Unpack { fields, .. } = stmt.kind else {
                         unreachable!("a split is at an unpack");
                     };
+                    let fields = fields.vars().to_vec();
                     piece += 1;
                     current.term = Term::new(
                         at,
@@ -563,7 +592,7 @@ fn thread_unpack(
             args: forwarded,
         },
     ) = (block.stmts.len(), &block.term.kind)
-        && used_only_in(uses, block, fields)
+        && used_only_in(uses, block, fields.vars())
         && used_only_in(uses, block, &block.params)
     {
         let substitution: FxHashMap<VarId, Atom> = block
@@ -571,7 +600,7 @@ fn thread_unpack(
             .iter()
             .copied()
             .zip(args.iter().copied())
-            .chain(fields.iter().copied().zip(values.iter().copied()))
+            .chain(fields.bound().map(|(slot, field)| (field, values[slot])))
             .collect();
         return forward(
             function,
@@ -584,10 +613,10 @@ fn thread_unpack(
             Some(var),
         );
     }
-    if !opens(function, structs, uses, values, fields) {
+    if !opens_unpack(function, structs, uses, values, fields) {
         return None;
     }
-    let values = values.clone();
+    let values = bound_args(values, fields);
     let fields = fields.clone();
     // 作り直す`unpack`と、ブロックをそこで分ける`jump`は、元の`unpack`の出どころを持つ
     let unpacked_at = block.stmts[0].at;
@@ -604,10 +633,10 @@ fn thread_unpack(
             }
         })
         .collect();
-    let copies: Vec<VarId> = fields
-        .iter()
-        .map(|&field| jump_arg(function, uses, field))
-        .collect();
+    let mut copies = fields.clone();
+    for copy in copies.vars_mut() {
+        *copy = jump_arg(function, uses, *copy);
+    }
     let mut body = std::mem::replace(
         &mut function.blocks[target],
         Block {
@@ -629,7 +658,7 @@ fn thread_unpack(
                         .enumerate()
                         .filter(|&(at, _)| at != position)
                         .map(|(_, &param)| Atom::Var(param))
-                        .chain(copies.iter().map(|&copy| Atom::Var(copy)))
+                        .chain(copies.vars().iter().map(|&copy| Atom::Var(copy)))
                         .collect(),
                 },
             ),
@@ -647,7 +676,7 @@ fn thread_unpack(
         .filter(|&(at, _)| at != position)
         .map(|(_, &param)| param)
         .collect();
-    join_params.extend(fields);
+    join_params.extend(fields.vars());
     added.push((
         target,
         Block {
@@ -791,7 +820,11 @@ fn insert_after(function: &mut CoreFn, added: Vec<(usize, Block)>) {
 /// でない閉包は、使う所がすべて書き換わるときだけ書き換える。書き換えない使う所が残ると、
 /// 捕獲した値を閉包と直接の呼び出しの2か所で消費するためである (既知の閉包の規則と同じ)。書き換えた文の数と、
 /// 書き換えで生まれた直接の呼び出しの結果の変数を返す。生まれた呼び出しは、呼ぶ側がインライン化の候補にする。
-pub(super) fn call_known_closures(function: &mut CoreFn, callees: &[Callee]) -> (bool, Vec<VarId>) {
+pub(super) fn call_known_closures(
+    function: &mut CoreFn,
+    structs: &Structs,
+    callees: &[Callee],
+) -> (bool, Vec<VarId>) {
     let closures = known_closures(function);
     let mut total: FxHashMap<VarId, usize> = FxHashMap::default();
     let mut applied: FxHashMap<VarId, Vec<bool>> = FxHashMap::default();
@@ -817,8 +850,9 @@ pub(super) fn call_known_closures(function: &mut CoreFn, callees: &[Callee]) -> 
             } = &stmt.kind
                 && let Some(closure) = closures.get(callee)
             {
+                let known = &callees[closure.function.0 as usize];
                 let rewritable =
-                    apply_rewritable(&function.vars, closure, *var, args, mask, callees);
+                    rewritable(&function.vars, structs, closure, known, *var, args, *mask);
                 applied.entry(*callee).or_default().push(rewritable);
             }
         }
@@ -847,9 +881,15 @@ pub(super) fn call_known_closures(function: &mut CoreFn, callees: &[Callee]) -> 
         let mut out = Vec::with_capacity(block.stmts.len());
         for stmt in std::mem::take(&mut block.stmts) {
             let replaced = match &stmt.kind {
-                StmtKind::Let { var, rhs } if applies_known(&stmt, &known) => {
-                    replace(&mut function.vars, &known, callees, stmt.at, *var, rhs)
-                }
+                StmtKind::Let { var, rhs } if applies_known(&stmt, &known) => replace(
+                    &mut function.vars,
+                    structs,
+                    &known,
+                    callees,
+                    stmt.at,
+                    *var,
+                    rhs,
+                ),
                 _ => None,
             };
             match replaced {

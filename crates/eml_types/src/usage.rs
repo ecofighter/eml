@@ -2,23 +2,29 @@
 //! `Unr` の制約が `Lin` と矛盾したときに見つかる。由来に使った位置と使わなかった経路を入れ、報告がそこを指す
 //! (docs/implementation/diagnostics.md の「線形性の診断」)。持ち越し規則は別のパス (`carry`) で検査する。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
+use std::ops::Bound as Edge;
+use std::sync::Arc;
 
 use eml_diagnostics::{FileId, TextRange, TextSize};
 use eml_hir::{
-    Body, ClauseSource, Closure, ConstructorId, ExprId, ExprKind, IndexBase, LocalFunction,
-    LocalGroup, LocalId, PatId, PatKind, Program, Res, Segment, Stmt, VarId,
+    Body, ClauseSource, Closure, ConstructorId, ExprId, ExprKind, FieldName, IndexBase,
+    LocalFunction, LocalGroup, LocalId, MatchArm, OpClause, PatId, PatKind, Program, Res,
+    ReturnClause, Segment, Stmt, VarId,
 };
+use la_arena::RawIdx;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::check::BodyTyping;
+use crate::check::{BodyTyping, Signatures};
 use crate::diverge::diverging_call;
 use crate::kind::{
-    Bound, DiscardSite, KindOrigin, KindReason, Provenance, Span, UntakenPath, UnusedPath,
-    VarMisuse,
+    Bound, DiscardSite, KindOrigin, KindReason, ProjectionSites, Provenance, Span, UntakenPath,
+    UnusedPath, VarMisuse,
 };
+use crate::shape::FieldNodes;
 use crate::store::TypeStore;
-use crate::table::{Exporter, Table};
+use crate::table::{ExportMemo, Exporter, Table, Ty, TyShape};
 use crate::ty::Linearity;
 use crate::{FieldTarget, VarClass};
 
@@ -117,27 +123,20 @@ pub(crate) fn reliable(body: &Body, well_typed: bool) -> bool {
             .any(|(_, expr)| matches!(expr.kind, ExprKind::Missing))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn constrain(
     program: &Program,
     file: FileId,
     body: &Body,
-    typing: &BodyTyping,
+    typing: &mut BodyTyping,
+    signatures: &Signatures,
     table: &mut Table,
     types: &mut TypeStore,
     reliable: bool,
 ) -> FxHashMap<ExprId, Vec<LocalId>> {
-    let mut by_name: FxHashMap<&str, Vec<LocalId>> = FxHashMap::default();
-    for (local, data) in body.locals.iter() {
-        by_name.entry(data.name.as_str()).or_default().push(local);
-    }
-    // 後の束縛を二分探索で探すため
-    #[expect(
-        clippy::disallowed_methods,
-        clippy::iter_over_hash_type,
-        reason = "名前ごとに別々に整列するだけで、回る順は結果に届かない"
-    )]
-    for locals in by_name.values_mut() {
-        locals.sort_by_key(|&local| body.locals[local].range.start());
+    let mut parents: Vec<Option<ExprId>> = vec![None; body.exprs.len()];
+    for (id, _) in body.exprs.iter() {
+        body.walk_child_exprs(id, |child| parents[expr_index(child)] = Some(id));
     }
     let mut lasts: FxHashMap<ExprId, Vec<VarId>> = FxHashMap::default();
     for (_, expr) in body.exprs.iter() {
@@ -158,16 +157,19 @@ pub(crate) fn constrain(
         .filter(|group| group.recursive)
         .flat_map(|group| group.members.iter().copied())
         .collect();
+    let field_nodes = std::mem::take(&mut typing.field_nodes);
     let mut usage = Usage {
         program,
         file,
         body,
         typing,
+        signatures,
         table,
         types,
         reliable,
-        by_name,
-        scopes: FxHashMap::default(),
+        scoped: FxHashMap::default(),
+        parents,
+        exports: ExportMemo::default(),
         omitted_states: FxHashSet::default(),
         implicit_drops: FxHashMap::default(),
         lasts,
@@ -178,11 +180,15 @@ pub(crate) fn constrain(
         guarded: guarded(body, &recursive),
         under: FxHashSet::default(),
         recursive,
+        groups: Vec::new(),
+        group_of: FxHashMap::default(),
+        field_nodes,
     };
     let uses = usage.expr(body.root);
     for &param in &body.params {
         usage.check_pat(param, &uses, body.root);
     }
+    usage.discard_projected();
     // 再帰する組の関数は `Unr` で、組の本体の中の参照は捕まえた値でもない。持ち上げた関数の中に手放す値はないので
     // 記録から除く
     let recursive = usage.recursive;
@@ -204,21 +210,37 @@ pub(crate) fn constrain(
     implicit_drops
 }
 
+/// 同じ値の型の節点を射影した所。
+struct ProjectionGroup {
+    node: Ty,
+    /// レコードの射影ならコンストラクタ、タプルの射影なら`None`。
+    ctor: Option<ConstructorId>,
+    sites: Vec<(TextRange, u32, bool)>,
+    /// 射影が取り出す要素が2つ以上あるか。そうなら、どの要素もどれかの射影が捨てる。
+    mixed: bool,
+}
+
 struct Usage<'a, 'c> {
     /// パターンに書かなかったフィールドと、射影と更新が捨てるフィールドの名前を引く。
     program: &'a Program,
     file: FileId,
     body: &'a Body,
     typing: &'a BodyTyping,
+    /// 射影と更新が捨てるフィールドの型とKindを引く。
+    signatures: &'a Signatures,
     table: &'a mut Table<'c>,
     reliable: bool,
     /// 合成した `return` の節が捨てる状態の型を、診断に書くため。
     types: &'a mut TypeStore,
-    /// 名前ごとの局所変数を、束縛の位置の順に並べたもの。消費漏れの fix と診断が、同じ名前の後の束縛を探すのに使う。
-    by_name: FxHashMap<&'a str, Vec<LocalId>>,
-    /// 変数が見える範囲の式。同じ名前の後の束縛が、ある位置で前の変数を隠すかを決めるのに使う。変数を数え終える前に
-    /// 記録するので、その変数のスコープの中の束縛は、数えるときにはすべてそろっている。
-    scopes: FxHashMap<LocalId, ExprId>,
+    /// `types`へ書き出した型の記録。`return`を省いたhandlerはそれぞれ状態の型を書き出すので、大きな型を共有すると、
+    /// 記録を引き継がなければhandlerの数と型の大きさの積の時間がかかる。
+    exports: ExportMemo,
+    /// (スコープ、名前)ごとの局所変数。スコープは変数が見える範囲の式で、変数は束縛の始まりの位置の順に並べる。消費漏れの
+    /// 診断とfixが、ある位置で前の変数を隠す同じ名前の後の束縛を探すのに使う。変数を数え終える前に記録するので、その変数の
+    /// スコープの中の束縛は、数えるときにはすべてそろっている。`set_scope`だけが書く。
+    scoped: FxHashMap<(ExprId, &'a str), BTreeSet<(TextSize, LocalId)>>,
+    /// 式から、それを直接の子に持つ式。根では`None`である。
+    parents: Vec<Option<ExprId>>,
     /// HIR が合成した `return` の節で、状態を受ける `_` のパターン。捨てたのは書き手の `_` ではないので、報告を変える。
     omitted_states: FxHashSet<PatId>,
     /// 戻らない呼び出しの前で暗黙に手放す変数 (`BodyTypes::implicit_drops`)。数えられる本体でだけ記録する。
@@ -240,10 +262,17 @@ struct Usage<'a, 'c> {
     under: FxHashSet<(LocalId, TextRange)>,
     /// 再帰する組の関数。
     recursive: FxHashSet<LocalId>,
+    /// 射影した値の型の節点ごとの組。節点は初めて射影した順に並ぶ。`discard_projected`が組ごとに制約を出す。
+    groups: Vec<ProjectionGroup>,
+    /// 値の型の節点から、`groups`の中の番号への対応。
+    group_of: FxHashMap<Ty, usize>,
+    /// フィールドの型の節点。推論が作ったものに足していく(`BodyTyping::field_nodes`)。
+    field_nodes: FieldNodes,
 }
 
 impl<'a> Usage<'a, '_> {
     /// 左から順に評価する部分 (タプルとリストの要素、作る式と更新のフィールド、補間の穴) の使用をつなぐ。
+    #[inline(never)]
     fn in_order(&mut self, parts: impl Iterator<Item = ExprId>) -> Uses {
         let mut uses = Uses::new();
         for part in parts {
@@ -267,241 +296,53 @@ impl<'a> Usage<'a, '_> {
         uses
     }
 
+    /// `use`やラムダの入れ子では、1段ごとにこの`match`を通る再帰が重なる。腕の値をフレームに残さないように、
+    /// 重い腕と多くの値を持つ腕は`#[inline(never)]`のメソッドに分ける(docs/implementation/testing.mdの「深さのコーパス」)。
     fn expr_kind(&mut self, id: ExprId) -> Uses {
         let body = self.body;
         let at = body.exprs[id].range;
         match &body.exprs[id].kind {
             ExprKind::Missing | ExprKind::Literal(_) => Uses::new(),
-            ExprKind::Path(Res::Local(local)) => Uses::from_iter([(*local, Use::once(at))]),
+            ExprKind::Path(Res::Local(local)) => local_use(*local, at),
             ExprKind::Path(_) => Uses::new(),
-            // 関数型の値を呼ぶことも、その値の1回の使用である (docs/spec/linearity.md の「基本の規則」)
-            ExprKind::Call { callee, args, .. } => {
-                let mut uses = self.expr(*callee);
-                for &arg in args {
-                    let next = self.expr(arg);
-                    sequence(&mut uses, next);
-                }
-                // 引数の中の戻らない呼び出しのほうが先に実行される
-                if uses.diverges.is_empty() && diverging_call(self.program, body, id) {
-                    uses.diverges.push(id);
-                }
-                uses
-            }
+            ExprKind::Call { callee, args, .. } => self.call(id, *callee, args),
             ExprKind::If {
                 condition,
                 then_branch,
                 else_branch,
-            } => {
-                let mut uses = self.expr(*condition);
-                let then_uses = self.expr(*then_branch);
-                let otherwise = match else_branch {
-                    Some(else_branch) => (self.expr(*else_branch), Missing::Branch(*else_branch)),
-                    None => (Uses::new(), Missing::NoElse(id)),
-                };
-                let joined = self.join(vec![(then_uses, Missing::Branch(*then_branch)), otherwise]);
-                sequence(&mut uses, joined);
-                uses
-            }
-            ExprKind::Block { stmts, tail, .. } => {
-                let mut uses = Uses::new();
-                let mut bound = Vec::new();
-                // 束縛した変数が見え始める位置を、束縛ごとに覚えておく。戻らない呼び出しがそれより前にあれば、その
-                // 時点で変数はまだないので手放せない
-                for stmt in stmts {
-                    let next = match stmt {
-                        Stmt::Let { pat, init, .. } => {
-                            bound.push((*pat, true, body.exprs[*init].range.end()));
-                            self.expr(*init)
-                        }
-                        Stmt::Functions(functions) => {
-                            // 再帰する組の関数は `local_functions` で型を `Unr` にするので、組の外の使用を数えない。
-                            // 数えて誤りになるのは型が `Lin` のときだけで、そのときは E3001 がすでに出ている
-                            let counted =
-                                !self.group(functions).is_some_and(|group| group.recursive);
-                            let visible = body.exprs[functions.last().expect("a function").lambda]
-                                .range
-                                .end();
-                            bound.extend(
-                                functions
-                                    .iter()
-                                    .map(|function| (function.pat, counted, visible)),
-                            );
-                            self.local_functions(functions)
-                        }
-                        Stmt::Expr(expr) => self.expr(*expr),
-                    };
-                    sequence(&mut uses, next);
-                }
-                if let Some(tail) = tail {
-                    let next = self.expr(*tail);
-                    sequence(&mut uses, next);
-                }
-                // ブロックの `let` は外から見えないので、ここで数え終える。外の `if` で枝を合わせると、片方の枝で
-                // 束縛した変数が、もう片方の枝では「使わない」と数えられてしまうため
-                // 同じブロックの後の `let` が前の変数を隠すかを、前の変数を数えるときに調べられるようにする
-                for &(pat, _, _) in &bound {
-                    for local in body.pat_bindings(pat) {
-                        self.scopes.insert(local, id);
-                    }
-                }
-                for (pat, counted, visible) in bound {
-                    if counted {
-                        let before = uses
-                            .diverges
-                            .iter()
-                            .any(|&call| body.exprs[call].range.start() < visible);
-                        let hidden = if before {
-                            std::mem::take(&mut uses.diverges)
-                        } else {
-                            Vec::new()
-                        };
-                        self.check_pat(pat, &uses, id);
-                        uses.diverges.extend(hidden);
-                    }
-                    remove_bound(body, pat, &mut uses);
-                }
-                uses
-            }
+            } => self.if_expr(id, *condition, *then_branch, *else_branch),
+            ExprKind::Block { stmts, tail, .. } => self.block(id, stmts, *tail),
             ExprKind::Annot { expr, .. } => self.expr(*expr),
-            // handle の本体と節は、捕まえた変数を先頭の引数に持つ関数に持ち上げる (docs/spec/core-ir.md)。ラムダと
-            // 同じく、捕まえることを handle 式の位置での1回の使用に数え、中の使用を別に数える
             ExprKind::Handle {
                 body: handled,
                 init,
                 effect: _,
                 clauses,
                 ret,
-            } => {
-                let mut uses = Uses::new();
-                if let Some(init) = init {
-                    uses = self.expr(*init);
-                }
-                let inner = self.nested(handled.body);
-                let captured = self.captured_once(handled, inner, body.exprs[handled.body].range);
-                sequence(&mut uses, captured);
-                if ret.source == ClauseSource::Omitted
-                    && let Some(state) = ret.state()
-                {
-                    self.omitted_states.insert(state);
-                }
-                let inner = self.nested(ret.closure.body);
-                let captured =
-                    self.captured_once(&ret.closure, inner, body.exprs[ret.closure.body].range);
-                sequence(&mut uses, captured);
-                let mut clause_captures: BTreeMap<LocalId, TextRange> = BTreeMap::new();
-                for clause in clauses {
-                    let clause_body = clause.closure.body;
-                    let mut inner = self.nested(clause_body);
-                    for &pat in &clause.closure.params {
-                        if Some(pat) == clause.k() {
-                            self.check_continuation(pat, &inner, clause.range, clause_body);
-                        } else {
-                            self.check_pat(pat, &inner, clause_body);
-                        }
-                        remove_bound(body, pat, &mut inner);
-                    }
-                    let captured = inner.captured();
-                    debug_assert_eq!(captured, body.closure_captures(&clause.closure));
-                    // 操作の節は、操作を起こすたびに呼ばれる。捕まえた変数は、何回使ってもよいものでなければならない
-                    for local in captured {
-                        let name = body.locals[local].name.clone();
-                        self.unr_local(local, KindReason::CapturedByClause(name));
-                        clause_captures.entry(local).or_insert(clause.range);
-                    }
-                }
-                // 操作の節への捕まえ方は、節ごとでなく handle ごとに1回の使用に数える。位置は、最初に捕まえた節に置く
-                sequence(
-                    &mut uses,
-                    clause_captures
-                        .into_iter()
-                        .map(|(local, range)| (local, Use::once(range)))
-                        .collect(),
-                );
-                uses
-            }
-            // 枝は `if` の枝と同じく別の経路である。枝のパターンの変数は枝の外から見えないので、枝ごとに数え終える
+            } => self.handle(handled, *init, clauses, ret),
             ExprKind::Match {
                 scrutinee, arms, ..
-            } => {
-                let mut uses = self.expr(*scrutinee);
-                let mut branches = Vec::new();
-                for arm in arms {
-                    let mut inner = match arm.guard {
-                        Some(guard) => self.guard(guard),
-                        None => Uses::new(),
-                    };
-                    let mut arm_body = self.expr(arm.body);
-                    self.check_pat(arm.pat, &arm_body, arm.body);
-                    remove_bound(body, arm.pat, &mut arm_body);
-                    remove_bound(body, arm.pat, &mut inner);
-                    sequence(&mut inner, arm_body);
-                    branches.push((inner, Missing::Branch(arm.body)));
-                }
-                let joined = self.join(branches);
-                sequence(&mut uses, joined);
-                uses
-            }
+            } => self.match_expr(*scrutinee, arms),
             ExprKind::Tuple(elements) | ExprKind::List(elements) => {
                 self.in_order(elements.iter().copied())
             }
             ExprKind::Record { fields, .. } => {
                 self.in_order(fields.iter().map(|&(_, value)| value))
             }
-            ExprKind::Update { base, fields } => {
-                let uses = self
-                    .in_order(std::iter::once(*base).chain(fields.iter().map(|&(_, value)| value)));
-                self.discard_fields(id);
-                uses
-            }
-            ExprKind::Field { base, .. } => {
-                let uses = self.expr(*base);
-                self.discard_fields(id);
-                uses
-            }
+            ExprKind::Update { base, fields } => self.update(id, *base, fields),
+            ExprKind::Field { base, .. } => self.field(id, *base),
             ExprKind::Interpolation(segments) => {
                 self.in_order(segments.iter().filter_map(Segment::hole))
             }
             ExprKind::Drop(value) => self.expr(*value),
-            ExprKind::Lambda(closure) => self.closure(id, closure, &[]).0,
+            ExprKind::Lambda(closure) => self.closure(id, closure, None).0,
             ExprKind::Var {
                 var,
                 init,
                 body: scope,
                 last,
-            } => {
-                let mut uses = self.expr(*init);
-                let mut inner = self.expr(*scope);
-                if self.is_array(*var) {
-                    self.check_take(*var, &mut inner, *scope, *last);
-                }
-                sequence(&mut uses, inner);
-                uses
-            }
-            ExprKind::VarGet(var) => {
-                if !self.is_array(*var) {
-                    return Uses::new();
-                }
-                if let Some(&(guard, _)) = self.guards.last()
-                    && !guard.contains_range(body.vars[*var].range)
-                {
-                    self.misused.insert(*var);
-                    let reason = KindReason::GuardUse {
-                        name: body.vars[*var].name.clone(),
-                        guard,
-                        array: true,
-                    };
-                    self.array_var_error(*var, at, reason);
-                    return Uses::new();
-                }
-                match self.inside.get(var) {
-                    Some(&depth) if depth == self.depth => Uses {
-                        takes: FxHashMap::from_iter([(*var, Use::once(at))]),
-                        ..Uses::default()
-                    },
-                    Some(_) => self.misuse(*var, at, VarMisuse::TakenInFunction),
-                    None => self.misuse(*var, at, VarMisuse::TakenOutsideLast),
-                }
-            }
+            } => self.var(*var, *init, *scope, *last),
+            ExprKind::VarGet(var) => self.var_get(*var, at),
             ExprKind::Assign { var, value } => {
                 if self.is_array(*var) {
                     self.misuse(*var, at, VarMisuse::Assigned);
@@ -519,6 +360,247 @@ impl<'a> Usage<'a, '_> {
                 }
                 IndexBase::Expr(base) => self.in_order([*base, *index].into_iter()),
             },
+        }
+    }
+
+    /// 関数型の値を呼ぶことも、その値の1回の使用である(docs/spec/linearity.mdの「基本の規則」)。
+    #[inline(never)]
+    fn call(&mut self, id: ExprId, callee: ExprId, args: &[ExprId]) -> Uses {
+        let body = self.body;
+        let mut uses = self.expr(callee);
+        for &arg in args {
+            let next = self.expr(arg);
+            sequence(&mut uses, next);
+        }
+        // 引数の中の戻らない呼び出しのほうが先に実行される
+        if uses.diverges.is_empty() && diverging_call(self.program, body, id) {
+            uses.diverges.push(id);
+        }
+        uses
+    }
+
+    #[inline(never)]
+    fn if_expr(
+        &mut self,
+        id: ExprId,
+        condition: ExprId,
+        then_branch: ExprId,
+        else_branch: Option<ExprId>,
+    ) -> Uses {
+        let mut uses = self.expr(condition);
+        let then_uses = self.expr(then_branch);
+        let otherwise = match else_branch {
+            Some(else_branch) => (self.expr(else_branch), Missing::Branch(else_branch)),
+            None => (Uses::new(), Missing::NoElse(id)),
+        };
+        let joined = self.join(vec![(then_uses, Missing::Branch(then_branch)), otherwise]);
+        sequence(&mut uses, joined);
+        uses
+    }
+
+    #[inline(never)]
+    fn block(&mut self, id: ExprId, stmts: &'a [Stmt], tail: Option<ExprId>) -> Uses {
+        let body = self.body;
+        let mut uses = Uses::new();
+        let mut bound = Vec::new();
+        // 束縛した変数が見え始める位置を、束縛ごとに覚えておく。戻らない呼び出しがそれより前にあれば、その
+        // 時点で変数はまだないので手放せない
+        for stmt in stmts {
+            let next = match stmt {
+                Stmt::Let { pat, init, .. } => {
+                    bound.push((*pat, true, body.exprs[*init].range.end()));
+                    self.expr(*init)
+                }
+                Stmt::Functions(functions) => {
+                    // 再帰する組の関数は`local_functions`で型を`Unr`にするので、組の外の使用を数えない。
+                    // 数えて誤りになるのは型が`Lin`のときだけで、そのときはE3001がすでに出ている
+                    let counted = !self
+                        .group(functions)
+                        .is_some_and(|(_, group)| group.recursive);
+                    let visible = body.exprs[functions.last().expect("a function").lambda]
+                        .range
+                        .end();
+                    bound.extend(
+                        functions
+                            .iter()
+                            .map(|function| (function.pat, counted, visible)),
+                    );
+                    self.local_functions(functions)
+                }
+                Stmt::Expr(expr) => self.expr(*expr),
+            };
+            sequence(&mut uses, next);
+        }
+        if let Some(tail) = tail {
+            let next = self.expr(tail);
+            sequence(&mut uses, next);
+        }
+        self.close_block(id, bound, &mut uses);
+        uses
+    }
+
+    /// ブロックが束縛した変数を数え終える。再帰の上に残らないように、文をたどる`block`と分ける。
+    #[inline(never)]
+    fn close_block(&mut self, id: ExprId, bound: Vec<(PatId, bool, TextSize)>, uses: &mut Uses) {
+        let body = self.body;
+        // ブロックの`let`は外から見えないので、ここで数え終える。外の`if`で枝を合わせると、片方の枝で
+        // 束縛した変数が、もう片方の枝では「使わない」と数えられてしまうため
+        // 同じブロックの後の`let`が前の変数を隠すかを、前の変数を数えるときに調べられるようにする
+        for &(pat, _, _) in &bound {
+            for local in body.pat_bindings(pat) {
+                self.set_scope(local, id);
+            }
+        }
+        for (pat, counted, visible) in bound {
+            if counted {
+                let before = uses
+                    .diverges
+                    .iter()
+                    .any(|&call| body.exprs[call].range.start() < visible);
+                let hidden = if before {
+                    std::mem::take(&mut uses.diverges)
+                } else {
+                    Vec::new()
+                };
+                self.check_pat(pat, uses, id);
+                uses.diverges.extend(hidden);
+            }
+            remove_bound(body, pat, uses);
+        }
+    }
+
+    /// handleの本体と節は、捕まえた変数を先頭の引数に持つ関数に持ち上げる(docs/spec/core-ir.md)。ラムダと同じく、
+    /// 捕まえることをhandle式の位置での1回の使用に数え、中の使用を別に数える。
+    #[inline(never)]
+    fn handle(
+        &mut self,
+        handled: &Closure,
+        init: Option<ExprId>,
+        clauses: &[OpClause],
+        ret: &ReturnClause,
+    ) -> Uses {
+        let body = self.body;
+        let mut uses = Uses::new();
+        if let Some(init) = init {
+            uses = self.expr(init);
+        }
+        let inner = self.nested(handled.body);
+        let captured = self.captured_once(handled, inner, body.exprs[handled.body].range);
+        sequence(&mut uses, captured);
+        if ret.source == ClauseSource::Omitted
+            && let Some(state) = ret.state()
+        {
+            self.omitted_states.insert(state);
+        }
+        let inner = self.nested(ret.closure.body);
+        let captured = self.captured_once(&ret.closure, inner, body.exprs[ret.closure.body].range);
+        sequence(&mut uses, captured);
+        let mut clause_captures: BTreeMap<LocalId, TextRange> = BTreeMap::new();
+        for clause in clauses {
+            let clause_body = clause.closure.body;
+            let mut inner = self.nested(clause_body);
+            for &pat in &clause.closure.params {
+                if Some(pat) == clause.k() {
+                    self.check_continuation(pat, &inner, clause.range, clause_body);
+                } else {
+                    self.check_pat(pat, &inner, clause_body);
+                }
+                remove_bound(body, pat, &mut inner);
+            }
+            let captured = inner.captured();
+            debug_assert_eq!(captured, body.closure_captures(&clause.closure));
+            // 操作の節は、操作を起こすたびに呼ばれる。捕まえた変数は、何回使ってもよいものでなければならない
+            for local in captured {
+                let name = body.locals[local].name.clone();
+                self.unr_local(local, KindReason::CapturedByClause(name));
+                clause_captures.entry(local).or_insert(clause.range);
+            }
+        }
+        // 操作の節への捕まえ方は、節ごとでなくhandleごとに1回の使用に数える。位置は、最初に捕まえた節に置く
+        sequence(
+            &mut uses,
+            clause_captures
+                .into_iter()
+                .map(|(local, range)| (local, Use::once(range)))
+                .collect(),
+        );
+        uses
+    }
+
+    /// 枝は`if`の枝と同じく別の経路である。枝のパターンの変数は枝の外から見えないので、枝ごとに数え終える。
+    #[inline(never)]
+    fn match_expr(&mut self, scrutinee: ExprId, arms: &[MatchArm]) -> Uses {
+        let body = self.body;
+        let mut uses = self.expr(scrutinee);
+        let mut branches = Vec::new();
+        for arm in arms {
+            let mut inner = match arm.guard {
+                Some(guard) => self.guard(guard),
+                None => Uses::new(),
+            };
+            let mut arm_body = self.expr(arm.body);
+            self.check_pat(arm.pat, &arm_body, arm.body);
+            remove_bound(body, arm.pat, &mut arm_body);
+            remove_bound(body, arm.pat, &mut inner);
+            sequence(&mut inner, arm_body);
+            branches.push((inner, Missing::Branch(arm.body)));
+        }
+        let joined = self.join(branches);
+        sequence(&mut uses, joined);
+        uses
+    }
+
+    #[inline(never)]
+    fn update(&mut self, id: ExprId, base: ExprId, fields: &[(FieldName, ExprId)]) -> Uses {
+        let uses =
+            self.in_order(std::iter::once(base).chain(fields.iter().map(|&(_, value)| value)));
+        self.discard_fields(id);
+        uses
+    }
+
+    #[inline(never)]
+    fn field(&mut self, id: ExprId, base: ExprId) -> Uses {
+        let uses = self.expr(base);
+        self.discard_fields(id);
+        uses
+    }
+
+    #[inline(never)]
+    fn var(&mut self, var: VarId, init: ExprId, scope: ExprId, last: Option<ExprId>) -> Uses {
+        let mut uses = self.expr(init);
+        let mut inner = self.expr(scope);
+        if self.is_array(var) {
+            self.check_take(var, &mut inner, scope, last);
+        }
+        sequence(&mut uses, inner);
+        uses
+    }
+
+    #[inline(never)]
+    fn var_get(&mut self, var: VarId, at: TextRange) -> Uses {
+        let body = self.body;
+        if !self.is_array(var) {
+            return Uses::new();
+        }
+        if let Some(&(guard, _)) = self.guards.last()
+            && !guard.contains_range(body.vars[var].range)
+        {
+            self.misused.insert(var);
+            let reason = KindReason::GuardUse {
+                name: body.vars[var].name.clone(),
+                guard,
+                array: true,
+            };
+            self.array_var_error(var, at, reason);
+            return Uses::new();
+        }
+        match self.inside.get(&var) {
+            Some(&depth) if depth == self.depth => Uses {
+                takes: FxHashMap::from_iter([(var, Use::once(at))]),
+                ..Uses::default()
+            },
+            Some(_) => self.misuse(var, at, VarMisuse::TakenInFunction),
+            None => self.misuse(var, at, VarMisuse::TakenOutsideLast),
         }
     }
 
@@ -659,14 +741,14 @@ impl<'a> Usage<'a, '_> {
     fn local_functions(&mut self, functions: &[LocalFunction]) -> Uses {
         let body = self.body;
         let group = self.group(functions);
-        let members = group.map_or(&[][..], |group| &group.members[..]);
+        let number = group.map(|(number, _)| number);
         let mut uses = Uses::new();
         let mut references = Vec::new();
         for function in functions {
             let ExprKind::Lambda(closure) = &body.exprs[function.lambda].kind else {
                 unreachable!("a local function is a lambda")
             };
-            let (next, reference) = self.closure(function.lambda, closure, members);
+            let (next, reference) = self.closure(function.lambda, closure, number);
             sequence(&mut uses, next);
             if let Some(&own) = body.defining.get(function.lambda) {
                 references.push((own, reference));
@@ -676,7 +758,10 @@ impl<'a> Usage<'a, '_> {
             .iter()
             .filter_map(|&(own, reference)| Some((own, reference?)))
             .min_by_key(|&(_, (_, at))| at.start());
-        debug_assert_eq!(group.is_some_and(|group| group.recursive), first.is_some());
+        debug_assert_eq!(
+            group.is_some_and(|(_, group)| group.recursive),
+            first.is_some()
+        );
         if let Some(first) = first {
             for (own, reference) in references {
                 let (referrer, (callee, at), member) = match reference {
@@ -701,22 +786,42 @@ impl<'a> Usage<'a, '_> {
         uses
     }
 
-    /// `functions` が属するローカル関数の組。
-    fn group(&self, functions: &[LocalFunction]) -> Option<&'a LocalGroup> {
+    /// `functions`が属するローカル関数の組と、`Body::local_groups`の中のその番号。
+    fn group(&self, functions: &[LocalFunction]) -> Option<(u32, &'a LocalGroup)> {
         let body = self.body;
-        functions
+        let &local = functions
             .iter()
-            .find_map(|function| body.defining.get(function.lambda))
-            .and_then(|&local| body.group_of(local))
+            .find_map(|function| body.defining.get(function.lambda))?;
+        let member = body.group_member(local)?;
+        Some((member.group, &body.local_groups[member.group as usize]))
     }
 
-    /// ラムダの使用。`group` はラムダが属するローカル関数の組の関数で、本体の中のそれらへの参照は捕まえた値に
-    /// 数えない。返すのは捕まえた変数の使用と、組の関数への最初の参照 (参照先と位置) である。
+    /// `local`が番号`group`の組の関数なら、組の中のその位置。
+    fn position_in(&self, local: LocalId, group: Option<u32>) -> Option<u32> {
+        let member = self.body.group_member(local)?;
+        (Some(member.group) == group).then_some(member.position)
+    }
+
+    /// ラムダの使用。`group`はラムダが属するローカル関数の組の`Body::local_groups`の中の番号で、本体の中の組の
+    /// 関数への参照は捕まえた値に数えない。返すのは捕まえた変数の使用と、組の関数への最初の参照(参照先と位置)である。
     fn closure(
         &mut self,
         id: ExprId,
         closure: &Closure,
-        group: &[LocalId],
+        group: Option<u32>,
+    ) -> (Uses, Option<(LocalId, TextRange)>) {
+        let inner = self.nested(closure.body);
+        self.close_closure(id, closure, group, inner)
+    }
+
+    /// ラムダの本体の使いから、引数を数え終え、捕まえた変数を数える。再帰の上に残らないように`closure`と分ける。
+    #[inline(never)]
+    fn close_closure(
+        &mut self,
+        id: ExprId,
+        closure: &Closure,
+        group: Option<u32>,
+        mut inner: Uses,
     ) -> (Uses, Option<(LocalId, TextRange)>) {
         let body = self.body;
         let at = body.exprs[id].range;
@@ -724,31 +829,39 @@ impl<'a> Usage<'a, '_> {
             params,
             body: lambda_body,
         } = closure;
-        let mut inner = self.nested(*lambda_body);
         for &param in params {
             self.check_pat(param, &inner, *lambda_body);
             remove_bound(body, param, &mut inner);
         }
-        let reference = group
-            .iter()
-            .filter_map(|member| {
-                let used = inner.locals.remove(member)?;
-                Some((
-                    *member,
-                    used.first.expect("a used variable has a first use"),
-                ))
-            })
-            .min_by_key(|&(_, at)| at.start());
+        // 組の関数への参照の位置が同じなら、組の中の順で前の関数を選ぶ
+        let mut reference: Option<(LocalId, TextRange, u32)> = None;
+        let mut captured = Vec::new();
+        for local in inner.captured() {
+            let Some(order) = self.position_in(local, group) else {
+                captured.push(local);
+                continue;
+            };
+            let used = inner
+                .locals
+                .remove(&local)
+                .expect("a captured variable is used");
+            let at = used.first.expect("a used variable has a first use");
+            if reference.is_none_or(|(_, first, first_order)| {
+                (at.start(), order) < (first.start(), first_order)
+            }) {
+                reference = Some((local, at, order));
+            }
+        }
+        let reference = reference.map(|(local, at, _)| (local, at));
         // 残りは捕まえた変数である。捕まえることは外から見て1回の使用で、本体の中で1回でなければ `Unr`
         // にする。ラムダとその部分適用の線形性は、捕まえた値の Kind 以上になる (docs/spec/linearity.md)
-        let captured = inner.captured();
         // 捕まえた変数の集合は、Core IR の変換が使う `closure_captures` から組の関数を除いたものと同じでなければ
         // ならない
         debug_assert_eq!(
             captured,
             body.closure_captures(closure)
                 .into_iter()
-                .filter(|local| !group.contains(local))
+                .filter(|&local| self.position_in(local, group).is_none())
                 .collect::<Vec<_>>()
         );
         let mut captured_types = Vec::new();
@@ -760,7 +873,7 @@ impl<'a> Usage<'a, '_> {
         }
         if let Some(&ty) = self.typing.exprs.get(id) {
             self.with_origin(at, KindReason::CapturedByLambda, |table| {
-                table.closure_kinds(ty, params.len(), &captured_types)
+                table.closure_kinds(ty, params.len(), &captured_types);
             });
         }
         (captures_at(captured, at), reference)
@@ -824,7 +937,7 @@ impl<'a> Usage<'a, '_> {
         // 戻らない呼び出しでの後始末は`as`の中の変数にも記録するので、`whole`によらず確かめる
         let mut dropped = true;
         if let Some((uses, scope)) = counted {
-            self.scopes.insert(local, scope);
+            self.set_scope(local, scope);
             dropped = self.dropped_at_divergence(local, uses);
         }
         match (whole, counted) {
@@ -850,9 +963,14 @@ impl<'a> Usage<'a, '_> {
             let reason = if self.omitted_states.contains(&pat) {
                 // 表示は破れた制約を報告するときだけにする。誤りのない経路で型を表示すると、型の木の大きさの
                 // 時間がかかるため
-                KindReason::OmittedReturn {
-                    ty: Exporter::diagnostic(self.table, self.types).export(ty),
-                }
+                let mut exporter = Exporter::diagnostic_with(
+                    self.table,
+                    self.types,
+                    std::mem::take(&mut self.exports),
+                );
+                let ty = exporter.export(ty);
+                self.exports = exporter.into_memo();
+                KindReason::OmittedReturn { ty }
             } else if let Some(&(ctor, field)) = self.body.omitted_fields.get(pat) {
                 let names = self.program[ctor]
                     .field_names
@@ -894,55 +1012,124 @@ impl<'a> Usage<'a, '_> {
         TextRange::new(end - len, end)
     }
 
-    /// 射影と更新が捨てるフィールドは、`_` で受けた値と同じく `Unr` でなければならない
-    /// (docs/spec/records.md の「線形性の規則」)。
+    /// 射影と更新が捨てるフィールドは、`_`で受けた値と同じく`Unr`でなければならない
+    /// (docs/spec/records.mdの「線形性の規則」)。射影は、読んだ値の型の組に射影した所を足すだけで、制約は
+    /// `discard_projected`が出す。
     fn discard_fields(&mut self, id: ExprId) {
-        let Some(discarded) = self.typing.discarded.get(id) else {
-            return;
-        };
         let body = self.body;
         let range = body.exprs[id].range;
-        for &(field, ty) in discarded {
-            let (name, site) = match &body.exprs[id].kind {
-                ExprKind::Field { base, .. } => {
-                    // セクション `(.f)` の引数は脱糖が作った隠れた変数である
-                    let section = matches!(&body.exprs[*base].kind,
-                        ExprKind::Path(Res::Local(local)) if body.locals[*local].is_hidden());
-                    match self.typing.fields.get(id) {
-                        Some(&FieldTarget::Constructor { ctor, .. }) => (
-                            self.field_name(ctor, field),
-                            DiscardSite::Projection {
-                                tuple: false,
-                                section,
-                            },
-                        ),
-                        _ => (
-                            field.to_string(),
-                            DiscardSite::Projection {
-                                tuple: true,
-                                section,
-                            },
-                        ),
-                    }
-                }
-                _ => {
-                    let ctor = self.typing.updates[id].ctor;
-                    (self.field_name(ctor, field), DiscardSite::Update)
-                }
+        if let ExprKind::Field { base, .. } = &body.exprs[id].kind {
+            let Some(&target) = self.typing.fields.get(id) else {
+                return;
             };
-            self.with_origin(range, KindReason::DiscardedField { name, site }, |table| {
+            let (index, ctor) = match target {
+                FieldTarget::Tuple { index, .. } => (index, None),
+                FieldTarget::Constructor { ctor, field } => (field, Some(ctor)),
+            };
+            let section = self.is_section(*base);
+            let group = self.projection_group(self.typing.bases[id], ctor);
+            let group = &mut self.groups[group];
+            group.mixed |= group
+                .sites
+                .first()
+                .is_some_and(|&(_, first, _)| first != index);
+            group.sites.push((range, index, section));
+            return;
+        }
+        let Some(update) = self.typing.updates.get(id) else {
+            return;
+        };
+        let ctor = update.ctor;
+        let node = self.typing.bases[id];
+        for &field in &update.written {
+            let fields = self.signatures.fields(ctor);
+            let ty = fields.ty(self.table, node, field, &mut self.field_nodes);
+            let reason = KindReason::DiscardedField {
+                name: field_name(self.program, ctor, field).to_string(),
+                site: DiscardSite::Update,
+            };
+            self.with_origin(range, reason, |table| {
                 table.kind_at_most(ty, Bound::Const(Linearity::Unr))
             });
         }
     }
 
-    fn field_name(&self, ctor: ConstructorId, field: u32) -> String {
-        self.program[ctor]
-            .field_names
-            .as_ref()
-            .expect("a resolved field belongs to a record")[field as usize]
-            .name
-            .clone()
+    /// 射影の値が、セクション`(.f)`の引数か。その引数は脱糖が作った隠れた変数である。
+    fn is_section(&self, base: ExprId) -> bool {
+        matches!(&self.body.exprs[base].kind,
+            ExprKind::Path(Res::Local(local)) if self.body.locals[*local].is_hidden())
+    }
+
+    /// 値の型の節点`node`の組の番号。`ctor`はレコードの射影のコンストラクタで、タプルなら`None`である。
+    fn projection_group(&mut self, node: Ty, ctor: Option<ConstructorId>) -> usize {
+        *self.group_of.entry(node).or_insert_with(|| {
+            self.groups.push(ProjectionGroup {
+                node,
+                ctor,
+                sites: Vec::new(),
+                mixed: false,
+            });
+            self.groups.len() - 1
+        })
+    }
+
+    /// 射影が捨てる要素とフィールドは、`_`で受けた値と同じく`Unr`でなければならない。制約は、値の型の節点と、その要素が
+    /// 持つ違うKindの上限の組ごとに1つ出す。レコードのフィールドは、型の葉ごとの上限で縛る(`Fields::held`)。
+    fn discard_projected(&mut self) {
+        for group in mem::take(&mut self.groups) {
+            let (bounds, held) = self.held(&group);
+            let only = (!group.mixed).then(|| group.sites[0].1);
+            let sites = Arc::new(ProjectionSites {
+                file: self.file,
+                sites: group.sites,
+                ctor: group.ctor,
+                held,
+            });
+            for (index, bound) in (0..).zip(bounds) {
+                // 射影がどれも同じ要素を取り出し、その上限を持つ要素がほかになければ、捨てる射影はない
+                let mut elements = self.signatures.elements(&sites, index);
+                if only.is_some_and(|only| elements.all(|element| element == only)) {
+                    continue;
+                }
+                let origin = if self.reliable {
+                    Provenance::Discards(sites.clone(), index)
+                } else {
+                    Provenance::Suppressed
+                };
+                let previous = self.table.set_kind_origin(origin);
+                self.table.require_lin(bound, Bound::Const(Linearity::Unr));
+                self.table.set_kind_origin(previous);
+            }
+        }
+    }
+
+    /// 組の値の型の要素が持つ、定数の`Unr`でない違うKindの上限と、その上限ごとの`ProjectionSites::held`。定数の`Unr`の
+    /// 要素の制約は必ず成り立つので出さない。
+    fn held(&mut self, group: &ProjectionGroup) -> (Vec<Bound<Linearity>>, Vec<Vec<u32>>) {
+        let elements = match group.ctor {
+            Some(ctor) => self.signatures.fields(ctor).held(self.table, group.node),
+            None => {
+                let TyShape::Tuple(elements) = self.table.shape(group.node) else {
+                    unreachable!("a projection by index records the node of a tuple");
+                };
+                (0..)
+                    .zip(elements.clone())
+                    .map(|(index, ty)| (index, self.table.kind_bound(ty)))
+                    .filter(|&(_, bound)| bound != Bound::Const(Linearity::Unr))
+                    .collect()
+            }
+        };
+        let (mut bounds, mut held) = (Vec::new(), Vec::<Vec<u32>>::new());
+        let mut index_of = FxHashMap::default();
+        for (element, bound) in elements {
+            let index = *index_of.entry(bound).or_insert_with(|| {
+                bounds.push(bound);
+                held.push(Vec::new());
+                bounds.len() - 1
+            });
+            held[index].push(element);
+        }
+        (bounds, held)
     }
 
     /// 操作の節の `k`。ある経路で使わなければ、変数ではなく節を指す
@@ -952,7 +1139,7 @@ impl<'a> Usage<'a, '_> {
             return self.check_pat(pat, uses, scope);
         };
         let local = *local;
-        self.scopes.insert(local, scope);
+        self.set_scope(local, scope);
         if self.dropped_at_divergence(local, uses) {
             return;
         }
@@ -990,21 +1177,31 @@ impl<'a> Usage<'a, '_> {
         if uses.diverges.is_empty() || uses.locals.contains_key(&local) {
             return false;
         }
-        for &call in &uses.diverges {
-            self.record_drop(call, local);
+        if self.droppable(local) {
+            for &call in &uses.diverges {
+                self.record_drop(call, local);
+            }
         }
         true
     }
 
-    /// ガードの外の局所変数は、ガードの中では手放さない。`$guardN`の引数で、外のフレームが持つためである
-    /// (docs/spec/linearity.mdの「ガード」)。
+    /// 手放す記録に入れる変数か。記録は数えられる本体でだけ作る。ガードの外の局所変数は、ガードの中では手放さない。
+    /// `$guardN`の引数で、外のフレームが持つためである(docs/spec/linearity.mdの「ガード」)。Kindの上限が定数の`Unr`の
+    /// 変数も入れない。translateはその変数を手放さないので、入れると、戻らない枝の数と変数の数の積だけ、何も出さない
+    /// 記録ができる(docs/spec/linearity.mdの「線形性の検査パス」)。呼び手は、合流ごとに変数ごとに1回だけこれを調べ、
+    /// 真のときだけ戻らない枝を回る。
+    fn droppable(&mut self, local: LocalId) -> bool {
+        if !self.reliable || self.guards.iter().any(|(_, outer)| outer.contains(&local)) {
+            return false;
+        }
+        let Some(&ty) = self.typing.locals.get(local) else {
+            return true;
+        };
+        self.table.kind_bound(ty) != Bound::Const(Linearity::Unr)
+    }
+
     fn record_drop(&mut self, call: ExprId, local: LocalId) {
-        if self.guards.iter().any(|(_, outer)| outer.contains(&local)) {
-            return;
-        }
-        if self.reliable {
-            self.implicit_drops.entry(call).or_default().push(local);
-        }
+        self.implicit_drops.entry(call).or_default().push(local);
     }
 
     /// 分岐の枝の使い方を合わせる。枝に現れない変数は、その枝では使われない。ただし戻らない呼び出しで終わる枝は、
@@ -1012,57 +1209,29 @@ impl<'a> Usage<'a, '_> {
     /// 記録し、使用回数の最小に数えない。二重使用は戻らない枝でも誤りなので、最大と使った位置はすべての枝から取る
     /// (docs/spec/linearity.md の「戻らない経路の検査」)。使った位置は回数の多い枝から取り、使わなかった経路は前の
     /// 枝から取る。すべての枝が戻らなければ、分岐全体が戻らない。
+    ///
+    /// 時間は、枝が使った変数の数の和と、手放す記録の数に比例する。変数ごとに、使った枝と、使わずに戻る最初の枝だけを
+    /// 合わせる。使わずに戻る枝を1つ合わせた後は、最小が0になり、使わなかった経路も決まる。後の使わない枝は何も変えない
+    /// (`either`)。
     fn join(&mut self, branches: Vec<(Uses, Missing)>) -> Uses {
-        #[expect(clippy::disallowed_methods, reason = "直後に整列して重複を除く")]
-        let mut locals: Vec<LocalId> = branches
-            .iter()
-            .flat_map(|(uses, _)| uses.locals.keys().copied())
-            .collect();
-        locals.sort();
-        locals.dedup();
+        let (diverging, returning): (Vec<usize>, Vec<usize>) =
+            (0..branches.len()).partition(|&i| !branches[i].0.diverges.is_empty());
         let mut out = Uses::new();
-        for local in locals {
-            let mut joined: Option<Use> = None;
-            for (uses, path) in &branches {
-                let used = match uses.locals.get(&local) {
-                    Some(&used) => used,
-                    None if !uses.diverges.is_empty() => {
-                        for &call in &uses.diverges {
-                            self.record_drop(call, local);
-                        }
-                        continue;
+        for (local, users) in users_of(&branches, |uses| &uses.locals) {
+            if !diverging.is_empty() && self.droppable(local) {
+                for branch in not_in(&diverging, &users) {
+                    for &call in &branches[branch].0.diverges {
+                        self.record_drop(call, local);
                     }
-                    None => Use::unused(*path),
-                };
-                joined = Some(either(joined, used));
+                }
             }
-            out.locals.insert(
-                local,
-                joined.expect("a local of some branch is used on that branch"),
-            );
+            let joined = joined_use(&branches, &returning, &users, |uses| uses.locals[&local]);
+            out.locals.insert(local, joined);
         }
-        #[expect(clippy::disallowed_methods, reason = "直後に整列して重複を除く")]
-        let mut vars: Vec<VarId> = branches
-            .iter()
-            .flat_map(|(uses, _)| uses.takes.keys().copied())
-            .collect();
-        vars.sort();
-        vars.dedup();
-        for var in vars {
-            let mut joined: Option<Use> = None;
-            for (uses, path) in &branches {
-                let used = match uses.takes.get(&var) {
-                    Some(&used) => used,
-                    // 戻らない枝は取り出さなくてよい。状態の配列は変数の handle が捨てるので、手放す記録もしない
-                    None if !uses.diverges.is_empty() => continue,
-                    None => Use::unused(*path),
-                };
-                joined = Some(either(joined, used));
-            }
-            out.takes.insert(
-                var,
-                joined.expect("a variable of some branch is taken on that branch"),
-            );
+        // 戻らない枝は取り出さなくてよい。状態の配列は変数のhandleが捨てるので、手放す記録もしない
+        for (var, users) in users_of(&branches, |uses| &uses.takes) {
+            let joined = joined_use(&branches, &returning, &users, |uses| uses.takes[&var]);
+            out.takes.insert(var, joined);
         }
         if branches.iter().all(|(uses, _)| !uses.diverges.is_empty()) {
             out.diverges = branches
@@ -1121,17 +1290,21 @@ impl<'a> Usage<'a, '_> {
         if offset < binding.range.end() {
             return None;
         }
-        // 入れる位置に近い束縛ほど、その位置を含むスコープを持ちやすいので、後ろから調べる
-        let later = self.later_namesakes(local);
-        let before_line =
-            later.partition_point(|&other| self.body.locals[other].range.start() < offset);
-        let hidden = later[..before_line].iter().rev().any(|other| {
-            self.scopes
-                .get(other)
-                .is_some_and(|&scope| self.body.exprs[scope].range.contains(offset))
-        });
-        if hidden {
-            return None;
+        // 入れた`drop`を隠しうるのは、`offset`より前に束縛し、スコープが`offset`を含む同じ名前の変数である。`target`
+        // より内側で`offset`を含むスコープは、最後の文か、その中で`offset`から始まる式なので、そこで`offset`より前に
+        // 束縛した変数はない。だから`target`とその先祖だけを調べればよい。先祖の数は式の入れ子の深さまでなので、同じ
+        // 名前の変数をすべて回るより少ない
+        let mut scope = Some(target);
+        while let Some(at) = scope {
+            if self.body.exprs[at].range.contains(offset)
+                && self
+                    .later_in(at, local)
+                    .and_then(|mut later| later.next())
+                    .is_some_and(|&(start, _)| start < offset)
+            {
+                return None;
+            }
+            scope = self.parents[expr_index(at)];
         }
         Some(offset)
     }
@@ -1151,22 +1324,28 @@ impl<'a> Usage<'a, '_> {
     /// 同じブロックの後の `let` で隠された変数は、隠された後に使えないので、スコープの終わりではなく隠した束縛を指す。
     /// 入れ子のスコープ (ラムダの引数など) の同じ名前は、その外で前の変数がまた見えるので数えない。
     fn shadowed_by(&self, local: LocalId, scope: ExprId) -> Option<LocalId> {
-        self.later_namesakes(local)
-            .iter()
-            .copied()
-            .find(|other| self.scopes.get(other) == Some(&scope))
+        self.later_in(scope, local)?.next().map(|&(_, other)| other)
     }
 
-    /// `local` より後に束縛された、同じ名前の別の変数。位置の順に並ぶ。
-    fn later_namesakes(&self, local: LocalId) -> &[LocalId] {
+    /// スコープが`scope`で、`local`より後に束縛した同じ名前の変数。始まりの位置の順に並ぶ。
+    fn later_in(
+        &self,
+        scope: ExprId,
+        local: LocalId,
+    ) -> Option<impl Iterator<Item = &(TextSize, LocalId)>> {
         let binding = &self.body.locals[local];
-        let namesakes = self
-            .by_name
-            .get(binding.name.as_str())
-            .map_or(&[][..], Vec::as_slice);
-        let first = namesakes
-            .partition_point(|&other| self.body.locals[other].range.start() <= binding.range.end());
-        &namesakes[first..]
+        let locals = self.scoped.get(&(scope, binding.name.as_str()))?;
+        let last = LocalId::from_raw(RawIdx::from_u32(u32::MAX));
+        Some(locals.range((Edge::Excluded((binding.range.end(), last)), Edge::Unbounded)))
+    }
+
+    /// 変数のスコープを記録する。1つの変数のスコープはいつも同じなので、ブロックが数え終えるときと束縛のときのように何度記録しても、結果は変わらない。
+    fn set_scope(&mut self, local: LocalId, scope: ExprId) {
+        let binding = &self.body.locals[local];
+        self.scoped
+            .entry((scope, binding.name.as_str()))
+            .or_default()
+            .insert((binding.range.start(), local));
     }
 
     /// スコープの終わり。ブロックでは、最後の文の直後を指す。
@@ -1231,6 +1410,16 @@ impl<'a> Usage<'a, '_> {
     }
 }
 
+/// 射影と更新が引いた`ctor`の、`field`番のフィールドの名前。
+pub(crate) fn field_name(program: &Program, ctor: ConstructorId, field: u32) -> &str {
+    let names = program[ctor].field_names.as_ref();
+    &names.expect("a resolved field belongs to a record")[field as usize].name
+}
+
+fn expr_index(id: ExprId) -> usize {
+    u32::from(id.into_raw()) as usize
+}
+
 fn remove_bound(body: &Body, pat: PatId, uses: &mut Uses) {
     for local in body.pat_bindings(pat) {
         uses.locals.remove(&local);
@@ -1265,6 +1454,12 @@ fn captures_at(captured: Vec<LocalId>, at: TextRange) -> Uses {
         .collect()
 }
 
+/// 局所変数を1回使う使い。`expr_kind`のフレームに表の値を残さないように分ける。
+#[inline(never)]
+fn local_use(local: LocalId, at: TextRange) -> Uses {
+    Uses::from_iter([(local, Use::once(at))])
+}
+
 /// 続けて実行する2つの部分の使い方を足す。2回目の位置は、経路の上で早いものを選ぶ。前の部分がすべての経路で
 /// 戻らなければ、その呼び出しが評価の順で最初なので残す。
 fn sequence(uses: &mut Uses, next: Uses) {
@@ -1285,6 +1480,58 @@ fn sequence(uses: &mut Uses, next: Uses) {
     for (var, b) in next.takes {
         then(uses.takes.entry(var).or_default(), b);
     }
+}
+
+/// 枝の使い方の表`of`に現れる鍵と、それを使った枝の番号。鍵の順に並び、番号は昇順である。
+fn users_of<K: Copy + Ord>(
+    branches: &[(Uses, Missing)],
+    of: impl Fn(&Uses) -> &FxHashMap<K, Use>,
+) -> Vec<(K, Vec<usize>)> {
+    #[expect(clippy::disallowed_methods, reason = "直後に整列する")]
+    let mut pairs: Vec<(K, usize)> = branches
+        .iter()
+        .enumerate()
+        .flat_map(|(branch, (uses, _))| of(uses).keys().map(move |&key| (key, branch)))
+        .collect();
+    pairs.sort_unstable();
+    let mut users: Vec<(K, Vec<usize>)> = Vec::new();
+    for (key, branch) in pairs {
+        match users.last_mut() {
+            Some((last, branches)) if *last == key => branches.push(branch),
+            _ => users.push((key, vec![branch])),
+        }
+    }
+    users
+}
+
+/// 昇順の`all`のうち、昇順の`users`にない番号。時間は、返す数と`users`の長さに比例する。
+fn not_in<'s>(all: &'s [usize], users: &'s [usize]) -> impl Iterator<Item = usize> + 's {
+    let mut rest = users.iter().copied().peekable();
+    all.iter().copied().filter(move |&branch| {
+        while rest.next_if(|&user| user < branch).is_some() {}
+        rest.next_if_eq(&branch).is_none()
+    })
+}
+
+/// 使った枝`users`の使い方と、使わずに戻る最初の枝の`Use::unused`を、枝の順に`either`で合わせる。
+fn joined_use(
+    branches: &[(Uses, Missing)],
+    returning: &[usize],
+    users: &[usize],
+    used: impl Fn(&Uses) -> Use,
+) -> Use {
+    let mut unused = not_in(returning, users).next();
+    let mut joined: Option<Use> = None;
+    for &branch in users {
+        if let Some(first) = unused.take_if(|&mut first| first < branch) {
+            joined = Some(either(joined, Use::unused(branches[first].1)));
+        }
+        joined = Some(either(joined, used(&branches[branch].0)));
+    }
+    if let Some(first) = unused {
+        joined = Some(either(joined, Use::unused(branches[first].1)));
+    }
+    joined.expect("a key of some branch is used on that branch")
 }
 
 /// 分岐の2つの枝の使い方を合わせる。使った位置は回数の多い枝から取り、使わなかった経路は前の枝から取る。
@@ -1331,4 +1578,152 @@ fn then(a: &mut Use, b: Use) {
             None
         },
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 枝の1つ。`DivergingUsed`は、変数を使ってから戻らない呼び出しで終わる枝である。
+    #[derive(Clone, Copy)]
+    enum Branch {
+        Diverging,
+        DivergingUsed(Use),
+        Unused,
+        Used(Use),
+    }
+
+    fn range(at: u32) -> Option<TextRange> {
+        Some(TextRange::empty(TextSize::from(at)))
+    }
+
+    fn expr(at: u32) -> ExprId {
+        ExprId::from_raw(RawIdx::from_u32(at))
+    }
+
+    fn uses() -> Vec<Use> {
+        let mut all = Vec::new();
+        for (min, max) in [(0, 1), (1, 1), (0, 2), (1, 2), (2, 2)] {
+            for missing in [
+                None,
+                Some(Missing::Branch(expr(90))),
+                Some(Missing::NoElse(expr(91))),
+            ] {
+                let second = if max == 2 {
+                    range(20 + min as u32)
+                } else {
+                    None
+                };
+                all.push(Use {
+                    min,
+                    max,
+                    first: range(10 + min as u32 + max as u32),
+                    second,
+                    missing,
+                });
+            }
+        }
+        all
+    }
+
+    /// `joined_use`が、すべての枝を順に`either`で合わせたものと同じ`Use`を返すこと。4本までの枝のどの並びでも
+    /// 確かめる。
+    #[test]
+    fn joined_use_agrees_with_the_fold_over_every_branch() {
+        let samples = uses();
+        let mut kinds = vec![Branch::Diverging, Branch::Unused];
+        kinds.extend(samples.iter().map(|&used| Branch::Used(used)));
+        kinds.extend(
+            samples
+                .iter()
+                .step_by(5)
+                .map(|&used| Branch::DivergingUsed(used)),
+        );
+        let mut checked = 0;
+        for len in 1..=4u32 {
+            let total = (kinds.len() as u32).pow(len);
+            for code in 0..total {
+                let mut digits = code;
+                let row: Vec<Branch> = (0..len)
+                    .map(|_| {
+                        let kind = kinds[(digits % kinds.len() as u32) as usize];
+                        digits /= kinds.len() as u32;
+                        kind
+                    })
+                    .collect();
+                let used_on =
+                    |branch: &Branch| matches!(branch, Branch::Used(_) | Branch::DivergingUsed(_));
+                if !row.iter().any(used_on) {
+                    continue;
+                }
+                let branches: Vec<(Uses, Missing)> = row
+                    .iter()
+                    .enumerate()
+                    .map(|(index, branch)| {
+                        let mut uses = Uses::new();
+                        match *branch {
+                            Branch::Diverging => uses.diverges.push(expr(index as u32)),
+                            Branch::Unused => {}
+                            Branch::Used(used) => {
+                                uses.locals
+                                    .insert(LocalId::from_raw(RawIdx::from_u32(0)), used);
+                            }
+                            Branch::DivergingUsed(used) => {
+                                uses.diverges.push(expr(index as u32));
+                                uses.locals
+                                    .insert(LocalId::from_raw(RawIdx::from_u32(0)), used);
+                            }
+                        }
+                        (uses, Missing::Branch(expr(100 + index as u32)))
+                    })
+                    .collect();
+                let mut expected: Option<Use> = None;
+                for (index, branch) in row.iter().enumerate() {
+                    let used = match *branch {
+                        Branch::Diverging => continue,
+                        Branch::Unused => Use::unused(branches[index].1),
+                        Branch::Used(used) | Branch::DivergingUsed(used) => used,
+                    };
+                    expected = Some(either(expected, used));
+                }
+                let (diverging, returning): (Vec<usize>, Vec<usize>) =
+                    (0..branches.len()).partition(|&i| !branches[i].0.diverges.is_empty());
+                let users: Vec<usize> = (0..row.len()).filter(|&i| used_on(&row[i])).collect();
+                let local = LocalId::from_raw(RawIdx::from_u32(0));
+                let got = joined_use(&branches, &returning, &users, |uses| uses.locals[&local]);
+                assert_eq!(format!("{got:?}"), format!("{:?}", expected.unwrap()));
+                let dropped: Vec<usize> = not_in(&diverging, &users).collect();
+                let expected_dropped: Vec<usize> = (0..row.len())
+                    .filter(|&i| matches!(row[i], Branch::Diverging))
+                    .collect();
+                assert_eq!(dropped, expected_dropped);
+                checked += 1;
+            }
+        }
+        assert!(checked > 10_000);
+    }
+
+    #[test]
+    fn users_are_sorted_by_key_and_branch() {
+        let local = |at: u32| LocalId::from_raw(RawIdx::from_u32(at));
+        let branches: Vec<(Uses, Missing)> = [vec![2, 0], vec![1], vec![0, 2]]
+            .into_iter()
+            .map(|locals| {
+                let uses: Uses = locals
+                    .into_iter()
+                    .map(|at| (local(at), Use::once(TextRange::default())))
+                    .collect();
+                (uses, Missing::Branch(expr(0)))
+            })
+            .collect();
+        let users = users_of(&branches, |uses| &uses.locals);
+        assert_eq!(
+            users,
+            vec![
+                (local(0), vec![0, 2]),
+                (local(1), vec![1]),
+                (local(2), vec![0, 2])
+            ]
+        );
+    }
 }

@@ -9,8 +9,8 @@ use eml_runtime::RunConfig;
 use eml_runtime::image::{DATUM_BIG_INT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_STRING};
 
 use crate::common::native::{
-    Lin, Visit, agree, agree_source, call, call_visited, clif, host, lin_bit, native, program,
-    visit,
+    Lin, Visit, agree, agree_lowered, agree_on, agree_source, call, call_visited, clif, host,
+    lin_bit, native, native_lowered, program, visit,
 };
 
 const MAIN: &str = "fn entry$main() -> unit {\n  return ()\n}\n";
@@ -570,6 +570,270 @@ fn entry$main() -> unit {
         .filter_map(|line| line.split("symbol colocated %s:").nth(1))
         .collect();
     assert_eq!(order, ["a", "ab", ""], "{clif}");
+}
+
+#[test]
+fn a_case_of_several_patterns_takes_each_of_them() {
+    // 振り分けのパスが作る形(docs/spec/lir.mdの「`switch`の振り分け」)。どのパターンもcaseのブロックへ進み、合う
+    // caseのない値は`default`へ進む
+    let text = "\
+layout C { A, B, D }
+entry entry$main
+fn int(n.0: int) -> int {
+  switch n.0 { 0 | 1 | -2 -> b1, 3 -> b2, _ -> b3 }
+b1:
+  return 10
+b2:
+  return 20
+b3:
+  return 30
+}
+fn tag(c.0: enum) -> int {
+  switch c.0 C { #0 | #2 -> b1, _ -> b2 }
+b1:
+  return 11
+b2:
+  return 21
+}
+fn str(borrowed s.0: obj) -> int {
+  switch s.0 { \"a\" | \"b\" -> b1, _ -> b2 }
+b1:
+  return 12
+b2:
+  return 22
+}
+fn show(n.0: int) -> unit {
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
+  let u.2: unit = extern std.Prelude.println(s.1)
+  return u.2
+}
+fn entry$main() -> unit {
+  let a.0: int = call int(1)
+  let u.1: unit = call show(a.0)
+  let b.2: int = call int(-2)
+  let u.3: unit = call show(b.2)
+  let c.4: int = call int(3)
+  let u.5: unit = call show(c.4)
+  let d.6: int = call int(2)
+  let u.7: unit = call show(d.6)
+  let e.8: int = call tag(#2)
+  let u.9: unit = call show(e.8)
+  let f.10: int = call tag(#1)
+  let u.11: unit = call show(f.10)
+  let s.12: obj = const \"b\"
+  let g.13: int = call str(s.12)
+  let u.14: unit = call show(g.13)
+  let t.15: obj = const \"c\"
+  let h.16: int = call str(t.15)
+  let u.17: unit = call show(h.16)
+  decref s.12
+  decref t.15
+  return u.17
+}
+";
+    agree(text);
+    assert_eq!(
+        native(text),
+        ("10\n10\n20\n30\n11\n21\n12\n22\n".to_string(), Ok(None))
+    );
+}
+
+/// 合うcaseも`default`もない値は、どちらのモードでも内部の誤りで止まる(docs/spec/lir.mdの「エンジンの約束」のR-19)。
+/// 継ぎ目から読むLIRはこの形を持ちうる。
+#[test]
+fn a_value_without_a_case_stops_with_an_internal_error() {
+    let switches = [
+        ("n.0: int", "switch n.0 { 0 | 1 -> b1, 3 -> b2 }", "7"),
+        (
+            "borrowed s.0: obj",
+            "switch s.0 { \"a\" | \"b\" -> b1, \"c\" -> b2 }",
+            "s.9",
+        ),
+        (
+            "borrowed c.0: tobj",
+            "switch c.0 Option { #0 -> b1, #1(x.1: tobj) -> b2 }",
+            "#2",
+        ),
+        (
+            "c.0: enum",
+            "switch c.0 C { #0 | #1 -> b1, #3 -> b2 }",
+            "#2",
+        ),
+        ("n.0: int", "switch 5 { 0 | 1 -> b1, 3 -> b2 }", "7"),
+    ];
+    for (param, switch, argument) in switches {
+        let text = format!(
+            "\
+layout C {{ A, B, D, E }}
+layout Option {{ None, Some(tobj), Other }}
+entry entry$main
+fn f({param}) -> int {{
+  {switch}
+b1:
+  return 1
+b2:
+  return 2
+}}
+fn entry$main() -> unit {{
+  let s.9: obj = const \"d\"
+  let r.10: int = call f({argument})
+  decref s.9
+  return ()
+}}
+"
+        );
+        assert_eq!(
+            agree_on(&text, host),
+            // エントリはコードの番地を受けないので、誤りは関数を名指さない(docs/spec/native.mdの「`Image`」)
+            Err(
+                "internal error: a switch has no case for its value in `<native code>`".to_string()
+            ),
+            "{switch}"
+        );
+    }
+}
+
+/// 振り分けのパスが分ける`switch`を持つプログラム(docs/spec/lir.mdの「`switch`の振り分け」)。`f`は`ARMS`本の腕の
+/// `switch`で、腕kは`f`の始めに作る文字列のうちk番目の2つだけを`keep`に渡す。どの文字列も1本の腕でしか生きない
+/// ので、腕の入口で手放す数は腕の数の2乗になり、パスは`switch`を分ける。`tag`が真なら、`switch`は`T`のタグで分け、
+/// `default`を持たず、腕kは`#k`のフィールドに`k`を足して返す。`T`の最後の構築子`#ARMS`にはcaseがない。偽なら
+/// 文字列で分け、腕kは`"k0"`、`"k1"`…のk番目で`k`を返し、`default`は`99`を返す。`entry$main`は`arguments`のそれぞれで`f`を呼び、
+/// 結果を1行ずつ書く。引数は、`#`で始まればそのままの値で、ほかは値を作る式である。
+fn split_switch(tag: bool, arguments: &[String]) -> String {
+    const ARMS: usize = 16;
+    let strings = 2 * ARMS;
+    let mut text = String::new();
+    let constructors: Vec<String> = (0..ARMS).map(|k| format!("K{k}(int)")).collect();
+    text.push_str(&format!(
+        "layout T {{ {}, Z }}\nentry entry$main\n",
+        constructors.join(", ")
+    ));
+    text.push_str("fn keep(s.0: obj) -> int {\n  return 1\n}\n");
+    text.push_str(if tag {
+        "fn f(c.0: tobj) -> int {\n"
+    } else {
+        "fn f(c.0: obj) -> int {\n"
+    });
+    for i in 1..=strings {
+        text.push_str(&format!("  let s.{i}: obj = const \"a\"\n"));
+    }
+    let field = |k: usize| strings + 1 + k;
+    let cases: Vec<String> = (0..ARMS)
+        .map(|k| {
+            if tag {
+                format!("#{k}(x.{}: int) -> b{}", field(k), k + 1)
+            } else {
+                format!("\"k{k}\" -> b{}", k + 1)
+            }
+        })
+        .collect();
+    if tag {
+        text.push_str(&format!("  switch c.0 T {{ {} }}\n", cases.join(", ")));
+    } else {
+        text.push_str(&format!(
+            "  switch c.0 {{ {}, _ -> b{} }}\n",
+            cases.join(", "),
+            ARMS + 1
+        ));
+    }
+    let mut next = field(ARMS);
+    for k in 0..ARMS {
+        text.push_str(&format!("b{}:\n", k + 1));
+        for j in [2 * k + 1, 2 * k + 2] {
+            text.push_str(&format!("  let r.{next}: int = call keep(s.{j})\n"));
+            next += 1;
+        }
+        if tag {
+            text.push_str(&format!(
+                "  let y.{next}: int = extern \"core.Prelude.Num Int.+\"(x.{}, {k})\n  return y.{next}\n",
+                field(k)
+            ));
+            next += 1;
+        } else {
+            text.push_str(&format!("  return {k}\n"));
+        }
+    }
+    if !tag {
+        text.push_str(&format!("b{}:\n  return 99\n", ARMS + 1));
+    }
+    text.push_str("}\nfn entry$main() -> unit {\n");
+    let mut next = 0;
+    for argument in arguments {
+        let value = if argument.starts_with('#') {
+            argument.clone()
+        } else {
+            let ty = if tag { "tobj" } else { "obj" };
+            text.push_str(&format!("  let a.{next}: {ty} = {argument}\n"));
+            format!("a.{next}")
+        };
+        let (r, n, u) = (next + 1, next + 2, next + 3);
+        text.push_str(&format!(
+            "  let r.{r}: int = call f({value})\n  let n.{n}: obj = extern \"core.Prelude.Show Int.show\"(r.{r})\n  let u.{u}: unit = extern std.Prelude.println(n.{n})\n"
+        ));
+        next += 4;
+    }
+    text.push_str("  return ()\n}\n");
+    text
+}
+
+/// `f`の`switch`を、振り分けのパスが分けたことを確かめる。分けた`switch`は節点のブロックを足す。
+fn assert_split(text: &str) {
+    let blocks = |last| {
+        let mut program = eml_lir::text::read(text).unwrap_or_else(|error| panic!("{error}"));
+        eml_lir::passes_until(&mut program, last);
+        let f = program
+            .functions
+            .iter()
+            .find(|function| function.name == "f");
+        f.expect("the program has `f`").blocks.len()
+    };
+    assert!(
+        blocks(eml_lir::Pass::Dispatch) > blocks(eml_lir::Pass::Borrow),
+        "the pass splits the switch of `f`"
+    );
+}
+
+#[test]
+fn a_split_tag_switch_takes_the_case_of_each_tag() {
+    // 葉は一部のタグだけのcaseを持ち、`default`を持たない。どのタグも元の`switch`と同じ腕に着き、フィールドを読む
+    let arguments: Vec<String> = (0..16)
+        .map(|k| format!("con T #{k}({})", 100 * k))
+        .collect();
+    let text = split_switch(true, &arguments);
+    assert_split(&text);
+    agree_lowered(&text);
+    let expected: String = (0..16).map(|k| format!("{}\n", 101 * k)).collect();
+    assert_eq!(native_lowered(&text), (expected, Ok(None)));
+}
+
+#[test]
+fn a_split_tag_switch_stops_on_a_tag_without_a_case() {
+    // caseのない`#16`は、どの葉でもcaseに合わず、止まる入口に着く(docs/spec/native.mdの「データ」)
+    let text = split_switch(true, &["#16".to_string()]);
+    assert_split(&text);
+    agree_lowered(&text);
+    assert_eq!(
+        native_lowered(&text),
+        (
+            String::new(),
+            Err(
+                "internal error: a switch has no case for its value in `<native code>`".to_string()
+            )
+        )
+    );
+}
+
+#[test]
+fn a_split_string_switch_takes_the_case_of_each_string() {
+    // 文字列の葉は一部の文字列だけを比べ、右端の葉だけが`default`を持つ
+    let mut arguments: Vec<String> = (0..16).map(|k| format!("const \"k{k}\"")).collect();
+    arguments.push("const \"zz\"".to_string());
+    let text = split_switch(false, &arguments);
+    assert_split(&text);
+    agree_lowered(&text);
+    let mut expected: String = (0..16).map(|k| format!("{k}\n")).collect();
+    expected.push_str("99\n");
+    assert_eq!(native_lowered(&text), (expected, Ok(None)));
 }
 
 const LINS: &str = "\

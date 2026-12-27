@@ -37,6 +37,7 @@ pub fn read(text: &str) -> Result<Program, ReadError> {
         sources: tables.sources,
         c_functions: tables.c_functions,
         c_handles: tables.c_handles,
+        masks: tables.masks,
     })
 }
 
@@ -68,6 +69,7 @@ impl<'p> Printer<'p> {
                 &program.sources,
                 &program.c_functions,
                 &program.c_handles,
+                &program.masks,
                 names,
             ),
         }
@@ -147,10 +149,10 @@ impl<'p> Printer<'p> {
                     ctor,
                     fields,
                 } => format!(
-                    "unpack {} {}({})",
+                    "unpack {} {}{}",
                     w.var(vars, *value),
                     w.ctor(*ctor),
-                    w.binders(vars, fields)
+                    w.unpack_fields(vars, fields)
                 ),
                 StmtKind::Dup(v) => format!("dup {}", w.var(vars, *v)),
                 StmtKind::Decref(v) => format!("decref {}", w.var(vars, *v)),
@@ -284,6 +286,7 @@ impl Parser<'_> {
         let mut state = FnState::default();
         let header = self.reader.function_header(&mut state)?;
         self.reader.scopes(&header.name)?;
+        self.reader.masks()?;
         let mut blocks = vec![self.block(&mut state, header.params, header.borrowed)?];
         while !self.reader.end_function() {
             if self.reader.peek_word().is_none() {

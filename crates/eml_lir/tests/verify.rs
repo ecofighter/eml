@@ -3,7 +3,8 @@
 
 use eml_lir::text;
 use eml_lir::{
-    At, Prim, Program, Rhs, Stmt, StmtKind, verify, verify_flattened, verify_lowered, verify_scopes,
+    At, MaskRef, Prim, Program, Rhs, Stmt, StmtKind, verify, verify_flattened, verify_lowered,
+    verify_scopes,
 };
 use eml_lir::{ScopeId, Source, SourceId, SourceKind, Span, VarId, verify_borrowed};
 
@@ -576,6 +577,41 @@ fn an_unpack_without_fields_is_rejected() {
             "an unpack of `p.0` as `Box` #0 has 0 fields, but the constructor has 1 in `f`"
                 .to_string()
         )
+    );
+}
+
+/// 場所の形の`unpack`の場所は、コンストラクタのフィールドの数と構造体の形のフィールドの数より小さく、束縛する
+/// 変数のReprはその場所のReprに合う。コード生成はその場所の語を読むので、どのビルドでも確かめる
+/// (docs/spec/lir.mdの「構造の規則」)。
+#[test]
+fn an_unpack_slot_is_in_range_and_has_the_repr_of_its_field() {
+    let text = |head: &str, value: &str, stmt: &str| {
+        format!("{head}entry f\nfn f(p.0: {value}) -> int {{\n  {stmt}\n  return 0\n}}\n")
+    };
+    let unpack = |head: &str, value: &str, stmt: &str| layout_error(&text(head, value, stmt));
+    // 構造体の値は開く前の段にだけある
+    let unpack_struct = |head: &str, value: &str, stmt: &str| {
+        check_scopes(&text(head, value, stmt)).expect_err(stmt)
+    };
+    assert_eq!(
+        unpack(PAIR_INT, "obj", "unpack p.0 Pair #0[2](a.1: tobj)"),
+        "an unpack of `p.0` as `Pair` #0 binds slot 2, but the constructor has 2 fields"
+    );
+    assert_eq!(
+        unpack(PAIR_INT, "obj", "unpack p.0 Pair #0[1](a.1: tobj)"),
+        "field 1 of `Pair` #0 is `a.1` (tobj), but the layout has int"
+    );
+    assert_eq!(
+        unpack_struct(PAIR_INT, "Pair{tobj}", "unpack p.0 Pair #0[1](a.1: int)"),
+        "an unpack of `p.0` as `Pair` #0 binds slot 1, but the struct has 1 fields in `f`"
+    );
+    assert_eq!(
+        unpack_struct(
+            PAIR_INT,
+            "Pair{tobj, int}",
+            "unpack p.0 Pair #0[0](a.1: int)"
+        ),
+        "field 0 of `Pair` #0 is `a.1` (int), but the struct has tobj in `f`"
     );
 }
 
@@ -1220,17 +1256,17 @@ fn a_tag_switch_is_on_a_variable_with_the_repr_of_its_layout() {
     );
 }
 
+/// LIRのタグの`switch`は、`default`がなくても配置を覆わなくてよい。合うcaseのない値は内部の誤りで止まる。Core IRは
+/// 覆うことを求める(`eml_core_ir`のtests/verify.rs)。
 #[test]
-fn a_tag_switch_without_a_default_has_a_case_for_every_constructor() {
+fn a_tag_switch_without_a_default_need_not_cover_its_layout() {
     let text = switching(
         OPTION,
         "d.0: tobj",
         "switch d.0 Option { #1(x.1: obj) -> b1 }",
     );
-    assert_eq!(
-        layout_error(&text),
-        "a switch on `Option` has no default and no case for #0"
-    );
+    assert_eq!(check_lowered(&text), Ok(()));
+    assert_eq!(check_scopes(&text), Ok(()));
 }
 
 #[test]
@@ -1455,6 +1491,232 @@ fn a_field_cannot_be_read_after_its_owner_is_given_up() {
             "  decref p.0\n  unpack a.1 Box #0(z.3: obj)\n  return z.3\n"
         )),
         given_up("a.1", "unpacked")
+    );
+}
+
+/// 持ち主`p.1`から借りた`s.2`が合流をまたぎ、合流の後で読まれる。`b1`と`b2`は合流へ入る前に`left`と`right`を置く。
+fn borrowed_across_a_join(left: &str, right: &str) -> String {
+    format!(
+        "\
+layout Box {{ Box(obj) }}
+entry f
+fn f(t.0: int, p.1: obj) -> obj {{
+  unpack p.1 Box #0(s.2: obj)
+  switch t.0 {{ 0 -> b1, _ -> b2 }}
+b1:
+{left}  jump b3(1)
+b2:
+{right}  jump b3(2)
+b3(n.3: int):
+  let l.4: int = extern std.String.byte_length(s.2)
+  dup s.2
+  decref p.1
+  return s.2
+}}
+"
+    )
+}
+
+/// 借りた変数は、合流点のエントリの所有に持ち主が入っていれば、合流の後でも読める。どの辺も持ち主を所有して入る
+/// ので、合流点の所有は辺の所有と同じである(docs/spec/lir.mdの「verifier」)。1つの辺だけが持ち主を解いて
+/// フィールドを受け取ると、辺の所有が違うので拒む。どの辺も持ち主を手放せば、合流の後で読むことを拒む。
+#[test]
+fn a_borrowed_field_used_after_a_join_needs_its_owner_on_every_edge() {
+    assert_eq!(check(&borrowed_across_a_join("", "")), Ok(()));
+    assert_eq!(
+        check(&borrowed_across_a_join("  release p.1 Box #0(s.2)\n", "")),
+        Err("a jump to b3 owns [p.1] but an earlier jump to it owns [s.2] in `f`".to_string())
+    );
+    assert_eq!(
+        check(&borrowed_across_a_join("  decref p.1\n", "  decref p.1\n")),
+        Err(
+            "`s.2` is lent to `std.String.byte_length` after its owner `p.1` was given up in `f`"
+                .to_string()
+        )
+    );
+}
+
+/// `p.0`を解いて`a.1`を所有にした後の本体。`x.3`は`a.1`の、`y.4`は`b.2`のフィールドで、どれも`p.0`を所有している間に
+/// 束縛した。
+fn released_above(body: &str) -> String {
+    format!(
+        "\
+layout Pair {{ Pair(obj, obj) }}
+layout Box {{ Box(obj) }}
+entry f
+fn f(p.0: obj) -> obj {{
+  unpack p.0 Pair #0(a.1: obj, b.2: obj)
+  unpack a.1 Box #0(x.3: obj)
+  unpack b.2 Box #0(y.4: obj)
+  release p.0 Pair #0(a.1, _)
+{body}}}
+"
+    )
+}
+
+/// 借りた変数を生かすのは、分解の道の上の、所有の数を持つ先祖のどれかである。束縛の時点の持ち主には限らない
+/// (docs/spec/lir.mdの「verifier」)。
+#[test]
+fn a_field_stays_readable_while_any_value_above_it_is_owned() {
+    assert_eq!(
+        check(&released_above(
+            "  let l.5: int = extern std.String.byte_length(x.3)\n  release a.1 Box #0(x.3)\n  return x.3\n"
+        )),
+        Ok(())
+    );
+    // 所有の数を持つ`a.1`は、道の上にない`y.4`を生かさない
+    assert_eq!(
+        check(&released_above(
+            "  let l.5: int = extern std.String.byte_length(y.4)\n  return a.1\n"
+        )),
+        Err(
+            "`y.4` is lent to `std.String.byte_length` after its owner `p.0` was given up in `f`"
+                .to_string()
+        )
+    );
+    // 先祖が所有の数を持っても、消費には自分の所有の数が要る
+    assert_eq!(
+        check(&released_above("  decref a.1\n  return x.3\n")),
+        Err("`x.3` is used after it was moved in `f`".to_string())
+    );
+    assert_eq!(
+        check(&released_above("  return x.3\n")),
+        Err("`x.3` is used but is only borrowed from `a.1` in `f`".to_string())
+    );
+    // 先祖をすべて手放せば読めない。途中で読んでいても変わらない
+    assert_eq!(
+        check(&released_above(
+            "  let l.5: int = extern std.String.byte_length(x.3)\n  decref a.1\n  dup x.3\n  return x.3\n"
+        )),
+        Err("`x.3` is duplicated after its owner `a.1` was given up in `f`".to_string())
+    );
+}
+
+/// `a.1`を1つの腕だけが消費する。ほかの腕では、`x.3`は`a.1`から借りたまま読める。1つの腕で答えたことは、ほかの腕の
+/// 答えを変えない。
+#[test]
+fn an_arm_that_gives_up_the_value_above_a_field_does_not_change_the_other_arms() {
+    let arms = |read: &str| {
+        released_above(&format!(
+            "  let l.5: int = extern std.String.byte_length(x.3)\n  switch l.5 {{ 0 -> b1, _ -> b2 }}\nb1:\n  decref a.1\n{read}  let e.6: obj = const \"e\"\n  return e.6\nb2:\n  dup x.3\n  decref a.1\n  return x.3\n"
+        ))
+    };
+    assert_eq!(check(&arms("")), Ok(()));
+    assert_eq!(
+        check(&arms(
+            "  let m.7: int = extern std.String.byte_length(x.3)\n"
+        )),
+        Err(
+            "`x.3` is lent to `std.String.byte_length` after its owner `a.1` was given up in `f`"
+                .to_string()
+        )
+    );
+}
+
+/// 1つの腕は`a.1`を所有したまま`x.3`を読み、もう1つの腕は`a.1`を手放した後で`x.3`を読む。先にたどった腕で分かった
+/// 持ち主は、後の腕の答えを変えない。どちらの順でも、手放した腕だけを断る。
+#[test]
+fn the_owner_found_in_one_arm_is_checked_again_in_the_other() {
+    let arm = |label: u32, first: &str, second: &str| {
+        let first = first.replace("m.V", &format!("m.{}", 6 + 2 * label));
+        let second = second.replace("m.V", &format!("m.{}", 6 + 2 * label));
+        let e = 7 + 2 * label;
+        format!("b{label}:\n{first}{second}  let e.{e}: obj = const \"e\"\n  return e.{e}\n")
+    };
+    let read = "  let m.V: int = extern std.String.byte_length(x.3)\n";
+    let drop = "  decref a.1\n";
+    let arms = |one: String, two: String| {
+        released_above(&format!(
+            "  let l.5: int = extern std.String.byte_length(a.1)\n  switch l.5 {{ 0 -> b1, _ -> b2 }}\n{one}{two}"
+        ))
+    };
+    let refused = Err(
+        "`x.3` is lent to `std.String.byte_length` after its owner `a.1` was given up in `f`"
+            .to_string(),
+    );
+    assert_eq!(check(&arms(arm(1, read, drop), arm(2, read, drop))), Ok(()));
+    assert_eq!(
+        check(&arms(arm(1, read, drop), arm(2, drop, read))),
+        refused
+    );
+    assert_eq!(
+        check(&arms(arm(1, drop, read), arm(2, read, drop))),
+        Err(
+            "`x.3` is lent to `std.String.byte_length` after its owner `p.0` was given up in `f`"
+                .to_string()
+        )
+    );
+}
+
+/// 上の値の箱をtokenにして使い回すと、その中身が書き換わりうるので、名前を書いて残さなかったフィールドは読めない
+/// (docs/spec/lir.mdの「verifier」)。
+#[test]
+fn a_field_is_not_readable_after_the_box_above_it_is_reused() {
+    let reused = |before: &str| {
+        released_above(&format!(
+            "{before}  let r.5: token = release a.1 Box #0(_)\n  let e.6: obj = const \"e\"\n  let d.7: obj = con Box #0(e.6) reuse r.5\n  let l.8: int = extern std.String.byte_length(x.3)\n  return d.7\n"
+        ))
+    };
+    assert_eq!(
+        check(&reused("")),
+        Err(
+            "`x.3` is lent to `std.String.byte_length` after its owner `p.0` was given up in `f`"
+                .to_string()
+        )
+    );
+}
+
+/// 上の値を1回余分に`dup`すれば、分解した値を消費する命令の後も、その値を通して読める。余分の参照がなければ、値を
+/// 消費する呼び出しに、その下のフィールドを貸すこともできない。
+#[test]
+fn a_field_is_read_through_a_reference_that_outlives_the_split_value() {
+    let text = |body: &str| {
+        format!(
+            "\
+layout Pair {{ Pair(obj, obj) }}
+layout Box {{ Box(tobj) }}
+entry g
+{LENDS_FIRST}fn f(p.0: obj) -> int {{
+  unpack p.0 Pair #0(a.1: obj, b.2: obj)
+  unpack a.1 Box #0(x.3: tobj)
+{body}}}
+"
+        )
+    };
+    let lent = "`x.3` is lent to `g` after its owner `p.0` was given up in `f`";
+    assert_eq!(
+        check(&text("  let n.4: int = call g(x.3, p.0)\n  return n.4\n")),
+        Err(lent.to_string())
+    );
+    assert_eq!(
+        check(&text(
+            "  dup a.1\n  let n.4: int = call g(x.3, p.0)\n  decref a.1\n  return n.4\n"
+        )),
+        Ok(())
+    );
+    assert_eq!(
+        check(&text(
+            "  dup a.1\n  decref p.0\n  let n.4: int = call g(x.3, a.1)\n  return n.4\n"
+        )),
+        Err(lent.to_string())
+    );
+}
+
+/// 呼んだ側が支える値も、所有の数を持つ間に分解すれば、フィールドはその所有から借りる。所有を手放した後は読めない。
+#[test]
+fn a_field_of_a_dupped_borrowed_parameter_ends_with_the_reference() {
+    let text = |body: &str| {
+        format!(
+            "{BOX}entry f\nfn f(borrowed b.0: obj) -> tobj {{\n  dup b.0\n  unpack b.0 Box #0(x.1: tobj)\n{body}}}\n"
+        )
+    };
+    assert_eq!(
+        check(&text("  dup x.1\n  decref b.0\n  return x.1\n")),
+        Ok(())
+    );
+    assert_eq!(
+        check(&text("  decref b.0\n  dup x.1\n  return x.1\n")),
+        Err("`x.1` is duplicated after its owner `b.0` was given up in `f`".to_string())
     );
 }
 
@@ -1971,14 +2233,13 @@ b3:
     assert_eq!(check(text), Ok(()));
 }
 
+/// LIRのリテラルの`switch`は`default`を持たなくてよい。Core IRは持つことを求める(`eml_core_ir`のtests/verify.rs)。
 #[test]
-fn a_literal_switch_without_a_default_is_rejected() {
+fn a_literal_switch_without_a_default_is_accepted() {
     let text =
         "entry main\nfn main(n.0: int) -> int {\n  switch n.0 { 1 -> b1 }\nb1:\n  return 10\n}\n";
-    assert_eq!(
-        check(text),
-        Err("a switch on literals has no default in `main`".to_string())
-    );
+    assert_eq!(check_lowered(text), Ok(()));
+    assert_eq!(check(text), Ok(()));
 }
 
 #[test]
@@ -2018,6 +2279,93 @@ b3:
     assert_eq!(
         check(text),
         Err("a switch has two cases for 1 in `main`".to_string())
+    );
+}
+
+/// 複数のパターンのcase (docs/spec/lir.mdの「`switch`の振り分け」)。どの段も受け、パターンはcaseの間でも重ならず、
+/// 種類がそろい、タグは配置の中にある。複数のパターンのcaseはフィールドを束縛しない。
+#[test]
+fn a_case_of_several_patterns_is_accepted_at_every_level() {
+    let literals = switching(
+        "",
+        "n.0: int",
+        "switch n.0 { 0 | 1 | -2 -> b1, 3 -> b2, _ -> b3 }",
+    );
+    let tags = switching(OPTION, "d.0: tobj", "switch d.0 Option { #0 | #1 -> b1 }");
+    for text in [&literals, &tags] {
+        assert_eq!(check_lowered(text), Ok(()), "{text}");
+        assert_eq!(check_scopes(text), Ok(()), "{text}");
+    }
+}
+
+#[test]
+fn the_patterns_of_a_switch_are_checked_across_its_cases() {
+    let cases = [
+        (
+            switching(
+                "",
+                "n.0: int",
+                "switch n.0 { 0 | 1 -> b1, 1 -> b2, _ -> b3 }",
+            ),
+            "a switch has two cases for 1",
+        ),
+        (
+            switching("", "n.0: int", "switch n.0 { 0 | 0 -> b1, _ -> b2 }"),
+            "a switch has two cases for 0",
+        ),
+        (
+            switching("", "n.0: int", "switch n.0 { 0 | #1 -> b1, _ -> b2 }"),
+            "a switch mixes kinds of cases",
+        ),
+        (
+            switching(OPTION, "d.0: tobj", "switch d.0 Option { #0 | #2 -> b1 }"),
+            "a case names #2, but `Option` has 2 constructors",
+        ),
+        (
+            switching(
+                OPTION,
+                "d.0: tobj",
+                "switch d.0 Option { #0 | #1(x.1: tobj) -> b1 }",
+            ),
+            "a case with several patterns binds fields",
+        ),
+    ];
+    for (text, error) in cases {
+        assert_eq!(layout_error(&text), error, "{text}");
+    }
+}
+
+/// 文字列のパターンも、どれも定数の表にある。
+#[test]
+fn every_string_pattern_of_a_case_is_in_the_table() {
+    let text = switching(
+        "",
+        "s.0: obj",
+        "switch s.0 { \"a\" | \"b\" -> b1, _ -> b2 }",
+    );
+    let mut program = read(&text);
+    let eml_lir::TermKind::Switch { cases, .. } = &mut program.functions[0].blocks[0].term.kind
+    else {
+        panic!("a switch");
+    };
+    cases[0].patterns.push(eml_lir::CasePattern::String(7));
+    assert_eq!(
+        eml_lir::verify_lowered(&program).map_err(|error| error.to_string()),
+        Err("a case refers to string constant 7, which does not exist in `f`".to_string())
+    );
+    cases_without_patterns(&mut program);
+}
+
+/// パターンのないcaseはテキストに書けないが、組み立てたIRでは断る。
+fn cases_without_patterns(program: &mut eml_lir::Program) {
+    let eml_lir::TermKind::Switch { cases, .. } = &mut program.functions[0].blocks[0].term.kind
+    else {
+        panic!("a switch");
+    };
+    cases[0].patterns.clear();
+    assert_eq!(
+        eml_lir::verify_lowered(program).map_err(|error| error.to_string()),
+        Err("a case has no pattern in `f`".to_string())
     );
 }
 
@@ -2427,11 +2775,11 @@ fn a_long_chain_of_switches_is_verified_in_linear_time() {
     );
 }
 
-/// 借りたフィールドへの `switch` が `n` 段続く関数。どの段のフィールドも、引数の `d` を持ち主にする。
-fn borrowed_chain(n: u32) -> String {
-    let mut text = format!(
-        "{BOX}entry f\nfn f(d.0: obj) -> int {{\n  switch d.0 Box {{ #0(y.1: obj) -> b1 }}\n"
-    );
+/// 借りたフィールドへの`switch`が`n`段続く関数`f{k}`。どの段のフィールドも、引数の`d`を持ち主にする。最も深い
+/// フィールドは、`reads`個の引数を借りる関数`many`に`calls`回貸す。
+fn borrowed_chain(k: u32, n: u32, reads: usize, calls: u32) -> String {
+    let mut text =
+        format!("fn f{k}(d.0: obj) -> int {{\n  switch d.0 Box {{ #0(y.1: obj) -> b1 }}\n");
     for i in 1..n {
         text.push_str(&format!(
             "b{i}:\n  switch y.{i} Box {{ #0(y.{}: obj) -> b{} }}\n",
@@ -2439,16 +2787,33 @@ fn borrowed_chain(n: u32) -> String {
             i + 1
         ));
     }
+    text.push_str(&format!("b{n}:\n"));
+    let lent = vec![format!("y.{n}"); reads].join(", ");
+    for i in 1..=calls {
+        text.push_str(&format!("  let r.{}: int = call many({lent})\n", n + i));
+    }
     text.push_str(&format!(
-        "b{n}:\n  dup y.{n}\n  decref d.0\n  decref y.{n}\n  return 1\n}}\n"
+        "  dup y.{n}\n  decref d.0\n  decref y.{n}\n  return 1\n}}\n"
     ));
     text
 }
 
 #[test]
 fn a_long_chain_of_switches_on_borrowed_fields_is_verified_in_linear_time() {
-    // 借りた変数が有効かどうかは、変数と持ち主の所有を1回ずつ見れば決まる。親を1段ずつたどると2乗の時間がかかる
-    let program = read(&borrowed_chain(50_000));
+    // 借りた変数が有効かどうかは、変数と覚えた持ち主の所有を1回ずつ見れば決まる。どの読みも親を1段ずつたどると、
+    // 深さと読みの数の積の時間がかかる。段の数は1つの鎖で上限(`MAX_ORIGIN_DEPTH`)までなので、鎖を4つ置き、最も深い
+    // フィールドを多く読む
+    const DEPTH: u32 = eml_lir::MAX_ORIGIN_DEPTH as u32;
+    const READS: usize = eml_lir::MAX_PARAMS;
+    let params: Vec<String> = (0..READS).map(|i| format!("borrowed a.{i}: obj")).collect();
+    let mut text = format!(
+        "{BOX}entry f0\nfn many({}) -> int {{\n  return 0\n}}\n",
+        params.join(", ")
+    );
+    for k in 0..4 {
+        text.push_str(&borrowed_chain(k, DEPTH, READS, 12));
+    }
+    let program = read(&text);
     let start = std::time::Instant::now();
     assert_eq!(verify(&program), Ok(()));
     let elapsed = start.elapsed();
@@ -2504,9 +2869,10 @@ const EVIDENCE_EXAMPLE: &str = "\
 effect State { get(unit) -> tobj, put(tobj) -> unit }
 entry f
 yields fn f(s.0: tobj) -> tobj {
+  mask #0 = [State*2]
   let w.1: evv = prim evv_get()
   let e.2: ev lin = evidence State(s.0, w.1) [&g, &p]
-  let m.4: evv = prim evv_mask[State*2](w.1)
+  let m.4: evv = prim evv_mask[#0](w.1)
   let r.6: tobj = clause State.get(())
   return r.6
 }
@@ -2833,7 +3199,7 @@ fn an_evidence_names_a_known_effect() {
 fn an_evv_mask_names_known_effects_in_order() {
     let mask = |effects: &str| {
         format!(
-            "{STATE}{COUNTER}{ENTRY}fn f(w.0: evv) -> unit {{\n  let m.1: evv = prim evv_mask[{effects}](w.0)\n  let u.2: unit = prim evv_set(m.1)\n  return u.2\n}}\n"
+            "{STATE}{COUNTER}{ENTRY}fn f(w.0: evv) -> unit {{\n  mask #0 = [{effects}]\n  let m.1: evv = prim evv_mask[#0](w.0)\n  let u.2: unit = prim evv_set(m.1)\n  return u.2\n}}\n"
         )
     };
     assert_eq!(check_lowered(&mask("State*2, Counter")), Ok(()));
@@ -2854,12 +3220,12 @@ fn an_evv_mask_names_known_effects_in_order() {
     let mut program = read(&mask("State"));
     let StmtKind::Let {
         var: _,
-        rhs: Rhs::Prim(Prim::EvvMask(effects), _),
+        rhs: Rhs::Prim(Prim::EvvMask(mask), _),
     } = &mut program.functions[1].blocks[0].stmts[0].kind
     else {
         panic!("not an evv_mask");
     };
-    effects.clear();
+    *mask = program.masks.intern(Vec::new());
     assert_eq!(
         verify_lowered(&program).unwrap_err().message,
         "`prim evv_mask[]` masks no effect"
@@ -2871,7 +3237,7 @@ fn an_evv_mask_names_known_effects_in_order() {
 fn an_evv_mask_names_each_effect_once() {
     assert_eq!(
         check_lowered(&format!(
-            "{STATE}entry f\nfn f(w.0: tobj) -> tobj {{\n  let m.1: evv = prim evv_mask[State, State@1](w.0)\n  return m.1\n}}\n"
+            "{STATE}entry f\nfn f(w.0: tobj) -> tobj {{\n  mask #0 = [State, State@1]\n  let m.1: evv = prim evv_mask[#0](w.0)\n  return m.1\n}}\n"
         )),
         Err(
             "the effects of `prim evv_mask[State, State@1]` are not in ascending order in `f`"
@@ -2884,19 +3250,41 @@ fn an_evv_mask_names_each_effect_once() {
 #[test]
 fn an_evv_mask_item_skips_some_handler() {
     let mut program = read(&format!(
-        "{STATE}entry f\nfn f(w.0: tobj) -> tobj {{\n  let m.1: evv = prim evv_mask[State](w.0)\n  return m.1\n}}\n"
+        "{STATE}entry f\nfn f(w.0: tobj) -> tobj {{\n  mask #0 = [State]\n  let m.1: evv = prim evv_mask[#0](w.0)\n  return m.1\n}}\n"
     ));
     let StmtKind::Let {
         var: _,
-        rhs: Rhs::Prim(Prim::EvvMask(items), _),
+        rhs: Rhs::Prim(Prim::EvvMask(mask), _),
     } = &mut program.functions[0].blocks[0].stmts[0].kind
     else {
         panic!("not an evv_mask");
     };
+    let mut items = program.masks[*mask].to_vec();
     items[0].skip = 0;
+    *mask = program.masks.intern(items);
     assert_eq!(
         verify_lowered(&program).unwrap_err().message,
         "an item of `prim evv_mask[State*0]` skips no handler"
+    );
+}
+
+/// 読み手は表にない`mask`の番号を作らないので、読んだ後で番号を変える。
+#[test]
+fn an_evv_mask_names_a_known_mask() {
+    let mut program = read(&format!(
+        "{STATE}entry f\nfn f(w.0: tobj) -> tobj {{\n  mask #0 = [State]\n  let m.1: evv = prim evv_mask[#0](w.0)\n  return m.1\n}}\n"
+    ));
+    let StmtKind::Let {
+        var: _,
+        rhs: Rhs::Prim(Prim::EvvMask(mask), _),
+    } = &mut program.functions[0].blocks[0].stmts[0].kind
+    else {
+        panic!("not an evv_mask");
+    };
+    *mask = MaskRef(1);
+    assert_eq!(
+        verify_lowered(&program).unwrap_err().message,
+        "`prim evv_mask[#1]` names a mask that is not in the mask table"
     );
 }
 
@@ -4093,6 +4481,56 @@ b1:
 }
 
 #[test]
+fn a_token_live_at_a_tail_call_is_rejected() {
+    let right = "  decref b.3\n  tail call g(a.2)\n";
+    let text = format!("{}{IDENTITY}", token_paths(REBUILT, right));
+    assert_eq!(
+        check(&text),
+        Err("the token `r.4` is still live at a tail call in `f`".to_string())
+    );
+}
+
+/// 経路に残るtokenが2つあれば、番号の小さい方を名指す。
+#[test]
+fn the_first_live_token_is_named() {
+    let text = format!(
+        "{P2}entry f
+fn f(x.0: obj, y.1: obj) -> obj {{
+  unpack x.0 P #0(a.2: obj, b.3: obj)
+  let r.4: token = release x.0 P #0(a.2, b.3)
+  unpack y.1 P #0(c.5: obj, e.6: obj)
+  let s.7: token = release y.1 P #0(c.5, e.6)
+  decref c.5
+  decref e.6
+  let d.8: obj = con P #0(a.2, b.3) reuse s.7
+  return d.8
+}}
+"
+    );
+    assert_eq!(
+        check(&text),
+        Err("the token `r.4` is still live at a return in `f`".to_string())
+    );
+    let kept = text.replace("reuse s.7", "reuse r.4");
+    assert_eq!(
+        check(&kept),
+        Err("the token `s.7` is still live at a return in `f`".to_string())
+    );
+}
+
+/// 片方の行き先でだけtokenを使い、両方が同じブロックへ合流する。
+#[test]
+fn a_token_left_on_one_branch_is_rejected_at_its_jump() {
+    let left = "  let d.5: obj = con P #0(a.2, b.3) reuse r.4\n  jump b3(d.5)\n";
+    let right =
+        "  let d.6: obj = con P #0(a.2, b.3)\n  jump b3(d.6)\nb3(e.7: obj):\n  return e.7\n";
+    assert_eq!(
+        check(&token_paths(left, right)),
+        Err("the token `r.4` is still live at a jump to b3 in `f`".to_string())
+    );
+}
+
+#[test]
 fn a_returned_token_is_rejected() {
     let right = "  decref a.2\n  decref b.3\n  return r.4\n";
     assert_eq!(
@@ -4264,6 +4702,53 @@ fn a_token_release_known_on_one_incoming_path_is_rejected() {
     );
 }
 
+/// 入る道が違う構築子を知っていれば、合流するブロックではどちらも分かっていない。
+#[test]
+fn a_token_release_known_as_different_constructors_is_rejected() {
+    let text = "layout Q { Q(obj, obj), R(obj, obj) }
+entry f
+fn f(x.0: obj, y.1: obj) -> obj {
+  switch x.0 Q { #0(a.3: obj, b.4: obj) -> b1, #1(a.5: obj, b.6: obj) -> b2 }
+b1:
+  jump b3()
+b2:
+  jump b3()
+b3:
+  dup y.1
+  let r.7: token = release x.0 Q #0(_, _)
+  let d.8: obj = con Q #0(y.1, y.1) reuse r.7
+  return d.8
+}
+";
+    assert_eq!(
+        check(text),
+        Err(
+            "`x.0` is released as `Q` #0, but its constructor is not known on this path in `f`"
+                .to_string()
+        )
+    );
+}
+
+/// タグの行き先は、scrutineeの構築子を知った状態で始まる。行き先でtokenだけを返す`release`は通る。
+#[test]
+fn a_token_release_in_a_tag_case_is_accepted() {
+    let text = "layout Q { Q(obj, obj), R(obj, obj) }
+entry f
+fn f(x.0: obj, y.1: obj) -> obj {
+  switch x.0 Q { #0(a.3: obj, b.4: obj) -> b1, #1(a.5: obj, b.6: obj) -> b2 }
+b1:
+  dup y.1
+  let r.7: token = release x.0 Q #0(_, _)
+  let d.8: obj = con Q #1(y.1, y.1) reuse r.7
+  return d.8
+b2:
+  decref y.1
+  return x.0
+}
+";
+    assert_eq!(check(text), Ok(()));
+}
+
 /// エントリの段でも、`tobj` でない行の位置には同じ Repr だけが渡せる。`core.Prelude.++` の引数は `obj` である。
 #[test]
 fn an_int_argument_for_an_obj_extern_parameter_is_rejected_at_the_entry_level() {
@@ -4333,8 +4818,47 @@ b1(q.1: (,){{Vec3{{float, float, float}}, obj}}):
     );
 }
 
-/// 構造体の箱は配置の `con` と同じ形のヒープの物体なので、`box` の束縛は `obj` である。`unbox` は `obj` からも
-/// `tobj` からも構造体を取り出す (docs/spec/lir.md の「値の表現」)。
+/// 構造体の`unpack`のフィールドの印は、葉ごとに、形の葉の印と値の印の小さいほう以上である。入れ子の構造体では、フィールドの
+/// 変数の形の葉を比べる(docs/spec/lir.mdの「Kind の印の検査」)。
+#[test]
+fn a_struct_unpack_field_keeps_the_mark_of_the_shape() {
+    let text = |value: &str, field: &str| {
+        format!(
+            "{PAIR}entry f
+fn f(p.0: (,){{obj poly, int}}{value}) -> int {{
+  unpack p.0 (,) #0(a.1: obj{field}, b.2: int)
+  return b.2
+}}
+"
+        )
+    };
+    assert_eq!(check_lowered(&text(" poly", " poly")), Ok(()));
+    assert_eq!(check_lowered(&text(" poly", " lin")), Ok(()));
+    assert_eq!(check_lowered(&text("", "")), Ok(()));
+    assert_eq!(
+        check_lowered(&text(" poly", "")),
+        Err("field 0 of `(,)` #0 is `a.1` (unr), but the struct has poly in `f`".to_string())
+    );
+    // フィールドの変数の印`poly`はフィールドの印に等しいが、内側の葉は`unr`で、値の葉は`poly`である
+    let nested = |leaf: &str| {
+        format!(
+            "{PAIR}entry f
+fn f(p.0: (,){{(,){{obj poly, int}} poly, int}} poly) -> int {{
+  unpack p.0 (,) #0(q.1: (,){{obj{leaf}, int}} poly, b.2: int)
+  return b.2
+}}
+"
+        )
+    };
+    assert_eq!(check_lowered(&nested(" poly")), Ok(()));
+    assert_eq!(
+        check_lowered(&nested("")),
+        Err("field 0 of `(,)` #0 is `q.1` (unr), but the struct has poly in `f`".to_string())
+    );
+}
+
+/// 構造体の箱は配置の`con`と同じ形のヒープの物体なので、`box`の束縛は`obj`か、束縛の位置で箱を受ける`tobj`である。
+/// `unbox`は`obj`からも`tobj`からも構造体を取り出す(docs/spec/lir.mdの「値の表現」)。
 #[test]
 fn a_struct_box_is_obj() {
     let text = |boxed: &str, from: &str| {
@@ -4350,9 +4874,10 @@ fn f(v.0: Vec3{{float, float, float}}, t.1: {from}) -> Vec3{{float, float, float
     };
     assert_eq!(check_scopes(&text("obj", "obj")), Ok(()));
     assert_eq!(check_scopes(&text("obj", "tobj")), Ok(()));
+    assert_eq!(check_scopes(&text("tobj", "obj")), Ok(()));
     assert_eq!(
-        check_scopes(&text("tobj", "obj")),
-        Err("`b.2` (tobj) is bound to a box of a struct, which is obj in `f`".to_string())
+        check_scopes(&text("int", "obj")),
+        Err("`b.2` (int) is bound to a box of a struct, which is obj in `f`".to_string())
     );
 }
 
@@ -5483,72 +6008,81 @@ fn a_struct_shape_of_an_unknown_layout_with_a_context_leaf_is_rejected() {
     );
 }
 
-/// 宣言する7つの並びのそれぞれで、長さ`n`のものだけを持つプログラムと、`MAX_LIST`を超えたときの誤りの文。
-fn long_lists(n: usize) -> Vec<(String, String)> {
-    let ints = |prefix: &str| -> String {
+/// 宣言する7つの並びのそれぞれで、その並びの上限より`over`だけ長いものだけを持つプログラムと、上限を超えたときの
+/// 誤りの文。
+fn long_lists(over: usize) -> Vec<(String, String)> {
+    let params = eml_lir::MAX_PARAMS + over;
+    let results = eml_lir::MAX_RESULTS + over;
+    let n = eml_lir::MAX_LIST + over;
+    let ints = |prefix: &str, n: usize| -> String {
         (0..n)
             .map(|i| format!("{prefix}.{i}: int"))
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let many = |item: &str| vec![item; n].join(", ");
+    let many = |item: &str, n: usize| vec![item; n].join(", ");
     let main = "entry f\nfn f() -> int {\n  return 0\n}\n";
     vec![
         (
-            format!("{main}fn g({}) -> int {{\n  return 0\n}}\n", ints("x")),
-            format!("`g` has {n} parameters, but a function has at most 32768 in `g`"),
+            format!(
+                "{main}fn g({}) -> int {{\n  return 0\n}}\n",
+                ints("x", params)
+            ),
+            format!("`g` has {params} parameters, but a function has at most 8000 in `g`"),
         ),
         (
             format!(
                 "{main}fn g() -> ({}) {{\n  return ({})\n}}\n",
-                many("int"),
-                many("0")
+                many("int", results),
+                many("0", results)
             ),
-            format!("`g` has {n} results, but a function has at most 32768 in `g`"),
+            format!("`g` has {results} results, but a function has at most 6 in `g`"),
         ),
         (
             format!(
                 "entry f\nfn f() -> int {{\n  jump b1({})\nb1({}):\n  return 0\n}}\n",
-                many("0"),
-                ints("x")
+                many("0", n),
+                ints("x", n)
             ),
             format!("b1 has {n} parameters, but a block has at most 32768 in `f`"),
         ),
         (
-            format!("layout W {{ W({}) }}\n{main}", many("tobj")),
+            format!("layout W {{ W({}) }}\n{main}", many("tobj", n)),
             format!("`W` #0 has {n} fields, but a constructor has at most 32768 in `W`"),
         ),
         (
             format!(
                 "{main}fn h(f.0: tobj) -> tobj {{\n  let r.1: tobj = apply f.0({})\n  return r.1\n}}\n",
-                many("()")
+                many("()", n)
             ),
             format!("an apply has {n} arguments, but an apply has at most 32768 in `h`"),
         ),
         (
-            format!("effect E {{ op({}) -> int }}\n{main}", many("int")),
-            format!("`E.op` has {n} parameters, but an operation has at most 32768 in `E`"),
+            format!("effect E {{ op({}) -> int }}\n{main}", many("int", params)),
+            format!("`E.op` has {params} parameters, but an operation has at most 8000 in `E`"),
         ),
         (
             format!(
                 "cfn \"M.f\" symbol \"c_f\" link [] ({}) -> i64\n{main}",
-                many("i64")
+                many("i64", n)
             ),
             format!("`M.f` has {n} parameters, but a C function has at most 32768 in `M.f`"),
         ),
     ]
 }
 
-/// 関数の引数と`rets`、ブロックの引数、コンストラクタのフィールド、`apply`の引数、操作の引数、`cfn`の引数は、
-/// どれも`MAX_LIST`個まで受け、1つ多ければ断る(docs/spec/lir.mdの「verifier」)。
+/// 関数と操作の引数は`MAX_PARAMS`個まで、関数の結果は`MAX_RESULTS`個まで、ブロックの引数、コンストラクタの
+/// フィールド、`apply`の引数、`cfn`の引数は`MAX_LIST`個まで受け、1つ多ければ断る(docs/spec/lir.mdの「verifier」)。
 #[test]
 fn declared_lists_are_bounded() {
+    assert_eq!(eml_lir::MAX_PARAMS, 8_000);
+    assert_eq!(eml_lir::MAX_RESULTS, 6);
     assert_eq!(eml_lir::MAX_LIST, 32_768);
-    for (text, _) in long_lists(eml_lir::MAX_LIST) {
+    for (text, _) in long_lists(0) {
         let program = read(&text);
         assert_eq!(verify(&program).map_err(|error| error.to_string()), Ok(()));
     }
-    for (text, message) in long_lists(eml_lir::MAX_LIST + 1) {
+    for (text, message) in long_lists(1) {
         let program = read(&text);
         assert_eq!(
             verify_lowered(&program).map_err(|error| error.to_string()),
@@ -5559,4 +6093,60 @@ fn declared_lists_are_bounded() {
             Err(message)
         );
     }
+}
+
+/// 配置のコンストラクタは`MAX_CONSTRUCTORS`個まで受け、1つ多ければ断る。引数のないコンストラクタも数える
+/// (docs/spec/lir.mdの「verifier」)。
+#[test]
+fn declared_constructors_are_bounded() {
+    assert_eq!(eml_lir::MAX_CONSTRUCTORS, 65_536);
+    let layout = |n: usize| {
+        let names: Vec<String> = (0..n).map(|i| format!("C{i}")).collect();
+        read(&format!(
+            "layout T {{ {} }}\nentry f\nfn f() -> int {{\n  return 0\n}}\n",
+            names.join(", ")
+        ))
+    };
+    let program = layout(eml_lir::MAX_CONSTRUCTORS);
+    assert_eq!(verify(&program).map_err(|error| error.to_string()), Ok(()));
+    let program = layout(eml_lir::MAX_CONSTRUCTORS + 1);
+    let message = "`T` has 65537 constructors, but a layout has at most 65536".to_string();
+    assert_eq!(
+        eml_lir::limits(&program).map_err(|error| error.to_string()),
+        Err(format!(
+            "the program exceeds a limit of the LIR: {message} in `T`"
+        ))
+    );
+    assert_eq!(
+        verify(&program).map_err(|error| error.to_string()),
+        Err(format!("{message} in `T`"))
+    );
+}
+
+/// フィールドの上に並ぶ値は`MAX_ORIGIN_DEPTH`個まで受け、1つ多ければ断る(docs/spec/lir.mdの「verifier」)。
+#[test]
+fn the_values_above_a_field_are_bounded() {
+    assert_eq!(eml_lir::MAX_ORIGIN_DEPTH, 16_384);
+    let chain = |depth: usize| {
+        let mut text =
+            "layout Box { Box(obj) }\nentry f\nfn f(borrowed x.0: obj) -> int {\n".to_string();
+        for i in 1..=depth {
+            text.push_str(&format!("  unpack x.{} Box #0(x.{i}: obj)\n", i - 1));
+        }
+        text.push_str("  return 0\n}\n");
+        read(&text)
+    };
+    let program = chain(eml_lir::MAX_ORIGIN_DEPTH);
+    assert_eq!(verify(&program).map_err(|error| error.to_string()), Ok(()));
+    let program = chain(eml_lir::MAX_ORIGIN_DEPTH + 1);
+    let message =
+        "`x.16385` has 16385 values above it, but a field has at most 16384 in `f`".to_string();
+    assert_eq!(
+        eml_lir::limits(&program).map_err(|error| error.to_string()),
+        Err(format!("the program exceeds a limit of the LIR: {message}"))
+    );
+    assert_eq!(
+        verify(&program).map_err(|error| error.to_string()),
+        Err(message)
+    );
 }

@@ -28,19 +28,23 @@ use eml_types::{
 use la_arena::ArenaMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::{CoreFn, Program, Rhs, TermKind};
+use crate::{CoreFn, Program, Rhs, StmtKind, TermKind};
 use eml_lir::origins::{At, Source as Origin, SourceId, SourceKind, Span};
-use eml_lir::{Atom, FALSE, FnIdx, Loc, Mark, Repr, TRUE, VarId, VarInfo};
+use eml_lir::{
+    Atom, Ctor, FALSE, Fields, FnIdx, Loc, Mark, MaskItem, MaskRef, Repr, TRUE, VarId, VarInfo,
+};
 
+use crate::bound::listable;
 use crate::builder::{FnBuilder, Label};
 use expr::{ExternTarget, SplitPath, extern_target};
 use instances::{InstanceKind, Part, Target, function_base, wrapper_name};
 use names::NameTable;
-use pattern::{Known, MatchCtx, Occ, Path, Scrutinee, destructures};
+use pattern::{Known, MatchCtx, OccId, Occs, Path, Scrutinee, destructures};
 use program::{
-    EntryAfter, EntryCall, ProgramBuilder, ShowTarget, Shown, effect_table, recursive_types,
+    EffectIndex, EntryAfter, EntryCall, ProgramBuilder, ShowTarget, Shown, effect_table,
+    recursive_types,
 };
-use types::{StructTypes, mark, split_arrows};
+use types::{StructTypes, split_arrows};
 
 // extern の表の行と std の宣言を照らし合わせる結合テスト (tests/externs.rs) が、translate の箱の位置の Repr の規則で型の Repr を決める。
 // extern の行に構造体は現れないので、構造体にする型も箱の位置の `obj` として読む
@@ -219,17 +223,37 @@ fn numbering(hir: &HirProgram, body: &Body, targets: &ArenaMap<ExprId, Target>) 
 struct Lifted {
     target: FnIdx,
     captured: Vec<LocalId>,
+    /// 組が環境を持つなら、その鍵と、この関数が使うフィールドの変数。このとき`captured`は鍵だけである。
+    environment: Option<(LocalId, Vec<LocalId>)>,
+}
+
+/// 本体のローカル関数の持ち上げの表。
+#[derive(Default)]
+struct LiftedTable {
+    functions: ArenaMap<LocalId, Lifted>,
+    /// 組の環境。鍵は、環境を持つ組の最初の関数である。持ち上げた関数は値を持たないので、鍵の局所変数が環境の値を
+    /// 指す。
+    environments: ArenaMap<LocalId, Environment>,
+}
+
+/// 呼び出しごとに並べるには多い変数を捕まえる組が、代わりに1つの値で受け渡す環境
+/// (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)。
+struct Environment {
+    ctor: Ctor,
+    /// フィールドに入れる変数。フィールドの順に並ぶ。
+    fields: Vec<LocalId>,
+    slots: FxHashMap<LocalId, u32>,
 }
 
 /// HIR の捕まえる変数 `captured` のうちローカル関数を、その持ち上げの捕まえる変数に置き換える。持ち上げの捕まえる
 /// 変数はローカル関数を含まないので、置き換えは1段で済む。
 fn lifted_captures(
-    lifted: &ArenaMap<LocalId, Lifted>,
+    lifted: &LiftedTable,
     captured: impl IntoIterator<Item = LocalId>,
 ) -> Vec<LocalId> {
     let mut locals = BTreeSet::new();
     for local in captured {
-        match lifted.get(local) {
+        match lifted.functions.get(local) {
             Some(function) => locals.extend(function.captured.iter().copied()),
             None => {
                 locals.insert(local);
@@ -245,9 +269,15 @@ fn lifted_captures(
 /// 参照できるのは前の組の関数だけで、`local_groups` は外側の組を入れ子の組より先に並べるので、組の順に1回ずつ求めれば
 /// よい (docs/spec/core-ir.md の「ローカル関数の持ち上げ」)。組の名前は本体より先に束縛するので、関数の番号を取る
 /// 定義の順は `LocalId` の順と同じである。
-fn lifted_functions(body: &Body, program: &mut ProgramBuilder) -> ArenaMap<LocalId, Lifted> {
-    let mut lifted = ArenaMap::default();
-    for group in &body.local_groups {
+fn lifted_functions(
+    hir: &HirProgram,
+    store: &TypeStore,
+    types: &BodyTypes,
+    body: &Body,
+    program: &mut ProgramBuilder,
+) -> LiftedTable {
+    let mut lifted = LiftedTable::default();
+    for (index, group) in (0u32..).zip(&body.local_groups) {
         // 再帰しない組のメンバーは互いを参照しないので、捕まえる変数を共有しなくてよい。共有すると、あるメンバーが
         // 捕まえた `Lin` の値を、ほかのメンバーの呼び出しも受け渡して複製してしまう。再帰する組が捕まえるのは `Unr`
         // の値だけなので、共有しても複製してよい (docs/spec/linearity.md の「基本の規則」)
@@ -257,21 +287,51 @@ fn lifted_functions(body: &Body, program: &mut ProgramBuilder) -> ArenaMap<Local
             group.members.iter().map(std::slice::from_ref).collect()
         };
         for members in sharing {
-            let hir_captured = members
-                .iter()
-                .flat_map(|&member| {
-                    body.closure_captures(local_closure(body, body.local_functions[member]))
-                })
-                .filter(|captured| !members.contains(captured));
-            let captured = lifted_captures(&lifted, hir_captured);
+            let closure = |member| local_closure(body, body.local_functions[member]);
+            let captures = |lifted: &LiftedTable, members: &[LocalId]| {
+                let hir_captured = members
+                    .iter()
+                    .flat_map(|&member| body.closure_captures(closure(member)))
+                    // 再帰する組のメンバーは組を引く表で見分ける。捕まえる変数ごとにメンバーの並びを回ると、組の大きさの
+                    // 2乗になる。再帰しない組の`members`は1つだけである
+                    .filter(|&captured| match group.recursive {
+                        true => body
+                            .group_member(captured)
+                            .is_none_or(|member| member.group != index),
+                        false => !members.contains(&captured),
+                    });
+                lifted_captures(lifted, hir_captured)
+            };
+            let mut captured = captures(&lifted, members);
+            let mut key = None;
+            // 呼び出しごとに並べると、多くの変数を捕まえる関数を何度も呼ぶコードが、捕獲と呼び出しの数の積で育つ
+            if !listable(captured.len()) {
+                let reprs = captured
+                    .into_iter()
+                    .map(|local| {
+                        let repr = match lifted.environments.contains_idx(local) {
+                            true => Repr::Obj,
+                            false => program.repr(hir, store, types.locals[local]),
+                        };
+                        (local, repr)
+                    })
+                    .collect();
+                let first = members[0];
+                lifted
+                    .environments
+                    .insert(first, program.environment(reprs));
+                captured = vec![first];
+                key = Some(first);
+            }
             for &member in members {
-                let closure = local_closure(body, body.local_functions[member]);
-                let target = program.reserve(captured.len() + closure.params.len());
-                lifted.insert(
+                let target = program.reserve(captured.len() + closure(member).params.len());
+                let environment = key.map(|key| (key, captures(&lifted, &[member])));
+                lifted.functions.insert(
                     member,
                     Lifted {
                         target,
                         captured: captured.clone(),
+                        environment,
                     },
                 );
             }
@@ -290,7 +350,7 @@ fn local_closure(body: &Body, lambda: ExprId) -> &Closure {
 
 /// 表の各ローカル関数を、外側の instance の名前を根にした内部の関数に変換する。
 fn lower_local_functions(ctx: BodyCtx<'_>, program: &mut ProgramBuilder) {
-    for (local, function) in ctx.lifted.iter() {
+    for (local, function) in ctx.lifted.functions.iter() {
         let lambda = ctx.body.local_functions[local];
         let closure = local_closure(ctx.body, lambda);
         let name = format!(
@@ -305,7 +365,7 @@ fn lower_local_functions(ctx: BodyCtx<'_>, program: &mut ProgramBuilder) {
                 .iter()
                 .map(|&captured| ctx.types.locals[captured])
                 .collect();
-            ctx.check_captures(lambda_ty, &captured, "local function");
+            ctx.check_captures(lambda_ty, closure.params.len(), &captured, "local function");
         }
         let (params, ret) = ctx.lambda_signature(program, lambda_ty, &closure.params);
         let yields = ctx.resolve(
@@ -319,15 +379,9 @@ fn lower_local_functions(ctx: BodyCtx<'_>, program: &mut ProgramBuilder) {
         let root = ctx.nested_source(program, kind, ctx.body.exprs[lambda].range);
         // ローカル関数は直接呼ばれるために生まれるので、内部の関数でない。値として使う所も、型どおりの ABI のまま
         // 同じ関数を指す (docs/spec/lir.md の「関数の ABI」)
-        let core = FnLowering::new(ctx, program, yields).lower(
-            &name,
-            false,
-            &captured,
-            &params,
-            closure.body,
-            ret,
-            root,
-        );
+        let mut lowering = FnLowering::new(ctx, program, yields);
+        lowering.environment = function.environment.as_ref();
+        let core = lowering.lower(&name, false, &captured, &params, closure.body, ret, root);
         program.finish(function.target, core);
     }
 }
@@ -341,7 +395,8 @@ pub(crate) fn translate(
 ) -> Program {
     let mut instances = instances::collect(hir, typed, entry);
     let struct_types = StructTypes::new(hir, typed, &mut instances.store, recursive_types(hir));
-    let mut builder = ProgramBuilder::new(typed, struct_types);
+    let mut builder = ProgramBuilder::new(hir, typed, struct_types);
+    let effects = builder.effects.clone();
     let store = &instances.store;
     let indices: Vec<FnIdx> = instances
         .list
@@ -403,28 +458,31 @@ pub(crate) fn translate(
                 (
                     Some(pat),
                     builder.repr(hir, store, ty),
-                    mark(store, ty, hir),
+                    builder.mark(hir, store, ty),
                 )
             })
             .collect();
         let forms = continuation_forms(body);
         let numbers = numbering(hir, body, &function.targets);
-        let lifted = lifted_functions(body, &mut builder);
         let types = function
             .types
             .as_deref()
             .unwrap_or_else(|| typed.bodies.get(id).expect("every body is type-checked"));
+        let masks = masks(&mut builder, types);
+        let lifted = lifted_functions(hir, store, types, body, &mut builder);
         let references = references(body, &types.implicit_drops);
-        let ret = (builder.repr(hir, store, ret), mark(store, ret, hir));
+        let ret = (builder.repr(hir, store, ret), builder.mark(hir, store, ret));
         let file_id = hir.modules[id.module].file;
         let file = builder.files.intern(files.path(file_id));
         let line = Cell::new(None);
         let function_name = function_base(hir, &instances.names, id);
         let ctx = BodyCtx {
             hir,
+            effects: &effects,
             body,
             store,
             types,
+            masks: &masks,
             bits: &function.bits,
             targets: &function.targets,
             indices: &indices,
@@ -512,12 +570,32 @@ pub(crate) fn translate(
         strings: builder.strings.values,
         layouts: builder.layouts,
         structs: builder.structs,
-        effects: effect_table(hir, store, typed),
+        masks: builder.masks,
+        effects: effect_table(hir, store, typed, &builder.struct_types),
         files: builder.files.values,
         sources: builder.sources,
         c_functions: builder.c_functions,
         c_handles: builder.c_handles,
     }
+}
+
+/// 本体の`mask`をプログラムの表に入れ、`BodyTypes::mask_table`の順の番号を返す。型検査は項目をrestに現れた順に
+/// 記録するので、ここでエフェクトの番号の順に並べる(docs/spec/core-ir.mdの「変換の規則」)。
+fn masks(builder: &mut ProgramBuilder, types: &BodyTypes) -> Vec<MaskRef> {
+    let ProgramBuilder { effects, masks, .. } = builder;
+    let table = types.mask_table.iter();
+    table
+        .map(|items| {
+            let item = |item: &eml_types::MaskItem| MaskItem {
+                effect: effects.of(item.effect),
+                keep: item.keep,
+                skip: item.skip,
+            };
+            let mut items: Vec<MaskItem> = items.iter().map(item).collect();
+            items.sort_unstable_by_key(|item| item.effect);
+            masks.intern(items)
+        })
+        .collect()
 }
 
 /// エントリの関数がエントリの結果をどう扱うか。REPL の入力なら、`let` は根に置き、式は値を書いた文字列を返す
@@ -619,10 +697,14 @@ fn body_range(body: &Body) -> TextRange {
 #[derive(Clone, Copy)]
 struct BodyCtx<'a> {
     hir: &'a HirProgram,
+    /// エフェクトの番号の表。
+    effects: &'a EffectIndex,
     body: &'a Body,
     /// 型の表。型検査の表に、単相化の代入の結果を足したもの。本体の変換は読むだけである。
     store: &'a TypeStore,
     types: &'a BodyTypes,
+    /// `BodyTypes::mask_table`と同じ順の、`Program.masks`の番号。
+    masks: &'a [MaskRef],
     /// トップレベルの関数の instance の row のビット。本体の中の `RowYield::Var` を解く。
     bits: &'a [bool],
     /// 本体の中の、定義された関数とメソッドへの参照の行き先。
@@ -639,7 +721,7 @@ struct BodyCtx<'a> {
     /// 局所変数ごとの参照の数 (`references`)。
     references: &'a ArenaMap<LocalId, u32>,
     /// 本体のローカル関数ごとの持ち上げた関数 (`lifted_functions`)。
-    lifted: &'a ArenaMap<LocalId, Lifted>,
+    lifted: &'a LiftedTable,
     /// 型検査が確かめた C の関数の形。呼び出しを変換するときに C の表の行を作る。
     c_shapes: &'a FxHashMap<FunctionId, CShape>,
     source: Source<'a>,
@@ -744,25 +826,35 @@ impl BodyCtx<'_> {
         }
     }
 
-    /// 作るクロージャの矢印 `closure_ty` が `Unr` なら、捕まえる値の型 `captured` がすべて `Unr` であることを
-    /// 確かめる。参照の検査と操作の検査は両側を比べるので、両側が同じに誤った印 (`Lin` の値を持つ `unr` の
-    /// クロージャ) には気づけないためである (docs/spec/core-ir.md の
-    /// 「食い違いがないことの検査」)。
-    fn check_captures(&self, closure_ty: TypeId, captured: &[TypeId], what: &str) {
+    /// 作るクロージャの型`closure_ty`の、まだ待つ`arity`個の引数の矢印を順に見て、`Unr`の矢印に着いたら、捕まえる
+    /// 値の型`captured`と前の引数の型がすべて`Unr`であることを確かめる。後の矢印は部分適用の結果の矢印で、その結果は
+    /// 捕まえた値と前の引数を持つためである。参照の検査と操作の検査は両側を比べるので、両側が同じに誤った印
+    /// (`Lin`の値を持つ`unr`のクロージャ)には気づけない(docs/spec/core-ir.mdの「食い違いがないことの検査」)。
+    fn check_captures(&self, closure_ty: TypeId, arity: usize, captured: &[TypeId], what: &str) {
         let store = self.store;
-        let TypeKind::Fn { lin: Lin::Unr, .. } = store.kind(closure_ty) else {
-            return;
-        };
-        for &ty in captured {
-            let linearity = store.linearity(ty);
-            assert!(
-                linearity == Lin::Unr,
-                "internal error: in `{}`, an unr {what} of type `{}` captures a value of type `{}`, whose linearity is {:?}",
-                self.root_name,
-                store.display_linear(closure_ty, &NamesView::canonical(&self.hir.names)),
-                store.display_linear(ty, &NamesView::canonical(&self.hir.names)),
-                linearity,
-            );
+        let restricted = |ty: &TypeId| store.linearity(*ty) != Lin::Unr;
+        let mut held = captured.iter().copied().find(restricted);
+        let mut arrow = closure_ty;
+        for _ in 0..arity {
+            let &TypeKind::Fn {
+                param, lin, ret, ..
+            } = store.kind(arrow)
+            else {
+                unreachable!("the type checker matched parameters with arrows");
+            };
+            if let (Lin::Unr, Some(ty)) = (lin, held) {
+                let names = NamesView::canonical(&self.hir.names);
+                panic!(
+                    "internal error: in `{}`, a {what} of type `{}` reaches the unr arrow of `{}` holding a value of type `{}`, whose linearity is {:?}",
+                    self.root_name,
+                    store.display_linear(closure_ty, &names),
+                    store.display_linear(arrow, &names),
+                    store.display_linear(ty, &names),
+                    store.linearity(ty),
+                );
+            }
+            held = held.or(Some(param).filter(restricted));
+            arrow = ret;
         }
     }
 
@@ -770,7 +862,7 @@ impl BodyCtx<'_> {
     fn typed(&self, program: &mut ProgramBuilder, ty: TypeId) -> (Repr, Mark) {
         (
             program.repr(self.hir, self.store, ty),
-            mark(self.store, ty, self.hir),
+            program.mark(self.hir, self.store, ty),
         )
     }
 
@@ -802,11 +894,20 @@ impl BodyCtx<'_> {
         captured
             .iter()
             .map(|&local| {
-                let ty = *self.types.locals.get(local).expect("every local is typed");
-                let (repr, mark) = self.typed(program, ty);
+                let (repr, mark) = self.typed_capture(program, local);
                 (local, repr, mark)
             })
             .collect()
+    }
+
+    /// 捕まえる変数`local`の値のReprと印。環境の鍵が指すのは関数でなく環境で、印は関数の型の印と同じである。
+    fn typed_capture(&self, program: &mut ProgramBuilder, local: LocalId) -> (Repr, Mark) {
+        let ty = *self.types.locals.get(local).expect("every local is typed");
+        let (repr, mark) = self.typed(program, ty);
+        match self.lifted.environments.contains_idx(local) {
+            true => (Repr::Obj, mark),
+            false => (repr, mark),
+        }
     }
 }
 
@@ -814,7 +915,10 @@ struct FnLowering<'a> {
     ctx: BodyCtx<'a>,
     program: &'a mut ProgramBuilder,
     builder: FnBuilder,
-    locals: ArenaMap<LocalId, Atom>,
+    /// 局所変数の値。関数ごとに作るので、本体の`LocalId`の数でなく、この関数が束縛する数だけの大きさにする。
+    /// 番号で引く表は最も大きな番号まで伸びるので、本体のローカル関数やガードの関数を変換するたびに、本体の大きさに
+    /// 比例する手間がかかる。
+    locals: FxHashMap<LocalId, Atom>,
     contexts: Vec<Ctx>,
     /// この関数で `con` で作った変数の中身。決定木が頭のコンストラクタを知るのに使う。
     cons: FxHashMap<VarId, Known>,
@@ -822,17 +926,21 @@ struct FnLowering<'a> {
     /// この変数になる (docs/spec/core-ir.mdの「変換の規則」)。持ち上げた本体は新しい`FnLowering`が変換するので、
     /// 空から始まる。
     splits: Vec<(SplitPath, Vec<VarId>)>,
-    /// 参照が1つでない局所変数に束縛した `con` の変数。決定木はこれを開かない
-    /// (docs/spec/core-ir.md の「translate が決める印」)。
+    /// 参照が1つでない局所変数に束縛したか、値かガードを調べる決定木の枝が受け取った`con`の変数。決定木はこれを開かない
+    /// (docs/spec/core-ir.mdの「translate が決める印」)。
     shared: FxHashSet<VarId>,
     /// 決定木を出している道 (`pattern.rs`の`Path`)。
     path: Path,
+    /// この関数の値の出現(`pattern.rs`の`Occs`)。
+    occs: Occs,
     /// 持ち上げたガードの関数と、その捕まえる変数。ガードの節点は木の葉の数だけ出うるが、関数は1つである
     /// (docs/spec/core-ir.mdの「変換の規則」)。
     guards: FxHashMap<ExprId, (FnIdx, Vec<LocalId>)>,
     /// 作っている関数が yield しうるか (docs/spec/core-ir.md の
     /// 「`yields` の印」)。この関数の中の handle の節も同じ印にする。
     yields: bool,
+    /// 環境を持つ組のローカル関数の本体なら、その環境の鍵と、この関数が使うフィールドの変数。
+    environment: Option<&'a (LocalId, Vec<LocalId>)>,
 }
 
 impl<'a> FnLowering<'a> {
@@ -842,13 +950,15 @@ impl<'a> FnLowering<'a> {
             program,
             yields,
             builder: FnBuilder::new(),
-            locals: ArenaMap::default(),
+            locals: FxHashMap::default(),
             contexts: Vec::new(),
             cons: FxHashMap::default(),
             splits: Vec::new(),
             shared: FxHashSet::default(),
             path: Path::default(),
+            occs: Occs::default(),
             guards: FxHashMap::default(),
+            environment: None,
         }
     }
 
@@ -904,12 +1014,16 @@ impl<'a> FnLowering<'a> {
         for (local, var) in wrapped {
             let wrapper = self.continuation_wrapper(local);
             // 包んだ `k` は生の継続と同じ値なので、`k` の型の矢印の線形性で決める
-            let k_mark = mark(self.ctx.store, self.ctx.types.locals[local], self.ctx.hir);
+            let k_mark =
+                self.program
+                    .mark(self.ctx.hir, self.ctx.store, self.ctx.types.locals[local]);
             let closure = self.closure(wrapper, vec![Atom::Var(var)], k_mark);
             self.locals.insert(local, closure);
         }
+        self.open_environment();
         for (pat, var, repr, mark) in destructured {
-            self.destructure(pat, Scrutinee::Occ(Occ::Atom(Atom::Var(var)), repr, mark));
+            let occ = self.occs.atom(Atom::Var(var));
+            self.destructure(pat, Scrutinee::Occ(occ, repr, mark));
         }
         self.tail_expr(root, Exit::Return);
         let (ret, ret_mark) = ret;
@@ -960,14 +1074,55 @@ impl<'a> FnLowering<'a> {
         typed: Option<Mark>,
         source: SourceId,
     ) -> Atom {
+        let (function, captured) = self.reserve_lifted(captured, params.len());
+        self.lower_lifted(function, name, yields, &captured, params, root, ret, source);
+        self.lifted_closure(function, &captured, typed)
+    }
+
+    // `lift`の3つの段は、入れ子の持ち上げで再帰の上に残るフレームを小さくするために分ける
+    // (docs/implementation/testing.mdの「深さのコーパス」)
+    #[inline(never)]
+    fn reserve_lifted(
+        &mut self,
+        captured: Vec<LocalId>,
+        params: usize,
+    ) -> (FnIdx, Vec<(LocalId, Repr, Mark)>) {
         let captured = self
             .ctx
             .typed_captures(self.program, &lifted_captures(self.ctx.lifted, captured));
-        let function = self.program.reserve(captured.len() + params.len());
+        let function = self.program.reserve(captured.len() + params);
+        (function, captured)
+    }
+
+    #[inline(never)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the parts of one lifted function"
+    )]
+    fn lower_lifted(
+        &mut self,
+        function: FnIdx,
+        name: String,
+        yields: bool,
+        captured: &[(LocalId, Repr, Mark)],
+        params: &[Param],
+        root: ExprId,
+        ret: (Repr, Mark),
+        source: SourceId,
+    ) {
         let mut core = FnLowering::new(self.ctx, &mut *self.program, yields)
-            .lower(&name, true, &captured, params, root, ret, source);
+            .lower(&name, true, captured, params, root, ret, source);
         core.split = Some(captured.len() as u32);
         self.program.finish(function, core);
+    }
+
+    #[inline(never)]
+    fn lifted_closure(
+        &mut self,
+        function: FnIdx,
+        captured: &[(LocalId, Repr, Mark)],
+        typed: Option<Mark>,
+    ) -> Atom {
         let closure_mark = typed.unwrap_or_else(|| {
             captured
                 .iter()
@@ -975,7 +1130,7 @@ impl<'a> FnLowering<'a> {
         });
         let atoms = captured
             .iter()
-            .map(|&(local, _, _)| self.locals[local])
+            .map(|&(local, _, _)| self.locals[&local])
             .collect();
         self.closure(function, atoms, closure_mark)
     }
@@ -1039,7 +1194,10 @@ impl<'a> FnLowering<'a> {
                     self.stmts(stmts);
                     match tail {
                         Some(tail) => self.tail_expr(*tail, exit),
-                        None => self.deliver(exit, Occ::Atom(Atom::Unit)),
+                        None => {
+                            let unit = self.occs.atom(Atom::Unit);
+                            self.deliver(exit, unit);
+                        }
                     }
                 }
             },
@@ -1079,7 +1237,7 @@ impl<'a> FnLowering<'a> {
     }
 
     /// 値を `exit` に渡す。`return` と続きのラベルには値を作って渡し、文脈には出現のまま渡す。
-    fn deliver(&mut self, exit: Exit, value: Occ) {
+    fn deliver(&mut self, exit: Exit, value: OccId) {
         match exit {
             Exit::Return => {
                 let value = self.materialize(value);
@@ -1094,16 +1252,16 @@ impl<'a> FnLowering<'a> {
     }
 
     /// 文脈に値を渡す。値が分かれば行き先へ直接向かい、分からなければ値の分からない枝の終わりとして扱う。
-    fn select(&mut self, ctx: CtxId, value: Occ) {
+    fn select(&mut self, ctx: CtxId, value: OccId) {
         match &self.contexts[ctx.0] {
             &Ctx::Bool {
                 on_true,
                 on_false,
                 unknown,
-            } => match value {
-                Occ::Atom(Atom::Tag(TRUE)) => self.builder.jump(on_true, Vec::new()),
-                Occ::Atom(Atom::Tag(FALSE)) => self.builder.jump(on_false, Vec::new()),
-                value => {
+            } => match self.occs.as_atom(value) {
+                Some(Atom::Tag(TRUE)) => self.builder.jump(on_true, Vec::new()),
+                Some(Atom::Tag(FALSE)) => self.builder.jump(on_false, Vec::new()),
+                _ => {
                     let value = self.materialize(value);
                     self.builder.jump(unknown, vec![value]);
                 }
@@ -1147,7 +1305,10 @@ impl<'a> FnLowering<'a> {
             match else_branch {
                 Some(else_branch) => self.tail_expr(else_branch, exit),
                 // `else` のない `if` の値は `()` である
-                None => self.deliver(exit, Occ::Atom(Atom::Unit)),
+                None => {
+                    let unit = self.occs.atom(Atom::Unit);
+                    self.deliver(exit, unit);
+                }
             }
         }
     }
@@ -1176,13 +1337,105 @@ impl<'a> FnLowering<'a> {
                         self.bind_pat(*pat, value);
                     }
                 }
-                // 本体を変換する前に持ち上げてあるので、文の位置では何も出さない
-                // (docs/spec/core-ir.md の「ローカル関数の持ち上げ」)
-                HirStmt::Functions(_) => {}
+                // 本体を変換する前に持ち上げてあるので、文の位置で出すのは環境だけである
+                // (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)
+                HirStmt::Functions(functions) => {
+                    for function in functions {
+                        for local in self.ctx.body.pat_bindings(function.pat) {
+                            self.make_environment(local);
+                        }
+                    }
+                }
                 // 式文の値は `Unit` なので捨ててよい
                 HirStmt::Expr(expr) => {
                     self.atom(*expr);
                 }
+            }
+        }
+    }
+
+    /// `local`が組の環境の鍵なら、環境を作る。環境は、ラムダの閉包と同じく、捕まえた値を定義から所有する。
+    fn make_environment(&mut self, local: LocalId) {
+        let ctx = self.ctx;
+        let Some(environment) = ctx.lifted.environments.get(local) else {
+            return;
+        };
+        let lambda = ctx.body.local_functions[local];
+        let previous = self.enter(ctx.body.exprs[lambda].range.start());
+        let args: Vec<Atom> = environment
+            .fields
+            .iter()
+            .map(|field| self.locals[field])
+            .collect();
+        let (repr, mark) = ctx.typed_capture(self.program, local);
+        if cfg!(debug_assertions) {
+            // `unr`の環境は複製してよいので、`unr`でない値を入れると2重に所有する
+            for (&field, &arg) in environment.fields.iter().zip(&args) {
+                let Atom::Var(var) = arg else { continue };
+                assert!(
+                    mark.at_least(self.builder.mark(var)),
+                    "internal error: in `{}`, the environment of `{}` is {} but holds `{}`, which is {}",
+                    ctx.root_name,
+                    ctx.body.locals[local].name,
+                    mark.name(),
+                    ctx.body.locals[field].name,
+                    self.builder.mark(var).name(),
+                );
+            }
+        }
+        let value = self.bind(
+            &ctx.body.locals[local].name,
+            repr,
+            mark,
+            Rhs::Con {
+                ctor: environment.ctor,
+                args,
+            },
+        );
+        self.locals.insert(local, value);
+        self.builder.set_at(previous);
+    }
+
+    /// 環境から、この関数が使うフィールドを入口で取り出す。使う所で読むと、後の読みが環境を生かし、取り出した値の参照が
+    /// 2つになるので、消費する所でその場で更新できない(docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)。
+    fn open_environment(&mut self) {
+        let Some((key, used)) = self.environment else {
+            return;
+        };
+        let ctx = self.ctx;
+        let environment = &ctx.lifted.environments[*key];
+        let Atom::Var(value) = self.locals[key] else {
+            unreachable!("an environment is a variable")
+        };
+        // すべてを使うなら1つの`unpack`で取り出す。`unr`でない環境は、`unr`でないフィールドを残せないので、いつも
+        // この形になる。組のほかの関数だけが使うフィールドは束縛しない。どの関数もすべてを束縛すると、コードが関数と
+        // フィールドの数の積で育つ
+        let whole = used.len() == environment.fields.len();
+        let locals = if whole { &environment.fields } else { used };
+        let mut fields = Vec::with_capacity(locals.len());
+        for &local in locals {
+            let (repr, mark) = ctx.typed_capture(self.program, local);
+            let field = self
+                .builder
+                .var(VarInfo::new(&ctx.body.locals[local].name, repr, mark));
+            self.locals.insert(local, Atom::Var(field));
+            fields.push(field);
+        }
+        let ctor = environment.ctor;
+        if whole {
+            self.builder.emit(StmtKind::Unpack {
+                value,
+                ctor,
+                fields: Fields::every(fields.clone()),
+            });
+            self.drop_unbound(value, &fields);
+        } else {
+            for (local, field) in used.iter().zip(fields) {
+                self.builder.emit(StmtKind::Unpack {
+                    value,
+                    ctor,
+                    fields: Fields::at(environment.slots[local], field),
+                });
             }
         }
     }

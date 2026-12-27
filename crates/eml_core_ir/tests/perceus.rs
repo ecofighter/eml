@@ -3,7 +3,8 @@
 //! tests/perceus.rs にある。
 
 use eml_extern::Extern;
-use eml_lir::liveness::{insert_var, live_after_term, live_in, step_back};
+use eml_lir::liveness::{Vars, insert_var, live_after_term, live_in, step_back};
+use eml_lir::liveset::LiveSets;
 use eml_lir::{Atom, Rhs, StmtKind, VarId};
 
 use crate::common::{function, lir_text};
@@ -285,14 +286,15 @@ fn interpolation_keeps_only_the_accumulator_live_across_holes() {
         .iter()
         .find(|function| function.name == "f")
         .expect("a function `f`");
-    let live_in = live_in(f);
+    let mut sets = LiveSets::default();
+    let live_in = live_in(f, Vars::All, &mut sets);
     let mut calls = 0;
     for block in &f.blocks {
-        let mut live = live_after_term(f, &block.term, &live_in);
+        let mut live = live_after_term(f, &block.term, &live_in, &mut sets);
         block
             .term
             .kind
-            .for_each_atom(|atom| insert_var(&mut live, atom));
+            .for_each_atom(|atom| insert_var(&mut live, atom, Vars::All, &mut sets));
         // 後ろからたどるので、呼び出しに着いたときの `accumulator` は、その後で穴の値をつなぐ `++` の左の引数
         // (組み立て中の文字列) である
         let mut accumulator = None;
@@ -312,12 +314,12 @@ fn interpolation_keeps_only_the_accumulator_live_across_holes() {
                     rhs: Rhs::Call(_),
                 } => {
                     calls += 1;
-                    let others: Vec<VarId> = live.iter().copied().filter(|v| v != var).collect();
+                    let others: Vec<VarId> = sets.iter(live).filter(|v| v != var).collect();
                     assert_eq!(others, Vec::from_iter(accumulator), "{shown}");
                 }
                 _ => {}
             }
-            step_back(stmt, &mut live);
+            step_back(stmt, &mut live, Vars::All, &mut sets);
         }
     }
     // 穴の `display` は小さいので展開されて extern の `show` になり、呼び出しは穴ごとに `g` の1つだけ残る
@@ -558,21 +560,21 @@ fn a_split_after_a_branch_keeps_the_token_for_the_con() {
     );
     insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Reuse), "add"), @r#"
     fn add(st.0: obj, d.1: int) -> obj {
-      unpack st.0 Stats #0(f.2: tobj, f.3: int, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
-      let t.9: enum = extern "core.Prelude.Ord Int.>"(d.1, f.3)
-      switch t.9 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+      unpack st.0 Stats #0[1](f.2: int)
+      let t.3: enum = extern "core.Prelude.Ord Int.>"(d.1, f.2)
+      switch t.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      unpack st.0 Stats #0(f.10: tobj, f.11: int, f.12: obj, f.13: int, f.14: int, f.15: int, f.16: int)
-      jump b3(f.11)
+      unpack st.0 Stats #0[1](f.4: int)
+      jump b3(f.4)
     b2:
       jump b3(d.1)
-    b3(t.17: int):
-      unpack st.0 Stats #0(f.18: tobj, f.19: int, f.20: obj, f.21: int, f.22: int, f.23: int, f.24: int)
-      let d.25: tobj = box d.1
-      let r.26: token = release st.0 Stats #0(f.18, _, f.20, _, _, _, _)
-      let d.27: tobj = con core.Prelude.List #1(d.25, f.18)
-      let d.28: obj = con Stats #0(d.27, t.17, =f.20, =f.21, =f.22, =f.23, =f.24) reuse r.26 in place
-      return d.28
+    b3(t.5: int):
+      unpack st.0 Stats #0(f.6: tobj, f.7: int, f.8: obj, f.9: int, f.10: int, f.11: int, f.12: int)
+      let d.13: tobj = box d.1
+      let r.14: token = release st.0 Stats #0(f.6, _, f.8, _, _, _, _)
+      let d.15: tobj = con core.Prelude.List #1(d.13, f.6)
+      let d.16: obj = con Stats #0(d.15, t.5, =f.8, =f.9, =f.10, =f.11, =f.12) reuse r.14 in place
+      return d.16
     }
     "#);
 }
@@ -608,7 +610,8 @@ const JOBS: &str = "import std.FileIn\n\ndata Job =\n  | Read FileIn.FileIn Int\
 #[test]
 fn guarded_arm_with_a_linear_field_has_no_dup() {
     // ガードの節点で持ち主を開くので、`Lin`の欄と持ち主がガードの呼び出しをまたがない。Perceusは欄を`dup`しない
-    // (docs/spec/core-ir.mdの「変換の規則」)
+    // (docs/spec/core-ir.mdの「変換の規則」)。`h.1`はガードの`switch`の2つの行き先で生きているので、`job.0`は
+    // `switch`の前で1回解く(docs/spec/lir.mdの「所有を取る時点」の5.)
     let text = format!(
         "{JOBS}{HIDE}big : Int -> Bool\nbig n = n > 10\n\nf : Job -> <IO> Int\nf job = match job with\n  | Read h n when big n ->\n      FileIn.close h\n      n\n  | other -> finish other\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box g = hide 0 f\n  println (show (g (Read (FileIn.open \"input.txt\") 1)))"
     );
@@ -619,14 +622,13 @@ fn guarded_arm_with_a_linear_field_has_no_dup() {
       switch job.0 Job { #0(h.1: obj lin, n.2: int) -> b1, _ -> b2 }
     b1:
       let t.3: enum = extern "core.Prelude.Ord Int.>"(n.2, 10)
+      release job.0 Job #0(h.1, _)
       switch t.3 core.Prelude.Bool { #0 -> b3, #1 -> b4 }
     b2:
       switch job.0 Job { #0(h.4: obj lin, n.5: int) -> b5, #1 -> b7 }
     b3:
-      release job.0 Job #0(h.1, _)
       jump b6(h.1, n.2)
     b4:
-      release job.0 Job #0(h.1, _)
       let t.6: unit = extern std.FileIn.close(h.1)
       return n.2
     b5:
@@ -638,6 +640,58 @@ fn guarded_arm_with_a_linear_field_has_no_dup() {
     b7:
       let u.10: unit = drop job.0
       return 0
+    }
+    "#);
+}
+
+/// `Lin`の欄が入れ子の持ち主の下にあり、ガードの`switch`の2つの行き先で欄も持ち主も要る形。`switch`の前で2つの
+/// 持ち主を解いても、`Lin`の欄は`dup`しない。ガードの節点が持ち主を開くので、`Lin`の欄とそれを分解した値は一緒に
+/// 生きない(docs/spec/lir.mdの「持ち主を解く」)。同じ形のプログラムは
+/// `tests/ui/run/linearity/guarded_lin_field_under_two_owners.em`で走る。
+#[test]
+fn a_lin_field_under_two_owners_resolved_before_a_guard_has_no_dup() {
+    let text = "import std.FileIn\nimport std.String\n\ndata Job =\n  | Read FileIn.FileIn Int\n  | Idle\n\ndata Wrap =\n  | Wrap Job String\n  | Bare Int\n\ndata Box a = | Box a\n\nhide : Int -> a -> <Panic> Box a\nhide n x = if n <= 0 then Box x else hide (n - 1) x\n\nbig : Int -> Bool\nbig n = n > 10\n\nfinish : Job -> <IO> Int\nfinish job = match job with\n  | Read h n ->\n      FileIn.close h\n      n\n  | Idle -> 0\n\nlens : String -> Int -> <Panic> Int\nlens s n = if n == 0 then String.byte_length s else lens s (n - 1)\n\nf : Wrap -> <IO, Panic> Int\nf w = match w with\n  | Wrap (Read h n) s when big n ->\n      FileIn.close h\n      n + lens s 1\n  | Wrap j s -> finish j + lens s 1\n  | Bare k -> k\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box g = hide 0 f\n  println (show (g (Wrap (Read (FileIn.open \"input.txt\") 1) \"ab\")))";
+    let f = function(&lir_text(text, eml_lir::Pass::Perceus), "f");
+    assert!(!f.contains("dup h"), "{f}");
+    insta::assert_snapshot!(f, @r#"
+    fn f(w.0: obj lin) -> int {
+      switch w.0 Wrap { #0(j.1: tobj lin, s.2: obj) -> b1, #1(k.3: int) -> b2 }
+    b1:
+      switch j.1 Job { #0(h.4: obj lin, n.5: int) -> b3, _ -> b4 }
+    b2:
+      let u.6: unit = drop w.0
+      return k.3
+    b3:
+      let t.7: enum = extern "core.Prelude.Ord Int.>"(n.5, 10)
+      release w.0 Wrap #0(j.1, s.2)
+      release j.1 Job #0(h.4, _)
+      switch t.7 core.Prelude.Bool { #0 -> b5, #1 -> b6 }
+    b4:
+      release w.0 Wrap #0(j.1, s.2)
+      jump b7(j.1, s.2)
+    b5:
+      let d.8: tobj lin = con Job #0(h.4, n.5)
+      jump b7(d.8, s.2)
+    b6:
+      let t.9: unit = extern std.FileIn.close(h.4)
+      let t.10: int = call lens(s.2, 1)
+      decref s.2
+      let t.11: int = extern "core.Prelude.Num Int.+"(n.5, t.10)
+      return t.11
+    b7(j.12: tobj lin, s.13: obj):
+      switch j.12 Job { #0(h.14: obj lin, n.15: int) -> b8, #1 -> b9 }
+    b8:
+      release j.12 Job #0(h.14, _)
+      let t.16: unit = extern std.FileIn.close(h.14)
+      jump b10(n.15)
+    b9:
+      let u.17: unit = drop j.12
+      jump b10(0)
+    b10(t.18: int):
+      let t.19: int = call lens(s.13, 1)
+      decref s.13
+      let t.20: int = extern "core.Prelude.Num Int.+"(t.18, t.19)
+      return t.20
     }
     "#);
 }
@@ -687,4 +741,93 @@ fn a_yielding_guard_captures_fields_not_the_owner() {
       return 0
     }
     ");
+}
+
+/// 射影が読むフィールドだけを束縛する形の`unpack`の所有。
+const PROJECTIONS: &str = "data Res : Lin =\n  | Spent\n  | Res Int\n\nconsume : Res -> Int\nconsume r = match r with\n  | Spent -> 0\n  | Res n -> n\n\ndata Job = | Job { name : String, res : Res, a : Int, b : Int, c : Int, d : Int, e : Int }\n\ndata Ledger : Lin = | Ledger { items : List Int, a : Int, b : Int, c : Int, d : Int, e : Int, f : Int }\n\ntake : Int -> Job -> <Panic> Res\ntake n j = if n > 0 then take (n - 1) j else j.res\n\nitems : Int -> Ledger -> <Panic> (List Int, List Int)\nitems n l = if n > 0 then items (n - 1) l else\n  let xs = l.items\n  (xs, xs)\n\nthird : Int -> (String, String, String, String, String, String, String) -> <Panic> String\nthird n t = if n > 0 then third (n - 1) t else t.2\n\nkeep : Int -> (String, String, String, String, String, String, String) -> <Panic> (String, Int, Int, Int, Int, Int, Int)\nkeep n p = if n > 0 then keep (n - 1) p else (p.0, 1, 2, 3, 4, 5, 6)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  println (show (consume (take 1 (Job { name = \"build\", res = Res 42, a = 1, b = 2, c = 3, d = 4, e = 5 }))))\n  let (xs, ys) = items 1 (Ledger { items = [1, 2], a = 1, b = 2, c = 3, d = 4, e = 5, f = 6 })\n  println (show xs)\n  println (show ys)\n  println (third 1 (\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"))\n  println (keep 1 (\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\")).0";
+
+#[test]
+fn a_projected_linear_field_moves_out_with_a_release() {
+    // 線形なフィールドは`dup`できないので、値を`release`してフィールドの参照を受け取る。ほかの位置は`_`で、値と
+    // ともに手放す。値は`decref`しない(docs/spec/lir.mdの「Perceus」)
+    let ir = lir_text(PROJECTIONS, eml_lir::Pass::Perceus);
+    insta::assert_snapshot!(function(&ir, "take"), @r#"
+    fn take(n.0: int, j.1: obj lin) -> tobj lin {
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      unpack j.1 Job #0[1](f.3: tobj lin)
+      release j.1 Job #0(_, f.3, _, _, _, _, _)
+      return f.3
+    b2:
+      let t.4: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call take(t.4, j.1)
+    }
+    "#);
+}
+
+#[test]
+fn a_field_projected_from_a_linear_value_is_dupped_before_the_drop() {
+    // `Lin`の値から`unr`のフィールドだけを取り出すので、translateが値を`drop`し、Perceusはその前にフィールドを`dup`する
+    let ir = lir_text(PROJECTIONS, eml_lir::Pass::Perceus);
+    insta::assert_snapshot!(function(&ir, "items"), @r#"
+    fn items(n.0: int, l.1: obj lin) -> (tobj, tobj) {
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      unpack l.1 Ledger #0[0](f.3: tobj)
+      dup f.3
+      let u.4: unit = drop l.1
+      dup f.3
+      return (f.3, f.3)
+    b2:
+      let t.5: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call items(t.5, l.1)
+    }
+    "#);
+}
+
+#[test]
+fn the_last_projection_of_an_owned_value_releases_its_slot() {
+    // `release`は束縛した場所にだけ名前を書き、ほかの位置は`_`である
+    let ir = lir_text(PROJECTIONS, eml_lir::Pass::Perceus);
+    insta::assert_snapshot!(function(&ir, "third"), @r#"
+    fn third(n.0: int, t.1: obj) -> obj {
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      unpack t.1 (,,,,,,) #0[2](f.3: obj)
+      release t.1 (,,,,,,) #0(_, _, f.3, _, _, _, _)
+      return f.3
+    b2:
+      let t.4: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call third(t.4, t.1)
+    }
+    "#);
+}
+
+#[test]
+fn a_projection_into_a_new_value_reuses_the_box() {
+    // 一意な値の箱をtokenにし、射影した要素は同じ位置に残るので書かない(`=`)
+    let ir = lir_text(PROJECTIONS, eml_lir::Pass::Reuse);
+    insta::assert_snapshot!(function(&ir, "keep"), @r#"
+    fn keep(n.0: int, p.1: obj) -> obj {
+      let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      unpack p.1 (,,,,,,) #0[0](f.3: obj)
+      let b.4: tobj = box 1
+      let b.5: tobj = box 2
+      let b.6: tobj = box 3
+      let b.7: tobj = box 4
+      let b.8: tobj = box 5
+      let b.9: tobj = box 6
+      let r.10: token = release p.1 (,,,,,,) #0(f.3, _, _, _, _, _, _)
+      let d.11: obj = con (,,,,,,) #0(=f.3, b.4, b.5, b.6, b.7, b.8, b.9) reuse r.10 in place
+      return d.11
+    b2:
+      let t.12: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call keep(t.12, p.1)
+    }
+    "#);
 }

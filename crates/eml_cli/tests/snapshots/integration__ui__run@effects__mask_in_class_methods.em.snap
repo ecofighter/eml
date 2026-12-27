@@ -1,0 +1,18 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/effects/mask_in_class_methods.em
+---
+--- stdout ---
+out 1
+out 1
+2
+2
+qout 3
+out 2
+out 2
+out 2
+out 2
+qout 4
+ok
+--- stderr ---

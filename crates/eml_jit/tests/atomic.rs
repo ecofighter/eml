@@ -92,14 +92,17 @@ fn add_is_one_instruction() {
         brif v16, block2, block3
 
     block2 cold:
-        v17 = iconst.i64 0
-        return v17  ; v17 = 0
+        jump block6
 
     block3:
-        v18 = iconst.i64 3
-        v19 = atomic_rmw.i64 notrap aligned add v1, v18  ; v18 = 3
-        v20 = iadd v19, v18  ; v18 = 3
-        return v20
+        v17 = iconst.i64 3
+        v18 = atomic_rmw.i64 notrap aligned add v1, v17  ; v17 = 3
+        v19 = iadd v18, v17  ; v17 = 3
+        return v19
+
+    block6 cold:
+        v20 = iconst.i64 0
+        return v20  ; v20 = 0
     }
     ");
 }
@@ -147,14 +150,17 @@ fn load_and_store_are_one_instruction() {
         brif v16, block2, block3
 
     block2 cold:
-        v17 = iconst.i64 0
-        return v17  ; v17 = 0
+        jump block6
 
     block3:
-        v18 = atomic_load.i64 notrap aligned v1
-        atomic_store notrap aligned v18, v1
-        v19 = iconst.i64 1
-        return v18
+        v17 = atomic_load.i64 notrap aligned v1
+        atomic_store notrap aligned v17, v1
+        v18 = iconst.i64 1
+        return v17
+
+    block6 cold:
+        v19 = iconst.i64 0
+        return v19  ; v19 = 0
     }
     ");
 }
@@ -172,12 +178,12 @@ fn checked_calls_the_entry() {
     function %f:f(i64, i64) -> i64 tail {
         sig0 = (i64, i64) -> i64 tail
         sig1 = (i64, i64, i64) -> i64 tail
-        sig2 = (i64, i64) c
-        sig3 = (i64, i64, i64) -> i64 c
+        sig2 = (i64, i64, i64) -> i64 c
+        sig3 = (i64, i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
-        fn2 = %eml_rt_audit_count sig2
-        fn3 = %eml_x_AtomicAdd sig3
+        fn2 = %eml_x_AtomicAdd sig2
+        fn3 = %eml_rt_audit_count sig3
 
     block0(v0: i64, v1: i64):
         v2 = load.i64 notrap aligned v0+72
@@ -208,45 +214,45 @@ fn checked_calls_the_entry() {
         brif v16, block2, block3
 
     block2 cold:
-        v17 = iconst.i64 2
-        call fn2(v0, v17)  ; v17 = 2
-        v18 = iconst.i64 0
-        return v18  ; v18 = 0
+        jump block6
 
     block3:
-        v19 = iconst.i64 3
-        v20 = call fn3(v0, v19, v1)  ; v19 = 3
-        v21 = load.i64 notrap aligned v0+32
-        brif v21, block6, block8
-
-    block6 cold:
-        v22 = func_addr.i64 fn0
-        v23 = iconst.i64 2
-        v24 = call fn1(v0, v22, v23)  ; v23 = 2
-        jump block7
+        v17 = iconst.i64 3
+        v18 = call fn2(v0, v17, v1)  ; v17 = 3
+        v19 = load.i64 notrap aligned v0+32
+        brif v19, block7, block9
 
     block7 cold:
-        v25 = iconst.i64 2
-        call fn2(v0, v25)  ; v25 = 2
-        v26 = iconst.i64 0
-        return v26  ; v26 = 0
+        v20 = func_addr.i64 fn0
+        v21 = iconst.i64 2
+        v22 = call fn1(v0, v20, v21)  ; v21 = 2
+        jump block8
 
-    block8:
-        return v20
+    block8 cold:
+        jump block6
+
+    block9:
+        return v18
+
+    block6 cold:
+        v23 = iconst.i64 2
+        call fn3(v0, v23)  ; v23 = 2
+        v24 = iconst.i64 0
+        return v24  ; v24 = 0
     }
     ");
     insta::assert_snapshot!(both, @"
     function %f:f(i64, i64) -> i64 tail {
         sig0 = (i64, i64) -> i64 tail
         sig1 = (i64, i64, i64) -> i64 tail
-        sig2 = (i64, i64) c
-        sig3 = (i64, i64) -> i64 c
-        sig4 = (i64, i64, i64) -> i64 c
+        sig2 = (i64, i64) -> i64 c
+        sig3 = (i64, i64, i64) -> i64 c
+        sig4 = (i64, i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
-        fn2 = %eml_rt_audit_count sig2
-        fn3 = %eml_x_AtomicLoad sig3
-        fn4 = %eml_x_AtomicStore sig4
+        fn2 = %eml_x_AtomicLoad sig2
+        fn3 = %eml_x_AtomicStore sig3
+        fn4 = %eml_rt_audit_count sig4
 
     block0(v0: i64, v1: i64):
         v2 = load.i64 notrap aligned v0+72
@@ -277,47 +283,44 @@ fn checked_calls_the_entry() {
         brif v16, block2, block3
 
     block2 cold:
-        v17 = iconst.i64 2
-        call fn2(v0, v17)  ; v17 = 2
-        v18 = iconst.i64 0
-        return v18  ; v18 = 0
+        jump block6
 
     block3:
-        v19 = call fn3(v0, v1)
-        v20 = load.i64 notrap aligned v0+32
-        brif v20, block6, block8
-
-    block6 cold:
-        v21 = func_addr.i64 fn0
-        v22 = iconst.i64 2
-        v23 = call fn1(v0, v21, v22)  ; v22 = 2
-        jump block7
+        v17 = call fn2(v0, v1)
+        v18 = load.i64 notrap aligned v0+32
+        brif v18, block7, block9
 
     block7 cold:
-        v24 = iconst.i64 2
-        call fn2(v0, v24)  ; v24 = 2
-        v25 = iconst.i64 0
-        return v25  ; v25 = 0
+        v19 = func_addr.i64 fn0
+        v20 = iconst.i64 2
+        v21 = call fn1(v0, v19, v20)  ; v20 = 2
+        jump block8
 
-    block8:
-        v26 = call fn4(v0, v19, v1)
-        v27 = load.i64 notrap aligned v0+32
-        brif v27, block9, block11
+    block8 cold:
+        jump block6
 
-    block9 cold:
-        v28 = func_addr.i64 fn0
-        v29 = iconst.i64 10
-        v30 = call fn1(v0, v28, v29)  ; v29 = 10
-        jump block10
+    block9:
+        v22 = call fn3(v0, v17, v1)
+        v23 = load.i64 notrap aligned v0+32
+        brif v23, block10, block12
 
     block10 cold:
-        v31 = iconst.i64 2
-        call fn2(v0, v31)  ; v31 = 2
-        v32 = iconst.i64 0
-        return v32  ; v32 = 0
+        v24 = func_addr.i64 fn0
+        v25 = iconst.i64 10
+        v26 = call fn1(v0, v24, v25)  ; v25 = 10
+        jump block11
 
-    block11:
-        return v19
+    block11 cold:
+        jump block6
+
+    block12:
+        return v17
+
+    block6 cold:
+        v27 = iconst.i64 2
+        call fn4(v0, v27)  ; v27 = 2
+        v28 = iconst.i64 0
+        return v28  ; v28 = 0
     }
     ");
 }

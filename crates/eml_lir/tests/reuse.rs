@@ -183,6 +183,30 @@ fn fresh(st.0: obj) -> obj {
 }
 
 #[test]
+fn a_constructor_known_on_one_path_into_a_join_is_not_known_after_it() {
+    // 合流の後で分かっている構築子は共通部分である。片方の道だけの事実で`decref`を元にすると、箱の形を取り違える
+    let unpack = "  unpack x.0 Stats #0(n.2: int, k.3: int)\n";
+    for (first, second) in [(unpack, ""), ("", unpack)] {
+        assert_unchanged(&format!(
+            "{BOOL}layout Stats {{ Stats(int, int) }}
+entry f
+fn f(x.0: obj, c.1: enum) -> obj {{
+  switch c.1 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+b1:
+{first}  jump b3()
+b2:
+{second}  jump b3()
+b3():
+  decref x.0
+  let d.4: obj = con Stats #0(1, 2)
+  return d.4
+}}
+"
+        ));
+    }
+}
+
+#[test]
 fn a_token_flows_into_switch_targets_and_is_dropped_where_unused() {
     let text = format!(
         "{BOOL}{P2}entry f
@@ -468,6 +492,57 @@ fn a_release_does_not_move_above_a_use_of_an_unkept_field() {
 }
 
 #[test]
+fn a_release_moves_up_over_any_number_of_unrelated_statements() {
+    // `con`と`release`の間の文は、どれも`ys`を分解した変数を使わない
+    for between in [1, 7, 8, 9, 63, 64, 65, 300] {
+        let mut body = "  let x.3: int = unbox x.12
+  let t.13: tobj = box x.3
+  let d.7: tobj = con core.Prelude.List #1(t.13, acc.1)
+"
+        .to_string();
+        for var in 100..100 + between {
+            body += &format!("  let n.{var}: int = extern \"core.Prelude.Num Int.+\"(x.3, 1)\n");
+        }
+        body += "  release ys.2 core.Prelude.List #1(_, rest.4)\n  tail call go(d.7, rest.4)\n";
+        let text = reuse_text(&map_loop("", &body));
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        let con = lines
+            .iter()
+            .position(|line| line.contains(" reuse r."))
+            .unwrap_or_else(|| panic!("no reuse with {between} statements between\n{text}"));
+        assert!(lines[con - 1].contains(": token = release ys."), "{text}");
+    }
+}
+
+#[test]
+fn a_release_does_not_move_above_a_use_of_a_nested_field() {
+    // `v{depth}`は、手放す`x`から`depth`段の分解で束縛した変数である。どの深さでも、`release`の後では使えない。
+    // `w{depth}`はその隣のフィールドで、分解の入れ子の番号の区間の、反対の端に来る
+    for depth in [1, 2, 3, 4, 7, 8, 9, 64] {
+        for field in ["v", "w"] {
+            let mut body = String::new();
+            for at in 1..=depth {
+                let outer = if at == 1 { 0 } else { 99 + at };
+                let (v, w) = (100 + at, 1000 + at);
+                body += &format!("  unpack v.{outer} P #0(v.{v}: obj, w.{w}: obj)\n");
+            }
+            let used = depth + if field == "v" { 100 } else { 1000 };
+            assert_unchanged(&format!(
+                "{P2}entry f
+fn f(v.0: obj, s.1: obj, t.2: obj) -> obj {{
+{body}  let e.3: obj = con P #0(s.1, t.2)
+  dup {field}.{used}
+  let g.4: obj = con P #0({field}.{used}, e.3)
+  decref v.0
+  return g.4
+}}
+"
+            ));
+        }
+    }
+}
+
+#[test]
 fn a_release_does_not_move_across_a_yielding_call() {
     assert_unchanged(&map_loop(
         "yields ",
@@ -480,6 +555,108 @@ fn a_release_does_not_move_across_a_yielding_call() {
   return d.7
 ",
     ));
+}
+
+#[test]
+fn a_release_does_not_move_when_most_variables_are_its_fields() {
+    // 変数は8個で、`v.0`から分解した変数がその半分を占める。使う位置の木では、`v.0`の区間を根のすぐ下の節点が1つで受ける
+    assert_unchanged(&format!(
+        "{P2}entry f
+fn f(v.0: obj, s.1: obj) -> obj {{
+  unpack v.0 P #0(v.101: obj, w.1001: obj)
+  unpack v.101 P #0(v.102: obj, w.1002: obj)
+  dup s.1
+  let e.3: obj = con P #0(s.1, s.1)
+  dup w.1002
+  let g.4: obj = con P #0(w.1002, e.3)
+  decref v.0
+  return g.4
+}}
+"
+    ));
+}
+
+#[test]
+fn a_release_moves_above_uses_of_all_its_kept_fields() {
+    // 残すフィールドはどれも、上げた`release`の後に所有になる。`con`との間で、どの順に使っても越えられる
+    for (first, second) in [("a.2", "b.3"), ("b.3", "a.2")] {
+        let text = reuse_text(&format!(
+            "{P2}entry f
+fn f(x.0: obj, q.1: obj) -> obj {{
+  unpack x.0 P #0(a.2: obj, b.3: obj)
+  dup q.1
+  let d.4: obj = con P #0(q.1, q.1)
+  let n.5: int = extern std.String.byte_length({first})
+  let m.6: int = extern std.String.byte_length({second})
+  release x.0 P #0(a.2, b.3)
+  let e.7: obj = con P #0(a.2, b.3)
+  let g.8: obj = con P #0(d.4, e.7)
+  return g.8
+}}
+"
+        ));
+        let release = text.find(": token = release x.").expect("a token");
+        let con = text.find("let d.").expect("the first con");
+        assert!(release < con, "{text}");
+    }
+}
+
+#[test]
+fn a_release_moves_within_a_later_block_after_a_move_in_an_earlier_one() {
+    // 使いの位置は関数全体の通し番号で持つ。前のブロックで1つ上げた後も、後のブロックの中の位置で決める。`b1`の
+    // `release`は`con`の直前へ上がり、`b2`の`release`は、残さない`c.13`の使いを越えない
+    let text = reuse_text(&format!(
+        "{BOOL}{P2}entry f
+fn f(x.0: obj, y.1: obj, q.2: obj, c.3: enum) -> obj {{
+  unpack x.0 P #0(a.4: obj, b.5: obj)
+  dup q.2
+  let d.6: obj = con P #0(q.2, q.2)
+  release x.0 P #0(a.4, b.5)
+  switch c.3 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+b1:
+  unpack y.1 P #0(c.7: obj, e.8: obj)
+  let g.9: obj = con P #0(a.4, b.5)
+  release y.1 P #0(c.7, e.8)
+  let h.10: obj = con P #0(c.7, e.8)
+  let i.11: obj = con P #0(g.9, h.10)
+  let j.12: obj = con P #0(d.6, i.11)
+  return j.12
+b2:
+  unpack y.1 P #0(c.13: obj, e.14: obj)
+  let g.15: obj = con P #0(a.4, b.5)
+  let n.16: int = extern std.String.byte_length(c.13)
+  release y.1 P #0(_, e.14)
+  let i.17: obj = con P #0(g.15, e.14)
+  let j.18: obj = con P #0(d.6, i.17)
+  return j.18
+}}
+"
+    ));
+    insta::assert_snapshot!(function(&text, "f"), @"
+    fn f(x.0: obj, y.1: obj, q.2: obj, c.3: enum) -> obj {
+      unpack x.0 P #0(a.4: obj, b.5: obj)
+      dup q.2
+      let r.6: token = release x.0 P #0(a.4, b.5)
+      let d.7: obj = con P #0(q.2, q.2) reuse r.6 in place
+      switch c.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      unpack y.1 P #0(c.8: obj, e.9: obj)
+      let r.10: token = release y.1 P #0(c.8, e.9)
+      let g.11: obj = con P #0(a.4, b.5) reuse r.10 in place
+      let h.12: obj = con P #0(c.8, e.9)
+      let i.13: obj = con P #0(g.11, h.12)
+      let j.14: obj = con P #0(d.7, i.13)
+      return j.14
+    b2:
+      unpack y.1 P #0(c.15: obj, e.16: obj)
+      let g.17: obj = con P #0(a.4, b.5)
+      let n.18: int = extern std.String.byte_length(c.15)
+      let r.19: token = release y.1 P #0(_, e.16)
+      let i.20: obj = con P #0(g.17, =e.16) reuse r.19 in place
+      let j.21: obj = con P #0(d.7, i.20)
+      return j.21
+    }
+    ");
 }
 
 #[test]
@@ -615,6 +792,72 @@ fn f(x.0: obj, q.1: obj) -> obj {{
 }
 
 #[test]
+fn a_release_does_not_move_to_the_con_that_is_the_last_use() {
+    // `d.4`の`con`は、残すフィールドを分解した変数を使うので越えられず、その直前も上げる先でない
+    let text = format!(
+        "{P2}layout Box {{ Box(obj) }}
+entry f
+fn f(x.0: obj) -> obj {{
+  unpack x.0 P #0(a.1: obj, b.2: obj)
+  unpack a.1 Box #0(c.3: obj)
+  dup c.3
+  dup c.3
+  let d.4: obj = con P #0(c.3, c.3)
+  release x.0 P #0(a.1, _)
+  let e.5: obj = con P #0(d.4, a.1)
+  return e.5
+}}
+"
+    );
+    insta::assert_snapshot!(function(&reuse_text(&text), "f"), @"
+    fn f(x.0: obj) -> obj {
+      unpack x.0 P #0(a.1: obj, b.2: obj)
+      unpack a.1 Box #0(c.3: obj)
+      dup c.3
+      dup c.3
+      let d.4: obj = con P #0(c.3, c.3)
+      let r.5: token = release x.0 P #0(a.1, _)
+      let e.6: obj = con P #0(d.4, a.1) reuse r.5 in place
+      return e.6
+    }
+    ");
+}
+
+#[test]
+fn a_release_does_not_move_above_the_release_that_owns_its_value() {
+    // `x.0`の`release`が`e.3`の前へ上がった後も、元の位置の文は`a.5`を使う。`a.5`の`release`は、それを越えて
+    // `h.4`の前へは上がらない
+    let text = format!(
+        "{P2}entry f
+fn f(x.0: obj, s.1: obj, t.2: obj, u.11: obj, v.12: obj) -> obj {{
+  unpack x.0 P #0(a.5: obj, b.6: obj)
+  unpack a.5 P #0(c.7: obj, d.8: obj)
+  let e.3: obj = con P #0(s.1, t.2)
+  let h.4: obj = con P #0(u.11, v.12)
+  release x.0 P #0(a.5, _)
+  release a.5 P #0(c.7, _)
+  let g.9: obj = con P #0(e.3, c.7)
+  let k.10: obj = con P #0(h.4, g.9)
+  return k.10
+}}
+"
+    );
+    insta::assert_snapshot!(function(&reuse_text(&text), "f"), @"
+    fn f(x.0: obj, s.1: obj, t.2: obj, u.3: obj, v.4: obj) -> obj {
+      unpack x.0 P #0(a.5: obj, b.6: obj)
+      unpack a.5 P #0(c.7: obj, d.8: obj)
+      let r.9: token = release x.0 P #0(a.5, _)
+      let e.10: obj = con P #0(s.1, t.2) reuse r.9 in place
+      let h.11: obj = con P #0(u.3, v.4)
+      let r.12: token = release a.5 P #0(c.7, _)
+      let g.13: obj = con P #0(e.10, c.7) reuse r.12 in place
+      let k.14: obj = con P #0(h.11, g.13)
+      return k.14
+    }
+    ");
+}
+
+#[test]
 fn reuse_of_a_function_does_not_depend_on_the_rest_of_the_program() {
     let f = "\
 fn f(x.0: obj) -> obj {
@@ -688,4 +931,170 @@ internal uniform from 0 fn bump(t.0: Tok{int, float}) -> Tok{int, float} {
       return s.5
     }
     "#);
+}
+
+/// 2つの生の語を持つ配置。分かっている構築子の値の`decref`がtokenの元になる。
+const Q: &str = "layout Q { Q(int, int) }\n";
+
+/// 引数`x.{i}`(`i`は`range`)を分解して手放す文。欄0の変数は`m.{1000 + i}`で、`con Q #0(m.{1000 + i}, ..)`は
+/// `x.{i}`のtokenを使うときだけ欄0を書かない。
+fn released(range: std::ops::Range<usize>) -> String {
+    range
+        .map(|i| {
+            format!(
+                "  unpack x.{i} Q #0(m.{m}: int, n.{n}: int)\n  decref x.{i}\n",
+                m = 1000 + i,
+                n = 2000 + i
+            )
+        })
+        .collect()
+}
+
+/// 引数`x.{i}: obj`の並び。読み戻すと変数は定義の順に番号を振り直すので、`params`の後の変数の番号はずれる。
+fn params(range: std::ops::Range<usize>) -> String {
+    range.map(|i| format!(", x.{i}: obj")).collect()
+}
+
+fn decrefs(range: std::ops::Range<usize>) -> String {
+    range.map(|i| format!("  decref x.{i}\n")).collect()
+}
+
+/// `needle`を含む行の数。
+fn lines_with(text: &str, needle: &str) -> usize {
+    text.lines().filter(|line| line.contains(needle)).count()
+}
+
+/// `needle`を含む最初の行。
+fn line_with<'a>(text: &'a str, needle: &str) -> &'a str {
+    let line = text.lines().find(|line| line.contains(needle));
+    line.unwrap_or_else(|| panic!("no line with {needle:?}\n{text}"))
+}
+
+#[test]
+fn a_source_beyond_the_limit_pushes_out_the_first_token() {
+    // 道は`TOKEN_LIMIT`個のtokenまでしか持たないので、最初のtokenが道を出る。自分のブロックで出たので元の文のまま
+    // 残り、`con`は最も後のtokenを使う。最初のtokenなら欄0を書かずに済んだ(docs/spec/lir.mdの「組の選び方」)
+    let n = reuse::TOKEN_LIMIT + 1;
+    let text = format!(
+        "{Q}entry f
+fn f(c.9999: int{params}) -> obj {{
+{released}  let d.3000: obj = con Q #0(m.1000, c.9999)
+  return d.3000
+}}
+",
+        params = params(0..n),
+        released = released(0..n),
+    );
+    let shown = reuse_text(&text);
+    assert_eq!(lines_with(&shown, ": token = release"), 1, "{shown}");
+    assert!(shown.contains("\n  decref x.1\n"), "{shown}");
+    let last = line_with(&shown, ": token = release");
+    assert!(last.contains(&format!("release x.{n} ")), "{shown}");
+    let con = line_with(&shown, "= con Q");
+    assert!(con.contains(" reuse r.") && !con.contains("=m"), "{shown}");
+}
+
+/// `x.0`のtokenを`switch`の前で作り、`b1`より下で`TOKEN_LIMIT`個の元が`x.0`のtokenを道から押し出す。`b2`は
+/// `x.0`のtokenで欄0を書かずに済む。`evicting`は押し出すブロックの本体で、`b1`か、`b1`の下の`switch`の行き先に置く。
+fn evicted_in_one_arm(nested: bool) -> String {
+    let k = reuse::TOKEN_LIMIT;
+    let evicting = format!(
+        "{released}  let d.3000: obj = con Q #0(m.1000, 1)\n  return d.3000\n",
+        released = released(1..k + 1)
+    );
+    let b1 = if nested {
+        format!(
+            "  switch e.9998 core.Prelude.Bool {{ #0 -> b3, #1 -> b4 }}
+b2:
+  let d.3001: obj = con Q #0(m.1000, 2)
+{decrefs}  return d.3001
+b3:
+{evicting}b4:
+{rest}  return x.1
+",
+            decrefs = decrefs(1..k + 1),
+            rest = decrefs(2..k + 1)
+        )
+    } else {
+        format!(
+            "{evicting}b2:
+  let d.3001: obj = con Q #0(m.1000, 2)
+{decrefs}  return d.3001
+",
+            decrefs = decrefs(1..k + 1)
+        )
+    };
+    format!(
+        "{BOOL}{Q}entry f
+fn f(c.9999: enum, e.9998: enum{params}) -> obj {{
+{released}  switch c.9999 core.Prelude.Bool {{ #0 -> b1, #1 -> b2 }}
+b1:
+{b1}}}
+",
+        params = params(0..k + 1),
+        released = released(0..1),
+    )
+}
+
+#[test]
+fn a_token_pushed_out_in_one_arm_is_dropped_there_and_reused_in_its_sibling() {
+    let shown = reuse_text(&evicted_in_one_arm(false));
+    let f = function(&shown, "f");
+    assert_eq!(lines_with(&f, "drop_token"), 1, "{f}");
+    let (b1, b2) = f.split_once("\nb2:").expect("b2");
+    assert!(b1.contains("b1:\n  drop_token r."), "{f}");
+    assert!(line_with(b2, "= con Q").contains("(=m."), "{f}");
+    assert!(!line_with(b1, "= con Q").contains("=m."), "{f}");
+}
+
+#[test]
+fn a_token_pushed_out_below_a_nested_switch_is_dropped_once_at_the_outer_entry() {
+    // b1より下のどこでも使わないので、b1のエントリで1回だけ手放す。b3とb4は手放さない
+    let shown = reuse_text(&evicted_in_one_arm(true));
+    let f = function(&shown, "f");
+    assert_eq!(lines_with(&f, "drop_token"), 1, "{f}");
+    assert!(f.contains("b1:\n  drop_token r."), "{f}");
+    let (_, b2) = f.split_once("\nb2:").expect("b2");
+    assert!(line_with(b2, "= con Q").contains("(=m."), "{f}");
+}
+
+#[test]
+fn only_the_latest_tokens_cross_a_wide_switch() {
+    // n個の元の後のn + 1腕の`switch`で、腕kはk番目のtokenで欄0を書かずに済む。上限がなければ、どの腕もほかの腕の
+    // tokenをみな手放し、`drop_token`はnの2乗になる。行き先へ渡るのは最後の`TOKEN_LIMIT`個のtokenだけで、ほかの
+    // 腕は渡ったtokenのどれかを、欄0を書いて使う
+    let n = 64;
+    let arms: String = (0..n).map(|k| format!("{k} -> b{}, ", k + 1)).collect();
+    let bodies: String = (0..n)
+        .map(|k| {
+            format!(
+                "b{b}:\n  let d.{d}: obj = con Q #0(m.{m}, 1)\n  return d.{d}\n",
+                b = k + 1,
+                d = 3000 + k,
+                m = 1000 + k
+            )
+        })
+        .collect();
+    let text = format!(
+        "{Q}entry f
+fn f(c.9999: int{params}) -> obj {{
+{released}  switch c.9999 {{ {arms}_ -> b{default} }}
+{bodies}b{default}:
+  let s.9000: obj = extern \"core.Prelude.Show Int.show\"(c.9999)
+  return s.9000
+}}
+",
+        params = params(0..n),
+        released = released(0..n),
+        default = n + 1,
+    );
+    let shown = reuse_text(&text);
+    assert_eq!(lines_with(&shown, " reuse r."), n, "{shown}");
+    let drops = lines_with(&shown, "drop_token");
+    assert!(
+        drops <= reuse::TOKEN_LIMIT * (n + 1),
+        "{drops} drops\n{shown}"
+    );
+    let skips = lines_with(&shown, "(=m.");
+    assert_eq!(skips, reuse::TOKEN_LIMIT, "{shown}");
 }

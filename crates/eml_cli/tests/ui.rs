@@ -125,7 +125,8 @@ pub(super) fn compile(path: &Path, suffix: &str) -> (eml_lir::Trusted, PathBuf, 
     let stderr = render(&compiled.diagnostics, session.files());
     let program = compiled
         .program
-        .unwrap_or_else(|| panic!("unexpected errors:\n{stderr}"));
+        .unwrap_or_else(|| panic!("unexpected errors:\n{stderr}"))
+        .unwrap_or_else(|error| panic!("{error}"));
     let root = path
         .parent()
         .expect("a test file has a directory")
@@ -1062,7 +1063,11 @@ fn a_seed_reorders_two_ready_tasks() {
         &Request::file("run/async/two_ready.em", source),
         &eml_cli::MemorySource(&[]),
     );
-    let program = session.compile().program.expect("the program compiles");
+    let program = session
+        .compile()
+        .program
+        .expect("the program compiles")
+        .unwrap();
     let root = ui_root().join("run/async");
     let path = root.join("two_ready.em");
     let run = |sched| {
@@ -1508,7 +1513,11 @@ fn an_async_file_that_places_no_task_fails() {
         &Request::file("run/async/short.em", source),
         &eml_cli::MemorySource(&[]),
     );
-    let program = session.compile().program.expect("the program compiles");
+    let program = session
+        .compile()
+        .program
+        .expect("the program compiles")
+        .unwrap();
     let root = ui_root().join("run/async");
     let path = root.join("short.em");
     let checked = execute_in(
@@ -1735,7 +1744,11 @@ fn the_stack_mark_sets_the_stack() {
             &Request::file("run/basics/deep.em", source),
             &eml_cli::MemorySource(&[]),
         );
-        session.compile().program.expect("the program compiles")
+        session
+            .compile()
+            .program
+            .expect("the program compiles")
+            .unwrap()
     };
     let root = ui_root().join("run/basics");
     let path = root.join("deep.em");
@@ -1828,7 +1841,11 @@ fn the_max_bytes_mark_sets_the_limit() {
             &Request::file("run/basics/big.em", source),
             &eml_cli::MemorySource(&[]),
         );
-        session.compile().program.expect("the program compiles")
+        session
+            .compile()
+            .program
+            .expect("the program compiles")
+            .unwrap()
     };
     let root = ui_root().join("run/basics");
     let path = root.join("big.em");

@@ -28,9 +28,13 @@ pub struct Limits {
     /// `evv` の長さの上限。
     pub max_evv: usize,
     /// `main`とタスクを走らせるworkerの数。`Control`はworkerごとに止める語を1つ持ち、メインのworkerの語をもう1つ持つ。
-    /// 1以上で`usize::MAX`未満である。
+    /// runが受け付けるのは1以上`MAX_WORKERS`以下である。
     pub workers: usize,
 }
+
+/// 1つのrunのworkerの数の上限。共有のrcの境目の幅は、1つの数を同時に動かすスレッドが`MAX_WORKERS + 1`個までなら足りる
+/// (`rc.rs`のconstのassert、docs/spec/object-model.mdの「上限」)。runの数をここで抑えるのは`sequence::run`である。
+pub const MAX_WORKERS: usize = 1024;
 
 impl Default for Limits {
     fn default() -> Limits {

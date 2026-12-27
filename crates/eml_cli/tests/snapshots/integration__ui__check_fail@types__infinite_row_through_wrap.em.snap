@@ -1,0 +1,10 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/infinite_row_through_wrap.em
+---
+error[E2005]: this expression would have an infinite type
+  --> check-fail/types/infinite_row_through_wrap.em:12:28
+   |
+12 |   let f n = wrap (fn () -> f n)
+   |                            ^^^ infinite type

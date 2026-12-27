@@ -312,6 +312,7 @@ impl Runner<'_> {
             Outcome::Interrupted => writeln!(block, "interrupted").unwrap(),
             Outcome::Exited(code) => writeln!(block, "exited with code {code}").unwrap(),
             Outcome::Unlinked(error) => writeln!(block, "link error: {error}").unwrap(),
+            Outcome::OverLimit(error) => writeln!(block, "error: {error}").unwrap(),
             Outcome::Empty | Outcome::Accepted | Outcome::Rejected => {}
         }
     }
@@ -519,6 +520,33 @@ Async.scope (fn _ ->
             next.outcome
         );
         assert!(closed.leaks.is_none(), "{:?}", closed.leaks);
+    })
+    .unwrap();
+}
+
+/// 入力はそれぞれ新しい一覧でモジュールを読むので、前の入力の後に作ったファイルをimportできる。
+#[test]
+fn an_input_imports_a_module_written_after_an_earlier_input() {
+    eml_cli::on_the_run_thread(|| {
+        let root = crate::common::temp_project("repl-late-module", &[]);
+        let host = CaptureHost::new(root.clone()).without_stdin().into_ref();
+        let mut repl = Repl::new(
+            &RunConfig::new(Clock::virtual_time()),
+            Packages::single(""),
+            Box::new(FsProvider::new(&root)),
+            host,
+        );
+        let missing = repl.eval("import Late");
+        assert!(!matches!(missing.outcome, Outcome::Accepted));
+        fs::write(root.join("Late.em"), "pub one : Int\none = 1\n").unwrap();
+        let imported = repl.eval("import Late");
+        assert!(
+            matches!(imported.outcome, Outcome::Accepted),
+            "{:?}",
+            imported.diagnostics
+        );
+        assert!(repl.close().leaks.is_none(), "the session leaks");
+        let _ = fs::remove_dir_all(&root);
     })
     .unwrap();
 }

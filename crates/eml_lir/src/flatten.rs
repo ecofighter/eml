@@ -32,6 +32,7 @@ pub fn flatten(program: &mut Program) {
                 .collect()
         })
         .collect();
+    let mut offsets = FxHashMap::default();
     for function in &mut program.functions {
         Flattener::new(
             function,
@@ -40,6 +41,7 @@ pub fn flatten(program: &mut Program) {
             &program.effects,
             &program.c_functions,
             &signatures,
+            &mut offsets,
         )
         .run();
     }
@@ -52,12 +54,15 @@ struct Flattener<'a> {
     effects: &'a [EffectInfo],
     c_functions: &'a [CFunction],
     signatures: &'a [Vec<Repr>],
+    /// 構造体の形ごとの、フィールドの最初の葉の位置。場所の形の`unpack`は1つのフィールドだけを束縛するので、
+    /// その位置をフィールドの数に依らずに引くために、パスの中で形ごとに1回だけ作る。
+    offsets: &'a mut FxHashMap<StructId, Vec<usize>>,
     /// 開く前の `ret`。
     ret: Repr,
     /// 構造体の変数の葉。`unit` の位置も `()` として持ち、形の葉 (`Structs::leaves`) と同じ並びにする。
     leaves: FxHashMap<VarId, Vec<Atom>>,
-    /// 消した変数の置き換え先。構造体の `unpack` のフィールドと構造体の `drop` の結果と、戻らない呼び出しの構造体の
-    /// 束縛 (1語の位置の使いを受ける `obj` の変数) である。
+    /// 消した変数の置き換え先。構造体の`unpack`のフィールドと構造体の`drop`の結果と、戻らない呼び出しの構造体の
+    /// 束縛(1語の位置の使いを受ける`obj`の変数)と、構造体の箱を受ける`tobj`の変数(箱の`obj`の変数)である。
     subst: FxHashMap<VarId, Atom>,
     /// 箱の `tobj` のフィールドから `unbox` で取り出した葉から、そのフィールドの変数。葉を箱に戻すときは `box` せずに
     /// フィールドの語を渡す。
@@ -78,6 +83,7 @@ impl<'a> Flattener<'a> {
         effects: &'a [EffectInfo],
         c_functions: &'a [CFunction],
         signatures: &'a [Vec<Repr>],
+        offsets: &'a mut FxHashMap<StructId, Vec<usize>>,
     ) -> Self {
         let ret = function.rets[0].0;
         Flattener {
@@ -87,6 +93,7 @@ impl<'a> Flattener<'a> {
             effects,
             c_functions,
             signatures,
+            offsets,
             ret,
             leaves: FxHashMap::default(),
             subst: FxHashMap::default(),
@@ -260,19 +267,49 @@ impl<'a> Flattener<'a> {
                     return;
                 };
                 // フィールドの変数を値の葉に置き換え、命令は消す
-                let leaves = self.leaves_of(Atom::Var(value)).to_vec();
-                let mut offset = 0;
-                for (&field, &(repr, _)) in fields.iter().zip(&self.structs.shape(id).fields) {
-                    match repr {
-                        Repr::Struct(inner) => {
-                            let count = self.structs.leaves(inner).len();
-                            self.leaves
-                                .insert(field, leaves[offset..offset + count].to_vec());
-                            offset += count;
+                let structs = self.structs;
+                let shape = structs.shape(id);
+                self.offsets.entry(id).or_insert_with(|| {
+                    let mut next = 0;
+                    shape
+                        .fields
+                        .iter()
+                        .map(|&(repr, _)| {
+                            let offset = next;
+                            next += match repr {
+                                Repr::Struct(inner) => structs.leaves(inner).len(),
+                                _ => 1,
+                            };
+                            offset
+                        })
+                        .collect()
+                });
+                let offsets = &self.offsets[&id];
+                let leaves = self.leaves_of(Atom::Var(value));
+                let taken: Vec<(VarId, Option<Vec<Atom>>, Atom)> = fields
+                    .bound()
+                    .map(|(slot, field)| {
+                        let offset = offsets[slot];
+                        match shape.fields[slot].0 {
+                            Repr::Struct(inner) => {
+                                let count = structs.leaves(inner).len();
+                                (
+                                    field,
+                                    Some(leaves[offset..offset + count].to_vec()),
+                                    Atom::Unit,
+                                )
+                            }
+                            _ => (field, None, leaves[offset]),
                         }
-                        _ => {
-                            self.subst.insert(field, leaves[offset]);
-                            offset += 1;
+                    })
+                    .collect();
+                for (field, nested, leaf) in taken {
+                    match nested {
+                        Some(nested) => {
+                            self.leaves.insert(field, nested);
+                        }
+                        None => {
+                            self.subst.insert(field, leaf);
                         }
                     }
                 }
@@ -299,9 +336,19 @@ impl<'a> Flattener<'a> {
             && let Some(id) = self.struct_of(value)
         {
             let leaves = self.leaves_of(value).to_vec();
-            let VarInfo { name, mark, .. } = self.function.vars[var.0 as usize].clone();
+            let VarInfo { name, repr, mark } = self.function.vars[var.0 as usize].clone();
             let rhs = self.build_box(id, &leaves, mark, &name, out);
-            out.push(Stmt::new(self.at, StmtKind::Let { var, rhs }));
+            // `con`が束縛する変数は配置のReprと同じ`obj`でなければならない。束縛の位置の`tobj`の変数が箱を受けるときは、
+            // 新しい`obj`の変数で束縛し、使う所をそれに置き換える。`obj`の値は`tobj`の値でもあるので、使う所の変換は要らない
+            // (docs/spec/lir.mdの「開く」)
+            let boxed = if repr == Repr::Obj {
+                var
+            } else {
+                let boxed = self.fresh(name, Repr::Obj, mark);
+                self.subst.insert(var, Atom::Var(boxed));
+                boxed
+            };
+            out.push(Stmt::new(self.at, StmtKind::Let { var: boxed, rhs }));
             return;
         }
         // 構造体の `drop` は RC の対象の葉ごとの `drop` にする
@@ -486,9 +533,9 @@ impl<'a> Flattener<'a> {
         }
     }
 
-    /// 構造体 `id` の箱 `boxed` を読む `let (..) = unbox boxed L` を `out` に足し、葉を返す。箱の `tobj` のフィールドから
-    /// 得るスカラーの葉と入れ子の構造体は、続けて `unbox` する。`name` と `base` は葉の変数の名前と番号の始まり、
-    /// `bound` は葉の印の上限である。
+    /// 構造体`id`の箱`boxed`を読む`let (..) = unbox boxed L`を`out`に足し、葉を返す。箱の`tobj`のフィールドから
+    /// 得るスカラーの葉と入れ子の構造体は、続けて`unbox`する。`name`と`base`は葉の変数の名前と番号の始まり、
+    /// `bound`は葉の印の上限である。入れ子の再帰は形の深さだけで、表の形の深さは`MAX_STRUCT_DEPTH`以下である。
     fn unbox_struct(
         &mut self,
         boxed: VarId,
@@ -556,9 +603,10 @@ impl<'a> Flattener<'a> {
         leaves
     }
 
-    /// 構造体 `id` の葉 `leaves` を入れた箱を作る `con`。葉は配置の宣言したフィールドの Repr に合わせる。`tobj` の
-    /// フィールドにはスカラーの葉を `box` して入れ、入れ子の構造体は再帰で箱にする。箱のフィールドから取り出した葉は、
-    /// `box` せずにそのフィールドの語を渡す (葉の単位の覗き穴)。足す文は `out` に置く。
+    /// 構造体`id`の葉`leaves`を入れた箱を作る`con`。葉は配置の宣言したフィールドのReprに合わせる。`tobj`の
+    /// フィールドにはスカラーの葉を`box`して入れ、入れ子の構造体は再帰で箱にする。箱のフィールドから取り出した葉は、
+    /// `box`せずにそのフィールドの語を渡す(葉の単位の覗き穴)。足す文は`out`に置く。入れ子の再帰は形の深さだけで、
+    /// 表の形の深さは`MAX_STRUCT_DEPTH`以下である。
     fn build_box(
         &mut self,
         id: StructId,
@@ -737,7 +785,7 @@ fn constant_target(value: Atom, cases: &[Case], default: Option<BlockId>) -> Opt
         Atom::Int(value) => CasePattern::Int(value),
         Atom::Var(_) | Atom::Float(_) | Atom::Unit | Atom::Fn(_) => return None,
     };
-    let matched = cases.iter().find(|case| case.pattern == pattern);
+    let matched = cases.iter().find(|case| case.patterns.contains(&pattern));
     debug_assert!(
         matched.is_none_or(|case| case.fields.is_empty()),
         "a constant has no fields"

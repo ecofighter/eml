@@ -199,7 +199,7 @@ meta: u32         tag (16 ビット) | scan (8 ビット) | info (8 ビット)
 
 関数の値はクロージャの物体で、`Data`の物体である。形、tagの使い方、部分適用は[ネイティブ](native.md)の「関数の値」にある。`eml_heap`は関数の値を読み解かず、ヒープの操作はクロージャをふつうの`Data`の物体として扱う。
 
-- 部分適用で作るクロージャの`lin`ビットは、元のクロージャのビットを写す。捕まえた値のない関数の値 (静的なクロージャ) はビットを立てない。クロージャの印は捕まえた値の印の結びで ([LIR](lir.md)の「Kindの印」)、足す引数は`apply`のオペランドなので`poly`である。`poly`はビットを立てる理由にならない
+- 関数の値は`lin`ビットを持たない。クロージャも、部分適用で作るPAPも、静的なクロージャも同じである(下の「`lin`ビット」)
 - クロージャは `Data` なので token にできるが、reuse の危険はない。クロージャを `release` する命令はなく、reuse のパスが token にするのは、`release` か、構築子が分かっている値の `decref` で手放すデータの箱だけであるためである ([LIR](lir.md) の「reuse の元」)
 
 ### evidence の3つの物体
@@ -363,7 +363,9 @@ meta: u32         tag (16 ビット) | scan (8 ビット) | info (8 ビット)
 - 共有の側では、上限の判定と加減算の間に別のスレッドが割り込める。そこで境目を2つ置く (ヒステリシス)
   - `dup` は、rc が `DUP_LIMIT = MIN + 2^16` より小さければ数を動かさない
   - `decref` は、rc が `DROP_LIMIT = MIN + 2^17` より小さければ数を動かさない
-- 境目を2つにする理由は次のとおりである。境目が1つだと、境目の外の値を読んだ `decref` が加算する前に、別のスレッドの `dup` が数を境目の中に入れ、さらに別の `dup` がそれを見て数えずに飛ばすことがある。その後に最初の `decref` が加算すると、数は境目の外に戻り、数えなかった参照の分だけ実際より少なくなる。2つの境目なら、`dup` を1回でも飛ばした物体の rc は `DUP_LIMIT` より小さい。それを `DROP_LIMIT` まで戻せるのは、rc が `DROP_LIMIT` 以上のうちに読んで、まだ加算していない `decref` だけである。その数は同時に動く worker の数より少ないので、worker が 2^16 未満なら、rc は `DROP_LIMIT` に戻らない。その後の `decref` はすべて飛ばされ、物体は解放されずに残る。数が実際より少なくなっても、参照が残っている物体を解放することはない
+- 境目を2つにする理由は次のとおりである。境目が1つだと、境目の外の値を読んだ`decref`が加算する前に、別のスレッドの`dup`が数を境目の中に入れ、さらに別の`dup`がそれを見て数えずに飛ばすことがある。その後に最初の`decref`が加算すると、数は境目の外に戻り、数えなかった参照の分だけ実際より少なくなる。2つの境目なら、`dup`を1回でも飛ばした物体のrcは`DUP_LIMIT`より小さい。それを`DROP_LIMIT`まで戻せるのは、rcが`DROP_LIMIT`以上のうちに読んで、まだ加算していない`decref`だけである。そのような`decref`の数は次の項の上限に収まるので、rcは`DROP_LIMIT`に戻らない。その後の`decref`はすべて飛ばされ、物体は解放されずに残る。数が実際より少なくなっても、参照が残っている物体を解放することはない
+- 境目の幅`DROP_LIMIT - DUP_LIMIT`と`DUP_LIMIT - MIN`が足りるかは、1つの物体の数について、判定から加減算までの間にいるスレッドの数kで決まる。`dup`を飛ばした数を上げられるのはk個の`decref`までなので、数は`DUP_LIMIT + k`より小さいままで、k ≤ `DROP_LIMIT - DUP_LIMIT`(2^16)なら`DROP_LIMIT`に戻らない。判定を通った`dup`はk個までなので、数は`DUP_LIMIT - k`より小さくならず、k ≤ `DUP_LIMIT - MIN`(2^16)なら`i32`の範囲で巻き戻らない。kは、1つのrunのworkerの数に1を足した数以下である。共有の`dup`と`decref`は`&mut Heap`を取るヒープの操作の中だけにあり、ヒープを持つのはrunのworkerと、分かれた席のメインのworkerだけだからである。runのほかのスレッド(監視のスレッド、poolのスレッド、解決のスレッド、プロファイラのスレッド)とシグナルのハンドラはヒープを持たず、Cのコードはemlのコードも実行系の関数も呼ばない([unsafeの機能](unsafe.md)の「宣言する側の約束」)。runのworkerは`eml_heap::MAX_WORKERS`(1024)個までで、`sequence::run`がそれより多いrunを断る([スケジューラ](scheduler.md)の「runの手順」)。`MAX_WORKERS + 1`が2つの幅のどちらにも収まることは、`rc.rs`のconstのassertが確かめる。同時に使うヒープの数の上限は、語を受ける操作の前提で、呼ぶ側が守る(下の「核の操作」)
+- 1つの共有の物体に届くのは、それを共有したrunのヒープだけである。実行系は、runのworkerごとの`Ctx`をそのrunの中で作り、runの終わりに落とすか漏らす。セッションのrunだけは呼ぶ側の`Ctx`を受け取るが、そのrunはworkerを1つだけ持ち([スケジューラ](scheduler.md)の「runの手順」)、`Ctx`は所有ごと1つのrunに渡る。ヒープの間で値が渡るのは、runの中の`share`と`transfer_back`だけである(下の「`share`」)。runをまたいで生きるもののうち、凍結した領域の物体はrc 0で、どの操作も数を動かさない。`std.Atomic.Counter`の表とCの橋渡しの表は、プロセスに1つずつあるが、ヒープの語を持たない
 - 張り付いた物体は解放しないが、不死 (rc 0) には変えない。`share` が不死の物体でたどりを止めるので、張り付いた局所の物体を不死にすると、その子が共有の印なしに別のスレッドから届くためである
 
 ### 共有の側
@@ -392,7 +394,7 @@ RC の遷移は、rc の値だけを受け取って次の状態を返す純粋�
     - 成り立つ理由: 初めの `share` は、`lin` の物体の下の rc > 1 の物体に印を付ける (上の項目)。共有の物体の欄は書き換えない (`set_field` の `NotWritable`)。`lin` の値と `poly` の値は `dup` できない ([LIR](lir.md) の「Kind の印の検査」)。そのため、プログラムが `lin` の部分の物体を持つには、道の上の rc -1 の物体を最後の参照として手放し、そこから取り出すしかない。取り出した物体は、もう `lin` の部分にない。手放す前に借りて読んだ値の rc が一時 2 になっても、その入れ物は同じフレームで消費されるので、`share` もほかのスレッドもそこに届かない。`transfer_back` が裏返すのは、根から rc -1 の物体だけを通って届く物体なので、新しい `lin` の部分はできない
     - そのため、送り直しの所有者だけのたどりは、`lin` の部分のどの物体の所有者も受け手に書き換える。`lin` の部分に、ほかの worker から届く道は残らない
 - `receiver` は今の worker ID でもよい。このとき、所有を移しても持ち主は変わらず、`Unr` の値には印を付けるだけである
-- `lin` ビットのない親の中に `lin` ビットの立った子があることは、ふつうに起きる。`poly` の印の `con` (`(a, FileIn)` の組の型は `poly` になる) と、EP の継続のクロージャ (印は捕まえた値の印の結び) は `lin` ビットを持たないが、中の `FileIn` はビットを持つ。このとき `share` の後は、共有の親から局所の `lin` の子が届く。そのため、共有の物体から届いてよいのは、共有か不死の物体か、`lin` ビットの立った局所の物体である
+- `lin`ビットのない親の中に`lin`ビットの立った子があることは、ふつうに起きる。`poly`の印の`con` (`(a, FileIn)`の組の型は`poly`になる)と、`FileIn`を捕まえた関数の値は`lin`ビットを持たないが、中の`FileIn`はビットを持つ。このとき`share`の後は、共有の親から局所の`lin`の子が届く。そのため、共有の物体から届いてよいのは、共有か不死の物体か、`lin`ビットの立った局所の物体である
   - そうした親は、実際には `Lin` の値なので参照は1つで、所有も受け手に移っている。親の最後の参照を手放すのは受け手で、子の所有者の検査とも合う
   - 受け手がその親を手放すとき、親の rc は -1 である。-1 の物体は、参照が自分の1つだけなので、最後の参照として扱い、残すフィールドを `dup` せずに受け取る (下の「核の操作」の `is_last`)。残す `lin` の子を `dup` すると、正しいプログラムでも検査モードの誤りになるためである
 - たどりのコードは、物体への読み書き (生存、rc、`lin` ビット、所有者、子) を `Graph` trait の裏に置いて書く。Verus が、たどりのコードを trait のメソッドの約束の上で、任意のグラフについて証明するためである ([テスト戦略](../implementation/testing.md) の「Verus」)。ヒープの上の実装も証明し、たどりの結果をヒープの抽象のモデルの遷移と結ぶ
@@ -424,15 +426,18 @@ RC の遷移は、rc の値だけを受け取って次の状態を返す純粋�
 ## `lin` ビット
 
 - `info` の `lin` ビットは、検査モードに限らず常に持つ。`par` の fork で、印付けの代わりに所有者を移すのに使うためである ([マルチコア対応の設計](../future/multicore.md) の「`Lin` の物体の所有者の移し替え」)
-- `alloc` と `con_at` は、呼ぶ側が渡す `meta` の `lin` ビットをそのまま書く。どの物体にビットを立てるかは、呼ぶ側が決める。`FileIn` などの extern の資源は作るときに立てる。`con` と `closure` は、Kind の印 ([LIR](lir.md) の「Kind の印」) が `lin` なら立て、`unr` と `poly` なら立てない
+- `alloc`と`con_at`は、呼ぶ側が渡す`meta`の`lin`ビットをそのまま書く。どの物体にビットを立てるかは、呼ぶ側が決める。`FileIn`などのexternの資源は作るときに立てる。`con`は、Kindの印([LIR](lir.md)の「Kind の印」)が`lin`なら立て、`unr`と`poly`なら立てない。関数の値(`closure`、PAP、静的なクロージャ)には立てない
+- 局所の物体がビットを持つ間、それを指す参照はいつもちょうど1つである。`share`はこれを前提に、ビットを持つ局所の物体に印を付けずに移す。そのため、ビットが欠けるのは安全だが、参照が2つになりうる物体にビットを立てると、2つのworkerが原子的でない数を書く
+- ビットを立てるのは、型が`Lin`である間だけである。データの型のKindは型構築子と引数で決まり、値が生きている間は変わらないので、`con`は束縛する変数の印に従える。`freeze`は型を`Unr`の`Array`に替えるので、そのときにビットを下ろす
+- 関数の値は、束縛する変数の印が`lin`でも、参照が1つとは限らない。矢印の線形性は、その関数を今何回呼べるかを表すだけだからである。`once`の矢印を持つクロージャも、`Unr`の値だけを捕まえていれば、部分適用の結果は`Unr`の矢印になりうる。その結果のPAPは元のクロージャを持ち、いくつの参照からも届く。`Lin`の値を捕まえた関数の値が共有になっても、捕まえた物体は自分のビットで移る
 - `poly` のコードで作った `Lin` の物体はビットを持たないので、fork で共有になり、その場の書き換えができなくなる。安全の側に倒れるだけである
-- `reuse_in_place` はヘッダを書かないので、箱の `lin` ビットがそのまま残る。ビットが欠けるのは安全の側である (`share` で印が付いて共有になり、その場の書き換えができなくなるだけ)。危ないのは、ビットが誤って残ることで、`Unr` の値の正しい `dup` を検査モードが誤りにする。印が `lin` の変数の箱がビットを持つとは限らない (`map Some files` のように、`poly` の `$con$Some` が作った箱が `lin` の変数に入る) が、印が `unr` の変数の箱はビットを持たない
+- `reuse_in_place`はヘッダを書かないので、箱の`lin`ビットがそのまま残る。ビットが欠けるのは安全の側である(`share`で印が付いて共有になり、その場の書き換えができなくなるだけ)。危ないのは、ビットが誤って`Unr`の値に残ることである。検査モードは値の正しい`dup`を誤りにし、速いモードでは、上のとおりworkerの間で数が壊れうる。印が`lin`の変数の箱がビットを持つとは限らない(`map Some files`のように、`poly`の`$con$Some`が作った箱が`lin`の変数に入る)が、印が`unr`の変数の箱はビットを持たない
 - そのため、`reuse_in_place` を使ってよいのは、古い物体の印が `unr` のときか、新しい物体の印が `lin` のときである。それ以外は `con_at` で `meta` を書く。検査モードの照らし合わせも、`lin` ビットについては「箱がビットを持ち、新しい `meta` が持たない」ときだけを誤りにする
 - `unpack` と case で得たフィールドの印は、配置の表から確かめられず、translate を信用する ([LIR](lir.md) の「Kind の印の検査」)。検査モードの `lin` ビットの誤り (下の「報告する誤り」) が、これを実行時に覆う
 
 `FileIn` の物体は、`FileIn.open` が作るときにビットを立てる (下の「extern」の「読み手」)。`FileOut` の物体も、`Ctx::fs_open` が作るときに立てる (下の「extern」の「出力のバッファ」)。
 
-`con`と`closure`は、束縛する変数の印が`lin`なら、`alloc_data`の`lin`を真にしてビットを立てる。`apply`の部分適用で作るクロージャは、元のクロージャのビットを写し、捕まえた値のない関数の値はビットを立てない ([ネイティブの実行系](native.md)の「関数の値」)。
+`con`は、束縛する変数の印が`lin`なら、`alloc_data`の`lin`を真にしてビットを立てる。`closure`と`apply`の部分適用は、いつも偽を渡す([ネイティブの実行系](native.md)の「関数の値」)。
 
 ## 核の操作
 
@@ -442,6 +447,7 @@ RC の遷移は、rc の値だけを受け取って次の状態を返す純粋�
 - 参照を消費する操作 (`decref`、`release`、`into_token`など) では、呼ぶ側がその参照を1つ持っている。読むだけの操作 (`field`、`raw`、`is_unique`など) では、呼ぶ側が参照を持っているか、生きている持ち主から借りている。Perceusの借りたフィールド、関数の貸された引数 (呼び出しが戻るまで、呼ぶ側が物体を生かしておく)、基本操作の借用の引数がこれに当たる
 - 物体は、同じ`Heap`が確保したものか、その`Heap`に付けた凍結した塊とその祖先の物体か、同じ`Control`のほかのヒープのページの物体に限る (下の「凍結した領域」、上の「別のスレッドからの解放」)。ほかのヒープのページの物体で受け付けるのは、共有の物体 (rc < 0)、数えない不死の物体 (ダミー。下の「不死の物体の数え方」)、持ち主が今のworkerの局所の物体である。`transfer_back(w, from)`だけは、持ち主が`from`の局所の物体も受け付ける。ID`from`の下でほかのヒープのページに作った値で、ほかのworkerが走らせた`par`の右の子か`compute`の仕事の終わりの値か、`share`が`from`へ所有を移した`lin`の部分である。`transfer_back`はその物体を今のworkerのものにするので、後のどの操作でも上の規則が成り立つ (上の「`transfer_back`」)。数える不死の物体 (`alloc_immortal`で作り、凍結していない物体) は、それを作ったヒープのworkerからだけ届かなければならない。検査モードの`dup`と`decref`はその数を前置きにT2のRelaxedのatomic (`u32_store`) で書く。書くのは持ち主だけでなければならず、ほかのworkerから届けば数が食い違う。検査モードはこれを`CountedImmortal`で断る。`share`と`transfer_back`はたどりが数える不死の物体に届いたときに、`dup`、`decref`、`acquire_immortal`は物体がほかのヒープのページにあるときに断る (下の「不死の物体の数え方」)。速いモードは確かめない。証明のモデルは自分のヒープと付けた塊のブロックだけを持ち、ほかのヒープのページの物体は下の「`unsafe`の核」のT14の読み方で扱う
 - rc が正の物体を書き換えるか、その rc を読んで判定する操作 (下の「報告する誤り」の `WrongOwner` に挙げた操作) では、物体の持ち主が今の worker である (下の「論理的な worker ID」)
+- 1つの共有の物体に届くヒープのうち同時に使われるものは、合わせて`MAX_WORKERS + 1`個以下である。共有の数を動かす操作(`dup`、`decref`、`release`、解放の連鎖、文字列とバイト列の連結など)では、判定から加減算までの間に同じ数を争うスレッドの数が、rcの境目の幅に収まらなければならないためである(上の「上限」)。runはヒープをworkerとメインのworkerにだけ持たせ、workerを`MAX_WORKERS`個までにするので、これが成り立つ
 - 構築中の物体 (`alloc`、`alloc_immortal`、`con_at`、`reuse_in_place` が返し、呼ぶ側がまだペイロードを書き終えていない物体) は一度に1つまでで、それに使えるのは `set_field` と `set_raw` だけである。ほかの操作は、構築中の物体が書き終えていることを前提にする
 
 操作ごとの条件は次の表のとおりである。前提は、下の「検査モードの約束」の3種類 (安全の前提、モデルの前提、検査する前提) に分ける。速いモードは、表の下に挙げる2つ (`foreign`の照らし合わせと、`reuse_in_place`が空のtokenを断ること) を除いて、どれも確かめない。括弧の中は、検査する前提を破ったときに検査モードが返す誤りである。コード生成は、この表を守るコードを出す。
@@ -663,7 +669,7 @@ left が一意 (is_unique)
 | `unboxed_freeze(m)` / `unboxed_thaw(a)` | 消費する | `lin` ビットを下ろすか立てた配列を返す。一意なら `set_lin` でその場で変え、同じ語を返す。一意でなければ、要素を写した物体にビットを付け、元を手放す |
 
 - 誤りは配列と同じである。添字が範囲の外なら、`get` は何も変えずに、`set` は `a` を手放してから `Fault::Index` を返す。`make` は配列の `make` と同じく、確保器が作れる語の数に収まらない長さと、(n + 4) * 8 バイトを今の確保量に足すと上限を超える長さを、何も確保せずに `Fault::Stopped(Stop::MemoryLimit)` で断る。検査モードは、`Raw` でない物体を `WrongKind` で断る
-- `MutUnboxedArray` は `Lin` なので、型付けにより rc はいつも 1 で、`write` (`unboxed_set`) と `fill` はいつもその場で書く。検査モードは `lin` の物体の `dup` を `LinDup` で断るので、共有の `MutUnboxedArray` は生じない。`MutUnboxedArray` の値を作るのは、`lin` を渡した `unboxed_make` と `unboxed_empty`、`unboxed_thaw`、`lin` ビットを持つ配列を写す `unboxed_set` と `unboxed_fill` (速いモードの共有の物体) だけで、どれも `lin` ビットを立てる。そのため、`lin` ビットのない `Lin` の物体は生じない
+- `MutUnboxedArray`は`Lin`なので、型付けによりrcはいつも1で、`write` (`unboxed_set`)と`fill`はいつもその場で書く。検査モードは`lin`の物体の`dup`を`LinDup`で断るので、共有の`MutUnboxedArray`は生じない。`MutUnboxedArray`の値を作るのは、`lin`を渡した`unboxed_make`と`unboxed_empty`、`unboxed_thaw`、`lin`ビットを持つ配列を写す`unboxed_set`と`unboxed_fill` (速いモードの共有の物体)だけで、どれも`lin`ビットを立てる。そのため、`lin`ビットのない`MutUnboxedArray`は生じない
 - 共有の物体の `fill` と `freeze` は型の誤りである。検査モードは `NotUnique` で断り、速いモードは写す。理由は `MutArray` の `freeze` と同じである。`fill` の写しは要素を写さず、`x` で埋めた新しい物体である
 - ヒープの操作は要素を語のスロットの権限で読み書きするので、信頼の一覧に行を足さない
 - Cの関数には、`Heap::unboxed_ptr`が読ませる位置を、`Heap::unboxed_ptr_mut`が書かせる位置を貸す。どちらも要素0の位置を返す。要素0は数の語のすぐ後ろの`slot_ptr(h, UNBOXED_FIRST)`にあり、0から数えてi番目の要素はそこからi語先にある。`Float`の要素も同じ8バイトの語である。要素のない配列も同じ位置を返し、Cはそこから何も読み書きしない。`unboxed_ptr_mut`が貸すのは、ほかのスレッドが読めない物体で、rcが正なら持ち主が今のworkerのものだけである。検査モードは`Raw`でない物体を`WrongKind`で、ほかのスレッドが読める物体を`NotWritable`で断る。ヒープは何も変えない。この位置を貸すのは、同期の呼び出しと、物体が大きい物体のページにあるときの`blocking`の呼び出しである。ほかの`blocking`の呼び出しはCに写しを渡す ([ネイティブの実行系](native.md)の「`blocking`の呼び出し」)。貸している間の約束は下の「`unsafe`の核」のT16である
@@ -1022,7 +1028,7 @@ token の表の項目は、`into_token` と `release_reuse` が添字を使い�
 | 見張りの語 | 待つタスクのいるシグナルのビットを持つ `AtomicU32` の `watched`。シグナルのハンドラが読む |
 | 終わりの欄 | `exit n` の終わりを持つ `AtomicU32` の `end` (0 は開いている、1 は書いた) と、終了コードを持つ `AtomicI64` の `code` |
 | 確保量 | セッションのヒープが OS から取ったページのバイト数を持つ `AtomicUsize` |
-| 上限(`Limits`) | `max_bytes`(確保量)、`max_evv`(`evv`の長さ)、`workers`(`main`とタスクを走らせるworkerの数。`Control::new`は1以上で`usize::MAX`未満を前提にし、runはさらに`u32::MAX`未満かつ`usize::MAX / 2`未満を求める。[スケジューラ](scheduler.md)の「runの手順」)。`Control::new(limits)`で作るときに決め、変えない。既定の値は、`workers`が1で、ほかはどれも`usize::MAX`である |
+| 上限(`Limits`) | `max_bytes`(確保量)、`max_evv`(`evv`の長さ)、`workers`(`main`とタスクを走らせるworkerの数。`Control::new`は1以上で`usize::MAX`未満を前提にし、runはさらに`MAX_WORKERS`(1024)以下を求める。上の「上限」、[スケジューラ](scheduler.md)の「runの手順」)。`Control::new(limits)`で作るときに決め、変えない。既定の値は、`workers`が1で、ほかはどれも`usize::MAX`である |
 
 - 安全点の確かめは`Ctx::poll() -> Result<(), Stop>`である。速い道は止める語が0でないかの1つの比較で、偽なら`Ok`を返す。真なら`#[cold]`の関数が、速い道で読んだビットから`Stop`を決める。優先の順は`Interrupted`、`Terminated`、`MemoryLimit`、`Ended`、`Notice`である。`END`は`Ended`になる。`Notice`は止めることでなく、知らせを集めることを求める。文言は`a signal notice`で、利用者には見せない。`poll`が読む語は自分のworkerの止める語で、止める語ではない。`Ctx`はその語の`Arc`(`Control::word(k)`)を写して持つので、`Ctx`の欄を読み、語を読む2回の読みで済む。ビットを読み直さないのは、その間にほかのスレッドが`clear`すると、どのビットも立っていない値から`Stop`を決めることになるためである。どのビットも立っていない値からは`DepthLimit`を決めるが、それは関数を全域にするためだけで、どの呼ぶ側もビットが立っているときだけ呼ぶので、この道は通らない。`poll`は深さを数えない。呼び出しの深さはネイティブのコードがスタックの上限で確かめる。超えると、タスクの外では`Stop::DepthLimit`でrunを止め、タスクの中では`ResourceLimit`のIOの失敗を起こす([ネイティブの実行系](native.md)の「安全点」と「タスクの上限」)
 - 確保量は、確保器がページを取るときと返すときに数え (上の「確保と解放」)、上限を超えたら `MEMORY` を立てる。ほかのヒープのページの大きい物体を速いモードで空けたスレッドは、そのページのバイト数をすぐに引き、持ち主はページを返すときにもう一度は引かない (上の「別のスレッドからの解放」)。worker ごとのヒープの数を足し合わせた、セッション全体の量になる。凍結した塊のページも、塊が生きている間は数に入る。ページを `Frozen` に移しても数はそのまま残り、塊を落とすときに減る
@@ -1492,7 +1498,7 @@ pub struct Spawned {
 - 生の要素の配列 (`Raw`) の要素は、配列の要素と同じく語の権限の上で読み書きするので、信頼の一覧に行を足さない (上の「種類」)。C の関数に本体の位置を貸すことは、下の表の T16 である
 - 確保と atomic の操作は、std の関数を薄い関数で包み、その関数の約束を信頼する (下の表の T1 と T2)。vstd の確保は失敗すると `process::abort` を呼び、vstd の atomic は SeqCst だけを扱うので、使わない。包みは std の関数を1回呼ぶだけで、型を差し替える層ではない
 
-Verusで確かめない部分は、次の信頼の一覧にまとめる。`external_body`、`assume_specification`などの信頼の項目は、どれもこの表のどれかに属する。`eml_heap`の`trust.rs`のテストが、テストでないコードの項目を探し、表の番号を付けた一覧と同じであることを確かめる。`verus!`の外に置くのは、`fmt`と`Default`の実装、T4の`Drop`、T17の`PagePin`の`Drop`と、留めの表 (`PINS`、`PINNED`、`Pinned`、`Parked`) を引いて書く安全な関数 (`pins`、`park`、`unpin`、`PagePin::parked`)、`unsafe impl Send`と`Sync`、`Sync`でないことの型のassertと配置を確かめるコンパイル時のassert、`Ctx`の欄のずれの定数`CTX_*`とそのassert (上の「欄」)、`leaks`の`BTreeMap`を組む安全な関数と、IDごとの数を数え直す`Owners::check`と`owned_by`、所有者の表のハンドルを作り、写し、返す安全な関数 (`Owners::new`、`Owners`の`Clone`、`Heap::owners`、`IdCounts::owners`)、所有者の表のlockと塊を扱う安全な関数 (`WorkerIds::empty_table`を含む)とページの表を引いて書く安全な関数 (T15の関数が呼ぶ)、取り込んでから検査する`Ctx::check_invariants`と`Ctx::leaks` (検査モード)、前置きの構造体`Prefix`の宣言、panicの文言の`const`、`Foreign`の表の`const` (T3)、`Control`の止める語とworkerの止める語とシグナルの語と見張りの語と終わりの欄と確保量を読み書きする安全な関数と`Ctx::poll` (上の「実行の制御」)、Hostのtrait (既定のメソッドを含む) と`Opened`、`IoDriver`のtrait (受けたソケットを取り込む`adopt`を含む) と、driverに渡す記憶`RawBuf`の後ろを指す`RawBuf::tail` (Verusは`wrapping_add`を扱わない) と`RawBuf`の`unsafe impl Send`、driverに渡す操作`Op`、完了`Completion`とその中身`Done` (受けたソケットの`Accepted`を含む)、どのdriverにも登録していないOSのソケット`RawSocket`とその中身の型`OsSocket` (`new`、`into_inner`、記述子の番号で比べる`PartialEq`と`Eq`)、起こしのtrait `IoWaker`、落としたハンドルを積む`HandleBin`、子のプロセスのHostの型`StdinSpec`、`StdoutSpec`、`StderrSpec`、`Stage` (作業ディレクトリを決める`dir`と、プログラムのパスを決める`program_path`と段の`Command`を作る`command`を含む)、`PATH`からプログラムを探す`search_path`、`Spawn`、`Process`、`Spawned`、`StdHost`の子`OsProcess`と、向きを写す`os_stdin`と`os_stdout`、`launch`の列を要素に分ける`split`と`fields`、起動の入り口`launch`とその結果`Launched`と、誤りを`Fault`に写す`launch_fault`、`SPAWN_LOCK`、`LaunchError` (`wrap`、`Display`、`Error`の実装を含む)、一時ファイルを作る`here_file`とその中身の`make_here_file`、リダイレクトのファイルを開く`redirect_file`と、その誤りに段を付ける`opening`、`StdinSlot`の`new`と、読み手を取り出す`take`と返す`put`、`StdinHandle`、`StdoutHandle`、`StderrHandle`、`Child`の`Drop` (T4)、`OpenFlags`の`new`と、印を選ぶ`flag`、立てる`raise`、下ろす`lower`、`Reader`の`new`、`fill_buf`、`consume`とbufferの残りを取り出す`take_buffered`、trait `Source`と`FileIn`と`StdinHandle`と`Child`の実装、読みの誤りに名前を付ける`fault`、書き込みの誤りで`FileOut`のbufferを捨てる`write_fault`、`exit_code`、`Buffering`、`StdHost`、`HostRef::new`と`HostRef`の`Drop` (T4)、`Fault`、`ArithFault`、`IoReason`、`Stop`の`Display`、`io::Error`を`IoReason`に写す関数`io_reason` (上の「extern」)、開けなかったパスがディレクトリかを見る`directory_error`、止める語が立った後の`Interrupted`を変える読み手`StopOnInterrupt`と、読みの部品`check`、`line_part`、`read_line`、`read_all` (上の「読み手」)、テストだけである。
+Verusで確かめない部分は、次の信頼の一覧にまとめる。`external_body`、`assume_specification`などの信頼の項目は、どれもこの表のどれかに属する。`eml_heap`の`trust.rs`のテストが、テストでないコードの項目を探し、表の番号を付けた一覧と同じであることを確かめる。`verus!`の外に置くのは、`fmt`と`Default`の実装、T4の`Drop`、T17の`PagePin`の`Drop`と、留めの表(`PINS`、`PINNED`、`Pinned`、`Parked`)を引いて書く安全な関数(`pins`、`park`、`unpin`、`PagePin::parked`)、`unsafe impl Send`と`Sync`、`Sync`でないことの型のassertと配置を確かめるコンパイル時のassert、rcの境目の幅と`MAX_WORKERS`を比べるコンパイル時のassert(上の「上限」)、`Ctx`の欄のずれの定数`CTX_*`とそのassert(上の「欄」)、`leaks`の`BTreeMap`を組む安全な関数と、IDごとの数を数え直す`Owners::check`と`owned_by`、所有者の表のハンドルを作り、写し、返す安全な関数(`Owners::new`、`Owners`の`Clone`、`Heap::owners`、`IdCounts::owners`)、所有者の表のlockと塊を扱う安全な関数(`WorkerIds::empty_table`を含む)とページの表を引いて書く安全な関数(T15の関数が呼ぶ)、取り込んでから検査する`Ctx::check_invariants`と`Ctx::leaks`(検査モード)、前置きの構造体`Prefix`の宣言、panicの文言の`const`、`Foreign`の表の`const`(T3)、`Control`の止める語とworkerの止める語とシグナルの語と見張りの語と終わりの欄と確保量を読み書きする安全な関数と`Ctx::poll`(上の「実行の制御」)、Hostのtrait(既定のメソッドを含む)と`Opened`、`IoDriver`のtrait(受けたソケットを取り込む`adopt`を含む)と、driverに渡す記憶`RawBuf`の後ろを指す`RawBuf::tail`(Verusは`wrapping_add`を扱わない)と`RawBuf`の`unsafe impl Send`、driverに渡す操作`Op`、完了`Completion`とその中身`Done`(受けたソケットの`Accepted`を含む)、どのdriverにも登録していないOSのソケット`RawSocket`とその中身の型`OsSocket`(`new`、`into_inner`、記述子の番号で比べる`PartialEq`と`Eq`)、起こしのtrait `IoWaker`、落としたハンドルを積む`HandleBin`、子のプロセスのHostの型`StdinSpec`、`StdoutSpec`、`StderrSpec`、`Stage`(作業ディレクトリを決める`dir`と、プログラムのパスを決める`program_path`と段の`Command`を作る`command`を含む)、`PATH`からプログラムを探す`search_path`、`Spawn`、`Process`、`Spawned`、`StdHost`の子`OsProcess`と、向きを写す`os_stdin`と`os_stdout`、`launch`の列を要素に分ける`split`と`fields`、起動の入り口`launch`とその結果`Launched`と、誤りを`Fault`に写す`launch_fault`、`SPAWN_LOCK`、`LaunchError`(`wrap`、`Display`、`Error`の実装を含む)、一時ファイルを作る`here_file`とその中身の`make_here_file`、リダイレクトのファイルを開く`redirect_file`と、その誤りに段を付ける`opening`、`StdinSlot`の`new`と、読み手を取り出す`take`と返す`put`、`StdinHandle`、`StdoutHandle`、`StderrHandle`、`Child`の`Drop`(T4)、`OpenFlags`の`new`と、印を選ぶ`flag`、立てる`raise`、下ろす`lower`、`Reader`の`new`、`fill_buf`、`consume`とbufferの残りを取り出す`take_buffered`、trait `Source`と`FileIn`と`StdinHandle`と`Child`の実装、読みの誤りに名前を付ける`fault`、書き込みの誤りで`FileOut`のbufferを捨てる`write_fault`、`exit_code`、`Buffering`、`StdHost`、`HostRef::new`と`HostRef`の`Drop`(T4)、`Fault`、`ArithFault`、`IoReason`、`Stop`の`Display`、`io::Error`を`IoReason`に写す関数`io_reason`(上の「extern」)、開けなかったパスがディレクトリかを見る`directory_error`、止める語が立った後の`Interrupted`を変える読み手`StopOnInterrupt`と、読みの部品`check`、`line_part`、`read_line`、`read_all`(上の「読み手」)、テストだけである。
 
 | # | 中身 | 理由 | Miri で確かめること |
 |---|---|---|---|
@@ -1540,13 +1546,13 @@ FFI の境界を足すときは、この表に行を足し、Miri のテスト�
 
 | 制約 | 理由 |
 |---|---|
-| 1つのデータの型のコンストラクタは 65536 個まで | `tag` を 16 ビットにするため |
-| エフェクトは 65535 個まで | evidence の `tag` をエフェクトの番号 + 1 にするため (上の「evidence の3つの物体」) |
-| 物体の種類は 16 個まで | `info` の4ビットにするため |
-| 64 ビットの環境だけを対象にする | 語を 8 バイトにするため |
-| 速いモードでは、解放の後の使用、tokenの2回の使用、`FileIn`の参照の重複を検出しない | 速い道に検査を置かないため。`lin`の物体のrcは1なので、その`dup`は速い道を通る。検出はverifierと、検査モードで走らせるUIテストに任せる。`eml run`では、どれも`--debug`のときだけ見つかる ([LIR](lir.md)の「実行時エラー」) |
-| 速いモードでは、作ったときと違う配置、Repr、印で値を読むプログラムを検出しない | 速い道に検査を置かないため。前提は、型検査と各パスの正しさが保証する ([LIR](lir.md)の「実行の前提」)。検査モードも、形が同じ別の配置で読んだ値には気付かない |
-| 小さい物体のページを、実行中に OS へ返さない | 核を小さく保つため。空きリストは級ごとなので、使う量は級ごとの生きていた量の最大の和で抑えられる (2 語の物体が多い時期の後に 4 語の物体が多い時期が来ると、両方の分を使う)。上の「確保と解放」の「決めていないこと」に挙げてある |
-| 局所の数が `i32::MAX` に達した物体と、共有の数が `DROP_LIMIT` を下回った物体は解放されない | 張り付きの方式による。物体を 2^31 - 2^17 回参照するには、参照だけで 16 GiB 近くが要る |
+| 1つのデータの型のコンストラクタは65,536(`MAX_CONSTRUCTORS`)個まで | `tag`を16ビットにするため。`Trusted::new`に渡すLIRに残る配置がこれを超えると断る。最適化でどこからも参照されなくなり配置が落ちる型は、超えていても断らない([LIR](lir.md)の「verifier」) |
+| エフェクトは65535個まで | evidenceの`tag`をエフェクトの番号 + 1にするため(上の「evidenceの3つの物体」) |
+| 物体の種類は16個まで | `info`の4ビットにするため |
+| 64ビットの環境だけを対象にする | 語を8バイトにするため |
+| 速いモードでは、解放の後の使用、tokenの2回の使用、`FileIn`の参照の重複を検出しない | 速い道に検査を置かないため。`lin`の物体のrcは1なので、その`dup`は速い道を通る。検出はverifierと、検査モードで走らせるUIテストに任せる。`eml run`では、どれも`--debug`のときだけ見つかる([LIR](lir.md)の「実行時エラー」) |
+| 速いモードでは、作ったときと違う配置、Repr、印で値を読むプログラムを検出しない | 速い道に検査を置かないため。前提は、型検査と各パスの正しさが保証する([LIR](lir.md)の「実行の前提」)。検査モードも、形が同じ別の配置で読んだ値には気付かない |
+| 小さい物体のページを、実行中にOSへ返さない | 核を小さく保つため。空きリストは級ごとなので、使う量は級ごとの生きていた量の最大の和で抑えられる(2語の物体が多い時期の後に4語の物体が多い時期が来ると、両方の分を使う)。上の「確保と解放」の「決めていないこと」に挙げてある |
+| 局所の数が`i32::MAX`に達した物体と、共有の数が`DROP_LIMIT`を下回った物体は解放されず、その場で更新もしない(reuseしない)。生きた`lin`の物体に届く参照の道は1つだけなので(上の「`share`」)、張り付いた物体の下に生きた`Lin`の資源はない | 張り付きの方式による。物体を2^31 - 2^17回参照するには、参照だけで16 GiB近くが要る |
 | 検査モードでは、使うメモリがそれまでに確保した量の合計になる | 解放したブロックを使い回さないため。tokenの表も`into_token`の回数に比例して伸びる。生存の列挙とリークの検査の時間も、確保した量の合計に比例する。UIテスト、`bench.rs`、`--debug`の実行が検査モードで動くので、確保の多いプログラムではメモリが増える。足りなくなったら、隔離する量に上限を付ける |
-| 検査モードでは、前置きの分だけブロックが大きくなる | 速いモードでちょうど 128 語の物体は、検査モードでは大きい物体の道を通る。2つのモードの確保器の道は、境目の大きさで違う |
+| 検査モードでは、前置きの分だけブロックが大きくなる | 速いモードでちょうど128語の物体は、検査モードでは大きい物体の道を通る。2つのモードの確保器の道は、境目の大きさで違う |

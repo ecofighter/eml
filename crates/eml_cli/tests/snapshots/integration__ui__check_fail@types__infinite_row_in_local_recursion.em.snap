@@ -1,0 +1,10 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/infinite_row_in_local_recursion.em
+---
+error[E2005]: this expression would have an infinite type
+  --> check-fail/types/infinite_row_in_local_recursion.em:12:22
+   |
+12 |     let x = fn () -> f n
+   |                      ^^^ infinite type

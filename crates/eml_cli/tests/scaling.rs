@@ -1212,7 +1212,7 @@ fn a_long_list_literal_runs() {
     stats(&text, "45000\n");
 }
 
-/// 要素が呼び出しのリストのリテラルでは、巻き戻しの地点ごとの持ち物の合計が要素の数に比例する。前の要素をすべて
+/// 要素が呼び出しのリストのリテラルでは、巻き戻しの表の節点が並べる持ち物の合計が要素の数に比例する。前の要素をすべて
 /// 持ったまま後の要素を呼ぶと、合計は要素の数の2乗になる (docs/spec/core-ir.mdの「変換の規則」)。
 #[test]
 fn a_list_literal_of_calls_owns_linear_values_at_unwind_points() {
@@ -1226,10 +1226,62 @@ fn a_list_literal_of_calls_owns_linear_values_at_unwind_points() {
     let owned: usize = program
         .unwinds()
         .iter()
-        .flat_map(|unwinds| &unwinds.points)
-        .map(|point| point.owned.len())
+        .flat_map(|unwinds| &unwinds.nodes)
+        .map(|node| node.owned.len())
         .sum();
     assert!(owned <= 2 * N + 64, "{owned}");
+}
+
+/// n個の値を作ってから、n個の`if`で1つずつ読む本体。`lent`なら読むのは値を貸す本当の呼び出しで、地点ごとに持つ値が
+/// 1つずつ入れ替わる。そうでなければ純粋な`==`で、地点の呼び出しは値を作る`name`だけなので、持つ値は1つずつ増える。
+/// どちらでも、関数の巻き戻しの表の節点の並びの合計は、地点の数をmとしてm⌈log₂m⌉ + mで抑えられる。地点ごとに
+/// 持つ値をすべて並べれば、合計はnの2乗になる(docs/spec/lir.mdの「巻き戻しの地点」)。
+#[test]
+fn unwind_chains_of_a_long_body_stay_within_n_log_n() {
+    const N: usize = 1024;
+    for lent in [false, true] {
+        let mut text = String::from(
+            "name : Int -> <Panic> String\nname n = if n == 0 then \"a\" else name (n - 1)\n\n\
+             same : Int -> String -> String -> <Panic> Bool\nsame n a b = if n == 0 then a == b else same (n - 1) a b\n\n\
+             main : Unit -> <IO, Panic> Unit\nmain () =\n",
+        );
+        for i in 0..N {
+            writeln!(text, "  let s{i} = name {}", i % 3).unwrap();
+        }
+        text.push_str("  let h = \"\"\n");
+        for k in 0..N {
+            if lent {
+                writeln!(text, "  let h = if same {} s{k} h then s{k} else h", k % 3).unwrap();
+            } else {
+                writeln!(text, "  let h = if s{k} == h then s{k} else h").unwrap();
+            }
+        }
+        text.push_str("  println h\n");
+        let program = lir(&text);
+        for (function, unwinds) in program.functions.iter().zip(program.unwinds()) {
+            let listed: usize = unwinds
+                .nodes
+                .iter()
+                .map(|node| node.owned.len() + node.tokens.len())
+                .sum();
+            let m = unwinds.points.len();
+            let log = m.next_power_of_two().trailing_zeros() as usize;
+            assert!(
+                listed <= m * log + m,
+                "lent {lent}: `{}` lists {listed} values for {m} points",
+                function.name
+            );
+        }
+        let main = program
+            .functions
+            .iter()
+            .position(|function| function.name == "main")
+            .expect("the program has `main`");
+        assert!(
+            program.unwinds()[main].points.len() >= N,
+            "`main` has a point per value"
+        );
+    }
 }
 
 /// yieldしうる要素を`n`個並べたリストのリテラルを、2回handleするプログラム。
@@ -1870,4 +1922,85 @@ main () =
         stats(&source, &format!("{n}\n")).rc_increments
     };
     assert_eq!((increments(300), increments(3000)), (0, 0));
+}
+
+/// 腕kだけがk番目の文字列を使う64本の腕の`match`。振り分けのパスは`switch`を木に分け、腕の入口で手放す命令を木の節点に
+/// 移す(docs/spec/lir.mdの「`switch`の振り分け」)。どの値で入っても、葉に着くまでに手放す値の集合は分ける前の
+/// 腕のエントリと同じなので、`RunStats`の数は分けない`switch`と変わらない。
+#[test]
+fn a_split_switch_drops_what_the_switch_dropped() {
+    let n = 64;
+    let mut text = String::from(
+        "data P =\n  | P String U\n\ndata U =\n  | S P\n  | N\n\n\
+         mk : Int -> <Panic> P\nmk n = if n == 0 then P \"a\" N else P \"b\" (S (mk (n - 1)))\n\n\
+         num : Int -> <Panic> Int\nnum n = if n == 0 then 0 else num (n - 1)\n\n\
+         keep : P -> <Panic> Int\nkeep p = match p with\n  | P _ N -> 1\n  | P _ (S q) -> keep q\n\n\
+         main : Unit -> <IO, Panic> Unit\nmain () =\n",
+    );
+    for i in 0..n {
+        writeln!(text, "  let (P s{i} _) = mk {}", i % 3).unwrap();
+    }
+    text.push_str("  let r =\n    match num 3 with\n");
+    for k in 0..n {
+        writeln!(text, "      | {k} -> keep (P s{k} N)").unwrap();
+    }
+    text.push_str("      | _ -> 0\n  println (show r)\n");
+    let stats = stats(&text, "1\n");
+    assert_eq!(
+        (
+            stats.rc_decrements,
+            stats.allocations,
+            stats.reuses,
+            stats.peak_objects
+        ),
+        (176, 192, 1, 20)
+    );
+}
+
+/// 多くの変数と`s`を捕まえて、`s`の後に1バイト足すローカル関数。環境から取り出した`s`の参照は、環境が死んで1つになるので、
+/// どの形の関数でも、左辺を写さずにその場で足す(docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)。
+#[test]
+fn a_capture_taken_from_an_environment_is_updated_in_place() {
+    let n = 200;
+    let bound: String = (0..160).fold(String::new(), |text, i| text + &format!("  let c{i} = b\n"));
+    let sum = |from: usize| {
+        let terms: Vec<String> = (from..160).map(|i| format!("c{i}")).collect();
+        terms.join(" + ")
+    };
+    let functions = [
+        (
+            "plain",
+            format!("  let g () = (s ++ \"x\", {})\n  g ()\n", sum(0)),
+        ),
+        (
+            "recursive",
+            format!(
+                "  let g k = if k > 0 then g (k - 1) else (s ++ \"x\", {})\n  g 2\n",
+                sum(0)
+            ),
+        ),
+        // `g`は`c0`を使わないので、環境のすべてのフィールドは取り出さない
+        (
+            "group",
+            format!(
+                "  let g k = if k > 0 then h (k - 1) else (s ++ \"x\", {})\n  and h k = g (k * c0)\n  g 2\n",
+                sum(1)
+            ),
+        ),
+    ];
+    for (name, function) in functions {
+        let source = format!(
+            "import std.String\n\nstep : String -> Int -> <Panic> (String, Int)\nstep s b =\n{bound}{function}\n\
+             loop : Int -> String -> Int -> <Panic> Int\nloop n s acc =\n  \
+             if n == 0 then String.byte_length s + acc else\n    \
+             let (t, k) = step s 1\n    loop (n - 1) t (acc + k * 0)\n\n\
+             main : Unit -> <IO, Panic> Unit\nmain () = println (show (loop {n} \"\" 0))\n"
+        );
+        let stats = stats(&source, &format!("{n}\n"));
+        // 左辺を毎回写すと、およそn * n / 2バイトになる
+        assert!(
+            stats.string_bytes_copied <= 4 * n as u64,
+            "{name}: {stats:?}"
+        );
+    }
 }

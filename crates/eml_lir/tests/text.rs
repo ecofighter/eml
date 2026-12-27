@@ -6,8 +6,9 @@ use std::num::NonZeroU32;
 use eml_lir::Lends;
 use eml_lir::text::{read, write};
 use eml_lir::{At, Call, Program, Rhs, ScopeId, Stmt, StmtKind, Term, TermKind};
-use eml_lir::{Atom, CasePattern, Ctor, FloatBits, FnIdx, LayoutId, MaskItem, OpRet, Prim, VarId};
+use eml_lir::{Atom, CasePattern, Ctor, FloatBits, FnIdx, LayoutId, MaskItem, MaskRef, OpRet};
 use eml_lir::{BlockId, Loc, Mark, ReadError, Repr, Reuse, StructShape, verify};
+use eml_lir::{Fields, Prim, VarId};
 use eml_lir::{Scope, Source, SourceId, SourceKind, Span};
 
 use crate::common::erase_origins;
@@ -240,12 +241,61 @@ fn f(p.0: obj) -> int {
                     layout: LayoutId(0),
                     tag: 0,
                 },
-                fields: vec![VarId(1), VarId(2)],
+                fields: Fields::every(vec![VarId(1), VarId(2)]),
             }
         )
     );
     // フィールドのない `Unpack` と表にない配置は verifier が拒む。テキストには書ける
     round_trip("entry f\nfn f(p.0: obj) -> unit {\n  unpack p.0 #0 #3()\n  return ()\n}\n");
+}
+
+#[test]
+fn an_unpack_of_one_slot_round_trips() {
+    // 場所の形は`[k]`の後に変数を1つだけ書く(docs/spec/lir.mdの「テキストの形」)
+    let program = round_trip(
+        "\
+layout (,,) { (,,)(tobj, tobj, tobj) }
+entry f
+fn f(t.0: obj) -> tobj {
+  unpack t.0 (,,) #0[2](x.1: tobj)
+  dup x.1
+  decref t.0
+  return x.1
+}
+",
+    );
+    let StmtKind::Unpack { fields, .. } = &program.functions[0].blocks[0].stmts[0].kind else {
+        panic!("not an unpack");
+    };
+    assert_eq!(*fields, Fields::at(2, VarId(1)));
+    assert_eq!(fields.bound().collect::<Vec<_>>(), [(2, VarId(1))]);
+}
+
+#[test]
+fn a_malformed_slot_is_a_read_error() {
+    let unpack = |fields: &str| {
+        parse_error(&format!(
+            "entry f\nfn f(t.0: obj) -> unit {{\n  unpack t.0 #0 #0{fields}\n  return ()\n}}\n"
+        ))
+        .to_string()
+    };
+    assert_eq!(
+        unpack("[](x.1: tobj)"),
+        "line 3: expected a field slot, found `]`"
+    );
+    assert_eq!(
+        unpack("[4294967296](x.1: tobj)"),
+        "line 3: expected a field slot, found `4294967296`"
+    );
+    assert_eq!(
+        unpack("[01](x.1: tobj)"),
+        "line 3: expected a field slot, found `01`"
+    );
+    assert_eq!(
+        unpack("[1](x.1: tobj, y.2: tobj)"),
+        "line 3: expected `)`, found `,`"
+    );
+    assert_eq!(unpack("[1]()"), "line 3: expected a name, found `)`");
 }
 
 #[test]
@@ -385,7 +435,7 @@ fn f(c.0: tobj) -> int {
 #[test]
 fn a_tail_call_takes_no_mask() {
     let error = parse_error(
-        "effect State { get(tobj) -> tobj }\nentry f\nfn f(c.0: tobj) -> int {\n  tail mask [State] apply c.0(1)\n}\n",
+        "effect State { get(tobj) -> tobj }\nentry f\nfn f(c.0: tobj) -> int {\n  tail mask #0 apply c.0(1)\n}\n",
     );
     assert_eq!(error.to_string(), "line 4: expected a call, found `mask`");
 }
@@ -457,11 +507,15 @@ b2:
     assert_eq!(
         cases
             .iter()
-            .map(|case| (case.pattern, case.fields.clone(), case.target))
+            .map(|case| (case.patterns.clone(), case.fields.clone(), case.target))
             .collect::<Vec<_>>(),
         [
-            (CasePattern::Tag(0), Vec::new(), BlockId(1)),
-            (CasePattern::Tag(1), vec![VarId(1), VarId(2)], BlockId(2)),
+            (vec![CasePattern::Tag(0)], Vec::new(), BlockId(1)),
+            (
+                vec![CasePattern::Tag(1)],
+                vec![VarId(1), VarId(2)],
+                BlockId(2)
+            ),
         ]
     );
     assert_eq!(*default, None);
@@ -497,8 +551,52 @@ b4:
         panic!("expected a switch");
     };
     assert_eq!(*layout, None);
-    assert_eq!(cases[1].pattern, CasePattern::String(1));
+    assert_eq!(cases[1].patterns, [CasePattern::String(1)]);
     assert_eq!(*default, Some(BlockId(4)));
+}
+
+/// パターンが2つ以上のcaseは、持つ順に`|`で区切って書き、正規形でも並べ替えない(docs/spec/lir.mdの「テキストの形」)。
+#[test]
+fn a_case_of_several_patterns_round_trips() {
+    let program = round_trip(
+        "\
+layout Option { None, Some(tobj) }
+entry f
+fn f(n.0: int, s.1: obj, o.2: tobj) -> int {
+  switch n.0 { 3 | 0 | -2 -> b1, 1 -> b2 }
+b1:
+  switch s.1 { \"b\" | \"a\" -> b3, _ -> b4 }
+b2:
+  switch o.2 Option { #1 | #0 -> b5 }
+b3:
+  return 3
+b4:
+  return 4
+b5:
+  return 5
+}
+",
+    );
+    let f = &program.functions[0];
+    let patterns = |block: usize| {
+        let TermKind::Switch { cases, .. } = &f.blocks[block].term.kind else {
+            panic!("expected a switch");
+        };
+        cases[0].patterns.clone()
+    };
+    assert_eq!(
+        patterns(0),
+        [
+            CasePattern::Int(3),
+            CasePattern::Int(0),
+            CasePattern::Int(-2)
+        ]
+    );
+    assert_eq!(
+        patterns(1),
+        [CasePattern::String(0), CasePattern::String(1)]
+    );
+    assert_eq!(patterns(2), [CasePattern::Tag(1), CasePattern::Tag(0)]);
 }
 
 #[test]
@@ -1522,7 +1620,7 @@ fn a_never_operation_returns_never() {
 #[test]
 fn prims_and_clauses_round_trip() {
     let program = round_trip(
-        "effect State { get(unit) -> tobj, put(tobj) -> unit }\nentry f\nyields fn f(s.0: tobj) -> tobj {\n  let w.1: evv = prim evv_get()\n  let e.2: ev lin = evidence State(s.0, w.1) [&g, &p]\n  let m.3: evv = prim evv_mask[State*2](w.1)\n  let r.4: tobj = clause State.get(())\n  return r.4\n}\ninternal yields clause State.get fn g(e.0: cev, u.1: unit) -> tobj {\n  let s.2: tobj = prim ev_take_state(e.0)\n  return s.2\n}\ninternal clause State.put fn p(e.0: cev, x.1: tobj) -> unit {\n  return ()\n}\n",
+        "effect State { get(unit) -> tobj, put(tobj) -> unit }\nentry f\nyields fn f(s.0: tobj) -> tobj {\n  mask #0 = [State*2]\n  let w.1: evv = prim evv_get()\n  let e.2: ev lin = evidence State(s.0, w.1) [&g, &p]\n  let m.3: evv = prim evv_mask[#0](w.1)\n  let r.4: tobj = clause State.get(())\n  return r.4\n}\ninternal yields clause State.get fn g(e.0: cev, u.1: unit) -> tobj {\n  let s.2: tobj = prim ev_take_state(e.0)\n  return s.2\n}\ninternal clause State.put fn p(e.0: cev, x.1: tobj) -> unit {\n  return ()\n}\n",
     );
     let f = &program.functions[0];
     assert_eq!(f.clause, None);
@@ -1547,14 +1645,7 @@ fn prims_and_clauses_round_trip() {
             At::NONE,
             StmtKind::Let {
                 var: VarId(3),
-                rhs: Rhs::Prim(
-                    Prim::EvvMask(vec![MaskItem {
-                        effect: 0,
-                        keep: 0,
-                        skip: 2
-                    }]),
-                    vec![v(1)]
-                ),
+                rhs: Rhs::Prim(Prim::EvvMask(MaskRef(0)), vec![v(1)]),
             }
         )
     );
@@ -1655,7 +1746,7 @@ fn an_evidence_round_trips() {
 #[test]
 fn every_prim_round_trips() {
     round_trip(
-        "effect State { get(unit) -> tobj, put(tobj) -> unit }\nentry f\nfn f(w.0: tobj, e.1: obj, s.2: tobj, c.3: tobj) -> unit {\n  let v.4: evv = prim evv_get()\n  let x.5: evv = prim evv_mask[State, #4](w.0)\n  let z.6: tobj = prim ev_take_state(e.1)\n  let a.7: unit = prim evv_set(w.0)\n  let b.8: evv = prim evv_enter(w.0, e.1)\n  let d.9: ev lin = prim ev_renew(e.1, s.2)\n  let h.10: evv = prim ev_evv(e.1)\n  let i.11: unit = prim ev_set_state(e.1, s.2)\n  let j.12: int = prim yielding()\n  let k.13: int = prim yield_status(e.1)\n  let l.14: unit = prim yield_to(e.1, c.3, s.2)\n  let m.15: unit = prim yield_abort(e.1, c.3)\n  let n.16: tobj = prim yield_cont_take()\n  let o.17: unit = prim yield_cont_set(n.16)\n  let p.18: tobj = prim yield_finish()\n  let q.19: obj = prim dummy()\n  tail clause State.put(s.2)\n}\n",
+        "effect State { get(unit) -> tobj, put(tobj) -> unit }\nentry f\nfn f(w.0: tobj, e.1: obj, s.2: tobj, c.3: tobj) -> unit {\n  mask #0 = [State, #4]\n  let v.4: evv = prim evv_get()\n  let x.5: evv = prim evv_mask[#0](w.0)\n  let z.6: tobj = prim ev_take_state(e.1)\n  let a.7: unit = prim evv_set(w.0)\n  let b.8: evv = prim evv_enter(w.0, e.1)\n  let d.9: ev lin = prim ev_renew(e.1, s.2)\n  let h.10: evv = prim ev_evv(e.1)\n  let i.11: unit = prim ev_set_state(e.1, s.2)\n  let j.12: int = prim yielding()\n  let k.13: int = prim yield_status(e.1)\n  let l.14: unit = prim yield_to(e.1, c.3, s.2)\n  let m.15: unit = prim yield_abort(e.1, c.3)\n  let n.16: tobj = prim yield_cont_take()\n  let o.17: unit = prim yield_cont_set(n.16)\n  let p.18: tobj = prim yield_finish()\n  let q.19: obj = prim dummy()\n  tail clause State.put(s.2)\n}\n",
     );
 }
 
@@ -1685,7 +1776,7 @@ fn a_prim_has_the_immediates_of_its_kind() {
     );
     assert_eq!(
         prim("evv_mask(w.0)"),
-        "line 4: `evv_mask` needs an immediate `[Effect, ..]`"
+        "line 4: `evv_mask` needs an immediate `[#N]`"
     );
     assert_eq!(prim("ev_frob()"), "line 4: unknown primitive `ev_frob`");
 }
@@ -1694,9 +1785,9 @@ fn a_prim_has_the_immediates_of_its_kind() {
 #[test]
 fn an_evv_mask_masks_some_effect() {
     let error = parse_error(
-        "effect State { get(unit) -> tobj }\nentry f\nfn f(w.0: tobj) -> tobj {\n  let x.1: evv = prim evv_mask[](w.0)\n  return x.1\n}\n",
+        "effect State { get(unit) -> tobj }\nentry f\nfn f(w.0: tobj) -> tobj {\n  mask #0 = []\n  let x.1: evv = prim evv_mask[#0](w.0)\n  return x.1\n}\n",
     );
-    assert_eq!(error.to_string(), "line 4: `evv_mask` masks no effect");
+    assert_eq!(error.to_string(), "line 4: an empty mask");
 }
 
 /// 表にないエフェクトの操作は名前で引けないので、番号で書く。
@@ -1728,8 +1819,8 @@ fn effect_instructions_are_not_lir() {
             "expected a right-hand side, found `resume`",
         ),
         (
-            "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f(c.0: tobj) -> tobj {\n  let t.1: tobj = mask [Ask] apply c.0(())\n  return t.1\n}\n",
-            4,
+            "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f(c.0: tobj) -> tobj {\n  mask #0 = [Ask]\n  let t.1: tobj = mask #0 apply c.0(())\n  return t.1\n}\n",
+            5,
             "expected a right-hand side, found `mask`",
         ),
         (
@@ -1852,33 +1943,51 @@ fn a_root_primitive_takes_one_root_number() {
 #[test]
 fn a_mask_item_reads_back() {
     let program = round_trip(
-        "effect A { a(unit) -> tobj }\neffect B { b(unit) -> tobj }\neffect C { c(unit) -> tobj }\neffect D { d(unit) -> tobj }\nentry f\nfn f(w.0: tobj) -> tobj {\n  let m.1: evv = prim evv_mask[A, B@1, C*2, D@1*2](w.0)\n  return m.1\n}\n",
+        "effect A { a(unit) -> tobj }\neffect B { b(unit) -> tobj }\neffect C { c(unit) -> tobj }\neffect D { d(unit) -> tobj }\nentry f\nfn f(w.0: tobj) -> tobj {\n  mask #0 = [A, B@1, C*2, D@1*2]\n  let m.1: evv = prim evv_mask[#0](w.0)\n  return m.1\n}\n",
     );
     let item = |effect, keep, skip| MaskItem { effect, keep, skip };
+    let StmtKind::Let {
+        rhs: Rhs::Prim(Prim::EvvMask(mask), _),
+        ..
+    } = program.functions[0].blocks[0].stmts[0].kind
+    else {
+        panic!("not an evv_mask");
+    };
     assert_eq!(
-        program.functions[0].blocks[0].stmts[0],
-        Stmt::new(
-            At::NONE,
-            StmtKind::Let {
-                var: VarId(1),
-                rhs: Rhs::Prim(
-                    Prim::EvvMask(vec![
-                        item(0, 0, 1),
-                        item(1, 1, 1),
-                        item(2, 0, 2),
-                        item(3, 1, 2)
-                    ]),
-                    vec![v(0)]
-                ),
-            }
+        program.masks[mask],
+        [item(0, 0, 1), item(1, 1, 1), item(2, 0, 2), item(3, 1, 2)]
+    );
+}
+
+/// 関数の`mask`の行は、本体の使う順に`#0`から番号を振る。読み手は、行にない番号を読まない。
+#[test]
+fn mask_lines_are_numbered_by_first_use() {
+    let text = |lines: &str, first: &str, second: &str| {
+        format!(
+            "effect A {{ a(unit) -> tobj }}\nentry f\nfn f(w.0: tobj) -> tobj {{\n{lines}  let m.1: evv = prim evv_mask[{first}](w.0)\n  let n.2: evv = prim evv_mask[{second}](w.0)\n  return n.2\n}}\n"
         )
+    };
+    let two = "  mask #0 = [A*2]\n  mask #1 = [A]\n";
+    round_trip(&text(two, "#0", "#1"));
+    round_trip(&text("  mask #0 = [A*2]\n", "#0", "#0"));
+    let error = |text: String| parse_error(&text).to_string();
+    assert_eq!(error(text(two, "#0", "#2")), "line 7: unknown mask `#2`");
+    assert_eq!(error(text("", "#0", "#0")), "line 4: unknown mask `#0`");
+    assert_eq!(
+        error(text(two, "A", "#1")),
+        "line 6: expected a mask `#N`, found `A`"
+    );
+    let swapped = "  mask #1 = [A*2]\n  mask #0 = [A]\n";
+    assert_eq!(
+        error(text(swapped, "#1", "#0")),
+        "line 4: expected `#0`, found `#1`"
     );
 }
 
 #[test]
 fn a_mask_item_may_name_an_effect_missing_from_the_table() {
     round_trip(
-        "effect Log#3 { l(unit) -> tobj }\nentry f\nfn f(w.0: tobj) -> tobj {\n  let m.1: evv = prim evv_mask[#3@1, Log#3@1](w.0)\n  return m.1\n}\n",
+        "effect Log#3 { l(unit) -> tobj }\nentry f\nfn f(w.0: tobj) -> tobj {\n  mask #0 = [#3@1, Log#3@1]\n  let m.1: evv = prim evv_mask[#0](w.0)\n  return m.1\n}\n",
     );
 }
 
@@ -1886,7 +1995,7 @@ fn a_mask_item_may_name_an_effect_missing_from_the_table() {
 fn a_mask_item_in_its_longer_form_is_an_error() {
     let item = |item: &str| {
         parse_error(&format!(
-            "effect A {{ a(unit) -> tobj }}\nentry f\nfn f(w.0: tobj) -> tobj {{\n  let x.1: evv = prim evv_mask[{item}](w.0)\n  return x.1\n}}\n"
+            "effect A {{ a(unit) -> tobj }}\nentry f\nfn f(w.0: tobj) -> tobj {{\n  mask #0 = [{item}]\n  let x.1: evv = prim evv_mask[#0](w.0)\n  return x.1\n}}\n"
         ))
         .to_string()
     };
@@ -1898,7 +2007,7 @@ fn a_mask_item_in_its_longer_form_is_an_error() {
 #[test]
 fn a_mask_item_that_skips_nothing_is_an_error() {
     let error = parse_error(
-        "effect A { a(unit) -> tobj }\nentry f\nfn f(w.0: tobj) -> tobj {\n  let x.1: evv = prim evv_mask[A*0](w.0)\n  return x.1\n}\n",
+        "effect A { a(unit) -> tobj }\nentry f\nfn f(w.0: tobj) -> tobj {\n  mask #0 = [A*0]\n  let x.1: evv = prim evv_mask[#0](w.0)\n  return x.1\n}\n",
     );
     assert_eq!(error.to_string(), "line 4: `A*0` skips no handler");
 }

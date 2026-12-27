@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/tuple_of_unr_function_used_twice.em
+---
+error[E3002]: `p` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/tuple_of_unr_function_used_twice.em:13:24
+   |
+12 |   println (show (run_p p))
+   |                        - first used here
+13 |   println (show (run_p p))
+   |                        ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once

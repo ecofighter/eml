@@ -9,7 +9,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use eml_heap::{Control, HostRef, Limits};
+use eml_heap::{Control, HostRef, Limits, MAX_WORKERS};
 use eml_io::interrupt::{self, Mode};
 use eml_io::{Clock, Doorbell};
 use eml_sched::config::{Finished, RunConfig, Seat};
@@ -25,11 +25,9 @@ use crate::loads::Loads;
 use crate::mode::Fast;
 use crate::run;
 
-/// workerの数の上限。runはworkerごとに止める語と欄を確保し、起こすときはすべての欄をたどるので、
-/// 大きすぎる数は確保の失敗や遅いrunでなく使い方の誤りにする (docs/spec/stdlib.mdの「起動」)。
-pub const MAX_WORKERS: usize = 1024;
-
-/// `--workers`と`EML_WORKERS`の値。workerは1つ以上要るので、0と数でない文字列は断る (docs/spec/stdlib.mdの「起動」)。
+/// `--workers`と`EML_WORKERS`の値。workerは1つ以上要るので、0と数でない文字列は断る。上限は`sequence::run`が受け付ける
+/// `eml_heap::MAX_WORKERS`である。runはworkerごとに止める語と欄を確保し、起こすときはすべての欄をたどるので、それを
+/// 超える数は確保の失敗や遅いrun、runの内部の誤りでなく、使い方の誤りにする(docs/spec/stdlib.mdの「起動」)。
 pub fn parse_workers(text: &str) -> Result<usize, String> {
     match text.parse::<usize>() {
         Ok(0) => Err("the number of workers must be at least 1".to_string()),

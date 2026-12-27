@@ -1,0 +1,18 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/value_kept_across_a_call_is_linear_later.em
+---
+error[E3006]: `r` must be used exactly once, but it is kept alive across a call that may resume more than once
+  --> check-fail/linearity/value_kept_across_a_call_is_linear_later.em:16:11
+   |
+11 |   multi choose : Unit -> Bool
+   |         ------ `choose` is declared `multi` here
+...
+15 |   let r = fresh ()
+   |       - `r` is bound here
+16 |   let b = choose ()
+   |           ^^^^^^^^^ this call may perform `choose`, a `multi` operation
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+   = help: finish using `r` before this call

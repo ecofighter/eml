@@ -1,6 +1,11 @@
 //! パターンの網羅性と到達可能性の検査 (docs/spec/exhaustiveness.md)。型推論と使用回数のパスの後に、型付きHIRの
 //! 上で別のパスとして動かす。アルゴリズムはMarangetのusefulnessで、行列を1回たどり、届かない行と漏れている値の
 //! 例を同じたどりで求める。
+//!
+//! パターンはアリーナ(`Pats`)の節点で、行はセルのアリーナ(`Cells`)の中の持続する列である。列を1つ落とすのは
+//! 後ろの列を指すだけで、特殊化は頭の引数を後ろの列の前に積むだけなので、行の写しはパターンを写さない。たどりは
+//! フレームのスタックの上のループで、パターンの行列の深さはRustのスタックを使わない
+//! (docs/implementation/architecture.mdの「再帰してよいデータ」)。
 
 use std::iter;
 
@@ -43,13 +48,122 @@ pub(crate) fn check(program: &Program, typed: &TypedProgram) -> Vec<Diagnostic> 
     diagnostics
 }
 
-/// 検査に使うパターン。変数、`_`、`()`はどれも何にでも合うので区別しない。漏れの例もこの形で作る。`Or`は
-/// 選択肢とそのHIRのパターンを持ち、漏れの例には現れない。
-#[derive(Debug, Clone)]
-enum Pat {
+/// `Pats`の中の節点の添字。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PatRef(u32);
+
+/// 何にでも合うパターン。`Pats`の添字0にただ1つ置き、変数、`_`、`()`も、特殊化で足す`_`も、例の`_`もこれを指す。
+/// だから`_`かどうかは添字だけで分かる。
+const WILD: PatRef = PatRef(0);
+
+/// 検査に使うパターンの節点。子は先に作った節点の添字なので、型は自分を持たない。`Or`は選択肢とそのHIRの
+/// パターンを持ち、漏れの例には現れない。漏れの例も、`Wild`と`Con`の節点で同じアリーナに作る。
+#[derive(Debug)]
+enum PatNode {
     Wild,
-    Con(Ctor, Vec<Pat>),
-    Or(Vec<(PatId, Pat)>),
+    Con(Ctor, Vec<PatRef>),
+    Or(Vec<(PatId, PatRef)>),
+}
+
+/// パターンのアリーナ。
+struct Pats {
+    nodes: Vec<PatNode>,
+}
+
+impl Pats {
+    fn new() -> Self {
+        Pats {
+            nodes: vec![PatNode::Wild],
+        }
+    }
+
+    fn add(&mut self, node: PatNode) -> PatRef {
+        self.nodes.push(node);
+        PatRef(u32::try_from(self.nodes.len() - 1).expect("fewer pattern nodes than u32::MAX"))
+    }
+
+    fn node(&self, pat: PatRef) -> &PatNode {
+        &self.nodes[pat.0 as usize]
+    }
+}
+
+/// 行の列。`Cols(0)`は空の列で、`Cols(n)`は`Cells`の`n - 1`番目のセルから始まる列である。
+#[derive(Debug, Clone, Copy)]
+struct Cols(u32);
+
+const EMPTY: Cols = Cols(0);
+
+/// 列の先頭の1つ。`solid`は、このセルから後ろの列のうち`_`でないパターンの数で、行がすべて`_`かを定数の時間で
+/// 答える。
+struct Cell {
+    head: PatRef,
+    tail: Cols,
+    solid: u32,
+}
+
+/// 行の列のアリーナ。セルは足すだけで、同じ後ろの列を多くの行が共有する。
+struct Cells {
+    cells: Vec<Cell>,
+}
+
+impl Cells {
+    fn new() -> Self {
+        Cells { cells: Vec::new() }
+    }
+
+    fn cell(&self, cols: Cols) -> &Cell {
+        &self.cells[cols.0 as usize - 1]
+    }
+
+    fn head(&self, cols: Cols) -> PatRef {
+        self.cell(cols).head
+    }
+
+    fn tail(&self, cols: Cols) -> Cols {
+        self.cell(cols).tail
+    }
+
+    fn all_wild(&self, cols: Cols) -> bool {
+        cols.0 == 0 || self.cell(cols).solid == 0
+    }
+
+    fn cons(&mut self, head: PatRef, tail: Cols) -> Cols {
+        let below = if tail.0 == 0 {
+            0
+        } else {
+            self.cell(tail).solid
+        };
+        self.cells.push(Cell {
+            head,
+            tail,
+            solid: below + u32::from(head != WILD),
+        });
+        Cols(u32::try_from(self.cells.len()).expect("fewer cells than u32::MAX"))
+    }
+
+    /// `pats`を左から順に並べ、`tail`の前に置いた列。
+    fn prepend(&mut self, pats: &[PatRef], tail: Cols) -> Cols {
+        pats.iter()
+            .rev()
+            .fold(tail, |cols, &pat| self.cons(pat, cols))
+    }
+
+    /// `_`を`count`個、`tail`の前に置いた列。
+    fn wilds(&mut self, count: usize, tail: Cols) -> Cols {
+        (0..count).fold(tail, |cols, _| self.cons(WILD, cols))
+    }
+
+    fn iter(&self, cols: Cols) -> impl Iterator<Item = PatRef> + '_ {
+        let mut cols = cols;
+        iter::from_fn(move || {
+            if cols.0 == 0 {
+                return None;
+            }
+            let cell = self.cell(cols);
+            cols = cell.tail;
+            Some(cell.head)
+        })
+    }
 }
 
 /// パターンの頭。タプルは要素の数だけのフィールドを持つコンストラクタが1つの型として、`Int`、`Char`、`String` の
@@ -62,85 +176,90 @@ enum Ctor {
     Literal(Literal),
 }
 
-type Row = Vec<Pat>;
-
 /// 行列の行。`index`は腕の番号である。`relevant`が偽の行は、`_`の頭のまま完全でない列で特殊化された行で、
 /// その到達は既定の行列のほうで決まる。だから、例を求めずに`relevant`な行を持たない部分行列はたどらなくてよい。
 /// `alt`は、この行がorパターンを開いて選んだ選択肢の、`Reached::alts`への添字である (0は選んでいない)。
 /// `guarded`はガードを持つ腕の行で、値を覆わない。
+#[derive(Clone, Copy)]
 struct Line {
-    pats: Vec<Pat>,
+    cols: Cols,
     index: usize,
     relevant: bool,
     guarded: bool,
     alt: u32,
 }
 
-/// orパターンを開いて作った選択肢。`parent`は、開いた行がそれまでに選んでいた選択肢である。行を写しても添字を
-/// 写すだけで済むよう、選択肢の鎖は表に置く。
+/// orパターンを開いて選んだ選択肢の鎖の1節。`parent`は、開いた行がそれまでに選んでいた選択肢の節である。行を
+/// 写しても添字を写すだけで済むよう、鎖は表に置く。節は開いたフレームのもので、そのフレームが終わると捨てる。
 struct Alt {
     pat: PatId,
-    arm: usize,
     parent: u32,
     reached: bool,
 }
 
-/// たどりが届いた腕と選択肢。選択肢の添字`n`は`alts[n - 1]`を指し、0は選択肢を選んでいないことを表す。
+/// たどりが届いた腕と選択肢。選択肢の節の添字`n`は`chain[n - 1]`を指し、0は選択肢を選んでいないことを表す。
 struct Reached {
     arms: Vec<bool>,
-    alts: Vec<Alt>,
+    /// スタックの上のフレームがorパターンを開いて選んだ選択肢の節。選んだ選択肢ごとに1つある。
+    chain: Vec<Alt>,
+    /// 届いた選択肢のパターン。
+    pats: FxHashSet<PatId>,
+    /// 選択肢のパターンと腕と、親の節のパターンの組。初めて開いた順に、同じ組は1度だけ置く。
+    pairs: Vec<(PatId, usize, Option<PatId>)>,
+    seen: FxHashSet<(PatId, Option<PatId>)>,
 }
 
 impl Reached {
     fn new(arms: usize) -> Self {
         Reached {
             arms: vec![false; arms],
-            alts: Vec::new(),
+            chain: Vec::new(),
+            pats: FxHashSet::default(),
+            pairs: Vec::new(),
+            seen: FxHashSet::default(),
         }
     }
 
-    /// 選択肢を表に足し、その添字を返す。
+    /// `line`の行のorパターンを開いて選んだ選択肢`pat`の節を足し、その添字を返す。
     fn push(&mut self, pat: PatId, line: &Line) -> u32 {
-        self.alts.push(Alt {
+        let parent = (line.alt != 0).then(|| self.chain[line.alt as usize - 1].pat);
+        if self.seen.insert((pat, parent)) {
+            self.pairs.push((pat, line.index, parent));
+        }
+        self.chain.push(Alt {
             pat,
-            arm: line.index,
             parent: line.alt,
             reached: false,
         });
-        u32::try_from(self.alts.len()).expect("fewer alternatives than u32::MAX")
+        u32::try_from(self.chain.len()).expect("fewer alternatives than u32::MAX")
     }
 
-    /// 行に届いた印を付ける。選択肢の鎖もたどり、印の付いた選択肢で止まる。その先の鎖はもう印が付いている。
+    /// 行に届いた印を付ける。選択肢の鎖もたどり、印の付いた節で止まる。その先の鎖はもう印が付いている。
     fn mark(&mut self, line: &Line) {
         self.arms[line.index] = true;
         let mut alt = line.alt;
-        while alt != 0 && !self.alts[alt as usize - 1].reached {
-            self.alts[alt as usize - 1].reached = true;
-            alt = self.alts[alt as usize - 1].parent;
+        while alt != 0 && !self.chain[alt as usize - 1].reached {
+            let node = &mut self.chain[alt as usize - 1];
+            node.reached = true;
+            self.pats.insert(node.pat);
+            alt = node.parent;
         }
     }
 
-    /// 届かない選択肢。同じ選択肢は行列の写しの数だけ表に入るので、どれかの写しが届けば届いたと
-    /// する。腕が届かないときと、親の選択肢が届かないときは、その腕か親を報告するので、ここでは挙げない。1つの
-    /// 原因は1度だけ報告する (docs/spec/exhaustiveness.mdの「検査パス」)。
+    /// 届かない選択肢。どれかの節が届いた選択肢は届いたとする。腕が届かないときと、親の選択肢が届かないときは、
+    /// その腕か親を報告するので、ここでは挙げない。1つの原因は1度だけ報告する
+    /// (docs/spec/exhaustiveness.mdの「検査パス」)。この条件は、節の選択肢と腕と親のパターンだけで決まるので、
+    /// 同じ組の節は初めのものだけを`pairs`に置けば足りる。
     fn unreachable_alternatives(&self) -> Vec<PatId> {
-        let reached: FxHashSet<PatId> = self
-            .alts
-            .iter()
-            .filter(|alt| alt.reached)
-            .map(|alt| alt.pat)
-            .collect();
         let mut seen = FxHashSet::default();
         let mut out = Vec::new();
-        for alt in &self.alts {
-            let parent_reached =
-                alt.parent == 0 || reached.contains(&self.alts[alt.parent as usize - 1].pat);
-            if self.arms[alt.arm]
-                && parent_reached
-                && !reached.contains(&alt.pat)
-                && seen.insert(alt.pat)
+        for &(pat, arm, parent) in &self.pairs {
+            if self.arms[arm]
+                && parent.is_none_or(|parent| self.pats.contains(&parent))
+                && !self.pats.contains(&pat)
+                && seen.insert(pat)
             {
-                out.push(alt.pat);
+                out.push(pat);
             }
         }
         out
@@ -170,6 +289,67 @@ struct Column<'a> {
     groups: Vec<(Ctor, Vec<usize>)>,
     /// 頭が`_`の行の添字 (昇順)。
     wild: Vec<usize>,
+}
+
+/// たどりの1つの部分行列。`limit`は、この行列で作る長さ`width`の漏れの例の数の上限である。
+/// `mark`は、このフレームが作るセルの始まりの、セルのアリーナの長さである。特殊化の子では、親が子の行を作る前に
+/// 取る。既定の行列の子と根では、セルを作らずに行を作った後に取る。フレームが終わると、セルのアリーナをここまで
+/// 切り詰める。たどりはパターンの節点を作らない。`alts`は、積んだときの選択肢の節の数である。このフレームが
+/// 開いた節を指すのはこのフレームとその子の行だけなので、終わるとそこまで捨てる。
+struct Frame<'a> {
+    rows: Vec<Line>,
+    width: usize,
+    limit: usize,
+    mark: usize,
+    alts: usize,
+    phase: Phase<'a>,
+}
+
+/// 積む子のフレーム。`Start`のフェーズで始まる。
+struct Child {
+    rows: Vec<Line>,
+    width: usize,
+    limit: usize,
+    mark: usize,
+}
+
+/// 漏れの例を作るアリーナ。行のアリーナを指さず、足すだけで捨てない。だから行のセルのアリーナは、フレームが
+/// 終わるたびにそのまま切り詰められる。例のセルの頭は`pats`の節点である。
+struct Examples {
+    pats: Pats,
+    cells: Cells,
+}
+
+/// フレームがどこまで進んだか。子のフレームを積んだフレームは、子が終わるとその例を受け取って次へ進む。
+enum Phase<'a> {
+    /// 行列をまだ読んでいない。
+    Start,
+    /// 完全な列のコンストラクタを順に特殊化し、例を`found`に集めている。`next`は次に特殊化する`groups`の添字である。
+    Complete {
+        groups: Vec<(Ctor, Vec<usize>)>,
+        wild: Vec<usize>,
+        next: usize,
+        found: Vec<Cols>,
+    },
+    /// 完全でない列の、現れたコンストラクタを順に特殊化している。届く行に印を付けるためだけなので、例は求めない。
+    Incomplete {
+        kind: Kind<'a>,
+        groups: Vec<(Ctor, Vec<usize>)>,
+        wild: Vec<usize>,
+        next: usize,
+    },
+    /// 完全でない列の既定の行列の例を待っている。`seen`は列に現れたコンストラクタである。
+    Default { kind: Kind<'a>, seen: Vec<Ctor> },
+}
+
+/// ループの1歩の結果。
+enum Step {
+    /// 子のフレームを積む。
+    Push(Child),
+    /// 上のフレームがこの例で終わった。
+    Done(Vec<Cols>),
+    /// 同じフレームをもう1度進める。
+    Again,
 }
 
 /// パターンの中の1つの位置に置かれた頭の種類。混ざりの検査が位置ごとに1つ持つ。
@@ -206,6 +386,7 @@ impl<'a> Exhaustive<'a> {
         let Some(signature_name) = function.signature_name_range else {
             return;
         };
+        let mut pats = Pats::new();
         let mut unknown_guard = false;
         let (rows, patterns, guarded) = match &self.body.exprs[self.body.root].kind {
             ExprKind::Match {
@@ -220,7 +401,7 @@ impl<'a> Exhaustive<'a> {
                 unknown_guard = arms.iter().any(|arm| self.lost_guard(arm));
                 let mut rows = Vec::new();
                 for arm in arms {
-                    let Some(row) = self.equation_row(arm.pat) else {
+                    let Some(row) = self.equation_row(&mut pats, arm.pat) else {
                         return;
                     };
                     rows.push(row);
@@ -231,13 +412,13 @@ impl<'a> Exhaustive<'a> {
                     arms.iter().map(|arm| arm.guard.is_some()).collect(),
                 )
             }
-            _ => match self.row(&self.body.params) {
+            _ => match self.row(&mut pats, &self.body.params) {
                 Some(row) => (vec![row], Vec::new(), Vec::new()),
                 None => return,
             },
         };
         let width = self.body.params.len();
-        let Some((reached, missing)) = self.analyze(rows, &guarded, width) else {
+        let Some((reached, arena, missing)) = self.analyze(&pats, rows, &guarded, width) else {
             return;
         };
         let unreachable: Vec<PatId> = reached
@@ -259,9 +440,14 @@ impl<'a> Exhaustive<'a> {
         let name = self.program.shown_function_name(id, self.names);
         let examples: Vec<String> = missing
             .iter()
-            .map(|args| {
+            .map(|&args| {
                 iter::once(name.to_string())
-                    .chain(args.iter().map(|arg| self.atomic(arg)))
+                    .chain(
+                        arena
+                            .cells
+                            .iter(args)
+                            .map(|arg| self.atomic(&arena.pats, arg)),
+                    )
                     .collect::<Vec<_>>()
                     .join(" ")
             })
@@ -313,11 +499,11 @@ impl<'a> Exhaustive<'a> {
 
     /// 等式の `match` の枝のパターンを、引数ごとの欄の行にする。脱糖は、引数が2つ以上ならタプル、1つならその
     /// パターン、0個なら `()` を置く (docs/spec/declarations.md)。
-    fn equation_row(&self, pat: PatId) -> Option<Row> {
+    fn equation_row(&self, pats: &mut Pats, pat: PatId) -> Option<Vec<PatRef>> {
         match (&self.body.pats[pat].kind, self.body.params.len()) {
             (_, 0) => Some(Vec::new()),
-            (_, 1) => self.pat(pat).map(|pat| vec![pat]),
-            (PatKind::Tuple(elements), _) => self.row(elements),
+            (_, 1) => self.pat(pats, pat).map(|pat| vec![pat]),
+            (PatKind::Tuple(elements), _) => self.row(pats, elements),
             _ => None,
         }
     }
@@ -406,15 +592,16 @@ impl<'a> Exhaustive<'a> {
         {
             return;
         }
-        let Some(rows) = arms
-            .iter()
-            .map(|arm| self.pat(arm.pat).map(|pat| vec![pat]))
-            .collect::<Option<Vec<Row>>>()
-        else {
-            return;
-        };
+        let mut pats = Pats::new();
+        let mut rows = Vec::with_capacity(arms.len());
+        for arm in arms {
+            let Some(pat) = self.pat(&mut pats, arm.pat) else {
+                return;
+            };
+            rows.push(vec![pat]);
+        }
         let guarded: Vec<bool> = arms.iter().map(|arm| arm.guard.is_some()).collect();
-        let Some((reached, missing)) = self.analyze(rows, &guarded, 1) else {
+        let Some((reached, arena, missing)) = self.analyze(&pats, rows, &guarded, 1) else {
             return;
         };
         let unknown_guard = arms.iter().any(|arm| self.lost_guard(arm));
@@ -446,7 +633,10 @@ impl<'a> Exhaustive<'a> {
         }
         // `match` 式の範囲は `match` のキーワードから始まる
         let keyword = TextRange::at(range.start(), TextSize::of("match"));
-        let examples: Vec<String> = missing.iter().map(|row| self.show(&row[0])).collect();
+        let examples: Vec<String> = missing
+            .iter()
+            .map(|&row| self.show(&arena.pats, arena.cells.head(row)))
+            .collect();
         let mut diagnostic = Diagnostic::error(
             codes::NON_EXHAUSTIVE_MATCH,
             "`match` does not cover every value",
@@ -461,10 +651,11 @@ impl<'a> Exhaustive<'a> {
 
     /// 値を1つ受けるだけの束縛のパターン。届かないorの選択肢は、`match`の腕と同じくE4004にする。
     fn irrefutable(&mut self, pat: PatId, label: &str) {
-        let Some(row) = self.pat(pat).map(|pat| vec![pat]) else {
+        let mut pats = Pats::new();
+        let Some(root) = self.pat(&mut pats, pat) else {
             return;
         };
-        let Some((reached, missing)) = self.analyze(vec![row], &[], 1) else {
+        let Some((reached, arena, missing)) = self.analyze(&pats, vec![vec![root]], &[], 1) else {
             return;
         };
         for pat in reached.unreachable_alternatives() {
@@ -473,7 +664,10 @@ impl<'a> Exhaustive<'a> {
         if missing.is_empty() {
             return;
         }
-        let examples: Vec<String> = missing.iter().map(|row| self.show(&row[0])).collect();
+        let examples: Vec<String> = missing
+            .iter()
+            .map(|&row| self.show(&arena.pats, arena.cells.head(row)))
+            .collect();
         self.diagnostics.push(
             Diagnostic::error(
                 codes::REFUTABLE_PATTERN,
@@ -484,13 +678,19 @@ impl<'a> Exhaustive<'a> {
         );
     }
 
-    fn row(&self, pats: &[PatId]) -> Option<Row> {
-        pats.iter().map(|&pat| self.pat(pat)).collect()
+    fn row(&self, pats: &mut Pats, ids: &[PatId]) -> Option<Vec<PatRef>> {
+        let mut row = Vec::with_capacity(ids.len());
+        for &id in ids {
+            row.push(self.pat(pats, id)?);
+        }
+        Some(row)
     }
 
+    /// HIRのパターンをアリーナの節点にする。HIRのパターンの入れ子に沿って再帰するので、深さは`E0013`が抑える
+    /// (docs/implementation/architecture.mdの「再帰してよいデータ」)。
     /// `Missing` のパターンと、型が `Error` を含むパターンは `None` にする。構文や型の誤りを報告済みの位置から、
     /// 網羅性の診断を連鎖させない (docs/spec/types.md の「エラーの扱い」)。
-    fn pat(&self, id: PatId) -> Option<Pat> {
+    fn pat(&self, pats: &mut Pats, id: PatId) -> Option<PatRef> {
         if self
             .types
             .pats
@@ -499,21 +699,28 @@ impl<'a> Exhaustive<'a> {
         {
             return None;
         }
-        match &self.body.pats[id].kind {
-            PatKind::Missing => None,
-            PatKind::Bind(_) | PatKind::Wildcard | PatKind::Unit => Some(Pat::Wild),
-            PatKind::Annot { pat, .. } | PatKind::As { pat, .. } => self.pat(*pat),
-            PatKind::Con { ctor, args } => Some(Pat::Con(Ctor::Data(*ctor), self.row(args)?)),
-            PatKind::Tuple(elements) => {
-                Some(Pat::Con(Ctor::Tuple(elements.len()), self.row(elements)?))
+        let (ctor, args) = match &self.body.pats[id].kind {
+            PatKind::Missing => return None,
+            PatKind::Bind(_) | PatKind::Wildcard | PatKind::Unit => return Some(WILD),
+            PatKind::Annot { pat, .. } | PatKind::As { pat, .. } => return self.pat(pats, *pat),
+            PatKind::Con { ctor, args } => (Ctor::Data(*ctor), args),
+            PatKind::Tuple(elements) => (Ctor::Tuple(elements.len()), elements),
+            PatKind::Literal(literal) => {
+                return Some(pats.add(PatNode::Con(Ctor::Literal(literal.clone()), Vec::new())));
             }
-            PatKind::Literal(literal) => Some(Pat::Con(Ctor::Literal(literal.clone()), Vec::new())),
-            PatKind::Or(alternatives) => alternatives
-                .iter()
-                .map(|&alternative| Some((alternative, self.pat(alternative)?)))
-                .collect::<Option<_>>()
-                .map(Pat::Or),
+            PatKind::Or(alternatives) => {
+                let mut out = Vec::with_capacity(alternatives.len());
+                for &alternative in alternatives {
+                    out.push((alternative, self.pat(pats, alternative)?));
+                }
+                return Some(pats.add(PatNode::Or(out)));
+            }
+        };
+        let mut out = Vec::with_capacity(args.len());
+        for &arg in args {
+            out.push(self.pat(pats, arg)?);
         }
+        Some(pats.add(PatNode::Con(ctor, out)))
     }
 
     fn arity(&self, ctor: &Ctor) -> usize {
@@ -536,54 +743,46 @@ impl<'a> Exhaustive<'a> {
         }
     }
 
-    /// 行ごとの到達と、漏れの例。混ざった位置があれば`None`である。
+    /// 行ごとの到達と、漏れの例。混ざった位置があれば`None`である。漏れの例は、例のアリーナの中の長さ`width`の列である。
     /// `guarded`は、行ごとの、ガードを持つかの印である。
     fn analyze(
         &self,
-        rows: Vec<Row>,
+        pats: &Pats,
+        rows: Vec<Vec<PatRef>>,
         guarded: &[bool],
         width: usize,
-    ) -> Option<(Reached, Vec<Row>)> {
-        if self.mixed(&rows, width) {
+    ) -> Option<(Reached, Examples, Vec<Cols>)> {
+        if self.mixed(pats, &rows, width) {
             return None;
         }
         let mut reached = Reached::new(rows.len());
-        let lines: Vec<Line> = rows
-            .into_iter()
-            .enumerate()
-            .map(|(index, pats)| Line {
-                pats,
-                index,
-                relevant: true,
-                guarded: guarded.get(index).copied().unwrap_or(false),
-                alt: 0,
-            })
-            .collect();
-        let missing = self.walk(&lines, width, SHOWN + 1, &mut reached);
-        Some((reached, missing))
+        let mut cells = Cells::new();
+        let lines = lines(&mut cells, &rows, guarded);
+        let (examples, missing) = self.walk(pats, &mut cells, lines, width, &mut reached);
+        Some((reached, examples, missing))
     }
 
     /// 同じ位置に別の型の頭 (違う型のコンストラクタ、違う幅のタプル、リテラルとコンストラクタ) を置くパターンが
     /// あるか。たどる前に一度に調べるので、たどりは混ざった列に出会わない。
-    fn mixed(&self, rows: &[Row], width: usize) -> bool {
+    fn mixed(&self, pats: &Pats, rows: &[Vec<PatRef>], width: usize) -> bool {
         let mut shapes: Vec<Option<Shape>> = vec![None; width];
         let mut places: FxHashMap<(usize, Parent, usize), usize> = FxHashMap::default();
-        let mut work: Vec<(usize, &Pat)> = Vec::new();
+        let mut work: Vec<(usize, PatRef)> = Vec::new();
         for row in rows {
-            work.extend(row.iter().enumerate());
+            work.extend(row.iter().copied().enumerate());
             while let Some((place, pat)) = work.pop() {
-                let (ctor, args) = match pat {
-                    Pat::Wild => continue,
+                let (ctor, args) = match pats.node(pat) {
+                    PatNode::Wild => continue,
                     // 選択肢はどれも同じ位置に置かれる
-                    Pat::Or(alternatives) => {
+                    PatNode::Or(alternatives) => {
                         work.extend(
                             alternatives
                                 .iter()
-                                .map(|(_, alternative)| (place, alternative)),
+                                .map(|&(_, alternative)| (place, alternative)),
                         );
                         continue;
                     }
-                    Pat::Con(ctor, args) => (ctor, args),
+                    PatNode::Con(ctor, args) => (ctor, args),
                 };
                 let (shape, parent) = match ctor {
                     Ctor::Data(id) => match self.constructors_of(*id) {
@@ -599,7 +798,7 @@ impl<'a> Exhaustive<'a> {
                     Some(_) => return true,
                 }
                 let Some(parent) = parent else { continue };
-                for (field, arg) in args.iter().enumerate() {
+                for (field, &arg) in args.iter().enumerate() {
                     let next = shapes.len();
                     let child = *places.entry((place, parent, field)).or_insert(next);
                     if child == next {
@@ -612,19 +811,21 @@ impl<'a> Exhaustive<'a> {
         false
     }
 
-    fn column(&self, rows: &[Line]) -> Column<'a> {
+    fn column(&self, pats: &Pats, cells: &Cells, rows: &[Line]) -> Column<'a> {
         let mut kind = Kind::Wild;
         let mut groups: Vec<(Ctor, Vec<usize>)> = Vec::new();
         let mut slots: FxHashMap<&Ctor, usize> = FxHashMap::default();
         let mut wild = Vec::new();
         for (at, row) in rows.iter().enumerate() {
-            let ctor = match &row.pats[0] {
-                Pat::Wild => {
+            let ctor = match pats.node(cells.head(row.cols)) {
+                PatNode::Wild => {
                     wild.push(at);
                     continue;
                 }
-                Pat::Con(ctor, _) => ctor,
-                Pat::Or(_) => unreachable!("or-patterns are expanded before the column is read"),
+                PatNode::Con(ctor, _) => ctor,
+                PatNode::Or(_) => {
+                    unreachable!("or-patterns are expanded before the column is read")
+                }
             };
             if matches!(kind, Kind::Wild) {
                 kind = match ctor {
@@ -645,180 +846,355 @@ impl<'a> Exhaustive<'a> {
         Column { kind, groups, wild }
     }
 
-    /// 行列を1回たどり、届く行に`reached`の印を付け、長さ`width`の漏れの例を`limit`個まで作る。完全な列は
+    /// 行列を1回たどり、届く行に`reached`の印を付け、長さ`width`の漏れの例を`SHOWN + 1`個まで作る。完全な列は
     /// コンストラクタごとに調べる。そうでない列は、現れたコンストラクタごとに届く行のためだけに調べ、既定の行列で
     /// 残りの列の例を作り、欠けたコンストラクタか`_`を頭に付ける。
     /// 先頭の列にorパターンがあれば、列を読む前にその行を選択肢ごとの行に開き、開いた行列をたどり直す。
     /// ガードを持つ行は、届けば印を付けるが値を覆わないので、すべて`_`の行でも次の腕の行へ進む。
-    fn walk(&self, rows: &[Line], width: usize, limit: usize, reached: &mut Reached) -> Vec<Row> {
-        let mut rows = rows;
-        while let Some(first) = rows.first()
-            && first.pats.iter().all(|pat| matches!(pat, Pat::Wild))
+    /// 部分行列はフレームのスタックに積み、上のフレームから深さ優先に、行列を再帰でたどるのと同じ順に進める。
+    fn walk(
+        &self,
+        pats: &Pats,
+        cells: &mut Cells,
+        rows: Vec<Line>,
+        width: usize,
+        reached: &mut Reached,
+    ) -> (Examples, Vec<Cols>) {
+        let mut examples = Examples {
+            pats: Pats::new(),
+            cells: Cells::new(),
+        };
+        let mut stack = vec![Frame {
+            rows,
+            width,
+            limit: SHOWN + 1,
+            mark: cells.cells.len(),
+            alts: reached.chain.len(),
+            phase: Phase::Start,
+        }];
+        // 最後に終えたフレームの例。そのフレームを積んだ親のフレームが、次の1歩で受け取る
+        let mut done: Option<Vec<Cols>> = None;
+        loop {
+            let frame = stack
+                .last_mut()
+                .expect("the loop returns when the stack empties");
+            let inner = done.take();
+            let step = match frame.phase {
+                Phase::Start => self.start(pats, cells, &mut examples, frame, reached),
+                Phase::Complete { .. } => self.complete(pats, cells, &mut examples, frame, inner),
+                // 完全でない列の特殊化は例を求めないので、子の例は空である
+                Phase::Incomplete { .. } => self.incomplete(pats, cells, frame),
+                Phase::Default { .. } => {
+                    let rest = inner.expect("the default matrix has finished");
+                    Step::Done(self.default_examples(&mut examples, frame, rest))
+                }
+            };
+            match step {
+                Step::Push(Child {
+                    rows,
+                    width,
+                    limit,
+                    mark,
+                }) => stack.push(Frame {
+                    rows,
+                    width,
+                    limit,
+                    mark,
+                    alts: reached.chain.len(),
+                    phase: Phase::Start,
+                }),
+                Step::Done(found) => {
+                    // 例は別のアリーナにあるので、このフレームが行のアリーナに作ったものはすべて捨ててよい
+                    let finished = stack.pop().expect("the finished frame");
+                    cells.cells.truncate(finished.mark);
+                    reached.chain.truncate(finished.alts);
+                    if stack.is_empty() {
+                        return (examples, found);
+                    }
+                    done = Some(found);
+                }
+                Step::Again => {}
+            }
+        }
+    }
+
+    /// 行列を読む。すべて`_`の行で終わるか、orパターンを開いてもう1度読むか、先頭の列で次のフェーズを決める。
+    fn start(
+        &self,
+        pats: &Pats,
+        cells: &mut Cells,
+        examples: &mut Examples,
+        frame: &mut Frame<'a>,
+        reached: &mut Reached,
+    ) -> Step {
+        let mut skip = 0;
+        while let Some(first) = frame.rows.get(skip)
+            && cells.all_wild(first.cols)
         {
             reached.mark(first);
             if !first.guarded {
-                return Vec::new();
+                return Step::Done(Vec::new());
             }
             // ガードが偽なら次の腕へ進むので、同じ腕の後の選択肢は試されない。orパターンを開いた行は並んでいる
             let arm = first.index;
-            let next = rows.iter().position(|row| row.index != arm);
-            rows = &rows[next.unwrap_or(rows.len())..];
+            skip += frame.rows[skip..]
+                .iter()
+                .position(|row| row.index != arm)
+                .unwrap_or(frame.rows.len() - skip);
         }
-        if rows.is_empty() {
-            return if limit > 0 {
-                vec![vec![Pat::Wild; width]]
+        frame.rows.drain(..skip);
+        if frame.rows.is_empty() {
+            return Step::Done(if frame.limit > 0 {
+                vec![examples.cells.wilds(frame.width, EMPTY)]
             } else {
                 Vec::new()
-            };
+            });
         }
-        if limit == 0 && !rows.iter().any(|row| row.relevant) {
-            return Vec::new();
+        if frame.limit == 0 && !frame.rows.iter().any(|row| row.relevant) {
+            return Step::Done(Vec::new());
         }
-        if rows.iter().any(|row| matches!(row.pats[0], Pat::Or(_))) {
-            let mut expanded = Vec::with_capacity(rows.len());
-            for row in rows {
-                expand(row, reached, &mut expanded);
+        if frame
+            .rows
+            .iter()
+            .any(|row| matches!(pats.node(cells.head(row.cols)), PatNode::Or(_)))
+        {
+            let mut expanded = Vec::with_capacity(frame.rows.len());
+            for &row in &frame.rows {
+                expand(pats, cells, row, reached, &mut expanded);
             }
-            return self.walk(&expanded, width, limit, reached);
+            frame.rows = expanded;
+            return Step::Again;
         }
         let Column {
             kind,
             mut groups,
             wild,
-        } = self.column(rows);
+        } = self.column(pats, cells, &frame.rows);
         let complete = match kind {
             Kind::Data { all } => groups.len() == all.len(),
             Kind::Tuple => true,
             Kind::Wild | Kind::Literal => false,
         };
-        let mut found = Vec::new();
-        if complete {
+        frame.phase = if complete {
             groups.sort_by_key(|(ctor, _)| match ctor {
                 Ctor::Data(id) => self.program[*id].tag,
                 _ => 0,
             });
-            for (ctor, members) in &groups {
-                let arity = self.arity(ctor);
-                let inner = self.walk(
-                    &specialize(rows, arity, members, &wild, true),
-                    arity + width - 1,
-                    limit.saturating_sub(found.len()),
-                    reached,
-                );
-                for mut values in inner {
-                    let rest = values.split_off(arity);
-                    let mut row = vec![Pat::Con(ctor.clone(), values)];
-                    row.extend(rest);
-                    found.push(row);
-                }
+            Phase::Complete {
+                groups,
+                wild,
+                next: 0,
+                found: Vec::new(),
             }
         } else {
-            for (ctor, members) in &groups {
-                let arity = self.arity(ctor);
-                self.walk(
-                    &specialize(rows, arity, members, &wild, false),
-                    arity + width - 1,
-                    0,
-                    reached,
-                );
+            Phase::Incomplete {
+                kind,
+                groups,
+                wild,
+                next: 0,
             }
-            let default: Vec<Line> = wild
-                .iter()
-                .map(|&at| Line {
-                    pats: rows[at].pats[1..].to_vec(),
-                    index: rows[at].index,
-                    relevant: rows[at].relevant,
-                    guarded: rows[at].guarded,
-                    alt: rows[at].alt,
-                })
-                .collect();
-            let rest = self.walk(&default, width - 1, limit, reached);
-            if !rest.is_empty() {
-                let heads: Vec<Pat> = match kind {
-                    Kind::Data { all } => {
-                        let seen: FxHashSet<&Ctor> = groups.iter().map(|(ctor, _)| ctor).collect();
-                        let mut heads = Vec::new();
-                        for &id in all {
-                            if heads.len() * rest.len() >= limit {
-                                break;
-                            }
-                            let ctor = Ctor::Data(id);
-                            if seen.contains(&ctor) {
-                                continue;
-                            }
-                            let arity = self.arity(&ctor);
-                            heads.push(Pat::Con(ctor, vec![Pat::Wild; arity]));
-                        }
-                        heads
-                    }
-                    Kind::Wild | Kind::Tuple | Kind::Literal => vec![Pat::Wild],
-                };
-                'outer: for head in &heads {
-                    for values in &rest {
-                        if found.len() >= limit {
-                            break 'outer;
-                        }
-                        let mut row = vec![head.clone()];
-                        row.extend(values.iter().cloned());
-                        found.push(row);
-                    }
+        };
+        Step::Again
+    }
+
+    /// 完全な列。前に特殊化したコンストラクタの例(`inner`)を受け取り、その頭の引数をコンストラクタの例に
+    /// まとめて`found`に足し、次のコンストラクタを特殊化する。
+    fn complete(
+        &self,
+        pats: &Pats,
+        cells: &mut Cells,
+        examples: &mut Examples,
+        frame: &mut Frame<'a>,
+        inner: Option<Vec<Cols>>,
+    ) -> Step {
+        let Phase::Complete {
+            groups,
+            wild,
+            next,
+            found,
+        } = &mut frame.phase
+        else {
+            unreachable!("called on a complete column");
+        };
+        if let Some(inner) = inner {
+            let ctor = &groups[*next - 1].0;
+            let arity = self.arity(ctor);
+            for values in inner {
+                let mut args = Vec::with_capacity(arity);
+                let mut rest = values;
+                for _ in 0..arity {
+                    args.push(examples.cells.head(rest));
+                    rest = examples.cells.tail(rest);
                 }
+                let head = examples.pats.add(PatNode::Con(ctor.clone(), args));
+                found.push(examples.cells.cons(head, rest));
+            }
+        }
+        let Some((ctor, members)) = groups.get(*next) else {
+            let mut found = std::mem::take(found);
+            found.truncate(frame.limit);
+            return Step::Done(found);
+        };
+        *next += 1;
+        let arity = self.arity(ctor);
+        let mark = cells.cells.len();
+        Step::Push(Child {
+            rows: specialize(pats, cells, &frame.rows, arity, members, wild, true),
+            width: arity + frame.width - 1,
+            limit: frame.limit.saturating_sub(found.len()),
+            mark,
+        })
+    }
+
+    /// 完全でない列。現れたコンストラクタを順に特殊化し、終えたら既定の行列を積む。
+    fn incomplete(&self, pats: &Pats, cells: &mut Cells, frame: &mut Frame<'a>) -> Step {
+        let Phase::Incomplete {
+            kind,
+            groups,
+            wild,
+            next,
+        } = &mut frame.phase
+        else {
+            unreachable!("called on an incomplete column");
+        };
+        if let Some((ctor, members)) = groups.get(*next) {
+            *next += 1;
+            let arity = self.arity(ctor);
+            let mark = cells.cells.len();
+            return Step::Push(Child {
+                rows: specialize(pats, cells, &frame.rows, arity, members, wild, false),
+                width: arity + frame.width - 1,
+                limit: 0,
+                mark,
+            });
+        }
+        let rows: Vec<Line> = wild
+            .iter()
+            .map(|&at| {
+                let row = frame.rows[at];
+                Line {
+                    cols: cells.tail(row.cols),
+                    ..row
+                }
+            })
+            .collect();
+        let seen = groups.drain(..).map(|(ctor, _)| ctor).collect();
+        let kind = *kind;
+        frame.phase = Phase::Default { kind, seen };
+        // 既定の行列を積んだ後は、この行列の行を読まない
+        frame.rows = Vec::new();
+        Step::Push(Child {
+            rows,
+            width: frame.width - 1,
+            limit: frame.limit,
+            mark: cells.cells.len(),
+        })
+    }
+
+    /// 完全でない列の既定の行列の例(`rest`)に、列に現れなかったコンストラクタか`_`を頭に付ける。
+    fn default_examples(
+        &self,
+        examples: &mut Examples,
+        frame: &Frame<'a>,
+        rest: Vec<Cols>,
+    ) -> Vec<Cols> {
+        let Phase::Default { kind, seen } = &frame.phase else {
+            unreachable!("called on a default matrix");
+        };
+        let limit = frame.limit;
+        let mut found = Vec::new();
+        if rest.is_empty() {
+            return found;
+        }
+        let heads: Vec<PatRef> = match *kind {
+            Kind::Data { all } => {
+                let seen: FxHashSet<&Ctor> = seen.iter().collect();
+                let mut heads = Vec::new();
+                for &id in all {
+                    if heads.len() * rest.len() >= limit {
+                        break;
+                    }
+                    let ctor = Ctor::Data(id);
+                    if seen.contains(&ctor) {
+                        continue;
+                    }
+                    let arity = self.arity(&ctor);
+                    heads.push(examples.pats.add(PatNode::Con(ctor, vec![WILD; arity])));
+                }
+                heads
+            }
+            Kind::Wild | Kind::Tuple | Kind::Literal => vec![WILD],
+        };
+        'outer: for &head in &heads {
+            for &values in &rest {
+                if found.len() >= limit {
+                    break 'outer;
+                }
+                found.push(examples.cells.cons(head, values));
             }
         }
         found.truncate(limit);
         found
     }
 
-    fn show(&self, pat: &Pat) -> String {
-        match pat {
-            Pat::Wild => "_".to_string(),
-            Pat::Con(Ctor::Data(ctor), _) if *ctor == self.program.lang.nil => "[]".to_string(),
-            Pat::Con(Ctor::Data(ctor), args) if *ctor == self.program.lang.cons => {
-                self.show_cons(args)
+    /// 例を書く。例の入れ子はパターンの入れ子より1段深いまでなので、再帰の深さは`E0013`が抑える
+    /// (docs/implementation/architecture.mdの「再帰してよいデータ」)。
+    fn show(&self, pats: &Pats, pat: PatRef) -> String {
+        match pats.node(pat) {
+            PatNode::Wild => "_".to_string(),
+            PatNode::Con(Ctor::Data(ctor), _) if *ctor == self.program.lang.nil => "[]".to_string(),
+            PatNode::Con(Ctor::Data(ctor), args) if *ctor == self.program.lang.cons => {
+                self.show_cons(pats, args)
             }
-            Pat::Con(Ctor::Data(ctor), args) if self.program[*ctor].field_names.is_some() => {
-                self.show_record(*ctor, args)
+            PatNode::Con(Ctor::Data(ctor), args) if self.program[*ctor].field_names.is_some() => {
+                self.show_record(pats, *ctor, args)
             }
-            Pat::Con(Ctor::Data(ctor), args) => {
+            PatNode::Con(Ctor::Data(ctor), args) => {
                 let name = self.names.constructor(*ctor);
                 // 中置のコンストラクタは `:` で始まる演算子である (docs/spec/declarations.md の「`data` と `type`」)。
                 // 表示名は修飾されうるので、宣言の名前で見分ける
                 let infix = self.program[*ctor].name.starts_with(':');
                 match args.as_slice() {
                     [] => name.to_string(),
-                    [left, right] if infix => {
-                        format!("{} {name} {}", self.atomic(left), self.atomic(right))
+                    &[left, right] if infix => {
+                        format!(
+                            "{} {name} {}",
+                            self.atomic(pats, left),
+                            self.atomic(pats, right)
+                        )
                     }
                     args => iter::once(name.to_string())
-                        .chain(args.iter().map(|arg| self.atomic(arg)))
+                        .chain(args.iter().map(|&arg| self.atomic(pats, arg)))
                         .collect::<Vec<_>>()
                         .join(" "),
                 }
             }
-            Pat::Con(Ctor::Tuple(_), elements) => {
-                let elements: Vec<String> =
-                    elements.iter().map(|element| self.show(element)).collect();
+            PatNode::Con(Ctor::Tuple(_), elements) => {
+                let elements: Vec<String> = elements
+                    .iter()
+                    .map(|&element| self.show(pats, element))
+                    .collect();
                 format!("({})", elements.join(", "))
             }
-            Pat::Con(Ctor::Literal(_), _) => {
+            PatNode::Con(Ctor::Literal(_), _) => {
                 unreachable!("a literal column is never complete, so examples hold `_` there")
             }
-            Pat::Or(_) => unreachable!("examples are built from wildcards and constructors"),
+            PatNode::Or(_) => unreachable!("examples are built from wildcards and constructors"),
         }
     }
 
     /// 名前付きのフィールドを持つコンストラクタは、レコードのパターンの形 `Rect { high = False }` で書く。パターンは
     /// フィールドを省けるので、例が `_` のフィールドは書かない。すべて `_` なら `Circle {}` と書く
     /// (docs/spec/exhaustiveness.md の「検査パス」)。
-    fn show_record(&self, ctor: ConstructorId, args: &[Pat]) -> String {
+    fn show_record(&self, pats: &Pats, ctor: ConstructorId, args: &[PatRef]) -> String {
         let name = self.names.constructor(ctor);
         let fields: Vec<String> = self.program[ctor]
             .field_names
             .iter()
             .flatten()
             .zip(args)
-            .filter(|(_, arg)| !matches!(arg, Pat::Wild))
-            .map(|(field, arg)| format!("{} = {}", field.name, self.show(arg)))
+            .filter(|&(_, &arg)| arg != WILD)
+            .map(|(field, &arg)| format!("{} = {}", field.name, self.show(pats, arg)))
             .collect();
         if fields.is_empty() {
             format!("{name} {{}}")
@@ -829,65 +1205,68 @@ impl<'a> Exhaustive<'a> {
 
     /// Prelude の `::` の鎖。`[]` で終わればリストの形、それ以外は右結合の `::` で書く。`::` は Prelude だけが
     /// 定義できるので、表示の表によらず修飾しない (docs/spec/exhaustiveness.md の「検査パス」)。
-    fn show_cons(&self, args: &[Pat]) -> String {
-        let (heads, tail) = self.cons_chain(args);
-        if self.is_nil(tail) {
-            let items: Vec<String> = heads.iter().map(|head| self.show(head)).collect();
+    fn show_cons(&self, pats: &Pats, args: &[PatRef]) -> String {
+        let (heads, tail) = self.cons_chain(pats, args);
+        if self.is_nil(pats, tail) {
+            let items: Vec<String> = heads.iter().map(|&head| self.show(pats, head)).collect();
             return format!("[{}]", items.join(", "));
         }
-        let mut parts: Vec<String> = heads.iter().map(|head| self.atomic(head)).collect();
-        parts.push(self.show(tail));
+        let mut parts: Vec<String> = heads.iter().map(|&head| self.atomic(pats, head)).collect();
+        parts.push(self.show(pats, tail));
         parts.join(" :: ")
     }
 
     /// Prelude の `::` の鎖を、頭の並びと、`::` でない最後の残りに分ける。`args` は `::` の引数である。
     /// HIR がコンストラクタの引数の個数を確かめ (E1016)、例はどれも引数をすべて持つので、`::` の引数はいつも2つある。
-    fn cons_chain<'p>(&self, args: &'p [Pat]) -> (Vec<&'p Pat>, &'p Pat) {
-        let mut heads = vec![&args[0]];
-        let mut tail = &args[1];
-        while let Pat::Con(Ctor::Data(ctor), args) = tail {
+    fn cons_chain(&self, pats: &Pats, args: &[PatRef]) -> (Vec<PatRef>, PatRef) {
+        let mut heads = vec![args[0]];
+        let mut tail = args[1];
+        while let PatNode::Con(Ctor::Data(ctor), args) = pats.node(tail) {
             if *ctor != self.program.lang.cons {
                 break;
             }
-            heads.push(&args[0]);
-            tail = &args[1];
+            heads.push(args[0]);
+            tail = args[1];
         }
         (heads, tail)
     }
 
-    fn is_nil(&self, pat: &Pat) -> bool {
-        matches!(pat, Pat::Con(Ctor::Data(ctor), _) if *ctor == self.program.lang.nil)
+    fn is_nil(&self, pats: &Pats, pat: PatRef) -> bool {
+        matches!(pats.node(pat), PatNode::Con(Ctor::Data(ctor), _) if *ctor == self.program.lang.nil)
     }
 
     /// 引数の位置に置く書き方。引数を持つコンストラクタは括弧で囲む。タプルは自分の括弧を持つ。
     /// リストの形は `[...]` で、レコードの形は `{...}` で閉じているので囲まない。
-    fn atomic(&self, pat: &Pat) -> String {
-        match pat {
-            Pat::Con(Ctor::Data(ctor), args)
+    fn atomic(&self, pats: &Pats, pat: PatRef) -> String {
+        match pats.node(pat) {
+            PatNode::Con(Ctor::Data(ctor), args)
                 if !args.is_empty()
-                    && !self.is_list_literal(pat)
+                    && !self.is_list_literal(pats, pat)
                     && self.program[*ctor].field_names.is_none() =>
             {
-                format!("({})", self.show(pat))
+                format!("({})", self.show(pats, pat))
             }
-            _ => self.show(pat),
+            _ => self.show(pats, pat),
         }
     }
 
     /// `[]` で終わる Prelude の `::` の鎖か。リストの形で書くので括弧が要らない。
-    fn is_list_literal(&self, pat: &Pat) -> bool {
-        match pat {
-            Pat::Con(Ctor::Data(ctor), args) if *ctor == self.program.lang.cons => {
-                self.is_nil(self.cons_chain(args).1)
+    fn is_list_literal(&self, pats: &Pats, pat: PatRef) -> bool {
+        match pats.node(pat) {
+            PatNode::Con(Ctor::Data(ctor), args) if *ctor == self.program.lang.cons => {
+                self.is_nil(pats, self.cons_chain(pats, args).1)
             }
-            _ => self.is_nil(pat),
+            _ => self.is_nil(pats, pat),
         }
     }
 }
 
 /// `members` (頭がそのコンストラクタの行) と`wild` (頭が`_`の行) を行の順に合わせて特殊化する。`keep`が偽なら
-/// 列は完全でなく、`_`の行の到達は既定の行列で決まるので、その行の`relevant`を落とす。
+/// 列は完全でなく、`_`の行の到達は既定の行列で決まるので、その行の`relevant`を落とす。頭の引数は後ろの列の前に
+/// 積み、`_`の頭は`arity`個の`_`にする。
 fn specialize(
+    pats: &Pats,
+    cells: &mut Cells,
     rows: &[Line],
     arity: usize,
     members: &[usize],
@@ -904,49 +1283,53 @@ fn specialize(
             w += 1;
             wild[w - 1]
         };
-        let row = &rows[at];
-        let (head, rest) = row.pats.split_first().expect("a column exists");
-        let (mut pats, relevant) = match head {
-            Pat::Con(_, args) => (args.clone(), row.relevant),
-            Pat::Wild => (vec![Pat::Wild; arity], row.relevant && keep),
-            Pat::Or(_) => unreachable!("or-patterns are expanded before specializing"),
+        let row = rows[at];
+        let rest = cells.tail(row.cols);
+        let (cols, relevant) = match pats.node(cells.head(row.cols)) {
+            PatNode::Con(_, args) => (cells.prepend(args, rest), row.relevant),
+            PatNode::Wild => (cells.wilds(arity, rest), row.relevant && keep),
+            PatNode::Or(_) => unreachable!("or-patterns are expanded before specializing"),
         };
-        pats.extend_from_slice(rest);
         out.push(Line {
-            pats,
-            index: row.index,
+            cols,
             relevant,
-            guarded: row.guarded,
-            alt: row.alt,
+            ..row
         });
     }
     out
 }
 
-/// 先頭の列がorパターンの行を、選択肢ごとの行にして`out`に足す。入れ子のorパターンも開き、選択肢ごとに表の項目を
-/// 作る。親は開いた行の選択肢である。そうでない行はそのまま写す。
-fn expand(row: &Line, reached: &mut Reached, out: &mut Vec<Line>) {
-    let Pat::Or(alternatives) = &row.pats[0] else {
-        out.push(Line {
-            pats: row.pats.clone(),
-            index: row.index,
-            relevant: row.relevant,
-            guarded: row.guarded,
-            alt: row.alt,
-        });
+/// 行列の行を、セルのアリーナの中の列にする。`guarded`は、行ごとの、ガードを持つかの印である。
+fn lines(cells: &mut Cells, rows: &[Vec<PatRef>], guarded: &[bool]) -> Vec<Line> {
+    rows.iter()
+        .enumerate()
+        .map(|(index, row)| Line {
+            cols: cells.prepend(row, EMPTY),
+            index,
+            relevant: true,
+            guarded: guarded.get(index).copied().unwrap_or(false),
+            alt: 0,
+        })
+        .collect()
+}
+
+/// 先頭の列がorパターンの行を、選択肢ごとの行にして`out`に足す。選択肢の行は後ろの列を共有し、頭だけを選択肢の
+/// 節点にする。入れ子のorパターンも開き、選択肢ごとに表の項目を作る。親は開いた行の選択肢である。そうでない行は
+/// そのまま足す。orパターンの入れ子に沿って再帰するので、深さは`E0013`が抑える
+/// (docs/implementation/architecture.mdの「再帰してよいデータ」)。
+fn expand(pats: &Pats, cells: &mut Cells, row: Line, reached: &mut Reached, out: &mut Vec<Line>) {
+    let PatNode::Or(alternatives) = pats.node(cells.head(row.cols)) else {
+        out.push(row);
         return;
     };
-    for (pat, alternative) in alternatives {
-        let mut pats = row.pats.clone();
-        pats[0] = alternative.clone();
+    let rest = cells.tail(row.cols);
+    for &(pat, alternative) in alternatives {
         let line = Line {
-            pats,
-            index: row.index,
-            relevant: row.relevant,
-            guarded: row.guarded,
-            alt: reached.push(*pat, row),
+            cols: cells.cons(alternative, rest),
+            alt: reached.push(pat, &row),
+            ..row
         };
-        expand(&line, reached, out);
+        expand(pats, cells, line, reached, out);
     }
 }
 
@@ -962,4 +1345,135 @@ fn not_covered(examples: &[String]) -> String {
         ""
     };
     format!("not covered: {}{more}", shown.join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 型`ty`の`n`個の引数の関数。列`i`だけが`heads`のどれかで、ほかが`_`の等式を、後ろの列から順に並べる。
+    /// たどりは列ごとに部分行列を分け、仕事は列の数とともに指数で増える。`missing`が真なら最後の頭の等式を除き、
+    /// すべてその頭の引数を漏れの例にする。
+    fn diagonal(prelude: &str, ty: &str, heads: &[&str], n: usize, missing: bool) -> String {
+        let mut text = format!("{prelude}f : {}Int\n", format!("{ty} -> ").repeat(n));
+        let heads = if missing {
+            &heads[..heads.len() - 1]
+        } else {
+            heads
+        };
+        for i in (0..n).rev() {
+            for head in heads {
+                let row: Vec<&str> = (0..n).map(|j| if j == i { *head } else { "_" }).collect();
+                text.push_str(&format!("f {} = 0\n", row.join(" ")));
+            }
+        }
+        text
+    }
+
+    /// `f`の等式の行列をたどった後の、アリーナと表の大きさ。
+    struct Sizes {
+        /// たどる前の行のセルの数。
+        rows: usize,
+        /// たどった後の行のセルのアリーナの長さと容量。容量は、たどりの途中の長さの最大以上である。
+        cells: usize,
+        capacity: usize,
+        /// 例のアリーナのセルと節点の数。
+        example_cells: usize,
+        example_pats: usize,
+        examples: usize,
+        /// 選択肢の節の容量と、選択肢と親の組の数。
+        chain: usize,
+        pairs: usize,
+    }
+
+    fn arena_sizes(text: &str) -> Sizes {
+        let (loaded, load) = eml_hir::load(
+            &eml_hir::Request::file("test.em", text),
+            &eml_hir::MemorySource(&[]),
+        );
+        let (def_map, names) = eml_hir::def_map(&loaded);
+        let (program, lowering) = eml_hir::lower(&def_map, &loaded.modules);
+        assert!(load.is_empty() && names.is_empty() && lowering.is_empty());
+        let (typed, _) = crate::check(&program, &loaded.files);
+        let (id, _) = program
+            .functions()
+            .find(|(id, function)| id.module == program.entry.unwrap() && function.name == "f")
+            .expect("the function `f`");
+        let pass = Exhaustive {
+            program: &program,
+            names: program.names.view(Some(id.module)),
+            file: program.file(id.module),
+            body: program.body(id).unwrap(),
+            store: &typed.types,
+            types: typed.bodies.get(id).unwrap(),
+            diagnostics: Vec::new(),
+        };
+        let mut pats = Pats::new();
+        let width = pass.body.params.len();
+        let rows: Vec<Vec<PatRef>> = match &pass.body.exprs[pass.body.root].kind {
+            ExprKind::Match { arms, .. } => arms
+                .iter()
+                .map(|arm| pass.equation_row(&mut pats, arm.pat).unwrap())
+                .collect(),
+            _ => vec![pass.row(&mut pats, &pass.body.params).unwrap()],
+        };
+        let input = rows.len() * width;
+        let mut cells = Cells::new();
+        let mut reached = Reached::new(rows.len());
+        let lines = lines(&mut cells, &rows, &[]);
+        let (arena, missing) = pass.walk(&pats, &mut cells, lines, width, &mut reached);
+        Sizes {
+            rows: input,
+            cells: cells.cells.len(),
+            capacity: cells.cells.capacity(),
+            example_cells: arena.cells.cells.len(),
+            example_pats: arena.pats.nodes.len(),
+            examples: missing.len(),
+            chain: reached.chain.capacity(),
+            pairs: reached.pairs.len(),
+        }
+    }
+
+    /// 対角の行列は部分行列を何千も作る。どのフレームも終わると自分の作ったセルを捨てるので、行のセルの
+    /// アリーナは、たどりの途中でも入力の行の数倍までしか伸びない。最後にだけ切り詰めると長さは戻っても容量は
+    /// 残るので、容量を調べる。8個のコンストラクタの列は、子の行を作った後に`mark`を取ると、終えた兄弟の行が親の
+    /// 終わりまで残って容量が4倍になるのを見せる。例は別のアリーナにあり、返す例の大きさまでしか作らない。
+    #[test]
+    fn the_arenas_keep_only_the_rows_and_the_examples() {
+        let option = ["(Some _)", "None"];
+        let data = "data K =\n  | K0 Unit\n  | K1 Unit\n  | K2 Unit\n  | K3 Unit\n  | K4 Unit\n  \
+                    | K5 Unit\n  | K6 Unit\n  | K7 Unit\n\n";
+        let k = [
+            "(K0 _)", "(K1 _)", "(K2 _)", "(K3 _)", "(K4 _)", "(K5 _)", "(K6 _)", "(K7 _)",
+        ];
+        for missing in [false, true] {
+            for (width, text) in [
+                (12, diagonal("", "Option Unit", &option, 12, missing)),
+                (6, diagonal(data, "K", &k, 6, missing)),
+            ] {
+                let sizes = arena_sizes(&text);
+                assert_eq!(sizes.examples > 0, missing);
+                assert_eq!(sizes.cells, sizes.rows);
+                assert!(sizes.capacity <= 4 * sizes.rows, "{}", sizes.capacity);
+                // 例の1行は`width`個のセルと、`None`のような節点を列ごとに高々1つ持つ。節点の0番は`_`である
+                assert!(sizes.example_cells <= sizes.examples * width);
+                assert!(sizes.example_pats <= 1 + sizes.examples * width);
+            }
+        }
+    }
+
+    /// 1つの行に`(True | False)`の列が`c`個ある等式。たどりは選択肢の鎖を2^c通り開くが、節はスタックの上の
+    /// フレームのものしか残らない。選択肢と親のパターンの組は、最初の列の2つと、後の列ごとの2×2で、4c − 2個である。
+    #[test]
+    fn the_alternatives_keep_only_the_live_chains() {
+        let c = 12;
+        let text = format!(
+            "f : {}Int\nf {}= 0\n",
+            "Bool -> ".repeat(c),
+            "(True | False) ".repeat(c)
+        );
+        let sizes = arena_sizes(&text);
+        assert!(sizes.chain <= 4 * c, "{}", sizes.chain);
+        assert_eq!(sizes.pairs, 4 * c - 2);
+    }
 }

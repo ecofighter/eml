@@ -68,11 +68,15 @@ pub(crate) struct KindProblem {
     pub own: OwnVars,
 }
 
-/// 多相化した後に残す制約 (段2の出力)。変数は `Shape` の Kind 変数の番号である。並びは正規形にする
-/// (`solve::residual` と `solve::carry_residual`)。
+/// 多相化した後に残す制約(段2の出力)。変数は`Shape`のKind変数の番号である。並びは正規形にする
+/// (`solve::residual`と`solve::CarryPairs::of`)。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct KindScheme {
     pub lin: Vec<(Bound<Linearity>, Bound<Linearity>)>,
     pub mult: Vec<(Bound<Multiplicity>, Bound<Multiplicity>)>,
     pub carries: Vec<Carry>,
+    /// `lin`が`Shape`の線形性の変数の後ろに持つ補助の変数の数。どの型にも現れず、写すたびに新しい変数にする。
+    /// コンストラクタだけが部分適用のjoinの変数として持つ。持たなければ、フィールドの数の2乗の組が残るためである
+    /// (docs/spec/types.mdの「推論」)。
+    pub aux_lin: u32,
 }

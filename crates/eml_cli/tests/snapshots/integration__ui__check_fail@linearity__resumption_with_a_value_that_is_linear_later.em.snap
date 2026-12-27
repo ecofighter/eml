@@ -1,0 +1,13 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/resumption_with_a_value_that_is_linear_later.em
+---
+error[E3002]: `resumed` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/resumption_with_a_value_that_is_linear_later.em:18:21
+   |
+18 |         resumed 1 + resumed 2
+   |         ------- first used here
+   |                     ^^^^^^^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once

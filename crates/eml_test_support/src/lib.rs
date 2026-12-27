@@ -360,7 +360,7 @@ fn checked_session(session: Session) -> Checked {
 
 #[cfg(feature = "core")]
 pub fn lir<'a>(sources: impl Into<Sources<'a>>) -> eml_lir::Trusted {
-    compiled(sources.into().session().compile())
+    compiled(sources.into().session().compile()).unwrap_or_else(|error| panic!("{error}"))
 }
 
 /// 確かめたいパスの直後の LIR を見るテストのため (docs/implementation/testing.md)。

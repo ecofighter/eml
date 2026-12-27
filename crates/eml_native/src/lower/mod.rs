@@ -13,6 +13,7 @@ mod data;
 mod effects;
 mod function;
 mod guarded;
+mod hoist;
 pub mod names;
 mod origin;
 pub mod par;
@@ -34,7 +35,7 @@ use cranelift_codegen::ir::{
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataDescription, DataId, FuncId, Module, ModuleError};
 use eml_extern::{CHandleType, CSignature, CSymbolError, ExternEffect};
-use eml_lir::{FnIdx, LirFn, Program, Repr, Trusted};
+use eml_lir::{Ctor, FnIdx, LayoutCtor, LirFn, Program, Repr, Shape, Trusted};
 use eml_runtime::Kind;
 use eml_runtime::image::NO_EFFECT;
 
@@ -125,11 +126,19 @@ struct Callees<'a> {
     program: &'a Program,
     /// `FnIdx`の順である。
     ids: Vec<FuncId>,
+    /// 配置とコンストラクタごとの欄の位置。文ごとに作り直すと、フィールドを1つだけ読む`unpack`もフィールドの数だけ
+    /// 手間がかかるので、下ろすプログラムごとに1回だけ作る。配置の番号はプログラムごとなので、REPLの入力をまたいで
+    /// 持たない(docs/spec/native.mdの「データ」)。
+    shapes: Vec<Vec<Shape>>,
 }
 
 impl Callees<'_> {
     fn id(&self, function: FnIdx) -> FuncId {
         self.ids[function.0 as usize]
+    }
+
+    fn shape(&self, ctor: Ctor) -> &Shape {
+        &self.shapes[ctor.layout.0 as usize][ctor.tag as usize]
     }
 }
 
@@ -398,6 +407,9 @@ struct Placed {
     origins: Option<u64>,
     /// 表を求めた読み込みだけが持つ。
     points: Option<Vec<crate::origins::PointKey>>,
+    /// 定義する前に純粋な命令を入りのブロックへ移すか。プログラムの関数だけが真である
+    /// (docs/spec/native.mdの「入りのブロックへの移動」)。
+    hoists: bool,
 }
 
 /// 下ろした本体を定義するか、すでにある名前なら比べるだけにする。
@@ -427,6 +439,7 @@ impl Definer<'_> {
             sites,
             origins,
             points,
+            hoists,
         } = placed;
         // moduleが定義する関数への参照は、Craneliftがいつも`colocated`にする。`Linked`ではimportもリンカが同じimageに
         // 結ぶので、どの参照も`colocated`にし、PC相対の`call`で呼ぶ。これが正しいのは、importを`call`の呼ぶ先にだけ
@@ -461,6 +474,11 @@ impl Definer<'_> {
         }
         if let (Some(hash), Some(hashes)) = (hash, &mut self.state.hashes) {
             hashes.insert(name.to_string(), hash);
+        }
+        // 移すのはCLIFの文とハッシュを取った後で、位置を消した写しを取る前である。CLIFの文は下ろしが出したとおりの形を書き、
+        // 写しは定義するものと同じ形を比べる(docs/spec/native.mdの「入りのブロックへの移動」)
+        if hoists {
+            hoist::hoist(&mut ctx.func);
         }
         // ソースの位置はコードを変えないはずだが、Rustのdebugビルドでは位置を消した写しもコンパイルして確かめる
         // (docs/spec/native.mdの「出どころの表」)。読む者がいるのは、表を明示して求めた読み込みだけである。
@@ -684,7 +702,16 @@ fn lower_program<M: Module>(
     let mut functions = Vec::with_capacity(ids.len());
     let mut data = Data::default();
     let mut closure_entries = ClosureEntries::default();
-    let callees = Callees { program, ids };
+    let shapes = program
+        .layouts
+        .iter()
+        .map(|layout| layout.constructors.iter().map(LayoutCtor::shape).collect())
+        .collect();
+    let callees = Callees {
+        program,
+        ids,
+        shapes,
+    };
     for ((function, &id), unwinds) in program
         .functions
         .iter()
@@ -727,6 +754,7 @@ fn lower_program<M: Module>(
                 sites,
                 origins,
                 points,
+                hoists: true,
             },
         )?);
     }

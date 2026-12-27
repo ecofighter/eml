@@ -1,0 +1,113 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/partial_application_over_linear_used_twice.em
+---
+error[E3002]: `h` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/partial_application_over_linear_used_twice.em:16:9
+   |
+16 |   h 1 + h 2
+   |   - first used here
+   |         ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3002]: `h` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/partial_application_over_linear_used_twice.em:22:9
+   |
+22 |   h 1 + h 2
+   |   - first used here
+   |         ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3002]: `h` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/partial_application_over_linear_used_twice.em:30:9
+   |
+30 |   h 1 + h 2
+   |   - first used here
+   |         ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3002]: `h` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/partial_application_over_linear_used_twice.em:35:11
+   |
+35 |   h 1 1 + h 2 2
+   |   - first used here
+   |           ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3002]: `h` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/partial_application_over_linear_used_twice.em:41:9
+   |
+41 |   h 1 + h 2
+   |   - first used here
+   |         ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3002]: `h` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/partial_application_over_linear_used_twice.em:52:22
+   |
+52 |   size (h 1) + size (h 2)
+   |         - first used here
+   |                      ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3002]: `h` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/partial_application_over_linear_used_twice.em:60:9
+   |
+60 |   h 1 + h 2
+   |   - first used here
+   |         ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3002]: `h` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/partial_application_over_linear_used_twice.em:68:9
+   |
+68 |   h 1 + h 2
+   |   - first used here
+   |         ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3002]: `h` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/partial_application_over_linear_used_twice.em:74:9
+   |
+73 |   drop (h 1)
+   |         - first used here
+74 |   drop (h 2)
+   |         ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3002]: `h` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/partial_application_over_linear_used_twice.em:85:9
+   |
+85 |   h 1 + h 2
+   |   - first used here
+   |         ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3002]: `h` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/partial_application_over_linear_used_twice.em:94:13
+   |
+94 |       h 1 + h 2
+   |       - first used here
+   |             ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3002]: `h` must be used exactly once, but it is used more than once
+   --> check-fail/linearity/partial_application_over_linear_used_twice.em:105:14
+    |
+105 |       h st + h 2
+    |       - first used here
+    |              ^ used again here
+    |
+    = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once

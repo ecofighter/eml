@@ -28,7 +28,7 @@ pub abstract effect Async where
   -- シグナルが来るまで待つ。0 が `Interrupt`、1 が `Terminate` である (docs/spec/stdlib.md の「`std.Signal`」)
   await_signal : Int -> Wake
 
--- 登録表の添字 `(generation << 32) | index` を持つ即値である。Kind は `Unr`
+-- 登録表のセルの番号を持つ(docs/spec/tasks.mdの「セルと登録表」)。Kindは`Unr`
 pub extern data Cell
 -- ランタイムのタスクのハンドルを中身に持つ。Kind はいつも `Lin`
 pub extern data Task a
@@ -71,16 +71,16 @@ bottom f () =
     | Err (IOFailed (IOError { kind = k, message = m })) -> finish_io k m
     | Err (Panicked m) -> finish_panic m
 
--- 名前付きのスコープのセルの番号を持つ即値で、`Cell`と同じ形である。Kindは`Unr`で、子のタスクにも渡せる。閉じて
--- 離れたスコープと放したスコープの番号は、閉じたスコープとして扱う (docs/spec/stdlib.mdの「スコープ」)
+-- 名前付きのスコープのセルの番号を持ち、`Cell`と同じ形である。Kindは`Unr`で、子のタスクにも渡せる。閉じて
+-- 離れたスコープと放したスコープの番号は、閉じたスコープとして扱う(docs/spec/stdlib.mdの「スコープ」)
 pub extern data Scope
 
--- driver の操作の記録の番号 `(generation << 32) | index` を持つ即値。Kind は `Lin` である。受け付けた包みが同じ
--- 呼び出しの中で取り出すので、利用者のコードには渡らない (docs/spec/stdlib.md の「`std.Async`」)
+-- driverの操作の記録の番号を持つ。Kindは`Lin`である。受け付けた包みが同じ
+-- 呼び出しの中で取り出すので、利用者のコードには渡らない(docs/spec/stdlib.mdの「`std.Async`」)
 pub extern data OpId
 
--- 仕事の token の即値 `(generation << 32) | index` を持つ。Kind は `a` によらず `Lin` で、型の引数は `Unr` に固定しない。
--- 1回だけ使うことは型検査が守る (docs/spec/stdlib.md の「`std.Async`」)
+-- 仕事のtokenの番号を持つ。Kindは`a`によらず`Lin`で、型の引数は`Unr`に固定しない。
+-- 1回だけ使うことは型検査が守る(docs/spec/stdlib.mdの「`std.Async`」)
 pub extern data Job a
 
 -- 本体の結果、失敗、取り消しのどれで終わっても、子がすべて終わるまで待ってから戻る。最初に記録した失敗が本体の結果より

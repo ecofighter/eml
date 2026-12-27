@@ -17,6 +17,8 @@ mod table;
 mod ty;
 mod uniform;
 mod usage;
+mod walk;
+mod written;
 
 use eml_diagnostics::{Diagnostic, FileId, Label, SourceFiles, TextRange, TextSize};
 use eml_hir::{
@@ -231,12 +233,16 @@ impl TypedProgram {
 
 /// `mask` の1つの項目。呼び出しの間に起きた `effect` の操作は、外側の `effect` の handler のうち、内側から数えて
 /// `keep` 個を残し、続く `skip` 個を飛ばす (docs/spec/effects.md の「handler の意味」)。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MaskItem {
     pub effect: EffectId,
     pub keep: u32,
     pub skip: u32,
 }
+
+/// 本体の`mask`の表`BodyTypes::mask_table`の添字。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MaskIdx(pub u32);
 
 #[derive(Debug, Default)]
 pub struct BodyTypes {
@@ -251,17 +257,16 @@ pub struct BodyTypes {
     /// シグネチャのない参照は記録しない
     /// (docs/implementation/architecture.md の「`eml_types` の内部」)。
     pub instantiations: ArenaMap<ExprId, Instantiation>,
-    /// 呼び出しの矢印ごとの `mask` (docs/spec/types.md の「推論」)。キーは呼び出しの式と矢印の番号である。項目は
-    /// エフェクトが rest に初めて現れた順に並ぶ。Core IR が、エフェクトの番号の順に並べ直して呼び出しに付ける。
-    pub masks: FxHashMap<(ExprId, usize), Vec<MaskItem>>,
+    /// 本体の呼び出しが使う、互いに異なる`mask`(docs/spec/types.mdの「推論」)。項目は、今のrowに余ったラベルが初めて
+    /// 現れた順に並ぶ。Core IRが、エフェクトの番号の順に並べ直して呼び出しに付ける。空の`mask`は入れない。
+    pub mask_table: Vec<Vec<MaskItem>>,
+    /// 空でない`mask`を持つ呼び出しの矢印の`mask`。キーは呼び出しの式と矢印の番号である。
+    pub masks: FxHashMap<(ExprId, usize), MaskIdx>,
     /// 射影 (`ExprKind::Field`) が指すフィールド。型検査が射影の時点の型から引いた結果である
     /// (docs/spec/types.md の「フィールドの解決」)。
     pub fields: ArenaMap<ExprId, FieldTarget>,
     /// 更新 (`ExprKind::Update`) が作り直すコンストラクタとフィールド (docs/spec/types.md の「フィールドの解決」)。
     pub updates: ArenaMap<ExprId, Update>,
-    /// 射影と更新が捨てるフィールドの番号と型。射影は取り出さない残りのフィールド、更新は上書きされる古いフィールドで
-    /// ある。線形性の検査は、これらを `_` で受けた値と同じに扱う。
-    pub discarded: ArenaMap<ExprId, Vec<(u32, TypeId)>>,
     /// 本体が動く row (関数の型の、引数の数番目の矢印の row) の分類。引数のない値は `Never` である。
     pub body_yield: RowYield,
     /// 宣言の型の最初の矢印の row の分類。関数型でなければ `Never` である。エントリを `()` で呼ぶ関数 `entry$` の印に
@@ -336,12 +341,12 @@ pub struct Instantiation {
     /// `Shape::rigids` の順 (関数はシグネチャに最初に現れた順、操作はエフェクトの型引数が先、コンストラクタは `data` の
     /// 頭の型引数の順) に並べた型引数。矢印は線形性を持つ。row 変数と宣言の Kind 変数そのものは持たない。
     pub args: Vec<TypeId>,
-    /// 参照先のシグネチャの row 変数 (`generics.row_vars` の順) を具体化した row の分類。シグネチャが row 変数を
+    /// 参照先のシグネチャのrow変数(`generics.row_vars()`の順)を具体化したrowの分類。シグネチャがrow変数を
     /// 持たなければ空である。
     pub rows: Vec<RowYield>,
 }
 
-/// 具体化した row が yield しうるか。`Var(i)` は、参照を含む定義の i 番目の row 変数 (`generics.row_vars` の順)
+/// 具体化したrowがyieldしうるか。`Var(i)`は、参照を含む定義のi番目のrow変数(`generics.row_vars()`の順)
 /// に従う (docs/spec/types.md の「row の具体化の記録」)。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum RowYield {

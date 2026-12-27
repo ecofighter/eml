@@ -55,6 +55,12 @@ pub(super) enum Failure {
 }
 
 impl BodyCheck<'_, '_> {
+    /// 本体に誤りがあるか。決まらない型の診断を、誤りの連鎖として出さないために引く。記録した脱出は後で必ず診断に
+    /// なり(`scope::report`)、外へ出た型は`Error`に替わって、その中で決まるはずの型を決めないので、誤りに数える。
+    pub(super) fn has_error(&self) -> bool {
+        self.table.escape_count() > 0 || self.diagnostics.iter().any(Diagnostic::is_error)
+    }
+
     /// 本体の検査が終わってから、`usage::reliable` より前に呼ぶ。制約の型は後の文の単一化で決まることがあるためと、
     /// E2006 と E2009 を本体の誤りに数え、線形性の診断を連鎖させないためである。
     ///
@@ -62,7 +68,7 @@ impl BodyCheck<'_, '_> {
     /// 誤りは報告済みで、線形性の診断を重ねないため。`Defaulting::Query` で型変数に制約が残った参照にも、ここでは
     /// 求めない。残りの制約を `split_residuals` で分けるまで、その参照が誤りになるかが決まらないためである。
     pub(super) fn solve_constraints(&mut self, defaulting: Defaulting) -> Vec<Residual> {
-        let body_has_error = self.diagnostics.iter().any(Diagnostic::is_error);
+        let body_has_error = self.has_error();
         let givens = self.givens();
         let references: Vec<(ExprId, ValueItem, Vec<Wanted>)> = self
             .typing
@@ -155,8 +161,10 @@ impl BodyCheck<'_, '_> {
         let range = self.body.exprs[expr].range;
         let name = self.program.value_name(decl).to_string();
         self.with_kind_origin(range, KindReason::Passed(name), |this| {
-            this.table
-                .kinds_at_most(resolved, Bound::Const(Linearity::Unr));
+            for &ty in resolved {
+                this.table
+                    .kind_at_most_when_solved(ty, Bound::Const(Linearity::Unr));
+            }
         });
     }
 

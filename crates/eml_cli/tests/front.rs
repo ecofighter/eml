@@ -299,6 +299,34 @@ pub(crate) mod process {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// LIRの上限を超えるプログラムは、`--front`の有無によらず、同じ1行を書いて終了コード1で終わり、`build`は出力を
+    /// 作らない(docs/implementation/status.mdの「上限」)。タプルの欄は`MAX_LIST`を1つ超える。
+    #[test]
+    fn over_a_limit() {
+        let source = format!(
+            "import std.List\n\nf : Int -> <Panic> Int\nf x = if x < 0 then f (x + 1) else x\n\n\
+             main : Unit -> <IO, Panic> Unit\nmain () =\n  let x = f 0\n  println (show (List.length [({})]))\n",
+            vec!["x"; eml_lir::MAX_LIST + 1].join(", ")
+        );
+        let dir = temp_project("front-over-a-limit", &[("main.em", &source)]);
+        for (command, args) in [
+            ("run", &["main.em"][..]),
+            ("build", &["-o", "out", "main.em"][..]),
+        ] {
+            let output = agree(command, both(&dir, command, args));
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                stderr.starts_with("error: the program exceeds a limit of the LIR: ")
+                    && stderr.contains("but a constructor has at most 32768")
+                    && stderr.lines().count() == 1,
+                "{command}: {stderr}"
+            );
+            assert_eq!(output.status.code(), Some(1), "{command}");
+        }
+        assert!(!dir.join("out").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// `--link`のKEYはLIRのCの表で確かめるので、どちらの道でも同じリンクの誤りで2で終わる。
     #[test]
     fn unknown_link_key() {
@@ -368,7 +396,7 @@ pub(crate) mod process {
 /// 終わる(docs/spec/seam.mdの「誤りと終了コード」)。フロントエンドは、決めた標準出力と標準エラーを書いて決めた
 /// コードで終わる`#!/bin/sh`のスクリプトである。
 #[cfg(unix)]
-mod totality {
+pub(crate) mod totality {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::process::Output;
@@ -696,8 +724,58 @@ mod totality {
         (output, dir, front)
     }
 
-    /// 宣言する並びが`MAX_LIST`を超えるLIRは、`run`も`build`もverifierの1行で断り、下ろしの中でpanicしない。
-    /// エンジンはこれらの並びに16ビットで番号を振るためである(docs/spec/lir.mdの「verifier」)。
+    /// 継ぎ目から読む、合うcaseも`default`もない`switch`を持つLIR。`f`に`7`を渡す。
+    pub(crate) const NO_CASE: &str = "\
+effect core.Prelude.Panic { never panicked(obj) -> never }
+effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+entry entry$main
+fn entry$main() -> unit {
+  let r.0: int = call f(7)
+  return ()
+}
+fn f(n.0: int) -> int {
+  switch n.0 { 0 | 1 -> b1, 3 -> b2 }
+b1:
+  return 1
+b2:
+  return 2
+}
+";
+
+    /// 合うcaseのない値は、速いモードでも検査モードでも内部の誤りで止まる(docs/spec/lir.mdの「エンジンの約束」の
+    /// R-19)。
+    #[test]
+    fn a_switch_without_a_case_stops_the_run() {
+        for debug in [false, true] {
+            let dir = temp_project(
+                &format!("front-no-case-{debug}"),
+                &[("main.em", HELLO), ("body.lir", NO_CASE)],
+            );
+            let body = format!(
+                "printf 'eml-lir {DIGEST}\\n'\ncat \"{}\"",
+                dir.join("body.lir").display()
+            );
+            let front = fake_linker(&dir, "front", &body);
+            let front = front.to_str().unwrap();
+            let mut args = vec!["run", "--front", front];
+            if debug {
+                args.push("--debug");
+            }
+            args.push("main.em");
+            let output = eml_in(&dir, &args, &[]);
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                "runtime error: internal error: a switch has no case for its value in `<native code>`\n",
+                "--debug {debug}"
+            );
+            assert!(output.stdout.is_empty());
+            assert_eq!(output.status.code(), Some(1), "--debug {debug}");
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+
+    /// 宣言する並びが上限を超えるLIRは、`run`も`build`もLIRの上限の1行で断り、下ろしの中でpanicしない
+    /// (docs/spec/lir.mdの「verifier」)。
     #[test]
     fn lists_over_the_bound() {
         let n = 70_000;
@@ -720,7 +798,7 @@ mod totality {
                     "",
                     &format!("fn g({}) -> int {{\n  return 0\n}}\n", ints("x", 100_000)),
                 ),
-                "`g` has 100000 parameters, but a function has at most 32768 in `g`",
+                "`g` has 100000 parameters, but a function has at most 8000 in `g`",
             ),
             (
                 "block",
@@ -743,7 +821,7 @@ mod totality {
                         ints("r", n)
                     ),
                 ),
-                "`g` has 70000 results, but a function has at most 32768 in `g`",
+                "`g` has 70000 results, but a function has at most 6 in `g`",
             ),
             (
                 "unbox",
@@ -762,18 +840,15 @@ mod totality {
         ];
         for (name, lir, message) in cases {
             for command in ["run", "build"] {
-                let (output, dir, front) =
+                let (output, dir, _) =
                     reply(&format!("front-list-{name}-{command}"), command, &lir);
                 assert_eq!(
                     String::from_utf8_lossy(&output.stderr),
-                    format!(
-                        "error: front end `{}`: the verifier rejects its LIR: {message}\n",
-                        front.display()
-                    ),
+                    format!("error: the program exceeds a limit of the LIR: {message}\n"),
                     "{name} {command}"
                 );
                 assert!(output.stdout.is_empty(), "{name} {command}");
-                assert_eq!(output.status.code(), Some(2), "{name} {command}");
+                assert_eq!(output.status.code(), Some(1), "{name} {command}");
                 let _ = fs::remove_dir_all(dir);
             }
         }
@@ -823,6 +898,131 @@ mod totality {
             ),
         );
         let (output, dir, _) = reply("front-list-at-bound", "run", &lir);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert_eq!(output.status.code(), Some(0));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 引数が`MAX_PARAMS`個の関数は、検査を通り、下ろしが引数を足しても呼び出しの規約に収まる。末尾呼び出しは、x64で
+    /// 引数の置き場が足りないと下ろせないので、呼ぶ側も置く(docs/spec/lir.mdの「verifier」)。
+    #[test]
+    fn a_function_at_the_parameter_bound_lowers() {
+        let n = eml_lir::MAX_PARAMS;
+        let params: Vec<String> = (0..n).map(|i| format!("x.{i}: int")).collect();
+        let lir = program(
+            "",
+            &format!(
+                "fn g({}) -> int {{\n  return x.0\n}}\nfn h() -> int {{\n  tail call g({})\n}}\n",
+                params.join(", "),
+                vec!["0"; n].join(", ")
+            ),
+        );
+        let (output, dir, _) = reply("front-params-at-bound", "run", &lir);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert_eq!(output.status.code(), Some(0));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 引数が`MAX_PARAMS`より多い`apply`は、末尾でない所でも末尾の所でも、x64の`tail`の引数の上限を超える署名を
+    /// 作らずに下ろせ、正しく走る(docs/spec/native.mdの「関数の値」)。aarch64の`tail`はこの数の引数を置けるので、
+    /// 前の下ろしで落ちるのはx64だけである。
+    #[test]
+    fn an_apply_wider_than_the_parameter_bound_runs() {
+        let n = 8_195;
+        assert!(n > eml_lir::MAX_PARAMS);
+        let args = |last: &str| {
+            let mut args = vec!["&id"; n - 1];
+            args.push(last);
+            args.join(", ")
+        };
+        let around = |body: &str, after: &str| {
+            format!(
+                "effect core.Prelude.Panic {{ never panicked(obj) -> never }}\n\
+                 effect std.Prelude.IO {{ never io_failed(enum, obj) -> never }}\n\
+                 entry entry$main\n\
+                 fn entry$main() -> unit {{\n  let b.0: tobj = box 5\n{body}  \
+                 let t.2: int = unbox t.1\n  decref t.1\n  let t.3: obj = extern \"core.Prelude.Show Int.show\"(t.2)\n  \
+                 let t.4: unit = extern std.Prelude.println(t.3)\n  return t.4\n}}\n\
+                 fn id(x.0: tobj) -> tobj {{\n  return x.0\n}}\n{after}"
+            )
+        };
+        let cases = [
+            (
+                "front-apply-over-params",
+                around(
+                    &format!("  let t.1: tobj = apply &id({})\n", args("b.0")),
+                    "",
+                ),
+            ),
+            (
+                "front-tail-apply-over-params",
+                around(
+                    "  let t.1: tobj = call wrap(b.0)\n",
+                    &format!(
+                        "fn wrap(x.0: tobj) -> tobj {{\n  tail apply &id({})\n}}\n",
+                        args("x.0")
+                    ),
+                ),
+            ),
+        ];
+        for (name, lir) in cases {
+            let output = run_front(name, &lir);
+            assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{name}");
+            assert_eq!(String::from_utf8_lossy(&output.stdout), "5\n", "{name}");
+            assert_eq!(output.status.code(), Some(0), "{name}");
+        }
+    }
+
+    /// verifierは`never`の節の束縛を、文脈のReprでないどの位置にも置かせるので、`int`の束縛も`apply`の引数になる。
+    /// verifierを通ったプログラムの下ろしはpanicしない(docs/spec/seam.mdの「`--front`」、docs/spec/lir.mdの「verifier」)。
+    #[test]
+    fn a_never_bound_value_as_an_apply_argument_lowers() {
+        let lir = "effect core.Prelude.Panic { never panicked(obj) -> never }\n\
+             effect std.Prelude.IO { never io_failed(enum, obj) -> never }\n\
+             entry entry$main\n\
+             fn entry$main() -> unit {\n  let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)\n  \
+             let x.1: int = clause core.Prelude.Panic.panicked(s.0)\n  let t.2: tobj = apply &id(x.1)\n  \
+             decref t.2\n  return ()\n}\n\
+             fn id(x.0: tobj) -> tobj {\n  return x.0\n}\n";
+        let (output, dir, _) = reply("front-never-apply-operand", "run", lir);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert_eq!(output.status.code(), Some(0));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// `lir`を返すフロントエンドで、`eml run --front front main.em`をコードを走らせるところまで流す。
+    fn run_front(name: &str, lir: &str) -> Output {
+        let dir = temp_project(name, &[("main.em", HELLO), ("body.lir", lir)]);
+        let body = format!(
+            "printf 'eml-lir {DIGEST}\\n'\ncat \"{}\"",
+            dir.join("body.lir").display()
+        );
+        let front = fake_linker(&dir, "front", &body);
+        let output = eml_in(
+            &dir,
+            &["run", "--front", front.to_str().unwrap(), "main.em"],
+            &[],
+        );
+        let _ = fs::remove_dir_all(dir);
+        output
+    }
+
+    /// 結果が`MAX_RESULTS`個の関数は、戻り値がレジスタに収まり、下ろせる(docs/spec/lir.mdの「verifier」)。
+    #[test]
+    fn a_function_at_the_result_bound_lowers() {
+        let n = eml_lir::MAX_RESULTS;
+        let many = |item: &str| vec![item; n].join(", ");
+        let taken: Vec<String> = (0..n).map(|i| format!("r.{i}: int")).collect();
+        let lir = program(
+            "",
+            &format!(
+                "fn g() -> ({}) {{\n  return ({})\n}}\nfn h() -> int {{\n  let ({}) = call g()\n  return r.0\n}}\n",
+                many("int"),
+                many("0"),
+                taken.join(", ")
+            ),
+        );
+        let (output, dir, _) = reply("front-results-at-bound", "run", &lir);
         assert_eq!(String::from_utf8_lossy(&output.stderr), "");
         assert_eq!(output.status.code(), Some(0));
         let _ = fs::remove_dir_all(dir);

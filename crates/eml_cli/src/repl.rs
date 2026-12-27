@@ -158,6 +158,9 @@ pub enum Outcome {
     Failed(RuntimeError),
     /// C の関数をつなげなかった。何も読み込まず、セッションは変わらない (docs/spec/repl.md の「C の関数」)。
     Unlinked(LinkError),
+    /// 下ろしたプログラムがLIRの上限を超える。何も読み込まず、セッションは変わらない
+    /// (docs/spec/repl.mdの「結果の表示」)。
+    OverLimit(eml_lir::LimitError),
     /// 続けられない誤り (ヒープの誤り、内部の誤り、`NativeSession::extend`の誤り)。後の`eval`も実行しない。
     Broken(RuntimeError),
 }
@@ -271,7 +274,9 @@ impl Repl {
             },
             None => EntryPlace::default(),
         };
-        let source = self.cache.over(&*self.source);
+        // 固定したテキストを重ねたソースは自分の写ししか返せないので、下のソースの写しはここで取る
+        let below = self.source.snapshot();
+        let source = self.cache.over(&*below);
         Session::load_session(&self.packages, inputs, place, &source)
     }
 
@@ -343,7 +348,10 @@ impl Repl {
         } else if self.control.stop_bits() & Control::INTERRUPT != 0 {
             Outcome::Interrupted
         } else if let Some((program, shown)) = program {
-            self.run(&program, shown)
+            match program {
+                Ok(program) => self.run(&program, shown),
+                Err(error) => Outcome::OverLimit(error),
+            }
         } else {
             Outcome::Accepted
         };

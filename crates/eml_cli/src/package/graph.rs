@@ -6,9 +6,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use eml_hir::{Dependency, Package, PackageId, Packages};
+use rustc_hash::FxHashMap;
 
 use super::paths::{case_mismatch, has_manifest, normalize, shown_join};
 use super::{DepEntry, Error, MANIFEST, Manifest};
+use crate::fs_provider::Listings;
 
 /// 読んだグラフ。
 pub(super) struct Graph {
@@ -33,8 +35,8 @@ struct Node {
 }
 
 impl Node {
-    fn read(dir: PathBuf, shown: String) -> Result<Node, Error> {
-        let manifest = Manifest::read(&dir, &shown)?;
+    fn read(listings: &Listings, dir: PathBuf, shown: String) -> Result<Node, Error> {
+        let manifest = Manifest::read_listed(listings, &dir, &shown)?;
         let canonical = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
         Ok(Node {
             dir,
@@ -56,23 +58,41 @@ impl Node {
     }
 }
 
+/// 読んだパッケージ。番号はここでの添字である。
+#[derive(Default)]
+struct Nodes {
+    list: Vec<Node>,
+    /// 正規のディレクトリから番号。依存の項目ごとに走査すると、パッケージの数の2乗になる。
+    by_canonical: FxHashMap<PathBuf, usize>,
+}
+
+impl Nodes {
+    fn push(&mut self, node: Node) -> usize {
+        let id = self.list.len();
+        self.by_canonical.insert(node.canonical.clone(), id);
+        self.list.push(node);
+        id
+    }
+}
+
 /// 根のパッケージのディレクトリ`dir` (字句の上の絶対パス) と、その表示のディレクトリ`shown`からグラフを読む。誤りは
 /// docs/spec/modules.mdの「パッケージ」の順に確かめ、最初のものを返す。
-pub(super) fn read(dir: PathBuf, shown: String) -> Result<Graph, Error> {
-    let mut nodes = vec![Node::read(dir, shown)?];
+pub(super) fn read(listings: &Listings, dir: PathBuf, shown: String) -> Result<Graph, Error> {
+    let mut nodes = Nodes::default();
+    nodes.push(Node::read(listings, dir, shown)?);
     let mut deps: Vec<Vec<Dependency>> = Vec::new();
     let mut dev = Vec::new();
     // 根の項目が届くパッケージと、その項目の`unsafe`
     let mut grants = Vec::new();
     let mut next = 0;
-    while next < nodes.len() {
+    while next < nodes.list.len() {
         let id = next;
         next += 1;
         let mut own = Vec::new();
         // 同じmanifestのキーが届いたパッケージ (S-18)
-        let mut reached: Vec<(String, usize)> = Vec::new();
+        let mut reached: FxHashMap<usize, String> = FxHashMap::default();
         let tables: Vec<(&str, BTreeMap<String, DepEntry>)> = {
-            let manifest = &nodes[id].manifest;
+            let manifest = &nodes.list[id].manifest;
             let mut tables = vec![("dependencies", manifest.dependencies.clone())];
             // 根でないパッケージのテストだけの依存は、スキーマだけを検査して解決しない
             if id == 0 {
@@ -82,15 +102,14 @@ pub(super) fn read(dir: PathBuf, shown: String) -> Result<Graph, Error> {
         };
         for (table, entries) in tables {
             for (key, entry) in entries {
-                let target = edge(&mut nodes, id, table, &key, &entry)?;
-                if let Some((first, _)) = reached.iter().find(|(_, other)| *other == target) {
+                let target = edge(listings, &mut nodes, id, table, &key, &entry)?;
+                if let Some(first) = reached.insert(target, key.clone()) {
                     return Err(Error::new(format!(
                         "`{}`: `{first}` and `{key}` reach the same package `{}`",
-                        nodes[id].shown_manifest(),
-                        nodes[target].manifest.name
+                        nodes.list[id].shown_manifest(),
+                        nodes.list[target].manifest.name
                     )));
                 }
-                reached.push((key.clone(), target));
                 if id == 0 {
                     grants.push((target, entry.unsafe_ok));
                 }
@@ -107,6 +126,7 @@ pub(super) fn read(dir: PathBuf, shown: String) -> Result<Graph, Error> {
         }
         deps.push(own);
     }
+    let mut nodes = nodes.list;
     same_names(&nodes)?;
     cycle(&nodes, &deps)?;
     let libraries = nodes.iter().map(Node::library).collect();
@@ -145,49 +165,47 @@ pub(super) fn read(dir: PathBuf, shown: String) -> Result<Graph, Error> {
 /// パッケージ`id`の表`table`の項目`key`をたどり、届くパッケージの番号を返す。初めて届いたパッケージは、そのmanifestを
 /// 読んで`nodes`に足す。
 fn edge(
-    nodes: &mut Vec<Node>,
+    listings: &Listings,
+    nodes: &mut Nodes,
     id: usize,
     table: &str,
     key: &str,
     entry: &DepEntry,
 ) -> Result<usize, Error> {
-    let m = nodes[id].shown_manifest();
+    let m = nodes.list[id].shown_manifest();
     let written = Path::new(&entry.path);
     let base = if written.is_absolute() {
         PathBuf::new()
     } else {
-        nodes[id].dir.clone()
+        nodes.list[id].dir.clone()
     };
-    if let Some((name, actual)) = case_mismatch(&base, written) {
+    if let Some((name, actual)) = case_mismatch(listings, &base, written) {
         return Err(Error::case(
             &format!("`{m}`: `{table}.{key}.path`"),
             &name,
             &actual,
         ));
     }
-    let dir = normalize(&nodes[id].dir.join(written));
-    let shown = shown_join(&nodes[id].shown, &entry.path);
+    let dir = normalize(&nodes.list[id].dir.join(written));
+    let shown = shown_join(&nodes.list[id].shown, &entry.path);
     let at = standalone(&shown);
     if !fs::metadata(&dir).is_ok_and(|meta| meta.is_dir()) {
         return Err(Error::new(format!(
             "`{m}`: the dependency `{key}` at `{at}` does not exist"
         )));
     }
-    if !has_manifest(&dir) {
+    if !has_manifest(listings, &dir) {
         return Err(Error::new(format!(
             "`{m}`: the dependency `{key}` at `{at}` has no `{MANIFEST}`"
         )));
     }
     let canonical = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
-    let target = match nodes.iter().position(|node| node.canonical == canonical) {
-        Some(target) => target,
-        None => {
-            nodes.push(Node::read(dir, shown)?);
-            nodes.len() - 1
-        }
+    let target = match nodes.by_canonical.get(&canonical) {
+        Some(&target) => target,
+        None => nodes.push(Node::read(listings, dir, shown)?),
     };
-    let name = &nodes[target].manifest.name;
-    let at = standalone(&nodes[target].shown);
+    let name = &nodes.list[target].manifest.name;
+    let at = standalone(&nodes.list[target].shown);
     match &entry.package {
         None if key != name => {
             return Err(Error::new(format!(
@@ -207,11 +225,11 @@ fn edge(
             "`{m}`: the dependency `{key}` is this package itself"
         )));
     }
-    if nodes[target].library().is_none() {
+    if nodes.list[target].library().is_none() {
         return Err(Error::new(format!(
             "`{m}`: the dependency `{key}` has no library: `{}{}/` does not exist",
-            nodes[target].shown,
-            nodes[target].manifest.library()
+            nodes.list[target].shown,
+            nodes.list[target].manifest.library()
         )));
     }
     Ok(target)
@@ -219,11 +237,15 @@ fn edge(
 
 /// 同じ名前の2つのパッケージ。番号の組がいちばん小さいものを報告する。
 fn same_names(nodes: &[Node]) -> Result<(), Error> {
+    let mut named: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+    for (id, node) in nodes.iter().enumerate() {
+        named.entry(&node.manifest.name).or_default().push(id);
+    }
     for (i, first) in nodes.iter().enumerate() {
-        if let Some(second) = nodes[i + 1..]
-            .iter()
-            .find(|other| other.manifest.name == first.manifest.name)
+        if let [own, second, ..] = named[first.manifest.name.as_str()][..]
+            && own == i
         {
+            let second = &nodes[second];
             return Err(Error::new(format!(
                 "two packages are named `{}`: `{}` and `{}`",
                 first.manifest.name,
@@ -244,49 +266,44 @@ fn cycle(nodes: &[Node], deps: &[Vec<Dependency>]) -> Result<(), Error> {
         Open,
         Done,
     }
-    fn visit(
-        node: usize,
-        deps: &[Vec<Dependency>],
-        states: &mut [State],
-        stack: &mut Vec<usize>,
-    ) -> Option<Vec<usize>> {
-        states[node] = State::Open;
-        stack.push(node);
-        for dependency in &deps[node] {
-            let next = dependency.package.index();
-            match states[next] {
-                State::Open => {
-                    let start = stack.iter().position(|&open| open == next)?;
-                    let mut found = stack[start..].to_vec();
-                    found.push(next);
-                    return Some(found);
-                }
-                State::New => {
-                    if let Some(found) = visit(next, deps, states, stack) {
-                        return Some(found);
-                    }
-                }
-                State::Done => {}
-            }
-        }
-        stack.pop();
-        states[node] = State::Done;
-        None
-    }
     let mut states = vec![State::New; nodes.len()];
+    // たどっている道のパッケージと、次にたどる辺の番号。依存の鎖の長さは入力の大きさなので、再帰しない
+    let mut open: Vec<(usize, usize)> = Vec::new();
     for start in 0..nodes.len() {
         if states[start] != State::New {
             continue;
         }
-        if let Some(found) = visit(start, deps, &mut states, &mut Vec::new()) {
-            let names: Vec<String> = found
-                .iter()
-                .map(|&node| format!("`{}`", nodes[node].manifest.name))
-                .collect();
-            return Err(Error::new(format!(
-                "the dependencies form a cycle: {}",
-                names.join(" -> ")
-            )));
+        states[start] = State::Open;
+        open.push((start, 0));
+        while let Some((node, edge)) = open.last_mut() {
+            let node = *node;
+            let Some(dependency) = deps[node].get(*edge) else {
+                states[node] = State::Done;
+                open.pop();
+                continue;
+            };
+            *edge += 1;
+            let next = dependency.package.index();
+            match states[next] {
+                State::Open => {
+                    let names: Vec<String> = open
+                        .iter()
+                        .map(|&(node, _)| node)
+                        .skip_while(|&node| node != next)
+                        .chain([next])
+                        .map(|node| format!("`{}`", nodes[node].manifest.name))
+                        .collect();
+                    return Err(Error::new(format!(
+                        "the dependencies form a cycle: {}",
+                        names.join(" -> ")
+                    )));
+                }
+                State::New => {
+                    states[next] = State::Open;
+                    open.push((next, 0));
+                }
+                State::Done => {}
+            }
         }
     }
     Ok(())

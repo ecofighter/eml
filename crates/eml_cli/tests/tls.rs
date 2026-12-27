@@ -69,7 +69,7 @@ main () =
         "{:?}",
         compiled.diagnostics
     );
-    let program = compiled.program.unwrap();
+    let program = compiled.program.unwrap().unwrap();
     let config =
         RunConfig::new(Clock::real()).with_control(Arc::new(Control::new(default_limits())));
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../eml_tls/fixtures");

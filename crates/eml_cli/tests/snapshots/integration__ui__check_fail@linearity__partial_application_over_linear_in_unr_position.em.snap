@@ -1,0 +1,60 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/partial_application_over_linear_in_unr_position.em
+---
+error[E3001]: a linear value is passed to `twice`, which may use it more than once or not at all
+  --> check-fail/linearity/partial_application_over_linear_in_unr_position.em:21:18
+   |
+21 | named_result a = twice (named a 1)
+   |                  ^^^^^ `twice` is used here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3001]: a linear value is passed to `twice`, which may use it more than once or not at all
+  --> check-fail/linearity/partial_application_over_linear_in_unr_position.em:26:3
+   |
+26 |   twice (g 1)
+   |   ^^^^^ `twice` is used here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3001]: a linear value is passed to `open`, which may use it more than once or not at all
+  --> check-fail/linearity/partial_application_over_linear_in_unr_position.em:29:20
+   |
+29 | named_function a = open (named a)
+   |                    ^^^^ `open` is used here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3001]: a linear value is passed to `open`, which may use it more than once or not at all
+  --> check-fail/linearity/partial_application_over_linear_in_unr_position.em:32:12
+   |
+32 | lambda a = open (fn k m -> eat a + k + m)
+   |            ^^^^ `open` is used here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3001]: a lambda that captures a linear value is used where it may be called any number of times
+  --> check-fail/linearity/partial_application_over_linear_in_unr_position.em:37:30
+   |
+37 | record_field a = Job { run = fn k m -> eat a + k + m }
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^ this lambda
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3001]: a linear value is passed to `give`, which may use it more than once or not at all
+  --> check-fail/linearity/partial_application_over_linear_in_unr_position.em:44:24
+   |
+44 | earlier_parameter () = give named
+   |                        ^^^^ `give` is used here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3001]: a linear value is passed to `twice`, which may use it more than once or not at all
+  --> check-fail/linearity/partial_application_over_linear_in_unr_position.em:52:26
+   |
+52 |     | ctl ask () k st -> twice (k st)
+   |                          ^^^^^ `twice` is used here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once

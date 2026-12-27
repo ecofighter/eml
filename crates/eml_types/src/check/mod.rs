@@ -1,10 +1,11 @@
 use std::borrow::Cow;
+use std::sync::Arc;
 
-use eml_diagnostics::{Diagnostic, Label, SourceFiles};
+use eml_diagnostics::{Diagnostic, FileId, Label, SourceFiles, TextRange};
 use eml_hir::{
-    Binding, ClassId, Constructor, ExprId, Function, FunctionId, FunctionKind, Generics,
-    InstanceId, InstanceOrigin, ItemMap, LocalId, Method, Operation, Program, RowRef, Signature,
-    TypeDefKind, TypeRef, TypeRefId, TypeRefKind, TypeVarId, ValueItem,
+    Binding, ClassId, Constructor, ConstructorId, ExprId, Function, FunctionId, FunctionKind,
+    Generics, InstanceId, InstanceOrigin, ItemMap, LocalId, Method, Operation, Program, RowRef,
+    Signature, TypeDefKind, TypeRef, TypeRefId, TypeRefKind, TypeVarId, ValueItem,
 };
 use la_arena::Arena;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -15,11 +16,17 @@ use crate::kind::eval::scheme_facts;
 use crate::kind::problem::{Instance, KindProblem, KindScheme};
 use crate::kind::solve::{Solution, solve_scc};
 use crate::kind::summary::BodyKinds;
-use crate::kind::{Bound, KindOrigin, KindReason, KindVar, Provenance};
-use crate::shape::{Arrows, Own, Shape, constructor_shape, operation_shape, signature_shape};
+use crate::kind::{
+    Bound, DiscardSite, KindOrigin, KindReason, KindVar, ProjectionSites, Provenance, Span,
+    Violation,
+};
+use crate::shape::{
+    FieldTable, Fields, Own, Shape, constructor_shape, operation_shape, signature_shape,
+};
 use crate::store::{EffectLabel, Lin, TypeKind, TypeStore};
 use crate::table::{Exporter, RigidVar, Row, Table, TyShape};
 use crate::ty::Linearity;
+use crate::written::Arrows;
 use crate::{
     BodyTypes, DeclType, InputType, Instantiation, RowYield, TypedProgram, Uniform, Update,
     VarType, carry, codes, exhaustive, ffi, scc, uniform, usage,
@@ -48,6 +55,9 @@ pub(crate) struct Signatures {
     pub functions: ItemMap<Function, Shape>,
     pub operations: ItemMap<Operation, Shape>,
     pub constructors: ItemMap<Constructor, Shape>,
+    /// 射影と更新ができるコンストラクタ、つまりコンストラクタが1つの`data`の、名前付きのフィールドのコンストラクタの
+    /// フィールド。
+    fields: ItemMap<Constructor, FieldTable>,
     pub methods: ItemMap<Method, Shape>,
     /// REPL の `let` の束縛の型。束縛を作った入力の関数を書き出したときに入る (`input::finish_input`)。
     pub bindings: ItemMap<Binding, Shape>,
@@ -64,12 +74,37 @@ impl Signatures {
         }
     }
 
+    /// 射影と更新がフィールドを名前で引けたコンストラクタの、フィールドの型とKind。
+    pub fn fields(&self, ctor: ConstructorId) -> Fields<'_> {
+        Fields {
+            shape: &self.constructors[ctor],
+            table: &self.fields[ctor],
+        }
+    }
+
+    /// `sites`の`held`番の上限を持つ要素の番号。レコードのフィールドは、いくつもの葉がその上限を持てば重複する。
+    pub fn elements<'a>(
+        &'a self,
+        sites: &'a ProjectionSites,
+        held: u32,
+    ) -> impl Iterator<Item = u32> + 'a {
+        let table = sites.ctor.map(|ctor| self.fields(ctor).table);
+        sites.held[held as usize]
+            .iter()
+            .flat_map(move |held| match table {
+                None => std::slice::from_ref(held),
+                Some(table) => table.leaf(*held),
+            })
+            .copied()
+    }
+
     /// 宣言ごとの形。宣言の種類の順 (関数、操作、コンストラクタ、メソッド、束縛) に並ぶ。
     fn into_decls(self) -> impl Iterator<Item = (ValueItem, Shape)> {
         let Signatures {
             functions,
             operations,
             constructors,
+            fields: _,
             methods,
             bindings,
         } = self;
@@ -199,7 +234,14 @@ pub(crate) fn check_module(
         for (&(decl, _), scheme) in members.iter().zip(solved) {
             schemes.insert(decl, scheme);
         }
-        violated.extend(found);
+        // 1つの節点の射影の違反は続けて並ぶ。まとめて展開し、いくつもの上限に違反したフィールドを1度だけ作る
+        let same = |a: &Violation, b: &Violation| match (a, b) {
+            (Violation::Discards(a, _), Violation::Discards(b, _)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        for run in found.chunk_by(same) {
+            report_origins(program, &signatures, run, &mut violated);
+        }
         for (member, (id, mut body)) in pending.into_iter().enumerate() {
             // 宣言自身の変数の畳み込みは、この SCC の解が残した新しいスキームで決める
             let scheme = &schemes[&ValueItem::Function(id)];
@@ -212,7 +254,13 @@ pub(crate) fn check_module(
             if let Some(shown) = body.query.take() {
                 query = Some(shown);
             }
-            let (body_types, body_joins) = export_body(body, kinds, &mut types);
+            let file = program.file(id.module);
+            let source = program.body(id).expect("a checked function has a body");
+            let range = source.exprs[source.root].range;
+            let (body_types, body_joins, missed) =
+                export_body(body, kinds, &mut types, file, range);
+            debug_assert!(missed.is_none(), "a final export met a cycle");
+            diagnostics.extend(missed);
             if let FunctionKind::Input(kind) = program[id].kind
                 && let Some(input) = input::finish_input(
                     program,
@@ -280,7 +328,7 @@ fn check_instances(
         let class = instance.class;
         let vars: Vec<&str> = instance
             .generics
-            .type_vars
+            .type_vars()
             .values()
             .map(|var| var.name.as_str())
             .collect();
@@ -398,7 +446,7 @@ fn check_derived_fields(
             .collect();
         let mut spine = own.ty;
         for _ in 0..fields {
-            let TyShape::Fn { param, ret, .. } = table.shape(spine).clone() else {
+            let &TyShape::Fn { param, ret, .. } = table.shape(spine) else {
                 break;
             };
             spine = ret;
@@ -459,7 +507,7 @@ pub(crate) fn instance_head(program: &Program, id: InstanceId) -> String {
         .chain(
             instance
                 .generics
-                .type_vars
+                .type_vars()
                 .values()
                 .map(|var| Cow::Borrowed(var.name.as_str())),
         )
@@ -487,11 +535,24 @@ pub(crate) fn signatures(program: &Program, context: &Context) -> Signatures {
         .operations()
         .map(|(id, operation)| (id, operation_shape(context, operation)))
         .collect();
-    let constructors = program
+    let constructors: ItemMap<Constructor, Shape> = program
         .constructors()
         .map(|(id, constructor)| {
             let def = &program[constructor.ty];
             (id, constructor_shape(context, def, constructor))
+        })
+        .collect();
+    let fields = program
+        .constructors()
+        .filter(|(_, constructor)| {
+            let one = matches!(&program[constructor.ty].kind,
+                TypeDefKind::Data { constructors } if constructors.len() == 1);
+            one && constructor.field_names.is_some()
+        })
+        .map(|(id, constructor)| {
+            let arity = constructor.fields.len();
+            let table = FieldTable::new(&constructors[id], arity, &context.data_kinds);
+            (id, table)
         })
         .collect();
     let methods = program
@@ -507,6 +568,7 @@ pub(crate) fn signatures(program: &Program, context: &Context) -> Signatures {
         functions,
         operations,
         constructors,
+        fields,
         methods,
         bindings: ItemMap::default(),
     }
@@ -554,7 +616,9 @@ pub(crate) fn check_body<'c>(
     checker.check_function(own.ty);
     checker.start_solving();
     checker.solve_inclusions(&[]);
+    checker.settle();
     checker.solve_constraints(Defaulting::None);
+    checker.settle();
     let (typing, instances) = (checker.typing, checker.instances);
     // 頭が線形な instance (E2010) のメソッドは、頭の値を `Unr` とみなして書いた本体なので、線形性の診断を重ねない
     // (docs/spec/types.md の「`Unr` のクラス」)
@@ -571,7 +635,39 @@ pub(crate) fn check_body<'c>(
         None,
         diagnostics,
         linear_head,
+        signatures,
     ))
+}
+
+/// 閉路のパスを走らせ、切った結び目ごとにE2005を積む。位置は結び目の最後の束ねの由来で、由来がなければ本体の
+/// 範囲である。本体の推論の4つの決まった所で呼ぶ(docs/spec/types.mdの「推論」)。
+pub(super) fn settle(
+    table: &mut Table<'_>,
+    file: FileId,
+    body_range: TextRange,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for span in table.cut_cycles() {
+        let range = span.map_or(body_range, |span| span.range);
+        diagnostics.push(infinite_type(file, range));
+    }
+}
+
+fn infinite_type(file: FileId, range: TextRange) -> Diagnostic {
+    Diagnostic::error(
+        codes::INFINITE_TYPE,
+        "this expression would have an infinite type",
+        Label::new(file, range, "infinite type"),
+    )
+}
+
+/// 最後のモードの書き出しが閉路に出会っていれば、本体の範囲のE2005を返す。閉路のパスが閉路を残したときだけで、
+/// 起きないはずである。起きても本体を受け入れずに報告し、呼ぶ側がdebugビルドで止める
+/// (docs/implementation/architecture.mdの「`eml_types`の内部」)。
+fn missed_cycle(table: &Table<'_>, file: FileId, body_range: TextRange) -> Option<Diagnostic> {
+    table
+        .take_cycle_seen()
+        .then(|| infinite_type(file, body_range))
 }
 
 /// 段1の本体の検査の後半。`var` の変数を分類し、使用回数と持ち越しの制約を足して、段2を待つ本体にする。
@@ -588,9 +684,18 @@ fn finish_body<'c>(
     query: Option<String>,
     mut diagnostics: Vec<Diagnostic>,
     linear_head: bool,
+    signatures: &Signatures,
 ) -> (PendingBody<'c>, Vec<Diagnostic>) {
     let file = program.file(id.module);
     let body = program.body(id).expect("a checked function has a body");
+    let body_range = body.exprs[body.root].range;
+    settle(&mut table, file, body_range, &mut diagnostics);
+    // ここまでの最後のモードの書き出しは`:type`の書き出しだけである
+    let missed = missed_cycle(&table, file, body_range);
+    debug_assert!(missed.is_none(), "a `:type` export met a cycle");
+    diagnostics.extend(missed);
+    // ここから後は型を束ねない。Kindは、解けた型にだけ問う(docs/spec/types.mdの「推論」)
+    table.solve_kinds();
     var::classify(file, body, &mut table, types, &mut typing);
     scope::report(
         program,
@@ -605,8 +710,16 @@ fn finish_body<'c>(
         scope::check_contained(body, &table, &typing);
     }
     let reliable = usage::reliable(body, diagnostics.is_empty()) && !linear_head;
-    let implicit_drops =
-        usage::constrain(program, file, body, &typing, &mut table, types, reliable);
+    let implicit_drops = usage::constrain(
+        program,
+        file,
+        body,
+        &mut typing,
+        signatures,
+        &mut table,
+        types,
+        reliable,
+    );
     carry::constrain(
         program,
         file,
@@ -615,12 +728,6 @@ fn finish_body<'c>(
         &mut table,
         reliable,
         &implicit_drops,
-    );
-    // 使用回数と持ち越しの制約はKindの制約だけで、型を束縛しない。脱出はここまでに報告し終えている
-    debug_assert_eq!(
-        table.escape_count(),
-        0,
-        "the usage and carry passes bind no type"
     );
     (
         PendingBody {
@@ -636,13 +743,15 @@ fn finish_body<'c>(
     )
 }
 
-/// 段1の本体の型を、SCC の解から求めた Kind 変数の値 `kinds` を使って `TypeStore` に書き出し、本体の `joins` も返す。
-/// row の分類は生きている表が要るので、ここでする。
+/// 段1の本体の型を、SCCの解から求めたKind変数の値`kinds`を使って`TypeStore`に書き出し、本体の`joins`も返す。
+/// rowの分類は生きている表が要るので、ここでする。書き出しが閉路に出会えば、本体の範囲`body_range`のE2005も返す。
 pub(crate) fn export_body(
     pending: PendingBody<'_>,
     kinds: BodyKinds<'_>,
     types: &mut TypeStore,
-) -> (BodyTypes, Vec<Vec<u32>>) {
+    file: FileId,
+    body_range: TextRange,
+) -> (BodyTypes, Vec<Vec<u32>>, Option<Diagnostic>) {
     let PendingBody {
         table,
         typing,
@@ -705,6 +814,7 @@ pub(crate) fn export_body(
         .map(|(&key, row)| (key, classify(row)))
         .collect();
     body_types.arrow_yields = arrow_yields;
+    body_types.mask_table = typing.mask_table.into_items();
     body_types.masks = typing.masks;
     body_types.implicit_drops = implicit_drops;
     body_types.fields = typing.fields;
@@ -720,13 +830,6 @@ pub(crate) fn export_body(
         };
         body_types.updates.insert(expr, update);
     }
-    for (expr, discarded) in typing.discarded.iter() {
-        let discarded = discarded
-            .iter()
-            .map(|&(field, ty)| (field, exporter.export(ty)))
-            .collect();
-        body_types.discarded.insert(expr, discarded);
-    }
     for (var, &ty) in typing.vars.iter() {
         let var_type = VarType {
             ty: exporter.export(ty),
@@ -735,7 +838,9 @@ pub(crate) fn export_body(
         body_types.vars.insert(var, var_type);
     }
     body_types.indexes = typing.indexes;
-    (body_types, exporter.into_joins())
+    let joins = exporter.into_joins();
+    let missed = missed_cycle(&table, file, body_range);
+    (body_types, joins, missed)
 }
 
 /// `Unr` とみなすシグネチャの型変数。制約 `C a` は `a ≤ Unr` を意味し、instance の本体は頭の型変数を、既定のメソッドは
@@ -748,7 +853,7 @@ fn unrestricted_vars(
     signature: &Signature,
 ) -> Vec<TypeVarId> {
     let class_side = match function.kind {
-        FunctionKind::InstanceMethod(instance, _) => program[instance].generics.type_vars.len(),
+        FunctionKind::InstanceMethod(instance, _) => program[instance].generics.type_vars().len(),
         FunctionKind::DefaultMethod(_) => 1,
         FunctionKind::Defined
         | FunctionKind::Extern(_)
@@ -757,7 +862,7 @@ fn unrestricted_vars(
     };
     let mut vars: Vec<TypeVarId> = signature
         .generics
-        .type_vars
+        .type_vars()
         .iter()
         .take(class_side)
         .map(|(var, _)| var)
@@ -820,7 +925,7 @@ fn declaration_schemes(
         let problem = declaration_problem(context, shape, generics, |table, own| {
             table.closure_kinds(own.ty, arity, &[]);
             // クラスの型変数 (番号 0) とメソッド自身の制約の型変数は、制約 `C a` があるので `Unr` である
-            let class_var = generics.type_vars.iter().map(|(var, _)| var).take(1);
+            let class_var = generics.type_vars().iter().map(|(var, _)| var).take(1);
             let constrained = method.signature.constraints.iter().map(|c| c.var);
             for var in class_var.chain(constrained) {
                 table.kind_at_most(own.rigids.ty(var), Bound::Const(Linearity::Unr));
@@ -838,7 +943,7 @@ fn declaration_schemes(
                 .rigids
                 .effect_args(operation)
                 .into_iter()
-                .flat_map(|ty| table.kind_bounds(ty))
+                .map(|ty| table.kind_bound(ty))
                 .filter_map(|bound| match bound {
                     Bound::Var(var) => Some(var),
                     Bound::Const(_) => None,
@@ -848,7 +953,7 @@ fn declaration_schemes(
             // 矢印は、形がすでに `Unr` に固定している (`Arrows::OperationResult`)
             let mut spine = own.ty;
             for _ in 0..operation.arity {
-                let TyShape::Fn { param, ret, .. } = table.shape(spine).clone() else {
+                let &TyShape::Fn { param, ret, .. } = table.shape(spine) else {
                     break;
                 };
                 table.unrestricted(param, &effect_kinds);
@@ -857,23 +962,56 @@ fn declaration_schemes(
         });
         problems.push((ValueItem::Operation(id), problem));
     }
+    let mut schemes = FxHashMap::default();
+    for (decl, problem) in &problems {
+        schemes.insert(*decl, declaration_scheme(*decl, problem, &schemes));
+    }
     for (id, constructor) in program.constructors() {
         let shape = &signatures.constructors[id];
         let generics = &program[constructor.ty].generics;
-        let problem = declaration_problem(context, shape, generics, |table, own| {
-            table.closure_kinds(own.ty, constructor.fields.len(), &[]);
+        let mut joins = Vec::new();
+        let mut problem = declaration_problem(context, shape, generics, |table, own| {
+            joins = table.closure_kinds(own.ty, constructor.fields.len(), &[]);
         });
-        problems.push((ValueItem::Constructor(id), problem));
-    }
-    let mut schemes = FxHashMap::default();
-    for (decl, problem) in &problems {
-        let solution = solve_scc(&[(*decl, problem)], &schemes);
-        // 宣言の問題の制約はすべて宣言の由来 (`Provenance::Declaration`) で、それだけでは破れないので、報告する違反はない
-        debug_assert!(solution.violated.is_empty());
-        let scheme = solution.schemes.into_iter().next().unwrap_or_default();
-        schemes.insert(*decl, scheme);
+        // 部分適用のjoinの変数を補助の変数として残す。宣言自身の変数だけでは、矢印ごとに前のどのフィールドとも組を
+        // 持つことになり、フィールドの数の2乗の組になる(docs/spec/types.mdの「推論」)
+        problem.own.lin.extend(&joins);
+        let decl = ValueItem::Constructor(id);
+        let mut scheme = declaration_scheme(decl, &problem, &schemes);
+        scheme.aux_lin = joins.len() as u32;
+        debug_assert!(
+            bounds_only_fresh_variables(shape, &scheme),
+            "the scheme of `{}` bounds a type parameter",
+            constructor.name
+        );
+        schemes.insert(decl, scheme);
     }
     schemes
+}
+
+/// コンストラクタのスキームが、部分適用の矢印とjoinの変数だけを縛るか。射影と更新は矢印を使わず、フィールドの型を
+/// 代入で作ってスキームを写さない(docs/spec/types.mdの「フィールドの解決」)。スキームが型引数やrowの引数を縛れば、
+/// その制約が射影と更新から落ちる。
+fn bounds_only_fresh_variables(shape: &Shape, scheme: &KindScheme) -> bool {
+    let params: FxHashSet<KindVar> = shape.rigids.iter().map(|&(_, mu)| mu).collect();
+    scheme.mult.is_empty()
+        && scheme.carries.is_empty()
+        && scheme.lin.iter().all(|&(_, upper)| match upper {
+            Bound::Var(var) => !params.contains(&var),
+            Bound::Const(_) => false,
+        })
+}
+
+/// 本体のない宣言の問題を、1つの宣言だけのSCCとして解いたスキーム。
+fn declaration_scheme(
+    decl: ValueItem,
+    problem: &KindProblem,
+    schemes: &FxHashMap<ValueItem, KindScheme>,
+) -> KindScheme {
+    let solution = solve_scc(&[(decl, problem)], schemes);
+    // 宣言の問題の制約はすべて宣言の由来(`Provenance::Declaration`)で、それだけでは破れないので、報告する違反はない
+    debug_assert!(solution.violated.is_empty());
+    solution.schemes.into_iter().next().unwrap_or_default()
 }
 
 /// シグネチャの一番外側の `arity` 個の矢印の引数の型に現れる型変数。row の型引数も含む。関数型の引数については、
@@ -921,8 +1059,8 @@ fn param_type_vars(
     vars
 }
 
-/// `visit_type_vars` と同じだが、型引数が Kind に効かないハンドルの型 (`Chan a`) の中には下りない。処理系はハンドルの
-/// 即値だけを読み、中身の値に触れないためである (docs/spec/internal.mdの「`extern`」)。
+/// `visit_type_vars`と同じだが、型引数がKindに効かないハンドルの型(`Chan a`)の中には下りない。処理系はハンドルの
+/// 番号だけを読み、中身の値に触れないためである(docs/spec/internal.mdの「`extern`」)。
 fn visit_outside_handles(
     signature: &Signature,
     id: eml_hir::TypeRefId,
@@ -1012,7 +1150,10 @@ fn check_method_kinds(
         let class_side = solution.schemes.into_iter().next().unwrap_or_default();
         // instanceのメソッドと既定のメソッドの関数を参照するものはないので、その関数自身の多重度の変数には
         // 境界が付かない (docs/spec/types.mdの「instance と既定のメソッドの検査」)。
-        debug_assert!(scheme.mult.is_empty());
+        assert!(
+            scheme.mult.is_empty(),
+            "a method function bounds no multiplicity variable"
+        );
         let missing = unentailed(&class_side, scheme);
         if missing.is_empty() {
             continue;
@@ -1042,6 +1183,50 @@ fn check_method_kinds(
         diagnostics.push(diagnostic);
     }
     diagnostics
+}
+
+/// 違反を報告する由来を`origins`に足す。`run`は1つの違反か、同じ節点の射影が捨てる要素の違反の列で、列なら、違反した
+/// 上限を持つ要素と、それを捨てる射影の組ごとの由来になる。
+fn report_origins(
+    program: &Program,
+    signatures: &Signatures,
+    run: &[Violation],
+    origins: &mut Vec<KindOrigin>,
+) {
+    let mut discarded: Option<(&ProjectionSites, Vec<u32>)> = None;
+    for violation in run {
+        match violation {
+            Violation::At(origin) => origins.push(origin.clone()),
+            Violation::Discards(sites, held) => {
+                let (_, elements) = discarded.get_or_insert_with(|| (sites, Vec::new()));
+                elements.extend(signatures.elements(sites, *held));
+            }
+        }
+    }
+    let Some((sites, mut elements)) = discarded else {
+        return;
+    };
+    elements.sort_unstable();
+    elements.dedup();
+    for &(range, taken, section) in &sites.sites {
+        for &element in elements.iter().filter(|&&element| element != taken) {
+            let name = match sites.ctor {
+                None => element.to_string(),
+                Some(ctor) => usage::field_name(program, ctor, element).to_string(),
+            };
+            let tuple = sites.ctor.is_none();
+            origins.push(KindOrigin {
+                span: Span {
+                    file: sites.file,
+                    range,
+                },
+                reason: KindReason::DiscardedField {
+                    name,
+                    site: DiscardSite::Projection { tuple, section },
+                },
+            });
+        }
+    }
 }
 
 /// Kind の制約の違反は、線形な値の誤った使い方である (docs/spec/linearity.md)。ファイルと位置の順に並べ、同じ範囲の由来は `KindReason::order_key` の順に並べる。
@@ -1239,8 +1424,85 @@ fn row_has_error(types: &Arena<TypeRef>, row: &RowRef) -> bool {
 mod tests {
     use eml_diagnostics::TextRange;
 
-    use super::report_violations;
+    use super::{Context, KindScheme, Lin, TypeKind, TypeStore, report_violations, scheme_facts};
+    use crate::kind::Bound;
+    use crate::kind::eval::values;
+    use crate::kind::solve::residual_of;
     use crate::kind::{CallKind, CarriedValue, KindOrigin, KindReason, Span};
+    use crate::ty::Linearity;
+
+    #[test]
+    fn settle_reports_a_bind_left_in_the_window() {
+        let (program, _) = crate::test_program_with_files("");
+        let context = crate::context::Context::new(&program);
+        let file = program.file(program.entry.unwrap());
+        let range = |start: u32| TextRange::new(start.into(), (start + 1).into());
+        let body = range(0);
+        let list = context.lang.list;
+        let mut diagnostics = Vec::new();
+        for origin in [Some(range(5)), None] {
+            let mut table = crate::table::Table::new(&context);
+            let x = table.fresh_var();
+            let mut tower = x;
+            for _ in 0..60 {
+                tower = table.alloc(crate::table::TyShape::Con(list, vec![tower], Vec::new()));
+            }
+            let v = table.fresh_var();
+            assert_eq!(table.unify(v, tower), Ok(()));
+            table.set_kind_origin(match origin {
+                Some(range) => crate::kind::Provenance::At(
+                    KindOrigin {
+                        span: Span { file, range },
+                        reason: KindReason::Unified,
+                    }
+                    .into(),
+                ),
+                None => crate::kind::Provenance::Unattributed(Span { file, range: body }),
+            });
+            assert_eq!(table.unify(x, tower), Ok(()));
+            super::settle(&mut table, file, body, &mut diagnostics);
+            super::settle(&mut table, file, body, &mut diagnostics);
+        }
+        let reported: Vec<_> = diagnostics
+            .iter()
+            .map(|d| (d.code, d.primary.range))
+            .collect();
+        assert_eq!(
+            reported,
+            [
+                (crate::codes::INFINITE_TYPE, range(5)),
+                (crate::codes::INFINITE_TYPE, body)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_cycle_a_final_export_meets_is_reported_once_at_the_body() {
+        let (program, _) = crate::test_program_with_files("");
+        let context = crate::context::Context::new(&program);
+        let file = program.file(program.entry.unwrap());
+        let body = TextRange::new(0.into(), 1.into());
+        let list = context.lang.list;
+        let mut table = crate::table::Table::new(&context);
+        let x = table.fresh_var();
+        let mut tower = x;
+        for _ in 0..60 {
+            tower = table.alloc(crate::table::TyShape::Con(list, vec![tower], Vec::new()));
+        }
+        let v = table.fresh_var();
+        assert_eq!(table.unify(v, tower), Ok(()));
+        // 先送りした閉路を、パスを走らせずに最後のモードで書き出す
+        assert_eq!(table.unify(x, tower), Ok(()));
+        let mut types = crate::store::TypeStore::for_program(&program);
+        let names = crate::table::VarNames::default();
+        crate::table::Exporter::named(&table, &mut types, &names).export(tower);
+        let missed = super::missed_cycle(&table, file, body).expect("the export met a cycle");
+        assert_eq!(
+            (missed.code, missed.primary.range),
+            (crate::codes::INFINITE_TYPE, body)
+        );
+        assert!(super::missed_cycle(&table, file, body).is_none());
+    }
 
     #[test]
     fn carried_values_in_different_files_are_reported_separately() {
@@ -1266,6 +1528,32 @@ mod tests {
         );
         let files: Vec<_> = reported.iter().map(|d| d.primary.file).collect();
         assert_eq!(files, vec![prelude, entry]);
+    }
+
+    #[test]
+    fn omitted_returns_with_equal_cut_texts_are_reported_in_any_order() {
+        // 2つの状態の型は`TYPE_TEXT_LIMIT - 1`文字目より後でだけ違うので、鍵の切ったテキストは等しい。`dedup`は
+        // 由来の全体を比べるので2件とも残り、文言も同じなので、入力の順によらず同じ報告になる
+        let (program, files) = crate::test_program_with_files("");
+        let file = program.file(program.entry.unwrap());
+        let range = TextRange::new(0.into(), 1.into());
+        let mut types = crate::TypeStore::for_program(&program);
+        let mut omitted = |tail: &str| KindOrigin {
+            span: Span { file, range },
+            reason: KindReason::OmittedReturn {
+                ty: types.intern(crate::store::TypeKind::Rigid(format!(
+                    "{}{tail}",
+                    "a".repeat(crate::store::TYPE_TEXT_LIMIT - 1)
+                ))),
+            },
+        };
+        let (first, second) = (omitted("xx"), omitted("yy"));
+        let key = |origin: &KindOrigin| origin.reason.order_key(&types, &program.names);
+        assert_eq!(key(&first), key(&second));
+        let report = |origins| report_violations(&program, &files, &types, origins);
+        let reported = report(vec![first.clone(), second.clone()]);
+        assert_eq!(reported.len(), 2);
+        assert_eq!(reported, report(vec![second, first]));
     }
 
     #[test]
@@ -1311,5 +1599,198 @@ mod tests {
             1
         );
         assert!(super::param_type_vars(signature, 2, &held, &|def| def == *handle_def).is_empty());
+    }
+
+    /// `n`個の型引数を持つ`data Big`と、それをそのままフィールドに持つコンストラクタ`Big`を検査した結果。
+    fn big(
+        n: usize,
+    ) -> (
+        eml_hir::Program,
+        crate::TypedProgram,
+        eml_hir::ConstructorId,
+    ) {
+        let params: Vec<String> = (0..n).map(|i| format!(" a{i}")).collect();
+        let params = params.concat();
+        let text = format!("data Big{params} =\n  | Big{params}\n");
+        let (program, files) = crate::test_program_with_files(&text);
+        let (typed, diagnostics) = crate::check(&program, &files);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let id = program
+            .constructors()
+            .find(|(_, constructor)| constructor.name == "Big")
+            .map(|(id, _)| id)
+            .expect("the program declares `Big`");
+        (program, typed, id)
+    }
+
+    /// 射影と更新はコンストラクタのスキームを写さないので、スキームが矢印とjoinのほかを縛り始めたら、落としてはならない
+    /// 制約を落とすことになる(`bounds_only_fresh_variables`)。
+    #[test]
+    fn constructor_schemes_bound_only_their_arrows() {
+        let text = "\
+import std.Async
+import std.Atomic
+import std.Chan
+import std.Exec
+import std.Gui
+import std.Heap
+import std.Http
+import std.Net
+import std.Signal
+import std.Stream
+import std.Test
+import std.Tls
+
+data Q a = | Q { q : a }
+data P a b <e> =
+  | P { x : a, y : (a, b), w : once Unit -> Unit, v : Unit -> <e> b, u : Q (a, b), t : List a }
+data S a = | S { head : a, tail : Option (S a), step : a -> a }
+data W a b = | W a b (a, once Unit -> b) Int
+";
+        let (program, files) = crate::test_program_with_files(text);
+        let (typed, diagnostics) = crate::check(&program, &files);
+        assert!(
+            !eml_diagnostics::has_errors(&diagnostics),
+            "{diagnostics:?}"
+        );
+        let mut bounded = Vec::new();
+        for (id, constructor) in program.constructors() {
+            let declared = &typed.decls[&eml_hir::ValueItem::Constructor(id)];
+            assert!(
+                super::bounds_only_fresh_variables(&declared.shape, &declared.kinds),
+                "{}: {:?}",
+                constructor.name,
+                declared.kinds
+            );
+            if !declared.kinds.lin.is_empty() {
+                bounded.push(constructor.name.as_str());
+            }
+        }
+        for name in ["P", "S", "W"] {
+            assert!(bounded.contains(&name), "{name} has no constraint to check");
+        }
+    }
+
+    #[test]
+    fn a_constructor_scheme_has_pairs_linear_in_its_fields() {
+        // 矢印`k`の部分適用は前の`k`個のフィールドを捕まえる。joinの変数がなければ、組は{μ_j ≤ m_k : j < k}で
+        // フィールドの数の2乗になる
+        for n in [3, 64] {
+            let (_, typed, id) = big(n);
+            let declared = &typed.decls[&eml_hir::ValueItem::Constructor(id)];
+            let pairs = declared.kinds.lin.len();
+            assert!(pairs <= 3 * n, "{n} fields: {pairs} pairs");
+        }
+    }
+
+    /// `name`のコンストラクタの問題を、joinの変数を補助の変数として残したスキームと、宣言自身の変数だけについて
+    /// 残したスキーム(直の書き方)に解き、型引数に`Int`、`Lin`の矢印、`Poly`の矢印を置いたどの組でも、2つの
+    /// `values`が同じになることを確かめる。`fix_last_arrow`なら最後の矢印の変数を`Unr`以下にし、`Unr`の固定が
+    /// 補助の変数を通って伝わる道を試す。そうでなければ、`kind_values`も直の書き方と同じになることを確かめる
+    fn agree(text: &str, name: &str, fix_last_arrow: bool) {
+        let (program, files) = crate::test_program_with_files(text);
+        let (mut typed, diagnostics) = crate::check(&program, &files);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let id = program
+            .constructors()
+            .find(|(_, constructor)| constructor.name == name)
+            .map(|(id, _)| id)
+            .expect("the program declares the constructor");
+        let fields = program[id].fields.len();
+        let decl = eml_hir::ValueItem::Constructor(id);
+        let context = Context::new(&program);
+        let generics = &program[program[id].ty].generics;
+        let declared = &typed.decls[&decl];
+        let lin_vars = declared.shape.lin_vars;
+        let rigids: Vec<usize> = declared
+            .shape
+            .rigids
+            .iter()
+            .map(|(_, mu)| mu.index())
+            .collect();
+        let mut joins = Vec::new();
+        let problem =
+            super::declaration_problem(&context, &declared.shape, generics, |table, own| {
+                joins = table.closure_kinds(own.ty, fields, &[]);
+                if fix_last_arrow {
+                    let arrow = (0..lin_vars)
+                        .rev()
+                        .find(|index| !rigids.contains(index))
+                        .expect("the constructor has an arrow");
+                    table.require_lin(
+                        Bound::Var(own.vars.lin[arrow]),
+                        Bound::Const(Linearity::Unr),
+                    );
+                }
+            });
+        let direct = KindScheme {
+            lin: residual_of(&problem.lin, &problem.own.lin),
+            ..KindScheme::default()
+        };
+        let mut kept = problem.own.lin.clone();
+        kept.extend(&joins);
+        let auxiliary = KindScheme {
+            lin: residual_of(&problem.lin, &kept),
+            aux_lin: joins.len() as u32,
+            ..KindScheme::default()
+        };
+        let direct_facts = scheme_facts(&direct, lin_vars);
+        let auxiliary_facts = scheme_facts(&auxiliary, lin_vars);
+        let int = typed.types.int();
+        let arrow = |types: &mut TypeStore, lin| {
+            types.intern(TypeKind::Fn {
+                param: int,
+                lin,
+                effects: Vec::new(),
+                tail: None,
+                ret: int,
+            })
+        };
+        let args = [
+            int,
+            arrow(&mut typed.types, Lin::Lin),
+            arrow(&mut typed.types, Lin::Poly),
+        ];
+        let n = rigids.len();
+        for code in 0..args.len().pow(n as u32) {
+            let chosen: Vec<_> = (0..n)
+                .map(|i| args[code / args.len().pow(i as u32) % args.len()])
+                .collect();
+            let mut base = vec![Lin::Poly; lin_vars];
+            for (&mu, &arg) in rigids.iter().zip(&chosen) {
+                base[mu] = typed.types.linearity(arg);
+            }
+            let expected = values(lin_vars, |var| base[var], &direct_facts);
+            assert_eq!(
+                values(lin_vars, |var| base[var], &auxiliary_facts),
+                expected,
+                "{name} {chosen:?}"
+            );
+            if !fix_last_arrow {
+                assert_eq!(
+                    typed.kind_values(decl, &chosen, &typed.types),
+                    expected,
+                    "{name} {chosen:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn constructor_kind_values_agree_with_the_scheme_without_joins() {
+        let big = |n: usize| {
+            let params: String = (0..n).map(|i| format!(" a{i}")).collect();
+            format!("data Big{params} =\n  | Big{params}\n")
+        };
+        agree(&big(3), "Big", false);
+        agree(&big(5), "Big", false);
+        // 最後の矢印を`Unr`に固めると、それより前のフィールドはjoinの変数を通って`Unr`に固まる
+        agree(&big(3), "Big", true);
+        agree(&big(5), "Big", true);
+        // 定数の`Lin`のフィールドは、joinの変数を通って後ろの矢印を`Lin`にする
+        let lin_field = "data T : Lin =\n  | T\n\ndata L a b c =\n  | L a T b c\n";
+        // 最後の矢印を`Unr`に固めると、`Lin`の値を捕まえる矢印を`Unr`にするので、問題が成り立たない。違反のある
+        // スキームの値は決めないので、固めない場合だけを試す
+        agree(lin_field, "L", false);
     }
 }

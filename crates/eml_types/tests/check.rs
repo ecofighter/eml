@@ -302,6 +302,29 @@ fn name_errors_do_not_cascade() {
     ");
 }
 
+/// `Error`を通して合った組は類にならないので、`Error`を持たない2つの型の後の違いを報告する。
+#[test]
+fn an_error_does_not_hide_a_later_mismatch() {
+    let text = "f : Bool -> (Int, Int) -> (String, Int) -> Int\nf c b d =\n  let a = (oops, 1)\n  let x = if c then a else b\n  let y = if c then a else d\n  let z = if c then b else d\n  0";
+    insta::assert_snapshot!(check_text(text), @"
+    -- Main
+    f : Bool -> poly0 (Int, Int) -> poly1 (String, Int) -> Int
+      c@2:3 : Bool
+      b@2:5 : (Int, Int)
+      d@2:7 : (String, Int)
+      a@3:7 : ({error}, Int)
+      x@4:7 : ({error}, Int)
+      y@5:7 : ({error}, Int)
+      z@6:7 : (Int, Int)
+    ---
+    E1001 3:12 cannot find value `oops`
+      3:12 not found in this scope
+    E2001 6:28 mismatched types
+      6:28 expected `(Int, Int)`, found `(String, Int)`
+      6:21 the `then` branch has this type
+    ");
+}
+
 #[test]
 fn too_many_arguments_and_non_functions() {
     let text =
@@ -967,4 +990,70 @@ fn a_local_function_performing_and_handling_its_effect_around_its_self_call() {
     // `go` でも同じである
     let text = "effect Ask where\n  ask : Unit -> Int\n\ncalled : Int -> <Ask, Panic> Int\ncalled n =\n  let go k = if k == 0 then ask () else ask () + (handle go (k - 1) with | fn ask () -> 10)\n  go n\n\nuncalled : Int -> <Ask> Int\nuncalled n =\n  let go k = if k == 0 then ask () else ask () + (handle go (k - 1) with | fn ask () -> 10)\n  n";
     assert_eq!(check_short(text), Vec::<String>::new());
+}
+
+/// 型の違う広げは、外のリストの要素の誤りとして、広げの穴を指す(docs/spec/expressions.mdの「コマンドリテラル」)。
+#[test]
+fn a_mistyped_spread_points_at_its_hole() {
+    let text = "f : List Int -> Cmd\nf xs = `echo a \\{..xs}`";
+    insta::assert_snapshot!(check_text(text), @"
+    -- Main
+    f : List Int -> Cmd
+      xs@2:3 : List Int
+    ---
+    E2001 2:20 mismatched types
+      2:20 expected `List String`, found `List Int`
+      2:16 a spread takes a `List String`
+    ");
+}
+
+/// `x`を`n`個の`Box`で包んだ`t{n}`を`same x t{n}`で`x`と単一化する。`n`が束ね手の探索の予算より大きいと、
+/// 束ねは先送りになり、本体の終わりの閉路のパスが報告する。
+fn cyc_far(n: usize) -> String {
+    let mut text = "data Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nrun : Unit -> Int\nrun () =\n  let h = fn z x ->\n    let t0 = Box x\n".to_string();
+    for k in 1..=n {
+        text.push_str(&format!("    let t{k} = Box t{}\n", k - 1));
+    }
+    text.push_str(&format!("    let s = same z t{n}\n    same x t{n}\n  0\n"));
+    text
+}
+
+/// 予算の中で断る束ねと先送りした束ねは、同じ式を指す。
+#[test]
+fn an_infinite_type_far_down_points_at_the_same_expression() {
+    assert_eq!(
+        check_short(&cyc_far(10)),
+        ["E2005 21:12 this expression would have an infinite type"]
+    );
+    insta::assert_debug_snapshot!(check_short(&cyc_far(100)), @r#"
+    [
+        "E2005 111:12 this expression would have an infinite type",
+    ]
+    "#);
+}
+
+/// 並びを切ったら、一部だけを足す例もfixも書かない (docs/implementation/diagnostics.mdの「表示」)。
+#[test]
+fn many_missing_effects_are_listed_without_an_example_or_a_fix() {
+    let source = |n: usize| {
+        let effects: String = (0..n)
+            .map(|i| format!("effect E{i} where\n  op{i} : Unit -> Unit\n\n"))
+            .collect();
+        let row: Vec<String> = (0..n).map(|i| format!("E{i}")).collect();
+        format!(
+            "{effects}g : Unit -> <{}> Unit\ng () = ()\n\nf : Unit -> Unit\nf () = g ()",
+            row.join(", ")
+        )
+    };
+    insta::assert_snapshot!(check_full(&source(11)), @"
+    E2002 38:8 `g` performs `E0`, `E1`, `E2`, `E3`, `E4`, `E5`, `E6`, `E7`, `E8`, `E9`, and 1 more, which the signature of `f` does not allow
+      38:8 this call performs `E0`, `E1`, `E2`, `E3`, `E4`, `E5`, `E6`, `E7`, `E8`, `E9`, and 1 more
+      37:5 the row of this signature does not include it
+      help: add `E0`, `E1`, `E2`, `E3`, `E4`, `E5`, `E6`, `E7`, `E8`, `E9`, and 1 more to the row of the signature of `f`
+    ");
+    let fixed = |n: usize| {
+        let checked = eml_test_support::check(&source(n));
+        checked.diagnostics[0].fix.is_some()
+    };
+    assert_eq!((fixed(10), fixed(11)), (true, false));
 }

@@ -27,12 +27,12 @@ const EXPR_FORMS: TokenSet = TokenSet::new(&[IF_KW, MATCH_KW, HANDLE_KW, FN_KW, 
 pub(super) fn body(p: &mut Parser) {
     if p.at(LAYOUT_OPEN) {
         let m = p.start();
-        // HIR は `use` の後の残りの文をラムダで包むので、`use` ごとに、残りの文を1段深く数える
-        // (docs/spec/expressions.md の「`use`」)
+        // HIRは`use`の後の残りの文をラムダで包み、`var`の後の残りの文を`handle`の本体にするので、どちらの文も、
+        // その後の残りの文を1段深く数える(docs/spec/grammar.mdの「文法上の補足」)
         let mut entered = 0;
         block_of(p, "a statement", |p| {
-            let is_use = p.at(USE_KW);
-            stmt(p) && (!is_use || enter_link(p, 0, &mut entered))
+            let opens_scope = p.at(USE_KW) || p.at(VAR_KW);
+            stmt(p) && (!opens_scope || enter_link(p, 0, &mut entered))
         });
         for _ in 0..entered {
             p.leave();

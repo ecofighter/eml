@@ -9,6 +9,7 @@
 
 use super::known_con::{known_cons, uses};
 use super::{Fuser, Status};
+use crate::bound::listable;
 use crate::optimize::known::{Callee, KnownClosure, known_closures};
 use crate::optimize::specialize::{
     ArgShape, ClosureShape, FieldShape, Key, MAX_KEY_DEPTH, copy_name, key_depth,
@@ -65,8 +66,8 @@ pub(super) fn con_params(function: &CoreFn, own: FnIdx, callees: &[Callee]) -> C
             } = &stmt.kind
                 && let Some(at) = position(*value)
             {
-                for (index, &field) in fields.iter().enumerate() {
-                    opened.insert(field, (at, ctor.tag, index));
+                for (slot, field) in fields.bound() {
+                    opened.insert(field, (at, ctor.tag, slot));
                 }
             }
         }
@@ -78,7 +79,7 @@ pub(super) fn con_params(function: &CoreFn, own: FnIdx, callees: &[Callee]) -> C
             && let Some(at) = position(*scrutinee)
         {
             for case in cases {
-                if let CasePattern::Tag(tag) = case.pattern {
+                if let [CasePattern::Tag(tag)] = case.patterns[..] {
                     for (index, &field) in case.fields.iter().enumerate() {
                         opened.insert(field, (at, tag, index));
                     }
@@ -131,7 +132,7 @@ pub(super) fn con_params(function: &CoreFn, own: FnIdx, callees: &[Callee]) -> C
 }
 
 /// 既知の閉包をフィールドに持つ `con` を受ける直接の呼び出しと `closure` を、鍵ごとの複製に向ける。複製に向けた
-/// 直接の呼び出しの結果の変数を返す。呼ぶ側がインライン化の候補にする。
+/// 直接の呼び出しの結果の変数を集め、呼ぶ側がインライン化の候補にする。
 ///
 /// `Unr` でない `con` は、使う所がすべて開ける位置のときだけ開く。`Unr` でない値は経路ごとにちょうど1回使われるので、
 /// どの経路でも捕獲とフィールドの所有権が複製の引数へ1回だけ移り、使われなくなった `con` と閉包の `let` は消える。
@@ -141,19 +142,79 @@ pub(super) fn con_params(function: &CoreFn, own: FnIdx, callees: &[Callee]) -> C
 /// 文はブロックの番号の順、ブロックの中の順に見る。定義は使う所を支配し、辺は番号の大きいブロックへ向かうので、
 /// `con` のフィールドの閉包を複製に向ける `closure` は、その `con` を使う所より先に見る。そのため `con` の形は使う所に
 /// よらず1つに決まり、`Iter.map f (Iter.filter p it)` のように重ねた閉包にも、内側から順に複製が届く。
-pub(super) fn redirect(function: &mut CoreFn, cx: &mut Fuser) -> Vec<VarId> {
-    let cons = known_cons(function);
-    if cons.is_empty() {
-        return Vec::new();
+///
+/// 新しい複製は、作ったその場で、続きの文を見る前に書き換える。その書き換えがまた複製を作るので、文の位置を
+/// カーソルに持ち、複製を作ったら止まる(`step`)。呼び手が複製を書き換え終えたら、止まった文を複製に向けて
+/// 続ける(`resume`)。
+pub(super) struct Redirect {
+    cons: FxHashMap<VarId, (Ctor, Vec<Atom>)>,
+    closures: FxHashMap<VarId, KnownClosure>,
+    uses: Vec<usize>,
+    sites: FxHashMap<VarId, Vec<(FnIdx, usize)>>,
+    /// `con`の変数ごとの形。開かない`con`は`None`で、最初に使う所で決める
+    shapes: FxHashMap<VarId, Option<(ArgShape, Vec<Atom>)>>,
+    produced: Vec<VarId>,
+    /// 次に見る文のブロックと、ブロックの中の位置。
+    block: usize,
+    index: usize,
+    /// 新しい複製の書き換えを待っている文。
+    waiting: Option<Waiting>,
+}
+
+/// 複製に向ける文と、その複製と実引数。
+struct Waiting {
+    block: usize,
+    index: usize,
+    var: VarId,
+    copy: FnIdx,
+    opened: Vec<Atom>,
+    closure: bool,
+}
+
+/// `Redirect::step`の止まり方。
+pub(super) enum Step {
+    /// 新しい複製を作った。呼び手が先に書き換える。
+    Copy(usize),
+    /// どの文も見終えた。複製に向けた直接の呼び出しの結果の変数である。
+    Done(Vec<VarId>),
+}
+
+impl Redirect {
+    pub(super) fn new(function: &CoreFn) -> Redirect {
+        let cons = known_cons(function);
+        let mut redirect = Redirect {
+            cons: FxHashMap::default(),
+            closures: FxHashMap::default(),
+            uses: Vec::new(),
+            sites: FxHashMap::default(),
+            shapes: FxHashMap::default(),
+            produced: Vec::new(),
+            block: 0,
+            index: 0,
+            waiting: None,
+        };
+        if cons.is_empty() {
+            redirect.block = function.blocks.len();
+            return redirect;
+        }
+        redirect.closures = known_closures(function);
+        redirect.uses = uses(function);
+        redirect.sites = sites(function, &cons);
+        redirect.cons = cons;
+        redirect
     }
-    let mut closures = known_closures(function);
-    let uses = uses(function);
-    let sites = sites(function, &cons);
-    // `con` の変数ごとの形。開かない `con` は `None` で、最初に使う所で決める
-    let mut shapes: FxHashMap<VarId, Option<(ArgShape, Vec<Atom>)>> = FxHashMap::default();
-    let mut produced = Vec::new();
-    for block in 0..function.blocks.len() {
-        for index in 0..function.blocks[block].stmts.len() {
+
+    /// カーソルの文から見ていき、新しい複製を作ったらそこで止まる。
+    pub(super) fn step(&mut self, function: &mut CoreFn, cx: &mut Fuser) -> Step {
+        debug_assert!(self.waiting.is_none(), "a copy is still being rewritten");
+        while self.block < function.blocks.len() {
+            let (block, index) = (self.block, self.index);
+            if index >= function.blocks[block].stmts.len() {
+                self.block += 1;
+                self.index = 0;
+                continue;
+            }
+            self.index += 1;
             let StmtKind::Let { var, rhs } = &function.blocks[block].stmts[index].kind else {
                 continue;
             };
@@ -170,22 +231,23 @@ pub(super) fn redirect(function: &mut CoreFn, cx: &mut Fuser) -> Vec<VarId> {
                 let Atom::Var(con) = arg else {
                     continue;
                 };
-                let Some((ctor, fields)) = cons.get(&con) else {
+                let Some((ctor, fields)) = self.cons.get(&con) else {
                     continue;
                 };
-                let shape = shapes.entry(con).or_insert_with(|| {
+                let shape = self.shapes.entry(con).or_insert_with(|| {
                     let reprs = cx.field_reprs(function.repr(con), *ctor);
                     let (shape, values) =
-                        cx.con_shape(function, *ctor, fields, &reprs, &closures, &uses)?;
+                        cx.con_shape(function, *ctor, fields, &reprs, &self.closures, &self.uses)?;
                     // `Unr` でない `con` は、使う所がすべて開けるときだけ開く
-                    let everywhere = sites[&con].len() == uses[con.0 as usize]
-                        && sites[&con]
+                    let repr = function.repr(con);
+                    let everywhere = self.sites[&con].len() == self.uses[con.0 as usize]
+                        && self.sites[&con]
                             .iter()
-                            .all(|&(target, position)| cx.opens_at(target, position, &shape));
+                            .all(|&(target, position)| cx.opens_at(target, position, repr, &shape));
                     (function.mark(con) == Mark::Unr || everywhere).then_some((shape, values))
                 });
                 if let Some((shape, values)) = shape
-                    && cx.opens_at(target, position, shape)
+                    && cx.opens_at(target, position, function.repr(con), shape)
                 {
                     plan.push((position, shape.clone(), values.clone()));
                 }
@@ -202,36 +264,75 @@ pub(super) fn redirect(function: &mut CoreFn, cx: &mut Fuser) -> Vec<VarId> {
                     .collect(),
                 owner: None,
             };
-            let copy = cx.copy(key);
-            match &mut function.blocks[block].stmts[index].kind {
-                StmtKind::Let {
-                    var: _,
-                    rhs:
-                        Rhs::Call {
-                            call: Call::Direct(target, args),
-                            mask: _,
-                        }
-                        | Rhs::MakeClosure(target, args),
-                } => {
-                    *target = copy;
-                    *args = opened.clone();
+            let waiting = |copy| Waiting {
+                block,
+                index,
+                var,
+                copy,
+                opened,
+                closure,
+            };
+            match cx.lookup_or_create(key) {
+                Lookup::Known(copy) => self.place(function, waiting(copy)),
+                Lookup::Created(copy) => {
+                    self.waiting = Some(waiting(copy));
+                    return Step::Copy(copy.0 as usize);
                 }
-                _ => unreachable!("the statement is a call or a closure"),
-            }
-            if closure {
-                closures.insert(
-                    var,
-                    KnownClosure {
-                        function: copy,
-                        captures: opened,
-                    },
-                );
-            } else {
-                produced.push(var);
             }
         }
+        Step::Done(std::mem::take(&mut self.produced))
     }
-    produced
+
+    /// `step`が作った複製を書き換え終えた後に、止まった文を複製に向ける。返した複製は、いま書き換えている関数から
+    /// 参照する(`refer`)。
+    pub(super) fn resume(&mut self, function: &mut CoreFn, cx: &mut Fuser) {
+        let waiting = self.waiting.take().expect("a copy was being rewritten");
+        cx.refer(waiting.copy.0 as usize);
+        self.place(function, waiting);
+    }
+
+    fn place(&mut self, function: &mut CoreFn, waiting: Waiting) {
+        let Waiting {
+            block,
+            index,
+            var,
+            copy,
+            opened,
+            closure,
+        } = waiting;
+        match &mut function.blocks[block].stmts[index].kind {
+            StmtKind::Let {
+                var: _,
+                rhs:
+                    Rhs::Call {
+                        call: Call::Direct(target, args),
+                        mask: _,
+                    }
+                    | Rhs::MakeClosure(target, args),
+            } => {
+                *target = copy;
+                *args = opened.clone();
+            }
+            _ => unreachable!("the statement is a call or a closure"),
+        }
+        if closure {
+            // 開いた捕獲が並べる上限を超えると、もう既知の閉包でない
+            match KnownClosure::of(copy, &opened) {
+                Some(known) => self.closures.insert(var, known),
+                None => self.closures.remove(&var),
+            };
+        } else {
+            self.produced.push(var);
+        }
+    }
+}
+
+/// 鍵の複製を引いた結果。
+pub(super) enum Lookup {
+    /// 前に作った複製。いま書き換えている関数から参照した。
+    Known(FnIdx),
+    /// 新しく作り、まだ書き換えていない複製。
+    Created(FnIdx),
 }
 
 /// 既知の `con` の変数ごとの、直接の呼び出しか `closure` の引数として使う所 (呼び出し先と引数の位置)。
@@ -282,11 +383,16 @@ fn open(args: &[Atom], plan: &Plan) -> Vec<Atom> {
 }
 
 impl Fuser<'_> {
-    /// `target` の `position` の引数を、`shape` について特殊化してよいか。判断は呼び出し先の書き換えた後のコードだけで
-    /// 決まる。
-    fn opens_at(&self, target: FnIdx, position: usize, shape: &ArgShape) -> bool {
+    /// `target`の`position`の引数を、Reprが`repr`の`con`の形`shape`について特殊化してよいか。判断は呼び出し先の
+    /// 書き換えた後のコードだけで決まる。複製はもとの引数の変数を`con`で作り直すので、その変数は`con`のReprを持たなければ
+    /// ならない。一様な位置の引数は`tobj`なので開かない(docs/spec/core-ir.mdの「`con`の値の形についての特殊化」)。
+    fn opens_at(&self, target: FnIdx, position: usize, repr: Repr, shape: &ArgShape) -> bool {
         let index = target.0 as usize;
-        self.copy_source(index) && self.con_params[index].opens(position, shape)
+        self.copy_source(index)
+            && self
+                .structs
+                .same(self.callees[index].params[position].repr, repr)
+            && self.con_params[index].opens(position, shape)
     }
 
     /// Repr が `repr` の `con` の値の、フィールドの Repr。構造体の `con` の引数は形のフィールドの Repr と比べる正確な
@@ -353,13 +459,15 @@ impl Fuser<'_> {
                 }
             }
         }
-        // 値が1つもない形は開かない。捕獲のない `closure` は書けないので、`closure` の捕獲の位置では開けず、`Unr` で
-        // ない `con` を使う所によって開いたり開かなかったりすることになるためである
-        if values.is_empty()
-            || !shapes
-                .iter()
-                .any(|shape| matches!(shape, FieldShape::Closure(_)))
-        {
+        let closures = shapes
+            .iter()
+            .filter(|shape| matches!(shape, FieldShape::Closure(_)))
+            .count();
+        // 値が1つもない形は開かない。捕獲のない`closure`は書けないので、`closure`の捕獲の位置では開けず、`Unr`で
+        // ない`con`を使う所によって開いたり開かなかったりすることになるためである。フィールドと閉包の捕獲の数の和が
+        // 上限を超える形も開かない。閉包の数も足すのは、捕獲のない閉包のフィールドも鍵には並ぶためである
+        // (docs/spec/core-ir.mdの「特殊化の上限」)
+        if closures == 0 || values.is_empty() || !listable(closures + values.len()) {
             return None;
         }
         let shape = ArgShape::Con {
@@ -406,12 +514,12 @@ impl Fuser<'_> {
             })
     }
 
-    /// 鍵の複製。同じ鍵には同じ複製を返す。新しい複製は、作ったその場で書き換える。返した複製は、いま書き換えている
-    /// 関数から参照する (`refer`)。
-    pub(super) fn copy(&mut self, key: Key) -> FnIdx {
+    /// 鍵の複製。同じ鍵には同じ複製を返し、いま書き換えている関数から参照する(`refer`)。新しい複製は表に足すだけで、
+    /// 書き換えは呼び手がその場で始め、書き換え終えてから参照する(`Redirect::resume`)。
+    fn lookup_or_create(&mut self, key: Key) -> Lookup {
         if let Some(&copy) = self.copies.get(&key) {
             self.refer(copy.0 as usize);
-            return copy;
+            return Lookup::Known(copy);
         }
         let name = copy_name(&self.callees, self.layouts, &key);
         let function = self.build(&key, name);
@@ -422,13 +530,14 @@ impl Fuser<'_> {
         self.recursive.push(false);
         self.groups.push(copy.0 as usize);
         self.sizes.push(1);
+        self.positions.push(0);
+        self.active.push(0);
+        self.outermost.push(0);
         self.inlinable.push(false);
         self.con_params.push(ConParams::default());
         self.depths.push(key_depth(&self.depths, &key));
         self.copies.insert(key, copy);
-        self.fuse_at(copy.0 as usize);
-        self.refer(copy.0 as usize);
-        copy
+        Lookup::Created(copy)
     }
 
     /// 呼び出し先の書き換えた後のコードの、鍵の位置の引数を開いた複製。開いた引数の印は、捕獲の位置の印ともとの引数の

@@ -284,6 +284,10 @@ pub(super) fn item(p: &mut Parser, declared: bool) -> bool {
 fn c_attrs(p: &mut Parser, abi: bool) -> Option<(usize, &'static str)> {
     let mut first = None;
     let mut seen: Vec<&'static str> = Vec::new();
+    // どの指摘も宣言ごとに1回にする。属性の数だけ診断を出すと、同じ行の表示が重なって出力が2乗になる
+    let mut repeated: Vec<&'static str> = Vec::new();
+    let mut missing_string = false;
+    let mut interpolated = false;
     while let Some(word) = c_attr_word(p) {
         if first.is_none() {
             first = Some((p.position(), word));
@@ -296,11 +300,14 @@ fn c_attrs(p: &mut Parser, abi: bool) -> Option<(usize, &'static str)> {
             }
         }
         if seen.contains(&word) {
-            p.error(
-                codes::EXTERN_C_ATTRIBUTES,
-                format!("`{word}` is written twice"),
-                "an attribute is written once",
-            );
+            if !repeated.contains(&word) {
+                repeated.push(word);
+                p.error(
+                    codes::EXTERN_C_ATTRIBUTES,
+                    format!("`{word}` is written twice"),
+                    "an attribute is written once",
+                );
+            }
         } else if matches!(word, "pure" | "blocking")
             && seen.iter().any(|seen| matches!(*seen, "pure" | "blocking"))
         {
@@ -310,13 +317,16 @@ fn c_attrs(p: &mut Parser, abi: bool) -> Option<(usize, &'static str)> {
                 "write one of them",
             );
         }
-        seen.push(word);
+        if !seen.contains(&word) {
+            seen.push(word);
+        }
         let m = p.start();
         p.bump(LIDENT);
         if word == "symbol" {
             if p.at(STRING_START) {
-                c_string(p);
-            } else {
+                c_string_once(p, &mut interpolated);
+            } else if !missing_string {
+                missing_string = true;
                 p.error(
                     codes::EXTERN_C_ATTRIBUTES,
                     "`symbol` needs a string",
@@ -342,11 +352,17 @@ fn c_attr_word(p: &Parser) -> Option<&'static str> {
 /// ABI、記号、dtor、ライブラリの名前の文字列。名前は C の側でそのまま使うので、補間は E0018 にする。CST は普通の
 /// 文字列と同じに組む。
 fn c_string(p: &mut Parser) {
+    c_string_once(p, &mut false);
+}
+
+/// `c_string`と同じ。`reported`が立っていれば補間の指摘を出さず、出したら立てる。
+fn c_string_once(p: &mut Parser, reported: &mut bool) {
     let mut n = 1;
     while matches!(p.peek(n), STRING_TEXT | ESCAPE) {
         n += 1;
     }
-    if p.peek(n) == INTERP_START {
+    if p.peek(n) == INTERP_START && !*reported {
+        *reported = true;
         p.error_at(
             p.position() + n,
             codes::EXTERN_C_ATTRIBUTES,

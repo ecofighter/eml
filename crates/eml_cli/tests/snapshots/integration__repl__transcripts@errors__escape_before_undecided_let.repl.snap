@@ -1,0 +1,23 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/errors/escape_before_undecided_let.repl
+---
+> let p =
+.   let a = None
+.   let g =
+.     var x = 1
+.     fn () -> (x, a)
+.   let n = match g () with
+.     | (_, Some m) -> m + 1
+.     | (_, None) -> 0
+.   a
+.
+E2019 <input 1> 5:5 a function that uses the variable `x` can escape its scope
+  <input 1> 5:5 here the value of the scope can hold a function that uses `x`
+  <input 1> 4:5 the scope of `x` starts here
+  note: each run of a `var` statement makes a new variable, so a function that uses one must not outlive its scope
+> 1 + 1
+2
+--- close ---
+no leaks

@@ -1,0 +1,10 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/infinite_row.em
+---
+error[E2005]: this expression would have an infinite type
+ --> check-fail/types/infinite_row.em:8:13
+  |
+8 |   let f u = put f
+  |             ^^^^^ infinite type

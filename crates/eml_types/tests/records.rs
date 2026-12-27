@@ -70,6 +70,21 @@ fn no_such_field() {
     ");
 }
 
+/// 名前は10個まで並べる (docs/implementation/diagnostics.mdの「表示」)。
+#[test]
+fn the_fields_of_a_wide_record_are_listed_up_to_the_limit() {
+    let fields: Vec<String> = (0..12).map(|i| format!("a{i} : Int")).collect();
+    let text = format!(
+        "data R = | R {{ {} }}\n\nf : R -> Int\nf r = r.x",
+        fields.join(", ")
+    );
+    insta::assert_snapshot!(diagnostics(&text), @"
+    E2014 4:9 no field `x` on type `R`
+      4:9 unknown field
+      help: the fields are `a0`, `a1`, `a2`, `a3`, `a4`, `a5`, `a6`, `a7`, `a8`, `a9`, and 2 more
+    ");
+}
+
 #[test]
 fn same_field_name_in_two_records() {
     let text = "data A = | A { id : Int }\ndata B = | B { id : String }\n\nf : A -> B -> (Int, String)\nf a b = (a.id, b.id)";
@@ -95,6 +110,29 @@ fn projection_and_update_discard_linear_fields() {
 fn a_generic_projection_constrains_the_other_fields() {
     let text = "data Box a = | Box { x : a, y : a }\n\nf : Box a -> a\nf b = b.x";
     insta::assert_snapshot!(crate::common::kinds(text, "f"), @"  kinds: a <= Unr");
+}
+
+#[test]
+fn a_generic_projection_refuses_a_linear_field_at_the_caller() {
+    // 射影が捨てる型変数のフィールドは`Unr`なので、線形な値で具体化する呼び出しが断られる。Core IRの射影は読む
+    // フィールドだけを束縛し、ほかのフィールドが`Unr`であることをこの検査に頼る(docs/spec/core-ir.mdの「変換の規則」)
+    let text = "import std.FileIn\ndata Box a = | Box { x : a, y : String }\n\nsecond : Box a -> String\nsecond b = b.y\n\nmain : Unit -> <IO> Unit\nmain () = println (second (Box { x = FileIn.open \"a.txt\", y = \"s\" }))";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E3001 8:20 a linear value is passed to `second`, which may use it more than once or not at all
+      8:20 `second` is used here
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+    ");
+}
+
+#[test]
+fn a_generic_tuple_projection_refuses_a_linear_element_at_the_caller() {
+    // タプルの射影が捨てる型変数の要素も`Unr`である
+    let text = "import std.FileIn\n\npick : (a, b, String) -> b\npick t = t.1\n\nmain : Unit -> <IO> Unit\nmain () = println (pick (FileIn.open \"a.txt\", \"s\", \"t\"))";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E3001 7:20 a linear value is passed to `pick`, which may use it more than once or not at all
+      7:20 `pick` is used here
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+    ");
 }
 
 #[test]
@@ -335,4 +373,172 @@ fn an_abstract_field_is_hidden_outside_its_module() {
     E2021 test.em 7:17 the fields of the abstract type `Config` cannot be updated outside `Lib`
       test.em 7:17 hidden by `abstract`
     ");
+}
+
+#[test]
+fn every_projection_of_a_tuple_discards_its_linear_elements() {
+    // 同じタプルの型の2つの射影が、それぞれ線形な要素を報告する。`Unr`の要素は報告しない
+    let text = "import std.FileIn\nf : (String, FileIn.FileIn, String) -> (String, String)\nf t = (t.0, t.2)";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E3004 3:8 the element `1` is discarded, but it holds a linear value
+      3:8 this projection leaves the element `1` behind
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: take the tuple apart with a pattern and pass element `1` to `drop`
+    E3002 3:13 `t` must be used exactly once, but it is used more than once
+      3:13 used again here
+      3:8 first used here
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+    E3004 3:13 the element `1` is discarded, but it holds a linear value
+      3:13 this projection leaves the element `1` behind
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: take the tuple apart with a pattern and pass element `1` to `drop`
+    ");
+}
+
+#[test]
+fn a_tuple_projection_whose_value_type_is_cut_reports_only_the_cycle() {
+    // `Box`の鎖が出現の検査の予算より深いので、束縛は本体の終わりまで先送りになり、閉路の切りが`if`の型を`Error`に
+    // する。射影は読んだタプルの型から要素を列挙するので、値の型が`Error`になっても止まらない
+    let mut text = "data Box a = | Box a\n\nmain : Unit -> <IO> Unit\nmain () =\n  let h = fn x ->\n    let t0 = Box x\n".to_string();
+    for k in 1..=40 {
+        text.push_str(&format!("    let t{k} = Box t{}\n", k - 1));
+    }
+    text.push_str("    let p = (if True then x else (0, t40)).0\n    0\n  println \"ok\"");
+    insta::assert_snapshot!(diagnostics(&text), @"
+    E2005 47:34 this expression would have an infinite type
+      47:34 infinite type
+    ");
+}
+
+#[test]
+fn every_projection_of_a_record_discards_its_linear_fields() {
+    // 同じレコードの型の2つの射影が、それぞれ線形なフィールドを報告する。`Unr`のフィールドは報告しない
+    let text = "import std.FileOut\ndata Job = | Job { name : String, log : FileOut.FileOut, id : Int }\n\nf : Job -> (String, Int)\nf j = (j.name, j.id)";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E3004 5:8 the field `log` is discarded, but it holds a linear value
+      5:8 this projection leaves the field `log` behind
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: take the value apart with a record pattern and pass `log` to `drop`
+    E3002 5:16 `j` must be used exactly once, but it is used more than once
+      5:16 used again here
+      5:8 first used here
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+    E3004 5:16 the field `log` is discarded, but it holds a linear value
+      5:16 this projection leaves the field `log` behind
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: take the value apart with a record pattern and pass `log` to `drop`
+    ");
+}
+
+#[test]
+fn an_update_after_a_projection_of_the_same_value_checks_against_its_field_type() {
+    // 更新は、前の射影が具体化したフィールドの型を読む
+    let text = "data Box a = | Box { x : a, y : List a }\n\nf : Box a -> Box a\nf b =\n  let n = b.y\n  { b | x = n }";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E2001 6:13 mismatched types
+      6:13 expected `a`, found `List a`
+      1:22 field `x` of `Box`
+    ");
+}
+
+#[test]
+fn a_record_projection_whose_value_type_is_cut_reports_only_the_cycle() {
+    // 射影と更新の値の型が閉路の切りで`Error`になっても、使用回数のパスは覚えたフィールドの型を読む
+    let mut text = "data Box a = | Box a\ndata P a = | P { a : Int, b : a }\n\nmain : Unit -> <IO> Unit\nmain () =\n  let h = fn x ->\n    let t0 = Box x\n".to_string();
+    for k in 1..=40 {
+        text.push_str(&format!("    let t{k} = Box t{}\n", k - 1));
+    }
+    for tail in [".a", ".b"] {
+        text.push_str(&format!(
+            "    let p{} = (if True then x else P {{ a = 0, b = t40 }}){tail}\n",
+            &tail[1..]
+        ));
+    }
+    text.push_str("    let r = { (if True then x else P { a = 0, b = t40 }) | a = 1 }\n    0\n  println \"ok\"");
+    insta::assert_snapshot!(diagnostics(&text), @"
+    E2005 48:35 this expression would have an infinite type
+      48:35 infinite type
+    ");
+}
+
+#[test]
+fn projections_and_updates_of_one_record_type_constrain_the_fields_they_discard() {
+    let text = "data Box a b = | Box { x : a, y : b, z : List a, w : (a, b) }\n\nfx : Box a b -> a\nfx p = p.x\n\nfy : Box a b -> b\nfy p = p.y\n\nfz : Box a b -> List a\nfz p = p.z\n\nup : Box a b -> a -> Box a b\nup p v = { p | x = v }\n\nup2 : Box a b -> b -> Box a b\nup2 p v = { p | y = v, w = (p.x, v) }\n\npick : Box a b -> Bool -> a\npick p c = if c then p.x else p.x";
+    let kinds: Vec<String> = ["fx", "fy", "fz", "up", "up2", "pick"]
+        .iter()
+        .map(|function| {
+            format!(
+                "{function}: {}",
+                crate::common::kinds(text, function).trim_start()
+            )
+        })
+        .collect();
+    insta::assert_snapshot!(kinds.join("\n"), @"
+    fx: kinds: a <= Unr, b <= Unr
+    fy: kinds: a <= Unr, b <= Unr
+    fz: kinds: a <= Unr, b <= Unr
+    up: kinds: a <= Unr
+    up2: kinds: a <= Unr, b <= Unr
+    pick: kinds: a <= Unr, b <= Unr
+    ");
+}
+
+// 型の検査は、レコードの型の節点ごとにフィールドの型を一度だけ具体化して使い回す。次の5つは、その型が範囲の外へ
+// 出る道にならないことを確かめる。どれも、範囲をまたいで同じ節点の射影か更新がある(docs/spec/types.mdの
+// 「範囲の外へ出る閉包」)
+
+#[test]
+fn a_record_projected_inside_run_heap_and_again_outside_keeps_its_region_inside() {
+    let text = "import std.Heap (run_heap, new, get)\ndata Box a = | Box { v : Option a, w : Int }\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let b = Box { v = None, w = 1 }\n  let n = run_heap (fn () ->\n    let r = new 1\n    let x = b.v\n    let y = match x with\n      | Some q -> get q\n      | None -> 0\n    y + b.w)\n  let z = b.v\n  println (show n)";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E2024 11:19 a value of the region `h1` can escape its `run_heap`
+      11:19 here the type of `b` comes to mention `h1`
+      6:7 `b` is bound outside `run_heap`
+      7:11 the region `h1` of this `run_heap`
+      note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it
+    ");
+}
+
+#[test]
+fn a_record_projected_outside_run_heap_and_updated_inside_keeps_its_region_inside() {
+    let text = "import std.Heap (run_heap, new, get)\ndata Box a = | Box { v : Option a, w : Int }\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let b = Box { v = None, w = 1 }\n  let z = b.w\n  let n = run_heap (fn () ->\n    let r = new 1\n    let y = match b.v with\n      | Some q -> get q\n      | None -> 0\n    let c = { b | v = Some r }\n    y + b.w)\n  let z2 = b.v\n  println (show n)";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E2024 11:19 a value of the region `h1` can escape its `run_heap`
+      11:19 here the type of `b` comes to mention `h1`
+      6:7 `b` is bound outside `run_heap`
+      8:11 the region `h1` of this `run_heap`
+      note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it
+    ");
+}
+
+#[test]
+fn a_record_updated_in_an_operation_clause_keeps_the_clause_type_variable_inside() {
+    let text = "effect Put where\n  put : a -> Unit\ndata Box a = | Box { v : Option a, w : Int }\n\nbody : Unit -> <Put> Unit\nbody () =\n  put 1\n  put \"s\"\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let b = Box { v = None, w = 1 }\n  handle body () with\n    | fn put x ->\n      let t = b.v\n      let c = { b | v = Some x }\n      let q = if True then b else c\n      ()\n  let z = b.v\n  println \"done\"";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E2026 16:25 the type variable `a` of the operation `put` can escape its clause
+      16:25 here the type of `b` comes to mention `a`
+      12:7 `b` is bound outside the clause
+      14:5 `a` belongs to this clause of `put`
+      note: each `perform` of `put` chooses its own `a`, so a value whose type mentions `a` must stay in the clause that receives it
+      help: if every `perform` of `put` uses one type, make `a` a parameter of the effect `Put`
+    ");
+}
+
+#[test]
+fn a_record_updated_in_the_scope_of_a_var_keeps_the_var_inside() {
+    let text = "data Box a = | Box { v : a, w : Int }\n\nmain : Unit -> <IO> Unit\nmain () =\n  let b = Box { v = fn () -> 0, w = 1 }\n  let g0 = b.w\n  var x = 1\n  let g = b.v\n  let c = { b | v = fn () -> x }\n  let q = if True then b else c\n  let k = q.v\n  println \"done\"";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E2019 9:30 a function that uses the variable `x` can escape its scope
+      9:30 here an effect row in the type of `b` can hold a function that uses `x`
+      5:7 `b` is bound outside the scope
+      7:3 the scope of `x` starts here
+      note: each run of a `var` statement makes a new variable, so a function that uses one must not outlive its scope
+    ");
+}
+
+#[test]
+fn records_projected_on_both_sides_of_run_heap_are_accepted() {
+    // devビルドでは、誤りのない本体のどの式の型も`check_contained`が範囲の外の定数を探す
+    let text = "import std.Heap (run_heap, new, get)\ndata Box a = | Box { v : Option a, w : Int }\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let b = Box { v = Some 1, w = 1 }\n  let n = run_heap (fn () ->\n    let r = new 1\n    let c = Box { v = Some (get r), w = 2 }\n    let d = Box { v = Some r, w = 3 }\n    let t = match d.v with\n      | Some q -> get q + d.w\n      | None -> 0\n    get r + b.w + c.w + t)\n  let c2 = run_heap (fn () ->\n    let r = new 5\n    let c = Box { v = Some (get r), w = 2 }\n    let t = c.w\n    { c | w = t + b.w })\n  let z = match b.v with\n    | Some k -> k\n    | None -> 0\n  let z2 = match c2.v with\n    | Some k -> k + c2.w\n    | None -> 0\n  println (show (n + z + z2))";
+    assert_eq!(diagnostics(text), "");
 }

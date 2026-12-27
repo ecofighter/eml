@@ -723,6 +723,65 @@ fn a_scheme_keeps_the_carry_over_across_a_multi_operation() {
     assert_eq!(kinds(rest, "keep_choose"), "  kinds: carry(a, Multi)");
 }
 
+/// 部分適用した自分をrowの呼び出しをまたいで持つ関数。`g`の型の下にある`a`と`k`の型にも持ち越しが残る。3つの関数の輪に
+/// 置いたときと同じ組である(docs/spec/types.mdの「推論」)。
+#[test]
+fn a_self_recursive_function_keeps_every_carry_below_the_kept_value() {
+    let text = "f0 : a -> (Int -> <e> Unit) -> Int -> <Panic | e> Int\nf0 x k n =\n  if n < 1 then 0\n  else\n    let g = f0 x k\n    let _ = k n\n    g (n - 1) + g (n - 2)\n";
+    insta::assert_snapshot!(crate::common::kinds(text, "f0"), @"  kinds: a <= Unr, (Int -> <e> Unit) <= Unr, (Int -> <Panic | e> Int) <= Unr, carry(a, <e>), carry((Int -> <e> Unit), <e>), carry((Int -> <Panic | e> Int), <e>)");
+}
+
+/// 部分適用した次の関数を`k`の呼び出しをまたいで持つ、3つの関数の輪。`f2`の`f0`への参照で、どのメンバーの持ち越しも
+/// 輪のすべてのメンバーの組の上にある。
+const RING: &str = "f0 : a -> (Int -> <e> Unit) -> Int -> <Panic | e> a\nf0 x k n =\n  let g = f1 x k\n  let _ = k n\n  g n\n\nf1 : a -> (Int -> <e> Unit) -> Int -> <Panic | e> a\nf1 x k n =\n  let g = f2 x k\n  let _ = k n\n  g n\n\nf2 : a -> (Int -> <e> Unit) -> Int -> <Panic | e> a\nf2 x k n =\n  let g = f0 x k\n  let _ = k n\n  g n\n\nchooser : Int -> <Choice> Unit\nchooser n =\n  let b = choose ()\n  ()\n\nused : Unit -> <Choice, IO, Panic> Unit\nused () =\n  let f = FileIn.open \"a.txt\"\n  let g = f1 f chooser 3\n  FileIn.close g";
+
+/// 輪の2つ目のメンバーの組の由来は、輪の中で最も早い持ち越し、`f0`の`k n`である(docs/spec/types.mdの「推論」)。
+#[test]
+fn a_ring_member_carries_the_earliest_carry_of_the_ring() {
+    insta::assert_snapshot!(carried(RING), @"
+    E3006 48:11 `f1` keeps a linear value alive across a call that may resume more than once
+      48:11 `f1` is used here
+      25:11 `g` is kept alive across this call
+      note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+    ");
+}
+
+/// `f1`の呼び出しは、`a`の組と`g`の型の組の両方を破る。2つの組は由来が同じなので、報告は1つである
+/// (docs/implementation/diagnostics.mdのE3006)。
+#[test]
+fn a_caller_of_a_ring_member_is_reported_once() {
+    let checked = check(&format!("{CARRY}{RING}"));
+    let codes: Vec<String> = checked
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code.to_string())
+        .collect();
+    assert_eq!(codes, ["E3006"]);
+}
+
+/// k個の値を持ち、m個の違うrow変数の呼び出しをまたぐ宣言は、スキームにk × m個の持ち越しの組を持つ
+/// (docs/implementation/status.md)。512個ずつで262,144個である。
+#[test]
+fn every_kept_value_pairs_with_every_row_it_is_kept_across() {
+    const N: usize = 512;
+    let names = |prefix: &str| -> Vec<String> { (1..=N).map(|i| format!("{prefix}{i}")).collect() };
+    let rows: Vec<String> = (1..=N).map(|i| format!("(Unit -> <e{i}> Unit)")).collect();
+    let mut text = format!(
+        "keep : a -> Int\nkeep x = keep x\n\nf : ({}) -> ({}) -> Int\nf xs gs =\n  let ({}) = gs\n  let c = fn u -> xs\n",
+        names("a").join(", "),
+        rows.join(", "),
+        names("g").join(", "),
+    );
+    for i in 1..=N {
+        text.push_str(&format!(
+            "  let h{i} = fn u ->\n    g{i} ()\n    c\n  let r{i} = keep h{i}\n"
+        ));
+    }
+    text.push_str("  0\n");
+    let line = crate::common::kinds(&text, "f");
+    assert_eq!(line.matches("carry(").count(), N * N);
+}
+
 #[test]
 fn a_file_kept_by_a_polymorphic_function_across_a_multi_operation() {
     let rest = "kept : Unit -> <Choice, IO> Unit\nkept () =\n  let f = FileIn.open \"a.txt\"\n  let g = keep f chooser\n  FileIn.close g";
@@ -1138,6 +1197,17 @@ fn a_variable_consumed_after_the_call_is_not_dropped() {
         "import std.FileIn\n{FAIL}pair : FileIn.FileIn -> <Fail, IO> (Unit, Unit)\npair f = (fail \"x\", FileIn.close f)"
     );
     insta::assert_snapshot!(implicit_drops(&text), @"");
+}
+
+/// Kindが定数の`Unr`だと分かる型(`String`、`(String, Int)`、`Option String`)の変数は記録しない。translateが
+/// 手放さないためである。`Lin`の`f`、`Lin`の値を持つ`Option FileIn.FileIn`の`w`、Kindが変数の`x`は記録する
+/// (docs/spec/linearity.mdの「線形性の検査パス」)。
+#[test]
+fn a_known_unr_variable_is_not_recorded() {
+    let text = format!(
+        "import std.FileIn\n{FAIL}pick : Bool -> a -> FileIn.FileIn -> FileIn.FileIn -> <Fail, IO, Panic> (a, Int)\npick c x f g =\n  let s = \"a\"\n  let t = (s, 1)\n  let o = Some s\n  let w = Some g\n  if c then\n    FileIn.close f\n    match w with\n      | Some h -> FileIn.close h\n      | None -> ()\n    let n = match t with\n      | (_, k) -> k\n    let m = match o with\n      | Some _ -> 1\n      | None -> 0\n    let l = if s == \"\" then 0 else 1\n    (x, n + m + l)\n  else fail \"x\""
+    );
+    insta::assert_snapshot!(implicit_drops(&text), @"23:8 [x, f, w]");
 }
 
 #[test]
@@ -1556,4 +1626,94 @@ fn sibling_guards_using_one_lin_local_give_one_e3009() {
       note: when a guard is false, the next arms still need the values it used, so a guard can only use values that may be used any number of times
       help: use `f` in the body of the arm instead
     ");
+}
+
+#[test]
+fn a_namesake_in_a_nested_lambda_is_skipped_for_the_shadowing_let() {
+    // 入れ子のラムダの引数の`j`はそのラムダの中だけのスコープなので、外の`j`を隠すのは同じブロックの後の`let`である
+    let rest = "nested : Unit -> <Panic> Int\nnested () =\n  handle ask () with\n    | ctl ask () k ->\n        let j = k\n        let f = fn x ->\n          let g = fn j -> j + x\n          g 1\n        let j = 2\n        f j";
+    insta::assert_snapshot!(diagnostics(rest), @"
+    E3003 13:13 `j` must be used exactly once, but it is not used
+      13:13 `j` is bound here
+      17:13 `j` is shadowed here
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: pass `j` to `drop` before it is shadowed
+    ");
+    insta::assert_snapshot!(fix_text(rest), @"");
+}
+
+#[test]
+fn a_namesake_in_an_inner_block_keeps_the_fix() {
+    // 内側のブロックの`j`は、`drop j`を入れる位置では見えない
+    let rest = "inner : Unit -> <Panic> Int\ninner () =\n  handle ask () with\n    | ctl ask () k ->\n        let j = k\n        let n =\n          let j = 1\n          j + 1\n        n";
+    insta::assert_snapshot!(diagnostics(rest), @"
+    E3003 13:13 `j` must be used exactly once, but it is not used
+      13:13 `j` is bound here
+      17:10 `j` is not used before the end of this scope
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: pass `j` to `drop`
+    ");
+    insta::assert_snapshot!(fix_text(rest), @r#"
+    E3003 13:13 insert `drop j`
+      17:9..17:9 "drop j\n        "
+    "#);
+}
+
+#[test]
+fn a_namesake_let_in_the_arm_that_drops_hides_the_fix() {
+    // 使わない腕の本体の後の`let j`は、`drop j`を入れる最後の文の位置で見えている
+    let rest = "arm_let : Unit -> <Panic> Int\narm_let () =\n  handle ask () with\n    | ctl ask () k ->\n        let j = k\n        match flag () with\n          | True -> j 1\n          | False ->\n              let j = 0\n              j";
+    insta::assert_snapshot!(diagnostics(rest), @"
+    E3003 13:13 `j` must be used exactly once, but some paths do not use it
+      13:13 `j` is bound here
+      17:15 this branch does not use `j`
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: pass `j` to `drop`
+    ");
+    insta::assert_snapshot!(fix_text(rest), @"");
+}
+
+#[test]
+fn a_namesake_bound_by_the_arm_pattern_hides_the_fix() {
+    // 腕のパターンが結ぶ`j`は、その腕の本体のどこでも見えている
+    let rest = "arm_pat : Unit -> <Panic> Int\narm_pat () =\n  handle ask () with\n    | ctl ask () k ->\n        let j = k\n        match Some 1 with\n          | None -> j 2\n          | Some j ->\n              let a = j\n              a";
+    insta::assert_snapshot!(diagnostics(rest), @"
+    E3003 13:13 `j` must be used exactly once, but some paths do not use it
+      13:13 `j` is bound here
+      17:15 this branch does not use `j`
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: pass `j` to `drop`
+    ");
+    insta::assert_snapshot!(fix_text(rest), @"");
+}
+
+#[test]
+fn a_namesake_whose_scope_encloses_the_branch_hides_the_fix() {
+    // 後の`let j`のスコープは、使わない腕を含む外のブロックである。腕から先祖へたどって見つける
+    let rest = "outer : Unit -> <Panic> Int\nouter () =\n  handle ask () with\n    | ctl ask () k ->\n        let j = k\n        let j =\n          match flag () with\n            | True -> j 1\n            | False ->\n                let a = 0\n                a\n        j";
+    insta::assert_snapshot!(diagnostics(rest), @"
+    E3003 13:13 `j` must be used exactly once, but some paths do not use it
+      13:13 `j` is bound here
+      18:17 this branch does not use `j`
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: pass `j` to `drop`
+    ");
+    insta::assert_snapshot!(fix_text(rest), @"");
+}
+
+#[test]
+fn a_namesake_in_a_sibling_arm_keeps_the_fix() {
+    // 別の腕のパターンの`j`は、使わない腕の中では見えない
+    let rest = "sibling : Unit -> <Panic> Int\nsibling () =\n  handle ask () with\n    | ctl ask () k ->\n        let j = k\n        match Some 1 with\n          | Some j -> j\n          | None ->\n              let a = 0\n              a";
+    insta::assert_snapshot!(diagnostics(rest), @"
+    E3003 13:13 `j` must be used exactly once, but it is not used
+      13:13 `j` is bound here
+      18:16 `j` is not used before the end of this scope
+      note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+      help: pass `j` to `drop`
+    ");
+    insta::assert_snapshot!(fix_text(rest), @r#"
+    E3003 13:13 insert `drop j`
+      14:9..14:9 "drop j\n        "
+    "#);
 }

@@ -236,7 +236,21 @@ crate::entries::table! {
         limits::settled(worker, ctx);
         Ok::<Word, Fatal>(ctx.heap().dummy())
     }
+
+    /// `switch`の値に合うcaseも`default`もない。LIRはそういう`switch`を許し、どのビルドでも内部の誤りでrunを終える
+    /// (docs/spec/lir.mdの「実行の意味」)。生成したコードは呼び出しの後でtrapし、ここから戻らない。
+    ///
+    /// # Safety
+    /// `ctx.runtime()`は`worker::of`の前提を満たす`Worker`を指し、`ctx.jmp`は置いてある(`eml_enter`の中である)。
+    /// このworkerのスレッドから呼ぶ。
+    pub shim[Service] fn eml_rt_no_case(ctx) {
+        // SAFETY: 呼ぶ側の約束
+        Err::<(), Fatal>(unsafe { worker::record(ctx, NO_CASE, None) })
+    }
 }
+
+/// `eml_rt_no_case`の誤り。
+const NO_CASE: RunFault = RunFault::Internal("a switch has no case for its value");
 
 /// 入口の安全点の判断。止める語を見てから、スタックポインタが`stack_limit`より下なら、上限の表を地点`site`で引く。
 /// 下でなければ、時計が尽きているときだけ拍を打つ。上限の失敗を置いたら`Ok(true)`を返し、置いた失敗は

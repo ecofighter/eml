@@ -6,17 +6,17 @@
 
 ## 動かすのに要るもの
 
-リリースの配布物 (下の「リリース」) の`eml`と、`eml build`で組んだアプリが対応するOSは、Windows 10 1809以降、Linux 6.12以降、macOS 26以降である ([概要](../overview.md)の「コンパイラと実行系」の「対応するOS」)。この節と下の「AOTの出力」に出てくるglibc 2.35とmacOS 11は、リンクのときの下限で、その版で動くことを約束するものではない。glibc 2.35はリリースを組むコンテナから、macOS 11は`nix/dist.sh`と`nix/runtime.sh`の`MACOSX_DEPLOYMENT_TARGET=11.0`と、`eml build`がリンクに渡す`-mmacosx-version-min=11.0`から来る。CIはmacOSを`macos-15`で試す。このimageは対応するOSより古い ([テスト戦略](testing.md)の「OSごとのテスト」)。
+リリースの配布物(下の「リリース」)の`eml`と、`eml build`で組んだアプリが対応するOSは、Windows 10 1809以降、Linux 6.12以降、macOS 26以降である([概要](../overview.md)の「コンパイラと実行系」の「対応するOS」)。この節と下の「AOTの出力」に出てくるglibc 2.39とmacOS 11は、リンクのときの下限で、その版で動くことを約束するものではない。glibc 2.39はリリースを組むコンテナから、macOS 11は`nix/dist.sh`と`nix/runtime.sh`の`MACOSX_DEPLOYMENT_TARGET=11.0`と、`eml build`がリンクに渡す`-mmacosx-version-min=11.0`から来る。リリースはUbuntu 24.04のコンテナで組む。Linux 6.12以降のカーネルを持つ主なディストリビューション(Ubuntu 24.04のHWEのカーネル、RHEL 10、Debian 13)のうち、glibcとQtがいちばん古いのがUbuntu 24.04だからである。
 
 そのうえで、`eml`はOSごとに次のものがあれば動く。
 
-- Linux: glibc 2.35以降。配布物をUbuntu 22.04のコンテナで組むからである。Linuxの`eml`は`gui-native`なしで組むので、Qtは要らない。`gui-native`を足すと、GUIを使わないプログラムでも起動のときにQtを読み込むので、足さない。そのため、リリースの`eml run`はLinuxでは画面を開かない。GUIのプログラムは`eml build --profile gui`で組んで動かす
+- Linux: glibc 2.39以降。配布物をUbuntu 24.04のコンテナで組むからである。Linuxの`eml`は`gui-native`なしで組むので、Qtは要らない。`gui-native`を足すと、GUIを使わないプログラムでも起動のときにQtを読み込むので、足さない。そのため、リリースの`eml run`はLinuxでは画面を開かない。GUIのプログラムは`eml build --profile gui`で組んで動かす
 - macOS: ほかに要るものはない
 - Windows: Visual C++の再頒布可能パッケージ。`eml`自身は既定のCのruntimeでつなぐからである。`eml build`で組んだアプリは要らない (下の「AOTの出力」)
 
 `eml build`には、OSごとに次のリンカが要る。探し方は[ビルド](../spec/build.md)の「リンカ」にある。
 
-- Linux: `PATH`の`cc`と、Cのライブラリの開発用のファイル (Debianの系統では`gcc`と`libc6-dev`)。`--profile gui`のアプリには、さらにQt 6.2.4以降のQt Widgetsの実行用のパッケージ (`libqt6widgets6`など) が要る。Qtの開発用のパッケージは要らない
+- Linux: `PATH`の`cc`と、Cのライブラリの開発用のファイル(Debianの系統では`gcc`と`libc6-dev`)。`--profile gui`のアプリには、さらにQt 6.4.2以降のQt Widgetsの実行用のパッケージ(`libqt6widgets6`など)が要る。Qtの開発用のパッケージは要らない
 - macOS: Xcode Command Line Toolsの`cc`
 - Windows: C++のworkloadを入れたVisual StudioのBuild Tools。なければ`PATH`の`lld-link`を使う
 
@@ -156,14 +156,14 @@ Nixで組んだ`eml`は、`PATH`にある`cc`でリンクする。NixOSでは、
 
 | target | runner | 組む場所 | `eml`のfeature |
 |---|---|---|---|
-| x86_64-unknown-linux-gnu | ubuntu-24.04 | `ubuntu:22.04`のコンテナ | 既定 |
-| aarch64-unknown-linux-gnu | ubuntu-24.04-arm | `ubuntu:22.04`のコンテナ | 既定 |
-| aarch64-apple-darwin | macos-15 | runner | `gui-native` |
+| x86_64-unknown-linux-gnu | ubuntu-26.04 | `ubuntu:24.04`のコンテナ | 既定 |
+| aarch64-unknown-linux-gnu | ubuntu-26.04-arm | `ubuntu:24.04`のコンテナ | 既定 |
+| aarch64-apple-darwin | macos-26 | runner | `gui-native` |
 | x86_64-pc-windows-msvc | windows-2025 | runner | `gui-native` |
 
 Linuxの`eml`に`gui-native`を足さない理由は、上の「動かすのに要るもの」にある。ジョブ`build`は、targetごとに次の順に進む。
 
-1. 新しいチェックアウトの上で、`bash nix/dist.sh [--features gui-native] eml-{版}-{target}`で配布物を組み立てる (上の「配布物の配置」)。Linuxでは、`ubuntu:22.04`のコンテナに`build-essential`、`curl`、`git`、`pkg-config`、`qt6-base-dev`、`xz-utils`とrustupを入れ、その中で組む。そのため、配布物はglibc 2.35、Qt 6.2.4のヘッダ、libstdc++ 12に向けて組まれる。macOSとWindowsでは、runnerの上でrustupで`rust-toolchain.toml`のtoolchainを入れて組む
+1. 新しいチェックアウトの上で、`bash nix/dist.sh [--features gui-native] eml-{版}-{target}`で配布物を組み立てる(上の「配布物の配置」)。Linuxでは、`ubuntu:24.04`のコンテナに`build-essential`、`curl`、`git`、`pkg-config`、`qt6-base-dev`、`xz-utils`とrustupを入れ、その中で組む。そのため、配布物はglibc 2.39、Qt 6.4.2のヘッダ、libstdc++ 13に向けて組まれる。macOSとWindowsでは、runnerの上でrustupで`rust-toolchain.toml`のtoolchainを入れて組む
 2. macOSでは、`bin/eml`に署名する (上の「macOSの署名と公証」)。Windowsの`eml.exe`には署名しない ([ロードマップ](../future/roadmap.md)の「GUI」)
 3. `bash nix/dist-check.sh eml-{版}-{target}`で配布物を確かめる。Linuxでは、`gcc`、`libc6-dev`、`libqt6widgets6`だけを入れた新しいコンテナで流し、リポジトリを読むだけにする。スクリプトは`EML_RUNTIME_DIR`を外して、次のことを確かめる
    - ファイルの一覧が、上の「配布物の配置」の木とちょうど同じである。変種のディレクトリは`nix/variants.sh`の表から取る。そのため、`runtime-prof`、Qtのライブラリ、`*.dll`、リンカのどれかが入っていれば落ちる

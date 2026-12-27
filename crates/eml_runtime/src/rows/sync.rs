@@ -343,7 +343,7 @@ rows! {
             message: message.into_boxed_str(),
         }))))
     }
-    // channelの即値をそのまま`Cell`の即値にする (docs/spec/tasks.mdの「命令」)
+    // channelの番号の語をそのまま`Cell`の値にする(docs/spec/tasks.mdの「命令」)
     [plain] fn ChanToCell | AsyncJobCell(_, a: int) -> int { Ok(a) }
     // TLSの状態の行。待たないので普通のexternである (docs/spec/internal.mdの「`std.Tls`の行」)
     [plain] fn TlsPushTls(ctx, bytes: obj, conn: obj) -> obj { tls::push_tls(ctx, bytes, conn) }

@@ -585,8 +585,8 @@ fn lower_bodies(
         // 先頭の n 個だけを見せる。番号は元の表と同じになる
         let hidden = annotation_vars.map(|n| {
             let mut visible = Generics::default();
-            for (_, var) in generics.type_vars.iter().take(n) {
-                visible.type_vars.alloc(var.clone());
+            for (_, var) in generics.type_vars().iter().take(n) {
+                visible.add_type_var(var.clone());
             }
             std::mem::replace(&mut generics, visible)
         });
@@ -626,7 +626,7 @@ fn lower_bodies(
         {
             let mut generics = Generics::default();
             for name in vars {
-                generics.type_vars.alloc(TypeVarDecl { name: name.clone() });
+                generics.add_type_var(TypeVarDecl { name: name.clone() });
             }
             lower(modules, diagnostics, &mut generics, &body.equations);
         }

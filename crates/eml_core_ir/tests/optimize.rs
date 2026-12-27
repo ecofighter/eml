@@ -150,7 +150,8 @@ main () =
 ";
     insta::assert_snapshot!(function(&core_text(text, Pass::Optimize), "render$handle0"), @r#"
     internal yields uniform from 0 fn render$handle0(p.0: unit) -> unit {
-      let t.1: unit = mask [Yield@1] yields apply &"$op$yield@[Int]"(1)
+      mask #0 = [Yield@1]
+      let t.1: unit = mask #0 yields apply &"$op$yield@[Int]"(1)
       return t.1
     }
     "#);
@@ -173,6 +174,137 @@ fn a_constructor_value_becomes_a_con() {
       return t.6
     }
     "#);
+}
+
+/// 一様なinstanceの`apply`の引数と結果は`tobj`で、`con`が束縛する変数は`obj`である。値として渡したコンストラクタへの
+/// `apply`は、`con`にせず残す(docs/spec/core-ir.mdの「包む関数」)。
+#[test]
+fn a_constructor_applied_in_a_uniform_instance_stays_an_apply() {
+    let text = "\
+data Box a = | Box a
+
+go : Int -> (a -> <Panic> b) -> a -> <Panic> b
+go n f x = if n == 0 then f x else unbox (go (n - 1) Box (f x))
+
+unbox : Box a -> <Panic> a
+unbox b = match b with
+  | Box y -> y
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (go 3 (fn y -> y + 1) 4))
+";
+    let shown = core_text(text, Pass::Optimize);
+    let copy = function(&shown, "go@[_:poly, _:poly]{1=$con$Box@[_:poly]}");
+    assert_eq!(
+        copy.matches("apply &\"$con$Box@[_:poly]\"(x.1)").count(),
+        2,
+        "{copy}"
+    );
+    assert!(!copy.contains("con Box"), "{copy}");
+}
+
+/// 結果の変数がコンストラクタの結果のReprを持つときも、`con`の検査はどれも要る。`List`を包む形では、引数と結果のReprは
+/// どちらも合い、印だけが合わない。`Lin`の値を包む形では、印は合い、引数のReprだけが合わない
+/// (docs/spec/core-ir.mdの「包む関数」)。
+#[test]
+fn a_constructor_whose_result_fits_still_checks_its_argument() {
+    let text = |payload: &str| {
+        format!(
+            "\
+data Items : Lin =
+  | Last Int
+  | More Int Items
+
+data Box a = | Box a
+
+{payload}
+go : Int -> (a -> <Panic> W) -> a -> <Panic> W
+go n f x = if n == 0 then f x else go (n - 1) (fn (Box y) -> f y) (Box x)
+
+main : Unit -> <IO, Panic> Unit
+"
+        )
+    };
+    let mark = text("data W = | W (List Int)\n")
+        + "main () = match go 3 W [4, 5] with
+  | W xs -> println (show xs)
+";
+    let repr = text("data W : Lin = | W Items\n")
+        + "main () = match go 3 W (Last 4) with
+  | W (Last n) -> println (show n)
+  | W (More n rest) -> count n rest
+
+count : Int -> Items -> <IO, Panic> Unit
+count n items = match items with
+  | Last m -> println (show (n + m))
+  | More m rest -> count (n + m) rest
+";
+    for text in [mark, repr] {
+        let shown = core_text(&text, Pass::Optimize);
+        let copy = function(&shown, "go@[_:poly]{1=$con$W}");
+        assert!(copy.contains("apply &$con$W(x.1)\n"), "{copy}");
+        assert!(!copy.contains("con W"), "{copy}");
+    }
+}
+
+/// 一様なinstanceの引数の印は`poly`で、結果の関数の値は2回使うので`unr`である。引数の足りない`apply`は、作る所の検査を
+/// 通らない`closure`にせず残す(docs/spec/core-ir.mdの「既知の閉包」)。
+#[test]
+fn a_partial_application_of_a_poly_argument_stays_an_apply() {
+    let text = "\
+data Box a = | Box a
+
+go : Int -> (a -> <Panic> (Int -> <Panic> Int)) -> a -> <Panic> Int
+go n f x =
+  if n == 0 then
+    let g = f x
+    g 1 + g 2
+  else go (n - 1) (fn (Box y) -> f y) (Box x)
+
+add : List Int -> Int -> <Panic> Int
+add xs k = match xs with
+  | [] -> k
+  | x :: _ -> x + k
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (go 3 add [5]))
+";
+    let shown = core_text(text, Pass::Optimize);
+    let copy = function(&shown, "go@[_:poly]$lambda0{0=add}");
+    assert!(copy.contains("let t.2: tobj = apply &add(y.1)\n"), "{copy}");
+}
+
+/// 部分適用の結果の印は、足した引数だけでなく、閉包がすでに持つ捕獲の印も超えなければならない。`f x`は`once`の関数で、
+/// `poly`の`x`を捕まえてよい。それに`1`を渡した結果は2回使うので`unr`で、`x`を捕まえる`closure`にはできない
+/// (docs/spec/core-ir.mdの「既知の閉包」)。
+#[test]
+fn a_partial_application_of_a_closure_with_a_poly_capture_stays_an_apply() {
+    let text = "\
+data Box a = | Box a
+
+go : Int -> (a -> <Panic> once Int -> <Panic> (Int -> <Panic> Int)) -> a -> <Panic> Int
+go n f x =
+  if n == 0 then
+    let g = f x
+    let h = g 1
+    h 10 + h 20
+  else go (n - 1) (fn (Box y) -> f y) (Box x)
+
+add : List Int -> Int -> Int -> <Panic> Int
+add xs k m = match xs with
+  | [] -> k + m
+  | x :: _ -> x * k + m
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (go 3 add [5]))
+";
+    let shown = core_text(text, Pass::Optimize);
+    let copy = function(&shown, "go@[_:poly]{1=add}");
+    assert!(
+        copy.contains("let t.6: tobj lin = closure add(x.1)\n"),
+        "{copy}"
+    );
+    assert!(copy.contains("let t.7: tobj = apply t.6(1)\n"), "{copy}");
 }
 
 #[test]
@@ -901,6 +1033,132 @@ fn a_non_tail_yielding_frame_is_specialized_when_clauses_resume() {
     assert!(!shown.contains("handle "), "{shown}");
 }
 
+/// yieldしない関数の値を呼ぶ`mask`は何も飛ばさないので、項目も、それだけが使うhandlerも残らない。
+#[test]
+fn a_mask_around_a_pure_call_is_dropped() {
+    let text = "\
+effect S where
+  put : Int -> Unit
+
+g : (Unit -> <e> Unit) -> <S | e> Unit
+g p = p ()
+
+main : Unit -> <IO> Unit
+main () =
+  handle g (fn () -> ()) with
+    | fn put x -> println \"p\"
+";
+    let shown = core_text(text, Pass::Optimize);
+    assert!(!shown.contains("mask "), "{shown}");
+    assert!(!shown.contains("handle S"), "{shown}");
+}
+
+/// 融合が呼び出しを純粋にした後にも、`mask`の項目を除く。
+#[test]
+fn a_mask_around_a_call_that_fusion_makes_pure_is_dropped() {
+    let text = "\
+effect S where
+  put : Int -> Unit
+
+effect T where
+  tick : Unit -> Unit
+
+data Opt =
+  | Non Int
+  | Som Int Int
+
+q : Opt -> (Unit -> <e> Unit) -> <e> Int
+q o p =
+  match o with
+    | Non n -> n
+    | Som _ n ->
+        p ()
+        n
+
+q4 : (Unit -> <e> Unit) -> <e> Int
+q4 p = q (Non 4) p
+
+inner : (Unit -> <e> Unit) -> <S | e> Int
+inner p = q4 p
+
+run3 : (Unit -> <T, IO> Unit) -> <S, T, IO> Unit
+run3 p =
+  println (show (inner p))
+  tick ()
+
+main : Unit -> <IO> Unit
+main () =
+  handle (handle run3 tick with
+    | fn put x -> println \"p\") with
+    | fn tick () -> println \"t\"
+";
+    let shown = core_text(text, Pass::Optimize);
+    assert!(!shown.contains("mask "), "{shown}");
+}
+
+/// 同じ`mask`の呼び出しでも、yieldする呼び出しは項目を残し、yieldしない呼び出しだけが失う。再開しない操作を持つ`E`の
+/// 項目はどちらにも残る。`[F]`と`[S]`の呼び出しは、`[E, S]`を除いた結果でなく、自分の項目を除いた結果を持つ。
+#[test]
+fn only_the_calls_that_do_not_yield_lose_mask_items() {
+    let text = optimized(
+        "\
+effect E { never stop(tobj) -> never }
+effect F { never quit(tobj) -> never }
+effect S { put(tobj) -> unit }
+entry f
+fn f(c.0: tobj) -> int {
+  mask #0 = [E, S]
+  mask #1 = [F]
+  mask #2 = [S]
+  let t.1: int = mask #0 yields apply c.0(1)
+  let u.2: int = mask #0 apply c.0(2)
+  let v.3: int = mask #0 yields apply c.0(3)
+  let x.4: int = mask #1 apply c.0(4)
+  let y.5: int = mask #2 apply c.0(5)
+  return y.5
+}
+",
+    );
+    assert!(
+        text.contains("  mask #0 = [E, S]\n  mask #1 = [E]\n  mask #2 = [F]\n"),
+        "{text}"
+    );
+    assert!(text.contains("mask #2 apply c.0(4)"), "{text}");
+    assert!(text.contains("= apply c.0(5)"), "{text}");
+    let uses = |mask: &str| text.matches(&format!("= mask {mask} ")).count();
+    assert_eq!((uses("#0"), uses("#1")), (2, 1), "{text}");
+}
+
+/// `mask`を持つ関数を展開した先は、その`mask`を自分の番号で書く。
+#[test]
+fn an_inlined_masked_call_keeps_its_mask() {
+    let text = optimized(
+        "\
+effect E { never stop(tobj) -> never }
+effect S { put(tobj) -> unit }
+entry f
+yields fn f(c.0: tobj) -> int {
+  mask #0 = [S]
+  let t.1: int = mask #0 yields apply c.0(1)
+  let u.2: int = call g(c.0)
+  let v.3: int = extern \"core.Prelude.Num Int.+\"(t.1, u.2)
+  return v.3
+}
+yields fn g(c.0: tobj) -> int {
+  mask #0 = [E]
+  let t.1: int = mask #0 yields apply c.0(2)
+  return t.1
+}
+",
+    );
+    assert!(!text.contains("call g("), "{text}");
+    assert!(
+        text.contains("  mask #0 = [S]\n  mask #1 = [E]\n"),
+        "{text}"
+    );
+    assert!(text.contains("mask #1 yields apply c.0(2)"), "{text}");
+}
+
 #[test]
 fn a_masked_call_keeps_the_handle() {
     keeps_the_handle(
@@ -913,7 +1171,8 @@ gen cb () =
   cb ()
 
 main : Unit -> <IO> Unit
-main () = Yield.for_each (gen (fn () -> println \"cb\")) (fn x -> println \"\\{x}\")
+main () =
+  Yield.for_each (fn () -> Yield.for_each (gen (fn () -> yield 2)) (fn x -> println \"\\{x}\")) (fn x -> println \"\\{x}\")
 ",
     );
 }
@@ -1905,6 +2164,613 @@ fn self_applying(name: &str, calls: usize) -> String {
     )
 }
 
+/// 展開してよいかを決める大きさは、文と終端の数だけでなく、それらが並べる要素の数も数える
+/// (docs/spec/core-ir.mdの「インライン化」)。`text(n)`の`name`への呼び出しは、`n`が`last`までなら展開され、1つ増えると
+/// 残る。
+fn assert_last_inlined(name: &str, last: usize, text: impl Fn(usize) -> String) {
+    assert_last_inlined_in(name, last, |n| core_text(&text(n), Pass::Optimize));
+}
+
+/// `assert_last_inlined`と同じことを、`optimize`の後のテキストを返す`optimized`で確かめる。
+fn assert_last_inlined_in(name: &str, last: usize, optimized: impl Fn(usize) -> String) {
+    let remains = |n: usize| calls(&optimized(n), &format!("{name}("));
+    assert!(!remains(last), "`{name}` with {last} is inlined");
+    assert!(remains(last + 1), "`{name}` with {} stays a call", last + 1);
+}
+
+fn joined(n: usize, separator: &str, element: impl Fn(usize) -> String) -> String {
+    (0..n).map(element).collect::<Vec<_>>().join(separator)
+}
+
+/// `n`個のフィールドのレコード`R`と、どのフィールドにも引数を入れる`mk`。
+fn wide_record(n: usize) -> String {
+    format!(
+        "data R = | R {{ {} }}\n\nmk : Int -> R\nmk x = R {{ {} }}\n\n",
+        joined(n, ", ", |i| format!("f{i} : Int")),
+        joined(n, ", ", |i| format!("f{i} = x"))
+    )
+}
+
+/// 端の2つのフィールドだけを束縛するレコードのパターン。
+fn ends_pattern(n: usize) -> String {
+    let field = |i: usize| match i {
+        0 => "f0 = a".to_string(),
+        _ if i == n - 1 => format!("f{i} = b"),
+        _ => format!("f{i} = _"),
+    };
+    format!("R {{ {} }}", joined(n, ", ", field))
+}
+
+/// 自分を呼ぶ`g`は、1 + `n`個の引数を取る。
+fn wide_loop(n: usize) -> String {
+    let params = joined(n, " ", |i| format!("a{i}"));
+    format!(
+        "g : Int -> {}<Panic> Int\ng k {params} = if k == 0 then a0 else g (k - 1) {params}\n\n",
+        "Int -> ".repeat(n)
+    )
+}
+
+#[test]
+fn a_function_that_builds_a_wide_con_is_not_inlined() {
+    assert_last_inlined("mk", 159, |n| {
+        format!(
+            "{}main : Unit -> <IO, Panic> Unit\nmain () =\n  let r = mk 1\n  println (show (r.f0 + r.f1))\n",
+            wide_record(n)
+        )
+    });
+}
+
+#[test]
+fn a_function_that_unpacks_a_wide_con_is_not_inlined() {
+    assert_last_inlined("ends", 156, |n| {
+        format!(
+            "{}ends : R -> <Panic> Int\nends ({}) = a + b\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (ends (mk 1)))\n",
+            wide_record(n),
+            ends_pattern(n)
+        )
+    });
+}
+
+/// コンストラクタが2つあれば、フィールドは`switch`のcaseが束縛する。
+#[test]
+fn a_function_with_a_wide_case_is_not_inlined() {
+    assert_last_inlined("ends", 155, |n| {
+        format!(
+            "{}ends : R -> <Panic> Int\nends r = match r with\n  | {} -> a + b\n  | N -> 0\n\npick : Int -> <Panic> R\npick x = if x == 0 then N else pick (x - 1)\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (ends (pick 1)))\n",
+            wide_record(n).replacen(" }", " } | N", 1),
+            ends_pattern(n)
+        )
+    });
+}
+
+#[test]
+fn a_function_with_a_wide_call_is_not_inlined() {
+    assert_last_inlined("w", 158, |n| {
+        format!(
+            "{}w : Int -> <Panic> Int\nw x = g 1{}\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (w 1))\n",
+            wide_loop(n),
+            " x".repeat(n)
+        )
+    });
+}
+
+/// `mask`は、項目がいくつでも番号1つなので、関数の大きさに入らない。
+#[test]
+fn a_function_with_a_wide_mask_is_inlined() {
+    let n = 1_000;
+    let text = optimized(&format!(
+        "{}entry entry$main
+fn entry$main() -> int {{
+  let r.0: int = call w(1)
+  return r.0
+}}
+fn f(a.0: int) -> int {{
+  let t.1: int = call f(a.0)
+  return t.1
+}}
+fn w(a.0: int) -> int {{
+  mask #0 = [{}]
+  let t.1: int = mask #0 call f(a.0)
+  return t.1
+}}
+",
+        joined(n, "", |i| format!(
+            "effect M.E{i} {{ never op() -> never }}\n"
+        )),
+        joined(n, ", ", |i| format!("M.E{i}"))
+    ));
+    assert!(!text.contains("call w("), "`w` stays a call");
+    assert!(text.contains("mask #0 call f(1)"), "`f` lost its mask");
+}
+
+/// 2つの`jump`が`n`個ずつ値を渡す。
+#[test]
+fn a_function_with_wide_jumps_is_not_inlined() {
+    assert_last_inlined_in("w", 78, |n| {
+        optimized(&format!(
+            "entry entry$main
+fn entry$main(a.0: int) -> int {{
+  let r.1: int = call w(a.0)
+  return r.1
+}}
+fn w(a.0: int) -> int {{
+  switch a.0 {{ 0 -> b1, _ -> b2 }}
+b1:
+  jump b3({})
+b2:
+  jump b3({})
+b3({}):
+  let t.{}: int = extern \"core.Prelude.Num Int.+\"(p.1, p.2)
+  return t.{}
+}}
+",
+            joined(n, ", ", |_| "1".to_string()),
+            joined(n, ", ", |_| "2".to_string()),
+            joined(n, ", ", |i| format!("p.{}: int", i + 1)),
+            n + 1,
+            n + 1
+        ))
+    });
+}
+
+#[test]
+fn a_function_that_builds_a_wide_closure_is_not_inlined() {
+    // 引数を1つ残した適用は、`n`個の値を捕獲する閉包になる
+    assert_last_inlined("w", 159, |n| {
+        format!(
+            "{}ap : (Int -> <Panic> Int) -> Int -> <Panic> Int\nap f k = if k == 0 then f 0 else ap f (k - 1)\n\nw : Int -> Int -> <Panic> Int\nw x = g 1{}\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (ap (w 1) 1))\n",
+            wide_loop(n),
+            " x".repeat(n - 1)
+        )
+    });
+}
+
+/// 書き換え終えた関数の変数とスコープの表は、残ったコードが使うものだけを持つ(docs/spec/core-ir.mdの「融合」)。
+#[test]
+fn a_rewritten_function_keeps_only_the_vars_and_scopes_it_uses() {
+    let mut program = read(
+        "entry f
+fn f(a.0: int) -> int {
+  let r.1: int = call idf(a.0)
+  let s.2: int = call idf(r.1)
+  let t.3: int = call f(s.2)
+  return t.3
+}
+fn idf(x.0: int) -> int {
+  return x.0
+}
+",
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    optimize(&mut program);
+    let f = program.function(program.entry);
+    assert_eq!(
+        (f.vars.len(), f.scopes.len()),
+        (2, 1),
+        "{}",
+        write(&program)
+    );
+}
+
+/// `n`個の値`c0`、`c1`、…を束縛する文。どれも再帰する関数の結果から作るので、定数に畳まれない。
+fn bound_values(n: usize) -> String {
+    format!(
+        "  let b = base 3\n{}",
+        joined(n, "", |i| format!("  let c{i} = b + {i}\n"))
+    )
+}
+
+const BASE: &str =
+    "base : Int -> <Panic> Int\nbase k = if k == 0 then 1 else base (k - 1) * 3 % 7\n\n";
+
+/// 引数`x`から`y{n - 1}`までの、`n`個の`+`の文。`operand(i)`がi番目に足す値である。
+fn sum_chain(n: usize, indent: &str, operand: impl Fn(usize) -> String) -> String {
+    joined(n, "", |i| match i {
+        0 => format!("{indent}let y0 = x + {}\n", operand(0)),
+        _ => format!("{indent}let y{i} = y{} + {}\n", i - 1, operand(i)),
+    })
+}
+
+/// `name`の複製があるか。複製の名前は引用符で囲まれ、`{…}`かハッシュが付く(docs/spec/core-ir.mdの「鍵と名前」)。
+fn has_copy(shown: &str, name: &str) -> bool {
+    shown.contains(&format!("fn \"{name}{{")) || shown.contains(&format!("fn \"{name}@#"))
+}
+
+/// 既知の閉包は、使う所ごとに捕獲を並べる。捕獲が160個までの閉包だけを既知とするので、161個では`apply`が残る
+/// (docs/spec/core-ir.mdの「特殊化の上限」)。
+#[test]
+fn a_closure_with_many_captures_is_not_known() {
+    let applies = |n: usize| {
+        let shown = core_text(
+            &format!(
+                "{BASE}main : Unit -> <IO, Panic> Unit\nmain () =\n{}  let g = fn x ->\n{}      y{}\n  println (show (g 1 + g 2))\n",
+                bound_values(n),
+                sum_chain(n, "      ", |i| format!("c{i}")),
+                n - 1
+            ),
+            Pass::Optimize,
+        );
+        shown.matches("= apply").count()
+    };
+    assert_eq!((applies(160), applies(161)), (0, 2));
+}
+
+/// 3つの操作の節がそれぞれ2個、0個、1個の値を捕まえ、`return`の節も1個を捕まえるhandler。`c`の節は`last`である。
+/// 経路の関数`down{H}`のコードを返す。
+fn copy_with_captures(last: &str) -> String {
+    let shown = core_text(
+        &format!(
+            "{BASE}effect E where\n  a : Int -> Int\n  b : Int -> Int\n  c : Int -> Int\n\ndown : Int -> Int -> <E, Panic> Int\ndown acc n = if n <= 0 then acc else down (a (b (c acc))) (n - 1)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let p = base 3\n  let q = base 4\n  let v = base 5\n  let w = base 6\n  let r = handle down 0 3 from 1 with\n    | fn a x s -> (x + w + p, s)\n    | fn b x s -> (x + 7, s)\n    | {last}\n    | return x s -> x + s * v\n  println (show r)\n"
+        ),
+        Pass::Optimize,
+    );
+    function(&shown, "down{H=main$handle0$return}").to_string()
+}
+
+/// 複製は節の捕獲を操作の順に受け、どの節の本体もその節の捕獲だけを使う。状態を渡す形は`return`の節の捕獲を受けず、
+/// 末尾の経路の形は最後に受ける(docs/spec/core-ir.mdの「handler の複製」)。
+#[test]
+fn a_copy_takes_the_captures_in_the_order_of_the_clauses() {
+    insta::assert_snapshot!(copy_with_captures("fn c x s -> (x * q, s + 1)"), @r#"
+    fn "down{H=main$handle0$return}"(acc.0: int, n.1: int, p.2: int, w.3: int, q.4: int, s.5: int) -> (,){int, int} {
+      let t.6: enum = extern "core.Prelude.Ord Int.<="(n.1, 0)
+      switch t.6 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      let t.7: int = extern "core.Prelude.Num Int.*"(acc.0, q.4)
+      let t.8: int = extern "core.Prelude.Num Int.+"(s.5, 1)
+      let t.9: int = extern "core.Prelude.Num Int.+"(t.7, 7)
+      let t.10: int = extern "core.Prelude.Num Int.+"(t.9, w.3)
+      let t.11: int = extern "core.Prelude.Num Int.+"(t.10, p.2)
+      let t.12: int = extern "core.Prelude.Num Int.-"(n.1, 1)
+      let t.13: (,){int, int} = call "down{H=main$handle0$return}"(t.11, t.12, p.2, w.3, q.4, t.8)
+      return t.13
+    b2:
+      let d.14: (,){int, int} = con (,) #0(acc.0, s.5)
+      return d.14
+    }
+    "#);
+    insta::assert_snapshot!(copy_with_captures("ctl c x k s -> k (x * q) (s + 1) - 1"), @r#"
+    fn "down{H=main$handle0$return}"(acc.0: int, n.1: int, p.2: int, w.3: int, q.4: int, v.5: int, s.6: int) -> int {
+      let t.7: enum = extern "core.Prelude.Ord Int.<="(n.1, 0)
+      switch t.7 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      let t.8: int = call "main$handle0$c{k}{2=down{H=main$handle0$return}$h0/5}"(q.4, acc.0, n.1, p.2, w.3, q.4, v.5, s.6)
+      return t.8
+    b2:
+      let t.9: int = extern "core.Prelude.Num Int.*"(s.6, v.5)
+      let t.10: int = extern "core.Prelude.Num Int.+"(acc.0, t.9)
+      return t.10
+    }
+    "#);
+}
+
+/// 引数に渡す閉包も同じで、161個の値を捕まえる閉包については`loop`を複製しない。
+#[test]
+fn a_function_is_not_copied_for_a_closure_with_many_captures() {
+    let copied = |n: usize| {
+        let shown = core_text(
+            &format!(
+                "{BASE}loop : (Int -> <Panic> Int) -> Int -> <Panic> Int\nloop g k = if k == 0 then g 0 else loop g (k - 1) + g k\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n{}  let g = fn x ->\n{}      y{}\n  println (show (loop g 1))\n",
+                bound_values(n),
+                sum_chain(n, "      ", |i| format!("c{i}")),
+                n - 1
+            ),
+            Pass::Optimize,
+        );
+        has_copy(&shown, "loop")
+    };
+    assert!(copied(160));
+    assert!(!copied(161));
+}
+
+/// `fields`個の`Int`と、`captures`個の値を捕まえる閉包を持つレコードを受ける`loop`。`loop`が複製されるかを返す。
+fn copied_for_a_record(fields: usize, captures: usize) -> bool {
+    let shown = core_text(
+        &format!(
+            "{BASE}data R = | R {{ g : Int -> <Panic> Int{} }}\n\nloop : R -> Int -> <Panic> Int\nloop r k = if k == 0 then r.f0 else loop r (k - 1) + r.g k\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n{}  let r = R {{ g = fn x -> x{}{} }}\n  println (show (loop r 1))\n",
+            joined(fields, "", |i| format!(", f{i} : Int")),
+            bound_values(captures),
+            joined(captures, "", |i| format!(" + c{i}")),
+            joined(fields, "", |i| format!(", f{i} = {i}")),
+        ),
+        Pass::Optimize,
+    );
+    has_copy(&shown, "loop")
+}
+
+/// 既知の閉包を持つ`con`も、フィールドの数と閉包の捕獲の数の和が160までなら引数に開く。
+#[test]
+fn a_function_is_not_copied_for_a_wide_record() {
+    assert!(copied_for_a_record(159, 0));
+    assert!(!copied_for_a_record(160, 0));
+    assert!(copied_for_a_record(100, 59));
+    assert!(!copied_for_a_record(100, 60));
+}
+
+/// 閉包の捕獲は、捕獲したレコードを開いた後の数で数える。`pick r s`の閉包は、開くと`r`の80個と`s`の`count`個の値を
+/// 捕まえるので、それを入れた`B`は、`count`が79なら引数に開け、80なら開けない。
+#[test]
+fn a_closure_counts_the_values_of_its_opened_records() {
+    let copied = |count: usize| {
+        let record = |name: &str, field: &str, count: usize| {
+            format!(
+                "data {name} = | {name} {{ g{field} : Int -> <Panic> Int{} }}\n\n",
+                joined(count - 1, "", |i| format!(", {field}{i} : Int"))
+            )
+        };
+        let value = |name: &str, field: &str, count: usize| {
+            format!(
+                "{name} {{ g{field} = fn x -> x + b{} }}",
+                joined(count - 1, "", |i| format!(", {field}{i} = {i}"))
+            )
+        };
+        let shown = core_text(
+            &format!(
+                "{BASE}{}{}data B = | B {{ f : Int -> <Panic> Int }}\n\nloop : B -> Int -> <Panic> Int\nloop b k = if k == 0 then 0 else loop b (k - 1) + b.f k\n\npick : R -> S -> Int -> <Panic> Int\npick r s k = if k == 0 then r.r0 + s.s0 else pick r s (k - 1) + r.gr k + s.gs k\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let b = base 3\n  let r = {}\n  let s = {}\n  println (show (loop (B {{ f = pick r s }}) 1))\n",
+                record("R", "r", 80),
+                record("S", "s", count),
+                value("R", "r", 80),
+                value("S", "s", count),
+            ),
+            Pass::Optimize,
+        );
+        assert!(has_copy(&shown, "pick"), "{shown}");
+        has_copy(&shown, "loop")
+    };
+    assert!(copied(79));
+    assert!(!copied(80));
+}
+
+/// 開いた捕獲が上限を超えた閉包は、同じ回の後の文からも既知でなくなり、`con`のほかの閉包だけを開く。`B`の`f`は160を
+/// 超える捕獲を持ち、`h`は1つだけ持つ。`r`と`s`はほかでも使うので、閉包を複製に向けても消える文がなく、次の回はない。
+#[test]
+fn a_record_opens_its_other_closure_beside_a_wide_one() {
+    let fields = |f: &dyn Fn(usize) -> String| joined(85, "", f);
+    let shown = core_text(
+        &format!(
+            "{BASE}data R = | R {{ g : Int -> <Panic> Int{} }}\n\ndata B = | B {{ f : Int -> <Panic> Int, h : Int -> <Panic> Int }}\n\nloop : B -> Int -> <Panic> Int\nloop b k = if k == 0 then b.h 1 else loop b (k - 1) + b.f k\n\npick : R -> R -> Int -> <Panic> Int\npick r s k = if k == 0 then r.r0 + s.r0 else pick r s (k - 1) + r.g k + s.g k\n\nfirst : R -> Int -> <Panic> Int\nfirst r k = if k == 0 then r.r0 else first r (k - 1)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let b = base 3\n  let r = R {{ g = fn x -> x + b{} }}\n  let s = R {{ g = fn x -> x * b{} }}\n  let t = loop (B {{ f = pick r s, h = fn x -> x - b }}) 1\n  println (show (t + first r 2 + first s 2))\n",
+            fields(&|i| format!(", r{i} : Int")),
+            fields(&|i| format!(", r{i} = {i}")),
+            fields(&|i| format!(", r{i} = {i}")),
+        ),
+        Pass::Optimize,
+    );
+    assert!(has_copy(&shown, "pick"), "{shown}");
+    assert!(has_copy(&shown, "loop"), "{shown}");
+}
+
+/// 操作`op`を`performs`回起こす`f`を、`kind`の節で受けるプログラム。節は`steps`個の`+`の文の後に`last`を書く。
+fn long_clause(performs: usize, kind: &str, steps: usize, last: &str) -> String {
+    let k = if kind == "ctl" { " k" } else { "" };
+    format!(
+        "effect E where\n  op : Int -> Int\n\nf : Int -> <E, Panic> Int\nf x =\n{}  x{}\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let r = handle f 1 with\n    | {kind} op x{k} ->\n{}      {last}\n  println (show r)\n",
+        joined(performs, "", |i| match i {
+            0 => "  let x0 = op x\n".to_string(),
+            _ => format!("  let x{i} = op x{}\n", i - 1),
+        }),
+        performs - 1,
+        sum_chain(steps, "      ", |_| "x".to_string()),
+    )
+}
+
+/// 節の関数`main$handle0$op`の、文と終端の数。
+fn clause_steps(text: &str) -> usize {
+    eml_test_support::core_until(text, Pass::Translate)
+        .functions
+        .iter()
+        .find(|function| function.name == "main$handle0$op")
+        .expect("the clause function")
+        .blocks
+        .iter()
+        .map(|block| block.stmts.len() + 1)
+        .sum()
+}
+
+/// すぐに再開しない節の本体は、大きさが上限までなら地点ごとの写し`<g>{k}{…}`にし、超えればどの地点からも1つの
+/// `<g>{k}`を呼ぶ(docs/spec/core-ir.mdの「handler の節の形」)。
+#[test]
+fn a_long_clause_shares_one_copy_among_its_performs() {
+    let clause = |steps: usize| long_clause(2, "ctl", steps, &format!("k y{} + 1", steps - 1));
+    let shown = |text: &str| core_text(text, Pass::Optimize);
+    let (last, next) = (clause(37), clause(38));
+    assert_eq!((clause_steps(&last), clause_steps(&next)), (40, 41));
+    assert!(!shown(&last).contains("{k}\""), "{}", shown(&last));
+    let shared = shown(&next);
+    assert!(!shared.contains("handle "), "{shared}");
+    assert_eq!(
+        shared.matches("fn \"main$handle0$op{k}").count(),
+        1,
+        "{shared}"
+    );
+    assert_eq!(
+        shared.matches("call \"main$handle0$op{k}\"(").count(),
+        2,
+        "{shared}"
+    );
+}
+
+/// 分け合う写しに渡す継続の閉包の印は、`k`の印と捕獲の印の結びである。`f`の`p`の印は`poly`なので閉包も`poly`になり、
+/// `<g>{k}`の`k`は`unr`のままで受ける(docs/spec/core-ir.mdの「handler の複製」)。
+#[test]
+fn a_shared_continuation_takes_the_marks_of_its_captures() {
+    let text = format!(
+        "effect E where
+  multi op : Int -> Int
+
+f : (Int -> <Panic> Int) -> Int -> <E, Panic> Int
+f p x =
+  let a = op x
+  let b = op a
+  p b
+
+run : (Int -> <Panic> Int) -> Int -> <Panic> Int
+run p x =
+  handle f p x with
+    | ctl op y k ->
+      let r = k y
+      r{}
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let n = 5
+  println (show (run (if n > 3 then (fn y -> y + n) else (fn y -> y)) 1))
+",
+        " + 1".repeat(42)
+    );
+    let shown = core_text(&text, Pass::Optimize);
+    let calls: Vec<&str> = shown
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.contains("op{k}\"(") || line.contains(": tobj poly = closure"))
+        .collect();
+    insta::assert_snapshot!(calls.join("\n"), @r#"
+    let k.2: tobj poly = closure "f{H=run$handle0$return}$h1"(p.0)
+    let t.3: int = call "run$handle0$op{k}"(t.1, k.2, ())
+    let k.2: tobj poly = closure "f{H=run$handle0$return}$h0"(p.0)
+    let t.3: int = call "run$handle0$op{k}"(x.1, k.2, ())
+    fn "run$handle0$op{k}"(y.0: int, k.1: tobj, p.2: unit) -> int {
+    "#);
+}
+
+/// すぐに再開する節では、`resume`を`return`に替えた1つの関数`<g>{r}`を呼ぶ。`<g>{r}`は`resume`の文を持たず、文と
+/// 終端がgより1つ少ない。gが41個の文と終端を持つときは、`<g>{r}`が融合で展開されるので残らない。
+#[test]
+fn a_long_resuming_clause_becomes_one_function() {
+    let clause = |steps: usize| long_clause(2, "fn", steps, &format!("y{}", steps - 1));
+    let shown = |text: &str| core_text(text, Pass::Optimize);
+    let (last, next) = (clause(39), clause(40));
+    assert_eq!((clause_steps(&last), clause_steps(&next)), (41, 42));
+    assert!(!shown(&last).contains("{r}"), "{}", shown(&last));
+    let shared = shown(&next);
+    assert!(!shared.contains("handle "), "{shared}");
+    assert_eq!(shared.matches("fn \"main$handle0$op{r}\"").count(), 1);
+    assert_eq!(shared.matches("call \"main$handle0$op{r}\"(").count(), 2);
+}
+
+/// `perform`が経路に1つだけなら、大きい節も写す。写してもコードは増えないためである。
+#[test]
+fn a_long_clause_performed_once_is_copied() {
+    for (kind, last) in [("fn", "y99"), ("ctl", "k y99 + 1")] {
+        let shown = core_text(&long_clause(1, kind, 100, last), Pass::Optimize);
+        assert!(!shown.contains("handle "), "{shown}");
+        assert!(!shown.contains("{r}"), "{shown}");
+        assert!(!shown.contains("{k}\""), "{shown}");
+    }
+}
+
+/// 大きい節の隣の小さい節は、状態を渡す形のまま地点に展開される。経路が呼ばない操作の大きい節は、何も作らない。
+#[test]
+fn a_long_clause_leaves_its_neighbours_inlined() {
+    let shown = core_text(
+        &format!(
+            "effect E where\n  tick : Int -> Int\n  big : Int -> Int\n  never_used : Int -> Int\n\nloop : Int -> Int -> <E, Panic> Int\nloop i acc = if i == 0 then acc else loop (i - 1) (acc + tick i + big i + big acc)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let r = handle loop 3 0 from 0 with\n    | return x s -> x + s\n    | fn tick x s -> (x, s + 1)\n    | fn big x s ->\n{chain}      (y49, s + 1)\n    | fn never_used x s ->\n{chain}      (y49, s)\n  println (show r)\n",
+            chain = sum_chain(50, "      ", |_| "x".to_string())
+        ),
+        Pass::Optimize,
+    );
+    assert!(!shown.contains("handle "), "{shown}");
+    let made: Vec<&str> = shown
+        .lines()
+        .filter(|line| line.starts_with("fn ") && line.contains(" \"main$handle0$"))
+        .filter_map(|line| line.split('(').next())
+        .collect();
+    assert_eq!(made, ["fn \"main$handle0$big{r}\""], "{shown}");
+}
+
+/// 経路のどの呼び出しも節の捕獲を並べるので、節と`return`の節の捕獲の数の和が160を超えるhandleは特殊化しない。
+#[test]
+fn a_handler_with_many_captures_is_not_specialized() {
+    // `op`の節が`n - 1`個を、`return`の節が1個を捕まえる
+    let specialized = |n: usize| {
+        let shown = core_text(
+            &format!(
+                "effect E where\n  op : Int -> Int\n\n{BASE}f : Int -> <E, Panic> Int\nf k = if k == 0 then 0 else f (k - 1) + op k\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n{}  let r = handle f 1 with\n    | return x -> x + b\n    | fn op x ->\n{}      y{}\n  println (show r)\n",
+                bound_values(n - 1),
+                sum_chain(n - 1, "      ", |i| format!("c{i}")),
+                n - 2
+            ),
+            Pass::Optimize,
+        );
+        !shown.contains("handle ")
+    };
+    assert!(specialized(160));
+    assert!(!specialized(161));
+}
+
+/// 1つの経路の関数を2つのhandleが使うとき、地点の数はhandleごとに数える。`perform`の地点は経路に1つなので、大きい節も
+/// それぞれのhandlerの複製に1つずつ写る。節の本体はどちらもプログラムに1度だけ現れる。
+#[test]
+fn two_handlers_over_one_path_copy_each_clause_once() {
+    let shown = core_text(
+        &format!(
+            "effect E where\n  op : Int -> Int\n\nf : Int -> <E, Panic> Int\nf k = if k == 0 then 0 else f (k - 1) + op k\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let r = handle f 3 with\n    | fn op x ->\n{chain}      y49 * 1001\n  let s = handle f 4 with\n    | fn op x ->\n{chain}      y49 * 1002\n  println (show (r + s))\n",
+            chain = sum_chain(50, "      ", |_| "x".to_string())
+        ),
+        Pass::Optimize,
+    );
+    assert!(!shown.contains("handle "), "{shown}");
+    assert!(!shown.contains("{r}"), "{shown}");
+    for factor in ["1001", "1002"] {
+        assert_eq!(shown.matches(factor).count(), 1, "{shown}");
+    }
+}
+
+/// 総称な再帰`poll`を通る経路で、`body`を本体に持つ`work`と`poll`が起こす`get`を、50文の節で受けるプログラム。型引数が
+/// 呼び出しごとに育つので`poll`は一様なinstanceになり、その中の`get`の結果は箱である。
+fn uniform_get(poll: &str, ty: &str, work: &str, resumed: &str) -> String {
+    format!(
+        "effect St s where\n  get : Unit -> s\n\npoll : Int -> a -> <St a, Panic> a\npoll n x =\n  let c = g n (x, x)\n  let y = get ()\n  if c == 100 then {poll}\n\ng : Int -> a -> <Panic> Int\ng n x =\n  if n == 0 then 0\n  else\n    let r = handle poll (n - 1) x with\n      | return y -> 1\n      | fn get () -> x\n    r + 1\n\nwork : Int -> <St {ty}, Panic> {ty}\nwork n =\n{work}\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let r = handle work 5 from 0 with\n    | return x s -> x\n    | fn get () x ->\n{}      ({resumed}, y49)\n  println (show r)\n",
+        sum_chain(50, "      ", |_| "x".to_string())
+    )
+}
+
+/// `<g>{r}`の結果はどの`perform`も受けるので、結果のReprが違う`perform`が経路にあるhandlerは特殊化しない。`work`の
+/// `get`の結果は`obj`で、`poll`の`get`の結果は`tobj`である(docs/spec/core-ir.mdの「handler への特殊化」)。
+#[test]
+fn performs_of_different_shapes_do_not_share_one_function() {
+    let work = "  let a = get ()\n  let b = poll n a\n  if n == 77 then b else get ()";
+    let shown = core_text(
+        &uniform_get("x else y", "String", work, "show x"),
+        Pass::Optimize,
+    );
+    assert!(function(&shown, "main").contains("handle "), "{shown}");
+}
+
+/// `<g>{r}`が返すvは`perform`の結果のReprでなければならない。`get`の結果はどこでも`tobj`で、節の`resume`のvは`int`
+/// なので、特殊化しない(docs/spec/core-ir.mdの「handler への特殊化」)。
+#[test]
+fn a_shared_clause_resumes_with_the_shape_of_its_performs() {
+    let shown = core_text(
+        &uniform_get("y else get ()", "Int", "  poll n 1", "x"),
+        Pass::Optimize,
+    );
+    assert!(function(&shown, "main").contains("handle "), "{shown}");
+}
+
+/// 外側のhandlerは、内側のhandlerの`<g>{r}`もふつうの経路の関数として複製する。`<g>{r}`は外側のエフェクトを起こし、
+/// 内側の状態と結果の組を返す。外側の状態はその並びに足し、組を重ねない。
+#[test]
+fn an_outer_handler_specializes_through_a_shared_clause() {
+    let shown = core_text(
+        &format!(
+            "effect Ask where\n  ask : Unit -> Int\n\neffect Out where\n  say : Int -> Unit\n\ninner : Int -> <Ask, Panic> Int\ninner n = if n == 0 then ask () else inner (n - 1) + ask ()\n\nrun_ask : Int -> <Out, Panic> Int\nrun_ask n =\n  handle inner n from 1 with\n    | return x s -> x * 100 + s\n    | fn ask () x ->\n{}      say y49\n      (y48, y49)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let r = handle run_ask 3 from 0 with\n    | return x t -> x + t\n    | fn say k t -> ((), t + k)\n  println (show r)\n",
+            sum_chain(50, "      ", |_| "x".to_string())
+        ),
+        Pass::Optimize,
+    );
+    assert!(!shown.contains("handle "), "{shown}");
+    assert!(!shown.contains("perform Out."), "{shown}");
+    assert_eq!(
+        shown
+            .lines()
+            .filter(|line| line.starts_with("fn \"run_ask$handle0$ask{r}{H="))
+            .map(|line| line.split_once("-> ").expect("a result").1)
+            .collect::<Vec<_>>(),
+        ["(,,){int, int, int} {"],
+        "{shown}"
+    );
+}
+
 /// 書き換えで生まれた呼び出しの展開は、関数ごとの大きさの予算 (`GROWTH_FACTOR`) で止まる。展開した本体が既知の
 /// 閉包への `apply` を k 個持ち込むと、回ごとに k 倍に育つためである。予算がなく回数の上限
 /// (`MAX_INLINE_ROUNDS`) だけで止めると、呼び出しが2つで6,163行、3つで157,491行、4つで1,747,659行になった
@@ -2654,8 +3520,8 @@ fn a_continuation_called_only_by_its_clause_copy_is_typed() {
     assert!(continuations(&generated).iter().all(Option::is_some));
 }
 
-/// `perform` の地点が2つある経路の関数。節は `k` を末尾でなく呼ぶので写しになり、展開の上限より大きいので複製に
-/// 展開されない。
+/// `perform`の地点が2つある経路の関数。節は`k`を末尾でなく呼ぶので写しになり、地点ごとに写してよい大きさに収まる。写しの
+/// 複製と継続の関数は互いを呼ぶ輪になるので、展開されずに残る。
 const TWO_ASKS: &str = "\
 effect Ask where
   ask : Unit -> Int
@@ -2673,7 +3539,7 @@ main () =
   let r = handle sum 0 3 with
     | ctl ask () k ->
       let v = k 10
-      v * 1 + v * 2 + v * 3 + v * 4 + v * 5 + v * 6 + v * 7 + v * 8 + v * 9 + v * 10 + v * 11 + v * 12 + v * 13 + v * 14 + v * 15 + v * 16 + v * 17 + v * 18 + v * 19 + v * 20 + v * 21 + v * 22 + v * 23 + v * 24 + v * 25 + v * 26 + v * 27 + v * 28 + v * 29
+      v * 1 + v * 2 + v * 3
   println (show r)
 ";
 
@@ -2731,13 +3597,15 @@ fn a_clause_copy_with_a_handle_is_not_copied_for_its_continuation() {
     assert!(shown.contains("{k}\"("), "{shown}");
 }
 
-/// 節の本体に `handle` がある handler。節の本体は展開の上限より大きいので、写しが残る。
+/// 節の本体に、特殊化しない`handle` (操作がすべて`never`のエフェクトのhandle)があるhandler。節の本体は展開の
+/// 上限より大きいので、写しが残る。特殊化できる`handle`なら、節は外側のhandlerより先に決まって`handle`を
+/// 持たなくなる(docs/spec/core-ir.mdの「入れ子の handler」)。
 const HANDLE_IN_CLAUSE: &str = "\
 effect Ask where
   ask : Unit -> Int
 
 effect Tell where
-  tell : Int -> Unit
+  never tell : Int -> a
 
 sum : Int -> Int -> <Ask, Panic> Int
 sum acc n = if n <= 0 then acc else sum (acc + ask ()) (n - 1)
@@ -2747,14 +3615,12 @@ main () =
   let r = handle sum 0 3 with
     | ctl ask () k ->
       let v = k 10
-      let w = handle quiet () with | fn tell x -> ()
+      let w = handle quiet () with | ctl tell x -> x
       w + v * 1 + v * 2 + v * 3 + v * 4 + v * 5 + v * 6 + v * 7 + v * 8 + v * 9 + v * 10 + v * 11 + v * 12 + v * 13 + v * 14 + v * 15 + v * 16 + v * 17 + v * 18 + v * 19 + v * 20 + v * 21 + v * 22 + v * 23 + v * 24 + v * 25 + v * 26 + v * 27 + v * 28 + v * 29
   println (show r)
 
 quiet : Unit -> <Tell> Int
-quiet () =
-  tell 1
-  2
+quiet () = tell 1
 ";
 
 /// `con` の複製は、開いた位置より後ろの一様な引数だけを一様に保ち、結果は一様なまま写す。一様な引数の位置を開く `r` の
@@ -2839,6 +3705,47 @@ main () = println (show (State.exec 0 (fn () -> count 5)))
     b2:
       let d.10: (,){int, int} = con (,) #0(0, st.1)
       return d.10
+    }
+    "#);
+}
+
+/// 状態を渡す形の複製の結果は、呼ぶ側の変数のReprと印の形で受ける。呼ばれる複製の形は、その関数の結果だけで決まる
+/// (docs/spec/core-ir.mdの「handler の複製」)。
+#[test]
+fn a_passing_result_is_received_in_the_shape_of_the_caller() {
+    let text = "\
+import std.State (State(..))
+
+data Box a = | Box a
+
+nest : Int -> a -> <State Int, Panic> a
+nest n x =
+  put (get () + 1)
+  if n == 0 then x
+  else match nest (n - 1) (Box x) with
+    | Box y -> y
+
+work : Int -> <State Int, Panic> Int
+work n =
+  let a = nest n (n + 1)
+  put (get () + a)
+  a + 2
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (State.exec 0 (fn () -> work 5)))
+";
+    let shown = core_text(text, Pass::Optimize);
+    assert!(!shown.contains("handle "), "{shown}");
+    insta::assert_snapshot!(function(&shown, "entry$main"), @r#"
+    fn entry$main() -> unit {
+      let t.0: int = extern "core.Prelude.Num Int.+"(5, 1)
+      let t.1: (,){int, int} = call "nest@[_:poly]{H=std.State.run@#402012a32e1e61ae}"(5, t.0, 0)
+      unpack t.1 (,) #0(t.2: int, st.3: int)
+      let t.4: int = extern "core.Prelude.Num Int.+"(st.3, t.2)
+      let t.5: int = extern "core.Prelude.Num Int.+"(t.2, 2)
+      let t.6: obj = extern "core.Prelude.Show Int.show"(t.4)
+      let t.7: unit = extern std.Prelude.println(t.6)
+      return t.7
     }
     "#);
 }
@@ -3261,4 +4168,303 @@ main () =
       return b.9
     }
     "#);
+}
+
+/// `crates/eml_core_ir/src/bound.rs`の`MAX_INLINE_DEPTH`の値。
+const MAX_INLINE_DEPTH: usize = 32;
+
+/// `f{k} x = f{k-1} x`をn個並べ、`main`が`f{n-1}`を呼ぶ鎖の、optimizeの後に残る直接の呼び出し。エントリ`entry$main`
+/// が`main`を展開するので、展開の鎖は`f0`から`main`までのn+1個の関数になる。`f0`の足し算は消えないので、どの関数の
+/// 本体にも展開の鎖の一番深いスコープの文が残る。
+fn chain_calls(n: usize) -> Vec<String> {
+    let mut text = "f0 : Int -> <Panic> Int\nf0 x = x + 1\n\n".to_string();
+    for k in 1..n {
+        text.push_str(&format!(
+            "f{k} : Int -> <Panic> Int\nf{k} x = f{} x\n\n",
+            k - 1
+        ));
+    }
+    text.push_str(&format!(
+        "main : Unit -> <IO, Panic> Unit\nmain () = println (show (f{} 3))\n",
+        n - 1
+    ));
+    direct_calls(&text)
+}
+
+/// optimizeの後に残る直接の呼び出し。
+fn direct_calls(text: &str) -> Vec<String> {
+    core_text(text, Pass::Optimize)
+        .lines()
+        .filter_map(|line| line.split_once("= call ").map(|(_, call)| call.to_string()))
+        .collect()
+}
+
+/// 予算と同じ数の関数の展開の鎖は、どの呼び出しも展開する。`entry$main`に`main`を展開すると、`entry$main`の
+/// スコープの鎖がちょうど予算の深さになる(docs/spec/core-ir.mdの「融合が止まること」)。
+#[test]
+fn a_chain_as_long_as_the_budget_is_inlined_fully() {
+    assert_eq!(chain_calls(MAX_INLINE_DEPTH - 1), Vec::<String>::new());
+}
+
+/// 1つ長い鎖では、スコープの鎖が予算の深さになった`main`を`entry$main`に展開せず、その呼び出しだけが残る。
+#[test]
+fn a_chain_one_longer_than_the_budget_keeps_one_call() {
+    assert_eq!(chain_calls(MAX_INLINE_DEPTH), ["main(())"]);
+}
+
+/// 深さは、消した文のスコープを除いた後の表で数える。`f0 x = x`の鎖では、`main`の末尾でない呼び出しに展開した本体の
+/// 文が残らないので、`main`の表は浅く、`entry$main`に展開する(docs/spec/core-ir.mdの「融合が止まること」)。
+#[test]
+fn scopes_of_removed_statements_do_not_count_toward_the_budget() {
+    let mut text = "f0 : Int -> Int\nf0 x = x\n\n".to_string();
+    for k in 1..MAX_INLINE_DEPTH {
+        text.push_str(&format!("f{k} : Int -> Int\nf{k} x = f{} x\n\n", k - 1));
+    }
+    text.push_str(&format!(
+        "main : Unit -> <IO, Panic> Unit\nmain () = println (show (f{} 3))\n",
+        MAX_INLINE_DEPTH - 1
+    ));
+    assert_eq!(direct_calls(&text), Vec::<String>::new());
+}
+
+/// 前の関数を2回呼んで1つ目の結果を捨てる鎖は、展開のたびに本体が2倍になるが、1つ目の写しは消えるので大きさは
+/// 増えず、深さの予算で止まる。消した写しのスコープは詰めてから継ぐので、表も2倍にならない
+/// (docs/spec/core-ir.mdの「融合が止まること」)。
+#[test]
+fn a_chain_that_doubles_per_level_stops_at_the_depth_budget() {
+    let mut text = "f0 : Int -> Option Int\nf0 x = Some x\n\n".to_string();
+    for k in 1..=MAX_INLINE_DEPTH {
+        let previous = k - 1;
+        text.push_str(&format!(
+            "f{k} : Int -> Option Int\nf{k} x =\n  let a = f{previous} x\n  f{previous} x\n\n"
+        ));
+    }
+    text.push_str(&format!(
+        "main : Unit -> <IO, Panic> Unit\nmain () = println (show (f{MAX_INLINE_DEPTH} 3))\n"
+    ));
+    assert_eq!(direct_calls(&text), [format!("f{MAX_INLINE_DEPTH}(3)")]);
+}
+
+/// 最適化の後のdumpと関数の名前。dumpに`handle`が残らないことを確かめる。
+fn handles_left(text: &str) -> (String, Vec<String>) {
+    let shown = core_text(text, Pass::Optimize);
+    assert!(!shown.contains("= handle "), "{shown}");
+    (shown, names(text, Pass::Optimize))
+}
+
+/// 本体が同じ強連結成分にあるhandleも特殊化する。本体`g`の付け直す前の印は立っていないので、経路は`f`に入らない
+/// (docs/spec/core-ir.mdの「入れ子の handler」)。
+#[test]
+fn a_handle_whose_body_shares_its_component_is_specialized() {
+    let text = "\
+effect Ask where
+  ask : Unit -> Int
+
+handled : Int -> <Panic> Int
+handled m =
+  let f n = handle g n with
+    | fn ask () -> 7
+  and g n = if n == 0 then ask () else f (n - 1)
+  f m
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (handled 3))
+";
+    let (_, names) = handles_left(text);
+    insta::assert_snapshot!(names.join("\n"), @"
+    handled$let$f
+    entry$main
+    handled$handle0{H=handled$handle0$return}
+    handled$let$g{H=handled$handle0$return}
+    ");
+}
+
+/// 節gの中のhandleは、gを節に持つhandleより先に決まる。gは`handle`を持たなくなり、すぐに再開する節として展開
+/// されるので、写し`<g>{k}`は作らない(docs/spec/core-ir.mdの「handler の節の形」)。節の本体は大きいので、融合は
+/// 展開した複製を呼び手に展開せず、名前が残る。
+#[test]
+fn a_clause_is_decided_before_its_handler() {
+    let text = "\
+effect Ask where
+  ask : Unit -> Int
+
+nested : Unit -> <Panic> Int
+nested () =
+  handle ask () + 1 with
+    | fn ask () ->
+        let v = handle ask () * 10 with
+          | fn ask () -> 4
+        v + v * 1 + v * 2 + v * 3 + v * 4 + v * 5 + v * 6 + v * 7 + v * 8 + v * 9 + v * 10 + v * 11 + v * 12 + v * 13 + v * 14 + v * 15 + v * 16 + v * 17 + v * 18 + v * 19 + v * 20 + v * 21 + v * 22 + v * 23 + v * 24 + v * 25 + v * 26 + v * 27 + v * 28 + v * 29
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (nested ()))
+";
+    let (shown, names) = handles_left(text);
+    assert!(names.iter().all(|name| !name.contains("{k}")), "{shown}");
+    insta::assert_snapshot!(names.join("\n"), @"
+    entry$main
+    nested$handle1{H=nested$handle1$return}
+    ");
+}
+
+/// 内側のhandleを特殊化すると外側のhandleが特殊化できるようになる鎖。どのhandleも、依る関数のhandleを決めた後に
+/// 1度だけ決まる。
+#[test]
+fn a_chain_of_unlocking_handles_is_specialized() {
+    let text = "\
+effect Ask where
+  ask : Unit -> Int
+
+f0 : Unit -> <Ask, Panic> Int
+f0 () = ask () + 1
+
+f1 : Unit -> <Ask, Panic> Int
+f1 () = (handle f0 () with
+    | fn ask () -> 1) + ask ()
+
+f2 : Unit -> <Ask, Panic> Int
+f2 () = (handle f1 () with
+    | fn ask () -> 2) + ask ()
+
+f3 : Unit -> <Ask, Panic> Int
+f3 () = (handle f2 () with
+    | fn ask () -> 3) + ask ()
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let _ = handle f0 () with
+    | fn ask () -> 0
+  let _ = handle f1 () with
+    | fn ask () -> 1
+  let _ = handle f2 () with
+    | fn ask () -> 2
+  let _ = handle f3 () with
+    | fn ask () -> 3
+  println \"ok\"
+";
+    let (_, names) = handles_left(text);
+    insta::assert_snapshot!(names.join("\n"), @"entry$main");
+}
+
+/// 節が、外側のhandleを持つ関数を呼ぶので、節とその関数は同じ成分にある。節の中のhandleは同じ段で特殊化し、写し
+/// `<g>{k}`は書き換えた後の節から作るので、写しにも`handle`は残らない(docs/spec/core-ir.mdの「入れ子の handler」)。
+#[test]
+fn a_clause_in_its_handlers_component_is_copied_after_its_rewrite() {
+    let text = "\
+effect Ask where
+  ask : Unit -> Int
+
+nested : Int -> <Panic> Int
+nested n =
+  handle ask () + 1 with
+    | fn ask () ->
+        if n == 0 then
+          handle ask () * 10 with
+            | fn ask () -> 4
+        else nested (n - 1)
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (nested 3))
+";
+    let (_, names) = handles_left(text);
+    insta::assert_snapshot!(names.join("\n"), @"
+    nested
+    entry$main
+    nested$handle1{H=nested$handle1$return}
+    nested$handle1$ask{k}@#8b4ff0bdbf716caa
+    ");
+}
+
+/// 特殊化したhandleの`return`の節は、それより後は直接呼ばれるだけなので、固定点で印を決める。`inner`の`return`の
+/// 節はyieldの地点を持たないので`inner`は印を失い、`inner`を末尾でなく呼ぶ外側の末尾の経路の形のhandlerも特殊化
+/// できる(docs/spec/core-ir.mdの「入れ子の handler」)。
+#[test]
+fn a_specialized_return_clause_loses_its_kept_mark() {
+    let text = "\
+effect Ask where
+  ask : Unit -> Int
+
+effect Get where
+  get : Unit -> Int
+
+inner : Unit -> <Ask, Panic> Int
+inner () =
+  handle get () + 1 with
+    | fn get () -> 41
+
+outer : Unit -> <Panic> String
+outer () =
+  handle inner () + ask () with
+    | ctl ask () k -> \"x\" ++ k 1
+    | return x -> show x
+
+main : Unit -> <IO, Panic> Unit
+main () = println (outer ())
+";
+    let (_, names) = handles_left(text);
+    insta::assert_snapshot!(names.join("\n"), @"entry$main");
+}
+
+/// 同じ成分のhandleは、どれもその成分に入ったときのコードで決める。`p`の節は`q`を呼び、`q`のhandleの本体は`p`を
+/// 呼ぶので、2つのhandleは1つの成分にある。`q`のhandleの経路は、まだhandleを持つ`p`に届くので特殊化せず、`p`の
+/// handleだけを特殊化する(docs/spec/core-ir.mdの「入れ子の handler」)。
+#[test]
+fn a_handle_whose_path_reaches_a_holder_of_its_component_stays() {
+    let text = "\
+effect Ask where
+  ask : Unit -> Int
+
+effect Get where
+  get : Unit -> Int
+
+p : Int -> <Get, Panic> Int
+p n =
+  let a = handle ask () + 1 with
+    | fn ask () -> if n <= 0 then 0 else q (n - 1)
+  a + get ()
+
+q : Int -> <Panic> Int
+q n =
+  handle get () + p n with
+    | fn get () -> 5
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (q 3))
+";
+    let shown = core_text(text, Pass::Optimize);
+    let handles: Vec<&str> = shown
+        .lines()
+        .filter(|line| line.contains("= handle "))
+        .map(|line| line.trim().split(" @").next().unwrap())
+        .collect();
+    insta::assert_snapshot!(handles.join("\n"), @"let t.2: int = handle Get((), c.1) { get: &q$handle0$get } return &q$handle0$return");
+    insta::assert_snapshot!(names(text, Pass::Optimize).join("\n"), @"
+    q
+    q$handle0
+    q$handle0$get
+    q$handle0$return
+    entry$main
+    ");
+}
+
+/// 融合が消す`closure`でだけ値になる大きなラムダは、持ち主`f`がエントリから届かなくても、型どおりのABIになる。届くかは
+/// REPLの入力ごとに変わるので、ABIがそれに依ると、同じ名前の関数が2つのABIを持つ(docs/spec/core-ir.mdの「融合」)。
+#[test]
+fn the_abi_of_a_lifted_lambda_ignores_whether_its_owner_is_reachable() {
+    let steps: String = (1..16)
+        .map(|k| format!("      let a{k} = (a{} * 3 + 1) % 1009\n", k - 1))
+        .collect();
+    let shown = |main: &str| {
+        core_text(
+            &format!(
+                "data Box =\n  | Box (Int -> <Panic> Int)\n\nsame : Box -> Box\nsame b = b\n\nf : (Int -> <Panic> Int) -> Int -> <Panic> Int\nf h x =\n  match same (Box (fn y ->\n      let a0 = y\n{steps}      a15)) with\n    | Box g -> g (h x)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  println (show ({main}))\n"
+            ),
+            Pass::Optimize,
+        )
+    };
+    let known = shown("f (fn z -> z + 1) 3");
+    let unknown = shown("match same (Box (fn z -> z + 1)) with | Box h -> f h 3");
+    let lambda = function(&known, "f$lambda0");
+    assert!(lambda.starts_with("internal fn f$lambda0("), "{lambda}");
+    assert_eq!(lambda, function(&unknown, "f$lambda0"));
 }

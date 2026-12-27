@@ -1,7 +1,8 @@
 //! レコードの作る式、パターン、更新、射影の変換 (docs/spec/expressions.md の「レコード」)。
 
-use eml_diagnostics::{Diagnostic, FileId, Label, TextRange};
+use eml_diagnostics::{Diagnostic, FileId, Label, TextRange, list_names_with_and};
 use eml_syntax::{SyntaxKind, SyntaxToken, ast};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::data::duplicate_field;
 use super::expr::BodyLowering;
@@ -39,14 +40,13 @@ impl BodyLowering<'_> {
                 range,
             );
         }
-        let mut seen: Vec<(u32, TextRange)> = Vec::new();
+        let mut table = FieldTable::new(constructor);
         let mut values = Vec::new();
         let mut erroneous = false;
         for field in &fields {
             let (name, name_range) = field_name(field.name());
-            match self.check_field(constructor, &written, &seen, &name, name_range) {
+            match self.check_field(constructor, &written, &mut table, &name, name_range) {
                 Some(index) => {
-                    seen.push((index, name_range));
                     values.push((index, self.field_value(field)));
                 }
                 None => {
@@ -60,30 +60,33 @@ impl BodyLowering<'_> {
         if erroneous || record.has_skipped_fields() {
             return self.alloc(ExprKind::Missing, range);
         }
-        if seen.len() < declared.len() {
+        if table.seen.len() < declared.len() {
             // 足りないフィールドは名前で数える。宣言で重複した名前 (E1045) は、どれか1つに値を書けば足りる
-            let given: Vec<&str> = seen
+            let given: FxHashSet<&str> = values
                 .iter()
                 .map(|&(index, _)| declared[index as usize].name.as_str())
                 .collect();
-            let mut missing: Vec<&str> = Vec::new();
-            for field in declared {
-                let name = field.name.as_str();
-                if !given.contains(&name) && !missing.contains(&name) {
-                    missing.push(name);
-                }
-            }
-            if missing.is_empty() {
+            let total = constructor.field_indices.len() - given.len();
+            if total == 0 {
                 return self.alloc(ExprKind::Missing, range);
             }
-            let noun = if missing.len() == 1 {
-                "field"
-            } else {
-                "fields"
-            };
+            // 重複した名前は、初めの宣言だけを挙げる
+            let mut missing = (0..)
+                .zip(declared)
+                .filter(|&(index, field)| {
+                    !given.contains(field.name.as_str())
+                        && constructor.field_index(&field.name) == Some(index)
+                })
+                .map(|(_, field)| format!("`{}`", field.name));
+            // 診断は初めの数個しか読まないので、残りのフィールドは集めずに数だけを渡す
+            let missing = (0..total).map(|_| missing.next().expect("a missing field"));
+            let noun = if total == 1 { "field" } else { "fields" };
             self.diagnostics.push(Diagnostic::error(
                 codes::MISSING_FIELDS,
-                format!("missing {noun} {} in `{written}`", listing(&missing)),
+                format!(
+                    "missing {noun} {} in `{written}`",
+                    list_names_with_and(missing)
+                ),
                 Label::new(self.file, range, "every field must be given a value"),
             ));
             return self.alloc(ExprKind::Missing, range);
@@ -102,17 +105,19 @@ impl BodyLowering<'_> {
     pub(super) fn lower_update(&mut self, update: &ast::UpdateExpr, range: TextRange) -> ExprId {
         let base = self.lower_expr(update.base(), range);
         let mut fields: Vec<(FieldName, ExprId)> = Vec::new();
+        let mut firsts: FxHashMap<String, TextRange> = FxHashMap::default();
         let mut erroneous = false;
         for field in update.fields() {
             let (name, name_range) = field_name(field.name());
-            if let Some((first, _)) = fields.iter().find(|(seen, _)| seen.name == name) {
+            if let Some(&first) = firsts.get(&name) {
                 self.diagnostics
-                    .push(duplicate_field(self.file, &name, first.range, name_range));
+                    .push(duplicate_field(self.file, &name, first, name_range));
                 erroneous = true;
                 self.field_value(&field);
                 continue;
             }
             let value = self.field_value(&field);
+            firsts.insert(name.clone(), name_range);
             let name = FieldName {
                 name,
                 range: name_range,
@@ -187,19 +192,17 @@ impl BodyLowering<'_> {
             return PatKind::Missing;
         };
         let mut args: Vec<Option<PatId>> = vec![None; declared.len()];
-        let mut seen: Vec<(u32, TextRange)> = Vec::new();
+        let mut table = FieldTable::new(constructor);
         let mut erroneous = false;
         for field in fields {
             let (name, name_range) = field_name(field.name());
-            match self.check_field(constructor, written, &seen, &name, name_range) {
+            match self.check_field(constructor, written, &mut table, &name, name_range) {
                 Some(index) => {
-                    seen.push((index, name_range));
                     args[index as usize] = Some(self.field_pat(field));
                 }
                 None => {
                     erroneous = true;
-                    let duplicate_pun =
-                        constructor.field_index(&name).is_some() && field.pat().is_none();
+                    let duplicate_pun = table.index(&name).is_some() && field.pat().is_none();
                     if !duplicate_pun {
                         self.field_pat(field);
                     }
@@ -274,17 +277,12 @@ impl BodyLowering<'_> {
         &mut self,
         constructor: &Constructor,
         written: &str,
-        seen: &[(u32, TextRange)],
+        table: &mut FieldTable<'_>,
         name: &str,
         name_range: TextRange,
     ) -> Option<u32> {
-        let Some(index) = constructor.field_index(name) else {
-            let declared: Vec<&str> = constructor
-                .field_names
-                .iter()
-                .flatten()
-                .map(|field| field.name.as_str())
-                .collect();
+        let Some(index) = table.index(name) else {
+            let declared = constructor.field_names.as_deref().unwrap_or_default();
             let mut diagnostic = Diagnostic::error(
                 codes::UNKNOWN_FIELD,
                 format!("`{written}` has no field `{name}`"),
@@ -296,17 +294,42 @@ impl BodyLowering<'_> {
                 } else {
                     "fields are"
                 };
-                diagnostic = diagnostic.with_help(format!("the {noun} {}", listing(&declared)));
+                let names = declared.iter().map(|field| format!("`{}`", field.name));
+                diagnostic =
+                    diagnostic.with_help(format!("the {noun} {}", list_names_with_and(names)));
             }
             self.diagnostics.push(diagnostic);
             return None;
         };
-        if let Some(&(_, first)) = seen.iter().find(|&&(seen, _)| seen == index) {
+        if let Some(&first) = table.seen.get(&index) {
             self.diagnostics
                 .push(duplicate_field(self.file, name, first, name_range));
             return None;
         }
+        table.seen.insert(index, name_range);
         Some(index)
+    }
+}
+
+/// 1つの作る式かパターンが書いたフィールドを引く表。書いたフィールドごとに宣言の列を端から探すと、フィールドの数の
+/// 2乗になる。
+struct FieldTable<'a> {
+    /// 名前は、このコンストラクタの`field_indices`で引く。
+    constructor: &'a Constructor,
+    /// もう書いたフィールドの番号と、それを書いた範囲。
+    seen: FxHashMap<u32, TextRange>,
+}
+
+impl<'a> FieldTable<'a> {
+    fn new(constructor: &'a Constructor) -> FieldTable<'a> {
+        FieldTable {
+            constructor,
+            seen: FxHashMap::default(),
+        }
+    }
+
+    fn index(&self, name: &str) -> Option<u32> {
+        self.constructor.field_index(name)
     }
 }
 
@@ -358,14 +381,4 @@ fn field_name(name: Option<ast::NameRef>) -> (String, TextRange) {
         .expect("the parser starts every field at its name")
         .token();
     (token.text().to_string(), token.text_range())
-}
-
-/// `` `a` ``、`` `a` and `b` ``、`` `a`, `b` and `c` `` の形の並び。
-fn listing(names: &[&str]) -> String {
-    let quoted: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
-    match quoted.split_last() {
-        Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-        None => String::new(),
-    }
 }

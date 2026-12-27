@@ -1,5 +1,6 @@
 //! 本体の番号の確かめ。下ろした本体を仕様の子の順でたどり、式、パターン、局所変数の各アリーナの番号が、たどった
-//! 後順で厳しく増えることを求める(docs/spec/modules.mdの「本体の番号」)。
+//! 後順で厳しく増えることを求める。誤りの跡のパターンがある本体では、局所変数だけは確かめない
+//! (docs/spec/modules.mdの「本体の番号」)。
 
 use eml_diagnostics::TextRange;
 use la_arena::Idx;
@@ -219,7 +220,15 @@ pub(super) fn assert_post_order(body: &Body) {
     let order = order(body);
     assert_increasing("expression", &order.exprs);
     assert_increasing("pattern", &order.pats);
-    assert_increasing("local", &order.locals);
+    // 誤りの跡に置き換えた選択肢の中で最初に結んだ局所変数を、orパターンの後の選択肢が共有すると、番号は残った
+    // パターンの順に並ばない
+    let dropped = body
+        .pats
+        .iter()
+        .any(|(_, pat)| matches!(pat.kind, PatKind::Missing));
+    if !dropped {
+        assert_increasing("local", &order.locals);
+    }
 }
 
 fn assert_increasing<T>(arena: &str, ids: &[Idx<T>]) {

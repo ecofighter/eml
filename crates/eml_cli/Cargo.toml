@@ -53,8 +53,10 @@ eml_sched = { workspace = true, optional = true }
 eml_syntax.workspace = true
 eml_tls = { workspace = true, optional = true }
 eml_types = { workspace = true, optional = true }
+rustc-hash.workspace = true
 rustyline = { workspace = true, optional = true }
 toml.workspace = true
+toml_parser.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true, optional = true }

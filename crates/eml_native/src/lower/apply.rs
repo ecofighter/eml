@@ -7,7 +7,7 @@ use cranelift_codegen::ir::{Block, InstBuilder, Signature, TrapCode, Value, type
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::{FuncId, Module};
 use eml_lir::{
-    Atom, BlockId, Call, FnIdx, LayoutCtor, LirFn, Mark, OpRet, Program, Repr, Rhs, StmtKind,
+    Atom, BlockId, Call, FnIdx, LayoutCtor, LirFn, MAX_PARAMS, OpRet, Program, Repr, Rhs, StmtKind,
     TermKind, VarId,
 };
 use eml_runtime::Kind;
@@ -466,14 +466,15 @@ struct Dispatch {
 impl<M: Module> FnLower<'_, '_, M> {
     /// `let var = closure function(args)`。
     pub(super) fn make_closure(&mut self, var: VarId, function: FnIdx, args: &[Atom]) {
-        let lin = self.function.mark(var) == Mark::Lin;
-        let w = self.closure_value(function, args, lin);
+        let w = self.closure_value(function, args);
         self.bind(var, w);
     }
 
     /// `closure function(args)`の値。`eml_rt_alloc_data`で物体を作り、コードの語と捕まえた値を欄に書く。タグは
-    /// まだ待つ引数の数で、`args`の所有は物体へ移る (docs/spec/native.mdの「関数の値」)。
-    pub(super) fn closure_value(&mut self, function: FnIdx, args: &[Atom], lin: bool) -> Value {
+    /// まだ待つ引数の数で、`args`の所有は物体へ移る(docs/spec/native.mdの「関数の値」)。束縛する変数の印が`lin`でも
+    /// `lin`ビットは立てない。部分適用の結果は共有してよい値になりうるためである(docs/spec/object-model.mdの
+    /// 「`lin`ビット」)。
+    pub(super) fn closure_value(&mut self, function: FnIdx, args: &[Atom]) -> Value {
         let program = self.callees.program;
         let target = program.function(function);
         let fields = closure_fields(target, args.len());
@@ -498,15 +499,16 @@ impl<M: Module> FnLower<'_, '_, M> {
             i64::from(arity(target, args.len())),
             i64::from(shape.scanned),
             i64::from(shape.raw),
-            i64::from(lin),
+            0,
         ]
         .map(|n| self.b.ins().iconst(types::I64, n));
         self.alloc_con(&head, &shape, &values)
     }
 
     /// 末尾でない`var = apply callee(args)`。呼ぶ値が引数の数だけを待てば、そのエントリを直接呼び、そうでなければ
-    /// `eml$apply$<m>`を呼ぶ。引数が`MAX_APPLY`より多ければ、補助の関数の代わりに`wide`の道を通る。その後に中断を
-    /// 確かめる。着地の印を持つ地点では、その確かめが、印を宛先とする中断をここに着地させる。
+    /// `eml$apply$<m>`を呼ぶ。引数が`MAX_APPLY`より多ければ、補助の関数の代わりに`wide`の道を通り、`MAX_PARAMS`より
+    /// 多ければ、タグを比べずに区切りに分ける。その後に中断を確かめる。着地の印を持つ地点では、その確かめが、印を
+    /// 宛先とする中断をここに着地させる。
     pub(super) fn apply(
         &mut self,
         block: BlockId,
@@ -515,6 +517,37 @@ impl<M: Module> FnLower<'_, '_, M> {
         callee: Atom,
         args: &[Atom],
     ) {
+        // どの関数の値も高々`MAX_PARAMS`個の引数を待つので、それより多い引数の所では、数がちょうどの道もPAPの道も
+        // 通らない。ちょうどの道の署名はx64の`tail`の引数の上限を超えうるので、作らない(docs/spec/native.mdの「関数の値」)
+        let (join, result) = if args.len() > MAX_PARAMS {
+            let values = self.operands(callee, args);
+            let join = self.b.create_block();
+            let result = self.b.append_block_param(join, types::I64);
+            self.chunks(&values, Some(join));
+            (join, result)
+        } else {
+            self.dispatched_apply(callee, args)
+        };
+
+        self.b.switch_to_block(join);
+        let point = self.point(block, position);
+        // 着地する地点では、続きが結果を熱いブロックの引数に束縛する
+        let after = match point.landing {
+            Some(_) => After::Land {
+                result: var,
+                value: result,
+            },
+            None => {
+                self.bind(var, result);
+                After::Call
+            }
+        };
+        self.after_unwind_point(&Point::from(point), after);
+    }
+
+    /// 引数が`MAX_PARAMS`個までの末尾でない`apply`の、タグで分ける2つの道。どちらも、返す合流のブロックへ結果を
+    /// 持って進む。
+    fn dispatched_apply(&mut self, callee: Atom, args: &[Atom]) -> (Block, Value) {
         let dispatch = self.dispatch(callee, args);
         let join = self.b.create_block();
         let result = self.b.append_block_param(join, types::I64);
@@ -540,19 +573,17 @@ impl<M: Module> FnLower<'_, '_, M> {
             let r = self.b.inst_results(call)[0];
             self.b.ins().jump(join, &[r.into()]);
         }
-
-        self.b.switch_to_block(join);
-        self.bind(var, result);
-        let point = self.point(block, position);
-        let after = match point.landing {
-            Some(_) => After::Land { result: var },
-            None => After::Call,
-        };
-        self.after_unwind_point(&Point::from(point), after);
+        (join, result)
     }
 
     /// 末尾の`apply callee(args)`。`apply`と同じに分け、どちらの道も末尾で呼ぶ。
     pub(super) fn tail_apply(&mut self, callee: Atom, args: &[Atom]) {
+        // `apply`と同じく、`MAX_PARAMS`より多い引数の所は区切りに分けるだけである
+        if args.len() > MAX_PARAMS {
+            let values = self.operands(callee, args);
+            self.chunks(&values, None);
+            return;
+        }
         let dispatch = self.dispatch(callee, args);
 
         self.b.switch_to_block(dispatch.exact);
@@ -675,8 +706,11 @@ impl<M: Module> FnLower<'_, '_, M> {
         result
     }
 
-    /// 呼ぶ値のタグを読み、引数の数と比べて分ける。
-    fn dispatch(&mut self, callee: Atom, args: &[Atom]) -> Dispatch {
+    /// `apply`の`ctx`、呼ぶ値、引数の語。検査モードでは、呼ぶ値のコードの語がタグで呼ぶコードであることを確かめる。
+    fn operands(&mut self, callee: Atom, args: &[Atom]) -> Vec<Value> {
+        // オペランドを`tobj`の語として読めるのは、verifierがどのオペランドも`tobj`の位置と比べるからである。`never`の
+        // 束縛だけは別のReprでも通るが、そこへは実行が着かない(docs/spec/lir.mdの「verifier」)。下ろしはその規則に頼り、
+        // 別に確かめない
         let clo = self.atom(callee, Repr::TObj);
         let mut values = vec![self.ctx, clo];
         values.extend(args.iter().map(|&atom| self.atom(atom, Repr::TObj)));
@@ -686,6 +720,13 @@ impl<M: Module> FnLower<'_, '_, M> {
                 expect: Expect::Word(CODE_OF_TAG),
             },
         );
+        values
+    }
+
+    /// 呼ぶ値のタグを読み、引数の数と比べて分ける。
+    fn dispatch(&mut self, callee: Atom, args: &[Atom]) -> Dispatch {
+        let values = self.operands(callee, args);
+        let clo = values[1];
         let meta = mem::load_meta(&mut self.b, clo);
         let n = mem::meta_tag(&mut self.b, meta);
         let exact = self.b.create_block();

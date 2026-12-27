@@ -9,8 +9,8 @@ use eml_types::{InstanceNode, TypeId, TypeStore};
 
 use crate::{Call, CoreFn, Rhs, StmtKind, TermKind};
 use eml_lir::{
-    Atom, BlockId, Case, CasePattern, Ctor, EQ, FALSE, FnIdx, LayoutId, Mark, Repr, TRUE, TUPLE,
-    VarId, VarInfo,
+    Atom, BlockId, Case, CasePattern, Ctor, EQ, FALSE, Fields, FnIdx, LayoutId, Mark, Repr, TRUE,
+    TUPLE, VarId, VarInfo,
 };
 
 use super::instances::{GeneratedInstance, GeneratedMethod, Target};
@@ -456,7 +456,7 @@ impl Generator<'_> {
             scrutinee: value,
             layout: Some(layout),
             cases: vec![Case {
-                pattern: CasePattern::Tag(EQ),
+                patterns: vec![CasePattern::Tag(EQ)],
                 fields: Vec::new(),
                 target: same,
             }],
@@ -530,7 +530,7 @@ impl FnBuilder {
                 .iter()
                 .zip(&cases)
                 .map(|(constructor, (fields, target))| Case {
-                    pattern: CasePattern::Tag(constructor.tag),
+                    patterns: vec![CasePattern::Tag(constructor.tag)],
                     fields: fields.clone(),
                     target: *target,
                 })
@@ -556,7 +556,7 @@ impl FnBuilder {
                     layout,
                     tag: constructor.tag,
                 },
-                fields: fields.clone(),
+                fields: Fields::every(fields.clone()),
             });
         }
         fields

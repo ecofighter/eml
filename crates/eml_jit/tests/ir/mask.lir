@@ -17,8 +17,9 @@ b2:
   return t.2
 }
 yields fn "masked@[Unit]<e>"(f.0: tobj poly) -> unit {
+  mask #0 = [Ask]
   let w.2: evv = prim evv_get()
-  let w.3: evv = prim evv_mask[Ask](w.2)
+  let w.3: evv = prim evv_mask[#0](w.2)
   let u.4: unit = prim evv_set(w.3)
   let t.1: unit = yields apply f.0(())
   let y.6: int = prim yielding()
@@ -141,8 +142,9 @@ b2:
   tail yields apply after.0(())
 }
 internal yields fn "resumer<e>$handle0"(k.0: tobj lin, p.1: unit) -> unit {
+  mask #0 = [Ask]
   let w.3: evv = prim evv_get()
-  let w.4: evv = prim evv_mask[Ask](w.3)
+  let w.4: evv = prim evv_mask[#0](w.3)
   let u.5: unit = prim evv_set(w.4)
   let t.2: unit = yields apply k.0((), ())
   let y.7: int = prim yielding()
@@ -239,8 +241,9 @@ internal yields fn "masked@[Unit]<e>$k0"(t.0: unit) -> unit {
   return t.0
 }
 yields fn "mask$[Ask]"(k.0: tobj poly, v.1: tobj poly) -> tobj poly {
+  mask #0 = [Ask]
   let w.2: evv = prim evv_get()
-  let m.3: evv = prim evv_mask[Ask](w.2)
+  let m.3: evv = prim evv_mask[#0](w.2)
   let u.4: unit = prim evv_set(m.3)
   let r.5: tobj poly = yields apply k.0(v.1)
   let y.6: int = prim yielding()

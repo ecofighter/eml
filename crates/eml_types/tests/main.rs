@@ -8,6 +8,7 @@ mod classes;
 mod data;
 mod effects;
 mod exhaustive;
+mod exhaustive_golden;
 mod ffi;
 mod heap;
 mod instantiations;

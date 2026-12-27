@@ -3,7 +3,7 @@
 use eml_diagnostics::TextRange;
 use eml_hir::{Closure, EffectId, ExprId, OpClause, OpMultiplicity, PatId, PatKind, ReturnClause};
 
-use crate::kind::{KindReason, OperationSide};
+use crate::kind::{Bound, KindReason, OperationSide};
 use crate::table::{ArrowLin, Label, Row, Ty, TyShape};
 use crate::ty::Linearity;
 
@@ -29,12 +29,12 @@ impl BodyCheck<'_, '_> {
         // 初期値は本体より先に、handle の外の row で評価する。その型が状態の型 σ である
         // (docs/spec/effects.md の「パラメータ付き handler」)
         let state = init.map(|init| self.infer_expr(init));
-        let outer = self.ambient.clone();
+        let outer = self.ambient_row().clone();
         // handle ごとにエフェクトの型引数を新しい変数にする。本体の操作の呼び出しと節が、この変数を通じて型引数を共有する
         let program = self.program;
         let args: Vec<Ty> = program[effect]
             .generics
-            .type_vars
+            .type_vars()
             .iter()
             .map(|_| self.table.fresh_var())
             .collect();
@@ -56,6 +56,7 @@ impl BodyCheck<'_, '_> {
             },
         );
         let source = self.ambient_source.clone();
+        let inner = self.add_ambient(inner);
         let handled_ty = self.with_ambient(inner, source, |this| this.infer_expr(handled.body));
         self.bind_pat(ret.value(), handled_ty);
         self.bind_state(ret.state(), state);
@@ -125,7 +126,7 @@ impl BodyCheck<'_, '_> {
             this.table.multiplicity_at_least_multi(&kinds.rows);
         });
         for &param in clause.args() {
-            match self.table.shape(ty).clone() {
+            match *self.table.shape(ty) {
                 TyShape::Fn {
                     param: expected,
                     ret,
@@ -154,22 +155,24 @@ impl BodyCheck<'_, '_> {
                     .table
                     .function_with(ty, ArrowLin::Known(lin), outer.clone(), result),
                 Some(sigma) => {
-                    // `once` の `k v` は `once` の継続を捕まえるので、2つ目の矢印も `Lin` になる
+                    // `k v`の部分適用は`k`と`v`を捕まえる。`once`の`k`を捕まえれば、2つ目の矢印は`Lin`になる。`multi`の
+                    // `k`は`Unr`なので、2つ目の矢印は`v`のKind以上になる。コンストラクタやラムダの部分適用と同じ規則で
+                    // ある(docs/spec/types.mdの「関数型」)
                     let inner_lin = match lin {
                         Linearity::Lin => ArrowLin::Known(Linearity::Lin),
-                        Linearity::Unr => self.table.fresh_arrow_lin(),
+                        Linearity::Unr => {
+                            let captured = self.table.fresh_lin_var();
+                            self.table
+                                .kind_at_most_when_solved(ty, Bound::Var(captured));
+                            ArrowLin::Var(captured)
+                        }
                     };
                     let inner = self
                         .table
                         .function_with(sigma, inner_lin, outer.clone(), result);
                     // `k v` は部分適用で何も起こさないので、最初の矢印の row は空の閉じた row にする
-                    let continuation =
-                        self.table
-                            .function_with(ty, ArrowLin::Known(lin), Row::pure(), inner);
-                    // `k v` の部分適用は `v` を捕まえるので、2つ目の矢印は `a` の Kind 以上になる。コンストラクタや
-                    // ラムダの部分適用と同じ規則である (docs/spec/types.md の「関数型」)
-                    self.table.closure_kinds(continuation, 2, &[]);
-                    continuation
+                    self.table
+                        .function_with(ty, ArrowLin::Known(lin), Row::pure(), inner)
                 }
             };
             self.bind_pat(k, continuation);
@@ -207,7 +210,7 @@ impl BodyCheck<'_, '_> {
         let PatKind::Bind(k) = self.body.pats[k].kind else {
             return false;
         };
-        self.body.fn_clauses.iter().any(|clause| clause.k == k)
+        self.body.fn_clause(k).is_some()
     }
 
     /// `fn` の節なら、書いた本体に期待する型を記録する。状態のない handler では操作の結果の型、パラメータ付き handler
@@ -217,7 +220,7 @@ impl BodyCheck<'_, '_> {
         let PatKind::Bind(k) = self.body.pats[k].kind else {
             return;
         };
-        let Some(fn_clause) = self.body.fn_clauses.iter().find(|c| c.k == k) else {
+        let Some(fn_clause) = self.body.fn_clause(k) else {
             return;
         };
         let expected = match state {
@@ -245,7 +248,8 @@ impl BodyCheck<'_, '_> {
             self.infer_expr(init);
         }
         let source = self.ambient_source.clone();
-        self.with_ambient(Row::error(), source, |this| this.infer_expr(handled.body));
+        let error = self.add_ambient(Row::error());
+        self.with_ambient(error, source, |this| this.infer_expr(handled.body));
         let error = self.table.error;
         for clause in clauses {
             for &pat in &clause.closure.params {

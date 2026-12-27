@@ -7,10 +7,12 @@ use crate::store::{EffectLabel, Lin, RowTail, RowType, TypeId, TypeKind, TypeSto
 use crate::ty::{Linearity, Multiplicity};
 use eml_extern::ExternType;
 use eml_hir::{EffectId, ItemMap, LangItems, OperationId, TypeDef, TypeDefId};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, RefCell};
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
+mod ambient;
 mod export;
 mod kinds;
 mod level;
@@ -20,9 +22,17 @@ mod tests;
 mod unify;
 mod yields;
 
-pub(crate) use export::{Exporter, VarNames};
+pub(crate) use ambient::{AmbientRow, CalleeRow, MaskTable};
+pub(crate) use export::{ExportMemo, Exporter, VarNames};
+use level::EffectLevel;
+#[cfg(test)]
+use level::Member;
+#[cfg(test)]
+use level::OPEN;
+use level::Suspect;
 pub(crate) use level::{Binding, Escape};
 pub(crate) use row::Token;
+use unify::Classes;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Ty(u32);
@@ -147,15 +157,62 @@ impl TyShape {
         }
     }
 
-    /// `f` が真を返す子があるか。見つけたら残りの子を見ない。
-    pub fn any_child<'a>(&'a self, mut f: impl FnMut(Child<'a>) -> bool) -> bool {
-        let mut found = false;
-        self.for_each_child(|child| {
-            if !found {
-                found = f(child);
+    /// `for_each_child`と同じ順に子を`f`に渡し、`f`が`Break`を返した所で止まる。子の列を写さずに、途中で抜ける
+    /// 歩き(束ね手の探索)が使う。
+    pub fn try_for_each_child<'a, B>(
+        &'a self,
+        mut f: impl FnMut(Child<'a>) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
+        match self {
+            TyShape::Con(_, args, rows) => {
+                for &arg in args {
+                    f(Child::Ty(arg))?;
+                }
+                for row in rows {
+                    f(Child::Row(row))?;
+                }
             }
-        });
-        found
+            TyShape::Tuple(elements) => {
+                for &element in elements {
+                    f(Child::Ty(element))?;
+                }
+            }
+            TyShape::Fn {
+                param,
+                lin: _,
+                row,
+                ret,
+            } => {
+                f(Child::Ty(*param))?;
+                f(Child::Row(row))?;
+                f(Child::Ty(*ret))?;
+            }
+            TyShape::Var(_) | TyShape::Rigid(_) | TyShape::Error => {}
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// `index`番目の直接の子。順は`for_each_child`と同じである。束縛の走査は、子の列を写さずに番号で進む。
+    pub fn child(&self, index: usize) -> Option<Child<'_>> {
+        match self {
+            TyShape::Con(_, args, rows) => match args.get(index) {
+                Some(&arg) => Some(Child::Ty(arg)),
+                None => rows.get(index - args.len()).map(Child::Row),
+            },
+            TyShape::Tuple(elements) => elements.get(index).map(|&element| Child::Ty(element)),
+            TyShape::Fn {
+                param,
+                lin: _,
+                row,
+                ret,
+            } => match index {
+                0 => Some(Child::Ty(*param)),
+                1 => Some(Child::Row(row)),
+                2 => Some(Child::Ty(*ret)),
+                _ => None,
+            },
+            TyShape::Var(_) | TyShape::Rigid(_) | TyShape::Error => None,
+        }
     }
 }
 
@@ -176,6 +233,11 @@ pub(crate) enum UnifyError {
 
 struct TyVarInfo {
     binding: Option<Ty>,
+    /// 変数を表す節点。閉路のパスが、窓の型変数からグラフを歩き始めるために使う(`level.rs`)。
+    node: Ty,
+    /// `resolve`が縮めた道の終わり。束縛の鎖の先の代表で、`binding`は書き換えない。`resolve`は`&self`で読むので、
+    /// 内側から書き換える。
+    skip: Cell<Option<Ty>>,
     /// 範囲の深さ。作ったときの`Table::level`で、束縛の走査が下げる (docs/spec/types.mdの「範囲の外へ出る閉包」)。
     /// 束縛の走査は`&self`で型をたどるので、内側から書き換える。
     level: Cell<u32>,
@@ -185,6 +247,8 @@ struct TyVarInfo {
 
 struct RowVarInfo {
     binding: Option<Row>,
+    /// `skip_links`が縮めた輪の終わり。ラベルがなく末尾が変数の束縛の鎖の、最後の変数である。
+    skip: Cell<Option<RowVar>>,
     /// `TyVarInfo::level`と同じ。rigidな変数では、節の操作のrow変数なら節の中の深さで、変わらない。
     level: Cell<u32>,
     /// row 変数の Kind `Row<σ>` の `σ`。
@@ -256,10 +320,41 @@ pub(crate) struct Table<'c> {
     /// 今の範囲の深さ。本体の外側は0で、範囲に入るたびに1つ深くなる。包含とクラスの制約を解く間は`u32::MAX`である
     /// (docs/spec/types.mdの「範囲の外へ出る閉包」)。
     pub level: u32,
-    /// `var`の地点のエフェクトの深さ。その`var`の範囲の中の深さである。
-    effect_levels: FxHashMap<EffectId, u32>,
+    /// エフェクトの深さ。`var`の地点のエフェクトはその範囲の中の深さを持ち、ほかは束縛の走査が初めて重みを読んだ
+    /// ときに`Weighed`になる。走査は`&self`で読むので、内側から書き換える(`level.rs`)。
+    effect_levels: RefCell<FxHashMap<EffectId, EffectLevel>>,
+    /// 複合の型の節点ごとの、下の深さの上限(`level.rs`)。`Ty`で引き、まだ歩いていない節点は`UNKNOWN`である。
+    caps: Vec<u64>,
     /// 束縛の走査が見つけた脱出。本体の検査の後で`finish_body`が診断にする。
     escapes: Vec<Escape>,
+    /// `escapes`を報告のために取り出したか。後は何も束縛できない。
+    escapes_taken: bool,
+    /// 下に外へ出る定数があり、その脱出をもう記録した複合の節点。脱出のない本体では空である。鍵で引くだけで、回して
+    /// 読まない(`level.rs`)。
+    escaping: FxHashSet<Ty>,
+    /// 単一化が結んだ複合の型の節点の類。表の一生のあいだ持つ(`unify.rs`)。
+    classes: Classes,
+    /// `Error`越しに合った組。類に入れず、組のまま覚える。鍵で引くだけで、回して読まない(`unify.rs`)。
+    settled: FxHashSet<(Ty, Ty)>,
+    /// 頭の衝突で失敗した単一化が開いていた組と、その下で最初に入ったラベルの組。鍵で引くだけで、回して読まない
+    /// (`unify.rs`)。
+    clashes: FxHashMap<(Ty, Ty), Option<(Label, Label)>>,
+    /// 複合の型の節点ごとのKindの上限(`kinds.rs`)。`Ty`で引き、まだ求めていない節点は`None`である。
+    kind_memo: Vec<Option<Bound<Linearity>>>,
+    /// 型が解けるのを待つKindの問い。型、その上限、問うた所の由来である。`solve_kinds`が問うた順に制約にする
+    /// (`kinds.rs`)。
+    asks: Vec<(Ty, Bound<Linearity>, Provenance)>,
+    /// 本体の型が解けたか。`solve_kinds`が立て、後は型変数を束ねない。
+    solved: bool,
+    /// 閉路の確認がまだ済んでいない束ね(容疑者)の列。次の閉路のパスが読んで空にする(`level.rs`)。
+    window: Vec<Suspect>,
+    /// 束縛を書いた回数。閉路のパスで切ったときも進める。型を書き出した記録が表より古いかを見分ける(`export.rs`)。
+    binds: u64,
+    /// 閉路のパスが束縛を切った回数。今のrowの索引が、書き換わる前の束縛を読んだものかを見分ける(`ambient.rs`)。
+    cuts: u64,
+    /// 最後のモードの書き出しが閉路に出会ったか。閉路のパスの後には起きないはずの備えで、`finish_body`と`export_body`が
+    /// 読む(`export.rs`)。
+    cycle_seen: Cell<bool>,
 }
 
 impl<'c> Table<'c> {
@@ -282,6 +377,8 @@ impl<'c> Table<'c> {
 
     /// 集めた Kind の制約を取り出す。型の書き出しは SCC の解が出た後なので、表の形は残す。
     pub fn take_problem(&mut self, instances: Vec<Instance>, own: OwnVars) -> KindProblem {
+        // 問いを残したまま取り出すと制約を1つ失い、線形な値を何度も使うプログラムを受理しうる
+        assert!(self.asks.is_empty(), "a Kind was asked but never solved");
         KindProblem {
             lin: std::mem::take(&mut self.linearity),
             mult: std::mem::take(&mut self.multiplicity),
@@ -333,8 +430,21 @@ impl<'c> Table<'c> {
             carries: Vec::new(),
             marks: RefCell::default(),
             level: 0,
-            effect_levels: FxHashMap::default(),
+            effect_levels: RefCell::default(),
+            caps: Vec::new(),
             escapes: Vec::new(),
+            escapes_taken: false,
+            escaping: FxHashSet::default(),
+            classes: Classes::default(),
+            settled: FxHashSet::default(),
+            clashes: FxHashMap::default(),
+            kind_memo: Vec::new(),
+            asks: Vec::new(),
+            solved: false,
+            window: Vec::new(),
+            binds: 0,
+            cuts: 0,
+            cycle_seen: Cell::new(false),
         };
         table.int = table.alloc(TyShape::Con(
             table.extern_type(ExternType::Int),
@@ -427,6 +537,9 @@ impl<'c> Table<'c> {
     pub fn fresh_var_with(&mut self, linearity: KindVar) -> Ty {
         self.ty_vars.push(TyVarInfo {
             binding: None,
+            // 次に作る節点がこの変数を表す
+            node: Ty(self.shapes.len() as u32),
+            skip: Cell::new(None),
             level: Cell::new(self.level),
             linearity,
         });
@@ -442,6 +555,26 @@ impl<'c> Table<'c> {
     pub fn fresh_row_var_with(&mut self, multiplicity: KindVar) -> RowVar {
         self.row_vars.push(RowVarInfo {
             binding: None,
+            skip: Cell::new(None),
+            level: Cell::new(self.level),
+            multiplicity,
+            rigid: None,
+        });
+        RowVar(self.row_vars.len() as u32 - 1)
+    }
+
+    /// `row`に束縛した形で作るrow変数。多くの型が1つのrowのラベルを、写さずに末尾の変数で共有するために使う。
+    /// 新しい変数はまだどの型からも届かないので、束縛の検査は要らない。代表になることも束ね手になることもなく、深さも
+    /// `σ`も読まれないので、制約も出さない(`table/level.rs`)。ラベルのないrowはそのまま使えるので、受け取らない。
+    pub fn row_alias(&mut self, row: Row) -> RowVar {
+        assert!(
+            !row.labels.is_empty(),
+            "a row without labels needs no alias"
+        );
+        let multiplicity = self.multiplicity.fresh();
+        self.row_vars.push(RowVarInfo {
+            binding: Some(row),
+            skip: Cell::new(None),
             level: Cell::new(self.level),
             multiplicity,
             rigid: None,
@@ -543,15 +676,35 @@ impl<'c> Table<'c> {
         self.row_vars[var.0 as usize].multiplicity
     }
 
-    /// 型変数の束縛をたどった代表。同じ代表の型は同じ型である。
-    pub fn resolve(&self, mut ty: Ty) -> Ty {
-        while let TyShape::Var(var) = &self.shapes[ty.0 as usize] {
-            match self.ty_vars[var.0 as usize].binding {
-                Some(bound) => ty = bound,
-                None => break,
+    /// 型変数の束縛をたどった代表。同じ代表の型は同じ型である。2歩以上たどったら、道のどの変数にも代表を覚えさせる。
+    /// 束縛の長い鎖を何度たどっても、鎖の長さの2乗の時間にならないようにするためである。
+    pub fn resolve(&self, ty: Ty) -> Ty {
+        let mut end = ty;
+        let mut steps = 0;
+        while let Some(next) = self.ty_link(end) {
+            end = next;
+            steps += 1;
+        }
+        if steps >= 2 {
+            let mut node = ty;
+            while let Some(next) = self.ty_link(node) {
+                let TyShape::Var(var) = self.shapes[node.0 as usize] else {
+                    unreachable!("a link starts at a variable")
+                };
+                self.ty_vars[var.0 as usize].skip.set(Some(end));
+                node = next;
             }
         }
-        ty
+        end
+    }
+
+    /// 型変数の節点`ty`の次の1歩。縮めた道があればその終わりで、なければ束縛である。
+    fn ty_link(&self, ty: Ty) -> Option<Ty> {
+        let TyShape::Var(var) = self.shapes[ty.0 as usize] else {
+            return None;
+        };
+        let info = &self.ty_vars[var.0 as usize];
+        info.skip.get().or(info.binding)
     }
 
     /// 型をたどる処理のエントリで呼び、前の処理の印を無効にする。処理の中の再帰では呼ばない。返す値は処理が終わるまで
@@ -580,6 +733,12 @@ impl<'c> Table<'c> {
         let first = *stamp != generation;
         *stamp = generation;
         first
+    }
+
+    /// 延ばした束ねの容疑者がないか。ないとき、表は閉路を持たない(docs/implementation/architecture.mdの
+    /// 「`eml_types`の内部」)。
+    pub fn window_is_empty(&self) -> bool {
+        self.window.is_empty()
     }
 
     /// 束縛を辿った先の形。

@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/row_tail_in_repeated_label_arguments.em
+---
+error[E2002]: `with_two` performs `Log`, which the signature of `top` does not allow
+  --> check-fail/types/row_tail_in_repeated_label_arguments.em:22:10
+   |
+21 | top : Unit -> Unit
+   |       ------------ the row of this signature does not include it
+22 | top () = with_two act
+   |          ^^^^^^^^^^^^ this call performs `Log`
+   |
+   = help: add `Log` to the row of the signature of `top`, as in `-> <Log> ...`

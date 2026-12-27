@@ -1,0 +1,13 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/projection_discards_a_field_solved_later.em
+---
+error[E3004]: the field `f1` is discarded, but it holds a linear value
+  --> check-fail/linearity/projection_discards_a_field_solved_later.em:14:11
+   |
+14 |   let u = r.f0
+   |           ^^^^ this projection leaves the field `f1` behind
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the value apart with a record pattern and pass `f1` to `drop`

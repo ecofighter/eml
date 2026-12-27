@@ -29,7 +29,7 @@ mod trust;
 mod word;
 
 pub use alloc::PagePin;
-pub use control::{Control, Limits, Owners, Stop};
+pub use control::{Control, Limits, MAX_WORKERS, Owners, Stop};
 pub use driver::{
     Completion, Done, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey, OsHandle, OsSocket,
     PipePair, RawFile, RawPipe, RawProcess, RawResource, RawSocket, Submit,

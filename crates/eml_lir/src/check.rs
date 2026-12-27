@@ -10,8 +10,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::syntax::{REPRS, layout_text, operation_text, prim_text, repr_text};
 use crate::{
-    Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, FnIdx, Immediates, Layout, LayoutCtor,
-    LayoutId, Mark, OpRet, Prim, Repr, StructId, StructShape, Structs, VarId, VarInfo, VerifyError,
+    Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, Fields, FnIdx, Immediates, Layout,
+    LayoutCtor, LayoutId, Mark, MaskItem, Masks, OpRet, Prim, Repr, StructId, StructShape, Structs,
+    VarId, VarInfo, VerifyError,
 };
 
 /// 一様な位置の始まりは、関数の引数の数を超えない (docs/spec/lir.md の「関数の ABI」)。
@@ -474,6 +475,15 @@ pub enum Landed {
     Open,
 }
 
+/// `switch`のcaseの規則。Core IRはcaseごとに1つのパターン、`default`のないタグの`switch`の網羅、リテラルの
+/// `switch`の`default`を求める。LIRはどの段でも複数のパターンのcaseを許し、合うcaseのない値を内部の誤りとする
+/// (docs/spec/lir.mdの「verifier」)。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cases {
+    Core,
+    Lir,
+}
+
 /// verifier を始めるときに1回だけ求める、プログラム全体の表。
 #[derive(Clone, Copy)]
 pub struct Tables<'a> {
@@ -482,30 +492,68 @@ pub struct Tables<'a> {
     pub layout_reprs: &'a [Repr],
     pub structs: &'a Structs,
     pub effects: &'a [EffectInfo],
+    pub masks: &'a Masks,
+    /// `masks`と同じ順の、項目の誤り。
+    pub mask_faults: &'a [Option<MaskFault>],
     pub strings: &'a [String],
     pub c_functions: &'a [CFunction],
     /// プログラムの関数と同じ順の、関数の要約。
     pub functions: &'a [FnSummary<'a>],
 }
 
-/// プログラム全体の表を作り、`f` に渡す。配置の Repr はコンストラクタをすべてたどって決まるので、命令ごとでなく
-/// 表ごとに1回だけ求める。
+/// `mask`の項目の誤り。2つのIRのverifierが自分の文にする。
+#[derive(Clone, Copy)]
+pub enum MaskFault {
+    /// エフェクトの表にない番号。
+    UnknownEffect(u32),
+    Empty,
+    /// エフェクトの番号の真に昇順でない。
+    Unordered,
+    /// 何も飛ばさない項目のエフェクト。
+    SkipsNone(u32),
+}
+
+/// `mask`の項目は、空でなく、エフェクトの表の番号の真に昇順に並び、どれも1つ以上のhandlerを飛ばす。
+fn mask_fault(effects: &[EffectInfo], items: &[MaskItem]) -> Option<MaskFault> {
+    let unknown = |item: &&MaskItem| item.effect as usize >= effects.len();
+    if let Some(item) = items.iter().find(unknown) {
+        Some(MaskFault::UnknownEffect(item.effect))
+    } else if items.is_empty() {
+        Some(MaskFault::Empty)
+    } else if !items.is_sorted_by(|a, b| a.effect < b.effect) {
+        Some(MaskFault::Unordered)
+    } else {
+        let idle = items.iter().find(|item| item.skip == 0)?;
+        Some(MaskFault::SkipsNone(idle.effect))
+    }
+}
+
+/// プログラム全体の表を作り、`f`に渡す。配置のReprはコンストラクタをすべてたどって決まり、`mask`の誤りは項目を
+/// すべてたどって決まるので、命令ごとでなく表ごとに1回だけ求める。
+#[expect(clippy::too_many_arguments, reason = "the tables of one program")]
 pub fn with_tables<'p, R>(
     layouts: &'p [Layout],
     structs: &'p Structs,
     effects: &'p [EffectInfo],
+    masks: &'p Masks,
     strings: &'p [String],
     c_functions: &'p [CFunction],
     functions: impl Iterator<Item = FnSummary<'p>>,
     f: impl FnOnce(Tables<'_>) -> R,
 ) -> R {
     let layout_reprs: Vec<Repr> = layouts.iter().map(Layout::repr).collect();
+    let mask_faults: Vec<Option<MaskFault>> = masks
+        .iter()
+        .map(|items| mask_fault(effects, items))
+        .collect();
     let functions: Vec<FnSummary> = functions.collect();
     f(Tables {
         layouts,
         layout_reprs: &layout_reprs,
         structs,
         effects,
+        masks,
+        mask_faults: &mask_faults,
         strings,
         c_functions,
         functions: &functions,
@@ -836,25 +884,28 @@ impl<'a> Context<'a> {
         Ok(())
     }
 
-    /// `switch` の頭の検査。行き先があり、scrutinee と case と `default` の形が合い、フィールドを束縛する case は
-    /// フィールドを持てる値を分け、配置が合う (R8)。
+    /// `switch`の頭の検査。行き先があり、scrutineeとcaseと`default`の形が合い、フィールドを束縛するcaseは
+    /// フィールドを持てる値を分け、配置が合う(R8)。網羅と`default`はCore IRだけが求める(`Cases`)。
     pub fn check_switch(
         &self,
         scrutinee: Atom,
         layout: Option<LayoutId>,
         cases: &[Case],
         default: Option<BlockId>,
+        rules: Cases,
     ) -> Result<(), String> {
         if cases.is_empty() && default.is_none() {
             return Err("a switch has no targets".to_string());
         }
         self.switch_scrutinee(scrutinee)?;
-        self.switch_cases(cases)?;
-        self.literal_default(cases, default)?;
+        self.switch_cases(cases, rules)?;
+        if rules == Cases::Core {
+            self.literal_default(cases, default)?;
+        }
         if cases.iter().any(|case| !case.fields.is_empty()) {
             self.fields_allowed(scrutinee)?;
         }
-        self.switch_layout(scrutinee, layout, cases, default)
+        self.switch_layout(scrutinee, layout, cases, default, rules)
     }
 
     fn repr(&self, var: VarId) -> Repr {
@@ -994,9 +1045,11 @@ impl<'a> Context<'a> {
         Ok(())
     }
 
-    /// `unpack` の値は、配置の Repr が `obj` でコンストラクタが1つの値か、構造体である。配置のフィールドは R8 で、
-    /// 構造体のフィールドは形と比べる (docs/spec/lir.md の「構造の規則」の R7 と R8)。
-    pub fn check_unpack(&self, value: VarId, ctor: Ctor, fields: &[VarId]) -> Result<(), String> {
+    /// `unpack`の値は、配置のReprが`obj`でコンストラクタが1つの値か、構造体である。配置のフィールドはR8で、
+    /// 構造体のフィールドは形と比べる(docs/spec/lir.mdの「構造の規則」のR7とR8)。場所の形は、場所が
+    /// コンストラクタと構造体の形のフィールドの数より小さい。コード生成はその場所の語を読むので、継ぎ目から来た
+    /// テキストにも当てるために、どのビルドでも確かめる(docs/spec/lir.mdの「エンジンの約束」)。
+    pub fn check_unpack(&self, value: VarId, ctor: Ctor, fields: &Fields) -> Result<(), String> {
         let repr = self.repr(value);
         let shape = match repr {
             Repr::Obj => None,
@@ -1046,25 +1099,49 @@ impl<'a> Context<'a> {
                 ctor.tag
             )
         };
-        field_count(subject(), fields.len(), constructor)?;
-        match shape {
-            Some(shape) => {
-                struct_field_count(subject(), fields.len(), shape)?;
-                self.struct_fields(layout, ctor.tag, shape, fields)
+        match fields.slot() {
+            None => {
+                field_count(subject(), fields.vars().len(), constructor)?;
+                if let Some(shape) = shape {
+                    struct_field_count(subject(), fields.vars().len(), shape)?;
+                }
             }
-            None => self.field_reprs(layout, ctor.tag, constructor, fields),
+            Some(slot) => {
+                let bound = |count: usize, what: &str| {
+                    if (slot as usize) < count {
+                        return Ok(());
+                    }
+                    Err(format!(
+                        "{} binds slot {slot}, but the {what} has {count} fields",
+                        subject()
+                    ))
+                };
+                bound(constructor.fields.len(), "constructor")?;
+                if let Some(shape) = shape {
+                    bound(shape.fields.len(), "struct")?;
+                }
+            }
+        }
+        match shape {
+            Some(shape) => self.struct_fields(value, layout, ctor.tag, shape, fields.bound()),
+            None => self.field_reprs(layout, ctor.tag, constructor, fields.bound()),
         }
     }
 
-    /// 構造体の `unpack` のフィールドは、形のフィールドと印を除いて同じ Repr の変数である。
+    /// 構造体の`unpack`のフィールドは、形のフィールドと印を除いて同じReprの変数で、葉ごとの印は値の葉の印以上である。
+    /// 開くパスはフィールドの変数を値の葉に置き換え、葉の印を使うので、変数の葉の印が小さいと、`unr`だけに許す命令が
+    /// `unr`でない葉に当たる。健全さは、開いた後の葉の検査が保証する。ここで確かめるのは、誤りを作ったパスの直後で
+    /// 見つけるためである(docs/spec/lir.mdの「Kind の印の検査」)。
     fn struct_fields(
         &self,
+        value: VarId,
         layout: &Layout,
         tag: u32,
         shape: &StructShape,
-        fields: &[VarId],
+        fields: impl Iterator<Item = (usize, VarId)>,
     ) -> Result<(), String> {
-        for (slot, (&field, &(declared, _))) in fields.iter().zip(&shape.fields).enumerate() {
+        for (slot, field) in fields {
+            let (declared, mark) = shape.fields[slot];
             let repr = self.repr(field);
             if !self.tables.structs.same(repr, declared) {
                 return Err(format!(
@@ -1075,8 +1152,33 @@ impl<'a> Context<'a> {
                     self.repr_text(declared)
                 ));
             }
+            let given = self.leaf_marks(repr, self.mark(field));
+            let needed = self.leaf_marks(declared, mark.meet(self.mark(value)));
+            if let Some((given, needed)) = given
+                .zip(needed)
+                .find(|(given, needed)| !given.at_least(*needed))
+            {
+                return Err(format!(
+                    "field {slot} of `{}` #{tag} is `{}` ({}), but the struct has {}",
+                    layout.name,
+                    self.name(field),
+                    given.name(),
+                    needed.name()
+                ));
+            }
         }
         Ok(())
+    }
+
+    /// Reprが`repr`で印が`mark`の変数の、葉ごとの印。構造体でなければ葉は変数そのものである。
+    fn leaf_marks(&self, repr: Repr, mark: Mark) -> impl Iterator<Item = Mark> {
+        let (whole, leaves) = match repr {
+            Repr::Struct(id) => (None, self.tables.structs.leaves(id)),
+            _ => (Some(mark), &[][..]),
+        };
+        whole
+            .into_iter()
+            .chain(leaves.iter().map(move |&(_, leaf)| leaf.meet(mark)))
     }
 
     /// 構造体の値を分けるのは `unpack` だけで、`switch` の scrutinee にならない
@@ -1099,9 +1201,10 @@ impl<'a> Context<'a> {
         layout: &Layout,
         tag: u32,
         constructor: &LayoutCtor,
-        fields: &[VarId],
+        fields: impl Iterator<Item = (usize, VarId)>,
     ) -> Result<(), String> {
-        for (slot, (&field, &declared)) in fields.iter().zip(&constructor.fields).enumerate() {
+        for (slot, field) in fields {
+            let declared = constructor.fields[slot];
             let repr = self.repr(field);
             let fits = if declared == Repr::TObj {
                 !self.boundaries || repr.compatible(declared)
@@ -1121,17 +1224,20 @@ impl<'a> Context<'a> {
         Ok(())
     }
 
-    /// `switch` の配置と scrutinee (R8)。タグの case を持つ `switch` だけが配置を持ち、その scrutinee は、Repr が
-    /// 配置の Repr と同じ変数である。case はコンストラクタのフィールドをすべて束縛し、`default` がなければ、どの
-    /// コンストラクタにも case がある。リテラルの `switch` の scrutinee は、そのリテラルの型の Repr に収まる。
+    /// `switch`の配置とscrutinee (R8)。タグのcaseを持つ`switch`だけが配置を持ち、そのscrutineeは、Reprが
+    /// 配置のReprと同じ変数である。どのタグも配置のコンストラクタを指し、パターンが1つのcaseはコンストラクタの
+    /// フィールドをすべて束縛する。Core IRでは、`default`がなければ、どのコンストラクタにもcaseがある。リテラルの
+    /// `switch`のscrutineeは、そのリテラルの型のReprに収まる。
     pub fn switch_layout(
         &self,
         scrutinee: Atom,
         layout: Option<LayoutId>,
         cases: &[Case],
         default: Option<BlockId>,
+        rules: Cases,
     ) -> Result<(), String> {
-        let first = cases.first().map(|case| case.pattern);
+        // 呼ぶ側の`check_switch`は先に`switch_cases`で、パターンのないcaseを断る
+        let first = cases.first().map(|case| case.patterns[0]);
         let (layout, layout_repr) = match (layout, first) {
             (Some(id), Some(CasePattern::Tag(_))) => self.layout(id, "a switch")?,
             (Some(id), _) => {
@@ -1170,32 +1276,47 @@ impl<'a> Context<'a> {
             ));
         }
         for case in cases {
-            // 呼ぶ側の`check_switch`は先に`switch_cases`で種類の混ざったcaseを断る。最初のcaseがタグなので、
-            // どのcaseもタグである
-            let CasePattern::Tag(tag) = case.pattern else {
-                unreachable!("`switch_cases` gives one switch one kind of cases")
+            for &pattern in &case.patterns {
+                // 呼ぶ側の`check_switch`は先に`switch_cases`で種類の混ざったcaseを断る。最初のcaseがタグなので、
+                // どのパターンもタグである
+                let CasePattern::Tag(tag) = pattern else {
+                    unreachable!("`switch_cases` gives one switch one kind of cases")
+                };
+                if layout.constructors.get(tag as usize).is_none() {
+                    return Err(format!(
+                        "a case names #{tag}, but `{}` has {} constructors",
+                        layout.name,
+                        layout.constructors.len()
+                    ));
+                }
+            }
+            // 複数のパターンのcaseはフィールドを束縛しない(`switch_cases`)
+            let [CasePattern::Tag(tag)] = case.patterns[..] else {
+                continue;
             };
-            let Some(constructor) = layout.constructors.get(tag as usize) else {
-                return Err(format!(
-                    "a case names #{tag}, but `{}` has {} constructors",
-                    layout.name,
-                    layout.constructors.len()
-                ));
-            };
+            let constructor = &layout.constructors[tag as usize];
             field_count(
                 format!("a case of `{}` #{tag}", layout.name),
                 case.fields.len(),
                 constructor,
             )?;
-            self.field_reprs(layout, tag, constructor, &case.fields)?;
+            self.field_reprs(
+                layout,
+                tag,
+                constructor,
+                case.fields.iter().copied().enumerate(),
+            )?;
         }
-        // 網羅は `default` のないときだけ見る。通る IR ではそのとき case がコンストラクタの数だけあるので、表の大きさは
-        // case の数を超えない
-        if default.is_none() {
+        // 網羅はCore IRで`default`のないときだけ見る。通るIRではそのときcaseがコンストラクタの数だけあるので、
+        // 表の大きさはcaseの数を超えない。LIRでは、合うcaseのない値は内部の誤りで止まる
+        // (docs/spec/lir.mdの「実行の意味」)
+        if rules == Cases::Core && default.is_none() {
             let mut covered = vec![false; layout.constructors.len()];
             for case in cases {
-                if let CasePattern::Tag(tag) = case.pattern {
-                    covered[tag as usize] = true;
+                for &pattern in &case.patterns {
+                    if let CasePattern::Tag(tag) = pattern {
+                        covered[tag as usize] = true;
+                    }
                 }
             }
             if let Some(missing) = covered.iter().position(|&covered| !covered) {
@@ -1218,44 +1339,60 @@ impl<'a> Context<'a> {
         ))
     }
 
-    /// 1つの `switch` の case の種類がそろい、同じ case が2回なく、リテラルの case はフィールドを持たず、文字列の case
-    /// は定数の表にあること。
-    pub fn switch_cases(&self, cases: &[Case]) -> Result<(), String> {
+    /// 1つの`switch`のパターンの種類がそろい、同じパターンが2回なく、リテラルのcaseと複数のパターンのcaseは
+    /// フィールドを持たず、文字列のパターンは定数の表にあること。どのcaseもパターンを持ち、Core IRのcaseは
+    /// パターンを1つだけ持つ。
+    pub fn switch_cases(&self, cases: &[Case], rules: Cases) -> Result<(), String> {
         let kinds: FxHashSet<_> = cases
             .iter()
-            .map(|case| discriminant(&case.pattern))
+            .flat_map(|case| &case.patterns)
+            .map(discriminant)
             .collect();
         if kinds.len() > 1 {
             return Err("a switch mixes kinds of cases".to_string());
         }
         let mut seen = FxHashSet::default();
         for case in cases {
-            let literal = !matches!(case.pattern, CasePattern::Tag(_));
+            match (case.patterns.len(), rules) {
+                (0, _) => return Err("a case has no pattern".to_string()),
+                (1, _) => {}
+                (count, Cases::Core) => {
+                    return Err(format!("a case of Core IR has {count} patterns"));
+                }
+                (_, Cases::Lir) if !case.fields.is_empty() => {
+                    return Err("a case with several patterns binds fields".to_string());
+                }
+                (_, Cases::Lir) => {}
+            }
+            let literal = !matches!(case.patterns[0], CasePattern::Tag(_));
             if literal && !case.fields.is_empty() {
                 return Err("a literal case binds fields".to_string());
             }
-            if let CasePattern::String(index) = case.pattern
-                && index as usize >= self.tables.strings.len()
-            {
-                return Err(format!(
-                    "a case refers to string constant {index}, which does not exist"
-                ));
-            }
-            if !seen.insert(case.pattern) {
-                return Err(format!(
-                    "a switch has two cases for {}",
-                    self.pattern_text(case.pattern)
-                ));
+            for &pattern in &case.patterns {
+                if let CasePattern::String(index) = pattern
+                    && index as usize >= self.tables.strings.len()
+                {
+                    return Err(format!(
+                        "a case refers to string constant {index}, which does not exist"
+                    ));
+                }
+                if !seen.insert(pattern) {
+                    return Err(format!(
+                        "a switch has two cases for {}",
+                        self.pattern_text(pattern)
+                    ));
+                }
             }
         }
         Ok(())
     }
 
-    /// リテラルは無限にあるので、`default` がないと合わない値が行き場を失う。
+    /// リテラルは無限にあるので、Core IRでは`default`がないと合わない値が行き場を失う。
     pub fn literal_default(&self, cases: &[Case], default: Option<BlockId>) -> Result<(), String> {
         let literal = cases
             .iter()
-            .any(|case| !matches!(case.pattern, CasePattern::Tag(_)));
+            .flat_map(|case| &case.patterns)
+            .any(|pattern| !matches!(pattern, CasePattern::Tag(_)));
         if literal && default.is_none() {
             return Err("a switch on literals has no default".to_string());
         }
@@ -1401,33 +1538,41 @@ impl<'a> Context<'a> {
     /// 範囲の段と所有の段では、引数と結果を直接の呼び出しと同じく互換の位置として比べる (docs/spec/lir.md の「基本操作」)。
     pub fn check_prim(&self, var: VarId, prim: &Prim, args: &[Atom]) -> Result<(), String> {
         let row = prim.row();
-        let name = &prim_text(self.tables.effects, prim);
-        let immediates = prim.immediates();
-        if let Immediates::Mask(items) = immediates {
-            if let Some(item) = items
-                .iter()
-                .find(|item| item.effect as usize >= self.tables.effects.len())
-            {
+        // 項目の列を書くので、誤りの文を作るときにだけ呼ぶ
+        let name = || prim_text(self.tables.effects, self.tables.masks, prim);
+        if let Immediates::Mask(mask) = prim.immediates() {
+            let Some(fault) = self.tables.mask_faults.get(mask.0 as usize) else {
                 return Err(format!(
-                    "`prim {name}` names effect {}, which is not in the effect table",
-                    item.effect
+                    "`prim {}` names a mask that is not in the mask table",
+                    name()
                 ));
-            }
-            if items.is_empty() {
-                return Err(format!("`prim {name}` masks no effect"));
-            }
-            if !items.is_sorted_by(|a, b| a.effect < b.effect) {
-                return Err(format!(
-                    "the effects of `prim {name}` are not in ascending order"
-                ));
-            }
-            if items.iter().any(|item| item.skip == 0) {
-                return Err(format!("an item of `prim {name}` skips no handler"));
+            };
+            match fault {
+                None => {}
+                Some(MaskFault::UnknownEffect(effect)) => {
+                    return Err(format!(
+                        "`prim {}` names effect {effect}, which is not in the effect table",
+                        name()
+                    ));
+                }
+                Some(MaskFault::Empty) => {
+                    return Err(format!("`prim {}` masks no effect", name()));
+                }
+                Some(MaskFault::Unordered) => {
+                    return Err(format!(
+                        "the effects of `prim {}` are not in ascending order",
+                        name()
+                    ));
+                }
+                Some(MaskFault::SkipsNone(_)) => {
+                    return Err(format!("an item of `prim {}` skips no handler", name()));
+                }
             }
         }
         if args.len() != row.params.len() {
             return Err(format!(
-                "`prim {name}` takes {} arguments but is given {}",
+                "`prim {}` takes {} arguments but is given {}",
+                name(),
                 row.params.len(),
                 args.len()
             ));
@@ -1438,7 +1583,8 @@ impl<'a> Context<'a> {
         for (index, (&arg, &expected)) in args.iter().zip(row.params).enumerate() {
             if !self.passes(arg, expected) {
                 return Err(format!(
-                    "argument {index} of `prim {name}` is {}, but the primitive takes {}",
+                    "argument {index} of `prim {}` is {}, but the primitive takes {}",
+                    name(),
                     self.typed_atom_text(arg),
                     expected.name()
                 ));
@@ -1447,9 +1593,10 @@ impl<'a> Context<'a> {
         let repr = self.repr(var);
         if !self.compatible(repr, row.ret) {
             return Err(format!(
-                "`{}` ({}) is bound to `prim {name}`, which returns {}",
+                "`{}` ({}) is bound to `prim {}`, which returns {}",
                 self.name(var),
                 self.repr_text(repr),
+                name(),
                 row.ret.name()
             ));
         }
@@ -1458,13 +1605,14 @@ impl<'a> Context<'a> {
         for (index, (&arg, &expected)) in args.iter().zip(row.param_marks).enumerate() {
             if !self.mark_passes(arg, expected) {
                 return Err(format!(
-                    "argument {index} of `prim {name}` is {}, but the primitive takes {}",
+                    "argument {index} of `prim {}` is {}, but the primitive takes {}",
+                    name(),
                     self.marked_atom_text(arg),
                     expected.name()
                 ));
             }
         }
-        self.bound_mark(var, row.ret_mark, || format!("`prim {name}`"))
+        self.bound_mark(var, row.ret_mark, || format!("`prim {}`", name()))
     }
 
     /// `con` のフィールドの数は、コンストラクタと同じである。束縛する変数の Repr は配置の Repr と同じで、宣言した

@@ -8,12 +8,18 @@ use std::hash::{BuildHasher, BuildHasherDefault, Hasher};
 use std::sync::Arc;
 
 use eml_extern::ExternType;
-use eml_hir::{
-    EffectId, ItemMap, NamesView, Program, SortedArg, TypeDef, TypeDefId, in_declaration_order,
-};
+use eml_hir::{EffectId, ItemMap, NamesView, ParamSort, Program, TypeDef, TypeDefId};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use crate::data::DataKind;
+use crate::walk::{PostOrder, Step};
+
+/// 1つの型のテキストの文字数の上限。文字はUnicodeのスカラー値で数える。長いテキストは最初の
+/// `TYPE_TEXT_LIMIT - 1`文字と`…`になる(docs/implementation/diagnostics.mdの「表示」)。
+pub const TYPE_TEXT_LIMIT: usize = 1024;
+
+/// 誤りの型と、誤りの末尾のrowの表示。
+pub(crate) const ERROR_TEXT: &str = "{error}";
 
 /// 書き出した型の矢印の線形性と、決まらなかった型変数の Kind
 /// (docs/spec/types.md の「書き出す型の形」)。
@@ -89,12 +95,7 @@ impl EffectLabel {
         types: &'a TypeStore,
         names: &'a dyn TypeNames,
     ) -> impl fmt::Display + 'a {
-        LabelDisplay {
-            label: self,
-            types,
-            names,
-            show: Show::Plain,
-        }
+        types.shown(Root::Label(self), names, Show::Plain)
     }
 }
 
@@ -463,12 +464,30 @@ impl TypeStore {
     /// 所 (誤りの跡) は比べない (docs/spec/core-ir.md の「食い違いがないことの検査」)。row の型引数は Kind に効かないので
     /// 比べない。
     pub fn lin_compatible(&self, a: TypeId, b: TypeId) -> bool {
-        self.pairs_lin_compatible(vec![(a, b)])
+        self.lin_compatible_with(a, b, &mut FxHashSet::default())
     }
 
-    /// 一番外側の矢印の線形性だけを比べない `lin_compatible`。宣言の参照は、一番外側の矢印が参照ごとの
-    /// 変数で、呼ばれる側のシグネチャの `Unr` と違ってよいため (docs/spec/types.md の「値を読む式の矢印の線形性」)。
-    pub fn lin_compatible_inner(&self, reference: TypeId, callee: TypeId) -> bool {
+    /// `proven`の組を確かめ済みとして飛ばす`lin_compatible`。食い違わなければ、たどった組を`proven`に足し、食い違えば
+    /// `proven`を呼ぶ前のままにする。だから`proven`には食い違わないと分かった組だけが入る。同じ表の型を何度も比べる
+    /// 呼び手は1つの集合を渡す。深い型を共有する型を繰り返し比べても、どの組も1回しかたどらないためである。
+    pub fn lin_compatible_with(
+        &self,
+        a: TypeId,
+        b: TypeId,
+        proven: &mut FxHashSet<(TypeId, TypeId)>,
+    ) -> bool {
+        self.pairs_lin_compatible(vec![(a, b)], proven)
+    }
+
+    /// 一番外側の矢印の線形性だけを比べない`lin_compatible_with`。宣言の参照は、一番外側の矢印が参照ごとの
+    /// 変数で、呼ばれる側のシグネチャの`Unr`と違ってよいため(docs/spec/types.mdの「値を読む式の矢印の線形性」)。
+    /// 一番外側の組は線形性を比べないので、`proven`には入れない。
+    pub fn lin_compatible_inner(
+        &self,
+        reference: TypeId,
+        callee: TypeId,
+        proven: &mut FxHashSet<(TypeId, TypeId)>,
+    ) -> bool {
         match (self.kind(reference), self.kind(callee)) {
             (
                 TypeKind::Fn {
@@ -483,20 +502,44 @@ impl TypeStore {
                     ret: other_ret,
                     ..
                 },
-            ) => self.pairs_lin_compatible(arrow_pairs(
-                (*param, effects, *ret),
-                (*other_param, other_effects, *other_ret),
-            )),
-            _ => self.lin_compatible(reference, callee),
+            ) => self.pairs_lin_compatible(
+                arrow_pairs(
+                    (*param, effects, *ret),
+                    (*other_param, other_effects, *other_ret),
+                ),
+                proven,
+            ),
+            _ => self.lin_compatible_with(reference, callee, proven),
         }
     }
 
-    fn pairs_lin_compatible(&self, mut stack: Vec<(TypeId, TypeId)>) -> bool {
-        let mut seen = FxHashSet::default();
+    fn pairs_lin_compatible(
+        &self,
+        stack: Vec<(TypeId, TypeId)>,
+        proven: &mut FxHashSet<(TypeId, TypeId)>,
+    ) -> bool {
+        let mut walked = Vec::new();
+        let compatible = self.walk_lin_pairs(stack, proven, &mut walked);
+        if !compatible {
+            for pair in walked {
+                proven.remove(&pair);
+            }
+        }
+        compatible
+    }
+
+    /// 組を深さ優先にたどり、初めて会った組を`proven`と`walked`に足す。食い違う組に会ったところで偽を返す。
+    fn walk_lin_pairs(
+        &self,
+        mut stack: Vec<(TypeId, TypeId)>,
+        proven: &mut FxHashSet<(TypeId, TypeId)>,
+        walked: &mut Vec<(TypeId, TypeId)>,
+    ) -> bool {
         while let Some((a, b)) = stack.pop() {
-            if !seen.insert((a, b)) {
+            if !proven.insert((a, b)) {
                 continue;
             }
+            walked.push((a, b));
             let pairs = match (self.kind(a), self.kind(b)) {
                 (TypeKind::Rigid(_), _) | (_, TypeKind::Rigid(_)) => continue,
                 (TypeKind::Flexible(k) | TypeKind::OpVar(_, k), _) => {
@@ -565,92 +608,110 @@ impl TypeStore {
 
     /// `ty` の `Rigid` を `subst` の型に置き換え、`OpVar` を `Flexible` に置き換えた型。`subst` にない名前の `Rigid`
     /// は残す。row の末尾は変えない。単相化が instance の型を作るのに使う (docs/spec/core-ir.md の「変換の規則」)。
-    pub fn substitute(&mut self, ty: TypeId, subst: &mut Substitution) -> TypeId {
-        if !self.info[ty.index()].vars && !self.info[ty.index()].kind_vars {
-            return ty;
+    pub fn substitute(&mut self, root: TypeId, subst: &mut Substitution) -> TypeId {
+        if !self.has_vars(root) {
+            return root;
         }
-        if let Some(&done) = subst.done.get(&ty) {
+        if let Some(&done) = subst.done.get(&root) {
             return done;
         }
-        let kind = match self.kind(ty).clone() {
-            TypeKind::Rigid(name) => {
-                let replaced = subst.vars.get(&name).copied().unwrap_or(ty);
-                subst.done.insert(ty, replaced);
-                return replaced;
+        let mut walk = PostOrder::new(root);
+        let mut children = Vec::new();
+        while let Some(step) = walk.next() {
+            match step {
+                Step::Enter(ty) => {
+                    if !self.has_vars(ty) || subst.done.contains_key(&ty) {
+                        continue;
+                    }
+                    let lin = match self.kind(ty) {
+                        TypeKind::Rigid(name) => {
+                            let replaced = subst.vars.get(name).copied().unwrap_or(ty);
+                            subst.done.insert(ty, replaced);
+                            continue;
+                        }
+                        // 節は操作がどの型で呼ばれても動くので、関数の型引数と名前が同じでも置き換えず、一様にする
+                        TypeKind::OpVar(_, lin) => *lin,
+                        TypeKind::Flexible(lin) => subst.evaluate(*lin),
+                        kind
+                        @ (TypeKind::Con { .. } | TypeKind::Tuple(_) | TypeKind::Fn { .. }) => {
+                            kind.for_each_child(|child| children.push(child));
+                            walk.expand(ty, children.drain(..));
+                            continue;
+                        }
+                        TypeKind::Error => {
+                            unreachable!("a type without variables is returned on entry")
+                        }
+                    };
+                    let flexible = self.flexible(lin);
+                    subst.done.insert(ty, flexible);
+                }
+                Step::Leave(ty) => {
+                    let substituted = |child: TypeId| {
+                        if self.has_vars(child) {
+                            subst.done[&child]
+                        } else {
+                            child
+                        }
+                    };
+                    let labels = |labels: &[EffectLabel]| -> Vec<EffectLabel> {
+                        labels
+                            .iter()
+                            .map(|label| EffectLabel {
+                                id: label.id,
+                                args: label.args.iter().map(|&arg| substituted(arg)).collect(),
+                            })
+                            .collect()
+                    };
+                    let kind = match self.kind(ty) {
+                        TypeKind::Con { id, args, rows } => TypeKind::Con {
+                            id: *id,
+                            args: args.iter().map(|&arg| substituted(arg)).collect(),
+                            rows: rows
+                                .iter()
+                                .map(|row| RowType {
+                                    effects: labels(&row.effects),
+                                    tail: row.tail.clone(),
+                                })
+                                .collect(),
+                        },
+                        TypeKind::Tuple(elements) => TypeKind::Tuple(
+                            elements
+                                .iter()
+                                .map(|&element| substituted(element))
+                                .collect(),
+                        ),
+                        TypeKind::Fn {
+                            param,
+                            lin,
+                            effects,
+                            tail,
+                            ret,
+                        } => TypeKind::Fn {
+                            param: substituted(*param),
+                            lin: subst.evaluate(*lin),
+                            effects: labels(effects),
+                            tail: tail.clone(),
+                            ret: substituted(*ret),
+                        },
+                        TypeKind::Rigid(_)
+                        | TypeKind::OpVar(_, _)
+                        | TypeKind::Flexible(_)
+                        | TypeKind::Error => unreachable!("a leaf is substituted on entry"),
+                    };
+                    let substituted = self.intern(kind);
+                    subst.done.insert(ty, substituted);
+                }
             }
-            // 節は操作がどの型で呼ばれても動くので、関数の型引数と名前が同じでも置き換えず、一様にする
-            TypeKind::OpVar(_, lin) => {
-                let flexible = self.flexible(lin);
-                subst.done.insert(ty, flexible);
-                return flexible;
-            }
-            TypeKind::Flexible(lin) => {
-                let flexible = self.flexible(subst.evaluate(lin));
-                subst.done.insert(ty, flexible);
-                return flexible;
-            }
-            TypeKind::Con { id, args, rows } => TypeKind::Con {
-                id,
-                args: args
-                    .into_iter()
-                    .map(|arg| self.substitute(arg, subst))
-                    .collect(),
-                rows: rows
-                    .into_iter()
-                    .map(|row| RowType {
-                        effects: self.substitute_labels(row.effects, subst),
-                        tail: row.tail,
-                    })
-                    .collect(),
-            },
-            TypeKind::Tuple(elements) => TypeKind::Tuple(
-                elements
-                    .into_iter()
-                    .map(|element| self.substitute(element, subst))
-                    .collect(),
-            ),
-            TypeKind::Fn {
-                param,
-                lin,
-                effects,
-                tail,
-                ret,
-            } => TypeKind::Fn {
-                param: self.substitute(param, subst),
-                lin: subst.evaluate(lin),
-                effects: self.substitute_labels(effects, subst),
-                tail,
-                ret: self.substitute(ret, subst),
-            },
-            TypeKind::Error => {
-                unreachable!("a type without variables is returned before the match")
-            }
-        };
-        let substituted = self.intern(kind);
-        subst.done.insert(ty, substituted);
-        substituted
+        }
+        subst.done[&root]
     }
 
-    fn substitute_labels(
-        &mut self,
-        labels: Vec<EffectLabel>,
-        subst: &mut Substitution,
-    ) -> Vec<EffectLabel> {
-        labels
-            .into_iter()
-            .map(|label| EffectLabel {
-                id: label.id,
-                args: label
-                    .args
-                    .into_iter()
-                    .map(|arg| self.substitute(arg, subst))
-                    .collect(),
-            })
-            .collect()
+    /// 代入が書き換えうる型か。型変数もKind変数も含まない型は、そのまま使う。
+    fn has_vars(&self, ty: TypeId) -> bool {
+        self.info[ty.index()].vars || self.info[ty.index()].kind_vars
     }
 
-    /// 表示が `limit` 文字以下ならその文字列、超えたら `None`。表示は型を木としてたどるので、部分を共有する型では
-    /// 長さが表の大きさの指数になる。上限を超えた時点で書くのをやめ、費用を `limit` に比例させる。
+    /// 表示が`limit`文字以下ならその文字列、超えたら`None`。
     #[cfg(test)]
     pub(crate) fn display_bounded(
         &self,
@@ -658,27 +719,22 @@ impl TypeStore {
         names: &dyn TypeNames,
         limit: usize,
     ) -> Option<String> {
-        self.bounded(self.display(id, names), limit)
+        let (text, whole) = self.write_text(Root::Type(id), names, Show::Plain, limit);
+        whole.then_some(text)
     }
 
-    /// instance の名前に使う上限つきの表示。矢印の線形性に加えて、`Flexible` と `OpVar` の Kind も書く。Kind だけが
-    /// 違う型を同じ文字列にしないためである。item の名前は、後の入力で変わらない表 `names` から引く
-    /// (docs/spec/core-ir.md の「変換の規則」)。
+    /// instanceの名前に使う上限つきの表示。矢印の線形性に加えて、`Flexible`と`OpVar`のKindも書く。Kindだけが
+    /// 違う型を同じ文字列にしないためである。itemの名前は、後の入力で変わらない表`names`から引く
+    /// (docs/spec/core-ir.mdの「変換の規則」)。表示が`limit`文字を超えたら`None`を返す。切ったテキストは名前に
+    /// できないからである。
     pub fn display_name_bounded(
         &self,
         id: TypeId,
         names: &dyn TypeNames,
         limit: usize,
     ) -> Option<String> {
-        self.bounded(
-            TypeDisplay {
-                id,
-                types: self,
-                names,
-                show: Show::Kinds,
-            },
-            limit,
-        )
+        let (text, whole) = self.write_text(Root::Type(id), names, Show::Kinds, limit);
+        whole.then_some(text)
     }
 
     /// 診断の表示と違い、矢印の線形性を書く。
@@ -687,12 +743,7 @@ impl TypeStore {
         id: TypeId,
         names: &'a dyn TypeNames,
     ) -> impl fmt::Display + 'a {
-        TypeDisplay {
-            id,
-            types: self,
-            names,
-            show: Show::Arrows,
-        }
+        self.shown(Root::Type(id), names, Show::Arrows)
     }
 
     /// `display_linear` に加えて、`Flexible` と `OpVar` の Kind も名前の後に同じ印で書く。テストのダンプが使う。
@@ -701,30 +752,142 @@ impl TypeStore {
         id: TypeId,
         names: &'a dyn TypeNames,
     ) -> impl fmt::Display + 'a {
-        TypeDisplay {
-            id,
+        self.shown(Root::Type(id), names, Show::Kinds)
+    }
+
+    pub fn display<'a>(&'a self, id: TypeId, names: &'a dyn TypeNames) -> impl fmt::Display + 'a {
+        self.shown(Root::Type(id), names, Show::Plain)
+    }
+
+    fn shown<'a>(&'a self, root: Root<'a>, names: &'a dyn TypeNames, show: Show) -> Shown<'a> {
+        Shown {
+            root,
             types: self,
             names,
-            show: Show::Kinds,
+            show,
         }
     }
 
-    fn bounded(&self, shown: impl fmt::Display, limit: usize) -> Option<String> {
-        let mut out = Bounded {
+    /// `root`のテキストを`limit`文字まで書き、テキストと、それが全体かを返す。型は部分を共有するので、木として
+    /// 書いたテキストは表の大きさの指数の長さになりうる。そのため、フレームのスタックの上の1つのループで書き、上限に
+    /// 届いたら止める。どのフレームも定数個のフレームを積むか文字を書き、文字を書かずに続けて下りるのは定数段までなので、
+    /// 時間もスタックも`limit`に比例する(docs/implementation/architecture.mdの「`eml_types`の内部」)。
+    fn write_text<'a>(
+        &'a self,
+        root: Root<'a>,
+        names: &'a dyn TypeNames,
+        show: Show,
+        limit: usize,
+    ) -> (String, bool) {
+        let mut text = Text {
             text: String::new(),
             chars: 0,
             limit,
         };
-        fmt::write(&mut out, format_args!("{shown}")).ok()?;
-        Some(out.text)
+        let mut frames = Vec::new();
+        match root {
+            Root::Type(id) => frames.push(Frame::Type(id, Place::Bare)),
+            Root::Label(label) => push_label(&mut frames, label, names),
+        }
+        while let Some(frame) = frames.pop() {
+            let written = match frame {
+                Frame::Lit(lit) => text.push(lit),
+                Frame::Name(name) => text.push(&name),
+                Frame::Type(id, place) => {
+                    self.expand(id, place, names, show, &mut frames, &mut text)
+                }
+                Frame::List(sep, items) => match items.split() {
+                    None => Some(()),
+                    Some((item, rest)) => {
+                        frames.push(Frame::List(sep, rest));
+                        match item {
+                            Item::Type(id, place) => frames.push(Frame::Type(id, place)),
+                            Item::Label(label) => push_label(&mut frames, label, names),
+                            Item::Row(row) => push_row(&mut frames, &row.effects, &row.tail, names),
+                        }
+                        text.push(sep)
+                    }
+                },
+            };
+            if written.is_none() {
+                return (text.text, false);
+            }
+        }
+        (text.text, true)
     }
 
-    pub fn display<'a>(&'a self, id: TypeId, names: &'a dyn TypeNames) -> impl fmt::Display + 'a {
-        TypeDisplay {
-            id,
-            types: self,
-            names,
-            show: Show::Plain,
+    /// 型のフレームを開く。頭のテキストをすぐ書き、残りを逆の順にフレームに積む。
+    fn expand<'a>(
+        &'a self,
+        id: TypeId,
+        place: Place,
+        names: &'a dyn TypeNames,
+        show: Show,
+        frames: &mut Vec<Frame<'a>>,
+        text: &mut Text,
+    ) -> Option<()> {
+        let kind = self.kind(id);
+        let parens = match (place, kind) {
+            (Place::Bare, _) => false,
+            (_, TypeKind::Fn { .. }) => true,
+            (Place::Param, _) => false,
+            (Place::Arg, TypeKind::Con { args, rows, .. }) => !args.is_empty() || !rows.is_empty(),
+            (Place::Arg, _) => false,
+        };
+        if parens {
+            frames.push(Frame::Lit(")"));
+            text.push("(")?;
+        }
+        match kind {
+            TypeKind::Con { id, args, rows } => {
+                frames.push(Frame::List(
+                    " ",
+                    Items::Args(&self.data_kinds[*id].sorts, args, rows),
+                ));
+                text.push(&names.ty(*id))
+            }
+            TypeKind::Tuple(elements) => match elements.split_first() {
+                None => text.push(&names.unit()),
+                Some((&first, rest)) => {
+                    frames.push(Frame::Lit(")"));
+                    frames.push(Frame::List(", ", Items::Types(rest, Place::Bare)));
+                    frames.push(Frame::Type(first, Place::Bare));
+                    text.push("(")
+                }
+            },
+            TypeKind::Fn {
+                param,
+                lin,
+                effects,
+                tail,
+                ret,
+            } => {
+                frames.push(Frame::Type(*ret, Place::Bare));
+                // 空の閉じたrowは書かない。省略したrowが`<>`だから(docs/spec/types.md)
+                if !effects.is_empty() || tail.is_some() {
+                    frames.push(Frame::Lit(" "));
+                    push_row(frames, effects, tail, names);
+                }
+                frames.push(Frame::Lit(" -> "));
+                frames.push(Frame::Type(*param, Place::Param));
+                // 印は関数型の頭に書く。`Plain`が書くのは表面の構文にある`once`だけ
+                match (show, *lin) {
+                    (Show::Plain, Lin::Lin) => text.push("once "),
+                    (Show::Plain, _) | (_, Lin::Unr) => Some(()),
+                    _ => text.push(&format!("{} ", mark(*lin))),
+                }
+            }
+            TypeKind::OpVar(name, kind) if show == Show::Kinds => {
+                text.push(name)?;
+                text.push(&kind_mark(*kind))
+            }
+            TypeKind::Flexible(kind) if show == Show::Kinds => {
+                text.push("_")?;
+                text.push(&kind_mark(*kind))
+            }
+            TypeKind::Rigid(name) | TypeKind::OpVar(name, _) => text.push(name),
+            TypeKind::Flexible(_) => text.push("_"),
+            TypeKind::Error => text.push(ERROR_TEXT),
         }
     }
 
@@ -808,199 +971,151 @@ fn kind_mark(lin: Lin) -> String {
     }
 }
 
-struct LabelDisplay<'a> {
-    label: &'a EffectLabel,
+/// テキストの根。型か、rowのラベル1つである。
+#[derive(Clone, Copy)]
+enum Root<'a> {
+    Type(TypeId),
+    Label(&'a EffectLabel),
+}
+
+/// 根のテキストを`TYPE_TEXT_LIMIT`文字で切って書く`Display`。
+struct Shown<'a> {
+    root: Root<'a>,
     types: &'a TypeStore,
     names: &'a dyn TypeNames,
     show: Show,
 }
 
-impl fmt::Display for LabelDisplay<'_> {
+impl fmt::Display for Shown<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.names.effect(self.label.id))?;
-        for &arg in &self.label.args {
-            write!(f, " {}", atomic(self.types, arg, self.names, self.show))?;
+        let (mut text, whole) =
+            self.types
+                .write_text(self.root, self.names, self.show, TYPE_TEXT_LIMIT);
+        if !whole {
+            text.pop();
+            text.push('…');
         }
-        Ok(())
+        f.write_str(&text)
     }
 }
 
-struct TypeDisplay<'a> {
-    id: TypeId,
-    types: &'a TypeStore,
-    names: &'a dyn TypeNames,
-    show: Show,
+/// 型を置いた位置。括弧で囲むかを決める。
+#[derive(Clone, Copy)]
+enum Place {
+    /// 囲まない。テキストの全体、タプルの要素、矢印の結果である。
+    Bare,
+    /// 矢印の引数。関数型を囲む。
+    Param,
+    /// 型の適用とラベルの引数。関数型と、引数を持つ型の適用を囲む。
+    Arg,
 }
 
-impl TypeDisplay<'_> {
-    fn child(&self, id: TypeId) -> TypeDisplay<'_> {
-        TypeDisplay { id, ..*self }
-    }
+/// 表示のスタックのフレーム。
+enum Frame<'a> {
+    Lit(&'static str),
+    Name(Cow<'a, str>),
+    Type(TypeId, Place),
+    /// 書きかけの列。まだ書いていない要素を、それぞれ`sep`の後に書く。
+    List(&'static str, Items<'a>),
+}
 
-    /// row を `<…>` の形で書く。
-    fn row(
-        &self,
-        f: &mut fmt::Formatter<'_>,
-        effects: &[EffectLabel],
-        tail: &Option<RowTail>,
-    ) -> fmt::Result {
-        let tail = match tail {
-            Some(RowTail::Rigid(name)) => Some(name.as_str()),
-            Some(RowTail::Flexible) => Some("_"),
-            Some(RowTail::Error) => Some("{error}"),
-            None => None,
-        };
-        f.write_str("<")?;
-        for (index, label) in effects.iter().enumerate() {
-            if index > 0 {
-                f.write_str(", ")?;
+/// 書きかけの列の、まだ書いていない要素。
+#[derive(Clone, Copy)]
+enum Items<'a> {
+    Types(&'a [TypeId], Place),
+    Labels(&'a [EffectLabel]),
+    /// 型構成子の型の引数とrowの引数。宣言の順に混ぜて書く(docs/spec/types.mdの「rowの型引数」)。
+    Args(&'a [ParamSort], &'a [TypeId], &'a [RowType]),
+}
+
+enum Item<'a> {
+    Type(TypeId, Place),
+    Label(&'a EffectLabel),
+    Row(&'a RowType),
+}
+
+impl<'a> Items<'a> {
+    fn split(self) -> Option<(Item<'a>, Items<'a>)> {
+        match self {
+            Items::Types(types, place) => {
+                let (&first, rest) = types.split_first()?;
+                Some((Item::Type(first, place), Items::Types(rest, place)))
             }
-            write!(
-                f,
-                "{}",
-                LabelDisplay {
-                    label,
-                    types: self.types,
-                    names: self.names,
-                    show: self.show,
-                }
-            )?;
-        }
-        match tail {
-            Some(tail) if effects.is_empty() => f.write_str(tail)?,
-            Some(tail) => write!(f, " | {tail}")?,
-            None => {}
-        }
-        f.write_str(">")
-    }
-}
-
-impl fmt::Display for TypeDisplay<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (types, names, show) = (self.types, self.names, self.show);
-        match types.kind(self.id) {
-            TypeKind::Con { id, args, rows } => {
-                f.write_str(&names.ty(*id))?;
-                let sorts = &types.data_kinds[*id].sorts;
-                for arg in in_declaration_order(sorts, args, rows) {
-                    match arg {
-                        SortedArg::Type(&arg) => write!(f, " {}", atomic(types, arg, names, show))?,
-                        // 型の引数の row は、空でも `<>` と書く。row の位置が見て分かるようにするため
-                        // (docs/spec/types.md の「row の型引数」)
-                        SortedArg::Row(row) => {
-                            f.write_str(" ")?;
-                            self.row(f, &row.effects, &row.tail)?;
-                        }
+            Items::Labels(labels) => {
+                let (first, rest) = labels.split_first()?;
+                Some((Item::Label(first), Items::Labels(rest)))
+            }
+            Items::Args(sorts, args, rows) => {
+                let (sort, sorts) = sorts.split_first()?;
+                match sort {
+                    ParamSort::Type => {
+                        let (&first, args) = args.split_first()?;
+                        Some((
+                            Item::Type(first, Place::Arg),
+                            Items::Args(sorts, args, rows),
+                        ))
+                    }
+                    ParamSort::Row => {
+                        let (first, rows) = rows.split_first()?;
+                        Some((Item::Row(first), Items::Args(sorts, args, rows)))
                     }
                 }
-                Ok(())
             }
-            TypeKind::Tuple(elements) if elements.is_empty() => f.write_str(&names.unit()),
-            TypeKind::Tuple(elements) => {
-                f.write_str("(")?;
-                for (index, &ty) in elements.iter().enumerate() {
-                    if index > 0 {
-                        f.write_str(", ")?;
-                    }
-                    write!(f, "{}", self.child(ty))?;
-                }
-                f.write_str(")")
-            }
-            TypeKind::Fn {
-                param,
-                lin,
-                effects,
-                tail,
-                ret,
-            } => {
-                // 印は関数型の頭に書く。`Plain` が書くのは表面の構文にある `once` だけ
-                let head = match (show, *lin) {
-                    (Show::Plain, Lin::Lin) => mark(*lin),
-                    (Show::Plain, _) | (_, Lin::Unr) => String::new(),
-                    _ => mark(*lin),
-                };
-                if !head.is_empty() {
-                    write!(f, "{head} ")?;
-                }
-                if matches!(types.kind(*param), TypeKind::Fn { .. }) {
-                    write!(f, "({})", self.child(*param))?;
-                } else {
-                    write!(f, "{}", self.child(*param))?;
-                }
-                f.write_str(" -> ")?;
-                // 空の閉じた row は書かない。省略した row が `<>` だから (docs/spec/types.md)
-                if !effects.is_empty() || tail.is_some() {
-                    self.row(f, effects, tail)?;
-                    f.write_str(" ")?;
-                }
-                write!(f, "{}", self.child(*ret))
-            }
-            TypeKind::OpVar(name, kind) if show == Show::Kinds => {
-                write!(f, "{name}{}", kind_mark(*kind))
-            }
-            TypeKind::Flexible(kind) if show == Show::Kinds => write!(f, "_{}", kind_mark(*kind)),
-            TypeKind::Rigid(name) | TypeKind::OpVar(name, _) => f.write_str(name),
-            TypeKind::Flexible(_) => f.write_str("_"),
-            TypeKind::Error => f.write_str("{error}"),
         }
     }
 }
 
-/// 型の適用の引数の位置に置く形。関数型と、引数を持つ型の適用は括弧で囲む。途中の文字列を作らずに書く。
-struct Atomic<'a> {
-    id: TypeId,
-    types: &'a TypeStore,
-    names: &'a dyn TypeNames,
-    show: Show,
+/// ラベル`名前 引数…`のフレームを積む。
+fn push_label<'a>(frames: &mut Vec<Frame<'a>>, label: &'a EffectLabel, names: &'a dyn TypeNames) {
+    frames.push(Frame::List(" ", Items::Types(&label.args, Place::Arg)));
+    frames.push(Frame::Name(names.effect(label.id)));
 }
 
-impl fmt::Display for Atomic<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let shown = TypeDisplay {
-            id: self.id,
-            types: self.types,
-            names: self.names,
-            show: self.show,
-        };
-        match self.types.kind(self.id) {
-            TypeKind::Fn { .. } => write!(f, "({shown})"),
-            TypeKind::Con { args, rows, .. } if !args.is_empty() || !rows.is_empty() => {
-                write!(f, "({shown})")
-            }
-            _ => write!(f, "{shown}"),
+/// rowの`<…>`のフレームを積む。
+fn push_row<'a>(
+    frames: &mut Vec<Frame<'a>>,
+    effects: &'a [EffectLabel],
+    tail: &'a Option<RowTail>,
+    names: &'a dyn TypeNames,
+) {
+    frames.push(Frame::Lit(">"));
+    let tail = match tail {
+        Some(RowTail::Rigid(name)) => Some(Frame::Name(Cow::Borrowed(name))),
+        Some(RowTail::Flexible) => Some(Frame::Lit("_")),
+        Some(RowTail::Error) => Some(Frame::Lit(ERROR_TEXT)),
+        None => None,
+    };
+    if let Some(tail) = tail {
+        frames.push(tail);
+        if !effects.is_empty() {
+            frames.push(Frame::Lit(" | "));
         }
     }
-}
-
-fn atomic<'a>(
-    types: &'a TypeStore,
-    id: TypeId,
-    names: &'a dyn TypeNames,
-    show: Show,
-) -> Atomic<'a> {
-    Atomic {
-        id,
-        types,
-        names,
-        show,
+    if let Some((first, rest)) = effects.split_first() {
+        frames.push(Frame::List(", ", Items::Labels(rest)));
+        push_label(frames, first, names);
     }
+    frames.push(Frame::Lit("<"));
 }
 
-/// `limit` 文字を超えると書き込みを断る書き込み先。断ると、表示は `?` で途中から戻る。
-struct Bounded {
+/// `limit`文字までのテキスト。
+struct Text {
     text: String,
     chars: usize,
     limit: usize,
 }
 
-impl fmt::Write for Bounded {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        self.chars += s.chars().count();
-        if self.chars > self.limit {
-            return Err(fmt::Error);
+impl Text {
+    /// `s`を書く。上限を超える文字があれば、上限までを書いて`None`を返す。
+    fn push(&mut self, s: &str) -> Option<()> {
+        for c in s.chars() {
+            if self.chars == self.limit {
+                return None;
+            }
+            self.text.push(c);
+            self.chars += 1;
         }
-        self.text.push_str(s);
-        Ok(())
+        Some(())
     }
 }
 
@@ -1214,6 +1329,52 @@ mod tests {
         assert_eq!(types.substitute(ty, &mut subst), ty);
     }
 
+    /// テストのスレッドのスタックでは、再帰する歩きなら溢れる深さ
+    const DEEP: usize = 1 << 18;
+
+    #[test]
+    fn deep_substitute_does_not_recurse() {
+        let program = program();
+        let state = effect(&program, "State");
+        let mut types = TypeStore::for_program(&program);
+        let int = types.int();
+        let mut ty = rigid(&mut types, "a");
+        // 型の子とラベルの型引数の両方の辺を通る
+        for level in 0..DEEP {
+            ty = match level % 3 {
+                0 => function(&mut types, int, ty),
+                1 => types.intern(TypeKind::Tuple(vec![ty])),
+                _ => types.intern(TypeKind::Fn {
+                    param: int,
+                    lin: Lin::Unr,
+                    effects: vec![EffectLabel {
+                        id: state,
+                        args: vec![ty],
+                    }],
+                    tail: None,
+                    ret: int,
+                }),
+            };
+        }
+        let string = types.string();
+        let mut subst = Substitution::new([("a".to_string(), string)], Vec::new());
+        let mut substituted = types.substitute(ty, &mut subst);
+        assert!(!types.contains_type_vars(substituted));
+        let mut nodes = 0;
+        loop {
+            substituted = match types.kind(substituted) {
+                TypeKind::Fn { effects, ret, .. } => match effects.first() {
+                    Some(label) => label.args[0],
+                    None => *ret,
+                },
+                TypeKind::Tuple(elements) => elements[0],
+                _ => break,
+            };
+            nodes += 1;
+        }
+        assert_eq!((nodes, substituted), (DEEP, string));
+    }
+
     #[test]
     fn a_shared_type_is_substituted_once_per_node() {
         // `t(i) = t(i-1) -> t(i-1)` は木として 2^i の大きさだが、表には i 個の節点しかない。指数の時間なら終わらない
@@ -1253,6 +1414,171 @@ mod tests {
         assert_eq!(
             types.display_bounded(ty, &program.names.view(None), 64),
             None
+        );
+    }
+
+    #[test]
+    fn a_text_at_the_limit_is_whole() {
+        let program = program();
+        let mut types = TypeStore::for_program(&program);
+        // `a…a -> b`はちょうど`TYPE_TEXT_LIMIT`文字である
+        let param = rigid(&mut types, &"a".repeat(TYPE_TEXT_LIMIT - 5));
+        let ret = rigid(&mut types, "b");
+        let ty = function(&mut types, param, ret);
+        let text = types.display(ty, &program.names.view(None)).to_string();
+        assert_eq!(text, format!("{} -> b", "a".repeat(TYPE_TEXT_LIMIT - 5)));
+        assert_eq!(text.chars().count(), TYPE_TEXT_LIMIT);
+    }
+
+    #[test]
+    fn a_text_over_the_limit_ends_with_an_ellipsis() {
+        let program = program();
+        let mut types = TypeStore::for_program(&program);
+        // `TYPE_TEXT_LIMIT + 1`文字の`a…a -> b`は、最初の`TYPE_TEXT_LIMIT - 1`文字と`…`になる
+        let param = rigid(&mut types, &"a".repeat(TYPE_TEXT_LIMIT - 4));
+        let ret = rigid(&mut types, "b");
+        let ty = function(&mut types, param, ret);
+        let names = &program.names.view(None);
+        let text = format!("{} ->…", "a".repeat(TYPE_TEXT_LIMIT - 4));
+        assert_eq!(types.display(ty, names).to_string(), text);
+        assert_eq!(text.chars().count(), TYPE_TEXT_LIMIT);
+        // どの表示も同じ上限で切る
+        assert_eq!(types.display_linear(ty, names).to_string(), text);
+        assert_eq!(types.display_kinds(ty, names).to_string(), text);
+        let state = effect(&program, "State");
+        let label = EffectLabel {
+            id: state,
+            args: vec![param],
+        };
+        let shown = label.display(&types, names).to_string();
+        assert_eq!(shown.chars().count(), TYPE_TEXT_LIMIT);
+        assert!(shown.starts_with("State aaa") && shown.ends_with("a…"));
+    }
+
+    #[test]
+    fn non_ascii_names_are_counted_as_characters() {
+        let program = program();
+        let mut types = TypeStore::for_program(&program);
+        let names = &program.names.view(None);
+        let whole = rigid(&mut types, &"α".repeat(TYPE_TEXT_LIMIT));
+        assert_eq!(
+            types.display(whole, names).to_string(),
+            "α".repeat(TYPE_TEXT_LIMIT)
+        );
+        let over = rigid(&mut types, &"α".repeat(TYPE_TEXT_LIMIT + 1));
+        assert_eq!(
+            types.display(over, names).to_string(),
+            format!("{}…", "α".repeat(TYPE_TEXT_LIMIT - 1))
+        );
+    }
+
+    #[test]
+    fn a_deep_type_is_displayed_without_recursion() {
+        let program = program();
+        let state = effect(&program, "State");
+        let mut types = TypeStore::for_program(&program);
+        let int = types.int();
+        let mut ty = rigid(&mut types, "a");
+        // 矢印の引数、タプルの要素、ラベルの型引数の3つの位置を通る
+        for level in 0..DEEP {
+            ty = match level % 3 {
+                0 => function(&mut types, ty, int),
+                1 => types.intern(TypeKind::Tuple(vec![ty, int])),
+                _ => types.intern(TypeKind::Fn {
+                    param: int,
+                    lin: Lin::Unr,
+                    effects: vec![EffectLabel {
+                        id: state,
+                        args: vec![ty],
+                    }],
+                    tail: None,
+                    ret: int,
+                }),
+            };
+        }
+        let text = types.display(ty, &program.names.view(None)).to_string();
+        assert_eq!(text.chars().count(), TYPE_TEXT_LIMIT);
+        assert!(text.starts_with("(Int -> <State ((") && text.ends_with('…'));
+    }
+
+    #[test]
+    fn a_doubling_type_is_displayed_in_bounded_work() {
+        // `t(i) = t(i-1) -> t(i-1)`は木として2^200の長さだが、表示は上限までしか書かない
+        let program = program();
+        let mut types = TypeStore::for_program(&program);
+        let mut ty = rigid(&mut types, "t");
+        for _ in 0..200 {
+            ty = function(&mut types, ty, ty);
+        }
+        let text = types.display(ty, &program.names.view(None)).to_string();
+        assert_eq!(text.chars().count(), TYPE_TEXT_LIMIT);
+        assert!(text.starts_with("((((") && text.ends_with('…'));
+    }
+
+    /// 表示のための書き出し(`Exporter::for_text`)が頼る性質。どの節点も、最初の子より前に書き出しが使う文字数以上を
+    /// 書く。型構成子は名前と、引数があれば区切りの` `、括弧の要る位置の矢印は`(`、タプルは`(`である。素の位置(根、
+    /// タプルの要素、矢印の戻り)の矢印は何も書かずに引数から書き始め、その引数は括弧か名前から始まる。型構成子は、
+    /// 型引数とrowの型引数を宣言の順に混ぜて書く。
+    #[test]
+    fn each_node_but_a_bare_arrow_writes_before_its_first_child() {
+        let program = crate::test_program(
+            "effect State s where\n  get : Unit -> s\n\ndata Iter <e> a =\n  | Done\n  | More a (once Unit -> <e> Iter <e> a)",
+        );
+        let state = effect(&program, "State");
+        let iter = program
+            .types()
+            .find(|(_, def)| def.name == "Iter")
+            .map(|(id, _)| id)
+            .unwrap();
+        let mut types = TypeStore::for_program(&program);
+        let names = &program.names.view(None);
+        let (x, y, unit) = (rigid(&mut types, "x"), rigid(&mut types, "y"), types.unit());
+        let error = types.error();
+        let flexible = types.flexible(Lin::Poly);
+        let arrow = function(&mut types, x, y);
+        let list_arrow = con(&mut types, program.lang.list, vec![arrow]);
+        let in_param = function(&mut types, arrow, y);
+        let in_ret = function(&mut types, x, arrow);
+        let in_tuple = types.intern(TypeKind::Tuple(vec![arrow, unit]));
+        let in_label = types.intern(TypeKind::Fn {
+            param: unit,
+            lin: Lin::Unr,
+            effects: vec![EffectLabel {
+                id: state,
+                args: vec![arrow],
+            }],
+            tail: None,
+            ret: unit,
+        });
+        let mixed = types.intern(TypeKind::Con {
+            id: iter,
+            args: vec![y],
+            rows: vec![RowType {
+                effects: vec![EffectLabel {
+                    id: state,
+                    args: vec![x],
+                }],
+                tail: None,
+            }],
+        });
+        let shown: Vec<String> = [
+            list_arrow, in_param, in_ret, in_tuple, in_label, mixed, flexible, error,
+        ]
+        .into_iter()
+        .map(|ty| types.display(ty, names).to_string())
+        .collect();
+        assert_eq!(
+            shown,
+            [
+                "List (x -> y)",
+                "(x -> y) -> y",
+                "x -> x -> y",
+                "(x -> y, Unit)",
+                "Unit -> <State (x -> y)> Unit",
+                "Iter <State x> y",
+                "_",
+                "{error}",
+            ]
         );
     }
 
@@ -1471,5 +1797,32 @@ mod tests {
         for (x, y, expected) in table {
             assert_eq!(types.lin_compatible(x, y), expected, "{x:?} {y:?}");
         }
+    }
+
+    /// 1つの集合を渡し続けても答えは変わらない。食い違ったときは、たどった組を集合に残さないので、2回目も偽になる。
+    #[test]
+    fn lin_compatible_with_keeps_only_compatible_pairs() {
+        let program = crate::test_program("");
+        let mut types = TypeStore::for_program(&program);
+        let int = types.int();
+        let unr = arrow(&mut types, Lin::Unr, int, int);
+        let lin = arrow(&mut types, Lin::Lin, int, int);
+        let poly = arrow(&mut types, Lin::Poly, int, int);
+        let takes_unr = arrow(&mut types, Lin::Unr, unr, int);
+        let takes_lin = arrow(&mut types, Lin::Unr, lin, int);
+        let takes_poly = arrow(&mut types, Lin::Unr, poly, int);
+        let mut proven = FxHashSet::default();
+        for _ in 0..2 {
+            assert!(!types.lin_compatible_with(takes_unr, takes_lin, &mut proven));
+            assert!(types.lin_compatible_with(takes_poly, takes_lin, &mut proven));
+        }
+        assert!(!proven.contains(&(takes_unr, takes_lin)));
+        assert!(!proven.contains(&(unr, lin)));
+        assert!(proven.contains(&(takes_poly, takes_lin)));
+        assert!(proven.contains(&(poly, lin)));
+        // 一番外側の矢印の線形性を比べない`lin_compatible_inner`は、その組を集合に入れない
+        assert!(types.lin_compatible_inner(unr, lin, &mut proven));
+        assert!(!proven.contains(&(unr, lin)));
+        assert!(proven.contains(&(int, int)));
     }
 }

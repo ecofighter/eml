@@ -1,7 +1,7 @@
 use std::ops::Deref;
 
 use crate::unwind::{self, Unwinds};
-use crate::{Program, VerifyError};
+use crate::{Program, Refusal, limits};
 
 /// エンジンが実行してよいと約束されたLIRと、その関数ごとの巻き戻しの表。エンジンのエントリはこの型だけを受け取る
 /// (docs/spec/lir.mdの「エンジンの約束」)。
@@ -13,15 +13,17 @@ pub struct Trusted {
 }
 
 impl Trusted {
-    /// どのビルドでも、プログラムを所有の段のverifierで確かめ、同じ走査で関数ごとの巻き戻しの表を作る。verifierが拒む
-    /// プログラムは、その誤りで断る。
+    /// どのビルドでも、プログラムの上限(`limits`)を確かめてから所有の段のverifierで確かめ、同じ走査で関数ごとの
+    /// 巻き戻しの表を作る。上限を超えるプログラムは`Refusal::Limit`で、verifierが拒むプログラムは`Refusal::Invalid`で
+    /// 断る。
     ///
     /// # Safety
     ///
     /// `program`はdocs/spec/lir.mdの「実行の前提」のうちverifierが確かめられない前提をすべて満たす (約束P1、
     /// docs/spec/lir.mdの「エンジンの約束」)。
-    pub unsafe fn new(program: Program) -> Result<Trusted, VerifyError> {
-        let unwinds = unwind::verified(&program)?;
+    pub unsafe fn new(program: Program) -> Result<Trusted, Refusal> {
+        limits(&program).map_err(Refusal::Limit)?;
+        let unwinds = unwind::verified(&program).map_err(Refusal::Invalid)?;
         Ok(Trusted { program, unwinds })
     }
 

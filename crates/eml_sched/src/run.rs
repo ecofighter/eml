@@ -1176,7 +1176,7 @@ fn stop_of(bits: u32) -> Option<Stop> {
     }
 }
 
-/// `Signs::current`の、項を動かしていない値。セルの番号の即値は、使い切ったgenerationを持たないので、これにならない。
+/// `Signs::current`の、項を動かしていない値。セルの番号は、使い切ったgenerationを持たないので、これにならない。
 pub const NO_CELL: u64 = u64::MAX;
 
 /// 仕事が動く間の`Signs::current`の上半分。下半分は、仕事を取った一覧のworkerの番号である。セルの番号は使い切った世代を
@@ -1230,7 +1230,7 @@ impl Signs {
         }
     }
 
-    /// worker `k`が動かしている項。タスクのセルの番号の即値か、仕事では`JOB_TAG`と仕事を取った一覧のworkerの番号の和、
+    /// worker `k`が動かしている項。タスクのセルの番号か、仕事では`JOB_TAG`と仕事を取った一覧のworkerの番号の和、
     /// どちらでもなければ`NO_CELL`である。
     pub fn current(&self, k: u32) -> u64 {
         self.signs[k as usize].current.load(Ordering::Relaxed)

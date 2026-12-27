@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 見張りの行のプログラムを`DIR/main.em`に書く (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。
+# `cat_`で始まらない見張りの行のプログラムを`DIR/main.em`に書く。行`compiler`は、ほかのモジュールも`DIR`の下に書く
+# (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)。`cat_`の行のプログラムは`shapes.rs`が書く。
 #   bench/compile/gen.sh ROW N DIR
 set -euo pipefail
 row="$1" n="$2" dir="$3"
@@ -83,14 +84,6 @@ generic)
     for (i = 0; i < n; i++) printf "data T%d =\n  | C%d\n\n", i, i
     for (i = 0; i < n; i++) printf "g%d : Unit -> List T%d\ng%d () = List.reverse [unwrap (twice (Cont C%d))]\n\n", i, i, i, i
     print "main : Unit -> <IO> Unit\nmain () ="; for (i = 0; i < n; i++) printf "  let _ = g%d ()\n", i; print "  println \"ok\""
-  }' ;;
-type_params)
-  awk -v n="$n" 'BEGIN {
-    for (i = 0; i < n; i++) printf "data T%d =\n  | C%d\n\n", i, i
-    printf "data Big"; for (i = 0; i < n; i++) printf " a%d", i; printf " =\n  | Big"; for (i = 0; i < n; i++) printf " a%d", i; print "\n"
-    printf "mk : Big"; for (i = 0; i < n; i++) printf " T%d", i; print ""
-    printf "mk = Big"; for (i = 0; i < n; i++) printf " C%d", i; print ""
-    print "\nmain : Unit -> <IO> Unit\nmain () = println \"ok\""
   }' ;;
 string)
   awk -v n="$n" 'BEGIN {

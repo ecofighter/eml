@@ -1,0 +1,21 @@
+# 印が`poly`の引数を捕まえる`multi`の継続を、どの地点も1つの写しを分け合う節に渡すhandlerを、後の入力で使う。後の入力が
+# 下ろし直しても、同じ名前の関数は同じコードになる (docs/spec/lir.mdの「追記」)
+> effect Choose where
+.   multi choose : Int -> Int
+.
+> two : (Int -> <IO, Panic | e> Int) -> Int -> <Choose, IO, Panic | e> Int
+. two p x =
+.   let a = choose x
+.   let b = choose (x + 1)
+.   p (a + b)
+.
+> every : (Int -> <IO, Panic | e> Int) -> Int -> <IO, Panic | e> Int
+. every p x =
+.   handle two p x with
+.     | ctl choose y k ->
+.       let r = k y
+.       r + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1
+.
+> every (fn y -> y + 1) 3
+> let n = 5
+> every (fn y -> y * n) 3 + every (fn y -> y + 1) 3

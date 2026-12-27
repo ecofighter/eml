@@ -616,8 +616,10 @@ dependencies = [
  "insta",
  "libc",
  "object",
+ "rustc-hash 2.1.4",
  "rustyline",
  "toml",
+ "toml_parser",
  "windows-sys 0.61.2",
 ]
 

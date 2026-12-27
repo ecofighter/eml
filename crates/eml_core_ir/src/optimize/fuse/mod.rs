@@ -19,6 +19,8 @@ mod copies;
 mod inline;
 mod known_con;
 
+use crate::bound::{INLINE_LIMIT, size};
+use crate::scc::components;
 use crate::tail::pure;
 use crate::{CoreFn, FnRef, Program, Rhs, StmtKind};
 use eml_extern::CFunction;
@@ -27,6 +29,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::blocks;
 use super::known::Callee;
+use super::reach::reachable;
 use super::specialize::Key;
 
 /// 書き換えで生まれた呼び出し (既知の閉包への`apply`を書き換えた呼び出しと、複製に向けた呼び出し) を展開する回数の
@@ -87,13 +90,27 @@ pub(super) struct Fuser<'a> {
     /// 鍵の入れ子の深さ。元の関数は 0 である。
     depths: Vec<usize>,
     copies: FxHashMap<Key, FnIdx>,
-    /// 書き換えている関数。外側から順に並ぶ。
+    /// 書き換えている関数。外側から順に並ぶ。複製の鎖の長さまで深くなるので、引くのは次の4つの表で行う。
     stack: Vec<usize>,
+    /// 書き換えている関数の、`stack`の位置。
+    positions: Vec<usize>,
+    /// 代表ごとの、組の書き換えている複製の数。
+    active: Vec<usize>,
+    /// 代表ごとの、組の書き換えている複製のうち一番外側のものの`stack`の位置。`active`が0でないときだけ意味を持つ。
+    /// 外す複製はいつも`stack`の一番上なので、組に書き換えている複製が残る間は変わらない。
+    outermost: Vec<usize>,
+    /// 書き換えている複製を持つ組の代表。`outermost`の順に並ぶ。`refer`が組をまとめるのはいつも`stack`の一つの位置から
+    /// 上のすべての複製なので、どの組の書き換えている複製も、`stack`の複製だけを見れば続いた並びになる。
+    runs: Vec<usize>,
     /// いま書き換えている元の関数の SCC。
     current: usize,
 }
 
-pub(crate) fn fuse(program: &mut Program) {
+/// 書き換えるのは、`reachable(program, also)`が届くとする関数だけである。handlerへの特殊化は、外側のhandlerが写した
+/// 複製を参照されないまま残す。`also`から届かないそうした複製(状態を渡す形の複製)には、手間をかけない
+/// (docs/spec/core-ir.mdの「融合」)。
+pub(crate) fn fuse(program: &mut Program, also: impl IntoIterator<Item = FnIdx>) {
+    let live = reachable(program, also);
     let graph = graph(&program.functions);
     // 呼ぶ相手の引数の数、Repr、印、包む命令は、融合で変わらない
     let callees: Vec<Callee> = program.functions.iter().map(Callee::of).collect();
@@ -117,12 +134,43 @@ pub(crate) fn fuse(program: &mut Program) {
         depths: vec![0; count],
         copies: FxHashMap::default(),
         stack: Vec::new(),
+        positions: vec![0; count],
+        active: vec![0; count],
+        outermost: vec![0; count],
+        runs: Vec::new(),
         current: 0,
     };
-    for index in order {
+    for index in order.into_iter().filter(|&index| live[index]) {
         cx.current = cx.graph.scc[index];
-        cx.fuse_at(index);
+        cx.fuse_from(index);
     }
+}
+
+/// 書き換えている関数1つの状態。複製は、それを求めた文の書き換えの途中で作り、その場で書き換える。複製の書き換えが
+/// また複製を求めると、入れ子は複製の鎖の長さだけ深くなるので、Rustのスタックでなくフレームの列で持つ
+/// (docs/implementation/architecture.mdの「再帰してよいデータ」)。
+struct Frame {
+    index: usize,
+    function: CoreFn,
+    /// 書き換えで生まれた呼び出しを展開した後の大きさの上限(`GROWTH_FACTOR`)。
+    limit: usize,
+    /// 書き換えで生まれた呼び出しを展開した回数(`MAX_INLINE_ROUNDS`)。
+    rounds: usize,
+    phase: Phase,
+    /// いまの回で、既知の閉包への`apply`を書き換えて生まれた呼び出しの結果の変数。複製に向けた呼び出しの結果と
+    /// 合わせて、回の終わりに展開の候補にする。
+    pending: Vec<VarId>,
+}
+
+/// フレームの書き換えの、次に進める所。
+enum Phase {
+    /// 規則の回を始める。
+    Round,
+    /// 回の中で、呼び出しを複製に向けている。`changed`は、回の中でそこまでの規則が当たったかである。
+    Redirect {
+        changed: bool,
+        redirect: Box<copies::Redirect>,
+    },
 }
 
 /// 書き換えている間だけ関数の表に置く空の関数。書き換えている関数は再帰しないので、自分を展開しようとはしない。
@@ -143,13 +191,45 @@ fn placeholder(scopes: Vec<eml_lir::Scope>) -> CoreFn {
 }
 
 impl Fuser<'_> {
-    /// 関数1つを書き換える。元の関数は、まず直接の呼び出しを1回の走査で展開する。複製の本体は呼び出し先の書き換えた
-    /// 後のコードなので、その中の呼び出しは呼び出し先で決めてあり、展開し直さない。そのあと片付け、既知の
-    /// コンストラクタ、既知の閉包、複製の規則を、どれも当たらなくなるまで繰り返す。
-    fn fuse_at(&mut self, index: usize) {
+    /// `index`から書き換える。書き換えの途中で新しい複製を作ったら、その複製のフレームを積んで先に書き換え、
+    /// 書き換え終えたら、作った文から続ける。写す順が`refer`と`settled`の判断を決めるので、複製を作ったその場で
+    /// 書き換える順を保つ。
+    fn fuse_from(&mut self, index: usize) {
+        let mut frames = vec![self.enter(index)];
+        while let Some(mut frame) = frames.pop() {
+            if let Some(copy) = self.advance(&mut frame) {
+                frames.push(frame);
+                frames.push(self.enter(copy));
+                continue;
+            }
+            self.leave(frame);
+            if let Some(Frame {
+                function,
+                phase: Phase::Redirect { redirect, .. },
+                ..
+            }) = frames.last_mut()
+            {
+                redirect.resume(function, self);
+            }
+        }
+    }
+
+    /// 関数1つの書き換えを始める。元の関数は、まず直接の呼び出しを1回の走査で展開する。複製の本体は呼び出し先の
+    /// 書き換えた後のコードなので、その中の呼び出しは呼び出し先で決めてあり、展開し直さない。そのあと`advance`が、
+    /// 片付け、既知のコンストラクタ、既知の閉包、複製の規則を、どれも当たらなくなるまで繰り返す。
+    fn enter(&mut self, index: usize) -> Frame {
         let scopes = self.functions[index].scopes.clone();
         let mut function = std::mem::replace(&mut self.functions[index], placeholder(scopes));
         self.status[index] = Status::Active;
+        self.positions[index] = self.stack.len();
+        if index >= self.base {
+            let root = self.root(index);
+            if self.active[root] == 0 {
+                self.outermost[root] = self.stack.len();
+                self.runs.push(root);
+            }
+            self.active[root] += 1;
+        }
         self.stack.push(index);
         if index < self.base {
             let chosen = |_: VarId, target: FnIdx| {
@@ -168,19 +248,15 @@ impl Fuser<'_> {
         } else {
             self.refer_all(&function);
         }
-        self.rewrite(&mut function);
-        self.stack.pop();
-        self.status[index] = Status::Done;
-        // 複製は、自分を直接呼ぶときだけ再帰する。値として自分を参照するだけの複製 (`Iter` の次の状態に自分の閉包を
-        // 入れる `map` の写し) は、書き換え終えればコードが決まり、展開しても展開した本体は展開し直さない
-        let recursive = if index < self.base {
-            self.recursive[index]
-        } else {
-            references(&function, false).contains(&index)
-        };
-        self.inlinable[index] = !recursive && inline::inlinable(&function);
-        self.con_params[index] = copies::con_params(&function, FnIdx(index as u32), &self.callees);
-        self.functions[index] = function;
+        let limit = GROWTH_FACTOR * size(&function).max(INLINE_LIMIT);
+        Frame {
+            index,
+            function,
+            limit,
+            rounds: 0,
+            phase: Phase::Round,
+            pending: Vec::new(),
+        }
     }
 
     /// 規則を、どれも当たらなくなるまで繰り返す。ほとんどの規則は、`switch` や `unpack` を通る経路か `apply` か文を
@@ -188,52 +264,112 @@ impl Fuser<'_> {
     /// `apply` は呼び出しの結果に向き、それが既知の閉包になるのは呼び出しを展開したときだけである。展開は
     /// `MAX_INLINE_ROUNDS` 回までなので、繰り返しは止まる。展開して育つ大きさは、書き換え始めの大きさから決まる
     /// 予算 (`GROWTH_FACTOR`) までにとどめる (docs/spec/core-ir.md の「融合が止まること」)。
-    fn rewrite(&mut self, function: &mut CoreFn) {
-        let limit = GROWTH_FACTOR * inline::size(function).max(inline::INLINE_LIMIT);
-        let mut rounds = 0;
+    ///
+    /// 新しい複製を作ったら、その番号を返して止まる。複製を書き換え終えたら、`copies::Redirect::resume`の後に
+    /// また呼ぶ。書き換え終えたら`None`を返す。
+    fn advance(&mut self, frame: &mut Frame) -> Option<usize> {
         loop {
-            let mut changed = blocks::fold_constant_switches(function);
-            blocks::prune(function);
-            // つなげたブロックの引数を定数で置き換えると、つなげなかったブロックの `switch` も定数で分けることがある
-            if blocks::merge_jumps(function) {
-                changed = true;
-                blocks::fold_constant_switches(function);
-                blocks::prune(function);
-            }
-            changed |= known_con::resolve_known(function, self.structs);
-            // 解いた `switch` のほかの行き先は、開いて消した `con` をまだ使っているので、jump threading の前に落とす
-            blocks::prune(function);
-            changed |= known_con::thread_jumps(function, self.structs);
-            blocks::prune(function);
-            let (rewritten, mut produced) = known_con::call_known_closures(function, &self.callees);
-            changed |= rewritten;
-            let redirected = copies::redirect(function, self);
-            changed |= !redirected.is_empty();
-            produced.extend(redirected);
-            if !produced.is_empty() && rounds < MAX_INLINE_ROUNDS {
-                let produced: FxHashSet<VarId> = produced.into_iter().collect();
-                let chosen = |var: VarId, target: FnIdx| {
-                    produced.contains(&var) && self.inlinable_from_here(target.0 as usize)
-                };
-                if inline::inline_calls(
-                    function,
-                    self.functions,
-                    self.structs,
-                    self.c_functions,
-                    &chosen,
-                    limit,
-                ) {
-                    changed = true;
-                    rounds += 1;
-                    // 展開した本体が参照する複製も、この関数から参照する
-                    self.refer_all(function);
+            match &mut frame.phase {
+                Phase::Round => {
+                    let function = &mut frame.function;
+                    let mut changed = blocks::fold_constant_switches(function);
+                    blocks::prune(function);
+                    // つなげたブロックの引数を定数で置き換えると、つなげなかったブロックの`switch`も定数で分けることがある
+                    if blocks::merge_jumps(function) {
+                        changed = true;
+                        blocks::fold_constant_switches(function);
+                        blocks::prune(function);
+                    }
+                    changed |= known_con::resolve_known(function, self.structs);
+                    // 解いた`switch`のほかの行き先は、開いて消した`con`をまだ使っているので、jump threadingの前に落とす
+                    blocks::prune(function);
+                    changed |= known_con::thread_jumps(function, self.structs);
+                    blocks::prune(function);
+                    let (rewritten, produced) =
+                        known_con::call_known_closures(function, self.structs, &self.callees);
+                    changed |= rewritten;
+                    frame.pending = produced;
+                    frame.phase = Phase::Redirect {
+                        changed,
+                        redirect: Box::new(copies::Redirect::new(function)),
+                    };
+                }
+                Phase::Redirect { changed, redirect } => {
+                    let redirected = match redirect.step(&mut frame.function, self) {
+                        copies::Step::Copy(copy) => return Some(copy),
+                        copies::Step::Done(redirected) => redirected,
+                    };
+                    let mut changed = *changed;
+                    changed |= !redirected.is_empty();
+                    let mut produced = std::mem::take(&mut frame.pending);
+                    produced.extend(redirected);
+                    changed |= self.inline_produced(frame, produced);
+                    changed |= drop_dead_pure_lets(&mut frame.function, self.c_functions);
+                    if !changed {
+                        return None;
+                    }
+                    frame.phase = Phase::Round;
                 }
             }
-            changed |= drop_dead_pure_lets(function, self.c_functions);
-            if !changed {
-                break;
+        }
+    }
+
+    /// 書き換えで生まれた呼び出しを、回数と大きさの予算の中で展開する。展開したかを返す。
+    fn inline_produced(&mut self, frame: &mut Frame, produced: Vec<VarId>) -> bool {
+        if produced.is_empty() || frame.rounds >= MAX_INLINE_ROUNDS {
+            return false;
+        }
+        let produced: FxHashSet<VarId> = produced.into_iter().collect();
+        let chosen = |var: VarId, target: FnIdx| {
+            produced.contains(&var) && self.inlinable_from_here(target.0 as usize)
+        };
+        if !inline::inline_calls(
+            &mut frame.function,
+            self.functions,
+            self.structs,
+            self.c_functions,
+            &chosen,
+            frame.limit,
+        ) {
+            return false;
+        }
+        frame.rounds += 1;
+        // 展開した本体が参照する複製も、この関数から参照する
+        self.refer_all(&frame.function);
+        true
+    }
+
+    /// 書き換え終えた関数を表に戻し、展開と複製の判断を決める。
+    fn leave(&mut self, frame: Frame) {
+        let Frame {
+            index,
+            mut function,
+            ..
+        } = frame;
+        self.stack.pop();
+        if index >= self.base {
+            let root = self.root(index);
+            self.active[root] -= 1;
+            if self.active[root] == 0 {
+                let run = self.runs.pop();
+                debug_assert_eq!(run, Some(root), "the top copy belongs to the top run");
             }
         }
+        self.status[index] = Status::Done;
+        // 複製は、自分を直接呼ぶときだけ再帰する。値として自分を参照するだけの複製(`Iter`の次の状態に自分の閉包を
+        // 入れる`map`の写し)は、書き換え終えればコードが決まり、展開しても展開した本体は展開し直さない
+        let recursive = if index < self.base {
+            self.recursive[index]
+        } else {
+            references(&function, false).contains(&index)
+        };
+        // 展開の手間は本体の表の大きさにも比例するので、消した文だけが使っていた変数とスコープを除く。残すと、数文に
+        // 縮んだ関数を展開するたびに、書き換える前の大きさの分の手間がかかる(docs/spec/core-ir.mdの「融合」)
+        function.compact_vars();
+        function.compact_scopes();
+        self.inlinable[index] = !recursive && inline::inlinable(&function);
+        self.con_params[index] = copies::con_params(&function, FnIdx(index as u32), &self.callees);
+        self.functions[index] = function;
     }
 
     /// いま書き換えている関数から複製`target`への参照を記録する。参照で輪ができたら、輪の複製を1つの組にまとめる。
@@ -251,7 +387,7 @@ impl Fuser<'_> {
         }
         let root = self.root(target);
         let from = if self.status[target] == Status::Active {
-            self.stack.iter().position(|&active| active == target)
+            Some(self.positions[target])
         } else if self.recursive[target] {
             self.active_member(root)
         } else {
@@ -260,17 +396,41 @@ impl Fuser<'_> {
         let Some(from) = from else {
             return;
         };
-        for at in from..self.stack.len() {
-            let member = self.stack[at];
-            if member >= self.base {
-                self.recursive[member] = true;
-                let (member, root) = (self.root(member), self.root(target));
-                if member != root {
-                    self.groups[member] = root;
-                    self.sizes[root] += self.sizes[member];
-                }
-            }
+        // `from`から上の書き換えている複製は、`target`の組の並びと、`runs`でその上にある組の並びである。上の組を1つずつ
+        // 外してまとめるので、どの組も外すのは1回だけである。まとめた組の複製はどれも再帰するので、印を付けるのは、
+        // まだまとめていない1つだけの組の複製と`from`の複製だけでよい
+        self.recursive[self.stack[from]] = true;
+        let mut merged = root;
+        while let Some(&top) = self.runs.last()
+            && top != root
+        {
+            self.runs.pop();
+            self.recursive[self.stack[self.outermost[top]]] = true;
+            merged = self.union(merged, top);
         }
+        debug_assert_eq!(
+            self.runs.last(),
+            Some(&root),
+            "the target's group has a run"
+        );
+        if let Some(last) = self.runs.last_mut() {
+            *last = merged;
+        }
+    }
+
+    /// 書き換えている複製を持つ2つの組をまとめ、新しい代表を返す。代表は大きい方の組のものにし、`root`の道を短く保つ。
+    /// どちらの代表を選んでも組の分け方は同じなので、コードは変わらない。
+    fn union(&mut self, a: usize, b: usize) -> usize {
+        let (root, member) = if self.sizes[b] > self.sizes[a] {
+            (b, a)
+        } else {
+            (a, b)
+        };
+        self.groups[member] = root;
+        self.sizes[root] += self.sizes[member];
+        self.outermost[root] = self.outermost[root].min(self.outermost[member]);
+        self.active[root] += self.active[member];
+        root
     }
 
     fn root(&self, mut function: usize) -> usize {
@@ -282,10 +442,7 @@ impl Fuser<'_> {
 
     /// 代表が `root` の組の、書き換えている複製のうち一番外側のもののスタックの位置。
     fn active_member(&self, root: usize) -> Option<usize> {
-        (0..self.stack.len()).find(|&at| {
-            let active = self.stack[at];
-            active >= self.base && self.root(active) == root
-        })
+        (self.active[root] > 0).then(|| self.outermost[root])
     }
 
     /// `function` のコードが参照する複製を、どれも参照する (`refer`)。
@@ -308,7 +465,7 @@ impl Fuser<'_> {
 
     /// 書き換え終えていて、そのコードが名前で決まる関数か。元の関数は、いま書き換えている関数と違う SCC に入るときだけ
     /// である。同じ SCC の中の書き換えの順はプログラムによって変わるので、同じ SCC の関数を読むと、コードが順によって
-    /// 変わる。ただし直接の呼び出しの呼ばれる関数は先に書き換えるので、最初の展開 (`fuse_at`) はそれを読んでよい。
+    /// 変わる。ただし直接の呼び出しの呼ばれる関数は先に書き換えるので、最初の展開(`enter`)はそれを読んでよい。
     /// 複製は、組に書き換えている複製がないときだけである (`refer`)。
     fn settled(&self, target: usize) -> bool {
         self.status[target] == Status::Done
@@ -423,61 +580,36 @@ fn references(function: &CoreFn, values: bool) -> Vec<usize> {
     targets
 }
 
-/// SCC を Tarjan の方法で求める。Tarjan の方法は SCC を、そこから届く SCC より後に見つけるので、見つけた順に並べれば
-/// 呼ばれる関数が先に来る。プログラムの大きさに比例する手間で済み、深い呼び出しの連なりでもスタックを溢れさせない
-/// ように、再帰を使わずに書く。
-fn components(successors: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    let count = successors.len();
-    const UNSEEN: usize = usize::MAX;
-    let mut visit = vec![UNSEEN; count];
-    let mut low = vec![0; count];
-    let mut on_stack = vec![false; count];
-    let mut stack = Vec::new();
-    let mut next = 0;
-    let mut found = Vec::new();
-    for root in 0..count {
-        if visit[root] != UNSEEN {
-            continue;
-        }
-        let mut frames = vec![(root, 0usize)];
-        visit[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root);
-        on_stack[root] = true;
-        while let Some(frame) = frames.last_mut() {
-            let (function, position) = *frame;
-            if let Some(&callee) = successors[function].get(position) {
-                frame.1 += 1;
-                if visit[callee] == UNSEEN {
-                    visit[callee] = next;
-                    low[callee] = next;
-                    next += 1;
-                    stack.push(callee);
-                    on_stack[callee] = true;
-                    frames.push((callee, 0));
-                } else if on_stack[callee] {
-                    low[function] = low[function].min(visit[callee]);
-                }
-                continue;
-            }
-            frames.pop();
-            if let Some(&(caller, _)) = frames.last() {
-                low[caller] = low[caller].min(low[function]);
-            }
-            if low[function] == visit[function] {
-                let mut members = Vec::new();
-                loop {
-                    let member = stack.pop().expect("an SCC member is on the stack");
-                    on_stack[member] = false;
-                    members.push(member);
-                    if member == function {
-                        break;
-                    }
-                }
-                found.push(members);
-            }
-        }
+#[cfg(test)]
+mod tests {
+    use super::fuse;
+    use eml_lir::FnIdx;
+
+    /// どこからも届かない関数は書き換えない。`also`に渡した関数は、届かなくても書き換える。
+    #[test]
+    fn a_function_nothing_reaches_is_left_alone() {
+        let text = "\
+entry main
+fn main() -> int {
+  let r.0: int = call one()
+  return r.0
+}
+fn one() -> int {
+  return 1
+}
+fn left() -> int {
+  let r.0: int = call one()
+  return r.0
+}
+";
+        let rewritten = |also: &[FnIdx]| -> Vec<bool> {
+            let source = crate::text::read(text).unwrap_or_else(|error| panic!("{error}"));
+            let mut program = source.clone();
+            fuse(&mut program, also.iter().copied());
+            let pairs = source.functions.iter().zip(&program.functions);
+            pairs.map(|(before, after)| before != after).collect()
+        };
+        assert_eq!(rewritten(&[]), [true, false, false]);
+        assert_eq!(rewritten(&[FnIdx(2)]), [true, false, true]);
     }
-    found
 }

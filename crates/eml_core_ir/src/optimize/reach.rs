@@ -1,17 +1,18 @@
-//! 到達できない関数の除去。後続の書き換えが元の関数を参照されないまま残すので、EP の前に落として、EP と LIR が
-//! 使われない関数を運ばないようにする。
+//! 関数の到達。書き換えは元の関数を参照されないまま残すので、融合は届く関数だけを書き換え、`optimize`の終わりに届かない
+//! 関数を落として、EPとLIRが使われない関数を運ばないようにする。
 
 use crate::Program;
 use eml_extern::RuntimeEntry;
 use eml_lir::FnIdx;
 
-/// `program.entry`、`program.root`、ランタイムが名前で呼ぶ関数 (`RuntimeEntry`) から`Call::Direct`、`Rhs::MakeClosure`、
-/// `Atom::Fn`で届く関数だけを残し、元の順のまま`FnIdx`を振り直す。
-pub(crate) fn retain_reachable(program: &mut Program) {
-    let count = program.functions.len();
-    let mut reached = vec![false; count];
-    // エントリの関数と始めの関数はemlのコードから呼ばれないので、根にして残す (docs/spec/core-ir.mdの「最適化」)
-    let mut pending: Vec<FnIdx> = std::iter::once(program.entry).chain(program.root).collect();
+/// `program.entry`、`program.root`、ランタイムが名前で呼ぶ関数(`RuntimeEntry`)、`also`から`Call::Direct`、
+/// `Rhs::MakeClosure`、`Atom::Fn`で届くかを、関数ごとに返す。
+pub(crate) fn reachable(program: &Program, also: impl IntoIterator<Item = FnIdx>) -> Vec<bool> {
+    let mut reached = vec![false; program.functions.len()];
+    // エントリの関数と始めの関数はemlのコードから呼ばれないので、根にする(docs/spec/core-ir.mdの「最適化」)
+    let mut pending: Vec<FnIdx> = also.into_iter().collect();
+    pending.push(program.entry);
+    pending.extend(program.root);
     pending.extend(
         program
             .functions
@@ -30,11 +31,17 @@ pub(crate) fn retain_reachable(program: &mut Program) {
         }
         program.functions[function.0 as usize].for_each_fn_ref(|target, _| pending.push(target));
     }
+    reached
+}
+
+/// 届く関数(`reachable`)だけを残し、元の順のまま`FnIdx`を振り直す。
+pub(crate) fn retain_reachable(program: &mut Program) {
+    let reached = reachable(program, []);
     if reached.iter().all(|&kept| kept) {
         return;
     }
 
-    let mut renumber = vec![FnIdx(0); count];
+    let mut renumber = vec![FnIdx(0); reached.len()];
     let mut next = 0;
     for (index, &kept) in reached.iter().enumerate() {
         if kept {

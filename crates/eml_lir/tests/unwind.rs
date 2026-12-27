@@ -2,8 +2,45 @@
 //! (docs/spec/lir.mdの「巻き戻しの地点」)。
 
 use eml_lir::text::read;
-use eml_lir::unwind::{UnwindPoint, Unwinds};
+use eml_lir::unwind;
 use eml_lir::{BlockId, Trusted, VarId};
+
+/// 地点の鎖を開いた行。表を、鎖の節点の分け方によらずに比べるための形である。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UnwindPoint {
+    block: BlockId,
+    stmt: usize,
+    owned: Vec<(VarId, u32)>,
+    tokens: Vec<VarId>,
+    landing: Option<VarId>,
+}
+
+/// 地点ごとに鎖を開いた表。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Unwinds {
+    entry: Vec<(VarId, u32)>,
+    points: Vec<UnwindPoint>,
+}
+
+fn opened(unwinds: &unwind::Unwinds) -> Unwinds {
+    Unwinds {
+        entry: unwinds.entry.clone(),
+        points: unwinds
+            .points
+            .iter()
+            .map(|point| {
+                let (owned, tokens) = unwinds.released(point);
+                UnwindPoint {
+                    block: point.block,
+                    stmt: point.stmt,
+                    owned,
+                    tokens,
+                    landing: point.landing,
+                }
+            })
+            .collect(),
+    }
+}
 
 /// `name` の関数の巻き戻しの表。入力が所有の段の verifier を通ることも確かめる。
 fn unwinds_of(text: &str, name: &str) -> Unwinds {
@@ -16,7 +53,7 @@ fn unwinds_of(text: &str, name: &str) -> Unwinds {
         .iter()
         .position(|function| function.name == name)
         .unwrap_or_else(|| panic!("no `{name}`"));
-    trusted.unwinds()[index].clone()
+    opened(&trusted.unwinds()[index])
 }
 
 /// `name` の関数の巻き戻しの地点。
@@ -110,6 +147,36 @@ b1:
 }
 ";
     assert_eq!(points_of(text, "f"), [point(1, 0, &[(0, 1)], None)]);
+}
+
+#[test]
+fn a_borrowed_field_crossing_a_join_and_a_call_is_not_listed() {
+    // `s.3`は`p.1`から借りたまま合流をまたぎ、合流の後の呼び出しもまたぐ。巻き戻しで手放すのは持ち主の`p.1`だけで
+    // ある(docs/spec/lir.mdの「所有を取る時点」)
+    let text = "\
+layout P { P(obj) }
+entry g
+fn g(x.0: obj) -> obj {
+  let z.1: obj = extern std.Prelude.exit(1)
+  decref x.0
+  return z.1
+}
+fn f(t.0: int, p.1: obj, x.2: obj) -> obj {
+  unpack p.1 P #0(s.3: obj)
+  switch t.0 { 0 -> b1, _ -> b2 }
+b1:
+  jump b3(1)
+b2:
+  jump b3(2)
+b3(n.4: int):
+  let r.5: obj = call g(x.2)
+  decref r.5
+  dup s.3
+  decref p.1
+  return s.3
+}
+";
+    assert_eq!(points_of(text, "f"), [point(3, 0, &[(1, 1)], None)]);
 }
 
 #[test]
@@ -229,7 +296,7 @@ fn a_refused_function_has_a_table_that_releases_nothing() {
     // SAFETY: プログラムは実行しない。テストは誤りと表だけを読む
     let trusted = unsafe { Trusted::unverified(read()) };
     assert_eq!(
-        trusted.unwinds(),
+        trusted.unwinds().iter().map(opened).collect::<Vec<_>>(),
         [Unwinds {
             entry: Vec::new(),
             points: Vec::new(),

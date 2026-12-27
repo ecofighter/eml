@@ -75,7 +75,7 @@ pub(crate) fn constant_target(term: &Term) -> Option<BlockId> {
         // `float` の値で分ける `switch` はない
         Atom::Var(_) | Atom::Float(_) | Atom::Unit | Atom::Fn(_) => return None,
     };
-    let matched = cases.iter().find(|case| case.pattern == pattern);
+    let matched = cases.iter().find(|case| case.patterns.contains(&pattern));
     debug_assert!(
         matched.is_none_or(|case| case.fields.is_empty()),
         "a constant has no fields"
@@ -235,8 +235,8 @@ fn substitute(block: &mut Block, substitution: &[Option<Atom>]) {
 }
 
 /// 関数の本体を別の関数へ写すときの変数と出どころの付け替え。展開 (`fuse`) と節の写し (`handlers`) が使う。写した先の
-/// 変数は`vars`に足し、`map`は写す元の変数ごとの写した先の値である。写した文と終端の出どころは、写す元のスコープの表を
-/// 写した先の表に継いだ`shift`の分だけ番号をずらす (docs/spec/lir.mdの「出どころ」)。
+/// 変数は`vars`に足し、`map`は写す元の変数ごとの写した先の値である。写す元のスコープの表は写した先の表に継ぎ、写した
+/// 文と終端の出どころは`shift`の分だけずらす(docs/spec/lir.mdの「出どころ」)。
 pub(crate) struct Renamer<'a> {
     pub(crate) vars: &'a mut Vec<VarInfo>,
     source: &'a [VarInfo],
@@ -246,7 +246,9 @@ pub(crate) struct Renamer<'a> {
 
 impl<'a> Renamer<'a> {
     /// `source`の関数の本体を、変数の表が`vars`でスコープの表が`scopes`の関数の文`at`に写す。`source`のスコープの
-    /// 表をここで`scopes`に継ぐ。
+    /// 表をここで`scopes`に継ぐ。`source`の表は、書き換え終えて詰めた表か、根だけの表である。消した文だけが指していた
+    /// スコープが残っていると、本体を2か所に展開して1つを使われない`let`として消す鎖で、継ぐ表が段ごとに2倍になる
+    /// (docs/spec/core-ir.mdの「融合が止まること」)。
     pub(crate) fn new(
         vars: &'a mut Vec<VarInfo>,
         scopes: &mut Vec<Scope>,
@@ -321,11 +323,17 @@ impl<'a> Renamer<'a> {
                 value,
                 ctor,
                 fields,
-            } => StmtKind::Unpack {
-                value: self.var(*value),
-                ctor: *ctor,
-                fields: fields.iter().map(|&field| self.define(field)).collect(),
-            },
+            } => {
+                let mut fields = fields.clone();
+                for field in fields.vars_mut() {
+                    *field = self.define(*field);
+                }
+                StmtKind::Unpack {
+                    value: self.var(*value),
+                    ctor: *ctor,
+                    fields,
+                }
+            }
         };
         Stmt::new(self.at(stmt.at), kind)
     }

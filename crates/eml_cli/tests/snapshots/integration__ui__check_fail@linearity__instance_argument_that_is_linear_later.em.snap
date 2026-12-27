@@ -1,0 +1,22 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/instance_argument_that_is_linear_later.em
+---
+error[E3001]: a linear value is passed to `size`, which may use it more than once or not at all
+  --> check-fail/linearity/instance_argument_that_is_linear_later.em:19:11
+   |
+19 |   let n = size o
+   |           ^^^^ `size` is used here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3002]: `o` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/instance_argument_that_is_linear_later.em:20:9
+   |
+19 |   let n = size o
+   |                - first used here
+20 |   match o with
+   |         ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once

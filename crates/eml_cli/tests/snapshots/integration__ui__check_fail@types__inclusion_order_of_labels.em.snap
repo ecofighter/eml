@@ -1,0 +1,12 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/inclusion_order_of_labels.em
+---
+error[E2001]: `s` performs `S String`, but the row allows `S Int`
+  --> check-fail/types/inclusion_order_of_labels.em:11:5
+   |
+11 |     s ()
+   |     ^^^^ this call performs `S String`
+   |
+   = note: the type arguments of an effect must match those in the row

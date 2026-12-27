@@ -17,9 +17,9 @@ use rustc_hash::FxHashMap;
 
 use crate::origins::{self, At, Scope, ScopeId, Source, SourceId, SourceKind, Span};
 use crate::{
-    Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, FloatBits, FnIdx, Immediates, Layout,
-    LayoutCtor, LayoutId, Loc, MAX_STRUCT_DEPTH, Mark, MaskItem, OpRet, OperationInfo, Prim,
-    ReadError, Repr, StructShape, Structs, VarId, VarInfo,
+    Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, Fields, FloatBits, FnIdx, Immediates,
+    Layout, LayoutCtor, LayoutId, Loc, MAX_STRUCT_DEPTH, Mark, MaskItem, MaskRef, Masks, OpRet,
+    OperationInfo, Prim, ReadError, Repr, StructShape, Structs, VarId, VarInfo,
 };
 
 /// エフェクトの名前。表にない番号は`#N`で書く。誤りを含むIRも書けて、`read`が読み戻せて、verifierがその番号を
@@ -65,12 +65,18 @@ pub fn operation_text(effects: &[EffectInfo], effect: u32, op: u32) -> String {
     )
 }
 
-/// 基本操作の名前と、`[…]`に書いた即値(`evv_mask[State*2]`)。
-pub fn prim_text(effects: &[EffectInfo], prim: &Prim) -> String {
+/// 誤りの文に書く基本操作。関数のテキストの番号は文だけでは読めないので、`evv_mask`には項目を書く(`evv_mask[State*2]`)。
+/// 表にない`mask`は`#N`で書く。
+pub fn prim_text(effects: &[EffectInfo], masks: &Masks, prim: &Prim) -> String {
     let name = prim.name();
     match prim.immediates() {
         Immediates::None => name.to_string(),
-        Immediates::Mask(items) => format!("{name}[{}]", mask_text(effects, items)),
+        Immediates::Mask(mask) => {
+            let items = masks.get(mask);
+            let items =
+                items.map_or_else(|| format!("#{}", mask.0), |items| mask_text(effects, items));
+            format!("{name}[{items}]")
+        }
         Immediates::Root(root) => format!("{name}[{root}]"),
     }
 }
@@ -453,6 +459,7 @@ pub struct Tables {
     pub sources: Vec<Source>,
     pub c_functions: Vec<CFunction>,
     pub c_handles: Vec<CHandleType>,
+    pub masks: Masks,
 }
 
 /// テキストの読み込みの部品。宣言と関数の頭、ラベル、アトムなど、2つのIRに共通する形を読み、表を作る。
@@ -481,8 +488,11 @@ pub struct Reader<'t> {
     source_ids: FxHashMap<Source, SourceId>,
     c_functions: Vec<CFunction>,
     c_handles: Vec<CHandleType>,
+    masks: Masks,
     /// 読んでいる関数のスコープ。
     scopes: ReadScopes,
+    /// 読んでいる関数の、書いた番号の順の`mask`。
+    function_masks: Vec<MaskRef>,
 }
 
 impl<'t> Reader<'t> {
@@ -507,7 +517,9 @@ impl<'t> Reader<'t> {
             source_ids: FxHashMap::default(),
             c_functions: Vec::new(),
             c_handles: Vec::new(),
+            masks: Masks::default(),
             scopes: ReadScopes::default(),
+            function_masks: Vec::new(),
         }
     }
 
@@ -568,6 +580,7 @@ impl<'t> Reader<'t> {
             sources: self.sources,
             c_functions: self.c_functions,
             c_handles: self.c_handles,
+            masks: self.masks,
         })
     }
 
@@ -1025,12 +1038,31 @@ impl<'t> Reader<'t> {
         })
     }
 
-    /// `unpack`の後の、値、コンストラクタ、フィールド。
-    pub fn unpack(&mut self, state: &mut FnState) -> Result<(VarId, Ctor, Vec<VarId>), ReadError> {
+    /// `unpack`の後の、値、コンストラクタ、フィールド。場所の形`#t[k](f)`は変数を1つだけ書く
+    /// (docs/spec/lir.mdの「テキストの形」)。
+    pub fn unpack(&mut self, state: &mut FnState) -> Result<(VarId, Ctor, Fields), ReadError> {
         let value = self.var(state)?;
         let ctor = self.ctor()?;
+        if self.eat_punct('[') {
+            let slot = self.slot()?;
+            self.expect_punct(']')?;
+            self.expect_punct('(')?;
+            let field = self.binder(state)?;
+            self.expect_punct(')')?;
+            return Ok((value, ctor, Fields::at(slot, field)));
+        }
         let fields = self.list('(', ')', |p| p.binder(state))?;
-        Ok((value, ctor, fields))
+        Ok((value, ctor, Fields::every(fields)))
+    }
+
+    /// `unpack`の場所の番号。
+    fn slot(&mut self) -> Result<u32, ReadError> {
+        if !matches!(self.peek(), Some(Tok::Word(_))) {
+            return Err(self.error_here("expected a field slot"));
+        }
+        let line = self.line();
+        let word = self.word()?;
+        number(&word).ok_or_else(|| error(line, format!("expected a field slot, found `{word}`")))
     }
 
     /// `jump`の後の、行き先と実引数。
@@ -1188,7 +1220,8 @@ impl<'t> Reader<'t> {
         Ok(params)
     }
 
-    /// `switch`の行き先の並び`{ case -> bN, .., _ -> bN }`。
+    /// `switch`の行き先の並び`{ case -> bN, .., _ -> bN }`。caseは`|`で区切った1つ以上のパターンを持つ。フィールドを
+    /// 束縛する複数のパターンのcaseも読み、verifierに断らせる。
     pub fn cases(
         &mut self,
         state: &mut FnState,
@@ -1208,7 +1241,11 @@ impl<'t> Reader<'t> {
                     return Err(error(line, "a switch has two defaults"));
                 }
             } else {
-                let pattern = self.case_pattern(line)?;
+                let mut patterns = vec![self.case_pattern(line)?];
+                while self.at_word("|") {
+                    self.pos += 1;
+                    patterns.push(self.case_pattern(line)?);
+                }
                 let fields = if self.at_punct('(') {
                     let fields = self.list('(', ')', |p| p.binder(state))?;
                     // 書き手はフィールドのない場合に括弧を書かない
@@ -1222,7 +1259,7 @@ impl<'t> Reader<'t> {
                 self.expect_word("->")?;
                 let target = self.target(state)?;
                 cases.push(Case {
-                    pattern,
+                    patterns,
                     fields,
                     target,
                 });
@@ -1369,6 +1406,49 @@ impl<'t> Reader<'t> {
         };
         self.scopes.number(0);
         Ok(())
+    }
+
+    /// スコープの行の後の、`mask #N = [E1, E2@1*2]`の行の並び。`N`は書いた順の番号でなければならない。項目の並びの順は
+    /// verifierが確かめる。
+    pub fn masks(&mut self) -> Result<(), ReadError> {
+        self.function_masks.clear();
+        while self.at_word("mask") {
+            let line = self.expect_word("mask")?;
+            let index = self.function_masks.len();
+            let label = self.word()?;
+            if tag_number(&label) != Some(index as u32) {
+                return Err(error(line, format!("expected `#{index}`, found `{label}`")));
+            }
+            self.expect_word("=")?;
+            let items = self.list('[', ']', |p| {
+                let line = p.line();
+                let word = p.word()?;
+                p.mask_item(&word, line)
+            })?;
+            // 書き手は空の`mask`を書かない
+            if items.is_empty() {
+                return Err(error(line, "an empty mask"));
+            }
+            let mask = self.masks.intern(items);
+            self.function_masks.push(mask);
+        }
+        Ok(())
+    }
+
+    /// 関数の`mask`の行を指す`#N`。
+    pub fn mask_ref(&mut self) -> Result<MaskRef, ReadError> {
+        let line = self.line();
+        let word = self.word()?;
+        self.mask_word(&word, line)
+    }
+
+    fn mask_word(&self, word: &str, line: usize) -> Result<MaskRef, ReadError> {
+        let number = tag_number(word)
+            .ok_or_else(|| error(line, format!("expected a mask `#N`, found `{word}`")))?;
+        self.function_masks
+            .get(number as usize)
+            .copied()
+            .ok_or_else(|| error(line, format!("unknown mask `#{number}`")))
     }
 
     /// 読み終えた関数のスコープの表。本文が参照したスコープが、参照した順に並ぶ。参照しないスコープの行も、書いた
@@ -1556,7 +1636,7 @@ impl<'t> Reader<'t> {
 
     /// `E`、`E@n`、`E*m`、`E@n*m`の形の`mask`の項目。表示が最短の形を書くので、`@0`と`*1`は、読み直した表示が
     /// 元と変わらないよう誤りにする。`*0`は何も飛ばさない項目なので、これも誤りにする(docs/spec/core-ir.md)。
-    pub fn mask_item(&self, word: &str, line: usize) -> Result<MaskItem, ReadError> {
+    fn mask_item(&self, word: &str, line: usize) -> Result<MaskItem, ReadError> {
         let count = |digits: &str| {
             number(digits).ok_or_else(|| {
                 error(
@@ -1636,18 +1716,8 @@ impl<'t> Reader<'t> {
             .ok_or_else(|| error(line, format!("unknown primitive `{name}`")))?;
         match kind.immediates() {
             Immediates::Mask(_) => {
-                let immediates = immediates.ok_or_else(|| {
-                    error(line, format!("`{name}` needs an immediate `[Effect, ..]`"))
-                })?;
-                // `mask`と同じく空の並びは読まない。並びの順と番号はverifierが確かめる
-                if immediates.is_empty() {
-                    return Err(error(line, format!("`{name}` masks no effect")));
-                }
-                let items = immediates
-                    .iter()
-                    .map(|(line, word)| self.mask_item(word, *line))
-                    .collect::<Result<_, _>>()?;
-                Ok(Prim::EvvMask(items))
+                let (line, word) = one(immediates, "#N", "mask")?;
+                Ok(Prim::EvvMask(self.mask_word(&word, line)?))
             }
             Immediates::Root(_) => {
                 let (line, word) = one(immediates, "Root", "root")?;
@@ -1776,6 +1846,7 @@ impl<'t> Reader<'t> {
         Ok(Mark::Unr)
     }
 
+    /// 構造体のReprは`struct_repr`を通って再帰する。その深さは`struct_repr`が下る前に`MAX_STRUCT_DEPTH`で断る。
     pub fn repr(&mut self) -> Result<Repr, ReadError> {
         if self.at_struct() {
             return self.struct_repr();
@@ -1805,7 +1876,7 @@ impl<'t> Reader<'t> {
         (named && self.peek_at(1) == Some(&Tok::Punct('{'))) || self.at_tuple_name()
     }
 
-    /// `L{repr mark, ..}`。形は読んだ順に表に入れ、同じ中身の形は同じ番号にする。深さの上限を超える入れ子は、
+    /// `L{repr mark, ..}`。形は読んだ順に表に入れ、同じ中身の形は同じ番号にする。深さの上限(`MAX_STRUCT_DEPTH`)を超える入れ子は、
     /// 中へ降りる前に断る。閉じる`}`で数えたのでは、それまでの再帰でスタックが尽きうるためである
     /// (docs/spec/lir.mdの「構造体の形」)。
     fn struct_repr(&mut self) -> Result<Repr, ReadError> {
@@ -1895,6 +1966,7 @@ impl<'t> Reader<'t> {
         id
     }
 
+    /// 構造体のReprのフィールドの列もこれで読むので、`struct_repr`を通る再帰は`MAX_STRUCT_DEPTH`が抑える。
     pub fn list<T>(
         &mut self,
         open: char,
@@ -2093,11 +2165,12 @@ pub struct Writer<'p> {
     sources: &'p [Source],
     c_functions: &'p [CFunction],
     c_handles: &'p [CHandleType],
+    masks: &'p Masks,
     /// 関数の番号の順の名前。呼び出しと関数の値の表示が引く。
     functions: Vec<&'p str>,
     /// テキストが参照した表の項目。表の行は、関数の本文を書いた後に、参照したものだけを書く。
     used: RefCell<Used>,
-    /// 書いている関数の変数とスコープの番号。
+    /// 書いている関数の変数とスコープと`mask`の番号。
     numbers: RefCell<Numbers<'p>>,
 }
 
@@ -2110,7 +2183,7 @@ struct Used {
     c_handles: Vec<bool>,
 }
 
-/// 書いている関数で、変数とスコープに振った番号。
+/// 書いている関数で、変数とスコープと`mask`に振った番号。
 #[derive(Default)]
 struct Numbers<'p> {
     /// `VarId`ごとの番号。`u32::MAX`はまだ現れていない変数である。
@@ -2121,6 +2194,9 @@ struct Numbers<'p> {
     scope_numbers: FxHashMap<ScopeId, u32>,
     /// 番号の順のスコープ。スコープの行はこの順に書く。
     scope_order: Vec<ScopeId>,
+    mask_numbers: FxHashMap<MaskRef, u32>,
+    /// 番号の順の`mask`。`mask`の行はこの順に書く。
+    mask_order: Vec<MaskRef>,
 }
 
 impl Numbers<'_> {
@@ -2132,6 +2208,14 @@ impl Numbers<'_> {
             self.next_var += 1;
         }
         *slot
+    }
+
+    /// `mask`の番号。関数の本文に最初に現れた順に振る(docs/spec/lir.mdの「正規形」)。
+    fn mask(&mut self, mask: MaskRef) -> u32 {
+        *self.mask_numbers.entry(mask).or_insert_with(|| {
+            self.mask_order.push(mask);
+            self.mask_order.len() as u32 - 1
+        })
     }
 
     /// スコープの番号。初めて参照したとき、まだ番号のない祖先に外側から先に番号を振り、続けて自分に振る
@@ -2173,6 +2257,7 @@ impl<'p> Writer<'p> {
         sources: &'p [Source],
         c_functions: &'p [CFunction],
         c_handles: &'p [CHandleType],
+        masks: &'p Masks,
         functions: Vec<&'p str>,
     ) -> Writer<'p> {
         Writer {
@@ -2184,6 +2269,7 @@ impl<'p> Writer<'p> {
             sources,
             c_functions,
             c_handles,
+            masks,
             functions,
             used: RefCell::new(Used {
                 layouts: vec![false; layouts.len()],
@@ -2383,8 +2469,8 @@ impl<'p> Writer<'p> {
         format!("handle {}", quote(&self.c_handles[id.0 as usize].name))
     }
 
-    /// 1つの関数。見出しの行、スコープの行、本文の順に書く。変数の番号は見出しから振り、スコープの番号は本文の
-    /// 出どころが参照した順に振るので、本文を先に書いてから、その前にスコープの行を置く
+    /// 1つの関数。見出しの行、スコープの行、`mask`の行、本文の順に書く。変数の番号は見出しから振り、スコープと`mask`の
+    /// 番号は本文が参照した順に振るので、本文を先に書いてから、その前にスコープの行と`mask`の行を置く
     /// (docs/spec/lir.mdの「正規形」)。`body`は、エントリのブロックから順にブロックを書く。
     pub fn function(
         &self,
@@ -2405,11 +2491,14 @@ impl<'p> Writer<'p> {
             // 根はいつも`s0`である
             numbers.scope_numbers.insert(ScopeId::ROOT, 0);
             numbers.scope_order.push(ScopeId::ROOT);
+            numbers.mask_numbers.clear();
+            numbers.mask_order.clear();
         }
         self.function_head(header, vars, out);
         let mut text = String::new();
         body(&mut text);
         self.scopes(&header.name, scopes, out);
+        self.mask_lines(out);
         out.push_str(&text);
         out.push_str("}\n");
     }
@@ -2472,7 +2561,7 @@ impl<'p> Writer<'p> {
         repr_text(self.layouts, self.structs, repr)
     }
 
-    /// 構造体のReprが書く配置を残す。再帰は形の深さだけである。
+    /// 構造体のReprが書く配置を残す。再帰は形の深さだけで、表の形の深さは`MAX_STRUCT_DEPTH`以下である。
     fn use_repr(&self, repr: Repr) {
         if let Repr::Struct(id) = repr {
             let shape = self.structs.shape(id);
@@ -2508,7 +2597,12 @@ impl<'p> Writer<'p> {
         let mut arms: Vec<String> = cases
             .iter()
             .map(|case| {
-                let head = self.case_pattern(case.pattern);
+                let head = case
+                    .patterns
+                    .iter()
+                    .map(|&pattern| self.case_pattern(pattern))
+                    .collect::<Vec<_>>()
+                    .join(" | ");
                 if case.fields.is_empty() {
                     format!("{head} -> b{}", case.target.0)
                 } else {
@@ -2590,6 +2684,25 @@ impl<'p> Writer<'p> {
                 .map_or_else(String::new, |at| format!(" <- {}", self.origin_text(at)));
             writeln!(out, "  scope s{index}: {source}{parent}").unwrap();
         }
+    }
+
+    /// 本文が参照した`mask`の行。表にない番号は行を書かないので、読み手が知らない番号として断る。
+    fn mask_lines(&self, out: &mut String) {
+        for (index, &mask) in self.numbers.borrow().mask_order.iter().enumerate() {
+            if let Some(items) = self.masks.get(mask) {
+                writeln!(
+                    out,
+                    "  mask #{index} = [{}]",
+                    mask_text(self.effects, items)
+                )
+                .unwrap();
+            }
+        }
+    }
+
+    /// 関数の`mask`の行を指す`#N`。
+    pub fn mask(&self, mask: MaskRef) -> String {
+        format!("#{}", self.numbers.borrow_mut().mask(mask))
     }
 
     /// `[std] kind "name" [@"path":line:column..line:column]`。
@@ -2691,11 +2804,13 @@ impl<'p> Writer<'p> {
 
     /// `prim op(args)`。
     pub fn prim_call(&self, vars: &[VarInfo], prim: &Prim, args: &[Atom]) -> String {
-        format!(
-            "prim {}({})",
-            prim_text(self.effects, prim),
-            self.atoms(vars, args)
-        )
+        let name = prim.name();
+        let name = match prim.immediates() {
+            Immediates::None => name.to_string(),
+            Immediates::Mask(mask) => format!("{name}[{}]", self.mask(mask)),
+            Immediates::Root(root) => format!("{name}[{root}]"),
+        };
+        format!("prim {name}({})", self.atoms(vars, args))
     }
 
     /// `switch v [L] { … }`。
@@ -2798,6 +2913,15 @@ impl<'p> Writer<'p> {
             .map(|&v| self.binder(vars, v))
             .collect::<Vec<_>>()
             .join(", ")
+    }
+
+    /// `unpack`のコンストラクタの後。場所の形は`[k](f)`、すべてを束縛する形は`(f1, .., fn)`である。
+    pub fn unpack_fields(&self, vars: &[VarInfo], fields: &Fields) -> String {
+        let binders = self.binders(vars, fields.vars());
+        match fields.slot() {
+            Some(slot) => format!("[{slot}]({binders})"),
+            None => format!("({binders})"),
+        }
     }
 }
 

@@ -1,10 +1,11 @@
 effect State { get(unit) -> tobj }
 entry prims
 fn prims(w.0: evv, e.1: ev, c.2: tobj, x.3: tobj) -> tobj {
+  mask #0 = [State]
   let v.4: evv = prim evv_get()
   let a.5: unit = prim evv_set(w.0)
   let b.6: evv = prim evv_enter(e.1)
-  let m.7: evv = prim evv_mask[State](v.4)
+  let m.7: evv = prim evv_mask[#0](v.4)
   let r.8: ev = prim ev_renew(e.1)
   let d.9: unit = prim ev_retire(e.1)
   let f.10: evv = prim ev_evv(e.1)

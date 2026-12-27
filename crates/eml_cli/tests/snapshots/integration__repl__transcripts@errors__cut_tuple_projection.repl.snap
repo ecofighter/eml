@@ -1,0 +1,58 @@
+---
+source: crates/eml_cli/tests/repl.rs
+assertion_line: 407
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/errors/cut_tuple_projection.repl
+---
+> data Box a = | Box a
+> let h = fn x ->
+.   let t0 = Box x
+.   let t1 = Box t0
+.   let t2 = Box t1
+.   let t3 = Box t2
+.   let t4 = Box t3
+.   let t5 = Box t4
+.   let t6 = Box t5
+.   let t7 = Box t6
+.   let t8 = Box t7
+.   let t9 = Box t8
+.   let t10 = Box t9
+.   let t11 = Box t10
+.   let t12 = Box t11
+.   let t13 = Box t12
+.   let t14 = Box t13
+.   let t15 = Box t14
+.   let t16 = Box t15
+.   let t17 = Box t16
+.   let t18 = Box t17
+.   let t19 = Box t18
+.   let t20 = Box t19
+.   let t21 = Box t20
+.   let t22 = Box t21
+.   let t23 = Box t22
+.   let t24 = Box t23
+.   let t25 = Box t24
+.   let t26 = Box t25
+.   let t27 = Box t26
+.   let t28 = Box t27
+.   let t29 = Box t28
+.   let t30 = Box t29
+.   let t31 = Box t30
+.   let t32 = Box t31
+.   let t33 = Box t32
+.   let t34 = Box t33
+.   let t35 = Box t34
+.   let t36 = Box t35
+.   let t37 = Box t36
+.   let t38 = Box t37
+.   let t39 = Box t38
+.   let t40 = Box t39
+.   let p = (if True then x else (0, t40)).0
+.   0
+.
+E2005 <input 2> 43:32 this expression would have an infinite type
+  <input 2> 43:32 infinite type
+> 1
+1
+--- close ---
+no leaks

@@ -1,0 +1,18 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/records/projection_binds_one_field.em
+---
+--- stdout ---
+42
+[1, 2]
+[1, 2]
+c
+1
+two
+3
+four
+5
+six
+7
+--- stderr ---

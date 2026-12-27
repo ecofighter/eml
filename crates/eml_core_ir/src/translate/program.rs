@@ -5,27 +5,32 @@ use eml_extern::{
     FunctionRow, RuntimeEntry,
 };
 use eml_hir::{
-    ConstructorId, EffectDef, EffectId, EffectKind, FunctionId, FunctionKind, Items, ModuleId,
-    ModuleOrigin, OpMultiplicity, OperationId, Program as HirProgram, TypeDefId, TypeDefKind,
-    TypeRefKind, ValueItem,
+    ConstructorId, EffectDef, EffectId, EffectKind, FunctionId, FunctionKind, Items, LocalId,
+    ModuleId, ModuleOrigin, OpMultiplicity, OperationId, Program as HirProgram, TypeDefId,
+    TypeDefKind, TypeRefKind, ValueItem,
 };
 use eml_types::{
     CArg, CResult, CShape, TypeId, TypeKind, TypeStore, TypedProgram, VarClass, VarType,
 };
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{Call, CoreFn, Rhs, StmtKind, TermKind};
 use eml_lir::origins::{At, SourceId};
 use eml_lir::{
-    Atom, Case, CasePattern, Ctor, ENTRY_PREFIX, EffectInfo, FnIdx, Layout, LayoutCtor, LayoutId,
-    Loc, Mark, OpRet, OperationInfo, Prim, Repr, Source, StructShape, Structs, TUPLE, VarInfo,
+    Atom, Case, CasePattern, Ctor, ENTRY_PREFIX, EffectInfo, Fields, FnIdx, Layout, LayoutCtor,
+    LayoutId, Loc, Mark, Masks, OpRet, OperationInfo, Prim, Repr, Source, StructShape, Structs,
+    TUPLE, VarInfo,
 };
 
 use crate::builder::FnBuilder;
+use crate::scc::components;
 
+use super::Environment;
 use super::display::BUDGET;
 use super::expr::ExternTarget;
-use super::types::{Composite, StructTypes, boxed_repr, declared_mark, mark, split_arrows};
+use super::types::{Composite, StructTypes, boxed_repr, split_arrows};
 
 /// 文字列リテラルと表示用のパスの表。同じ文字列には同じ番号を返す。
 #[derive(Default)]
@@ -71,16 +76,19 @@ impl FnBuilder {
     }
 }
 
-/// 配置の表の鍵。タプルの配置は要素の数だけで決まる。
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+/// 配置の表の鍵。タプルの配置は要素の数だけで、環境の配置は名前だけで決まる。
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum LayoutKey {
     Data(TypeDefId),
     Tuple(usize),
+    Environment(String),
 }
 
 /// 変換の途中で、ラムダと包む関数などを足していく関数の表。番号を先に取り、中身は変換が終わってから入れる。
 pub(super) struct ProgramBuilder {
     pub(super) functions: Vec<Option<CoreFn>>,
+    /// エフェクトの番号の表。
+    pub(super) effects: EffectIndex,
     arities: Vec<usize>,
     pub(super) strings: Interner,
     /// `Loc.file` が引く表示用のパス (`Program.files`)。
@@ -97,11 +105,14 @@ pub(super) struct ProgramBuilder {
     /// 型ごとの包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`、`$list$reverse`) を名前で引く表。名前は型引数を含むので、同じ名前なら
     /// 同じコードである。
     wrappers: FxHashMap<String, FnIdx>,
-    struct_types: StructTypes,
+    pub(super) struct_types: StructTypes,
     /// IR が名指す構造体の形 (`Program.structs`)。
     pub(super) structs: Structs,
+    pub(super) masks: Masks,
     /// 型ごとに決めた Repr。構造体の判定は型をたどるので、同じ型を何度も読む変換のために覚えておく。
     reprs: FxHashMap<TypeId, Repr>,
+    /// 型ごとに決めた、instanceの代入をかけた読みの印(`ProgramBuilder::mark`)。
+    marks: FxHashMap<TypeId, Mark>,
     /// プログラムが使う C の関数 (`Program.c_functions`) と、それが受けるか返すハンドルの型 (`Program.c_handles`)。
     /// どちらも最初に使った順に番号を振る (docs/spec/core-ir.md の「translate の配置」)。
     pub(super) c_functions: Vec<CFunction>,
@@ -113,7 +124,11 @@ pub(super) struct ProgramBuilder {
 }
 
 impl ProgramBuilder {
-    pub(super) fn new(typed: &TypedProgram, struct_types: StructTypes) -> ProgramBuilder {
+    pub(super) fn new(
+        hir: &HirProgram,
+        typed: &TypedProgram,
+        struct_types: StructTypes,
+    ) -> ProgramBuilder {
         #[expect(
             clippy::disallowed_methods,
             reason = "IDを鍵にした表に集めるだけで、回る順は結果に届かない"
@@ -128,6 +143,7 @@ impl ProgramBuilder {
             .collect();
         ProgramBuilder {
             functions: Vec::new(),
+            effects: EffectIndex::new(hir),
             arities: Vec::new(),
             strings: Interner::default(),
             files: Interner::default(),
@@ -139,7 +155,9 @@ impl ProgramBuilder {
             wrappers: FxHashMap::default(),
             struct_types,
             structs: Structs::default(),
+            masks: Masks::default(),
             reprs: FxHashMap::default(),
+            marks: FxHashMap::default(),
             c_functions: Vec::new(),
             c_function_ids: FxHashMap::default(),
             c_handles: Vec::new(),
@@ -242,9 +260,10 @@ impl ProgramBuilder {
         id
     }
 
-    /// 変数の Repr。箱の位置の Repr (`boxed_repr`) に、構造体にする型の判定を加える。構造体の形のフィールドの Repr と
+    /// 変数のRepr。箱の位置のRepr(`boxed_repr`)に、構造体にする型の判定を加える。構造体の形のフィールドのReprと
     /// 印は、具体化したフィールドの型から決める
-    /// (docs/spec/core-ir.md の「構造体にする型」)。
+    /// (docs/spec/core-ir.mdの「構造体にする型」)。フィールドへの再帰は構造体にする型の中だけで、`StructTypes`は
+    /// 深さが`MAX_STRUCT_DEPTH`以下の型だけを構造体にする。
     pub(super) fn repr(&mut self, hir: &HirProgram, types: &TypeStore, ty: TypeId) -> Repr {
         if let Some(&repr) = self.reprs.get(&ty) {
             return repr;
@@ -252,7 +271,15 @@ impl ProgramBuilder {
         let repr = match self.struct_types.split(hir, types, ty) {
             Some((composite, fields)) => {
                 let fields = fields.to_vec();
-                self.struct_repr(hir, types, composite, &fields)
+                let repr = self.struct_repr(hir, types, composite, &fields);
+                // 型から決めた印と、後始末が見る形の述語は同じ葉を見る。食い違えば、資源を持つ値が`unr`になるか、
+                // 資源を持たない値が`lin`になる(docs/spec/core-ir.mdの「translate が決める印」)
+                debug_assert_eq!(
+                    self.mark(hir, types, ty) != Mark::Unr,
+                    self.structs.rc_target(repr),
+                    "the mark of a struct type disagrees with `rc_target` of its shape",
+                );
+                repr
             }
             None => boxed_repr(types, ty, hir),
         };
@@ -281,6 +308,7 @@ impl ProgramBuilder {
         }
     }
 
+    /// フィールドのReprを`repr`で求める。その再帰の深さは、構造体にする型の深さの上限`MAX_STRUCT_DEPTH`が抑える。
     fn struct_repr(
         &mut self,
         hir: &HirProgram,
@@ -294,9 +322,20 @@ impl ProgramBuilder {
         };
         let fields = fields
             .iter()
-            .map(|&field| (self.repr(hir, types, field), mark(types, field, hir)))
+            .map(|&field| (self.repr(hir, types, field), self.mark(hir, types, field)))
             .collect();
         Repr::Struct(self.structs.intern(StructShape { layout, fields }))
+    }
+
+    /// instanceの代入をかけた型の印(`StructTypes::mark`)。宣言の読み(`StructTypes::declared_mark`)は同じ型でも
+    /// 違う印を返しうるので、この覚え書きを読まず、埋めもしない。
+    pub(super) fn mark(&mut self, hir: &HirProgram, types: &TypeStore, ty: TypeId) -> Mark {
+        if let Some(&mark) = self.marks.get(&ty) {
+            return mark;
+        }
+        let mark = self.struct_types.mark(hir, types, ty);
+        self.marks.insert(ty, mark);
+        mark
     }
 
     pub(super) fn tuple_struct(&mut self, layout: LayoutId, fields: Vec<(Repr, Mark)>) -> Repr {
@@ -310,7 +349,8 @@ impl ProgramBuilder {
         types: &TypeStore,
         ty: TypeId,
     ) -> VarInfo {
-        VarInfo::new(name, self.repr(hir, types, ty), mark(types, ty, hir))
+        let mark = self.mark(hir, types, ty);
+        VarInfo::new(name, self.repr(hir, types, ty), mark)
     }
 
     /// 「RC の対象」で後始末を決める所の述語。`unr` でない RC の葉を持つ構造体も含める
@@ -378,6 +418,41 @@ impl ProgramBuilder {
             fields: vec![Repr::TObj; arity],
         };
         self.add_layout(LayoutKey::Tuple(arity), name, vec![constructor])
+    }
+
+    /// 局所変数`fields`をフィールドに持つ環境。フィールドはReprの順に並べ、配置はReprごとの数だけで決める。名前を
+    /// 数で書けるので、フィールドを1つ読む`unpack`のテキストの長さが、フィールドの数によらない
+    /// (docs/spec/core-ir.mdの「translate の配置」)。
+    pub(super) fn environment(&mut self, mut fields: Vec<(LocalId, Repr)>) -> Environment {
+        for (_, repr) in &mut fields {
+            if let Repr::Struct(_) = repr {
+                *repr = Repr::TObj;
+            }
+        }
+        fields.sort_by_key(|&(_, repr)| repr.name());
+        let mut name = "$env".to_string();
+        for run in fields.chunk_by(|a, b| a.1 == b.1) {
+            name += &format!(".{}{}", run[0].1.name(), run.len());
+        }
+        let key = LayoutKey::Environment(name.clone());
+        let layout = match self.layout_ids.get(&key) {
+            Some(&id) => id,
+            None => {
+                let constructor = LayoutCtor {
+                    name: name.clone(),
+                    fields: fields.iter().map(|&(_, repr)| repr).collect(),
+                };
+                self.add_layout(key, name, vec![constructor])
+            }
+        };
+        Environment {
+            ctor: Ctor { layout, tag: 0 },
+            slots: (0..)
+                .zip(&fields)
+                .map(|(slot, &(local, _))| (local, slot))
+                .collect(),
+            fields: fields.into_iter().map(|(local, _)| local).collect(),
+        }
     }
 
     fn add_layout(
@@ -535,12 +610,13 @@ impl ProgramBuilder {
             .collect();
         let result = self.var_info("t", hir, types, result_type);
         let std = hir.modules[op.module].origin.is_builtin();
+        let effects = self.effects.clone();
         let function = self.simple(
             name.clone(),
             true,
             std,
             params,
-            |args| Rhs::call(perform_call(hir, op, args)),
+            |args| Rhs::call(perform_call(hir, &effects, op, args)),
             result,
         );
         self.wrappers.insert(name, function);
@@ -606,8 +682,8 @@ impl ProgramBuilder {
         let acc = builder.param(self.var_info("acc", hir, types, list));
         let xs = builder.param(list_info.clone());
         // フィールドの変数はセルの配置のReprを持ち、印は要素とリストの型から決める
+        let marks = [self.mark(hir, types, elem), list_info.mark];
         let fields = &self.layouts[cons.layout.0 as usize].constructors[cons.tag as usize].fields;
-        let marks = [mark(types, elem, hir), list_info.mark];
         let [head, rest] = [0, 1].map(|at| builder.var(VarInfo::new("f", fields[at], marks[at])));
         let (on_nil, on_cons) = (builder.new_block(), builder.new_block());
         builder.terminate(TermKind::Switch {
@@ -615,12 +691,12 @@ impl ProgramBuilder {
             layout: Some(cons.layout),
             cases: vec![
                 Case {
-                    pattern: CasePattern::Tag(nil),
+                    patterns: vec![CasePattern::Tag(nil)],
                     fields: Vec::new(),
                     target: on_nil,
                 },
                 Case {
-                    pattern: CasePattern::Tag(cons.tag),
+                    patterns: vec![CasePattern::Tag(cons.tag)],
                     fields: vec![head, rest],
                     target: on_cons,
                 },
@@ -628,6 +704,14 @@ impl ProgramBuilder {
             default: None,
         });
         builder.reopen(on_nil);
+        // `match`の枝と同じく、フィールドを受け取らない枝は`unr`でない値を手放す。`unr`でない値にPerceusは`release`を
+        // 出せない(docs/spec/lir.mdの「Kind の印の検査」)
+        if list_info.mark != Mark::Unr {
+            builder.bind(
+                VarInfo::new("u", Repr::Unit, Mark::Unr),
+                Rhs::Drop(Atom::Var(xs)),
+            );
+        }
         builder.terminate(TermKind::Return(Atom::Var(acc)));
         builder.reopen(on_cons);
         let moved = builder.bind(
@@ -776,15 +860,15 @@ impl ProgramBuilder {
         let io_wait = self
             .runtime_target(RuntimeEntry::IoWait)
             .expect("a blocking row names `Async`, so `std.Async` is loaded");
-        // `io_wait` の結果 `(Wake, OpId)` は構造体の Repr なので、型を持たない組の形で同じ構造体を作る。フィールドは
-        // どちらも即値なので印は `unr` で、組は `OpId` を含むので型どおり `lin` である (docs/spec/core-ir.md の
-        // 「translate が決める印」)
+        // `io_wait`の結果`(Wake, OpId)`は構造体のReprなので、型を持たない組の形で同じ構造体を作る。フィールドは
+        // どちらもRCを持たないので、組はRCの葉を持たない。型の規則と同じく、`OpId`を含んでも組の印は`unr`である
+        // (docs/spec/core-ir.mdの「translateが決める印」)
         let layout = self.tuple_layout(2);
         let pair_repr = self.tuple_struct(
             layout,
             vec![(Repr::Enum, Mark::Unr), (Repr::Int, Mark::Unr)],
         );
-        let pair = builder.var(VarInfo::new("r", pair_repr, Mark::Lin));
+        let pair = builder.var(VarInfo::new("r", pair_repr, Mark::Unr));
         builder.emit(StmtKind::Let {
             var: pair,
             rhs: Rhs::call(Call::Direct(io_wait, vec![Atom::Var(submitted)])),
@@ -794,7 +878,7 @@ impl ProgramBuilder {
         builder.emit(StmtKind::Unpack {
             value: pair,
             ctor: Ctor { layout, tag: TUPLE },
-            fields: vec![wake, op],
+            fields: Fields::every(vec![wake, op]),
         });
         if let Some(previous) = previous {
             builder.set_at(previous);
@@ -887,7 +971,7 @@ impl ProgramBuilder {
             EntryAfter::Return => (
                 value,
                 boxed_repr(types, result_type, hir),
-                mark(types, result_type, hir),
+                self.mark(hir, types, result_type),
             ),
             EntryAfter::Store(root) => {
                 let stored = Atom::Var(builder.bind(
@@ -1003,7 +1087,7 @@ impl ProgramBuilder {
                 layout: self.tuple_layout(2),
                 tag: TUPLE,
             },
-            fields: vec![text, budget],
+            fields: Fields::every(vec![text, budget]),
         });
         Atom::Var(text)
     }
@@ -1076,40 +1160,43 @@ pub(super) enum ShowTarget {
     Extern(Extern),
 }
 
-/// `rhs` の結果を新しい変数 `info` に束縛する。
+/// `rhs`の結果を新しい変数`info`に束縛する。
 /// 再帰の組に入る型の宣言。宣言のフィールドの型の注釈が、型引数や関数型の中を含めてどこかで名指す型の宣言へ辺を引き、
-/// 自分へ戻れる宣言を集める。自分を直接か、ほかの宣言のフィールドを通して含む型は、構造体にしない。`Iter` は
-/// `Option (a, Iter e a)` を通して自分を含む
-/// (docs/spec/core-ir.md の「構造体にする型」)。構造体にしうるのはコンストラクタが
-/// 1つの宣言だけなので、それらからだけたどる。プログラムに1回だけ求める。
+/// 自分へ戻れる宣言を集める。自分を直接か、ほかの宣言のフィールドを通して含む型は、構造体にしない。`Iter`は
+/// `Option (a, Iter e a)`を通して自分を含む
+/// (docs/spec/core-ir.mdの「構造体にする型」)。自分へ戻れるのは、強連結成分のメンバーが2つ以上あるか自分への辺を持つ
+/// ときである。構造体にしうるのはコンストラクタが1つの宣言だけなので、それだけを集める。宣言の鎖の長さに依らずに
+/// スタックを使わないよう、1回の強連結成分の分解で求める。プログラムに1回だけ求める。
 pub(super) fn recursive_types(hir: &HirProgram) -> FxHashSet<TypeDefId> {
-    let mentions = |id: TypeDefId| {
-        hir[id]
-            .types
-            .iter()
-            .filter_map(|(_, reference)| match reference.kind {
-                TypeRefKind::Con(target, _, _) => Some(target),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    };
+    let ids: Vec<TypeDefId> = hir.types().map(|(id, _)| id).collect();
+    let index: FxHashMap<TypeDefId, usize> = ids
+        .iter()
+        .enumerate()
+        .map(|(position, &id)| (id, position))
+        .collect();
+    let edges: Vec<Vec<usize>> = ids
+        .iter()
+        .map(|&id| {
+            hir[id]
+                .types
+                .iter()
+                .filter_map(|(_, reference)| match reference.kind {
+                    TypeRefKind::Con(target, _, _) => Some(index[&target]),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect();
     let single = |id: TypeDefId| matches!(&hir[id].kind, TypeDefKind::Data { constructors } if constructors.len() == 1);
-    let mut edges: FxHashMap<TypeDefId, Vec<TypeDefId>> = FxHashMap::default();
     let mut recursive = FxHashSet::default();
-    for (start, _) in hir.types().filter(|&(id, _)| single(id)) {
-        let mut seen = FxHashSet::default();
-        let mut work = vec![start];
-        while let Some(id) = work.pop() {
-            for &next in edges.entry(id).or_insert_with(|| mentions(id)).iter() {
-                if next == start {
-                    recursive.insert(start);
-                    work.clear();
-                    break;
-                }
-                if seen.insert(next) {
-                    work.push(next);
-                }
-            }
+    for members in components(&edges) {
+        if members.len() > 1 || edges[members[0]].contains(&members[0]) {
+            recursive.extend(
+                members
+                    .iter()
+                    .map(|&member| ids[member])
+                    .filter(|&id| single(id)),
+            );
         }
     }
     recursive
@@ -1122,11 +1209,39 @@ fn core_effects(hir: &HirProgram) -> impl Iterator<Item = (EffectId, &EffectDef)
     hir.effects()
 }
 
-/// エフェクトの番号は、`core_effects` の中の位置である。
-pub(super) fn effect_index(hir: &HirProgram, effect: EffectId) -> u32 {
-    core_effects(hir)
-        .position(|(id, _)| id == effect)
-        .expect("every effect is in the program") as u32
+/// エフェクトの番号の表。番号は`core_effects`の中の位置で、モジュールの最初のエフェクトの番号にモジュールの中の位置を
+/// 足して引く。参照のたびに`core_effects`を数えると、エフェクトの数と参照の数の積の手間になるためである。
+#[derive(Clone)]
+pub(super) struct EffectIndex {
+    /// モジュールごとの、最初のエフェクトの番号。包む関数を作るたびに写すので、共有する。
+    base: Rc<[u32]>,
+}
+
+impl EffectIndex {
+    pub(super) fn new(hir: &HirProgram) -> EffectIndex {
+        let mut next = 0;
+        let base = hir
+            .modules
+            .iter()
+            .map(|(_, module)| {
+                let first = next;
+                next += module.items.effects.len() as u32;
+                first
+            })
+            .collect();
+        let index = EffectIndex { base };
+        debug_assert!(
+            core_effects(hir)
+                .enumerate()
+                .all(|(position, (effect, _))| index.of(effect) == position as u32),
+            "the effect numbers follow `core_effects`"
+        );
+        index
+    }
+
+    pub(super) fn of(&self, effect: EffectId) -> u32 {
+        self.base[u32::from(effect.module.into_raw()) as usize] + u32::from(effect.local.into_raw())
+    }
 }
 
 /// Core IR の関数とエフェクトの名前。テキストの形は関数とエフェクトを名前で引くので、エントリ以外のモジュールの名前には
@@ -1200,16 +1315,21 @@ pub(super) fn wrapper_base(hir: &HirProgram, item: ValueItem) -> String {
     }
 }
 
-/// 操作の呼び出し。操作の番号は、エフェクトの宣言の中の順番である。
-pub(super) fn perform_call(hir: &HirProgram, op: OperationId, args: Vec<Atom>) -> Call {
+/// 操作の呼び出し。操作の番号は、エフェクトの宣言の中の順番である。`effects`はエフェクトの番号の表である。
+pub(super) fn perform_call(
+    hir: &HirProgram,
+    effects: &EffectIndex,
+    op: OperationId,
+    args: Vec<Atom>,
+) -> Call {
     let effect = hir[op].effect;
+    // エフェクトの操作は番号の昇順に並ぶ。端から探すと、操作の数と`perform`の数の積の手間になる
     let index = hir[effect]
         .operations
-        .iter()
-        .position(|&other| other == op)
+        .binary_search_by_key(&op.local, |other| other.local)
         .expect("an operation belongs to its effect");
     Call::Perform {
-        effect: effect_index(hir, effect),
+        effect: effects.of(effect),
         op: index as u32,
         resumable: hir[op].multiplicity != OpMultiplicity::Never,
         args,
@@ -1259,25 +1379,26 @@ impl VarOp {
 
 /// `var` のエフェクト `effect` の操作 `op` の呼び出し。どの操作も再開する。
 pub(super) fn var_perform_call(
-    hir: &HirProgram,
+    effects: &EffectIndex,
     effect: EffectId,
     op: VarOp,
     args: Vec<Atom>,
 ) -> Call {
     Call::Perform {
-        effect: effect_index(hir, effect),
+        effect: effects.of(effect),
         op: op.index(),
         resumable: true,
         args,
     }
 }
 
-/// エフェクトの表。`effect_index` と同じ順に並べる。操作の Repr は操作のスキームの型から決め、型変数は `repr` が
+/// エフェクトの表。`EffectIndex`と同じ順に並べる。操作のReprは操作のスキームの型から決め、型変数は`repr`が
 /// `tobj` にする (docs/spec/lir.md の「エフェクトの位置」)。`var` のエフェクトの操作は、変数の宣言の中の型から決める。
 pub(super) fn effect_table(
     hir: &HirProgram,
     types: &TypeStore,
     typed: &TypedProgram,
+    structs: &StructTypes,
 ) -> Vec<EffectInfo> {
     core_effects(hir)
         .map(|(id, effect)| EffectInfo {
@@ -1289,7 +1410,7 @@ pub(super) fn effect_table(
                         .get(function)
                         .expect("every body is type-checked")
                         .vars[var];
-                    var_operations(hir, types, var)
+                    var_operations(hir, types, var, structs)
                 }
                 EffectKind::Defined | EffectKind::Extern(_) => effect
                     .operations
@@ -1299,7 +1420,7 @@ pub(super) fn effect_table(
                         let ty = typed.decls[&ValueItem::Operation(op)].ty;
                         let (params, result) = split_arrows(types, ty, operation.arity);
                         let resumable = operation.multiplicity != OpMultiplicity::Never;
-                        let mark = |ty| declared_mark(types, ty, hir);
+                        let mark = |ty| structs.declared_mark(hir, types, ty);
                         OperationInfo {
                             name: operation.name.clone(),
                             params: params
@@ -1325,8 +1446,18 @@ pub(super) fn effect_table(
 /// `var` の変数の操作の表。変数の型 `s` は宣言の中の型で、instance で写さずに読む。地点の表は1つなので、instance
 /// ごとの Repr との変換は box の挿入に任せる (docs/spec/core-ir.md の「`var` の変換」)。配列の変数の要素 `e` は
 /// `MutArray e` の型引数である。
-fn var_operations(hir: &HirProgram, types: &TypeStore, var: VarType) -> Vec<OperationInfo> {
-    let slot = |ty| (boxed_repr(types, ty, hir), declared_mark(types, ty, hir));
+fn var_operations(
+    hir: &HirProgram,
+    types: &TypeStore,
+    var: VarType,
+    structs: &StructTypes,
+) -> Vec<OperationInfo> {
+    let slot = |ty| {
+        (
+            boxed_repr(types, ty, hir),
+            structs.declared_mark(hir, types, ty),
+        )
+    };
     let state = slot(var.ty);
     let element = || match types.kind(var.ty) {
         TypeKind::Con { args, .. } => slot(args[0]),

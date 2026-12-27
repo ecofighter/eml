@@ -1,0 +1,17 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/linearity/value_received_by_one_arm_and_matched_in_another.em
+---
+--- stdout ---
+103
+[1, 1, 1]
+[1, 1, 1, 1]
+2
+[10, 10, 10]
+[10, 10, 10, 10]
+11
+[10, 10, 100]
+[10, 10, 10, 10]
+200
+--- stderr ---

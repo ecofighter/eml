@@ -1,14 +1,14 @@
 //! 構築子、欄、`switch`、箱、文字列の定数、`release`、token、reuse、構造体の箱 (docs/spec/native.md の「データ」、
 //! docs/spec/native.md の「値と定数」)。
-//! 欄の位置は`LayoutCtor::shape()`から取り、`mem`の関数で読み書きする。
+//! 欄の位置は下ろすプログラムごとに作った形の表(`Callees::shape`)から取り、`mem`の関数で読み書きする。
 use cranelift_codegen::ir::{
     Block, BlockArg, InstBuilder, TrapCode, Type, Value, condcodes::IntCC, types,
 };
 use cranelift_frontend::Switch;
 use cranelift_module::Module;
 use eml_lir::{
-    At, Atom, BlockId, Case, CasePattern, Ctor, LayoutCtor, LirFn, Mark, Repr, Reuse, Shape,
-    TermKind, VarId,
+    At, Atom, BlockId, Case, CasePattern, Ctor, Fields, LayoutCtor, LayoutId, LirFn, Mark, Repr,
+    Reuse, Shape, TermKind, VarId,
 };
 use eml_runtime::worker::{
     COUNT_BOXES, COUNT_REUSES, COUNT_UNBOXES, DATA_RELEASE, DATA_STRUCT_UNBOX, DATA_SWITCH,
@@ -22,6 +22,12 @@ use super::kind;
 use crate::abi::clif;
 use crate::mem;
 use crate::origins::Role;
+
+/// ヘッダの`tag`に書く構築子のタグを、実行系のエントリに渡す語の値にする。エントリは`u16`に縮めるので、ここで範囲を
+/// 確かめる。上限は`Trusted::new`が確かめている(docs/spec/lir.mdの「verifier」)。
+pub(super) fn header_tag(tag: u32) -> i64 {
+    i64::from(u16::try_from(tag).expect("a layout has at most 65536 constructors"))
+}
 
 /// 行き先のブロックの先頭で束縛するcaseの欄。`scrutinee`は`switch`の値で、`ctor`はcaseの構築子である。欄を読む
 /// コードは`switch`のものなので、`at`はその`switch`の出どころである (docs/spec/native.mdの「出どころの表」)。
@@ -48,7 +54,7 @@ impl<'a> CaseFields<'a> {
             } = &block.term.kind
             {
                 for case in each {
-                    if let CasePattern::Tag(tag) = case.pattern
+                    if let [CasePattern::Tag(tag)] = case.patterns[..]
                         && !case.fields.is_empty()
                     {
                         cases[case.target.0 as usize] = Some(CaseFields {
@@ -78,7 +84,7 @@ impl<M: Module> FnLower<'_, '_, M> {
     /// tokenなら`reuse`のない`con`と同じに確保し、どの欄も書く (docs/spec/native.md の「データ」)。
     pub(super) fn con(&mut self, var: VarId, ctor: Ctor, args: &[Atom], reuse: Option<&Reuse>) {
         let layout_ctor = self.layout_ctor(ctor);
-        let shape = layout_ctor.shape();
+        let shape = self.callees.shape(ctor);
         let reprs = layout_ctor.fields.clone();
         let values: Vec<Value> = args
             .iter()
@@ -87,14 +93,14 @@ impl<M: Module> FnLower<'_, '_, M> {
             .collect();
         let lin = self.function.mark(var) == Mark::Lin;
         let head = [
-            i64::from(ctor.tag),
+            header_tag(ctor.tag),
             i64::from(shape.scanned),
             i64::from(shape.raw),
             i64::from(lin),
         ]
         .map(|n| self.b.ins().iconst(types::I64, n));
         let Some(reuse) = reuse else {
-            let w = self.alloc_con(&head, &shape, &values);
+            let w = self.alloc_con(&head, shape, &values);
             self.bind(var, w);
             return;
         };
@@ -105,7 +111,7 @@ impl<M: Module> FnLower<'_, '_, M> {
         let w = self.b.append_block_param(done, types::I64);
         self.b.ins().brif(tok, reused, &[], fresh, &[]);
         self.b.switch_to_block(fresh);
-        let new = self.alloc_con(&head, &shape, &values);
+        let new = self.alloc_con(&head, shape, &values);
         self.b.ins().jump(done, &[BlockArg::Value(new)]);
         self.b.switch_to_block(reused);
         self.count(COUNT_REUSES);
@@ -199,7 +205,7 @@ impl<M: Module> FnLower<'_, '_, M> {
             layout_ctor.fields.len(),
             "a release names as many fields as its constructor has"
         );
-        let shape = layout_ctor.shape();
+        let shape = self.callees.shape(ctor);
         // 走査する欄ごとの、受け取る変数 (`None`は残さない子)、位置、Reprである。走査する欄の位置は0から順に並ぶので、
         // この並びの添字は走査する語の番号である
         let children: Vec<(Option<VarId>, u32, Repr)> = fields
@@ -290,7 +296,7 @@ impl<M: Module> FnLower<'_, '_, M> {
     pub(super) fn unbox_struct(&mut self, value: VarId, ctor: Ctor, fields: &[Option<VarId>]) {
         let w = self.var(value);
         let layout_ctor = self.layout_ctor(ctor);
-        let shape = layout_ctor.shape();
+        let shape = self.callees.shape(ctor);
         let leaves: Vec<(VarId, u32, bool)> = fields
             .iter()
             .zip(&shape.positions)
@@ -349,9 +355,19 @@ impl<M: Module> FnLower<'_, '_, M> {
         }
     }
 
-    /// `ctor`の物体`value`の欄を`fields`に束縛する。欄は物体から借りるので、数は変えない。
-    fn bind_fields(&mut self, value: VarId, ctor: Ctor, fields: &[VarId], what: i64) {
-        let shape = self.layout_ctor(ctor).shape();
+    /// `ctor`の物体`value`の欄を`fields`に束縛する。`fields`は場所と変数の組で、位置の表を場所で引く。欄は物体から
+    /// 借りるので、数は変えない。場所の範囲はverifierが確かめる。verifierを通さない`Trusted::unverified`のプログラム
+    /// では範囲を超えうるので、その欄は読まず、値の形の食い違いは検査モードの監査が報告する。わざと入れた違反は、
+    /// 操作が頼る前にエンジンが報告すればよい(docs/spec/lir.mdの「エンジンの約束」のP6、docs/spec/native.mdの
+    /// 「検査モード」)。
+    fn bind_fields(
+        &mut self,
+        value: VarId,
+        ctor: Ctor,
+        fields: impl Iterator<Item = (usize, VarId)>,
+        what: i64,
+    ) {
+        let shape = self.callees.shape(ctor);
         let w = self.var(value);
         self.audit(
             w,
@@ -361,7 +377,10 @@ impl<M: Module> FnLower<'_, '_, M> {
                 what,
             },
         );
-        for (&field, &position) in fields.iter().zip(&shape.positions) {
+        for (slot, field) in fields {
+            let Some(&position) = shape.positions.get(slot) else {
+                continue;
+            };
             let ty = clif(kind(self.function.repr(field)));
             let loaded = self.load(w, shape.scanned, position, ty);
             self.bind(field, loaded);
@@ -369,8 +388,8 @@ impl<M: Module> FnLower<'_, '_, M> {
     }
 
     /// `unpack value ctor(fields)`。
-    pub(super) fn unpack(&mut self, value: VarId, ctor: Ctor, fields: &[VarId]) {
-        self.bind_fields(value, ctor, fields, DATA_UNPACK);
+    pub(super) fn unpack(&mut self, value: VarId, ctor: Ctor, fields: &Fields) {
+        self.bind_fields(value, ctor, fields.bound(), DATA_UNPACK);
     }
 
     /// ブロック`block`が欄のあるcaseの行き先なら、その欄を読む。
@@ -378,7 +397,8 @@ impl<M: Module> FnLower<'_, '_, M> {
         if let Some(case) = self.cases[block.0 as usize] {
             // ブロックの最初の文より前に出すので、builderの位置はまだ前に下ろした終端のものである
             self.at(case.at, || Role::Code);
-            self.bind_fields(case.scrutinee, case.ctor, case.fields, DATA_SWITCH);
+            let fields = case.fields.iter().copied().enumerate();
+            self.bind_fields(case.scrutinee, case.ctor, fields, DATA_SWITCH);
         }
     }
 
@@ -478,10 +498,18 @@ impl<M: Module> FnLower<'_, '_, M> {
         (object, done)
     }
 
-    /// `switch`。`int`の値とタグは、鍵がちょうど2つで隣り合えば等値の比較と分岐2回で、そうでなければ
-    /// `cranelift_frontend::Switch`で比べ、文字列は定数とcaseの順に比べる。定数のscrutineeは、コンパイルの時点で
-    /// 行き先を決める。`default`のない`switch`は、合うcaseがなければtrapする。
-    pub(super) fn switch(&mut self, scrutinee: Atom, cases: &[Case], default: Option<BlockId>) {
+    /// `switch`。`int`の値とタグは、パターンが1つのcaseがちょうど2つで鍵が隣り合えば等値の比較と分岐2回で、
+    /// そうでなければ`cranelift_frontend::Switch`で比べ、文字列は定数とパターンの順に比べる。caseのどのパターンも
+    /// そのcaseの行き先へ進む。定数のscrutineeは、コンパイルの時点で行き先を決める。`default`のない`switch`で合う
+    /// caseがなければ、配置のコンストラクタをすべて覆うタグの`switch`はtrapし、ほかは`eml_rt_no_case`を呼ぶ
+    /// (docs/spec/native.mdの「関数の形」)。
+    pub(super) fn switch(
+        &mut self,
+        scrutinee: Atom,
+        layout: Option<LayoutId>,
+        cases: &[Case],
+        default: Option<BlockId>,
+    ) {
         let key = |pattern: CasePattern| match pattern {
             CasePattern::Int(n) => n,
             CasePattern::Tag(tag) => i64::from(tag),
@@ -493,14 +521,14 @@ impl<M: Module> FnLower<'_, '_, M> {
             Atom::Tag(tag) => return self.constant_switch(i64::from(tag), cases, default, key),
             _ => unreachable!("a switch reads an int, a tag or a word"),
         };
-        let (otherwise, trap) = match default {
+        let (otherwise, missing) = match default {
             Some(block) => (self.blocks[block.0 as usize], None),
             None => {
-                let trap = self.cold_block();
-                (trap, Some(trap))
+                let missing = self.cold_block();
+                (missing, Some(missing))
             }
         };
-        match cases.first().map(|case| case.pattern) {
+        match cases.first().map(|case| case.patterns[0]) {
             None => {
                 self.b.ins().jump(otherwise, &[]);
             }
@@ -511,12 +539,13 @@ impl<M: Module> FnLower<'_, '_, M> {
                     _ => self.var(var),
                 };
                 if let [c0, c1] = cases
-                    && key(c0.pattern).abs_diff(key(c1.pattern)) == 1
+                    && let ([p0], [p1]) = (&c0.patterns[..], &c1.patterns[..])
+                    && key(*p0).abs_diff(key(*p1)) == 1
                 {
                     // 隣り合う2つの鍵は`Switch`だと`br_table`になる。2回の比較と分岐の方が短い
                     // (docs/spec/native.mdの「関数の形」)。定数は値の型で作り、タグの鍵は16ビットに収まる
                     let next = self.b.create_block();
-                    let (k0, k1) = (key(c0.pattern), key(c1.pattern));
+                    let (k0, k1) = (key(*p0), key(*p1));
                     let h0 = self.b.ins().icmp_imm_s(IntCC::Equal, value, k0);
                     self.b
                         .ins()
@@ -529,19 +558,33 @@ impl<M: Module> FnLower<'_, '_, M> {
                 } else {
                     let mut switch = Switch::new();
                     for case in cases {
-                        // `Switch`は値のビットを比べるので、負の鍵はその2の補数である
-                        switch.set_entry(
-                            u128::from(key(case.pattern) as u64),
-                            self.blocks[case.target.0 as usize],
-                        );
+                        for &pattern in &case.patterns {
+                            // `Switch`は値のビットを比べるので、負の鍵はその2の補数である
+                            switch.set_entry(
+                                u128::from(key(pattern) as u64),
+                                self.blocks[case.target.0 as usize],
+                            );
+                        }
                     }
                     switch.emit(&mut self.b, value, otherwise);
                 }
             }
         }
-        if let Some(trap) = trap {
-            // 合うcaseもdefaultもない。検証したプログラムはここに来ない
-            self.b.switch_to_block(trap);
+        if let Some(missing) = missing {
+            self.b.switch_to_block(missing);
+            // verifierはタグを配置の中で重ならないものに限るので、パターンの数がコンストラクタの数に等しいタグの
+            // `switch`は配置を覆う。そこに合わない値は別の配置で読んだ値で、前提が破れたときだけ来る
+            // (docs/spec/lir.mdの「実行の前提」)
+            let covering = layout.is_some_and(|layout| {
+                let patterns: usize = cases.iter().map(|case| case.patterns.len()).sum();
+                patterns
+                    == self.callees.program.layouts[layout.0 as usize]
+                        .constructors
+                        .len()
+            });
+            if !covering {
+                self.no_case();
+            }
             self.b.ins().trap(TrapCode::unwrap_user(1));
         }
     }
@@ -576,8 +619,11 @@ impl<M: Module> FnLower<'_, '_, M> {
     /// 文字列の`switch`。caseの順に、文字列を`eml_x_StrEq`で定数と比べる。どちらも借りて読む。
     fn string_switch(&mut self, var: VarId, cases: &[Case], otherwise: Block) {
         let s = self.var(var);
-        for case in cases {
-            let CasePattern::String(index) = case.pattern else {
+        for (case, &pattern) in cases
+            .iter()
+            .flat_map(|case| case.patterns.iter().map(move |pattern| (case, pattern)))
+        {
+            let CasePattern::String(index) = pattern else {
                 unreachable!("one switch compares one kind of case")
             };
             let text = self.callees.program.strings[index as usize].clone();
@@ -603,10 +649,42 @@ impl<M: Module> FnLower<'_, '_, M> {
     ) {
         let target = cases
             .iter()
-            .find(|case| key(case.pattern) == value)
+            .find(|case| case.patterns.iter().any(|&pattern| key(pattern) == value))
             .map(|case| case.target)
-            .or(default)
-            .expect("a constant switch has a matching case or a default");
-        self.b.ins().jump(self.blocks[target.0 as usize], &[]);
+            .or(default);
+        match target {
+            Some(target) => {
+                self.b.ins().jump(self.blocks[target.0 as usize], &[]);
+            }
+            // LIRは合うcaseのない`switch`を許すので、検証したLIRも定数で来うる(docs/spec/lir.mdの「実行の意味」)
+            None => {
+                self.no_case();
+                self.b.ins().trap(TrapCode::unwrap_user(1));
+            }
+        }
+    }
+
+    /// 合うcaseのない`switch`の値。内部の誤りを記録し、戻らない(docs/spec/native.mdの「エントリ」)。
+    fn no_case(&mut self) {
+        self.call_entry("eml_rt_no_case", &[]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::header_tag;
+
+    // 縮める範囲の端を、通常の実行で確かめる。生成したソースから上限に届くテストは大きく、releaseの守りでだけ流れる
+    // (docs/implementation/testing.mdの「深さのコーパス」)
+    #[test]
+    fn the_last_tag_of_a_full_layout_is_narrowed_unchanged() {
+        assert_eq!(header_tag(0), 0);
+        assert_eq!(header_tag(65_535), 65_535);
+    }
+
+    #[test]
+    #[should_panic(expected = "a layout has at most 65536 constructors")]
+    fn a_tag_past_the_limit_is_refused() {
+        header_tag(65_536);
     }
 }

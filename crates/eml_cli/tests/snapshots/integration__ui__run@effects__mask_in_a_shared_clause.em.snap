@@ -1,0 +1,13 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/effects/mask_in_a_shared_clause.em
+---
+--- stdout ---
+4647
+in 46
+out 46
+in 47
+out 47
+4647
+--- stderr ---

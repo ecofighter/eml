@@ -590,7 +590,7 @@ impl<'a> Checker<'a> {
             RowRef::Omitted => "<>".to_string(),
             RowRef::Closed { effects, .. } => format!("<{}>", effect_names(effects).join(", ")),
             RowRef::Open { effects, tail, .. } => {
-                let tail = &self.signature.generics.row_vars[*tail].name;
+                let tail = &self.signature.generics.row_vars()[*tail].name;
                 if effects.is_empty() {
                     format!("<{tail}>")
                 } else {
@@ -618,7 +618,7 @@ impl<'a> Checker<'a> {
                 }
                 text
             }
-            TypeRefKind::Var(var) => self.signature.generics.type_vars[*var].name.clone(),
+            TypeRefKind::Var(var) => self.signature.generics.type_vars()[*var].name.clone(),
             TypeRefKind::Tuple(elements) => {
                 let elements: Vec<String> = elements.iter().map(|&e| self.display(e)).collect();
                 format!("({})", elements.join(", "))

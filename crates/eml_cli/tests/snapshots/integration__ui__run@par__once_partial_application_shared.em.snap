@@ -1,0 +1,9 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/par/once_partial_application_shared.em
+---
+--- stdout ---
+(797, 798, 6)
+(28, 29, 8)
+--- stderr ---

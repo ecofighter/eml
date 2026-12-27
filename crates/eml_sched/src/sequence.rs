@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar};
 use std::thread::{Builder, ScopedJoinHandle};
 
-use eml_heap::{Control, HostRef, IoDriver, IoWaker, Owners};
+use eml_heap::{Control, HostRef, IoDriver, IoWaker, MAX_WORKERS, Owners};
 use eml_io::Doorbell;
 
 use crate::cells::{self, CellFault, TaskStats};
@@ -183,6 +183,10 @@ impl Drop for Monitor<'_> {
     }
 }
 
+/// workerの数が`1..=MAX_WORKERS`の外のrunを断る文。数は`MAX_WORKERS`と同じで、下のassertがそれを確かめる。
+const WORKER_RANGE: &str = "a run has from 1 to 1024 workers";
+const _: () = assert!(MAX_WORKERS == 1024);
+
 /// メインのworkerのループが取るまでの、その`Park`。届くのは呼ぶスレッドだけである。
 type Parking = RefCell<Option<Box<dyn Park>>>;
 
@@ -241,10 +245,11 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
         let _ = catch(|| drop(injected));
         return refused("an injected driver runs one worker");
     }
-    // カーネルの`waiting`は眠るworkerと探すworkerを32ビットずつで数えるので、runの欄の数 (分かれた席ではメインの
-    // workerの欄も入れる) は`u32::MAX`を超えられない (docs/spec/scheduler.mdの「runの手順」)
-    if !(1..u32::MAX as usize).contains(&n) || n > usize::MAX / 2 - 1 {
-        return refused("a run has from 1 to u32::MAX - 1 workers");
+    // 共有のrcの境目の幅は、1つの数を同時に動かすスレッドが`MAX_WORKERS + 1`個までのときにだけ足りる。runのスレッドの
+    // うちヒープを持つのはworkerとメインのworkerだけなので、ここでworkerの数を抑える。カーネルの`waiting`が32ビット
+    // ずつで数える欄の数も、これで収まる(docs/spec/scheduler.mdの「runの手順」、docs/spec/object-model.mdの「上限」)
+    if !(1..=MAX_WORKERS).contains(&n) {
+        return refused(WORKER_RANGE);
     }
     let first = usize::from(merged);
     let stacks = match catch(|| {

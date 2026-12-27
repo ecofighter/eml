@@ -12,6 +12,7 @@ pub fn to_lir(program: Program) -> eml_lir::Program {
         strings,
         layouts,
         structs,
+        masks,
         effects,
         files,
         sources,
@@ -25,6 +26,7 @@ pub fn to_lir(program: Program) -> eml_lir::Program {
         strings,
         layouts,
         structs,
+        masks,
         effects,
         files,
         sources,
@@ -115,7 +117,7 @@ fn rhs(rhs: Rhs) -> eml_lir::Rhs {
     match rhs {
         Rhs::Call { call: value, mask } => {
             assert!(
-                mask.is_empty(),
+                mask.is_none(),
                 "internal error: a mask reaches the lowering to LIR"
             );
             eml_lir::Rhs::Call(call(value))

@@ -5,6 +5,7 @@ use eml_diagnostics::SourceFiles;
 use eml_hir::{FunctionId, Program as HirProgram};
 use eml_types::TypedProgram;
 
+use crate::optimize::verify_masks;
 use crate::{
     Program, evidence, optimize, to_lir, translate, verify_evidence, verify_placed,
     verify_translated,
@@ -68,6 +69,7 @@ pub fn lower(input: Input) -> eml_lir::Program {
     eml_lir::canonical(&mut program);
     // 正規形にする段もパスと同じく、debugビルドでは後に所有の段のverifierをかける
     if cfg!(debug_assertions)
+        && eml_lir::limits(&program).is_ok()
         && let Err(error) = eml_lir::verify(&program)
     {
         panic!("internal error: invalid LIR after canonical: {error}");
@@ -90,7 +92,7 @@ fn check(program: &Program, pass: Pass) {
     // 位置がそろっていることは、translateの直後にだけ確かめる (docs/spec/core-ir.mdの「位置」)
     let result = match pass {
         Pass::Translate => verify_translated(program).and_then(|()| verify_placed(program)),
-        Pass::Optimize => verify_translated(program),
+        Pass::Optimize => verify_translated(program).and_then(|()| verify_masks(program)),
         Pass::Evidence => verify_evidence(program),
     };
     if let Err(error) = result {

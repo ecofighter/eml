@@ -122,6 +122,7 @@ fn evv_mask_skips_the_innermost_evidence_of_an_effect() {
 effect Other {{ ask(unit) -> tobj }}
 entry main
 fn main() -> unit {{
+  mask #0 = [Counter]
   let w.0: evv = prim evv_get()
   dup w.0
   dup w.0
@@ -138,7 +139,7 @@ fn main() -> unit {{
   dup w.8
   let u.9: unit = prim evv_set(w.8)
   let s.11: tobj = clause Counter.get(())
-  let m.12: evv = prim evv_mask[Counter](w.8)
+  let m.12: evv = prim evv_mask[#0](w.8)
   decref w.8
   let u.13: unit = prim evv_set(m.12)
   let s.15: tobj = clause Counter.get(())
@@ -175,6 +176,8 @@ fn evv_mask_keeps_the_innermost_evidence_and_skips_the_next() {
         "{COUNTER}\
 entry main
 fn main() -> unit {{
+  mask #0 = [Counter@1]
+  mask #1 = [Counter]
   let w.0: evv = prim evv_get()
   dup w.0
   dup w.0
@@ -189,12 +192,12 @@ fn main() -> unit {{
   let s.7: tobj = box 3
   let o.8: ev lin = evidence Counter(s.7, w.0) [&get$entry, &put$entry]
   let w.9: evv = prim evv_enter(w.6, o.8)
-  let m.10: evv = prim evv_mask[Counter@1](w.9)
+  let m.10: evv = prim evv_mask[#0](w.9)
   decref w.9
   dup m.10
   let u.11: unit = prim evv_set(m.10)
   let s.13: tobj = clause Counter.get(())
-  let m.14: evv = prim evv_mask[Counter](m.10)
+  let m.14: evv = prim evv_mask[#1](m.10)
   decref m.10
   let u.15: unit = prim evv_set(m.14)
   let s.17: tobj = clause Counter.get(())

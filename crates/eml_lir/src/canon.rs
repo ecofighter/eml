@@ -9,12 +9,12 @@ use eml_extern::{CFnId, CFunction, CHandleId, CParam, CRet, ExternRef};
 use rustc_hash::FxHashMap;
 
 use crate::{
-    At, Atom, Block, Call, CasePattern, Ctor, FnIdx, LayoutId, LirFn, Mark, OpRet, Program, Repr,
-    Rhs, Scope, ScopeId, Source, SourceId, StmtKind, StructId, StructShape, Structs, TermKind,
-    VarId, VarInfo,
+    At, Atom, Block, Call, CasePattern, Ctor, FnIdx, LayoutId, LirFn, Mark, MaskRef, Masks, OpRet,
+    Prim, Program, Repr, Rhs, Scope, ScopeId, Source, SourceId, StmtKind, StructId, StructShape,
+    Structs, TermKind, VarId, VarInfo,
 };
 
-/// プログラムを正規形にする。テキストが参照しない配置、`cfn`、`chandle`、文字列、構造体の形、ファイル、ソース、
+/// プログラムを正規形にする。テキストが参照しない配置、`cfn`、`chandle`、文字列、構造体の形、`mask`、ファイル、ソース、
 /// スコープ、変数を落とし、残ったものに正規形の番号を振り直す。関数はすべて残し、エフェクトの表の順は変えない。
 pub fn canonical(program: &mut Program) {
     let used = Used::collect(program);
@@ -82,6 +82,7 @@ pub fn canonical(program: &mut Program) {
     program.files = canon.files.values;
     program.sources = canon.sources;
     program.structs = canon.structs;
+    program.masks = canon.masks;
 }
 
 /// テキストが参照する配置、Cの関数、Cのハンドルの型。書き手が行を書くものと同じ集まりである。
@@ -216,6 +217,7 @@ struct Canon<'p> {
     old_strings: Vec<String>,
     old_files: Vec<String>,
     old_sources: Vec<Source>,
+    old_masks: Masks,
     functions: Vec<FnIdx>,
     function_order: Vec<usize>,
     layouts: Vec<Option<LayoutId>>,
@@ -231,6 +233,9 @@ struct Canon<'p> {
     files: Interned,
     sources: Vec<Source>,
     source_ids: FxHashMap<Source, SourceId>,
+    masks: Masks,
+    /// 古い`mask`の番号ごとの新しい番号。同じ`mask`を使う呼び出しごとに項目をハッシュしないためである。
+    mask_ids: FxHashMap<MaskRef, MaskRef>,
     /// 書き直している関数の古い変数の表と、振った番号。`u32::MAX`は、まだ現れていない変数である。
     old_vars: Vec<VarInfo>,
     var_numbers: Vec<u32>,
@@ -283,6 +288,7 @@ impl<'p> Canon<'p> {
             old_strings: std::mem::take(&mut program.strings),
             old_files: std::mem::take(&mut program.files),
             old_sources: std::mem::take(&mut program.sources),
+            old_masks: std::mem::take(&mut program.masks),
             functions: numbers(program.functions.len(), &function_order, FnIdx)
                 .into_iter()
                 .map(|id| id.expect("every function stays"))
@@ -300,6 +306,8 @@ impl<'p> Canon<'p> {
             files: Interned::default(),
             sources: Vec::new(),
             source_ids: FxHashMap::default(),
+            masks: Masks::default(),
+            mask_ids: FxHashMap::default(),
             old_vars: Vec::new(),
             var_numbers: Vec::new(),
             vars: Vec::new(),
@@ -315,6 +323,7 @@ impl<'p> Canon<'p> {
         self.handles[id.0 as usize].expect("a handle type a kept C function uses stays")
     }
 
+    /// 再帰は`structure`を通る形の深さだけで、表の形の深さは`MAX_STRUCT_DEPTH`以下である。
     fn repr(&mut self, repr: Repr) -> Repr {
         match repr {
             Repr::Struct(old) => Repr::Struct(self.structure(old)),
@@ -332,7 +341,8 @@ impl<'p> Canon<'p> {
         }
     }
 
-    /// 読み手は閉じる`}`を読んだときに形を表に入れるので、内側の形を先に入れる。再帰は形の深さだけである。
+    /// 読み手は閉じる`}`を読んだときに形を表に入れるので、内側の形を先に入れる。再帰は形の深さだけで、
+    /// 表の形の深さは`MAX_STRUCT_DEPTH`以下である。
     fn structure(&mut self, old: StructId) -> StructId {
         if let Some(id) = self.struct_ids[old.0 as usize] {
             return id;
@@ -502,6 +512,7 @@ trait Visit {
     fn layout(&mut self, layout: &mut LayoutId);
     fn function(&mut self, function: &mut FnIdx);
     fn string(&mut self, index: &mut u32);
+    fn mask(&mut self, mask: &mut MaskRef);
     fn external(&mut self, ext: &mut ExternRef);
     /// 文か終端の後ろの出どころ。
     fn origin(&mut self, at: &mut At);
@@ -533,6 +544,13 @@ impl Visit for Canon<'_> {
 
     fn string(&mut self, index: &mut u32) {
         *index = self.strings.intern(&self.old_strings[*index as usize]);
+    }
+
+    fn mask(&mut self, mask: &mut MaskRef) {
+        *mask = *self
+            .mask_ids
+            .entry(*mask)
+            .or_insert_with(|| self.masks.intern(self.old_masks[*mask].to_vec()));
     }
 
     fn external(&mut self, ext: &mut ExternRef) {
@@ -573,7 +591,7 @@ impl Collect<'_> {
         }
     }
 
-    /// 構造体のReprが書く配置。再帰は形の深さだけである。
+    /// 構造体のReprが書く配置。再帰は形の深さだけで、表の形の深さは`MAX_STRUCT_DEPTH`以下である。
     fn use_repr(&mut self, repr: Repr) {
         if let Repr::Struct(id) = repr {
             let shape = self.structs.shape(id);
@@ -599,6 +617,8 @@ impl Visit for Collect<'_> {
     fn function(&mut self, _: &mut FnIdx) {}
 
     fn string(&mut self, _: &mut u32) {}
+
+    fn mask(&mut self, _: &mut MaskRef) {}
 
     fn external(&mut self, ext: &mut ExternRef) {
         match *ext {
@@ -728,7 +748,12 @@ fn visit_rhs(rhs: &mut Rhs, v: &mut impl Visit) {
             }
         }
         Rhs::Drop(atom) | Rhs::Box(atom) | Rhs::Unbox(atom) => visit_atom(atom, v),
-        Rhs::Prim(_, args) => visit_atoms(args, v),
+        Rhs::Prim(prim, args) => {
+            if let Prim::EvvMask(mask) = prim {
+                v.mask(mask);
+            }
+            visit_atoms(args, v);
+        }
     }
 }
 
@@ -765,7 +790,7 @@ fn visit_stmt(kind: &mut StmtKind, v: &mut impl Visit) {
         } => {
             v.var(value);
             visit_ctor(ctor, v);
-            for field in fields {
+            for field in fields.vars_mut() {
                 v.binder(field);
             }
         }
@@ -807,9 +832,11 @@ fn visit_term(kind: &mut TermKind, v: &mut impl Visit) {
                 v.layout(layout);
             }
             for case in cases {
-                match &mut case.pattern {
-                    CasePattern::String(index) => v.string(index),
-                    CasePattern::Tag(_) | CasePattern::Int(_) => {}
+                for pattern in &mut case.patterns {
+                    match pattern {
+                        CasePattern::String(index) => v.string(index),
+                        CasePattern::Tag(_) | CasePattern::Int(_) => {}
+                    }
                 }
                 for field in &mut case.fields {
                     v.binder(field);

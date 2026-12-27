@@ -1,8 +1,9 @@
 //! handler と `drop` の変換と検査 (docs/spec/expressions.md の「handler」)。1つの handler は1つのエフェクトを
 //! 扱い、そのすべての操作に節を書く (docs/spec/effects.md の「handler の意味」)。
 
-use eml_diagnostics::{Diagnostic, FileId, Label, TextEdit, TextRange, count, was};
+use eml_diagnostics::{Diagnostic, FileId, Label, TextEdit, TextRange, count, list_names, was};
 use eml_syntax::{SyntaxKind, SyntaxToken, ast};
+use rustc_hash::FxHashMap;
 
 use super::expr::BodyLowering;
 use super::{NameKind, NameUse, path_name, unresolved};
@@ -18,7 +19,7 @@ struct Clauses {
     /// エフェクトを決めた節の先頭の修飾子。E1013 の help は、節の先頭をこの修飾子で書く。
     qualifier: Option<String>,
     /// 節を書いた操作と、その節の操作名の範囲。引数の個数を誤った節も含める。節のない操作として二重に報告しないため。
-    seen: Vec<(OperationId, TextRange)>,
+    seen: FxHashMap<OperationId, TextRange>,
     /// 操作の節を書いたか。解決できなかった節も含める。
     any_operation: bool,
     /// 先頭が曖昧か壊れた import から来た節がある。その節はどの操作を指すか分からないので、節のない操作を報告しない。
@@ -156,7 +157,7 @@ impl BodyLowering<'_> {
                 .push(fn_clause_for_never(self.file, &keyword, text));
         }
         let is_fn = fn_keyword.is_some();
-        if let Some(&(_, first)) = out.seen.iter().find(|(seen, _)| *seen == op) {
+        if let Some(&first) = out.seen.get(&op) {
             self.diagnostics.push(
                 Diagnostic::error(
                     codes::DUPLICATE_CLAUSE,
@@ -201,7 +202,7 @@ impl BodyLowering<'_> {
             }
             Some(_) => {}
         }
-        out.seen.push((op, name_range));
+        out.seen.insert(op, name_range);
         // `fn` の節は `k` を書かないので、`k` の分を数えない
         let expected = arity + usize::from(!never && !is_fn) + usize::from(stateful);
         if params.len() != expected {
@@ -517,38 +518,37 @@ impl BodyLowering<'_> {
             Some(_) if clauses.unknown_operation => {}
             Some((effect_id, _)) => {
                 let effect = self.effect(effect_id);
-                let missing: Vec<&Operation> = effect
-                    .operations
-                    .iter()
-                    .filter(|&&op| !clauses.seen.iter().any(|(seen, _)| *seen == op))
-                    .map(|&op| self.operation(op))
-                    .collect();
-                if missing.is_empty() {
+                // `seen`は、このエフェクトの操作だけを持つ
+                let total = effect.operations.len() - clauses.seen.len();
+                if total == 0 {
                     return;
                 }
-                let names: Vec<String> = missing
+                let mut missing = effect
+                    .operations
                     .iter()
-                    .map(|operation| format!("`{}`", operation.name))
-                    .collect();
-                let examples: Vec<String> = missing
-                    .iter()
-                    .map(|operation| {
-                        format!(
-                            "`{}`",
-                            clause_example(operation, clauses.qualifier.as_deref())
-                        )
-                    })
-                    .collect();
+                    .filter(|&op| !clauses.seen.contains_key(op))
+                    .map(|&op| self.operation(op));
+                // 診断は初めの数個しか読まないので、残りの操作は集めずに数だけを渡す
+                let missing = (0..total).map(move |_| missing.next().expect("a missing operation"));
+                let names = missing
+                    .clone()
+                    .map(|operation| format!("`{}`", operation.name));
+                let examples = missing.map(|operation| {
+                    format!(
+                        "`{}`",
+                        clause_example(operation, clauses.qualifier.as_deref())
+                    )
+                });
                 let diagnostic = Diagnostic::error(
                     codes::MISSING_CLAUSE,
                     format!(
                         "this handler has no clause for {} of `{}`",
-                        names.join(", "),
+                        list_names(names, ", "),
                         self.items.names().effect(effect_id)
                     ),
                     Label::new(self.file, keyword, "this handler"),
                 )
-                .with_help(format!("add {}", examples.join(" and ")));
+                .with_help(format!("add {}", list_names(examples, " and ")));
                 self.diagnostics.push(diagnostic);
             }
             None if !clauses.any_operation => self.diagnostics.push(

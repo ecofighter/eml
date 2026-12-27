@@ -959,6 +959,37 @@ fn pure_with_blocking_is_e0018() {
     "#);
 }
 
+/// 同じ指摘は宣言ごとに1回だけ出す(docs/spec/grammar.mdの「文法上の補足」)。
+#[test]
+fn a_repeated_attribute_is_reported_once() {
+    let text = "extern \"C\" pure pure pure blocking blocking f : Int -> Int";
+    assert_eq!(
+        diagnostics(text),
+        [
+            "E0018 1:17 `pure` is written twice",
+            "E0018 1:27 `pure` and `blocking` cannot both be written",
+            "E0018 1:36 `blocking` is written twice",
+        ]
+    );
+}
+
+#[test]
+fn a_repeated_symbol_error_is_reported_once() {
+    let report: Vec<String> = [
+        "extern \"C\" symbol symbol symbol f : Int -> Int",
+        "extern \"C\" symbol \"\\{x}\" symbol \"\\{x}\" symbol \"\\{x}\" f : Int -> Int",
+    ]
+    .iter()
+    .map(|text| format!("{:?}", diagnostics(text)))
+    .collect();
+    insta::assert_debug_snapshot!(report, @r#"
+    [
+        "[\"E0018 1:19 `symbol` needs a string\"]",
+        "[\"E0018 1:20 a C name is a plain string\", \"E0018 1:26 `symbol` is written twice\"]",
+    ]
+    "#);
+}
+
 #[test]
 fn symbol_without_a_string_is_e0018() {
     let report: Vec<String> = [

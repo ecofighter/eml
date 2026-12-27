@@ -150,3 +150,33 @@ fn the_shapes_name_no_libcall() {
     eml_rt_safepoint
     ");
 }
+
+/// 合うcaseも`default`もない`switch`は、どの形でもエントリ`eml_rt_no_case`を呼ぶ。caseがすべてのコンストラクタを持つ
+/// タグの`switch`だけはtrapで止まり、エントリを名指さない(docs/spec/native.mdの「関数の形」)。
+#[test]
+fn a_switch_without_a_case_for_its_value_calls_the_stop_entry() {
+    let names = |param: &str, switch: &str| {
+        let text = format!(
+            "layout C {{ A, B, D }}\nlayout E {{ X, Y }}\nentry f\nfn f({param}) -> int {{\n  {switch}\nb1:\n  return 1\nb2:\n  return 2\n}}\n"
+        );
+        undefined(&text, 0)
+            .lines()
+            .any(|name| name == "eml_rt_no_case")
+    };
+    for (param, switch) in [
+        ("n.0: int", "switch n.0 { 0 | 1 -> b1, 3 -> b2 }"),
+        (
+            "borrowed s.0: obj",
+            "switch s.0 { \"a\" | \"b\" -> b1, \"c\" -> b2 }",
+        ),
+        ("c.0: enum", "switch c.0 C { #0 -> b1, #1 -> b2 }"),
+        ("n.0: int", "switch 5 { 0 | 1 -> b1, 3 -> b2 }"),
+    ] {
+        assert!(names(param, switch), "{switch}");
+    }
+    assert!(!names("c.0: enum", "switch c.0 E { #0 -> b1, #1 -> b2 }"));
+    assert!(!names(
+        "c.0: enum",
+        "switch c.0 C { #0 | #2 -> b1, #1 -> b2 }"
+    ));
+}

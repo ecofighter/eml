@@ -719,6 +719,8 @@ fn instance_of(
     let mut members: Vec<MemberItem> = Vec::new();
     // メンバーごとの (最後の等式の並びの中の番号, 最後に捨てた等式の番号)
     let mut states: Vec<(Option<usize>, Option<usize>)> = Vec::new();
+    // 名前から`members`の番号。メンバーごとに列を端から探すと、メンバーの数の2乗になる
+    let mut slots: FxHashMap<String, usize> = FxHashMap::default();
     for (index, member) in item.members().enumerate() {
         let (name, extern_keyword) = match &member {
             ast::InstanceMember::Equation(equation) => (value_name(equation.name()), None),
@@ -732,9 +734,10 @@ fn instance_of(
             continue;
         };
         let (name, range) = (name.text(), name.text_range());
-        let slot = match members.iter().position(|member| member.name == name) {
-            Some(slot) => slot,
+        let slot = match slots.get(name) {
+            Some(&slot) => slot,
             None => {
+                slots.insert(name.to_string(), members.len());
                 members.push(MemberItem {
                     name: name.to_string(),
                     name_range: range,
@@ -895,12 +898,17 @@ fn params<T>(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<(String, TextRange, T)> {
     let mut params: Vec<(String, TextRange, T)> = Vec::new();
+    // 名前ごとの最初の位置。並びをなめて重複を探すと、型引数の数の2乗の時間がかかる
+    let mut first: FxHashMap<String, TextRange> = FxHashMap::default();
     for (name, sort) in names {
         let token = name.token();
         let (text, range) = (token.text(), token.text_range());
-        match params.iter().find(|(param, _, _)| param == text) {
-            Some((_, first, _)) => diagnostics.push(duplicate(file, text, *first, range)),
-            None => params.push((text.to_string(), range, sort)),
+        match first.get(text) {
+            Some(&at) => diagnostics.push(duplicate(file, text, at, range)),
+            None => {
+                first.insert(text.to_string(), range);
+                params.push((text.to_string(), range, sort));
+            }
         }
     }
     params

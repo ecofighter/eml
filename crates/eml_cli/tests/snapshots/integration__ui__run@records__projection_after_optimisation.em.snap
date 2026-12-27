@@ -1,0 +1,13 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/records/projection_after_optimisation.em
+---
+--- stdout ---
+f5
+x!
+y?
+g
+s3s2
+s0
+--- stderr ---

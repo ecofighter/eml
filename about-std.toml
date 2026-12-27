@@ -32,3 +32,13 @@ license = "MIT OR Apache-2.0"
 path = "Cargo.toml"
 license = "Apache-2.0"
 checksum = "9fe4a9eb8f5caefc48022503d9637e8bebcefc1054ec880cf5007c05f0306900"
+
+# miniz_oxideはMITの全文を`LICENSE`と`LICENSE-MIT.md`の2つに持ち、2つは空行1つだけ違う。cargo-aboutは
+# ディレクトリを読む順でどちらかを拾い、その順はファイルシステムで変わるので、`LICENSE-MIT.md`に決める
+[miniz_oxide.clarify]
+license = "MIT OR Zlib OR Apache-2.0"
+
+[[miniz_oxide.clarify.files]]
+path = "LICENSE-MIT.md"
+license = "MIT"
+checksum = "799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d"

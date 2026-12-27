@@ -1,0 +1,21 @@
+# どの地点からも1つの関数を呼ぶ大きい節 (docs/spec/core-ir.mdの「handler の節の形」) を持つhandlerを、後の入力で使う。
+# 後の入力も同じ関数を下ろし直すので、名前が同じ関数のコードは変わらない (docs/spec/lir.mdの「追記」)
+> effect Counter where
+.   tick : Int -> Int
+.
+> twice : Int -> <Counter, Panic> Int
+. twice n = tick n + tick (n + 1)
+.
+> run : Int -> <Panic> Int
+. run n =
+.   handle twice n from 0 with
+.     | fn tick x s -> (x + s + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1, s + 1)
+.     | return x s -> x * 10 + s
+.
+> run 1
+> run 2 + run 3
+> handle twice 1 from 5 with
+.   | ctl tick x k s -> 1 + k (x + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1) (s + 1)
+.   | return x s -> x * 10 + s
+.
+> run 1

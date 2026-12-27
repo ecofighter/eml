@@ -1,0 +1,39 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/declarations/lifted_lambda_abi.repl
+---
+> data Box =
+.   | Box (Int -> <Panic> Int)
+.
+> same : Box -> Box
+. same b = b
+.
+> f : (Int -> <Panic> Int) -> Int -> <Panic> Int
+. f h x =
+.   match same (Box (fn y ->
+.       let a0 = (y * 3 + 1) % 1009
+.       let a1 = (a0 * 3 + 1) % 1009
+.       let a2 = (a1 * 3 + 1) % 1009
+.       let a3 = (a2 * 3 + 1) % 1009
+.       let a4 = (a3 * 3 + 1) % 1009
+.       let a5 = (a4 * 3 + 1) % 1009
+.       let a6 = (a5 * 3 + 1) % 1009
+.       let a7 = (a6 * 3 + 1) % 1009
+.       let a8 = (a7 * 3 + 1) % 1009
+.       let a9 = (a8 * 3 + 1) % 1009
+.       let a10 = (a9 * 3 + 1) % 1009
+.       let a11 = (a10 * 3 + 1) % 1009
+.       let a12 = (a11 * 3 + 1) % 1009
+.       let a13 = (a12 * 3 + 1) % 1009
+.       let a14 = (a13 * 3 + 1) % 1009
+.       let a15 = (a14 * 3 + 1) % 1009
+.       a15)) with
+.     | Box g -> g (h x)
+.
+> f (fn z -> z + 1) 3
+406
+> (match same (Box (fn z -> z + 1)) with | Box h -> f h 3)
+406
+--- close ---
+no leaks

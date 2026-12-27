@@ -627,11 +627,16 @@ pub(crate) fn line_len(rest: &str) -> usize {
 }
 
 fn number_kind(number: &str) -> Option<SyntaxKind> {
-    // 接尾辞は基数の判定より前に外す。`u` は16進の数字でないので、`0xffu8` も曖昧にならない
-    // (docs/spec/lexical.md の「数値と文字」)
-    if let Some(integer) = number.strip_suffix("u8") {
-        return (number_kind(integer) == Some(INT)).then_some(BYTE);
+    // 接尾辞は基数の判定より前に外す。`u`は16進の数字でないので、`0xffu8`も曖昧にならない
+    // (docs/spec/lexical.mdの「数値と文字」)。外すのは1つだけである。接尾辞を重ねた`1u8u8`は、残りに`u`があって
+    // どの形にも当たらない
+    match number.strip_suffix("u8") {
+        Some(integer) => (unsuffixed_kind(integer) == Some(INT)).then_some(BYTE),
+        None => unsuffixed_kind(number),
     }
+}
+
+fn unsuffixed_kind(number: &str) -> Option<SyntaxKind> {
     let digits = |body: &str, radix: u32| {
         body.chars().any(|c| c != '_') && body.chars().all(|c| c == '_' || c.is_digit(radix))
     };

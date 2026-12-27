@@ -337,16 +337,11 @@ impl TypeLowering<'_> {
 
     fn type_var(&mut self, name: &SyntaxToken, range: TextRange) -> TypeRefKind {
         let text = name.text();
-        if let Some((id, _)) = self
-            .generics
-            .type_vars
-            .iter()
-            .find(|(_, var)| var.name == text)
-        {
+        if let Some(id) = self.generics.type_var(text) {
             return TypeRefKind::Var(id);
         }
         if self.vars == Vars::Define {
-            let id = self.generics.type_vars.alloc(TypeVarDecl {
+            let id = self.generics.add_type_var(TypeVarDecl {
                 name: text.to_string(),
             });
             return TypeRefKind::Var(id);
@@ -362,12 +357,7 @@ impl TypeLowering<'_> {
     fn row_var(&mut self, name: &SyntaxToken) -> Option<RowVarId> {
         let text = name.text();
         let range = name.text_range();
-        let found = self
-            .generics
-            .row_vars
-            .iter()
-            .find(|(_, var)| var.name == text)
-            .map(|(id, _)| id);
+        let found = self.generics.row_var(text);
         let define = self.vars == Vars::Define;
         if found.is_none() && !define {
             self.diagnostics.push(Diagnostic::error(
@@ -378,7 +368,7 @@ impl TypeLowering<'_> {
             return None;
         }
         Some(found.unwrap_or_else(|| {
-            self.generics.row_vars.alloc(RowVarDecl {
+            self.generics.add_row_var(RowVarDecl {
                 name: text.to_string(),
             })
         }))

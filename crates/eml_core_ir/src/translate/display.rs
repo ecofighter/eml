@@ -9,7 +9,7 @@ use eml_hir::Program as HirProgram;
 use eml_types::TypeStore;
 
 use crate::{Call, CoreFn, Rhs, StmtKind, TermKind};
-use eml_lir::{Atom, BlockId, Ctor, FnIdx, Mark, Repr, TUPLE, VarId, VarInfo};
+use eml_lir::{Atom, BlockId, Ctor, Fields, FnIdx, Mark, Repr, TUPLE, VarId, VarInfo};
 
 use super::derive::{Constructor, Shape, ShapeOf, call_target, shape};
 use super::instances::{DisplayForm, DisplayInstance, Part};
@@ -446,7 +446,7 @@ impl Display<'_> {
         self.builder.emit(StmtKind::Unpack {
             value,
             ctor,
-            fields: vec![acc, budget],
+            fields: Fields::every(vec![acc, budget]),
         });
         Written {
             acc: Atom::Var(acc),

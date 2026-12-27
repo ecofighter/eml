@@ -41,7 +41,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [spec/io.md](spec/io.md) | 規範 | I/O: 範囲 (用語)、時計とdriver |
 | **implementation/** | 手引き | どう作るか、今どこまでできているか |
 | [implementation/architecture.md](implementation/architecture.md) | 手引き | プログラム全体の構成と採らなかった形、crate の構成、各段階の規律、エラー回復、各 crate の内部、CLI と lib API、translate の組み立て、継続と evidence、構文解析と名前解決の回復、リポジトリ、ソースファイルと位置、外部 crate |
-| [implementation/testing.md](implementation/testing.md) | 手引き | テスト戦略、テストの変更の運用、テストの置き場所、`eml_heap`の検証 (Verus、単体テスト、期待値の表、Miri)、`eml_steps`の検証、`eml_io`の検証 (`unsafe`の一覧、核のMiri、AddressSanitizer、ThreadSanitizer)、ネイティブのコードの検証、`eml_runtime`の検証、`eml_sched`のテスト、`eml_prof`の検証、UIテスト (モード、workerとseed、数)、LIRとCore IRのテキストの形、dumpの形 (CSTと型)、継ぎ目のテスト、文書の引用の検査、REPLのセッションのテスト、CLIのテスト、パッケージのテスト、OSごとのテスト、性能のテスト、featureの組み合わせ、CI、よく使うコマンド |
+| [implementation/testing.md](implementation/testing.md) | 手引き | テスト戦略、テストの変更の運用、テストの置き場所、`eml_heap`の検証 (Verus、単体テスト、期待値の表、Miri)、`eml_steps`の検証、`eml_io`の検証 (`unsafe`の一覧、核のMiri、AddressSanitizer、ThreadSanitizer)、ネイティブのコードの検証、`eml_runtime`の検証、`eml_sched`のテスト、`eml_prof`の検証、UIテスト (モード、workerとseed、数)、LIRとCore IRのテキストの形、dumpの形 (CSTと型)、継ぎ目のテスト、文書の引用の検査、公開の面の検査、再帰の登録簿、深さのコーパス、REPLのセッションのテスト、CLIのテスト、パッケージのテスト、OSごとのテスト、性能のテスト、featureの組み合わせ、CI、よく使うコマンド |
 | [implementation/status.md](implementation/status.md) | 手引き | 今の言語の範囲 (実装したもの、まだないもの)、既知の制限 |
 | [implementation/distribution.md](implementation/distribution.md) | 手引き | 動かすのに要るもの (OSごと)、組むのに要るもの、Qtを配る規則 (通知と全文、配る側の3つの場合)、Windows App SDKのruntimeとbootstrap、macOSの署名と公証、AOTの出力の規則、配布物の配置、リリース、他者のクレートのライセンス |
 | [implementation/profiling.md](implementation/profiling.md) | 手引き | プロファイラの使い方: プロファイル用の`eml`、記録する、読む (見出し、特別な行)、費用、限り、手で確かめること |

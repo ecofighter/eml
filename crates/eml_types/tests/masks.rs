@@ -19,7 +19,8 @@ fn masks(text: &str, name: &str) -> String {
     let mut rows: Vec<_> = checked.typed.bodies[id]
         .masks
         .iter()
-        .map(|(&(expr, arrow), items)| {
+        .map(|(&(expr, arrow), idx)| {
+            let items = &checked.typed.bodies[id].mask_table[idx.0 as usize];
             let start = body.exprs[expr].range.start();
             let names: Vec<String> = items
                 .iter()
@@ -347,4 +348,27 @@ fn resuming_under_a_handler_of_the_same_effect() {
     7:29#0 [L@1]
     7:32#0 [L*2]
     ");
+}
+
+/// 関数`name`の本体の、`mask`を持つ矢印の数と、`mask`の表の長さ。
+fn shared(text: &str, name: &str) -> (usize, usize) {
+    let checked: Checked = check(text);
+    assert_eq!(short_text(checked.files(), &checked.diagnostics), "");
+    let (id, _) = checked
+        .program
+        .functions()
+        .find(|(_, function)| function.name == name)
+        .unwrap();
+    let body = &checked.typed.bodies[id];
+    (body.masks.len(), body.mask_table.len())
+}
+
+#[test]
+fn calls_with_equal_masks_share_one_item() {
+    let calls = "  let _ = h ()\n".repeat(20);
+    let text = format!(
+        "{STATE}effect Log where\n  log : String -> Unit\n\nrun : (Unit -> <e> Int) -> (Unit -> <Log | e> Int) -> <State Int, Log | e> Int\nrun h g =\n{calls}  h ()\n\nboth : (Unit -> <e> Int) -> (Unit -> <Log | e> Int) -> <State Int, Log | e> Int\nboth h g =\n  let _ = h ()\n  g ()\n"
+    );
+    assert_eq!(shared(&text, "run"), (21, 1));
+    assert_eq!(shared(&text, "both"), (2, 2));
 }

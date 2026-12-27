@@ -38,8 +38,8 @@ fn a_class_its_methods_and_an_instance_are_lowered() {
         .expect("one instance");
     assert_eq!(inst.class, class);
     assert_eq!(program.instance(class, inst.head), Some(instance));
-    let [(method, MethodImpl::Function(function))] = inst.methods.as_slice() else {
-        panic!("one method function: {:?}", inst.methods);
+    let [(method, MethodImpl::Function(function))] = inst.methods() else {
+        panic!("one method function: {:?}", inst.methods());
     };
     assert_eq!(*method, def.methods[0]);
     assert_eq!(program[*function].name, "Same Color.same");
@@ -230,7 +230,7 @@ fn a_method_variable_named_like_a_head_variable_is_renamed() {
         .as_ref()
         .unwrap()
         .generics
-        .type_vars
+        .type_vars()
         .iter()
         .map(|(_, var)| var.name.as_str())
         .collect();
@@ -292,7 +292,7 @@ fn deriving_makes_instances_with_a_context_per_parameter() {
         .expect("the derived instance");
     assert_eq!(def.class, program.lang.eq);
     assert!(matches!(def.origin, InstanceOrigin::Derived(_)));
-    assert!(def.methods.is_empty());
+    assert!(def.methods().is_empty());
     assert_eq!(program.instance(program.lang.eq, def.head), Some(instance));
     let context: Vec<(String, &str)> = def
         .context
@@ -304,7 +304,7 @@ fn deriving_makes_instances_with_a_context_per_parameter() {
                     .view(None)
                     .class(constraint.class)
                     .into_owned(),
-                def.generics.type_vars[constraint.var].name.as_str(),
+                def.generics.type_vars()[constraint.var].name.as_str(),
             )
         })
         .collect();

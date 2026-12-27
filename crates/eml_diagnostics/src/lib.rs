@@ -38,6 +38,43 @@ pub fn was(n: usize) -> &'static str {
     if n == 1 { "was" } else { "were" }
 }
 
+/// 1つの診断が並べる名前の数の上限(docs/implementation/diagnostics.mdの「表示」)。
+pub const LISTED_NAMES: usize = 10;
+
+/// 名前を`separator`でつなぐ。`names`は書く形の名前を順に返し、初めの`LISTED_NAMES`個だけを読む。残りの数は長さから
+/// 決める。診断ごとにすべての名前を綴ると、診断の数と名前の数の積の時間がかかるので、呼ぶ側も先に綴らない。
+pub fn list_names(names: impl ExactSizeIterator<Item = String>, separator: &str) -> String {
+    let left = names.len().saturating_sub(LISTED_NAMES);
+    let listed: Vec<String> = names.take(LISTED_NAMES).collect();
+    let listed = listed.join(separator);
+    match left {
+        0 => listed,
+        _ => format!("{listed}, and {left} more"),
+    }
+}
+
+/// `list_names`と同じ並びを、`` `a` ``、`` `a` and `b` ``、`` `a`, `b` and `c` ``の形で書く。
+pub fn list_names_with_and(mut names: impl ExactSizeIterator<Item = String>) -> String {
+    let total = names.len();
+    if !(2..=LISTED_NAMES).contains(&total) {
+        return list_names(names, ", ");
+    }
+    let listed = list_names(names.by_ref().take(total - 1), ", ");
+    format!("{listed} and {}", names.next().expect("the last name"))
+}
+
+/// 循環の経路。`names`は、最初の名前に戻る前までの名前を返す。
+pub fn cycle_path(names: impl ExactSizeIterator<Item = String>) -> String {
+    let left = names.len().saturating_sub(LISTED_NAMES);
+    let mut path: Vec<String> = names.take(LISTED_NAMES).collect();
+    let first = path.first().expect("a cycle has a name").clone();
+    if left > 0 {
+        path.push(format!("{left} more"));
+    }
+    path.push(first);
+    path.join(" -> ")
+}
+
 /// 補足の情報は独立した診断にせず、`notes` と `help` に入れる (docs/spec/diagnostics.md)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Severity {
@@ -237,6 +274,32 @@ mod tests {
     fn counts_are_pluralized() {
         assert_eq!(count(1, "arrow"), "1 arrow");
         assert_eq!(count(2, "arrow"), "2 arrows");
+    }
+
+    #[test]
+    fn a_long_list_of_names_ends_with_the_number_left() {
+        let names = |n: usize| (0..n).map(|i| format!("`{i}`"));
+        let ten = "`0`, `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8`, `9`";
+        assert_eq!(list_names(names(10), ", "), ten);
+        assert_eq!(list_names_with_and(names(1)), "`0`");
+        assert_eq!(list_names_with_and(names(2)), "`0` and `1`");
+        assert_eq!(
+            list_names_with_and(names(10)),
+            ten.replace(", `9`", " and `9`")
+        );
+        let path = ten.replace(", ", " -> ");
+        assert_eq!(cycle_path(names(2)), "`0` -> `1` -> `0`");
+        assert_eq!(cycle_path(names(10)), format!("{path} -> `0`"));
+        for n in [11, 12] {
+            let left = n - 10;
+            let cut = format!("{ten}, and {left} more");
+            assert_eq!(list_names(names(n), ", "), cut);
+            assert_eq!(list_names_with_and(names(n)), cut);
+            assert_eq!(
+                cycle_path(names(n)),
+                format!("{path} -> {left} more -> `0`")
+            );
+        }
     }
 
     #[test]

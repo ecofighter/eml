@@ -6,8 +6,8 @@ use crate::{Program, Rhs, StmtKind, TermKind, verify_evidence};
 use eml_lir::{BlockId, FnIdx, MaskItem, Prim};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::Helpers;
 use super::split::{Annotations, split};
+use super::{Helpers, Trio};
 
 fn program(text: &str) -> Program {
     read(text).unwrap_or_else(|error| panic!("{error}\n{text}"))
@@ -75,10 +75,10 @@ fn helpers_have_their_final_form() {
     let mut helpers = Helpers::default();
     let id = helpers.id(&mut program);
     let prompt = helpers.prompt(&mut program);
-    let mask = helpers.mask(&mut program, &[item(0, 0, 1)]);
+    let state = mask(&mut helpers, &mut program, item(0, 0, 1));
     assert_eq!(helpers.id(&mut program), id);
     assert_eq!(helpers.prompt(&mut program), prompt);
-    assert_eq!(helpers.mask(&mut program, &[item(0, 0, 1)]), mask);
+    assert_eq!(mask(&mut helpers, &mut program, item(0, 0, 1)), state);
     insta::assert_snapshot!(shown(&program), @r#"
     effect State { get(unit) -> tobj }
     entry main
@@ -89,8 +89,9 @@ fn helpers_have_their_final_form() {
       return ()
     }
     yields fn "mask$[State]"(k.0: tobj poly, v.1: tobj poly) -> tobj poly {
+      mask #0 = [State]
       let w.2: evv = prim evv_get()
-      let m.3: evv = prim evv_mask[State](w.2)
+      let m.3: evv = prim evv_mask[#0](w.2)
       let u.4: unit = prim evv_set(m.3)
       let r.5: tobj poly = yields apply k.0(v.1)
       let y.6: int = prim yielding()
@@ -159,8 +160,109 @@ fn helpers_have_their_final_form() {
     "#);
 }
 
+/// `prompt$`、`resume$`、`rewind$`のうち最初に求めたものが、3つの関数の番号とソースの表の並びを決める。テキストは
+/// 関数を名前の順に書くので、番号の順は別に確かめる。テキストはどれから求めても同じになる。
+fn assert_trio(first: Trio, order: [&str; 3]) {
+    let mut program = program(
+        "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
+    );
+    assert_eq!(Helpers::default().trio(&mut program, first), FnIdx(1));
+    let names: Vec<&str> = program.functions[1..]
+        .iter()
+        .map(|function| function.name.as_str())
+        .collect();
+    assert_eq!(names, order);
+    assert_eq!(
+        program.sources[program.sources.len() - order.len()..],
+        order.map(eml_lir::Source::generated)
+    );
+    if let Err(error) = verify_evidence(&program) {
+        panic!("the output must verify: {error}");
+    }
+    insta::allow_duplicates! {
+        insta::assert_snapshot!(write(&program), @"
+        effect State { get(unit) -> tobj }
+        entry main
+        fn main() -> unit {
+          return ()
+        }
+        yields fn prompt$(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
+          let w.3: evv = prim ev_take_evv(ev.0)
+          let u.4: unit = prim evv_set(w.3)
+          let s.5: int = prim yield_status(ev.0)
+          switch s.5 { 0 -> b1, 1 -> b2, 2 -> b3, _ -> b4 }
+        b1:
+          let st.6: tobj poly = prim ev_last_state(ev.0)
+          let u.7: unit = drop ev.0
+          let r.8: tobj poly = yields apply ret.1(x.2, st.6)
+          return r.8
+        b2:
+          let u.9: unit = drop x.2
+          let k.10: tobj poly = prim yield_cont_take()
+          let c.11: tobj poly = prim yield_finish()
+          let st.12: tobj poly = prim ev_last_state(ev.0)
+          let h.13: rev = prim ev_retire(ev.0)
+          let k.14: tobj poly = closure resume$(h.13, ret.1, k.10)
+          let r.15: tobj poly = yields apply c.11(k.14, st.12)
+          return r.15
+        b3:
+          let u.16: unit = drop ret.1
+          let u.17: unit = drop x.2
+          let c.18: tobj poly = prim yield_finish()
+          let st.19: tobj poly = prim ev_last_state(ev.0)
+          let u.20: unit = drop ev.0
+          let r.21: tobj poly = yields apply c.18(st.19)
+          return r.21
+        b4:
+          let u.22: unit = drop x.2
+          let st.23: tobj poly = prim ev_last_state(ev.0)
+          let k.24: tobj poly = prim yield_cont_take()
+          let h.25: rev = prim ev_retire(ev.0)
+          let k.26: tobj poly = closure rewind$(h.25, ret.1, st.23, k.24)
+          let u.27: unit = prim yield_cont_set(k.26)
+          let d.28: obj poly = prim dummy()
+          return d.28
+        }
+        yields fn resume$(h.0: rev, ret.1: tobj poly, k.2: tobj poly, v.3: tobj poly, s.4: tobj poly) -> tobj poly {
+          let e.5: ev lin = prim ev_renew(h.0, s.4)
+          let w.6: evv = prim evv_get()
+          let w.7: evv = prim evv_enter(w.6, e.5)
+          let u.8: unit = prim evv_set(w.7)
+          let x.9: tobj poly = yields apply k.2(v.3) prompt e.5
+          let r.10: tobj poly = call prompt$(e.5, ret.1, x.9)
+          return r.10
+        }
+        yields fn rewind$(h.0: rev, ret.1: tobj poly, s.2: tobj poly, k.3: tobj poly, v.4: tobj poly) -> tobj poly {
+          let r.5: tobj poly = call resume$(h.0, ret.1, k.3, v.4, s.2)
+          return r.5
+        }
+        ");
+    }
+}
+
+#[test]
+fn prompt_requested_first_numbers_the_trio_as_prompt_resume_rewind() {
+    assert_trio(Trio::Prompt, ["prompt$", "resume$", "rewind$"]);
+}
+
+#[test]
+fn resume_requested_first_numbers_the_trio_as_resume_prompt_rewind() {
+    assert_trio(Trio::Resume, ["resume$", "prompt$", "rewind$"]);
+}
+
+#[test]
+fn rewind_requested_first_numbers_the_trio_as_rewind_resume_prompt() {
+    assert_trio(Trio::Rewind, ["rewind$", "resume$", "prompt$"]);
+}
+
 fn item(effect: u32, keep: u32, skip: u32) -> MaskItem {
     MaskItem { effect, keep, skip }
+}
+
+/// 項目1つの`mask`の補助の関数。
+fn mask(helpers: &mut Helpers, program: &mut Program, item: MaskItem) -> FnIdx {
+    let mask = program.masks.intern(vec![item]);
+    helpers.mask(program, mask)
 }
 
 #[test]
@@ -169,10 +271,10 @@ fn a_mask_with_kept_handlers_is_named_by_its_items() {
         "effect State { get(unit) -> tobj }\neffect Yield { y(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
     );
     let mut helpers = Helpers::default();
-    let mask = helpers.mask(&mut program, &[item(1, 1, 1)]);
-    assert_eq!(program.function(mask).name, "mask$[Yield@1]");
+    let kept = mask(&mut helpers, &mut program, item(1, 1, 1));
+    assert_eq!(program.function(kept).name, "mask$[Yield@1]");
     assert!(
-        shown(&program).contains("prim evv_mask[Yield@1](w.2)"),
+        shown(&program).contains("mask #0 = [Yield@1]"),
         "{}",
         shown(&program)
     );
@@ -184,8 +286,8 @@ fn a_mask_names_its_items() {
         "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
     );
     let mut helpers = Helpers::default();
-    let once = helpers.mask(&mut program, &[item(0, 0, 1)]);
-    let twice = helpers.mask(&mut program, &[item(0, 0, 2)]);
+    let once = mask(&mut helpers, &mut program, item(0, 0, 1));
+    let twice = mask(&mut helpers, &mut program, item(0, 0, 2));
     assert_ne!(once, twice);
     assert_eq!(program.function(twice).name, "mask$[State*2]");
 }
@@ -203,8 +305,9 @@ fn p() -> int {
   return 2
 }
 yields fn f(a.0: int, h.1: tobj) -> int {
+  mask #0 = [State]
   let w.2: tobj = prim evv_get()
-  let m.3: tobj = prim evv_mask[State](w.2)
+  let m.3: tobj = prim evv_mask[#0](w.2)
   let u.4: unit = prim evv_set(m.3)
   let x.5: int = call p()
   let u.6: unit = prim evv_set(w.2)
@@ -215,9 +318,10 @@ yields fn f(a.0: int, h.1: tobj) -> int {
 ",
     );
     let at = (BlockId(0), 3);
+    let mask = program.masks.intern(vec![item(0, 0, 1)]);
     let annotations = Annotations {
         not_yield_points: FxHashSet::from_iter([(BlockId(0), 5)]),
-        masked: FxHashMap::from_iter([(at, vec![item(0, 0, 1)])]),
+        masked: FxHashMap::from_iter([(at, mask)]),
         forced: FxHashSet::from_iter([at]),
     };
     split_named(&mut program, "f", &annotations);
@@ -240,8 +344,9 @@ yields fn f(a.0: int, h.1: tobj) -> int {
       return t.10
     }
     yields fn f(a.0: int, h.1: tobj) -> int {
+      mask #0 = [State]
       let w.2: tobj = prim evv_get()
-      let m.3: tobj = prim evv_mask[State](w.2)
+      let m.3: tobj = prim evv_mask[#0](w.2)
       let u.4: unit = prim evv_set(m.3)
       let x.5: int = call p()
       let y.6: int = prim yielding()
@@ -265,8 +370,9 @@ yields fn f(a.0: int, h.1: tobj) -> int {
       return s.4
     }
     yields fn "mask$[State]"(k.0: tobj poly, v.1: tobj poly) -> tobj poly {
+      mask #0 = [State]
       let w.2: evv = prim evv_get()
-      let m.3: evv = prim evv_mask[State](w.2)
+      let m.3: evv = prim evv_mask[#0](w.2)
       let u.4: unit = prim evv_set(m.3)
       let r.5: tobj poly = yields apply k.0(v.1)
       let y.6: int = prim yielding()
@@ -461,7 +567,7 @@ fn prompt_calls_nothing_before_yield_finish() {
     for status in [1, 2] {
         let case = cases
             .iter()
-            .find(|case| case.pattern == eml_lir::CasePattern::Int(status))
+            .find(|case| case.patterns == [eml_lir::CasePattern::Int(status)])
             .unwrap_or_else(|| panic!("`prompt$` has no case {status}"));
         let stmts = &prompt.blocks[case.target.0 as usize].stmts;
         let finish = stmts
@@ -500,7 +606,7 @@ fn compose_and_mask_drop_r_on_their_slow_paths() {
     );
     let mut helpers = Helpers::default();
     helpers.compose(&mut program);
-    helpers.mask(&mut program, &[item(0, 0, 1)]);
+    mask(&mut helpers, &mut program, item(0, 0, 1));
     let shown = write(&erase_origins(&program));
     for name in ["compose$", "mask$[State]"] {
         let slow = block_lines(&shown, name, "b1");
@@ -534,10 +640,11 @@ fn g(x.0: tobj) -> tobj {
   return x.0
 }
 yields fn main() -> tobj {
+  mask #0 = [Ask]
   let r.0: tobj = handle Ask((), &body) { ask: &ask } return &ret
   let r.1: tobj = handle Log((), &body) { log: &log } return &ret
   let r.2: tobj = handle Fail((), &body) { fail: &fail } return &ret
-  let r.3: tobj = mask [Ask] call body(())
+  let r.3: tobj = mask #0 call body(())
   let r.4: tobj = call g(r.3)
   let p.5: obj = par (,) #0(r.3, r.4)
   return p.5

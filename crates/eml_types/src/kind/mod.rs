@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use eml_diagnostics::{FileId, TextRange, TextSize};
-use eml_hir::{DisplayNames, NamesView, OperationId, VarId};
+use eml_hir::{ConstructorId, DisplayNames, NamesView, OperationId, VarId};
 
 use crate::store::{TypeId, TypeStore};
 use crate::table::Row;
@@ -39,19 +39,34 @@ pub(crate) enum Bound<T> {
 }
 
 /// Kind の束の値。線形性 (`Unr ≤ Lin`) と多重度 (`Never ≤ Once ≤ Multi`) の2つがある (docs/spec/types.md の「Kind」)。
-pub(crate) trait Level: Copy + Ord + std::hash::Hash + std::fmt::Debug {
+pub(crate) trait Level: Copy + Ord + std::hash::Hash + std::fmt::Debug + 'static {
     const BOTTOM: Self;
     const TOP: Self;
+    /// 束のすべての値を小さい順に並べたもの。
+    const ALL: &'static [Self];
+
+    /// `ALL`の中の位置。
+    fn rank(self) -> usize;
 }
 
 impl Level for Linearity {
     const BOTTOM: Self = Linearity::Unr;
     const TOP: Self = Linearity::Lin;
+    const ALL: &'static [Self] = &[Linearity::Unr, Linearity::Lin];
+
+    fn rank(self) -> usize {
+        self as usize
+    }
 }
 
 impl Level for Multiplicity {
     const BOTTOM: Self = Multiplicity::Never;
     const TOP: Self = Multiplicity::Multi;
+    const ALL: &'static [Self] = &[Multiplicity::Never, Multiplicity::Once, Multiplicity::Multi];
+
+    fn rank(self) -> usize {
+        self as usize
+    }
 }
 
 /// ファイルを持つ位置。由来は別のモジュールの中を指しうる
@@ -83,6 +98,11 @@ pub(crate) enum Provenance {
     /// 宣言の型と、SCC の中の参照の等式から作る制約。それだけでは破れない。具体化するときは参照した位置の由来を付けて
     /// 複写する。
     Declaration,
+    /// 型の部分の上限のjoin。`Table::kind_bound`と`Table::closure_kinds`が作る新しい変数へ、部分の上限から張る
+    /// 制約である。上は新しい変数なので、それだけでは破れない。違反の原因を探すときは、この制約を通り抜けて、joinの
+    /// 変数を外へ伝えた制約を原因にする(`kind/solve.rs`の`solve_with_causes`)。joinのない形で部分の上限を直に
+    /// 縛っていた制約と同じ所を指すためである。
+    Join,
     /// 本体の検査で、制約 `C a` と instance の頭の型変数が意味する `a ≤ Unr`
     /// (docs/spec/types.md の「`Unr` のクラス」)。宣言から出るが、SCC の中の参照が
     /// `a` を線形な型で具体化すると破れる。そのとき、参照が求める制約は解けないか (E2006)、線形な頭の instance で解けるか
@@ -90,6 +110,33 @@ pub(crate) enum Provenance {
     Given,
     /// 本体の検査の表の既定値で、由来を付け忘れた制約である。値は検査している関数の名前の位置。
     Unattributed(Span),
+    /// 射影が捨てる要素とフィールドの由来。同じ値の型の節点の射影をまとめて持ち、番号は`ProjectionSites::held`の中の
+    /// 上限を指す。違反すれば、その上限を持つ要素を捨てる射影と要素の組ごとに報告する(`KindReason::DiscardedField`)。
+    /// 射影や要素ごとに制約を出すと、n個のフィールドの値のn個の射影や、n個の値の1つずつの射影で、制約がnの2乗になる
+    /// ためである。1つのフィールドが、違反した上限をいくつ持っても、報告は射影とフィールドの組ごとに1件である。
+    Discards(Arc<ProjectionSites>, u32),
+}
+
+/// 同じ値の型の節点を射影した所。使用回数のパスが本体の終わりに作る。
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ProjectionSites {
+    pub file: FileId,
+    /// 射影の式の範囲と、射影が取り出す要素の番号と、セクション`(.k)`の引数を射影するか。式の順に並ぶ。
+    pub sites: Vec<(TextRange, u32, bool)>,
+    /// レコードの射影ならコンストラクタ、タプルの射影なら`None`。
+    pub ctor: Option<ConstructorId>,
+    /// 違うKindの上限ごとの、その上限を持つもの。タプルなら要素の番号、レコードならフィールドの型の葉の番号
+    /// (`FieldTable::leaf`)である。フィールドの番号と名前にするのは報告するときだけで、違反のない値の型の節点には、
+    /// フィールドの数の手間をかけない。
+    pub held: Vec<Vec<u32>>,
+}
+
+/// 報告する違反。
+#[derive(Debug)]
+pub(crate) enum Violation {
+    At(KindOrigin),
+    /// 射影が捨てる要素の違反(`Provenance::Discards`)。
+    Discards(Arc<ProjectionSites>, u32),
 }
 
 impl Provenance {
@@ -102,8 +149,10 @@ impl Provenance {
             Provenance::At(origin) => Some(origin),
             Provenance::Suppressed
             | Provenance::Declaration
+            | Provenance::Join
             | Provenance::Given
-            | Provenance::Unattributed(_) => None,
+            | Provenance::Unattributed(_)
+            | Provenance::Discards(..) => None,
         }
     }
 }
@@ -286,10 +335,12 @@ impl DiscardSite {
 }
 
 impl KindReason {
-    /// 同じ範囲の由来を並べる順。種類は宣言の順で、同じ種類は中身の名前と位置を順に比べる。中身の違う由来は鍵も違うので、
-    /// 同じ値の持ち越しの違反から報告する1件を、制約が並んだ順に左右されずに選べる
+    /// 同じ範囲の由来を並べる順。種類は宣言の順で、同じ種類は中身の名前と位置を順に比べる。`OmittedReturn`のほかは、
+    /// 中身の違う由来は鍵も違うので、同じ値の持ち越しの違反から報告する1件を、制約が並んだ順に左右されずに選べる
     /// (docs/implementation/diagnostics.mdのE3006)。型は表示した文字列で比べる。IDは検査の順で決まるので、鍵に
-    /// すると並びが検査の順に左右される。名前は場所によらない正式な名前で書く (`NamesView::canonical`)。
+    /// すると並びが検査の順に左右される。名前は場所によらない正式な名前で書く(`NamesView::canonical`)。表示は
+    /// `TYPE_TEXT_LIMIT`文字で切るので、`TYPE_TEXT_LIMIT - 1`文字より後でだけ違う型の`OmittedReturn`は同じ鍵になる。
+    /// そのような2つの報告は、文言も同じになる。
     pub fn order_key(&self, types: &TypeStore, names: &DisplayNames) -> (u8, Vec<KeyPart>) {
         let names = NamesView::canonical(names);
         match self {

@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/row_tail_in_label_argument.em
+---
+error[E2002]: `with_run` performs `Log`, which the signature of `top` does not allow
+  --> check-fail/types/row_tail_in_label_argument.em:23:10
+   |
+22 | top : Unit -> Unit
+   |       ------------ the row of this signature does not include it
+23 | top () = with_run act
+   |          ^^^^^^^^^^^^ this call performs `Log`
+   |
+   = help: add `Log` to the row of the signature of `top`, as in `-> <Log> ...`

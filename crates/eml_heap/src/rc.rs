@@ -4,6 +4,8 @@
 
 use vstd::prelude::*;
 
+use crate::control::MAX_WORKERS;
+
 verus! {
 
 /// 局所の数の上限。ここに達した数は動かさない (docs/spec/object-model.md の「上限」)。
@@ -292,6 +294,18 @@ pub(crate) proof fn lemma_immortal(s: Obj)
 }
 
 } // verus!
+
+// 共有のrcの境目の幅を、workerの数の上限に結ぶ。1つの物体の数について、範囲を確かめてからatomicの加減算をするまでの
+// 間にいるスレッドがk個までなら、次の2つが成り立つ。共有の`dup`は`DUP_LIMIT`以上の数を読んでから1を引くので、数は
+// `DUP_LIMIT - k`より小さくならず、k <= `DUP_LIMIT - i32::MIN`(2^16)なら`i32`の範囲で巻き戻らない。`dup`を1回でも
+// 飛ばした数は`DUP_LIMIT`より小さく、それを上げられるのはまだ足していない`decref`のk個までなので、数は`DUP_LIMIT + k`
+// より小さいままで、k <= `DROP_LIMIT - DUP_LIMIT`(2^16)なら`DROP_LIMIT`に戻らない。共有の`dup`と`decref`をするのは
+// 1つのrunのworkerとメインのworkerだけなので、kは`MAX_WORKERS + 1`以下である(docs/spec/object-model.mdの「上限」)。
+// `MAX_WORKERS + 1 <= 幅`を`MAX_WORKERS < 幅`と書くのは、clippyの`int_plus_one`に従うためである。`i128`で比べるので、
+// どの`usize`の値も負に巻き戻らない
+const _: () = assert!((MAX_WORKERS as i128) < DROP_LIMIT as i128 - DUP_LIMIT as i128);
+const _: () = assert!((MAX_WORKERS as i128) < DUP_LIMIT as i128 - i32::MIN as i128);
+
 #[cfg(test)]
 mod tests {
     use super::*;

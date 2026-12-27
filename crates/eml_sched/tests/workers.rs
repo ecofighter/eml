@@ -8,7 +8,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use eml_heap::Control;
+use eml_heap::{Control, MAX_WORKERS};
 use eml_sched::cells::{CANCELLED, CellRef, Depot};
 use eml_sched::error::RunFault;
 use eml_sched::exec::{Env, Exec, Halt, Place, Workers};
@@ -20,8 +20,8 @@ use eml_steps::idle::Effect as Idle;
 use eml_steps::plan::Step;
 
 use crate::support::{
-    Hook, Latch, control, finish, many, open_root, run, spawn, spawn_on, started, submit, take_end,
-    wait_job,
+    Hook, Latch, control, finish, many, one, open_root, run, spawn, spawn_on, started, submit,
+    take_end, wait_job,
 };
 
 /// ほかのworkerは、ループの始めに源を見て眠り、ENDで起きてループを出る。
@@ -588,4 +588,25 @@ fn a_busy_worker_takes_no_foreign_job() {
     assert_eq!(*ran_on.lock().unwrap(), [(1, 3)]);
     assert!(!offered_while_busy.load(Ordering::Relaxed));
     assert_eq!(outcome.counts.claims, 1);
+}
+
+/// workerが`MAX_WORKERS`を超えるrunは、スレッドを1つも始めず、どの項も動かさずに断る。
+#[test]
+fn a_run_of_more_than_max_workers_does_not_start() {
+    let calls = AtomicU32::new(0);
+    let scripts = one(|_, _, _| {
+        calls.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    });
+    let control = control(MAX_WORKERS + 1);
+    let outcome = run(&scripts, &control);
+    assert_eq!(
+        outcome.stop,
+        Some(Stopped {
+            worker: 0,
+            cause: Cause::Fault(RunFault::Internal("a run has from 1 to 1024 workers")),
+        })
+    );
+    assert!(outcome.retired.is_empty());
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
 }

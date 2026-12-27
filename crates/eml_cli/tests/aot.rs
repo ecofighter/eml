@@ -1279,7 +1279,8 @@ mod link {
         let program = session
             .compile()
             .program
-            .unwrap_or_else(|| panic!("{} does not compile", path.display()));
+            .unwrap_or_else(|| panic!("{} does not compile", path.display()))
+            .unwrap_or_else(|error| panic!("{error}"));
         let object = eml_aot::object(&program).unwrap_or_else(|error| panic!("{error}"));
         let file = object::File::parse(&*object.bytes).unwrap();
         file.symbols()
@@ -1834,32 +1835,32 @@ pub(super) const CHECKED_ONLY: &[&str] = &[];
 /// 流さない数)`である。`build::the_end_to_end_scope_matches_its_table`が、木から求めた範囲と比べる。
 pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("arrays", 8, 8, 0),
-    ("async", 105, 6, 1),
+    ("async", 110, 6, 1),
     ("basics", 13, 13, 0),
     ("bits", 2, 2, 0),
     ("borrow", 3, 3, 0),
     ("byte", 5, 5, 0),
     ("bytes", 15, 15, 0),
     ("chars", 8, 8, 0),
-    ("classes", 14, 14, 0),
-    ("data", 34, 34, 0),
-    ("effects", 71, 71, 0),
+    ("classes", 15, 15, 0),
+    ("data", 37, 37, 0),
+    ("effects", 96, 96, 0),
     ("ffi", 9, 4, 0),
     ("files", 35, 35, 0),
     ("float", 12, 12, 0),
-    ("functions", 34, 34, 0),
+    ("functions", 41, 41, 0),
     ("gui", 5, 0, 0),
     ("heap", 9, 9, 0),
     ("http", 10, 0, 0),
     ("io", 19, 19, 0),
-    ("kinds", 22, 22, 0),
-    ("linearity", 16, 16, 0),
+    ("kinds", 20, 20, 0),
+    ("linearity", 35, 35, 0),
     ("lists", 7, 7, 0),
     ("modules", 15, 15, 0),
     ("panic", 16, 16, 0),
-    ("par", 30, 30, 0),
+    ("par", 32, 32, 0),
     ("patterns", 18, 18, 0),
-    ("records", 21, 21, 0),
+    ("records", 24, 24, 0),
     ("reuse", 8, 8, 0),
     ("runtime", 15, 15, 0),
     ("scripts", 5, 5, 1),
@@ -1867,8 +1868,8 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("strings", 12, 12, 0),
     ("tls", 8, 0, 0),
     ("unboxed", 7, 7, 0),
-    ("unwind", 23, 23, 0),
-    ("var", 17, 17, 0),
+    ("unwind", 24, 24, 0),
+    ("var", 19, 19, 0),
     ("run-fail", 87, 50, 0),
 ];
 
@@ -2425,5 +2426,43 @@ mod front {
                 );
             }
         }
+    }
+    /// 継ぎ目から読んだ、合うcaseも`default`もない`switch`は、組んだアプリでも`eml run`と同じ内部の誤りで止まる
+    /// (docs/spec/lir.mdの「エンジンの約束」のR-19)。フロントエンドはLIRを返すだけのスクリプトである。
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn a_switch_without_a_case_stops_the_app() {
+        use crate::cli::build::fake_linker;
+        use crate::front::totality::NO_CASE;
+        let dir = crate::common::temp_project(
+            "aot-no-case",
+            &[
+                (
+                    "main.em",
+                    "main : Unit -> <IO> Unit\nmain () = println \"hi\"\n",
+                ),
+                ("body.lir", NO_CASE),
+            ],
+        );
+        let body = format!(
+            "printf 'eml-lir {}\\n'\ncat \"{}\"",
+            eml_cli::seam::DIGEST,
+            dir.join("body.lir").display()
+        );
+        let front = fake_linker(&dir, "front", &body);
+        let program = dir.join("main.em");
+        let app = App::build(&program, "console", &["--front", front.to_str().unwrap()]);
+        let output = app.run(&[], &[]);
+        assert_eq!(
+            show(&output),
+            (
+                String::new(),
+                "runtime error: internal error: a switch has no case for its value in `<native code>`\n"
+                    .to_string()
+            )
+        );
+        assert_eq!(output.status.code(), Some(1));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

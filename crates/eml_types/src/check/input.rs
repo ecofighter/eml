@@ -111,6 +111,7 @@ fn check_input_under<'c>(
         InputKind::Expr | InputKind::Let(_) => Vec::new(),
     };
     checker.solve_inclusions(&keep_open);
+    checker.settle();
     if let InputKind::Let(binding) = kind {
         checker.undecided_binding(binding, result);
     }
@@ -122,6 +123,7 @@ fn check_input_under<'c>(
         InputKind::Let(_) => Defaulting::None,
     };
     let residuals = checker.solve_constraints(defaulting);
+    checker.settle();
     // 問い合わせの型の文字列は、変数を決める前の表で作る。書き出した型では、残った変数がすべて同じ `_` になるため
     let query = (kind == InputKind::Query).then(|| {
         let shown = query::shown_vars(checker.table, result);
@@ -153,6 +155,7 @@ fn check_input_under<'c>(
         query,
         diagnostics,
         false,
+        signatures,
     )
 }
 
@@ -288,7 +291,7 @@ impl BodyCheck<'_, '_> {
                 .unify(var, error)
                 .expect("an unsolved type variable unifies with `Error`");
         }
-        if self.diagnostics.iter().any(Diagnostic::is_error) {
+        if self.has_error() {
             return;
         }
         let program = self.program;
@@ -708,6 +711,12 @@ mod tests {
     }
 
     const ASK: &str = "effect Ask where\n  ask : Unit -> Int";
+
+    #[test]
+    fn a_kept_tail_stays_open_for_type_queries() {
+        // 問い合わせた型に現れるrow変数は、どの引数もエフェクトを持ち込まなくても閉じない
+        assert_eq!(typed(&[], "fn f -> f ()"), "(Unit -> <e> a) -> <e> a");
+    }
 
     #[test]
     fn a_query_names_its_variables_in_order() {

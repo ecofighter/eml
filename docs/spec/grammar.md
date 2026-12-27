@@ -126,13 +126,13 @@ command     ::= CMD_START (CMD_TEXT | CMD_QUOTE | ESCAPE | '\{' '..'? expr INTER
 - 小文字のセグメントを持てるのは`import_item`の`package`だけで、`qvar`と`qcon`の修飾のセグメントは大文字の名前だけである。`std.Fs`の字句は`LIDENT`、`.`、`UIDENT`で、CSTでは`package`を`PACKAGE`のノードにして、モジュールのパスの`PATH`の前に置く。`.`の前後に空白を置いた`import std .Fs`はE0010にする。パッケージの後に`.`がない`import std`と`import foo (x)`は、``expected `.` and a module name after the package `std` ``のE0011にする。`.`の後が大文字の名前でない`import std.fs`と`import a.b.X`は、``expected a module name``のE0011にする。どちらのimportもモジュールを読まない
 - `extern`は宣言の修飾子で、`pub`の後に書く。後ろに続けられるのは、等式のないシグネチャ、`=`とKindの宣言のない`data` (型引数は型変数の名前だけ)、型引数なしの`effect`だけである。`effect`には、普通の`effect`と同じく`where`と操作の並びを書ける。ほかの形 (`extern type`、`extern infixl`、`extern data T = …`、`extern effect E = …`、型引数のある`effect`、`extern pub`) はE0011にする。`extern`を書けるのは標準ライブラリのモジュールだけで、ユーザーのモジュールに書くとHIRでE1033になる ([内部の機能](internal.md)の「`extern`」)
 - `extern` の直後に文字列を書くと、その文字列が ABI で、C の関数か C の型の宣言 `c_decl` になる。`pub` と `abstract` の扱いは `extern` と同じである。ABI の後に書けるのは、署名と、型引数のない `data` だけである。C の型は不透明なハンドルで、型引数を持たないためである。ほかの項目 (`effect` を含む) は `extern` のトークンに E0011 を出す。`effect` は `extern effect` として読み (`where` は書かなくてよい)、ほかは `extern` のない項目として読む。`data` の名前の後の型引数は E0011 にし、名前として読んで回復する。instance の `extern` の行の後に文字列を書くと、その文字列に E0011 を出す。後ろのメソッドの名前は読み、行の残りは誤りを重ねずに読み飛ばす。HIR はそのメソッドを定義したものに数え、E1033 も E1036 も出さない
-- 属性の語 `pure`、`blocking`、`symbol` はキーワードでなく `LIDENT` で、`extern` (と ABI) の直後で、次のトークンが `:` でない間だけ属性として読む。そのため `extern "C" pure : Float -> Float` は `pure` という名前の署名で、`extern "C" pure pure : …` は属性 `pure` の付いた `pure` の署名である。次の形は E0018 にし、属性は読んで回復する
-  - 同じ属性を2回書いた (`` `pure` is written twice ``)
-  - `pure` と `blocking` を両方書いた
-  - `extern "C" data` の上の属性 (`` `pure` is only allowed on an `extern "C"` function ``)
-  - `symbol` と `drop` の後に文字列がない
-  - ABI、`symbol`、`drop`、`link` の文字列に補間を書いた (`a C name is a plain string`)。名前は C の側でそのまま使うためである
-  - ABI のない `extern` の属性と `drop` (`` attributes need `extern "C"` ``)
+- 属性の語`pure`、`blocking`、`symbol`はキーワードでなく`LIDENT`で、`extern` (とABI)の直後で、次のトークンが`:`でない間だけ属性として読む。そのため`extern "C" pure : Float -> Float`は`pure`という名前の署名で、`extern "C" pure pure : …`は属性`pure`の付いた`pure`の署名である。次の形はE0018にし、属性は読んで回復する。属性の指摘は、同じ文を宣言ごとに1回だけ、最初の所で出す
+  - 同じ属性を2回以上書いた(`` `pure` is written twice ``)。属性ごとに2度目の位置で出す
+  - `pure`と`blocking`を両方書いた。最初にぶつかる位置で出す
+  - `extern "C" data`の上の属性(`` `pure` is only allowed on an `extern "C"` function ``)
+  - `symbol`と`drop`の後に文字列がない
+  - ABI、`symbol`、`drop`、`link`の文字列に補間を書いた(`a C name is a plain string`)。名前はCの側でそのまま使うためである
+  - ABIのない`extern`の属性と`drop` (`` attributes need `extern "C"` ``)
 - `extern "C"` の署名の型の中では、`qcon` だけの原子の型 (`Int`、`Float`) の後に `'as' LIDENT` を書いて、C の側の幅を表せる (`Int as int32_t`)。`as` は前の原子の型に、`->`、`,`、row より強く結びつく。そのため `-> <IO, Panic> Int as int` と `-> <IO> (Int as int, MutUnboxedArray Float)` は曖昧でない。parser は C の署名の中の原子の型ならどの位置の `as` も読む。C の署名の外の型は `as` を読まないので、`f : Int as int` の `as` は E0011 になる
 - 最上位で `link on <LIDENT>` の後に文字列か `framework` が続く行は、`link` の item である (`link on linux "libm.so.6"`、`link on macos framework "Accelerate"`)。`link`、`on`、`framework` も `LIDENT` のままで、この並びでだけ字面で見分ける。等式より先にこの形を見るので、最上位にはこの形の等式 (`link on linux "a" = …`) を書けない。`class` と `instance` のブロックの中では、この形も等式として読む。`link` の item は、ファイルのどこにいくつ書いてもよい。宣言には数えないので、後ろに `import_item` を書ける。後ろに読み残しがあるか、`framework` の後に文字列がなければ E0018 にする。`pub`、`abstract`、`extern` は付けられない (E0011)。OS の名前は parser では検査しない
 - `extern "C"` と `link` の CST は次の節点で組む。typed AST は `ast::Abi`、`ast::CAttr` (`is_pure`、`is_blocking`、`symbol`)、`ast::CWidth` (`name`)、`ast::LinkItem` (`os`、`framework`、`library`) で、`ast::Signature::abi` と `c_attrs`、`ast::DataItem::abi` と `c_drop`、`ast::ExternMethod::abi`、`ast::PathType::c_width`、`ast::SourceFile::link_items` から引く
@@ -231,7 +231,7 @@ command     ::= CMD_START (CMD_TEXT | CMD_QUOTE | ESCAPE | '\{' '..'? expr INTER
 - 穴に式がない (`"\{}"`) ときは、式を期待する E0011 にする。文字列の穴に `..` を書いたときも同じである。`..` を読むのはコマンドリテラルの穴だけである。式の後に `INTERP_END` 以外が続けば E0011 を出し、その穴の `INTERP_END` まで読み飛ばす。幅 0 の `INTERP_END` (閉じていない穴) の手前では、lexer が報告済みなので E0011 を出さない
 - パターンの浮動小数のリテラル (`1.5`、`-2.5`) は、構文としては読み、HIR が E1052 にする ([網羅性](exhaustiveness.md))
 - パターンの文字列には補間を書けない。パーサは穴ごとに、穴の開き `\{` を指す E0011 を出し、CST には組む。穴のない複数行の文字列と raw 文字列は、リテラルのパターンに書ける。コマンドリテラルは `apat` の始まりでないので、パターンに書くと E0011 になる
-- 式・パターン・型の入れ子の深さは 256 までとする。深さは parser の再帰 (式、演算子の列、パターン、型) の段数で数える。連鎖 (演算子の列の演算子と前置の `-`、射影 `.x`、添字 `[i]`、中置のコンストラクタのパターン) も、1つごとに1段と数える。HIR がこれらを fixity に従って1つごとに1段深い木に組み直すためである。組み直した木では、先に読み終えた被演算子が後の段の下に来うるので、後の段は、それまでの被演算子の高さの最大を下に確保して数える。添字の連鎖でも、先に読んだ添字の式の高さに1段足したものを、後の段の下に確保する。ブロックの `use` の文も、残りの文を1段深く数える。HIR が残りの文をラムダで包むためである ([式](expressions.md) の「`use`」)。超えたら E0013 を出し、今の括弧かブロックの中身を読み飛ばして、その項目の中では連鎖する診断を出さない。後の段階の再帰がスタックを溢れさせないよう、parser で止める
+- 式・パターン・型の入れ子の深さは256までとする。深さはparserの再帰(式、演算子の列、パターン、型)の段数で数える。連鎖(演算子の列の演算子と前置の`-`、射影`.x`、添字`[i]`、中置のコンストラクタのパターン)も、1つごとに1段と数える。HIRがこれらをfixityに従って1つごとに1段深い木に組み直すためである。組み直した木では、先に読み終えた被演算子が後の段の下に来うるので、後の段は、それまでの被演算子の高さの最大を下に確保して数える。添字の連鎖でも、先に読んだ添字の式の高さに1段足したものを、後の段の下に確保する。ブロックの`use`の文と`var`の文は、それぞれ入れ子の1段と数え、ブロックの残りをその1段の下に置く。`use`はブロックの残りをラムダで包み([式](expressions.md)の「`use`」)、`var`はブロックの残りを、状態を持つ`handle`の本体にするからである([式](expressions.md)の「`var`」)。どちらもブロックの残りを1段深い木にするので、この数えはCSTとどのHIRの木の深さも抑える。超えたらE0013を出し、今の括弧かブロックの中身を読み飛ばして、その項目の中では連鎖する診断を出さない。後の段階の再帰がスタックを溢れさせないよう、parserで止める
   - `[` は、括弧と同じく1段に数える。パターンのリストでは、k 番目 (1 始まり) の要素を、`[` の中の深さに k - 1 を足した深さで読む。HIR がパターンのリストを右に入れ子の `::` の木に組むためである ([式](expressions.md) の「リスト」)。組んだ木では前の要素がいつも浅い位置に来るので、中置のコンストラクタのパターンと違い、前の要素の高さを下に確保しない
   - `as`パターンは、中のパターンより1段深く数える。HIRが`as`に節点を1つ作るためである
   - orパターンも、HIRが節点を1つ作るので1段に数える。最初の選択肢の高さの上に1段を確保し、後の選択肢はその段の中で読む。選択肢の数は深さに数えない。HIRが選択肢を平らな列で持つためである

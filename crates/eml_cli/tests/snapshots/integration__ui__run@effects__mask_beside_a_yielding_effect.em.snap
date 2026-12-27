@@ -1,0 +1,19 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/effects/mask_beside_a_yielding_effect.em
+---
+--- stdout ---
+t1
+t2
+t2 after
+out 7
+in 5
+t4
+out 7
+in 6
+t5
+in 8
+t6
+ok
+--- stderr ---

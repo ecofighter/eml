@@ -1,0 +1,11 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/functions/once_closure_partial_application.em
+---
+--- stdout ---
+lambda: 1525
+uniform: 1626
+field: 2434
+chain: 5868
+--- stderr ---

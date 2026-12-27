@@ -1,0 +1,13 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/projection_discards_a_once_field.em
+---
+error[E3004]: the field `k` is discarded, but it holds a linear value
+ --> check-fail/linearity/projection_discards_a_once_field.em:5:7
+  |
+5 | f r = r.v
+  |       ^^^ this projection leaves the field `k` behind
+  |
+  = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+  = help: take the value apart with a record pattern and pass `k` to `drop`

@@ -1,7 +1,7 @@
 //! 出どころの表の操作 (docs/spec/lir.mdの「出どころ」)。インライン化が使う`graft`と、切り出した関数が使う`compact`を
 //! 確かめる。LIRのパスが足す文と終端の出どころも、出どころつきのテキストで確かめる。
 
-use eml_lir::origins::{compact, digest, graft};
+use eml_lir::origins::{compact, depth, digest, graft};
 use std::num::NonZeroU32;
 
 use crate::common::function;
@@ -90,6 +90,19 @@ fn compact_keeps_the_reached_scopes_in_order() {
     compact(&mut scopes, ats.iter_mut());
     assert_eq!(scopes, [scope(0, None)]);
     assert_eq!(ats, [At::unplaced(ScopeId(9))]);
+}
+
+/// 表の深さは、根を0とした最も長い親の鎖の長さである。
+#[test]
+fn depth_is_the_longest_parent_chain() {
+    let scopes = [
+        scope(0, None),
+        scope(1, Some(At::at(loc(2), ScopeId::ROOT))),
+        scope(2, Some(At::at(loc(3), ScopeId(1)))),
+        scope(3, Some(At::at(loc(4), ScopeId::ROOT))),
+    ];
+    assert_eq!(depth(&scopes), 2);
+    assert_eq!(depth(&scopes[..1]), 0);
 }
 
 type Check = fn(&Program) -> Result<(), VerifyError>;

@@ -8,10 +8,10 @@ use eml_extern::ExternType;
 use eml_hir::{Body, ExprId, ExprKind, IndexBase, VarId};
 
 use crate::kind::{Bound, KindOrigin, KindReason, Provenance, Span};
-use crate::shape::lower_type;
 use crate::store::TypeStore;
-use crate::table::{Exporter, Label, Row, Table, Token, Ty, TyShape};
+use crate::table::{ExportMemo, Exporter, Label, Row, Table, Token, Ty, TyShape};
 use crate::ty::Linearity;
+use crate::written::lower_type;
 use crate::{IndexTarget, VarClass};
 
 use super::body::{BodyCheck, BodyTyping, CallRows, Expectation};
@@ -57,7 +57,7 @@ impl BodyCheck<'_, '_> {
                 None => this.infer_expr(init),
             };
             this.typing.vars.insert(var, ty);
-            let outer = this.ambient.clone();
+            let outer = this.ambient_row().clone();
             let inner = Row {
                 labels: std::iter::once(Label {
                     effect: data.effect,
@@ -76,6 +76,7 @@ impl BodyCheck<'_, '_> {
                 },
             );
             let source = this.ambient_source.clone();
+            let inner = this.add_ambient(inner);
             let value = this.with_ambient(inner, source, |this| match expectation {
                 Expectation::Has(expected, origin) => {
                     this.check_expr(scope, expected, origin);
@@ -212,7 +213,7 @@ impl BodyCheck<'_, '_> {
         let range = self.body.exprs[id].range;
         self.with_kind_origin(range, KindReason::Unified, |this| {
             this.table
-                .kind_at_most(element, Bound::Const(Linearity::Unr))
+                .kind_at_most_when_solved(element, Bound::Const(Linearity::Unr))
         });
     }
 
@@ -252,6 +253,8 @@ pub(super) fn classify(
     typing: &mut BodyTyping,
 ) {
     let mut_array = table.extern_type(ExternType::MutArray);
+    // 多くの`var`が1つの大きな型を共有しても、各節点を1回だけ書き出す
+    let mut exports = ExportMemo::default();
     for (var, data) in body.vars.iter() {
         let Some(ty) = typing.vars.get(var).copied() else {
             continue;
@@ -262,10 +265,14 @@ pub(super) fn classify(
         };
         typing.var_classes.insert(var, class);
         if class == VarClass::Unr {
+            let mut exporter =
+                Exporter::diagnostic_with(table, types, std::mem::take(&mut exports));
+            let shown = exporter.export(ty);
+            exports = exporter.into_memo();
             let reason = KindReason::VarValue {
                 var,
                 name: data.name.clone(),
-                ty: Exporter::diagnostic(table, types).export(ty),
+                ty: shown,
             };
             let span = Span {
                 file,

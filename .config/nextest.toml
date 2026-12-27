@@ -26,13 +26,13 @@ filter = 'package(eml_steps) & test(/^explore::exhaustive_/)'
 slow-timeout = { period = "60s", terminate-after = 15 }
 
 # `run/par/`のstressのテスト。CIの自分の行でreleaseで流し、開発機で9秒、2コアで20秒かかる。止まったときの備えとして
-# 10分で止め、ジョブの上限の30分より前に終える (docs/implementation/testing.mdの「CI」)
+# 10分で止め、ジョブの上限の75分より前に終える(docs/implementation/testing.mdの「CI」)
 [[profile.default.overrides]]
 filter = 'package(eml_cli) & test(=ui::stress::par_at_eight_workers_checked)'
 slow-timeout = { period = "60s", terminate-after = 10 }
 
 # 継ぎ目の大きなコーパス。CIの`stress`のジョブでreleaseで流し、プロセスを何千も立てる。止まったときの備えとして10分で止め、
-# ジョブの上限の45分より前に終える (docs/implementation/testing.mdの「CI」)
+# ジョブの上限の75分より前に終える(docs/implementation/testing.mdの「CI」)
 [[profile.default.overrides]]
 filter = 'package(eml_cli) & test(/^front_corpus::/)'
 slow-timeout = { period = "60s", terminate-after = 10 }
@@ -56,3 +56,16 @@ success-output = "final"
 [[profile.default.overrides]]
 filter = 'package(eml_cli) & (test(/^aot::run::/) | test(=aot::run_fail))'
 threads-required = "num-cpus"
+
+# 深さのコーパスの守りの大きさ、`effects_limit`、`lir_limit`、`measure`。CIの`stress`のジョブでreleaseで流し(`measure`は手で流す)、
+# 時間のかかる場合は開発機で1分を超える(`released_arms`は69 s)。止まったときの備えとして10分で止め、ジョブの
+# 上限の75分より前に終える。1つの場合の最大のRSSは、REPLの`repl_deep_type::guard`とその誤りの双子が4.7 GBで、平らな形は
+# 3.1 GBに収まる。同時に流すのは3つまでにし、CIのrunnerの16 GBに収める。平らな形がこれを超えないように守りの大きさを
+# 選ぶ(docs/implementation/testing.mdの「深さのコーパス」)
+[[profile.default.overrides]]
+filter = 'package(eml_cli) & test(/^depth::(guard::|effects_limit::|lir_limit::|repl_deep_type::guard|measure$)/)'
+slow-timeout = { period = "60s", terminate-after = 10 }
+test-group = "depth-guard"
+
+[test-groups]
+depth-guard = { max-threads = 3 }

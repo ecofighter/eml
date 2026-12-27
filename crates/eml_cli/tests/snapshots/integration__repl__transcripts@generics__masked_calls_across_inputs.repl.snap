@@ -1,0 +1,44 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/generics/masked_calls_across_inputs.repl
+---
+> effect S where
+.   put : Int -> Unit
+.
+> leaf : (Unit -> <e> Unit) -> <e> Unit
+. leaf p = p ()
+.
+> f : (Unit -> <e> Unit) -> <S | e> Unit
+. f p = leaf p
+.
+> handle f (fn () -> ()) with
+.   | fn put x -> println "p"
+.
+> handle (handle f (fn () -> put 1) with
+.   | fn put x -> println "in") with
+.   | fn put x -> println "out"
+.
+out
+> twice : (Unit -> <e> Unit) -> <S, S | e> Unit
+. twice p = f p
+.
+> handle (handle twice (fn () -> ()) with
+.   | fn put x -> println "in") with
+.   | fn put x -> println "out"
+.
+> handle (handle (handle twice (fn () -> put 2) with
+.   | fn put x -> println "in") with
+.   | fn put x -> println "mid") with
+.   | fn put x -> println "outmost"
+.
+outmost
+> handle f (fn () -> ()) with
+.   | fn put x -> println "p"
+.
+> let c = fn () -> ()
+> handle f c with
+.   | fn put x -> println "p"
+.
+--- close ---
+no leaks

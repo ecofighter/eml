@@ -1,0 +1,13 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/linearity/lin_struct_in_a_box.em
+---
+--- stdout ---
+1
+2
+3
+4
+5
+6
+--- stderr ---

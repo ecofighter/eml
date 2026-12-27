@@ -1,0 +1,10 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/infinite_type_near.em
+---
+error[E2005]: this expression would have an infinite type
+  --> check-fail/types/infinite_type_near.em:23:12
+   |
+23 |     same x t10
+   |            ^^^ infinite type

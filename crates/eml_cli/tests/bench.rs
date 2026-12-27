@@ -1072,7 +1072,7 @@ fn orders() {
         unwound_frames: 0,
         string_bytes_copied: 9,
         rc_increments: 0,
-        rc_decrements: 200001,
+        rc_decrements: 139831,
         boxes: 39830,
         unboxes: 39830,
         allocations: 200002,
@@ -1103,7 +1103,7 @@ fn orders_by_hand() {
         unwound_frames: 0,
         string_bytes_copied: 9,
         rc_increments: 0,
-        rc_decrements: 200001,
+        rc_decrements: 139831,
         boxes: 39830,
         unboxes: 39830,
         allocations: 200002,
@@ -1397,8 +1397,8 @@ fn script_logstat() {
         yield_frames: 0,
         unwound_frames: 0,
         string_bytes_copied: 1949475,
-        rc_increments: 402,
-        rc_decrements: 317846,
+        rc_increments: 401,
+        rc_decrements: 317845,
         boxes: 79359,
         unboxes: 139084,
         allocations: 317445,
@@ -1433,8 +1433,8 @@ fn script_logstat_whole() {
         yield_frames: 0,
         unwound_frames: 0,
         string_bytes_copied: 2953722,
-        rc_increments: 402,
-        rc_decrements: 317848,
+        rc_increments: 401,
+        rc_decrements: 317847,
         boxes: 79359,
         unboxes: 139084,
         allocations: 317447,
@@ -1673,7 +1673,7 @@ fn std_list() {
         unwound_frames: 0,
         string_bytes_copied: 9,
         rc_increments: 0,
-        rc_decrements: 20001,
+        rc_decrements: 5715,
         boxes: 91430,
         unboxes: 148574,
         allocations: 20002,
@@ -2754,7 +2754,7 @@ fn unwind_points() {
     scripts/grep: 61
     scripts/logstat: 125
     scripts/csv2jsonl: 174
-    scripts/deploy: 136
+    scripts/deploy: 139
     ");
 }
 

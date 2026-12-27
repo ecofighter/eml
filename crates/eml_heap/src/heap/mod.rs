@@ -164,6 +164,11 @@ impl Env {
     }
 }
 
+/// 1つのスレッドが使うヒープ。語を受けるどの`unsafe`の操作にも、次の条件が加わる。1つの共有の物体に届くヒープの
+/// うち同時に使われるものは、合わせて`MAX_WORKERS + 1`個以下でなければならず、それは呼ぶ側が守る。共有の数を動かす
+/// 操作(`dup`、`decref`、`release`、解放の連鎖、文字列とバイト列の連結など)では、判定から加減算までの間に同じ数を
+/// 争うスレッドの数が、rcの境目の幅に収まらなければならないためである。runはヒープをworkerとメインのworkerにだけ
+/// 持たせ、workerを`MAX_WORKERS`個までにする(docs/spec/object-model.mdの「核の操作」と「上限」)。
 pub struct Heap<M: Mode> {
     /// 解放の連鎖の作業リスト。使い回して、解放のたびに確保しない。
     // `work`のオフセットは16の倍数でなければならない。`release_children`がこれを16バイトのロードで入れ替えるためである。
@@ -2358,6 +2363,8 @@ impl<M: Mode> Heap<M> {
     /// 持っているか、生きている持ち主から借りている。ほかのヒープのページの物体は、共有の物体か、数えない不死の物体か、
     /// 持ち主が今のworkerの局所の物体である (docs/spec/object-model.mdの「核の操作」)。物体は`lin`ビットを持たない。
     /// rcが正なら、持ち主は今のworkerである。
+    ///
+    /// 共有の数を動かすので、呼ぶ側は`Heap`の文書にある同時に使うヒープの数の条件も守る。
     #[inline]
     pub unsafe fn dup(&mut self, w: Word) -> (r: Result<(), HeapError>)
         requires
@@ -2848,6 +2855,8 @@ impl<M: Mode> Heap<M> {
     /// 1つ持っている。ほかのヒープのページの物体は、共有の物体か、数えない不死の物体か、持ち主が今のworkerの局所の
     /// 物体である (docs/spec/object-model.mdの「核の操作」)。不死の物体なら、その参照は`acquire_immortal`か`dup`で
     /// 作ったものである。共有の物体は`lin`ビットを持たない。rcが正なら、持ち主は今のworkerである。
+    ///
+    /// 共有の数を動かすので、呼ぶ側は`Heap`の文書にある同時に使うヒープの数の条件も守る。
     #[inline]
     pub unsafe fn decref(&mut self, w: Word) -> (r: Result<(), HeapError>)
         requires

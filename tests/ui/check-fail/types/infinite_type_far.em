@@ -1,0 +1,117 @@
+-- E2005: `t100` wraps `x` in a hundred boxes, deeper than the bind's search budget, so the bind is deferred
+-- and the cycle pass at the end of the body reports it at the same argument as `infinite_type_near.em`.
+data Box a = | Box a
+
+same : a -> a -> Int
+same x y = 0
+
+run : Unit -> Int
+run () =
+  let h = fn z x ->
+    let t0 = Box x
+    let t1 = Box t0
+    let t2 = Box t1
+    let t3 = Box t2
+    let t4 = Box t3
+    let t5 = Box t4
+    let t6 = Box t5
+    let t7 = Box t6
+    let t8 = Box t7
+    let t9 = Box t8
+    let t10 = Box t9
+    let t11 = Box t10
+    let t12 = Box t11
+    let t13 = Box t12
+    let t14 = Box t13
+    let t15 = Box t14
+    let t16 = Box t15
+    let t17 = Box t16
+    let t18 = Box t17
+    let t19 = Box t18
+    let t20 = Box t19
+    let t21 = Box t20
+    let t22 = Box t21
+    let t23 = Box t22
+    let t24 = Box t23
+    let t25 = Box t24
+    let t26 = Box t25
+    let t27 = Box t26
+    let t28 = Box t27
+    let t29 = Box t28
+    let t30 = Box t29
+    let t31 = Box t30
+    let t32 = Box t31
+    let t33 = Box t32
+    let t34 = Box t33
+    let t35 = Box t34
+    let t36 = Box t35
+    let t37 = Box t36
+    let t38 = Box t37
+    let t39 = Box t38
+    let t40 = Box t39
+    let t41 = Box t40
+    let t42 = Box t41
+    let t43 = Box t42
+    let t44 = Box t43
+    let t45 = Box t44
+    let t46 = Box t45
+    let t47 = Box t46
+    let t48 = Box t47
+    let t49 = Box t48
+    let t50 = Box t49
+    let t51 = Box t50
+    let t52 = Box t51
+    let t53 = Box t52
+    let t54 = Box t53
+    let t55 = Box t54
+    let t56 = Box t55
+    let t57 = Box t56
+    let t58 = Box t57
+    let t59 = Box t58
+    let t60 = Box t59
+    let t61 = Box t60
+    let t62 = Box t61
+    let t63 = Box t62
+    let t64 = Box t63
+    let t65 = Box t64
+    let t66 = Box t65
+    let t67 = Box t66
+    let t68 = Box t67
+    let t69 = Box t68
+    let t70 = Box t69
+    let t71 = Box t70
+    let t72 = Box t71
+    let t73 = Box t72
+    let t74 = Box t73
+    let t75 = Box t74
+    let t76 = Box t75
+    let t77 = Box t76
+    let t78 = Box t77
+    let t79 = Box t78
+    let t80 = Box t79
+    let t81 = Box t80
+    let t82 = Box t81
+    let t83 = Box t82
+    let t84 = Box t83
+    let t85 = Box t84
+    let t86 = Box t85
+    let t87 = Box t86
+    let t88 = Box t87
+    let t89 = Box t88
+    let t90 = Box t89
+    let t91 = Box t90
+    let t92 = Box t91
+    let t93 = Box t92
+    let t94 = Box t93
+    let t95 = Box t94
+    let t96 = Box t95
+    let t97 = Box t96
+    let t98 = Box t97
+    let t99 = Box t98
+    let t100 = Box t99
+    let s = same z t100
+    same x t100
+  0
+
+main : Unit -> <IO> Unit
+main () = println "x"

@@ -1,0 +1,13 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/update_discards_a_field_solved_later.em
+---
+error[E3004]: the old value of the field `f1` is discarded, but it holds a linear value
+  --> check-fail/linearity/update_discards_a_field_solved_later.em:17:15
+   |
+17 |   let moved = { r | f1 = mkb () }
+   |               ^^^^^^^^^^^^^^^^^^^ this update overwrites `f1`
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: take the old `f1` out with a record pattern and pass it to `drop`

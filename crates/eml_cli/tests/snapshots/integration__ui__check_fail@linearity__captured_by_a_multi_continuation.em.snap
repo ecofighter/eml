@@ -1,0 +1,73 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/captured_by_a_multi_continuation.em
+---
+error[E3006]: `p` must be used exactly once, but it is kept alive across a call that may resume more than once
+  --> check-fail/linearity/captured_by_a_multi_continuation.em:14:11
+   |
+ 7 |   multi choose : Int -> Int
+   |         ------ `choose` is declared `multi` here
+...
+13 | closure_parameter p x =
+   |                   - `p` is bound here
+14 |   let a = choose x
+   |           ^^^^^^^^ this call may perform `choose`, a `multi` operation
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+   = help: finish using `p` before this call
+
+error[E3006]: `keep` keeps a linear value alive across a call that may resume more than once
+  --> check-fail/linearity/captured_by_a_multi_continuation.em:24:19
+   |
+19 |   let a = choose x
+   |           -------- `v` is kept alive across this call
+...
+24 |   handle (let g = keep f 1 in (let _ = FileIn.close g in 1)) with
+   |                   ^^^^ `keep` is used here
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+
+error[E3006]: `inner` keeps a linear value alive across a call that may resume more than once
+  --> check-fail/linearity/captured_by_a_multi_continuation.em:38:10
+   |
+29 |   handle body () with
+   |   ------------------- `p` is kept alive across this call
+30 |     | ctl ask () k -> k 1
+31 |     | return r -> p r
+   |     ----------------- `p` is kept alive across this call
+...
+38 |   handle inner (fn () -> both 1) p with
+   |          ^^^^^ `inner` is used here
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+
+error[E3006]: the state of this handler must be used exactly once, but it is kept alive across a call that may resume more than once
+  --> check-fail/linearity/captured_by_a_multi_continuation.em:43:11
+   |
+ 7 |   multi choose : Int -> Int
+   |         ------ `choose` is declared `multi` here
+...
+43 |   handle (handle both 1 from FileIn.open "input.txt" with
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this handle may perform `choose`, a `multi` operation
+   |                              ----------------------- the state of this handler
+...
+47 |                 r) with
+   |                 ^ this handle may perform `choose`, a `multi` operation
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+   = help: finish using the state before this handle, or give the handler a state that is not linear
+
+error[E3006]: `with_file` keeps a linear value alive across a call that may resume more than once
+  --> check-fail/linearity/captured_by_a_multi_continuation.em:60:10
+   |
+52 |   handle body () from FileIn.open "input.txt" with
+   |   ------------------------------------------------ a value is kept alive across this call
+...
+56 |         r
+   |         - a value is kept alive across this call
+...
+60 |   handle with_file (fn () -> both 1) with
+   |          ^^^^^^^^^ `with_file` is used here
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
