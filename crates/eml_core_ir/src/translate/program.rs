@@ -704,6 +704,14 @@ impl ProgramBuilder {
             default: None,
         });
         builder.reopen(on_nil);
+        // `match`の枝と同じく、フィールドを受け取らない枝は`unr`でない値を手放す。`unr`でない値にPerceusは`release`を
+        // 出せない(docs/spec/lir.mdの「Kind の印の検査」)
+        if list_info.mark != Mark::Unr {
+            builder.bind(
+                VarInfo::new("u", Repr::Unit, Mark::Unr),
+                Rhs::Drop(Atom::Var(xs)),
+            );
+        }
         builder.terminate(TermKind::Return(Atom::Var(acc)));
         builder.reopen(on_cons);
         let moved = builder.bind(

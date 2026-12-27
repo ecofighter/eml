@@ -1,0 +1,13 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/linearity/long_list_of_linear_values.em
+---
+--- stdout ---
+[10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
+[9, 8, 7, 6, 5, 4, 3, 2, 1]
+[10, 9, 8, 7, 6, 5, 4, 3, 2]
+Err "the sixth"
+--- stderr ---
+--- written: input.txt ---
+x
