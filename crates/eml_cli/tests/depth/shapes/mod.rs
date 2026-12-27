@@ -170,7 +170,7 @@ shapes! {
     var_fns => Shape { small: 512, guard: 65_536, guard_over: Some(Limit::Effects), growth: Some(Gated(4_096)), ..Shape::flat(flat::var_fns) },
     long_char_escapes => Shape { expected: Outcome::Diagnostics(&["E0016"]), ..Shape::flat(flat::long_char_escapes) },
     long_u8_suffix => Shape { expected: Outcome::Diagnostics(&["E0007"]), ..Shape::flat(flat::long_u8_suffix) },
-    open_brackets => Shape { expected: Outcome::Diagnostics(&["E0013"]), growth: Some(Gated(65_536)), ..Shape::flat(flat::open_brackets) },
+    open_brackets => Shape { expected: Outcome::Diagnostics(&["E0003"]), growth: Some(Gated(65_536)), ..Shape::flat(flat::open_brackets) },
     unknown_fields => Shape { small: 2_048, expected: Outcome::Diagnostics(&["E2014"]), growth: Some(Gated(32_768)), ..Shape::flat(flat::unknown_fields) },
     // 次の2つの守りの大きさを下げるのは、releaseの深さのジョブの時間を増やさないためである。131,072では、1つの場合が順に
     // 63 s、22 sかかる
@@ -226,7 +226,7 @@ shapes! {
     record_projections => Shape { small: 1_024, guard: 32_768, growth: Some(Gated(8_192)), ..Shape::flat(flat::record_projections) },
     record_projections_poly => Shape { small: 1_024, guard: 32_768, ..Shape::flat(flat::record_projections_poly) },
     mk_projections => Shape { small: 2_048, growth: Some(Gated(8_192)), ..Shape::flat(flat::mk_projections) },
-    mk_projections_poly => Shape { small: 2_048, growth: Some(Gated(8_192)), ..Shape::flat(flat::mk_projections_poly) },
+    mk_projections_poly => Shape { small: 2_048, growth: Some(Gated(16_384)), ..Shape::flat(flat::mk_projections_poly) },
     // フィールドの型の大きさの合計がn log nに比例し、32,768でRSSが1.4 GBになるので、守りの大きさを下げる
     subset_projections => Shape { small: 512, guard: 32_768, ..Shape::flat(flat::subset_projections) },
     big_field_projections => Shape { small: 2_048, ..Shape::flat(flat::big_field_projections) },

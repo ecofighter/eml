@@ -324,13 +324,14 @@ pub fn long_u8_suffix(n: usize) -> Source {
     ))
 }
 
-/// 括弧を`n / 2`個開いた中の文字列の穴で、括弧をさらに`n / 2`個開いて閉じる。外の括弧は次の行が閉じる。E0013は構文解析が
-/// 出すので、その前のレイアウトの段はどの深さの括弧も積む。
+/// 括弧を`2n`個開いた中の文字列の穴で、括弧をさらに`2n`個開いて閉じる。外の括弧は次の行が閉じる。レイアウトの段はどの
+/// 深さの括弧も積む。itemの位置に書くので、構文解析は行を読み飛ばし、入れ子の上限まで潜らない。`n`の4倍にするのは、
+/// 積む物が小さく、`n`個ではRSSの増分が測りの揺れに埋もれるためである。
 pub fn open_brackets(n: usize) -> Source {
-    let open = "(".repeat(n / 2);
-    let close = ")".repeat(n / 2);
+    let open = "(".repeat(2 * n);
+    let close = ")".repeat(2 * n);
     program(format!(
-        "x : Int\nx = {open}\"\\{{{open}1{close}}}\"\n\n{MAIN_OK}"
+        "= {open}\"\\{{{open}1{close}}}\"\n\n{MAIN_OK}"
     ))
 }
 
