@@ -1220,6 +1220,51 @@ fn an_ambient_index_is_read_again_after_a_cut() {
     assert_eq!(table.read_ambient(&mut ambient), Tail::Error);
 }
 
+#[test]
+fn a_callee_row_is_read_from_where_the_last_reading_ended() {
+    let program = row_program();
+    let context = Context::new(&program);
+    let mut table = Table::new(&context);
+    let a = Label::plain(effect_named(&program, "A"));
+    let b = Label::plain(effect_named(&program, "B"));
+    let io = Label::plain(table.context.externs.io);
+    let limits = [(a.effect, 2), (b.effect, 1), (io.effect, 1)]
+        .into_iter()
+        .collect();
+    let (free, tail) = (table.fresh_row_var(), table.fresh_row_var());
+    let mut ambient = AmbientRow::new(Row {
+        labels: vec![a.clone()],
+        tail: Tail::Var(free),
+    });
+    let mut callee = CalleeRow::new(Row {
+        labels: vec![a.clone(), io.clone()],
+        tail: Tail::Var(tail),
+    });
+    let missing = table.newly_missing(&mut callee, &mut ambient, &limits);
+    assert_eq!(missing, Some((vec![io.clone()], Tail::Var(tail))));
+    assert_eq!(
+        table.add_labels(&open_row(free), vec![io.clone()]),
+        Ok(true)
+    );
+    // 伸びた部分の`A`は2つ目で、`IO`は前に読んだものと重なる
+    let grown = vec![io, a.clone(), b.clone()];
+    assert_eq!(table.add_labels(&open_row(tail), grown), Ok(true));
+    let (missing, tail) = table
+        .newly_missing(&mut callee, &mut ambient, &limits)
+        .expect("within the limits");
+    assert_eq!(missing, vec![a.clone(), b]);
+    // `A`の3つ目は上限を超える
+    let end = Row {
+        labels: Vec::new(),
+        tail,
+    };
+    assert_eq!(table.add_labels(&end, vec![a]), Ok(true));
+    assert_eq!(
+        table.newly_missing(&mut callee, &mut ambient, &limits),
+        None
+    );
+}
+
 /// 呼び出し先の末尾を新しい変数`rest`にして今のrow全体と単一化し、`mask`を残りのrowのラベルから数える包含。索引を
 /// 使う包含は、これと同じ解、同じ誤り、同じ`mask`を出さなければならない。
 fn include_by_unifying(

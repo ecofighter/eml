@@ -206,6 +206,7 @@ shapes! {
     heap_sites => Shape { small: 1_024, growth: Some(Gated(16_384)), ..Shape::flat(flat::heap_sites) },
     import_names => Shape { small: HALF, ..Shape::flat(flat::import_names) },
     local_fns => Shape { small: HALF, growth: Some(Gated(65_536)), ..Shape::flat(flat::local_fns) },
+    calls_ahead => Shape { small: HALF, growth: Some(Gated(65_536)), ..Shape::flat(flat::calls_ahead) },
     fn_clause_carry => Shape { small: 2_048, expected: Outcome::Diagnostics(&["E3006"]), ..Shape::flat(flat::fn_clause_carry) },
     infinite_far => Shape { small: HALF, expected: Outcome::Diagnostics(&["E2005"]), growth: Some(Gated(65_536)), ..Shape::flat(flat::infinite_far) },
     infinite_coprime => Shape { small: 2_048, expected: Outcome::Diagnostics(&["E2005"]), ..Shape::flat(flat::infinite_coprime) },

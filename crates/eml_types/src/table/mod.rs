@@ -22,7 +22,7 @@ mod tests;
 mod unify;
 mod yields;
 
-pub(crate) use ambient::{AmbientRow, MaskTable};
+pub(crate) use ambient::{AmbientRow, CalleeRow, MaskTable};
 pub(crate) use export::{ExportMemo, Exporter, VarNames};
 use level::EffectLevel;
 #[cfg(test)]

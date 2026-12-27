@@ -47,6 +47,23 @@ impl AmbientRow {
     }
 }
 
+/// 包含の固定点が読み足す呼び出し先のrow。たどるたびに、前に読んだ所の先のラベルだけを読む。
+pub(crate) struct CalleeRow {
+    /// まだ読んでいない残り。読んだ後は、ラベルのない末尾だけのrowである。
+    rest: Row,
+    /// 読んだラベルの、エフェクトごとの数。
+    counts: FxHashMap<EffectId, usize>,
+}
+
+impl CalleeRow {
+    pub fn new(row: Row) -> CalleeRow {
+        CalleeRow {
+            rest: row,
+            counts: FxHashMap::default(),
+        }
+    }
+}
+
 /// 本体ごとの`mask`の表。等しい`mask`は1つの項目を共有する。
 #[derive(Default)]
 pub(crate) struct MaskTable {
@@ -142,13 +159,46 @@ impl Table<'_> {
         pairing
     }
 
-    /// 呼び出し先のrow`callee`のラベルのうち、今のrow`ambient`に足りないもの。包含の固定点が、表を変えずに足りない
-    /// ラベルを数えるために使う。呼び出し先の末尾は見ない。末尾どうしをつなぐと、包含の確かめを先に済ませることに
+    /// 呼び出し先のrow`callee`のラベルのうち、今のrow`ambient`に足りないもの。呼び出し先の末尾は見ない。末尾どうしをつなぐと、包含の確かめを先に済ませることに
     /// なるためである(docs/spec/types.mdの「推論」)。
     pub fn missing_from(&self, callee: &Row, ambient: &mut AmbientRow) -> Vec<Label> {
         self.read_ambient(ambient);
         let missing = self.pair_labels(callee, ambient).missing;
         missing.into_iter().cloned().collect()
+    }
+
+    /// `callee`を今の束縛まで読み足し、読み足したラベルのうち今のrow`ambient`に足りないものと、`callee`の解決した末尾を
+    /// 返す。前に読んだラベルはもう`ambient`にあるとみなすので、足りないラベルを足せなかった呼び出し先は、もう
+    /// 読ませてはならない。エフェクトのラベルの数が`limits`を超えたら`None`を返す
+    /// (docs/spec/types.mdの「呼び出しの包含を解く」)。
+    pub fn newly_missing(
+        &self,
+        callee: &mut CalleeRow,
+        ambient: &mut AmbientRow,
+        limits: &FxHashMap<EffectId, usize>,
+    ) -> Option<(Vec<Label>, Tail)> {
+        self.read_ambient(ambient);
+        let mut missing = Vec::new();
+        for label in self.resolved_labels(&callee.rest) {
+            let count = callee.counts.entry(label.effect).or_default();
+            // `resolved_labels`は、読んだ部分ごとにしか、externの2つ目のラベルを落とさない
+            if *count > 0 && self.context.is_extern_effect(label.effect) {
+                continue;
+            }
+            if ambient.positions.get(&label.effect).map_or(0, Vec::len) <= *count {
+                missing.push(label.clone());
+            }
+            *count += 1;
+            if *count > limits.get(&label.effect).copied().unwrap_or(0) {
+                return None;
+            }
+        }
+        let tail = self.resolved_tail(&callee.rest);
+        callee.rest = Row {
+            labels: Vec::new(),
+            tail,
+        };
+        Some((missing, tail))
     }
 
     /// 呼び出し先のrow`callee`のエフェクトが、今のrow`ambient`にすべて含まれることを確かめ、その包含の`mask`を返す。

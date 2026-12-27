@@ -1693,6 +1693,20 @@ pub fn local_fns(n: usize) -> Source {
     program(text)
 }
 
+/// 1つの組のローカル関数が、どれも次の関数を呼び、最後の関数だけがエフェクトを起こして引数`c`を呼ぶ。包含を解く周ごとに
+/// すべての包含をたどると、ラベルもrigidな末尾も1周に1つしか前へ進まず、関数の数の2乗になる
+/// (docs/spec/types.mdの「呼び出しの包含を解く」)。
+pub fn calls_ahead(n: usize) -> Source {
+    let mut text = "effect Ask where\n  ask : Unit -> Unit\n\n".to_string();
+    text.push_str("h : (Unit -> <e> Unit) -> <Ask | e> Unit\nh c =\n  let g0 x = g1 x\n");
+    for i in 1..n {
+        writeln!(text, "  and g{i} x = g{} x", i + 1).unwrap();
+    }
+    writeln!(text, "  and g{n} x =\n    ask ()\n    c x\n  g0 ()\n").unwrap();
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
 /// どれも`k`を`multi`の操作の呼び出しの向こうへ持ち越す`fn`の節の列。持ち越した`k`ごとに、それを継続に持つ節を引く。
 pub fn fn_clause_carry(n: usize) -> Source {
     let mut text = "effect E where\n".to_string();

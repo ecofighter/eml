@@ -1,11 +1,14 @@
 //! 呼び出しの row の包含を、本体の検査の後でまとめて解く (docs/spec/types.md の「推論」)。呼び出し先の row の末尾が
 //! row 変数の呼び出しは、末尾を今の row と単一化せずに包含として積んでおき、ここで最小の解を求める。
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
 use eml_hir::{EffectId, ExprId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::kind::KindReason;
-use crate::table::{AmbientRow, Row, RowVar, Tail, Ty};
+use crate::table::{AmbientRow, CalleeRow, Row, RowVar, Tail, Ty};
 
 use super::body::{AmbientId, BodyCheck};
 use super::report::AmbientSource;
@@ -19,6 +22,22 @@ pub(super) struct Inclusion {
     /// 呼び出しの式と矢印の番号。`mask` の表と同じキーである。
     pub(super) key: (ExprId, usize),
     pub(super) name: String,
+}
+
+/// 包含を1回たどった結果。
+struct Visit {
+    /// 呼び出し先の末尾。変数なら、それが束縛されたときにもう一度たどる。
+    waits: Tail,
+    /// 束縛した今のrowの末尾。何も束縛しなければ`Closed`である。
+    bound: Tail,
+}
+
+impl Visit {
+    /// 何も束縛せず、もうたどらなくてよい。
+    const DONE: Visit = Visit {
+        waits: Tail::Closed,
+        bound: Tail::Closed,
+    };
 }
 
 impl BodyCheck<'_, '_> {
@@ -103,30 +122,61 @@ impl BodyCheck<'_, '_> {
                 rows.insert(row);
             }
         }
-        loop {
-            let mut added = false;
-            for inclusion in inclusions {
-                let (table, ambient) = self.table_and_ambient(inclusion.ambient);
-                let missing = table.missing_from(&inclusion.callee, ambient);
-                if missing.is_empty() || self.shares_tail(inclusion) {
-                    continue;
-                }
-                let grown = self
-                    .label_counts(&inclusion.callee)
-                    .into_iter()
-                    .any(|(effect, count)| count > limits.get(&effect).copied().unwrap_or(0));
-                if grown {
-                    continue;
-                }
-                let end = self.ambient_end(inclusion);
-                let outcome = self.at_call(inclusion, |this| this.table.add_labels(&end, missing));
-                match outcome {
-                    Ok(bound) => added |= bound,
-                    Err(_) => self.report_infinite_row(inclusion),
+        let mut callees: Vec<CalleeRow> = inclusions
+            .iter()
+            .map(|inclusion| CalleeRow::new(inclusion.callee.clone()))
+            .collect();
+        self.sweep(inclusions.len(), |this, index| {
+            let inclusion = &inclusions[index];
+            let (table, ambient) = this.table_and_ambient(inclusion.ambient);
+            let Some((missing, waits)) = table.newly_missing(&mut callees[index], ambient, &limits)
+            else {
+                return Visit::DONE;
+            };
+            if missing.is_empty() {
+                return Visit {
+                    waits,
+                    ..Visit::DONE
+                };
+            }
+            let ambient = this.ambient_tail(inclusion);
+            // 足せない呼び出し先は、伸びても足せないままである
+            if waits == ambient {
+                return Visit::DONE;
+            }
+            let end = row_end(ambient);
+            match this.at_call(inclusion, |this| this.table.add_labels(&end, missing)) {
+                Ok(true) => Visit {
+                    waits,
+                    bound: ambient,
+                },
+                Ok(false) => Visit::DONE,
+                Err(_) => {
+                    this.report_infinite_row(inclusion);
+                    Visit::DONE
                 }
             }
-            if !added {
-                break;
+        });
+    }
+
+    /// 包含を積んだ順に繰り返したどり、どの末尾も束縛されなくなるまで続ける。2周目からは、呼び出し先の末尾が前に
+    /// たどった後で束縛された包含だけをたどる。ほかの包含をたどっても何も変わらないので、束縛とその順は、毎回すべてを
+    /// たどるのと同じである。すべてをたどると、呼ばれる関数が後にある呼び出しの列で、1周に1つしか進まず、手間が
+    /// 包含の数の2乗になる(docs/spec/types.mdの「呼び出しの包含を解く」)。
+    fn sweep(&mut self, count: usize, mut visit: impl FnMut(&mut Self, usize) -> Visit) {
+        // たどる周と包含の番号。番号の順に並んでいるので、初めからヒープの形である
+        let mut due: BinaryHeap<Reverse<(usize, usize)>> =
+            (0..count).map(|index| Reverse((0, index))).collect();
+        let mut waiting: FxHashMap<RowVar, Vec<usize>> = FxHashMap::default();
+        while let Some(Reverse((round, index))) = due.pop() {
+            let Visit { waits, bound } = visit(self, index);
+            if let Tail::Var(callee) = waits {
+                waiting.entry(callee).or_default().push(index);
+            }
+            if let Tail::Var(ambient) = bound {
+                for grown in waiting.remove(&ambient).into_iter().flatten() {
+                    due.push(Reverse((round + usize::from(grown <= index), grown)));
+                }
             }
         }
     }
@@ -144,22 +194,29 @@ impl BodyCheck<'_, '_> {
     /// 呼び出し先の row の末尾が rigid な変数なら、今の row の自由な末尾をその変数に束縛する。ラベルを足し終えた後で
     /// 束縛するので、呼ぶ順序によらない。
     fn extend_to_rigid_tails(&mut self, inclusions: &[Inclusion]) {
-        loop {
-            let mut bound = false;
-            for inclusion in inclusions {
-                let Tail::Var(rigid) = self.table.resolved_tail(&inclusion.callee) else {
-                    continue;
+        self.sweep(inclusions.len(), |this, index| {
+            let inclusion = &inclusions[index];
+            let waits = this.table.resolved_tail(&inclusion.callee);
+            let Tail::Var(rigid) = waits else {
+                return Visit::DONE;
+            };
+            if !this.table.is_rigid_row(rigid) {
+                return Visit {
+                    waits,
+                    ..Visit::DONE
                 };
-                if !self.table.is_rigid_row(rigid) {
-                    continue;
+            }
+            let ambient = this.ambient_tail(inclusion);
+            let end = row_end(ambient);
+            if this.at_call(inclusion, |this| this.table.extend_to_rigid(&end, rigid)) {
+                Visit {
+                    bound: ambient,
+                    ..Visit::DONE
                 }
-                let end = self.ambient_end(inclusion);
-                bound |= self.at_call(inclusion, |this| this.table.extend_to_rigid(&end, rigid));
+            } else {
+                Visit::DONE
             }
-            if !bound {
-                break;
-            }
-        }
+        });
     }
 
     /// どの引数からもエフェクトが入らなかった呼び出し先の末尾を`<>`に閉じる。ラベルとrigidな末尾は前の2つの手順で
@@ -197,23 +254,9 @@ impl BodyCheck<'_, '_> {
         }
     }
 
-    /// 呼び出し先と今の row が同じ開いた末尾に行き着くか。
-    fn shares_tail(&mut self, inclusion: &Inclusion) -> bool {
-        let callee = self.table.resolved_tail(&inclusion.callee);
-        matches!(callee, Tail::Var(_)) && callee == self.ambient_tail(inclusion)
-    }
-
     fn ambient_tail(&mut self, inclusion: &Inclusion) -> Tail {
         let (table, ambient) = self.table_and_ambient(inclusion.ambient);
         table.read_ambient(ambient)
-    }
-
-    /// 今のrowの、解決したラベルより先。末尾を束縛する手順がラベルの並びを歩き直さないように、末尾だけを渡す。
-    fn ambient_end(&mut self, inclusion: &Inclusion) -> Row {
-        Row {
-            labels: Vec::new(),
-            tail: self.ambient_tail(inclusion),
-        }
     }
 
     /// row を束縛すると多重度の制約が足されるので、その由来を包含の呼び出しの範囲にする。
@@ -221,12 +264,12 @@ impl BodyCheck<'_, '_> {
         let range = self.body.exprs[inclusion.key.0].range;
         self.with_kind_origin(range, KindReason::Unified, change)
     }
+}
 
-    fn label_counts(&self, row: &Row) -> FxHashMap<EffectId, usize> {
-        let mut counts = FxHashMap::default();
-        for label in self.table.resolved_labels(row) {
-            *counts.entry(label.effect).or_default() += 1;
-        }
-        counts
+/// 今のrowの、解決したラベルより先。末尾を束縛する手順がラベルの並びを歩き直さないように、末尾だけを渡す。
+fn row_end(tail: Tail) -> Row {
+    Row {
+        labels: Vec::new(),
+        tail,
     }
 }
