@@ -159,8 +159,8 @@ impl Table<'_> {
         pairing
     }
 
-    /// 呼び出し先のrow`callee`のラベルのうち、今のrow`ambient`に足りないもの。呼び出し先の末尾は見ない。末尾どうしをつなぐと、包含の確かめを先に済ませることに
-    /// なるためである(docs/spec/types.mdの「推論」)。
+    /// 呼び出し先のrow`callee`のラベルのうち、今のrow`ambient`に足りないもの。呼び出し先の末尾は見ない
+    /// (docs/spec/types.mdの「推論」)。
     pub fn missing_from(&self, callee: &Row, ambient: &mut AmbientRow) -> Vec<Label> {
         self.read_ambient(ambient);
         let missing = self.pair_labels(callee, ambient).missing;
