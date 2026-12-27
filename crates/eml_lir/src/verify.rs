@@ -169,6 +169,11 @@ fn verify_at(
     )
     .map_err(|(function, message)| VerifyError { function, message })?;
     let callees = program.lends();
+    let names: FxHashSet<&str> = program
+        .functions
+        .iter()
+        .map(|function| function.name.as_str())
+        .collect();
     with_tables(program, |tables| {
         // `clause` の印の関数の ABI と `split` は、参照ごとでなく関数ごとに1回だけ確かめる
         for function in &program.functions {
@@ -202,7 +207,7 @@ fn verify_at(
             .and_then(|()| check::split(function.split, function.params().len()))
             .and_then(|()| {
                 if level >= Level::Scopes {
-                    variant_name(program, function)
+                    variant_name(&names, function)
                 } else {
                     Ok(())
                 }
@@ -285,11 +290,12 @@ fn uniform_beyond(function: &LirFn, captured: usize) -> bool {
 
 /// `<f>$uniform` という名前の関数は変種で、`<f>` があるときだけ存在し、すべて一様な ABI を持つ
 /// (docs/spec/lir.md の「関数の ABI」)。
-fn variant_name(program: &Program, function: &LirFn) -> Result<(), String> {
+/// `names`はプログラムのすべての関数の名前である。
+fn variant_name(names: &FxHashSet<&str>, function: &LirFn) -> Result<(), String> {
     let Some(base) = function.name.strip_suffix("$uniform") else {
         return Ok(());
     };
-    if !program.functions.iter().any(|other| other.name == base) {
+    if !names.contains(base) {
         return Err(format!("the variant has no function `{base}`"));
     }
     if function.split.is_some() || function.clause.is_some() || !uniform_beyond(function, 0) {
@@ -331,8 +337,6 @@ fn value_references(program: &Program, function: &LirFn) -> Result<(), String> {
     result
 }
 
-/// 開いた後の段では、配置のフィールドに構造体は来ない。構造体の型を宣言したフィールドは `tobj` である
-/// (docs/spec/lir.md の「verifier」)。
 /// エフェクトの表の名前はどれも違う。実行系はエフェクトに名前で番号を振り、組み込みのエフェクトの操作の形も名前で引いて
 /// 確かめるので、同じ名前の2つ目のエフェクトは確かめを逃れる (docs/spec/lir.mdの「verifier」)。
 fn distinct_effects(program: &Program) -> Result<(), VerifyError> {
@@ -429,6 +433,8 @@ fn no_named_entry(program: &Program) -> Result<(), VerifyError> {
     Ok(())
 }
 
+/// 開いた後の段では、配置のフィールドに構造体は来ない。構造体の型を宣言したフィールドは`tobj`である
+/// (docs/spec/lir.mdの「verifier」)。
 fn no_struct_layouts(program: &Program) -> Result<(), VerifyError> {
     for layout in &program.layouts {
         for constructor in &layout.constructors {
