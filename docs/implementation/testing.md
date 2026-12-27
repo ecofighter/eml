@@ -730,14 +730,14 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 
 コーパスの形は規則で作る。[文法](../spec/grammar.md)の繰り返しごとに1つ、宣言と参照の関係ごとに1つ、直した再帰や伸び方の原因ごとに1つ、構文解析が入れ子を数える所ごとに1つである。コーパスに置くのは通る形だけである。形は直しと同じコミットで足して流し、まだあふれるなら、通る最初のコミットで足す。平らな形は`shapes/flat.rs`の生成器と表の行、上限の形は`shapes/nest.rs`の生成器と`mod.rs`の`sites!`の行で足す。
 
-`depth::measure`は、`depth::small::`と`depth::cap::`の場合と`depth::var_*`の場合ごとに、通る最も小さなスタックを16 KiBきざみの二分で探して表にする。自分のテストのバイナリを子のプロセスとして起こし、環境変数`EML_DEPTH_STACK`で子のスレッドの大きさを変える。`#[ignore]`を付け、手で流す。x86_64のLinuxでは、devとreleaseの両方で余裕の規則を確かめる。平らな形は128 KiB以下、上限の形は1 MiB以下でなければ落ちる。128 KiBは平らな形のスレッドの4分の1、1 MiBは上限の形のスレッドの半分である。x86_64のLinuxで測った最大は次のとおりである。
+`depth::measure`は、`depth::small::`と`depth::cap::`の場合と`depth::var_*`の場合ごとに、通る最も小さなスタックを16 KiBきざみの二分で探して表にする。自分のテストのバイナリを子のプロセスとして起こし、環境変数`EML_DEPTH_STACK`で子のスレッドの大きさを変える。`#[ignore]`を付け、手で流す。x86_64のLinuxでは、devとreleaseの両方で余裕の規則を確かめる。平らな形は128 KiB以下、上限の形は1 MiB以下でなければ落ちる。128 KiBは平らな形のスレッドの4分の1、1 MiBは上限の形のスレッドの半分である。x86_64のLinuxで測った最大は次のとおりである。前側のテストは、場合の決まった大きさより大きなスタックを使わない。ほかのOSで場合があふれたら、そのOSで測り、フレームを小さくする。それで足りないときだけ、段の計画でスレッドを大きくする。
 
 | プロファイル | 平らな形の最大 | 上限の形の最大 |
 |---|---|---|
-| dev | 144 KiB | 912 KiB |
-| release | 128 KiB | 768 KiB |
+| dev | 128 KiB | 912 KiB |
+| release | 96 KiB | 768 KiB |
 
-平らな形の最大はどちらも`open_brackets`で、devでは余裕の規則の128 KiBを超える。ほかの平らな形の最大は、devの`cons_arms`の128 KiBと、releaseの`many_arms_nested`の96 KiBである。`open_brackets`がdevで要る大きさは守りの大きさでも144 KiBで、要素の数とともに増えない。
+平らな形の最大は、devでは`cons_arms`、releaseでは`many_arms_nested`である。
 
 `depth::guard::`、`depth::effects_limit::`、`depth::lir_limit::`、`depth::measure`は、`.config/nextest.toml`のoverrideで1つを10分で止める。
 
