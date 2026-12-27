@@ -16,7 +16,7 @@ use crate::store::TypeStore;
 use crate::table::{Exporter, Label as RowLabel, Row, Ty, UnifyError};
 use eml_extern::ExternType;
 
-use super::body::BodyCheck;
+use super::body::{AmbientId, BodyCheck};
 
 /// 型の不一致の由来。診断のラベルと note を決める (docs/implementation/diagnostics.md の「型エラー」)。
 #[derive(Debug, Clone)]
@@ -104,6 +104,15 @@ pub(super) enum AmbientSource {
     Input,
     /// ラムダの最後の矢印の row。ラムダの期待する型の由来を持つ。
     Lambda(Origin),
+}
+
+/// 報告を待つ、今のrowに足りないエフェクト。
+pub(super) struct MissingEffects {
+    effects: Vec<EffectId>,
+    ambient: AmbientId,
+    source: AmbientSource,
+    range: TextRange,
+    name: String,
 }
 
 impl BodyCheck<'_, '_> {
@@ -211,31 +220,30 @@ impl BodyCheck<'_, '_> {
         // (docs/implementation/architecture.md)
         let included =
             self.with_kind_origin(range, KindReason::Unified, |this| this.include_callee(&row));
-        // fix は、名前を書けば足りるエフェクトのラベルにだけ付ける。row 変数は書く場所が違い、型引数のあるエフェクトは
-        // 型引数を決められない
-        let mut fixable = None;
-        let missing: Vec<String> = match included {
+        let missing = match included {
             Ok(mask) => {
                 if let Some(mask) = mask {
                     self.typing.masks.insert(key, mask);
                 }
                 return true;
             }
-            // 同じエフェクトのラベルが足りないことは、名前を1回書けば伝わる。有限の解のない呼び出しの輪では、固定点が
-            // 上限まで足したラベルが並ぶので、名前を重ねると読みにくい (docs/spec/types.md の「呼び出しの包含を解く」)
-            Err(UnifyError::MissingEffects(mut effects)) => {
-                let mut seen = FxHashSet::default();
-                effects.retain(|effect| seen.insert(*effect));
-                fixable = Some(effects.clone());
-                effects
-                    .iter()
-                    .map(|e| self.names().effect(*e).to_string())
-                    .collect()
+            Err(UnifyError::MissingEffects(effects)) => {
+                if report {
+                    self.missing_effects.push(MissingEffects {
+                        effects,
+                        ambient: self.ambient,
+                        source: self.ambient_source.clone(),
+                        range,
+                        name: name.to_string(),
+                    });
+                }
+                return false;
             }
             Err(UnifyError::MissingRowVar(var)) => vec![var],
             Err(UnifyError::EffectArgs { left, right }) => {
                 // 呼び出し先のrowが左辺である(`Table::include_callee`)
                 if report {
+                    self.mismatched_effects.insert(left.effect);
                     let found = self.show_label(&left);
                     let allowed = self.show_label(&right);
                     let diagnostic = Diagnostic::error(
@@ -269,14 +277,42 @@ impl BodyCheck<'_, '_> {
         if !report {
             return false;
         }
-        let diagnostic = self.missing_effects(&missing, fixable, range, name);
+        // fixは、名前を書けば足りるエフェクトのラベルにだけ付ける。row変数は書く場所が違い、型引数のあるエフェクトは
+        // 型引数を決められない
+        let diagnostic = self.missing_from_row(&missing, None, range, name);
         self.diagnostics.push(diagnostic);
         false
     }
 
+    /// 足りないエフェクトを報告する。型引数の不一致を報告したエフェクトは、本体のどこで足りなくても除く
+    /// (docs/spec/diagnostics.mdの「連鎖する診断の抑止」)。同じエフェクトのラベルが足りないことは、名前を1回書けば
+    /// 伝わる。有限の解のない呼び出しの輪では、固定点が上限まで足したラベルが並ぶので、名前を重ねると読みにくい
+    /// (docs/spec/types.mdの「呼び出しの包含を解く」)。
+    pub(super) fn report_missing_effects(&mut self) {
+        for mut missing in std::mem::take(&mut self.missing_effects) {
+            let mut seen = FxHashSet::default();
+            missing.effects.retain(|&effect| {
+                !self.mismatched_effects.contains(&effect) && seen.insert(effect)
+            });
+            if missing.effects.is_empty() {
+                continue;
+            }
+            let names = self.names();
+            let shown: Vec<String> = missing
+                .effects
+                .iter()
+                .map(|&effect| names.effect(effect).to_string())
+                .collect();
+            let diagnostic = self.with_ambient(missing.ambient, missing.source, |this| {
+                this.missing_from_row(&shown, Some(missing.effects), missing.range, &missing.name)
+            });
+            self.diagnostics.push(diagnostic);
+        }
+    }
+
     /// 今の row に足りないエフェクトの E2002 (入力では E2015)。`missing` は足りないものの表示、`fixable` は fix で
     /// 足すエフェクトである。
-    fn missing_effects(
+    fn missing_from_row(
         &mut self,
         missing: &[String],
         fixable: Option<Vec<EffectId>>,

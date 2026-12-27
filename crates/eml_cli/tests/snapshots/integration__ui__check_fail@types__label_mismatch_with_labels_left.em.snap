@@ -1,0 +1,26 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/label_mismatch_with_labels_left.em
+---
+error[E2001]: `render` performs `Yield String`, but the row allows `Yield Bool`
+  --> check-fail/types/label_mismatch_with_labels_left.em:29:3
+   |
+29 |   render (gen (fn () -> yield True))
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Yield String`
+   |
+   = note: the type arguments of an effect must match those in the row
+
+error[E2001]: mismatched types
+  --> check-fail/types/label_mismatch_with_labels_left.em:43:17
+   |
+43 | passed f = ints f
+   |            ---- argument 1 of `ints`
+   |                 ^ expected `Unit -> <Yield Int, Yield Bool> Unit`, found `Unit -> <Yield String, Yield Bool> Unit`
+
+error[E2001]: mismatched types
+  --> check-fail/types/label_mismatch_with_labels_left.em:46:18
+   |
+46 | nested f = lists f
+   |            ----- argument 1 of `lists`
+   |                  ^ expected `Unit -> <Yield (List Int), Yield (List Bool)> Unit`, found `Unit -> <Yield (List String), Yield (List Bool)> Unit`

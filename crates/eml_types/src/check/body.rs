@@ -2,9 +2,9 @@ use std::borrow::Cow;
 
 use eml_diagnostics::{Diagnostic, FileId, Label, SourceFiles, TextRange};
 use eml_hir::{
-    Body, Closure, ConstructorId, ExprId, ExprKind, Function, FunctionId, Literal, LocalFunction,
-    LocalId, MatchArm, NamesView, OperationId, PatId, PatKind, Program, Res, Segment, Stmt,
-    TypeRefId, TypeRefKind, ValueItem, VarId,
+    Body, Closure, ConstructorId, EffectId, ExprId, ExprKind, Function, FunctionId, Literal,
+    LocalFunction, LocalId, MatchArm, NamesView, OperationId, PatId, PatKind, Program, Res,
+    Segment, Stmt, TypeRefId, TypeRefKind, ValueItem, VarId,
 };
 use la_arena::ArenaMap;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -21,7 +21,7 @@ use crate::{FieldTarget, IndexTarget, Update, VarClass, codes};
 use super::Signatures;
 use super::heap::Region;
 use super::inclusion::Inclusion;
-use super::report::{AmbientSource, Origin, callee_subject};
+use super::report::{AmbientSource, MissingEffects, Origin, callee_subject};
 use super::scope::Scope;
 
 /// 呼び出しの row。持ち越しのパスが読む (docs/spec/effects.md の「継続の多重度と持ち越し規則」)。
@@ -113,6 +113,10 @@ pub(super) struct BodyCheck<'a, 'c> {
     /// row の包含で誤りを報告した呼び出し。1回の呼び出しの E2002 は、どの矢印で起きても、呼び出しの位置で確かめても
     /// 本体の後で解いても1つだけ報告する。
     pub(super) failed_calls: FxHashSet<ExprId>,
+    /// 足りないエフェクトの誤り。`mismatched_effects`が出そろってから報告する。
+    pub(super) missing_effects: Vec<MissingEffects>,
+    /// ラベルの型引数の不一致を報告したエフェクト(docs/spec/diagnostics.mdの「連鎖する診断の抑止」)。
+    pub(super) mismatched_effects: FxHashSet<EffectId>,
     /// `fn` の節の本体に期待する型と由来。キーは書いた本体の式である。HIR が本体を `let` の右辺に下ろすので、その
     /// `let` で本体を期待する型に照らす。隠れた `k` の引数の誤りとして報告しないため (docs/spec/expressions.md の
     /// 「handler」)。
@@ -159,6 +163,8 @@ impl<'a, 'c> BodyCheck<'a, 'c> {
             instances: Vec::new(),
             inclusions: Vec::new(),
             failed_calls: FxHashSet::default(),
+            missing_effects: Vec::new(),
+            mismatched_effects: FxHashSet::default(),
             fn_clause_bodies: FxHashMap::default(),
         }
     }
@@ -1282,7 +1288,12 @@ impl<'c> BodyCheck<'_, 'c> {
                 "this expression would have an infinite type",
                 Label::new(self.file(), range, "infinite type"),
             )),
-            Err(_) => self.mismatch(range, expected, found, origin),
+            Err(error) => {
+                if let UnifyError::EffectArgs { left, .. } = error {
+                    self.mismatched_effects.insert(left.effect);
+                }
+                self.mismatch(range, expected, found, origin);
+            }
         }
     }
 }

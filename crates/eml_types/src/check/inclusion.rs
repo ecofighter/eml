@@ -50,6 +50,7 @@ impl BodyCheck<'_, '_> {
         let keep = self.kept_open(&inclusions, query);
         self.close_unused_tails(&inclusions, &keep);
         self.check_inclusions(inclusions);
+        self.report_missing_effects();
     }
 
     /// 閉じずに残す row 変数。問い合わせた式の型に現れる変数と、それを末尾に持つ呼び出し先の包含の今の row の末尾を、
