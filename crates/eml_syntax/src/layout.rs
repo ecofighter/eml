@@ -28,6 +28,90 @@ enum BracketKind {
     Other,
 }
 
+/// 文脈とその下にある文脈の位置。文脈を積むときに求めておくのは、括弧や行ごとにスタックをたどると、開いた括弧の深さの
+/// 2乗の時間がかかるためである。入れ子の深さをE0013が抑えるのは、この段の後である。
+#[derive(Clone, Copy)]
+struct Frame {
+    context: Context,
+    /// 一番近いブロックの位置。自分がブロックなら自分である。
+    block: usize,
+    /// 一番内側の穴のすぐ上の位置。穴がなければ0である。穴より外の文脈は、括弧や`,`から見えない。
+    floor: usize,
+    /// 一番内側の括弧の位置。穴の外の括弧も数える。
+    bracket: Option<usize>,
+}
+
+/// 文脈のスタック (docs/spec/layout.mdの「文脈のスタック」)。底はファイル全体のブロックで、取り除かない。
+struct Stack(Vec<Frame>);
+
+impl Stack {
+    fn new() -> Stack {
+        Stack(vec![Frame {
+            context: Context::Block {
+                indent: 0,
+                opener: None,
+            },
+            block: 0,
+            floor: 0,
+            bracket: None,
+        }])
+    }
+
+    fn top(&self) -> Frame {
+        *self.0.last().expect("the block of the file stays")
+    }
+
+    fn last(&self) -> Context {
+        self.top().context
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn push(&mut self, context: Context) {
+        let at = self.len();
+        let mut frame = Frame {
+            context,
+            ..self.top()
+        };
+        match context {
+            Context::Block { .. } => frame.block = at,
+            Context::Bracket(_) => frame.bracket = Some(at),
+            Context::Interp => frame.floor = at + 1,
+        }
+        self.0.push(frame);
+    }
+
+    fn pop(&mut self) {
+        self.0.pop();
+    }
+
+    /// 閉じていない括弧があるか。穴の外の括弧も数える。
+    fn has_bracket(&self) -> bool {
+        self.top().bracket.is_some()
+    }
+
+    /// 一番内側の穴の中に、閉じていない括弧があるか。
+    fn has_bracket_in_hole(&self) -> bool {
+        let Frame { floor, bracket, .. } = self.top();
+        bracket.is_some_and(|bracket| bracket >= floor)
+    }
+
+    /// 一番近いブロックの基準列と、それを開いた開始トークン。
+    fn enclosing_block(&self) -> (u32, Option<SyntaxKind>) {
+        match self.0[self.top().block].context {
+            Context::Block { indent, opener } => (indent, opener.map(|token| token.kind)),
+            Context::Bracket(_) | Context::Interp => unreachable!("`block` points at a block"),
+        }
+    }
+
+    /// 括弧の内側にいても、一番近いブロックの基準列を返す。
+    fn enclosing_indent(&self) -> u32 {
+        self.enclosing_block().0
+    }
+}
+
 /// 規則 3 の開始トークン。
 pub(crate) const BLOCK_STARTERS: [SyntaxKind; 6] =
     [EQ, THIN_ARROW, WITH_KW, THEN_KW, ELSE_KW, WHERE_KW];
@@ -72,10 +156,7 @@ pub(crate) fn layout_to_end(
     let mut diagnostics = Vec::new();
     let items = scan_lines(file, text, tokens, &mut diagnostics);
     let mut out = Vec::with_capacity(items.len() * 2);
-    let mut stack = vec![Context::Block {
-        indent: 0,
-        opener: None,
-    }];
+    let mut stack = Stack::new();
     // 最初の項目の前には SEP を入れないため、今のブロックにまだトークンがないかを覚えておく。
     let mut at_block_start = true;
     // 行末の `->` で E0009 を出した次の行の、先頭の項目の番号。
@@ -88,14 +169,14 @@ pub(crate) fn layout_to_end(
         if item.line_start {
             // 閉じる側のトークンは、規則 4 で自分の括弧より上のブロックを閉じる。文を始めることはないので、規則 1 から
             // 規則 3 を当てない (docs/spec/layout.md の「文脈のスタック」)。
-            let closing = is_closing_side(item.token, text, &stack) && stack.iter().any(is_bracket);
+            let closing = is_closing_side(item.token, text, &stack) && stack.has_bracket();
             let mut opened = false;
             if i > 0
                 && BLOCK_STARTERS.contains(&items[i - 1].token.kind)
                 && !is_field_eq(items[i - 1].token.kind, &stack)
             {
                 // 規則 3。
-                if item.column > enclosing_indent(&stack) && !closing {
+                if item.column > stack.enclosing_indent() && !closing {
                     out.push(virtual_token(LAYOUT_OPEN, start));
                     stack.push(Context::Block {
                         indent: item.column,
@@ -128,13 +209,13 @@ pub(crate) fn layout_to_end(
                 // 規則 1 と規則 2。括弧を閉じるとその外のブロックに規則 1 が当たるので、どちらも当てはまらなくなるまで繰り返す。
                 loop {
                     match stack.last() {
-                        Some(&Context::Block { indent, .. })
+                        Context::Block { indent, .. }
                             if item.column < indent && stack.len() > 1 =>
                         {
                             out.push(virtual_token(LAYOUT_CLOSE, start));
                             stack.pop();
                         }
-                        Some(&Context::Block { indent, .. }) => {
+                        Context::Block { indent, .. } => {
                             if item.column == indent && !at_block_start {
                                 out.push(virtual_token(LAYOUT_SEP, start));
                             }
@@ -142,7 +223,7 @@ pub(crate) fn layout_to_end(
                         }
                         // 閉じ忘れた括弧がファイルの残りを飲み込まないよう、ここで閉じる。閉じ括弧がないことは
                         // parser が報告する。
-                        Some(Context::Bracket(_)) if item.column <= enclosing_indent(&stack) => {
+                        Context::Bracket(_) if item.column <= stack.enclosing_indent() => {
                             stack.pop();
                         }
                         _ => break,
@@ -169,7 +250,7 @@ pub(crate) fn layout_to_end(
         }
         // 規則 4 の row。中身の文法は見ず、row に直接は現れないトークンで打ち切る。
         let mut closes_row = false;
-        if stack.last() == Some(&Context::Bracket(BracketKind::Row)) {
+        if stack.last() == Context::Bracket(BracketKind::Row) {
             if is_op_starting_with(item.token, text, '>') {
                 stack.pop();
                 closes_row = true;
@@ -194,10 +275,9 @@ pub(crate) fn layout_to_end(
             COMMA => {
                 // 規則 4。`,` の後には次の要素が続くので、要素の値で開いたブロックをここで終える。row の中の `,` では
                 // 一番内側の括弧が row なので、何も閉じない。
-                let floor = hole_floor(&stack);
-                if stack[floor..].iter().any(is_bracket) {
+                if stack.has_bracket_in_hole() {
                     let mut blocks = Vec::new();
-                    while let Some(&Context::Block { indent, opener }) = stack.last() {
+                    while let Context::Block { indent, opener } = stack.last() {
                         out.push(virtual_token(LAYOUT_CLOSE, start));
                         stack.pop();
                         // 括弧より上のブロックは、どれも規則 3 で開いたので開始トークンがある。
@@ -220,9 +300,8 @@ pub(crate) fn layout_to_end(
             kind if kind.is_closing_bracket() => {
                 // 規則 4。種類は見ずに一番内側の括弧を閉じ、その上のブロックもすべて閉じる。種類の食い違いは parser が
                 // 報告する。対応する開き括弧がなければ何もしない。
-                let floor = hole_floor(&stack);
-                if stack[floor..].iter().any(is_bracket) {
-                    while let Some(Context::Block { .. }) = stack.last() {
+                if stack.has_bracket_in_hole() {
+                    while let Context::Block { .. } = stack.last() {
                         out.push(virtual_token(LAYOUT_CLOSE, start));
                         stack.pop();
                     }
@@ -246,14 +325,13 @@ pub(crate) fn layout_to_end(
                 // 穴の中で閉じ忘れた括弧とブロックも、ここで閉じる。lexer はどの `INTERP_END` にも対応する
                 // `INTERP_START` を出すので `Interp` は必ずあり、穴の外の文脈 (底のブロックを含む) は取り除かない
                 // (docs/spec/lexical.md の「モードのスタック」)
-                let hole = stack.iter().rposition(|c| *c == Context::Interp);
-                debug_assert!(hole.is_some(), "an INTERP_END without an open hole");
-                if let Some(hole) = hole {
-                    for context in stack.drain(hole..) {
-                        if let Context::Block { .. } = context {
-                            out.push(virtual_token(LAYOUT_CLOSE, start));
-                        }
+                let floor = stack.top().floor;
+                debug_assert!(floor > 0, "an INTERP_END without an open hole");
+                while floor > 0 && stack.len() >= floor {
+                    if let Context::Block { .. } = stack.last() {
+                        out.push(virtual_token(LAYOUT_CLOSE, start));
                     }
+                    stack.pop();
                 }
                 out.push(item.token);
             }
@@ -262,11 +340,8 @@ pub(crate) fn layout_to_end(
         at_block_start = false;
     }
     let end = LayoutEnd {
-        open_bracket: stack.iter().any(is_bracket),
-        in_block: stack
-            .iter()
-            .skip(1)
-            .any(|context| matches!(context, Context::Block { .. })),
+        open_bracket: stack.has_bracket(),
+        in_block: stack.top().block > 0,
     };
     let eof = TextSize::of(text);
     if let Some(last) = items.last()
@@ -290,18 +365,19 @@ pub(crate) fn layout_to_end(
     }
     // 規則 6。ファイル全体のブロックは閉じない。
     while stack.len() > 1 {
-        if let Some(Context::Block { .. }) = stack.pop() {
+        if let Context::Block { .. } = stack.last() {
             out.push(virtual_token(LAYOUT_CLOSE, eof));
         }
+        stack.pop();
     }
     (out, diagnostics, end)
 }
 
 /// 閉じる側のトークン (docs/spec/layout.md の「文脈のスタック」)。`>` は row を閉じるときだけである。
-fn is_closing_side(token: Token, text: &str, stack: &[Context]) -> bool {
+fn is_closing_side(token: Token, text: &str, stack: &Stack) -> bool {
     token.kind.is_closing_bracket()
         || token.kind == COMMA
-        || stack.last() == Some(&Context::Bracket(BracketKind::Row))
+        || stack.last() == Context::Bracket(BracketKind::Row)
             && is_op_starting_with(token, text, '>')
 }
 
@@ -326,22 +402,10 @@ fn aborts_row(kind: SyntaxKind) -> bool {
         || kind.is_closing_bracket()
 }
 
-fn is_bracket(context: &Context) -> bool {
-    matches!(context, Context::Bracket(_))
-}
-
-/// 一番内側の補間の穴より外の文脈は、括弧や `,` から見えない。その穴の中の先頭の位置を返す。
-fn hole_floor(stack: &[Context]) -> usize {
-    stack
-        .iter()
-        .rposition(|c| *c == Context::Interp)
-        .map_or(0, |i| i + 1)
-}
-
 /// 規則 3 の例外。`{` の中の `=` はいつもフィールドの `=` なので、値を次の行に書けるようにする
 /// (docs/spec/layout.md の「文脈のスタック」)。
-fn is_field_eq(starter: SyntaxKind, stack: &[Context]) -> bool {
-    starter == EQ && matches!(stack.last(), Some(Context::Bracket(BracketKind::Brace)))
+fn is_field_eq(starter: SyntaxKind, stack: &Stack) -> bool {
+    starter == EQ && stack.last() == Context::Bracket(BracketKind::Brace)
 }
 
 /// インデントのタブも、列を求めるついでにここで報告する。
@@ -489,29 +553,8 @@ fn block_closed_by_comma(
 /// 開いたブロックの中の行がどれも `->` で終わる。E0009 を1件にするため、前の行の `->` で E0009 を出していて、
 /// 今の行が `->` の開いたブロックにあるときは報告しない。ブロックを見ないと、トップレベルや `where` の中で
 /// 続けて `->` で終わる別の行の誤りまで黙ってしまう。
-fn continues_aligned_arrows(
-    starter: SyntaxKind,
-    follows_arrow_error: bool,
-    stack: &[Context],
-) -> bool {
-    starter == THIN_ARROW && follows_arrow_error && enclosing_block(stack).1 == Some(THIN_ARROW)
-}
-
-/// 括弧の内側にいても、一番近いブロックの基準列を返す。
-fn enclosing_indent(stack: &[Context]) -> u32 {
-    enclosing_block(stack).0
-}
-
-/// 一番近いブロックの基準列と、それを開いた開始トークン。
-fn enclosing_block(stack: &[Context]) -> (u32, Option<SyntaxKind>) {
-    stack
-        .iter()
-        .rev()
-        .find_map(|context| match *context {
-            Context::Block { indent, opener } => Some((indent, opener.map(|token| token.kind))),
-            Context::Bracket(_) | Context::Interp => None,
-        })
-        .unwrap_or((0, None))
+fn continues_aligned_arrows(starter: SyntaxKind, follows_arrow_error: bool, stack: &Stack) -> bool {
+    starter == THIN_ARROW && follows_arrow_error && stack.enclosing_block().1 == Some(THIN_ARROW)
 }
 
 fn virtual_token(kind: SyntaxKind, at: TextSize) -> Token {

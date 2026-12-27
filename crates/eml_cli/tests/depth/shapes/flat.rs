@@ -324,6 +324,16 @@ pub fn long_u8_suffix(n: usize) -> Source {
     ))
 }
 
+/// 括弧を`n / 2`個開いた中の文字列の穴で、括弧をさらに`n / 2`個開いて閉じる。外の括弧は次の行が閉じる。E0013は構文解析が
+/// 出すので、その前のレイアウトの段はどの深さの括弧も積む。
+pub fn open_brackets(n: usize) -> Source {
+    let open = "(".repeat(n / 2);
+    let close = ")".repeat(n / 2);
+    program(format!(
+        "x : Int\nx = {open}\"\\{{{open}1{close}}}\"\n\n{MAIN_OK}"
+    ))
+}
+
 /// `n`個の要素を持つリストのリテラルを`main`で使う。
 pub fn list_literal(n: usize) -> Source {
     let elements: Vec<String> = (0..n).map(|i| i.to_string()).collect();

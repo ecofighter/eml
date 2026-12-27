@@ -170,6 +170,7 @@ shapes! {
     var_fns => Shape { small: 512, guard: 65_536, guard_over: Some(Limit::Effects), growth: Some(Gated(4_096)), ..Shape::flat(flat::var_fns) },
     long_char_escapes => Shape { expected: Outcome::Diagnostics(&["E0016"]), ..Shape::flat(flat::long_char_escapes) },
     long_u8_suffix => Shape { expected: Outcome::Diagnostics(&["E0007"]), ..Shape::flat(flat::long_u8_suffix) },
+    open_brackets => Shape { expected: Outcome::Diagnostics(&["E0013"]), growth: Some(Gated(65_536)), ..Shape::flat(flat::open_brackets) },
     many_instances => Shape { small: 2_048, ..Shape::flat(flat::many_instances) },
     list_lit => Shape::flat(flat::list_lit),
     ctors => Shape::flat(flat::ctors),
