@@ -334,6 +334,51 @@ pub fn open_brackets(n: usize) -> Source {
     ))
 }
 
+/// `n`個のフィールドを持つレコードから、ないフィールドを`n`回読む。どの誤りもフィールドの名前を並べる。
+pub fn unknown_fields(n: usize) -> Source {
+    let fields = joined(n, ", ", |k| format!("a{k} : Int"));
+    let mut text = format!("data R = | R {{ {fields} }}\n\nf : R -> Int\nf r =\n");
+    for k in 0..n {
+        writeln!(text, "  let _ = r.z{k}").unwrap();
+    }
+    text.push_str("  0\n\n");
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// `n`個の操作を持つエフェクトの、節を1つだけ書いた`n`個のhandler。どの誤りも残りの操作の名前と節の例を並べる。
+pub fn missing_clauses(n: usize) -> Source {
+    let mut text = "effect E where\n".to_string();
+    for k in 0..n {
+        writeln!(text, "  op{k} : Unit -> Int").unwrap();
+    }
+    for k in 0..n {
+        writeln!(
+            text,
+            "\nf{k} : (Unit -> <E> Int) -> Int\nf{k} g = handle g () with\n  | fn op{k} () -> 0"
+        )
+        .unwrap();
+    }
+    text.push('\n');
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// 上位クラスの鎖の`n`個のクラスが、どれも先頭のクラスも上位に持つ。長さの違う`n`個の循環ができる。
+pub fn superclass_cycles(n: usize) -> Source {
+    let mut text = String::new();
+    for k in 0..n {
+        let next = if k + 1 < n {
+            format!("(C{} a, C0 a)", k + 1)
+        } else {
+            "C0 a".to_string()
+        };
+        writeln!(text, "class {next} => C{k} a where\n  m{k} : a -> Int\n").unwrap();
+    }
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
 /// `n`個の要素を持つリストのリテラルを`main`で使う。
 pub fn list_literal(n: usize) -> Source {
     let elements: Vec<String> = (0..n).map(|i| i.to_string()).collect();

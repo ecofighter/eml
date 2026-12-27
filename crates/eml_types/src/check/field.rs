@@ -1,7 +1,7 @@
 //! 射影と更新の検査。フィールドは、射影や更新の時点で分かっている値の型から引く
 //! (docs/spec/types.md の「フィールドの解決」)。
 
-use eml_diagnostics::{Diagnostic, Label, TextRange};
+use eml_diagnostics::{Diagnostic, Label, TextRange, list_names_with_and};
 use eml_hir::{
     ConstructorId, ExprId, ExprKind, FieldKey, FieldName, FieldUse, LocalId, PatKind, Res,
     TypeDefKind,
@@ -275,19 +275,18 @@ impl BodyCheck<'_, '_> {
         key: &FieldKey,
         range: TextRange,
     ) {
-        let declared: Vec<&str> = self.program[ctor]
+        let declared = self.program[ctor]
             .field_names
-            .iter()
-            .flatten()
-            .map(|field| field.name.as_str())
-            .collect();
+            .as_deref()
+            .unwrap_or_default();
         let help = (!declared.is_empty()).then(|| {
             let noun = if declared.len() == 1 {
                 "field is"
             } else {
                 "fields are"
             };
-            format!("the {noun} {}", listing(&declared))
+            let names = declared.iter().map(|field| format!("`{}`", field.name));
+            format!("the {noun} {}", list_names_with_and(names))
         });
         let field = FieldUse {
             field: key.clone(),
@@ -375,15 +374,5 @@ fn key_text(key: &FieldKey) -> String {
     match key {
         FieldKey::Name(name) => name.clone(),
         FieldKey::Index(index) => index.to_string(),
-    }
-}
-
-/// `` `a` ``、`` `a` and `b` ``、`` `a`, `b` and `c` `` の形の並び。
-fn listing(names: &[&str]) -> String {
-    let quoted: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
-    match quoted.split_last() {
-        Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-        None => String::new(),
     }
 }

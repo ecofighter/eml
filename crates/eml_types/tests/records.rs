@@ -70,6 +70,21 @@ fn no_such_field() {
     ");
 }
 
+/// 名前は10個まで並べる (docs/implementation/diagnostics.mdの「表示」)。
+#[test]
+fn the_fields_of_a_wide_record_are_listed_up_to_the_limit() {
+    let fields: Vec<String> = (0..12).map(|i| format!("a{i} : Int")).collect();
+    let text = format!(
+        "data R = | R {{ {} }}\n\nf : R -> Int\nf r = r.x",
+        fields.join(", ")
+    );
+    insta::assert_snapshot!(diagnostics(&text), @"
+    E2014 4:9 no field `x` on type `R`
+      4:9 unknown field
+      help: the fields are `a0`, `a1`, `a2`, `a3`, `a4`, `a5`, `a6`, `a7`, `a8`, `a9`, and 2 more
+    ");
+}
+
 #[test]
 fn same_field_name_in_two_records() {
     let text = "data A = | A { id : Int }\ndata B = | B { id : String }\n\nf : A -> B -> (Int, String)\nf a b = (a.id, b.id)";

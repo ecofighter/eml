@@ -50,6 +50,20 @@ fn one_missing_field_and_three_missing_fields() {
     );
 }
 
+/// 名前は10個まで並べる (docs/implementation/diagnostics.mdの「表示」)。
+#[test]
+fn missing_fields_are_listed_up_to_the_limit() {
+    let fields: Vec<String> = (0..12).map(|i| format!("a{i} : Int")).collect();
+    let text = format!(
+        "data R = | R {{ {} }}\n\nf : Unit -> R\nf () = R {{ a1 = 1 }}\n\ng : Unit -> R\ng () = R {{ a1 = 1, a2 = 2 }}",
+        fields.join(", ")
+    );
+    insta::assert_snapshot!(diagnostics(&text).join("\n"), @"
+    E1047 4:8 missing fields `a0`, `a2`, `a3`, `a4`, `a5`, `a6`, `a7`, `a8`, `a9`, `a10`, and 1 more in `R`
+    E1047 7:8 missing fields `a0`, `a3`, `a4`, `a5`, `a6`, `a7`, `a8`, `a9`, `a10` and `a11` in `R`
+    ");
+}
+
 #[test]
 fn patterns_bind_in_source_order_and_omit_fields() {
     let text = format!(

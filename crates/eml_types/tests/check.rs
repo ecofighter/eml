@@ -1031,3 +1031,29 @@ fn an_infinite_type_far_down_points_at_the_same_expression() {
     ]
     "#);
 }
+
+/// 並びを切ったら、一部だけを足す例もfixも書かない (docs/implementation/diagnostics.mdの「表示」)。
+#[test]
+fn many_missing_effects_are_listed_without_an_example_or_a_fix() {
+    let source = |n: usize| {
+        let effects: String = (0..n)
+            .map(|i| format!("effect E{i} where\n  op{i} : Unit -> Unit\n\n"))
+            .collect();
+        let row: Vec<String> = (0..n).map(|i| format!("E{i}")).collect();
+        format!(
+            "{effects}g : Unit -> <{}> Unit\ng () = ()\n\nf : Unit -> Unit\nf () = g ()",
+            row.join(", ")
+        )
+    };
+    insta::assert_snapshot!(check_full(&source(11)), @"
+    E2002 38:8 `g` performs `E0`, `E1`, `E2`, `E3`, `E4`, `E5`, `E6`, `E7`, `E8`, `E9`, and 1 more, which the signature of `f` does not allow
+      38:8 this call performs `E0`, `E1`, `E2`, `E3`, `E4`, `E5`, `E6`, `E7`, `E8`, `E9`, and 1 more
+      37:5 the row of this signature does not include it
+      help: add `E0`, `E1`, `E2`, `E3`, `E4`, `E5`, `E6`, `E7`, `E8`, `E9`, and 1 more to the row of the signature of `f`
+    ");
+    let fixed = |n: usize| {
+        let checked = eml_test_support::check(&source(n));
+        checked.diagnostics[0].fix.is_some()
+    };
+    assert_eq!((fixed(10), fixed(11)), (true, false));
+}

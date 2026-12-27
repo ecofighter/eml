@@ -1,6 +1,6 @@
 //! レコードの作る式、パターン、更新、射影の変換 (docs/spec/expressions.md の「レコード」)。
 
-use eml_diagnostics::{Diagnostic, FileId, Label, TextRange};
+use eml_diagnostics::{Diagnostic, FileId, Label, TextRange, list_names_with_and};
 use eml_syntax::{SyntaxKind, SyntaxToken, ast};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -66,25 +66,27 @@ impl BodyLowering<'_> {
                 .iter()
                 .map(|&(index, _)| declared[index as usize].name.as_str())
                 .collect();
-            let mut listed: FxHashSet<&str> = FxHashSet::default();
-            let mut missing: Vec<&str> = Vec::new();
-            for field in declared {
-                let name = field.name.as_str();
-                if !given.contains(name) && listed.insert(name) {
-                    missing.push(name);
-                }
-            }
-            if missing.is_empty() {
+            let total = constructor.field_indices.len() - given.len();
+            if total == 0 {
                 return self.alloc(ExprKind::Missing, range);
             }
-            let noun = if missing.len() == 1 {
-                "field"
-            } else {
-                "fields"
-            };
+            // 重複した名前は、初めの宣言だけを挙げる
+            let mut missing = (0..)
+                .zip(declared)
+                .filter(|&(index, field)| {
+                    !given.contains(field.name.as_str())
+                        && constructor.field_index(&field.name) == Some(index)
+                })
+                .map(|(_, field)| format!("`{}`", field.name));
+            // 診断は初めの数個しか読まないので、残りのフィールドは集めずに数だけを渡す
+            let missing = (0..total).map(|_| missing.next().expect("a missing field"));
+            let noun = if total == 1 { "field" } else { "fields" };
             self.diagnostics.push(Diagnostic::error(
                 codes::MISSING_FIELDS,
-                format!("missing {noun} {} in `{written}`", listing(&missing)),
+                format!(
+                    "missing {noun} {} in `{written}`",
+                    list_names_with_and(missing)
+                ),
                 Label::new(self.file, range, "every field must be given a value"),
             ));
             return self.alloc(ExprKind::Missing, range);
@@ -280,12 +282,7 @@ impl BodyLowering<'_> {
         name_range: TextRange,
     ) -> Option<u32> {
         let Some(index) = table.index(name) else {
-            let declared: Vec<&str> = constructor
-                .field_names
-                .iter()
-                .flatten()
-                .map(|field| field.name.as_str())
-                .collect();
+            let declared = constructor.field_names.as_deref().unwrap_or_default();
             let mut diagnostic = Diagnostic::error(
                 codes::UNKNOWN_FIELD,
                 format!("`{written}` has no field `{name}`"),
@@ -297,7 +294,9 @@ impl BodyLowering<'_> {
                 } else {
                     "fields are"
                 };
-                diagnostic = diagnostic.with_help(format!("the {noun} {}", listing(&declared)));
+                let names = declared.iter().map(|field| format!("`{}`", field.name));
+                diagnostic =
+                    diagnostic.with_help(format!("the {noun} {}", list_names_with_and(names)));
             }
             self.diagnostics.push(diagnostic);
             return None;
@@ -382,14 +381,4 @@ fn field_name(name: Option<ast::NameRef>) -> (String, TextRange) {
         .expect("the parser starts every field at its name")
         .token();
     (token.text().to_string(), token.text_range())
-}
-
-/// `` `a` ``、`` `a` and `b` ``、`` `a`, `b` and `c` `` の形の並び。
-fn listing(names: &[&str]) -> String {
-    let quoted: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
-    match quoted.split_last() {
-        Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-        None => String::new(),
-    }
 }

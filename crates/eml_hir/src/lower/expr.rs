@@ -1,4 +1,4 @@
-use eml_diagnostics::{Diagnostic, FileId, Label, TextRange, count, was};
+use eml_diagnostics::{Diagnostic, FileId, Label, TextRange, count, list_names, was};
 use eml_extern::{ExternType, FloatBits};
 use eml_syntax::{SyntaxKind, SyntaxToken, ast};
 use la_arena::{Arena, ArenaMap, Idx, RawIdx};
@@ -1229,23 +1229,17 @@ impl<'a> BodyLowering<'a> {
         extra: &[String],
         whole: Option<String>,
     ) {
-        let quoted = |names: &mut dyn Iterator<Item = &str>| {
-            names
-                .map(|name| format!("`{name}`"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
         let mut parts = Vec::new();
         if !missing.is_empty() {
             parts.push(format!(
                 "does not bind {}",
-                quoted(&mut missing.iter().copied())
+                list_names(missing.iter().map(|name| format!("`{name}`")), ", ")
             ));
         }
         if !extra.is_empty() {
             parts.push(format!(
                 "binds {}, which the first alternative does not",
-                quoted(&mut extra.iter().map(String::as_str))
+                list_names(extra.iter().map(|name| format!("`{name}`")), ", ")
             ));
         }
         let mut diagnostic = Diagnostic::error(

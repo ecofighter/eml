@@ -171,6 +171,11 @@ shapes! {
     long_char_escapes => Shape { expected: Outcome::Diagnostics(&["E0016"]), ..Shape::flat(flat::long_char_escapes) },
     long_u8_suffix => Shape { expected: Outcome::Diagnostics(&["E0007"]), ..Shape::flat(flat::long_u8_suffix) },
     open_brackets => Shape { expected: Outcome::Diagnostics(&["E0013"]), growth: Some(Gated(65_536)), ..Shape::flat(flat::open_brackets) },
+    unknown_fields => Shape { small: 2_048, expected: Outcome::Diagnostics(&["E2014"]), growth: Some(Gated(32_768)), ..Shape::flat(flat::unknown_fields) },
+    // 次の2つの守りの大きさを下げるのは、releaseの深さのジョブの時間を増やさないためである。131,072では、1つの場合が順に
+    // 63 s、22 sかかる
+    missing_clauses => Shape { small: 1_024, guard: 32_768, expected: Outcome::Diagnostics(&["E1013"]), growth: Some(Gated(16_384)), ..Shape::flat(flat::missing_clauses) },
+    superclass_cycles => Shape { small: 2_048, guard: 32_768, expected: Outcome::Diagnostics(&["E1042"]), growth: Some(Gated(16_384)), ..Shape::flat(flat::superclass_cycles) },
     many_instances => Shape { small: 2_048, ..Shape::flat(flat::many_instances) },
     list_lit => Shape::flat(flat::list_lit),
     ctors => Shape::flat(flat::ctors),

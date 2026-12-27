@@ -2,7 +2,7 @@
 //! `ItemTree` から、item の ID、名前の表、定義に付く fixity、lang item、extern の索引を作る。名前を解決しなくても
 //! 決まるものだけを読むので、item の変換より先に作れる。
 
-use eml_diagnostics::{Diagnostic, ErrorCode, FileId, Label, TextRange, TextSize};
+use eml_diagnostics::{Diagnostic, ErrorCode, FileId, Label, TextRange, TextSize, list_names};
 use eml_extern::{ExternEffect, ExternType};
 use la_arena::{Idx, RawIdx};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -927,11 +927,10 @@ pub(crate) fn not_in_module(
     name: &str,
     modules: &[impl AsRef<str>],
 ) -> Diagnostic {
-    let names: Vec<String> = modules
+    let names = modules
         .iter()
-        .map(|module| format!("`{}`", module.as_ref()))
-        .collect();
-    let (place, label) = match names.len() {
+        .map(|module| format!("`{}`", module.as_ref()));
+    let (place, label) = match modules.len() {
         1 => ("module", "not found in this module"),
         _ => ("modules", "not found in these modules"),
     };
@@ -939,7 +938,7 @@ pub(crate) fn not_in_module(
         code,
         format!(
             "cannot find {what} `{name}` in {place} {}",
-            names.join(", ")
+            list_names(names, ", ")
         ),
         Label::new(file, range, label),
     )
@@ -1451,11 +1450,12 @@ impl<'a> Resolver<'a> {
     /// E1002の「in module」に使う。
     pub fn qualifier_modules(&self, qualifier: &str) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
+        let mut seen = FxHashSet::default();
         let view = self.names();
         for (target, _) in self.targets(qualifier) {
             if let ImportTarget::Module(module) = target {
                 let name = view.module(module).into_owned();
-                if !names.contains(&name) {
+                if seen.insert(name.clone()) {
                     names.push(name);
                 }
             }

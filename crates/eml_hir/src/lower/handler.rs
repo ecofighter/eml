@@ -1,7 +1,7 @@
 //! handler と `drop` の変換と検査 (docs/spec/expressions.md の「handler」)。1つの handler は1つのエフェクトを
 //! 扱い、そのすべての操作に節を書く (docs/spec/effects.md の「handler の意味」)。
 
-use eml_diagnostics::{Diagnostic, FileId, Label, TextEdit, TextRange, count, was};
+use eml_diagnostics::{Diagnostic, FileId, Label, TextEdit, TextRange, count, list_names, was};
 use eml_syntax::{SyntaxKind, SyntaxToken, ast};
 use rustc_hash::FxHashMap;
 
@@ -518,38 +518,37 @@ impl BodyLowering<'_> {
             Some(_) if clauses.unknown_operation => {}
             Some((effect_id, _)) => {
                 let effect = self.effect(effect_id);
-                let missing: Vec<&Operation> = effect
+                // `seen`は、このエフェクトの操作だけを持つ
+                let total = effect.operations.len() - clauses.seen.len();
+                if total == 0 {
+                    return;
+                }
+                let mut missing = effect
                     .operations
                     .iter()
                     .filter(|&op| !clauses.seen.contains_key(op))
-                    .map(|&op| self.operation(op))
-                    .collect();
-                if missing.is_empty() {
-                    return;
-                }
-                let names: Vec<String> = missing
-                    .iter()
-                    .map(|operation| format!("`{}`", operation.name))
-                    .collect();
-                let examples: Vec<String> = missing
-                    .iter()
-                    .map(|operation| {
-                        format!(
-                            "`{}`",
-                            clause_example(operation, clauses.qualifier.as_deref())
-                        )
-                    })
-                    .collect();
+                    .map(|&op| self.operation(op));
+                // 診断は初めの数個しか読まないので、残りの操作は集めずに数だけを渡す
+                let missing = (0..total).map(move |_| missing.next().expect("a missing operation"));
+                let names = missing
+                    .clone()
+                    .map(|operation| format!("`{}`", operation.name));
+                let examples = missing.map(|operation| {
+                    format!(
+                        "`{}`",
+                        clause_example(operation, clauses.qualifier.as_deref())
+                    )
+                });
                 let diagnostic = Diagnostic::error(
                     codes::MISSING_CLAUSE,
                     format!(
                         "this handler has no clause for {} of `{}`",
-                        names.join(", "),
+                        list_names(names, ", "),
                         self.items.names().effect(effect_id)
                     ),
                     Label::new(self.file, keyword, "this handler"),
                 )
-                .with_help(format!("add {}", examples.join(" and ")));
+                .with_help(format!("add {}", list_names(examples, " and ")));
                 self.diagnostics.push(diagnostic);
             }
             None if !clauses.any_operation => self.diagnostics.push(
