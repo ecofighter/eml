@@ -2589,6 +2589,49 @@ fn a_long_clause_shares_one_copy_among_its_performs() {
     );
 }
 
+/// 分け合う写しに渡す継続の閉包の印は、`k`の印と捕獲の印の結びである。`f`の`p`の印は`poly`なので閉包も`poly`になり、
+/// `<g>{k}`の`k`は`unr`のままで受ける(docs/spec/core-ir.mdの「handler の複製」)。
+#[test]
+fn a_shared_continuation_takes_the_marks_of_its_captures() {
+    let text = format!(
+        "effect E where
+  multi op : Int -> Int
+
+f : (Int -> <Panic> Int) -> Int -> <E, Panic> Int
+f p x =
+  let a = op x
+  let b = op a
+  p b
+
+run : (Int -> <Panic> Int) -> Int -> <Panic> Int
+run p x =
+  handle f p x with
+    | ctl op y k ->
+      let r = k y
+      r{}
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let n = 5
+  println (show (run (if n > 3 then (fn y -> y + n) else (fn y -> y)) 1))
+",
+        " + 1".repeat(42)
+    );
+    let shown = core_text(&text, Pass::Optimize);
+    let calls: Vec<&str> = shown
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.contains("op{k}\"(") || line.contains(": tobj poly = closure"))
+        .collect();
+    insta::assert_snapshot!(calls.join("\n"), @r#"
+    let k.2: tobj poly = closure "f{H=run$handle0$return}$h1"(p.0)
+    let t.3: int = call "run$handle0$op{k}"(t.1, k.2, ())
+    let k.2: tobj poly = closure "f{H=run$handle0$return}$h0"(p.0)
+    let t.3: int = call "run$handle0$op{k}"(x.1, k.2, ())
+    fn "run$handle0$op{k}"(y.0: int, k.1: tobj, p.2: unit) -> int {
+    "#);
+}
+
 /// すぐに再開する節では、`resume`を`return`に替えた1つの関数`<g>{r}`を呼ぶ。`<g>{r}`は`resume`の文を持たず、文と
 /// 終端がgより1つ少ない。gが41個の文と終端を持つときは、`<g>{r}`が融合で展開されるので残らない。
 #[test]

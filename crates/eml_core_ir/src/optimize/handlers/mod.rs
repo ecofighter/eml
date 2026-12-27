@@ -35,6 +35,7 @@ use super::known::{Callee, KnownClosure, Wrapper, known_closures, wrapper};
 use super::specialize::limited;
 use super::yields;
 use crate::bound::{listable, small};
+use crate::evidence::captured_mark;
 use crate::liveness::{join_live, live_before_term, step_back};
 use crate::scc::components;
 use crate::tail::tail_position_call;
@@ -1373,16 +1374,11 @@ impl Copies<'_> {
         self.place(continuation, body);
         let live: Vec<Atom> = live.into_iter().map(Atom::Var).collect();
         if let Some(performs) = continued {
-            // 続きの閉包を`k`にして節の写しを末尾で呼ぶ。閉包の印は節の`k`の印で、`once`の操作なら`lin`になる
+            // 続きの閉包を`k`にして節の写しを末尾で呼ぶ。閉包の印は、節の`k`の印と捕獲の印の結びである。`multi`の継続の
+            // 捕獲はKindが`Unr`でも、印は`poly`でありうる (docs/spec/core-ir.mdの「handler の複製」)
             let source = program.function(clause);
             let k = source.vars[source.params()[source.params().len() - 2].0 as usize].mark;
-            debug_assert!(
-                live.iter().all(|&atom| match atom {
-                    Atom::Var(var) => k.at_least(copy.code.mark(var)),
-                    _ => true,
-                }),
-                "a `multi` continuation captures only `unr` values"
-            );
+            let mark = k.join(captured_mark(|var| copy.code.mark(var), &live));
             let shared = self.shared(clause, shape.stateful, performs);
             let (target, closure) = if let Some(target) = shared {
                 // 捕獲のない閉包は関数の値で書く(docs/spec/core-ir.md)
@@ -1392,7 +1388,7 @@ impl Copies<'_> {
                         VarInfo {
                             name: "k".to_string(),
                             repr: Repr::TObj,
-                            mark: k,
+                            mark,
                         },
                     );
                     (var, Rhs::MakeClosure(continuation, live.clone()))

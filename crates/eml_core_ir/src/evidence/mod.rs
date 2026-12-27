@@ -172,9 +172,9 @@ fn fill(program: &mut Program, idx: FnIdx, function: CoreFn) {
     program.functions[idx.0 as usize] = function;
 }
 
-/// EP が作るクロージャの印。捕まえた値の印の結びで、定数は `unr` である。`FileIn` を捕まえた続きが `lin` になるので、
-/// 決め打ちの `poly` より正確である (docs/spec/core-ir.md の「EP が足す変数の印」)。
-fn captured_mark(mark: impl Fn(VarId) -> Mark, captures: &[Atom]) -> Mark {
+/// EPと、handlerへの特殊化が作る継続のクロージャの印。捕まえた値の印の結びで、定数は`unr`である。`FileIn`を捕まえた
+/// 続きが`lin`になるので、決め打ちの`poly`より正確である (docs/spec/core-ir.mdの「EP が足す変数の印」と「handler の複製」)。
+pub(crate) fn captured_mark(mark: impl Fn(VarId) -> Mark, captures: &[Atom]) -> Mark {
     captures
         .iter()
         .filter_map(|capture| match capture {

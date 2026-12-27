@@ -1,0 +1,13 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/linearity/files_beside_a_multi_continuation.em
+---
+--- stdout ---
+188
+348
+184
+103
+214
+178
+--- stderr ---
