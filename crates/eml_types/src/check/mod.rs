@@ -1150,7 +1150,10 @@ fn check_method_kinds(
         let class_side = solution.schemes.into_iter().next().unwrap_or_default();
         // instanceのメソッドと既定のメソッドの関数を参照するものはないので、その関数自身の多重度の変数には
         // 境界が付かない (docs/spec/types.mdの「instance と既定のメソッドの検査」)。
-        debug_assert!(scheme.mult.is_empty());
+        assert!(
+            scheme.mult.is_empty(),
+            "a method function bounds no multiplicity variable"
+        );
         let missing = unentailed(&class_side, scheme);
         if missing.is_empty() {
             continue;

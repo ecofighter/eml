@@ -73,7 +73,8 @@ impl Table<'_> {
             TyShape::Tuple(_) => None,
             TyShape::Fn { lin, .. } => Some(arrow_bound(*lin)),
             TyShape::Var(var) => {
-                debug_assert!(self.solved, "a Kind asked before the types are solved");
+                // 後で決まる型のKindを変数の上限で答えると、その型の線形な部分を見落としうる
+                assert!(self.solved, "a Kind asked before the types are solved");
                 Some(Bound::Var(self.ty_vars[var.0 as usize].linearity))
             }
             TyShape::Rigid(rigid) => Some(Bound::Var(self.rigid_linearity(*rigid))),

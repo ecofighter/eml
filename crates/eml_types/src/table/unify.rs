@@ -400,7 +400,8 @@ impl Table<'_> {
         let checked = self.escape_checked(Binding::Ty(var, ty))?;
         let ty = checked.binding.ty();
         let mu = self.ty_vars[var.0 as usize].linearity;
-        debug_assert!(
+        // Kindを尋ねた後の束縛は、その答えに入らない。線形な値を複製できる型を受理しうる
+        assert!(
             !self.solved,
             "a type variable bound after the Kinds were asked"
         );
