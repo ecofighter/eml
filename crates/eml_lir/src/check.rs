@@ -15,6 +15,21 @@ use crate::{
     VarId, VarInfo, VerifyError,
 };
 
+/// 束縛するものが変数に与えるRepr。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Gives {
+    /// 文字列の定数は`obj`を与える。
+    Const,
+    /// 関数の`closure`は`tobj`を与える。
+    Closure(FnIdx),
+    /// `drop`は`unit`を与える。
+    Drop,
+    /// 基本操作は行の結果を、`evidence`は`ev`を与える。値のReprは、それぞれの検査が境界の段で比べる。
+    Context(Repr),
+    /// 与えるReprが表、オペランド、段で変わり、それぞれの検査が比べる。文脈のReprは与えない。
+    Own,
+}
+
 /// 一様な位置の始まりは、関数の引数の数を超えない (docs/spec/lir.md の「関数の ABI」)。
 pub fn split(split: Option<u32>, params: usize) -> Result<(), String> {
     match split {
@@ -633,17 +648,50 @@ impl<'a> Context<'a> {
         Ok(())
     }
 
-    /// 文脈のReprの変数は、関数かブロックの引数か、そのReprを返す行の基本操作が束縛する。`made`は束縛が作るReprで、基本
-    /// 操作なら行の結果、ほかの束縛 (複数の値の`let`、フィールド) では`None`である (docs/spec/lir.mdの「verifier」)。
-    pub fn context_binding(&self, var: VarId, made: Option<Repr>) -> Result<(), String> {
+    /// 束縛する変数のReprを、束縛するものが与えるReprと比べる。文脈のReprの変数は、関数かブロックの引数か、そのReprを
+    /// 返す行の基本操作だけが束縛する (docs/spec/lir.mdの「verifier」)。`const`、`closure`、`drop`の束縛は正確な位置で
+    /// ある (docs/spec/lir.mdの「値の表現」)。
+    pub fn binding(&self, var: VarId, gives: Gives) -> Result<(), String> {
         let repr = self.repr(var);
-        if repr.is_context() && made != Some(repr) {
+        if repr.is_context() && gives != Gives::Context(repr) {
             return Err(format!(
                 "`{}` is {}, but it is not bound by a primitive that returns {}",
                 self.name(var),
                 repr.name(),
                 repr.name()
             ));
+        }
+        let exact = |given: Repr, what: &dyn Fn() -> Result<String, String>| {
+            if repr == given {
+                return Ok(());
+            }
+            Err(format!(
+                "`{}` ({}) is bound to {}, which gives {}",
+                self.name(var),
+                self.repr_text(repr),
+                what()?,
+                given.name()
+            ))
+        };
+        match gives {
+            Gives::Const => exact(Repr::Obj, &|| Ok("a const".to_string())),
+            Gives::Closure(target) => exact(Repr::TObj, &|| {
+                Ok(format!("a closure of `{}`", self.function(target)?.name))
+            }),
+            Gives::Drop => exact(Repr::Unit, &|| Ok("a drop".to_string())),
+            Gives::Context(_) | Gives::Own => Ok(()),
+        }
+    }
+
+    /// `apply`は引数を1つ以上渡す。引数を待つ関数の値を、引数なしで呼ぶ規約はない (docs/spec/lir.mdの「関数の ABI」)。
+    /// `what`は誤りの文で呼び出しを指す句である。
+    pub fn apply_arguments(
+        &self,
+        args: &[Atom],
+        what: impl FnOnce() -> String,
+    ) -> Result<(), String> {
+        if args.is_empty() {
+            return Err(format!("{} passes no arguments", what()));
         }
         Ok(())
     }

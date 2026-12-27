@@ -185,7 +185,98 @@ pub fn mutations(text: &str, k: usize) -> Vec<Mutation> {
             );
         }
     }
+
+    let splice = |(start, end): (usize, usize), new: &str| {
+        format!("{}{new}{}", &text[..start], &text[end..]).into_bytes()
+    };
+    // 並び: 引数か仮引数の並びを空にする
+    let lists = lists(text);
+    for at in pick(&(0..lists.len()).collect::<Vec<_>>(), k) {
+        let (start, end) = lists[at];
+        push(
+            format!(
+                "empty the list `({})` (line {})",
+                &text[start..end],
+                line_of(start)
+            ),
+            splice(lists[at], ""),
+        );
+    }
+
+    // オペランド: 使う変数を、別の種類の定数に替える
+    let constants = [
+        "()".to_string(),
+        "1.5".to_string(),
+        format!("&{}", value_target(text, &tokens, &functions)),
+        "#0".to_string(),
+    ];
+    let operands: Vec<(usize, usize)> = tokens
+        .iter()
+        .map(|token| (token.start, token.end))
+        .filter(|&(start, end)| is_var(&text[start..end]))
+        .collect();
+    for (n, at) in pick(&(0..operands.len()).collect::<Vec<_>>(), k)
+        .into_iter()
+        .enumerate()
+    {
+        let (start, end) = operands[at];
+        let new = &constants[n % constants.len()];
+        push(
+            format!(
+                "replace the operand `{}` with `{new}` (line {})",
+                &text[start..end],
+                line_of(start)
+            ),
+            splice(operands[at], new),
+        );
+    }
     out
+}
+
+/// 空でない引数か仮引数の並びの、括弧の中の範囲。
+fn lists(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut open = Vec::new();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'(' => open.push(i + 1),
+            b')' => {
+                // 組の構築子の名前`(,)`は並びではない
+                if let Some(start) = open.pop()
+                    && bytes[start..i].iter().any(|&b| b != b',')
+                {
+                    out.push((start, i));
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+/// 関数の値の定数が指す関数。値になれるのは引数を持つ関数だけなので、エントリでない引数のない関数が
+/// あればそれを選び、verifierがそれを断るかを見る (docs/spec/lir.mdの「関数の ABI」)。
+fn value_target<'a>(text: &'a str, tokens: &[Token], functions: &[&'a str]) -> &'a str {
+    let word = |token: &Token| &text[token.start..token.end];
+    let entry = tokens
+        .windows(2)
+        .find(|pair| word(&pair[0]) == "entry")
+        .map(|pair| word(&pair[1]));
+    tokens
+        .windows(2)
+        .filter(|pair| word(&pair[0]) == "fn" && text[pair[1].end..].starts_with("()"))
+        .map(|pair| word(&pair[1]))
+        .find(|name| Some(*name) != entry)
+        .unwrap_or(functions[0])
 }
 
 /// `n`個の地点から等しい間隔で選んだ`k`個の添字。地点が`k`個に満たなければすべてである。
@@ -427,7 +518,7 @@ fn replacement(
     }
 }
 
-/// 3つのプログラムの変異でpanicしない。1つのプログラムがおよそ40の変異を流す(docs/implementation/testing.mdの
+/// 3つのプログラムの変異でpanicしない。1つのプログラムがおよそ50の変異を流す(docs/implementation/testing.mdの
 /// 「継ぎ目のテスト」)。
 #[test]
 fn no_text_panics() {

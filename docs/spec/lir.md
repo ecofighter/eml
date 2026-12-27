@@ -81,6 +81,7 @@ EPの後のCore IRから写すLIRと、その実行の意味を定める。LIR�
 - R7: Repr の規則 (下の「値の表現」と「位置の規則」)
   - `extern` 命令の引数の数は、`eml_extern` の表の行の `params` の数と同じである
   - `extern` 命令の引数と結果の Repr は、行の Repr が `tobj` でない位置では行と同じである (`tobj` の位置は、境界の段の互換の関係で比べる)
+  - `const`の束縛は`obj`、`closure`の束縛は`tobj`、`drop`の束縛は`unit`である
   - `unpack` の値は Repr が `obj` か構造体の変数である。構造体の `unbox` の箱は Repr が `obj` か `tobj` の変数である
   - `jump` の実引数と行き先の引数、`return` の値と `ret` は、互換の関係で比べ、定数は互換の位置の当てはめで比べる
   - [LIR だけ、境界] 直接の呼び出しと `apply`、`clause`、`prim`、`extern` の引数と結果、`closure` の引数は、Repr を互換の関係で比べ、定数は互換の位置の当てはめで比べる。印は送り手から受け手へ渡せるかで比べる (`Mark::passes_to`。下の「Kind の印の検査」)。`apply` の呼ばれる値と引数は `tobj` と比べ、結果は `tobj` である (下の「関数の ABI」)。`tail` の結果は、呼び出し元の `rets` と互換の関係で比べる (下の「末尾の位置の呼び出し」)。`never` の操作の `clause` の結果と、その束縛の使いは比べない。`clause` の印の関数の引数と `ret` は、Repr が操作の表と互換で、印は引数が操作の表から関数へ、`ret` が関数から操作の表へ渡せる
@@ -157,7 +158,7 @@ R1 と R2 から、ブロックの番号の順は辺の向きに沿った順 (�
   - 片方が `unit` で、もう片方が `tobj`
   - どちらも構造体で、形の骨組み (配置と、葉の Repr) が同じ (`Structs::compatible`)。印は比べない
 - 互換の関係は推移的でない (`unit` と `obj` は互換でない)。どの検査も実際の2つの位置を比べるだけなので、推移律は使わない。2つの位置を1つにつなぐ変形は、つないだ後の2つの位置が互換なときだけ行う。縮約の末尾呼び出しの規則がこれに当たる (下の「縮約」)
-- 正確な位置では Repr が同じでなければならない。宣言した Repr が `tobj` でないフィールド、タグの `switch` の scrutinee と配置、`unpack` の値、`con` の束縛と配置、`box` と `unbox` のオペランドと束縛である。正確な位置では、`unit` と `tobj` も行き来しない。Repr が表で決まり、translate の出力も表に合わせて作るためである
+- 正確な位置ではReprが同じでなければならない。宣言したReprが`tobj`でないフィールド、タグの`switch`のscrutineeと配置、`unpack`の値、`con`の束縛と配置、`const`と`closure`と`drop`の束縛、`box`と`unbox`のオペランドと束縛である。正確な位置では、`unit`と`tobj`も行き来しない。Reprが表か命令で決まり、translateの出力もそれに合わせて作るためである。`const`は`obj`を、`closure`は`tobj`を、`drop`は`unit`を束縛する
 - 互換の位置では、互換であればよい。`jump` の実引数と行き先の引数、`return` の値と `ret`、直接の呼び出しの引数と結果、`closure` の引数、`apply` の呼ばれる値と引数と結果 (相手は `tobj`。下の「関数の ABI」)、`clause` の引数と結果 (相手は操作の表の Repr)、`prim` の引数と結果 (相手は基本操作の表の Repr)、`extern` の引数と結果 (相手は extern の行の Repr)、宣言した Repr が `tobj` のフィールド、`split` が一様にする引数と `ret` (相手は `tobj`。下の「関数の ABI」)、`tail` の結果と呼び出し元の `rets` (下の「末尾の位置の呼び出し」) である
   - `jump` と `return` を正確にしても、バックエンドが得るものはない。互換な2つの Repr は、機械の形が同じだからである。正確にすると、後のインライン化と contification が作る形を書けない。たとえば `tobj` を返す `id` を `let t: obj = call id(x)` の所でインライン化すると、`id` の `return x` は、`tobj` の x を `obj` の引数へ渡す `jump` になる
 - 定数の当てはめも、位置の種類に従う
@@ -257,7 +258,8 @@ R1 と R2 から、ブロックの番号の順は辺の向きに沿った順 (�
 #### 関数の ABI
 
 - 関数の引数と `ret` の Repr は、具体化した型から決まる ([Core IR](core-ir.md) の「型の Repr」)。直接の呼び出しは、この型どおりの ABI で呼ぶ
-- 関数の値は、捕獲より後ろの引数と結果がいつも一様である。`apply` は呼ぶ値と引数を `tobj` で渡し、結果を `tobj` で受ける。そのため `apply` は、どの関数を呼ぶかを知らなくても、引数を一様な Repr にして呼べばよい
+- 関数の値は、捕獲より後ろの引数と結果がいつも一様である。`apply`は呼ぶ値と引数を`tobj`で渡し、結果を`tobj`で受ける。そのため`apply`は、どの関数を呼ぶかを知らなくても、引数を一様なReprにして呼べばよい
+  - 関数の値は、引数をいつも1つ以上待つ。捕獲の数は関数の引数の数より少なく、引数のない関数は値にならない。`apply`も引数を1つ以上渡す
   - 関数の値の ABI を捕獲の数だけで決めるのは、作った所と `apply` する所が違う型を見ることがあるためである。単相化していても、一様な位置 (`_`、多相再帰) の境目では、データの中に入った関数の値も行き来するので、静的には包み切れない。一様な位置どうしなら、どちらの型を見ていても Repr が合う
   - 捕まえた値は、呼ばれる関数の引数の Repr で持つ。`closure g(..)` の引数は直接の呼び出しの引数と同じく、`g` の引数の Repr への変換を入れる位置である
 - 一様な位置の始まり (`split`) を持つ関数は、`split` 番目以降の引数と結果が一様で、それより前の位置 (捕獲) は型どおりの Repr のままである。`split` を持たない関数は、すべての位置が型どおりである
@@ -1053,6 +1055,7 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
   - caseのパターン: `a case has no pattern`、`a case with several patterns binds fields`
   - [Core IRだけ] caseのパターンの数: `a case of Core IR has 2 patterns`
   - [Core IRだけ]網羅: ``a switch on `Option` has no default and no case for #0``、`a switch on literals has no default`
+  - `const`、`closure`、`drop`の束縛: `` `q.1` (float) is bound to a const, which gives obj ``、`` `q.1` (obj) is bound to a closure of `h`, which gives tobj ``、`` `q.1` (tobj) is bound to a drop, which gives unit ``
   - リテラルの `switch` の scrutinee: `` `s.0` (obj) is switched on Int literals ``、`` `n.0` (int) is switched on String literals ``、``() is switched on Int literals``
   - `unpack` の配置: `` `p.0` (obj) is unpacked as `U`, which is enum ``、``an unpack of `s.0` names `Shape`, which has 2 constructors``
   - `con` の束縛: `` `d.1` (obj) is bound to a con of `Option`, which is tobj ``
@@ -1078,7 +1081,7 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
   - `box` の束縛: `` `b.2` (int) is bound to a box, which is tobj ``
   - `unbox` のオペランド: `` `p.0` (obj) is unboxed, but only tobj can be ``、``5 is unboxed, but only tobj can be``
   - `unbox` の束縛: `` `n.2` (tobj) is bound to an unbox, which gives int, float or enum ``
-- 引き継ぐ検査は次のとおりである。2つのIRのすべての段で走る。直接呼び出しとクロージャの引数の数、文字列定数と関数の番号が表にあること、`extern`命令の引数の数と、`extern std.Par.par`を拒むこと(`` `std.Par.par` is not an extern instruction ``。`Extern::Par`の行はstdの宣言を型検査に結ぶためだけにあり、translateは呼び出しを`par`にする。[Core IR](core-ir.md)の「`par`の呼び出し」)、パターンの種類(caseがパターンを1つ以上持つこと、1つの`switch`のパターンが同じ種類で重ならないこと、リテラルのcaseとパターンが2つ以上のcaseがフィールドを持たないこと)、`switch`が行き先を1つ以上持つこと、フィールドを束縛するcaseを持つ`switch`のscrutineeがRCの対象(`obj`か`tobj`)の変数であること、Core IRでのリテラルの`switch`の`default`とcaseのパターンが1つであること。Core IRのエフェクトの命令の検査は[Core IR](core-ir.md)の「verifier」にある
+- 引き継ぐ検査は次のとおりである。2つのIRのすべての段で走る。直接呼び出しとクロージャの引数の数、`apply`が引数を1つ以上渡すこと(`an apply passes no arguments`。`tail apply`では`a tail apply`と書く)、文字列定数と関数の番号が表にあること、`extern`命令の引数の数と、`extern std.Par.par`を拒むこと(`` `std.Par.par` is not an extern instruction ``。`Extern::Par`の行はstdの宣言を型検査に結ぶためだけにあり、translateは呼び出しを`par`にする。[Core IR](core-ir.md)の「`par`の呼び出し」)、パターンの種類(caseがパターンを1つ以上持つこと、1つの`switch`のパターンが同じ種類で重ならないこと、リテラルのcaseとパターンが2つ以上のcaseがフィールドを持たないこと)、`switch`が行き先を1つ以上持つこと、フィールドを束縛するcaseを持つ`switch`のscrutineeがRCの対象(`obj`か`tobj`)の変数であること、Core IRでのリテラルの`switch`の`default`とcaseのパターンが1つであること。Core IRのエフェクトの命令の検査は[Core IR](core-ir.md)の「verifier」にある
 - 基本操作と`evidence`と`clause`の検査は次のとおりである。Core IRのEPの段と、LIRの6つの段のすべてで走る
   - `prim`の即値の`mask`の項目のエフェクトがエフェクトの表にあり、引数の数が表の行と同じである。`evv_mask`の項目は、呼び出しの`mask`と同じく空でなく、番号の真に昇順に並び(同じエフェクトの項目が2つない)、どの項目も1つ以上のevidenceを飛ばす。誤りの文は番号でなく項目を書く(``the effects of `prim evv_mask[Counter, State]` are not in ascending order``、`` `prim evv_mask[]` masks no effect ``、``an item of `prim evv_mask[State*0]` skips no handler``)
   - `clause`の操作がエフェクトの表にあり、引数の数が操作の引数の数と同じである
@@ -1100,7 +1103,7 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
   - LIRの`tail par`は、エントリの段のほかの段で拒む (``a par is a tail call, but the join needs the parent's frame``)。縮約は`par`を`tail`にしないので、この形はパスの誤りである
   - `par`の値は組の1つなので、flattenより後の段では`let (..)`で束ねない (``a par is bound by a let of many values, but it has one value``)。flattenより前の段では、上の複数の値の規則が先に拒む。テキストの形は値が1つの`let (..)`を書けず、どのパスもこの形を作らないので、手で組み立てたプログラムだけがこの形になる。エンジンは`let`の`par`だけを下ろす
 - 値の参照と変種の検査は次のとおりである。範囲の段から後のすべての段で、本体の検査の後に走る
-  - 値として参照する関数 (`&f` と `closure f(..)` の `f`) は、捕獲より後ろの引数と結果がすべて一様である。`clause` の印の関数は操作の ABI で呼ばれるので除く (`` `g` is used as a value with 0 captures, but its later parameters and its result are not all uniform ``)
+  - 値として参照する関数 (`&f`と`closure f(..)`の`f`) は、捕獲の数より多い引数を持つ (`` `z` is used as a value, but it takes no parameters ``。`closure`の数は、本体の検査が先に確かめる)。捕獲より後ろの引数と結果はすべて一様である。`clause`の印の関数は操作のABIで呼ばれるので、どちらからも除く (`` `g` is used as a value with 0 captures, but its later parameters and its result are not all uniform ``)
   - `<f>$uniform` という名前の関数は、`<f>` があるときだけあり (``the variant has no function `f` ``)、`split` と `clause` の印を持たず、引数と結果がすべて一様である (``the variant does not have the uniform ABI``)
 - 検査の順
   - それぞれの命令で、今ある形の検査を先に、R7 と R8 (境界の検査を含む) をその次に、範囲と所有の検査 (R5、R6) を最後に行う。`return` だけは、値の範囲と所有を確かめてから `ret` と比べる

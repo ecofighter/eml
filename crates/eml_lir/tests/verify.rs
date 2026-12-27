@@ -546,17 +546,19 @@ fn a_jump_with_a_constant_that_does_not_fit_is_rejected() {
 #[test]
 fn constants_fit_the_reprs_of_their_values() {
     // タグは `enum` にも、即値を持てる `tobj` にも入る。関数の値は `tobj` の即値である
-    let text = "\
+    let text = format!(
+        "\
 entry f
-fn f() -> unit {
-  jump b1(3, #1, #0, &f, ())
+fn f() -> unit {{
+  jump b1(3, #1, #0, &i, ())
 b1(n.0: int, e.1: enum, t.2: tobj, g.3: tobj, u.4: unit):
   decref t.2
   decref g.3
   return u.4
-}
-";
-    assert_eq!(check(text), Ok(()));
+}}
+{UNIFORM}"
+    );
+    assert_eq!(check(&text), Ok(()));
 }
 
 #[test]
@@ -952,6 +954,62 @@ fn f() -> tobj {{
             "{OPTION}entry f\nfn f() -> tobj {{\n{body}}}\nfn g(a.0: tobj, b.1: unit) -> tobj {{\n  return a.0\n}}\n{UNIFORM}"
         );
         assert_eq!(check(&text), Ok(()));
+    }
+}
+
+#[test]
+fn a_function_value_takes_a_parameter() {
+    // 値の呼び出しは引数を1つ以上渡すので、引数のない関数は値にならない (docs/spec/lir.mdの「関数の ABI」)
+    for body in [
+        "  let t.0: tobj = apply &z(())\n  return t.0\n",
+        "  let p.0: obj = par (,) #0(&z, &z)\n  return p.0\n",
+        "  return &z\n",
+    ] {
+        let text = format!(
+            "layout (,) {{ (,)(tobj, tobj) }}\nentry f\nfn f() -> tobj {{\n{body}}}\nfn z() -> tobj {{\n  return ()\n}}\n"
+        );
+        assert_eq!(
+            rejected_at_both_levels(&text),
+            "`z` is used as a value, but it takes no parameters in `f`"
+        );
+    }
+}
+
+#[test]
+fn an_apply_passes_an_argument() {
+    let text = |body: &str| format!("entry f\nfn f() -> tobj {{\n{body}}}\n{UNIFORM}");
+    let bound = text("  let t.0: tobj = apply &i()\n  return t.0\n");
+    let message = "an apply passes no arguments in `f`";
+    assert_eq!(check_lowered(&bound), Err(message.to_string()));
+    assert_eq!(rejected_at_both_levels(&bound), message);
+    assert_eq!(
+        rejected_at_both_levels(&text("  tail apply &i()\n")),
+        "a tail apply passes no arguments in `f`"
+    );
+}
+
+#[test]
+fn a_const_a_closure_and_a_drop_bind_their_own_reprs() {
+    // 束縛のReprは命令だけで決まるので、互換なReprも受けない (docs/spec/lir.mdの「値の表現」)
+    for (body, message) in [
+        (
+            "  let q.0: tobj = const \"x\"\n  return q.0\n",
+            "`q.0` (tobj) is bound to a const, which gives obj in `f`",
+        ),
+        (
+            "  let q.0: obj = closure h(1)\n  return q.0\n",
+            "`q.0` (obj) is bound to a closure of `h`, which gives tobj in `f`",
+        ),
+        (
+            "  let q.0: tobj = drop 3\n  return q.0\n",
+            "`q.0` (tobj) is bound to a drop, which gives unit in `f`",
+        ),
+    ] {
+        let text = format!(
+            "entry f\nfn f() -> tobj {{\n{body}}}\nfn h(c.0: int, x.1: tobj) -> tobj {{\n  return x.1\n}}\n"
+        );
+        assert_eq!(check_lowered(&text), Err(message.to_string()));
+        assert_eq!(rejected_at_both_levels(&text), message);
     }
 }
 

@@ -173,6 +173,35 @@ b1(a.2: tobj):
     assert_eq!(check_translated(translated), Ok(()));
 }
 
+#[test]
+fn an_apply_without_arguments_and_a_binding_of_another_repr_are_rejected() {
+    // LIRのverifierと同じ部品が確かめる (docs/spec/lir.mdの「verifier」)
+    for (body, message) in [
+        (
+            "  let t.0: tobj = apply &h()\n  return t.0\n",
+            "an apply passes no arguments in `f`",
+        ),
+        (
+            "  let q.0: tobj = const \"x\"\n  return q.0\n",
+            "`q.0` (tobj) is bound to a const, which gives obj in `f`",
+        ),
+        (
+            "  let q.0: obj = closure h(1)\n  return q.0\n",
+            "`q.0` (obj) is bound to a closure of `h`, which gives tobj in `f`",
+        ),
+        (
+            "  let q.0: tobj = drop 3\n  return q.0\n",
+            "`q.0` (tobj) is bound to a drop, which gives unit in `f`",
+        ),
+    ] {
+        let text = format!(
+            "entry f\nfn f() -> tobj {{\n{body}}}\nfn h(c.0: int, x.1: tobj) -> tobj {{\n  return x.1\n}}\n"
+        );
+        assert_eq!(check_translated(&text), Err(message.to_string()));
+        assert_eq!(check_evidence(&text), Err(message.to_string()));
+    }
+}
+
 // 境界の検査
 
 #[test]
