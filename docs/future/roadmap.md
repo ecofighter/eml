@@ -386,7 +386,7 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
   - 見直す条件: 多くのファイルを同時に開くスクリプトが出て、上限の外の量が問題になったとき。
 - `read_into`: Hostの読みを、一意な`Bytes`の空きに直接書くextern。`FileIn`と標準入力の全部の読みが、`Vec`に読んでからヒープへ写す2回目の写しを省く ([オブジェクトモデル](../spec/object-model.md)の「読み手」)。約束は次のとおりにする。`read_into(h, cap, at, file, control) -> Result<usize, Failure>`は、窓 (`8*(cap-1) - at`バイト) を1回0で埋めてから読み、窓より大きい`n`を返すHostの読み手を断り (`Failure::Io(Other)`。そういう読み手のMiriのテストを置く)、読んだバイトでghostの列を伸ばす。それを包む検証したループが、一意な物体を倍にして伸ばし (`eml_heap`の中だけの`bytes_grow`)、終わりか予算で止まる。信頼の一覧のT11の行になる。Cにbufferを埋めさせるFFIの行も、同じ下地 (一意な`Bytes`の空きを貸してから長さを書く) を使う
   - 後に回した理由: stableのRustは`read_buf`を持たず、読む前に空きを0で埋めるので、ヒープへ直接読んでも得は6〜10%に留まる。`bench/heap.sh`の`read-all-bytes`の差は、`Vec`からヒープへの2回目の写しと、`read_to_end`が空きを0で埋める費用である。78110541のcallgrindでは、emlの側の命令の67.6%が`memset`、31.9%が`memcpy`だった ([計測の基準](../implementation/benchmarks.md)の「予算を超えた行の既知の差」)。
-  - 見直す条件: ネイティブのコードで、`bench/heap.sh`の`read-all-bytes`がRustの`read_to_end`の1.3倍を超えたとき。この行はネイティブのコードが呼ぶのと同じ`eml_heap`の読みの道を測り、実時間では2.00倍で、この条件に当たっている ([計測の基準](../implementation/benchmarks.md)の「今の数値」の`bench/heap.sh`の表と「予算を超えた行の既知の差」)。実行系をemlに移す`sched-runtime-eml`を閉じるときに、emlの行として書き直す。
+  - 見直す条件: ネイティブのコードで、`bench/heap.sh`の`read-all-bytes`がRustの`read_to_end`の1.3倍を超えたとき。この行はネイティブのコードが呼ぶのと同じ`eml_heap`の読みの道を測り、実時間では1.84倍で、この条件に当たっている ([計測の基準](../implementation/benchmarks.md)の「今の数値」の`bench/heap.sh`の表と「予算を超えた行の既知の差」)。実行系をemlに移す`sched-runtime-eml`を閉じるときに、emlの行として書き直す。
 - `release`の一意でない道を安くすること: 残す子の形ごとに生成する関数、短いエントリ、または`Heap::release`を包むエントリにする
   - 後に回した理由: 実行の目に見える割合を`eml_rt_release`で使うのは、どの元の値も共有になるように作った`records_shared`だけで (実行の分の15.8%)、行を処理するスクリプトはこの道に届かない。道をインラインで展開すると、ロードの命令が`rbtree`と`std_map`で約46M、`upsert`で約22M増える ([計測の基準](../implementation/benchmarks.md)の「`release`の一意でない道とロード」)。その間の形は測っておらず、どれもエントリの約束か検証したコードに触れる。
   - 見直す条件: スクリプトか、emlで書いたコンパイラの自分自身のコンパイルが、実行の分の5%を超えて`eml_rt_release`で使うとき。または、上の`Heap::release`の2つの項目を取り上げるとき。
@@ -747,7 +747,7 @@ TLSとGUIをemlに移し、Rustの葉のstaticlibを消す。既定では`rust-k
   - 後に回した理由: 参照の数え方の査読が挙げた最適化で、効きをまだ測っていないので見送った。
   - 見直す条件: 冷たい呼び出しのまわりの退避が、`bench/run.sh`の呼び出し1回あたりの命令に現れるとき。
 - 熱いエントリから`catch_unwind`を外すこと
-  - 後に回した理由: `catch_unwind`の速い道に費用はない。`bench/heap.sh`の`entry-plain`と`entry-shim`の差は1億回の呼び出しで65命令で、1回あたり1命令に満たない ([計測の基準](../implementation/benchmarks.md)の「今の数値」)。
+  - 後に回した理由: `catch_unwind`の速い道に費用はない。`bench/heap.sh`の`entry-plain`と`entry-shim`の差は1億回の呼び出しで3命令で、1回あたり1命令に満たない ([計測の基準](../implementation/benchmarks.md)の「今の数値」)。
   - 見直す条件: 2つの行の差が、呼び出し1回あたり1命令以上になるとき。Rustのエントリがある間の項目で、`sched-runtime-eml`を閉じるときに、閉じるか書き直す。
 - externの行とCの関数の呼び出しの速い形: ハンドルのCのポインタをインラインで読むこと、エントリのABIから`unit`の引数を除くこと、地点を包みに渡すこと、`FloatMod`のためにlibmの`fmod`をimportすること、Cのポインタの引数の中身をインラインのずれで読むこと
   - 後に回した理由: どれも同じ呼び出しに2つ目の下ろし方を足すか、エントリが`eml_heap`の中に隠している配置の事実に頼る。呼ぶ行の費用は`call`1つで、`faults`の行ではそれにロード1つと分岐1つが加わる ([ネイティブの実行系](../spec/native.md)の「行の下ろし方」)。

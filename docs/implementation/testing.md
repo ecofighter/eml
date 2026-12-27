@@ -734,8 +734,10 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 
 | プロファイル | 平らな形の最大 | 上限の形の最大 |
 |---|---|---|
-| dev | 128 KiB | 912 KiB |
-| release | 96 KiB | 768 KiB |
+| dev | 144 KiB | 912 KiB |
+| release | 128 KiB | 768 KiB |
+
+平らな形の最大はどちらも`open_brackets`で、devでは余裕の規則の128 KiBを超える。ほかの平らな形の最大は、devの`cons_arms`の128 KiBと、releaseの`many_arms_nested`の96 KiBである。`open_brackets`がdevで要る大きさは守りの大きさでも144 KiBで、要素の数とともに増えない。
 
 `depth::guard::`、`depth::effects_limit::`、`depth::lir_limit::`、`depth::measure`は、`.config/nextest.toml`のoverrideで1つを10分で止める。
 
