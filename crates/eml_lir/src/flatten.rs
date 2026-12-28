@@ -61,8 +61,8 @@ struct Flattener<'a> {
     ret: Repr,
     /// 構造体の変数の葉。`unit` の位置も `()` として持ち、形の葉 (`Structs::leaves`) と同じ並びにする。
     leaves: FxHashMap<VarId, Vec<Atom>>,
-    /// 消した変数の置き換え先。構造体の`unpack`のフィールドと構造体の`drop`の結果と、戻らない呼び出しの構造体の
-    /// 束縛(1語の位置の使いを受ける`obj`の変数)と、構造体の箱を受ける`tobj`の変数(箱の`obj`の変数)である。
+    /// 消した変数の置き換え先。構造体の`unpack`のフィールドと構造体の`drop`の結果と、構造体の箱を受ける`tobj`の
+    /// 変数(箱の`obj`の変数)である。
     subst: FxHashMap<VarId, Atom>,
     /// 箱の `tobj` のフィールドから `unbox` で取り出した葉から、そのフィールドの変数。葉を箱に戻すときは `box` せずに
     /// フィールドの語を渡す。
@@ -455,14 +455,13 @@ impl<'a> Flattener<'a> {
         }
     }
 
-    /// 戻らない呼び出しの構造体の束縛。結果を `unr` の `obj` の変数で受け、葉をダミーの値で定義する。box の挿入は
-    /// この束縛の使いを変換しないので、1語の位置の使いが残りうる。その使いは受けた変数に置き換える。制御が届かない
-    /// ので、どちらも実行されない。葉のダミーは構造体の印によらず `unr` にする。使われない葉は Perceus が `decref` で
-    /// 手放し、V1 は `unr` でない変数の `decref` を拒むからである (docs/spec/lir.md の「開く」)。
+    /// 戻らない呼び出しの構造体の束縛。結果を`unr`の`obj`の変数で受け、葉をダミーの値で定義する。制御が届かないので、
+    /// 葉を使うコードは実行されない。葉のダミーは構造体の印によらず`unr`にする。使われない葉はPerceusが`decref`で
+    /// 手放し、V1は`unr`でない変数の`decref`を拒むからである (docs/spec/lir.mdの「開く」)。
     fn bind_never(&mut self, var: VarId, id: StructId, rhs: Rhs, out: &mut Vec<Stmt>) {
         let name = self.function.vars[var.0 as usize].name.clone();
-        let word = self.fresh(name.clone(), Repr::Obj, Mark::Unr);
-        out.push(Stmt::new(self.at, StmtKind::Let { var: word, rhs }));
+        let received = self.fresh(name.clone(), Repr::Obj, Mark::Unr);
+        out.push(Stmt::new(self.at, StmtKind::Let { var: received, rhs }));
         let leaves = self
             .structs
             .leaves(id)
@@ -491,7 +490,6 @@ impl<'a> Flattener<'a> {
             })
             .collect();
         self.leaves.insert(var, leaves);
-        self.subst.insert(var, Atom::Var(word));
     }
 
     fn never_returns(&self, call: &Call) -> bool {

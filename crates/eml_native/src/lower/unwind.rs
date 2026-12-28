@@ -480,7 +480,9 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
     }
 }
 
-/// 中断した呼び出しの結果と、巻き戻すフレームが返す仮の値。呼ぶ側は中断を見て、これを使わない。
+/// 中断した呼び出しの結果と、巻き戻すフレームが返す仮の値。呼ぶ側は中断を見て、これを使わない。数えないReprではそのReprの
+/// 値なので、読まれるダミーの葉にも使う (docs/spec/lir.md の「ダミーの値」)。数えるReprでは`()`で、誰も読まない所でだけ
+/// 正しい。
 pub(super) fn placeholder(b: &mut FunctionBuilder, repr: Repr) -> Value {
     match repr {
         Repr::Float => b.ins().f64const(0.0),

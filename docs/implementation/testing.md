@@ -476,11 +476,13 @@ eml debug lir  --after boxing|flatten|contract|borrow|dispatch|perceus|reuse [--
 
 ## 継ぎ目のテスト
 
-LIRのテキストがどんなバイト列でも、`eml_lir::text::read`と`Trusted::new`はpanicしない。verifierを通ったプログラムは、`eml_aot::object`でもpanicしない([LIR](../spec/lir.md)の「verifier」)。これを、コンパイルしたプログラムのテキストを変えて確かめる。`crates/eml_cli/tests/seam.rs`の`mutate_and_lower`は、プログラムのテキストを書き、次の演算子で変え、変えたテキストを`read`、`Trusted::new`、`eml_aot::object`の順に流す。どれかが誤りを返せば、その変異はそこで終わる。
+LIRのテキストがどんなバイト列でも、`eml_lir::text::read`と`Trusted::new`はpanicしない。verifierを通ったプログラムは、`eml_aot::object`でもpanicしない([LIR](../spec/lir.md)の「verifier」)。これを、コンパイルしたプログラムのテキストを変えて確かめる。`crates/eml_cli/tests/seam.rs`の`mutate_and_lower`は、プログラムのテキストを書き、次の演算子で変え、変えたテキストを`read`、`Trusted::new`、`eml_aot::object`の順に流す。どれかが誤りを返せば、その変異はそこで終わる。ただし、verifierを通ったプログラムのコードをCraneliftが組めなければ(`BuildError::Module`)、panicと同じく失敗にする。devのビルドのCraneliftはCLIFの型を確かめるので、位置と違う機械の型の値を下ろす誤りがこれで見つかる。
 
 - バイト: 1バイトを消す、1バイトを重ねる、1バイトの1ビットを反転する。UTF-8でなくなったバイト列は置き換え文字で読む
 - 行: 関数の中の隣り合う2行を入れ替える、隣り合う2つの宣言(関数か表の行)を入れ替える、1行を消す
 - トークン: 変数、repr、呼ばれる関数、ブロックの札、`#N`と変数の`.N`の数を、同じ種類のほかのものか大きな数に替える。reprは、表の外の配置の構造体`#N{…}`にも替える
+- 並び: 引数か仮引数の並びを空にする
+- オペランド: 変数を、別の種類の定数(`()`、浮動小数点数、関数の値`&f`、タグ`#0`)に替える。`f`には、エントリでない引数のない関数があればそれを選ぶ
 
 演算子ごとに、当てられる地点をテキストの頭から並べ、そこから等しい間隔でk個を選ぶ。変異はプログラムとkだけで決まる。
 
@@ -488,7 +490,7 @@ LIRのテキストがどんなバイト列でも、`eml_lir::text::read`と`Trus
 
 大きさは2つある。
 
-- `seam::no_text_panics`はふだんの実行に入る。プログラムは`tests/ui/run/ffi/libm_sqrt.em`(Cの表)、`tests/ui/run/effects/effect_parameters.em`(節とエフェクト)、`tests/ui/run/par/pair_of_values.em`(浮動小数点数と文字列を返す`par`)の3つで、k = 4である。1つのプログラムでおよそ40の変異を流す。panicを捕まえないので、panicはその位置でテストを落とす
+- `seam::no_text_panics`はふだんの実行に入る。プログラムは`tests/ui/run/ffi/libm_sqrt.em`(Cの表)、`tests/ui/run/effects/effect_parameters.em`(節とエフェクト)、`tests/ui/run/par/pair_of_values.em`(浮動小数点数と文字列を返す`par`)の3つで、k = 4である。1つのプログラムでおよそ50の変異を流す。panicを捕まえないので、panicはその位置でテストを落とす
 - `front_corpus::no_text_panics`は`#[ignore]`を持ち、releaseで流す(`cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^front_corpus::/)'`)。プログラムは同じ3つと、`bench/*.em`のすべてと、`bench/compiler/compiler.em`で、k = 20である。panicの扱いを替えてpanicの位置を記録し、`catch_unwind`で次の変異へ進み、最後に違う位置ごとに1つの変異を挙げて落ちる。大域のpanicの扱いを替えるので、テストごとにプロセスを立てるnextestでだけ流す
 
 `front_corpus::`には、`--front`の道を本物のプロセスでコーパス全体に当てるテストも入る。どれも`#[ignore = "release corpus: …"]`を持ち、上のコマンドで流す。コーパスは`tests/ui`、`bench/`、`bench/compiler`で、stdだけを対象にしたプログラムは置かない。stdは、これらのプログラムが使う範囲で確かめる。

@@ -34,8 +34,8 @@ use std::cell::Cell;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::check::{
-    self, BlockShape, Cases, Context, Dominators, FnSummary, Landed, Site, Tables, TermShape,
-    boxed_scalars, clause_function, field_count, repr_names, shape,
+    self, BlockShape, Cases, Context, Dominators, FnSummary, Gives, Landed, Site, Tables,
+    TermShape, boxed_scalars, clause_function, field_count, repr_names, shape,
 };
 use crate::limits::within_limits;
 use crate::liveness;
@@ -304,11 +304,15 @@ fn variant_name(names: &FxHashSet<&str>, function: &LirFn) -> Result<(), String>
     Ok(())
 }
 
-/// 値として参照する関数は、捕獲より後ろの引数と結果が一様である。`clause` の印の関数は操作の ABI で呼ばれるので
-/// 除く (docs/spec/lir.md の「関数の ABI」)。表にない番号は本体の検査が報告する。
+/// 値として参照する関数は、捕獲より後ろに引数を1つ以上持ち、その引数と結果が一様である。`clause`の印の関数は操作のABIで
+/// 呼ばれるので除く (docs/spec/lir.mdの「関数の ABI」)。表にない番号と、`closure`の捕獲の数は、本体の検査が報告する。
 fn value_references(program: &Program, function: &LirFn) -> Result<(), String> {
     let check = |target: FnIdx, captured: usize| -> Result<(), String> {
         match program.functions.get(target.0 as usize) {
+            Some(callee) if callee.clause.is_none() && callee.params().is_empty() => Err(format!(
+                "`{}` is used as a value, but it takes no parameters",
+                callee.name
+            )),
             Some(callee) if callee.clause.is_none() && !uniform_beyond(callee, captured) => {
                 Err(format!(
                     "`{}` is used as a value with {captured} captures, but its later parameters and its result are not all uniform",
@@ -1192,7 +1196,7 @@ impl<'a> Checker<'a> {
                     ));
                 }
                 for &var in vars {
-                    self.cx.context_binding(var, None)?;
+                    self.cx.binding(var, Gives::Own)?;
                 }
                 self.check_call(owned, call, Receiver::Many(vars))?;
                 if reuse::may_yield(self.program, self.function, call) {
@@ -1436,10 +1440,13 @@ impl<'a> Checker<'a> {
             .enumerate()
             .filter(|(_, (_, skip))| **skip)
         {
+            // 変数、元のフィールド、新しいフィールドの語の種類が同じでなければならない。`unit`の変数は定数`()`で、
+            // `tobj`のフィールドの語ではない (docs/spec/lir.mdの「値の表現」)
             let kept = match arg {
                 Atom::Var(field) => self.origins[field.0 as usize].is_some_and(|origin| {
                     origin.value == source
                         && origin.ctor == from
+                        && self.function.repr(field).is_rc() == constructor.fields[index].is_rc()
                         && from_constructor.fields[origin.slot].is_rc()
                             == constructor.fields[index].is_rc()
                         && from_shape.positions[origin.slot] == shape.positions[index]
@@ -1791,7 +1798,7 @@ impl<'a> Checker<'a> {
         let entry_borrowed = self.entry_borrowed[value.0 as usize];
         let entry_backed = self.entry_backed[value.0 as usize] && !owned.contains(value);
         for (slot, field) in fields {
-            self.cx.context_binding(field, None)?;
+            self.cx.binding(field, Gives::Own)?;
             self.define(owned, field, site)?;
             owned.set(field, 0);
             self.entry_borrowed[field.0 as usize] = entry_borrowed;
@@ -2038,12 +2045,19 @@ impl<'a> Checker<'a> {
     }
 
     fn check_rhs(&self, owned: &mut Owned, var: VarId, rhs: &Rhs) -> Result<(), String> {
-        self.cx.context_binding(
+        self.cx.binding(
             var,
             match rhs {
-                Rhs::Prim(prim, _) => Some(prim.row().ret),
-                Rhs::Evidence { .. } => Some(Repr::Ev),
-                _ => None,
+                Rhs::ConstString(_) => Gives::Const,
+                Rhs::MakeClosure(target, _) => Gives::Closure(*target),
+                Rhs::Drop(_) => Gives::Drop,
+                Rhs::Prim(prim, _) => Gives::Context(prim.row().ret),
+                Rhs::Evidence { .. } => Gives::Context(Repr::Ev),
+                Rhs::Call(_)
+                | Rhs::Extern { .. }
+                | Rhs::Con { .. }
+                | Rhs::Box(_)
+                | Rhs::Unbox(_) => Gives::Own,
             },
         )?;
         match rhs {
@@ -2244,7 +2258,12 @@ impl<'a> Checker<'a> {
             }
             // `apply` の結果は一様な `tobj` である。関数の値は型変数の位置なので、結果の印はいつも `poly` で、どの受け手
             // とも合う (docs/spec/lir.md の「関数の ABI」)
-            Call::Apply { .. } => Some(vec![(Repr::TObj, Mark::Poly)]),
+            Call::Apply { args, .. } => {
+                self.cx.apply_arguments(args, || {
+                    self.call_text(call, matches!(receiver, Receiver::Tail))
+                })?;
+                Some(vec![(Repr::TObj, Mark::Poly)])
+            }
             // 組は実行系が子の一様な結果を2つの`tobj`のフィールドに入れて作るので、結果は`obj`である。子の値の型は
             // 型変数の位置なので、印は`apply`と同じく`poly`である (docs/spec/lir.mdの「LIRの命令」)
             Call::Par { pair, .. } => {

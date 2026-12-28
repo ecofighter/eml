@@ -19,6 +19,7 @@ use super::audit::Audit;
 use super::consts::Datum;
 use super::function::FnLower;
 use super::kind;
+use super::unwind;
 use crate::abi::clif;
 use crate::mem;
 use crate::origins::Role;
@@ -290,18 +291,18 @@ impl<M: Module> FnLower<'_, '_, M> {
         self.call_entry("eml_rt_drop_token", &[tok]);
     }
 
-    /// `let (fields) = unbox value ctor`。欄は箱から借りる。箱がダミー (`BigInt`) なら、数える葉には箱の語を、生の葉には
-    /// ビット列0を置く。呼び出しの結果を受け直す`unbox`は中断の確かめの前にあり、ダミーを受けうるためである
-    /// (docs/spec/native.md の「データ」、docs/spec/object-model.md の「ダミーの値」)。
+    /// `let (fields) = unbox value ctor`。欄は箱から借りる。箱がダミー (`BigInt`) なら、数える葉には箱の語を、ほかの葉には
+    /// 配置が宣言したReprの値 (`0`、`0.0`、`#0`、`()`) を置く。呼び出しの結果を受け直す`unbox`は中断の確かめの前にあり、
+    /// ダミーを受けうるためである (docs/spec/native.md の「データ」、docs/spec/object-model.md の「ダミーの値」)。
     pub(super) fn unbox_struct(&mut self, value: VarId, ctor: Ctor, fields: &[Option<VarId>]) {
         let w = self.var(value);
         let layout_ctor = self.layout_ctor(ctor);
         let shape = self.callees.shape(ctor);
-        let leaves: Vec<(VarId, u32, bool)> = fields
+        let leaves: Vec<(VarId, u32, Repr)> = fields
             .iter()
             .zip(&shape.positions)
             .zip(&layout_ctor.fields)
-            .filter_map(|((&field, &position), repr)| field.map(|f| (f, position, repr.is_rc())))
+            .filter_map(|((&field, &position), &repr)| field.map(|f| (f, position, repr)))
             .collect();
         let dummy = self.cold_block();
         let object = self.b.create_block();
@@ -319,14 +320,11 @@ impl<M: Module> FnLower<'_, '_, M> {
         self.b.switch_to_block(dummy);
         let placeholders: Vec<BlockArg> = leaves
             .iter()
-            .zip(&types)
-            .map(|(&(_, _, rc), &ty)| {
-                BlockArg::Value(if rc {
+            .map(|&(_, _, declared)| {
+                BlockArg::Value(if declared.is_rc() {
                     w
-                } else if ty == types::F64 {
-                    self.b.ins().f64const(0.0)
                 } else {
-                    self.b.ins().iconst(ty, 0)
+                    unwind::placeholder(&mut self.b, declared)
                 })
             })
             .collect();
@@ -500,9 +498,9 @@ impl<M: Module> FnLower<'_, '_, M> {
 
     /// `switch`。`int`の値とタグは、パターンが1つのcaseがちょうど2つで鍵が隣り合えば等値の比較と分岐2回で、
     /// そうでなければ`cranelift_frontend::Switch`で比べ、文字列は定数とパターンの順に比べる。caseのどのパターンも
-    /// そのcaseの行き先へ進む。定数のscrutineeは、コンパイルの時点で行き先を決める。`default`のない`switch`で合う
-    /// caseがなければ、配置のコンストラクタをすべて覆うタグの`switch`はtrapし、ほかは`eml_rt_no_case`を呼ぶ
-    /// (docs/spec/native.mdの「関数の形」)。
+    /// そのcaseの行き先へ進む。caseがなければ、scrutineeを読まずに`default`へ進む。定数のscrutineeは、コンパイルの時点で
+    /// 行き先を決める。`default`のない`switch`で合うcaseがなければ、配置のコンストラクタをすべて覆うタグの`switch`はtrapし、
+    /// ほかは`eml_rt_no_case`を呼ぶ (docs/spec/native.mdの「関数の形」)。
     pub(super) fn switch(
         &mut self,
         scrutinee: Atom,
@@ -510,6 +508,13 @@ impl<M: Module> FnLower<'_, '_, M> {
         cases: &[Case],
         default: Option<BlockId>,
     ) {
+        let Some(first) = cases.first().map(|case| case.patterns[0]) else {
+            // 比べるcaseがなければscrutineeはどの値でもよいので、種類で分ける前に進む
+            // (docs/spec/lir.mdの「ブロックの列」)
+            let target = default.expect("the verifier gives a switch without cases a default");
+            self.b.ins().jump(self.blocks[target.0 as usize], &[]);
+            return;
+        };
         let key = |pattern: CasePattern| match pattern {
             CasePattern::Int(n) => n,
             CasePattern::Tag(tag) => i64::from(tag),
@@ -528,12 +533,9 @@ impl<M: Module> FnLower<'_, '_, M> {
                 (missing, Some(missing))
             }
         };
-        match cases.first().map(|case| case.patterns[0]) {
-            None => {
-                self.b.ins().jump(otherwise, &[]);
-            }
-            Some(CasePattern::String(_)) => self.string_switch(var, cases, otherwise),
-            Some(pattern) => {
+        match first {
+            CasePattern::String(_) => self.string_switch(var, cases, otherwise),
+            pattern => {
                 let value = match pattern {
                     CasePattern::Tag(_) => self.tag(var),
                     _ => self.var(var),

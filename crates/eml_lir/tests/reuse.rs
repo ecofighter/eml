@@ -82,6 +82,31 @@ fn bump(x.0: obj) -> obj {
 }
 
 #[test]
+fn a_unit_variable_over_a_tobj_field_is_written() {
+    // u は定数`()`で、フィールドの語ではないので書く。m はフィールドの語なので書かない
+    let text = "\
+layout V { V(tobj, tobj) }
+entry keep
+fn keep(x.0: obj) -> obj {
+  unpack x.0 V #0(u.1: unit, m.2: tobj)
+  release x.0 V #0(_, m.2)
+  let d.3: obj = con V #0(u.1, m.2)
+  return d.3
+}
+";
+    insta::assert_snapshot!(reuse_text(text), @"
+    layout V { V(tobj, tobj) }
+    entry keep
+    fn keep(x.0: obj) -> obj {
+      unpack x.0 V #0(u.1: unit, m.2: tobj)
+      let r.3: token = release x.0 V #0(_, m.2)
+      let d.4: obj = con V #0(u.1, =m.2) reuse r.3 in place
+      return d.4
+    }
+    ");
+}
+
+#[test]
 fn another_constructor_of_the_same_size_rewrites_the_header() {
     // cons の箱を組の箱に使う。配置が違うので、ヘッダを書き直す
     let text = "\

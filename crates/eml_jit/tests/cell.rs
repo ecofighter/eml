@@ -237,11 +237,12 @@ fn a_fast_set_stores_and_releases_the_old_value() {
 
     block10:
         v28 = iconst.i64 1
-        return v28  ; v28 = 1
-
-    block6 cold:
         v29 = iconst.i64 1
         return v29  ; v29 = 1
+
+    block6 cold:
+        v30 = iconst.i64 1
+        return v30  ; v30 = 1
     }
     ");
 }
@@ -492,13 +493,14 @@ fn checked_calls_the_entries() {
 
     block3:
         v18 = call fn3(v0, v1, v2)
-        return v18
+        v19 = iconst.i64 1
+        return v19  ; v19 = 1
 
     block6 cold:
-        v19 = iconst.i64 2
-        call fn4(v0, v19)  ; v19 = 2
-        v20 = iconst.i64 1
-        return v20  ; v20 = 1
+        v20 = iconst.i64 2
+        call fn4(v0, v20)  ; v20 = 2
+        v21 = iconst.i64 1
+        return v21  ; v21 = 1
     }
     ");
 }

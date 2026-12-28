@@ -546,17 +546,19 @@ fn a_jump_with_a_constant_that_does_not_fit_is_rejected() {
 #[test]
 fn constants_fit_the_reprs_of_their_values() {
     // タグは `enum` にも、即値を持てる `tobj` にも入る。関数の値は `tobj` の即値である
-    let text = "\
+    let text = format!(
+        "\
 entry f
-fn f() -> unit {
-  jump b1(3, #1, #0, &f, ())
+fn f() -> unit {{
+  jump b1(3, #1, #0, &i, ())
 b1(n.0: int, e.1: enum, t.2: tobj, g.3: tobj, u.4: unit):
   decref t.2
   decref g.3
   return u.4
-}
-";
-    assert_eq!(check(text), Ok(()));
+}}
+{UNIFORM}"
+    );
+    assert_eq!(check(&text), Ok(()));
 }
 
 #[test]
@@ -718,10 +720,9 @@ fn a_returned_value_that_is_not_compatible_is_rejected() {
 }
 
 #[test]
-fn the_uses_of_a_never_binder_are_not_compared() {
-    // `never` の操作の `clause` の束縛の使いには制御が届かないので、互換の位置 (`return` の値、`jump` の実引数、
-    // 直接の呼び出しの引数、`closure` の引数、`apply` のオペランド、`tobj` のフィールド) で位置と比べない。縮約は、
-    // `f` の形をそのまま `tail clause` にする
+fn the_uses_of_a_never_binder_are_compared_after_the_boxing_pass() {
+    // boxの挿入より前は、互換の位置の使いを位置と比べない。変換が入った後の段では、ほかの変数と同じく比べる
+    // (docs/spec/lir.mdの「`never` の操作」)
     let text = "\
 layout Option { None, Some(tobj) }
 effect Fail { never fail(tobj) -> never }
@@ -764,8 +765,10 @@ fn q() -> tobj {
 }
 ";
     assert_eq!(check_lowered(text), Ok(()));
-    assert_eq!(check_scopes(text), Ok(()));
-    assert_eq!(check(text), Ok(()));
+    assert_eq!(
+        rejected_at_both_levels(text),
+        "`t.0` (int) is returned from a function that returns tobj in `f`"
+    );
 }
 
 #[test]
@@ -952,6 +955,62 @@ fn f() -> tobj {{
             "{OPTION}entry f\nfn f() -> tobj {{\n{body}}}\nfn g(a.0: tobj, b.1: unit) -> tobj {{\n  return a.0\n}}\n{UNIFORM}"
         );
         assert_eq!(check(&text), Ok(()));
+    }
+}
+
+#[test]
+fn a_function_value_takes_a_parameter() {
+    // 値の呼び出しは引数を1つ以上渡すので、引数のない関数は値にならない (docs/spec/lir.mdの「関数の ABI」)
+    for body in [
+        "  let t.0: tobj = apply &z(())\n  return t.0\n",
+        "  let p.0: obj = par (,) #0(&z, &z)\n  return p.0\n",
+        "  return &z\n",
+    ] {
+        let text = format!(
+            "layout (,) {{ (,)(tobj, tobj) }}\nentry f\nfn f() -> tobj {{\n{body}}}\nfn z() -> tobj {{\n  return ()\n}}\n"
+        );
+        assert_eq!(
+            rejected_at_both_levels(&text),
+            "`z` is used as a value, but it takes no parameters in `f`"
+        );
+    }
+}
+
+#[test]
+fn an_apply_passes_an_argument() {
+    let text = |body: &str| format!("entry f\nfn f() -> tobj {{\n{body}}}\n{UNIFORM}");
+    let bound = text("  let t.0: tobj = apply &i()\n  return t.0\n");
+    let message = "an apply passes no arguments in `f`";
+    assert_eq!(check_lowered(&bound), Err(message.to_string()));
+    assert_eq!(rejected_at_both_levels(&bound), message);
+    assert_eq!(
+        rejected_at_both_levels(&text("  tail apply &i()\n")),
+        "a tail apply passes no arguments in `f`"
+    );
+}
+
+#[test]
+fn a_const_a_closure_and_a_drop_bind_their_own_reprs() {
+    // 束縛のReprは命令だけで決まるので、互換なReprも受けない (docs/spec/lir.mdの「値の表現」)
+    for (body, message) in [
+        (
+            "  let q.0: tobj = const \"x\"\n  return q.0\n",
+            "`q.0` (tobj) is bound to a const, which gives obj in `f`",
+        ),
+        (
+            "  let q.0: obj = closure h(1)\n  return q.0\n",
+            "`q.0` (obj) is bound to a closure of `h`, which gives tobj in `f`",
+        ),
+        (
+            "  let q.0: tobj = drop 3\n  return q.0\n",
+            "`q.0` (tobj) is bound to a drop, which gives unit in `f`",
+        ),
+    ] {
+        let text = format!(
+            "entry f\nfn f() -> tobj {{\n{body}}}\nfn h(c.0: int, x.1: tobj) -> tobj {{\n  return x.1\n}}\n"
+        );
+        assert_eq!(check_lowered(&text), Err(message.to_string()));
+        assert_eq!(rejected_at_both_levels(&text), message);
     }
 }
 
@@ -2939,7 +2998,7 @@ fn a_never_clause_has_no_result_to_compare() {
     let text = "\
 effect Fail { never fail(tobj) -> never }
 entry f
-fn f() -> tobj {
+fn f() -> int {
   let t.2: int = clause Fail.fail(())
   return t.2
 }
@@ -4625,6 +4684,30 @@ fn f(x.0: obj lin) -> obj {{
                 .to_string()
         )
     );
+}
+
+/// `unit`の変数は定数`()`で、`tobj`のフィールドの語ではない。書かなければ箱に元の語が残り、新しい箱が数えていない参照を
+/// 持つ (docs/spec/lir.mdの「値の表現」)。
+#[test]
+fn a_skip_of_a_unit_variable_over_a_tobj_field_is_rejected() {
+    let text = "\
+layout V { V(tobj, tobj) }
+entry f
+fn f(x.0: obj) -> obj {
+  unpack x.0 V #0(u.1: unit, m.2: tobj)
+  let r.3: token = release x.0 V #0(_, m.2)
+  let d.4: obj = con V #0(=u.1, =m.2) reuse r.3 in place
+  return d.4
+}
+";
+    assert_eq!(
+        check(text),
+        Err(
+            "argument 0 of a con of `V` #0 is skipped, but `u.1` is not at the same position in the box of the token `r.3` in `f`"
+                .to_string()
+        )
+    );
+    assert_eq!(check(&text.replace("(=u.1, =m.2)", "(u.1, =m.2)")), Ok(()));
 }
 
 #[test]

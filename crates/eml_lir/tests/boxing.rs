@@ -320,34 +320,37 @@ fn a_never_clause_call_is_not_rebound() {
 }
 
 #[test]
-fn the_uses_of_a_never_clause_binder_are_not_converted() {
-    // `int` の束縛を `tobj` の位置 (一様な `apply` の引数と `tobj` の `ret` の `return`) へ渡しても `box` しない。使いには制御が
-    // 届かないからである
+fn the_uses_of_a_never_clause_binder_are_converted() {
+    // `int`の束縛を`tobj`の位置 (一様な`apply`の引数と`tobj`の`ret`の`return`) へ渡すときは、ほかの変数と同じく`box`する
+    // (docs/spec/lir.mdの「`never` の操作」)
     let text = "effect Fail { never fail(tobj) -> never }\nentry f\nyields fn f(s.2: obj, k.3: tobj) -> tobj {\n  let r.4: int = clause Fail.fail(s.2)\n  let t.5: tobj = apply k.3(r.4)\n  return t.5\n}\nyields fn g(s.2: obj) -> tobj {\n  let r.3: int = clause Fail.fail(s.2)\n  return r.3\n}\n";
     let shown = boxing_text(text);
     insta::assert_snapshot!(function(&shown, "f"), @"
     yields fn f(s.0: obj, k.1: tobj) -> tobj {
       let r.2: int = clause Fail.fail(s.0)
-      let t.3: tobj = apply k.1(r.2)
-      return t.3
+      let r.3: tobj = box r.2
+      let t.4: tobj = apply k.1(r.3)
+      return t.4
     }
     ");
     insta::assert_snapshot!(function(&shown, "g"), @"
     yields fn g(s.0: obj) -> tobj {
       let r.1: int = clause Fail.fail(s.0)
-      return r.1
+      let r.2: tobj = box r.1
+      return r.2
     }
     ");
 }
 
 #[test]
-fn the_result_of_exit_is_not_converted() {
-    // 戻らない extern の `int` の束縛を `tobj` を返す `return` に渡しても、受け直さず `box` もしない
+fn the_result_of_exit_is_converted_where_it_is_used() {
+    // 戻らないexternの`int`の束縛は受け直さないが、`tobj`を返す`return`へは、ほかの変数と同じく`box`して渡す
     let text = "entry f\nfn f(n.0: int) -> tobj {\n  let t.1: int = extern std.Prelude.exit(n.0)\n  return t.1\n}\n";
     insta::assert_snapshot!(function(&boxing_text(text), "f"), @"
     fn f(n.0: int) -> tobj {
       let t.1: int = extern std.Prelude.exit(n.0)
-      return t.1
+      let t.2: tobj = box t.1
+      return t.2
     }
     ");
 }

@@ -24,8 +24,8 @@ use crate::tail::tail_position_call;
 use crate::{Block, Call, CoreFn, Program, Rhs, StmtKind, TermKind};
 use eml_extern::RuntimeEntry;
 use eml_lir::check::{
-    BlockShape, Cases, Context, Dominators, FnSummary, MaskFault, Site, Tables, TermShape, shape,
-    with_tables,
+    BlockShape, Cases, Context, Dominators, FnSummary, Gives, MaskFault, Site, Tables, TermShape,
+    shape, with_tables,
 };
 use eml_lir::syntax::{effect_text, operation_text, prim_text};
 use eml_lir::{
@@ -327,7 +327,7 @@ impl<'a> Checker<'a> {
 
     fn define_all(&mut self, vars: &[VarId], site: Site) -> Result<(), String> {
         for &var in vars {
-            self.cx.context_binding(var, None)?;
+            self.cx.binding(var, Gives::Own)?;
             self.cx.define(var, site)?;
         }
         Ok(())
@@ -353,12 +353,15 @@ impl<'a> Checker<'a> {
     }
 
     fn check_rhs(&self, var: VarId, rhs: &Rhs) -> Result<(), String> {
-        self.cx.context_binding(
+        self.cx.binding(
             var,
             match rhs {
-                Rhs::Prim(prim, _) => Some(prim.row().ret),
-                Rhs::Evidence { .. } => Some(Repr::Ev),
-                _ => None,
+                Rhs::ConstString(_) => Gives::Const,
+                Rhs::MakeClosure(target, _) => Gives::Closure(*target),
+                Rhs::Drop(_) => Gives::Drop,
+                Rhs::Prim(prim, _) => Gives::Context(prim.row().ret),
+                Rhs::Evidence { .. } => Gives::Context(Repr::Ev),
+                Rhs::Call { .. } | Rhs::Extern { .. } | Rhs::Con { .. } => Gives::Own,
             },
         )?;
         match rhs {
@@ -504,8 +507,10 @@ impl<'a> Checker<'a> {
                 }
             }
             Call::Par { pair, .. } => self.cx.check_par_pair(*pair)?,
-            Call::Apply { .. }
-            | Call::Resume {
+            Call::Apply { args, .. } => {
+                self.cx.apply_arguments(args, || "an apply".to_string())?;
+            }
+            Call::Resume {
                 k: _,
                 arg: _,
                 state: _,

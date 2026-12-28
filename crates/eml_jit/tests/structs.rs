@@ -434,3 +434,135 @@ fn sum(s.0: {seg}) -> float {{
     // `box`は`sum`の変種の`float`の結果の2つで、`main`がどちらも開ける。入れ子の箱は`con`で作る
     assert_eq!((stats.boxes, stats.unboxes), (2, 2), "{stats:?}");
 }
+
+/// ダミーの箱の葉は、配置が宣言したReprの値である。数える葉は箱の語で、`int`は0、`float`は0.0、`enum`は`#0`、`unit`は`()`で
+/// ある。`unit`の葉を`tobj`の変数で名指しても (`unit`と`tobj`は互換である)、`unit`の変数で名指して`tobj`の位置へ渡しても、
+/// RCの命令は即値を見て何もしない (docs/spec/lir.mdの「ダミーの値」)。
+#[test]
+fn a_dummy_box_gives_every_leaf_a_value_of_its_repr() {
+    let text = |leaf: &str| {
+        format!(
+            "\
+layout Named {{ Named(obj, float, unit, int, enum, tobj) }}
+effect E {{ op(unit) -> unit }}
+entry main
+fn main() -> unit {{
+  let w.0: evv = prim evv_get()
+  dup w.0
+  let e.1: ev lin = evidence E((), w.0) [&op$entry]
+  let w.10: evv = prim evv_get()
+  let w.11: evv = prim evv_enter(w.10, e.1)
+  let u.12: unit = prim evv_set(w.11)
+  let r.2: tobj = apply &leave(())
+{leaf}
+  let bi.24: tobj = box i.22
+  decref bi.24
+  let bg.25: tobj = box g.23
+  decref bg.25
+  dup t.26
+  decref t.26
+  release unboxed r.2 Named #0(n.3, _, _, _, _, _)
+  decref n.3
+  let k.5: tobj = prim yield_cont_take()
+  decref k.5
+  let c.6: tobj = prim yield_finish()
+  decref c.6
+  let s.7: obj = extern \"core.Prelude.Show Float.show\"(x.4)
+  let u.8: unit = extern std.Prelude.println(s.7)
+  let s.9: obj = extern \"core.Prelude.Show Int.show\"(i.22)
+  let u.15: unit = extern std.Prelude.println(s.9)
+  let u.13: unit = prim evv_set(w.0)
+  let u.14: unit = drop e.1
+  return u.15
+}}
+fn leave(p.0: unit) -> obj {{
+  let u.5: unit = clause E.op(())
+  let d.2: obj = prim dummy()
+  return d.2
+}}
+internal clause E.op fn op$entry(e.0: cev, u.1: unit) -> unit {{
+  let u.2: unit = prim yield_to(e.0, (), ())
+  return ()
+}}
+"
+        )
+    };
+    let named_tobj = "  let (n.3: obj, x.4: float, a.20: tobj, i.22: int, g.23: enum, t.26: tobj) = unbox r.2 Named
+  dup a.20
+  decref a.20";
+    let named_unit = "  let (n.3: obj, x.4: float, a.20: unit, i.22: int, g.23: enum, t.26: tobj) = unbox r.2 Named
+  jump b1(a.20)
+b1(a.21: tobj):
+  decref a.21";
+    for leaf in [named_tobj, named_unit] {
+        let (out, stats) = run_lir_stats(&text(leaf));
+        stats.unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(out, "0.0\n0\n");
+    }
+}
+
+/// `unit`の変数を読むと、束縛した語によらず`()`である。`tobj`の欄を`unit`の変数で受けても、箱を手放した後にその変数から
+/// 参照は取り出せない (docs/spec/lir.mdの「値の表現」)。
+#[test]
+fn a_unit_variable_bound_to_a_tobj_field_reads_as_unit() {
+    let text = "\
+layout W { W(float, unit) }
+layout V { V(tobj, tobj) }
+entry main
+fn main() -> unit {
+  let w.0: obj = con W #0(1.5, ())
+  let v.1: obj = con V #0(w.0, ())
+  unpack v.1 V #0(l.2: unit, m.3: tobj)
+  decref v.1
+  jump b1(l.2)
+b1(a.4: tobj):
+  let n.5: obj = con W #0(2.5, ())
+  decref a.4
+  let m.6: obj = con W #0(3.5, ())
+  let (x.7: float, _) = unbox n.5 W
+  let t.8: obj = extern \"core.Prelude.Show Float.show\"(x.7)
+  let t.9: unit = extern std.Prelude.println(t.8)
+  decref n.5
+  decref m.6
+  return t.9
+}
+";
+    let (out, stats) = run_lir_stats(text);
+    stats.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(out, "2.5\n");
+}
+
+/// `tobj`の結果を`unit`の変数で受けると、その物体は手放されずに残る。変数を2回`tobj`の位置へ渡しても、渡るのは`()`で、
+/// 物体は2回手放されない (docs/spec/lir.mdの「値の表現」)。
+#[test]
+fn a_unit_variable_bound_to_a_tobj_result_leaks_it() {
+    let text = "\
+layout W { W(float, unit) }
+entry main
+fn main() -> unit {
+  let u.0: unit = call mk(())
+  jump b1(u.0, u.0)
+b1(a.1: tobj, b.2: tobj):
+  decref a.1
+  let n.3: obj = con W #0(2.5, ())
+  decref b.2
+  let m.4: obj = con W #0(3.5, ())
+  let (x.5: float, _) = unbox n.3 W
+  let t.6: obj = extern \"core.Prelude.Show Float.show\"(x.5)
+  let t.7: unit = extern std.Prelude.println(t.6)
+  decref n.3
+  decref m.4
+  return t.7
+}
+fn mk(p.0: unit) -> tobj {
+  let d.1: obj = con W #0(1.5, ())
+  return d.1
+}
+";
+    let (out, result) = crate::common::native::run_lir(text);
+    assert_eq!(out, "2.5\n");
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "memory leak: objects were not freed: 1 Data"
+    );
+}

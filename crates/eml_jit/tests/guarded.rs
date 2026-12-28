@@ -739,11 +739,12 @@ fn f(i.0: int, n.1: int) -> unit {
         jump block8(v24)
 
     block8(v18: i64):
-        return v18
-
-    block6 cold:
         v29 = iconst.i64 1
         return v29  ; v29 = 1
+
+    block6 cold:
+        v30 = iconst.i64 1
+        return v30  ; v30 = 1
     }
     ");
     insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_CheckIndex", 1), @"
@@ -803,13 +804,14 @@ fn f(i.0: int, n.1: int) -> unit {
         jump block6
 
     block9:
-        return v18
+        v23 = iconst.i64 1
+        return v23  ; v23 = 1
 
     block6 cold:
-        v23 = iconst.i64 2
-        call fn3(v0, v23)  ; v23 = 2
-        v24 = iconst.i64 1
-        return v24  ; v24 = 1
+        v24 = iconst.i64 2
+        call fn3(v0, v24)  ; v24 = 2
+        v25 = iconst.i64 1
+        return v25  ; v25 = 1
     }
     ");
 }
