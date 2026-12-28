@@ -1125,8 +1125,8 @@ fn clif<M: Module>(module: &M, symbols: &Symbols, func: &Function) -> String {
     shown.display().to_string()
 }
 
-/// `func`が名指すmoduleの関数かデータの物`name`の、名前で書いた形。`cranelift_module`は関数を名前空間0に、データを1に
-/// 置く。
+/// `func`が名指すmoduleの関数かデータの物`name`の、名前で書いた形。長いデータの物の名前は短い形で書く。
+/// `cranelift_module`は関数を名前空間0に、データを1に置く。
 fn symbol_name<M: Module>(
     module: &M,
     symbols: &Symbols,
@@ -1143,7 +1143,9 @@ fn symbol_name<M: Module>(
                 .function_name(&symbol)
                 .map_or_else(|| symbol.to_string(), str::to_string)
         }
-        1 => symbols.data_name(DataId::from_u32(user.index)).to_string(),
+        1 => symbols
+            .shown_data_name(DataId::from_u32(user.index))
+            .to_string(),
         namespace => unreachable!("cranelift_module has no namespace {namespace}"),
     };
     ExternalName::testcase(shown.as_bytes())

@@ -25,6 +25,10 @@ const HASHED: &str = "$$";
 /// 239バイト以下で、`CAP`に収まる。
 const TAIL: usize = 200;
 
+/// CLIFの文にそのまま書くデータの物の名前の長さの上限。文字列やマスクの名前は中身とともに伸びるので、これより長い名前は
+/// 短い形で書く (docs/spec/native.mdの「値と定数」)。
+const SHOWN: usize = 128;
+
 /// LIRの関数の名前の接頭辞。これで始まる名前の関数だけが`Linkage::Hidden`を持つ (docs/spec/native.mdの「記号の名前」)。
 const FUNCTION: &str = "f:";
 
@@ -132,6 +136,8 @@ pub struct Symbols {
     data: HashMap<String, DataId>,
     /// データの物の`DataId`ごとの名前。
     data_names: HashMap<DataId, String>,
+    /// `SHOWN`より長い名前を持つデータの物の、CLIFの文に書く形。
+    shown_names: HashMap<DataId, String>,
     /// コードが初めて名指したときに宣言する関数の宣言で見つけた、記号の重なり。下ろしの終わりに`clash`が返す。
     /// 返す前に下ろしが失敗すれば残るが、そのときの`State`は使えなくなっているので、次の下ろしがこれを読むことはない。
     pending: Option<Failure>,
@@ -232,6 +238,9 @@ impl Symbols {
             .declare_anonymous_data(writable, false)
             .unwrap_or_else(|error| panic!("a data object cannot be declared: {error}"));
         self.data.insert(name.clone(), id);
+        if name.len() > SHOWN {
+            self.shown_names.insert(id, shorten(&name));
+        }
         self.data_names.insert(id, name);
         id
     }
@@ -266,6 +275,13 @@ impl Symbols {
         &self.data_names[&id]
     }
 
+    /// データの物`id`のCLIFの文に書く名前。表示だけのもので、物を引くのには使わない。
+    pub fn shown_data_name(&self, id: DataId) -> &str {
+        self.shown_names
+            .get(&id)
+            .map_or_else(|| self.data_name(id), String::as_str)
+    }
+
     /// 宣言したデータの物と、その名前。宣言の順である。
     pub fn data_objects(&self) -> Vec<(&str, DataId)> {
         let mut objects: Vec<(&str, DataId)> = self
@@ -276,6 +292,13 @@ impl Symbols {
         objects.sort_by_key(|&(_, id)| id);
         objects
     }
+}
+
+/// 長いデータの物の名前の、CLIFの文に書く形`#<ハッシュ>:<頭>`。データの物の名前はどれも英字で始まるので、そのまま書く
+/// 名前とは重ならない。CLIFの文は追記したコードの比べにも使うので、頭が同じ名前はハッシュで分ける。
+fn shorten(name: &str) -> String {
+    let head = &name[..name.floor_char_boundary(SHOWN / 2)];
+    format!("#{:032x}:{head}", fnv1a128(name.as_bytes()))
 }
 
 /// 組んだアプリの根の名前で、記号でもある。実行系の記号と同じく`eml_`で始まるので、moduleが定義する関数の記号とも、
@@ -415,8 +438,8 @@ mod tests {
     use eml_extern::{CSignature, CType};
 
     use super::{
-        CAP, Failure, HASHED, PREFIX, Symbols, TAIL, bridge, fnv1a128, name, plain, symbol,
-        unescape,
+        CAP, Failure, HASHED, PREFIX, SHOWN, Symbols, TAIL, bridge, fnv1a128, name, plain, string,
+        symbol, unescape,
     };
 
     /// ハッシュの形の記号の、`eml$`と印の後のハッシュの16進32桁と、その後ろ。
@@ -690,6 +713,34 @@ mod tests {
         assert_eq!(lazy.declare_lazily(&mut module, "d", &two), first);
         assert_eq!(clash(lazy.clash().expect_err("a clash")), expected("d"));
         assert!(lazy.clash().is_ok());
+    }
+
+    #[test]
+    fn a_long_data_name_is_shown_as_its_hash_and_head() {
+        let mut module = Declarations::new();
+        let mut symbols = Symbols::default();
+        let mut shown = |name: &str| {
+            let id = symbols.data(&mut module, name.to_string(), false);
+            // 表示の形はCLIFの文だけのもので、データの物の名前は切らない
+            assert_eq!(symbols.data_name(id), name);
+            symbols.shown_data_name(id).to_string()
+        };
+        let hashed = |name: &str, head: &str| format!("#{:032x}:{head}", fnv1a128(name.as_bytes()));
+        let whole = string(&"a".repeat(SHOWN - 2));
+        assert_eq!(whole.len(), 128);
+        assert_eq!(shown(&whole), whole);
+        let long = string(&"a".repeat(SHOWN - 1));
+        assert_eq!(shown(&long), hashed(&long, &long[..64]));
+        // 頭が同じ2つの長い名前は、ハッシュで分かれる
+        let other = string(&format!("{}b", "a".repeat(SHOWN - 2)));
+        assert_eq!(long[..64], other[..64]);
+        assert_ne!(shown(&long), shown(&other));
+        // 中身が表示の形の文字列の定数は、別の表示になる
+        let form = shown(&long);
+        assert_ne!(shown(&string(&form)), form);
+        // 頭は文字を切らない。`s:`の後の3バイトの文字は、64バイトに20文字と残り2バイトで入る
+        let wide = string(&"記".repeat(SHOWN));
+        assert_eq!(shown(&wide), hashed(&wide, &string(&"記".repeat(20))));
     }
 
     #[test]
