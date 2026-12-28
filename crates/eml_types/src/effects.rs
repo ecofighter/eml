@@ -224,6 +224,11 @@ impl EffectSet {
         self.select(|node| node.multiplicity == Multiplicity::Multi)
     }
 
+    /// 異なるエフェクトとその数を、正規順に並べる。
+    pub fn counts(&self) -> impl Iterator<Item = (EffectId, u32)> + '_ {
+        self.leaves().map(|leaf| (leaf.effect, leaf.count))
+    }
+
     /// 異なるエフェクトを正規順に並べる。
     pub fn iter(&self) -> impl ExactSizeIterator<Item = EffectId> + '_ {
         Effects {
@@ -297,9 +302,7 @@ impl Hash for EffectSet {
 
 impl std::fmt::Debug for EffectSet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_map()
-            .entries(self.leaves().map(|leaf| (leaf.effect, leaf.count)))
-            .finish()
+        f.debug_map().entries(self.counts()).finish()
     }
 }
 

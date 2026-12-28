@@ -137,7 +137,7 @@ fn int_constants_are_boxed_and_other_constants_pass_as_they_are() {
     let text = format!("{HIDE}{text}");
     insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Boxing), "entry$main"), @r#"
     fn entry$main() -> unit {
-      let t.0: Box{tobj} = call "hide@#29c654b2da42db65"(0)
+      let t.0: Box{tobj} = call "hide@#7a47c44c86c00dc6fd03a54916283e36"(0)
       unpack t.0 Box #0(count.1: tobj)
       let d.2: Four{int, unit, enum, tobj} = con Four #0(5, (), #1, &"id@[_]")
       let d.3: obj = box d.2

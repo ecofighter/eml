@@ -9,8 +9,8 @@ use eml_hir::{ClassId, EffectId, ModuleId, ModuleOrigin, Program as HirProgram, 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::program::versioned;
-use crate::fnv::Fnv;
-use eml_types::{Lin, RowTail, RowType, TypeId, TypeKind, TypeNames, TypeStore};
+use crate::name_hash::{Domain, Key};
+use eml_types::{EffectSet, Lin, RowTail, RowType, TypeId, TypeKind, TypeNames, TypeStore};
 
 /// 型、エフェクト、クラスの名前の表。2つのPrelude (`core.Prelude`と`std.Prelude`) のitemは修飾しない。2つは公開の
 /// 名前を共有しないので、素の名前でも1つに決まる。エントリのモジュールのitemは修飾しないが、Preludeの型、エフェクト、
@@ -24,7 +24,9 @@ pub(super) struct NameTable {
     /// 型のハッシュは`TypeStore`の項とこの表の名前だけで決まる。`TypeStore`は追記だけで (`StructTypes::new`と
     /// `substitute`は項を足すだけで、既存のidの`kind()`は変わらない)、idに覚えたハッシュは翻訳の間ずっと正しい。
     /// 呼び出しごとに覚え直すと、入れ子が1つずつ深くなる型引数の列で費用が2乗になる。
-    hashes: RefCell<FxHashMap<TypeId, u64>>,
+    hashes: RefCell<FxHashMap<TypeId, u128>>,
+    /// rowのエフェクトの集合ごとのハッシュ。多くの型が同じ集合を持つので、ラベルを読むのは集合ごとに1回だけにする。
+    sets: RefCell<FxHashMap<EffectSet, u128>>,
 }
 
 impl NameTable {
@@ -65,11 +67,29 @@ impl NameTable {
                 .collect(),
             unit,
             hashes: RefCell::default(),
+            sets: RefCell::default(),
         }
     }
 
     pub(super) fn class(&self, id: ClassId) -> &str {
         &self.classes[&id]
+    }
+
+    /// エフェクトの集合のハッシュ。混ぜるのはエフェクトの名前と数だけで、木の形や正規順の番号は混ぜない。それらは、
+    /// プログラムのほかの宣言で変わる。
+    fn set_hash(&self, effects: &EffectSet) -> u128 {
+        if let Some(&hash) = self.sets.borrow().get(effects) {
+            return hash;
+        }
+        let mut state = Key::new(Domain::Effects);
+        state.number(effects.iter().len() as u64);
+        for (effect, count) in effects.counts() {
+            state.text(&self.effects[&effect]);
+            state.number(u64::from(count));
+        }
+        let hash = state.finish();
+        self.sets.borrow_mut().insert(effects.clone(), hash);
+        hash
     }
 }
 
@@ -113,7 +133,7 @@ fn is_prelude(hir: &HirProgram, module: ModuleId) -> bool {
 /// 型引数の並びのハッシュ。名前の表示 (`TypeStore::display_name_bounded`) が上限を超えた instance の名前に使う。表示と
 /// 同じ情報 (item の名前、矢印の線形性、row、`Flexible` と `OpVar` の Kind) を混ぜ、`TypeId` の値は混ぜない。部分を
 /// 共有する型でも費用が表の大きさに比例するように、型ごとに1回だけ計算し、覚えたハッシュは`NameTable`に残す。
-pub(super) fn args_hash(store: &TypeStore, names: &NameTable, args: &[TypeId]) -> u64 {
+pub(super) fn args_hash(store: &TypeStore, names: &NameTable, args: &[TypeId]) -> u128 {
     // `Hasher`は`args_hash`を呼ばないので、借りは重ならない
     let mut memo = names.hashes.borrow_mut();
     let mut hasher = Hasher {
@@ -122,19 +142,18 @@ pub(super) fn args_hash(store: &TypeStore, names: &NameTable, args: &[TypeId]) -
         memo: &mut memo,
         stack: Vec::new(),
     };
-    let mut state = Fnv::new();
+    let mut state = Key::new(Domain::Args);
     state.number(args.len() as u64);
     for &arg in args {
-        let hash = hasher.hash(arg);
-        state.number(hash);
+        state.hash(hasher.hash(arg));
     }
-    state.0
+    state.finish()
 }
 
 struct Hasher<'a> {
     store: &'a TypeStore,
     names: &'a NameTable,
-    memo: &'a mut FxHashMap<TypeId, u64>,
+    memo: &'a mut FxHashMap<TypeId, u128>,
     /// 後順の歩きの作業。`false`の項はまだ子を積んでいない型で、`true`の項は子をすべて覚えた後に混ぜる型である。
     stack: Vec<(TypeId, bool)>,
 }
@@ -142,7 +161,7 @@ struct Hasher<'a> {
 impl Hasher<'_> {
     /// 型の深さは入力の大きさで決まるので、再帰せずに明示のスタックで後順に歩く(docs/implementation/architecture.mdの
     /// 「再帰してよいデータ」)。型を混ぜるのは子のハッシュをすべて覚えた後なので、ハッシュは子を混ぜる順だけで決まる。
-    fn hash(&mut self, root: TypeId) -> u64 {
+    fn hash(&mut self, root: TypeId) -> u128 {
         if let Some(&hash) = self.memo.get(&root) {
             return hash;
         }
@@ -190,8 +209,8 @@ impl Hasher<'_> {
     }
 
     /// 子のハッシュをすべて覚えた型を混ぜる。
-    fn mix(&self, id: TypeId) -> u64 {
-        let mut state = Fnv::new();
+    fn mix(&self, id: TypeId) -> u128 {
+        let mut state = Key::new(Domain::Type);
         match self.store.kind(id) {
             TypeKind::Con {
                 id: def,
@@ -201,7 +220,7 @@ impl Hasher<'_> {
                 state.number(0);
                 state.text(&self.names.ty(*def));
                 self.children(&mut state, args);
-                // row の型引数の数は型の名前で決まるので混ぜない
+                state.number(rows.len() as u64);
                 for row in rows {
                     self.row(&mut state, row);
                 }
@@ -217,10 +236,10 @@ impl Hasher<'_> {
                 ret,
             } => {
                 state.number(2);
-                state.number(self.memo[param]);
+                state.hash(self.memo[param]);
                 state.lin(*lin);
                 self.row(&mut state, row);
-                state.number(self.memo[ret]);
+                state.hash(self.memo[ret]);
             }
             TypeKind::Rigid(name) => {
                 state.number(3);
@@ -237,15 +256,14 @@ impl Hasher<'_> {
             }
             TypeKind::Error => state.number(6),
         }
-        state.0
+        state.finish()
     }
 
-    fn row(&self, state: &mut Fnv, row: &RowType) {
-        state.number(row.effects().len() as u64);
-        for (effect, args) in row.labels() {
-            state.text(&self.names.effect(effect));
-            self.children(state, args);
-        }
+    /// ラベルの型引数は、すべてのラベルの分を1つの並びとして混ぜる。どのラベルのものかは、集合のハッシュが決めるエフェクトの
+    /// 名前からわかる。型引数の数は名前で決まるためである。
+    fn row(&self, state: &mut Key, row: &RowType) {
+        state.hash(self.names.set_hash(row.effects()));
+        self.children(state, row.args());
         match &row.tail {
             None => state.number(0),
             Some(RowTail::Rigid(name)) => {
@@ -257,15 +275,15 @@ impl Hasher<'_> {
         }
     }
 
-    fn children(&self, state: &mut Fnv, children: &[TypeId]) {
+    fn children(&self, state: &mut Key, children: &[TypeId]) {
         state.number(children.len() as u64);
         for child in children {
-            state.number(self.memo[child]);
+            state.hash(self.memo[child]);
         }
     }
 }
 
-impl Fnv {
+impl Key {
     fn lin(&mut self, lin: Lin) {
         match lin {
             Lin::Unr => self.number(0),
@@ -312,6 +330,63 @@ mod tests {
         let (typed, diagnostics) = eml_types::check(&hir, &loaded.files);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         (hir, typed)
+    }
+
+    /// rowの集合のハッシュは、集合にないエフェクトの宣言と、ほかの集合によらない。前に置いた宣言は、`EffectId`と、正規順の
+    /// 番号と、集合の木の形と、節の番号を変える。
+    /// エフェクトの名前、同じラベルの数、型引数、型引数の順、末尾のどれが違っても、ハッシュは違う。
+    #[test]
+    fn a_row_hash_depends_only_on_its_own_labels() {
+        let hash = |others: &str, row: &str| {
+            let text = format!(
+                "{others}effect B where\n  b : Unit -> Unit\n\neffect C a where\n  c : a -> Unit\n\neffect D where\n  d : Unit -> Unit\n\nf : (Unit -> <{row}> Unit) -> Unit\nf g = ()\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\""
+            );
+            let (hir, typed) = checked(&text);
+            let ty = typed.decls[&function(&hir, "f")].ty;
+            args_hash(&typed.types, &NameTable::new(&hir), &[ty])
+        };
+        let others = "effect A where\n  a : Unit -> Unit\n\neffect BA where\n  ba : Unit -> Unit\n\neffect CA where\n  ca : Unit -> Unit\n\ng : (Unit -> <A, B, BA, CA, D> Unit) -> Unit\ng h = ()\n\n";
+        let rows = [
+            "",
+            "B",
+            "D",
+            "B, D",
+            "B, B, D",
+            "B, D, D",
+            "B, D | e",
+            "C Int",
+            "C Bool",
+            "C Int, C Bool",
+            "C Bool, C Int",
+            "B, C Int",
+        ];
+        let hashes = rows.map(|row| hash("", row));
+        assert_eq!(rows.map(|row| hash(others, row)), hashes);
+        assert_eq!(hash("", "D, B"), hashes[3]);
+        let distinct: FxHashSet<u128> = hashes.into_iter().collect();
+        assert_eq!(distinct.len(), rows.len());
+    }
+
+    /// 集合のハッシュは中身から求める。同じ型を別の検査が作ると、集合は等しくないが、ハッシュは同じである。
+    #[test]
+    fn a_set_of_another_check_has_the_same_hash() {
+        let text = "effect B where\n  b : Unit -> Unit\n\neffect C a where\n  c : a -> Unit\n\nf : (Unit -> <B, C Int> Unit) -> Unit\nf g = ()\n\nmain : Unit -> <IO> Unit\nmain () = println \"ok\"";
+        let (hir, first) = checked(text);
+        let (_, second) = checked(text);
+        let names = NameTable::new(&hir);
+        let f = function(&hir, "f");
+        let [one, two] = [&first, &second].map(|typed| {
+            let TypeKind::Fn { param, .. } = typed.types.kind(typed.decls[&f].ty) else {
+                panic!("`f` is a function");
+            };
+            let TypeKind::Fn { row, .. } = typed.types.kind(*param) else {
+                panic!("the argument of `f` is a function");
+            };
+            let hash = args_hash(&typed.types, &NameTable::new(&hir), &[typed.decls[&f].ty]);
+            (row.effects().clone(), names.set_hash(row.effects()), hash)
+        });
+        assert_ne!(one.0, two.0);
+        assert_eq!((one.1, one.2), (two.1, two.2));
     }
 
     fn function(hir: &eml_hir::Program, name: &str) -> ValueItem {

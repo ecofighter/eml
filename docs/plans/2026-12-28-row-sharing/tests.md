@@ -47,7 +47,7 @@ The three guards run `check`, every dump and the passes to LIR at their full siz
 - `eml_core_ir` `boxing::int_constants_are_boxed_and_other_constants_pass_as_they_are`.
 - `eml_core_ir` `instances::{a_closure_with_a_file_passed_as_a_type_variable_lowers, a_hash_name_does_not_depend_on_the_other_instances, a_hash_name_keeps_its_row_bits, a_long_shared_type_argument_gets_a_hash_name}`.
 - `eml_core_ir` `optimize::{a_clause_in_its_handlers_component_is_copied_after_its_rewrite, a_conditional_perform_passes_the_state_to_the_join, a_continuation_captures_its_live_variables, a_non_tail_put_is_specialized, a_pair_result_is_built_at_return, a_passing_result_is_received_in_the_shape_of_the_caller, a_stateful_handler_threads_its_state, a_struct_var_state_stays_a_struct, for_each_is_specialized, nested_handler_copies_do_not_depend_on_the_rest_of_the_program, nested_handlers_are_specialized_inside_out, nested_handlers_return_one_tuple, nested_vars_are_specialized_inside_out, passing_returns_a_tuple_struct}`.
-- `eml_cli` `bench::owned_variants`, `scaling::{a_cps_chain_of_int_continuations_keeps_the_stack_flat, a_tail_apply_from_lambda_to_lambda_grows_the_heap_only_by_its_closures}`. In the first of the two `scaling` tests the chain also ends one copy earlier, because the names are longer.
+- `eml_cli` `bench::owned_variants`, `scaling::{a_cps_chain_of_int_continuations_keeps_the_stack_flat, a_tail_apply_from_lambda_to_lambda_grows_the_heap_only_by_its_closures}`. In the first of the two `scaling` tests the last copy of the chain has a hashed name, because its key is now over 80 characters; the chain keeps its length.
 - The `@#` names in the hand-written LIR of `eml_lir/tests` are input and keep 16 digits.
 
 Units 1, 2, 4, 5 and 9 change no expected value.

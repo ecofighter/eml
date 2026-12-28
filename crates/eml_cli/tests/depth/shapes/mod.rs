@@ -299,7 +299,7 @@ shapes! {
     // 守りの大きさの`apply`の引数は`MAX_LIST`を超える
     branch_args => Shape { small: 1_024, guard_over: Some(Limit::Lir), growth: Some(Recorded(2_048, Both)), ..Shape::flat(flat::branch_args) },
     tuple_calls => Shape { growth: Some(Gated(65_536)), ..Shape::flat(flat::tuple_calls) },
-    // 次の10個の守りの大きさは、エフェクトの数の上限を1つ超える65,536である。131,072でも読み込みは同じ上限で断り、
+    // 次の11個の守りの大きさは、エフェクトの数の上限を1つ超える65,536である。131,072でも読み込みは同じ上限で断り、
     // `depth-guard`の時間だけが倍になる
     multi_lets => Shape { small: 1_024, guard: 65_536, guard_over: Some(Limit::Effects), growth: Some(Gated(16_384)), ..Shape::flat(flat::multi_lets) },
     wide_row_calls => Shape { small: 2_048, guard: 65_536, guard_over: Some(Limit::Effects), growth: Some(Gated(16_384)), ..Shape::flat(flat::wide_row_calls) },
@@ -311,6 +311,7 @@ shapes! {
     wide_row_half => Shape { small: 2_048, guard: 65_536, guard_over: Some(Limit::Effects), growth: Some(Gated(16_384)), ..Shape::flat(flat::wide_row_half) },
     wide_row_record => Shape { small: 2_048, guard: 65_536, guard_over: Some(Limit::Effects), growth: Some(Gated(16_384)), ..Shape::flat(flat::wide_row_record) },
     wide_row_instances => Shape { small: 1_024, guard: 65_536, guard_over: Some(Limit::Effects), growth: Some(Gated(16_384)), ..Shape::flat(flat::wide_row_instances) },
+    wide_row_nested => Shape { small: 1_024, guard: 65_536, guard_over: Some(Limit::Effects), growth: Some(Gated(16_384)), ..Shape::flat(flat::wide_row_nested) },
     // 守りの大きさを下げるのは、呼び出しごとの継続の関数がそれぞれ`mask`の行と`mask$[..]`の名前を書くので、LIRの
     // テキストがnの2乗で伸びるためである
     wide_row_live => Shape { small: 256, guard: 4_096, growth: Some(Gated(1_024)), ..Shape::flat(flat::wide_row_live) },

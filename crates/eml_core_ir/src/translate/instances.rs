@@ -990,7 +990,7 @@ fn instance_name(
         .filter(|inner| inner.chars().count() <= NAME_LIMIT);
     match inner {
         Some(inner) => format!("{base}@[{inner}]{suffix}"),
-        None => format!("{base}@#{:016x}{suffix}", args_hash(store, names, args)),
+        None => format!("{base}@#{:032x}{suffix}", args_hash(store, names, args)),
     }
 }
 

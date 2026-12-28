@@ -11,9 +11,9 @@ use eml_lir::{
 mod bound;
 mod builder;
 mod evidence;
-mod fnv;
 mod liveness;
 mod lowering;
+mod name_hash;
 mod optimize;
 mod pipeline;
 mod scc;

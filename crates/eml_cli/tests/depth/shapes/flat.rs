@@ -1475,6 +1475,18 @@ pub fn wide_row_method(n: usize) -> Source {
     ))
 }
 
+/// 幅の広いrowを型引数に持つ型を`n`段入れ子にした値。型はどの段でも違い、同じrowを持つ。その型で作るinstanceの名前は、
+/// 型をすべてハッシュする。
+pub fn wide_row_nested(n: usize) -> Source {
+    let row = joined(n, ", ", |k| format!("E{k}"));
+    let values = joined(n, "", |k| format!("  let t{} = H w t{k}\n", k + 1));
+    program(format!(
+        "{}data H <e> a = | H (Unit -> <e> Unit) a\n\n{}keep : a -> Unit\nkeep x = ()\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let t0 = ()\n{values}  keep t{n}\n  println \"ok\"\n",
+        effect_decls(n),
+        WIDE_CALLEE.replace("{row}", &row),
+    ))
+}
+
 const WIDE_CALLEE: &str = "w : Unit -> <{row}> Unit\nw () = ()\n\n";
 
 /// `first`番から1つおきの、`n`番までのラベルの並び。

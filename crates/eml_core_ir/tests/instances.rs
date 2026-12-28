@@ -24,12 +24,12 @@ fn instances_of_files(text: &str, modules: &[(&str, &str)], name: &str) -> Vec<S
         .collect()
 }
 
-/// `name@#` に16桁の小文字の16進数が続き、`suffix` で終わる名前か。
+/// `name@#` に32桁の小文字の16進数が続き、`suffix` で終わる名前か。
 fn is_hash_name(name: &str, base: &str, suffix: &str) -> bool {
     name.strip_prefix(&format!("{base}@#"))
         .and_then(|rest| rest.strip_suffix(suffix))
         .is_some_and(|hex| {
-            hex.len() == 16
+            hex.len() == 32
                 && hex
                     .chars()
                     .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
@@ -178,7 +178,10 @@ fn a_hash_name_keeps_its_row_bits() {
     text.push_str(&format!(
         "  let _ = tap f1 ask\n  f{n} 5\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (handle run () with\n    | ctl ask () k -> k 2))"
     ));
-    assert_eq!(instances_of(&text, "tap"), ["tap@#25dc3bd8ddbc9f49<e>"]);
+    assert_eq!(
+        instances_of(&text, "tap"),
+        ["tap@#9b1823c433f3d9eb6c9909c3b7c2712b<e>"]
+    );
 }
 
 /// `tap` を長い型引数で使うプログラム。`short` なら、その前に `Int` でも使う。
@@ -205,8 +208,11 @@ fn a_hash_name_does_not_depend_on_the_other_instances() {
     // いつも同じコードになる (docs/spec/core-ir.md の「変換の規則」)
     let alone = instances_of(&tap_program(false), "tap");
     let with_short = instances_of(&tap_program(true), "tap");
-    assert_eq!(alone, ["tap@#25dc3bd8ddbc9f49<e>"]);
-    assert_eq!(with_short, ["tap@[Int]<e>", "tap@#25dc3bd8ddbc9f49<e>"]);
+    assert_eq!(alone, ["tap@#9b1823c433f3d9eb6c9909c3b7c2712b<e>"]);
+    assert_eq!(
+        with_short,
+        ["tap@[Int]<e>", "tap@#9b1823c433f3d9eb6c9909c3b7c2712b<e>"]
+    );
 }
 
 #[test]
@@ -666,7 +672,7 @@ fn a_closure_with_a_file_passed_as_a_type_variable_lowers() {
         names,
         [
             "f@[Int]{1=main$lambda0, 2=shut_with/1}",
-            "f@#498bf0410c16bec3"
+            "f@#bc32d10686bf5c82d5716a3ec92a7e91"
         ]
     );
 }
