@@ -539,14 +539,16 @@ impl<'a> Planner<'a> {
                 || self.function.mark(var) == Mark::Lin)
     }
 
-    /// 引数`index`を書かないか。書かないのは、tokenの元の値を分解して束縛した変数で、語の種類と物理的な位置が元と
-    /// 同じものである。箱は中身を消さないので、その位置には同じ語が残っている。
+    /// 引数`index`を書かないか。書かないのは、tokenの元の値を分解して束縛した変数で、変数、元のフィールド、新しいフィールドの
+    /// 語の種類が同じで、物理的な位置も元と同じものである。箱は中身を消さないので、その位置には同じ語が残っている。`unit`の
+    /// 変数は定数`()`で、`tobj`のフィールドの語ではないので書く (docs/spec/lir.mdの「値の表現」)。
     fn skips_at(&self, token: &Token, shape: &Shape, args: &[Atom], index: usize) -> bool {
         let from = self.shape(token.ctor);
         match args[index] {
             Atom::Var(var) => self.splits.origin(var).is_some_and(|origin| {
                 origin.value == token.value
                     && origin.ctor == token.ctor
+                    && self.function.repr(var).is_rc() == scanned(shape, index)
                     && scanned(from, origin.slot) == scanned(shape, index)
                     && from.positions[origin.slot] == shape.positions[index]
             }),

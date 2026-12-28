@@ -1440,10 +1440,13 @@ impl<'a> Checker<'a> {
             .enumerate()
             .filter(|(_, (_, skip))| **skip)
         {
+            // 変数、元のフィールド、新しいフィールドの語の種類が同じでなければならない。`unit`の変数は定数`()`で、
+            // `tobj`のフィールドの語ではない (docs/spec/lir.mdの「値の表現」)
             let kept = match arg {
                 Atom::Var(field) => self.origins[field.0 as usize].is_some_and(|origin| {
                     origin.value == source
                         && origin.ctor == from
+                        && self.function.repr(field).is_rc() == constructor.fields[index].is_rc()
                         && from_constructor.fields[origin.slot].is_rc()
                             == constructor.fields[index].is_rc()
                         && from_shape.positions[origin.slot] == shape.positions[index]

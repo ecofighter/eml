@@ -4686,6 +4686,30 @@ fn f(x.0: obj lin) -> obj {{
     );
 }
 
+/// `unit`の変数は定数`()`で、`tobj`のフィールドの語ではない。書かなければ箱に元の語が残り、新しい箱が数えていない参照を
+/// 持つ (docs/spec/lir.mdの「値の表現」)。
+#[test]
+fn a_skip_of_a_unit_variable_over_a_tobj_field_is_rejected() {
+    let text = "\
+layout V { V(tobj, tobj) }
+entry f
+fn f(x.0: obj) -> obj {
+  unpack x.0 V #0(u.1: unit, m.2: tobj)
+  let r.3: token = release x.0 V #0(_, m.2)
+  let d.4: obj = con V #0(=u.1, =m.2) reuse r.3 in place
+  return d.4
+}
+";
+    assert_eq!(
+        check(text),
+        Err(
+            "argument 0 of a con of `V` #0 is skipped, but `u.1` is not at the same position in the box of the token `r.3` in `f`"
+                .to_string()
+        )
+    );
+    assert_eq!(check(&text.replace("(=u.1, =m.2)", "(u.1, =m.2)")), Ok(()));
+}
+
 #[test]
 fn a_skip_at_another_position_is_rejected() {
     let left = "  let d.5: obj = con P #0(=b.3, a.2) reuse r.4 in place\n  return d.5\n";
