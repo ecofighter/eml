@@ -235,7 +235,6 @@ fn argument(text: &str, close: char) -> &str {
 const ENCODERS: &[(&str, &str)] = &[
     ("eml_runtime::image::at_word", "encode at_word("),
     ("eml_runtime::image::sig_word", "encode sig_word("),
-    ("eml_runtime::image::mask_bytes", "encode mask_bytes("),
     ("eml_runtime::image::c_param_class", "encode c_param_class("),
     ("eml_runtime::image::c_ret_class", "encode c_ret_class("),
     ("eml_extern::CInt::code", "encode CInt::code("),

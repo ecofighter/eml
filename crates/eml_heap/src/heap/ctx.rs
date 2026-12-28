@@ -47,11 +47,14 @@ verus! {
 
 /// `evv_mask` の項目。エフェクト `effect` の evidence のうち、先に同じエフェクトの evidence が `keep` 個以上
 /// `keep + skip` 個未満あるものを除く (docs/spec/object-model.md の「実行文脈 `Ctx`」)。
+/// 生成したコードは`Image`の行をそのまま渡すので、並びを固定する。欄をこの順に置くのは、長い`mask`を読む命令を
+/// 増やさないためである。
+#[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MaskItem {
-    pub effect: u16,
     pub keep: u32,
     pub skip: u32,
+    pub effect: u16,
 }
 
 /// 検査モードだけで数える仕事の回数。

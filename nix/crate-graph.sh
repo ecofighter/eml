@@ -80,6 +80,7 @@ crates/eml_clink/src/lib.rs: pub use eml_extern::{CFunction, CHandleType, CLibra
 crates/eml_jit/src/lib.rs: pub use eml_runtime::image::Options;
 crates/eml_lir/src/lib.rs: pub use eml_extern::{FloatBits, Mark, OpRet, Repr, StructId};
 crates/eml_runtime/src/gui.rs: pub use eml_gui::{Backend, Script};
+crates/eml_runtime/src/image.rs: pub use eml_heap::MaskItem as MaskRow;
 crates/eml_runtime/src/lib.rs: pub use eml_heap as __rt;
 crates/eml_runtime/src/lib.rs: pub use eml_heap::{HostRef, IoDriver};
 crates/eml_runtime/src/lib.rs: pub use eml_sched::config::{CompileMode, Finished, RunConfig, RunStats, Seat};

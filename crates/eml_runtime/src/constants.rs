@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
-use eml_heap::{Control, Frozen, Heap, HeapError, Kind, MaskItem, Meta, Mode, Word, layout};
+use eml_heap::{Control, Frozen, Heap, HeapError, Kind, Meta, Mode, Word, layout};
 
 use crate::closures::code_word;
-use crate::image::{DATUM_EFFECT, DATUM_SIG, DatumRow};
+use crate::image::{DATUM_MASK, DatumRow, MaskRow, Slice};
 
 /// 中身で表した読み込み時の値1つ。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -75,29 +75,24 @@ fn static_closure<M: Mode>(heap: &mut Heap<M>, arity: u16, code: *const u8) -> W
 }
 
 /// runが物体にしない値のうち、行だけで決まるもの (`DATUM_EFFECT`、`DATUM_SIG`、`DATUM_MASK`の行) をそのslotに書く。
-/// エフェクトは番号そのものを、署名の語は語そのものを、マスクは項目を順に`MaskItem`として書く
-/// (docs/spec/native.mdの「`Image`」)。
+/// エフェクトは番号そのものを、署名の語は語そのものを、マスクは行の`items`の番地を書く
+/// (docs/spec/native.mdの「`Image`」)。番地は整数にせずポインタのまま書く。整数にするとprovenanceが失われ、slotから
+/// 読んだポインタで行を読めなくなるためである。
 ///
 /// # Safety
-/// `row.kind`は`DATUM_EFFECT`、`DATUM_SIG`、`DATUM_MASK`のどれかである。`row.slot`は、ほかの誰も使わない書ける領域で、
-/// 8にそろい、`DATUM_MASK`では`mask_bytes(row.items.len)`バイト、ほかでは1語である。`DATUM_MASK`の行の`items`は、
-/// 生きている行を指す。
+/// `row.kind`は`DATUM_EFFECT`、`DATUM_SIG`、`DATUM_MASK`のどれかである。`row.slot`は、ほかの誰も使わない書ける1語で、
+/// 8にそろう。`DATUM_MASK`では、`row`の指す行そのものもその`items`の指す項目も、このslotを読むコードが動きうる間、
+/// 動かず変わらない。
 pub(crate) unsafe fn write_raw(row: &DatumRow) {
-    if matches!(row.kind, DATUM_EFFECT | DATUM_SIG) {
-        // SAFETY: 呼ぶ側の約束
-        unsafe { row.slot.write(row.bits) };
-        return;
-    }
-    let first = row.slot.cast::<MaskItem>();
-    // SAFETY: 呼ぶ側の約束。slotは8にそろい、`MaskItem`のそろえはそれ以下である (`image.rs`)
-    for (i, item) in unsafe { row.items.as_slice() }.iter().enumerate() {
-        let item = MaskItem {
-            effect: item.effect,
-            keep: item.keep,
-            skip: item.skip,
-        };
-        // SAFETY: 呼ぶ側の約束。slotは`mask_bytes(items.len)`バイトである
-        unsafe { first.add(i).write(item) };
+    // SAFETY: 呼ぶ側の約束。slotは8にそろう書ける1語で、語もポインタも1語である
+    unsafe {
+        match row.kind {
+            DATUM_MASK => row
+                .slot
+                .cast::<*const Slice<MaskRow>>()
+                .write(&raw const row.items),
+            _ => row.slot.write(row.bits),
+        }
     }
 }
 
@@ -135,10 +130,8 @@ mod tests {
         Buffering, Checked, Control, Ctx, Fast, Heap, HostRef, Kind, Limits, StdHost, layout,
     };
 
-    use eml_heap::MaskItem;
-
     use super::{Built, Datum, build, empty_mut_array, write_raw};
-    use crate::image::{DATUM_EFFECT, DATUM_MASK, DatumRow, MaskRow, Slice, Str, mask_bytes};
+    use crate::image::{DATUM_EFFECT, DATUM_MASK, DatumRow, MaskRow, Slice, Str};
 
     fn ctx(control: &Arc<Control>) -> Ctx<Fast> {
         let host = StdHost::new(
@@ -203,8 +196,8 @@ mod tests {
         }
     }
 
-    /// エフェクトの行は番号そのものを1語に、項目が2つのマスクの行は項目を`MaskItem`として順に書く。slotはRustの
-    /// バッファなので、Miriが書く範囲とそろえを確かめる。
+    /// エフェクトの行は番号そのものを、マスクの行は自分の`items`の番地を書く。slotはRustのバッファなので、Miriが書く範囲と
+    /// そろえを確かめる。項目はslotから読んだポインタだけを通して読むので、Miriは番地のprovenanceも確かめる。
     #[test]
     fn raw_rows_are_written_in_place() {
         let mut effect = vec![0u64; 1];
@@ -220,7 +213,7 @@ mod tests {
                 skip: 2,
             },
         ];
-        let mut mask = vec![0u64; mask_bytes(items.len()).div_ceil(8)];
+        let mut mask = std::ptr::null::<Slice<MaskRow>>();
         let row = |kind, bits, slot, items| DatumRow {
             kind,
             bits,
@@ -229,29 +222,17 @@ mod tests {
             slot,
             items,
         };
-        // SAFETY: どちらのslotもこのテストのバッファで、8にそろい、種類の求める大きさがある
+        let masked = row(DATUM_MASK, 0, (&raw mut mask).cast(), Slice::new(&items));
+        // SAFETY: どちらのslotもこのテストのバッファで、8にそろう1語である。`masked`と`items`は、slotを読み終えるまで
+        // 動かず変わらない
         unsafe {
             write_raw(&row(DATUM_EFFECT, 5, effect.as_mut_ptr(), Slice::new(&[])));
-            write_raw(&row(DATUM_MASK, 0, mask.as_mut_ptr(), Slice::new(&items)));
+            write_raw(&masked);
         }
         assert_eq!(effect, [5]);
-        // SAFETY: `write_raw`が`MaskItem`を2つ書いた
-        let written = unsafe { std::slice::from_raw_parts(mask.as_ptr().cast::<MaskItem>(), 2) };
-        assert_eq!(
-            written,
-            [
-                MaskItem {
-                    effect: 3,
-                    keep: 0,
-                    skip: 1
-                },
-                MaskItem {
-                    effect: 7,
-                    keep: 1,
-                    skip: 2
-                },
-            ]
-        );
+        assert_eq!(mask, &raw const masked.items);
+        // SAFETY: slotは生きている`masked`の`items`を指す
+        assert_eq!(unsafe { (*mask).as_slice() }, items);
     }
 
     #[test]

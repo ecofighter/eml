@@ -7,7 +7,7 @@ use eml_heap::{Buffering, Ctx, Fast, Kind, MaskItem, Mode, StdHost, Word, layout
 use eml_io::Clock;
 use eml_runtime::image::{
     Census, DATUM_BIG_INT, DATUM_EFFECT, DATUM_FLOAT, DATUM_MASK, DATUM_STRING, DatumRow, Door,
-    Entrances, FnRow, Image, MaskRow, NO_EFFECT, NO_FILE, Options, SiteRow, Slice, Str, mask_bytes,
+    Entrances, FnRow, Image, MaskRow, NO_EFFECT, NO_FILE, Options, SiteRow, Slice, Str,
 };
 use eml_runtime::mode::Checked;
 use eml_runtime::run::{CALLER_HARD_MARGIN, LIMIT_HEADROOM_BYTES, STACK_HARD_MARGIN, run};
@@ -430,8 +430,8 @@ unsafe extern "C" fn read_slots(ctx: *mut std::ffi::c_void, _entry: *const u8, a
 fn data_slots_hold_immortal_objects() {
     let mut slots = [0u64; 4];
     let base = slots.as_mut_ptr();
-    // 物体にしない値も同じrunで書く。マスクのslotは項目の大きさだけのRustのバッファなので、AddressSanitizerが書く
-    // 範囲を確かめる
+    // 物体にしない値も同じrunで書く。マスクのslotは1語のRustのバッファなので、AddressSanitizerが書く範囲を
+    // 確かめる
     let items = [
         MaskRow {
             effect: 2,
@@ -444,7 +444,7 @@ fn data_slots_hold_immortal_objects() {
             skip: 3,
         },
     ];
-    let mut mask = vec![0u64; mask_bytes(items.len()).div_ceil(8)];
+    let mut mask = std::ptr::null::<Slice<MaskRow>>();
     let data = [
         DatumRow {
             kind: DATUM_STRING,
@@ -483,7 +483,7 @@ fn data_slots_hold_immortal_objects() {
             bits: 0,
             text: Str::new(""),
             code: std::ptr::null(),
-            slot: mask.as_mut_ptr(),
+            slot: (&raw mut mask).cast(),
             items: Slice::new(&items),
         },
     ];
@@ -497,8 +497,8 @@ fn data_slots_hold_immortal_objects() {
     run_with(&image, read_slots, &mut argv, false, options(Census::Check)).unwrap();
     assert_eq!(argv, [1, 1, 1, 1]);
     assert_eq!(slots[3], 6);
-    // SAFETY: runが`mask`に`MaskItem`を2つ書いた
-    let written = unsafe { std::slice::from_raw_parts(mask.as_ptr().cast::<MaskItem>(), 2) };
+    // SAFETY: runが`mask`に、生きている`data`の最後の行の`items`の番地を書いた
+    let written = unsafe { (*mask).as_slice() };
     assert_eq!(
         written,
         [

@@ -332,9 +332,15 @@ pub fn effect(text: &str) -> String {
     format!("e:{text}")
 }
 
-/// 項目のテキストの形が`text`のマスクのデータの物の名前 (docs/spec/native.mdの「エフェクト」)。
-pub fn mask(text: &str) -> String {
-    format!("m:{text}")
+/// マスクのデータの物の名前。`items`はエフェクトの名前の順に並べた (名前、`keep`、`skip`) で、1つを
+/// `<名前のバイト数>:<名前>@<keep>*<skip>`と書く。長さが名前の終わりを決めるので、名前がどの字を含んでも、違うマスクは
+/// 違う名前になる (docs/spec/native.mdの「エフェクト」)。
+pub fn mask(items: &[(&str, u32, u32)]) -> String {
+    let items: Vec<String> = items
+        .iter()
+        .map(|(effect, keep, skip)| format!("{}:{effect}@{keep}*{skip}", effect.len()))
+        .collect();
+    format!("m:{}", items.join(","))
 }
 
 /// エントリの署名`sig`の、imageだけの語のデータの物の名前。`w:ii..f$i`のようになる (docs/spec/native.mdの「`Image`」)。

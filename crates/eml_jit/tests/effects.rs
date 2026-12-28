@@ -1,4 +1,6 @@
 //! エフェクトの基本操作のテスト (docs/spec/native.mdの「エフェクト」)。
+use std::collections::BTreeSet;
+
 use eml_heap::{Ctx, Fast, Fault, HeapError, Word};
 use eml_jit::Arg;
 use eml_lir::{Prim, Repr, Step, Trusted};
@@ -7,14 +9,13 @@ use eml_runtime::{RunFault, RuntimeError};
 
 use crate::common::native::{
     Visit, Visits, agree, agree_source, call_visited, call_visited_at, clif, machine, native,
-    native_source, program, unverified, visit, visit_each,
+    native_source, parsed, program, trust, unverified, visit, visit_each,
 };
 
-/// 即値の数。`evv_mask`は項目の列とその長さ、`root_get`と`root_set`は番号である。
+/// 即値の数。`evv_mask`は項目の行の番地、`root_get`と`root_set`は番号である。
 fn immediates(prim: &Prim) -> usize {
     match prim.name() {
-        "evv_mask" => 2,
-        "root_get" | "root_set" => 1,
+        "evv_mask" | "root_get" | "root_set" => 1,
         _ => 0,
     }
 }
@@ -538,6 +539,55 @@ fn f(w.0: evv) -> unit {{
         ]]
     );
     assert_eq!(datum("A, B@1*2", unverified), (names, rows));
+}
+
+/// エフェクトの名前がどの字を含んでも、違うマスクは違うデータの物になる。メモリの中で作ったプログラムのエフェクトの名前は、
+/// テキストの字句に縛られない。名前が重なると、1つのプログラムの読み込みは断られ、後の追記は前の読み込みのslotを黙って
+/// 使い、違うマスクで動く。
+#[test]
+fn masks_under_awkward_effect_names_have_their_own_data() {
+    for (awkward, items) in [
+        ("A, B", "A, B"),
+        ("A@1", "A@1"),
+        ("A*2", "A*2"),
+        ("1:A", "A"),
+    ] {
+        let mut program = parsed(&format!(
+            "\
+effect A {{ a(unit) -> tobj }}
+effect B {{ b(unit) -> tobj }}
+effect C {{ c(unit) -> tobj }}
+mask #0 = [{items}]
+mask #1 = [C]
+entry main
+fn main() -> unit {{
+  return ()
+}}
+fn f(w.0: evv) -> unit {{
+  let m.1: evv = prim evv_mask[#0](w.0)
+  decref w.0
+  let n.2: evv = prim evv_mask[#1](m.1)
+  decref m.1
+  let u.3: unit = prim evv_set(n.2)
+  return u.3
+}}
+"
+        ));
+        program.effects[2].name = awkward.to_string();
+        let program = trust(program);
+        let mut machine = machine();
+        machine
+            .load(&program, &eml_test_support::link(&program))
+            .unwrap_or_else(|error| panic!("{awkward}: {error:?}"));
+        let names: BTreeSet<String> = machine
+            .data_symbols()
+            .into_iter()
+            .map(|(name, ..)| name)
+            .filter(|name| name.starts_with("m:"))
+            .collect();
+        machine.close();
+        assert_eq!(names.len(), 2, "{names:?}");
+    }
 }
 
 /// 2つのエフェクトを両方の順に宣言したプログラム。`f`は`A`の節の呼び出しで、`A`のevidenceの状態を読む。

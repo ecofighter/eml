@@ -3,8 +3,9 @@
 //! `root_set`だけで、失敗はすべて致命的である。
 #![allow(unsafe_code)]
 
-use eml_heap::{HeapError, MaskItem, Word};
+use eml_heap::{HeapError, Word};
 
+use crate::image::{MaskRow, Slice};
 use crate::worker;
 
 /// エフェクトの番号。65535は番号ではない (`Ctx::ev_new`の前提で、`+ 1`が0の印に回り込むため)。
@@ -53,15 +54,15 @@ crate::entries::table! {
         unsafe { ctx.evv_enter(l, e) }
     }
 
-    /// リスト`w`から`items`の項目に当たるevidenceを飛ばした`evv`を返す。
+    /// リスト`w`から`mask`の指す項目に当たるevidenceを飛ばした`evv`を返す。
     ///
     /// # Safety
-    /// `Ctx::evv_mask`の前提を守っている (docs/spec/object-model.mdの「基本操作の契約」)。加えて、`items`は
-    /// 生きている`MaskItem`を`n`個並べた領域の先頭で、`n`個の項目はこの呼び出しの間変わらない。
-    pub(crate) shim[Service] fn evv_mask(ctx, items: ptr, n: i64, w: evv) -> evv {
-        let n = usize::try_from(n).map_err(|_| HeapError::BadEvidence)?;
-        // SAFETY: 呼ぶ側の約束。生成したコードは`MaskItem`と同じ並びの行を、8に揃えた領域に置く
-        let items = unsafe { std::slice::from_raw_parts(items.cast::<MaskItem>(), n) };
+    /// `Ctx::evv_mask`の前提を守っている (docs/spec/object-model.mdの「基本操作の契約」)。加えて、`mask`は
+    /// `DATUM_MASK`の行の`items`を指す。その行も`items`の指す項目も、そのslotを読むコードが動きうる間、動かず変わらない
+    /// (docs/spec/native.mdの「データ」)。
+    pub(crate) shim[Service] fn evv_mask(ctx, mask: mask, w: evv) -> evv {
+        // SAFETY: 呼ぶ側の約束。この呼び出しはslotを読んだコードから来るので、行も項目も呼び出しの間生きている
+        let items = unsafe { (*mask.cast::<Slice<MaskRow>>()).as_slice() };
         // SAFETY: 呼ぶ側の約束
         unsafe { ctx.evv_mask(items, w) }
     }

@@ -20,8 +20,8 @@ use crate::constants::{self, Datum};
 use crate::enter::detached;
 use crate::exec::NativeExec;
 use crate::image::{
-    Census, DATUM_BIG_INT, DATUM_C, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_FN,
-    DATUM_MASK, DATUM_SIG, DATUM_STRING, DatumRow, Entrances, Image, Options,
+    CRow, Census, DATUM_BIG_INT, DATUM_C, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT,
+    DATUM_FN, DATUM_MASK, DATUM_SIG, DATUM_STRING, DatumRow, Entrances, Image, Options,
 };
 use crate::limits::{self, Bounds, Limit, Limits};
 use crate::loads::Loads;
@@ -75,8 +75,8 @@ pub(crate) fn caller_stack() -> Result<(usize, usize), RuntimeError> {
 ///
 /// # Safety
 /// `loads`のどの`Image`も、表は呼び出しの間生きていて変わらず、どの`Str`もUTF-8を持つ。どの`DatumRow.slot`も、ほかの
-/// 誰も使わない書ける領域で、8にそろい、`DATUM_MASK`の行では`mask_bytes(items.len)`バイト、ほかの行では1語である。
-/// `DATUM_MASK`の行の`items`は、生きている行を指す。呼び出しは、同じ`loads`のほかのrunと重ならない。
+/// 誰も使わない書ける1語で、8にそろう。`DATUM_MASK`の行は、行そのものもその`items`の指す項目も、そのslotを読むコードが
+/// 動きうる間、動かず変わらない。呼び出しは、同じ`loads`のほかのrunと重ならない。
 /// `entrances`のthunkと、それが呼ぶエントリ (`entries::<M>()`) は、どれもモード`M`のものである。
 /// `entrances.main.thunk`を`entrances.main.code`と`entrances.argv`で呼ぶことは、`loads`のためにコンパイルしたemlの
 /// コードへの正しい呼び出しであるか、そのコードの規則を守る代役を走らせる。`entrances.root_result`があれば、それを
@@ -506,13 +506,14 @@ fn stop_bit(error: &RuntimeError) -> Option<Stop> {
 }
 
 /// `image`の読み込み時の値を作り、どのslotも書く (docs/spec/native.mdの「`Image`」)。ヒープの種類の値は`constants::build`で
-/// `parent`を親に持つ塊の物体にしてその語を書き、エフェクトは番号そのものを、マスクは項目を`MaskItem`として書く。
+/// `parent`を親に持つ塊の物体にしてその語を書き、エフェクトは番号そのものを、マスクは行の`items`の番地を書く。
 /// `DATUM_C`の行には、`bits`を添字とする`image.c`の行の番地を書く。どの行もない添字なら、slotを1つも書かずに断る。
 /// 塊の鎖の新しい先頭を返す。新しい物体がなければ`parent`のままである。コードを動かすどのヒープも、動かす前に先頭を付ける。
 ///
 /// # Safety
 /// `image`の表は呼び出しの間生きている。`data`の文字列は正しく、どのslotも`run`の求めるとおりの、ほかの誰も使わない
-/// 書ける領域である。書く間にslotを読むコードはない。1回のrunでは、runごとに、そのrunのどのworkerのスレッドも始まる前に
+/// 書ける1語である。`DATUM_MASK`の行は、行そのものもその`items`の指す項目も、そのslotを読むコードが動きうる間、動かず
+/// 変わらない。書く間にslotを読むコードはない。1回のrunでは、runごとに、そのrunのどのworkerのスレッドも始まる前に
 /// 走る。1つの`Image`のrunは重ならない (`run`の約束) ので、workerのスレッドを始めることが、書いたslotをそのスレッドに
 /// 見せる。セッションでは読み込みごとに1回だけ、どのrunの外で走る (`Session::attach`の約束)。
 pub(crate) unsafe fn fill_data<M: Mode>(
@@ -523,12 +524,12 @@ pub(crate) unsafe fn fill_data<M: Mode>(
     // SAFETY: 呼ぶ側の約束
     let (data, c) = unsafe { (image.data.as_slice(), image.c.as_slice()) };
     // `DATUM_C`の`bits`は番地でなく添字なので、どのslotを書くより前に、どれも行を指すと確かめる
-    let rows: Vec<u64> = data
+    let rows: Vec<*const CRow> = data
         .iter()
         .filter(|row| row.kind == DATUM_C)
         .map(|row| {
             let row = usize::try_from(row.bits).ok().and_then(|i| c.get(i));
-            row.map(|row| (&raw const *row).addr() as u64)
+            row.map(|row| &raw const *row)
                 .ok_or_else(|| fault(RunFault::Internal("a C datum names no row of its image")))
         })
         .collect::<Result<_, _>>()?;
@@ -562,12 +563,13 @@ pub(crate) unsafe fn fill_data<M: Mode>(
         unsafe { row.slot.cast::<Word>().write(w) };
     }
     for row in data.iter().filter(raw) {
-        // SAFETY: 呼ぶ側の約束。行の種類は`DATUM_EFFECT`、`DATUM_SIG`、`DATUM_MASK`のどれかである
+        // SAFETY: 呼ぶ側の約束。行の種類は`DATUM_EFFECT`、`DATUM_SIG`、`DATUM_MASK`のどれかで、`row`は写しでなく
+        // `image`の表の行を指す
         unsafe { constants::write_raw(row) };
     }
     for (row, address) in data.iter().filter(|row| row.kind == DATUM_C).zip(rows) {
-        // SAFETY: 呼ぶ側の約束。slotは1語である
-        unsafe { row.slot.write(address) };
+        // SAFETY: 呼ぶ側の約束。slotは1語である。番地はprovenanceを保つためにポインタのまま書く
+        unsafe { row.slot.cast::<*const CRow>().write(address) };
     }
     Ok(built.region.or(parent))
 }

@@ -109,22 +109,15 @@ impl<M: Module> FnLower<'_, '_, M> {
     }
 
     /// `prim`のエントリが受ける即値と、それを置く基本操作の引数の中の位置。位置は`Ctx`のメソッドの引数の位置で、
-    /// 操作の添字だけがevidenceの後に来る。エフェクトの番号は`e:`の記号から、マスクの項目は`m:`の記号のアドレスとして
-    /// 渡し、コードはエフェクトの番号を即値として持たない (docs/spec/native.mdの「エフェクト」)。
+    /// 操作の添字だけがevidenceの後に来る。エフェクトの番号は`e:`の物から、マスクの項目の行の番地は`m:`の物から
+    /// ロードして渡し、コードはエフェクトの番号を即値として持たない (docs/spec/native.mdの「エフェクト」)。
     fn immediates(&mut self, prim: &Prim) -> (usize, Vec<Value>) {
         let constant = |fx: &mut Self, n: usize| {
             let n = i64::try_from(n).expect("an immediate fits in 63 bits");
             fx.b.ins().iconst(types::I64, n)
         };
         match prim {
-            &Prim::EvvMask(mask) => {
-                let items = self.callees.program.masks[mask].len();
-                // 項目のないマスクは0バイトのデータの物になる。`Trusted::new`のverifierはどのビルドでもそれを断り、
-                // この確かめは`Trusted::unverified`のプログラムにも成り立つ
-                assert!(items != 0, "`{}` masks no evidence", self.function.name);
-                let address = self.datum_address(Datum::Mask(mask));
-                (0, vec![address, constant(self, items)])
-            }
+            &Prim::EvvMask(mask) => (0, vec![self.datum_word(Datum::Mask(mask), types::I64)]),
             &Prim::RootGet(root) | &Prim::RootSet(root) => (0, vec![constant(self, root as usize)]),
             _ => (0, Vec::new()),
         }
