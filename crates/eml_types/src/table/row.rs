@@ -27,8 +27,8 @@ impl Table<'_> {
         EffectRow::new(effects, share(args), tail)
     }
 
-    /// 束縛済みのrow変数を展開したrow。変数ごとに覚えた結果を使うので、同じrowを何度読んでも、写すのはラベルの型引数
-    /// だけである。
+    /// 束縛済みのrow変数を展開したrow。変数ごとに覚えた結果を使うので、ラベルの型引数を写すのは、変数の手前と
+    /// 束縛先のどちらにも型引数があるときだけである。
     pub fn resolve_row(&self, row: &Row) -> Row {
         match row.tail {
             Tail::Var(var) if self.row_vars[var.0 as usize].binding.is_some() => {

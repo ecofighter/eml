@@ -3,7 +3,7 @@
 
 use crate::{Mark, Repr};
 
-/// 基本操作の種類と即値。エフェクトは`Program.effects`の番号である。`RootGet`と`RootSet`の即値は根の番号である。
+/// 基本操作の種類と即値。`RootGet`と`RootSet`の即値は根の番号である。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Prim {
     EvvGet,

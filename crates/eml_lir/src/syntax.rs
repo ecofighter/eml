@@ -916,8 +916,8 @@ impl<'t> Reader<'t> {
         Ok(())
     }
 
-    /// `[internal] [yields] [clause E.op] [uniform from N] fn name(params) -> repr {`を読む。エントリのブロックとラベルの付いた
-    /// ブロックの列が続く。
+    /// `[internal] [yields] [clause E.op] [uniform from N] fn name(params) -> repr {`を読む。エントリのブロックと
+    /// ラベルの付いたブロックの列が続く。
     pub fn function_header(&mut self, state: &mut FnState) -> Result<FnHeader, ReadError> {
         let internal = self.at_word("internal");
         if internal {

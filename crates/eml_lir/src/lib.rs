@@ -71,8 +71,7 @@ pub struct Program {
     pub structs: Structs,
     /// `mask`の表。`Atom::Mask`の番号が引く。
     pub masks: Masks,
-    /// エフェクトの表。添字は `Call::Clause` と基本操作の即値のエフェクトの番号で、HIR の `EffectId` の添字と同じで
-    /// ある。
+    /// エフェクトの表。添字は`Call::Clause`と`mask`の表の項目のエフェクトの番号で、HIRの`EffectId`の添字と同じである。
     pub effects: Vec<EffectInfo>,
     /// 表示用のパスの表。`Loc.file` と `Span.file` が添字で引く。
     pub files: Vec<String>,
