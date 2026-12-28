@@ -500,3 +500,69 @@ b1(a.21: tobj):
         assert_eq!(out, "0.0\n0\n");
     }
 }
+
+/// `unit`の変数を読むと、束縛した語によらず`()`である。`tobj`の欄を`unit`の変数で受けても、箱を手放した後にその変数から
+/// 参照は取り出せない (docs/spec/lir.mdの「値の表現」)。
+#[test]
+fn a_unit_variable_bound_to_a_tobj_field_reads_as_unit() {
+    let text = "\
+layout W { W(float, unit) }
+layout V { V(tobj, tobj) }
+entry main
+fn main() -> unit {
+  let w.0: obj = con W #0(1.5, ())
+  let v.1: obj = con V #0(w.0, ())
+  unpack v.1 V #0(l.2: unit, m.3: tobj)
+  decref v.1
+  jump b1(l.2)
+b1(a.4: tobj):
+  let n.5: obj = con W #0(2.5, ())
+  decref a.4
+  let m.6: obj = con W #0(3.5, ())
+  let (x.7: float, _) = unbox n.5 W
+  let t.8: obj = extern \"core.Prelude.Show Float.show\"(x.7)
+  let t.9: unit = extern std.Prelude.println(t.8)
+  decref n.5
+  decref m.6
+  return t.9
+}
+";
+    let (out, stats) = run_lir_stats(text);
+    stats.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(out, "2.5\n");
+}
+
+/// `tobj`の結果を`unit`の変数で受けると、その物体は手放されずに残る。変数を2回`tobj`の位置へ渡しても、渡るのは`()`で、
+/// 物体は2回手放されない (docs/spec/lir.mdの「値の表現」)。
+#[test]
+fn a_unit_variable_bound_to_a_tobj_result_leaks_it() {
+    let text = "\
+layout W { W(float, unit) }
+entry main
+fn main() -> unit {
+  let u.0: unit = call mk(())
+  jump b1(u.0, u.0)
+b1(a.1: tobj, b.2: tobj):
+  decref a.1
+  let n.3: obj = con W #0(2.5, ())
+  decref b.2
+  let m.4: obj = con W #0(3.5, ())
+  let (x.5: float, _) = unbox n.3 W
+  let t.6: obj = extern \"core.Prelude.Show Float.show\"(x.5)
+  let t.7: unit = extern std.Prelude.println(t.6)
+  decref n.3
+  decref m.4
+  return t.7
+}
+fn mk(p.0: unit) -> tobj {
+  let d.1: obj = con W #0(1.5, ())
+  return d.1
+}
+";
+    let (out, result) = crate::common::native::run_lir(text);
+    assert_eq!(out, "2.5\n");
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "memory leak: objects were not freed: 1 Data"
+    );
+}

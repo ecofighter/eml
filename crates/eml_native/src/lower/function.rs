@@ -281,9 +281,13 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
         (self.var(var), repr)
     }
 
-    /// `repr`の位置での`atom`の値。定数は使う所ごとに作る。
+    /// `repr`の位置での`atom`の値。定数は使う所ごとに作る。`unit`の変数は、束縛した語によらず定数`()`と読む。束縛した語は
+    /// 所有を数えない`tobj`の物体でありうるので、使うと数えていない参照が渡る (docs/spec/lir.md の「値の表現」)。
     pub fn atom(&mut self, atom: Atom, repr: Repr) -> Value {
         match atom {
+            Atom::Var(var) if self.function.repr(var) == Repr::Unit => {
+                self.b.ins().iconst(types::I64, mem::UNIT)
+            }
             Atom::Var(var) => self.var(var),
             Atom::Int(n) => self.b.ins().iconst(types::I64, n),
             Atom::Float(bits) => self.b.ins().f64const(bits.value()),

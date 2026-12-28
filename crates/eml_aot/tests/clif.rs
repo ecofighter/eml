@@ -180,11 +180,12 @@ fn entry$main() -> unit {
         jump block12
 
     block19:
-        return v42
-
-    block12 cold:
         v47 = iconst.i64 1
         return v47  ; v47 = 1
+
+    block12 cold:
+        v48 = iconst.i64 1
+        return v48  ; v48 = 1
     }
     ");
 }

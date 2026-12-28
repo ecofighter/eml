@@ -188,15 +188,16 @@ fn f(s.0: obj, t.1: obj) -> unit {
         jump block6
 
     block13:
-        return v23
+        v28 = iconst.i64 1
+        return v28  ; v28 = 1
 
     block10 cold:
         call fn2(v0, v2)
         jump block6
 
     block6 cold:
-        v28 = iconst.i64 1
-        return v28  ; v28 = 1
+        v29 = iconst.i64 1
+        return v29  ; v29 = 1
     }
     ");
 }
@@ -372,7 +373,8 @@ fn f(k.0: obj, s.1: obj, t.2: obj) -> unit {
         jump block18
 
     block18:
-        return v24
+        v36 = iconst.i64 1
+        return v36  ; v36 = 1
 
     block10 cold:
         call fn2(v0, v3)
@@ -383,8 +385,8 @@ fn f(k.0: obj, s.1: obj, t.2: obj) -> unit {
         jump block6
 
     block6 cold:
-        v36 = iconst.i64 1
-        return v36  ; v36 = 1
+        v37 = iconst.i64 1
+        return v37  ; v37 = 1
     }
     ");
 }
@@ -469,15 +471,16 @@ fn f(s.0: obj) -> unit {
         jump block6
 
     block12:
-        return v18  ; v18 = 1
+        v24 = iconst.i64 1
+        return v24  ; v24 = 1
 
     block8 cold:
         call fn2(v0, v1)
         jump block6
 
     block6 cold:
-        v24 = iconst.i64 1
-        return v24  ; v24 = 1
+        v25 = iconst.i64 1
+        return v25  ; v25 = 1
     }
     ");
 }
@@ -2460,7 +2463,8 @@ fn main() -> unit {
         jump block19
 
     block19:
-        return v35  ; v35 = 1
+        v50 = iconst.i64 1
+        return v50  ; v50 = 1
 
     block11 cold:
         call fn7(v0, v25)
@@ -2469,8 +2473,8 @@ fn main() -> unit {
         jump block6
 
     block6 cold:
-        v50 = iconst.i64 1
-        return v50  ; v50 = 1
+        v51 = iconst.i64 1
+        return v51  ; v51 = 1
     }
     ");
 }
