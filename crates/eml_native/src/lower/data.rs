@@ -19,6 +19,7 @@ use super::audit::Audit;
 use super::consts::Datum;
 use super::function::FnLower;
 use super::kind;
+use super::unwind;
 use crate::abi::clif;
 use crate::mem;
 use crate::origins::Role;
@@ -290,18 +291,18 @@ impl<M: Module> FnLower<'_, '_, M> {
         self.call_entry("eml_rt_drop_token", &[tok]);
     }
 
-    /// `let (fields) = unbox value ctor`。欄は箱から借りる。箱がダミー (`BigInt`) なら、数える葉には箱の語を、生の葉には
-    /// ビット列0を置く。呼び出しの結果を受け直す`unbox`は中断の確かめの前にあり、ダミーを受けうるためである
-    /// (docs/spec/native.md の「データ」、docs/spec/object-model.md の「ダミーの値」)。
+    /// `let (fields) = unbox value ctor`。欄は箱から借りる。箱がダミー (`BigInt`) なら、数える葉には箱の語を、ほかの葉には
+    /// 配置が宣言したReprの値 (`0`、`0.0`、`#0`、`()`) を置く。呼び出しの結果を受け直す`unbox`は中断の確かめの前にあり、
+    /// ダミーを受けうるためである (docs/spec/native.md の「データ」、docs/spec/object-model.md の「ダミーの値」)。
     pub(super) fn unbox_struct(&mut self, value: VarId, ctor: Ctor, fields: &[Option<VarId>]) {
         let w = self.var(value);
         let layout_ctor = self.layout_ctor(ctor);
         let shape = self.callees.shape(ctor);
-        let leaves: Vec<(VarId, u32, bool)> = fields
+        let leaves: Vec<(VarId, u32, Repr)> = fields
             .iter()
             .zip(&shape.positions)
             .zip(&layout_ctor.fields)
-            .filter_map(|((&field, &position), repr)| field.map(|f| (f, position, repr.is_rc())))
+            .filter_map(|((&field, &position), &repr)| field.map(|f| (f, position, repr)))
             .collect();
         let dummy = self.cold_block();
         let object = self.b.create_block();
@@ -319,14 +320,11 @@ impl<M: Module> FnLower<'_, '_, M> {
         self.b.switch_to_block(dummy);
         let placeholders: Vec<BlockArg> = leaves
             .iter()
-            .zip(&types)
-            .map(|(&(_, _, rc), &ty)| {
-                BlockArg::Value(if rc {
+            .map(|&(_, _, declared)| {
+                BlockArg::Value(if declared.is_rc() {
                     w
-                } else if ty == types::F64 {
-                    self.b.ins().f64const(0.0)
                 } else {
-                    self.b.ins().iconst(ty, 0)
+                    unwind::placeholder(&mut self.b, declared)
                 })
             })
             .collect();

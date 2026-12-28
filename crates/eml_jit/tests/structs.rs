@@ -434,3 +434,69 @@ fn sum(s.0: {seg}) -> float {{
     // `box`は`sum`の変種の`float`の結果の2つで、`main`がどちらも開ける。入れ子の箱は`con`で作る
     assert_eq!((stats.boxes, stats.unboxes), (2, 2), "{stats:?}");
 }
+
+/// ダミーの箱の葉は、配置が宣言したReprの値である。数える葉は箱の語で、`int`は0、`float`は0.0、`enum`は`#0`、`unit`は`()`で
+/// ある。`unit`の葉を`tobj`の変数で名指しても (`unit`と`tobj`は互換である)、`unit`の変数で名指して`tobj`の位置へ渡しても、
+/// RCの命令は即値を見て何もしない (docs/spec/lir.mdの「ダミーの値」)。
+#[test]
+fn a_dummy_box_gives_every_leaf_a_value_of_its_repr() {
+    let text = |leaf: &str| {
+        format!(
+            "\
+layout Named {{ Named(obj, float, unit, int, enum, tobj) }}
+effect E {{ op(unit) -> unit }}
+entry main
+fn main() -> unit {{
+  let w.0: evv = prim evv_get()
+  dup w.0
+  let e.1: ev lin = evidence E((), w.0) [&op$entry]
+  let w.10: evv = prim evv_get()
+  let w.11: evv = prim evv_enter(w.10, e.1)
+  let u.12: unit = prim evv_set(w.11)
+  let r.2: tobj = apply &leave(())
+{leaf}
+  let bi.24: tobj = box i.22
+  decref bi.24
+  let bg.25: tobj = box g.23
+  decref bg.25
+  dup t.26
+  decref t.26
+  release unboxed r.2 Named #0(n.3, _, _, _, _, _)
+  decref n.3
+  let k.5: tobj = prim yield_cont_take()
+  decref k.5
+  let c.6: tobj = prim yield_finish()
+  decref c.6
+  let s.7: obj = extern \"core.Prelude.Show Float.show\"(x.4)
+  let u.8: unit = extern std.Prelude.println(s.7)
+  let s.9: obj = extern \"core.Prelude.Show Int.show\"(i.22)
+  let u.15: unit = extern std.Prelude.println(s.9)
+  let u.13: unit = prim evv_set(w.0)
+  let u.14: unit = drop e.1
+  return u.15
+}}
+fn leave(p.0: unit) -> obj {{
+  let u.5: unit = clause E.op(())
+  let d.2: obj = prim dummy()
+  return d.2
+}}
+internal clause E.op fn op$entry(e.0: cev, u.1: unit) -> unit {{
+  let u.2: unit = prim yield_to(e.0, (), ())
+  return ()
+}}
+"
+        )
+    };
+    let named_tobj = "  let (n.3: obj, x.4: float, a.20: tobj, i.22: int, g.23: enum, t.26: tobj) = unbox r.2 Named
+  dup a.20
+  decref a.20";
+    let named_unit = "  let (n.3: obj, x.4: float, a.20: unit, i.22: int, g.23: enum, t.26: tobj) = unbox r.2 Named
+  jump b1(a.20)
+b1(a.21: tobj):
+  decref a.21";
+    for leaf in [named_tobj, named_unit] {
+        let (out, stats) = run_lir_stats(&text(leaf));
+        stats.unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(out, "0.0\n0\n");
+    }
+}
