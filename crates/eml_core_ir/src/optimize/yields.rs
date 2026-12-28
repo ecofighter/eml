@@ -250,10 +250,10 @@ mod tests {
                 "\
 effect E {{ never stop(tobj) -> never }}
 effect S {{ put(tobj) -> unit }}
+mask #0 = [E]
+mask #1 = [S]
 entry f
 fn f(c.0: tobj) -> int {{
-  mask #0 = [E]
-  mask #1 = [S]
   let t.1: int = mask #0 apply c.0(1)
   let u.2: int = mask #1 {second} c.0(2)
   return u.2

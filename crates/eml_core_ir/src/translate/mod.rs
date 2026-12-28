@@ -15,6 +15,7 @@ mod types;
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
+use std::rc::Rc;
 
 use eml_diagnostics::{FileId, SourceFiles, TextRange, TextSize};
 use eml_extern::Extern;
@@ -425,6 +426,8 @@ pub(crate) fn translate(
         .map(|(&entry, instance)| (entry, indices[instance.0]))
         .collect();
     builder.runtime = runtime;
+    // 同じ本体のinstanceは、同じ`mask`を使う
+    let mut body_masks: FxHashMap<FunctionId, Rc<[MaskRef]>> = FxHashMap::default();
     for (instance, &index) in instances.list.iter().zip(&indices) {
         let function = match &instance.kind {
             InstanceKind::Function(function) => function,
@@ -468,7 +471,10 @@ pub(crate) fn translate(
             .types
             .as_deref()
             .unwrap_or_else(|| typed.bodies.get(id).expect("every body is type-checked"));
-        let masks = masks(&mut builder, types);
+        let masks = body_masks
+            .entry(id)
+            .or_insert_with(|| masks(&mut builder, types))
+            .clone();
         let lifted = lifted_functions(hir, store, types, body, &mut builder);
         let references = references(body, &types.implicit_drops);
         let ret = (builder.repr(hir, store, ret), builder.mark(hir, store, ret));
@@ -581,7 +587,7 @@ pub(crate) fn translate(
 
 /// 本体の`mask`をプログラムの表に入れ、`BodyTypes::mask_table`の順の番号を返す。型検査は項目をラベルの正規順に
 /// 記録するので、ここでエフェクトの番号の順に並べる(docs/spec/core-ir.mdの「変換の規則」)。
-fn masks(builder: &mut ProgramBuilder, types: &BodyTypes) -> Vec<MaskRef> {
+fn masks(builder: &mut ProgramBuilder, types: &BodyTypes) -> Rc<[MaskRef]> {
     let ProgramBuilder { effects, masks, .. } = builder;
     let table = types.mask_table.iter();
     table

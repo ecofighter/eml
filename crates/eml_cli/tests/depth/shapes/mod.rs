@@ -312,7 +312,7 @@ shapes! {
     wide_row_record => Shape { small: 2_048, guard: 65_536, guard_over: Some(Limit::Effects), growth: Some(Gated(16_384)), ..Shape::flat(flat::wide_row_record) },
     wide_row_instances => Shape { small: 1_024, guard: 65_536, guard_over: Some(Limit::Effects), growth: Some(Gated(16_384)), ..Shape::flat(flat::wide_row_instances) },
     wide_row_nested => Shape { small: 1_024, guard: 65_536, guard_over: Some(Limit::Effects), growth: Some(Gated(16_384)), ..Shape::flat(flat::wide_row_nested) },
-    // 守りの大きさを下げるのは、呼び出しごとの継続の関数がそれぞれ`mask`の行と`mask$[..]`の名前を書くので、LIRの
+    // 守りの大きさを下げるのは、呼び出しごとの継続の関数がそれぞれ`mask$[..]`の名前を書くので、LIRの
     // テキストがnの2乗で伸びるためである
     wide_row_live => Shape { small: 256, guard: 4_096, growth: Some(Gated(1_024)), ..Shape::flat(flat::wide_row_live) },
     wide_row_missing => Shape { small: 2_048, expected: Outcome::Diagnostics(&["E2002"]), growth: Some(Gated(32_768)), ..Shape::flat(flat::wide_row_missing) },

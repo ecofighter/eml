@@ -8,7 +8,7 @@ use std::mem::discriminant;
 use eml_extern::{CFunction, Extern, ExternRef, FunctionRow};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::syntax::{REPRS, layout_text, operation_text, prim_text, repr_text};
+use crate::syntax::{REPRS, layout_text, mask_text, operation_text, prim_text, repr_text};
 use crate::{
     Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, Fields, FnIdx, Immediates, Layout,
     LayoutCtor, LayoutId, Mark, MaskItem, Masks, OpRet, Prim, Repr, StructId, StructShape, Structs,
@@ -508,43 +508,42 @@ pub struct Tables<'a> {
     pub structs: &'a Structs,
     pub effects: &'a [EffectInfo],
     pub masks: &'a Masks,
-    /// `masks`と同じ順の、項目の誤り。
-    pub mask_faults: &'a [Option<MaskFault>],
     pub strings: &'a [String],
     pub c_functions: &'a [CFunction],
     /// プログラムの関数と同じ順の、関数の要約。
     pub functions: &'a [FnSummary<'a>],
 }
 
-/// `mask`の項目の誤り。2つのIRのverifierが自分の文にする。
-#[derive(Clone, Copy)]
-pub enum MaskFault {
-    /// エフェクトの表にない番号。
-    UnknownEffect(u32),
-    Empty,
-    /// エフェクトの番号の真に昇順でない。
-    Unordered,
-    /// 何も飛ばさない項目のエフェクト。
-    SkipsNone(u32),
-}
-
-/// `mask`の項目は、空でなく、エフェクトの表の番号の真に昇順に並び、どれも1つ以上のhandlerを飛ばす。
-fn mask_fault(effects: &[EffectInfo], items: &[MaskItem]) -> Option<MaskFault> {
-    let unknown = |item: &&MaskItem| item.effect as usize >= effects.len();
-    if let Some(item) = items.iter().find(unknown) {
-        Some(MaskFault::UnknownEffect(item.effect))
-    } else if items.is_empty() {
-        Some(MaskFault::Empty)
-    } else if !items.is_sorted_by(|a, b| a.effect < b.effect) {
-        Some(MaskFault::Unordered)
-    } else {
-        let idle = items.iter().find(|item| item.skip == 0)?;
-        Some(MaskFault::SkipsNone(idle.effect))
+/// `mask`の項目は、空でなく、エフェクトの表の番号の真に昇順に並び、どれも1つ以上のhandlerを飛ばす。表は、使いの数に
+/// よらず、使われない項目も含めて1回だけ確かめる(docs/spec/lir.mdの「verifier」)。
+pub fn masks(effects: &[EffectInfo], masks: &Masks) -> Result<(), VerifyError> {
+    for (index, items) in masks.iter().enumerate() {
+        let unknown = |item: &&MaskItem| item.effect as usize >= effects.len();
+        let message = if let Some(item) = items.iter().find(unknown) {
+            format!(
+                "names effect {}, which is not in the effect table",
+                item.effect
+            )
+        } else if items.is_empty() {
+            "masks no effect".to_string()
+        } else if !items.is_sorted_by(|a, b| a.effect < b.effect) {
+            "is not in ascending effect order".to_string()
+        } else if items.iter().any(|item| item.skip == 0) {
+            "has an item that skips no handler".to_string()
+        } else {
+            continue;
+        };
+        let text = mask_text(effects, items);
+        return Err(VerifyError {
+            function: format!("mask #{index}"),
+            message: format!("the mask `[{text}]` {message}"),
+        });
     }
+    Ok(())
 }
 
-/// プログラム全体の表を作り、`f`に渡す。配置のReprはコンストラクタをすべてたどって決まり、`mask`の誤りは項目を
-/// すべてたどって決まるので、命令ごとでなく表ごとに1回だけ求める。
+/// プログラム全体の表を作り、`f`に渡す。配置のReprはコンストラクタをすべてたどって決まるので、
+/// 命令ごとでなく表ごとに1回だけ求める。
 #[expect(clippy::too_many_arguments, reason = "the tables of one program")]
 pub fn with_tables<'p, R>(
     layouts: &'p [Layout],
@@ -557,10 +556,6 @@ pub fn with_tables<'p, R>(
     f: impl FnOnce(Tables<'_>) -> R,
 ) -> R {
     let layout_reprs: Vec<Repr> = layouts.iter().map(Layout::repr).collect();
-    let mask_faults: Vec<Option<MaskFault>> = masks
-        .iter()
-        .map(|items| mask_fault(effects, items))
-        .collect();
     let functions: Vec<FnSummary> = functions.collect();
     f(Tables {
         layouts,
@@ -568,7 +563,6 @@ pub fn with_tables<'p, R>(
         structs,
         effects,
         masks,
-        mask_faults: &mask_faults,
         strings,
         c_functions,
         functions: &functions,
@@ -1585,42 +1579,20 @@ impl<'a> Context<'a> {
         ))
     }
 
-    /// 根の基本操作は translate が、ほかの基本操作は EP が作る。エフェクトの即値は表にあり、`evv_mask` の項目は
-    /// 呼び出しの `mask` と同じく空でなくエフェクトの真に昇順に並び、飛ばす数が 1 以上で、引数の数は表の行と同じである。
-    /// 根の番号は表を持たないので確かめない。
-    /// 範囲の段と所有の段では、引数と結果を直接の呼び出しと同じく互換の位置として比べる (docs/spec/lir.md の「基本操作」)。
+    /// 根の基本操作はtranslateが、ほかの基本操作はEPが作る。`evv_mask`の番号は`mask`の表にあり(項目は`masks`が
+    /// 確かめる)、引数の数は表の行と同じである。根の番号は表を持たないので確かめない。
+    /// 範囲の段と所有の段では、引数と結果を直接の呼び出しと同じく互換の位置として比べる(docs/spec/lir.mdの「基本操作」)。
     pub fn check_prim(&self, var: VarId, prim: &Prim, args: &[Atom]) -> Result<(), String> {
         let row = prim.row();
         // 項目の列を書くので、誤りの文を作るときにだけ呼ぶ
         let name = || prim_text(self.tables.effects, self.tables.masks, prim);
-        if let Immediates::Mask(mask) = prim.immediates() {
-            let Some(fault) = self.tables.mask_faults.get(mask.0 as usize) else {
-                return Err(format!(
-                    "`prim {}` names a mask that is not in the mask table",
-                    name()
-                ));
-            };
-            match fault {
-                None => {}
-                Some(MaskFault::UnknownEffect(effect)) => {
-                    return Err(format!(
-                        "`prim {}` names effect {effect}, which is not in the effect table",
-                        name()
-                    ));
-                }
-                Some(MaskFault::Empty) => {
-                    return Err(format!("`prim {}` masks no effect", name()));
-                }
-                Some(MaskFault::Unordered) => {
-                    return Err(format!(
-                        "the effects of `prim {}` are not in ascending order",
-                        name()
-                    ));
-                }
-                Some(MaskFault::SkipsNone(_)) => {
-                    return Err(format!("an item of `prim {}` skips no handler", name()));
-                }
-            }
+        if let Immediates::Mask(mask) = prim.immediates()
+            && self.tables.masks.get(mask).is_none()
+        {
+            return Err(format!(
+                "`prim {}` names a mask that is not in the mask table",
+                name()
+            ));
         }
         if args.len() != row.params.len() {
             return Err(format!(

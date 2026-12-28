@@ -150,7 +150,6 @@ main () =
 ";
     insta::assert_snapshot!(function(&core_text(text, Pass::Optimize), "render$handle0"), @r#"
     internal yields uniform from 0 fn render$handle0(p.0: unit) -> unit {
-      mask #0 = [Yield@1]
       let t.1: unit = mask #0 yields apply &"$op$yield@[Int]"(1)
       return t.1
     }
@@ -1105,11 +1104,11 @@ fn only_the_calls_that_do_not_yield_lose_mask_items() {
 effect E { never stop(tobj) -> never }
 effect F { never quit(tobj) -> never }
 effect S { put(tobj) -> unit }
+mask #0 = [E, S]
+mask #1 = [F]
+mask #2 = [S]
 entry f
 fn f(c.0: tobj) -> int {
-  mask #0 = [E, S]
-  mask #1 = [F]
-  mask #2 = [S]
   let t.1: int = mask #0 yields apply c.0(1)
   let u.2: int = mask #0 apply c.0(2)
   let v.3: int = mask #0 yields apply c.0(3)
@@ -1120,7 +1119,7 @@ fn f(c.0: tobj) -> int {
 ",
     );
     assert!(
-        text.contains("  mask #0 = [E, S]\n  mask #1 = [E]\n  mask #2 = [F]\n"),
+        text.contains("mask #0 = [E, S]\nmask #1 = [E]\nmask #2 = [F]\n"),
         "{text}"
     );
     assert!(text.contains("mask #2 apply c.0(4)"), "{text}");
@@ -1136,26 +1135,23 @@ fn an_inlined_masked_call_keeps_its_mask() {
         "\
 effect E { never stop(tobj) -> never }
 effect S { put(tobj) -> unit }
+mask #0 = [S]
+mask #1 = [E]
 entry f
 yields fn f(c.0: tobj) -> int {
-  mask #0 = [S]
   let t.1: int = mask #0 yields apply c.0(1)
   let u.2: int = call g(c.0)
   let v.3: int = extern \"core.Prelude.Num Int.+\"(t.1, u.2)
   return v.3
 }
 yields fn g(c.0: tobj) -> int {
-  mask #0 = [E]
-  let t.1: int = mask #0 yields apply c.0(2)
+  let t.1: int = mask #1 yields apply c.0(2)
   return t.1
 }
 ",
     );
     assert!(!text.contains("call g("), "{text}");
-    assert!(
-        text.contains("  mask #0 = [S]\n  mask #1 = [E]\n"),
-        "{text}"
-    );
+    assert!(text.contains("mask #0 = [S]\nmask #1 = [E]\n"), "{text}");
     assert!(text.contains("mask #1 yields apply c.0(2)"), "{text}");
 }
 
@@ -2259,7 +2255,8 @@ fn a_function_with_a_wide_call_is_not_inlined() {
 fn a_function_with_a_wide_mask_is_inlined() {
     let n = 1_000;
     let text = optimized(&format!(
-        "{}entry entry$main
+        "{}mask #0 = [{}]
+entry entry$main
 fn entry$main() -> int {{
   let r.0: int = call w(1)
   return r.0
@@ -2269,7 +2266,6 @@ fn f(a.0: int) -> int {{
   return t.1
 }}
 fn w(a.0: int) -> int {{
-  mask #0 = [{}]
   let t.1: int = mask #0 call f(a.0)
   return t.1
 }}

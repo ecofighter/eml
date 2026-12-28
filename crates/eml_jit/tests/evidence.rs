@@ -120,9 +120,9 @@ fn evv_mask_skips_the_innermost_evidence_of_an_effect() {
     let text = format!(
         "{COUNTER}\
 effect Other {{ ask(unit) -> tobj }}
+mask #0 = [Counter]
 entry main
 fn main() -> unit {{
-  mask #0 = [Counter]
   let w.0: evv = prim evv_get()
   dup w.0
   dup w.0
@@ -174,10 +174,10 @@ fn main() -> unit {{
 fn evv_mask_keeps_the_innermost_evidence_and_skips_the_next() {
     let text = format!(
         "{COUNTER}\
+mask #0 = [Counter@1]
+mask #1 = [Counter]
 entry main
 fn main() -> unit {{
-  mask #0 = [Counter@1]
-  mask #1 = [Counter]
   let w.0: evv = prim evv_get()
   dup w.0
   dup w.0

@@ -933,6 +933,14 @@ impl Masks {
         self.items.get(id.0 as usize).map(|items| &items[..])
     }
 
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
     /// 番号の順の項目の並び。
     pub fn iter(&self) -> impl Iterator<Item = &[MaskItem]> {
         self.items.iter().map(|items| &items[..])

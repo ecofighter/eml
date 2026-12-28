@@ -129,6 +129,7 @@ fn verify_at(
     record: bool,
 ) -> Result<Vec<Option<Unwinds>>, VerifyError> {
     distinct_effects(program)?;
+    check::masks(&program.effects, &program.masks)?;
     // 上限は、並びの要素を1つずつ見るほかの検査と、分解の道をさかのぼる所有の検査より前に確かめる
     within_limits(program)?;
     root_abi(program)?;

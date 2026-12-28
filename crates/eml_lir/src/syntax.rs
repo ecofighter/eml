@@ -65,7 +65,7 @@ pub fn operation_text(effects: &[EffectInfo], effect: u32, op: u32) -> String {
     )
 }
 
-/// 誤りの文に書く基本操作。関数のテキストの番号は文だけでは読めないので、`evv_mask`には項目を書く(`evv_mask[State*2]`)。
+/// 誤りの文に書く基本操作。テキストの番号は文だけでは読めないので、`evv_mask`には項目を書く(`evv_mask[State*2]`)。
 /// 表にない`mask`は`#N`で書く。
 pub fn prim_text(effects: &[EffectInfo], masks: &Masks, prim: &Prim) -> String {
     let name = prim.name();
@@ -491,8 +491,6 @@ pub struct Reader<'t> {
     masks: Masks,
     /// 読んでいる関数のスコープ。
     scopes: ReadScopes,
-    /// 読んでいる関数の、書いた番号の順の`mask`。
-    function_masks: Vec<MaskRef>,
 }
 
 impl<'t> Reader<'t> {
@@ -519,7 +517,6 @@ impl<'t> Reader<'t> {
             c_handles: Vec::new(),
             masks: Masks::default(),
             scopes: ReadScopes::default(),
-            function_masks: Vec::new(),
         }
     }
 
@@ -532,6 +529,9 @@ impl<'t> Reader<'t> {
         }
         while self.at_word("effect") {
             self.effect()?;
+        }
+        while self.at_word("mask") {
+            self.mask()?;
         }
         while self.at_word("chandle") {
             self.c_handle()?;
@@ -1408,34 +1408,36 @@ impl<'t> Reader<'t> {
         Ok(())
     }
 
-    /// スコープの行の後の、`mask #N = [E1, E2@1*2]`の行の並び。`N`は書いた順の番号でなければならない。項目の並びの順は
-    /// verifierが確かめる。
-    pub fn masks(&mut self) -> Result<(), ReadError> {
-        self.function_masks.clear();
-        while self.at_word("mask") {
-            let line = self.expect_word("mask")?;
-            let index = self.function_masks.len();
-            let label = self.word()?;
-            if tag_number(&label) != Some(index as u32) {
-                return Err(error(line, format!("expected `#{index}`, found `{label}`")));
-            }
-            self.expect_word("=")?;
-            let items = self.list('[', ']', |p| {
-                let line = p.line();
-                let word = p.word()?;
-                p.mask_item(&word, line)
-            })?;
-            // 書き手は空の`mask`を書かない
-            if items.is_empty() {
-                return Err(error(line, "an empty mask"));
-            }
-            let mask = self.masks.intern(items);
-            self.function_masks.push(mask);
+    /// 宣言の`mask #N = [E1, E2@1*2]`。`N`は書いた順の番号で、同じ項目の並びは1度だけ書ける。だから書いた番号が表の
+    /// 番号になる。項目の並びの順はverifierが確かめる。
+    fn mask(&mut self) -> Result<(), ReadError> {
+        let line = self.expect_word("mask")?;
+        let index = self.masks.len() as u32;
+        let label = self.word()?;
+        if tag_number(&label) != Some(index) {
+            return Err(error(line, format!("expected `#{index}`, found `{label}`")));
+        }
+        self.expect_word("=")?;
+        let items = self.list('[', ']', |p| {
+            let line = p.line();
+            let word = p.word()?;
+            p.mask_item(&word, line)
+        })?;
+        // 書き手は空の`mask`を書かない
+        if items.is_empty() {
+            return Err(error(line, "an empty mask"));
+        }
+        let mask = self.masks.intern(items);
+        if mask.0 != index {
+            return Err(error(
+                line,
+                format!("mask `#{index}` repeats `#{}`", mask.0),
+            ));
         }
         Ok(())
     }
 
-    /// 関数の`mask`の行を指す`#N`。
+    /// プログラムの`mask`の行を指す`#N`。
     pub fn mask_ref(&mut self) -> Result<MaskRef, ReadError> {
         let line = self.line();
         let word = self.word()?;
@@ -1443,12 +1445,13 @@ impl<'t> Reader<'t> {
     }
 
     fn mask_word(&self, word: &str, line: usize) -> Result<MaskRef, ReadError> {
-        let number = tag_number(word)
+        let mask = tag_number(word)
+            .map(MaskRef)
             .ok_or_else(|| error(line, format!("expected a mask `#N`, found `{word}`")))?;
-        self.function_masks
-            .get(number as usize)
-            .copied()
-            .ok_or_else(|| error(line, format!("unknown mask `#{number}`")))
+        match self.masks.get(mask) {
+            Some(_) => Ok(mask),
+            None => Err(error(line, format!("unknown mask `{word}`"))),
+        }
     }
 
     /// 読み終えた関数のスコープの表。本文が参照したスコープが、参照した順に並ぶ。参照しないスコープの行も、書いた
@@ -2170,7 +2173,7 @@ pub struct Writer<'p> {
     functions: Vec<&'p str>,
     /// テキストが参照した表の項目。表の行は、関数の本文を書いた後に、参照したものだけを書く。
     used: RefCell<Used>,
-    /// 書いている関数の変数とスコープと`mask`の番号。
+    /// 書いている関数の変数とスコープの番号。
     numbers: RefCell<Numbers<'p>>,
 }
 
@@ -2181,9 +2184,12 @@ struct Used {
     pending_layouts: Vec<LayoutId>,
     c_functions: Vec<bool>,
     c_handles: Vec<bool>,
+    mask_numbers: FxHashMap<MaskRef, u32>,
+    /// 番号の順の`mask`。`mask`の行はこの順に書く。
+    mask_order: Vec<MaskRef>,
 }
 
-/// 書いている関数で、変数とスコープと`mask`に振った番号。
+/// 書いている関数で、変数とスコープに振った番号。
 #[derive(Default)]
 struct Numbers<'p> {
     /// `VarId`ごとの番号。`u32::MAX`はまだ現れていない変数である。
@@ -2194,9 +2200,6 @@ struct Numbers<'p> {
     scope_numbers: FxHashMap<ScopeId, u32>,
     /// 番号の順のスコープ。スコープの行はこの順に書く。
     scope_order: Vec<ScopeId>,
-    mask_numbers: FxHashMap<MaskRef, u32>,
-    /// 番号の順の`mask`。`mask`の行はこの順に書く。
-    mask_order: Vec<MaskRef>,
 }
 
 impl Numbers<'_> {
@@ -2208,14 +2211,6 @@ impl Numbers<'_> {
             self.next_var += 1;
         }
         *slot
-    }
-
-    /// `mask`の番号。関数の本文に最初に現れた順に振る(docs/spec/lir.mdの「正規形」)。
-    fn mask(&mut self, mask: MaskRef) -> u32 {
-        *self.mask_numbers.entry(mask).or_insert_with(|| {
-            self.mask_order.push(mask);
-            self.mask_order.len() as u32 - 1
-        })
     }
 
     /// スコープの番号。初めて参照したとき、まだ番号のない祖先に外側から先に番号を振り、続けて自分に振る
@@ -2276,6 +2271,8 @@ impl<'p> Writer<'p> {
                 pending_layouts: Vec::new(),
                 c_functions: vec![false; c_functions.len()],
                 c_handles: vec![false; c_handles.len()],
+                mask_numbers: FxHashMap::default(),
+                mask_order: Vec::new(),
             }),
             numbers: RefCell::new(Numbers::default()),
         }
@@ -2335,6 +2332,13 @@ impl<'p> Writer<'p> {
             out.push_str(&line);
         }
         out.push_str(&effects);
+        // 表にない番号は行を書かないので、読み手が知らない番号として断る
+        for (index, &mask) in self.used.borrow().mask_order.iter().enumerate() {
+            if let Some(items) = self.masks.get(mask) {
+                let items = mask_text(self.effects, items);
+                writeln!(out, "mask #{index} = [{items}]").unwrap();
+            }
+        }
         for (_, line) in sorted(c_handles).into_iter().chain(sorted(c_functions)) {
             out.push_str(&line);
         }
@@ -2469,9 +2473,8 @@ impl<'p> Writer<'p> {
         format!("handle {}", quote(&self.c_handles[id.0 as usize].name))
     }
 
-    /// 1つの関数。見出しの行、スコープの行、`mask`の行、本文の順に書く。変数の番号は見出しから振り、スコープと`mask`の
-    /// 番号は本文が参照した順に振るので、本文を先に書いてから、その前にスコープの行と`mask`の行を置く
-    /// (docs/spec/lir.mdの「正規形」)。`body`は、エントリのブロックから順にブロックを書く。
+    /// 1つの関数。見出しの行、スコープの行、本文の順に書く。変数の番号は見出しから振り、スコープの番号は本文が参照した
+    /// 順に振るので、本文を先に書いてから、その前にスコープの行を置く (docs/spec/lir.mdの「正規形」)。`body`は、エントリのブロックから順にブロックを書く。
     pub fn function(
         &self,
         header: &FnHeader,
@@ -2491,14 +2494,11 @@ impl<'p> Writer<'p> {
             // 根はいつも`s0`である
             numbers.scope_numbers.insert(ScopeId::ROOT, 0);
             numbers.scope_order.push(ScopeId::ROOT);
-            numbers.mask_numbers.clear();
-            numbers.mask_order.clear();
         }
         self.function_head(header, vars, out);
         let mut text = String::new();
         body(&mut text);
         self.scopes(&header.name, scopes, out);
-        self.mask_lines(out);
         out.push_str(&text);
         out.push_str("}\n");
     }
@@ -2686,23 +2686,14 @@ impl<'p> Writer<'p> {
         }
     }
 
-    /// 本文が参照した`mask`の行。表にない番号は行を書かないので、読み手が知らない番号として断る。
-    fn mask_lines(&self, out: &mut String) {
-        for (index, &mask) in self.numbers.borrow().mask_order.iter().enumerate() {
-            if let Some(items) = self.masks.get(mask) {
-                writeln!(
-                    out,
-                    "  mask #{index} = [{}]",
-                    mask_text(self.effects, items)
-                )
-                .unwrap();
-            }
-        }
-    }
-
-    /// 関数の`mask`の行を指す`#N`。
+    /// プログラムの`mask`の行を指す`#N`。番号は、テキストに最初に現れた順に振る(docs/spec/lir.mdの「正規形」)。
     pub fn mask(&self, mask: MaskRef) -> String {
-        format!("#{}", self.numbers.borrow_mut().mask(mask))
+        let used = &mut *self.used.borrow_mut();
+        let number = *used.mask_numbers.entry(mask).or_insert_with(|| {
+            used.mask_order.push(mask);
+            used.mask_order.len() as u32 - 1
+        });
+        format!("#{number}")
     }
 
     /// `[std] kind "name" [@"path":line:column..line:column]`。

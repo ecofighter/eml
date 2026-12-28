@@ -2926,9 +2926,9 @@ const COUNTER: &str = "effect Counter { get(unit) -> int, put(int) -> unit }\n";
 /// handle の場所でエントリの表を作り、`State.get` を節の呼び出しで呼ぶ形。
 const EVIDENCE_EXAMPLE: &str = "\
 effect State { get(unit) -> tobj, put(tobj) -> unit }
+mask #0 = [State*2]
 entry f
 yields fn f(s.0: tobj) -> tobj {
-  mask #0 = [State*2]
   let w.1: evv = prim evv_get()
   let e.2: ev lin = evidence State(s.0, w.1) [&g, &p]
   let m.4: evv = prim evv_mask[#0](w.1)
@@ -3258,21 +3258,20 @@ fn an_evidence_names_a_known_effect() {
 fn an_evv_mask_names_known_effects_in_order() {
     let mask = |effects: &str| {
         format!(
-            "{STATE}{COUNTER}{ENTRY}fn f(w.0: evv) -> unit {{\n  mask #0 = [{effects}]\n  let m.1: evv = prim evv_mask[#0](w.0)\n  let u.2: unit = prim evv_set(m.1)\n  return u.2\n}}\n"
+            "{STATE}{COUNTER}mask #0 = [{effects}]\n{ENTRY}fn f(w.0: evv) -> unit {{\n  let m.1: evv = prim evv_mask[#0](w.0)\n  let u.2: unit = prim evv_set(m.1)\n  return u.2\n}}\n"
         )
     };
     assert_eq!(check_lowered(&mask("State*2, Counter")), Ok(()));
     assert_eq!(
         check_lowered(&mask("Counter, State")),
         Err(
-            "the effects of `prim evv_mask[Counter, State]` are not in ascending order in `f`"
-                .to_string()
+            "the mask `[Counter, State]` is not in ascending effect order in `mask #0`".to_string()
         )
     );
     assert_eq!(
         check_lowered(&mask("State, #4")),
         Err(
-            "`prim evv_mask[State, #4]` names effect 4, which is not in the effect table in `f`"
+            "the mask `[State, #4]` names effect 4, which is not in the effect table in `mask #0`"
                 .to_string()
         )
     );
@@ -3287,7 +3286,7 @@ fn an_evv_mask_names_known_effects_in_order() {
     *mask = program.masks.intern(Vec::new());
     assert_eq!(
         verify_lowered(&program).unwrap_err().message,
-        "`prim evv_mask[]` masks no effect"
+        "the mask `[]` masks no effect"
     );
 }
 
@@ -3296,11 +3295,10 @@ fn an_evv_mask_names_known_effects_in_order() {
 fn an_evv_mask_names_each_effect_once() {
     assert_eq!(
         check_lowered(&format!(
-            "{STATE}entry f\nfn f(w.0: tobj) -> tobj {{\n  mask #0 = [State, State@1]\n  let m.1: evv = prim evv_mask[#0](w.0)\n  return m.1\n}}\n"
+            "{STATE}mask #0 = [State, State@1]\nentry f\nfn f(w.0: tobj) -> tobj {{\n  let m.1: evv = prim evv_mask[#0](w.0)\n  return m.1\n}}\n"
         )),
         Err(
-            "the effects of `prim evv_mask[State, State@1]` are not in ascending order in `f`"
-                .to_string()
+            "the mask `[State, State@1]` is not in ascending effect order in `mask #0`".to_string()
         )
     );
 }
@@ -3309,7 +3307,7 @@ fn an_evv_mask_names_each_effect_once() {
 #[test]
 fn an_evv_mask_item_skips_some_handler() {
     let mut program = read(&format!(
-        "{STATE}entry f\nfn f(w.0: tobj) -> tobj {{\n  mask #0 = [State]\n  let m.1: evv = prim evv_mask[#0](w.0)\n  return m.1\n}}\n"
+        "{STATE}mask #0 = [State]\nentry f\nfn f(w.0: tobj) -> tobj {{\n  let m.1: evv = prim evv_mask[#0](w.0)\n  return m.1\n}}\n"
     ));
     let StmtKind::Let {
         var: _,
@@ -3323,7 +3321,7 @@ fn an_evv_mask_item_skips_some_handler() {
     *mask = program.masks.intern(items);
     assert_eq!(
         verify_lowered(&program).unwrap_err().message,
-        "an item of `prim evv_mask[State*0]` skips no handler"
+        "the mask `[State*0]` has an item that skips no handler"
     );
 }
 
@@ -3331,7 +3329,7 @@ fn an_evv_mask_item_skips_some_handler() {
 #[test]
 fn an_evv_mask_names_a_known_mask() {
     let mut program = read(&format!(
-        "{STATE}entry f\nfn f(w.0: tobj) -> tobj {{\n  mask #0 = [State]\n  let m.1: evv = prim evv_mask[#0](w.0)\n  return m.1\n}}\n"
+        "{STATE}mask #0 = [State]\nentry f\nfn f(w.0: tobj) -> tobj {{\n  let m.1: evv = prim evv_mask[#0](w.0)\n  return m.1\n}}\n"
     ));
     let StmtKind::Let {
         var: _,

@@ -267,7 +267,6 @@ impl Parser<'_> {
         let line = self.reader.line();
         let header = self.reader.function_header(&mut state)?;
         self.reader.scopes(&header.name)?;
-        self.reader.masks()?;
         // Core IRの関数は値を1つ返す。構造体は1つの変数のまま扱い、葉に開くのはLIRの開くパスである
         // (docs/spec/lir.mdの「開く」)
         let [(ret, ret_mark)] = header.rets[..] else {
@@ -434,7 +433,7 @@ impl Parser<'_> {
         Ok(rhs)
     }
 
-    /// 関数の`mask`の行を指す`mask #N`。
+    /// プログラムの`mask`の行を指す`mask #N`。
     fn mask(&mut self) -> Result<Option<MaskRef>, ReadError> {
         if !self.reader.at_word("mask") {
             return Ok(None);

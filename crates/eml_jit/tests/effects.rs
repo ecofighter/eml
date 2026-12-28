@@ -304,9 +304,9 @@ fn a_mask_skips_the_named_evidence() {
     let text = format!(
         "{COUNTER}\
 effect Other {{ ask(unit) -> tobj }}
+mask #0 = [Counter]
 entry main
 fn main() -> unit {{
-  mask #0 = [Counter]
   let w.0: evv = prim evv_get()
   dup w.0
   dup w.0
@@ -352,9 +352,9 @@ fn main() -> unit {{
     let text = format!(
         "{COUNTER}\
 effect Other {{ ask(unit) -> tobj }}
+mask #0 = [Counter, Other]
 entry main
 fn main() -> unit {{
-  mask #0 = [Counter, Other]
   let w.0: evv = prim evv_get()
   dup w.0
   dup w.0
@@ -425,12 +425,12 @@ fn a_mask_datum_holds_its_items_in_effect_order() {
     let text = "\
 effect A { a(unit) -> tobj }
 effect B { b(unit) -> tobj }
+mask #0 = [A, B@1*2]
 entry main
 fn main() -> unit {
   return ()
 }
 fn f(w.0: evv) -> unit {
-  mask #0 = [A, B@1*2]
   let m.1: evv = prim evv_mask[#0](w.0)
   decref w.0
   let u.2: unit = prim evv_set(m.1)
@@ -482,12 +482,12 @@ fn a_mask_datum_does_not_depend_on_the_item_order() {
             "\
 effect B {{ b(unit) -> tobj }}
 effect A {{ a(unit) -> tobj }}
+mask #0 = [{items}]
 entry main
 fn main() -> unit {{
   return ()
 }}
 fn f(w.0: evv) -> unit {{
-  mask #0 = [{items}]
   let m.1: evv = prim evv_mask[#0](w.0)
   decref w.0
   let u.2: unit = prim evv_set(m.1)
@@ -1440,8 +1440,9 @@ fn prompt$(ev.0: ev lin, x.1: tobj) -> tobj {
         )
         .replace(
             "  decref u.0\n  tail clause Fail.fail(())",
-            "  mask #0 = [Fail]\n  decref u.0\n  let w.3: evv = prim evv_get()\n  let m.4: evv = prim evv_mask[#0](w.3)\n  decref w.3\n  let u.5: unit = prim evv_set(m.4)\n  tail clause Fail.fail(())",
+            "  decref u.0\n  let w.3: evv = prim evv_get()\n  let m.4: evv = prim evv_mask[#0](w.3)\n  decref w.3\n  let u.5: unit = prim evv_set(m.4)\n  tail clause Fail.fail(())",
         );
+    let same = same.replace("entry make", "mask #0 = [Fail]\nentry make");
     assert!(same.contains("evidence Fail(s.0") && same.contains("mask #0 = [Fail]"));
     let (finished, record) = visit_each(&same, &["make", "probe"], state_released, None);
     finished.unwrap_or_else(|error| panic!("{error}"));

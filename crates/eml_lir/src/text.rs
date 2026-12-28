@@ -286,7 +286,6 @@ impl Parser<'_> {
         let mut state = FnState::default();
         let header = self.reader.function_header(&mut state)?;
         self.reader.scopes(&header.name)?;
-        self.reader.masks()?;
         let mut blocks = vec![self.block(&mut state, header.params, header.borrowed)?];
         while !self.reader.end_function() {
             if self.reader.peek_word().is_none() {

@@ -468,6 +468,8 @@ layout (,) { (,)(tobj, tobj) }
 layout M.Pair { Pair(tobj, int) }
 layout M.Vec { Vec(float, float) }
 effect E {}
+mask #0 = [E*2]
+mask #1 = [E]
 chandle \"M.Handle\" link []
 cfn \"M.close\" symbol \"close\" link [] (handle \"M.Handle\") -> void
 cfn \"M.open\" symbol \"open\" link [] (text) -> handle \"M.Handle\"
@@ -493,8 +495,6 @@ fn main() -> unit {
   return ()
 }
 fn masked(w.0: evv) -> evv {
-  mask #0 = [E*2]
-  mask #1 = [E]
   let m.1: evv = prim evv_mask[#0](w.0)
   let n.2: evv = prim evv_mask[#1](m.1)
   let o.3: evv = prim evv_mask[#0](n.2)

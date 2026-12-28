@@ -28,6 +28,7 @@ use eml_hir::{
 };
 use la_arena::ArenaMap;
 use rustc_hash::FxHashMap;
+use std::sync::Arc;
 
 use crate::kind::eval;
 use crate::kind::problem::KindScheme;
@@ -261,7 +262,7 @@ pub struct BodyTypes {
     pub instantiations: ArenaMap<ExprId, Instantiation>,
     /// 本体の呼び出しが使う、互いに異なる`mask`(docs/spec/types.mdの「推論」)。項目は、ラベルの正規順に並ぶ。
     /// Core IRが、エフェクトの番号の順に並べ直して呼び出しに付ける。空の`mask`は入れない。
-    pub mask_table: Vec<Vec<MaskItem>>,
+    pub mask_table: Arc<[Vec<MaskItem>]>,
     /// 空でない`mask`を持つ呼び出しの矢印の`mask`。キーは呼び出しの式と矢印の番号である。
     pub masks: FxHashMap<(ExprId, usize), MaskIdx>,
     /// 射影 (`ExprKind::Field`) が指すフィールド。型検査が射影の時点の型から引いた結果である

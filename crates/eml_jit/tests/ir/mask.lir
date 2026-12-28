@@ -1,6 +1,7 @@
 effect std.Prelude.IO { never io_failed(enum, obj) -> never }
 effect Ask { ask(unit) -> obj }
 effect Yield { yield(unit) -> unit }
+mask #0 = [Ask]
 entry entry$main
 yields fn asker(p.0: unit) -> unit {
   let t.1: obj = clause Ask.ask(())
@@ -17,7 +18,6 @@ b2:
   return t.2
 }
 yields fn "masked@[Unit]<e>"(f.0: tobj poly) -> unit {
-  mask #0 = [Ask]
   let w.2: evv = prim evv_get()
   let w.3: evv = prim evv_mask[#0](w.2)
   let u.4: unit = prim evv_set(w.3)
@@ -142,7 +142,6 @@ b2:
   tail yields apply after.0(())
 }
 internal yields fn "resumer<e>$handle0"(k.0: tobj lin, p.1: unit) -> unit {
-  mask #0 = [Ask]
   let w.3: evv = prim evv_get()
   let w.4: evv = prim evv_mask[#0](w.3)
   let u.5: unit = prim evv_set(w.4)
@@ -241,7 +240,6 @@ internal yields fn "masked@[Unit]<e>$k0"(t.0: unit) -> unit {
   return t.0
 }
 yields fn "mask$[Ask]"(k.0: tobj poly, v.1: tobj poly) -> tobj poly {
-  mask #0 = [Ask]
   let w.2: evv = prim evv_get()
   let m.3: evv = prim evv_mask[#0](w.2)
   let u.4: unit = prim evv_set(m.3)

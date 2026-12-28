@@ -569,9 +569,9 @@ fn a_mask_on_a_clause_is_rejected() {
 fn a_mask_must_name_known_effects_in_order() {
     let unknown = "\
 effect Main.State { get(tobj) -> tobj, put(tobj) -> tobj }
+mask #0 = [#5]
 entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
-  mask #0 = [#5]
   let t.1: tobj = mask #0 apply c.0(())
   return t.1
 }
@@ -579,20 +579,25 @@ fn entry$main(c.0: tobj) -> tobj {
     let unordered = "\
 effect Main.A { a(tobj) -> tobj }
 effect Main.B { b(tobj) -> tobj }
+mask #0 = [Main.B, Main.A]
 entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
-  mask #0 = [Main.B, Main.A]
   let t.1: tobj = mask #0 apply c.0(())
   return t.1
 }
 ";
     assert_eq!(
         check_translated(unknown),
-        Err("a mask names an unknown effect #5 in `entry$main`".to_string())
+        Err(
+            "the mask `[#5]` names effect 5, which is not in the effect table in `mask #0`"
+                .to_string()
+        )
     );
     assert_eq!(
         check_translated(unordered),
-        Err("a mask is not in ascending order in `entry$main`".to_string())
+        Err(
+            "the mask `[Main.B, Main.A]` is not in ascending effect order in `mask #0`".to_string()
+        )
     );
 }
 
@@ -600,16 +605,19 @@ fn entry$main(c.0: tobj) -> tobj {
 fn a_mask_names_each_effect_once() {
     let text = "\
 effect Main.A { a(tobj) -> tobj }
+mask #0 = [Main.A, Main.A@1]
 entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
-  mask #0 = [Main.A, Main.A@1]
   let t.1: tobj = mask #0 apply c.0(())
   return t.1
 }
 ";
     assert_eq!(
         check_translated(text),
-        Err("a mask is not in ascending order in `entry$main`".to_string())
+        Err(
+            "the mask `[Main.A, Main.A@1]` is not in ascending effect order in `mask #0`"
+                .to_string()
+        )
     );
 }
 
@@ -617,9 +625,9 @@ fn entry$main(c.0: tobj) -> tobj {
 fn a_mask_item_skips_some_handler() {
     let text = "\
 effect Main.A { a(tobj) -> tobj }
+mask #0 = [Main.A]
 entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
-  mask #0 = [Main.A]
   let t.1: tobj = mask #0 apply c.0(())
   return t.1
 }
@@ -637,7 +645,7 @@ fn entry$main(c.0: tobj) -> tobj {
     *mask = Some(program.masks.intern(items));
     assert_eq!(
         verify_translated(&program).unwrap_err().message,
-        "a mask item of `Main.A` skips no handler"
+        "the mask `[Main.A*0]` has an item that skips no handler"
     );
 }
 
@@ -646,9 +654,9 @@ fn entry$main(c.0: tobj) -> tobj {
 fn a_call_names_a_known_mask() {
     let text = "\
 effect Main.A { a(tobj) -> tobj }
+mask #0 = [Main.A]
 entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
-  mask #0 = [Main.A]
   let t.1: tobj = mask #0 apply c.0(())
   return t.1
 }
@@ -673,10 +681,10 @@ fn a_mask_may_skip_one_effect_twice() {
     let text = "\
 effect Main.A { a(tobj) -> tobj }
 effect Main.B { b(tobj) -> tobj }
+mask #0 = [Main.A*2, Main.B]
+mask #1 = [Main.B]
 entry entry$main
 fn entry$main(c.0: tobj) -> tobj {
-  mask #0 = [Main.A*2, Main.B]
-  mask #1 = [Main.B]
   let t.1: tobj = mask #0 apply c.0(())
   let t.2: tobj = mask #1 apply t.1(())
   return t.2
@@ -723,9 +731,9 @@ const COUNTER: &str = "effect Counter { get(unit) -> int, put(int) -> unit }\n";
 /// handle の場所でエントリの表を作り、`State.get` を節の呼び出しで呼ぶ形。
 const EVIDENCE_EXAMPLE: &str = "\
 effect State { get(unit) -> tobj, put(tobj) -> unit }
+mask #0 = [State*2]
 entry f
 yields fn f(s.0: tobj) -> tobj {
-  mask #0 = [State*2]
   let w.1: evv = prim evv_get()
   let e.2: ev lin = evidence State(s.0, w.1) [&g, &p]
   let m.4: evv = prim evv_mask[#0](w.1)
@@ -772,7 +780,7 @@ fn effect_instructions() -> [(String, &'static str); 4] {
         ),
         (
             format!(
-                "{ASK}entry f\nfn f(c.0: tobj) -> tobj {{\n  mask #0 = [Ask]\n  let t.1: tobj = mask #0 apply c.0(())\n  return t.1\n}}\n"
+                "{ASK}mask #0 = [Ask]\nentry f\nfn f(c.0: tobj) -> tobj {{\n  let t.1: tobj = mask #0 apply c.0(())\n  return t.1\n}}\n"
             ),
             "a mask remains after the evidence pass in `f`",
         ),
@@ -842,21 +850,20 @@ fn an_evidence_names_a_known_effect() {
 fn an_evv_mask_names_known_effects_in_order() {
     let mask = |effects: &str| {
         format!(
-            "{STATE}{COUNTER}entry f\nfn f() -> unit {{\n  mask #0 = [{effects}]\n  let w.0: evv = prim evv_get()\n  let m.1: evv = prim evv_mask[#0](w.0)\n  let u.2: unit = prim evv_set(m.1)\n  return u.2\n}}\n"
+            "{STATE}{COUNTER}mask #0 = [{effects}]\nentry f\nfn f() -> unit {{\n  let w.0: evv = prim evv_get()\n  let m.1: evv = prim evv_mask[#0](w.0)\n  let u.2: unit = prim evv_set(m.1)\n  return u.2\n}}\n"
         )
     };
     assert_eq!(check_evidence(&mask("State*2, Counter")), Ok(()));
     assert_eq!(
         check_evidence(&mask("Counter, State")),
         Err(
-            "the effects of `prim evv_mask[Counter, State]` are not in ascending order in `f`"
-                .to_string()
+            "the mask `[Counter, State]` is not in ascending effect order in `mask #0`".to_string()
         )
     );
     assert_eq!(
         check_evidence(&mask("State, #4")),
         Err(
-            "`prim evv_mask[State, #4]` names effect 4, which is not in the effect table in `f`"
+            "the mask `[State, #4]` names effect 4, which is not in the effect table in `mask #0`"
                 .to_string()
         )
     );
@@ -871,7 +878,7 @@ fn an_evv_mask_names_known_effects_in_order() {
     *mask = program.masks.intern(Vec::new());
     assert_eq!(
         verify_evidence(&program).unwrap_err().message,
-        "`prim evv_mask[]` masks no effect"
+        "the mask `[]` masks no effect"
     );
 }
 
@@ -1328,10 +1335,10 @@ fn a_par_is_checked_at_both_stages() {
         let line = if mask.is_empty() {
             ""
         } else {
-            "  mask #0 = [Ask]\n"
+            "mask #0 = [Ask]\n"
         };
         format!(
-            "layout (,) {{ (,)(tobj, tobj) }}\nlayout Box {{ Box(tobj) }}\n{ASK}entry f\nfn f(a.0: tobj, b.1: tobj) -> obj {{\n{line}  let t.2: obj = {mask}par {pair}(a.0, b.1)\n  return t.2\n}}\n"
+            "layout (,) {{ (,)(tobj, tobj) }}\nlayout Box {{ Box(tobj) }}\n{ASK}{line}entry f\nfn f(a.0: tobj, b.1: tobj) -> obj {{\n  let t.2: obj = {mask}par {pair}(a.0, b.1)\n  return t.2\n}}\n"
         )
     };
     assert_eq!(check_translated(&text("mask #0 ", "(,) #0")), Ok(()));

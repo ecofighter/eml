@@ -1,7 +1,7 @@
 effect State { get(unit) -> tobj }
+mask #0 = [State]
 entry prims
 fn prims(w.0: evv, e.1: ev, c.2: tobj, x.3: tobj) -> tobj {
-  mask #0 = [State]
   let v.4: evv = prim evv_get()
   let a.5: unit = prim evv_set(w.0)
   let b.6: evv = prim evv_enter(e.1)

@@ -3,6 +3,7 @@ layout Box { Box(tobj) }
 layout Tree { Leaf, Node(tobj, int, tobj) }
 layout Vec3 { Vec3(float, float, float) }
 effect State { get(unit) -> tobj, put(tobj) -> unit }
+mask #0 = [State*2]
 entry main
 fn "f@[Int]"() -> tobj {
   return ()
@@ -24,7 +25,6 @@ fn helper(x.0: tobj) -> tobj {
   return x.0
 }
 fn main(w.0: evv, x.1: tobj, c.2: tobj, n.3: int, d.4: float) -> tobj {
-  mask #0 = [State*2]
   let a.5: tobj = call helper(x.1)
   let (p.6: float, q.7: tobj lin) = call two(d.4)
   let b.8: tobj poly = apply c.2(x.1, n.3)

@@ -833,7 +833,6 @@ fn a_masked_call_restores_the_evidence_list_and_wraps_the_continuation() {
     let run = instance_name(&shown, "run");
     insta::assert_snapshot!(function(&shown, &run), @r#"
     yields fn "run<e>"(cb.0: tobj poly) -> obj {
-      mask #0 = [State]
       let t.1: int = clause State.get(())
       let y.2: int = prim yielding()
       switch y.2 { 0 -> b2, _ -> b1 }
@@ -886,7 +885,6 @@ fn a_masked_call_in_a_continuation_restores_the_evidence_list_before_it_continue
     let run = instance_name(&shown, "run");
     insta::assert_snapshot!(function(&shown, &format!("{run}$k0")), @r#"
     internal yields uniform from 1 fn "run<e>$k0"(cb.0: tobj, t.1: obj) -> obj {
-      mask #0 = [State]
       let w.2: evv = prim evv_get()
       let w.3: evv = prim evv_mask[#0](w.2)
       let u.4: unit = prim evv_set(w.3)
@@ -1203,7 +1201,6 @@ fn a_masked_call_in_a_non_yielding_function_has_no_slow_path() {
     let shown = core_text(&text, Pass::Evidence);
     insta::assert_snapshot!(function(&shown, "run"), @r#"
     fn run(cb.0: tobj poly) -> int {
-      mask #0 = [Fail]
       let w.1: evv = prim evv_get()
       let w.2: evv = prim evv_mask[#0](w.1)
       let u.3: unit = prim evv_set(w.2)
@@ -1446,14 +1443,13 @@ fn a_masked_par_is_wrapped_but_is_not_a_yield_point() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
 effect Ask { ask(unit) -> int }
+mask #0 = [Ask]
 entry f
 yields fn f(a.0: tobj, b.1: tobj) -> obj {
-  mask #0 = [Ask]
   let t.2: obj = mask #0 par (,) #0(a.0, b.1)
   return t.2
 }
 fn g(a.0: tobj, b.1: tobj) -> obj {
-  mask #0 = [Ask]
   let t.2: obj = mask #0 par (,) #0(a.0, b.1)
   return t.2
 }
@@ -1461,7 +1457,6 @@ fn g(a.0: tobj, b.1: tobj) -> obj {
     let shown = evidence_text(text);
     insta::assert_snapshot!(function(&shown, "f"), @"
     yields fn f(a.0: tobj, b.1: tobj) -> obj {
-      mask #0 = [Ask]
       let w.2: evv = prim evv_get()
       let w.3: evv = prim evv_mask[#0](w.2)
       let u.4: unit = prim evv_set(w.3)
@@ -1472,7 +1467,6 @@ fn g(a.0: tobj, b.1: tobj) -> obj {
     ");
     insta::assert_snapshot!(function(&shown, "g"), @"
     fn g(a.0: tobj, b.1: tobj) -> obj {
-      mask #0 = [Ask]
       let w.2: evv = prim evv_get()
       let w.3: evv = prim evv_mask[#0](w.2)
       let u.4: unit = prim evv_set(w.3)

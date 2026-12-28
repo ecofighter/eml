@@ -795,20 +795,15 @@ fn second() -> unit {
     });
 }
 
-/// `A`と`B`を隠す`masked`。項目はプログラムのエフェクトの順に`items`と書く。
-fn masked(items: &str) -> String {
-    format!(
-        "\
-fn masked(w.0: evv) -> unit {{
-  mask #0 = [{items}]
+/// `mask #0`で`A`と`B`を隠す。
+const MASKED: &str = "\
+fn masked(w.0: evv) -> unit {
   let m.1: evv = prim evv_mask[#0](w.0)
   decref w.0
   let u.2: unit = prim evv_set(m.1)
   return u.2
-}}
-"
-    )
 }
+";
 
 /// 1つ目の読み込みは`A`、`B`の順に宣言し、2つ目は`B`、`A`の順に宣言して、同じ`masked`を持つ。マスクの記号の名前は
 /// エフェクトの名前で並べた項目から決まるので、2つ目の`masked`のCLIFは1つ目と同じで、debugのビルドの比べは一致する。
@@ -819,17 +814,18 @@ fn two_effect_orders_share_one_mask_symbol() {
         "\
 effect A {{ a(unit) -> tobj }}
 effect B {{ b(unit) -> tobj }}
+mask #0 = [A, B@1*2]
 entry entry$main
 fn entry$main() -> unit {{
   return ()
 }}
-{}{UNDER_A}",
-        masked("A, B@1*2")
+{MASKED}{UNDER_A}"
     ));
     let second = program(&format!(
         "\
 effect B {{ b(unit) -> tobj }}
 effect A {{ a(unit) -> tobj }}
+mask #0 = [B@1*2, A]
 entry second
 fn second() -> unit {{
   let r.0: tobj = call under_a(&g)
@@ -844,8 +840,7 @@ fn g(p.0: unit) -> tobj {{
   let r.1: tobj = clause A.a(())
   return r.1
 }}
-{}{UNDER_A}",
-        masked("B@1*2, A")
+{MASKED}{UNDER_A}"
     ));
     let programs = [first, second];
     assert_eq!(run_loads(&programs), "7\n");

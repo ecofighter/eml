@@ -81,6 +81,7 @@ fn helpers_have_their_final_form() {
     assert_eq!(mask(&mut helpers, &mut program, item(0, 0, 1)), state);
     insta::assert_snapshot!(shown(&program), @r#"
     effect State { get(unit) -> tobj }
+    mask #0 = [State]
     entry main
     yields fn id$(x.0: tobj poly) -> tobj poly {
       return x.0
@@ -89,7 +90,6 @@ fn helpers_have_their_final_form() {
       return ()
     }
     yields fn "mask$[State]"(k.0: tobj poly, v.1: tobj poly) -> tobj poly {
-      mask #0 = [State]
       let w.2: evv = prim evv_get()
       let m.3: evv = prim evv_mask[#0](w.2)
       let u.4: unit = prim evv_set(m.3)
@@ -300,12 +300,12 @@ fn a_masked_point_wraps_the_continuation_and_resumes_after_restoring_the_evv() {
     let mut program = program(
         "\
 effect State { get(unit) -> tobj }
+mask #0 = [State]
 entry p
 fn p() -> int {
   return 2
 }
 yields fn f(a.0: int, h.1: tobj) -> int {
-  mask #0 = [State]
   let w.2: tobj = prim evv_get()
   let m.3: tobj = prim evv_mask[#0](w.2)
   let u.4: unit = prim evv_set(m.3)
@@ -327,6 +327,7 @@ yields fn f(a.0: int, h.1: tobj) -> int {
     split_named(&mut program, "f", &annotations);
     insta::assert_snapshot!(shown(&program), @r#"
     effect State { get(unit) -> tobj }
+    mask #0 = [State]
     entry p
     yields fn compose$(k.0: tobj poly, c.1: tobj poly, x.2: tobj poly) -> tobj poly {
       let r.3: tobj poly = yields apply k.0(x.2)
@@ -344,7 +345,6 @@ yields fn f(a.0: int, h.1: tobj) -> int {
       return t.10
     }
     yields fn f(a.0: int, h.1: tobj) -> int {
-      mask #0 = [State]
       let w.2: tobj = prim evv_get()
       let m.3: tobj = prim evv_mask[#0](w.2)
       let u.4: unit = prim evv_set(m.3)
@@ -370,7 +370,6 @@ yields fn f(a.0: int, h.1: tobj) -> int {
       return s.4
     }
     yields fn "mask$[State]"(k.0: tobj poly, v.1: tobj poly) -> tobj poly {
-      mask #0 = [State]
       let w.2: evv = prim evv_get()
       let m.3: evv = prim evv_mask[#0](w.2)
       let u.4: unit = prim evv_set(m.3)
@@ -635,12 +634,12 @@ layout (,) { (,)(tobj, tobj) }
 effect Ask { ask(tobj) -> tobj }
 effect Log { log(tobj) -> tobj }
 effect Fail { never fail(tobj) -> never }
+mask #0 = [Ask]
 entry g
 fn g(x.0: tobj) -> tobj {
   return x.0
 }
 yields fn main() -> tobj {
-  mask #0 = [Ask]
   let r.0: tobj = handle Ask((), &body) { ask: &ask } return &ret
   let r.1: tobj = handle Log((), &body) { log: &log } return &ret
   let r.2: tobj = handle Fail((), &body) { fail: &fail } return &ret
