@@ -39,15 +39,11 @@ impl BodyCheck<'_, '_> {
             .map(|_| self.table.fresh_var())
             .collect();
         // scoped labels なので、同じエフェクトの handler を入れ子にすると内側が処理する
-        let inner = Row {
-            labels: std::iter::once(Label {
-                effect,
-                args: args.clone(),
-            })
-            .chain(outer.labels.iter().cloned())
-            .collect(),
-            tail: outer.tail,
+        let label = Label {
+            effect,
+            args: args.clone(),
         };
+        let inner = self.table.with_label(label, &outer);
         self.typing.calls.insert(
             id,
             CallRows::Handle {

@@ -579,7 +579,7 @@ pub(crate) fn translate(
     }
 }
 
-/// 本体の`mask`をプログラムの表に入れ、`BodyTypes::mask_table`の順の番号を返す。型検査は項目をrestに現れた順に
+/// 本体の`mask`をプログラムの表に入れ、`BodyTypes::mask_table`の順の番号を返す。型検査は項目をラベルの正規順に
 /// 記録するので、ここでエフェクトの番号の順に並べる(docs/spec/core-ir.mdの「変換の規則」)。
 fn masks(builder: &mut ProgramBuilder, types: &BodyTypes) -> Vec<MaskRef> {
     let ProgramBuilder { effects, masks, .. } = builder;

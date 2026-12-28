@@ -235,13 +235,10 @@ fn shared_rows(table: &mut Table<'_>, node: Ty) -> Box<[Row]> {
     let rows = arguments(table, node).1.to_vec();
     rows.into_iter()
         .map(|row| {
-            if row.labels.is_empty() {
+            if row.effects().is_empty() {
                 return row;
             }
-            Row {
-                labels: Vec::new(),
-                tail: Tail::Var(table.row_alias(row)),
-            }
+            Row::end(Tail::Var(table.row_alias(row)))
         })
         .collect()
 }
@@ -368,7 +365,7 @@ data H a <e> = | H (Unit -> <e> a)
             1 => Tail::Var(table.fresh_row_var()),
             _ => Tail::Var(table.fresh_rigid_row("r")),
         };
-        Row { labels, tail }
+        table.row(labels, tail)
     }
 
     /// n個のフィールドの型がm個のラベルのrowの引数を写すと、m×n個のラベルを持つ。読む型は同じなので、書き出した型の
@@ -402,14 +399,8 @@ data R <e> <f> = | R { a : Unit -> <e> Int, b : Unit -> <Tick | e> Int, c : F <e
             args: Vec::new(),
         };
         let open = Tail::Var(table.fresh_row_var());
-        let labelled = Row {
-            labels: vec![label.clone(), label],
-            tail: open,
-        };
-        let bare = Row {
-            labels: Vec::new(),
-            tail: open,
-        };
+        let labelled = table.row(vec![label.clone(), label], open);
+        let bare = Row::end(open);
         let node = table.alloc(TyShape::Con(def, Vec::new(), vec![labelled, bare.clone()]));
         let mut nodes = FieldNodes::default();
         let types = signatures
@@ -425,10 +416,10 @@ data R <e> <f> = | R { a : Unit -> <e> Int, b : Unit -> <Tick | e> Int, c : F <e
             _ => unreachable!("the fields are arrows and data types"),
         };
         let shared = row(types[0]);
-        assert!(shared.labels.is_empty());
+        assert!(shared.effects().is_empty());
         assert_ne!(shared.tail, open);
-        assert_eq!(table.resolve_row(&shared).labels.len(), 2);
-        assert_eq!(row(types[1]).labels.len(), 1);
+        assert_eq!(table.resolve_row(&shared).effects().len(), 2);
+        assert_eq!(row(types[1]).effects().len(), 1);
         assert_eq!(row(types[1]).tail, shared.tail);
         assert_eq!(row(types[2]), shared);
         assert_eq!(row(run), shared);

@@ -4,11 +4,11 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use eml_hir::{EffectId, ExprId};
+use eml_hir::ExprId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::kind::KindReason;
-use crate::table::{AmbientRow, CalleeRow, Row, RowVar, Tail, Ty};
+use crate::table::{Row, RowVar, Tail, Ty};
 
 use super::body::{AmbientId, BodyCheck};
 use super::report::AmbientSource;
@@ -73,10 +73,11 @@ impl BodyCheck<'_, '_> {
                 continue;
             };
             if callee == ambient {
-                let (table, ambient) = self.table_and_ambient(inclusion.ambient);
-                let mut inner = AmbientRow::new(inclusion.callee.clone());
-                let extra = table.missing_from(ambient.row(), &mut inner);
-                if !extra.is_empty() {
+                let inner = self.table.resolve_row(&inclusion.callee);
+                let extra = self
+                    .table
+                    .missing_from(&self.resolved_ambient(inclusion.ambient), &inner);
+                if !extra.effects().is_empty() {
                     closing.insert(callee);
                 }
             } else if !self.table.is_rigid_row(ambient) {
@@ -96,56 +97,42 @@ impl BodyCheck<'_, '_> {
 
     /// 何も足さなくなるまで、呼び出し先の row の今のラベルのうち足りないものを、今の row の自由な末尾に足す。
     fn add_missing_labels(&mut self, inclusions: &[Inclusion]) {
-        // 足すラベルは、どれも始めたときにいずれかの呼び出し先か今の row にあったラベルの写しである。有限の最小の解では、
-        // ある row のエフェクトごとのラベルは、始めたときの row から写ってきたものを重ねても、異なる row のラベルの数の
-        // 和を超えない。呼び出しの輪をたどるたびに数が増える場合 (ローカル関数を値として渡したときや、高階の関数の row で
-        // 呼び出し先の row の手前にラベルが付く場合) は有限の解がなく、いずれこの和を超える。超えた呼び出し先からは
-        // 足さないので、固定点は止まり、後の確かめが E2002 を報告する。呼び出し先と今の row が末尾を共有するときも
-        // 足さない。足すたびに呼び出し先も伸びるためで、呼び出し先の自由な末尾を使わないことと同じである
-        // 本体の包含の数に比例する時間で数えるため、ラベルのないrowは飛ばし(どの上限にも0を足す)、同じrowを
-        // ハッシュで1回にまとめる。1つの今のrowは、包含がいくつあっても1回だけ解決する
+        // 足すラベルは、どれも始めたときにいずれかの呼び出し先か今のrowにあったラベルの写しである。有限の最小の解では、
+        // あるrowの1つのエフェクトのラベルは、始めたときのrowから写ってきたものを重ねても、異なるrowのそのエフェクトの
+        // ラベルの数の和を超えない。上限は、rowごとに、1つのエフェクトのラベルの数の最大を取って足した1つの数にする。
+        // どのエフェクトの和もこれを超えず、rowごとに定数の手間で済む。呼び出しの輪をたどるたびに数が増える場合
+        // (ローカル関数を値として渡したときや、高階の関数のrowで呼び出し先のrowの手前にラベルが付く場合) は有限の解が
+        // なく、いずれ上限を超える。超えた呼び出し先からは足さないので、固定点は止まり、後の確かめがE2002を報告する。
+        // 呼び出し先と今のrowが末尾を共有するときも足さない。足すたびに呼び出し先も伸びるためで、呼び出し先の自由な
+        // 末尾を使わないことと同じである
         let mut rows: FxHashSet<Row> = FxHashSet::default();
-        let mut limits: FxHashMap<EffectId, usize> = FxHashMap::default();
-        let mut counted: FxHashSet<AmbientId> = FxHashSet::default();
         for inclusion in inclusions {
-            let ambient = counted.insert(inclusion.ambient).then(|| {
-                let (table, ambient) = self.table_and_ambient(inclusion.ambient);
-                table.resolve_row(ambient.row())
-            });
-            let callee = self.table.resolve_row(&inclusion.callee);
-            for row in std::iter::once(callee).chain(ambient) {
-                if row.labels.is_empty() || rows.contains(&row) {
-                    continue;
-                }
-                for label in &row.labels {
-                    *limits.entry(label.effect).or_default() += 1;
-                }
-                rows.insert(row);
-            }
+            rows.insert(self.resolved_ambient(inclusion.ambient));
+            rows.insert(self.table.resolve_row(&inclusion.callee));
         }
-        let mut callees: Vec<CalleeRow> = inclusions
-            .iter()
-            .map(|inclusion| CalleeRow::new(inclusion.callee.clone()))
-            .collect();
+        #[expect(clippy::disallowed_methods, reason = "和は順によらない")]
+        let limit: usize = rows.iter().map(|row| row.effects().repeat()).sum();
         self.sweep(inclusions.len(), |this, index| {
             let inclusion = &inclusions[index];
-            let (table, ambient) = this.table_and_ambient(inclusion.ambient);
-            let Some((missing, waits)) = table.newly_missing(&mut callees[index], ambient, &limits)
-            else {
+            let callee = this.table.resolve_row(&inclusion.callee);
+            if callee.effects().repeat() > limit {
                 return Visit::DONE;
-            };
-            if missing.is_empty() {
+            }
+            let waits = callee.tail;
+            let ambient = this.resolved_ambient(inclusion.ambient);
+            let missing = this.table.missing_from(&callee, &ambient);
+            if missing.effects().is_empty() {
                 return Visit {
                     waits,
                     ..Visit::DONE
                 };
             }
-            let ambient = this.ambient_tail(inclusion);
+            let ambient = ambient.tail;
             // 足せない呼び出し先は、伸びても足せないままである
             if waits == ambient {
                 return Visit::DONE;
             }
-            let end = row_end(ambient);
+            let end = Row::end(ambient);
             match this.at_call(inclusion, |this| this.table.add_labels(&end, missing)) {
                 Ok(true) => Visit {
                     waits,
@@ -208,7 +195,7 @@ impl BodyCheck<'_, '_> {
                 };
             }
             let ambient = this.ambient_tail(inclusion);
-            let end = row_end(ambient);
+            let end = Row::end(ambient);
             if this.at_call(inclusion, |this| this.table.extend_to_rigid(&end, rigid)) {
                 Visit {
                     bound: ambient,
@@ -255,22 +242,13 @@ impl BodyCheck<'_, '_> {
         }
     }
 
-    fn ambient_tail(&mut self, inclusion: &Inclusion) -> Tail {
-        let (table, ambient) = self.table_and_ambient(inclusion.ambient);
-        table.read_ambient(ambient)
+    fn ambient_tail(&self, inclusion: &Inclusion) -> Tail {
+        self.table.resolved_tail(self.ambient(inclusion.ambient))
     }
 
     /// row を束縛すると多重度の制約が足されるので、その由来を包含の呼び出しの範囲にする。
     fn at_call<T>(&mut self, inclusion: &Inclusion, change: impl FnOnce(&mut Self) -> T) -> T {
         let range = self.body.exprs[inclusion.key.0].range;
         self.with_kind_origin(range, KindReason::Unified, change)
-    }
-}
-
-/// 今のrowの、解決したラベルより先。末尾を束縛する手順がラベルの並びを歩き直さないように、末尾だけを渡す。
-fn row_end(tail: Tail) -> Row {
-    Row {
-        labels: Vec::new(),
-        tail,
     }
 }

@@ -40,7 +40,7 @@ eml_lir::unwind
 eml_lir::variants
 eml_lir::verify
 drop eml_types::shape::ShapeNode
-drop eml_types::shape::ShapeRow
+drop eml_types::effects::EffectRow
 drop eml_types::shape::Shape
 drop eml_core_ir::translate::pattern::Occ'
 
@@ -208,6 +208,8 @@ ROWS=$(
 <eml_types::check::body::BodyCheck>::var_scope E0013
 <eml_types::check::body::BodyCheck>::with_ambient E0013
 <eml_types::check::body::BodyCheck>::with_scope E0013
+<eml_types::effects::EffectSets>::minus const:KEY_BITS
+<eml_types::effects::EffectSets>::plus const:KEY_BITS
 <eml_types::exhaustive::Exhaustive>::atomic E0013
 <eml_types::exhaustive::Exhaustive>::pat E0013
 <eml_types::exhaustive::Exhaustive>::show E0013
@@ -235,6 +237,9 @@ ROWS=$(
 <eml_types::usage::Usage>::var E0013
 drop eml_hir::lower::expr::PatTree E0013
 drop eml_hir::lower::ops::Tree E0013
+drop eml_types::effects::EffectSet const:KEY_BITS
+drop eml_types::effects::Kind const:KEY_BITS
+drop eml_types::effects::Node const:KEY_BITS
 eml_core_ir::translate::pattern::destructures E0013
 eml_core_ir::translate::pattern::first_binder E0013
 eml_core_ir::translate::pattern::flatten_alternatives E0013

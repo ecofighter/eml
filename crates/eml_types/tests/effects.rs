@@ -269,7 +269,7 @@ fn a_continuation_cannot_pass_through_a_polymorphic_operation_parameter() {
     paired : Unit -> <Pair, Panic> Int
       $r@19:3 : Int
       k@20:18 : once Int -> <Pair, Panic> Int
-      f@21:13 : once Unit -> <Panic, Pair> Int
+      f@21:13 : once Unit -> <Pair, Panic> Int
       x@21:28 : Int
       y@21:30 : Int
       u@21:38 : Unit
@@ -312,7 +312,7 @@ fn type_parameters_of_an_effect_are_not_fixed_to_unr() {
     put : s -> <State s> Unit
     store : a -> poly1 s -> <Store s> Unit
       kinds: a <= Unr
-    counter : Unit -> <State Int, Panic> Int
+    counter : Unit -> <Panic, State Int> Int
     ");
 }
 
@@ -732,7 +732,7 @@ fn a_linear_closure_cannot_enter_an_arrow_in_a_row_label_of_the_result() {
       $r@16:3 : Unit
       g@17:8 : Unit -> <Ask (Unit -> <IO> Unit), IO> Unit
       $r@18:9 : Unit
-      k@19:24 : once (Unit -> <IO> Unit) -> <Mk, IO> Unit
+      k@19:24 : once (Unit -> <IO> Unit) -> <IO, Mk> Unit
       h@20:19 : FileIn
       k@22:17 : once (Unit -> <Ask (Unit -> <IO> Unit), IO> Unit, Int) -> <IO> Unit
     ---
@@ -959,7 +959,7 @@ fn a_group_effect_reaches_every_member() {
     ask : Unit -> <Ask> Int
     run : Int -> <Ask, Panic> Int
       n@5:5 : Int
-      f@6:7 : Int -> <Panic, Ask> Int
+      f@6:7 : Int -> <Ask, Panic> Int
       x@6:9 : Int
       g@7:7 : Int -> <Ask, Panic> Int
       y@7:9 : Int
@@ -994,7 +994,7 @@ fn a_three_member_fixpoint() {
     ask : Unit -> <Ask> Int
     run : Int -> <Ask, Panic> Int
       n@5:5 : Int
-      f@6:7 : Int -> <Panic, Ask> Int
+      f@6:7 : Int -> <Ask, Panic> Int
       x@6:9 : Int
       g@7:7 : Int -> <Ask, Panic> Int
       x@7:9 : Int
@@ -1023,9 +1023,9 @@ fn a_nested_group_calls_the_enclosing_recursive_function() {
       m@5:5 : Int
       walk@6:7 : Int -> <Ask, Panic> Int
       n@6:12 : Int
-      even@7:9 : Int -> <Panic, Ask> Int
+      even@7:9 : Int -> <Ask, Panic> Int
       k@7:14 : Int
-      odd@8:9 : Int -> <Panic, Ask> Int
+      odd@8:9 : Int -> <Ask, Panic> Int
       k@8:13 : Int
     ");
 }

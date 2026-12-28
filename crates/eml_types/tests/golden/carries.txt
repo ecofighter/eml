@@ -1454,9 +1454,9 @@ carry aux temporary +14:45-+14:50 var multi: +14:58-+14:64 Call choose
 carry aux temporary +14:52-+14:56 var multi: +14:58-+14:64 Call choose
 order aux +12:20-+12:42 multi: local v4 +7:7-+7:9, $k +11:7-+16:18
 order aux +14:58-+14:64 multi: local h7 +12:15-+12:17, local z8 +13:15-+13:17, temporary +14:45-+14:50, temporary +14:52-+14:56
-carry run local f +21:11-+21:12 lin multi: +27:13-+27:25 Call pick
+carry run local f +21:11-+21:12 lin multi: +27:13-+27:25 Call choose
 carry run local f +21:11-+21:12 lin row0: +28:3-+28:13 Call -
-carry run local g +21:9-+21:10 var multi: +27:13-+27:25 Call pick
+carry run local g +21:9-+21:10 var multi: +27:13-+27:25 Call choose
 carry run local g +21:9-+21:10 var row0: +28:3-+28:13 Call -
 carry run local h14 +23:11-+23:14 var multi: +24:22-+24:35 Call choose
 carry run local l11 +22:7-+22:10 var multi: +27:18-+27:24 Call choose
@@ -1513,9 +1513,9 @@ E3006 `both` keeps a linear value alive across a call that may resume more than 
   20:13-20:22 `x` is kept alive across this call
   [resume]
 E3006 `f` must be used exactly once, but it is kept alive across a call that may resume more than once
-  +27:13-+27:25 this call may perform `pick`, a `multi` operation
+  +27:13-+27:25 this call may perform `choose`, a `multi` operation
   +21:11-+21:12 `f` is bound here
-  8:9-8:13 `pick` is declared `multi` here
+  5:9-5:15 `choose` is declared `multi` here
   [resume]
   help: finish using `f` before this call
 E3006 `both` keeps a linear value alive across a call that may resume more than once
@@ -2474,10 +2474,10 @@ carry aux temporary +2:17-+2:21 var multi: +2:23-+2:45 Call choose
 carry aux temporary +2:3-+2:15 var multi: +2:17-+2:46 Call choose
 carry aux temporary +3:12-+3:17 var multi: +3:19-+3:29 Call choose
 order aux +2:17-+2:46 multi: local x +1:7-+1:8, temporary +2:3-+2:15
-carry run local f +8:11-+8:12 lin multi: +22:13-+22:33 Call pick
-carry run local f +8:11-+8:12 lin row0: +22:13-+22:33 Call pick
+carry run local f +8:11-+8:12 lin multi: +22:13-+22:33 Call choose
+carry run local f +8:11-+8:12 lin row0: +22:13-+22:33 Call choose
 carry run local g +8:9-+8:10 var multi: +11:16-+11:22 Call pick
-carry run local g +8:9-+8:10 var row0: +22:13-+22:33 Call pick
+carry run local g +8:9-+8:10 var row0: +22:13-+22:33 Call choose
 carry run local x +8:7-+8:8 var multi: +11:16-+11:22 Call pick
 carry run local x +8:7-+8:8 var row0: +15:29-+15:42 Call -
 carry run temporary +13:32-+13:36 var multi: +13:22-+13:99 Call choose
@@ -2510,9 +2510,9 @@ E3006 `stage` keeps a linear value alive across a call that may resume more than
   35:41-35:47 `y` is kept alive across this call
   [resume]
 E3006 `f` must be used exactly once, but it is kept alive across a call that may resume more than once
-  +22:13-+22:33 this call may perform `pick`, a `multi` operation
+  +22:13-+22:33 this call may perform `choose`, a `multi` operation
   +8:11-+8:12 `f` is bound here
-  8:9-8:13 `pick` is declared `multi` here
+  5:9-5:15 `choose` is declared `multi` here
   [resume]
   help: finish using `f` before this call
 E3006 a linear value must be used exactly once, but it is kept alive across a call that may resume more than once
@@ -7647,11 +7647,11 @@ carry aux temporary +6:50-+6:54 var multi: +6:56-+6:62 Call choose
 order aux +3:11-+3:18 multi: local x +1:8-+1:9, local l1 +2:7-+2:9
 order aux +6:56-+6:62 multi: local h3 +4:13-+4:15, local z4 +5:13-+5:15, temporary +6:43-+6:48, temporary +6:50-+6:54
 carry run local f +16:12-+16:13 lin multi: +19:53-+19:60 Call pick
-carry run local g +16:10-+16:11 var multi: +25:13-+25:19 Call pick
+carry run local g +16:10-+16:11 var multi: +25:13-+25:19 Call choose
 carry run local g +16:10-+16:11 var row0: +24:13-+24:27 Call -
 carry run local h10 +17:7-+17:10 var row0: +24:13-+24:27 Call -
 carry run local w12 +20:9-+20:12 lin multi: +21:9-+21:15 Call choose
-carry run local x +16:8-+16:9 var multi: +25:13-+25:19 Call pick
+carry run local x +16:8-+16:9 var multi: +25:13-+25:19 Call choose
 carry run local x +16:8-+16:9 var row0: +24:13-+24:27 Call -
 carry run local z11 +18:9-+18:12 lin multi: +19:53-+19:60 Call pick
 carry run temporary +19:40-+19:45 var multi: +19:53-+19:60 Call pick
@@ -8228,7 +8228,7 @@ carry aux local l9 +14:7-+14:9 var multi: +19:17-+19:31 Call choose
 carry aux local p2 +2:10-+2:12 lin multi: +3:18-+3:25 Call choose
 carry aux local v5 +7:7-+7:9 var multi: +9:5-+13:40 Var choose
 carry aux local v5 +7:7-+7:9 var row0: +9:5-+13:40 Var choose
-carry aux local v6 +8:7-+8:9 var multi: +19:13-+19:32 Call pick
+carry aux local v6 +8:7-+8:9 var multi: +19:13-+19:32 Call choose
 carry aux local x +1:8-+1:9 var multi: +3:18-+3:25 Call choose
 carry aux local x +1:8-+1:9 var row0: +6:17-+6:30 Call -
 carry aux local z8 +10:9-+10:11 lin multi: +11:52-+11:65 Call choose
@@ -9317,8 +9317,8 @@ order aux +4:33-+4:36 row0: local x +1:8-+1:9, local g +1:10-+1:11
 order aux +9:20-+9:50 multi: temporary +9:7-+9:12, temporary +9:14-+9:18
 order aux +9:32-+9:48 multi: temporary +9:26-+9:30, temporary +9:42-+9:46
 carry run local f +28:12-+28:13 lin row0: +30:5-+30:8 Call -
-carry run local g +28:10-+28:11 var multi: +33:13-+33:19 Call pick
-carry run local g +28:10-+28:11 var row0: +33:13-+33:19 Call pick
+carry run local g +28:10-+28:11 var multi: +33:13-+33:19 Call choose
+carry run local g +28:10-+28:11 var row0: +33:13-+33:19 Call choose
 carry run local h13 +34:7-+34:10 var multi: +36:51-+36:69 Call pick
 carry run local h13 +34:7-+34:10 var row0: +36:58-+36:68 Call choose
 carry run local x +28:8-+28:9 var multi: +31:19-+31:26 Call pick
@@ -15783,7 +15783,7 @@ E3006 `z47` must be used exactly once, but it is kept alive across a call that m
   help: finish using `z47` before this call
 ## 214
 carry aux $k +14:7-+22:19 lin multi: +16:144-+16:151 Call choose
-carry aux local g +1:10-+1:11 var multi: +9:12-+9:17 Call pick
+carry aux local g +1:10-+1:11 var multi: +9:12-+9:17 Call choose
 carry aux local s10 +14:19-+14:22 lin multi: +16:144-+16:151 Call choose
 carry aux local v5 +9:7-+9:9 var multi: +13:5-+23:82 Handle choose
 carry aux local v5 +9:7-+9:9 var row0: +11:17-+11:30 Call -
@@ -15997,7 +15997,7 @@ order aux +2:17-+2:63 multi: local x +1:8-+1:9, temporary +2:3-+2:15, temporary 
 order aux +2:33-+2:62 multi: temporary +2:17-+2:21, temporary +2:22-+2:26
 order aux +10:69-+10:76 multi: local z10 +9:19-+9:22, temporary +10:50-+10:55, temporary +10:57-+10:61, temporary +10:63-+10:67
 order aux +19:59-+19:78 multi: local m17 +19:49-+19:52, temporary +19:11-+19:17
-carry run local f +22:12-+22:13 lin multi: +29:13-+29:39 Call pick
+carry run local f +22:12-+22:13 lin multi: +29:13-+29:39 Call choose
 carry run local x +22:8-+22:9 var multi: +25:18-+25:33 Call pick
 carry run temporary +28:14-+28:18 var multi: +28:20-+28:33 Call choose
 carry run temporary +28:8-+28:12 var multi: +28:20-+28:33 Call choose
@@ -16055,9 +16055,9 @@ E3006 `both` keeps a linear value alive across a call that may resume more than 
   20:13-20:22 `x` is kept alive across this call
   [resume]
 E3006 `f` must be used exactly once, but it is kept alive across a call that may resume more than once
-  +29:13-+29:39 this call may perform `pick`, a `multi` operation
+  +29:13-+29:39 this call may perform `choose`, a `multi` operation
   +22:12-+22:13 `f` is bound here
-  8:9-8:13 `pick` is declared `multi` here
+  5:9-5:15 `choose` is declared `multi` here
   [resume]
   help: finish using `f` before this call
 E3006 `both` keeps a linear value alive across a call that may resume more than once
@@ -18560,7 +18560,7 @@ E3006 the array variable `c5` must be used exactly once, but it is kept alive ac
   help: perform the `multi` operation outside the scope of `c5`
 ## 256
 carry aux local g +1:10-+1:11 var multi: +3:11-+3:29 Call pick
-carry aux local g +1:10-+1:11 var row0: +7:12-+7:39 Call pick
+carry aux local g +1:10-+1:11 var row0: +7:12-+7:39 Call choose
 carry aux local l1 +2:7-+2:9 var multi: +6:50-+6:62 Call choose
 carry aux local l5 +8:7-+8:9 var multi: +12:7-+12:16 Call choose
 carry aux local l5 +8:7-+8:9 var row0: +12:23-+12:36 Call -
@@ -18568,7 +18568,7 @@ carry aux local p2 +2:10-+2:12 lin multi: +3:11-+3:29 Call pick
 carry aux local p2 +2:10-+2:12 lin row0: +3:36-+3:46 Call -
 carry aux local w8 +11:7-+11:9 var multi: +12:7-+12:16 Call choose
 carry aux local x +1:8-+1:9 var multi: +6:50-+6:62 Call choose
-carry aux local x +1:8-+1:9 var row0: +7:12-+7:39 Call pick
+carry aux local x +1:8-+1:9 var row0: +7:12-+7:39 Call choose
 carry aux local z3 +5:7-+5:9 lin multi: +6:50-+6:62 Call choose
 carry aux temporary +4:9-+4:38 lin multi: +4:42-+4:49 Call choose
 carry aux temporary +6:37-+6:42 var multi: +6:50-+6:62 Call choose
@@ -18723,7 +18723,7 @@ order aux +3:7-+3:27 row0: local x +1:8-+1:9, local p2 +2:10-+2:12
 order aux +3:10-+3:26 multi: local x +1:8-+1:9, local g +1:10-+1:11, local p2 +2:10-+2:12
 order aux +5:17-+5:47 multi: local l1 +2:7-+2:9, temporary +5:3-+5:15
 carry run local f +12:12-+12:13 lin multi: +17:55-+17:68 Call pick
-carry run local x +12:8-+12:9 var multi: +19:13-+19:54 Call pick
+carry run local x +12:8-+12:9 var multi: +19:13-+19:54 Call choose
 carry run local z15 +16:11-+16:14 lin multi: +17:55-+17:68 Call pick
 carry run temporary +17:42-+17:47 var multi: +17:55-+17:68 Call pick
 carry run temporary +17:49-+17:53 var multi: +17:55-+17:68 Call pick
@@ -20063,7 +20063,7 @@ E3006 `both` keeps a linear value alive across a call that may resume more than 
   20:13-20:22 `x` is kept alive across this call
   [resume]
 ## 279
-carry aux local v1 +2:7-+2:9 var multi: +15:12-+15:17 Call pick
+carry aux local v1 +2:7-+2:9 var multi: +15:12-+15:17 Call choose
 carry aux local x +1:8-+1:9 var multi: +3:9-+3:18 Call choose
 carry aux local z11 +21:15-+21:18 lin multi: +22:59-+22:73 Call pick
 carry aux local z2 +7:11-+7:13 lin multi: +8:54-+8:84 Call pick
@@ -20621,7 +20621,7 @@ E3006 `step` keeps a linear value alive across a call that may resume more than 
 carry aux local g +1:10-+1:11 var multi: +3:11-+3:23 Call pick
 carry aux local l1 +2:7-+2:9 var multi: +5:17-+5:60 Call choose
 carry aux local x +1:8-+1:9 var multi: +5:17-+5:60 Call choose
-carry aux local x +1:8-+1:9 var row0: +6:12-+6:20 Call pick
+carry aux local x +1:8-+1:9 var row0: +6:12-+6:20 Call choose
 carry aux temporary +4:8-+4:12 var multi: +4:14-+4:27 Call choose, +4:14-+4:27 Call pick
 carry aux temporary +5:17-+5:21 var multi: +5:29-+5:58 Call choose
 carry aux temporary +5:23-+5:27 var multi: +5:29-+5:58 Call choose
@@ -20821,8 +20821,8 @@ order aux +5:25-+5:31 multi: local g +1:10-+1:11, temporary +3:12-+3:27
 order aux +13:47-+13:57 multi: temporary +13:22-+13:27, temporary +13:29-+13:44
 carry run local f +19:12-+19:13 lin multi: +21:16-+21:44 Call choose, +21:16-+21:44 Call pick
 carry run local f +19:12-+19:13 lin row0: +21:33-+21:43 Call choose
-carry run local x +19:8-+19:9 var multi: +24:13-+24:19 Call pick
-carry run local x +19:8-+19:9 var row0: +24:13-+24:19 Call pick
+carry run local x +19:8-+19:9 var multi: +24:13-+24:19 Call choose
+carry run local x +19:8-+19:9 var row0: +24:13-+24:19 Call choose
 carry run temporary +21:16-+21:21 var multi: +21:33-+21:43 Call choose
 carry run temporary +21:16-+21:21 var row0: +21:33-+21:43 Call choose
 carry run temporary +21:22-+21:26 var multi: +21:33-+21:43 Call choose
@@ -23302,14 +23302,14 @@ E3006 `z22` must be used exactly once, but it is kept alive across a call that m
   [resume]
   help: finish using `z22` before this call
 ## 321
-carry aux local g +1:10-+1:11 var multi: +5:12-+5:16 Call pick
+carry aux local g +1:10-+1:11 var multi: +5:12-+5:16 Call choose
 carry aux local g +1:10-+1:11 var row0: +9:21-+9:34 Call -
 carry aux local l16 +22:7-+22:10 var multi: +33:14-+33:47 Call pick, +33:14-+33:47 Call choose
 carry aux local m20 +26:13-+26:16 lin multi: +26:23-+26:32 Call choose
 carry aux local v5 +6:7-+6:9 var multi: +25:52-+25:62 Call pick
 carry aux local w15 +17:19-+17:22 var multi: +18:19-+18:28 Call choose
 carry aux local w25 +33:7-+33:10 lin multi: +34:7-+34:18 Call pick
-carry aux local x +1:8-+1:9 var multi: +5:12-+5:16 Call pick
+carry aux local x +1:8-+1:9 var multi: +5:12-+5:16 Call choose
 carry aux local x +1:8-+1:9 var row0: +9:21-+9:34 Call -
 carry aux temporary +14:16-+14:233 lin multi: +15:23-+15:33 Call choose
 carry aux temporary +21:14-+21:18 var multi: +21:20-+21:34 Call choose
@@ -23846,7 +23846,7 @@ E3006 `z4` must be used exactly once, but it is kept alive across a call that ma
   [resume]
   help: finish using `z4` before this call
 ## 330
-carry aux local x +1:8-+1:9 var multi: +13:13-+13:17 Call pick
+carry aux local x +1:8-+1:9 var multi: +13:13-+13:17 Call choose
 carry aux temporary +12:13-+12:17 var multi: +12:24-+12:31 Call choose
 carry aux temporary +12:18-+12:22 var multi: +12:8-+12:32 Call choose
 carry aux temporary +12:8-+12:12 var multi: +12:24-+12:31 Call choose
@@ -27127,7 +27127,7 @@ carry run local g +15:10-+15:11 var multi: +21:13-+21:56 Call pick
 carry run local l11 +20:7-+20:10 var multi: +17:11-+17:17 Call pick
 carry run local l17 +22:7-+22:10 var multi: +26:18-+26:24 Call choose
 carry run local x +15:8-+15:9 var multi: +21:13-+21:56 Call pick
-carry run local x +15:8-+15:9 var row0: +26:13-+26:25 Call pick
+carry run local x +15:8-+15:9 var row0: +26:13-+26:25 Call choose
 carry run temporary +24:38-+24:53 lin multi: +24:21-+24:54 Call pick
 carry run temporary +24:7-+24:19 var multi: +24:21-+24:54 Call pick
 carry run temporary +25:9-+25:19 var multi: +25:23-+25:32 Call choose
@@ -30542,7 +30542,7 @@ order aux +10:20-+10:26 multi: temporary +10:7-+10:12, temporary +10:14-+10:18
 order aux +13:17-+13:28 multi: local v1 +2:7-+2:9, local v4 +11:7-+11:9
 order aux +15:17-+15:31 multi: local l5 +12:7-+12:9, temporary +15:3-+15:15
 carry run local f +20:12-+20:13 lin multi: +22:11-+22:17 Call pick
-carry run local f +20:12-+20:13 lin row0: +29:13-+29:17 Call pick
+carry run local f +20:12-+20:13 lin row0: +29:13-+29:17 Call choose
 carry run local g +20:10-+20:11 var multi: +22:11-+22:17 Call pick
 carry run local g +20:10-+20:11 var row0: +25:19-+25:29 Call -
 carry run local h14 +24:13-+24:16 var multi: +25:22-+25:28 Call choose
@@ -32206,8 +32206,8 @@ carry aux temporary +7:68-+7:72 var multi: +7:58-+7:90 Call choose
 carry aux temporary +7:74-+7:89 lin multi: +7:58-+7:90 Call choose
 order aux +6:34-+6:67 multi: temporary +6:7-+6:30, temporary +6:44-+6:49, temporary +6:51-+6:66
 order aux +7:58-+7:90 multi: temporary +7:3-+7:15, temporary +7:68-+7:72, temporary +7:74-+7:89
-carry run local f +11:12-+11:13 lin multi: +16:13-+16:24 Call pick
-carry run local f +11:12-+11:13 lin row0: +16:13-+16:24 Call pick
+carry run local f +11:12-+11:13 lin multi: +16:13-+16:24 Call choose
+carry run local f +11:12-+11:13 lin row0: +16:13-+16:24 Call choose
 carry run local g +11:10-+11:11 var multi: +15:31-+15:37 Call pick
 carry run local l6 +12:7-+12:9 var multi: +16:17-+16:23 Call choose
 carry run temporary +17:14-+17:18 var multi: +17:26-+17:39 Call choose
@@ -32248,9 +32248,9 @@ E3006 `other` keeps a linear value alive across a call that may resume more than
   17:14-17:20 `x` is kept alive across this call
   [resume]
 E3006 `f` must be used exactly once, but it is kept alive across a call that may resume more than once
-  +16:13-+16:24 this call may perform `pick`, a `multi` operation
+  +16:13-+16:24 this call may perform `choose`, a `multi` operation
   +11:12-+11:13 `f` is bound here
-  8:9-8:13 `pick` is declared `multi` here
+  5:9-5:15 `choose` is declared `multi` here
   [resume]
   help: finish using `f` before this call
 E3006 `both` keeps a linear value alive across a call that may resume more than once
@@ -35167,9 +35167,9 @@ carry aux var c2 +3:5-+3:31 lin multi: +3:5-+6:9 Var choose
 carry aux var c2 +3:5-+3:31 lin row0: +3:5-+6:9 Var choose
 order aux +3:5-+6:9 multi: local x +1:8-+1:9, var c2 +3:5-+3:31
 order aux +3:5-+6:9 row0: local x +1:8-+1:9, var c2 +3:5-+3:31
-carry run local g +15:10-+15:11 var multi: +22:13-+22:18 Call pick
+carry run local g +15:10-+15:11 var multi: +22:13-+22:18 Call choose
 carry run local g +15:10-+15:11 var row0: +23:22-+23:32 Call choose
-carry run local x +15:8-+15:9 var multi: +22:13-+22:18 Call pick
+carry run local x +15:8-+15:9 var multi: +22:13-+22:18 Call choose
 carry run local x +15:8-+15:9 var row0: +23:3-+23:34 Call -
 carry run temporary +18:14-+18:19 var multi: +18:21-+18:35 Call pick
 carry run temporary +18:21-+18:26 var multi: +18:28-+18:34 Call pick
@@ -35912,7 +35912,7 @@ carry aux local g +1:10-+1:11 var multi: +2:12-+2:26 Call choose
 carry aux local l5 +8:7-+8:9 var multi: +5:11-+5:22 Call pick
 carry aux local p4 +4:10-+4:12 var multi: +5:11-+5:22 Call pick
 carry aux local x +1:8-+1:9 var multi: +2:12-+2:26 Call choose
-carry aux local x +1:8-+1:9 var row0: +9:12-+9:16 Call pick
+carry aux local x +1:8-+1:9 var row0: +9:12-+9:16 Call choose
 carry aux temporary +2:12-+2:17 var multi: +2:19-+2:25 Call pick
 carry aux temporary +6:125-+6:130 var multi: +6:138-+6:186 Call choose
 carry aux temporary +6:132-+6:136 var multi: +6:138-+6:186 Call choose

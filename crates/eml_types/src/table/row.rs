@@ -15,96 +15,184 @@ pub(crate) enum Token {
 }
 
 impl Table<'_> {
-    /// 束縛済みの row 変数を展開し、ラベルを1つの並びにまとめる。
-    pub fn resolve_row(&self, row: &Row) -> Row {
-        Row {
-            labels: self.resolved_labels(row).cloned().collect(),
-            tail: self.resolved_tail(row),
-        }
+    /// ラベルと末尾からrowを作る。同じエフェクトのラベルの順を保つ。externのエフェクトは型引数を持たず、集合が1つに
+    /// まとめる。
+    pub fn row(&self, mut labels: Vec<Label>, tail: Tail) -> Row {
+        let effects = self
+            .context
+            .collect(labels.iter().map(|label| label.effect));
+        labels.sort_by_key(|label| self.context.effects[label.effect].key);
+        let args = labels.into_iter().flat_map(|label| label.args).collect();
+        EffectRow::new(effects, args, tail)
     }
 
-    /// `resolve_row` のラベルを、並びを作らずに順にたどる。ラベルを読むだけの処理が使う。
-    ///
-    /// `IO` の失敗は実行の時点で最も近い `try_io` に届くので、row の中に `IO` が何回あっても、どちらの `IO` に届いても
-    /// 同じである (docs/spec/effects.md の「健全性」)。extern のエフェクトはエフェクトごとに2つ目以降を落とし、単一化、
-    /// 包含、表示のすべてで1つとして扱う。extern のエフェクトは型引数を持たないので、落としても型引数は食い違わない
-    /// (docs/spec/types.md の「推論」)
-    pub fn resolved_labels<'r>(&'r self, row: &'r Row) -> impl Iterator<Item = &'r Label> + 'r {
-        let mut seen: Vec<EffectId> = Vec::new();
-        std::iter::successors(Some(row), |row| match row.tail {
-            Tail::Var(var) => self.row_vars[self.skip_links(var).0 as usize]
-                .binding
-                .as_ref(),
-            Tail::Closed | Tail::Error => None,
-        })
-        .flat_map(|row| row.labels.iter())
-        .filter(move |label| {
-            if !self.context.effects[label.effect].external {
-                return true;
+    /// 束縛済みのrow変数を展開したrow。変数ごとに覚えた結果を使うので、同じrowを何度読んでも、写すのはラベルの型引数
+    /// だけである。
+    pub fn resolve_row(&self, row: &Row) -> Row {
+        match row.tail {
+            Tail::Var(var) if self.row_vars[var.0 as usize].binding.is_some() => {
+                self.concat(row, &self.end_of(var))
             }
-            if seen.contains(&label.effect) {
-                return false;
-            }
-            seen.push(label.effect);
-            true
-        })
+            _ => row.clone(),
+        }
     }
 
     /// 束縛済みの row 変数を展開した末尾。
     pub fn resolved_tail(&self, row: &Row) -> Tail {
         let mut tail = row.tail;
+        let mut steps = 0;
         while let Tail::Var(var) = tail {
-            let var = self.skip_links(var);
-            match &self.row_vars[var.0 as usize].binding {
-                Some(bound) => tail = bound.tail,
-                None => return Tail::Var(var),
+            match self.known_tail(var) {
+                Some(next) => tail = next,
+                None => break,
             }
+            steps += 1;
+        }
+        if steps >= 2
+            && let Tail::Var(var) = row.tail
+        {
+            self.end_of(var);
         }
         tail
     }
 
-    /// `var`から、ラベルがなく末尾が変数の束縛をたどった先の変数。そうした束縛は次の変数への輪にすぎず、読む側は
-    /// 飛ばしてよい。2歩以上たどったら、道のどの変数にも終わりを覚えさせる(`Table::resolve`と同じ理由)。
-    fn skip_links(&self, var: RowVar) -> RowVar {
-        let mut end = var;
-        let mut steps = 0;
-        while let Some(next) = self.row_link(end) {
-            end = next;
-            steps += 1;
+    /// 束縛した変数の、前に読んだ所の末尾。まだ読んでいなければ束縛の末尾である。
+    fn known_tail(&self, var: RowVar) -> Option<Tail> {
+        let info = &self.row_vars[var.0 as usize];
+        let binding = info.binding.as_ref()?;
+        Some(
+            info.end
+                .borrow()
+                .as_ref()
+                .map_or(binding.tail, |end| end.tail),
+        )
+    }
+
+    /// 束縛した変数`var`を解決したrow。道のどの変数にも`end`として覚えさせ、次に読むときは、その末尾の先だけを読む
+    /// (`Table::resolve`と同じ理由)。
+    fn end_of(&self, var: RowVar) -> Row {
+        let mut chain = vec![var];
+        while let Some(Tail::Var(next)) = self.known_tail(chain[chain.len() - 1])
+            && self.row_vars[next.0 as usize].binding.is_some()
+        {
+            chain.push(next);
         }
-        if steps >= 2 {
-            let mut node = var;
-            while let Some(next) = self.row_link(node) {
-                self.row_vars[node.0 as usize].skip.set(Some(end));
-                node = next;
-            }
+        let known = |var: RowVar| {
+            let info = &self.row_vars[var.0 as usize];
+            let end = info.end.borrow().clone();
+            end.or_else(|| info.binding.clone())
+                .expect("a chain is made of bound variables")
+        };
+        let mut end = known(chain.pop().expect("the chain starts at the variable"));
+        while let Some(var) = chain.pop() {
+            end = self.concat(&known(var), &end);
+            *self.row_vars[var.0 as usize].end.borrow_mut() = Some(end.clone());
         }
         end
     }
 
-    /// row変数`var`の次の1歩。縮めた輪があればその終わりで、なければ輪である束縛の末尾の変数である。
-    fn row_link(&self, var: RowVar) -> Option<RowVar> {
-        let info = &self.row_vars[var.0 as usize];
-        if let Some(end) = info.skip.get() {
-            return Some(end);
+    /// `outer`の先頭に`label`を足したrow。handlerの本体のrowである。
+    pub fn with_label(&self, label: Label, outer: &Row) -> Row {
+        self.concat(&self.row(vec![label], Tail::Closed), outer)
+    }
+
+    /// `front`のラベルを`back`のラベルの内側に足したrow。
+    pub fn concat<T, U: Copy>(
+        &self,
+        front: &EffectRow<Ty, T>,
+        back: &EffectRow<Ty, U>,
+    ) -> EffectRow<Ty, U> {
+        let effects = self.context.plus(front.effects(), back.effects());
+        let args = match (front.args().is_empty(), back.args().is_empty()) {
+            (true, _) => back.args().to_vec(),
+            (_, true) => front.args().to_vec(),
+            _ => {
+                // 型引数の短い並びのラベルだけをたどり、長い並びは区間ごと写す。同じエフェクトの型引数は、`front`の
+                // ものを前に置く (docs/spec/types.mdの「推論」)
+                let (short, long, inner) = if front.args().len() <= back.args().len() {
+                    (
+                        (front.effects(), front.args()),
+                        (back.effects(), back.args()),
+                        true,
+                    )
+                } else {
+                    (
+                        (back.effects(), back.args()),
+                        (front.effects(), front.args()),
+                        false,
+                    )
+                };
+                let mut args = Vec::with_capacity(effects.args());
+                let (mut read, mut taken) = (0, 0);
+                for leaf in short.0.parametric() {
+                    let (count, start) = long.0.find(leaf.facts.key);
+                    let at = if inner {
+                        start
+                    } else {
+                        start + (count * leaf.facts.arity) as usize
+                    };
+                    let next = taken + (leaf.count * leaf.facts.arity) as usize;
+                    args.extend_from_slice(&long.1[read..at]);
+                    args.extend_from_slice(&short.1[taken..next]);
+                    (read, taken) = (at, next);
+                }
+                args.extend_from_slice(&long.1[read..]);
+                args
+            }
+        };
+        EffectRow::new(effects, args, back.tail)
+    }
+
+    /// `a`のラベルのうち、`b`の同じエフェクトのラベルと前から対にして余ったもの (scoped labels)。
+    pub fn missing_from(&self, a: &Row, b: &Row) -> Labels {
+        let effects = self.context.minus(a.effects(), b.effects());
+        let mut args = Vec::with_capacity(effects.args());
+        if !effects.is_empty() && !a.args().is_empty() {
+            let mut start = 0;
+            for leaf in a.effects().parametric() {
+                let arity = leaf.facts.arity;
+                let paired = b.effects().count(leaf.facts.key).min(leaf.count);
+                let end = start + (leaf.count * arity) as usize;
+                args.extend(&a.args()[start + (paired * arity) as usize..end]);
+                start = end;
+            }
         }
-        match &info.binding {
-            Some(Row {
-                labels,
-                tail: Tail::Var(next),
-            }) if labels.is_empty() => Some(*next),
-            _ => None,
+        EffectRow::new(effects, args, ())
+    }
+
+    /// 2つのrowの同じエフェクトのラベルを前から対にした組のうち、型引数が違うもの。左は`a`である。
+    pub(super) fn pairs(&self, a: &Row, b: &Row) -> Vec<(Label, Label)> {
+        let mut pairs = Vec::new();
+        if a.args().is_empty()
+            || b.args().is_empty()
+            || (a.args() == b.args() && a.effects() == b.effects())
+        {
+            return pairs;
         }
+        let mut start = 0;
+        for leaf in a.effects().parametric() {
+            let arity = leaf.facts.arity as usize;
+            let (other, from) = b.effects().find(leaf.facts.key);
+            for index in 0..leaf.count.min(other) as usize {
+                let left = &a.args()[start + index * arity..][..arity];
+                let right = &b.args()[from + index * arity..][..arity];
+                if left != right {
+                    let label = |args: &[Ty]| Label {
+                        effect: leaf.effect,
+                        args: args.to_vec(),
+                    };
+                    pairs.push((label(left), label(right)));
+                }
+            }
+            start += leaf.count as usize * arity;
+        }
+        pairs
     }
 
     /// 束縛されていない rigid でない row 変数を、閉じた空の row `<>` に束縛する。REPL の入力で、決まらずに残った
     /// row を決める (docs/spec/types.md の「REPL の入力」)。
     pub fn close_row(&mut self, var: RowVar) -> Result<(), UnifyError> {
-        let open = Row {
-            labels: Vec::new(),
-            tail: Tail::Var(var),
-        };
-        self.unify_row(&open, &Row::pure())
+        self.unify_row(&Row::end(Tail::Var(var)), &Row::pure())
     }
 
     /// 呼び出し先のrow `callee`の末尾が束縛のないrigidでない変数で、`keep`に入っていなければ`<>`に閉じる。
@@ -127,17 +215,14 @@ impl Table<'_> {
     /// 束縛のないまま残すと、包含を解く手順がその末尾を`<>`に閉じ、足りないエフェクトの誤りになるためである。束ねの
     /// 探索が予算を使い切れば束縛は先送りになり、閉路のパスが同じ呼び出しで報告する
     /// (docs/spec/types.mdの「呼び出しの包含を解く」)。
-    pub fn add_labels(&mut self, row: &Row, labels: Vec<Label>) -> Result<bool, UnifyError> {
+    pub fn add_labels(&mut self, row: &Row, labels: Labels) -> Result<bool, UnifyError> {
         let Tail::Var(var) = self.resolved_tail(row) else {
             return Ok(false);
         };
-        if labels.is_empty() || self.is_rigid_row(var) {
+        if labels.effects().is_empty() || self.is_rigid_row(var) {
             return Ok(false);
         }
-        let rest = Row {
-            labels,
-            tail: Tail::Var(self.fresh_row_var()),
-        };
+        let rest = labels.with_tail(Tail::Var(self.fresh_row_var()));
         if let Err(error) = self.bind_row(var, rest) {
             let cut = self.bind_row(var, Row::error());
             debug_assert!(cut.is_ok(), "a free row variable takes an error tail");
@@ -156,13 +241,7 @@ impl Table<'_> {
         if self.is_rigid_row(var) {
             return false;
         }
-        let bound = self.bind_row(
-            var,
-            Row {
-                labels: Vec::new(),
-                tail: Tail::Var(rigid),
-            },
-        );
+        let bound = self.bind_row(var, Row::end(Tail::Var(rigid)));
         debug_assert!(bound.is_ok(), "a free row variable takes a rigid tail");
         true
     }
@@ -173,8 +252,8 @@ impl Table<'_> {
         &mut self,
         a: Tail,
         b: Tail,
-        only_a: Vec<Label>,
-        only_b: Vec<Label>,
+        only_a: Labels,
+        only_b: Labels,
     ) -> Result<Meet, UnifyError> {
         let absorbed = if a == Tail::Error || b == Tail::Error {
             Meet::Absorbed
@@ -189,79 +268,55 @@ impl Table<'_> {
         &mut self,
         a: Tail,
         b: Tail,
-        only_a: Vec<Label>,
-        only_b: Vec<Label>,
+        only_a: Labels,
+        only_b: Labels,
     ) -> Result<Meet, UnifyError> {
         match (a, b) {
             // 末尾`Error`は相手の側にしかないラベルを受け入れ、それについては診断を出さない(docs/spec/types.mdの
             // 「エラーの扱い」)。自分の側の既知のラベルは受け入れない。綴り誤りと無関係なエフェクトの誤りを隠さないため。
             // 推論用のrow変数は、型の`unify(Var, Error)`と同じく、相手にしかないラベルと末尾`Error`に束縛する
             (Tail::Error, Tail::Error) => Ok(Meet::Equal),
-            (Tail::Error, Tail::Var(y)) if !self.is_rigid_row(y) => self.bind_row(
-                y,
-                Row {
-                    labels: only_a,
-                    tail: Tail::Error,
-                },
-            ),
-            (Tail::Var(x), Tail::Error) if !self.is_rigid_row(x) => self.bind_row(
-                x,
-                Row {
-                    labels: only_b,
-                    tail: Tail::Error,
-                },
-            ),
+            (Tail::Error, Tail::Var(y)) if !self.is_rigid_row(y) => {
+                self.bind_row(y, only_a.with_tail(Tail::Error))
+            }
+            (Tail::Var(x), Tail::Error) if !self.is_rigid_row(x) => {
+                self.bind_row(x, only_b.with_tail(Tail::Error))
+            }
             // 閉じた末尾とrigidな末尾は、相手の側の既知のラベルを受け入れられない
-            (Tail::Error, _) if !only_a.is_empty() => Err(missing(&only_a)),
-            (_, Tail::Error) if !only_b.is_empty() => Err(missing(&only_b)),
+            (Tail::Error, _) if !only_a.effects().is_empty() => Err(missing(&only_a)),
+            (_, Tail::Error) if !only_b.effects().is_empty() => Err(missing(&only_b)),
             (Tail::Error, _) | (_, Tail::Error) => Ok(Meet::Equal),
             (Tail::Closed, Tail::Closed) => {
-                let mut rest = only_a;
-                rest.extend(only_b);
-                if rest.is_empty() {
+                if only_a.effects().is_empty() && only_b.effects().is_empty() {
                     Ok(Meet::Equal)
                 } else {
-                    Err(missing(&rest))
+                    Err(missing(&self.concat(&only_a, &only_b)))
                 }
             }
             (Tail::Var(tail), Tail::Closed) => {
-                if !only_a.is_empty() {
+                if !only_a.effects().is_empty() {
                     return Err(missing(&only_a));
                 }
-                self.bind_row(tail, Row::closed(only_b))
+                self.bind_row(tail, only_b.with_tail(Tail::Closed))
             }
             (Tail::Closed, Tail::Var(tail)) => {
-                if !only_b.is_empty() {
+                if !only_b.effects().is_empty() {
                     return Err(missing(&only_b));
                 }
-                self.bind_row(tail, Row::closed(only_a))
+                self.bind_row(tail, only_a.with_tail(Tail::Closed))
             }
             (Tail::Var(x), Tail::Var(y)) if x == y => {
-                let mut rest = only_a;
-                rest.extend(only_b);
-                if rest.is_empty() {
+                if only_a.effects().is_empty() && only_b.effects().is_empty() {
                     Ok(Meet::Equal)
                 } else {
-                    Err(missing(&rest))
+                    Err(missing(&self.concat(&only_a, &only_b)))
                 }
             }
             (Tail::Var(x), Tail::Var(y)) => match (self.is_rigid_row(x), self.is_rigid_row(y)) {
                 (false, false) => {
                     let rest = self.fresh_row_var();
-                    let first = self.bind_row(
-                        x,
-                        Row {
-                            labels: only_b,
-                            tail: Tail::Var(rest),
-                        },
-                    )?;
-                    let second = self.bind_row(
-                        y,
-                        Row {
-                            labels: only_a,
-                            tail: Tail::Var(rest),
-                        },
-                    )?;
+                    let first = self.bind_row(x, only_b.with_tail(Tail::Var(rest)))?;
+                    let second = self.bind_row(y, only_a.with_tail(Tail::Var(rest)))?;
                     let meet = first.max(second);
                     // 脱出した側は`<| Error>`になったので、相手の残りも誤りの跡にする。開いたまま残すと、同じ組の
                     // 2度目の単一化がそれを束縛し、組を覚えて飛ばせなくなる(`unify.rs`の3.と5.)
@@ -272,28 +327,16 @@ impl Table<'_> {
                 }
                 // rigidな側は束縛できないので、推論用の側に残りを入れる
                 (false, true) => {
-                    if !only_a.is_empty() {
+                    if !only_a.effects().is_empty() {
                         return Err(missing(&only_a));
                     }
-                    self.bind_row(
-                        x,
-                        Row {
-                            labels: only_b,
-                            tail: Tail::Var(y),
-                        },
-                    )
+                    self.bind_row(x, only_b.with_tail(Tail::Var(y)))
                 }
                 (true, false) => {
-                    if !only_b.is_empty() {
+                    if !only_b.effects().is_empty() {
                         return Err(missing(&only_b));
                     }
-                    self.bind_row(
-                        y,
-                        Row {
-                            labels: only_a,
-                            tail: Tail::Var(x),
-                        },
-                    )
+                    self.bind_row(y, only_a.with_tail(Tail::Var(x)))
                 }
                 (true, true) => Err(UnifyError::Mismatch),
             },
@@ -309,9 +352,9 @@ impl Table<'_> {
         let checked = self.escape_checked(Binding::Row(var, row))?;
         let row = checked.binding.row();
         let sigma = self.row_vars[var.0 as usize].multiplicity;
-        for label in &row.labels {
+        if !row.effects().is_empty() {
             self.require_mult(
-                Bound::Const(self.effect_multiplicity(label.effect)),
+                Bound::Const(row.effects().multiplicity()),
                 Bound::Var(sigma),
             );
         }
@@ -357,12 +400,15 @@ impl Table<'_> {
                 ) {
                     return true;
                 }
-                for label in self.resolved_labels(row) {
-                    if token == Token::Effect(label.effect) {
-                        return true;
-                    }
-                    work.extend(label.args.iter().map(|&arg| Child::Ty(arg)));
+                let row = self.resolve_row(row);
+                if row
+                    .effects()
+                    .scoped()
+                    .any(|leaf| token == Token::Effect(leaf.effect))
+                {
+                    return true;
                 }
+                work.extend(row.args().iter().map(|&arg| Child::Ty(arg)));
                 false
             }
             Child::Ty(ty) => {
@@ -423,10 +469,7 @@ impl Table<'_> {
         for (param, lin, row) in arrows.into_iter().rev() {
             let row = self.resolve_row(&row);
             let row = match row.tail {
-                Tail::Closed => Row {
-                    labels: row.labels,
-                    tail: Tail::Var(self.fresh_row_var()),
-                },
+                Tail::Closed => row.with_tail(Tail::Var(self.fresh_row_var())),
                 Tail::Var(_) | Tail::Error => row,
             };
             ret = self.function_with(param, lin, row, ret);
@@ -491,8 +534,8 @@ pub(super) fn arrow_bound(lin: ArrowLin) -> Bound<Linearity> {
     }
 }
 
-pub(super) fn missing(labels: &[Label]) -> UnifyError {
-    UnifyError::MissingEffects(labels.iter().map(|label| label.effect).collect())
+pub(super) fn missing(labels: &Labels) -> UnifyError {
+    UnifyError::MissingEffects(labels.effects().clone())
 }
 
 #[cfg(test)]

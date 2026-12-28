@@ -841,7 +841,7 @@ pub(super) fn collect(hir: &HirProgram, typed: &TypedProgram, entry: FunctionId)
         else {
             return None;
         };
-        if !row.effects.iter().any(|label| label.id == effect) {
+        if !row.effects().iter().any(|own| own == effect) {
             return None;
         }
         let ret = *ret;

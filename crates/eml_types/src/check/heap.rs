@@ -61,11 +61,11 @@ impl BodyCheck<'_, '_> {
             unreachable!("the argument of `run_heap` is a function")
         };
         debug_assert_eq!(
-            row.labels.len(),
+            row.effects().len(),
             1,
             "the argument row of `run_heap` has the one label `Heap h`"
         );
-        (row.labels[0].args[0], *ret)
+        (row.args()[0], *ret)
     }
 
     /// 具体化した型の`?h`を、範囲の深さの新しいrigidな定数にする。`?h`は`path`が範囲の深さで作った新しい変数で、

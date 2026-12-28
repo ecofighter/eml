@@ -516,7 +516,7 @@ fn faulting_rows_carry_panic() {
                 panic!("`{}` has an arrow per parameter", row.name);
             };
             assert!(arrow_row.tail.is_none(), "{}", row.name);
-            labels = arrow_row.effects.iter().map(|label| label.id).collect();
+            labels = arrow_row.labels().map(|(effect, _)| effect).collect();
             ty = *ret;
         }
         assert_eq!(

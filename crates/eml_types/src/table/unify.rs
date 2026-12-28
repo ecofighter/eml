@@ -379,15 +379,8 @@ impl Table<'_> {
     fn unify_rows(&mut self, a: &Row, b: &Row, tasks: &mut Vec<Task>) -> Result<Meet, UnifyError> {
         let a = self.resolve_row(a);
         let b = self.resolve_row(b);
-        let mut only_b = b.labels;
-        let mut only_a = Vec::new();
-        let mut pairs = Vec::new();
-        for label in a.labels {
-            match only_b.iter().position(|other| other.effect == label.effect) {
-                Some(index) => pairs.push((label, only_b.remove(index))),
-                None => only_a.push(label),
-            }
-        }
+        let pairs = self.pairs(&a, &b);
+        let (only_a, only_b) = (self.missing_from(&a, &b), self.missing_from(&b, &a));
         let meet = self.unify_tails(a.tail, b.tail, only_a, only_b)?;
         push_label_args(tasks, pairs);
         Ok(meet)

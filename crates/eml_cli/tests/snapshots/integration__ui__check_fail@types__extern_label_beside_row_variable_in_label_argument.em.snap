@@ -8,4 +8,4 @@ error[E2001]: mismatched types
    |
 22 | go a = with_run a
    |        -------- argument 1 of `with_run`
-   |                 ^ expected `Unit -> <Run (Unit -> Unit), IO> Unit`, found `Unit -> <Run (Unit -> <IO> Unit), IO> Unit`
+   |                 ^ expected `Unit -> <IO, Run (Unit -> Unit)> Unit`, found `Unit -> <IO, Run (Unit -> <IO> Unit)> Unit`

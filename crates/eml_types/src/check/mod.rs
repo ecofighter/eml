@@ -11,6 +11,7 @@ use la_arena::Arena;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::context::Context;
+use crate::effects::EffectSet;
 use crate::kind::entail::unentailed;
 use crate::kind::eval::scheme_facts;
 use crate::kind::problem::{Instance, KindProblem, KindScheme};
@@ -23,7 +24,7 @@ use crate::kind::{
 use crate::shape::{
     FieldTable, Fields, Own, Shape, constructor_shape, operation_shape, signature_shape,
 };
-use crate::store::{EffectLabel, Lin, RowType, TypeKind, TypeStore};
+use crate::store::{Lin, RowType, TypeKind, TypeStore};
 use crate::table::{Exporter, RigidVar, Row, Table, TyShape};
 use crate::ty::Linearity;
 use crate::written::Arrows;
@@ -173,7 +174,14 @@ pub(crate) fn check_module(
     let mut schemes = declaration_schemes(program, &context, &signatures);
     let main = program.main();
     if let Some(id) = main {
-        check_main(program, &signatures, id, &mut types, &mut diagnostics);
+        check_main(
+            program,
+            &context,
+            &signatures,
+            id,
+            &mut types,
+            &mut diagnostics,
+        );
     }
     // 等式のない関数も参照されうるので、制約のないスキームを持たせる。extern の関数のスキームは宣言から作ってあるので
     // 上書きしない
@@ -264,6 +272,7 @@ pub(crate) fn check_module(
             if let FunctionKind::Input(kind) = program[id].kind
                 && let Some(input) = input::finish_input(
                     program,
+                    &context,
                     id,
                     kind,
                     &input_rows[&id],
@@ -1311,6 +1320,7 @@ fn typed_program(
 
 fn check_main(
     program: &Program,
+    context: &Context,
     signatures: &Signatures,
     id: FunctionId,
     types: &mut TypeStore,
@@ -1336,50 +1346,30 @@ fn check_main(
     .into_iter()
     .flatten()
     .collect();
-    let main_type = |types: &mut TypeStore, effects: Vec<EffectLabel>| {
+    let main_type = |types: &mut TypeStore, effects: EffectSet| {
         types.intern(TypeKind::Fn {
             param: types.unit(),
             lin: Lin::Unr,
-            row: RowType {
-                effects,
-                tail: None,
-            },
+            row: RowType::new(effects, Vec::new(), None),
             ret: types.unit(),
         })
     };
     let fits = match types.kind(found) {
-        TypeKind::Fn {
-            row: RowType {
-                effects,
-                tail: None,
-            },
-            ..
-        } if effects
-            .iter()
-            .all(|label| allowed.contains(&label.id) && label.args.is_empty())
-            // 根のタスクの底は`Async`のhandlerを1つだけかぶせるので、`Async`は高々1回である。重ねた`IO`と`Panic`は
-            // 1つにまとまるので、ここには残らない (docs/spec/modules.md の「モジュール」)
-            && program.async_effect().is_none_or(|effect| {
-                effects.iter().filter(|label| label.id == effect).count() <= 1
-            }) =>
+        // 根のタスクの底は`Async`のhandlerを1つだけかぶせるので、`Async`は高々1回である。重ねた`IO`と`Panic`は
+        // 1つにまとまる (docs/spec/modules.mdの「モジュール」)
+        TypeKind::Fn { row, .. }
+            if row.tail.is_none()
+                && row.effects().repeat() <= 1
+                && row.effects().iter().all(|effect| allowed.contains(&effect)) =>
         {
             // 同じ形の型は同じ ID なので、書いたラベルで作った型と ID を比べれば、ほかの部分を比べたことになる
-            let effects = effects.clone();
+            let effects = row.effects().clone();
             found == main_type(types, effects)
         }
         _ => false,
     };
     if !types.contains_error(found) && !fits {
-        let expected = main_type(
-            types,
-            allowed
-                .iter()
-                .map(|&id| EffectLabel {
-                    id,
-                    args: Vec::new(),
-                })
-                .collect(),
-        );
+        let expected = main_type(types, context.collect(allowed.iter().copied()));
         diagnostics.push(Diagnostic::error(
             codes::INVALID_MAIN_TYPE,
             format!(
@@ -1428,9 +1418,7 @@ fn row_has_error(types: &Arena<TypeRef>, row: &RowRef) -> bool {
 mod tests {
     use eml_diagnostics::TextRange;
 
-    use super::{
-        Context, KindScheme, Lin, RowType, TypeKind, TypeStore, report_violations, scheme_facts,
-    };
+    use super::{Context, KindScheme, Lin, TypeKind, TypeStore, report_violations, scheme_facts};
     use crate::kind::Bound;
     use crate::kind::eval::values;
     use crate::kind::solve::residual_of;
@@ -1747,10 +1735,7 @@ data W a b = | W a b (a, once Unit -> b) Int
             types.intern(TypeKind::Fn {
                 param: int,
                 lin,
-                row: RowType {
-                    effects: Vec::new(),
-                    tail: None,
-                },
+                row: crate::effects::test_row(Vec::new(), None),
                 ret: int,
             })
         };

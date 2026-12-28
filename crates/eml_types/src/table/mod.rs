@@ -1,6 +1,7 @@
 use crate::MaskItem;
 use crate::context::Context;
 use crate::data::DataKind;
+use crate::effects::{EffectRow, EffectSet};
 use crate::kind::problem::{Bounds, Instance, KindProblem, OwnVars};
 use crate::kind::{Bound, Carry, KindVar, Provenance};
 use crate::store::{EffectLabel, Lin, RowTail, RowType, TypeId, TypeKind, TypeStore};
@@ -22,7 +23,7 @@ mod tests;
 mod unify;
 mod yields;
 
-pub(crate) use ambient::{AmbientRow, CalleeRow, MaskTable};
+pub(crate) use ambient::MaskTable;
 pub(crate) use export::{ExportMemo, Exporter, VarNames};
 use level::EffectLevel;
 #[cfg(test)]
@@ -83,29 +84,23 @@ impl Label {
 }
 
 /// エフェクトの row。
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct Row {
-    pub labels: Vec<Label>,
-    pub tail: Tail,
-}
+pub(crate) type Row = EffectRow<Ty, Tail>;
+
+/// 末尾のないラベルの集まり。
+pub(crate) type Labels = EffectRow<Ty, ()>;
 
 impl Row {
-    pub fn pure() -> Row {
-        Row::closed(Vec::new())
+    /// ラベルのないrow。
+    pub fn end(tail: Tail) -> Row {
+        EffectRow::new(EffectSet::default(), Vec::new(), tail)
     }
 
-    pub fn closed(labels: Vec<Label>) -> Row {
-        Row {
-            labels,
-            tail: Tail::Closed,
-        }
+    pub fn pure() -> Row {
+        Row::end(Tail::Closed)
     }
 
     pub fn error() -> Row {
-        Row {
-            labels: Vec::new(),
-            tail: Tail::Error,
-        }
+        Row::end(Tail::Error)
     }
 }
 
@@ -221,7 +216,7 @@ pub(crate) enum UnifyError {
     Mismatch,
     Occurs,
     /// 閉じた row に含まれないエフェクト。
-    MissingEffects(Vec<EffectId>),
+    MissingEffects(EffectSet),
     /// 呼び出し先の row の末尾にある、シグネチャの row 変数が、今の row に含まれない。
     MissingRowVar(String),
     /// 同じエフェクトのラベルの型引数が一致しない。`left` は単一化の左辺の row のラベルである。
@@ -247,8 +242,8 @@ struct TyVarInfo {
 
 struct RowVarInfo {
     binding: Option<Row>,
-    /// `skip_links`が縮めた輪の終わり。ラベルがなく末尾が変数の束縛の鎖の、最後の変数である。
-    skip: Cell<Option<RowVar>>,
+    /// 束縛を、前に読んだときに届いた末尾まで解決したrow。`TyVarInfo::skip`と同じく、`binding`は書き換えない。
+    end: RefCell<Option<Row>>,
     /// `TyVarInfo::level`と同じ。rigidな変数では、節の操作のrow変数なら節の中の深さで、変わらない。
     level: Cell<u32>,
     /// row 変数の Kind `Row<σ>` の `σ`。
@@ -295,7 +290,7 @@ impl Drop for Walk<'_> {
 
 pub(crate) struct Table<'c> {
     /// プログラム全体の情報。表ごとに作り直さず借りる。
-    context: &'c Context,
+    pub(crate) context: &'c Context,
     shapes: Vec<TyShape>,
     ty_vars: Vec<TyVarInfo>,
     row_vars: Vec<RowVarInfo>,
@@ -350,8 +345,6 @@ pub(crate) struct Table<'c> {
     window: Vec<Suspect>,
     /// 束縛を書いた回数。閉路のパスで切ったときも進める。型を書き出した記録が表より古いかを見分ける(`export.rs`)。
     binds: u64,
-    /// 閉路のパスが束縛を切った回数。今のrowの索引が、書き換わる前の束縛を読んだものかを見分ける(`ambient.rs`)。
-    cuts: u64,
     /// 最後のモードの書き出しが閉路に出会ったか。閉路のパスの後には起きないはずの備えで、`finish_body`と`export_body`が
     /// 読む(`export.rs`)。
     cycle_seen: Cell<bool>,
@@ -443,7 +436,6 @@ impl<'c> Table<'c> {
             solved: false,
             window: Vec::new(),
             binds: 0,
-            cuts: 0,
             cycle_seen: Cell::new(false),
         };
         table.int = table.alloc(TyShape::Con(
@@ -475,11 +467,6 @@ impl<'c> Table<'c> {
         table.unit = table.alloc(TyShape::Tuple(Vec::new()));
         table.error = table.alloc(TyShape::Error);
         table
-    }
-
-    /// エフェクトがその row に入れる操作の上限。操作の多重度の最大である (docs/spec/types.md の「Kind」)。
-    pub fn effect_multiplicity(&self, effect: EffectId) -> Multiplicity {
-        self.context.effects[effect].multiplicity
     }
 
     /// 操作の多重度。操作を直接呼ぶときは、エフェクトの単位ではなくこれを見る (docs/spec/effects.md の「継続の多重度と持ち越し規則」)。
@@ -555,7 +542,7 @@ impl<'c> Table<'c> {
     pub fn fresh_row_var_with(&mut self, multiplicity: KindVar) -> RowVar {
         self.row_vars.push(RowVarInfo {
             binding: None,
-            skip: Cell::new(None),
+            end: RefCell::default(),
             level: Cell::new(self.level),
             multiplicity,
             rigid: None,
@@ -568,18 +555,12 @@ impl<'c> Table<'c> {
     /// `σ`も読まれないので、制約も出さない(`table/level.rs`)。ラベルのないrowはそのまま使えるので、受け取らない。
     pub fn row_alias(&mut self, row: Row) -> RowVar {
         assert!(
-            !row.labels.is_empty(),
+            !row.effects().is_empty(),
             "a row without labels needs no alias"
         );
-        let multiplicity = self.multiplicity.fresh();
-        self.row_vars.push(RowVarInfo {
-            binding: Some(row),
-            skip: Cell::new(None),
-            level: Cell::new(self.level),
-            multiplicity,
-            rigid: None,
-        });
-        RowVar(self.row_vars.len() as u32 - 1)
+        let var = self.fresh_row_var();
+        self.row_vars[var.0 as usize].binding = Some(row);
+        var
     }
 
     pub fn fresh_rigid(&mut self, name: &str) -> (Ty, RigidVar) {

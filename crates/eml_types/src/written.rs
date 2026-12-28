@@ -188,12 +188,13 @@ fn lower_row(
         // 省略したrowは空のrowである(docs/spec/types.mdの「関数型」)
         RowRef::Omitted => Row::pure(),
         RowRef::Closed { effects, .. } => {
-            Row::closed(lower_labels(table, types, rigids, effects, arrows))
+            let labels = lower_labels(table, types, rigids, effects, arrows);
+            table.row(labels, Tail::Closed)
         }
-        RowRef::Open { effects, tail, .. } => Row {
-            labels: lower_labels(table, types, rigids, effects, arrows),
-            tail: Tail::Var(rigids.row(*tail)),
-        },
+        RowRef::Open { effects, tail, .. } => {
+            let labels = lower_labels(table, types, rigids, effects, arrows);
+            table.row(labels, Tail::Var(rigids.row(*tail)))
+        }
         // 未定義のエフェクトか、解決できないrow変数の跡。どのエフェクトも受け入れて、診断を連鎖させない
         RowRef::Error => Row::error(),
     }
@@ -241,10 +242,7 @@ pub(crate) fn lower_constructor(
         .generics
         .row_vars()
         .iter()
-        .map(|(var, _)| Row {
-            labels: Vec::new(),
-            tail: Tail::Var(rigids.row(var)),
-        })
+        .map(|(var, _)| Row::end(Tail::Var(rigids.row(var))))
         .collect();
     let mut ty = table.alloc(TyShape::Con(constructor.ty, args, rows));
     for (index, &field) in constructor.fields.iter().enumerate().rev() {
@@ -297,7 +295,7 @@ fn with_effect(table: &mut Table, ty: Ty, arity: usize, label: Label) -> Ty {
     if arrows.len() == arity
         && let Some((_, _, row)) = arrows.last_mut()
     {
-        row.labels = vec![label];
+        *row = table.row(vec![label], row.tail);
     }
     for (param, lin, row) in arrows.into_iter().rev() {
         ret = table.function_with(param, lin, row, ret);

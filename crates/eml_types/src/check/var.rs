@@ -9,7 +9,7 @@ use eml_hir::{Body, ExprId, ExprKind, IndexBase, VarId};
 
 use crate::kind::{Bound, KindOrigin, KindReason, Provenance, Span};
 use crate::store::TypeStore;
-use crate::table::{ExportMemo, Exporter, Label, Row, Table, Token, Ty, TyShape};
+use crate::table::{ExportMemo, Exporter, Label, Row, Table, Tail, Token, Ty, TyShape};
 use crate::ty::Linearity;
 use crate::written::lower_type;
 use crate::{IndexTarget, VarClass};
@@ -58,15 +58,11 @@ impl BodyCheck<'_, '_> {
             };
             this.typing.vars.insert(var, ty);
             let outer = this.ambient_row().clone();
-            let inner = Row {
-                labels: std::iter::once(Label {
-                    effect: data.effect,
-                    args: Vec::new(),
-                })
-                .chain(outer.labels.iter().cloned())
-                .collect(),
-                tail: outer.tail,
+            let label = Label {
+                effect: data.effect,
+                args: Vec::new(),
             };
+            let inner = this.table.with_label(label, &outer);
             // 持ち越しのパスは範囲を handle と同じく読む
             this.typing.calls.insert(
                 id,
@@ -147,10 +143,11 @@ impl BodyCheck<'_, '_> {
         match base {
             IndexBase::Var(var) => self.use_var(id, var, true),
             IndexBase::Expr(_) => {
-                let row = Row::closed(vec![Label {
+                let label = Label {
                     effect: self.program.panic(),
                     args: Vec::new(),
-                }]);
+                };
+                let row = self.table.row(vec![label], Tail::Closed);
                 self.include_use(id, row, "this index");
             }
         }
@@ -231,7 +228,8 @@ impl BodyCheck<'_, '_> {
             });
         }
         let name = format!("`{}`", data.name);
-        self.include_use(id, Row::closed(labels), &name);
+        let row = self.table.row(labels, Tail::Closed);
+        self.include_use(id, row, &name);
     }
 
     fn include_use(&mut self, id: ExprId, row: Row, name: &str) {

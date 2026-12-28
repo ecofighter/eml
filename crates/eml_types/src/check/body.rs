@@ -14,7 +14,7 @@ use crate::kind::problem::Instance;
 use crate::kind::{KindOrigin, KindReason, Provenance, Span};
 use crate::shape::{FieldNodes, Instantiated, Rigids};
 use crate::store::TypeStore;
-use crate::table::{AmbientRow, MaskTable, Row, RowVar, Table, Tail, Ty, TyShape, UnifyError};
+use crate::table::{MaskTable, Row, RowVar, Table, Tail, Ty, TyShape, UnifyError};
 use crate::written::lower_type;
 use crate::{FieldTarget, IndexTarget, Update, VarClass, codes};
 
@@ -99,7 +99,7 @@ pub(super) struct BodyCheck<'a, 'c> {
     pub(super) types: &'a mut TypeStore,
     pub(super) diagnostics: &'a mut Vec<Diagnostic>,
     /// 本体で今のrowになったrow。包含は番号で指し、写しを持たない。
-    ambients: Vec<AmbientRow>,
+    ambients: Vec<Row>,
     /// 本体が起こしてよいエフェクト。シグネチャで最後にたどった矢印のrowか、本体を囲むラムダで最後にたどった
     /// 矢印のrowである。
     pub(super) ambient: AmbientId,
@@ -116,7 +116,7 @@ pub(super) struct BodyCheck<'a, 'c> {
     /// 足りないエフェクトの誤り。`mismatched_effects`が出そろってから報告する。
     pub(super) missing_effects: Vec<MissingEffects>,
     /// ラベルの型引数の不一致を報告したエフェクト(docs/spec/diagnostics.mdの「連鎖する診断の抑止」)。
-    pub(super) mismatched_effects: FxHashSet<EffectId>,
+    pub(super) mismatched_effects: Vec<EffectId>,
     /// `fn` の節の本体に期待する型と由来。キーは書いた本体の式である。HIR が本体を `let` の右辺に下ろすので、その
     /// `let` で本体を期待する型に照らす。隠れた `k` の引数の誤りとして報告しないため (docs/spec/expressions.md の
     /// 「handler」)。
@@ -156,7 +156,7 @@ impl<'a, 'c> BodyCheck<'a, 'c> {
             table,
             types,
             diagnostics,
-            ambients: vec![AmbientRow::new(Row::pure())],
+            ambients: vec![Row::pure()],
             ambient: AmbientId(0),
             ambient_source,
             typing: BodyTyping::default(),
@@ -164,7 +164,7 @@ impl<'a, 'c> BodyCheck<'a, 'c> {
             inclusions: Vec::new(),
             failed_calls: FxHashSet::default(),
             missing_effects: Vec::new(),
-            mismatched_effects: FxHashSet::default(),
+            mismatched_effects: Vec::new(),
             fn_clause_bodies: FxHashMap::default(),
         }
     }
@@ -678,10 +678,7 @@ impl<'c> BodyCheck<'_, 'c> {
         let mut ty = self.table.fresh_var();
         for index in (0..arity).rev() {
             let row = if index + 1 == arity {
-                Row {
-                    labels: Vec::new(),
-                    tail: Tail::Var(self.table.fresh_row_var()),
-                }
+                Row::end(Tail::Var(self.table.fresh_row_var()))
             } else {
                 Row::pure()
             };
@@ -818,10 +815,7 @@ impl<'c> BodyCheck<'_, 'c> {
         let param = self.table.fresh_var();
         let ret = self.table.fresh_var();
         let lin = self.table.fresh_arrow_lin();
-        let row = Row {
-            labels: Vec::new(),
-            tail: Tail::Var(self.table.fresh_row_var()),
-        };
+        let row = Row::end(Tail::Var(self.table.fresh_row_var()));
         self.table.function_with(param, lin, row, ret)
     }
 
@@ -981,7 +975,7 @@ impl<'c> BodyCheck<'_, 'c> {
         let key = (call, index);
         let row = self.table.resolve_row(&row);
         let labels = match row.tail {
-            Tail::Var(_) => Row::closed(row.labels.clone()),
+            Tail::Var(_) => row.clone().with_tail(Tail::Closed),
             Tail::Closed | Tail::Error => row.clone(),
         };
         let report = !self.failed_calls.contains(&call);
@@ -1013,27 +1007,29 @@ impl<'c> BodyCheck<'_, 'c> {
 
     /// rowを今のrowにする番号を作る。
     pub(super) fn add_ambient(&mut self, row: Row) -> AmbientId {
-        self.ambients.push(AmbientRow::new(row));
+        self.ambients.push(row);
         AmbientId(self.ambients.len() as u32 - 1)
     }
 
     pub(super) fn ambient_row(&self) -> &Row {
-        self.ambients[self.ambient.0 as usize].row()
+        self.ambient(self.ambient)
     }
 
-    /// 表と、番号の指す今のrow。索引は読むときに伸びるので、どちらも書き換えて使う。
-    pub(super) fn table_and_ambient(
-        &mut self,
-        ambient: AmbientId,
-    ) -> (&mut Table<'c>, &mut AmbientRow) {
-        (self.table, &mut self.ambients[ambient.0 as usize])
+    /// 番号の指す今のrow。
+    pub(super) fn ambient(&self, ambient: AmbientId) -> &Row {
+        &self.ambients[ambient.0 as usize]
+    }
+
+    /// 番号の指す今のrowを、今の束縛まで解決したもの。
+    pub(super) fn resolved_ambient(&self, ambient: AmbientId) -> Row {
+        self.table.resolve_row(self.ambient(ambient))
     }
 
     /// 呼び出し先のrowを今のrowに含める(`Table::include_callee`)。
     pub(super) fn include_callee(&mut self, callee: &Row) -> Result<Option<MaskIdx>, UnifyError> {
         self.table.include_callee(
             callee,
-            &mut self.ambients[self.ambient.0 as usize],
+            &self.ambients[self.ambient.0 as usize],
             &mut self.typing.mask_table,
         )
     }
@@ -1290,7 +1286,7 @@ impl<'c> BodyCheck<'_, 'c> {
             )),
             Err(error) => {
                 if let UnifyError::EffectArgs { left, .. } = error {
-                    self.mismatched_effects.insert(left.effect);
+                    self.mismatched_effects.push(left.effect);
                 }
                 self.mismatch(range, expected, found, origin);
             }

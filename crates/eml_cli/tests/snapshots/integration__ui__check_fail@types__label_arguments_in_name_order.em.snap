@@ -1,0 +1,32 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/label_arguments_in_name_order.em
+---
+error[E2001]: mismatched types
+  --> check-fail/types/label_arguments_in_name_order.em:15:15
+   |
+15 |   names_order h
+   |   ----------- argument 1 of `names_order`
+   |               ^ expected `Unit -> <Aa (Unit -> <IO> Unit), Zz (Unit -> Unit)> Unit`, found `Unit -> <Aa (Unit -> <IO> Unit), Zz (Unit -> <IO> Unit)> Unit`
+
+error[E2001]: mismatched types
+  --> check-fail/types/label_arguments_in_name_order.em:16:18
+   |
+16 |   names_reversed h
+   |   -------------- argument 1 of `names_reversed`
+   |                  ^ expected `Unit -> <Aa (Unit -> <IO> Unit), Zz (Unit -> Unit)> Unit`, found `Unit -> <Aa (Unit -> <IO> Unit), Zz (Unit -> <IO> Unit)> Unit`
+
+error[E2001]: mismatched types
+  --> check-fail/types/label_arguments_in_name_order.em:20:15
+   |
+20 |   names_order h
+   |   ----------- argument 1 of `names_order`
+   |               ^ expected `Unit -> <Aa (Unit -> <IO> Unit), Zz (Unit -> Unit)> Unit`, found `Unit -> <Aa (Unit -> <IO> Unit), Zz (Unit -> <IO> Unit)> Unit`
+
+error[E2001]: mismatched types
+  --> check-fail/types/label_arguments_in_name_order.em:21:18
+   |
+21 |   names_reversed h
+   |   -------------- argument 1 of `names_reversed`
+   |                  ^ expected `Unit -> <Aa (Unit -> <IO> Unit), Zz (Unit -> Unit)> Unit`, found `Unit -> <Aa (Unit -> <IO> Unit), Zz (Unit -> <IO> Unit)> Unit`

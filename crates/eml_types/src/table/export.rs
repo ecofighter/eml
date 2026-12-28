@@ -233,7 +233,12 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
                                     ),
                                     ParamSort::Row => {
                                         if let Some(row) = row_args.next() {
-                                            children.extend(label_args(row).take(room));
+                                            children.extend(
+                                                row.args()
+                                                    .iter()
+                                                    .map(|&arg| (arg, false))
+                                                    .take(room),
+                                            );
                                         }
                                     }
                                 }
@@ -241,13 +246,17 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
                         }
                         TyShape::Con(_, args, _) => {
                             children.extend(args.iter().map(|&arg| (arg, false)));
-                            children.extend(rows.iter().flat_map(label_args));
+                            children.extend(
+                                rows.iter()
+                                    .flat_map(|row| row.args())
+                                    .map(|&arg| (arg, false)),
+                            );
                         }
                         TyShape::Tuple(elements) => children
                             .extend(elements.iter().map(|&element| (element, true)).take(limit)),
                         TyShape::Fn { param, ret, .. } => {
                             children.push((*param, false));
-                            children.extend(label_args(&rows[0]));
+                            children.extend(rows[0].args().iter().map(|&arg| (arg, false)));
                             children.push((*ret, true));
                             children.truncate(limit);
                         }
@@ -275,15 +284,12 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
                                 .map(|&element| self.exported(element))
                                 .collect(),
                         ),
-                        TyShape::Fn { param, ret, .. } => {
-                            let row = self.row_type(&rows[0]);
-                            TypeKind::Fn {
-                                param: self.exported(*param),
-                                lin: lin.expect("an arrow has its linearity"),
-                                row,
-                                ret: self.exported(*ret),
-                            }
-                        }
+                        TyShape::Fn { param, ret, .. } => TypeKind::Fn {
+                            param: self.exported(*param),
+                            lin: lin.expect("an arrow has its linearity"),
+                            row: self.row_type(&rows[0]),
+                            ret: self.exported(*ret),
+                        },
                         TyShape::Var(_) | TyShape::Rigid(_) | TyShape::Error => {
                             unreachable!("a leaf is exported on entry")
                         }
@@ -415,14 +421,6 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
 
     /// 解決したrowを、ラベルの型引数を書き出した後で書く。
     fn row_type(&self, row: &Row) -> RowType {
-        let effects = row
-            .labels
-            .iter()
-            .map(|label| EffectLabel {
-                id: label.effect,
-                args: label.args.iter().map(|&arg| self.exported(arg)).collect(),
-            })
-            .collect();
         let tail = match row.tail {
             Tail::Closed => None,
             Tail::Var(tail) => match self.names {
@@ -437,16 +435,8 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
             },
             Tail::Error => Some(RowTail::Error),
         };
-        RowType { effects, tail }
+        row.map(|&arg| self.exported(arg), tail)
     }
-}
-
-/// rowのラベルの型引数。表示は括弧の要る位置に書く。
-fn label_args(row: &Row) -> impl Iterator<Item = (Ty, bool)> + '_ {
-    row.labels
-        .iter()
-        .flat_map(|label| &label.args)
-        .map(|&arg| (arg, false))
 }
 
 /// `Enter`から`Leave`まで持つ、子より先に求めた矢印の線形性と解決したrow。

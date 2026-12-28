@@ -10,7 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::program::versioned;
 use crate::fnv::Fnv;
-use eml_types::{EffectLabel, Lin, RowTail, TypeId, TypeKind, TypeNames, TypeStore};
+use eml_types::{Lin, RowTail, RowType, TypeId, TypeKind, TypeNames, TypeStore};
 
 /// 型、エフェクト、クラスの名前の表。2つのPrelude (`core.Prelude`と`std.Prelude`) のitemは修飾しない。2つは公開の
 /// 名前を共有しないので、素の名前でも1つに決まる。エントリのモジュールのitemは修飾しないが、Preludeの型、エフェクト、
@@ -174,7 +174,7 @@ impl Hasher<'_> {
             TypeKind::Con { args, rows, .. } => {
                 args.iter().for_each(&mut push);
                 for row in rows {
-                    label_args(&row.effects).for_each(&mut push);
+                    row.args().iter().for_each(&mut push);
                 }
             }
             TypeKind::Tuple(elements) => elements.iter().for_each(&mut push),
@@ -182,7 +182,7 @@ impl Hasher<'_> {
                 param, row, ret, ..
             } => {
                 push(param);
-                label_args(&row.effects).for_each(&mut push);
+                row.args().iter().for_each(&mut push);
                 push(ret);
             }
             TypeKind::Rigid(_) | TypeKind::OpVar(..) | TypeKind::Flexible(_) | TypeKind::Error => {}
@@ -203,7 +203,7 @@ impl Hasher<'_> {
                 self.children(&mut state, args);
                 // row の型引数の数は型の名前で決まるので混ぜない
                 for row in rows {
-                    self.row(&mut state, &row.effects, &row.tail);
+                    self.row(&mut state, row);
                 }
             }
             TypeKind::Tuple(elements) => {
@@ -219,7 +219,7 @@ impl Hasher<'_> {
                 state.number(2);
                 state.number(self.memo[param]);
                 state.lin(*lin);
-                self.row(&mut state, &row.effects, &row.tail);
+                self.row(&mut state, row);
                 state.number(self.memo[ret]);
             }
             TypeKind::Rigid(name) => {
@@ -240,13 +240,13 @@ impl Hasher<'_> {
         state.0
     }
 
-    fn row(&self, state: &mut Fnv, effects: &[EffectLabel], tail: &Option<RowTail>) {
-        state.number(effects.len() as u64);
-        for label in effects {
-            state.text(&self.names.effect(label.id));
-            self.children(state, &label.args);
+    fn row(&self, state: &mut Fnv, row: &RowType) {
+        state.number(row.effects().len() as u64);
+        for (effect, args) in row.labels() {
+            state.text(&self.names.effect(effect));
+            self.children(state, args);
         }
-        match tail {
+        match &row.tail {
             None => state.number(0),
             Some(RowTail::Rigid(name)) => {
                 state.number(1);
@@ -263,10 +263,6 @@ impl Hasher<'_> {
             state.number(self.memo[child]);
         }
     }
-}
-
-fn label_args(effects: &[EffectLabel]) -> impl Iterator<Item = &TypeId> {
-    effects.iter().flat_map(|label| &label.args)
 }
 
 impl Fnv {

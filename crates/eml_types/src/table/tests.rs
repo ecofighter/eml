@@ -19,18 +19,49 @@ fn effect_named(program: &eml_hir::Program, name: &str) -> EffectId {
         .unwrap()
 }
 
+/// 表を借りずに作るrow。引数の中で表を書き換えられる。
+fn row_of(context: &Context, labels: Vec<Label>, tail: Tail) -> Row {
+    Table::new(context).row(labels, tail)
+}
+
+impl Row {
+    /// 解決したrowのラベル。
+    pub fn list(&self) -> Vec<Label> {
+        self.labels()
+            .map(|(effect, args)| Label {
+                effect,
+                args: args.to_vec(),
+            })
+            .collect()
+    }
+}
+
 /// 今のrowを1回だけ使う包含。
 impl Table<'_> {
+    fn missing(&self, effects: Vec<EffectId>) -> UnifyError {
+        UnifyError::MissingEffects(self.context.collect(effects))
+    }
+
+    fn labelled(&self, labels: Vec<Label>) -> Labels {
+        self.row(labels, Tail::Closed).with_tail(())
+    }
+
+    fn effect_multiplicity(&self, effect: EffectId) -> Multiplicity {
+        self.context.effects[effect].multiplicity
+    }
+
     fn include_row(&mut self, callee: &Row, ambient: &Row) -> Result<Vec<MaskItem>, UnifyError> {
         let mut masks = MaskTable::default();
-        let mask =
-            self.include_callee(callee, &mut AmbientRow::new(ambient.clone()), &mut masks)?;
+        let mask = self.include_callee(callee, ambient, &mut masks)?;
         let items = masks.into_items();
         Ok(mask.map_or_else(Vec::new, |mask| items[mask.0 as usize].clone()))
     }
 
     fn missing_labels(&self, callee: &Row, ambient: &Row) -> Vec<Label> {
-        self.missing_from(callee, &mut AmbientRow::new(ambient.clone()))
+        let (callee, ambient) = (self.resolve_row(callee), self.resolve_row(ambient));
+        self.missing_from(&callee, &ambient)
+            .with_tail(Tail::Closed)
+            .list()
     }
 }
 
@@ -71,11 +102,11 @@ fn closed_rows_unify_regardless_of_order() {
     let context = test_context();
     let mut table = Table::new(&context);
     let io = table.context.externs.io;
-    let a = Row::closed(vec![Label::plain(io)]);
+    let a = row_of(table.context, vec![Label::plain(io)], Tail::Closed);
     assert_eq!(table.unify_row(&a, &a.clone()), Ok(()));
     assert_eq!(
         table.unify_row(&a, &Row::pure()),
-        Err(UnifyError::MissingEffects(vec![io]))
+        Err(table.missing(vec![io]))
     );
 }
 
@@ -85,17 +116,17 @@ fn an_open_row_absorbs_the_missing_labels() {
     let mut table = Table::new(&context);
     let io = table.context.externs.io;
     let r = table.fresh_row_var();
-    let open = Row {
-        labels: vec![],
-        tail: Tail::Var(r),
-    };
+    let open = row_of(table.context, vec![], Tail::Var(r));
     assert_eq!(
-        table.unify_row(&open, &Row::closed(vec![Label::plain(io)])),
+        table.unify_row(
+            &open,
+            &row_of(table.context, vec![Label::plain(io)], Tail::Closed)
+        ),
         Ok(())
     );
     assert_eq!(
         table.resolve_row(&open),
-        Row::closed(vec![Label::plain(io)])
+        row_of(table.context, vec![Label::plain(io)], Tail::Closed)
     );
     let sigma = table.row_multiplicity_var(r);
     assert_eq!(
@@ -110,13 +141,10 @@ fn an_open_row_cannot_add_labels_to_a_closed_row() {
     let mut table = Table::new(&context);
     let io = table.context.externs.io;
     let r = table.fresh_row_var();
-    let open = Row {
-        labels: vec![Label::plain(io)],
-        tail: Tail::Var(r),
-    };
+    let open = row_of(table.context, vec![Label::plain(io)], Tail::Var(r));
     assert_eq!(
         table.unify_row(&open, &Row::pure()),
-        Err(UnifyError::MissingEffects(vec![io]))
+        Err(table.missing(vec![io]))
     );
 }
 
@@ -127,19 +155,13 @@ fn two_open_rows_share_a_fresh_tail() {
     let io = table.context.externs.io;
     let r1 = table.fresh_row_var();
     let r2 = table.fresh_row_var();
-    let a = Row {
-        labels: vec![Label::plain(io)],
-        tail: Tail::Var(r1),
-    };
-    let b = Row {
-        labels: vec![],
-        tail: Tail::Var(r2),
-    };
+    let a = row_of(table.context, vec![Label::plain(io)], Tail::Var(r1));
+    let b = row_of(table.context, vec![], Tail::Var(r2));
     assert_eq!(table.unify_row(&a, &b), Ok(()));
     let a = table.resolve_row(&a);
     let b = table.resolve_row(&b);
-    assert_eq!(a.labels, vec![Label::plain(io)]);
-    assert_eq!(b.labels, vec![Label::plain(io)]);
+    assert_eq!(a.list(), vec![Label::plain(io)]);
+    assert_eq!(b.list(), vec![Label::plain(io)]);
     assert_eq!(a.tail, b.tail);
 }
 
@@ -149,18 +171,9 @@ fn rows_with_the_same_tail_and_different_labels_report_the_missing_effects() {
     let mut table = Table::new(&context);
     let io = table.context.externs.io;
     let r = table.fresh_row_var();
-    let a = Row {
-        labels: vec![Label::plain(io)],
-        tail: Tail::Var(r),
-    };
-    let b = Row {
-        labels: vec![],
-        tail: Tail::Var(r),
-    };
-    assert_eq!(
-        table.unify_row(&a, &b),
-        Err(UnifyError::MissingEffects(vec![io]))
-    );
+    let a = row_of(table.context, vec![Label::plain(io)], Tail::Var(r));
+    let b = row_of(table.context, vec![], Tail::Var(r));
+    assert_eq!(table.unify_row(&a, &b), Err(table.missing(vec![io])));
 }
 
 #[test]
@@ -181,10 +194,7 @@ fn export_keeps_an_open_row() {
     let r = table.fresh_row_var();
     let f = table.function(
         table.int,
-        Row {
-            labels: vec![Label::plain(io)],
-            tail: Tail::Var(r),
-        },
+        row_of(table.context, vec![Label::plain(io)], Tail::Var(r)),
         table.int,
     );
     assert_eq!(shown(&table, f), "Int -> <IO | _> Int");
@@ -212,12 +222,12 @@ fn a_rigid_row_variable_cannot_be_bound() {
     let mut table = Table::new(&context);
     let io = table.context.externs.io;
     let e = table.fresh_rigid_row("e");
-    let rigid = Row {
-        labels: vec![],
-        tail: Tail::Var(e),
-    };
+    let rigid = row_of(table.context, vec![], Tail::Var(e));
     assert_eq!(
-        table.unify_row(&rigid, &Row::closed(vec![Label::plain(io)])),
+        table.unify_row(
+            &rigid,
+            &row_of(table.context, vec![Label::plain(io)], Tail::Closed)
+        ),
         Err(UnifyError::Mismatch)
     );
     let f = table.function(table.int, rigid.clone(), table.int);
@@ -229,12 +239,12 @@ fn a_closed_callee_row_is_included_in_a_larger_row() {
     let context = test_context();
     let mut table = Table::new(&context);
     let io_effect = table.context.externs.io;
-    let io = Row::closed(vec![Label::plain(io_effect)]);
+    let io = row_of(table.context, vec![Label::plain(io_effect)], Tail::Closed);
     assert_eq!(table.include_row(&Row::pure(), &io), Ok(Vec::new()));
     assert_eq!(table.include_row(&io, &io), Ok(Vec::new()));
     assert_eq!(
         table.include_row(&io, &Row::pure()),
-        Err(UnifyError::MissingEffects(vec![io_effect]))
+        Err(table.missing(vec![io_effect]))
     );
 }
 
@@ -244,18 +254,15 @@ fn a_rigid_callee_row_needs_the_same_variable_in_the_ambient_row() {
     let mut table = Table::new(&context);
     let io = table.context.externs.io;
     let e = table.fresh_rigid_row("e");
-    let callee = Row {
-        labels: vec![],
-        tail: Tail::Var(e),
-    };
-    let wider = Row {
-        labels: vec![Label::plain(io)],
-        tail: Tail::Var(e),
-    };
+    let callee = row_of(table.context, vec![], Tail::Var(e));
+    let wider = row_of(table.context, vec![Label::plain(io)], Tail::Var(e));
     assert_eq!(table.include_row(&callee, &wider), Ok(Vec::new()));
     assert_eq!(table.include_row(&callee, &callee.clone()), Ok(Vec::new()));
     assert_eq!(
-        table.include_row(&callee, &Row::closed(vec![Label::plain(io)])),
+        table.include_row(
+            &callee,
+            &row_of(table.context, vec![Label::plain(io)], Tail::Closed)
+        ),
         Err(UnifyError::MissingRowVar("e".to_string()))
     );
 }
@@ -290,17 +297,11 @@ fn a_rigid_callee_row_extends_a_flexible_ambient_row() {
     let io = table.context.externs.io;
     let e = table.fresh_rigid_row("e");
     let fresh = table.fresh_row_var();
-    let ambient = Row {
-        labels: vec![Label::plain(io)],
-        tail: Tail::Var(fresh),
-    };
-    let callee = Row {
-        labels: vec![],
-        tail: Tail::Var(e),
-    };
+    let ambient = row_of(table.context, vec![Label::plain(io)], Tail::Var(fresh));
+    let callee = row_of(table.context, vec![], Tail::Var(e));
     assert_eq!(table.include_row(&callee, &ambient), Ok(Vec::new()));
     let resolved = table.resolve_row(&ambient);
-    assert_eq!(resolved.labels, vec![Label::plain(io)]);
+    assert_eq!(resolved.list(), vec![Label::plain(io)]);
     assert_eq!(resolved.tail, Tail::Var(e));
 }
 
@@ -345,13 +346,13 @@ fn an_error_row_unifies_with_any_row_without_binding() {
     let io = table.context.externs.io;
     let e = table.fresh_rigid_row("e");
     assert_eq!(
-        table.unify_row(&Row::error(), &Row::closed(vec![Label::plain(io)])),
+        table.unify_row(
+            &Row::error(),
+            &row_of(table.context, vec![Label::plain(io)], Tail::Closed)
+        ),
         Ok(())
     );
-    let rigid = Row {
-        labels: vec![Label::plain(io)],
-        tail: Tail::Var(e),
-    };
+    let rigid = row_of(table.context, vec![Label::plain(io)], Tail::Var(e));
     assert_eq!(table.unify_row(&rigid, &Row::error()), Ok(()));
     assert_eq!(table.resolve_row(&rigid), rigid);
 }
@@ -362,14 +363,8 @@ fn a_flexible_row_unified_with_an_error_row_becomes_an_error_row() {
     let mut table = Table::new(&context);
     let io = table.context.externs.io;
     let r = table.fresh_row_var();
-    let open = Row {
-        labels: vec![],
-        tail: Tail::Var(r),
-    };
-    let error = Row {
-        labels: vec![Label::plain(io)],
-        tail: Tail::Error,
-    };
+    let open = row_of(table.context, vec![], Tail::Var(r));
+    let error = row_of(table.context, vec![Label::plain(io)], Tail::Error);
     assert_eq!(table.unify_row(&open, &error), Ok(()));
     assert_eq!(table.resolve_row(&open), error);
 }
@@ -384,14 +379,14 @@ fn an_error_row_is_included_and_includes_any_row() {
         Ok(Vec::new())
     );
     assert_eq!(
-        table.include_row(&Row::closed(vec![Label::plain(io)]), &Row::error()),
+        table.include_row(
+            &row_of(table.context, vec![Label::plain(io)], Tail::Closed),
+            &Row::error()
+        ),
         Ok(Vec::new())
     );
     let e = table.fresh_rigid_row("e");
-    let rigid = Row {
-        labels: vec![],
-        tail: Tail::Var(e),
-    };
+    let rigid = row_of(table.context, vec![], Tail::Var(e));
     assert_eq!(table.include_row(&rigid, &Row::error()), Ok(Vec::new()));
 }
 
@@ -402,26 +397,20 @@ fn an_error_row_keeps_its_own_labels() {
     let context = test_context();
     let mut table = Table::new(&context);
     let io = table.context.externs.io;
-    let io_error = Row {
-        labels: vec![Label::plain(io)],
-        tail: Tail::Error,
-    };
+    let io_error = row_of(table.context, vec![Label::plain(io)], Tail::Error);
     assert_eq!(
         table.unify_row(&io_error, &Row::pure()),
-        Err(UnifyError::MissingEffects(vec![io]))
+        Err(table.missing(vec![io]))
     );
     assert_eq!(
         table.include_row(&io_error, &Row::pure()),
-        Err(UnifyError::MissingEffects(vec![io]))
+        Err(table.missing(vec![io]))
     );
     let e = table.fresh_rigid_row("e");
-    let rigid = Row {
-        labels: vec![],
-        tail: Tail::Var(e),
-    };
+    let rigid = row_of(table.context, vec![], Tail::Var(e));
     assert_eq!(
         table.unify_row(&io_error, &rigid),
-        Err(UnifyError::MissingEffects(vec![io]))
+        Err(table.missing(vec![io]))
     );
 }
 
@@ -453,21 +442,18 @@ fn a_repeated_io_label_resolves_to_one() {
     let mut table = Table::new(&context);
     let io = Label::plain(table.context.externs.io);
     let tail = table.fresh_row_var();
-    let row = Row {
-        labels: vec![io.clone()],
-        tail: Tail::Var(tail),
-    };
+    let row = row_of(table.context, vec![io.clone()], Tail::Var(tail));
     assert_eq!(
         table.unify_row(
-            &Row {
-                labels: Vec::new(),
-                tail: Tail::Var(tail)
-            },
-            &Row::closed(vec![io.clone()])
+            &row_of(table.context, Vec::new(), Tail::Var(tail)),
+            &row_of(table.context, vec![io.clone()], Tail::Closed)
         ),
         Ok(())
     );
-    assert_eq!(table.resolve_row(&row), Row::closed(vec![io]));
+    assert_eq!(
+        table.resolve_row(&row),
+        row_of(table.context, vec![io], Tail::Closed)
+    );
 }
 
 #[test]
@@ -478,21 +464,22 @@ fn a_repeated_io_label_keeps_the_other_labels_in_place() {
     let io = Label::plain(table.context.externs.io);
     let fail = Label::plain(effect_named(&program, "Fail"));
     let tail = table.fresh_row_var();
-    let row = Row {
-        labels: vec![io.clone(), fail.clone()],
-        tail: Tail::Var(tail),
-    };
+    let row = row_of(
+        table.context,
+        vec![io.clone(), fail.clone()],
+        Tail::Var(tail),
+    );
     assert_eq!(
         table.unify_row(
-            &Row {
-                labels: Vec::new(),
-                tail: Tail::Var(tail)
-            },
-            &Row::closed(vec![io.clone()])
+            &row_of(table.context, Vec::new(), Tail::Var(tail)),
+            &row_of(table.context, vec![io.clone()], Tail::Closed)
         ),
         Ok(())
     );
-    assert_eq!(table.resolve_row(&row), Row::closed(vec![io, fail]));
+    assert_eq!(
+        table.resolve_row(&row),
+        row_of(table.context, vec![io, fail], Tail::Closed)
+    );
 }
 
 #[test]
@@ -506,14 +493,12 @@ fn a_rigid_callee_row_masks_the_handleable_labels_before_its_variable() {
         args: vec![table.int],
     };
     let e = table.fresh_rigid_row("e");
-    let callee = Row {
-        labels: Vec::new(),
-        tail: Tail::Var(e),
-    };
-    let ambient = Row {
-        labels: vec![label, Label::plain(table.context.externs.io)],
-        tail: Tail::Var(e),
-    };
+    let callee = row_of(table.context, Vec::new(), Tail::Var(e));
+    let ambient = row_of(
+        table.context,
+        vec![label, Label::plain(table.context.externs.io)],
+        Tail::Var(e),
+    );
     assert_eq!(
         table.include_row(&callee, &ambient),
         Ok(vec![MaskItem {
@@ -535,14 +520,8 @@ fn a_mask_keeps_the_labels_the_callee_names() {
         args: vec![table.int],
     };
     let e = table.fresh_rigid_row("e");
-    let callee = Row {
-        labels: vec![label.clone()],
-        tail: Tail::Var(e),
-    };
-    let ambient = Row {
-        labels: vec![label.clone(), label],
-        tail: Tail::Var(e),
-    };
+    let callee = row_of(table.context, vec![label.clone()], Tail::Var(e));
+    let ambient = row_of(table.context, vec![label.clone(), label], Tail::Var(e));
     assert_eq!(
         table.include_row(&callee, &ambient),
         Ok(vec![MaskItem {
@@ -563,10 +542,18 @@ fn labels_of_one_effect_pair_up_in_order() {
         effect: state,
         args,
     };
-    let a = Row::closed(vec![label(vec![table.int]), label(vec![table.string])]);
+    let a = row_of(
+        table.context,
+        vec![label(vec![table.int]), label(vec![table.string])],
+        Tail::Closed,
+    );
     let x = table.fresh_var();
     let y = table.fresh_var();
-    let b = Row::closed(vec![label(vec![x]), label(vec![y])]);
+    let b = row_of(
+        table.context,
+        vec![label(vec![x]), label(vec![y])],
+        Tail::Closed,
+    );
     assert_eq!(table.unify_row(&a, &b), Ok(()));
     assert_eq!(shown(&table, x), "Int");
     assert_eq!(shown(&table, y), "String");
@@ -576,7 +563,7 @@ fn labels_of_one_effect_pair_up_in_order() {
 fn labels_with_different_type_arguments_do_not_unify() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let io = table.context.externs.io;
+    let io = table.context.cell();
     let left = Label {
         effect: io,
         args: vec![table.string],
@@ -587,8 +574,8 @@ fn labels_with_different_type_arguments_do_not_unify() {
     };
     assert_eq!(
         table.unify_row(
-            &Row::closed(vec![left.clone()]),
-            &Row::closed(vec![right.clone()])
+            &row_of(table.context, vec![left.clone()], Tail::Closed),
+            &row_of(table.context, vec![right.clone()], Tail::Closed)
         ),
         Err(UnifyError::EffectArgs { left, right })
     );
@@ -598,33 +585,28 @@ fn labels_with_different_type_arguments_do_not_unify() {
 fn a_row_variable_cannot_occur_in_a_label_argument_of_its_row() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let io = table.context.externs.io;
+    let io = table.context.cell();
     let r = table.fresh_row_var();
-    let open = Row {
-        labels: Vec::new(),
-        tail: Tail::Var(r),
-    };
+    let open = row_of(table.context, Vec::new(), Tail::Var(r));
     let int = table.int;
     let g = table.function(int, open.clone(), int);
-    let with_g = Row {
-        labels: vec![Label {
+    let with_g = row_of(
+        table.context,
+        vec![Label {
             effect: io,
             args: vec![g],
         }],
-        tail: Tail::Var(table.fresh_row_var()),
-    };
+        Tail::Var(table.fresh_row_var()),
+    );
     assert_eq!(table.unify_row(&open, &with_g), Err(UnifyError::Occurs));
 }
 
 /// 関数を渡すラベル`Run`と、関数が起こす`Log`と`Tick`。
-const RUN: &str = "effect Run a where\n  run : a -> Unit\n\neffect Log where\n  log : Unit -> Unit\n\neffect Tick where\n  tick : Unit -> Unit";
+const RUN: &str = "effect Run a where\n  run : a -> Unit\n\neffect Log where\n  log : Unit -> Unit\n\neffect Tick where\n  tick : Unit -> Unit\n\nf : Unit -> Unit\nf () =\n  var x = 0\n  ()";
 
 /// 自由な変数だけのrow。
 fn free_row(table: &mut Table) -> Row {
-    Row {
-        labels: Vec::new(),
-        tail: Tail::Var(table.fresh_row_var()),
-    }
+    row_of(table.context, Vec::new(), Tail::Var(table.fresh_row_var()))
 }
 
 /// ラベル`Run (Int -> <row> Int)`。
@@ -644,14 +626,15 @@ fn a_tail_inside_a_label_argument_is_the_tail_of_the_row() {
     for flipped in [false, true] {
         let mut table = Table::new(&context);
         let e = free_row(&mut table);
-        let logs = Row::closed(vec![Label::plain(effect_named(&program, "Log"))]);
+        let logs = row_of(
+            table.context,
+            vec![Label::plain(effect_named(&program, "Log"))],
+            Tail::Closed,
+        );
         let left = run_label(&mut table, &program, e.clone());
         let right = run_label(&mut table, &program, logs);
-        let a = Row {
-            labels: vec![left.clone()],
-            tail: e.tail,
-        };
-        let b = Row::closed(vec![right.clone()]);
+        let a = row_of(table.context, vec![left.clone()], e.tail);
+        let b = row_of(table.context, vec![right.clone()], Tail::Closed);
         let (result, error) = if flipped {
             let error = UnifyError::EffectArgs {
                 left: right,
@@ -678,17 +661,15 @@ fn a_label_argument_extends_the_shared_tail_of_both_rows() {
     let mut table = Table::new(&context);
     let e = free_row(&mut table);
     let r = free_row(&mut table);
-    let logs = Row::closed(vec![Label::plain(effect_named(&program, "Log"))]);
+    let logs = row_of(
+        table.context,
+        vec![Label::plain(effect_named(&program, "Log"))],
+        Tail::Closed,
+    );
     let left = run_label(&mut table, &program, e.clone());
     let right = run_label(&mut table, &program, logs.clone());
-    let a = Row {
-        labels: vec![left],
-        tail: e.tail,
-    };
-    let b = Row {
-        labels: vec![right],
-        tail: r.tail,
-    };
+    let a = row_of(table.context, vec![left], e.tail);
+    let b = row_of(table.context, vec![right], r.tail);
     assert_eq!(table.unify_row(&a, &b), Ok(()));
     assert_eq!(table.resolve_row(&e), logs);
     assert_eq!(table.resolve_row(&r), logs);
@@ -704,19 +685,21 @@ fn a_tail_inside_the_arguments_of_repeated_labels_is_the_tail_of_the_row() {
     let e = free_row(&mut table);
     let log = Label::plain(effect_named(&program, "Log"));
     let tick = Label::plain(effect_named(&program, "Tick"));
-    let ticks = Row {
-        labels: vec![tick.clone()],
-        tail: e.tail,
-    };
+    let ticks = row_of(&context, vec![tick.clone()], e.tail);
     let left = run_label(&mut table, &program, e.clone());
     let left_ticks = run_label(&mut table, &program, ticks);
-    let right = run_label(&mut table, &program, Row::closed(vec![log.clone()]));
-    let right_ticks = run_label(&mut table, &program, Row::closed(vec![tick, log]));
-    let a = Row {
-        labels: vec![left.clone(), left_ticks],
-        tail: e.tail,
-    };
-    let b = Row::closed(vec![right.clone(), right_ticks]);
+    let right = run_label(
+        &mut table,
+        &program,
+        row_of(&context, vec![log.clone()], Tail::Closed),
+    );
+    let right_ticks = run_label(
+        &mut table,
+        &program,
+        row_of(&context, vec![tick, log], Tail::Closed),
+    );
+    let a = row_of(&context, vec![left.clone(), left_ticks], e.tail);
+    let b = row_of(&context, vec![right.clone(), right_ticks], Tail::Closed);
     assert_eq!(
         table.unify_row(&a, &b),
         Err(UnifyError::EffectArgs { left, right })
@@ -733,21 +716,19 @@ fn a_tail_inside_a_nested_label_argument_is_the_tail_of_the_row() {
     let e = free_row(&mut table);
     let log = Label::plain(effect_named(&program, "Log"));
     let inner = run_label(&mut table, &program, e.clone());
-    let left = run_label(
+    let left = run_label(&mut table, &program, row_of(&context, vec![inner], e.tail));
+    let inner = run_label(
         &mut table,
         &program,
-        Row {
-            labels: vec![inner],
-            tail: e.tail,
-        },
+        row_of(&context, vec![log.clone()], Tail::Closed),
     );
-    let inner = run_label(&mut table, &program, Row::closed(vec![log.clone()]));
-    let right = run_label(&mut table, &program, Row::closed(vec![inner, log]));
-    let a = Row {
-        labels: vec![left.clone()],
-        tail: e.tail,
-    };
-    let b = Row::closed(vec![right.clone()]);
+    let right = run_label(
+        &mut table,
+        &program,
+        row_of(&context, vec![inner, log], Tail::Closed),
+    );
+    let a = row_of(&context, vec![left.clone()], e.tail);
+    let b = row_of(table.context, vec![right.clone()], Tail::Closed);
     assert_eq!(
         table.unify_row(&a, &b),
         Err(UnifyError::EffectArgs { left, right })
@@ -758,15 +739,19 @@ fn a_tail_inside_a_nested_label_argument_is_the_tail_of_the_row() {
 fn an_infinite_label_argument_is_not_an_argument_mismatch() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let io = table.context.externs.io;
+    let io = table.context.cell();
     let int = table.int;
     let x = table.fresh_var();
     let label = |args: Vec<Ty>| Label { effect: io, args };
-    let f = table.function(int, Row::closed(vec![label(vec![x])]), int);
+    let f = table.function(
+        int,
+        row_of(table.context, vec![label(vec![x])], Tail::Closed),
+        int,
+    );
     assert_eq!(
         table.unify_row(
-            &Row::closed(vec![label(vec![x])]),
-            &Row::closed(vec![label(vec![f])])
+            &row_of(table.context, vec![label(vec![x])], Tail::Closed),
+            &row_of(table.context, vec![label(vec![f])], Tail::Closed)
         ),
         Err(UnifyError::Occurs)
     );
@@ -806,14 +791,18 @@ fn shared_functions(table: &mut Table, bottom: Ty) -> Ty {
 
 /// 各段が `Int -> <IO 下の段> 下の段` である型。下の段をラベルの型引数と戻り値の2か所で使う。
 fn shared_through_labels(table: &mut Table, bottom: Ty) -> Ty {
-    let io = table.context.externs.io;
+    let io = table.context.cell();
     let int = table.int;
     let mut ty = bottom;
     for _ in 0..SHARED_DEPTH {
-        let row = Row::closed(vec![Label {
-            effect: io,
-            args: vec![ty],
-        }]);
+        let row = row_of(
+            table.context,
+            vec![Label {
+                effect: io,
+                args: vec![ty],
+            }],
+            Tail::Closed,
+        );
         ty = table.function(int, row, ty);
     }
     ty
@@ -854,32 +843,31 @@ fn a_binder_far_below_a_shared_type_is_deferred_and_cut() {
 fn the_row_occurs_check_visits_a_shared_type_once() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let io = table.context.externs.io;
+    let io = table.context.cell();
     let int = table.int;
     let shared = shared_functions(&mut table, int);
     let r = table.fresh_row_var();
-    let open = Row {
-        labels: Vec::new(),
-        tail: Tail::Var(r),
-    };
+    let open = row_of(table.context, Vec::new(), Tail::Var(r));
     let g = table.function(shared, open.clone(), int);
-    let with_g = Row {
-        labels: vec![Label {
+    let with_g = row_of(
+        table.context,
+        vec![Label {
             effect: io,
             args: vec![g],
         }],
-        tail: Tail::Var(table.fresh_row_var()),
-    };
+        Tail::Var(table.fresh_row_var()),
+    );
     assert_eq!(table.unify_row(&open, &with_g), Err(UnifyError::Occurs));
     let s = table.fresh_row_var();
-    let other = Row {
-        labels: Vec::new(),
-        tail: Tail::Var(s),
-    };
-    let with_shared = Row::closed(vec![Label {
-        effect: io,
-        args: vec![shared],
-    }]);
+    let other = row_of(table.context, Vec::new(), Tail::Var(s));
+    let with_shared = row_of(
+        table.context,
+        vec![Label {
+            effect: io,
+            args: vec![shared],
+        }],
+        Tail::Closed,
+    );
     assert_eq!(table.unify_row(&other, &with_shared), Ok(()));
     assert_eq!(table.resolve_row(&other), with_shared);
 }
@@ -1022,10 +1010,7 @@ fn unsolved_lists_free_variables_and_open_rows_once() {
     let a = table.fresh_var();
     let b = table.fresh_var();
     let tail = table.fresh_row_var();
-    let open = Row {
-        labels: Vec::new(),
-        tail: Tail::Var(tail),
-    };
+    let open = row_of(table.context, Vec::new(), Tail::Var(tail));
     let f = table.function(a, open, b);
     let pair = table.tuple(vec![f, a]);
     assert_eq!(table.unify(b, table.int), Ok(()));
@@ -1039,10 +1024,7 @@ fn a_closed_row_variable_reads_as_the_empty_row() {
     let context = test_context();
     let mut table = Table::new(&context);
     let tail = table.fresh_row_var();
-    let open = Row {
-        labels: Vec::new(),
-        tail: Tail::Var(tail),
-    };
+    let open = row_of(table.context, Vec::new(), Tail::Var(tail));
     let f = table.function(table.int, open, table.int);
     assert_eq!(table.close_row(tail), Ok(()));
     assert_eq!(shown(&table, f), "Int -> Int");
@@ -1057,14 +1039,15 @@ fn missing_labels_pairs_same_effect_labels_in_order() {
     let ask = effect_named(&program, "Ask");
     let io = table.context.externs.io;
     let r = table.fresh_row_var();
-    let callee = Row::closed(vec![Label::plain(ask), Label::plain(io), Label::plain(ask)]);
-    let ambient = Row {
-        labels: vec![Label::plain(ask)],
-        tail: Tail::Var(r),
-    };
+    let callee = row_of(
+        table.context,
+        vec![Label::plain(ask), Label::plain(io), Label::plain(ask)],
+        Tail::Closed,
+    );
+    let ambient = row_of(table.context, vec![Label::plain(ask)], Tail::Var(r));
     assert_eq!(
         table.missing_labels(&callee, &ambient),
-        vec![Label::plain(io), Label::plain(ask)]
+        vec![Label::plain(ask), Label::plain(io)]
     );
     assert_eq!(table.missing_labels(&ambient, &callee), Vec::new());
     // 数えるだけで、今の row の末尾は束縛しない
@@ -1091,20 +1074,24 @@ fn a_closed_callee_binds_and_makes_no_row_variable() {
         args: vec![ty],
     };
     let tail = table.fresh_row_var();
-    let mut ambient = AmbientRow::new(Row {
-        labels: vec![a.clone(), with(table.int)],
-        tail: Tail::Var(tail),
-    });
+    let ambient = row_of(
+        table.context,
+        vec![a.clone(), with(table.int)],
+        Tail::Var(tail),
+    );
     let mut masks = MaskTable::default();
     let before = table.row_vars.len();
-    for callee in [Row::closed(vec![with(arg)]), Row::closed(vec![a])] {
+    for callee in [
+        row_of(table.context, vec![with(arg)], Tail::Closed),
+        row_of(table.context, vec![a], Tail::Closed),
+    ] {
         assert_eq!(
-            table.include_callee(&callee, &mut ambient, &mut masks),
+            table.include_callee(&callee, &ambient, &mut masks),
             Ok(None)
         );
     }
     assert_eq!(table.row_vars.len(), before);
-    assert_eq!(table.read_ambient(&mut ambient), Tail::Var(tail));
+    assert_eq!(table.resolved_tail(&ambient), Tail::Var(tail));
     assert_eq!(table.resolve(arg), table.int);
 }
 
@@ -1118,26 +1105,25 @@ fn an_ambient_index_grows_with_the_tail() {
     let io = Label::plain(table.context.externs.io);
     let e = table.fresh_rigid_row("e");
     let tail = table.fresh_row_var();
-    let mut ambient = AmbientRow::new(Row {
-        labels: vec![io.clone(), Label::plain(a)],
-        tail: Tail::Var(tail),
-    });
+    let ambient = row_of(
+        table.context,
+        vec![io.clone(), Label::plain(a)],
+        Tail::Var(tail),
+    );
     let mut masks = MaskTable::default();
-    assert_eq!(table.read_ambient(&mut ambient), Tail::Var(tail));
+    assert_eq!(table.resolved_tail(&ambient), Tail::Var(tail));
     // 伸びた部分のexternのラベルは、前の部分のものと重なる
-    let grown = Row {
-        labels: vec![io.clone(), Label::plain(b), Label::plain(a)],
-        tail: Tail::Var(e),
-    };
+    let grown = row_of(
+        table.context,
+        vec![io.clone(), Label::plain(b), Label::plain(a)],
+        Tail::Var(e),
+    );
     assert_eq!(table.unify_row(&open_row(tail), &grown), Ok(()));
-    let callee = |labels: Vec<Label>| Row {
-        labels,
-        tail: Tail::Var(e),
-    };
+    let callee = |labels: Vec<Label>| row_of(table.context, labels, Tail::Var(e));
     let item = |effect, keep, skip| MaskItem { effect, keep, skip };
     let mut mask = |labels| {
         table
-            .include_callee(&callee(labels), &mut ambient, &mut masks)
+            .include_callee(&callee(labels), &ambient, &mut masks)
             .unwrap()
     };
     let all = mask(vec![io]);
@@ -1149,7 +1135,7 @@ fn an_ambient_index_grows_with_the_tail() {
         masks.into_items(),
         vec![
             vec![item(a, 0, 2), item(b, 0, 1)],
-            vec![item(b, 0, 1), item(a, 1, 1)],
+            vec![item(a, 1, 1), item(b, 0, 1)],
         ]
     );
 }
@@ -1165,22 +1151,21 @@ fn a_label_argument_that_extends_the_ambient_tail_is_counted_in_the_mask() {
     let s = effect_named(&program, "S");
     let e = table.fresh_rigid_row("e");
     let tail = table.fresh_row_var();
-    let inner = Row {
-        labels: vec![Label::plain(a)],
-        tail: Tail::Var(e),
-    };
+    let inner = row_of(table.context, vec![Label::plain(a)], Tail::Var(e));
     let performs = |table: &mut Table, row: &Row| Label {
         effect: s,
         args: vec![table.function(int, row.clone(), int)],
     };
-    let callee = Row {
-        labels: vec![performs(&mut table, &inner)],
-        tail: Tail::Var(e),
-    };
-    let ambient = Row {
-        labels: vec![performs(&mut table, &open_row(tail))],
-        tail: Tail::Var(tail),
-    };
+    let callee = row_of(
+        table.context,
+        vec![performs(&mut table, &inner)],
+        Tail::Var(e),
+    );
+    let ambient = row_of(
+        table.context,
+        vec![performs(&mut table, &open_row(tail))],
+        Tail::Var(tail),
+    );
     assert_eq!(
         table.include_row(&callee, &ambient),
         Ok(vec![MaskItem {
@@ -1193,7 +1178,7 @@ fn a_label_argument_that_extends_the_ambient_tail_is_counted_in_the_mask() {
 }
 
 #[test]
-fn an_ambient_index_is_read_again_after_a_cut() {
+fn a_resolved_row_is_read_again_after_a_cut() {
     let program = row_program();
     let context = Context::new(&program);
     let mut table = Table::new(&context);
@@ -1201,7 +1186,9 @@ fn an_ambient_index_is_read_again_after_a_cut() {
     let s = effect_named(&program, "S");
     let int = table.int;
     let tail = table.fresh_row_var();
-    let mut ambient = AmbientRow::new(open_row(tail));
+    // 今のrowの変数と、伸びる変数を分ける。間をたどった結果だけが覚え書きに残る
+    let ambient = open_row(table.fresh_row_var());
+    assert_eq!(table.unify_row(&ambient, &open_row(tail)), Ok(()));
     let function = table.function(int, open_row(tail), int);
     let tower = list_tower(&mut table, function, 60);
     tie(&mut table, tower);
@@ -1210,74 +1197,27 @@ fn an_ambient_index_is_read_again_after_a_cut() {
         args: vec![tower],
     };
     assert_eq!(
-        table.add_labels(&open_row(tail), vec![a.clone(), holding]),
+        table.add_labels(&open_row(tail), table.labelled(vec![a.clone(), holding])),
         Ok(true)
     );
-    let callee = Row::closed(vec![a.clone()]);
-    assert_eq!(table.missing_from(&callee, &mut ambient), Vec::new());
+    let callee = row_of(table.context, vec![a.clone()], Tail::Closed);
+    assert_eq!(table.missing_labels(&callee, &ambient), Vec::new());
     assert_eq!(table.cut_cycles().len(), 1);
-    assert_eq!(table.missing_from(&callee, &mut ambient), vec![a]);
-    assert_eq!(table.read_ambient(&mut ambient), Tail::Error);
+    assert_eq!(table.missing_labels(&callee, &ambient), vec![a]);
+    assert_eq!(table.resolved_tail(&ambient), Tail::Error);
 }
 
-#[test]
-fn a_callee_row_is_read_from_where_the_last_reading_ended() {
-    let program = row_program();
-    let context = Context::new(&program);
-    let mut table = Table::new(&context);
-    let a = Label::plain(effect_named(&program, "A"));
-    let b = Label::plain(effect_named(&program, "B"));
-    let io = Label::plain(table.context.externs.io);
-    let limits = [(a.effect, 2), (b.effect, 1), (io.effect, 1)]
-        .into_iter()
-        .collect();
-    let (free, tail) = (table.fresh_row_var(), table.fresh_row_var());
-    let mut ambient = AmbientRow::new(Row {
-        labels: vec![a.clone()],
-        tail: Tail::Var(free),
-    });
-    let mut callee = CalleeRow::new(Row {
-        labels: vec![a.clone(), io.clone()],
-        tail: Tail::Var(tail),
-    });
-    let missing = table.newly_missing(&mut callee, &mut ambient, &limits);
-    assert_eq!(missing, Some((vec![io.clone()], Tail::Var(tail))));
-    assert_eq!(
-        table.add_labels(&open_row(free), vec![io.clone()]),
-        Ok(true)
-    );
-    // 伸びた部分の`A`は2つ目で、`IO`は前に読んだものと重なる
-    let grown = vec![io, a.clone(), b.clone()];
-    assert_eq!(table.add_labels(&open_row(tail), grown), Ok(true));
-    let (missing, tail) = table
-        .newly_missing(&mut callee, &mut ambient, &limits)
-        .expect("within the limits");
-    assert_eq!(missing, vec![a.clone(), b]);
-    // `A`の3つ目は上限を超える
-    let end = Row {
-        labels: Vec::new(),
-        tail,
-    };
-    assert_eq!(table.add_labels(&end, vec![a]), Ok(true));
-    assert_eq!(
-        table.newly_missing(&mut callee, &mut ambient, &limits),
-        None
-    );
-}
-
-/// 呼び出し先の末尾を新しい変数`rest`にして今のrow全体と単一化し、`mask`を残りのrowのラベルから数える包含。索引を
-/// 使う包含は、これと同じ解、同じ誤り、同じ`mask`を出さなければならない。
+/// 呼び出し先の末尾を新しい変数`rest`にして今のrow全体と単一化し、`mask`を残りのrowのラベルから数える包含。
+/// `Table::include_callee`は、これと同じ解、同じ誤り、同じ`mask`を出さなければならない。
 fn include_by_unifying(
     table: &mut Table,
     callee: &Row,
     ambient: &Row,
 ) -> Result<Vec<MaskItem>, UnifyError> {
-    let Row { labels, tail } = table.resolve_row(callee);
+    let callee = table.resolve_row(callee);
+    let (labels, tail) = (callee.list(), callee.tail);
     let rest = open_row(table.fresh_row_var());
-    let opened = Row {
-        labels: labels.clone(),
-        tail: rest.tail,
-    };
+    let opened = row_of(table.context, labels.clone(), rest.tail);
     table.unify_row(&opened, ambient)?;
     let Tail::Var(rigid) = tail else {
         return Ok(Vec::new());
@@ -1297,13 +1237,13 @@ fn include_by_unifying(
         labels.iter().filter(|label| label.effect == effect).count() as u32
     };
     let mut mask: Vec<MaskItem> = Vec::new();
-    for &Label { effect, .. } in &rest.labels {
+    for &Label { effect, .. } in &rest.list() {
         if !table.context.effects[effect].external && mask.iter().all(|item| item.effect != effect)
         {
             mask.push(MaskItem {
                 effect,
                 keep: count(&labels, effect),
-                skip: count(&rest.labels, effect),
+                skip: count(&rest.list(), effect),
             });
         }
     }
@@ -1332,7 +1272,7 @@ impl RowGen {
         from(self)[index]
     }
 
-    fn row(&mut self, width: usize, free: bool) -> Row {
+    fn row(&mut self, table: &Table, width: usize, free: bool) -> Row {
         let labels = (0..self.below(width + 1))
             .map(|_| {
                 let effect = self.pick(|this| &this.effects);
@@ -1350,7 +1290,7 @@ impl RowGen {
             3..=5 if free => Tail::Var(self.pick(|this| &this.free)),
             _ => Tail::Var(self.pick(|this| &this.rigid)),
         };
-        Row { labels, tail }
+        row_of(table.context, labels, tail)
     }
 }
 
@@ -1367,7 +1307,7 @@ trait Ambients {
     fn end(&mut self, table: &Table, which: usize) -> Row;
 }
 
-/// 索引を持たず、そのたびに今のrow全体を解決するモデル。
+/// 包含を、今のrow全体との単一化で解くモデル。
 struct Whole(Vec<Row>);
 
 impl Ambients for Whole {
@@ -1381,8 +1321,8 @@ impl Ambients for Whole {
     }
 
     fn missing(&mut self, table: &Table, callee: &Row, which: usize) -> Vec<Label> {
-        let mut left = table.resolve_row(&self.0[which]).labels;
-        let mut missing = table.resolve_row(callee).labels;
+        let mut left = table.resolve_row(&self.0[which]).list();
+        let mut missing = table.resolve_row(callee).list();
         missing.retain(|label| {
             let pair = left.iter().position(|other| other.effect == label.effect);
             pair.map(|place| left.remove(place)).is_none()
@@ -1395,10 +1335,10 @@ impl Ambients for Whole {
     }
 }
 
-/// 索引を持ち越す包含。足りないラベルは、同じ表で今のrow全体を解決した答えとも比べる。
+/// `Table::include_callee`による包含。足りないラベルは、ラベルを1つずつ対にした答えとも比べる。
 struct Indexed {
     rows: Whole,
-    ambients: Vec<AmbientRow>,
+    ambients: Vec<Row>,
     masks: MaskTable,
 }
 
@@ -1409,21 +1349,18 @@ impl Ambients for Indexed {
         callee: &Row,
         which: usize,
     ) -> Result<Vec<MaskItem>, UnifyError> {
-        let mask = table.include_callee(callee, &mut self.ambients[which], &mut self.masks)?;
+        let mask = table.include_callee(callee, &self.ambients[which], &mut self.masks)?;
         Ok(mask.map_or_else(Vec::new, |mask| self.masks.item(mask).to_vec()))
     }
 
     fn missing(&mut self, table: &Table, callee: &Row, which: usize) -> Vec<Label> {
-        let missing = table.missing_from(callee, &mut self.ambients[which]);
+        let missing = table.missing_labels(callee, &self.ambients[which]);
         assert_eq!(missing, self.rows.missing(table, callee, which));
         missing
     }
 
     fn end(&mut self, table: &Table, which: usize) -> Row {
-        Row {
-            labels: Vec::new(),
-            tail: table.read_ambient(&mut self.ambients[which]),
-        }
+        Row::end(table.resolved_tail(&self.ambients[which]))
     }
 }
 
@@ -1435,7 +1372,7 @@ fn read_after_a_cut(
     ambients: &[Row],
 ) {
     for (which, ambient) in ambients.iter().enumerate() {
-        state.missing(table, &rows.row(6, true), which);
+        state.missing(table, &rows.row(table, 6, true), which);
         let end = state.end(table, which);
         assert_eq!(table.resolved_tail(&end), table.resolved_tail(ambient));
     }
@@ -1443,7 +1380,7 @@ fn read_after_a_cut(
 
 /// 種`seed`のプログラムを流し、操作ごとの結果と、すべての変数と今のrowの解を文字列にする。閉路を切ったら、そこまでの
 /// 文字列を返す。モデルの`rest`は先送りの束ねを増やすので、切る変数がモデルと変わり、切ったrowに残るラベルも変わる。
-/// それが起きるのは、必ずE2005を得る本体だけである。切った後の索引は、`Indexed`が同じ表で確かめる。
+/// それが起きるのは、必ずE2005を得る本体だけである。切った後のrowは、`Indexed`が同じ表で確かめる。
 fn run_inclusions<A: Ambients>(
     seed: u64,
     program: &eml_hir::Program,
@@ -1462,7 +1399,7 @@ fn run_inclusions<A: Ambients>(
         rigid: ["e", "f"].map(|name| table.fresh_rigid_row(name)).to_vec(),
     };
     for _ in 0..3 {
-        let (row, param) = (rows.row(2, true), rows.pick(|this| &this.types));
+        let (row, param) = (rows.row(&table, 2, true), rows.pick(|this| &this.types));
         let function = table.function(param, row, table.int);
         rows.types.push(function);
     }
@@ -1473,23 +1410,29 @@ fn run_inclusions<A: Ambients>(
         tie(&mut table, tower);
         rows.types.extend([tower; 4]);
     }
-    let ambients: Vec<Row> = (0..2).map(|_| rows.row(6, true)).collect();
+    let ambients: Vec<Row> = (0..2).map(|_| rows.row(&table, 6, true)).collect();
     let mut state = start(&ambients);
     let mut out = String::new();
     for _ in 0..8 {
         let which = rows.below(2);
         match rows.below(12) {
             0 | 1 => {
-                let (left, right) = (open_row(rows.pick(|this| &this.free)), rows.row(2, true));
+                let (left, right) = (
+                    open_row(rows.pick(|this| &this.free)),
+                    rows.row(&table, 2, true),
+                );
                 out += &format!("{:?}\n", table.unify_row(&left, &right));
             }
             2..=4 => {
-                let callee = rows.row(3, true);
+                let callee = rows.row(&table, 3, true);
                 let missing = state.missing(&table, &callee, which);
                 out += &format!("missing {missing:?}\n");
                 let end = state.end(&table, which);
                 if table.resolved_tail(&callee) != table.resolved_tail(&end) {
-                    out += &format!("add {:?}\n", table.add_labels(&end, missing));
+                    out += &format!(
+                        "add {:?}\n",
+                        table.add_labels(&end, table.labelled(missing))
+                    );
                 }
             }
             5 => {
@@ -1506,7 +1449,7 @@ fn run_inclusions<A: Ambients>(
                 }
             }
             _ => {
-                let callee = rows.row(3, false);
+                let callee = rows.row(&table, 3, false);
                 out += &format!("{:?}\n", state.include(&mut table, &callee, which));
             }
         }
@@ -1552,7 +1495,7 @@ fn compare_inclusions(seeds: std::ops::Range<u64>) {
         let model = run_inclusions(seed, &program, &context, |rows| Whole(rows.to_vec()));
         let indexed = run_inclusions(seed, &program, &context, |rows| Indexed {
             rows: Whole(rows.to_vec()),
-            ambients: rows.iter().cloned().map(AmbientRow::new).collect(),
+            ambients: rows.to_vec(),
             masks: MaskTable::default(),
         });
         assert_eq!(indexed, model, "seed {seed}");
@@ -1561,6 +1504,82 @@ fn compare_inclusions(seeds: std::ops::Range<u64>) {
         }
     }
     assert!(reached.iter().all(|&(_, seeds)| seeds > 0), "{reached:?}");
+}
+
+/// 種`seed`の包含1つの項目を、書いたラベルをそのまま数えた答えと比べる。今のrowは、束縛したrow変数の鎖に分けて書き、末尾の
+/// 半分は、包含が`e`に束縛する自由な変数である。
+fn compare_mask(seed: u64, program: &eml_hir::Program, context: &Context) -> usize {
+    let mut table = Table::new(context);
+    let effects = ["S", "A", "B", "IO"].map(|name| effect_named(program, name));
+    let mut state = seed.wrapping_mul(0x2545_f491_4f6c_dd1d) | 1;
+    let mut below = |limit: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % limit
+    };
+    let rigid = Tail::Var(table.fresh_rigid_row("e"));
+    let mut written: Vec<Vec<EffectId>> = Vec::new();
+    for limit in [4, 4, 4, 4] {
+        let count = below(limit);
+        written.push((0..count).map(|_| effects[below(4) as usize]).collect());
+    }
+    let labels = |table: &mut Table, effects: &[EffectId]| -> Vec<Label> {
+        let args = |table: &mut Table, effect: EffectId| {
+            let arity = table.context.effects[effect].arity;
+            (0..arity).map(|_| table.fresh_var()).collect()
+        };
+        let label = |&effect: &EffectId| Label {
+            effect,
+            args: args(table, effect),
+        };
+        effects.iter().map(label).collect()
+    };
+    let own = labels(&mut table, &written[0]);
+    let callee = table.row(own, rigid);
+    // 呼び出し先のラベルをすべて持つ今のrowだけを試す
+    let mut tail = if below(2) == 0 {
+        Tail::Var(table.fresh_row_var())
+    } else {
+        rigid
+    };
+    for part in &written {
+        let own = labels(&mut table, part);
+        let row = table.row(own, tail);
+        let var = table.fresh_row_var();
+        table.unify_row(&Row::end(Tail::Var(var)), &row).unwrap();
+        tail = Tail::Var(var);
+    }
+    let count = |written: &[Vec<EffectId>], effect: EffectId| {
+        let all = written.iter().flatten();
+        all.filter(|&&own| own == effect).count() as u32
+    };
+    let mut expected: Vec<MaskItem> = effects[..3]
+        .iter()
+        .map(|&effect| {
+            let keep = count(&written[..1], effect);
+            MaskItem {
+                effect,
+                keep,
+                skip: count(&written, effect) - keep,
+            }
+        })
+        .filter(|item| item.skip > 0)
+        .collect();
+    expected.sort_by_key(|item| context.effects[item.effect].key);
+    let found = table.include_row(&callee, &Row::end(tail)).unwrap();
+    assert_eq!(found, expected, "seed {seed}");
+    found.len()
+}
+
+#[test]
+fn a_mask_agrees_with_counting_the_written_labels() {
+    let program = row_program();
+    let context = Context::new(&program);
+    let items: usize = (0..2_000)
+        .map(|seed| compare_mask(seed, &program, &context))
+        .sum();
+    assert!(items > 1_000, "{items}");
 }
 
 #[test]
@@ -1582,13 +1601,13 @@ fn add_labels_extends_only_a_free_tail() {
     let ask = Label::plain(effect_named(&program, "Ask"));
     let io = Label::plain(table.context.externs.io);
     let free = table.fresh_row_var();
-    let open = Row {
-        labels: vec![io.clone()],
-        tail: Tail::Var(free),
-    };
-    assert_eq!(table.add_labels(&open, vec![ask.clone()]), Ok(true));
+    let open = row_of(table.context, vec![io.clone()], Tail::Var(free));
+    assert_eq!(
+        table.add_labels(&open, table.labelled(vec![ask.clone()])),
+        Ok(true)
+    );
     let resolved = table.resolve_row(&open);
-    assert_eq!(resolved.labels, vec![io.clone(), ask.clone()]);
+    assert_eq!(resolved.list(), vec![ask.clone(), io.clone()]);
     let Tail::Var(rest) = resolved.tail else {
         panic!("the extended row keeps a free tail")
     };
@@ -1596,14 +1615,17 @@ fn add_labels_extends_only_a_free_tail() {
     assert!(!table.is_rigid_row(rest));
 
     let e = table.fresh_rigid_row("e");
-    let rigid = Row {
-        labels: Vec::new(),
-        tail: Tail::Var(e),
-    };
-    assert_eq!(table.add_labels(&rigid, vec![ask.clone()]), Ok(false));
+    let rigid = row_of(table.context, Vec::new(), Tail::Var(e));
+    assert_eq!(
+        table.add_labels(&rigid, table.labelled(vec![ask.clone()])),
+        Ok(false)
+    );
     assert_eq!(table.resolve_row(&rigid), rigid);
-    let closed = Row::closed(vec![io]);
-    assert_eq!(table.add_labels(&closed, vec![ask]), Ok(false));
+    let closed = row_of(table.context, vec![io], Tail::Closed);
+    assert_eq!(
+        table.add_labels(&closed, table.labelled(vec![ask])),
+        Ok(false)
+    );
     assert_eq!(table.resolve_row(&closed), closed);
 }
 
@@ -1614,33 +1636,26 @@ fn extend_to_rigid_binds_only_a_free_tail() {
     let io = Label::plain(table.context.externs.io);
     let e = table.fresh_rigid_row("e");
     let free = table.fresh_row_var();
-    let open = Row {
-        labels: vec![io.clone()],
-        tail: Tail::Var(free),
-    };
+    let open = row_of(table.context, vec![io.clone()], Tail::Var(free));
     assert!(table.extend_to_rigid(&open, e));
     let resolved = table.resolve_row(&open);
-    assert_eq!(resolved.labels, vec![io.clone()]);
+    assert_eq!(resolved.list(), vec![io.clone()]);
     assert_eq!(resolved.tail, Tail::Var(e));
 
-    let closed = Row::closed(vec![io]);
+    let closed = row_of(table.context, vec![io], Tail::Closed);
     assert!(!table.extend_to_rigid(&closed, e));
     assert_eq!(table.resolve_row(&closed), closed);
     let f = table.fresh_rigid_row("f");
-    let rigid = Row {
-        labels: Vec::new(),
-        tail: Tail::Var(f),
-    };
+    let rigid = row_of(table.context, Vec::new(), Tail::Var(f));
     assert!(!table.extend_to_rigid(&rigid, e));
     assert_eq!(table.resolve_row(&rigid), rigid);
 }
 
 #[test]
 fn token_occurs_finds_a_rigid_in_a_label_argument_and_in_a_function_type() {
-    let program = crate::test_program("");
     let context = test_context();
     let mut table = Table::new(&context);
-    let io = effect_named(&program, "IO");
+    let io = table.context.cell();
     let (h, h_rigid) = table.fresh_rigid("h");
     let (_, other_rigid) = table.fresh_rigid("g");
     let token = Token::Rigid(h_rigid);
@@ -1655,15 +1670,21 @@ fn token_occurs_finds_a_rigid_in_a_label_argument_and_in_a_function_type() {
     let function = table.function(table.int, Row::pure(), table.bool);
     assert!(!table.token_occurs(token, function));
     // ラベルの型引数の中は、rowからも、rowを持つ関数の型からも見つかる
-    let carrying = Row::closed(vec![Label {
+    let site = table.context.var();
+    let carrying = Label {
         effect: io,
         args: vec![h],
-    }]);
+    };
+    let carrying = row_of(
+        table.context,
+        vec![carrying, Label::plain(site)],
+        Tail::Closed,
+    );
     let function = table.function(table.int, carrying, table.int);
     assert!(table.token_occurs(token, function));
     // エフェクトの印はラベルにだけ当たり、型の節点には当たらない
-    assert!(table.token_occurs(Token::Effect(io), function));
-    assert!(!table.token_occurs(Token::Effect(io), h));
+    assert!(table.token_occurs(Token::Effect(site), function));
+    assert!(!table.token_occurs(Token::Effect(site), h));
 }
 
 /// 範囲の中の深さで作った定数と、外の深さの変数を作る。
@@ -1697,20 +1718,13 @@ fn binding_an_outer_variable_to_a_scoped_constant_escapes() {
 fn binding_an_outer_row_to_a_scoped_effect_escapes() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let program = crate::test_program("");
-    let panic = effect_named(&program, "Panic");
+    let panic = context.var();
     table.level = 1;
     table.scope_effect(panic);
     table.level = 0;
     let var = table.fresh_row_var();
-    let outer = Row {
-        labels: Vec::new(),
-        tail: Tail::Var(var),
-    };
-    let inner = Row {
-        labels: vec![Label::plain(panic)],
-        tail: Tail::Closed,
-    };
+    let outer = row_of(table.context, Vec::new(), Tail::Var(var));
+    let inner = row_of(table.context, vec![Label::plain(panic)], Tail::Closed);
     assert_eq!(table.unify_row(&outer, &inner), Ok(()));
     let escapes = table.take_escapes();
     assert_eq!(escapes.len(), 1);
@@ -1726,14 +1740,8 @@ fn a_scoped_row_variable_as_an_outer_tail_escapes() {
     let e = table.fresh_rigid_row("e");
     table.level = 0;
     let var = table.fresh_row_var();
-    let outer = Row {
-        labels: Vec::new(),
-        tail: Tail::Var(var),
-    };
-    let inner = Row {
-        labels: Vec::new(),
-        tail: Tail::Var(e),
-    };
+    let outer = row_of(table.context, Vec::new(), Tail::Var(var));
+    let inner = row_of(table.context, Vec::new(), Tail::Var(e));
     assert_eq!(table.unify_row(&outer, &inner), Ok(()));
     let escapes = table.take_escapes();
     assert_eq!(escapes.len(), 1);
@@ -1840,7 +1848,7 @@ const DEEP: usize = 1 << 18;
 
 /// `bottom`を深さ`DEEP`に包む。型の子、ラベルの型引数、rowの束縛、型変数の束縛のどの辺も通る
 fn deep_chain(table: &mut Table, bottom: Ty) -> Ty {
-    let io = table.context.externs.io;
+    let io = table.context.cell();
     let int = table.int;
     let mut ty = bottom;
     for level in 0..DEEP {
@@ -1849,16 +1857,14 @@ fn deep_chain(table: &mut Table, bottom: Ty) -> Ty {
             args: vec![ty],
         }];
         ty = match level % 5 {
-            0 => table.function(int, Row::closed(labels), int),
+            0 => table.function(int, row_of(table.context, labels, Tail::Closed), int),
             1 => table.function(int, Row::pure(), ty),
             2 => table.tuple(vec![ty]),
             3 => {
                 let row = table.fresh_row_var();
-                table.row_vars[row.0 as usize].binding = Some(Row::closed(labels));
-                let open = Row {
-                    labels: Vec::new(),
-                    tail: Tail::Var(row),
-                };
+                table.row_vars[row.0 as usize].binding =
+                    Some(row_of(table.context, labels, Tail::Closed));
+                let open = row_of(table.context, Vec::new(), Tail::Var(row));
                 table.function(int, open, int)
             }
             _ => {
@@ -1878,7 +1884,7 @@ fn deep_chain(table: &mut Table, bottom: Ty) -> Ty {
 fn deep_occurs_walks_do_not_recurse() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let io = table.context.externs.io;
+    let io = table.context.cell();
     let (rigid_ty, rigid) = table.fresh_rigid("a");
     let (_, other) = table.fresh_rigid("b");
     let row_var = table.fresh_row_var();
@@ -1887,19 +1893,17 @@ fn deep_occurs_walks_do_not_recurse() {
     let TyShape::Var(id) = table.shapes[var.0 as usize] else {
         unreachable!("a fresh variable")
     };
-    let open = |tail| Row {
-        labels: Vec::new(),
-        tail: Tail::Var(tail),
-    };
     let tuple = {
-        let function = table.function(table.int, open(row_var), var);
+        let site = Label::plain(table.context.var());
+        let row = table.row(vec![site], Tail::Var(row_var));
+        let function = table.function(table.int, row, var);
         table.tuple(vec![rigid_ty, function])
     };
     let chain = deep_chain(&mut table, tuple);
 
     assert!(table.token_occurs(Token::Rigid(rigid), chain));
     assert!(!table.token_occurs(Token::Rigid(other), chain));
-    assert!(table.token_occurs(Token::Effect(io), chain));
+    assert!(table.token_occurs(Token::Effect(table.context.var()), chain));
     let carrying = Label {
         effect: io,
         args: vec![chain],
@@ -1963,8 +1967,8 @@ fn deep_export_does_not_recurse() {
     let mut nodes = 0;
     loop {
         exported = match types.kind(exported) {
-            TypeKind::Fn { row, ret, .. } => match row.effects.first() {
-                Some(label) => label.args[0],
+            TypeKind::Fn { row, ret, .. } => match row.labels().next() {
+                Some((_, args)) => args[0],
                 None => *ret,
             },
             TypeKind::Tuple(elements) => elements[0],
@@ -2033,7 +2037,7 @@ fn a_text_export_equals_the_full_export_in_its_first_1023_characters() {
             args: vec![list_tower(&mut table, string, k % 5)],
         })
         .collect();
-    shapes.push(table.function(unit, Row::closed(labels), unit));
+    shapes.push(table.function(unit, row_of(table.context, labels, Tail::Closed), unit));
     // 引数の位置のタプルの最初の要素の矢印は括弧を持たず、自分の引数より前に何も書かない
     let mut nested = int;
     for _ in 0..2_000 {
@@ -2044,10 +2048,14 @@ fn a_text_export_equals_the_full_export_in_its_first_1023_characters() {
     // 型構成子は宣言の順に書くので、rowの型引数を型の型引数より先に書く
     let row_arg = list_tower(&mut table, string, 2_000);
     let type_arg = list_tower(&mut table, int, 2_000);
-    let row = Row::closed(vec![Label {
-        effect: state,
-        args: vec![row_arg],
-    }]);
+    let row = row_of(
+        table.context,
+        vec![Label {
+            effect: state,
+            args: vec![row_arg],
+        }],
+        Tail::Closed,
+    );
     shapes.push(table.alloc(TyShape::Con(iter, vec![type_arg], vec![row])));
     // 自分を引数に持つ長い名前の型構成子の200個の閉路。閉路を閉じる辺は、名前でなく`{error}`と書く
     let cycles: Vec<Ty> = (0..200)
@@ -2099,7 +2107,7 @@ fn a_diagnostic_export_of_a_cyclic_type_ends_with_an_error_inside() {
 
 /// `bottom`を深さ`DEEP`に包む。矢印の戻り、型構成子の引数、rowのラベルの引数の辺を順に通る
 fn deep_unify_chain(table: &mut Table, bottom: Ty) -> Ty {
-    let io = table.context.externs.io;
+    let io = table.context.cell();
     let list = table.lang.list;
     let int = table.int;
     let mut ty = bottom;
@@ -2112,7 +2120,7 @@ fn deep_unify_chain(table: &mut Table, bottom: Ty) -> Ty {
                     effect: io,
                     args: vec![ty],
                 }];
-                table.function(int, Row::closed(labels), int)
+                table.function(int, row_of(table.context, labels, Tail::Closed), int)
             }
         };
     }
@@ -2256,17 +2264,25 @@ fn unifying_two_cyclic_types_ends() {
 fn an_error_inside_nested_rows_names_the_outermost_label() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let io = table.context.externs.io;
+    let io = table.context.cell();
     let (int, string) = (table.int, table.string);
     let label = |args: Vec<Ty>| Label { effect: io, args };
-    let inner_left = table.function(int, Row::closed(vec![label(vec![int])]), int);
-    let inner_right = table.function(int, Row::closed(vec![label(vec![string])]), int);
+    let inner_left = table.function(
+        int,
+        row_of(table.context, vec![label(vec![int])], Tail::Closed),
+        int,
+    );
+    let inner_right = table.function(
+        int,
+        row_of(table.context, vec![label(vec![string])], Tail::Closed),
+        int,
+    );
     let left = label(vec![inner_left]);
     let right = label(vec![inner_right]);
     assert_eq!(
         table.unify_row(
-            &Row::closed(vec![left.clone()]),
-            &Row::closed(vec![right.clone()])
+            &row_of(table.context, vec![left.clone()], Tail::Closed),
+            &row_of(table.context, vec![right.clone()], Tail::Closed)
         ),
         Err(UnifyError::EffectArgs { left, right })
     );
@@ -2276,17 +2292,29 @@ fn an_error_inside_nested_rows_names_the_outermost_label() {
 fn occurs_inside_a_row_stays_occurs() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let io = table.context.externs.io;
+    let io = table.context.cell();
     let int = table.int;
     let x = table.fresh_var();
     let label = |args: Vec<Ty>| Label { effect: io, args };
-    let f = table.function(int, Row::closed(vec![label(vec![x])]), int);
-    let inner_left = table.function(int, Row::closed(vec![label(vec![x])]), int);
-    let inner_right = table.function(int, Row::closed(vec![label(vec![f])]), int);
+    let f = table.function(
+        int,
+        row_of(table.context, vec![label(vec![x])], Tail::Closed),
+        int,
+    );
+    let inner_left = table.function(
+        int,
+        row_of(table.context, vec![label(vec![x])], Tail::Closed),
+        int,
+    );
+    let inner_right = table.function(
+        int,
+        row_of(table.context, vec![label(vec![f])], Tail::Closed),
+        int,
+    );
     assert_eq!(
         table.unify_row(
-            &Row::closed(vec![label(vec![inner_left])]),
-            &Row::closed(vec![label(vec![inner_right])])
+            &row_of(table.context, vec![label(vec![inner_left])], Tail::Closed),
+            &row_of(table.context, vec![label(vec![inner_right])], Tail::Closed)
         ),
         Err(UnifyError::Occurs)
     );
@@ -2337,7 +2365,8 @@ fn an_error_row_tail_does_not_make_two_rows_equal_through_it() {
     let panic = effect_named(&program, "Panic");
     let io = effect_named(&program, "IO");
     let int = table.int;
-    let row = |labels: Vec<Label>, tail| Row { labels, tail };
+    let context = table.context;
+    let row = |labels: Vec<Label>, tail| row_of(context, labels, tail);
     let e = table.function(int, row(vec![], Tail::Error), int);
     let p = table.function(int, row(vec![Label::plain(panic)], Tail::Closed), int);
     let i = table.function(int, row(vec![Label::plain(io)], Tail::Closed), int);
@@ -2349,26 +2378,19 @@ fn an_error_row_tail_does_not_make_two_rows_equal_through_it() {
 /// `Panic`を深さ1の範囲のエフェクトにし、深さ0の`Int -> <Panic | ρ> Int`と`ρ`を返す。外の変数をこの型に束縛
 /// すると、`escape_checked`が変数を`Error`に束縛する。
 fn scoped_panic_arrow(table: &mut Table) -> (Ty, RowVar) {
-    let program = crate::test_program("");
-    let panic = effect_named(&program, "Panic");
+    let panic = table.context.var();
     table.level = 1;
     table.scope_effect(panic);
     table.level = 0;
     let int = table.int;
     let rho = table.fresh_row_var();
-    let row = Row {
-        labels: vec![Label::plain(panic)],
-        tail: Tail::Var(rho),
-    };
+    let row = row_of(table.context, vec![Label::plain(panic)], Tail::Var(rho));
     (table.function(int, row, int), rho)
 }
 
 fn resolved_tail_of(table: &Table, var: RowVar) -> Tail {
     table
-        .resolve_row(&Row {
-            labels: Vec::new(),
-            tail: Tail::Var(var),
-        })
+        .resolve_row(&row_of(table.context, Vec::new(), Tail::Var(var)))
         .tail
 }
 
@@ -2393,18 +2415,14 @@ fn a_pair_above_an_escape_is_remembered() {
 #[test]
 fn an_escaping_tail_gives_its_error_to_the_other_row() {
     let context = test_context();
-    let program = crate::test_program("");
-    let panic = effect_named(&program, "Panic");
+    let panic = context.var();
     for escaping_first in [false, true] {
         let mut table = Table::new(&context);
         let outer = table.fresh_row_var();
         table.level = 1;
         table.scope_effect(panic);
         let inner = table.fresh_row_var();
-        let scoped = Row {
-            labels: vec![Label::plain(panic)],
-            tail: Tail::Var(inner),
-        };
+        let scoped = row_of(table.context, vec![Label::plain(panic)], Tail::Var(inner));
         let (a, b) = if escaping_first {
             (open_row(outer), scoped)
         } else {
@@ -2519,7 +2537,11 @@ fn a_clash_inside_a_label_is_reported_with_that_label_when_reached_from_outside_
             args: vec![arg],
         };
         (
-            table.function(unit, Row::closed(vec![label.clone()]), unit),
+            table.function(
+                unit,
+                row_of(table.context, vec![label.clone()], Tail::Closed),
+                unit,
+            ),
             label,
         )
     };
@@ -2582,12 +2604,20 @@ fn a_reversed_clashed_pair_fails_as_a_fresh_walk_does() {
         };
         let f = table.function(
             unit,
-            Row::closed(vec![label(state, int), label(out, int)]),
+            row_of(
+                table.context,
+                vec![label(state, int), label(out, int)],
+                Tail::Closed,
+            ),
             unit,
         );
         let g = table.function(
             unit,
-            Row::closed(vec![label(out, string), label(state, string)]),
+            row_of(
+                table.context,
+                vec![label(out, string), label(state, string)],
+                Tail::Closed,
+            ),
             unit,
         );
         (f, g)
@@ -2639,22 +2669,27 @@ fn unifying_two_cyclic_types_through_error_ends() {
 fn a_failed_inclusion_unites_nothing() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let io = table.context.externs.io;
+    let io = table.context.cell();
     let int = table.int;
     let f = table.function(int, Row::pure(), int);
     let g = table.function(int, Row::pure(), int);
     let rigid = table.fresh_rigid_row("e");
-    let callee = Row {
-        labels: vec![Label {
+    let callee = row_of(
+        table.context,
+        vec![Label {
             effect: io,
             args: vec![f],
         }],
-        tail: Tail::Var(rigid),
-    };
-    let ambient = Row::closed(vec![Label {
-        effect: io,
-        args: vec![g],
-    }]);
+        Tail::Var(rigid),
+    );
+    let ambient = row_of(
+        table.context,
+        vec![Label {
+            effect: io,
+            args: vec![g],
+        }],
+        Tail::Closed,
+    );
     // rowの単一化は`f`と`g`を結んで成功し、その後で閉じた今のrowが`e`を持たないので失敗する
     assert_eq!(
         table.include_row(&callee, &ambient),
@@ -2669,17 +2704,21 @@ fn an_error_from_the_outer_tails_keeps_its_own_kind() {
     let mut table = Table::new(&context);
     let program = crate::test_program("");
     let panic = effect_named(&program, "Panic");
-    let io = table.context.externs.io;
+    let io = table.context.cell();
     let int = table.int;
     let with_int = Label {
         effect: io,
         args: vec![int],
     };
-    let left = Row::closed(vec![with_int.clone(), Label::plain(panic)]);
-    let right = Row::closed(vec![with_int]);
+    let left = row_of(
+        table.context,
+        vec![with_int.clone(), Label::plain(panic)],
+        Tail::Closed,
+    );
+    let right = row_of(table.context, vec![with_int], Tail::Closed);
     assert_eq!(
         table.unify_row(&left, &right),
-        Err(UnifyError::MissingEffects(vec![panic]))
+        Err(table.missing(vec![panic]))
     );
 }
 
@@ -2699,10 +2738,7 @@ fn var_of(table: &Table, var: Ty) -> TyVar {
 }
 
 fn open_row(tail: RowVar) -> Row {
-    Row {
-        labels: Vec::new(),
-        tail: Tail::Var(tail),
-    }
+    Row::end(Tail::Var(tail))
 }
 
 /// 最後の走査の世代の印を持つ節点の数。
@@ -2733,13 +2769,18 @@ fn cap_of(table: &Table, ty: Ty) -> u64 {
 fn deep_bind_walk_does_not_recurse() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let io = table.context.externs.io;
+    let io = table.context.cell();
     let int = table.int;
+    let context = table.context;
     let carrying = |ty| {
-        Row::closed(vec![Label {
-            effect: io,
-            args: vec![ty],
-        }])
+        row_of(
+            context,
+            vec![Label {
+                effect: io,
+                args: vec![ty],
+            }],
+            Tail::Closed,
+        )
     };
     table.level = 1;
     let inner = table.fresh_var();
@@ -2998,7 +3039,7 @@ fn the_bind_walk_ends_on_a_cycle() {
 fn a_row_bind_lowers_a_variable_under_a_capped_label_argument() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let io = table.context.externs.io;
+    let io = table.context.cell();
     table.level = 2;
     let x = table.fresh_var();
     let chain = list_chain(&mut table, x);
@@ -3008,10 +3049,14 @@ fn a_row_bind_lowers_a_variable_under_a_capped_label_argument() {
     assert_eq!(cap_of(&table, chain), 3);
     table.level = 0;
     let outer = table.fresh_row_var();
-    let carrying = Row::closed(vec![Label {
-        effect: io,
-        args: vec![chain],
-    }]);
+    let carrying = row_of(
+        table.context,
+        vec![Label {
+            effect: io,
+            args: vec![chain],
+        }],
+        Tail::Closed,
+    );
     assert_eq!(table.unify_row(&open_row(outer), &carrying), Ok(()));
     assert_eq!(level_of(&table, x), 0);
 }
@@ -3020,7 +3065,7 @@ fn a_row_bind_lowers_a_variable_under_a_capped_label_argument() {
 fn adding_a_label_lowers_under_a_capped_argument() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let io = table.context.externs.io;
+    let io = table.context.cell();
     table.level = 2;
     let x = table.fresh_var();
     let chain = list_chain(&mut table, x);
@@ -3034,7 +3079,10 @@ fn adding_a_label_lowers_under_a_capped_argument() {
         effect: io,
         args: vec![chain],
     };
-    assert_eq!(table.add_labels(&open_row(outer), vec![label]), Ok(true));
+    assert_eq!(
+        table.add_labels(&open_row(outer), table.labelled(vec![label])),
+        Ok(true)
+    );
     assert_eq!(level_of(&table, x), 0);
 }
 
@@ -3043,10 +3091,9 @@ fn adding_a_label_lowers_under_a_capped_argument() {
 fn scope_effect_after_a_walk_weighed_the_effect_panics() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let program = crate::test_program("");
-    let panic = effect_named(&program, "Panic");
+    let panic = context.var();
     let outer = table.fresh_row_var();
-    let with_panic = Row::closed(vec![Label::plain(panic)]);
+    let with_panic = row_of(table.context, vec![Label::plain(panic)], Tail::Closed);
     assert_eq!(table.unify_row(&open_row(outer), &with_panic), Ok(()));
     table.level = 1;
     table.scope_effect(panic);
@@ -3217,13 +3264,13 @@ fn a_long_binding_chain_resolves_to_the_same_type_after_compression() {
     for (k, &row) in rows.iter().enumerate() {
         table.row_vars[row.0 as usize].binding = Some(match rows.get(k + 1) {
             Some(&next) => open_row(next),
-            None => Row::closed(vec![Label::plain(io)]),
+            None => row_of(table.context, vec![Label::plain(io)], Tail::Closed),
         });
     }
     for &row in &rows {
         assert_eq!(
             table.resolve_row(&open_row(row)),
-            Row::closed(vec![Label::plain(io)])
+            row_of(table.context, vec![Label::plain(io)], Tail::Closed)
         );
     }
     // 束縛のない変数で終わる鎖の末尾は、その変数である
@@ -3235,7 +3282,7 @@ fn a_long_binding_chain_resolves_to_the_same_type_after_compression() {
     }
     for &row in &links {
         assert_eq!(table.resolved_tail(&open_row(row)), Tail::Var(last));
-        assert_eq!(table.resolved_labels(&open_row(row)).count(), 0);
+        assert!(table.resolve_row(&open_row(row)).effects().is_empty());
     }
 }
 
@@ -3379,7 +3426,7 @@ fn acyclic(table: &Table) -> bool {
         Node::Row(var) => table.shapes.len() + var.0 as usize,
     };
     let row_edges = |row: &Row, out: &mut Vec<Node>| {
-        for label in &row.labels {
+        for label in &row.list() {
             out.extend(label.args.iter().map(|&arg| Node::Ty(arg)));
         }
         if let Tail::Var(var) = row.tail
@@ -3480,7 +3527,7 @@ fn a_tied_bind_over_a_wide_node_looks_at_no_more_edges_than_the_budget() {
     const WIDTH: usize = 100_000;
     let context = test_context();
     let list = context.lang.list;
-    let io = context.externs.io;
+    let io = context.cell();
     let elements = |table: &mut Table| -> Vec<Ty> {
         (0..WIDTH)
             .map(|_| {
@@ -3506,7 +3553,7 @@ fn a_tied_bind_over_a_wide_node_looks_at_no_more_edges_than_the_budget() {
         })
         .collect();
     let int = table.int;
-    let function = table.function(int, Row::closed(labels), int);
+    let function = table.function(int, row_of(table.context, labels, Tail::Closed), int);
     assert_wide_ties_are_bounded(&mut table, function);
 }
 
@@ -3731,7 +3778,12 @@ fn a_cut_drops_every_memo() {
     assert!(table.clashes.is_empty());
     assert!(table.escaping.is_empty());
     assert!(table.ty_vars.iter().all(|info| info.skip.get().is_none()));
-    assert!(table.row_vars.iter().all(|info| info.skip.get().is_none()));
+    assert!(
+        table
+            .row_vars
+            .iter()
+            .all(|info| info.end.borrow().is_none())
+    );
     assert!(table.window.is_empty());
     assert!(table.binds > binds);
 }
@@ -3835,15 +3887,13 @@ fn a_row_tail_cycle_is_refused_at_the_bind() {
     // 予算より長い、束縛した末尾の鎖で`r`に戻る
     let tails: Vec<RowVar> = (0..100).map(|_| table.fresh_row_var()).collect();
     for (k, &tail) in tails.iter().enumerate() {
-        table.row_vars[tail.0 as usize].binding = Some(Row {
-            labels: vec![Label::plain(io)],
-            tail: Tail::Var(tails.get(k + 1).copied().unwrap_or(r)),
-        });
+        table.row_vars[tail.0 as usize].binding = Some(row_of(
+            table.context,
+            vec![Label::plain(io)],
+            Tail::Var(tails.get(k + 1).copied().unwrap_or(r)),
+        ));
     }
-    let back = Row {
-        labels: vec![Label::plain(io)],
-        tail: Tail::Var(tails[0]),
-    };
+    let back = row_of(table.context, vec![Label::plain(io)], Tail::Var(tails[0]));
     assert!(matches!(
         table.escape_checked(Binding::Row(r, back)),
         Err(UnifyError::Occurs)
@@ -3855,7 +3905,7 @@ fn a_row_tail_cycle_is_refused_at_the_bind() {
 fn adding_labels_that_hold_the_tail_is_refused_or_cut() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let io = table.context.externs.io;
+    let io = table.context.cell();
     let int = table.int;
     let holding = |table: &mut Table, depth: usize, tail: RowVar| {
         let function = table.function(int, open_row(tail), int);
@@ -3869,14 +3919,17 @@ fn adding_labels_that_hold_the_tail_is_refused_or_cut() {
     let near = table.fresh_row_var();
     let label = holding(&mut table, 3, near);
     assert_eq!(
-        table.add_labels(&open_row(near), vec![label]),
+        table.add_labels(&open_row(near), table.labelled(vec![label])),
         Err(UnifyError::Occurs)
     );
     assert_eq!(table.resolved_tail(&open_row(near)), Tail::Error);
     assert!(table.window.is_empty());
     let far = table.fresh_row_var();
     let label = holding(&mut table, 60, far);
-    assert_eq!(table.add_labels(&open_row(far), vec![label]), Ok(true));
+    assert_eq!(
+        table.add_labels(&open_row(far), table.labelled(vec![label])),
+        Ok(true)
+    );
     assert_eq!(table.window.len(), 1);
     assert_eq!(table.cut_cycles().len(), 1);
     assert_eq!(table.resolved_tail(&open_row(far)), Tail::Error);
@@ -3941,7 +3994,7 @@ fn closing_marks_no_node_of_a_label_argument() {
     // 深さの積の時間がかかる
     let context = test_context();
     let mut table = Table::new(&context);
-    let io = table.context.externs.io;
+    let io = table.context.cell();
     let mut nodes = Vec::new();
     let mut chain = table.int;
     for _ in 0..1_000 {
@@ -3949,13 +4002,14 @@ fn closing_marks_no_node_of_a_label_argument() {
         nodes.push(chain);
     }
     let tail = table.fresh_row_var();
-    let callee = Row {
-        labels: vec![Label {
+    let callee = row_of(
+        table.context,
+        vec![Label {
             effect: io,
             args: vec![chain],
         }],
-        tail: Tail::Var(tail),
-    };
+        Tail::Var(tail),
+    );
     // 世代を1つ進めて、前の処理の印と区別する
     drop(table.start_walk());
     let before = table.marks.borrow().generation;
@@ -3987,7 +4041,8 @@ struct Script {
 impl Script {
     /// `scoped`が偽なら、定数をどれも深さ0に作る。変数の深さは同じで、脱出は起きない。
     fn new(table: &mut Table, program: &eml_hir::Program, seed: u64, scoped: bool) -> Script {
-        let effects = ["Log", "Tick", "Run"].map(|name| effect_named(program, name));
+        let [tick, run] = ["Tick", "Run"].map(|name| effect_named(program, name));
+        let effects = [table.context.var(), tick, run];
         let mut script = Script {
             state: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1,
             effects,
@@ -4062,7 +4117,7 @@ impl Script {
                 }
                 let index = self.below(self.tails.len());
                 let tail = self.tails[index];
-                table.function(a, Row { labels, tail }, b)
+                table.function(a, row_of(table.context, labels, tail), b)
             }
             // 束ね手の探索の予算より深い型。束ねが先送りになり、閉路を閉じうる
             12..14 => list_tower(table, a, 40),
@@ -4099,7 +4154,7 @@ fn binding_holds(table: &Table, var: Member, token: Token) -> bool {
                 let row = table.resolve_row(row);
                 let tail = matches!(row.tail, Tail::Var(tail) if token == Token::Row(tail));
                 tail || row
-                    .labels
+                    .list()
                     .iter()
                     .any(|label| table.label_carries(token, label))
             }),

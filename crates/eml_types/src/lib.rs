@@ -6,6 +6,7 @@ mod context;
 mod data;
 mod diverge;
 mod dump;
+mod effects;
 mod exhaustive;
 mod ffi;
 mod kind;
@@ -33,6 +34,7 @@ use crate::kind::problem::KindScheme;
 use crate::shape::Shape;
 
 pub use dump::{dump, dump_module};
+pub use effects::{EffectRow, EffectSet};
 pub use ffi::{CArg, CResult, CShape};
 pub use resolve::{Resolution, resolve, satisfies};
 pub use store::{
@@ -257,8 +259,8 @@ pub struct BodyTypes {
     /// シグネチャのない参照は記録しない
     /// (docs/implementation/architecture.md の「`eml_types` の内部」)。
     pub instantiations: ArenaMap<ExprId, Instantiation>,
-    /// 本体の呼び出しが使う、互いに異なる`mask`(docs/spec/types.mdの「推論」)。項目は、今のrowに余ったラベルが初めて
-    /// 現れた順に並ぶ。Core IRが、エフェクトの番号の順に並べ直して呼び出しに付ける。空の`mask`は入れない。
+    /// 本体の呼び出しが使う、互いに異なる`mask`(docs/spec/types.mdの「推論」)。項目は、ラベルの正規順に並ぶ。
+    /// Core IRが、エフェクトの番号の順に並べ直して呼び出しに付ける。空の`mask`は入れない。
     pub mask_table: Vec<Vec<MaskItem>>,
     /// 空でない`mask`を持つ呼び出しの矢印の`mask`。キーは呼び出しの式と矢印の番号である。
     pub masks: FxHashMap<(ExprId, usize), MaskIdx>,

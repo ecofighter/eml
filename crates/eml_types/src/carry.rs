@@ -762,13 +762,18 @@ impl Carrying<'_, '_> {
         let program = self.program;
         match across {
             Across::Operation(op) => Some(op),
-            Across::Row(row) => self.table.resolved_labels(row).find_map(|label| {
-                program[label.effect]
-                    .operations
-                    .iter()
-                    .copied()
-                    .find(|&op| matches!(program[op].multiplicity, OpMultiplicity::Multi))
-            }),
+            Across::Row(row) => self
+                .table
+                .resolve_row(row)
+                .effects()
+                .multi()
+                .find_map(|leaf| {
+                    program[leaf.effect]
+                        .operations
+                        .iter()
+                        .copied()
+                        .find(|&op| matches!(program[op].multiplicity, OpMultiplicity::Multi))
+                }),
         }
     }
 

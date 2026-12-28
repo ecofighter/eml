@@ -143,21 +143,16 @@ struct Frame<'t> {
     max: u64,
 }
 
-/// rowの中の位置。`slot`が0ならラベルのエフェクト、1からはそのラベルの型引数である。
+/// rowの中の位置。`slot`は次に見る型引数の番号である。
 #[derive(Clone, Copy)]
 struct RowCursor<'t> {
     row: &'t Row,
-    label: usize,
     slot: usize,
 }
 
 impl<'t> RowCursor<'t> {
     fn new(row: &'t Row) -> RowCursor<'t> {
-        RowCursor {
-            row,
-            label: 0,
-            slot: 0,
-        }
+        RowCursor { row, slot: 0 }
     }
 }
 
@@ -288,22 +283,14 @@ impl<'t> LevelWalk<'t, '_, '_> {
         let table = self.table;
         while let Some(cursor) = &mut frame.row {
             let row: &'t Row = cursor.row;
-            if let Some(label) = row.labels.get(cursor.label) {
-                let slot = cursor.slot;
+            if let Some(&arg) = row.args().get(cursor.slot) {
                 cursor.slot += 1;
-                if slot == 0 {
-                    let weight = self.effect_weight(label.effect);
-                    frame.max = frame.max.max(weight);
-                    continue;
-                }
-                match label.args.get(slot - 1) {
-                    Some(&arg) => return Ok(Some(arg)),
-                    None => {
-                        cursor.label += 1;
-                        cursor.slot = 0;
-                    }
-                }
-                continue;
+                return Ok(Some(arg));
+            }
+            // 範囲を持つエフェクトだけが重みを持つ
+            for leaf in row.effects().scoped() {
+                let weight = self.effect_weight(leaf.effect);
+                frame.max = frame.max.max(weight);
             }
             let weight = match row.tail {
                 Tail::Closed | Tail::Error => 0,
@@ -410,10 +397,8 @@ impl<'t> LevelWalk<'t, '_, '_> {
     fn search_row(&mut self, row: &'t Row, work: &mut Vec<Ty>) -> ControlFlow<Stop> {
         let mut row = row;
         loop {
-            for label in &row.labels {
-                for &arg in &label.args {
-                    self.search_edge(arg, work)?;
-                }
+            for &arg in row.args() {
+                self.search_edge(arg, work)?;
             }
             let Tail::Var(tail) = row.tail else {
                 return ControlFlow::Continue(());
@@ -584,6 +569,10 @@ impl Table<'_> {
     /// 重みを読んだ走査はない。読んでいれば、そのcapはこの定数を数えておらず、飛ばしが脱出を見落とすので、どの
     /// ビルドでも止める。
     pub fn scope_effect(&mut self, effect: EffectId) {
+        assert!(
+            self.context.effects[effect].scoped,
+            "only a var's effect has a level: the level walk weighs no other effect"
+        );
         let level = EffectLevel::Scoped(self.level);
         assert!(
             self.effect_levels.get_mut().insert(effect, level).is_none(),
@@ -707,9 +696,7 @@ impl Table<'_> {
                 false
             }
             Child::Row(row) => {
-                for label in &row.labels {
-                    work.extend(label.args.iter().map(|&arg| Child::Ty(arg)));
-                }
+                work.extend(row.args().iter().map(|&arg| Child::Ty(arg)));
                 let Tail::Var(var) = row.tail else {
                     return false;
                 };
@@ -780,12 +767,11 @@ enum Node {
     Row(RowVar),
 }
 
-/// 節点の次の辺の位置。複合の節点では`child`が子の番号で、rowの子の中では`label`と`arg`がラベルの型引数を、
+/// 節点の次の辺の位置。複合の節点では`child`が子の番号で、rowの子の中では`arg`がラベルの型引数を、
 /// `tail`が末尾をもう見たかを指す。型変数の節点と束縛したrowの変数は、`child`を0のまま使う。
 #[derive(Debug, Clone, Copy, Default)]
 struct Cursor {
     child: usize,
-    label: usize,
     arg: usize,
     tail: bool,
 }
@@ -793,13 +779,9 @@ struct Cursor {
 impl Cursor {
     /// rowの次の辺。ラベルの型引数を順に返し、最後に束縛した末尾の変数を返す。
     fn row_edge(&mut self, table: &Table<'_>, row: &Row) -> Option<Node> {
-        while let Some(label) = row.labels.get(self.label) {
-            if let Some(&arg) = label.args.get(self.arg) {
-                self.arg += 1;
-                return Some(Node::Ty(arg));
-            }
-            self.label += 1;
-            self.arg = 0;
+        if let Some(&arg) = row.args().get(self.arg) {
+            self.arg += 1;
+            return Some(Node::Ty(arg));
         }
         if std::mem::replace(&mut self.tail, true) {
             return None;
@@ -1027,14 +1009,13 @@ impl Table<'_> {
         for info in &self.ty_vars {
             info.skip.set(None);
         }
-        for info in &self.row_vars {
-            info.skip.set(None);
+        for info in &mut self.row_vars {
+            *info.end.get_mut() = None;
         }
         self.classes.reset();
         self.settled.clear();
         self.clashes.clear();
         self.escaping.clear();
         self.binds += 1;
-        self.cuts += 1;
     }
 }
