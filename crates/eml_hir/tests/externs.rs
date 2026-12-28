@@ -135,29 +135,36 @@ fn every_extern_function_is_declared_once_in_std() {
                 continue;
             };
             if row.purity == Purity::Stateful && Some(id) == last {
-                let labels: &[eml_hir::EffectRef] = match effects {
+                let labels: &[eml_hir::EffectId] = match effects {
                     RowRef::Omitted => &[],
-                    RowRef::Closed { effects, .. } => effects,
+                    RowRef::Closed { labels, .. } => &labels.effects,
                     RowRef::Open { .. } | RowRef::Error => {
                         panic!("{} has an open row on its last arrow", row.name)
                     }
                 };
-                for label in labels {
-                    let def = &program[label.effect];
+                for &label in labels {
+                    let def = &program[label];
                     assert_eq!(def.kind, EffectKind::Defined, "{}", row.name);
                     assert!(def.abstract_ops, "{}", row.name);
-                    assert_eq!(Some(label.effect.module), module, "{}", row.name);
+                    assert_eq!(Some(label.module), module, "{}", row.name);
                 }
                 let expected = usize::from(e.reads_address());
                 assert_eq!(labels.len(), expected, "{}", row.name);
             } else if row.purity != Purity::Pure && Some(id) == last {
-                let RowRef::Closed { effects, .. } = effects else {
+                let RowRef::Closed {
+                    labels: effects, ..
+                } = effects
+                else {
                     panic!("{} has no closed row on its last arrow", row.name);
                 };
-                assert!(!effects.is_empty(), "{} performs no effect", row.name);
-                for effect in effects {
+                assert!(
+                    !effects.effects.is_empty(),
+                    "{} performs no effect",
+                    row.name
+                );
+                for &effect in effects.effects.iter() {
                     assert!(
-                        matches!(program[effect.effect].kind, EffectKind::Extern(Some(_))),
+                        matches!(program[effect].kind, EffectKind::Extern(Some(_))),
                         "{} performs an effect that is not extern",
                         row.name
                     );
@@ -165,8 +172,8 @@ fn every_extern_function_is_declared_once_in_std() {
             } else if row.purity == Purity::Pure && method_bound && Some(id) == last {
                 let only_panic = match effects {
                     RowRef::Omitted => true,
-                    RowRef::Closed { effects, .. } => effects.iter().all(|effect| {
-                        program[effect.effect].kind == EffectKind::Extern(Some(ExternEffect::Panic))
+                    RowRef::Closed { labels, .. } => labels.effects.iter().all(|&effect| {
+                        program[effect].kind == EffectKind::Extern(Some(ExternEffect::Panic))
                     }),
                     RowRef::Open { .. } | RowRef::Error => false,
                 };
@@ -174,8 +181,8 @@ fn every_extern_function_is_declared_once_in_std() {
             } else if callbacks.contains(&id) && !held_arrows.contains(&id) {
                 let only_panic = match effects {
                     RowRef::Omitted => true,
-                    RowRef::Closed { effects, .. } => effects.iter().all(|effect| {
-                        program[effect.effect].kind == EffectKind::Extern(Some(ExternEffect::Panic))
+                    RowRef::Closed { labels, .. } => labels.effects.iter().all(|&effect| {
+                        program[effect].kind == EffectKind::Extern(Some(ExternEffect::Panic))
                     }),
                     RowRef::Open { .. } | RowRef::Error => false,
                 };
@@ -187,15 +194,15 @@ fn every_extern_function_is_declared_once_in_std() {
             } else {
                 // 預かる矢印の閉じたrowには`std.Heap.Heap`を書かない。別のworkerかタスクで走る閉包が`Heap`を持たない
                 // ようにするためである (docs/spec/internal.mdの「`extern`」)
-                let allowed = |effect: &eml_hir::EffectRef| {
-                    let def = &program[effect.effect];
-                    canonical(&program, effect.effect.module, &def.name) != "std.Heap.Heap"
+                let allowed = |&effect: &eml_hir::EffectId| {
+                    let def = &program[effect];
+                    canonical(&program, effect.module, &def.name) != "std.Heap.Heap"
                 };
                 let empty = match effects {
                     RowRef::Omitted => true,
-                    RowRef::Closed { effects, .. } => {
-                        effects.is_empty()
-                            || held_arrows.contains(&id) && effects.iter().all(allowed)
+                    RowRef::Closed { labels, .. } => {
+                        labels.effects.is_empty()
+                            || held_arrows.contains(&id) && labels.effects.iter().all(allowed)
                     }
                     RowRef::Open { .. } | RowRef::Error => false,
                 };

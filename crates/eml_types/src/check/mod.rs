@@ -1406,9 +1406,9 @@ fn has_error(types: &Arena<TypeRef>, id: TypeRefId) -> bool {
 
 fn row_has_error(types: &Arena<TypeRef>, row: &RowRef) -> bool {
     match row {
-        RowRef::Closed { effects, .. } | RowRef::Open { effects, .. } => effects
-            .iter()
-            .any(|effect| effect.args.iter().any(|&arg| has_error(types, arg))),
+        RowRef::Closed { labels, .. } | RowRef::Open { labels, .. } => {
+            labels.args.iter().any(|&arg| has_error(types, arg))
+        }
         RowRef::Omitted => false,
         RowRef::Error => true,
     }

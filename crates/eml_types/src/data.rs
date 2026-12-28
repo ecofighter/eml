@@ -294,14 +294,12 @@ fn collect_label_variance(
     kinds: &ItemMap<TypeDef, DataKind>,
     out: &mut [Variance],
 ) {
-    let effects = match row {
-        RowRef::Closed { effects, range: _ } | RowRef::Open { effects, .. } => &effects[..],
+    let args = match row {
+        RowRef::Closed { labels, range: _ } | RowRef::Open { labels, .. } => &labels.args[..],
         RowRef::Omitted | RowRef::Error => &[],
     };
-    for effect in effects {
-        for &arg in &effect.args {
-            collect_variance(types, arg, at, kinds, out);
-        }
+    for &arg in args {
+        collect_variance(types, arg, at, kinds, out);
     }
 }
 

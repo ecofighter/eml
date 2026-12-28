@@ -2,6 +2,8 @@
 //! 大きさに比例させる (docs/implementation/architecture.mdの「`eml_types` の内部」)。
 
 use std::cell::RefCell;
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use eml_extern::EffectMultiplicity;
@@ -13,6 +15,7 @@ use eml_hir::{
 use crate::data::{DataKind, data_kinds};
 use crate::effects::{Cut, EffectFacts, EffectSet, EffectSets};
 use crate::ty::Multiplicity;
+use rustc_hash::FxHashMap;
 
 pub(crate) struct Context {
     pub lang: LangItems,
@@ -20,6 +23,8 @@ pub(crate) struct Context {
     pub effects: ItemMap<EffectDef, EffectFacts>,
     /// エフェクトの集合の作り手。検査の間に1つだけなので、中身が同じ集合は、どの表や型のものでも同じ節である。
     sets: RefCell<EffectSets>,
+    /// 書いたラベルの並びごとに、1回だけ作る集合 (`Context::written`)。
+    written: RefCell<FxHashMap<ByAddress, Rc<Written>>>,
     /// 型構成子ごとの、Kindの決まり方 (`crate::data`)。不動点で求めるので、型の表 (`TypeStore`)と共有して1回だけ
     /// 求める。
     pub data_kinds: Arc<ItemMap<TypeDef, DataKind>>,
@@ -95,6 +100,7 @@ impl Context {
             externs: program.externs.clone(),
             effects,
             sets: RefCell::default(),
+            written: RefCell::default(),
             data_kinds: Arc::new(data_kinds(program)),
             operation_multiplicities,
         }
@@ -106,6 +112,30 @@ impl Context {
         self.sets
             .borrow_mut()
             .collect(effects.into_iter().map(facts))
+    }
+
+    /// 書いたラベルの並びの集合と、型引数の並べ替え方。並びのアドレスを鍵に覚えるので、写しを持つinstanceのrowも含めて、
+    /// 1つの並びを読むのは1回である。鍵が並びを持つので、アドレスは使い回されない。
+    pub fn written(&self, effects: &Arc<[EffectId]>) -> Rc<Written> {
+        let key = ByAddress(effects.clone());
+        if let Some(written) = self.written.borrow().get(&key) {
+            return written.clone();
+        }
+        let mut args = Vec::new();
+        for &effect in effects.iter() {
+            let facts = self.effects[effect];
+            for _ in 0..facts.arity {
+                args.push((facts.key, args.len() as u32));
+            }
+        }
+        // 同じエフェクトのラベルは書いた順を保つ (内側が先)
+        args.sort_by_key(|&(key, _)| key);
+        let written = Rc::new(Written {
+            effects: self.collect(effects.iter().copied()),
+            places: args.into_iter().map(|(_, place)| place).collect(),
+        });
+        self.written.borrow_mut().insert(key, written.clone());
+        written
     }
 
     /// 多重集合の和。externのエフェクトは1つにまとめる。
@@ -126,6 +156,30 @@ impl Context {
     pub fn contains(&self, set: &EffectSet, effect: EffectId) -> bool {
         set.count(self.effects[effect].key) > 0
     }
+}
+
+/// 並びそのものの同一性。中身が同じでも別の並びは別の鍵になる。
+struct ByAddress(Arc<[EffectId]>);
+
+impl PartialEq for ByAddress {
+    fn eq(&self, other: &ByAddress) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for ByAddress {}
+
+impl Hash for ByAddress {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        Arc::as_ptr(&self.0).cast::<u8>().hash(state);
+    }
+}
+
+/// 書いたラベルの並びを正規順にしたもの。
+pub(crate) struct Written {
+    pub effects: EffectSet,
+    /// `places[i]`は、正規順で`i`番の型引数の、書いた型引数を並べた列の中の位置である。
+    pub places: Box<[u32]>,
 }
 
 fn multiplicity(multiplicity: OpMultiplicity) -> Multiplicity {

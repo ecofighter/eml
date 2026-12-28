@@ -7,8 +7,8 @@ use super::{NameKind, NameUse, not_found, path_name, unresolved};
 use crate::codes;
 use crate::def_map::{Resolved, Resolver};
 use crate::hir::{
-    CWidth, EffectRef, Generics, ParamSort, RowRef, RowVarDecl, RowVarId, TypeRef, TypeRefId,
-    TypeRefKind, TypeVarDecl, TypeVarId,
+    CWidth, Generics, ParamSort, RowRef, RowVarDecl, RowVarId, TypeRef, TypeRefId, TypeRefKind,
+    TypeVarDecl, TypeVarId, WrittenLabels,
 };
 use crate::program::{TypeDefId, TypeItem};
 
@@ -281,6 +281,7 @@ impl TypeLowering<'_> {
             None => None,
         };
         let mut effects = Vec::new();
+        let mut all_args = Vec::new();
         for effect in row.effects() {
             let path = path_name(effect.path());
             let Some(at) = path.at(effect.range()) else {
@@ -303,7 +304,8 @@ impl TypeLowering<'_> {
                     }
                     let path_range = effect.path().map_or(effect.range(), |path| path.range());
                     self.check_exposed(TypeItem::Effect(id), path_range);
-                    effects.push(EffectRef { effect: id, args });
+                    effects.push(id);
+                    all_args.extend(args);
                 }
                 // 型とクラスの名前は row に書けない
                 Resolved::Found(TypeItem::Type(_) | TypeItem::Class(_)) => {
@@ -324,14 +326,18 @@ impl TypeLowering<'_> {
             }
         }
         let range = row.range();
+        let labels = WrittenLabels {
+            effects: effects.into(),
+            args: all_args,
+        };
         match (valid, tail) {
             (false, _) => RowRef::Error,
             (true, Some(tail)) => RowRef::Open {
-                effects,
+                labels,
                 tail,
                 range,
             },
-            (true, None) => RowRef::Closed { effects, range },
+            (true, None) => RowRef::Closed { labels, range },
         }
     }
 
@@ -422,11 +428,9 @@ pub fn visit_row_type_vars(
     row: &RowRef,
     visit: &mut impl FnMut(TypeVarId),
 ) {
-    if let RowRef::Closed { effects, .. } | RowRef::Open { effects, .. } = row {
-        for effect in effects {
-            for &arg in &effect.args {
-                visit_type_vars(types, arg, visit);
-            }
+    if let RowRef::Closed { labels, .. } | RowRef::Open { labels, .. } = row {
+        for &arg in &labels.args {
+            visit_type_vars(types, arg, visit);
         }
     }
 }

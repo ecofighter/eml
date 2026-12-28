@@ -730,7 +730,7 @@ mod tests {
             let (a, counts_a) = known[next(known.len() as u32) as usize].clone();
             let (b, counts_b) = known[next(known.len() as u32) as usize].clone();
             let mut counts = counts_a.clone();
-            let made = match next(3) {
+            let made = match next(4) {
                 0 => {
                     let key = next(200);
                     let one = sets.single(effect, facts(key), 1);
@@ -742,6 +742,10 @@ mod tests {
                         *counts.entry(key).or_default() += count;
                     }
                     sets.plus(&a, &b)
+                }
+                2 => {
+                    counts.retain(|key, _| !counts_b.contains_key(key));
+                    sets.minus(&a, &b, Cut::All)
                 }
                 _ => {
                     for (key, count) in counts_b {

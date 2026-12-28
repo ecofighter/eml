@@ -8,6 +8,7 @@ use eml_hir::{
 };
 
 use crate::codes;
+use crate::context::Context;
 use crate::kind::{
     CallKind, CarriedInner, CarriedValue, DiscardSite, InnerLabel, KindOrigin, KindReason,
     OperationSide, Span, UntakenPath, UnusedPath, VarMisuse,
@@ -392,7 +393,13 @@ impl BodyCheck<'_, '_> {
                     // 直す先はクラスのシグネチャである。標準ライブラリのクラスは書き換えられず、矢印のないメソッドには
                     // row がないので、help を出さない
                     Some(method) => {
-                        match allowing_arrow(&method.signature, self.body.params.len(), &added) {
+                        let arrow = allowing_arrow(
+                            self.table.context,
+                            &method.signature,
+                            self.body.params.len(),
+                            &added,
+                        );
+                        match arrow {
                             Some(arrow) => {
                                 let count = arrow + 1;
                                 let noun = if count == 1 { "parameter" } else { "parameters" };
@@ -603,12 +610,15 @@ impl BodyCheck<'_, '_> {
         };
         let text = self.files.text(self.file);
         let (at, replacement) = match row {
-            RowRef::Closed { effects, range } => {
+            RowRef::Closed {
+                labels: listed,
+                range,
+            } => {
                 let written = text.get(std::ops::Range::<usize>::from(*range))?;
                 if !written.ends_with('>') {
                     return None;
                 }
-                let separator = if effects.is_empty() { "" } else { ", " };
+                let separator = if listed.effects.is_empty() { "" } else { ", " };
                 (usize::from(range.end()) - 1, format!("{separator}{labels}"))
             }
             // 末尾の row 変数の前に置く。`<e>` には `|` がないので、`<` の直後に `Panic | ` と書く
@@ -1382,16 +1392,22 @@ fn carried_through(span: Span, name: &str, inner: Option<&CarriedInner>) -> Diag
 
 /// 本体の引数の数 `params` より後ろの矢印のうち、row が `missing` をすべて許す最初の矢印の番号 (0 から数える)。
 /// 開いた row は、row 変数を通してどのエフェクトも許すとみなす。
-fn allowing_arrow(signature: &Signature, params: usize, missing: &Missing) -> Option<usize> {
+fn allowing_arrow(
+    context: &Context,
+    signature: &Signature,
+    params: usize,
+    missing: &Missing,
+) -> Option<usize> {
     let mut id = signature.ty;
     let mut arrow = 0;
     while let TypeRefKind::Fn { row, ret, .. } = &signature.types[id].kind {
         let allows = match row {
             RowRef::Open { .. } => true,
-            RowRef::Closed { effects, .. } => match missing {
-                Missing::Effects(missing) => missing
-                    .iter()
-                    .all(|effect| effects.iter().any(|listed| listed.effect == effect)),
+            // 書いた並びを走査しない。診断はラベルごとに出るので、並びの長さに比例する仕事を繰り返すことになる
+            RowRef::Closed { labels, .. } => match missing {
+                Missing::Effects(missing) => context
+                    .without(missing, &context.written(&labels.effects).effects)
+                    .is_empty(),
                 Missing::RowVar(_) => false,
             },
             RowRef::Omitted | RowRef::Error => false,

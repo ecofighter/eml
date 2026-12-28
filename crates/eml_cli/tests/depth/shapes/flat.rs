@@ -1444,6 +1444,15 @@ pub fn wide_row_record(n: usize) -> Source {
     })
 }
 
+/// 幅の広いrowをメソッドの型に書いたクラスの、`n`個のinstance。`f`はどれも使わない。
+pub fn wide_row_instances(n: usize) -> Source {
+    let instances = joined(n, "", |k| {
+        format!("data D{k} =\n  | D{k}\n\ninstance C D{k} where\n  m x = ()\n\n")
+    });
+    let before = format!("class C a where\n  m : a -> <{{row}}> Unit\n\n{instances}");
+    wide_row(n, &before, |_| String::new())
+}
+
 /// 幅の広いrowの関数を、純粋な関数から`n`回呼ぶ誤り。どの呼び出しも、足りないエフェクトの名前を書く。
 pub fn wide_row_missing(n: usize) -> Source {
     let row = joined(n, ", ", |k| format!("E{k}"));
@@ -1452,6 +1461,17 @@ pub fn wide_row_missing(n: usize) -> Source {
         effect_decls(n),
         WIDE_CALLEE.replace("{row}", &row),
         "  w ()\n".repeat(n)
+    ))
+}
+
+/// 幅の広いrowをメソッドの型に書いたクラスのinstanceで、メソッドの本体が、rowにないエフェクトの操作を`n`回呼ぶ誤り。
+/// どの呼び出しも、メソッドの型にそのエフェクトを許す矢印があるかを調べる。
+pub fn wide_row_method(n: usize) -> Source {
+    let row = joined(n, ", ", |k| format!("E{k}"));
+    program(format!(
+        "{}effect Z where\n  z : Unit -> Unit\n\nclass C a where\n  m : a -> <{row}> Unit\n\ndata D =\n  | D\n\ninstance C D where\n  m x =\n{}    ()\n\n{MAIN_OK}",
+        effect_decls(n),
+        "    z ()\n".repeat(n)
     ))
 }
 

@@ -49,9 +49,9 @@ pub(crate) fn diverging_call(program: &Program, body: &Body, call: ExprId) -> bo
 fn occurrences(signature: &Signature, ty: TypeRefId, var: TypeVarId) -> usize {
     let types = &signature.types;
     let row = |row: &RowRef| match row {
-        RowRef::Closed { effects, .. } | RowRef::Open { effects, .. } => effects
+        RowRef::Closed { labels, .. } | RowRef::Open { labels, .. } => labels
+            .args
             .iter()
-            .flat_map(|effect| &effect.args)
             .map(|&arg| occurrences(signature, arg, var))
             .sum(),
         RowRef::Omitted | RowRef::Error => 0,

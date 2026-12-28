@@ -1,6 +1,8 @@
 //! instance の変換 (docs/spec/declarations.md の「`instance`」と「宣言の検査」)。
 //! instance は名前を持たず、(クラス, 頭の型) の索引で引く。
 
+use std::sync::Arc;
+
 use eml_diagnostics::{Diagnostic, FileId, Label, TextRange};
 use eml_extern::{Extern, ExternType};
 use eml_syntax::ast;
@@ -13,9 +15,9 @@ use super::{BodyOwner, ItemLowering, NameKind, PendingBody, not_found, path_name
 use crate::codes;
 use crate::def_map::{Resolved, item_id};
 use crate::hir::{
-    ClassId, Constraint, EffectRef, Function, FunctionKind, Generics, InstanceDef, InstanceId,
-    InstanceOrigin, ItemId, MethodId, MethodImpl, ParamSort, RowRef, Signature, TypeDefId,
-    TypeDefKind, TypeRef, TypeRefId, TypeRefKind, TypeVarDecl, TypeVarId,
+    ClassId, Constraint, Function, FunctionKind, Generics, InstanceDef, InstanceId, InstanceOrigin,
+    ItemId, MethodId, MethodImpl, ParamSort, RowRef, Signature, TypeDefId, TypeDefKind, TypeRef,
+    TypeRefId, TypeRefKind, TypeVarDecl, TypeVarId, WrittenLabels,
 };
 use crate::item_tree::{InstanceItem, ItemTree, MemberItem};
 use crate::names::{NamesView, instance_method_name};
@@ -656,26 +658,23 @@ impl SignatureCopy<'_> {
         match row {
             RowRef::Omitted => RowRef::Omitted,
             RowRef::Error => RowRef::Error,
-            RowRef::Closed { effects, .. } => RowRef::Closed {
-                effects: self.effects(effects),
+            RowRef::Closed { labels, .. } => RowRef::Closed {
+                labels: self.labels(labels),
                 range: self.at,
             },
-            RowRef::Open { effects, tail, .. } => RowRef::Open {
-                effects: self.effects(effects),
+            RowRef::Open { labels, tail, .. } => RowRef::Open {
+                labels: self.labels(labels),
                 tail: *tail,
                 range: self.at,
             },
         }
     }
 
-    fn effects(&mut self, effects: &[EffectRef]) -> Vec<EffectRef> {
-        effects
-            .iter()
-            .map(|effect| EffectRef {
-                effect: effect.effect,
-                args: effect.args.iter().map(|&arg| self.ty(arg)).collect(),
-            })
-            .collect()
+    fn labels(&mut self, labels: &WrittenLabels) -> WrittenLabels {
+        WrittenLabels {
+            effects: Arc::clone(&labels.effects),
+            args: labels.args.iter().map(|&arg| self.ty(arg)).collect(),
+        }
     }
 
     fn alloc(&mut self, kind: TypeRefKind) -> TypeRefId {

@@ -4,7 +4,7 @@
 
 use eml_extern::ExternType;
 use eml_hir::{
-    Constructor, EffectRef, Operation, RowRef, TypeDef, TypeRef, TypeRefId, TypeRefKind,
+    Constructor, Operation, RowRef, TypeDef, TypeRef, TypeRefId, TypeRefKind, WrittenLabels,
 };
 use la_arena::Arena;
 
@@ -187,38 +187,40 @@ fn lower_row(
     match row {
         // 省略したrowは空のrowである(docs/spec/types.mdの「関数型」)
         RowRef::Omitted => Row::pure(),
-        RowRef::Closed { effects, .. } => {
-            let labels = lower_labels(table, types, rigids, effects, arrows);
-            table.row(labels, Tail::Closed)
+        RowRef::Closed { labels, .. } => {
+            lower_labels(table, types, rigids, labels, arrows, Tail::Closed)
         }
-        RowRef::Open { effects, tail, .. } => {
-            let labels = lower_labels(table, types, rigids, effects, arrows);
-            table.row(labels, Tail::Var(rigids.row(*tail)))
+        RowRef::Open { labels, tail, .. } => {
+            let tail = Tail::Var(rigids.row(*tail));
+            lower_labels(table, types, rigids, labels, arrows, tail)
         }
         // 未定義のエフェクトか、解決できないrow変数の跡。どのエフェクトも受け入れて、診断を連鎖させない
         RowRef::Error => Row::error(),
     }
 }
 
+/// 書いたラベルを正規順のrowにする。型引数は書いた順に下ろしてから並べ替える。下ろす順が変数の番号を決めるためで
+/// ある。
 fn lower_labels(
     table: &mut Table,
     types: &Arena<TypeRef>,
     rigids: &Rigids,
-    effects: &[EffectRef],
+    labels: &WrittenLabels,
     arrows: Arrows,
-) -> Vec<Label> {
-    let mut labels = Vec::new();
-    for effect in effects {
-        let mut args = Vec::new();
-        for &arg in &effect.args {
-            args.push(lower(table, types, rigids, arg, arrows));
-        }
-        labels.push(Label {
-            effect: effect.effect,
-            args,
-        });
-    }
-    labels
+    tail: Tail,
+) -> Row {
+    let lowered: Vec<Ty> = labels
+        .args
+        .iter()
+        .map(|&arg| lower(table, types, rigids, arg, arrows))
+        .collect();
+    let written = table.context.written(&labels.effects);
+    let args = written
+        .places
+        .iter()
+        .map(|&place| lowered[place as usize])
+        .collect();
+    Row::new(written.effects.clone(), args, tail)
 }
 
 /// コンストラクタのスキームの型。`Some : a -> Option a`の形で、宣言の型引数で量化する。rowの型引数も宣言のrow変数で

@@ -131,7 +131,7 @@ ROWS=$(
 <eml_hir::lower::expr::BodyLowering>::return_clause E0013
 <eml_hir::lower::expr::BodyLowering>::section E0013
 <eml_hir::lower::expr::BodyLowering>::string_hole E0013
-<eml_hir::lower::instance::SignatureCopy>::effects E0013
+<eml_hir::lower::instance::SignatureCopy>::labels E0013
 <eml_hir::lower::instance::SignatureCopy>::row E0013
 <eml_hir::lower::instance::SignatureCopy>::ty E0013
 <eml_hir::lower::numbering::Walk>::closure E0013
