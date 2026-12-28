@@ -11,7 +11,7 @@ impl Table<'_> {
         if row
             .labels
             .iter()
-            .any(|label| self.context.may_yield(label.effect))
+            .any(|label| self.context.effects[label.effect].may_yield())
         {
             return RowYield::Always;
         }

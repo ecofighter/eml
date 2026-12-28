@@ -479,7 +479,7 @@ impl<'c> Table<'c> {
 
     /// エフェクトがその row に入れる操作の上限。操作の多重度の最大である (docs/spec/types.md の「Kind」)。
     pub fn effect_multiplicity(&self, effect: EffectId) -> Multiplicity {
-        self.context.effect_multiplicities[effect]
+        self.context.effects[effect].multiplicity
     }
 
     /// 操作の多重度。操作を直接呼ぶときは、エフェクトの単位ではなくこれを見る (docs/spec/effects.md の「継続の多重度と持ち越し規則」)。

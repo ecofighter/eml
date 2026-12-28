@@ -39,7 +39,7 @@ impl Table<'_> {
         })
         .flat_map(|row| row.labels.iter())
         .filter(move |label| {
-            if !self.context.is_extern_effect(label.effect) {
+            if !self.context.effects[label.effect].external {
                 return true;
             }
             if seen.contains(&label.effect) {

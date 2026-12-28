@@ -1298,7 +1298,7 @@ fn include_by_unifying(
     };
     let mut mask: Vec<MaskItem> = Vec::new();
     for &Label { effect, .. } in &rest.labels {
-        if !table.context.is_extern_effect(effect) && mask.iter().all(|item| item.effect != effect)
+        if !table.context.effects[effect].external && mask.iter().all(|item| item.effect != effect)
         {
             mask.push(MaskItem {
                 effect,

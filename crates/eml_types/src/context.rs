@@ -5,25 +5,42 @@ use std::sync::Arc;
 
 use eml_extern::EffectMultiplicity;
 use eml_hir::{
-    EffectDef, EffectId, EffectKind, ExternIndex, ItemMap, LangItems, OpMultiplicity, Operation,
-    Program, TypeDef,
+    EffectDef, EffectKind, ExternIndex, ItemMap, LangItems, OpMultiplicity, Operation, Program,
+    TypeDef,
 };
-use rustc_hash::FxHashSet;
 
 use crate::data::{DataKind, data_kinds};
 use crate::ty::Multiplicity;
 
+/// エフェクトごとの性質。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct EffectFacts {
+    /// extern のエフェクト。ユーザーのモジュールの extern (E1033) も含め、誤りを重ねない。
+    ///
+    /// `IO` の失敗は実行の時点で最も近い `try_io` に届くので、どちらの `IO` に届いても同じである
+    /// (docs/spec/effects.md の「健全性」)。そこで extern のエフェクトは、row の中で重なったら1つにまとめ、`mask` に入れない
+    /// (docs/spec/types.md の「推論」)。
+    pub external: bool,
+    /// エフェクトがその row に入れる操作の上限。操作の多重度の最大で、extern のエフェクトは表の行が決める (`IO` は
+    /// `Once`、`Panic` は `Never`。docs/spec/types.md の「Kind」)。
+    pub multiplicity: Multiplicity,
+}
+
+impl EffectFacts {
+    /// row のラベルとして yield しうるか。`IO` の失敗と `never` の操作は、巻き戻しで継続を作らずに中断するので
+    /// yield しない (docs/spec/types.md の「row の具体化の記録」)。
+    pub fn may_yield(&self) -> bool {
+        !self.external && self.multiplicity != Multiplicity::Never
+    }
+}
+
 pub(crate) struct Context {
     pub lang: LangItems,
     pub externs: ExternIndex,
-    /// extern のエフェクト。ユーザーのモジュールの extern (E1033) も含め、誤りを重ねない。
-    extern_effects: FxHashSet<EffectId>,
+    pub effects: ItemMap<EffectDef, EffectFacts>,
     /// 型構成子ごとの、Kind の決まり方 (`crate::data`)。不動点で求めるので、型の表 (`TypeStore`) と共有して1回だけ
     /// 求める。
     pub data_kinds: Arc<ItemMap<TypeDef, DataKind>>,
-    /// エフェクトがその row に入れる操作の上限。操作の多重度の最大で、extern のエフェクトは表の行が決める (`IO` は
-    /// `Once`、`Panic` は `Never`。docs/spec/types.md の「Kind」)。
-    pub effect_multiplicities: ItemMap<EffectDef, Multiplicity>,
     pub operation_multiplicities: ItemMap<Operation, Multiplicity>,
 }
 
@@ -35,12 +52,7 @@ impl Context {
             .operations()
             .map(|(id, operation)| (id, multiplicity(operation.multiplicity)))
             .collect();
-        let extern_effects: FxHashSet<EffectId> = program
-            .effects()
-            .filter(|(_, effect)| matches!(effect.kind, EffectKind::Extern(_)))
-            .map(|(id, _)| id)
-            .collect();
-        let effect_multiplicities = program
+        let effects = program
             .effects()
             .map(|(id, effect)| {
                 // `IO` の操作は `never` の `io_failed` だけなので、操作から求めると `Never` になってしまう。
@@ -63,30 +75,20 @@ impl Context {
                         .max()
                         .unwrap_or(Multiplicity::Never),
                 };
-                (id, multiplicity)
+                let facts = EffectFacts {
+                    external: matches!(effect.kind, EffectKind::Extern(_)),
+                    multiplicity,
+                };
+                (id, facts)
             })
             .collect();
         Context {
             lang,
             externs: program.externs.clone(),
-            extern_effects,
+            effects,
             data_kinds: Arc::new(data_kinds(program)),
-            effect_multiplicities,
             operation_multiplicities,
         }
-    }
-
-    /// `IO` の失敗は実行の時点で最も近い `try_io` に届くので、どちらの `IO` に届いても同じである
-    /// (docs/spec/effects.md の「健全性」)。そこで extern のエフェクトは、row の中で重なったら1つにまとめ、`mask` に入れない
-    /// (docs/spec/types.md の「推論」)。
-    pub fn is_extern_effect(&self, effect: EffectId) -> bool {
-        self.extern_effects.contains(&effect)
-    }
-
-    /// row のラベルとして yield しうるか。`IO` の失敗と `never` の操作は、巻き戻しで継続を作らずに中断するので
-    /// yield しない (docs/spec/types.md の「row の具体化の記録」)。
-    pub(crate) fn may_yield(&self, effect: EffectId) -> bool {
-        !self.is_extern_effect(effect) && self.effect_multiplicities[effect] != Multiplicity::Never
     }
 }
 

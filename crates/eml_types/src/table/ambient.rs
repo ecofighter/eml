@@ -182,7 +182,7 @@ impl Table<'_> {
         for label in self.resolved_labels(&callee.rest) {
             let count = callee.counts.entry(label.effect).or_default();
             // `resolved_labels`は、読んだ部分ごとにしか、externの2つ目のラベルを落とさない
-            if *count > 0 && self.context.is_extern_effect(label.effect) {
+            if *count > 0 && self.context.effects[label.effect].external {
                 continue;
             }
             if ambient.positions.get(&label.effect).map_or(0, Vec::len) <= *count {
@@ -324,7 +324,7 @@ impl Table<'_> {
             let places = &ambient.positions[&effect];
             let keep = counts.get(&effect).copied().unwrap_or(0);
             let first_left = places.get(keep as usize) == Some(&(place as u32));
-            if first_left && !self.context.is_extern_effect(effect) {
+            if first_left && !self.context.effects[effect].external {
                 mask.push(MaskItem {
                     effect,
                     keep,
