@@ -346,7 +346,8 @@ pub enum Failure {
     CMismatch(String),
     /// `State`は、前の呼び出しかホストが使えなくしたもので、もう使えない。
     Poisoned,
-    /// プログラムが同じ名前の関数を2つ持つ。テキストのLIRは断るが、lib APIで作った`Trusted`は通りうる。
+    /// プログラムが同じ名前の関数を2つ持つ。テキストのLIRは断るが、lib APIで作った`Trusted`と、名前の
+    /// ハッシュが衝突したプログラムは通りうる。
     Duplicate(String),
     /// プログラムのエフェクトを足すと、セッションのエフェクトが65535個を超える。`total`は足した後の数である
     /// (docs/spec/object-model.mdの「evidenceの3つの物体」)。

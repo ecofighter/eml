@@ -299,6 +299,10 @@ impl Key {
 
 #[cfg(test)]
 mod tests {
+    use super::super::instances::WrapperKey;
+    use super::super::program::ProgramBuilder;
+    use super::super::recursive_types;
+    use super::super::types::StructTypes;
     use super::*;
     use eml_hir::{MemorySource, ValueItem};
 
@@ -320,6 +324,41 @@ mod tests {
             args_hash(&store, &names, &[ty]),
             args_hash(&store, &names, &[below])
         );
+    }
+
+    /// 名前のハッシュが衝突しても、型引数の違う包む関数を1つにしない。衝突は作れないので、同じ名前の鍵を手で作る。
+    #[test]
+    fn wrappers_of_one_name_and_different_types_stay_apart() {
+        let (hir, typed) = checked(
+            "data Box a = | Box a\n\nf : Box Int -> Unit\nf _ = ()\n\nmain : Unit -> <IO> Unit\nmain () = f (Box 5)",
+        );
+        let ctor = hir
+            .constructors()
+            .find(|(_, ctor)| ctor.name == "Box")
+            .expect("the constructor `Box`")
+            .0;
+        let item = ValueItem::Constructor(ctor);
+        let mut store = typed.types.clone();
+        let struct_types = StructTypes::new(&hir, &typed, &mut store, recursive_types(&hir));
+        let TypeKind::Fn { param, .. } = *store.kind(typed.decls[&function(&hir, "f")].ty) else {
+            panic!("`f` is a function");
+        };
+        let args = [store.int(), param];
+        let types = args.map(|arg| {
+            let mut subst = typed.substitution(item, &[arg], &store);
+            store.substitute(typed.decls[&item].ty, &mut subst)
+        });
+        let mut builder = ProgramBuilder::new(&hir, &typed, struct_types);
+        let mut wrapper = |at: usize| {
+            let key = WrapperKey {
+                name: "$con$Box@#0".to_string(),
+                args: vec![args[at]],
+            };
+            builder.constructor_wrapper(&hir, &store, ctor, key, types[at])
+        };
+        let (first, second) = (wrapper(0), wrapper(1));
+        assert_ne!(first, second);
+        assert_eq!(wrapper(0), first);
     }
 
     fn checked(text: &str) -> (eml_hir::Program, eml_types::TypedProgram) {

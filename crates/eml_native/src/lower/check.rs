@@ -93,7 +93,8 @@ pub(super) fn program(program: &Program, state: &State) -> Result<(), Failure> {
     c_declarations(program, state)
 }
 
-/// プログラムの関数の名前がどれも1つずつか。テキストのLIRは同じ名前を断るが、lib APIで作った`Trusted`は通りうる。
+/// プログラムの関数の名前がどれも1つずつか。テキストのLIRは同じ名前を断るが、lib APIで作った`Trusted`と、
+/// 名前のハッシュが衝突したプログラムは通りうる。
 /// 同じ名前の2つの関数は1つの記号を持つので、どちらかの呼び出しがもう一方の本体に結び付く。
 fn unique_names(program: &Program) -> Result<(), Failure> {
     let mut seen = HashSet::new();

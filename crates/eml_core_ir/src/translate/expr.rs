@@ -18,7 +18,7 @@ use eml_diagnostics::TextRange;
 use eml_lir::origins::SourceKind;
 use eml_lir::{Atom, Ctor, Fields, FnIdx, Mark, MaskRef, Prim, Repr, TUPLE, VarId, VarInfo};
 
-use super::instances::wrapper_name;
+use super::instances::WrapperKey;
 use super::pattern::{Known, destructures};
 use super::program::{ProgramBuilder, VarOp, perform_call, var_perform_call, wrapper_base};
 use super::types::{skip_arrows, split_arrows};
@@ -345,9 +345,9 @@ impl FnLowering<'_> {
             unreachable!("a list literal has a `List` type")
         };
         let elem = args[0];
-        let name = wrapper_name(self.ctx.store, self.ctx.names, "$list$reverse", &[elem]);
+        let key = WrapperKey::new(self.ctx.store, self.ctx.names, "$list$reverse", vec![elem]);
         self.program
-            .list_reverse(self.ctx.hir, self.ctx.store, name, list, elem)
+            .list_reverse(self.ctx.hir, self.ctx.store, key, list, elem)
     }
 
     /// 値として使う extern の参照 `site` ごとの包む関数 (docs/spec/core-ir.md)。型は参照の式の型から取る。extern の
@@ -372,7 +372,8 @@ impl FnLowering<'_> {
     /// 値か部分適用で使う操作かコンストラクタ `item` の、参照 `reference` の型ごとの包む関数
     /// (docs/spec/lir.md の「関数の ABI」)。名前には参照が具体化した型引数を
     /// 書き、引数と結果の Repr は参照の型から決める。参照の型はスキームにその型引数を入れた型なので、名前が同じなら
-    /// コードも同じである。
+    /// コードも同じである。操作の結果の印だけは、結果の中の矢印の線形性が参照ごとに決まるので、最初の参照のものになる。
+    /// 本体は末尾呼び出しなので、印はコードに現れない。
     fn item_wrapper(&mut self, item: ValueItem, reference: ExprId) -> FnIdx {
         let (hir, store) = (self.ctx.hir, self.ctx.store);
         let args = &self
@@ -382,12 +383,17 @@ impl FnLowering<'_> {
             .get(reference)
             .expect("every reference to an item is instantiated")
             .args;
-        let name = wrapper_name(store, self.ctx.names, &wrapper_base(hir, item), args);
+        let key = WrapperKey::new(
+            store,
+            self.ctx.names,
+            &wrapper_base(hir, item),
+            args.clone(),
+        );
         let ty = self.ty(reference);
         match item {
-            ValueItem::Operation(op) => self.program.operation_wrapper(hir, store, op, name, ty),
+            ValueItem::Operation(op) => self.program.operation_wrapper(hir, store, op, key, ty),
             ValueItem::Constructor(ctor) => {
-                self.program.constructor_wrapper(hir, store, ctor, name, ty)
+                self.program.constructor_wrapper(hir, store, ctor, key, ty)
             }
             _ => unreachable!("only operations and constructors are wrapped by item"),
         }

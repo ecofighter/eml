@@ -38,7 +38,7 @@ use eml_lir::{
 use crate::bound::listable;
 use crate::builder::{FnBuilder, Label};
 use expr::{ExternTarget, SplitPath, extern_target};
-use instances::{InstanceKind, Part, Target, function_base, wrapper_name};
+use instances::{InstanceKind, Part, Target, WrapperKey, function_base};
 use names::NameTable;
 use pattern::{Known, MatchCtx, OccId, Occs, Path, Scrutinee, destructures};
 use program::{
@@ -719,7 +719,7 @@ struct BodyCtx<'a> {
     indices: &'a [FnIdx],
     /// ラムダ、handle、extern を包む関数の名前に使う、トップレベルの関数の instance の名前。
     root_name: &'a str,
-    /// 型ごとの包む関数の名前に使う表 (`instances::wrapper_name`)。
+    /// 型ごとの包む関数の名前に使う表 (`instances::WrapperKey`)。
     names: &'a NameTable,
     numbering: &'a Numbering,
     /// 本体の中の節の `k` の変換の形。持ち上げた入れ子の関数も同じ表を見て、捕まえた `k` を同じ形で扱う。
@@ -1052,9 +1052,9 @@ impl<'a> FnLowering<'a> {
         let base = if arity == 2 { "$cont$state" } else { "$cont$" };
         let mut args = params.clone();
         args.push(result);
-        let name = wrapper_name(store, self.ctx.names, base, &args);
+        let key = WrapperKey::new(store, self.ctx.names, base, args);
         self.program
-            .continuation_wrapper(hir, store, name, &params, result)
+            .continuation_wrapper(hir, store, key, &params, result)
     }
 
     /// `root` を、捕まえた変数を先頭の引数に持つ関数に持ち上げ、そのクロージャを作る (docs/spec/core-ir.md)。ラムダと、
