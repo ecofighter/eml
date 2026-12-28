@@ -3160,7 +3160,7 @@ fn an_evidence_names_one_clause_function_per_operation() {
         ),
         (
             entries("&get, closure put(w.1)"),
-            "a closure of `put` captures `w.1` (evv), but only a retired evidence can be captured",
+            "a closure of `put` captures `w.1` (evv), but only a retired evidence or a mask can be captured",
         ),
     ];
     for (text, message) in &refused {
@@ -5788,7 +5788,7 @@ fn f(h.0: {repr}) -> tobj {{
         assert_eq!(
             check_scopes(&capture(repr)),
             Err(format!(
-                "a closure of `k` captures `h.0` ({name}), but only a retired evidence can be captured in `f`"
+                "a closure of `k` captures `h.0` ({name}), but only a retired evidence or a mask can be captured in `f`"
             )),
             "{repr}"
         );

@@ -1101,7 +1101,7 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
   - 文脈のReprの変数は、関数かブロックの引数か、`evidence`か、そのReprを返す行の基本操作が束縛する。`mask`を返す基本操作はないので、`mask`の変数は引数だけである。呼び出し、戻らない束縛、複数の値の`let`、フィールドはどれも束縛しない (`` `e.3` is ev, but it is not bound by a primitive that returns ev ``)
   - 戻らない束縛は、どの段でも文脈の位置に渡せない。文脈の位置が受けるのは文脈のReprの変数と、`mask`の位置の定数`mask #N`だけで、戻らない束縛は文脈のReprを持たないためである。文言は位置の文言である
   - 配置のフィールド、構造体の葉、操作の引数と結果、externの行、関数の結果はどれも文脈のReprを持たない (``the layout `L` has a field of ev``、``the struct shape of `L` has a leaf of ev``、``the operation `E.op` takes ev``、``the extern `X` returns ev``、``the function returns ev``)。プログラムのエントリと`RuntimeEntry::ALL`の関数は文脈のReprを受けない (`` `main` is entered by the run time, but its parameter 0 is ev ``)。これはプログラム全体の規則で、`verify.rs`が確かめる
-  - クロージャと`evidence`のエントリは`ev`、`cev`、`evv`を捕獲しない。文脈のReprで捕獲できるのは、`resume$`が新しくする退いたevidenceと、`mask$`が受ける`mask`だけである (``a closure of `g` captures `e.1` (cev), but only a retired evidence can be captured``)
+  - クロージャと`evidence`のエントリは`ev`、`cev`、`evv`を捕獲しない。文脈のReprで捕獲できるのは、`resume$`が新しくする退いたevidenceと、`mask$`が受ける`mask`だけである (``a closure of `g` captures `e.1` (cev), but only a retired evidence or a mask can be captured``)
   - `ev`の変数の印は`lin`である (`` `ev.2` is ev, but its mark is unr, not lin ``)
   - `clause`の印の関数のevidenceの引数は、`cev`である (`` `g` is a clause of `E.op`, but its parameter 1 is obj ``)
   - これらの規則で、値から届くevidenceは退いたものだけになり、`evv`はevidenceだけを持ち、ランタイムはverifierがevidenceを見た位置でだけevidenceを読む

@@ -704,7 +704,7 @@ impl<'a> Context<'a> {
         });
         match captured {
             Some(var) => Err(format!(
-                "a closure of `{}` captures `{}` ({}), but only a retired evidence can be captured",
+                "a closure of `{}` captures `{}` ({}), but only a retired evidence or a mask can be captured",
                 self.function(target)?.name,
                 self.name(var),
                 self.repr(var).name()
