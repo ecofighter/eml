@@ -2,7 +2,7 @@
 //!
 //! - 全域性: LIRのテキストがどんなバイト列でも、`eml_lir::text::read`と`Trusted::new`はpanicせず、verifierを通った
 //!   プログラムは下ろしでもpanicしない(docs/spec/lir.mdの「verifier」)。コンパイルしたプログラムのテキストを決まった
-//!   演算子で変え、`read`、`Trusted::new`、`eml_aot::object`の順に流す
+//!   演算子で変え、`read`、`Trusted::new`、`eml_aot::object`の順に流す。verifierを通ったプログラムのコードは必ず組める
 //! - 要約値と見出し: `DIGEST`が継ぎ目の文のハッシュであること、どのサンプルのファイルも書き手の不動点であること、
 //!   見出しを1か所で確かめること(docs/spec/seam.mdの「継ぎ目」「要約値」)
 //! - フレーム: 要求と足りない鍵の応答が読み戻ること、読み手が正規でない形をどれも断ること
@@ -53,8 +53,9 @@ pub struct Mutation {
     pub text: String,
 }
 
-/// `text`を読み、受け入れたら`Trusted::new`に渡し、それも受け入れたらobjectを書く。どの段の誤りも捨てる。panicだけが
-/// 失敗である。
+/// `text`を読み、受け入れたら`Trusted::new`に渡し、それも受け入れたらobjectを書く。panicと、verifierを通ったプログラムの
+/// コードをCraneliftが組めないこと (`BuildError::Module`) が失敗で、ほかの誤りは捨てる。devのビルドのCraneliftはCLIFの型を
+/// 確かめるので、位置と違う機械の型の値を下ろしたことは、後者にだけ現れる。
 pub fn lower(text: &str) {
     let Ok(program) = eml_lir::text::read(text) else {
         return;
@@ -64,10 +65,12 @@ pub fn lower(text: &str) {
     let Ok(trusted) = (unsafe { eml_lir::Trusted::new(program) }) else {
         return;
     };
-    let _ = eml_aot::object(&trusted);
+    if let Err(eml_aot::BuildError::Module(error)) = eml_aot::object(&trusted) {
+        panic!("the native code cannot be built: {error}");
+    }
 }
 
-/// `text`の変異を、各演算子の`k`個の地点で1つずつ`lower`に流す。panicは位置つきでテストを落とす。
+/// `text`の変異を、各演算子の`k`個の地点で1つずつ`lower`に流す。失敗は位置つきでテストを落とす。
 pub fn mutate_and_lower(text: &str, k: usize) {
     for mutation in mutations(text, k) {
         lower(&mutation.text);

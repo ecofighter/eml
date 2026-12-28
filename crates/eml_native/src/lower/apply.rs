@@ -708,9 +708,8 @@ impl<M: Module> FnLower<'_, '_, M> {
 
     /// `apply`の`ctx`、呼ぶ値、引数の語。検査モードでは、呼ぶ値のコードの語がタグで呼ぶコードであることを確かめる。
     fn operands(&mut self, callee: Atom, args: &[Atom]) -> Vec<Value> {
-        // オペランドを`tobj`の語として読めるのは、verifierがどのオペランドも`tobj`の位置と比べるからである。`never`の
-        // 束縛だけは別のReprでも通るが、そこへは実行が着かない(docs/spec/lir.mdの「verifier」)。下ろしはその規則に頼り、
-        // 別に確かめない
+        // オペランドを`tobj`の語として読めるのは、verifierがどのオペランドも`tobj`の位置と比べるからである
+        // (docs/spec/lir.mdの「verifier」)。下ろしはその規則に頼り、別に確かめない
         let clo = self.atom(callee, Repr::TObj);
         let mut values = vec![self.ctx, clo];
         values.extend(args.iter().map(|&atom| self.atom(atom, Repr::TObj)));

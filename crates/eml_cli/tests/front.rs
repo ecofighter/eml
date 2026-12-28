@@ -973,16 +973,16 @@ b2:
         }
     }
 
-    /// verifierは`never`の節の束縛を、文脈のReprでないどの位置にも置かせるので、`int`の束縛も`apply`の引数になる。
-    /// verifierを通ったプログラムの下ろしはpanicしない(docs/spec/seam.mdの「`--front`」、docs/spec/lir.mdの「verifier」)。
+    /// `never`の節の`int`の束縛は、`box`を通して`apply`の引数になる。制御が届かないコードも下ろすので、verifierを通った
+    /// プログラムの下ろしはpanicしない(docs/spec/seam.mdの「`--front`」、docs/spec/lir.mdの「verifier」)。
     #[test]
     fn a_never_bound_value_as_an_apply_argument_lowers() {
         let lir = "effect core.Prelude.Panic { never panicked(obj) -> never }\n\
              effect std.Prelude.IO { never io_failed(enum, obj) -> never }\n\
              entry entry$main\n\
              fn entry$main() -> unit {\n  let s.0: obj = extern \"core.Prelude.Show Int.show\"(1)\n  \
-             let x.1: int = clause core.Prelude.Panic.panicked(s.0)\n  let t.2: tobj = apply &id(x.1)\n  \
-             decref t.2\n  return ()\n}\n\
+             let x.1: int = clause core.Prelude.Panic.panicked(s.0)\n  let b.2: tobj = box x.1\n  let t.3: tobj = apply &id(b.2)\n  \
+             decref t.3\n  return ()\n}\n\
              fn id(x.0: tobj) -> tobj {\n  return x.0\n}\n";
         let (output, dir, _) = reply("front-never-apply-operand", "run", lir);
         assert_eq!(String::from_utf8_lossy(&output.stderr), "");

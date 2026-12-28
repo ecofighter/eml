@@ -2,7 +2,7 @@
 source: crates/eml_cli/tests/ui.rs
 expression: text
 ---
-run 766
+run 768
 run-fail 87
 check-fail 324
 unlowered 0

@@ -1,0 +1,13 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/unwind/never_bound_and_passed.em
+---
+--- stdout ---
+Err "int"
+Err "struct"
+Err "float"
+Err "struct"
+Err "tail"
+Err "4"
+--- stderr ---

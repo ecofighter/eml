@@ -1852,7 +1852,7 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("gui", 5, 0, 0),
     ("heap", 9, 9, 0),
     ("http", 10, 0, 0),
-    ("io", 19, 19, 0),
+    ("io", 20, 20, 0),
     ("kinds", 20, 20, 0),
     ("linearity", 35, 35, 0),
     ("lists", 7, 7, 0),
@@ -1868,7 +1868,7 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("strings", 12, 12, 0),
     ("tls", 8, 0, 0),
     ("unboxed", 7, 7, 0),
-    ("unwind", 24, 24, 0),
+    ("unwind", 25, 25, 0),
     ("var", 19, 19, 0),
     ("run-fail", 87, 50, 0),
 ];

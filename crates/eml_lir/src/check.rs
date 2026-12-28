@@ -599,7 +599,7 @@ pub struct Context<'a> {
     /// box の挿入の後の段だけで比べる。extern、基本操作、`clause` の印も、この段だけで比べる。
     pub boundaries: bool,
     /// 変数の番号ごとの、`never` の操作の `perform` か `clause` の束縛か、戻らない extern の束縛かどうか。束縛の使いには
-    /// 制御が届かないので、互換の位置で位置と比べない。
+    /// 制御が届かないので、印を比べない。Reprは境界の段でだけ比べる。
     never: Vec<bool>,
     /// `closure`で束縛した変数の関数と、捕獲した値の数。EPの前の`handle`の節が受ける引数の数を数えるのに使う。
     closures: FxHashMap<VarId, (FnIdx, usize)>,
@@ -1002,19 +1002,24 @@ impl<'a> Context<'a> {
         Some(operation_text(self.tables.effects, effect, op))
     }
 
-    /// 互換の位置に収まる値。規則は box の挿入と同じ `Atom::fits_compatible` で、`never` の操作の `perform` と
-    /// `clause`の束縛と、戻らないexternの束縛は、それに加えて、文脈のReprでないどの位置にも収まる。関数の値として使う関数が一様で
-    /// あることは、ここでなく verifier の値の参照の規則が確かめる (docs/spec/lir.md の「verifier」)。
+    /// 互換の位置に収まる値。規則はboxの挿入と同じ`Atom::fits_compatible`である。boxの挿入より前の段では、`never`の操作の
+    /// `perform`と`clause`の束縛と、戻らないexternの束縛は、文脈のReprでないどの位置にも収まる。その使いの変換はboxの挿入が
+    /// 入れる (docs/spec/lir.mdの「`never` の操作」)。関数の値として使う関数が一様であることは、ここでなくverifierの値の
+    /// 参照の規則が確かめる (docs/spec/lir.mdの「verifier」)。
     pub fn passes(&self, atom: Atom, expected: Repr) -> bool {
         match atom {
-            Atom::Var(var) if self.never[var.0 as usize] && !expected.is_context() => true,
+            Atom::Var(var)
+                if !self.boundaries && self.never[var.0 as usize] && !expected.is_context() =>
+            {
+                true
+            }
             _ => atom.fits_compatible(self.vars, self.tables.structs, expected),
         }
     }
 
     /// 印が `expected` の受け手に渡せる値 (V2)。定数はどの印とも合う。`None` を `lin` の引数に渡すことがあるためである。
-    /// `never` の操作の `perform` と `clause` の束縛と、戻らない extern の束縛は、Repr と同じく、どの受け手にも渡せる
-    /// (docs/spec/lir.md の「Kind の印の検査」)。
+    /// `never`の操作の`perform`と`clause`の束縛と、戻らないexternの束縛は、どの受け手にも渡せる
+    /// (docs/spec/lir.mdの「Kind の印の検査」)。
     pub fn mark_passes(&self, atom: Atom, expected: Mark) -> bool {
         match atom {
             Atom::Var(var) => {

@@ -720,10 +720,9 @@ fn a_returned_value_that_is_not_compatible_is_rejected() {
 }
 
 #[test]
-fn the_uses_of_a_never_binder_are_not_compared() {
-    // `never` の操作の `clause` の束縛の使いには制御が届かないので、互換の位置 (`return` の値、`jump` の実引数、
-    // 直接の呼び出しの引数、`closure` の引数、`apply` のオペランド、`tobj` のフィールド) で位置と比べない。縮約は、
-    // `f` の形をそのまま `tail clause` にする
+fn the_uses_of_a_never_binder_are_compared_after_the_boxing_pass() {
+    // boxの挿入より前は、互換の位置の使いを位置と比べない。変換が入った後の段では、ほかの変数と同じく比べる
+    // (docs/spec/lir.mdの「`never` の操作」)
     let text = "\
 layout Option { None, Some(tobj) }
 effect Fail { never fail(tobj) -> never }
@@ -766,8 +765,10 @@ fn q() -> tobj {
 }
 ";
     assert_eq!(check_lowered(text), Ok(()));
-    assert_eq!(check_scopes(text), Ok(()));
-    assert_eq!(check(text), Ok(()));
+    assert_eq!(
+        rejected_at_both_levels(text),
+        "`t.0` (int) is returned from a function that returns tobj in `f`"
+    );
 }
 
 #[test]
@@ -2997,7 +2998,7 @@ fn a_never_clause_has_no_result_to_compare() {
     let text = "\
 effect Fail { never fail(tobj) -> never }
 entry f
-fn f() -> tobj {
+fn f() -> int {
   let t.2: int = clause Fail.fail(())
   return t.2
 }

@@ -41,7 +41,6 @@ pub fn boxing(program: &mut Program) {
     // 手順 5: 変換はほかの関数を `signatures` でだけ見るので、関数を1つずつ書き換えながら表を共有で借りられる
     let signatures: Vec<Signature> = program.functions.iter().map(Signature::of).collect();
     for function in &mut program.functions {
-        let never = vec![false; function.vars.len()];
         Converter {
             function,
             signatures: &signatures,
@@ -51,7 +50,6 @@ pub fn boxing(program: &mut Program) {
             c_functions: &program.c_functions,
             unboxed_from: FxHashMap::default(),
             boxed_from: FxHashMap::default(),
-            never,
             at: At::unplaced(ScopeId::ROOT),
         }
         .run();
@@ -278,9 +276,6 @@ struct Converter<'a> {
     unboxed_from: FxHashMap<VarId, VarId>,
     /// `let v = box w` の v から w。v を w と同じ Repr のスカラーの位置へ渡すときは、`unbox` を作らずに w を渡す。
     boxed_from: FxHashMap<VarId, VarId>,
-    /// 変数の番号ごとの、`never` の操作の `perform` か `clause` の束縛か、戻らない extern の束縛かどうか。束縛の使いには
-    /// 制御が届かないので、変換しない。
-    never: Vec<bool>,
     /// 変換している文か終端の出どころ。足す変換の文が受け継ぐ (docs/spec/lir.mdの「出どころ」)。
     at: At,
 }
@@ -392,7 +387,7 @@ impl Converter<'_> {
         match atom {
             Atom::Var(var) => {
                 let repr = self.function.repr(var);
-                if self.structs.compatible(repr, expected) || self.never[var.0 as usize] {
+                if self.structs.compatible(repr, expected) {
                     return atom;
                 }
                 let mark = converted_mark(repr, expected, self.function.mark(var));
@@ -527,12 +522,7 @@ impl Converter<'_> {
         match stmt.kind {
             StmtKind::Let { var, mut rhs } => {
                 let given = match &mut rhs {
-                    Rhs::Call(call) => {
-                        let given = self.call(call, out);
-                        // 結果を受け直さない呼び出しは、`never` の操作の節の呼び出しだけである
-                        self.never[var.0 as usize] = given.is_none();
-                        given
-                    }
+                    Rhs::Call(call) => self.call(call, out),
                     Rhs::MakeClosure(target, args) => {
                         let target = target.0 as usize;
                         for (index, arg) in args.iter_mut().enumerate() {
@@ -590,8 +580,8 @@ impl Converter<'_> {
                         None
                     }
                     // extern の引数と結果は、基本操作と同じく行の Repr の互換の位置である。型変数の位置は `tobj` なので、
-                    // 具体化した型の Repr との間で `box` と `unbox` が要る。戻らない extern の束縛には制御が届かない
-                    // ので、受け直さず、使う所も変換しない (docs/spec/lir.md の「box の挿入」と「戻らない extern」)
+                    // 具体化した型の Repr との間で `box` と `unbox` が要る。戻らない extern は値を返さないので、
+                    // 束縛を受け直さない (docs/spec/lir.md の「box の挿入」と「戻らない extern」)
                     Rhs::Extern { ext, args } => {
                         let row = ext.row(self.c_functions);
                         for (arg, &param) in args.iter_mut().zip(row.params) {
@@ -599,10 +589,7 @@ impl Converter<'_> {
                         }
                         match row.ret {
                             OpRet::Repr(ret) => Some(ret),
-                            OpRet::Never => {
-                                self.never[var.0 as usize] = true;
-                                None
-                            }
+                            OpRet::Never => None,
                         }
                     }
                     Rhs::ConstString(_) | Rhs::Drop(_) | Rhs::Box(_) | Rhs::Unbox(_) => None,

@@ -258,10 +258,10 @@ b1(m.6: {vec3}):
 }
 
 #[test]
-fn a_call_that_never_returns_binds_a_struct_to_a_dummy_obj() {
+fn a_call_that_never_returns_binds_a_struct_to_dummy_leaves() {
     // 戻らない呼び出し (`never` の操作の `clause`、`exit`) の構造体の束縛は、`unr` の `obj` の変数で受け、葉をダミーの
-    // 値で定義する。box の挿入はこの束縛の使いを変換しないので、1語の位置 (`tobj` のフィールド) の使いはその変数に
-    // なる。`t` は使われないが、縮約の前なので残る。制御が届かないので、どれも実行されない
+    // 値で定義する。1語の位置 (`tobj`のフィールド) の使いは、boxの挿入が置いた`box`がダミーの葉から作る箱になる。
+    // `t` は使われないが、縮約の前なので残る。制御が届かないので、どれも実行されない
     let text = format!(
         "{VEC3}{PAIR}{OPTION}effect Fail {{ never fail(tobj) -> never }}
 entry f
@@ -281,8 +281,10 @@ fn g(n.0: int) -> (,){{obj, int}} {{
     insta::assert_snapshot!(function(&shown, "f"), @"
     yields fn f(s.0: obj) -> (float, float, float) {
       let v.1: obj = clause Fail.fail(s.0)
-      let o.2: tobj = con Option #1(v.1)
-      let t.3: obj = con (,) #0(o.2, v.1)
+      let v.2: obj = con Vec3 #0(0.0, 0.0, 0.0)
+      let o.3: tobj = con Option #1(v.2)
+      let v.4: obj = con Vec3 #0(0.0, 0.0, 0.0)
+      let t.5: obj = con (,) #0(o.3, v.4)
       return (0.0, 0.0, 0.0)
     }
     ");
