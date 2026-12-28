@@ -23,7 +23,7 @@ use crate::kind::{
 use crate::shape::{
     FieldTable, Fields, Own, Shape, constructor_shape, operation_shape, signature_shape,
 };
-use crate::store::{EffectLabel, Lin, TypeKind, TypeStore};
+use crate::store::{EffectLabel, Lin, RowType, TypeKind, TypeStore};
 use crate::table::{Exporter, RigidVar, Row, Table, TyShape};
 use crate::ty::Linearity;
 use crate::written::Arrows;
@@ -1340,15 +1340,19 @@ fn check_main(
         types.intern(TypeKind::Fn {
             param: types.unit(),
             lin: Lin::Unr,
-            effects,
-            tail: None,
+            row: RowType {
+                effects,
+                tail: None,
+            },
             ret: types.unit(),
         })
     };
     let fits = match types.kind(found) {
         TypeKind::Fn {
-            effects,
-            tail: None,
+            row: RowType {
+                effects,
+                tail: None,
+            },
             ..
         } if effects
             .iter()
@@ -1424,7 +1428,9 @@ fn row_has_error(types: &Arena<TypeRef>, row: &RowRef) -> bool {
 mod tests {
     use eml_diagnostics::TextRange;
 
-    use super::{Context, KindScheme, Lin, TypeKind, TypeStore, report_violations, scheme_facts};
+    use super::{
+        Context, KindScheme, Lin, RowType, TypeKind, TypeStore, report_violations, scheme_facts,
+    };
     use crate::kind::Bound;
     use crate::kind::eval::values;
     use crate::kind::solve::residual_of;
@@ -1741,8 +1747,10 @@ data W a b = | W a b (a, once Unit -> b) Int
             types.intern(TypeKind::Fn {
                 param: int,
                 lin,
-                effects: Vec::new(),
-                tail: None,
+                row: RowType {
+                    effects: Vec::new(),
+                    tail: None,
+                },
                 ret: int,
             })
         };

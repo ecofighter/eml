@@ -10,7 +10,7 @@ use rustc_hash::FxHashMap;
 use crate::context::Context;
 use crate::kind::problem::{KindScheme, OwnVars};
 use crate::shape::{Own, Rigids, closed_shape};
-use crate::store::{EffectLabel, Lin, TypeId, TypeKind, TypeStore};
+use crate::store::{EffectLabel, Lin, RowType, TypeId, TypeKind, TypeStore};
 use crate::table::{ArrowLin, Label as RowLabel, Row, Table, Tail, Ty};
 use crate::ty::Linearity;
 use crate::{BodyTypes, InputDisplay, InputType, codes, satisfies};
@@ -210,14 +210,16 @@ pub(super) fn finish_input(
     let function_ty = types.intern(TypeKind::Fn {
         param: types.unit(),
         lin: Lin::Unr,
-        effects: labels
-            .iter()
-            .map(|&id| EffectLabel {
-                id,
-                args: Vec::new(),
-            })
-            .collect(),
-        tail: None,
+        row: RowType {
+            effects: labels
+                .iter()
+                .map(|&id| EffectLabel {
+                    id,
+                    args: Vec::new(),
+                })
+                .collect(),
+            tail: None,
+        },
         ret: ty,
     });
     signatures
@@ -319,7 +321,7 @@ mod tests {
     use eml_hir::{ItemId, Program, ValueItem};
 
     use crate::shape::closed_shape;
-    use crate::store::{EffectLabel, Lin, TypeKind, TypeStore};
+    use crate::store::{EffectLabel, Lin, RowType, TypeKind, TypeStore};
     use crate::{InputDisplay, InputType, TypedProgram, satisfies};
 
     #[test]
@@ -341,8 +343,10 @@ mod tests {
         let function = types.intern(TypeKind::Fn {
             param: int,
             lin: Lin::Unr,
-            effects: Vec::new(),
-            tail: None,
+            row: RowType {
+                effects: Vec::new(),
+                tail: None,
+            },
             ret: int,
         });
         let plain = program
@@ -378,11 +382,13 @@ mod tests {
         let function = types.intern(TypeKind::Fn {
             param: types.unit(),
             lin: Lin::Lin,
-            effects: vec![EffectLabel {
-                id: program.io(),
-                args: Vec::new(),
-            }],
-            tail: None,
+            row: RowType {
+                effects: vec![EffectLabel {
+                    id: program.io(),
+                    args: Vec::new(),
+                }],
+                tail: None,
+            },
             ret: string,
         });
         let pair = types.intern(TypeKind::Tuple(vec![function, string]));

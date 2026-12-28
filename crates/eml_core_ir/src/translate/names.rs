@@ -179,13 +179,10 @@ impl Hasher<'_> {
             }
             TypeKind::Tuple(elements) => elements.iter().for_each(&mut push),
             TypeKind::Fn {
-                param,
-                effects,
-                ret,
-                ..
+                param, row, ret, ..
             } => {
                 push(param);
-                label_args(effects).for_each(&mut push);
+                label_args(&row.effects).for_each(&mut push);
                 push(ret);
             }
             TypeKind::Rigid(_) | TypeKind::OpVar(..) | TypeKind::Flexible(_) | TypeKind::Error => {}
@@ -216,14 +213,13 @@ impl Hasher<'_> {
             TypeKind::Fn {
                 param,
                 lin,
-                effects,
-                tail,
+                row,
                 ret,
             } => {
                 state.number(2);
                 state.number(self.memo[param]);
                 state.lin(*lin);
-                self.row(&mut state, effects, tail);
+                self.row(&mut state, &row.effects, &row.tail);
                 state.number(self.memo[ret]);
             }
             TypeKind::Rigid(name) => {

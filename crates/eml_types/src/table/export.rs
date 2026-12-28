@@ -276,12 +276,11 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
                                 .collect(),
                         ),
                         TyShape::Fn { param, ret, .. } => {
-                            let RowType { effects, tail } = self.row_type(&rows[0]);
+                            let row = self.row_type(&rows[0]);
                             TypeKind::Fn {
                                 param: self.exported(*param),
                                 lin: lin.expect("an arrow has its linearity"),
-                                effects,
-                                tail,
+                                row,
                                 ret: self.exported(*ret),
                             }
                         }

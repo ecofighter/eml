@@ -762,7 +762,7 @@ fn strongly_connected(edges: &[Vec<(usize, bool)>]) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::Lin;
+    use crate::store::{Lin, RowType};
 
     /// テストのスレッドのスタックでは、再帰する歩きなら溢れる深さ
     const DEEP: usize = 1 << 18;
@@ -778,8 +778,10 @@ mod tests {
                 0 => types.intern(TypeKind::Fn {
                     param: int,
                     lin: Lin::Unr,
-                    effects: Vec::new(),
-                    tail: None,
+                    row: RowType {
+                        effects: Vec::new(),
+                        tail: None,
+                    },
                     ret: ty,
                 }),
                 _ => types.intern(TypeKind::Tuple(vec![int, ty])),

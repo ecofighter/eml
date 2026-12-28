@@ -1963,7 +1963,7 @@ fn deep_export_does_not_recurse() {
     let mut nodes = 0;
     loop {
         exported = match types.kind(exported) {
-            TypeKind::Fn { effects, ret, .. } => match effects.first() {
+            TypeKind::Fn { row, ret, .. } => match row.effects.first() {
                 Some(label) => label.args[0],
                 None => *ret,
             },

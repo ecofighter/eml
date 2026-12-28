@@ -117,9 +117,7 @@ pub enum TypeKind {
     Fn {
         param: TypeId,
         lin: Lin,
-        effects: Vec<EffectLabel>,
-        /// row の末尾。`None` なら閉じた row である。
-        tail: Option<RowTail>,
+        row: RowType,
         ret: TypeId,
     },
     /// 関数のシグネチャの型変数。名前で登録するので、同じ名前の変数は同じ型になる。
@@ -132,7 +130,7 @@ pub enum TypeKind {
     Error,
 }
 
-/// `data` の row の型引数に置いた row。
+/// 関数型の矢印と、`data` の row の型引数に置いた row。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RowType {
     pub effects: Vec<EffectLabel>,
@@ -167,8 +165,7 @@ impl TypeKind {
             TypeKind::Fn {
                 param,
                 lin: _,
-                effects,
-                tail: _,
+                row: RowType { effects, tail: _ },
                 ret,
             } => {
                 f(*param);
@@ -330,7 +327,11 @@ impl TypeStore {
         let mut error = match &kind {
             TypeKind::Error
             | TypeKind::Fn {
-                tail: Some(RowTail::Error),
+                row:
+                    RowType {
+                        tail: Some(RowTail::Error),
+                        ..
+                    },
                 ..
             } => true,
             TypeKind::Con { rows, .. } => rows.iter().any(|row| row.tail == Some(RowTail::Error)),
@@ -491,21 +492,18 @@ impl TypeStore {
         match (self.kind(reference), self.kind(callee)) {
             (
                 TypeKind::Fn {
-                    param,
-                    effects,
-                    ret,
-                    ..
+                    param, row, ret, ..
                 },
                 TypeKind::Fn {
                     param: other_param,
-                    effects: other_effects,
+                    row: other_row,
                     ret: other_ret,
                     ..
                 },
             ) => self.pairs_lin_compatible(
                 arrow_pairs(
-                    (*param, effects, *ret),
-                    (*other_param, other_effects, *other_ret),
+                    (*param, &row.effects, *ret),
+                    (*other_param, &other_row.effects, *other_ret),
                 ),
                 proven,
             ),
@@ -579,14 +577,14 @@ impl TypeStore {
                     TypeKind::Fn {
                         param,
                         lin,
-                        effects,
+                        row,
                         ret,
                         ..
                     },
                     TypeKind::Fn {
                         param: other_param,
                         lin: other_lin,
-                        effects: other_effects,
+                        row: other_row,
                         ret: other_ret,
                         ..
                     },
@@ -595,8 +593,8 @@ impl TypeStore {
                         return false;
                     }
                     arrow_pairs(
-                        (*param, effects, *ret),
-                        (*other_param, other_effects, *other_ret),
+                        (*param, &row.effects, *ret),
+                        (*other_param, &other_row.effects, *other_ret),
                     )
                 }
                 _ => continue,
@@ -653,26 +651,22 @@ impl TypeStore {
                             child
                         }
                     };
-                    let labels = |labels: &[EffectLabel]| -> Vec<EffectLabel> {
-                        labels
+                    let substituted_row = |row: &RowType| RowType {
+                        effects: row
+                            .effects
                             .iter()
                             .map(|label| EffectLabel {
                                 id: label.id,
                                 args: label.args.iter().map(|&arg| substituted(arg)).collect(),
                             })
-                            .collect()
+                            .collect(),
+                        tail: row.tail.clone(),
                     };
                     let kind = match self.kind(ty) {
                         TypeKind::Con { id, args, rows } => TypeKind::Con {
                             id: *id,
                             args: args.iter().map(|&arg| substituted(arg)).collect(),
-                            rows: rows
-                                .iter()
-                                .map(|row| RowType {
-                                    effects: labels(&row.effects),
-                                    tail: row.tail.clone(),
-                                })
-                                .collect(),
+                            rows: rows.iter().map(substituted_row).collect(),
                         },
                         TypeKind::Tuple(elements) => TypeKind::Tuple(
                             elements
@@ -683,14 +677,12 @@ impl TypeStore {
                         TypeKind::Fn {
                             param,
                             lin,
-                            effects,
-                            tail,
+                            row,
                             ret,
                         } => TypeKind::Fn {
                             param: substituted(*param),
                             lin: subst.evaluate(*lin),
-                            effects: labels(effects),
-                            tail: tail.clone(),
+                            row: substituted_row(row),
                             ret: substituted(*ret),
                         },
                         TypeKind::Rigid(_)
@@ -858,8 +850,7 @@ impl TypeStore {
             TypeKind::Fn {
                 param,
                 lin,
-                effects,
-                tail,
+                row: RowType { effects, tail },
                 ret,
             } => {
                 frames.push(Frame::Type(*ret, Place::Bare));
@@ -1144,18 +1135,22 @@ mod tests {
         let pure = types.intern(TypeKind::Fn {
             param: int,
             lin: Lin::Unr,
-            effects: vec![],
-            tail: None,
+            row: RowType {
+                effects: vec![],
+                tail: None,
+            },
             ret: bool,
         });
         let io = types.intern(TypeKind::Fn {
             param: pure,
             lin: Lin::Unr,
-            effects: vec![EffectLabel {
-                id: program.io(),
-                args: vec![],
-            }],
-            tail: None,
+            row: RowType {
+                effects: vec![EffectLabel {
+                    id: program.io(),
+                    args: vec![],
+                }],
+                tail: None,
+            },
             ret: unit,
         });
         let names = &program.names.view(None);
@@ -1175,24 +1170,28 @@ mod tests {
         let function = types.intern(TypeKind::Fn {
             param: int,
             lin: Lin::Unr,
-            effects: vec![],
-            tail: None,
+            row: RowType {
+                effects: vec![],
+                tail: None,
+            },
             ret: int,
         });
         let ty = types.intern(TypeKind::Fn {
             param: unit,
             lin: Lin::Unr,
-            effects: vec![
-                EffectLabel {
-                    id: state,
-                    args: vec![int],
-                },
-                EffectLabel {
-                    id: state,
-                    args: vec![function],
-                },
-            ],
-            tail: Some(RowTail::Rigid("e".to_string())),
+            row: RowType {
+                effects: vec![
+                    EffectLabel {
+                        id: state,
+                        args: vec![int],
+                    },
+                    EffectLabel {
+                        id: state,
+                        args: vec![function],
+                    },
+                ],
+                tail: Some(RowTail::Rigid("e".to_string())),
+            },
             ret: int,
         });
         assert_eq!(
@@ -1220,8 +1219,10 @@ mod tests {
             types.intern(TypeKind::Fn {
                 param: int,
                 lin: Lin::Unr,
-                effects: vec![],
-                tail: None,
+                row: RowType {
+                    effects: vec![],
+                    tail: None,
+                },
                 ret,
             })
         };
@@ -1230,8 +1231,10 @@ mod tests {
         let tail = types.intern(TypeKind::Fn {
             param: int,
             lin: Lin::Unr,
-            effects: vec![],
-            tail: Some(RowTail::Error),
+            row: RowType {
+                effects: vec![],
+                tail: Some(RowTail::Error),
+            },
             ret: int,
         });
         assert!(!types.contains_error(clean));
@@ -1240,11 +1243,13 @@ mod tests {
         let labelled = types.intern(TypeKind::Fn {
             param: int,
             lin: Lin::Unr,
-            effects: vec![EffectLabel {
-                id: effect(&program, "State"),
-                args: vec![error],
-            }],
-            tail: None,
+            row: RowType {
+                effects: vec![EffectLabel {
+                    id: effect(&program, "State"),
+                    args: vec![error],
+                }],
+                tail: None,
+            },
             ret: int,
         });
         let tuple = types.intern(TypeKind::Tuple(vec![error]));
@@ -1260,8 +1265,10 @@ mod tests {
         types.intern(TypeKind::Fn {
             param,
             lin: Lin::Unr,
-            effects: vec![],
-            tail: None,
+            row: RowType {
+                effects: vec![],
+                tail: None,
+            },
             ret,
         })
     }
@@ -1278,11 +1285,13 @@ mod tests {
         let ty = types.intern(TypeKind::Fn {
             param: pair,
             lin: Lin::Unr,
-            effects: vec![EffectLabel {
-                id: state,
-                args: vec![a],
-            }],
-            tail: Some(RowTail::Rigid("e".to_string())),
+            row: RowType {
+                effects: vec![EffectLabel {
+                    id: state,
+                    args: vec![a],
+                }],
+                tail: Some(RowTail::Rigid("e".to_string())),
+            },
             ret: a,
         });
         let mut subst = Substitution::new(
@@ -1347,11 +1356,13 @@ mod tests {
                 _ => types.intern(TypeKind::Fn {
                     param: int,
                     lin: Lin::Unr,
-                    effects: vec![EffectLabel {
-                        id: state,
-                        args: vec![ty],
-                    }],
-                    tail: None,
+                    row: RowType {
+                        effects: vec![EffectLabel {
+                            id: state,
+                            args: vec![ty],
+                        }],
+                        tail: None,
+                    },
                     ret: int,
                 }),
             };
@@ -1363,7 +1374,7 @@ mod tests {
         let mut nodes = 0;
         loop {
             substituted = match types.kind(substituted) {
-                TypeKind::Fn { effects, ret, .. } => match effects.first() {
+                TypeKind::Fn { row, ret, .. } => match row.effects.first() {
                     Some(label) => label.args[0],
                     None => *ret,
                 },
@@ -1487,11 +1498,13 @@ mod tests {
                 _ => types.intern(TypeKind::Fn {
                     param: int,
                     lin: Lin::Unr,
-                    effects: vec![EffectLabel {
-                        id: state,
-                        args: vec![ty],
-                    }],
-                    tail: None,
+                    row: RowType {
+                        effects: vec![EffectLabel {
+                            id: state,
+                            args: vec![ty],
+                        }],
+                        tail: None,
+                    },
                     ret: int,
                 }),
             };
@@ -1543,11 +1556,13 @@ mod tests {
         let in_label = types.intern(TypeKind::Fn {
             param: unit,
             lin: Lin::Unr,
-            effects: vec![EffectLabel {
-                id: state,
-                args: vec![arrow],
-            }],
-            tail: None,
+            row: RowType {
+                effects: vec![EffectLabel {
+                    id: state,
+                    args: vec![arrow],
+                }],
+                tail: None,
+            },
             ret: unit,
         });
         let mixed = types.intern(TypeKind::Con {
@@ -1594,8 +1609,10 @@ mod tests {
         types.intern(TypeKind::Fn {
             param,
             lin,
-            effects: vec![],
-            tail: None,
+            row: RowType {
+                effects: vec![],
+                tail: None,
+            },
             ret,
         })
     }

@@ -253,14 +253,14 @@ pub(crate) fn closed_shape(types: &TypeStore, root: TypeId) -> Shape {
                         None
                     }
                     TypeKind::Fn {
-                        param,
-                        effects,
-                        ret,
-                        ..
+                        param, row, ret, ..
                     } => {
                         children.push(*param);
-                        children
-                            .extend(effects.iter().flat_map(|label| label.args.iter().copied()));
+                        children.extend(
+                            row.effects
+                                .iter()
+                                .flat_map(|label| label.args.iter().copied()),
+                        );
                         children.push(*ret);
                         None
                     }
@@ -295,8 +295,7 @@ pub(crate) fn closed_shape(types: &TypeStore, root: TypeId) -> Shape {
                     TypeKind::Fn {
                         param,
                         lin,
-                        effects,
-                        tail,
+                        row,
                         ret,
                     } => ShapeNode::Fn {
                         param: closed(param),
@@ -307,7 +306,7 @@ pub(crate) fn closed_shape(types: &TypeStore, root: TypeId) -> Shape {
                                 unreachable!("an input's type has no Kind variables after solving")
                             }
                         }),
-                        row: closed_row(effects, tail, closed),
+                        row: closed_row(&row.effects, &row.tail, closed),
                         ret: closed(ret),
                     },
                     TypeKind::Flexible(_)
@@ -809,16 +808,12 @@ impl Shape {
                 lin,
                 row: arrow_row,
                 ret,
-            } => {
-                let RowType { effects, tail } = row(arrow_row);
-                TypeKind::Fn {
-                    param: child(*param),
-                    lin: arrows.lin(*lin),
-                    effects,
-                    tail,
-                    ret: child(*ret),
-                }
-            }
+            } => TypeKind::Fn {
+                param: child(*param),
+                lin: arrows.lin(*lin),
+                row: row(arrow_row),
+                ret: child(*ret),
+            },
             ShapeNode::Rigid(index) => TypeKind::Rigid(self.rigids[*index].0.clone()),
             ShapeNode::Error => TypeKind::Error,
         };

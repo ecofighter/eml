@@ -835,13 +835,13 @@ pub(super) fn collect(hir: &HirProgram, typed: &TypedProgram, entry: FunctionId)
     // 始めの関数がエントリの結果の型の`std.Async.bottom`のinstanceで包む。emlのコードからは呼ばれないので、エントリと
     // 同じく根にする (docs/spec/core-ir.mdの「変換の規則」)
     let bottom_index = hir.async_effect().and_then(|effect| {
-        let TypeKind::Fn { effects, ret, .. } = collector
+        let TypeKind::Fn { row, ret, .. } = collector
             .store
             .kind(typed.decls[&ValueItem::Function(entry)].ty)
         else {
             return None;
         };
-        if !effects.iter().any(|label| label.id == effect) {
+        if !row.effects.iter().any(|label| label.id == effect) {
             return None;
         }
         let ret = *ret;

@@ -508,13 +508,15 @@ fn faulting_rows_carry_panic() {
         let mut labels = Vec::new();
         for _ in row.params {
             let TypeKind::Fn {
-                effects, tail, ret, ..
+                row: arrow_row,
+                ret,
+                ..
             } = store.kind(ty)
             else {
                 panic!("`{}` has an arrow per parameter", row.name);
             };
-            assert!(tail.is_none(), "{}", row.name);
-            labels = effects.iter().map(|label| label.id).collect();
+            assert!(arrow_row.tail.is_none(), "{}", row.name);
+            labels = arrow_row.effects.iter().map(|label| label.id).collect();
             ty = *ret;
         }
         assert_eq!(
